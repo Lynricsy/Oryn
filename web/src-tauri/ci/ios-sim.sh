@@ -246,6 +246,10 @@ sim_shot() {
     return 0
   fi
   tail -8 "$err" >&2 || true
+  # 也落进产物目录（job 日志可能拿不到）：时间、目标文件、限时，以及 sim_run 记下的命令、退出码（124 = 超时）与耗时
+  if [[ -n ${out:-} && -d $out ]]; then
+    { echo "== $(date -u +%FT%TZ) $(basename "$f")（限时 ${secs} 秒）"; tail -20 "$err"; } >>"$out/sim-shot-failures.log" 2>/dev/null || true
+  fi
   rm -f "$err"
   rm -f "$tmp"
   return 1
