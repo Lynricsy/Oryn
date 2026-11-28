@@ -79,27 +79,32 @@ check "重挂后淡入，之后只是矩形更新 → 就绪（非 JSON 行忽�
 printf '%s\n' '{"event":"header.set","on":true,"key":"T-1","lead":{"x":0},"title":{"x":0}}' "$shown" >"$h"
 check "带侧栏钮（没进竖栏）→ 未就绪" '! header_titled_in "$h"'
 
-# 5. sim_shot：截图命令写好 PNG 却挂到超时（CI 上 simctl 写完不退出）时照用；没写出图的超时仍算失败。
-# 判 PNG 完整靠 sips（macOS 才有），没有 sips 的机器跳过这一组
-if command -v sips >/dev/null 2>&1; then
-  mkdir -p "$t/bin-hang"
-  png1=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
-  # 假 xcrun：simctl io <udid> screenshot <文件>；HANG_WRITE=1 时先写好 1×1 PNG 再挂住，否则直接挂住
-  cat >"$t/bin-hang/xcrun" <<EOF
+# 5. sim_shot：截图命令写好 PNG 却挂到超时（CI 上 simctl 写完不退出）时，只有 stderr 报了写到本次临时路径、且 PNG 完整才照用
+mkdir -p "$t/bin-hang"
+png1=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
+# 假 xcrun：simctl io <udid> screenshot <文件>，写完都挂住。SHOT=full 写完整 1×1 PNG 并报 Wrote；cut 只写到 IDAT 中间
+# （IHDR 合法、像素截断）并报 Wrote；silent 写完整 PNG 但不报；none 什么都不写
+cat >"$t/bin-hang/xcrun" <<EOF
 #!/bin/sh
 f=\$5
-if [ "\${HANG_WRITE:-0}" = 1 ]; then echo "$png1" | base64 -D >"\$f" 2>/dev/null || echo "$png1" | base64 -d >"\$f"; echo "Wrote screenshot to: \$f" >&2; fi
+full() { echo "$png1" | base64 -D 2>/dev/null || echo "$png1" | base64 -d; }
+case "\${SHOT:-none}" in
+  full) full >"\$f"; echo "Wrote screenshot to: \$f" >&2 ;;
+  cut) full | head -c 45 >"\$f"; echo "Wrote screenshot to: \$f" >&2 ;;
+  silent) full >"\$f" ;;
+esac
 sleep 30
 EOF
-  chmod +x "$t/bin-hang/xcrun"
-  PATH="$t/bin-hang:$PATH"
-  udid=TEST-UDID
-  rm -f "$t/sim-shot-failures.log"
-  check "写完不退出：超时但 PNG 完整 → 照用" 'HANG_WRITE=1 sim_shot "$t/hang-ok.png" 2 2>/dev/null && [[ -s $t/hang-ok.png ]]'
-  check "写完不退出记进 sim-shot-failures.log" 'grep -q "写完未退出" "$t/sim-shot-failures.log"'
-  check "没写出图的超时 → 失败、不留临时文件" '! HANG_WRITE=0 sim_shot "$t/hang-none.png" 2 2>/dev/null && [[ ! -e $t/hang-none.png && ! -e $t/hang-none.part.png ]]'
-  PATH=${PATH#"$t/bin-hang:"}
-fi
+chmod +x "$t/bin-hang/xcrun"
+PATH="$t/bin-hang:$PATH"
+udid=TEST-UDID
+rm -f "$t/sim-shot-failures.log"
+check "写完不退出：报了写到本次路径、PNG 完整 → 照用" 'SHOT=full sim_shot "$t/hang-ok.png" 2 2>/dev/null && png_complete "$t/hang-ok.png"'
+check "写完不退出记进 sim-shot-failures.log" 'grep -q "写完未退出" "$t/sim-shot-failures.log"'
+check "IHDR 合法但像素截断 → 失败、不留图" '! SHOT=cut sim_shot "$t/hang-cut.png" 2 2>/dev/null && [[ ! -e $t/hang-cut.png && ! -e $t/hang-cut.part.png ]]'
+check "PNG 完整但没报写到本次路径 → 失败" '! SHOT=silent sim_shot "$t/hang-silent.png" 2 2>/dev/null && [[ ! -e $t/hang-silent.png ]]'
+check "没写出图的超时 → 失败、不留临时文件" '! SHOT=none sim_shot "$t/hang-none.png" 2 2>/dev/null && [[ ! -e $t/hang-none.png && ! -e $t/hang-none.part.png ]]'
+PATH=${PATH#"$t/bin-hang:"}
 
 if ((failures > 0)); then
   echo "${failures} 项失败" >&2

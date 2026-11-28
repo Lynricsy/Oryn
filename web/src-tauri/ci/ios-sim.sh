@@ -233,9 +233,34 @@ run() {
 # 经 sim_run 跑：失败时把它的 [sim] 标记（真实退出码，124 才是超时，与耗时）和截图命令的 stderr 末尾打到 stderr；
 # 成功时不打，免得每轮截图都刷屏。
 # 写完不退出：CI 上 simctl 打印了 Wrote screenshot to、图已写好，进程却挂到超时（124），当时 Oryn 主线程空闲、宿主机不忙
-# （run 46199726746）。超时但临时文件是完整 PNG（sips 读得出宽度）时照用这张图，并在失败记录里标「写完未退出」
+# （run 46199726746）。超时时只有两条都成立才照用这张图，并在失败记录里标「写完未退出」：stderr 里有写到本次临时路径的
+# Wrote screenshot to:（duoctl 不打这一行，所以 Duo 截图不走兜底）；临时文件是完整 PNG（png_complete）
+
+# png_complete <文件>：完整的 PNG：签名对、每块长度不越界且 CRC 对、IDAT 拼起来的 zlib 流完整结束、最后一块是 IEND。
+# 只读得出宽度不够（宽度在开头的 IHDR，像素截断了照样读得出）
+png_complete() {
+  python3 - "$1" <<'PY' 2>/dev/null
+import struct, sys, zlib
+b = open(sys.argv[1], "rb").read()
+if b[:8] != b"\x89PNG\r\n\x1a\n":
+    sys.exit(1)
+i, idat, last = 8, zlib.decompressobj(), None
+while i + 12 <= len(b):
+    n, kind = struct.unpack(">I4s", b[i:i + 8])
+    body = b[i + 8:i + 8 + n]
+    if len(body) != n or i + 12 + n > len(b):
+        sys.exit(1)
+    if struct.unpack(">I", b[i + 8 + n:i + 12 + n])[0] != zlib.crc32(kind + body):
+        sys.exit(1)
+    if kind == b"IDAT":
+        idat.decompress(body)
+    last, i = kind, i + 12 + n
+sys.exit(0 if last == b"IEND" and i == len(b) and idat.eof else 1)
+PY
+}
+
 sim_shot() {
-  local f=$1 secs=$2 tmp="${1%.png}.part.png" err="${1%.png}.err" ok rc=0 note=""
+  local f=$1 secs=$2 tmp="${1%.png}.part.png" err="${1%.png}.err" rc=0 note=""
   rm -f "$tmp"
   if [[ -n $duoctl ]]; then
     sim_run "$secs" "$duoctl" -d "$udid" screenshot "$tmp" >/dev/null 2>"$err" || rc=$?
@@ -243,26 +268,23 @@ sim_shot() {
     sim_run "$secs" xcrun simctl io "$udid" screenshot "$tmp" >/dev/null 2>"$err" || rc=$?
   fi
   if ((rc == 0)); then
-    ok=1
-  elif ((rc == 124)) && [[ -s $tmp && $(sips -g pixelWidth "$tmp" 2>/dev/null) == *pixelWidth* ]]; then
-    ok=1
-    note="写完未退出，照用这张图"
-  fi
-  if [[ -n ${ok:-} && -z $note ]]; then
     rm -f "$err"
     mv "$tmp" "$f"
-    return 0
+    return
+  fi
+  if ((rc == 124)) && grep -qF "Wrote screenshot to: $tmp" "$err" 2>/dev/null && png_complete "$tmp"; then
+    note="写完未退出，照用这张图"
   fi
   tail -8 "$err" >&2 || true
-  [[ -n $note ]] && echo "--- $(basename "$f")：${note}" >&2
+  if [[ -n $note ]]; then echo "--- $(basename "$f")：${note}" >&2; fi
   # 也落进产物目录（job 日志可能拿不到）：时间、目标文件、限时，以及 sim_run 记下的命令、退出码（124 = 超时）与耗时
   if [[ -n ${out:-} && -d $out ]]; then
     { echo "== $(date -u +%FT%TZ) $(basename "$f")（限时 ${secs} 秒）${note:+：$note}"; tail -20 "$err"; } >>"$out/sim-shot-failures.log" 2>/dev/null || true
   fi
   rm -f "$err"
-  if [[ -n ${ok:-} ]]; then
+  if [[ -n $note ]]; then
     mv "$tmp" "$f"
-    return 0
+    return
   fi
   rm -f "$tmp"
   return 1
