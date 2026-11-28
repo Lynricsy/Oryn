@@ -140,13 +140,20 @@ ev() { grep -F "\"event\":\"$1\"" "$log" 2>/dev/null || true; }
 last() { ev "$1" | tail -1; }
 count() { ev "$1" | wc -l | tr -d ' '; }
 
-# fail <步骤> <原因>：告诉测试（它带着原因失败），打印现场后退出
+# fail <步骤> <原因>：先趁 App 还活着落盘诊断，再告诉测试（它读到 .fail 就带着原因抛错、App 随之退出），最后打印现场后退出。
+# 顺序要紧：以前先写 .fail，XCTest 立刻结束，之后的截图（可能卡 20 秒）与系统日志（最多 60 秒）跑完才采样，App 早已不在，
+# 分不清是 Oryn 主线程空转还是 CoreSimulator 截图挂住
 fail() {
-  # 现场截图（限时，截不到不影响报错）：判断是页面没打开、白屏还是原生没接管
-  sim_shot "$out/e2e-fail-$1.png" 20 || true
+  # App 卡住（启动页出不来、截图不返回）时看主线程停在哪
+  app_sample "$out/e2e-fail-$1-sample.txt"
+  # 宿主机最忙的进程：截图挂住时分清是 Oryn 在占 CPU，还是 CoreSimulator / SimRenderServer 自己卡住
+  pg_timeout 30 top -l 1 -o cpu -n 12 -stats pid,command,cpu,mem 2>/dev/null | tail -14 >"$out/e2e-fail-$1-top.txt" || true
+  cp "$log" "$out/$events" 2>/dev/null || true
   printf '%s' "$2" >"$sync/$1.fail"
   echo "::error::端到端（${1}）：${2}"
   echo "- ❌ ${1}：${2}" >>"$summary"
+  # 现场截图（限时，截不到不影响报错）：判断是页面没打开、白屏还是原生没接管
+  sim_shot "$out/e2e-fail-$1.png" 20 || true
   echo "--- 事件日志"
   cat "$log" 2>/dev/null || true
   echo "--- xcodebuild（末尾）"
@@ -155,9 +162,6 @@ fail() {
   echo "--- 系统日志（末尾）"
   pg_timeout 60 xcrun simctl spawn "$udid" log show --last 5m --style compact \
     --predicate 'processImagePath CONTAINS "Oryn" OR processImagePath CONTAINS "WebKit"' 2>/dev/null | tail -200 || true
-  # App 卡住（启动页出不来、截图不返回）时看主线程停在哪
-  app_sample "$out/e2e-fail-$1-sample.txt"
-  cp "$log" "$out/$events" 2>/dev/null || true
   exit 1
 }
 
