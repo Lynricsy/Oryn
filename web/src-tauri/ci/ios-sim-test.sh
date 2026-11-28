@@ -79,6 +79,28 @@ check "重挂后淡入，之后只是矩形更新 → 就绪（非 JSON 行忽�
 printf '%s\n' '{"event":"header.set","on":true,"key":"T-1","lead":{"x":0},"title":{"x":0}}' "$shown" >"$h"
 check "带侧栏钮（没进竖栏）→ 未就绪" '! header_titled_in "$h"'
 
+# 5. sim_shot：截图命令写好 PNG 却挂到超时（CI 上 simctl 写完不退出）时照用；没写出图的超时仍算失败。
+# 判 PNG 完整靠 sips（macOS 才有），没有 sips 的机器跳过这一组
+if command -v sips >/dev/null 2>&1; then
+  mkdir -p "$t/bin-hang"
+  png1=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
+  # 假 xcrun：simctl io <udid> screenshot <文件>；HANG_WRITE=1 时先写好 1×1 PNG 再挂住，否则直接挂住
+  cat >"$t/bin-hang/xcrun" <<EOF
+#!/bin/sh
+f=\$5
+if [ "\${HANG_WRITE:-0}" = 1 ]; then echo "$png1" | base64 -D >"\$f" 2>/dev/null || echo "$png1" | base64 -d >"\$f"; echo "Wrote screenshot to: \$f" >&2; fi
+sleep 30
+EOF
+  chmod +x "$t/bin-hang/xcrun"
+  PATH="$t/bin-hang:$PATH"
+  udid=TEST-UDID
+  rm -f "$t/sim-shot-failures.log"
+  check "写完不退出：超时但 PNG 完整 → 照用" 'HANG_WRITE=1 sim_shot "$t/hang-ok.png" 2 2>/dev/null && [[ -s $t/hang-ok.png ]]'
+  check "写完不退出记进 sim-shot-failures.log" 'grep -q "写完未退出" "$t/sim-shot-failures.log"'
+  check "没写出图的超时 → 失败、不留临时文件" '! HANG_WRITE=0 sim_shot "$t/hang-none.png" 2 2>/dev/null && [[ ! -e $t/hang-none.png && ! -e $t/hang-none.part.png ]]'
+  PATH=${PATH#"$t/bin-hang:"}
+fi
+
 if ((failures > 0)); then
   echo "${failures} 项失败" >&2
   exit 1

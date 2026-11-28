@@ -231,26 +231,39 @@ run() {
 # sim_shot <文件> <秒>：限时截图。CI 机器卡顿时 simctl 截图曾阻塞 3 分钟以上；超时就按进程组终止（pg_timeout）、
 # 丢掉没写完的图片，返回 1。截图先写到旁边的临时文件，成功才改名，失败时不会留下半张图或旧图冒充。
 # 经 sim_run 跑：失败时把它的 [sim] 标记（真实退出码，124 才是超时，与耗时）和截图命令的 stderr 末尾打到 stderr；
-# 成功时不打，免得每轮截图都刷屏
+# 成功时不打，免得每轮截图都刷屏。
+# 写完不退出：CI 上 simctl 打印了 Wrote screenshot to、图已写好，进程却挂到超时（124），当时 Oryn 主线程空闲、宿主机不忙
+# （run 46199726746）。超时但临时文件是完整 PNG（sips 读得出宽度）时照用这张图，并在失败记录里标「写完未退出」
 sim_shot() {
-  local f=$1 secs=$2 tmp="${1%.png}.part.png" err="${1%.png}.err" ok
+  local f=$1 secs=$2 tmp="${1%.png}.part.png" err="${1%.png}.err" ok rc=0 note=""
   rm -f "$tmp"
   if [[ -n $duoctl ]]; then
-    sim_run "$secs" "$duoctl" -d "$udid" screenshot "$tmp" >/dev/null 2>"$err" && ok=1
+    sim_run "$secs" "$duoctl" -d "$udid" screenshot "$tmp" >/dev/null 2>"$err" || rc=$?
   else
-    sim_run "$secs" xcrun simctl io "$udid" screenshot "$tmp" >/dev/null 2>"$err" && ok=1
+    sim_run "$secs" xcrun simctl io "$udid" screenshot "$tmp" >/dev/null 2>"$err" || rc=$?
   fi
-  if [[ -n ${ok:-} ]]; then
+  if ((rc == 0)); then
+    ok=1
+  elif ((rc == 124)) && [[ -s $tmp && $(sips -g pixelWidth "$tmp" 2>/dev/null) == *pixelWidth* ]]; then
+    ok=1
+    note="写完未退出，照用这张图"
+  fi
+  if [[ -n ${ok:-} && -z $note ]]; then
     rm -f "$err"
     mv "$tmp" "$f"
     return 0
   fi
   tail -8 "$err" >&2 || true
+  [[ -n $note ]] && echo "--- $(basename "$f")：${note}" >&2
   # 也落进产物目录（job 日志可能拿不到）：时间、目标文件、限时，以及 sim_run 记下的命令、退出码（124 = 超时）与耗时
   if [[ -n ${out:-} && -d $out ]]; then
-    { echo "== $(date -u +%FT%TZ) $(basename "$f")（限时 ${secs} 秒）"; tail -20 "$err"; } >>"$out/sim-shot-failures.log" 2>/dev/null || true
+    { echo "== $(date -u +%FT%TZ) $(basename "$f")（限时 ${secs} 秒）${note:+：$note}"; tail -20 "$err"; } >>"$out/sim-shot-failures.log" 2>/dev/null || true
   fi
   rm -f "$err"
+  if [[ -n ${ok:-} ]]; then
+    mv "$tmp" "$f"
+    return 0
+  fi
   rm -f "$tmp"
   return 1
 }
