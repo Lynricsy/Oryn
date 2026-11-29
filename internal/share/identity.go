@@ -135,7 +135,7 @@ func (s *Service) buildIdentity(ctx context.Context, sc *scope) (apigen.PublicSh
 	}
 	types := make(map[int64]string, len(links))
 	for _, l := range links {
-		if sc.onPath[l.Seq] {
+		if sc.on(l.Seq) {
 			types[l.Seq] = l.Type
 		}
 	}
@@ -249,7 +249,7 @@ func (s *Service) addAgentIdentities(ctx context.Context, sc *scope, out *apigen
 	}
 	branch := make([]transcript.Entry, 0, len(rows))
 	for _, r := range rows {
-		if sc.onPath[r.Seq] {
+		if sc.on(r.Seq) {
 			branch = append(branch, transcript.Entry{Seq: r.Seq, Type: r.Type, Payload: r.Payload})
 		}
 	}

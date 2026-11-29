@@ -128,7 +128,7 @@ type branchView struct {
 	leaf         string // 最近观察到的线程叶子
 }
 
-// init 以补发内容初始化：补发按 seq 升序且只含活动分支，最后一条即末端；没有补发内容时末端取 fallback
+// init 以补发内容初始化：补发按 seq 升序且只含活动分支，最后一条即末端（调用方只需传最后一条）；没有补发内容时末端取 fallback
 // （全量补发 = 空分支；续传 = 快照时的叶子，客户端此前已持有它）。
 func (b *branchView) init(backfill []branchLink, fallback, leaf string) {
 	b.tip, b.tipFile, b.leaf = fallback, "", leaf
@@ -168,6 +168,14 @@ func (h *Hub) branchLocked(c *conn, ps *pubSub, ev branchEvent) {
 		return
 	}
 	if ps.buffering {
+		if ps.pendingOverflow {
+			return
+		}
+		if len(ps.pending) >= maxPublicPendingBranch {
+			// 补发期间分支变化太多：不再逐个暂存，补发完成后直接让客户端重建
+			ps.pending, ps.pendingOverflow = nil, true
+			return
+		}
 		ps.pending = append(ps.pending, ev)
 		return
 	}

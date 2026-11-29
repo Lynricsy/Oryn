@@ -128,7 +128,7 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 	push(scanText(titleFindingID, sc.title, needles))
 	after := int64(0)
 	for {
-		es, more, err := sc.page(ctx, s.st.Q, after, sc.until, rangeBatch)
+		es, more, err := sc.page(ctx, s.st.Q, after, sc.until, rangeBatch, 0)
 		if err != nil {
 			return apigen.ShareScan{}, err
 		}

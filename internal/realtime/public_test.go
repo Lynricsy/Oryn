@@ -32,7 +32,10 @@ func publicFilter(e threads.Entry) (threads.Entry, bool) {
 }
 
 // pubServer 起一个把 `?share=&thread=&after=&rev=` 交给 hub.ServePublic 的服务（share 服务的 WSHandler 的替身）。
-func (e *env) pubServer() *httptest.Server {
+func (e *env) pubServer() *httptest.Server { return e.pubServerWith(nil) }
+
+// pubServerWith 同 pubServer；wrap 非 nil 时包住每条连接的补发游标（测试观察分页、阻塞或取消）。
+func (e *env) pubServerWith(wrap func(realtime.BackfillCursor) realtime.BackfillCursor) *httptest.Server {
 	e.t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -45,23 +48,32 @@ func (e *env) pubServer() *httptest.Server {
 		}
 		e.hub.ServePublic(w, r, realtime.PublicSub{
 			ShareID: q.Get("share"), ThreadID: tid, Filter: publicFilter,
-			Backfill: func(ctx context.Context, after, upTo int64) ([]threads.Entry, error) {
-				var out []threads.Entry
-				for {
-					es, err := e.svc.EntriesRange(ctx, tid, after, upTo, 500)
-					if err != nil {
-						return nil, err
-					}
-					for _, en := range es {
-						if pe, ok := publicFilter(en); ok {
-							out = append(out, pe)
+			Backfill: func(_ context.Context, after, upTo int64) (realtime.BackfillCursor, error) {
+				var cur realtime.BackfillCursor = func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error) {
+					var out []threads.Entry
+					size := 0
+					for len(out) < maxEntries && size < maxBytes {
+						es, err := e.svc.EntriesRange(ctx, tid, after, upTo, maxEntries-len(out))
+						if err != nil {
+							return nil, err
+						}
+						if len(es) == 0 {
+							break
+						}
+						for _, en := range es {
+							after = en.Seq
+							if pe, ok := publicFilter(en); ok {
+								out = append(out, pe)
+								size += len(pe.Payload)
+							}
 						}
 					}
-					if len(es) < 500 {
-						return out, nil
-					}
-					after = es[len(es)-1].Seq
+					return out, nil
 				}
+				if wrap != nil {
+					cur = wrap(cur)
+				}
+				return cur, nil
 			},
 		}, after, rev)
 	}))

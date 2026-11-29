@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -23,7 +24,22 @@ const (
 	publicReadLimit = 4 << 10
 	// closeRevoked 是分享撤销 / 线程删除时的关闭码。
 	closeRevoked websocket.StatusCode = 4001
+
+	// 补发按页流式发送，不再整段物化：每页至多 entriesBatch 条、payload 合计约 publicReplayPageBytes；
+	// 发送队列（不含补发期间暂存的实时消息）降到 publicReplayWindow 以下才读下一页，慢客户端只会让补发变慢，
+	// 不会让服务端替它攒下整段历史。
+	publicReplayPageBytes = 512 << 10
+	publicReplayWindow    = 1 << 20
+	// maxPublicReplays 是全局同时在补发的匿名连接数：补发要扫 SQLite 并逐页编码，名额满时排队（随连接断开退出）。
+	maxPublicReplays = 16
+	// maxPublicPendingBranch 是补发期间暂存的分支事件上限：超过就不再逐个暂存，补发完成后直接让客户端重建（transcript.reset）。
+	maxPublicPendingBranch = 1024
+	// replayDrainPoll 是等发送队列回落时的检查间隔。
+	replayDrainPoll = 10 * time.Millisecond
 )
+
+// publicReplays 是全局的补发名额（maxPublicReplays）。
+var publicReplays = make(chan struct{}, maxPublicReplays)
 
 // publicFrameTypes 是匿名连接能收到的 omp 帧类型（其余帧——待答请求、终端、队列、状态、子 agent 进度等——一律不发）；
 // 白名单内的帧还要过 publicFrame 的内容过滤。
@@ -33,13 +49,16 @@ var publicFrameTypes = map[string]bool{
 	"agent_start": true, "agent_end": true,
 }
 
-// PublicSub 描述一条匿名连接要看的分享。Backfill 返回公开范围内 after < seq ≤ upTo 的条目（升序），
+// PublicSub 描述一条匿名连接要看的分享。Backfill 打开公开范围内 after < seq ≤ upTo 的补发游标（范围在打开时固定），
 // Filter 是对实时到达条目的同一过滤（返回 false 即不发）。
 type PublicSub struct {
 	ShareID, ThreadID string
-	Backfill          func(ctx context.Context, after, upTo int64) ([]threads.Entry, error)
+	Backfill          func(ctx context.Context, after, upTo int64) (BackfillCursor, error)
 	Filter            func(threads.Entry) (threads.Entry, bool)
 }
+
+// BackfillCursor 按 seq 升序返回下一页（至多 maxEntries 条、payload 合计约 maxBytes，至少一条）；返回空页表示读完。
+type BackfillCursor func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error)
 
 // pubSub 是匿名连接对线程的订阅；由 Hub.mu 保护。补发期间实时事件先进 buf，分支事件先进 pending。
 type pubSub struct {
@@ -57,6 +76,19 @@ type pubSub struct {
 	rev int64
 	// resetSent 为真表示已让客户端重连（之后的分支事件不再处理）。
 	resetSent bool
+	// bufBytes 是 buf 的总字节数：等发送队列回落时要把它刨掉（它在补发完成前不会被发送）。
+	bufBytes int
+	// pendingOverflow 为真表示补发期间的分支事件超过 maxPublicPendingBranch，已丢弃，补发完成后直接重建。
+	pendingOverflow bool
+}
+
+// stash 暂存补发期间到达的实时消息（计入连接的待发预算，超限即断开）。调用方持有 h.mu。
+func (ps *pubSub) stash(c *conn, b []byte) {
+	n := len(ps.buf)
+	c.stash(&ps.buf, b)
+	if len(ps.buf) > n {
+		ps.bufBytes += len(b)
+	}
 }
 
 type publicSnapshot struct {
@@ -191,23 +223,26 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 		c.waitClosed()
 		return
 	}
-	var backfilled []threads.Entry
-	if after < snap.LastSeq {
-		es, err := sub.Backfill(ctx, after, snap.LastSeq)
-		if err != nil {
+	// 补发期间就开始读：客户端断开（或发了 ping 以外的消息）立即关闭连接、取消 ctx，进行中的查询随之中止
+	go func() {
+		c.publicReadLoop(func(b []byte) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.pubs[sub.ThreadID][c] == mine && mine.buffering {
+				mine.stash(c, b)
+				return
+			}
+			c.enqueue(b)
+		})
+		c.close(websocket.StatusNormalClosure, "")
+	}()
+	tip, err := h.replayPublic(ctx, c, sub, mine, after, snap)
+	if err != nil {
+		if ctx.Err() == nil {
 			slog.Warn("realtime: 公开分享补发失败", "share", sub.ShareID, "err", err)
 			c.close(websocket.StatusInternalError, "backfill failed")
-			return
 		}
-		backfilled = es
-		for i := 0; i < len(es); i += entriesBatch {
-			batch := es[i:min(i+entriesBatch, len(es))]
-			last := batch[len(batch)-1].Seq
-			if i+entriesBatch >= len(es) {
-				last = snap.LastSeq
-			}
-			c.send(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: batch, LeafEntryID: snap.LeafEntryID, LastSeq: last})
-		}
+		return
 	}
 	// 客户端手里的分支 = 补发内容（全量补发）或此前已持有的、以快照叶子为末端的分支（续传）
 	fallback := ""
@@ -216,22 +251,95 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 	}
 	h.mu.Lock()
 	if h.pubs[sub.ThreadID][c] == mine {
-		mine.branch.init(linksOf(backfilled), fallback, deref(snap.LeafEntryID))
-		reset := false
+		mine.branch.init(tip, fallback, deref(snap.LeafEntryID))
+		reset := mine.pendingOverflow
 		for _, ev := range mine.pending {
-			if reset = mine.branch.apply(ev); reset {
+			if reset {
 				break
 			}
+			reset = mine.branch.apply(ev)
 		}
-		mine.pending = nil
+		mine.pending, mine.pendingOverflow = nil, false
 		c.release(mine.buf)
-		mine.buf, mine.buffering = nil, false
+		mine.buf, mine.bufBytes, mine.buffering = nil, 0, false
 		if reset && !mine.resetSent {
 			h.resetPublicLocked(c, mine)
 		}
 	}
 	h.mu.Unlock()
-	c.publicReadLoop()
+	c.waitClosed()
+}
+
+// replayPublic 分页补发 (after, snap.LastSeq] 的公开条目：先占全局补发名额，再按固定游标逐页读、逐页发，
+// 每页之前等发送队列回落到 publicReplayWindow 以下。返回补发内容里最后一条在分支上的条目（初始化分支末端用）。
+func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pubSub, after int64, snap threads.Snapshot) ([]branchLink, error) {
+	if after >= snap.LastSeq {
+		return nil, nil
+	}
+	select {
+	case publicReplays <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-publicReplays }()
+	next, err := sub.Backfill(ctx, after, snap.LastSeq)
+	if err != nil {
+		return nil, err
+	}
+	var tip []branchLink
+	var prev []threads.Entry
+	flush := func(last int64) {
+		c.send(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: prev, LeafEntryID: snap.LeafEntryID, LastSeq: last})
+	}
+	for {
+		if err := h.waitReplayWindow(ctx, c, mine); err != nil {
+			return nil, err
+		}
+		es, err := next(ctx, entriesBatch, publicReplayPageBytes)
+		if err != nil {
+			return nil, err
+		}
+		// 每页晚一步发出：最后一页的 lastSeq 要带快照的 last_seq（客户端据此知道补发到哪了）
+		if prev != nil {
+			if len(es) == 0 {
+				flush(snap.LastSeq)
+			} else {
+				flush(prev[len(prev)-1].Seq)
+			}
+		}
+		if len(es) == 0 {
+			return tip, nil
+		}
+		if ls := linksOf(es); len(ls) > 0 {
+			tip = ls[len(ls)-1:]
+		}
+		prev = es
+	}
+}
+
+// waitReplayWindow 等连接的发送队列（不含补发期间暂存、尚未放行的实时消息）回落到 publicReplayWindow 以下。
+func (h *Hub) waitReplayWindow(ctx context.Context, c *conn, mine *pubSub) error {
+	for {
+		h.mu.Lock()
+		stashed := mine.bufBytes
+		h.mu.Unlock()
+		c.mu.Lock()
+		queued, closed := c.pending-stashed, c.closed
+		c.mu.Unlock()
+		if closed {
+			return context.Canceled
+		}
+		if queued <= publicReplayWindow {
+			return nil
+		}
+		t := time.NewTimer(replayDrainPoll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 func writeJSONError(w http.ResponseWriter, status int, body string) {
@@ -240,8 +348,11 @@ func writeJSONError(w http.ResponseWriter, status int, body string) {
 	_, _ = w.Write([]byte(body + "\n"))
 }
 
-// publicReadLoop 只接受 ping；任何其它消息即以 1008 关闭。
-func (c *conn) publicReadLoop() {
+// pongMsg 是对 ping 的应答。
+var pongMsg = marshal(map[string]string{"type": "pong"})
+
+// publicReadLoop 只接受 ping；任何其它消息即以 1008 关闭。pong 经 reply 发出（补发期间与实时消息一样先暂存，保持先后）。
+func (c *conn) publicReadLoop(reply func([]byte)) {
 	for {
 		_, data, err := c.ws.Read(c.ctx)
 		if err != nil {
@@ -254,7 +365,7 @@ func (c *conn) publicReadLoop() {
 			c.close(websocket.StatusPolicyViolation, "only ping is accepted")
 			return
 		}
-		c.send(map[string]string{"type": "pong"})
+		reply(pongMsg)
 	}
 }
 
@@ -309,7 +420,7 @@ func (h *Hub) toPublicLocked(threadID string, b []byte) {
 	}
 	for c, ps := range h.pubs[threadID] {
 		if ps.buffering {
-			c.stash(&ps.buf, b)
+			ps.stash(c, b)
 			continue
 		}
 		c.enqueue(b)
@@ -333,7 +444,7 @@ func (h *Hub) publicEntriesLocked(threadID string, es []threads.Entry, leaf *str
 		if len(out) > 0 {
 			if b := marshal(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: out, LeafEntryID: leaf, LastSeq: lastSeq}); b != nil {
 				if ps.buffering {
-					c.stash(&ps.buf, b)
+					ps.stash(c, b)
 				} else {
 					c.enqueue(b)
 				}
@@ -360,7 +471,7 @@ func (h *Hub) publicStateLocked(t apigen.Thread) {
 				b = marshal(apigen.WsPublicState{Type: apigen.ShareState, State: t.State, Title: title})
 			}
 			if ps.buffering {
-				c.stash(&ps.buf, b)
+				ps.stash(c, b)
 			} else {
 				c.enqueue(b)
 			}

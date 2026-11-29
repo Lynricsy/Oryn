@@ -1,7 +1,8 @@
 package share
 
 import (
-	"bytes"
+	"bufio"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -108,6 +109,14 @@ func (w *noStoreWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+// maxMarkdownExports 是同时在写的 `.md` 导出数：导出要按分支逐页读完整个转录，满了回 503，不排队。
+const maxMarkdownExports = 4
+
+// markdownPageBytes 是导出时每页读库的 payload 预算。
+const markdownPageBytes = 1 << 20
+
+// serveMarkdown 导出 `.md`：边读边写（按分支顺序逐页读库、经 transcript.MarkdownStream 流式渲染），内存与转录长度无关。
+// HEAD 只回响应头，不读条目、不渲染。正文写出途中出错只能截断（响应头已发出），记日志。
 func (s *Service) serveMarkdown(w http.ResponseWriter, r *http.Request, sh db.ThreadShare) {
 	ctx := r.Context()
 	sc, err := s.scopeOf(ctx, sh)
@@ -115,27 +124,39 @@ func (s *Service) serveMarkdown(w http.ResponseWriter, r *http.Request, sh db.Th
 		writeNotFoundPage(w, r)
 		return
 	}
-	branch, err := sc.branchEntries(ctx, s.st.Q)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
 	title := publicTitle(sc.title)
-	var buf bytes.Buffer
-	meta := transcript.MarkdownMeta{Title: title, Mode: sh.Mode, SharedAt: time.UnixMilli(sh.CreatedAt).UTC()}
-	if err := transcript.Markdown(&buf, meta, branch); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
 	h := w.Header()
 	setPublicHeaders(h)
 	h.Set("Content-Type", "text/markdown; charset=utf-8")
 	h.Set("Content-Disposition", inlineDisposition(title+".md"))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	select {
+	case s.exports <- struct{}{}:
+		defer func() { <-s.exports }()
+	default:
+		h.Del("Content-Disposition")
+		h.Set("Retry-After", "5")
+		http.Error(w, "too many exports in progress", http.StatusServiceUnavailable)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(buf.Bytes())
+	bw := bufio.NewWriterSize(w, 32<<10)
+	meta := transcript.MarkdownMeta{Title: title, Mode: sh.Mode, SharedAt: time.UnixMilli(sh.CreatedAt).UTC()}
+	m := transcript.NewMarkdownStream(bw, meta)
+	err = sc.eachBranchEntry(ctx, s.st.Q, markdownPageBytes, m.Add)
+	if err == nil {
+		err = m.Close()
+	}
+	if err == nil {
+		err = bw.Flush()
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("分享 Markdown 导出中断", "share", sh.ID, "err", err)
 	}
 }
 

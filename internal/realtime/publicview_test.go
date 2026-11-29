@@ -53,3 +53,19 @@ func TestPublicFrameRedactsDraftEdits(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, plain, out)
 }
+
+// 补发期间暂存的分支事件有上限：超过就整体丢弃并记下溢出（补发完成后直接让客户端重建），不再增长。
+func TestPublicPendingBranchBounded(t *testing.T) {
+	h := &Hub{}
+	ps := &pubSub{buffering: true}
+	for range maxPublicPendingBranch {
+		h.branchLocked(nil, ps, branchEvent{leaf: "x"})
+	}
+	assert.Len(t, ps.pending, maxPublicPendingBranch)
+	assert.False(t, ps.pendingOverflow)
+	for range 10 {
+		h.branchLocked(nil, ps, branchEvent{leaf: "y"})
+	}
+	assert.Nil(t, ps.pending)
+	assert.True(t, ps.pendingOverflow)
+}

@@ -31,7 +31,7 @@ func (s *Service) PublicToolCall(ctx context.Context, slug, callID, tool string)
 	var args json.RawMessage
 	succeeded := false
 	for _, seq := range seqs {
-		if !sc.onPath[seq] {
+		if !sc.on(seq) {
 			continue
 		}
 		pe, ok, err := sc.row(ctx, s.st.Q, seq)

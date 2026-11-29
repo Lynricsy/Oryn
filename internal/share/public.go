@@ -17,10 +17,11 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// 匿名条目分页的默认与上限。
+// 匿名条目分页的默认与上限；每页 payload 合计约 publicPageBytes（至少一条），超出即截在此处、hasMore 为真。
 const (
 	defaultPublicLimit = 200
 	maxPublicLimit     = 500
+	publicPageBytes    = 4 << 20
 )
 
 // untitled 是公开面上空标题的替代文字（固定英文，同 `.md` 导出）。
@@ -130,7 +131,7 @@ func (s *Service) PublicEntries(ctx context.Context, slug string, after int64, l
 		limit = defaultPublicLimit
 	}
 	limit = min(limit, maxPublicLimit)
-	es, more, err := sc.page(ctx, s.st.Q, max(after, 0), sc.until, limit)
+	es, more, err := sc.page(ctx, s.st.Q, max(after, 0), sc.until, limit, publicPageBytes)
 	if err != nil {
 		return EntryPage{}, err
 	}
@@ -210,20 +211,24 @@ func (s *Service) WSHandler() http.Handler {
 		s.hub.ServePublic(w, r, realtime.PublicSub{
 			ShareID:  sh.ID,
 			ThreadID: threadID,
-			Backfill: func(ctx context.Context, after, upTo int64) ([]threads.Entry, error) {
+			// 补发游标：范围（分支索引）在打开时算一次并固定，之后逐页读、逐页过滤
+			Backfill: func(ctx context.Context, after, upTo int64) (realtime.BackfillCursor, error) {
 				sc, err := s.scopeOf(ctx, sh)
 				if err != nil {
 					return nil, err
 				}
-				es, err := sc.all(ctx, s.st.Q, after, upTo)
-				if err != nil {
-					return nil, err
-				}
-				out := make([]threads.Entry, len(es))
-				for i, e := range es {
-					out[i] = toThreads(e)
-				}
-				return out, nil
+				return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error) {
+					es, _, err := sc.page(ctx, s.st.Q, after, upTo, maxEntries, maxBytes)
+					if err != nil || len(es) == 0 {
+						return nil, err
+					}
+					after = es[len(es)-1].Seq
+					out := make([]threads.Entry, len(es))
+					for i, e := range es {
+						out[i] = toThreads(e)
+					}
+					return out, nil
+				}, nil
 			},
 			// 实时到达的主会话条目不再做分支判定：新条目都接在当前叶子之后。
 			// 合成行（标题槽 `__title__`、会话头 `__session__`）不在任何分支上，同补发一样不发

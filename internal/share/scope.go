@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -15,11 +17,13 @@ import (
 const rangeBatch = 500
 
 // scope 是一个分享的公开范围。
-//   - 实时分享：线程当前 last_seq 之前、当前活动分支上的主会话条目；每次请求现算、不缓存
-//     （只读 seq / file / id / parent / type 小列），撤销与转录重写因此即时生效。
+//   - 实时分享：线程当前 last_seq 之前、当前活动分支上的主会话条目（只读 seq / file / id / parent / type 小列）；
+//     分支按（线程、转录版本、last_seq、叶子）缓存（branchcache.go），撤销与转录重写因版本键变化即时生效。
 //   - 快照分享：创建时固化的条目集合（thread_share_entries，按分支顺序）与当时的标题；
 //     每行只有在当前原始 payload 的 SHA-256 仍等于创建时的摘要时才公开——被改写或删除的行从此消失，
 //     快照里永远不会出现创建之后（未经扫描）的内容（F5）。
+//
+// branch / sorted / digest 来自共享的缓存索引，只读。
 type scope struct {
 	share  db.ThreadShare
 	keys   roleKeys // 本分享的不透明 role 键
@@ -28,7 +32,6 @@ type scope struct {
 	until  int64   // snapshot：share.until_seq；live：thread.last_seq
 	leaf   *string // snapshot：share.leaf_entry_id；live：thread.leaf_entry_id（nil = 未知，"" = 空分支）
 	branch []int64
-	onPath map[int64]bool
 	sorted []int64 // branch 按 seq 升序
 	// digest 仅快照：seq → 创建时原始 payload 的 SHA-256。
 	digest map[int64][]byte
@@ -48,27 +51,49 @@ func (s *Service) scopeOf(ctx context.Context, sh db.ThreadShare) (*scope, error
 	return s.branchScope(ctx, sh, th, th.LastSeq, th.LeafEntryID)
 }
 
+// cachedIndex 从缓存取索引；同键在算的调用方因自己的 ctx 结束而失败时，本调用方（ctx 仍有效）重来一次。
+func (s *Service) cachedIndex(ctx context.Context, key string, build func(context.Context) (*branchIndex, error)) (*branchIndex, error) {
+	for {
+		idx, err := s.branches.get(key, func() (*branchIndex, error) { return build(ctx) })
+		if err != nil && ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			continue
+		}
+		return idx, err
+	}
+}
+
 // branchScope 计算 until 之前、以 leaf 为叶子的活动分支（实时分享，以及创建快照时的扫描范围）。
 func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thread, until int64, leaf *string) (*scope, error) {
 	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: th.Title, until: until, leaf: leaf}
-	rows, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: th.ID, UntilSeq: until})
+	leafKey := "\x00nil"
+	if leaf != nil {
+		leafKey = *leaf
+	}
+	key := fmt.Sprintf("L\x00%s\x00%d\x00%d\x00%s", th.ID, th.TranscriptRev, until, leafKey)
+	idx, err := s.cachedIndex(ctx, key, func(ctx context.Context) (*branchIndex, error) {
+		rows, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: th.ID, UntilSeq: until})
+		if err != nil {
+			return nil, err
+		}
+		links := make([]transcript.Entry, len(rows))
+		for i, r := range rows {
+			links[i] = transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type}
+		}
+		br := transcript.ActiveBranch(links, leaf)
+		seqs := make([]int64, len(br))
+		for i, e := range br {
+			seqs[i] = e.Seq
+		}
+		return newBranchIndex(seqs, nil), nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	links := make([]transcript.Entry, len(rows))
-	for i, r := range rows {
-		links[i] = transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type}
-	}
-	br := transcript.ActiveBranch(links, leaf)
-	seqs := make([]int64, len(br))
-	for i, e := range br {
-		seqs[i] = e.Seq
-	}
-	sc.setBranch(seqs)
+	sc.use(idx)
 	return sc, nil
 }
 
-// frozenScope 读出快照创建时固化的条目集合。
+// frozenScope 读出快照创建时固化的条目集合（只在创建时写入，按分享 id 缓存）。
 func (s *Service) frozenScope(ctx context.Context, sh db.ThreadShare, th db.Thread) (*scope, error) {
 	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th}
 	if sh.UntilSeq != nil {
@@ -78,34 +103,46 @@ func (s *Service) frozenScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 	if sh.Title != nil {
 		sc.title = *sh.Title
 	}
-	rows, err := s.st.Q.ListThreadShareEntries(ctx, sh.ID)
+	idx, err := s.cachedIndex(ctx, "S\x00"+sh.ID, func(ctx context.Context) (*branchIndex, error) {
+		rows, err := s.st.Q.ListThreadShareEntries(ctx, sh.ID)
+		if err != nil {
+			return nil, err
+		}
+		seqs := make([]int64, len(rows))
+		digest := make(map[int64][]byte, len(rows))
+		for i, r := range rows {
+			seqs[i] = r.Seq
+			digest[r.Seq] = r.PayloadSha256
+		}
+		return newBranchIndex(seqs, digest), nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	seqs := make([]int64, len(rows))
-	sc.digest = make(map[int64][]byte, len(rows))
-	for i, r := range rows {
-		seqs[i] = r.Seq
-		sc.digest[r.Seq] = r.PayloadSha256
-	}
-	sc.setBranch(seqs)
+	sc.use(idx)
 	return sc, nil
 }
 
-func (sc *scope) setBranch(seqs []int64) {
-	sc.branch = seqs
-	sc.onPath = make(map[int64]bool, len(seqs))
-	for _, q := range seqs {
-		sc.onPath[q] = true
-	}
-	sc.sorted = slices.Clone(seqs)
-	slices.Sort(sc.sorted)
+func newBranchIndex(seqs []int64, digest map[int64][]byte) *branchIndex {
+	sorted := slices.Clone(seqs)
+	slices.Sort(sorted)
+	return &branchIndex{branch: seqs, sorted: sorted, digest: digest}
+}
+
+func (sc *scope) use(idx *branchIndex) {
+	sc.branch, sc.sorted, sc.digest = idx.branch, idx.sorted, idx.digest
+}
+
+// on 报告 seq 是否在范围的分支上。
+func (sc *scope) on(seq int64) bool {
+	_, ok := slices.BinarySearch(sc.sorted, seq)
+	return ok
 }
 
 // accept 返回一行在公开面上的视图：须在范围的分支上、（快照）内容未被改写，再经 publicEntry 清洗。
 // 条目分页、`.md`、扫描、图片与附件授权都只经由它判定，因此「公开的」与「扫过的」恒等。
 func (sc *scope) accept(r db.Entry) (transcript.Entry, bool) {
-	if !sc.onPath[r.Seq] || r.Seq > sc.until {
+	if !sc.on(r.Seq) || r.Seq > sc.until {
 		return transcript.Entry{}, false
 	}
 	if sc.digest != nil || sc.record != nil {
@@ -138,7 +175,7 @@ func (sc *scope) references(ctx context.Context, q *db.Queries, needle []byte) (
 		return false, err
 	}
 	for _, seq := range seqs {
-		if !sc.onPath[seq] {
+		if !sc.on(seq) {
 			continue
 		}
 		pe, ok, err := sc.row(ctx, q, seq)
@@ -152,14 +189,19 @@ func (sc *scope) references(ctx context.Context, q *db.Queries, needle []byte) (
 	return false, nil
 }
 
-// page 返回 (after, min(upTo, until)] 内活动分支上的公开条目（经 accept），至多 limit 条，按 seq 升序。
-// 被 accept 拒掉的行（快照里被改写的行）不占名额：本页不满时继续向后取，因此空页只出现在范围末尾。
-// hasMore 为真表示范围内仍有更多条目。
-func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, limit int) ([]transcript.Entry, bool, error) {
+// page 返回 (after, min(upTo, until)] 内活动分支上的公开条目（经 accept），至多 limit 条、payload 合计至多约 maxBytes
+// （maxBytes ≤ 0 不限；至少返回一条），按 seq 升序。被 accept 拒掉的行（快照里被改写的行）不占名额：本页不满时继续向后取，
+// 因此空页只出现在范围末尾。hasMore 为真表示范围内仍有更多条目。
+func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, limit, maxBytes int) ([]transcript.Entry, bool, error) {
 	end := min(upTo, sc.until)
+	full := func(out []transcript.Entry, size int) bool {
+		return len(out) >= limit || (maxBytes > 0 && size >= maxBytes)
+	}
 	i, _ := slices.BinarySearch(sc.sorted, after+1)
 	out := make([]transcript.Entry, 0, min(limit, len(sc.sorted)-i))
-	for len(out) < limit && i < len(sc.sorted) && sc.sorted[i] <= end {
+	size := 0
+	done := after // 已读过（放行或拒掉）的最大 seq
+	for !full(out, size) && i < len(sc.sorted) && sc.sorted[i] <= end {
 		// 选出这一轮要读的 seq（活动分支已知，不必逐行判断）
 		first := sc.sorted[i]
 		var last int64
@@ -168,58 +210,68 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 			i++
 		}
 		cur := first - 1
+	round:
 		for cur < last {
 			rows, err := q.ListEntriesBySeqRange(ctx, db.ListEntriesBySeqRangeParams{ThreadID: sc.thread.ID, AfterSeq: cur, UntilSeq: last, Limit: rangeBatch})
 			if err != nil {
 				return nil, false, err
 			}
 			for _, r := range rows {
-				cur = r.Seq
+				if full(out, size) {
+					break round
+				}
+				cur, done = r.Seq, r.Seq
 				if pe, ok := sc.accept(r); ok {
 					out = append(out, pe)
+					size += len(pe.Payload)
 				}
 			}
 			if len(rows) < rangeBatch {
+				done = max(done, last)
 				break
 			}
 		}
 	}
-	return out, i < len(sc.sorted) && sc.sorted[i] <= end, nil
+	j, _ := slices.BinarySearch(sc.sorted, done+1)
+	return out, j < len(sc.sorted) && sc.sorted[j] <= end, nil
 }
 
-// all 返回 (after, upTo] 内的全部公开条目（按 seq 升序）。
-func (sc *scope) all(ctx context.Context, q *db.Queries, after, upTo int64) ([]transcript.Entry, error) {
-	var out []transcript.Entry
-	for {
-		es, more, err := sc.page(ctx, q, after, upTo, rangeBatch)
-		if err != nil {
-			return nil, err
+// eachBranchEntry 按分支顺序逐条把公开条目交给 fn，逐页读库（每页 payload 约 maxBytes），不物化整条分支。
+// 分支按 seq 递增（常态：子条目总在父条目之后写入）时顺着 seq 分页；否则按分支顺序逐条读。
+func (sc *scope) eachBranchEntry(ctx context.Context, q *db.Queries, maxBytes int, fn func(transcript.Entry) error) error {
+	if slices.IsSorted(sc.branch) {
+		after := int64(0)
+		for {
+			es, more, err := sc.page(ctx, q, after, sc.until, rangeBatch, maxBytes)
+			if err != nil {
+				return err
+			}
+			for _, e := range es {
+				if err := fn(e); err != nil {
+					return err
+				}
+			}
+			if !more || len(es) == 0 {
+				return nil
+			}
+			after = es[len(es)-1].Seq
 		}
-		out = append(out, es...)
-		if !more || len(es) == 0 {
-			return out, nil
-		}
-		after = es[len(es)-1].Seq
 	}
-}
-
-// branchEntries 按活动分支顺序返回全部公开条目（`.md` 导出用）。
-func (sc *scope) branchEntries(ctx context.Context, q *db.Queries) ([]transcript.Entry, error) {
-	es, err := sc.all(ctx, q, 0, sc.until)
-	if err != nil {
-		return nil, err
-	}
-	bySeq := make(map[int64]transcript.Entry, len(es))
-	for _, e := range es {
-		bySeq[e.Seq] = e
-	}
-	out := make([]transcript.Entry, 0, len(es))
 	for _, seq := range sc.branch {
-		if e, ok := bySeq[seq]; ok {
-			out = append(out, e)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e, ok, err := sc.row(ctx, q, seq)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if err := fn(e); err != nil {
+				return err
+			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func fromDB(e db.Entry) transcript.Entry {
