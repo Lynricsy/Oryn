@@ -92,16 +92,15 @@ function setComposerText(threadId: string, text: string): void {
 }
 
 /**
- * 把 `switch_leaf` 带回的草稿放进输入区（替换正文，附件追加为一批）。没有草稿时什么也不做。
- * 返回这批附件的标记（撤销时据此去掉）；线程附件列表取不到时只放回正文与内联图片，并提示附件没能放回。
+ * 把若干条带回的草稿（回退带回的消息、撤回的排队消息）各自按 {@link draftFromLeafSwitch} 拆成正文与附件。
+ * 正文里带附件 id 时取一次线程附件列表；取不到时只拆出正文与内联图片，并提示附件没能放回。
  */
-export async function applyLeafSwitchDraft(
+export async function splitRestoredDrafts(
 	threadId: string,
-	draft: LeafSwitchDraft,
-): Promise<string | null> {
-	if (!draft.editorText && !draft.editorImages?.length) return null;
-	const hasIds = parseAttachmentBlock(draft.editorText ?? "").attachments.some(
-		(a) => a.id,
+	drafts: readonly LeafSwitchDraft[],
+): Promise<{ texts: string[]; items: RestoredAttachment[] }> {
+	const hasIds = drafts.some((d) =>
+		parseAttachmentBlock(d.editorText ?? "").attachments.some((a) => a.id),
 	);
 	let threadAttachments: Attachment[] = [];
 	if (hasIds)
@@ -115,12 +114,39 @@ export async function applyLeafSwitchDraft(
 				}),
 			});
 		}
-	const { text, items } = draftFromLeafSwitch(draft, threadAttachments);
-	setComposerText(threadId, text);
+	const texts: string[] = [];
+	const items: RestoredAttachment[] = [];
+	for (const d of drafts) {
+		const r = draftFromLeafSwitch(d, threadAttachments);
+		texts.push(r.text);
+		items.push(...r.items);
+	}
+	return { texts, items };
+}
+
+/** 把放回的附件作为一批追加到输入区，返回这批的标记（撤销时据此去掉）。 */
+export function addRestoredAttachments(
+	threadId: string,
+	items: RestoredAttachment[],
+): string {
 	const tag = `rewind-${++seq}`;
 	if (items.length > 0)
 		enqueueComposerRestore(threadId, { kind: "add", tag, items });
 	return tag;
+}
+
+/**
+ * 把 `switch_leaf` 带回的草稿放进输入区（替换正文，附件追加为一批）。没有草稿时什么也不做。
+ * 返回这批附件的标记（撤销时据此去掉）；线程附件列表取不到时只放回正文与内联图片，并提示附件没能放回。
+ */
+export async function applyLeafSwitchDraft(
+	threadId: string,
+	draft: LeafSwitchDraft,
+): Promise<string | null> {
+	if (!draft.editorText && !draft.editorImages?.length) return null;
+	const { texts, items } = await splitRestoredDrafts(threadId, [draft]);
+	setComposerText(threadId, texts[0] ?? "");
+	return addRestoredAttachments(threadId, items);
 }
 
 /**
@@ -142,10 +168,18 @@ export async function rewindTo(
 		return "noop";
 	}
 	const prevText = getComposerDraft(threadId).text;
-	const res = await realtime.cmd(threadId, { type: "switch_leaf", entryId });
+	// 目标是已答的 ask 工具结果时，Core 会重开表单等用户作答，超时与会话树跳转对齐。
+	const res = await realtime.cmd(
+		threadId,
+		{ type: "switch_leaf", entryId },
+		600_000,
+	);
 	if (res.cancelled || res.aborted) return "cancelled";
 	const hasDraft = Boolean(res.editorText || res.editorImages?.length);
 	const tag = hasDraft ? await applyLeafSwitchDraft(threadId, res) : null;
+	// Core 接受了 ask 重答时不会自己继续该回合，按协议由调用方发恢复命令。
+	if (res.askReanswerCommitted === true)
+		await realtime.cmd(threadId, { type: "resume_after_ask_reanswer" });
 	showToast({
 		text: hasDraft ? i18n.t("rewind.done") : i18n.t("rewind.donePoint"),
 		...(prevLeaf

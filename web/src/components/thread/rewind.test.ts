@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../../lib/attachments";
-import { draftFromLeafSwitch } from "./rewind";
+import { getThreadStore } from "../../state/stores";
+import { draftFromLeafSwitch, rewindTo } from "./rewind";
+
+const cmd = vi.fn();
+vi.mock("../../realtime/socket", () => ({
+	realtime: { cmd: (...a: unknown[]) => cmd(...a) },
+}));
+vi.mock("../../state/toasts", () => ({ showToast: vi.fn() }));
 
 const PNG = "att_01HZZZZZZZZZZZZZZZZZZZZZZ1";
 const PDF = "att_01HZZZZZZZZZZZZZZZZZZZZZZ2";
@@ -73,5 +80,29 @@ describe("draftFromLeafSwitch", () => {
 		);
 		expect(text).toBe("改一下");
 		expect(items).toEqual([{ name: "image-1.webp", size: 3, image: inline }]);
+	});
+});
+
+describe("rewindTo", () => {
+	beforeEach(() => cmd.mockReset());
+
+	it("原位回退到已答的 ask 工具结果并重答后，随即发送 resume_after_ask_reanswer 让模型继续该回合", async () => {
+		const T = "T-ask-reanswer";
+		getThreadStore(T).setState({ leafEntryId: "later-assistant" } as never);
+		cmd.mockImplementation(async (_t: string, frame?: { type: string }) => {
+			if (frame?.type === "switch_leaf")
+				return {
+					cancelled: false,
+					activeLeafId: "ask-sibling",
+					askReanswerCommitted: true,
+				};
+			return {};
+		});
+		const r = await rewindTo(T, "ask-tool-result", { rewindsBefore: false });
+		expect(r).toBe("rewound");
+		const types = cmd.mock.calls
+			.filter((c) => c[0] === T)
+			.map((c) => (c[1] as { type: string } | undefined)?.type);
+		expect(types).toEqual(["switch_leaf", "resume_after_ask_reanswer"]);
 	});
 });

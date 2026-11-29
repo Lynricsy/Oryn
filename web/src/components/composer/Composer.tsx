@@ -909,17 +909,21 @@ export const Composer = memo(function Composer({
 				if (hasQueuedMessages(threadId)) {
 					void realtime
 						.cmd(threadId, { type: "abort_and_restore_queue" })
-						.then((res) => {
-							const restored = [
-								...(res.steering ?? []),
-								...(res.followUp ?? []),
-							]
-								.map((m) => m.text)
-								.filter((s) => s.length > 0)
-								.join("\n");
-							if (!restored) return;
-							const cur = getComposerDraft(threadId).text;
-							setText(cur.trim() ? `${restored}\n${cur}` : restored);
+						.then(async (res) => {
+							// 按回退的规则拆：附件块还原成附件，随消息发送的内联图片一并放回
+							const { texts, items } = await splitRestoredDrafts(
+								threadId,
+								[...(res.steering ?? []), ...(res.followUp ?? [])].map((m) => ({
+									editorText: m.text,
+									editorImages: m.images,
+								})),
+							);
+							const restored = texts.filter((s) => s.length > 0).join("\n");
+							if (restored) {
+								const cur = getComposerDraft(threadId).text;
+								setText(cur.trim() ? `${restored}\n${cur}` : restored);
+							}
+							addRestoredAttachments(threadId, items);
 						})
 						.catch(() =>
 							realtime.cmd(threadId, { type: "abort" }).catch(() => undefined),

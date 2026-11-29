@@ -29,15 +29,17 @@ import { pendingPromptStore } from "../transcript/pending-prompt";
 import { Transcript } from "../transcript/Transcript";
 import { Composer } from "./Composer";
 
-const { cmd, upload, uploadLib } = vi.hoisted(() => ({
+const { cmd, upload, uploadLib, listAtt } = vi.hoisted(() => ({
 	cmd: vi.fn(),
 	upload: vi.fn(),
 	uploadLib: vi.fn(),
+	listAtt: vi.fn(),
 }));
 vi.mock("../../lib/attachments", async (orig) => ({
 	...(await orig<typeof AttachmentsLib>()),
 	uploadAttachment: upload,
 	uploadAssistantFile: uploadLib,
+	listThreadAttachments: listAtt,
 }));
 vi.mock("../../lib/images", async (orig) => ({
 	...(await orig<typeof ImagesLib>()),
@@ -833,6 +835,72 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 		});
 		expect(framesOf("abort")).toEqual([{ type: "abort" }]);
 		expect(framesOf("abort_and_restore_queue")).toHaveLength(0);
+	});
+
+	it("撤回结果里的图片随文本回到输入区，再次发送仍带 images", async () => {
+		const img = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+		cmd.mockResolvedValue({
+			steering: [],
+			followUp: [{ text: "看这张图", images: [img] }],
+		});
+		getThreadStore(A).setState({
+			queue: { steering: [], followUp: ["看这张图"], liveSteered: 0 },
+		});
+		wrap(<Composer threadId={A} />);
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Escape" });
+			fireEvent.keyDown(box(), { key: "Escape" });
+		});
+		expect(framesOf("abort_and_restore_queue")).toHaveLength(1);
+		expect(box().value).toBe("看这张图");
+		// 撤回后 agent 空闲：直接发送放回的草稿
+		cmd.mockResolvedValue({});
+		await act(async () => {
+			getThreadStore(A).setState({
+				running: false,
+				queue: { steering: [], followUp: [], liveSteered: 0 },
+			});
+		});
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		const sent = framesOf("prompt");
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.message).toBe("看这张图");
+		expect(sent[0]?.images).toEqual([img]);
+	});
+
+	it("撤回的文本带附件块时，输入区只放回正文，附件按 id 复用线程附件", async () => {
+		const id = "att_01HZZZZZZZZZZZZZZZZZZZZZZ1";
+		listAtt.mockResolvedValue([
+			{
+				id,
+				threadId: A,
+				name: "spec.pdf",
+				mime: "application/pdf",
+				size: 10,
+				sha256: "0".repeat(64),
+				createdAt: 0,
+			} satisfies Attachment,
+		]);
+		cmd.mockResolvedValue({
+			steering: [
+				{
+					text: `看文档\n\n<oryn-attachments>\n- /a/${id}/spec.pdf (application/pdf, 10 bytes)\n</oryn-attachments>`,
+				},
+			],
+			followUp: [],
+		});
+		getThreadStore(A).setState({
+			queue: { steering: ["看文档"], followUp: [], liveSteered: 0 },
+		});
+		wrap(<Composer threadId={A} />);
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Escape" });
+			fireEvent.keyDown(box(), { key: "Escape" });
+		});
+		expect(box().value).toBe("看文档");
+		expect(screen.getByText("spec.pdf")).toBeTruthy();
 	});
 });
 
