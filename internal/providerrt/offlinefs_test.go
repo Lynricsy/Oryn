@@ -419,15 +419,13 @@ func TestOfflineFsDockerBudgets(t *testing.T) {
 	write("cp/_home_user", makeTar(t,
 		tarEntry{name: "user/", typ: tar.TypeDir},
 		tarEntry{name: "user/b.txt", typ: tar.TypeReg, body: "hello world"},
-		tarEntry{name: "user/big.bin", typ: tar.TypeReg, body: strings.Repeat("x", 256<<10)},
+		// 比任何管道缓冲都大（Linux 上限 1 MiB）：读满预算后 docker cp 一定卡在写上，由 Close 结束，不靠缓冲吞下整个流
+		tarEntry{name: "user/big.bin", typ: tar.TypeReg, body: strings.Repeat("x", 4<<20)},
 		tarEntry{name: "user/after.txt", typ: tar.TypeReg, body: "after"},
 	))
 	write("cp/_home_user_b.txt", makeTar(t, tarEntry{name: "b.txt", typ: tar.TypeReg, body: "hello world"}))
 	setTestVar(t, &offlineDockerIndexMaxBytes, 16<<10)
 	setTestVar(t, &offlineReadMaxSkip, 4)
-	// 测的是字节预算与丢弃预算，不是等待时长：假 docker 是 shell 脚本，慢的 CI 机器上建索引会超过默认的 2 秒等待
-	// （run 46238565192 首个 List 得 503 offline_indexing）
-	setTestVar(t, &offlineIndexWait, 30*time.Second)
 	ctx := context.Background()
 	do := func(op apigen.ProviderFsRequestOp, p, rng string) (int, http.Header, string) {
 		req := apigen.ProviderFsRequest{ID: "r1", OrbID: "orb-x", Op: op, Path: &p}
@@ -609,7 +607,9 @@ cp)
   p="${2#*:}"
   if [ -f "$D/slow" ] && [ "$p" = /home/user ]; then while [ -f "$D/slow" ]; do sleep 0.05; done; fi
   f="$D/cp/$(printf %s "$p" | tr / _)"
-  if [ -f "$f" ]; then cat "$f"; exit 0; fi
+  # exec：与真 docker CLI 一样只有一个进程。fork 出的 cat 在 sh 被杀后仍卡在写满的管道上、拿着 stderr，
+  # Wait 等不到 stderr 的 EOF，预算结束的索引永远建不完（dash 下必现，run 46238565192 / 46240468296）
+  if [ -f "$f" ]; then exec cat "$f"; fi
   echo "Error response from daemon: Could not find the file $p in container x" >&2; exit 1;;
 esac
 exit 1
