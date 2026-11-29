@@ -59,10 +59,12 @@ type fsConn struct {
 	once    sync.Once
 }
 
+// close 先硬断整条 SSH 链，再关 SFTP 客户端：sftp.Client.Close 要等读循环退出，
+// 而对端（如子系统进程卡住时的 sshd）可能永不回 CLOSE；传输断开后读端即 EOF，卡住的请求随之出错返回。
 func (fc *fsConn) close() {
 	fc.once.Do(func() {
-		_ = fc.c.Close()
 		fc.up.Close()
+		_ = fc.c.Close()
 	})
 }
 

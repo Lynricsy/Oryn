@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -301,4 +302,131 @@ func TestSftpWatchFrames(t *testing.T) {
 	now = now.Add(3 * time.Minute)
 	w.received(1)
 	require.False(t, w.stuck(now.Add(time.Hour), 2*time.Minute), "全部应答后不算卡住")
+}
+
+// freezeConn 模拟「TCP 仍在、对端不再发出任何 SSH 字节」（链路黑洞，或目标侧 SFTP 子系统卡住、sshd 不回 CLOSE）：
+// 冻结后 Read 一直阻塞到本地 Close；Write 照常成功。
+type freezeConn struct {
+	net.Conn
+	frozen chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *freezeConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.frozen:
+		<-c.closed
+		return 0, net.ErrClosed
+	default:
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *freezeConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+// freezer 是记录所拨连接、可整体冻结的 Config.Dial。
+type freezer struct {
+	mu    sync.Mutex
+	conns []*freezeConn
+}
+
+func (f *freezer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	fc := &freezeConn{Conn: c, frozen: make(chan struct{}), closed: make(chan struct{})}
+	f.mu.Lock()
+	f.conns = append(f.conns, fc)
+	f.mu.Unlock()
+	return fc, nil
+}
+
+// freeze 冻结之后的读：正在读的 goroutine 读完当前这次后，下一次 Read 起阻塞。
+func (f *freezer) freeze() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.conns {
+		select {
+		case <-c.frozen:
+		default:
+			close(c.frozen)
+		}
+	}
+}
+
+// stuckFs 建好缓存的 SFTP 连接并冻结对端，返回一个已发出、永不应答的 Stat。
+func stuckFs(t *testing.T) (*gwEnv, *fsConn, chan error) {
+	t.Helper()
+	fz := &freezer{}
+	e := newGwEnvCfg(t, func(c *Config) { c.Dial = fz.dial }, sshgwtest.Options{})
+	fc, release, err := e.svc.acquire(context.Background(), e.host.ID)
+	require.NoError(t, err)
+	t.Cleanup(release)
+	_, err = fc.c.Getwd()
+	require.NoError(t, err)
+	t.Cleanup(fc.up.Close) // 收尾硬断传输，放走仍卡着的 goroutine
+
+	fz.freeze()
+	// 冻结生效前 mux 读循环可能正阻塞在上一次 Read 里：先发的请求仍可能得到应答，重发直到有一个悬挂。
+	for range 3 {
+		done := make(chan error, 1)
+		go func() { _, err := fc.c.Stat("/"); done <- err }()
+		select {
+		case <-done:
+			continue
+		case <-time.After(500 * time.Millisecond):
+		}
+		fc.watch.mu.Lock()
+		require.Positive(t, fc.watch.pending, "应有一个已发出未应答的请求")
+		fc.watch.mu.Unlock()
+		return e, fc, done
+	}
+	t.Fatal("冻结后请求仍在被应答")
+	return nil, nil, nil
+}
+
+// 卡死回收（reapFs）应在短期限内返回，并让卡在该连接上的请求出错返回，不得拖住维护循环。
+func TestSFTPReapStuckConnReturns(t *testing.T) {
+	e, fc, statDone := stuckFs(t)
+	fc.watch.mu.Lock()
+	fc.watch.since = time.Now().Add(-fsStuckTTL - time.Second)
+	fc.watch.mu.Unlock()
+
+	reapDone := make(chan struct{})
+	go func() { e.svc.reapFs(); close(reapDone) }()
+	select {
+	case <-reapDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reapFs 5 秒内没有返回：卡在 fc.close")
+	}
+	select {
+	case err := <-statDone:
+		require.Error(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("卡死回收之后，卡在该连接上的 Stat 仍未返回")
+	}
+}
+
+// 主机设置变更（invalidate → evictFs → fc.close）遇到卡住的 SFTP 连接时也应及时返回。
+func TestSFTPInvalidateStuckConnReturns(t *testing.T) {
+	e, _, statDone := stuckFs(t)
+	done := make(chan error, 1)
+	go func() { _, err := e.svc.ResetHostKey(context.Background(), e.host.ID); done <- err }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ResetHostKey 5 秒内没有返回：invalidate → evictFs → fc.close 阻塞")
+	}
+	select {
+	case err := <-statDone:
+		require.Error(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("连接失效之后，卡在其上的 Stat 仍未返回")
+	}
 }
