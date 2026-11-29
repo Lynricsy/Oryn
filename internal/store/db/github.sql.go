@@ -2506,6 +2506,39 @@ func (q *Queries) ListThreadIssues(ctx context.Context) ([]ThreadIssue, error) {
 	return items, nil
 }
 
+const listThreadPullReposByNumber = `-- name: ListThreadPullReposByNumber :many
+SELECT repo_id FROM thread_pulls WHERE thread_id = ?1 AND number = ?2 AND unlinked = 0 ORDER BY repo_id
+`
+
+type ListThreadPullReposByNumberParams struct {
+	ThreadID string `json:"threadId"`
+	Number   int64  `json:"number"`
+}
+
+// Repos of a thread's live links with this PR number (the management API addresses links by number only).
+func (q *Queries) ListThreadPullReposByNumber(ctx context.Context, arg ListThreadPullReposByNumberParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadPullReposByNumber, arg.ThreadID, arg.Number)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var repo_id int64
+		if err := rows.Scan(&repo_id); err != nil {
+			return nil, err
+		}
+		items = append(items, repo_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadPullSummaries = `-- name: ListThreadPullSummaries :many
 SELECT tp.thread_id, tp.repo_id, tp.number, tp.listening, gp.repo_full_name, gp.title, gp.state, gp.draft, gp.html_url, gp.checks
 FROM thread_pulls tp

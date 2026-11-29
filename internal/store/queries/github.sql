@@ -475,6 +475,10 @@ WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND unl
 UPDATE thread_pulls SET unlinked = 1
 WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND unlinked = 0;
 
+-- Repos of a thread's live links with this PR number (the management API addresses links by number only).
+-- name: ListThreadPullReposByNumber :many
+SELECT repo_id FROM thread_pulls WHERE thread_id = @thread_id AND number = @number AND unlinked = 0 ORDER BY repo_id;
+
 -- name: SetThreadPullCIRounds :exec
 UPDATE thread_pulls SET ci_rounds = @ci_rounds WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number;
 

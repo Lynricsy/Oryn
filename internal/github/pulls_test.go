@@ -274,6 +274,43 @@ func TestSetPullListeningAndUnlink(t *testing.T) {
 	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, plain, 12).(*Error).Code)
 }
 
+// 出站代理关联的上游 PR（GH1-03）：编号在线程的关联里只有一条时，暂停 / 恢复 / 取消关联按这条关联的仓库定位，
+// 不要求等于线程项目的仓库（项目绑的是 fork 43，PR 在上游 42）；无项目线程同样可用。
+func TestSetPullListeningCrossRepo(t *testing.T) {
+	check := func(t *testing.T, e *testEnv, thr string) {
+		listening := func() bool {
+			rows, err := e.st.Q.ListThreadPulls(e.ctx, thr)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, int64(42), rows[0].RepoID)
+			return rows[0].Listening
+		}
+		require.NoError(t, e.s.SetPullListening(e.ctx, thr, 12, false), "暂停上游 PR")
+		assert.False(t, listening())
+		require.NoError(t, e.s.SetPullListening(e.ctx, thr, 12, true), "恢复上游 PR")
+		assert.True(t, listening())
+		require.NoError(t, e.s.UnlinkPull(e.ctx, thr, 12), "取消关联上游 PR")
+		assert.Empty(t, e.links(thr))
+		assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, thr, 12).(*Error).Code)
+	}
+
+	t.Run("只有上游有这个编号", func(t *testing.T) {
+		e := newUpstreamEnv(t) // 线程项目绑 fork
+		orbID, thr := e.orbWithThread(e.prj, slotUser)
+		e.upstreamPull(orbID, 12)
+		require.Equal(t, []int64{12}, e.links(thr))
+		check(t, e.testEnv, thr)
+	})
+	t.Run("无项目线程", func(t *testing.T) {
+		e := newUpstreamEnv(t)
+		o := e.orb("", slotUser, "")
+		bare := e.bareThread(o.ID)
+		e.upstreamPull(o.ID, 12)
+		require.Equal(t, []int64{12}, e.links(bare))
+		check(t, e.testEnv, bare)
+	})
+}
+
 // M15 3.2：出站代理创建的跨仓库 PR 被关联（GraphQL createPullRequest 与 REST POST …/pulls 两种形态），并登记对象级 watch。
 func TestPullCreatedViaEgressCrossRepo(t *testing.T) {
 	e := newUpstreamEnv(t)
