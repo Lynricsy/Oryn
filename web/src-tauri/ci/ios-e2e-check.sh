@@ -315,19 +315,35 @@ steady_shot() {
 # hold <步骤> <截图名> <x> <y> <宽> <高>（pt）<关闭基线> <打开基线>：测试正按住拖动，连拍到区域停在拖开处——前后两张一致
 # （≤ 0.01，卡片停住了）、与关闭基线不同（确实拖开了）、又不是打开基线（打开 = 已松手吸附）——存成 e2e-<截图名>.png，返回 0。
 # 截图超过按住时长（40 秒 × wait_scale，与测试的按住时长相同）没返回，或已经松手吸附到打开：返回 1，让测试收起后重拖。
+# 两个返回 1 的出口分别写进摘要（截图失败及其耗时 / 判成打开态及差异率，后者留下那张图 e2e-<步骤>-as-open.png）；
+# 每张连拍记一行到 hold-<步骤>.tsv：序号、单张截图秒数、与打开基线 / 上一张 / 关闭基线的差异率。
 # 拖动与吸附都是系统滚动，按住期间出现 sink.show（网页的程序化开合）直接判失败。
 hold() {
-  local step=$1 name=$2 x=$3 y=$4 w=$5 h=$6 closed=$7 opened=$8 n
-  local next="$work/hold-next.png" prev="" end=$((SECONDS + 180 * wait_scale))
+  local step=$1 name=$2 x=$3 y=$4 w=$5 h=$6 closed=$7 opened=$8 n k=0 t s d_open d_prev d_closed
+  local next="$work/hold-next.png" prev="" end=$((SECONDS + 180 * wait_scale)) trace="$out/hold-$1.tsv"
+  printf 'shot\tsecs\td_open\td_prev\td_closed\n' >"$trace"
   n=$(count sink.show)
   while ((SECONDS < end)); do
-    sim_shot "$next" $((40 * wait_scale)) || return 1
+    k=$((k + 1))
+    t=$SECONDS
+    if ! sim_shot "$next" $((40 * wait_scale)); then
+      echo "- ${step}：第 ${k} 张截图失败（$((SECONDS - t)) 秒，见 sim-shot-failures.log），重拖" >>"$summary"
+      return 1
+    fi
+    s=$((SECONDS - t))
     [[ $(count sink.show) == "$n" ]] ||
       fail "$step" "按住拖动期间出现了程序化开合（拖动应是系统滚动）：$(last sink.show)"
-    if at_most "$(rdiff "$next" "$out/e2e-$opened.png" "$x" "$y" "$w" "$h")" 0.01; then return 1; fi
-    if [[ -n $prev ]] &&
-      at_most "$(rdiff "$next" "$prev" "$x" "$y" "$w" "$h")" 0.01 &&
-      ! at_most "$(rdiff "$next" "$out/e2e-$closed.png" "$x" "$y" "$w" "$h")" 0.01; then
+    d_open=$(rdiff "$next" "$out/e2e-$opened.png" "$x" "$y" "$w" "$h")
+    d_closed=$(rdiff "$next" "$out/e2e-$closed.png" "$x" "$y" "$w" "$h")
+    d_prev=-
+    if [[ -n $prev ]]; then d_prev=$(rdiff "$next" "$prev" "$x" "$y" "$w" "$h"); fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$k" "$s" "$d_open" "$d_prev" "$d_closed" >>"$trace"
+    if at_most "$d_open" 0.01; then
+      cp "$next" "$out/e2e-$step-as-open.png"
+      echo "- ${step}：第 ${k} 张（截图 ${s} 秒）与打开基线 ${opened} 差异率 ${d_open}、与关闭基线 ${d_closed}，判为已松手吸附，重拖" >>"$summary"
+      return 1
+    fi
+    if [[ $d_prev != - ]] && at_most "$d_prev" 0.01 && ! at_most "$d_closed" 0.01; then
       mv "$next" "$out/e2e-$name.png"
       return 0
     fi
