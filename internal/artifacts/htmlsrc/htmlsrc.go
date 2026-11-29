@@ -170,7 +170,8 @@ func TextContentRange(src []byte, t Tag) (start, end int, ok bool) {
 }
 
 // PlainText 返回 src[from:from+maxBytes] 里的可见文本：去掉标签（以及 script / style 的内容）、解码实体、
-// 把连续空白折叠成一个空格并去掉首尾空白。窗口截断在标签或多字节字符中间时丢掉残缺的部分。
+// 把文本节点直接拼接（标签处不补空格，与浏览器取元素文本同口径），再把连续空白折叠成一个空格并去掉首尾空白。
+// 窗口截断在标签或多字节字符中间时丢掉残缺的部分。
 func PlainText(src []byte, from, maxBytes int) string {
 	if from < 0 || from >= len(src) || maxBytes <= 0 {
 		return ""
@@ -206,7 +207,6 @@ func PlainText(src []byte, from, maxBytes int) string {
 		case html.TextToken:
 			if skip == "" {
 				b.Write(z.Text())
-				b.WriteByte(' ')
 			}
 		}
 		return true

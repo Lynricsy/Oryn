@@ -378,6 +378,7 @@ func (s *Service) relocate(ctx context.Context, r db.Artifact, ts []CommentThrea
 	head := int(r.Head)
 	type file struct {
 		src []byte
+		sha string
 		ok  bool
 	}
 	files := map[string]file{}
@@ -386,10 +387,10 @@ func (s *Service) relocate(ctx context.Context, r db.Artifact, ts []CommentThrea
 			return f, nil
 		}
 		var f file
-		src, _, err := s.ReadFile(ctx, r.ID, head, path)
+		src, fi, err := s.ReadFile(ctx, r.ID, head, path)
 		switch oe, isOp := AsOpError(err); {
 		case err == nil:
-			f = file{src: src, ok: true}
+			f = file{src: src, sha: fi.Sha256, ok: true}
 		case isOp && oe.Code == CodeNotFound:
 		default:
 			return f, err
@@ -407,8 +408,16 @@ func (s *Service) relocate(ctx context.Context, r db.Artifact, ts []CommentThrea
 		if err != nil {
 			return err
 		}
+		// 锚点所在版本与最新版本里这个文件内容相同（例如只改了 CSS）：偏移照旧有效，只前进版本
+		old, err := s.st.Q.GetArtifactFile(ctx, db.GetArtifactFileParams{ArtifactID: r.ID, N: int64(an.Version), Path: an.Path})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		off, found := 0, false
-		if f.ok && an.Tag != nil {
+		switch {
+		case f.ok && err == nil && old.Sha256 == f.sha:
+			off, found = *an.Offset, true
+		case f.ok && an.Tag != nil:
 			off, found = htmlsrc.FindAnchor(f.src, *an.Tag, an.Text, *an.Offset)
 		}
 		if found {

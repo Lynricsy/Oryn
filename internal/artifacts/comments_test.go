@@ -158,6 +158,43 @@ func TestCommentAnchorRelocate(t *testing.T) {
 	assert.Equal(t, CodeDeleted, codeOf(err))
 }
 
+// HTML 字节不变（只改 CSS）时锚点直接沿用、不被标成丢失（AR1-02）：含内联子元素的段落；
+// 文本在 FindAnchor 窗口之外（前面有大段内联 SVG）的按钮。
+func TestCommentAnchorSurvivesCSSOnlyWrite(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	mkThread(t, e.st, "thr_a", "")
+	icon := `<svg viewBox="0 0 24 24"><path d="` + strings.Repeat("M1 1L2 2", 400) + `"/></svg>`
+	src := "<main><p>Hello <b>world</b>!</p><button>" + icon + "保存</button></main>"
+	a, err := e.s.Create(ctx, CreateParams{Title: "页", ThreadID: "thr_a", Author: Author{ThreadID: "thr_a"},
+		Files: []FileChange{put("index.html", src), put("style.css", "p{}")}})
+	require.NoError(t, err)
+	p, btn := strings.Index(src, "<p>"), strings.Index(src, "<button>")
+	_, err = e.s.Comment(ctx, a.ID, Anchor{Version: 1, Path: "index.html", Offset: new(p), Tag: new("p"), Text: "Hello world!"}, "改一下")
+	require.NoError(t, err)
+	_, err = e.s.Comment(ctx, a.ID, Anchor{Version: 1, Path: "index.html", Offset: new(btn), Tag: new("button"), Text: "保存"}, "按钮太小")
+	require.NoError(t, err)
+
+	// v2、v3 都只改 CSS：锚点版本前进、偏移不变；missing 一旦写回，后续版本会被跳过，所以两次都要验
+	for v, css := range []string{"p{color:red}", "p{color:blue}"} {
+		_, err = e.s.Write(ctx, WriteParams{ID: a.ID, BaseVersion: v + 1, Files: []FileChange{put("style.css", css)}})
+		require.NoError(t, err)
+		head, ts, err := e.s.Threads(ctx, a.ID)
+		require.NoError(t, err)
+		assert.Equal(t, v+2, head)
+		require.Len(t, ts, 2)
+		for _, th := range ts {
+			assert.False(t, th.Anchor.Missing, "HTML 未变，%s 不应丢失", *th.Anchor.Tag)
+			assert.Equal(t, v+2, th.Anchor.Version)
+			want := p
+			if *th.Anchor.Tag == "button" {
+				want = btn
+			}
+			assert.Equal(t, want, *th.Anchor.Offset)
+		}
+	}
+}
+
 // 锚点与正文的校验；整页与脚本生成的元素的锚点；范围之外的 agent 看不到。
 func TestCommentValidation(t *testing.T) {
 	e := newEnv(t)

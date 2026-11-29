@@ -110,6 +110,18 @@ func TestPlainText(t *testing.T) {
 	assert.Equal(t, "", PlainText(src, len(src), 10))
 }
 
+// 文本节点直接拼接、不在标签处补空格，与浏览器 textOf 同口径（AR1-02）。
+func TestPlainTextInlineChildNoExtraSpace(t *testing.T) {
+	src := []byte("<main><p>Hello <b>world</b>!</p><p>a<i>b</i>c</p></main>")
+	assert.Equal(t, "Hello world!abc", PlainText(src, 0, len(src)))
+	off, ok := FindAnchor(src, "p", "Hello world!", 0)
+	require.True(t, ok, "内联子元素后紧跟标点的段落应能重新定位")
+	assert.Equal(t, bytes.Index(src, []byte("<p>")), off)
+	off, ok = FindAnchor(src, "p", "abc", 0)
+	require.True(t, ok)
+	assert.Equal(t, bytes.LastIndex(src, []byte("<p>")), off)
+}
+
 func TestFindAnchor(t *testing.T) {
 	src := []byte("<h2>概览</h2><p>一</p><h2>细节  说明</h2><p>二</p><h2>概览</h2>")
 	first := bytes.Index(src, []byte("<h2>概览"))
