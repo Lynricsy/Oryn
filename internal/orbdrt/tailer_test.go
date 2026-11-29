@@ -1,8 +1,11 @@
 package orbdrt
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,4 +53,36 @@ func TestTailerIdleDoesNoPeriodicFullScan(t *testing.T) {
 		return cp.files[thread1]["S/task-2.jsonl"] != nil
 	}, 10*time.Second, 10*time.Millisecond)
 	assert.Greater(t, th.tail.fullScans.Load(), base)
+}
+
+// F13-02：追补积压（fork 后整文件、重连后从游标续传）按批发 entries.append，控制面每批一个事务、占着唯一的 DB 连接；
+// 单批行数须封顶在约 100 行，让每批事务短到不阻塞其它读写。断言确定的批大小，不测耗时。
+func TestReadBatchCapsLinesPerBatch(t *testing.T) {
+	const total, limit = 1000, 100
+	var b strings.Builder
+	for i := range total {
+		fmt.Fprintf(&b, `{"type":"message","id":"m%d","message":{"role":"user","content":"hi"}}`+"\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "S.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
+	fh, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = fh.Close() })
+	size, err := fh.Seek(0, io.SeekEnd)
+	require.NoError(t, err)
+
+	var off int64
+	batches, lines := 0, 0
+	for off < size {
+		got, end, blocked, err := readBatch(fh, off)
+		require.NoError(t, err)
+		require.Nil(t, blocked)
+		require.NotEmpty(t, got)
+		assert.LessOrEqual(t, len(got), limit, "单批行数超过上限")
+		batches++
+		lines += len(got)
+		off = end
+	}
+	assert.Equal(t, total, lines, "所有行都被读出")
+	assert.Equal(t, total/limit, batches, "1000 行按每批 100 行分批")
 }

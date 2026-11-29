@@ -26,9 +26,10 @@ import (
 )
 
 // entries.append 批次上限：编码后字节与行数。单行超过 maxBatchBytes 时单独成批。
+// 控制面把每批放进一个事务、占着唯一的 DB 连接：行数封顶 100，追补积压时每批事务足够短，不让其它读写排队。
 const (
 	maxBatchBytes = 4 << 20
-	maxBatchLines = 500
+	maxBatchLines = 100
 	// maxEntryLine 是可复制的单行上限（JSON 字符串编码后），取「单独一行成批仍能放进一条 ctl 行」的最大值。
 	// 更长的行无法经 entries.append 送达：复制在该行之前停住，游标不越过它（不丢、不确认），
 	// 并以 notice 帧告知线程（见 appendFrom）。直到该文件被重写（reset）之前，其后的行也不会复制——
