@@ -756,11 +756,12 @@ SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_c
 WHERE orbs.sandbox_network IS NOT NULL
   AND orbs.state NOT IN ('deleting', 'deleted')
   AND orbs.created_at < ?1
-  AND NOT EXISTS (SELECT 1 FROM sandboxes s WHERE s.orb_id = orbs.id AND s.state IN ('creating', 'ready'))
+  AND NOT EXISTS (SELECT 1 FROM sandboxes s WHERE s.orb_id = orbs.id AND s.state IN ('creating', 'ready', 'destroying'))
 ORDER BY orbs.created_at
 `
 
-// M30: sandbox orbs older than @before with no creating / ready sandboxes row (left behind by a crash).
+// M30: sandbox orbs older than @before with no live sandboxes row (left behind by a crash). A 'destroying' row still
+// owns its orb: the sandbox reconcile retries that delete with a persistent backoff.
 func (q *Queries) ListOrphanSandboxOrbs(ctx context.Context, before int64) ([]Orb, error) {
 	rows, err := q.db.QueryContext(ctx, listOrphanSandboxOrbs, before)
 	if err != nil {

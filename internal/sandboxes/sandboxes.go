@@ -115,6 +115,8 @@ type Config struct {
 	CreateTimeout time.Duration
 	// LostAfter 是 provider 在线而沙箱 link 连续不在多久之后按 lost 销毁；默认 2m。
 	LostAfter time.Duration
+	// ProbeTimeout 是一轮对账里空闲探测阶段的总期限；默认 10s。
+	ProbeTimeout time.Duration
 }
 
 // Orbs 是沙箱依赖的 orb 生命周期（*orbs.Service 满足）。
@@ -161,6 +163,9 @@ func New(cfg Config, st *store.Store, o Orbs) *Service {
 	}
 	if cfg.LostAfter <= 0 {
 		cfg.LostAfter = 2 * time.Minute
+	}
+	if cfg.ProbeTimeout <= 0 {
+		cfg.ProbeTimeout = defaultProbeTimeout
 	}
 	s := &Service{
 		cfg: cfg, st: st, orbs: o,

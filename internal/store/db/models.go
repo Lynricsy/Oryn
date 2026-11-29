@@ -1231,25 +1231,27 @@ type Runner struct {
 }
 
 type Sandbox struct {
-	ID             string  `json:"id"`
-	OrbID          string  `json:"orbId"`
-	OwnerOrbID     string  `json:"ownerOrbId"`
-	OwnerThreadID  string  `json:"ownerThreadId"`
-	Backend        string  `json:"backend"`
-	ProviderName   string  `json:"providerName"`
-	Type           string  `json:"type"`
-	CreatedNetwork string  `json:"createdNetwork"`
-	Network        string  `json:"network"`
-	State          string  `json:"state"`
-	IdleSec        int64   `json:"idleSec"`
-	LastActiveAt   int64   `json:"lastActiveAt"`
-	TtlDeadline    *int64  `json:"ttlDeadline"`
-	HardDeadline   int64   `json:"hardDeadline"`
-	CreatedAt      int64   `json:"createdAt"`
-	ReadyAt        *int64  `json:"readyAt"`
-	DestroyedAt    *int64  `json:"destroyedAt"`
-	DestroyReason  *string `json:"destroyReason"`
-	Error          *string `json:"error"`
+	ID              string  `json:"id"`
+	OrbID           string  `json:"orbId"`
+	OwnerOrbID      string  `json:"ownerOrbId"`
+	OwnerThreadID   string  `json:"ownerThreadId"`
+	Backend         string  `json:"backend"`
+	ProviderName    string  `json:"providerName"`
+	Type            string  `json:"type"`
+	CreatedNetwork  string  `json:"createdNetwork"`
+	Network         string  `json:"network"`
+	State           string  `json:"state"`
+	IdleSec         int64   `json:"idleSec"`
+	LastActiveAt    int64   `json:"lastActiveAt"`
+	TtlDeadline     *int64  `json:"ttlDeadline"`
+	HardDeadline    int64   `json:"hardDeadline"`
+	CreatedAt       int64   `json:"createdAt"`
+	ReadyAt         *int64  `json:"readyAt"`
+	DestroyedAt     *int64  `json:"destroyedAt"`
+	DestroyReason   *string `json:"destroyReason"`
+	Error           *string `json:"error"`
+	DestroyAttempts int64   `json:"destroyAttempts"`
+	DestroyRetryAt  *int64  `json:"destroyRetryAt"`
 }
 
 type Schedule struct {

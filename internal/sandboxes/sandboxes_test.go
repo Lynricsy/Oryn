@@ -413,6 +413,11 @@ func TestPick(t *testing.T) {
 	assert.Equal(t, CodeQuotaPerOrb, code, "配额先于选 provider")
 	require.NoError(t, e.s.Destroy(e.ctx, sb.ID))
 	_, code = e.call("create", map[string]any{"network": "none", "backend": "kvm"})
+	assert.Equal(t, CodeQuotaPerOrb, code, "销毁中的沙箱在 provider 确认释放前仍占配额")
+	e.setState(sb.OrbID, orbs.StateDeleted)
+	e.s.Reconcile(e.ctx)
+	require.Equal(t, stateDestroyed, e.row(sb.ID).State)
+	_, code = e.call("create", map[string]any{"network": "none", "backend": "kvm"})
 	assert.Equal(t, CodeNoProvider, code)
 	res, _ := e.call("status", map[string]any{})
 	assert.Equal(t, []string{"docker"}, res.(map[string]any)["backends"])
@@ -472,7 +477,7 @@ func TestCreateFailures(t *testing.T) {
 }
 
 func TestExpiry(t *testing.T) {
-	e := newEnv(t, nil)
+	e := newEnv(t, func(c *Config) { c.Sandbox.MaxPerOrb = 4 }) // 销毁中的沙箱照样占配额
 	jobs := apigen.OrbSandboxJobList{Jobs: []apigen.OrbSandboxJob{}}
 	var jmu sync.Mutex
 	sbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

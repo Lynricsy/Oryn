@@ -10,9 +10,11 @@ import (
 )
 
 const countLiveSandboxes = `-- name: CountLiveSandboxes :one
-SELECT COUNT(*) FROM sandboxes WHERE state IN ('creating', 'ready')
+SELECT COUNT(*) FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying')
 `
 
+// Quota counts include 'destroying': the VM disk, tap and slot are only released once the provider's delete succeeds
+// (the row then turns 'destroyed'), so a sandbox whose cleanup keeps failing still holds its share.
 func (q *Queries) CountLiveSandboxes(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countLiveSandboxes)
 	var count int64
@@ -21,7 +23,7 @@ func (q *Queries) CountLiveSandboxes(ctx context.Context) (int64, error) {
 }
 
 const countLiveSandboxesByOwnerOrb = `-- name: CountLiveSandboxesByOwnerOrb :one
-SELECT COUNT(*) FROM sandboxes WHERE owner_orb_id = ?1 AND state IN ('creating', 'ready')
+SELECT COUNT(*) FROM sandboxes WHERE owner_orb_id = ?1 AND state IN ('creating', 'ready', 'destroying')
 `
 
 func (q *Queries) CountLiveSandboxesByOwnerOrb(ctx context.Context, ownerOrbID string) (int64, error) {
@@ -78,7 +80,7 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) er
 }
 
 const getSandbox = `-- name: GetSandbox :one
-SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error FROM sandboxes WHERE id = ?1
+SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at FROM sandboxes WHERE id = ?1
 `
 
 func (q *Queries) GetSandbox(ctx context.Context, id string) (Sandbox, error) {
@@ -104,12 +106,14 @@ func (q *Queries) GetSandbox(ctx context.Context, id string) (Sandbox, error) {
 		&i.DestroyedAt,
 		&i.DestroyReason,
 		&i.Error,
+		&i.DestroyAttempts,
+		&i.DestroyRetryAt,
 	)
 	return i, err
 }
 
 const getSandboxByOrb = `-- name: GetSandboxByOrb :one
-SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error FROM sandboxes WHERE orb_id = ?1
+SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at FROM sandboxes WHERE orb_id = ?1
 `
 
 func (q *Queries) GetSandboxByOrb(ctx context.Context, orbID string) (Sandbox, error) {
@@ -135,12 +139,14 @@ func (q *Queries) GetSandboxByOrb(ctx context.Context, orbID string) (Sandbox, e
 		&i.DestroyedAt,
 		&i.DestroyReason,
 		&i.Error,
+		&i.DestroyAttempts,
+		&i.DestroyRetryAt,
 	)
 	return i, err
 }
 
 const listLiveSandboxes = `-- name: ListLiveSandboxes :many
-SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying') ORDER BY created_at
+SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying') ORDER BY created_at
 `
 
 func (q *Queries) ListLiveSandboxes(ctx context.Context) ([]Sandbox, error) {
@@ -172,6 +178,8 @@ func (q *Queries) ListLiveSandboxes(ctx context.Context) ([]Sandbox, error) {
 			&i.DestroyedAt,
 			&i.DestroyReason,
 			&i.Error,
+			&i.DestroyAttempts,
+			&i.DestroyRetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -187,7 +195,7 @@ func (q *Queries) ListLiveSandboxes(ctx context.Context) ([]Sandbox, error) {
 }
 
 const listSandboxesByOwnerOrb = `-- name: ListSandboxesByOwnerOrb :many
-SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error FROM sandboxes
+SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at FROM sandboxes
 WHERE owner_orb_id = ?1
   AND (state IN ('creating', 'ready', 'destroying') OR COALESCE(destroyed_at, created_at) >= ?2)
 ORDER BY created_at
@@ -228,6 +236,8 @@ func (q *Queries) ListSandboxesByOwnerOrb(ctx context.Context, arg ListSandboxes
 			&i.DestroyedAt,
 			&i.DestroyReason,
 			&i.Error,
+			&i.DestroyAttempts,
+			&i.DestroyRetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -243,7 +253,7 @@ func (q *Queries) ListSandboxesByOwnerOrb(ctx context.Context, arg ListSandboxes
 }
 
 const listSandboxesByThread = `-- name: ListSandboxesByThread :many
-SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error FROM sandboxes
+SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at FROM sandboxes
 WHERE owner_thread_id = ?1
   AND (state IN ('creating', 'ready', 'destroying') OR COALESCE(destroyed_at, created_at) >= ?2)
 ORDER BY created_at
@@ -283,6 +293,8 @@ func (q *Queries) ListSandboxesByThread(ctx context.Context, arg ListSandboxesBy
 			&i.DestroyedAt,
 			&i.DestroyReason,
 			&i.Error,
+			&i.DestroyAttempts,
+			&i.DestroyRetryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -374,6 +386,22 @@ func (q *Queries) MarkSandboxReady(ctx context.Context, arg MarkSandboxReadyPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const noteSandboxDestroyRetry = `-- name: NoteSandboxDestroyRetry :exec
+UPDATE sandboxes SET destroy_attempts = destroy_attempts + 1, destroy_retry_at = ?1
+WHERE id = ?2 AND state = 'destroying'
+`
+
+type NoteSandboxDestroyRetryParams struct {
+	RetryAt *int64 `json:"retryAt"`
+	ID      string `json:"id"`
+}
+
+// Records one more retry of a failed sandbox orb delete and when the next one may run (persistent backoff).
+func (q *Queries) NoteSandboxDestroyRetry(ctx context.Context, arg NoteSandboxDestroyRetryParams) error {
+	_, err := q.db.ExecContext(ctx, noteSandboxDestroyRetry, arg.RetryAt, arg.ID)
+	return err
 }
 
 const setSandboxNetwork = `-- name: SetSandboxNetwork :exec

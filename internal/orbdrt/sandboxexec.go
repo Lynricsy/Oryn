@@ -3,6 +3,7 @@ package orbdrt
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,8 +104,13 @@ func (r *Runtime) handleSandboxExec(w http.ResponseWriter, req *http.Request) {
 	r.runExecNDJSON(w, req, dir, body.Command, body.Env, timeout)
 }
 
-func (r *Runtime) handleSandboxJobs(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, apigen.OrbSandboxJobList{Jobs: r.sbxJobs.list()})
+func (r *Runtime) handleSandboxJobs(w http.ResponseWriter, req *http.Request) {
+	jobs := r.sbxJobs.list()
+	// state=<状态> 只回该状态的作业：控制面的空闲回收只问「有没有在跑的」，不必每轮拉完整历史与命令行
+	if st := req.URL.Query().Get("state"); st != "" {
+		jobs = slices.DeleteFunc(jobs, func(j apigen.OrbSandboxJob) bool { return string(j.State) != st })
+	}
+	writeJSON(w, http.StatusOK, apigen.OrbSandboxJobList{Jobs: jobs})
 }
 
 func (r *Runtime) handleSandboxJobLog(w http.ResponseWriter, req *http.Request) {

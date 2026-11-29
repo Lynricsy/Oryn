@@ -28,11 +28,13 @@ ORDER BY created_at;
 -- name: ListLiveSandboxes :many
 SELECT * FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying') ORDER BY created_at;
 
+-- Quota counts include 'destroying': the VM disk, tap and slot are only released once the provider's delete succeeds
+-- (the row then turns 'destroyed'), so a sandbox whose cleanup keeps failing still holds its share.
 -- name: CountLiveSandboxes :one
-SELECT COUNT(*) FROM sandboxes WHERE state IN ('creating', 'ready');
+SELECT COUNT(*) FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying');
 
 -- name: CountLiveSandboxesByOwnerOrb :one
-SELECT COUNT(*) FROM sandboxes WHERE owner_orb_id = @owner_orb_id AND state IN ('creating', 'ready');
+SELECT COUNT(*) FROM sandboxes WHERE owner_orb_id = @owner_orb_id AND state IN ('creating', 'ready', 'destroying');
 
 -- name: MarkSandboxReady :execrows
 UPDATE sandboxes SET state = 'ready', ready_at = @now, last_active_at = @now
@@ -61,3 +63,8 @@ UPDATE sandboxes SET ttl_deadline = sqlc.narg(ttl_deadline) WHERE id = @id;
 
 -- name: TrimSandboxes :execrows
 DELETE FROM sandboxes WHERE state IN ('destroyed', 'failed') AND destroyed_at < @before;
+
+-- Records one more retry of a failed sandbox orb delete and when the next one may run (persistent backoff).
+-- name: NoteSandboxDestroyRetry :exec
+UPDATE sandboxes SET destroy_attempts = destroy_attempts + 1, destroy_retry_at = @retry_at
+WHERE id = @id AND state = 'destroying';
