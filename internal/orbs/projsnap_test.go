@@ -656,7 +656,7 @@ func TestSnapshotQuotaKeepsNewWhenOldPinned(t *testing.T) {
 	assert.Equal(t, SnapshotReady, e.snapshot(b.ID).State)
 }
 
-// 回收器：building 残留超过 15 分钟 → 删行并入队清理；退役快照的回收任务失败后 10 分钟内不重复入队。
+// 回收器：building 残留超过 15 分钟 → 作废并入队清理，删除成功后才删行；退役快照的回收任务失败后 10 分钟内不重复入队。
 func TestSweepSnapshots(t *testing.T) {
 	e := newM11Env(t, nil, false, nil)
 	ctx := context.Background()
@@ -669,12 +669,13 @@ func TestSweepSnapshots(t *testing.T) {
 	require.NoError(t, err, "15 分钟内的 building 不动")
 	e.skew.Store(int64(16 * time.Minute))
 	e.svc.sweepSnapshots(ctx)
-	_, err = e.st.Q.GetProjectSnapshot(ctx, stale)
-	require.Error(t, err)
+	// 跟踪行保留到 delete_snapshot 成功（B4）：镜像删掉之后行才消失
 	require.Eventually(t, func() bool {
 		e.drv.mu.Lock()
-		defer e.drv.mu.Unlock()
-		return slices.Contains(e.drv.deletedSnaps, stale)
+		deleted := slices.Contains(e.drv.deletedSnaps, stale)
+		e.drv.mu.Unlock()
+		_, err := e.st.Q.GetProjectSnapshot(ctx, stale)
+		return deleted && err != nil
 	}, 5*time.Second, 20*time.Millisecond)
 
 	// 退役快照：入队一次后，任务在途时不重复入队
