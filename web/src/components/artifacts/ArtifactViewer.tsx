@@ -415,8 +415,9 @@ export function ArtifactViewer({
 		// 定位应答不是新的选择
 		if (msg.located) return;
 		setSelection(msg.selection);
-		const path = msg.selection?.path || pagePath;
-		if (msg.selection) setPagePath(path);
+		// 整页点击没有 selection，路径取运行时报来的当前文档
+		const path = msg.selection?.path || msg.path || pagePath;
+		setPagePath(path);
 		if (activeMode !== "comment" || !msg.at) return;
 		const frame = frameBoxRef.current
 			?.querySelector("iframe")

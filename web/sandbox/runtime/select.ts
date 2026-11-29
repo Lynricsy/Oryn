@@ -340,7 +340,13 @@ export function installSelection(
 		if (!allowPick(now())) return;
 		const el = resolve(target);
 		select(el);
-		send({ kind: "select", selection: el ? describe(el) : null, at: { x, y } });
+		// 整页点击（`selection: null`）也带上当前文档路径：帧内跳到子页后父页面靠它给整页建锚点
+		send({
+			kind: "select",
+			selection: el ? describe(el) : null,
+			at: { x, y },
+			path: config.path,
+		});
 	};
 
 	const takeSnapshot = (el: Element) => {

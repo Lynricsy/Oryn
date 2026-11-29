@@ -44,6 +44,8 @@ let detail: Response | (() => Response);
 let opened: string[];
 // 能力里的 `office.edit`（配置了 Office 引擎）
 let officeEdit: boolean;
+// 提交评论时 POST 的锚点
+let postedAnchors: { path: string }[];
 
 function wrap(node: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -56,6 +58,7 @@ function wrap(node: ReactNode) {
 
 beforeEach(() => {
 	opened = [];
+	postedAnchors = [];
 	officeEdit = false;
 	detail = () =>
 		Response.json({
@@ -129,6 +132,14 @@ beforeEach(() => {
 					},
 					{ status: 201 },
 				);
+			if (
+				path === `/api/v1/artifacts/${ID}/comments` &&
+				req.method === "POST"
+			) {
+				const sent: { anchor: { path: string } } = await req.json();
+				postedAnchors.push(sent.anchor);
+				return new Response(null, { status: 500 });
+			}
 			return new Response(null, { status: 204 });
 		}),
 	);
@@ -144,6 +155,104 @@ afterEach(() => {
 });
 
 describe("ArtifactViewer", () => {
+	describe("帧内跳到子页后的整页评论（WR1-08）", () => {
+		// 挂载网页 artifact、进入评论模式；返回以帧的身份发消息的函数
+		async function mountInComment() {
+			wrap(<ArtifactViewer artifactId={ID} variant="page" />);
+			const frame = (await screen.findByTestId(
+				"artifact-frame",
+			)) as HTMLIFrameElement;
+			await act(async () => {});
+			const post = vi.fn();
+			vi.spyOn(frame.contentWindow as Window, "postMessage").mockImplementation(
+				post,
+			);
+			act(() => {
+				frame.dispatchEvent(new Event("load"));
+			});
+			const channel = String(
+				(
+					post.mock.calls.map((c) => c[0]) as {
+						kind: string;
+						channel: string;
+					}[]
+				).find((m) => m.kind === "hello")?.channel,
+			);
+			fireEvent.click(screen.getByTestId("artifact-mode-comment"));
+			const fromPage = (data: Record<string, unknown>) =>
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", {
+							data: { v: 1, channel, ...data },
+							source: frame.contentWindow,
+						}),
+					);
+				});
+			return { frame, fromPage };
+		}
+
+		// 在弹出的评论框里写一句并提交，返回 POST 的锚点路径
+		async function submitComment(): Promise<string | undefined> {
+			const box = await screen.findByTestId("comment-box");
+			fireEvent.change(within(box).getByRole("textbox"), {
+				target: { value: "这里" },
+			});
+			fireEvent.click(within(box).getByTestId("comment-submit"));
+			await waitFor(() => expect(postedAnchors.length).toBeGreaterThan(0));
+			return postedAnchors.at(-1)?.path;
+		}
+
+		it("进入子页后直接点空白处：整页锚点的 path 是运行时报来的子页", async () => {
+			const { fromPage } = await mountInComment();
+			fromPage({
+				kind: "select",
+				selection: null,
+				at: { x: 10, y: 10 },
+				path: "sub.html",
+			});
+			expect(await submitComment()).toBe("sub.html");
+		});
+
+		it("先在子页选过元素、再回到入口点空白处：整页锚点不沿用子页路径", async () => {
+			const { frame, fromPage } = await mountInComment();
+			fromPage({
+				kind: "select",
+				selection: {
+					path: "sub.html",
+					src: 12,
+					tag: "h1",
+					text: "子页标题",
+					textOnly: true,
+					style: {
+						color: "#18181b",
+						"background-color": "#00000000",
+						"font-size": "28px",
+						"font-weight": "700",
+						"text-align": "left",
+						padding: "0px",
+						"border-radius": "0px",
+					},
+				},
+				at: { x: 5, y: 5 },
+			});
+			// 帧内跳回 index.html（iframe 重新 load），关掉评论框后点空白处
+			fireEvent.keyDown(
+				within(await screen.findByTestId("comment-box")).getByRole("textbox"),
+				{ key: "Escape" },
+			);
+			act(() => {
+				frame.dispatchEvent(new Event("load"));
+			});
+			fromPage({
+				kind: "select",
+				selection: null,
+				at: { x: 10, y: 10 },
+				path: "index.html",
+			});
+			expect(await submitComment()).toBe("index.html");
+		});
+	});
+
 	it("顶栏显示标题与版本胶囊；挂载时观看、卸载时取消", async () => {
 		const unwatch = vi.fn();
 		const watch = vi

@@ -168,6 +168,18 @@ describe("选择与评论模式", () => {
 		]);
 	});
 
+	it("子页上点空白处：整页的 select 带上当前文档的路径", () => {
+		const { page, posted, deliver, click } = setup({
+			...CONFIG,
+			path: "sub/page.html",
+		});
+		deliver({ kind: "select-mode", mode: "comment", accent: "" });
+		click(page.document.body, 5, 6);
+		expect(selects(posted)).toMatchObject([
+			{ selection: null, at: { x: 5, y: 6 }, path: "sub/page.html" },
+		]);
+	});
+
 	it("preview-style 只收合规的值，preview-reset 还原", () => {
 		const { deliver, el, click } = setup();
 		deliver({ kind: "select-mode", mode: "select", accent: "" });
@@ -458,5 +470,17 @@ describe("选择类消息的协议", () => {
 		expect(
 			parsePageMessage({ ...env, kind: "select", selection: null, extra: 1 }),
 		).toEqual({ ...env, kind: "select", selection: null });
+		// 当前文档路径：字符串保留，别的类型整条丢弃
+		expect(
+			parsePageMessage({
+				...env,
+				kind: "select",
+				selection: null,
+				path: "sub.html",
+			}),
+		).toEqual({ ...env, kind: "select", selection: null, path: "sub.html" });
+		expect(
+			parsePageMessage({ ...env, kind: "select", selection: null, path: 1 }),
+		).toBeNull();
 	});
 });

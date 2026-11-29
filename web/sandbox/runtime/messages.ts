@@ -181,12 +181,16 @@ export type PageMessage = Envelope &
 				anchor: ViewerAnchor | null;
 				at: { x: number; y: number };
 		  }
-		/** 选中变化或回应 `select-source` / `select-locate`；`at` 是点击处的视口坐标。 */
+		/**
+		 * 选中变化或回应 `select-source` / `select-locate`；`at` 是点击处的视口坐标。`path` 是页面当前文档的路径
+		 * （点选时带上，整页点击 `selection: null` 也有；父页面按它给整页建锚点）。
+		 */
 		| {
 				kind: "select";
 				selection: PageSelection | null;
 				at?: { x: number; y: number };
 				located?: { src: number; box: Box | null };
+				path?: string;
 		  }
 	);
 
@@ -466,6 +470,10 @@ function parseSelect(head: Envelope, m: Checked): PageMessage | null {
 		kind: "select",
 		selection,
 	};
+	if (m.path !== undefined) {
+		if (typeof m.path !== "string") return null;
+		msg.path = m.path;
+	}
 	if (m.at !== undefined) {
 		const at = m.at;
 		if (!isFields(at) || !isCoord(at.x) || !isCoord(at.y)) return null;
