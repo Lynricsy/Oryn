@@ -26,7 +26,8 @@ export function ClipboardBody({
 	disabled = false,
 }: {
 	remoteText: string | null;
-	onSend: (text: string) => void;
+	/** 返回是否真的发出；false 时不提示「已发送」 */
+	onSend: (text: string) => boolean;
 	disabled?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -81,8 +82,7 @@ export function ClipboardBody({
 						icon="send"
 						disabled={disabled || !draft}
 						onClick={() => {
-							onSend(draft);
-							setSent(true);
+							setSent(onSend(draft));
 						}}
 					>
 						{t("deskPanel.clip.send")}
@@ -99,7 +99,7 @@ export function ClipboardBody({
 /** 剪贴板按钮 + 弹层。 */
 export function ClipboardPopover(props: {
 	remoteText: string | null;
-	onSend: (text: string) => void;
+	onSend: (text: string) => boolean;
 	disabled?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();

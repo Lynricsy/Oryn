@@ -29,7 +29,7 @@ afterEach(() => {
 
 describe("ClipboardBody", () => {
 	it("发送到桌面：把文本框内容交给 onSend 并提示去桌面粘贴", () => {
-		const onSend = vi.fn();
+		const onSend = vi.fn(() => true);
 		render(<ClipboardBody remoteText={null} onSend={onSend} />);
 		const send = screen.getByRole("button", {
 			name: i18n.t("deskPanel.clip.send"),
@@ -42,6 +42,22 @@ describe("ClipboardBody", () => {
 		fireEvent.click(send);
 		expect(onSend).toHaveBeenCalledWith("发往桌面-1");
 		expect(screen.getByText(i18n.t("deskPanel.clip.sent"))).toBeInTheDocument();
+	});
+
+	it("会话没有发出（只看模式下 noVNC 会丢弃剪贴板写入）时不显示「已发送」", () => {
+		const onSend = vi.fn(() => false);
+		render(<ClipboardBody remoteText="桌面旧内容" onSend={onSend} />);
+		fireEvent.change(
+			screen.getByRole("textbox", { name: i18n.t("deskPanel.clip.toDesktop") }),
+			{ target: { value: "新内容" } },
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("deskPanel.clip.send") }),
+		);
+		expect(onSend).toHaveBeenCalledWith("新内容");
+		expect(screen.getByRole("status")).not.toHaveTextContent(
+			i18n.t("deskPanel.clip.sent"),
+		);
 	});
 
 	it("显示最近一次桌面剪贴板内容，只有点「复制到本机」才写本机剪贴板；没有内容时给说明", async () => {

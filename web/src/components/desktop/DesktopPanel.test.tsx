@@ -953,6 +953,29 @@ describe("DesktopPanel 剪贴板", () => {
 		paste(s.canvas, "本机文本");
 		expect(s.paste).not.toHaveBeenCalled();
 	});
+
+	it("仅观看时弹层的「发送到桌面」不可用，不谎报已发送", () => {
+		uiStore.setState({ desktopControl: false });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("deskPanel.clip.title") }),
+		);
+		fireEvent.change(
+			screen.getByRole("textbox", { name: i18n.t("deskPanel.clip.toDesktop") }),
+			{ target: { value: "本机文本" } },
+		);
+		const send = screen.getByRole("button", {
+			name: i18n.t("deskPanel.clip.send"),
+		});
+		expect(send).toBeDisabled();
+		fireEvent.click(send);
+		expect(last().paste).not.toHaveBeenCalled();
+		expect(
+			screen.queryByText(i18n.t("deskPanel.clip.sent")),
+		).not.toBeInTheDocument();
+	});
 });
 
 /** noVNC 1.7 的 core/util/events.js（包的 exports 只开放 core/rfb.js，按文件路径加载真实实现）。 */

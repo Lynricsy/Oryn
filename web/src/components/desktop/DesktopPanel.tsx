@@ -808,8 +808,8 @@ function DesktopView({
 				/>
 				<ClipboardPopover
 					remoteText={remoteClip}
-					disabled={shownStatus !== "connected"}
-					onSend={(text) => sessionRef.current?.paste(text)}
+					disabled={shownStatus !== "connected" || !control}
+					onSend={(text) => sessionRef.current?.paste(text) ?? false}
 				/>
 				{coarse && (
 					<IconButton

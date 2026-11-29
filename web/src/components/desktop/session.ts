@@ -15,7 +15,8 @@ export type DesktopStatus = "connecting" | "connected" | "closed";
 export interface DesktopSession {
 	setViewOnly(v: boolean): void;
 	setScale(mode: DesktopScale): void;
-	paste(text: string): void;
+	/** 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false */
+	paste(text: string): boolean;
 	/** `down` 省略 = 按下再抬起 */
 	sendKey(keysym: number, down?: boolean): void;
 	focus(): void;
@@ -104,7 +105,9 @@ export function openDesktopSession(
 			if (rfb) applyScale(rfb, mode);
 		},
 		paste(text) {
-			rfb?.clipboardPasteFrom(text);
+			if (!rfb || viewOnly) return false;
+			rfb.clipboardPasteFrom(text);
+			return true;
 		},
 		sendKey(keysym, down) {
 			if (!rfb || viewOnly) return;
@@ -205,7 +208,9 @@ function mockSession(
 	return {
 		setViewOnly() {},
 		setScale() {},
-		paste() {},
+		paste() {
+			return true;
+		},
 		sendKey() {},
 		focus() {
 			canvas.focus();

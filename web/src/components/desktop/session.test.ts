@@ -159,6 +159,15 @@ describe("openDesktopSession", () => {
 		expect(rfb.sendKey).toHaveBeenCalledTimes(2);
 	});
 
+	it("只看时 paste 不交给 RFB 并返回 false（noVNC 只看会话会静默丢弃剪贴板写入）", async () => {
+		const { s, rfb } = await connected();
+		expect(s.paste("控制中")).toBe(true);
+		s.setViewOnly(true);
+		expect(s.paste("只看中")).toBe(false);
+		expect(rfb.clipboardPasteFrom).toHaveBeenCalledTimes(1);
+		expect(rfb.clipboardPasteFrom).not.toHaveBeenCalledWith("只看中");
+	});
+
 	it("剪贴板事件转成 onClipboard；断开带上 WebSocket 的关闭码", async () => {
 		const { onClipboard, onStatus, rfb, ws } = await connected();
 		rfb.dispatchEvent(
