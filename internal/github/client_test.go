@@ -48,6 +48,9 @@ type stubThreads struct {
 	published []string
 	shipped   map[string]int64
 	aborted   []string
+	// holdAcks 为真时 Deliver 不应答，ack 存进 acks（模拟 agent 尚未接受、消息只在线程服务内存队列里）。
+	holdAcks bool
+	acks     []func(error)
 }
 
 func (t *stubThreads) Create(_ context.Context, p threads.CreateParams) (apigen.Thread, error) {
@@ -57,10 +60,18 @@ func (t *stubThreads) Create(_ context.Context, p threads.CreateParams) (apigen.
 	return apigen.Thread{}, nil
 }
 
-func (t *stubThreads) Deliver(_ context.Context, threadID string, m threads.AutoMessage, _ func(error)) (func() bool, error) {
+// Deliver 记下消息；默认立即以 agent 接受应答 ack，holdAcks 为真时把 ack 留在 acks 里由用例决定何时应答。
+func (t *stubThreads) Deliver(_ context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.delivered = append(t.delivered, threadID+"\n"+m.Text)
+	hold := t.holdAcks
+	if hold && ack != nil {
+		t.acks = append(t.acks, ack)
+	}
+	t.mu.Unlock()
+	if !hold && ack != nil {
+		ack(nil)
+	}
 	return func() bool { return false }, nil
 }
 

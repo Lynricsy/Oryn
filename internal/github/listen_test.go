@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -350,6 +351,50 @@ func TestFlushDeliverErrors(t *testing.T) {
 	ft.err = nil
 	e.s.flush(e.ctx)
 	assert.Len(t, e.delivered(), 1)
+}
+
+// GH1-02：线程服务受理（Deliver 返回 nil）只表示消息进了内存队列；agent 接受前回流不得标为已投递，否则此刻重启
+// 控制面，评论既不在线程里也不再是待投，永久丢失。等应答期间下一轮 flush 不重复投递；拒收后下一轮重投，接受后才结算。
+func TestFlushAcksOnlyAfterAgentAccepts(t *testing.T) {
+	e := newListenEnv(t)
+	e.th.mu.Lock()
+	e.th.holdAcks = true
+	e.th.mu.Unlock()
+	pending := func() int {
+		t.Helper()
+		rows, err := e.st.Q.ListPendingGithubOutboxByKey(e.ctx, db.ListPendingGithubOutboxByKeyParams{ThreadID: e.thr, RepoID: 42, Number: 12})
+		require.NoError(t, err)
+		return len(rows)
+	}
+	takeAck := func() func(error) {
+		t.Helper()
+		e.th.mu.Lock()
+		defer e.th.mu.Unlock()
+		require.Len(t, e.th.acks, 1)
+		ack := e.th.acks[0]
+		e.th.acks = nil
+		return ack
+	}
+	g := e.deliver("pull_request_review", reviewEvent(12, "alice", "changes_requested", "Please fix the redirect."))
+	require.Equal(t, "handled", e.delivery(g).Outcome)
+	e.clock.Add(16 * time.Second)
+	e.s.flush(e.ctx)
+	require.Len(t, e.delivered(), 1)
+	// 「重启后」能看到的只有库：agent 还没接受，回流应仍是待投
+	assert.Equal(t, 1, pending(), "agent 尚未接受时回流已被确认，重启后不可恢复")
+
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 1, "等应答期间不重复投递")
+
+	takeAck()(errors.New("agent exited"))
+	assert.Equal(t, 1, pending(), "拒收：留作待投")
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 2, "拒收后下一轮重投")
+
+	takeAck()(nil)
+	assert.Zero(t, pending(), "agent 接受后标为已投递")
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 2)
 }
 
 func TestIssueCommentOnIssueLink(t *testing.T) {
