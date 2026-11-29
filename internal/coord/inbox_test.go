@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
@@ -149,6 +151,67 @@ func TestInboxHostUnavailableKeepsPending(t *testing.T) {
 		t.Fatalf("过期的收件不应投递：%s", got)
 	default:
 	}
+}
+
+// tsMsg 是一条带条目时间（毫秒）的消息。
+type tsMsg struct {
+	role, text string
+	ts         int64
+}
+
+// appendMsgs 在线程活动分支的 parent 之后按序追加带时间的消息条目并把叶子移到最后一条，返回新叶子。
+func (e *env) appendMsgs(threadID, parent string, msgs ...tsMsg) string {
+	e.t.Helper()
+	for _, m := range msgs {
+		eid := ids.New("e")
+		var pp *string
+		if parent != "" {
+			pp = new(parent)
+		}
+		_, err := e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: threadID, File: "s.jsonl", EntryID: eid, ParentID: pp, Type: "message",
+			Ts: new(m.ts), Payload: msgPayload(eid, parent, m.role, m.text)})
+		require.NoError(e.t, err)
+		parent = eid
+	}
+	require.NoError(e.t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: &parent, ID: threadID}))
+	return parent
+}
+
+// CO2-05：同一 GitHub 触发线程承载多个回合。收件正文为空时按转录只补交出的那个回合的回复：回合 B 在产生任何助手文字前
+// 失败时不得借用更早回合 A 的回复；合并等待期间线程里新开的回合 C 的回复也不得填进 B 的结果。
+func TestInboxReplyFromHandedOffTurnOnly(t *testing.T) {
+	e, fa, sent := inboxEnv(t)
+	now := e.clk.Now().UnixMilli()
+	turnA := []tsMsg{
+		{"user", "[GitHub] issue #1 opened: please triage", now - 60_000},
+		{"assistant", "MARKER-TURN-A: labelled as bug, assigned to alice", now - 50_000},
+	}
+	// 线程 1：回合 B 只有一条没有文本的 assistant 消息（provider 失败）
+	failed := e.workRow()
+	e.appendMsgs(failed, "", append(turnA,
+		tsMsg{"user", "[GitHub] issue #1 comment: please also fix it", now - 20_000},
+		tsMsg{"assistant", "", now - 10_000})...)
+	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "trigger", SourceID: "ght_1", SourceName: "triage", ThreadID: failed,
+		Outcome: "failed", Error: "provider request failed"})
+	// 线程 2：回合 B 有回复，但没看到 agent_end（正文为空）；交出之后线程里又开了回合 C
+	later := e.workRow()
+	leaf := e.appendMsgs(later, "", append(turnA,
+		tsMsg{"user", "[GitHub] issue #1 comment: please also fix it", now - 20_000},
+		tsMsg{"assistant", "MARKER-TURN-B: fixed in #2", now - 10_000})...)
+	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "trigger", SourceID: "ght_1", SourceName: "triage", ThreadID: later,
+		Outcome: "failed", Error: "agent_exited"})
+	e.appendMsgs(later, leaf,
+		tsMsg{"user", "[GitHub] issue #1 comment: thanks", now + 5_000},
+		tsMsg{"assistant", "MARKER-TURN-C: you're welcome", now + 6_000})
+
+	require.True(t, fa.fireInbox())
+	items := inboxItems(t, <-sent)
+	require.Len(t, items, 2)
+	assert.Equal(t, failed, items[0].ThreadID)
+	assert.Empty(t, items[0].Reply, "失败回合 B 的结果借用了回合 A 的回复")
+	assert.Equal(t, "provider request failed", items[0].Error)
+	assert.Equal(t, later, items[1].ThreadID)
+	assert.Equal(t, "MARKER-TURN-B: fixed in #2", items[1].Reply, "只补交出回合的回复，不取之后回合 C 的")
 }
 
 // CO1-02：主线 agent 尚未接受（agent.start 未应答，自动消息只在线程服务的内存队列里）时，收件不得已被标为已投递；

@@ -123,6 +123,31 @@ func (s *Service) lastAssistantText(ctx context.Context, t db.Thread, maxRunes i
 	return "", nil
 }
 
+// turnReplyText 返回活动分支上截至 cutoff（毫秒）的最后一个回合的回复：最后一条 user 消息之后最后一条有文本的 assistant
+// 消息，截到 maxRunes 个字符。该回合没有文本时为空，不向更早的回合取；条目时间晚于 cutoff 的（之后的回合）跳过，没有
+// 时间的条目算在内。
+func (s *Service) turnReplyText(ctx context.Context, t db.Thread, cutoff int64, maxRunes int) (string, error) {
+	branch, err := s.activeBranch(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	for i := len(branch) - 1; i >= 0; i-- {
+		e := branch[i]
+		if e.TS != nil && *e.TS > cutoff {
+			continue
+		}
+		m, ok := transcript.ParseMessage(e)
+		switch {
+		case !ok:
+		case m.Role == "user":
+			return "", nil
+		case m.Role == "assistant" && strings.TrimSpace(m.Text) != "":
+			return truncRunes(m.Text, maxRunes), nil
+		}
+	}
+	return "", nil
+}
+
 // wrapUntrusted 用 <untrusted-thread-content> 包住来自其它线程的内容（C9.1）：v 一律经 json.Marshal 编成一行 JSON——
 // Go 默认把 `<` `>` `&` 写成 \u003c 等，内容里无法伪造结束标签。threadID 为空时开标签不带 thread 属性。
 func wrapUntrusted(threadID string, v any) string {

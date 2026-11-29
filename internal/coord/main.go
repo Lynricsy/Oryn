@@ -513,8 +513,9 @@ func (s *Service) automationText(ctx context.Context, rows []db.AssistantInbox) 
 		if t, err := s.st.Q.GetThread(ctx, r.ThreadID); err == nil {
 			it.Title = t.Title
 			if it.Reply == "" {
-				// 回合结束时没拿到回复文本（控制面重启、没看到 agent_end）：按转录补
-				it.Reply, _ = s.lastAssistantText(ctx, t, inboxReplyMax)
+				// 回合结束时没拿到回复文本（没看到 agent_end）：按转录补本回合的回复。只取收件时刻之前最后一条 user 消息
+				// 之后的文本，不借同一线程更早回合（或合并等待期间新回合）的回复；本回合没有文本就留空
+				it.Reply, _ = s.turnReplyText(ctx, t, r.CreatedAt, inboxReplyMax)
 			}
 		}
 		items = append(items, it)
