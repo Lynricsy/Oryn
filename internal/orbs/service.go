@@ -694,9 +694,20 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 // Defaults 返回配置的 orb_defaults（客户端据此预先显示新 orb 的落点，解析顺序见 resolveTarget）。
 func (s *Service) Defaults() config.OrbDefaults { return s.cfg.Defaults }
 
-// resolveProvider 按「显式 → 项目默认 → orb_defaults → 源 orb → 唯一 provider」确定 provider。
+// resolveProvider 按「显式 → 源 orb → 项目默认 → orb_defaults → 唯一 provider」确定 provider。
+// 源 orb 先于默认值：快照只在源 provider 上，副本只能在那里起。
 // 内置的 @host 只给协调 orb 用：显式指定它一律拒绝，「唯一 provider」回退也不计入它。
 func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Project, src *db.Orb) (db.Provider, error) {
+	if name == "" && src != nil {
+		p, err := s.st.Q.GetProvider(ctx, src.ProviderID)
+		if err == nil && p.Driver == HostDriver {
+			return db.Provider{}, fmt.Errorf("%w: provider %q is reserved", ErrNoProvider, HostProviderName)
+		}
+		if err == nil && p.Driver == DriverRunner {
+			return db.Provider{}, fmt.Errorf("%w: %w", ErrNoProvider, ErrRunnerUnsupported)
+		}
+		return p, err
+	}
 	if name == "" && prj != nil && prj.DefaultProvider != nil {
 		name = *prj.DefaultProvider
 	}
@@ -714,16 +725,6 @@ func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Proj
 		}
 		if err == nil && p.DisabledAt != nil {
 			return p, fmt.Errorf("%w: provider %q 已停用", ErrNoProvider, name)
-		}
-		return p, err
-	}
-	if src != nil {
-		p, err := s.st.Q.GetProvider(ctx, src.ProviderID)
-		if err == nil && p.Driver == HostDriver {
-			return db.Provider{}, fmt.Errorf("%w: provider %q is reserved", ErrNoProvider, HostProviderName)
-		}
-		if err == nil && p.Driver == DriverRunner {
-			return db.Provider{}, fmt.Errorf("%w: %w", ErrNoProvider, ErrRunnerUnsupported)
 		}
 		return p, err
 	}
