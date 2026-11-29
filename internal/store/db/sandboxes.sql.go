@@ -33,6 +33,19 @@ func (q *Queries) CountLiveSandboxesByOwnerOrb(ctx context.Context, ownerOrbID s
 	return count, err
 }
 
+const countPendingSandboxNetworkJobs = `-- name: CountPendingSandboxNetworkJobs :one
+SELECT COUNT(*) FROM jobs WHERE orb_id = CAST(?1 AS TEXT) AND op = 'set_network' AND state IN ('queued', 'claimed')
+`
+
+// A set_network job of the orb still queued or running: the network is about to change, so a request must not
+// treat the current value as already in effect.
+func (q *Queries) CountPendingSandboxNetworkJobs(ctx context.Context, orbID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingSandboxNetworkJobs, orbID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createSandbox = `-- name: CreateSandbox :exec
 
 INSERT INTO sandboxes (id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type,
@@ -405,16 +418,23 @@ func (q *Queries) NoteSandboxDestroyRetry(ctx context.Context, arg NoteSandboxDe
 }
 
 const setSandboxNetwork = `-- name: SetSandboxNetwork :exec
-UPDATE sandboxes SET network = ?1 WHERE id = ?2
+UPDATE sandboxes SET network = COALESCE((
+    SELECT json_extract(j.params, '$.network') FROM jobs j
+    WHERE j.orb_id = sandboxes.orb_id AND j.op = 'set_network' AND j.state = 'succeeded'
+    ORDER BY j.created_at DESC, j.id DESC LIMIT 1), CAST(?1 AS TEXT))
+WHERE sandboxes.orb_id = CAST(?2 AS TEXT)
 `
 
 type SetSandboxNetworkParams struct {
 	Network string `json:"network"`
-	ID      string `json:"id"`
+	OrbID   string `json:"orbId"`
 }
 
+// The sandbox network follows the orb's newest succeeded set_network job: one orb's jobs run serially in enqueue order,
+// so that job is what the provider applied last. Written when a set_network job settles and again by the requester;
+// a late requester never overwrites a newer switch. @network applies only when no such job is on record (pruned).
 func (q *Queries) SetSandboxNetwork(ctx context.Context, arg SetSandboxNetworkParams) error {
-	_, err := q.db.ExecContext(ctx, setSandboxNetwork, arg.Network, arg.ID)
+	_, err := q.db.ExecContext(ctx, setSandboxNetwork, arg.Network, arg.OrbID)
 	return err
 }
 

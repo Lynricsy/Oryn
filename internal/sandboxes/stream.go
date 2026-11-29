@@ -597,8 +597,15 @@ func (s *Service) network(ctx context.Context, linkOrbID string, p networkParams
 	if sb.CreatedNetwork == orbs.SandboxNetNone && p.Network == orbs.SandboxNetEgress {
 		return apigen.Sandbox{}, errf(CodeNetworkUnavailable, "sandbox %s was created without a network interface and cannot be given one; create a new sandbox with network egress", sb.ID)
 	}
+	// 该 orb 还有在途的 set_network 任务时，库值即将被它改掉，不能当作已生效直接返回。
 	if sb.Network == p.Network {
-		return view(sb), nil
+		pending, err := s.st.Q.CountPendingSandboxNetworkJobs(ctx, sb.OrbID)
+		if err != nil {
+			return apigen.Sandbox{}, err
+		}
+		if pending == 0 {
+			return view(sb), nil
+		}
 	}
 	release := s.hold(ctx, sb)
 	err = s.orbs.SetSandboxNetwork(ctx, sb.OrbID, p.Network)
@@ -610,7 +617,8 @@ func (s *Service) network(ctx context.Context, linkOrbID string, p networkParams
 		}
 		return apigen.Sandbox{}, errf(CodeInternal, "switching the network failed: %v", err)
 	}
-	if err := s.st.Q.SetSandboxNetwork(ctx, db.SetSandboxNetworkParams{Network: p.Network, ID: sb.ID}); err != nil {
+	// 任务结算时 orbs 已按最后成功的 set_network 写回；这里再同步一次，让返回值反映结果（不会覆盖更新的切换）。
+	if err := s.st.Q.SetSandboxNetwork(ctx, db.SetSandboxNetworkParams{Network: p.Network, OrbID: sb.OrbID}); err != nil {
 		return apigen.Sandbox{}, err
 	}
 	s.touch(ctx, sb)

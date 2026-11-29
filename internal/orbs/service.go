@@ -1535,6 +1535,19 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 				s.releaseSnapshot(ctx, orb.ProviderID, orbID, *orb.SnapshotOf)
 			}
 		}
+	case jobs.OpSetNetwork:
+		// 沙箱网络按任务结算写回，不依赖发起请求的一方还在等待（调用方取消只移除等待者，任务照常执行）。
+		if !ok {
+			return
+		}
+		var p apigen.JobNetworkParams
+		if err := json.Unmarshal([]byte(job.Params), &p); err != nil {
+			slog.Warn("set_network 任务参数无法解析", "orb", orbID, "job", job.ID, "err", err)
+			return
+		}
+		if err := s.st.Q.SetSandboxNetwork(ctx, db.SetSandboxNetworkParams{Network: string(p.Network), OrbID: orbID}); err != nil {
+			slog.Warn("写回沙箱网络失败", "orb", orbID, "job", job.ID, "err", err)
+		}
 	}
 }
 

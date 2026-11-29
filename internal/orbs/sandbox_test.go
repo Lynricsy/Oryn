@@ -13,6 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -230,4 +231,33 @@ func TestSetSandboxNetwork(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "network_unavailable:"), err.Error())
 	assert.Equal(t, StateReady, h.waitState(orb.ID, StateReady, time.Second).State, "set_network 失败不改变 orb 状态")
+}
+
+// BX1-02：set_network 任务成功后由任务结算写回 sandboxes.network，不依赖发起请求的一方还在等待
+// （调用方取消只移除等待者，任务照常由 provider 执行）。这里入队后不等待，模拟调用方已断开。
+func TestSetSandboxNetworkPersistedWithoutWaiter(t *testing.T) {
+	drv := newFakeDriver()
+	drv.features = []string{FeatureSandbox}
+	h := newHarness(t, drv, fakeSetup{upstream: "http://127.0.0.1:1"}, nil)
+	ctx := context.Background()
+	orb, err := h.svc.Create(ctx, CreateParams{Provider: "local", SandboxNetwork: SandboxNetEgress})
+	require.NoError(t, err)
+	h.waitState(orb.ID, StateReady, 10*time.Second)
+	sbID := ids.New("sbx")
+	require.NoError(t, h.st.Q.CreateSandbox(ctx, db.CreateSandboxParams{
+		ID: sbID, OrbID: orb.ID, OwnerOrbID: "orb_owner", OwnerThreadID: "T-owner", Backend: "docker", ProviderName: "local",
+		Type: "small", CreatedNetwork: SandboxNetEgress, Network: SandboxNetEgress, IdleSec: 600, LastActiveAt: 1, HardDeadline: 1 << 50, CreatedAt: 1,
+	}))
+
+	_, err = h.q.Enqueue(ctx, orb.ProviderID, orb.ID, jobs.OpSetNetwork, apigen.JobNetworkParams{Network: apigen.SandboxNetworkNone})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		drv.mu.Lock()
+		defer drv.mu.Unlock()
+		return len(drv.networks) == 1
+	}, 10*time.Second, 10*time.Millisecond, "provider 执行了断网")
+	require.Eventually(t, func() bool {
+		sb, err := h.st.Q.GetSandbox(ctx, sbID)
+		return err == nil && sb.Network == SandboxNetNone
+	}, 5*time.Second, 10*time.Millisecond, "set_network 成功后 sandboxes.network 未写回")
 }

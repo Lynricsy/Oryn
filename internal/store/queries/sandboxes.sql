@@ -55,8 +55,20 @@ WHERE id = @id AND state = 'destroying';
 -- name: TouchSandbox :exec
 UPDATE sandboxes SET last_active_at = @now WHERE id = @id AND state = 'ready';
 
+-- The sandbox network follows the orb's newest succeeded set_network job: one orb's jobs run serially in enqueue order,
+-- so that job is what the provider applied last. Written when a set_network job settles and again by the requester;
+-- a late requester never overwrites a newer switch. @network applies only when no such job is on record (pruned).
 -- name: SetSandboxNetwork :exec
-UPDATE sandboxes SET network = @network WHERE id = @id;
+UPDATE sandboxes SET network = COALESCE((
+    SELECT json_extract(j.params, '$.network') FROM jobs j
+    WHERE j.orb_id = sandboxes.orb_id AND j.op = 'set_network' AND j.state = 'succeeded'
+    ORDER BY j.created_at DESC, j.id DESC LIMIT 1), CAST(@network AS TEXT))
+WHERE sandboxes.orb_id = CAST(@orb_id AS TEXT);
+
+-- A set_network job of the orb still queued or running: the network is about to change, so a request must not
+-- treat the current value as already in effect.
+-- name: CountPendingSandboxNetworkJobs :one
+SELECT COUNT(*) FROM jobs WHERE orb_id = CAST(@orb_id AS TEXT) AND op = 'set_network' AND state IN ('queued', 'claimed');
 
 -- name: SetSandboxTTL :exec
 UPDATE sandboxes SET ttl_deadline = sqlc.narg(ttl_deadline) WHERE id = @id;
