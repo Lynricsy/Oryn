@@ -41,6 +41,7 @@ const (
 	lfsLowSpeedWindow = 60 * time.Second   // 低速检查的窗口
 	lfsConcurrency    = 4                  // 同时向上游取对象的个数
 	lfsPerProject     = lfsConcurrency / 2 // 同一项目同时占用的名额上限
+	lfsFlightMax      = 4 * lfsConcurrency // 待运行 + 运行中的取对象任务总数上限：满了新对象直接回繁忙，不无限排队
 	lfsRedirectMax    = 5                  // 下载跟随重定向的最大跳数
 	lfsOpenRetries    = 3                  // 飞行完成后打开缓存文件的尝试次数（对象可能刚被别的飞行淘汰）
 	lfsUserAgent      = "oryn-repos"
@@ -56,8 +57,12 @@ var (
 	errLFSCorrupt     = &Error{Status: http.StatusBadGateway, Code: "lfs_corrupt", Message: "上游返回的内容与 LFS 指针不符"}
 	errLFSNoSpace     = &Error{Status: http.StatusInsufficientStorage, Code: "lfs_no_space", Message: "控制面磁盘空间不足，暂时不能读取 LFS 对象"}
 
+	// errLFSBusy 是取对象任务已到上限：沿用 lfs_unreachable 码（tree 的 lfs.error 枚举不变），状态 503 表示可稍后重试。
+	errLFSBusy = &Error{Status: http.StatusServiceUnavailable, Code: "lfs_unreachable", Message: "LFS 下载任务排队已满，请稍后重试"}
+
 	errLFSSlow          = errors.New("lfs: download too slow")
 	errLFSFlightTimeout = errors.New("lfs: flight timeout")
+	errLFSAbandoned     = errors.New("lfs: no waiters before start")
 )
 
 // lfsErr 复制 base，Message 追加「：<detail>」；detail 先把 secrets 脱敏。
@@ -75,16 +80,24 @@ type lfsClient struct {
 	guarded *http.Transport // 其余：一律经公网守卫（CONNECT 443，只连公网地址）
 
 	sem chan struct{} // 全局名额，容量 lfsConcurrency
+	max int           // 待运行 + 运行中的飞行总数上限（lfsFlightMax，测试可改）
 
 	mu      sync.Mutex
+	n       int                      // 待运行 + 运行中的飞行数（含已撤销、还没退出的）
 	flights map[string]*lfsFlight    // projectID + "/" + oid
 	proj    map[string]chan struct{} // 每个项目的名额，容量 lfsPerProject
 }
 
-// lfsFlight 是一次进行中的取对象；done 关闭后 err 可读。
+// lfsFlight 是一次取对象；done 关闭后 err 可读。
 type lfsFlight struct {
 	done chan struct{}
 	err  error
+
+	ctx    context.Context // 建立时就带 LFSFlightTimeout：排队等名额也计时
+	cancel context.CancelCauseFunc
+	// 以下由 lfsClient.mu 保护
+	waiters int  // 正在等它的请求数
+	started bool // 已拿到名额开始下载：此后不因没人等而撤销（下完进缓存，下次直接命中）
 }
 
 func newLFSClient(proxyEnv []string, guardURL string) (*lfsClient, error) {
@@ -97,7 +110,7 @@ func newLFSClient(proxyEnv []string, guardURL string) (*lfsClient, error) {
 	guarded := lfsTransport(http.ProxyURL(gu))
 	return &lfsClient{
 		vouched: vouched, guarded: guarded,
-		sem:     make(chan struct{}, lfsConcurrency),
+		sem: make(chan struct{}, lfsConcurrency), max: lfsFlightMax,
 		flights: map[string]*lfsFlight{}, proj: map[string]chan struct{}{},
 	}, nil
 }
@@ -515,10 +528,15 @@ func (s *Service) lfsObject(ctx context.Context, prj db.Project, p lfs.Pointer) 
 		if i == lfsOpenRetries {
 			return nil, lfsErr(errLFSNoSpace, "对象刚取下就被缓存淘汰")
 		}
-		fl := s.lfsJoin(prj, p)
+		fl, leave, err := s.lfsJoin(prj, p)
+		if err != nil {
+			return nil, err
+		}
 		select {
 		case <-fl.done:
+			leave()
 		case <-ctx.Done():
+			leave()
 			return nil, ctx.Err()
 		}
 		if fl.err != nil {
@@ -527,66 +545,106 @@ func (s *Service) lfsObject(ctx context.Context, prj db.Project, p lfs.Pointer) 
 	}
 }
 
-// lfsJoin 加入或发起 projectID+oid 的飞行。飞行在 Service 的 ctx 下运行，不随某个浏览器请求取消。
-func (s *Service) lfsJoin(prj db.Project, p lfs.Pointer) *lfsFlight {
+// lfsJoin 加入或发起 projectID+oid 的飞行（单飞），返回的 leave 在不再等待时调用恰好一次。飞行在 Service 的 ctx
+// 下运行，不随某个浏览器请求取消；但还没开始下载时所有等待者都离开了，就撤销它并让出名额——否则大批预览后
+// 浏览器早已走开，冷数据仍会一个个排队下载。新对象在待运行 + 运行中的飞行已满 max 时直接返回 errLFSBusy。
+func (s *Service) lfsJoin(prj db.Project, p lfs.Pointer) (fl *lfsFlight, leave func(), err error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		fl := &lfsFlight{done: make(chan struct{}), err: errUnavailable}
 		close(fl.done)
-		return fl
+		return fl, func() {}, nil
 	}
 	s.wg.Add(1)
 	s.mu.Unlock()
 	key := prj.ID + "/" + p.OID
 	c := s.lfsc
 	c.mu.Lock()
-	if fl := c.flights[key]; fl != nil {
+	// 已撤销或已超时的飞行即将带错退出，不再加入，另起一次
+	if fl := c.flights[key]; fl != nil && fl.ctx.Err() == nil {
+		fl.waiters++
 		c.mu.Unlock()
 		s.wg.Done()
-		return fl
+		return fl, func() { c.leave(fl) }, nil
 	}
-	fl := &lfsFlight{done: make(chan struct{})}
+	if c.n >= c.max {
+		c.mu.Unlock()
+		s.wg.Done()
+		return nil, nil, errLFSBusy
+	}
+	tctx, tcancel := context.WithTimeoutCause(s.ctx, s.cfg.LFSFlightTimeout, errLFSFlightTimeout)
+	fctx, fcancel := context.WithCancelCause(tctx)
+	fl = &lfsFlight{done: make(chan struct{}), ctx: fctx, cancel: fcancel, waiters: 1}
 	c.flights[key] = fl
+	c.n++
 	c.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
-		fl.err = s.lfsFly(prj, p)
+		defer tcancel()
+		// fcancel 放到移出 flights 之后：完成到移出之间加入的请求仍能拿到这次的结果，而不是另起一次
+		defer fcancel(nil)
+		fl.err = s.lfsFly(fl, prj, p)
 		c.mu.Lock()
-		delete(c.flights, key)
+		if c.flights[key] == fl {
+			delete(c.flights, key)
+		}
+		c.n--
 		c.mu.Unlock()
 		close(fl.done)
 	}()
-	return fl
+	return fl, func() { c.leave(fl) }, nil
 }
 
-// lfsFly 占名额（先项目后全局），在 LFSFlightTimeout 内取对象并写入缓存。
-func (s *Service) lfsFly(prj db.Project, p lfs.Pointer) error {
-	ctx := s.ctx
-	closing := lfsErr(errLFSUnreachable, "控制面正在关闭")
+// leave 记一个等待者离开；最后一个离开且飞行还没开始下载时撤销它（lfsFly 随即退出并让出名额）。
+func (c *lfsClient) leave(fl *lfsFlight) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if fl.waiters--; fl.waiters == 0 && !fl.started {
+		fl.cancel(errLFSAbandoned)
+	}
+}
+
+// lfsFly 占名额（先项目后全局），在飞行的 ctx（建立时起算 LFSFlightTimeout，排队也计时）内取对象并写入缓存。
+func (s *Service) lfsFly(fl *lfsFlight, prj db.Project, p lfs.Pointer) error {
+	ctx := fl.ctx
 	ps := s.lfsc.projSem(prj.ID)
 	select {
 	case ps <- struct{}{}:
 	case <-ctx.Done():
-		return closing
+		return lfsFlyErr(ctx)
 	}
 	defer func() { <-ps }()
 	select {
 	case s.lfsc.sem <- struct{}{}:
 	case <-ctx.Done():
-		return closing
+		return lfsFlyErr(ctx)
 	}
 	defer func() { <-s.lfsc.sem }()
-	ctx, cancel := context.WithTimeoutCause(ctx, s.cfg.LFSFlightTimeout, errLFSFlightTimeout)
-	defer cancel()
+	// 与 leave 在同一把锁下判定：要么在这里看到已撤销而退出，要么标为已开始、之后不再被撤销
+	s.lfsc.mu.Lock()
+	if ctx.Err() != nil {
+		s.lfsc.mu.Unlock()
+		return lfsFlyErr(ctx)
+	}
+	fl.started = true
+	s.lfsc.mu.Unlock()
 	err := s.lfsFetch(ctx, prj, p)
 	if err != nil && ctx.Err() != nil {
-		if errors.Is(context.Cause(ctx), errLFSFlightTimeout) {
-			return lfsErr(errLFSUnreachable, "下载超时")
-		}
-		return closing
+		return lfsFlyErr(ctx)
 	}
 	return err
+}
+
+// lfsFlyErr 把飞行 ctx 结束的原因换成给等待者的错误。
+func lfsFlyErr(ctx context.Context) error {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errLFSFlightTimeout):
+		return lfsErr(errLFSUnreachable, "下载超时")
+	case errors.Is(cause, errLFSAbandoned):
+		return lfsErr(errLFSUnreachable, "请求已取消")
+	}
+	return lfsErr(errLFSUnreachable, "控制面正在关闭")
 }
 
 // lfsFetch 检查磁盘、取对象，写到 <cache>/<pid>/tmp-<oid>-<rand>，校验通过后改名进缓存。失败不留临时文件。

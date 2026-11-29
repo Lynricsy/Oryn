@@ -170,7 +170,7 @@ func (s *Service) RecordHosted(ctx context.Context, projectID, base string) erro
 	if err != nil {
 		return err
 	}
-	size, err := dirSize(dir)
+	size, err := dirSize(ctx, dir, -1) // 托管正本不按大小删除，要的是准确值；仍随 ctx 取消
 	if err != nil {
 		return fmt.Errorf("统计托管仓库大小: %w", err)
 	}

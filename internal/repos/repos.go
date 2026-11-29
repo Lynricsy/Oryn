@@ -123,6 +123,8 @@ type Service struct {
 	monitorEvery time.Duration // 拉取中复查磁盘与大小的间隔
 	trace        func(argv, env []string)
 	smart        smartSlots // 托管仓库 smart-HTTP 的 git 进程名额（阶段 ③）
+	xfer         xferTimes  // 托管仓库 smart-HTTP 传输的期限；零值字段取缺省（测试可改）
+	browse       browseGate // 仓库浏览读接口的 git 进程名额（测试可改）
 	pushLocks    pushLocks  // 托管仓库每项目的推送锁（阶段 ③）
 	lfsSlots     lfsSlots   // 托管仓库 LFS 对象传输的名额（阶段 ③）
 
@@ -190,7 +192,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, st: st, sec: sec, gh: gh,
-		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second,
+		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
 		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}

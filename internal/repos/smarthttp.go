@@ -4,6 +4,7 @@ package repos
 // （它在 libexec 里，部分发行版单独打包；CGI 还会继承 orynd 的环境），沿用阶段 ② 的受控 argv 与环境。
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -33,9 +34,25 @@ const (
 	smartOrbSlots    = 2                 // 每台 orb 的名额
 	stdinIdle        = 120 * time.Second // 请求体多久没有新数据就关闭 git 的 stdin
 	stdinStopWait    = 5 * time.Second   // 收尾时等读请求体的协程退出的上限
+	// transferIdle 是双向都没有进展（没读到请求体、git 也没有输出）多久就终止 git：覆盖 stdinIdle 管不到的 git 内部停滞。
+	// 比 stdinIdle 长，先让 git 读到 EOF 自行退出；正常的 upload-pack / receive-pack 在 side-band 下每 5 秒有 keepalive。
+	transferIdle    = 3 * time.Minute
+	writeStall      = 60 * time.Second // 单次写响应（含 Flush）的期限：客户端不读响应时 git 不会无限期卡在写管道上
+	transferMax     = time.Hour        // 一次传输的总时长上限：持续滴灌的连接也不能无限期占住名额与推送锁
+	pushFinishGrace = 2 * time.Minute  // receive-pack 在客户端离开或写响应失败后自行收尾（更新 ref）的上限
 	// hiddenRefs 是对客户端不可见、不可改的 ref 前缀（被删或被强推覆盖的旧值留存在 refs/oryn/saved/，步骤 3.5）。
 	hiddenRefs = "refs/oryn"
 )
+
+// xferTimes 是托管传输的期限（Service.xfer）；零值字段取上面的缺省，测试可改小。
+type xferTimes struct{ idle, stall, total, finish time.Duration }
+
+func (t xferTimes) or() xferTimes {
+	return xferTimes{
+		idle: cmp.Or(t.idle, transferIdle), stall: cmp.Or(t.stall, writeStall),
+		total: cmp.Or(t.total, transferMax), finish: cmp.Or(t.finish, pushFinishGrace),
+	}
+}
 
 var gitProtocolRe = regexp.MustCompile(`^[A-Za-z0-9=:._-]{1,256}$`)
 
@@ -136,8 +153,13 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 	}
 	args = append(args, strings.TrimPrefix(svc, "git-"), "--stateless-rpc")
 
+	xt := s.xfer.or()
 	rc := http.NewResponseController(w)
-	sw := &smartWriter{w: w, rc: rc}
+	// 写期限挂在连接上：处理结束时清掉，免得留给同一连接上的下一个请求（Server.WriteTimeout 为 0 时 net/http 不重置）
+	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+	sw := &smartWriter{w: w, rc: rc, stall: xt.stall}
+	prog := newProgress()
+	lim := pipeLimits{idle: xt.idle, total: xt.total, prog: prog}
 	o := gitRun{dir: dir, env: env}
 	ctx := r.Context()
 	if ep == EndpointInfoRefs {
@@ -149,10 +171,13 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 	} else {
 		h.Set("Content-Type", "application/x-"+svc+"-result")
 		_ = rc.EnableFullDuplex() // 边读请求体边写响应（receive-pack 的 side-band 进度）
-		o.stdin = startStdinPump(body, rc, stdinIdle)
+		o.stdin = startStdinPump(body, rc, stdinIdle, prog)
 		if push {
-			// 客户端断开不杀 receive-pack：stdin 读到 EOF 后它自己退出并清理锁文件，被强杀会在正本里留下 *.lock
+			// 客户端断开不立即终止 receive-pack：它可能已收齐 pack、正在更新 ref；没收齐时 stdin 读到 EOF 也会自己退出
+			// 并清理锁文件。但收尾必须有界：至多再等 pushFinishGrace，过期仍按 SIGTERM → killGrace → SIGKILL 终止，
+			// 否则卡住的 receive-pack 会一直占着名额与项目的推送锁。
 			ctx = context.WithoutCancel(ctx)
+			lim.gone, lim.finish = r.Context().Done(), xt.finish
 		}
 	}
 	args = append(args, dir)
@@ -164,16 +189,21 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 		stop := s.watchFree(ctx, cancel)
 		defer stop()
 	}
-	tail, err := s.gitPipe(ctx, o, sw, args...)
+	tail, err := s.gitPipe(ctx, o, sw, lim, args...)
 	if err == nil {
+		sw.deadline()
 		_ = sw.start() // 没有任何输出也要回 200（以及 info/refs 的 service 行）
 		return
 	}
 	noSpace := errors.Is(context.Cause(ctx), errSyncNoSpace)
+	timedOut := errors.Is(err, errPipeIdle) || errors.Is(err, errPipeTotal) || errors.Is(err, errPipeFinish)
 	if !sw.wrote {
+		sw.deadline()
 		switch {
 		case noSpace:
 			smartError(w, http.StatusServiceUnavailable, "oryn: 控制面磁盘空间不足")
+		case timedOut:
+			smartError(w, http.StatusGatewayTimeout, "oryn: git 传输超时")
 		case tail == "":
 			smartError(w, http.StatusInternalServerError, "oryn: git 启动失败")
 		default:
@@ -181,7 +211,7 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 		}
 	}
 	slog.Warn("托管仓库 smart-HTTP", "endpoint", ep, "service", svc, "dir", dir, "orb", orbID,
-		"noSpace", noSpace, "err", err, "stderr", strings.TrimSpace(tail))
+		"noSpace", noSpace, "timedOut", timedOut, "err", err, "stderr", strings.TrimSpace(tail))
 }
 
 // smartError 写 text/plain 错误：git 会把正文显示给用户（remote-curl.c 的 show_http_message）。
@@ -238,12 +268,18 @@ func (s *Service) watchFree(ctx context.Context, cancel context.CancelCauseFunc)
 }
 
 // smartWriter 把 git 的 stdout 写进响应：第一次写时才发 200 头（与 info/refs 的 service 行），
-// 这样 git 没有任何输出就失败时还能回错误状态码。
+// 这样 git 没有任何输出就失败时还能回错误状态码。每次写前设 stall 写期限，客户端不读响应时写会失败返回。
 type smartWriter struct {
 	w      http.ResponseWriter
 	rc     *http.ResponseController
+	stall  time.Duration
 	prefix []byte
 	wrote  bool
+}
+
+// deadline 把连接的写期限设为 stall 之后（不支持写期限的 ResponseWriter 上是空操作）。
+func (s *smartWriter) deadline() {
+	_ = s.rc.SetWriteDeadline(time.Now().Add(s.stall))
 }
 
 func (s *smartWriter) start() error {
@@ -260,6 +296,7 @@ func (s *smartWriter) start() error {
 }
 
 func (s *smartWriter) Write(b []byte) (int, error) {
+	s.deadline()
 	if err := s.start(); err != nil {
 		return 0, err
 	}
@@ -267,6 +304,7 @@ func (s *smartWriter) Write(b []byte) (int, error) {
 }
 
 func (s *smartWriter) Flush() error {
+	s.deadline()
 	if err := s.rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return err
 	}
@@ -312,17 +350,19 @@ func (s *smartSlots) acquire(orbID string) (release func(), ok bool) {
 
 // stdinPump 经管道把请求体喂给 git：请求体超过 idle 没有新数据就关闭管道（git 读到 EOF 自行退出）；
 // 连接支持读期限时同时让阻塞的读返回。git 看到的任何读错误都是 EOF（截断的输入由 git 自己报错）。
+// 每读到数据就记一次进展（prog），供 gitPipe 的双向空闲期限判断。
 type stdinPump struct {
 	pr         *io.PipeReader
 	rc         *http.ResponseController
+	prog       *progress
 	stopped    atomic.Bool
 	deadlineOK atomic.Bool
 	done       chan struct{}
 }
 
-func startStdinPump(src io.Reader, rc *http.ResponseController, idle time.Duration) *stdinPump {
+func startStdinPump(src io.Reader, rc *http.ResponseController, idle time.Duration, prog *progress) *stdinPump {
 	pr, pw := io.Pipe()
-	p := &stdinPump{pr: pr, rc: rc, done: make(chan struct{})}
+	p := &stdinPump{pr: pr, rc: rc, prog: prog, done: make(chan struct{})}
 	go p.run(src, pw, idle)
 	return p
 }
@@ -331,7 +371,7 @@ func (p *stdinPump) run(src io.Reader, pw *io.PipeWriter, idle time.Duration) {
 	defer close(p.done)
 	buf := make([]byte, 32<<10)
 	for {
-		// 计时只覆盖读请求体：写管道阻塞是 git 慢，不是客户端空闲
+		// 计时只覆盖读请求体：写管道阻塞是 git 慢，不是客户端空闲（git 内部停滞由 gitPipe 的双向期限管）
 		t := time.AfterFunc(idle, func() { _ = pw.CloseWithError(errStdinIdle) })
 		p.setDeadline(time.Now().Add(idle))
 		if p.stopped.Load() {
@@ -341,6 +381,7 @@ func (p *stdinPump) run(src io.Reader, pw *io.PipeWriter, idle time.Duration) {
 		n, err := src.Read(buf)
 		t.Stop()
 		if n > 0 {
+			p.prog.touch()
 			if _, werr := pw.Write(buf[:n]); werr != nil {
 				return
 			}

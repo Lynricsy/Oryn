@@ -217,6 +217,7 @@ const refFormat = "%(refname)%1f%(objectname)%1f%(objectname:short)%1f%(*objectn
 
 // Refs 列出镜像的分支或标签：分支按最近提交、标签按创建时间倒序，默认分支排第一；cursor 是十进制 offset。
 func (s *Service) Refs(ctx context.Context, projectID string, kind apigen.ProjectRepoRefKind, cursor string, limit *int) (apigen.ProjectRepoRefList, error) {
+	ctx = browsing(ctx) // 本请求的 git 进程计入浏览名额
 	var prefix, sortKey string
 	switch kind {
 	case apigen.RepoRefBranch:
@@ -338,6 +339,7 @@ func parseCoAuthors(raw, authorEmail string) []apigen.ProjectRepoPerson {
 // Commits 列出 ref（空 = 基线分支）上的提交，新到旧，可按路径过滤。cursor = <头提交>:<offset>：翻页沿用第一页的头提交，
 // 分支移动后后续页仍然稳定。
 func (s *Service) Commits(ctx context.Context, projectID, ref, pathArg, cursor string, limit *int) (apigen.ProjectRepoCommitList, error) {
+	ctx = browsing(ctx)
 	var out apigen.ProjectRepoCommitList
 	n, err := pageLimit(limit, commitsLimitDef, commitsLimitMax)
 	if err != nil {
@@ -429,6 +431,7 @@ func (s *Service) commitCount(ctx context.Context, dir, tip, pathArg string, got
 
 // Commit 返回一个提交的详情：正文、改动文件（合并提交相对第一个父提交，根提交相对空树）与关联线程。
 func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.ProjectRepoCommitDetail, error) {
+	ctx = browsing(ctx)
 	var out apigen.ProjectRepoCommitDetail
 	if err := validShaArg(sha); err != nil {
 		return out, err
@@ -493,6 +496,7 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 
 // CommitDiff 返回提交里一个文件的 unified diff（-U3，≤1MiB，规则同 orbd 的 handleGitDiff）。
 func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldPath string) (apigen.GitFileDiff, error) {
+	ctx = browsing(ctx)
 	out := apigen.GitFileDiff{Path: filePath, Kind: apigen.Text}
 	if err := validShaArg(sha); err != nil {
 		return out, err
@@ -628,6 +632,7 @@ func (s *Service) catBlobs(ctx context.Context, dir string, oids []string, total
 // Tree 返回 ref（空 = 基线分支）下 p 的条目；目录时列出直接子项（目录在前、按名不分大小写排序，至多 5000 个），
 // lastCommits 时给子项找最后一次改动它的提交（至多读 treeWalkMax 个提交、treeWalkTime 时长）。
 func (s *Service) Tree(ctx context.Context, projectID, ref, p string, lastCommits bool) (apigen.ProjectRepoTree, error) {
+	ctx = browsing(ctx)
 	var out apigen.ProjectRepoTree
 	if err := validRepoPath(p, true); err != nil {
 		return out, err
@@ -975,6 +980,7 @@ func (b *BlobContent) setType(ct string, download bool) {
 // ifNoneMatch 与 ETag（"<blob oid>"）相同时不读内容，置 NotModified。Git LFS 指针返回对象内容：不超过 inlineLFSMax 的
 // 对象经缓存（File），更大的只在 download 时从上游流式读取（Body），否则 too_large。download 时一律附件。
 func (s *Service) Blob(ctx context.Context, projectID, ref, p, ifNoneMatch string, download bool) (*BlobContent, error) {
+	ctx = browsing(ctx)
 	if err := validRepoPath(p, false); err != nil {
 		return nil, err
 	}

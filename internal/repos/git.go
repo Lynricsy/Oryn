@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,8 +33,53 @@ const (
 	killGrace       = 10 * time.Second // SIGTERM 之后到 SIGKILL 的宽限
 	stderrTail      = 4 << 10
 	minGitMajor     = 2
-	minGitMinor     = 31 // GIT_CONFIG_COUNT 2.31 起；--no-write-fetch-head 2.29；--end-of-options 2.24
+	minGitMinor     = 31              // GIT_CONFIG_COUNT 2.31 起；--no-write-fetch-head 2.29；--end-of-options 2.24
+	browseWait      = 2 * time.Second // 浏览名额满时排队的上限，之后回 repo_busy
 )
+
+// errRepoBusy 是浏览名额排队超时：同时在跑的浏览 git 已到上限。
+var errRepoBusy = &Error{Status: http.StatusServiceUnavailable, Code: "repo_busy", Message: "仓库浏览繁忙，请稍后重试"}
+
+// browseSlots 是仓库浏览（refs / 提交 / 树 / blob 等读接口）同时运行的 git 进程上限：每个进程有超时与输出上限，
+// 但并发不受限时，集中浏览大型仓库会把控制面的 CPU 与内存放大成「请求数 × 单进程开销」。按 CPU 数取，夹在 [4, 16]。
+func browseSlots() int { return min(max(runtime.NumCPU(), 4), 16) }
+
+// browseKey 是 ctx 上的浏览标记：带标记的 ctx 下启动的每个 git 进程都先占一个浏览名额（见 startGit）。
+// 用 ctx 而不是 gitRun 字段标记，是因为 hasBranch 等 helper 由浏览请求与后台拉取共用，只有入口知道是哪一种；
+// 后台拉取、推送记账等不该因浏览繁忙而失败。
+type browseKey struct{}
+
+// browsing 把 ctx 标成仓库浏览请求。
+func browsing(ctx context.Context) context.Context { return context.WithValue(ctx, browseKey{}, true) }
+
+// browseGate 是浏览 git 进程的名额：满时最多排队 wait（跟随请求 ctx），之后返回 errRepoBusy。
+type browseGate struct {
+	slots chan struct{}
+	wait  time.Duration
+}
+
+func newBrowseGate(n int) browseGate {
+	return browseGate{slots: make(chan struct{}, n), wait: browseWait}
+}
+
+// acquire 占一个名额；release 只能在进程退出（Wait 返回）后调用，重复调用无害。
+func (g *browseGate) acquire(ctx context.Context) (release func(), err error) {
+	select {
+	case g.slots <- struct{}{}:
+	default:
+		t := time.NewTimer(g.wait)
+		defer t.Stop()
+		select {
+		case g.slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-t.C:
+			return nil, errRepoBusy
+		}
+	}
+	var once sync.Once
+	return func() { once.Do(func() { <-g.slots }) }, nil
+}
 
 var gitVersionRe = regexp.MustCompile(`^git version (\d+)\.(\d+)`)
 
@@ -115,12 +163,13 @@ func (s *Service) baseEnv(read bool) []string {
 
 // gitProc 是一个已启动的 git 进程：调用方读 stdout，读完（或 stop 之后）必须调用 finish 收尾。
 type gitProc struct {
-	name   string
-	cmd    *exec.Cmd
-	stdout io.ReadCloser
-	tail   tailBuffer
-	ctx    context.Context
-	cancel context.CancelFunc
+	name    string
+	cmd     *exec.Cmd
+	stdout  io.ReadCloser
+	tail    tailBuffer
+	ctx     context.Context
+	cancel  context.CancelFunc
+	release func() // 浏览名额（browseGate）；nil = 不占。finish 在 Wait 返回、进程真正退出后才调用
 
 	killMu sync.Mutex
 	hard   *time.Timer
@@ -128,9 +177,18 @@ type gitProc struct {
 }
 
 // startGit 启动 git。取消与超时先向整个进程组发 SIGTERM（git 靠信号处理清理 *.lock），killGrace 后仍未退出才 SIGKILL。
+// ctx 带浏览标记（browsing）时先占浏览名额：短暂排队后仍没有名额返回 errRepoBusy。
 func (s *Service) startGit(ctx context.Context, o gitRun, args ...string) (*gitProc, error) {
 	if s.reason != "" {
 		return nil, errUnavailable
+	}
+	var release func()
+	if ctx.Value(browseKey{}) != nil {
+		r, err := s.browse.acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		release = r
 	}
 	var cancel context.CancelFunc
 	if o.timeout == noTimeout {
@@ -138,13 +196,20 @@ func (s *Service) startGit(ctx context.Context, o gitRun, args ...string) (*gitP
 	} else {
 		ctx, cancel = context.WithTimeout(ctx, cmpDuration(o.timeout, readTimeout))
 	}
+	fail := func(err error) (*gitProc, error) {
+		cancel()
+		if release != nil {
+			release()
+		}
+		return nil, err
+	}
 	argv := append(baseArgs(o.dir, o.read), args...)
 	env := append(s.baseEnv(o.read), o.env...)
 	if s.trace != nil {
 		s.trace(append([]string{s.gitBin}, argv...), env)
 	}
 	cmd := exec.CommandContext(ctx, s.gitBin, argv...)
-	p := &gitProc{name: subcommand(args), cmd: cmd, ctx: ctx, cancel: cancel}
+	p := &gitProc{name: subcommand(args), cmd: cmd, ctx: ctx, cancel: cancel, release: release}
 	cmd.Env = env
 	cmd.Dir = s.cfg.Dir
 	cmd.Stdin = o.stdin
@@ -154,12 +219,10 @@ func (s *Service) startGit(ctx context.Context, o gitRun, args ...string) (*gitP
 	cmd.WaitDelay = killGrace + time.Second
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		cancel()
-		return nil, err
+		return fail(err)
 	}
 	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, err
+		return fail(err)
 	}
 	p.stdout = pipe
 	return p, nil
@@ -195,6 +258,9 @@ func (p *gitProc) finish(stopped bool, rerr error) (int, error) {
 		p.hard.Stop()
 	}
 	p.killMu.Unlock()
+	if p.release != nil {
+		p.release()
+	}
 	if p.ctx.Err() != nil && !stopped {
 		return 0, fmt.Errorf("git %s: %w", p.name, p.ctx.Err())
 	}
@@ -285,30 +351,78 @@ func (g *gitStream) Close() error {
 	return err
 }
 
-// noTimeout 用作 gitRun.timeout：不限时，只随 ctx 取消（smart-HTTP 的 upload-pack / receive-pack）。
+// noTimeout 用作 gitRun.timeout：不限时，只随 ctx 取消（smart-HTTP 的 upload-pack / receive-pack，由 pipeLimits 限时）。
 const noTimeout time.Duration = -1
 
-// gitPipe 执行 git 并把 stdout 流式写入 w（w 有 Flush() error 时每次写后 Flush），stdin 原样喂入；没有超时、
-// 没有 stdout 上限。取消方式同 startGit（向进程组发 SIGTERM，killGrace 后才 SIGKILL）。写 w 失败（客户端断开）后
-// 继续读空 stdout，让 git 自己走完（不因写失败杀进程）；stdout 结束后关闭实现了 io.Closer 的 stdin。
-// 返回 stderr 末尾 4 KiB；无法启动、被取消、退出码非 0 或写 w 失败时返回错误。
-func (s *Service) gitPipe(ctx context.Context, o gitRun, w io.Writer, args ...string) (stderrTail string, err error) {
+// pipeLimits 是 gitPipe 的进度与收尾期限（托管 smart-HTTP 传输）。git 自身不限时，靠这些期限保证
+// 停滞的传输不会长期占住进程名额与推送锁。
+type pipeLimits struct {
+	idle  time.Duration // 双向都没有进展（prog 被 touch：读到请求体或 git 有输出）超过它就终止 git
+	total time.Duration // 一次传输的总时长上限
+	// finish > 0：客户端离开（gone 关闭）或写响应失败后不立即终止 git，至多再等 finish 让它自行收尾
+	// （receive-pack 可能已收齐 pack、正在更新 ref）；0 = 写失败立即终止（ctx 取消本来就立即终止）。
+	finish time.Duration
+	gone   <-chan struct{} // 客户端离开的信号（finish > 0 时 ctx 已脱离请求的取消）；nil = 不监听
+	prog   *progress       // 进展记录；stdin 一侧由调用方的 stdinPump touch
+}
+
+var (
+	errPipeIdle   = errors.New("传输没有进展超时")
+	errPipeTotal  = errors.New("传输超过总时长上限")
+	errPipeFinish = errors.New("客户端离开后收尾超时")
+	errPipeGone   = errors.New("写响应失败，客户端已离开")
+)
+
+// progress 记录最近一次传输进展的时刻（相对 base 的单调时钟偏移），供空闲期限判断；并发安全。
+type progress struct {
+	base time.Time
+	last atomic.Int64
+}
+
+func newProgress() *progress { return &progress{base: time.Now()} }
+
+func (p *progress) touch() { p.last.Store(int64(time.Since(p.base))) }
+
+// idleFor 是距最近一次进展过了多久。
+func (p *progress) idleFor() time.Duration { return time.Since(p.base) - time.Duration(p.last.Load()) }
+
+// gitPipe 执行 git 并把 stdout 流式写入 w（w 有 Flush() error 时每次写后 Flush），stdin 原样喂入；没有 stdout 上限。
+// 期限见 pipeLimits：没有进展、超过总时长、客户端离开后收尾超时都会取消进程（同 startGit：向进程组发 SIGTERM，
+// killGrace 后才 SIGKILL）。写 w 失败后继续读空 stdout（不让 git 卡在写管道上），按 lim.finish 决定立即终止还是
+// 有界地等它收尾；stdout 结束后关闭实现了 io.Closer 的 stdin。只在 git 退出（Wait 返回）后返回，调用方此后释放名额。
+// 返回 stderr 末尾 4 KiB；无法启动、被取消、退出码非 0 或写 w 失败时返回错误（被期限终止时错误包含对应原因）。
+func (s *Service) gitPipe(ctx context.Context, o gitRun, w io.Writer, lim pipeLimits, args ...string) (stderrTail string, err error) {
 	o.timeout = noTimeout
-	p, err := s.startGit(ctx, o, args...)
+	pctx, kill := context.WithCancelCause(ctx)
+	defer kill(nil)
+	p, err := s.startGit(pctx, o, args...)
 	if err != nil {
 		if c, ok := o.stdin.(io.Closer); ok {
 			_ = c.Close()
 		}
 		return "", err
 	}
+	prog := lim.prog
+	if prog == nil {
+		prog = newProgress()
+	}
+	prog.touch()
+	wrFail := make(chan struct{})
+	stopWatch := watchPipe(pctx, kill, lim, prog, wrFail)
 	flusher, _ := w.(interface{ Flush() error })
 	buf := make([]byte, 32<<10)
 	var werr, rerr error
 	for {
 		n, err := p.stdout.Read(buf)
-		if n > 0 && werr == nil {
-			if _, werr = w.Write(buf[:n]); werr == nil && flusher != nil {
-				werr = flusher.Flush()
+		if n > 0 {
+			prog.touch()
+			if werr == nil {
+				if _, werr = w.Write(buf[:n]); werr == nil && flusher != nil {
+					werr = flusher.Flush()
+				}
+				if werr != nil {
+					close(wrFail)
+				}
 			}
 		}
 		if err != nil {
@@ -322,8 +436,12 @@ func (s *Service) gitPipe(ctx context.Context, o gitRun, w io.Writer, args ...st
 		_ = c.Close()
 	}
 	code, ferr := p.finish(false, rerr)
+	stopWatch()
 	tail := p.tail.String()
+	cause := context.Cause(pctx)
 	switch {
+	case ferr != nil && pctx.Err() != nil && ctx.Err() == nil:
+		return tail, fmt.Errorf("git %s: %w", p.name, cause)
 	case ferr != nil:
 		return tail, ferr
 	case code != 0:
@@ -332,6 +450,67 @@ func (s *Service) gitPipe(ctx context.Context, o gitRun, w io.Writer, args ...st
 		return tail, werr
 	}
 	return tail, nil
+}
+
+// watchPipe 在后台执行 pipeLimits 的期限，到期以对应原因调用 kill；返回的 stop 让它退出并等它结束。
+func watchPipe(ctx context.Context, kill context.CancelCauseFunc, lim pipeLimits, prog *progress, wrFail <-chan struct{}) (stop func()) {
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		idle := time.NewTimer(lim.idle)
+		defer idle.Stop()
+		total := time.NewTimer(lim.total)
+		defer total.Stop()
+		gone := lim.gone
+		var finish <-chan time.Time
+		// leave 处理「客户端离开」：没有收尾宽限时立即终止，否则开始计收尾期限（只计一次）
+		leave := func() bool {
+			if lim.finish <= 0 {
+				kill(errPipeGone)
+				return true
+			}
+			if finish == nil {
+				finish = time.NewTimer(lim.finish).C
+			}
+			return false
+		}
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-idle.C:
+				// 进展只记时刻、不重置计时器（热路径上不动定时器）：到点时按最近进展补足剩余时间
+				if d := lim.idle - prog.idleFor(); d > 0 {
+					idle.Reset(d)
+					continue
+				}
+				kill(errPipeIdle)
+				return
+			case <-total.C:
+				kill(errPipeTotal)
+				return
+			case <-gone:
+				gone = nil
+				if leave() {
+					return
+				}
+			case <-wrFail:
+				wrFail = nil
+				if leave() {
+					return
+				}
+			case <-finish:
+				kill(errPipeFinish)
+				return
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
 }
 
 // subcommand 是 args 里第一个不属于「-c <键=值>」的参数（错误信息里的名字）。

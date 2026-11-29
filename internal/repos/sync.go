@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -240,8 +241,11 @@ func (s *Service) syncOnce(ctx context.Context, projectID string) {
 			return
 		}
 	}
-	size, err := dirSize(dir)
+	size, err := dirSize(ctx, dir, s.maxBytes())
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		slog.Warn("统计项目仓库镜像大小", "project", projectID, "err", err)
 	}
 	if size > s.maxBytes() {
@@ -386,18 +390,18 @@ func (s *Service) chooseDefault(ctx context.Context, dir, lsDefault, oldDefault 
 	return ""
 }
 
-// watch 每 monitorEvery 复查数据盘可用空间与 dir 的大小，不足或超限时以对应原因取消 ctx。
+// watch 每 monitorEvery 复查数据盘可用空间与 dir 的大小，不足或超限时以对应原因取消 ctx。大小只数到超过上限为止，
+// stop 会取消进行中的统计，不必等它扫完整棵树。
 func (s *Service) watch(ctx context.Context, cancel context.CancelCauseFunc, dir string) (stop func()) {
-	done, stopped := make(chan struct{}), make(chan struct{})
+	wctx, wcancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		t := time.NewTicker(s.monitorEvery)
 		defer t.Stop()
 		for {
 			select {
-			case <-done:
-				return
-			case <-ctx.Done():
+			case <-wctx.Done():
 				return
 			case <-t.C:
 			}
@@ -405,14 +409,14 @@ func (s *Service) watch(ctx context.Context, cancel context.CancelCauseFunc, dir
 				cancel(errSyncNoSpace)
 				return
 			}
-			if n, _ := dirSize(dir); n > s.maxBytes() {
+			if n, _ := dirSize(wctx, dir, s.maxBytes()); n > s.maxBytes() {
 				cancel(errSyncTooLarge)
 				return
 			}
 		}
 	}()
 	return func() {
-		close(done)
+		wcancel()
 		<-stopped
 	}
 }
@@ -477,24 +481,76 @@ func removeRepoDir(dir string, hostedOK bool) error {
 	return nil
 }
 
-// dirSize 是目录下全部普通文件的大小之和；遍历期间消失的文件忽略。
-func dirSize(dir string) (int64, error) {
+const (
+	sizeBatch    = 256 // dirSize 每次 ReadDir 读的目录项数
+	sizeMaxDepth = 512 // dirSize 的目录层级上限（同时打开的目录数）
+)
+
+// dirSize 是目录下全部普通文件的大小之和；遍历期间消失的文件忽略。limit ≥ 0 时累计一超过 limit 立即停止并返回
+// 已累计的值（> limit），调用方据此判超限，不必扫完整棵树；limit < 0 不设上限。目录项按 sizeBatch 分批读、
+// 每批前检查 ctx（取消时返回 ctx.Err()），深度优先只保留每层当前一批，内存与打开的目录数都与目录宽度无关。
+func dirSize(ctx context.Context, dir string, limit int64) (int64, error) {
+	type frame struct {
+		f    *os.File
+		path string
+		ents []fs.DirEntry // 本批还没处理的目录项
+	}
+	root, err := os.Open(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	stack := []*frame{{f: root, path: dir}}
+	defer func() {
+		for _, fr := range stack {
+			_ = fr.f.Close()
+		}
+	}()
 	var n int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		if len(top.ents) == 0 {
+			if err := ctx.Err(); err != nil {
+				return n, err
 			}
-			return err
-		}
-		if d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				n += info.Size()
+			ents, err := top.f.ReadDir(sizeBatch)
+			if len(ents) == 0 {
+				_ = top.f.Close()
+				stack = stack[:len(stack)-1]
+				if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, fs.ErrNotExist) {
+					return n, err
+				}
+				continue
 			}
+			top.ents = ents
 		}
-		return nil
-	})
-	return n, err
+		e := top.ents[0]
+		top.ents = top.ents[1:]
+		switch {
+		case e.Type().IsRegular():
+			if info, err := e.Info(); err == nil {
+				if n += info.Size(); limit >= 0 && n > limit {
+					return n, nil
+				}
+			}
+		case e.IsDir():
+			if len(stack) >= sizeMaxDepth {
+				return n, fmt.Errorf("%s: 目录层级超过 %d", top.path, sizeMaxDepth)
+			}
+			sub := filepath.Join(top.path, e.Name())
+			f, err := os.Open(sub)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				return n, err
+			}
+			stack = append(stack, &frame{f: f, path: sub})
+		}
+	}
+	return n, nil
 }
 
 // freeBytes 是 dir 所在文件系统对非特权用户的可用空间。
