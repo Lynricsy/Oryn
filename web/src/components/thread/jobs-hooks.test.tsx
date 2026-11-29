@@ -1,5 +1,15 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	renderHook,
+	screen,
+	within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../../api/client";
@@ -8,14 +18,14 @@ import {
 	mergeJobs,
 	type ThreadJobs,
 } from "../../state/jobs";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, peekThreadStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import {
 	TranscriptContext,
 	type TranscriptContextValue,
 } from "../transcript/context";
 import { MessageView } from "../transcript/MessageView";
-import { findJob, openJob } from "./jobs-hooks";
+import { findJob, openJob, useThreadJobs } from "./jobs-hooks";
 
 const T = "T-jobs-hooks";
 
@@ -224,5 +234,54 @@ describe("Core 重启复用 bg_1 后，历史入口打开的是那一次运行",
 		openFromEventCard(firstNotify);
 		expect(dialogJob()?.key).toBe("bg_1");
 		expect(dialogJob()?.cancellable).toBe(false);
+	});
+});
+
+describe("合成任务的缓存随线程 store 回收（WH2-05）", () => {
+	setFlagsFromString("--expose-gc");
+	const gc = runInNewContext("gc") as () => void;
+	const qc = new QueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+	);
+
+	/** 逐个打开 n 个线程（各有一段转录，挂一次 `useThreadJobs` 再离开），返回各自转录的弱引用。 */
+	function visit(prefix: string, n: number): WeakRef<object>[] {
+		const refs: WeakRef<object>[] = [];
+		for (let i = 0; i < n; i++) {
+			const id = `${prefix}-${i}`;
+			const entries = Array.from({ length: 200 }, () =>
+				entry("message", {
+					message: { role: "user", content: [{ type: "text", text: "x" }] },
+				}),
+			);
+			getThreadStore(id).getState().patchLocal({ entries });
+			refs.push(new WeakRef(entries));
+			const { unmount } = renderHook(() => useThreadJobs(id), { wrapper });
+			unmount();
+			cleanup();
+		}
+		return refs;
+	}
+
+	it("打开过的线程 store 被 LRU 淘汰后，转录可被回收", async () => {
+		const refs = visit("T-wh205", 20);
+		// 非活跃 store 只留最近的几个：最早打开的已淘汰
+		expect(peekThreadStore("T-wh205-0")).toBeUndefined();
+		for (let i = 0; i < 5; i++) {
+			await new Promise((r) => setTimeout(r, 0));
+			gc();
+		}
+		expect(refs.slice(0, 12).filter((r) => r.deref() !== undefined)).toEqual(
+			[],
+		);
+	});
+
+	it("同一线程同一帧多处读取拿到同一个合成结果", () => {
+		const { result } = renderHook(
+			() => [useThreadJobs("T-wh205-same"), useThreadJobs("T-wh205-same")],
+			{ wrapper },
+		);
+		expect(result.current[0]).toBe(result.current[1]);
 	});
 });

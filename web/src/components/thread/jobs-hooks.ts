@@ -6,6 +6,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import type { StoreApi } from "zustand";
 import { realtime } from "../../realtime/socket";
 import {
 	type JobsSnapshot,
@@ -15,7 +16,12 @@ import {
 	mergeJobs,
 	type ThreadJobs,
 } from "../../state/jobs";
-import { agentQueryable, getThreadStore, useThread } from "../../state/stores";
+import {
+	agentQueryable,
+	getThreadStore,
+	type ThreadStore,
+	useThread,
+} from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { JOBS_POLL_MS, jobsRunning } from "./reports/JobsReport";
 
@@ -71,14 +77,19 @@ interface MergeSlot {
 	out: ThreadJobs;
 }
 
-const mergeSlots = new Map<string, MergeSlot>();
+/**
+ * 每个线程最近一次的合成结果（同一帧多处读取拿到同一个对象）。以线程 store 为键：store 被 LRU 淘汰或丢弃后，
+ * 槽位连同它持有的转录随之可回收，不比 store 活得更久（WH2-05）。
+ */
+const mergeSlots = new WeakMap<StoreApi<ThreadStore>, MergeSlot>();
 
 /** 线程合成后的后台任务。 */
 export function useThreadJobs(threadId: string): ThreadJobs {
 	const entries = useThread(threadId, (s) => s.entries);
 	const liveTools = useThread(threadId, (s) => s.liveTools);
 	const { data, current } = useJobsSnapshot(threadId);
-	const slot = mergeSlots.get(threadId);
+	const store = getThreadStore(threadId);
+	const slot = mergeSlots.get(store);
 	if (
 		slot &&
 		slot.entries === entries &&
@@ -88,7 +99,7 @@ export function useThreadJobs(threadId: string): ThreadJobs {
 	)
 		return slot.out;
 	const out = mergeJobs(entries, liveTools, data, current);
-	mergeSlots.set(threadId, {
+	mergeSlots.set(store, {
 		entries,
 		liveTools,
 		snapshot: data,
