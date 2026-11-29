@@ -13,7 +13,7 @@
 
 </div>
 
-### 让 Agent 替你部署
+### 让 Agent 替你部署 ！？强强？！
 
 > [!TIP]
 > 有一台 Linux 服务器和一个域名就够了。把下面这段话发给你的 Coding Agent（Claude Code、Codex、omp 等能执行命令的都行），它会按 [代部署手册](docs/deploy-agent.md) 自行探测环境、一次问完必要信息、逐步验证，最后把能用的 Oryn 交给你；你只需在浏览器里注册管理员 Passkey（或设置密码 + 验证器）。
