@@ -1196,6 +1196,37 @@ func TestNewThreadProjectArchivedAndNames(t *testing.T) {
 	assert.Equal(t, "archived", *sc.PausedReason)
 }
 
+// F08-02：项目归档期间到点，定时被停用（paused_reason = archived）。取消归档后（API 的 PATCH archived=false 在提交后调用
+// ProjectUnarchived）定时重新生效：从恢复时刻算下一次、按原定义继续触发；用户暂停的定时不动。
+func TestProjectUnarchivedResumesSchedules(t *testing.T) {
+	f := newFixture(t)
+	p := f.project("p")
+	s := f.putNew(Input{ProjectID: p, Name: "tick", Kind: KindEvery, Every: "1m", Prompt: "p"})
+	user := f.putNew(Input{ProjectID: p, Name: "paused", Kind: KindEvery, Every: "1m", Prompt: "p"})
+	_, err := f.s.SetEnabled(f.ctx, user.ID, false)
+	require.NoError(t, err)
+
+	f.exec(`UPDATE projects SET archived_at = 1 WHERE id = ?`, p)
+	f.advanceTick(time.Minute)
+	require.Equal(t, "archived", deref(f.sched(s.ID).PausedReason))
+	require.Empty(t, f.th.Creates())
+
+	// 取消归档：updateProject 只清 archived_at，事务后调用 ProjectUnarchived
+	f.exec(`UPDATE projects SET archived_at = NULL WHERE id = ?`, p)
+	f.s.ProjectUnarchived(f.ctx, p)
+	sc := f.sched(s.ID)
+	assert.True(t, sc.Enabled, "取消归档后定时应重新生效")
+	assert.Nil(t, sc.PausedReason)
+	require.NotNil(t, sc.NextRunAt)
+	assert.Greater(t, *sc.NextRunAt, ms(f.clock.Now()), "从恢复时刻算下一次，不补跑")
+	us := f.sched(user.ID)
+	assert.False(t, us.Enabled, "用户暂停的定时不动")
+	assert.Equal(t, pausedUser, deref(us.PausedReason))
+
+	f.advanceTick(time.Minute)
+	assert.Len(t, f.th.Creates(), 1, "取消归档后按原定义继续触发")
+}
+
 func TestNewThreadInterruptedOnRestart(t *testing.T) {
 	f := newFixture(t)
 	s := f.putNew(Input{Name: "n", Kind: KindEvery, Every: "1h", Prompt: "p"})

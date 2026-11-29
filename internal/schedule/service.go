@@ -1020,6 +1020,51 @@ func (s *Service) SetEnabled(ctx context.Context, id string, enabled bool) (apig
 	return s.Get(ctx, id)
 }
 
+// ProjectUnarchived 在项目取消归档后让因项目归档而停用的定时（new_thread、paused_reason = archived）重新生效：从当前时刻
+// 重算 next_run_at（不补跑归档期间错过的），保留失败计数。用户暂停、失败暂停与已结束的定时不动；已结束（一次性已过期、
+// 越过截止时间）或超出启用上限的保持停用并记日志。
+func (s *Service) ProjectUnarchived(ctx context.Context, projectID string) {
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
+	rows, err := s.st.Q.ListSchedules(ctx, db.ListSchedulesParams{Mode: optStr(ModeNewThread), ProjectID: optStr(projectID)})
+	if err != nil {
+		slog.Warn("schedule: 读取项目定时失败", "project", projectID, "err", err)
+		return
+	}
+	now := s.cfg.Now()
+	var resumed []string
+	for _, row := range rows {
+		if row.Enabled || deref(row.PausedReason) != pausedArchived {
+			continue
+		}
+		next, ok := s.resumeNext(row, now)
+		if !ok {
+			slog.Info("schedule: 项目取消归档，定时已结束，保持停用", "schedule", row.ID)
+			continue
+		}
+		err := s.st.Tx(ctx, func(q *db.Queries) error {
+			if err := checkLimit(ctx, q, row.CreatedBy); err != nil {
+				return err
+			}
+			return q.SetScheduleEnabled(ctx, db.SetScheduleEnabledParams{
+				ID: row.ID, Enabled: true, NextRunAt: next, Failures: row.Failures, UpdatedAt: now.UnixMilli(),
+			})
+		})
+		if err != nil {
+			slog.Warn("schedule: 项目取消归档，恢复定时失败", "schedule", row.ID, "err", err)
+			continue
+		}
+		resumed = append(resumed, row.ID)
+	}
+	if len(resumed) == 0 {
+		return
+	}
+	s.armLocked(ctx)
+	for _, id := range resumed {
+		s.notifyChanged(id)
+	}
+}
+
 // resumeNext 返回恢复时的 next_run_at（manual 为 nil）；一次性已触发或下一次越过截止时间时为 false。
 func (s *Service) resumeNext(row db.Schedule, now time.Time) (*int64, bool) {
 	if row.Kind == KindManual {

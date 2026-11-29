@@ -351,6 +351,7 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 	var oldRepoID *int64 // 改仓库、归档后可能不再有项目绑定的 GitHub 仓库
 	repoChanged := false
 	hostedBaseChanged := false // 托管项目的基线分支变了：事务提交之后再改 HEAD 与 project_repos 行
+	unarchived := false        // 取消归档：事务提交之后让因归档停用的定时重新生效
 	err = s.Store.Tx(ctx, func(q *db.Queries) error {
 		p, err := q.GetProject(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -418,6 +419,7 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 		}
 		repoChanged = !sameOptStr(p.RepoUrl, u.RepoUrl)
 		hostedBaseChanged = p.Hosted && !sameOptStr(p.BaseBranch, u.BaseBranch)
+		unarchived = p.ArchivedAt != nil && u.ArchivedAt == nil
 		if repoChanged || (u.ArchivedAt != nil && p.ArchivedAt == nil) {
 			oldRepoID = p.GithubRepoID
 		}
@@ -478,6 +480,9 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 	// 门禁是出站代理强制的安全边界：作废该项目各 orb 缓存的出站策略，下一个出站请求按新门禁重建
 	if gatesSet && s.Orbs != nil && s.Orbs.Service != nil {
 		s.Orbs.Service.InvalidateProjectPolicies(ctx, id)
+	}
+	if unarchived && s.Schedules != nil && s.Schedules.Service != nil {
+		s.Schedules.Service.ProjectUnarchived(ctx, id)
 	}
 	// 预热台数、快照开关、setup 脚本、仓库、分支、默认 provider / 类型或归档变化都会改变预热池的目标或配置哈希
 	if req.WarmOrbs != nil || req.Snapshots != nil || req.SetupScript != nil || req.RepoURL != nil || req.BaseBranch != nil ||

@@ -275,3 +275,30 @@ func TestScheduleIfRevRoutes(t *testing.T) {
 	code, b = e.do(http.MethodPost, "/api/v1/schedules", nb)
 	require.Equal(t, http.StatusCreated, code, string(b))
 }
+
+// F08-02：项目归档期间到点而停用（paused_reason = archived）的定时，在 PATCH archived=false 之后重新生效。
+func TestUnarchiveProjectResumesSchedules(t *testing.T) {
+	e, _ := newScheduleEnv(t)
+	code, b := e.do(http.MethodPost, "/api/v1/projects", map[string]any{"name": "p"})
+	require.Equal(t, http.StatusCreated, code, string(b))
+	prj := decode[apigen.Project](t, b)
+	code, b = e.do(http.MethodPost, "/api/v1/schedules", map[string]any{"mode": "new_thread", "projectId": prj.ID, "kind": "every",
+		"every": "1h", "prompt": "p", "name": "tick"})
+	require.Equal(t, http.StatusCreated, code, string(b))
+	sc := decode[apigen.Schedule](t, b)
+
+	code, b = e.do(http.MethodPatch, "/api/v1/projects/"+prj.ID, map[string]any{"archived": true})
+	require.Equal(t, http.StatusOK, code, string(b))
+	// 归档期间到点：调度器把定时停用为 archived（与 fire 的写法相同）
+	_, err := e.st.DB.Exec(`UPDATE schedules SET enabled = 0, paused_reason = 'archived', next_run_at = NULL WHERE id = ?`, sc.ID)
+	require.NoError(t, err)
+
+	code, b = e.do(http.MethodPatch, "/api/v1/projects/"+prj.ID, map[string]any{"archived": false})
+	require.Equal(t, http.StatusOK, code, string(b))
+	code, b = e.do(http.MethodGet, "/api/v1/schedules/"+sc.ID, nil)
+	require.Equal(t, http.StatusOK, code, string(b))
+	got := decode[apigen.Schedule](t, b)
+	assert.True(t, got.Enabled, "取消归档后定时应重新生效")
+	assert.Nil(t, got.PausedReason)
+	assert.NotNil(t, got.NextRunAt)
+}
