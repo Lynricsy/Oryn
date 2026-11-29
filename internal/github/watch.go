@@ -1007,13 +1007,29 @@ func (s *Service) markDone(ctx context.Context, w db.GithubWatch, terminal bool)
 }
 
 // pollPullBody 读 PR 本体：与库里的 github_pulls 比较得出 action（关闭 / 合并、重开、推送、草稿切换、编辑），
-// 合成 pull_request 事件。sender：合并取 merged_by，关闭 / 重开 / 草稿切换取时间线事件的 actor，其余取 PR 作者。
+// 合成 pull_request 事件。
 func (s *Service) pollPullBody(ctx context.Context, p *objectPoll) error {
 	var raw json.RawMessage
 	h, nm, err := s.watchGet(ctx, p.w.Slot, fmt.Sprintf("/repos/%s/pulls/%d", p.w.FullName, p.w.Number), deref(p.w.EtagIssue), &raw)
 	if err != nil || nm {
 		return err
 	}
+	pr, obj, err := s.emitPullAction(ctx, p, raw, "")
+	if err != nil {
+		return err
+	}
+	p.subj = obj
+	if err := s.markDone(ctx, p.w, pullState(pr) != "open"); err != nil {
+		return err
+	}
+	p.pr = &pr
+	p.st.EtagIssue = strPtr(h.Get("ETag"))
+	return nil
+}
+
+// emitPullAction 把 PR 本体 raw 与库里的 github_pulls 比较，合成对应的 pull_request 事件；only 非空时只合成该 action。
+// sender：合并取 merged_by，关闭 / 重开 / 草稿切换取时间线事件的 actor，其余取 PR 作者。
+func (s *Service) emitPullAction(ctx context.Context, p *objectPoll, raw json.RawMessage, only string) (pullPayload, map[string]any, error) {
 	var pr pullPayload
 	var extra struct {
 		ID        int64           `json:"id"`
@@ -1021,30 +1037,29 @@ func (s *Service) pollPullBody(ctx context.Context, p *objectPoll) error {
 		MergedBy  json.RawMessage `json:"merged_by"`
 	}
 	if err := json.Unmarshal(raw, &pr); err != nil {
-		return err
+		return pr, nil, err
 	}
 	if err := json.Unmarshal(raw, &extra); err != nil {
-		return err
+		return pr, nil, err
 	}
 	obj, err := decodeObj(raw)
 	if err != nil {
-		return err
+		return pr, nil, err
 	}
-	p.subj = obj
 	var prev *db.GithubPull
 	if row, err := s.st.Q.GetGithubPull(ctx, db.GetGithubPullParams{RepoID: p.w.RepoID, Number: p.w.Number}); err == nil {
 		prev = &row
 	} else if !isNoRows(err) {
-		return err
+		return pr, nil, err
 	}
-	if action := pullAction(prev, pr); action != "" {
+	if action := pullAction(prev, pr); action != "" && (only == "" || action == only) {
 		who := obj["user"]
 		switch {
 		case action == "closed" && pr.merged() && obj["merged_by"] != nil:
 			who = obj["merged_by"]
 		case action == "closed" || action == "reopened" || action == "ready_for_review" || action == "converted_to_draft":
 			if actor, err := s.lastActor(ctx, p, action); err != nil {
-				return err
+				return pr, nil, err
 			} else if actor != nil {
 				who = actor
 			}
@@ -1052,12 +1067,7 @@ func (s *Service) pollPullBody(ctx context.Context, p *objectPoll) error {
 		s.emitRest(ctx, restGUID("pull_request", action, p.w.FullName, extra.ID, extra.UpdatedAt), "pull_request",
 			map[string]any{"action": action, "number": pr.Number, "pull_request": obj, "repository": p.repo, "sender": who})
 	}
-	if err := s.markDone(ctx, p.w, pullState(pr) != "open"); err != nil {
-		return err
-	}
-	p.pr = &pr
-	p.st.EtagIssue = strPtr(h.Get("ETag"))
-	return nil
+	return pr, obj, nil
 }
 
 // pullAction 比较库里的 PR 与 REST 读到的 PR，返回合成的 pull_request action；没有变化返回空串。库里没有时按状态取
@@ -1112,7 +1122,8 @@ func (s *Service) lastActor(ctx context.Context, p *objectPoll, action string) (
 }
 
 // pollIssueBody 读 issue 本体：有变化时把游标之后的时间线事件（打标签、去标签、关闭、重开）合成为 issues 事件。
-// 规则在 PR 上建的 issue 关联（如 fork 来的 PR）只轮询评论：PR 的状态变化对应 pull_request 事件，而这里只有 issue 视图。
+// 规则在 PR 上建的 issue 关联（如 fork 来的 PR，没有 PR 级 watch）只轮询评论，外加关闭：issue 视图首次显示已关闭时
+// 读 PR 本体补合成 pull_request.closed（含合并），让以这个 PR 为对象的评审任务进入终态，与 webhook 一致。
 func (s *Service) pollIssueBody(ctx context.Context, p *objectPoll) error {
 	var raw json.RawMessage
 	h, nm, err := s.watchGet(ctx, p.w.Slot, fmt.Sprintf("/repos/%s/issues/%d", p.w.FullName, p.w.Number), deref(p.w.EtagIssue), &raw)
@@ -1134,6 +1145,14 @@ func (s *Service) pollIssueBody(ctx context.Context, p *objectPoll) error {
 			return err
 		}
 		p.next = max(p.next, latest)
+	} else if it.State == "closed" && p.w.DoneAt == nil {
+		var body json.RawMessage
+		if _, _, err := s.watchGet(ctx, p.w.Slot, fmt.Sprintf("/repos/%s/pulls/%d", p.w.FullName, p.w.Number), "", &body); err != nil {
+			return err
+		}
+		if _, _, err := s.emitPullAction(ctx, p, body, "closed"); err != nil {
+			return err
+		}
 	}
 	if err := s.markDone(ctx, p.w, it.State == "closed"); err != nil {
 		return err

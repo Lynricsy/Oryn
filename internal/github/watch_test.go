@@ -487,3 +487,41 @@ func TestWatchRepoPagesResume(t *testing.T) {
 	e.tick()
 	assert.Equal(t, total, comments(), "之后不再重复")
 }
+
+// 无 active hook 的仓库上，轮询给 fork PR 建的评审线程只有 issue 级 watch（fork PR 不建关联、没有 PR 级 watch）；
+// PR 在 GitHub 上被合并后，issue watch 要补合成 pull_request.closed，评审任务进入 merged（GH2-08，与 webhook 一致）。
+func TestWatchForkPullMergedEndsTask(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.s.cfg.AfterFunc = (&fakeAfter{}).AfterFunc
+	e.trigger(apigen.GitHubTriggerInput{Name: "review", Event: apigen.PullRequestOpened, Prompt: "p", Drivers: new(apigen.GitHubDriversAnyone), Announce: new(false)})
+	e.tick() // 基线
+
+	now := time.Now().UTC().Truncate(time.Second)
+	pr := e.fake.AddPull(githubtest.Pull{Issue: githubtest.Issue{RepoID: 42, Number: 50, Title: "x", Author: "carol",
+		CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second)}, HeadRef: "f", HeadSHA: "s50", HeadRepoID: 999})
+	e.tick()
+	require.Len(t, e.ct.created(), 1, "轮询建出 fork PR 的评审线程")
+	_, pullWatch := e.watchRow("pull", "Acme/Widgets", 50)
+	require.False(t, pullWatch, "fork PR 没有 PR 级 watch")
+	e.tick() // 对象级 watch 建基线
+	e.tick()
+
+	e.fake.Lock()
+	pr.State = "closed"
+	pr.MergedAt = now.Add(3 * time.Second)
+	pr.UpdatedAt = now.Add(3 * time.Second)
+	e.fake.Unlock()
+	e.fake.AddIssueEvent(githubtest.IssueEvent{RepoID: 42, Number: 50, Event: "merged", Actor: "alice", CreatedAt: now.Add(3 * time.Second)})
+	e.fake.AddIssueEvent(githubtest.IssueEvent{RepoID: 42, Number: 50, Event: "closed", Actor: "alice", CreatedAt: now.Add(3 * time.Second)})
+	for range 3 {
+		e.tick()
+	}
+
+	ti, err := e.st.Q.GetThreadIssue(e.ctx, db.GetThreadIssueParams{RepoID: 42, Number: 50})
+	require.NoError(t, err)
+	assert.Equal(t, taskMerged, ti.State, "fork PR 合并后评审任务进入 merged")
+	assert.Len(t, e.restOutcomes("rest:pull_request.closed:"), 1, "只合成一次")
+	w, ok := e.watchRow("issue", "Acme/Widgets", 50)
+	require.True(t, ok)
+	assert.NotNil(t, w.DoneAt)
+}
