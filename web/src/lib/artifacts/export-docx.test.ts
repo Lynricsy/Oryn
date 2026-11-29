@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { type DocxBlock, docxPlan, exportDocx } from "./export-docx";
 import { rasterInfo } from "./office-images";
@@ -176,5 +177,53 @@ describe("exportDocx", () => {
 		expect(blob.size).toBeGreaterThan(0);
 		expect(read.toSorted()).toEqual(["images/a.png", "images/gone.png"]);
 		expect(missing).toEqual(["images/gone.png"]);
+	});
+
+	/** 导出后每个列表段落（按出现顺序、同一编号实例去重）在它那一级的起始编号。 */
+	async function listStarts(markdown: string): Promise<string[]> {
+		const { blob } = await exportDocx({
+			title: "t",
+			markdown,
+			readFile: async () => {
+				throw new Error("not found");
+			},
+		});
+		const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+		const read = (name: string) => strFromU8(files[name] ?? new Uint8Array());
+		const doc = read("word/document.xml");
+		const numbering = read("word/numbering.xml");
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (const [, lvl, id] of doc.matchAll(
+			/<w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/>/g,
+		)) {
+			if (seen.has(`${id}`)) continue;
+			seen.add(`${id}`);
+			const num =
+				new RegExp(`<w:num w:numId="${id}"[^>]*>([\\s\\S]*?)</w:num>`).exec(
+					numbering,
+				)?.[1] ?? "";
+			out.push(
+				new RegExp(
+					`<w:lvlOverride w:ilvl="${lvl}">\\s*<w:startOverride w:val="(\\d+)"/>`,
+				).exec(num)?.[1] ?? "?",
+			);
+		}
+		return out;
+	}
+
+	it("有序列表保留 Markdown 的起始编号（WL2-02）", async () => {
+		expect(await listStarts("前文\n\n4. 核对配置\n5. 提交申请\n")).toEqual([
+			"4",
+		]);
+		// 被代码块打断后续写的第 2 步
+		expect(
+			await listStarts("1. 安装\n\n```sh\nmake\n```\n\n2. 运行\n"),
+		).toEqual(["1", "2"]);
+		// 嵌套的有序列表按它自己的起点（不从 1 开始的列表不能打断段落，前面空一行）
+		expect(await listStarts("1. 一\n\n   3. 子三\n   4. 子四\n")).toEqual([
+			"1",
+			"3",
+		]);
 	});
 });

@@ -59,6 +59,8 @@ export type DocxBlock = BlockBase &
 				level: number;
 				/** 所属列表的序号：每个列表（含嵌套的）各自编号。 */
 				list: number;
+				/** 有序列表的起始编号（Markdown 里第一项的序号）；无序列表为 1。 */
+				start: number;
 				/** 任务列表的勾选状态；普通列表项为 `null`。 */
 				checked: boolean | null;
 				inlines: DocxInline[];
@@ -234,6 +236,7 @@ function blocks(nodes: RootContent[], at: Place, w: Walk): void {
 							{
 								kind: "list-item",
 								ordered: n.ordered === true,
+								start: n.ordered === true ? (n.start ?? 1) : 1,
 								level: at.level,
 								list,
 								checked: item.checked ?? null,
@@ -326,6 +329,12 @@ export async function buildDocx(
 ): Promise<Blob> {
 	// 动态加载：docx 库很大，只在用户真的导出 Word 时才下载这一块
 	const d = await import("docx");
+	// 有序列表的编号定义按起始编号区分：docx 库给每个列表实例写的起始编号取自所用定义的 levels.start
+	const numberRef = (start: number) =>
+		start === 1 ? "oryn-number" : `oryn-number-${start}`;
+	const starts = new Set<number>([1]);
+	for (const b of plan)
+		if (b.kind === "list-item" && b.ordered) starts.add(b.start);
 	const runs = (list: DocxInline[], extra: Marks = {}): ParagraphChild[] => {
 		const run = (s: DocxSpan, style?: string) =>
 			new d.TextRun({
@@ -441,7 +450,7 @@ export async function buildDocx(
 				children.push(
 					new d.Paragraph({
 						numbering: {
-							reference: b.ordered ? "oryn-number" : "oryn-bullet",
+							reference: b.ordered ? numberRef(b.start) : "oryn-bullet",
 							level: Math.min(b.level, 8),
 							instance: b.list,
 						},
@@ -526,9 +535,10 @@ export async function buildDocx(
 				break;
 		}
 	}
-	const levels = (ordered: boolean) =>
+	const levels = (ordered: boolean, start = 1) =>
 		Array.from({ length: 9 }, (_, level) => ({
 			level,
+			start,
 			format: ordered ? d.LevelFormat.DECIMAL : d.LevelFormat.BULLET,
 			text: ordered ? `%${level + 1}.` : BULLETS[level % BULLETS.length],
 			alignment: d.AlignmentType.LEFT,
@@ -542,7 +552,10 @@ export async function buildDocx(
 		numbering: {
 			config: [
 				{ reference: "oryn-bullet", levels: levels(false) },
-				{ reference: "oryn-number", levels: levels(true) },
+				...[...starts].map((start) => ({
+					reference: numberRef(start),
+					levels: levels(true, start),
+				})),
 			],
 		},
 		sections: [{ children }],
