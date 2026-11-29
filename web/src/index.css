@@ -361,7 +361,9 @@
 	--device-r-br: 0px;
 }
 
-/* iPhone Duo 竖栏（lib/rail.ts）：壳给的安全区已含竖栏那一列，并按横向收角让开状态栏（不再占整条顶边） */
+/* iPhone Duo 竖栏（lib/rail.ts）：壳给的安全区已含竖栏那一列；顶边只让开横向落在内容区里的遮挡区，竖排在那一列里的
+ * 状态栏不再占整条顶边（RailProbe.swift）。所以这里的 --safe-top 只对同时让出 --safe-left / --safe-right 的内容成立：
+ * 铺满全宽、只用 pt-safe 的元素会压到右上角的状态栏 */
 :root[data-rail] {
 	--safe-top: var(--rail-safe-top);
 	--safe-right: var(--rail-safe-right);

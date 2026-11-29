@@ -205,9 +205,11 @@ function LiveState({ state }: { state: string }): ReactNode {
 function Frame({ children }: { children: ReactNode }): ReactNode {
 	const bp = useBreakpoint();
 	const inset = bp !== "compact";
+	// 纸面在左右安全区之内居中：横放时的刘海、iPhone Duo 竖栏那一列（含右上角的状态栏）都不压在纸面与页头按钮上。
+	// 竖栏模式下 --safe-top 不再含状态栏高度（index.css :root[data-rail]），只对让出了左右安全区的内容成立
 	return (
 		<div
-			className={`shell-wash flex h-dvh w-full justify-center text-fg ${inset ? "p-2 sm:p-3" : ""}`}
+			className={`shell-wash flex h-dvh w-full justify-center text-fg ${inset ? "py-2 pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] sm:py-3 sm:pr-[max(0.75rem,var(--safe-right))] sm:pl-[max(0.75rem,var(--safe-left))]" : "pr-safe pl-safe"}`}
 		>
 			{/* 纸面不做圆角裁剪：页头纱的 backdrop-filter 要在圆角 overflow 之外（同线程页） */}
 			<Sheet
