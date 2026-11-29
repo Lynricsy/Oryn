@@ -177,6 +177,8 @@ function useGlobalShortcuts() {
 				e.preventDefault();
 				switchSection("assistant");
 			} else if (mod && !e.shiftKey && !e.altKey && digit) {
+				// 页内已消费的 Ctrl/⌘+数字（如选择器里按序号选行）归页内，不再切分区
+				if (e.defaultPrevented) return;
 				const section = SECTION_ORDER[Number(digit) - 1];
 				if (!section) return;
 				e.preventDefault();

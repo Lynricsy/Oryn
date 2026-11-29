@@ -31,6 +31,7 @@ import { realtime } from "../../realtime/socket";
 import { shareIntakeStore } from "../../state/share-intake";
 import { connectionStore, indexStore } from "../../state/stores";
 import { SIDEBAR_COLLAPSED_KEY, uiStore } from "../../state/ui";
+import { ModelPicker } from "../model-picker/ModelPicker";
 import { ThreadHeader } from "../thread/ThreadHeader";
 import { AppShell } from "./AppShell";
 
@@ -751,5 +752,36 @@ describe("定时查询对账（M9 审查 W6）", () => {
 		expect(off).not.toHaveBeenCalled();
 		unmount();
 		expect(off).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("页内快捷键优先（审查 WU1-02）", () => {
+	it("选择器搜索框里按 Ctrl+2：选中第二行，且不切分区；没有对应行的数字仍切分区", async () => {
+		const models = [
+			{
+				provider: "anthropic",
+				id: "a",
+				name: "Model A",
+				selector: "anthropic/a",
+			},
+			{
+				provider: "anthropic",
+				id: "b",
+				name: "Model B",
+				selector: "anthropic/b",
+			},
+		];
+		const onPick = vi.fn();
+		setup(<ModelPicker models={models} onPick={onPick} />);
+		const input = await screen.findByRole("textbox");
+		input.focus();
+		fireEvent.keyDown(input, { key: "2", code: "Digit2", ctrlKey: true });
+		expect(onPick).toHaveBeenCalledWith({ kind: "model", model: models[1] });
+		// 选择器已消费这次按键：页面仍在（没有导航去助手分区）
+		expect(screen.queryByRole("textbox")).toBe(input);
+		// 选过的模型进了「最近」组，共三行；Ctrl+4 没有对应行，选择器不处理，照常切到第四个分区，页面离开
+		fireEvent.keyDown(input, { key: "4", code: "Digit4", ctrlKey: true });
+		expect(onPick).toHaveBeenCalledTimes(1);
+		expect(screen.queryByRole("textbox")).toBeNull();
 	});
 });
