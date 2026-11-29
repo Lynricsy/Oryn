@@ -108,7 +108,7 @@ func TestDocsSkillFiles(t *testing.T) {
 			assert.Contains(t, skill, "("+docsSkillRef+strings.TrimPrefix(path, docsSkillDir)+")", "目录里缺少 %s", path)
 		}
 	}
-	assert.Greater(t, len(files), 100, "内嵌的用户文档应包含文档站的全部页面")
+	assert.Greater(t, len(files), 100, "内嵌的用户文档应包含文档站的全部正文页")
 	assert.Less(t, total, 2<<20, "文档技能合计应小于 2 MiB")
 
 	all := SkillFiles()

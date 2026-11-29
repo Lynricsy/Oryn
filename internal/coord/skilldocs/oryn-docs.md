@@ -1,11 +1,11 @@
 ---
 name: oryn-docs
-description: Oryn's user documentation (every page of docs.oryn.best): concepts, every screen and setting, threads, projects, environments, agent configuration, the assistant, automation, artifacts, boxes, desktop and mobile clients, the oryn / orynd / orbd CLI, configuration files, deployment and security. Read it when the owner asks how Oryn works, how to do something in it, where a setting is, or what a command or configuration key does.
+description: Oryn's user documentation (the written pages of docs.oryn.best): concepts, every screen and setting, threads, projects, environments, agent configuration, the assistant, automation, artifacts, boxes, desktop and mobile clients, the oryn / orynd / orbd CLI, configuration files, deployment and security. Read it when the owner asks how Oryn works, how to do something in it, where a setting is, or what a command or configuration key does.
 ---
 
 # Oryn documentation
 
-These are the pages of Oryn's documentation site, shipped with this Oryn build. Use them to teach the owner how to use Oryn instead of answering from memory.
+These are the written pages of Oryn's documentation site, shipped with this Oryn build. Use them to teach the owner how to use Oryn instead of answering from memory. The generated API endpoint reference (docs.oryn.best/reference/api/…) is not included: links to it point online, and to operate Oryn yourself use the oryn skill (skill://oryn).
 
 ## How to use
 1. Pick the page from the contents below and read it with the read tool, for example `skill://oryn-docs/start/concepts.md`. Each page starts with a one-line summary and its address on docs.oryn.best; links inside a page point to other pages of this skill.

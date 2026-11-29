@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// 内置技能 oryn-docs：Oryn 的用户文档（docs.oryn.best 的全部页面，转成纯 Markdown），全局助手教主人用 Oryn 时按需翻阅。
+// 内置技能 oryn-docs：Oryn 的用户文档（文档站 src/content/docs 下的全部正文页，转成纯 Markdown；由 OpenAPI 动态生成的
+// API 端点参考不在其中），全局助手教主人用 Oryn 时按需翻阅。
 // userdocs/ 由文档站仓库 OrynDocSite 的 `bun run export:oryn` 生成，勿手改：每页一个文件，另有按侧栏顺序排好的目录
 // toc.md。SKILL.md 由 skilldocs/oryn-docs.md 加上目录拼成；与 oryn 技能一起经协调宿主的 omp-home 下发到
 // ~/.omp/agent/skills/oryn-docs/。
