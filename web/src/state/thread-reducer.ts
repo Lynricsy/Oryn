@@ -1216,6 +1216,26 @@ export function applyLiveReset(s: ThreadViewState): ThreadViewState {
 	};
 }
 
+/**
+ * `agent.status`：`exited` / `starting` 表示 Core 进程换代。其队列只在旧进程内存里，随之消失，空闲的新进程也不会再发
+ * `queue_update` 纠正（WS1-06）：作废 `queue` / `queueItems` 与已受理（settled）的乐观项；未应答的乐观项由控制面的失败
+ * 应答照常消解。同一进程的断档只发 `live.reset`，不经这里，队列保留。
+ */
+export function applyAgentStatus(
+	s: ThreadViewState,
+	status: AgentStatus,
+): ThreadViewState {
+	if (status !== "exited" && status !== "starting")
+		return { ...s, agentStatus: status };
+	return {
+		...s,
+		agentStatus: status,
+		queue: null,
+		queueItems: null,
+		optimisticQueue: s.optimisticQueue.filter((o) => !o.settled),
+	};
+}
+
 /** `ui.resolved`：某个 UI 请求已被任一客户端应答（先到先得），关闭本地对话框。 */
 export function applyUiResolved(
 	s: ThreadViewState,

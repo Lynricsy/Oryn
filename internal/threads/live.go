@@ -431,12 +431,14 @@ func (l *Live) Reset() {
 }
 
 // ProcessEnded 在 Reset 之外再丢弃只属于旧进程的状态：后台任务随进程结束，之后不会再有 session_settled 或 get_state
-// 来复位 pendingAsync；旧进程的 get_state 快照也不再成立，由下一个进程就绪后的 get_state 重新给出。
-// agent.gap 是同一进程丢帧，不调用这里（gap 之后同一进程的 get_state 会重新同步）。
+// 来复位 pendingAsync；旧进程的 get_state 快照也不再成立，由下一个进程就绪后的 get_state 重新给出；Core 的排队项只在
+// 旧进程内存里，随之消失，空闲的新进程也不会再发 queue_update 纠正（WS1-06）。
+// agent.gap 是同一进程丢帧，不调用这里（gap 之后同一进程的 get_state 会重新同步，队列仍在）。
 func (l *Live) ProcessEnded() {
 	l.Reset()
 	l.pendingAsync = false
 	l.State = nil
+	l.Queue = nil
 }
 
 // Status 按 C4 规则推导线程状态。orbReady = orb 当前处于 ready。

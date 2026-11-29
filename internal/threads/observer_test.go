@@ -304,6 +304,30 @@ func TestObserverAgentGapThenExitResolvesSuspended(t *testing.T) {
 	assert.Equal(t, []string{"u1"}, o.snapshot().resolved)
 }
 
+// 回归（WS1-06）：Core 进程退出后其内存队列随之消失，订阅快照不得再下发旧进程的 queue_update（否则重连 / 刷新后
+// 输入坞仍显示已不存在的排队项）；同一进程的 agent.gap 不丢队列，快照照旧带上。
+func TestAgentExitDropsCoreQueueFromSnapshot(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	queue := `{"type":"queue_update","steering":[{"id":"s1","text":"改走 sqlite","editable":true,"timestamp":1}],"followUp":[{"id":"f1","text":"补文档","editable":true,"timestamp":2}]}`
+	f.frame(th, `{"type":"agent_start"}`)
+	f.frame(th, queue)
+	snapQueue := func() json.RawMessage {
+		var q json.RawMessage
+		require.NoError(t, f.s.Subscribe(f.ctx, th.id, func(s Snapshot) { q = s.Agent.Queue }))
+		return q
+	}
+	require.JSONEq(t, queue, string(snapQueue()), "前置条件：queue_update 进入快照")
+
+	gap, _ := json.Marshal(apigen.LinkCtlAgentGapParams{ThreadID: th.id})
+	f.s.onAgentGap(f.ctx, th.orbID, gap)
+	require.JSONEq(t, queue, string(snapQueue()), "gap 是同一进程，队列仍在")
+
+	st, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited", ExitCode: new(1), RestartsLeft: new(2)})
+	f.s.onAgentStatus(f.ctx, th.orbID, st)
+	assert.Empty(t, string(snapQueue()), "旧进程的队列随进程消失，快照不再带它")
+}
+
 // orb 冻结（协调宿主的冻结就是结束进程）/ 停机 / 删除时 orbd 有意停下 agent：exited 不带 restartsLeft，
 // 线程不得进入 error（也就不会产生空原因的错误通知）；崩溃且重启耗尽（restartsLeft = 0）才是 error。
 func TestDeliberateAgentStopIsNotError(t *testing.T) {

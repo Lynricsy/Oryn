@@ -350,6 +350,65 @@ describe("live.reset", () => {
 	});
 });
 
+describe("Core 进程退出后的排队项（WS1-06）", () => {
+	// 旧进程忙时排进的两条（新版对象格式，id 是进程内计数器）
+	const oldQueue: OmpFrame = {
+		type: "queue_update",
+		steering: [{ id: "s1", text: "改走 sqlite", editable: true, timestamp: 1 }],
+		followUp: [{ id: "f1", text: "补文档", editable: true, timestamp: 2 }],
+	};
+	const busyWithQueue = (): ThreadViewState => ({
+		...frames(initialThreadState(TID), [{ type: "agent_start" }, oldQueue]),
+		optimisticQueue: [
+			// 已应答：Core 受理了，但还没被权威帧消解——随旧进程一起消失
+			{
+				id: "o1",
+				lane: "followUp",
+				text: "已受理",
+				timestamp: 3,
+				settled: true,
+			},
+			// 未应答：由控制面的失败应答消解，这里不动
+			{ id: "o2", lane: "followUp", text: "在途", timestamp: 4 },
+		],
+	});
+
+	it("重启且空闲后，输入坞不再显示旧进程的排队项", () => {
+		let s = busyWithQueue();
+		for (const m of [
+			{ type: "agent.status", status: "exited" },
+			{ type: "live.reset" },
+			{ type: "agent.status", status: "starting" },
+			{ type: "agent.status", status: "ready" },
+			{
+				type: "state",
+				state: { isStreaming: false, isSettled: true, queuedMessageCount: 0 },
+			},
+		] as never[])
+			s = reduceThread(s, m);
+		expect(s.queue?.steering ?? []).toEqual([]);
+		expect(s.queue?.followUp ?? []).toEqual([]);
+		expect(s.queueItems?.steering ?? []).toEqual([]);
+		expect(s.queueItems?.followUp ?? []).toEqual([]);
+		expect(s.optimisticQueue.map((o) => o.id)).toEqual(["o2"]);
+	});
+
+	it("未报 exited 就换了新进程（starting）时同样作废旧队列", () => {
+		let s = busyWithQueue();
+		s = reduceThread(s, { type: "live.reset" });
+		s = reduceThread(s, { type: "agent.status", status: "starting" });
+		expect(s.queue?.steering ?? []).toEqual([]);
+		expect(s.queueItems?.followUp ?? []).toEqual([]);
+	});
+
+	it("同一进程的断档（只有 live.reset）保留队列", () => {
+		const s = reduceThread(busyWithQueue(), { type: "live.reset" });
+		expect(s.queue?.steering).toEqual(["改走 sqlite"]);
+		expect(s.queueItems?.followUp.map((i) => i.id)).toEqual(["f1"]);
+		expect(s.optimisticQueue).toHaveLength(2);
+	});
+});
+
 describe("帧覆盖面", () => {
 	it("33 种会话事件都被识别（不进调试面板）", () => {
 		expect(SESSION_EVENT_TYPES).toHaveLength(33);

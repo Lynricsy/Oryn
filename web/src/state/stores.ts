@@ -17,6 +17,7 @@ import {
 import type { OptimisticAttachmentMeta } from "../lib/queue-message";
 import type { ImageContent, SessionState } from "../omp/types";
 import {
+	applyAgentStatus,
 	applyEntries,
 	applyFrame,
 	applyLiveReset,
@@ -179,7 +180,7 @@ export function reduceThread(
 		case "plan.resolved":
 			return applyPlanResolved(s);
 		case "agent.status":
-			return { ...s, agentStatus: m.status };
+			return applyAgentStatus(s, m.status);
 		case "orb":
 			return { ...s, orb: m.orb };
 		case "thread":
