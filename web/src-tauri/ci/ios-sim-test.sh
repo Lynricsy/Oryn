@@ -83,15 +83,18 @@ check "带侧栏钮（没进竖栏）→ 未就绪" '! header_titled_in "$h"'
 mkdir -p "$t/bin-hang"
 png1=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
 # 假 xcrun：simctl io <udid> screenshot <文件>，写完都挂住。SHOT=full 写完整 1×1 PNG 并报 Wrote；cut 只写到 IDAT 中间
-# （IHDR 合法、像素截断）并报 Wrote；silent 写完整 PNG 但不报；none 什么都不写
+# （IHDR 合法、像素截断）并报 Wrote；silent 写完整 PNG 但不报；none 什么都不写；
+# once 第一次什么都不写就挂住，之后写完整 PNG 立即退出（计数在 $t/hang-calls）
 cat >"$t/bin-hang/xcrun" <<EOF
 #!/bin/sh
 f=\$5
 full() { echo "$png1" | base64 -D 2>/dev/null || echo "$png1" | base64 -d; }
+echo x >>"$t/hang-calls"
 case "\${SHOT:-none}" in
   full) full >"\$f"; echo "Wrote screenshot to: \$f" >&2 ;;
   cut) full | head -c 45 >"\$f"; echo "Wrote screenshot to: \$f" >&2 ;;
   silent) full >"\$f" ;;
+  once) if [ "\$(wc -l <"$t/hang-calls")" -gt 1 ]; then full >"\$f"; exit 0; fi ;;
 esac
 sleep 30
 EOF
@@ -104,6 +107,11 @@ check "写完不退出记进 sim-shot-failures.log" 'grep -q "写完未退出" "
 check "IHDR 合法但像素截断 → 失败、不留图" '! SHOT=cut sim_shot "$t/hang-cut.png" 2 2>/dev/null && [[ ! -e $t/hang-cut.png && ! -e $t/hang-cut.part.png ]]'
 check "PNG 完整但没报写到本次路径 → 失败" '! SHOT=silent sim_shot "$t/hang-silent.png" 2 2>/dev/null && [[ ! -e $t/hang-silent.png ]]'
 check "没写出图的超时 → 失败、不留临时文件" '! SHOT=none sim_shot "$t/hang-none.png" 2 2>/dev/null && [[ ! -e $t/hang-none.png && ! -e $t/hang-none.part.png ]]'
+rm -f "$t/hang-calls"
+check "没写出图的超时只重截一次" '! SHOT=none sim_shot "$t/hang-twice.png" 2 2>/dev/null && [[ $(wc -l <"$t/hang-calls") -eq 2 ]]'
+rm -f "$t/hang-calls" "$t/sim-shot-failures.log"
+check "第一次超时、重截成功 → 成功" 'SHOT=once sim_shot "$t/hang-once.png" 2 2>/dev/null && png_complete "$t/hang-once.png"'
+check "重截前的超时记进 sim-shot-failures.log（第 1 次）" 'grep -q "hang-once.png 第 1 次" "$t/sim-shot-failures.log"'
 PATH=${PATH#"$t/bin-hang:"}
 
 if ((failures > 0)); then

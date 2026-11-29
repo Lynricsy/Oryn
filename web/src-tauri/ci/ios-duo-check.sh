@@ -87,7 +87,7 @@ pose() {
   duo "$2" --duration 1 || fail "$1" "duoctl ${2} 失败（见上面 duoctl 的报错；Xcode 更新后私有接口可能变了）"
   echo "- ${1}：\`$(duo state | jq -c '{hingeAngle, activeScreen, orientation, sizePoints}')\`" | tee -a "$summary"
 }
-shot() { sim_shot "$out/duo-$1.png" 60 || fail "$1" "duoctl screenshot 60 秒没有返回"; }
+shot() { sim_shot "$out/duo-$1.png" 60 || fail "$1" "duoctl screenshot 连续两次各 60 秒没有返回"; }
 
 duo_setup || fail setup "没有支持 iPhone Duo 的 iOS 运行时（需要 Xcode 27.1+）"
 echo "### iPhone Duo 折叠往返（跨 600px 断点）" >>"$summary"

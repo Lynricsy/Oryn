@@ -229,7 +229,10 @@ run() {
 }
 
 # sim_shot <文件> <秒>：限时截图。CI 机器卡顿时 simctl 截图曾阻塞 3 分钟以上；超时就按进程组终止（pg_timeout）、
-# 丢掉没写完的图片，返回 1。截图先写到旁边的临时文件，成功才改名，失败时不会留下半张图或旧图冒充。
+# 丢掉没写完的图片。截图先写到旁边的临时文件，成功才改名，失败时不会留下半张图或旧图冒充。
+# 超时（124）且没走下面的兜底时立即重截一次，两次都超时才返回 1；其它失败直接返回 1。CI 上截图会偶发不返回、也没写出图，
+# 而且停在任意一张上（同一提交 db1eb745 先后两次全过、一次卡在 closed0；另一组卡在 h-return），紧接着限时 20 秒的补截
+# 每次都成功（runs 46202484413、46203533371、46213287040），与代码改动无关（同期对照 46213285377 / 46213287040）。
 # 经 sim_run 跑：失败时把它的 [sim] 标记（真实退出码，124 才是超时，与耗时）和截图命令的 stderr 末尾打到 stderr；
 # 成功时不打，免得每轮截图都刷屏。
 # 写完不退出：CI 上 simctl 打印了 Wrote screenshot to、图已写好，进程却挂到超时（124），当时 Oryn 主线程空闲、宿主机不忙
@@ -260,6 +263,15 @@ PY
 }
 
 sim_shot() {
+  local rc=0
+  sim_shot_once "$1" "$2" "第 1 次" || rc=$?
+  ((rc == 2)) || return "$rc"
+  echo "--- $(basename "$1")：截图超时，立即重截一次" >&2
+  sim_shot_once "$1" "$2" "第 2 次（重截）" || return 1
+}
+
+# sim_shot_once <文件> <秒> <第几次>：截一次。成功（含写完未退出的兜底）返回 0，超时没写出可用的图返回 2，其它失败返回 1
+sim_shot_once() {
   local f=$1 secs=$2 tmp="${1%.png}.part.png" err="${1%.png}.err" rc=0 note=""
   rm -f "$tmp"
   if [[ -n $duoctl ]]; then
@@ -277,9 +289,9 @@ sim_shot() {
   fi
   tail -8 "$err" >&2 || true
   if [[ -n $note ]]; then echo "--- $(basename "$f")：${note}" >&2; fi
-  # 也落进产物目录（job 日志可能拿不到）：时间、目标文件、限时，以及 sim_run 记下的命令、退出码（124 = 超时）与耗时
+  # 也落进产物目录（job 日志可能拿不到）：时间、目标文件、第几次、限时，以及 sim_run 记下的命令、退出码（124 = 超时）与耗时
   if [[ -n ${out:-} && -d $out ]]; then
-    { echo "== $(date -u +%FT%TZ) $(basename "$f")（限时 ${secs} 秒）${note:+：$note}"; tail -20 "$err"; } >>"$out/sim-shot-failures.log" 2>/dev/null || true
+    { echo "== $(date -u +%FT%TZ) $(basename "$f") $3（限时 ${secs} 秒）${note:+：$note}"; tail -20 "$err"; } >>"$out/sim-shot-failures.log" 2>/dev/null || true
   fi
   rm -f "$err"
   if [[ -n $note ]]; then
@@ -287,6 +299,7 @@ sim_shot() {
     return
   fi
   rm -f "$tmp"
+  if ((rc == 124)); then return 2; fi
   return 1
 }
 
