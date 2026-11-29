@@ -105,6 +105,7 @@ function HostRow({
 	result,
 	onTest,
 	testing,
+	testError,
 	onCloseResult,
 	onAction,
 }: {
@@ -113,6 +114,8 @@ function HostRow({
 	result?: SshTestResult;
 	onTest: () => void;
 	testing: boolean;
+	/** 本主机最近一次测试请求的错误 */
+	testError?: unknown;
 	onCloseResult: () => void;
 	onAction: (a: HostAction) => void;
 }): ReactNode {
@@ -120,7 +123,7 @@ function HostRow({
 	const update = useUpdateSshHost();
 	const reset = useResetSshHostKey();
 	const del = useDeleteSshHost();
-	const error = update.error ?? reset.error ?? del.error;
+	const error = update.error ?? reset.error ?? del.error ?? testError;
 	return (
 		<GroupRow
 			icon="hardDrives"
@@ -270,6 +273,7 @@ export function HostsCard({
 	const test = useTestSshHost();
 	const [action, setAction] = useState<HostAction | null>(null);
 	const [results, setResults] = useState<Record<string, SshTestResult>>({});
+	const [testErrors, setTestErrors] = useState<Record<string, unknown>>({});
 	const [testing, setTesting] = useState<Record<string, boolean>>({});
 	const [tagFilter, setTagFilter] = useState<string | null>(null);
 	const all = hosts.data?.hosts ?? [];
@@ -280,16 +284,16 @@ export function HostsCard({
 		tagFilter && tags.includes(tagFilter)
 			? mine.filter((h) => h.tags.includes(tagFilter))
 			: mine;
+	// 全组共用一个 mutation 观察者：逐次 mutate 的回调只对最后一次调用生效，
+	// 所以用 mutateAsync 的 Promise 让每台主机的测试各自结算。
 	const runTest = (id: string) => {
 		setTesting((s) => ({ ...s, [id]: true }));
-		test.mutate(id, {
-			onSuccess: (r) => setResults((s) => ({ ...s, [id]: r })),
-			onSettled: () =>
-				setTesting((s) => {
-					const { [id]: _, ...rest } = s;
-					return rest;
-				}),
-		});
+		setTestErrors(({ [id]: _, ...rest }) => rest);
+		test
+			.mutateAsync(id)
+			.then((r) => setResults((s) => ({ ...s, [id]: r })))
+			.catch((e: unknown) => setTestErrors((s) => ({ ...s, [id]: e })))
+			.finally(() => setTesting(({ [id]: _, ...rest }) => rest));
 	};
 	const close = () => setAction(null);
 	return (
@@ -326,7 +330,7 @@ export function HostsCard({
 					</div>
 				)}
 				{hosts.isPending && <Spinner size={12} />}
-				<ErrorText error={hosts.error ?? test.error} />
+				<ErrorText error={hosts.error} />
 				{hosts.isSuccess && mine.length === 0 && (
 					<p className="px-1.5 text-faint text-sm">
 						{t("sshPage.hosts.empty")}
@@ -341,6 +345,7 @@ export function HostsCard({
 								jumpName={h.jumpHostId ? names.get(h.jumpHostId) : undefined}
 								result={results[h.id]}
 								testing={!!testing[h.id]}
+								testError={testErrors[h.id]}
 								onTest={() => runTest(h.id)}
 								onCloseResult={() =>
 									setResults((s) => {
