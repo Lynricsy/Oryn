@@ -141,6 +141,9 @@ type Service struct {
 	queue       []event
 	wake        chan struct{}
 	deliverWake chan struct{}
+	// deliverMu 串行化投递轮次；unsaved 是已发出、结果还没写进库的投递（投递 ID → 发送结果），只在持 deliverMu 时读写。
+	deliverMu sync.Mutex
+	unsaved   map[string]Result
 
 	// stateMu 串行化渠道 state 的读改写（Telegram offset / 绑定码 / 绑定结果）。
 	stateMu sync.Mutex
@@ -229,6 +232,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 		unread:      map[string]bool{},
 		wake:        make(chan struct{}, 1),
 		deliverWake: make(chan struct{}, 1),
+		unsaved:     map[string]Result{},
 		pollers:     map[string]*poller{},
 	}
 	s.registerSenders()

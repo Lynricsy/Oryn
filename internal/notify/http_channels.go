@@ -227,6 +227,8 @@ func (w webhookSender) Send(ctx context.Context, m Message) Result {
 		hdr[k] = v
 	}
 	hdr["X-Oryn-Event"] = event
+	// 投递 ID 跨重试稳定：网络超时但对端已收到、或本地没记下结果而重试时，接收方可据此去重
+	hdr["X-Oryn-Delivery"] = m.DeliveryID
 	if w.cfg.Secret != "" {
 		mac := hmac.New(sha256.New, []byte(w.cfg.Secret))
 		mac.Write(b)

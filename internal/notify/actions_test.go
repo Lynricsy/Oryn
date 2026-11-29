@@ -278,7 +278,7 @@ func TestWithdrawOnResolve(t *testing.T) {
 	tag := "oryn-" + id[len(id)-12:]
 
 	n := f.inputNotification(id, "r1", uiFrame("r1"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	_, p := rec.next(t, c)
 	require.Contains(t, p, "actions")
 
@@ -291,7 +291,7 @@ func TestWithdrawOnResolve(t *testing.T) {
 
 	// 文字输入（没有按钮）：作答后不撤回
 	f.inputNotification(id, "r2", frame(map[string]any{"method": "input", "title": "名字？"}))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	_, p = rec.next(t, c)
 	require.NotContains(t, p, "actions")
 	f.s.InputResolved(id, "r2")
@@ -303,7 +303,7 @@ func TestWithdrawOnResolve(t *testing.T) {
 	f.s.InputResolved(id, "r3")
 	f.flush()
 	assert.Empty(t, rec.reqs)
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	_, p = rec.next(t, c)
 	assert.NotContains(t, p, "actions")
 	assert.Empty(t, rec.reqs)
@@ -324,7 +324,7 @@ func TestWithdrawAfterRacingSend(t *testing.T) {
 		}
 	}
 	rec.mu.Unlock()
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	_, p := rec.next(t, c)
 	require.Contains(t, p, "actions")
 	_, p = rec.next(t, c)

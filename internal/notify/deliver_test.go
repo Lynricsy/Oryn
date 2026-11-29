@@ -110,7 +110,7 @@ func TestDeliverySuccess(t *testing.T) {
 	assert.Equal(t, statusPending, d.Status)
 	require.Len(t, f.out.Notes()[0].Deliveries, 1, "广播的通知带待投递")
 
-	assert.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	assert.Equal(t, 1, f.deliverDue())
 	d = f.delivery(d.ID)
 	assert.Equal(t, statusSent, d.Status)
 	assert.EqualValues(t, 1, d.Attempts)
@@ -124,7 +124,7 @@ func TestDeliverySuccess(t *testing.T) {
 	assert.Equal(t, apigen.NotificationDeliveryStatusSent, got[0].Status)
 	assert.Equal(t, "hook", *got[0].ChannelName)
 	assert.Equal(t, ch.ID, *got[0].ChannelID)
-	assert.Equal(t, 0, f.s.DeliverDue(f.ctx), "已送达的不再投递")
+	assert.Equal(t, 0, f.deliverDue(), "已送达的不再投递")
 }
 
 func TestDeliveryRetrySchedule(t *testing.T) {
@@ -136,17 +136,17 @@ func TestDeliveryRetrySchedule(t *testing.T) {
 
 	for i, wait := range []time.Duration{10 * time.Second, 60 * time.Second, 5 * time.Minute} {
 		before := f.clock.Now().UnixMilli()
-		require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+		require.Equal(t, 1, f.deliverDue())
 		d = f.delivery(d.ID)
 		assert.Equal(t, statusPending, d.Status, "第 %d 次失败后重排", i+1)
 		assert.EqualValues(t, i+1, d.Attempts)
 		require.NotNil(t, d.NextAttemptAt)
 		assert.Equal(t, before+wait.Milliseconds(), *d.NextAttemptAt)
 		assert.Contains(t, *d.LastError, "500")
-		assert.Equal(t, 0, f.s.DeliverDue(f.ctx), "未到点不投递")
+		assert.Equal(t, 0, f.deliverDue(), "未到点不投递")
 		f.clock.Advance(wait)
 	}
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	d = f.delivery(d.ID)
 	assert.Equal(t, statusFailed, d.Status, "第 4 次尝试后放弃")
 	assert.EqualValues(t, 4, d.Attempts)
@@ -166,7 +166,7 @@ func TestDeliveryRetrySchedule(t *testing.T) {
 
 func (f *fixture) onlyDeliveryAgain(t *testing.T) {
 	f.done(f.thread("again"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 }
 
 func TestDeliveryNonRetryableAndRetryAfter(t *testing.T) {
@@ -175,7 +175,7 @@ func TestDeliveryNonRetryableAndRetryAfter(t *testing.T) {
 	h.set(http.StatusBadRequest, "bad", nil)
 	f.webhookChannel(h.srv.URL, "")
 	d := f.onlyDelivery(f.thread("t"))
-	f.s.DeliverDue(f.ctx)
+	f.deliverDue()
 	d = f.delivery(d.ID)
 	assert.Equal(t, statusFailed, d.Status, "4xx 不重试")
 	assert.EqualValues(t, 1, d.Attempts)
@@ -186,7 +186,7 @@ func TestDeliveryNonRetryableAndRetryAfter(t *testing.T) {
 	g.webhookChannel(h2.srv.URL, "")
 	d = g.onlyDelivery(g.thread("t"))
 	now := g.clock.Now().UnixMilli()
-	g.s.DeliverDue(g.ctx)
+	g.deliverDue()
 	d = g.delivery(d.ID)
 	assert.Equal(t, statusPending, d.Status)
 	assert.Equal(t, now+120_000, *d.NextAttemptAt, "Retry-After 大于退避时采信它")
@@ -198,7 +198,7 @@ func TestDeliveryExpired(t *testing.T) {
 	f.webhookChannel(h.srv.URL, "")
 	d := f.onlyDelivery(f.thread("t"))
 	f.clock.Advance(61 * time.Minute)
-	f.s.DeliverDue(f.ctx)
+	f.deliverDue()
 	d = f.delivery(d.ID)
 	assert.Equal(t, statusFailed, d.Status)
 	assert.Equal(t, "expired", *d.LastError)
@@ -230,7 +230,7 @@ func TestDeliveryChannelFilters(t *testing.T) {
 	// 生成之后才停用：投递时放弃
 	_, err = f.s.UpdateChannel(f.ctx, *ds[0].ChannelID, apigen.NotificationChannelPatch{Enabled: new(false)})
 	require.NoError(t, err)
-	f.s.DeliverDue(f.ctx)
+	f.deliverDue()
 	assert.Equal(t, statusFailed, f.delivery(ds[0].ID).Status)
 	assert.Empty(t, h.requests())
 }
@@ -241,7 +241,7 @@ func TestWebhookRequest(t *testing.T) {
 	f.webhookChannel(h.srv.URL+"/hooks/abc", "s3cret")
 	id := f.thread("修复登录")
 	f.done(id)
-	f.s.DeliverDue(f.ctx)
+	f.deliverDue()
 	reqs := h.requests()
 	require.Len(t, reqs, 1)
 	r := reqs[0]
@@ -283,7 +283,7 @@ func TestNtfyAndBarkRequests(t *testing.T) {
 	id := f.thread("")
 	f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: "r1", Frame: uiFrame("r1")})
 	f.flush()
-	require.Equal(t, 2, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 2, f.deliverDue())
 
 	nr := ntfy.requests()
 	require.Len(t, nr, 1)
@@ -421,7 +421,7 @@ func TestWebPushSender(t *testing.T) {
 	id := f.thread("推送测试")
 	f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: "r1", Frame: uiFrame("r1")})
 	f.flush()
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	g := <-reqs
 	assert.Equal(t, "aes128gcm", g.h.Get("Content-Encoding"))
 	assert.Equal(t, "86400", g.h.Get("TTL"))
@@ -449,7 +449,7 @@ func TestWebPushSender(t *testing.T) {
 	status = http.StatusGone
 	mu.Unlock()
 	f.done(id)
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	<-reqs
 	subs, err = f.s.ListPushSubscriptions(f.ctx)
 	require.NoError(t, err)
@@ -510,7 +510,7 @@ func TestWebPushRetrySkipsRevokedDevice(t *testing.T) {
 	require.NoError(t, err)
 
 	d := f.onlyDelivery(f.thread("私密标题"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	require.EqualValues(t, 1, hits.Load(), "首次投递到达端点（503 → 重排）")
 	d = f.delivery(d.ID)
 	require.Equal(t, statusPending, d.Status)
@@ -520,13 +520,13 @@ func TestWebPushRetrySkipsRevokedDevice(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
 	f.clock.Advance(10 * time.Second)
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	assert.EqualValues(t, 1, hits.Load(), "吊销后不再推送")
 	d = f.delivery(d.ID)
 	assert.Equal(t, statusFailed, d.Status)
 	require.NotNil(t, d.LastError)
 	assert.Equal(t, "subscription owner revoked", *d.LastError)
-	assert.Equal(t, 0, f.s.DeliverDue(f.ctx))
+	assert.Equal(t, 0, f.deliverDue())
 }
 
 // 回归（F6）：Webhook 网络错误（*url.Error）里的完整 URL 路径与查询串是凭据：落库的 last_error、渠道的 lastError /
@@ -539,7 +539,7 @@ func TestNetworkErrorRedactsChannelURL(t *testing.T) {
 	const secretPath, secretQuery = "T0001/B0002/XsecretTokenX", "sig=QsecretQ"
 	ch := f.webhookChannel(base+"/services/"+secretPath+"?"+secretQuery, "")
 	d := f.onlyDelivery(f.thread("t"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 
 	check := func(what string, s *string) {
 		t.Helper()
@@ -596,7 +596,7 @@ func TestWebPushTopicForSystemNotifications(t *testing.T) {
 	topic := func(kind, title, link string) string {
 		t.Helper()
 		require.NoError(t, f.s.PostSystem(f.ctx, kind, title, "", link))
-		require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+		require.Equal(t, 1, f.deliverDue())
 		h := <-reqs
 		assert.Equal(t, "normal", h.Get("Urgency"))
 		require.Len(t, h.Get("Topic"), 32)
@@ -620,4 +620,93 @@ func TestNormalizeEventsBudget(t *testing.T) {
 	var e *Error
 	require.ErrorAs(t, err, &e)
 	assert.Equal(t, "invalid_channel", e.Code)
+}
+
+// failDeliveryWrites 让投递行的 UPDATE 全部失败（模拟写库故障），返回恢复函数。
+func (f *fixture) failDeliveryWrites() func() {
+	f.t.Helper()
+	_, err := f.st.DB.ExecContext(f.ctx, `CREATE TRIGGER fail_delivery_writes BEFORE UPDATE ON notification_deliveries
+BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+	require.NoError(f.t, err)
+	return func() {
+		_, err := f.st.DB.ExecContext(f.ctx, `DROP TRIGGER fail_delivery_writes`)
+		require.NoError(f.t, err)
+	}
+}
+
+// 发出后结果写不进库：报告零推进与数据库错误，下一轮只补写结果、不重发；库恢复后补写成 sent。
+func TestDeliveryUnsavedResultNotResent(t *testing.T) {
+	f := newFixture(t)
+	h := newHook(t)
+	f.webhookChannel(h.srv.URL, "")
+	d := f.onlyDelivery(f.thread("t"))
+	restore := f.failDeliveryWrites()
+
+	for range 3 {
+		n, err := f.s.DeliverDue(f.ctx)
+		require.Error(t, err)
+		assert.Zero(t, n, "结果没落库不算推进")
+	}
+	require.Len(t, h.requests(), 1, "写库失败不重发")
+	assert.Equal(t, d.ID, h.requests()[0].Header.Get("X-Oryn-Delivery"), "Webhook 带跨重试稳定的投递 ID")
+	assert.Equal(t, statusPending, f.delivery(d.ID).Status)
+
+	restore()
+	assert.Equal(t, 1, f.deliverDue())
+	got := f.delivery(d.ID)
+	assert.Equal(t, statusSent, got.Status)
+	assert.EqualValues(t, 1, got.Attempts)
+	assert.Len(t, h.requests(), 1)
+	assert.Empty(t, f.s.unsaved)
+}
+
+func TestNextDeliverWait(t *testing.T) {
+	wait, stalled := nextDeliverWait(3, 1, nil, 0)
+	assert.False(t, stalled, "有进展不退避")
+	assert.Equal(t, fallbackWake, wait)
+	_, stalled = nextDeliverWait(0, 0, nil, 0)
+	assert.False(t, stalled, "空闲不算卡住")
+
+	var stall time.Duration
+	var got []time.Duration
+	for range 7 {
+		stall, stalled = nextDeliverWait(5, 0, nil, stall)
+		require.True(t, stalled)
+		got = append(got, stall)
+	}
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}, got)
+	wait, stalled = nextDeliverWait(0, 0, errors.New("db"), 0)
+	assert.True(t, stalled, "读库失败也退避")
+	assert.Equal(t, time.Second, wait)
+}
+
+// 写库持续失败时投递循环退避：1.5 秒内最多跑两轮（立即一轮、1 秒后一轮），不会零延迟重读同一批。
+func TestDeliverLoopBacksOffWhenWritesFail(t *testing.T) {
+	f := newFixture(t)
+	h := newHook(t)
+	h.set(http.StatusInternalServerError, "boom", nil)
+	f.webhookChannel(h.srv.URL, "")
+	f.onlyDelivery(f.thread("t"))
+	f.failDeliveryWrites()
+	// 可重试的失败每轮（含只补写结果的轮次）都会先刷新渠道的最近错误：用触发器给渠道更新计数，即一轮一次
+	_, err := f.st.DB.ExecContext(f.ctx, `CREATE TABLE passes (n INTEGER NOT NULL);
+INSERT INTO passes VALUES (0);
+CREATE TRIGGER count_passes AFTER UPDATE ON notification_channels BEGIN UPDATE passes SET n = n + 1; END`)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); f.s.deliverLoop(ctx) }()
+	for range 20 { // 退避期间新通知的唤醒不打断退避
+		signal(f.s.deliverWake)
+		time.Sleep(75 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	var passes int
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT n FROM passes`).Scan(&passes))
+	assert.GreaterOrEqual(t, passes, 1)
+	assert.LessOrEqual(t, passes, 2, "无进展时退避，不热转")
+	assert.Len(t, h.requests(), 1, "退避期间也不重发")
 }

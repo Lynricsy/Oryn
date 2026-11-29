@@ -86,7 +86,7 @@ func TestTelegramCreateAndLink(t *testing.T) {
 	require.ErrorAs(t, err, &e)
 	assert.Equal(t, "channel_not_linked", e.Code)
 	d := f.onlyDelivery(f.thread("t"))
-	f.s.DeliverDue(f.ctx)
+	f.deliverDue()
 	d = f.delivery(d.ID)
 	assert.Equal(t, statusFailed, d.Status)
 	assert.Contains(t, *d.LastError, "not linked")
@@ -150,7 +150,7 @@ func (f *fixture) inputDelivery(b *notifytest.Bot, threadID, req string) (string
 	ns := f.notifications()
 	ds := f.deliveries(ns[0].ID)
 	require.Len(f.t, ds, 1)
-	require.Equal(f.t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(f.t, 1, f.deliverDue())
 	d := f.delivery(ds[0].ID)
 	require.Equal(f.t, statusSent, d.Status, "%v", d.LastError)
 	require.NotNil(f.t, d.ExternalRef)
@@ -225,7 +225,7 @@ func TestTelegramTextAnswerAndSteer(t *testing.T) {
 
 	// 回复 done 通知：线程已空闲 → prompt（开启新回合；带 streamingBehavior 的消息在回合结束后不会开启回合）
 	f.done(id)
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	c = next(t, b, "sendMessage")
 	assert.True(t, strings.HasPrefix(c.Str("text"), "✅ t\n"), c.Str("text"))
 	assert.Contains(t, c.Str("text"), text("zh-CN", "replyHint"))
@@ -362,7 +362,7 @@ func TestTelegramBudgetNotification(t *testing.T) {
 	ch := f.linked(b)
 
 	require.NoError(t, f.s.PostSystem(f.ctx, KindBudget, "Daily budget exceeded", "Spent $12.00 of $10.00 today", "/stats/usage"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	c := next(t, b, "sendMessage")
 	txt := c.Str("text")
 	assert.True(t, strings.HasPrefix(txt, "💰 Daily budget exceeded\n"), txt)

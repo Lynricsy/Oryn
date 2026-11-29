@@ -306,3 +306,11 @@ func (f *fixture) delivery(id string) db.NotificationDelivery {
 	require.NoError(f.t, err)
 	return d
 }
+
+// deliverDue 跑一轮投递并要求没有数据库错误，返回推进条数。
+func (f *fixture) deliverDue() int {
+	f.t.Helper()
+	n, err := f.s.DeliverDue(f.ctx)
+	require.NoError(f.t, err)
+	return n
+}

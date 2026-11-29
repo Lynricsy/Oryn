@@ -67,6 +67,14 @@ const (
 	maxErrorLen  = 500
 	fallbackWake = 30 * time.Second
 	batchSize    = 50
+
+	// stallMin / stallMax 是一轮投递没有任何进展（读库或写投递结果失败）时的退避区间：从 1 秒起翻倍，
+	// 封顶为常规的兜底唤醒间隔。期间不响应新通知的唤醒，否则持续写库失败时每条新通知都会触发一轮空转。
+	stallMin = time.Second
+	stallMax = fallbackWake
+	// maxUnsaved 是「已发出、结果尚未写进库」的投递在内存里最多记多少条；超出后不再记（退回为重发），
+	// 避免数据库长期故障时内存随待投递数无界增长。
+	maxUnsaved = 1024
 )
 
 // backoff 是第 1 / 2 / 3 次失败后的重试间隔。
@@ -90,17 +98,24 @@ func (s *Service) registerSenders() {
 func (s *Service) deliverLoop(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	var stall time.Duration
 	for {
-		n := s.DeliverDue(ctx)
+		due, progressed, err := s.deliverDue(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if n >= batchSize {
-			continue
-		}
-		wait := fallbackWake
-		if next, err := s.st.Q.GetNextNotificationDeliveryAt(ctx); err == nil && next > 0 {
-			wait = min(wait, max(time.Duration(next-s.now())*time.Millisecond, 0))
+		wait, stalled := nextDeliverWait(due, progressed, err, stall)
+		if stalled {
+			stall = wait
+			slog.Warn("notify: 投递无进展，退避后重试", "due", due, "wait", wait, "err", err)
+		} else {
+			stall = 0
+			if due >= batchSize {
+				continue
+			}
+			if next, err := s.st.Q.GetNextNotificationDeliveryAt(ctx); err == nil && next > 0 {
+				wait = min(wait, max(time.Duration(next-s.now())*time.Millisecond, 0))
+			}
 		}
 		if !timer.Stop() {
 			select {
@@ -109,81 +124,141 @@ func (s *Service) deliverLoop(ctx context.Context) {
 			}
 		}
 		timer.Reset(wait)
+		wake := s.deliverWake
+		if stalled {
+			wake = nil // 退避期间新通知不提前唤醒
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.deliverWake:
+		case <-wake:
 		case <-timer.C:
 		}
 	}
 }
 
-// DeliverDue 处理一批到期的待投递（≤50 条），返回处理条数。
-func (s *Service) DeliverDue(ctx context.Context) int {
+// nextDeliverWait 按一轮投递的结果决定下一轮：读库失败，或有到期投递却一条也没推进（结果写不进库），
+// 视为卡住，按 stall 翻倍退避（stalled = true）；否则返回常规的兜底间隔，由调用方再按最早到期时间收紧。
+// 只看「查到几条」会在写库失败时零延迟重读同一批（行的到期时间没变），把数据库故障放大成热循环。
+func nextDeliverWait(due, progressed int, err error, stall time.Duration) (wait time.Duration, stalled bool) {
+	if err != nil || (due > 0 && progressed == 0) {
+		return min(max(stall*2, stallMin), stallMax), true
+	}
+	return fallbackWake, false
+}
+
+// DeliverDue 处理一批到期的待投递（≤50 条），返回其中状态已落库（或行已不在）的条数与第一个数据库错误。
+func (s *Service) DeliverDue(ctx context.Context) (int, error) {
+	_, progressed, err := s.deliverDue(ctx)
+	return progressed, err
+}
+
+// deliverDue 是 DeliverDue 的实现，另返回查到的到期条数（满批时调用方立即再取下一批）。
+// 发送在写投递结果之前：结果写库失败时把它记在 unsaved 里，下一轮只重试写库、不再重发，
+// 本地记账失败不会变成对推送端的重复发送。整轮持 deliverMu，同一投递不会被并发的两轮各发一次。
+func (s *Service) deliverDue(ctx context.Context) (due, progressed int, firstErr error) {
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
+	fail := func(err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 	now := s.now()
-	due, err := s.st.Q.ListDueNotificationDeliveries(ctx, now)
+	rows, err := s.st.Q.ListDueNotificationDeliveries(ctx, now)
 	if err != nil {
 		slog.Warn("notify: 读取待投递失败", "err", err)
-		return 0
+		return 0, 0, err
 	}
 	// 推送订阅不做批次缓存：每条投递发送前按当前设备有效性重取，排队 / 重试期间被吊销的设备不再收到推送
-	for _, d := range due {
+	for _, d := range rows {
 		if ctx.Err() != nil {
-			return 0
+			return len(rows), progressed, ctx.Err()
 		}
-		n, err := s.st.Q.GetNotification(ctx, d.NotificationID)
+		ok, err := s.deliverOne(ctx, now, d)
 		if err != nil {
-			continue // 通知已被删除（投递行随之级联删除）
+			fail(err)
 		}
-		if now-n.CreatedAt > expireAfter.Milliseconds() {
-			s.finish(ctx, d, statusFailed, d.Attempts, "expired", "")
-			continue
-		}
-		m := s.message(ctx, n, d)
-		var sender Sender
-		switch {
-		case d.ChannelID != nil:
-			ch, err := s.st.Q.GetNotificationChannel(ctx, *d.ChannelID)
-			if err != nil {
-				continue
-			}
-			if !ch.Enabled {
-				s.finish(ctx, d, statusFailed, d.Attempts, "channel disabled", "")
-				continue
-			}
-			m.Locale = ch.Locale
-			sender, err = s.channelSender(ch)
-			if err != nil {
-				s.applyResult(ctx, d, Result{Err: err})
-				continue
-			}
-		case d.SubscriptionID != nil:
-			sub, err := s.st.Q.GetDeliverablePushSubscription(ctx, *d.SubscriptionID)
-			if errors.Is(err, sql.ErrNoRows) {
-				// 订阅仍在却查不到 = 所属设备已吊销（订阅被删时投递行已级联删除）：取消，不再发送
-				s.finish(ctx, d, statusFailed, d.Attempts, "subscription owner revoked", "")
-				continue
-			}
-			if err != nil {
-				slog.Warn("notify: 读取推送订阅失败", "subscription", *d.SubscriptionID, "err", err)
-				continue
-			}
-			mk := s.pushSenders[sub.Kind]
-			if mk == nil {
-				s.finish(ctx, d, statusFailed, d.Attempts, "unsupported subscription", "")
-				continue
-			}
-			sender = mk(sub)
-		default:
-			continue
-		}
-		r := sender.Send(ctx, m)
-		s.applyResult(ctx, d, r)
-		if r.Err == nil && d.SubscriptionID != nil {
-			s.withdrawIfResolved(ctx, sender, m)
+		if ok {
+			progressed++
 		}
 	}
-	return len(due)
+	return len(rows), progressed, firstErr
+}
+
+// deliverOne 投递一条；ok 表示这条已离开待投递集合（结果已落库，或行已随通知 / 渠道删除）。
+func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDelivery) (ok bool, err error) {
+	if r, saved := s.unsaved[d.ID]; saved {
+		// 上一轮已经发出、只是结果没写进库：只补写结果
+		return s.settle(d, func() error { return s.applyResult(ctx, d, r) })
+	}
+	n, err := s.st.Q.GetNotification(ctx, d.NotificationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil // 通知已被删除（投递行随之级联删除）
+	}
+	if err != nil {
+		return false, err
+	}
+	if now-n.CreatedAt > expireAfter.Milliseconds() {
+		return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "expired", "") })
+	}
+	m := s.message(ctx, n, d)
+	var sender Sender
+	switch {
+	case d.ChannelID != nil:
+		ch, err := s.st.Q.GetNotificationChannel(ctx, *d.ChannelID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil // 渠道已删除（投递行随之级联删除）
+		}
+		if err != nil {
+			return false, err
+		}
+		if !ch.Enabled {
+			return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "channel disabled", "") })
+		}
+		m.Locale = ch.Locale
+		sender, err = s.channelSender(ch)
+		if err != nil {
+			return s.settle(d, func() error { return s.applyResult(ctx, d, Result{Err: err}) })
+		}
+	case d.SubscriptionID != nil:
+		sub, err := s.st.Q.GetDeliverablePushSubscription(ctx, *d.SubscriptionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			// 订阅仍在却查不到 = 所属设备已吊销（订阅被删时投递行已级联删除）：取消，不再发送
+			return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "subscription owner revoked", "") })
+		}
+		if err != nil {
+			slog.Warn("notify: 读取推送订阅失败", "subscription", *d.SubscriptionID, "err", err)
+			return false, err
+		}
+		mk := s.pushSenders[sub.Kind]
+		if mk == nil {
+			return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "unsupported subscription", "") })
+		}
+		sender = mk(sub)
+	default:
+		// 两个目标都为空的行永远发不出去：记失败，否则它每轮都留在到期集合里
+		return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "no target", "") })
+	}
+	r := sender.Send(ctx, m)
+	ok, err = s.settle(d, func() error { return s.applyResult(ctx, d, r) })
+	if err != nil && len(s.unsaved) < maxUnsaved {
+		s.unsaved[d.ID] = r
+	}
+	if r.Err == nil && d.SubscriptionID != nil {
+		s.withdrawIfResolved(ctx, sender, m)
+	}
+	return ok, err
+}
+
+// settle 执行一次写投递结果；成功即清掉该投递的未落库记录。
+func (s *Service) settle(d db.NotificationDelivery, write func() error) (bool, error) {
+	if err := write(); err != nil {
+		slog.Warn("notify: 写入投递结果失败", "delivery", d.ID, "err", err)
+		return false, err
+	}
+	delete(s.unsaved, d.ID)
+	return true, nil
 }
 
 func (s *Service) message(ctx context.Context, n db.Notification, d db.NotificationDelivery) Message {
@@ -220,18 +295,21 @@ func (s *Service) channelSender(ch db.NotificationChannel) (Sender, error) {
 }
 
 // applyResult 按发送结果推进投递：成功 → sent；可重试且未用尽 → 按退避重排；否则 → failed。
-func (s *Service) applyResult(ctx context.Context, d db.NotificationDelivery, r Result) {
+// 返回写投递行的错误（渠道 / 订阅上的最近错误只是展示用，写失败不算）。
+func (s *Service) applyResult(ctx context.Context, d db.NotificationDelivery, r Result) error {
 	attempts := d.Attempts + 1
 	now := s.now()
 	if r.Err == nil {
-		s.finish(ctx, d, statusSent, attempts, "", r.Ref)
+		if err := s.finish(ctx, d, statusSent, attempts, "", r.Ref); err != nil {
+			return err
+		}
 		if d.ChannelID != nil {
 			_ = s.st.Q.SetNotificationChannelError(ctx, db.SetNotificationChannelErrorParams{ID: *d.ChannelID})
 		}
 		if d.SubscriptionID != nil {
 			_ = s.st.Q.SetPushSubscriptionResult(ctx, db.SetPushSubscriptionResultParams{LastSuccessAt: &now, ID: *d.SubscriptionID})
 		}
-		return
+		return nil
 	}
 	msg := errorText(r.Err)
 	if d.ChannelID != nil {
@@ -239,12 +317,13 @@ func (s *Service) applyResult(ctx context.Context, d db.NotificationDelivery, r 
 	}
 	if d.SubscriptionID != nil {
 		if r.Gone {
-			s.finish(ctx, d, statusFailed, attempts, msg, "")
-			// 订阅已失效：删除（其投递行随外键级联删除）
+			ferr := s.finish(ctx, d, statusFailed, attempts, msg, "")
+			// 订阅已失效：删除（其投递行随外键级联删除）。行已记失败或已随订阅删掉，都不需要再补写
 			if _, err := s.st.Q.DeletePushSubscription(ctx, *d.SubscriptionID); err != nil {
 				slog.Warn("notify: 删除失效推送订阅失败", "subscription", *d.SubscriptionID, "err", err)
+				return ferr
 			}
-			return
+			return nil
 		}
 		_ = s.st.Q.SetPushSubscriptionResult(ctx, db.SetPushSubscriptionResultParams{LastError: &msg, ID: *d.SubscriptionID})
 	}
@@ -253,17 +332,14 @@ func (s *Service) applyResult(ctx context.Context, d db.NotificationDelivery, r 
 		if r.RetryAfter > delay {
 			delay = min(r.RetryAfter, backoff[len(backoff)-1])
 		}
-		if err := s.st.Q.RescheduleNotificationDelivery(ctx, db.RescheduleNotificationDeliveryParams{
+		return s.st.Q.RescheduleNotificationDelivery(ctx, db.RescheduleNotificationDeliveryParams{
 			Attempts: attempts, NextAttemptAt: now + delay.Milliseconds(), LastError: &msg, ID: d.ID,
-		}); err != nil {
-			slog.Warn("notify: 重排投递失败", "delivery", d.ID, "err", err)
-		}
-		return
+		})
 	}
-	s.finish(ctx, d, statusFailed, attempts, msg, "")
+	return s.finish(ctx, d, statusFailed, attempts, msg, "")
 }
 
-func (s *Service) finish(ctx context.Context, d db.NotificationDelivery, status string, attempts int64, errMsg, ref string) {
+func (s *Service) finish(ctx context.Context, d db.NotificationDelivery, status string, attempts int64, errMsg, ref string) error {
 	p := db.FinishNotificationDeliveryParams{Status: status, Attempts: attempts, FinishedAt: s.now(), ID: d.ID}
 	if errMsg != "" {
 		p.LastError = &errMsg
@@ -271,9 +347,7 @@ func (s *Service) finish(ctx context.Context, d db.NotificationDelivery, status 
 	if ref != "" {
 		p.ExternalRef = &ref
 	}
-	if err := s.st.Q.FinishNotificationDelivery(ctx, p); err != nil {
-		slog.Warn("notify: 写入投递结果失败", "delivery", d.ID, "err", err)
-	}
+	return s.st.Q.FinishNotificationDelivery(ctx, p)
 }
 
 // httpResult 按 HTTP 状态归类：2xx 成功；408、429、5xx 可重试（429 / 503 采信 Retry-After 秒数）；其余 4xx 不重试。

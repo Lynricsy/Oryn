@@ -32,7 +32,7 @@ func TestPostForThread(t *testing.T) {
 	assert.Equal(t, "/t/"+id, f.out.Notes()[0].URL)
 	require.Len(t, f.deliveries(n.ID), 1)
 
-	assert.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	assert.Equal(t, 1, f.deliverDue())
 	var body struct {
 		Event  string
 		Thread struct{ ID, URL string }
@@ -91,7 +91,7 @@ func TestPostWithoutThread(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, AutomationsPath, list.Notifications[0].URL)
 
-	assert.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	assert.Equal(t, 1, f.deliverDue())
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(h.requests()[0].Body, &body))
 	assert.Equal(t, "thread.error", body["event"])
@@ -156,7 +156,7 @@ func TestPostSystemBudget(t *testing.T) {
 	assert.Equal(t, map[string]int{"webhook": 1, "webpush": 1}, targets)
 
 	// Webhook：budget.alert，无 thread 键，顶层 url 为绝对地址
-	assert.Equal(t, 2, f.s.DeliverDue(f.ctx))
+	assert.Equal(t, 2, f.deliverDue())
 	var hooks []hookReq
 	for _, r := range h.requests() {
 		if r.Path != "/push" {

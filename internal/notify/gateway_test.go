@@ -315,7 +315,7 @@ func TestGatewaySender(t *testing.T) {
 	assert.Equal(t, kindGateway, ds[0].Target)
 	want, err := pushPayloadLimit(f.s.message(f.ctx, n, ds[0]), pushproto.MaxPlaintext)
 	require.NoError(t, err)
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 
 	pushes := g.requests(pushproto.PathPush)
 	require.Len(t, pushes, 1)
@@ -353,7 +353,7 @@ func TestGatewaySender(t *testing.T) {
 	long := f.thread(strings.Repeat("\u2028", 400))
 	f.s.StateChanged(threads.StateEvent{ThreadID: long, Prev: threads.StateWorking, State: threads.StateError, Reason: strings.Repeat("<", 300)})
 	f.flush()
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	pushes = g.requests(pushproto.PathPush)
 	require.Len(t, pushes, 3)
 	plain := gatewayPlain(t, c, pushes[2])
@@ -388,7 +388,7 @@ func TestGatewaySenderResults(t *testing.T) {
 			require.NoError(t, err)
 			g.reply(pushproto.PathPush, tc.rep)
 			d := f.onlyDelivery(f.thread("t"))
-			require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+			require.Equal(t, 1, f.deliverDue())
 			require.Len(t, g.requests(pushproto.PathPush), 1)
 
 			subs, err := f.s.ListPushSubscriptions(f.ctx)
@@ -427,7 +427,7 @@ func TestGatewayOriginChangedDropsSubscription(t *testing.T) {
 
 	f.useGateway(newGW.origin())
 	d := f.onlyDelivery(f.thread("t"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	assert.Empty(t, oldGW.requests(pushproto.PathPush))
 	assert.Empty(t, newGW.requests(pushproto.PathPush))
 	subs, err := f.s.ListPushSubscriptions(f.ctx)
@@ -458,7 +458,7 @@ func TestGatewayNoRedirect(t *testing.T) {
 	g.redirect = target.URL + "/v1/push"
 	g.mu.Unlock()
 	d := f.onlyDelivery(f.thread("t"))
-	require.Equal(t, 1, f.s.DeliverDue(f.ctx))
+	require.Equal(t, 1, f.deliverDue())
 	assert.Equal(t, statusFailed, f.delivery(d.ID).Status)
 	mu.Lock()
 	assert.Zero(t, hits)
