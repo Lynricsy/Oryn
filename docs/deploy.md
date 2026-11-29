@@ -143,7 +143,7 @@ artifacts:
 编辑会话的行为：
 
 - 引擎经 `<wopi_base>/wopi/files/<artifact id>` 回调 orynd（不经登录 Cookie，凭 32 字节随机访问令牌，库里只存哈希；令牌 12 小时过期）。discovery 里有 `proof-key` 时 orynd 校验每个回调的 `X-WOPI-Proof`；默认 CODE 镜像不发签名，这时只凭令牌并记一条日志。引擎必须能访问 `wopi_base`，浏览器必须能访问 `url`。
-- 令牌在引擎的回调里以查询串 `access_token` 出现，编辑器 WebSocket 的路径里也带着它；默认 CODE 镜像不签名时它就是对文档的写凭证。不要让任何一层把它写进日志：主域名的 `/wopi/` 与整个引擎虚拟主机都要关掉访问日志，错误日志也要丢弃（`error_log /dev/null;`，示例反代配置已包含）：orynd 或引擎重启期间请求得 502，错误日志的 `connect() failed` 一行会带上完整请求行。自己另加的日志、监控或 WAF 也要排除这两处。
+- 令牌在引擎的回调里以查询串 `access_token` 出现，编辑器 WebSocket 的路径里也带着它；默认 CODE 镜像不签名时它就是对文档的写凭证。不要让任何一层把它写进日志：主域名的 `/wopi/` 与整个引擎虚拟主机都要关掉访问日志，错误日志也要丢弃（`error_log /dev/null;`，示例反代配置已包含）：orynd 或引擎重启期间请求得 502，错误日志的 `connect() failed` 一行会带上完整请求行。Caddy 的错误日志不受 `log` 指令控制，同样会记下含查询串的请求 URI，`deploy/caddy/Caddyfile` 在全局 `log` 里把 `access_token` 替换成 `REDACTED`；已有 Caddy 时要把这段并入现有的全局选项块。自己另加的日志、监控或 WAF 也要排除这两处。
 - 版本只在显式保存、退出编辑器、会话过期三个时刻且内容有变时落下，作者是用户；引擎每 30 秒的自动保存只更新工作副本。
 - 编辑期间这个 artifact 的其他写入（agent 的 `update_artifact`、恢复版本、上传新版本）回 423 `locked`。关闭编辑器后宽限 30 秒（等引擎的退出保存），最后一次活动 30 分钟后占用也会过期；释放时工作副本与最新版本不同就落一个备注为「编辑器自动保存」的版本。orynd 每 15 秒清扫一次，启动时先清扫一轮。
 - 去掉 `artifacts.office` 重启后，遗留的占用照常按上面的规则释放。

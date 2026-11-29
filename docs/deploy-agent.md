@@ -111,8 +111,8 @@ sudo systemctl daemon-reload && sudo systemctl enable --now orynd
 
 - **80 / 443 空闲**：用发行版的包装 Caddy（Debian / Ubuntu 用 Caddy 官方 apt 源），把下载的 `Caddyfile` 里的 `oryn.example.com` 换成用户的域名，放到 `/etc/caddy/Caddyfile`，然后 `systemctl reload caddy`。Caddy 会自己申请证书。
 - **已有 nginx / OpenResty**：把 `oryn.conf` 的主域名 server 块并进去，换掉域名与证书路径，删掉泛域名的 server 块（不做 Portal 时）。证书用机器上已有的 ACME 工具签发（certbot、acme.sh 或面板）。改完先 `nginx -t` 再 reload。
-- **已有 Caddy**：把 `Caddyfile` 里的站点块追加到现有配置里。
-- **其它反代**：按 [deploy.md 第 3 节](deploy.md#3-反代1panel-openresty)「配置要点」逐条翻译：WebSocket 升级、关闭缓冲、长超时、`/git/` 不限请求体、传 `X-Real-IP`、`/wopi/` 不记访问日志。
+- **已有 Caddy**：把 `Caddyfile` 里的站点块追加到现有配置里，并把开头全局选项块里的 `log { … }` 并入现有的全局选项块。它负责把错误日志里的 WOPI `access_token` 抹掉。
+- **其它反代**：按 [deploy.md 第 3 节](deploy.md#3-反代1panel-openresty)「配置要点」逐条翻译：WebSocket 升级、关闭缓冲、长超时、`/git/` 不限请求体、传 `X-Real-IP`、`/wopi/` 不记访问日志，错误日志也不能记下带令牌的请求行。
 
 防火墙只需放行 80 与 443。
 
