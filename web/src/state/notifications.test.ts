@@ -340,6 +340,59 @@ describe("通知 store", () => {
 			),
 		).toEqual({ title: "X", body: "" });
 	});
+
+	describe("markRead 请求失败：撤回乐观已读并对账（WA1-07）", () => {
+		/** POST notifications/read 一律 503；GET 列表按 `list` 应答（null = 也失败，如断网）。 */
+		function stubServer(
+			list: { notifications: AppNotification[]; unread: number } | null,
+		) {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (req: Request) => {
+					const path = new URL(req.url).pathname;
+					if (path === "/api/v1/notifications" && list)
+						return Response.json(list);
+					return Response.json(
+						{ code: "unavailable", message: "unavailable" },
+						{ status: 503 },
+					);
+				}),
+			);
+		}
+
+		it("全部已读 POST 失败（列表也取不到）：未读数与条目恢复，调用方收到错误", async () => {
+			s().onNotification(note({ id: "a" }));
+			s().onNotification(note({ id: "b", threadId: undefined, url: "/stats" }));
+			stubServer(null);
+			await expect(s().markRead()).rejects.toThrow();
+			// 本页不能停在 0：0 时「全部已读」被禁用，无从重试
+			expect(s().unread).toBe(2);
+			expect(
+				s()
+					.items.filter((n) => !n.readAt)
+					.map((n) => n.id),
+			).toEqual(["b", "a"]);
+		});
+
+		it("点开单条（有线程）POST 失败：按服务端权威状态对账，该条仍未读", async () => {
+			const a = note({ id: "a" });
+			s().onNotification(a);
+			stubServer({ notifications: [a], unread: 1 });
+			await expect(s().markRead({ threadId: TID })).rejects.toThrow();
+			expect(s().unread).toBe(1);
+			expect(s().items[0]?.readAt).toBeUndefined();
+		});
+
+		it("撤回只动本次标的条目：别的已读条目保持已读", async () => {
+			s().onNotification(note({ id: "old", readAt: 3 }));
+			s().onNotification(note({ id: "x", threadId: undefined, url: "/stats" }));
+			stubServer(null);
+			await expect(s().markRead({ id: "x" })).rejects.toThrow();
+			expect(s().items.find((n) => n.id === "old")?.readAt).toBe(3);
+			expect(s().items.find((n) => n.id === "x")?.readAt).toBeUndefined();
+			expect(s().unread).toBe(1);
+		});
+	});
 });
 
 describe("桌面壳里（M6）", () => {

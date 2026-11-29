@@ -3,6 +3,7 @@
  * 桌面是非模态玻璃弹层（外点 / Esc 关闭，照 `AccessPopover`），compact 档改用 `Dialog`（「全部已读」在对话框底栏，没有通知时不显示）。
  * 点一条 → 跳到它的 `url`，按 `readTargetOf` 标已读（有线程标该线程，系统通知只标这一条）；顶部「全部已读」。
  */
+import type { TFunction } from "i18next";
 import {
 	type ReactNode,
 	useEffect,
@@ -22,10 +23,22 @@ import {
 	readTargetOf,
 	useNotifications,
 } from "../../state/notifications";
+import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { Floating } from "../ui/Floating";
 import { Icon, type IconName } from "../ui/icons";
-import { Button, Dialog, EmptyState, IconButton } from "../ui/primitives";
+import {
+	Button,
+	Dialog,
+	describeError,
+	EmptyState,
+	IconButton,
+} from "../ui/primitives";
+
+/** 标已读失败（本地已撤回为未读）：提示一下，用户可再点一次。 */
+function reportReadFailure(e: unknown, t: TFunction) {
+	showToast({ text: describeError(e, t), tone: "err" });
+}
 
 /** 各 kind 的图标与颜色：完成绿、待答 accent（需要你）、出错红、预算告警黄。 */
 export const KIND_ICON: Record<
@@ -113,7 +126,7 @@ function MarkAllRead(): ReactNode {
 				void notificationsStore
 					.getState()
 					.markRead()
-					.catch(() => {})
+					.catch((e: unknown) => reportReadFailure(e, t))
 			}
 		>
 			{t("notify.markAllRead")}
@@ -133,7 +146,7 @@ function Body({ onDone, heading }: { onDone: () => void; heading: boolean }) {
 			void notificationsStore
 				.getState()
 				.markRead(readTargetOf(n))
-				.catch(() => {});
+				.catch((e: unknown) => reportReadFailure(e, t));
 	};
 	return (
 		<>

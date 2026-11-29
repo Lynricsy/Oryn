@@ -117,7 +117,10 @@ function showSystemNotification(n: AppNotification) {
 
 export const notificationsStore = createStore<NotificationsState>(
 	(set, get) => {
-		/** 乐观已读：本地列表里命中目标的条目标已读并扣减；有目标时只是近似值，随后由 load() 校正。 */
+		/**
+		 * 乐观已读：本地列表里命中目标的条目标已读并扣减；有目标时只是近似值，随后由 load() 校正。
+		 * 返回本次标的条目、扣掉的未读数与时间戳，供请求失败时撤回。
+		 */
 		const applyRead = (target: ReadTarget | undefined) => {
 			readGeneration++;
 			const now = Date.now();
@@ -125,17 +128,19 @@ export const notificationsStore = createStore<NotificationsState>(
 			const hit = (n: AppNotification) =>
 				!target ||
 				("id" in target ? n.id === target.id : n.threadId === target.threadId);
-			let cleared = 0;
+			const cleared = new Set<string>();
 			const items = s.items.map((n) => {
 				if (n.readAt || !hit(n)) return n;
-				cleared++;
+				cleared.add(n.id);
 				return { ...n, readAt: now };
 			});
+			const unread = target ? Math.max(0, s.unread - cleared.size) : 0;
 			set({
 				items,
-				unread: target ? Math.max(0, s.unread - cleared) : 0,
+				unread,
 				toasts: target ? s.toasts.filter((n) => !hit(n)) : [],
 			});
+			return { cleared, deducted: s.unread - unread, at: now };
 		};
 		return {
 			items: [],
@@ -240,10 +245,26 @@ export const notificationsStore = createStore<NotificationsState>(
 				if (target) void get().load();
 			},
 			markRead: async (target) => {
-				applyRead(target);
-				await unwrap(
-					api.POST("/api/v1/notifications/read", { body: target ?? {} }),
-				);
+				const applied = applyRead(target);
+				try {
+					await unwrap(
+						api.POST("/api/v1/notifications/read", { body: target ?? {} }),
+					);
+				} catch (e) {
+					// 服务端没记下已读：撤回本次乐观已读（期间别处的已读、新到的通知不动），再按服务端权威状态对账；
+					// 否则本页一直显示已读、「全部已读」被禁用，用户无从重试
+					readGeneration++;
+					set({
+						items: get().items.map((n) =>
+							applied.cleared.has(n.id) && n.readAt === applied.at
+								? { ...n, readAt: undefined }
+								: n,
+						),
+						unread: get().unread + applied.deducted,
+					});
+					await get().load();
+					throw e;
+				}
 				if (target) await get().load();
 			},
 			dismissToast: (id) => {
