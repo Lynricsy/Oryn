@@ -94,6 +94,16 @@ const ATTACHMENT: Schemas["Attachment"] = {
 };
 
 let requests: { method: string; path: string; query: string }[];
+/** 引用附件 POST 的闸门：默认立即放行，测试可换成未决的 Promise 模拟服务端还在收集 issue / PR */
+let attachGate: Promise<void>;
+
+function deferred() {
+	let resolve: () => void = () => undefined;
+	const promise = new Promise<void>((r) => {
+		resolve = r;
+	});
+	return { promise, resolve };
+}
 
 function mount(threadId: string) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -123,6 +133,7 @@ beforeEach(() => {
 	indexStore.getState().upsertThread(thread(T_BOUND, BOUND));
 	indexStore.getState().upsertThread(thread(T_UNBOUND, UNBOUND));
 	requests = [];
+	attachGate = Promise.resolve();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (req: Request) => {
@@ -136,8 +147,10 @@ beforeEach(() => {
 				return Response.json({ refs: [REF] });
 			if (
 				url.pathname === `/api/v1/projects/${BOUND}/github/refs/12/attachment`
-			)
+			) {
+				await attachGate;
 				return Response.json(ATTACHMENT, { status: 201 });
+			}
 			return Response.json(
 				{ code: "not_found", message: "x" },
 				{ status: 404 },
@@ -195,6 +208,58 @@ describe("Composer 的 # 菜单", () => {
 					r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
 			),
 		).toBe(true);
+	});
+
+	it("引用附件还在生成时回车不发送；生成完再发送，prompt 带上该附件", async () => {
+		const gate = deferred();
+		attachGate = gate.promise;
+		mount(T_BOUND);
+		fireEvent.change(box(), { target: { value: "看看 #lo" } });
+		await screen.findByRole("option", { name: /#12/ });
+		await waitFor(() =>
+			expect(
+				requests.some(
+					(r) =>
+						r.path === `/api/v1/projects/${BOUND}/github/refs` &&
+						new URLSearchParams(r.query).get("q") === "lo",
+				),
+			).toBe(true),
+		);
+		// 选中 #12：片段删掉，附件 POST 在途
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("看看 ");
+		await waitFor(() =>
+			expect(
+				requests.some(
+					(r) =>
+						r.method === "POST" &&
+						r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
+				),
+			).toBe(true),
+		);
+		// 附件还没生成完就回车：被上传守卫拦下，不发 prompt，草稿保留
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		await act(() => new Promise((r) => setTimeout(r, 50)));
+		const prompts = () =>
+			cmd.mock.calls
+				.map((c): Record<string, unknown> => c[1])
+				.filter((f) => f.type === "prompt");
+		expect(prompts()).toHaveLength(0);
+		expect(box().value).toBe("看看 ");
+		// 附件生成完：芯片就绪，再回车发出的 prompt 带上它
+		await act(async () => {
+			gate.resolve();
+		});
+		expect(await screen.findByText("widgets-pr-12.md")).toBeInTheDocument();
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		await waitFor(() => expect(prompts()).toHaveLength(1));
+		expect(JSON.stringify(prompts()[0])).toContain(ATTACHMENT.id);
 	});
 
 	it("未绑定项目：键入 # 不出现菜单", async () => {

@@ -364,6 +364,53 @@ export function useAttachments({
 	);
 
 	/**
+	 * 由服务端生成的附件（`#` 引用的 issue / PR）：发起即登记一条「处理中」条目，发送守卫（`uploading`）随之生效；
+	 * 生成完换成完成条目（规则同 `addUploaded`），失败标为错误。条目已被移除或输入区已卸载时，迟到的结果不加入、尽力删除。
+	 */
+	const addGenerated = useCallback(
+		(name: string, generate: () => Promise<Attachment>) => {
+			setError(null);
+			const live = itemsRef.current.filter((i) => i.status !== "error");
+			if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+				setError(
+					t("attachments.tooMany", { max: MAX_ATTACHMENTS_PER_MESSAGE }),
+				);
+				return;
+			}
+			const key = `att-${++seq}`;
+			const ctl = new AbortController();
+			aborts.current.set(key, ctl);
+			push({ key, name, size: 0, status: "preparing", progress: 0 });
+			generate()
+				.then((attachment) => {
+					if (ctl.signal.aborted) {
+						void deleteAttachment(attachment.id).catch(() => undefined);
+						return;
+					}
+					update(key, {
+						name: attachment.name,
+						size: attachment.size,
+						status: libraryRef.current ? "error" : "done",
+						progress: 1,
+						attachment,
+						fileOnly: attachment.mime.startsWith("image/"),
+						...(libraryRef.current
+							? { error: t("attachments.notForAssistant") }
+							: {}),
+					});
+				})
+				.catch((e: unknown) => {
+					if (ctl.signal.aborted) return;
+					update(key, { status: "error", error: describeError(e, t) });
+				})
+				.finally(() => {
+					if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+				});
+		},
+		[push, t, update],
+	);
+
+	/**
 	 * 回退带回的附件：`add` 以完成条目加入（复用旧附件 id，不重传；有内联副本的图片照旧随 `images` 发送）；
 	 * 线程附件在助手文件库模式下不能发送，同 `addUploaded` 标为错误。`drop`（撤销那次回退）去掉这一批，不删除上传。
 	 */
@@ -482,6 +529,7 @@ export function useAttachments({
 		error,
 		addFiles,
 		addUploaded,
+		addGenerated,
 		applyRestore,
 		remove,
 		detach,

@@ -33,7 +33,6 @@ export interface RefMenuModel {
 	entries: GitHubRef[];
 	active: number;
 	pending: boolean;
-	error: unknown;
 	/** 菜单处理了这次按键时返回 true（已 `preventDefault`），调用方随即返回 */
 	onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 	pick: (r: GitHubRef) => void;
@@ -46,7 +45,8 @@ export function useRefMenu(o: {
 	text: string;
 	caret: number;
 	setText: (next: string, caret: number) => void;
-	onAttached: (a: Attachment) => void;
+	/** 登记一份生成中的附件（`addGenerated`）：生成期间发送守卫即生效，成败都落在附件条上 */
+	onAttach: (name: string, generate: () => Promise<Attachment>) => void;
 }): RefMenuModel {
 	const token = o.projectId ? refToken(o.text, o.caret) : null;
 	// Esc 关掉时记下当时的文本；文本一离开这个值就清掉记录（渲染期派生），
@@ -66,16 +66,15 @@ export function useRefMenu(o: {
 	const [cursor, setCursor] = useState({ query, index: 0 });
 	const active =
 		cursor.query === query && cursor.index < entries.length ? cursor.index : 0;
-	const [error, setError] = useState<unknown>(null);
 
 	const pick = (r: GitHubRef) => {
-		if (!token || !o.projectId) return;
+		const projectId = o.projectId;
+		if (!token || !projectId) return;
 		o.setText(
 			o.text.slice(0, token.start) + o.text.slice(o.caret),
 			token.start,
 		);
-		setError(null);
-		attachGitHubRef(o.projectId, r.number).then(o.onAttached, setError);
+		o.onAttach(`#${r.number}`, () => attachGitHubRef(projectId, r.number));
 	};
 	const dismiss = () => setDismissedAt(o.text);
 
@@ -111,7 +110,6 @@ export function useRefMenu(o: {
 		entries,
 		active,
 		pending: open && (refs.isPending || query !== raw),
-		error,
 		onKeyDown,
 		pick,
 		dismiss,

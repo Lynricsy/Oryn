@@ -190,7 +190,7 @@ export const Composer = memo(function Composer({
 			setCaret(c);
 			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
 		},
-		onAttached: (a) => att.addUploaded([a]),
+		onAttach: att.addGenerated,
 	});
 	const ime = useImeComposition();
 	/** 最近一次从预测插入的文本（轮换用）；之后的任何其他编辑都清掉它。 */
@@ -1148,11 +1148,9 @@ export const Composer = memo(function Composer({
 					<Icon name="send" size={16} weight="bold" />
 				</button>
 			</div>
-			{(error || att.error || refMenu.error != null) && (
+			{(error || att.error) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{error
-						? describeError(error, t)
-						: att.error || describeError(refMenu.error, t)}
+					{error ? describeError(error, t) : att.error}
 				</p>
 			)}
 			{keptFor && att.items.length > 0 && !error && (

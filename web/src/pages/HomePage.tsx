@@ -273,7 +273,7 @@ export function HomePage(): ReactNode {
 			setCaret(c);
 			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
 		},
-		onAttached: (a) => att.addUploaded([a]),
+		onAttach: att.addGenerated,
 	});
 	// 首次出场：品牌标、标题、输入卡依次上移淡入（仅本次页面会话里第一次挂载）
 	const [intro] = useState(() => !introPlayed);
@@ -1079,13 +1079,13 @@ export function HomePage(): ReactNode {
 							</div>
 						</div>
 					</div>
-					{(error || att.error || refMenu.error != null) && (
+					{(error || att.error) && (
 						<p
 							role="alert"
 							className="mt-2 flex items-center justify-center gap-1.5 text-err text-sm"
 						>
 							<Icon name="alert" size={13} className="shrink-0" />
-							{error ?? (att.error || describeError(refMenu.error, t))}
+							{error ?? att.error}
 						</p>
 					)}
 				</div>
