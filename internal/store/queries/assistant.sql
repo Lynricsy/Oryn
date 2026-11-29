@@ -66,10 +66,6 @@ SELECT * FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id
 -- name: MarkAssistantInboxDelivered :exec
 UPDATE assistant_inbox SET delivered_at = @delivered_at WHERE id = @id;
 
--- Puts a row back in the queue (restricted delivery withdrawn before it reached the agent).
--- name: UnmarkAssistantInboxDelivered :exec
-UPDATE assistant_inbox SET delivered_at = NULL WHERE id = @id;
-
 -- name: DeleteStaleAssistantInbox :many
 DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < @before RETURNING *;
 

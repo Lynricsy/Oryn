@@ -160,8 +160,9 @@ func (s *Service) markInbox(ctx context.Context, rows []db.AssistantInbox) {
 	}
 }
 
-// sendRestricted 把一组受限收件投给受限的主线 agent。先占位（此后任何一次启动取到的都是受限 Profile），再看 orbd 报回的
-// 变体：不是 main_restricted 就让主线在静止后重启、排一次重查，本次不投。调用方持 inboxMu、不持 s.mu。
+// sendRestricted 把一组受限收件投给受限的主线 agent（agent 接受后才标为已投递，见 inboxAck）。先占位（此后任何一次启动
+// 取到的都是受限 Profile），再看 orbd 报回的变体：不是 main_restricted 就让主线在静止后重启、排一次重查，本次不投。
+// 调用方持 inboxMu、不持 s.mu。
 func (s *Service) sendRestricted(ctx context.Context, mainID string, rows []db.AssistantInbox, text string) bool {
 	key := ids.New("inr")
 	rowIDs := make([]string, len(rows))
@@ -186,8 +187,10 @@ func (s *Service) sendRestricted(ctx context.Context, mainID string, rows []db.A
 		}
 		return false
 	}
-	cancel, err := s.th.Deliver(ctx, mainID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + key}, nil)
+	s.markSending(rows, true)
+	cancel, err := s.th.Deliver(ctx, mainID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + key}, s.inboxAck(mainID, rows, text))
 	if err != nil {
+		s.markSending(rows, false)
 		slog.Info("coord: 受限收件投递失败，稍后重试", "pending", len(rows), "err", err)
 		s.dropRestricted(key)
 		return false
@@ -256,7 +259,7 @@ func (s *Service) resetMainMode(ctx context.Context, mainID string) {
 }
 
 // expireRestricted 是受限投递的保险（retryInbox 调用）：超过 mainRestrictMax 的占位先撤回还在排队的消息（撤回成功时
-// 收件回到待投），再删除；占位因此清空时复位。
+// 收件不再等应答，下次 flushInbox 重投），再删除；占位因此清空时复位。
 func (s *Service) expireRestricted(ctx context.Context) {
 	cutoff := s.cfg.Now().Add(-mainRestrictMax)
 	s.mu.Lock()
@@ -278,11 +281,11 @@ func (s *Service) expireRestricted(ctx context.Context) {
 		if p.cancel == nil || !p.cancel() {
 			continue
 		}
+		s.inboxMu.Lock()
 		for _, id := range p.rows {
-			if err := s.st.Q.UnmarkAssistantInboxDelivered(ctx, id); err != nil {
-				slog.Warn("coord: 收件放回待投失败", "inbox", id, "err", err)
-			}
+			delete(s.inbox.sending, id)
 		}
+		s.inboxMu.Unlock()
 	}
 	if ended {
 		s.resetMainMode(ctx, mainID)

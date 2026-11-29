@@ -18,15 +18,33 @@ import (
 
 // 主线收件与沉默（M19 步骤 3.3）。
 
-// inboxEnv 起测试环境并接管收件的合并定时器与投递钩子。
+// inboxEnv 起测试环境（主线 agent 能起来：收件在 agent 接受后才算投递）并接管收件的合并定时器与投递钩子。
 func inboxEnv(t *testing.T) (*env, *fakeAfter, chan string) {
 	t.Helper()
-	e := newEnv(t, true)
+	e := newEnv(t, false)
 	fa := &fakeAfter{}
 	e.c.cfg.AfterFunc = fa.AfterFunc
 	sent := make(chan string, 8)
 	e.c.sentInbox = func(_, text string) { sent <- text }
 	return e, fa, sent
+}
+
+// fireInbox 触发最后一个仍有效的收件合并定时器（主线回合结束后排的静止定时器不算）；没有时返回假。
+func (f *fakeAfter) fireInbox() bool {
+	f.mu.Lock()
+	var fn func()
+	for i := len(f.fns) - 1; i >= 0; i-- {
+		if f.fns[i] != nil && f.durs[i] == inboxDebounce {
+			fn, f.fns[i] = f.fns[i], nil
+			break
+		}
+	}
+	f.mu.Unlock()
+	if fn == nil {
+		return false
+	}
+	fn()
+	return true
 }
 
 func (e *env) pendingInbox() int {
@@ -65,7 +83,7 @@ func TestInboxMergesWithinWindow(t *testing.T) {
 	default:
 	}
 
-	require.True(t, fa.fireLast())
+	require.True(t, fa.fireInbox())
 	text := <-sent
 	assert.True(t, strings.HasPrefix(text, inboxStatusHeader+" 3 result(s).\n"), text)
 	assert.True(t, transcript.IsAutomatedUserText(text))
@@ -87,13 +105,13 @@ func TestInboxSplitsLargeBatch(t *testing.T) {
 	for range inboxBatch + 5 {
 		e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "tick", ThreadID: id, Outcome: "completed", Text: "ok"})
 	}
-	require.True(t, fa.fireLast())
+	require.True(t, fa.fireInbox())
 	assert.Len(t, inboxItems(t, <-sent), inboxBatch)
 	assert.Equal(t, 5, e.pendingInbox())
-	require.True(t, fa.fireLast(), "还有剩余：再排一次")
+	require.True(t, fa.fireInbox(), "还有剩余：再排一次")
 	assert.Len(t, inboxItems(t, <-sent), 5)
 	assert.Zero(t, e.pendingInbox())
-	assert.False(t, fa.fireLast())
+	assert.False(t, fa.fireInbox())
 }
 
 // 宿主不可用时收件留着，Run 循环的重试在恢复后投递；超过 24 小时仍未投递的丢弃。
@@ -102,7 +120,7 @@ func TestInboxHostUnavailableKeepsPending(t *testing.T) {
 	id := e.workRow()
 	e.c.host = hostStub{err: errors.New("coordinator host is down")}
 	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "tick", ThreadID: id, Outcome: "completed"})
-	require.True(t, fa.fireLast())
+	require.True(t, fa.fireInbox())
 	select {
 	case got := <-sent:
 		t.Fatalf("宿主不可用时不应投递：%s", got)
@@ -125,6 +143,59 @@ func TestInboxHostUnavailableKeepsPending(t *testing.T) {
 	case got := <-sent:
 		t.Fatalf("过期的收件不应投递：%s", got)
 	default:
+	}
+}
+
+// CO1-02：主线 agent 尚未接受（agent.start 未应答，自动消息只在线程服务的内存队列里）时，收件不得已被标为已投递；
+// 否则此刻重启控制面，内存队列消失、收件不再重试，交给助手的结果永久丢失。等应答期间再次 flush 不重复投递；
+// agent 接受后才标为已投递，且只投一次。
+func TestInboxMarkedOnlyAfterAgentAccepts(t *testing.T) {
+	e := newEnv(t, false)
+	fa := &fakeAfter{}
+	e.c.cfg.AfterFunc = fa.AfterFunc
+	sent := make(chan string, 8)
+	e.c.sentInbox = func(_, text string) { sent <- text }
+	main, err := e.c.EnsureMain(e.ctx)
+	require.NoError(t, err)
+
+	arrived, release := e.orbs.GateCall("agent.start")
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
+	id := e.workRow()
+	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "nightly", ThreadID: id, Outcome: "completed", Text: "ok"})
+	require.True(t, fa.fireInbox(), "合并定时器")
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("主线 agent.start 未发出")
+	}
+	e.c.flushInbox(e.ctx) // 等应答期间再 flush：不得再投一次
+	select {
+	case got := <-sent:
+		t.Fatalf("agent 启动应答前不得结算收件：%s", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	assert.Empty(t, e.orbs.Starts(main.ID), "agent.start 仍被扣住，agent 尚未接受任何命令")
+	// 「重启后」能看到的只有库：此刻应仍是待投
+	assert.Equal(t, 1, e.pendingInbox(), "agent 未接受前收件已被标为已投递，重启后无人重试")
+
+	release()
+	released = true
+	select {
+	case text := <-sent:
+		assert.Len(t, inboxItems(t, text), 1)
+	case <-time.After(15 * time.Second):
+		t.Fatal("agent 接受后收件没有结算")
+	}
+	assert.Zero(t, e.pendingInbox())
+	select {
+	case got := <-sent:
+		t.Fatalf("同一批收件投了两次：%s", got)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

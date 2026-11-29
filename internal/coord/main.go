@@ -344,10 +344,12 @@ const (
 // inboxStatusHeader 是合并后的自动消息的头行（Web 的 parseOrynMessage 认它）。
 const inboxStatusHeader = "[Oryn automation results · automatic]"
 
-// inboxState 是收件的合并定时器与等主线换变体的重查定时器（s.mu 保护）。
+// inboxState 是收件的合并定时器与等主线换变体的重查定时器（s.mu 保护），以及已交给线程服务、还没等到 agent 应答的
+// 收件行（sending，inboxMu 保护）：它们在库里仍是待投（重启后由 retryInbox 重投），本进程内不再重复投递。
 type inboxState struct {
-	stop  func()
-	retry func()
+	stop    func()
+	retry   func()
+	sending map[string]bool
 }
 
 // PostToMain 收下一次交给助手的运行结果（定时与 GitHub 触发规则的 HandOff 回调）：写进 assistant_inbox，并在没有
@@ -397,9 +399,10 @@ type inboxItem struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// flushInbox 把待投收件按连续的组（受限与否、是否研究发现）投进主线（没有则先建主线），成功后标为已投递；还有剩余就
-// 再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后第一个不受限的组，不被堵住；不受限
-// 的组在受限投递在途时等它结束。宿主不可用或投递失败时收件原样留着，由 Run 循环每分钟重试。调 s.th.* 时不持 s.mu。
+// flushInbox 把待投收件按连续的组（受限与否、是否研究发现）投进主线（没有则先建主线），agent 接受后才标为已投递
+// （inboxAck）；还有剩余就再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后第一个
+// 不受限的组，不被堵住；不受限的组在受限投递在途时等它结束。宿主不可用、投递失败或 agent 拒收时收件原样留着，由 Run
+// 循环每分钟重试；已交出、等应答的行跳过。调 s.th.* 时不持 s.mu。
 func (s *Service) flushInbox(ctx context.Context) {
 	s.inboxMu.Lock()
 	defer s.inboxMu.Unlock()
@@ -408,6 +411,8 @@ func (s *Service) flushInbox(ctx context.Context) {
 		slog.Warn("coord: 读取主线收件失败", "err", err)
 		return
 	}
+	full := len(rows) == inboxScan
+	rows = slices.DeleteFunc(rows, func(r db.AssistantInbox) bool { return s.inbox.sending[r.ID] })
 	if len(rows) == 0 {
 		s.mu.Lock()
 		reset := s.restrict.want && len(s.restrict.inflight) == 0
@@ -430,7 +435,9 @@ func (s *Service) flushInbox(ctx context.Context) {
 	g := &groups[0]
 	if g.restricted {
 		if text := s.groupText(ctx, g); text != "" && s.sendRestricted(ctx, main.ID, g.rows, text) {
-			s.finishInbox(ctx, main.ID, g.rows, text, len(groups) > 1 || len(rows) == inboxScan)
+			if len(groups) > 1 || full {
+				s.armInbox()
+			}
 			return
 		} else if text == "" {
 			s.armInbox()
@@ -459,11 +466,15 @@ func (s *Service) flushInbox(ctx context.Context) {
 		s.armInbox()
 		return
 	}
-	if _, err := s.th.Deliver(ctx, main.ID, threads.AutoMessage{Text: text}, nil); err != nil {
+	s.markSending(g.rows, true)
+	if _, err := s.th.Deliver(ctx, main.ID, threads.AutoMessage{Text: text}, s.inboxAck(main.ID, g.rows, text)); err != nil {
+		s.markSending(g.rows, false)
 		slog.Info("coord: 主线收件投递失败，稍后重试", "pending", len(rows), "err", err)
 		return
 	}
-	s.finishInbox(ctx, main.ID, g.rows, text, len(groups) > 1 || len(rows) == inboxScan)
+	if len(groups) > 1 || full {
+		s.armInbox()
+	}
 }
 
 // groupText 把一组收件拼成一条自动消息：研究发现按研究格式，其余按运行结果格式；返回空串表示整组都解不出。
@@ -494,14 +505,40 @@ func (s *Service) automationText(ctx context.Context, rows []db.AssistantInbox) 
 	return fmt.Sprintf("%s %d result(s).\n", inboxStatusHeader, len(items)) + wrapUntrusted("", map[string]any{"items": items})
 }
 
-// finishInbox 在一组投递成功后标为已投递、通知测试钩子，还有剩余就再排一次。
-func (s *Service) finishInbox(ctx context.Context, mainID string, rows []db.AssistantInbox, text string, more bool) {
-	s.markInbox(ctx, rows)
-	if s.sentInbox != nil {
-		s.sentInbox(mainID, text)
+// markSending 把一组收件记为（或撤出）已交给线程服务、等 agent 应答。调用方持 inboxMu。
+func (s *Service) markSending(rows []db.AssistantInbox, on bool) {
+	if s.inbox.sending == nil {
+		s.inbox.sending = map[string]bool{}
 	}
-	if more {
-		s.armInbox()
+	for _, r := range rows {
+		if on {
+			s.inbox.sending[r.ID] = true
+		} else {
+			delete(s.inbox.sending, r.ID)
+		}
+	}
+}
+
+// inboxAck 是一组收件的 Deliver 应答：agent 接受（nil）后才标为已投递并通知测试钩子；拒收或 agent 退出时收件留在待投，
+// 由 Run 循环重试。只在内存队列里排着时不标记：此时重启，收件仍是待投，重启后重投（可能与已被接受却没等到应答的
+// 一次重复，但不丢）。应答在线程锁下回调，落库放到别的 goroutine。
+func (s *Service) inboxAck(mainID string, rows []db.AssistantInbox, text string) func(error) {
+	return func(err error) {
+		go func() {
+			s.inboxMu.Lock()
+			if err == nil {
+				s.markInbox(context.Background(), rows)
+			}
+			s.markSending(rows, false)
+			s.inboxMu.Unlock()
+			if err != nil {
+				slog.Info("coord: 主线未接受收件，稍后重试", "pending", len(rows), "err", err)
+				return
+			}
+			if s.sentInbox != nil {
+				s.sentInbox(mainID, text)
+			}
+		}()
 	}
 }
 

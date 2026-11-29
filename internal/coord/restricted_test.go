@@ -189,7 +189,8 @@ func TestRestrictedEndsAfterTaggedTurn(t *testing.T) {
 	assert.Contains(t, toolNames(prof.Tools), ToolCreateThread)
 }
 
-// 保险：受限消息一直排着（agent 起不来），超过 mainRestrictMax 后撤回、收件回到待投，占位清空。
+// 保险：受限消息一直排着（agent 起不来），库里始终是待投；超过 mainRestrictMax 后撤回、不再等应答（下次 flush 重投），
+// 占位清空。
 func TestRestrictedValveCancelsQueued(t *testing.T) {
 	e := newEnv(t, true)
 	main, err := e.c.EnsureMain(e.ctx)
@@ -198,18 +199,28 @@ func TestRestrictedValveCancelsQueued(t *testing.T) {
 	rows, err := e.st.Q.ListPendingAssistantInbox(e.ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	cancel, err := e.th.Deliver(e.ctx, main.ID, threads.AutoMessage{Text: "[Oryn research findings · automatic] 1 finding(s).", Tag: inboxTagPrefix + "k1"}, nil)
+	sending := func() bool {
+		e.c.inboxMu.Lock()
+		defer e.c.inboxMu.Unlock()
+		return e.c.inbox.sending[rows[0].ID]
+	}
+	text := "[Oryn research findings · automatic] 1 finding(s)."
+	e.c.inboxMu.Lock()
+	e.c.markSending(rows, true)
+	e.c.inboxMu.Unlock()
+	cancel, err := e.th.Deliver(e.ctx, main.ID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + "k1"}, e.c.inboxAck(main.ID, rows, text))
 	require.NoError(t, err)
-	e.c.markInbox(e.ctx, rows)
 	e.c.mu.Lock()
 	e.c.restrict.want = true
 	e.c.restrict.inflight = map[string]*restrictedSend{"k1": {cancel: cancel, rows: []string{rows[0].ID}, since: e.clk.Now()}}
 	e.c.mu.Unlock()
-	require.Zero(t, e.pendingInbox())
+	require.Equal(t, 1, e.pendingInbox(), "agent 没接受：库里仍是待投")
+	require.True(t, sending())
 
 	e.clk.Add(mainRestrictMax + time.Minute)
 	e.c.retryInbox(e.ctx)
-	assert.Equal(t, 1, e.pendingInbox(), "撤回后回到待投")
+	assert.False(t, sending(), "撤回后不再等应答")
+	assert.Equal(t, 1, e.pendingInbox())
 	e.c.flushInbox(e.ctx) // 合并定时器到点
 	e.c.mu.Lock()
 	assert.Empty(t, e.c.restrict.inflight)
@@ -219,14 +230,30 @@ func TestRestrictedValveCancelsQueued(t *testing.T) {
 	assert.Equal(t, research.VariantMainRestricted, prof.Variant, "又有待投的受限收件：仍取受限 Profile")
 }
 
-// 主线 agent 起不来时，排在受限收件之后的定时结果照常投递，受限收件留在待投。
+// 主线 agent 起不来时，排在受限收件之后的定时结果照常交出（agent 起来接受后标为已投递），受限收件留在待投。
 func TestRestrictedDoesNotBlockAutomation(t *testing.T) {
-	e, fa, sent := inboxEnv(t)
+	e := newEnv(t, true)
+	fa := &fakeAfter{}
+	e.c.cfg.AfterFunc = fa.AfterFunc
+	sent := make(chan string, 8)
+	e.c.sentInbox = func(_, text string) { sent <- text }
 	id := e.workRow()
 	e.c.PostFinding(e.ctx, restrictedFinding("T1"))
 	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "nightly", ThreadID: id, Outcome: "completed", Text: "ok"})
-	require.True(t, fa.fireLast())
-	text := <-sent
+	require.True(t, fa.fireInbox())
+	e.c.inboxMu.Lock()
+	inFlight := len(e.c.inbox.sending)
+	e.c.inboxMu.Unlock()
+	assert.Equal(t, 1, inFlight, "定时结果已交给主线，不被受限收件堵住")
+	assert.Equal(t, 2, e.pendingInbox(), "agent 还没接受：都还是待投")
+
+	e.orbs.Release(e.coordOrb)
+	var text string
+	select {
+	case text = <-sent:
+	case <-time.After(15 * time.Second):
+		t.Fatal("主线起来后定时结果没有结算")
+	}
 	assert.True(t, strings.HasPrefix(text, inboxStatusHeader+" 1 result(s).\n"), text)
 	rows, err := e.st.Q.ListPendingAssistantInbox(e.ctx, 10)
 	require.NoError(t, err)
@@ -242,10 +269,10 @@ func TestResearchInboxBatchesSeparately(t *testing.T) {
 	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "nightly", ThreadID: id, Outcome: "completed", Text: "ok"})
 	e.c.PostFinding(e.ctx, research.Finding{RunID: "rsr_2", Pipeline: research.PipelineInternal, Title: "Conflict", Summary: "A vs B",
 		ThreadID: id, Threads: []string{id}})
-	require.True(t, fa.fireLast())
+	require.True(t, fa.fireInbox())
 	first := <-sent
 	assert.True(t, strings.HasPrefix(first, inboxStatusHeader+" 1 result(s).\n"), first)
-	require.True(t, fa.fireLast(), "还有剩余：再排一次")
+	require.True(t, fa.fireInbox(), "还有剩余：再排一次")
 	second := <-sent
 	assert.True(t, strings.HasPrefix(second, researchHeader+" 1 finding(s).\n"), second)
 	start, end := strings.Index(second, "{"), strings.LastIndex(second, "}")

@@ -551,16 +551,6 @@ func (q *Queries) SetAssistantMainNotes(ctx context.Context, arg SetAssistantMai
 	return err
 }
 
-const unmarkAssistantInboxDelivered = `-- name: UnmarkAssistantInboxDelivered :exec
-UPDATE assistant_inbox SET delivered_at = NULL WHERE id = ?1
-`
-
-// Puts a row back in the queue (restricted delivery withdrawn before it reached the agent).
-func (q *Queries) UnmarkAssistantInboxDelivered(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, unmarkAssistantInboxDelivered, id)
-	return err
-}
-
 const upsertAssistantSettings = `-- name: UpsertAssistantSettings :exec
 INSERT INTO assistant_settings (id, web_access, disabled_mcp, computer_provider, computer_orb_type, model, thinking_level, system_prompt, updated_at)
 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
