@@ -495,9 +495,10 @@ pub fn schedule(d: Arc<Desktop>, next: Next) {
         Next::Poll { epoch, after } => {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(after).await;
-                // 锁外发请求：轮询期间连接页的「取消」不必等网络
+                // 锁外发请求：轮询期间连接页的「取消」不必等网络；poll_request 记下在途，
+                // 期间回前台不会再并发发第二个请求
                 let (req, api) = {
-                    let core = d.core.lock().await;
+                    let mut core = d.core.lock().await;
                     (core.poll_request(epoch), core.api())
                 };
                 let Some(req) = req else { return };

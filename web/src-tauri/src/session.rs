@@ -163,6 +163,9 @@ struct Pairing {
     verify_url: String,
     expires_at: i64,
     interval: Duration,
+    /// 已发出、结果尚未处理的那次轮询的代数。服务端批准后的那次应答带着唯一一份设备令牌，
+    /// 所以它在途时不再发第二个请求，结果回来时也不因换代而丢弃。
+    in_flight: Option<u64>,
 }
 
 /// 已进入应用时的服务器与设备令牌（移动端编排推送订阅与分享上传用）。
@@ -441,6 +444,7 @@ impl<A: Api, S: Shell> Core<A, S> {
             verify_url: verify_url.clone(),
             expires_at: start.expires_at,
             interval,
+            in_flight: None,
         });
         self.set_state(LauncherState::Pairing {
             server_url: server,
@@ -454,9 +458,14 @@ impl<A: Api, S: Shell> Core<A, S> {
         }
     }
 
-    /// 当前轮询的参数；没有进行中的配对时 `None`。
-    pub fn poll_request(&self, epoch: u64) -> Option<PollRequest> {
-        let p = self.pairing.as_ref().filter(|_| epoch == self.epoch)?;
+    /// 当前轮询的参数，并记下这次请求在途；没有进行中的配对、代数已过期或已有请求在途时 `None`。
+    pub fn poll_request(&mut self, epoch: u64) -> Option<PollRequest> {
+        let current = self.epoch;
+        let p = self
+            .pairing
+            .as_mut()
+            .filter(|p| epoch == current && p.in_flight.is_none())?;
+        p.in_flight = Some(epoch);
         Some(PollRequest {
             base: p.server.clone(),
             code: p.code.clone(),
@@ -464,11 +473,12 @@ impl<A: Api, S: Shell> Core<A, S> {
         })
     }
 
-    /// 处理一次轮询结果。
+    /// 处理一次轮询结果：只认当前配对在途的那次请求（取消、换服务器、重新配对后旧结果作废）。
     pub async fn apply_poll(&mut self, epoch: u64, result: Result<PairPoll, ApiError>) -> Next {
-        let Some(p) = self.pairing.as_ref().filter(|_| epoch == self.epoch) else {
+        let Some(p) = self.pairing.as_mut().filter(|p| p.in_flight == Some(epoch)) else {
             return Next::Idle;
         };
+        p.in_flight = None;
         let (server, interval, expires_at) = (p.server.clone(), p.interval, p.expires_at);
         match result {
             Ok(PairPoll::Approved {
@@ -839,11 +849,13 @@ impl<A: Api, S: Shell> Core<A, S> {
     }
 
     #[cfg_attr(not(mobile), allow(dead_code))]
-    /// 回到前台（移动端）：配对中 → 立即轮询一次（换一代轮询，旧计时作废）；`unreachable` 错误 → 立即重试；
-    /// 其余不动。
+    /// 回到前台（移动端）：配对中 → 立即轮询一次（换一代轮询，旧计时作废；已有请求在途时不动，由它的结果接着安排）；
+    /// `unreachable` 错误 → 立即重试；其余不动。
     pub fn resumed(&mut self) -> Next {
         match &self.state {
-            LauncherState::Pairing { .. } if self.pairing.is_some() => {
+            LauncherState::Pairing { .. }
+                if self.pairing.as_ref().is_some_and(|p| p.in_flight.is_none()) =>
+            {
                 self.epoch += 1;
                 Next::Poll {
                     epoch: self.epoch,
@@ -2126,6 +2138,68 @@ mod tests {
         // 其余状态不动
         assert_eq!(r.core.resumed(), Next::Idle);
         assert_eq!(fresh().core.resumed(), Next::Idle);
+    }
+
+    /// NR1-01：回前台恰好落在一次轮询「请求已发出、结果未处理」之间（`host::schedule` 拆成锁内取参、锁外请求、锁内处理）。
+    /// 服务端 PollPairing 读出设备即删除配对记录，这次的 `Approved` 是唯一一份设备令牌：不能丢，也不再并发发第二个请求。
+    #[tokio::test]
+    async fn resumed_during_inflight_poll_keeps_approval() {
+        let mut r = fresh();
+        healthy(&r);
+        start_ok(&r, 600_000);
+        let Next::Poll { epoch, .. } = r.core.connect(SERVER).await else {
+            panic!()
+        };
+        let req = r.core.poll_request(epoch).expect("poll request");
+        r.api
+            .pair_poll
+            .lock()
+            .unwrap()
+            .push_back(Ok(PairPoll::Approved {
+                device_token: "odt_new".into(),
+                device_id: "dev_9".into(),
+            }));
+        let in_flight = r.api.pair_poll(&req.base, &req.code, &req.verifier).await;
+
+        // 请求在途时回前台
+        let resumed = r.core.resumed();
+        r.api
+            .app_session
+            .lock()
+            .unwrap()
+            .push_back(Ok("oac_code".into()));
+        r.core.apply_poll(epoch, in_flight).await;
+
+        assert_eq!(
+            r.store.map.lock().unwrap().get(SERVER).map(String::as_str),
+            Some("odt_new"),
+            "在途请求拿到的设备令牌被丢弃"
+        );
+        assert_ne!(err_code(r.core.state()), Some(codes::PAIR_EXPIRED));
+        // 已有请求在途：回前台不再换代、不再发第二个请求（它的结果会接着安排下一次轮询）
+        assert_eq!(resumed, Next::Idle);
+    }
+
+    /// 请求在途时回前台、结果是「仍在等待」：照常按间隔接着轮询这一代；同一代不会同时有两个请求在途。
+    #[tokio::test]
+    async fn resumed_during_inflight_pending_keeps_polling() {
+        let mut r = fresh();
+        healthy(&r);
+        start_ok(&r, 600_000);
+        let Next::Poll { epoch, .. } = r.core.connect(SERVER).await else {
+            panic!()
+        };
+        assert!(r.core.poll_request(epoch).is_some());
+        assert!(r.core.poll_request(epoch).is_none());
+        assert_eq!(r.core.resumed(), Next::Idle);
+        let Next::Poll { epoch: next, after } =
+            r.core.apply_poll(epoch, Ok(PairPoll::Pending)).await
+        else {
+            panic!()
+        };
+        assert_eq!(next, epoch);
+        assert!(after > Duration::ZERO);
+        assert!(r.core.poll_request(next).is_some());
     }
 
     #[tokio::test]
