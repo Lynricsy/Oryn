@@ -714,3 +714,42 @@ func TestAttachLiveResetDropsStalePending(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Equal(t, 1, strings.Count(r.out.String(), "[ask] Trust host?"), "重发的同一请求不重复打印：%s", r.out.String())
 }
+
+// CL1-07：待答先到先得，另一客户端先作答后，本端迟到的 ui.response 收到不带 id 的 ui_resolved 错误。
+// 这不是订阅错误：attach 提示后继续观察，不退出。
+func TestAttachUIResolvedErrorKeepsAttached(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 0}, true)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{
+		"status": "ready", "subagents": []any{}, "live": []any{},
+		"pendingUi": []any{map[string]any{"type": "extension_ui_request", "id": "q1", "method": "select", "title": "Go?", "options": []any{"yes", "no"}}},
+	}}))
+	r.out.waitFor(t, "[ask] Go?")
+	r.line(t, "1")
+	require.Equal(t, "ui.response", c.next()["type"])
+	// Web 的应答先到：服务端广播 ui.resolved，并对终端的应答回无 id 的 ui_resolved 错误
+	c.send(map[string]any{"type": "ui.resolved", "threadId": attachThread, "requestId": "q1"})
+	c.send(map[string]any{"type": "error", "code": "ui_resolved", "message": "ui request already resolved", "threadId": attachThread})
+	c.send(patch("working"))
+	c.send(entries(1, msgEntry(1, "a1", "", "assistant", text("continuing after web answer"), 10, nil)))
+	for !strings.Contains(r.out.String(), "continuing after web answer") {
+		select {
+		case res := <-r.done:
+			t.Fatalf("attach 在另一客户端作答后退出：code=%v err=%v", res[0], res[1])
+		case <-r.out.note:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("输出里等不到后续对话：%s", r.out.String())
+		}
+	}
+
+	// 待答已清，普通输入恢复为 prompt
+	r.line(t, "next")
+	assert.Equal(t, map[string]any{"type": "prompt", "message": "next", "streamingBehavior": "steer"}, c.next()["frame"])
+	r.line(t, "/quit")
+	code, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
+	assert.Contains(t, r.errb.String(), "该请求已被其它客户端作答或已撤回")
+}

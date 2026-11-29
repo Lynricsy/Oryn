@@ -372,10 +372,15 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			fmt.Fprintf(a.o.errw, "agent 拒绝了命令: %s\n", r.Error)
 		}
 	case "error":
-		if m.ID != "" {
+		switch {
+		case m.ID != "":
 			a.endLine()
 			fmt.Fprintf(a.o.errw, "命令失败: %s (%s)\n", m.Message, m.Code)
-		} else if mine {
+		case mine && m.Code == "ui_resolved":
+			// ui.response 不带 id：待答先到先得，落败的应答收到此错误，不是订阅失败（请求的撤销随 ui.resolved / live.reset 到达）
+			a.endLine()
+			fmt.Fprintln(a.o.errw, "该请求已被其它客户端作答或已撤回")
+		case mine:
 			return 1, true, &apiError{Code: m.Code, Message: m.Message}
 		}
 	}
