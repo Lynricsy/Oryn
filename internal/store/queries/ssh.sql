@@ -30,6 +30,10 @@ SELECT * FROM ssh_hosts ORDER BY project_id IS NOT NULL, project_id, name;
 -- name: GetSshHost :one
 SELECT * FROM ssh_hosts WHERE id = @id;
 
+-- Hosts that cascade away with a project (their live connections must be closed after the delete).
+-- name: ListSshHostIDsByProject :many
+SELECT id FROM ssh_hosts WHERE project_id = @project_id;
+
 -- name: InsertSshHost :exec
 INSERT INTO ssh_hosts (id, project_id, name, address, port, username, auth_type, key_id, password_enc, jump_host_id,
                        description, tags, enabled, allow_automation, allow_forward, compat, created_at, updated_at)

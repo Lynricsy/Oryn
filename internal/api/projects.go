@@ -496,10 +496,11 @@ func (s *Server) DeleteProject(w http.ResponseWriter, r *http.Request, id apigen
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// deleteProject 删除项目并清理其仓库 hook、项目级 omp 配置、记忆与预热池；不存在 → not_found。REST 与全局助手共用。
+// deleteProject 删除项目并清理其仓库 hook、项目级 omp 配置、记忆、预热池与项目 SSH 主机上的连接；不存在 → not_found。REST 与全局助手共用。
 func (s *Server) deleteProject(ctx context.Context, id string) error {
 	var n int64
 	var repoID *int64
+	var sshHosts []string
 	err := s.Store.Tx(ctx, func(q *db.Queries) error {
 		if p, err := q.GetProject(ctx, id); err == nil {
 			repoID = p.GithubRepoID
@@ -512,7 +513,11 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 		}); err != nil {
 			return err
 		}
+		// 项目的 SSH 主机随项目经外键级联删除：先记下 id，提交后断开经过它们的连接
 		var err error
+		if sshHosts, err = q.ListSshHostIDsByProject(ctx, &id); err != nil {
+			return err
+		}
 		n, err = q.DeleteProject(ctx, id)
 		return err
 	})
@@ -521,6 +526,9 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 	}
 	if n == 0 {
 		return errNotFound("项目不存在")
+	}
+	if s.SSH != nil && s.SSH.Service != nil {
+		s.SSH.Service.ForgetHosts(sshHosts)
 	}
 	// 最后一个绑定该仓库的项目删除后，删除 Oryn 的仓库 hook
 	if repoID != nil && s.GitHub != nil && s.GitHub.Service != nil {

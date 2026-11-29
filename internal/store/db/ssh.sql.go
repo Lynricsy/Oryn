@@ -326,6 +326,34 @@ func (q *Queries) ListSshAudit(ctx context.Context, arg ListSshAuditParams) ([]S
 	return items, nil
 }
 
+const listSshHostIDsByProject = `-- name: ListSshHostIDsByProject :many
+SELECT id FROM ssh_hosts WHERE project_id = ?1
+`
+
+// Hosts that cascade away with a project (their live connections must be closed after the delete).
+func (q *Queries) ListSshHostIDsByProject(ctx context.Context, projectID *string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSshHostIDsByProject, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSshHosts = `-- name: ListSshHosts :many
 
 SELECT id, project_id, name, address, port, username, auth_type, key_id, password_enc, jump_host_id, description, tags, enabled, allow_automation, allow_forward, compat, host_key, host_key_at, last_test_at, last_test_ok, last_test_error, last_test_os, rev, created_at, updated_at FROM ssh_hosts ORDER BY project_id IS NOT NULL, project_id, name

@@ -235,6 +235,17 @@ func (s *Service) ResetHostKey(ctx context.Context, id string) (apigen.SSHHost, 
 	return s.GetHost(ctx, id)
 }
 
+// ForgetHosts 在主机行被外部删掉（项目删除经外键级联）之后调用：断开经过这些主机的网关连接、终端与 SFTP 连接，并刷新页面。
+func (s *Service) ForgetHosts(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	for _, id := range ids {
+		s.invalidate(id)
+	}
+	s.cfg.Changed()
+}
+
 func (s *Service) afterHostChange(id string, projectID *string) {
 	s.invalidate(id)
 	pid := ""

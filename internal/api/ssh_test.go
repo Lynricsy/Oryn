@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/Lynricsy/Oryn/internal/api"
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -15,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/sshgw"
+	"github.com/Lynricsy/Oryn/internal/sshgw/sshgwtest"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -140,5 +142,38 @@ func TestSSHAPIAuditAndThreadHosts(t *testing.T) {
 
 	r = e.do("GET", "/api/v1/threads/thr_nope/ssh-hosts", c, nil)
 	assert.Equal(t, 404, r.status)
+	assert.Equal(t, "not_found", r.code(t))
+}
+
+// 删除项目经外键级联删掉项目主机：已缓存的 SFTP 连接等也须随之断开，已删主机的文件请求回 404。
+func TestSSHAPIProjectDeleteClosesHostConns(t *testing.T) {
+	e := newSSHEnv(t)
+	c := h2DeviceToken(t, e)
+
+	r := e.do("POST", "/api/v1/projects", c, map[string]any{"name": "p"})
+	require.Equal(t, 201, r.status, string(r.body))
+	var p struct{ ID string }
+	r.json(t, &p)
+	r = e.do("POST", "/api/v1/ssh/keys", c, map[string]any{"name": "k", "mode": "generate"})
+	require.Equal(t, 201, r.status, string(r.body))
+	var key apigen.SSHKey
+	r.json(t, &key)
+	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey))
+	require.NoError(t, err)
+	target := sshgwtest.NewFakeSSHD(t, sshgwtest.Options{AuthorizedKeys: []ssh.PublicKey{pub}})
+	addr, port := target.Addr()
+	r = e.do("POST", "/api/v1/ssh/hosts", c, map[string]any{
+		"name": "box", "address": addr, "port": port, "username": "tester", "authType": "key", "keyId": key.ID, "projectId": p.ID,
+	})
+	require.Equal(t, 201, r.status, string(r.body))
+	var h apigen.SSHHost
+	r.json(t, &h)
+
+	r = e.do("GET", "/api/v1/ssh/hosts/"+h.ID+"/fs/roots", c, nil)
+	require.Equal(t, 200, r.status, string(r.body)) // SFTP 连接入缓存
+
+	require.Equal(t, 204, e.do("DELETE", "/api/v1/projects/"+p.ID, c, nil).status)
+	r = e.do("GET", "/api/v1/ssh/hosts/"+h.ID+"/fs/roots", c, nil)
+	assert.Equal(t, 404, r.status, string(r.body))
 	assert.Equal(t, "not_found", r.code(t))
 }
