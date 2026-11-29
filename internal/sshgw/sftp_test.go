@@ -5,12 +5,14 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 
+	"github.com/pkg/sftp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/sshgw/sshgwtest"
