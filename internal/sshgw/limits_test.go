@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -487,4 +488,67 @@ func TestSFTPDirSessionStuckReturns(t *testing.T) {
 			return err
 		})
 	})
+}
+
+// closeTrackConn 记录本地是否已关闭。
+type closeTrackConn struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *closeTrackConn) Close() error {
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+// 冷启动时 sftp 子系统卡在版本协商或 Getwd：请求取消后 acquire 应及时返回，并关掉为此拨出的上游连接，不随重试累积。
+func TestSFTPColdStartHangReturns(t *testing.T) {
+	for name, hang := range map[string]sshgwtest.SFTPHang{"init": sshgwtest.SFTPHangInit, "getwd": sshgwtest.SFTPHangRequests} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var conns []*closeTrackConn
+			e := newGwEnvCfg(t, func(c *Config) {
+				c.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					nc, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					tc := &closeTrackConn{Conn: nc}
+					mu.Lock()
+					conns = append(conns, tc)
+					mu.Unlock()
+					return tc, nil
+				}
+			}, sshgwtest.Options{SFTPHang: hang})
+			t.Cleanup(func() {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, c := range conns {
+					_ = c.Close()
+				}
+			})
+
+			for range 3 { // 打开文件面板、离开页面（请求取消）、再打开
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				done := make(chan error, 1)
+				go func() { _, err := e.svc.FsRoots(ctx, e.host.ID); done <- err }()
+				select {
+				case err := <-done:
+					requireCode(t, err, codeUnreachable, "")
+				case <-time.After(4 * time.Second):
+					t.Fatal("请求取消后 FsRoots 仍未返回")
+				}
+				cancel()
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			require.Len(t, conns, 3)
+			for _, c := range conns {
+				require.True(t, c.closed.Load(), "冷启动失败后上游连接应已关闭")
+			}
+			e.svc.fsMu.Lock()
+			require.Empty(t, e.svc.fsConns)
+			e.svc.fsMu.Unlock()
+		})
+	}
 }

@@ -93,16 +93,26 @@ func (s *Service) acquire(ctx context.Context, hostID string) (*fsConn, func(), 
 		return nil, nil, err
 	}
 	since := s.snapshot()
+	// 拨号与 SFTP 初始化（开子系统、版本协商、Getwd）共用 dialBudget。初始化各步不看 ctx，连接在成功前也不在缓存与活动表里、
+	// 没人能回收：到期或请求取消时硬断传输，让卡住的步骤出错返回。
+	ctx, cancel := context.WithTimeout(ctx, dialBudget)
+	defer cancel()
 	up, err := s.dial(ctx, h)
 	if err != nil {
 		return nil, nil, fsErrf(codeUnreachable, "%s", err.Error())
 	}
+	stop := context.AfterFunc(ctx, up.Close)
 	c, watch, err := newWatchedSftp(up.client)
 	if err != nil {
+		stop()
 		up.Close()
-		return nil, nil, fsErrf(codeUnreachable, "打开 SFTP 失败：%s", err.Error())
+		return nil, nil, fsErrf(codeUnreachable, "打开 SFTP 失败：%s", ctxErr(ctx, err).Error())
 	}
 	home, err := c.Getwd()
+	if !stop() { // 已到期或取消，传输已断
+		_ = c.Close()
+		return nil, nil, fsErrf(codeUnreachable, "打开 SFTP 失败：%s", ctx.Err().Error())
+	}
 	if err != nil || !strings.HasPrefix(home, "/") {
 		home = "/"
 	}

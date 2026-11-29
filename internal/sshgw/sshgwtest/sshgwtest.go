@@ -30,7 +30,16 @@ type Options struct {
 	AllowDirectTCPIP    bool            // 是否接受 direct-tcpip 通道
 	Silent              bool            // 接受 TCP 后不说话（用来测握手超时）
 	User                string          // 非空时只接受这个登录名
+	SFTPHang            SFTPHang        // 非零时 sftp 子系统卡住不应答（模拟 sftp-server 卡在启动或挂死的挂载上）
 }
+
+// SFTPHang 是 sftp 子系统卡住的位置。
+type SFTPHang int
+
+const (
+	SFTPHangInit     SFTPHang = iota + 1 // 读到 INIT 后不回 VERSION
+	SFTPHangRequests                     // 回 VERSION 后不再应答任何请求
+)
 
 // FakeSSHD 是一台跑在 127.0.0.1 随机端口上的假 SSH 目标机。方法均并发安全。
 type FakeSSHD struct {
@@ -453,6 +462,10 @@ func (s *session) startSFTP() bool {
 	if !s.claim() {
 		return false
 	}
+	if hang := s.f.opts.SFTPHang; hang != 0 {
+		s.done.Go(func() { s.hangSFTP(hang) })
+		return true
+	}
 	srv, err := sftp.NewServer(s.ch)
 	if err != nil {
 		return false
@@ -467,6 +480,24 @@ func (s *session) startSFTP() bool {
 		s.exit(code)
 	})
 	return true
+}
+
+// hangSFTP 读掉 INIT（SFTPHangRequests 时回 VERSION 3），之后只读不答，直到通道结束。
+func (s *session) hangSFTP(hang SFTPHang) {
+	var hdr [4]byte
+	if _, err := io.ReadFull(s.ch, hdr[:]); err != nil {
+		return
+	}
+	n := int64(hdr[0])<<24 | int64(hdr[1])<<16 | int64(hdr[2])<<8 | int64(hdr[3])
+	if _, err := io.CopyN(io.Discard, s.ch, n); err != nil {
+		return
+	}
+	if hang == SFTPHangRequests {
+		if _, err := s.ch.Write([]byte{0, 0, 0, 5, 2, 0, 0, 0, 3}); err != nil { // len=5, SSH_FXP_VERSION, version 3
+			return
+		}
+	}
+	_, _ = io.Copy(io.Discard, s.ch)
 }
 
 func (s *session) signal(name string) bool {
