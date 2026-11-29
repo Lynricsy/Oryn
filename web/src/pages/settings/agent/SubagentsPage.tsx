@@ -322,8 +322,14 @@ export default function SubagentsPage(): ReactNode {
 		config.doc !== undefined && config.doc.errors.length === 0;
 	const toggle = (name: string, on: boolean) =>
 		void config.mutate((doc) => setDisabledAgent(doc, name, !on));
-	const setOverride = (name: string, next: readonly string[]) =>
+	/** 在最新的 config.yml 里该 agent 的覆盖列表上执行增删（界面上的列表可能落后于排队中的写入）。 */
+	const setOverride = (
+		name: string,
+		update: (prev: readonly string[]) => string[] | null,
+	) =>
 		void config.mutate((doc) => {
+			const next = update(taskSettings(doc).overrides.get(name) ?? []);
+			if (!next) return false;
 			setAgentModelOverride(doc, name, modelValue(next));
 			return true;
 		});
@@ -554,7 +560,7 @@ export default function SubagentsPage(): ReactNode {
 								roles={roles}
 								disabled={!configReady}
 								label={t("agentPages.subagents.overrideInput", { name: open })}
-								onChange={(next) => setOverride(open, next)}
+								onChange={(update) => setOverride(open, update)}
 							/>
 						</Field>
 						<div className="flex flex-col gap-[7px]">
@@ -820,7 +826,12 @@ function AgentDialog({
 								value={form.model}
 								roles={roles}
 								label={t("agentPages.subagents.modelInput")}
-								onChange={(next) => set("model", next)}
+								onChange={(update) =>
+									setForm((prev) => ({
+										...prev,
+										model: update(prev.model) ?? prev.model,
+									}))
+								}
 							/>
 						</Field>
 						<FormField label={t("agentPages.subagents.thinking")}>

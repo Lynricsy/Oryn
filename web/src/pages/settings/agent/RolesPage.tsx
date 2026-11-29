@@ -250,8 +250,9 @@ export default function RolesPage(): ReactNode {
 			setCycleOrder(doc, next.length > 0 ? next : null);
 			return true;
 		});
-	const move = (role: string, to: number) =>
-		editCycle((cur) => moveRole(cur, role, to));
+	/** 把 role 移到 `to(cur)`：目标在最新的轮换顺序里换算（界面上的顺序可能落后于排队中的写入）。 */
+	const move = (role: string, to: (cur: string[]) => number) =>
+		editCycle((cur) => moveRole(cur, role, to(cur)));
 	const deleteRole = async (role: string, label: string) => {
 		const ok = await confirmAction({
 			title: t("agentPages.roles.deleteConfirm", { name: label }),
@@ -301,7 +302,9 @@ export default function RolesPage(): ReactNode {
 				onDrop={(e) => {
 					if (!inCycle || !dragging) return;
 					e.preventDefault();
-					move(dragging, index);
+					move(dragging, (cur) =>
+						cur.includes(role) ? cur.indexOf(role) : cur.indexOf(dragging),
+					);
 					setDragging(null);
 				}}
 				className={`${draggable ? "cursor-grab" : ""} ${dragging === role ? "opacity-50" : ""}`}
@@ -342,7 +345,7 @@ export default function RolesPage(): ReactNode {
 									size={14}
 									label={t("agentPages.roles.moveUp", { name: label })}
 									disabled={!ready || index === 0}
-									onClick={() => move(role, index - 1)}
+									onClick={() => move(role, (cur) => cur.indexOf(role) - 1)}
 								/>
 								<IconButton
 									icon="chevronDown"
@@ -350,7 +353,7 @@ export default function RolesPage(): ReactNode {
 									size={14}
 									label={t("agentPages.roles.moveDown", { name: label })}
 									disabled={!ready || index === cycle.length - 1}
-									onClick={() => move(role, index + 1)}
+									onClick={() => move(role, (cur) => cur.indexOf(role) + 1)}
 								/>
 								<IconButton
 									icon="minusCircle"

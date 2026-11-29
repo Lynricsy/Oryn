@@ -33,6 +33,9 @@ const FOO =
 	"---\nname: foo\ndescription: 示例 agent\nmodel: '@smol'\n---\n\n你是 foo。\n";
 
 let avatarPuts: unknown[] = [];
+/** 置为 true 时下一次 config.yml PUT 挂起，直到调用 `releasePut`（模拟写入往返未返回）。 */
+let holdNextPut = false;
+let releasePut: () => void = () => {};
 
 /** 在 omp-home 文件接口之外补上头像、role 列表与模型目录。 */
 const fetchMock = vi.fn(
@@ -65,6 +68,16 @@ const fetchMock = vi.fn(
 			});
 		if (url.pathname === "/api/v1/models/catalog")
 			return Response.json({ models: [], fetchedAt: 1, stale: false });
+		if (
+			holdNextPut &&
+			req.method === "PUT" &&
+			url.pathname.endsWith("/config.yml")
+		) {
+			holdNextPut = false;
+			await new Promise<void>((resolve) => {
+				releasePut = resolve;
+			});
+		}
 		return agentFetch(input, init);
 	},
 );
@@ -103,6 +116,7 @@ async function pickRole(trigger: HTMLElement, role: string): Promise<void> {
 beforeEach(() => {
 	resetHome({ "agents/foo.md": FOO });
 	avatarPuts = [];
+	holdNextPut = false;
 	vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -161,6 +175,38 @@ describe("SubagentsPage", () => {
 				task: { agentModelOverrides: { task: ["openai/gpt-5", "@slow"] } },
 			}),
 		);
+	});
+
+	it("模型覆盖：首次写入返回前连删两项，第二次删除基于最新配置，不把已删项写回", async () => {
+		home.files["config.yml"] =
+			"task:\n  agentModelOverrides:\n    task: [openai/a, openai/b, openai/c]\n";
+		renderPage(<SubagentsPage />);
+		const row = (await screen.findByText("task")).closest("li");
+		if (!row) throw new Error("no task row");
+		fireEvent.click(
+			within(row).getByRole("button", { name: "设置 task 的模型与头像" }),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "设置 task 的模型与头像",
+		});
+		const rmA = await within(dialog).findByRole("button", {
+			name: "移除 openai/a",
+		});
+		await waitFor(() => expect(rmA).toBeEnabled());
+		holdNextPut = true;
+		fireEvent.click(rmA);
+		await waitFor(() => expect(holdNextPut).toBe(false));
+		// 第一次 PUT 未返回：界面仍是 a、b、c
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "移除 openai/b" }),
+		);
+		releasePut();
+		await waitFor(() =>
+			expect(home.puts.filter((p) => p.path === "config.yml")).toHaveLength(2),
+		);
+		expect(lastConfig()).toEqual({
+			task: { agentModelOverrides: { task: "openai/c" } },
+		});
 	});
 
 	it("头像：选字形写 agent 头像接口", async () => {

@@ -15,6 +15,9 @@ vi.mock("../../../components/editor/CodeEditor", () => ({
 }));
 
 let rolePuts: unknown[] = [];
+/** 置为 true 时下一次 config.yml PUT 挂起，直到调用 `releasePut`（模拟写入往返未返回）。 */
+let holdNextPut = false;
+let releasePut: () => void = () => {};
 
 /** 在 omp-home 文件接口之外补上 role 头像与模型目录。 */
 const fetchMock = vi.fn(
@@ -53,6 +56,16 @@ const fetchMock = vi.fn(
 				fetchedAt: 1,
 				stale: false,
 			});
+		if (
+			holdNextPut &&
+			req.method === "PUT" &&
+			url.pathname.endsWith("/config.yml")
+		) {
+			holdNextPut = false;
+			await new Promise<void>((resolve) => {
+				releasePut = resolve;
+			});
+		}
 		return agentFetch(input, init);
 	},
 );
@@ -71,6 +84,7 @@ function roleRow(role: string): HTMLElement {
 beforeEach(() => {
 	resetHome({});
 	rolePuts = [];
+	holdNextPut = false;
 	vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -93,6 +107,40 @@ describe("RolesPage", () => {
 				cycleOrder: ["default", "smol", "slow"],
 			}),
 		);
+	});
+
+	it("首次写入返回前连点两次「下移 快速」：两次都在最新顺序上生效，快速到末位", async () => {
+		renderPage(<RolesPage />);
+		const down = await screen.findByRole("button", { name: "下移 快速" });
+		await waitFor(() => expect(down).toBeEnabled());
+		holdNextPut = true;
+		fireEvent.click(down);
+		await waitFor(() => expect(holdNextPut).toBe(false));
+		// 第一次 PUT 未返回：界面仍是旧顺序，按钮仍可点
+		fireEvent.click(down);
+		releasePut();
+		await waitFor(() =>
+			expect(home.puts.filter((p) => p.path === "config.yml")).toHaveLength(2),
+		);
+		expect(lastConfig()).toEqual({ cycleOrder: ["default", "slow", "smol"] });
+	});
+
+	it("首次写入返回前拖动：按目标行的 role 在最新顺序里定位", async () => {
+		renderPage(<RolesPage />);
+		const down = await screen.findByRole("button", { name: "下移 快速" });
+		await waitFor(() => expect(down).toBeEnabled());
+		holdNextPut = true;
+		fireEvent.click(down);
+		await waitFor(() => expect(holdNextPut).toBe(false));
+		// 界面仍是 smol、default、slow；最新顺序已是 default、smol、slow。把 slow 拖到 default 上
+		fireEvent.dragStart(roleRow("slow"));
+		fireEvent.dragOver(roleRow("default"));
+		fireEvent.drop(roleRow("default"));
+		releasePut();
+		await waitFor(() =>
+			expect(home.puts.filter((p) => p.path === "config.yml")).toHaveLength(2),
+		);
+		expect(lastConfig()).toEqual({ cycleOrder: ["slow", "default", "smol"] });
 	});
 
 	it("拖动排序：把「快速」拖到「思考」上，写回 cycleOrder，保留注释", async () => {

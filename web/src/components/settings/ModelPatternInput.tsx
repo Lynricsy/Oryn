@@ -123,7 +123,11 @@ export function ModelPatternList({
 	disabled,
 }: {
 	value: readonly string[];
-	onChange(next: string[]): void;
+	/**
+	 * 增删以更新函数发出，调用方在最新列表上执行（写入排队时界面上的 `value` 可能已过期）；
+	 * 更新函数返回 null 表示无改动。
+	 */
+	onChange(update: (prev: readonly string[]) => string[] | null): void;
 	/** 「添加」按钮的无障碍名称 */
 	label: string;
 	roles?: readonly string[];
@@ -134,7 +138,8 @@ export function ModelPatternList({
 	const add = (picked: string) => {
 		setOpen(false);
 		const next = picked.trim();
-		if (next && !value.includes(next)) onChange([...value, next]);
+		if (next)
+			onChange((prev) => (prev.includes(next) ? null : [...prev, next]));
 	};
 	return (
 		<div className="flex flex-col gap-1.5">
@@ -154,7 +159,11 @@ export function ModelPatternList({
 								size={11}
 								label={t("agentPages.models.remove", { model: m })}
 								disabled={disabled}
-								onClick={() => onChange(value.filter((v) => v !== m))}
+								onClick={() =>
+									onChange((prev) =>
+										prev.includes(m) ? prev.filter((v) => v !== m) : null,
+									)
+								}
 							/>
 						</li>
 					))}
