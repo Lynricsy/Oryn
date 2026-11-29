@@ -27,3 +27,48 @@ func TestWriteOmpHomePrunesRemovedFiles(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(base, "extensions/notify/index.ts"))
 	assert.FileExists(t, filepath.Join(base, "omp-owned.json"), "不在清单中的文件不删")
 }
+
+// 上次下发的文件在中央被换成同名目录（或反过来）后，已收到旧版本的 orb 能应用新清单，重发同一份也成功（AC1-05）；
+// 挡路的若是 omp 自己的文件（不在清单里）则不删、照旧报错。
+func TestWriteOmpHomeFileDirSwap(t *testing.T) {
+	f := func(p string) apigen.LinkCtlOmpHomeFile {
+		return apigen.LinkCtlOmpHomeFile{Path: p, Mode: 0o644, ContentB64: base64.StdEncoding.EncodeToString([]byte(p))}
+	}
+	manifest := func(r *Runtime) string {
+		b, err := os.ReadFile(filepath.Join(r.home, ".oryn", "omp-home.manifest.json"))
+		require.NoError(t, err)
+		return string(b)
+	}
+
+	t.Run("文件换成目录", func(t *testing.T) {
+		r := &Runtime{home: t.TempDir()}
+		base := filepath.Join(r.home, ".omp", "agent")
+		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("config.yml"), f("tools/demo")}))
+		next := []apigen.LinkCtlOmpHomeFile{f("config.yml"), f("tools/demo/sub/index.ts")}
+		require.NoError(t, r.writeOmpHome(next))
+		assert.FileExists(t, filepath.Join(base, "tools/demo/sub/index.ts"))
+		assert.JSONEq(t, `["config.yml","tools/demo/sub/index.ts"]`, manifest(r))
+		require.NoError(t, r.writeOmpHome(next), "重发同一份配置")
+	})
+
+	t.Run("目录换成文件", func(t *testing.T) {
+		r := &Runtime{home: t.TempDir()}
+		base := filepath.Join(r.home, ".omp", "agent")
+		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo/a/index.ts"), f("tools/demo/b.ts"), f("tools/keep.ts")}))
+		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo"), f("tools/keep.ts")}))
+		st, err := os.Lstat(filepath.Join(base, "tools/demo"))
+		require.NoError(t, err)
+		assert.True(t, st.Mode().IsRegular())
+		assert.FileExists(t, filepath.Join(base, "tools/keep.ts"))
+		assert.JSONEq(t, `["tools/demo","tools/keep.ts"]`, manifest(r))
+	})
+
+	t.Run("omp 自己的文件挡路", func(t *testing.T) {
+		r := &Runtime{home: t.TempDir()}
+		base := filepath.Join(r.home, ".omp", "agent")
+		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo/index.ts")}))
+		require.NoError(t, os.WriteFile(filepath.Join(base, "tools/demo/omp-owned.json"), []byte("x"), 0o644))
+		require.Error(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo")}))
+		assert.FileExists(t, filepath.Join(base, "tools/demo/omp-owned.json"), "不在清单中的文件不删")
+	})
+}
