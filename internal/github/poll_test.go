@@ -223,6 +223,11 @@ func TestPollHookPaged(t *testing.T) {
 	e.fake.ResetCalls()
 	require.NoError(t, e.s.pollHook(e.ctx, e.hookRow(42)))
 	e.drain()
+	// 一轮补回的投递超过 maxQueuedDeliveries：超出的留在库里 pending，由恢复周期按空位分批领取
+	for range 3 {
+		e.s.recoverPending(e.ctx)
+		e.drain()
+	}
 	assert.Len(t, e.fake.CallsTo("GET", path), 2)
 	assert.Len(t, e.fake.CallsTo("GET", path+"/*"), 130)
 	assert.Equal(t, "ignored:ping", e.delivery(last).Outcome)

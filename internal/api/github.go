@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
@@ -386,6 +387,8 @@ func (s *Server) FinishGitHubOAuth(w http.ResponseWriter, r *http.Request, param
 }
 
 // ReceiveGitHubWebhook 对应公开的 `POST /api/v1/public/github/webhook`：校验签名后受理投递，无响应体。
+// 匿名入口必须先读体才能验签，所以读体之前依次：按声明长度拒绝超限、只凭请求头排除不存在的 hook、占用全局在途
+// 字节与并发预算（满了立即 503，不读体；漏掉的投递由 hook 投递日志轮询补回），并给读体设期限。
 func (s *Server) ReceiveGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	svc, ok := s.githubSvc(w)
 	if !ok {
@@ -395,7 +398,24 @@ func (s *Server) ReceiveGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
 	}
-	body, err := readBody(r, github.WebhookMaxBody)
+	target, code := svc.LookupWebhook(r.Context(), r.Header)
+	if target == nil {
+		w.WriteHeader(code)
+		return
+	}
+	limit := r.ContentLength
+	if limit < 0 {
+		limit = github.WebhookMaxBody // 未声明长度（分块传输）按上限预占
+	}
+	release, ok := svc.ReserveWebhookBody(limit)
+	if !ok {
+		w.Header().Set("Retry-After", "10")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(github.WebhookReadTimeout))
+	body, err := readBody(r, limit)
 	if err != nil {
 		if errors.Is(err, agentcfg.ErrTooLarge) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
@@ -404,7 +424,7 @@ func (s *Server) ReceiveGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	w.WriteHeader(svc.HandleWebhook(r.Context(), r.Header, body))
+	w.WriteHeader(svc.AcceptWebhook(r.Context(), target, r.Header, body))
 }
 
 // ListGitHubTriggers 对应 `GET /api/v1/projects/{id}/github/triggers`。

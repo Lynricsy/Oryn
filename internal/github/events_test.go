@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -199,8 +200,14 @@ func TestDeliveryRetry(t *testing.T) {
 		return "handled", nil
 	}
 	g := e.deliver("flaky", map[string]any{"action": "x"})
-	for range 2 {
+	// 按投递退避：第 1 次失败后 30s、第 2 次后 60s 才再处理，退避期内的恢复周期不重试
+	for _, wait := range []time.Duration{30 * time.Second, 60 * time.Second} {
 		assert.NotEqual(t, "handled", e.delivery(g).Outcome)
+		before := n.Load()
+		e.s.recoverPending(e.ctx)
+		e.drain()
+		assert.Equal(t, before, n.Load(), "退避期内不重试")
+		e.clock.Add(wait)
 		e.s.recoverPending(e.ctx)
 		e.drain()
 	}
@@ -208,12 +215,14 @@ func TestDeliveryRetry(t *testing.T) {
 	assert.Equal(t, "handled", d.Outcome)
 	assert.EqualValues(t, 2, d.Attempts)
 	assert.EqualValues(t, 3, n.Load())
+	assert.Empty(t, e.s.retryAt, "处理完清掉退避记录")
 
 	// 连续三次可重试错误 → error
 	n.Store(0)
 	fails = 100
 	g = e.deliver("flaky", map[string]any{"action": "x"})
 	for range 5 {
+		e.clock.Add(time.Minute)
 		e.s.recoverPending(e.ctx)
 		e.drain()
 	}
@@ -233,9 +242,66 @@ func TestEnqueueFullQueue(t *testing.T) {
 	for range jobQueueSize {
 		require.True(t, e.s.enqueue(func(context.Context) {}))
 	}
-	e.s.enqueueDelivery("g-full", "ping", []byte(`{}`))
+	assert.False(t, e.s.enqueueDelivery("g-full", "ping"))
 	e.s.qmu.Lock()
 	assert.False(t, e.s.inflight["g-full"])
 	e.s.qmu.Unlock()
 	e.drain()
+}
+
+// 积压远多于队列空位时，恢复只按游标领取空位数的投递 id（队列里不带正文），处理完一批再领下一批。
+func TestRecoverClaimsOnlyFreeSlots(t *testing.T) {
+	e := newEnv(t)
+	const backlog = maxQueuedDeliveries*2 + 10
+	for i := range backlog {
+		_, err := e.st.Q.InsertGithubDelivery(e.ctx, db.InsertGithubDeliveryParams{
+			Guid: fmt.Sprintf("g-%04d", i), Event: "ping", Source: "webhook", Payload: []byte(`{"zen":"x"}`), ReceivedAt: int64(i),
+		})
+		require.NoError(t, err)
+	}
+	pending := func() int {
+		var n int
+		require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM github_deliveries WHERE outcome = 'pending'`).Scan(&n))
+		return n
+	}
+	e.s.recoverPending(e.ctx)
+	assert.Len(t, e.s.jobs, maxQueuedDeliveries, "只领取空位数")
+	e.s.recoverPending(e.ctx)
+	assert.Len(t, e.s.jobs, maxQueuedDeliveries, "在途的不重复领取，满额不再领")
+	e.drain()
+	assert.Equal(t, backlog-maxQueuedDeliveries, pending())
+	for pending() > 0 {
+		e.s.recoverPending(e.ctx)
+		require.LessOrEqual(t, len(e.s.jobs), maxQueuedDeliveries)
+		e.drain()
+	}
+	d := e.delivery("g-0000")
+	assert.Equal(t, "ignored:ping", d.Outcome, "worker 按 id 读正文处理")
+}
+
+// 读体预算：同时读体的请求数与在途字节都有上限，满了立即拒绝；释放后可再占用，重复释放无害。
+func TestReserveWebhookBody(t *testing.T) {
+	e := newEnv(t)
+	big, ok := e.s.ReserveWebhookBody(webhookMaxBody)
+	require.True(t, ok)
+	big2, ok := e.s.ReserveWebhookBody(webhookMaxBody)
+	require.True(t, ok)
+	_, ok = e.s.ReserveWebhookBody(webhookInflightBytes - 2*webhookMaxBody + 1)
+	assert.False(t, ok, "字节预算满")
+	big()
+	big()
+	big2()
+	var rel []func()
+	for range webhookMaxInflight {
+		r, ok := e.s.ReserveWebhookBody(1 << 10)
+		require.True(t, ok)
+		rel = append(rel, r)
+	}
+	_, ok = e.s.ReserveWebhookBody(1)
+	assert.False(t, ok, "并发满")
+	for _, r := range rel {
+		r()
+	}
+	_, ok = e.s.ReserveWebhookBody(webhookInflightBytes)
+	assert.True(t, ok, "全部释放后预算复原")
 }

@@ -837,6 +837,17 @@ func (q *Queries) GetOwnerGithubAutomation(ctx context.Context) (string, error) 
 	return github_automation_identity, err
 }
 
+const getPendingGithubDeliveryPayload = `-- name: GetPendingGithubDeliveryPayload :one
+SELECT payload FROM github_deliveries WHERE guid = ?1 AND outcome = 'pending'
+`
+
+func (q *Queries) GetPendingGithubDeliveryPayload(ctx context.Context, guid string) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, getPendingGithubDeliveryPayload, guid)
+	var payload []byte
+	err := row.Scan(&payload)
+	return payload, err
+}
+
 const getThreadIssue = `-- name: GetThreadIssue :one
 
 SELECT ti.repo_id, ti.number, ti.thread_id, ti.trigger_id, ti.created_at, ti.state, ti.classification, ti.impl_authorized,
@@ -2211,26 +2222,37 @@ func (q *Queries) ListOpenGithubPullsByHead(ctx context.Context, arg ListOpenGit
 	return items, nil
 }
 
-const listPendingGithubDeliveries = `-- name: ListPendingGithubDeliveries :many
-SELECT guid, event, payload FROM github_deliveries WHERE outcome = 'pending' ORDER BY received_at, guid
+const listPendingGithubDeliveryRefs = `-- name: ListPendingGithubDeliveryRefs :many
+SELECT guid, event, received_at FROM github_deliveries
+WHERE outcome = 'pending'
+  AND (received_at > CAST(?1 AS INTEGER) OR (received_at = CAST(?1 AS INTEGER) AND guid > CAST(?2 AS TEXT)))
+ORDER BY received_at, guid
+LIMIT ?3
 `
 
-type ListPendingGithubDeliveriesRow struct {
-	Guid    string `json:"guid"`
-	Event   string `json:"event"`
-	Payload []byte `json:"payload"`
+type ListPendingGithubDeliveryRefsParams struct {
+	AfterAt   int64  `json:"afterAt"`
+	AfterGuid string `json:"afterGuid"`
+	Lim       int64  `json:"lim"`
 }
 
-func (q *Queries) ListPendingGithubDeliveries(ctx context.Context) ([]ListPendingGithubDeliveriesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingGithubDeliveries)
+type ListPendingGithubDeliveryRefsRow struct {
+	Guid       string `json:"guid"`
+	Event      string `json:"event"`
+	ReceivedAt int64  `json:"receivedAt"`
+}
+
+// Pending delivery ids after the keyset cursor, oldest first (no payload: workers load it one by one).
+func (q *Queries) ListPendingGithubDeliveryRefs(ctx context.Context, arg ListPendingGithubDeliveryRefsParams) ([]ListPendingGithubDeliveryRefsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingGithubDeliveryRefs, arg.AfterAt, arg.AfterGuid, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListPendingGithubDeliveriesRow{}
+	items := []ListPendingGithubDeliveryRefsRow{}
 	for rows.Next() {
-		var i ListPendingGithubDeliveriesRow
-		if err := rows.Scan(&i.Guid, &i.Event, &i.Payload); err != nil {
+		var i ListPendingGithubDeliveryRefsRow
+		if err := rows.Scan(&i.Guid, &i.Event, &i.ReceivedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -3,14 +3,18 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/api"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 )
@@ -158,4 +162,56 @@ func TestGitHubTriggersAPI(t *testing.T) {
 
 	assert.Equal(t, 204, e.do("DELETE", "/api/v1/github/triggers/"+tr.ID, dev, nil).status)
 	assert.Equal(t, 404, e.do("DELETE", "/api/v1/github/triggers/"+tr.ID, dev, nil).status)
+}
+
+// touchReader 记录请求体是否被读过。
+type touchReader struct{ read atomic.Bool }
+
+func (r *touchReader) Read([]byte) (int, error) {
+	r.read.Store(true)
+	return 0, io.EOF
+}
+
+// 读体之前先排除：不存在的 hook 直接 401，读体预算满时直接 503，两者都不读请求体。
+func TestGitHubWebhookRejectsBeforeReadingBody(t *testing.T) {
+	e, fake, gh := newGitHubEnv(t)
+	dev := h2DeviceToken(t, e)
+	connectGitHubUser(t, e, fake, gh, "owner")
+	fake.AddRepo(githubtest.Repo{ID: 42, FullName: "Acme/Widgets", OwnerID: 900, Permissions: map[string]string{"owner": "admin"}})
+	r := e.do("POST", "/api/v1/projects", dev, map[string]any{"name": "w", "repoUrl": "https://github.com/acme/widgets"})
+	require.Equal(t, 201, r.status, string(r.body))
+	h, ok := fake.HookOf("Acme/Widgets", e.srv.URL+"/api/v1/public/github/webhook")
+	require.True(t, ok)
+
+	s := &api.Server{}
+	s.GitHub = &api.GitHubDeps{Service: gh}
+	send := func(hookID int64, length int64) (int, bool) {
+		body := &touchReader{}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/public/github/webhook", body)
+		req.ContentLength = length
+		req.Header.Set("X-GitHub-Hook-ID", strconv.FormatInt(hookID, 10))
+		rec := httptest.NewRecorder()
+		s.ReceiveGitHubWebhook(rec, req)
+		return rec.Code, body.read.Load()
+	}
+
+	code, read := send(h.ID+1, 10)
+	assert.Equal(t, http.StatusUnauthorized, code)
+	assert.False(t, read, "不存在的 hook 不读体")
+
+	hold, ok := gh.ReserveWebhookBody(github.WebhookMaxBody)
+	require.True(t, ok)
+	hold2, ok := gh.ReserveWebhookBody(github.WebhookMaxBody)
+	require.True(t, ok)
+	code, read = send(h.ID, github.WebhookMaxBody)
+	assert.Equal(t, http.StatusServiceUnavailable, code, "在途字节预算满")
+	assert.False(t, read, "超预算时不读体")
+	code, read = send(h.ID, -1)
+	assert.Equal(t, http.StatusServiceUnavailable, code, "未声明长度按上限预占")
+	assert.False(t, read)
+	hold()
+	hold2()
+	code, read = send(h.ID, 10)
+	assert.Equal(t, http.StatusUnauthorized, code, "预算恢复后照常读体、验签")
+	assert.True(t, read)
 }

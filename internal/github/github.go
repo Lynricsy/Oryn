@@ -184,6 +184,14 @@ type Service struct {
 	jobs     chan func(ctx context.Context)
 	qmu      sync.Mutex
 	inflight map[string]bool
+	// retryAt 是可重试失败后各投递的下次处理时刻（受 qmu 保护）：恢复周期跳过还在退避期的投递。只在内存里，
+	// 重启后丢失只是提前重试一次。
+	retryAt map[string]time.Time
+
+	// whMu 保护 whN / whBytes：同时读体的 webhook 请求数与在途字节（见 ReserveWebhookBody）。
+	whMu    sync.Mutex
+	whN     int
+	whBytes int64
 
 	// 仓库 hook（M15 步骤 1.2 / 1.3）：hookMu 串行化 hook 的增删改，避免绑定与定时同步并发时重复建 hook；
 	// pollMu 串行化投递日志轮询并保护 hookPolled（各仓库上次轮询的时间）与 hookPause（额度见底后的恢复时刻）。
@@ -234,6 +242,7 @@ func New(cfg Config, st *store.Store, th Threads, n Notifier, att Attachments) *
 		cfg: cfg, st: st, th: th, n: n, att: att, intn: rand.IntN,
 		jobs:     make(chan func(ctx context.Context), jobQueueSize),
 		inflight: map[string]bool{},
+		retryAt:  map[string]time.Time{},
 	}
 	s.handlers = s.bindHandlers()
 	return s

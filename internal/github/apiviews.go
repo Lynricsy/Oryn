@@ -140,6 +140,6 @@ func (s *Service) ReplayDelivery(ctx context.Context, guid string) error {
 		}
 		return &Error{Status: http.StatusConflict, Code: "conflict", Message: "only deliveries received within the last 7 days can be replayed"}
 	}
-	s.enqueueDelivery(row.Guid, row.Event, row.Payload)
+	s.enqueueDelivery(row.Guid, row.Event) // 没排上（队列已满）时留给下个恢复周期
 	return nil
 }

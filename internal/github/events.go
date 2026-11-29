@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -20,8 +22,46 @@ import (
 // WebhookMaxBody 是 webhook 请求体上限（REST 层用）。
 const WebhookMaxBody = webhookMaxBody
 
-// jobQueueSize 是后台任务队列的缓冲。
-const jobQueueSize = 256
+// WebhookReadTimeout 是读一个 webhook 请求体的期限（REST 层用）：慢速上传不能无限期占着读体预算。
+const WebhookReadTimeout = 30 * time.Second
+
+const (
+	// jobQueueSize 是后台任务队列的缓冲。
+	jobQueueSize = 256
+	// maxQueuedDeliveries 是队列中与处理中的投递数上限（队列与其他后台任务共用，投递最多占这么多）；
+	// 恢复只领取这么多空位的投递 id，队列里只放 id，正文由 worker 处理时逐条读取。
+	maxQueuedDeliveries = 64
+	// recoverPage 是恢复时按游标分页读 pending 投递 id 的每页条数。
+	recoverPage = 100
+	// deliveryRetryBase 是可重试失败后同一投递下次处理的最短间隔，按失败次数翻倍。
+	deliveryRetryBase = 30 * time.Second
+	// webhookMaxInflight / webhookInflightBytes 是同时读体的 webhook 请求数与按声明长度（未声明按上限）计的在途字节预算：
+	// 公开入口在验签前必须先读体，没有总量上限时并发大投递会在鉴权前累加堆内存。超出时立即 503，
+	// 漏掉的投递由 hook 投递日志轮询补回。
+	webhookMaxInflight   = 8
+	webhookInflightBytes = 64 << 20
+)
+
+// ReserveWebhookBody 在读 webhook 请求体之前占用在途预算；n 是要读的字节上限。预算或并发已满时返回 false（调用方应
+// 不读体直接拒绝）；成功时调用方读完体、处理完后调用 release。
+func (s *Service) ReserveWebhookBody(n int64) (release func(), ok bool) {
+	s.whMu.Lock()
+	defer s.whMu.Unlock()
+	if s.whN >= webhookMaxInflight || s.whBytes+n > webhookInflightBytes {
+		return nil, false
+	}
+	s.whN++
+	s.whBytes += n
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.whMu.Lock()
+			s.whN--
+			s.whBytes -= n
+			s.whMu.Unlock()
+		})
+	}, true
+}
 
 // handler 处理一条投递。outcome 形如 "handled" / "ignored:<reason>"；err 非 nil 且 retryable(err) 时该投递稍后重试。
 type handler func(ctx context.Context, action string, body []byte) (outcome string, err error)
@@ -48,19 +88,37 @@ func init() {
 	on("repository", (*Service).onRepository)
 }
 
-// HandleWebhook 校验并受理一次投递；返回 HTTP 状态码（M15 步骤 1.3）。
-//
-// 仓库 hook：按 X-GitHub-Hook-ID（十进制）查 github_hooks 行，用该行的 secret 验 X-Hub-Signature-256，
-// 再要求 X-GitHub-Hook-Installation-Target-ID 等于该行的 repo_id；任一不满足返回 401。验签通过后记 last_webhook_at。
+// WebhookTarget 是一次 webhook 请求按请求头认出的仓库 hook（尚未验签）。
+type WebhookTarget struct{ row db.GithubHook }
+
+// HandleWebhook 校验并受理一次投递；返回 HTTP 状态码（M15 步骤 1.3）。等同 LookupWebhook + AcceptWebhook。
 func (s *Service) HandleWebhook(ctx context.Context, h http.Header, body []byte) int {
+	t, code := s.LookupWebhook(ctx, h)
+	if t == nil {
+		return code
+	}
+	return s.AcceptWebhook(ctx, t, h, body)
+}
+
+// LookupWebhook 只凭请求头按 X-GitHub-Hook-ID（十进制）查 Oryn 管理的仓库 hook：不存在时返回 nil 与 401，
+// REST 层据此在读体之前排除伪造或过期的投递；读库失败返回 nil 与 500。
+func (s *Service) LookupWebhook(ctx context.Context, h http.Header) (*WebhookTarget, int) {
 	row, found, err := s.hookOfRequest(ctx, h)
 	switch {
 	case err != nil:
 		slog.Warn("github: 读取仓库 hook 失败", "err", err)
-		return http.StatusInternalServerError
+		return nil, http.StatusInternalServerError
 	case !found:
-		return http.StatusUnauthorized
+		return nil, http.StatusUnauthorized
 	}
+	return &WebhookTarget{row: row}, 0
+}
+
+// AcceptWebhook 对 LookupWebhook 认出的 hook 验签并受理投递；返回 HTTP 状态码。
+// 用该行的 secret 验 X-Hub-Signature-256，再要求 X-GitHub-Hook-Installation-Target-ID 等于该行的 repo_id；
+// 任一不满足返回 401。验签通过后记 last_webhook_at。
+func (s *Service) AcceptWebhook(ctx context.Context, t *WebhookTarget, h http.Header, body []byte) int {
+	row := t.row
 	secret, err := s.cfg.Box.Open(aadHookSecret(row.RepoID), row.SecretEnc)
 	if err != nil {
 		slog.Warn("github: 解密 hook secret 失败", "repo", row.FullName, "err", err)
@@ -133,7 +191,7 @@ func (s *Service) ingest(ctx context.Context, guid, event string, body []byte, s
 			slog.Warn("github: 记录最近投递失败", "err", err)
 		}
 	}
-	s.enqueueDelivery(guid, event, body)
+	s.enqueueDelivery(guid, event)
 }
 
 // enqueue 把任务推进队列；队列满时放弃并返回 false（不阻塞）。
@@ -146,42 +204,85 @@ func (s *Service) enqueue(job func(ctx context.Context)) bool {
 	}
 }
 
-// enqueueDelivery 把一条投递的处理推进队列；已在队列或处理中的 guid 不重复入队。
-// 队列满时放弃：该行仍是 pending，留给下个恢复周期。
-func (s *Service) enqueueDelivery(guid, event string, body []byte) {
+// enqueueDelivery 把一条投递的处理推进队列（只带 guid 与事件名，正文由 process 处理时从库里读）；已在队列或处理中的
+// guid 不重复入队。队列满、或投递已占满 maxQueuedDeliveries 时放弃：该行仍是 pending，留给下个恢复周期。
+func (s *Service) enqueueDelivery(guid, event string) bool {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
-	if s.inflight[guid] {
-		return
+	if s.inflight[guid] || len(s.inflight) >= maxQueuedDeliveries {
+		return false
 	}
 	s.inflight[guid] = true
-	if !s.enqueue(func(ctx context.Context) { s.process(ctx, guid, event, body) }) {
+	if !s.enqueue(func(ctx context.Context) { s.process(ctx, guid, event) }) {
 		delete(s.inflight, guid)
 		slog.Warn("github: 任务队列已满，投递留待恢复", "guid", guid)
+		return false
 	}
+	return true
 }
 
-// recoverPending 把库里仍为 pending、且不在队列中的投递重新入队。
+// recoverPending 把库里仍为 pending、不在队列中、也不在重试退避期的投递重新入队：按 (received_at, guid) 游标分页
+// 只读 id，领满可用空位即停；正文不在这里读，内存与占用 SQLite 连接的时间都与空位数成正比，而不是与积压量成正比。
 func (s *Service) recoverPending(ctx context.Context) {
-	rows, err := s.st.Q.ListPendingGithubDeliveries(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("github: 读取待处理投递失败", "err", err)
+	now := s.now()
+	s.qmu.Lock()
+	free := maxQueuedDeliveries - len(s.inflight)
+	for guid, at := range s.retryAt {
+		if !now.Before(at.Add(deliveryRetention)) {
+			delete(s.retryAt, guid) // 行早已被保留期清理删掉
 		}
-		return
 	}
-	for _, r := range rows {
-		s.enqueueDelivery(r.Guid, r.Event, r.Payload)
+	s.qmu.Unlock()
+	afterAt, afterGUID := int64(math.MinInt64), ""
+	for free > 0 {
+		rows, err := s.st.Q.ListPendingGithubDeliveryRefs(ctx, db.ListPendingGithubDeliveryRefsParams{
+			AfterAt: afterAt, AfterGuid: afterGUID, Lim: recoverPage,
+		})
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("github: 读取待处理投递失败", "err", err)
+			}
+			return
+		}
+		for _, r := range rows {
+			afterAt, afterGUID = r.ReceivedAt, r.Guid
+			s.qmu.Lock()
+			at, waiting := s.retryAt[r.Guid]
+			busy := s.inflight[r.Guid]
+			s.qmu.Unlock()
+			if busy || (waiting && now.Before(at)) {
+				continue
+			}
+			if !s.enqueueDelivery(r.Guid, r.Event) {
+				return // 队列已满
+			}
+			if free--; free == 0 {
+				return
+			}
+		}
+		if len(rows) < recoverPage {
+			return
+		}
 	}
 }
 
-// process 处理一条投递并写回结果。
-func (s *Service) process(ctx context.Context, guid, event string, body []byte) {
+// process 读出一条 pending 投递的正文，处理并写回结果。行已不是 pending（别处处理完、被清理）时什么也不做。
+func (s *Service) process(ctx context.Context, guid, event string) {
 	defer func() {
 		s.qmu.Lock()
 		delete(s.inflight, guid)
 		s.qmu.Unlock()
 	}()
+	body, err := s.st.Q.GetPendingGithubDeliveryPayload(ctx, guid)
+	if isNoRows(err) {
+		return
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("github: 读取投递正文失败", "guid", guid, "err", err)
+		}
+		return // 保持 pending，下个恢复周期再来
+	}
 	h, ok := s.handlers[event]
 	if !ok {
 		s.finish(ctx, guid, "ignored:event")
@@ -209,7 +310,11 @@ func (s *Service) process(ctx context.Context, guid, event string, body []byte) 
 			return
 		}
 		if n < maxDeliveryAttempts {
-			slog.Info("github: 投递处理失败，稍后重试", "guid", guid, "event", event, "attempts", n, "err", err)
+			wait := deliveryRetryBase << min(n-1, 10)
+			s.qmu.Lock()
+			s.retryAt[guid] = s.now().Add(wait)
+			s.qmu.Unlock()
+			slog.Info("github: 投递处理失败，稍后重试", "guid", guid, "event", event, "attempts", n, "wait", wait, "err", err)
 			return
 		}
 	}
@@ -218,6 +323,9 @@ func (s *Service) process(ctx context.Context, guid, event string, body []byte) 
 }
 
 func (s *Service) finish(ctx context.Context, guid, outcome string) {
+	s.qmu.Lock()
+	delete(s.retryAt, guid)
+	s.qmu.Unlock()
 	if err := s.st.Q.FinishGithubDelivery(ctx, db.FinishGithubDeliveryParams{Outcome: outcome, Guid: guid}); err != nil && ctx.Err() == nil {
 		slog.Warn("github: 写回投递结果失败", "guid", guid, "err", err)
 	}

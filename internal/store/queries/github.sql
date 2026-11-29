@@ -147,8 +147,16 @@ WHERE guid = @guid AND outcome <> 'pending' AND received_at >= @since AND payloa
 -- name: BumpGithubDeliveryAttempts :one
 UPDATE github_deliveries SET attempts = attempts + 1 WHERE guid = @guid RETURNING attempts;
 
--- name: ListPendingGithubDeliveries :many
-SELECT guid, event, payload FROM github_deliveries WHERE outcome = 'pending' ORDER BY received_at, guid;
+-- Pending delivery ids after the keyset cursor, oldest first (no payload: workers load it one by one).
+-- name: ListPendingGithubDeliveryRefs :many
+SELECT guid, event, received_at FROM github_deliveries
+WHERE outcome = 'pending'
+  AND (received_at > CAST(@after_at AS INTEGER) OR (received_at = CAST(@after_at AS INTEGER) AND guid > CAST(@after_guid AS TEXT)))
+ORDER BY received_at, guid
+LIMIT @lim;
+
+-- name: GetPendingGithubDeliveryPayload :one
+SELECT payload FROM github_deliveries WHERE guid = @guid AND outcome = 'pending';
 
 -- name: GetGithubDelivery :one
 SELECT * FROM github_deliveries WHERE guid = @guid;
