@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"sync"
@@ -499,8 +500,9 @@ func (s *Service) flushLive(ctx context.Context, id string, l *live) error {
 }
 
 // writeCanvas 把 doc 作为 canvas.json、连同 extra 写成 base 之上的新版本（记在 turn 回合下）。画框引用了、但最新版本与 extra
-// 里都没有的文件由服务端补上：带 copyOf 的复制来源画框的文件，其余是 BlankPage。canvas.json 以 base 为底稿
-// 参与冲突检查（base 之后被别处改过就 conflict），补上的文件不参与。
+// 里都没有的文件由服务端补上：带 copyOf 的沿复制链取来源内容（本次 extra 里写的优先，其次最新版本；来源本身也是这次才补的
+// 副本时继续往上找），找不到的是 BlankPage。canvas.json 以 base 为底稿参与冲突检查（base 之后被别处改过就 conflict），
+// 补上的文件不参与。
 func (s *Service) writeCanvas(ctx context.Context, id string, base int, doc canvas.Doc, copies map[string]string, author Author, turn Turn, note string, extra []FileChange) (Artifact, error) {
 	head, err := s.Files(ctx, id, 0)
 	if err != nil {
@@ -510,22 +512,58 @@ func (s *Service) writeCanvas(ctx context.Context, id string, base int, doc canv
 	for _, f := range head {
 		inHead[f.Path] = true
 	}
-	inExtra := make(map[string]bool, len(extra))
-	for _, f := range extra {
-		inExtra[f.Path] = true
+	extraAt := make(map[string]int, len(extra))
+	for i, f := range extra {
+		extraAt[f.Path] = i
 	}
 	files := append(slices.Clone(extra), FileChange{Path: EntryCanvas, Data: bytes.NewReader(doc.JSON())})
+	// copySource 沿复制链找 file 的来源内容；没有来源（或来源被这次删掉、链成环）时返回 nil。
+	read := map[string][]byte{}
+	copySource := func(file string) ([]byte, error) {
+		seen := map[string]bool{file: true}
+		for {
+			src, ok := copies[file]
+			if !ok || seen[src] {
+				return nil, nil
+			}
+			seen[src] = true
+			if data, ok := read[src]; ok {
+				return data, nil
+			}
+			if i, ok := extraAt[src]; ok {
+				if files[i].Remove {
+					return nil, nil
+				}
+				data, err := io.ReadAll(files[i].Data)
+				if err != nil {
+					return nil, err
+				}
+				files[i].Data, read[src] = bytes.NewReader(data), data
+				return data, nil
+			}
+			if inHead[src] {
+				data, _, err := s.ReadFile(ctx, id, 0, src)
+				if err != nil {
+					return nil, err
+				}
+				read[src] = data
+				return data, nil
+			}
+			file = src
+		}
+	}
 	var made []string
 	for _, p := range doc.Pages {
 		// 本次写了的不补；本次删掉却仍被画框引用的交给 Write 的校验报错
-		if inExtra[p.File] || inHead[p.File] || slices.Contains(made, p.File) {
+		if _, ok := extraAt[p.File]; ok || inHead[p.File] || slices.Contains(made, p.File) {
 			continue
 		}
-		data := []byte(BlankPage)
-		if src, ok := copies[p.File]; ok && inHead[src] {
-			if data, _, err = s.ReadFile(ctx, id, 0, src); err != nil {
-				return Artifact{}, err
-			}
+		data, err := copySource(p.File)
+		if err != nil {
+			return Artifact{}, err
+		}
+		if data == nil {
+			data = []byte(BlankPage)
 		}
 		files = append(files, FileChange{Path: p.File, Data: bytes.NewReader(data)})
 		made = append(made, p.File)

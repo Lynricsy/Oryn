@@ -521,6 +521,40 @@ func TestLiveAgentCanvasNoViewers(t *testing.T) {
 	hub.none(t)
 }
 
+// 静默窗口内连续复制（p2 copyOf p1，p3 copyOf 还没落版本的 p2，p0 copyOf p3）：一次落版本后整条复制链都得到 p1 的内容（AR2-01）。
+func TestLiveQuietFlushChainedCopy(t *testing.T) {
+	e, hub, ft := newLiveEnv(t)
+	a := liveCanvas(t, e)
+	hub.watch(a.ID, "c1")
+	applyOps(t, e, a.ID, "tab-a", 1,
+		`{"op":"add","object":{"type":"page","id":"p2","canvas":"c1","name":"副本","x":0,"y":900},"copyOf":"p1"}`)
+	applyOps(t, e, a.ID, "tab-a", 2,
+		`{"op":"add","object":{"type":"page","id":"p3","canvas":"c1","name":"副本的副本","x":0,"y":1800},"copyOf":"p2"}`,
+		`{"op":"add","object":{"type":"page","id":"p0","canvas":"c1","name":"第三层","x":0,"y":2700},"copyOf":"p3"}`)
+	hub.next(t)
+	hub.next(t)
+	require.Equal(t, 1, ft.fire())
+	assert.Equal(t, 2, headVersion(t, e, a.ID))
+	assert.Equal(t, "<p>封面</p>", readFile(t, e.s, a.ID, 0, "page-p2.html"))
+	assert.Equal(t, "<p>封面</p>", readFile(t, e.s, a.ID, 0, "page-p3.html"), "副本的副本应复制 p1 的 HTML")
+	assert.Equal(t, "<p>封面</p>", readFile(t, e.s, a.ID, 0, "page-p0.html"))
+}
+
+// agent 同一次调用里写了来源文件又复制它：副本取本次写入的内容，而不是最新版本里的旧内容（AR2-01）。
+func TestLiveAgentCanvasCopyOfWrittenFile(t *testing.T) {
+	e, _, _ := newLiveEnv(t)
+	mkThread(t, e.st, "thr_a", "")
+	c := threadCaller("thr_a")
+	a, err := e.s.Create(context.Background(), CreateParams{Title: "画布", ThreadID: "thr_a", Author: c.author(), Files: []FileChange{
+		put("canvas.json", liveDoc), put("a.html", "<p>封面</p>"),
+	}})
+	require.NoError(t, err)
+	mustCall(t, e.s, c, OpUpdate, `{"id":"`+a.ID+`","baseVersion":1,"files":[{"path":"a.html","content":"<p>新封面</p>"}],`+
+		`"canvas":[{"op":"add","object":{"type":"page","id":"p2","canvas":"c1","name":"副本"},"copyOf":"p1"}]}`)
+	assert.Equal(t, "<p>新封面</p>", readFile(t, e.s, a.ID, 0, "a.html"))
+	assert.Equal(t, "<p>新封面</p>", readFile(t, e.s, a.ID, 0, "page-p2.html"))
+}
+
 // 关停时把未落版本的操作写成版本。
 func TestLiveFlushOnShutdown(t *testing.T) {
 	e, hub, ft := newLiveEnv(t)
