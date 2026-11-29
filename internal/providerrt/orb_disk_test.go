@@ -137,6 +137,59 @@ func TestDockerOrbDiskUsageWalksWritableLayers(t *testing.T) {
 	assert.NotContains(t, d.orbDiskCache, idA, "已删除容器的缓存应清理")
 }
 
+// fakeClockCtx 的截止时间按假时钟判定：时钟越过 deadline 后 Err 返回 DeadlineExceeded（Done 为 nil，
+// 只有逐项检查 Err 的遍历会感知，docker CLI 不受影响）。
+type fakeClockCtx struct {
+	context.Context
+	now      func() time.Time
+	deadline time.Time
+}
+
+func (c fakeClockCtx) Err() error {
+	if c.now().After(c.deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// 一轮采样的时限不够测完所有过期的运行中容器时：已测的入缓存，被打断的按耗时退避，其余沿用上次测量并照常上报；
+// 下一轮从最久没测的容器开始，不会反复重扫同一批而让后面的容器永远测不到。
+func TestDockerOrbDiskUsageRotatesWhenSampleBudgetRunsOut(t *testing.T) {
+	fake := newFakeOrbDocker(t)
+	root := t.TempDir()
+	var cs []fakeOrbContainer
+	for _, n := range []string{"a", "b", "c"} {
+		upper := filepath.Join(root, n)
+		writeRandomFile(t, filepath.Join(upper, "f0"), 64<<10)
+		cs = append(cs, fakeOrbContainer{id: "id-" + n, name: "orb-" + n, status: "running", runtime: "runc", upper: upper})
+	}
+	fake.set(t, cs...)
+	clock := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	tick := func() time.Time { clock = clock.Add(time.Second); return clock }
+	d := &Docker{Bin: fake.bin, sysboxRoot: t.TempDir(), Now: tick}
+
+	_, first, ok := d.OrbDiskUsage(context.Background())
+	require.True(t, ok)
+	for _, n := range []string{"a", "b", "c"} {
+		writeRandomFile(t, filepath.Join(root, n, "f1"), 256<<10)
+	}
+
+	// 全部过期；本轮时限只够测完一个（假时钟每读一次走 1s）
+	clock = clock.Add(time.Hour)
+	_, second, ok := d.OrbDiskUsage(fakeClockCtx{Context: context.Background(), now: func() time.Time { return clock }, deadline: clock.Add(2 * time.Second)})
+	require.True(t, ok, "已有旧测量的容器应沿用旧值，本轮照常给出总量")
+	assert.Greater(t, second["orb-a"], first["orb-a"], "最久未测的先测")
+	assert.Equal(t, first["orb-b"], second["orb-b"])
+	assert.Equal(t, first["orb-c"], second["orb-c"])
+
+	// 下一轮不限时：被打断的 b 仍在退避、沿用旧值；c 接着测到；a 刚测过、复用
+	_, third, ok := d.OrbDiskUsage(context.Background())
+	require.True(t, ok)
+	assert.Equal(t, second["orb-a"], third["orb-a"])
+	assert.Equal(t, first["orb-b"], third["orb-b"], "被打断的容器应退避，不立刻重扫")
+	assert.Greater(t, third["orb-c"], first["orb-c"])
+}
+
 // 拿不到可写层目录（如 containerd 镜像存储）时整次失败，而不是少算后照常上报。
 func TestDockerOrbDiskUsageFailsWithoutUpperDir(t *testing.T) {
 	fake := newFakeOrbDocker(t)
@@ -174,16 +227,36 @@ func TestPhysicalTreeBytesWideDirBatchedAndCancellable(t *testing.T) {
 		require.NoError(t, f.Close())
 	}
 
-	w := treeWalker{ctx: &countdownCtx{Context: context.Background(), n: 5}, batch: batch}
+	w := treeWalker{ctx: &countdownCtx{Context: context.Background(), n: 5}, batch: batch, maxDepth: treeWalkMaxDepth}
 	require.ErrorIs(t, w.walk(dir), context.Canceled)
 	assert.LessOrEqual(t, w.names, 2*batch, "取消前只应读出常数个批次，而不是整个目录")
 
-	w = treeWalker{ctx: context.Background(), batch: batch}
+	w = treeWalker{ctx: context.Background(), batch: batch, maxDepth: treeWalkMaxDepth}
 	require.NoError(t, w.walk(dir))
 	assert.Equal(t, files+1, w.names)
 
-	_, err := physicalTreeBytes(context.Background(), filepath.Join(dir, "missing"))
+	_, _, err := physicalTreeBytes(context.Background(), filepath.Join(dir, "missing"))
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// 超过深度上限的子树不再下探（不为每层多占 fd），结果标为 truncated。
+func TestPhysicalTreeBytesDepthCap(t *testing.T) {
+	dir := t.TempDir()
+	deep := dir
+	for i := range 10 {
+		deep = filepath.Join(deep, "d"+strconv.Itoa(i))
+	}
+	writeRandomFile(t, filepath.Join(deep, "bottom.bin"), 1<<20)
+
+	w := treeWalker{ctx: context.Background(), batch: treeWalkBatch, maxDepth: 5}
+	require.NoError(t, w.walk(dir))
+	assert.True(t, w.truncated)
+	assert.Less(t, w.total, int64(1<<20), "超出深度的文件不应计入")
+
+	n, truncated, err := physicalTreeBytes(context.Background(), dir)
+	require.NoError(t, err)
+	assert.False(t, truncated)
+	assert.GreaterOrEqual(t, n, int64(1<<20))
 }
 
 // 多链接文件按链接数分摊：同一文件的全部链接都在树内时总量等于一份物理占用。
@@ -191,12 +264,12 @@ func TestPhysicalTreeBytesHardLinksCountedOnce(t *testing.T) {
 	dir := t.TempDir()
 	data := filepath.Join(dir, "a", "data.bin")
 	writeRandomFile(t, data, 1<<20)
-	single, err := physicalTreeBytes(context.Background(), dir)
+	single, _, err := physicalTreeBytes(context.Background(), dir)
 	require.NoError(t, err)
 	for i := range 3 {
 		require.NoError(t, os.Link(data, filepath.Join(dir, "link"+strconv.Itoa(i))))
 	}
-	linked, err := physicalTreeBytes(context.Background(), dir)
+	linked, _, err := physicalTreeBytes(context.Background(), dir)
 	require.NoError(t, err)
 	assert.InDelta(t, single, linked, 8, "4 条链接分摊后应等于一份")
 }

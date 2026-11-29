@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -34,12 +35,17 @@ const orbDiskRewalkFactor = 10
 // 把内容同步回可写层，但这份目录一直保留到删除容器（本机 sysbox 0.7.1 实测），两份都真实占盘。
 const defaultSysboxDataRoot = "/var/lib/sysbox"
 
-// orbDiskEntry 是单个容器最近一次的可写层测量结果；key 不变才可复用。
+// orbDiskEntry 是单个容器最近一次的可写层测量；key（状态、启停时间、目录、runtime）变了就作废。
 type orbDiskEntry struct {
-	key   string
-	bytes int64
-	at    time.Time
-	took  time.Duration
+	key string
+	// measured 为真时 bytes 有效：at 开始、耗时 took 的一次完整遍历。
+	measured  bool
+	bytes     int64
+	truncated bool
+	at        time.Time
+	took      time.Duration
+	// retryAt 之前不再遍历：上次遍历被采样时限打断，按已耗时退避。
+	retryAt time.Time
 }
 
 // dockerOrbContainer 是 `docker container inspect` 中统计盘量所需的字段。
@@ -65,23 +71,40 @@ type dockerOrbContainer struct {
 // 绝不使用 `docker ps --size` / `docker system df` / `inspect --size`：overlay2 不能走原生 diff 时
 // （metacopy、sysbox 等），dockerd 对每个容器做 NaiveDiff，把新旧两层的完整文件树建在内存里，
 // 且不随客户端断开而停止；曾因每分钟重采在 dockerd 内堆积 70+ 份遍历、吃掉 70G+ 内存。
-// 这里只向 dockerd 要廉价的元数据（容器列表与可写层目录），由 provider 自己流式遍历：
+// 这里只向 dockerd 要廉价的元数据（容器列表与可写层目录），由 provider 自己遍历：
 //   - 按 st_blocks*512 计物理字节（稀疏文件、metacopy 只拷元数据的文件不虚报），多链接文件每条链接分摊 1/nlink；
-//   - 遍历按固定批次读目录项、逐项检查 ctx，内存只与目录深度有关，不随单个目录宽度或文件总数增长（见 physicalTreeBytes）；
+//   - 遍历按固定批次读目录项、逐项检查 ctx，内存与 fd 只随目录深度增长且有上限（见 physicalTreeBytes）；
 //   - sysbox 容器另计 <sysbox 数据目录>/<kind>/<容器 id>；
 //   - 已停机（exited/created/dead）的容器只在状态变化后重扫，运行中容器按 orbDiskRewalkFactor 限频；
-//     每个容器测完即入缓存，单次采样超时也不会丢掉已完成的部分。
+//   - 待测容器按「从未测过优先、其余最久未测优先」排队，每测完一个即入缓存；采样时限到时，被打断的容器
+//     按已耗时 × orbDiskRewalkFactor 退避，其余容器沿用同一状态下的上次测量，下一轮从没测到的接着做。
+//     有容器在当前状态下一次都没测完时，本轮不给总量（不以缺项的和冒充完整值）。
 //
 // 需要读 Docker 数据目录（默认 /var/lib/docker）的权限，provider 应以 root 运行；遍历出错（含无权限）时整次返回失败。
 func (d *Docker) OrbDiskUsage(ctx context.Context) (int64, map[string]int64, bool) {
 	total, byOrb, err := d.orbDiskUsage(ctx)
+	d.orbDiskMu.Lock()
+	defer d.orbDiskMu.Unlock()
 	if err != nil {
-		if ctx.Err() == nil {
+		// 同一原因只告警一次，持续失败不刷屏（Runner 另按连续失败次数告警）。
+		if msg := err.Error(); ctx.Err() == nil && msg != d.orbDiskLastErr {
 			slog.Warn("统计 docker orb 可写层大小失败（本轮不上报 orbDiskBytes）", "err", err)
+			d.orbDiskLastErr = msg
 		}
 		return 0, nil, false
 	}
+	d.orbDiskLastErr = ""
 	return total, byOrb, true
+}
+
+// orbDiskTask 是本轮需要重新遍历的一个容器。
+type orbDiskTask struct {
+	c     dockerOrbContainer
+	name  string
+	key   string
+	upper string
+	// prev 是同一 key 下的上次测量（key 变了则为零值）。
+	prev orbDiskEntry
 }
 
 func (d *Docker) orbDiskUsage(ctx context.Context) (int64, map[string]int64, error) {
@@ -94,53 +117,105 @@ func (d *Docker) orbDiskUsage(ctx context.Context) (int64, map[string]int64, err
 		return 0, nil, err
 	}
 
-	d.orbDiskMu.Lock()
-	cache := maps.Clone(d.orbDiskCache)
-	d.orbDiskMu.Unlock()
-
-	sysboxRoot := d.sysboxRoot
-	if sysboxRoot == "" {
-		sysboxRoot = defaultSysboxDataRoot
-	}
-	byOrb := make(map[string]int64, len(containers))
+	// 拿到完整容器清单就清理已删除容器的缓存，不等本轮遍历成功。
 	present := make(map[string]struct{}, len(containers))
-	var total int64
 	for _, c := range containers {
 		present[c.ID] = struct{}{}
-		upper := c.GraphDriver.Data["UpperDir"]
-		if upper == "" {
-			return 0, nil, fmt.Errorf("容器 %s 的存储驱动 %q 不提供可写层目录（GraphDriver.Data.UpperDir）", c.ID, c.GraphDriver.Name)
-		}
-		key := strings.Join([]string{c.State.Status, c.State.StartedAt, c.State.FinishedAt, upper, c.HostConfig.Runtime}, "|")
-		now := d.orbDiskNow()
-		e, hit := cache[c.ID]
-		if !hit || e.key != key || !e.reusable(c.State.Status, now) {
-			n, err := containerDiskBytes(ctx, upper, sysboxRoot, c)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue // 列出之后被删除的容器
-			}
-			if err != nil {
-				return 0, nil, fmt.Errorf("容器 %s: %w", c.ID, err)
-			}
-			e = orbDiskEntry{key: key, bytes: n, at: now, took: d.orbDiskNow().Sub(now)}
-			d.orbDiskMu.Lock()
-			if d.orbDiskCache == nil {
-				d.orbDiskCache = map[string]orbDiskEntry{}
-			}
-			d.orbDiskCache[c.ID] = e
-			d.orbDiskMu.Unlock()
-		}
-		byOrb[strings.TrimPrefix(c.Name, "/")] = e.bytes
-		total += e.bytes
 	}
-
 	d.orbDiskMu.Lock()
 	maps.DeleteFunc(d.orbDiskCache, func(id string, _ orbDiskEntry) bool {
 		_, ok := present[id]
 		return !ok
 	})
+	cache := maps.Clone(d.orbDiskCache)
 	d.orbDiskMu.Unlock()
-	return total, byOrb, nil
+
+	byOrb := make(map[string]int64, len(containers))
+	var todo []orbDiskTask
+	now := d.orbDiskNow()
+	for _, c := range containers {
+		upper := c.GraphDriver.Data["UpperDir"]
+		if upper == "" {
+			return 0, nil, fmt.Errorf("容器 %s 的存储驱动 %q 不提供可写层目录（GraphDriver.Data.UpperDir）", c.ID, c.GraphDriver.Name)
+		}
+		t := orbDiskTask{c: c, name: strings.TrimPrefix(c.Name, "/"), upper: upper,
+			key: strings.Join([]string{c.State.Status, c.State.StartedAt, c.State.FinishedAt, upper, c.HostConfig.Runtime}, "|")}
+		if e, ok := cache[c.ID]; ok && e.key == t.key {
+			t.prev = e
+		}
+		switch {
+		case t.prev.fresh(c.State.Status, now):
+			byOrb[t.name] = t.prev.bytes
+		case now.Before(t.prev.retryAt):
+			if !t.prev.measured {
+				return 0, nil, fmt.Errorf("容器 %s 的可写层遍历超出采样时限，退避中", c.ID)
+			}
+			byOrb[t.name] = t.prev.bytes
+		default:
+			todo = append(todo, t)
+		}
+	}
+	slices.SortStableFunc(todo, func(a, b orbDiskTask) int {
+		if a.prev.measured != b.prev.measured {
+			if !a.prev.measured {
+				return -1
+			}
+			return 1
+		}
+		return a.prev.at.Compare(b.prev.at)
+	})
+
+	sysboxRoot := d.sysboxRoot
+	if sysboxRoot == "" {
+		sysboxRoot = defaultSysboxDataRoot
+	}
+	for i, t := range todo {
+		start := d.orbDiskNow()
+		n, truncated, err := containerDiskBytes(ctx, t.upper, sysboxRoot, t.c)
+		switch {
+		case err == nil:
+			if truncated && !t.prev.truncated {
+				slog.Warn("orb 容器可写层目录过深，超出部分未计入盘量", "container", t.c.ID, "maxDepth", treeWalkMaxDepth)
+			}
+			d.storeOrbDisk(t.c.ID, orbDiskEntry{key: t.key, measured: true, bytes: n, truncated: truncated,
+				at: start, took: d.orbDiskNow().Sub(start)})
+			byOrb[t.name] = n
+		case errors.Is(err, fs.ErrNotExist):
+			// 列出之后被删除的容器
+		case ctx.Err() != nil:
+			e := t.prev
+			e.key = t.key
+			e.retryAt = d.orbDiskNow().Add(orbDiskRewalkFactor * d.orbDiskNow().Sub(start))
+			d.storeOrbDisk(t.c.ID, e)
+			for _, r := range todo[i:] {
+				if !r.prev.measured {
+					return 0, nil, fmt.Errorf("采样时限内未测完容器 %s: %w", r.c.ID, ctx.Err())
+				}
+				byOrb[r.name] = r.prev.bytes
+			}
+			return sumOrbDisk(byOrb), byOrb, nil
+		default:
+			return 0, nil, fmt.Errorf("容器 %s: %w", t.c.ID, err)
+		}
+	}
+	return sumOrbDisk(byOrb), byOrb, nil
+}
+
+func sumOrbDisk(byOrb map[string]int64) int64 {
+	var total int64
+	for _, n := range byOrb {
+		total += n
+	}
+	return total
+}
+
+func (d *Docker) storeOrbDisk(id string, e orbDiskEntry) {
+	d.orbDiskMu.Lock()
+	defer d.orbDiskMu.Unlock()
+	if d.orbDiskCache == nil {
+		d.orbDiskCache = map[string]orbDiskEntry{}
+	}
+	d.orbDiskCache[id] = e
 }
 
 func (d *Docker) orbDiskNow() time.Time {
@@ -150,8 +225,11 @@ func (d *Docker) orbDiskNow() time.Time {
 	return time.Now()
 }
 
-// reusable 判断缓存的测量在 key 不变的前提下能否复用：停机容器的可写层不再变化；运行中容器按耗时限频。
-func (e orbDiskEntry) reusable(status string, now time.Time) bool {
+// fresh 判断同一 key 下的上次测量能否直接复用：停机容器的可写层不再变化；运行中容器按耗时限频。
+func (e orbDiskEntry) fresh(status string, now time.Time) bool {
+	if !e.measured {
+		return false
+	}
 	switch status {
 	case "exited", "created", "dead":
 		return true
@@ -177,33 +255,34 @@ func (d *Docker) inspectOrbContainers(ctx context.Context, ids []string) ([]dock
 }
 
 // containerDiskBytes 累加容器可写层目录，sysbox 容器再加上 sysbox 数据目录下属于它的部分。
-func containerDiskBytes(ctx context.Context, upper, sysboxRoot string, c dockerOrbContainer) (int64, error) {
-	n, err := physicalTreeBytes(ctx, upper)
+func containerDiskBytes(ctx context.Context, upper, sysboxRoot string, c dockerOrbContainer) (int64, bool, error) {
+	n, truncated, err := physicalTreeBytes(ctx, upper)
 	if err != nil || !isSysboxRuntime(c.HostConfig.Runtime) {
-		return n, err
+		return n, truncated, err
 	}
 	kinds, err := os.ReadDir(sysboxRoot)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return n, nil
+			return n, truncated, nil
 		}
-		return 0, err
+		return 0, false, err
 	}
 	for _, k := range kinds {
 		// shiftfs/ 下是挂载标记点而不是数据，进去会重复统计容器 rootfs。
 		if !k.IsDir() || k.Name() == "shiftfs" {
 			continue
 		}
-		m, err := physicalTreeBytes(ctx, filepath.Join(sysboxRoot, k.Name(), c.ID))
+		m, tr, err := physicalTreeBytes(ctx, filepath.Join(sysboxRoot, k.Name(), c.ID))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		n += m
+		truncated = truncated || tr
 	}
-	return n, nil
+	return n, truncated, nil
 }
 
 // OrbDiskUsage 实现 OrbDiskSizer：统计 Firecracker 每台 VM 可写盘（vms/<orbId>/disk.ext4）的已分配块字节数（st_blocks*512）。

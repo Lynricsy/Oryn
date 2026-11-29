@@ -23,6 +23,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 )
 
 // BaseImageIDTTL 是 docker 驱动缓存基础镜像 id 的时长（hello 每次心跳都读 Info）。
@@ -47,8 +48,14 @@ type Docker struct {
 	// orbDiskCache 是各 orb 容器（按容器 id）最近一次可写层测量，见 orb_disk.go。
 	orbDiskMu    sync.Mutex
 	orbDiskCache map[string]orbDiskEntry
+	// orbDiskLastErr 是上一次盘量统计失败的原因（同一原因只告警一次）。
+	orbDiskLastErr string
 	// sysboxRoot 覆盖 sysbox 数据目录（测试用；空 = defaultSysboxDataRoot）。
 	sysboxRoot string
+	// snapOps 是按快照 id 的在途快照流程，commitMu 串行全部 commit（见 snapshot）。
+	snapMu   sync.Mutex
+	snapOps  map[string]*dockerSnapshotOp
+	commitMu sync.Mutex
 	// offline 缓存停机 orb 的文件索引（只读预览，见 offlinefs_docker.go）。
 	offline indexCache
 	// relays 是各沙箱的 link 中继（M30）：<socket_dir>/<orbId>/link.sock → ORYN_URL 的 host:port。
@@ -203,14 +210,8 @@ func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRes
 	case "pause":
 		return nil, d.pause(ctx, j, out)
 	case "snapshot":
-		exists, err := d.imageExists(ctx, j.SnapshotID, out)
-		if err != nil {
+		if err := d.snapshot(ctx, j.OrbID, j.SnapshotID, out); err != nil {
 			return nil, err
-		}
-		if !exists {
-			if err := d.commit(ctx, j.OrbID, j.SnapshotID, out); err != nil {
-				return nil, err
-			}
 		}
 		return d.snapshotResult(ctx, j.SnapshotID, out), nil
 	case "delete":
@@ -227,6 +228,14 @@ func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRes
 	case "set_network":
 		return nil, d.setNetwork(ctx, j, out)
 	case "delete_snapshot":
+		// 在途快照完成后才会出现镜像：先等它，否则这里删了个空、随后 commit 落下无人回收的镜像。
+		if op := d.snapshotOp(j.SnapshotID); op != nil {
+			select {
+			case <-op.done:
+			case <-ctx.Done():
+				return nil, fmt.Errorf("docker: 快照 %s 仍在进行，稍后再删: %w", j.SnapshotID, ctx.Err())
+			}
+		}
 		err := d.run(ctx, out, nil, "rmi", j.SnapshotID)
 		if isNoSuch(err) {
 			return nil, nil
@@ -260,7 +269,72 @@ func commitArgs(orbID, snapshotID string) []string {
 // isSysboxRuntime 判断容器的 HostConfig.Runtime 是否为 sysbox（按名称；Docker 的默认运行时也可能被配成 sysbox）。
 func isSysboxRuntime(rt string) bool { return strings.Contains(rt, "sysbox") }
 
-// commit 把 orb 容器提交为快照镜像 snapshotID。
+// dockerSnapshotOp 是一次在途的快照流程（commit 及 sysbox 的停机/重启），按快照 id 单飞；done 关闭后 err 只读。
+type dockerSnapshotOp struct {
+	done chan struct{}
+	err  error
+	log  *tailBuffer
+}
+
+func (d *Docker) snapshotOp(snapshotID string) *dockerSnapshotOp {
+	d.snapMu.Lock()
+	defer d.snapMu.Unlock()
+	return d.snapOps[snapshotID]
+}
+
+// snapshot 确保快照镜像 snapshotID 存在。
+//
+// `docker commit` 在 dockerd 里不随客户端断开而停止：classic overlay2 不能走原生 diff 时同样经 NaiveDiff
+// 把容器新旧两层的整棵文件树建在内存里（与 `docker ps --size` 撑爆 dockerd 是同一路径）。若任务超时就杀 CLI、
+// 控制面重排后再发一份，dockerd 里会叠加多份。所以：
+//   - 快照流程脱离任务 ctx 在后台跑到 dockerd 返回为止，从不主动结束 CLI；
+//   - 同一快照 id 的重试（任务超时后重排）等待在途流程，不重新提交；
+//   - 全部快照经 commitMu 串行，同一 provider 在 dockerd 里同一时刻最多一份 commit。
+//
+// 任务 ctx 结束时只是不再等待，返回错误；流程的输出在完成后由等到它的那次任务一并写出。
+// provider 重启会丢失在途记录（旧 commit 可能仍在 dockerd 里），这一缺口只在重启时出现。
+func (d *Docker) snapshot(ctx context.Context, orbID, snapshotID string, out io.Writer) error {
+	op := d.snapshotOp(snapshotID)
+	if op == nil {
+		exists, err := d.imageExists(ctx, snapshotID, out)
+		if err != nil || exists {
+			return err
+		}
+		d.snapMu.Lock()
+		if op = d.snapOps[snapshotID]; op == nil {
+			op = &dockerSnapshotOp{done: make(chan struct{}), log: newTailBuffer(jobs.MaxOutputBytes)}
+			if d.snapOps == nil {
+				d.snapOps = map[string]*dockerSnapshotOp{}
+			}
+			d.snapOps[snapshotID] = op
+			go d.runSnapshot(op, orbID, snapshotID)
+		}
+		d.snapMu.Unlock()
+	} else {
+		fmt.Fprintf(out, "oryn: 快照 %s 仍在进行（上一次尝试发起），等待它完成而不重新提交\n", snapshotID)
+	}
+	select {
+	case <-op.done:
+	case <-ctx.Done():
+		fmt.Fprintln(out, "oryn: 等待快照超时；快照继续在后台进行，重试会等它完成而不重新提交")
+		return ctx.Err()
+	}
+	_, _ = io.WriteString(out, op.log.String())
+	return op.err
+}
+
+func (d *Docker) runSnapshot(op *dockerSnapshotOp, orbID, snapshotID string) {
+	d.commitMu.Lock()
+	err := d.commit(context.Background(), orbID, snapshotID, op.log)
+	d.commitMu.Unlock()
+	d.snapMu.Lock()
+	delete(d.snapOps, snapshotID)
+	op.err = err
+	close(op.done)
+	d.snapMu.Unlock()
+}
+
+// commit 把 orb 容器提交为快照镜像 snapshotID（只经 snapshot 调用，ctx 不随任务取消）。
 //
 // sysbox 容器（X22）：sysbox 自己挂着容器的 overlay，Docker 处在 naive diff 模式看不到上层内容，
 // 运行或暂停时 commit 得到空层（本机实测 0B），停机后才完整。所以：
@@ -575,18 +649,28 @@ func (d *Docker) writeToken(ctx context.Context, orbID, token string, out io.Wri
 	return d.execIn(ctx, strings.NewReader(token), out, out, nil, "exec", "-i", orbID, "sh", "-c", writeTokenScript)
 }
 
+// tokenArchiveHeaderLimit 是读取镜像内令牌文件归档时最多读入的字节数：只需要 tar 首个头（属主），
+// 文件内容由源 orb 用户控制，不能按其大小读进 provider 内存。
+const tokenArchiveHeaderLimit = 64 << 10
+
 // replaceStaleToken 在尚未启动的容器里，若镜像自带令牌文件，则以相同属主与 0600 写入新令牌；没有则什么也不做。
 func (d *Docker) replaceStaleToken(ctx context.Context, orbID, token string, out io.Writer) error {
 	dir := OrbHome + "/" + path.Dir(OrbTokenFile)
-	var archive bytes.Buffer
-	err := d.exec(ctx, &archive, io.Discard, nil, "cp", orbID+":"+OrbHome+"/"+OrbTokenFile, "-")
-	if isNoSuch(err) {
-		return nil
-	}
+	s, err := d.execStream(ctx, "cp", orbID+":"+OrbHome+"/"+OrbTokenFile, "-")
 	if err != nil {
 		return err
 	}
-	hdr, err := tar.NewReader(&archive).Next()
+	hdr, err := tar.NewReader(io.LimitReader(s, tokenArchiveHeaderLimit)).Next()
+	if err == io.EOF {
+		// 没有输出：命令已结束，取退出结果（文件不存在属正常）。
+		werr := s.Wait()
+		if werr == nil || isNoSuch(werr) {
+			return nil
+		}
+		return werr
+	}
+	// 头已读到（或读失败）就结束 cp，不读文件内容。
+	_ = s.Close()
 	if err != nil {
 		return fmt.Errorf("docker: 读取镜像内令牌文件: %w", err)
 	}
@@ -690,9 +774,9 @@ func (d *Docker) execIn(ctx context.Context, stdin io.Reader, stdout, out io.Wri
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = stdin
-	var stderr bytes.Buffer
+	stderr := newTailBuffer(4096)
 	cmd.Stdout = stdout
-	cmd.Stderr = io.MultiWriter(&stderr, out)
+	cmd.Stderr = io.MultiWriter(stderr, out)
 	if err := cmd.Run(); err != nil {
 		return &cmdError{args: args, err: err, stderr: stderr.String()}
 	}

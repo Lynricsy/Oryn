@@ -53,6 +53,7 @@ esac
 if [ "$1" = info ]; then cat "$FAKE_DOCKER_DIR/runtimes" 2>/dev/null; exit 0; fi
 if [ "$1" = ps ]; then cat "$FAKE_DOCKER_DIR/ps" 2>/dev/null; exit 0; fi
 if [ "$1" = commit ]; then
+  while [ -f "$FAKE_DOCKER_DIR/block.commit" ]; do sleep 0.02; done
   mkdir -p "$FAKE_DOCKER_DIR/images"
   printf 'sha256:snap\n%s\n' "$(cat "$FAKE_DOCKER_DIR/commit.size" 2>/dev/null || echo 100)" > "$FAKE_DOCKER_DIR/images/$last"
 fi
@@ -87,7 +88,7 @@ func newFakeDocker(t *testing.T) *fakeDockerEnv {
 func (f *fakeDockerEnv) set(t *testing.T, state string, image bool) {
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "state"), []byte(state), 0o644))
 	for _, n := range []string{"log", "image", "tokenfile.tar", "cpin.tar", "stdin", "seccomp.json", "seccomp.path", "images", "runtimes", "commit.size",
-		"runtime", "config.image", "ca.pem", "fail.commit", "fail.stop", "fail.start", "fail.unpause", "sandbox-inspect", "ps", "fail.network"} {
+		"runtime", "config.image", "ca.pem", "fail.commit", "fail.stop", "fail.start", "fail.unpause", "sandbox-inspect", "ps", "fail.network", "block.commit"} {
 		_ = os.RemoveAll(filepath.Join(f.dir, n))
 	}
 	if image {
@@ -212,18 +213,49 @@ func TestDockerDriverCommands(t *testing.T) {
 		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", "start orb-x"}, fd.log(t))
 	})
 
-	t.Run("sysbox snapshot restarts the container even after the job context is cancelled", func(t *testing.T) {
+	t.Run("sysbox snapshot keeps going after the job context is cancelled", func(t *testing.T) {
 		fd.set(t, "running", false)
 		fd.write(t, "runtime", "sysbox-runc")
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		// 停机后任务 ctx 被取消（模拟任务超时）：commit 不再执行，start 仍要执行。
+		// 停机后任务 ctx 被取消（模拟任务超时）：任务返回错误，但快照流程不随之中断——
+		// dockerd 不会因客户端断开停下 commit，中途放弃只会让重试再叠加一份；容器照样重新拉起。
 		hd := NewDocker(d.Cfg)
 		hd.hookSnapshotStopped = cancel
 		err := execErr(hd, ctx, Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "context canceled")
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", "start orb-x"}, fd.log(t))
+		require.ErrorIs(t, err, context.Canceled)
+		eventually(t, func() bool { return hd.snapshotOp("oryn-snap-1") == nil }, "后台快照流程应完成")
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x"}, fd.log(t))
+	})
+
+	t.Run("snapshot retries join the in-flight commit instead of committing again", func(t *testing.T) {
+		fd.set(t, "running", false)
+		fd.write(t, "block.commit", "")
+		hd := NewDocker(d.Cfg)
+		job := Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}
+		for range 2 {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			err := execErr(hd, ctx, job, newTailBuffer(1<<16))
+			cancel()
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		}
+		// 在途时删除快照要等它结束，不能先删个空、随后 commit 落下孤儿镜像。
+		dctx, dcancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		require.Error(t, execErr(hd, dctx, Job{Op: "delete_snapshot", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16)))
+		dcancel()
+
+		require.NoError(t, os.Remove(filepath.Join(fd.dir, "block.commit")))
+		out := newTailBuffer(1 << 16)
+		require.NoError(t, execErr(hd, context.Background(), job, out), out.String())
+		assert.Contains(t, out.String(), "等待它完成而不重新提交")
+		commits := 0
+		for _, l := range fd.log(t) {
+			if l == commitLine {
+				commits++
+			}
+		}
+		assert.Equal(t, 1, commits, "任务超时与重试期间 dockerd 里只能有一份 commit")
+		assert.NotContains(t, fd.log(t), "rmi oryn-snap-1")
 	})
 
 	t.Run("paused sysbox container: unpause, stop, commit, stays stopped", func(t *testing.T) {
