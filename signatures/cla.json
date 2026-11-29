@@ -1,0 +1,15 @@
+{
+  "signatures": [
+    {
+      "login": "SnowWineFox",
+      "id": 257316164,
+      "signed_at": "2026-11-29T17:52:02Z",
+      "comment_id": 7260024955,
+      "comment_url": "https://github.com/Lynricsy/Oryn/pull/5#issuecomment-7260024955",
+      "statement": "I have read the Oryn CLA (sha256:3860bdade47ee865a5b90794c42e0ecf26e8601c63aad4c1df0da36345b7b87b) and I hereby sign it",
+      "pull_request": 5,
+      "cla_sha256": "3860bdade47ee865a5b90794c42e0ecf26e8601c63aad4c1df0da36345b7b87b",
+      "cla_commit": "b0a42d54025f2ddbe0d5a4bc0dc1d667ffc816ef"
+    }
+  ]
+}
