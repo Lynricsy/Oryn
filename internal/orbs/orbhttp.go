@@ -99,7 +99,9 @@ func (s *Service) Do(ctx context.Context, orbID string, req *http.Request) (*htt
 // 状态 ∈ {ready, setting_up, resuming}。
 //
 // wake=false（后台轮询，bg=1）：不计用户交互、不唤醒，不可用即返回 ErrOrbNotReady。
-// wake=true：先记一次用户交互，再判定可用性并按需唤醒，然后每 100ms 复查至多 wait；进入 failed 立即返回 ErrOrbNotReady。
+// wake=true：先记一次用户交互，再判定可用性并按需唤醒，然后复查至多 wait（wait ≤ 0 时只发起唤醒、立即返回 ErrOrbNotReady）；
+// 进入 failed 立即返回 ErrOrbNotReady。复查间隔从 100ms 起翻倍、封顶 1s：每个等待者各自读 orb 行，
+// 固定 100ms 会让并发等待者把控制面唯一的 SQLite 连接占满（portal 已改为每 orb 单飞并按事件复查，不走这里的循环）。
 // 交互必须先于判定写入：空闲冻结在事务内复核交互时间，因此冻结要么先于交互提交（此处看到 freezing / frozen 而唤醒），
 // 要么因看到新交互而放弃；先判定后记交互会让中间提交的冻结被一个过期的「可用」掩盖。
 // 已 failed 的 orb 不会因文件请求被重试（重试走 threads/{id}/wake）。
@@ -128,9 +130,13 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 		}
 		return err
 	}
+	if wait <= 0 {
+		return fmt.Errorf("%w: orb %s is waking", ErrOrbNotReady, orbID)
+	}
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
-	tick := time.NewTicker(100 * time.Millisecond)
+	poll := usablePollMin
+	tick := time.NewTimer(poll)
 	defer tick.Stop()
 	for {
 		select {
@@ -147,8 +153,16 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 		if orb.State == StateFailed {
 			return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
 		}
+		poll = min(poll*2, usablePollMax)
+		tick.Reset(poll)
 	}
 }
+
+// EnsureUsable 等待唤醒时复查可用性的退避区间。
+const (
+	usablePollMin = 100 * time.Millisecond
+	usablePollMax = time.Second
+)
 
 // hookAfterTouch 仅供测试：前台 EnsureUsable 记下用户交互之后立即调用（在此提交并发的冻结）。
 var hookAfterTouch func(orbID string)

@@ -105,8 +105,7 @@ type fakeOrbs struct {
 	mu        sync.Mutex
 	upstream  string // 全部端口都拨到这个地址
 	usable    error  // nil = 可用
-	gate      chan struct{}
-	waiting   chan struct{}
+	woke      chan struct{} // 非 nil：每次 wake=true 的调用返回前投递一次
 	calls     []ensureCall
 	touches   int
 	services  map[int]apigen.OrbService
@@ -114,6 +113,7 @@ type fakeOrbs struct {
 	dialErr   error
 	dials     int   // DialPortal 被调用的次数
 	wakeErr   error // 非 nil：不可用时 wake=true 的调用返回它（模拟 box 闸门）
+	subs      []func(orbs.Event)
 }
 
 func (f *fakeOrbs) Get(ctx context.Context, orbID string) (db.Orb, error) {
@@ -124,31 +124,37 @@ func (f *fakeOrbs) Get(ctx context.Context, orbID string) (db.Orb, error) {
 	return o, err
 }
 
-func (f *fakeOrbs) EnsureUsable(ctx context.Context, _, feature string, wake bool, wait time.Duration) error {
+// EnsureUsable 不阻塞：portal 只用 wait=0（唤醒的等待由 portal 按事件复查）。
+func (f *fakeOrbs) EnsureUsable(_ context.Context, _, feature string, wake bool, wait time.Duration) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, ensureCall{wake, wait})
-	usable, gate, waiting, wakeErr := f.usable, f.gate, f.waiting, f.wakeErr
+	usable, woke, wakeErr := f.usable, f.woke, f.wakeErr
 	f.mu.Unlock()
 	if feature != featurePortal {
 		return fmt.Errorf("unexpected feature %q", feature)
 	}
+	if wake && woke != nil {
+		defer func() { woke <- struct{}{} }()
+	}
 	if usable != nil && wake && wakeErr != nil {
 		return wakeErr
 	}
-	if usable == nil || !wake || wait == 0 || gate == nil {
-		return usable
-	}
-	if waiting != nil {
-		close(waiting)
-	}
-	select {
-	case <-gate:
-		f.mu.Lock()
-		f.usable = nil
-		f.mu.Unlock()
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	return usable
+}
+
+func (f *fakeOrbs) Subscribe(fn func(orbs.Event)) {
+	f.mu.Lock()
+	f.subs = append(f.subs, fn)
+	f.mu.Unlock()
+}
+
+// emit 同步投递一个 orb 事件（与 orbs.Service 一致）。
+func (f *fakeOrbs) emit(ev orbs.Event) {
+	f.mu.Lock()
+	subs := append([]func(orbs.Event){}, f.subs...)
+	f.mu.Unlock()
+	for _, fn := range subs {
+		fn(ev)
 	}
 }
 
@@ -262,6 +268,8 @@ func newEnv(t *testing.T) *env {
 		portB: {Name: "api", Port: new(portB), Links: []apigen.OrbPortalLink{{Title: "api", Path: "/"}}},
 	}}
 	e.svc = New(Config{Base: e.base, Now: e.clock.Now, AfterFunc: e.timers.AfterFunc}, st, e.orbs)
+	// 兜底复查不参与测试时序：可用性只在测试投递 orb 事件时复查
+	e.svc.wakePoll = time.Hour
 	main := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "MAIN") })
 	e.srv = httptest.NewServer(e.svc.Middleware(main))
 	t.Cleanup(e.srv.Close)

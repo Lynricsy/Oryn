@@ -38,6 +38,8 @@ type Orbs interface {
 	PortalService(ctx context.Context, orbID string, port int) (apigen.OrbService, bool, error)
 	TouchUserCoalesced(ctx context.Context, orbID string)
 	Refresh(ctx context.Context, orbID string)
+	// Subscribe 注册 orb 事件回调（同步调用，不得阻塞）；唤醒等待据此复查可用性，而不是定时轮询。
+	Subscribe(fn func(orbs.Event))
 }
 
 // Config 是 portal 服务的配置。
@@ -89,7 +91,9 @@ type Service struct {
 	apps      Apps      // nil = 没有 box app（SetApps 之前）
 	timers    *shareTimers
 	locks     *shareLocks
+	wake      *wakers
 	wakeWait  time.Duration
+	wakePoll  time.Duration // 唤醒等待的兜底复查起始间隔（指数退避至 wakePollMax）
 
 	// 仅供测试的屏障：EndShare 删行之后、停定时器之前；到期回调读到过期行之后、删除之前；清理列出分享之后。
 	hookEndShareDeleted, hookFireRead, hookSweepListed func()
@@ -108,7 +112,9 @@ func New(cfg Config, st *store.Store, o Orbs) *Service {
 		appReg:    newRegistry(maxAppOrbConns, maxAppAnonConns),
 		timers:    &shareTimers{m: map[shareKey]*shareTimer{}},
 		locks:     &shareLocks{m: map[shareKey]*shareLock{}},
+		wake:      newWakers(maxWakeWaiters, maxOrbWakeWaiters),
 		wakeWait:  WakeWait,
+		wakePoll:  wakePollMin,
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -120,6 +126,7 @@ func New(cfg Config, st *store.Store, o Orbs) *Service {
 		}
 	}
 	s.proxy = s.newProxy()
+	o.Subscribe(s.wake.notify)
 	return s
 }
 
@@ -390,6 +397,17 @@ func (s *Service) ensureUsable(w http.ResponseWriter, r *http.Request, p *portal
 		s.usableErr(w, p, err)
 		return false
 	}
+	if !p.nav {
+		// 非导航请求会挂起等待唤醒，而这时代理连接名额还没登记：先占等待名额再读服务镜像、记唤醒，
+		// 满了立即拒绝，冻结 orb 不能让任意多个（匿名）请求同时挂着。名额只覆盖等待，返回即释放。
+		release, ok := s.wake.admit(p.orbID)
+		if !ok {
+			w.Header().Set("Retry-After", "3")
+			s.fail(w, false, http.StatusServiceUnavailable, "portal_busy", "等待唤醒的请求过多，请稍后重试")
+			return false
+		}
+		defer release()
+	}
 	// 冻结 / 停机 / 启动中：镜像里没有该端口的 portal 就不唤醒
 	_, found, perr := s.orbs.PortalService(ctx, p.orbID, p.port)
 	if perr != nil {
@@ -413,7 +431,7 @@ func (s *Service) ensureUsable(w http.ResponseWriter, r *http.Request, p *portal
 		wakingPage(w, s.base.Origin)
 		return false
 	}
-	err = s.orbs.EnsureUsable(ctx, p.orbID, featurePortal, true, s.wakeWait)
+	err = s.awaitWake(ctx, p.orbID)
 	if err == nil {
 		return true
 	}

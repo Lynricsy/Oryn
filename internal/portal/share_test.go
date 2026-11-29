@@ -212,31 +212,48 @@ func TestWake(t *testing.T) {
 		assert.Equal(t, 1, touches)
 	})
 
-	t.Run("非导航阻塞到放行后 200", func(t *testing.T) {
+	t.Run("非导航阻塞到 orb 事件后 200", func(t *testing.T) {
 		e := newEnv(t)
-		gate, waiting := make(chan struct{}), make(chan struct{})
-		e.orbs.set(func(f *fakeOrbs) { f.usable, f.gate, f.waiting = notReady, gate, waiting })
+		woke := make(chan struct{}, 1)
+		e.orbs.set(func(f *fakeOrbs) { f.usable, f.woke = notReady, woke })
 		got := make(chan *http.Response, 1)
 		go func() { got <- e.get(portA, "/echo", e.bearer()...) }()
 		select {
-		case <-waiting:
+		case <-woke:
 		case <-time.After(5 * time.Second):
-			t.Fatal("没有等待唤醒")
+			t.Fatal("没有发起唤醒")
 		}
-		close(gate)
+		e.orbs.set(func(f *fakeOrbs) { f.usable = nil })
+		e.orbs.emit(orbs.Event{OrbID: e.orbID, Kind: orbs.EventLinkUp, From: orbs.StateResuming, To: orbs.StateResuming})
 		resp := <-got
 		assert.Equal(t, "owner=yes", readEcho(t, resp).Header.Get(AuthenticatedHeader))
 		calls, _, _ := e.orbs.snapshot()
-		assert.Equal(t, []ensureCall{{false, 0}, {true, WakeWait}}, calls)
+		assert.Equal(t, []ensureCall{{false, 0}, {true, 0}, {false, 0}}, calls)
 	})
 
 	t.Run("等待超时 503", func(t *testing.T) {
 		e := newEnv(t)
+		e.svc.wakeWait = time.Millisecond
 		e.orbs.set(func(f *fakeOrbs) { f.usable = notReady })
 		resp := e.get(portA, "/echo", e.bearer()...)
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 		assert.Equal(t, "3", resp.Header.Get("Retry-After"))
 		assert.Equal(t, "orb_unavailable", errCode(t, resp))
+	})
+
+	t.Run("等待中进入 failed：立即 503", func(t *testing.T) {
+		e := newEnv(t)
+		woke := make(chan struct{}, 1)
+		e.orbs.set(func(f *fakeOrbs) { f.usable, f.woke = notReady, woke })
+		got := make(chan *http.Response, 1)
+		go func() { got <- e.get(portA, "/echo", e.bearer()...) }()
+		<-woke
+		e.orbs.emit(orbs.Event{OrbID: e.orbID, Kind: orbs.EventState, From: orbs.StateResuming, To: orbs.StateFailed})
+		resp := <-got
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+		assert.Equal(t, "orb_unavailable", errCode(t, resp))
+		calls, _, _ := e.orbs.snapshot()
+		assert.Equal(t, []ensureCall{{false, 0}, {true, 0}}, calls, "failed 不再复查")
 	})
 
 	t.Run("镜像里没有该端口：404 且不唤醒", func(t *testing.T) {
