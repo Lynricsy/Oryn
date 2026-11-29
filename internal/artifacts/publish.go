@@ -241,7 +241,8 @@ type PublishParams struct {
 }
 
 // Publish 发布 artifact 或更新它的发布记录。发布为 code / public 时，若暴露面变大（新建、换版本或从 private 改来）
-// 且没有确认，先对该版本做密钥扫描，有命中回 *ScanError。改访问级别时 code_gen 加一（已发出的授权失效）；
+// 且没有确认（不带 version 的确认只对上次被挡下的那个版本算数，见 scanRejects），先对该版本做密钥扫描，
+// 有命中回 *ScanError。改访问级别时 code_gen 加一（已发出的授权失效）；
 // 改成 code 而还没有访问码时生成一个。回收站里的 artifact 不能新发布，已有的发布记录仍可修改。
 func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publication, error) {
 	cfg, err := s.publishing()
@@ -283,12 +284,15 @@ func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publ
 	}
 
 	exposed := p.Access != AccessPrivate && (!exists || cur.Version != version || cur.Access == AccessPrivate)
-	if exposed && !p.AcknowledgeFindings && cfg.Scan != nil {
+	// 带 version 的确认豁免那个版本；不带的只豁免上次被挡下、命中已给用户看过的版本
+	acked := p.AcknowledgeFindings && (p.Version != nil || s.rejects.is(id, version))
+	if exposed && !acked && cfg.Scan != nil {
 		files, err := s.scanFiles(ctx, id, int(version))
 		if err != nil {
 			return Publication{}, err
 		}
 		if res := cfg.Scan(ctx, files); len(res.Findings) > 0 {
+			s.rejects.set(id, version)
 			return Publication{}, &ScanError{Scan: res}
 		}
 	}
@@ -326,6 +330,7 @@ func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publ
 			return Publication{}, err
 		}
 	}
+	s.rejects.forget(id)
 	if !exists || cur.Access != p.Access {
 		s.changed()
 	}
@@ -354,6 +359,37 @@ func (s *Service) scanFiles(ctx context.Context, id string, version int) (map[st
 		out[f.Path] = b
 	}
 	return out, nil
+}
+
+// scanRejects 记每个 artifact 最近一次被密钥扫描挡下的版本；零值可用。不带 version 的确认（acknowledgeFindings）
+// 只豁免这个版本：用户看命中到确认之间 head 前进或跟随推进了，要发布的就是没给用户看过的版本，重新扫描。
+// 只在进程内：重启后表空，不带 version 的确认重新扫描，有命中再回一次 409（失败关闭）。
+type scanRejects struct {
+	mu sync.Mutex
+	m  map[string]int64
+}
+
+func (r *scanRejects) set(id string, version int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.m == nil {
+		r.m = map[string]int64{}
+	}
+	r.m[id] = version
+}
+
+func (r *scanRejects) is(id string, version int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v, ok := r.m[id]
+	return ok && v == version
+}
+
+// forget 在发布成功、取消发布或 artifact 删除后清掉条目，表不只增不减。
+func (r *scanRejects) forget(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.m, id)
 }
 
 // RotateCode 换一个访问码：旧码与已发出的授权随即失效（code_gen 加一），并解除锁定。
@@ -398,6 +434,7 @@ func (s *Service) Unpublish(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	s.rejects.forget(id)
 	if n > 0 {
 		s.changed()
 	}
@@ -429,6 +466,7 @@ func (s *Service) DeleteAndUnpublish(ctx context.Context, id string) (Artifact, 
 	if err != nil {
 		return Artifact{}, err
 	}
+	s.rejects.forget(id)
 	if changed {
 		s.changed()
 	}

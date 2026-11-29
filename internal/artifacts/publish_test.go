@@ -75,6 +75,77 @@ func TestPublishScanSecrets(t *testing.T) {
 	require.ErrorAs(t, err, &se)
 }
 
+// 确认只作用于用户看过命中的那个版本：看到 v1 的命中后、确认前代理写出了 v2，不带 version 的确认
+// （SharePopover 与 publish_artifact 都这样重发）不能把没扫描过的 v2 公开，要对 v2 重新扫描并回 409。
+func TestPublishAckBindsScannedVersion(t *testing.T) {
+	const secretPage2 = `<script>const key = "sk-test-ZYXWVUTSRQPONMLKJIHGFEDC9876";</script>`
+	ctx := context.Background()
+
+	t.Run("首次发布", func(t *testing.T) {
+		e := newPublishEnv(t, "")
+		a := pubPage(t, e, secretPage)
+		_, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic})
+		var se *ScanError
+		require.ErrorAs(t, err, &se, "v1 的命中展示给用户")
+		seen := se.Scan.Findings[0].Preview
+
+		writeHTML(t, e, a.ID, 1, secretPage2)
+		_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, AcknowledgeFindings: true})
+		require.ErrorAs(t, err, &se, "要发布的是没扫描过的 v2，重新扫描")
+		assert.NotEqual(t, seen, se.Scan.Findings[0].Preview, "命中来自 v2")
+		assert.Nil(t, pubOf(t, e, a.ID), "被拒的发布不落库")
+
+		// 看过 v2 的命中后再确认：发布 v2
+		pub, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, AcknowledgeFindings: true})
+		require.NoError(t, err)
+		assert.Equal(t, 2, pub.Version)
+	})
+
+	t.Run("带 version 的确认豁免那个版本", func(t *testing.T) {
+		e := newPublishEnv(t, "")
+		a := pubPage(t, e, secretPage)
+		one := 1
+		_, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Version: &one})
+		var se *ScanError
+		require.ErrorAs(t, err, &se)
+
+		writeHTML(t, e, a.ID, 1, secretPage2)
+		pub, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Version: &one, AcknowledgeFindings: true})
+		require.NoError(t, err)
+		assert.Equal(t, 1, pub.Version, "公开的是用户审查过的 v1")
+	})
+
+	t.Run("没看过命中的确认照样扫描", func(t *testing.T) {
+		e := newPublishEnv(t, "")
+		a := pubPage(t, e, secretPage)
+		_, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, AcknowledgeFindings: true})
+		var se *ScanError
+		require.ErrorAs(t, err, &se, "表里没有记录（如进程重启后）时失败关闭")
+		_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, AcknowledgeFindings: true})
+		require.NoError(t, err, "看过这次的命中后再确认")
+	})
+
+	t.Run("private 跟随推进后改 public", func(t *testing.T) {
+		e := newPublishEnv(t, "")
+		a := pubPage(t, e, secretPage)
+		_, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPrivate})
+		require.NoError(t, err)
+		_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic})
+		var se *ScanError
+		require.ErrorAs(t, err, &se, "v1 的命中展示给用户")
+
+		writeHTML(t, e, a.ID, 1, secretPage2)
+		e.s.waitFollow()
+		require.Equal(t, 2, pubOf(t, e, a.ID).Version, "private 跟随不扫描直接推到 v2")
+
+		_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, AcknowledgeFindings: true})
+		require.ErrorAs(t, err, &se, "要公开的是没扫描过的 v2，重新扫描")
+		p := pubOf(t, e, a.ID)
+		assert.Equal(t, AccessPrivate, p.Access, "被拒的发布不改记录")
+		assert.Equal(t, 2, p.Version)
+	})
+}
+
 func TestPublishPrivateSkipsScan(t *testing.T) {
 	e := newPublishEnv(t, "")
 	ctx := context.Background()

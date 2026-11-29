@@ -293,6 +293,9 @@ type Service struct {
 	pub *PublishConfig
 	// follow 是跟随发布的后台推进（publish.go）。
 	follow follows
+	// rejects 是各 artifact 最近一次被密钥扫描挡下的版本（publish.go scanRejects，自带互斥锁），
+	// 用来把不带 version 的发布确认绑到用户看过命中的那个版本。
+	rejects scanRejects
 	// live 是实时画布（live.go）。
 	live liveSet
 	// thumbs 是缩略图队列与渲染器（thumbs.go）。
@@ -845,6 +848,7 @@ func (s *Service) Erase(ctx context.Context, id string) error {
 	if n == 0 {
 		return opErr(CodeInvalid, "只能永久删除「最近删除」里的 artifact。")
 	}
+	s.rejects.forget(id)
 	s.changed()
 	return nil
 }
@@ -912,6 +916,9 @@ func (s *Service) purgeOne(ctx context.Context, id string, cutoff int64) bool {
 	if err != nil {
 		slog.Warn("artifacts: 清理已删除 artifact 失败", "id", id, "err", err)
 		return false
+	}
+	if n > 0 {
+		s.rejects.forget(id)
 	}
 	return n > 0
 }
