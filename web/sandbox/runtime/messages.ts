@@ -163,10 +163,12 @@ export type PageMessage = Envelope &
 	/** `params` 是页面声明的调节参数（规整后，「参数名 → 定义」）；父页面用 `parseParamsDecl` 再校验一遍。 */
 
 	/** `design` 只在设计画布的 dev 帧里有（引擎入口随运行时配置给出）。 */
+	/** `path` 是当前文档在版本里的路径（运行时配置的 `path`）：帧内跳到别的页面后，父页面据此知道声明属于哪个文件。 */
 	(
 		| {
 				kind: "ready";
 				params: Record<string, unknown>;
+				path?: string;
 				design?: DesignFrameInfo;
 		  }
 		| { kind: "scroll"; x: number; y: number }
@@ -540,12 +542,16 @@ export function parsePageMessage(data: unknown): PageMessage | null {
 	switch (m.kind) {
 		case "ready": {
 			if (!isFields(m.params)) return null;
-			if (m.design === undefined)
-				return { ...head, kind: m.kind, params: m.params };
+			if (m.path !== undefined && typeof m.path !== "string") return null;
+			const ready: Extract<PageMessage, { kind: "ready" }> = {
+				...head,
+				kind: m.kind,
+				params: m.params,
+			};
+			if (m.path !== undefined) ready.path = m.path;
+			if (m.design === undefined) return ready;
 			const design = parseDesignInfo(m.design);
-			return design
-				? { ...head, kind: m.kind, params: m.params, design }
-				: null;
+			return design ? { ...ready, design } : null;
 		}
 		case "navigated":
 			return isFrameId(m.frame)

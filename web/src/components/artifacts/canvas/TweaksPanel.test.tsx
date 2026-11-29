@@ -21,6 +21,7 @@ import { pickOption } from "../../../test/select";
 import type { FrameLink } from "../frame-link";
 import {
 	type FrameParams,
+	type FrameParamsHub,
 	TWEAK_SAVE_DELAY_MS,
 	TweaksPanel,
 	useFrameParams,
@@ -234,9 +235,16 @@ function fakeLink() {
 		},
 		post: (b: ParentMessageBody) => posted.push(b),
 	} as unknown as FrameLink;
-	const ready = (params: Record<string, unknown>) => {
+	// `path`：运行时报来的当前文档路径（帧内跳到别的页面后与画框的入口文件不同）
+	const ready = (params: Record<string, unknown>, path?: string) => {
 		for (const cb of handlers)
-			cb({ v: 1, channel: "0123456789abcdef", kind: "ready", params });
+			cb({
+				v: 1,
+				channel: "0123456789abcdef",
+				kind: "ready",
+				params,
+				...(path === undefined ? {} : { path }),
+			});
 	};
 	return { link, ready, posted, handlers };
 }
@@ -276,5 +284,72 @@ describe("useFrameParams", () => {
 		act(() => result.current.track("p1", null));
 		expect(result.current.byPage.p1).toBeUndefined();
 		expect(f.handlers.size).toBe(0);
+	});
+});
+
+/** 画布里的接法：声明来自 `useFrameParams`，预览经它发进画框。 */
+function CanvasHarness({ hub }: { hub: { current: FrameParamsHub | null } }) {
+	const frameParams = useFrameParams(5);
+	hub.current = frameParams;
+	return (
+		<TweaksPanel
+			artifactId={ID}
+			page={PAGE}
+			frame={frameParams.byPage[PAGE.id]}
+			post={(body) => frameParams.post(PAGE.id, body)}
+		/>
+	);
+}
+
+describe("画框内跳到别的页面（WR2-03）", () => {
+	const accent = (value: string) => ({
+		accent: { type: "color", value, label: "强调色" },
+	});
+
+	function mount() {
+		const f = fakeLink();
+		const hub: { current: FrameParamsHub | null } = { current: null };
+		render(<CanvasHarness hub={hub} />);
+		act(() => hub.current?.track(PAGE.id, f.link));
+		return f;
+	}
+	const colorInput = () =>
+		screen.getByLabelText("强调色：取色") as HTMLInputElement;
+
+	it("跳到 b.html 后调节：控件显示 b 的值，预览发进画框，保存写进 b.html", async () => {
+		const f = mount();
+		act(() => f.ready(accent("#111111"), PAGE.file));
+		act(() => f.ready(accent("#222222"), "b.html"));
+		expect(colorInput().value).toBe("#222222");
+		fireEvent.input(colorInput(), { target: { value: "#ff0000" } });
+		expect(f.posted).toContainEqual({
+			kind: "params",
+			values: { accent: "#ff0000" },
+		});
+		await idle();
+		expect(bodies).toHaveLength(1);
+		expect(bodies[0]).toMatchObject({
+			path: "b.html",
+			values: { accent: "#ff0000" },
+		});
+	});
+
+	it("跳走前没保存的改动立即按原文档保存，草稿不预览进新页面", async () => {
+		const f = mount();
+		act(() => f.ready(accent("#111111"), PAGE.file));
+		fireEvent.input(colorInput(), { target: { value: "#ff0000" } });
+		f.posted.length = 0;
+		act(() => f.ready(accent("#222222"), "b.html"));
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(bodies).toEqual([
+			expect.objectContaining({
+				path: PAGE.file,
+				values: { accent: "#ff0000" },
+			}),
+		]);
+		expect(colorInput().value).toBe("#222222");
+		expect(f.posted).toEqual([]);
+		await idle();
+		expect(bodies).toHaveLength(1);
 	});
 });

@@ -79,7 +79,7 @@ describe("页面运行时", () => {
 
 		deliver({ v: 1, channel: CHANNEL, kind: "hello" });
 		expect(sent(posted)).toEqual([
-			{ v: 1, channel: CHANNEL, kind: "ready", params: {} },
+			{ v: 1, channel: CHANNEL, kind: "ready", params: {}, path: "index.html" },
 		]);
 		expect(posted.mock.calls[0]?.[1]).toBe("*");
 	});

@@ -109,7 +109,13 @@ describe("设计画布的消息解析", () => {
 	});
 
 	it("页 → 父：ready 带合法 design，navigated", () => {
-		const ready = { ...env, kind: "ready", params: {}, design: DESIGN };
+		const ready = {
+			...env,
+			kind: "ready",
+			params: {},
+			path: "dist/login.html",
+			design: DESIGN,
+		};
 		expect(parsePageMessage(ready)).toEqual(ready);
 		// 旧运行时不带 design
 		expect(parsePageMessage({ ...env, kind: "ready", params: {} })).toEqual({
@@ -138,6 +144,10 @@ describe("设计画布的消息解析", () => {
 			null,
 		);
 		expect(parsePageMessage({ ...env, kind: "navigated" })).toBe(null);
+		// 当前文档路径只能是字符串
+		expect(
+			parsePageMessage({ ...env, kind: "ready", params: {}, path: 1 }),
+		).toBe(null);
 		expect(
 			parseDesignInfo({
 				frame: "x",
@@ -205,7 +215,13 @@ describe("设计画布的页面运行时", () => {
 		const { deliver, sent } = setup();
 		deliver({ kind: "hello" });
 		expect(sent()).toEqual([
-			{ ...env, kind: "ready", params: {}, design: DESIGN },
+			{
+				...env,
+				kind: "ready",
+				params: {},
+				path: "dist/login.html",
+				design: DESIGN,
+			},
 			{ ...env, kind: "navigated", frame: "login" },
 		]);
 		for (const m of sent()) expect(parsePageMessage(m)).toEqual(m);
@@ -215,12 +231,14 @@ describe("设计画布的页面运行时", () => {
 		const a = setup(STATIC);
 		a.deliver({ kind: "hello" });
 		expect(a.sent()).toEqual([
-			{ ...env, kind: "ready", params: {} },
+			{ ...env, kind: "ready", params: {}, path: "dist/login.html" },
 			{ ...env, kind: "navigated", frame: "login" },
 		]);
 		const b = setup({ ...STATIC, path: "index.html" });
 		b.deliver({ kind: "hello" });
-		expect(b.sent()).toEqual([{ ...env, kind: "ready", params: {} }]);
+		expect(b.sent()).toEqual([
+			{ ...env, kind: "ready", params: {}, path: "index.html" },
+		]);
 	});
 
 	it("选中带最近祖先的 loc；没有或不合规的祖先链为 null", () => {

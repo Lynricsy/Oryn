@@ -6,6 +6,8 @@
  * - 改动立即经帧通道发 `params {values}` 预览；停手 1000 ms 后 `PUT …/params` 保存，落成一个作者为「你」的版本。
  *   保存串行排队，`baseVersion` 取「画框回报声明时的版本」与「上一次保存返回的版本」中较大的。
  * - 换画框或面板关掉时把还没保存的改动立即保存。保存失败时把预览还原成画框里的值。
+ * - 画框内跳到别的页面（同源链接）后，新文档重新 `ready` 并报出自己的路径：控件显示新文档的声明，保存写进该文档；
+ *   跳走前没保存的改动立即按原文档保存，草稿清空（不把上一页的值预览进新页面）。
  */
 import {
 	type ReactNode,
@@ -38,10 +40,12 @@ import type { FrameLink } from "../frame-link";
 /** 停手多久后保存。 */
 export const TWEAK_SAVE_DELAY_MS = 1000;
 
-/** 一个画框回报的参数声明，以及收到时 artifact 的最新版本（保存时的 `baseVersion`）。 */
+/** 一个画框回报的参数声明、收到时 artifact 的最新版本（保存时的 `baseVersion`），以及回报声明的文档路径。 */
 export interface FrameParams {
 	params: PageParam[];
 	version: number;
+	/** 画框里当前文档在版本里的路径（运行时 `ready` 报来）；帧内跳到别的页面后与画框的 `page.file` 不同。 */
+	path?: string;
 }
 
 export interface FrameParamsHub {
@@ -81,7 +85,11 @@ export function useFrameParams(head: number): FrameParamsHub {
 			link.on("ready", (m) => {
 				const params = parseParamsDecl(m.params);
 				const version = headRef.current;
-				setByPage((cur) => ({ ...cur, [pageId]: { params, version } }));
+				const frame: FrameParams =
+					m.path === undefined
+						? { params, version }
+						: { params, version, path: m.path };
+				setByPage((cur) => ({ ...cur, [pageId]: frame }));
 			}),
 		);
 	}, []);
@@ -128,15 +136,23 @@ export function TweaksPanel({
 		setDraftState(next);
 	}).current;
 	const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
-	const pending = useRef<Record<string, ParamValue>>({});
+	// 还没保存的改动，连同它们所属的文档路径
+	const pending = useRef<{ path: string; values: Record<string, ParamValue> }>({
+		path: "",
+		values: {},
+	});
 	const timer = useRef<number | undefined>(undefined);
 	const queue = useRef<Promise<void>>(Promise.resolve());
 	const lastSaved = useRef(0);
 	const inflight = useRef(0);
-	const live = useRef({ artifactId, path: page.file, frame, post, t });
-	live.current = { artifactId, path: page.file, frame, post, t };
+	// 调节对象是画框里当前显示的文档：帧内跳转后是跳到的那一页，不是画框的入口文件
+	const path = frame?.path ?? page.file;
+	const live = useRef({ artifactId, frame, post, t });
+	live.current = { artifactId, frame, post, t };
+	// 草稿所属的文档；画框报来别的文档时清空草稿
+	const draftPath = useRef(path);
 
-	const save = useRef((values: Record<string, ParamValue>) => {
+	const save = useRef((path: string, values: Record<string, ParamValue>) => {
 		inflight.current++;
 		setStatus({ kind: "saving" });
 		queue.current = queue.current.then(async () => {
@@ -145,7 +161,7 @@ export function TweaksPanel({
 			try {
 				const version = await setArtifactParams(cur.artifactId, {
 					baseVersion: Math.max(cur.frame?.version ?? 0, lastSaved.current),
-					path: cur.path,
+					path,
 					values,
 				});
 				lastSaved.current = Math.max(lastSaved.current, version);
@@ -174,10 +190,10 @@ export function TweaksPanel({
 	const flush = useRef(() => {
 		clearTimeout(timer.current);
 		timer.current = undefined;
-		const values = pending.current;
+		const { path, values } = pending.current;
 		if (Object.keys(values).length === 0) return;
-		pending.current = {};
-		save.current(values);
+		pending.current = { path: "", values: {} };
+		save.current(path, values);
 	});
 
 	// 卸载（换画框、关面板）时立即保存没保存的改动
@@ -190,6 +206,14 @@ export function TweaksPanel({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在画框回报新声明时重发；post 每次渲染都是新函数
 	useEffect(() => {
 		if (!frame) return;
+		const path = frame.path ?? page.file;
+		if (path !== draftPath.current) {
+			// 帧内跳到了别的页面：上一页没保存的改动立即按上一页保存，草稿不带到新页面
+			draftPath.current = path;
+			flush.current();
+			setDraft({});
+			return;
+		}
 		const out: Record<string, ParamValue> = {};
 		for (const p of frame.params) {
 			const v = draftRef.current[p.name];
@@ -203,7 +227,11 @@ export function TweaksPanel({
 		const v = coerceParamValue(p, raw);
 		if (v === null) return;
 		setDraft({ ...draftRef.current, [p.name]: v });
-		pending.current = { ...pending.current, [p.name]: v };
+		if (pending.current.path !== path) flush.current();
+		pending.current = {
+			path,
+			values: { ...pending.current.values, [p.name]: v },
+		};
 		post({ kind: "params", values: { [p.name]: v } });
 		clearTimeout(timer.current);
 		timer.current = window.setTimeout(

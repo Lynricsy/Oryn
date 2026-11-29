@@ -144,8 +144,13 @@ export function install(win: Window, parent: Window, raw: unknown): void {
 		const decl = params?.decl ?? {};
 		send(
 			config.design
-				? { kind: "ready", params: decl, design: config.design }
-				: { kind: "ready", params: decl },
+				? {
+						kind: "ready",
+						params: decl,
+						path: config.path,
+						design: config.design,
+					}
+				: { kind: "ready", params: decl, path: config.path },
 		);
 		if (designFrame !== null) send({ kind: "navigated", frame: designFrame });
 	};
