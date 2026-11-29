@@ -3,6 +3,7 @@ package providerrt
 import (
 	"archive/tar"
 	"bytes"
+	"container/heap"
 	"context"
 	"encoding/json"
 	"errors"
