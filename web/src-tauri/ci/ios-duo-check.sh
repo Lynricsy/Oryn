@@ -215,9 +215,16 @@ rail_note landscape
 act_tap landscape
 act_tap landscape
 shot landscape
-duo rotate portrait || fail landscape "duoctl rotate portrait 失败"
 
 pose refolded close
+# 内屏转过屏再合上，外屏可能停在横放（run 46220363977：内屏上先 rotate portrait 再合上，外屏仍是 landscape-flipped、678×466，
+# 宽 ≥ 600 页面理应是双栏）。往返断言的是竖放的外屏：合上后不是竖放就转回竖放，并确认转好了再断言
+cover_portrait() { duo state | jq -e '.orientation == "portrait"' >/dev/null; }
+if ! cover_portrait; then
+  duo rotate portrait || fail refolded "duoctl rotate portrait 失败"
+  until_ok refolded 30 "合上后外屏转回竖放" cover_portrait
+  echo "- refolded 转回竖放：\`$(duo state | jq -c '{hingeAngle, activeScreen, orientation, sizePoints}')\`" | tee -a "$summary"
+fi
 until_ok refolded 60 "合上后 layout 回到 sink = true" last_layout true
 until_ok refolded 30 "原生重新跟随根滚动：最后一条 sink.set 是 on" last_sink true
 until_ok refolded 30 "合上后竖栏回来：最后一条 rail 带 side 与矩形" rail_side
