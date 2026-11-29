@@ -146,8 +146,10 @@ func (r *Runtime) branchExists(ctx context.Context, repo, branch string) (bool, 
 	return false, fmt.Errorf("git show-ref: %s", msg)
 }
 
-// worktreeAdd 实现 ctl worktree.add。
-func (r *Runtime) worktreeAdd(ctx context.Context, p apigen.LinkCtlWorktreeAddParams) (apigen.LinkCtlWorktreeAddResult, error) {
+// worktreeAdd 实现 ctl worktree.add。git 跑在运行时 ctx 上（不留半截检出）；caller 是请求 ctx，
+// 在 ctl.cancel 或断线时结束。调用方放弃后控制面不会建线程认领结果，所以 fetch 之后不再新建，
+// 建好之后、回复之前发现放弃就回滚，免得留下无人认领的 checkout 与分支。
+func (r *Runtime) worktreeAdd(ctx, caller context.Context, p apigen.LinkCtlWorktreeAddParams) (apigen.LinkCtlWorktreeAddResult, error) {
 	var res apigen.LinkCtlWorktreeAddResult
 	if !worktreeNameRe.MatchString(p.Name) {
 		return res, ctlErr(link.CodeInvalidParams, "invalid worktree name %q", p.Name)
@@ -163,6 +165,9 @@ func (r *Runtime) worktreeAdd(ctx context.Context, p apigen.LinkCtlWorktreeAddPa
 	defer r.runner.wtMu.Unlock()
 	if msg, err := r.runGit(ctx, worktreeFetchTimeout, repo, "fetch", "--quiet"); err != nil {
 		r.log.Info("worktree.add: git fetch failed; continuing", "repo", repo, "err", msg)
+	}
+	if caller.Err() != nil {
+		return res, ctlErr("failed", "caller gave up: %v", context.Cause(caller))
 	}
 	parent, base := filepath.Dir(repo), filepath.Base(repo)
 	for i := 1; i <= maxWorktreeSuffix; i++ {
@@ -185,13 +190,34 @@ func (r *Runtime) worktreeAdd(ctx context.Context, p apigen.LinkCtlWorktreeAddPa
 		if msg, err := r.runGit(ctx, worktreeGitTimeout, repo, "worktree", "add", "-b", branch, dir); err != nil {
 			return res, ctlErr("failed", "%s", msg)
 		}
-		if err := r.runner.wt.add(worktreeEntry{Repo: repo, Dir: dir, Branch: branch}); err != nil {
+		e := worktreeEntry{Repo: repo, Dir: dir, Branch: branch}
+		if err := r.runner.wt.add(e); err != nil {
 			r.log.Warn("persist worktree registry failed", "err", err)
+		}
+		if caller.Err() != nil {
+			r.rollbackWorktree(ctx, e)
+			return res, ctlErr("failed", "caller gave up: %v", context.Cause(caller))
 		}
 		r.log.Info("worktree added", "repo", repo, "dir", dir, "branch", branch)
 		return apigen.LinkCtlWorktreeAddResult{Dir: dir, Branch: branch}, nil
 	}
 	return res, ctlErr("failed", "no free directory / branch name for %q next to %s", p.Name, repo)
+}
+
+// rollbackWorktree 撤销刚建好、调用方已放弃的 worktree（调用方持有 wtMu）：新检出必然干净，
+// 删目录不带 --force、删分支不带 -D；目录删不掉时保留登记。
+func (r *Runtime) rollbackWorktree(ctx context.Context, e worktreeEntry) {
+	if msg, err := r.runGit(ctx, worktreeGitTimeout, e.Repo, "worktree", "remove", e.Dir); err != nil {
+		r.log.Warn("worktree rollback: remove failed; kept registered", "dir", e.Dir, "err", msg)
+		return
+	}
+	if msg, err := r.runGit(ctx, worktreeGitTimeout, e.Repo, "branch", "-d", e.Branch); err != nil {
+		r.log.Warn("worktree rollback: branch kept", "branch", e.Branch, "err", msg)
+	}
+	if err := r.runner.wt.remove(e.Dir); err != nil {
+		r.log.Warn("persist worktree registry failed", "err", err)
+	}
+	r.log.Info("worktree rolled back: caller gave up", "repo", e.Repo, "dir", e.Dir, "branch", e.Branch)
 }
 
 // worktreeRemove 实现 ctl worktree.remove。

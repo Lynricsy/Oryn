@@ -577,6 +577,58 @@ func TestRunnerWorktrees(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "git global config untouched")
 }
 
+// OD1-04：控制面的 worktree.add 调用超时、被取消或断线后，控制面不会建线程认领结果；orbd 不得留下
+// 无主的 checkout、分支与登记，同名重试应拿到原名而不是 -2。分别覆盖「放弃在 fetch 期间」（不再新建）
+// 与「放弃在检出期间」（建好后回滚）。
+func TestRunnerWorktreeAddCallerGaveUp(t *testing.T) {
+	cases := []struct {
+		name string
+		slow func(t *testing.T, f *runnerFixture)
+	}{
+		{"慢 fetch", func(t *testing.T, f *runnerFixture) {
+			// origin 是裸仓库，upload-pack 先睡 3 秒。
+			bare := filepath.Join(filepath.Dir(f.base), "origin.git")
+			rgit(t, filepath.Dir(f.base), "clone", "-q", "--bare", f.work, bare)
+			rgit(t, f.work, "remote", "add", "origin", bare)
+			rgit(t, f.work, "config", "remote.origin.uploadpack", "sleep 3; git-upload-pack")
+		}},
+		{"慢检出", func(t *testing.T, f *runnerFixture) {
+			// worktree add 检出后跑 post-checkout 钩子，先睡 3 秒。
+			hook := filepath.Join(f.work, ".git", "hooks", "post-checkout")
+			require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o755))
+			require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nsleep 3\n"), 0o755))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunnerHome(t)
+			f.initRepo(t)
+			tc.slow(t, f)
+			startRunnerRT(t, f, nil)
+
+			// 调用方 1 秒后放弃（Call 随之发 ctl.cancel，与 prepareRunner 超时、请求取消同形）。
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			err := f.cp.ctlNow(t).Call(ctx, "worktree.add", apigen.LinkCtlWorktreeAddParams{Repo: f.work, Name: "feat"}, nil)
+			cancel()
+			require.Error(t, err, "调用方应已放弃")
+
+			// 同名重试：等第一份请求放下 wtMu 后才执行，应拿到原名。
+			var res apigen.LinkCtlWorktreeAddResult
+			require.NoError(t, f.cp.call(t, "worktree.add", apigen.LinkCtlWorktreeAddParams{Repo: f.work, Name: "feat"}, &res))
+			first := filepath.Join(f.base, "repo-feat")
+			assert.Equal(t, apigen.LinkCtlWorktreeAddResult{Dir: first, Branch: "feat"}, res, "重试应找回原名，而不是避让无主遗留")
+			assert.NoDirExists(t, filepath.Join(f.base, "repo-feat-2"))
+			assert.Empty(t, rgit(t, f.work, "branch", "--list", "feat-2"))
+
+			var reg []worktreeEntry
+			raw, err := os.ReadFile(filepath.Join(f.home, ".oryn", "orbd", "worktrees.json"))
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(raw, &reg))
+			assert.Equal(t, []worktreeEntry{{Repo: f.work, Dir: first, Branch: "feat"}}, reg, "只剩重试那一份登记")
+		})
+	}
+}
+
 // /proc 指标源：CPU 取 /proc/stat 首行的差分（单核 100%），内存取 MemTotal − MemAvailable。
 func TestProcMetricsSource(t *testing.T) {
 	dir := t.TempDir()

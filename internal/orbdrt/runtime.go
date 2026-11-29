@@ -1128,7 +1128,7 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 		if err != nil {
 			return nil, err
 		}
-		return r.worktreeAdd(ctx, p)
+		return r.worktreeAdd(ctx, reqCtx, p)
 	case string(apigen.MethodWorktreeRemove):
 		if r.runner == nil {
 			return nil, ctlErr(CodeNotSupported, "worktrees are only available on a runner")
