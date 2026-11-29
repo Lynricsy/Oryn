@@ -264,6 +264,40 @@ func TestTelegramTextAnswerAndSteer(t *testing.T) {
 	assert.Empty(t, b.Drain())
 }
 
+// 回复待答通知只用于作答（NT1-06）：请求已在别处作答后再回复，提示「已在别处作答」；没有请求帧的待答通知提示去网页作答。
+// 两种情况都不得变成发给线程的 prompt / steer。
+func TestTelegramReplyToResolvedInputNotForwarded(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	ch := f.linked(b)
+	id := f.thread("t")
+	_, msg := f.inputDelivery(b, id, "r1")
+	next(t, b, "sendMessage")
+
+	// Web / 手机先作答：请求解决，按钮被撤回
+	f.s.InputResolved(id, "r1")
+	f.s.processEvents(f.ctx)
+	next(t, b, "editMessageReplyMarkup")
+	require.NotNil(t, f.notifications()[0].ResolvedAt)
+
+	f.push(b, ch.ID, notifytest.Reply(linkedChat, msg, "2"))
+	c := next(t, b, "sendMessage")
+	assert.Equal(t, text("zh-CN", "answeredElsewhere"), c.Str("text"))
+
+	// 没有请求帧的待答通知
+	id2 := f.thread("u")
+	_, msg2 := f.inputDelivery(b, id2, "r2")
+	next(t, b, "sendMessage")
+	_, err := f.st.DB.ExecContext(f.ctx, `UPDATE notifications SET request = NULL WHERE thread_id = ?`, id2)
+	require.NoError(t, err)
+	f.push(b, ch.ID, notifytest.Reply(linkedChat, msg2, "2"))
+	c = next(t, b, "sendMessage")
+	assert.Equal(t, text("zh-CN", "needWeb"), c.Str("text"))
+
+	assert.Empty(t, f.th.Commands(), "回复待答通知不得变成线程命令")
+	assert.Empty(t, f.th.UICalls())
+}
+
 func TestTelegramOffsetPersistsAcrossRestart(t *testing.T) {
 	f := newFixture(t)
 	b := newTestBot(t)

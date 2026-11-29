@@ -523,7 +523,16 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 		return
 	}
 	threadID := *n.ThreadID
-	if n.Kind == KindInput && n.ResolvedAt == nil && n.Request != nil {
+	// 回复待答通知只用于作答（与按钮一致），不会变成发给线程的消息
+	if n.Kind == KindInput {
+		switch {
+		case n.ResolvedAt != nil:
+			reply(m.Chat.ID, "answeredElsewhere")
+			return
+		case n.Request == nil:
+			reply(m.Chat.ID, "needWeb")
+			return
+		}
 		frame, err := uiprompt.AnswerText(json.RawMessage(*n.Request), txt)
 		switch {
 		case errors.Is(err, uiprompt.ErrNeedOption):
