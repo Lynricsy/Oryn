@@ -493,9 +493,10 @@ export function SshSection({ threadId }: { threadId: string }): ReactNode {
 	);
 	const orb = useOrbOf(threadId);
 	if (!work) return null;
+	// 线程页切线程时信息面板不重挂：按线程重挂，测试结果、打开的编辑表单与在途应答都不沿用到另一线程（另一台机器）
 	return orb?.kind === "runner" ? (
-		<RunnerSsh threadId={threadId} />
+		<RunnerSsh key={threadId} threadId={threadId} />
 	) : (
-		<ManagedSsh threadId={threadId} />
+		<ManagedSsh key={threadId} threadId={threadId} />
 	);
 }

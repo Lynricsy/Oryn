@@ -4,6 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -146,5 +147,100 @@ describe("SshSection", () => {
 		);
 		await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
 		expect(container).toBeEmptyDOMElement();
+	});
+});
+
+describe("runner SSH 卡跨线程不沿用测试结果与编辑表单（WH2-02）", () => {
+	// 线程页切 /t/A → /t/B 时信息面板不重挂：同一棵树换 threadId 模拟；A、B 各在一台就绪 runner 上，都有名为 local 的主机
+	const A = "T-ssh-A";
+	const B = "T-ssh-B";
+	let releaseTestA: (() => void) | undefined;
+
+	function seed(id: string, orbId: string) {
+		getThreadStore(id)
+			.getState()
+			.patchLocal({
+				agentStatus: "ready",
+				thread: { id, kind: "work", orbId } as Thread,
+				orb: { id: orbId, state: "ready", kind: "runner" } as Orb,
+			} as unknown as Partial<ThreadViewState>);
+	}
+
+	beforeEach(() => {
+		seed(A, "orb-runner-a");
+		seed(B, "orb-runner-b");
+		releaseTestA = undefined;
+		cmd.mockImplementation((t: string, f: { type: string }) => {
+			if (f.type === "get_ssh_hosts")
+				return Promise.resolve({
+					hosts: [
+						{
+							name: "local",
+							host: t === A ? "10.0.0.1" : "10.9.9.9",
+							username: "root",
+							port: 22,
+							scope: "user",
+							editable: true,
+						},
+					],
+					openSshAvailable: true,
+					warnings: [],
+				});
+			if (f.type === "ssh_test" && t === A)
+				return new Promise((res) => {
+					releaseTestA = () =>
+						res({ name: "local", ok: true, os: "A-linux", checkedAt: "x" });
+				});
+			return Promise.resolve({});
+		});
+	});
+
+	function mount() {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const ui = (id: string) => (
+			<QueryClientProvider client={qc}>
+				<MemoryRouter>
+					<SshSection threadId={id} />
+				</MemoryRouter>
+			</QueryClientProvider>
+		);
+		const r = render(ui(A));
+		return (id: string) => r.rerender(ui(id));
+	}
+
+	it("A 的 ssh_test 应答在切到 B 之后到达，不标到 B 的同名主机上", async () => {
+		const switchTo = mount();
+		await expand();
+		await screen.findByText("root@10.0.0.1:22");
+		fireEvent.click(screen.getByRole("button", { name: "测试 local" }));
+		// ssh_test 先以 A 发出（请求在途）
+		await waitFor(() => expect(releaseTestA).toBeDefined());
+		switchTo(B);
+		await screen.findByText("root@10.9.9.9:22");
+		await act(async () => releaseTestA?.());
+		const row = screen
+			.getByText("root@10.9.9.9:22")
+			.closest("li") as HTMLElement;
+		expect(within(row).queryByText("A-linux")).toBeNull();
+	});
+
+	it("在 A 打开的编辑表单，切到 B 后不再开着，不会以 A 的主机值改写 B", async () => {
+		const switchTo = mount();
+		await expand();
+		await screen.findByText("root@10.0.0.1:22");
+		fireEvent.click(screen.getByRole("button", { name: "编辑 local" }));
+		await screen.findByDisplayValue("10.0.0.1");
+		switchTo(B);
+		await screen.findByText("root@10.9.9.9:22");
+		const form = document.getElementById("ssh-runner-form");
+		if (form)
+			await act(async () => {
+				fireEvent.submit(form);
+			});
+		expect(cmd.mock.calls.filter(([, f]) => f.type === "ssh_manage")).toEqual(
+			[],
+		);
 	});
 });
