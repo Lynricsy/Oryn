@@ -420,28 +420,26 @@ func (s *Service) CreateChannel(ctx context.Context, in apigen.NotificationChann
 }
 
 // UpdateChannel 修改渠道；给了配置对象即整体替换（Telegram 换 token / apiBase 会清掉绑定）。
+// 锁外只校验请求与取 getMe；请求里给出的字段在 stateMu 与事务内合并到当时的行上再写，未给出的字段保持当前值，
+// 不会把锁外读到的旧值写回（并发 PATCH 互不覆盖）。
 func (s *Service) UpdateChannel(ctx context.Context, id string, p apigen.NotificationChannelPatch) (apigen.NotificationChannel, error) {
 	ch, err := s.getChannelRow(ctx, id)
 	if err != nil {
 		return apigen.NotificationChannel{}, err
 	}
-	upd := db.UpdateNotificationChannelParams{Name: ch.Name, Enabled: ch.Enabled, Events: ch.Events, Locale: ch.Locale, ConfigEnc: ch.ConfigEnc, UpdatedAt: s.now(), ID: id}
+	var name, events, locale string
 	if p.Name != nil {
-		name := strings.TrimSpace(*p.Name)
+		name = strings.TrimSpace(*p.Name)
 		if name == "" || utf8Len(name) > 100 {
 			return apigen.NotificationChannel{}, errInvalidChannel("name is required (≤100 characters)")
 		}
-		upd.Name = name
-	}
-	if p.Enabled != nil {
-		upd.Enabled = *p.Enabled
 	}
 	if p.Events != nil {
-		if upd.Events, err = normalizeEvents(p.Events); err != nil {
+		if events, err = normalizeEvents(p.Events); err != nil {
 			return apigen.NotificationChannel{}, err
 		}
 	}
-	if upd.Locale, err = normalizeLocale(p.Locale, ch.Locale); err != nil {
+	if locale, err = normalizeLocale(p.Locale, ""); err != nil {
 		return apigen.NotificationChannel{}, err
 	}
 	objs := configObjects{p.Telegram, p.Webhook, p.Ntfy, p.Bark}
@@ -449,27 +447,49 @@ func (s *Service) UpdateChannel(ctx context.Context, id string, p apigen.Notific
 	if err != nil {
 		return apigen.NotificationChannel{}, err
 	}
-	var newState *string
+	var cfg, sealed []byte
+	var bot string
 	if replace {
-		cfg, bot, err := s.buildConfig(ctx, ch.Kind, objs)
-		if err != nil {
+		if cfg, bot, err = s.buildConfig(ctx, ch.Kind, objs); err != nil {
 			return apigen.NotificationChannel{}, err
 		}
-		if upd.ConfigEnc, err = s.cfg.Box.Seal(configName(id), cfg); err != nil {
+		if sealed, err = s.cfg.Box.Seal(configName(id), cfg); err != nil {
 			return apigen.NotificationChannel{}, err
-		}
-		if ch.Kind == "telegram" {
-			old, _ := s.openConfig(ch)
-			if string(old) != string(cfg) {
-				// 换了 bot：旧的绑定、offset 与绑定码都作废
-				b, _ := json.Marshal(tgState{BotUsername: bot})
-				st := string(b)
-				newState = &st
-			}
 		}
 	}
 	s.stateMu.Lock()
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		cur, err := q.GetNotificationChannel(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		upd := db.UpdateNotificationChannelParams{Name: cur.Name, Enabled: cur.Enabled, Events: cur.Events, Locale: cur.Locale, ConfigEnc: cur.ConfigEnc, UpdatedAt: s.now(), ID: id}
+		if p.Name != nil {
+			upd.Name = name
+		}
+		if p.Enabled != nil {
+			upd.Enabled = *p.Enabled
+		}
+		if p.Events != nil {
+			upd.Events = events
+		}
+		if p.Locale != nil {
+			upd.Locale = locale
+		}
+		var newState *string
+		if replace {
+			upd.ConfigEnc = sealed
+			if cur.Kind == "telegram" {
+				if old, _ := s.openConfig(cur); string(old) != string(cfg) {
+					// 换了 bot：旧的绑定、offset 与绑定码都作废
+					b, _ := json.Marshal(tgState{BotUsername: bot})
+					st := string(b)
+					newState = &st
+				}
+			}
+		}
 		if err := q.UpdateNotificationChannel(ctx, upd); err != nil {
 			return err
 		}

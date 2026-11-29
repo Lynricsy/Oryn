@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -363,6 +364,57 @@ func TestTelegramPatchTokenResetsLink(t *testing.T) {
 	var e *Error
 	require.ErrorAs(t, err, &e)
 	assert.Equal(t, "invalid_channel", e.Code)
+}
+
+// 渠道 PATCH 只写请求里给出的字段（NT1-08）：只换 Telegram 配置的 PATCH 卡在 getMe 期间，另一条 PATCH 停用并改名、
+// 已提交；前者返回后不得把读到的旧 enabled / 名字写回。
+func TestTelegramPatchKeepsConcurrentUpdate(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	ch := f.telegramChannel(b)
+	require.True(t, ch.Enabled)
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/getMe") {
+			http.NotFound(w, r)
+			return
+		}
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"id": 42, "is_bot": true, "username": "oryn_test_bot"}})
+	}))
+	t.Cleanup(gate.Close)
+
+	// A：只换 apiBase，阻塞在 getMe
+	errA := make(chan error, 1)
+	go func() {
+		_, err := f.s.UpdateChannel(f.ctx, ch.ID, apigen.NotificationChannelPatch{
+			Telegram: &apigen.TelegramChannelConfig{BotToken: b.Token, APIBase: new(gate.URL)},
+		})
+		errA <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("A 未进入 getMe")
+	}
+
+	// B：停用并改名
+	got, err := f.s.UpdateChannel(f.ctx, ch.ID, apigen.NotificationChannelPatch{Enabled: new(false), Name: new("renamed")})
+	require.NoError(t, err)
+	require.False(t, got.Enabled)
+
+	close(release)
+	require.NoError(t, <-errA)
+	row, err := f.st.Q.GetNotificationChannel(f.ctx, ch.ID)
+	require.NoError(t, err)
+	assert.False(t, row.Enabled, "B 的停用不被 A 的旧快照覆盖")
+	assert.Equal(t, "renamed", row.Name)
+	raw, err := f.s.openConfig(row)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), gate.URL, "A 的配置照常生效")
 }
 
 // Run 期间的轮询 goroutine：启用即开始轮询，停用即停止。
