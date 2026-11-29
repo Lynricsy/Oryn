@@ -203,6 +203,50 @@ func TestPublicRedactsDraftEdits(t *testing.T) {
 	}
 }
 
+// 改稿正文或消息正文里单独一行 `<oryn-attachments>`、消息末尾又有真实附件块时，附件块不能从正文里的开标签算起吞掉改稿块的闭标签：
+// 条目与实时帧两条路径、字符串与块数组两种 content 都只留草稿空壳与真实附件块；附件块里意外出现的改稿闭标签不被当成改稿块结尾。
+// 认出改稿头却没有完整改稿块（边界异常）时失败关闭：改稿头起的内容整段换成空壳，不回退为原文。
+func TestPublicRedactsDraftEditsWithAttachmentTag(t *testing.T) {
+	head := "\n\n<oryn-draft-edits>\nThe user edited these drafts from your earlier replies in place. The text below is the current version of each; build on it rather than on your original wording.\n" +
+		"<draft kind=\"doc\" title=\"T\">\n"
+	attach := func(mime string) string {
+		return "\n\n<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n" +
+			"- /home/u/.oryn/attachments/T-x/att_1/a.png (" + mime + ", 10 bytes)\n</oryn-attachments>"
+	}
+	compose := func(user, draftBody, mime string) string {
+		return user + head + draftBody + "\n</draft>\n</oryn-draft-edits>" + attach(mime)
+	}
+	shell := "\n\n<oryn-draft-edits>\n<draft kind=\"doc\" title=\"T\">\n</draft>\n</oryn-draft-edits>"
+	cases := []struct{ name, text, want string }{
+		{"正文中间一行附件开标签", compose("hi", "SECRET-DRAFT example:\n<oryn-attachments>\nmore SECRET-DRAFT", "image/png"), "hi" + shell + attach("image/png")},
+		{"正文末行附件开标签", compose("hi", "SECRET-DRAFT ends with\n<oryn-attachments>", "image/png"), "hi" + shell + attach("image/png")},
+		{"消息正文里的附件开标签", compose("hi\n<oryn-attachments>\nsee", "SECRET-DRAFT body", "image/png"), "hi\n<oryn-attachments>\nsee" + shell + attach("image/png")},
+		{"附件块里出现改稿闭标签", compose("hi", "SECRET-DRAFT body", "x</oryn-draft-edits>"), "hi" + shell + attach("x</oryn-draft-edits>")},
+		{"改稿块缺闭标签", "hi" + head + "SECRET-DRAFT truncated" + attach("image/png"), "hi\n\n<oryn-draft-edits>\n</oryn-draft-edits>"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, content := range []any{c.text, []any{text(c.text)}} {
+				p := msg("user", content, nil)
+				got, ok := Public(Entry{File: "a.jsonl", Type: "message", Payload: p})
+				require.True(t, ok)
+				assert.NotContains(t, string(got.Payload), "SECRET-DRAFT", "公开条目泄漏改稿正文")
+				r, ok := parseRaw(got)
+				require.True(t, ok)
+				assert.Equal(t, c.want, blockText(blocks(r.Content)))
+
+				var w struct {
+					Message json.RawMessage `json:"message"`
+				}
+				require.NoError(t, json.Unmarshal(p, &w))
+				live, ok := PublicLiveMessage(w.Message)
+				require.True(t, ok)
+				assert.NotContains(t, string(live), "SECRET-DRAFT", "实时帧泄漏改稿正文")
+			}
+		})
+	}
+}
+
 func TestSnippet(t *testing.T) {
 	assert.Equal(t, "Title Done: item one item two quoted", Snippet("# Title\n\nDone:\n- item one\n* item two\n> quoted", 200))
 	assert.Equal(t, "see code after", Snippet("see\n```go\ncode\n```\nafter", 200))
