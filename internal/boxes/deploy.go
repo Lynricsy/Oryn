@@ -520,7 +520,8 @@ func (s *Service) rowState(ctx context.Context, id string) (string, error) {
 }
 
 // sweepDeploys 收拾不在本进程里的未结束部署：transferring → failed（restarted 时写「控制面重启」），activating → 按 orbd
-// 的状态补完或作废。prepared 不动（CLI 的 commit 仍然有效），只受 deployExpire 约束。
+// 的状态补完或作废。prepared 不动（CLI 的 commit 仍然有效），只受 deployExpire 约束。最后按 orbd 的 live 补齐应答
+// 丢失的回滚（reconcileLive）。
 func (s *Service) sweepDeploys(ctx context.Context, restarted bool) {
 	reason := "interrupted"
 	if restarted {
@@ -548,6 +549,134 @@ func (s *Service) sweepDeploys(ctx context.Context, restarted bool) {
 			}
 		}
 	}
+	s.reconcileLive(ctx)
+}
+
+// reconcileLive 按 orbd 确认的 live 补齐库里 app 的 live release（BX1-03）：回滚在 orbd 已完成、应答没回到控制面
+// （断流、调用方取消、控制面重启）时，库里仍是回滚前的 release，而回滚不留持久记录。只看库里有 live、orbd 不在
+// 试运行、两边 live 不同的 app；box 连不上就留给下一轮。
+func (s *Service) reconcileLive(ctx context.Context) {
+	apps, err := s.st.Q.ListAllBoxApps(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("boxes: 读取 app 失败", "err", err)
+		}
+		return
+	}
+	live := map[string]map[string]string{} // box id → app → 库里的 live release
+	for _, a := range apps {
+		if a.LiveReleaseID == nil {
+			continue
+		}
+		if live[a.BoxID] == nil {
+			live[a.BoxID] = map[string]string{}
+		}
+		live[a.BoxID][a.Name] = *a.LiveReleaseID
+	}
+	for boxID, names := range live {
+		if ctx.Err() != nil {
+			return
+		}
+		b, err := s.st.Q.GetBox(ctx, boxID)
+		if err != nil {
+			continue
+		}
+		o, err := s.usable(ctx, b)
+		if err != nil {
+			continue
+		}
+		st, err := s.appsState(ctx, o.ID)
+		if err != nil {
+			continue
+		}
+		for _, cur := range st.Apps {
+			if want, ok := names[cur.Name]; ok && cur.Activating == nil && cur.Live != "" && cur.Live != want {
+				if err := s.adoptLive(ctx, b, o, cur.Name); err != nil && ctx.Err() == nil {
+					slog.Warn("boxes: 补齐 app 的 live 失败", "box", b.ID, "app", cur.Name, "err", err)
+				}
+			}
+		}
+	}
+}
+
+// adoptLive 在 app 锁里复核后把 orbd 确认的 live 写进库（记一条 system 发起的回滚活动）。app 锁被占着（回滚、部署
+// 准备等正在进行）、有未结束的部署、orbd 正在试运行，或 orbd 的 live 不是该 app 保留着的 release 时不动。
+func (s *Service) adoptLive(ctx context.Context, b db.Box, o db.Orb, app string) error {
+	unlock, ok := s.tryLockApp(app)
+	if !ok {
+		return nil
+	}
+	defer unlock()
+	if err := s.noOpenDeploy(ctx, s.st.Q, b, app); err != nil {
+		if codeOf(err) == CodeDeployInProgress {
+			return nil
+		}
+		return err
+	}
+	// 持锁后重读 orbd：锁外读到的状态可能早于刚结束的回滚
+	st, err := s.appsState(ctx, o.ID)
+	if err != nil {
+		return nil
+	}
+	var remote string
+	for _, cur := range st.Apps {
+		if cur.Name == app && cur.Activating == nil {
+			remote = cur.Live
+		}
+	}
+	if remote == "" {
+		return nil
+	}
+	a, err := s.st.Q.GetBoxApp(ctx, db.GetBoxAppParams{BoxID: b.ID, Name: app})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a.LiveReleaseID == nil || *a.LiveReleaseID == remote {
+		return nil
+	}
+	rels, err := s.st.Q.ListBoxReleases(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(rels, func(r db.BoxRelease) bool { return r.ID == remote && r.State == string(apigen.BoxReleaseKept) })
+	if i < 0 {
+		return nil
+	}
+	settled, err := s.settleRollback(ctx, b, app, rels[i], Actor{Kind: ActorSystem})
+	if err != nil || !settled {
+		return err
+	}
+	slog.Info("boxes: 按 orbd 补齐回滚", "box", b.ID, "app", app, "release", remote)
+	s.changed()
+	s.released(b.ID, app)
+	return nil
+}
+
+// tryLockApp 是不等待的 lockApp：锁被占着时返回 false（对账不为一个正在操作的 app 停下整轮）。
+func (s *Service) tryLockApp(name string) (unlock func(), ok bool) {
+	s.alMu.Lock()
+	defer s.alMu.Unlock()
+	l := s.appLocks[name]
+	if l != nil {
+		return nil, false
+	}
+	if s.appLocks == nil {
+		s.appLocks = map[string]*appLock{}
+	}
+	l = &appLock{refs: 1}
+	l.mu.Lock()
+	s.appLocks[name] = l
+	return func() {
+		l.mu.Unlock()
+		s.alMu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.appLocks, name)
+		}
+		s.alMu.Unlock()
+	}, true
 }
 
 // ---- prepare ----

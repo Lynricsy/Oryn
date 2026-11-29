@@ -226,7 +226,8 @@ func (s *Service) Restart(ctx context.Context, ref, app string, by Actor) (apige
 }
 
 // Rollback 把 app 切回一个保留着的 release（releaseID 为空 = 最新的 kept）。repo / root / source 随之回到那个 release 的。
-// orbd 对「目标已经是 live」直接回 ok，所以上一次的应答丢了时再回滚一次就把库补齐。
+// orbd 切换成功而应答没回来（断流、调用方取消、控制面重启）时，对账按 orbd 确认的 live 补齐库（reconcileLive）；
+// orbd 对「目标已经是 live」直接回 ok，再回滚一次也能补齐。
 func (s *Service) Rollback(ctx context.Context, ref, app, releaseID string, by Actor) (apigen.BoxApp, error) {
 	b, _, err := s.live(ctx, ref)
 	if err != nil {
@@ -270,15 +271,30 @@ func (s *Service) Rollback(ctx context.Context, ref, app, releaseID string, by A
 	if !res.Ok {
 		return apigen.BoxApp{}, orbResultErr(res)
 	}
+	if _, err := s.settleRollback(ctx, b, app, *target, by); err != nil {
+		return apigen.BoxApp{}, err
+	}
+	s.changed()
+	s.released(b.ID, app)
+	return s.appViewByName(ctx, b, app)
+}
+
+// settleRollback 在一个事务里把 orbd 已切到的 target 写成 app 的 live（release 状态、repo / root / source）并记活动。
+// target 已是库里的 live 时什么都不做，返回 false。
+func (s *Service) settleRollback(ctx context.Context, b db.Box, app string, target db.BoxRelease, by Actor) (bool, error) {
 	tctx, cancel := txCtx(ctx)
 	defer cancel()
-	err = s.st.Tx(tctx, func(q *db.Queries) error {
+	settled := false
+	err := s.st.Tx(tctx, func(q *db.Queries) error {
 		now := s.now().UnixMilli()
 		cur, err := s.appOf(tctx, q, b, app)
 		if err != nil {
 			return err
 		}
-		if cur.LiveReleaseID != nil && *cur.LiveReleaseID != target.ID {
+		if cur.LiveReleaseID != nil && *cur.LiveReleaseID == target.ID {
+			return nil
+		}
+		if cur.LiveReleaseID != nil {
 			if _, err := q.SetBoxReleaseState(tctx, db.SetBoxReleaseStateParams{State: string(apigen.BoxReleaseKept), ID: *cur.LiveReleaseID}); err != nil {
 				return err
 			}
@@ -291,15 +307,11 @@ func (s *Service) Rollback(ctx context.Context, ref, app, releaseID string, by A
 		}); err != nil {
 			return err
 		}
+		settled = true
 		return s.record(tctx, q, b.ID, string(apigen.BoxActivityRolledBack), by, app,
 			activity{ReleaseID: target.ID, Commit: target.CommitSha})
 	})
-	if err != nil {
-		return apigen.BoxApp{}, err
-	}
-	s.changed()
-	s.released(b.ID, app)
-	return s.appViewByName(ctx, b, app)
+	return settled, err
 }
 
 // Releases 列出 app 的 release（新到旧，含已裁剪的）。

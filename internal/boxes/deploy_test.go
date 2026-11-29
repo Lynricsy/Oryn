@@ -684,6 +684,66 @@ func TestRestartSweepsDeploys(t *testing.T) {
 	assert.Equal(t, deployActivating, e.deployRow(still.DeployID).State)
 }
 
+// BX1-03：orbd 已完成回滚、应答没回到控制面（断流 / 调用方取消）。不重发回滚，对账也要按 orbd 确认的 live
+// 把库补齐（live release、repo / root / source），新线程落在回滚目标的工作目录。
+func TestRollbackLostAnswerReconciled(t *testing.T) {
+	e := newDeployEnv(t)
+	a := e.deploy(pp("hello", "repoA", ""), "v1")
+	pb := pp("hello", "repoB", "web")
+	pb.Move = true
+	b := e.deploy(pb, "v2")
+
+	h := e.orbs.handlers[e.box.OrbID]
+	e.orbs.doErr = func(id string, req *http.Request) error {
+		if strings.HasSuffix(req.URL.Path, "/rollback") {
+			h.ServeHTTP(httptest.NewRecorder(), req) // orbd 切换成功
+			return errors.New("link lost")           // 应答没回到控制面
+		}
+		return nil
+	}
+	_, err := e.s.Rollback(e.ctx, "b1", "hello", a.ReleaseID, Actor{Kind: ActorOwner})
+	require.Error(t, err)
+	e.orbs.doErr = nil
+	e.boxd.mu.Lock()
+	remote := e.boxd.apps["hello"].live
+	e.boxd.mu.Unlock()
+	require.Equal(t, a.ReleaseID, remote, "orbd 已切到 A")
+
+	// 重启后的收拾与一轮周期对账
+	e.s.sweepDeploys(e.ctx, true)
+	e.s.reconcile(e.ctx)
+
+	row, ok := e.appRow("hello")
+	require.True(t, ok)
+	require.NotNil(t, row.LiveReleaseID)
+	assert.Equal(t, a.ReleaseID, *row.LiveReleaseID, "库里 live 应与 orbd 一致")
+	assert.Equal(t, "repoA", row.Repo)
+	assert.Equal(t, "", row.Root)
+	rels, err := e.st.Q.ListBoxReleases(e.ctx, row.ID)
+	require.NoError(t, err)
+	for _, r := range rels {
+		switch r.ID {
+		case a.ReleaseID:
+			assert.Equal(t, string(apigen.BoxReleaseLive), r.State)
+		case b.ReleaseID:
+			assert.Equal(t, string(apigen.BoxReleaseKept), r.State)
+		}
+	}
+	_, cwd, err := e.s.ThreadTarget(e.ctx, "b1", "hello")
+	require.NoError(t, err)
+	assert.Equal(t, "~/apps/hello/current", cwd, "新线程应落在 A 的工作目录")
+
+	// 已补齐后再对账不重复记活动
+	n := func() int {
+		var c int
+		require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM box_activity WHERE kind = 'rolled_back'`).Scan(&c))
+		return c
+	}
+	require.Equal(t, 1, n())
+	e.s.reconcile(e.ctx)
+	assert.Equal(t, 1, n())
+}
+
 // CancelDeploy：prepared 与 transferring 作废（掐断在途传输），activating 回 deploy_in_progress，没有 → deploy_not_found。
 func TestCancelDeployStates(t *testing.T) {
 	e := newDeployEnv(t)
