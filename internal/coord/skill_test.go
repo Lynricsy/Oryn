@@ -11,7 +11,7 @@ import (
 )
 
 func TestSkillFiles(t *testing.T) {
-	files := SkillFiles()
+	files := buildSkillFiles()
 	allowed := AllowedAPIOps()
 	require.Len(t, files, 1+len(apiDomains)+len(allowed)+len(skillNativeDomain))
 	assert.Len(t, allowed, 291)
@@ -87,4 +87,31 @@ func TestSkillFiles(t *testing.T) {
 		}
 	}
 	assert.Less(t, total, 2<<20, "技能文件合计应小于 2 MiB")
+}
+
+// oryn-docs：SKILL.md 带上目录，目录列出每一页，页面之间的 skill://oryn-docs/ 引用都指向存在的文件；并进 SkillFiles 一起下发。
+func TestDocsSkillFiles(t *testing.T) {
+	files := buildDocsSkillFiles()
+	skill := string(files[docsSkillDir+"SKILL.md"])
+	require.True(t, strings.HasPrefix(skill, "---\nname: oryn-docs\n"), skill[:min(len(skill), 40)])
+	assert.NotContains(t, skill, "{{TOC}}")
+	assert.NotContains(t, files, docsSkillDir+docsTOC)
+
+	ref := regexp.MustCompile(`skill://oryn-docs/[^)#\s` + "`" + `]*`)
+	total := 0
+	for path, b := range files {
+		total += len(b)
+		for _, m := range ref.FindAllString(string(b), -1) {
+			assert.Contains(t, files, docsSkillDir+strings.TrimPrefix(m, docsSkillRef), "%s 引用了 %s", path, m)
+		}
+		if path != docsSkillDir+"SKILL.md" {
+			assert.Contains(t, skill, "("+docsSkillRef+strings.TrimPrefix(path, docsSkillDir)+")", "目录里缺少 %s", path)
+		}
+	}
+	assert.Greater(t, len(files), 100, "内嵌的用户文档应包含文档站的全部页面")
+	assert.Less(t, total, 2<<20, "文档技能合计应小于 2 MiB")
+
+	all := SkillFiles()
+	assert.Contains(t, all, skillDir+"SKILL.md")
+	assert.Contains(t, all, docsSkillDir+"SKILL.md")
 }

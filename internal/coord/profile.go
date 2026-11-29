@@ -60,13 +60,14 @@ const assistantLimits = "- Deleting things, making anything public, and changing
 const spaceHowTo = `
 - When dispatching work with create_thread, use default for most tasks (omit role or pass "default"). Only choose a specialist agent role (from the available roles below; never cycle roles) when the task clearly fits it, and optionally pass model (check list_models if needed) and/or thinkingLevel to override defaults.`
 
-// assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手，以及 oryn 技能。电脑的用法在
+// assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手、oryn 技能与 oryn-docs 文档。电脑的用法在
 // computer 组（toolgroups.go）。
 const assistantHowTo = `
 - Runner threads run on the owner's own machines: start one with create_thread's runner and dir (the oryn operation listRunners shows the runners and their directories); send_message, read_thread, archive_thread and schedules work on them like on any thread.
 - To talk to a Space's coordinator, call send_message with space (the Space's name); you get a report when its turn ends. read_thread reads Space conversations too.
 - A new_thread schedule or a GitHub trigger rule with handToAssistant set hands the result of every run to your main conversation, where you decide whether to tell the owner (its runs send no completion notification of their own).
-- Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.`
+- Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.
+- When the owner asks how Oryn works or how to do something in it (a screen, a setting, a CLI command, a configuration key, deployment), read Oryn's documentation in the oryn-docs skill (skill://oryn-docs) and answer from it rather than from memory.`
 
 const assistantScope = "You are the owner's global assistant. You can see and direct every thread."
 

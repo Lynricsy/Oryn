@@ -24,6 +24,16 @@ cd web && bun run check && bun run test && bun run build
 
 `check` 同时运行 Biome 与 TypeScript。预算文字的对比度回归覆盖 6 个主题色的明暗两套主题，要求至少达到 4.5:1。
 
+## 内置用户文档
+
+`internal/coord/userdocs/` 是全局助手内置技能 `oryn-docs` 的正文，由文档站仓库 [OrynDocSite](https://github.com/Lynricsy/OrynDocSite) 生成，勿手改。文档站页面有改动时，在文档站仓库运行（默认把本仓库当作 `../Oryn`，可用 `ORYN_REPO` 指定）：
+
+```bash
+bun run export:oryn
+```
+
+它会整目录重写 `userdocs/`，然后在本仓库提交结果。`go test ./internal/coord -run TestDocsSkillFiles` 校验页面之间的链接与目录完整。
+
 ## 测试约定
 
 - 推送前运行完整校验入口，不能用单文件复验代替全量测试。

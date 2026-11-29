@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -14,7 +15,7 @@ import (
 // 内置技能 oryn：全局助手按需读取的操作文档（SKILL.md 索引 + 每域一份 + 每个操作一份），全部由规格、策略表与
 // 原生工具定义在运行时生成，经协调宿主的 omp-home 下发到 ~/.omp/agent/skills/oryn/。
 const (
-	// SkillName 是技能名（与 orbdrt 的 coordinatorSkill 一致）。
+	// SkillName 是技能名（与 orbdrt 的 coordinatorSkills 一致）。
 	SkillName = "oryn"
 	// skillRef 是文档互相引用的前缀。
 	skillRef = "skill://oryn/"
@@ -76,10 +77,14 @@ func nativeClass(name string) opClass {
 	return opWrite
 }
 
-// SkillFiles 返回技能的全部文件：omp-home 相对路径（skills/oryn/…）→ 内容。
+// SkillFiles 返回全局助手全部内置技能（oryn 与 oryn-docs）的文件：omp-home 相对路径（skills/<技能>/…）→ 内容。
 func SkillFiles() map[string][]byte { return skillFiles() }
 
-var skillFiles = sync.OnceValue(buildSkillFiles)
+var skillFiles = sync.OnceValue(func() map[string][]byte {
+	files := buildSkillFiles()
+	maps.Copy(files, buildDocsSkillFiles())
+	return files
+})
 
 func buildSkillFiles() map[string][]byte {
 	files := map[string][]byte{}

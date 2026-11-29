@@ -2923,7 +2923,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 
 ### 技能下发
 
-`coord.SkillFiles()` 由内嵌规格、策略表与原生工具定义生成 `skills/oryn/SKILL.md`、`skills/oryn/domains/<域>.md`（18 个）与 `skills/oryn/ops/<操作>.md`，经 `orbs.DefaultSetup.CoordinatorSkill` 并入协调宿主的 omp-home（`~/.omp/agent/skills/oryn/`，清单机制清理旧文件）。全局助手的 omp 以 `--skills oryn` 启动，覆盖层强制 `skills.enabled`；Space 协调者仍 `--no-skills`，覆盖层不变。
+`coord.SkillFiles()` 由内嵌规格、策略表与原生工具定义生成 `skills/oryn/SKILL.md`、`skills/oryn/domains/<域>.md`（18 个）与 `skills/oryn/ops/<操作>.md`，并带上用户文档技能 `skills/oryn-docs/`（`internal/coord/userdocs/` 的每页原样下发，`SKILL.md` 由 `skilldocs/oryn-docs.md` 加生成的目录 `toc.md` 拼成），经 `orbs.DefaultSetup.CoordinatorSkill` 并入协调宿主的 omp-home（`~/.omp/agent/skills/<技能>/`，清单机制清理旧文件）。全局助手的 omp 以 `--skills oryn,oryn-docs` 启动，覆盖层强制 `skills.enabled`；Space 协调者仍 `--no-skills`，覆盖层不变。
 
 ## M27：客户端浏览器中继（Browser Relay）
 

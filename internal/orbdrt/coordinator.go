@@ -48,8 +48,9 @@ bash: { direnv: "off" }
 	return overlay
 }
 
-// coordinatorSkill 是全局助手加载的内置技能（与 coord.SkillName 一致；文件由控制面经 omp-home 下发）。
-const coordinatorSkill = "oryn"
+// coordinatorSkills 是全局助手加载的内置技能（--skills 的逗号列表；与 coord.SkillName、coord.DocsSkillName 一致，
+// 文件由控制面经 omp-home 下发）：oryn 操作 Oryn，oryn-docs 是用户文档。
+const coordinatorSkills = "oryn,oryn-docs"
 
 // 协调档 omp 开的内置工具（--tools）：Space 协调者只有 read / write（M13）；全局助手（web）另有 web_search 与 generate_image。
 const (
@@ -169,10 +170,10 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	// 内置工具（M13 起 read / write：读文件库、写 ~/library/out/；M19 第一层给全局助手加 web_search 与 generate_image，
 	// read 也能读 URL）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
 	// MCP 与宿主工具不受 --tools 限制。
-	// 技能：全局助手只加载内置的 oryn（--skills 是白名单），Space 协调者与 M26 的变体一个都不加载。
+	// 技能：全局助手只加载内置的 oryn 与 oryn-docs（--skills 是白名单），Space 协调者与 M26 的变体一个都不加载。
 	skills := []string{"--no-skills"}
 	if mode.web {
-		skills = []string{"--skills", coordinatorSkill}
+		skills = []string{"--skills", coordinatorSkills}
 	}
 	args = []string{"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", dir, "--no-tools"}
 	if mode.tools != "" {
