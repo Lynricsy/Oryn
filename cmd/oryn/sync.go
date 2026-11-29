@@ -172,7 +172,7 @@ func init() {
 	f := syncCmd.Flags()
 	f.BoolVar(&syncOpts.apply, "apply", false, "一次性应用后退出（不写状态、不还原）")
 	f.BoolVar(&syncOpts.detach, "detach", false, "--apply 时总是游离检出")
-	f.DurationVar(&syncOpts.interval, "interval", 3*time.Second, "镜像模式的轮询间隔")
+	f.DurationVar(&syncOpts.interval, "interval", 3*time.Second, "镜像模式的轮询间隔（连续无变化时逐轮翻倍，至多 30s 与该值中的较大者；有变化即恢复）")
 	f.StringVar(&syncOpts.root, "root", "", "orb 内仓库路径（缺省 = orb 当前工作目录）")
 	f.BoolVar(&syncOpts.force, "force", false, "本地与 orb 没有共同提交时仍同步（传输完整历史）")
 	f.BoolVar(&syncOpts.restore, "restore", false, "按状态文件还原上一次中断的镜像（有本地改动时拒绝）")

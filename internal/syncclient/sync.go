@@ -41,7 +41,7 @@ type Remote interface {
 type Options struct {
 	// Dir 是本地检出内的任意目录；ThreadID 决定本地 refs/oryn/sync/<key>/* 的 key；Root 是 orb 内的仓库路径（可空）。
 	Dir, ThreadID, Root string
-	// Interval 是镜像模式的轮询间隔。
+	// Interval 是镜像模式的轮询间隔；连续无变化时按 pollDelay 退避。
 	Interval time.Duration
 	// Force：无共同提交时仍打包完整历史；Detach：Apply 总是游离检出。
 	Force, Detach bool
@@ -709,6 +709,7 @@ func Mirror(ctx context.Context, r Remote, o Options) error {
 	m := &mirror{g: g, r: r, o: o, key: refKey(o.ThreadID), s: s}
 	stop := func() error { return Restore(g.top, RestoreOptions{}) }
 	waiting, failing := false, false
+	poll := pollDelay{base: o.Interval}
 	for {
 		st, err := g.prepare(ctx, r, o, s.Applied, s.Head, s.Snapshot)
 		if ctx.Err() != nil {
@@ -732,6 +733,7 @@ func Mirror(ctx context.Context, r Remote, o Options) error {
 		default:
 			waiting, failing = false, false
 			if st.Head != s.Head || st.Snapshot != s.Snapshot {
+				poll.changed()
 				err := m.round(ctx, st)
 				if ctx.Err() != nil {
 					return stop()
@@ -753,9 +755,34 @@ func Mirror(ctx context.Context, r Remote, o Options) error {
 		select {
 		case <-ctx.Done():
 			return stop()
-		case <-time.After(o.Interval):
+		case <-time.After(poll.next()):
 		}
 	}
+}
+
+// maxIdleInterval 是镜像轮询间隔的退避上限。
+const maxIdleInterval = 30 * time.Second
+
+// pollDelay 是镜像的轮询间隔：每次 prepare 都让 orb 遍历一遍工作区，所以连续没有变化（或失败、orb 未运行）时
+// 从 base 起每轮翻倍，至多 max(base, maxIdleInterval)；一旦取到新状态立即回到 base。
+type pollDelay struct {
+	base, cur time.Duration
+	reset     bool
+}
+
+// changed 记录本轮取到了新状态。
+func (p *pollDelay) changed() { p.reset = true }
+
+// next 返回到下一轮的等待时间。
+func (p *pollDelay) next() time.Duration {
+	switch {
+	case p.reset || p.cur == 0:
+		p.cur = p.base
+	default:
+		p.cur = min(p.cur*2, max(p.base, maxIdleInterval))
+	}
+	p.reset = false
+	return p.cur
 }
 
 // mirror 是一次持续镜像的进度；s 与状态文件保持一致。
