@@ -2,6 +2,7 @@ package share
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
@@ -155,6 +156,44 @@ func TestPageGlobalReadBudget(t *testing.T) {
 
 	release, ok := reads.tryAcquire(limit)
 	require.True(t, ok, "全部归还后额度完整恢复")
+	release()
+}
+
+// 快照里被改写的条目排在前面、因字节截页单独成批且全被 accept 拒掉时，不得返回空页 + hasMore
+// （前端会以为到底而停止翻页）：继续向后扫，直到取到有效条目或范围结束；途中额度逐批归还。
+func TestPageSkipsRejectedBatchesInsteadOfEmptyPage(t *testing.T) {
+	ctx := context.Background()
+	f := newPageFixture(t)
+	rows, err := f.st.Q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: f.tid, Seqs: f.branch})
+	require.NoError(t, err)
+	reads := newReadBudget(4<<20, 50*time.Millisecond)
+	sc := f.scope(reads)
+	sc.digest = map[int64][]byte{}
+	for _, r := range rows {
+		sum := sha256.Sum256(r.Payload)
+		sc.digest[r.Seq] = sum[:]
+	}
+	// a、b 在快照创建后被改写：摘要不符
+	sc.digest[f.branch[0]] = make([]byte, sha256.Size)
+	sc.digest[f.branch[1]] = make([]byte, sha256.Size)
+
+	var got []int64
+	after := int64(0)
+	for range 20 {
+		es, more, release, err := sc.page(ctx, f.st.Q, after, sc.until, 500, 512<<10)
+		require.NoError(t, err)
+		release()
+		got = append(got, seqsOf(es)...)
+		if !more {
+			break
+		}
+		require.NotEmpty(t, es, "范围未结束时不返回空页")
+		after = es[len(es)-1].Seq
+	}
+	assert.Equal(t, f.branch[2:], got, "被改写的条目消失，其后的有效条目一条不漏")
+
+	release, ok := reads.tryAcquire(4 << 20)
+	require.True(t, ok, "被拒批次的额度已归还")
 	release()
 }
 

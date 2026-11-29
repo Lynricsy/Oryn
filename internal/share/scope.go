@@ -300,7 +300,9 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 				}
 			}
 		}
-		if budgetFull {
+		// 这批若全被 accept 拒掉，页里仍是空的：不在这里收页（否则空页 + hasMore 会让前端以为到底而停止翻页），
+		// 游标已越过这批，继续向后扫；下一轮申请前先归还这批额度
+		if budgetFull && len(out) > 0 {
 			break
 		}
 	}
