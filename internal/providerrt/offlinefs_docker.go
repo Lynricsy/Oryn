@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,6 +27,16 @@ const (
 	offlineSniffTimeout = 30 * time.Second
 	// offlineHeaderTimeout 是 read 等到 tar 流第一个条目头的时限（之后的内容只受请求上下文约束）。
 	offlineHeaderTimeout = 30 * time.Second
+)
+
+// 读取预算（测试替换）。停机容器只能经 `docker cp` 取 tar 流，管道不可 seek：跳过一个条目或读到某个偏移，
+// dockerd 都要把前面的内容整份读出来，所以按字节而不是按条目设限。
+var (
+	// offlineDockerIndexMaxBytes 是冷启动建索引最多读的 tar 流字节数（含被丢弃的文件内容）。读满即结束 docker cp，
+	// 已读到的部分作为不完整（truncated）索引照常缓存，直到容器下次停机才重建，不会反复重读。
+	offlineDockerIndexMaxBytes int64 = 2 << 30
+	// offlineReadMaxSkip 是单文件 Range 读取的最大起点：起点之前的内容只能读出来丢掉，超出即 416。
+	offlineReadMaxSkip int64 = 512 << 20
 )
 
 // offlineInspectFormat 一次取出缓存键所需的容器字段。
@@ -57,8 +68,22 @@ func (o dockerOffline) sniff(ctx context.Context, real string, _ *fsNode) (strin
 	return o.d.offlineSniff(ctx, o.orbID, real)
 }
 
-func (o dockerOffline) read(ctx context.Context, real string, _ *fsNode, rangeHdr string) FsReply {
+func (o dockerOffline) read(ctx context.Context, real string, n *fsNode, rangeHdr string) FsReply {
+	// 索引里有文件大小：起点超出预算时在启动 docker cp 之前就拒绝。
+	if n != nil {
+		if start, _, _, ok := parseRange(rangeHdr, n.size); ok && start > offlineReadMaxSkip {
+			return rangeTooFar(rangeHdr, n.size)
+		}
+	}
 	return o.d.offlineRead(ctx, o.orbID, real, rangeHdr)
+}
+
+// rangeTooFar 是 Range 起点超出 offlineReadMaxSkip 时的 416 应答。
+func rangeTooFar(rangeHdr string, size int64) FsReply {
+	rep := errReply(fsErrf(http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable",
+		"range %q starts beyond %d bytes; a stopped docker orb can only be read from the start", rangeHdr, offlineReadMaxSkip))
+	rep.Header.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+	return rep
 }
 
 // offlineKey 读取容器状态并返回索引缓存键（Id + FinishedAt + Status）。只服务已停机（exited / created）的容器。
@@ -83,13 +108,15 @@ func (d *Docker) offlineKey(ctx context.Context, orbID string) (string, error) {
 	return f[0] + " " + f[2] + " " + f[1], nil
 }
 
-// indexHome 用 `docker cp <orb>:OrbHome -` 的 tar 流建立索引（达到条目上限时提前结束 docker 进程）。
+// indexHome 用 `docker cp <orb>:OrbHome -` 的 tar 流建立索引；达到条目上限或读取字节预算时提前结束 docker 进程，
+// 索引标为不完整。
 func (d *Docker) indexHome(ctx context.Context, orbID string, scanned *atomic.Int64) (*fsIndex, error) {
 	s, err := d.execStream(ctx, "cp", orbID+":"+OrbHome, "-")
 	if err != nil {
 		return nil, err
 	}
-	ix, err := buildIndex(s, func(n int) { scanned.Store(int64(n)) })
+	br := &budgetReader{r: s, left: offlineDockerIndexMaxBytes}
+	ix, err := buildIndex(br, func(n int) { scanned.Store(int64(n)) })
 	if err != nil {
 		_ = s.Close()
 		if msg := strings.TrimSpace(s.stderr.String()); msg != "" {
@@ -99,6 +126,9 @@ func (d *Docker) indexHome(ctx context.Context, orbID string, scanned *atomic.In
 	}
 	if ix.truncated {
 		_ = s.Close()
+		if br.left <= 0 {
+			slog.Warn("停机 orb 文件索引达到读取字节预算，索引不完整", "orb", orbID, "bytes", offlineDockerIndexMaxBytes, "entries", ix.count)
+		}
 		return ix, nil
 	}
 	if err := s.Wait(); err != nil {
@@ -166,6 +196,10 @@ func (d *Docker) offlineRead(ctx context.Context, orbID, real, rangeHdr string) 
 		return errReply(err)
 	}
 	rep, start, length, ok := rangeReply(rangeHdr, hdr.Size, hdr.ModTime)
+	if ok && start > offlineReadMaxSkip {
+		_ = s.Close()
+		return rangeTooFar(rangeHdr, hdr.Size)
+	}
 	if !ok {
 		_ = s.Close()
 		return rep

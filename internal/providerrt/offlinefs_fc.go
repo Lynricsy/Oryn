@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,10 +32,13 @@ const (
 
 // fcFileRef 是索引条目在镜像中的位置：读取时重新打开镜像（索引不持有文件句柄，淘汰时无需关闭）。
 // gen 是建索引时的磁盘代数：inode 号只在同一代里有意义（VM 运行过后 inode 与数据块可能已被复用）。
+// journal 是建索引时这块镜像的日志回放结果（同一层的条目共用一份）：同一代磁盘内容不变，读取时直接沿用，
+// 不为每次 stat / read 重新扫描整段日志。
 type fcFileRef struct {
-	img string
-	ino uint32
-	gen uint64
+	img     string
+	ino     uint32
+	gen     uint64
+	journal *ext4ro.Journal
 }
 
 // ---- 与生命周期操作的互斥 ----
@@ -78,12 +81,10 @@ type fcDiskSession struct {
 	gen uint64
 }
 
-// readerAt 返回经闸门的镜像读取器：每次 ReadAt 持读锁并核对代数。
-func (s *fcDiskSession) readerAt(f *os.File) io.ReaderAt {
-	if s == nil {
-		return f
-	}
-	return gatedReaderAt{f: f, s: s}
+// readerAt 返回镜像读取器：每次 ReadAt 先看 ctx（请求结束或建索引被取消后不再读盘），
+// 有闸门时再持读锁核对代数。
+func (s *fcDiskSession) readerAt(ctx context.Context, f *os.File) io.ReaderAt {
+	return gatedReaderAt{ctx: ctx, f: f, s: s}
 }
 
 // valid 报告这一代磁盘是否仍未被生命周期操作作废。
@@ -100,11 +101,18 @@ func (s *fcDiskSession) valid() error {
 }
 
 type gatedReaderAt struct {
-	f *os.File
-	s *fcDiskSession
+	ctx context.Context
+	f   *os.File
+	s   *fcDiskSession
 }
 
 func (r gatedReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if r.s == nil {
+		return r.f.ReadAt(p, off)
+	}
 	r.s.g.mu.RLock()
 	defer r.s.g.mu.RUnlock()
 	if r.s.g.gen != r.s.gen {
@@ -159,7 +167,7 @@ type fcOffline struct {
 	sess *fcDiskSession
 }
 
-func (o fcOffline) open(n *fsNode) (*os.File, *ext4ro.File, *ext4ro.Inode, error) {
+func (o fcOffline) open(ctx context.Context, n *fsNode) (*os.File, *ext4ro.File, *ext4ro.Inode, error) {
 	ref, ok := n.ref.(fcFileRef)
 	if !ok {
 		return nil, nil, nil, errors.New("firecracker: 索引条目缺少镜像位置")
@@ -179,7 +187,7 @@ func (o fcOffline) open(n *fsNode) (*os.File, *ext4ro.File, *ext4ro.Inode, error
 	if err != nil {
 		return fail(err)
 	}
-	fs, err := ext4ro.Open(o.sess.readerAt(f), st.Size())
+	fs, err := ext4ro.OpenWith(o.sess.readerAt(ctx, f), st.Size(), ext4ro.Options{Ctx: ctx, Journal: ref.journal})
 	if err != nil {
 		return fail(err)
 	}
@@ -194,8 +202,8 @@ func (o fcOffline) open(n *fsNode) (*os.File, *ext4ro.File, *ext4ro.Inode, error
 	return f, file, in, nil
 }
 
-func (o fcOffline) sniff(_ context.Context, real string, n *fsNode) (string, bool, error) {
-	f, file, _, err := o.open(n)
+func (o fcOffline) sniff(ctx context.Context, real string, n *fsNode) (string, bool, error) {
+	f, file, _, err := o.open(ctx, n)
 	if err != nil {
 		return "", false, err
 	}
@@ -209,8 +217,8 @@ func (o fcOffline) sniff(_ context.Context, real string, n *fsNode) (string, boo
 	return m, text, nil
 }
 
-func (o fcOffline) read(_ context.Context, _ string, n *fsNode, rangeHdr string) FsReply {
-	f, file, in, err := o.open(n)
+func (o fcOffline) read(ctx context.Context, _ string, n *fsNode, rangeHdr string) FsReply {
+	f, file, in, err := o.open(ctx, n)
 	if err != nil {
 		return errReply(err)
 	}
@@ -233,13 +241,46 @@ func (b *fcBody) Close() error { return b.f.Close() }
 
 // ---- overlay 合并 ----
 
-// ovlLayer 是 overlay 的一层：镜像路径与解析器。
+// 合并预算（测试替换），一次建索引共用：任何一项用尽即停止合并，索引标为不完整（truncated），照常缓存与服务。
+// offlineIndexMaxEntries 只约束放进索引的条目；被 whiteout / 同名条目遮住的原始目录项、删空了的目录块照样要读，
+// 遮挡判断也要占内存，而镜像由 guest 写入、可以任意构造，所以读盘量与内存在读入时另行计数。
+var (
+	// offlineFCMaxDirBlocks 是两层合计读取的目录块数上限（4K 块时 512MiB）。
+	offlineFCMaxDirBlocks = 1 << 17
+	// offlineFCMaxRawEntries 是两层合计扫描的原始目录项上限（含被遮住与跳过的）。
+	offlineFCMaxRawEntries = 2_000_000
+	// offlineFCMaxBytes 是估算内存的累计上限：索引条目、遮挡集合、待展开目录与目录环集合（按名字长度加固定开销计）。
+	offlineFCMaxBytes int64 = 256 << 20
+)
+
+// 估算内存时每个对象的固定开销（结构体、map 槽位、字符串头）。
+const (
+	fcNodeCost    = 160 // 索引条目：fsNode 与父目录 map 槽位
+	fcNameCost    = 48  // 遮挡集合里的一个名字
+	fcPendingCost = 64  // 待展开目录队列里的一项
+	fcSeenCost    = 24  // 目录环防御集合里的一项
+)
+
+// errOvlStop：合并已停止（预算用尽或条目达到上限，b.stop），用来中止正在进行的目录扫描。
+var errOvlStop = errors.New("overlay merge stopped")
+
+// ovlLayer 是 overlay 的一层：镜像路径、解析器与它的日志回放结果（记进 fcFileRef，读取时复用）。
 type ovlLayer struct {
-	img string
-	fs  *ext4ro.FS
+	img     string
+	fs      *ext4ro.FS
+	journal *ext4ro.Journal
 }
 
-// ovlBuild 是一次合并的状态。
+// ovlPending 是待展开的合并目录：两侧的 inode 号（0 = 该侧没有）与它在索引里的位置。
+// 只存 inode 号，排队中的目录不占解析好的 inode。
+type ovlPending struct {
+	lower, upper uint32
+	rel          string
+	depth        int
+}
+
+// ovlBuild 是一次合并的状态。目录按层（广度优先）逐个展开：同一时刻只有一个目录的遮挡集合在内存里，
+// 不在递归栈上为每层祖先保留整目录的 map；索引截断时也先保住浅层目录。
 type ovlBuild struct {
 	ctx     context.Context
 	ix      *fsIndex
@@ -248,10 +289,15 @@ type ovlBuild struct {
 	scanned *atomic.Int64
 	// gen 是这次合并读取的磁盘代数，记进每个文件条目的 fcFileRef。
 	gen uint64
-	// stop 为真时（条目达到上限）停止遍历。
+	// stop 为真时（条目达到上限或预算用尽）停止遍历；why 是用尽的预算项（只在预算用尽时非空，日志用）。
 	stop bool
+	why  string
 	// seen 记录已展开的目录（层 + inode），防御构造出的目录环。
-	seen map[ovlDirKey]bool
+	seen  map[ovlDirKey]bool
+	queue []ovlPending
+	// 已消耗的预算。
+	blocks, entries int
+	bytes           int64
 }
 
 type ovlDirKey struct {
@@ -261,6 +307,7 @@ type ovlDirKey struct {
 
 // buildOverlayIndex 打开 lower / upper 两块镜像，按 overlay 规则合并出 OrbHome 子树（不含 .oryn）的索引。
 // 镜像经 sess 的闸门读取；合并途中磁盘被作废时整个索引作废（逐条目的容错会把它误当成损坏条目跳过）。
+// ctx 结束后不再读盘（读取器与解析器都检查它）。
 func buildOverlayIndex(ctx context.Context, lowerImg, upperImg string, scanned *atomic.Int64, sess *fcDiskSession) (ix *fsIndex, err error) {
 	defer func() {
 		if verr := sess.valid(); verr != nil {
@@ -277,12 +324,15 @@ func buildOverlayIndex(ctx context.Context, lowerImg, upperImg string, scanned *
 			_ = f.Close()
 			return nil, ovlLayer{}, err
 		}
-		fs, err := ext4ro.Open(sess.readerAt(f), st.Size())
+		fs, err := ext4ro.OpenWith(sess.readerAt(ctx, f), st.Size(), ext4ro.Options{Ctx: ctx})
 		if err != nil {
 			_ = f.Close()
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, ovlLayer{}, cerr
+			}
 			return nil, ovlLayer{}, fmt.Errorf("解析 %s: %w", path.Base(p), err)
 		}
-		return f, ovlLayer{img: p, fs: fs}, nil
+		return f, ovlLayer{img: p, fs: fs, journal: fs.Journal()}, nil
 	}
 	var gen uint64
 	if sess != nil {
@@ -301,23 +351,121 @@ func buildOverlayIndex(ctx context.Context, lowerImg, upperImg string, scanned *
 
 	b := &ovlBuild{ctx: ctx, ix: &fsIndex{root: newDirNode()}, lower: lower, upper: upper, scanned: scanned, gen: gen, seen: map[ovlDirKey]bool{}}
 	lowerHome, upperHome, err := b.locate(strings.Split(strings.TrimPrefix(OrbHome, "/"), "/"))
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil && b.stop:
+		lowerHome, upperHome = nil, nil // 找 OrbHome 时预算就已用尽：空的不完整索引
+	case err != nil:
 		return nil, err
-	}
-	if lowerHome == nil && upperHome == nil {
-		return b.ix, nil // 合并视图里没有 OrbHome：空索引
 	}
 	for _, in := range []*ext4ro.Inode{upperHome, lowerHome} {
 		if in != nil {
 			b.ix.root.mode, b.ix.root.mtime = int(in.Mode&0o777), in.Mtime
+			b.queue = append(b.queue, ovlPending{lower: inoOf(lowerHome), upper: inoOf(upperHome), rel: "."})
 			break
 		}
 	}
-	if err := b.mergeDir(lowerHome, upperHome, ".", 0); err != nil {
-		return nil, err
+	for len(b.queue) > 0 && !b.stop {
+		p := b.queue[0]
+		b.queue[0] = ovlPending{}
+		b.queue = b.queue[1:]
+		if err := b.mergeDir(p); err != nil {
+			return nil, err
+		}
 	}
 	b.ix.truncated = b.stop
+	if b.why != "" {
+		slog.Warn("停机 orb 文件索引达到合并预算，索引不完整", "img", upperImg, "budget", b.why,
+			"entries", b.ix.count, "dirBlocks", b.blocks, "rawEntries", b.entries, "bytes", b.bytes)
+	}
 	return b.ix, nil
+}
+
+// exhaust 记下用尽的预算项并停止合并。
+func (b *ovlBuild) exhaust(what string) {
+	if !b.stop {
+		b.stop, b.why = true, what
+	}
+}
+
+// charge 在分配前计入 n 字节估算内存；超出 offlineFCMaxBytes 时停止合并并返回 false。
+func (b *ovlBuild) charge(n int) bool {
+	b.bytes += int64(n)
+	if b.bytes > offlineFCMaxBytes {
+		b.exhaust("memory")
+		return false
+	}
+	return true
+}
+
+// walk 扫描目录 dir：读每个目录块前检查取消并计目录块预算，每个原始条目计条目预算，fn 返回 false 提前结束。
+// 合并已停止（预算用尽或条目达到上限）时返回 errOvlStop；取消时返回 ctx 的错误；其它错误是镜像损坏。
+func (b *ovlBuild) walk(l ovlLayer, dir *ext4ro.Inode, fn func(ext4ro.DirEntry) bool) error {
+	err := l.fs.WalkDir(dir, func() error {
+		if err := b.ctx.Err(); err != nil {
+			return err
+		}
+		if b.blocks++; b.blocks > offlineFCMaxDirBlocks {
+			b.exhaust("dir blocks")
+			return errOvlStop
+		}
+		return nil
+	}, func(e ext4ro.DirEntry) bool {
+		if b.entries++; b.entries > offlineFCMaxRawEntries {
+			b.exhaust("dir entries")
+			return false
+		}
+		return fn(e)
+	})
+	if err == nil && b.stop {
+		err = errOvlStop
+	}
+	return err
+}
+
+// find 在目录 dir 中按名查找并返回 inode；不存在返回 nil。扫描计入合并预算。
+func (b *ovlBuild) find(l ovlLayer, dir *ext4ro.Inode, name string) (*ext4ro.Inode, error) {
+	var ino uint32
+	err := b.walk(l, dir, func(e ext4ro.DirEntry) bool {
+		if e.Name == name {
+			ino = e.Ino
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	if ino == 0 {
+		return nil, nil
+	}
+	return l.fs.Inode(ino)
+}
+
+// lookup 从 l 的根按绝对路径逐级查找（不跟随符号链接，中间分量不是目录 → ErrNotDir），扫描计入合并预算。
+func (b *ovlBuild) lookup(l ovlLayer, p string) (*ext4ro.Inode, error) {
+	cur, err := l.fs.Inode(ext4ro.RootIno)
+	if err != nil {
+		return nil, err
+	}
+	for c := range strings.SplitSeq(path.Clean("/"+p), "/") {
+		if c == "" {
+			continue
+		}
+		if !cur.IsDir() {
+			return nil, ext4ro.ErrNotDir
+		}
+		next, err := b.find(l, cur, c)
+		if err != nil {
+			return nil, err
+		}
+		if next == nil {
+			return nil, ext4ro.ErrNotExist
+		}
+		cur = next
+	}
+	return cur, nil
 }
 
 // locate 沿 comps 走到合并视图里的目录，返回该目录在 lower / upper 中对应的 inode（不存在的一侧为 nil）。
@@ -326,7 +474,7 @@ func (b *ovlBuild) locate(comps []string) (lower, upper *ext4ro.Inode, err error
 	if lower, err = b.lower.fs.Inode(ext4ro.RootIno); err != nil {
 		return nil, nil, err
 	}
-	switch upper, err = b.upper.fs.Lookup(fcUpperRoot); {
+	switch upper, err = b.lookup(b.upper, fcUpperRoot); {
 	case errors.Is(err, ext4ro.ErrNotExist) || errors.Is(err, ext4ro.ErrNotDir):
 		upper = nil // 可写盘还没有 upper（从未启动过）：只有 lower
 	case err != nil:
@@ -350,7 +498,7 @@ func (b *ovlBuild) locate(comps []string) (lower, upper *ext4ro.Inode, err error
 func (b *ovlBuild) child(lower, upper *ext4ro.Inode, name string) (*ext4ro.Inode, *ext4ro.Inode, error) {
 	var lc *ext4ro.Inode
 	if lower != nil {
-		in, err := b.entry(b.lower, lower, name)
+		in, err := b.find(b.lower, lower, name)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -361,7 +509,7 @@ func (b *ovlBuild) child(lower, upper *ext4ro.Inode, name string) (*ext4ro.Inode
 	if upper == nil {
 		return lc, nil, nil
 	}
-	uc, err := b.entry(b.upper, upper, name)
+	uc, err := b.find(b.upper, upper, name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -371,148 +519,165 @@ func (b *ovlBuild) child(lower, upper *ext4ro.Inode, name string) (*ext4ro.Inode
 	case !uc.IsDir():
 		return nil, nil, nil // whiteout 或被非目录替换
 	}
-	return b.lowerFor(lower, uc, lc), uc, nil
+	if ld, ok := b.lowerOverride(lower, uc); ok {
+		return ld, uc, nil
+	}
+	return lc, uc, nil
 }
 
-// lowerFor 按 upper 目录 uc 的 overlay 属性决定它对应的 lower 目录：opaque → 无；redirect → 指向的目录；
-// 否则沿用同名的 lower 目录 lc。属性读不出（镜像损坏）时按没有处理。
-func (b *ovlBuild) lowerFor(lowerParent, uc, lc *ext4ro.Inode) *ext4ro.Inode {
+// lowerOverride 按 upper 目录 uc 的 overlay 属性决定它对应的 lower 目录：opaque → (nil, true)；
+// redirect → (指向的目录，找不到时 nil；true)；都没有 → (nil, false)，此时对应 lower 里的同名目录。
+// 属性读不出（镜像损坏）时按没有处理。
+func (b *ovlBuild) lowerOverride(lowerParent, uc *ext4ro.Inode) (*ext4ro.Inode, bool) {
 	if v, ok, err := b.upper.fs.Xattr(uc, "trusted.overlay.opaque"); err == nil && ok && string(v) == "y" {
-		return nil
+		return nil, true
 	}
 	v, ok, err := b.upper.fs.Xattr(uc, "trusted.overlay.redirect")
 	if err != nil || !ok {
-		return lc
+		return nil, false
 	}
 	// 绝对路径相对 lower 根；相对路径是 lower 父目录里的另一个名字
 	target := string(v)
 	var in *ext4ro.Inode
 	if strings.HasPrefix(target, "/") {
-		in, err = b.lower.fs.Lookup(target)
+		in, err = b.lookup(b.lower, target)
 	} else if lowerParent != nil && target != "" && !strings.Contains(target, "/") {
-		in, err = b.entry(b.lower, lowerParent, target)
+		in, err = b.find(b.lower, lowerParent, target)
 	}
 	if err != nil || in == nil || !in.IsDir() {
-		return nil
+		return nil, true
 	}
-	return in
+	return in, true
 }
 
-// entry 在目录 dir 中按名查找并返回 inode；不存在返回 nil。
-func (b *ovlBuild) entry(l ovlLayer, dir *ext4ro.Inode, name string) (*ext4ro.Inode, error) {
-	ents, err := l.fs.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range ents {
-		if e.Name == name {
-			return l.fs.Inode(e.Ino)
-		}
-	}
-	return nil, nil
-}
+// ovlName 判断目录项名能否作为索引里的路径分量。
+func ovlName(n string) bool { return n != "" && n != "." && n != ".." && !strings.Contains(n, "/") }
 
-// readDir 读目录为「名 → 目录项」；dir 为 nil 时为空。
-func readDirMap(l ovlLayer, dir *ext4ro.Inode) (map[string]ext4ro.DirEntry, error) {
-	if dir == nil {
-		return nil, nil
-	}
-	ents, err := l.fs.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	m := make(map[string]ext4ro.DirEntry, len(ents))
-	for _, e := range ents {
-		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
-			continue
-		}
-		m[e.Name] = e
-	}
-	return m, nil
-}
-
-// mergeDir 合并目录 (lower, upper) 的内容放到索引的 rel 下（rel 自身已放好），递归处理子目录。
-// 单个条目或子目录读不出（镜像损坏）时跳过它，不让整个索引失败；只有 ctx 结束才返回错误。
-func (b *ovlBuild) mergeDir(lower, upper *ext4ro.Inode, rel string, depth int) error {
-	if b.stop || depth > fcOvlMaxDepth {
-		return nil
-	}
+// mergeDir 展开一个合并目录：把它的条目放到索引的 p.rel 下（p.rel 自身已放好），子目录排进 b.queue。
+// 先扫 upper：出现过的名字（含 whiteout 与读不出的条目）记进遮挡集合，再扫 lower 时跳过它们；
+// upper 里没有 opaque / redirect 的同名目录在扫 lower 时配对。单个条目或子目录读不出（镜像损坏）时跳过它，
+// 不让整个索引失败；只有 ctx 结束才返回错误，预算用尽只置 b.stop。
+func (b *ovlBuild) mergeDir(p ovlPending) error {
 	if err := b.ctx.Err(); err != nil {
 		return err
 	}
-	for _, k := range []ovlDirKey{{false, inoOf(lower)}, {true, inoOf(upper)}} {
+	var lower, upper *ext4ro.Inode
+	if p.upper != 0 {
+		in, err := b.upper.fs.Inode(p.upper)
+		if err != nil {
+			return nil // upper 目录读不出时不能判断哪些 lower 条目已被删除：整个目录按空处理
+		}
+		upper = in
+	}
+	if p.lower != 0 {
+		if in, err := b.lower.fs.Inode(p.lower); err == nil {
+			lower = in
+		}
+	}
+	for _, k := range []ovlDirKey{{false, p.lower}, {true, p.upper}} {
 		if k.ino == 0 {
 			continue
 		}
 		if b.seen[k] {
 			return nil // 目录环：同一目录不重复展开
 		}
-		b.seen[k] = true
-	}
-	lents, lerr := readDirMap(b.lower, lower)
-	uents, uerr := readDirMap(b.upper, upper)
-	if uerr != nil {
-		// upper 目录读不出时不能判断哪些 lower 条目已被删除：整个目录按空处理
-		return nil
-	}
-	if lerr != nil {
-		lents = nil
-	}
-	names := make([]string, 0, len(lents)+len(uents))
-	for n := range uents {
-		names = append(names, n)
-	}
-	for n := range lents {
-		if _, ok := uents[n]; !ok {
-			names = append(names, n)
-		}
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		if b.stop {
+		if !b.charge(fcSeenCost) {
 			return nil
 		}
-		crel := name
-		if rel != "." {
-			crel = rel + "/" + name
+		b.seen[k] = true
+	}
+	childRel := func(name string) string {
+		if p.rel == "." {
+			return name
 		}
-		if isOrynRel(crel) {
-			continue
-		}
-		var lc, uc *ext4ro.Inode
-		if e, ok := lents[name]; ok {
-			lc, _ = b.lower.fs.Inode(e.Ino)
-		}
-		if e, ok := uents[name]; ok {
-			var err error
-			if uc, err = b.upper.fs.Inode(e.Ino); err != nil {
-				continue // upper 条目损坏：同名的 lower 条目可能已被它删除或替换，一并跳过
+		return p.rel + "/" + name
+	}
+	var subdirs []ovlPending
+	// hidden 是 upper 里出现过的名字；值 ≥ 0 时是 subdirs 里等着配对 lower 同名目录的下标。
+	hidden := map[string]int{}
+	if upper != nil {
+		err := b.walk(b.upper, upper, func(e ext4ro.DirEntry) bool {
+			if !ovlName(e.Name) {
+				return true
 			}
-		}
-		var err error
+			if !b.charge(len(e.Name) + fcNameCost) {
+				return false
+			}
+			hidden[e.Name] = -1
+			crel := childRel(e.Name)
+			if isOrynRel(crel) {
+				return true
+			}
+			uc, err := b.upper.fs.Inode(e.Ino)
+			if err != nil {
+				return true // upper 条目损坏：同名的 lower 条目可能已被它删除或替换，一并跳过
+			}
+			switch {
+			case uc.IsWhiteout():
+			case uc.IsDir():
+				if b.put(crel, b.upper, uc) {
+					sub := ovlPending{upper: uc.Ino, rel: crel, depth: p.depth + 1}
+					if ld, ok := b.lowerOverride(lower, uc); ok {
+						sub.lower = inoOf(ld)
+					} else {
+						hidden[e.Name] = len(subdirs)
+					}
+					subdirs = append(subdirs, sub)
+				}
+			default:
+				b.put(crel, b.upper, uc)
+			}
+			return !b.stop
+		})
 		switch {
-		case uc != nil && uc.IsWhiteout():
-		case uc != nil && uc.IsDir():
-			var ld *ext4ro.Inode
-			if lc != nil && lc.IsDir() {
-				ld = lc
-			}
-			if b.put(crel, b.upper, uc) {
-				err = b.mergeDir(b.lowerFor(lower, uc, ld), uc, crel, depth+1)
-			}
-		case uc != nil:
-			b.put(crel, b.upper, uc)
-		case lc == nil || lc.IsWhiteout():
-		case lc.IsDir():
-			if b.put(crel, b.lower, lc) {
-				err = b.mergeDir(lc, nil, crel, depth+1)
-			}
-		default:
-			b.put(crel, b.lower, lc)
+		case b.ctx.Err() != nil:
+			return b.ctx.Err()
+		case b.stop:
+			return nil
+		case err != nil:
+			// upper 目录读到一半出错：不能判断哪些 lower 条目已被删除，lower 一侧整体跳过（已放入的 upper 条目保留）
+			lower = nil
 		}
-		if err != nil {
+	}
+	if lower != nil {
+		// lower 读到一半出错时已放入的条目保留，其余按没有处理（错误本身不影响 upper 一侧）。
+		_ = b.walk(b.lower, lower, func(e ext4ro.DirEntry) bool {
+			if !ovlName(e.Name) {
+				return true
+			}
+			if i, ok := hidden[e.Name]; ok {
+				if i >= 0 {
+					if lc, err := b.lower.fs.Inode(e.Ino); err == nil && lc.IsDir() {
+						subdirs[i].lower = lc.Ino
+					}
+				}
+				return true
+			}
+			crel := childRel(e.Name)
+			if isOrynRel(crel) {
+				return true
+			}
+			lc, err := b.lower.fs.Inode(e.Ino)
+			if err != nil || lc.IsWhiteout() {
+				return true
+			}
+			if b.put(crel, b.lower, lc) && lc.IsDir() {
+				subdirs = append(subdirs, ovlPending{lower: lc.Ino, rel: crel, depth: p.depth + 1})
+			}
+			return !b.stop
+		})
+		if err := b.ctx.Err(); err != nil {
 			return err
 		}
+	}
+	if b.stop || p.depth+1 > fcOvlMaxDepth {
+		return nil
+	}
+	for _, s := range subdirs {
+		if !b.charge(len(s.rel) + fcPendingCost) {
+			return nil
+		}
+		b.queue = append(b.queue, s)
 	}
 	return nil
 }
@@ -524,17 +689,20 @@ func inoOf(in *ext4ro.Inode) uint32 {
 	return in.Ino
 }
 
-// put 把 inode 转为索引条目放到 rel，返回是否放入（符号链接读不出时跳过；条目达到上限时置 stop）。
+// put 把 inode 转为索引条目放到 rel，返回是否放入（符号链接读不出时跳过；条目达到上限或预算用尽时置 stop）。
 func (b *ovlBuild) put(rel string, l ovlLayer, in *ext4ro.Inode) bool {
+	if !b.charge(len(path.Base(rel)) + fcNodeCost) {
+		return false
+	}
 	n := &fsNode{mode: int(in.Mode & 0o777), mtime: in.Mtime}
 	switch {
 	case in.IsDir():
 		n.typ, n.children = apigen.FsEntryTypeDir, map[string]*fsNode{}
 	case in.IsRegular():
-		n.typ, n.size, n.ref = apigen.FsEntryTypeFile, in.Size, fcFileRef{img: l.img, ino: in.Ino, gen: b.gen}
+		n.typ, n.size, n.ref = apigen.FsEntryTypeFile, in.Size, fcFileRef{img: l.img, ino: in.Ino, gen: b.gen, journal: l.journal}
 	case in.IsSymlink():
 		target, err := l.fs.Readlink(in)
-		if err != nil {
+		if err != nil || !b.charge(len(target)) {
 			return false
 		}
 		n.typ, n.target, n.size = apigen.FsEntryTypeSymlink, target, int64(len(target))

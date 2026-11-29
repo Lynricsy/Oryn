@@ -71,7 +71,32 @@ var (
 	offlineIndexTimeout = 10 * time.Minute
 	// offlineIndexWait 是请求触发建索引后最多等待它完成的时长；仍未完成则回 503 offline_indexing。
 	offlineIndexWait = 2 * time.Second
+	// offlineIndexMaxPending 是同时存在的未完成建索引（排队 + 正在建）上限：建立本身全局只跑一个，
+	// 但每个 orb 的首个请求都会排一份；超出时新请求直接回 503 offline_indexing，等已有的建完再来。
+	offlineIndexMaxPending = 8
 )
+
+// errOfflineBudget：建索引读取的字节数超出预算（见 budgetReader）。
+var errOfflineBudget = errors.New("offline index read budget exhausted")
+
+// budgetReader 在读满 left 字节后返回 errOfflineBudget：不可 seek 的 tar 流只能读过并丢弃前一条目的内容才拿到下一个头，
+// 单个大文件也会被整份读一遍，所以限制的是读取总量而不是条目数。
+type budgetReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (b *budgetReader) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		return 0, errOfflineBudget
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.r.Read(p)
+	b.left -= int64(n)
+	return n, err
+}
 
 // ---- 错误与应答 ----
 
@@ -240,13 +265,18 @@ func tarRel(name string) (string, bool) {
 func isOrynRel(rel string) bool { return rel == ".oryn" || strings.HasPrefix(rel, ".oryn/") }
 
 // buildIndex 读取 tar 流（只读头部、丢弃内容）建立索引；scanned 每处理一个条目回调一次（进度）。
-// 条目数达到 offlineIndexMaxEntries 时停止读取并标记 truncated（调用方负责结束产生 tar 流的进程）。
+// 条目数达到 offlineIndexMaxEntries、或 r 报告读取预算用尽（errOfflineBudget）时停止读取并标记 truncated
+// （调用方负责结束产生 tar 流的进程）。
 func buildIndex(r io.Reader, scanned func(n int)) (*fsIndex, error) {
 	ix := &fsIndex{root: newDirNode()}
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			return ix, nil
+		}
+		if errors.Is(err, errOfflineBudget) {
+			ix.truncated = true
 			return ix, nil
 		}
 		if err != nil {
@@ -536,6 +566,7 @@ func (ix *fsIndex) roots(workdirs []string) apigen.FsRoots {
 }
 
 // list 列出目录（跟随符号链接）：目录在前、按名不分大小写排序，至多 offlineListMax 条；索引被截断时 truncated 恒为 true。
+// 超宽目录只用大小为 offlineListMax 的堆保留排在最前的条目，只为它们构造 FsEntry，不先把整个目录转成条目再排序截断。
 func (ix *fsIndex) list(p string) (apigen.FsListing, error) {
 	abs, err := userPath(p)
 	if err != nil {
@@ -548,32 +579,69 @@ func (ix *fsIndex) list(p string) (apigen.FsListing, error) {
 	if n.typ != apigen.FsEntryTypeDir {
 		return apigen.FsListing{}, fsErrf(http.StatusConflict, "not_a_directory", "%s is not a directory", abs)
 	}
-	entries := make([]apigen.FsEntry, 0, min(len(n.children), offlineListMax))
+	h := make(listHeap, 0, min(len(n.children), offlineListMax))
 	for name, c := range n.children {
-		entries = append(entries, ix.entry(path.Join(abs, name), c))
-	}
-	slices.SortFunc(entries, func(a, b apigen.FsEntry) int {
-		if da, db := isDirLike(a), isDirLike(b); da != db {
-			if da {
-				return -1
-			}
-			return 1
+		k := listKey{dir: ix.dirLike(path.Join(abs, name), c), lower: strings.ToLower(name), name: name, n: c}
+		switch {
+		case len(h) < offlineListMax:
+			heap.Push(&h, k)
+		case cmpListKey(k, h[0]) < 0:
+			h[0] = k
+			heap.Fix(&h, 0)
 		}
-		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-	res := apigen.FsListing{Path: abs, Entries: entries, Truncated: ix.truncated}
-	if len(entries) > offlineListMax {
-		res.Entries, res.Truncated = entries[:offlineListMax], true
 	}
-	return res, nil
+	slices.SortFunc(h, cmpListKey)
+	entries := make([]apigen.FsEntry, 0, len(h))
+	for _, k := range h {
+		entries = append(entries, ix.entry(path.Join(abs, k.name), k.n))
+	}
+	return apigen.FsListing{Path: abs, Entries: entries, Truncated: ix.truncated || len(n.children) > offlineListMax}, nil
 }
 
-// isDirLike：目录或指向目录的符号链接（排序时排在前面）。
-func isDirLike(e apigen.FsEntry) bool {
-	return e.Type == apigen.FsEntryTypeDir || (e.TargetType != nil && *e.TargetType == apigen.FsEntryTargetTypeDir)
+// dirLike：目录或解析后指向目录的符号链接（排序时排在前面；与 entry 的 targetType 判断一致）。
+func (ix *fsIndex) dirLike(abs string, n *fsNode) bool {
+	switch n.typ {
+	case apigen.FsEntryTypeDir:
+		return true
+	case apigen.FsEntryTypeSymlink:
+		_, tn, err := ix.eval(abs)
+		return err == nil && tn.typ == apigen.FsEntryTypeDir
+	}
+	return false
+}
+
+// listKey 是列表排序键：目录在前，再按名不分大小写，最后按原名。
+type listKey struct {
+	dir         bool
+	lower, name string
+	n           *fsNode
+}
+
+func cmpListKey(a, b listKey) int {
+	if a.dir != b.dir {
+		if a.dir {
+			return -1
+		}
+		return 1
+	}
+	if c := strings.Compare(a.lower, b.lower); c != 0 {
+		return c
+	}
+	return strings.Compare(a.name, b.name)
+}
+
+// listHeap 是按 cmpListKey 的大顶堆：堆顶是目前保留的条目里排得最靠后的一个。
+type listHeap []listKey
+
+func (h listHeap) Len() int           { return len(h) }
+func (h listHeap) Less(i, j int) bool { return cmpListKey(h[i], h[j]) > 0 }
+func (h listHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *listHeap) Push(x any)        { *h = append(*h, x.(listKey)) }
+func (h *listHeap) Pop() any {
+	old := *h
+	x := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return x
 }
 
 // stat 返回 Lstat 语义的条目；sniff 非空时是需要读取前缀补 mime / text 的真实文件路径（普通文件或指向普通文件的链接）。
@@ -694,7 +762,8 @@ type fsBuild struct {
 	at  time.Time
 }
 
-// indexCache 按 orb 缓存索引：同一 orb 单飞，全局同时只建一个，LRU 保留 offlineIndexCacheSize 份，失败缓存 offlineIndexErrTTL。零值可用。
+// indexCache 按 orb 缓存索引：同一 orb 单飞，全局同时只建一个、未完成的至多 offlineIndexMaxPending 份，
+// LRU 保留 offlineIndexCacheSize 份，失败缓存 offlineIndexErrTTL。零值可用。
 type indexCache struct {
 	mu     sync.Mutex
 	builds map[string]*fsBuild
@@ -709,7 +778,10 @@ type buildFunc func(ctx context.Context, scanned *atomic.Int64) (*fsIndex, error
 // get 取 orb（缓存键 key）的索引：就绪 → 返回；失败（未过期）→ 返回错误；否则启动 / 等待后台建立，
 // 至多等 offlineIndexWait，仍未完成 → 503 offline_indexing。后台建立受 life 约束，不随 ctx 结束。
 func (c *indexCache) get(ctx, life context.Context, orbID, key string, build buildFunc) (*fsIndex, error) {
-	b := c.acquire(life, orbID, key, build)
+	b, err := c.acquire(life, orbID, key, build)
+	if err != nil {
+		return nil, err
+	}
 	t := time.NewTimer(offlineIndexWait)
 	defer t.Stop()
 	select {
@@ -726,18 +798,30 @@ func (c *indexCache) get(ctx, life context.Context, orbID, key string, build bui
 }
 
 // acquire 返回 orb 当前可用的 fsBuild（键不符或失败已过期时重新启动一次）。
-func (c *indexCache) acquire(life context.Context, orbID, key string, build buildFunc) *fsBuild {
+// 需要新建、而其它 orb 未完成的建立已达 offlineIndexMaxPending 时回 503 offline_indexing（不排队）。
+func (c *indexCache) acquire(life context.Context, orbID, key string, build buildFunc) (*fsBuild, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.builds == nil {
 		c.builds, c.sem = map[string]*fsBuild{}, make(chan struct{}, 1)
 	}
-	c.touch(orbID)
-	if b := c.builds[orbID]; b != nil {
-		if b.key == key && !(b.finished() && b.err != nil && time.Since(b.at) > offlineIndexErrTTL) {
-			return b
+	old := c.builds[orbID]
+	if old != nil && old.key == key && !(old.finished() && old.err != nil && time.Since(old.at) > offlineIndexErrTTL) {
+		c.touch(orbID)
+		return old, nil
+	}
+	pending := 0
+	for id, b := range c.builds {
+		if id != orbID && !b.finished() {
+			pending++
 		}
-		b.cancel() // 容器已变（或失败已过期）：放弃旧的
+	}
+	if pending >= offlineIndexMaxPending {
+		return nil, fsErrf(http.StatusServiceUnavailable, "offline_indexing", "%d other offline indexes in progress; retry later", pending)
+	}
+	c.touch(orbID)
+	if old != nil {
+		old.cancel() // 容器已变（或失败已过期）：放弃旧的
 	}
 	bctx, cancel := context.WithTimeout(life, offlineIndexTimeout)
 	b := &fsBuild{key: key, done: make(chan struct{}), cancel: cancel}
@@ -760,7 +844,7 @@ func (c *indexCache) acquire(life context.Context, orbID, key string, build buil
 		b.at = time.Now()
 	}()
 	c.evict()
-	return b
+	return b, nil
 }
 
 func (b *fsBuild) finished() bool {

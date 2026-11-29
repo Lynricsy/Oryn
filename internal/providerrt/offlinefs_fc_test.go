@@ -3,6 +3,7 @@ package providerrt
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -164,6 +165,68 @@ func TestOverlayIndexHomeWhitedOut(t *testing.T) {
 	l, err := ix.list("~")
 	require.NoError(t, err)
 	assert.Empty(t, l.Entries)
+}
+
+// setTestVar 在测试期间替换可调参数。
+func setTestVar[T any](t *testing.T, p *T, v T) {
+	t.Helper()
+	old := *p
+	*p = v
+	t.Cleanup(func() { *p = old })
+}
+
+// 超宽目录：合并预算（原始目录项、目录块、估算内存）任何一项用尽都在预算内停下，索引标为不完整，
+// 浅层条目照常可见；取消后不再读盘、整次建立失败。
+func TestOverlayIndexBudget(t *testing.T) {
+	dir := t.TempDir()
+	lower, upper := filepath.Join(dir, "lower"), filepath.Join(dir, "upper")
+	const wide = 3000
+	files := map[string]string{"home/user/a.txt": "a"}
+	for i := range wide {
+		files[fmt.Sprintf("home/user/wide/f%05d", i)] = ""
+	}
+	writeTree(t, lower, files)
+	require.NoError(t, os.MkdirAll(upper, 0o755))
+	lowerImg, upperImg := filepath.Join(dir, "l.ext4"), filepath.Join(dir, "u.ext4")
+	mkExt4(t, lower, lowerImg)
+	mkExt4(t, upper, upperImg)
+	build := func(ctx context.Context) (*fsIndex, error) {
+		return buildOverlayIndex(ctx, lowerImg, upperImg, nil, nil)
+	}
+
+	full, err := build(context.Background())
+	require.NoError(t, err)
+	assert.False(t, full.truncated)
+	assert.Equal(t, wide+2, full.count)
+
+	check := func(t *testing.T, maxCount int) {
+		t.Helper()
+		ix, err := build(context.Background())
+		require.NoError(t, err)
+		assert.True(t, ix.truncated)
+		assert.LessOrEqual(t, ix.count, maxCount)
+		n, _ := ix.lookup("/home/user/a.txt")
+		assert.NotNil(t, n, "广度优先：浅层条目先进索引")
+	}
+	t.Run("raw-entries", func(t *testing.T) {
+		setTestVar(t, &offlineFCMaxRawEntries, 500)
+		check(t, 500)
+	})
+	t.Run("dir-blocks", func(t *testing.T) {
+		setTestVar(t, &offlineFCMaxDirBlocks, 8)
+		check(t, wide/2)
+	})
+	t.Run("memory", func(t *testing.T) {
+		setTestVar(t, &offlineFCMaxBytes, 64<<10)
+		check(t, (64<<10)/fcNodeCost)
+	})
+	t.Run("cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		ix, err := build(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Nil(t, ix)
+	})
 }
 
 // fcOfflineFixture 建一台带 overlay 两层镜像的「已停机」VM。

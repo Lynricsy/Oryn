@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -295,6 +297,168 @@ func TestOfflineIndexTarNames(t *testing.T) {
 
 	_, err = buildIndex(strings.NewReader(strings.Repeat("x", 1024)), nil)
 	assert.Error(t, err, "损坏的 tar 流")
+}
+
+// countReader 记录从底层读出的字节数。
+type countReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// 读取字节预算：单个大文件不会为了跳过它被整份读完，读满预算即停、索引标为不完整。
+func TestOfflineIndexByteBudget(t *testing.T) {
+	big := strings.Repeat("x", 1<<20)
+	raw := makeTar(t,
+		tarEntry{name: "user/", typ: tar.TypeDir},
+		tarEntry{name: "user/a.txt", typ: tar.TypeReg, body: "a"},
+		tarEntry{name: "user/big.bin", typ: tar.TypeReg, body: big},
+		tarEntry{name: "user/after.txt", typ: tar.TypeReg, body: "after"},
+	)
+	const budget = 64 << 10
+	cr := &countReader{r: bytes.NewReader(raw)}
+	ix, err := buildIndex(&budgetReader{r: cr, left: budget}, nil)
+	require.NoError(t, err)
+	assert.True(t, ix.truncated)
+	assert.LessOrEqual(t, cr.n, int64(budget), "底层读取不超过预算")
+	n, _ := ix.lookup("/home/user/big.bin")
+	assert.NotNil(t, n, "预算内读到的条目照常入索引")
+	n, _ = ix.lookup("/home/user/after.txt")
+	assert.Nil(t, n)
+
+	ix, err = buildIndex(&budgetReader{r: bytes.NewReader(raw), left: int64(len(raw))}, nil)
+	require.NoError(t, err)
+	assert.False(t, ix.truncated, "预算足够时完整")
+}
+
+// 超宽目录：只保留排序后的前 offlineListMax 项，结果与全量排序后截断一致。
+func TestOfflineIndexListTopN(t *testing.T) {
+	ix := &fsIndex{root: newDirNode()}
+	total := offlineListMax + 1500
+	var want []string
+	var dirs, files []string
+	for i := range total {
+		name := fmt.Sprintf("%c%05d", "aBcD"[i%4], (i*7919)%total)
+		n := &fsNode{typ: apigen.FsEntryTypeFile}
+		if i%5 == 0 {
+			n = newDirNode()
+			dirs = append(dirs, name)
+		} else {
+			files = append(files, name)
+		}
+		require.True(t, ix.put(name, n))
+	}
+	byKey := func(a, b string) int {
+		if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	}
+	slices.SortFunc(dirs, byKey)
+	slices.SortFunc(files, byKey)
+	want = append(append(want, dirs...), files...)[:offlineListMax]
+
+	res, err := ix.list("~")
+	require.NoError(t, err)
+	assert.True(t, res.Truncated)
+	got := make([]string, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		got = append(got, e.Name)
+	}
+	assert.Equal(t, want, got)
+}
+
+// 排队上限：其它 orb 未完成的建立达到上限时，新 orb 直接 503，已有 orb 的请求照常取自己的建立。
+func TestOfflineIndexPendingCap(t *testing.T) {
+	setTestVar(t, &offlineIndexMaxPending, 2)
+	setTestVar(t, &offlineIndexWait, 20*time.Millisecond)
+	ctx := context.Background()
+	var c indexCache
+	release := make(chan struct{})
+	var calls atomic.Int32
+	slow := func(bctx context.Context, _ *atomic.Int64) (*fsIndex, error) {
+		calls.Add(1)
+		select {
+		case <-release:
+		case <-bctx.Done():
+			return nil, bctx.Err()
+		}
+		return &fsIndex{root: newDirNode()}, nil
+	}
+	for _, orb := range []string{"orb-1", "orb-2"} {
+		_, err := c.get(ctx, ctx, orb, "k", slow)
+		assertFsErr(t, err, http.StatusServiceUnavailable, "offline_indexing")
+	}
+	_, err := c.get(ctx, ctx, "orb-3", "k", slow)
+	assertFsErr(t, err, http.StatusServiceUnavailable, "offline_indexing")
+	assert.Contains(t, err.Error(), "other offline indexes in progress")
+	c.mu.Lock()
+	_, queued := c.builds["orb-3"]
+	c.mu.Unlock()
+	assert.False(t, queued, "超出上限的请求不排队")
+
+	_, err = c.get(ctx, ctx, "orb-1", "k", slow)
+	assertFsErr(t, err, http.StatusServiceUnavailable, "offline_indexing")
+	assert.Contains(t, err.Error(), "entries scanned", "已有 orb 仍取自己的建立")
+
+	close(release)
+	require.Eventually(t, func() bool { _, err := c.get(ctx, ctx, "orb-3", "k", slow); return err == nil }, 5*time.Second, 10*time.Millisecond)
+	assert.EqualValues(t, 3, calls.Load())
+}
+
+// 经假 docker：冷索引读满字节预算即结束 docker cp、列表标为不完整；Range 起点超出丢弃预算时 416，且不启动 docker cp。
+func TestOfflineFsDockerBudgets(t *testing.T) {
+	d, dir := fakeOfflineDocker(t)
+	write := func(name string, b []byte) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o644)) }
+	write("inspect.orb-x", []byte("cid1 exited 2026-11-16T00:00:00Z\n"))
+	write("cp/_home_user", makeTar(t,
+		tarEntry{name: "user/", typ: tar.TypeDir},
+		tarEntry{name: "user/b.txt", typ: tar.TypeReg, body: "hello world"},
+		tarEntry{name: "user/big.bin", typ: tar.TypeReg, body: strings.Repeat("x", 256<<10)},
+		tarEntry{name: "user/after.txt", typ: tar.TypeReg, body: "after"},
+	))
+	write("cp/_home_user_b.txt", makeTar(t, tarEntry{name: "b.txt", typ: tar.TypeReg, body: "hello world"}))
+	setTestVar(t, &offlineDockerIndexMaxBytes, 16<<10)
+	setTestVar(t, &offlineReadMaxSkip, 4)
+	ctx := context.Background()
+	do := func(op apigen.ProviderFsRequestOp, p, rng string) (int, http.Header, string) {
+		req := apigen.ProviderFsRequest{ID: "r1", OrbID: "orb-x", Op: op, Path: &p}
+		if rng != "" {
+			req.Range = &rng
+		}
+		return readReply(t, d.OfflineFS(ctx, ctx, req))
+	}
+	cpCount := func(p string) int {
+		b, _ := os.ReadFile(filepath.Join(dir, "log"))
+		return strings.Count(string(b), "cp orb-x:"+p+" -")
+	}
+
+	st, _, body := do(apigen.List, "~", "")
+	require.Equal(t, http.StatusOK, st, body)
+	var listing apigen.FsListing
+	require.NoError(t, json.Unmarshal([]byte(body), &listing))
+	assert.True(t, listing.Truncated)
+	var names []string
+	for _, e := range listing.Entries {
+		names = append(names, e.Name)
+	}
+	assert.Equal(t, []string{"b.txt", "big.bin"}, names, "预算之后的条目不入索引")
+
+	st, h, body := do(apigen.Read, "~/b.txt", "bytes=6-")
+	assert.Equal(t, http.StatusRequestedRangeNotSatisfiable, st)
+	assert.Equal(t, "bytes */11", h.Get("Content-Range"))
+	assert.Contains(t, body, `"range_not_satisfiable"`)
+	assert.Equal(t, 0, cpCount("/home/user/b.txt"), "按索引里的大小提前拒绝")
+
+	st, _, body = do(apigen.Read, "~/b.txt", "bytes=2-")
+	require.Equal(t, http.StatusPartialContent, st, body)
+	assert.Equal(t, "llo world", body)
+	assert.Equal(t, 1, cpCount("/home/user"), "不完整索引照常缓存")
 }
 
 func TestOfflineParseRange(t *testing.T) {
