@@ -141,4 +141,39 @@ describe("CollectionsPage", () => {
 			alwaysApply: true,
 		});
 	});
+
+	it("只改正文保存：含逗号的花括号 glob 原样保留，不被按逗号拆开", async () => {
+		home.files["rules/style.mdc"] =
+			"---\nglobs: ['src/**/*.{ts,tsx}']\n---\n用 tab 缩进\n";
+		renderPage(<CollectionsPage />);
+		fireEvent.click(await screen.findByRole("button", { name: "编辑 style" }));
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.change(
+			await within(dialog).findByLabelText("editor:rules/style.mdc"),
+			{ target: { value: "用两个空格缩进\n" } },
+		);
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(home.puts).toHaveLength(1));
+		const parsed = parseFrontmatter(home.puts[0]?.body ?? "");
+		expect(parsed.body).toBe("用两个空格缩进\n");
+		expect(parsed.data.globs).toEqual(["src/**/*.{ts,tsx}"]);
+	});
+
+	it("编辑 globs：花括号 / 方括号内的逗号不作分隔", async () => {
+		home.files["rules/style.mdc"] =
+			"---\nglobs: ['src/**/*.{ts,tsx}']\n---\n用 tab 缩进\n";
+		renderPage(<CollectionsPage />);
+		fireEvent.click(await screen.findByRole("button", { name: "编辑 style" }));
+		const dialog = await screen.findByRole("dialog");
+		const globs = within(dialog).getByLabelText(/^文件匹配/);
+		fireEvent.change(globs, {
+			target: { value: "src/**/*.{ts,tsx}, docs/[a,b]*.md" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(home.puts).toHaveLength(1));
+		expect(parseFrontmatter(home.puts[0]?.body ?? "").data.globs).toEqual([
+			"src/**/*.{ts,tsx}",
+			"docs/[a,b]*.md",
+		]);
+	});
 });

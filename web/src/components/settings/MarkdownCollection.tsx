@@ -424,15 +424,38 @@ function formValue(spec: FieldSpec, v: unknown): string | boolean {
 	return typeof v === "string" ? v : v == null ? "" : String(v);
 }
 
-/** 表单值写回 frontmatter：空值删除键，`list` 按逗号拆成列表，`bool` 只在为真时写 `true`。 */
+/** 按顶层逗号拆列表：花括号 / 方括号内的逗号属于单个模式（如 `*.{ts,tsx}`），不作分隔。 */
+function splitList(s: string): string[] {
+	const out: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < s.length; i++) {
+		const c = s[i];
+		if (c === "{" || c === "[") depth++;
+		else if ((c === "}" || c === "]") && depth > 0) depth--;
+		else if (c === "," && depth === 0) {
+			out.push(s.slice(start, i));
+			start = i + 1;
+		}
+	}
+	out.push(s.slice(start));
+	return out.map((x) => x.trim()).filter(Boolean);
+}
+
+/**
+ * 表单值写回 frontmatter：与打开时相同的字段保留原值（含原类型）不重写；
+ * 改过的字段空值删除键，`list` 按顶层逗号拆成列表，`bool` 只在为真时写 `true`。
+ */
 function applyFields(
 	data: Record<string, unknown>,
 	fields: readonly FieldSpec[],
 	values: FormValues,
+	initial: FormValues,
 ): Record<string, unknown> {
 	const out = { ...data };
 	for (const f of fields) {
 		const v = values[f.key];
+		if (v === initial[f.key]) continue;
 		if (f.kind === "bool") {
 			if (v === true) out[f.key] = true;
 			else delete out[f.key];
@@ -443,13 +466,7 @@ function applyFields(
 			delete out[f.key];
 			continue;
 		}
-		out[f.key] =
-			f.kind === "list"
-				? s
-						.split(",")
-						.map((x) => x.trim())
-						.filter(Boolean)
-				: s;
+		out[f.key] = f.kind === "list" ? splitList(s) : s;
 	}
 	return out;
 }
@@ -490,11 +507,12 @@ function EntryDialog({
 		[entry, base, layout, nameFromFile],
 	);
 	const [name, setName] = useState(original?.name ?? "");
-	const [values, setValues] = useState<FormValues>(() =>
+	const [initial] = useState<FormValues>(() =>
 		Object.fromEntries(
 			fields.map((f) => [f.key, formValue(f, original?.data[f.key])]),
 		),
 	);
+	const [values, setValues] = useState<FormValues>(initial);
 	const [body, setBody] = useState(original?.body ?? "");
 	/** frontmatter 坏了：整份原文编辑 */
 	const [raw, setRaw] = useState(original?.error ? (base ?? "") : null);
@@ -539,7 +557,12 @@ function EntryDialog({
 			const head: Record<string, unknown> =
 				creating && layout === "dir-skill" ? { name: trimmed } : {};
 			out = stringifyFrontmatter(
-				applyFields({ ...head, ...(original?.data ?? {}) }, fields, values),
+				applyFields(
+					{ ...head, ...(original?.data ?? {}) },
+					fields,
+					values,
+					initial,
+				),
 				body,
 			);
 		}
