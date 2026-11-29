@@ -542,3 +542,66 @@ describe("service worker：通知上的作答按钮", () => {
 		});
 	});
 });
+
+// F09-02：同 tag 的通知按载荷 ts（通知创建时间）排序；更旧的投递迟到（服务端重试）时不替换已显示的更新的通知。
+describe("service worker：同 tag 迟到的旧通知", () => {
+	const SAFARI_UA =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+	const pushOf = (p: Record<string, unknown>) => ({ data: { json: () => p } });
+	const newer = pushOf({
+		v: 1,
+		id: "ntf_B",
+		kind: "input",
+		title: "t",
+		body: "选 A 还是 B？",
+		url: "/t/T-1",
+		tag: "oryn-T1",
+		ts: 1_800_000_003_000,
+		actions: [
+			{ i: 0, label: "A" },
+			{ i: 1, label: "B" },
+		],
+	});
+	const older = pushOf({
+		v: 1,
+		id: "ntf_A",
+		kind: "done",
+		title: "t",
+		body: "完成了",
+		url: "/t/T-1",
+		tag: "oryn-T1",
+		ts: 1_800_000_000_000,
+	});
+
+	it("旧 done 重试后到：不覆盖更新的 input 及其按钮", async () => {
+		const w = loadWorker({ live: true });
+		await w.dispatch("push", newer);
+		await w.dispatch("push", older);
+		const shown = w.center.get("oryn-T1");
+		expect(shown).toMatchObject({
+			body: "选 A 还是 B？",
+			data: { id: "ntf_B", ts: 1_800_000_003_000 },
+		});
+		expect(shown).toHaveProperty("actions");
+		expect(w.self.registration.showNotification).toHaveBeenCalledTimes(1);
+	});
+
+	it("Safari 每次推送都要显示：静默重显更新的那条，不换成旧的", async () => {
+		const w = loadWorker({ live: true, userAgent: SAFARI_UA });
+		await w.dispatch("push", newer);
+		await w.dispatch("push", older);
+		expect(w.self.registration.showNotification).toHaveBeenCalledTimes(2);
+		expect(w.center.get("oryn-T1")).toMatchObject({
+			body: "选 A 还是 B？",
+			data: { id: "ntf_B" },
+			silent: true,
+		});
+	});
+
+	it("更新的通知后到：照常替换", async () => {
+		const w = loadWorker({ live: true });
+		await w.dispatch("push", older);
+		await w.dispatch("push", newer);
+		expect(w.center.get("oryn-T1")).toMatchObject({ data: { id: "ntf_B" } });
+	});
+});

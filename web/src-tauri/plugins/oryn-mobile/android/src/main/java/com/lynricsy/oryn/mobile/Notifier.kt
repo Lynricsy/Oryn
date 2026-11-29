@@ -26,6 +26,8 @@ object Notifier {
   private const val NOTIFY_ID = 1
   /** 通知 extras 里记下的通知 id：撤回时只撤同一 id 的那条。 */
   private const val EXTRA_ID = "com.lynricsy.oryn.mobile.NOTIFICATION_ID"
+  /** 通知 extras 里记下的通知创建时间（载荷 `ts`）：同 tag 迟到的更旧通知不替换它，见 [newerShown]。 */
+  private const val EXTRA_TS = "com.lynricsy.oryn.mobile.NOTIFICATION_TS"
   /** 「已作答」短暂显示后自动消失。 */
   private const val ANSWERED_TIMEOUT_MS = 4_000L
 
@@ -108,6 +110,10 @@ object Notifier {
       EventLog.log(context, "notify.blocked", mapOf("id" to model.id))
       return "permission"
     }
+    if (newerShown(context, model)) {
+      EventLog.log(context, "notify.stale", mapOf("id" to model.id, "tag" to model.tag))
+      return null
+    }
     if (!show(context, model, lang, null)) return "permission"
     EventLog.log(context, "notify.posted", mapOf("id" to model.id, "tag" to model.tag, "path" to model.path))
     return null
@@ -133,6 +139,18 @@ object Notifier {
     return nm.activeNotifications
       .firstOrNull { it.tag == tag && it.id == NOTIFY_ID }
       ?.notification?.extras?.getString(EXTRA_ID)
+  }
+
+  /**
+   * `tag` 上是否显示着比 [model] 更新（载荷 `ts` 更大）的通知：服务端失败重试的旧投递可能晚于同一线程的新通知到达，
+   * 不能替换新通知（及其作答按钮）。没有 `ts` 时不比较。
+   */
+  private fun newerShown(context: Context, model: PushPayload.Model): Boolean {
+    if (model.timestamp <= 0L) return false
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+    return nm.activeNotifications.any {
+      it.tag == model.tag && it.id == NOTIFY_ID && it.notification.extras.getLong(EXTRA_TS, 0L) > model.timestamp
+    }
   }
 
   /**
@@ -205,7 +223,10 @@ object Notifier {
       .setSilent(state != null)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setContentIntent(pending)
-      .addExtras(Bundle().apply { putString(EXTRA_ID, model.id) })
+      .addExtras(Bundle().apply {
+        putString(EXTRA_ID, model.id)
+        putLong(EXTRA_TS, model.timestamp)
+      })
     if (shortcutId != null) builder.setShortcutId(shortcutId)
     if (state == State.ANSWERED) builder.setTimeoutAfter(ANSWERED_TIMEOUT_MS)
     if (state == null || state == State.RETRY) {

@@ -78,19 +78,30 @@ function actionsOf(d) {
 }
 
 /**
- * 系统通知的选项。`data` 记下通知 id 与按钮，作答失败时据此恢复；`state` 非空 = 已作答 / 已在别处作答 / 失败后的替换版。
+ * 系统通知的选项。`data` 记下通知 id 与按钮，作答失败时据此恢复；`state` 非空 = 已作答 / 已在别处作答 / 失败后的替换版；
+ * `ts` 是载荷里的通知创建时间，同 tag 迟到的更旧通知据此不替换（见 [newerShown]）。
  */
-function notificationOptions({ body, tag, url, id, actions, state }) {
+function notificationOptions({ body, tag, url, id, actions, state, ts }) {
 	const opts = {
 		body,
 		tag,
-		data: { url, id, actions, state },
+		data: { url, id, actions, state, ts },
 		icon: ICON,
 		badge: ICON,
 	};
 	if (actions.length > 0) opts.actions = actions;
 	if (state) opts.silent = true;
 	return opts;
+}
+
+/**
+ * 同 tag 上显示着的、比载荷更新（`data.ts` 更大）的通知；没有时为 undefined。服务端失败重试的旧投递可能晚于
+ * 同一线程的新通知到达，不能让它替换新通知（及其作答按钮）。载荷没有 `ts` 时不比较。
+ */
+async function newerShown(d) {
+	if (typeof d.tag !== "string" || !Number.isFinite(d.ts)) return undefined;
+	const shown = await self.registration.getNotifications({ tag: d.tag });
+	return shown.find((n) => Number.isFinite(n.data?.ts) && n.data.ts > d.ts);
 }
 
 /**
@@ -122,6 +133,7 @@ async function withdraw(d) {
 				id: d.id,
 				actions: [],
 				state: "elsewhere",
+				ts: n.data.ts,
 			}),
 		);
 	}
@@ -168,6 +180,7 @@ async function answer(n, action) {
 			// 失败时保留按钮可重试；点通知本身仍打开线程
 			actions: failed && Array.isArray(data.actions) ? data.actions : [],
 			state: result,
+			ts: data.ts,
 		}),
 	);
 }
@@ -230,6 +243,26 @@ self.addEventListener("push", (event) => {
 				const apps = await appWindows(windows.filter((w) => w.focused));
 				if (apps.some((x) => x.reply.toasts === true)) return;
 			}
+			const newer = await newerShown(d);
+			if (newer) {
+				// 不弹旧的；Safari 要求每次推送都显示通知（否则吊销订阅），静默重显更新的那条
+				if (SAFARI.test(self.navigator.userAgent)) {
+					const opts = notificationOptions({
+						body: newer.body ?? "",
+						tag: d.tag,
+						url: newer.data.url ?? "/",
+						id: newer.data.id,
+						actions: Array.isArray(newer.data.actions)
+							? newer.data.actions
+							: [],
+						state: newer.data.state,
+						ts: newer.data.ts,
+					});
+					opts.silent = true;
+					await self.registration.showNotification(newer.title, opts);
+				}
+				return;
+			}
 			await self.registration.showNotification(
 				d.title || "Oryn",
 				notificationOptions({
@@ -238,6 +271,7 @@ self.addEventListener("push", (event) => {
 					url: d.url ?? "/",
 					id: typeof d.id === "string" ? d.id : undefined,
 					actions: actionsOf(d),
+					ts: Number.isFinite(d.ts) ? d.ts : undefined,
 				}),
 			);
 		})(),
