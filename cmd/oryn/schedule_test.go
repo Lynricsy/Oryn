@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,11 +82,61 @@ func TestScheduleAddRequestBody(t *testing.T) {
 	assert.Len(t, f.requests(), n, "参数错误时不发请求")
 }
 
+// hookReader 第一次被读时先执行 hook（模拟 CLI 读完定义、等 stdin 期间另一端改了定时）。
+type hookReader struct {
+	hook func()
+	r    io.Reader
+	done bool
+}
+
+func (h *hookReader) Read(p []byte) (int, error) {
+	if !h.done {
+		h.done = true
+		h.hook()
+	}
+	return h.r.Read(p)
+}
+
+// CL1-13：update 是先 GET 再整份 PUT；PUT 须带读到的 rev 作 ifRev。CLI 等 stdin 时另一端暂停了定时（rev 1 → 2），
+// 服务端据 ifRev 回 409 schedule_conflict，而不是用旧的 enabled=true 把已暂停的定时重新启用。
+func TestScheduleUpdateSendsIfRev(t *testing.T) {
+	f := newFakeAPI(t)
+	f.json("GET /api/v1/schedules/sch_1", 200, apigen.Schedule{ID: "sch_1", Mode: apigen.ScheduleModeThread, Kind: apigen.ScheduleKindEvery,
+		Every: new("1h0m0s"), ThreadID: new("T-1"), Timezone: "UTC", Prompt: "old", Enabled: true, Rev: 1})
+	var rev atomic.Int64
+	rev.Store(1)
+	f.mu.Lock()
+	// 照服务端 updateLocked 的版本检查：ifRev 缺省不检查，给出且与当前 rev 不符回 409
+	f.routes["PUT /api/v1/schedules/sch_1"] = func(w http.ResponseWriter, body []byte) {
+		var in apigen.ScheduleInput
+		_ = json.Unmarshal(body, &in)
+		w.Header().Set("Content-Type", "application/json")
+		if in.IfRev != nil && *in.IfRev != rev.Load() {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"code":"schedule_conflict","message":"the schedule changed since it was loaded (rev 2)"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(apigen.Schedule{ID: "sch_1", Prompt: in.Prompt, Enabled: *in.Enabled, Rev: rev.Add(1)})
+	}
+	f.mu.Unlock()
+
+	stdin := &hookReader{r: strings.NewReader("new prompt\n"), hook: func() { rev.Store(2) }}
+	_, err := scheduleUpdate(context.Background(), f.client(), "sch_1", scheduleFlags{promptFile: "-"}, changedSet("prompt-file"), stdin, &bytes.Buffer{})
+	var ae *apiError
+	require.ErrorAs(t, err, &ae, "期间定时已被暂停，PUT 应带 ifRev 并得到冲突，而不是重新启用它")
+	assert.Equal(t, "schedule_conflict", ae.Code)
+	reqs := f.requests()
+	var body apigen.ScheduleInput
+	require.NoError(t, json.Unmarshal(reqs[len(reqs)-1].Body, &body))
+	require.NotNil(t, body.IfRev)
+	assert.Equal(t, int64(1), *body.IfRev, "ifRev 取 GET 读到的 rev")
+}
+
 func TestScheduleUpdateMergesAndRefs(t *testing.T) {
 	f := newFakeAPI(t)
 	cur := apigen.Schedule{ID: "sch_9", Mode: apigen.ScheduleModeNewThread, Name: "tick", Kind: apigen.ScheduleKindEvery, Every: new("1m0s"),
 		Timezone: "Asia/Shanghai", Prompt: "p", Enabled: false, ProjectID: new("prj_A"), Overlap: apigen.ScheduleOverlapSkip, KeepLast: 5,
-		Model: &apigen.ModelRef{Provider: "a", ID: "b"}}
+		Model: &apigen.ModelRef{Provider: "a", ID: "b"}, Rev: 4}
 	f.json("GET /api/v1/threads/T-1/schedule", 200, apigen.Schedule{ID: "sch_9"})
 	f.json("GET /api/v1/schedules/sch_9", 200, cur)
 	f.json("PUT /api/v1/schedules/sch_9", 200, cur)
@@ -95,7 +148,7 @@ func TestScheduleUpdateMergesAndRefs(t *testing.T) {
 	require.Len(t, reqs, 3)
 	assert.Equal(t, "/api/v1/threads/T-1/schedule", reqs[0].Path, "T- 先取线程内定时的 id")
 	assert.JSONEq(t, `{"mode":"new_thread","name":"tick","kind":"cron","cron":"0 9 * * *","timezone":"Asia/Shanghai","prompt":"p",
-		"enabled":false,"projectId":"prj_A","model":{"provider":"a","id":"b"},"overlap":"allow","keepLast":3}`, string(reqs[2].Body))
+		"enabled":false,"projectId":"prj_A","model":{"provider":"a","id":"b"},"overlap":"allow","keepLast":3,"ifRev":4}`, string(reqs[2].Body))
 
 	_, err = scheduleUpdate(ctx, f.client(), "sch_9", scheduleFlags{prompt: "q", disabled: false}, changedSet("prompt"), nil, &bytes.Buffer{})
 	require.NoError(t, err)
@@ -188,13 +241,13 @@ func TestScheduleManualKind(t *testing.T) {
 
 	// update：cron → manual 时去掉 cron 与截止时刻，保留其余
 	cur := apigen.Schedule{ID: "sch_c", Mode: apigen.ScheduleModeNewThread, Name: "c", Kind: apigen.ScheduleKindCron, Cron: new("0 9 * * *"),
-		Timezone: "Asia/Shanghai", EndsAt: new(int64(1798732800000)), Prompt: "p", Enabled: true, Overlap: apigen.ScheduleOverlapSkip, KeepLast: 5}
+		Timezone: "Asia/Shanghai", EndsAt: new(int64(1798732800000)), Prompt: "p", Enabled: true, Overlap: apigen.ScheduleOverlapSkip, KeepLast: 5, Rev: 7}
 	f.json("GET /api/v1/schedules/sch_c", 200, cur)
 	f.json("PUT /api/v1/schedules/sch_c", 200, cur)
 	_, err = scheduleUpdate(ctx, f.client(), "sch_c", scheduleFlags{manual: true}, changedSet("manual"), nil, &bytes.Buffer{})
 	require.NoError(t, err)
 	reqs = f.requests()
-	assert.JSONEq(t, `{"mode":"new_thread","name":"c","kind":"manual","timezone":"Asia/Shanghai","prompt":"p","enabled":true,"overlap":"skip","keepLast":5}`,
+	assert.JSONEq(t, `{"mode":"new_thread","name":"c","kind":"manual","timezone":"Asia/Shanghai","prompt":"p","enabled":true,"overlap":"skip","keepLast":5,"ifRev":7}`,
 		string(reqs[len(reqs)-1].Body))
 
 	f.json("GET /api/v1/schedules/sch_t", 200, apigen.Schedule{ID: "sch_t", Mode: apigen.ScheduleModeThread, Kind: apigen.ScheduleKindEvery, Every: new("1h0m0s"), ThreadID: new("T-1")})

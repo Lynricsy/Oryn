@@ -285,11 +285,12 @@ func optional(s string) *string {
 	return &s
 }
 
-// inputFromSchedule 把已有定义转回请求体（update 先 GET 再合并）。
+// inputFromSchedule 把已有定义转回请求体（update 先 GET 再合并）；带上读到的 rev 作 ifRev，
+// 期间定义被别处改过（如被暂停）时服务端回 409 schedule_conflict，而不是用旧值整份覆盖。
 func inputFromSchedule(s apigen.Schedule) apigen.ScheduleInput {
 	in := apigen.ScheduleInput{
 		Kind: s.Kind, Cron: s.Cron, Every: s.Every, At: s.At, Timezone: &s.Timezone, EndsAt: s.EndsAt, Prompt: s.Prompt,
-		Enabled: new(s.Enabled), Mode: new(s.Mode), Gate: s.Gate,
+		Enabled: new(s.Enabled), Mode: new(s.Mode), Gate: s.Gate, IfRev: new(s.Rev),
 	}
 	if s.Name != "" {
 		in.Name = new(s.Name)
