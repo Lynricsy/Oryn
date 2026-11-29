@@ -106,6 +106,16 @@ curl -fsS -o /dev/null "$origin/" || {
   fail setup "mock Web UI 没起来（${origin}）"
 }
 
+# 开机前：前面的检查（页头、端到端）用的 iPhone 还开着（ios-e2e-check.sh 收尾不关）。Duo 连续两次卡在 bootstatus
+# （runs 46225262556、46229779680）。先限时记下开着的设备，再把它们关掉（Duo 是刚建的，此刻开着的都是前序步骤的）：
+# 排除两台模拟器争资源，开着的设备列表也留在摘要里对照
+booted=$(sim_run 60 xcrun simctl list devices booted -j | jq -c '[.devices[][] | {udid, name, state}]') ||
+  booted='"simctl list devices booted 没有完成"'
+echo "- 开机前已开着的设备：\`${booted}\`" | tee -a "$summary"
+for b in $(jq -r 'if type == "array" then .[].udid else empty end' <<<"$booted"); do
+  if [[ $b == "$udid" ]]; then continue; fi
+  sim_run 120 xcrun simctl shutdown "$b" || echo "::warning::关掉前序设备 ${b} 没有完成，照常开 Duo"
+done
 sim_run 300 xcrun simctl boot "$udid" || fail setup "simctl boot 没有完成"
 sim_run 300 xcrun simctl bootstatus "$udid" -b || fail setup "simctl bootstatus 没有完成"
 sim_run 300 xcrun simctl install "$udid" "$app" || fail setup "simctl install 没有完成"
