@@ -464,6 +464,53 @@ describe("ArtifactViewer", () => {
 			]);
 		});
 
+		it("钉住历史版本后从更多菜单在浏览器中打开：open-link 申请的是所看版本（WR1-09）", async () => {
+			const base = vi.mocked(fetch).getMockImplementation();
+			const bodies: unknown[] = [];
+			const frames: { version?: number }[] = [];
+			vi.mocked(fetch).mockImplementation(async (input, init) => {
+				const req =
+					input instanceof Request
+						? input
+						: new Request(new URL(String(input), location.origin), init);
+				const path = new URL(req.url).pathname;
+				if (path === `/api/v1/artifacts/${ID}/versions`)
+					return Response.json({
+						versions: [3, 2, 1].map((version) => ({
+							version,
+							createdAt: NOW - (4 - version) * 1000,
+							authorLabel: "",
+							size: 100,
+							pages: 1,
+						})),
+					});
+				if (path === `/api/v1/artifacts/${ID}/open-link`)
+					bodies.push(await req.clone().json());
+				if (path === `/api/v1/artifacts/${ID}/frames`)
+					frames.push(await req.clone().json());
+				return (base as typeof fetch)(req);
+			});
+			wrap(<ArtifactViewer artifactId={ID} variant="page" onBack={vi.fn()} />);
+			await screen.findByTestId("artifact-share");
+			fireEvent.click(screen.getByTestId("artifact-version"));
+			const v1 = await waitFor(() => {
+				const b = document.querySelector('button[data-version="1"]');
+				if (!(b instanceof HTMLButtonElement)) throw new Error("没有 v1 行");
+				return b;
+			});
+			fireEvent.click(v1);
+			// 确实钉住了 v1：帧按 v1 重新申请
+			await waitFor(() => expect(frames.at(-1)?.version).toBe(1));
+			fireEvent.click(screen.getByTestId("artifact-menu"));
+			fireEvent.click(
+				screen.getByRole("menuitem", {
+					name: i18n.t("artifacts.viewer.openInBrowser"),
+				}),
+			);
+			await waitFor(() => expect(opened).toHaveLength(1));
+			expect(bodies).toEqual([{ version: 1 }]);
+		});
+
 		it("选择模式下选中元素：编辑面板是帧下方的底部抽屉，不占侧栏列", async () => {
 			wrap(<ArtifactViewer artifactId={ID} variant="page" />);
 			const frame = (await screen.findByTestId(

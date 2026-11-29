@@ -278,6 +278,8 @@ export interface ArtifactMenuProps {
 	onReload?(): void;
 	/** 查看器的「版本历史」（卡片上则跳到 `?history=1`）。 */
 	onHistory?(): void;
+	/** 查看器的「在浏览器中打开」（带正在查看的版本）；缺省 = 打开跟随最新版本的地址。 */
+	onOpenInBrowser?(): void;
 	/** 卡片的统一上下文菜单（右键、`Shift+F10`、长按）读这份菜单项：每次渲染写入最新的取值函数。 */
 	itemsRef?: RefObject<(() => MenuItem[]) | null>;
 	/** 触发按钮的 tabIndex（卡片网格只有一个 Tab 停靠点，按钮为 -1）。 */
@@ -291,6 +293,7 @@ export function ArtifactMenu({
 	threadId,
 	onReload,
 	onHistory,
+	onOpenInBrowser,
 	itemsRef,
 	tabIndex,
 	align = "right",
@@ -498,7 +501,7 @@ export function ArtifactMenu({
 						key: "browser",
 						icon: "external",
 						label: t("artifacts.viewer.openInBrowser"),
-						onSelect: openInBrowser,
+						onSelect: onOpenInBrowser ?? openInBrowser,
 					},
 					...(a.type === undefined && a.kind === "canvas"
 						? [

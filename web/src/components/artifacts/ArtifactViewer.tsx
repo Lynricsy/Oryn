@@ -722,6 +722,7 @@ export function ArtifactViewer({
 							setSegment("side");
 							setSide("history");
 						}}
+						onOpenInBrowser={() => openInBrowser()}
 					/>
 				)}
 				<span className="flex-1" />
