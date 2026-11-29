@@ -85,7 +85,10 @@ const TAB_ICON: Record<ThreadTab, IconName> = {
 /** 改动标签后台检查的间隔（与 Changes 面板的后台轮询同频）。 */
 export const CHANGES_CHECK_MS = 10_000;
 
-/** 改动签名：文件、状态与增删行数；不含暂存状态（暂存是用户自己的操作）。无改动为空串。 */
+/**
+ * 改动签名：文件、状态与增删行数；不含暂存状态（暂存是用户自己的操作）。无改动为空串。
+ * 后台检查用轻量状态（未跟踪文件没有行数、重命名显示为删除 + 新增），签名只在轻量结果之间比较。
+ */
 export function changesSignature(s: GitStatus): string {
 	if (!s.repo || s.files.length === 0) return "";
 	return s.files
@@ -99,7 +102,8 @@ export function changesSignature(s: GitStatus): string {
 
 /**
  * 「改动」标签是否有未查看的新改动。Changes 面板只在自己挂载时轮询，所以这里在其它标签下
- * 以同样的后台请求（`bg=1`、默认范围 `all`）低频检查：orb 就绪、文档可见时每 10s 一次，
+ * 以轻量的后台请求（`bg=1`、`light=1`、默认范围 `all`：不读未跟踪文件、不做重命名检测；完整状态与行数
+ * 只在打开改动面板时计算）低频检查：orb 就绪、文档可见时每 10s 一次，
  * agent 活动后 1s 防抖再查一次。正在看改动标签时不查（面板自己在拉），并把最新签名记为已看；
  * 离开改动标签后的第一次结果也记为已看。
  * 「最近在看改动的线程」放在模块级：窄屏同级标签下看改动的是面板里的标签条，离开后接手检查的是转录页头里新挂载的那一条。
@@ -140,6 +144,7 @@ function useUnseenChanges(
 					},
 					true,
 					ctl.signal,
+					true,
 				);
 				if (ctl.signal.aborted) return;
 				uiStore.getState().noteChanges(threadId, changesSignature(s), seen);

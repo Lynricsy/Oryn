@@ -218,6 +218,8 @@ describe("RightPanel", () => {
 		);
 		expect(statusQueries.filter((q) => q.orb === orbId)).toHaveLength(1);
 		expect(statusQueries[0]?.query.get("scope")).toBe("all");
+		// 后台提示只要轻量状态：orbd 不读未跟踪文件、不算重命名
+		expect(statusQueries[0]?.query.get("light")).toBe("true");
 		expect(screen.queryByTestId("changes-unseen")).toBeNull();
 
 		// agent 回合里新增条目 → 1s 防抖后再查

@@ -75,17 +75,25 @@ export function isAbort(e: unknown): boolean {
 	);
 }
 
-/** `bg=true`：后台轮询，orb 不可用时 409 `orb_not_ready`，不唤醒、不计用户交互。 */
+/**
+ * `bg=true`：后台轮询，orb 不可用时 409 `orb_not_ready`，不唤醒、不计用户交互。
+ * `light=true`：轻量状态（后台改动提示用）：不做重命名检测、不读未跟踪文件（无行数），orbd 只跑 git 不扫文件内容。
+ */
 export function getGitStatus(
 	target: GitTarget,
 	bg: boolean,
 	signal?: AbortSignal,
+	light = false,
 ): Promise<GitStatus> {
 	return unwrap(
 		api.GET("/api/v1/orbs/{id}/git/status", {
 			params: {
 				path: { id: target.orbId },
-				query: { ...scopeQuery(target), bg: bg || undefined },
+				query: {
+					...scopeQuery(target),
+					light: light || undefined,
+					bg: bg || undefined,
+				},
 			},
 			signal: requestSignal(signal),
 		}),
