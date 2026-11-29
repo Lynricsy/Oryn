@@ -860,4 +860,88 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 		);
 		expect(nameOf(container)).toBe("lsp --help");
 	});
+
+	it("单条派发但输出经管道加工：仍是 bash 卡，调用嵌在里面", () => {
+		const { container } = render(
+			<ToolView
+				name="bash"
+				args={{
+					command:
+						'mcp__onessh_exec -j \'{"host":"dev","command":"ls"}\' | jq -r .output',
+				}}
+				result={{
+					content: [{ type: "text", text: "a.go" }],
+					details: {
+						toolCommands: [
+							{
+								tool: "mcp__onessh_exec",
+								mode: "execute",
+								exitCode: 0,
+								args: { host: "dev", command: "ls" },
+								inner: { serverName: "onessh", mcpToolName: "exec" },
+							},
+						],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(nameOf(container)).toBe("bash");
+		const calls = screen.getByRole("region", { name: "工具调用" });
+		expect(calls.querySelector(".tv-name")).toHaveTextContent("onessh / exec");
+		expect(screen.getByRole("region", { name: "输出" })).toHaveTextContent(
+			"a.go",
+		);
+	});
+
+	it("多条派发：每次执行一张嵌套卡（各自成败），help 合成一行", () => {
+		const { container } = render(
+			<ToolView
+				name="bash"
+				args={{
+					command:
+						"mcp__onessh_exec --help\nmcp__onessh_file_write …\nmcp__onessh_exec …",
+				}}
+				result={{
+					content: [{ type: "text", text: "" }],
+					details: {
+						toolCommands: [
+							{ tool: "mcp__onessh_exec", mode: "help", exitCode: 0 },
+							{
+								tool: "mcp__onessh_file_write",
+								mode: "execute",
+								exitCode: 0,
+								args: { host: "dev", path: "/tmp/g.sh" },
+								inner: { serverName: "onessh", mcpToolName: "file_write" },
+							},
+							{
+								tool: "mcp__onessh_exec",
+								mode: "execute",
+								exitCode: 1,
+								args: { host: "dev", command: "bash /tmp/g.sh" },
+								inner: { serverName: "onessh", mcpToolName: "exec" },
+							},
+						],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(nameOf(container)).toBe("bash");
+		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+			"2 次工具调用",
+		);
+		const calls = screen.getByRole("region", { name: "工具调用" });
+		expect(calls.querySelector(".tv-calls-help")).toHaveTextContent(
+			"onessh / exec",
+		);
+		const nested = [...calls.querySelectorAll(".tv-card")];
+		expect(nested.map((c) => c.querySelector(".tv-name")?.textContent)).toEqual(
+			["onessh / file_write", "onessh / exec"],
+		);
+		expect(nested.map((c) => c.classList.contains("tv-card--error"))).toEqual([
+			false,
+			true,
+		]);
+	});
 });
