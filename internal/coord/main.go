@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -401,8 +402,9 @@ type inboxItem struct {
 
 // flushInbox 把待投收件按连续的组（受限与否、是否研究发现）投进主线（没有则先建主线），agent 接受后才标为已投递
 // （inboxAck）；还有剩余就再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后第一个
-// 不受限的组，不被堵住；不受限的组在受限投递在途时等它结束。宿主不可用、投递失败或 agent 拒收时收件原样留着，由 Run
-// 循环每分钟重试；已交出、等应答的行跳过。调 s.th.* 时不持 s.mu。
+// 不受限的组，不被堵住，但只投给仍在跑的完整 agent（受限切换已开始时，排队的消息会交给随后以受限 Profile 起来的
+// agent）；不受限的组在受限投递在途时等它结束。宿主不可用、投递失败或 agent 拒收时收件原样留着，由 Run 循环每分钟
+// 重试；已交出、等应答的行跳过。调 s.th.* 时不持 s.mu。
 func (s *Service) flushInbox(ctx context.Context) {
 	s.inboxMu.Lock()
 	defer s.inboxMu.Unlock()
@@ -456,7 +458,22 @@ func (s *Service) flushInbox(ctx context.Context) {
 	}
 	s.mu.Lock()
 	busy := len(s.restrict.inflight) > 0
+	switching := !busy && s.restrict.want
+	reset := switching && !groups[0].restricted
+	if reset {
+		// 受限收件已不在待投之首（丢弃或过期）：复位，普通组照常投给完整的主线
+		s.restrict.want, switching = false, false
+	}
 	s.mu.Unlock()
+	if reset {
+		s.resetMainMode(ctx, main.ID)
+	}
+	if switching {
+		// 受限切换已开始：此后主线的任何一次启动都取受限 Profile，排进队列的消息会交给受限的 agent。普通组只投给
+		// 仍在跑的完整 agent，否则等受限的一段结束
+		v, known := s.th.AgentVariant(ctx, main.ID)
+		busy = !known || v == research.VariantMainRestricted
+	}
 	if busy {
 		s.retryModeLater()
 		return

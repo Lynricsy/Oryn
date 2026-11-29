@@ -31,10 +31,15 @@ func inboxEnv(t *testing.T) (*env, *fakeAfter, chan string) {
 
 // fireInbox 触发最后一个仍有效的收件合并定时器（主线回合结束后排的静止定时器不算）；没有时返回假。
 func (f *fakeAfter) fireInbox() bool {
+	return f.fireLastOf(inboxDebounce)
+}
+
+// fireLastOf 触发最后一个时长属于 ds 的仍有效定时器；没有时返回假。
+func (f *fakeAfter) fireLastOf(ds ...time.Duration) bool {
 	f.mu.Lock()
 	var fn func()
 	for i := len(f.fns) - 1; i >= 0; i-- {
-		if f.fns[i] != nil && f.durs[i] == inboxDebounce {
+		if f.fns[i] != nil && slices.Contains(ds, f.durs[i]) {
 			fn, f.fns[i] = f.fns[i], nil
 			break
 		}

@@ -230,36 +230,52 @@ func TestRestrictedValveCancelsQueued(t *testing.T) {
 	assert.Equal(t, research.VariantMainRestricted, prof.Variant, "又有待投的受限收件：仍取受限 Profile")
 }
 
-// 主线 agent 起不来时，排在受限收件之后的定时结果照常交出（agent 起来接受后标为已投递），受限收件留在待投。
-func TestRestrictedDoesNotBlockAutomation(t *testing.T) {
-	e := newEnv(t, true)
+// CO2-02：主线冷（分段休息后没有 agent）时，同一合并窗口先有受限研究发现、后有普通定时结果。受限切换开始后（此后主线的
+// 任何一次启动都取受限 Profile），普通结果不得排进队列交给受限的 agent：受限发现先由受限 agent 收下，普通结果在受限的
+// 一段结束后由完整工具表的 agent 收下。
+func TestRestrictedSwitchHoldsAutomation(t *testing.T) {
+	e := newEnv(t, false)
 	fa := &fakeAfter{}
 	e.c.cfg.AfterFunc = fa.AfterFunc
-	sent := make(chan string, 8)
-	e.c.sentInbox = func(_, text string) { sent <- text }
+	type accepted struct {
+		text, variant string
+		known         bool
+	}
+	sent := make(chan accepted, 8)
+	e.c.sentInbox = func(mainID, text string) {
+		// agent 接受时在跑的就是收下这条消息的 agent
+		v, known := e.th.AgentVariant(e.ctx, mainID)
+		sent <- accepted{text, v, known}
+	}
+	main, err := e.c.EnsureMain(e.ctx)
+	require.NoError(t, err)
+	require.True(t, e.th.AgentCold(e.ctx, main.ID), "主线处于分段休息后的冷状态")
+
 	id := e.workRow()
 	e.c.PostFinding(e.ctx, restrictedFinding("T1"))
-	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "nightly", ThreadID: id, Outcome: "completed", Text: "ok"})
-	require.True(t, fa.fireInbox())
-	e.c.inboxMu.Lock()
-	inFlight := len(e.c.inbox.sending)
-	e.c.inboxMu.Unlock()
-	assert.Equal(t, 1, inFlight, "定时结果已交给主线，不被受限收件堵住")
-	assert.Equal(t, 2, e.pendingInbox(), "agent 还没接受：都还是待投")
-
-	e.orbs.Release(e.coordOrb)
-	var text string
-	select {
-	case text = <-sent:
-	case <-time.After(15 * time.Second):
-		t.Fatal("主线起来后定时结果没有结算")
+	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "nightly", ThreadID: id, Outcome: "completed", Text: "please update notes"})
+	require.True(t, fa.fireInbox(), "合并定时器")
+	var got []accepted
+	deadline := time.Now().Add(30 * time.Second)
+	for len(got) < 2 && time.Now().Before(deadline) {
+		// 只触发收件与等变体的重查定时器；主线的静止定时器不触发，免得收下消息的 agent 被提前停掉
+		if !fa.fireLastOf(inboxDebounce, mainModeRetry) {
+			e.c.flushInbox(e.ctx)
+		}
+		select {
+		case a := <-sent:
+			got = append(got, a)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	assert.True(t, strings.HasPrefix(text, inboxStatusHeader+" 1 result(s).\n"), text)
-	rows, err := e.st.Q.ListPendingAssistantInbox(e.ctx, 10)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "research", rows[0].Kind)
-	assert.EqualValues(t, 1, rows[0].Restricted)
+	require.Len(t, got, 2, "两条收件都应被主线收下")
+	assert.True(t, strings.HasPrefix(got[0].text, researchHeader), "受限发现先投：%s", got[0].text)
+	assert.Equal(t, research.VariantMainRestricted, got[0].variant)
+	assert.True(t, strings.HasPrefix(got[1].text, inboxStatusHeader), got[1].text)
+	assert.Contains(t, got[1].text, "please update notes")
+	assert.True(t, got[1].known)
+	assert.Empty(t, got[1].variant, "普通定时结果被受限主线 agent 收下")
+	assert.Zero(t, e.pendingInbox())
 }
 
 // 定时结果与不受限的研究发现分成两条自动消息，头行不同；研究消息的 JSON 键名是 title、summary、threadId。
