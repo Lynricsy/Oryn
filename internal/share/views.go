@@ -34,7 +34,7 @@ func (s *Service) PublicToolCall(ctx context.Context, slug, callID, tool string)
 		if !sc.on(seq) {
 			continue
 		}
-		pe, ok, err := sc.row(ctx, s.st.Q, seq)
+		pe, ok, release, err := sc.row(ctx, s.st.Q, seq)
 		if err != nil {
 			return nil, err
 		}
@@ -47,6 +47,7 @@ func (s *Service) PublicToolCall(ctx context.Context, slug, callID, tool string)
 		if m, ok := transcript.ParseMessage(pe); ok && m.Role == "toolResult" && m.ToolCallID == callID && !m.IsError {
 			succeeded = true
 		}
+		release()
 	}
 	if args == nil || !succeeded {
 		return nil, ErrNotFound

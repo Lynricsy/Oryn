@@ -129,7 +129,7 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 	after := int64(0)
 	for {
 		// 按字节分页：扫描只需逐条看，没必要一次把 rangeBatch 条完整 payload 读进内存
-		es, more, err := sc.page(ctx, s.st.Q, after, sc.until, rangeBatch, publicPageBytes)
+		es, more, release, err := sc.page(ctx, s.st.Q, after, sc.until, rangeBatch, publicPageBytes)
 		if err != nil {
 			return apigen.ShareScan{}, err
 		}
@@ -137,6 +137,7 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 			res.Scanned++
 			push(scanEntry(e, needles))
 		}
+		release()
 		if !more || len(es) == 0 {
 			break
 		}

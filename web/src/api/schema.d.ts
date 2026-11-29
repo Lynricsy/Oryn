@@ -24490,6 +24490,15 @@ export interface operations {
                     "application/json": components["schemas"]["PublicEntryPage"];
                 };
             };
+            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

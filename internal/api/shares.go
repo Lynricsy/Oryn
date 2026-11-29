@@ -30,6 +30,9 @@ func (s *Server) shareSvc(w http.ResponseWriter) (*share.Service, bool) {
 func writeThreadShareErr(w http.ResponseWriter, err error) {
 	var se *share.Error
 	if errors.As(err, &se) {
+		if se.Status == http.StatusServiceUnavailable {
+			w.Header().Set("Retry-After", "5")
+		}
 		WriteError(w, se.Status, se.Code, se.Message)
 		return
 	}
@@ -218,6 +221,7 @@ func (s *Server) ListPublicShareEntries(w http.ResponseWriter, r *http.Request, 
 		writeThreadShareErr(w, err)
 		return
 	}
+	defer page.Release() // 写完响应才归还分享读取预算
 	WriteJSON(w, http.StatusOK, page)
 }
 

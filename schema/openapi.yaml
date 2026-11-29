@@ -7963,6 +7963,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PublicEntryPage' }
+        '503':
+          description: '`share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/public/shares/{slug}/blobs/{sha256}:
     parameters:

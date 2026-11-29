@@ -49,13 +49,13 @@ func (e *env) pubServerWith(wrap func(realtime.BackfillCursor) realtime.Backfill
 		e.hub.ServePublic(w, r, realtime.PublicSub{
 			ShareID: q.Get("share"), ThreadID: tid, Filter: publicFilter,
 			Backfill: func(_ context.Context, after, upTo int64) (realtime.BackfillCursor, error) {
-				var cur realtime.BackfillCursor = func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error) {
+				var cur realtime.BackfillCursor = func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
 					var out []threads.Entry
 					size := 0
 					for len(out) < maxEntries && size < maxBytes {
 						es, err := e.svc.EntriesRange(ctx, tid, after, upTo, maxEntries-len(out))
 						if err != nil {
-							return nil, err
+							return nil, nil, err
 						}
 						if len(es) == 0 {
 							break
@@ -68,7 +68,7 @@ func (e *env) pubServerWith(wrap func(realtime.BackfillCursor) realtime.Backfill
 							}
 						}
 					}
-					return out, nil
+					return out, func() {}, nil
 				}
 				if wrap != nil {
 					cur = wrap(cur)

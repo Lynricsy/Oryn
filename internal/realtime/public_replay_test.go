@@ -16,21 +16,27 @@ import (
 
 const replayThread = "T-01932f6e-8d1a-7c3b-9f2e-0000000000a1"
 
-// 补发按页读：游标被多次调用，每页至多 200 条且带字节预算，不会一次要整段历史。
+// 补发按页读：游标被多次调用，每页至多 200 条且带字节预算，不会一次要整段历史；每页读取预算在发出后都归还。
 func TestPublicReplayPaged(t *testing.T) {
 	e := newEnv(t)
 	e.seedThread(replayThread, 450)
 	var mu sync.Mutex
 	var sizes []int
+	var pages, released atomic.Int32
 	pub := e.pubServerWith(func(next realtime.BackfillCursor) realtime.BackfillCursor {
-		return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error) {
+		return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
 			assert.Equal(t, 200, maxEntries)
 			assert.Positive(t, maxBytes)
-			es, err := next(ctx, maxEntries, maxBytes)
+			es, release, err := next(ctx, maxEntries, maxBytes)
 			mu.Lock()
 			sizes = append(sizes, len(es))
 			mu.Unlock()
-			return es, err
+			if err != nil {
+				return nil, nil, err
+			}
+			pages.Add(1)
+			var once sync.Once
+			return es, func() { once.Do(func() { released.Add(1); release() }) }, nil
 		}
 	})
 	p, _, err := dialPublic(t, pub, "share=shr_p&thread="+replayThread+"&after=0")
@@ -38,8 +44,10 @@ func TestPublicReplayPaged(t *testing.T) {
 	snap := p.next(func(msg) bool { return true })
 	p.next(func(m msg) bool { return m.Type == "entries" && m.LastSeq == snap.LastSeq })
 	mu.Lock()
-	defer mu.Unlock()
 	assert.Equal(t, []int{200, 200, 50, 0}, sizes, "逐页读到空页为止")
+	mu.Unlock()
+	require.Eventually(t, func() bool { return released.Load() == pages.Load() }, 5*time.Second, 10*time.Millisecond,
+		"每页（含末尾空页）的读取预算都要归还")
 }
 
 // 补发期间客户端断开：进行中的读库随连接 ctx 取消，不会读完整段历史。
@@ -49,13 +57,13 @@ func TestPublicReplayCanceledOnDisconnect(t *testing.T) {
 	canceled := make(chan struct{})
 	var calls atomic.Int32
 	pub := e.pubServerWith(func(next realtime.BackfillCursor) realtime.BackfillCursor {
-		return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error) {
+		return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
 			if calls.Add(1) == 1 {
 				return next(ctx, maxEntries, maxBytes)
 			}
 			<-ctx.Done() // 第二页卡住，直到连接断开
 			close(canceled)
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 	})
 	p, _, err := dialPublic(t, pub, "share=shr_c&thread="+replayThread+"&after=0")
@@ -76,7 +84,7 @@ func TestPublicReplayGlobalLimit(t *testing.T) {
 	e.seedThread(replayThread, 10)
 	var inFlight, entered, peak atomic.Int32
 	pub := e.pubServerWith(func(realtime.BackfillCursor) realtime.BackfillCursor {
-		return func(ctx context.Context, _, _ int) ([]threads.Entry, error) {
+		return func(ctx context.Context, _, _ int) ([]threads.Entry, func(), error) {
 			entered.Add(1)
 			n := inFlight.Add(1)
 			for {
@@ -87,7 +95,7 @@ func TestPublicReplayGlobalLimit(t *testing.T) {
 			}
 			<-ctx.Done()
 			inFlight.Add(-1)
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 	})
 	var clients []*pubClient

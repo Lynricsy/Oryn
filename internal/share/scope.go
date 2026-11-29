@@ -37,6 +37,8 @@ type scope struct {
 	digest map[int64][]byte
 	// record 非 nil 时 accept 记下放行的每一行原始 payload 的 SHA-256（创建快照时固化扫描过的内容）。
 	record map[int64][]byte
+	// reads 是分享服务全局的在途正文字节预算（readbudget.go）；nil 表示不限。
+	reads *readBudget
 }
 
 // scopeOf 读取线程行后计算分享的范围；线程已不存在 → ErrNotFound。
@@ -64,7 +66,7 @@ func (s *Service) cachedIndex(ctx context.Context, key string, build func(contex
 
 // branchScope 计算 until 之前、以 leaf 为叶子的活动分支（实时分享，以及创建快照时的扫描范围）。
 func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thread, until int64, leaf *string) (*scope, error) {
-	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: th.Title, until: until, leaf: leaf}
+	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: th.Title, until: until, leaf: leaf, reads: s.reads}
 	leafKey := "\x00nil"
 	if leaf != nil {
 		leafKey = *leaf
@@ -95,7 +97,7 @@ func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 
 // frozenScope 读出快照创建时固化的条目集合（只在创建时写入，按分享 id 缓存）。
 func (s *Service) frozenScope(ctx context.Context, sh db.ThreadShare, th db.Thread) (*scope, error) {
-	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th}
+	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, reads: s.reads}
 	if sh.UntilSeq != nil {
 		sc.until = *sh.UntilSeq
 	}
@@ -157,14 +159,29 @@ func (sc *scope) accept(r db.Entry) (transcript.Entry, bool) {
 	return publicEntry(sc.keys, fromDB(r))
 }
 
-// row 读出单条主会话条目并经 accept 判定（图片与附件授权用）。
-func (sc *scope) row(ctx context.Context, q *db.Queries, seq int64) (transcript.Entry, bool, error) {
-	rows, err := q.ListEntriesBySeqRange(ctx, db.ListEntriesBySeqRangeParams{ThreadID: sc.thread.ID, AfterSeq: seq - 1, UntilSeq: seq, Limit: 1})
+// row 读出单条主会话条目并经 accept 判定（图片与附件授权用）。正文读入前按其长度申请全局读取预算；
+// 放行时返回的 release 由调用方在用完条目后调用，不放行时已归还（release 为空操作）。
+func (sc *scope) row(ctx context.Context, q *db.Queries, seq int64) (transcript.Entry, bool, func(), error) {
+	noop := func() {}
+	sizes, err := q.ListEntrySizesBySeqs(ctx, db.ListEntrySizesBySeqsParams{ThreadID: sc.thread.ID, Seqs: []int64{seq}})
+	if err != nil || len(sizes) == 0 {
+		return transcript.Entry{}, false, noop, err
+	}
+	release, err := sc.reads.acquire(ctx, sizes[0].Size)
+	if err != nil {
+		return transcript.Entry{}, false, noop, err
+	}
+	rows, err := q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: sc.thread.ID, Seqs: []int64{seq}})
 	if err != nil || len(rows) == 0 {
-		return transcript.Entry{}, false, err
+		release()
+		return transcript.Entry{}, false, noop, err
 	}
 	pe, ok := sc.accept(rows[0])
-	return pe, ok, nil
+	if !ok {
+		release()
+		return transcript.Entry{}, false, noop, nil
+	}
+	return pe, true, release, nil
 }
 
 // references 报告范围内是否有公开（清洗后）的条目内容包含 needle。原始 payload 上的子串查询只用来挑候选，
@@ -178,11 +195,13 @@ func (sc *scope) references(ctx context.Context, q *db.Queries, needle []byte) (
 		if !sc.on(seq) {
 			continue
 		}
-		pe, ok, err := sc.row(ctx, q, seq)
+		pe, ok, release, err := sc.row(ctx, q, seq)
 		if err != nil {
 			return false, err
 		}
-		if ok && bytes.Contains(pe.Payload, needle) {
+		found := ok && bytes.Contains(pe.Payload, needle)
+		release()
+		if found {
 			return true, nil
 		}
 	}
@@ -197,14 +216,23 @@ func (sc *scope) references(ctx context.Context, q *db.Queries, needle []byte) (
 // 正文。所以一页驻留的正文不超过 maxBytes，未纳入的行不会先读出来再丢弃、下一页重读，也不会读到不在活动分支上的行。
 // 单条超过 maxBytes 的条目（上限是入库的单行上限，约 94MiB）在页首时独占一页返回，不跳过、不截断：内容完整性优先，
 // 而它只在自己那一页驻留。maxBytes ≤ 0 表示不按字节限（只按条数）。
-func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, limit, maxBytes int) ([]transcript.Entry, bool, error) {
+//
+// 每轮读正文前还要向全局读取预算（sc.reads）申请这批的原始字节数，返回的 release 由调用方在这页用完后调用（出错时已归还）。
+// 页里还没有条目时阻塞申请（至多 readBudgetWait，超时 errReadBusy）；已有条目时只尝试申请，拿不到就把这页收在此处，
+// 不持有一部分额度再去等更多（避免读者之间互相等待）。
+func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, limit, maxBytes int) ([]transcript.Entry, bool, func(), error) {
+	var held []func()
+	fail := func(err error) ([]transcript.Entry, bool, func(), error) {
+		releaseAll(held)()
+		return nil, false, nil, err
+	}
 	end := min(upTo, sc.until)
 	i, _ := slices.BinarySearch(sc.sorted, after+1) // 下一个未检查的活动分支 seq
 	out := make([]transcript.Entry, 0, min(limit, len(sc.sorted)-i, rangeBatch))
 	size := 0 // 已纳入条目的公开 payload 字节数
 	for len(out) < limit && (maxBytes <= 0 || size < maxBytes) && i < len(sc.sorted) && sc.sorted[i] <= end {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return fail(err)
 		}
 		j := i
 		for j < len(sc.sorted) && sc.sorted[j] <= end && j-i < min(rangeBatch, limit-len(out)) {
@@ -213,7 +241,7 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 		cand := sc.sorted[i:j]
 		sizes, err := q.ListEntrySizesBySeqs(ctx, db.ListEntrySizesBySeqsParams{ThreadID: sc.thread.ID, Seqs: cand})
 		if err != nil {
-			return nil, false, err
+			return fail(err)
 		}
 		byteOf := make(map[int64]int64, len(sizes))
 		for _, s := range sizes {
@@ -221,6 +249,7 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 		}
 		// 按 seq 顺序准入；没有对应行的 seq（不在主会话或已不存在）视为已检查
 		var pick []int64
+		var need int64
 		left := int64(maxBytes - size)
 		budgetFull := false
 		for _, seq := range cand {
@@ -233,14 +262,36 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 				budgetFull = true
 				break
 			}
+			// 一批合计也不能超过全局读取预算的总量（只有单条超大条目可以独占全部额度）
+			if sc.reads != nil && len(pick) > 0 && need+n > sc.reads.limit {
+				budgetFull = true
+				break
+			}
 			pick = append(pick, seq)
+			need += n
 			left -= n
 			i++
 		}
 		if len(pick) > 0 {
+			var release func()
+			if len(out) == 0 {
+				// 页里还没有条目：之前轮次读到的行都被 accept 拒掉、已不驻留，先归还再阻塞申请
+				releaseAll(held)()
+				held = nil
+				if release, err = sc.reads.acquire(ctx, need); err != nil {
+					return fail(err)
+				}
+			} else {
+				var ok bool
+				if release, ok = sc.reads.tryAcquire(need); !ok {
+					i, _ = slices.BinarySearch(sc.sorted, pick[0]) // 这批留给下一页
+					break
+				}
+			}
+			held = append(held, release)
 			rows, err := q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: sc.thread.ID, Seqs: pick})
 			if err != nil {
-				return nil, false, err
+				return fail(err)
 			}
 			for _, r := range rows {
 				if pe, ok := sc.accept(r); ok {
@@ -253,24 +304,27 @@ func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, lim
 			break
 		}
 	}
-	return out, i < len(sc.sorted) && sc.sorted[i] <= end, nil
+	return out, i < len(sc.sorted) && sc.sorted[i] <= end, releaseAll(held), nil
 }
 
 // eachBranchEntry 按分支顺序逐条把公开条目交给 fn，逐页读库（每页 payload 约 maxBytes），不物化整条分支。
 // 分支按 seq 递增（常态：子条目总在父条目之后写入）时顺着 seq 分页；否则按分支顺序逐条读。
+// 每页（或每条）交给 fn 处理完即归还全局读取预算。
 func (sc *scope) eachBranchEntry(ctx context.Context, q *db.Queries, maxBytes int, fn func(transcript.Entry) error) error {
 	if slices.IsSorted(sc.branch) {
 		after := int64(0)
 		for {
-			es, more, err := sc.page(ctx, q, after, sc.until, rangeBatch, maxBytes)
+			es, more, release, err := sc.page(ctx, q, after, sc.until, rangeBatch, maxBytes)
 			if err != nil {
 				return err
 			}
 			for _, e := range es {
 				if err := fn(e); err != nil {
+					release()
 					return err
 				}
 			}
+			release()
 			if !more || len(es) == 0 {
 				return nil
 			}
@@ -281,14 +335,16 @@ func (sc *scope) eachBranchEntry(ctx context.Context, q *db.Queries, maxBytes in
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		e, ok, err := sc.row(ctx, q, seq)
+		e, ok, release, err := sc.row(ctx, q, seq)
 		if err != nil {
 			return err
 		}
 		if ok {
-			if err := fn(e); err != nil {
-				return err
-			}
+			err = fn(e)
+		}
+		release()
+		if err != nil {
+			return err
 		}
 	}
 	return nil

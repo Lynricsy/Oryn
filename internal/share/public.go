@@ -40,6 +40,15 @@ type EntryPage struct {
 	HasMore     bool               `json:"hasMore"`
 	LastSeq     int64              `json:"lastSeq"`
 	LeafEntryID *string            `json:"leafEntryId,omitempty"`
+	// release 归还这页占用的全局读取预算（readbudget.go）。
+	release func()
+}
+
+// Release 归还这页占用的全局读取预算；调用方写完响应后调用，可重复调用。
+func (p EntryPage) Release() {
+	if p.release != nil {
+		p.release()
+	}
 }
 
 // PublicShare 对应 `GET public/shares/{slug}`：不含线程 id、orb、项目、标签、模型配置。
@@ -131,11 +140,11 @@ func (s *Service) PublicEntries(ctx context.Context, slug string, after int64, l
 		limit = defaultPublicLimit
 	}
 	limit = min(limit, maxPublicLimit)
-	es, more, err := sc.page(ctx, s.st.Q, max(after, 0), sc.until, limit, publicPageBytes)
+	es, more, release, err := sc.page(ctx, s.st.Q, max(after, 0), sc.until, limit, publicPageBytes)
 	if err != nil {
 		return EntryPage{}, err
 	}
-	return EntryPage{Entries: es, HasMore: more, LastSeq: sc.until, LeafEntryID: sc.leaf}, nil
+	return EntryPage{Entries: es, HasMore: more, LastSeq: sc.until, LeafEntryID: sc.leaf, release: release}, nil
 }
 
 // PublicBlob 对应 `GET public/shares/{slug}/blobs/{sha256}`：只放行范围内活动分支上的条目引用的 blob。
@@ -217,17 +226,21 @@ func (s *Service) WSHandler() http.Handler {
 				if err != nil {
 					return nil, err
 				}
-				return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error) {
-					es, _, err := sc.page(ctx, s.st.Q, after, upTo, maxEntries, maxBytes)
-					if err != nil || len(es) == 0 {
-						return nil, err
+				return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
+					es, _, release, err := sc.page(ctx, s.st.Q, after, upTo, maxEntries, maxBytes)
+					if err != nil {
+						return nil, nil, err
+					}
+					if len(es) == 0 {
+						release()
+						return nil, func() {}, nil
 					}
 					after = es[len(es)-1].Seq
 					out := make([]threads.Entry, len(es))
 					for i, e := range es {
 						out[i] = toThreads(e)
 					}
-					return out, nil
+					return out, release, nil
 				}, nil
 			},
 			// 实时到达的主会话条目不再做分支判定：新条目都接在当前叶子之后。

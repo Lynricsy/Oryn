@@ -90,6 +90,8 @@ type Service struct {
 	branches *branchCache
 	// exports 是在途的 `.md` 导出名额（pages.go）。
 	exports chan struct{}
+	// reads 是全部分享读取共用的在途正文字节预算（readbudget.go）。
+	reads *readBudget
 }
 
 // New 创建分享服务。
@@ -103,7 +105,8 @@ func New(cfg Config, st *store.Store, th Threads, hub Hub, att Attachments, orbs
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	return &Service{cfg: cfg, st: st, th: th, hub: hub, att: att, orbs: orbs, sec: sec,
-		branches: newBranchCache(branchCacheMaxSeqs, branchCacheMaxEntries), exports: make(chan struct{}, maxMarkdownExports)}
+		branches: newBranchCache(branchCacheMaxSeqs, branchCacheMaxEntries), exports: make(chan struct{}, maxMarkdownExports),
+		reads: newReadBudget(readBudgetBytes, readBudgetWait)}
 }
 
 // DeriveRoleKeySecret 由控制面的持久密钥（orb-token.key）派生不透明 role 键的密钥：HMAC 加用途标签做域分离，

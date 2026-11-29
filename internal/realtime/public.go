@@ -58,7 +58,8 @@ type PublicSub struct {
 }
 
 // BackfillCursor 按 seq 升序返回下一页（至多 maxEntries 条、payload 合计约 maxBytes，至少一条）；返回空页表示读完。
-type BackfillCursor func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, error)
+// release 归还这页占用的读取预算，调用方在这页发出（放进发送队列）后调用；出错时为 nil。
+type BackfillCursor func(ctx context.Context, maxEntries, maxBytes int) (es []threads.Entry, release func(), err error)
 
 // pubSub 是匿名连接对线程的订阅；由 Hub.mu 保护。补发期间实时事件先进 buf，分支事件先进 pending。
 type pubSub struct {
@@ -288,14 +289,18 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 	}
 	var tip []branchLink
 	var prev []threads.Entry
+	prevRelease := func() {}
+	defer func() { prevRelease() }() // 出错或断开时归还尚未发出那页的读取预算
 	flush := func(last int64) {
 		c.send(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: prev, LeafEntryID: snap.LeafEntryID, LastSeq: last})
+		prevRelease() // 已序列化进发送队列（受 publicReplayWindow 约束），条目本身不再需要
+		prevRelease = func() {}
 	}
 	for {
 		if err := h.waitReplayWindow(ctx, c, mine); err != nil {
 			return nil, err
 		}
-		es, err := next(ctx, entriesBatch, publicReplayPageBytes)
+		es, release, err := next(ctx, entriesBatch, publicReplayPageBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -308,12 +313,13 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 			}
 		}
 		if len(es) == 0 {
+			release()
 			return tip, nil
 		}
 		if ls := linksOf(es); len(ls) > 0 {
 			tip = ls[len(ls)-1:]
 		}
-		prev = es
+		prev, prevRelease = es, release
 	}
 }
 
