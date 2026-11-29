@@ -51,10 +51,14 @@ export function canCopyImage(): boolean {
 	);
 }
 
-/** 把图片源转成 PNG 写入剪贴板；失败抛出异常由调用方提示。 */
+/**
+ * 把图片源转成 PNG 写入剪贴板；失败抛出异常由调用方提示。
+ * WebKit 只认用户手势里同步发起的 clipboard.write：先交出 Promise<Blob>，取到并转好再兑现。
+ */
 export async function copyImageToClipboard(src: string): Promise<void> {
-	const png = await fetchBlob(src).then(toPng);
-	await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+	await navigator.clipboard.write([
+		new ClipboardItem({ "image/png": fetchBlob(src).then(toPng) }),
+	]);
 }
 
 /** 触发浏览器下载图片；未提供文件名时按时间戳与推断扩展名生成。 */
