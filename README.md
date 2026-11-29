@@ -510,10 +510,10 @@ Oryn 以 [GNU Affero General Public License v3.0 or later](LICENSE)（`AGPL-3.0-
 
 ## 贡献
 
-合并 PR 前，每位贡献者都需要签署一次[贡献者许可协议（CLA）](CLA.md)：在 PR 下评论
+合并 PR 前，每位贡献者都需要签署[贡献者许可协议（CLA）](CLA.md)。签署机器人（[`.github/workflows/cla.yml`](.github/workflows/cla.yml)）会在 PR 里贴出 CLA 当前修订的固定链接和签署语句，在 PR 下原样评论即可：
 
 ```text
-I have read the Oryn CLA and I hereby sign it
+I have read the Oryn CLA (sha256:<CLA.md 的 SHA-256>) and I hereby sign it
 ```
 
-签署机器人（[`.github/workflows/cla.yml`](.github/workflows/cla.yml)）记录签名后，PR 上的 `cla` 状态检查即转为通过；同一 GitHub 账号签一次即可覆盖之后的所有贡献。签名记录在 `cla-signatures` 分支的 `signatures/cla-v1.json`。修复了提交作者邮箱或补签后，评论 `recheck` 可立即重新检查。
+语句里的摘要就是该修订 `CLA.md` 的 `sha256sum`，签名只对这份确切文本有效：CLA 文本改动后摘要随之改变，旧的签署评论不会被算作同意新文本，贡献者需要重新签署。签名记录后 PR 上的 `cla` 状态检查转为通过，同一账号对同一文本只需签一次。签名存放在 `cla-signatures` 分支的 `signatures/cla.json`。修复提交作者邮箱或补签后，评论 `recheck` 可立即重新检查。

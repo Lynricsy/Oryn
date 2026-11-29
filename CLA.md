@@ -11,7 +11,7 @@ Version 1.0
 - 维护者承诺：凡是收入公开发布版本的贡献，在该版本中同样以 `AGPL-3.0-or-later` 或其他 OSI 认可的开源许可证向公众提供。
 - 你保证有权提交这些内容；如果贡献的权利归雇主所有，你已取得雇主许可。
 - 非你原创的内容必须单独提交，并注明来源与许可证。
-- 签署方式：用你的 GitHub 账号在 PR 下评论 `I have read the Oryn CLA and I hereby sign it`。签署一次即覆盖你在签署前后向本项目提交的全部贡献。
+- 签署方式：用你的 GitHub 账号在 PR 下评论 `I have read the Oryn CLA (sha256:<摘要>) and I hereby sign it`，其中 `<摘要>` 是你所同意的这份 CLA.md 确切文本的 SHA-256（签署机器人会在 PR 里给出完整语句和对应修订的链接）。签名只对该摘要对应的文本有效；CLA 文本改动后需要重新签署。签署一次即覆盖你在签署前后向本项目提交的全部贡献。
 
 ---
 
@@ -69,7 +69,9 @@ The Maintainer is not obligated to use, merge or distribute any Contribution. Yo
 You accept this Agreement by posting the following statement, from Your own GitHub account, as a comment on a pull request to the Project:
 
 ```text
-I have read the Oryn CLA and I hereby sign it
+I have read the Oryn CLA (sha256:<digest>) and I hereby sign it
 ```
 
-The Maintainer records Your GitHub account, the comment, its time and the version of this Agreement. Acceptance covers all Contributions You have Submitted or will Submit to the Project. A new version of this Agreement applies to You only after You accept that version.
+where `<digest>` is the lowercase hexadecimal SHA-256 digest of the exact text of this Agreement that You accept. The Project's CLA bot shows the complete statement together with a link to the immutable revision of this Agreement it identifies. A statement identifying a different digest, or no digest, is not acceptance of this text.
+
+The Maintainer records Your GitHub account, the comment, its time, the digest and the revision of this Agreement. Acceptance covers all Contributions You have Submitted or will Submit to the Project. Any change to the text of this Agreement produces a different digest, and the changed text applies to You only after You accept it in the same way.

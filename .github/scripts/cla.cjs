@@ -4,17 +4,20 @@
 // 判定规则：
 // - 需要签署的人 = PR 作者 ∪ 各提交关联的 GitHub 作者，去掉白名单与机器人账号。
 // - 提交作者邮箱没有关联 GitHub 账号时无法确认身份，检查失败，提示作者修正后评论 recheck。
-// - 每次运行都扫描本 PR 的全部评论，把待签署者发出的签署语句补记进签名库；
+// - 签署语句内嵌默认分支当前 CLA.md 的 SHA-256：签名只对这份确切文本有效，CLA.md 任何改动都会换出新语句，
+//   旧评论（无论是旧摘要还是不带摘要）永远匹配不上新文本，不能被补记成对新文本的同意，贡献者须重新签署。
+// - 每次运行都扫描本 PR 的全部评论，把待签署者发出的、摘要与当前文本一致的签署语句补记进签名库；
 //   因此即使触发签署的那次运行被并发策略合并掉，后续任何一次运行都会补上。
-// - 签名库是 cla-signatures 分支上的 JSON 文件，按 GitHub 用户 id 去重（改名不影响）。
+// - 签名库是 cla-signatures 分支上的 JSON 文件，按 GitHub 用户 id 与 CLA 摘要去重（改名不影响）。
 "use strict";
 
-const CLA_VERSION = "1";
+const crypto = require("node:crypto");
+
 const CLA_PATH = "CLA.md";
-const SIGN_PHRASE = "I have read the Oryn CLA and I hereby sign it";
+const SIGN_PREFIX = "I have read the Oryn CLA";
 const RECHECK_PHRASE = "recheck";
 const STORE_BRANCH = "cla-signatures";
-const STORE_PATH = `signatures/cla-v${CLA_VERSION}.json`;
+const STORE_PATH = "signatures/cla.json";
 const STATUS_CONTEXT = "cla";
 const COMMENT_MARKER = "<!-- oryn-cla-bot -->";
 // 免签账号（小写登录名）：项目所有者本人
@@ -74,13 +77,13 @@ async function branchExists(github, owner, repo) {
 /** 读签名库；分支或文件不存在时返回空库 */
 async function readStore(github, owner, repo) {
 	const exists = await branchExists(github, owner, repo);
-	if (!exists) return { exists, sha: null, store: { cla_version: CLA_VERSION, signatures: [] } };
+	if (!exists) return { exists, sha: null, store: { signatures: [] } };
 	try {
 		const { data } = await github.rest.repos.getContent({ owner, repo, path: STORE_PATH, ref: STORE_BRANCH });
 		const store = JSON.parse(Buffer.from(data.content, "base64").toString("utf8"));
 		return { exists, sha: data.sha, store };
 	} catch (err) {
-		if (err.status === 404) return { exists, sha: null, store: { cla_version: CLA_VERSION, signatures: [] } };
+		if (err.status === 404) return { exists, sha: null, store: { signatures: [] } };
 		throw err;
 	}
 }
@@ -114,16 +117,35 @@ function isWriteConflict(err) {
 	return err.status === 409 || err.status === 422;
 }
 
-/** 把本 PR 评论里待签署者的签署语句补记进签名库，返回最新的已签 id 集合 */
-async function recordSignatures(github, owner, repo, pr, required, claBlobSha, core) {
+/** 读取默认分支当前提交上的 CLA.md，算出内容摘要、签署语句与指向该不可变修订的链接 */
+async function loadCla(github, owner, repo, defaultBranch) {
+	const { data: branch } = await github.rest.repos.getBranch({ owner, repo, branch: defaultBranch });
+	const commit = branch.commit.sha;
+	const { data: doc } = await github.rest.repos.getContent({ owner, repo, path: CLA_PATH, ref: commit });
+	const sha256 = crypto.createHash("sha256").update(Buffer.from(doc.content, "base64")).digest("hex");
+	return {
+		commit,
+		sha256,
+		phrase: `${SIGN_PREFIX} (sha256:${sha256}) and I hereby sign it`,
+		url: `https://github.com/${owner}/${repo}/blob/${commit}/${CLA_PATH}`,
+	};
+}
+
+/** 签名库中对当前 CLA 文本有效的已签 id */
+function signedFor(store, cla) {
+	return new Set(store.signatures.filter((s) => s.cla_sha256 === cla.sha256).map((s) => s.id));
+}
+
+/** 把本 PR 评论里待签署者对当前 CLA 文本的签署语句补记进签名库，返回对当前文本有效的已签 id 集合 */
+async function recordSignatures(github, owner, repo, pr, required, cla, core) {
 	const comments = await github.paginate(github.rest.issues.listComments, {
 		owner,
 		repo,
 		issue_number: pr.number,
 		per_page: 100,
 	});
-	const phrase = normalize(SIGN_PHRASE);
-	// 每位待签署者取最早的一条签署评论
+	const phrase = normalize(cla.phrase);
+	// 每位待签署者取最早的一条与当前摘要一致的签署评论
 	const candidates = new Map();
 	for (const c of comments) {
 		if (!required.has(c.user.id) || normalize(c.body) !== phrase) continue;
@@ -132,12 +154,11 @@ async function recordSignatures(github, owner, repo, pr, required, claBlobSha, c
 
 	for (let attempt = 1; ; attempt++) {
 		const current = await readStore(github, owner, repo);
-		const signed = new Set(current.store.signatures.map((s) => s.id));
+		const signed = signedFor(current.store, cla);
 		const fresh = [...candidates.values()].filter((c) => !signed.has(c.user.id));
 		if (fresh.length === 0) return signed;
 
 		const store = {
-			cla_version: CLA_VERSION,
 			signatures: [
 				...current.store.signatures,
 				...fresh.map((c) => ({
@@ -146,15 +167,23 @@ async function recordSignatures(github, owner, repo, pr, required, claBlobSha, c
 					signed_at: c.created_at,
 					comment_id: c.id,
 					comment_url: c.html_url,
+					statement: c.body,
 					pull_request: pr.number,
-					cla_version: CLA_VERSION,
-					cla_blob_sha: claBlobSha,
+					cla_sha256: cla.sha256,
+					cla_commit: cla.commit,
 				})),
 			],
 		};
 		const who = fresh.map((c) => `@${c.user.login}`).join(", ");
 		try {
-			await writeStore(github, owner, repo, current, store, `chore(cla): ${who} signed CLA v${CLA_VERSION} in #${pr.number}`);
+			await writeStore(
+				github,
+				owner,
+				repo,
+				current,
+				store,
+				`chore(cla): ${who} signed CLA sha256:${cla.sha256.slice(0, 12)} in #${pr.number}`,
+			);
 			for (const c of fresh) signed.add(c.user.id);
 			return signed;
 		} catch (err) {
@@ -164,11 +193,7 @@ async function recordSignatures(github, owner, repo, pr, required, claBlobSha, c
 	}
 }
 
-function claUrl(owner, repo, defaultBranch) {
-	return `https://github.com/${owner}/${repo}/blob/${defaultBranch}/${CLA_PATH}`;
-}
-
-function renderComment({ url, required, signed, unlinked, tooMany }) {
+function renderComment({ cla, required, signed, unlinked, tooMany }) {
 	const lines = [
 		COMMENT_MARKER,
 		"### Contributor License Agreement / 贡献者许可协议",
@@ -187,13 +212,14 @@ function renderComment({ url, required, signed, unlinked, tooMany }) {
 		return lines.join("\n");
 	}
 	lines.push(
-		`Thank you for your contribution! Before it can be merged, every contributor needs to sign the [Oryn CLA](${url}).`,
-		`感谢贡献！合并前，每位贡献者都需要签署 [Oryn CLA](${url})。`,
+		`Thank you for your contribution! Before it can be merged, every contributor needs to sign the [Oryn CLA](${cla.url}) (revision \`${cla.commit.slice(0, 12)}\`).`,
+		`感谢贡献！合并前，每位贡献者都需要签署 [Oryn CLA](${cla.url})（修订 \`${cla.commit.slice(0, 12)}\`）。`,
 		"",
-		"To sign, read the CLA and post a comment containing exactly / 阅读后在本 PR 评论下面这句原文即可签署：",
+		"To sign, read that revision and post a comment containing exactly the line below. It contains the SHA-256 of the CLA text, so it only accepts that exact text; if the CLA changes, you will be asked to sign again.",
+		"阅读该修订后，在本 PR 评论下面这句原文即可签署。语句内含 CLA 文本的 SHA-256，只表示同意这份确切文本；CLA 改动后需要重新签署。",
 		"",
 		"```text",
-		SIGN_PHRASE,
+		cla.phrase,
 		"```",
 		"",
 	);
@@ -234,7 +260,8 @@ module.exports = async function run({ github, context, core }) {
 	} else if (context.eventName === "issue_comment") {
 		const { issue, comment } = context.payload;
 		const text = normalize(comment.body);
-		if (!issue.pull_request || (text !== normalize(SIGN_PHRASE) && text !== RECHECK_PHRASE)) {
+		// 任何摘要的签署语句都触发一次检查；摘要不符的语句不计入签名，机器人会回复当前应签的语句
+		if (!issue.pull_request || (!text.startsWith(normalize(SIGN_PREFIX)) && text !== RECHECK_PHRASE)) {
 			core.info("与 CLA 无关的评论，跳过");
 			return;
 		}
@@ -245,8 +272,7 @@ module.exports = async function run({ github, context, core }) {
 	}
 
 	const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-	const defaultBranch = context.payload.repository.default_branch;
-	const url = claUrl(owner, repo, defaultBranch);
+	const cla = await loadCla(github, owner, repo, context.payload.repository.default_branch);
 
 	const tooMany = pr.commits > MAX_COMMITS;
 	let required = new Map();
@@ -254,10 +280,7 @@ module.exports = async function run({ github, context, core }) {
 	let signed = new Set();
 	if (!tooMany) {
 		({ required, unlinked } = await collectContributors(github, owner, repo, pr));
-		if (required.size > 0) {
-			const { data: doc } = await github.rest.repos.getContent({ owner, repo, path: CLA_PATH, ref: defaultBranch });
-			signed = await recordSignatures(github, owner, repo, pr, required, doc.sha, core);
-		}
+		if (required.size > 0) signed = await recordSignatures(github, owner, repo, pr, required, cla, core);
 	}
 
 	const pending = [...required.keys()].filter((id) => !signed.has(id));
@@ -280,8 +303,8 @@ module.exports = async function run({ github, context, core }) {
 		state: ok ? "success" : "failure",
 		context: STATUS_CONTEXT,
 		description,
-		target_url: url,
+		target_url: cla.url,
 	});
-	await upsertComment(github, owner, repo, pr, renderComment({ url, required, signed, unlinked, tooMany }), ok);
+	await upsertComment(github, owner, repo, pr, renderComment({ cla, required, signed, unlinked, tooMany }), ok);
 	core.info(`CLA 检查：${ok ? "通过" : "未通过"}（${description}）`);
 };
