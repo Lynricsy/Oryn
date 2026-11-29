@@ -87,6 +87,7 @@ import {
 	isAutoMessage,
 	type MainlineFold,
 	type MainlineRow,
+	rowOfItem,
 } from "./mainline";
 import { describeModeChange } from "./mode-change";
 import { type KnownModel, modelLabel } from "./model-label";
@@ -189,15 +190,18 @@ function ItemView({
 	item,
 	turn,
 	turnStart,
+	reveal = false,
 }: {
 	item: MainlineRow;
 	turn?: TurnUsage;
 	turnStart: boolean;
+	/** 折叠行：定位命中收在这一行里，展开它 */
+	reveal?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (item.kind) {
 		case "fold":
-			return <FoldRow fold={item} />;
+			return <FoldRow fold={item} reveal={reveal} />;
 		case "session_divider":
 			return (
 				<div className="flex items-center gap-3 py-2">
@@ -240,10 +244,20 @@ function ItemView({
 
 /**
  * 主线折叠行（M19）：一行文案（幕后来料 / 沉默的理由）+ 展开箭头；展开后原样渲染被收起的各行。
+ * `reveal`：定位命中收在这一行里，展开（被收起的各行带 `data-fold-item`，供定位描边）。
  */
-function FoldRow({ fold }: { fold: MainlineFold }): ReactNode {
+function FoldRow({
+	fold,
+	reveal,
+}: {
+	fold: MainlineFold;
+	reveal: boolean;
+}): ReactNode {
 	const { t, i18n } = useTranslation();
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(reveal);
+	useEffect(() => {
+		if (reveal) setOpen(true);
+	}, [reveal]);
 	const msg = parseOrynMessage(fold.source);
 	const label =
 		fold.fold === "silent"
@@ -284,6 +298,7 @@ function FoldRow({ fold }: { fold: MainlineFold }): ReactNode {
 						.map((it) => (
 							<div
 								key={it.key}
+								data-fold-item={it.key}
 								className={isOwnerRow(it) ? "pr-10" : undefined}
 							>
 								<ItemView item={it} turnStart={isOwnerRow(it)} />
@@ -1082,9 +1097,12 @@ export const Transcript = memo(function Transcript({
 	// 向前翻页：点击时记下距底距离，更早的条目并入后恢复它（内容从上方长出，阅读位置不动）
 	const [loadingEarlier, setLoadingEarlier] = useState(false);
 	const restore = useRef<{ fromBottom: number; count: number } | null>(null);
+	// 在途时不再发（定位早于窗口的条目时，重试会反复要求翻页）
+	const earlierBusy = useRef(false);
 	const loadEarlier = useCallback(() => {
 		const el = scrollRef.current;
-		if (!el || !onLoadEarlier) return;
+		if (!el || !onLoadEarlier || earlierBusy.current) return;
+		earlierBusy.current = true;
 		restore.current = {
 			fromBottom: el.scrollHeight - el.scrollTop,
 			count: items.length,
@@ -1095,7 +1113,10 @@ export const Transcript = memo(function Transcript({
 			.catch(() => {
 				restore.current = null;
 			})
-			.finally(() => setLoadingEarlier(false));
+			.finally(() => {
+				earlierBusy.current = false;
+				setLoadingEarlier(false);
+			});
 	}, [onLoadEarlier, items.length]);
 	useLayoutEffect(() => {
 		const r = restore.current;
@@ -1112,47 +1133,61 @@ export const Transcript = memo(function Transcript({
 		scrollToEnd();
 	}, [scrollToEnd]);
 
-	// 定位某条条目（分享前的密钥扫描命中）：滚到该行居中、退出跟随，并短暂描边该行或对应工具卡
+	// 定位某条条目（分享前的密钥扫描命中、命令面板的对话内容命中）：滚到所在显示行居中、退出跟随，并短暂描边该行、
+	// 对应工具卡，或收在主线折叠行里的那一条（展开该折叠行）。目标早于尾部窗口（M19）时向前翻一页，
+	// 本次返回 false，由 revealWhenReady 的下一次重试在条目并入后定位
 	const [revealed, setRevealed] = useState<{
+		/** 显示行的 key */
 		key: string;
 		toolCallId?: string;
+		/** 命中收在折叠行里：被收起的那一行的 key */
+		inner?: string;
 	} | null>(null);
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
+	const rowsRef = useRef(rows);
+	rowsRef.current = rows;
+	const loadEarlierRef = useRef(loadEarlier);
+	loadEarlierRef.current = loadEarlier;
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
-				// 主线不能对外分享，用不到定位；折叠后的显示行与条目也不再一一对应
-				if (mainline) return false;
+				const state = getThreadStore(threadId).getState();
 				const list = itemsRef.current;
-				const hit = findRevealHit(
-					list,
-					getThreadStore(threadId).getState().entries,
-					target,
-				);
+				const hit = findRevealHit(list, state.entries, target);
 				const item = hit ? list[hit.index] : undefined;
-				if (!hit || !item) return false;
+				const at = item ? rowOfItem(rowsRef.current, item.key) : null;
+				const row = at ? rowsRef.current[at.index] : undefined;
+				if (!hit || !item || !at || !row) {
+					if (target.seq <= state.windowStart) loadEarlierRef.current();
+					return false;
+				}
 				stick.current = false;
 				setAtBottom(false);
-				virtualizer.scrollToIndex(hit.index, { align: "center" });
-				setRevealed({ key: item.key, toolCallId: hit.toolCallId });
+				virtualizer.scrollToIndex(at.index, { align: "center" });
+				setRevealed({
+					key: row.key,
+					toolCallId: hit.toolCallId,
+					inner: at.folded ? item.key : undefined,
+				});
 				return true;
 			}),
-		[threadId, virtualizer, mainline],
+		[threadId, virtualizer],
 	);
 	useEffect(() => {
 		if (!revealed) return;
-		const id = revealed.toolCallId;
+		// 工具卡或折叠行里的那一条；只描边整行时为空
+		const id = revealed.toolCallId ?? revealed.inner;
+		const selector =
+			id &&
+			`[${revealed.toolCallId ? "data-tool-call-id" : "data-fold-item"}="${id.replace(/["\\]/g, "\\$&")}"]`;
 		let card: HTMLElement | null = null;
 		let frame = 0;
 		let tries = 0;
-		// 工具卡在行挂载、测高之后才在 DOM 里：逐帧找，最多 REVEAL_TRIES 帧
+		// 工具卡、折叠行里的那一条在行挂载、展开、测高之后才在 DOM 里：逐帧找，最多 REVEAL_TRIES 帧
 		const findCard = () => {
-			if (!id) return;
-			card =
-				scrollRef.current?.querySelector<HTMLElement>(
-					`[data-tool-call-id="${id.replace(/["\\]/g, "\\$&")}"]`,
-				) ?? null;
+			if (!selector) return;
+			card = scrollRef.current?.querySelector<HTMLElement>(selector) ?? null;
 			if (card) {
 				card.scrollIntoView?.({ block: "center" });
 				card.classList.add(...REVEAL_RING);
@@ -1171,8 +1206,6 @@ export const Transcript = memo(function Transcript({
 	// 原位 Rewind 模式：选中目标变化或 Ctrl+O 批量展开/收起后，把该行滚到页头与输入坞正中，避免被玻璃覆盖层遮挡
 	const rewindSelectedKey = rewind?.selectedKey ?? null;
 	const rewindScrollNonce = rewind?.scrollNonce ?? 0;
-	const rowsRef = useRef(rows);
-	rowsRef.current = rows;
 	useEffect(() => {
 		if (!rewindSelectedKey) return;
 		const scroll = () => {
@@ -1265,7 +1298,7 @@ export const Transcript = memo(function Transcript({
 								? () => rewind?.onPick(item.key)
 								: undefined
 						}
-						className={`group/row relative mx-auto max-w-3xl ${entering} ${userRow ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
+						className={`group/row relative mx-auto max-w-3xl ${entering} ${userRow ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && !revealed.inner && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
 					>
 						{rewindSelected && (
 							<div
@@ -1315,6 +1348,9 @@ export const Transcript = memo(function Transcript({
 										turn={turn}
 										turnStart={
 											turns.starts.has(v.index) || turns.userStarts.has(v.index)
+										}
+										reveal={
+											revealed?.inner !== undefined && revealed.key === item.key
 										}
 									/>
 									{quote && <ContinueInNew text={quote} />}

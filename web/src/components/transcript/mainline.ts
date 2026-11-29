@@ -118,3 +118,20 @@ export function foldMainline(items: readonly TranscriptItem[]): MainlineRow[] {
 	}
 	return out;
 }
+
+/**
+ * 原始行（`TranscriptItem.key`）在显示行里的位置：原样显示的行直接对应；被收进折叠行的取该折叠行，`folded` 为真。
+ * 找不到为 null。不折叠的转录（显示行即原始行）同样适用。
+ */
+export function rowOfItem(
+	rows: readonly MainlineRow[],
+	key: string,
+): { index: number; folded: boolean } | null {
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i] as MainlineRow;
+		if (row.key === key) return { index: i, folded: false };
+		if (row.kind === "fold" && row.items.some((it) => it.key === key))
+			return { index: i, folded: true };
+	}
+	return null;
+}
