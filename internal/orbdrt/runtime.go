@@ -34,6 +34,8 @@ const (
 	DefaultSSHAddr         = "127.0.0.1:7822" // M18：orb 内 SSH 网关的回环端口
 	DefaultMetricsInterval = 15 * time.Second
 	DefaultPollInterval    = 2 * time.Second
+	// DefaultReconcileInterval 是 tailer 在 fsnotify 正常时的全量核对间隔（变化本身靠事件驱动）。
+	DefaultReconcileInterval = time.Minute
 	// DefaultStopGrace 是 SIGTERM / shutdown 时等待 omp 退出的默认时长（C4 第 6 步）。
 	DefaultStopGrace = 20 * time.Second
 
@@ -60,7 +62,10 @@ type Config struct {
 	Version     string // orbd 版本（hello.orbdVersion）
 
 	MetricsInterval time.Duration // 默认 15s
-	PollInterval    time.Duration // tailer 轮询兜底间隔，默认 2s
+	// PollInterval 是 tailer 在 fsnotify 不可用或有目录没能监视时的轮询间隔，以及同步失败后的重试间隔，默认 2s。
+	PollInterval time.Duration
+	// ReconcileInterval 是 tailer 在 fsnotify 正常时的全量核对间隔，默认 1 分钟（agent 停止后再放大 tailIdleFactor 倍）。
+	ReconcileInterval time.Duration
 	// RestartDelays 是 agent 崩溃后的重启间隔，默认 1s/2s/4s（长度即最大重启次数）。
 	RestartDelays []time.Duration
 	// InitTimeout 是等待 `ready` 与每个初始化命令应答的上限，默认 60s。
@@ -378,6 +383,9 @@ func New(cfg Config) (_ *Runtime, err error) {
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = DefaultPollInterval
 	}
+	if cfg.ReconcileInterval <= 0 {
+		cfg.ReconcileInterval = DefaultReconcileInterval
+	}
 	if cfg.RestartDelays == nil {
 		cfg.RestartDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 	}
@@ -562,6 +570,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 	}
 	r.loadSetupStatus()
 	r.ctx, r.cancel = context.WithCancel(context.Background())
+	r.tailScans = make(chan struct{}, maxConcurrentTailScans)
 	if !cfg.Sandbox {
 		r.agentVersion = detectAgentVersion(r.bins, cfg.AgentBin)
 	}

@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,7 +38,7 @@ const (
 	artifactDepth = 4
 	// commitJournal 是 Core 选择性提交的改动日志（`commit/selective/journal.ts`），写在主会话产物目录顶层，
 	// 子 agent 共用它。Core 的子 agent id 分配器不保留 `changes`，根级子 agent 取这个名字时它的会话转录
-	// 也写在同一路径，所以按内容区分（见 isCommitJournal），不按文件名一刀切。
+	// 也写在同一路径，所以按内容区分（见 commitJournalKind），不按文件名一刀切。
 	commitJournal = "changes.jsonl"
 )
 
@@ -45,6 +47,11 @@ var entryLineLimit = maxEntryLine
 
 // tailer 把线程会话目录下的 JSONL 行复制到控制面（计划 C2 entries.*、H4.2）。
 // 一个线程一个 goroutine，所有文件按序串行同步：同一 file 的 append 请求天然串行。
+//
+// 变化靠 fsnotify 驱动：事件路径记下来、短暂去抖后只同步被写的文件；出现新建、删除、改名（目录结构可能变了）时才重新
+// 列目录。全量核对（列目录 + 逐个 Stat）只是兜底：agent 在跑时每 ReconcileInterval 一次，agent 停了降到
+// tailIdleFactor 倍，只有 fsnotify 不可用或有目录没能监视时才按 PollInterval 轮询。以前每个 tailer 每 2s 全量扫一遍，
+// 空闲线程也照做，长寿命线程与同机多 orb 一起反复占用共享磁盘的元数据 I/O。
 type tailer struct {
 	t       *thread
 	trigger chan struct{}
@@ -54,7 +61,32 @@ type tailer struct {
 	cursors map[string]int64
 	watched map[string]bool
 	watcher *fsnotify.Watcher
+	// listed 是最近一次列目录得到的文件（相对路径）；写事件只对其中的文件做增量同步。
+	listed map[string]bool
+	// recheck 是首行还没写完、尚未判定是不是改动日志的 changes.jsonl（相对路径）：它们的写事件触发重新列目录。
+	recheck map[string]bool
+	// degraded 表示上次列目录时有目录没能监视（或没有 fsnotify）：只能靠 PollInterval 轮询发现变化。
+	degraded bool
+
+	// evMu 保护 watchLoop 记下、run 取走的事件：路径 → 合并的操作；evRelist 表示要重新列目录（事件队列溢出等）。
+	evMu     sync.Mutex
+	evPaths  map[string]fsnotify.Op
+	evRelist bool
+
+	// fullScans 是全量核对（列目录）的次数，测试据此断言空闲时不做周期全量扫描。
+	fullScans atomic.Int64
 }
+
+const (
+	// tailDebounce 是事件去抖窗口：一次写入常带来一串事件，合并后再同步。
+	tailDebounce = 50 * time.Millisecond
+	// tailIdleFactor 是 agent 停止后全量核对间隔相对 ReconcileInterval 的倍数（没有进程在写，变化只会来自外部）。
+	tailIdleFactor = 5
+	// tailMaxEvents 是两次同步之间记下的事件路径上限，超出时改为重新列目录（内存有界）。
+	tailMaxEvents = 1024
+	// maxConcurrentTailScans 是同一 orbd 上同时列目录的 tailer 上限（重连后全部线程同时核对时排队）。
+	maxConcurrentTailScans = 4
+)
 
 type tfile struct {
 	offset       int64 // 服务端已确认的偏移
@@ -77,6 +109,9 @@ func newTailer(t *thread) *tailer {
 		flushCh: make(chan chan struct{}),
 		files:   map[string]*tfile{},
 		watched: map[string]bool{},
+		listed:  map[string]bool{},
+		recheck: map[string]bool{},
+		evPaths: map[string]fsnotify.Op{},
 	}
 }
 
@@ -110,8 +145,8 @@ func (tl *tailer) run(ctx context.Context) {
 	} else {
 		r.log.Warn("fsnotify unavailable; polling only", "thread", tl.t.id, "err", err)
 	}
-	tick := time.NewTicker(r.cfg.PollInterval)
-	defer tick.Stop()
+	timer := time.NewTimer(r.cfg.PollInterval)
+	defer timer.Stop()
 	var waiters []chan struct{}
 	for {
 		c, err := r.waitConn(ctx)
@@ -132,28 +167,57 @@ func (tl *tailer) run(ctx context.Context) {
 			}
 			continue
 		}
+		full := true // 新连接先全量核对一次
+		var files []string
 	inner:
 		for {
-			if err := tl.scan(ctx, c); err != nil {
-				if ctx.Err() != nil {
-					return
+			if full || len(files) > 0 {
+				var err error
+				if full {
+					err = tl.scan(ctx, c)
+				} else {
+					err = tl.syncFiles(ctx, c, files)
 				}
-				if isForeignThread(err) {
-					r.dropThread(tl.t)
-					return
+				switch {
+				case err != nil:
+					if ctx.Err() != nil {
+						return
+					}
+					if isForeignThread(err) {
+						r.dropThread(tl.t)
+						return
+					}
+					r.log.Warn("entries sync failed", "thread", tl.t.id, "err", err)
+					// 失败后按轮询间隔做一次全量核对重试（不依赖下一个事件）
+					timer.Reset(r.cfg.PollInterval)
+				case full:
+					for _, w := range waiters {
+						close(w)
+					}
+					waiters = nil
+					timer.Reset(tl.reconcileEvery())
 				}
-				r.log.Warn("entries sync failed", "thread", tl.t.id, "err", err)
-			} else {
-				for _, w := range waiters {
-					close(w)
-				}
-				waiters = nil
+				full, files = false, nil
 			}
 			select {
 			case <-tl.trigger:
-			case <-tick.C:
+				// 去抖：一次写入的一串事件合并成一次同步
+				deb := time.NewTimer(tailDebounce)
+				select {
+				case <-deb.C:
+				case <-c.done:
+					deb.Stop()
+					break inner
+				case <-ctx.Done():
+					deb.Stop()
+					return
+				}
+				files, full = tl.takeEvents()
+			case <-timer.C:
+				full = true
 			case w := <-tl.flushCh:
 				waiters = append(waiters, w)
+				full = true
 			case <-c.done:
 				break inner
 			case <-ctx.Done():
@@ -163,18 +227,46 @@ func (tl *tailer) run(ctx context.Context) {
 	}
 }
 
+// reconcileEvery 返回到下一次全量核对的间隔。
+func (tl *tailer) reconcileEvery() time.Duration {
+	cfg := &tl.t.r.cfg
+	switch {
+	case tl.watcher == nil || tl.degraded:
+		return cfg.PollInterval
+	case !tl.t.agentRunning():
+		return cfg.ReconcileInterval * tailIdleFactor
+	default:
+		return cfg.ReconcileInterval
+	}
+}
+
+// watchLoop 记下事件路径（不在这里分类：watched / listed 只归 run 的 goroutine）并唤醒 run。
 func (tl *tailer) watchLoop(ctx context.Context, w *fsnotify.Watcher) {
 	for {
 		select {
-		case _, ok := <-w.Events:
+		case ev, ok := <-w.Events:
 			if !ok {
 				return
 			}
+			if ev.Op == fsnotify.Chmod {
+				continue
+			}
+			tl.evMu.Lock()
+			if _, seen := tl.evPaths[ev.Name]; !seen && len(tl.evPaths) >= tailMaxEvents {
+				tl.evRelist = true
+			} else {
+				tl.evPaths[ev.Name] |= ev.Op
+			}
+			tl.evMu.Unlock()
 			tl.kick()
 		case _, ok := <-w.Errors:
 			if !ok {
 				return
 			}
+			// 多为事件队列溢出：丢了哪些事件不可知，重新列目录
+			tl.evMu.Lock()
+			tl.evRelist = true
+			tl.evMu.Unlock()
 			tl.kick()
 		case <-ctx.Done():
 			return
@@ -182,13 +274,73 @@ func (tl *tailer) watchLoop(ctx context.Context, w *fsnotify.Watcher) {
 	}
 }
 
+// takeEvents 取走记下的事件，返回要增量同步的文件（相对路径，已排序）与是否要重新列目录（此时文件列表无意义）。
+func (tl *tailer) takeEvents() ([]string, bool) {
+	tl.evMu.Lock()
+	evs, relist := tl.evPaths, tl.evRelist
+	tl.evPaths, tl.evRelist = map[string]fsnotify.Op{}, false
+	tl.evMu.Unlock()
+	var files []string
+	for abs, op := range evs {
+		rel, err := filepath.Rel(tl.t.dir, abs)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			relist = true
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+			if tl.watched[abs] && op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				// 被删除或改名的目录：撤掉监视，重新列目录时（若仍需要）再按新路径加上
+				_ = tl.watcher.Remove(abs)
+				delete(tl.watched, abs)
+			}
+			if strings.HasSuffix(abs, ".jsonl") || tl.watched[abs] || isDir(abs) {
+				relist = true
+				continue
+			}
+		}
+		switch {
+		case tl.listed[rel]:
+			files = append(files, rel)
+		case tl.recheck[rel] && op&fsnotify.Write != 0:
+			relist = true
+		}
+	}
+	if relist {
+		return nil, true
+	}
+	sort.Strings(files) // 主会话文件（`X.jsonl`）排在其产物目录（`X/…`）之前
+	return files, false
+}
+
+func isDir(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.IsDir()
+}
+
+// syncFiles 增量同步事件涉及的文件。
+func (tl *tailer) syncFiles(ctx context.Context, c *conn, files []string) error {
+	for _, rel := range files {
+		if err := tl.syncFile(ctx, c, rel); err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
 func (tl *tailer) watch(dir string) {
-	if tl.watcher == nil || tl.watched[dir] {
+	if tl.watcher == nil {
+		tl.degraded = true
 		return
 	}
-	if err := tl.watcher.Add(dir); err == nil {
-		tl.watched[dir] = true
+	if tl.watched[dir] {
+		return
 	}
+	if err := tl.watcher.Add(dir); err != nil {
+		tl.degraded = true
+		return
+	}
+	tl.watched[dir] = true
 }
 
 // loadCursors 以服务端游标为准重建本地偏移（重连续传）；重置未完成的文件保持重置。
@@ -220,13 +372,18 @@ func (tl *tailer) loadCursors(ctx context.Context, c *conn) error {
 // 子 agent 的产物子目录里，Core 分配的嵌套 id 都带「父 id.」前缀（`task/output-manager.ts` 的 parentPrefix），
 // 只认这样的会话文件与子目录，外加该子 agent 的顾问转录；这样子 agent 恰好叫 `local` 等旁路目录名时，
 // 重新进入的旁路目录里的其他 *.jsonl 也不会被当成转录。
-func (tl *tailer) list() []string {
+//
+// 列出时把相关目录加入 fsnotify 监视；产物目录分批读取、逐批检查 ctx（只在 ctx 结束时返回错误）。
+func (tl *tailer) list(ctx context.Context) ([]string, error) {
 	dir := tl.t.dir
+	tl.degraded = false
 	tl.watch(dir)
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		tl.degraded = true // 会话目录还不存在：没有监视，靠轮询发现它
+		return nil, nil
 	}
+	clear(tl.recheck)
 	var mains []string
 	for _, e := range ents {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
@@ -243,10 +400,7 @@ func (tl *tailer) list() []string {
 			continue
 		}
 		var subs []string
-		_ = filepath.WalkDir(art, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
+		err = walkBatched(ctx, art, func(p string, d fs.DirEntry) error {
 			rel, _ := filepath.Rel(dir, p)
 			parent := filepath.Dir(p)
 			// 位于子 agent 的产物子目录（而非主会话产物目录顶层）时，id 必须带父 id 前缀
@@ -271,16 +425,24 @@ func (tl *tailer) list() []string {
 			if nested && !prefixed && !isAdvisorTranscript(name) {
 				return nil
 			}
-			if !nested && name == commitJournal && isCommitJournal(p) {
-				return nil
+			if !nested && name == commitJournal {
+				if journal, decided := commitJournalKind(p); journal {
+					if !decided {
+						tl.recheck[filepath.ToSlash(rel)] = true
+					}
+					return nil
+				}
 			}
 			subs = append(subs, filepath.ToSlash(rel))
 			return nil
-		})
+		}, func(string, error) error { return nil })
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		sort.Strings(subs)
 		out = append(out, subs...)
 	}
-	return out
+	return out, nil
 }
 
 // isAdvisorTranscript 对应 Core `isAdvisorTranscriptName`：`__advisor.jsonl` 或 `__advisor.<slug>.jsonl`。
@@ -292,32 +454,51 @@ func isAdvisorTranscript(name string) bool {
 // journalRecordTypes 是改动日志的记录类型（Core ChangeRecord / CallRecord / CommitRecord）。
 var journalRecordTypes = map[string]bool{"change": true, "call": true, "commit": true}
 
-// isCommitJournal 按首行判断 changes.jsonl 是不是改动日志：会话转录首行是 `title` / `session` 头，
-// 改动日志首行是一条记录。首行还没写完整时也返回 true——先不复制，等下次扫描再判断（游标仍从 0 开始）。
+// commitJournalKind 按首行判断 changes.jsonl 是不是改动日志：会话转录首行是 `title` / `session` 头，
+// 改动日志首行是一条记录。首行还没写完整时 journal=true、decided=false——先不复制，等它写完再判断（游标仍从 0 开始）。
 // 首行超长或不是 JSON 时不像日志记录，照常复制。
-func isCommitJournal(abs string) bool {
+func commitJournalKind(abs string) (journal, decided bool) {
 	fh, err := os.Open(abs)
 	if err != nil {
-		return true
+		return true, false
 	}
 	defer fh.Close()
 	line, err := bufio.NewReaderSize(fh, 64<<10).ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) {
-		return false
+		return false, true
 	}
 	if err != nil {
-		return true
+		return true, false
 	}
 	var h struct {
 		Type string `json:"type"`
 	}
-	return json.Unmarshal(line, &h) == nil && journalRecordTypes[h.Type]
+	return json.Unmarshal(line, &h) == nil && journalRecordTypes[h.Type], true
 }
 
+// scan 是全量核对：重新列目录（占用 orbd 的核对名额），逐个同步列出的文件。
 func (tl *tailer) scan(ctx context.Context, c *conn) error {
-	present := map[string]bool{}
-	for _, rel := range tl.list() {
+	if sem := tl.t.r.tailScans; sem != nil {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	tl.fullScans.Add(1)
+	rels, err := tl.list(ctx)
+	if sem := tl.t.r.tailScans; sem != nil {
+		<-sem
+	}
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(rels))
+	for _, rel := range rels {
 		present[rel] = true
+	}
+	tl.listed = present
+	for _, rel := range rels {
 		if err := tl.syncFile(ctx, c, rel); err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
