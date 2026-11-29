@@ -2,8 +2,9 @@
 // （HIG「Designing for iPhone Duo → Vertical controls」）。Oryn 的页头与底栏是自己画的，系统不会替它们竖排，只把那一条当安全区
 // 空着；内屏横放时还把竖排的状态栏算成整条顶边的安全区，内容顶上空出一大条、右上角又被状态栏压住。
 // 这里读系统给的竖栏一侧（traitCollection.verticalBarEdge）与该侧的 bar 布局指引（layoutGuide(for: .bar(onEdge:extent:))），
-// 算出 Oryn 竖栏的矩形（以相机为中线、顶端让开状态栏与相机）与竖栏之外内容区的安全区（横向收角：状态栏那一角从侧面让开，
-// 不再占整条顶边）。矩形直接交给原生竖栏（onFrame → RailOverlay）；矩形与安全区另经
+// 算出 Oryn 竖栏的矩形（以相机为中线、顶端让开状态栏与相机）与竖栏之外内容区的安全区：左右取横向收角的安全区并上竖栏那一列；
+// 顶边只让开横向落在内容区里的遮挡区（横向收角指引在内屏横放时仍让出整条顶边，见 report()）。矩形直接交给原生竖栏
+// （onFrame → RailOverlay）；矩形与安全区另经
 // trigger("event", {type: "rail", side?, frame?, safeArea, probe}) 交给 Rust → 网页（lib/rail.ts：内容让出竖栏那一列）。
 // 装在 WebView 的父视图上、与之同大、透明且不接触摸：折叠 / 展开 / 转屏会改它的边界、安全区或 trait，任一变化重算，结果变了才上报。
 // 重算只在几何真的变了时排（边界尺寸、安全区、竖栏一侧、是否在窗口里，见 Key），而且不在布局回调里同步做：读 bar 指引、
@@ -141,6 +142,12 @@ final class RailProbe: UIView {
         side = "left"
         safe.left = max(safe.left, max(bar.maxX, x + bar.width) - web.minX)
       }
+      // 状态栏与相机已在竖栏这一列里。内屏横放时系统安全区与横向收角指引仍按竖排状态栏的高度让出整条顶边（实测 82pt，
+      // 遮挡区只有右上角 84×124 的状态栏那一块，全在竖栏这一列），内容顶上空一大条。顶边改为只让开横向落在内容区里的
+      // 遮挡区：HIG「Reserved regions」里内屏相机只在启用时才是遮挡区，那时把顶边推下来；外屏系统给的顶边本来就是 0
+      let lo = web.minX + safe.left
+      let hi = web.maxX - safe.right
+      safe.top = occlusions.filter { $0.maxX > lo && $0.minX < hi }.map { $0.maxY - web.minY }.max() ?? 0
     }
     safe = UIEdgeInsets(
       top: max(0, safe.top), left: max(0, safe.left), bottom: max(0, safe.bottom),

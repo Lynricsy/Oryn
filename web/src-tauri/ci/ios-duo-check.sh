@@ -132,6 +132,13 @@ last_sink() { ev sink.set | tail -1 | jq -e --argjson o "$1" '.on == $o'; }
 header_titled() { header_titled_in "$log"; }
 # rail_side：壳的最后一条 rail 竖排在某一侧，且竖栏矩形不空
 rail_side() { ev rail | tail -1 | jq -e '(.side == "left" or .side == "right") and .frame.width > 0 and .frame.height > 0'; }
+# rail_top：最后一条 rail 的内容区顶边只让开横向落在内容区里的遮挡区（probe.occlusions），没有就是 0：
+# 内屏横放时系统按竖排状态栏让出整条顶边（82pt），状态栏却在竖栏那一列里（RailProbe.swift）
+rail_top() {
+  ev rail | tail -1 | jq -e '.probe.bounds.width as $w | .safeArea as $s
+    | ([.probe.occlusions[] | select(.x < $w - $s.right and .x + .width > $s.left) | .y + .height] | max // 0) as $t
+    | $s.top >= $t - 0.5 and $s.top <= $t + 0.5'
+}
 # rail_note <姿态>：最后一条 rail 原文进 Step Summary
 rail_note() {
   echo "- ${1} rail：\`$(ev rail | tail -1 | jq -c '{side, frame, safeArea, probe}')\`" | tee -a "$summary"
@@ -184,6 +191,7 @@ until_ok folded 90 "web.ready（bridge ≥ 8）" web_ready
 until_ok folded 60 "外屏 compact：探针 layout sink = true、宽 < 600" last_layout true
 until_ok folded 30 "原生跟随根滚动：最后一条 sink.set 是 on" last_sink true
 until_ok folded 30 "外屏竖栏：最后一条 rail 带 side 与矩形" rail_side
+until_ok folded 30 "外屏竖栏：内容区顶边只让开内容区里的遮挡区" rail_top
 until_ok folded 30 "原生竖栏：视图钮在竖栏里、网页只留占位、页头侧栏开关已隐藏" native_rail 1
 until_ok folded 30 "竖栏下原生页头接管外屏标题：header.set 没有侧栏钮、有标题胶囊" header_titled
 rail_note folded
@@ -201,6 +209,7 @@ shot open
 duo rotate landscape || fail landscape "duoctl rotate landscape 失败"
 echo "- landscape：\`$(duo state | jq -c '{hingeAngle, activeScreen, orientation, sizePoints}')\`" | tee -a "$summary"
 until_ok landscape 30 "内屏横放竖栏：最后一条 rail 带 side 与矩形" rail_side
+until_ok landscape 30 "内屏横放竖栏：内容区顶边只让开内容区里的遮挡区（不再按状态栏让出整条顶边）" rail_top
 until_ok landscape 30 "内屏横放原生竖栏：页头操作 ≥ 2 个进了竖栏" native_rail 2
 rail_note landscape
 act_tap landscape
@@ -212,6 +221,7 @@ pose refolded close
 until_ok refolded 60 "合上后 layout 回到 sink = true" last_layout true
 until_ok refolded 30 "原生重新跟随根滚动：最后一条 sink.set 是 on" last_sink true
 until_ok refolded 30 "合上后竖栏回来：最后一条 rail 带 side 与矩形" rail_side
+until_ok refolded 30 "合上后竖栏：内容区顶边只让开内容区里的遮挡区" rail_top
 until_ok refolded 30 "合上后原生竖栏回来（视图钮在竖栏里）" native_rail 1
 until_ok refolded 30 "合上后原生页头重新接管外屏标题（没有侧栏钮）" header_titled
 rail_note refolded
