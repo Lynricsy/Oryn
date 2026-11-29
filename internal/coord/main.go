@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -141,17 +142,17 @@ func (s *Service) toolStaySilent(ctx context.Context, c toolCtx) (any, error) {
 
 // ---- 近况 ----
 
-// mainBrief 生成「主线近况」：备忘全文与最近的对话（主人的消息、每个回合说出口的最后一条助手消息；沉默的回合不取）。
+// mainBrief 生成「主线近况」：备忘全文与活动分支上最近的对话（主人的消息、每个回合说出口的最后一条助手消息；沉默的
+// 回合不取）。回退舍弃的旧分支不算：先只读主会话条目的链路求活动分支，再按 seq 取最近 mainBriefScan 条消息的正文。
 func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error) {
 	notes, err := s.Notes(ctx)
 	if err != nil {
 		return "", err
 	}
-	rows, err := s.st.Q.ListRecentMainMessagesTs(ctx, db.ListRecentMainMessagesTsParams{ThreadID: threadID, Limit: mainBriefScan})
+	rows, err := s.mainBriefMessages(ctx, threadID)
 	if err != nil {
 		return "", err
 	}
-	slices.Reverse(rows) // 时间正序
 	type item struct {
 		ts   int64
 		who  string
@@ -231,6 +232,49 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 		b.WriteString(strings.Join(lines, "\n\n"))
 	}
 	return b.String(), nil
+}
+
+// mainBriefMessages 返回主线活动分支上最近 mainBriefScan 条 message 条目（按分支顺序）。链路（不带正文）读全，正文只读选中的。
+func (s *Service) mainBriefMessages(ctx context.Context, threadID string) ([]db.Entry, error) {
+	th, err := s.st.Q.GetThread(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	links, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: math.MaxInt64})
+	if err != nil {
+		return nil, err
+	}
+	heads := make([]transcript.Entry, len(links))
+	for i, l := range links {
+		heads[i] = transcript.Entry{Seq: l.Seq, File: l.File, EntryID: l.EntryID, ParentID: l.ParentID, Type: l.Type}
+	}
+	var seqs []int64
+	for _, e := range transcript.ActiveBranch(heads, th.LeafEntryID) {
+		if e.Type == "message" {
+			seqs = append(seqs, e.Seq)
+		}
+	}
+	if len(seqs) > mainBriefScan {
+		seqs = seqs[len(seqs)-mainBriefScan:]
+	}
+	if len(seqs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.st.Q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: seqs})
+	if err != nil {
+		return nil, err
+	}
+	bySeq := make(map[int64]db.Entry, len(rows))
+	for _, r := range rows {
+		bySeq[r.Seq] = r
+	}
+	out := make([]db.Entry, 0, len(seqs))
+	for _, seq := range seqs {
+		if r, ok := bySeq[seq]; ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // ---- 分段 ----

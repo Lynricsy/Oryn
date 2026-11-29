@@ -62,13 +62,29 @@ func (f *fakeAfter) fireLast() bool {
 	return true
 }
 
-// addMainMsg 往线程主会话写一条消息条目。
+// addMainMsg 往线程主会话写第 i 条消息条目（id m%03d，父条目是第 i-1 条：一条不分叉的链）。
 func addMainMsg(t *testing.T, e *env, threadID string, i int, ts int64, role string, content any) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": role, "content": content}})
+	var parent string
+	if i > 1 {
+		parent = fmt.Sprintf("m%03d", i-1)
+	}
+	addMainEntry(t, e, threadID, fmt.Sprintf("m%03d", i), parent, ts, role, content)
+}
+
+// addMainEntry 往线程主会话写一条 id、父条目都给定的消息条目（parent 为空表示根）。
+func addMainEntry(t *testing.T, e *env, threadID, id, parent string, ts int64, role string, content any) {
+	t.Helper()
+	p := map[string]any{"type": "message", "id": id, "message": map[string]any{"role": role, "content": content}}
+	var pp *string
+	if parent != "" {
+		p["parentId"] = parent
+		pp = new(parent)
+	}
+	b, err := json.Marshal(p)
 	require.NoError(t, err)
 	_, err = e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{
-		ThreadID: threadID, File: "s.jsonl", EntryID: fmt.Sprintf("m%03d", i), Type: "message", Ts: &ts, Payload: b,
+		ThreadID: threadID, File: "s.jsonl", EntryID: id, ParentID: pp, Type: "message", Ts: &ts, Payload: b,
 	})
 	require.NoError(t, err)
 }
@@ -187,6 +203,38 @@ func TestMainBrief(t *testing.T) {
 	assert.Equal(t, 10, got, "每条 590 字，6000 字预算只放得下 10 条")
 	assert.Contains(t, brief, "主人：19")
 	assert.NotContains(t, brief, "帮我看看 CI")
+}
+
+// CO2-06：主人在主线回退到早期消息、以改过的问题继续。新一段主线 Profile 里的「主线近况」只取活动分支（共同祖先 +
+// 新分支），不混入被舍弃的旧分支。
+func TestMainBriefIgnoresAbandonedBranch(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx)
+	require.NoError(t, err)
+	base := time.Date(2026, 11, 14, 2, 0, 0, 0, time.UTC).UnixMilli()
+	n := 0
+	add := func(id, parent, role, text string) {
+		n++
+		addMainEntry(t, e, main.ID, id, parent, base+int64(n)*60_000, role, text)
+	}
+	add("m1", "", "user", "COMMON 周五发版吗")
+	add("m2", "m1", "assistant", "COMMON 按计划周五发")
+	// 旧分支：主人随后回退掉
+	add("m3", "m2", "user", "OLD-BRANCH 把数据库迁移删掉")
+	add("m4", "m3", "assistant", "OLD-BRANCH 好的，已决定删除迁移")
+	// 回退到 m2 之后以改过的问题继续
+	add("m5", "m2", "user", "NEW-BRANCH 迁移保留，只改索引")
+	add("m6", "m5", "assistant", "NEW-BRANCH 好的，保留迁移")
+	leaf := "m6"
+	require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: &leaf, ID: main.ID}))
+
+	prof, err := e.c.AgentProfile(e.ctx, main.ID)
+	require.NoError(t, err)
+	assert.Contains(t, prof.SystemPrompt, "主人：COMMON 周五发版吗")
+	assert.Contains(t, prof.SystemPrompt, "你：COMMON 按计划周五发")
+	assert.Contains(t, prof.SystemPrompt, "主人：NEW-BRANCH 迁移保留，只改索引")
+	assert.Contains(t, prof.SystemPrompt, "你：NEW-BRANCH 好的，保留迁移")
+	assert.NotContains(t, prof.SystemPrompt, "OLD-BRANCH", "新段的系统提示词混入了已舍弃分支")
 }
 
 func TestMainEpisodeEnds(t *testing.T) {
