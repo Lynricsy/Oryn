@@ -13,6 +13,7 @@
  * 这一行此时是拖动区（标签、按钮本身除外）。没有右侧自绘按钮的环境（macOS、浏览器、移动壳、Linux 左侧布局）仍有 ×。
  */
 import {
+	Component,
 	lazy,
 	memo,
 	type ReactNode,
@@ -54,6 +55,8 @@ import {
 } from "../layout/WindowControls";
 import { Icon, type IconName } from "../ui/icons";
 import {
+	Button,
+	ErrorText,
 	IconButton,
 	Menu,
 	type MenuItem,
@@ -70,6 +73,40 @@ const TerminalPanel = lazy(() => import("../terminal/TerminalPanel"));
 const PortalPanel = lazy(() => import("../portal/PortalPanel"));
 const ArtifactPanel = lazy(() => import("../artifacts/ArtifactPanel"));
 const DesktopPanel = lazy(() => import("../desktop/DesktopPanel"));
+
+/** 面板内容区出错时的提示：分块加载失败后同一 lazy 组件会一直沿用失败结果，恢复要整页重新加载。 */
+function PanelCrash({ error }: { error: unknown }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div
+			data-testid="panel-crash"
+			className="flex flex-col items-start gap-2 p-4"
+		>
+			<p className="font-medium text-fg text-sm">{t("crash.title")}</p>
+			<ErrorText error={error} />
+			<Button size="sm" icon="refresh" onClick={() => window.location.reload()}>
+				{t("crash.reload")}
+			</Button>
+		</div>
+	);
+}
+
+/** 按需加载标签的局部错误边界：异常只替换面板内容区，不冒泡到顶层错误边界。由调用方以线程与标签作 `key` 复位。 */
+class PanelBoundary extends Component<
+	{ children: ReactNode },
+	{ error: unknown; failed: boolean }
+> {
+	state = { error: null as unknown, failed: false };
+
+	static getDerivedStateFromError(error: unknown) {
+		return { error, failed: true };
+	}
+
+	render(): ReactNode {
+		if (this.state.failed) return <PanelCrash error={this.state.error} />;
+		return this.props.children;
+	}
+}
 
 const TAB_ICON: Record<ThreadTab, IconName> = {
 	agent: "message",
@@ -714,33 +751,41 @@ export const RightPanel = memo(function RightPanel({
 				{shown === "info" ? (
 					<InfoPanel threadId={threadId} />
 				) : (
-					<Suspense
-						fallback={
-							<div className="flex h-full items-center justify-center text-faint">
-								<Spinner />
-							</div>
-						}
-					>
-						{shown === "changes" && (
-							// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
-							<ChangesPanel key={threadId} threadId={threadId} orbId={orbId} />
-						)}
-						{shown === "files" && (
-							<FilesPanel
-								threadId={threadId}
-								orbId={orbId}
-								projectId={projectId}
-							/>
-						)}
-						{shown === "terminal" && <TerminalPanel threadId={threadId} />}
-						{shown === "artifacts" && <ArtifactPanel threadId={threadId} />}
-						{shown === "portal" && (
-							<PortalPanel threadId={threadId} orbId={orbId} />
-						)}
-						{shown === "desktop" && (
-							<DesktopPanel threadId={threadId} orbId={orbId} />
-						)}
-					</Suspense>
+					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
+					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位
+					<PanelBoundary key={`${threadId}:${shown}`}>
+						<Suspense
+							fallback={
+								<div className="flex h-full items-center justify-center text-faint">
+									<Spinner />
+								</div>
+							}
+						>
+							{shown === "changes" && (
+								// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
+								<ChangesPanel
+									key={threadId}
+									threadId={threadId}
+									orbId={orbId}
+								/>
+							)}
+							{shown === "files" && (
+								<FilesPanel
+									threadId={threadId}
+									orbId={orbId}
+									projectId={projectId}
+								/>
+							)}
+							{shown === "terminal" && <TerminalPanel threadId={threadId} />}
+							{shown === "artifacts" && <ArtifactPanel threadId={threadId} />}
+							{shown === "portal" && (
+								<PortalPanel threadId={threadId} orbId={orbId} />
+							)}
+							{shown === "desktop" && (
+								<DesktopPanel threadId={threadId} orbId={orbId} />
+							)}
+						</Suspense>
+					</PanelBoundary>
 				)}
 			</div>
 		</aside>
