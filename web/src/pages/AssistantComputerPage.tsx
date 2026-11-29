@@ -12,7 +12,7 @@
  * 「文件」= `FileBrowser` + `orbFileSource(orbId)`（电脑不属于任何线程，请求不带 `thread`；没在运行时不浏览，免得把它唤醒）。
  * 状态取 `GET assistant/computer`；orb 本体（桌面、实时状态）取 REST 列表叠加 WS 推送的实时 orb。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type AssistantComputer,
@@ -179,6 +179,9 @@ function FilesTab({
 	waking: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	// 来源只随电脑变：FileBrowser 按来源数组引用决定是否重取根并清空目录树与预览，
+	// 页面随任何 orb 推送重渲染，每次新建数组会把它们全部重置
+	const sources = useMemo(() => [orbFileSource(orbId)], [orbId]);
 	if (state !== "ready")
 		return (
 			<EmptyState icon="folder" title={t("assistantComputer.filesAsleep")}>
@@ -197,10 +200,7 @@ function FilesTab({
 			</EmptyState>
 		);
 	return (
-		<FileBrowser
-			sources={[orbFileSource(orbId)]}
-			storageKey="oryn.assistantComputer.files"
-		/>
+		<FileBrowser sources={sources} storageKey="oryn.assistantComputer.files" />
 	);
 }
 

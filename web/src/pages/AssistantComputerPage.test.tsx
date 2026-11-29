@@ -5,6 +5,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -13,9 +14,17 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Orb } from "../api/client";
 import { MockServer } from "../mock/server";
-import { indexStore } from "../state/stores";
+import { acceptOrbPush, indexStore } from "../state/stores";
 import { AssistantComputerPage } from "./AssistantComputerPage";
+
+// 预览不加载真正的 CodeMirror：换成带路径标签的文本域，便于判断查看器是否被卸载重挂
+vi.mock("../components/editor/CodeEditor", () => ({
+	default: ({ value, path }: { value: string; path: string }) => (
+		<textarea aria-label={`editor:${path}`} value={value} readOnly />
+	),
+}));
 
 let server: MockServer;
 let requests: { method: string; url: URL }[];
@@ -26,7 +35,16 @@ beforeEach(() => {
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
-			const req = input instanceof Request ? input : new Request(input, init);
+			// 文件预览的地址是相对路径：按 localhost 解析
+			const req =
+				input instanceof Request
+					? input
+					: new Request(
+							typeof input === "string"
+								? new URL(input, "http://localhost")
+								: input,
+							init,
+						);
 			requests.push({ method: req.method, url: new URL(req.url) });
 			return (
 				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
@@ -170,5 +188,42 @@ describe("助手的电脑页", () => {
 		expect(posts("reset")).toHaveLength(1);
 		expect(server.orbs.has(orbId as string)).toBe(false);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	});
+
+	it("无关 orb 的实时推送不重置文件树与预览（审查 WU2-03）", async () => {
+		await prepare("wake");
+		mount();
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		fireEvent.click(screen.getByRole("tab", { name: "文件" }));
+		const tree = await screen.findByRole("tree");
+		fireEvent.click(await within(tree).findByRole("treeitem", { name: "src" }));
+		fireEvent.click(
+			await within(tree).findByRole("treeitem", { name: "main.ts" }),
+		);
+		const editorLabel = "editor:/home/user/workspace/repo/src/main.ts";
+		const editor = await screen.findByLabelText(editorLabel);
+		const fsCount = (op: string) =>
+			requests.filter((r) => r.url.pathname.endsWith(`/fs/${op}`)).length;
+		const before = ["roots", "list", "file"].map(fsCount);
+
+		// 别的线程的 orb 冻结：页面随 orb 索引重渲染
+		act(() => {
+			acceptOrbPush({
+				id: "orb-unrelated",
+				state: "frozen",
+				stateChangedAt: Date.now(),
+				threadIds: [],
+			} as unknown as Orb);
+		});
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 50));
+		});
+
+		// 不重取根、目录与文件；展开的目录与打开的预览原样留着
+		expect(["roots", "list", "file"].map(fsCount)).toEqual(before);
+		expect(
+			within(screen.getByRole("tree")).getByRole("treeitem", { name: "src" }),
+		).toHaveAttribute("aria-expanded", "true");
+		expect(screen.queryByLabelText(editorLabel)).toBe(editor);
 	});
 });
