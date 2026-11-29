@@ -61,15 +61,49 @@ export async function copyImageToClipboard(src: string): Promise<void> {
 	]);
 }
 
-/** 触发浏览器下载图片；未提供文件名时按时间戳与推断扩展名生成。 */
-export function downloadImage(src: string, filename?: string): void {
-	const type = /^data:([^;,]+)/.exec(src)?.[1] ?? "";
+/** 点一个 `<a download>` 下载 href。 */
+function save(href: string, filename: string): void {
 	const a = document.createElement("a");
-	a.href = src;
-	a.download = filename?.trim() || `image-${Date.now()}.${extOf(src, type)}`;
+	a.href = href;
+	a.download = filename;
 	document.body.append(a);
 	a.click();
 	a.remove();
+}
+
+/** 浏览器认 download 属性的地址：同源、data:、blob:。跨源地址的 download 会被忽略，退化成在当前页打开。 */
+function sameOriginSrc(src: string): boolean {
+	try {
+		const url = new URL(src, location.href);
+		return (
+			url.protocol === "data:" ||
+			url.protocol === "blob:" ||
+			url.origin === location.origin
+		);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * 触发浏览器下载图片；未提供文件名时按时间戳与推断扩展名生成。跨源图片先取成同源的 Blob URL 再下载；
+ * 对方不允许跨源读取（没有 CORS）时在新标签页打开原图，不让应用页被导航走。
+ */
+export function downloadImage(src: string, filename?: string): void {
+	const name = (type: string) =>
+		filename?.trim() || `image-${Date.now()}.${extOf(src, type)}`;
+	if (sameOriginSrc(src)) {
+		save(src, name(/^data:([^;,]+)/.exec(src)?.[1] ?? ""));
+		return;
+	}
+	fetchBlob(src).then(
+		(blob) => {
+			const url = URL.createObjectURL(blob);
+			save(url, name(blob.type));
+			setTimeout(() => URL.revokeObjectURL(url), 0);
+		},
+		() => window.open(src, "_blank", "noopener"),
+	);
 }
 
 export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
