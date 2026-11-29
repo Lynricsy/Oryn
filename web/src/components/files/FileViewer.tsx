@@ -211,6 +211,9 @@ export function FileViewer({
 	const key = draftKey(source.id, path);
 	const draft = useDraft(key);
 	const [saving, setSaving] = useState(false);
+	// 保存单飞：按钮靠 saving 禁用，但编辑器的 Mod+S 直接调 save；在途时第二笔会带同一旧 etag 撞 412。
+	// state 要到下一次渲染才生效，所以同步闸门用 ref
+	const savingRef = useRef(false);
 	const [saveError, setSaveError] = useState<unknown>(null);
 	const [conflict, setConflict] = useState(false);
 	/** 用户为某个文件选的视图；没选过时缺省显示预览，有草稿或文件为空（如刚新建）时显示源码 */
@@ -338,8 +341,9 @@ export function FileViewer({
 
 	const save = useCallback(
 		async (force: boolean) => {
-			if (!text || text.readOnly || !draft) return;
+			if (!text || text.readOnly || !draft || savingRef.current) return;
 			const submitted = draft;
+			savingRef.current = true;
 			setSaving(true);
 			setSaveError(null);
 			try {
@@ -354,6 +358,7 @@ export function FileViewer({
 				if (e instanceof ApiError && e.status === 412) setConflict(true);
 				else setSaveError(e);
 			} finally {
+				savingRef.current = false;
 				setSaving(false);
 			}
 		},

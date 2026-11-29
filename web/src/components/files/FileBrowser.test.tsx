@@ -30,24 +30,30 @@ afterEach(() => {
 	act(() => closeContextMenu());
 });
 
-// 编辑器换成 textarea：这里测浏览器的流程，CodeMirror 本身另有测试
+// 编辑器换成 textarea：这里测浏览器的流程，CodeMirror 本身另有测试；
+// Ctrl/⌘+S 照 CodeEditor 的 Mod-s 键位直接调 onSave（不经保存按钮）
 vi.mock("../editor/CodeEditor", () => ({
 	default: ({
 		value,
 		path,
 		readOnly,
 		onChange,
+		onSave,
 	}: {
 		value: string;
 		path: string;
 		readOnly?: boolean;
 		onChange?(v: string): void;
+		onSave?(): void;
 	}) => (
 		<textarea
 			aria-label={`editor:${path}`}
 			value={value}
 			readOnly={readOnly}
 			onChange={(e) => onChange?.(e.target.value)}
+			onKeyDown={(e) => {
+				if (e.key === "s" && (e.ctrlKey || e.metaKey)) onSave?.();
+			}}
 		/>
 	),
 }));
@@ -299,6 +305,36 @@ describe("FileBrowser", () => {
 			expect(screen.getByLabelText("editor:/r/a.txt")).toHaveValue("theirs"),
 		);
 		expect(mem.files.get("/r/a.txt")?.text).toBe("theirs");
+	});
+
+	it("在途保存期间再按 Ctrl+S：不再发写请求，不弹冲突框（审查 WU2-05）", async () => {
+		// 写请求停在闸门上，模拟第一笔保存还在途
+		let release: () => void = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const write = mem.src.write;
+		const etags: (string | undefined)[] = [];
+		mem.src.write = async (p, body, opts = {}) => {
+			etags.push(opts.etag);
+			await gate;
+			return write(p, body, opts);
+		};
+		setup();
+		fireEvent.click(await screen.findByText("a.txt"));
+		const editor = await screen.findByLabelText("editor:/r/a.txt");
+		fireEvent.change(editor, { target: { value: "mine" } });
+		fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+		fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+		await act(async () => {
+			release();
+			await gate;
+		});
+		await waitFor(() => expect(mem.files.get("/r/a.txt")?.text).toBe("mine"));
+		expect(etags).toEqual(['"1"']);
+		expect(
+			screen.queryByRole("dialog", { name: t("files.conflict.title") }),
+		).toBeNull();
 	});
 
 	it("上传重名：先 overwrite=false，收到 409 后询问，选「替换」再覆盖写入", async () => {
