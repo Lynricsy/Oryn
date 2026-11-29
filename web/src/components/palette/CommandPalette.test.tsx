@@ -286,6 +286,71 @@ describe("CommandPalette", () => {
 		});
 	});
 
+	describe("短词搜索续接 nextCursor（审查 ST1-03）", () => {
+		// 服务端：短词每页只检查一个候选窗口，命中可以为空仍给 nextCursor；从游标续接才看到更早的消息
+		const hit = (id: string, snippet: string): Schemas["SearchHit"] => ({
+			threadId: id,
+			threadTitle: `线程 ${id}`,
+			threadKind: "work",
+			archived: false,
+			entryId: `e-${id}`,
+			seq: 1,
+			role: "assistant",
+			ts: 1,
+			snippet,
+			highlights: [{ start: 1, end: 3 }],
+			copies: 1,
+		});
+		function stubWindows(firstPage: Schemas["SearchHit"][]) {
+			const cursors: (string | null)[] = [];
+			vi.stubGlobal("fetch", async (req: Request) => {
+				const url = new URL(req.url);
+				if (url.pathname === "/api/v1/search") {
+					const cursor = url.searchParams.get("cursor");
+					cursors.push(cursor);
+					if (!cursor)
+						return Response.json({
+							hits: firstPage,
+							nextCursor: "1000.42",
+							indexing: false,
+						});
+					return Response.json({
+						hits: [hit("T-old", "…部署到生产…")],
+						indexing: false,
+					});
+				}
+				return Response.json({ spaces: [] });
+			});
+			return cursors;
+		}
+		const more = () =>
+			screen.findByRole("option", { name: "显示更多对话内容" });
+
+		it("首个候选窗口为空：内容组仍给出「显示更多」，点它从游标续接到更早的命中", async () => {
+			const cursors = stubWindows([]);
+			mount();
+			type("部署");
+			fireEvent.click(await more());
+			expect(await screen.findByText("线程 T-old")).toBeInTheDocument();
+			expect(cursors).toEqual([null, "1000.42"]);
+			// 已到最早：不再给「显示更多」
+			expect(
+				screen.queryByRole("option", { name: "显示更多对话内容" }),
+			).toBeNull();
+		});
+
+		it("首窗口命中稀疏：展开后从游标续接，已显示的命中保留", async () => {
+			const cursors = stubWindows([hit("T-new", "…部署脚本…")]);
+			mount();
+			type("部署");
+			expect(await screen.findByText("线程 T-new")).toBeInTheDocument();
+			fireEvent.click(await more());
+			expect(await screen.findByText("线程 T-old")).toBeInTheDocument();
+			expect(screen.getByText("线程 T-new")).toBeInTheDocument();
+			expect(cursors).toEqual([null, "1000.42"]);
+		});
+	});
+
 	it("Esc 先退出展开的分组，再关闭面板", () => {
 		indexStore.getState().setAll(
 			Array.from({ length: 5 }, (_, i) =>

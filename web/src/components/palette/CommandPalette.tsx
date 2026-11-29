@@ -7,7 +7,7 @@
  * - 键盘：↑↓ / Home / End 移动，Enter 执行，Esc 先退出展开再关闭；输入法组字期间的 Enter / 方向键一律不处理。
  *   焦点始终在输入框（组合框 + aria-activedescendant），关闭后还原到打开前的元素。
  */
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -431,33 +431,40 @@ export function CommandPalette(): ReactNode {
 		];
 	}, [t, mode, go]);
 
-	// ---- 对话内容：服务端全文搜索
+	// ---- 对话内容：服务端全文搜索。短词每页只检查一个候选窗口，命中可少于 limit 甚至为空仍给 nextCursor，
+	// 「显示更多」从游标续接更早的消息：首页取收起时的条数，续接页取展开上限
 	const debounced = useDebounced(q.trim(), DEBOUNCE_MS);
-	const contentLimit = expanded === "content" ? EXPANDED_MAX : PER_GROUP + 1;
-	const content = useQuery({
-		queryKey: ["search", debounced, contentLimit],
-		// 查询键一变，旧请求的观察者随之撤走，TanStack Query 经 signal 取消它
-		queryFn: ({ signal }) =>
+	const content = useInfiniteQuery({
+		queryKey: ["search", debounced],
+		// 查询键一变，旧请求的观察者随之撤走，TanStack Query 经 signal 取消它；换了词不留旧词的命中
+		queryFn: ({ signal, pageParam }) =>
 			unwrap<SearchResults>(
 				api.GET("/api/v1/search", {
-					params: { query: { q: debounced, limit: contentLimit } },
+					params: {
+						query: {
+							q: debounced,
+							limit: pageParam ? EXPANDED_MAX : PER_GROUP + 1,
+							cursor: pageParam,
+						},
+					},
 					signal,
 				}),
 			),
+		initialPageParam: undefined as string | undefined,
+		getNextPageParam: (last) => last.nextCursor,
 		enabled: debounced !== "",
 		staleTime: 30_000,
-		// 只沿用同一关键词的旧结果（展开分组只改 limit）；换了词不留旧词的命中
-		placeholderData: (prev, prevQuery) =>
-			prevQuery?.queryKey[1] === debounced ? prev : undefined,
 	});
 	// 防抖期内输入框已是新词，查询仍是旧词：旧词的命中不能列出、更不能执行
-	const contentData = debounced === q.trim() ? content.data : undefined;
+	const contentPages = debounced === q.trim() ? content.data?.pages : undefined;
+	// 还有更早的消息没检查（本页命中再少、甚至为空也要给续接入口）
+	const contentMore = contentPages !== undefined && content.hasNextPage;
 	// 当前关键词的内容搜索最终失败：内容组照样列出，用来显示错误（否则落到「没有匹配的结果」）
 	const contentFailed = debounced === q.trim() && content.isError;
 
 	const contentRows = useMemo<ItemRow[]>(
 		() =>
-			(contentData?.hits ?? []).map((h) => {
+			(contentPages?.flatMap((p) => p.hits) ?? []).map((h) => {
 				const title =
 					parseTitleCard(h.threadTitle).text || t("thread.untitled");
 				const tags: string[] = [];
@@ -486,7 +493,7 @@ export function CommandPalette(): ReactNode {
 					},
 				};
 			}),
-		[contentData, t, go],
+		[contentPages, t, go],
 	);
 
 	// ---- 分组
@@ -510,7 +517,7 @@ export function CommandPalette(): ReactNode {
 		const contentNote =
 			content.isFetching || debounced !== q.trim() ? (
 				<Spinner size={11} />
-			) : content.data?.indexing ? (
+			) : contentPages?.[0]?.indexing ? (
 				<span className="text-faint">{t("palette.indexing")}</span>
 			) : undefined;
 		const all: { key: GroupKey; rows: ItemRow[]; more: boolean }[] = [
@@ -519,9 +526,7 @@ export function CommandPalette(): ReactNode {
 			{
 				key: "content",
 				rows: contentRows,
-				more:
-					contentRows.length > PER_GROUP ||
-					contentData?.nextCursor !== undefined,
+				more: contentRows.length > PER_GROUP || contentMore,
 			},
 			{ key: "projects", rows: rank(projectCands, terms), more: false },
 			{ key: "spaces", rows: rank(spaceCands, terms), more: false },
@@ -533,9 +538,19 @@ export function CommandPalette(): ReactNode {
 			const note = g.key === "content" ? contentNote : undefined;
 			if (expanded && g.key !== expanded) continue;
 			const failed = g.key === "content" && contentFailed;
-			if (g.rows.length === 0 && !note && !failed) continue;
+			if (g.rows.length === 0 && !note && !failed && !g.more) continue;
 			if (expanded) {
-				out.push({ key: g.key, rows: g.rows.slice(0, EXPANDED_MAX), note });
+				// 对话内容是逐页续接来的（每页不超过展开上限），不截断；还有更早的消息时末尾给「显示更多」
+				const rows: Row[] =
+					g.key === "content" ? [...g.rows] : g.rows.slice(0, EXPANDED_MAX);
+				if (g.key === "content" && contentMore)
+					rows.push({
+						kind: "more",
+						key: "more:content",
+						group: "content",
+						label: t("palette.moreContent"),
+					});
+				out.push({ key: g.key, rows, note });
 				continue;
 			}
 			const rows: Row[] = g.rows.slice(0, PER_GROUP);
@@ -566,8 +581,8 @@ export function CommandPalette(): ReactNode {
 		actionCands,
 		contentRows,
 		content.isFetching,
-		content.data,
-		contentData,
+		contentPages,
+		contentMore,
 		contentFailed,
 		debounced,
 		q,
@@ -589,6 +604,12 @@ export function CommandPalette(): ReactNode {
 		if (!row) return;
 		if (row.kind === "more") {
 			setExpanded(row.group);
+			if (
+				row.group === "content" &&
+				content.hasNextPage &&
+				!content.isFetchingNextPage
+			)
+				void content.fetchNextPage();
 			inputRef.current?.focus();
 			return;
 		}
