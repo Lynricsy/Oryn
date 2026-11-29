@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -455,13 +456,15 @@ func putTarDir(body io.Reader, dst string) (apigen.OrbFsTarResult, error) {
 			if err := mkParent(name); err != nil {
 				return res, err
 			}
-			if isDir, err := replace(name); err != nil {
-				return res, err
-			} else if isDir {
+			if fi, err := root.Lstat(name); err == nil && fi.IsDir() {
 				return res, errf(http.StatusConflict, "is_a_directory", "entry %q: %s is a directory", hdr.Name, name)
+			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return res, err
 			}
+			// 先写同目录下的临时文件，内容全部写完再改名替换：源流中途断开或盘满时，同名的旧文件（或符号链接）原样保留
 			mode := os.FileMode(hdr.Mode & 0o777)
-			f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+			tmp := path.Join(path.Dir(name), ".oryn-tar-"+rand.Text())
+			f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 			if err != nil {
 				return res, err
 			}
@@ -470,9 +473,13 @@ func putTarDir(body io.Reader, dst string) (apigen.OrbFsTarResult, error) {
 				err = cerr
 			}
 			if err == nil {
-				err = root.Chmod(name, mode)
+				err = root.Chmod(tmp, mode)
+			}
+			if err == nil {
+				err = root.Rename(tmp, name)
 			}
 			if err != nil {
+				_ = root.Remove(tmp)
 				return res, err
 			}
 			res.Files++

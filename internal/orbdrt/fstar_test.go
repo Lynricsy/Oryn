@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -142,6 +143,50 @@ func TestFsTarDirRoundTrip(t *testing.T) {
 	resp, b2 = tarPut(o, "~/dst", "dir", evil.Bytes())
 	assert.Equal(t, "invalid_request", o.errCode(resp, b2, http.StatusBadRequest))
 	assert.NoFileExists(t, filepath.Join(rt.home, "evil.txt"))
+}
+
+// 目录解包时源流在同名文件的内容中途断开（OD3-02）：那个文件保持旧内容，不留临时文件；此前已写完的条目照旧保留。
+// 成功时同名的符号链接被换成普通文件，链接指向的文件不受影响。
+func TestPutTarDirTruncatedEntryKeepsOldFile(t *testing.T) {
+	dst := t.TempDir()
+	old := []byte("ORIGINAL uncommitted content\n")
+	writeTree(t, dst, map[string]string{"sub/a.txt": string(old)})
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "done.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1}))
+	_, err := tw.Write([]byte("D"))
+	require.NoError(t, err)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "sub/a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4096}))
+	_, err = tw.Write(bytes.Repeat([]byte("N"), 1000))
+	require.NoError(t, err)
+	_, err = putTarDir(io.MultiReader(bytes.NewReader(buf.Bytes()), iotest.ErrReader(io.ErrUnexpectedEOF)), dst)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	got, err := os.ReadFile(filepath.Join(dst, "sub/a.txt"))
+	require.NoError(t, err, "旧文件不被删除")
+	assert.Equal(t, string(old), string(got), "旧文件不被半截内容替换")
+	assert.Equal(t, []string{"done.txt", "sub/a.txt"}, treeFiles(t, dst), "不留临时文件")
+
+	// 同名的是符号链接：换成普通文件，不写穿到链接目标
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	require.NoError(t, os.WriteFile(outside, []byte("keep"), 0o644))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dst, "link.txt")))
+	buf.Reset()
+	tw = tar.NewWriter(&buf)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "link.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 3}))
+	_, err = tw.Write([]byte("new"))
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	res, err := putTarDir(&buf, dst)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Files)
+	st, err := os.Lstat(filepath.Join(dst, "link.txt"))
+	require.NoError(t, err)
+	assert.True(t, st.Mode().IsRegular())
+	assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
+	b, err := os.ReadFile(outside)
+	require.NoError(t, err)
+	assert.Equal(t, "keep", string(b))
 }
 
 func TestFsTarFileRoundTrip(t *testing.T) {
