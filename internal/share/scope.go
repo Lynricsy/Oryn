@@ -189,51 +189,71 @@ func (sc *scope) references(ctx context.Context, q *db.Queries, needle []byte) (
 	return false, nil
 }
 
-// page 返回 (after, min(upTo, until)] 内活动分支上的公开条目（经 accept），至多 limit 条、payload 合计至多约 maxBytes
-// （maxBytes ≤ 0 不限；至少返回一条），按 seq 升序。被 accept 拒掉的行（快照里被改写的行）不占名额：本页不满时继续向后取，
-// 因此空页只出现在范围末尾。hasMore 为真表示范围内仍有更多条目。
+// page 返回 (after, min(upTo, until)] 内活动分支上的公开条目（经 accept），至多 limit 条、payload 合计至多约 maxBytes，按 seq 升序。
+// hasMore 为真表示范围内仍有更多条目。被 accept 拒掉的行（快照里被改写的行）不占名额：本页不满时继续向后取，
+// 因此空页只出现在范围末尾。
+//
+// 字节准入发生在读正文之前：每轮先只读候选 seq 的 payload 长度（不读正文），按预算挑出能纳入本页的 seq，再只取这些行的
+// 正文。所以一页驻留的正文不超过 maxBytes，未纳入的行不会先读出来再丢弃、下一页重读，也不会读到不在活动分支上的行。
+// 单条超过 maxBytes 的条目（上限是入库的单行上限，约 94MiB）在页首时独占一页返回，不跳过、不截断：内容完整性优先，
+// 而它只在自己那一页驻留。maxBytes ≤ 0 表示不按字节限（只按条数）。
 func (sc *scope) page(ctx context.Context, q *db.Queries, after, upTo int64, limit, maxBytes int) ([]transcript.Entry, bool, error) {
 	end := min(upTo, sc.until)
-	full := func(out []transcript.Entry, size int) bool {
-		return len(out) >= limit || (maxBytes > 0 && size >= maxBytes)
-	}
-	i, _ := slices.BinarySearch(sc.sorted, after+1)
-	out := make([]transcript.Entry, 0, min(limit, len(sc.sorted)-i))
-	size := 0
-	done := after // 已读过（放行或拒掉）的最大 seq
-	for !full(out, size) && i < len(sc.sorted) && sc.sorted[i] <= end {
-		// 选出这一轮要读的 seq（活动分支已知，不必逐行判断）
-		first := sc.sorted[i]
-		var last int64
-		for n := limit - len(out); n > 0 && i < len(sc.sorted) && sc.sorted[i] <= end; n-- {
-			last = sc.sorted[i]
+	i, _ := slices.BinarySearch(sc.sorted, after+1) // 下一个未检查的活动分支 seq
+	out := make([]transcript.Entry, 0, min(limit, len(sc.sorted)-i, rangeBatch))
+	size := 0 // 已纳入条目的公开 payload 字节数
+	for len(out) < limit && (maxBytes <= 0 || size < maxBytes) && i < len(sc.sorted) && sc.sorted[i] <= end {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		j := i
+		for j < len(sc.sorted) && sc.sorted[j] <= end && j-i < min(rangeBatch, limit-len(out)) {
+			j++
+		}
+		cand := sc.sorted[i:j]
+		sizes, err := q.ListEntrySizesBySeqs(ctx, db.ListEntrySizesBySeqsParams{ThreadID: sc.thread.ID, Seqs: cand})
+		if err != nil {
+			return nil, false, err
+		}
+		byteOf := make(map[int64]int64, len(sizes))
+		for _, s := range sizes {
+			byteOf[s.Seq] = s.Size
+		}
+		// 按 seq 顺序准入；没有对应行的 seq（不在主会话或已不存在）视为已检查
+		var pick []int64
+		left := int64(maxBytes - size)
+		budgetFull := false
+		for _, seq := range cand {
+			n, ok := byteOf[seq]
+			if !ok {
+				i++
+				continue
+			}
+			if maxBytes > 0 && n > left && (len(out) > 0 || len(pick) > 0) {
+				budgetFull = true
+				break
+			}
+			pick = append(pick, seq)
+			left -= n
 			i++
 		}
-		cur := first - 1
-	round:
-		for cur < last {
-			rows, err := q.ListEntriesBySeqRange(ctx, db.ListEntriesBySeqRangeParams{ThreadID: sc.thread.ID, AfterSeq: cur, UntilSeq: last, Limit: rangeBatch})
+		if len(pick) > 0 {
+			rows, err := q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: sc.thread.ID, Seqs: pick})
 			if err != nil {
 				return nil, false, err
 			}
 			for _, r := range rows {
-				if full(out, size) {
-					break round
-				}
-				cur, done = r.Seq, r.Seq
 				if pe, ok := sc.accept(r); ok {
 					out = append(out, pe)
 					size += len(pe.Payload)
 				}
 			}
-			if len(rows) < rangeBatch {
-				done = max(done, last)
-				break
-			}
+		}
+		if budgetFull {
+			break
 		}
 	}
-	j, _ := slices.BinarySearch(sc.sorted, done+1)
-	return out, j < len(sc.sorted) && sc.sorted[j] <= end, nil
+	return out, i < len(sc.sorted) && sc.sorted[i] <= end, nil
 }
 
 // eachBranchEntry 按分支顺序逐条把公开条目交给 fn，逐页读库（每页 payload 约 maxBytes），不物化整条分支。

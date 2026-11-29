@@ -529,6 +529,62 @@ func (q *Queries) ListEntriesBySeqRange(ctx context.Context, arg ListEntriesBySe
 	return items, nil
 }
 
+const listEntriesBySeqs = `-- name: ListEntriesBySeqs :many
+SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries
+WHERE thread_id = ?1 AND instr(file, '/') = 0 AND seq IN (/*SLICE:seqs*/?)
+ORDER BY seq
+`
+
+type ListEntriesBySeqsParams struct {
+	ThreadID string  `json:"threadId"`
+	Seqs     []int64 `json:"seqs"`
+}
+
+// Main-session entries for exactly the given seqs.
+func (q *Queries) ListEntriesBySeqs(ctx context.Context, arg ListEntriesBySeqsParams) ([]Entry, error) {
+	query := listEntriesBySeqs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	if len(arg.Seqs) > 0 {
+		for _, v := range arg.Seqs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:seqs*/?", strings.Repeat(",?", len(arg.Seqs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:seqs*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Entry{}
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+			&i.Stale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntrySeqsContaining = `-- name: ListEntrySeqsContaining :many
 SELECT seq FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
@@ -556,6 +612,58 @@ func (q *Queries) ListEntrySeqsContaining(ctx context.Context, arg ListEntrySeqs
 			return nil, err
 		}
 		items = append(items, seq)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEntrySizesBySeqs = `-- name: ListEntrySizesBySeqs :many
+SELECT seq, CAST(length(payload) AS INTEGER) AS size FROM entries
+WHERE thread_id = ?1 AND instr(file, '/') = 0 AND seq IN (/*SLICE:seqs*/?)
+ORDER BY seq
+`
+
+type ListEntrySizesBySeqsParams struct {
+	ThreadID string  `json:"threadId"`
+	Seqs     []int64 `json:"seqs"`
+}
+
+type ListEntrySizesBySeqsRow struct {
+	Seq  int64 `json:"seq"`
+	Size int64 `json:"size"`
+}
+
+// Main-session entry sizes for the given seqs, without reading payloads (length() of a BLOB comes from the record header).
+// Byte admission for public pages runs on these before any payload is loaded.
+func (q *Queries) ListEntrySizesBySeqs(ctx context.Context, arg ListEntrySizesBySeqsParams) ([]ListEntrySizesBySeqsRow, error) {
+	query := listEntrySizesBySeqs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	if len(arg.Seqs) > 0 {
+		for _, v := range arg.Seqs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:seqs*/?", strings.Repeat(",?", len(arg.Seqs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:seqs*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntrySizesBySeqsRow{}
+	for rows.Next() {
+		var i ListEntrySizesBySeqsRow
+		if err := rows.Scan(&i.Seq, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

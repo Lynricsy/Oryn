@@ -46,6 +46,19 @@ WHERE thread_id = @thread_id AND seq > @after_seq AND seq <= @until_seq AND inst
 ORDER BY seq
 LIMIT @limit;
 
+-- Main-session entry sizes for the given seqs, without reading payloads (length() of a BLOB comes from the record header).
+-- Byte admission for public pages runs on these before any payload is loaded.
+-- name: ListEntrySizesBySeqs :many
+SELECT seq, CAST(length(payload) AS INTEGER) AS size FROM entries
+WHERE thread_id = @thread_id AND instr(file, '/') = 0 AND seq IN (sqlc.slice('seqs'))
+ORDER BY seq;
+
+-- Main-session entries for exactly the given seqs.
+-- name: ListEntriesBySeqs :many
+SELECT * FROM entries
+WHERE thread_id = @thread_id AND instr(file, '/') = 0 AND seq IN (sqlc.slice('seqs'))
+ORDER BY seq;
+
 -- Main-session entries (seq <= until_seq) whose raw payload contains needle (e.g. "blob:sha256:<hex>").
 -- name: ListEntrySeqsContaining :many
 SELECT seq FROM entries
