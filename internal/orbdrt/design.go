@@ -61,15 +61,46 @@ const (
 var designIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // designMeta 是 .oryn-design.json（C3）：BaseVersion 是副本所基于的版本，SealedHash 是那时 src/** 的
-// design.SourceHash（与磁盘上的不同即为脏），Service / Port 是 dev 服务。
+// design.SourceHash（与磁盘上的不同即为脏），Service / Port 是 dev 服务。Sealing 是已发出、还没收到应答的那次封存。
 type designMeta struct {
-	ArtifactID  string `json:"artifactId"`
-	ThreadID    string `json:"threadId"`
-	BaseVersion int    `json:"baseVersion"`
-	Engine      string `json:"engine"`
-	SealedHash  string `json:"sealedHash"`
-	Service     string `json:"service"`
-	Port        int    `json:"port"`
+	ArtifactID  string         `json:"artifactId"`
+	ThreadID    string         `json:"threadId"`
+	BaseVersion int            `json:"baseVersion"`
+	Engine      string         `json:"engine"`
+	SealedHash  string         `json:"sealedHash"`
+	Service     string         `json:"service"`
+	Port        int            `json:"port"`
+	Sealing     *designSealing `json:"sealing,omitempty"`
+}
+
+// designSealing 是发出 seal_design 前记下的那次封存的源码：SourceHash 与 src/** 各文件的 sha256。应答丢失（link 断开、
+// 超时、orbd 重启）时据此认出控制面已经落下的版本。
+type designSealing struct {
+	Hash string            `json:"hash"`
+	Src  map[string]string `json:"src"`
+}
+
+// adoptSealed 在 head 比基线新、且 head 的 src/** 恰好是 Sealing 记下的源码时，把基线推进到 head（那次封存已在控制面
+// 落下，只是应答丢了）。返回是否推进了；磁盘上之后的编辑不受影响（它们相对新的 SealedHash 仍是脏的）。
+func (m *designMeta) adoptSealed(head orbsock.DesignHead) bool {
+	if m.Sealing == nil || head.Version <= m.BaseVersion {
+		return false
+	}
+	n := 0
+	for _, f := range head.Files {
+		if !strings.HasPrefix(f.Path, "src/") {
+			continue
+		}
+		if m.Sealing.Src[f.Path] != f.Sha256 {
+			return false
+		}
+		n++
+	}
+	if n != len(m.Sealing.Src) {
+		return false
+	}
+	m.BaseVersion, m.SealedHash, m.Sealing = head.Version, m.Sealing.Hash, nil
+	return true
 }
 
 // designTurn 是线程当前的 agent 回合（design.turn 记下）。
@@ -354,7 +385,7 @@ func (r *Runtime) designHead(ctx context.Context, threadID, id string) (orbsock.
 }
 
 // designReconcile 让副本与 head 对齐（C3 对账）：没有副本或副本属于别的 artifact 时物化；baseVersion 落后于 head
-// 时干净的副本重新物化、脏的保留。调用方持有副本锁。
+// 时干净的副本重新物化、脏的保留；脏是因为上次封存应答丢失（head 正是那次封存）时把基线推进到 head。调用方持有副本锁。
 func (r *Runtime) designReconcile(ctx context.Context, threadID, id string, head orbsock.DesignHead) (designMeta, error) {
 	dir := r.designDir(id)
 	meta, err := readDesignMeta(dir)
@@ -368,6 +399,10 @@ func (r *Runtime) designReconcile(ctx context.Context, threadID, id string, head
 			return designMeta{}, err
 		}
 		if cur != meta.SealedHash {
+			if meta.adoptSealed(head) {
+				r.log.Info("design copy's last seal landed as head (reply lost); adopting it as the base", "artifact", id, "head", head.Version)
+				return meta, writeDesignMeta(dir, meta)
+			}
 			r.log.Info("design copy is behind head but dirty; keeping it", "artifact", id, "base", meta.BaseVersion, "head", head.Version)
 			return meta, nil
 		}
@@ -742,6 +777,15 @@ func (r *Runtime) designSealOne(ctx context.Context, threadID, id string, turn d
 	if err != nil {
 		return 0, err
 	}
+	if meta.adoptSealed(head) {
+		if err := writeDesignMeta(dir, meta); err != nil {
+			return 0, err
+		}
+		designLog(out, "[orbd] %s: v%d is the previous seal whose reply was lost; using it as the base\n", id, meta.BaseVersion)
+		if design.SourceHash(src) == meta.SealedHash {
+			return 0, nil
+		}
+	}
 	headSha := make(map[string]string, len(head.Files))
 	for _, f := range head.Files {
 		headSha[f.Path] = f.Sha256
@@ -778,10 +822,18 @@ func (r *Runtime) designSealOne(ctx context.Context, threadID, id string, turn d
 	var sealed struct {
 		Version int `json:"version"`
 	}
+	// 先记下这次封存的源码：应答丢失时，下一次封存或对账据此认出控制面已落下的版本
+	meta.Sealing = &designSealing{Hash: hash, Src: make(map[string]string, len(src))}
+	for p, b := range src {
+		meta.Sealing.Src[p] = designSha(b)
+	}
+	if err := writeDesignMeta(dir, meta); err != nil {
+		return 0, err
+	}
 	if err := r.designCall(ctx, threadID, &turn, "seal_design", params, &sealed); err != nil {
 		return 0, err
 	}
-	meta.BaseVersion, meta.SealedHash = sealed.Version, hash
+	meta.BaseVersion, meta.SealedHash, meta.Sealing = sealed.Version, hash, nil
 	if err := writeDesignMeta(dir, meta); err != nil {
 		return 0, err
 	}

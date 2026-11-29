@@ -80,6 +80,8 @@ type designEnv struct {
 	failHead atomic.Bool
 	// exportOverride 非空时拦截 export_design_project 调用（测试 sha256 篡改与恶意 zip）。
 	exportOverride atomic.Pointer[func(params json.RawMessage) (any, bool, error)]
+	// dropSeal 为真时 seal_design 照常在控制面落版本，但回给 orbd 的是错误（模拟应答送回前 link 断开 / 超时）；用一次即复位。
+	dropSeal atomic.Bool
 }
 
 // cpFetch 经 ctl library.fetch 从 orbd 取回 source（控制面的 SourceFetcher）。
@@ -145,6 +147,9 @@ func newDesignEnv(t *testing.T) *designEnv {
 			}
 		}
 		res, err := call(context.Background(), orbID, params)
+		if err == nil && strings.Contains(string(params), `"op":"seal_design"`) && e.dropSeal.CompareAndSwap(true, false) {
+			return nil, true, errors.New("link lost before the seal_design reply")
+		}
 		return res, true, err
 	}
 
@@ -938,6 +943,71 @@ func TestDesignTurnReconcile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, meta.BaseVersion)
 	assert.Equal(t, 5, e.head(id).Version)
+}
+
+// seal_design 已在控制面落版本、应答丢失（OD4-04）：下一回合不再编辑时对账到那个版本；同一回合接着编辑再封存时以它为
+// 基线落下新版本，而不是 conflict。
+func TestDesignSealLostReplyRecovers(t *testing.T) {
+	e := newDesignEnv(t)
+	res := e.open(orbsock.DesignOpenParams{ThreadID: testThread})
+	id := res.ID
+	require.NoError(t, e.call(orbsock.MethodDesignTurn, orbsock.DesignTurnParams{ThreadID: testThread, TurnID: "turn-1"}, nil))
+	writeSrc(t, res.Dir, "src/frames/home.tsx", "export default () => <p>one</p>")
+	_, err := e.seal("turn-1")
+	require.NoError(t, err)
+	require.Equal(t, 2, e.head(id).Version)
+
+	// 控制面落下 v3，应答丢失
+	writeSrc(t, res.Dir, "src/frames/home.tsx", "export default () => <p>two</p>")
+	e.dropSeal.Store(true)
+	_, err = e.seal("turn-1")
+	require.Error(t, err)
+	require.Equal(t, 3, e.head(id).Version)
+
+	// 下一回合不再编辑：补封认出 v3 就是上次的封存，对账推进基线，副本是干净的
+	require.NoError(t, e.call(orbsock.MethodDesignTurn, orbsock.DesignTurnParams{ThreadID: testThread, TurnID: "turn-2"}, nil))
+	sealed, err := e.seal("turn-2")
+	require.NoError(t, err, "源码已等于 head，封存跳过而不是报错")
+	assert.Equal(t, []string{id}, sealed.Skipped)
+	meta, err := readDesignMeta(res.Dir)
+	require.NoError(t, err)
+	assert.Equal(t, 3, meta.BaseVersion)
+	assert.Nil(t, meta.Sealing)
+	assert.False(t, e.status(id).Dirty)
+	writeSrc(t, res.Dir, "src/frames/home.tsx", "export default () => <p>three</p>")
+	_, err = e.seal("turn-2")
+	require.NoError(t, err)
+	assert.Equal(t, 4, e.head(id).Version)
+
+	// 同一回合里应答丢失后接着编辑再封存：以控制面已落下的 v5 为基线落下 v6
+	writeSrc(t, res.Dir, "src/frames/home.tsx", "export default () => <p>four</p>")
+	e.dropSeal.Store(true)
+	_, err = e.seal("turn-2")
+	require.Error(t, err)
+	require.Equal(t, 5, e.head(id).Version)
+	writeSrc(t, res.Dir, "src/frames/home.tsx", "export default () => <p>five</p>")
+	sealed, err = e.seal("turn-2")
+	require.NoError(t, err, "不应因旧基线 conflict")
+	assert.Equal(t, []orbsock.DesignSealed{{ID: id, Version: 6}}, sealed.Sealed)
+	assert.Equal(t, "export default () => <p>five</p>", readVersion(t, e.s, id, 6, "src/frames/home.tsx"))
+	meta, err = readDesignMeta(res.Dir)
+	require.NoError(t, err)
+	assert.Equal(t, 6, meta.BaseVersion)
+	assert.False(t, e.status(id).Dirty)
+
+	// 回合开始补封上一回合时应答丢失：随后的对账认出 head 就是那次封存，推进基线、保留源码
+	writeSrc(t, res.Dir, "src/frames/home.tsx", "export default () => <p>six</p>")
+	e.dropSeal.Store(true)
+	require.NoError(t, e.call(orbsock.MethodDesignTurn, orbsock.DesignTurnParams{ThreadID: testThread, TurnID: "turn-3"}, nil))
+	require.Equal(t, 7, e.head(id).Version)
+	meta, err = readDesignMeta(res.Dir)
+	require.NoError(t, err)
+	assert.Equal(t, 7, meta.BaseVersion)
+	assert.Nil(t, meta.Sealing)
+	assert.False(t, e.status(id).Dirty)
+	b, err := os.ReadFile(filepath.Join(res.Dir, "src", "frames", "home.tsx"))
+	require.NoError(t, err)
+	assert.Equal(t, "export default () => <p>six</p>", string(b))
 }
 
 // 真 Chromium（ORYN_TEST_CHROMIUM=1，且嵌入的 Web 产物里有 sandbox/probe.js）：dev 服务停掉后对静态 dist/ 起临时服务，
