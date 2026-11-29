@@ -39,19 +39,16 @@ type Docker struct {
 	// hookSnapshotStopped（测试用）在 sysbox 快照停机之后、commit 之前调用。
 	hookSnapshotStopped func()
 
-	baseMu       sync.Mutex
-	baseID       string
-	baseAt       time.Time
-	diskDir      string
-	diskDirSet   bool
+	baseMu     sync.Mutex
+	baseID     string
+	baseAt     time.Time
+	diskDir    string
+	diskDirSet bool
+	// orbDiskCache 是各 orb 容器（按容器 id）最近一次可写层测量，见 orb_disk.go。
 	orbDiskMu    sync.Mutex
-	orbDiskAt    time.Time
-	orbDiskTotal int64
-	orbDiskByOrb map[string]int64
-	orbDiskValid bool
-	// orbDiskQuery 是在途的 `docker ps --size`（nil = 无）；orbDiskRetryAt 之前不发起新查询（失败退避）。
-	orbDiskQuery   *orbDiskQuery
-	orbDiskRetryAt time.Time
+	orbDiskCache map[string]orbDiskEntry
+	// sysboxRoot 覆盖 sysbox 数据目录（测试用；空 = defaultSysboxDataRoot）。
+	sysboxRoot string
 	// offline 缓存停机 orb 的文件索引（只读预览，见 offlinefs_docker.go）。
 	offline indexCache
 	// relays 是各沙箱的 link 中继（M30）：<socket_dir>/<orbId>/link.sock → ORYN_URL 的 host:port。

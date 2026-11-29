@@ -236,7 +236,7 @@ export interface VolumeUsageBarProps {
 
 /**
  * 单段物理卷占用条：严格反映 statfs 物理卷用量，
- * 不把逻辑 SizeRw 或 CoW/reflink 可写盘错误地从物理卷中扣减或堆叠。
+ * 不把 Orb 可写层或 CoW/reflink 可写盘错误地从物理卷中扣减或堆叠。
  */
 export function VolumeUsageBar({
 	percent,
@@ -745,7 +745,7 @@ export function ProviderCard({
 			: []),
 	];
 
-	// 3) 存储仪表：Orb 可写层/盘（Docker 逻辑 SizeRw / Firecracker 含 reflink 共享块）与快照缓存独立标注，
+	// 3) 存储仪表：Orb 可写层/盘（Docker 可写层目录 / Firecracker 含 reflink 共享块）与快照缓存独立标注，
 	// 宿主机物理卷进度条仅反映 statfs 物理已用比例，绝不从 statfs 中扣减非物理可加量。
 	const hasHostDisk = Boolean(hm && hm.diskTotalBytes > 0);
 	const hasOrbDisk = hm?.orbDiskBytes !== undefined;

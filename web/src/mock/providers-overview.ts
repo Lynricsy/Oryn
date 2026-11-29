@@ -278,7 +278,7 @@ export function buildMockProvidersOverview(
 		const hostCpuCores = 16;
 		const orbHostCpuPct = live.cpuPct / hostCpuCores;
 		const hostCpuPct = Number(Math.min(92, orbHostCpuPct + 14.2).toFixed(1));
-		// 宿主机存储卷 statfs 物理占用独立于 orbDiskBytes（Docker 逻辑 SizeRw / Firecracker reflink 不可与 statfs 直接扣减）
+		// 宿主机存储卷 statfs 物理占用独立于 orbDiskBytes（Docker 可写层 / Firecracker reflink 均不可与 statfs 直接扣减）
 		const hostDiskUsedBytes = 218 * 1024 ** 3;
 		const hostMetrics: Schemas["ProviderHostMetrics"] | undefined = prov.online
 			? {

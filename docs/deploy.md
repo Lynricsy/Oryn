@@ -218,6 +218,8 @@ sudo install -m 0644 deploy/systemd/oryn-provider.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now oryn-provider
 ```
 
+provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里的 Orb 盘量）。Docker 驱动不调用 `docker ps --size` 这类让 dockerd 计算容器大小的接口（overlay2 不能走原生 diff 时，dockerd 会为每个容器在内存里建出整棵文件树，且客户端断开后照样算完，反复调用能把 dockerd 撑到几十 GB），而是向 dockerd 只要容器的可写层目录，由 provider 自己按已分配块累加；sysbox 容器另计 `/var/lib/sysbox/<kind>/<容器 id>`（内层 Docker 等数据运行时落在这里，停机同步回可写层后原目录仍保留到删除容器）。读这些目录需要 root，单元文件默认以 root 运行；改成非 root 账号时盘量不再上报，日志里有「统计 docker orb 可写层大小失败」。
+
 `types` 里的 `cpus` / `memory` 对应 `docker run --cpus` / `--memory`（`memory` 的写法同 docker：`512m`、`4g`、`1.5g`、`4GiB`，provider 解析成整数字节数再传给 docker；非零值至少 `6m`，`0.5`、`1k` 这类过小的值和 docker 不认的写法在 provider 启动时就报错）。`cpus: 0` 表示不限 CPU，`memory: "0"`（或省略）表示不限内存，只有数值恰为 0 才算不限；此时 provider 不传对应参数，容器可用满宿主机的 CPU 与内存；界面上显示为「CPU 不限」「内存不限」，Provider 总览的配额读数另行标出运行中不限资源的 orb 台数。写了 `types` 就会整个替换默认的 `small` / `medium` / `large`，`default_type` 必须是表里的类型，例如在默认三档之外加一档：
 
 ```yaml

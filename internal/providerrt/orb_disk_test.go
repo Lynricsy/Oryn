@@ -2,12 +2,16 @@ package providerrt
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,47 +24,142 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
-func TestParseDockerPSSizes(t *testing.T) {
-	raw := "" +
-		"orb-a\t0B (virtual 2.14GB)\n" +
-		"orb-b\t128MB (virtual 2.27GB)\n" +
-		"orb-c\t1.5GB (virtual 3.64GB)\n" +
-		"orb-d\t34.5kB\n" +
-		"orb-e\t2GiB (virtual 4GiB)\n" +
-		"broken-line-without-tab\n"
-
-	total, byOrb := parseDockerPSSizes(raw)
-	assert.Equal(t, int64(0), byOrb["orb-a"])
-	assert.Equal(t, int64(128_000_000), byOrb["orb-b"])
-	assert.Equal(t, int64(1_500_000_000), byOrb["orb-c"])
-	assert.Equal(t, int64(34_500), byOrb["orb-d"])
-	assert.Equal(t, int64(2*1024*1024*1024), byOrb["orb-e"])
-	assert.Equal(t, int64(128_000_000+1_500_000_000+34_500+2*1024*1024*1024), total)
+// fakeOrbDocker 是只认 `ps` 与 `container inspect` 的假 docker：ps 输出 ids 文件，inspect 输出 inspect.json；
+// 存在 nosuch 文件时 inspect 额外报 "No such container" 并以 1 退出（模拟列出后被删除的容器）。
+type fakeOrbDocker struct {
+	dir string
+	bin string
 }
 
-// dockerd 不会因客户端放弃而停止计算 SizeRw：调用方超时不得杀掉在途查询，也不得在其结束前再发起新的 `docker ps --size`。
-func TestDockerOrbDiskUsageSingleFlightAcrossCallerTimeouts(t *testing.T) {
+func newFakeOrbDocker(t *testing.T) *fakeOrbDocker {
+	t.Helper()
 	dir := t.TempDir()
-	count := filepath.Join(dir, "count")
-	bin := filepath.Join(dir, "docker")
-	script := "#!/bin/sh\necho x >> " + count + "\nsleep 0.5\nprintf 'orb-a\\t128MB (virtual 2GB)\\n'\n"
-	require.NoError(t, os.WriteFile(bin, []byte(script), 0o755))
-	d := &Docker{Bin: bin}
+	f := &fakeOrbDocker{dir: dir, bin: filepath.Join(dir, "docker")}
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"ps) cat " + filepath.Join(dir, "ids") + " ;;\n" +
+		"container) cat " + filepath.Join(dir, "inspect.json") + "\n" +
+		"  if [ -e " + filepath.Join(dir, "nosuch") + " ]; then echo 'Error: No such container: gone' >&2; exit 1; fi ;;\n" +
+		"*) exit 2 ;;\n" +
+		"esac\n"
+	require.NoError(t, os.WriteFile(f.bin, []byte(script), 0o755))
+	return f
+}
 
-	for range 3 {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		_, _, ok := d.OrbDiskUsage(ctx)
-		cancel()
-		assert.False(t, ok)
+type fakeOrbContainer struct {
+	id, name, status, finishedAt, runtime, upper string
+}
+
+func (f *fakeOrbDocker) set(t *testing.T, cs ...fakeOrbContainer) {
+	t.Helper()
+	var ids strings.Builder
+	out := make([]map[string]any, 0, len(cs))
+	for _, c := range cs {
+		ids.WriteString(c.id + "\n")
+		out = append(out, map[string]any{
+			"Id":         c.id,
+			"Name":       "/" + c.name,
+			"State":      map[string]any{"Status": c.status, "StartedAt": "2026-11-28T08:00:00Z", "FinishedAt": c.finishedAt},
+			"HostConfig": map[string]any{"Runtime": c.runtime},
+			"GraphDriver": map[string]any{"Name": "overlay2", "Data": map[string]string{
+				"LowerDir": "/nonexistent/lower", "MergedDir": "/nonexistent/merged", "UpperDir": c.upper, "WorkDir": "/nonexistent/work",
+			}},
+		})
 	}
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "ids"), []byte(ids.String()), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "inspect.json"), raw, 0o600))
+}
+
+func writeRandomFile(t *testing.T, path string, n int) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	buf := make([]byte, n)
+	_, _ = rand.Read(buf)
+	require.NoError(t, os.WriteFile(path, buf, 0o600))
+}
+
+// Docker 驱动自己遍历可写层计物理字节：稀疏文件不虚报、硬链接只计一次、sysbox 数据目录计入（shiftfs 除外）；
+// 停机容器在状态不变时复用上次结果，运行中容器每次重扫；列出后被删除的容器不让整次采样失败。
+func TestDockerOrbDiskUsageWalksWritableLayers(t *testing.T) {
+	fake := newFakeOrbDocker(t)
+	root := t.TempDir()
+	sysboxRoot := filepath.Join(root, "sysbox")
+	upperA := filepath.Join(root, "a", "diff")
+	upperB := filepath.Join(root, "b", "diff")
+	const idA, idB = "aaaa1111", "bbbb2222"
+
+	writeRandomFile(t, filepath.Join(upperA, "home", "user", "data.bin"), 256<<10)
+	require.NoError(t, os.Link(filepath.Join(upperA, "home", "user", "data.bin"), filepath.Join(upperA, "data.link")))
+	sparse, err := os.Create(filepath.Join(upperA, "sparse.img"))
+	require.NoError(t, err)
+	require.NoError(t, sparse.Truncate(1<<30))
+	require.NoError(t, sparse.Close())
+
+	writeRandomFile(t, filepath.Join(upperB, "root", "x.bin"), 128<<10)
+	writeRandomFile(t, filepath.Join(sysboxRoot, "docker", idB, "overlay2", "inner.bin"), 512<<10)
+	writeRandomFile(t, filepath.Join(sysboxRoot, "shiftfs", idB, "rootfs.bin"), 4<<20)
+
+	a := fakeOrbContainer{id: idA, name: "orb-a", status: "running", finishedAt: "0001-01-01T00:00:00Z", runtime: "runc", upper: upperA}
+	b := fakeOrbContainer{id: idB, name: "orb-b", status: "exited", finishedAt: "2026-11-28T09:00:00Z", runtime: "sysbox-runc", upper: upperB}
+	fake.set(t, a, b)
+	clock := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	d := &Docker{Bin: fake.bin, sysboxRoot: sysboxRoot, Now: func() time.Time { return clock }}
 
 	total, byOrb, ok := d.OrbDiskUsage(context.Background())
 	require.True(t, ok)
-	assert.Equal(t, int64(128_000_000), total)
-	assert.Equal(t, map[string]int64{"orb-a": 128_000_000}, byOrb)
-	raw, err := os.ReadFile(count)
-	require.NoError(t, err)
-	assert.Equal(t, "x\n", string(raw), "在途查询期间不得重复调用 docker ps --size")
+	assert.GreaterOrEqual(t, byOrb["orb-a"], int64(256<<10))
+	assert.Less(t, byOrb["orb-a"], int64(512<<10), "硬链接只计一次、稀疏文件按已分配块计")
+	assert.GreaterOrEqual(t, byOrb["orb-b"], int64(640<<10), "sysbox 容器应计入可写层与 sysbox 数据目录")
+	assert.Less(t, byOrb["orb-b"], int64(4<<20), "shiftfs 下不是数据，不应计入")
+	assert.Equal(t, byOrb["orb-a"]+byOrb["orb-b"], total)
+	prevA, prevB := byOrb["orb-a"], byOrb["orb-b"]
+
+	// 停机容器状态未变：复用上次结果；运行中容器：重扫
+	writeRandomFile(t, filepath.Join(upperA, "more.bin"), 256<<10)
+	writeRandomFile(t, filepath.Join(upperB, "root", "y.bin"), 256<<10)
+	_, byOrb, ok = d.OrbDiskUsage(context.Background())
+	require.True(t, ok)
+	assert.GreaterOrEqual(t, byOrb["orb-a"], prevA+256<<10)
+	assert.Equal(t, prevB, byOrb["orb-b"])
+
+	// 停机容器再次启停（FinishedAt 变化）：重扫；同时 orb-a 在列出后被删除
+	b.finishedAt = "2026-11-28T10:00:00Z"
+	fake.set(t, b)
+	require.NoError(t, os.WriteFile(filepath.Join(fake.dir, "ids"), []byte(idA+"\n"+idB+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(fake.dir, "nosuch"), nil, 0o600))
+	total, byOrb, ok = d.OrbDiskUsage(context.Background())
+	require.True(t, ok)
+	assert.GreaterOrEqual(t, byOrb["orb-b"], prevB+256<<10)
+	assert.NotContains(t, byOrb, "orb-a")
+	assert.Equal(t, byOrb["orb-b"], total)
+	assert.NotContains(t, d.orbDiskCache, idA, "已删除容器的缓存应清理")
+}
+
+// 拿不到可写层目录（如 containerd 镜像存储）时整次失败，而不是少算后照常上报。
+func TestDockerOrbDiskUsageFailsWithoutUpperDir(t *testing.T) {
+	fake := newFakeOrbDocker(t)
+	fake.set(t, fakeOrbContainer{id: "cccc", name: "orb-c", status: "running", runtime: "runc", upper: ""})
+	d := &Docker{Bin: fake.bin, sysboxRoot: t.TempDir()}
+	total, byOrb, ok := d.OrbDiskUsage(context.Background())
+	assert.False(t, ok)
+	assert.Zero(t, total)
+	assert.Nil(t, byOrb)
+}
+
+func TestPhysicalTreeBytesStopsOnCancel(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 64 {
+		writeRandomFile(t, filepath.Join(dir, "d", strconv.Itoa(i)), 1024)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := physicalTreeBytes(ctx, dir)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = physicalTreeBytes(context.Background(), filepath.Join(dir, "missing"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestFirecrackerOrbDiskUsageSparse(t *testing.T) {

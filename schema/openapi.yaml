@@ -12708,7 +12708,7 @@ components:
         orbDiskBytes:
           type: integer
           format: int64
-          description: 该节点上全部 orb 可写层/可写盘大小之和（Docker 为容器逻辑可写层 SizeRw，含稀疏文件逻辑大小；Firecracker 为稀疏盘 st_blocks*512，reflink 卷上可能与快照共享块；Process 为 orb 目录大小）。作为独立参考读数，不与宿主机 statfs 做物理扣减。
+          description: 该节点上全部 orb 可写层/可写盘大小之和（Docker 为 provider 自行遍历容器可写层目录得到的已分配字节 st_blocks*512，硬链接只计一次，sysbox 容器另计其内层数据目录；Firecracker 为稀疏盘 st_blocks*512，reflink 卷上可能与快照共享块；Process 为 orb 目录大小）。作为独立参考读数，不与宿主机 statfs 做物理扣减。
         orbDiskByOrb:
           type: object
           additionalProperties: { type: integer, format: int64 }
@@ -12848,7 +12848,7 @@ components:
         diskBytes:
           type: integer
           format: int64
-          description: 该 orb 可写层/可写盘字节数（Docker 为逻辑 SizeRw，Firecracker 为 st_blocks*512 可能含 reflink 共享块；缺失时省略）
+          description: 该 orb 可写层/可写盘字节数（Docker 为可写层目录 st_blocks*512，Firecracker 为 st_blocks*512 可能含 reflink 共享块；缺失时省略）
         latestSample: { $ref: '#/components/schemas/OrbMetricSample' }
     ProviderOverviewItem:
       type: object

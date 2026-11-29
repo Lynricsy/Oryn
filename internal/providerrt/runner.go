@@ -85,7 +85,7 @@ func (r *Runner) defaults() {
 		r.HeartbeatInterval = 15 * time.Second
 	}
 	if r.OrbDiskInterval <= 0 {
-		r.OrbDiskInterval = orbDiskCacheTTL
+		r.OrbDiskInterval = orbDiskDefaultInterval
 	}
 	if r.HTTP == nil {
 		r.HTTP = &http.Client{}
@@ -215,7 +215,7 @@ func (r *Runner) hello(ctx context.Context) error {
 func (r *Runner) orbDiskMaxStale() time.Duration {
 	iv := r.OrbDiskInterval
 	if iv <= 0 {
-		iv = orbDiskCacheTTL
+		iv = orbDiskDefaultInterval
 	}
 	return 3 * iv
 }
@@ -231,13 +231,34 @@ func (r *Runner) readOrbDiskSnapshot(now time.Time) (int64, map[string]int64, bo
 
 // sampleOrbDiskLoop 以单并发在后台周期采样 orb 可写盘占用，结果写入快照缓存；
 // 与 hello/heartbeat 解耦，确保慢盘或大目录不会卡住首次 hello 启动或 45s 租约续租。
+// 首次失败与此后每 10 次连续失败记一条告警（带耗时、是否超时），恢复时记一条；成功但耗时超过半个周期也告警。
 func (r *Runner) sampleOrbDiskLoop(ctx context.Context, sizer OrbDiskSizer) {
+	failures := 0
 	sampleOnce := func() {
+		start := time.Now()
 		sctx, cancel := context.WithTimeout(ctx, orbDiskSampleTimeout)
-		defer cancel()
 		total, byOrb, ok := sizer.OrbDiskUsage(sctx)
+		took := time.Since(start)
+		timedOut := errors.Is(sctx.Err(), context.DeadlineExceeded)
+		cancel()
 		if !ok {
+			if ctx.Err() != nil {
+				return
+			}
+			failures++
+			if failures == 1 || failures%10 == 0 {
+				slog.Warn("orb 盘量采样失败", "took", took, "timedOut", timedOut, "consecutiveFailures", failures)
+			}
 			return
+		}
+		if failures > 0 {
+			slog.Info("orb 盘量采样恢复", "took", took, "afterFailures", failures)
+			failures = 0
+		}
+		if took > r.OrbDiskInterval/2 {
+			slog.Warn("orb 盘量采样耗时超过半个采样周期", "took", took, "interval", r.OrbDiskInterval, "orbs", len(byOrb))
+		} else {
+			slog.Debug("orb 盘量采样完成", "took", took, "orbs", len(byOrb))
 		}
 		trimmed := maps.Clone(trimOrbDiskMap(byOrb))
 		r.orbDiskMu.Lock()

@@ -14,3 +14,15 @@ func allocatedFileBytes(info os.FileInfo) int64 {
 	}
 	return info.Size()
 }
+
+// fileKey 唯一标识一个 inode。
+type fileKey struct{ dev, ino uint64 }
+
+// hardLinkKey 对有多个硬链接的文件返回其 inode 标识，供遍历时去重。
+func hardLinkKey(info os.FileInfo) (fileKey, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink <= 1 {
+		return fileKey{}, false
+	}
+	return fileKey{dev: uint64(st.Dev), ino: st.Ino}, true // Dev 的类型随平台不同（Linux uint64，Darwin int32）
+}
