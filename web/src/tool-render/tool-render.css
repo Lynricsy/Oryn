@@ -856,6 +856,43 @@
 	gap: 8px;
 }
 
+/* bash 脚本里调用的工具命令：嵌套的真实工具卡，夹在脚本与输出之间 */
+.tv-sec--calls {
+	border-top: 1px solid var(--tv-border);
+}
+
+.tv-sec--calls > .tv-sec-body {
+	gap: 6px;
+}
+
+.tv-sec--calls .tv-card {
+	border-radius: var(--r-md, 8px);
+}
+
+.tv-sec--calls .tv-head {
+	min-height: 32px;
+}
+
+/* 嵌套卡没有自己的文本输出（写进了脚本 stdout，见外层输出段）：不出「没有输出」的空井 */
+.tv-sec--calls .tv-sec--out:has(> .tv-sec-body > .tv-empty:only-child) {
+	display: none;
+}
+
+.tv-calls-help {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	color: var(--tv-faint);
+}
+
+.tv-calls-helpname {
+	font-family: var(--tv-mono);
+	color: var(--tv-muted);
+}
+
 .tv-viewswitch {
 	display: flex;
 	flex: none;

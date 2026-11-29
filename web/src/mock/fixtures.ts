@@ -3803,6 +3803,36 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 				details: { serverName: "figma", mcpToolName: "get_frame" },
 			},
 			{
+				// bash 脚本里多次调用 MCP 工具命令（Core 19.1+ details.toolCommands）：嵌套成真实工具卡
+				name: "bash",
+				args: {
+					command:
+						'mcp__onessh_file_write -j "{host:\\"dev\\",path:\\"/tmp/g.sh\\",content:$c}"\nmcp__onessh_exec -j \'{"host":"dev","command":"bash /tmp/g.sh"}\' | jq -r .output',
+					i: "在远端跑 grep 脚本",
+				},
+				text: "orb_disk.go:21:const orbDiskSampleTimeout = 30 * time.Second\nrunner.go:251:\tt := time.NewTicker(r.OrbDiskInterval)",
+				details: {
+					wallTimeMs: 52,
+					toolCommands: [
+						{ tool: "mcp__onessh_exec", mode: "help", exitCode: 0 },
+						{
+							tool: "mcp__onessh_file_write",
+							mode: "execute",
+							exitCode: 0,
+							args: { host: "dev", path: "/tmp/g.sh", content: "grep -n …" },
+							inner: { serverName: "onessh", mcpToolName: "file_write" },
+						},
+						{
+							tool: "mcp__onessh_exec",
+							mode: "execute",
+							exitCode: 0,
+							args: { host: "dev", command: "bash /tmp/g.sh", timeout_s: 30 },
+							inner: { serverName: "onessh", mcpToolName: "exec" },
+						},
+					],
+				},
+			},
+			{
 				name: "github",
 				args: {
 					op: "search_prs",

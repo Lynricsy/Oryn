@@ -11,7 +11,7 @@
  * - `read xd://` 是设备目录，`read xd://<tool>` 是设备文档，`read xd://<tool>/<topic>` 是文档专题。
  */
 import type { ToolResultLike } from "../types";
-import { isRecord, str } from "../util";
+import { isRecord, num, str } from "../util";
 
 /** 设备文档卡（help 模式与 `read xd://…`）的渲染器键。 */
 export const XDEV_DOCS_TOOL = "xd:docs";
@@ -176,29 +176,89 @@ function deviceCard(device: string, payload: string | null): XdevCard {
 	};
 }
 
-/** 从 Core 19.1+ bash 工具结果的 `details.toolCommands` 中识别单工具命令派发。 */
-function singleToolCommandOf(
+/** Core 19.1+ bash 结果 `details.toolCommands` 的一条：脚本里调用的一次工具命令（按调用顺序）。 */
+export interface ToolCommand {
+	tool: string;
+	mode: "help" | "execute";
+	/** 这次调用自己的退出码，与外层 shell 的退出码无关。 */
+	exitCode: number;
+	/** 校验后的参数；派发前失败（命令已不可用、参数非法）时为 null。 */
+	args: Record<string, unknown> | null;
+	/** 被包装工具返回的 details（运行中是它最近一次的部分 details）。 */
+	inner: unknown;
+}
+
+/** bash 结果（或运行中部分结果）details 里的全部工具命令调用；字段不全的条目跳过（同 Core `isToolCommandDispatch`）。 */
+export function toolCommandsOf(details: unknown): ToolCommand[] {
+	if (!isRecord(details) || !Array.isArray(details.toolCommands)) return [];
+	const list: ToolCommand[] = [];
+	for (const item of details.toolCommands) {
+		if (!isRecord(item)) continue;
+		const tool = str(item.tool);
+		const exitCode = num(item.exitCode);
+		if (!tool || exitCode === null) continue;
+		if (item.mode !== "help" && item.mode !== "execute") continue;
+		list.push({
+			tool,
+			mode: item.mode,
+			exitCode,
+			args: isRecord(item.args) ? item.args : null,
+			inner: item.inner,
+		});
+	}
+	return list;
+}
+
+/** 引号外出现即说明命令行不止这一条工具命令：管道、重定向、复合语句、替换。 */
+const COMPOUND_CHARS = "|&;<>()$`\n";
+
+/**
+ * 整条命令行就是这一次工具命令调用（同 Core TUI `isSoleInvocation`）：这时脚本输出就是该工具的输出，
+ * 卡片可以整张换成真实工具；带管道、`;`、重定向或替换时输出已被脚本加工过，仍是 bash 卡。
+ */
+function isSoleInvocation(command: string | null, tool: string): boolean {
+	const line = command?.trim();
+	if (
+		!line ||
+		(line !== tool &&
+			!line.startsWith(`${tool} `) &&
+			!line.startsWith(`${tool}\t`))
+	)
+		return false;
+	let quote: "'" | '"' | null = null;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (quote === "'") {
+			if (ch === "'") quote = null;
+			continue;
+		}
+		if (ch === "\\") {
+			i++;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === '"') quote = null;
+			else if (ch === "$" || ch === "`") return false;
+			continue;
+		}
+		if (ch === "'" || ch === '"') quote = ch;
+		else if (ch !== undefined && COMPOUND_CHARS.includes(ch)) return false;
+	}
+	return true;
+}
+
+/** 命令行只调用了一次工具命令、且别无他物时的那次调用；否则 null（交给 bash 卡的嵌套工具卡）。 */
+function soleToolCommandOf(
 	details: unknown,
-): (Dispatch & { inner?: unknown }) | null {
-	if (!isRecord(details) || !Array.isArray(details.toolCommands)) return null;
-	const list = details.toolCommands.filter(isRecord);
-	if (list.length !== 1) return null;
-	const item = list[0];
-	if (!item) return null;
-	const tool = str(item.tool);
-	const mode =
-		item.mode === "help" || item.mode === "execute" ? item.mode : null;
-	if (!tool || !mode) return null;
-	return {
-		tool,
-		mode,
-		args: isRecord(item.args) ? item.args : null,
-		inner: item.inner,
-	};
+	command: string | null,
+): ToolCommand | null {
+	const list = toolCommandsOf(details);
+	const only = list.length === 1 ? list[0] : undefined;
+	return only && isSoleInvocation(command, only.tool) ? only : null;
 }
 
 /**
- * 把一次 `write` / `read` 调用识别为 `xd://` 设备卡片，或把 Core 19.1+ 单条 `bash` 工具命令
+ * 把一次 `write` / `read` 调用识别为 `xd://` 设备卡片，或把只调用了一次工具命令的 Core 19.1+ `bash`
  * （`details.toolCommands`）识别为真实工具卡片；不是派发调用时返回 null。
  * `args` 是外层调用已去掉意图字段的参数。
  */
@@ -210,8 +270,9 @@ export function xdevCardOf(input: {
 }): XdevCard | null {
 	const { name, args, result } = input;
 	if (name === "bash") {
-		const tc = singleToolCommandOf(
+		const tc = soleToolCommandOf(
 			result ? result.details : input.partialResult?.details,
+			str(args.command),
 		);
 		if (!tc) return null;
 		if (tc.mode === "help") {
@@ -267,7 +328,7 @@ export function unwrapXdevResult(
 		isRecord(result.details) && isRecord(result.details.xdev)
 			? result.details.xdev
 			: null;
-	const inner = xdev ? xdev.inner : singleToolCommandOf(result.details)?.inner;
+	const inner = xdev ? xdev.inner : toolCommandsOf(result.details)[0]?.inner;
 	return {
 		content: result.content,
 		details: inner,

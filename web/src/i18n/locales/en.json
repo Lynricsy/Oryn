@@ -3427,6 +3427,12 @@
 			"pseudo": "Pseudo",
 			"raw": "Raw"
 		},
+		"toolCommands": {
+			"label": "Tool calls",
+			"help": "Read usage",
+			"count_one": "{{count}} tool call",
+			"count_other": "{{count}} tool calls"
+		},
 		"ida": {
 			"code": "Code",
 			"output": "Output",

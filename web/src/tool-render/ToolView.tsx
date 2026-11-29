@@ -20,6 +20,8 @@ import { SANDBOX_TOOLS } from "./tools/sandbox";
 import {
 	isMcpToolName,
 	mcpOrigin,
+	type ToolCommand,
+	toolCommandsOf,
 	unwrapXdevResult,
 	XDEV_DEVICE_TOOL,
 	XDEV_DOCS_TOOL,
@@ -252,6 +254,11 @@ export function ToolView(props: ToolViewProps): ReactNode {
 				rootRef={props.rootRef}
 			/>
 		);
+	// bash 里调用了工具命令、又没有整张换成真实工具：每次调用作为嵌套卡片放在脚本与输出之间
+	const commands =
+		props.name === "bash" && !xdev
+			? toolCommandsOf((props.result ?? props.partialResult)?.details)
+			: [];
 	return (
 		<ToolCardChrome
 			props={props}
@@ -260,6 +267,7 @@ export function ToolView(props: ToolViewProps): ReactNode {
 			intent={intent}
 			wireName={wireName}
 			label={xdev?.label ?? name}
+			commands={commands}
 		/>
 	);
 }
@@ -272,6 +280,7 @@ function ToolCardChrome({
 	intent,
 	wireName,
 	label,
+	commands,
 }: {
 	props: ToolViewProps;
 	renderer: ToolRenderer;
@@ -279,6 +288,8 @@ function ToolCardChrome({
 	intent: string | undefined;
 	wireName: string;
 	label: string;
+	/** bash 脚本里调用的工具命令（嵌套卡片）；其它工具为空。 */
+	commands: readonly ToolCommand[];
 }): ReactNode {
 	const { t } = useTranslation();
 	// 用户点过头部后以用户为准；否则跟随宿主给的 defaultOpen。expandEpoch 变化时清掉手动覆写。
@@ -427,6 +438,14 @@ function ToolCardChrome({
 							<renderer.Input {...renderProps} />
 						</ToolSection>
 					)}
+					{commands.length > 0 && (
+						<ToolCommandsSection
+							commands={commands}
+							running={props.running === true && !props.result}
+							expandEpoch={props.expandEpoch}
+							host={props.host}
+						/>
+					)}
 					{renderer.Result && (
 						<ToolSection kind="out" label={t("toolRender.output")}>
 							<renderer.Result {...renderProps} />
@@ -469,6 +488,75 @@ function ToolCardChrome({
 				</pre>
 			)}
 		</div>
+	);
+}
+
+/**
+ * bash 脚本里调用的工具命令（Core 19.1+ `details.toolCommands`）：每次执行是一张嵌套的真实工具卡
+ * （真实渲染器、MCP 的 server / tool、意图、自己的成败），查阅用法（`--help`）合成一行。
+ * Core 不单独记录每次调用的输出（写进了脚本 stdout，可能又经过管道），嵌套卡只按参数与 details 渲染，
+ * 文本输出看外层的输出段。运行中最后一次调用视为仍在执行（同 TUI；Core 的部分结果不区分它是否已结束）。
+ */
+function ToolCommandsSection({
+	commands,
+	running,
+	expandEpoch,
+	host,
+}: {
+	commands: readonly ToolCommand[];
+	running: boolean;
+	expandEpoch: number | undefined;
+	host: ToolRenderHost | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const help = [
+		...new Set(commands.filter((c) => c.mode === "help").map((c) => c.tool)),
+	];
+	const last = commands.length - 1;
+	return (
+		<section
+			className="tv-sec tv-sec--calls"
+			aria-label={t("toolRender.toolCommands.label")}
+		>
+			<div className="tv-sec-body">
+				{help.length > 0 && (
+					<div className="tv-calls-help">
+						<span>{t("toolRender.toolCommands.help")}</span>
+						{help.map((tool) => {
+							const mcp = mcpOrigin(tool, undefined);
+							return (
+								<code key={tool} className="tv-calls-helpname" title={tool}>
+									{mcp ? `${mcp.server} / ${mcp.tool}` : tool}
+								</code>
+							);
+						})}
+					</div>
+				)}
+				{commands.map((c, i) => {
+					if (c.mode !== "execute") return null;
+					const live = running && i === last;
+					const res: ToolResultLike = {
+						content: [],
+						details: c.inner,
+						isError: c.exitCode !== 0,
+					};
+					return (
+						<ToolView
+							key={i}
+							name={c.tool}
+							args={c.args ?? {}}
+							result={live ? undefined : res}
+							running={live}
+							partialResult={
+								live ? { content: [], details: c.inner } : undefined
+							}
+							expandEpoch={expandEpoch}
+							host={host}
+						/>
+					);
+				})}
+			</div>
+		</section>
 	);
 }
 

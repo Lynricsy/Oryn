@@ -3427,6 +3427,12 @@
 			"pseudo": "伪代码",
 			"raw": "原始"
 		},
+		"toolCommands": {
+			"label": "工具调用",
+			"help": "查阅用法",
+			"count_one": "{{count}} 次工具调用",
+			"count_other": "{{count}} 次工具调用"
+		},
 		"ida": {
 			"code": "代码",
 			"output": "输出",

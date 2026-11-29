@@ -25,6 +25,7 @@ import {
 	str,
 	truncate,
 } from "../util";
+import { toolCommandsOf } from "./xdev";
 
 /** Values safe to show unquoted in a `NAME=value` shell prefix. */
 const SHELL_SAFE = /^[\w@%+=:,./-]+$/;
@@ -385,6 +386,8 @@ function Meta({ args, result, running }: ToolRenderProps): ReactNode {
 	const details = detailsRecord(result);
 	const exitCode = num(details?.exitCode);
 	const wallTimeMs = num(details?.wallTimeMs);
+	// 脚本里执行过的工具命令（嵌套卡片在展开体里）：收起时也看得出这段脚本调了几次工具
+	const calls = toolCommandsOf(details).filter((c) => c.mode === "execute");
 	if (exitCode !== null && exitCode !== 0)
 		return (
 			<span className="tv-meta-err">
@@ -394,6 +397,11 @@ function Meta({ args, result, running }: ToolRenderProps): ReactNode {
 	const tests = result ? testCounts(resultTextOf(result)) : null;
 	return (
 		<>
+			{calls.length > 0 && (
+				<span title={[...new Set(calls.map((c) => c.tool))].join("\n")}>
+					{t("toolRender.toolCommands.count", { count: calls.length })}
+				</span>
+			)}
 			{tests && tests.failed > 0 && (
 				<span className="tv-meta-err">
 					{t("toolRender.meta.failed", { count: tests.failed })}
