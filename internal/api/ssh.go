@@ -39,6 +39,8 @@ func writeSSHErr(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusPreconditionFailed
 		case "ssh_unreachable":
 			status = http.StatusBadGateway
+		case "busy":
+			status = http.StatusServiceUnavailable
 		}
 		WriteError(w, status, se.Code, se.Message)
 		return

@@ -76,7 +76,14 @@ func (g *gwConn) close() {
 const permThread = "oryn-thread"
 
 // serveConn 在 c 上当 SSH 服务端：按登录名选主机、拨通上游后双向代理，任一侧结束即两侧全关。
+// 握手之前先占连接额度（占不到直接关），握手连同拨上游受 gwLimits.handshake 约束（gwquota.go）。
 func (s *Service) serveConn(ctx context.Context, orb db.Orb, c net.Conn) {
+	release, ok := s.gw.admitConn(orb.ID)
+	if !ok {
+		_ = c.Close()
+		return
+	}
+	defer release()
 	g := &gwConn{s: s, v: orbViewer(orb), c: c}
 	defer func() {
 		if g.untrack != nil {
@@ -87,17 +94,21 @@ func (s *Service) serveConn(ctx context.Context, orb db.Orb, c net.Conn) {
 		}
 	}()
 	defer g.close()
+	// 握手期限：到期（或 ctx 取消）关掉连接，阻塞在读写上的握手随之失败；认证回调里的查库与拨号用 hctx，一起取消。
+	hctx, hcancel := context.WithTimeout(ctx, s.gw.lim.handshake)
+	defer hcancel()
+	stopHS := context.AfterFunc(hctx, g.close)
 	cfg := &ssh.ServerConfig{ServerVersion: serverVersion}
 	if orbs.IsRunner(orb) {
 		// runner：PublicKeyCallback 只按公钥认出线程（公钥查询时也会调用，不拨号）；客户端证明持有私钥之后才在
 		// VerifiedPublicKeyCallback 里按该线程可见的主机拨号。
 		cfg.PublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			t, err := s.runnerThread(ctx, orb, key)
+			t, err := s.runnerThread(hctx, orb, key)
 			if err != nil {
 				if !errors.Is(err, errUnknownKey) {
 					slog.Warn("SSH 网关：查线程失败", "orb", orb.ID, "err", err)
 				}
-				s.audit(ctx, auditRow{source: srcOrb, orbID: orb.ID, hostName: meta.User(), kind: "deny", detail: errUnknownKey.Error()})
+				s.audit(hctx, auditRow{source: srcOrb, orbID: orb.ID, hostName: meta.User(), kind: "deny", detail: errUnknownKey.Error()})
 				return nil, errUnknownKey
 			}
 			return &ssh.Permissions{Extensions: map[string]string{permThread: t.ID}}, nil
@@ -107,12 +118,12 @@ func (s *Service) serveConn(ctx context.Context, orb db.Orb, c net.Conn) {
 				return perms, nil
 			}
 			// 认出之后到这里之间线程可能已被归档或公钥已注销：再认一次，并以线程行的当前项目判定可见性
-			t, err := s.runnerThread(ctx, orb, key)
+			t, err := s.runnerThread(hctx, orb, key)
 			if err != nil || t.ID != perms.Extensions[permThread] {
 				return nil, errUnknownKey
 			}
 			g.v, g.threadID = threadViewer(orb, t), t.ID
-			if err := g.auth(ctx, meta.User()); err != nil {
+			if err := g.auth(hctx, meta.User()); err != nil {
 				return nil, &ssh.BannerError{Err: err, Message: "oryn: " + err.Error() + "\n"}
 			}
 			// 挂到公钥下：该公钥之后被注销或被同线程新公钥替换时，这条连接随之关闭。挂上在拨通之后（g.up 已写入，
@@ -127,13 +138,13 @@ func (s *Service) serveConn(ctx context.Context, orb db.Orb, c net.Conn) {
 			return perms, nil
 		}
 	} else {
-		g.threadID = s.threadOf(ctx, orb.ID)
+		g.threadID = s.threadOf(hctx, orb.ID)
 		cfg.NoClientAuth = true
 		cfg.NoClientAuthCallback = func(meta ssh.ConnMetadata) (*ssh.Permissions, error) {
 			if g.up != nil {
 				return &ssh.Permissions{}, nil
 			}
-			if err := g.auth(ctx, meta.User()); err != nil {
+			if err := g.auth(hctx, meta.User()); err != nil {
 				return nil, &ssh.BannerError{Err: err, Message: "oryn: " + err.Error() + "\n"}
 			}
 			return &ssh.Permissions{}, nil
@@ -141,8 +152,8 @@ func (s *Service) serveConn(ctx context.Context, orb db.Orb, c net.Conn) {
 	}
 	cfg.AddHostKey(s.signer)
 	_, chans, reqs, err := ssh.NewServerConn(c, cfg)
-	if err != nil {
-		return
+	if !stopHS() || err != nil {
+		return // 握手失败，或期限已到、连接已关
 	}
 	go func() { _ = g.up.client.Wait(); g.close() }()
 	stop := context.AfterFunc(ctx, g.close)
@@ -150,12 +161,21 @@ func (s *Service) serveConn(ctx context.Context, orb db.Orb, c net.Conn) {
 	go g.globalRequests(reqs)
 
 	var wg sync.WaitGroup
+	var use connUse
 	for nc := range chans {
 		switch nc.ChannelType() {
 		case "session":
-			wg.Go(func() { g.session(ctx, nc) })
+			if rel, ok := s.gw.admitChannel(orb.ID, chanSession, &use); ok {
+				wg.Go(func() { defer rel(); g.session(ctx, nc) })
+			} else {
+				_ = nc.Reject(ssh.ResourceShortage, "oryn: 会话通道数已达上限")
+			}
 		case "direct-tcpip":
-			wg.Go(func() { g.forward(ctx, nc) })
+			if rel, ok := s.gw.admitChannel(orb.ID, chanForward, &use); ok {
+				wg.Go(func() { defer rel(); g.forward(ctx, nc) })
+			} else {
+				_ = nc.Reject(ssh.ResourceShortage, "oryn: 端口转发通道数已达上限")
+			}
 		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}

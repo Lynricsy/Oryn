@@ -3,6 +3,7 @@
 package sshgw
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -41,6 +42,8 @@ type Config struct {
 	// Dial 拨第一跳的 TCP；nil = (&net.Dialer{}).DialContext。测试注入。
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	Now  func() time.Time // nil = time.Now
+	// gw 是网关额度；零值 = defaultGwLimits（只有测试赋值）。
+	gw gwLimits
 }
 
 // Orbs 是网关需要的 orb 查询。
@@ -90,6 +93,8 @@ type Service struct {
 	fsConns map[string]*fsConn
 	// keys 是 runner 线程的「公钥 → 线程」登记（M21，threadkeys.go）。
 	keys *threadKeys
+	// gw 是 orb 网关的连接与通道额度（gwquota.go）。
+	gw *gwQuota
 }
 
 // New 读取或生成网关主机密钥并构造服务。
@@ -116,6 +121,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) (*Service, error) {
 	return &Service{
 		cfg: cfg, st: st, orbs: orbs, signer: signer, live: map[*live]struct{}{}, invalidated: map[string]uint64{},
 		terms: map[*termConn]struct{}{}, fsConns: map[string]*fsConn{}, keys: newThreadKeys(),
+		gw: newGwQuota(cmp.Or(cfg.gw, defaultGwLimits)),
 	}, nil
 }
 

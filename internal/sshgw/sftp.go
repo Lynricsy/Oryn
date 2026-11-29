@@ -19,15 +19,25 @@ import (
 	"unicode/utf8"
 
 	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 const (
-	fsReapEvery     = 30 * time.Second
-	fsIdleTTL       = 2 * time.Minute
-	fsMaxList       = 5000
+	fsReapEvery = 30 * time.Second
+	fsIdleTTL   = 2 * time.Minute
+	// fsStuckTTL：有 SFTP 请求等了这么久一个应答都没有，就当上游卡死，连同正在用它的请求一起回收（sftpWatch）。
+	fsStuckTTL = 2 * time.Minute
+	// fsMaxBusy 是每台主机同时在用 SFTP 连接的请求数：列目录、递归删除另开一条子系统通道（sftpdir.go），
+	// 1 + 8 条不超过 OpenSSH 默认的 MaxSessions（10）。满了立即回 busy，不排队。
+	fsMaxBusy = 8
+	fsMaxList = 5000
+	// fsListNameBytes 是一次列目录收下的文件名总字节数上限，与条目数上限谁先到按谁截断。
+	fsListNameBytes = 4 << 20
+	// fsListTimeout 是一次列目录的总期限（含枚举与为返回项补元数据）。
+	fsListTimeout   = time.Minute
 	fsSniffBytes    = 8 << 10
 	fsNewFileMode   = 0o644
 	fsTmpInfix      = ".oryn-tmp-"
@@ -36,10 +46,11 @@ const (
 
 // fsConn 是缓存的一条 SFTP 连接（按主机）。busy、last、closed、untrack 由 Service.fsMu 保护。
 type fsConn struct {
-	host db.SshHost // 拨号时的主机快照（审计用名称）
-	up   *upstream
-	c    *sftp.Client
-	home string
+	host  db.SshHost // 拨号时的主机快照（审计用名称）
+	up    *upstream
+	c     *sftp.Client
+	watch *sftpWatch
+	home  string
 
 	busy    int
 	last    time.Time
@@ -59,10 +70,18 @@ func fsErrf(code, format string, a ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
 }
 
+// errFsBusy 是主机上在用 SFTP 连接的请求已达 fsMaxBusy。
+func errFsBusy(h db.SshHost) *Error {
+	return fsErrf("busy", "主机 %s 上进行中的文件操作过多，请稍后再试", h.Name)
+}
+
 // acquire 取主机的 SFTP 连接（没有就拨号建立并缓存），返回用完要调的 release。
-// 主机不存在 → not_found；拨号失败 → ssh_unreachable（文案同拨号错误）。
+// 主机不存在 → not_found；拨号失败 → ssh_unreachable（文案同拨号错误）；在用请求已满 → busy。
 func (s *Service) acquire(ctx context.Context, hostID string) (*fsConn, func(), error) {
-	if fc := s.cachedFs(hostID); fc != nil {
+	if fc, full := s.cachedFs(hostID); fc != nil {
+		if full {
+			return nil, nil, errFsBusy(fc.host)
+		}
 		return fc, s.releaser(fc), nil
 	}
 	h, err := s.host(ctx, hostID)
@@ -74,7 +93,7 @@ func (s *Service) acquire(ctx context.Context, hostID string) (*fsConn, func(), 
 	if err != nil {
 		return nil, nil, fsErrf(codeUnreachable, "%s", err.Error())
 	}
-	c, err := sftp.NewClient(up.client)
+	c, watch, err := newWatchedSftp(up.client)
 	if err != nil {
 		up.Close()
 		return nil, nil, fsErrf(codeUnreachable, "打开 SFTP 失败：%s", err.Error())
@@ -83,7 +102,7 @@ func (s *Service) acquire(ctx context.Context, hostID string) (*fsConn, func(), 
 	if err != nil || !strings.HasPrefix(home, "/") {
 		home = "/"
 	}
-	fc := &fsConn{host: h, up: up, c: c, home: path.Clean(home), busy: 1, last: time.Now()}
+	fc := &fsConn{host: h, up: up, c: c, watch: watch, home: path.Clean(home), busy: 1, last: time.Now()}
 	untrack, ok := s.track(up.hostIDs, since, func() { s.evictFs(fc) })
 	if !ok {
 		fc.close()
@@ -96,11 +115,17 @@ func (s *Service) acquire(ctx context.Context, hostID string) (*fsConn, func(), 
 		return nil, nil, fsErrf(codeUnreachable, "%s", errStale.Error())
 	}
 	if cur := s.fsConns[hostID]; cur != nil { // 并发拨通了两条：用先入缓存的那条
-		cur.busy++
+		full := cur.busy >= fsMaxBusy
+		if !full {
+			cur.busy++
+		}
 		fc.closed = true
 		s.fsMu.Unlock()
 		untrack()
 		fc.close()
+		if full {
+			return nil, nil, errFsBusy(cur.host)
+		}
 		return cur, s.releaser(cur), nil
 	}
 	s.fsConns[hostID] = fc
@@ -109,14 +134,19 @@ func (s *Service) acquire(ctx context.Context, hostID string) (*fsConn, func(), 
 	return fc, s.releaser(fc), nil
 }
 
-func (s *Service) cachedFs(hostID string) *fsConn {
+// cachedFs 取缓存的连接并占一个在用名额；full 为真时名额已满（未占）。
+func (s *Service) cachedFs(hostID string) (fc *fsConn, full bool) {
 	s.fsMu.Lock()
 	defer s.fsMu.Unlock()
-	fc := s.fsConns[hostID]
-	if fc != nil {
-		fc.busy++
+	fc = s.fsConns[hostID]
+	if fc == nil {
+		return nil, false
 	}
-	return fc
+	if fc.busy >= fsMaxBusy {
+		return fc, true
+	}
+	fc.busy++
+	return fc, false
 }
 
 func (s *Service) releaser(fc *fsConn) func() {
@@ -151,14 +181,15 @@ func (s *Service) evictLocked(fc *fsConn) (untrack func()) {
 	return fc.untrack
 }
 
-// reapFs 关掉空闲超过 fsIdleTTL 的 SFTP 连接。
+// reapFs 关掉空闲超过 fsIdleTTL 的 SFTP 连接，以及卡死的连接（有请求超过 fsStuckTTL 没等到任何应答）：
+// 后者即便还有请求在用也关，关掉之后卡在其上的调用随之出错返回、归还名额。
 func (s *Service) reapFs() {
 	now := time.Now()
 	var victims []*fsConn
 	var untracks []func()
 	s.fsMu.Lock()
 	for _, fc := range s.fsConns {
-		if fc.busy == 0 && now.Sub(fc.last) > fsIdleTTL {
+		if (fc.busy == 0 && now.Sub(fc.last) > fsIdleTTL) || fc.watch.stuck(now, fsStuckTTL) {
 			victims = append(victims, fc)
 			untracks = append(untracks, s.evictLocked(fc))
 		}
@@ -256,7 +287,8 @@ func (s *Service) FsRoots(ctx context.Context, hostID string) (apigen.SSHFsRoots
 	return apigen.SSHFsRoots{Home: fc.home}, nil
 }
 
-// FsList 列目录：目录在前、按名不分大小写排序，最多 fsMaxList 条。
+// FsList 列目录：分批枚举，收够 fsMaxList 条（或文件名总量到 fsListNameBytes）即停并标记截断，只为收下的条目补元数据；
+// 收下的条目目录在前、按名不分大小写排序。目录被截断时返回的是枚举顺序里的前若干项，不是全目录排序后的前若干项。
 func (s *Service) FsList(ctx context.Context, hostID, p string) (apigen.FsListing, error) {
 	abs, err := cleanPath(p)
 	if err != nil {
@@ -267,6 +299,8 @@ func (s *Service) FsList(ctx context.Context, hostID, p string) (apigen.FsListin
 		return apigen.FsListing{}, err
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(ctx, fsListTimeout)
+	defer cancel()
 	st, err := fc.c.Stat(abs)
 	if err != nil {
 		return apigen.FsListing{}, fsErr(err, abs)
@@ -274,12 +308,15 @@ func (s *Service) FsList(ctx context.Context, hostID, p string) (apigen.FsListin
 	if !st.IsDir() {
 		return apigen.FsListing{}, fsErrf("not_a_directory", "%s 不是目录", abs)
 	}
-	fis, err := fc.c.ReadDir(abs)
+	fis, truncated, err := listDir(ctx, fc.up.client, abs, fsMaxList, fsListNameBytes)
 	if err != nil {
 		return apigen.FsListing{}, fsErr(err, abs)
 	}
-	entries := make([]apigen.FsEntry, 0, min(len(fis), fsMaxList))
+	entries := make([]apigen.FsEntry, 0, len(fis))
 	for _, fi := range fis {
+		if err := ctx.Err(); err != nil {
+			return apigen.FsListing{}, err
+		}
 		entries = append(entries, fc.entry(path.Join(abs, fi.Name()), fi))
 	}
 	slices.SortFunc(entries, func(a, b apigen.FsEntry) int {
@@ -294,11 +331,32 @@ func (s *Service) FsList(ctx context.Context, hostID, p string) (apigen.FsListin
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	res := apigen.FsListing{Path: abs, Entries: entries}
-	if len(entries) > fsMaxList {
-		res.Entries, res.Truncated = entries[:fsMaxList], true
+	return apigen.FsListing{Path: abs, Entries: entries, Truncated: truncated}, nil
+}
+
+// listDir 分批枚举 dir，收到 maxN 条或文件名总量超过 maxBytes 即停；truncated 报告是否还有没收下的。
+func listDir(ctx context.Context, c *ssh.Client, dir string, maxN, maxBytes int) (fis []os.FileInfo, truncated bool, err error) {
+	d, err := openDirSession(ctx, c)
+	if err != nil {
+		return nil, false, err
 	}
-	return res, nil
+	defer d.Close()
+	names := 0
+	_, err = d.list(ctx, dir, func(batch []os.FileInfo) bool {
+		for _, fi := range batch {
+			if len(fis) >= maxN || names+len(fi.Name()) > maxBytes {
+				truncated = true
+				return false
+			}
+			names += len(fi.Name())
+			fis = append(fis, fi)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return fis, truncated, nil
 }
 
 // FsStat 返回单项元数据；普通文件（含指向普通文件的符号链接）另给 mime 与 text。
@@ -636,24 +694,45 @@ func (s *Service) FsDelete(ctx context.Context, hostID, p string) error {
 		if err != nil {
 			return fsErr(err, abs)
 		}
-		return fsErr(removeAll(fc.c, abs, fi), abs)
+		if !fi.IsDir() {
+			return fsErr(fc.c.Remove(abs), abs)
+		}
+		d, err := openDirSession(ctx, fc.up.client)
+		if err != nil {
+			return fsErr(err, abs)
+		}
+		defer d.Close()
+		return fsErr(removeAll(ctx, fc.c, d, abs, fi), abs)
 	}()
 	s.fsAudit(ctx, fc.host, "delete "+abs, err)
 	return err
 }
 
-// removeAll 递归删除；按 Lstat 判断类型，指向目录的符号链接只删链接本身。
-func removeAll(c *sftp.Client, p string, fi os.FileInfo) error {
+// removeAll 递归删除；按 Lstat 判断类型，指向目录的符号链接只删链接本身。目录一批一批地删：读一批（服务端一次
+// READDIR 应答）、关掉句柄、删掉这批，再重新打开读下一批，直到读不到为止；不把整个目录读进内存，每批之间与每项之前
+// 检查 ctx（请求取消即停，已删的不恢复）。任一项删不掉立即返回错误，不会反复读到同一批而空转。
+func removeAll(ctx context.Context, c *sftp.Client, d *dirSession, p string, fi os.FileInfo) error {
 	if !fi.IsDir() {
 		return c.Remove(p)
 	}
-	kids, err := c.ReadDir(p)
-	if err != nil {
-		return err
-	}
-	for _, k := range kids {
-		if err := removeAll(c, path.Join(p, k.Name()), k); err != nil {
+	for {
+		var batch []os.FileInfo
+		if _, err := d.list(ctx, p, func(b []os.FileInfo) bool {
+			batch = append(batch, b...)
+			return len(batch) == 0
+		}); err != nil {
 			return err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, k := range batch {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := removeAll(ctx, c, d, path.Join(p, k.Name()), k); err != nil {
+				return err
+			}
 		}
 	}
 	return c.RemoveDirectory(p)
