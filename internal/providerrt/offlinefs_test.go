@@ -425,6 +425,9 @@ func TestOfflineFsDockerBudgets(t *testing.T) {
 	write("cp/_home_user_b.txt", makeTar(t, tarEntry{name: "b.txt", typ: tar.TypeReg, body: "hello world"}))
 	setTestVar(t, &offlineDockerIndexMaxBytes, 16<<10)
 	setTestVar(t, &offlineReadMaxSkip, 4)
+	// 测的是字节预算与丢弃预算，不是等待时长：假 docker 是 shell 脚本，慢的 CI 机器上建索引会超过默认的 2 秒等待
+	// （run 46238565192 首个 List 得 503 offline_indexing）
+	setTestVar(t, &offlineIndexWait, 30*time.Second)
 	ctx := context.Background()
 	do := func(op apigen.ProviderFsRequestOp, p, rng string) (int, http.Header, string) {
 		req := apigen.ProviderFsRequest{ID: "r1", OrbID: "orb-x", Op: op, Path: &p}

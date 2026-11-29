@@ -147,9 +147,8 @@ describe("路由与鉴权", () => {
 		expect(
 			await screen.findByRole("heading", { name: "登录" }),
 		).toBeInTheDocument();
-		expect(
-			screen.getByRole("button", { name: "使用 Passkey 登录" }),
-		).toBeInTheDocument();
+		// jsdom 不支持 WebAuthn：登录页直接展开密码表单、不显示 Passkey 按钮（两种形态见 AuthPages.test.tsx）
+		expect(screen.getByLabelText("密码")).toBeInTheDocument();
 	});
 
 	it("配对页要求先登录", async () => {

@@ -112,6 +112,11 @@ func TestE2EM10Stats(t *testing.T) {
 		return tools.Total.Calls > 0
 	}, 30*time.Second, 50*time.Millisecond)
 	assert.EqualValues(t, 1, tools.Total.Errors)
+	// toolfail 回合的末条 assistant 与 title 用量在工具事件之后才写（cmd/fakeomp/turn.go），等它们入库再取 fork 前的基线：
+	// 否则晚到的用量被算进 after（run 46238565192：请求 4 → 6、费用多 2 × 0.00081）
+	require.Eventually(t, func() bool {
+		return s.usage("groupBy=thread&thread="+tf.ID).Total.Requests == 3
+	}, 30*time.Second, 50*time.Millisecond, "toolfail 回合的用量全部入库")
 
 	// 3. fork（共用 orb）：拷贝来的历史不重复计费
 	before := s.usage("groupBy=total").Total
