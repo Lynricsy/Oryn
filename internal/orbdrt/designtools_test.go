@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// M29 T5：oryn-orb.ts 注册 6 个设计工具（写法同 deskrecord_tool_test.go），始终激活（不调用 setActiveTools），
+// M29 T5：oryn-orb.ts 注册 6 个设计工具（写法同 deskrecord_tool_test.go），按需加载（design 组，见 TOOL_GROUPS；设计路径里不调用 setActiveTools），
 // 经 orbd.sock 发 design.open / design.check / design.status / design.turn / design.seal，发牌与便签经 artifact.call；
 // 回合钩子挂在 input、agent_start、agent_end、session_stop 上；artifact.call 外壳带 turn；Runner 分支注册发牌、便签与 check_artifact。
 func TestDesignToolsRegistered(t *testing.T) {
@@ -37,7 +37,7 @@ func TestDesignToolsRegistered(t *testing.T) {
 	} {
 		assert.Contains(t, ext, s)
 	}
-	// 探针 P6：设计工具与回合钩子始终激活，不在设计路径里调用 setActiveTools（registerRoleTools 的显式角色白名单只在 session_start/session_switch 生效）。
+	// 探针 P6：设计路径里不调用 setActiveTools（激活由 load_tools 与 registerRoleTools 在设计代码段之外处理）。
 	designStart := strings.Index(ext, "function registerDesign(")
 	designEnd := strings.Index(ext, "function registerArtifacts(")
 	require.True(t, designStart >= 0 && designEnd > designStart, "应能定位 registerDesign..registerRunnerDesign 代码段")

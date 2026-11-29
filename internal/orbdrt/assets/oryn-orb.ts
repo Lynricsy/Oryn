@@ -2,13 +2,15 @@
 // 在 before_agent_start 向系统提示词追加一段 orb 生命周期约定，并附上最近一次 setup / resume 与受管服务的异常现状；
 // 启用了桌面时另注册 desktop_ask_user 工具（ORYN_ARTIFACT_SOCK 也非空时再注册录屏工具 desktop_record，M25）；
 // ORYN_ARTIFACT_SOCK 非空时注册 artifact 工具（M14）、GitHub 任务工具（M15）与设计画布工具和回合钩子（M29：design_open 等 6 个，
-// 始终激活、闸门在处理器里；回合结束发 design.seal），另有 ORYN_SSH=1 时注册 ssh_exec_many 并追加 SSH 指引（M18）；
+// 闸门在处理器里；回合结束发 design.seal），另有 ORYN_SSH=1 时注册 ssh_exec_many 并追加 SSH 指引（M18）；
 // 同样经 ORYN_ARTIFACT_SOCK 注册 8 个 sandbox_* 工具（M30，发 sandbox.call），控制面报告沙箱可用时才追加沙箱指引。
 // Runner（ORYN_RUNNER=1）上 orbd 把同一文件写到 ~/.oryn/orbd/extensions/，此时只注册 artifact 工具、设计发牌与便签工具和
 // check_artifact（M29，没有工作副本）、文件库工具 oryn_library_put（M21）与 Runner 的指引（模型与 SSH 主机由 Oryn 下发）；
 // orb 专有的 setup、服务、Portal、Docker、桌面、GitHub、设计工作副本与 ssh_exec_many 都不注册。
 // 生成式 UI 开启时（ORYN_VIEW_TOOLS 指向 orbd 写出的视图契约文件，M33）orb 与 Runner 都注册 render_ui / render_html，
-// 只给主 agent（子 agent 里从激活集去掉）并追加视图指引。
+// 只给主 agent（子 agent 里从激活集去掉）。
+// artifact 的常用工具、视图、设计与 GitHub 工具按组按需加载（TOOL_GROUPS）：开局不进工具表，系统提示词只列目录，agent 调用
+// load_tools 后才加进当前会话，组的用法（artifact 指引、视图指引）随加载给出。
 // orb 与 Runner 都注册一个 bash 的 tool_result 钩子：用 omp 原生 ShellVisualization 把执行轨迹渲染成 details.orynPseudo，
 // 供 Web 的 bash 卡片显示 Pseudo 视图。
 import type {
@@ -762,6 +764,7 @@ function registerDesign(pi: ExtensionAPI): (() => Promise<string[]>) | undefined
 				title: z.string().min(1).max(120).optional().describe("新建时的标题（不超过 120 字）"),
 			}),
 			loadMode: "essential",
+			defaultInactive: inToolGroup("design_open"),
 			approval: "read",
 			async execute(_toolCallId, params, signal, onUpdate) {
 				const name = "design_open";
@@ -811,6 +814,7 @@ function registerDesign(pi: ExtensionAPI): (() => Promise<string[]>) | undefined
 				screenshot: z.boolean().optional().describe("为 true 时附上每帧的截图"),
 			}),
 			loadMode: "essential",
+			defaultInactive: inToolGroup("design_check"),
 			approval: "read",
 			async execute(_toolCallId, params, signal) {
 				const name = "design_check";
@@ -851,6 +855,7 @@ function registerDesign(pi: ExtensionAPI): (() => Promise<string[]>) | undefined
 		for (const tool of designArtifactTools(z)) {
 			pi.registerTool({
 				...tool,
+				defaultInactive: inToolGroup(tool.name),
 				approval: "read",
 				async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 					const p = params as Record<string, unknown>;
@@ -1009,6 +1014,7 @@ function registerRunnerDesign(pi: ExtensionAPI) {
 		for (const tool of tools) {
 			pi.registerTool({
 				...tool,
+				defaultInactive: inToolGroup(tool.name),
 				approval: "read",
 				async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 					return callArtifact(sock, tool.name, params as Record<string, unknown>, ctx?.cwd || process.cwd(), signal);
@@ -1286,6 +1292,7 @@ function registerArtifacts(pi: ExtensionAPI): boolean {
 		for (const tool of tools) {
 			pi.registerTool({
 				...tool,
+				defaultInactive: inToolGroup(tool.name),
 				approval: "read",
 				async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 					const cwd = ctx?.cwd || process.cwd();
@@ -1418,6 +1425,7 @@ function registerGitHub(pi: ExtensionAPI) {
 		for (const tool of tools) {
 			pi.registerTool({
 				...tool,
+				defaultInactive: inToolGroup(tool.name),
 				approval: "read",
 				async execute(_toolCallId, params, signal) {
 					try {
@@ -1447,6 +1455,7 @@ function registerGitHub(pi: ExtensionAPI) {
 				reason: z.string().max(2000).optional().describe("required with skip_checks"),
 			}),
 			loadMode: "essential",
+			defaultInactive: inToolGroup("github_prepare"),
 			approval: "read",
 			async execute(_toolCallId, params, signal) {
 				const p = params as { level: string; skip_checks?: boolean; reason?: string };
@@ -2304,11 +2313,12 @@ function viewAwaitTitle(params: Record<string, unknown>): string {
 	return process.env.ORYN_LANGUAGE === "en" ? "A view is waiting for your input" : "有一个视图等你操作";
 }
 
-// 注册 render_ui / render_html，返回取视图指引的函数（before_agent_start 调用：主 agent 且 render_ui 已激活时给出指引）；
-// 没注册时为 undefined。须在 registerRoleTools 之后调用：session_start 的处理器按注册顺序依次执行，角色白名单先定激活集，
-// 这里再从子 agent 的激活集里去掉两个工具。Core 把扩展重新绑定到每个子会话（task、eval 的 agent()、/tan 克隆），
-// 用 ctx.agent.kind 区分（/tan 克隆是深度 0 的子 agent，不能看 depth）；execute 开头再判一次，不依赖处理器顺序。
-function registerViews(pi: ExtensionAPI): ((ctx: ExtensionContext) => string | undefined) | undefined {
+// 注册 render_ui / render_html（按需加载的 views 组，见 TOOL_GROUPS），返回视图指引（加载 views 后给出）与取写作块指引的函数
+// （before_agent_start 调用：只给主 agent，不依赖视图工具是否加载）；没注册时为 undefined。须在 registerRoleTools 之后调用：
+// session_start 的处理器按注册顺序依次执行，角色白名单先定激活集，这里再从子 agent 的激活集里去掉两个工具。Core 把扩展重新
+// 绑定到每个子会话（task、eval 的 agent()、/tan 克隆），用 ctx.agent.kind 区分（/tan 克隆是深度 0 的子 agent，不能看 depth）；
+// execute 开头再判一次，不依赖处理器顺序。
+function registerViews(pi: ExtensionAPI): { guide: string; writing: (ctx: ExtensionContext) => string | undefined } | undefined {
 	const file = loadViewTools();
 	if (!file) {
 		return undefined;
@@ -2321,6 +2331,7 @@ function registerViews(pi: ExtensionAPI): ((ctx: ExtensionContext) => string | u
 			// Core 接受纯 JSON Schema 对象作参数（与 Zod 并存，见 ai 包的 toolWireSchema）
 			parameters: tool.parameters as unknown as ToolDefinition["parameters"],
 			loadMode: "essential",
+			defaultInactive: inToolGroup(tool.name),
 			approval: "read",
 			async execute(toolCallId, rawParams, signal, _onUpdate, ctx) {
 				if (ctx.agent.kind !== "main") {
@@ -2378,50 +2389,229 @@ function registerViews(pi: ExtensionAPI): ((ctx: ExtensionContext) => string | u
 	};
 	pi.on("session_start", hideInSubagents);
 	pi.on("session_switch", hideInSubagents);
-	// 只给主 agent：render_ui 激活时放视图指引；写作块指引不依赖视图工具，契约里有就放。
-	return (ctx) => {
-		if (ctx.agent.kind !== "main") {
-			return undefined;
-		}
-		const parts: string[] = [];
-		if (pi.getActiveTools().includes("render_ui")) {
-			parts.push(file.guide);
-		}
-		if (file.writingGuide) {
-			parts.push(file.writingGuide);
-		}
-		return parts.length > 0 ? parts.join("\n\n") : undefined;
+	return {
+		guide: file.guide,
+		// 写作块指引只给主 agent，契约里有就放
+		writing: (ctx) => (ctx.agent.kind === "main" && file.writingGuide ? file.writingGuide : undefined),
 	};
 }
 
-// 按工作线程角色白名单限制激活的工具（ORYN_ROLE_TOOLS 为 JSON 字符串数组；未设置时不限制，空数组 [] 禁用全部工具）。
-// 通过扩展 API 对 pi.getAllTools() 取交集，避免白名单含当前会话未启用的可选工具（如 ast_grep / find）时启动失败。
-function registerRoleTools(pi: ExtensionAPI) {
+// roleTools 解析工作线程角色的工具白名单（ORYN_ROLE_TOOLS 为 JSON 字符串数组）；未设置或不是数组时为 undefined（不限制），
+// 空数组 [] 禁用全部工具。
+function roleTools(): Set<string> | undefined {
 	const raw = process.env.ORYN_ROLE_TOOLS;
 	if (raw === undefined || raw === "") {
-		return;
+		return undefined;
 	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		return;
+		return undefined;
 	}
 	if (!Array.isArray(parsed)) {
-		return;
+		return undefined;
 	}
-	const allowed = new Set(
+	return new Set(
 		parsed
 			.filter((x): x is string => typeof x === "string")
 			.map((s) => s.trim())
 			.filter(Boolean),
 	);
+}
+
+// 按角色白名单限制激活的工具。通过扩展 API 对 pi.getAllTools() 取交集，避免白名单含当前会话未启用的可选工具（如 ast_grep / find）
+// 时启动失败；白名单显式列出的按需加载工具（见 TOOL_GROUPS）由此直接激活。
+function registerRoleTools(pi: ExtensionAPI) {
+	const allowed = roleTools();
+	if (!allowed) {
+		return;
+	}
 	const apply = async () => {
 		const all = pi.getAllTools().map((t) => t.name);
 		await pi.setActiveTools(all.filter((name) => allowed.has(name)));
 	};
 	pi.on("session_start", apply);
 	pi.on("session_switch", apply);
+}
+
+// ---- 按需加载的工具组：不常用的扩展工具开局不进工具表 ----
+// 组里的工具注册时带 defaultInactive（不进开局的工具表，也不挂成命令），系统提示词只列一行目录；agent 调用 load_tools 后经
+// setActiveTools 加进当前会话，Core 在下一次模型调用前取新工具表，结果里给出该组的用法。这几组要么要 Web 按真实工具调用渲染、
+// 要么会长时间阻塞或带大段内容，不能挂成经 bash 派发的工具命令（discoverable）。已加载的组 = 组里有工具已激活的组（会话各自
+// 的激活集，子 agent 与主 agent 互不影响）。load_tools 的结果在 details.loaded 里记下加载后的全部组：agent 重启后恢复会话时，
+// session_start 按本分支最后一次结果补回；之后每次 before_agent_start 把已加载组的用法放进系统提示词（上下文被压缩后也还在）。
+interface ToolGroup {
+	name: string;
+	tools: readonly string[];
+	summary: string;
+	mainOnly?: boolean; // 只给主 agent（视图）
+}
+
+const LOAD_TOOLS = "load_tools";
+
+const TOOL_GROUPS: readonly ToolGroup[] = [
+	{
+		name: "artifacts",
+		tools: ["create_artifact", "read_artifact", "update_artifact", "read_artifact_guide"],
+		summary:
+			"要给用户看的成品（报告、原型、设计稿、文档、幻灯片、Office 文件）做成 artifact，不要只写进回复或工作区文件；新建、修改 artifact 或处理 artifact 的评论之前加载",
+	},
+	{
+		name: "views",
+		tools: ["render_ui", "render_html"],
+		summary: "在对话里直接渲染视图（表格、图表、KPI、清单、表单与选项、可交互的小工具），适合对比、趋势、计划，或一次收集几项输入",
+		mainOnly: true,
+	},
+	{
+		name: "design",
+		tools: ["design_open", "design_check", "design_directions", "design_direction", "design_notes", "design_resolve_note", "check_artifact"],
+		summary: "设计画布（落地页、App 界面稿、原型）：建立工作副本、发设计方向牌、处理设计便签、跑设计检查；用之前先读 oryn-design 技能",
+	},
+	{
+		name: "github",
+		tools: ["github_classify_issue", "github_task_state", "github_autoclose", "github_release_status", "github_abort_task", "github_prepare"],
+		summary: "GitHub 任务（issue 分类与状态、自动关闭、发布哨兵、放弃任务）与推送 / 开 PR 前的门禁检查；提示词要你调用其中的工具，或推送被门禁拦下时加载",
+	},
+];
+
+const GROUPED_TOOLS = new Set(TOOL_GROUPS.flatMap((g) => g.tools));
+
+// inToolGroup 报告工具是否按需加载（注册时据此设 defaultInactive）。
+function inToolGroup(name: string): boolean {
+	return GROUPED_TOOLS.has(name);
+}
+
+// lastLoadedGroups 取本分支最后一次成功的 load_tools 结果记下的组（没有时为空）。
+function lastLoadedGroups(ctx: ExtensionContext): string[] {
+	const branch = ctx.sessionManager.getBranch();
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const e = branch[i];
+		if (e?.type !== "message" || e.message.role !== "toolResult" || e.message.toolName !== LOAD_TOOLS || e.message.isError) {
+			continue;
+		}
+		const details = e.message.details;
+		const loaded = isObject(details) ? details.loaded : undefined;
+		return Array.isArray(loaded) ? loaded.filter((x): x is string => typeof x === "string") : [];
+	}
+	return [];
+}
+
+// registerToolGroups 注册 load_tools 与恢复处理器（须在各组工具与 registerRoleTools 之后调用：session_start 的处理器按注册
+// 顺序执行，角色白名单先定激活集）。guides 是各组加载后的用法（没有的组不给）。返回取提示词段落的函数（before_agent_start
+// 调用）：已加载组的用法，加上还没加载的组的目录。
+function registerToolGroups(pi: ExtensionAPI, guides: ReadonlyMap<string, string>): (ctx: ExtensionContext) => string[] {
+	// 本会话可加载的组与其工具：已注册、角色白名单允许（有白名单时），只给主 agent 的组只在主 agent 里。
+	const available = (ctx: ExtensionContext): Map<string, string[]> => {
+		const registered = new Set(pi.getAllTools().map((t) => t.name));
+		const role = roleTools();
+		const out = new Map<string, string[]>();
+		for (const g of TOOL_GROUPS) {
+			if (g.mainOnly && ctx.agent.kind !== "main") {
+				continue;
+			}
+			const tools = g.tools.filter((t) => registered.has(t) && (!role || role.has(t)));
+			if (tools.length > 0) {
+				out.set(g.name, tools);
+			}
+		}
+		return out;
+	};
+	const loadedIn = (avail: Map<string, string[]>, active: ReadonlySet<string>) =>
+		[...avail].filter(([, tools]) => tools.some((t) => active.has(t))).map(([name]) => name);
+	const usage = (name: string, tools: string[], already: boolean) => {
+		const guide = guides.get(name);
+		const head = `## ${name}\n${already ? "之前已加载" : "已加载"}：${tools.join("、")}。`;
+		return guide ? `${head}\n\n${guide}` : head;
+	};
+
+	pi.registerTool({
+		name: LOAD_TOOLS,
+		label: "加载工具组",
+		description:
+			"把按需加载的工具组加进当前会话，下一步就能调用组里的工具；结果里附该组的用法。可加载的组列在系统提示词的「按需加载的工具组」里。",
+		parameters: pi.zod.object({
+			groups: pi.zod.array(pi.zod.string().min(1)).min(1).describe("要加载的组名，如 artifacts"),
+		}),
+		loadMode: "essential",
+		approval: "read",
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			// Core 已按 schema 校验过参数
+			const p = params as { groups: string[] };
+			const want = [...new Set(p.groups)];
+			const avail = available(ctx);
+			const missing = want.filter((n) => !avail.has(n));
+			if (missing.length > 0) {
+				const names = [...avail.keys()].join("、") || "无";
+				return { ...textResult(`没有工具组 ${missing.join("、")}；本会话可加载：${names}。`), isError: true };
+			}
+			const active = new Set(pi.getActiveTools());
+			const add: string[] = [];
+			const lines: string[] = [];
+			for (const name of want) {
+				const tools = avail.get(name) ?? [];
+				const fresh = tools.filter((t) => !active.has(t));
+				add.push(...fresh);
+				// 之前已加载的组同样给出用法：上下文压缩、或恢复后这个会话可能从没看到过
+				lines.push(usage(name, tools, fresh.length === 0));
+			}
+			if (add.length > 0) {
+				await pi.setActiveTools([...active, ...add]);
+			}
+			return {
+				content: [{ type: "text", text: lines.join("\n\n") }],
+				details: { loaded: loadedIn(avail, new Set(pi.getActiveTools())) },
+			};
+		},
+	});
+
+	// 新会话与切换会话：先去掉上一个会话加载的组（角色白名单显式列出的保留），再按本分支最后一次 load_tools 的结果补回。
+	const restore = async (_event: unknown, ctx: ExtensionContext) => {
+		const role = roleTools();
+		const before = pi.getActiveTools();
+		const next = new Set(before.filter((t) => !inToolGroup(t) || role?.has(t)));
+		const avail = available(ctx);
+		for (const name of lastLoadedGroups(ctx)) {
+			for (const t of avail.get(name) ?? []) {
+				next.add(t);
+			}
+		}
+		if (next.size !== before.length || before.some((t) => !next.has(t))) {
+			await pi.setActiveTools([...next]);
+		}
+	};
+	pi.on("session_start", restore);
+	pi.on("session_switch", restore);
+
+	return (ctx) => {
+		const active = new Set(pi.getActiveTools());
+		const avail = available(ctx);
+		const out: string[] = [];
+		const catalog: string[] = [];
+		for (const g of TOOL_GROUPS) {
+			const tools = avail.get(g.name);
+			if (!tools) {
+				continue;
+			}
+			if (tools.some((t) => active.has(t))) {
+				const guide = guides.get(g.name);
+				if (guide) {
+					out.push(guide);
+				}
+			} else {
+				catalog.push(`- ${g.name}（${tools.join("、")}）：${g.summary}`);
+			}
+		}
+		if (catalog.length > 0 && active.has(LOAD_TOOLS)) {
+			out.push(
+				[
+					"按需加载的工具组：组里的工具开局不在工具表里，先调 load_tools（groups 填组名）加载，下一步就能用；结果里附该组的用法。",
+					...catalog,
+				].join("\n"),
+			);
+		}
+		return out;
+	};
 }
 
 // withoutInheritedGuide 去掉基础提示词里已有的本扩展指引段：/tan 克隆以父会话当前的系统提示词为底（已含父会话追加的
@@ -2437,7 +2627,19 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 	registerShellPseudo(pi);
 	const artifacts = registerArtifacts(pi);
 	// 视图（M33）：orb 与 Runner 都注册，须在 registerRoleTools 之后
-	const viewGuide = registerViews(pi);
+	const views = registerViews(pi);
+	const groupGuides = new Map<string, string>([["artifacts", ARTIFACT_GUIDE]]);
+	if (views) {
+		groupGuides.set("views", views.guide);
+	}
+	// 按需加载的组都要 ORYN_ARTIFACT_SOCK（artifact、设计、GitHub）或视图契约；两者都没有时不注册 load_tools
+	const groupPrompt = artifacts || views ? registerToolGroups(pi, groupGuides) : undefined;
+	// 已加载组的用法、还没加载的组的目录，以及写作块指引
+	const onDemand = (ctx: ExtensionContext): string[] => {
+		const out = groupPrompt?.(ctx) ?? [];
+		const writing = views?.writing(ctx);
+		return writing ? [...out, writing] : out;
+	};
 	if (process.env.ORYN_RUNNER === "1") {
 		// Runner（用户自己的机器，M14 步骤 1.7 / M21）：artifact、设计发牌与便签（M29）与文件库工具、Runner 指引；没有 orb 环境、
 		// Docker 与桌面段落，也没有设计工作副本。
@@ -2445,19 +2647,13 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		registerRunnerDesign(pi);
 		pi.on("before_agent_start", async (event: BeforeAgentStartEvent, ctx): Promise<BeforeAgentStartEventResult> => {
 			const guide = [RUNNER_GUIDE];
-			if (artifacts) {
-				guide.push(ARTIFACT_GUIDE);
-			}
 			if (process.env.ORYN_SSH === "1") {
 				guide.push(RUNNER_SSH_GUIDE);
 			}
 			if (browserRelayOnline()) {
 				guide.push(BROWSER_RELAY_GUIDE);
 			}
-			const views = viewGuide?.(ctx);
-			if (views) {
-				guide.push(views);
-			}
+			guide.push(...onDemand(ctx));
 			return { systemPrompt: [...withoutInheritedGuide(event.systemPrompt, RUNNER_GUIDE), guide.join("\n")] };
 		});
 		return;
@@ -2473,9 +2669,6 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event: BeforeAgentStartEvent, ctx): Promise<BeforeAgentStartEventResult> => {
 		const docker = process.env.ORYN_NESTED_DOCKER === "1" ? DOCKER_GUIDE : NO_DOCKER_GUIDE;
 		const guide = desktopEnabled() ? [GUIDE, docker, DESKTOP_GUIDE] : [GUIDE, docker];
-		if (artifacts) {
-			guide.push(ARTIFACT_GUIDE);
-		}
 		if (process.env.ORYN_SSH === "1") {
 			guide.push(SSH_GUIDE);
 		}
@@ -2488,10 +2681,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 				guide.push(SANDBOX_GUIDE(st.backends.join("、")));
 			}
 		}
-		const views = viewGuide?.(ctx);
-		if (views) {
-			guide.push(views);
-		}
+		guide.push(...onDemand(ctx));
 		const designNow = designLines ? await designLines() : [];
 		return {
 			systemPrompt: [...withoutInheritedGuide(event.systemPrompt, GUIDE), [...guide, ...statusLines(), ...designNow].join("\n")],

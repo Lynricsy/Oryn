@@ -90,6 +90,7 @@ const pi = {
 		tools.set(t.name, t);
 	},
 	getAllTools: () => [],
+	getActiveTools: () => [],
 	setActiveTools: async () => {},
 };
 
@@ -152,7 +153,7 @@ const before = handlers.get("before_agent_start") ?? fail("没有注册 before_a
 const prompt = async () => {
 	let out = "";
 	for (const h of before) {
-		const r = (await h({ systemPrompt: [] })) as { systemPrompt: string[] };
+		const r = (await h({ systemPrompt: [] }, { agent: { kind: "main" }, sessionManager: { getBranch: () => [] } })) as { systemPrompt: string[] };
 		out += r.systemPrompt.join("\n");
 	}
 	return out;

@@ -1,7 +1,8 @@
 // 视图工具（M33）的真跑检查：用 bun 直接加载 oryn-orb.ts，给它假的 pi（收集 registerTool 的定义与 on 注册的处理器，
-// 维护一份激活工具列表）与假的 ctx（agent.kind、ui.input）。断言：没有 ORYN_VIEW_TOOLS 时不注册；注册的两个工具与契约文件
-// 一致；C3 的六种结果与 details.view.spec；子 agent 里工具从激活集去掉且 execute 拒绝；视图指引只在主 agent 且 render_ui 激活时
-// 追加（orb 与 Runner 两个分支，含角色白名单不含 render_ui 的情形）；写作块指引只给主 agent，不依赖 render_ui 是否激活。
+// 维护一份激活工具列表，defaultInactive 的工具不进开局激活集）与假的 ctx（agent.kind、ui.input、sessionManager）。断言：
+// 没有 ORYN_VIEW_TOOLS 时不注册；注册的两个工具与契约文件一致、开局不激活；C3 的六种结果与 details.view.spec；子 agent 里
+// 工具从激活集去掉、execute 拒绝、load_tools 加载不了；视图指引在 load_tools 加载 views 之后才给（结果里与之后的系统提示词，
+// orb 与 Runner 两个分支，含角色白名单直接列出 render_ui 与不含的情形），之前只有目录一行；写作块指引只给主 agent，不依赖视图工具。
 // 用法：bun testdata/view_tools.ts <oryn-orb.ts 的路径> <view-tools.json 的路径>（由 viewtools_test.go 调用）。
 // 成功打印 OK，失败非零退出。
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -33,6 +34,7 @@ type InputOpts = { signal?: AbortSignal; timeout?: number; onTimeout?: () => voi
 type Ctx = {
 	agent: { kind: "main" | "sub" };
 	ui: { input: (title: string, placeholder?: string, opts?: InputOpts) => Promise<string | undefined> };
+	sessionManager: { getBranch: () => unknown[] };
 };
 type Tool = {
 	name: string;
@@ -40,6 +42,7 @@ type Tool = {
 	description: string;
 	parameters: unknown;
 	loadMode?: string;
+	defaultInactive?: boolean;
 	approval?: string;
 	execute: (id: string, params: unknown, signal: AbortSignal | undefined, onUpdate: undefined, ctx: Ctx) => Promise<Result>;
 };
@@ -59,7 +62,7 @@ function makePi() {
 		},
 		registerTool(t: Tool) {
 			tools.set(t.name, t);
-			active.push(t.name);
+			if (!t.defaultInactive) active.push(t.name);
 		},
 		getAllTools: () => [...tools.keys(), "read", "bash"].map((name) => ({ name })),
 		getActiveTools: () => [...active],
@@ -78,7 +81,10 @@ function makePi() {
 		}[];
 		return out.map((r) => r.systemPrompt.join("\n")).join("\n");
 	};
-	return { pi, tools, handlers, emit, prompt, active: () => active };
+	// load 经 load_tools 加载工具组（与 agent 的调用同一条路径）
+	const loadGroups = (ctx: Ctx, groups: string[]) =>
+		(tools.get("load_tools") ?? fail("没有注册 load_tools")).execute("lt", { groups }, undefined, undefined, ctx);
+	return { pi, tools, handlers, emit, prompt, loadGroups, active: () => active };
 }
 
 // 扩展路径由命令行给出，只能动态加载；每次 load 用新的 pi，环境变量在调用时读取。
@@ -101,6 +107,7 @@ function ctxWith(kind: "main" | "sub", answer: (call: InputCall) => string | und
 				return answer(call);
 			},
 		},
+		sessionManager: { getBranch: () => [] },
 	};
 	return { ctx, calls };
 }
@@ -126,6 +133,7 @@ for (const want of contract.tools) {
 	if (t.label !== want.label || t.description !== want.description) fail(`${want.name} 的 label / description 与契约不一致`);
 	if (JSON.stringify(t.parameters) !== JSON.stringify(want.parameters)) fail(`${want.name} 的 parameters 与契约不一致`);
 	if (t.loadMode !== "essential" || t.approval !== "read") fail(`${want.name} 的 loadMode / approval 是 ${t.loadMode} / ${t.approval}`);
+	if (t.defaultInactive !== true) fail(`${want.name} 应按需加载（defaultInactive）`);
 }
 const ui = p.tools.get("render_ui")!;
 const html = p.tools.get("render_html")!;
@@ -282,18 +290,36 @@ const main = ctxWith("main", neverAsked).ctx;
 const sub = ctxWith("sub", neverAsked).ctx;
 const hasViews = (names: string[]) => names.includes("render_ui") || names.includes("render_html");
 
-// orb 分支：主 agent 保留、追加指引；子 agent 去掉、不追加
+const VIEWS_ENTRY = "- views（render_ui、render_html）";
+
+// orb 分支：主 agent 开局没有视图工具、只有目录一行与写作块指引；load_tools 加载后工具进激活集、结果与之后的系统提示词带指引
 await p.emit("session_start", { type: "session_start" }, main);
-if (!hasViews(p.active())) fail("主 agent 的激活集里应有视图工具");
-if (!(await p.prompt(main)).includes(contract.guide)) fail("主 agent 且 render_ui 激活时应追加指引");
+if (hasViews(p.active())) fail("主 agent 开局不应激活视图工具");
+if (!p.active().includes("load_tools")) fail("主 agent 开局应有 load_tools");
+{
+	const before = await p.prompt(main);
+	if (before.includes(contract.guide)) fail("加载之前不应追加视图指引");
+	if (!before.includes(VIEWS_ENTRY)) fail("加载之前目录里应有 views");
+}
 if (!contract.writingGuide.startsWith("# Writing blocks")) fail("契约里缺写作块指引");
 if (!(await p.prompt(main)).includes(contract.writingGuide)) fail("主 agent 应追加写作块指引");
+{
+	const r = await p.loadGroups(main, ["views"]);
+	if (r.isError || !r.content[0]?.text.includes(contract.guide)) fail(`加载 views 的结果应带指引：${r.content[0]?.text}`);
+	if (!p.active().includes("render_ui") || !p.active().includes("render_html")) fail("加载后两个视图工具应在激活集里");
+	if (JSON.stringify(r.details?.loaded) !== JSON.stringify(["views"])) fail(`details.loaded 是 ${JSON.stringify(r.details?.loaded)}`);
+	const after = await p.prompt(main);
+	if (!after.includes(contract.guide)) fail("加载之后应追加视图指引");
+	if (after.includes(VIEWS_ENTRY)) fail("加载之后目录里不应再有 views");
+}
 {
 	const s = load();
 	await s.emit("session_start", { type: "session_start" }, sub);
 	if (hasViews(s.active())) fail(`子 agent 的激活集里不应有视图工具：${s.active().join(",")}`);
-	if ((await s.prompt(sub)).includes(contract.guide)) fail("子 agent 不应追加指引");
+	if ((await s.prompt(sub)).includes(VIEWS_ENTRY)) fail("子 agent 的目录里不应有 views");
 	if ((await s.prompt(sub)).includes(contract.writingGuide)) fail("子 agent 不应追加写作块指引");
+	if (!(await s.loadGroups(sub, ["views"])).isError) fail("子 agent 加载 views 应报错");
+	if (hasViews(s.active())) fail("子 agent 加载失败后不应有视图工具");
 	const w = load();
 	await w.emit("session_switch", { type: "session_switch" }, sub);
 	if (hasViews(w.active())) fail("session_switch 后子 agent 的激活集里不应有视图工具");
@@ -338,8 +364,10 @@ process.env.ORYN_RUNNER = "1";
 	const r = load();
 	if (!r.tools.has("render_ui") || !r.tools.has("render_html")) fail("Runner 上应注册视图工具");
 	await r.emit("session_start", { type: "session_start" }, main);
-	if (!(await r.prompt(main)).includes(contract.guide)) fail("Runner 主 agent 应追加指引");
+	if (!(await r.prompt(main)).includes(VIEWS_ENTRY)) fail("Runner 主 agent 加载之前目录里应有 views");
 	if (!(await r.prompt(main)).includes(contract.writingGuide)) fail("Runner 主 agent 应追加写作块指引");
+	await r.loadGroups(main, ["views"]);
+	if (!(await r.prompt(main)).includes(contract.guide)) fail("Runner 主 agent 加载之后应追加指引");
 	const s = load();
 	await s.emit("session_start", { type: "session_start" }, sub);
 	if ((await s.prompt(sub)).includes(contract.guide)) fail("Runner 子 agent 不应追加指引");
