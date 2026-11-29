@@ -335,6 +335,7 @@ func (s *Service) ListDocuments(ctx context.Context, projectID *string, global b
 	}
 	// 列表里没有原文，逐个读取（限并发）
 	texts := make([]string, len(docs))
+	errs := make([]error, len(docs))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, previewWorkers)
 	for i, d := range docs {
@@ -342,15 +343,22 @@ func (s *Service) ListDocuments(ctx context.Context, projectID *string, global b
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			if full, err := c.getDocument(ctx, d.ID); err == nil {
-				texts[i] = full.OriginalText
-			}
+			full, err := c.getDocument(ctx, d.ID)
+			texts[i], errs[i] = full.OriginalText, err
 		}()
 	}
 	wg.Wait()
 	titles := map[string]*string{}
 	out := apigen.MemoryDocumentList{Items: make([]apigen.MemoryDocument, 0, len(docs)), HasMore: offset+len(docs) < total}
 	for i, d := range docs {
+		// 全局记忆承诺给出完整内容：读不到原文不能当成空正文返回（编辑后会以 replace 覆盖原记忆）。
+		// 列表之后被并发删除的略去，其余失败整页报上游错误；项目列表只有预览，读不到时预览留空。
+		if global && errs[i] != nil {
+			if statusOf(errs[i]) == http.StatusNotFound {
+				continue
+			}
+			return apigen.MemoryDocumentList{}, errUpstream("读取记忆", errs[i])
+		}
 		item := apigen.MemoryDocument{ID: d.ID, Preview: preview(texts[i]), CreatedAt: parseHSTime(d.CreatedAt), UpdatedAt: parseHSTime(d.UpdatedAt)}
 		if global {
 			item.Content = &texts[i]

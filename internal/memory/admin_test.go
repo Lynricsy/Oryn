@@ -527,6 +527,51 @@ func TestMemoryAdminBrowseSearchDelete(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, memErr(t, e.svc.DeleteDocument(ctx, "nope")).Status)
 }
 
+// AP1-06：全局列表承诺给出完整内容；单条原文读取暂时失败时整页报可重试的上游错误，
+// 不能把它当成成功的空正文（编辑器空白，保存会以 replace 覆盖原记忆）；列表后被并发删除（404）的条目直接略去。
+func TestMemoryAdminGlobalListFetchFailure(t *testing.T) {
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := newAdmFake(t)
+	const failPath = "/v1/default/banks/oryn/documents/oryn-g2"
+	var mu sync.Mutex
+	failStatus := http.StatusServiceUnavailable
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		status := failStatus
+		mu.Unlock()
+		if r.Method == http.MethodGet && r.URL.Path == failPath && status != 0 {
+			writeJSONTo(w, status, map[string]string{"detail": "busy"})
+			return
+		}
+		f.serve(w, r)
+	}))
+	t.Cleanup(front.Close)
+	key := e.configure(t, front.URL)
+	f.with(func(f *admFake) { f.key = key })
+	f.addDoc("oryn-g1", "迁移必须可回滚", memory.GlobalTag)
+	f.addDoc("oryn-g2", "主人偏好 4 空格缩进，提交信息用中文", memory.GlobalTag)
+
+	_, err := e.svc.ListDocuments(ctx, nil, true, 0, 30)
+	assert.Equal(t, "memory_upstream", memErr(t, err).Code, "原文读取失败不能以成功的空正文返回")
+
+	mu.Lock()
+	failStatus = http.StatusNotFound
+	mu.Unlock()
+	list, err := e.svc.ListDocuments(ctx, nil, true, 0, 30)
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1, "已被删除的条目略去")
+	assert.Equal(t, "oryn-g1", list.Items[0].ID)
+	assert.Equal(t, "迁移必须可回滚", *list.Items[0].Content)
+
+	mu.Lock()
+	failStatus = 0
+	mu.Unlock()
+	list, err = e.svc.ListDocuments(ctx, nil, true, 0, 30)
+	require.NoError(t, err)
+	require.Len(t, list.Items, 2)
+}
+
 // R20：批准写入 oryn:global（用编辑后的内容），记进 memory_documents（项目为 NULL），删掉候选；
 // R21：user-preferences 按 Core 种子创建，只从全局记忆提炼。
 func TestCandidateApproveEdited(t *testing.T) {
