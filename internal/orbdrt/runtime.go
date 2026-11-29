@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -744,38 +745,57 @@ func (r *Runtime) notify(method string, params any) {
 
 var errRedial = errors.New("redial requested")
 
+// linkStableAfter 是 link 须连续在线多久，断开后才把重拨退避重置为最小值。只要建连就重置时，控制面一边接受一边
+// 很快断开（过载、重启中）会让几十台 orb 一直以 500ms 的节奏同时重拨，进一步压垮 orynd。
+const linkStableAfter = 30 * time.Second
+
+// linkBackoff 是 orbd 拨号控制面的退避（零值可用）：指数增长到 backoffMax，只在 link 稳定在线 linkStableAfter
+// 之后才重置；每次等待在 [cur/2, cur] 内随机取值，让同时掉线的一批 orb 错开重拨。
+type linkBackoff struct{ cur time.Duration }
+
+// delay 返回下一次重拨前的等待；up 是刚断开的 link 的在线时长（没建立起来为 0），randN(n) 返回 [0, n) 的随机数。
+func (b *linkBackoff) delay(up time.Duration, randN func(int64) int64) time.Duration {
+	if b.cur == 0 || up >= linkStableAfter {
+		b.cur = backoffMin
+	} else {
+		b.cur = min(b.cur*2, backoffMax)
+	}
+	half := b.cur / 2
+	return half + time.Duration(randN(int64(b.cur-half)+1))
+}
+
+// reset 让下一次等待回到最小值（显式要求的重拨）。
+func (b *linkBackoff) reset() { b.cur = 0 }
+
 func (r *Runtime) linkLoop(ctx context.Context) {
-	backoff := backoffMin
+	var backoff linkBackoff
 	for ctx.Err() == nil {
-		connected, err := r.connectOnce(ctx)
+		up, err := r.connectOnce(ctx)
 		if ctx.Err() != nil || errors.Is(err, ErrNoRedial) {
 			return
 		}
 		if errors.Is(err, errRedial) {
-			backoff = backoffMin
+			backoff.reset()
 			continue
 		}
-		if connected {
-			backoff = backoffMin
-		}
-		r.log.Warn("link down; reconnecting", "err", err, "in", backoff)
-		t := time.NewTimer(backoff)
+		wait := backoff.delay(up, rand.Int64N)
+		r.log.Warn("link down; reconnecting", "err", err, "up", up, "in", wait)
+		t := time.NewTimer(wait)
 		select {
 		case <-t.C:
 		case <-r.redial:
 			t.Stop()
-			backoff = backoffMin
+			backoff.reset()
 			continue
 		case <-ctx.Done():
 			t.Stop()
 			return
 		}
-		backoff = min(backoff*2, backoffMax)
 	}
 }
 
-// connectOnce 建立一条 link 并阻塞到它断开；connected 报告是否曾成功建立。
-func (r *Runtime) connectOnce(ctx context.Context) (connected bool, err error) {
+// connectOnce 建立一条 link 并阻塞到它断开；up 是它在线的时长（没能建立时为 0）。
+func (r *Runtime) connectOnce(ctx context.Context) (up time.Duration, err error) {
 	// 丢弃断连期间积压的重连信号。
 	select {
 	case <-r.redial:
@@ -791,13 +811,13 @@ func (r *Runtime) connectOnce(ctx context.Context) (connected bool, err error) {
 	}
 	if err != nil {
 		cancel()
-		return false, err
+		return 0, err
 	}
 	st, err := sess.Open(dctx, link.StreamHeader{T: link.StreamCtl})
 	cancel()
 	if err != nil {
 		_ = sess.Close()
-		return false, err
+		return 0, err
 	}
 	c := &conn{sess: sess, done: make(chan struct{})}
 	c.ctl = link.NewCtl(st, link.CtlHandlers{
@@ -820,7 +840,7 @@ func (r *Runtime) connectOnce(ctx context.Context) (connected bool, err error) {
 	// hello 必须是 ctl 上的第一条消息；其后重发每个线程最近一次非 ready 的 agent.status
 	// （ready 由转发器在新 agent 流打开后重发，保证控制面收到 ready 时流已可用）。
 	if err := c.ctl.Notify("hello", r.hello()); err != nil {
-		return false, err
+		return 0, err
 	}
 	for _, t := range r.threadList() {
 		if s := t.lastStatus(); s != nil && s.Status != apigen.LinkCtlAgentStatusParamsStatusReady {
@@ -828,6 +848,7 @@ func (r *Runtime) connectOnce(ctx context.Context) (connected bool, err error) {
 		}
 	}
 	r.log.Info("link up")
+	upAt := time.Now()
 	r.setConn(c)
 	r.resultsMu.Lock()
 	r.flushResultsLocked(c)
@@ -843,14 +864,15 @@ func (r *Runtime) connectOnce(ctx context.Context) (connected bool, err error) {
 
 	select {
 	case <-sess.CloseChan():
-		return true, errors.New("session closed")
+		err = errors.New("session closed")
 	case <-c.ctl.Done():
-		return true, fmt.Errorf("ctl closed: %w", c.ctl.Err())
+		err = fmt.Errorf("ctl closed: %w", c.ctl.Err())
 	case <-r.redial:
-		return true, errRedial
+		err = errRedial
 	case <-ctx.Done():
-		return true, ctx.Err()
+		err = ctx.Err()
 	}
+	return time.Since(upAt), err
 }
 
 // acceptLoop 分派控制面主动打开的流：`fs` 流交给本机 API 的 http.Server，`portal` 流对接本机端口，
