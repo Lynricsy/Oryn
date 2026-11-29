@@ -1,0 +1,42 @@
+name: cla
+
+# CLA 签署机器人：检查 PR 的每位贡献者是否已签署 CLA.md，并记录签署评论（逻辑见 .github/scripts/cla.cjs）。
+# pull_request_target 与 issue_comment 以基础仓库的写权限运行：这里只检出默认分支上的脚本，
+# 绝不检出或执行 PR 代码；评论正文只在脚本里当数据读取，不插值进任何 shell。
+# 第三方 action 一律钉到完整提交 SHA（行尾注释为对应版本）。
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+# 同一 PR 的运行串行；被合并掉的排队运行不会丢签名，下一次运行会重新扫描全部评论补记
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  cla:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+        (contains(github.event.comment.body, 'recheck') || contains(github.event.comment.body, 'sign')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # 写 cla-signatures 分支上的签名库
+      pull-requests: write # 发表、更新说明评论
+      statuses: write # 设置 cla 提交状态
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const run = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/cla.cjs`);
+            await run({ github, context, core });
