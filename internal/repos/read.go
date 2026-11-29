@@ -861,11 +861,13 @@ func (s *Service) lastCommits(ctx context.Context, dir, commit, p string, entrie
 
 // walkLastCommits 流式读 `log --name-only`，把改动路径映射到 p 的直接子项名，首次见到就记下该提交。子项全部找到、
 // 读满 treeWalkMax 个提交或耗时 treeWalkTime 时停止。cacheable = 结果是确定的（没有因超时或出错而提前结束）。
+// 合并提交按 dense-combined 列出与所有父提交都不同的路径（冲突解决、两边都改过的文件），与 `git log -1 -- <path>`
+// 一致；不选 diff 模式时合并提交不输出路径，这些文件会被归到更早的父分支提交。
 func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool) (map[string]apigen.ProjectRepoCommitSummary, bool) {
 	found := map[string]apigen.ProjectRepoCommitSummary{}
 	wctx, cancel := context.WithTimeout(ctx, treeWalkTime)
 	defer cancel()
-	args := []string{"log", "--no-renames", "--name-only", "--format=%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s", "--end-of-options", commit, "--"}
+	args := []string{"log", "--no-renames", "--diff-merges=dense-combined", "--name-only", "--format=%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s", "--end-of-options", commit, "--"}
 	prefix := ""
 	if p != "" {
 		args = append(args, literal(p))

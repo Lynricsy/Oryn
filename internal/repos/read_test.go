@@ -530,3 +530,60 @@ func TestReadThreadLinks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(3), calls.Load())
 }
+
+// RP1-08：合并提交里文件的内容与所有父提交都不同（冲突后手工解决，或两边改同一文件的不同行后自动合并）时，
+// 目录列表里该文件及其上级目录的 lastCommit 应是合并提交（与 git log -1 -- <path> 一致）；只在一侧改过的文件仍归
+// 那一侧的提交。缓存命中给出同一结果。
+func TestTreeLastCommitMergeChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		merge func(t *testing.T, work string)
+	}{
+		{"resolved conflict", func(t *testing.T, work string) {
+			// 两边都改了同一文件：以 ours 策略不提交地合并，再写入与两个父提交都不同的内容（等同于手工解决冲突）
+			gitCmd(t, work, "merge", "-q", "--no-ff", "--no-commit", "-s", "ours", "origin/side")
+			require.NoError(t, os.WriteFile(filepath.Join(work, "docs/f.txt"), []byte("resolved\nb\nc\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(work, "docs/g.txt"), []byte("g side\n"), 0o644))
+			gitCmd(t, work, "add", "-A")
+			gitCmd(t, work, "commit", "-q", "-m", "merge side")
+		}},
+		{"clean merge", func(t *testing.T, work string) {
+			gitCmd(t, work, "merge", "-q", "--no-ff", "-m", "merge side", "origin/side")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gitF, gitG string
+			e, pid, _ := readEnv(t, nil, func(bare string) {
+				commitTo(t, bare, "main", map[string]string{"docs/f.txt": "a\nb\nc\n", "docs/g.txt": "g\n"}, "add docs")
+				commitTo(t, bare, "side", map[string]string{"docs/f.txt": "a side\nb\nc\n", "docs/g.txt": "g side\n"}, "side edit")
+				commitTo(t, bare, "main", map[string]string{"docs/f.txt": "a\nb\nc main\n"}, "main edit")
+				work := t.TempDir()
+				gitCmd(t, work, "clone", "-q", bare, ".")
+				gitCmd(t, work, "checkout", "-q", "main")
+				tc.merge(t, work)
+				gitCmd(t, work, "push", "-q", "origin", "main")
+				gitF = gitCmd(t, work, "log", "-1", "--format=%s", "--", "docs/f.txt")
+				gitG = gitCmd(t, work, "log", "-1", "--format=%s", "--", "docs/g.txt")
+			})
+			require.Equal(t, "merge side", gitF, "git 认为最后改动 docs/f.txt 的是合并提交")
+			require.Equal(t, "side edit", gitG, "docs/g.txt 与 side 相同，归 side 的提交")
+
+			ctx := context.Background()
+			subjects := func(p string) map[string]string {
+				tree, err := e.svc.Tree(ctx, pid, "", p, true)
+				require.NoError(t, err)
+				require.True(t, tree.LastCommitsComplete)
+				out := map[string]string{}
+				for _, en := range tree.Entries {
+					require.NotNil(t, en.LastCommit, en.Name)
+					out[en.Name] = en.LastCommit.Subject
+				}
+				return out
+			}
+			want := map[string]string{"f.txt": "merge side", "g.txt": "side edit"}
+			assert.Equal(t, want, subjects("docs"))
+			assert.Equal(t, want, subjects("docs"), "缓存命中")
+			assert.Equal(t, "merge side", subjects("")["docs"], "目录 docs 的最后提交")
+		})
+	}
+}
