@@ -282,6 +282,9 @@ type Service struct {
 	// contentMu：写入方从落内容到提交引用行持读锁（holdContent），内容清理逐个候选持写锁，
 	// 防止清理删掉「刚被复用、引用行还没提交」的旧孤儿内容。
 	contentMu sync.RWMutex
+	// pins 是暂时钉住、清理必须跳过的内容（sha256 → 钉住次数），见 pinContent。
+	pinMu sync.Mutex
+	pins  map[string]int
 	// 只给测试用的交错钩子；生产为 nil。
 	afterStage   func()
 	gcBeforeLock func(sha string)
@@ -319,6 +322,34 @@ type Service struct {
 func (s *Service) holdContent() func() {
 	s.contentMu.RLock()
 	return s.contentMu.RUnlock
+}
+
+// pinContent 钉住内容 sha：在返回的撤销函数调用前，内容清理把它当作有引用。调用方必须在持内容读锁（holdContent）
+// 期间钉住：清理在写锁内查引用，读锁保证「落内容 → 钉住」之间不会被清理插进来。钉住之后就可以放开读锁去做慢操作
+// （例如 Office 转换），不必让清理等写锁、进而让排在它后面的所有写入一起等。
+func (s *Service) pinContent(sha string) func() {
+	s.pinMu.Lock()
+	if s.pins == nil {
+		s.pins = map[string]int{}
+	}
+	s.pins[sha]++
+	s.pinMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.pinMu.Lock()
+			defer s.pinMu.Unlock()
+			if s.pins[sha]--; s.pins[sha] <= 0 {
+				delete(s.pins, sha)
+			}
+		})
+	}
+}
+
+func (s *Service) pinned(sha string) bool {
+	s.pinMu.Lock()
+	defer s.pinMu.Unlock()
+	return s.pins[sha] > 0
 }
 
 // New 创建服务（确保 <data_dir>/artifacts 存在）。hub 可为 nil（不发实时通知）。
@@ -841,6 +872,9 @@ func (s *Service) Purge(ctx context.Context) {
 		s.changed()
 	}
 	s.c.gc(ctx, &s.contentMu, func(ctx context.Context, sha string) (bool, error) {
+		if s.pinned(sha) {
+			return true, nil
+		}
 		n, err := s.st.Q.CountArtifactFilesBySHA(ctx, sha)
 		if err != nil || n > 0 {
 			return n > 0, err

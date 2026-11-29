@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -66,8 +67,9 @@ func (s *Service) Import(ctx context.Context, mr *multipart.Reader, p ImportPara
 		}
 	}
 	// 从第一次落内容一直持有到 create 提交引用行之后，内容清理才不会删掉刚落下、还没被引用的文件
+	// （旧格式转换期间例外，见下）。release 会被换掉，所以 defer 里取它的最新值。
 	release := s.holdContent()
-	defer release()
+	defer func() { release() }()
 	st := staged{writes: map[string]stored{}}
 	paths := make([]string, 0, 8)
 	var total int64
@@ -126,7 +128,20 @@ func (s *Service) Import(ctx context.Context, mr *multipart.Reader, p ImportPara
 			if e == nil {
 				return Artifact{}, opErr(CodeUnsupportedFormat, "%s 是旧版或 OpenDocument 格式。把文件交给 Agent 转成 %s，或部署 Office 引擎后再导入。", paths[0], target)
 			}
-			f, err := s.convertLegacy(ctx, e, paths[0], target, st.writes[paths[0]])
+			// 转换可能要几分钟。持着内容读锁转换时，内容清理一旦开始等写锁，之后所有写入的读锁都会排在它后面，
+			// 一次慢转换就能卡住全部写入；所以在读锁内钉住输入（清理会跳过它），放开读锁再转换，转换结果只落临时
+			// 文件，最后重新拿读锁把结果放进内容路径并一直持有到 create 提交引用行。
+			in := st.writes[paths[0]]
+			unpin := s.pinContent(in.sha)
+			release()
+			release = func() {}
+			sp, err := s.convertLegacy(ctx, e, paths[0], target, in)
+			unpin()
+			if err != nil {
+				return Artifact{}, err
+			}
+			release = s.holdContent()
+			f, err := s.c.commit(sp)
 			if err != nil {
 				return Artifact{}, err
 			}
@@ -199,27 +214,41 @@ func (s *Service) importOffice(ctx context.Context, p ImportParams, typ, name st
 	return a, err
 }
 
-// convertLegacy 用 Office 引擎把旧版或 OpenDocument 文件 f（上传名 name）转成 target 类型，结果落进内容存储
-// （调用方持有内容读锁）。引擎拒绝或转换失败回 bad_office 带引擎的原因。
-func (s *Service) convertLegacy(ctx context.Context, e *office.Engine, name, target string, f stored) (stored, error) {
+// convertLegacy 用 Office 引擎把旧版或 OpenDocument 文件 f（上传名 name）转成 target 类型，结果只写到临时文件，
+// 由调用方持内容读锁 commit。调用方不持内容锁、但已钉住 f。结果超过单文件上限时立即停止并删除临时文件；
+// 引擎拒绝或转换失败回 bad_office 带引擎的原因，名额已满回 rate_limited。
+func (s *Service) convertLegacy(ctx context.Context, e *office.Engine, name, target string, f stored) (spooled, error) {
 	src, err := s.c.open(f.sha)
 	if err != nil {
-		return stored{}, err
+		return spooled{}, err
 	}
 	defer src.Close()
 	rc, err := e.Convert(ctx, src, path.Base(name), target)
 	if err != nil {
-		return stored{}, opErr(CodeBadOffice, "Office 引擎没能把 %s 转成 %s：%v", name, target, err)
+		return spooled{}, officeConvertErr(err, CodeBadOffice, "Office 引擎没能把 %s 转成 %s", name, target)
 	}
 	defer rc.Close()
-	out, err := s.c.put(rc, MaxOfficeFileBytes, false)
-	if errors.Is(err, errFileTooLarge) {
-		return stored{}, opErr(CodeTooLarge, "%s 转成 %s 后超过单文件上限 %d MiB。", name, target, MaxOfficeFileBytes>>20)
+	out, err := s.c.spool(rc, MaxOfficeFileBytes, false)
+	if errors.Is(err, errFileTooLarge) || errors.Is(err, office.ErrOutputTooLarge) {
+		return spooled{}, opErr(CodeTooLarge, "%s 转成 %s 后超过单文件上限 %d MiB。", name, target, MaxOfficeFileBytes>>20)
 	}
 	if err != nil {
-		return stored{}, opErr(CodeBadOffice, "Office 引擎没能把 %s 转成 %s：%v", name, target, err)
+		return spooled{}, officeConvertErr(err, CodeBadOffice, "Office 引擎没能把 %s 转成 %s", name, target)
 	}
 	return out, nil
+}
+
+// officeConvertErr 把 Office 转换的错误规整成操作错误：名额与排队已满回 rate_limited（429，可稍后重试），结果超过
+// 引擎客户端的字节上限回 too_large，其余（含超时、引擎拒绝）回 code 并在 what 后附原因。
+func officeConvertErr(err error, code, what string, args ...any) error {
+	msg := fmt.Sprintf(what, args...)
+	switch {
+	case errors.Is(err, office.ErrBusy):
+		return opErr(CodeRateLimited, "%s：Office 引擎同时转换的文件已满，请稍后再试。", msg)
+	case errors.Is(err, office.ErrOutputTooLarge):
+		return opErr(CodeTooLarge, "%s：转换结果超过上限。", msg)
+	}
+	return opErr(code, "%s：%v", msg, err)
 }
 
 // importPart 校验一个 part 的路径并把内容落进内容存储；HTML 文件另做 UTF-8 校验。

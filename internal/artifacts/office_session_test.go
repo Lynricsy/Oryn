@@ -35,6 +35,8 @@ type fakeEngine struct {
 	converts atomic.Int32
 	// out 按目标格式给出转换结果；没有的格式回 400。
 	out map[string][]byte
+	// hook 非空时在读完上传的文件之后、写结果之前调用（可以阻塞，用来控制时序）。
+	hook func(r *http.Request)
 }
 
 const fakeDiscovery = `<?xml version="1.0" encoding="utf-8"?><wopi-discovery><net-zone name="external-http">` +
@@ -65,6 +67,9 @@ func newFakeEngine(t *testing.T, convert bool, proof *rsa.PrivateKey) *fakeEngin
 				return
 			}
 			_, _ = io.Copy(io.Discard, src)
+			if f.hook != nil {
+				f.hook(r)
+			}
 			b, ok := f.out[strings.TrimPrefix(r.URL.Path, "/cool/convert-to/")]
 			if !ok {
 				http.Error(w, "conversion failed: bad input", http.StatusBadRequest)
@@ -82,7 +87,13 @@ func newFakeEngine(t *testing.T, convert bool, proof *rsa.PrivateKey) *fakeEngin
 const testWOPIBase = "https://oryn.test"
 
 func useFakeEngine(e *env, f *fakeEngine) {
-	e.s.UseOffice(office.New(office.Config{URL: "https://office.test", InternalURL: f.srv.URL, Now: e.clk.now}), testWOPIBase)
+	useFakeEngineCfg(e, f, office.Config{})
+}
+
+// useFakeEngineCfg 同 useFakeEngine，可另给转换预算（Convert*、MaxOutputBytes）。
+func useFakeEngineCfg(e *env, f *fakeEngine, cfg office.Config) {
+	cfg.URL, cfg.InternalURL, cfg.Now = "https://office.test", f.srv.URL, e.clk.now
+	e.s.UseOffice(office.New(cfg), testWOPIBase)
 }
 
 // wopiClient 是假 WOPI 客户端（扮演引擎回调控制面）。

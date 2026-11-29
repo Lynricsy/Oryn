@@ -677,7 +677,9 @@ func (s *Service) officePDF(ctx context.Context, id string, version int, typ str
 }
 
 // enginePDF 用 Office 引擎把入口文件转成 PDF。转换在返回之前完成（失败时调用方还能回错误状态）：结果写进一个
-// 已解除链接的临时文件，Write 从它流出并关闭。
+// 已解除链接的临时文件，Write 从它流出并关闭。入口文件属于已提交的版本，有引用行保护，不需要持内容锁。
+// 结果大小受引擎客户端的字节上限约束（office.Config.MaxOutputBytes），超限时拷贝立即中止、临时文件随关闭释放，
+// 所以单次导出的临时盘占用有上界；名额与总期限也由引擎客户端负责，Convert 的返回值关闭后名额才释放。
 func (s *Service) enginePDF(ctx context.Context, e *office.Engine, a Artifact, files []File, base string) (Export, error) {
 	entry := TypeEntry(a.Type)
 	i := slices.IndexFunc(files, func(f File) bool { return f.Path == entry })
@@ -691,7 +693,7 @@ func (s *Service) enginePDF(ctx context.Context, e *office.Engine, a Artifact, f
 	defer src.Close()
 	rc, err := e.Convert(ctx, src, entry, "pdf")
 	if err != nil {
-		return Export{}, opErr(CodeRenderUnavailable, "Office 引擎没能把它转成 PDF：%v", err)
+		return Export{}, officeConvertErr(err, CodeRenderUnavailable, "Office 引擎没能把它转成 PDF")
 	}
 	defer rc.Close()
 	tmp, err := os.CreateTemp(filepath.Join(s.c.dir, ".tmp"), "pdf-*")
@@ -701,7 +703,7 @@ func (s *Service) enginePDF(ctx context.Context, e *office.Engine, a Artifact, f
 	_ = os.Remove(tmp.Name())
 	if _, err := io.Copy(tmp, rc); err != nil {
 		_ = tmp.Close()
-		return Export{}, opErr(CodeRenderUnavailable, "Office 引擎没能把它转成 PDF：%v", err)
+		return Export{}, officeConvertErr(err, CodeRenderUnavailable, "Office 引擎没能把它转成 PDF")
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		_ = tmp.Close()

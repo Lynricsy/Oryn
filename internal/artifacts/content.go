@@ -44,9 +44,25 @@ var errFileTooLarge = errors.New("artifacts: file too large")
 // （避免清理在「刚复用、还没插行」的窗口里把它删掉）。超过 limit 字节返回 errFileTooLarge。keep 为真时
 // 同时在内存里保留字节（HTML 校验、canvas.json 解析等需要）。
 func (c *contents) put(r io.Reader, limit int64, keep bool) (stored, error) {
-	tmp, err := os.CreateTemp(filepath.Join(c.dir, ".tmp"), "put-*")
+	sp, err := c.spool(r, limit, keep)
 	if err != nil {
 		return stored{}, err
+	}
+	return c.commit(sp)
+}
+
+// spooled 是已经写完、算好哈希但还没进内容路径的临时文件（commit 之前不受内容锁约束，也不会被复用）。
+type spooled struct {
+	stored
+	tmp string
+}
+
+// spool 是 put 的前半段：只写 .tmp 下的临时文件，不碰内容路径，所以可以在不持内容锁时做（例如读一个慢的上游）。
+// 写入按 limit+1 截断：超过 limit 立即停止并删除临时文件，临时盘占用不超过 limit+1 字节。
+func (c *contents) spool(r io.Reader, limit int64, keep bool) (spooled, error) {
+	tmp, err := os.CreateTemp(filepath.Join(c.dir, ".tmp"), "put-*")
+	if err != nil {
+		return spooled{}, err
 	}
 	done := false
 	defer func() {
@@ -64,34 +80,46 @@ func (c *contents) put(r io.Reader, limit int64, keep bool) (stored, error) {
 	}
 	n, err := io.Copy(w, io.LimitReader(r, limit+1))
 	if err != nil {
-		return stored{}, err
+		return spooled{}, err
 	}
 	if n > limit {
-		return stored{}, errFileTooLarge
+		return spooled{}, errFileTooLarge
 	}
 	if err := tmp.Close(); err != nil {
-		return stored{}, err
+		return spooled{}, err
 	}
-	out := stored{sha: hex.EncodeToString(h.Sum(nil)), size: n}
+	out := spooled{stored: stored{sha: hex.EncodeToString(h.Sum(nil)), size: n}, tmp: tmp.Name()}
 	if buf != nil {
 		out.data = buf.Bytes()
 	}
-	dst := c.path(out.sha)
+	done = true
+	return out, nil
+}
+
+// commit 是 put 的后半段：把 spool 的临时文件放进内容路径（同内容已存在时丢弃它并刷新 mtime）。调用方须持内容
+// 读锁，并持有到引用行提交之后；失败时临时文件被删除。
+func (c *contents) commit(sp spooled) (stored, error) {
+	done := false
+	defer func() {
+		if !done {
+			_ = os.Remove(sp.tmp)
+		}
+	}()
+	dst := c.path(sp.sha)
 	if _, err := os.Stat(dst); err == nil {
+		// 复用已有内容：临时文件由 defer 删掉
 		now := time.Now()
 		_ = os.Chtimes(dst, now, now)
-		_ = os.Remove(tmp.Name())
-		done = true
-		return out, nil
+		return sp.stored, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return stored{}, err
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	if err := os.Rename(sp.tmp, dst); err != nil {
 		return stored{}, err
 	}
 	done = true
-	return out, nil
+	return sp.stored, nil
 }
 
 // open 打开内容文件。
@@ -114,6 +142,7 @@ func (c *contents) read(sha string) ([]byte, error) {
 //
 // 写入方从「落内容（含复用同哈希的旧孤儿文件）」到「事务提交引用行」全程持有 lock 的读锁；这里对每个候选文件
 // 持写锁完成「重查 mtime → 查引用 → 删除」，所以不会在某次写入已复用该内容、还没提交引用时把它删掉。
+// 需要在不持读锁时保住内容的慢操作（Office 转换）在读锁内钉住它，referenced 对钉住的内容回真（Service.pinContent）。
 // beforeLock 只给测试用（在拿写锁之前回调），生产为 nil。
 func (c *contents) gc(ctx context.Context, lock sync.Locker, referenced func(ctx context.Context, sha string) (bool, error), cutoff time.Time, beforeLock func(sha string)) {
 	root := filepath.Join(c.dir, "content")

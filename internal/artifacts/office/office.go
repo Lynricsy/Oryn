@@ -27,12 +27,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,12 +48,42 @@ const (
 	maxDiscoveryBytes = 4 << 20
 )
 
+// 转换的缺省预算（Config 里对应字段为零时使用）。引擎可能与控制面共置且不设容器资源上限，一次转换会占满一个
+// 引擎 worker 的 CPU 与内存；不设闸门时并发导入 / 导出会无限叠加，所以控制面这一侧先限住。
+const (
+	// DefaultConvertSlots 是同时在途的转换数。
+	DefaultConvertSlots = 2
+	// DefaultConvertQueue 是名额满时最多排队等待的请求数；再多直接拒绝，不让请求 goroutine 无限堆积。
+	DefaultConvertQueue = 4
+	// DefaultConvertQueueWait 是排队等名额的最长时间（同时跟随调用方 ctx）。
+	DefaultConvertQueueWait = 10 * time.Second
+	// DefaultConvertTimeout 是一次转换的总期限：从发请求到读完响应体。
+	DefaultConvertTimeout = 5 * time.Minute
+	// DefaultMaxOutputBytes 是转换结果的字节上限（与 artifacts 的 Office 单文件上限同量级）。调用方把结果落到
+	// 临时文件，所以它同时是单次转换的临时盘预算；全局临时盘占用不超过 名额 × 上限。
+	DefaultMaxOutputBytes = 256 << 20
+)
+
+var (
+	// ErrBusy 表示转换名额已满且排队已满或等待超时。
+	ErrBusy = errors.New("office: 引擎转换繁忙，请稍后再试")
+	// ErrOutputTooLarge 表示转换结果超过字节上限（读到上限 + 1 字节即中止）。
+	ErrOutputTooLarge = errors.New("office: 引擎的转换结果超过上限")
+)
+
 // Config 是引擎客户端的配置。URL 是浏览器访问引擎的地址，InternalURL 是控制面访问引擎的地址（空 = 同 URL）；
-// 两者都不带结尾斜杠。Client 为空用不带总超时的默认客户端（转换大文件可能要几分钟，靠 ctx 取消）；Now 为空用 time.Now。
+// 两者都不带结尾斜杠。Client 为空用不带总超时的默认客户端（转换的期限由 ConvertTimeout 单独控制）；Now 为空用 time.Now。
+// Convert* 与 MaxOutputBytes 为零时取对应的 Default* 值。
 type Config struct {
 	URL, InternalURL string
 	Client           *http.Client
 	Now              func() time.Time
+
+	ConvertSlots     int
+	ConvertQueue     int
+	ConvertQueueWait time.Duration
+	ConvertTimeout   time.Duration
+	MaxOutputBytes   int64
 }
 
 // Engine 是一个 Office 引擎。
@@ -65,6 +97,14 @@ type Engine struct {
 	caps    cached[Capabilities]
 	discFil sync.Mutex // 串行化 discovery 的拉取（同一时刻只有一个请求打到引擎）
 	capsFil sync.Mutex
+
+	// slots 是转换名额（带缓冲通道当信号量）；waiting 是正在排队的请求数，上限 queue。
+	slots     chan struct{}
+	waiting   atomic.Int32
+	queue     int32
+	queueWait time.Duration
+	timeout   time.Duration
+	maxOutput int64
 }
 
 type cached[T any] struct {
@@ -88,7 +128,21 @@ func New(cfg Config) *Engine {
 	if now == nil {
 		now = time.Now
 	}
-	return &Engine{url: strings.TrimRight(cfg.URL, "/"), internal: strings.TrimRight(internal, "/"), client: client, now: now}
+	e := &Engine{url: strings.TrimRight(cfg.URL, "/"), internal: strings.TrimRight(internal, "/"), client: client, now: now,
+		queueWait: orDefault(cfg.ConvertQueueWait, DefaultConvertQueueWait),
+		timeout:   orDefault(cfg.ConvertTimeout, DefaultConvertTimeout),
+		maxOutput: orDefault(cfg.MaxOutputBytes, DefaultMaxOutputBytes),
+		queue:     int32(orDefault(cfg.ConvertQueue, DefaultConvertQueue)),
+	}
+	e.slots = make(chan struct{}, orDefault(cfg.ConvertSlots, DefaultConvertSlots))
+	return e
+}
+
+func orDefault[T int | int64 | time.Duration](v, def T) T {
+	if v <= 0 {
+		return def
+	}
+	return v
 }
 
 // URL 返回浏览器访问引擎的地址（不带结尾斜杠）。
@@ -280,15 +334,29 @@ func load[T any](e *Engine, fill *sync.Mutex, c *cached[T], fetch func() (T, err
 
 var formatRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
-// Convert 把 r（文件名 name，引擎据扩展名识别格式）交给引擎转成 format（如 pdf、docx），流式返回结果；调用方负责关闭。
-// 请求体经管道流式发送，不在内存里攒整个文件。
+// Convert 把 r（文件名 name，引擎据扩展名识别格式）交给引擎转成 format（如 pdf、docx），流式返回结果；调用方必须
+// 关闭返回值。请求体经管道流式发送，不在内存里攒整个文件。
+//
+// 资源预算：先取转换名额（满时最多 queue 个请求排队、各等 queueWait 并跟随 ctx，仍拿不到回 ErrBusy）；名额与总期限
+// timeout 覆盖整个转换，直到返回值被关闭（含读响应体）；结果读过 maxOutput 字节即回 ErrOutputTooLarge。
+// 关闭时先取消请求、关掉响应体，再等发送请求体的 goroutine 退出（此后不再读 r），最后才释放名额，所以名额
+// 只在我方的 HTTP 调用真正结束后才空出来。
+//
+// 名额只能约束我方：取消会断开连接，但引擎（Collabora）收到断开后是否立即停止转换，本仓库里无法证明；
+// 引擎侧可能仍在算的工作不计入名额，要靠引擎自身的并发与超时配置兜底。
 func (e *Engine) Convert(ctx context.Context, r io.Reader, name, format string) (io.ReadCloser, error) {
 	if !formatRe.MatchString(format) {
 		return nil, fmt.Errorf("不支持的目标格式 %q", format)
 	}
+	if err := e.acquire(ctx); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
+	sent := make(chan struct{})
 	go func() {
+		defer close(sent)
 		part, err := mw.CreateFormFile("data", name)
 		if err == nil {
 			_, err = io.Copy(part, r)
@@ -298,22 +366,95 @@ func (e *Engine) Convert(ctx context.Context, r io.Reader, name, format string) 
 		}
 		_ = pw.CloseWithError(err)
 	}()
+	c := &convertBody{ctx: ctx, left: e.maxOutput, finish: func() {
+		cancel()
+		_ = pr.CloseWithError(errConvertDone)
+		<-sent
+		<-e.slots
+	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.internal+"/cool/convert-to/"+url.PathEscape(format), pr)
 	if err != nil {
-		_ = pr.CloseWithError(err)
+		c.finish()
 		return nil, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := e.client.Do(req)
 	if err != nil {
-		_ = pr.CloseWithError(err)
+		c.finish()
 		return nil, fmt.Errorf("访问 Office 引擎失败：%w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
 		_ = resp.Body.Close()
-		_ = pr.CloseWithError(errors.New("引擎已拒绝"))
+		c.finish()
 		return nil, &ConvertError{Status: resp.StatusCode, Reason: strings.TrimSpace(string(b))}
 	}
-	return resp.Body, nil
+	c.body = resp.Body
+	return c, nil
+}
+
+// errConvertDone 用来在转换结束时关掉请求体管道，让发送 goroutine 退出。
+var errConvertDone = errors.New("office: 转换已结束")
+
+// acquire 取一个转换名额：有空位立即拿到；否则在排队人数未满时排队，等到名额、ctx 结束或 queueWait 到期。
+func (e *Engine) acquire(ctx context.Context) error {
+	select {
+	case e.slots <- struct{}{}:
+		return nil
+	default:
+	}
+	if e.waiting.Add(1) > e.queue {
+		e.waiting.Add(-1)
+		slog.Warn("office: 转换名额与排队都已满，拒绝转换", "slots", cap(e.slots), "queue", e.queue)
+		return ErrBusy
+	}
+	defer e.waiting.Add(-1)
+	t := time.NewTimer(e.queueWait)
+	defer t.Stop()
+	select {
+	case e.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		slog.Warn("office: 等待转换名额超时，拒绝转换", "slots", cap(e.slots), "wait", e.queueWait)
+		return ErrBusy
+	}
+}
+
+// convertBody 是转换结果：限制读出的字节数，关闭时结束请求并释放名额（只做一次）。
+type convertBody struct {
+	ctx    context.Context
+	body   io.ReadCloser
+	left   int64 // 还允许读出的字节数；小于 0 表示已超限
+	once   sync.Once
+	finish func()
+}
+
+func (c *convertBody) Read(p []byte) (int, error) {
+	if c.left < 0 {
+		return 0, ErrOutputTooLarge
+	}
+	// 最多多读 1 字节：读到它就说明超限，不必读完整个响应
+	if int64(len(p)) > c.left+1 {
+		p = p[:c.left+1]
+	}
+	n, err := c.body.Read(p)
+	if c.left -= int64(n); c.left < 0 {
+		return 0, ErrOutputTooLarge
+	}
+	if err != nil && !errors.Is(err, io.EOF) && c.ctx.Err() != nil {
+		// 期限到或调用方取消时，传输层的错误文本不统一；换成 ctx 的错误，调用方才能据此区分超时
+		return n, fmt.Errorf("读取 Office 引擎的转换结果中断：%w", c.ctx.Err())
+	}
+	return n, err
+}
+
+func (c *convertBody) Close() error {
+	var err error
+	c.once.Do(func() {
+		err = c.body.Close()
+		c.finish()
+	})
+	return err
 }

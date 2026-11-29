@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,4 +168,156 @@ func TestProofVerify(t *testing.T) {
 	assert.Error(t, d.Proof.Verify(token, url, ticks, "", "", now))
 	stale := ticksOf(now.Add(-21 * time.Minute))
 	assert.Error(t, d.Proof.Verify(token, url, stale, sign(t, cur, token, url, stale), "", now), "时间戳超过 20 分钟")
+}
+
+// blockingConvert 是转换会阻塞的假引擎：每个转换请求进来先报到 entered、记录同时在途数，再等 release 或请求被取消。
+type blockingConvert struct {
+	srv       *httptest.Server
+	entered   chan struct{}
+	release   chan struct{}
+	cancelled chan struct{}
+	inflight  atomic.Int32
+	peak      atomic.Int32
+}
+
+func newBlockingConvert(t *testing.T, out string) *blockingConvert {
+	t.Helper()
+	b := &blockingConvert{entered: make(chan struct{}, 16), release: make(chan struct{}), cancelled: make(chan struct{}, 16)}
+	b.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		n := b.inflight.Add(1)
+		defer b.inflight.Add(-1)
+		for {
+			p := b.peak.Load()
+			if n <= p || b.peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		b.entered <- struct{}{}
+		select {
+		case <-b.release:
+			_, _ = io.WriteString(w, out)
+		case <-r.Context().Done():
+			b.cancelled <- struct{}{}
+		}
+	}))
+	t.Cleanup(b.srv.Close)
+	return b
+}
+
+func TestConvertAdmission(t *testing.T) {
+	b := newBlockingConvert(t, "%PDF-ok")
+	e := New(Config{URL: b.srv.URL, ConvertSlots: 2, ConvertQueue: 1, ConvertQueueWait: 20 * time.Millisecond})
+	ctx := context.Background()
+
+	type result struct {
+		rc  io.ReadCloser
+		err error
+	}
+	running := make(chan result, 2)
+	for range 2 {
+		go func() {
+			rc, err := e.Convert(ctx, strings.NewReader("x"), "a.docx", "pdf")
+			running <- result{rc, err}
+		}()
+	}
+	<-b.entered
+	<-b.entered
+
+	// 第三个排队：等到它真的在排队，再发第四个——排队已满，立即拒绝
+	qctx, qcancel := context.WithCancel(ctx)
+	queued := make(chan error, 1)
+	go func() {
+		_, err := e.Convert(qctx, strings.NewReader("x"), "a.docx", "pdf")
+		queued <- err
+	}()
+	for e.waiting.Load() != 1 {
+		runtime.Gosched()
+	}
+	_, err := e.Convert(ctx, strings.NewReader("x"), "a.docx", "pdf")
+	require.ErrorIs(t, err, ErrBusy, "排队已满")
+	// 排队者跟随 ctx 退出
+	qcancel()
+	require.ErrorIs(t, <-queued, context.Canceled)
+	// 名额满、排队等到期限：拒绝
+	_, err = e.Convert(ctx, strings.NewReader("x"), "a.docx", "pdf")
+	require.ErrorIs(t, err, ErrBusy, "等名额超时")
+	assert.Equal(t, int32(2), b.inflight.Load())
+
+	close(b.release)
+	for range 2 {
+		r := <-running
+		require.NoError(t, r.err)
+		got, err := io.ReadAll(r.rc)
+		require.NoError(t, err)
+		assert.Equal(t, "%PDF-ok", string(got))
+		require.NoError(t, r.rc.Close())
+	}
+	assert.Equal(t, 0, len(e.slots), "关闭后名额全部归还")
+	rc, err := e.Convert(ctx, strings.NewReader("x"), "a.docx", "pdf")
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, int32(2), b.peak.Load(), "同时在途不超过名额")
+}
+
+// 总期限覆盖整个转换：到期后请求被取消（引擎端看到断开），名额归还。
+func TestConvertTimeout(t *testing.T) {
+	b := newBlockingConvert(t, "")
+	e := New(Config{URL: b.srv.URL, ConvertSlots: 1, ConvertTimeout: 50 * time.Millisecond})
+	_, err := e.Convert(context.Background(), strings.NewReader("x"), "a.docx", "pdf")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	<-b.cancelled
+	assert.Equal(t, 0, len(e.slots))
+}
+
+// 读响应体途中关闭：请求被取消，Close 返回时名额已归还。
+func TestConvertCloseReleases(t *testing.T) {
+	hold := make(chan struct{})
+	gone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, "%PDF-")
+		w.(http.Flusher).Flush()
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			close(gone)
+		}
+	}))
+	defer srv.Close()
+	defer close(hold)
+	e := New(Config{URL: srv.URL, ConvertSlots: 1})
+	rc, err := e.Convert(context.Background(), strings.NewReader("x"), "a.docx", "pdf")
+	require.NoError(t, err)
+	buf := make([]byte, 5)
+	_, err = io.ReadFull(rc, buf)
+	require.NoError(t, err)
+	assert.Equal(t, 1, len(e.slots))
+	require.NoError(t, rc.Close())
+	assert.Equal(t, 0, len(e.slots))
+	<-gone
+}
+
+func TestConvertOutputLimit(t *testing.T) {
+	body := strings.Repeat("x", 11)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	e := New(Config{URL: srv.URL, MaxOutputBytes: 10})
+	rc, err := e.Convert(context.Background(), strings.NewReader("x"), "a.docx", "pdf")
+	require.NoError(t, err)
+	_, err = io.ReadAll(rc)
+	require.ErrorIs(t, err, ErrOutputTooLarge)
+	require.NoError(t, rc.Close())
+
+	body = strings.Repeat("x", 10)
+	rc, err = e.Convert(context.Background(), strings.NewReader("x"), "a.docx", "pdf")
+	require.NoError(t, err)
+	got, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	assert.Len(t, got, 10, "恰好等于上限可以")
+	require.NoError(t, rc.Close())
+	assert.Equal(t, 0, len(e.slots))
 }
