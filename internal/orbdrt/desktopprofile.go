@@ -40,6 +40,9 @@ type profileMarker struct {
 	// ReadonlyReason 只在 Mode=readonly 时有意义。不记接管方是谁：标记文件 agent 可读，
 	// 另一个线程的标题与 id 不该进入本 orb（接管方只在控制面视图里展示）。
 	ReadonlyReason apigen.BrowserProfileReadonlyReason `json:"readonlyReason,omitempty"`
+	// Dirty 随内存里的 dirty 落盘（自上次装载或关闭式导出以来浏览器启动过）：orbd 重启后据此恢复，
+	// 否则新一代会把有未保存改动的副本报成干净、控制面就跳过保存。
+	Dirty bool `json:"dirty,omitempty"`
 }
 
 // access 返回使用方式（缺省 exclusive）。
@@ -69,7 +72,7 @@ func (d *desktop) loadMarker() {
 		err = json.Unmarshal(b, &m)
 	}
 	if err == nil && m.OrbID == d.r.cfg.OrbID {
-		d.marker = &m
+		d.marker, d.dirty = &m, m.Dirty
 		// 旧版 orbd 写的标记可能带着接管方的线程标题（readonlyBy）：按现在的字段重写一遍。
 		if nb, merr := json.Marshal(m); merr == nil && string(append(nb, '\n')) != string(b) {
 			if err := d.writeMarker(m); err != nil {
@@ -106,19 +109,42 @@ func (d *desktop) removeMarker() error {
 	return nil
 }
 
-// commitMarker 写标记并更新内存状态；dirty 为 nil 时不动 dirty。调用方持有 opMu。
+// commitMarker 写标记并更新内存状态；dirty 为 nil 时不动 dirty（标记里照记当前的 dirty）。调用方持有 opMu。
 func (d *desktop) commitMarker(m profileMarker, dirty *bool) error {
+	d.mu.Lock()
+	m.Dirty = d.dirty
+	d.mu.Unlock()
+	if dirty != nil {
+		m.Dirty = *dirty
+	}
 	if err := d.writeMarker(m); err != nil {
 		return err
 	}
 	d.mu.Lock()
 	d.marker = &m
-	if dirty != nil {
-		d.dirty = *dirty
-	}
+	d.dirty = m.Dirty
 	d.bumpLocked()
 	d.unlockAndEmit()
 	return nil
+}
+
+// persistDirty 把 dirty 记进标记文件；没有标记或已一致时不写。只落盘，内存里的 dirty 由调用方改。调用方持有 opMu。
+func (d *desktop) persistDirty(dirty bool) {
+	d.mu.Lock()
+	m := d.marker
+	d.mu.Unlock()
+	if m == nil || m.Dirty == dirty {
+		return
+	}
+	nm := *m
+	nm.Dirty = dirty
+	if err := d.writeMarker(nm); err != nil {
+		d.log.Warn("persist browser profile dirty flag", "err", err)
+		return
+	}
+	d.mu.Lock()
+	d.marker = &nm
+	d.mu.Unlock()
 }
 
 // ---- 收录规则 ----

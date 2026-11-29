@@ -676,6 +676,8 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	}
 	env := d.r.baseEnv()
 	env["DISPLAY"] = desktopDisplay
+	// 先把 dirty 落进标记再起浏览器：之后浏览器写进 Profile 的改动，orbd 重启后仍算未保存
+	d.persistDirty(true)
 	pid, done, err := d.spawn("chromium", "chromium", d.browserArgs(), env)
 	if err != nil {
 		return fail(err)

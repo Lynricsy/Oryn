@@ -298,6 +298,7 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 		panic(http.ErrAbortHandler)
 	}
 	if closed {
+		d.persistDirty(false)
 		d.mu.Lock()
 		d.dirty = false
 		d.bumpLocked()

@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -216,4 +218,48 @@ func TestDesktopBrowserArgsWithoutUserNS(t *testing.T) {
 		"--user-data-dir=" + e.profile(), "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
 		"--password-store=basic", "--no-sandbox", "--hide-crash-restore-bubble", "--start-maximized", "about:blank",
 	}, procArgs(t, e.rt.desk.browserPid())[1:])
+}
+
+// orbd 意外退出（guest-init 重启前 SIGKILL 掉上一代的 Chromium）后，同一 HOME 上的新一代 orbd 仍把「自上次装载 /
+// 关闭式导出以来浏览器启动过」的独占副本报为 dirty（OD4-03）；控制面 keep 装载不清它，关闭式导出之后才清。
+func TestDesktopDirtySurvivesOrbdRestart(t *testing.T) {
+	home := t.TempDir()
+	t.Run("gen1", func(t *testing.T) {
+		e := newDeskEnv(t, func(c *Config) { c.Home = home })
+		e.wait("display ready", displayIs(true))
+		o := newOrbHTTP(t, e.cp, e.rt)
+		resp, b := putProfile(o, testProfileA, "Work", nil, nil)
+		require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
+		assert.False(t, e.marker().Dirty)
+		e.startBrowserHTTP(o)
+		require.True(t, e.rt.desk.snapshot().Dirty)
+		assert.True(t, e.marker().Dirty, "dirty 落进标记")
+		// 浏览器已把登录态写进 Profile 目录
+		p := e.profile("Default", "Local Storage", "leveldb", "000003.log")
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte("logged-in"), 0o600))
+		pid := e.rt.desk.browserPid()
+		require.Positive(t, pid)
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		e.wait("browser stopped", browserIs(apigen.OrbBrowserStatusStopped))
+	})
+
+	e := newDeskEnv(t, func(c *Config) { c.Home = home })
+	e.wait("display ready", displayIs(true))
+	o := newOrbHTTP(t, e.cp, e.rt)
+	st := e.rt.desk.snapshot()
+	require.NotNil(t, st.ProfileID)
+	assert.True(t, st.Dirty, "新一代 orbd 恢复 dirty")
+
+	// 控制面 BeforeReady 的 keep 装载（同一修订）不清 dirty
+	resp, b := putProfile(o, testProfileA, "Work", url.Values{"keep": {"1"}, "mode": {"exclusive"}}, nil)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
+	assert.True(t, e.rt.desk.snapshot().Dirty, "keep 装载后仍有东西可存")
+
+	// 关闭式导出后清零并落盘
+	resp, b = o.do(http.MethodGet, "/desktop/profile/export", url.Values{"mode": {"closed"}}, nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
+	assert.Equal(t, "logged-in", archiveFiles(t, b)["Default/Local Storage/leveldb/000003.log"])
+	assert.False(t, e.rt.desk.snapshot().Dirty)
+	assert.False(t, e.marker().Dirty)
 }
