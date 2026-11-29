@@ -952,6 +952,11 @@ pub const CHALLENGE_WAIT: Duration = Duration::from_secs(30);
 /// 先于 `challenges` 应答到达的 nonce 的缓冲：条数与有效期。
 const CHALLENGE_KEEP: usize = 8;
 const CHALLENGE_TTL: Duration = Duration::from_secs(300);
+/// 登记连续暂时失败（网络错误、429、5xx）几次后显示可重试的错误；之前保留为待同步（登记中）并按退避重试。
+const TRANSIENT_LIMIT: u32 = 3;
+/// 第 n 次暂时失败后等多久重试（n 从 1 起，最多 `TRANSIENT_LIMIT - 1` 次）。
+const RETRY_BACKOFF: [Duration; TRANSIENT_LIMIT as usize - 1] =
+    [Duration::from_secs(5), Duration::from_secs(15)];
 
 /// iOS 的 APNs 环境：debug 构建走 sandbox。
 fn apns_environment() -> &'static str {
@@ -1015,8 +1020,25 @@ impl Challenges {
 enum GwFail {
     /// 记成页面可见的错误码。
     Code(&'static str),
-    /// 网络错误、429、5xx：不记错误，下次同步再试。
-    Retry,
+    /// 网络错误、429、5xx：暂时失败（[`MobileCore::sync_transient`]），带页面上显示的原因。
+    Retry(String),
+}
+
+/// 失败应答的原因：错误体里的码，没有码时 `http_<状态>`。
+fn status_reason(status: u16, code: &str) -> String {
+    if code.is_empty() {
+        format!("http_{status}")
+    } else {
+        code.to_string()
+    }
+}
+
+/// 请求失败的原因：HTTP 状态见 [`status_reason`]，其余（网络错误等）取错误文本。
+fn failure_reason(e: &ApiError) -> String {
+    match e {
+        ApiError::Status { status, code, .. } => status_reason(*status, code),
+        e => e.to_string(),
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -1045,8 +1067,12 @@ pub trait Native: Send + Sync + 'static {
 
 #[derive(Default)]
 struct Inner {
-    /// 最近一次登记被服务器或网关拒绝的原因（网络错误不记，下次再试）。
+    /// 最近一次登记被服务器或网关拒绝的原因，或连续暂时失败到上限时最后一次的原因。
     sync_error: Option<String>,
+    /// 连续暂时失败的次数（登记成功、被拒、重新启用或停用时清零）。
+    transient: u32,
+    /// 最近一次同步以暂时失败结束、还没到上限：等退避后再同步（[`MobileCore::retry_after`]）。
+    retry_pending: bool,
     shares: Shares,
     corner_radii: CornerRadii,
     insets: Insets,
@@ -1187,6 +1213,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
     /// 把尚未登记（或端点 / 令牌 / 网关变了；`force` 时无论如何）的订阅登记到服务器。返回页面是否需要重取 `MobileInfo`。
     /// 每次同步先重试待吊销的授权。
     pub async fn sync_push(&self, conn: Option<&Connection>, force: bool) -> bool {
+        self.inner().retry_pending = false;
         let Some(conn) = conn else { return false };
         let _serial = self.sync_lock.lock().await;
         self.flush_revokes().await;
@@ -1201,7 +1228,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         };
         match self.api.push_subscribe(&conn.base, &conn.token, &sub).await {
             Ok(id) => self.synced(conn, &state, &sub, &id, force),
-            Err(e) => self.sync_failed(e),
+            Err(e) => self.sync_failed(&state, e),
         }
     }
 
@@ -1220,7 +1247,12 @@ impl<N: Native, A: Api> MobileCore<N, A> {
             self.log.log("push.sync_error", json!({"error": e}));
             return false;
         }
-        let had_error = self.inner().sync_error.take().is_some();
+        let had_error = {
+            let mut g = self.inner();
+            g.transient = 0;
+            g.retry_pending = false;
+            g.sync_error.take().is_some()
+        };
         let kind = match sub {
             PushSubscription::WebPush { .. } => "webpush",
             PushSubscription::Gateway { .. } => "gateway",
@@ -1232,29 +1264,74 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         !unchanged || had_error
     }
 
-    /// orynd 拒绝（4xx）记成错误；网络错误与 5xx 下次再试。
-    fn sync_failed(&self, e: ApiError) -> bool {
+    /// orynd 拒绝（4xx）记成错误；网络错误与 5xx 是暂时失败（[`Self::sync_transient`]）。
+    fn sync_failed(&self, state: &PushState, e: ApiError) -> bool {
         match e {
             ApiError::Status { status, code, .. } if (400..500).contains(&status) => {
-                let reason = if code.is_empty() {
-                    format!("http_{status}")
-                } else {
-                    code.clone()
-                };
-                self.inner().sync_error = Some(reason);
+                self.set_sync_error(Some(status_reason(status, &code)));
                 self.log
                     .log("push.sync_error", json!({"status": status, "code": code}));
                 true
             }
-            _ => false,
+            e => self.sync_transient(state, failure_reason(&e)),
         }
     }
 
     /// 记下网关登记的错误码（K6）。
     fn gateway_error(&self, code: &'static str) -> bool {
-        self.inner().sync_error = Some(code.to_string());
+        self.set_sync_error(Some(code.to_string()));
         self.log.log("push.sync_error", json!({"code": code}));
         true
+    }
+
+    /// 换掉同步错误（`None` = 清掉），连续暂时失败的计数与待重试标记一并清零。
+    fn set_sync_error(&self, error: Option<String>) {
+        let mut g = self.inner();
+        g.sync_error = error;
+        g.transient = 0;
+        g.retry_pending = false;
+    }
+
+    /// 当前通道已登记到服务器（页面不显示「登记中」）。
+    fn registered(&self, s: &PushState) -> bool {
+        if gateway_channel(s.channel) {
+            gateway_synced(s, self.ledger().grant.as_ref())
+        } else {
+            s.endpoint.is_some() && s.endpoint == s.synced_endpoint
+        }
+    }
+
+    /// 暂时失败（网络错误、429、5xx）。已登记的不算（强制重登失败不影响现有订阅）；未登记的保留为待同步、
+    /// 按 [`RETRY_BACKOFF`] 重试，连续 [`TRANSIENT_LIMIT`] 次后记成可重试的错误。返回页面是否需要重取 `MobileInfo`。
+    fn sync_transient(&self, state: &PushState, reason: String) -> bool {
+        if self.registered(state) {
+            return false;
+        }
+        let mut g = self.inner();
+        g.transient = g.transient.saturating_add(1);
+        if g.transient < TRANSIENT_LIMIT {
+            g.retry_pending = true;
+            return false;
+        }
+        let attempts = g.transient;
+        g.sync_error = Some(reason.clone());
+        drop(g);
+        self.log.log(
+            "push.sync_error",
+            json!({"error": reason, "attempts": attempts}),
+        );
+        true
+    }
+
+    /// 上一次同步以暂时失败结束、还没到上限时，等多久再同步一次（由调用方定时；每次同步开始时清掉这个标记）。
+    pub fn retry_after(&self) -> Option<Duration> {
+        let g = self.inner();
+        if !g.retry_pending {
+            return None;
+        }
+        RETRY_BACKOFF
+            .get((g.transient as usize).checked_sub(1)?)
+            .copied()
     }
 
     /// 网关通道（FCM / APNs）的同步：权限 → 删 UnifiedPush 时代的旧订阅 → 读 orynd 的网关 → 受信检查 →
@@ -1275,13 +1352,13 @@ impl<N: Native, A: Api> MobileCore<N, A> {
                 match self.api.push_unsubscribe(&conn.base, &conn.token, id).await {
                     Ok(()) => self.log.log("push.migrated", json!({"id": id})),
                     Err(ApiError::Status { status, .. }) if status < 500 => {}
-                    Err(_) => return false,
+                    Err(e) => return self.sync_transient(state, failure_reason(&e)),
                 }
             }
         }
         let gw = match self.api.push_gateway(&conn.base, &conn.token).await {
             Ok(gw) => gw,
-            Err(e) => return self.sync_failed(e),
+            Err(e) => return self.sync_failed(state, e),
         };
         if !self.is_trusted(&gw.origin) {
             self.log
@@ -1319,7 +1396,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
                 None => match self.enroll(&key, &gw, state, token).await {
                     Ok(g) => (g, true),
                     Err(GwFail::Code(code)) => return self.gateway_error(code),
-                    Err(GwFail::Retry) => return false,
+                    Err(GwFail::Retry(reason)) => return self.sync_transient(state, reason),
                 },
             };
             let endpoint = grant.endpoint();
@@ -1345,7 +1422,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
                     self.update_ledger(|l| l.grant = None);
                     retried = true;
                 }
-                Err(e) => return self.sync_failed(e),
+                Err(e) => return self.sync_failed(state, e),
             }
         }
     }
@@ -1386,11 +1463,10 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         let reply = match res {
             Ok(r) => r,
             Err(e) => {
-                self.log.log(
-                    "push.gateway_error",
-                    json!({"path": path, "error": e.to_string()}),
-                );
-                return Err(GwFail::Retry);
+                let reason = e.to_string();
+                self.log
+                    .log("push.gateway_error", json!({"path": path, "error": reason}));
+                return Err(GwFail::Retry(reason));
             }
         };
         if reply.status == want {
@@ -1405,7 +1481,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         );
         Err(match reply.status {
             409 if code == "app_mismatch" => GwFail::Code(GATEWAY_APP_MISMATCH),
-            429 | 500.. => GwFail::Retry,
+            429 | 500.. => GwFail::Retry(status_reason(reply.status, &code)),
             _ => GwFail::Code(GATEWAY_REJECTED),
         })
     }
@@ -1628,7 +1704,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
             None
         };
         let now = self.native.push_enable(vapid.as_deref(), transport).await?;
-        self.inner().sync_error = None;
+        self.set_sync_error(None);
         if let Some(prev) =
             prev.filter(|p| p.enabled && p.channel.is_some() && p.channel != now.channel)
         {
@@ -1683,7 +1759,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
         if let Err(e) = self.native.push_disable() {
             self.log.log("push.disable_error", json!({"error": e}));
         }
-        self.inner().sync_error = None;
+        self.set_sync_error(None);
     }
 
     /// 原生侧收到系统分享。
@@ -3564,6 +3640,81 @@ mod tests {
             Some(GATEWAY_APP_MISMATCH)
         );
         assert_eq!(r.gw(), ["GET /v1/info"]);
+    }
+
+    /// NR2-02：iOS 首次启用推送时 orynd 的 `GET /api/v1/push/gateway` 暂时 503。第一次失败保留为待同步（登记中），
+    /// 之后的同步（退避重试、回到前台）重新登记；连续失败到上限时显示带重试按钮的错误，恢复后照常登记成功。
+    #[tokio::test]
+    async fn ios_transient_gateway_failure_retries_then_reports_error() {
+        let r = rig_with(FakeApi::default(), Platform::Ios, Duration::from_secs(5));
+        *r.native.enable_to.lock().unwrap() = Some(apns_state());
+        *r.api.gateway.lock().unwrap() = Some(Err(status(503, "")));
+        r.core
+            .push_enable(Some(&conn()), Transport::Default)
+            .await
+            .unwrap();
+        let v = r.core.push_view();
+        assert_eq!((v.state, v.error), (PushViewState::Registering, None));
+        assert_eq!(r.core.retry_after(), Some(RETRY_BACKOFF[0]));
+        // 连续暂时失败：未到上限仍是登记中并按退避重试，到上限变成可重试的错误、不再自动重试
+        for backoff in &RETRY_BACKOFF[1..] {
+            assert!(!r.core.sync_push(Some(&conn()), false).await);
+            assert_eq!(r.core.push_view().state, PushViewState::Registering);
+            assert_eq!(r.core.retry_after(), Some(*backoff));
+        }
+        assert!(r.core.sync_push(Some(&conn()), false).await);
+        assert_eq!(r.core.retry_after(), None);
+        let v = r.core.push_view();
+        assert_eq!(
+            (v.state, v.error.as_deref()),
+            (PushViewState::Error, Some("http_503"))
+        );
+        // orynd 恢复，权限与令牌都没变：回到前台的同步照样登记成功并清掉错误
+        *r.api.gateway.lock().unwrap() = None;
+        assert!(r.core.sync_push(Some(&conn()), false).await);
+        let v = r.core.push_view();
+        assert_eq!((v.state, v.error), (PushViewState::Active, None));
+        assert_eq!(r.core.retry_after(), None);
+        assert_eq!(r.api.subscribed.lock().unwrap().len(), 1);
+        assert_eq!(
+            r.gw(),
+            ["GET /v1/info", "POST /v1/challenges", "POST /v1/grants"]
+        );
+
+        // 已登记的设备：强制同步遇到暂时失败不算登记失败，不显示错误
+        *r.api.gateway.lock().unwrap() = Some(Err(ApiError::Network("offline".into())));
+        for _ in 0..TRANSIENT_LIMIT + 1 {
+            assert!(!r.core.sync_push(Some(&conn()), true).await);
+        }
+        assert_eq!(r.core.push_view().state, PushViewState::Active);
+        assert_eq!(r.core.retry_after(), None);
+        // 没连上服务器的同步不留待重试标记（退避重试必然收敛）
+        *r.api.gateway.lock().unwrap() = Some(Err(status(503, "")));
+        r.core.push_disable(Some(&conn())).await;
+        *r.native.enable_to.lock().unwrap() = Some(apns_state());
+        r.core
+            .push_enable(Some(&conn()), Transport::Default)
+            .await
+            .unwrap();
+        assert!(r.core.retry_after().is_some());
+        assert!(!r.core.sync_push(None, false).await);
+        assert_eq!(r.core.retry_after(), None);
+
+        // 网关一侧的暂时失败（challenge 5xx）同样计数
+        let r = rig_with(FakeApi::default(), Platform::Ios, Duration::from_secs(5));
+        r.set_state(apns_state());
+        for _ in 0..TRANSIENT_LIMIT {
+            r.api.script.lock().unwrap().push((
+                "POST /v1/challenges",
+                reply(503, json!({"code": "unavailable"})),
+            ));
+            r.core.sync_push(Some(&conn()), false).await;
+        }
+        let v = r.core.push_view();
+        assert_eq!(
+            (v.state, v.error.as_deref()),
+            (PushViewState::Error, Some("unavailable"))
+        );
     }
 
     #[tokio::test]

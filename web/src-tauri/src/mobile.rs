@@ -60,12 +60,33 @@ async fn connection(d: &Desktop) -> Option<Connection> {
     d.core.lock().await.connection()
 }
 
-/// 同步推送订阅（`force` 见 [`mobile_logic::sync_target`]）；结果变了就让页面重取 `MobileInfo`。
+/// 同步推送订阅（`force` 见 [`mobile_logic::sync_target`]）；结果变了就让页面重取 `MobileInfo`，暂时失败时排退避重试。
 async fn sync_push(app: &AppHandle, d: &Desktop, m: &MobileRt, force: bool) {
     let conn = connection(d).await;
     if m.core.sync_push(conn.as_ref(), force).await {
         host::emit(app, json!({"type": "mobile"}));
     }
+    retry_push(app);
+}
+
+/// 订阅同步以暂时失败结束：后台按 [`MobileCore::retry_after`] 的退避重新同步，直到登记成功、不再是暂时失败，
+/// 或连续失败到上限（之后页面显示可重试的错误，回到前台或点重试时再登记）。
+fn retry_push(app: &AppHandle) {
+    let Some(m) = runtime(app) else { return };
+    if m.core.retry_after().is_none() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(d) = host::desktop(&app) else { return };
+        while let Some(after) = m.core.retry_after() {
+            tokio::time::sleep(after).await;
+            let conn = connection(&d).await;
+            if m.core.sync_push(conn.as_ref(), false).await {
+                host::emit(&app, json!({"type": "mobile"}));
+            }
+        }
+    });
 }
 
 /// 已进入应用时上传并下发待处理的分享。
@@ -103,6 +124,7 @@ pub fn host_ready(app: &AppHandle, d: Arc<Desktop>) {
         if m.core.ready_push(conn.as_ref()).await {
             host::emit(&app, json!({"type": "mobile"}));
         }
+        retry_push(&app);
         deliver_share(&app, &d, &m).await;
     });
 }
@@ -127,6 +149,7 @@ pub async fn host_mobile_info(
 /// `transport`（bridge 9）：`unifiedpush` = gms 包里手动切到 UnifiedPush；缺省 `default`。
 #[tauri::command]
 pub async fn host_push_enable(
+    app: AppHandle,
     d: State<'_, Arc<Desktop>>,
     m: State<'_, Arc<MobileRt>>,
     transport: Option<Transport>,
@@ -135,6 +158,7 @@ pub async fn host_push_enable(
     m.core
         .push_enable(conn.as_ref(), transport.unwrap_or_default())
         .await?;
+    retry_push(&app);
     Ok(info(&d, &m).await)
 }
 
@@ -562,7 +586,8 @@ mod ios {
 
     /// 插件事件：底栏点击转成页面事件 `{type:"tabbar", id}`，页头交互转成 `{type:"header", op, key, …}`，
     /// 竖栏点击转成 `{type:"railtap", key, part, …}`；
-    /// 推送状态变化（APNs 令牌到了、权限变了）让页面重取并同步订阅，网关的 challenge 交给登记流程。
+    /// 推送状态变化（APNs 令牌到了、权限变了）让页面重取并同步订阅，回到前台时同步订阅（暂时失败后重新登记），
+    /// 网关的 challenge 交给登记流程。
     pub fn listen(app: &AppHandle) {
         let Some(p) = plugin(app) else { return };
         let handle = app.clone();
@@ -608,6 +633,16 @@ mod ios {
             }
             Event::Push { .. } => {
                 host::emit(&handle, json!({"type": "mobile"}));
+                let (Some(d), Some(m)) = (host::desktop(&handle), runtime(&handle)) else {
+                    return;
+                };
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    sync_push(&app, &d, &m, false).await;
+                });
+            }
+            // 回到前台（权限与令牌未变时没有 push 事件）：补上暂时失败后没登记成功的订阅
+            Event::Resume => {
                 let (Some(d), Some(m)) = (host::desktop(&handle), runtime(&handle)) else {
                     return;
                 };

@@ -13,8 +13,9 @@
 // 推送（APNs，经官方推送网关；插件 JSON 契约 K5，登记编排在 Rust）：pushState 应答 PushState；pushEnable（异步，忽略 vapid /
 // transport）请求通知授权 → 已授权则注册远程通知并等令牌（≤ 15 秒，超时或失败 error = "apns_token"）→ 确保接收端密钥 →
 // 应答 PushState（未授权也置 enabled）；pushDisable 注销远程通知、清密钥与本地状态；pushMarkSynced 载荷 {endpoint, id, server}。
-// 事件：{type: "push", state}（回到前台复查后权限有变、或系统给了新令牌）与 {type: "pushchallenge", challengeId, nonce}
-// （收到官方推送网关的 challenge，见 NotificationManager）。AppDelegate 的注册回调钩子见 PushRegistrar。
+// 事件：{type: "push", state}（回到前台复查后权限有变、或系统给了新令牌）、{type: "resume"}（每次回到前台，Rust 补登暂时失败后
+// 没登记上的订阅）与 {type: "pushchallenge", challengeId, nonce}（收到官方推送网关的 challenge，见 NotificationManager）。
+// AppDelegate 的注册回调钩子见 PushRegistrar。
 // iPhone Duo 竖栏（iOS 27.1+，RailProbe）：{type: "rail", side?, frame?, safeArea, probe}，几何变了就发，没有命令。
 import Tauri
 import UIKit
@@ -438,7 +439,9 @@ class OrynMobilePlugin: Plugin {
     #endif
   }
 
+  /// 回到前台：先发 resume（权限与令牌都没变时不会有 push 事件，Rust 据此重试暂时失败的登记），再复查推送。
   @objc private func willEnterForeground() {
+    trigger("event", data: ["type": "resume"])
     refreshPush()
   }
 
