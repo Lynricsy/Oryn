@@ -140,6 +140,10 @@ type Service struct {
 	touched   map[string]time.Time  // orb → 上次 TouchAgent（节流）
 	userTouch map[string]time.Time  // orb → 上次 TouchUser（节流）
 	blobs     map[string]*blobFetch // sha256 → 在途的 blob.fetch
+	// blobMu 串行化 blob 文件的发布（rename + 登记）与回收（删行 + 删文件），见 blobgc.go。
+	blobMu sync.Mutex
+	// blobBudget 是同时接收中的 blob 字节预算。
+	blobBudget *byteBudget
 	// activity 是 working 线程的当前活动（最近一次工具调用的意图，见 activity.go）；只在内存中，不落库。
 	activity map[string]string
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
@@ -227,6 +231,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		activity:  map[string]string{},
 		agentFail: map[string]string{},
 	}
+	s.blobBudget = newByteBudget(maxBlobInflightBytes)
 	s.sink.Store(&sinkBox{nopSink{}})
 	s.obs.Store(&observerList{})
 	s.events.init()
@@ -249,6 +254,9 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	orbs.SetQuiescence(s.TryQuiesce)
 	// 控制面重启：续作未完成的 fork（快照 / 建 orb 阶段没有 orb 事件会驱动它们）
 	s.go_(s.recoverForks)
+	if cfg.DataDir != "" {
+		s.go_(s.runBlobGC)
+	}
 	return s
 }
 

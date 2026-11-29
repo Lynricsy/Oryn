@@ -210,6 +210,19 @@ type Blob struct {
 	Size      int64  `json:"size"`
 	Mime      string `json:"mime"`
 	CreatedAt int64  `json:"createdAt"`
+	UnrefAt   *int64 `json:"unrefAt"`
+}
+
+type BlobGcState struct {
+	ID             int64  `json:"id"`
+	BackfillThread string `json:"backfillThread"`
+	BackfillSeq    int64  `json:"backfillSeq"`
+	BackfillDone   bool   `json:"backfillDone"`
+}
+
+type BlobRef struct {
+	Sha256   string `json:"sha256"`
+	ThreadID string `json:"threadId"`
 }
 
 type Box struct {

@@ -174,6 +174,12 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if err := restoreFacts(ctx, q, released, now); err != nil {
 				return err
 			}
+			// 条目引用的 blob 登记到线程上，与条目同一事务：线程删除前 blob 不会被回收（blobgc.go）
+			for _, sha := range pe.BlobRefs {
+				if err := q.InsertBlobRef(ctx, db.InsertBlobRefParams{Sha256: sha, ThreadID: t.id}); err != nil {
+					return err
+				}
+			}
 			out = append(out, ingested{parsed: pe, entry: Entry{
 				Seq: seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload,
 			}})
@@ -613,11 +619,19 @@ func (s *Service) storeBlob(ctx context.Context, sha string, size int64, r io.Re
 		_, _ = io.Copy(io.Discard, io.LimitReader(r, size))
 		return nil
 	}
+	// 在途字节预算：先占额度再落盘，同时接收的 blob 合计不超过 maxBlobInflightBytes（等额度有上限，超时放弃这次拉取）
+	wctx, cancel := context.WithTimeout(ctx, blobBudgetWait)
+	err := s.blobBudget.acquire(wctx, size)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("blob inflight budget: %w", err)
+	}
+	defer s.blobBudget.release(size)
 	path := s.BlobPath(sha)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".blob-*")
+	f, err := os.CreateTemp(filepath.Dir(path), blobTmpPrefix+"*")
 	if err != nil {
 		return err
 	}
@@ -648,6 +662,9 @@ func (s *Service) storeBlob(ctx context.Context, sha string, size int64, r io.Re
 	if got := hex.EncodeToString(hsh.Sum(nil)); got != sha {
 		return fmt.Errorf("sha256 mismatch: got %s", got)
 	}
+	// 发布文件与登记行在 blobMu 下进行，回收（deleteBlob）同样持锁：删行与删文件之间不会插进一次重新发布
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}

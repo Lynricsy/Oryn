@@ -9,6 +9,27 @@ import (
 	"context"
 )
 
+const deleteExpiredBlob = `-- name: DeleteExpiredBlob :execrows
+DELETE FROM blobs
+WHERE blobs.sha256 = ?1 AND blobs.unref_at IS NOT NULL AND blobs.unref_at < ?2
+  AND NOT EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha256 = blobs.sha256)
+`
+
+type DeleteExpiredBlobParams struct {
+	Sha    string `json:"sha"`
+	Before *int64 `json:"before"`
+}
+
+// Deletes the row only while it is still unreferenced and past the grace (a concurrent ingest may re-reference it);
+// 0 rows = keep the file.
+func (q *Queries) DeleteExpiredBlob(ctx context.Context, arg DeleteExpiredBlobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredBlob, arg.Sha, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteProjectSecret = `-- name: DeleteProjectSecret :execrows
 DELETE FROM secrets WHERE project_id = CAST(?1 AS TEXT) AND name = ?2
 `
@@ -39,7 +60,7 @@ func (q *Queries) DeleteSecretByName(ctx context.Context, name string) (int64, e
 }
 
 const getBlob = `-- name: GetBlob :one
-SELECT sha256, size, mime, created_at FROM blobs WHERE sha256 = ?1
+SELECT sha256, size, mime, created_at, unref_at FROM blobs WHERE sha256 = ?1
 `
 
 func (q *Queries) GetBlob(ctx context.Context, sha256 string) (Blob, error) {
@@ -50,7 +71,25 @@ func (q *Queries) GetBlob(ctx context.Context, sha256 string) (Blob, error) {
 		&i.Size,
 		&i.Mime,
 		&i.CreatedAt,
+		&i.UnrefAt,
 	)
+	return i, err
+}
+
+const getBlobGCState = `-- name: GetBlobGCState :one
+SELECT backfill_thread, backfill_seq, backfill_done FROM blob_gc_state WHERE id = 1
+`
+
+type GetBlobGCStateRow struct {
+	BackfillThread string `json:"backfillThread"`
+	BackfillSeq    int64  `json:"backfillSeq"`
+	BackfillDone   bool   `json:"backfillDone"`
+}
+
+func (q *Queries) GetBlobGCState(ctx context.Context) (GetBlobGCStateRow, error) {
+	row := q.db.QueryRowContext(ctx, getBlobGCState)
+	var i GetBlobGCStateRow
+	err := row.Scan(&i.BackfillThread, &i.BackfillSeq, &i.BackfillDone)
 	return i, err
 }
 
@@ -148,6 +187,21 @@ func (q *Queries) InsertBlob(ctx context.Context, arg InsertBlobParams) error {
 	return err
 }
 
+const insertBlobRef = `-- name: InsertBlobRef :exec
+INSERT INTO blob_refs (sha256, thread_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type InsertBlobRefParams struct {
+	Sha256   string `json:"sha256"`
+	ThreadID string `json:"threadId"`
+}
+
+// Records that a thread's transcript references a blob (triggers clear blobs.unref_at; see migration 0082).
+func (q *Queries) InsertBlobRef(ctx context.Context, arg InsertBlobRefParams) error {
+	_, err := q.db.ExecContext(ctx, insertBlobRef, arg.Sha256, arg.ThreadID)
+	return err
+}
+
 const insertSecret = `-- name: InsertSecret :exec
 INSERT INTO secrets (id, project_id, name, mode, secret, value_enc, hosts, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -180,6 +234,39 @@ func (q *Queries) InsertSecret(ctx context.Context, arg InsertSecretParams) erro
 	return err
 }
 
+const listBlobSHAsAfter = `-- name: ListBlobSHAsAfter :many
+SELECT sha256 FROM blobs WHERE sha256 > ?1 ORDER BY sha256 LIMIT ?2
+`
+
+type ListBlobSHAsAfterParams struct {
+	After string `json:"after"`
+	Lim   int64  `json:"lim"`
+}
+
+// One page of blob ids after @after (the post-backfill pass that starts the grace clock of never-referenced blobs).
+func (q *Queries) ListBlobSHAsAfter(ctx context.Context, arg ListBlobSHAsAfterParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listBlobSHAsAfter, arg.After, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var sha256 string
+		if err := rows.Scan(&sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, sha256)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConfigSecretStamps = `-- name: ListConfigSecretStamps :many
 SELECT CAST(CASE WHEN project_id IS NULL THEN name ELSE 'project:' || name END AS TEXT) AS name, updated_at
 FROM secrets
@@ -210,6 +297,81 @@ func (q *Queries) ListConfigSecretStamps(ctx context.Context, projectID string) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEntryBlobPayloads = `-- name: ListEntryBlobPayloads :many
+SELECT seq, CAST(CASE WHEN instr(payload, 'blob:sha256:') > 0 THEN payload ELSE '' END AS BLOB) AS payload
+FROM entries WHERE thread_id = ?1 AND seq > ?2
+ORDER BY seq LIMIT ?3
+`
+
+type ListEntryBlobPayloadsParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	Lim      int64  `json:"lim"`
+}
+
+type ListEntryBlobPayloadsRow struct {
+	Seq     int64  `json:"seq"`
+	Payload []byte `json:"payload"`
+}
+
+// One page of the reference backfill inside one thread after @after_seq; payload only for rows that mention a blob,
+// so pages without images move almost no bytes. (Paging per thread keeps every page a primary-key seek.)
+func (q *Queries) ListEntryBlobPayloads(ctx context.Context, arg ListEntryBlobPayloadsParams) ([]ListEntryBlobPayloadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEntryBlobPayloads, arg.ThreadID, arg.AfterSeq, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntryBlobPayloadsRow{}
+	for rows.Next() {
+		var i ListEntryBlobPayloadsRow
+		if err := rows.Scan(&i.Seq, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExpiredBlobs = `-- name: ListExpiredBlobs :many
+SELECT sha256 FROM blobs WHERE unref_at IS NOT NULL AND unref_at < ?1 ORDER BY unref_at LIMIT ?2
+`
+
+type ListExpiredBlobsParams struct {
+	Before *int64 `json:"before"`
+	Lim    int64  `json:"lim"`
+}
+
+// Blobs unreferenced since before @before, oldest first.
+func (q *Queries) ListExpiredBlobs(ctx context.Context, arg ListExpiredBlobsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listExpiredBlobs, arg.Before, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var sha256 string
+		if err := rows.Scan(&sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, sha256)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -346,6 +508,62 @@ func (q *Queries) ListSecrets(ctx context.Context) ([]ListSecretsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const markBlobUnrefIfOrphan = `-- name: MarkBlobUnrefIfOrphan :exec
+UPDATE blobs SET unref_at = ?1
+WHERE blobs.sha256 = ?2 AND blobs.unref_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha256 = blobs.sha256)
+`
+
+type MarkBlobUnrefIfOrphanParams struct {
+	Now *int64 `json:"now"`
+	Sha string `json:"sha"`
+}
+
+// Starts the grace clock of a blob nothing references (no-op when referenced or already counting).
+func (q *Queries) MarkBlobUnrefIfOrphan(ctx context.Context, arg MarkBlobUnrefIfOrphanParams) error {
+	_, err := q.db.ExecContext(ctx, markBlobUnrefIfOrphan, arg.Now, arg.Sha)
+	return err
+}
+
+const nextEntryThread = `-- name: NextEntryThread :one
+SELECT thread_id FROM entries WHERE thread_id > ?1 ORDER BY thread_id LIMIT 1
+`
+
+// The next thread (in id order) that has entries, for the reference backfill.
+func (q *Queries) NextEntryThread(ctx context.Context, after string) (string, error) {
+	row := q.db.QueryRowContext(ctx, nextEntryThread, after)
+	var thread_id string
+	err := row.Scan(&thread_id)
+	return thread_id, err
+}
+
+const setBlobGCState = `-- name: SetBlobGCState :exec
+UPDATE blob_gc_state SET backfill_thread = ?1, backfill_seq = ?2, backfill_done = ?3
+WHERE id = 1
+`
+
+type SetBlobGCStateParams struct {
+	BackfillThread string `json:"backfillThread"`
+	BackfillSeq    int64  `json:"backfillSeq"`
+	BackfillDone   bool   `json:"backfillDone"`
+}
+
+func (q *Queries) SetBlobGCState(ctx context.Context, arg SetBlobGCStateParams) error {
+	_, err := q.db.ExecContext(ctx, setBlobGCState, arg.BackfillThread, arg.BackfillSeq, arg.BackfillDone)
+	return err
+}
+
+const sumBlobBytes = `-- name: SumBlobBytes :one
+SELECT CAST(COALESCE(SUM(size), 0) AS INTEGER) FROM blobs
+`
+
+func (q *Queries) SumBlobBytes(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sumBlobBytes)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const updateSecret = `-- name: UpdateSecret :exec
