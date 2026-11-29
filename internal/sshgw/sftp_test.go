@@ -176,3 +176,71 @@ func TestSFTPConnCacheInvalidateAndReap(t *testing.T) {
 	_, err = e.svc.FsRoots(ctx, e.host.ID)
 	requireCode(t, err, "ssh_unreachable", "连不上")
 }
+
+// crossDevDirs 返回位于两个不同文件系统上的临时目录（src 在 t.TempDir()，dst 在 /var/tmp）；同一文件系统时跳过。
+func crossDevDirs(t *testing.T) (string, string) {
+	t.Helper()
+	src := t.TempDir()
+	dst, err := os.MkdirTemp("/var/tmp", "oryn-sshgw-xdev-")
+	if err != nil {
+		t.Skipf("无法在 /var/tmp 建临时目录：%v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dst) })
+	var a, b syscall.Stat_t
+	require.NoError(t, syscall.Stat(src, &a))
+	require.NoError(t, syscall.Stat(dst, &b))
+	if a.Dev == b.Dev {
+		t.Skip("需要两个不同的文件系统")
+	}
+	return src, dst
+}
+
+// FsRename(overwrite=true) 跨文件系统失败时，源留在原处，已存在的目标不得被删除。
+func TestSFTPRenameOverwriteCrossDeviceKeepsTarget(t *testing.T) {
+	e := newGwEnv(t, sshgwtest.Options{})
+	ctx := context.Background()
+	srcDir, dstDir := crossDevDirs(t)
+	src, dst := filepath.Join(srcDir, "a.txt"), filepath.Join(dstDir, "b.txt")
+	require.NoError(t, os.WriteFile(src, []byte("source"), 0o644))
+	require.NoError(t, os.WriteFile(dst, []byte("precious target"), 0o644))
+
+	_, err := e.svc.FsRename(ctx, e.host.ID, src, dst, true)
+	require.Error(t, err, "跨设备改名应失败")
+
+	b, err := os.ReadFile(src)
+	require.NoError(t, err)
+	require.Equal(t, "source", string(b), "源文件应留在原处")
+	b, err = os.ReadFile(dst)
+	require.NoError(t, err, "失败的移动不得删除原目标文件")
+	require.Equal(t, "precious target", string(b))
+}
+
+// 真实 OpenSSH sftp-server 声明支持 posix-rename：扩展失败且与目标无关时，replace 不得删除目标。
+func TestSFTPReplaceOpenSSHCrossDeviceKeepsTarget(t *testing.T) {
+	const bin = "/usr/lib/ssh/sftp-server"
+	if _, err := os.Stat(bin); err != nil {
+		t.Skip("无 OpenSSH sftp-server")
+	}
+	cmd := exec.Command(bin)
+	w, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	r, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = w.Close(); _ = cmd.Wait() })
+	c, err := sftp.NewClientPipe(r, w)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	_, ok := c.HasExtension("posix-rename@openssh.com")
+	require.True(t, ok, "OpenSSH 应声明 posix-rename 扩展")
+
+	srcDir, dstDir := crossDevDirs(t)
+	src, dst := filepath.Join(srcDir, "a.txt"), filepath.Join(dstDir, "b.txt")
+	require.NoError(t, os.WriteFile(src, []byte("source"), 0o644))
+	require.NoError(t, os.WriteFile(dst, []byte("precious target"), 0o644))
+
+	require.Error(t, replace(c, src, dst))
+	b, err := os.ReadFile(dst)
+	require.NoError(t, err, "扩展受支持、失败与目标无关时不得删除目标")
+	require.Equal(t, "precious target", string(b))
+}

@@ -578,10 +578,15 @@ func writeRemote(fc *fsConn, abs string, overwrite bool, ifMatchHdr string, body
 	return e, nil
 }
 
-// replace 把 src 改名为已存在的 dst：优先 posix-rename 扩展；不支持时先删 dst 再 rename。
+// replace 把 src 改名为已存在的 dst：优先 posix-rename 扩展；仅当服务端不支持该扩展时才先删 dst 再 rename。
+// 扩展受支持但改名失败（跨设备、权限等）时原样返回错误，不得删除目标。
 func replace(c *sftp.Client, src, dst string) error {
-	if err := c.PosixRename(src, dst); err == nil {
-		return nil
+	if _, ok := c.HasExtension("posix-rename@openssh.com"); ok {
+		err := c.PosixRename(src, dst)
+		var se *sftp.StatusError
+		if !errors.As(err, &se) || se.FxCode() != sftp.ErrSSHFxOpUnsupported {
+			return err
+		}
 	}
 	if err := c.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
