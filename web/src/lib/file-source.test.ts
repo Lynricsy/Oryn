@@ -108,6 +108,58 @@ describe("agentConfigSource", () => {
 	});
 });
 
+describe("配置源保存保留已有文件的权限（WL3-01）", () => {
+	let puts: URL[];
+	beforeEach(() => {
+		puts = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const req =
+					input instanceof Request
+						? input
+						: new Request(new URL(String(input), "http://x"), init);
+				const url = new URL(req.url);
+				if (url.pathname === "/api/v1/agent-config/files")
+					return Response.json({
+						files: [{ ...f("skills/demo/run.sh"), mode: 0o755 }],
+					});
+				if (req.method === "PUT") {
+					puts.push(url);
+					// 服务端：未给 mode → 0644
+					const m = url.searchParams.get("mode");
+					return Response.json({
+						file: {
+							...f(decodeURIComponent(url.pathname.split("/files/")[1] ?? "")),
+							mode: m === null ? 0o644 : Number(m),
+						},
+						extractedSecrets: [],
+						warnings: [],
+					});
+				}
+				return new Response(null, { status: 204 });
+			}),
+		);
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("编辑已有的可执行脚本（只带 etag 保存）不把 0755 降成 0644", async () => {
+		const entry = await agentConfigSource().write(
+			"skills/demo/run.sh",
+			"#!/bin/sh\necho hello\n",
+			{ etag: undefined },
+		);
+		expect(puts[0]?.searchParams.get("mode")).toBe(String(0o755));
+		expect(entry.mode).toBe(0o755);
+	});
+
+	it("新文件不带 mode，沿用服务端缺省", async () => {
+		const entry = await agentConfigSource().write("skills/demo/new.md", "x");
+		expect(puts[0]?.searchParams.has("mode")).toBe(false);
+		expect(entry.mode).toBe(0o644);
+	});
+});
+
 describe("projectAgentConfigSource（M12.2）", () => {
 	let calls: { method: string; raw: string; body: string }[];
 	let writeResults: unknown[];

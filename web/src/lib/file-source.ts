@@ -722,13 +722,15 @@ function configSource(
 			return cappedBlob(await rawFetch(agentUrl(path)));
 		},
 		async write(path, body, opts = {}) {
-			if (opts.overwrite === false) {
-				const all = await files();
-				if (all.some((x) => x.path === path))
-					throw new ApiError(409, "exists", path);
-			}
+			// 服务端未给 mode 时一律按 0644 落盘；改已有文件只换正文，须带上原权限，免得把导入的可执行脚本降成 0644。
+			const existing = (await files()).find((x) => x.path === path);
+			if (existing && opts.overwrite === false)
+				throw new ApiError(409, "exists", path);
 			const size = bodySize(body);
-			const res = await rawFetch(agentUrl(path), {
+			const url = existing
+				? `${agentUrl(path)}?mode=${existing.mode}`
+				: agentUrl(path);
+			const res = await rawFetch(url, {
 				method: "PUT",
 				headers: { "Content-Type": "application/octet-stream" },
 				body,
