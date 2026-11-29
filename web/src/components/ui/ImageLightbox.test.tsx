@@ -53,6 +53,42 @@ describe("ImageLightbox / ImageViewer", () => {
 		expect(closed).toBe(true);
 	});
 
+	it("在图片上按下的单击切换工具栏而不关闭：指针被舞台捕获后 click 的目标是舞台（WU1-01）", () => {
+		let closed = 0;
+		render(
+			<ImageViewer
+				src={IMG_A}
+				alt="首页截图"
+				caption="home.png"
+				onClose={() => {
+					closed++;
+				}}
+			/>,
+		);
+		const stage = screen.getByTestId("lightbox-stage");
+		const img = stage.querySelector("img") as HTMLImageElement;
+		const header = screen
+			.getByRole("dialog", { name: "home.png" })
+			.querySelector("header") as HTMLElement;
+		// 真实浏览器里：按在图片上，舞台捕获指针，pointerup 与随后的 click 都以舞台为目标
+		const press = (target: HTMLElement) => {
+			fireEvent.pointerDown(target, { button: 0, pointerId: 1 });
+			fireEvent.pointerUp(stage, { button: 0, pointerId: 1 });
+			fireEvent.click(stage);
+		};
+
+		press(img);
+		expect(closed).toBe(0);
+		expect(header.className).toContain("opacity-0");
+		press(img);
+		expect(closed).toBe(0);
+		expect(header.className).toContain("opacity-100");
+
+		// 按在背景上照旧关闭
+		press(stage);
+		expect(closed).toBe(1);
+	});
+
 	it("多图画廊支持箭头、键盘与缩略图条切换，并更新计数器", () => {
 		render(
 			<ImageLightbox

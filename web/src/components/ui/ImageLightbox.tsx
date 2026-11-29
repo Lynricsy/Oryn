@@ -359,8 +359,12 @@ export function ImageLightbox({
 		pinchMidY: 0,
 	});
 	const suppressClickRef = useRef(false);
+	// 第一根指针按下时的目标：舞台捕获指针后随后的 click 以舞台为目标，点的是图片还是背景只能按它分
+	const pressTargetRef = useRef<EventTarget | null>(null);
 
 	const onStagePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+		// 按在按钮 / 链接上也记下：随后的 click 落在它们身上，既不关闭也不切换工具栏
+		if (pointersRef.current.size === 0) pressTargetRef.current = e.target;
 		if (e.button !== 0 && e.pointerType === "mouse") return;
 		if ((e.target as HTMLElement).closest("button, a")) return;
 		const stage = stageRef.current;
@@ -456,6 +460,8 @@ export function ImageLightbox({
 		pointersRef.current.delete(e.pointerId);
 		const g = gestureRef.current;
 		if (g.moved) suppressClickRef.current = true;
+		// 被取消的手势之后没有 click：丢掉按下目标，免得错用到下一次（例如键盘触发的）click 上
+		if (e.type === "pointercancel") pressTargetRef.current = null;
 
 		if (g.mode === "swipe" && pointersRef.current.size === 0) {
 			const dx = e.clientX - g.startX;
@@ -479,13 +485,15 @@ export function ImageLightbox({
 	};
 
 	const onStageClick = (e: MouseEvent<HTMLDivElement>) => {
+		const target = pressTargetRef.current ?? e.target;
+		pressTargetRef.current = null;
 		if (suppressClickRef.current) {
 			suppressClickRef.current = false;
 			return;
 		}
-		if (e.target === stageRef.current) {
+		if (target === stageRef.current) {
 			onClose();
-		} else if (e.target === imgRef.current) {
+		} else if (target === imgRef.current) {
 			setHudVisible((v) => !v);
 		}
 	};
