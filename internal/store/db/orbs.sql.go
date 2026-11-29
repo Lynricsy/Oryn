@@ -143,12 +143,21 @@ func (q *Queries) CreateOrb(ctx context.Context, arg CreateOrbParams) error {
 	return err
 }
 
-const deleteOrbSamplesBefore = `-- name: DeleteOrbSamplesBefore :execrows
-DELETE FROM orb_samples WHERE ts < ?1
+const deleteOrbSamplesBeforeBatch = `-- name: DeleteOrbSamplesBeforeBatch :execrows
+DELETE FROM orb_samples WHERE rowid IN (
+    SELECT s.rowid FROM orb_samples AS s WHERE s.ts < ?1 ORDER BY s.ts LIMIT ?2
+)
 `
 
-func (q *Queries) DeleteOrbSamplesBefore(ctx context.Context, before int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteOrbSamplesBefore, before)
+type DeleteOrbSamplesBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+// Retention: delete at most @lim expired samples (range scan on orb_samples_ts); the caller loops until a short batch,
+// releasing the single SQLite connection between batches.
+func (q *Queries) DeleteOrbSamplesBeforeBatch(ctx context.Context, arg DeleteOrbSamplesBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteOrbSamplesBeforeBatch, arg.Before, arg.Lim)
 	if err != nil {
 		return 0, err
 	}

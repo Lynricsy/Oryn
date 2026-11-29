@@ -461,3 +461,40 @@ func TestSetRetentionMeta(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 48*3600*1000, m.Retention.SamplesMs)
 }
+
+// 采样保留清理分批删除：批次缩到 2 行时 5 条过期采样分三批删净、未过期的保留；每批都按 ts 索引做范围查找而不是全表扫描。
+func TestSweepSamplesBatchedByTsIndex(t *testing.T) {
+	f := newFixture(t)
+	f.orb("orb-a", "small", 1, "", "", false)
+	old := sampleSweepBatch
+	sampleSweepBatch = 2
+	t.Cleanup(func() { sampleSweepBatch = old })
+	for ts := int64(1); ts <= 5; ts++ {
+		require.NoError(t, f.st.Q.InsertOrbSample(f.ctx, db.InsertOrbSampleParams{OrbID: "orb-a", Ts: ts}))
+	}
+	require.NoError(t, f.st.Q.InsertOrbSample(f.ctx, db.InsertOrbSampleParams{OrbID: "orb-a", Ts: 100}))
+
+	s := New(Config{}, f.st, nil, nil)
+	n, err := s.deleteSamplesBefore(f.ctx, 50)
+	require.NoError(t, err)
+	assert.EqualValues(t, 5, n)
+	var left int
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, "SELECT COUNT(*) FROM orb_samples").Scan(&left))
+	assert.Equal(t, 1, left)
+
+	rows, err := f.st.DB.QueryContext(f.ctx, `EXPLAIN QUERY PLAN DELETE FROM orb_samples WHERE rowid IN (
+    SELECT s.rowid FROM orb_samples AS s WHERE s.ts < ?1 ORDER BY s.ts LIMIT ?2)`, 50, 2)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	joined := strings.Join(plan, "\n")
+	assert.Contains(t, joined, "orb_samples_ts (ts<?)", "过期采样按 ts 索引范围查找")
+	assert.NotContains(t, joined, "SCAN s", "不能全表扫描采样表")
+}
