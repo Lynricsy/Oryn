@@ -31,7 +31,7 @@ func (c *contents) path(sha string) string {
 	return filepath.Join(c.dir, "content", sha[:2], sha)
 }
 
-// stored 是 put 的结果。data 只在调用方要求保留时非空。
+// stored 是落进内容存储的文件。data 只在调用方要求保留时非空。
 type stored struct {
 	sha  string
 	size int64
@@ -40,24 +40,14 @@ type stored struct {
 
 var errFileTooLarge = errors.New("artifacts: file too large")
 
-// put 把 r 流式写入临时文件并算 sha256，再 rename 到内容路径；同内容已存在时丢弃临时文件并刷新其 mtime
-// （避免清理在「刚复用、还没插行」的窗口里把它删掉）。超过 limit 字节返回 errFileTooLarge。keep 为真时
-// 同时在内存里保留字节（HTML 校验、canvas.json 解析等需要）。
-func (c *contents) put(r io.Reader, limit int64, keep bool) (stored, error) {
-	sp, err := c.spool(r, limit, keep)
-	if err != nil {
-		return stored{}, err
-	}
-	return c.commit(sp)
-}
-
 // spooled 是已经写完、算好哈希但还没进内容路径的临时文件（commit 之前不受内容锁约束，也不会被复用）。
 type spooled struct {
 	stored
 	tmp string
 }
 
-// spool 是 put 的前半段：只写 .tmp 下的临时文件，不碰内容路径，所以可以在不持内容锁时做（例如读一个慢的上游）。
+// spool 把 r 流式写入 .tmp 下的临时文件并算 sha256，不碰内容路径，所以不持内容锁（读慢客户端、慢上游都在这一步）。
+// keep 为真时同时在内存里保留字节（HTML 校验、canvas.json 解析等需要）。
 // 写入按 limit+1 截断：超过 limit 立即停止并删除临时文件，临时盘占用不超过 limit+1 字节。
 func (c *contents) spool(r io.Reader, limit int64, keep bool) (spooled, error) {
 	tmp, err := os.CreateTemp(filepath.Join(c.dir, ".tmp"), "put-*")
@@ -96,8 +86,8 @@ func (c *contents) spool(r io.Reader, limit int64, keep bool) (spooled, error) {
 	return out, nil
 }
 
-// commit 是 put 的后半段：把 spool 的临时文件放进内容路径（同内容已存在时丢弃它并刷新 mtime）。调用方须持内容
-// 读锁，并持有到引用行提交之后；失败时临时文件被删除。
+// commit 把 spool 的临时文件 rename 进内容路径；同内容已存在时丢弃临时文件并刷新其 mtime（避免清理在「刚复用、
+// 还没插行」的窗口里把它删掉）。调用方须持内容读锁并在锁内钉住结果（Service.commitPinned）；失败时临时文件被删除。
 func (c *contents) commit(sp spooled) (stored, error) {
 	done := false
 	defer func() {
@@ -140,9 +130,9 @@ func (c *contents) read(sha string) ([]byte, error) {
 
 // gc 删除早于 cutoff 且没有任何行引用的内容文件，以及早于 cutoff 的临时文件。
 //
-// 写入方从「落内容（含复用同哈希的旧孤儿文件）」到「事务提交引用行」全程持有 lock 的读锁；这里对每个候选文件
-// 持写锁完成「重查 mtime → 查引用 → 删除」，所以不会在某次写入已复用该内容、还没提交引用时把它删掉。
-// 需要在不持读锁时保住内容的慢操作（Office 转换）在读锁内钉住它，referenced 对钉住的内容回真（Service.pinContent）。
+// 写入方在读锁内完成「放进内容路径（含复用同哈希的旧孤儿文件）→ 钉住」，钉住保到事务提交引用行；这里对每个候选
+// 文件持写锁完成「重查 mtime → 查引用（referenced 对钉住的内容回真）→ 删除」，所以不会在某次写入已复用该内容、
+// 还没提交引用时把它删掉。
 // beforeLock 只给测试用（在拿写锁之前回调），生产为 nil。
 func (c *contents) gc(ctx context.Context, lock sync.Locker, referenced func(ctx context.Context, sha string) (bool, error), cutoff time.Time, beforeLock func(sha string)) {
 	root := filepath.Join(c.dir, "content")

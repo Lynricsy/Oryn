@@ -598,11 +598,9 @@ func (s *Service) wopiPutFile(w http.ResponseWriter, r *http.Request, id string)
 			return
 		}
 	}
-	// 读锁只罩住落内容：落下之后文件的 mtime 是新的，清理在 orphanGrace 内不会动它；officeCommit 里的 Write
-	// 会自己再拿读锁（RWMutex 的读锁不能重入）
-	release := s.holdContent()
-	st, err := s.c.put(r.Body, MaxOfficeFileBytes, false)
-	release()
+	// 读引擎上传的请求体时不持内容锁（慢上传不能让清理等写锁、进而挡住全部写入）：先落临时文件，再短暂持读锁
+	// 放进内容路径并钉住，钉住保到引用行（版本或草稿）提交之后
+	st, unpin, err := s.putPinned(r.Body, MaxOfficeFileBytes, false)
 	if errors.Is(err, errFileTooLarge) {
 		http.Error(w, fmt.Sprintf("文件超过单文件上限 %d MiB", MaxOfficeFileBytes>>20), http.StatusRequestEntityTooLarge)
 		return
@@ -612,6 +610,7 @@ func (s *Service) wopiPutFile(w http.ResponseWriter, r *http.Request, id string)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	defer unpin()
 	if msg := s.inspectStored(d.a.Type, st); msg != "" {
 		http.Error(w, msg, http.StatusBadRequest)
 		return

@@ -66,11 +66,10 @@ func (s *Service) Import(ctx context.Context, mr *multipart.Reader, p ImportPara
 			return Artifact{}, err
 		}
 	}
-	// 从第一次落内容一直持有到 create 提交引用行之后，内容清理才不会删掉刚落下、还没被引用的文件
-	// （旧格式转换期间例外，见下）。release 会被换掉，所以 defer 里取它的最新值。
-	release := s.holdContent()
-	defer func() { release() }()
+	// 读 multipart 期间不持内容锁：每个 part 先落临时文件，再短暂持读锁放进内容路径并钉住（importPart → putPinned），
+	// 钉住一直保到 create 提交引用行之后（下面的 defer）。慢上传只占临时盘，不会让清理等写锁、进而挡住全部写入。
 	st := staged{writes: map[string]stored{}}
+	defer st.release()
 	paths := make([]string, 0, 8)
 	var total int64
 	var index []byte
@@ -128,23 +127,17 @@ func (s *Service) Import(ctx context.Context, mr *multipart.Reader, p ImportPara
 			if e == nil {
 				return Artifact{}, opErr(CodeUnsupportedFormat, "%s 是旧版或 OpenDocument 格式。把文件交给 Agent 转成 %s，或部署 Office 引擎后再导入。", paths[0], target)
 			}
-			// 转换可能要几分钟。持着内容读锁转换时，内容清理一旦开始等写锁，之后所有写入的读锁都会排在它后面，
-			// 一次慢转换就能卡住全部写入；所以在读锁内钉住输入（清理会跳过它），放开读锁再转换，转换结果只落临时
-			// 文件，最后重新拿读锁把结果放进内容路径并一直持有到 create 提交引用行。
-			in := st.writes[paths[0]]
-			unpin := s.pinContent(in.sha)
-			release()
-			release = func() {}
-			sp, err := s.convertLegacy(ctx, e, paths[0], target, in)
-			unpin()
+			// 转换可能要几分钟，同样不持内容锁：输入已被钉住（清理会跳过它），转换结果只落临时文件，
+			// 再短暂持读锁放进内容路径并钉住，一并保到 create 提交引用行。
+			sp, err := s.convertLegacy(ctx, e, paths[0], target, st.writes[paths[0]])
 			if err != nil {
 				return Artifact{}, err
 			}
-			release = s.holdContent()
-			f, err := s.c.commit(sp)
+			f, unpin, err := s.commitPinned(sp)
 			if err != nil {
 				return Artifact{}, err
 			}
+			st.unpins = append(st.unpins, unpin)
 			return s.importOffice(ctx, p, target, paths[0], f)
 		}
 		// 单个 Markdown 文件导入成文档 artifact（例如写作块「存为 Artifact」）
@@ -215,7 +208,7 @@ func (s *Service) importOffice(ctx context.Context, p ImportParams, typ, name st
 }
 
 // convertLegacy 用 Office 引擎把旧版或 OpenDocument 文件 f（上传名 name）转成 target 类型，结果只写到临时文件，
-// 由调用方持内容读锁 commit。调用方不持内容锁、但已钉住 f。结果超过单文件上限时立即停止并删除临时文件；
+// 由调用方 commitPinned。调用方不持内容锁、但已钉住 f。结果超过单文件上限时立即停止并删除临时文件；
 // 引擎拒绝或转换失败回 bad_office 带引擎的原因，名额已满回 rate_limited。
 func (s *Service) convertLegacy(ctx context.Context, e *office.Engine, name, target string, f stored) (spooled, error) {
 	src, err := s.c.open(f.sha)
@@ -263,13 +256,14 @@ func (s *Service) importPart(part io.Reader, name string, st *staged) (stored, e
 	if officeName(name) {
 		limit = MaxOfficeFileBytes
 	}
-	f, err := s.c.put(part, limit, IsHTML(name))
+	f, unpin, err := s.putPinned(part, limit, IsHTML(name))
 	if errors.Is(err, errFileTooLarge) {
 		return stored{}, opErr(CodeTooLarge, "文件 %s 超过单文件上限 %d MiB。", name, limit>>20)
 	}
 	if err != nil {
 		return stored{}, importBodyErr(err)
 	}
+	st.unpins = append(st.unpins, unpin)
 	if IsHTML(name) && !utf8.Valid(f.data) {
 		return stored{}, opErr(CodeNotUTF8, "%s 不是 UTF-8 编码。请先转成 UTF-8 再导入。", name)
 	}

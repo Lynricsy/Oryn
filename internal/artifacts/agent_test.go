@@ -566,7 +566,9 @@ func TestDesignState(t *testing.T) {
 // writeContent 把字节落进内容存储，返回 sha256。
 func writeContent(t *testing.T, e *env, s string) string {
 	t.Helper()
-	st, err := e.s.c.put(strings.NewReader(s), MaxFileBytes, false)
+	sp, err := e.s.c.spool(strings.NewReader(s), MaxFileBytes, false)
+	require.NoError(t, err)
+	st, err := e.s.c.commit(sp)
 	require.NoError(t, err)
 	return st.sha
 }

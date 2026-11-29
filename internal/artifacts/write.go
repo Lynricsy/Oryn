@@ -83,9 +83,19 @@ func (m manifest) paths() []string {
 }
 
 // staged 是一次写入里已经落进内容存储的新文件；data 只对需要检查内容的文件保留。
+// unpins 撤销这些文件的钉住（putPinned）：引用行提交之前内容清理靠钉住跳过它们，提交或放弃写入后调用 release。
 type staged struct {
 	writes  map[string]stored
 	removes []string
+	unpins  []func()
+}
+
+// release 撤销本次写入钉住的全部内容；可重复调用。
+func (st *staged) release() {
+	for _, u := range st.unpins {
+		u()
+	}
+	st.unpins = nil
 }
 
 // keepBytes 报告写入时是否要在内存里保留该文件的字节（HTML 的 UTF-8 校验、canvas.json 与类型化入口文件的解析）。
@@ -102,9 +112,16 @@ func fileLimit(path, typ string) int64 {
 	return MaxFileBytes
 }
 
-// stage 校验路径并把新文件落进内容存储（事务之外，流式）。
+// stage 校验路径并把新文件落进内容存储（事务之外，流式）。读来源（请求体、orb 上的文件）时不持内容锁，
+// 落下的内容被钉住；调用方在引用行提交之后调用返回值的 release。出错时已钉住的内容在这里撤销。
 func (s *Service) stage(changes []FileChange, typ string) (staged, error) {
 	out := staged{writes: map[string]stored{}}
+	ok := false
+	defer func() {
+		if !ok {
+			out.release()
+		}
+	}()
 	seen := map[string]bool{}
 	for _, ch := range changes {
 		if p := PathProblem(ch.Path); p != "" {
@@ -122,18 +139,20 @@ func (s *Service) stage(changes []FileChange, typ string) (staged, error) {
 			return staged{}, opErr(CodeInvalid, "文件 %s 缺少内容。", ch.Path)
 		}
 		limit := fileLimit(ch.Path, typ)
-		st, err := s.c.put(ch.Data, limit, keepBytes(ch.Path, typ))
+		st, unpin, err := s.putPinned(ch.Data, limit, keepBytes(ch.Path, typ))
 		if errors.Is(err, errFileTooLarge) {
 			return staged{}, opErr(CodeTooLarge, "文件 %s 超过单文件上限 %d MiB。请拆小或压缩。", ch.Path, limit>>20)
 		}
 		if err != nil {
 			return staged{}, err
 		}
+		out.unpins = append(out.unpins, unpin)
 		if IsHTML(ch.Path) && !utf8.Valid(st.data) {
 			return staged{}, opErr(CodeInvalid, "文件 %s 不是合法的 UTF-8。HTML 文件必须用 UTF-8 编码。", ch.Path)
 		}
 		out.writes[ch.Path] = st
 	}
+	ok = true
 	return out, nil
 }
 
@@ -500,14 +519,13 @@ func (s *Service) create(ctx context.Context, p CreateParams, pre *staged) (Arti
 	}
 	var st staged
 	if pre != nil {
-		// 导入路径：调用方在流式落内容之前已经 holdContent，并持有到这里返回
+		// 导入路径：内容已由调用方落下并钉住，调用方在这里返回之后撤销
 		st = *pre
 	} else {
-		release := s.holdContent()
-		defer release()
 		if st, err = s.stage(p.Files, p.Type); err != nil {
 			return Artifact{}, err
 		}
+		defer st.release()
 	}
 	if s.afterStage != nil {
 		s.afterStage()
@@ -578,13 +596,15 @@ func (s *Service) Write(ctx context.Context, p WriteParams) (Artifact, error) {
 		}
 	}
 	typ := deref(cur.Type)
-	release := s.holdContent()
-	defer release()
 	var st staged
 	if p.officeCommit != nil {
+		// 编辑器保存：内容已由 WOPI 回调落下并钉住，回调在这里返回之后撤销
 		st = staged{writes: map[string]stored{TypeEntry(typ): *p.officeCommit}}
-	} else if st, err = s.stage(p.Files, typ); err != nil {
-		return Artifact{}, err
+	} else {
+		if st, err = s.stage(p.Files, typ); err != nil {
+			return Artifact{}, err
+		}
+		defer st.release()
 	}
 	if s.afterStage != nil {
 		s.afterStage()

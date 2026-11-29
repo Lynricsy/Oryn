@@ -395,8 +395,9 @@ func TestEraseGuardedAgainstUndelete(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// 旧孤儿内容被一次写入复用（put 已刷新 mtime、引用行还没提交）时，同时进行的内容清理不能把它删掉。
-// 时钟拨到未来，让刷新后的 mtime 仍早于 cutoff：只有「写入持读锁、清理逐个持写锁再查引用」能保住它。
+// 旧孤儿内容被一次写入复用（commit 已刷新 mtime、引用行还没提交）时，同时进行的内容清理不能把它删掉。
+// 时钟拨到未来，让刷新后的 mtime 仍早于 cutoff：只有「写入在读锁内钉住、清理逐个持写锁再查引用与钉住」能保住它。
+// 写入在引用行提交前不再持内容锁，所以清理能在这期间整轮跑完。
 func TestContentGCDoesNotRemoveReusedOrphan(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -411,19 +412,20 @@ func TestContentGCDoesNotRemoveReusedOrphan(t *testing.T) {
 	reached := make(chan struct{})
 	var once sync.Once
 	e.s.gcBeforeLock = func(string) { once.Do(func() { close(reached) }) }
-	gcDone := make(chan struct{})
 	e.s.afterStage = func() {
 		e.s.afterStage = nil
+		gcDone := make(chan struct{})
 		go func() {
 			defer close(gcDone)
 			e.s.Purge(ctx)
 		}()
 		<-reached // 清理已选中这个旧孤儿、正要拿写锁；此刻引用行还没提交
-		assert.False(t, e.s.contentMu.TryLock(), "writer must hold the content read lock across stage → commit")
+		<-gcDone  // 写入不持内容锁：清理不必等这次写入提交就能跑完
+		assert.Equal(t, 1, countContent(t, e.dir), "钉住的复用内容不被清理")
 	}
 	b, err := e.s.Create(ctx, CreateParams{Title: "y", Files: []FileChange{put("index.html", "reused-orphan")}})
 	require.NoError(t, err)
-	<-gcDone
+	assert.Empty(t, e.s.pins, "引用行提交后撤销钉住")
 	assert.Equal(t, "reused-orphan", readFile(t, e.s, b.ID, 1, "index.html"))
 	assert.Equal(t, 1, countContent(t, e.dir))
 }

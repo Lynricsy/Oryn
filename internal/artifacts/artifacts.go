@@ -279,8 +279,9 @@ type Service struct {
 	now   func() time.Time
 	locks keyLocks
 	lim   *limiter
-	// contentMu：写入方从落内容到提交引用行持读锁（holdContent），内容清理逐个候选持写锁，
-	// 防止清理删掉「刚被复用、引用行还没提交」的旧孤儿内容。
+	// contentMu：写入方只在「把临时文件放进内容路径 → 钉住」这一小段持读锁（commitPinned），之后靠钉住保到引用行
+	// 提交；内容清理逐个候选持写锁重查引用（含钉住），防止删掉「刚被复用、引用行还没提交」的旧孤儿内容。
+	// 读请求体、读 orb 文件、Office 转换这类慢 I/O 一律不持这把锁：清理一旦等写锁，后到的读锁都排在它后面。
 	contentMu sync.RWMutex
 	// pins 是暂时钉住、清理必须跳过的内容（sha256 → 钉住次数），见 pinContent。
 	pinMu sync.Mutex
@@ -317,16 +318,36 @@ type Service struct {
 	office officeSet
 }
 
-// holdContent 取内容存储的读锁并返回释放函数。凡是先把内容落进存储、再在事务里插引用行的写入路径，
-// 都必须从落内容之前一直持有到事务提交之后。
+// holdContent 取内容存储的读锁并返回释放函数。只用来罩住「放进内容路径 → 钉住」这类不做外部 I/O 的短操作。
 func (s *Service) holdContent() func() {
 	s.contentMu.RLock()
 	return s.contentMu.RUnlock
 }
 
+// putPinned 不持内容锁把 r 写进临时文件（慢客户端、慢上游只占临时盘与自己的 goroutine），再经 commitPinned 放进内容
+// 路径并钉住。返回的撤销函数须在引用行提交（或放弃写入）之后调用。超过 limit 返回 errFileTooLarge。
+func (s *Service) putPinned(r io.Reader, limit int64, keep bool) (stored, func(), error) {
+	sp, err := s.c.spool(r, limit, keep)
+	if err != nil {
+		return stored{}, nil, err
+	}
+	return s.commitPinned(sp)
+}
+
+// commitPinned 在内容读锁内把 spool 的临时文件放进内容路径并钉住，随即放开读锁。
+func (s *Service) commitPinned(sp spooled) (stored, func(), error) {
+	release := s.holdContent()
+	defer release()
+	f, err := s.c.commit(sp)
+	if err != nil {
+		return stored{}, nil, err
+	}
+	return f, s.pinContent(f.sha), nil
+}
+
 // pinContent 钉住内容 sha：在返回的撤销函数调用前，内容清理把它当作有引用。调用方必须在持内容读锁（holdContent）
 // 期间钉住：清理在写锁内查引用，读锁保证「落内容 → 钉住」之间不会被清理插进来。钉住之后就可以放开读锁去做慢操作
-// （例如 Office 转换），不必让清理等写锁、进而让排在它后面的所有写入一起等。
+// （例如 Office 转换、等引用行事务），不必让清理等写锁、进而让排在它后面的所有写入一起等。
 func (s *Service) pinContent(sha string) func() {
 	s.pinMu.Lock()
 	if s.pins == nil {
