@@ -89,6 +89,9 @@ func (p *prepareRun) fail(name, output, format string, args ...any) error {
 //  4. 把区间内提交信息里的字面量 `\n` 改写为真换行（只改信息）；5. 运行修复命令并把产生的改动并入 HEAD；
 //  6. 工作树干净；7. 区间内每个提交的作者等于 Identity；8. 检查命令；9. level=pr 时测试命令。
 //
+// 第 5 步后固定 HEAD 作为受检提交；结束时分支、HEAD 或工作树与之不符（检查期间被其他写者改动）即失败，
+// 只登记受检提交。
+//
 // SkipChecks 只跳过 5、8、9 的命令。任一步失败返回 OK=false 与 Failure，不给 SHA；
 // 参数无效或 ctx 结束时返回错误。
 func RunPrepare(ctx context.Context, req PrepareRequest) (PrepareResult, error) {
@@ -186,6 +189,13 @@ func (p *prepareRun) run() error {
 		p.pass("fix", out)
 	}
 
+	// 固定受检提交：其后的作者检查与检查 / 测试命令都针对它，结束时复查它未被共享工作目录里的其他写者改动。
+	pinned, err := p.git(nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return p.fail("head", pinned, "git rev-parse HEAD failed")
+	}
+	head := strings.TrimSpace(pinned)
+
 	// 6. 工作树干净（含未跟踪文件）。
 	status, err := p.git(nil, "status", "--porcelain")
 	if err != nil {
@@ -198,7 +208,7 @@ func (p *prepareRun) run() error {
 
 	// 7. 区间内每个提交的作者等于线程身份（第 4、5 步可能改写了提交，重新列）。
 	if id := p.req.Identity; id != nil {
-		out, err := p.git(nil, "log", "--format=%H%x00%an%x00%ae", rangeSpec)
+		out, err := p.git(nil, "log", "--format=%H%x00%an%x00%ae", "refs/remotes/origin/"+def+".."+head)
 		if err != nil {
 			return p.fail("author", out, "git log failed")
 		}
@@ -237,11 +247,20 @@ func (p *prepareRun) run() error {
 		}
 	}
 
-	head, err := p.git(nil, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		return p.fail("head", head, "git rev-parse HEAD failed")
+	// 只登记实际受检的提交：检查期间分支、HEAD 或工作树被改动时拒绝登记。
+	cur, err := p.git(nil, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil || strings.TrimSpace(cur) != branch {
+		return p.fail("head", cur, "branch changed while checks were running; rerun github_prepare")
 	}
-	p.res.SHA = strings.TrimSpace(head)
+	now, err := p.git(nil, "rev-parse", "--verify", "HEAD")
+	if err != nil || strings.TrimSpace(now) != head {
+		return p.fail("head", now, "HEAD changed while checks were running; rerun github_prepare")
+	}
+	status, err = p.git(nil, "status", "--porcelain")
+	if err != nil || strings.TrimSpace(status) != "" {
+		return p.fail("head", status, "working tree changed while checks were running; rerun github_prepare")
+	}
+	p.res.SHA = head
 	return nil
 }
 

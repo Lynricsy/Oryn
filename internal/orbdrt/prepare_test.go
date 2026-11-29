@@ -309,6 +309,60 @@ func TestPrepareSkipChecks(t *testing.T) {
 	assert.False(t, res.Skipped)
 }
 
+// 检查命令针对固定提交 A 运行期间，共享工作目录里的并发写者（终端、兄弟线程、并行工具调用）
+// 提交 B、改动工作树或切换分支：不得把此刻的 HEAD 登记为通过，而是在 head 步失败并提示重跑。
+func TestPrepareRejectsChangesDuringChecks(t *testing.T) {
+	cases := map[string]func(r *prepRepo){
+		// 提交 B：B 的内容会让检查失败，却从未被检查。
+		"commit": func(r *prepRepo) {
+			require.NoError(r.t, os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("bad\n"), 0o644))
+			r.git("commit", "-q", "-am", "feat: b (would fail check)")
+		},
+		// 只改工作树：检查读到的输入已不是受检提交。
+		"dirty": func(r *prepRepo) {
+			require.NoError(r.t, os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("bad\n"), 0o644))
+		},
+		// HEAD 不变但切到别的分支。
+		"branch": func(r *prepRepo) { r.git("checkout", "-q", "-b", "other") },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newPrepRepo(t)
+			require.NoError(t, os.WriteFile(filepath.Join(r.dir, "a.txt"), []byte("good\n"), 0o644))
+			r.git("add", "a.txt")
+			r.git("commit", "-q", "-m", "feat: a")
+
+			started := filepath.Join(r.root, "started")
+			release := filepath.Join(r.root, "release")
+			req := r.req(PrepareLevelPush)
+			// 检查命令：先读取 A 的内容判定，再在收尾阶段等待放行（模拟长检查 / 测试的后半段）。
+			req.Gates.CheckCmd = new("grep -qx good a.txt || exit 9; touch " + started +
+				"; while [ ! -f " + release + " ]; do sleep 0.02; done; exit 0")
+
+			done := make(chan PrepareResult, 1)
+			go func() {
+				res, err := RunPrepare(context.Background(), req)
+				assert.NoError(t, err)
+				done <- res
+			}()
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				if _, err := os.Stat(started); err == nil {
+					break
+				}
+				require.True(t, time.Now().Before(deadline), "check command never started")
+				time.Sleep(10 * time.Millisecond)
+			}
+			mutate(r)
+			require.NoError(t, os.WriteFile(release, nil, 0o644))
+
+			res := <-done
+			failedAt(t, res, "head")
+			assert.Contains(t, res.Failure, "rerun github_prepare")
+		})
+	}
+}
+
 func TestPrepareInvalidRequest(t *testing.T) {
 	_, err := RunPrepare(context.Background(), PrepareRequest{Dir: t.TempDir(), Level: "merge"})
 	require.Error(t, err)
