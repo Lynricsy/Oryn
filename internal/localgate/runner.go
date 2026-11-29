@@ -143,7 +143,7 @@ func (r *Runner) Run(ctx context.Context, command, label string, timeout time.Du
 	if err != nil {
 		return "", "", 0, fmt.Errorf("work dir: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer removeWorkDir(dir)
 	uid, gid, err := r.prepare(ctx, dir)
 	if err != nil {
 		return "", "", 0, err
@@ -154,6 +154,21 @@ func (r *Runner) Run(ctx context.Context, command, label string, timeout time.Du
 	stdout, stderr = out.String(), errOut.String()
 	slog.Info("localgate: 闸门执行完毕", "label", label, "exit", code, "err", err, "ms", time.Since(start).Milliseconds())
 	return stdout, stderr, code, err
+}
+
+// removeWorkDir 回收一次性工作目录。非 root 部署时子进程与 orynd 同 uid，可以把自己建的目录改成只读（chmod 不受
+// 沙箱限制，go 的模块缓存也天生只读），没有 DAC 豁免的父进程就删不掉其中的条目：先把树里的每个实际目录（WalkDir 用
+// Lstat，不跟随符号链接）补上 u+rwx，再整棵删除。调用时子进程所在的 PID 命名空间已整体退出，没有并发改写。
+func removeWorkDir(dir string) {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	if err := os.RemoveAll(dir); err != nil {
+		slog.Warn("localgate: 回收工作目录失败", "dir", dir, "err", err)
+	}
 }
 
 // prepare 在 dir 下建 gates/（数据目录 gates/ 的副本，工作目录）与 tmp/，并返回子进程降权到的 uid / gid：

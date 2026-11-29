@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -180,4 +181,51 @@ func TestUnavailableWithoutTCPRules(t *testing.T) {
 	_, _, _, err := run(r, "touch "+marker, 10*time.Second)
 	require.Error(t, err)
 	assert.NoFileExists(t, marker)
+}
+
+// CH1-02：非 root 部署（父子同 uid，父进程没有 DAC 豁免）下，闸门把自己建的子目录置为只读后正常退出；
+// 每次 Run 返回后一次性工作目录都要被回收，不能逐次残留。root 下以 nobody 重跑本测试来复现。
+func TestRunRemovesReadOnlyWorkDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		rerunAsNobody(t)
+		return
+	}
+	tmp := t.TempDir()
+	t.Cleanup(func() { _ = exec.Command("chmod", "-R", "u+rwx", tmp).Run() }) // 先于 TempDir 的清理执行
+	r := newRunner(t, Config{GatesDir: t.TempDir(), TmpDir: tmp})
+	cmd := `mkdir -p "$HOME/ro/sub" && echo data > "$HOME/ro/sub/f" && chmod 0555 "$HOME/ro/sub" && chmod 0 "$HOME/ro" && echo ok`
+	for i := range 2 {
+		stdout, stderr, code, err := run(r, cmd, 30*time.Second)
+		require.NoError(t, err, "stderr: %s", stderr)
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Equal(t, "ok\n", stdout)
+		ents, err := os.ReadDir(tmp)
+		require.NoError(t, err)
+		assert.Empty(t, ents, "第 %d 次 Run 返回后一次性工作目录应被回收", i+1)
+	}
+}
+
+// rerunAsNobody 把测试二进制复制到 nobody 可执行的位置，以 nobody 只跑当前测试；子进程跳过则本测试也跳过。
+func rerunAsNobody(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	dir, err := os.MkdirTemp("", "oryn-localgate-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	require.NoError(t, os.Chmod(dir, 0o755))
+	data, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "localgate.test")
+	require.NoError(t, os.WriteFile(bin, data, 0o755))
+	cmd := exec.Command(bin, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "TMPDIR=/tmp", "HOME="+dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "以 nobody 运行：\n%s", out)
+	if bytes.Contains(out, []byte("--- SKIP")) {
+		t.Skipf("以 nobody 运行时跳过：\n%s", out)
+	}
+	require.Contains(t, string(out), "--- PASS: "+t.Name())
 }
