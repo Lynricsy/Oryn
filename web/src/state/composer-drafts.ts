@@ -6,6 +6,7 @@
 
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import type { AttachmentItem } from "../components/composer/attachments";
 import type { ArtifactSelectionRef } from "../lib/artifacts/prompt";
 import type { Attachment } from "../lib/attachments";
 import type { ImageContent } from "../omp/types";
@@ -163,12 +164,14 @@ export interface RestoredAttachment {
 }
 
 /**
- * 输入区附件列表的恢复操作：`add` 加入一次回退带回的附件（以 `tag` 标记这一批）；`drop` 撤销那次回退时去掉这一批。
- * 附件列表在输入区组件里，挂上后按顺序取走。
+ * 输入区附件列表的恢复操作：`add` 加入一次回退带回的附件（以 `tag` 标记这一批）；`drop` 撤销那次回退时去掉这一批；
+ * `unsent` 放回发送失败的那批条目（原样、按 key 去重，仍属本草稿）。失败回执可能在输入区卸载（切线程、跨断点）后才到，
+ * 所以经这里交给当前或下一次挂上的输入区。附件列表在输入区组件里，挂上后按顺序取走。
  */
 export type ComposerRestoreOp =
 	| { kind: "add"; tag: string; items: RestoredAttachment[] }
-	| { kind: "drop"; tag: string };
+	| { kind: "drop"; tag: string }
+	| { kind: "unsent"; items: readonly AttachmentItem[] };
 
 const pendingRestores = createStore<Record<string, ComposerRestoreOp[]>>(
 	() => ({}),

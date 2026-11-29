@@ -736,6 +736,98 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 	});
 });
 
+describe("发送失败回执在切走之后到达：切回时附件随草稿放回（WC1-04）", () => {
+	const pdf: Attachment = {
+		id: "att_1",
+		name: "A.pdf",
+		mime: "application/pdf",
+		size: 1,
+		sha256: "0".repeat(64),
+		createdAt: 1,
+	};
+	let reject: (e: unknown) => void = () => undefined;
+
+	beforeEach(() => {
+		cmd.mockReset();
+		upload.mockReset();
+		resetThreadStores();
+		resetComposerDrafts();
+		pendingPromptStore.setState({ prompts: {} });
+		getThreadStore(B).setState({ agentStatus: "ready" });
+		upload.mockResolvedValue(pdf);
+		// 只挂起并记下发消息的命令（prompt / follow_up）；其它命令不应答
+		cmd.mockImplementation(
+			(_tid: string, f: { type: string }) =>
+				new Promise((_, r) => {
+					if (f.type === "prompt" || f.type === "follow_up") reject = r;
+				}),
+		);
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	/** 与 ThreadPage 一样按线程 key 重挂输入区；在 A 里加上附件、写好正文并发送，然后切去 B。 */
+	async function sendThenLeave(message: string) {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const tree = (tid: string) => (
+			<QueryClientProvider client={client}>
+				<MemoryRouter>
+					<Composer key={`composer:${tid}`} threadId={tid} />
+				</MemoryRouter>
+			</QueryClientProvider>
+		);
+		const r = render(tree(A));
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: {
+					files: [new File(["x"], "A.pdf", { type: "application/pdf" })],
+				},
+			});
+		});
+		type(message);
+		act(() => enter());
+		expect(box().value).toBe("");
+		r.rerender(tree(B));
+		return () => r.rerender(tree(A));
+	}
+
+	it("「发送中」气泡路径：A 的 agent 启动中，失败后切回 A，正文、错误与附件都在", async () => {
+		getThreadStore(A).setState({ agentStatus: "starting", lastSeq: 2 });
+		const back = await sendThenLeave("看看这个文件");
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: "看看这个文件", orynAttachments: ["att_1"] },
+		]);
+		await act(async () => reject(new Error("orb 唤醒失败")));
+		back();
+		expect(box().value).toBe("看看这个文件");
+		expect(screen.getByRole("alert")).toHaveTextContent("orb 唤醒失败");
+		expect(screen.getByText("A.pdf")).toBeInTheDocument();
+		// 放回的仍是本草稿的附件：移除时照常删除上传
+		del.mockClear();
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("attachments.remove", { name: "A.pdf" }),
+			}),
+		);
+		expect(del).toHaveBeenCalledWith("att_1");
+	});
+
+	it("排队路径：-> 排队失败后切回 A，正文与附件都在", async () => {
+		getThreadStore(A).setState({ agentStatus: "ready" });
+		const back = await sendThenLeave("-> 排队看文件");
+		expect(framesOf("follow_up")).toMatchObject([
+			{ message: "排队看文件", orynAttachments: ["att_1"] },
+		]);
+		await act(async () => reject(new Error("排队被拒")));
+		back();
+		expect(box().value).toBe("-> 排队看文件");
+		expect(screen.getByText("A.pdf")).toBeInTheDocument();
+	});
+});
+
 describe("中文输入法（IME）回车确认英文不误发送", () => {
 	beforeEach(() => {
 		cmd.mockReset();

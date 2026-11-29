@@ -413,11 +413,19 @@ export function useAttachments({
 	/**
 	 * 回退带回的附件：`add` 以完成条目加入（复用旧附件 id，不重传；有内联副本的图片照旧随 `images` 发送）；
 	 * 线程附件在助手文件库模式下不能发送，同 `addUploaded` 标为错误。`drop`（撤销那次回退）去掉这一批，不删除上传。
+	 * `unsent`：发送失败时放回先前清掉的条目（清空时没有删除上传），同 key 的不重复加入。
 	 */
 	const applyRestore = useCallback(
 		(op: ComposerRestoreOp) => {
 			if (op.kind === "drop") {
 				commit((prev) => prev.filter((i) => i.restoredTag !== op.tag));
+				return;
+			}
+			if (op.kind === "unsent") {
+				commit((prev) => [
+					...op.items.filter((i) => !prev.some((p) => p.key === i.key)),
+					...prev,
+				]);
 				return;
 			}
 			setError(null);
@@ -491,18 +499,6 @@ export function useAttachments({
 		setError(null);
 	}, [commit]);
 
-	/** 发送失败时放回先前清掉的条目（清空时没有删除上传）；输入区已卸载则作罢，同 key 的不重复加入。 */
-	const restore = useCallback(
-		(list: readonly AttachmentItem[]) => {
-			if (disposed.current || list.length === 0) return;
-			commit((prev) => [
-				...list.filter((i) => !prev.some((p) => p.key === i.key)),
-				...prev,
-			]);
-		},
-		[commit],
-	);
-
 	const sendable = items.filter((i) => i.status === "done");
 	const contents: ImageContent[] = sendable.flatMap((i) =>
 		i.image
@@ -534,7 +530,6 @@ export function useAttachments({
 		remove,
 		detach,
 		clear,
-		restore,
 	};
 }
 

@@ -53,6 +53,7 @@ import {
 import {
 	claimComposer,
 	composerMounted,
+	enqueueComposerRestore,
 	getComposerDraft,
 	type InFlightDraft,
 	isInFlightDraft,
@@ -389,7 +390,10 @@ export const Composer = memo(function Composer({
 		else att.remove(key);
 	};
 
-	/** 发送失败：把发出的那份草稿放回输入区（等待期间又写了新草稿的接在后面），引用、选中的元素、附件空着才放回。 */
+	/**
+	 * 发送失败：把发出的那份草稿放回输入区（等待期间又写了新草稿的接在后面），引用、选中的元素、附件空着才放回。
+	 * 附件经线程级恢复队列交还：回执可能在本输入区卸载（切线程、跨断点）后才到，由下一次挂上的输入区接管。
+	 */
 	const restoreDraft = (sent: typeof draftRef.current) => {
 		const now = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
@@ -397,7 +401,8 @@ export const Composer = memo(function Composer({
 			quote: now.quote ?? sent.quote,
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,
 		});
-		att.restore(sent.items);
+		if (sent.items.length > 0)
+			enqueueComposerRestore(threadId, { kind: "unsent", items: sent.items });
 	};
 
 	/** 命令没有带走附件：只清掉命令文本，附件留在输入区。 */
