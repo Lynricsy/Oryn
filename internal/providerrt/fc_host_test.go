@@ -1,6 +1,7 @@
 package providerrt
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestFCOSHostDisks(t *testing.T) {
 	assert.Contains(t, string(out), "Filesystem volume name:   oryn-data")
 
 	cp := filepath.Join(dir, "copy.ext4")
-	n, err := h.CopySparse(disk, cp, uid)
+	n, err := h.CopySparse(context.Background(), disk, cp, uid)
 	require.NoError(t, err)
 	assert.Positive(t, n)
 	assert.Less(t, n, int64(1)<<30)

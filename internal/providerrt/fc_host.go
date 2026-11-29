@@ -282,9 +282,8 @@ func (h *osHost) MakeDisk(path string, gb int, uid int) error {
 }
 
 // CopySparse 实现 fcHost：cp --sparse=always --reflink=auto，返回 dst 实际占用的字节数（st_blocks × 512）。
-func (h *osHost) CopySparse(src, dst string, uid int) (int64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
+// 跟随任务 ctx（不另设更长的时限）：任务超时即杀 cp，残留的 dst 由调用方删除。
+func (h *osHost) CopySparse(ctx context.Context, src, dst string, uid int) (int64, error) {
 	if err := run(ctx, "cp", "--sparse=always", "--reflink=auto", src, dst); err != nil {
 		return 0, err
 	}

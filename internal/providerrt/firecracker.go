@@ -198,7 +198,7 @@ func (d *FirecrackerDriver) spawn(ctx context.Context, j Job, out io.Writer) (*a
 		return nil, err
 	}
 	if !exists {
-		if vm, err = d.create(j, out); err != nil {
+		if vm, err = d.create(ctx, j, out); err != nil {
 			return nil, err
 		}
 	} else {
@@ -242,7 +242,7 @@ func (d *FirecrackerDriver) spawn(ctx context.Context, j Job, out io.Writer) (*a
 
 // create 新建 VM 的元数据与可写盘：分配槽位，有快照则稀疏复制快照盘（基础盘取快照的），否则建空盘（基础盘取当前 rootfs）。
 // 快照不存在（或其基础盘已不在）：snapshotOptional 时退回空盘，否则报错。meta.json 最后写入，它在即 VM 在。
-func (d *FirecrackerDriver) create(j Job, out io.Writer) (vmMeta, error) {
+func (d *FirecrackerDriver) create(ctx context.Context, j Job, out io.Writer) (vmMeta, error) {
 	p := j.Spawn
 	if p.Sandbox != nil && !d.Cfg.Sandbox.Enabled {
 		return vmMeta{}, errors.New("firecracker: sandbox is not enabled on this provider")
@@ -308,7 +308,8 @@ func (d *FirecrackerDriver) create(j Job, out io.Writer) (vmMeta, error) {
 	tmp := disk + ".tmp"
 	_ = os.Remove(tmp)
 	if snap != "" {
-		if _, err := d.host.CopySparse(d.paths.snapDisk(snap), tmp, vm.UID); err != nil {
+		if _, err := d.host.CopySparse(ctx, d.paths.snapDisk(snap), tmp, vm.UID); err != nil {
+			_ = os.Remove(tmp)
 			return vmMeta{}, err
 		}
 	} else if err := d.host.MakeDisk(tmp, d.Cfg.DiskGB, vm.UID); err != nil {
@@ -645,7 +646,7 @@ func (d *FirecrackerDriver) snapshot(ctx context.Context, j Job, out io.Writer) 
 	if state == fcStateRunning {
 		bytes, err = d.copyRunning(ctx, j.OrbID, tmp)
 	} else {
-		bytes, err = d.host.CopySparse(d.paths.vmDisk(j.OrbID), tmp, 0)
+		bytes, err = d.host.CopySparse(ctx, d.paths.vmDisk(j.OrbID), tmp, 0)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -677,7 +678,7 @@ func (d *FirecrackerDriver) copyRunning(ctx context.Context, orbID, dst string) 
 	if err := d.api.SetState(ctx, orbID, "Paused"); err != nil {
 		return 0, errors.Join(err, thaw())
 	}
-	n, err := d.host.CopySparse(d.paths.vmDisk(orbID), dst, 0)
+	n, err := d.host.CopySparse(ctx, d.paths.vmDisk(orbID), dst, 0)
 	if terr := thaw(); terr != nil {
 		return 0, errors.Join(err, terr)
 	}

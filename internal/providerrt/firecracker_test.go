@@ -161,7 +161,7 @@ func (f *fakeFC) MakeDisk(path string, gb int, uid int) error {
 	return os.WriteFile(path, []byte("empty"), 0o600)
 }
 
-func (f *fakeFC) CopySparse(src, dst string, uid int) (int64, error) {
+func (f *fakeFC) CopySparse(_ context.Context, src, dst string, uid int) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log("CopySparse %s %s %d", filepath.Base(src), filepath.Base(dst), uid)
@@ -453,7 +453,7 @@ func TestFCAdoptRunningWithoutStart(t *testing.T) {
 	ca := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 	j := fcSpawn(orbA, func(p *apigen.JobSpawnParams) { p.OrbCaPem = &ca })
 	// 第一个 provider 走完启动一段里 guest start 之前的部分（create → launch → InstanceStart），随即退出。
-	vm, err := c.d.create(j, c.out)
+	vm, err := c.d.create(context.Background(), j, c.out)
 	require.NoError(t, err)
 	require.NoError(t, c.d.launch(ctx, vm))
 	require.NoError(t, c.d.api.Boot(ctx, vm))

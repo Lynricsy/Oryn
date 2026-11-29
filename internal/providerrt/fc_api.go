@@ -33,8 +33,9 @@ type fcHost interface {
 	LinkListen(vm vmMeta) (net.Listener, error)
 	// MakeDisk 在 path 建 gb GiB 的稀疏 ext4 空盘，属主为 uid。
 	MakeDisk(path string, gb int, uid int) error
-	// CopySparse 稀疏复制 src → dst（属主为 uid），返回 dst 实际占用的字节数。
-	CopySparse(src, dst string, uid int) (bytes int64, err error)
+	// CopySparse 稀疏复制 src → dst（属主为 uid），返回 dst 实际占用的字节数。ctx 结束即终止复制：
+	// 复制不得超出任务时限，否则租约到期重排后旧复制仍在写盘，与重领的尝试叠加 I/O。
+	CopySparse(ctx context.Context, src, dst string, uid int) (bytes int64, err error)
 }
 
 // fcAPI 是 jail 里 api.sock 上的 Firecracker HTTP API。
