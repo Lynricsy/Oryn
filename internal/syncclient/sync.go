@@ -3,6 +3,8 @@
 //
 // 安全原则：任何可能丢失本地数据的路径一律拒绝并报错，而不是尽力而为——
 //   - 每次覆盖工作区之前（下载与导入对象之后）都按「开始时 / 上一轮应用后」记录的基线复核 HEAD、暂存区与工作区；
+//   - 写工作区只碰新旧两棵树之间不同的路径：每个要改写或删除的路径落位前按内容比对仍等于旧树，要新写的路径上
+//     不得有任何本地文件，否则整体拒绝、一个文件都不写；不在旧树里的本地文件（复核之后新建的）一律不碰；
 //   - 本地被忽略的文件与要写入的树有路径冲突（同名、或文件 / 目录互相占位）时拒绝，checkout / merge 另加
 //     `--no-overwrite-ignore` 作第二道保护（`git restore` 与 `checkout -f` 没有这道保护，只能靠前者）；
 //   - 镜像写出、但在本地被忽略的文件（git status 看不见）记入状态文件，内容纳入改动检查，还原时删除；
@@ -101,6 +103,8 @@ const (
 var (
 	fullShaRe  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	bundleIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	// refusedRe 匹配 `read-tree -m -u` 因本地改动 / 本地文件挡路而整体拒绝时的报错（LC_ALL=C），捕获路径。
+	refusedRe = regexp.MustCompile(`(?:Entry|Updating|Untracked working tree file) '(.+?)' (?:not uptodate|would )`)
 )
 
 // state 是 <git-dir>/oryn-sync.json：镜像开始前的位置（Restore 的目标）与本地基线（改动检查的依据）。
@@ -631,6 +635,33 @@ func (g *repo) removeOwned(paths []string) error {
 	return nil
 }
 
+// transition 把工作区从 from 树切到 to 树，不动 HEAD 与真实 index：临时 index 读入 from 并按工作区刷新，再做两树合并
+// `read-tree -m -u from to`。只碰两树之间不同的路径——要改写或删除的路径由 git 落位前按内容比对仍等于 from，要新写的
+// 路径上不得有任何本地文件（含被忽略的）；任一不满足时整体拒绝、一个文件都不写，返回 ErrLocalEdits。
+// 不在 from 里的本地文件（复核之后新建的）一律不碰。
+func (g *repo) transition(from, to string) error {
+	idx := g.path(indexName)
+	defer os.Remove(idx)
+	env := []string{"GIT_INDEX_FILE=" + idx}
+	// -q：内容与 from 不同的条目不报错，保持「未刷新」，下面的合并按未更新拒绝
+	for _, args := range [][]string{{"read-tree", from}, {"update-index", "-q", "--refresh"}} {
+		if _, err := g.git(env, args...); err != nil {
+			return err
+		}
+	}
+	if _, err := g.git(env, "read-tree", "-m", "-u", from, to); err != nil {
+		var paths []string
+		for _, m := range refusedRe.FindAllStringSubmatch(err.Error(), -1) {
+			paths = append(paths, m[1])
+		}
+		if len(paths) == 0 {
+			return err
+		}
+		return fmt.Errorf("%w：%s", ErrLocalEdits, listPaths("复核之后本地文件又被改动或新建", paths))
+	}
+	return nil
+}
+
 func (g *repo) writeState(s *state) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -802,10 +833,7 @@ func (m *mirror) round(ctx context.Context, st apigen.OrbSyncState) error {
 		return err
 	}
 	if err := g.verify(s); err != nil {
-		if !s.Applied {
-			return fmt.Errorf("%w\n未应用任何内容，本地文件保持原样", err)
-		}
-		return fmt.Errorf("%w\n已停止，本地文件未被覆盖；保存好需要的改动后运行 `oryn sync --restore --discard` 还原（会丢弃这些改动）", err)
+		return stopped(s, err)
 	}
 	if err := g.checkIgnored(s.Owned, st.Snapshot); err != nil {
 		return err
@@ -815,8 +843,20 @@ func (m *mirror) round(ctx context.Context, st apigen.OrbSyncState) error {
 		s.Pending = ""
 		return err
 	}
-	if err := g.mirrorApply(s.Owned, st); err != nil {
-		return err
+	from := s.Head
+	if s.Applied {
+		from = s.Snapshot
+	}
+	if err := g.mirrorApply(from, st); err != nil {
+		if !errors.Is(err, ErrLocalEdits) {
+			return err
+		}
+		// 整体拒绝，一个文件都没写：撤掉半应用标记
+		s.Pending = ""
+		if werr := g.writeState(s); werr != nil {
+			return werr
+		}
+		return stopped(s, err)
 	}
 	owned, err := g.ownedIn(st.Snapshot)
 	if err != nil {
@@ -834,17 +874,23 @@ func (m *mirror) round(ctx context.Context, st apigen.OrbSyncState) error {
 	return nil
 }
 
-// mirrorApply：删掉上一轮写出的被忽略文件 → 清掉未跟踪文件并把已跟踪文件退回 HEAD（已复核，都是上一轮镜像的内容）→
-// 非强制游离检出快照（--no-overwrite-ignore）→ index 退回 orb 的 HEAD。
+// stopped 给「本地有改动、已停止」的错误补上处置提示。
+func stopped(s *state, err error) error {
+	if !s.Applied {
+		return fmt.Errorf("%w\n未应用任何内容，本地文件保持原样", err)
+	}
+	return fmt.Errorf("%w\n已停止，本地文件未被覆盖；保存好需要的改动后运行 `oryn sync --restore --discard` 还原（会丢弃这些改动）", err)
+}
+
+// mirrorApply：工作区从 from（上一轮的快照，首轮为原提交）逐路径切到快照（见 transition）→ HEAD 游离到 orb 的 HEAD →
+// index 退回 orb 的 HEAD（mixed reset 不动工作区）。
 // 结果：HEAD = orb 的提交，未提交改动为未暂存、新文件为未跟踪。
-func (g *repo) mirrorApply(owned []string, st apigen.OrbSyncState) error {
-	if err := g.removeOwned(owned); err != nil {
+func (g *repo) mirrorApply(from string, st apigen.OrbSyncState) error {
+	if err := g.transition(from, st.Snapshot); err != nil {
 		return err
 	}
 	for _, args := range [][]string{
-		{"clean", "-fdq"},
-		{"reset", "-q", "--hard"},
-		{"checkout", "-q", "--no-overwrite-ignore", "--detach", st.Snapshot},
+		{"update-ref", "--no-deref", "HEAD", st.Head},
 		{"reset", "-q", st.Head},
 	} {
 		if _, err := g.git(nil, args...); err != nil {
@@ -874,7 +920,8 @@ func (g *repo) logApplied(o Options, st apigen.OrbSyncState, origSha string) {
 
 // Restore 按状态文件把检出还原到镜像开始前的分支与提交，并删除 refs/oryn/sync/<key>/* 与状态文件。
 // 本地从未被镜像改动时只删除状态；否则先按基线复核，有本地改动时返回 ErrLocalEdits 并保留状态与文件，
-// 除非 o.Discard。本地被忽略的文件与原提交冲突时总是拒绝。
+// 除非 o.Discard。默认还原只逐路径改动最近一次快照与目标之间不同的路径（见 transition），复核之后才出现的改动
+// 同样拒绝、新建的文件保留。本地被忽略的文件与原提交冲突时总是拒绝。
 func Restore(dir string, o RestoreOptions) error {
 	g, err := openRepo(dir)
 	if err != nil {
@@ -913,22 +960,48 @@ func Restore(dir string, o RestoreOptions) error {
 			return fmt.Errorf("%w%s", err, discardHint)
 		}
 	}
-	target, checkout := s.OrigSha, []string{"checkout", "-q", "--no-overwrite-ignore", "--detach", s.OrigSha}
-	if br, ok := strings.CutPrefix(s.OrigRef, "refs/heads/"); ok {
+	target, br := s.OrigSha, ""
+	if b, ok := strings.CutPrefix(s.OrigRef, "refs/heads/"); ok {
 		tip, err := g.git(nil, "rev-parse", "--verify", "--quiet", s.OrigRef+"^{commit}")
 		if err != nil {
-			return fmt.Errorf("原分支 %s 已不存在，无法还原", br)
+			return fmt.Errorf("原分支 %s 已不存在，无法还原", b)
 		}
-		target, checkout = tip, []string{"checkout", "-q", "--no-overwrite-ignore", br, "--"}
+		target, br = tip, b
 	}
-	// 先查冲突再删镜像文件：拒绝时本地保持原样，复核仍能通过
+	// 先查冲突再动工作区：拒绝时本地保持原样，复核仍能通过
 	if err := g.checkIgnored(owned, target); err != nil {
 		return err
 	}
-	if err := g.removeOwned(owned); err != nil {
+	if o.Discard {
+		checkout := []string{"checkout", "-q", "--no-overwrite-ignore", "--detach", s.OrigSha}
+		if br != "" {
+			checkout = []string{"checkout", "-q", "--no-overwrite-ignore", br, "--"}
+		}
+		if err := g.removeOwned(owned); err != nil {
+			return err
+		}
+		for _, args := range [][]string{{"clean", "-fdq"}, {"reset", "-q", "--hard"}, checkout} {
+			if _, err := g.git(nil, args...); err != nil {
+				return err
+			}
+		}
+		return g.dropState(key)
+	}
+	if br != "" && g.occupied(br) {
+		return fmt.Errorf("原分支 %s 已被另一个 worktree 检出，无法还原；先在那边切走再重试", br)
+	}
+	// 工作区里镜像写出的内容（含被忽略的镜像文件）都登记在最近一次快照里
+	if err := g.transition(s.Snapshot, target); err != nil {
+		if errors.Is(err, ErrLocalEdits) {
+			return fmt.Errorf("%w%s", err, discardHint)
+		}
 		return err
 	}
-	for _, args := range [][]string{{"clean", "-fdq"}, {"reset", "-q", "--hard"}, checkout} {
+	head := []string{"update-ref", "--no-deref", "HEAD", s.OrigSha}
+	if br != "" {
+		head = []string{"symbolic-ref", "HEAD", s.OrigRef}
+	}
+	for _, args := range [][]string{head, {"reset", "-q"}} {
 		if _, err := g.git(nil, args...); err != nil {
 			return err
 		}

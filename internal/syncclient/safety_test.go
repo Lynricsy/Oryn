@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -284,6 +285,141 @@ func TestRestoreRefusesIgnoredConflict(t *testing.T) {
 	require.ErrorIs(t, Restore(f.local, RestoreOptions{Discard: true}), ErrIgnoredConflict, "--discard 也不覆盖被忽略的文件")
 	assert.Equal(t, "MINE\n", read(t, filepath.Join(f.local, "del.txt")))
 	assert.FileExists(t, filepath.Join(f.local, ".git", stateName))
+}
+
+// scanHook 在 PATH 前插一个 git 包装：arm(p) 之后，第一次 `ls-files … --ignored`（checkIgnored 的全树扫描，位于复核之后、
+// 写工作区之前）先把 "saved during scan\n" 写进 p，模拟「复核通过后编辑器保存了文件」，再交给真 git。
+func scanHook(t *testing.T) (arm func(p string)) {
+	t.Helper()
+	gitBin, err := exec.LookPath("git")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	armFile := filepath.Join(dir, "arm")
+	script := `#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = "--ignored" ] && [ -f "` + armFile + `" ]; then
+    drop=$(cat "` + armFile + `"); rm -f "` + armFile + `"
+    printf 'saved during scan\n' > "$drop"
+  fi
+done
+exec "` + gitBin + `" "$@"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() { assert.NoFileExists(t, armFile, "钩子未触发") })
+	return func(p string) {
+		require.NoFileExists(t, armFile, "上一次的钩子未触发")
+		require.NoError(t, os.WriteFile(armFile, []byte(p), 0o600))
+	}
+}
+
+// CL1-01：镜像轮次复核通过后、写工作区前保存的新文件（不在基线里）必须保留，之后的轮次与还原也不得删除。
+func TestMirrorRoundKeepsFileSavedAfterVerify(t *testing.T) {
+	f := newFixture(t)
+	arm := scanHook(t)
+	m := startMirror(t, f)
+	_, err, finished := m.step()
+	require.False(t, finished, "%v", err)
+
+	drop := filepath.Join(f.local, "notes-saved-mid-round.txt")
+	write(t, filepath.Join(f.orb, "a.txt"), "orb round 2\n")
+	arm(drop)
+	_, err, finished = m.step()
+	if finished {
+		require.ErrorIs(t, err, ErrLocalEdits)
+	}
+	require.FileExists(t, drop, "复核之后保存的新文件被删除（finished=%v err=%v）", finished, err)
+	assert.Equal(t, "saved during scan\n", read(t, drop))
+	if finished {
+		return
+	}
+	assert.Equal(t, "orb round 2\n", read(t, filepath.Join(f.local, "a.txt")), "快照照常应用")
+
+	// 再来一轮：上一轮窗口里保存的文件不得在这一轮被当作镜像文件删除
+	write(t, filepath.Join(f.orb, "a.txt"), "orb round 3\n")
+	_, err, finished = m.step()
+	if finished {
+		require.ErrorIs(t, err, ErrLocalEdits)
+	}
+	require.FileExists(t, drop, "下一轮删除了窗口里保存的文件（finished=%v err=%v）", finished, err)
+	if finished {
+		return
+	}
+
+	m.cancel()
+	if err := <-m.done; err != nil {
+		require.ErrorIs(t, err, ErrLocalEdits)
+	}
+	require.FileExists(t, drop, "还原删除了窗口里保存的文件")
+	assert.Equal(t, "saved during scan\n", read(t, drop))
+}
+
+// CL1-01：镜像轮次复核通过后、写工作区前改了要被覆盖的已登记路径 → 停止并返回 ErrLocalEdits，改动逐字保留。
+func TestMirrorRoundRefusesEditSavedAfterVerify(t *testing.T) {
+	f := newFixture(t)
+	arm := scanHook(t)
+	m := startMirror(t, f)
+	_, err, finished := m.step()
+	require.False(t, finished, "%v", err)
+
+	a := filepath.Join(f.local, "a.txt")
+	write(t, filepath.Join(f.orb, "a.txt"), "orb round 2\n")
+	write(t, filepath.Join(f.orb, "late.txt"), "late\n")
+	arm(a)
+	_, err, finished = m.step()
+	require.True(t, finished, "本地改动被覆盖且本轮未报错")
+	require.ErrorIs(t, err, ErrLocalEdits)
+	assert.Contains(t, err.Error(), "a.txt")
+	assert.Equal(t, "saved during scan\n", read(t, a), "复核之后的本地改动被覆盖")
+	assert.NoFileExists(t, filepath.Join(f.local, "late.txt"), "拒绝时其它路径也不动")
+	assert.Empty(t, f.readState(t).Pending, "什么都没写，不留半应用标记")
+
+	require.ErrorIs(t, Restore(f.local, RestoreOptions{}), ErrLocalEdits)
+	assert.Equal(t, "saved during scan\n", read(t, a))
+}
+
+// CL1-01：默认（非 --discard）还原复核通过后保存的新文件（不在基线里）必须保留。
+func TestRestoreKeepsFileSavedAfterVerify(t *testing.T) {
+	f := newFixture(t)
+	arm := scanHook(t)
+	m := startMirror(t, f)
+	_, err, finished := m.step()
+	require.False(t, finished, "%v", err)
+
+	drop := filepath.Join(f.local, "notes-saved-mid-restore.txt")
+	arm(drop)
+	m.cancel()
+	if err := <-m.done; err != nil {
+		require.ErrorIs(t, err, ErrLocalEdits)
+	} else {
+		assert.Equal(t, "main", gitT(t, f.local, "symbolic-ref", "--short", "HEAD"))
+		assert.Equal(t, f.base, gitT(t, f.local, "rev-parse", "HEAD"))
+		assert.Equal(t, "orig\n", read(t, filepath.Join(f.local, "a.txt")))
+		assert.NoFileExists(t, filepath.Join(f.local, "new.txt"))
+		assert.Empty(t, syncRefs(t, f.local))
+		assert.NoFileExists(t, filepath.Join(f.local, ".git", stateName))
+	}
+	require.FileExists(t, drop, "还原删除了复核之后保存的新文件")
+	assert.Equal(t, "saved during scan\n", read(t, drop))
+}
+
+// CL1-01：默认还原复核通过后改了要被还原的已登记路径 → 返回 ErrLocalEdits，改动逐字保留，状态保留。
+func TestRestoreRefusesEditSavedAfterVerify(t *testing.T) {
+	f := newFixture(t)
+	arm := scanHook(t)
+	m := startMirror(t, f)
+	_, err, finished := m.step()
+	require.False(t, finished, "%v", err)
+
+	a := filepath.Join(f.local, "a.txt")
+	arm(a)
+	m.cancel()
+	err = <-m.done
+	require.ErrorIs(t, err, ErrLocalEdits, "本地改动被还原覆盖且未报错")
+	assert.Contains(t, err.Error(), "a.txt")
+	assert.Equal(t, "saved during scan\n", read(t, a), "复核之后的本地改动被还原覆盖")
+	assert.Equal(t, "n1\n", read(t, filepath.Join(f.local, "new.txt")), "拒绝时其它路径也不动")
+	assert.FileExists(t, filepath.Join(f.local, ".git", stateName), "状态保留")
 }
 
 // F8：orb 返回的状态形态不合法 → 在下载与改动本地之前拒绝。
