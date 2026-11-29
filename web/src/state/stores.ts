@@ -196,31 +196,113 @@ export function reduceThread(
 	}
 }
 
-const threadStores = new Map<string, StoreApi<ThreadStore>>();
+/**
+ * 线程 store 表，Map 插入序即最近使用序（最旧在前）。有消费者（zustand 监听或 WS 订阅钉住）的 store 是活跃的，
+ * 永不淘汰；非活跃的只保留最近使用的 `IDLE_THREAD_STORES` 个，更早的连同转录一并丢弃（WS1-01）。
+ * 被淘汰的线程再次打开时 `peekThreadStore` 为空，订阅以 afterSeq=0 从头补发。
+ */
+const threadStores = new Map<string, ThreadStoreSlot>();
+
+interface ThreadStoreSlot {
+	store: StoreApi<ThreadStore>;
+	/** zustand 监听数（`useThread`、`store.subscribe`）。 */
+	listeners: number;
+}
+
+/** 非活跃线程 store 的保留个数。 */
+const IDLE_THREAD_STORES = 8;
+
+/** WS 订阅中的线程：其 store 是续传游标的来源，不可淘汰。 */
+const pinnedThreads = new Set<string>();
+
+function isIdle(threadId: string, slot: ThreadStoreSlot): boolean {
+	return slot.listeners === 0 && !pinnedThreads.has(threadId);
+}
+
+/** 标记为最近使用（移到表尾）。 */
+function touch(threadId: string, slot: ThreadStoreSlot) {
+	threadStores.delete(threadId);
+	threadStores.set(threadId, slot);
+}
+
+/** 非活跃 store 超出保留个数时，从最久未用的开始淘汰。 */
+function trimIdleThreadStores() {
+	let excess = -IDLE_THREAD_STORES;
+	for (const [id, slot] of threadStores) if (isIdle(id, slot)) excess++;
+	for (const [id, slot] of threadStores) {
+		if (excess <= 0) return;
+		if (isIdle(id, slot)) {
+			threadStores.delete(id);
+			excess--;
+		}
+	}
+}
+
+/** 消费者刚走完：变为非活跃时记为最近使用，再按上限淘汰。 */
+function released(threadId: string) {
+	const slot = threadStores.get(threadId);
+	if (!slot || !isIdle(threadId, slot)) return;
+	touch(threadId, slot);
+	trimIdleThreadStores();
+}
 
 export function getThreadStore(threadId: string): StoreApi<ThreadStore> {
-	let store = threadStores.get(threadId);
-	if (!store) {
-		store = createStore<ThreadStore>((set, get) => ({
-			...initialThreadState(threadId),
-			apply(messages) {
-				let s: ThreadViewState = get();
-				for (const m of messages) s = reduceThread(s, m);
-				set(s);
-			},
-			patchLocal(patch) {
-				set(patch);
-			},
-		}));
-		threadStores.set(threadId, store);
+	const slot = threadStores.get(threadId);
+	if (slot) {
+		// 渲染期取到、订阅尚未挂上的 store 也算最近使用，免得同一提交里别处释放时把它淘汰
+		if (isIdle(threadId, slot)) touch(threadId, slot);
+		return slot.store;
 	}
+	const store = createStore<ThreadStore>((set, get) => ({
+		...initialThreadState(threadId),
+		apply(messages) {
+			let s: ThreadViewState = get();
+			for (const m of messages) s = reduceThread(s, m);
+			set(s);
+		},
+		patchLocal(patch) {
+			set(patch);
+		},
+	}));
+	const created: ThreadStoreSlot = { store, listeners: 0 };
+	const subscribe = store.subscribe;
+	store.subscribe = (listener) => {
+		const off = subscribe(listener);
+		created.listeners++;
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			off();
+			created.listeners--;
+			if (threadStores.get(threadId) === created) released(threadId);
+		};
+	};
+	threadStores.set(threadId, created);
+	trimIdleThreadStores();
 	return store;
 }
 
 export function peekThreadStore(
 	threadId: string,
 ): StoreApi<ThreadStore> | undefined {
-	return threadStores.get(threadId);
+	return threadStores.get(threadId)?.store;
+}
+
+/** WS 订阅开始：钉住线程 store，订阅期间不淘汰。 */
+export function pinThreadStore(threadId: string) {
+	pinnedThreads.add(threadId);
+}
+
+/** WS 订阅结束：解除钉住，store 转为非活跃时参与有界保留。 */
+export function unpinThreadStore(threadId: string) {
+	pinnedThreads.delete(threadId);
+	released(threadId);
+}
+
+/** 线程已删除：立即丢弃其 store。 */
+export function dropThreadStore(threadId: string) {
+	threadStores.delete(threadId);
 }
 
 export function useThread<T>(
@@ -322,4 +404,5 @@ export function removeOptimisticQueue(threadId: string, id: string): void {
 /** 仅测试用：清空所有线程 store。 */
 export function resetThreadStores() {
 	threadStores.clear();
+	pinnedThreads.clear();
 }

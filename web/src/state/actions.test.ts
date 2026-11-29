@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
 import i18n from "../i18n";
-import { describeSlashResult, patchThread, slashPromptFrame } from "./actions";
-import { getThreadStore, indexStore, resetThreadStores } from "./stores";
+import {
+	deleteThread,
+	describeSlashResult,
+	patchThread,
+	slashPromptFrame,
+} from "./actions";
+import {
+	getThreadStore,
+	indexStore,
+	peekThreadStore,
+	resetThreadStores,
+} from "./stores";
 
 /** 手动控制的应答（tsconfig 的 lib 不含 Promise.withResolvers）。 */
 function deferred<T>() {
@@ -75,6 +85,43 @@ describe("patchThread", () => {
 		);
 		await patchThread(TID, { color: "" });
 		expect(indexStore.getState().threads[TID]?.color).toBeUndefined();
+	});
+});
+
+describe("deleteThread", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		resetThreadStores();
+	});
+
+	it("删除成功后立即丢弃该线程的 store 与转录（WS1-01）", async () => {
+		indexStore.getState().upsertThread(base);
+		getThreadStore(TID)
+			.getState()
+			.apply([
+				{
+					type: "entries",
+					msg: {
+						entries: [
+							{
+								seq: 1,
+								file: "s.jsonl",
+								entryId: "e1",
+								type: "message",
+								payload: { type: "message", id: "e1" },
+							},
+						],
+						leafEntryId: "e1",
+					},
+				},
+			]);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(null, { status: 204 })),
+		);
+		await deleteThread(TID);
+		expect(indexStore.getState().threads[TID]).toBeUndefined();
+		expect(peekThreadStore(TID)).toBeUndefined();
 	});
 });
 

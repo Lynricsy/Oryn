@@ -9,6 +9,7 @@ import { notificationsStore } from "../state/notifications";
 import {
 	connectionStore,
 	getThreadStore,
+	peekThreadStore,
 	resetThreadStores,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
@@ -723,5 +724,100 @@ describe("RealtimeClient", () => {
 		ws.recv({ type: "orb", orb: makeOrb("orb-x", [TID], "ready") });
 		vi.advanceTimersByTime(250);
 		expect(ws.cmds("get_state")).toHaveLength(before.state + 1);
+	});
+
+	describe("非活跃线程 store 有界保留（WS1-01）", () => {
+		const ids = Array.from(
+			{ length: 20 },
+			(_, i) => `T-0193a1b2-0000-7000-8000-${String(i).padStart(12, "0")}`,
+		);
+		/** 模拟依次打开线程页：订阅、收到补发、离开页面。 */
+		function visit(ws: FakeWS, threadId: string, n = 400) {
+			const unsub = client.subscribe(threadId);
+			ws.recv({
+				type: "entries",
+				threadId,
+				entries: Array.from({ length: n }, (_, i) => entry(i + 1)),
+				lastSeq: n,
+			});
+			client.flush();
+			unsub();
+		}
+
+		it("依次打开多条线程再离开：常驻的 store 与条目有上限，最近离开的仍续传、最早离开的从头补发", async () => {
+			const ws = await connected(client);
+			for (const id of ids) visit(ws, id);
+			const retained = ids.filter((id) => peekThreadStore(id) !== undefined);
+			const entries = retained.reduce(
+				(n, id) => n + (peekThreadStore(id)?.getState().entries.length ?? 0),
+				0,
+			);
+			expect(retained.length).toBeLessThan(ids.length);
+			expect(entries).toBeLessThan(ids.length * 400);
+			const last = ids.at(-1) as string;
+			const first = ids[0] as string;
+			expect(retained).toContain(last);
+			expect(retained).not.toContain(first);
+			// 缓存命中：以本地 lastSeq 续传；缓存未命中：afterSeq=0 从头补发
+			client.subscribe(last);
+			expect(ws.subs().at(-1)).toEqual({
+				type: "sub",
+				threadId: last,
+				afterSeq: 400,
+			});
+			client.subscribe(first);
+			expect(ws.subs().at(-1)).toEqual({
+				type: "sub",
+				threadId: first,
+				afterSeq: 0,
+			});
+		});
+
+		it("仍在订阅或仍有监听的线程 store 不淘汰，监听释放后才参与淘汰", async () => {
+			const ws = await connected(client);
+			const subscribed = "T-0193a1b2-0000-7000-8000-00000000aaaa";
+			const watched = "T-0193a1b2-0000-7000-8000-00000000bbbb";
+			client.subscribe(subscribed);
+			const subscribedStore = getThreadStore(subscribed);
+			const watchedStore = getThreadStore(watched);
+			const off = watchedStore.subscribe(() => undefined);
+			for (const id of ids) visit(ws, id);
+			expect(peekThreadStore(subscribed)).toBe(subscribedStore);
+			expect(peekThreadStore(watched)).toBe(watchedStore);
+			off();
+			for (const id of ids) visit(ws, id);
+			expect(peekThreadStore(subscribed)).toBe(subscribedStore);
+			expect(peekThreadStore(watched)).toBeUndefined();
+		});
+
+		it("store 淘汰后退订前在途的补发不会重建残缺的 store", async () => {
+			const ws = await connected(client);
+			const [gone, ...rest] = ids as [string, ...string[]];
+			const unsub = client.subscribe(gone);
+			ws.recv({
+				type: "entries",
+				threadId: gone,
+				entries: [entry(1), entry(2)],
+				lastSeq: 2,
+			});
+			client.flush();
+			unsub();
+			for (const id of rest) visit(ws, id);
+			expect(peekThreadStore(gone)).toBeUndefined();
+			ws.recv({
+				type: "entries",
+				threadId: gone,
+				entries: [entry(3)],
+				lastSeq: 3,
+			});
+			client.flush();
+			expect(peekThreadStore(gone)).toBeUndefined();
+			client.subscribe(gone);
+			expect(ws.subs().at(-1)).toEqual({
+				type: "sub",
+				threadId: gone,
+				afterSeq: 0,
+			});
+		});
 	});
 });

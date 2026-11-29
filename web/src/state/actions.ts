@@ -34,7 +34,12 @@ import type {
 	SessionState,
 } from "../omp/types";
 import { realtime } from "../realtime/socket";
-import { getThreadStore, indexStore, type ThreadStore } from "./stores";
+import {
+	dropThreadStore,
+	getThreadStore,
+	indexStore,
+	type ThreadStore,
+} from "./stores";
 import { viewAwaitCallIdOf, viewAwaitOf } from "./thread-reducer";
 import { clearViewInFlight, markViewInFlight } from "./view-inflight";
 
@@ -514,6 +519,7 @@ export async function deleteThread(threadId: string) {
 		api.DELETE("/api/v1/threads/{id}", { params: { path: { id: threadId } } }),
 	);
 	indexStore.getState().removeThread(threadId);
+	dropThreadStore(threadId);
 }
 
 export async function forkThread(

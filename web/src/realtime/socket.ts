@@ -36,7 +36,9 @@ import {
 	getThreadStore,
 	indexStore,
 	peekThreadStore,
+	pinThreadStore,
 	type ThreadMessage,
+	unpinThreadStore,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import {
@@ -690,7 +692,10 @@ export class RealtimeClient {
 		this.subs.set(threadId, n + 1);
 		if (opts?.tail != null && !this.tails.has(threadId))
 			this.tails.set(threadId, opts.tail);
-		if (n === 0) this.sendSub(threadId);
+		if (n === 0) {
+			pinThreadStore(threadId);
+			this.sendSub(threadId);
+		}
 		return () => {
 			const left = (this.subs.get(threadId) ?? 1) - 1;
 			if (left > 0) this.subs.set(threadId, left);
@@ -698,6 +703,7 @@ export class RealtimeClient {
 				this.subs.delete(threadId);
 				this.tails.delete(threadId);
 				this.send({ type: "unsub", threadId });
+				unpinThreadStore(threadId);
 			}
 		};
 	}
@@ -990,8 +996,13 @@ export class RealtimeClient {
 		this.flushScheduled = false;
 		const batch = this.batch;
 		this.batch = new Map();
-		for (const [threadId, messages] of batch)
-			getThreadStore(threadId).getState().apply(messages);
+		for (const [threadId, messages] of batch) {
+			// 未订阅且 store 已淘汰 / 删除：退订前在途的消息无人消费，丢弃，免得用残缺补发重建 store（重进时从头补发）
+			const store = this.subs.has(threadId)
+				? getThreadStore(threadId)
+				: peekThreadStore(threadId);
+			store?.getState().apply(messages);
+		}
 	}
 
 	private scheduleEffect(threadId: string, effect: FrameEffect) {
