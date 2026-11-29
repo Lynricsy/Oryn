@@ -11,6 +11,12 @@ SELECT * FROM blobs WHERE sha256 = @sha256;
 -- name: InsertBlobRef :exec
 INSERT INTO blob_refs (sha256, thread_id) VALUES (@sha256, @thread_id) ON CONFLICT DO NOTHING;
 
+-- Orbs of the threads that reference a blob: where a missing blob can be fetched again (on-demand GET backfill).
+-- name: ListBlobRefOrbs :many
+SELECT DISTINCT CAST(t.orb_id AS TEXT) AS orb_id
+FROM blob_refs r JOIN threads t ON t.id = r.thread_id
+WHERE r.sha256 = @sha256 AND t.orb_id IS NOT NULL;
+
 -- name: GetBlobGCState :one
 SELECT backfill_thread, backfill_seq, backfill_done FROM blob_gc_state WHERE id = 1;
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -675,11 +676,13 @@ func (s *Service) storeBlob(ctx context.Context, sha string, size int64, r io.Re
 const blobWaitMax = 30 * time.Second
 
 // Blob 返回 blob 元数据与文件路径；库中尚无而该 blob 正在从 orb 拉取时，等拉取结束（≤blobWaitMax）再查。
-// 若无在途拉取且协调宿主在线，尝试按需补拉一次（修复历史会话中因早期未放行 blob.fetch 而缺失的协调者图片）。
+// 若无在途拉取，依次向引用该 blob 的线程所在 orb 与协调宿主中在线者按需补拉（入库后首次拉取因断链失败、
+// 或历史会话中因早期未放行 blob.fetch 而缺失的图片；已提交的条目不会重发，只能在此回源）。
 func (s *Service) Blob(ctx context.Context, sha string) (db.Blob, string, error) {
 	deadline := time.NewTimer(blobWaitMax)
 	defer deadline.Stop()
-	backfilled := false
+	var sources []string
+	loaded := false
 	for {
 		b, err := s.st.Q.GetBlob(ctx, sha)
 		if err == nil {
@@ -692,14 +695,23 @@ func (s *Service) Blob(ctx context.Context, sha string) (db.Blob, string, error)
 		f := s.blobs[sha]
 		s.mu.Unlock()
 		if f == nil {
-			if !backfilled {
-				backfilled = true
-				if o, err := s.st.Q.GetCoordinatorOrb(ctx); err == nil {
-					if _, ok := s.orbs.Ctl(o.ID); ok {
-						s.fetchBlobs(o.ID, []string{sha})
-						continue
-					}
+			if !loaded {
+				loaded = true
+				if sources, err = s.blobSources(ctx, sha); err != nil {
+					return b, "", err
 				}
+			}
+			fetched := false
+			for len(sources) > 0 && !fetched {
+				orbID := sources[0]
+				sources = sources[1:]
+				if _, ok := s.orbs.Ctl(orbID); ok {
+					s.fetchBlobs(orbID, []string{sha})
+					fetched = true
+				}
+			}
+			if fetched {
+				continue
 			}
 			return b, "", errf("not_found", "blob not found")
 		}
@@ -712,4 +724,16 @@ func (s *Service) Blob(ctx context.Context, sha string) (db.Blob, string, error)
 			return b, "", ctx.Err()
 		}
 	}
+}
+
+// blobSources 返回可按需补拉 blob 的 orb：引用它的线程所在 orb，其后是协调宿主（若不在其中）。
+func (s *Service) blobSources(ctx context.Context, sha string) ([]string, error) {
+	orbs, err := s.st.Q.ListBlobRefOrbs(ctx, sha)
+	if err != nil {
+		return nil, err
+	}
+	if o, err := s.st.Q.GetCoordinatorOrb(ctx); err == nil && !slices.Contains(orbs, o.ID) {
+		orbs = append(orbs, o.ID)
+	}
+	return orbs, nil
 }

@@ -234,6 +234,36 @@ func (q *Queries) InsertSecret(ctx context.Context, arg InsertSecretParams) erro
 	return err
 }
 
+const listBlobRefOrbs = `-- name: ListBlobRefOrbs :many
+SELECT DISTINCT CAST(t.orb_id AS TEXT) AS orb_id
+FROM blob_refs r JOIN threads t ON t.id = r.thread_id
+WHERE r.sha256 = ?1 AND t.orb_id IS NOT NULL
+`
+
+// Orbs of the threads that reference a blob: where a missing blob can be fetched again (on-demand GET backfill).
+func (q *Queries) ListBlobRefOrbs(ctx context.Context, sha256 string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listBlobRefOrbs, sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var orb_id string
+		if err := rows.Scan(&orb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, orb_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBlobSHAsAfter = `-- name: ListBlobSHAsAfter :many
 SELECT sha256 FROM blobs WHERE sha256 > ?1 ORDER BY sha256 LIMIT ?2
 `
