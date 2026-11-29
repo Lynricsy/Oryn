@@ -381,6 +381,9 @@ export function useRewindMode({
 		if (!active) return;
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.isComposing) return;
+			// 回退条旁边的待答表单（ThreadPage 的 `data-rewind-ui`）：表单里的按键交给表单
+			if (e.target instanceof Element && e.target.closest("[data-rewind-ui]"))
+				return;
 			const inFilter =
 				filterInputRef.current !== null &&
 				document.activeElement === filterInputRef.current;

@@ -449,6 +449,8 @@ export function ThreadScreen({
 	// 面板列的进出场：打开时挂载后下一帧再展开，收起时先走完 260ms 的收窄再卸载（与左栏同一套时长与缓动）
 	const column = usePresence(showPanelColumn, PANEL_ANIM_MS);
 	const firstUi = pendingUi[0];
+	// 回退在途（switch_leaf 未应答）时到来的待答请求：多是重答已答 Ask 的表单，挂到回退条旁边作答
+	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
 	// 桌面 App 无系统标题栏：左侧窗口控件归最左侧表面（侧栏没占着左上角时），右侧自绘按钮归最右侧表面。
 	// 转录可见时它在最左；面板列展开时面板在最右，最大化时面板也在最左；窄屏切到面板标签时同级面板两端都占
 	const chromeLeft = !sidebarShown && !dual;
@@ -792,6 +794,21 @@ export function ThreadScreen({
 								className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
 							>
 								{rewind.active && <RewindDockBar ctrl={rewind} />}
+								{reanswer && (
+									// 回退确认已答 Ask 时 Core 先推重答表单、作答后才应答 switch_leaf：正文此时隐藏且 inert，
+									// 表单放在回退条下面；`data-rewind-ui` 让回退的全局键盘把表单里的按键交给表单
+									<div
+										data-rewind-ui=""
+										className="border-[var(--glass-line)] border-t"
+									>
+										<UiRequestCard
+											key={reanswer.id}
+											threadId={threadId}
+											req={reanswer}
+											queued={pendingUi.length - 1}
+										/>
+									</div>
+								)}
 								<div
 									ref={bodyRef}
 									inert={mini || rewind.active}
@@ -808,7 +825,7 @@ export function ThreadScreen({
 											proposal={plan}
 										/>
 									)}
-									{firstUi && (
+									{firstUi && !reanswer && (
 										<UiRequestCard
 											key={firstUi.id}
 											threadId={threadId}
