@@ -966,6 +966,7 @@ type OwnerMemorySource struct {
 	LastError     *string `json:"lastError"`
 	CreatedAt     int64   `json:"createdAt"`
 	UpdatedAt     int64   `json:"updatedAt"`
+	Progress      *string `json:"progress"`
 }
 
 type OwnerMemoryTopic struct {

@@ -216,3 +216,19 @@ WHERE t.kind IN ('assistant','work') AND t.main = 0 AND t.hidden = 0 AND t.last_
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 ORDER BY t.last_message_at DESC
 LIMIT @lim;
+
+-- Active-branch structure of main session files without payloads (owner-memory incremental extraction), by seq pages.
+-- name: ListOwnerMemoryEntryHeads :many
+SELECT seq, file, entry_id, parent_id, type FROM entries
+WHERE thread_id = @thread_id AND seq > @after_seq AND instr(file, '/') = 0
+ORDER BY seq
+LIMIT @lim;
+
+-- Payloads of the given entries only (the active-branch tail being rebuilt), in seq order.
+-- name: ListOwnerMemoryEntryPayloads :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload FROM entries
+WHERE thread_id = @thread_id AND seq IN (sqlc.slice('seqs'))
+ORDER BY seq;
+
+-- name: SetOwnerMemorySourceProgress :exec
+UPDATE owner_memory_sources SET progress = sqlc.narg(progress), updated_at = @now WHERE thread_id = @thread_id;

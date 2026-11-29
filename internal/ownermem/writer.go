@@ -5,6 +5,10 @@ package ownermem
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,12 +32,31 @@ const (
 	// retryBase、retryMax 是写入失败的退避（R4）。
 	retryBase  = 30 * time.Second
 	retryMax   = 6 * time.Hour
-	entryPage  = 500
 	maxErrText = 500
+
+	// 增量提取（每次写入一个来源）的预算。长线程不再每轮从序号 0 读出全部载荷：先只读活动分支的结构（不含载荷），
+	// 进度签名相符时只读、只重建已定稿块之后的条目；超出读取或重建预算时先提交已定稿的块、记下进度，下一轮接着做。
+	// headPage / payloadPage 是结构与载荷的分页条数；maxBranchEntries 是结构最多读的条目数，超出按写入失败退避。
+	headPage         = 2000
+	payloadPage      = 200
+	maxBranchEntries = 200_000
+)
+
+// 以下预算是变量只为测试缩小。
+var (
+	// readBudget 是一次最多读的载荷字节（软上限：至少定稿一块才停；4 倍之内仍定稿不了一块按失败处理）。
+	readBudget = 32 << 20
+	// buildBudget 是一次重建最多累积的清洗后正文字符数（约 400 块），同样只在已能定稿时生效。
+	buildBudget = 1 << 20
+	// requestBudget 是一次异步 retain 请求里 items 的 JSON 字节上限，超出时拆成多个请求、每个成功后即提交。
+	requestBudget = 1 << 20
 )
 
 // errSourceForgotten 表示写入开始前或进行中，同一来源被排除或遗忘：写入放弃，不算失败。
 var errSourceForgotten = errors.New("来源已被排除或遗忘")
+
+// errMoreWork 表示这一轮因预算只写入了一部分（进度已记下）：来源仍到期，下一轮接着写，不算失败。
+var errMoreWork = errors.New("超出单次预算，下一轮继续")
 
 // sourceGate 串行化同一来源的写入与遗忘。逐块同步写入可能持续数分钟；遗忘先登记 forgets 再等锁，
 // 写入在每个请求前看到 forgets 非零就放弃，所以遗忘最多等一个进行中的请求，之后删掉的就是全部已登记的块。
@@ -141,7 +164,7 @@ func (s *Service) Scan(ctx context.Context) (int, error) {
 			done++
 			continue
 		}
-		if errors.Is(err, errSourceForgotten) {
+		if errors.Is(err, errSourceForgotten) || errors.Is(err, errMoreWork) {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -203,14 +226,31 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	if err != nil {
 		return err
 	}
-	branch, err := s.activeBranch(ctx, t)
+	branch, err := s.branchHeads(ctx, t)
 	if err != nil {
 		return err
 	}
-	chunks := Build(meta, branch, s.redact(ctx))
 	old, err := s.cfg.Q.ListOwnerMemoryChunks(ctx, threadID)
 	if err != nil {
 		return err
+	}
+	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	redact := s.redact(ctx)
+	head := headContext(meta, redact)
+	start, from := resumeAt(src.Progress, t.TranscriptRev, head, branch, old)
+	chunks, next, err := s.buildTail(ctx, t, meta, branch, start, from, redact)
+	if err != nil {
+		return err
+	}
+	if start > 0 && next == nil && len(chunks) == 0 {
+		// 尾部没有任何行（不应发生：尾部至少含上次的最后一块）：退回整条重建
+		start, from = 0, 0
+		if chunks, next, err = s.buildTail(ctx, t, meta, branch, 0, 0, redact); err != nil {
+			return err
+		}
 	}
 	byIdx := make(map[int64]db.OwnerMemoryChunk, len(old))
 	for _, c := range old {
@@ -241,9 +281,17 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}); err != nil {
 		return err
 	}
+	if next != nil {
+		// 只写了已定稿的块：记下进度，来源仍到期（不记已写入的线程版本），下一轮从 next 接着做
+		if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, next); err != nil {
+			return err
+		}
+		return errMoreWork
+	}
+	total := start + len(chunks)
 	var extra []string
 	for _, o := range old {
-		if o.Idx >= int64(len(chunks)) { // document id 由线程 id 与块序号决定，序号在范围内时同一块被替换
+		if o.Idx >= int64(total) { // document id 由线程 id 与块序号决定，序号在范围内时同一块被替换
 			extra = append(extra, o.DocumentID)
 		}
 	}
@@ -255,17 +303,135 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	nowMs := s.cfg.Now().UnixMilli()
 	for _, o := range old {
-		if o.Idx >= int64(len(chunks)) {
+		if o.Idx >= int64(total) {
 			if err := s.cfg.Q.DeleteOwnerMemoryChunk(ctx, db.DeleteOwnerMemoryChunkParams{ThreadID: threadID, Idx: o.Idx}); err != nil {
 				return err
 			}
 		}
 	}
+	// 最后一块会随追加的消息、状态与 PR 变化，下一轮从它重建；它之前的块已定稿
+	var last *Chunk
+	if len(chunks) > 0 {
+		last = &chunks[len(chunks)-1]
+	}
+	if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, last); err != nil {
+		return err
+	}
 	// 记下读转录之前的线程版本：读的过程中有新消息时，下一轮仍会到期
 	return s.cfg.Q.MarkOwnerMemorySourceRetained(ctx, db.MarkOwnerMemorySourceRetainedParams{
 		ThreadID: threadID, Kind: kind, LastMessageAt: t.LastMessageAt, TranscriptRev: t.TranscriptRev,
-		Chunks: int64(len(chunks)), Now: &nowMs,
+		Chunks: int64(total), Now: &nowMs,
 	})
+}
+
+// progress 是来源的增量提取进度（owner_memory_sources.progress）：块 0..Frozen-1 已定稿并写入，
+// 重建从第 Frozen 块的第一行（seq = From）开始；Sig 是记下时转录版本、块头与活动分支上 From 之前条目序列的签名。
+type progress struct {
+	Frozen int    `json:"frozen"`
+	From   int64  `json:"from"`
+	Sig    string `json:"sig"`
+}
+
+// progressSig 计算进度签名：转录被重写（版本变）、分支切换（From 之前的活动条目变）、标题或项目变（块头变）都会让它变。
+func progressSig(rev int64, head string, frozen int, from int64, branch []transcript.Entry) string {
+	h := sha256.New()
+	var b [8]byte
+	put := func(v int64) {
+		binary.LittleEndian.PutUint64(b[:], uint64(v))
+		h.Write(b[:])
+	}
+	put(rev)
+	put(int64(frozen))
+	put(from)
+	h.Write([]byte(head))
+	for _, e := range branch {
+		if e.Seq >= from {
+			break
+		}
+		put(e.Seq)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// resumeAt 按已存进度决定从第几块、哪个 seq 起重建；进度缺失、签名不符或定稿的块没有全部写入时从头（0, 0）。
+func resumeAt(raw *string, rev int64, head string, branch []transcript.Entry, old []db.OwnerMemoryChunk) (int, int64) {
+	if raw == nil || *raw == "" {
+		return 0, 0
+	}
+	var p progress
+	if json.Unmarshal([]byte(*raw), &p) != nil || p.Frozen <= 0 {
+		return 0, 0
+	}
+	if progressSig(rev, head, p.Frozen, p.From, branch) != p.Sig {
+		return 0, 0
+	}
+	done := 0
+	for _, c := range old {
+		if c.Idx < int64(p.Frozen) && c.Hash != "" {
+			done++
+		}
+	}
+	if done != p.Frozen {
+		return 0, 0
+	}
+	return p.Frozen, p.From
+}
+
+// saveProgress 记下进度：next 是下一轮从它重建的块（之前的块已定稿）；nil 表示没有可复用的进度。
+func (s *Service) saveProgress(ctx context.Context, threadID string, rev int64, head string, branch []transcript.Entry, next *Chunk) error {
+	var raw *string
+	if next != nil && next.Idx > 0 {
+		b, err := json.Marshal(progress{Frozen: next.Idx, From: next.SeqFrom,
+			Sig: progressSig(rev, head, next.Idx, next.SeqFrom, branch)})
+		if err != nil {
+			return err
+		}
+		v := string(b)
+		raw = &v
+	}
+	return s.cfg.Q.SetOwnerMemorySourceProgress(ctx, db.SetOwnerMemorySourceProgressParams{
+		ThreadID: threadID, Progress: raw, Now: s.cfg.Now().UnixMilli(),
+	})
+}
+
+// buildTail 读活动分支上 seq ≥ from 的消息条目载荷（逐页读、逐条清洗，原始载荷不累积）并从第 start 块起装块。
+// 读完时 next 为 nil，chunks 是从第 start 块到最后一块。超出读取或重建预算且已能定稿时提前停下：chunks 只含已定稿的块，
+// next 是下一轮从它重建的那一块；读到 4 倍读取预算仍定稿不了一块时报错（按写入失败退避）。
+func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, branch []transcript.Entry, start int, from int64,
+	redact func(string) string) (chunks []Chunk, next *Chunk, err error) {
+	var seqs []int64
+	for _, e := range branch {
+		if e.Seq >= from && e.Type == "message" {
+			seqs = append(seqs, e.Seq)
+		}
+	}
+	c := rowCleaner{redact: redact, keepAuto: SourceKindOf(meta.Kind) == SourceThread}
+	read := 0
+	for i := 0; i < len(seqs); i += payloadPage {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		rows, err := s.cfg.Q.ListOwnerMemoryEntryPayloads(ctx, db.ListOwnerMemoryEntryPayloadsParams{
+			ThreadID: t.ID, Seqs: seqs[i:min(i+payloadPage, len(seqs))],
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, e := range rows {
+			read += len(e.Payload)
+			c.add(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
+		}
+		if i+payloadPage >= len(seqs) || (read < readBudget && c.runes < buildBudget) {
+			continue
+		}
+		if built := buildChunks(meta, c.rows, redact, start); len(built) >= 2 {
+			return built[:len(built)-1], &built[len(built)-1], nil
+		}
+		if read >= 4*readBudget {
+			return nil, nil, fmt.Errorf("读了 %d 字节载荷仍不够定稿一块", read)
+		}
+	}
+	return buildChunks(meta, c.rows, redact, start), nil, nil
 }
 
 // stillDue 在持有来源的门之后重新确认来源仍需写入：没被排除（对话本身或所在项目），且没有被遗忘成当前版本
@@ -334,16 +500,32 @@ func (s *Service) retain(ctx context.Context, b *memory.Bank, g *sourceGate, chu
 		batch = append(batch, items...)
 		batched = append(batched, c)
 	}
-	if len(batched) == 0 {
-		return nil
+	// 异步批次按 requestBudget 拆成多个请求，每个请求成功后就提交它写入的块（分批提交，长线程首次写入不再合成一个巨大请求）
+	for len(batched) > 0 {
+		n, size := 0, 0
+		for n < len(batched) {
+			b, err := json.Marshal(batch[n])
+			if err != nil {
+				return err
+			}
+			if n > 0 && size+len(b) > requestBudget {
+				break
+			}
+			size += len(b)
+			n++
+		}
+		if g.forgets.Load() > 0 {
+			return errSourceForgotten
+		}
+		if err := postRetain(ctx, b, batch[:n], true); err != nil {
+			return err
+		}
+		if err := done(batched[:n]); err != nil {
+			return err
+		}
+		batch, batched = batch[n:], batched[n:]
 	}
-	if g.forgets.Load() > 0 {
-		return errSourceForgotten
-	}
-	if err := postRetain(ctx, b, batch, true); err != nil {
-		return err
-	}
-	return done(batched)
+	return nil
 }
 
 // postRetain 发一次 retain 请求。同步请求要等 Hindsight 抽取完事实，受 memory 客户端 5 分钟的响应头时限约束。
@@ -379,20 +561,23 @@ func (s *Service) threadMeta(ctx context.Context, t db.Thread) (ThreadMeta, erro
 	return meta, nil
 }
 
-// activeBranch 读出线程活动分支上的条目（按 seq 升序）。
-func (s *Service) activeBranch(ctx context.Context, t db.Thread) ([]transcript.Entry, error) {
+// branchHeads 只读主会话条目的结构（不含载荷）求活动分支（按 seq 升序）；条目超过 maxBranchEntries 时报错。
+func (s *Service) branchHeads(ctx context.Context, t db.Thread) ([]transcript.Entry, error) {
 	var all []transcript.Entry
 	after := int64(0)
 	for {
-		rows, err := s.cfg.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: t.ID, AfterSeq: after, Limit: entryPage})
+		rows, err := s.cfg.Q.ListOwnerMemoryEntryHeads(ctx, db.ListOwnerMemoryEntryHeadsParams{ThreadID: t.ID, AfterSeq: after, Lim: headPage})
 		if err != nil {
 			return nil, err
 		}
 		for _, e := range rows {
-			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
+			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type})
 			after = e.Seq
 		}
-		if len(rows) < entryPage {
+		if len(all) > maxBranchEntries {
+			return nil, fmt.Errorf("转录超过 %d 条，不写入助手记忆", maxBranchEntries)
+		}
+		if len(rows) < headPage {
 			break
 		}
 	}

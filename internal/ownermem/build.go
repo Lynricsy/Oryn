@@ -121,63 +121,102 @@ func Build(meta ThreadMeta, branch []transcript.Entry, redact func(string) strin
 	if redact == nil {
 		redact = func(s string) string { return s }
 	}
-	rows := cleanRows(branch, redact, src == SourceThread)
-	hasOwner := false
-	for _, r := range rows {
-		if r.role == roleOwner {
-			hasOwner = true
-			break
-		}
+	c := rowCleaner{redact: redact, keepAuto: src == SourceThread}
+	for _, e := range branch {
+		c.add(e)
 	}
-	if !hasOwner {
-		return nil
-	}
-	if src == SourceConv {
-		return convChunks(meta, rows, redact)
-	}
-	return threadChunks(meta, rows, redact)
+	return buildChunks(meta, c.rows, redact, 0)
 }
 
-// cleanRows 把活动分支清洗成行：去标签块、脱敏、省略长代码块、截断；空文本丢弃；keepAuto 为假时丢弃自动消息。
-// 相邻的多条助手消息（中间只隔着被丢弃的工具结果、空文本或自动消息）只保留最后一条。
-func cleanRows(branch []transcript.Entry, redact func(string) string, keepAuto bool) []row {
-	var out []row
-	for _, e := range branch {
-		if !transcript.IsMainFile(e.File) {
-			continue
-		}
-		m, ok := transcript.ParseMessage(e)
-		if !ok {
-			continue
-		}
-		var r row
-		switch m.Role {
-		case "user":
-			text := stripTags(m.Text)
-			if transcript.IsAutomatedUserText(text) {
-				if !keepAuto {
-					continue
-				}
-				r = row{role: roleAuto, text: cleanText(text, redact, autoRunes)}
-			} else {
-				r = row{role: roleOwner, text: cleanText(text, redact, ownerRunes)}
-			}
-		case "assistant":
-			r = row{role: roleAssistant, text: cleanText(stripTags(m.Text), redact, replyRunes)}
-		default:
-			continue
-		}
-		if r.text == "" {
-			continue
-		}
-		r.seq, r.ts = e.Seq, e.TS
-		if r.role == roleAssistant && len(out) > 0 && out[len(out)-1].role == roleAssistant {
-			out[len(out)-1] = r
-			continue
-		}
-		out = append(out, r)
+// buildChunks 把清洗后的行装块，块号从 start 起。start 为 0 时是整条活动分支，没有任何主人消息就返回 nil；
+// start > 0 时 rows 是从第 start 块第一行起的尾部（前面的块已定稿、含主人消息）。
+//
+// 增量提取依赖的性质：块从单元边界开始、装块只看之前的单元，所以从第 start 块的第一行（SeqFrom）起清洗、装块，
+// 得到的块与整条重建得到的第 start 块及之后的块相同；块头只随标题、项目变，状态与 PR 只写在最后一块。
+func buildChunks(meta ThreadMeta, rows []row, redact func(string) string, start int) []Chunk {
+	src := SourceKindOf(meta.Kind)
+	if src == "" {
+		return nil
 	}
-	return out
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+	if start == 0 {
+		hasOwner := false
+		for _, r := range rows {
+			if r.role == roleOwner {
+				hasOwner = true
+				break
+			}
+		}
+		if !hasOwner {
+			return nil
+		}
+	}
+	if src == SourceConv {
+		return convChunks(meta, rows, redact, start)
+	}
+	return threadChunks(meta, rows, redact, start)
+}
+
+// headContext 是除最后一块外各块共用的块头（随标题、项目变）；增量提取把它记进进度签名，变了就整条重建。
+func headContext(meta ThreadMeta, redact func(string) string) string {
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+	if SourceKindOf(meta.Kind) == SourceConv {
+		return convContext(meta, redact)
+	}
+	return threadContext(meta, redact, false) + "\x00" + strings.ToLower(meta.ProjectID)
+}
+
+// rowCleaner 逐条把活动分支清洗成行：去标签块、脱敏、省略长代码块、截断；空文本丢弃；keepAuto 为假时丢弃自动消息。
+// 相邻的多条助手消息（中间只隔着被丢弃的工具结果、空文本或自动消息）只保留最后一条。逐条喂入，调用方读完一页条目
+// 即可丢掉原始载荷，内存只随清洗后的行增长。
+type rowCleaner struct {
+	redact   func(string) string
+	keepAuto bool
+	rows     []row
+	runes    int // rows 的正文字符总数（重建预算）
+}
+
+func (c *rowCleaner) add(e transcript.Entry) {
+	if !transcript.IsMainFile(e.File) {
+		return
+	}
+	m, ok := transcript.ParseMessage(e)
+	if !ok {
+		return
+	}
+	var r row
+	switch m.Role {
+	case "user":
+		text := stripTags(m.Text)
+		if transcript.IsAutomatedUserText(text) {
+			if !c.keepAuto {
+				return
+			}
+			r = row{role: roleAuto, text: cleanText(text, c.redact, autoRunes)}
+		} else {
+			r = row{role: roleOwner, text: cleanText(text, c.redact, ownerRunes)}
+		}
+	case "assistant":
+		r = row{role: roleAssistant, text: cleanText(stripTags(m.Text), c.redact, replyRunes)}
+	default:
+		return
+	}
+	if r.text == "" {
+		return
+	}
+	r.seq, r.ts = e.Seq, e.TS
+	n := utf8.RuneCountInString(r.text)
+	if r.role == roleAssistant && len(c.rows) > 0 && c.rows[len(c.rows)-1].role == roleAssistant {
+		c.runes += n - utf8.RuneCountInString(c.rows[len(c.rows)-1].text)
+		c.rows[len(c.rows)-1] = r
+		return
+	}
+	c.rows = append(c.rows, r)
+	c.runes += n
 }
 
 // tagBlocks 是要整段去掉的注入标签块（omp 的系统提醒、子任务结果、技能正文等）。
@@ -259,7 +298,7 @@ func truncRunes(s string, n int) string {
 
 // convChunks 构造助手对话的块：每条主人消息一个 item（带上它回应的前一条助手回复），
 // 最后一条主人消息之后若还有助手回复，再加一个只含该回复的 item。
-func convChunks(meta ThreadMeta, rows []row, redact func(string) string) []Chunk {
+func convChunks(meta ThreadMeta, rows []row, redact func(string) string, start int) []Chunk {
 	var units []unit
 	var prev *row
 	for i := range rows {
@@ -282,7 +321,7 @@ func convChunks(meta ThreadMeta, rows []row, redact func(string) string) []Chunk
 		units = append(units, unit{rows: []row{*prev}, text: "助手：" + prev.text})
 	}
 	ctx := convContext(meta, redact)
-	return finish(SourceConv, meta.ID, pack(units), func(us []unit, _ bool) []RetainItem {
+	return finish(SourceConv, meta.ID, start, pack(units), func(us []unit, _ bool) []RetainItem {
 		items := make([]RetainItem, 0, len(us))
 		for _, u := range us {
 			seqs := make([]string, len(u.rows))
@@ -303,7 +342,7 @@ func convChunks(meta ThreadMeta, rows []row, redact func(string) string) []Chunk
 
 // threadChunks 构造工作线程的块：一个主人回合（主人消息及其后的回复与自动消息，直到下一条主人消息）是一个单元，
 // 第一条主人消息之前的行自成一个单元；每块渲染成一个 item。
-func threadChunks(meta ThreadMeta, rows []row, redact func(string) string) []Chunk {
+func threadChunks(meta ThreadMeta, rows []row, redact func(string) string, start int) []Chunk {
 	label := map[string]string{roleOwner: "主人：", roleAssistant: "agent：", roleAuto: "自动消息："}
 	var units []unit
 	for _, r := range rows {
@@ -323,7 +362,7 @@ func threadChunks(meta ThreadMeta, rows []row, redact func(string) string) []Chu
 	}
 	// 状态与 PR 只写在最后一块：交付、归档或关联 PR 时只需重写最后一块，前面的块哈希不变。
 	head, tail := threadContext(meta, redact, false), threadContext(meta, redact, true)
-	return finish(SourceThread, meta.ID, pack(units), func(us []unit, last bool) []RetainItem {
+	return finish(SourceThread, meta.ID, start, pack(units), func(us []unit, last bool) []RetainItem {
 		ctx := head
 		if last {
 			ctx = tail
@@ -371,12 +410,13 @@ func pack(units []unit) [][]unit {
 	return out
 }
 
-// finish 把装好的单元组渲染成块：编号、document id、seq 范围与内容哈希。render 的 last 表示最后一块。
-func finish(src, threadID string, groups [][]unit, render func(us []unit, last bool) []RetainItem) []Chunk {
+// finish 把装好的单元组渲染成块：编号（从 start 起）、document id、seq 范围与内容哈希。render 的 last 表示最后一块。
+func finish(src, threadID string, start int, groups [][]unit, render func(us []unit, last bool) []RetainItem) []Chunk {
 	out := make([]Chunk, 0, len(groups))
-	for idx, g := range groups {
+	for i, g := range groups {
+		idx := start + i
 		docID := src + ":" + threadID + ":" + strconv.Itoa(idx)
-		items := render(g, idx == len(groups)-1)
+		items := render(g, i == len(groups)-1)
 		for i := range items {
 			items[i].DocumentID = docID
 		}

@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
 const countOwnerMemoryBackfillDone = `-- name: CountOwnerMemoryBackfillDone :one
@@ -237,7 +238,7 @@ func (q *Queries) GetOwnerMemorySnapshot(ctx context.Context, threadID string) (
 }
 
 const getOwnerMemorySource = `-- name: GetOwnerMemorySource :one
-SELECT thread_id, kind, last_message_at, transcript_rev, chunks, retained_at, next_attempt_at, attempts, last_error, created_at, updated_at FROM owner_memory_sources WHERE thread_id = ?1
+SELECT thread_id, kind, last_message_at, transcript_rev, chunks, retained_at, next_attempt_at, attempts, last_error, created_at, updated_at, progress FROM owner_memory_sources WHERE thread_id = ?1
 `
 
 func (q *Queries) GetOwnerMemorySource(ctx context.Context, threadID string) (OwnerMemorySource, error) {
@@ -255,6 +256,7 @@ func (q *Queries) GetOwnerMemorySource(ctx context.Context, threadID string) (Ow
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Progress,
 	)
 	return i, err
 }
@@ -503,6 +505,121 @@ func (q *Queries) ListOwnerMemoryChunks(ctx context.Context, threadID string) ([
 	return items, nil
 }
 
+const listOwnerMemoryEntryHeads = `-- name: ListOwnerMemoryEntryHeads :many
+SELECT seq, file, entry_id, parent_id, type FROM entries
+WHERE thread_id = ?1 AND seq > ?2 AND instr(file, '/') = 0
+ORDER BY seq
+LIMIT ?3
+`
+
+type ListOwnerMemoryEntryHeadsParams struct {
+	ThreadID string `json:"threadId"`
+	AfterSeq int64  `json:"afterSeq"`
+	Lim      int64  `json:"lim"`
+}
+
+type ListOwnerMemoryEntryHeadsRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+}
+
+// Active-branch structure of main session files without payloads (owner-memory incremental extraction), by seq pages.
+func (q *Queries) ListOwnerMemoryEntryHeads(ctx context.Context, arg ListOwnerMemoryEntryHeadsParams) ([]ListOwnerMemoryEntryHeadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOwnerMemoryEntryHeads, arg.ThreadID, arg.AfterSeq, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOwnerMemoryEntryHeadsRow{}
+	for rows.Next() {
+		var i ListOwnerMemoryEntryHeadsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnerMemoryEntryPayloads = `-- name: ListOwnerMemoryEntryPayloads :many
+SELECT seq, file, entry_id, parent_id, type, ts, payload FROM entries
+WHERE thread_id = ?1 AND seq IN (/*SLICE:seqs*/?)
+ORDER BY seq
+`
+
+type ListOwnerMemoryEntryPayloadsParams struct {
+	ThreadID string  `json:"threadId"`
+	Seqs     []int64 `json:"seqs"`
+}
+
+type ListOwnerMemoryEntryPayloadsRow struct {
+	Seq      int64   `json:"seq"`
+	File     string  `json:"file"`
+	EntryID  string  `json:"entryId"`
+	ParentID *string `json:"parentId"`
+	Type     string  `json:"type"`
+	Ts       *int64  `json:"ts"`
+	Payload  []byte  `json:"payload"`
+}
+
+// Payloads of the given entries only (the active-branch tail being rebuilt), in seq order.
+func (q *Queries) ListOwnerMemoryEntryPayloads(ctx context.Context, arg ListOwnerMemoryEntryPayloadsParams) ([]ListOwnerMemoryEntryPayloadsRow, error) {
+	query := listOwnerMemoryEntryPayloads
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	if len(arg.Seqs) > 0 {
+		for _, v := range arg.Seqs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:seqs*/?", strings.Repeat(",?", len(arg.Seqs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:seqs*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOwnerMemoryEntryPayloadsRow{}
+	for rows.Next() {
+		var i ListOwnerMemoryEntryPayloadsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.File,
+			&i.EntryID,
+			&i.ParentID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwnerMemoryExclusions = `-- name: ListOwnerMemoryExclusions :many
 
 SELECT kind, target_id, created_at FROM owner_memory_exclusions ORDER BY kind, created_at
@@ -638,7 +755,7 @@ func (q *Queries) ListOwnerMemoryRecentThreads(ctx context.Context, arg ListOwne
 }
 
 const listOwnerMemorySources = `-- name: ListOwnerMemorySources :many
-SELECT s.thread_id, s.kind, s.last_message_at, s.transcript_rev, s.chunks, s.retained_at, s.next_attempt_at, s.attempts, s.last_error, s.created_at, s.updated_at, t.title AS thread_title, t.kind AS thread_kind, t.project_id AS thread_project_id
+SELECT s.thread_id, s.kind, s.last_message_at, s.transcript_rev, s.chunks, s.retained_at, s.next_attempt_at, s.attempts, s.last_error, s.created_at, s.updated_at, s.progress, t.title AS thread_title, t.kind AS thread_kind, t.project_id AS thread_project_id
 FROM owner_memory_sources s LEFT JOIN threads t ON t.id = s.thread_id
 ORDER BY s.updated_at DESC, s.thread_id
 LIMIT ?2 OFFSET ?1
@@ -661,6 +778,7 @@ type ListOwnerMemorySourcesRow struct {
 	LastError       *string `json:"lastError"`
 	CreatedAt       int64   `json:"createdAt"`
 	UpdatedAt       int64   `json:"updatedAt"`
+	Progress        *string `json:"progress"`
 	ThreadTitle     *string `json:"threadTitle"`
 	ThreadKind      *string `json:"threadKind"`
 	ThreadProjectID *string `json:"threadProjectId"`
@@ -687,6 +805,7 @@ func (q *Queries) ListOwnerMemorySources(ctx context.Context, arg ListOwnerMemor
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Progress,
 			&i.ThreadTitle,
 			&i.ThreadKind,
 			&i.ThreadProjectID,
@@ -883,6 +1002,21 @@ func (q *Queries) SetOwnerMemoryDecide(ctx context.Context, arg SetOwnerMemoryDe
 		arg.DecideKeyEnc,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const setOwnerMemorySourceProgress = `-- name: SetOwnerMemorySourceProgress :exec
+UPDATE owner_memory_sources SET progress = ?1, updated_at = ?2 WHERE thread_id = ?3
+`
+
+type SetOwnerMemorySourceProgressParams struct {
+	Progress *string `json:"progress"`
+	Now      int64   `json:"now"`
+	ThreadID string  `json:"threadId"`
+}
+
+func (q *Queries) SetOwnerMemorySourceProgress(ctx context.Context, arg SetOwnerMemorySourceProgressParams) error {
+	_, err := q.db.ExecContext(ctx, setOwnerMemorySourceProgress, arg.Progress, arg.Now, arg.ThreadID)
 	return err
 }
 

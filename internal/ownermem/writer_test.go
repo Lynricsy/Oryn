@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -404,4 +405,128 @@ func TestWriterDisabled(t *testing.T) {
 	e.thread(t, "c", "assistant", "idle", 1, time.Hour)
 	assert.Equal(t, 0, e.scan(t))
 	assert.Equal(t, 0, e.retainCount())
+}
+
+// docsSince 返回第 from 次（含）之后全部 retain 请求涉及的 document id。
+func (e *env) docsSince(from int) []string {
+	e.hs.mu.Lock()
+	n := len(e.hs.retains)
+	e.hs.mu.Unlock()
+	var out []string
+	for i := from; i < n; i++ {
+		out = append(out, e.hs.retainedDocs(i)...)
+	}
+	return out
+}
+
+// requireSameAsFullRebuild 清掉进度强制整条重建：增量写入的结果与整条重建一致时不会再有 retain。
+func (e *env) requireSameAsFullRebuild(t *testing.T, id string) {
+	t.Helper()
+	before := e.retainCount()
+	e.exec(t, `UPDATE owner_memory_sources SET progress = NULL, last_message_at = NULL WHERE thread_id = ?`, id)
+	require.Equal(t, 1, e.scan(t))
+	assert.Equal(t, before, e.retainCount(), "增量结果与整条重建一致")
+}
+
+// 增量提取：进度签名相符时只读、只重建定稿块之后的条目。把定稿块里的条目载荷改坏后追加消息：
+// 定稿块不被重读、不被重写；转录版本变了（签名不符）才整条重建，这时改坏的条目才会改变前面的块。
+func TestWriterIncrementalSkipsFrozenPrefix(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "w", "work", "idle", 16, time.Hour)
+	require.Equal(t, 1, e.scan(t))
+	chunks, err := e.st.Q.ListOwnerMemoryChunks(ctx, "w")
+	require.NoError(t, err)
+	n := len(chunks)
+	require.Greater(t, n, 2)
+	src, err := e.st.Q.GetOwnerMemorySource(ctx, "w")
+	require.NoError(t, err)
+	require.NotNil(t, src.Progress, "写入后记下进度")
+	lastFrom := chunks[n-1].SeqFrom
+	e.exec(t, `UPDATE entries SET payload = '{}' WHERE thread_id = 'w' AND seq < ?`, lastFrom)
+
+	e.now = e.now.Add(2 * time.Hour)
+	e.turns(t, "w", 16, 1)
+	e.touch(t, "w", time.Hour)
+	mark := e.retainCount()
+	require.Equal(t, 1, e.scan(t))
+	docs := e.docsSince(mark)
+	assert.NotEmpty(t, docs)
+	for i := range n - 1 {
+		assert.NotContains(t, docs, fmt.Sprintf("thread:w:%d", i), "定稿块不重读、不重写")
+	}
+
+	e.exec(t, `UPDATE threads SET transcript_rev = transcript_rev + 1 WHERE id = 'w'`)
+	mark = e.retainCount()
+	require.Equal(t, 1, e.scan(t))
+	assert.Contains(t, e.docsSince(mark), "thread:w:0", "转录版本变了：整条重建")
+}
+
+// 超出读取预算时先提交已定稿的块、记下进度，来源仍到期；后续几轮接着写完，结果与整条重建一致。
+func TestWriterBudgetedPartialRetain(t *testing.T) {
+	ctx := context.Background()
+	restore := ownermem.SetBudgets(1, 1<<20, 1<<20)
+	defer restore()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "w", "work", "idle", 160, time.Hour) // 320 条消息，超过一页载荷
+
+	assert.Equal(t, 0, e.scan(t), "第一轮只写已定稿的块，不算写完")
+	partial, err := e.st.Q.ListOwnerMemoryChunks(ctx, "w")
+	require.NoError(t, err)
+	require.NotEmpty(t, partial)
+	src, err := e.st.Q.GetOwnerMemorySource(ctx, "w")
+	require.NoError(t, err)
+	require.NotNil(t, src.Progress)
+	assert.Nil(t, src.RetainedAt, "没写完不记已写入")
+
+	rounds := 1
+	for ; rounds < 10 && e.scan(t) == 0; rounds++ {
+	}
+	require.Less(t, rounds, 10)
+	all, err := e.st.Q.ListOwnerMemoryChunks(ctx, "w")
+	require.NoError(t, err)
+	assert.Greater(t, len(all), len(partial))
+	for i, c := range all {
+		assert.EqualValues(t, i, c.Idx)
+		assert.NotEmpty(t, c.Hash)
+	}
+	restore() // 整条重建按默认预算一轮写完
+	e.requireSameAsFullRebuild(t, "w")
+}
+
+// 异步写入按请求预算拆成多个请求，每个请求成功后即提交。
+func TestWriterSplitsRetainRequests(t *testing.T) {
+	defer ownermem.SetBudgets(32<<20, 1<<20, 2000)()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "w", "work", "idle", 16, time.Hour)
+	require.Equal(t, 1, e.scan(t))
+	chunks, err := e.st.Q.ListOwnerMemoryChunks(context.Background(), "w")
+	require.NoError(t, err)
+	require.Greater(t, len(chunks), 2)
+	assert.Equal(t, len(chunks), e.retainCount(), "每块超过请求预算：一块一个请求")
+	for i := range e.retainCount() {
+		assert.Len(t, e.hs.retainedDocs(i), 1)
+	}
+}
+
+// 增量写入（从最后一块重建）与整条重建结果一致：工作线程与助手对话两种分块都验证。
+func TestWriterIncrementalMatchesFullRebuild(t *testing.T) {
+	for _, kind := range []string{"work", "assistant"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t, true)
+			e.enable(t)
+			e.thread(t, "x", kind, "idle", 16, time.Hour)
+			require.Equal(t, 1, e.scan(t))
+			for round := range 3 {
+				e.now = e.now.Add(2 * time.Hour)
+				e.turns(t, "x", 16+round*3, 3)
+				e.touch(t, "x", time.Hour)
+				require.Equal(t, 1, e.scan(t))
+			}
+			e.requireSameAsFullRebuild(t, "x")
+		})
+	}
 }

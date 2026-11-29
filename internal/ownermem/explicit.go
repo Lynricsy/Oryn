@@ -97,20 +97,43 @@ func (s *Service) Remember(ctx context.Context, threadID, content string, ownerQ
 		if err != nil {
 			return apigen.OwnerMemoryExplicit{}, err
 		}
-		branch, err := s.activeBranch(ctx, t)
-		if err != nil {
+		if quoted, err = s.ownerQuoted(ctx, t, strings.TrimSpace(*ownerQuote)); err != nil {
 			return apigen.OwnerMemoryExplicit{}, err
-		}
-		quote := strings.TrimSpace(*ownerQuote)
-		for _, e := range branch {
-			m, ok := transcript.ParseMessage(e)
-			if ok && m.Role == "user" && !transcript.IsAutomatedUserText(m.Text) && strings.Contains(m.Text, quote) {
-				quoted = true
-				break
-			}
 		}
 	}
 	return s.addExplicit(ctx, content, ownerQuote, &threadID, quoted)
+}
+
+// ownerQuoted 报告活动分支上主人亲手输入的消息里是否逐字出现 quote。只读结构求活动分支，再从最新的消息往前
+// 逐页读载荷，找到即停；最多读 readBudget 字节（更早的消息不再查，按未引用处理，进入待确认）。
+func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (bool, error) {
+	branch, err := s.branchHeads(ctx, t)
+	if err != nil {
+		return false, err
+	}
+	var seqs []int64
+	for _, e := range branch {
+		if e.Type == "message" {
+			seqs = append(seqs, e.Seq)
+		}
+	}
+	read := 0
+	for end := len(seqs); end > 0 && read < readBudget; end -= payloadPage {
+		rows, err := s.cfg.Q.ListOwnerMemoryEntryPayloads(ctx, db.ListOwnerMemoryEntryPayloadsParams{
+			ThreadID: t.ID, Seqs: seqs[max(end-payloadPage, 0):end],
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, e := range rows {
+			read += len(e.Payload)
+			m, ok := transcript.ParseMessage(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, Type: e.Type, Payload: e.Payload})
+			if ok && m.Role == "user" && !transcript.IsAutomatedUserText(m.Text) && strings.Contains(m.Text, quote) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func (s *Service) addExplicit(ctx context.Context, content string, quote, thread *string, active bool) (apigen.OwnerMemoryExplicit, error) {
