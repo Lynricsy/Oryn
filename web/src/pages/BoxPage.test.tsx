@@ -4,13 +4,21 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+	MemoryRouter,
+	type NavigateFunction,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box, BoxApp } from "../api/box-queries";
 import type { Schemas } from "../api/client";
@@ -115,6 +123,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
+/** 测试里驱动路由的后退 / 前进（同一 BoxPage 实例换 boxId）。 */
+let nav: NavigateFunction = () => undefined;
+function NavGrab() {
+	nav = useNavigate();
+	return null;
 }
 
 function mount() {
@@ -257,5 +272,127 @@ describe("box 页", () => {
 				),
 			).toBe(true),
 		);
+	});
+});
+
+describe("对话框只对打开它的那台 Box 生效（WP1-03）", () => {
+	const A: Box = {
+		...BOX,
+		id: "box_A",
+		name: "alpha",
+		orbId: "orb-a",
+		apps: [],
+		schedule: { on: "09:00", off: "18:00", tz: "UTC" },
+	};
+	const B: Box = {
+		...BOX,
+		id: "box_B",
+		name: "bravo",
+		orbId: "orb-b",
+		apps: [],
+		schedule: { on: "00:00", off: "23:30", tz: "UTC" },
+	};
+	let patches: { path: string; body: unknown }[];
+
+	beforeEach(() => {
+		patches = [];
+		vi.stubGlobal(
+			"fetch",
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const req =
+					input instanceof Request ? input : new Request(String(input), init);
+				const path = decodeURIComponent(
+					new URL(req.url, "http://localhost").pathname,
+				);
+				const box = path.startsWith("/api/v1/boxes/box_A")
+					? A
+					: path.startsWith("/api/v1/boxes/box_B")
+						? B
+						: null;
+				if (req.method === "PATCH") {
+					patches.push({ path, body: await req.json() });
+					return Response.json(box);
+				}
+				if (box && path === `/api/v1/boxes/${box.id}`)
+					return Response.json(box);
+				if (path.endsWith("/activity")) return Response.json({ items: [] });
+				if (path.endsWith("/usage")) return Response.json({ days: [] });
+				return Response.json(
+					{ code: "not_found", message: "" },
+					{ status: 404 },
+				);
+			},
+		);
+	});
+
+	const heading = (name: string) =>
+		waitFor(() =>
+			expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(name),
+		);
+
+	/** 历史里先 B 后 A：先停在 B（载入缓存），再前进到 A。 */
+	async function mountBThenA() {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<MemoryRouter
+					initialEntries={["/boxes/box_B", "/boxes/box_A"]}
+					initialIndex={0}
+				>
+					<NavGrab />
+					<Routes>
+						<Route path="/boxes/:boxId" element={<BoxPage />} />
+						<Route path="*" element={null} />
+					</Routes>
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		await heading("bravo");
+		act(() => nav(1));
+		await heading("alpha");
+	}
+
+	async function openFromMenu(item: string) {
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("boxes.menu.label") }),
+		);
+		fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+		return screen.findByRole("dialog");
+	}
+
+	/** 后退到已缓存的 B；对话框若还开着就点保存。B 不应收到任何 PATCH。 */
+	async function backToBAndSave() {
+		act(() => nav(-1));
+		await heading("bravo");
+		const still = screen.queryByRole("dialog");
+		if (still)
+			fireEvent.click(
+				within(still).getByRole("button", { name: i18n.t("common.save") }),
+			);
+		await act(() => new Promise((r) => setTimeout(r, 30)));
+		expect(patches.filter((p) => p.path === "/api/v1/boxes/box_B")).toEqual([]);
+	}
+
+	it("运行时段：A 的草稿在后退到已缓存的 B 后不会保存到 B", async () => {
+		await mountBThenA();
+		const dlg = await openFromMenu(i18n.t("boxes.menu.schedule"));
+		fireEvent.change(within(dlg).getByLabelText(i18n.t("boxes.schedule.on")), {
+			target: { value: "07:00" },
+		});
+		fireEvent.change(within(dlg).getByLabelText(i18n.t("boxes.schedule.off")), {
+			target: { value: "07:30" },
+		});
+		await backToBAndSave();
+	});
+
+	it("改名：A 的改名草稿在后退到已缓存的 B 后不会保存到 B", async () => {
+		await mountBThenA();
+		const dlg = await openFromMenu(i18n.t("boxes.menu.rename"));
+		fireEvent.change(within(dlg).getByRole("textbox"), {
+			target: { value: "alpha2" },
+		});
+		await backToBAndSave();
 	});
 });

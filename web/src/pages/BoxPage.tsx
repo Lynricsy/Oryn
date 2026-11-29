@@ -464,7 +464,12 @@ export function BoxPage(): ReactNode {
 	const sidebarToggle = useSidebarToggleShown();
 	const chromeLeft = !useSidebarShown();
 	const box = useBox(boxId);
-	const [dialog, setDialog] = useState<BoxDialog | null>(null);
+	// 对话框记下为哪台 Box 打开：同一页实例换了 boxId（后退 / 前进）就关掉，表单草稿不能落到另一台（渲染期派生）
+	const [dialog, setDialog] = useState<(BoxDialog & { boxId: string }) | null>(
+		null,
+	);
+	if (dialog && dialog.boxId !== boxId) setDialog(null);
+	const openDialog = (d: BoxDialog) => setDialog({ ...d, boxId });
 	const [error, setError] = useState<unknown>(null);
 	if (
 		box.isError &&
@@ -505,7 +510,7 @@ export function BoxPage(): ReactNode {
 				{box.data && (
 					<BoxHeaderActions
 						box={box.data}
-						onDialog={setDialog}
+						onDialog={openDialog}
 						onError={setError}
 					/>
 				)}
@@ -530,7 +535,7 @@ export function BoxPage(): ReactNode {
 					<BoxBody
 						box={box.data}
 						error={error}
-						onDialog={setDialog}
+						onDialog={openDialog}
 						onError={setError}
 					/>
 				)}
