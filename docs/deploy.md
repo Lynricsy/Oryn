@@ -800,6 +800,43 @@ runner 是你自己的机器（笔记本、工作站、NAS，支持 Linux 与 ma
 - x86_64 宿主，`/dev/kvm` 与 `/dev/net/tun` 可用（虚拟机里跑需要开嵌套虚拟化），cgroup v2，`ip`、`nft`、`mke2fs`、`cp` 在 PATH 里。
 - Firecracker 官方支持的宿主内核是 5.10 / 6.1 / 6.18，其它版本预检只给警告。
 - 状态目录与产物必须在同一个文件系统上（基础盘用硬链接）。
+- 状态目录必须放在有硬容量上限的独立卷或项目配额上，见下一节。
+
+### 状态目录的容量上限（先做）
+
+`state_dir`（默认 `/var/lib/oryn-fc`）里存着这台宿主上所有 VM 的磁盘：运行中 VM 的可写盘、停机后保留的盘、项目快照与 fork 快照、拍快照和从快照建盘时的临时文件，以及基础盘。每台 VM 的可写盘是 `disk_gb` 大小的稀疏文件，guest 写多少就占多少；停机不释放磁盘。`limits` 只限制运行中的 VM 数和内存，provider 不按剩余磁盘空间拒绝建盘或快照。
+
+所以 `state_dir` 不能和宿主的根文件系统、orynd 的数据库或 Docker 数据盘共用同一块空间：几台 VM 写满自己的盘、再叠上几份快照，就能把整个文件系统写到 `No space left on device`，连带控制面、日志和 SSH 一起出问题。请给它一个**有硬上限的独立空间**，容量按「`disk_gb` × 预计常驻（含停机保留）的 VM 数 + 项目快照的总量」估算，再留出余量。文件系统支持 reflink 时快照和 fork 起初几乎不占空间，但之后的写入照样各占一份，reflink 不能代替配额。
+
+两种做法任选其一，都要在安装产物、首次启动 provider **之前**完成（产物也放在 `state_dir` 下，见下一节）：
+
+```bash
+# 做法一：独立的逻辑卷（推荐）。xfs 开 reflink，快照与 fork 先共享数据块
+sudo lvcreate -L 500G -n oryn-fc vg0
+sudo mkfs.xfs -m reflink=1 /dev/vg0/oryn-fc
+sudo mkdir -p /var/lib/oryn-fc
+echo '/dev/vg0/oryn-fc /var/lib/oryn-fc xfs defaults 0 2' | sudo tee -a /etc/fstab
+sudo mount /var/lib/oryn-fc
+
+# 做法二：根文件系统是 xfs、没有空闲分区时，用 xfs 项目配额给目录设上限
+# （根分区须以 prjquota 挂载：在内核命令行加 rootflags=prjquota 并重启，mount 输出里能看到 prjquota）
+sudo mkdir -p /var/lib/oryn-fc
+echo '42:/var/lib/oryn-fc' | sudo tee -a /etc/projects
+echo 'oryn-fc:42' | sudo tee -a /etc/projid
+sudo xfs_quota -x -c 'project -s oryn-fc' /
+sudo xfs_quota -x -c 'limit -p bhard=500g oryn-fc' /
+sudo xfs_quota -x -c 'report -p -h' /     # 确认 oryn-fc 的 Hard 一栏是 500G
+```
+
+用独立卷时，再让 provider 等这个卷挂好再启动，避免挂载失败时把盘写进根文件系统：
+
+```bash
+sudo systemctl edit oryn-provider-fc    # 写入下面两行
+# [Unit]
+# RequiresMountsFor=/var/lib/oryn-fc
+```
+
+空间用满时，guest 里的写入和新的快照会失败，但宿主其它服务不受影响。清理办法是在 Oryn 里删除不用的 orb、沙箱和项目快照；不要在宿主上直接删 `state_dir` 下的文件。
 
 ### 产物
 
