@@ -4,7 +4,8 @@
  * 读不到 Oryn 的 cookie、存储与 API。帧放在与 Portal 相同的内嵌井里。
  *
  * - 跟随最新版本（`version` 缺省）：收到 `artifact.version` 后先发 `keep-scroll`，拿到 `scroll`（最多等 300 ms）后把 `src`
- *   重设为帧根，`load` 后发 `restore-scroll`，页面原地热更新且滚动位置不变。
+ *   重设为帧根，`load` 后发 `restore-scroll`，页面原地热更新且滚动位置不变。服务端不回放断线期间的 `artifact.version`：
+ *   重连后查看器重取到的 `head` 超过帧已加载的版本时，走同一条重载路径追上。
  * - 加载超过 200 ms 才显示转圈；3000 ms 后无论是否加载完都显示内容。
  * - 帧失效（orynd 重启、空闲过期）时帧地址回 404，跨源读不到状态码；跟随最新版本的帧在 `hello` 之后 1 秒内
  *   收不到运行时的 `ready` 就当作失效，重新申请一次帧（收到过 `ready` 才会再给下一次机会，运行时缺失时不会反复申请）。
@@ -50,6 +51,8 @@ export interface PageFrameProps {
 	artifactId: string;
 	/** 钉住某个版本（只读）；缺省 = 跟随最新版本。 */
 	version?: number;
+	/** 查看器已知的最新版本号（跟随时用来在重连后对账）；缺省 = 只靠实时 `artifact.version`。 */
+	head?: number;
 	/** 每次变化都重新申请帧（查看器的「重新加载」）。 */
 	reloadNonce?: number;
 	/** 帧的标题（读屏用）。 */
@@ -69,6 +72,7 @@ export interface PageFrameProps {
 export function PageFrame({
 	artifactId,
 	version,
+	head,
 	reloadNonce = 0,
 	title,
 	onBlocked,
@@ -86,6 +90,7 @@ export function PageFrame({
 			key={`${artifactId}:${version ?? 0}:${reloadNonce}:${attempt}`}
 			artifactId={artifactId}
 			version={version}
+			head={head}
 			title={title}
 			onBlocked={onBlocked}
 			onPresent={onPresent}
@@ -114,6 +119,7 @@ type Acquire =
 function FrameSession({
 	artifactId,
 	version,
+	head,
 	title,
 	onBlocked,
 	onPresent,
@@ -126,6 +132,7 @@ function FrameSession({
 }: {
 	artifactId: string;
 	version?: number;
+	head?: number;
 	title: string;
 	onBlocked(url: string): void;
 	onPresent?(on: boolean): void;
@@ -170,6 +177,7 @@ function FrameSession({
 				<LiveFrame
 					artifactId={artifactId}
 					follow={version === undefined}
+					head={head}
 					url={acq.frame.url}
 					title={title}
 					onBlocked={onBlocked}
@@ -217,6 +225,7 @@ function DelayedSpinner(): ReactNode {
 function LiveFrame({
 	artifactId,
 	follow,
+	head,
 	url,
 	title,
 	onBlocked,
@@ -229,6 +238,7 @@ function LiveFrame({
 }: {
 	artifactId: string;
 	follow: boolean;
+	head?: number;
 	url: string;
 	title: string;
 	onBlocked(url: string): void;
@@ -241,6 +251,10 @@ function LiveFrame({
 }): ReactNode {
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [visible, setVisible] = useState(false);
+	// 帧里已加载（或正在重载到）的版本下限：挂载时取查看器已知的 head，之后随 artifact.version 与 head 前进
+	const shown = useRef(head ?? 0);
+	// 当前帧的「先问滚动位置再重载」入口；帧未挂好时为空操作
+	const refresh = useRef(() => {});
 	// 回调可能每次渲染都换；监听只装一次
 	const cb = useRef({
 		onBlocked,
@@ -315,16 +329,24 @@ function LiveFrame({
 		];
 
 		// 新版本：先问滚动位置，再重载帧根
+		const reloadLatest = () => {
+			if (waitingScroll) return;
+			waitingScroll = true;
+			restore = null;
+			link.post({ kind: "keep-scroll" });
+			scrollTimer = window.setTimeout(() => {
+				waitingScroll = false;
+				reload();
+			}, KEEP_SCROLL_WAIT_MS);
+		};
+		if (follow) refresh.current = reloadLatest;
 		const offVersion = follow
 			? realtime.onArtifact(artifactId, (msg) => {
-					if (msg.type !== "artifact.version" || waitingScroll) return;
-					waitingScroll = true;
-					restore = null;
-					link.post({ kind: "keep-scroll" });
-					scrollTimer = window.setTimeout(() => {
-						waitingScroll = false;
-						reload();
-					}, KEEP_SCROLL_WAIT_MS);
+					// 已按重取的 head 重载过这一版（查询先于实时消息落地）时不再重载
+					if (msg.type !== "artifact.version" || msg.version <= shown.current)
+						return;
+					shown.current = msg.version;
+					reloadLatest();
 				})
 			: () => {};
 		// 同意请求落定时页面已经不在等（use 已超时回 null）：重载让页面重新 use（M14 步骤 7.3）
@@ -349,6 +371,7 @@ function LiveFrame({
 		cb.current.onLink?.((body) => link.post(body));
 
 		return () => {
+			refresh.current = () => {};
 			for (const off of offs) off();
 			offVersion();
 			offConsent();
@@ -359,6 +382,13 @@ function LiveFrame({
 			link.dispose();
 		};
 	}, [artifactId, follow, url]);
+
+	// 重连后查询重取到更新的 head（断线期间的 artifact.version 不会回放）：与实时新版本走同一重载入口
+	useEffect(() => {
+		if (!follow || head === undefined || head <= shown.current) return;
+		shown.current = head;
+		refresh.current();
+	}, [follow, head]);
 
 	return (
 		<>

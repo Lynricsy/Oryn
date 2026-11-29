@@ -628,6 +628,7 @@ export function ArtifactViewer({
 			<PageFrame
 				artifactId={artifactId}
 				version={pinnedVersion?.version}
+				head={head}
 				reloadNonce={reloadNonce}
 				title={t("artifacts.viewer.frameTitle", { title })}
 				onBlocked={(url) => {
@@ -1115,6 +1116,7 @@ export function ArtifactViewer({
 						<PageFrame
 							artifactId={artifactId}
 							version={pinnedVersion?.version}
+							head={head}
 							title={t("artifacts.viewer.frameTitle", { title })}
 							onBlocked={(url) => {
 								const safe = safeBlockedUrl(url);

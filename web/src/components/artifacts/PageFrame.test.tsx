@@ -54,7 +54,7 @@ function fromPage(frame: HTMLIFrameElement, data: Record<string, unknown>) {
 	});
 }
 
-async function mountFrame(onBlocked = vi.fn()) {
+async function mountFrame(onBlocked = vi.fn(), head?: number) {
 	let versionCb: ((m: ArtifactEvent) => void) | undefined;
 	const onArtifact = realtime.onArtifact.bind(realtime);
 	vi.spyOn(realtime, "onArtifact").mockImplementation((id, cb) => {
@@ -62,7 +62,7 @@ async function mountFrame(onBlocked = vi.fn()) {
 		return onArtifact(id, cb);
 	});
 	const view = render(
-		<PageFrame artifactId={ID} title="帧" onBlocked={onBlocked} />,
+		<PageFrame artifactId={ID} head={head} title="帧" onBlocked={onBlocked} />,
 	);
 	const frame = (await screen.findByTestId(
 		"artifact-frame",
@@ -80,6 +80,16 @@ async function mountFrame(onBlocked = vi.fn()) {
 		onBlocked,
 		emitVersion: (version: number) =>
 			act(() => versionCb?.({ type: "artifact.version", id: ID, version })),
+		/** 查看器（重新）取到的最新版本号变了。 */
+		setHead: (next: number) =>
+			view.rerender(
+				<PageFrame
+					artifactId={ID}
+					head={next}
+					title="帧"
+					onBlocked={onBlocked}
+				/>,
+			),
 	};
 }
 
@@ -155,6 +165,55 @@ describe("PageFrame", () => {
 			{ v: 1, channel, kind: "hello" },
 			{ v: 1, channel, kind: "restore-scroll", x: 0, y: 480 },
 		]);
+	});
+
+	it("重连后查看器重取到更新的 head（断线期间的 artifact.version 不会回放）：跟随帧走 keep-scroll 重载追上", async () => {
+		const setSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set");
+		const { frame, post, emitVersion, setHead } = await mountFrame(vi.fn(), 1);
+		act(() => {
+			frame.dispatchEvent(new Event("load"));
+		});
+		const channel = String(
+			posted(post).find((m) => m.kind === "hello")?.channel,
+		);
+		fromPage(frame, { channel, kind: "ready", params: {} });
+		post.mockClear();
+		setSrc.mockClear();
+
+		// 同一 head 重取（重连后查询失效但没有新版本）不重载
+		setHead(1);
+		expect(posted(post)).toEqual([]);
+
+		setHead(2);
+		expect(posted(post)).toEqual([{ v: 1, channel, kind: "keep-scroll" }]);
+		fromPage(frame, { channel, kind: "scroll", x: 0, y: 120 });
+		expect(setSrc).toHaveBeenCalledTimes(1);
+		expect(setSrc).toHaveBeenCalledWith(FRAME_URL);
+
+		// 迟到的同版本 artifact.version 不再重载
+		post.mockClear();
+		emitVersion(2);
+		expect(posted(post)).toEqual([]);
+	});
+
+	it("实时 artifact.version 已重载过的版本，随后查询重取到同一 head 时不再重载", async () => {
+		const setSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set");
+		const { frame, post, emitVersion, setHead } = await mountFrame(vi.fn(), 1);
+		act(() => {
+			frame.dispatchEvent(new Event("load"));
+		});
+		const channel = String(
+			posted(post).find((m) => m.kind === "hello")?.channel,
+		);
+		setSrc.mockClear();
+		emitVersion(2);
+		fromPage(frame, { channel, kind: "scroll", x: 0, y: 0 });
+		expect(setSrc).toHaveBeenCalledTimes(1);
+		post.mockClear();
+
+		setHead(2);
+		expect(posted(post)).toEqual([]);
+		expect(setSrc).toHaveBeenCalledTimes(1);
 	});
 
 	it("页面 300 ms 内不回报滚动位置时直接重载", async () => {
