@@ -2,6 +2,7 @@ package ext4ro
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -35,9 +36,23 @@ const (
 	jbdRevokeHeaderSize = 16
 	jbdDefaultFCBlocks  = 256
 
-	// maxJournalBlocks：日志长度上限（4K 块时 16GiB，远大于 mke2fs 的默认值），限制扫描量与映射内存。
+	// maxJournalBlocks：日志长度上限（4K 块时 16GiB，远大于 mke2fs 的默认值），拒绝明显伪造的日志超级块。
 	maxJournalBlocks = 1 << 22
 )
+
+// 回放预算（测试替换）。日志由 guest 写入，不可信：块数上限只约束日志长度，同一日志块还能携带上千条 revoke 记录，
+// 所以对整次回放的工作量与累计记录数另设上限，超出即放弃回放、退回未重放视图（同其它日志损坏）。
+// mke2fs 给 40GiB 盘的默认日志是 64K 块，下面的上限留了数倍余量，正常的未回放日志用不到。
+var (
+	// replayMaxReads：一次回放最多读的日志块数（描述块、提交块、撤销块；数据块只记位置不读）。
+	replayMaxReads = 1 << 20
+	// replayMaxRecords：一次回放累计收集的 tag 与 revoke 记录总数。committed / pending 切片、revoke 映射与覆盖层
+	// 的条目数都不超过它，因此它同时是回放的内存上限（每条约几十字节）。
+	replayMaxRecords = 1 << 19
+)
+
+// errReplayBudget：回放超出预算（见 replayMaxReads / replayMaxRecords）。
+var errReplayBudget = errors.New("ext4ro: journal replay exceeds budget")
 
 // journalCopy 是某个文件系统块在日志里的最新副本。
 type journalCopy struct {
@@ -190,6 +205,15 @@ func (f *FS) replayJournal() (overlay map[uint64]journalCopy, err error) {
 	ring := last - first
 	blk := start
 	var scanned uint32
+	reads, records := 0, 0
+	// record 为一条 tag / revoke 记录占用预算。
+	record := func() error {
+		if records >= replayMaxRecords {
+			return fmt.Errorf("%w: more than %d tag/revoke records", errReplayBudget, replayMaxRecords)
+		}
+		records++
+		return nil
+	}
 	next := func() {
 		blk++
 		if blk >= last {
@@ -199,6 +223,12 @@ func (f *FS) replayJournal() (overlay map[uint64]journalCopy, err error) {
 	}
 scan:
 	for scanned < ring {
+		if err := f.ctxErr(); err != nil {
+			return nil, err
+		}
+		if reads++; reads > replayMaxReads {
+			return nil, fmt.Errorf("%w: more than %d journal blocks read", errReplayBudget, replayMaxReads)
+		}
 		if err := readJ(blk); err != nil {
 			return nil, err
 		}
@@ -229,6 +259,9 @@ scan:
 				}
 				if len(committed)+len(pending) >= maxJournalBlocks {
 					return nil, corrupt("too many journal tags")
+				}
+				if err := record(); err != nil {
+					return nil, err
 				}
 				pending = append(pending, journalTag{fsBlk: fsBlk, jBlk: blk, seq: seq, escaped: flags&jbdTagEscape != 0})
 				next()
@@ -266,8 +299,12 @@ scan:
 				} else {
 					b = uint64(be.Uint32(buf[off:]))
 				}
-				if len(pendingRevokes) >= maxJournalBlocks {
-					return nil, corrupt("too many journal revokes")
+				// 撤销不在文件系统内的块没有意义，只会是伪造的日志：按损坏处理，不让它们进 revoke 映射。
+				if b >= f.blocksCount {
+					return nil, corrupt("journal revoke block %d beyond blocks count %d", b, f.blocksCount)
+				}
+				if err := record(); err != nil {
+					return nil, err
 				}
 				pendingRevokes = append(pendingRevokes, revokeRec{b, seq})
 			}

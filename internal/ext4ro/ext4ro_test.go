@@ -2,6 +2,7 @@ package ext4ro
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -892,4 +893,146 @@ func testJournal(t *testing.T, clean *FS, img string) {
 			unreplayed(t, fs)
 		}
 	})
+
+	// 回放预算：累计 revoke 记录超出上限 → 放弃回放、沿用未回放视图，revoke 映射不会超过上限。
+	t.Run("revoke-budget", func(t *testing.T) {
+		bs := int(clean.blockSize)
+		perBlock := (bs - jbdRevokeHeaderSize) / 4
+		var blocks [][]uint64
+		for i := range 8 {
+			recs := make([]uint64, perBlock)
+			for k := range recs {
+				recs[k] = uint64(1 + (i*perBlock+k)%int(clean.blocksCount-1))
+			}
+			blocks = append(blocks, recs)
+		}
+		b := revokeJournal(t, clean, data, blocks)
+
+		// 预算足够时照常回放（日志只有 revoke，没有可覆盖的块）。
+		fs := open(b)
+		if !fs.Replayed() || fs.replayErr != nil {
+			t.Fatalf("generous budget: replayed=%v err=%v", fs.Replayed(), fs.replayErr)
+		}
+
+		old := replayMaxRecords
+		replayMaxRecords = perBlock + perBlock/2 // 第二个 revoke 块中途超限
+		t.Cleanup(func() { replayMaxRecords = old })
+		fs = open(b)
+		if fs.Replayed() || !fs.NeedsRecovery() || !errors.Is(fs.replayErr, errReplayBudget) {
+			t.Fatalf("over budget: replayed=%v needs=%v err=%v", fs.Replayed(), fs.NeedsRecovery(), fs.replayErr)
+		}
+		unreplayed(t, fs)
+	})
+
+	t.Run("scan-budget", func(t *testing.T) {
+		b := revokeJournal(t, clean, data, [][]uint64{{1}, {2}, {3}, {4}})
+		old := replayMaxReads
+		replayMaxReads = 2
+		t.Cleanup(func() { replayMaxReads = old })
+		fs := open(b)
+		if fs.Replayed() || !errors.Is(fs.replayErr, errReplayBudget) {
+			t.Fatalf("replayed=%v err=%v", fs.Replayed(), fs.replayErr)
+		}
+		unreplayed(t, fs)
+	})
+
+	t.Run("revoke-out-of-range", func(t *testing.T) {
+		b := revokeJournal(t, clean, data, [][]uint64{{1, clean.blocksCount + 5}})
+		fs := open(b)
+		if fs.Replayed() || fs.replayErr == nil || !strings.Contains(fs.replayErr.Error(), "revoke block") {
+			t.Fatalf("replayed=%v err=%v", fs.Replayed(), fs.replayErr)
+		}
+		unreplayed(t, fs)
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := OpenWith(bytes.NewReader(jimg), int64(len(jimg)), Options{Ctx: ctx}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("OpenWith(canceled) = %v, want context.Canceled", err)
+		}
+	})
+
+	// 复用回放结果：同一镜像再次打开不再读日志，视图与回放后一致。
+	t.Run("reuse", func(t *testing.T) {
+		first := &countingReaderAt{r: bytes.NewReader(jimg)}
+		fs, err := OpenWith(first, int64(len(jimg)), Options{})
+		if err != nil || !fs.Replayed() {
+			t.Fatalf("open: %v replayed=%v", err, fs != nil && fs.Replayed())
+		}
+		again := &countingReaderAt{r: bytes.NewReader(jimg)}
+		fs2, err := OpenWith(again, int64(len(jimg)), Options{Journal: fs.Journal()})
+		if err != nil || !fs2.Replayed() {
+			t.Fatalf("reopen: %v", err)
+		}
+		if again.n >= first.n {
+			t.Errorf("reuse read %d times, fresh replay %d", again.n, first.n)
+		}
+		lookup(t, fs2, "/a/z/c/deep.txt")
+	})
+}
+
+type countingReaderAt struct {
+	r io.ReaderAt
+	n int
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	c.n++
+	return c.r.ReadAt(p, off)
+}
+
+// revokeJournal 在镜像副本的日志开头写一个事务：每个元素一块 revoke（32 位记录），随后 commit，并置 needs_recovery。
+func revokeJournal(t *testing.T, fs *FS, data []byte, blocks [][]uint64) []byte {
+	t.Helper()
+	img := bytes.Clone(data)
+	bs := int(fs.blockSize)
+	be := binary.BigEndian
+	jin, err := fs.Inode(fs.journalInum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jext, err := fs.loadExtents(jin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jphys := func(lb uint32) int {
+		for _, e := range jext {
+			if uint64(lb) >= e.lblk && uint64(lb) < e.lblk+e.length {
+				return int(e.pblk+uint64(lb)-e.lblk) * bs
+			}
+		}
+		t.Fatalf("journal block %d unmapped", lb)
+		return 0
+	}
+	jsb := img[jphys(0):]
+	first := be.Uint32(jsb[0x14:])
+	const seq = 7
+	be.PutUint32(jsb[0x18:], seq)
+	be.PutUint32(jsb[0x1C:], first)
+	be.PutUint32(jsb[0x28:], jbdFeatRevoke)
+	write := func(lb uint32, typ uint32, body func(b []byte)) {
+		b := img[jphys(lb) : jphys(lb)+bs]
+		clear(b)
+		be.PutUint32(b[0:], jbdMagic)
+		be.PutUint32(b[4:], typ)
+		be.PutUint32(b[8:], seq)
+		if body != nil {
+			body(b)
+		}
+	}
+	lb := first
+	for _, recs := range blocks {
+		write(lb, jbdRevoke, func(b []byte) {
+			be.PutUint32(b[12:], uint32(jbdRevokeHeaderSize+4*len(recs)))
+			for i, r := range recs {
+				be.PutUint32(b[jbdRevokeHeaderSize+4*i:], uint32(r))
+			}
+		})
+		lb++
+	}
+	write(lb, jbdCommit, nil)
+	clear(img[jphys(lb+1) : jphys(lb+1)+bs]) // 日志尾
+	img[superblockOffset+0x60] |= incompatRecover
+	return img
 }

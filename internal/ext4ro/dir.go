@@ -10,6 +10,9 @@ import (
 const (
 	// maxDirEntries：单目录条目数上限。
 	maxDirEntries = 1_000_000
+	// maxDirScanBytes：单目录一次扫描最多读的目录块字节数。目录只增不缩，删空的块照样要读，
+	// 条目数上限约束不了它；100 万个 255 字节长名约 264MiB，这里取 512MiB。
+	maxDirScanBytes = 512 << 20
 	// maxSymlinkLen：符号链接目标上限（PATH_MAX）。
 	maxSymlinkLen = 4096
 )
@@ -43,8 +46,19 @@ func (f *FS) ReadDir(in *Inode) (ents []DirEntry, err error) {
 	return ents, nil
 }
 
+// WalkDir 逐块扫描目录：每读一个目录块之前调用 onBlock（可为 nil；返回错误即中止并原样返回，供调用方计预算），
+// 每个条目（不含 "." 与 ".."）调用 fn，fn 返回 false 时提前结束。不像 ReadDir 那样先把整个目录读进内存。
+func (f *FS) WalkDir(in *Inode, onBlock func() error, fn func(DirEntry) bool) (err error) {
+	defer recoverErr(&err)
+	return f.walkDirBlocks(in, onBlock, fn)
+}
+
 // walkDir 逐块读目录并对每个条目调用 fn；fn 返回 false 时提前结束。
 func (f *FS) walkDir(in *Inode, fn func(DirEntry) bool) error {
+	return f.walkDirBlocks(in, nil, fn)
+}
+
+func (f *FS) walkDirBlocks(in *Inode, onBlock func() error, fn func(DirEntry) bool) error {
 	if !in.IsDir() {
 		return ErrNotDir
 	}
@@ -54,6 +68,8 @@ func (f *FS) walkDir(in *Inode, fn func(DirEntry) bool) error {
 	}
 	bs := uint64(f.blockSize)
 	nblocks := (uint64(in.Size) + bs - 1) / bs
+	maxBlocks := uint64(maxDirScanBytes) / bs
+	var read uint64
 	buf := make([]byte, bs)
 	for _, e := range fl.extents {
 		if e.lblk >= nblocks {
@@ -64,6 +80,17 @@ func (f *FS) walkDir(in *Inode, fn func(DirEntry) bool) error {
 		}
 		n := min(e.length, nblocks-e.lblk)
 		for i := range n {
+			if err := f.ctxErr(); err != nil {
+				return err
+			}
+			if read++; read > maxBlocks {
+				return corrupt("dir inode %d: more than %d bytes of directory blocks", in.Ino, maxDirScanBytes)
+			}
+			if onBlock != nil {
+				if err := onBlock(); err != nil {
+					return err
+				}
+			}
 			if err := f.readBlock(e.pblk+i, buf); err != nil {
 				return err
 			}

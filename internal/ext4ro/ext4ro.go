@@ -7,6 +7,7 @@
 package ext4ro
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -69,6 +70,8 @@ const (
 // FS 是一个已打开的只读 ext4 镜像。Open 之后只读不可变（组描述符缓存有锁），可并发使用。
 type FS struct {
 	r io.ReaderAt
+	// ctx 是 Options.Ctx（nil = 不可取消）：日志回放与目录扫描逐块检查它。
+	ctx context.Context
 
 	blockSize      uint32
 	blocksCount    uint64
@@ -99,6 +102,39 @@ type FS struct {
 type groupDesc struct {
 	inodeTable uint64
 	flags      uint16
+}
+
+// Options 是 OpenWith 的可选项。
+type Options struct {
+	// Ctx 取消解析：日志回放与目录扫描逐块检查，取消后返回 Ctx.Err()（Open 本身也失败，不退回未重放视图）。
+	// 它在 FS 整个生命周期内生效，所以只应传给与本次 FS 同寿命的上下文。
+	Ctx context.Context
+	// Journal 是同一份镜像内容上一次打开得到的回放结果（FS.Journal）：给了就直接沿用，不再回放。
+	// 回放可能要扫描整段日志，同一镜像内容反复打开时用它避免重复工作；镜像内容变了就不能再用。
+	Journal *Journal
+}
+
+// Journal 是一次日志回放的结果（覆盖层或放弃回放的原因），不可变，可在打开同一镜像内容的多个 FS 间共享。
+type Journal struct {
+	overlay  map[uint64]journalCopy
+	replayed bool
+	err      error
+}
+
+// Journal 返回本次打开的回放结果，供 Options.Journal 复用；镜像不带 needs_recovery 时为 nil。
+func (f *FS) Journal() *Journal {
+	if f.featIncompat&incompatRecover == 0 {
+		return nil
+	}
+	return &Journal{overlay: f.overlay, replayed: f.replayed, err: f.replayErr}
+}
+
+// ctxErr 报告 Options.Ctx 是否已取消。
+func (f *FS) ctxErr() error {
+	if f.ctx == nil {
+		return nil
+	}
+	return f.ctx.Err()
 }
 
 // corrupt 生成「镜像损坏」类错误。
@@ -177,15 +213,20 @@ func (f *FS) readBlock(blk uint64, p []byte) error {
 
 // Open 读超级块并校验几何参数：magic、块大小 1K–64K、inode 大小、组数与 inode 总数、镜像大小。
 // 带 needs_recovery 时尝试只读重放内部 jbd2 日志（结果作为读取覆盖层，不写回镜像）；
-// 重放失败不让 Open 失败，退回未重放视图，由 NeedsRecovery 报告。
+// 重放失败（含超出回放预算）不让 Open 失败，退回未重放视图，由 NeedsRecovery 报告。
 // size 是镜像字节数，用于拒绝被截断的镜像。
-func Open(r io.ReaderAt, size int64) (fs *FS, err error) {
+func Open(r io.ReaderAt, size int64) (*FS, error) {
+	return OpenWith(r, size, Options{})
+}
+
+// OpenWith 同 Open，可带取消与复用的回放结果（见 Options）。
+func OpenWith(r io.ReaderAt, size int64, opts Options) (fs *FS, err error) {
 	defer recoverErr(&err)
 	if size < superblockOffset+superblockSize {
 		return nil, corrupt("image too small (%d bytes)", size)
 	}
 	sb := make([]byte, superblockSize)
-	f := &FS{r: r, groupCache: make(map[uint32]groupDesc)}
+	f := &FS{r: r, ctx: opts.Ctx, groupCache: make(map[uint32]groupDesc)}
 	if err := f.readFull(sb, superblockOffset); err != nil {
 		return nil, err
 	}
@@ -256,7 +297,15 @@ func Open(r io.ReaderAt, size int64) (fs *FS, err error) {
 		return nil, err
 	}
 	if f.featIncompat&incompatRecover != 0 {
-		f.applyJournal()
+		if j := opts.Journal; j != nil {
+			f.overlay, f.replayed, f.replayErr = j.overlay, j.replayed, j.err
+		} else {
+			f.applyJournal()
+		}
+	}
+	// 回放因取消而中止时不能当成「日志坏了」退回未重放视图：调用方已不要这次结果。
+	if err := f.ctxErr(); err != nil {
+		return nil, err
 	}
 	if _, err := f.Inode(RootIno); err != nil {
 		return nil, fmt.Errorf("ext4ro: root inode: %w", err)
