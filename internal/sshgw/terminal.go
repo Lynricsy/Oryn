@@ -29,6 +29,8 @@ const (
 	termWriteTimeout  = 30 * time.Second
 	termOutBuf        = 32 << 10
 	maxCloseReasonLen = 120
+	// termSetupTimeout 是从拨号到 shell 启动的总期限：开会话、PTY、shell 各步等对端答复时不看 ctx。
+	termSetupTimeout = dialBudget
 
 	termDefaultCols, termMinCols, termMaxCols = 120, 20, 500
 	termDefaultRows, termMinRows, termMaxRows = 30, 5, 200
@@ -142,6 +144,11 @@ func (s *Service) serveTerminal(w http.ResponseWriter, r *http.Request, t Ticket
 
 // runTerminal 拨通主机、开 PTY 与 shell，在 WS 与会话之间双向拷贝，结束时记审计。
 func (s *Service) runTerminal(c *termConn, h db.SshHost, cols, rows int) {
+	// 建立期间就读 WS：客户端关闭或断开时立即中止建立（拨号随 c.ctx 取消，其余各步随 up.Close 出错返回）。
+	in := make(chan wsMsg)
+	go c.readInput(in)
+	setup := time.AfterFunc(termSetupTimeout, func() { c.closeWith(termCloseUnreachable, "建立终端超时") })
+	defer setup.Stop()
 	since := s.snapshot()
 	up, err := s.dial(c.ctx, h)
 	if err == nil {
@@ -182,6 +189,9 @@ func (s *Service) runTerminal(c *termConn, h db.SshHost, cols, rows int) {
 		c.closeWith(termCloseUnreachable, truncateReason("启动 shell 失败："+err.Error()))
 		return
 	}
+	if !setup.Stop() { // 已超时关闭
+		return
+	}
 	start := time.Now()
 	var exitCode *int64
 	done := make(chan struct{})
@@ -197,22 +207,41 @@ func (s *Service) runTerminal(c *termConn, h db.SshHost, cols, rows int) {
 		}
 		c.closeWith(websocket.StatusNormalClosure, "")
 	}()
-	s.pumpInput(c, sess, stdin)
+	s.pumpInput(sess, stdin, in)
 	c.closeWith(websocket.StatusNormalClosure, "")
 	<-done
 	s.audit(c.ctx, auditRow{source: srcOwner, host: h, kind: "shell", exitCode: exitCode,
 		durationMs: new(time.Since(start).Milliseconds()), ok: exitCode == nil || *exitCode == 0})
 }
 
-// pumpInput 把客户端消息送进会话：二进制帧是输入字节，文本帧是 resize JSON。WS 关闭时返回。
-func (s *Service) pumpInput(c *termConn, sess *ssh.Session, stdin io.Writer) {
+// wsMsg 是从客户端读到的一条 WS 消息。
+type wsMsg struct {
+	typ  websocket.MessageType
+	data []byte
+}
+
+// readInput 是连接上唯一读 WS 的地方：消息交给 in；读失败（客户端关闭或断开）时关闭连接（连同上游），然后关掉 in。
+func (c *termConn) readInput(in chan<- wsMsg) {
+	defer close(in)
 	for {
 		typ, data, err := c.ws.Read(context.Background())
 		if err != nil {
+			c.closeWith(websocket.StatusNormalClosure, "")
 			return
 		}
-		if typ == websocket.MessageBinary {
-			if _, err := stdin.Write(data); err != nil {
+		select {
+		case in <- wsMsg{typ: typ, data: data}:
+		case <-c.ctx.Done():
+			return
+		}
+	}
+}
+
+// pumpInput 把客户端消息送进会话：二进制帧是输入字节，文本帧是 resize JSON。in 关闭（WS 关闭）时返回。
+func (s *Service) pumpInput(sess *ssh.Session, stdin io.Writer, in <-chan wsMsg) {
+	for msg := range in {
+		if msg.typ == websocket.MessageBinary {
+			if _, err := stdin.Write(msg.data); err != nil {
 				return
 			}
 			continue
@@ -221,7 +250,7 @@ func (s *Service) pumpInput(c *termConn, sess *ssh.Session, stdin io.Writer) {
 			Type       string
 			Cols, Rows int
 		}
-		if json.Unmarshal(data, &m) != nil || m.Type != "resize" {
+		if json.Unmarshal(msg.data, &m) != nil || m.Type != "resize" {
 			continue
 		}
 		cols := clamp(m.Cols, termMinCols, termMaxCols)
