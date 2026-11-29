@@ -502,69 +502,89 @@ export function HomePage(): ReactNode {
 
 	const ime = useImeComposition();
 
-	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
-	const submit = async () => {
-		const text = prompt.trim();
-		if (!text && !att.hasFiles) return;
-		if (att.uploading) {
-			setError(t("attachments.waitUpload"));
-			return;
+	/**
+	 * 同步在途标志（不等 `busy` 重渲染）：一次创建从进入到结束——含等 Box 列表、成功后到导航前的变形动画——
+	 * 期间再按 Enter、点发送、冲突对话框重发都不再发起。`run` 返回 true 表示已交给导航，由导航那一刻放开。
+	 */
+	const sending = useRef(false);
+	const exclusive = async (run: () => Promise<boolean>) => {
+		if (sending.current) return;
+		sending.current = true;
+		let handedOff = false;
+		try {
+			handedOff = await run();
+		} finally {
+			if (!handedOff) sending.current = false;
 		}
-		if (target.kind === "assistant") {
-			await sendAssistant(text, target);
-			return;
-		}
-		if (boxPick) {
-			// box 列表还在加载时等它；选中的 box / app 现在不能开线程就不发请求，打开执行位置弹层说明
-			const list = boxes.data?.boxes ?? (await boxes.refetch()).data?.boxes;
-			if (boxLabel(boxPick, list, t).state !== "ok") {
-				setPill("executor");
-				setError(t("boxes.picker.gone"));
-				return;
-			}
-		}
-		const pickError = runnerPick && runnerPickError(runnerPick);
-		if (pickError) {
-			setPill("executor");
-			setError(
-				t(
-					pickError === "subpath"
-						? "runner.subpathInvalid"
-						: "runner.worktreeNameInvalid",
-				),
-			);
-			return;
-		}
-		await send(
-			{
-				prompt: text,
-				executor: boxPick
-					? {
-							kind: "box",
-							boxId: boxPick.boxId,
-							...(boxPick.app ? { app: boxPick.app } : {}),
-						}
-					: runnerPick
-						? runnerExecutor(runnerPick, text)
-						: executor,
-				...(projectId ? { projectId } : {}),
-				...(att.contents.length > 0 ? { images: att.contents } : {}),
-				...(att.attachmentIds.length > 0
-					? { attachments: att.attachmentIds }
-					: {}),
-				...(target.kind === "role"
-					? { role: target.role }
-					: {
-							model: { provider: target.model.provider, id: target.model.id },
-						}),
-				...(target.thinking ? { thinkingLevel: target.thinking } : {}),
-				...(!runnerPick && !boxPick && profilePick !== null
-					? { browserProfileId: profilePick }
-					: {}),
-			},
-			text,
-		);
 	};
+
+	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
+	const submit = () =>
+		exclusive(async () => {
+			const text = prompt.trim();
+			if (!text && !att.hasFiles) return false;
+			if (att.uploading) {
+				setError(t("attachments.waitUpload"));
+				return false;
+			}
+			if (target.kind === "assistant") {
+				await sendAssistant(text, target);
+				return false;
+			}
+			if (boxPick) {
+				// box 列表还在加载时等它；选中的 box / app 现在不能开线程就不发请求，打开执行位置弹层说明
+				const list = boxes.data?.boxes ?? (await boxes.refetch()).data?.boxes;
+				if (boxLabel(boxPick, list, t).state !== "ok") {
+					setPill("executor");
+					setError(t("boxes.picker.gone"));
+					return false;
+				}
+			}
+			const pickError = runnerPick && runnerPickError(runnerPick);
+			if (pickError) {
+				setPill("executor");
+				setError(
+					t(
+						pickError === "subpath"
+							? "runner.subpathInvalid"
+							: "runner.worktreeNameInvalid",
+					),
+				);
+				return false;
+			}
+			return send(
+				{
+					prompt: text,
+					executor: boxPick
+						? {
+								kind: "box",
+								boxId: boxPick.boxId,
+								...(boxPick.app ? { app: boxPick.app } : {}),
+							}
+						: runnerPick
+							? runnerExecutor(runnerPick, text)
+							: executor,
+					...(projectId ? { projectId } : {}),
+					...(att.contents.length > 0 ? { images: att.contents } : {}),
+					...(att.attachmentIds.length > 0
+						? { attachments: att.attachmentIds }
+						: {}),
+					...(target.kind === "role"
+						? { role: target.role }
+						: {
+								model: {
+									provider: target.model.provider,
+									id: target.model.id,
+								},
+							}),
+					...(target.thinking ? { thinkingLevel: target.thinking } : {}),
+					...(!runnerPick && !boxPick && profilePick !== null
+						? { browserProfileId: profilePick }
+						: {}),
+				},
+				text,
+			);
+		});
 
 	/** 全局助手：新建助手对话，首条消息、库文件、图片、所选模型与思考档位都带上，然后跳过去。 */
 	const sendAssistant = async (
@@ -604,10 +624,16 @@ export function HomePage(): ReactNode {
 	const resolveConflict = (mode: ConflictChoice) => {
 		const req = conflictReq.current;
 		if (!conflict || !req) return;
-		void send(
-			{ ...req.body, browserProfileId: conflict.profileId, profileMode: mode },
-			req.text,
-			mode,
+		void exclusive(() =>
+			send(
+				{
+					...req.body,
+					browserProfileId: conflict.profileId,
+					profileMode: mode,
+				},
+				req.text,
+				mode,
+			),
 		);
 	};
 
@@ -620,26 +646,29 @@ export function HomePage(): ReactNode {
 		if (req?.body.executor.kind !== "runner") return;
 		const { worktree: _, shareDir: __, ...base } = req.body.executor;
 		const name = worktreeSlug(req.text);
-		void send(
-			{
-				...req.body,
-				executor:
-					choice === "worktree"
-						? { ...base, worktree: { name } }
-						: { ...base, shareDir: true },
-			},
-			req.text,
-			undefined,
-			choice,
+		void exclusive(() =>
+			send(
+				{
+					...req.body,
+					executor:
+						choice === "worktree"
+							? { ...base, worktree: { name } }
+							: { ...base, shareDir: true },
+				},
+				req.text,
+				undefined,
+				choice,
+			),
 		);
 	};
 
+	/** 新建线程；成功时返回 true（已交给导航，`sending` 在导航那一刻放开）。 */
 	const send = async (
 		body: Schemas["CreateThreadRequest"],
 		text: string,
 		mode?: ConflictChoice,
 		dirChoice?: DirChoice,
-	) => {
+	): Promise<boolean> => {
 		setBusy(true);
 		setError(null);
 		if (mode) {
@@ -663,7 +692,9 @@ export function HomePage(): ReactNode {
 				setPrompt("");
 				att.clear();
 				navigate(`/t/${thread.id}`);
+				sending.current = false;
 			});
+			return true;
 		} catch (e) {
 			const c = profileConflictOf(e);
 			// 冲突的目录正是声明的 git 仓库根时才能在旁边新建 worktree（子目录不行）
@@ -687,6 +718,7 @@ export function HomePage(): ReactNode {
 				conflictReq.current = { body, text };
 				setDirConflict(d);
 			} else setError(describeError(e, t));
+			return false;
 		} finally {
 			setBusy(false);
 			setConflictBusy(null);

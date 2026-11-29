@@ -42,6 +42,10 @@ const chat = (
 let defaultTarget: "role" | "assistant" | null = null;
 /** 收到的写请求：路径 + JSON 请求体。 */
 let posts: { path: string; body: unknown }[] = [];
+/** 写请求记下后先等这道闸门再应答：换成未决的 Promise 即让创建请求一直在途。 */
+let postGate: Promise<void> = Promise.resolve();
+/** 为 true 时下一个写请求以 500 失败（之后复位）。 */
+let failNextPost = false;
 /** `GET providers` / `GET projects` 的响应。 */
 let providerList: Record<string, unknown> = { providers: [] };
 let projectList: unknown[] = [];
@@ -77,6 +81,16 @@ const fetchMock = vi.fn(
 				path: url.pathname,
 				body: text ? JSON.parse(text) : undefined,
 			});
+			await postGate;
+			if (failNextPost) {
+				failNextPost = false;
+				return Response.json(
+					{ code: "internal", message: "坏了" },
+					{
+						status: 500,
+					},
+				);
+			}
 			if (url.pathname === "/api/v1/assistant/conversations")
 				return Response.json(
 					{ thread: { ...THREAD, id: "T-asst", kind: "assistant" } },
@@ -125,6 +139,8 @@ const fetchMock = vi.fn(
 beforeEach(() => {
 	defaultTarget = null;
 	posts = [];
+	postGate = Promise.resolve();
+	failNextPost = false;
 	identityRoles = IDENTITY_ROLES;
 	providerList = { providers: [] };
 	projectList = [];
@@ -562,5 +578,62 @@ describe("首页输入框中文输入法回车确认不误发送", () => {
 		await waitFor(() => {
 			expect(posts.some((p) => p.path === "/api/v1/threads")).toBe(true);
 		});
+	});
+});
+
+describe("首页创建请求在途时不重复发起（WP1-01）", () => {
+	/** 让之后的写请求挂起，返回放行函数（tsconfig 的 lib 不含 Promise.withResolvers）。 */
+	function holdPosts(): () => void {
+		let release: () => void = () => undefined;
+		postGate = new Promise<void>((r) => {
+			release = r;
+		});
+		return release;
+	}
+	const settle = () =>
+		act(async () => {
+			await new Promise((r) => setTimeout(r, 20));
+		});
+
+	it("工作线程：首个 POST /threads 在途时再按 Enter，只发一个请求", async () => {
+		const release = holdPosts();
+		renderHome();
+		fireEvent.change(prompt(), { target: { value: "修个 bug" } });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await settle();
+		release();
+		await settle();
+		expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1);
+	});
+
+	it("全局助手：首个 POST /assistant/conversations 在途时再按 Enter，只发一个请求", async () => {
+		const release = holdPosts();
+		defaultTarget = "assistant";
+		renderHome();
+		await waitFor(() => expect(stage().dataset.target).toBe("assistant"));
+		fireEvent.change(prompt(), { target: { value: "帮我整理下周计划" } });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await settle();
+		release();
+		await settle();
+		expect(
+			posts.filter((p) => p.path === "/api/v1/assistant/conversations"),
+		).toHaveLength(1);
+	});
+
+	it("创建失败后放开：再按 Enter 可以重新发送", async () => {
+		failNextPost = true;
+		renderHome();
+		fireEvent.change(prompt(), { target: { value: "修个 bug" } });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await screen.findByRole("alert");
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(2),
+		);
 	});
 });
