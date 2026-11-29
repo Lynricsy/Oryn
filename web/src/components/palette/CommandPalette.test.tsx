@@ -179,6 +179,55 @@ describe("CommandPalette", () => {
 		});
 	});
 
+	describe("换了关键词，旧词的内容命中不能再执行（审查 WU1-04）", () => {
+		// 只有「生产」有内容命中；别的词的请求一直在途
+		function stubSearch() {
+			const calls: string[] = [];
+			vi.stubGlobal("fetch", async (req: Request) => {
+				const url = new URL(req.url);
+				if (url.pathname === "/api/v1/search") {
+					const q = url.searchParams.get("q") ?? "";
+					calls.push(q);
+					if (q === "生产")
+						return Response.json({ hits: [HIT], indexing: false });
+					return new Promise<Response>(() => undefined);
+				}
+				return Response.json({ spaces: [] });
+			});
+			return calls;
+		}
+
+		it("防抖期内按 Enter：不打开旧命中", async () => {
+			stubSearch();
+			mount();
+			type("生产");
+			await screen.findByText("另有 2 个 fork");
+			type("zzqv");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(where()).toBe("/start");
+			expect(revealWhenReady).not.toHaveBeenCalled();
+		});
+
+		it("新词的请求在途时：旧命中不再列出，按 Enter 不打开", async () => {
+			const calls = stubSearch();
+			mount();
+			type("生产");
+			await screen.findByText("另有 2 个 fork");
+			type("zzqv");
+			// 等过防抖，新词的请求已发出、尚未返回
+			await act(async () => {
+				await new Promise((r) => setTimeout(r, 350));
+			});
+			expect(calls).toContain("zzqv");
+			expect(
+				screen.getByRole("group", { name: "对话内容" }),
+			).not.toHaveTextContent("旧线程");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(where()).toBe("/start");
+			expect(revealWhenReady).not.toHaveBeenCalled();
+		});
+	});
+
 	it("Esc 先退出展开的分组，再关闭面板", () => {
 		indexStore.getState().setAll(
 			Array.from({ length: 5 }, (_, i) =>

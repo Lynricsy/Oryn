@@ -7,7 +7,7 @@
  * - 键盘：↑↓ / Home / End 移动，Enter 执行，Esc 先退出展开再关闭；输入法组字期间的 Enter / 方向键一律不处理。
  *   焦点始终在输入框（组合框 + aria-activedescendant），关闭后还原到打开前的元素。
  */
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -446,12 +446,16 @@ export function CommandPalette(): ReactNode {
 			),
 		enabled: debounced !== "",
 		staleTime: 30_000,
-		placeholderData: keepPreviousData,
+		// 只沿用同一关键词的旧结果（展开分组只改 limit）；换了词不留旧词的命中
+		placeholderData: (prev, prevQuery) =>
+			prevQuery?.queryKey[1] === debounced ? prev : undefined,
 	});
+	// 防抖期内输入框已是新词，查询仍是旧词：旧词的命中不能列出、更不能执行
+	const contentData = debounced === q.trim() ? content.data : undefined;
 
 	const contentRows = useMemo<ItemRow[]>(
 		() =>
-			(content.data?.hits ?? []).map((h) => {
+			(contentData?.hits ?? []).map((h) => {
 				const title =
 					parseTitleCard(h.threadTitle).text || t("thread.untitled");
 				const tags: string[] = [];
@@ -480,7 +484,7 @@ export function CommandPalette(): ReactNode {
 					},
 				};
 			}),
-		[content.data, t, go],
+		[contentData, t, go],
 	);
 
 	// ---- 分组
@@ -515,7 +519,7 @@ export function CommandPalette(): ReactNode {
 				rows: contentRows,
 				more:
 					contentRows.length > PER_GROUP ||
-					content.data?.nextCursor !== undefined,
+					contentData?.nextCursor !== undefined,
 			},
 			{ key: "projects", rows: rank(projectCands, terms), more: false },
 			{ key: "spaces", rows: rank(spaceCands, terms), more: false },
@@ -560,6 +564,7 @@ export function CommandPalette(): ReactNode {
 		contentRows,
 		content.isFetching,
 		content.data,
+		contentData,
 		debounced,
 		q,
 		t,
