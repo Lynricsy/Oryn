@@ -91,7 +91,9 @@ import {
 } from "../state/composer-drafts";
 import { closeSideAsk } from "../state/side-ask";
 import {
+	leafBeforeWindow,
 	loadEarlierEntries,
+	loadEarlierUntilLeaf,
 	useConnection,
 	useIndex,
 	useThread,
@@ -212,6 +214,7 @@ export function ThreadScreen({
 	dockNotice,
 	mainline = false,
 	tail,
+	deferSubscribe = false,
 }: {
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
@@ -229,6 +232,8 @@ export function ThreadScreen({
 	mainline?: boolean;
 	/** 尾部订阅（M19）：从头补发时只收最近这么多条，更早的在转录顶部逐页加载 */
 	tail?: number;
+	/** 订阅参数（是否带 `tail`）还定不下来（如主线身份要等索引）：先不订阅，定下后以确定的参数发首条订阅 */
+	deferSubscribe?: boolean;
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const { t } = useTranslation();
@@ -264,6 +269,12 @@ export function ThreadScreen({
 		() => loadEarlierEntries(threadId),
 		[threadId],
 	);
+	// 活动叶落在尾窗之前（回退到窗口外的条目后重订阅）：向前补页直到窗口包含它；失败时留给「加载更早」
+	const leafBefore = useThread(threadId, leafBeforeWindow);
+	useEffect(() => {
+		if (tail !== undefined && leafBefore)
+			loadEarlierUntilLeaf(threadId).catch(() => {});
+	}, [threadId, tail, leafBefore]);
 	const orbGone = useThread(
 		threadId,
 		(s) => s.snapshotReceived && !s.thread?.orbId,
@@ -273,7 +284,7 @@ export function ThreadScreen({
 	const canAttach = (!coordinator || assistant) && !composerDisabled;
 
 	useEffect(() => {
-		if (!threadId) return;
+		if (!threadId || deferSubscribe) return;
 		// 先挂终端跟踪再订阅：快照到达时 terminalHub 已就位
 		const detach = terminalHub.attach(threadId);
 		const unsub = realtime.subscribe(
@@ -286,7 +297,7 @@ export function ThreadScreen({
 			unsub();
 			realtime.focus(null);
 		};
-	}, [threadId, tail]);
+	}, [threadId, tail, deferSubscribe]);
 
 	// 切换线程（或从别处进入线程）时关闭上一线程的对话框，窄屏回到对话标签。布局跨断点（如手机 ↔ 平板）时外壳换了
 	// 一套结构，线程页会在同一次提交里卸载再挂载：同一线程不算进入，打开的对话框与当前标签保持不变

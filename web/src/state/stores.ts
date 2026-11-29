@@ -150,6 +150,8 @@ export type ThreadMessage =
 	| { type: "state"; state: SessionState };
 
 export interface ThreadStore extends ThreadViewState {
+	/** 最近一次 `thread.snapshot` 的 lastSeq（本次订阅的补发目标）：本地 `lastSeq` 追上它即补发完毕。 */
+	snapshotLastSeq: number;
 	apply(messages: readonly ThreadMessage[]): void;
 	patchLocal(patch: Partial<ThreadViewState>): void;
 }
@@ -255,10 +257,15 @@ export function getThreadStore(threadId: string): StoreApi<ThreadStore> {
 	}
 	const store = createStore<ThreadStore>((set, get) => ({
 		...initialThreadState(threadId),
+		snapshotLastSeq: 0,
 		apply(messages) {
 			let s: ThreadViewState = get();
-			for (const m of messages) s = reduceThread(s, m);
-			set(s);
+			let snapshotLastSeq: number | undefined;
+			for (const m of messages) {
+				s = reduceThread(s, m);
+				if (m.type === "thread.snapshot") snapshotLastSeq = m.snapshot.lastSeq;
+			}
+			set(snapshotLastSeq === undefined ? s : { ...s, snapshotLastSeq });
 		},
 		patchLocal(patch) {
 			set(patch);
@@ -347,6 +354,48 @@ export async function loadEarlierEntries(threadId: string): Promise<void> {
 	store.getState().apply([{ type: "entries.earlier", page }]);
 }
 
+/**
+ * 活动叶落在尾窗之前（M19）：补发已追上快照，叶子是明确的非空 id，却不在已加载的条目里而窗口前还有更早的页。
+ * 尾窗按最新条目的 seq 截取、不看叶子，回退到窗口外的条目后重订阅即是这样。
+ */
+export function leafBeforeWindow(s: ThreadStore): boolean {
+	const leaf = s.leafEntryId;
+	return (
+		s.windowStart > 0 &&
+		Boolean(leaf) &&
+		s.lastSeq >= s.snapshotLastSeq &&
+		s.entries.findLast((e) => e.entryId === leaf) === undefined
+	);
+}
+
+/** 正在为活动叶向前补页的线程：同一线程同时只跑一轮。 */
+const leafFills = new Map<string, Promise<void>>();
+
+/**
+ * 活动叶落在尾窗之前时逐页向前补取，直到窗口包含它或到了开头。页被丢弃（期间转录重置或窗口已前移）后
+ * 按最新状态重新判断；一页之后窗口与版本都没变就停下。
+ */
+export function loadEarlierUntilLeaf(threadId: string): Promise<void> {
+	const running = leafFills.get(threadId);
+	if (running) return running;
+	const run = (async () => {
+		const store = getThreadStore(threadId);
+		let s = store.getState();
+		while (leafBeforeWindow(s)) {
+			await loadEarlierEntries(threadId);
+			const now = store.getState();
+			if (
+				now.windowStart === s.windowStart &&
+				now.transcriptRev === s.transcriptRev
+			)
+				return;
+			s = now;
+		}
+	})().finally(() => leafFills.delete(threadId));
+	leafFills.set(threadId, run);
+	return run;
+}
+
 let optimisticQueueSeq = 0;
 
 /** 往线程本地乐观队列压入一条引导 / 排队消息，记录提交时刻的权威基线以便精确去重。 */
@@ -405,4 +454,5 @@ export function removeOptimisticQueue(threadId: string, id: string): void {
 export function resetThreadStores() {
 	threadStores.clear();
 	pinnedThreads.clear();
+	leafFills.clear();
 }

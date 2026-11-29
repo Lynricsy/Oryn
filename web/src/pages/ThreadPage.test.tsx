@@ -5,7 +5,13 @@
  * 转录、输入坞各节、页头与面板内容换成桩，只看页面自己的布局；标签条与视图菜单用真的。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
 	MemoryRouter,
@@ -14,15 +20,34 @@ import {
 	useLocation,
 	useNavigate,
 } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../api/client";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	type MockInstance,
+	vi,
+} from "vitest";
+import {
+	api,
+	type Entry,
+	type Thread,
+	type WsThreadSnapshot,
+} from "../api/client";
 import type * as DockPillModule from "../components/composer/DockPill";
 import type * as CompactThreadHeaderModule from "../components/thread/CompactThreadHeader";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
-import { getThreadStore, indexStore, resetThreadStores } from "../state/stores";
+import {
+	getThreadStore,
+	indexStore,
+	resetThreadStores,
+	type ThreadMessage,
+} from "../state/stores";
+import { activeBranch } from "../state/transcript";
 import { uiStore } from "../state/ui";
-import { ThreadPage } from "./ThreadPage";
+import { ThreadPage, ThreadScreen } from "./ThreadPage";
 
 vi.mock("../realtime/socket", () => ({
 	realtime: {
@@ -454,5 +479,168 @@ describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () =
 		open({ kind: "work" });
 		expect(screen.queryByTestId("where")).toBeNull();
 		expect(screen.getByTestId("transcript-pane")).toBeInTheDocument();
+	});
+});
+
+describe("ThreadScreen 尾部订阅：活动叶落在窗口之前（M19）", () => {
+	const TID = "T-tail";
+	const msg = (seq: number, parent?: string): Entry => ({
+		seq,
+		file: "s.jsonl",
+		entryId: `e${seq}`,
+		...(parent ? { parentId: parent } : {}),
+		type: "message",
+		ts: seq,
+		payload: {
+			type: "message",
+			id: `e${seq}`,
+			message: { role: seq % 2 ? "user" : "assistant", content: `m${seq}` },
+		},
+	});
+	// 主会话 1200 条线性链
+	const chain = Array.from({ length: 1200 }, (_, i) =>
+		msg(i + 1, i ? `e${i}` : undefined),
+	);
+	// Core 切叶后落盘的离分支记录：activeLeafId 指向窗口之外的 e300
+	const leafRecord: Entry = {
+		seq: 1201,
+		file: "s.jsonl",
+		entryId: "lr1",
+		parentId: "e1200",
+		type: "custom",
+		ts: 1201,
+		payload: {
+			type: "custom",
+			customType: "oryn-leaf",
+			id: "lr1",
+			activeLeafId: "e300",
+		},
+	};
+	const snap = (over: Partial<WsThreadSnapshot>): WsThreadSnapshot => ({
+		type: "thread.snapshot",
+		threadId: TID,
+		thread: { id: TID } as Thread,
+		agent: { status: "none", pendingUi: [], subagents: [], live: [] },
+		lastSeq: 1200,
+		transcriptRev: 0,
+		fullReplay: false,
+		...over,
+	});
+	/** 服务端磁盘上的全部条目：REST 向前翻页从这里按 `before` / `limit` 取。 */
+	let disk: Entry[] = chain;
+	let getSpy: MockInstance<typeof api.GET>;
+	/** 发出的向前翻页请求数（页面别处的 GET 不计）。 */
+	const pageRequests = () =>
+		getSpy.mock.calls.filter(
+			(call: unknown[]) => call[0] === "/api/v1/threads/{id}/entries",
+		).length;
+
+	beforeEach(() => {
+		disk = chain;
+		getSpy = vi.spyOn(api, "GET").mockImplementation((async (
+			path: string,
+			init: { params: { query: { before: number; limit: number } } },
+		) => {
+			if (path !== "/api/v1/threads/{id}/entries")
+				return {
+					error: { code: "not_found", message: "" },
+					response: new Response(null, { status: 404 }),
+				};
+			const { before, limit } = init.params.query;
+			const older = disk.filter((e) => e.seq < before);
+			const page = older.slice(Math.max(0, older.length - limit));
+			return {
+				data: { entries: page, hasMore: older.length > page.length },
+				response: new Response(null, { status: 200 }),
+			};
+		}) as never);
+	});
+
+	afterEach(() => getSpy.mockRestore());
+
+	const apply = (m: ThreadMessage) =>
+		act(() => getThreadStore(TID).getState().apply([m]));
+
+	function mountTail() {
+		return render(
+			<MemoryRouter initialEntries={[`/t/${TID}`]}>
+				<ThreadScreen threadId={TID} variant="thread" tail={600} />
+			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
+		);
+	}
+
+	/** 主线（当前会话文件）末端的条目 id。 */
+	function tip(): string | undefined {
+		const s = getThreadStore(TID).getState();
+		const files = activeBranch(s.entries, s.leafEntryId);
+		const main = files[files.length - 1] ?? [];
+		return main[main.length - 1]?.entryId;
+	}
+
+	/** 尾窗补发：快照（windowStart = 末 600 条之前）后按每批 200 条送达。 */
+	function replayTail(rev: number, leaf: string) {
+		const last = disk.length;
+		const windowStart = last - 600;
+		apply({
+			type: "thread.snapshot",
+			snapshot: snap({
+				lastSeq: last,
+				transcriptRev: rev,
+				windowStart,
+				leafEntryId: leaf,
+			}),
+		});
+		for (let i = windowStart; i < last; i += 200)
+			apply({
+				type: "entries",
+				msg: { entries: disk.slice(i, i + 200), leafEntryId: leaf },
+			});
+	}
+
+	/** 已向前翻页加载全部 1200 条后，在回退里切到 e300：Core 切叶 → transcript.reset → 以新版本重订阅。 */
+	function rewindToE300(withLeafRecord: boolean) {
+		mountTail();
+		replayTail(0, "e1200");
+		apply({
+			type: "entries.earlier",
+			page: { entries: chain.slice(0, 600), hasMore: false },
+		});
+		expect(tip()).toBe("e1200");
+		if (withLeafRecord) disk = [...chain, leafRecord];
+		apply({ type: "transcript.reset", transcriptRev: 1 });
+		replayTail(1, "e300");
+	}
+
+	it("有 oryn-leaf 离分支记录：重订阅的尾窗不含活动叶时自动向前补页，主线以 e300 为末端", async () => {
+		rewindToE300(true);
+		await waitFor(() => expect(tip()).toBe("e300"));
+		// 一页（102–601）即覆盖 e300，补到为止
+		expect(pageRequests()).toBe(1);
+		expect(getThreadStore(TID).getState().windowStart).toBe(101);
+	});
+
+	it("无离分支记录：同样补页，主线以 e300 为末端而不是被放弃的 e1200", async () => {
+		rewindToE300(false);
+		await waitFor(() => expect(tip()).toBe("e300"));
+		expect(pageRequests()).toBe(1);
+	});
+
+	it("活动叶在尾窗内：补发途中与补发完毕都不向前翻页", async () => {
+		mountTail();
+		replayTail(0, "e1200");
+		await act(async () => {});
+		expect(tip()).toBe("e1200");
+		expect(getThreadStore(TID).getState().windowStart).toBe(600);
+		expect(pageRequests()).toBe(0);
+	});
+
+	it("活动叶不在任何一页里：补到窗口开头为止", async () => {
+		mountTail();
+		replayTail(0, "gone");
+		await waitFor(() =>
+			expect(getThreadStore(TID).getState().windowStart).toBe(0),
+		);
+		expect(pageRequests()).toBe(2);
 	});
 });

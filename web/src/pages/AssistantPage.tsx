@@ -446,6 +446,10 @@ export function AssistantPage(): ReactNode {
 	const main = useIndex((s) =>
 		threadId ? s.threads[threadId]?.main === true : false,
 	);
+	// 是否主线只看索引：冷直达时索引还没到，先不订阅，免得首条订阅不带 tail 而整条回放主线（M19）
+	const identified = useIndex(
+		(s) => s.loaded || (threadId !== undefined && threadId in s.threads),
+	);
 	const unavailable = status.data?.available === false;
 	if (!threadId) return <AssistantLanding />;
 	return (
@@ -456,6 +460,7 @@ export function AssistantPage(): ReactNode {
 				disabled={unavailable}
 				mainline={main}
 				tail={main ? MAIN_TAIL : undefined}
+				deferSubscribe={!identified}
 				dockNotice={
 					unavailable ? (
 						<div className="px-3 pt-3">
