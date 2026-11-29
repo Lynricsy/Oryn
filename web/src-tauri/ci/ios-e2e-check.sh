@@ -146,8 +146,9 @@ count() { ev "$1" | wc -l | tr -d ' '; }
 fail() {
   # App 卡住（启动页出不来、截图不返回）时看主线程停在哪
   app_sample "$out/e2e-fail-$1-sample.txt"
-  # 宿主机最忙的进程：截图挂住时分清是 Oryn 在占 CPU，还是 CoreSimulator / SimRenderServer 自己卡住
-  pg_timeout 30 top -l 1 -o cpu -n 12 -stats pid,command,cpu,mem 2>/dev/null | tail -14 >"$out/e2e-fail-$1-top.txt" || true
+  # 宿主机最忙的进程：截图挂住时分清是 Oryn 在占 CPU，还是 CoreSimulator / SimRenderServer 自己卡住。
+  # macOS top 第一次采样的 %CPU 全是 0（run 46225262556），采两次（间隔 1 秒），tail 取第二次
+  pg_timeout 30 top -l 2 -s 1 -o cpu -n 12 -stats pid,command,cpu,mem 2>/dev/null | tail -14 >"$out/e2e-fail-$1-top.txt" || true
   cp "$log" "$out/$events" 2>/dev/null || true
   printf '%s' "$2" >"$sync/$1.fail"
   echo "::error::端到端（${1}）：${2}"
