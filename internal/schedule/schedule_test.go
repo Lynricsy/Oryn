@@ -817,6 +817,36 @@ func TestRunNowAndSetEnabled(t *testing.T) {
 	requireCode(t, err, CodeScheduleNotFound)
 }
 
+// cancelOnCreate 模拟 HTTP 客户端在建线程（含同步建 orb）期间断开：进入 Create 时取消请求 ctx。
+type cancelOnCreate struct {
+	*fakeThreads
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnCreate) Create(ctx context.Context, p threads.CreateParams) (apigen.Thread, error) {
+	c.cancel()
+	return c.fakeThreads.Create(ctx, p)
+}
+
+// AP2-03：手动触发在 pending 提交之后请求断开。已受理的运行不随请求撤回：照常建线程、收敛出状态，不留下挡住后续
+// 手动触发与到期运行的 pending。
+func TestRunNowSurvivesRequestCancel(t *testing.T) {
+	f := newFixture(t)
+	sc := f.putNew(Input{Name: "nightly", Kind: KindEvery, Every: "1h", Prompt: "p"})
+	reqCtx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	f.s = New(Config{Now: f.clock.Now, AfterFunc: f.timers.AfterFunc, DeliverTimeout: deliverTimeout}, f.st,
+		&cancelOnCreate{fakeThreads: f.th, cancel: cancel}, f.orbs, f.n)
+
+	run, err := f.s.RunNow(reqCtx, sc.ID)
+	require.NoError(t, err, "受理后的处理不随请求取消")
+	assert.NotEqual(t, runPending, run.Status)
+	runs := f.runs(sc.ID)
+	require.Len(t, runs, 1)
+	assert.NotEqual(t, runPending, runs[0].Status, "请求取消后运行一直 pending")
+	require.Len(t, f.th.Creates(), 1, "线程照常建出")
+}
+
 func TestRecoveryBranches(t *testing.T) {
 	f := newFixture(t)
 	mk := func(state apigen.ThreadState) (string, string) {

@@ -477,6 +477,9 @@ func (s *Service) RunNow(ctx context.Context, id string) (apigen.ScheduleRun, er
 		return apigen.ScheduleRun{}, err
 	}
 	s.notifyChanged(id)
+	// 受理事务已提交：之后的建线程 / 投递、事件处理与终态落库不随调用方（HTTP 连接）取消，否则运行会停在 pending，
+	// 挡住后续手动触发与到期运行，直到重启
+	ctx = context.WithoutCancel(ctx)
 	s.start(ctx, fp)
 	s.processEvents(ctx)
 	r, err := s.st.Q.GetScheduleRun(ctx, fp.runID)
