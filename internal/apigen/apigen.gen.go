@@ -11488,7 +11488,7 @@ type ProviderHostMetrics struct {
 	// OrbDiskByOrb 按 orbId 记录的单台 orb 可写层/可写盘字节数（口径同 orbDiskBytes）
 	OrbDiskByOrb map[string]int64 `json:"orbDiskByOrb,omitempty"`
 
-	// OrbDiskBytes 该节点上全部 orb 可写层/可写盘大小之和（Docker 为 provider 自行遍历容器可写层目录得到的已分配字节 st_blocks*512，硬链接只计一次，sysbox 容器另计其内层数据目录；Firecracker 为稀疏盘 st_blocks*512，reflink 卷上可能与快照共享块；Process 为 orb 目录大小）。作为独立参考读数，不与宿主机 statfs 做物理扣减。
+	// OrbDiskBytes 该节点上全部 orb 可写层/可写盘大小之和（Docker 为 provider 自行遍历容器可写层目录得到的已分配字节 st_blocks*512，多链接文件按链接数分摊，sysbox 容器另计其内层数据目录；Firecracker 为稀疏盘 st_blocks*512，reflink 卷上可能与快照共享块；Process 为 orb 目录大小）。作为独立参考读数，不与宿主机 statfs 做物理扣减。
 	OrbDiskBytes *int64  `json:"orbDiskBytes,omitempty"`
 	Os           *string `json:"os,omitempty"`
 

@@ -66,8 +66,8 @@ type dockerOrbContainer struct {
 // （metacopy、sysbox 等），dockerd 对每个容器做 NaiveDiff，把新旧两层的完整文件树建在内存里，
 // 且不随客户端断开而停止；曾因每分钟重采在 dockerd 内堆积 70+ 份遍历、吃掉 70G+ 内存。
 // 这里只向 dockerd 要廉价的元数据（容器列表与可写层目录），由 provider 自己流式遍历：
-//   - 按 st_blocks*512 计物理字节（稀疏文件、metacopy 只拷元数据的文件不虚报），同一 inode 的硬链接只计一次；
-//   - 遍历随 ctx 取消立即返回，内存不随文件总数增长；
+//   - 按 st_blocks*512 计物理字节（稀疏文件、metacopy 只拷元数据的文件不虚报），多链接文件每条链接分摊 1/nlink；
+//   - 遍历按固定批次读目录项、逐项检查 ctx，内存只与目录深度有关，不随单个目录宽度或文件总数增长（见 physicalTreeBytes）；
 //   - sysbox 容器另计 <sysbox 数据目录>/<kind>/<容器 id>；
 //   - 已停机（exited/created/dead）的容器只在状态变化后重扫，运行中容器按 orbDiskRewalkFactor 限频；
 //     每个容器测完即入缓存，单次采样超时也不会丢掉已完成的部分。
@@ -204,48 +204,6 @@ func containerDiskBytes(ctx context.Context, upper, sysboxRoot string, c dockerO
 		n += m
 	}
 	return n, nil
-}
-
-// physicalTreeBytes 流式遍历 root（不跟随符号链接），累加每个条目的已分配字节数；同一 inode 的硬链接只计一次。
-// 遍历中途消失的条目忽略；root 不存在时返回 fs.ErrNotExist；ctx 取消时立即返回其错误。
-func physicalTreeBytes(ctx context.Context, root string) (int64, error) {
-	var total int64
-	var linked map[fileKey]struct{}
-	err := filepath.WalkDir(root, func(p string, de fs.DirEntry, err error) error {
-		if cerr := ctx.Err(); cerr != nil {
-			return cerr
-		}
-		if err != nil {
-			if p != root && errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		info, err := de.Info()
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		if !info.IsDir() {
-			if k, ok := hardLinkKey(info); ok {
-				if _, dup := linked[k]; dup {
-					return nil
-				}
-				if linked == nil {
-					linked = map[fileKey]struct{}{}
-				}
-				linked[k] = struct{}{}
-			}
-		}
-		total += allocatedFileBytes(info)
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return total, nil
 }
 
 // OrbDiskUsage 实现 OrbDiskSizer：统计 Firecracker 每台 VM 可写盘（vms/<orbId>/disk.ext4）的已分配块字节数（st_blocks*512）。

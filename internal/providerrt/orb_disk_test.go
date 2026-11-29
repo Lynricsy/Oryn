@@ -148,18 +148,57 @@ func TestDockerOrbDiskUsageFailsWithoutUpperDir(t *testing.T) {
 	assert.Nil(t, byOrb)
 }
 
-func TestPhysicalTreeBytesStopsOnCancel(t *testing.T) {
-	dir := t.TempDir()
-	for i := range 64 {
-		writeRandomFile(t, filepath.Join(dir, "d", strconv.Itoa(i)), 1024)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := physicalTreeBytes(ctx, dir)
-	require.ErrorIs(t, err, context.Canceled)
+// countdownCtx 的 Err 在前 n 次调用返回 nil，之后返回 context.Canceled，用来在遍历进行到一半时取消。
+type countdownCtx struct {
+	context.Context
+	n int
+}
 
-	_, err = physicalTreeBytes(context.Background(), filepath.Join(dir, "missing"))
+func (c *countdownCtx) Err() error {
+	if c.n <= 0 {
+		return context.Canceled
+	}
+	c.n--
+	return nil
+}
+
+// 超宽目录：按批读取，扫描中途取消后立即返回，且没有把整个目录读进内存；不取消时完整统计。
+func TestPhysicalTreeBytesWideDirBatchedAndCancellable(t *testing.T) {
+	dir := t.TempDir()
+	wide := filepath.Join(dir, "wide")
+	require.NoError(t, os.Mkdir(wide, 0o700))
+	const batch, files = 16, 2000
+	for i := range files {
+		f, err := os.Create(filepath.Join(wide, strconv.Itoa(i)))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+
+	w := treeWalker{ctx: &countdownCtx{Context: context.Background(), n: 5}, batch: batch}
+	require.ErrorIs(t, w.walk(dir), context.Canceled)
+	assert.LessOrEqual(t, w.names, 2*batch, "取消前只应读出常数个批次，而不是整个目录")
+
+	w = treeWalker{ctx: context.Background(), batch: batch}
+	require.NoError(t, w.walk(dir))
+	assert.Equal(t, files+1, w.names)
+
+	_, err := physicalTreeBytes(context.Background(), filepath.Join(dir, "missing"))
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// 多链接文件按链接数分摊：同一文件的全部链接都在树内时总量等于一份物理占用。
+func TestPhysicalTreeBytesHardLinksCountedOnce(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "a", "data.bin")
+	writeRandomFile(t, data, 1<<20)
+	single, err := physicalTreeBytes(context.Background(), dir)
+	require.NoError(t, err)
+	for i := range 3 {
+		require.NoError(t, os.Link(data, filepath.Join(dir, "link"+strconv.Itoa(i))))
+	}
+	linked, err := physicalTreeBytes(context.Background(), dir)
+	require.NoError(t, err)
+	assert.InDelta(t, single, linked, 8, "4 条链接分摊后应等于一份")
 }
 
 func TestFirecrackerOrbDiskUsageSparse(t *testing.T) {
