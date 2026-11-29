@@ -144,6 +144,43 @@ func (q *Queries) ListThreadBrowserRelayBindingsByDevice(ctx context.Context, de
 	return items, nil
 }
 
+const listThreadBrowserRelayBindingsByOrb = `-- name: ListThreadBrowserRelayBindingsByOrb :many
+SELECT b.thread_id, b.device_id
+FROM threads t
+JOIN thread_browser_relay_bindings b ON b.thread_id = t.id
+WHERE t.orb_id = ?1
+ORDER BY b.updated_at DESC
+`
+
+type ListThreadBrowserRelayBindingsByOrbRow struct {
+	ThreadID string `json:"threadId"`
+	DeviceID string `json:"deviceId"`
+}
+
+// Bindings of the threads living on one orb (link-up reconnect), via threads_orb_id.
+func (q *Queries) ListThreadBrowserRelayBindingsByOrb(ctx context.Context, orbID *string) ([]ListThreadBrowserRelayBindingsByOrbRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadBrowserRelayBindingsByOrb, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadBrowserRelayBindingsByOrbRow{}
+	for rows.Next() {
+		var i ListThreadBrowserRelayBindingsByOrbRow
+		if err := rows.Scan(&i.ThreadID, &i.DeviceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertThreadBrowserRelayBinding = `-- name: UpsertThreadBrowserRelayBinding :exec
 
 INSERT INTO thread_browser_relay_bindings (thread_id, device_id, created_at, updated_at)

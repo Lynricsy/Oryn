@@ -19,6 +19,14 @@ FROM thread_browser_relay_bindings b
 JOIN devices d ON d.id = b.device_id
 ORDER BY b.updated_at DESC;
 
+-- Bindings of the threads living on one orb (link-up reconnect), via threads_orb_id.
+-- name: ListThreadBrowserRelayBindingsByOrb :many
+SELECT b.thread_id, b.device_id
+FROM threads t
+JOIN thread_browser_relay_bindings b ON b.thread_id = t.id
+WHERE t.orb_id = @orb_id
+ORDER BY b.updated_at DESC;
+
 -- name: ListThreadBrowserRelayBindingsByDevice :many
 SELECT thread_id, device_id, created_at, updated_at
 FROM thread_browser_relay_bindings

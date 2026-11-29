@@ -101,7 +101,16 @@ type Service struct {
 	clients map[string]*extClient     // deviceID -> 在线扩展连接
 	bridges map[string]*sessionBridge // threadID -> 当前活动的 orb 桥接流
 	stats   map[string]sessionStats   // threadID -> 扩展上报的共享/审批计数
+	// relinks 是 orb 重连后待恢复桥接的 orb：值为 true 表示恢复进行中又来了一次重连，做完这一轮再做一轮。
+	relinks map[string]bool
+	// relinkSem 限制同时恢复桥接的 orb 数（每个都要查库、对 orb 开流）。
+	relinkSem chan struct{}
+	// hookRelink（仅测试）在每一轮恢复开始时调用。
+	hookRelink func(orbID string)
 }
+
+// maxConcurrentRelinks 是同时恢复桥接的 orb 数上限。
+const maxConcurrentRelinks = 4
 
 // New 创建客户端浏览器中继服务。
 func New(cfg Config, st *store.Store, orbSvc OrbDialer, tickets TicketRedeemer) *Service {
@@ -116,6 +125,9 @@ func New(cfg Config, st *store.Store, orbSvc OrbDialer, tickets TicketRedeemer) 
 		clients: map[string]*extClient{},
 		bridges: map[string]*sessionBridge{},
 		stats:   map[string]sessionStats{},
+		relinks: map[string]bool{},
+
+		relinkSem: make(chan struct{}, maxConcurrentRelinks),
 	}
 }
 
@@ -199,25 +211,67 @@ func (s *Service) Revoke(kind, id string) {
 }
 
 // OnOrbEvent 监听 orb 生命周期事件：orb link 恢复/就绪时，自动为该 orb 下已绑定在线扩展的线程重连桥接流。
+// 同一 orb 的重连合并成一个任务（进行中再来的重连只记一笔，做完再补一轮）；全局同时至多 maxConcurrentRelinks 个
+// orb 在恢复。每轮只按 orb_id 查一次该 orb 上线程的绑定，不扫全表、不逐条查线程（C4）。
 func (s *Service) OnOrbEvent(ev orbs.Event) {
 	if ev.Kind != orbs.EventLinkUp || ev.OrbID == "" {
 		return
 	}
-	go func(orbID string) {
-		ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
-		defer cancel()
-		rows, err := s.st.Q.ListThreadBrowserRelayBindings(ctx)
-		if err != nil {
+	s.mu.Lock()
+	if _, running := s.relinks[ev.OrbID]; running {
+		s.relinks[ev.OrbID] = true
+		s.mu.Unlock()
+		return
+	}
+	s.relinks[ev.OrbID] = false
+	s.mu.Unlock()
+	go s.relinkOrb(ev.OrbID)
+}
+
+// relinkOrb 为 orb 恢复桥接，直到没有新的重连记入。
+func (s *Service) relinkOrb(orbID string) {
+	defer func() {
+		s.mu.Lock()
+		delete(s.relinks, orbID)
+		s.mu.Unlock()
+	}()
+	select {
+	case s.relinkSem <- struct{}{}:
+	case <-s.ctx.Done():
+		return
+	}
+	defer func() { <-s.relinkSem }()
+	for {
+		s.relinkOnce(orbID)
+		s.mu.Lock()
+		again := s.relinks[orbID]
+		s.relinks[orbID] = false
+		s.mu.Unlock()
+		if !again || s.ctx.Err() != nil {
 			return
 		}
-		for _, row := range rows {
-			th, err := s.st.Q.GetThread(ctx, row.ThreadID)
-			if err != nil || th.OrbID == nil || *th.OrbID != orbID {
-				continue
-			}
+	}
+}
+
+func (s *Service) relinkOnce(orbID string) {
+	if s.hookRelink != nil {
+		s.hookRelink(orbID)
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+	defer cancel()
+	rows, err := s.st.Q.ListThreadBrowserRelayBindingsByOrb(ctx, &orbID)
+	if err != nil {
+		slog.Debug("读取 orb 的浏览器中继绑定失败", "orb", orbID, "err", err)
+		return
+	}
+	for _, row := range rows {
+		s.mu.Lock()
+		online := s.clients[row.DeviceID] != nil
+		s.mu.Unlock()
+		if online { // 设备不在线时 ensureBridge 也什么都不做，省掉它的两次查库
 			s.ensureBridge(ctx, row.ThreadID)
 		}
-	}(ev.OrbID)
+	}
 }
 
 // ListClients 返回当前在线的全部本机浏览器扩展客户端及其已绑定线程摘要。
