@@ -1,7 +1,8 @@
 // 按需加载的工具组的真跑检查：用 bun 直接加载 oryn-orb.ts，给它假的 pi（defaultInactive 的工具不进开局激活集）与假的 ctx
 //（agent.kind、sessionManager.getBranch）。断言：artifact 的常用工具、设计与 GitHub 工具开局不激活，目录列出各组；load_tools
 // 加载后进激活集、结果带组的用法（artifact 指引），再要一次照样给用法；不认识的组报错且不改激活集；已加载组的用法进系统提示词、
-// 不再列在目录里；恢复会话时按本分支最后一次 load_tools 的结果补回，切到没有加载记录的会话时去掉；角色白名单只放行列出的工具，
+// 不再列在目录里；同一回合两次并发的 load_tools（不同组）两组都激活；恢复会话时按本分支所有成功的 load_tools 结果的并集补回
+//（与结果在转录里的先后无关），切到没有加载记录的会话时去掉；角色白名单只放行列出的工具，
 // 白名单不含 load_tools 时没有目录。
 // 用法：bun testdata/tool_groups.ts <oryn-orb.ts 的路径>（由 toolgroups_test.go 调用）。成功打印 OK，失败非零退出。
 import { mkdtempSync, rmSync } from "node:fs";
@@ -54,7 +55,9 @@ function load() {
 		},
 		getAllTools: () => [...tools.keys(), "read", "bash"].map((name) => ({ name })),
 		getActiveTools: () => [...active],
+		// 像 Core 一样异步应用整张表：让出一次事件循环，并发的调用在这期间读到的是旧表
 		setActiveTools: async (names: string[]) => {
+			await Bun.sleep(5);
 			active = [...names];
 		},
 	});
@@ -126,7 +129,27 @@ if (!p.active().includes("load_tools") || !p.active().includes("list_artifacts")
 	if (!after.includes("- design（")) fail("没加载的组仍在目录里");
 }
 
-// ---- 恢复会话：按本分支最后一次成功的 load_tools 补回；切到没有加载记录的会话时去掉 ----
+// ---- 同一回合里两次独立、并发的 load_tools（不同组）：两组都在激活集里，后完成的结果记下两组，按它恢复也两组都在 ----
+{
+	const c = load();
+	await c.emit("session_start", main);
+	const [a, b] = await Promise.all([c.loadGroups(main, ["artifacts"]), c.loadGroups(main, ["design"])]);
+	if (a.isError || b.isError) fail("并发加载不应报错");
+	if (!has(c.active(), [...ARTIFACTS, ...DESIGN])) fail(`并发加载后两组都应激活：${c.active().join(",")}`);
+	if (JSON.stringify(b.details?.loaded) !== JSON.stringify(["artifacts", "design"])) fail(`后完成的结果应记下两组：${JSON.stringify(b.details?.loaded)}`);
+	const entry = (details: unknown) => ({ type: "message", message: { role: "toolResult", toolName: "load_tools", isError: false, details } });
+	// 转录里结果的先后不一定是应用的先后：两种顺序都要两组都在
+	for (const order of [[a, b], [b, a]]) {
+		const r = load();
+		await r.emit("session_start", ctxWith(order.map((x) => entry(x.details))));
+		if (!has(r.active(), [...ARTIFACTS, ...DESIGN])) fail(`按并发加载的结果恢复后两组都应在：${r.active().join(",")}`);
+	}
+	const only = load();
+	await only.emit("session_start", ctxWith([entry({ loaded: ["design"] }), entry({ loaded: ["artifacts"] })]));
+	if (!has(only.active(), [...ARTIFACTS, ...DESIGN])) fail("先应用的结果排在后面时也应取并集");
+}
+
+// ---- 恢复会话：按本分支成功的 load_tools 结果补回（失败的不算）；切到没有加载记录的会话时去掉 ----
 {
 	const q = load();
 	const branch = [loadResult(["artifacts", "design"]), { type: "message", message: { role: "user" } }, loadResult(["github"], true)];

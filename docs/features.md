@@ -562,7 +562,7 @@ Agent 可以直接在对话里给出可交互的界面——表单、选项、KP
 
 orb 线程、Runner 线程与全局助手的 Agent 都能用 `create_artifact` / `update_artifact` 等工具做出页面、画布、文档（Markdown）与幻灯片，以及 Word / Excel / PowerPoint / PDF 原生文件。
 
-- **按需加载**：工作线程（orb 与 Runner）里，artifact 的常用工具（`artifacts`：新建、读取、修改与教程）、视图（`views`）、设计画布（`design`）与 GitHub 任务工具（`github`，含推送前门禁 `github_prepare`）开局不进工具表，系统提示只列各组的目录；Agent 调用 `load_tools` 后这一组从下一步起可用，结果里附该组的用法（artifact 指引、视图指引），之后每次启动都放进系统提示。这几组要么要 Web 按真实工具调用渲染、要么会长时间等待或带大段内容，不能像列表、评论、页面数据这些 artifact 工具那样挂成 bash 命令。已加载的组只对当前会话生效（子 agent 自己加载，视图只给主 agent），agent 重启恢复会话时按最后一次加载结果补回；角色的工具白名单直接列出的工具照常激活。工作线程开局因此少了约 15k token（Claude 计，见 `.agent-logs` 里的测量）。
+- **按需加载**：工作线程（orb 与 Runner）里，artifact 的常用工具（`artifacts`：新建、读取、修改与教程）、视图（`views`）、设计画布（`design`）与 GitHub 任务工具（`github`，含推送前门禁 `github_prepare`）开局不进工具表，系统提示只列各组的目录；Agent 调用 `load_tools` 后这一组从下一步起可用，结果里附该组的用法（artifact 指引、视图指引），之后每次启动都放进系统提示。这几组要么要 Web 按真实工具调用渲染、要么会长时间等待或带大段内容，不能像列表、评论、页面数据这些 artifact 工具那样挂成 bash 命令。已加载的组只对当前会话生效（子 agent 自己加载，视图只给主 agent）；同一回合里并发的几次加载依次合并，不会互相撤掉；agent 重启恢复会话时按这个会话所有的加载记录补回。角色的工具白名单直接列出的工具照常激活。工作线程开局因此少了约 15k token（Claude 计，见 `.agent-logs` 里的测量）。
 - **版本**：每次写入生成一个新版本，冲突按文件粒度检查；可以恢复旧版本，删除的进「最近删除」保留 30 天。版本历史按 agent 回合折叠，以用户输入首行作主标题并带设计检查徽标；查看设计画布旧版本时强制显示静态帧并提示横幅，恢复后下一回合工作副本自动对账。
 - **隔离渲染**：每个 artifact 在不透明源的沙箱帧里显示（配置了 `portal_domain` 时用 `a-<令牌>` 泛域名，否则用主域的 `/_af/` 路径），只能加载自身文件与白名单 CDN。控制面主机上带沙箱的 headless Chromium 负责渲染缩略图、PNG、PDF 与设计探针检查。
 - **入口**：「更多」分区的 `/artifacts` 总览页（大卡片预览、类型标签、搜索、筛选、导入、回收站）；线程右面板的 Artifacts 标签；转录里的 artifact 卡片；命令面板。

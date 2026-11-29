@@ -2440,7 +2440,8 @@ function registerRoleTools(pi: ExtensionAPI) {
 // setActiveTools 加进当前会话，Core 在下一次模型调用前取新工具表，结果里给出该组的用法。这几组要么要 Web 按真实工具调用渲染、
 // 要么会长时间阻塞或带大段内容，不能挂成经 bash 派发的工具命令（discoverable）。已加载的组 = 组里有工具已激活的组（会话各自
 // 的激活集，子 agent 与主 agent 互不影响）。load_tools 的结果在 details.loaded 里记下加载后的全部组：agent 重启后恢复会话时，
-// session_start 按本分支最后一次结果补回；之后每次 before_agent_start 把已加载组的用法放进系统提示词（上下文被压缩后也还在）。
+// session_start 按本分支所有成功结果的并集补回（组只增不减；并发调用的结果在转录里的先后不一定是应用的先后，不能只看最后一条）；
+// 之后每次 before_agent_start 把已加载组的用法放进系统提示词（上下文被压缩后也还在）。
 interface ToolGroup {
 	name: string;
 	tools: readonly string[];
@@ -2482,19 +2483,24 @@ function inToolGroup(name: string): boolean {
 	return GROUPED_TOOLS.has(name);
 }
 
-// lastLoadedGroups 取本分支最后一次成功的 load_tools 结果记下的组（没有时为空）。
-function lastLoadedGroups(ctx: ExtensionContext): string[] {
-	const branch = ctx.sessionManager.getBranch();
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const e = branch[i];
+// loadedOnBranch 取本分支所有成功的 load_tools 结果记下的组的并集（没有时为空）。
+function loadedOnBranch(ctx: ExtensionContext): Set<string> {
+	const out = new Set<string>();
+	for (const e of ctx.sessionManager.getBranch()) {
 		if (e?.type !== "message" || e.message.role !== "toolResult" || e.message.toolName !== LOAD_TOOLS || e.message.isError) {
 			continue;
 		}
 		const details = e.message.details;
 		const loaded = isObject(details) ? details.loaded : undefined;
-		return Array.isArray(loaded) ? loaded.filter((x): x is string => typeof x === "string") : [];
+		if (Array.isArray(loaded)) {
+			for (const name of loaded) {
+				if (typeof name === "string") {
+					out.add(name);
+				}
+			}
+		}
 	}
-	return [];
+	return out;
 }
 
 // registerToolGroups 注册 load_tools 与恢复处理器（须在各组工具与 registerRoleTools 之后调用：session_start 的处理器按注册
@@ -2524,6 +2530,14 @@ function registerToolGroups(pi: ExtensionAPI, guides: ReadonlyMap<string, string
 		const head = `## ${name}\n${already ? "之前已加载" : "已加载"}：${tools.join("、")}。`;
 		return guide ? `${head}\n\n${guide}` : head;
 	};
+	// 激活集的「读取 -> 合并 -> setActiveTools -> 生成结果」整段串行：Core 缺省并行执行同一回合里的工具调用，
+	// setActiveTools 只按顺序应用已经算好的整张表，两次并发的 load_tools 各自从旧表合并，后应用的会撤掉先加载的组。
+	let tail: Promise<unknown> = Promise.resolve();
+	const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+		const run = tail.then(fn, fn);
+		tail = run.catch(() => undefined);
+		return run;
+	};
 
 	pi.registerTool({
 		name: LOAD_TOOLS,
@@ -2545,41 +2559,45 @@ function registerToolGroups(pi: ExtensionAPI, guides: ReadonlyMap<string, string
 				const names = [...avail.keys()].join("、") || "无";
 				return { ...textResult(`没有工具组 ${missing.join("、")}；本会话可加载：${names}。`), isError: true };
 			}
-			const active = new Set(pi.getActiveTools());
-			const add: string[] = [];
-			const lines: string[] = [];
-			for (const name of want) {
-				const tools = avail.get(name) ?? [];
-				const fresh = tools.filter((t) => !active.has(t));
-				add.push(...fresh);
-				// 之前已加载的组同样给出用法：上下文压缩、或恢复后这个会话可能从没看到过
-				lines.push(usage(name, tools, fresh.length === 0));
-			}
-			if (add.length > 0) {
-				await pi.setActiveTools([...active, ...add]);
-			}
-			return {
-				content: [{ type: "text", text: lines.join("\n\n") }],
-				details: { loaded: loadedIn(avail, new Set(pi.getActiveTools())) },
-			};
+			return serial(async () => {
+				const active = new Set(pi.getActiveTools());
+				const add: string[] = [];
+				const lines: string[] = [];
+				for (const name of want) {
+					const tools = avail.get(name) ?? [];
+					const fresh = tools.filter((t) => !active.has(t));
+					add.push(...fresh);
+					// 之前已加载的组同样给出用法：上下文压缩、或恢复后这个会话可能从没看到过
+					lines.push(usage(name, tools, fresh.length === 0));
+				}
+				if (add.length > 0) {
+					await pi.setActiveTools([...active, ...add]);
+				}
+				return {
+					content: [{ type: "text", text: lines.join("\n\n") }],
+					details: { loaded: loadedIn(avail, new Set(pi.getActiveTools())) },
+				};
+			});
 		},
 	});
 
-	// 新会话与切换会话：先去掉上一个会话加载的组（角色白名单显式列出的保留），再按本分支最后一次 load_tools 的结果补回。
-	const restore = async (_event: unknown, ctx: ExtensionContext) => {
-		const role = roleTools();
-		const before = pi.getActiveTools();
-		const next = new Set(before.filter((t) => !inToolGroup(t) || role?.has(t)));
-		const avail = available(ctx);
-		for (const name of lastLoadedGroups(ctx)) {
-			for (const t of avail.get(name) ?? []) {
-				next.add(t);
+	// 新会话与切换会话：先去掉上一个会话加载的组（角色白名单显式列出的保留），再按本分支 load_tools 结果的并集补回。
+	// 同样读写激活集，走同一条串行链。
+	const restore = (_event: unknown, ctx: ExtensionContext) =>
+		serial(async () => {
+			const role = roleTools();
+			const before = pi.getActiveTools();
+			const next = new Set(before.filter((t) => !inToolGroup(t) || role?.has(t)));
+			const avail = available(ctx);
+			for (const name of loadedOnBranch(ctx)) {
+				for (const t of avail.get(name) ?? []) {
+					next.add(t);
+				}
 			}
-		}
-		if (next.size !== before.length || before.some((t) => !next.has(t))) {
-			await pi.setActiveTools([...next]);
-		}
-	};
+			if (next.size !== before.length || before.some((t) => !next.has(t))) {
+				await pi.setActiveTools([...next]);
+			}
+		});
 	pi.on("session_start", restore);
 	pi.on("session_switch", restore);
 
