@@ -188,6 +188,66 @@ func TestCIFailureDelivered(t *testing.T) {
 	assert.Equal(t, 1, e.outboxCount())
 }
 
+// failCheckRuns 令 sha 上 /check-runs 的请求回 code；code 为 0 时撤销注入。
+func (e *testEnv) failCheckRuns(sha string, code int) {
+	key := "GET /repos/Acme/Widgets/commits/" + sha + "/check-runs"
+	e.fake.Lock()
+	defer e.fake.Unlock()
+	if code == 0 {
+		delete(e.fake.Fail, key)
+		return
+	}
+	if e.fake.Fail == nil {
+		e.fake.Fail = map[string]int{}
+	}
+	e.fake.Fail[key] = code
+}
+
+// 失败汇总已落库、取失败明细时暂时出错（GH1-05）：故障消失后同一 sha 的下一次普通汇总要补投这次失败转换，
+// 不能因为库里已是 failure 就当作没变化而吞掉。关联刚建立（fresh）时的失败同理。
+func TestCIFailureTransitionSurvivesDetailError(t *testing.T) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered())
+
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "failure", URL: "https://ci.test/1"}}, nil)
+	e.failCheckRuns(shaA, 502)
+	require.Error(t, e.s.doRollup(e.ctx, 42, 12, false), "取失败明细 502")
+	assert.Equal(t, "failure", deref(e.pull(12).Checks), "界面照常显示失败")
+	assert.Zero(t, e.outboxCount())
+
+	// 故障消失；同一 sha 再来一次普通汇总（如另一个 check_suite.completed）
+	e.failCheckRuns(shaA, 0)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 1, "失败转换补投一次")
+	assert.EqualValues(t, 1, e.ciRounds(th))
+	assert.Equal(t, shaA, deref(e.pull(12).ChecksSha))
+
+	// 补投之后同一 sha 再汇总：不重复
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 1)
+	assert.Equal(t, 1, e.outboxCount())
+
+	// 关联建立时 CI 已经失败、取明细出错：之后的普通汇总同样补投
+	e2, _, th2 := rollupEnv(t)
+	e2.fake.SetRollup(shaA, "FAILURE")
+	e2.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "failure", URL: "https://ci.test/1"}}, nil)
+	e2.failCheckRuns(shaA, 502)
+	e2.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e2.s.flush(e2.ctx)
+	require.Empty(t, e2.delivered())
+	e2.failCheckRuns(shaA, 0)
+	e2.s.rollup(e2.ctx, 42, 12, false)
+	e2.s.flush(e2.ctx)
+	assert.Len(t, e2.delivered(), 1, "关联时的失败补投一次")
+	assert.EqualValues(t, 1, e2.ciRounds(th2))
+}
+
 func TestCIRoundsLimitAndReset(t *testing.T) {
 	e, _, th := rollupEnv(t)
 	n := &stubNotifier{}

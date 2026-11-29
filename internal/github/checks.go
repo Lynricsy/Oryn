@@ -192,13 +192,22 @@ func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool
 	}
 	prev := deref(pull.Checks)
 	stored := prev != next || deref(pull.ChecksSha) != pull.HeadSha
-	if stored {
+	// 失败转换要等回流写入 outbox 才算处理完：在此之前 checks_sha 留空，取失败明细出错或进程中断时，
+	// 下一次同 sha 汇总仍把它当作转换交给 onRollup；回流与补上 checks_sha 在同一事务里提交。
+	pending := next == "failure" && (stored || fresh)
+	if stored || pending {
+		sha := &pull.HeadSha
+		if pending {
+			sha = nil
+		}
 		if err := s.st.Q.SetGithubPullChecks(ctx, db.SetGithubPullChecksParams{
-			Checks: strPtr(next), ChecksSha: &pull.HeadSha, RepoID: repoID, Number: number,
+			Checks: strPtr(next), ChecksSha: sha, RepoID: repoID, Number: number,
 		}); err != nil {
 			return err
 		}
-		pull.Checks, pull.ChecksSha = strPtr(next), &pull.HeadSha
+		pull.Checks, pull.ChecksSha = strPtr(next), sha
+	}
+	if stored {
 		live, err := s.st.Q.ListLivePullThreads(ctx, db.ListLivePullThreadsParams{RepoID: repoID, Number: number})
 		if err != nil {
 			return err
@@ -207,7 +216,27 @@ func (s *Service) doRollup(ctx context.Context, repoID, number int64, fresh bool
 			s.th.Publish(ctx, l.ThreadID)
 		}
 	}
-	return s.onRollup(ctx, pull, prev, next, stored || fresh)
+	apply, err := s.onRollup(ctx, pull, prev, next, stored || fresh)
+	if err != nil || (apply == nil && !pending) {
+		return err
+	}
+	return s.st.Tx(ctx, func(q *db.Queries) error {
+		if apply != nil {
+			if err := apply(q); err != nil {
+				return err
+			}
+		}
+		if !pending {
+			return nil
+		}
+		cur, err := q.GetGithubPull(ctx, db.GetGithubPullParams{RepoID: repoID, Number: number})
+		if err != nil || cur.HeadSha != pull.HeadSha {
+			return err // 期间头提交已变：UpsertGithubPull 已清掉旧汇总，不再补写
+		}
+		return q.SetGithubPullChecks(ctx, db.SetGithubPullChecksParams{
+			Checks: strPtr(next), ChecksSha: &pull.HeadSha, RepoID: repoID, Number: number,
+		})
+	})
 }
 
 // maxFailedChecks 是一条 CI 回流消息里列出的失败检查上限。
@@ -220,42 +249,45 @@ var failedConclusions = map[string]bool{
 
 // onRollup 在一次 CI 汇总之后调用：prev / next 是汇总前后的 checks（空串 = 没有），changed 表示库里的值或
 // checks_sha 变了、或关联刚建立。CI 转为成功时清零各关联的回流轮数；本次变为失败时把失败的检查回流到目标线程，
-// 每个关联最多 maxCIRounds 轮，超出时通知一次并停止。
-func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next string, changed bool) error {
+// 每个关联最多 maxCIRounds 轮，超出时通知一次并停止。只读库与取明细；要落库的改动以 apply 返回，
+// 由 doRollup 在一个事务里执行（nil = 无需写入）。
+func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next string, changed bool) (apply func(q *db.Queries) error, err error) {
 	if next == "success" {
-		return s.st.Q.ResetGithubPullCIRounds(ctx, db.ResetGithubPullCIRoundsParams{RepoID: pull.RepoID, Number: pull.Number})
+		return func(q *db.Queries) error {
+			return q.ResetGithubPullCIRounds(ctx, db.ResetGithubPullCIRoundsParams{RepoID: pull.RepoID, Number: pull.Number})
+		}, nil
 	}
 	if next != "failure" || !changed {
-		return nil
+		return nil, nil
 	}
 	tgt, err := s.st.Q.PullTargetThread(ctx, db.PullTargetThreadParams{RepoID: pull.RepoID, Number: pull.Number})
 	if err != nil {
 		if isNoRows(err) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if !tgt.Listening {
-		return nil
+		return nil, nil
 	}
 	t, err := s.st.Q.GetThread(ctx, tgt.ThreadID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// 无项目线程（M15 步骤 3.1）的 CI 回流开关取默认开启
 	if t.ProjectID != nil {
 		prj, err := s.st.Q.GetProject(ctx, *t.ProjectID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !prj.GithubListenCi {
-			return nil
+			return nil, nil
 		}
 	}
 	rounds := db.SetThreadPullCIRoundsParams{ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number}
 	if tgt.CiRounds >= maxCIRounds {
 		if tgt.CiRounds > maxCIRounds {
-			return nil
+			return nil, nil
 		}
 		if s.n != nil {
 			body := fmt.Sprintf("%s#%d is still failing after %d automatic rounds; automatic CI delivery stopped for this pull request.",
@@ -265,29 +297,31 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 			}
 		}
 		rounds.CiRounds = maxCIRounds + 1
-		return s.st.Q.SetThreadPullCIRounds(ctx, rounds)
+		return func(q *db.Queries) error { return q.SetThreadPullCIRounds(ctx, rounds) }, nil
 	}
 	slot, err := s.repoSlot(ctx, pull.RepoID, tgt.ThreadID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	checks, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Checks: checks})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	now := s.nowMs()
-	if err := s.st.Q.InsertGithubOutbox(ctx, db.InsertGithubOutboxParams{
-		ID: ids.New("gho"), ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number, IsPull: true,
-		Title: pull.Title, Url: pull.HtmlUrl, Kind: "ci", Item: string(raw), CreatedAt: now, DeliverAfter: now,
-	}); err != nil {
-		return err
-	}
-	rounds.CiRounds = tgt.CiRounds + 1
-	return s.st.Q.SetThreadPullCIRounds(ctx, rounds)
+	return func(q *db.Queries) error {
+		now := s.nowMs()
+		if err := q.InsertGithubOutbox(ctx, db.InsertGithubOutboxParams{
+			ID: ids.New("gho"), ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number, IsPull: true,
+			Title: pull.Title, Url: pull.HtmlUrl, Kind: "ci", Item: string(raw), CreatedAt: now, DeliverAfter: now,
+		}); err != nil {
+			return err
+		}
+		rounds.CiRounds = tgt.CiRounds + 1
+		return q.SetThreadPullCIRounds(ctx, rounds)
+	}, nil
 }
 
 // failedChecks 以槽位 slot 的令牌取提交 sha 上失败的 check run 与提交状态（合计至多 maxFailedChecks 条）。
