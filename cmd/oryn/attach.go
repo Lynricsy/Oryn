@@ -342,9 +342,12 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			a.setPlan(nil)
 		}
 	case "live.reset":
+		// 服务端已清空待答请求与计划提案（仍有效的 hostUI 请求随后重发）；askPrinted 保留，重发的同一请求不重复打印
 		if mine {
 			a.endLine()
 			a.streaming = false
+			a.pending, a.pendOrder = map[string]json.RawMessage{}, nil
+			a.setPlan(nil)
 		}
 	case "transcript.reset":
 		if !mine {

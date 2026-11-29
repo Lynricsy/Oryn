@@ -671,3 +671,46 @@ func TestAttachInputShortcuts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, code)
 }
+
+// CL1-06：live.reset 表示服务端已清空实时状态（待答请求、计划提案），只重发仍有效的 hostUI 请求。
+// attach 须同步丢弃旧 agent 的待答与计划：重发的请求照常作答且不重复打印，之后的普通输入作为 prompt 发出。
+func TestAttachLiveResetDropsStalePending(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 0}, true)
+	c := ws.accept()
+	c.expectSub()
+	host := map[string]any{"type": "extension_ui_request", "id": "h1", "method": "select", "title": "Trust host?", "options": []any{"yes", "no"}}
+	c.send(snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{
+		"status": "ready", "subagents": []any{}, "live": []any{},
+		"pendingUi": []any{host,
+			map[string]any{"type": "extension_ui_request", "id": "q1", "method": "input", "title": "Name?"}},
+		"planProposal": planFrame("Old plan", "execute", "refine"),
+	}}))
+	r.out.waitFor(t, "[plan] Old plan")
+
+	// agent 重启：旧请求 q1 与计划失效，服务端只重发 hostUI 请求 h1
+	c.send(map[string]any{"type": "live.reset", "threadId": attachThread})
+	c.send(frame(host))
+	c.send(patch("idle"))
+	// 同一连接上按序处理：看到这条条目即说明上面的消息已处理
+	c.send(entries(1, msgEntry(1, "u1", "", "user", "marker one", 10, nil)))
+	r.out.waitFor(t, "[user] marker one")
+
+	r.line(t, "yes")
+	resp := c.next()
+	assert.Equal(t, "ui.response", resp["type"])
+	assert.Equal(t, map[string]any{"type": "extension_ui_response", "id": "h1", "value": "yes"}, resp["frame"], "输入应作答重发的 hostUI 请求，而不是已失效的 q1")
+	c.send(map[string]any{"type": "ui.resolved", "threadId": attachThread, "requestId": "h1"})
+	c.send(entries(2, msgEntry(2, "u2", "u1", "user", "marker two", 11, nil)))
+	r.out.waitFor(t, "[user] marker two")
+
+	r.line(t, "please continue")
+	m := c.next()
+	assert.Equal(t, "cmd", m["type"])
+	assert.Equal(t, map[string]any{"type": "prompt", "message": "please continue", "streamingBehavior": "steer"}, m["frame"], "旧计划已失效，普通输入不应变成计划反馈")
+	r.line(t, "/quit")
+	code, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
+	assert.Equal(t, 1, strings.Count(r.out.String(), "[ask] Trust host?"), "重发的同一请求不重复打印：%s", r.out.String())
+}
