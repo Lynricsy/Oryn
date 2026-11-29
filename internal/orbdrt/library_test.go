@@ -276,3 +276,46 @@ func TestSockLibraryPut(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(skill), "oryn library put")
 }
+
+// library.sync 被取消时立刻返回、不删任何东西；缓存未命中的摘要计算受每次同步的字节预算约束：超出预算、大小一致的文件
+// 推迟校验（不列为缺失、不删除），已算出的摘要留到下一次，后续同步继续校验。
+func TestLibrarySyncCancelAndHashBudget(t *testing.T) {
+	rt, cp, _, _ := startCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	root := filepath.Join(rt.home, "library")
+	data := []byte("0123456789")
+	var files []apigen.LinkCtlLibrarySyncFile
+	for range 3 {
+		id := ids.AssistantFile()
+		e := libEntry("~/library/shared/"+id+"/f.txt", data)
+		p := filepath.Join(root, "shared", id, "f.txt")
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, data, 0o444))
+		files = append(files, e)
+	}
+	stray := filepath.Join(root, "shared", ids.AssistantFile(), "stray.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(stray), 0o755))
+	require.NoError(t, os.WriteFile(stray, []byte("x"), 0o644))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := rt.librarySync(ctx, apigen.LinkCtlLibrarySyncParams{Files: files})
+	assert.Equal(t, "canceled", ctlCode(err), "%v", err)
+	assert.FileExists(t, stray, "取消的核对不删东西")
+
+	stamps := func() int {
+		rt.lib.mu.Lock()
+		defer rt.lib.mu.Unlock()
+		return len(rt.lib.stamps)
+	}
+	old := libraryHashBudget
+	libraryHashBudget = int64(len(data)) // 每次同步只够现算一个文件
+	t.Cleanup(func() { libraryHashBudget = old })
+	assert.Empty(t, librarySync(t, cp, files...), "超出预算的文件推迟校验，不列为缺失")
+	assert.NoFileExists(t, stray)
+	assert.Equal(t, 1, stamps())
+	assert.Empty(t, librarySync(t, cp, files...))
+	assert.Equal(t, 2, stamps(), "下一次同步接着校验")
+	assert.Empty(t, librarySync(t, cp, files...))
+	assert.Equal(t, 3, stamps())
+}

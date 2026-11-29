@@ -32,6 +32,8 @@ const (
 	syncDebounce = 200 * time.Millisecond
 	// replyMax 是同步流应答行的上限。
 	replyMax = 4 << 10
+	// syncRunTimeout 是一轮同步（清单 + 推送缺失文件）的上限；同步脱离调用方运行，以它为准。
+	syncRunTimeout = 30 * time.Minute
 )
 
 // ErrHostUnavailable 表示目标 orb 当前没有可用的 link。
@@ -49,9 +51,13 @@ type HostLinks interface {
 type Syncer struct {
 	lib   *Service
 	links HostLinks
-	// mu 串行化同步（清单与推送之间不能插进另一次同步）。
-	mu   sync.Mutex
-	kick chan struct{}
+	kick  chan struct{}
+
+	// smu 保护 hosts：每个宿主一条同步，见 Sync。
+	smu   sync.Mutex
+	hosts map[string]*hostSync
+	// runSync 执行一轮同步（默认 syncOnce，测试可注入）。
+	runSync func(ctx context.Context, orbID string) error
 
 	fmu     sync.Mutex
 	fetches map[string]*fetchWait
@@ -71,7 +77,8 @@ type fetched struct {
 
 // NewSyncer 创建同步器：向 links 注册 library 流的处理器，并让 lib 在文件变化时请求同步。须在 orb 接受 link 之前调用。
 func NewSyncer(lib *Service, links HostLinks) *Syncer {
-	y := &Syncer{lib: lib, links: links, kick: make(chan struct{}, 1), fetches: map[string]*fetchWait{}}
+	y := &Syncer{lib: lib, links: links, kick: make(chan struct{}, 1), fetches: map[string]*fetchWait{}, hosts: map[string]*hostSync{}}
+	y.runSync = y.syncOnce
 	links.HandleStream(link.StreamLibrary, y.onStream)
 	lib.onChange = y.Trigger
 	return y
@@ -123,18 +130,84 @@ func (y *Syncer) manifest(ctx context.Context) ([]File, error) {
 	return out, nil
 }
 
-// Sync 把文件库同步进 orbID（协调宿主）：发 library.sync 清单，再逐个推送缺失的文件。
+// hostSync 是一个宿主的同步状态（Syncer.smu 保护）：请求按编号合并，同一时刻只有一轮在跑。
+type hostSync struct {
+	running bool
+	// reqGen 是最新请求的编号，doneGen 是最近一轮完成时覆盖到的请求编号；err 是那一轮的结果。
+	reqGen, doneGen uint64
+	err             error
+	// done 在每轮完成时关闭并换新。
+	done chan struct{}
+}
+
+// Sync 把文件库同步进 orbID（协调宿主）：发 library.sync 清单，再逐个推送缺失的文件，等到覆盖本次请求的那一轮结束。
 // 宿主没有已 hello 的 link 或不支持文件库（旧版 orbd）时什么也不做。
+//
+// 每个宿主同一时刻只有一轮同步，它脱离调用方运行（上限 syncRunTimeout）：轮次进行中到达的请求合并成下一轮
+// （下一轮读取最新清单，覆盖它们全部），调用方 ctx 结束只撤销自己的等待。以前每个调用方各自持锁跑一轮、超时即放锁，
+// 而宿主那边的全树核对并没有停，下一轮的清单再叠上去。
 func (y *Syncer) Sync(ctx context.Context, orbID string) error {
 	if orbID == "" || !y.links.HasFeature(orbID, orbs.FeatureLibrary) {
 		return nil
 	}
+	y.smu.Lock()
+	h := y.hosts[orbID]
+	if h == nil {
+		h = &hostSync{done: make(chan struct{})}
+		y.hosts[orbID] = h
+	}
+	h.reqGen++
+	gen := h.reqGen
+	if !h.running {
+		h.running = true
+		go y.runHost(orbID, h)
+	}
+	for h.doneGen < gen {
+		ch := h.done
+		y.smu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		y.smu.Lock()
+	}
+	err := h.err
+	y.smu.Unlock()
+	return err
+}
+
+// runHost 一轮接一轮地同步 orbID，直到没有未覆盖的请求。
+func (y *Syncer) runHost(orbID string, h *hostSync) {
+	for {
+		y.smu.Lock()
+		if h.doneGen >= h.reqGen {
+			h.running = false
+			if y.hosts[orbID] == h {
+				delete(y.hosts, orbID)
+			}
+			y.smu.Unlock()
+			return
+		}
+		gen := h.reqGen
+		y.smu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), syncRunTimeout)
+		err := y.runSync(ctx, orbID)
+		cancel()
+		y.smu.Lock()
+		h.doneGen, h.err = gen, err
+		close(h.done)
+		h.done = make(chan struct{})
+		y.smu.Unlock()
+	}
+}
+
+// syncOnce 是一轮同步：读取当前清单发给宿主，再推送它回报缺失的文件。
+func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	ctl, ok := y.links.Ctl(orbID)
 	if !ok {
 		return nil
 	}
-	y.mu.Lock()
-	defer y.mu.Unlock()
 	files, err := y.manifest(ctx)
 	if err != nil {
 		return err

@@ -37,13 +37,26 @@ const (
 	libraryPushTimeout = 10 * time.Minute
 	// libraryReplyMax 是同步流应答行的上限。
 	libraryReplyMax = 4 << 10
+	// librarySyncMaxDuration 是一次 library.sync 核对的上限（与调用方的期限取先到者）。
+	librarySyncMaxDuration = 10 * time.Minute
+	// libraryTmpPrefix 是推送落盘前的暂存文件名前缀。
+	libraryTmpPrefix = ".orbd-lib-"
 )
+
+// libraryHashBudget 是一次 library.sync 为缓存未命中的文件现算摘要最多读取的字节数（测试可调小）。
+// orbd 重启后 stamps 为空，没有它时第一次同步要把整个库读一遍才回应答。
+var libraryHashBudget int64 = 1 << 30
 
 var libFileIDRe = regexp.MustCompile(`^afl_[0-9A-Z]{26}$`)
 
 // libraryState 是文件库在本 orbd 上的状态（零值可用）。
 type libraryState struct {
 	mu sync.Mutex
+	// syncMu 让全树核对（librarySync）同一时刻只有一个；syncCancel / syncGen（mu 保护）是在途核对的取消函数与编号，
+	// 新清单到来时取消它。
+	syncMu     sync.Mutex
+	syncCancel context.CancelFunc
+	syncGen    uint64
 	// wanted 是最近一次 library.sync 的清单（相对 ~/library 的路径 → 条目）：只有其中的路径能经 library 流写入。
 	wanted map[string]apigen.LinkCtlLibrarySyncFile
 	// stamps 记下本进程写入或校验过的文件（相对路径 → 大小、修改时间与摘要），同步时未变的文件不再重算摘要。
@@ -82,7 +95,11 @@ func libName(n string) bool {
 }
 
 // librarySync 是协调宿主的 library.sync：记下清单，删掉 shared/ 与 threads/ 下清单外或内容不符的一切，回报缺失的路径。
-func (r *Runtime) librarySync(p apigen.LinkCtlLibrarySyncParams) (apigen.LinkCtlLibrarySyncResult, error) {
+//
+// 同一时刻至多一次全树核对：新清单到来时取消在途的旧核对（旧清单已过时）并等它退出再开始，控制面超时重发也不会在
+// 这里堆出多份全树扫描。ctx 是这次请求的 ctx（控制面放弃时随 ctl.cancel 取消），另有 librarySyncMaxDuration 上限；
+// 遍历分批读目录、逐批检查取消；已算出的摘要记在 stamps 里，被取消的核对做过的工作下次不再重做。
+func (r *Runtime) librarySync(ctx context.Context, p apigen.LinkCtlLibrarySyncParams) (apigen.LinkCtlLibrarySyncResult, error) {
 	wanted := make(map[string]apigen.LinkCtlLibrarySyncFile, len(p.Files))
 	for _, f := range p.Files {
 		rel, ok := libraryRel(f.Path)
@@ -95,21 +112,45 @@ func (r *Runtime) librarySync(p apigen.LinkCtlLibrarySyncParams) (apigen.LinkCtl
 	if err := os.MkdirAll(filepath.Join(root, "out"), 0o700); err != nil {
 		return apigen.LinkCtlLibrarySyncResult{}, ctlErr("failed", "%v", err)
 	}
+	sctx, cancel := context.WithTimeout(ctx, librarySyncMaxDuration)
+	defer cancel()
 	r.lib.mu.Lock()
-	defer r.lib.mu.Unlock()
+	if r.lib.syncCancel != nil {
+		r.lib.syncCancel()
+	}
+	r.lib.syncGen++
+	gen := r.lib.syncGen
+	r.lib.syncCancel = cancel
 	r.lib.wanted = wanted
 	if r.lib.stamps == nil {
 		r.lib.stamps = map[string]libStamp{}
 	}
-	present := map[string]bool{}
+	r.lib.mu.Unlock()
+	defer func() {
+		r.lib.mu.Lock()
+		if r.lib.syncGen == gen {
+			r.lib.syncCancel = nil
+		}
+		r.lib.mu.Unlock()
+	}()
+	r.lib.syncMu.Lock()
+	defer r.lib.syncMu.Unlock()
+
+	scan := libScan{wanted: wanted, present: map[string]bool{}, budget: libraryHashBudget}
 	for _, top := range []string{"shared", "threads"} {
-		if err := r.pruneLibrary(root, top, wanted, present); err != nil {
+		if err := r.pruneLibrary(sctx, root, top, &scan); err != nil {
+			if sctx.Err() != nil {
+				return apigen.LinkCtlLibrarySyncResult{}, ctlErr("canceled", "library sync interrupted: %v", context.Cause(sctx))
+			}
 			return apigen.LinkCtlLibrarySyncResult{}, ctlErr("failed", "%v", err)
 		}
 	}
+	if scan.deferred > 0 {
+		r.log.Info("library sync deferred digest checks", "files", scan.deferred, "budget", libraryHashBudget)
+	}
 	missing := []string{}
 	for rel, f := range wanted {
-		if !present[rel] {
+		if !scan.present[rel] {
 			missing = append(missing, f.Path)
 		}
 	}
@@ -117,36 +158,62 @@ func (r *Runtime) librarySync(p apigen.LinkCtlLibrarySyncParams) (apigen.LinkCtl
 	return apigen.LinkCtlLibrarySyncResult{Missing: missing}, nil
 }
 
-// pruneLibrary 遍历 root/top：清单里且内容一致的文件记入 present，其余文件、符号链接与特殊文件删除，最后删掉空目录。
-// 调用方持有 r.lib.mu。
-func (r *Runtime) pruneLibrary(root, top string, wanted map[string]apigen.LinkCtlLibrarySyncFile, present map[string]bool) error {
+// libScan 是一次 library.sync 核对的状态。
+type libScan struct {
+	wanted  map[string]apigen.LinkCtlLibrarySyncFile
+	present map[string]bool
+	// budget 是本次核对还能为缓存未命中的文件读取计算摘要的字节数；deferred 是因预算用尽而推迟校验的文件数。
+	budget   int64
+	deferred int
+}
+
+// pruneLibrary 分批遍历 root/top：清单里且内容一致的文件记入 present，其余文件、符号链接与特殊文件删除，最后删掉空目录。
+func (r *Runtime) pruneLibrary(ctx context.Context, root, top string, scan *libScan) error {
 	base := filepath.Join(root, top)
 	var dirs []string
-	err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
+	err := walkBatched(ctx, base, func(path string, d fs.DirEntry) error {
 		if d.IsDir() {
 			if path != base {
 				dirs = append(dirs, path)
 			}
 			return nil
 		}
+		if strings.HasPrefix(d.Name(), libraryTmpPrefix) {
+			// 推送中的暂存文件（serveLibraryPush）：新鲜的留给推送自己收尾，超过推送时限的才是遗留。
+			if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) < libraryPushTimeout {
+				return nil
+			}
+		}
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
-		if f, ok := wanted[rel]; ok && d.Type().IsRegular() && r.libraryMatches(path, rel, f) {
-			present[rel] = true
-			return nil
+		if f, ok := scan.wanted[rel]; ok && d.Type().IsRegular() {
+			match, err := r.libraryMatches(ctx, path, rel, f, scan)
+			if err != nil {
+				return err
+			}
+			if match {
+				scan.present[rel] = true
+				return nil
+			}
 		}
+		r.lib.mu.Lock()
 		delete(r.lib.stamps, rel)
+		r.lib.mu.Unlock()
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
+	}, func(path string, err error) error {
+		if path == base && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
 	})
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, serr := os.Lstat(base); errors.Is(serr, fs.ErrNotExist) {
+			err = nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -158,32 +225,60 @@ func (r *Runtime) pruneLibrary(root, top string, wanted map[string]apigen.LinkCt
 	return nil
 }
 
-// libraryMatches 报告 path 的内容是否与清单条目一致；大小与修改时间都没变时沿用记下的摘要。调用方持有 r.lib.mu。
-func (r *Runtime) libraryMatches(path, rel string, f apigen.LinkCtlLibrarySyncFile) bool {
+// libraryMatches 报告 path 的内容是否与清单条目一致；大小与修改时间都没变时沿用记下的摘要。
+// 缓存未命中时在 scan.budget 之内现算摘要（逐块检查取消）；预算用尽时大小一致即视为一致、推迟校验（计入 deferred）：
+// 清单路径带文件 id，同一路径的内容不会变，落盘又是原子的，大小一致的文件只可能是被篡改——留给后续同步再查，
+// 不能让一次同步为此读完整个库。ctx 结束时返回其错误。
+func (r *Runtime) libraryMatches(ctx context.Context, path, rel string, f apigen.LinkCtlLibrarySyncFile, scan *libScan) (bool, error) {
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() != f.Size {
-		return false
+		return false, nil
 	}
-	if st, ok := r.lib.stamps[rel]; ok && st.size == fi.Size() && st.mtime.Equal(fi.ModTime()) {
-		return st.sha == f.Sha256
+	r.lib.mu.Lock()
+	st, ok := r.lib.stamps[rel]
+	r.lib.mu.Unlock()
+	if ok && st.size == fi.Size() && st.mtime.Equal(fi.ModTime()) {
+		return st.sha == f.Sha256, nil
 	}
-	sum, err := fileSHA256(path)
+	if fi.Size() > scan.budget {
+		scan.deferred++
+		return true, nil
+	}
+	scan.budget -= fi.Size()
+	sum, err := fileSHA256Ctx(ctx, path)
 	if err != nil {
-		return false
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, nil
 	}
+	r.lib.mu.Lock()
 	r.lib.stamps[rel] = libStamp{size: fi.Size(), mtime: fi.ModTime(), sha: sum}
-	return sum == f.Sha256
+	r.lib.mu.Unlock()
+	return sum == f.Sha256, nil
 }
 
-func fileSHA256(path string) (string, error) {
+// fileSHA256 计算 path 的摘要。
+func fileSHA256(path string) (string, error) { return fileSHA256Ctx(context.Background(), path) }
+
+// fileSHA256Ctx 计算 path 的摘要，每读 copyChunk 字节检查一次 ctx。
+func fileSHA256Ctx(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if _, err := io.CopyN(h, f, copyChunk); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return "", err
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -217,7 +312,7 @@ func (r *Runtime) serveLibraryPush(st *link.Stream) {
 		reply("failed", err.Error())
 		return
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".orbd-lib-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), libraryTmpPrefix+"*")
 	if err != nil {
 		reply("failed", err.Error())
 		return

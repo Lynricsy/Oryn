@@ -1027,7 +1027,7 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 		if err != nil {
 			return nil, err
 		}
-		return r.librarySync(p)
+		return r.librarySync(reqCtx, p)
 	case string(apigen.MethodLibraryFetch):
 		p, err := decode[apigen.LinkCtlLibraryFetchParams](params)
 		if err != nil {

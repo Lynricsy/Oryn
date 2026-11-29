@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,4 +253,56 @@ func TestSyncSkipsHostWithoutFeature(t *testing.T) {
 	y := NewSyncer(s, h)
 	assert.NoError(t, y.Sync(context.Background(), hostOrb))
 	assert.NotNil(t, h.streams[link.StreamLibrary], "注册了 library 流的处理器")
+}
+
+// 同一宿主同一时刻只跑一轮同步：轮次进行中到达的请求合并成下一轮；调用方超时只撤销自己的等待，不会让宿主那边叠出新的一轮。
+func TestSyncCoalescesPerHost(t *testing.T) {
+	s, _, _, _ := newSvc(t)
+	h := &testHost{streams: map[string]orbs.StreamFunc{}, feats: []string{orbs.FeatureLibrary}}
+	y := NewSyncer(s, h)
+	var runs, inFlight, maxInFlight atomic.Int32
+	release := make(chan struct{})
+	started := make(chan struct{}, 8)
+	y.runSync = func(ctx context.Context, _ string) error {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		if n > maxInFlight.Load() {
+			maxInFlight.Store(n)
+		}
+		runs.Add(1)
+		started <- struct{}{}
+		<-release
+		return nil
+	}
+	ctx := context.Background()
+
+	first := make(chan error, 1)
+	go func() { first <- y.Sync(ctx, hostOrb) }()
+	<-started // 第一轮在跑
+
+	// 调用方超时：返回自己的 ctx 错误，第一轮不受影响
+	tctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	assert.ErrorIs(t, y.Sync(tctx, hostOrb), context.DeadlineExceeded)
+	cancel()
+
+	// 第一轮进行中又来三个请求：合并成一轮
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for range 3 {
+		wg.Go(func() { errs <- y.Sync(ctx, hostOrb) })
+	}
+	require.Eventually(t, func() bool {
+		y.smu.Lock()
+		defer y.smu.Unlock()
+		return y.hosts[hostOrb] != nil && y.hosts[hostOrb].reqGen == 5
+	}, 5*time.Second, 5*time.Millisecond)
+	close(release)
+	require.NoError(t, <-first)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		assert.NoError(t, err)
+	}
+	assert.EqualValues(t, 2, runs.Load(), "第一轮 + 合并后的一轮")
+	assert.EqualValues(t, 1, maxInFlight.Load(), "同一宿主同一时刻只有一轮")
 }
