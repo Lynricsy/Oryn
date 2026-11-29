@@ -1,6 +1,6 @@
 # Oryn Individual Contributor License Agreement
 
-Version 1.0 (rollover acceptance test, reverted immediately)
+Version 1.0
 
 ## 中文摘要（非正式，仅供理解）
 
