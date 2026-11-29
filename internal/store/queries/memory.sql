@@ -80,6 +80,10 @@ SELECT * FROM memory_candidates WHERE id = @id;
 -- name: DeleteMemoryCandidate :execrows
 DELETE FROM memory_candidates WHERE id = @id;
 
+-- Approval claims the candidate atomically: concurrent approvals of the same id, only one gets the row.
+-- name: ClaimMemoryCandidate :one
+DELETE FROM memory_candidates WHERE id = @id RETURNING *;
+
 -- ---------- documents ----------
 
 -- name: UpsertMemoryDocument :exec

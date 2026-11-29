@@ -587,6 +587,68 @@ func TestCandidateApproveEdited(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// globalDocIDs 返回假 Hindsight 里带 `oryn:global` 标签的 document id。
+func globalDocIDs(f *admFake) []string {
+	var out []string
+	f.with(func(f *admFake) {
+		for docID, d := range f.docs {
+			if slices.Contains(d.tags, memory.GlobalTag) {
+				out = append(out, docID)
+			}
+		}
+	})
+	return out
+}
+
+// AP1-07：两处管理页并发批准同一条候选，只写出一条全局记忆，后到的请求报候选不存在。
+func TestCandidateApproveConcurrentOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	const id = "mcd_01J00000000000000000000007"
+	require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: id, Content: "主人偏好 4 空格缩进", CreatedAt: 1}))
+
+	// 第一个请求停在同步 retain 入口（现实中要等 LLM 抽取，可达数分钟）
+	hold := f.pause(http.MethodPost, "/v1/default/banks/oryn/memories")
+	errA := make(chan error, 1)
+	go func() {
+		_, err := e.svc.ApproveCandidate(ctx, id, nil)
+		errA <- err
+	}()
+	<-hold.entered
+	// 另一台设备 / 另一个标签页批准同一条
+	_, errB := e.svc.ApproveCandidate(ctx, id, nil)
+	close(hold.release)
+	require.NoError(t, <-errA)
+	assert.Equal(t, http.StatusNotFound, memErr(t, errB).Status, "后到的批准不应再写一遍")
+	assert.Len(t, globalDocIDs(f), 1, "一条候选只写出一条全局记忆")
+}
+
+// AP1-07：批准请求在 Hindsight 写入途中断开，批准仍完成并删掉候选；重试报候选不存在，不会写出第二条全局记忆。
+func TestCandidateApproveSurvivesDisconnect(t *testing.T) {
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	const id = "mcd_01J00000000000000000000008"
+	require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: id, Content: "主人偏好 4 空格缩进", CreatedAt: 1}))
+
+	hold := f.pause(http.MethodPost, "/v1/default/banks/oryn/memories")
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = e.svc.ApproveCandidate(rctx, id, nil)
+	}()
+	<-hold.entered
+	cancel() // 客户端断开
+	close(hold.release)
+	<-done
+
+	_, err := e.svc.ApproveCandidate(ctx, id, nil) // 用户重试
+	assert.Equal(t, http.StatusNotFound, memErr(t, err).Status, "批准已完成，重试不应再写一遍")
+	assert.Len(t, globalDocIDs(f), 1, "一条候选只写出一条全局记忆")
+}
+
 // R20：拒绝只删候选，不访问 Hindsight。
 func TestCandidateRejectLeavesHindsightUntouched(t *testing.T) {
 	ctx := context.Background()

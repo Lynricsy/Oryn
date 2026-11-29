@@ -36,6 +36,25 @@ func (q *Queries) AddMemoryUsage(ctx context.Context, arg AddMemoryUsageParams) 
 	return err
 }
 
+const claimMemoryCandidate = `-- name: ClaimMemoryCandidate :one
+DELETE FROM memory_candidates WHERE id = ?1 RETURNING id, content, context, source_thread_id, source_project_id, created_at
+`
+
+// Approval claims the candidate atomically: concurrent approvals of the same id, only one gets the row.
+func (q *Queries) ClaimMemoryCandidate(ctx context.Context, id string) (MemoryCandidate, error) {
+	row := q.db.QueryRowContext(ctx, claimMemoryCandidate, id)
+	var i MemoryCandidate
+	err := row.Scan(
+		&i.ID,
+		&i.Content,
+		&i.Context,
+		&i.SourceThreadID,
+		&i.SourceProjectID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const clearMemoryStaleModel = `-- name: ClearMemoryStaleModel :execrows
 DELETE FROM memory_stale_models WHERE memory_stale_models.model_id = ?1 AND memory_stale_models.token = ?2
     AND NOT EXISTS (SELECT 1 FROM memory_stale_holds h WHERE h.model_id = memory_stale_models.model_id)

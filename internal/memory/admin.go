@@ -514,9 +514,11 @@ func (s *Service) RejectCandidate(ctx context.Context, id string) error {
 }
 
 // ApproveCandidate 批准候选（content 非空时用改写后的内容），写入 Hindsight 成为全局记忆，随后刷新 user-preferences（R20、R21）。
-// 写入失败时候选保留。
+// 开始时原子认领（删除并取回）候选，并发或重复批准同一条只有一方写入，其余报候选不存在；写入失败时放回候选。
+// 认领后不再随请求取消：客户端断开时 Hindsight 可能已写入，放回候选会让重试再写一条。
 func (s *Service) ApproveCandidate(ctx context.Context, id string, content *string) (apigen.MemoryDocument, error) {
-	cand, err := s.cfg.Q.GetMemoryCandidate(ctx, id)
+	ctx = context.WithoutCancel(ctx)
+	cand, err := s.cfg.Q.ClaimMemoryCandidate(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return apigen.MemoryDocument{}, errNotFound("候选不存在")
 	}
@@ -529,9 +531,12 @@ func (s *Service) ApproveCandidate(ctx context.Context, id string, content *stri
 	}
 	doc, err := s.writeGlobal(ctx, newGlobalDocID(), text, cand.Context, false)
 	if err != nil {
-		return apigen.MemoryDocument{}, err
-	}
-	if _, err := s.cfg.Q.DeleteMemoryCandidate(ctx, id); err != nil {
+		if rerr := s.cfg.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{
+			ID: cand.ID, Content: cand.Content, Context: cand.Context, SourceThreadID: cand.SourceThreadID,
+			SourceProjectID: cand.SourceProjectID, CreatedAt: cand.CreatedAt,
+		}); rerr != nil {
+			slog.Warn("批准失败后放回记忆候选失败", "candidate", id, "err", rerr)
+		}
 		return apigen.MemoryDocument{}, err
 	}
 	return doc, nil
