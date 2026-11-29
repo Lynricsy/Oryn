@@ -103,8 +103,8 @@ type fakeOrbs struct {
 	st *store.Store
 
 	mu        sync.Mutex
-	upstream  string // 全部端口都拨到这个地址
-	usable    error  // nil = 可用
+	upstream  string        // 全部端口都拨到这个地址
+	usable    error         // nil = 可用
 	woke      chan struct{} // 非 nil：每次 wake=true 的调用返回前投递一次
 	calls     []ensureCall
 	touches   int
