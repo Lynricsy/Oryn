@@ -210,10 +210,16 @@ type Handler struct {
 	now func() time.Time
 	// transport 为 nil 时用 http.DefaultTransport（只有测试赋值：把非本机主机名的上游拨到测试服务器）。
 	transport http.RoundTripper
+	// tunnels 是这个代理的 CONNECT 隧道（tunnel.go）：接管后的连接不归 http.Server 管，由 Close 回收。
+	tunnels tunnelSet
 }
 
 // NewHandler 构造代理。
 func NewHandler(orbID string, r Resolver) *Handler { return &Handler{OrbID: orbID, R: r} }
+
+// Close 关掉这个代理的全部 CONNECT 隧道，此后不再接受新隧道。承载它的 http.Server 关闭时一并调用：
+// Server.Close 只关它仍在跟踪的连接，已被接管的隧道要靠这里回收。
+func (h *Handler) Close() { h.tunnels.close() }
 
 type target struct {
 	url    *url.URL
@@ -1001,11 +1007,18 @@ func (h *Handler) beginGitHubWrites(rw http.ResponseWriter, r *http.Request, t t
 	return aud, false
 }
 
-// denyGitHubWrite 写出拒绝响应并返回状态码：解析出命令的推送读完并丢弃请求体后回 200 + 每个 ref 的 `ng`
+// 拒绝推送时排空请求体的上限：git 要发完整个包才读响应，排空了才能看到 `ng` 原因；但拒绝路径不该替被拒的推送
+// 无限搬运数据。超出字节或时间就不再读，照样写出报告，连接随之关闭（客户端看到的是断开而不是原因）。
+const (
+	denyDrainMax     = 64 << 20
+	denyDrainTimeout = 30 * time.Second
+)
+
+// denyGitHubWrite 写出拒绝响应并返回状态码：解析出命令的推送排空请求体（有字节与时间上限）后回 200 + 每个 ref 的 `ng`
 // （附录 B-7：git 显示 `! [remote rejected] … (oryn: <原因>)`），其余回 403。
 func denyGitHubWrite(rw http.ResponseWriter, r *http.Request, writes []GitHubWrite, msg string, sideband bool) int {
 	if w := writes[0]; w.Method == MethodPush && !w.Unparsed && len(w.Refs) > 0 {
-		_, _ = io.Copy(io.Discard, r.Body)
+		drainBounded(rw, r.Body)
 		refs := make([]string, len(w.Refs))
 		for i, u := range w.Refs {
 			refs[i] = u.Ref
@@ -1018,6 +1031,15 @@ func denyGitHubWrite(rw http.ResponseWriter, r *http.Request, writes []GitHubWri
 	}
 	http.Error(rw, msg, http.StatusForbidden)
 	return http.StatusForbidden
+}
+
+// drainBounded 读完并丢弃 body，最多 denyDrainMax 字节、denyDrainTimeout 时长；没读完时让服务端写完响应后关闭连接。
+func drainBounded(rw http.ResponseWriter, body io.Reader) {
+	_ = http.NewResponseController(rw).SetReadDeadline(time.Now().Add(denyDrainTimeout))
+	n, err := io.Copy(io.Discard, io.LimitReader(body, denyDrainMax+1))
+	if err != nil || n > denyDrainMax {
+		rw.Header().Set("Connection", "close")
+	}
 }
 
 // receivePackWrite 读取推送请求开头的命令段（上限 receivePackHeadMax）并还原请求体；sideband 报告客户端是否协商了 side-band-64k。

@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
@@ -29,6 +32,74 @@ type EgressSecrets interface {
 type egressServer struct {
 	l   *link.StreamListener
 	srv *http.Server
+	h   *egress.Handler
+	// streams 是这台 orb 在用的 egress 流（含已接管为 CONNECT 隧道的）。
+	streams egressBudget
+	// rejected / rejectLogAt 用于把拒绝日志合并成每 egressRejectLogEvery 一条。
+	rejected    atomic.Int64
+	rejectLogAt atomic.Int64
+}
+
+// egress 流的准入额度。每条流在 orynd 里占一个 HTTP 连接与若干 goroutine，慢请求体、长响应或不结束的转发都会一直占着；
+// link 的 AcceptBacklog 只限制待接收的队列，接收之后没有上限，一台 orb 的出站并发就能耗尽 orynd 的连接与内存。
+// 所以接收流时先非阻塞地占每 orb 与全局两份额度，占不到立即回 503；额度一直持有到连接真正关闭（含 CONNECT 隧道结束），
+// 不按时长回收：正常的 SSE、长轮询只要连接还在就照常工作。
+var (
+	egressStreamsPerOrb int64 = 256
+	egressStreamsGlobal       = &egressBudget{max: 4096}
+)
+
+const egressRejectLogEvery = 10 * time.Second
+
+// egressBudget 是非阻塞的计数额度；max 为零时取 egressStreamsPerOrb。
+type egressBudget struct {
+	n   atomic.Int64
+	max int64
+}
+
+func (b *egressBudget) take() bool {
+	max := b.max
+	if max == 0 {
+		max = egressStreamsPerOrb
+	}
+	if b.n.Add(1) > max {
+		b.n.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (b *egressBudget) give() { b.n.Add(-1) }
+
+// admittedConn 是占着额度的 egress 流：第一次 Close 时归还额度（http.Server 结束连接、隧道关闭或监听已关都会走到这里）。
+type admittedConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *admittedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
+
+// egressBusyReply 是额度已满时直接写回的应答：不读请求，客户端（模型 SDK、git、curl）看到 503 后自行退避重试。
+const egressBusyReply = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+	"Connection: close\r\nContent-Length: 41\r\n\r\noryn egress: too many concurrent requests"
+
+// rejectEgress 写回 503 并关闭流（写有 1 秒期限，不让拒绝路径卡住 link 的接收循环）。
+func (es *egressServer) rejectEgress(orbID string, st net.Conn) {
+	_ = st.SetWriteDeadline(time.Now().Add(time.Second))
+	_, _ = io.WriteString(st, egressBusyReply)
+	_ = st.Close()
+	n := es.rejected.Add(1)
+	now := time.Now().UnixNano()
+	last := es.rejectLogAt.Load()
+	if now-last >= int64(egressRejectLogEvery) && es.rejectLogAt.CompareAndSwap(last, now) {
+		slog.Warn("egress 流额度已满，拒绝", "orb", orbID, "rejected", n,
+			"orb_streams", es.streams.n.Load(), "global_streams", egressStreamsGlobal.n.Load())
+	}
 }
 
 // egressResolver 组合该 orb 的路由缓存与密钥库。
@@ -454,15 +525,17 @@ func (s *Service) setPolicy(orbID string, pol egress.Policy, gen uint64) bool {
 
 // serveEgress 把一条 egress 流交给该 orb 的代理服务（按需创建）。runner 为真时只放行模型中转 `/llm/…` 与记忆网关
 // `/memory/…`（runnerEgressHandler），其余路径一律 403：git、GitHub 与 MCP 的凭据不对 runner 开放（M21 D3）。
-func (s *Service) serveEgress(orbID string, st *link.Stream, runner bool) {
+// 先占这台 orb 与全局的流额度，占不到回 503（见 egressStreamsPerOrb）。
+func (s *Service) serveEgress(orbID string, st net.Conn, runner bool) {
 	s.mu.Lock()
 	es := s.egress[orbID]
 	if es == nil {
-		var h http.Handler = egress.NewHandler(orbID, egressResolver{s: s, orbID: orbID})
+		eh := egress.NewHandler(orbID, egressResolver{s: s, orbID: orbID})
+		var h http.Handler = eh
 		if runner {
 			h = runnerEgressHandler(h)
 		}
-		es = &egressServer{l: link.NewStreamListener("oryn-egress")}
+		es = &egressServer{l: link.NewStreamListener("oryn-egress"), h: eh}
 		es.srv = &http.Server{
 			Handler:           h,
 			ReadHeaderTimeout: 30 * time.Second,
@@ -476,7 +549,19 @@ func (s *Service) serveEgress(orbID string, st *link.Stream, runner bool) {
 		}()
 	}
 	s.mu.Unlock()
-	es.l.Push(st)
+	if !es.streams.take() {
+		es.rejectEgress(orbID, st)
+		return
+	}
+	if !egressStreamsGlobal.take() {
+		es.streams.give()
+		es.rejectEgress(orbID, st)
+		return
+	}
+	es.l.Push(&admittedConn{Conn: st, release: func() {
+		es.streams.give()
+		egressStreamsGlobal.give()
+	}})
 }
 
 // runnerEgressHandler 只把 origin-form 的 `/llm/` 与 `/memory/` 路径交给 next，其余（`/git/`、`/gh/`、`/mcp/`、
@@ -502,5 +587,7 @@ func (s *Service) closeEgress(orbID string) {
 	if es != nil {
 		_ = es.srv.Close()
 		_ = es.l.Close()
+		// 已接管为 CONNECT 隧道的连接不归 http.Server 管，单独回收（随之归还流额度）
+		es.h.Close()
 	}
 }

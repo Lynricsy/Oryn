@@ -12,8 +12,9 @@ import (
 // 拨号沿用 dialWeb（空 WebPolicy = 一律 publicOnly），在连接时检查实际 IP，DNS 重绑定无效。
 // git 子进程只能经 http.proxy 交出连接，出站代理的 Handler 绑定 orb 策略，不适合控制面，所以另开监听。
 type PublicProxy struct {
-	ln  net.Listener
-	srv *http.Server
+	ln      net.Listener
+	srv     *http.Server
+	tunnels tunnelSet
 }
 
 // ListenPublicProxy 在 127.0.0.1 的随机端口上起守卫代理；调用方用完 Close。
@@ -23,7 +24,7 @@ func ListenPublicProxy() (*PublicProxy, error) {
 		return nil, err
 	}
 	p := &PublicProxy{ln: ln}
-	p.srv = &http.Server{Handler: http.HandlerFunc(servePublicConnect), ReadHeaderTimeout: 10 * time.Second}
+	p.srv = &http.Server{Handler: http.HandlerFunc(p.serveConnect), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := p.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Warn("公网守卫代理退出", "err", err)
@@ -35,11 +36,15 @@ func ListenPublicProxy() (*PublicProxy, error) {
 // URL 是给 git `http.proxy` 用的地址，形如 http://127.0.0.1:<port>。
 func (p *PublicProxy) URL() string { return "http://" + p.ln.Addr().String() }
 
-// Close 停止监听；已建立的隧道随两端关闭而结束。
-func (p *PublicProxy) Close() error { return p.srv.Close() }
+// Close 停止监听并关掉已建立的隧道（接管后的连接不归 http.Server 管，要单独回收）。
+func (p *PublicProxy) Close() error {
+	err := p.srv.Close()
+	p.tunnels.close()
+	return err
+}
 
-// servePublicConnect 只接受 CONNECT host:443，只连公网地址；成功后接管连接并双向转发。
-func servePublicConnect(w http.ResponseWriter, r *http.Request) {
+// serveConnect 只接受 CONNECT host:443，只连公网地址；隧道额度满时 503，成功后接管连接并双向转发。
+func (p *PublicProxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
 		w.Header().Set("Allow", http.MethodConnect)
 		http.Error(w, "oryn repos: only CONNECT", http.StatusMethodNotAllowed)
@@ -59,8 +64,15 @@ func servePublicConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "oryn repos: connection cannot be hijacked", http.StatusInternalServerError)
 		return
 	}
+	t, err := p.tunnels.reserve()
+	if err != nil {
+		slog.Warn("公网守卫隧道额度已满", "host", r.Host)
+		denyTunnelLimit(w)
+		return
+	}
 	up, err := dialWeb(r.Context(), &WebPolicy{}, host, port)
 	if err != nil {
+		t.release()
 		if errors.Is(err, errNotPublic) {
 			slog.Info("公网守卫拒绝非公网目标", "host", r.Host)
 			http.Error(w, errNotPublic.Error(), http.StatusForbidden)
@@ -70,16 +82,5 @@ func servePublicConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "oryn repos: upstream unreachable", http.StatusBadGateway)
 		return
 	}
-	down, buf, err := hj.Hijack()
-	if err != nil {
-		_ = up.Close()
-		return
-	}
-	_ = down.SetDeadline(time.Time{})
-	if _, err := down.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
-		_ = up.Close()
-		_ = down.Close()
-		return
-	}
-	go tunnel(down, buf.Reader, up)
+	startTunnel(hj, up, t)
 }
