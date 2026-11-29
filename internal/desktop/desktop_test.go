@@ -1031,6 +1031,72 @@ func TestSetOrbProfileSwitch(t *testing.T) {
 	assert.ErrorIs(t, err, orbs.ErrOrbdOutdated)
 }
 
+// PT1-04：A 从 P1 独占切到当时空闲的目标，别的 orb B 在 A 预检之后取得了目标。A 应收到 409 profile_in_use，
+// 绑定与 P1 的租约不变。两个窗口：A 预检后、取得 orb 锁前（锁内复核，P1 不被关闭式导出）；A 关闭式导出 P1 期间
+// （释放旧租约、取得目标与写绑定同一事务，取不到即回滚，并按原绑定重新装载 P1）。
+func TestSetOrbProfileTargetTakenAfterPrecheck(t *testing.T) {
+	e := newEnv(t)
+	p1, p2, p3 := e.profile("one"), e.profile("two"), e.profile("three")
+	a, b := e.orb("A"), e.orb("B")
+	e.bind(a, p1, "")
+	e.svc.BeforeReady(e.ctx, a)
+	e.dirty(a, "one-data")
+	oa := e.fo.orbd(a)
+	exported := func() bool {
+		for _, r := range oa.requests() {
+			if r == "GET /desktop/profile/export?mode=closed" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 占住 A 的 orb 锁，让 A 停在预检之后
+	unlock, err := e.svc.orbLocks.lock(e.ctx, a)
+	require.NoError(t, err)
+	errc := make(chan error, 1)
+	go func() { errc <- e.svc.SetOrbProfile(e.ctx, a, p2, "") }()
+	require.Eventually(t, func() bool {
+		e.svc.orbLocks.mu.Lock()
+		defer e.svc.orbLocks.mu.Unlock()
+		l := e.svc.orbLocks.m[a]
+		return l != nil && l.refs == 2
+	}, 5*time.Second, 5*time.Millisecond, "A 应已通过预检、在等 orb 锁")
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p2, ""))
+	require.Equal(t, b, *e.get(p2).HolderOrbID)
+	unlock()
+
+	err = <-errc
+	var de *Error
+	require.ErrorAs(t, err, &de, "期望 409 profile_in_use，实际 err=%v", err)
+	assert.Equal(t, "profile_in_use", de.Code)
+	assert.Equal(t, p1, *e.desk(a).ProfileID, "失败的切换不应改写旧绑定")
+	require.NotNil(t, e.get(p1).HolderOrbID, "失败的切换不应释放旧租约")
+	assert.Equal(t, a, *e.get(p1).HolderOrbID)
+	assert.Equal(t, b, *e.get(p2).HolderOrbID)
+	assert.False(t, exported(), "失败的切换不应关闭旧浏览器")
+
+	// A 关闭式导出 P1 期间，B 换到 P3：A 的事务取不到 P3 → 409，P1 已保存、租约与绑定不变、重新装载
+	gate := make(chan struct{})
+	oa.mu.Lock()
+	oa.exportGate = gate
+	oa.mu.Unlock()
+	go func() { errc <- e.svc.SetOrbProfile(e.ctx, a, p3, "") }()
+	require.Eventually(t, exported, 5*time.Second, 5*time.Millisecond, "A 未进入导出")
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p3, ""))
+	close(gate)
+	err = <-errc
+	require.ErrorAs(t, err, &de, "期望 409 profile_in_use，实际 err=%v", err)
+	assert.Equal(t, "profile_in_use", de.Code)
+	assert.Equal(t, p1, *e.desk(a).ProfileID, "失败的切换不应改写旧绑定")
+	require.NotNil(t, e.get(p1).HolderOrbID, "失败的切换不应释放旧租约")
+	assert.Equal(t, a, *e.get(p1).HolderOrbID)
+	assert.Equal(t, b, *e.get(p3).HolderOrbID)
+	assert.EqualValues(t, 1, e.get(p1).Revision, "旧 Profile 已保存")
+	lastReq := last(oa.requests())
+	assert.True(t, strings.HasPrefix(lastReq, "PUT /desktop/profile?") && strings.Contains(lastReq, p1), "按原绑定重新装载 P1，实际 %q", lastReq)
+}
+
 func TestSetBrowser(t *testing.T) {
 	e := newEnv(t)
 	o := e.orb("")

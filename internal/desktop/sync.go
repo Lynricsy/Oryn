@@ -786,7 +786,8 @@ func (s *Service) fixMode(ctx context.Context, orbID string, st apigen.LinkCtlDe
 // ---- 面向 REST 的操作 ----
 
 // SetOrbProfile 切换 orb 选用的 Profile（profileID 为空 = 解除）：先唤醒；以 exclusive 选用正被别的 orb 持有的
-// Profile → profile_in_use（不做任何改动）。当前独占持有另一个 Profile 时先关闭式保存并释放，再写绑定并同步。
+// Profile → profile_in_use（不做任何改动）。当前独占持有另一个 Profile 时先关闭式保存，再在一个事务里释放旧租约、
+// 取得目标租约并写绑定；目标在保存期间被别的 orb 取得 → 事务回滚、按原绑定重新装载，返回 profile_in_use。
 func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mode apigen.BrowserProfileMode) error {
 	mode, err := normMode(mode)
 	if err != nil {
@@ -825,19 +826,57 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 	} else {
 		same = *d.ProfileID == profileID && d.ProfileMode == access
 	}
-	if ok && d.ProfileID != nil && d.ProfileMode == accessExclusive && !same {
+	exclusiveSwitch := !same && profileID != "" && mode == apigen.BrowserProfileModeExclusive
+	if exclusiveSwitch {
+		// 锁内复核：锁外预检之后目标可能已被别的 orb 取得，此时还没动旧 Profile
+		p, err := getProfile(cctx, s.st.Q, profileID)
+		if err != nil {
+			return err
+		}
+		if p.HolderOrbID != nil && *p.HolderOrbID != orbID {
+			return s.inUse(cctx, s.st.Q, p)
+		}
+	}
+	leaving := ok && d.ProfileID != nil && d.ProfileMode == accessExclusive && !same
+	if leaving {
 		if err := s.checkinLocked(cctx, orbID, exportClosed); err != nil {
 			slog.Warn("切换 Profile 前保存失败（继续）", "orb", orbID, "profile", *d.ProfileID, "err", err)
 		}
-		if _, err := s.st.Q.ReleaseBrowserProfileByOrb(cctx, orbID); err != nil {
-			return err
-		}
 	}
 	// 同一绑定不重写（重写会把 local_rev 置 -1、强制重装）；对已持有的 Profile 再要求接管也无需重写
-	if !same || (mode == apigen.BrowserProfileModeTakeover && !s.holds(cctx, orbID, profileID)) {
-		if err := s.st.Q.UpsertOrbDesktopProfile(cctx, orbs.ProfileBinding(orbID, profileID, mode, s.nowMs())); err != nil {
-			return err
+	rebind := !same || (mode == apigen.BrowserProfileModeTakeover && !s.holds(cctx, orbID, profileID))
+	// 释放旧租约、取得目标租约（与所有申请方同一个 CAS）与写绑定同一事务：取不到目标就什么都不改
+	err = s.st.Tx(cctx, func(q *db.Queries) error {
+		if leaving {
+			if _, err := q.ReleaseBrowserProfileByOrb(cctx, orbID); err != nil {
+				return err
+			}
 		}
+		if exclusiveSwitch {
+			if _, err := q.AcquireBrowserProfile(cctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: profileID}); err != nil {
+				if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				p, err := getProfile(cctx, q, profileID)
+				if err != nil {
+					return err
+				}
+				return s.inUse(cctx, q, p)
+			}
+		}
+		if rebind {
+			return q.UpsertOrbDesktopProfile(cctx, orbs.ProfileBinding(orbID, profileID, mode, s.nowMs()))
+		}
+		return nil
+	})
+	if err != nil {
+		if leaving {
+			// 关闭式保存已经关掉了旧浏览器：绑定与租约未变，按原绑定重新装载
+			if serr := s.syncLocked(cctx, orbID); serr != nil {
+				slog.Warn("切换失败后重新装载原 Profile 失败", "orb", orbID, "profile", *d.ProfileID, "err", serr)
+			}
+		}
+		return err
 	}
 	return s.syncLocked(cctx, orbID)
 }
