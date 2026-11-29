@@ -1367,8 +1367,14 @@ function predictionChoices(v: unknown): string[] {
 		: [];
 }
 
-/** 收到 `thread.snapshot` 后需要主动拉取的数据：agent 就绪时补 state、命令表，以及恢复的队列的可编辑条目。 */
-export function snapshotEffects(snap: WsThreadSnapshot): FrameEffect[] {
+/**
+ * 收到 `thread.snapshot` 后需要主动拉取的数据：agent 就绪时补 state、命令表，恢复的队列的可编辑条目，
+ * 以及快照沿用的本地 btw 里还有未终结的一轮时取权威历史（快照不带 btw，断线期间的终帧会漏收）。
+ */
+export function snapshotEffects(
+	snap: WsThreadSnapshot,
+	s: Pick<ThreadViewState, "btw">,
+): FrameEffect[] {
 	if (snap.agent.status !== "ready") return [];
 	const effects: FrameEffect[] = ["refresh_commands"];
 	if (!snap.agent.state) effects.push("refresh_state");
@@ -1380,14 +1386,39 @@ export function snapshotEffects(snap: WsThreadSnapshot): FrameEffect[] {
 		)
 			effects.push("refresh_queue");
 	}
+	if (hasRunningBtw(s.btw)) effects.push("refresh_btw");
 	return effects;
+}
+
+/** 有最新一轮（追问末轮或首轮）仍在运行的 btw 记录。 */
+export function hasRunningBtw(
+	btw: Record<string, RpcBtwHistoryRecord>,
+): boolean {
+	return Object.values(btw).some(
+		(r) => (r.followUps?.at(-1) ?? r).status === "running",
+	);
+}
+
+/**
+ * `get_btw_history` 应答并入为 `btw_record` 帧：只取请求发出后本地没变过的记录（`before` 与 `now` 同一对象），
+ * 在途期间已收到更新 `btw_record` / `btw_delta` 的记录保留本地值，不让较早读出的历史回退。
+ */
+export function btwHistoryFrames(
+	before: Record<string, RpcBtwHistoryRecord>,
+	now: Record<string, RpcBtwHistoryRecord>,
+	records: readonly RpcBtwHistoryRecord[],
+): OmpFrame[] {
+	return records
+		.filter((r) => now[r.id] === before[r.id])
+		.map((record) => ({ type: "btw_record", record }));
 }
 
 /** 某帧之后需要主动向 agent 拉取的数据（副作用由 store 执行）。 */
 export type FrameEffect =
 	| "refresh_state"
 	| "refresh_queue"
-	| "refresh_commands";
+	| "refresh_commands"
+	| "refresh_btw";
 
 export function effectsOf(frame: OmpFrame): FrameEffect[] {
 	switch (frame.type) {

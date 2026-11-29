@@ -8,10 +8,12 @@ import {
 	applyFrame,
 	applyLiveReset,
 	applySnapshot,
+	btwHistoryFrames,
 	effectsOf,
 	initialThreadState,
 	type OmpFrame,
 	SESSION_EVENT_TYPES,
+	snapshotEffects,
 	type ThreadViewState,
 } from "./thread-reducer";
 import { buildTranscript } from "./transcript";

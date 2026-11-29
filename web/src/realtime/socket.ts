@@ -42,8 +42,10 @@ import {
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import {
+	btwHistoryFrames,
 	effectsOf,
 	type FrameEffect,
+	hasRunningBtw,
 	type OmpFrame,
 	snapshotEffects,
 } from "../state/thread-reducer";
@@ -773,10 +775,15 @@ export class RealtimeClient {
 				indexStore.getState().upsertThread(msg.thread);
 				if (msg.orb) acceptOrbPush(msg.orb);
 				this.enqueue(msg.threadId, { type: "thread.snapshot", snapshot: msg });
-				for (const eff of snapshotEffects(msg))
-					this.scheduleEffect(msg.threadId, eff);
 				// 终端同步读 store 里的就绪前提：先落地快照
 				this.flush();
+				// 副作用按落地后的 store 判断（快照沿用本地 btw，是否有未终结的一轮要看它）
+				{
+					const s = peekThreadStore(msg.threadId)?.getState();
+					if (s)
+						for (const eff of snapshotEffects(msg, s))
+							this.scheduleEffect(msg.threadId, eff);
+				}
 				terminalHub.onSnapshot(msg.threadId);
 				return;
 			case "entries":
@@ -803,6 +810,8 @@ export class RealtimeClient {
 				if (msg.status === "ready") {
 					this.scheduleEffect(msg.threadId, "refresh_state");
 					this.scheduleEffect(msg.threadId, "refresh_commands");
+					// agent 换代：上一代在答的 btw 的终帧可能没发出，向新一代取权威历史
+					this.scheduleBtwRefresh(msg.threadId);
 				}
 				return;
 			case "frame": {
@@ -874,6 +883,7 @@ export class RealtimeClient {
 					) {
 						this.scheduleEffect(tid, "refresh_state");
 						this.scheduleEffect(tid, "refresh_commands");
+						this.scheduleBtwRefresh(tid);
 					}
 				}
 				return;
@@ -1003,6 +1013,12 @@ export class RealtimeClient {
 				: peekThreadStore(threadId);
 			store?.getState().apply(messages);
 		}
+	}
+
+	/** 本地有未终结的 btw 时排一次历史对账。 */
+	private scheduleBtwRefresh(threadId: string) {
+		const s = peekThreadStore(threadId)?.getState();
+		if (s && hasRunningBtw(s.btw)) this.scheduleEffect(threadId, "refresh_btw");
 	}
 
 	private scheduleEffect(threadId: string, effect: FrameEffect) {

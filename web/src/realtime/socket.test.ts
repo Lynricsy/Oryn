@@ -6,6 +6,7 @@ import type { Entry, Thread } from "../api/client";
 import { host } from "../lib/host";
 import { makeOrb } from "../mock/fixtures";
 import { notificationsStore } from "../state/notifications";
+import { sideAskBusy } from "../state/side-ask";
 import {
 	connectionStore,
 	getThreadStore,
@@ -344,6 +345,131 @@ describe("RealtimeClient", () => {
 		client.flush();
 		expect(getThreadStore(TID).getState().agentStatus).toBe("exited");
 		expect(ws.cmds("get_state")).toHaveLength(before);
+	});
+
+	describe("断线期间完成的 btw：重连后向 Core 对账（WS1-02）", () => {
+		const rec = (status: string, p: Json = {}): Json => ({
+			id: "b1",
+			leafId: null,
+			question: "手动问题：这段代码做什么？",
+			answer: status === "complete" ? "答案" : "",
+			status,
+			createdAt: 1,
+			updatedAt: 1,
+			...p,
+		});
+		const ready = (): Json =>
+			snapshot({}, { status: "ready", state: { isStreaming: false } });
+
+		/** 收到手动 btw 的 running 后断线重连，返回新连接（已落地 ready 快照、副作用已排程） */
+		async function reconnectWhileRunning(ws: FakeWS): Promise<FakeWS> {
+			ws.recv({
+				type: "frame",
+				threadId: TID,
+				frame: { type: "btw_record", record: rec("running") },
+			});
+			client.flush();
+			expect(sideAskBusy(TID)).toBe(true);
+			// 浏览器 WS 断开；Core 在断线期间完成，完成的 btw_record 没有任何客户端收到
+			ws.drop();
+			await vi.advanceTimersByTimeAsync(500);
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+			const ws2 = FakeWS.instances[1] as FakeWS;
+			ws2.accept();
+			// 服务端快照的 Live 不含 btw
+			ws2.recv(ready());
+			vi.advanceTimersByTime(250);
+			return ws2;
+		}
+
+		it("重连快照后取权威 btw 历史并入：running 收敛为完成，选区 AI 动作恢复可用", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID);
+			ws.recv(ready());
+			vi.advanceTimersByTime(250);
+			// 本地没有未终结的 btw 时不多发查询
+			expect(ws.cmds("get_btw_history")).toHaveLength(0);
+			const ws2 = await reconnectWhileRunning(ws);
+			const [cmd] = ws2.cmds("get_btw_history");
+			expect(cmd).toBeDefined();
+			ws2.recv({
+				type: "res",
+				threadId: TID,
+				id: cmd?.id,
+				response: { success: true, data: { records: [rec("complete")] } },
+			});
+			await vi.advanceTimersByTimeAsync(0);
+			client.flush();
+			expect(getThreadStore(TID).getState().btw.b1?.status).toBe("complete");
+			expect(sideAskBusy(TID)).toBe(false);
+		});
+
+		it("对账请求在途时先到的更新 btw_record 不被应答回退；本地没有的记录照常并入", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID);
+			ws.recv(ready());
+			const ws2 = await reconnectWhileRunning(ws);
+			const [cmd] = ws2.cmds("get_btw_history");
+			expect(cmd).toBeDefined();
+			// 应答前到达更新的一轮：b1 已完成并开始了追问
+			const newer = rec("complete", {
+				updatedAt: 5,
+				followUps: [
+					{
+						question: "追问",
+						answer: "",
+						status: "running",
+						createdAt: 5,
+						updatedAt: 5,
+					},
+				],
+			});
+			ws2.recv({
+				type: "frame",
+				threadId: TID,
+				frame: { type: "btw_record", record: newer },
+			});
+			// 应答是 Core 在那之前读出的历史
+			ws2.recv({
+				type: "res",
+				threadId: TID,
+				id: cmd?.id,
+				response: {
+					success: true,
+					data: {
+						records: [
+							rec("complete"),
+							rec("complete", { id: "b0", createdAt: 0 }),
+						],
+					},
+				},
+			});
+			await vi.advanceTimersByTimeAsync(0);
+			client.flush();
+			const s = getThreadStore(TID).getState();
+			expect(s.btw.b1?.followUps).toHaveLength(1);
+			expect(s.btw.b1?.followUps?.[0]?.status).toBe("running");
+			expect(s.btw.b0?.status).toBe("complete");
+			expect(s.btwOrder).toEqual(["b1", "b0"]);
+		});
+
+		it("agent 换代（agent.status ready）时同样对账未终结的 btw", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID);
+			ws.recv(ready());
+			ws.recv({
+				type: "frame",
+				threadId: TID,
+				frame: { type: "btw_record", record: rec("running") },
+			});
+			client.flush();
+			vi.advanceTimersByTime(250);
+			expect(ws.cmds("get_btw_history")).toHaveLength(0);
+			ws.recv({ type: "agent.status", threadId: TID, status: "exited" });
+			ws.recv({ type: "agent.status", threadId: TID, status: "ready" });
+			vi.advanceTimersByTime(250);
+			expect(ws.cmds("get_btw_history")).toHaveLength(1);
+		});
 	});
 
 	it("schedules.changed 与每次连接建立都通知定时监听者；取消订阅后不再通知（M9 审查 W6）", async () => {
