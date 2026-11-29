@@ -5,6 +5,7 @@ import { MockSsh } from "../mock/ssh";
 import {
 	agentConfigListing,
 	agentConfigSource,
+	type FileSource,
 	orbFileSource,
 	projectAgentConfigSource,
 	projectRepoSource,
@@ -157,6 +158,78 @@ describe("配置源保存保留已有文件的权限（WL3-01）", () => {
 		const entry = await agentConfigSource().write("skills/demo/new.md", "x");
 		expect(puts[0]?.searchParams.has("mode")).toBe(false);
 		expect(entry.mode).toBe(0o644);
+	});
+});
+
+describe("配置源旧草稿不覆盖新内容（WL3-03）", () => {
+	const PATH = "config.yml";
+	let disk: string;
+	let version: number;
+	let puts: number;
+	beforeEach(() => {
+		disk = "a: 1\nb: 1\n";
+		version = 1;
+		puts = 0;
+		// 有状态的假服务端：同真实接口，GET 只回原文、PUT 直接落盘，都不处理版本；sha256 随内容变化
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const req =
+					input instanceof Request
+						? input
+						: new Request(new URL(String(input), "http://x"), init);
+				const url = new URL(req.url);
+				const file = () => ({
+					...f(PATH, disk.length, version),
+					sha256: `v${version}`,
+				});
+				if (url.pathname === "/api/v1/agent-config/files")
+					return Response.json({ files: [file()] });
+				if (req.method === "GET") return new Response(disk);
+				if (req.method === "PUT") {
+					puts++;
+					disk = await req.text();
+					version++;
+					return Response.json({
+						file: file(),
+						extractedSecrets: [],
+						warnings: [],
+					});
+				}
+				return new Response(null, { status: 204 });
+			}),
+		);
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	// 同 FileViewer 的加载：先 stat 再 readText，基线 etag = r.etag ?? entry.etag
+	const open = async (s: FileSource) => {
+		const entry = await s.stat(PATH);
+		const r = await s.readText(PATH);
+		return r.etag ?? entry.etag;
+	};
+
+	it("A 打开 → B 保存 → A 用旧基线保存得 412，不覆盖 B 的改动", async () => {
+		const a = agentConfigSource();
+		const base = await open(a);
+		expect(base).toBeDefined();
+		await agentConfigSource().write(PATH, "a: 1\nb: 2\n");
+		await expect(
+			a.write(PATH, "a: 9\nb: 1\n", { etag: base }),
+		).rejects.toMatchObject({ status: 412, code: "modified" });
+		expect(disk).toBe("a: 1\nb: 2\n");
+		expect(puts).toBe(1);
+	});
+
+	it("基线未变时照常保存，返回的 etag 可接着保存；强制保存（不带 etag）直接覆盖", async () => {
+		const a = agentConfigSource();
+		const saved = await a.write(PATH, "a: 2\nb: 1\n", { etag: await open(a) });
+		await a.write(PATH, "a: 3\nb: 1\n", { etag: saved.etag });
+		expect(disk).toBe("a: 3\nb: 1\n");
+		await a.write(PATH, "a: 4\nb: 1\n", { etag: saved.etag }).catch(() => {});
+		expect(disk).toBe("a: 3\nb: 1\n");
+		await a.write(PATH, "a: 4\nb: 1\n");
+		expect(disk).toBe("a: 4\nb: 1\n");
 	});
 });
 

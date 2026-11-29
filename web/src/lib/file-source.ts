@@ -663,6 +663,7 @@ function agentFileEntry(f: AgentFile): FileEntry {
 		size: f.size,
 		mtime: f.updatedAt,
 		mode: f.mode,
+		etag: `"${f.sha256}"`,
 		...guessType(f.path),
 	};
 }
@@ -723,9 +724,15 @@ function configSource(
 		},
 		async write(path, body, opts = {}) {
 			// 服务端未给 mode 时一律按 0644 落盘；改已有文件只换正文，须带上原权限，免得把导入的可执行脚本降成 0644。
+			// 接口不支持 If-Match：带 etag 时用列表里的 sha256 先比对，不符按 412 `modified` 抛出；残余竞争窗口是比对到写入的一次往返。
 			const existing = (await files()).find((x) => x.path === path);
 			if (existing && opts.overwrite === false)
 				throw new ApiError(409, "exists", path);
+			if (
+				opts.etag !== undefined &&
+				(existing === undefined || `"${existing.sha256}"` !== opts.etag)
+			)
+				throw new ApiError(412, "modified", path);
 			const size = bodySize(body);
 			const url = existing
 				? `${agentUrl(path)}?mode=${existing.mode}`
