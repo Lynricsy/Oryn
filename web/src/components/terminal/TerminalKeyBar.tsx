@@ -66,6 +66,14 @@ export function TerminalKeyBar({
 	const [line, setLine] = useState(false);
 	const [value, setValue] = useState("");
 	const lineForm = useRef<HTMLFormElement>(null);
+	// 草稿与粘滞 Ctrl 属于当前终端：活跃 PTY 一换（点标签或自动 reveal）就丢弃，不带给新终端
+	const owner = `${threadId}\0${terminalId}`;
+	const [ownerOf, setOwnerOf] = useState(owner);
+	if (ownerOf !== owner) {
+		setOwnerOf(owner);
+		setCtrl(false);
+		setValue("");
+	}
 	const focusLine = () => lineForm.current?.querySelector("input")?.focus();
 
 	// 粘滞 Ctrl 同样作用于键盘输入：改写下一次输入后自动解除

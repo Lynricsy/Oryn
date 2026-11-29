@@ -6,23 +6,37 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalKeyBar } from "./TerminalKeyBar";
 
-const { fakeHost, session, sent } = vi.hoisted(() => ({
+const { fakeHost, session, others, sent, targets } = vi.hoisted(() => ({
 	fakeHost: { platform: null as string | null },
+	/** term-1 的会话 */
 	session: { transform: null as ((d: string) => string) | null },
+	/** 其它终端的会话 */
+	others: {} as Record<string, { transform: ((d: string) => string) | null }>,
 	sent: [] as string[],
+	/** 与 `sent` 一一对应的目标终端 */
+	targets: [] as string[],
 }));
 
 vi.mock("../../lib/host", () => ({ host: fakeHost }));
-vi.mock("../../state/terminals", () => ({
-	terminalHub: {
-		ensure: () => session,
-		session: () => session,
-		// 与真实实现一致：经过粘滞改写再入队
-		input: (_t: string, _id: string, data: string) => {
-			sent.push(session.transform ? session.transform(data) : data);
+vi.mock("../../state/terminals", () => {
+	const sessionOf = (id: string) => {
+		if (id === "term-1") return session;
+		others[id] ??= { transform: null };
+		return others[id];
+	};
+	return {
+		terminalHub: {
+			ensure: (_t: string, id: string) => sessionOf(id),
+			session: (_t: string, id: string) => sessionOf(id),
+			// 与真实实现一致：按 terminalId 取会话，经过粘滞改写再入队
+			input: (_t: string, id: string, data: string) => {
+				const s = sessionOf(id);
+				sent.push(s.transform ? s.transform(data) : data);
+				targets.push(id);
+			},
 		},
-	},
-}));
+	};
+});
 
 const readText = vi.fn(async () => "clip");
 const clipboardDesc = Object.getOwnPropertyDescriptor(navigator, "clipboard");
@@ -31,6 +45,8 @@ beforeEach(() => {
 	fakeHost.platform = null;
 	session.transform = null;
 	sent.length = 0;
+	targets.length = 0;
+	for (const k of Object.keys(others)) delete others[k];
 	readText.mockClear();
 	Object.defineProperty(navigator, "clipboard", {
 		value: { readText },
@@ -45,7 +61,7 @@ afterEach(() => {
 });
 
 function renderBar() {
-	render(<TerminalKeyBar threadId="T-1" terminalId="term-1" />);
+	return render(<TerminalKeyBar threadId="T-1" terminalId="term-1" />);
 }
 
 function openLine(): HTMLInputElement {
@@ -124,5 +140,30 @@ describe("终端输入行", () => {
 		fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
 		expect(screen.getByTestId("terminal-line-input")).toHaveFocus();
 		expect(sent).toEqual([]);
+	});
+
+	it("切到另一个终端：原终端的草稿不带过去，回车不把它发给新终端", () => {
+		const { rerender } = renderBar();
+		fireEvent.change(openLine(), { target: { value: "rm -rf build" } });
+		rerender(<TerminalKeyBar threadId="T-1" terminalId="term-2" />);
+		const input = screen.getByTestId("terminal-line-input") as HTMLInputElement;
+		expect(input.value).toBe("");
+		fireEvent.submit(input.form as HTMLFormElement);
+		expect(sent).toEqual(["\r"]);
+		expect(targets).toEqual(["term-2"]);
+	});
+
+	it("切到另一个终端：粘滞 Ctrl 解除，新终端的键盘输入不被改写", () => {
+		const { rerender } = renderBar();
+		const ctrl = screen.getByRole("button", { name: "Ctrl" });
+		fireEvent.click(ctrl);
+		expect(session.transform).not.toBeNull();
+		rerender(<TerminalKeyBar threadId="T-1" terminalId="term-2" />);
+		expect(screen.getByRole("button", { name: "Ctrl" })).toHaveAttribute(
+			"aria-pressed",
+			"false",
+		);
+		expect(session.transform).toBeNull();
+		expect(others["term-2"]?.transform ?? null).toBeNull();
 	});
 });
