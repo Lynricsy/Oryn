@@ -271,6 +271,34 @@ func TestNotesRecoverDirty(t *testing.T) {
 	assert.Nil(t, row.DirtyAt)
 }
 
+// 关着开关时留下的便签在计时器到点后只保留脏标记；之后只重新打开开关（不再标脏、不重启），按 dirty_at 补上剩余去抖后投递（AR2-04）。
+// 没有待投递便签时打开开关不安排计时。
+func TestNotesReenableDeliversPending(t *testing.T) {
+	ne := newNotesEnv(t)
+	ctx := context.Background()
+	_, err := ne.s.SetDesignAutoNotes(ctx, ne.a.ID, false)
+	require.NoError(t, err)
+	ne.comment(t, "关着时留的")
+	require.Equal(t, 1, ne.timers.fire())
+	require.Zero(t, ne.del.n())
+	require.True(t, ne.dirty(t))
+
+	ne.clk.add(10 * time.Second)
+	_, err = ne.s.SetDesignAutoNotes(ctx, ne.a.ID, true)
+	require.NoError(t, err)
+	armed := ne.timers.armed()
+	require.Len(t, armed, 1, "重新打开后应安排投递")
+	assert.InDelta(t, float64(NotesDebounce-10*time.Second), float64(armed[0]), float64(time.Millisecond))
+	require.Equal(t, 1, ne.timers.fire())
+	require.Equal(t, 1, ne.del.n(), "重新打开后应补投关着期间留下的便签")
+	ne.del.last(t).ack(nil)
+	assert.False(t, ne.dirty(t))
+
+	_, err = ne.s.SetDesignAutoNotes(ctx, ne.a.ID, true)
+	require.NoError(t, err)
+	assert.Empty(t, ne.timers.armed(), "没有待投递便签不安排计时")
+}
+
 // 用户画的 sticky：画布改动落成版本后标脏，投递成功后记进 delivered，不再重复投；agent 画的 sticky 不算。
 func TestNotesStickyDelivered(t *testing.T) {
 	ne := newNotesEnv(t)

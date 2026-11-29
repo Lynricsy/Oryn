@@ -781,7 +781,8 @@ func (s *Service) Design(ctx context.Context, id string) (DesignState, error) {
 	return out, nil
 }
 
-// SetDesignAutoNotes 打开或关闭画布便签的自动投递（建行或更新；回收站里的不能改）。
+// SetDesignAutoNotes 打开或关闭画布便签的自动投递（建行或更新；回收站里的不能改）。打开时若有关着期间留下的待投递便签，
+// 按 dirty_at 补上剩余的去抖时长安排投递。
 func (s *Service) SetDesignAutoNotes(ctx context.Context, id string, on bool) (DesignState, error) {
 	r, err := canvasRow(ctx, s.st.Q, id)
 	if err != nil {
@@ -796,6 +797,15 @@ func (s *Service) SetDesignAutoNotes(ctx context.Context, id string, on bool) (D
 	}
 	if err := s.st.Q.SetArtifactDesignAutoNotes(ctx, db.SetArtifactDesignAutoNotesParams{ArtifactID: id, AutoNotes: v}); err != nil {
 		return DesignState{}, err
+	}
+	if on {
+		row, err := s.st.Q.GetArtifactDesign(ctx, id)
+		if err != nil {
+			return DesignState{}, err
+		}
+		if row.DirtyAt != nil {
+			s.armNotesSince(id, *row.DirtyAt)
+		}
 	}
 	return s.Design(ctx, id)
 }

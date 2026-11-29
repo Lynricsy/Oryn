@@ -160,11 +160,15 @@ func (s *Service) RecoverNotes(ctx context.Context) {
 		slog.Warn("artifacts: 列出待投递的便签失败", "err", err)
 		return
 	}
-	now := s.now()
 	for _, r := range rows {
-		left := time.UnixMilli(deref(r.DirtyAt)).Add(NotesDebounce).Sub(now)
-		s.armNotes(r.ArtifactID, max(left, 0))
+		s.armNotesSince(r.ArtifactID, deref(r.DirtyAt))
 	}
+}
+
+// armNotesSince 按 dirty_at（Unix 毫秒）补上剩余的去抖时长安排投递，已过期的立即尝试。
+func (s *Service) armNotesSince(id string, dirtyAt int64) {
+	left := time.UnixMilli(dirtyAt).Add(NotesDebounce).Sub(s.now())
+	s.armNotes(id, max(left, 0))
 }
 
 // notesIdle 是线程转入 idle：等着它的 artifact 现在投递。在线程锁内同步调用，只登记并在后台执行。
