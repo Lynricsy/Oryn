@@ -141,6 +141,46 @@ func TestInputNotificationBodyAndDedup(t *testing.T) {
 	assert.NotNil(t, n.ResolvedAt)
 }
 
+// 计划提案共用请求 id plan（F09-03）：控制面与旧 agent 一起重启后旧计划 A 不再重放、也收不到 InputResolved；
+// 同线程的新计划 B 内容不同，要解决掉 A 的未决通知并照常通知与投递。重放同一计划（内容相同）仍不重复通知。
+func TestPlanAfterRestartSupersedesStalePlan(t *testing.T) {
+	f := newFixture(t)
+	h := newHook(t)
+	f.webhookChannel(h.srv.URL+"/in", "")
+	id := f.thread("t")
+	plan := func(title string) {
+		f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: threads.PlanRequestID,
+			Frame: json.RawMessage(`{"type":"plan_proposal","title":"` + title + `"}`), Plan: true})
+		f.flush()
+	}
+	plan("计划 A")
+	ns := f.notifications()
+	require.Len(t, ns, 1)
+	a := ns[0].ID
+
+	// 控制面重启：新服务实例、同一库
+	f.s = f.newService()
+	f.clock.Advance(time.Minute)
+	plan("计划 B")
+	ns = f.notifications()
+	require.Len(t, ns, 2, "计划 B 有自己的通知")
+	b := ns[0]
+	assert.JSONEq(t, `{"type":"plan_proposal","title":"计划 B"}`, *b.Request)
+	assert.Nil(t, b.ResolvedAt)
+	assert.Len(t, f.deliveries(b.ID), 1, "计划 B 照常投递")
+	old, err := f.st.Q.GetNotification(f.ctx, a)
+	require.NoError(t, err)
+	assert.NotNil(t, old.ResolvedAt, "旧计划 A 被新计划取代，标为已解决")
+
+	// 再次重启、orbd 重放计划 B：不重复通知
+	f.s = f.newService()
+	plan("计划 B")
+	assert.Len(t, f.notifications(), 2)
+	cur, err := f.st.Q.GetNotification(f.ctx, b.ID)
+	require.NoError(t, err)
+	assert.Nil(t, cur.ResolvedAt, "重放不解决 B")
+}
+
 func TestSeenCancelsTimersAndMarksRead(t *testing.T) {
 	f := newFixture(t)
 	id := f.thread("t")

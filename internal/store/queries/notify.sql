@@ -108,6 +108,11 @@ UPDATE notifications SET resolved_at = CAST(@now AS INTEGER)
 WHERE thread_id = CAST(@thread_id AS TEXT) AND request_id = CAST(@request_id AS TEXT) AND resolved_at IS NULL
 RETURNING id;
 
+-- The unresolved notification of a pending request (at most one: notifications_open_request).
+-- name: GetOpenNotificationRequest :one
+SELECT * FROM notifications
+WHERE thread_id = CAST(@thread_id AS TEXT) AND request_id = CAST(@request_id AS TEXT) AND resolved_at IS NULL;
+
 -- name: DeleteNotificationsBefore :execrows
 DELETE FROM notifications WHERE created_at < @before;
 

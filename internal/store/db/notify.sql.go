@@ -258,6 +258,36 @@ func (q *Queries) GetNotificationDeliveryByRef(ctx context.Context, arg GetNotif
 	return i, err
 }
 
+const getOpenNotificationRequest = `-- name: GetOpenNotificationRequest :one
+SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at FROM notifications
+WHERE thread_id = CAST(?1 AS TEXT) AND request_id = CAST(?2 AS TEXT) AND resolved_at IS NULL
+`
+
+type GetOpenNotificationRequestParams struct {
+	ThreadID  string `json:"threadId"`
+	RequestID string `json:"requestId"`
+}
+
+// The unresolved notification of a pending request (at most one: notifications_open_request).
+func (q *Queries) GetOpenNotificationRequest(ctx context.Context, arg GetOpenNotificationRequestParams) (Notification, error) {
+	row := q.db.QueryRowContext(ctx, getOpenNotificationRequest, arg.ThreadID, arg.RequestID)
+	var i Notification
+	err := row.Scan(
+		&i.ID,
+		&i.ThreadID,
+		&i.Kind,
+		&i.Title,
+		&i.Body,
+		&i.Link,
+		&i.RequestID,
+		&i.Request,
+		&i.CreatedAt,
+		&i.ReadAt,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
 const getPushSubscriptionByEndpoint = `-- name: GetPushSubscriptionByEndpoint :one
 SELECT id, kind, endpoint, p256dh, auth, web_session_hash, device_id, user_agent, created_at, last_success_at, last_error FROM push_subscriptions WHERE endpoint = ?1
 `

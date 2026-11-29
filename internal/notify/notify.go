@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -567,6 +568,8 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		p.RequestID, p.Request = new(key.request), new(string(pt.frame))
 		if !pt.plan {
 			p.Body = uiprompt.Describe(pt.frame, uiprompt.Labels{}).Title
+		} else {
+			s.supersedeStalePlan(ctx, threadID, key.request, pt.frame)
 		}
 	}
 	err = s.record(ctx, p)
@@ -604,6 +607,26 @@ func (s *Service) assistantName(ctx context.Context) string {
 		return *g.AgentName
 	}
 	return "Assistant"
+}
+
+// supersedeStalePlan：计划提案共用请求 id（threads.PlanRequestID），未决唯一键只容一条。同线程已有内容不同的未决计划
+// 通知时，它属于旧计划（控制面与旧 agent 一起重启后既不会被重放、也不会再收到 InputResolved）：新计划取代它，先标为
+// 已解决并撤回按钮与推送。内容相同的是 orbd 的重放，交给 record 按重复丢弃。
+func (s *Service) supersedeStalePlan(ctx context.Context, threadID, requestID string, frame json.RawMessage) {
+	old, err := s.st.Q.GetOpenNotificationRequest(ctx, db.GetOpenNotificationRequestParams{ThreadID: threadID, RequestID: requestID})
+	if err != nil || old.Request == nil || sameJSON([]byte(*old.Request), frame) {
+		return
+	}
+	s.resolve(ctx, threadID, requestID)
+}
+
+// sameJSON 比较两段 JSON 的值（与键序、空白无关）；任一段解析失败时按原文比较。
+func sameJSON(a, b []byte) bool {
+	var va, vb any
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // errDuplicate 表示同一未决请求的通知已存在（InsertNotification 忽略了重复行）。
