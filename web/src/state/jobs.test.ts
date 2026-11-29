@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "../api/client";
-import { type JobsSnapshot, mergeJobs } from "./jobs";
+import { type JobsSnapshot, jobKeyOfEntry, mergeJobs } from "./jobs";
 import type { LiveTool } from "./thread-reducer";
 
 let seq = 0;
@@ -189,5 +189,20 @@ describe("mergeJobs", () => {
 			"started",
 			"completed",
 		]);
+	});
+
+	it("Core 重启后复用同一 id：每条交付记下它报告的那次运行", () => {
+		const first = delivery("bg_1", "completed", "one", 2000);
+		const second = delivery("bg_1", "completed", "two", 4000);
+		const entries = [
+			...backgroundCall("c1", "bg_1", "first", 1000),
+			first,
+			...backgroundCall("c2", "bg_1", "second", 3000),
+			second,
+		];
+		expect(jobKeyOfEntry(entries, first.entryId, "bg_1")).toBe("bg_1");
+		expect(jobKeyOfEntry(entries, second.entryId, "bg_1")).toBe("bg_1#2");
+		// 不在转录里的条目（在途消息）查不到归属
+		expect(jobKeyOfEntry(entries, "live", "bg_1")).toBeUndefined();
 	});
 });

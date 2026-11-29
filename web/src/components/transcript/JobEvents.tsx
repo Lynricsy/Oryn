@@ -25,7 +25,7 @@ import type { JsonRecord } from "../../state/message-builder";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import { Markdown } from "../markdown/Markdown";
 import { JOB_STATUS_LOOK, JOB_TONE_TEXT } from "../thread/job-parts";
-import { openJob, useThreadJobs } from "../thread/jobs-hooks";
+import { openJob, openJobOfEntry, useThreadJobs } from "../thread/jobs-hooks";
 import { CopyButton } from "../ui/CopyButton";
 import type { Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -170,25 +170,26 @@ function ResultText({
 /** 正文下的操作：打开任务详情（子 agent 打开它的对话框）与复制结果。 */
 function JobActions({
 	job,
-	openable,
+	onOpenJob,
 	onOpenAgent,
 }: {
 	job: DeliveredJob;
-	openable: boolean;
+	/** 打开任务详情；不给时（只读）不提供入口。 */
+	onOpenJob?: (id: string) => void;
 	onOpenAgent?: (id: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const agent = job.type === "task" ? (job.agentId ?? job.jobId) : null;
 	return (
 		<div className="-mb-1 flex items-center gap-1">
-			{openable &&
+			{onOpenJob &&
 				(agent && onOpenAgent ? (
 					<EventLink onClick={() => onOpenAgent(agent)}>
 						{t("jobs.event.openAgent")}
 					</EventLink>
 				) : (
 					!agent && (
-						<EventLink onClick={() => openJob(job.jobId)}>
+						<EventLink onClick={() => onOpenJob(job.jobId)}>
 							{t("jobs.open")}
 						</EventLink>
 					)
@@ -231,11 +232,11 @@ function jobTitle(t: TFunction, job: DeliveredJob): string {
 /** `async-result`：一个任务一行；一次交付多个任务时汇成一行，点开逐个列出。 */
 function JobResultEvent({
 	jobs,
-	openable,
+	onOpenJob,
 	onOpenAgent,
 }: {
 	jobs: DeliveredJob[];
-	openable: boolean;
+	onOpenJob?: (id: string) => void;
 	onOpenAgent?: (id: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -297,7 +298,7 @@ function JobResultEvent({
 							<ResultText text={j.result} markdown={j.type === "task"} />
 							<JobActions
 								job={j}
-								openable={openable}
+								onOpenJob={onOpenJob}
 								onOpenAgent={onOpenAgent}
 							/>
 						</li>
@@ -311,10 +312,10 @@ function JobResultEvent({
 /** `async-notify`：每个任务 / 常驻进程一行，收起时露出第一条匹配行。 */
 function NotifyEvent({
 	report,
-	openable,
+	onOpenJob,
 }: {
 	report: NotifyReport;
-	openable: boolean;
+	onOpenJob?: (id: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const total = report.lines.length + report.omitted;
@@ -343,9 +344,9 @@ function NotifyEvent({
 					{!report.running && <li>{t("jobs.event.notifyEnded")}</li>}
 				</ul>
 			)}
-			{openable && report.kind === "bash" && (
+			{onOpenJob && report.kind === "bash" && (
 				<div className="-mb-1 flex">
-					<EventLink onClick={() => openJob(report.id)}>
+					<EventLink onClick={() => onOpenJob(report.id)}>
 						{t("jobs.open")}
 					</EventLink>
 				</div>
@@ -373,16 +374,21 @@ function DaemonExitEvent({ exit }: { exit: DaemonExit }): ReactNode {
 	);
 }
 
-/** 后台任务注入的消息：认得出就渲染成事件行，否则渲染 `fallback`。 */
+/** 后台任务注入的消息：认得出就渲染成事件行，否则渲染 `fallback`。`entryId` 用来打开它报告的那次运行（id 可能被复用）。 */
 export function JobEventMessage({
 	message,
+	entryId,
 	fallback,
 }: {
 	message: JsonRecord;
+	entryId?: string;
 	fallback: ReactNode;
 }): ReactNode {
 	const ctx = useContext(TranscriptContext);
-	const openable = ctx !== null && ctx.readOnly !== true;
+	const onOpenJob =
+		ctx !== null && ctx.readOnly !== true
+			? (id: string) => openJobOfEntry(ctx.threadId, id, entryId)
+			: undefined;
 	switch (message.customType) {
 		case ASYNC_RESULT_TYPE: {
 			const jobs = parseAsyncResult(message);
@@ -390,7 +396,7 @@ export function JobEventMessage({
 			return (
 				<JobResultEvent
 					jobs={jobs}
-					openable={openable}
+					onOpenJob={onOpenJob}
 					onOpenAgent={ctx?.openSubagent}
 				/>
 			);
@@ -404,7 +410,7 @@ export function JobEventMessage({
 						<NotifyEvent
 							key={`${r.kind}:${r.id}`}
 							report={r}
-							openable={openable}
+							onOpenJob={onOpenJob}
 						/>
 					))}
 				</div>

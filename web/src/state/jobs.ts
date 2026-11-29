@@ -133,6 +133,8 @@ interface TranscriptJobs {
 	jobs: JobView[];
 	latest: Map<string, string>;
 	byToolCall: Map<string, string>;
+	/** 交付 / 提醒条目归属的那次运行：条目 entryId → 任务 id → 任务 key。 */
+	byEntry: Map<string, Map<string, string>>;
 }
 
 function blankJob(key: string, id: string, type: string): JobView {
@@ -192,6 +194,16 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 	const byKey = new Map<string, JobView>();
 	const latest = new Map<string, string>();
 	const byToolCall = new Map<string, string>();
+	const byEntry = new Map<string, Map<string, string>>();
+	/** 记下这条事件条目里的任务落在哪次运行（id 复用时事件卡据此打开对的那次）。 */
+	const noteEntry = (entryId: string, job: JobView) => {
+		let m = byEntry.get(entryId);
+		if (!m) {
+			m = new Map();
+			byEntry.set(entryId, m);
+		}
+		m.set(job.id, job.key);
+	};
 	const calls = new Map<string, ToolCallInfo>();
 	const ensure = (id: string, type: string): JobView => {
 		const key = latest.get(id);
@@ -268,6 +280,7 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 		if (m.customType === ASYNC_RESULT_TYPE) {
 			for (const d of parseAsyncResult(m)) {
 				const job = ensure(d.jobId, d.type ?? "bash");
+				noteEntry(e.entryId, job);
 				if (d.type && job.type !== d.type && !job.toolCallId) job.type = d.type;
 				if (job.label === job.id && d.label) job.label = d.label;
 				if (d.agentId) job.agentId = d.agentId;
@@ -276,7 +289,9 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 		} else if (m.customType === ASYNC_NOTIFY_TYPE) {
 			for (const r of parseAsyncNotify(m)) {
 				if (r.kind !== "bash") continue;
-				ensure(r.id, "bash").events.push({
+				const job = ensure(r.id, "bash");
+				noteEntry(e.entryId, job);
+				job.events.push({
 					kind: "notify",
 					at,
 					pattern: r.pattern,
@@ -286,9 +301,18 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 			}
 		}
 	}
-	const out = { jobs, latest, byToolCall };
+	const out = { jobs, latest, byToolCall, byEntry };
 	transcriptCache.set(entries, out);
 	return out;
+}
+
+/** 事件条目（交付 / 提醒）里任务 `id` 归属的那次运行的 key；不是转录里的条目时缺省。 */
+export function jobKeyOfEntry(
+	entries: readonly Entry[],
+	entryId: string,
+	id: string,
+): string | undefined {
+	return transcriptJobs(entries).byEntry.get(entryId)?.get(id);
 }
 
 function liveText(raw: unknown): string | undefined {

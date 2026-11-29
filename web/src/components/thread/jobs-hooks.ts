@@ -10,6 +10,7 @@ import { realtime } from "../../realtime/socket";
 import {
 	type JobsSnapshot,
 	type JobView,
+	jobKeyOfEntry,
 	jobsSignature,
 	mergeJobs,
 	type ThreadJobs,
@@ -110,9 +111,17 @@ export function findJob(
 	return jobs.jobs.findLast((j) => j.id === id);
 }
 
-/** 打开后台任务详情对话框。 */
+/** 打开后台任务详情对话框。给了 `key` 就原样带上（第一次运行的 key 就是 id，也不能丢，否则落到同 id 最近的一次）。 */
 export function openJob(id: string, key?: string) {
-	uiStore
-		.getState()
-		.open(key && key !== id ? { kind: "job", id, key } : { kind: "job", id });
+	uiStore.getState().open(key ? { kind: "job", id, key } : { kind: "job", id });
+}
+
+/** 从转录事件条目（交付 / 提醒）打开它报告的那次运行；查不到归属（在途消息）时取同 id 最近的一次。 */
+export function openJobOfEntry(
+	threadId: string,
+	id: string,
+	entryId: string | undefined,
+) {
+	const entries = getThreadStore(threadId).getState().entries;
+	openJob(id, entryId ? jobKeyOfEntry(entries, entryId, id) : undefined);
 }

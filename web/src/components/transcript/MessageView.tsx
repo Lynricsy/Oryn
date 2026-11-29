@@ -1955,6 +1955,7 @@ export function MessageView({
 			return (
 				<JobEventMessage
 					message={message}
+					entryId={entryId}
 					fallback={<CustomMessage message={message} />}
 				/>
 			);
