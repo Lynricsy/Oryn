@@ -91,6 +91,9 @@ type Service struct {
 	// fsConns 是按主机缓存的 SFTP 连接（fsMu 保护；Run 回收闲置的）。
 	fsMu    sync.Mutex
 	fsConns map[string]*fsConn
+	// commits 是按「主机 + 远端路径」的写入提交锁（commitMu 保护；sftp.go lockCommit）。
+	commitMu sync.Mutex
+	commits  map[string]*commitLock
 	// keys 是 runner 线程的「公钥 → 线程」登记（M21，threadkeys.go）。
 	keys *threadKeys
 	// gw 是 orb 网关的连接与通道额度（gwquota.go）。
@@ -120,7 +123,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) (*Service, error) {
 	}
 	return &Service{
 		cfg: cfg, st: st, orbs: orbs, signer: signer, live: map[*live]struct{}{}, invalidated: map[string]uint64{},
-		terms: map[*termConn]struct{}{}, fsConns: map[string]*fsConn{}, keys: newThreadKeys(),
+		terms: map[*termConn]struct{}{}, fsConns: map[string]*fsConn{}, commits: map[string]*commitLock{}, keys: newThreadKeys(),
 		gw: newGwQuota(cmp.Or(cfg.gw, defaultGwLimits)),
 	}, nil
 }

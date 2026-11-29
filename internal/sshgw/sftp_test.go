@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -243,4 +245,52 @@ func TestSFTPReplaceOpenSSHCrossDeviceKeepsTarget(t *testing.T) {
 	b, err := os.ReadFile(dst)
 	require.NoError(t, err, "扩展受支持、失败与目标无关时不得删除目标")
 	require.Equal(t, "precious target", string(b))
+}
+
+// gateReader 首次 Read 时关闭 started 并阻塞到 release 关闭，模拟慢上传。
+type gateReader struct {
+	r       io.Reader
+	once    sync.Once
+	started chan struct{}
+	release chan struct{}
+}
+
+func (g *gateReader) Read(p []byte) (int, error) {
+	g.once.Do(func() { close(g.started); <-g.release })
+	return g.r.Read(p)
+}
+
+// 两个客户端带同一 If-Match 并发保存：上传晚完成的过期请求必须得 modified，不得覆盖已确认的保存，也不留临时文件。
+func TestSFTPWriteConcurrentIfMatchRejectsStale(t *testing.T) {
+	e := newGwEnv(t, sshgwtest.Options{})
+	ctx := context.Background()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f.txt")
+	require.NoError(t, os.WriteFile(p, []byte("v0"), 0o644))
+	st, err := e.svc.FsStat(ctx, e.host.ID, p)
+	require.NoError(t, err)
+	etag := *st.Etag
+
+	a := &gateReader{r: strings.NewReader("from A"), started: make(chan struct{}), release: make(chan struct{})}
+	var aErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, aErr = e.svc.FsWrite(ctx, e.host.ID, p, true, etag, a)
+	}()
+	<-a.started // A 已通过首次 If-Match 检查并建好临时文件，正在读请求体
+
+	eb, err := e.svc.FsWrite(ctx, e.host.ID, p, true, etag, strings.NewReader("from B, longer"))
+	require.NoError(t, err, "B 先完成，应成功")
+	require.NotEqual(t, etag, *eb.Etag)
+
+	close(a.release)
+	<-done
+	requireCode(t, aErr, "modified", "被改过")
+	got, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.Equal(t, "from B, longer", string(got), "B 已确认的保存不得被覆盖")
+	ents, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, ents, 1, "不得残留临时文件")
 }

@@ -494,12 +494,12 @@ func (s *Service) FsWrite(ctx context.Context, hostID, p string, overwrite bool,
 		return apigen.FsEntry{}, err
 	}
 	defer release()
-	e, err := writeRemote(fc, abs, overwrite, ifMatch, body)
+	e, err := s.writeRemote(fc, abs, overwrite, ifMatch, body)
 	s.fsAudit(ctx, fc.host, "put "+abs, err)
 	return e, err
 }
 
-func writeRemote(fc *fsConn, abs string, overwrite bool, ifMatchHdr string, body io.Reader) (apigen.FsEntry, error) {
+func (s *Service) writeRemote(fc *fsConn, abs string, overwrite bool, ifMatchHdr string, body io.Reader) (apigen.FsEntry, error) {
 	c := fc.c
 	// 目标是符号链接时写入其指向的文件。
 	real := abs
@@ -518,22 +518,9 @@ func writeRemote(fc *fsConn, abs string, overwrite bool, ifMatchHdr string, body
 	if !parent.IsDir() {
 		return apigen.FsEntry{}, fsErrf("not_a_directory", "%s 的父目录不是目录", abs)
 	}
-	mode, cur, exists := os.FileMode(fsNewFileMode), "", false
-	if st, err := c.Stat(real); err == nil {
-		switch {
-		case st.IsDir():
-			return apigen.FsEntry{}, fsErrf("is_a_directory", "%s 是目录", abs)
-		case !st.Mode().IsRegular():
-			return apigen.FsEntry{}, fsErrf("invalid_path", "%s 不是普通文件", abs)
-		case !overwrite:
-			return apigen.FsEntry{}, fsErrf("exists", "%s 已存在", abs)
-		}
-		mode, cur, exists = st.Mode().Perm(), fsEtag(st), true
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return apigen.FsEntry{}, fsErr(err, abs)
-	}
-	if ifMatchHdr != "" && !ifMatch(ifMatchHdr, cur) {
-		return apigen.FsEntry{}, fsErrf("modified", "%s 在读取之后被改过", abs)
+	mode, _, err := checkTarget(c, abs, real, overwrite, ifMatchHdr)
+	if err != nil {
+		return apigen.FsEntry{}, err
 	}
 
 	var rnd [4]byte
@@ -559,6 +546,14 @@ func writeRemote(fc *fsConn, abs string, overwrite bool, ifMatchHdr string, body
 	if err := c.Chmod(tmp, mode); err != nil {
 		return apigen.FsEntry{}, fsErr(err, abs)
 	}
+	// 上传期间目标可能已被别的请求改掉：在提交锁内复核条件再替换，过期请求得 modified / exists。
+	// 只能串行化经本服务的写入；远端其他进程在复核与改名之间的改动无法用 SFTP 原子排除（尽力而为）。
+	unlock := s.lockCommit(fc.host.ID, real)
+	defer unlock()
+	_, exists, err := checkTarget(c, abs, real, overwrite, ifMatchHdr)
+	if err != nil {
+		return apigen.FsEntry{}, err
+	}
 	if exists {
 		err = replace(c, tmp, real)
 	} else {
@@ -576,6 +571,57 @@ func writeRemote(fc *fsConn, abs string, overwrite bool, ifMatchHdr string, body
 	e := fc.entry(real, st)
 	e.Path, e.Name = abs, path.Base(abs)
 	return e, nil
+}
+
+// checkTarget 校验写入目标 real：返回其权限（新文件 0644）与是否存在；
+// 是目录 / 非普通文件、已存在且未 overwrite、If-Match 不符时返回对应错误。
+func checkTarget(c *sftp.Client, abs, real string, overwrite bool, ifMatchHdr string) (os.FileMode, bool, error) {
+	mode, cur, exists := os.FileMode(fsNewFileMode), "", false
+	if st, err := c.Stat(real); err == nil {
+		switch {
+		case st.IsDir():
+			return 0, false, fsErrf("is_a_directory", "%s 是目录", abs)
+		case !st.Mode().IsRegular():
+			return 0, false, fsErrf("invalid_path", "%s 不是普通文件", abs)
+		case !overwrite:
+			return 0, false, fsErrf("exists", "%s 已存在", abs)
+		}
+		mode, cur, exists = st.Mode().Perm(), fsEtag(st), true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return 0, false, fsErr(err, abs)
+	}
+	if ifMatchHdr != "" && !ifMatch(ifMatchHdr, cur) {
+		return 0, false, fsErrf("modified", "%s 在读取之后被改过", abs)
+	}
+	return mode, exists, nil
+}
+
+// commitLock 是一条「主机 + 远端路径」的提交锁；refs 归零时从 Service.commits 删除。
+type commitLock struct {
+	mu   sync.Mutex
+	refs int // Service.commitMu 保护
+}
+
+// lockCommit 取得 hostID 上路径 p 的提交锁，返回解锁函数。
+func (s *Service) lockCommit(hostID, p string) func() {
+	key := hostID + "\x00" + p
+	s.commitMu.Lock()
+	l := s.commits[key]
+	if l == nil {
+		l = &commitLock{}
+		s.commits[key] = l
+	}
+	l.refs++
+	s.commitMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.commitMu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.commits, key)
+		}
+		s.commitMu.Unlock()
+	}
 }
 
 // replace 把 src 改名为已存在的 dst：优先 posix-rename 扩展；仅当服务端不支持该扩展时才先删 dst 再 rename。
