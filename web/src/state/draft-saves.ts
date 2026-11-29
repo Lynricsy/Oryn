@@ -221,8 +221,9 @@ export function resetDraft(
 	original: DraftSavePayload,
 ): Promise<void> {
 	const key = draftMapKey(entryId, block);
+	const ck = chainKey(threadId, key);
 	takePending(threadId, key);
-	bumpGeneration(chainKey(threadId, key));
+	const gen = bumpGeneration(ck);
 	return enqueue(threadId, key, async () => {
 		try {
 			const { drafts } = await unwrap(
@@ -252,8 +253,10 @@ export function resetDraft(
 		} catch (e) {
 			// 服务端本来就没有这份改稿（还没保存过）：视为已恢复
 			if (!(e instanceof ApiError && e.code === "draft_not_found")) {
+				// 只在这之后该块没有新编辑 / 恢复时重试：过期的重试不得取消新的待发保存或删改已保存的新版
 				failToast(() => {
-					void resetDraft(qc, threadId, entryId, block, original);
+					if ((generations.get(ck) ?? 0) === gen)
+						void resetDraft(qc, threadId, entryId, block, original);
 				});
 				return;
 			}

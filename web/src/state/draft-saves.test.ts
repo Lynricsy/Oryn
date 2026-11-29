@@ -183,4 +183,69 @@ describe("draft-saves", () => {
 			body: payload("orig"),
 		});
 	});
+
+	describe("恢复失败提示的重试过期后不再执行（WA1-01）", () => {
+		// 服务端该块的改稿行：PUT 写入、DELETE 删除、GET 列出
+		let row: ThreadDraft | undefined;
+
+		beforeEach(() => {
+			row = undefined;
+			putSpy.mockImplementation(async (_path, init) => {
+				const { params, body } = init as never as {
+					params: { path: { entryId: string; block: string } };
+					body: { kind: ThreadDraft["kind"]; title: string; text: string };
+				};
+				row = savedFrom(params.path, body);
+				return ok(row);
+			});
+			delSpy.mockImplementation(async () => {
+				row = undefined;
+				return ok(undefined);
+			});
+		});
+
+		/** 已保存改稿 A；点恢复原稿时判定送达状态的 GET 回 503，返回那条「保存失败 · 重试」提示。 */
+		async function failedRevert(threadId: string) {
+			scheduleDraftSave(qc, threadId, "e1", "1.0", payload("A"));
+			await flushDraftSaves(threadId);
+			expect(row?.text).toBe("A");
+			qc.setQueryData(threadDraftsKey(threadId), { drafts: [row] });
+			getSpy.mockImplementationOnce(async () => fail(503, "unavailable"));
+			await resetDraft(qc, threadId, "e1", "1.0", payload("原稿"));
+			const toast = toastsStore.getState().toasts.at(-1);
+			if (!toast?.action) throw new Error("没有带重试的失败提示");
+			getSpy.mockImplementation(async () => ok({ drafts: row ? [row] : [] }));
+			return toast;
+		}
+
+		it("新版 B 已入库后点旧恢复的重试：不删除 B", async () => {
+			const toast = await failedRevert("T-wa101-saved");
+			scheduleDraftSave(qc, "T-wa101-saved", "e1", "1.0", payload("B"));
+			await vi.advanceTimersByTimeAsync(800);
+			await flushDraftSaves("T-wa101-saved");
+			expect(row?.text).toBe("B");
+			toast.action?.run();
+			await flushDraftSaves("T-wa101-saved");
+			expect(delSpy).not.toHaveBeenCalled();
+			expect(row?.text).toBe("B");
+		});
+
+		it("B 还在防抖时点旧恢复的重试：不取消 B 的保存", async () => {
+			const toast = await failedRevert("T-wa101-pending");
+			scheduleDraftSave(qc, "T-wa101-pending", "e1", "1.0", payload("B"));
+			await vi.advanceTimersByTimeAsync(300);
+			toast.action?.run();
+			await vi.advanceTimersByTimeAsync(1000);
+			await flushDraftSaves("T-wa101-pending");
+			expect(row?.text).toBe("B");
+		});
+
+		it("其间没有新编辑时，重试照常恢复原稿", async () => {
+			const toast = await failedRevert("T-wa101-retry");
+			toast.action?.run();
+			await flushDraftSaves("T-wa101-retry");
+			expect(delSpy).toHaveBeenCalledTimes(1);
+			expect(row).toBeUndefined();
+		});
+	});
 });
