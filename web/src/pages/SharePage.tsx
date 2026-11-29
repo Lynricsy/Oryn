@@ -55,7 +55,11 @@ import {
 } from "../share/feed";
 import { shareIdentityKey, useShareIdentity } from "../share/identity";
 import { useThread } from "../state/stores";
-import { buildTranscript, isMainFile } from "../state/transcript";
+import {
+	buildTranscript,
+	buildTranscriptHistory,
+	isMainFile,
+} from "../state/transcript";
 import { isRecord } from "../tool-render/util";
 
 const SLUG_RE = /^[0-9a-f]{32}$/;
@@ -399,18 +403,29 @@ function ShareView({
 
 	const model = useMemo(
 		() =>
-			buildTranscript({
-				entries,
-				leafEntryId: leaf,
-				liveMessage,
-				landing,
-				rowKeys,
-				liveTools,
-				liveToolOrder,
-				// 分享页不显示站内提示（重试、缓存预热等）
-				notices: [],
-			}),
-		[entries, leaf, liveMessage, landing, rowKeys, liveTools, liveToolOrder],
+			buildTranscript(
+				{
+					entries,
+					leafEntryId: leaf,
+					liveMessage,
+					landing,
+					rowKeys,
+					liveTools,
+					liveToolOrder,
+					notices: [],
+				},
+				history,
+			),
+		[
+			history,
+			entries,
+			leaf,
+			liveMessage,
+			landing,
+			rowKeys,
+			liveTools,
+			liveToolOrder,
+		],
 	);
 	const agentFaces = identity?.agents;
 	// 视图（M33）：只读——显示已有作答、控件禁用；HTML 视图的帧走公开端点，离开页面时统一关帧

@@ -1,11 +1,14 @@
-/** 转录项上的模型来源轨迹（M9.6 §7.3）与启动文件的跳过规则。 */
+/** 转录项上的模型来源轨迹（M9.6 §7.3）与启动文件的跳过规则；流式批次只重算叠加层（WS1-03 / WT1-01）。 */
 import { describe, expect, it } from "vitest";
 import type { Entry } from "../api/client";
 import { EMPTY_TRAIL } from "../lib/turn-role";
+import { buildViewReceipt, type ViewAnswer } from "../lib/view/answer";
 import type { JsonRecord, LiveMessage } from "./message-builder";
+import type { LiveTool, Notice } from "./thread-reducer";
 import {
 	activeBranch,
 	buildTranscript,
+	buildTranscriptHistory,
 	type TranscriptItem,
 } from "./transcript";
 
@@ -332,5 +335,184 @@ describe("activeBranch 的叶子", () => {
 			[older[0]?.entryId],
 			[fork.entryId],
 		]);
+	});
+});
+
+describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
+	/** n 条活动条目：问 → 带工具调用的助手消息 → 工具结果（带视图作答）→ 回答，循环。 */
+	function longThread(n: number): Entry[] {
+		const out: Entry[] = [];
+		const push = (message: JsonRecord) => {
+			const s = out.length + 1;
+			out.push({
+				seq: s,
+				file: "main.jsonl",
+				entryId: `h${s}`,
+				parentId: s > 1 ? `h${s - 1}` : undefined,
+				type: "message",
+				payload: { type: "message", id: `h${s}`, message },
+			});
+		};
+		for (let k = 1; out.length < n; k++) {
+			push({ role: "user", content: `问题 ${k}`, timestamp: out.length });
+			push({
+				role: "assistant",
+				content: [
+					{ type: "text", text: `思路 ${k}` },
+					{ type: "toolCall", id: `tc${k}`, name: "render_ui", arguments: {} },
+				],
+				timestamp: out.length,
+			});
+			push({
+				role: "toolResult",
+				toolCallId: `tc${k}`,
+				toolName: "render_ui",
+				content: [{ type: "text", text: "ok" }],
+				details: { view: { outcome: "answered", answer: pick } },
+				timestamp: out.length,
+			});
+			push({
+				role: "assistant",
+				content: [{ type: "text", text: `回答 ${k}` }],
+				timestamp: out.length,
+			});
+		}
+		return out.slice(0, n);
+	}
+
+	const pick: ViewAnswer = { block: "0", kind: "action", choice: 0 };
+	const pick2: ViewAnswer = { block: "1", kind: "action", choice: 1 };
+
+	/** 统计对条目数组的下标读取（for..of、some、forEach、下标访问都经过 get）。 */
+	function counted(arr: Entry[]) {
+		const c = { n: 0 };
+		const p = new Proxy(arr, {
+			get(t, k, r) {
+				if (typeof k === "string" && /^\d+$/.test(k)) c.n++;
+				return Reflect.get(t, k, r);
+			},
+		});
+		return { p, c };
+	}
+
+	const live = (i: number, extra: Partial<LiveMessage> = {}): LiveMessage => ({
+		rowKey: "live-0",
+		role: "assistant",
+		timestamp: 1e12,
+		message: {
+			role: "assistant",
+			content: [{ type: "text", text: `x${i}` }],
+			timestamp: 1e12,
+		},
+		partialJson: {},
+		ended: false,
+		...extra,
+	});
+
+	const notice = (key: string, afterSeq: number): Notice => ({
+		key,
+		afterSeq,
+		kind: "notify",
+		level: "info",
+		text: key,
+		ts: 0,
+	});
+
+	/** 与线程页相同：历史段按条目缓存一次，随后两个只换在途消息的流式批次。返回第二批对历史条目的读取次数。 */
+	function streamingBatch(n: number) {
+		const { p, c } = counted(longThread(n));
+		const s = {
+			entries: p,
+			leafEntryId: undefined,
+			liveTools: {},
+			liveToolOrder: [],
+			notices: [notice("n0", 0), notice("n1", n)],
+		};
+		const history = buildTranscriptHistory(s);
+		const prev = buildTranscript({ ...s, liveMessage: live(0) }, history);
+		c.n = 0;
+		const next = buildTranscript({ ...s, liveMessage: live(1) }, history);
+		return { accesses: c.n, prev, next };
+	}
+
+	it("只换在途消息的批次不再读历史条目，代价与历史长度无关", () => {
+		const small = streamingBatch(2000);
+		const large = streamingBatch(8000);
+		expect(small.accesses).toBe(0);
+		expect(large.accesses).toBe(0);
+	});
+
+	it("只换在途消息时历史行、工具结果与视图作答的引用保持，只有在途行重建", () => {
+		const { prev, next } = streamingBatch(2000);
+		expect(next.toolResults).toBe(prev.toolResults);
+		expect(next.viewAnswers).toBe(prev.viewAnswers);
+		expect(next.items.length).toBe(prev.items.length);
+		const rebuilt = next.items.filter((it, i) => it !== prev.items[i]);
+		expect(rebuilt.map((it) => it.key)).toEqual(["live-0"]);
+		// 提示：afterSeq=0 的排在最前，到达时已在末尾之后的排在在途行之后
+		expect(next.items[0]?.key).toBe("n0");
+		expect(next.items.slice(-2).map((it) => it.key)).toEqual(["live-0", "n1"]);
+	});
+
+	it("叠加层带来的作答并入历史作答，不改动缓存的历史段", () => {
+		const entries = longThread(8);
+		const s = {
+			entries,
+			leafEntryId: undefined,
+			liveToolOrder: ["tc9"],
+			notices: [],
+		};
+		const history = buildTranscriptHistory(s);
+		const before = history.viewAnswers;
+		const ended: LiveTool = {
+			toolCallId: "tc9",
+			toolName: "render_ui",
+			result: { details: { view: { answer: pick } } },
+			ended: true,
+			startedAt: 0,
+		};
+		const receipt = live(0, {
+			rowKey: "live-1",
+			role: "user",
+			message: {
+				role: "user",
+				content: buildViewReceipt("tc1", pick2, "B"),
+				timestamp: 1e12,
+			},
+		});
+		// 已被条目接替的在途消息不再出行
+		const covered = live(0, {
+			rowKey: "live-2",
+			timestamp: 7,
+			message: { role: "assistant", content: [], timestamp: 7 },
+			ended: true,
+		});
+		const model = buildTranscript(
+			{
+				...s,
+				liveTools: { tc9: ended },
+				landing: [covered],
+				liveMessage: receipt,
+			},
+			history,
+		);
+		expect(model.viewAnswers.get("tc1")?.get("0")).toEqual(pick);
+		expect(model.viewAnswers.get("tc1")?.get("1")).toEqual(pick2);
+		expect(model.viewAnswers.get("tc9")?.get("0")).toEqual(pick);
+		expect(history.viewAnswers).toBe(before);
+		expect(before.get("tc1")?.has("1")).toBe(false);
+		expect(before.has("tc9")).toBe(false);
+		expect(model.items.map((it) => it.key).slice(-2)).toEqual([
+			"live-1",
+			"lt-tc9",
+		]);
+		expect(model).toEqual(
+			buildTranscript({
+				...s,
+				liveTools: { tc9: ended },
+				landing: [covered],
+				liveMessage: receipt,
+			}),
+		);
 	});
 });

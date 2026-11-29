@@ -98,7 +98,7 @@ import {
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import { dockPendingUi } from "../state/thread-reducer";
-import { buildTranscript } from "../state/transcript";
+import { buildTranscript, buildTranscriptHistory } from "../state/transcript";
 import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
@@ -321,23 +321,31 @@ export function ThreadScreen({
 		onLoadEarlier: tail !== undefined ? loadEarlier : undefined,
 		onClose: closeDialog,
 	});
+	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
+	// 历史段只随条目、叶子、行键与提示变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
+	const history = useMemo(
+		() => buildTranscriptHistory({ entries, leafEntryId, rowKeys, notices }),
+		[entries, leafEntryId, rowKeys, notices],
+	);
 	const model = useMemo(
 		() =>
-			buildTranscript({
-				entries,
-				leafEntryId: rewind.active ? rewind.previewLeafId : leaf,
-				liveMessage,
-				landing,
-				rowKeys,
-				liveTools,
-				liveToolOrder,
-				notices,
-			}),
+			buildTranscript(
+				{
+					entries,
+					leafEntryId,
+					liveMessage,
+					landing,
+					rowKeys,
+					liveTools,
+					liveToolOrder,
+					notices,
+				},
+				history,
+			),
 		[
+			history,
 			entries,
-			leaf,
-			rewind.active,
-			rewind.previewLeafId,
+			leafEntryId,
 			liveMessage,
 			landing,
 			rowKeys,

@@ -255,19 +255,6 @@ function entryItem(e: Entry): TranscriptItem | null {
 	return { kind: "meta", key: `e${e.seq}`, seq: e.seq, entry: p };
 }
 
-/** 主会话里所有 toolResult 条目，按 toolCallId 索引。 */
-export function toolResultsOf(
-	entries: readonly Entry[],
-): Map<string, JsonRecord> {
-	const map = new Map<string, JsonRecord>();
-	for (const e of entries) {
-		const id = toolResultIdOf(e);
-		if (id && isRecord(e.payload) && isRecord(e.payload.message))
-			map.set(id, e.payload.message);
-	}
-	return map;
-}
-
 function toolCallIdsOf(message: JsonRecord, into: Set<string>) {
 	if (!Array.isArray(message.content)) return;
 	for (const b of message.content) {
@@ -312,62 +299,55 @@ function resultAnswerOf(result: unknown): ViewAnswer | null {
 	return isRecord(view) ? readViewAnswer(view.answer) : null;
 }
 
-/**
- * 汇总视图作答：活动分支上（含在途消息）主人消息里的回执，与工具结果（条目与已结束的实时工具）的 `details.view.answer`。
- * 同一块有多条时取最早的一条（按条目序号；两台设备同时提交时以先到者为准）。
- */
-function viewAnswersOf(
-	items: readonly TranscriptItem[],
-	entries: readonly Entry[],
-	liveTools: Record<string, LiveTool>,
-	lastSeq: number,
-): ViewAnswers {
-	const seen = new Map<
-		string,
-		Map<string, { seq: number; answer: ViewAnswer }>
-	>();
-	const add = (toolCallId: string, answer: ViewAnswer, seq: number) => {
-		let blocks = seen.get(toolCallId);
-		if (!blocks) {
-			blocks = new Map();
-			seen.set(toolCallId, blocks);
-		}
-		const prev = blocks.get(answer.block);
-		if (!prev || seq < prev.seq) blocks.set(answer.block, { seq, answer });
-	};
-	for (const it of items) {
-		if (it.kind !== "message") continue;
-		const receipt = receiptOf(it.message);
-		if (receipt) add(receipt.toolCallId, receipt.answer, it.seq);
+type AnswerSeen = Map<string, Map<string, { seq: number; answer: ViewAnswer }>>;
+
+/** 记下一条作答：同一块有多条时取最早的一条（按条目序号；两台设备同时提交时以先到者为准）。 */
+function addAnswer(
+	seen: AnswerSeen,
+	toolCallId: string,
+	answer: ViewAnswer,
+	seq: number,
+) {
+	let blocks = seen.get(toolCallId);
+	if (!blocks) {
+		blocks = new Map();
+		seen.set(toolCallId, blocks);
 	}
-	for (const e of entries) {
-		const id = toolResultIdOf(e);
-		if (!id || !isRecord(e.payload)) continue;
-		const answer = resultAnswerOf(e.payload.message);
-		if (answer) add(id, answer, e.seq);
-	}
-	for (const [id, tool] of Object.entries(liveTools)) {
-		const answer = tool.ended ? resultAnswerOf(tool.result) : null;
-		if (answer) add(id, answer, lastSeq + 0.7);
-	}
-	const out: ViewAnswers = new Map();
-	for (const [id, blocks] of seen)
-		out.set(id, new Map([...blocks].map(([b, v]) => [b, v.answer])));
-	return out;
+	const prev = blocks.get(answer.block);
+	if (!prev || seq < prev.seq) blocks.set(answer.block, { seq, answer });
 }
 
-export function buildTranscript(
-	s: Pick<
-		ThreadViewState,
-		| "entries"
-		| "leafEntryId"
-		| "liveMessage"
-		| "liveTools"
-		| "liveToolOrder"
-		| "notices"
-	> &
-		Partial<Pick<ThreadViewState, "landing" | "rowKeys">>,
-): TranscriptModel {
+function addReceipt(seen: AnswerSeen, it: TranscriptItem) {
+	if (it.kind !== "message") return;
+	const receipt = receiptOf(it.message);
+	if (receipt) addAnswer(seen, receipt.toolCallId, receipt.answer, it.seq);
+}
+
+/**
+ * 转录的历史段：只由条目、叶子、行键与内联提示决定。流式批次只换叠加层（在途消息、运行中工具），
+ * 调用方按这些输入单独缓存本段，`buildTranscript` 每批只做与历史长度无关的叠加，历史行、工具结果与作答的引用保持不变。
+ */
+export interface TranscriptHistory {
+	/** 活动分支的行与插在其间的内联提示；从 `overlayAt` 起是排在在途项之后的提示。 */
+	items: TranscriptItem[];
+	overlayAt: number;
+	toolResults: Map<string, JsonRecord>;
+	/** 历史行里的消息调用过的工具。 */
+	calledIds: ReadonlySet<string>;
+	/** 视图（M33）作答：活动分支上主人消息里的回执与工具结果条目的 `details.view.answer`。 */
+	viewAnswers: ViewAnswers;
+	/** 末条条目的序号。 */
+	lastSeq: number;
+	/** 分支末端的来源轨迹（在途助手消息沿用）。 */
+	trail: SourceTrail;
+	/** 按时间戳分组的条目（消息条目取消息时间戳，注入消息条目取条目时间戳）：判断在途消息是否已被条目覆盖。 */
+	byTimestamp: Map<unknown, Entry[]>;
+}
+
+export function buildTranscriptHistory(
+	s: Pick<ThreadViewState, "entries" | "leafEntryId" | "notices"> &
+		Partial<Pick<ThreadViewState, "rowKeys">>,
+): TranscriptHistory {
 	const items: TranscriptItem[] = [];
 	const branches = activeBranch(s.entries, s.leafEntryId).filter(
 		(b) => b.length > 0,
@@ -430,37 +410,132 @@ export function buildTranscript(
 		}
 	});
 
-	const toolResults = toolResultsOf(s.entries);
 	const calledIds = new Set<string>();
-	for (const it of items)
-		if (it.kind === "message") toolCallIdsOf(it.message, calledIds);
+	const seen: AnswerSeen = new Map();
+	for (const it of items) {
+		if (it.kind !== "message") continue;
+		toolCallIdsOf(it.message, calledIds);
+		addReceipt(seen, it);
+	}
+	const toolResults = new Map<string, JsonRecord>();
+	const byTimestamp = new Map<unknown, Entry[]>();
+	for (const e of s.entries) {
+		const id = toolResultIdOf(e);
+		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
+			toolResults.set(id, e.payload.message);
+			const answer = resultAnswerOf(e.payload.message);
+			if (answer) addAnswer(seen, id, answer, e.seq);
+		}
+		const ts =
+			e.type === "custom_message"
+				? e.ts
+				: e.type === "message" &&
+						isRecord(e.payload) &&
+						isRecord(e.payload.message)
+					? e.payload.message.timestamp
+					: undefined;
+		if (ts === undefined) continue;
+		const group = byTimestamp.get(ts);
+		if (group) group.push(e);
+		else byTimestamp.set(ts, [e]);
+	}
+	const viewAnswers: ViewAnswers = new Map();
+	for (const [id, blocks] of seen)
+		viewAnswers.set(id, new Map([...blocks].map(([b, v]) => [b, v.answer])));
 
 	const lastSeq =
 		s.entries.length > 0 ? (s.entries[s.entries.length - 1]?.seq ?? 0) : 0;
+	// 内联提示按到达时的 lastSeq 插在历史行之间；排不进去的（到达时已在分支末尾之后）排在在途项之后
+	const out: TranscriptItem[] = [];
+	let ni = 0;
+	const notices = s.notices;
+	const noticeItem = (n: Notice): TranscriptItem => ({
+		kind: "notice",
+		key: n.key,
+		seq: n.afterSeq + 0.1,
+		notice: n,
+	});
+	for (const it of items) {
+		while (
+			ni < notices.length &&
+			(notices[ni]?.afterSeq ?? 0) < it.seq &&
+			it.seq <= lastSeq
+		) {
+			out.push(noticeItem(notices[ni] as Notice));
+			ni++;
+		}
+		out.push(it);
+	}
+	const overlayAt = out.length;
+	for (; ni < notices.length; ni++) out.push(noticeItem(notices[ni] as Notice));
+	return {
+		items: out,
+		overlayAt,
+		toolResults,
+		calledIds,
+		viewAnswers,
+		lastSeq,
+		trail,
+		byTimestamp,
+	};
+}
+
+/**
+ * 历史段 + 叠加层（在途消息、运行中工具）。`history` 须由同一份条目、叶子、行键与提示得到；
+ * 流式时调用方缓存历史段并传入，每批的代价只与叠加层大小有关。
+ */
+export function buildTranscript(
+	s: Pick<
+		ThreadViewState,
+		| "entries"
+		| "leafEntryId"
+		| "liveMessage"
+		| "liveTools"
+		| "liveToolOrder"
+		| "notices"
+	> &
+		Partial<Pick<ThreadViewState, "landing" | "rowKeys">>,
+	history: TranscriptHistory = buildTranscriptHistory(s),
+): TranscriptModel {
+	const { lastSeq, toolResults } = history;
+	const overlay: TranscriptItem[] = [];
+	const calledIds = new Set<string>();
+	const extra: AnswerSeen = new Map();
 	// 在途消息：等条目接替的已结束消息（landing）在前，正在进行的一条在后；行键与在途时相同，交接不重挂载
 	const landing = s.landing ?? [];
 	const inflight = s.liveMessage ? [...landing, s.liveMessage] : landing;
 	for (const live of inflight) {
 		if (
 			hiddenMessage(live.message) ||
-			s.entries.some((e) => entryCoversMessage(e, live))
+			(history.byTimestamp
+				.get(live.timestamp)
+				?.some((e) => entryCoversMessage(e, live)) ??
+				false)
 		)
 			continue;
-		items.push({
+		const item: TranscriptItem = {
 			kind: "message",
 			key: live.rowKey,
 			seq: lastSeq + 0.6,
 			message: live.message,
 			live: !live.ended,
 			endedBlocks: live.endedBlocks,
-			...(live.message.role === "assistant" ? { trail } : {}),
-		});
+			...(live.message.role === "assistant" ? { trail: history.trail } : {}),
+		};
+		overlay.push(item);
 		toolCallIdsOf(live.message, calledIds);
+		addReceipt(extra, item);
 	}
 	for (const id of s.liveToolOrder) {
 		const tool = s.liveTools[id];
-		if (!tool || toolResults.has(id) || calledIds.has(id)) continue;
-		items.push({
+		if (
+			!tool ||
+			toolResults.has(id) ||
+			history.calledIds.has(id) ||
+			calledIds.has(id)
+		)
+			continue;
+		overlay.push({
 			kind: "tool",
 			key: `lt-${id}`,
 			seq: lastSeq + 0.7,
@@ -468,51 +543,37 @@ export function buildTranscript(
 			toolName: tool.toolName,
 		});
 	}
-
-	// 内联提示按到达时的 lastSeq 插入
-	if (s.notices.length > 0) {
-		const out: TranscriptItem[] = [];
-		let ni = 0;
-		const notices = s.notices;
-		for (const it of items) {
-			while (
-				ni < notices.length &&
-				(notices[ni]?.afterSeq ?? 0) < it.seq &&
-				it.seq <= lastSeq
-			) {
-				const n = notices[ni] as Notice;
-				out.push({
-					kind: "notice",
-					key: n.key,
-					seq: n.afterSeq + 0.1,
-					notice: n,
-				});
-				ni++;
-			}
-			out.push(it);
-		}
-		for (; ni < notices.length; ni++) {
-			const n = notices[ni] as Notice;
-			out.push({
-				kind: "notice",
-				key: n.key,
-				seq: n.afterSeq + 0.1,
-				notice: n,
-			});
-		}
-		return {
-			items: out,
-			toolResults,
-			liveTools: s.liveTools,
-			viewAnswers: viewAnswersOf(out, s.entries, s.liveTools, lastSeq),
-		};
+	for (const [id, tool] of Object.entries(s.liveTools)) {
+		const answer = tool.ended ? resultAnswerOf(tool.result) : null;
+		if (answer) addAnswer(extra, id, answer, lastSeq + 0.7);
 	}
+
+	const at = history.overlayAt;
 	return {
-		items,
+		items:
+			overlay.length === 0
+				? history.items
+				: [
+						...history.items.slice(0, at),
+						...overlay,
+						...history.items.slice(at),
+					],
 		toolResults,
 		liveTools: s.liveTools,
-		viewAnswers: viewAnswersOf(items, s.entries, s.liveTools, lastSeq),
+		viewAnswers: mergeAnswers(history.viewAnswers, extra),
 	};
+}
+
+/** 叠加层的作答并入历史作答：叠加层的序号都在历史之后，同一块已有历史作答时以历史为准；没有新作答时沿用历史的引用。 */
+function mergeAnswers(history: ViewAnswers, extra: AnswerSeen): ViewAnswers {
+	if (extra.size === 0) return history;
+	const out: ViewAnswers = new Map(history);
+	for (const [id, blocks] of extra) {
+		const merged = new Map(history.get(id));
+		for (const [b, v] of blocks) if (!merged.has(b)) merged.set(b, v.answer);
+		out.set(id, merged);
+	}
+	return out;
 }
 
 /** 本线程全部 assistant 消息的成本合计（美元）。 */
