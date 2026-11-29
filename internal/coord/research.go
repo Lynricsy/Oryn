@@ -339,24 +339,31 @@ func (s *Service) RefreshPolicy(ctx context.Context) error {
 	return s.refreshPolicy(ctx, o.ID)
 }
 
-// SetResearcherModel 实现 research.Host：已存在的研究员对话改模型，并在静止后以新模型重启。
+// SetResearcherModel 实现 research.Host：已存在的研究员对话改模型，并在静止后以新模型重启。model 为空且助手也没有显式
+// 默认模型时切回 Core 的 default role：只清线程的 model 不够（open_session 会恢复有历史会话里的旧模型），与主线一样
+// 经 SyncCoordinatorModel 下发并持久化显式的切换帧。
 func (s *Service) SetResearcherModel(ctx context.Context, model string) error {
 	if strings.TrimSpace(model) == "" {
 		model, _ = s.assistantDefaults(ctx)
 	}
-	if model == "" {
-		return nil
-	}
-	ref, ok := parseModelRef(model)
-	if !ok {
-		return errf(CodeInvalid, "model must be provider/id")
+	var ref *apigen.ModelRef
+	if model != "" {
+		var ok bool
+		if ref, ok = parseModelRef(model); !ok {
+			return errf(CodeInvalid, "model must be provider/id")
+		}
 	}
 	ids, err := s.ResearcherThreads(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := s.th.SetModel(ctx, id, *ref, ""); err != nil {
+		if ref != nil {
+			err = s.th.SetModel(ctx, id, *ref, "")
+		} else {
+			err = s.th.SyncCoordinatorModel(ctx, id, threads.CoordinatorModelUpdate{SetModel: true})
+		}
+		if err != nil {
 			return err
 		}
 		s.th.RefreshAgent(ctx, id)

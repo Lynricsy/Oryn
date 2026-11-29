@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/research"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -162,6 +163,32 @@ func TestStopResearcher(t *testing.T) {
 	assert.Equal(t, research.VariantResearchWeb, v)
 	e.c.StopResearcher(e.ctx, research.RoleWeb)
 	require.Eventually(t, func() bool { return e.c.ResearcherCold(e.ctx, research.RoleWeb) }, 10*time.Second, 20*time.Millisecond)
+}
+
+// CO2-07：默认安装（AssistantSettings.model 与 coordinator.model 都没设）。先以研究专用模型 A 建研究员，再把研究设置的
+// model 去掉（research.Service.PutSettings 先存空、再调 Host.SetResearcherModel("")）。研究员线程不再记着 A，并持久化
+// 切回 default role 的显式帧：之后（含重启后）的启动不会经 open_session 恢复会话里的旧模型 A。
+func TestClearResearchModelResetsToDefaultRole(t *testing.T) {
+	e, _ := researchEnv(t, true)
+	def, _ := e.c.assistantDefaults(e.ctx)
+	require.Empty(t, def, "前提：助手没有显式默认模型")
+
+	a := "prov-a/model-a"
+	require.NoError(t, e.st.Q.UpsertResearchSettings(e.ctx, db.UpsertResearchSettingsParams{Model: &a, McpTools: "{}", UpdatedAt: 1}))
+	id, err := e.c.EnsureResearcher(e.ctx, research.RoleWeb)
+	require.NoError(t, err)
+	require.Equal(t, a, deref(e.row(id).Model), "研究员以研究专用模型 A 创建")
+
+	require.NoError(t, e.st.Q.UpsertResearchSettings(e.ctx, db.UpsertResearchSettingsParams{Model: nil, McpTools: "{}", UpdatedAt: 2}))
+	require.NoError(t, e.c.SetResearcherModel(e.ctx, ""))
+
+	row := e.row(id)
+	assert.Nil(t, row.Model, "清空研究模型后研究员线程仍记着旧模型 A")
+	got, err := e.th.Get(e.ctx, id)
+	require.NoError(t, err)
+	assert.Nil(t, got.Model)
+	assert.Contains(t, string(row.StartupFrames), `"type":"oryn_select_model"`, "下次启动须显式切回 default role")
+	assert.Contains(t, string(row.StartupFrames), `"role":"default"`)
 }
 
 // 摘录：主人消息与每个回合最后的助手文本；自动化消息及其回复不取；afterSeq 之前的不取。
