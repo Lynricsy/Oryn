@@ -29,17 +29,19 @@ import { pendingPromptStore } from "../transcript/pending-prompt";
 import { Transcript } from "../transcript/Transcript";
 import { Composer } from "./Composer";
 
-const { cmd, upload, uploadLib, listAtt } = vi.hoisted(() => ({
+const { cmd, upload, uploadLib, listAtt, del } = vi.hoisted(() => ({
 	cmd: vi.fn(),
 	upload: vi.fn(),
 	uploadLib: vi.fn(),
 	listAtt: vi.fn(),
+	del: vi.fn(() => Promise.resolve()),
 }));
 vi.mock("../../lib/attachments", async (orig) => ({
 	...(await orig<typeof AttachmentsLib>()),
 	uploadAttachment: upload,
 	uploadAssistantFile: uploadLib,
 	listThreadAttachments: listAtt,
+	deleteAttachment: del,
 }));
 vi.mock("../../lib/images", async (orig) => ({
 	...(await orig<typeof ImagesLib>()),
@@ -389,6 +391,77 @@ describe("Composer 附件入口", () => {
 		wrap(<Composer threadId={A} />);
 		expect(screen.getByTestId("attach-file-input")).toBeInTheDocument();
 		expect(screen.queryByTestId("attach-camera")).toBeNull();
+	});
+});
+
+describe("已随消息发出的附件不因移除草稿条目而删除（WC1-01）", () => {
+	const att: Attachment = {
+		id: "att_01JAAAAAAAAAAAAAAAAAAAAAAA",
+		name: "a.txt",
+		mime: "text/plain",
+		size: 1,
+		sha256: "0".repeat(64),
+		createdAt: 1,
+	};
+	const removeBtn = () =>
+		screen.queryByRole("button", {
+			name: i18n.t("attachments.remove", { name: "a.txt" }),
+		});
+
+	beforeEach(() => {
+		cmd.mockReset();
+		upload.mockReset();
+		upload.mockResolvedValue(att);
+		del.mockReset();
+		del.mockResolvedValue(undefined);
+		resetThreadStores();
+		resetComposerDrafts();
+		getThreadStore(A).setState({ agentStatus: "ready" });
+	});
+
+	/** 上传 a.txt、写正文并按 Enter（应答挂起）；返回放行应答的函数。 */
+	async function sendWithAttachment(text: string) {
+		const { promise, resolve } = deferred<unknown>();
+		cmd.mockImplementation(() => promise);
+		wrap(<Composer threadId={A} />);
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
+			});
+		});
+		type(text);
+		act(() => enter());
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: text, orynAttachments: [att.id] },
+		]);
+		return async () => {
+			await act(async () => {
+				resolve({});
+				await promise;
+			});
+		};
+	}
+
+	it("应答前改写正文：成功后已发出的附件摘出草稿、新正文保留，不删除上传", async () => {
+		const ack = await sendWithAttachment("第一条");
+		// 控制面仍在投递附件：用户开始写下一条
+		type("下一条");
+		await ack();
+		expect(box().value).toBe("下一条");
+		expect(removeBtn()).toBeNull();
+		expect(del).not.toHaveBeenCalled();
+	});
+
+	it("应答前点 × 移除在途附件：只摘出草稿，不删除上传", async () => {
+		const ack = await sendWithAttachment("第一条");
+		const btn = removeBtn();
+		expect(btn).not.toBeNull();
+		await act(async () => {
+			if (btn) fireEvent.click(btn);
+		});
+		expect(removeBtn()).toBeNull();
+		await ack();
+		expect(del).not.toHaveBeenCalled();
 	});
 });
 

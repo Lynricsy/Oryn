@@ -365,6 +365,10 @@ export const Composer = memo(function Composer({
 		});
 	};
 
+	/**
+	 * 应答成功后：草稿仍是发出的那份才清空；改过的留着，但随消息发出的附件一律摘出草稿（不删除：
+	 * 历史消息仍引用它们，留在草稿里会被下一条重复带上，或经 × 永久删除）。
+	 */
 	const resetIfUnchanged = (
 		sent: typeof draftRef.current,
 		withRefs: boolean,
@@ -372,6 +376,17 @@ export const Composer = memo(function Composer({
 		const now = getComposerDraft(threadId);
 		if (now.text === sent.text && draftRef.current.items === sent.items)
 			reset(withRefs ? sent : undefined);
+		else
+			att.detach(
+				sent.items.filter((i) => i.status === "done").map((i) => i.key),
+			);
+	};
+
+	/** 在途命令带着的附件可能已交付：移除只摘出草稿、不删除上传。 */
+	const removeAttachment = (key: string) => {
+		if (getComposerDraft(threadId).inFlight?.keys.includes(key))
+			att.detach([key]);
+		else att.remove(key);
 	};
 
 	/** 发送失败：把发出的那份草稿放回输入区（等待期间又写了新草稿的接在后面），引用、选中的元素、附件空着才放回。 */
@@ -999,7 +1014,9 @@ export const Composer = memo(function Composer({
 					}}
 				/>
 			)}
-			{canAttach && <AttachmentStrip items={att.items} onRemove={att.remove} />}
+			{canAttach && (
+				<AttachmentStrip items={att.items} onRemove={removeAttachment} />
+			)}
 			{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
 			<div className="relative">
 				<textarea

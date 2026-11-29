@@ -426,6 +426,17 @@ export function useAttachments({
 		[commit],
 	);
 
+	/** 只把条目摘出草稿、不删除上传：它们已随（或正随）消息发出，历史消息仍引用。 */
+	const detach = useCallback(
+		(keys: readonly string[]) => {
+			if (keys.length === 0) return;
+			for (const it of itemsRef.current)
+				if (keys.includes(it.key)) revokePreview(it);
+			commit((prev) => prev.filter((i) => !keys.includes(i.key)));
+		},
+		[commit],
+	);
+
 	/** 发送成功后清空（附件已随消息绑定，不删除）。 */
 	const clear = useCallback(() => {
 		for (const it of itemsRef.current) revokePreview(it);
@@ -473,6 +484,7 @@ export function useAttachments({
 		addUploaded,
 		applyRestore,
 		remove,
+		detach,
 		clear,
 		restore,
 	};
