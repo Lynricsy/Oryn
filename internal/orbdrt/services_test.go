@@ -626,6 +626,44 @@ func TestServiceFileErrorKeepsServices(t *testing.T) {
 	assert.Equal(t, fileErr, e.rt.svc.fileError())
 }
 
+// 文件服务带 portal 且已上报过；orbd 重启（冻结 / 唤醒）时 services.yaml 恰有语法错误。新进程首轮 reload
+// 不知道文件服务集合（定义不落盘），不能把「未知」当成「没有文件服务」上报权威快照 —— 控制面会据此删镜像、
+// 撤销 web 端口的公开分享，修好文件后也找不回来。修好文件后的首个快照应含 web。
+func TestServiceColdStartFileErrorDefersReport(t *testing.T) {
+	cp := newFakeCP(t)
+	home := t.TempDir()
+	e1 := newSvcEnv(t, cp, home)
+	e1.writeServices("services:\n  web: {command: " + strconvQuote(helperCmd("serve")) + ", portal: true}\n")
+	e1.setup()
+	e1.wait("web", runningWithPid)
+	cp.waitNotif(t, 0, "services.state", servicesStateHas("web", apigen.OrbServiceStatusRunning))
+	e1.stop()
+
+	// 用户 / agent 正在编辑，文件暂时不合法；此时 orbd 重启。
+	e1.writeServices("services: [unclosed")
+	before := cp.notifCount()
+	e2 := newSvcEnv(t, cp, home)
+	cp.waitNotif(t, before, "hello", nil)
+	var res apigen.LinkCtlSetupRunResult
+	require.NoError(t, cp.call(t, "resume.run", apigen.LinkCtlSetupRunParams{}, &res))
+	_, fileErr := e2.rt.svc.Ensure() // 与 resume.run 末尾的后台 Ensure 串行（opMu），返回时首轮 reload 已读到坏文件
+	require.Contains(t, fileErr, "services.yaml", "首轮 reload 确实读到了解析错误")
+	e2.rt.svc.mu.Lock()
+	loaded := e2.rt.svc.loaded
+	e2.rt.svc.mu.Unlock()
+	assert.False(t, loaded, "解析失败时文件服务集合未知，不应放开权威快照上报")
+
+	// 修好文件：此后的首个 services.state 必须含 web；之前不得有任何不含 web 的快照。
+	e1.writeServices("services:\n  web: {command: " + strconvQuote(helperCmd("serve")) + ", portal: true}\n")
+	_, fileErr = e2.rt.svc.Ensure()
+	require.Empty(t, fileErr)
+	_, raw := cp.waitNotif(t, before, "services.state", nil)
+	var p apigen.LinkCtlServicesStateParams
+	require.NoError(t, json.Unmarshal(raw, &p))
+	assert.NotEmpty(t, find(p.Services, "web").Name,
+		"重启后首个快照不应缺 web（控制面会据此撤销 web 端口的公开分享）: %s", raw)
+}
+
 func strconvQuote(s string) string { return strconv.Quote(s) }
 
 // ---- 环境 ----

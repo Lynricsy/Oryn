@@ -168,7 +168,7 @@ type serviceSupervisor struct {
 	order       []string
 	fileEntries []fileEntry // 最近一次成功解析的文件服务
 	fileErr     string
-	loaded      bool // 本进程已至少合并过一次（此前不上报，免得控制面把镜像与分享清空）
+	loaded      bool // 本进程已至少成功读过一次服务文件（解析成功或确认不存在）；此前不上报，免得控制面把镜像与分享清空
 	closed      bool
 	urlTemplate string
 	primary     string
@@ -429,7 +429,8 @@ func (s *serviceSupervisor) configure(tmpl, primary string) {
 }
 
 // reportLoop 是上报 goroutine：每次被唤醒时取最新快照，原子写 services-status.json 并发 services.state。
-// 本进程还没合并过服务定义时不上报（orbd 新进程在 resume.run 之前的空列表会让控制面清掉镜像与分享）。
+// 本进程还没成功读过服务文件时不上报：orbd 新进程在 resume.run 之前的空列表、或首轮读到坏文件时不含文件服务的
+// 列表，都会让控制面清掉镜像并撤销分享。
 func (s *serviceSupervisor) reportLoop(ctx context.Context) {
 	for {
 		select {
@@ -559,15 +560,18 @@ func (s *serviceSupervisor) reload(startAll bool) map[string]bool {
 	s.mu.Lock()
 	switch {
 	case ferr != nil:
+		// 新进程首轮就读到坏文件时 fileEntries 为空（文件服务定义不落盘）：此时文件服务集合未知，不置 loaded，
+		// 继续抑制权威快照，直到文件被成功解析或确认不存在。
 		s.fileErr = ferr.Error()
 		s.r.log.Warn("services file error; keeping current file services", "err", ferr)
 		entries = s.fileEntries
 	case !found:
 		s.fileErr, s.fileEntries, entries = "", nil, nil
+		s.loaded = true
 	default:
 		s.fileErr, s.fileEntries = "", entries
+		s.loaded = true
 	}
-	s.loaded = true
 
 	// 同名时文件服务胜出：文件新增了与动态服务同名的条目 → 丢弃动态定义。
 	stateDirty := false
