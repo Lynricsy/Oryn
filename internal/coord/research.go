@@ -239,13 +239,13 @@ func (s *Service) StopResearcher(ctx context.Context, role string) {
 	s.th.RefreshAgent(ctx, id)
 }
 
-// LastReply 实现 research.Host。
+// LastReply 实现 research.Host：上限与 TurnEvent.Text 相同，容得下完整的研究报告。
 func (s *Service) LastReply(ctx context.Context, threadID string) (string, error) {
 	row, err := s.st.Q.GetThread(ctx, threadID)
 	if err != nil {
 		return "", err
 	}
-	return s.lastAssistantText(ctx, row, 8000)
+	return s.lastAssistantText(ctx, row, threads.MaxTurnTextRunes)
 }
 
 // ResearcherThreads 实现 research.Host。

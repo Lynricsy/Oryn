@@ -29,7 +29,7 @@ type TurnEvent struct {
 	Status        string // TurnCompleted / TurnAborted / TurnError / TurnUnknown
 	Local         bool   // omp 本地处理，没有开启回合（Status = completed）
 	Error         string // Status == error 时的原因
-	// Text 是所属回合最后一条有文本的 assistant 消息（至多 8000 字符）；
+	// Text 是所属回合最后一条有文本的 assistant 消息（至多 MaxTurnTextRunes 字符；需要更短的消费方自行截断）；
 	// HasText 为假表示控制面没有看到该回合的 agent_end（消费方退回读库）。
 	Text    string
 	HasText bool
@@ -45,8 +45,9 @@ const orynTagKey = "orynTag"
 // maxTurnRefs 是等 prompt_result 的回合登记上限；溢出时丢最早一项（有标签则发 unknown）。
 const maxTurnRefs = 64
 
-// maxTurnTextRunes 是 TurnEvent.Text 的上限。
-const maxTurnTextRunes = 8000
+// MaxTurnTextRunes 是 TurnEvent.Text 的上限：要容下研究员按规格最长的报告（web：2000 字摘要加 10 条来源；mcp：5 条
+// 2000 字的发现，均以末尾的 json 块结尾）连同它前面的正文，研究结算靠完整的末尾 json 块解析。
+const MaxTurnTextRunes = 32000
 
 // defaultProviderError 是 assistant 消息 stopReason == error 却没有 errorMessage 时的原因。
 const defaultProviderError = "provider request failed"
@@ -345,7 +346,7 @@ func runOutcome(messages []json.RawMessage) yieldInfo {
 	}
 	for i := len(messages) - 1; i >= 0; i-- {
 		if role, text := messageText(messages[i]); role == "assistant" && strings.TrimSpace(text) != "" {
-			y.text = truncText(text, maxTurnTextRunes)
+			y.text = truncText(text, MaxTurnTextRunes)
 			break
 		}
 	}
@@ -442,7 +443,7 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID string, ma
 		}
 		y := assistantOutcome(p.Message)
 		if hasText {
-			y.text = truncText(lastText, maxTurnTextRunes)
+			y.text = truncText(lastText, MaxTurnTextRunes)
 		}
 		end = &y
 	}

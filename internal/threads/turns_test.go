@@ -98,6 +98,23 @@ func TestTurnEndedPromptError(t *testing.T) {
 	assert.False(t, st[len(st)-1].PromptError)
 }
 
+// SC1-03：研究员按规格返回的合法报告可以超过 8000 字（5 条 1700 字的 MCP 发现，以闭合的 json 围栏结尾）。回合文本不得在
+// 报告中间截断，否则研究结算解析不到末尾的 json 块，整次运行记为 unparseable report。
+func TestRunOutcomeKeepsLongResearchReport(t *testing.T) {
+	var findings []string
+	for i := range 5 {
+		findings = append(findings, fmt.Sprintf(`{"title":"item %d","summary":%q,"source":"mail"}`, i, strings.Repeat("x", 1700)))
+	}
+	reply := "Here is what I found.\n```json\n{\"findings\":[" + strings.Join(findings, ",") + "],\"unavailable\":[]}\n```"
+	require.Greater(t, len([]rune(reply)), 8000)
+	msg, err := json.Marshal(map[string]any{"role": "assistant", "stopReason": "stop",
+		"content": []map[string]string{{"type": "text", "text": reply}}})
+	require.NoError(t, err)
+	y := runOutcome([]json.RawMessage{msg})
+	assert.Equal(t, TurnCompleted, y.status)
+	assert.Equal(t, reply, y.text, "回合文本截断了报告，闭合的 json 围栏丢失")
+}
+
 // aborted、本地处理（agentInvoked=false）、非终态 agent_end、prompt_result 不带 id（旧镜像）、无标签不结算。
 func TestTurnEndedOutcomes(t *testing.T) {
 	f := newFixture(t, Config{})

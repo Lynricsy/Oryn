@@ -2,6 +2,7 @@ package research
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,36 @@ func TestMcpCursorAdvancesOnSuccessOnly(t *testing.T) {
 	assert.Equal(t, started.UnixMilli(), *cur)
 	_, outcome, _ := f.run(d.runID)
 	assert.Equal(t, "nothing", outcome)
+}
+
+// SC1-03：MCP 研究员按规格返回 5 条 1700 字的发现，整段回复超过 8000 字、闭合的 json 围栏在最后。经线程的回合文本上限
+// 送到研究结算后仍是合法报告：运行 completed、5 条发现全部写入、游标推进。
+func TestMcpLongReportSettles(t *testing.T) {
+	f := newFixture(t)
+	f.enable(mcpOnly(map[string][]string{"mail": {"list_messages"}}))
+	f.s.step(f.ctx)
+	require.Equal(t, PipelineMCP, f.s.CurrentPipeline(RolePrivate))
+	d := f.host.lastDelivery(t)
+	var items []string
+	for i := range 5 {
+		items = append(items, fmt.Sprintf(`{"title":"item %d","summary":%q,"source":"mail"}`, i, strings.Repeat("x", 1700)))
+	}
+	reply := "Here is what I found.\n```json\n{\"findings\":[" + strings.Join(items, ",") + "],\"unavailable\":[]}\n```"
+	require.Greater(t, len([]rune(reply)), 8000)
+	// 线程侧按 MaxTurnTextRunes 截断回合文本（与 threads.runOutcome 相同）
+	text := reply
+	if r := []rune(text); len(r) > threads.MaxTurnTextRunes {
+		text = string(r[:threads.MaxTurnTextRunes])
+	}
+	started := f.clk.Now()
+	f.s.TurnEnded(threads.TurnEvent{Tag: d.runID, Status: threads.TurnCompleted, HasText: true, Text: text})
+	f.s.step(f.ctx)
+	status, _, errMsg := f.run(d.runID)
+	assert.Equal(t, "completed", status, errMsg)
+	assert.Len(t, f.host.findings, 5)
+	cur := f.mcpCursor()
+	require.NotNil(t, cur)
+	assert.Equal(t, started.UnixMilli(), *cur, "成功后游标推进到运行开始时")
 }
 
 // 所选服务器在研究员里没就绪：不投递提示词、运行失败、游标不动、停掉研究员，冷却一个周期后再试。
