@@ -48,7 +48,8 @@ type WriteParams struct {
 	// Unchecked 里的路径不参与冲突检查（服务端自己合并好的文件，如画布的 canvas.json）。
 	Unchecked []string
 	// officeCommit 非 nil 表示 WOPI 提交路径（编辑器保存、清扫落草稿）：入口文件就是这份已落进内容存储的内容
-	// （不读 Files、不再 stage），并且不受编辑占用的闸门限制。
+	// （不读 Files、不再 stage），并且不受编辑占用的闸门限制，也不拒绝已软删除的 artifact（占用期间被删除时
+	// 草稿照样落成版本，从「最近删除」恢复后就是它）。
 	officeCommit *stored
 }
 
@@ -583,7 +584,7 @@ func (s *Service) Write(ctx context.Context, p WriteParams) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, err
 	}
-	if cur.DeletedAt != nil {
+	if cur.DeletedAt != nil && p.officeCommit == nil {
 		return Artifact{}, deletedErr(p.ID)
 	}
 	if err := s.rateCheck(p.Author); err != nil {
@@ -615,7 +616,7 @@ func (s *Service) Write(ctx context.Context, p WriteParams) (Artifact, error) {
 		if err != nil {
 			return err
 		}
-		if a.DeletedAt != nil {
+		if a.DeletedAt != nil && p.officeCommit == nil {
 			return deletedErr(p.ID)
 		}
 		if p.officeCommit == nil {

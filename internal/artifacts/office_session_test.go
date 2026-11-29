@@ -522,3 +522,84 @@ func TestOfficeAgentUpdateLocked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "改名", a.Title, "占用释放后改名成功")
 }
+
+// AR3-01：编辑占用期间 artifact 被软删除（REST 删除、删除并取消发布、agent 的 delete_artifact），释放占用时
+// 自动保存的草稿仍落成新版本，内容清理不会删掉它；从「最近删除」恢复后内容就是草稿。
+func TestOfficeDeleteDuringEditKeepsDraft(t *testing.T) {
+	cases := []struct {
+		name string
+		mk   func(t *testing.T, e *env) string
+		del  func(t *testing.T, e *env, id string)
+	}{
+		{
+			name: "rest_delete",
+			mk:   func(t *testing.T, e *env) string { return mkDocx(t, e).ID },
+			del: func(t *testing.T, e *env, id string) {
+				_, err := e.s.Delete(context.Background(), id)
+				require.NoError(t, err)
+			},
+		},
+		{
+			name: "rest_delete_unpublish",
+			mk:   func(t *testing.T, e *env) string { return mkDocx(t, e).ID },
+			del: func(t *testing.T, e *env, id string) {
+				_, err := e.s.DeleteAndUnpublish(context.Background(), id)
+				require.NoError(t, err)
+			},
+		},
+		{
+			name: "agent_delete",
+			mk: func(t *testing.T, e *env) string {
+				mkThread(t, e.st, "thr_a", "")
+				c := fetchCaller("thr_a", map[string][]byte{"/w/a.docx": docxBytes(t)}, nil)
+				return textObj(t, mustCall(t, e.s, c, OpCreate, `{"title":"报告","type":"docx","files":[{"path":"document.docx","source":"/w/a.docx"}]}`))["id"].(string)
+			},
+			del: func(t *testing.T, e *env, id string) {
+				mustCall(t, e.s, fetchCaller("thr_a", nil, nil), OpDelete, `{"id":"`+id+`"}`)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			useFakeEngine(e, newFakeEngine(t, true, nil))
+			id := tc.mk(t, e)
+			sess, c := openWOPI(t, e, id)
+
+			// 自动保存只更新工作副本
+			require.Equal(t, http.StatusOK, c.put(docxV(t, 3), map[string]string{"X-COOL-WOPI-IsAutosave": "true"}).Code)
+			h, err := e.st.Q.GetArtifactOfficeHold(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, h.DraftSha)
+			draft := *h.DraftSha
+
+			// 编辑器仍开着时软删除；之后的显式保存照旧 404
+			tc.del(t, e, id)
+			assert.Equal(t, http.StatusNotFound, c.put(docxV(t, 4), nil).Code)
+
+			// 关闭编辑器，宽限期满清扫释放占用：草稿落成已删除 artifact 的新版本
+			require.NoError(t, e.s.CloseOffice(ctx, sess.ID))
+			e.clk.add(officeCloseGrace + time.Second)
+			e.s.SweepOffice(ctx)
+			_, err = e.st.Q.GetArtifactOfficeHold(ctx, id)
+			assert.Error(t, err, "占用已释放")
+
+			// 内容清理（超过 orphanGrace）不删草稿
+			e.clk.add(2 * time.Hour)
+			e.s.Purge(ctx)
+			_, err = e.s.c.read(draft)
+			assert.NoError(t, err, "草稿文件仍在")
+
+			// 从「最近删除」恢复：版本 2 就是草稿，作者是用户
+			_, err = e.s.Undelete(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, 2, mustGet(t, e, id).Version)
+			v, err := e.s.Version(ctx, id, 2)
+			require.NoError(t, err)
+			assert.Empty(t, v.AuthorThreadID)
+			assert.Equal(t, officeAutosaveNote, v.Note)
+			assert.Equal(t, string(docxV(t, 3)), readFile(t, e.s, id, 2, EntryDocx))
+		})
+	}
+}
