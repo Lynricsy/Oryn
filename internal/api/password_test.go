@@ -8,9 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,14 +52,6 @@ type h2Enrollment struct {
 // 密码 + TOTP：初始化、登录、防重放、重新验证、设置页重设与关闭、恢复流程，以及「至少保留一种登录方式」。
 func TestPasswordTotpLogin(t *testing.T) {
 	e := newH2Env(t)
-	// 场景用例的请求数远超单个来源的限流额度：每个请求换一个来源地址（经回环反代采信 X-Real-IP），限流另有用例。
-	h := e.srv.Config.Handler
-	var reqs atomic.Uint32
-	e.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := reqs.Add(1)
-		r.Header.Set("X-Real-IP", fmt.Sprintf("10.%d.%d.%d", byte(n>>16), byte(n>>8), byte(n)))
-		h.ServeHTTP(w, r)
-	})
 	ctx := context.Background()
 	step := h2TOTPStep()
 
@@ -237,15 +227,4 @@ func TestAddPasskeyRejectsRevokedSession(t *testing.T) {
 	n, err := e.st.Q.CountPasskeys(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, n, "吊销后的请求没有写入 Passkey")
-}
-
-// 匿名密码登录读体前按来源限流（与 Passkey 登录同一个桶）：超额后连请求体都不解析，直接 429。
-func TestPasswordLoginRateLimited(t *testing.T) {
-	e := newH2Env(t)
-	var last h2Resp
-	for range 11 {
-		last = e.do("POST", "/api/v1/auth/password/login", h2Cred{}, []byte("{"))
-	}
-	assert.Equal(t, 429, last.status)
-	assert.Equal(t, "rate_limited", last.code(t))
 }

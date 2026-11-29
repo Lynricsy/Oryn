@@ -7,8 +7,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/auth"
 )
 
-// 密码 + TOTP 登录（不用 Passkey 的认证方式）。限流与 Passkey 对应端点一致（读体前按来源 IP）：
-// 每次 Argon2id 都要几十 MiB 内存，匿名请求不能不限速地灌进来；服务层另有全局并发闸门兜底。
+// 密码 + TOTP 登录（不用 Passkey 的认证方式）。按主人的决定，这些端点不做按来源的限流；
+// 每次 Argon2id 要几十 MiB 内存，资源上限由服务层按内存定容的全局并发闸门保证（满时 429，不排队）。
 
 func totpEnrollmentJSON(e auth.TOTPEnrollment) apigen.TotpEnrollment {
 	return apigen.TotpEnrollment{EnrollmentID: e.ID, Secret: e.Secret, OtpauthURI: e.URI}
@@ -16,9 +16,6 @@ func totpEnrollmentJSON(e auth.TOTPEnrollment) apigen.TotpEnrollment {
 
 // AuthPasswordSetupBegin 开始用密码 + TOTP 初始化（初始化令牌或恢复会话）。
 func (s *Server) AuthPasswordSetupBegin(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimit(w, r, auth.LimitSetup) {
-		return
-	}
 	var req apigen.PasswordSetupBeginRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -37,9 +34,6 @@ func (s *Server) AuthPasswordSetupBegin(w http.ResponseWriter, r *http.Request) 
 
 // AuthPasswordSetupFinish 完成密码 + TOTP 初始化并建立网页会话。
 func (s *Server) AuthPasswordSetupFinish(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimit(w, r, auth.LimitSetup) {
-		return
-	}
 	var req apigen.PasswordEnrollFinishRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -60,9 +54,6 @@ func (s *Server) AuthPasswordSetupFinish(w http.ResponseWriter, r *http.Request)
 
 // AuthPasswordLogin 用密码 + 验证码登录并建立网页会话。
 func (s *Server) AuthPasswordLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimit(w, r, auth.LimitLogin) {
-		return
-	}
 	var req apigen.PasswordCredentials
 	if !decodeJSON(w, r, &req) {
 		return
@@ -83,9 +74,6 @@ func (s *Server) AuthPasswordLogin(w http.ResponseWriter, r *http.Request) {
 
 // PasswordReauth 用密码 + 验证码重新验证当前会话；此后 5 分钟内可做敏感操作。
 func (s *Server) PasswordReauth(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimit(w, r, auth.LimitLogin) {
-		return
-	}
 	p, ok := principal(w, r)
 	if !ok {
 		return
@@ -106,9 +94,6 @@ func (s *Server) PasswordReauth(w http.ResponseWriter, r *http.Request) {
 
 // SetPasswordBegin 开始设置或重设密码登录（要求 5 分钟内的验证）。
 func (s *Server) SetPasswordBegin(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimit(w, r, auth.LimitSetup) {
-		return
-	}
 	p, ok := principal(w, r)
 	if !ok {
 		return
@@ -123,9 +108,6 @@ func (s *Server) SetPasswordBegin(w http.ResponseWriter, r *http.Request) {
 
 // SetPasswordFinish 完成设置密码登录；吊销其它用密码登录的会话。
 func (s *Server) SetPasswordFinish(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimit(w, r, auth.LimitSetup) {
-		return
-	}
 	p, ok := principal(w, r)
 	if !ok {
 		return
