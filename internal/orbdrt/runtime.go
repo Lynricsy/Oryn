@@ -297,6 +297,10 @@ type Runtime struct {
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState
+	// copies 让 fs.copyTree 按目标单飞（见 fsops.go）；零值可用。
+	copies treeCopier
+	// tailScans 是全部线程 tailer 的全量核对并发预算（见 tailer.go），满时排队。
+	tailScans chan struct{}
 	// design 是设计画布工作副本的内存状态（M29，design.go）；零值可用。
 	design designState
 
@@ -1041,13 +1045,13 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 		if err != nil {
 			return nil, err
 		}
-		return r.fsCopyTree(p.From, p.To)
+		return r.fsCopyTree(reqCtx, p.From, p.To)
 	case "fs.move":
 		p, err := decode[apigen.LinkCtlFsMoveParams](params)
 		if err != nil {
 			return nil, err
 		}
-		return r.fsMove(p.From, p.To)
+		return r.fsMove(reqCtx, p.From, p.To)
 	case "shutdown":
 		p, err := decode[apigen.LinkCtlShutdownParams](params)
 		if err != nil {

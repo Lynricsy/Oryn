@@ -271,10 +271,13 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	if prof != nil && !s.prepareCoordinator(ctx, ctl, t, orbID, prof) {
 		return
 	}
-	cctx, cancel := context.WithTimeout(ctx, s.cfg.AgentStartTimeout)
-	defer cancel()
 	if copyFrom != "" {
-		err := ctl.Call(cctx, "fs.copyTree", apigen.LinkCtlFsCopyTreeParams{From: sessionDirOf(copyFrom), To: t.sessionDir}, nil)
+		// 复制可能远长于 agent.start，用独立的期限，agent.start 另起自己的期限。期限到了 orbd 随 ctl.cancel 撤下这个
+		// 等待者，在途复制再保留一段时间：其间的重试（重连后重新调度）接上它，不会再起一份；复制写在暂存目录里，
+		// 完成才发布，放弃时不留半份目标。
+		cpctx, cpcancel := context.WithTimeout(ctx, forkCopyTimeout)
+		err := ctl.Call(cpctx, "fs.copyTree", apigen.LinkCtlFsCopyTreeParams{From: sessionDirOf(copyFrom), To: t.sessionDir}, nil)
+		cpcancel()
 		if err != nil {
 			slog.Warn("threads: 复制会话目录失败", "thread", t.id, "from", copyFrom, "err", err)
 			if ctx.Err() == nil && !errors.Is(err, link.ErrCtlClosed) {
@@ -295,6 +298,8 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 			return
 		}
 	}
+	cctx, cancel := context.WithTimeout(ctx, s.cfg.AgentStartTimeout)
+	defer cancel()
 	t.mu.Lock()
 	// 此后到达的 starting / ready 才属于这次 agent.start 的监督器（见 onAgentStatus）；应答表明仍是原监督器时恢复
 	prevSince := t.statusSinceStart
@@ -364,6 +369,9 @@ func (s *Service) ownerGenerativeUI(ctx context.Context) bool {
 
 // coordinatorSyncTimeout 是协调线程启动前同步文件库的上限（首次同步可能要推送较多文件）。
 const coordinatorSyncTimeout = 2 * time.Minute
+
+// forkCopyTimeout 是 fork 复制源线程会话目录（fs.copyTree）的等待上限；orbd 自己另有复制总时限。
+const forkCopyTimeout = 10 * time.Minute
 
 // prepareCoordinator 是协调线程每次 agent.start 之前的两步（M13 4.5 / 4.3）：以 prof.Setup 对协调宿主重跑一次
 // setup.run，把受管的 omp 文件（助手可能用 write 改过）还原；再把文件库同步进宿主。setup.run 失败时线程进入
