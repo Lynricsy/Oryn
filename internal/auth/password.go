@@ -5,7 +5,8 @@ package auth
 // 两者总是一起启用、一起替换、一起关闭。登录与重新验证时密码和验证码都算完再统一判定，
 // 统一报「密码或验证码错误」：若分开报错，攻击者可以先单独试出当前的验证码，把两步验证退化成只有密码。
 // 被接受的 TOTP 时间步记在 owner.totp_last_step，同一个验证码（及更早的）不能再用。
-// 这些端点不做限流（主人的决定）。
+// 匿名登录入口按来源 IP 限流（API 层，与 Passkey 登录共用 LimitLogin），且每次 Argon2id 都要占几十 MiB：
+// 所有哈希与校验都先过 argonGate 这道按内存定容的全局闸门，满了立即拒绝，不排队，免得并发请求把控制面内存吃光。
 
 import (
 	"context"
@@ -22,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -48,6 +50,10 @@ const (
 	totpSecretBytes = 20
 	totpAAD         = "auth/owner/totp"
 
+	// argonBudgetKiB 是同时在算的 Argon2id 占用内存总额（KiB）：按默认参数可并行 4 个，约 184 MiB。
+	// 单用户控制面上正常登录、复核几乎不会并发，这个额度只用来挡住并发灌入的匿名请求。
+	argonBudgetKiB = 4 * argonMemory
+
 	ceremonyPasswordSetup = "pw_setup"
 	ceremonyPasswordSet   = "pw_set"
 )
@@ -56,6 +62,8 @@ var (
 	errBadPassword = newErr(http.StatusUnauthorized, "unauthorized", "密码或验证码错误")
 	// errReauthFailed 是已登录会话复核时凭据不对：用 403，不能用 401——客户端把 401 当成会话失效，会直接踢回登录页。
 	errReauthFailed = newErr(http.StatusForbidden, "reauth_failed", "密码或验证码错误")
+	// errPasswordBusy 在 Argon2id 闸门已满时返回：此时尚未比对任何凭据，不泄露密码或验证码对不对。
+	errPasswordBusy = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "请求过于频繁，请稍后再试", RetryAfter: 1}
 	errEnrollCode  = newErr(http.StatusBadRequest, "invalid_request", "验证码不对：请确认验证器里添加的是这次显示的密钥，并且设备时间准确")
 	totpEncoding   = base32.StdEncoding.WithPadding(base32.NoPadding)
 )
@@ -75,42 +83,85 @@ func validatePassword(pw string) error {
 	return nil
 }
 
+// memGate 是按内存（KiB）计的非阻塞并发闸门：在算的 Argon2id 占用总和不超过 budget。
+type memGate struct {
+	mu     sync.Mutex
+	used   uint32
+	budget uint32
+}
+
+// argonGate 是进程内所有 Argon2id 计算共用的闸门。
+var argonGate = &memGate{budget: argonBudgetKiB}
+
+// tryAcquire 申请 kib 的额度；放不下立即返回 false。单个超过总额的（旧哈希用了更大的 m）按总额计，独占闸门。
+func (g *memGate) tryAcquire(kib uint32) (release func(), ok bool) {
+	kib = min(kib, g.budget)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.used+kib > g.budget {
+		return nil, false
+	}
+	g.used += kib
+	return func() {
+		g.mu.Lock()
+		g.used -= kib
+		g.mu.Unlock()
+	}, true
+}
+
+// argonKey 在闸门内计算 Argon2id；闸门满时返回 errPasswordBusy。
+func argonKey(pw string, salt []byte, time, memory uint32, threads uint8, keyLen uint32) ([]byte, error) {
+	release, ok := argonGate.tryAcquire(memory)
+	if !ok {
+		return nil, errPasswordBusy
+	}
+	defer release()
+	return argon2.IDKey([]byte(pw), salt, time, memory, threads, keyLen), nil
+}
+
 // hashPassword 返回 Argon2id 的 PHC 串：$argon2id$v=19$m=…,t=…,p=…$<盐>$<哈希>。
 func hashPassword(pw string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key, err := argonKey(pw, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
 // verifyPassword 按 PHC 串里记录的参数重算并做常数时间比较；格式不对按不匹配处理。
-func verifyPassword(encoded, pw string) bool {
+// 只有 Argon2id 闸门已满时返回错误（errPasswordBusy）。
+func verifyPassword(encoded, pw string) (bool, error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false
+		return false, nil
 	}
 	var version int
 	var memory, iterations uint32
 	var threads uint8
 	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
-		return false
+		return false, nil
 	}
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &threads); err != nil {
-		return false
+		return false, nil
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil {
-		return false
+		return false, nil
 	}
 	want, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil || len(want) == 0 {
-		return false
+		return false, nil
 	}
-	got := argon2.IDKey([]byte(pw), salt, iterations, memory, threads, uint32(len(want)))
-	return subtle.ConstantTimeCompare(got, want) == 1
+	got, err := argonKey(pw, salt, iterations, memory, threads, uint32(len(want)))
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
 // totpCode 计算某个时间步的验证码（RFC 4226 动态截断）。
@@ -184,11 +235,12 @@ func (s *Service) enrollPassword(id string, c *ceremony, password, code string) 
 	if !ok {
 		return passwordCredential{}, errEnrollCode
 	}
-	if err := s.markUsed(id, c); err != nil {
-		return passwordCredential{}, err
-	}
+	// 先哈希再记仪式已用：闸门满时返回 429，仪式仍可重试，不必让用户在验证器里再加一条密钥。
 	hash, err := hashPassword(password)
 	if err != nil {
+		return passwordCredential{}, err
+	}
+	if err := s.markUsed(id, c); err != nil {
 		return passwordCredential{}, err
 	}
 	enc, err := s.box.Seal(totpAAD, key)
@@ -262,7 +314,10 @@ func (s *Service) verifyPasswordLogin(ctx context.Context, password, code string
 	if err != nil {
 		return passwordCheck{}, fmt.Errorf("解密 TOTP 密钥: %w", err)
 	}
-	pwOK := verifyPassword(*o.PasswordHash, password)
+	pwOK, err := verifyPassword(*o.PasswordHash, password)
+	if err != nil {
+		return passwordCheck{}, err
+	}
 	step, codeOK := matchTOTP(key, code, time.Now())
 	if !pwOK || !codeOK {
 		return passwordCheck{}, errBadPassword

@@ -29,12 +29,62 @@ func TestTOTPRFCVectors(t *testing.T) {
 func TestPasswordHash(t *testing.T) {
 	h, err := hashPassword("correct horse battery")
 	assert.NoError(t, err)
-	assert.True(t, verifyPassword(h, "correct horse battery"))
-	assert.False(t, verifyPassword(h, "correct horse batterY"))
-	assert.False(t, verifyPassword("$argon2id$garbage", "correct horse battery"))
+	ok, err := verifyPassword(h, "correct horse battery")
+	assert.NoError(t, err)
+	assert.True(t, ok)
+	ok, err = verifyPassword(h, "correct horse batterY")
+	assert.NoError(t, err)
+	assert.False(t, ok)
+	ok, err = verifyPassword("$argon2id$garbage", "correct horse battery")
+	assert.NoError(t, err)
+	assert.False(t, ok)
 	h2, err := hashPassword("correct horse battery")
 	assert.NoError(t, err)
 	assert.NotEqual(t, h, h2, "每次加盐")
+}
+
+// 闸门按内存计额：放满即拒，不排队；释放后可再申请；超过总额的单个申请按总额计、独占闸门。
+func TestMemGateBounded(t *testing.T) {
+	g := &memGate{budget: 3 * argonMemory}
+	var rel []func()
+	for range 3 {
+		r, ok := g.tryAcquire(argonMemory)
+		require.True(t, ok)
+		rel = append(rel, r)
+	}
+	_, ok := g.tryAcquire(argonMemory)
+	assert.False(t, ok, "已满")
+	rel[0]()
+	r, ok := g.tryAcquire(argonMemory)
+	require.True(t, ok, "释放后可再申请")
+	r()
+	rel[1]()
+	rel[2]()
+	big, ok := g.tryAcquire(10 * argonMemory)
+	require.True(t, ok, "超额的单个申请按总额计")
+	_, ok = g.tryAcquire(1)
+	assert.False(t, ok, "独占期间其它申请被拒")
+	big()
+	assert.Zero(t, g.used)
+}
+
+// 全局闸门满时登录立即返回 429，不排队等，也不算哈希；闸门空出后同一组凭据照常通过。
+func TestPasswordLoginRejectsWhenArgonGateFull(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestService(t)
+	require.NoError(t, svc.st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "Owner", UserHandle: []byte("h"), CreatedAt: 1}))
+	const pw = "correct horse battery"
+	key := setTestPassword(t, svc, pw)
+	code := totpCode(key, time.Now().Unix()/totpPeriod)
+
+	hold, ok := argonGate.tryAcquire(argonGate.budget)
+	require.True(t, ok)
+	_, err := svc.verifyPasswordLogin(ctx, pw, code)
+	assert.ErrorIs(t, err, errPasswordBusy)
+	hold()
+
+	_, err = svc.verifyPasswordLogin(ctx, pw, code)
+	require.NoError(t, err)
 }
 
 // setTestPassword 直接写入一套密码 + TOTP，返回明文 TOTP 密钥。
