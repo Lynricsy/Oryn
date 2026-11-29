@@ -207,6 +207,87 @@ func TestTurnEndedLifecycle(t *testing.T) {
 	assert.Equal(t, TurnEvent{ThreadID: th3.id, Tag: "srn_del", Status: TurnError, Error: "thread_deleted"}, o3.turnEvents()[0])
 }
 
+// agentStatus 以 orbd 的 agent.status 通知驱动线程。
+func (f *fixture) agentStatus(th *thread, status string) {
+	f.t.Helper()
+	p, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: apigen.LinkCtlAgentStatusParamsStatus(status)})
+	f.s.onAgentStatus(f.ctx, th.orbID, p)
+}
+
+// relink 模拟 link 断开再连上：旧 agent 流随 session 结束，新流打开后挂上 a2（onAgentStream 的前半段）。
+// newProc 为真表示 orbd 换代（硬重启后新监督器拉起新进程，先报 starting）；否则是同一 orbd、同一进程换链。
+func (f *fixture) relink(th *thread, a2 *agentConn, newProc bool) {
+	f.t.Helper()
+	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkDown})
+	th.mu.Lock()
+	th.agent = nil // onAgentStream 读循环结束时的清理
+	th.mu.Unlock()
+	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkUp})
+	if newProc {
+		f.agentStatus(th, "starting")
+	}
+	th.mu.Lock()
+	th.agent = a2
+	f.s.onReadyLocked(f.ctx, th)
+	f.s.recompute(f.ctx, th)
+	th.mu.Unlock()
+	f.agentStatus(th, "ready")
+}
+
+// F04-01：带标签投递已获成功应答、回合进行中 orbd 硬重启（旧 agent 被 SIGKILL，没有 agent.status exited、没有
+// agent.gap），新 orbd 拉起新进程（starting → 新流 → ready），新进程的 get_state 报静止：原标签恰好以 agent_exited
+// 结算一次，线程不再 working。
+func TestTurnEndedOrbdHardRestart(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, o := readyThread(f)
+	f.agentStatus(th, "ready")
+	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkUp}) // 预热 orb 状态缓存（ready）
+	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "scheduled run", Tag: "srn_hard"})
+	f.respond(th, cmd, true, `{"agentInvoked":true}`)
+	f.frame(th, `{"type":"agent_start"}`)
+	require.Equal(t, StateWorking, f.s.status(th))
+
+	a2 := fakeAgent(64)
+	f.relink(th, a2, true)
+	var getState string
+	for _, s := range sent(a2) {
+		if strings.Contains(s, `"get_state"`) {
+			getState = s
+		}
+	}
+	require.NotEmpty(t, getState, "新进程就绪后控制面应发 get_state")
+	f.respond(th, getState, true, `{"isStreaming":false,"isSettled":true}`)
+
+	require.Len(t, o.turnEvents(), 1, "旧进程的标签回合应恰好结算一次")
+	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_hard", Status: TurnError, Error: "agent_exited"}, o.turnEvents()[0])
+	assert.NotEqual(t, StateWorking, f.s.status(th), "新进程静止，线程不应仍为 working")
+	th.mu.Lock()
+	assert.Empty(t, th.turns)
+	assert.False(t, th.unsynced)
+	th.mu.Unlock()
+}
+
+// 同一 orbd、同一进程只是换链（没有 starting）：标签保留，等后到的 prompt_result 按 id 结算。
+func TestTurnKeptAcrossRelink(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, o := readyThread(f)
+	f.agentStatus(th, "ready")
+	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventLinkUp})
+	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "scheduled run", Tag: "srn_relink"})
+	f.respond(th, cmd, true, `{"agentInvoked":true}`)
+	f.frame(th, `{"type":"agent_start"}`)
+
+	a2 := fakeAgent(64)
+	f.relink(th, a2, false)
+	assert.Empty(t, o.turnEvents(), "同一进程仍在执行，换链不结算")
+	assert.Equal(t, StateWorking, f.s.status(th))
+
+	f.frame(th, fmt.Sprintf(`{"type":"prompt_result","id":%q,"status":"completed","agentInvoked":true}`, frameID(t, cmd)))
+	require.Len(t, o.turnEvents(), 1)
+	assert.Equal(t, "srn_relink", o.turnEvents()[0].Tag)
+	assert.Equal(t, TurnCompleted, o.turnEvents()[0].Status)
+}
+
 // 等 prompt_result 的回合至多 64 项：溢出时最早一项（有标签）按 unknown 结算。
 func TestTurnRefsBounded(t *testing.T) {
 	f := newFixture(t, Config{})

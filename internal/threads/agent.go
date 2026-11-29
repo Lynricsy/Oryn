@@ -560,25 +560,23 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 	defer t.mu.Unlock()
 	switch p.Status {
 	case "starting":
+		if t.procReady {
+			// 旧进程就绪过却没报 exited 就换了新进程（orbd 硬重启：SIGKILL 不经监督器，新 orbd 也不补报旧进程的终态）：
+			// 旧进程的应答与 prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
+			s.endProcLocked(t)
+			t.unsynced = true
+		}
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		t.statusSinceStart = true
 	case "ready":
 		s.setAgentStatusLocked(t, apigen.AgentStatusReady)
 		t.statusSinceStart = true
+		t.procReady = true
 		s.clearFailedLocked(t)
 		s.onReadyLocked(ctx, t)
 	case "exited":
 		s.setAgentStatusLocked(t, apigen.AgentStatusExited)
-		s.failPendingLocked(t, "agent exited", false)
-		// 进程已退出：仍在跟踪的回合不会再有 prompt_result（规则 6）
-		s.endAllTurnsLocked(t, TurnError, "agent_exited")
-		t.lastYield = nil
-		s.resetLiveLocked(t)
-		s.broadcastLiveResetLocked(t)
-		t.autoActive, t.segMsgs = false, false
-		t.sessionStartPending = false
-		cancelHostCallsLocked(t)
-		resetConfigMarksLocked(t) // 新进程读的就是新配置（M13 6.3）
+		s.endProcLocked(t)
 		if p.RestartsLeft == nil || *p.RestartsLeft <= 0 {
 			if t.statusSinceStart {
 				// orbd 的监督器已结束（停止，或重启次数用尽）：私钥随之删除，runner 线程的 SSH 公钥失效（M21）。
@@ -620,6 +618,21 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		}
 	}
 	s.recompute(ctx, t)
+}
+
+// endProcLocked 结算已结束的 agent 进程留下的一切：已下发未应答的命令按失败结束，仍在跟踪的回合不会再有
+// prompt_result（规则 6），丢弃实时缓冲与只属于旧进程的标记。调用方持有 t.mu。
+func (s *Service) endProcLocked(t *thread) {
+	t.procReady = false
+	s.failPendingLocked(t, "agent exited", false)
+	s.endAllTurnsLocked(t, TurnError, "agent_exited")
+	t.lastYield = nil
+	s.resetLiveLocked(t)
+	s.broadcastLiveResetLocked(t)
+	t.autoActive, t.segMsgs = false, false
+	t.sessionStartPending = false
+	cancelHostCallsLocked(t)
+	resetConfigMarksLocked(t) // 新进程读的就是新配置（M13 6.3）
 }
 
 // onTerminalGap 处理 orbd 的 terminal.gap：其帧缓冲溢出时丢弃过该线程的 terminal_output，
