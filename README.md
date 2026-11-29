@@ -501,3 +501,19 @@ oryn sandbox ls && oryn sandbox rm $id                       # 列出本机的�
 - **Agent 内核**：[`Lynricsy/oryn-core`](https://github.com/Lynricsy/oryn-core)，fork 自 [`can1357/oh-my-pi`](https://github.com/can1357/oh-my-pi)（MIT）；钉定版本与 SHA-256 见 [`core/source.json`](core/source.json)。
 - **远程桌面客户端**：[`@novnc/novnc`](https://github.com/novnc/noVNC) `1.7.0`（MPL-2.0，未修改源码，按需独立分块加载）。
 - **本机浏览器扩展**：`oryn-core/packages/browser-relay`（Chrome MV3 扩展，支持「Oryn 云端模式」直连控制面，按标签页授权与非阻塞审批，见 [`docs/features.md`](docs/features.md#本机浏览器中继chrome-扩展)）。
+
+## 许可证
+
+Oryn 以 [GNU Affero General Public License v3.0 or later](LICENSE)（`AGPL-3.0-or-later`）发布。按 AGPL 第 13 条，修改 Oryn 后以网络服务形式提供给他人使用时，必须向这些远程用户提供修改后版本的完整对应源码。
+
+`v0.1.0` 及更早版本中，桌面与移动客户端的 crate（`web/src-tauri`、`web/src-tauri/plugins/oryn-mobile`）声明为 MIT；已按 MIT 取得的这些版本副本继续适用 MIT。第三方组件保留各自的许可证，见上节与各目录下的 `LICENSE`、`NOTICE.md`。
+
+## 贡献
+
+合并 PR 前，每位贡献者都需要签署一次[贡献者许可协议（CLA）](CLA.md)：在 PR 下评论
+
+```text
+I have read the Oryn CLA and I hereby sign it
+```
+
+签署机器人（[`.github/workflows/cla.yml`](.github/workflows/cla.yml)）记录签名后，PR 上的 `cla` 状态检查即转为通过；同一 GitHub 账号签一次即可覆盖之后的所有贡献。签名记录在 `cla-signatures` 分支的 `signatures/cla-v1.json`。修复了提交作者邮箱或补签后，评论 `recheck` 可立即重新检查。
