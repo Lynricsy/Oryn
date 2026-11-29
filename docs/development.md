@@ -129,6 +129,16 @@ root 下 `e2e/ui-audit/global-setup.ts` 每次运行自动把 Chromium 放进本
 
 新写浮层一律用 `web/src/components/ui/Floating.tsx`，或基于它的 `Menu`、`Popover`。它通过 Popover API 进入顶层，并按锚点定位；玻璃画在不滚动的外壳上，内容在内层滚动。
 
+## CLA 换版
+
+签署机器人（`.github/workflows/cla.yml`）把状态写成 `cla/<CLA.md 的 SHA-256 前 12 位>`，仓库规则集 `require-cla` 要求默认分支的合并必须通过这个 context。CLA 文本一改，context 就变；旧文本在 PR 头提交上留下的绿灯属于旧 context，满足不了新的必需检查。修改 `CLA.md` 时按下面的顺序操作：
+
+1. 提交 `CLA.md` 的改动，先不要推送。
+2. 运行 `scripts/cla-rollover.sh`：按 `HEAD:CLA.md` 的摘要把 `require-cla` 的必需检查切到新 context。切换后所有开放 PR 都暂时无法合并，旧绿灯也不再放行。
+3. 推送 `main`。`CLA.md` 的变更会触发 cla 工作流按新文本重查全部开放 PR：贡献者需要对新文本重新签署，旧 context 上残留的绿灯同时改判为失败。
+
+忘了第 2 步时：新写出的状态都是新 context，规则集仍要求旧 context，所以新 PR 一律无法合并；已有 PR 上旧 context 的绿灯在重查时被改判为失败。补跑 `scripts/cla-rollover.sh origin/main` 即可恢复。也可以在 Actions 页手动触发 cla 工作流，重查全部开放 PR。
+
 ## 跨架构构建 ARM64 镜像
 
 在 x64 宿主上执行 `scripts/build-orb-image.sh arm64` 构建 ARM64 镜像时，跨架构离线冒烟需要宿主的 QEMU `binfmt_misc` 注册开启 `C`（凭据）标志，否则容器内 `sudo` 会报告 effective uid 不为 0。

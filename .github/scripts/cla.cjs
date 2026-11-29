@@ -18,7 +18,9 @@ const SIGN_PREFIX = "I have read the Oryn CLA";
 const RECHECK_PHRASE = "recheck";
 const STORE_BRANCH = "cla-signatures";
 const STORE_PATH = "signatures/cla.json";
-const STATUS_CONTEXT = "cla";
+// 提交状态的 context 是 `cla/<CLA 摘要前 12 位>`：CLA 换版即换 context，必需检查随规则集切换，
+// 旧文本留在 PR 头提交上的绿灯满足不了新的必需检查（换版流程见 scripts/cla-rollover.sh）
+const STATUS_PREFIX = "cla";
 const COMMENT_MARKER = "<!-- oryn-cla-bot -->";
 // 免签账号（小写登录名）：项目所有者本人
 const ALLOWLIST = new Set(["lynricsy"]);
@@ -127,6 +129,7 @@ async function loadCla(github, owner, repo, defaultBranch) {
 		commit,
 		sha256,
 		phrase: `${SIGN_PREFIX} (sha256:${sha256}) and I hereby sign it`,
+		context: `${STATUS_PREFIX}/${sha256.slice(0, 12)}`,
 		url: `https://github.com/${owner}/${repo}/blob/${commit}/${CLA_PATH}`,
 	};
 }
@@ -252,28 +255,38 @@ async function upsertComment(github, owner, repo, pr, body, ok) {
 	if (!ok) await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
 }
 
-module.exports = async function run({ github, context, core }) {
-	const { owner, repo } = context.repo;
-	let number;
-	if (context.eventName === "pull_request_target") {
-		number = context.payload.pull_request.number;
-	} else if (context.eventName === "issue_comment") {
-		const { issue, comment } = context.payload;
-		const text = normalize(comment.body);
-		// 任何摘要的签署语句都触发一次检查；摘要不符的语句不计入签名，机器人会回复当前应签的语句
-		if (!issue.pull_request || (!text.startsWith(normalize(SIGN_PREFIX)) && text !== RECHECK_PHRASE)) {
-			core.info("与 CLA 无关的评论，跳过");
-			return;
-		}
-		number = issue.number;
-	} else {
-		core.info(`不处理的事件 ${context.eventName}`);
-		return;
+/** 状态 context 是否属于 CLA 检查（含最初部署用过的固定 context `cla`） */
+function isClaContext(context) {
+	return context === STATUS_PREFIX || context.startsWith(`${STATUS_PREFIX}/`);
+}
+
+/** 把头提交上旧 CLA 文本留下的通过状态改判为失败：即使规则集还没切到新 context，旧绿灯也不再放行 */
+async function supersedeStale(github, owner, repo, sha, cla) {
+	const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
+		owner,
+		repo,
+		ref: sha,
+		per_page: 100,
+	});
+	// 接口按时间倒序返回，每个 context 第一次出现的就是它的当前状态
+	const latest = new Map();
+	for (const s of statuses) if (!latest.has(s.context)) latest.set(s.context, s);
+	for (const [context, s] of latest) {
+		if (!isClaContext(context) || context === cla.context || s.state !== "success") continue;
+		await github.rest.repos.createCommitStatus({
+			owner,
+			repo,
+			sha,
+			state: "failure",
+			context,
+			description: "Superseded: the CLA text has changed",
+			target_url: cla.url,
+		});
 	}
+}
 
-	const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-	const cla = await loadCla(github, owner, repo, context.payload.repository.default_branch);
-
+/** 核对一个 PR：补记签名、写当前 CLA 的状态、作废旧 CLA 的绿灯、更新说明评论 */
+async function checkPr(github, owner, repo, pr, cla, core) {
 	const tooMany = pr.commits > MAX_COMMITS;
 	let required = new Map();
 	let unlinked = [];
@@ -301,10 +314,55 @@ module.exports = async function run({ github, context, core }) {
 		repo,
 		sha: pr.head.sha,
 		state: ok ? "success" : "failure",
-		context: STATUS_CONTEXT,
+		context: cla.context,
 		description,
 		target_url: cla.url,
 	});
+	await supersedeStale(github, owner, repo, pr.head.sha, cla);
 	await upsertComment(github, owner, repo, pr, renderComment({ cla, required, signed, unlinked, tooMany }), ok);
-	core.info(`CLA 检查：${ok ? "通过" : "未通过"}（${description}）`);
+	core.info(`#${pr.number} CLA 检查：${ok ? "通过" : "未通过"}（${description}）`);
+}
+
+module.exports = async function run({ github, context, core }) {
+	const { owner, repo } = context.repo;
+	const cla = () => loadCla(github, owner, repo, context.payload.repository.default_branch);
+
+	// CLA.md 在默认分支上变更（或手动触发）：按新文本重查全部开放 PR
+	if (context.eventName === "push" || context.eventName === "workflow_dispatch") {
+		const current = await cla();
+		core.info(`当前 CLA 摘要 ${current.sha256}，状态 context ${current.context}`);
+		const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: "open", per_page: 100 });
+		const failed = [];
+		for (const { number } of open) {
+			try {
+				const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+				await checkPr(github, owner, repo, pr, current, core);
+			} catch (err) {
+				failed.push(number);
+				core.error(`#${number} 重查失败：${err.message}`);
+			}
+		}
+		if (failed.length > 0) core.setFailed(`以下 PR 重查失败：${failed.map((n) => `#${n}`).join(", ")}`);
+		return;
+	}
+
+	let number;
+	if (context.eventName === "pull_request_target") {
+		number = context.payload.pull_request.number;
+	} else if (context.eventName === "issue_comment") {
+		const { issue, comment } = context.payload;
+		const text = normalize(comment.body);
+		// 任何摘要的签署语句都触发一次检查；摘要不符的语句不计入签名，机器人会回复当前应签的语句
+		if (!issue.pull_request || (!text.startsWith(normalize(SIGN_PREFIX)) && text !== RECHECK_PHRASE)) {
+			core.info("与 CLA 无关的评论，跳过");
+			return;
+		}
+		number = issue.number;
+	} else {
+		core.info(`不处理的事件 ${context.eventName}`);
+		return;
+	}
+
+	const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+	await checkPr(github, owner, repo, pr, await cla(), core);
 };

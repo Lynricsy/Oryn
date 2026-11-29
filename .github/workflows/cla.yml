@@ -3,32 +3,42 @@ name: cla
 # CLA 签署机器人：检查 PR 的每位贡献者是否已签署 CLA.md，并记录签署评论（逻辑见 .github/scripts/cla.cjs）。
 # pull_request_target 与 issue_comment 以基础仓库的写权限运行：这里只检出默认分支上的脚本，
 # 绝不检出或执行 PR 代码；评论正文只在脚本里当数据读取，不插值进任何 shell。
+# CLA.md 在 main 上变更时按新文本重查全部开放 PR，并作废旧文本留下的绿灯（换版流程见 scripts/cla-rollover.sh）。
 # 第三方 action 一律钉到完整提交 SHA（行尾注释为对应版本）。
 on:
   pull_request_target:
     types: [opened, reopened, synchronize]
   issue_comment:
     types: [created]
+  push:
+    branches: [main]
+    paths: [CLA.md]
+  workflow_dispatch:
 
 permissions: {}
 
-# 同一 PR 的运行串行；被合并掉的排队运行不会丢签名，下一次运行会重新扫描全部评论补记
+# 同一 PR 的运行串行；被合并掉的排队运行不会丢签名，下一次运行会重新扫描全部评论补记。
+# 换版重查（push / 手动触发）共用一个组
 concurrency:
-  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number || 'rollover' }}
   cancel-in-progress: false
 
 jobs:
   cla:
+    # 作业名不能叫 cla：Actions 的检查运行与机器人写的状态同属一个应用，会与 cla/<摘要> 必需检查混淆
+    name: CLA bot
     if: >-
       github.event_name == 'pull_request_target' ||
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
       (github.event.issue.pull_request &&
         (contains(github.event.comment.body, 'recheck') || contains(github.event.comment.body, 'sign')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write # 写 cla-signatures 分支上的签名库
       pull-requests: write # 发表、更新说明评论
-      statuses: write # 设置 cla 提交状态
+      statuses: write # 设置 cla/<摘要> 提交状态
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
