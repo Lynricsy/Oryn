@@ -328,6 +328,42 @@ func TestWatchRepoLevel(t *testing.T) {
 	assert.True(t, isNoRows(err), "规则停用后注销")
 }
 
+// 仓库级 watch：两轮之间新建的 issue 在同一窗口里打了标签（GH2-07），新 issue 也要读时间线合成 issues.labeled，
+// 不能只合成 opened。情形 A：打标签后又编辑（updated_at 晚于打标签）；情形 B：建 issue 时就带标签（模板标签）。
+// 建好后没有任何变化的新 issue 仍不发逐项查询。
+func TestWatchRepoNewIssueLabeledInWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		created, lab, upd time.Duration
+	}{
+		{"打标签后又编辑", 1 * time.Second, 2 * time.Second, 3 * time.Second},
+		{"模板标签", 1 * time.Second, 1 * time.Second, 1 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTriggerEnv(t)
+			e.s.cfg.AfterFunc = (&fakeAfter{}).AfterFunc
+			e.trigger(apigen.GitHubTriggerInput{Name: "triage", Event: apigen.IssueLabeled, Label: new("bug"), Prompt: "look"})
+			e.tick() // 基线
+
+			now := time.Now().UTC().Truncate(time.Second)
+			e.fake.AddIssue(githubtest.Issue{RepoID: 42, Number: 3, Title: "Crash", Author: "alice", Labels: []string{"bug"},
+				CreatedAt: now.Add(tc.created), UpdatedAt: now.Add(tc.upd)})
+			ev := e.fake.AddIssueEvent(githubtest.IssueEvent{RepoID: 42, Number: 3, Event: "labeled", Actor: "alice", Label: "bug", CreatedAt: now.Add(tc.lab)})
+			// 建好后没有变化的新 issue：只合成 opened，不读时间线
+			e.fake.AddIssue(githubtest.Issue{RepoID: 42, Number: 4, Title: "Plain", Author: "alice",
+				CreatedAt: now.Add(tc.created), UpdatedAt: now.Add(tc.created)})
+
+			for range 3 {
+				e.tick()
+			}
+			assert.Len(t, e.restOutcomes("rest:issues.labeled:acme/widgets:"+itoa(ev.ID)+":"), 1, "窗口内的 labeled 事件合成一次")
+			assert.Len(t, e.ct.created(), 1, "issue_labeled 规则建出一个线程")
+			assert.Len(t, e.restOutcomes("rest:issues.opened:acme/widgets:"+itoa(githubtest.IssueID(42, 4))+":"), 1)
+			assert.Empty(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/issues/4/events"), "无变化的新 issue 不读时间线")
+		})
+	}
+}
+
 // 已有 issue 线程的回流不依赖仍有启用规则：规则停用（仓库级 watch 注销）、hook 变为 active（对象级 watch 注销）、
 // hook 再失效后，补登记恢复 issue 的对象级 watch，新评论照常回流。
 func TestWatchIssueBackfillAfterRuleOff(t *testing.T) {

@@ -63,6 +63,7 @@ type restItem struct {
 	PullRequest json.RawMessage `json:"pull_request"` // issue 视图：非空表示是 PR
 	Event       string          `json:"event"`        // 时间线事件名
 	HeadSHA     string          `json:"head_sha"`     // workflow run
+	Labels      []struct{}      `json:"labels"`       // issue：只看有没有标签
 }
 
 func (it restItem) isPull() bool { return len(it.PullRequest) > 0 && string(it.PullRequest) != "null" }
@@ -624,12 +625,13 @@ func (s *Service) emitTimeline(ctx context.Context, slot string, repo map[string
 
 // ---------- 仓库级 ----------
 
-// repoItemCost 是仓库级 issue 列表里一项要发的逐项查询数：新 issue 0；新 PR 读本体 1；有更新的旧 issue 查时间线 1；
-// 有更新的打开的旧 PR 读本体加查时间线 2；已关闭的旧 PR 0（状态变化由对象级 watch 合成）。
+// repoItemCost 是仓库级 issue 列表里一项要发的逐项查询数：建好后没有变化的新 issue 0；其余新 issue 查时间线 1
+// （窗口里可能已打标签、关闭）；新 PR 读本体 1；有更新的旧 issue 查时间线 1；有更新的打开的旧 PR 读本体加查时间线 2；
+// 已关闭的旧 PR 0（状态变化由对象级 watch 合成）。
 func repoItemCost(it restItem, since int64) int {
 	created := githubTimeMs(it.CreatedAt) >= since
 	switch {
-	case !it.isPull() && created:
+	case !it.isPull() && created && it.quietIssue():
 		return 0
 	case !it.isPull(), created:
 		return 1
@@ -639,14 +641,27 @@ func repoItemCost(it restItem, since int64) int {
 	return 0
 }
 
+// quietIssue 表示 issue 建好后没有变化：打开、不带标签、updated_at 等于 created_at。打标签、去标签、关闭都会推进
+// updated_at，这样的新 issue 时间线里没有要合成的事件。
+func (it restItem) quietIssue() bool {
+	return it.State == "open" && len(it.Labels) == 0 && githubTimeMs(it.UpdatedAt) == githubTimeMs(it.CreatedAt)
+}
+
+// emitIssueOpened 合成新 issue 的 issues.opened（不发请求）。调用方持 watchMu。
+func (s *Service) emitIssueOpened(ctx context.Context, repo map[string]any, full string, it restItem, obj map[string]any) {
+	s.emitRest(ctx, restGUID("issues", "opened", full, it.ID, it.CreatedAt), "issues",
+		map[string]any{"action": "opened", "issue": obj, "repository": repo, "sender": obj["user"]})
+}
+
 // pollRepoItem 处理仓库级 issue 列表里的一项（issue 或 PR），合成 opened 或时间线事件。调用方持 watchMu。
 func (s *Service) pollRepoItem(ctx context.Context, repo map[string]any, full string, since int64, it restItem, obj map[string]any) error {
 	created := githubTimeMs(it.CreatedAt) >= since
 	if !it.isPull() {
 		if created {
-			s.emitRest(ctx, restGUID("issues", "opened", full, it.ID, it.CreatedAt), "issues",
-				map[string]any{"action": "opened", "issue": obj, "repository": repo, "sender": obj["user"]})
-			return nil
+			s.emitIssueOpened(ctx, repo, full, it, obj)
+			if it.quietIssue() {
+				return nil
+			}
 		}
 		_, err := s.emitTimeline(ctx, slotUser, repo, full, it.Number, since, "issues", "issue", obj, issueTimeline)
 		return err
@@ -728,6 +743,9 @@ func (s *Service) pollRepo(ctx context.Context, w db.GithubRepoWatch) error {
 		if _, done := s.watchLooked[key]; done {
 			cost = 0 // 上一轮（游标停在同一秒）已查过
 		} else if cost > 0 && lookups+cost > maxEventLookups && at > since {
+			if !it.isPull() && githubTimeMs(it.CreatedAt) >= since {
+				s.emitIssueOpened(ctx, repo, full, it, obj) // 下一轮游标可能越过 created_at，opened 先合成
+			}
 			holdAt(at) // 额度用完：下一轮从这一项续上
 			stopped = true
 			break
@@ -743,7 +761,7 @@ func (s *Service) pollRepo(ctx context.Context, w db.GithubRepoWatch) error {
 				s.watchLooked[key] = struct{}{}
 			}
 		} else if _, done := s.watchLooked[key]; !done {
-			_ = s.pollRepoItem(ctx, repo, full, since, it, obj) // 不发请求：新 issue 合成 opened
+			_ = s.pollRepoItem(ctx, repo, full, since, it, obj) // 不发请求：没有变化的新 issue 合成 opened
 		}
 		seen(at)
 		listMax = max(listMax, at)
