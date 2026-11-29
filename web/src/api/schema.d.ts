@@ -10203,7 +10203,10 @@ export interface components {
         };
         SearchResults: {
             hits: components["schemas"]["SearchHit"][];
-            /** @description 还有下一页时给出，原样传回 `cursor` */
+            /**
+             * @description 还有下一页时给出，原样传回 `cursor`。全部词都短于 3 个字符时每页只检查有限条候选消息，
+             *     检查完仍未凑满一页也会给出（此时 `hits` 可少于 `limit`，甚至为空），续接即检查更早的消息
+             */
             nextCursor?: string;
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
@@ -18529,6 +18532,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description `search_timeout`：查询超过服务端期限被中断（带 `Retry-After`），换更具体的词或稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];

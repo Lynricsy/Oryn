@@ -63,8 +63,10 @@ WHERE f.body MATCH @match
 ORDER BY d.ts DESC, d.id DESC
 LIMIT @limit;
 
--- Same as SearchMessages for queries whose terms are all shorter than a trigram: no FTS lookup, the bodies are
--- scanned newest first (search_docs_ts) until enough rows pass the instr filter.
+-- Same as SearchMessages for queries whose terms are all shorter than a trigram: no FTS lookup, so every candidate
+-- body is read and scanned with instr. The scan is confined to one candidate window of index rows: (ts, id) strictly
+-- below @before and at or above @after (the window edge from SearchShortScanEdge), newest first. The redundant
+-- d.ts range bounds let the planner seek search_docs_ts instead of walking it from the newest row.
 -- name: SearchMessagesShort :many
 SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role, CAST(f.body AS TEXT) AS body,
        t.title, t.kind, t.archived_at,
@@ -73,8 +75,10 @@ SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role, CAST(f.body AS TEXT) 
 FROM search_docs d
 JOIN search_fts f ON f.rowid = d.id
 JOIN threads t ON t.id = d.thread_id
-WHERE NOT EXISTS (SELECT 1 FROM json_each(@short) s WHERE instr(lower(f.body), lower(s.value)) = 0)
+WHERE d.ts <= @before_ts AND d.ts >= @after_ts
   AND (d.ts < @before_ts OR (d.ts = @before_ts AND d.id < @before_id))
+  AND (d.ts > @after_ts OR (d.ts = @after_ts AND d.id >= @after_id))
+  AND NOT EXISTS (SELECT 1 FROM json_each(@short) s WHERE instr(lower(f.body), lower(s.value)) = 0)
   AND (@kinds = '[]' OR t.kind IN (SELECT value FROM json_each(@kinds))) AND t.hidden = 0
   AND (@project = '' OR t.project_id = @project)
   AND NOT EXISTS (
@@ -84,3 +88,11 @@ WHERE NOT EXISTS (SELECT 1 FROM json_each(@short) s WHERE instr(lower(f.body), l
              OR (ot.created_at = t.created_at AND (ot.id < t.id OR (ot.id = t.id AND o.id < d.id)))))
 ORDER BY d.ts DESC, d.id DESC
 LIMIT @limit;
+
+-- Lower edge of the short-search candidate window: the (@skip+1)-th index row (newest first) strictly below @before.
+-- Index-only walk of search_docs_ts; no row means the rows left below @before fit in one window (scan to the end).
+-- name: SearchShortScanEdge :one
+SELECT ts, id FROM search_docs
+WHERE ts <= @before_ts AND (ts < @before_ts OR (ts = @before_ts AND id < @before_id))
+ORDER BY ts DESC, id DESC
+LIMIT 1 OFFSET @skip;

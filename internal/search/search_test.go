@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/stretchr/testify/assert"
@@ -225,6 +227,93 @@ func TestPagination(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	_, err = f.svc.Search(f.ctx, Params{Q: "a b c d e f g h i"})
 	require.ErrorIs(t, err, ErrInvalid)
+}
+
+// 全短词查询每页至多检查 shortScan 条候选：命中稀少时本页可以为空，但带回窗口下沿作游标，续接后能找到更早的命中。
+func TestShortScanBudget(t *testing.T) {
+	f := newFixture(t)
+	f.svc.shortScan = 3
+	f.thread("T-a", 1)
+	f.msg("T-a", "s.jsonl", "old", "user", 1000, "zq 在最早的消息里")
+	for i := 1; i <= 9; i++ {
+		f.msg("T-a", "s.jsonl", fmt.Sprintf("m%d", i), "user", int64(1000+i*10), "无关内容")
+	}
+
+	res, err := f.svc.Search(f.ctx, Params{Q: "zq"})
+	require.NoError(t, err)
+	require.Empty(t, res.Hits, "最新 3 条里没有命中")
+	require.NotNil(t, res.NextCursor)
+	edge, err := parseCursor(*res.NextCursor)
+	require.NoError(t, err)
+	require.Equal(t, int64(1070), edge.ts, "窗口恰好是最新的 3 条（1090、1080、1070）")
+
+	pages := 1
+	var got []string
+	for res.NextCursor != nil {
+		res, err = f.svc.Search(f.ctx, Params{Q: "zq", Cursor: *res.NextCursor})
+		require.NoError(t, err)
+		got = append(got, entryIDs(res.Hits)...)
+		pages++
+	}
+	require.Equal(t, []string{"old"}, got)
+	require.Equal(t, 4, pages, "10 条候选按每页 3 条分 4 次检查完")
+
+	// 窗口内凑满一页时游标照旧指向本页最后一条
+	f.svc.shortScan = 100
+	res, err = f.svc.Search(f.ctx, Params{Q: "关内", Limit: 2})
+	require.NoError(t, err)
+	require.Equal(t, []string{"m9", "m8"}, entryIDs(res.Hits))
+	require.Equal(t, cursor{1080, mustDocID(t, f, "m8")}.String(), *res.NextCursor)
+}
+
+func mustDocID(t *testing.T, f *fixture, entryID string) int64 {
+	t.Helper()
+	var id int64
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, "SELECT id FROM search_docs WHERE entry_id = ?", entryID).Scan(&id))
+	return id
+}
+
+// 查询超过期限即中断并报 ErrTimeout；调用方自己取消时原样返回取消错误。
+func TestQueryTimeout(t *testing.T) {
+	f := newFixture(t)
+	f.thread("T-a", 1)
+	f.msg("T-a", "s.jsonl", "c1", "user", 1000, "timeout probe")
+	f.svc.timeout = time.Nanosecond
+	for _, q := range []string{"probe", "pr"} {
+		_, err := f.svc.Search(f.ctx, Params{Q: q})
+		require.ErrorIs(t, err, ErrTimeout, q)
+	}
+	f.svc.timeout = queryTimeout
+	ctx, cancel := context.WithCancel(f.ctx)
+	cancel()
+	_, err := f.svc.Search(ctx, Params{Q: "probe"})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, ErrTimeout)
+}
+
+// 摘要只在截出的片段里算高亮：长正文里的密集命中不会变成全文的平方级排序。
+// 旧实现收集全文 40 万个命中位置后插入排序，约 10^10 次交换；这里线性完成。
+func TestSnippetDenseMatches(t *testing.T) {
+	body := strings.Repeat("a b ", 200_000)
+	terms := [][]rune{[]rune("a"), []rune("b")}
+	done := make(chan struct{})
+	var (
+		snippet string
+		ranges  []apigen.TextRange
+	)
+	go func() {
+		defer close(done)
+		snippet, ranges = buildSnippet(body, terms)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("摘要计算没有在线性时间内完成")
+	}
+	require.LessOrEqual(t, len([]rune(snippet)), snippetMax+1)
+	require.Len(t, ranges, snippetMax/2, "片段里每个 a、b 都高亮（空格隔开，不合并）")
+	require.Equal(t, 2, firstMatch([]rune("xxbxa"), terms), "取各词最早的一处")
+	require.Equal(t, -1, firstMatch([]rune("xyz"), terms))
 }
 
 // 升级前已有的条目由回填补进索引；回填可中断并从游标续作，完成后写版本号。

@@ -230,23 +230,27 @@ SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role, CAST(f.body AS TEXT) 
 FROM search_docs d
 JOIN search_fts f ON f.rowid = d.id
 JOIN threads t ON t.id = d.thread_id
-WHERE NOT EXISTS (SELECT 1 FROM json_each(?1) s WHERE instr(lower(f.body), lower(s.value)) = 0)
-  AND (d.ts < ?2 OR (d.ts = ?2 AND d.id < ?3))
-  AND (?4 = '[]' OR t.kind IN (SELECT value FROM json_each(?4))) AND t.hidden = 0
-  AND (?5 = '' OR t.project_id = ?5)
+WHERE d.ts <= ?1 AND d.ts >= ?2
+  AND (d.ts < ?1 OR (d.ts = ?1 AND d.id < ?3))
+  AND (d.ts > ?2 OR (d.ts = ?2 AND d.id >= ?4))
+  AND NOT EXISTS (SELECT 1 FROM json_each(?5) s WHERE instr(lower(f.body), lower(s.value)) = 0)
+  AND (?6 = '[]' OR t.kind IN (SELECT value FROM json_each(?6))) AND t.hidden = 0
+  AND (?7 = '' OR t.project_id = ?7)
   AND NOT EXISTS (
       SELECT 1 FROM search_docs o JOIN threads ot ON ot.id = o.thread_id
       WHERE d.ts > 0 AND o.entry_id = d.entry_id AND o.ts = d.ts AND o.id <> d.id
         AND (ot.created_at < t.created_at
              OR (ot.created_at = t.created_at AND (ot.id < t.id OR (ot.id = t.id AND o.id < d.id)))))
 ORDER BY d.ts DESC, d.id DESC
-LIMIT ?6
+LIMIT ?8
 `
 
 type SearchMessagesShortParams struct {
-	Short    interface{} `json:"short"`
 	BeforeTs int64       `json:"beforeTs"`
+	AfterTs  int64       `json:"afterTs"`
 	BeforeID int64       `json:"beforeId"`
+	AfterID  int64       `json:"afterId"`
+	Short    interface{} `json:"short"`
 	Kinds    interface{} `json:"kinds"`
 	Project  interface{} `json:"project"`
 	Limit    int64       `json:"limit"`
@@ -266,13 +270,17 @@ type SearchMessagesShortRow struct {
 	Copies     int64  `json:"copies"`
 }
 
-// Same as SearchMessages for queries whose terms are all shorter than a trigram: no FTS lookup, the bodies are
-// scanned newest first (search_docs_ts) until enough rows pass the instr filter.
+// Same as SearchMessages for queries whose terms are all shorter than a trigram: no FTS lookup, so every candidate
+// body is read and scanned with instr. The scan is confined to one candidate window of index rows: (ts, id) strictly
+// below @before and at or above @after (the window edge from SearchShortScanEdge), newest first. The redundant
+// d.ts range bounds let the planner seek search_docs_ts instead of walking it from the newest row.
 func (q *Queries) SearchMessagesShort(ctx context.Context, arg SearchMessagesShortParams) ([]SearchMessagesShortRow, error) {
 	rows, err := q.db.QueryContext(ctx, searchMessagesShort,
-		arg.Short,
 		arg.BeforeTs,
+		arg.AfterTs,
 		arg.BeforeID,
+		arg.AfterID,
+		arg.Short,
 		arg.Kinds,
 		arg.Project,
 		arg.Limit,
@@ -308,6 +316,33 @@ func (q *Queries) SearchMessagesShort(ctx context.Context, arg SearchMessagesSho
 		return nil, err
 	}
 	return items, nil
+}
+
+const searchShortScanEdge = `-- name: SearchShortScanEdge :one
+SELECT ts, id FROM search_docs
+WHERE ts <= ?1 AND (ts < ?1 OR (ts = ?1 AND id < ?2))
+ORDER BY ts DESC, id DESC
+LIMIT 1 OFFSET ?3
+`
+
+type SearchShortScanEdgeParams struct {
+	BeforeTs int64 `json:"beforeTs"`
+	BeforeID int64 `json:"beforeId"`
+	Skip     int64 `json:"skip"`
+}
+
+type SearchShortScanEdgeRow struct {
+	Ts int64 `json:"ts"`
+	ID int64 `json:"id"`
+}
+
+// Lower edge of the short-search candidate window: the (@skip+1)-th index row (newest first) strictly below @before.
+// Index-only walk of search_docs_ts; no row means the rows left below @before fit in one window (scan to the end).
+func (q *Queries) SearchShortScanEdge(ctx context.Context, arg SearchShortScanEdgeParams) (SearchShortScanEdgeRow, error) {
+	row := q.db.QueryRowContext(ctx, searchShortScanEdge, arg.BeforeTs, arg.BeforeID, arg.Skip)
+	var i SearchShortScanEdgeRow
+	err := row.Scan(&i.Ts, &i.ID)
+	return i, err
 }
 
 const setSearchState = `-- name: SetSearchState :exec

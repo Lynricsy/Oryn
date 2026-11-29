@@ -12685,7 +12685,8 @@ type SearchResults struct {
 	// Indexing 历史消息仍在后台建索引，结果可能不全
 	Indexing bool `json:"indexing"`
 
-	// NextCursor 还有下一页时给出，原样传回 `cursor`
+	// NextCursor 还有下一页时给出，原样传回 `cursor`。全部词都短于 3 个字符时每页只检查有限条候选消息，
+	// 检查完仍未凑满一页也会给出（此时 `hits` 可少于 `limit`，甚至为空），续接即检查更早的消息
 	NextCursor *string `json:"nextCursor,omitempty"`
 }
 

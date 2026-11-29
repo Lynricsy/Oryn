@@ -1,6 +1,8 @@
 package search
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -44,7 +46,30 @@ func foldRunes(rs []rune) []rune {
 // span 是 rune 下标上的 [start, end)。
 type span struct{ start, end int }
 
+// firstMatch 返回 hay 里任一词最早出现的 rune 下标，没有命中返回 -1。hay 与 terms 都已折叠。
+// 每个词只找到第一次出现就停，后面的词只在当前最早位置之前找：整体与正文长度成线性，不收集全文的命中位置。
+func firstMatch(hay []rune, terms [][]rune) int {
+	best := -1
+	for _, term := range terms {
+		if len(term) == 0 {
+			continue
+		}
+		limit := len(hay) - len(term)
+		if best >= 0 {
+			limit = min(limit, best-1)
+		}
+		for i := 0; i <= limit; i++ {
+			if hay[i] == term[0] && runesEqual(hay[i:i+len(term)], term) {
+				best = i
+				break
+			}
+		}
+	}
+	return best
+}
+
 // matchSpans 返回 hay 里各词全部出现位置合并后的区间（升序、互不重叠）。hay 与 terms 都已折叠。
+// 只用于已截好的片段（至多 snippetMax 个字符），不要对整篇正文调用。
 func matchSpans(hay []rune, terms [][]rune) []span {
 	var out []span
 	for _, term := range terms {
@@ -60,8 +85,13 @@ func matchSpans(hay []rune, terms [][]rune) []span {
 	if len(out) < 2 {
 		return out
 	}
-	// 按起点排序后合并相交 / 相邻的区间
-	sortSpans(out)
+	// 按起点排序后合并相交 / 相邻的区间；单字词在片段里可有上千个命中，不用插入排序
+	slices.SortFunc(out, func(a, b span) int {
+		if c := cmp.Compare(a.start, b.start); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.end, b.end)
+	})
 	merged := out[:1]
 	for _, s := range out[1:] {
 		last := &merged[len(merged)-1]
@@ -83,25 +113,13 @@ func runesEqual(a, b []rune) bool {
 	return true
 }
 
-func sortSpans(s []span) {
-	// 词数与命中数都很小：插入排序
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && (s[j].start < s[j-1].start || s[j].start == s[j-1].start && s[j].end < s[j-1].end); j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
-}
-
 // buildSnippet 从正文里截出第一个命中附近的一段：空白（含换行）折叠成单个空格，两端被截断时补 `…`；
 // highlights 是片段里全部命中的区间，按 UTF-16 码元计（浏览器字符串的下标）。正文里找不到命中时取开头一段、不带高亮。
+// 正文只做线性的折叠与首个命中定位，高亮只在截出的片段里算：长正文里的密集命中不会放大成全文排序。
 func buildSnippet(body string, terms [][]rune) (string, []apigen.TextRange) {
 	// 先折叠空白：片段与高亮都在折叠后的文本上计算
 	src := []rune(collapseSpace(body))
-	folded := foldRunes(src)
-	first := 0
-	if spans := matchSpans(folded, terms); len(spans) > 0 {
-		first = spans[0].start
-	}
+	first := max(0, firstMatch(foldRunes(src), terms))
 	start := max(0, first-snippetLead)
 	end := min(len(src), start+snippetMax)
 	// 命中靠近末尾时往前多取，尽量凑满长度

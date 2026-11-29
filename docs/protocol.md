@@ -1906,17 +1906,17 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 `GET /api/v1/search?q=&limit=&cursor=` → `SearchResults{hits: SearchHit[], nextCursor?, indexing}`。
 
 - `SearchHit{threadId, threadTitle, threadKind, archived, entryId, seq, role, ts, snippet, highlights, copies}`：`role` 只有 `user` / `assistant`；`ts` 为消息时间（毫秒，条目没有时间时为 0）；`entryId` + `seq` 即 Web 定位条目用的 `RevealTarget`。
-- 排序：按 `(ts, 索引行 id)` 从新到旧；`nextCursor` 是不透明的 `"<ts>.<id>"`，下一页取严格更旧的行（键集翻页，翻页期间新入库的消息不会让结果错位）。`limit` 缺省 20、上限 50，只有返回满一页时才给 `nextCursor`。
+- 排序：按 `(ts, 索引行 id)` 从新到旧；`nextCursor` 是不透明的 `"<ts>.<id>"`，下一页取严格更旧的行（键集翻页，翻页期间新入库的消息不会让结果错位）。`limit` 缺省 20、上限 50；返回满一页时给 `nextCursor`。全部词都短于 3 个字符时，每页至多检查 5000 条候选消息（从游标往旧数）：检查满 5000 条仍未凑满一页时也给 `nextCursor`（指向本次检查到的最旧一条），此时 `hits` 可少于 `limit`、甚至为空。
 - `snippet`：正文的空白（含换行）折叠为单个空格后，取第一个命中前 32 个字符起、共至多 160 个字符，两端被截断处补 `…`；`highlights` 是 `snippet` 里全部命中的 `[start, end)`，按 **UTF-16 码元**计（浏览器字符串下标），升序、互不重叠（相交或相邻的命中合并）。高亮与匹配同口径折叠：小写 + 去变音符（NFD 取基字符），一个字符恰好折叠成一个字符。
 - `archived`：线程已归档也照样返回，由客户端标出。`copies`：持有这条消息的线程数（源线程 + fork 拷贝；没有 fork 时为 1）。
 - `indexing`：历史条目的后台回填尚未完成，结果可能不全。
-- 错误：`q` 去首尾空白后为空、超过 200 个字符或多于 8 个词、`cursor` 无法解析、`limit` 不在 1–50 → 400 `invalid_request`。
+- 错误：`q` 去首尾空白后为空、超过 200 个字符或多于 8 个词、`cursor` 无法解析、`limit` 不在 1–50 → 400 `invalid_request`；查询超过服务端期限（2 秒）被中断 → 503 `search_timeout`，带 `Retry-After`。
 
 ### 匹配口径
 
 - 索引范围：主会话（`file` 不含 `/`）里 `stale = 0` 的 `type = message` 条目，`message.role ∈ {user, assistant}`；正文取 `message.content` 的全部 `text` 块（`content` 为字符串时即该串）以换行连接，`thinking`、`toolCall`、图片与工具结果（`toolResult` 等其它 role）都不进索引，正文全为空白的消息不进索引。
 - `q` 按空白切词、去重（按折叠后的形式），**全部词都命中**才算命中（AND）；每个词按普通文字处理，FTS5 语法字符（`"`、`OR`、`NEAR(`…）没有特殊含义。
-- 分词用 FTS5 的 `trigram`（`case_sensitive 0 remove_diacritics 1`）：按 3 个 Unicode 字符切片做子串匹配，中文、日文与代码标识符不依赖空格分词都能搜到（`unicode61` 把整段连续汉字当成一个词，搜不到其中的词）。≥3 个字符的词走全文索引（忽略大小写与变音符）；不足 3 个字符的词（如两个汉字「部署」）没有 trigram 可查，改为对正文 `instr(lower(body), lower(词))` 子串过滤——只折叠 ASCII 大小写、不忽略变音符；全部词都短于 3 个字符时不走索引，按 `ts` 从新到旧扫描正文直到凑满一页。
+- 分词用 FTS5 的 `trigram`（`case_sensitive 0 remove_diacritics 1`）：按 3 个 Unicode 字符切片做子串匹配，中文、日文与代码标识符不依赖空格分词都能搜到（`unicode61` 把整段连续汉字当成一个词，搜不到其中的词）。≥3 个字符的词走全文索引（忽略大小写与变音符）；不足 3 个字符的词（如两个汉字「部署」）没有 trigram 可查，改为对正文 `instr(lower(body), lower(词))` 子串过滤——只折叠 ASCII 大小写、不忽略变音符；全部词都短于 3 个字符时不走索引，按 `ts` 从新到旧扫描正文，直到凑满一页或检查满 5000 条候选（见上文 `nextCursor`）。
 - fork 去重：同一去重键 `(entryId, ts)`（与统计事实行的 `ukey` 同义；`ts = 0` 的条目不去重）的多个索引行只返回一个——所在线程 `(created_at, id)` 最小的那个（源线程先于 fork 创建），同线程再取索引行 id 最小者。去重在查询时做：源线程删除后，fork 里的拷贝自动成为命中。
 
 ### 同步与回填
