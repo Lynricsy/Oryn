@@ -27,26 +27,58 @@ type agentConn struct {
 	out  chan []byte
 	done chan struct{}
 	once sync.Once
+	// stopped 在写循环退出后关闭；unsent 是写循环退出时没写完帧体的那一帧（换行一定没发出），只在 stopped 之后读。
+	stopped chan struct{}
+	unsent  []byte
 }
 
 const agentOutBuffer = 1024
 
+var frameEnd = []byte{'\n'}
+
 func newAgentConn(st *link.Stream) *agentConn {
-	a := &agentConn{st: st, out: make(chan []byte, agentOutBuffer), done: make(chan struct{})}
+	a := &agentConn{st: st, out: make(chan []byte, agentOutBuffer), done: make(chan struct{}), stopped: make(chan struct{})}
 	go a.writeLoop()
 	return a
 }
 
 func (a *agentConn) writeLoop() {
+	defer close(a.stopped)
 	for {
 		select {
 		case <-a.done:
 			return
 		case line := <-a.out:
-			if _, err := a.st.Write(append(line, '\n')); err != nil {
+			// 帧体与换行分开写：帧体没写完就失败时换行一定没发出，orbd 读到的只是流尾的残行（按流结束丢弃），
+			// 这一帧确定没有送达，可以重发；换行写失败则无从得知 orbd 是否收到。
+			if _, err := a.st.Write(line); err != nil {
+				a.unsent = line
 				a.close()
 				return
 			}
+			if _, err := a.st.Write(frameEnd); err != nil {
+				a.close()
+				return
+			}
+		}
+	}
+}
+
+// unwritten 关闭流、等写循环退出，按原顺序返回确定没有写出的帧（写到一半的那帧与仍在 out 里的帧）。
+// 调用方须保证此后不再有 send；写循环可能卡在链路写超时上，不得持有 t.mu 调用。
+func (a *agentConn) unwritten() [][]byte {
+	a.close()
+	<-a.stopped
+	var frames [][]byte
+	if a.unsent != nil {
+		frames = append(frames, a.unsent)
+	}
+	for {
+		select {
+		case f := <-a.out:
+			frames = append(frames, f)
+		default:
+			return frames
 		}
 	}
 }
@@ -76,7 +108,7 @@ func (a *agentConn) close() {
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
 	cmdType string
-	// sent 为真表示已写到 agent 流（排队中的命令在流断开时不算失败）。
+	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
 	// reply 把应答交给发起方（WS 连接）；internal 用于服务内部调用。二者至多其一。
 	reply    func(json.RawMessage)
@@ -824,11 +856,49 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	}
 	t.mu.Lock()
 	if t.agent == ac {
-		// 已下发命令的应答由 orbd 缓冲，重连后在新流上补发，因此这里不结束它们
+		// 已写出命令的应答由 orbd 缓冲，重连后在新流上补发，因此这里不结束它们
 		t.agent = nil
 		s.recompute(ctx, t)
 	}
 	t.mu.Unlock()
+	// 此后不会再有帧送进 ac；确定没写出的帧没有离开控制面，放回去重发
+	if frames := ac.unwritten(); len(frames) > 0 {
+		t.mu.Lock()
+		if s.requeueUnwrittenLocked(t, frames) {
+			s.recompute(ctx, t)
+		}
+		t.mu.Unlock()
+	}
+}
+
+// requeueUnwrittenLocked 放回流结束时确定没写出的帧：命令改回未下发，可用的流已就绪（重连先于旧流收尾）时立即下发，
+// 否则按原顺序排在队首，等就绪由 onReadyLocked 下发。已结束的命令（未决表里已没有它，如放弃等待的内部调用、
+// 进程退出时已按失败结束的命令）不再重发；侧通道应答本无未决项，照样放回。返回是否放回了帧。调用方持有 t.mu。
+func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
+	kept := frames[:0]
+	for _, f := range frames {
+		typ, id, ok := frameHeader(f)
+		if !ok {
+			continue
+		}
+		if p := t.pending[id]; id != "" && p != nil {
+			p.sent = false
+		} else if !sideChannelTypes[typ] {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if len(kept) == 0 {
+		return false
+	}
+	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) {
+		for _, f := range kept {
+			s.dispatchLocked(t, f)
+		}
+		return true
+	}
+	t.queue = append(kept, t.queue...)
+	return true
 }
 
 // frameHeadExtra 是线程服务（而非实时缓冲）关心的帧字段。

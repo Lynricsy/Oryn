@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -1108,4 +1110,142 @@ func TestOffBranchLeafMarkerOutOfOrderBeforeResponse(t *testing.T) {
 	assert.Equal(t, int64(6), rev)
 	assert.Equal(t, "a1", leaf)
 	assert.Equal(t, []int64{1, 2, 3, 4, 5, 6}, f.sink.resets)
+}
+
+// TH1-04：agent 流的写方向被流窗口挡住时再提交命令，它只进了控制面本地 channel；随后 link 断开、Core 进程存活、
+// 积压未溢出（orbd 不报 agent.gap），同一进程在新 link 上重新就绪。没写完的帧与仍在 channel 里的帧都没离开控制面：
+// 流结束时改回未下发、重新排队，新流就绪后恰好重发一次并得到应答，不在未决表里永久残留。
+func TestUnwrittenAgentFramesRequeuedOnReconnect(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	th.mu.Lock()
+	th.agentStatus = apigen.AgentStatusReady
+	th.mu.Unlock()
+
+	type linkPair struct{ cp, orbd *link.Session }
+	dial := func() linkPair {
+		a, b := net.Pipe()
+		cp, err := link.NewConnSession(a, false)
+		require.NoError(t, err)
+		od, err := link.NewConnSession(b, true)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = cp.Close(); _ = od.Close() })
+		return linkPair{cp, od}
+	}
+	// serve 在控制面一侧接受 agent 流交给 onAgentStream，返回 orbd 一侧的流与 onAgentStream 返回时关闭的 channel
+	serve := func(lp linkPair) (*link.Stream, chan struct{}) {
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			st, err := lp.cp.AcceptStream(context.Background())
+			if err != nil {
+				return
+			}
+			f.s.onAgentStream(f.ctx, orb, st.Header, st)
+		}()
+		st, err := lp.orbd.Open(f.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			return th.agent != nil
+		}, 5*time.Second, 10*time.Millisecond)
+		return st, ended
+	}
+	pendingID := func(cmdType string) string {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		for id, p := range th.pending {
+			if p.cmdType == cmdType {
+				return id
+			}
+		}
+		return ""
+	}
+
+	var mu sync.Mutex
+	replies := map[string]int{}
+	reply := func(tag string) func(json.RawMessage) {
+		return func(resp json.RawMessage) {
+			env, err := omprpc.ParseEnvelope(resp)
+			if err == nil && env.OK() {
+				mu.Lock()
+				replies[tag]++
+				mu.Unlock()
+			}
+		}
+	}
+
+	// 第一条 link：orbd 侧不读 agent 流（网络停滞），大帧把写方向卡在 yamux 窗口（256 KiB）上
+	lp1 := dial()
+	_, ended1 := serve(lp1)
+	big := strings.Repeat("x", 600<<10)
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(fmt.Sprintf(`{"type":"set_auto_retry","enabled":true,"pad":%q}`, big)), reply("big")))
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"set_auto_compaction","enabled":true}`), reply("lost")))
+	bigID, lostID := pendingID("set_auto_retry"), pendingID("set_auto_compaction")
+	require.NotEmpty(t, bigID)
+	require.NotEmpty(t, lostID)
+	require.Eventually(t, func() bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return len(th.agent.out) == 1 // 大帧已被写循环取走、卡在写上，第二条停在本地 channel
+	}, 5*time.Second, 10*time.Millisecond)
+
+	// link 断开（Core 进程存活，积压未溢出：orbd 不报 agent.gap）
+	f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: orb, Kind: OrbEventLinkDown})
+	_ = lp1.cp.Close()
+	_ = lp1.orbd.Close()
+	select {
+	case <-ended1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("旧 agent 流没有结束")
+	}
+	th.mu.Lock()
+	var queued []string
+	for _, fr := range th.queue {
+		_, id, _ := frameHeader(fr)
+		queued = append(queued, id)
+	}
+	assert.False(t, th.pending[bigID].sent, "没写完的帧改回未下发")
+	assert.False(t, th.pending[lostID].sent, "停在本地 channel 的帧改回未下发")
+	th.mu.Unlock()
+	require.Equal(t, []string{bigID, lostID}, queued, "确定没写出的帧按原顺序回到队列")
+
+	// 重连：同一进程在新流上就绪；orbd 侧读命令并应答
+	lp2 := dial()
+	st2, _ := serve(lp2)
+	seen := map[string]int{}
+	go func() {
+		for {
+			line, err := st2.ReadLine(1 << 24)
+			if err != nil {
+				return
+			}
+			typ, id, ok := frameHeader(json.RawMessage(strings.TrimSuffix(string(line), "\n")))
+			if !ok || (id != bigID && id != lostID) {
+				continue
+			}
+			mu.Lock()
+			seen[id]++
+			mu.Unlock()
+			_, _ = st2.Write([]byte(fmt.Sprintf(`{"type":"response","id":%q,"command":%q,"success":true}`+"\n", id, typ)))
+		}
+	}()
+	f.s.onAgentStatus(f.ctx, orb, json.RawMessage(fmt.Sprintf(`{"threadId":%q,"status":"ready"}`, th.id)))
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return replies["big"] == 1 && replies["lost"] == 1
+	}, 5*time.Second, 10*time.Millisecond, "重发的命令得到应答")
+	th.mu.Lock()
+	_, bigPending := th.pending[bigID]
+	_, lostPending := th.pending[lostID]
+	th.mu.Unlock()
+	assert.False(t, bigPending)
+	assert.False(t, lostPending)
+	mu.Lock()
+	assert.Equal(t, map[string]int{bigID: 1, lostID: 1}, seen, "每条只在新流上重发一次")
+	mu.Unlock()
 }
