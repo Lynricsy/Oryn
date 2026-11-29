@@ -338,6 +338,11 @@ func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publ
 	if err != nil {
 		return Publication{}, err
 	}
+	// 跟随且没指定版本（如重新打开跟随）时记录落后于最新版本：交给跟随推进追平（扫描与等待确认照常），
+	// worker 落库要拿 pubLock，在这次调用返回之后才进行
+	if r.Follow != 0 && p.Version == nil && r.Version < a.Head {
+		s.followVersion(id, 0)
+	}
 	return cfg.fromPubRow(r), nil
 }
 
@@ -591,6 +596,24 @@ func (s *Service) followLoop(id string) {
 		delete(f.busy, id)
 		f.mu.Unlock()
 		return
+	}
+}
+
+// RecoverFollow 在启动时把落后于最新版本的跟随发布记录交给跟随推进：补上次推进没落库就退出或推进失败的那些。
+// 发布未配置时什么都不做。
+func (s *Service) RecoverFollow(ctx context.Context) {
+	if _, err := s.publishing(); err != nil {
+		return
+	}
+	rows, err := s.st.Q.ListArtifactPublications(ctx)
+	if err != nil {
+		slog.Warn("artifacts: 列出发布记录失败", "err", err)
+		return
+	}
+	for _, r := range rows {
+		if p := r.ArtifactPublication; p.Follow != 0 && p.Version < r.Artifact.Head {
+			s.followVersion(p.ArtifactID, 0)
+		}
 	}
 }
 

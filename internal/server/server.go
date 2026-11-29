@@ -529,6 +529,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Artifacts.RunOffice(runCtx)
 	go s.Artifacts.RunActivity(runCtx)
 	go s.Artifacts.RecoverNotes(runCtx)
+	go s.Artifacts.RecoverFollow(runCtx)
 	go s.LibrarySync.Run(runCtx)
 	go s.Notify.Run(runCtx)
 	go s.Host.Run(runCtx)

@@ -457,6 +457,71 @@ func TestFollowRespectsFollowTurnedOff(t *testing.T) {
 	assert.False(t, p.Follow)
 }
 
+// 关着跟随时写了新版本，之后只把 follow 改回 true（前端开关只发 access 与 follow）：发布页追平到最新版本（AR3-03）；
+// 最新版本有疑似密钥时照常挂起等确认。带 version 的更新仍发布指定的版本。
+func TestFollowReenableCatchesUp(t *testing.T) {
+	e := newPublishEnv(t, "")
+	ctx := context.Background()
+	a := pubPage(t, e, "<h1>v1</h1>")
+	no, yes := false, true
+	_, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Follow: &no})
+	require.NoError(t, err)
+	writeHTML(t, e, a.ID, 1, "<h1>v2</h1>")
+	writeHTML(t, e, a.ID, 2, "<h1>v3</h1>")
+	e.s.waitFollow()
+	require.Equal(t, 1, pubOf(t, e, a.ID).Version)
+
+	p, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Follow: &yes})
+	require.NoError(t, err)
+	assert.True(t, p.Follow)
+	e.s.waitFollow()
+	assert.Equal(t, 3, pubOf(t, e, a.ID).Version, "重新打开跟随后追平最新版本")
+
+	// 关跟随写进含密钥的版本，再打开：不推进，挂起等确认
+	_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Follow: &no})
+	require.NoError(t, err)
+	writeHTML(t, e, a.ID, 3, secretPage)
+	_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Follow: &yes})
+	require.NoError(t, err)
+	e.s.waitFollow()
+	p = *pubOf(t, e, a.ID)
+	assert.Equal(t, 3, p.Version)
+	assert.Equal(t, 4, p.PendingVersion)
+
+	// 带 version 的更新发布用户指定的版本，不被追平
+	two := 2
+	_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Version: &two, Follow: &yes})
+	require.NoError(t, err)
+	e.s.waitFollow()
+	assert.Equal(t, 2, pubOf(t, e, a.ID).Version)
+}
+
+// 跟随的发布记录落后于最新版本（上次推进没落库就退出）：启动时 RecoverFollow 把它追平（AR3-03）。
+func TestFollowRecoverOnStartup(t *testing.T) {
+	e := newPublishEnv(t, "")
+	ctx := context.Background()
+	a := pubPage(t, e, "<h1>v1</h1>")
+	no := false
+	_, err := e.s.Publish(ctx, a.ID, PublishParams{Access: AccessPrivate, Follow: &no})
+	require.NoError(t, err)
+	writeHTML(t, e, a.ID, 1, "<h1>v2</h1>")
+	e.s.waitFollow()
+	// 直接把库里的 follow 置 1：等价于 v2 提交后、跟随推进落库前进程退出
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE artifact_publications SET follow = 1 WHERE artifact_id = ?`, a.ID)
+	require.NoError(t, err)
+
+	// 「重启」：同库同内容盘的新 Service
+	s2, err := New(Config{DataDir: e.dir, PublicURL: "http://localhost:7600", Now: e.clk.now}, e.st, e.hub)
+	require.NoError(t, err)
+	t.Cleanup(s2.waitFollow)
+	s2.ConfigurePublishing(*e.s.pub)
+	s2.RecoverFollow(ctx)
+	s2.waitFollow()
+	p, err := s2.Publication(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, p.Version, "启动时把跟随的发布追平到最新版本")
+}
+
 func TestAutoPublish(t *testing.T) {
 	e := newPublishEnv(t, "")
 	ctx := context.Background()
