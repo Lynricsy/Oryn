@@ -290,10 +290,11 @@ describe("RewindMode", () => {
 		fireEvent.keyDown(window, { key: "ArrowUp" });
 		fireEvent.keyDown(window, { key: "Enter" });
 		await waitFor(() =>
-			expect(cmdMock).toHaveBeenCalledWith(THREAD_ID, {
-				type: "switch_leaf",
-				entryId: "tr1",
-			}),
+			expect(cmdMock).toHaveBeenCalledWith(
+				THREAD_ID,
+				{ type: "switch_leaf", entryId: "tr1" },
+				600_000,
+			),
 		);
 		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 		// 草稿未被覆盖，且弹出的撤销按钮可把叶子恢复回 a3
