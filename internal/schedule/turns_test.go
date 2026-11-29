@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -199,7 +202,10 @@ func (f *fixture) deliverAndRestart(th string, i int) restarted {
 	f.s = f.newService()
 	f.s.recover(f.ctx)
 	f.s.mu.Lock()
-	runID := f.s.open[th]
+	var runID string
+	if runs := f.s.open[th]; len(runs) == 1 {
+		runID = runs[0]
+	}
 	_, tagged := f.s.tagged[runID]
 	_, recovered := f.s.recovered[runID]
 	f.s.mu.Unlock()
@@ -403,4 +409,56 @@ func TestRecoveredNonPromptError(t *testing.T) {
 	assert.Equal(t, runFailed, r.Status)
 	assert.Equal(t, "thread_error", deref(r.Error))
 	assert.EqualValues(t, 1, f.sched(sid).Failures)
+}
+
+// SC1-04：主线允许多条提醒。两条同时到点、都已应答（running），线程 working 时控制面重启；之后两个回合都已入库、线程
+// 回到 idle。两条恢复运行都要按转录结算，并且不再占各自定时的重叠名额（下一轮不记 overlap）。
+func TestRecoverMainTwoOpenRuns(t *testing.T) {
+	f := newFixture(t)
+	main := ids.Thread()
+	require.NoError(t, f.st.Q.CreateThread(f.ctx, db.CreateThreadParams{Kind: "assistant", ID: main, Title: "Main", Main: new(int64(1)),
+		TitleSource: "user", State: string(apigen.ThreadStateIdle), SessionDir: "~/.oryn/threads/" + main, CreatedAt: 1, UpdatedAt: 1}))
+	var sids []string
+	for _, name := range []string{"a", "b"} {
+		s, err := f.s.Put(f.ctx, "", Input{Mode: ModeThread, ThreadID: main, Name: name, Kind: KindEvery, Every: "1h", Prompt: "p"}, "user")
+		require.NoError(t, err)
+		sids = append(sids, s.ID)
+	}
+	// 两条同时到点：都投递、都应答，线程 working
+	f.advanceTick(time.Hour)
+	require.Len(t, f.th.Delivers(), 2)
+	f.ack(0, nil)
+	f.ack(1, nil)
+	f.state(main, apigen.ThreadStateWorking)
+	runA, runB := f.runs(sids[0])[0], f.runs(sids[1])[0]
+	require.Equal(t, runRunning, runA.Status)
+	require.Equal(t, runRunning, runB.Status)
+
+	// 重启：两条都重新登记在同一线程上
+	f.s = f.newService()
+	f.s.recover(f.ctx)
+	f.s.mu.Lock()
+	open := slices.Clone(f.s.open[main])
+	f.s.mu.Unlock()
+	assert.ElementsMatch(t, []string{runA.ID, runB.ID}, open)
+
+	// 两个回合的条目都已入库，线程回到 idle
+	for _, tu := range f.th.turns(main) {
+		tu.ev = &threads.TurnEvent{Status: threads.TurnCompleted}
+	}
+	f.s.EntriesAppended(main)
+	f.process()
+	f.state(main, apigen.ThreadStateIdle)
+	assert.Equal(t, runCompleted, f.run(runA.ID).Status, "A 按转录结算")
+	assert.Equal(t, runCompleted, f.run(runB.ID).Status, "B 按转录结算")
+	f.s.mu.Lock()
+	assert.Empty(t, f.s.open, "结算后不再登记")
+	f.s.mu.Unlock()
+
+	// 下一轮：两条定时都不因旧运行记 overlap
+	f.advanceTick(time.Hour)
+	for i, sid := range sids {
+		last := f.runs(sid)[0]
+		assert.NotEqual(t, "overlap", deref(last.Error), "定时 %d 不应因旧运行跳过", i)
+	}
 }

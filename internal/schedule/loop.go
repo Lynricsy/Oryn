@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -208,7 +209,7 @@ func (s *Service) enqueue(ev event) {
 // StateChanged 实现 threads.Observer：只入队有未结束运行的线程（以及建线程期间的全部事件）。
 func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.mu.Lock()
-	_, ok := s.open[ev.ThreadID]
+	ok := len(s.open[ev.ThreadID]) > 0
 	ok = ok || s.creating > 0
 	if ok {
 		s.queue = append(s.queue, event{kind: evState, threadID: ev.ThreadID, state: ev.State, promptError: ev.PromptError})
@@ -240,8 +241,13 @@ func (s *Service) TurnEnded(ev threads.TurnEvent) {
 // O(1)，不读库。
 func (s *Service) EntriesAppended(threadID string) {
 	s.mu.Lock()
-	rr := s.recovered[s.open[threadID]]
-	ok := rr != nil && rr.waiting
+	ok := false
+	for _, runID := range s.open[threadID] {
+		if rr := s.recovered[runID]; rr != nil && rr.waiting {
+			ok = true
+			break
+		}
+	}
 	if ok {
 		s.queue = append(s.queue, event{kind: evRecheck, threadID: threadID})
 	}
@@ -514,7 +520,7 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 	threadID := deref(fp.sc.ThreadID)
 	d := &delivery{runID: fp.runID, scheduleID: fp.sc.ID, threadID: threadID}
 	s.mu.Lock()
-	s.open[threadID] = fp.runID
+	s.addOpenLocked(threadID, fp.runID)
 	s.pending[fp.runID] = d
 	s.tagged[fp.runID] = fp.sc.ID
 	s.mu.Unlock()
@@ -524,7 +530,7 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 	if err != nil {
 		s.mu.Lock()
 		delete(s.pending, fp.runID)
-		delete(s.open, threadID)
+		s.dropOpenLocked(threadID, fp.runID)
 		s.mu.Unlock()
 		s.deliveryFailed(ctx, fp.sc, threadID, fp.runID, errText(err))
 		return
@@ -568,7 +574,7 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 	s.mu.Lock()
 	s.creating--
 	if err == nil {
-		s.open[t.ID] = fp.runID
+		s.addOpenLocked(t.ID, fp.runID)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -623,8 +629,8 @@ func (s *Service) onAck(ctx context.Context, runID string, err error) {
 	if d != nil && d.stop != nil {
 		d.stop()
 	}
-	if d != nil && err != nil && s.open[d.threadID] == runID {
-		delete(s.open, d.threadID)
+	if d != nil && err != nil {
+		s.dropOpenLocked(d.threadID, runID)
 	}
 	s.mu.Unlock()
 	if d == nil {
@@ -659,9 +665,7 @@ func (s *Service) onTimeout(ctx context.Context, runID string) {
 	}
 	s.mu.Lock()
 	delete(s.pending, runID)
-	if s.open[d.threadID] == runID {
-		delete(s.open, d.threadID)
-	}
+	s.dropOpenLocked(d.threadID, runID)
 	s.mu.Unlock()
 	sc, err := s.st.Q.GetSchedule(ctx, d.scheduleID)
 	if err != nil {
@@ -670,21 +674,18 @@ func (s *Service) onTimeout(ctx context.Context, runID string) {
 	s.deliveryFailed(ctx, sc, d.threadID, runID, "deliver_timeout")
 }
 
+// onState 按线程状态推进该线程上每个未结束的运行（主线可有多条提醒同时未结束）。
 func (s *Service) onState(ctx context.Context, threadID, state string, promptError bool) {
-	s.mu.Lock()
-	runID, ok := s.open[threadID]
-	s.mu.Unlock()
-	if !ok {
-		return
+	for _, runID := range s.openRuns(threadID) {
+		run, err := s.st.Q.GetScheduleRun(ctx, runID)
+		if err != nil {
+			// 定时已删除（运行随之级联删除）
+			s.dropOpen(threadID, runID)
+			s.forgetRun(runID)
+			continue
+		}
+		s.applyState(ctx, run, threadID, state, promptError)
 	}
-	run, err := s.st.Q.GetScheduleRun(ctx, runID)
-	if err != nil {
-		// 定时已删除（运行随之级联删除）
-		s.dropOpen(threadID, runID)
-		s.forgetRun(runID)
-		return
-	}
-	s.applyState(ctx, run, threadID, state, promptError)
 }
 
 // applyState 按线程状态推进一次已投递（running / needs_input）的运行；pending 的运行不受影响。
@@ -833,25 +834,26 @@ func (s *Service) tryRecovered(ctx context.Context, run db.ScheduleRun, rr *reco
 	s.mu.Unlock()
 }
 
-// onRecheck 在恢复运行所在线程有新条目入库后重查一次（补充契约 C1.7）。
+// onRecheck 在恢复运行所在线程有新条目入库后，重查该线程上每个等可验证终态的恢复运行（补充契约 C1.7）。
 func (s *Service) onRecheck(ctx context.Context, threadID string) {
-	s.mu.Lock()
-	runID := s.open[threadID]
-	rr := s.recovered[runID]
-	s.mu.Unlock()
-	if rr == nil || !rr.waiting {
-		return
+	for _, runID := range s.openRuns(threadID) {
+		s.mu.Lock()
+		rr := s.recovered[runID]
+		s.mu.Unlock()
+		if rr == nil || !rr.waiting {
+			continue
+		}
+		run, err := s.st.Q.GetScheduleRun(ctx, runID)
+		if err != nil {
+			s.dropOpen(threadID, runID)
+			s.forgetRun(runID)
+			continue
+		}
+		if run.Status != runRunning && run.Status != runNeedsInput {
+			continue
+		}
+		s.tryRecovered(ctx, run, rr)
 	}
-	run, err := s.st.Q.GetScheduleRun(ctx, runID)
-	if err != nil {
-		s.dropOpen(threadID, runID)
-		s.forgetRun(runID)
-		return
-	}
-	if run.Status != runRunning && run.Status != runNeedsInput {
-		return
-	}
-	s.tryRecovered(ctx, run, rr)
 }
 
 // onSettleTimeout 是恢复运行的兜底：最后再推断一次，仍推断不出就记 outcome_unknown（不计连续失败）。
@@ -883,10 +885,32 @@ func (s *Service) onSettleTimeout(ctx context.Context, runID string) {
 
 func (s *Service) dropOpen(threadID, runID string) {
 	s.mu.Lock()
-	if s.open[threadID] == runID {
-		delete(s.open, threadID)
-	}
+	s.dropOpenLocked(threadID, runID)
 	s.mu.Unlock()
+}
+
+// addOpenLocked 把运行记为线程上未结束的运行（按登记顺序）。调用方持有 mu。
+func (s *Service) addOpenLocked(threadID, runID string) {
+	if !slices.Contains(s.open[threadID], runID) {
+		s.open[threadID] = append(s.open[threadID], runID)
+	}
+}
+
+// dropOpenLocked 只移除线程上的这一个运行（同线程其它未结束的运行不受影响）。调用方持有 mu。
+func (s *Service) dropOpenLocked(threadID, runID string) {
+	runs := slices.DeleteFunc(s.open[threadID], func(id string) bool { return id == runID })
+	if len(runs) == 0 {
+		delete(s.open, threadID)
+	} else {
+		s.open[threadID] = runs
+	}
+}
+
+// openRuns 返回线程上未结束运行的快照（按登记顺序）。
+func (s *Service) openRuns(threadID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.open[threadID])
 }
 
 // forgetRun 丢掉一次运行的标签与恢复登记（并撤掉其兜底超时）。
@@ -1001,11 +1025,12 @@ func (s *Service) recover(ctx context.Context) {
 		// 上一个运行的消息迟到（例如它因 orb 失败被记 thread_error 时消息还压在控制面队列里，之后才下发）、
 		// 在 since 之后先于本运行的消息出现时，它的 scheduled for 不同，不会被当作锚点。
 		// since 取运行开始时刻：投递的应答（delivered_at）可能晚于 omp 写下该用户消息的时间戳，开始时刻一定不晚于它。
-		// 残余：同一线程上两个运行的 ScheduledFor 落在同一秒内（线程内定时同一时刻至多一个未结束运行，
-		// 手动触发要等上一个结束，实际不会出现）。
+		// 同一线程可同时有多个未结束运行（主线的多条提醒）：每个各自登记、各自推断与兜底。
+		// 残余：同一线程上两个运行的 ScheduledFor 落在同一秒内（如主线两条提醒都定在 09:00）时两者的锚点相同，都按
+		// since 之后第一条匹配的消息推断，各自仍会结算，但结局可能取自另一条提醒的回合。
 		rr := &recoveredRun{scheduleID: r.ScheduleID, threadID: threadID, match: runAnchor(r.ScheduledFor), since: r.StartedAt}
 		s.mu.Lock()
-		s.open[threadID] = r.ID
+		s.addOpenLocked(threadID, r.ID)
 		s.recovered[r.ID] = rr
 		s.mu.Unlock()
 		if apigen.ThreadState(t.State) != apigen.ThreadStateError {

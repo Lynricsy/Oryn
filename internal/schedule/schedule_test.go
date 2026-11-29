@@ -859,7 +859,7 @@ func TestRecoveryBranches(t *testing.T) {
 	assert.Equal(t, "thread_error", *get(rErr).Error)
 	assert.EqualValues(t, 1, f.sched(sE).Failures)
 	assert.Equal(t, runNeedsInput, get(rWait).Status)
-	assert.Equal(t, rWait, s.open[thW], "仍未结束的运行重新登记")
+	assert.Equal(t, []string{rWait}, s.open[thW], "仍未结束的运行重新登记")
 
 	f.s = s
 	f.th.setOutcome(thW, &threads.TurnEvent{Status: threads.TurnCompleted})

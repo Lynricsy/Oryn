@@ -207,8 +207,8 @@ type Service struct {
 	loopMu sync.Mutex
 
 	mu sync.Mutex
-	// open 是线程 → 该线程上未结束的运行（启动时由 ListOpenScheduleRuns 重建）。
-	open map[string]string
+	// open 是线程 → 该线程上未结束的运行（按登记顺序；主线可有多条提醒同时未结束。启动时由 ListOpenScheduleRuns 重建）。
+	open map[string][]string
 	// pending 是等 omp 应答的线程内投递（运行 id → 投递）。
 	pending map[string]*delivery
 	// tagged 是本进程带标签投递的运行（运行 id → 定时 id）：终态只由 TurnEnded 结算（契约 C1.5）。
@@ -314,7 +314,7 @@ func New(cfg Config, st *store.Store, th Threads, orbs Orbs, n Notifier) *Servic
 	life, stopLife := context.WithCancel(context.Background())
 	return &Service{
 		cfg: cfg, st: st, th: th, orbs: orbs, n: n,
-		open:       map[string]string{},
+		open:       map[string][]string{},
 		pending:    map[string]*delivery{},
 		tagged:     map[string]string{},
 		recovered:  map[string]*recoveredRun{},
@@ -957,9 +957,7 @@ func (s *Service) forgetRuns(scheduleID string) {
 				d.stop()
 			}
 			delete(s.pending, runID)
-			if s.open[d.threadID] == runID {
-				delete(s.open, d.threadID)
-			}
+			s.dropOpenLocked(d.threadID, runID)
 		}
 	}
 	for runID, sid := range s.tagged {
@@ -973,9 +971,7 @@ func (s *Service) forgetRuns(scheduleID string) {
 				rr.stop()
 			}
 			delete(s.recovered, runID)
-			if s.open[rr.threadID] == runID {
-				delete(s.open, rr.threadID)
-			}
+			s.dropOpenLocked(rr.threadID, runID)
 		}
 	}
 }
