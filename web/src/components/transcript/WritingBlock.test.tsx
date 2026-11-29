@@ -6,6 +6,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
+import type { Editor } from "@tiptap/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Schemas } from "../../api/client";
 import { flushDraftSaves } from "../../state/draft-saves";

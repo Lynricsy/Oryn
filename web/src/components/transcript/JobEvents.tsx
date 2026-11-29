@@ -253,7 +253,11 @@ function JobResultEvent({
 				meta={first.durationMs !== null && formatDuration(first.durationMs)}
 			>
 				<ResultText text={first.result} markdown={first.type === "task"} />
-				<JobActions job={first} openable={openable} onOpenAgent={onOpenAgent} />
+				<JobActions
+					job={first}
+					onOpenJob={onOpenJob}
+					onOpenAgent={onOpenAgent}
+				/>
 			</EventShell>
 		);
 	}

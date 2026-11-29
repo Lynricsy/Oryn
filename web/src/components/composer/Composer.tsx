@@ -78,6 +78,7 @@ import { uiStore } from "../../state/ui";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
+import { addRestoredAttachments, splitRestoredDrafts } from "../thread/rewind";
 import { useThreadProject } from "../thread/ThreadHeader";
 import {
 	addPendingPrompt,

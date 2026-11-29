@@ -1051,6 +1051,23 @@ export class RealtimeClient {
 			} else if (effect === "refresh_queue") {
 				const data = await this.cmd(threadId, { type: "get_queue" });
 				getThreadStore(threadId).getState().patchLocal({ queueItems: data });
+			} else if (effect === "refresh_btw") {
+				// 先落地在途的帧，记下请求发出时的记录；应答回来后只并入期间没变过的
+				this.flush();
+				const before = peekThreadStore(threadId)?.getState().btw;
+				if (!before) return;
+				const data = await this.cmd(threadId, { type: "get_btw_history" });
+				this.flush();
+				const store = peekThreadStore(threadId);
+				if (!store) return;
+				const frames = btwHistoryFrames(
+					before,
+					store.getState().btw,
+					data.records,
+				);
+				store
+					.getState()
+					.apply(frames.map((frame) => ({ type: "frame" as const, frame })));
 			}
 		} catch {
 			// agent 不可用时忽略；下次事件会再触发

@@ -401,6 +401,17 @@ function ShareView({
 		};
 	}, [title, t]);
 
+	// 历史段只随条目、叶子与行键变化；流式批次只重算叠加层。分享页不显示站内提示（重试、缓存预热等）
+	const history = useMemo(
+		() =>
+			buildTranscriptHistory({
+				entries,
+				leafEntryId: leaf,
+				rowKeys,
+				notices: [],
+			}),
+		[entries, leaf, rowKeys],
+	);
 	const model = useMemo(
 		() =>
 			buildTranscript(

@@ -849,6 +849,81 @@ describe("btw 帧", () => {
 		expect(s.btwOrder).toEqual(["new", "mid", "old"]);
 		expect(s.btw.new?.answer).toBe("更新");
 	});
+
+	describe("重连对账（WS1-02）", () => {
+		const snap = (status: string): Parameters<typeof snapshotEffects>[0] =>
+			({
+				type: "thread.snapshot",
+				threadId: TID,
+				agent: {
+					status,
+					pendingUi: [],
+					subagents: [],
+					live: [],
+					state: { isStreaming: false },
+				},
+				lastSeq: 0,
+				transcriptRev: 1,
+				fullReplay: false,
+			}) as unknown as Parameters<typeof snapshotEffects>[0];
+		const running = frames(initialThreadState(TID), [
+			{
+				type: "btw_record",
+				record: { ...topic, answer: "", status: "running" },
+			},
+		]);
+		const followUpRunning = frames(initialThreadState(TID), [
+			{
+				type: "btw_record",
+				record: {
+					...topic,
+					followUps: [{ ...topic, answer: "", status: "running" }],
+				},
+			},
+		]);
+
+		it("快照保留的 btw 里有未终结的一轮（首轮或追问）且 agent 就绪：排 refresh_btw", () => {
+			expect(snapshotEffects(snap("ready"), running)).toContain("refresh_btw");
+			expect(snapshotEffects(snap("ready"), followUpRunning)).toContain(
+				"refresh_btw",
+			);
+		});
+
+		it("没有未终结的 btw 或 agent 未就绪：不多发查询", () => {
+			const done = frames(initialThreadState(TID), [
+				{ type: "btw_record", record: topic },
+			]);
+			expect(snapshotEffects(snap("ready"), done)).not.toContain("refresh_btw");
+			expect(snapshotEffects(snap("starting"), running)).toEqual([]);
+		});
+
+		it("历史并入只取请求发出后本地没变过的记录：在途期间更新过的不回退", () => {
+			const before = running.btw;
+			// 请求在途：b1 收到增量（本地已变），b2 是新到的记录
+			const now = frames(running, [
+				{ type: "btw_delta", recordId: "b1", delta: "新" },
+				{ type: "btw_record", record: { ...topic, id: "b2", createdAt: 200 } },
+			]).btw;
+			const history = [
+				{ ...topic, answer: "旧", status: "complete" as const },
+				{ ...topic, id: "b2", answer: "旧", createdAt: 200 },
+				{ ...topic, id: "b0", createdAt: 50 },
+			];
+			const out = frames(
+				{ ...running, btw: now },
+				btwHistoryFrames(before, now, history),
+			);
+			expect(out.btw.b1?.answer).toBe("新");
+			expect(out.btw.b2?.answer).toBe("首轮回答");
+			expect(out.btw.b0?.answer).toBe("首轮回答");
+			// 请求期间没变过的记录取权威值
+			const settled = frames(
+				running,
+				btwHistoryFrames(before, before, history),
+			);
+			expect(settled.btw.b1?.status).toBe("complete");
+		});
+	});
 });
 
 describe("注入消息落盘为 custom_message：实时副本不重影", () => {
