@@ -452,6 +452,8 @@ export function CommandPalette(): ReactNode {
 	});
 	// 防抖期内输入框已是新词，查询仍是旧词：旧词的命中不能列出、更不能执行
 	const contentData = debounced === q.trim() ? content.data : undefined;
+	// 当前关键词的内容搜索最终失败：内容组照样列出，用来显示错误（否则落到「没有匹配的结果」）
+	const contentFailed = debounced === q.trim() && content.isError;
 
 	const contentRows = useMemo<ItemRow[]>(
 		() =>
@@ -530,7 +532,8 @@ export function CommandPalette(): ReactNode {
 		for (const g of all) {
 			const note = g.key === "content" ? contentNote : undefined;
 			if (expanded && g.key !== expanded) continue;
-			if (g.rows.length === 0 && !note) continue;
+			const failed = g.key === "content" && contentFailed;
+			if (g.rows.length === 0 && !note && !failed) continue;
 			if (expanded) {
 				out.push({ key: g.key, rows: g.rows.slice(0, EXPANDED_MAX), note });
 				continue;
@@ -565,6 +568,7 @@ export function CommandPalette(): ReactNode {
 		content.isFetching,
 		content.data,
 		contentData,
+		contentFailed,
 		debounced,
 		q,
 		t,
@@ -731,7 +735,7 @@ export function CommandPalette(): ReactNode {
 									</span>
 								)}
 							</div>
-							{g.key === "content" && content.isError && (
+							{g.key === "content" && contentFailed && (
 								<p className="px-2.5 py-1.5 text-err text-xs">
 									{t("palette.searchFailed", {
 										error: describeError(content.error, t),

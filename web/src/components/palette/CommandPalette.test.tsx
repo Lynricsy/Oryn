@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { artifactQk } from "../../api/artifact-queries";
@@ -225,6 +231,58 @@ describe("CommandPalette", () => {
 			fireEvent.keyDown(input(), { key: "Enter" });
 			expect(where()).toBe("/start");
 			expect(revealWhenReady).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("对话内容搜索最终失败时显示错误（审查 WU1-06）", () => {
+		// 「生产」有内容命中；别的词按协议超时：503 search_timeout
+		function stubSearch503() {
+			const searched: string[] = [];
+			vi.stubGlobal("fetch", async (req: Request) => {
+				const url = new URL(req.url);
+				if (url.pathname === "/api/v1/search") {
+					const q = url.searchParams.get("q") ?? "";
+					searched.push(q);
+					if (q === "生产")
+						return Response.json({ hits: [HIT], indexing: false });
+					return Response.json(
+						{ error: { code: "search_timeout", message: "search timed out" } },
+						{ status: 503, headers: { "Retry-After": "1" } },
+					);
+				}
+				return Response.json({ spaces: [] });
+			});
+			return searched;
+		}
+		const failed = () => screen.findByText(/对话内容搜索失败/);
+
+		it("首次查询即失败、没有本地匹配：显示错误，不显示「没有匹配的结果」", async () => {
+			const searched = stubSearch503();
+			mount();
+			type("zzqv");
+			await waitFor(() => expect(searched).toContain("zzqv"));
+			expect(await failed()).toBeInTheDocument();
+			expect(screen.queryByText("没有匹配的结果")).toBeNull();
+		});
+
+		it("上一个词成功后，新词失败：显示错误", async () => {
+			const searched = stubSearch503();
+			mount();
+			type("生产");
+			await screen.findByText("另有 2 个 fork");
+			type("zzqv");
+			await waitFor(() => expect(searched).toContain("zzqv"));
+			expect(await failed()).toBeInTheDocument();
+			expect(screen.queryByText("旧线程")).toBeNull();
+		});
+
+		it("有本地标题命中时，内容搜索失败也要提示", async () => {
+			const searched = stubSearch503();
+			mount();
+			type("网关");
+			await waitFor(() => expect(searched).toContain("网关"));
+			expect(screen.getByRole("group", { name: "线程" })).toBeInTheDocument();
+			expect(await failed()).toBeInTheDocument();
 		});
 	});
 
