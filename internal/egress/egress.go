@@ -416,8 +416,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // blockRedirect 把模型上游的重定向换成 502：Location 指向的主机没有经过 AI 数据同意判定，调用方（omp、Hindsight 的
 // SDK）若照着跟随，会绕开出站代理把完整请求直接发过去。模型 API 本身不需要重定向。
+// 日志只记上游主机、状态码与 Location 的目标主机：Location 可能原样带回注入过真实凭据的查询串，不得写进日志。
 func blockRedirect(resp *http.Response, host string) {
-	slog.Warn("egress：拦下模型上游的重定向", "host", host, "status", resp.StatusCode, "location", resp.Header.Get("Location"))
+	target := ""
+	if u, err := resp.Location(); err == nil {
+		target = u.Host
+	}
+	slog.Warn("egress：拦下模型上游的重定向", "host", host, "status", resp.StatusCode, "target", target)
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 	body, _ := json.Marshal(map[string]any{

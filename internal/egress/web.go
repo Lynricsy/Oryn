@@ -280,7 +280,12 @@ func mcpRedirect(resp *http.Response, key string, base *url.URL) {
 		resp.Header.Set("Location", out)
 		return
 	}
-	slog.Warn("egress: 拦截 MCP 上游的路由外重定向", "route", key, "location", loc)
+	// 只记目标主机：原始 Location 可能保留路由地址里（由 env 密钥展开）的凭据查询串，不得写进日志
+	target := ""
+	if err == nil {
+		target = u.Host
+	}
+	slog.Warn("egress: 拦截 MCP 上游的路由外重定向", "route", key, "target", target)
 	const msg = "oryn egress: MCP 上游重定向到路由之外，已拦截\n"
 	_ = resp.Body.Close()
 	resp.Header.Del("Location")
