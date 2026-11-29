@@ -333,6 +333,11 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.AgentStartTimeout)
 	defer cancel()
 	t.mu.Lock()
+	if t.deleting {
+		// 复制等准备期间线程已在删除：删除的 agent.stop 可能已经发过，不再启动
+		t.mu.Unlock()
+		return
+	}
 	// 此后到达的 starting / ready 才属于这次 agent.start 的监督器（见 onAgentStatus）；应答表明仍是原监督器时恢复
 	prevSince := t.statusSinceStart
 	t.statusSinceStart, t.exitSkipped, t.exitDropped = false, false, false
@@ -340,12 +345,26 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	var res apigen.LinkCtlAgentStartResult
 	if err := ctl.Call(cctx, "agent.start", params, &res); err != nil {
 		slog.Warn("threads: agent.start 失败", "thread", t.id, "orb", orbID, "err", err)
-		if !errors.Is(err, link.ErrCtlClosed) && !errors.Is(err, context.Canceled) {
+		t.mu.Lock()
+		// 等应答期间发过 agent.stop（删除、刷新停止）：orbd 作废了在途的启动，这不是启动失败
+		stopped := t.deleting || t.stopping || t.wakeAfterStart
+		t.mu.Unlock()
+		if !stopped && !errors.Is(err, link.ErrCtlClosed) && !errors.Is(err, context.Canceled) {
 			s.markFailed(ctx, t, err)
 		}
 		return
 	}
 	t.mu.Lock()
+	if t.deleting {
+		// 等应答期间线程开始删除：删除的 agent.stop 可能早于这次启动到达 orbd，补发一次；不再登记 SSH 公钥
+		t.mu.Unlock()
+		sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
+		if err := ctl.Call(sctx, "agent.stop", apigen.LinkCtlAgentStopParams{ThreadID: t.id, GraceSeconds: 5}, nil); err != nil {
+			slog.Debug("threads: 删除线程后补发 agent.stop 失败", "thread", t.id, "err", err)
+		}
+		scancel()
+		return
+	}
 	// M26：协调宿主报回在跑的 agent 实际使用的变体（幂等应答时是已有监督器的那个）
 	t.variant, t.variantKnown = "", true
 	if res.Variant != nil {
@@ -364,7 +383,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		if same {
 			t.statusSinceStart = t.statusSinceStart || prevSince
 		}
-		if t.exitDropped || (same && t.exitSkipped) {
+		if t.deleting || t.exitDropped || (same && t.exitSkipped) {
 			s.dropThreadKey(t.id)
 		} else if err := s.runnerAgent.RegisterThreadKey(t.id, orbID, key); err != nil {
 			slog.Warn("threads: 登记 runner 线程的 SSH 公钥失败", "thread", t.id, "orb", orbID, "err", err)

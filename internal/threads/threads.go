@@ -813,6 +813,8 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	s.endAllTurnsLocked(t, TurnError, "thread_deleted")
 	cancelHostCallsLocked(t)
 	t.queue = nil
+	// 在途的 startAgent 据此不再发 agent.start，迟到的成功应答补发 agent.stop（见 thread.deleting）
+	t.deleting = true
 	t.mu.Unlock()
 	s.dropThreadKey(id) // M21：runner 线程的 SSH 公钥随线程删除失效
 	if ctl, ok := s.orbs.Ctl(orbID); ok && orbID != "" {
@@ -861,6 +863,9 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		return err
 	})
 	if err != nil {
+		t.mu.Lock()
+		t.deleting = false
+		t.mu.Unlock()
 		return err
 	}
 	s.forget(id)

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -562,4 +563,81 @@ export default function (pi: ExtensionAPI) {
 	assert.Contains(t, string(resp[len(resp)-1]), `"success":true`)
 	cp.waitNotif(t, 0, "agent.status", statusIs(thread, "ready"))
 	assert.False(t, hasStatus(cp, thread, "exited"))
+}
+
+// startDuringLoginGate 用闸门挂住 agent.start 的登录 shell（~/.profile 等 login-gate 出现），在 agent.start
+// 已登记线程、尚未拉起进程时调用 during，然后放开闸门，返回 agent.start 的结果。
+func startDuringLoginGate(t *testing.T, cp *fakeCP, rt *Runtime, thread string, during func()) (apigen.LinkCtlAgentStartResult, error) {
+	t.Helper()
+	entered := filepath.Join(rt.home, "login-entered")
+	gate := filepath.Join(rt.home, "login-gate")
+	profile := fmt.Sprintf("touch %q\nwhile [ ! -e %q ]; do sleep 0.02; done\n", entered, gate)
+	require.NoError(t, os.WriteFile(filepath.Join(rt.home, ".profile"), []byte(profile), 0o644))
+	type startRes struct {
+		res apigen.LinkCtlAgentStartResult
+		err error
+	}
+	done := make(chan startRes, 1)
+	go func() {
+		var res apigen.LinkCtlAgentStartResult
+		err := cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
+			ThreadID: thread, SessionDir: "~/.oryn/threads/" + thread, InitFrames: initFrames(thread),
+		}, &res)
+		done <- startRes{res, err}
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(entered)
+		return err == nil && rt.lookupThread(thread) != nil
+	}, 10*time.Second, 5*time.Millisecond, "登录 shell 未进入闸门")
+	during()
+	require.NoError(t, os.WriteFile(gate, nil, 0o644))
+	select {
+	case sr := <-done:
+		return sr.res, sr.err
+	case <-time.After(30 * time.Second):
+		t.Fatal("agent.start 未返回")
+		return apigen.LinkCtlAgentStartResult{}, nil
+	}
+}
+
+// requireNoAgent 断言线程没有存活的 agent：监督器没有发布进程，agent.start 报回的 pid（若有）也已不在。
+func requireNoAgent(t *testing.T, rt *Runtime, thread string, res apigen.LinkCtlAgentStartResult) {
+	t.Helper()
+	time.Sleep(200 * time.Millisecond)
+	th := rt.lookupThread(thread)
+	require.NotNil(t, th)
+	assert.False(t, th.agentRunning(), "停止已确认成功，线程却仍有存活的 agent 进程")
+	if res.Pid > 0 {
+		assert.Error(t, syscall.Kill(res.Pid, 0), "停止已确认成功，agent.start 随后拉起的进程 pid=%d 仍在运行", res.Pid)
+	}
+}
+
+// TestAgentStopCoversStartInPrep（OD1-03）：agent.start 已登记线程、登录 shell 尚在求值时到达的 agent.stop 须覆盖这次启动：
+// 停止返回成功之后，原 agent.start 不得再拉起进程；之后新的 agent.start 照常启动。
+func TestAgentStopCoversStartInPrep(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	cp.ctlNow(t)
+	const thread = "T-stopprep"
+	res, err := startDuringLoginGate(t, cp, rt, thread, func() {
+		require.NoError(t, cp.call(t, "agent.stop", apigen.LinkCtlAgentStopParams{ThreadID: thread, GraceSeconds: 1}, nil))
+	})
+	t.Logf("agent.start 结果：pid=%d err=%v", res.Pid, err)
+	requireNoAgent(t, rt, thread, res)
+
+	// 停止只作废它之前受理的启动，不影响之后的启动
+	pid := startAgent(t, cp, thread, nil)
+	assert.Positive(t, pid)
+	assert.True(t, rt.lookupThread(thread).agentRunning())
+}
+
+// TestShutdownCoversStartInPrep（OD1-03）：Shutdown 期间仍在准备的 agent.start 不得在停机之后拉起进程。
+func TestShutdownCoversStartInPrep(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	cp.ctlNow(t)
+	const thread = "T-shutprep"
+	res, err := startDuringLoginGate(t, cp, rt, thread, func() { rt.Shutdown(time.Second) })
+	t.Logf("agent.start 结果：pid=%d err=%v", res.Pid, err)
+	requireNoAgent(t, rt, thread, res)
 }

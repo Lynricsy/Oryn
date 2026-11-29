@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/core"
@@ -244,6 +245,11 @@ type Runtime struct {
 	threadsMu sync.Mutex
 	threads   map[string]*thread
 	reg       *registry
+
+	// starts 是已受理、尚未发布监督器的 agent.start 预约；agentsClosed 在 stopAllAgents 之后为真，此后的预约一律作废。
+	// 两者由 threadsMu 保护（见 reserveStart）。
+	starts       map[*startResv]struct{}
+	agentsClosed bool
 
 	// setupSem（容量 1）让自动 setup / resume（含转入后台的 resume）与手动重跑互斥。
 	setupSem chan struct{}
@@ -520,6 +526,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		changed:  make(chan struct{}),
 		redial:   make(chan struct{}, 1),
 		threads:  map[string]*thread{},
+		starts:   map[*startResv]struct{}{},
 		reg:      loadRegistry(filepath.Join(home, ".oryn", "orbd", "threads.json"), cfg.OrbID),
 		metrics:  newMetricsReader(cfg),
 		setupSem: make(chan struct{}, 1),
@@ -1182,6 +1189,44 @@ func (r *Runtime) lookupThread(id string) *thread {
 	return r.threads[id]
 }
 
+// startResv 是一次 agent.start 的启动预约：从受理到 thread.start 发布监督器（其间要跑登录 shell 等耗时准备）。
+// 之后到达的 agent.stop / stopAllAgents 作废它；thread.start 在 t.mu 下复查，作废的预约不再发布监督器。
+// 停止方先作废预约、再在 t.mu 下查看监督器，因此两者必有其一：启动看见作废而放弃，或停止看见已发布的监督器并停掉它。
+type startResv struct {
+	id        string
+	cancelled atomic.Bool
+}
+
+// reserveStart 登记线程 id 的启动预约；agent 已全部停止（stopAllAgents）时返回已作废的预约。须配对 releaseStart。
+func (r *Runtime) reserveStart(id string) *startResv {
+	v := &startResv{id: id}
+	r.threadsMu.Lock()
+	defer r.threadsMu.Unlock()
+	if r.agentsClosed {
+		v.cancelled.Store(true)
+	} else {
+		r.starts[v] = struct{}{}
+	}
+	return v
+}
+
+func (r *Runtime) releaseStart(v *startResv) {
+	r.threadsMu.Lock()
+	delete(r.starts, v)
+	r.threadsMu.Unlock()
+}
+
+// cancelStarts 作废线程 id 已受理、尚未发布监督器的启动预约。
+func (r *Runtime) cancelStarts(id string) {
+	r.threadsMu.Lock()
+	defer r.threadsMu.Unlock()
+	for v := range r.starts {
+		if v.id == id {
+			v.cancelled.Store(true)
+		}
+	}
+}
+
 // thread 返回（必要时创建并启动）线程对象；dir 为会话目录。
 func (r *Runtime) thread(id, dir string) *thread {
 	r.threadsMu.Lock()
@@ -1224,7 +1269,14 @@ func (r *Runtime) dropThread(t *thread) {
 	go t.stopAgent(5 * time.Second)
 }
 
+// stopAllAgents 停掉全部 agent：先作废全部在途启动并拒绝之后的启动，再停已有的监督器。
 func (r *Runtime) stopAllAgents(grace time.Duration) {
+	r.threadsMu.Lock()
+	r.agentsClosed = true
+	for v := range r.starts {
+		v.cancelled.Store(true)
+	}
+	r.threadsMu.Unlock()
 	var wg sync.WaitGroup
 	for _, t := range r.threadList() {
 		wg.Add(1)

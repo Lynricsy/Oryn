@@ -567,6 +567,12 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 	if r.cfg.Coordinator && ((p.AppendSystemPrompt != nil && *p.AppendSystemPrompt != "") || p.Tools != nil) {
 		return apigen.LinkCtlAgentStartResult{}, ctlErr(link.CodeInvalidParams, "appendSystemPrompt and tools are only available for work threads")
 	}
+	// 受理即登记启动预约：此后到达的 agent.stop / 停机作废它，准备完成后不再拉起进程。
+	resv := r.reserveStart(p.ThreadID)
+	defer r.releaseStart(resv)
+	if resv.cancelled.Load() {
+		return apigen.LinkCtlAgentStartResult{}, ctlErr("failed", "start agent: %v", errStartCancelled)
+	}
 	dir := filepath.Join(r.home, ".oryn", "threads", p.ThreadID)
 	if p.SessionDir != "" {
 		dir = r.resolvePath(p.SessionDir)
@@ -758,7 +764,7 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 			}
 		}
 	}
-	pid, sshPub, running, err := t.start(startSpec{
+	pid, sshPub, running, err := t.start(resv, startSpec{
 		args:       args,
 		cwd:        cwd,
 		env:        envList(env),
@@ -818,6 +824,8 @@ func (r *Runtime) fixOpenSession(frame []byte, dir string) []byte {
 }
 
 func (r *Runtime) agentStop(p apigen.LinkCtlAgentStopParams) (apigen.LinkCtlAgentStopResult, error) {
+	// 先作废在途的启动，再停已发布的监督器（顺序见 startResv）
+	r.cancelStarts(p.ThreadID)
 	t := r.lookupThread(p.ThreadID)
 	if t == nil {
 		return apigen.LinkCtlAgentStopResult{}, nil
@@ -855,10 +863,18 @@ type startSpec struct {
 	variant string
 }
 
+// errStartCancelled：agent.start 准备期间线程被停止（agent.stop）或 agent 全部停止（停机），不再拉起进程。
+var errStartCancelled = errors.New("stopped while starting")
+
 // start 拉起监督器，返回 pid、线程 SSH 公钥（没有时为空）与监督器的启动变体（没有时为空）；
 // 已有活动监督器时幂等返回当前 pid、该监督器的公钥与变体（本次 spec 被忽略）。
-func (t *thread) start(spec startSpec) (int, string, string, error) {
+// 启动预约 resv 已被作废时返回 errStartCancelled（在 t.mu 下判定，与 stopAgent 互斥）。
+func (t *thread) start(resv *startResv, spec startSpec) (int, string, string, error) {
 	t.mu.Lock()
+	if resv.cancelled.Load() {
+		t.mu.Unlock()
+		return 0, "", "", errStartCancelled
+	}
 	if s := t.sup; s != nil && !s.finished() {
 		pid := 0
 		if t.proc != nil {

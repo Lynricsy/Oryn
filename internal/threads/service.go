@@ -375,6 +375,9 @@ type thread struct {
 	starting bool
 	// wakeAfterStart 表示刷新停止已完成，但须等在途的旧 start 结束后再检查队列、唤醒新一代。
 	wakeAfterStart bool
+	// deleting 由 t.mu 保护：deleteThread 发 agent.stop 之前置位（删除失败时清掉）。在途的 startAgent 见它置位就不再发
+	// agent.start；应答晚于置位时补发 agent.stop、不登记 SSH 公钥，失败应答也不标记 failed。
+	deleting bool
 	// statusSinceStart 为真表示最近一次发起 agent.start 之后收到过 starting / ready（M21）：之后到达的「监督器结束」才属于
 	// 当前监督器，才注销 runner 线程的 SSH 公钥。旧监督器的 exited 由 orbd 在处理新 agent.start 之前发出，即使晚于其应答
 	// 到达，也排在新监督器的 starting / ready 之前——此时它为假，不误删新登记的公钥。agent.start 的应答带回的公钥等于
