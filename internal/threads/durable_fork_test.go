@@ -49,12 +49,15 @@ func TestRecoverForkReusesUnboundSnapshotOrb(t *testing.T) {
 	orbs := &forkCreateOrbs{}
 	s := New(Config{DataDir: t.TempDir()}, st, orbs)
 	t.Cleanup(s.Close)
-	s.recoverForks(ctx)
+	// New 已异步启动 recoverForks；再手动调一次会与它争 forkRunning，输的一方直接返回。等后台续作把线程绑定好再断言。
+	require.Eventually(t, func() bool {
+		th, err := st.Q.GetThread(ctx, id)
+		return err == nil && th.OrbID != nil
+	}, 5*time.Second, 10*time.Millisecond)
 
 	assert.Zero(t, orbs.creates.Load(), "已建好的快照 orb 被复用")
 	th, err := st.Q.GetThread(ctx, id)
 	require.NoError(t, err)
-	require.NotNil(t, th.OrbID)
 	assert.Equal(t, made, *th.OrbID)
 }
 

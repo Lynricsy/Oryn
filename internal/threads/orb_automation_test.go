@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,7 +83,12 @@ func TestForkCopyInheritsAutomation(t *testing.T) {
 	orbs := &recordForkOrbs{}
 	s := New(Config{DataDir: t.TempDir()}, st, orbs)
 	t.Cleanup(s.Close)
-	s.recoverForks(ctx)
+	// New 已异步启动 recoverForks；等它调用 Create 再断言（手动再调一次会与它争 forkRunning）。
+	require.Eventually(t, func() bool {
+		orbs.mu.Lock()
+		defer orbs.mu.Unlock()
+		return len(orbs.req) > 0
+	}, 5*time.Second, 10*time.Millisecond)
 
 	orbs.mu.Lock()
 	defer orbs.mu.Unlock()
