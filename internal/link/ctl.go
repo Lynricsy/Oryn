@@ -49,6 +49,16 @@ const (
 // MaxCtlLineBytes 的参数）；超出的请求立即以 busy 应答，不执行。
 const MaxConcurrentCtlRequests = 32
 
+// CtlCancelMethod 是 ctl 层自用的取消通知 `{method:"ctl.cancel", params:{id}}`：Call 因 ctx 结束放弃等待时发给对端，
+// 对端取消该请求处理器的 ctx。没有它时调用方超时只撤销本端等待，对端仍把整份工作做完（例如复制大目录），
+// 重试再起一份，工作在对端叠加。由 Ctl 自己处理、不交给 OnNotify；旧版对端不认识它，按未知通知忽略，向后兼容。
+const CtlCancelMethod = "ctl.cancel"
+
+// ctlCancelParams 是 CtlCancelMethod 的参数：被放弃的请求 id（发送方的 id 空间）。
+type ctlCancelParams struct {
+	ID string `json:"id"`
+}
+
 // ErrMethodNotFound 可由请求处理器返回，应答错误码为 method_not_found。
 var ErrMethodNotFound = &CtlError{Code: CodeMethodNotFound, Message: "method not found"}
 
@@ -59,6 +69,7 @@ var ErrCtlClosed = errors.New("link: ctl closed")
 //
 //   - OnRequest 在独立 goroutine 中执行（长请求不阻塞读循环；同时至多 MaxConcurrentCtlRequests 个，超出回 busy）；返回值编码为 result，
 //     返回 *CtlError 时原样作为错误应答，其它错误映射为 code=internal。nil 时一律回 method_not_found。
+//     ctx 在连接关闭或对端发来该请求的 CtlCancelMethod 时取消；长请求应随之停止。
 //   - OnNotify 在读循环中按到达顺序同步执行（保证 entries.append 等通知有序）；
 //     处理器不应长时间阻塞。
 type CtlHandlers struct {
@@ -77,6 +88,8 @@ type Ctl struct {
 	slots   chan struct{}
 	mu      sync.Mutex
 	pending map[string]chan CtlMessage
+	// serving 是在途对端请求 id → 其处理器 ctx 的取消函数（mu 保护），供 CtlCancelMethod 取消。
+	serving map[string]context.CancelFunc
 	closed  bool
 
 	ctx    context.Context
@@ -92,6 +105,7 @@ func NewCtl(rwc io.ReadWriteCloser, h CtlHandlers) *Ctl {
 		w:        omprpc.NewWriter(rwc, MaxCtlLineBytes),
 		handlers: h,
 		pending:  make(map[string]chan CtlMessage),
+		serving:  make(map[string]context.CancelFunc),
 		slots:    make(chan struct{}, MaxConcurrentCtlRequests),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -178,7 +192,20 @@ func (c *Ctl) Call(ctx context.Context, method string, params, result any) error
 		}
 		return nil
 	case <-ctx.Done():
+		// 告诉对端放弃这个请求（尽力而为，不阻塞调用方：流被拥塞时写可能要等）。
+		go c.sendCancel(id)
 		return ctx.Err()
+	}
+}
+
+// sendCancel 发出 id 的 CtlCancelMethod；连接已关闭时什么也不做（对端的处理器 ctx 随连接一起取消）。
+func (c *Ctl) sendCancel(id string) {
+	if c.ctx.Err() != nil {
+		return
+	}
+	raw, _ := json.Marshal(ctlCancelParams{ID: id})
+	if err := c.w.WriteFrame(CtlMessage{Method: CtlCancelMethod, Params: raw}); err != nil && c.ctx.Err() == nil {
+		slog.Debug("link: ctl cancel write failed", "id", id, "err", err)
 	}
 }
 
@@ -234,14 +261,35 @@ func (c *Ctl) readLoop() {
 		case msg.Method != "" && msg.ID != "":
 			select {
 			case c.slots <- struct{}{}:
+				// 在读循环里登记：同一流上随后到达的取消一定能找到它。
+				rctx, rcancel := context.WithCancel(c.ctx)
+				c.mu.Lock()
+				c.serving[msg.ID] = rcancel
+				c.mu.Unlock()
 				go func() {
 					defer func() { <-c.slots }()
-					c.serve(msg)
+					defer func() {
+						c.mu.Lock()
+						delete(c.serving, msg.ID)
+						c.mu.Unlock()
+						rcancel()
+					}()
+					c.serve(rctx, msg)
 				}()
 			default:
 				reply := CtlMessage{ID: msg.ID, Error: &CtlError{Code: CodeBusy, Message: "too many concurrent ctl requests"}}
 				if err := c.w.WriteFrame(reply); err != nil && c.ctx.Err() == nil {
 					slog.Warn("link: ctl busy reply write failed", "method", msg.Method, "err", err)
+				}
+			}
+		case msg.Method == CtlCancelMethod:
+			var p ctlCancelParams
+			if json.Unmarshal(msg.Params, &p) == nil {
+				c.mu.Lock()
+				cancel := c.serving[p.ID]
+				c.mu.Unlock()
+				if cancel != nil {
+					cancel()
 				}
 			}
 		case msg.Method != "":
@@ -262,12 +310,12 @@ func (c *Ctl) readLoop() {
 	}
 }
 
-func (c *Ctl) serve(req CtlMessage) {
+func (c *Ctl) serve(ctx context.Context, req CtlMessage) {
 	reply := CtlMessage{ID: req.ID}
 	if c.handlers.OnRequest == nil {
 		reply.Error = ErrMethodNotFound
 	} else {
-		res, err := c.handlers.OnRequest(c.ctx, req.Method, req.Params)
+		res, err := c.handlers.OnRequest(ctx, req.Method, req.Params)
 		if err != nil {
 			var ce *CtlError
 			if errors.As(err, &ce) {

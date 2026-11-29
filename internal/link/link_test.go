@@ -306,6 +306,51 @@ func TestCtlCallCancelAndClose(t *testing.T) {
 	assert.Error(t, ctl.Notify("x", nil))
 }
 
+// 调用方因 ctx 放弃等待时，对端处理器的 ctx 随 ctl.cancel 取消（连接仍然在线），不再把整份工作做完。
+func TestCtlCallCancelPropagates(t *testing.T) {
+	entered := make(chan struct{})
+	canceled := make(chan error, 1)
+	srv := startServer(t, func(s *Session) {
+		go func() {
+			st, err := s.AcceptStream(context.Background())
+			if err != nil {
+				return
+			}
+			NewCtl(st, CtlHandlers{OnRequest: func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+				if method != "slow" {
+					return nil, nil
+				}
+				close(entered)
+				select {
+				case <-ctx.Done():
+					canceled <- ctx.Err()
+				case <-time.After(10 * time.Second):
+					canceled <- errors.New("handler ctx was not canceled")
+				}
+				return nil, ctx.Err()
+			}})
+		}()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	sess, err := Dial(ctx, URL(srv.URL), testToken)
+	require.NoError(t, err)
+	defer sess.Close()
+	st, err := sess.Open(ctx, StreamHeader{T: StreamCtl})
+	require.NoError(t, err)
+	ctl := NewCtl(st, CtlHandlers{})
+
+	callCtx, callCancel := context.WithCancel(ctx)
+	errc := make(chan error, 1)
+	go func() { errc <- ctl.Call(callCtx, "slow", nil, nil) }()
+	<-entered
+	callCancel()
+	assert.ErrorIs(t, <-errc, context.Canceled)
+	assert.ErrorIs(t, <-canceled, context.Canceled)
+	// 连接仍可用：取消只针对那一个请求。
+	assert.NoError(t, ctl.Call(ctx, "fast", nil, nil))
+}
+
 // M5：一个 ctl 端点同时至多处理 MaxConcurrentCtlRequests 个对端请求，超出的立即以 busy 应答且不执行。
 func TestCtlConcurrentRequestCap(t *testing.T) {
 	release := make(chan struct{})
