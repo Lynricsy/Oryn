@@ -298,8 +298,10 @@ type Runtime struct {
 	// dockerd 是嵌套 Docker 的守护进程监督器（M11a）；未启用为 nil。
 	dockerd *dockerd
 
-	// syncMu 串行化 /sync/prepare（共用仓库里的临时 index 与 refs/oryn/sync/*）。
-	syncMu sync.Mutex
+	// syncs 串行化并按仓库合并 /sync/prepare（见 syncapi.go）；零值可用。
+	syncs syncCoord
+	// gitStatus 合并同参数的并发 /git/status 并限制同时在算的份数（见 gitapi.go）；零值可用。
+	gitStatus gitStatusFlights
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。
 	lib libraryState
@@ -613,6 +615,8 @@ func (r *Runtime) Run(ctx context.Context) error {
 		defer rs.unlock()
 	}
 	ctx = r.ctx
+	// 上次运行遗留的同步 bundle（含打包半成品）一律作废
+	r.sweepSyncBundles(true)
 	for id, dir := range r.reg.list() {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			r.thread(id, dir)

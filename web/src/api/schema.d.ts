@@ -14068,6 +14068,8 @@ export interface components {
         GitCommitQuery: string;
         /** @description 基线分支名（如 `main`） */
         GitBaseQuery: string;
+        /** @description 轻量状态（后台改动提示用）：不做重命名检测（重命名显示为删除 + 新增），不读未跟踪文件的内容（无行数，`binary` 恒为假）；已跟踪文件照给行数。接受 `1` / `true` */
+        GitLightQuery: boolean;
         /** @description 仓库内相对路径（`GitFileChange.path`） */
         GitDiffPathQuery: string;
         /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
@@ -16646,6 +16648,8 @@ export interface operations {
                 commit?: components["parameters"]["GitCommitQuery"];
                 /** @description 基线分支名（如 `main`） */
                 base?: components["parameters"]["GitBaseQuery"];
+                /** @description 轻量状态（后台改动提示用）：不做重命名检测（重命名显示为删除 + 新增），不读未跟踪文件的内容（无行数，`binary` 恒为假）；已跟踪文件照给行数。接受 `1` / `true` */
+                light?: components["parameters"]["GitLightQuery"];
                 /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
                 bg?: components["parameters"]["OrbBackgroundQuery"];
             };

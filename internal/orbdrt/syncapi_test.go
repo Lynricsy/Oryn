@@ -1,12 +1,15 @@
 package orbdrt
 
 import (
+	"context"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,7 +52,7 @@ func TestSyncPrepareAndBundle(t *testing.T) {
 	// 真实 index 与工作区不变
 	assert.Equal(t, statusBefore, gitIn(t, f.home, f.repo, "status", "--porcelain"))
 	assert.Equal(t, cachedBefore, gitIn(t, f.home, f.repo, "diff", "--cached", "--name-status"))
-	assert.NoFileExists(t, filepath.Join(f.repo, ".git", syncIndexName), "临时 index 用完即删")
+	assert.FileExists(t, filepath.Join(f.repo, ".git", syncIndexName), "同步专用 index 跨轮保留（增量状态）")
 
 	// 快照：父提交 = HEAD，树 = 工作区（含未跟踪，不含被忽略），身份与时间固定
 	assert.Equal(t, f.c1, gitIn(t, f.home, f.repo, "rev-parse", st.Snapshot+"^"))
@@ -151,4 +154,140 @@ func TestSyncPrepareRefusals(t *testing.T) {
 	require.NoError(t, os.MkdirAll(plain, 0o755))
 	_, code = syncPrepareReq(o, apigen.OrbSyncPrepareRequest{Root: &plain}, http.StatusConflict)
 	assert.Equal(t, "not_a_repo", code)
+}
+
+// 同步专用 index 跨轮保留：工作区没变的一轮不重写它（不复制真实 index、不重新 hash），快照不变；
+// 树的内容仍与「每轮从真实 index 重来」一致——改了文件会进快照，之后被忽略的未跟踪文件会退出快照，
+// 真实 index 里被忽略但已跟踪的文件会进快照。
+func TestSyncPrepareIncrementalIndex(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	o := newOrbHTTP(t, cp, rt)
+	f := newGitFixture(t, rt.home)
+	setWorkdir(rt, f.repo)
+	// 文件时间放到过去：同一秒内写入又建索引的文件会被 git 视为 racily clean、每次重新 hash
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, filepath.WalkDir(f.repo, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		return os.Chtimes(p, past, past)
+	}))
+	idx := filepath.Join(f.repo, ".git", syncIndexName)
+	tree := func(snap string) []string {
+		return strings.Split(gitIn(t, f.home, f.repo, "ls-tree", "-r", "--name-only", snap), "\n")
+	}
+
+	first, _ := syncPrepareReq(o, apigen.OrbSyncPrepareRequest{Have: []string{f.base}}, http.StatusOK)
+	require.NotNil(t, first.Bundle)
+	before, err := os.Stat(idx)
+	require.NoError(t, err)
+
+	again, _ := syncPrepareReq(o, apigen.OrbSyncPrepareRequest{Have: []string{first.Snapshot, f.base}}, http.StatusOK)
+	assert.Equal(t, first.Snapshot, again.Snapshot)
+	assert.Nil(t, again.Bundle)
+	after, err := os.Stat(idx)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after), "没有重新复制真实 index")
+	assert.Equal(t, before.ModTime(), after.ModTime(), "无变化的一轮不重写同步 index")
+	assert.Equal(t, before.Size(), after.Size())
+
+	writeFile(t, filepath.Join(f.repo, "a.txt"), "changed again\n")
+	edited, _ := syncPrepareReq(o, apigen.OrbSyncPrepareRequest{Have: []string{first.Snapshot}}, http.StatusOK)
+	assert.NotEqual(t, first.Snapshot, edited.Snapshot)
+	assert.Equal(t, "changed again", gitIn(t, f.home, f.repo, "show", edited.Snapshot+":a.txt"))
+	assert.Contains(t, tree(edited.Snapshot), "new.txt")
+
+	// 上一轮收进同步 index 的未跟踪文件，之后被忽略：退出快照
+	writeFile(t, filepath.Join(f.repo, ".gitignore"), "ignored.log\nnew.txt\n")
+	ignored, _ := syncPrepareReq(o, apigen.OrbSyncPrepareRequest{Have: []string{edited.Snapshot}}, http.StatusOK)
+	assert.NotContains(t, tree(ignored.Snapshot), "new.txt")
+	assert.NotContains(t, tree(ignored.Snapshot), "ignored.log")
+
+	// 真实 index 里被忽略但已跟踪的文件：进快照
+	gitIn(t, f.home, f.repo, "add", "-f", "ignored.log")
+	forced, _ := syncPrepareReq(o, apigen.OrbSyncPrepareRequest{Have: []string{ignored.Snapshot}}, http.StatusOK)
+	assert.Contains(t, tree(forced.Snapshot), "ignored.log")
+	assert.NotContains(t, tree(forced.Snapshot), "new.txt")
+}
+
+// 同一仓库排队中的 prepare 合并成一批：一次快照，have 相同的请求共用同一个 bundle。
+func TestSyncPrepareMergesQueuedRequests(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	f := newGitFixture(t, rt.home)
+	setWorkdir(rt, f.repo)
+
+	// 占住串行锁，让请求都排进同一批
+	rt.syncs.mu.Lock()
+	const n = 3
+	type result struct {
+		st  apigen.OrbSyncState
+		err error
+	}
+	results := make(chan result, n)
+	for range n {
+		go func() {
+			st, err := rt.syncPrepare(context.Background(), apigen.OrbSyncPrepareRequest{Have: []string{f.base}})
+			results <- result{st, err}
+		}()
+	}
+	require.Eventually(t, func() bool {
+		rt.syncs.qmu.Lock()
+		defer rt.syncs.qmu.Unlock()
+		b := rt.syncs.pending[f.repo]
+		return b != nil && len(b.members) == n
+	}, 10*time.Second, 10*time.Millisecond)
+	rt.syncs.mu.Unlock()
+
+	var ids []string
+	var snaps []string
+	for range n {
+		res := <-results
+		require.NoError(t, res.err)
+		require.NotNil(t, res.st.Bundle)
+		ids = append(ids, res.st.Bundle.ID)
+		snaps = append(snaps, res.st.Snapshot)
+	}
+	assert.Equal(t, []string{ids[0], ids[0], ids[0]}, ids, "同一批、同样的 have：共用一个 bundle")
+	assert.Equal(t, []string{snaps[0], snaps[0], snaps[0]}, snaps)
+	bundles, _ := filepath.Glob(filepath.Join(rt.tmpDir(), "sync-*.bundle"))
+	assert.Len(t, bundles, 1)
+}
+
+// 排队中的请求全部离开后，这一批不再替它们做快照。
+func TestSyncPrepareAbandonedBatchIsCancelled(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	f := newGitFixture(t, rt.home)
+	setWorkdir(rt, f.repo)
+
+	rt.syncs.mu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := rt.syncPrepare(ctx, apigen.OrbSyncPrepareRequest{Have: []string{f.base}})
+		done <- err
+	}()
+	var b *syncBatch
+	require.Eventually(t, func() bool {
+		rt.syncs.qmu.Lock()
+		defer rt.syncs.qmu.Unlock()
+		b = rt.syncs.pending[f.repo]
+		return b != nil
+	}, 10*time.Second, 10*time.Millisecond)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	assert.Error(t, b.ctx.Err(), "没人等了：快照取消")
+	rt.syncs.qmu.Lock()
+	assert.Nil(t, rt.syncs.pending[f.repo], "后来的请求不会加入已取消的一批")
+	rt.syncs.qmu.Unlock()
+	rt.syncs.mu.Unlock()
+	// 下一次请求照常完成
+	st, err := rt.syncPrepare(context.Background(), apigen.OrbSyncPrepareRequest{Have: []string{f.base}})
+	require.NoError(t, err)
+	assert.NotNil(t, st.Bundle)
 }

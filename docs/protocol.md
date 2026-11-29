@@ -74,7 +74,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/orbs/{id}/fs/mkdir`|`mkdirOrbFs`|`FsPathRequest{path}`|`FsEntry`|
 |`POST /api/v1/orbs/{id}/fs/rename`|`renameOrbFs`|`FsRenameRequest{from, to, overwrite?}`|`FsEntry`（目标）|
 |`POST /api/v1/orbs/{id}/fs/delete`|`deleteOrbFs`|`FsPathRequest`|`204`|
-|`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?`, `scope?`, `commit?`, `base?`, `bg?`|`GitStatus`|
+|`GET /api/v1/orbs/{id}/git/status`|`getOrbGitStatus`|`root?`, `scope?`, `commit?`, `base?`, `light?`, `bg?`|`GitStatus`|
 |`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`|`GitFileDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
 |`POST /api/v1/orbs/{id}/git/stage`|`stageOrbGit`|`GitPathsRequest{root?, paths[]}`|`204`|
@@ -162,7 +162,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 
 |路由|实现要点|
 |---|---|
-|`GET /git/status`|`git diff --no-ext-diff -M --name-status -z <from> [<to>]` 与同参数 `--numstat -z`；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断|
+|`GET /git/status`|`git diff --no-ext-diff -M --name-status -z <from> [<to>]` 与同参数 `--numstat -z`；to 为工作区时并入 `git ls-files --others --exclude-standard -z`（`untracked`；≤1MiB 的文本文件给出行数）与 `git status --porcelain=v2 -z --untracked-files=no` 得出的 `staged`（X≠`.` 且 Y=`.` → `full`；二者都≠`.` → `partial`；否则 `none`；`u` 记录 → `conflicted`）。numstat 两列都是 `-` → `binary:true`。超过 2000 个文件截断。未跟踪文件为数行读取的内容一次请求合计 ≤32MiB，超出部分不给行数。`light=1`（后台改动提示）：diff 与 status 均加 `--no-renames`，未跟踪文件不读内容（无行数、`binary:false`）。同参数的并发请求合并为一次计算、同时至多算 4 份；`light` 的结果复用 2s；`stage` / `unstage` 之后的请求不复用此前开始的计算|
 |`GET /git/diff`|`git diff --no-ext-diff -M -U3 <from> [<to>] -- <path> [<oldPath>]`；未跟踪文件用 `git diff --no-index -U3 -- /dev/null <abs>`（退出码 1 视为成功）。读到 1MiB 即终止进程、按最后一个换行截断并置 `truncated`。二进制 → `kind:"binary"`、`patch:""`；未跟踪且 >4MiB → `kind:"large"`|
 |`GET /git/commits`|`git log --format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s%x1e -n <limit+1> <mergeBase>..HEAD`（无基线时为 `HEAD`）；`ts` 换算为毫秒|
 |`POST /git/stage`|`GitPathsRequest`；`git add -A -- <paths>`|
@@ -494,7 +494,7 @@ Sec-Fetch-Site 不存在：
 
 |路由|行为|
 |---|---|
-|`POST /sync/prepare`|体 `OrbSyncPrepareRequest`。用临时 index（`<git-dir>/oryn-sync.index`，不碰真实 index、不跑钩子）`git add -A` + `write-tree`；树与 HEAD 相同 → `snapshot = head`、`dirty=false`，否则 `commit-tree <tree> -p <head>`（作者 / 提交者固定为 `Oryn Sync <sync@oryn.invalid>`、时间 `@0 +0000`：同树同父 → 同 sha）；更新 `refs/oryn/sync/{snapshot,head}`；`common` = `have` 中本仓库已有的提交；`snapshot ∉ have` 时 `git bundle create $HOME/.oryn/tmp/sync-<16 hex>.bundle refs/oryn/sync/snapshot refs/oryn/sync/head --not <common…>`|
+|`POST /sync/prepare`|体 `OrbSyncPrepareRequest`。用同步专用 index（`<git-dir>/oryn-sync.index`，跨轮保留以复用 stat 缓存；首次或出错后以真实 index 的副本为初值，无真实 index 时 `read-tree HEAD`；不碰真实 index、不跑钩子）`git add -A`，再按真实 index 对齐「被忽略但已跟踪」的文件（`ls-files -c -i --exclude-standard`），然后 `write-tree`；树与 HEAD 相同 → `snapshot = head`、`dirty=false`，否则 `commit-tree <tree> -p <head>`（作者 / 提交者固定为 `Oryn Sync <sync@oryn.invalid>`、时间 `@0 +0000`：同树同父 → 同 sha）；更新 `refs/oryn/sync/{snapshot,head}`；`common` = `have` 中本仓库已有的提交；`snapshot ∉ have` 时 `git bundle create - refs/oryn/sync/snapshot refs/oryn/sync/head --not <common…>`，stdout 写入 `$HOME/.oryn/tmp/sync-<16 hex>.bundle.part`，完成后改名为 `sync-<16 hex>.bundle`。同一仓库排队中的请求合并为一批（一次快照，`common` 相同者共用一个 bundle），全部请求离开后取消；各批串行。git 在独立进程组中运行，取消 / 超时（单次 5 分钟）/ 超限时整组 SIGKILL（含 `pack-objects`）。单个 bundle ≤1GiB，全部 bundle 合计 ≤2GiB（不足时回收 1 分钟前的旧 bundle），写入时计数、超限即停；`.part` 与旧版遗留的 `.lock` 在每批开始与 orbd 启动时删除，10 分钟前的 bundle 每批开始时删除、启动时全部删除|
 |`GET /sync/bundle?id=`|`http.ServeContent`；文件不存在 → 404 `sync_bundle_gone`|
 
 hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面代理：`prepare` 截止 6 分钟（`bg=1` 时 orb 不可用直接 409 `orb_not_ready`，不唤醒、不计交互），`bundle` 以原始字节转发。
@@ -535,6 +535,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`is_a_directory` / `too_large`|409 / 413|`publishOrbFile`|
 |`sync_no_commits` / `sync_no_common` / `sync_shallow`|409|orbd `/sync/prepare`|
 |`too_large`（bundle 超过 1GiB）|413|orbd `/sync/prepare`|
+|`no_space`（同步 bundle 总预算 2GiB 不足）|507|orbd `/sync/prepare`|
 |`sync_bundle_gone`|404|orbd `/sync/bundle`|
 |`orbd_outdated`（orbd 无 `sync` 特性）|409|控制面|
 

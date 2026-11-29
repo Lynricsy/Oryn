@@ -14588,6 +14588,9 @@ type GitHubNumberPath = int64
 // GitHubTriggerIDPath defines model for GitHubTriggerIdPath.
 type GitHubTriggerIDPath = string
 
+// GitLightQuery defines model for GitLightQuery.
+type GitLightQuery = bool
+
 // GitRootQuery defines model for GitRootQuery.
 type GitRootQuery = string
 
@@ -15170,6 +15173,9 @@ type GetOrbGitStatusParams struct {
 
 	// Base 基线分支名（如 `main`）
 	Base *GitBaseQuery `form:"base,omitempty" json:"base,omitempty"`
+
+	// Light 轻量状态（后台改动提示用）：不做重命名检测（重命名显示为删除 + 新增），不读未跟踪文件的内容（无行数，`binary` 恒为假）；已跟踪文件照给行数。接受 `1` / `true`
+	Light *GitLightQuery `form:"light,omitempty" json:"light,omitempty"`
 
 	// Bg 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true`
 	Bg *OrbBackgroundQuery `form:"bg,omitempty" json:"bg,omitempty"`
@@ -28476,6 +28482,19 @@ func (siw *ServerInterfaceWrapper) GetOrbGitStatus(w http.ResponseWriter, r *htt
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "base"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "base", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "light" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "light", r.URL.Query(), &params.Light, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "light"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "light", Err: err})
 		}
 		return
 	}

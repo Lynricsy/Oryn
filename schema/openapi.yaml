@@ -1994,6 +1994,7 @@ paths:
         - { $ref: '#/components/parameters/GitScopeQuery' }
         - { $ref: '#/components/parameters/GitCommitQuery' }
         - { $ref: '#/components/parameters/GitBaseQuery' }
+        - { $ref: '#/components/parameters/GitLightQuery' }
         - { $ref: '#/components/parameters/OrbBackgroundQuery' }
       responses:
         '200':
@@ -8550,6 +8551,11 @@ components:
       in: query
       description: 基线分支名（如 `main`）
       schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+    GitLightQuery:
+      name: light
+      in: query
+      description: 轻量状态（后台改动提示用）：不做重命名检测（重命名显示为删除 + 新增），不读未跟踪文件的内容（无行数，`binary` 恒为假）；已跟踪文件照给行数。接受 `1` / `true`
+      schema: { type: boolean, default: false }
     GitDiffPathQuery:
       name: path
       in: query

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -23,6 +24,8 @@ import (
 
 const (
 	gitTimeout = 20 * time.Second
+	// gitWaitDelay：git 组长退出 / 被杀后 Wait 等待后代关闭输出的上限。
+	gitWaitDelay = 2 * time.Second
 	// emptyTree 是空树对象（HEAD 未出生、根提交的父提交）。
 	emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 	// maxGitFiles 是 status 文件数上限；maxPatchBytes 是单文件 patch 上限；maxGitCommits 是 commits 上限。
@@ -32,9 +35,17 @@ const (
 	// untrackedCountBytes：不超过它的未跟踪文本文件给出行数；untrackedDiffBytes：超过它的未跟踪文件 diff 为 large。
 	untrackedCountBytes = 1 << 20
 	untrackedDiffBytes  = 4 << 20
+	// untrackedReadBudget 是一次 status 为数未跟踪文件行数 / 判断二进制而读取的总字节上限：单文件 1MiB × 2000 个
+	// 意味着一次请求最多读 ~2GiB；预算用完后其余文件不给行数（同「过大」）。
+	untrackedReadBudget = 32 << 20
 	// maxGitOutput 是列举类 git 输出的读取上限（防止巨型仓库耗尽内存）。
 	maxGitOutput = 64 << 20
 	maxGitPaths  = 10000
+	// maxStatusRuns 是同时在算的 status 数（不同仓库 / 参数）；同参数的并发请求合并成一次，不占额外名额。
+	maxStatusRuns = 4
+	// lightStatusTTL：轻量 status（后台改动提示）结果的复用时长。多个标签页 / 线程的提示检查会在同一次
+	// 工作区活动后先后到达，复用避免重复跑 git；提示晚 2s 无妨。完整 status 只合并在途请求、不复用结果。
+	lightStatusTTL = 2 * time.Second
 )
 
 var (
@@ -50,7 +61,7 @@ type gitResult struct {
 	stderr    string
 }
 
-// git 在 dir 中执行 git（20s 超时），stdout 至多读 limit 字节，超出即杀掉进程并置 truncated。
+// git 在 dir 中执行 git（20s 超时），stdout 至多读 limit 字节，超出即杀掉整个进程组并置 truncated。
 // 只有无法启动、超时或被信号杀死（且非截断）时返回错误；非零退出码由调用方按 code 判断。
 func (r *Runtime) git(ctx context.Context, dir string, stdin []byte, limit int, args ...string) (gitResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
@@ -60,7 +71,7 @@ func (r *Runtime) git(ctx context.Context, dir string, stdin []byte, limit int, 
 		"-c", "core.quotepath=off", "-c", "color.ui=false",
 		"-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
 	}, args...)
-	cmd := r.bins.command(ctx, "git", full...)
+	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
 	env := r.baseEnv()
 	env["GIT_OPTIONAL_LOCKS"] = "0"
 	env["GIT_TERMINAL_PROMPT"] = "0"
@@ -82,7 +93,7 @@ func (r *Runtime) git(ctx context.Context, dir string, stdin []byte, limit int, 
 	res := gitResult{out: out}
 	if len(out) > limit {
 		res.out, res.truncated = out[:limit], true
-		_ = cmd.Process.Kill()
+		killCmdGroup(cmd)
 		_, _ = io.Copy(io.Discard, pipe)
 	}
 	werr := cmd.Wait()
@@ -412,32 +423,59 @@ func (r *Runtime) handleGitStatus(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	ctx := req.Context()
+	light, err := parseBoolQuery(req, "light")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	scopeRoot, wd, err := r.scope(req)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	loc, err := r.locateRepo(ctx, scopeRoot, wd, q.root)
+	key := strings.Join([]string{scopeRoot, wd, q.root, q.scope, q.commit, q.base, strconv.FormatBool(light)}, "\x00")
+	res, err := r.gitStatus.do(req.Context(), key, light, func(ctx context.Context) (apigen.GitStatus, error) {
+		return r.gitStatusOf(ctx, scopeRoot, wd, q, light)
+	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// parseBoolQuery 解析可选的布尔查询参数（`1` / `true` / `0` / `false`，缺省为假）。
+func parseBoolQuery(req *http.Request, name string) (bool, error) {
+	v := req.URL.Query().Get(name)
+	if v == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, badRequest("invalid %s %q", name, v)
+	}
+	return b, nil
+}
+
+// gitStatusOf 计算一次 status。light 为真时是后台改动提示用的轻量版：不做重命名检测（免去对增删文件两两比对
+// 内容），不读未跟踪文件（不给行数，binary 恒为假）；已跟踪文件的增删行数照给，提示仍能发现已改文件的再次修改。
+func (r *Runtime) gitStatusOf(ctx context.Context, scopeRoot, wd string, q gitQuery, light bool) (apigen.GitStatus, error) {
+	loc, err := r.locateRepo(ctx, scopeRoot, wd, q.root)
+	if err != nil {
+		return apigen.GitStatus{}, err
+	}
 	if loc.top == "" {
-		writeJSON(w, http.StatusOK, apigen.GitStatus{
+		return apigen.GitStatus{
 			Repo: false, Scope: apigen.GitScope(q.scope), Files: []apigen.GitFileChange{}, Candidates: candidates(loc),
-		})
-		return
+		}, nil
 	}
 	st, err := r.repoState(ctx, loc.top, q)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return apigen.GitStatus{}, err
 	}
-	files, truncated, err := r.changedFiles(ctx, loc.top, st.rng)
+	files, truncated, err := r.changedFiles(ctx, loc.top, st.rng, light)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return apigen.GitStatus{}, err
 	}
 	res := apigen.GitStatus{
 		Repo: true, Root: &loc.top, Base: st.base, Scope: apigen.GitScope(q.scope), Files: files, Truncated: truncated,
@@ -448,17 +486,106 @@ func (r *Runtime) handleGitStatus(w http.ResponseWriter, req *http.Request) {
 	if st.head != "" {
 		res.Head = &st.head
 	}
-	writeJSON(w, http.StatusOK, res)
+	return res, nil
 }
 
-// changedFiles 计算范围内的文件改动；to 为工作区时并入未跟踪文件与暂存状态。
-func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange) ([]apigen.GitFileChange, bool, error) {
-	diffArgs := append([]string{"diff", "--no-ext-diff", "-M", "--name-status", "-z"}, rng.args()...)
+// gitStatusFlights 合并同参数的并发 /git/status（Web 的多个标签页、线程与面板会在同一次工作区活动后一齐来查），
+// 并以 maxStatusRuns 限制同时在算的份数。计算脱离单个请求运行，全部等待者都离开后才取消；暂存 / 取消暂存后
+// invalidate 换代，之后的请求不会拿到操作之前开始的结果。零值可用。
+type gitStatusFlights struct {
+	mu      sync.Mutex
+	gen     uint64
+	flights map[string]*statusFlight
+	sem     chan struct{}
+}
+
+type statusFlight struct {
+	done    chan struct{}
+	res     apigen.GitStatus
+	err     error
+	light   bool
+	at      time.Time // 完成时间；在途时为零
+	waiters int
+	cancel  context.CancelFunc
+}
+
+// invalidate 让之后的请求不再加入或复用此前开始的计算。
+func (f *gitStatusFlights) invalidate() {
+	f.mu.Lock()
+	f.gen++
+	f.mu.Unlock()
+}
+
+// do 返回 key 对应的 status：有在途（或轻量且未过期）的同参数计算就等它，否则新起一份。
+func (f *gitStatusFlights) do(ctx context.Context, key string, light bool, run func(context.Context) (apigen.GitStatus, error)) (apigen.GitStatus, error) {
+	f.mu.Lock()
+	if f.flights == nil {
+		f.flights = map[string]*statusFlight{}
+		f.sem = make(chan struct{}, maxStatusRuns)
+	}
+	now := time.Now()
+	for k, fl := range f.flights {
+		if !fl.at.IsZero() && now.Sub(fl.at) >= lightStatusTTL {
+			delete(f.flights, k)
+		}
+	}
+	k := strconv.FormatUint(f.gen, 10) + "\x00" + key
+	fl := f.flights[k]
+	if fl == nil {
+		fctx, cancel := context.WithCancel(context.Background())
+		fl = &statusFlight{done: make(chan struct{}), light: light, cancel: cancel}
+		f.flights[k] = fl
+		go f.run(fctx, k, fl, run)
+	}
+	fl.waiters++
+	f.mu.Unlock()
+	select {
+	case <-fl.done:
+		return fl.res, fl.err
+	case <-ctx.Done():
+		f.mu.Lock()
+		if fl.waiters--; fl.waiters == 0 && fl.at.IsZero() {
+			// 没人等了：取消在途的 git（整组杀掉），并且不让后来者加入一份已取消的计算
+			fl.cancel()
+			if f.flights[k] == fl {
+				delete(f.flights, k)
+			}
+		}
+		f.mu.Unlock()
+		return apigen.GitStatus{}, ctx.Err()
+	}
+}
+
+func (f *gitStatusFlights) run(ctx context.Context, k string, fl *statusFlight, run func(context.Context) (apigen.GitStatus, error)) {
+	defer fl.cancel()
+	select {
+	case f.sem <- struct{}{}:
+		fl.res, fl.err = run(ctx)
+		<-f.sem
+	case <-ctx.Done():
+		fl.err = ctx.Err()
+	}
+	f.mu.Lock()
+	fl.at = time.Now()
+	if (fl.err != nil || !fl.light) && f.flights[k] == fl {
+		delete(f.flights, k)
+	}
+	f.mu.Unlock()
+	close(fl.done)
+}
+
+// changedFiles 计算范围内的文件改动；to 为工作区时并入未跟踪文件与暂存状态。light 见 gitStatusOf。
+func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, light bool) ([]apigen.GitFileChange, bool, error) {
+	renames := "-M"
+	if light {
+		renames = "--no-renames"
+	}
+	diffArgs := append([]string{"diff", "--no-ext-diff", renames, "--name-status", "-z"}, rng.args()...)
 	nameStatus, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, append(diffArgs, "--")...)
 	if err != nil {
 		return nil, false, err
 	}
-	numArgs := append([]string{"diff", "--no-ext-diff", "-M", "--numstat", "-z"}, rng.args()...)
+	numArgs := append([]string{"diff", "--no-ext-diff", renames, "--numstat", "-z"}, rng.args()...)
 	numstat, ntrunc, err := r.gitOK(ctx, top, nil, maxGitOutput, append(numArgs, "--")...)
 	if err != nil {
 		return nil, false, err
@@ -472,10 +599,10 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange) ([
 		byPath[c.Path] = c
 	}
 	if rng.worktree {
-		if err := r.mergeIndexState(ctx, top, byPath, add); err != nil {
+		if err := r.mergeIndexState(ctx, top, light, byPath, add); err != nil {
 			return nil, false, err
 		}
-		ut, err := r.untracked(ctx, top, maxGitFiles+1-len(order))
+		ut, err := r.untracked(ctx, top, maxGitFiles+1-len(order), !light)
 		if err != nil {
 			return nil, false, err
 		}
@@ -501,8 +628,13 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange) ([
 // mergeIndexState 以 `git status --porcelain=v2` 补上暂存状态：X≠. 且 Y=. → full；二者都≠. → partial；
 // `u` 记录 → conflicted（不在列表中的冲突文件也加入）。净差异里没有、但索引或工作区相对 HEAD 有改动的文件
 // （如暂存了修改、又把工作区改回 HEAD 的内容）同样加入，行数省略：它们仍有可撤销的暂存内容。
-func (r *Runtime) mergeIndexState(ctx context.Context, top string, byPath map[string]*apigen.GitFileChange, add func(*apigen.GitFileChange)) error {
-	out, _, err := r.gitOK(ctx, top, nil, maxGitOutput, "status", "--porcelain=v2", "-z", "--untracked-files=no")
+// light 时与 diff 一样不做重命名检测；否则沿用 git 的默认。
+func (r *Runtime) mergeIndexState(ctx context.Context, top string, light bool, byPath map[string]*apigen.GitFileChange, add func(*apigen.GitFileChange)) error {
+	args := []string{"status", "--porcelain=v2", "-z", "--untracked-files=no"}
+	if light {
+		args = append(args, "--no-renames")
+	}
+	out, _, err := r.gitOK(ctx, top, nil, maxGitOutput, args...)
 	if err != nil {
 		return err
 	}
@@ -579,41 +711,72 @@ type untrackedList struct {
 	truncated bool
 }
 
-// untracked 列出至多 max 个未跟踪文件（遵守 .gitignore）；≤1MiB 的文本文件给出行数。
-func (r *Runtime) untracked(ctx context.Context, top string, max int) (untrackedList, error) {
+// untracked 列出至多 max 个未跟踪文件（遵守 .gitignore）。count 为真时 ≤1MiB 的文本文件给出行数、较大的
+// 文件嗅探是否二进制，读取总量受 untrackedReadBudget 限制（用完后其余文件只列路径），每个文件前检查 ctx；
+// count 为假时完全不读文件内容。
+func (r *Runtime) untracked(ctx context.Context, top string, max int, count bool) (untrackedList, error) {
 	var res untrackedList
 	out, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return res, err
 	}
 	res.truncated = truncated
+	budget := int64(untrackedReadBudget)
 	for _, p := range gitdiff.NULFields(out) {
 		if len(res.files) >= max {
 			res.truncated = true
 			break
 		}
 		c := &apigen.GitFileChange{Path: p, Status: apigen.GitFileChangeStatusUntracked, Staged: apigen.GitFileChangeStagedNone}
+		res.files = append(res.files, c)
+		if !count || budget <= 0 {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		abs := filepath.Join(top, p)
-		if fi, err := os.Lstat(abs); err == nil && fi.Mode().IsRegular() {
-			if fi.Size() <= untrackedCountBytes {
-				if b, err := os.ReadFile(abs); err == nil {
-					if bytes.IndexByte(b, 0) >= 0 {
-						c.Binary = true
-					} else {
-						n := bytes.Count(b, []byte{'\n'})
-						if len(b) > 0 && b[len(b)-1] != '\n' {
-							n++
-						}
-						c.Additions, c.Deletions = &n, new(0)
-					}
-				}
-			} else if bin, err := hasNUL(abs); err == nil {
+		fi, err := os.Lstat(abs)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if fi.Size() > untrackedCountBytes || fi.Size() > budget {
+			if budget < textSniffBytes {
+				budget = 0
+				continue
+			}
+			budget -= textSniffBytes
+			if bin, err := hasNUL(abs); err == nil {
 				c.Binary = bin
 			}
+			continue
 		}
-		res.files = append(res.files, c)
+		budget -= fi.Size()
+		b, err := readAtMost(abs, fi.Size())
+		if err != nil {
+			continue
+		}
+		if bytes.IndexByte(b, 0) >= 0 {
+			c.Binary = true
+			continue
+		}
+		n := bytes.Count(b, []byte{'\n'})
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			n++
+		}
+		c.Additions, c.Deletions = &n, new(0)
 	}
 	return res, nil
+}
+
+// readAtMost 读取文件的前 limit 字节；文件在 Lstat 之后变大时也不会多读。
+func readAtMost(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 // hasNUL 报告文件前 8KiB 是否含 NUL（git 判断二进制的同一启发式）。
@@ -867,7 +1030,10 @@ func (r *Runtime) handleGitStage(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if _, _, err := r.gitOK(req.Context(), top, spec, 64<<10, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+	_, _, err = r.gitOK(req.Context(), top, spec, 64<<10, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+	// 暂存区可能已变（失败也可能做了一部分）：之后的 status 不能沿用操作前开始的计算
+	r.gitStatus.invalidate()
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -890,7 +1056,9 @@ func (r *Runtime) handleGitUnstage(w http.ResponseWriter, req *http.Request) {
 	if head == "" {
 		args = []string{"rm", "-r", "-q", "--cached", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"}
 	}
-	if _, _, err := r.gitOK(ctx, top, spec, 64<<10, args...); err != nil {
+	_, _, err = r.gitOK(ctx, top, spec, 64<<10, args...)
+	r.gitStatus.invalidate()
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
