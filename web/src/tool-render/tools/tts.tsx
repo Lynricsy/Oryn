@@ -128,7 +128,12 @@ function AudioPlayer({
 	const toggle = () => {
 		const el = ref.current;
 		if (!el) return;
-		if (el.paused) void el.play().catch(() => setFailed(true));
+		// 加载中被 pause() 打断的 play() 以 AbortError 拒绝：是正常暂停，不是加载失败
+		if (el.paused)
+			void el.play().catch((e: unknown) => {
+				if (!(e instanceof DOMException && e.name === "AbortError"))
+					setFailed(true);
+			});
 		else el.pause();
 	};
 	const pct = duration ? Math.min(100, (time / duration) * 100) : 0;

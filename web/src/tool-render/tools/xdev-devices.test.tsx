@@ -1,7 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolView } from "../ToolView";
 import type { ToolResultLike } from "../types";
+
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * 以 `write xd://<tool>` 派发完成的形式渲染一个设备卡片。参数校验通过后内层工具出错时
@@ -250,6 +252,80 @@ describe("tts 卡片", () => {
 		unmount();
 		render(<ToolView name="tts" args={args} result={result} defaultOpen />);
 		expect(screen.queryByTestId("tts-audio")).toBeNull();
+	});
+
+	it("音频加载中点暂停（play() 被 AbortError 打断）不算加载失败，同一播放器可再次播放", async () => {
+		// 按 HTML 规范桩住媒体元素（jsdom 不实现播放）：play() 同步置 paused=false、派发 play，
+		// 返回的 Promise 等数据够播才兑现；兑现前 pause() 以 AbortError 拒绝它并派发 pause。
+		const media = new WeakMap<
+			HTMLMediaElement,
+			{ paused: boolean; reject?: (e: unknown) => void }
+		>();
+		const stateOf = (el: HTMLMediaElement) => {
+			const s = media.get(el) ?? { paused: true };
+			media.set(el, s);
+			return s;
+		};
+		vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(
+			function (this: HTMLMediaElement) {
+				return stateOf(this).paused;
+			},
+		);
+		const play = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockImplementation(function (this: HTMLMediaElement) {
+				const s = stateOf(this);
+				s.paused = false;
+				this.dispatchEvent(new Event("play"));
+				return new Promise<void>((_, reject) => {
+					s.reject = reject;
+				});
+			});
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+			this: HTMLMediaElement,
+		) {
+			const s = stateOf(this);
+			if (s.paused) return;
+			s.paused = true;
+			s.reject?.(
+				new DOMException(
+					"The play() request was interrupted by a call to pause().",
+					"AbortError",
+				),
+			);
+			s.reject = undefined;
+			this.dispatchEvent(new Event("pause"));
+		});
+		render(
+			<ToolView
+				name="tts"
+				args={{ text: "你好", output_path: "/work/out/a.mp3" }}
+				result={{
+					content: [
+						{
+							type: "text",
+							text: "Saved 48213 bytes to /work/out/a.mp3 (model=xai/grok-tts, voice=Ara)",
+						},
+					],
+					details: {
+						bytes: 48213,
+						voiceId: "Ara",
+						codec: "mp3",
+						backend: "xai",
+					},
+				}}
+				defaultOpen
+				host={{ orbFileUrl: (p) => `/orb${p}` }}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "播放" }));
+		// play 事件已到、按钮变成「暂停」，数据还没回来时点暂停
+		fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+		await act(async () => {});
+		expect(screen.getByTestId("tts-audio")).toBeInTheDocument();
+		expect(document.body).not.toHaveTextContent("音频加载失败");
+		fireEvent.click(screen.getByRole("button", { name: "播放" }));
+		expect(play).toHaveBeenCalledTimes(2);
 	});
 });
 
