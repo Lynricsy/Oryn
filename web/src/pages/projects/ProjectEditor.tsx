@@ -357,7 +357,16 @@ function EnvironmentFields({
 			<Field label={t("projects.defaultProvider")}>
 				<Select
 					value={f.defaultProvider ?? ""}
-					onChange={(v) => set("defaultProvider", v || undefined)}
+					onChange={(v) => {
+						set("defaultProvider", v || undefined);
+						// 新 provider 没有当前规格时回到继承，免得存下「B + 只有 A 才有的规格」
+						const next = providers.data?.providers.find((p) => p.name === v);
+						if (
+							f.defaultOrbType &&
+							!next?.orbTypes.some((ot) => ot.name === f.defaultOrbType)
+						)
+							set("defaultOrbType", undefined);
+					}}
 					options={[
 						{ value: "", label: t("projects.inherit") },
 						...(providers.data?.providers ?? []).map((p) => ({
