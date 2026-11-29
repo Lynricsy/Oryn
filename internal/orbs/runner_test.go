@@ -207,7 +207,7 @@ func TestRunnerLifecycle(t *testing.T) {
 	assert.ErrorIs(t, h.svc.Pause(ctx, r.OrbID, PauseFreeze), ErrRunnerUnsupported)
 	assert.ErrorIs(t, h.svc.Pause(ctx, r.OrbID, PauseStop), ErrRunnerUnsupported)
 	assert.ErrorIs(t, h.svc.Delete(ctx, r.OrbID), ErrRunnerUnsupported)
-	_, err = h.svc.Snapshot(ctx, r.OrbID)
+	_, err = takeSnapshot(ctx, h.svc, r.OrbID)
 	assert.ErrorIs(t, err, ErrRunnerUnsupported)
 	_, err = h.svc.Create(ctx, CreateParams{SnapshotOf: r.OrbID, SnapshotID: "snap-x"})
 	assert.ErrorIs(t, err, ErrRunnerUnsupported)

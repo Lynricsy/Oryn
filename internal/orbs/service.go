@@ -1121,18 +1121,27 @@ func (s *Service) afterStop(ch *change) {
 // 以及 ready → stopping（根本不入队 spawn）期间结束的 spawn 都不算：它成功会再发一遍 shutdown 与 pause{stop}，失败会把
 // 正常停机误判为 failed。按任务标识认，不比较时间：两个事务可以落在同一毫秒。
 func (s *Service) stopSpawn(ctx context.Context, job db.Job, orb db.Orb) bool {
+	id := s.stopSpawnJob(ctx, orb)
+	return id != "" && id == job.ID
+}
+
+// stopSpawnJob 返回这次停机要等的 spawn 任务 id（frozen → stopping 的状态事件里记下的 spawnJob）；不是从冻结停机时为空。
+func (s *Service) stopSpawnJob(ctx context.Context, orb db.Orb) string {
 	ev, err := s.st.Q.GetLatestOrbStateChange(ctx, orb.ID)
 	if err != nil {
 		slog.Warn("读取 orb 最近一次状态变化失败", "orb", orb.ID, "err", err)
-		return false
+		return ""
 	}
 	if ev.FromState != StateFrozen || ev.ToState != StateStopping {
-		return false
+		return ""
 	}
 	var detail struct {
 		SpawnJob string `json:"spawnJob"`
 	}
-	return json.Unmarshal([]byte(ev.Detail), &detail) == nil && detail.SpawnJob != "" && detail.SpawnJob == job.ID
+	if json.Unmarshal([]byte(ev.Detail), &detail) != nil {
+		return ""
+	}
+	return detail.SpawnJob
 }
 
 // shutdownThenPauseStop 等待 link（至多 wait）后发 shutdown，再在 orb 仍处于 stopping 时入队 pause{stop}。
@@ -1268,41 +1277,63 @@ func (s *Service) releaseSnapshot(ctx context.Context, providerID, orbID, snap s
 	slog.Info("快照已无引用，入队删除", "snapshot", snap)
 }
 
-// Snapshot 为 orb 入队 snapshot 任务并等待完成，返回快照 id（Docker 镜像名）。
-func (s *Service) Snapshot(ctx context.Context, orbID string) (string, error) {
+// Snapshot 以调用方给定的快照 id（Docker 镜像名）为 orb 拍快照并等待完成。按 (orb, 快照 id) 幂等：该 id 已有
+// snapshot 任务时加入它（在途则等待、已终态则直接取结果），不再入队第二份。调用方应先持久化 snapID 再调用，
+// 控制面重启后用同一个 id 续作，provider 上就不会留下无人引用的旧快照（B4）。
+func (s *Service) Snapshot(ctx context.Context, orbID, snapID string) error {
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if IsRunner(orb) {
-		return "", ErrRunnerUnsupported
+		return ErrRunnerUnsupported
 	}
 	if IsSandbox(orb) {
-		return "", fmt.Errorf("%w: orb %s 是沙箱，不能拍快照", ErrInvalidState, orbID)
+		return fmt.Errorf("%w: orb %s 是沙箱，不能拍快照", ErrInvalidState, orbID)
 	}
-	snap := ids.Snapshot()
-	if _, err := s.snapshotAs(ctx, orb, snap); err != nil {
+	if _, err := s.snapshotAs(ctx, orb, snapID); err != nil {
 		if errors.Is(err, errTokenRotate) {
 			// 快照已在 provider 上、却带着仍有效的令牌：不交给调用方，入队删除
-			if _, derr := s.jobs.Enqueue(context.WithoutCancel(ctx), orb.ProviderID, orb.ID, jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: snap}); derr != nil {
-				slog.Warn("入队快照删除失败", "snapshot", snap, "err", derr)
+			if _, derr := s.jobs.Enqueue(context.WithoutCancel(ctx), orb.ProviderID, orb.ID, jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: snapID}); derr != nil {
+				slog.Warn("入队快照删除失败", "snapshot", snapID, "err", derr)
 			}
 		}
-		return "", err
+		return err
 	}
-	return snap, nil
+	return nil
 }
 
-// snapshotAs 为 orb 入队以 snap 为名的 snapshot 任务并等待完成，返回终态任务（其 result 带 snapshotBytes）。
-// 成功后轮换 orb 令牌（见 rotateToken）：快照里那一代令牌在快照交给任何人使用之前就已作废；轮换失败时返回
-// errTokenRotate，调用方负责回收快照（Snapshot 入队删除；项目快照经 discardBuild 删除 building 行与镜像）。
+// snapshotAs 为 orb 拍以 snap 为名的快照并等待完成，返回终态任务（其 result 带 snapshotBytes）。同名的 snapshot 任务
+// 已存在时加入它（查找与入队在同一事务里，不会并发入队两份）。成功后轮换 orb 令牌（见 rotateToken）：快照里那一代令牌
+// 在快照交给任何人使用之前就已作废——加入的是重启前已成功的任务时也再轮换一次（不知道上次是否轮换成功，多轮换一次
+// 只是让 orbd 重连）；轮换失败时返回 errTokenRotate，调用方负责回收快照（Snapshot 入队删除；项目快照经 discardBuild
+// 退役 building 行并删除镜像）。
 func (s *Service) snapshotAs(ctx context.Context, orb db.Orb, snap string) (db.Job, error) {
 	if orb.State == StateDeleting || orb.State == StateDeleted {
 		return db.Job{}, fmt.Errorf("%w: orb %s 已删除", ErrInvalidState, orb.ID)
 	}
-	job, err := s.jobs.Enqueue(ctx, orb.ProviderID, orb.ID, jobs.OpSnapshot, apigen.JobSnapshotParams{SnapshotID: snap})
+	var job db.Job
+	enqueued := false
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		j, err := q.FindSnapshotJob(ctx, db.FindSnapshotJobParams{OrbID: &orb.ID, SnapshotID: snap})
+		if err == nil {
+			job = j
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		job, err = s.jobs.EnqueueTx(ctx, q, s.nowMs(), orb.ProviderID, orb.ID, jobs.OpSnapshot, apigen.JobSnapshotParams{SnapshotID: snap})
+		enqueued = err == nil
+		return err
+	})
 	if err != nil {
 		return db.Job{}, err
+	}
+	if enqueued {
+		s.jobs.Signal(orb.ProviderID)
+	} else {
+		slog.Info("加入已有的快照任务", "orb", orb.ID, "snapshot", snap, "job", job.ID, "jobState", job.State)
 	}
 	done, err := s.jobs.Wait(ctx, job.ID)
 	if err != nil {
@@ -1574,57 +1605,48 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 	default:
 		return nil
 	}
-	all, err := s.st.Q.ListJobsByOrb(ctx, &orb.ID)
-	if err != nil {
-		return err
-	}
-	// latest 返回本状态期间（created_at ≥ state_changed_at；spawning 例外，它在认领 spawn 时才进入）入队的、
-	// 满足 match 的最新任务。
-	latest := func(sinceState bool, match func(db.Job) bool) *db.Job {
-		for i := len(all) - 1; i >= 0; i-- {
-			j := all[i]
-			if sinceState && j.CreatedAt < orb.StateChangedAt {
-				return nil
-			}
-			if match(j) {
-				return &j
-			}
+	// 只取本状态期间（created_at ≥ state_changed_at；spawning 例外，它在认领 spawn 时才进入）入队的、该操作最新的
+	// 一条任务：按 (orb, op, created_at) 索引取一行，不读整台 orb 的历史与输出。
+	latest := func(sinceState bool, op string, mode *string) (*db.Job, error) {
+		var since int64
+		if sinceState {
+			since = orb.StateChangedAt
 		}
-		return nil
-	}
-	op := func(want ...string) func(db.Job) bool {
-		return func(j db.Job) bool {
-			for _, w := range want {
-				if j.Op != w {
-					continue
-				}
-				if j.Op == jobs.OpPause {
-					mode := PauseStop
-					if orb.State == StateFreezing {
-						mode = PauseFreeze
-					}
-					return jobPauseMode(j) == mode
-				}
-				return true
-			}
-			return false
+		j, err := s.st.Q.LatestOrbJob(ctx, db.LatestOrbJobParams{OrbID: &orb.ID, Op: op, Since: since, Mode: mode})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		return &j, nil
 	}
 	var j *db.Job
+	var err error
 	switch orb.State {
 	case StateRequested, StateWaking:
-		j = latest(true, op(jobs.OpSpawn))
+		j, err = latest(true, jobs.OpSpawn, nil)
 	case StateSpawning:
-		j = latest(false, op(jobs.OpSpawn))
+		j, err = latest(false, jobs.OpSpawn, nil)
 	case StateFreezing:
-		j = latest(true, op(jobs.OpPause))
+		j, err = latest(true, jobs.OpPause, new(PauseFreeze))
 	case StateStopping:
 		// 不属于这次停机的 spawn（stopSpawn）不算：否则会把它的终态当作停机进度重放，而不是补发 shutdown → pause{stop}
-		j = latest(true, func(j db.Job) bool {
-			return op(jobs.OpPause)(j) || (j.Op == jobs.OpSpawn && s.stopSpawn(ctx, j, orb))
-		})
+		j, err = latest(true, jobs.OpPause, new(PauseStop))
+		if err == nil {
+			if id := s.stopSpawnJob(ctx, orb); id != "" {
+				sp, gerr := s.st.Q.GetJob(ctx, id)
+				if gerr == nil && sp.OrbID != nil && *sp.OrbID == orb.ID && sp.CreatedAt >= orb.StateChangedAt &&
+					(j == nil || sp.CreatedAt > j.CreatedAt || (sp.CreatedAt == j.CreatedAt && sp.ID > j.ID)) {
+					j = &sp
+				}
+			}
+		}
 	case StateDeleting:
-		j = latest(true, op(jobs.OpDelete))
+		j, err = latest(true, jobs.OpDelete, nil)
+	}
+	if err != nil {
+		return err
 	}
 	if j != nil {
 		if j.State == jobs.StateQueued || j.State == jobs.StateClaimed {

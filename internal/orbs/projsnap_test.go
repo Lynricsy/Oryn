@@ -381,7 +381,7 @@ func TestProjectSnapshotLifecycle(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 
 	// fork 快照：spawn 不带 snapshotOptional，删除最后一个使用者后由 releaseSnapshot 立即回收
-	fork, err := e.svc.Snapshot(ctx, a.ID)
+	fork, err := takeSnapshot(ctx, e.svc, a.ID)
 	require.NoError(t, err)
 	g := e.createReady(CreateParams{SnapshotOf: a.ID, SnapshotID: fork})
 	assert.Nil(t, e.createSpawn(g.ID).SnapshotOptional)

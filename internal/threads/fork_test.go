@@ -19,7 +19,7 @@ type nopOrbs struct{}
 
 func (nopOrbs) Create(context.Context, OrbCreate) (db.Orb, error) { return db.Orb{}, nil }
 func (nopOrbs) Wake(context.Context, string) error                { return nil }
-func (nopOrbs) Snapshot(context.Context, string) (string, error)  { return "", nil }
+func (nopOrbs) Snapshot(context.Context, string, string) error    { return nil }
 func (nopOrbs) Ctl(string) (*link.Ctl, bool)                      { return nil, false }
 func (nopOrbs) HandleRequest(string, func(context.Context, string, json.RawMessage) (any, error)) {
 }

@@ -1260,7 +1260,8 @@ func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThre
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	op := forkOp{Stage: forkStageSnapshot, Src: src.id, SrcOrb: orbID, ForkAt: entry, Type: srcOrb.Type}
+	// 快照 id 随线程行一起落库，再由后台入队快照任务（B4：重启续作复用这个 id）
+	op := forkOp{Stage: forkStageSnapshot, Src: src.id, SrcOrb: orbID, ForkAt: entry, Type: srcOrb.Type, SnapshotID: ids.Snapshot()}
 	if srcOrb.ProjectID != nil {
 		op.ProjectID = *srcOrb.ProjectID
 	}

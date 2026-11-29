@@ -49,6 +49,9 @@ const (
 	RetireProviderRemoved = "provider_removed"
 	// RetireSetupChanged：增量刷新时仓库内 setup / services.yaml 变了或基线不是快进（S-P2-1）。
 	RetireSetupChanged = "setup_changed"
+	// retireBuildFailed 是放弃的构建（discardBuild）：行只用来跟踪镜像的删除，删除成功后随之删除；项目快照列表不展示它
+	// （与以前直接删行时用户看到的一致），因此不进对外契约。
+	retireBuildFailed = "build_failed"
 )
 
 // orbd hello 特性（M11a）。
@@ -65,7 +68,7 @@ const (
 const EventPool = "pool"
 
 const (
-	// snapshotBuildStale 是 building 行的最长存活时间：超过即视为控制面重启留下的残留，删行并清理镜像。
+	// snapshotBuildStale 是 building 行的最长存活时间：超过即视为控制面重启留下的残留，作废并清理镜像。
 	snapshotBuildStale = 15 * time.Minute
 	// snapshotGCRetry 是同一份退役快照两次入队 delete_snapshot 的最小间隔。
 	snapshotGCRetry = 10 * time.Minute
@@ -514,34 +517,32 @@ func (s *Service) publishSnapshot(ctx context.Context, orb db.Orb, snapID, hash 
 }
 
 // discardBuild 放弃一次构建并清理可能已提交的镜像（幂等）。只有赢得 building 行的一方删镜像（CP-2）：
-//   - 删掉了 building 行：入队 delete_snapshot；
+//   - building 行由这里作废（building → retired/build_failed）：入队 delete_snapshot；
 //   - 行已发布（ready，或发布后才退役）：别人的有效快照，什么也不做；
-//   - 行在构建期间被作废（retired 且从未 ready）：镜像无人发布，由这里入队删除并登记到行上（gcRetired 不再重复入队）。
+//   - 行在构建期间被作废（retired 且从未 ready）：镜像无人发布，同样由这里入队删除。
+//
+// 跟踪行一直保留到删除成功（onSnapshotDeleted 删行）：入队失败或进程在入队前退出时，行仍是「退役、从未 ready、
+// 没有回收任务」，周期回收（gcRetired）过了 snapshotBuildStale 之后补删，不会留下无人跟踪的镜像（B4）。
 //
 // orbID 非空时任务挂在该 orb 上，与它的 snapshot 任务串行（不会抢在仍排队的提交之前删除）。
 func (s *Service) discardBuild(ctx context.Context, providerID, orbID, snapID string) {
-	n, err := s.st.Q.DeleteBuildingProjectSnapshot(ctx, snapID)
+	if _, err := s.st.Q.CancelBuildingProjectSnapshot(ctx, db.CancelBuildingProjectSnapshotParams{
+		RetiredAt: s.nowMs(), RetireReason: retireBuildFailed, ID: snapID,
+	}); err != nil {
+		slog.Warn("作废 building 快照行失败", "snapshot", snapID, "err", err)
+		return
+	}
+	row, err := s.st.Q.GetProjectSnapshot(ctx, snapID)
+	if err != nil || row.State != SnapshotRetired || row.ReadyAt != nil || row.GcJobID != nil {
+		return
+	}
+	job, err := s.jobs.Enqueue(ctx, providerID, orbID, jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: snapID})
 	if err != nil {
-		slog.Warn("删除 building 快照行失败", "snapshot", snapID, "err", err)
+		slog.Warn("入队快照删除失败，留给周期回收", "snapshot", snapID, "err", err)
 		return
 	}
-	if n == 0 {
-		row, err := s.st.Q.GetProjectSnapshot(ctx, snapID)
-		if err != nil || row.State != SnapshotRetired || row.ReadyAt != nil || row.GcJobID != nil {
-			return
-		}
-		job, err := s.jobs.Enqueue(ctx, providerID, orbID, jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: snapID})
-		if err != nil {
-			slog.Warn("入队快照删除失败", "snapshot", snapID, "err", err)
-			return
-		}
-		if err := s.st.Q.MarkProjectSnapshotGC(ctx, db.MarkProjectSnapshotGCParams{GcJobID: job.ID, GcAttemptAt: s.nowMs(), ID: snapID}); err != nil {
-			slog.Warn("记录项目快照回收失败", "snapshot", snapID, "err", err)
-		}
-		return
-	}
-	if _, err := s.jobs.Enqueue(ctx, providerID, orbID, jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: snapID}); err != nil {
-		slog.Warn("入队快照删除失败", "snapshot", snapID, "err", err)
+	if err := s.st.Q.MarkProjectSnapshotGC(ctx, db.MarkProjectSnapshotGCParams{GcJobID: job.ID, GcAttemptAt: s.nowMs(), ID: snapID}); err != nil {
+		slog.Warn("记录项目快照回收失败", "snapshot", snapID, "err", err)
 	}
 }
 

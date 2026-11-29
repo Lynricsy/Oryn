@@ -49,6 +49,13 @@ const (
 	// MaxClaimWait 是单次长轮询的最长等待。
 	MaxClaimWait  = 60 * time.Second
 	sweepInterval = 15 * time.Second
+	// DefaultRetention 是终态任务的保留时长：之后分批回收（Prune），认领与启动对账不再随历史无限增长。
+	DefaultRetention = 7 * 24 * time.Hour
+	// pruneInterval 是终态回收的周期；pruneBatch 是一条 DELETE 的行数，pruneMaxBatches 是一轮的批数上限
+	// （一轮至多 5,000 行；批间归还 SQLite 唯一连接，积压由后续几轮消化）。
+	pruneInterval   = 10 * time.Minute
+	pruneBatch      = 200
+	pruneMaxBatches = 25
 )
 
 // ErrNotFound 表示任务不存在或不属于该 provider。
@@ -75,6 +82,8 @@ type Queue struct {
 	ClaimLease time.Duration
 	// MaxAttempts 是最大尝试次数。
 	MaxAttempts int
+	// Retention 是终态任务的保留时长（Prune）。
+	Retention time.Duration
 
 	hooksMu sync.RWMutex
 	hooks   Hooks
@@ -97,6 +106,7 @@ func New(st *store.Store) *Queue {
 		Now:         time.Now,
 		ClaimLease:  DefaultClaimLease,
 		MaxAttempts: DefaultMaxAttempts,
+		Retention:   DefaultRetention,
 		signals:     map[string]chan struct{}{},
 		waiters:     map[string][]chan db.Job{},
 		fs:          NewFSRelay(),
@@ -400,13 +410,44 @@ func (q *Queue) Sweep(ctx context.Context) error {
 	return nil
 }
 
-// Run 周期性执行 Sweep，直到 ctx 结束。
+// Prune 分批删除完成早于保留期的终态任务（输出尾部每条可达 64 KiB）。恢复与快照回收仍会读的任务不删：
+// 项目快照登记的回收任务、处于过渡状态的 orb 的任务（启动对账要重放本状态的任务）、fork 续作仍在等待的快照任务。
+// 返回删除的行数。
+func (q *Queue) Prune(ctx context.Context) (int64, error) {
+	before := q.nowMs() - q.Retention.Milliseconds()
+	var total int64
+	for range pruneMaxBatches {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		n, err := q.st.Q.PruneFinishedJobs(ctx, db.PruneFinishedJobsParams{Before: &before, Batch: pruneBatch})
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n < pruneBatch {
+			break
+		}
+	}
+	return total, nil
+}
+
+// Run 周期性执行 Sweep（每 15 秒）与 Prune（每 10 分钟），直到 ctx 结束。两者在同一协程里串行，不会重叠。
 func (q *Queue) Run(ctx context.Context) {
 	t := time.NewTicker(sweepInterval)
 	defer t.Stop()
+	var lastPrune time.Time
 	for {
 		if err := q.Sweep(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("任务租约巡检失败", "err", err)
+		}
+		if now := q.Now(); now.Sub(lastPrune) >= pruneInterval {
+			lastPrune = now
+			if n, err := q.Prune(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("回收终态任务失败", "err", err)
+			} else if n > 0 {
+				slog.Info("已回收终态任务", "count", n)
+			}
 		}
 		select {
 		case <-ctx.Done():

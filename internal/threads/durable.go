@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -17,7 +18,8 @@ import (
 
 // fork 续作阶段。
 const (
-	// forkStageSnapshot：fork copy 待对源 orb 做快照（线程尚无 orb）。
+	// forkStageSnapshot：fork copy 待对源 orb 做快照（线程尚无 orb）。SnapshotID 在入队快照任务之前就已落库，
+	// 重启后续作用同一个 id 加入原任务（orbs.Snapshot 按 id 幂等），不会再拍一份无人引用的快照。
 	forkStageSnapshot = "snapshot"
 	// forkStageCreateOrb：快照已完成（SnapshotID），待以它新建 orb。
 	forkStageCreateOrb = "create_orb"
@@ -249,8 +251,17 @@ func (s *Service) runForkCopy(ctx context.Context, t *thread, op forkOp) {
 		t.mu.Unlock()
 	}()
 	if op.Stage == forkStageSnapshot {
-		snap, err := s.orbs.Snapshot(ctx, op.SrcOrb)
-		if err != nil {
+		if op.SnapshotID == "" {
+			// 升级前落库的续作没有快照 id：先持久化再入队，之后的重启都复用它
+			op.SnapshotID = ids.Snapshot()
+			t.mu.Lock()
+			err := s.setForkOpLocked(ctx, t, &op)
+			t.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+		if err := s.orbs.Snapshot(ctx, op.SrcOrb, op.SnapshotID); err != nil {
 			if ctx.Err() != nil {
 				return // 控制面关闭：保留阶段，重启后续作
 			}
@@ -258,9 +269,9 @@ func (s *Service) runForkCopy(ctx context.Context, t *thread, op forkOp) {
 			s.failFork(ctx, t, fmt.Errorf("fork copy: snapshot failed: %w", err))
 			return
 		}
-		op.Stage, op.SnapshotID = forkStageCreateOrb, snap
+		op.Stage = forkStageCreateOrb
 		t.mu.Lock()
-		err = s.setForkOpLocked(ctx, t, &op)
+		err := s.setForkOpLocked(ctx, t, &op)
 		t.mu.Unlock()
 		if err != nil {
 			return

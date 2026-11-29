@@ -577,7 +577,7 @@ func TestStopSnapshotAndConnectTimeout(t *testing.T) {
 	o.mu.Lock()
 	oldSess := o.sess
 	o.mu.Unlock()
-	snap, err := h.svc.Snapshot(ctx, orb.ID)
+	snap, err := takeSnapshot(ctx, h.svc, orb.ID)
 	require.NoError(t, err)
 	assert.Regexp(t, `^oryn-snap-[0-9a-z]{26}$`, snap)
 	// 快照后源 orb 的令牌已轮换、旧 link 已关：等送达新令牌的 spawn 任务结束、orbd 用新令牌重连之后再停机
@@ -658,7 +658,7 @@ func TestSnapshotRelease(t *testing.T) {
 	src, err := h.svc.Create(ctx, CreateParams{Provider: "local", Type: "small"})
 	require.NoError(t, err)
 	h.waitState(src.ID, StateReady, 10*time.Second)
-	snap, err := h.svc.Snapshot(ctx, src.ID)
+	snap, err := takeSnapshot(ctx, h.svc, src.ID)
 	require.NoError(t, err)
 	a, err := h.svc.Create(ctx, CreateParams{SnapshotOf: src.ID, SnapshotID: snap})
 	require.NoError(t, err)
@@ -686,7 +686,7 @@ func TestSnapshotRelease(t *testing.T) {
 	src2, err := h.svc.Create(ctx, CreateParams{Provider: "local", Type: "small"})
 	require.NoError(t, err)
 	h.waitState(src2.ID, StateReady, 10*time.Second)
-	snap2, err := h.svc.Snapshot(ctx, src2.ID)
+	snap2, err := takeSnapshot(ctx, h.svc, src2.ID)
 	require.NoError(t, err)
 	_, err = h.svc.Create(ctx, CreateParams{SnapshotOf: src2.ID, SnapshotID: snap2, Type: "huge"})
 	require.ErrorIs(t, err, ErrBadType)
@@ -726,4 +726,10 @@ func TestLifecycleRealOrbd(t *testing.T) {
 		"frozen>waking", "waking>connecting", "connecting>resuming", "resuming>ready",
 		"ready>deleting", "deleting>deleted",
 	}, h.eventSeq(orb.ID), fmt.Sprintf("orbd log: %s", filepath.Join(drv.Root, "orbs", orb.ID, "orbd.log")))
+}
+
+// takeSnapshot 用新分配的快照 id 拍快照（调用方先持久化 id 的那一步在 orbs 层测试里不需要）。
+func takeSnapshot(ctx context.Context, svc *Service, orbID string) (string, error) {
+	id := ids.Snapshot()
+	return id, svc.Snapshot(ctx, orbID, id)
 }

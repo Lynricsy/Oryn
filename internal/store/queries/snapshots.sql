@@ -58,10 +58,11 @@ WHERE id = @id AND state = 'building';
 UPDATE project_snapshots SET use_count = use_count + 1, last_used_at = CAST(@last_used_at AS INTEGER)
 WHERE id = @id AND state = 'ready';
 
+-- Abandoned builds (retire_reason build_failed) are only tracked until their image is deleted; they are not listed.
 -- name: ListProjectSnapshotsByProject :many
 SELECT sqlc.embed(s), p.name AS provider_name
 FROM project_snapshots s JOIN providers p ON p.id = s.provider_id
-WHERE s.project_id = CAST(@project_id AS TEXT)
+WHERE s.project_id = CAST(@project_id AS TEXT) AND COALESCE(s.retire_reason, '') <> 'build_failed'
 ORDER BY s.created_at DESC, s.id DESC;
 
 -- name: ListProjectSnapshotsByState :many
@@ -85,6 +86,3 @@ WHERE id = @id;
 -- name: DeleteProjectSnapshot :exec
 DELETE FROM project_snapshots WHERE id = @id;
 
--- 0 rows = the row already left 'building' (published or cancelled meanwhile): the caller must not delete the image.
--- name: DeleteBuildingProjectSnapshot :execrows
-DELETE FROM project_snapshots WHERE id = @id AND state = 'building';

@@ -37,6 +37,42 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) error {
 	return err
 }
 
+const findSnapshotJob = `-- name: FindSnapshotJob :one
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs
+WHERE orb_id = ?1 AND op = 'snapshot' AND json_extract(params, '$.snapshotId') = CAST(?2 AS TEXT)
+ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+type FindSnapshotJobParams struct {
+	OrbID      *string `json:"orbId"`
+	SnapshotID string  `json:"snapshotId"`
+}
+
+// The newest snapshot job of an orb that writes @snapshot_id (fork recovery joins it instead of taking a second
+// snapshot under a new id).
+func (q *Queries) FindSnapshotJob(ctx context.Context, arg FindSnapshotJobParams) (Job, error) {
+	row := q.db.QueryRowContext(ctx, findSnapshotJob, arg.OrbID, arg.SnapshotID)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.ProviderID,
+		&i.OrbID,
+		&i.Op,
+		&i.Params,
+		&i.State,
+		&i.Attempt,
+		&i.ClaimedAt,
+		&i.LeaseUntil,
+		&i.FinishedAt,
+		&i.Output,
+		&i.Error,
+		&i.CreatedAt,
+		&i.ClaimGen,
+		&i.Result,
+	)
+	return i, err
+}
+
 const finishJob = `-- name: FinishJob :execrows
 UPDATE jobs SET state = ?1, finished_at = ?2, output = ?3, error = ?4, lease_until = NULL,
     result = ?5
@@ -77,6 +113,51 @@ SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_un
 
 func (q *Queries) GetJob(ctx context.Context, id string) (Job, error) {
 	row := q.db.QueryRowContext(ctx, getJob, id)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.ProviderID,
+		&i.OrbID,
+		&i.Op,
+		&i.Params,
+		&i.State,
+		&i.Attempt,
+		&i.ClaimedAt,
+		&i.LeaseUntil,
+		&i.FinishedAt,
+		&i.Output,
+		&i.Error,
+		&i.CreatedAt,
+		&i.ClaimGen,
+		&i.Result,
+	)
+	return i, err
+}
+
+const latestOrbJob = `-- name: LatestOrbJob :one
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs
+WHERE orb_id = ?1 AND op = ?2 AND created_at >= ?3
+  AND (CAST(?4 AS TEXT) IS NULL OR json_extract(params, '$.mode') = CAST(?4 AS TEXT))
+ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+type LatestOrbJobParams struct {
+	OrbID *string `json:"orbId"`
+	Op    string  `json:"op"`
+	Since int64   `json:"since"`
+	Mode  *string `json:"mode"`
+}
+
+// The newest job of one orb and op created at or after @since (startup reconcile: only the job of the current state
+// matters, so it never reads the orb's whole history and outputs). mode NULL = any; otherwise params.mode must match
+// (pause stop vs freeze). Served by jobs_orb_op_created.
+func (q *Queries) LatestOrbJob(ctx context.Context, arg LatestOrbJobParams) (Job, error) {
+	row := q.db.QueryRowContext(ctx, latestOrbJob,
+		arg.OrbID,
+		arg.Op,
+		arg.Since,
+		arg.Mode,
+	)
 	var i Job
 	err := row.Scan(
 		&i.ID,
@@ -233,4 +314,35 @@ func (q *Queries) ListJobsByOrb(ctx context.Context, orbID *string) ([]Job, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneFinishedJobs = `-- name: PruneFinishedJobs :execrows
+DELETE FROM jobs WHERE id IN (
+    SELECT j.id FROM jobs j
+    WHERE j.finished_at IS NOT NULL AND j.finished_at < ?1
+      AND j.id NOT IN (SELECT ps.gc_job_id FROM project_snapshots ps WHERE ps.gc_job_id IS NOT NULL)
+      AND (j.orb_id IS NULL OR j.orb_id NOT IN (
+            SELECT o.id FROM orbs o WHERE o.state IN ('requested', 'spawning', 'waking', 'freezing', 'stopping', 'deleting')))
+      AND (j.op <> 'snapshot' OR json_extract(j.params, '$.snapshotId') NOT IN (
+            SELECT json_extract(CAST(t.fork_op AS TEXT), '$.snapshotId') FROM threads t
+            WHERE length(t.fork_op) > 0 AND json_extract(CAST(t.fork_op AS TEXT), '$.snapshotId') IS NOT NULL))
+    ORDER BY j.finished_at LIMIT ?2
+)
+`
+
+type PruneFinishedJobsParams struct {
+	Before *int64 `json:"before"`
+	Batch  int64  `json:"batch"`
+}
+
+// Deletes up to @batch terminal jobs finished before @before, oldest first, keeping the ones something still reads:
+//   - a project snapshot's gc_job_id (gcRetired checks whether its delete_snapshot finished);
+//   - jobs of an orb in a transitional state (startup reconcile replays the job of the current state);
+//   - a snapshot job whose id a fork continuation still waits on (threads.fork_op at the snapshot stage).
+func (q *Queries) PruneFinishedJobs(ctx context.Context, arg PruneFinishedJobsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, pruneFinishedJobs, arg.Before, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

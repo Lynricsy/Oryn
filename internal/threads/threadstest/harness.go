@@ -63,9 +63,10 @@ type Orbs struct {
 	orbds    map[string]*Orbd
 	// Calls 记录 fake orbd 收到的 ctl 请求方法（按到达顺序）。
 	calls []string
-	// Snapshots 记录 Snapshot 调用的源 orb。
-	snapshots []string
-	blobs     map[string][]byte
+	// Snapshots 记录 Snapshot 调用的源 orb；snapshotIDs 是同序的快照 id。
+	snapshots   []string
+	snapshotIDs []string
+	blobs       map[string][]byte
 	// hold 为真时新建 / 唤醒的 orb 停在 requested，直到 Release（模拟 provider 尚未执行 spawn）。
 	hold bool
 	held map[string]bool
@@ -175,6 +176,13 @@ func (o *Orbs) Snapshots() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]string(nil), o.snapshots...)
+}
+
+// SnapshotIDs 返回 Snapshot 调用过的快照 id（与 Snapshots 同序）。
+func (o *Orbs) SnapshotIDs() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.snapshotIDs...)
 }
 
 // Deletes 返回 Delete 调用过的 orb（按调用顺序）。
@@ -446,20 +454,21 @@ func (o *Orbs) Wake(_ context.Context, orbID string) error {
 	return nil
 }
 
-// Snapshot 记录调用并返回一个快照 id（GateSnapshots 打开时阻塞到 ctx 结束）。
-func (o *Orbs) Snapshot(ctx context.Context, orbID string) (string, error) {
+// Snapshot 记录调用（源 orb 与快照 id；GateSnapshots 打开时阻塞到 ctx 结束）。
+func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 	o.mu.Lock()
 	o.snapshots = append(o.snapshots, orbID)
+	o.snapshotIDs = append(o.snapshotIDs, snapID)
 	gate := o.snapGate
 	o.mu.Unlock()
 	if gate != nil {
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return ctx.Err()
 		}
 	}
-	return ids.Snapshot(), nil
+	return nil
 }
 
 // Ctl 实现 threads.Orbs。

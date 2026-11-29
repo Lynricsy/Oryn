@@ -108,8 +108,8 @@ type OrbEvent struct {
 type Orbs interface {
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
-	// Snapshot 入队 snapshot 任务并等待完成，返回快照 id。
-	Snapshot(ctx context.Context, orbID string) (string, error)
+	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
+	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)
 	HandleRequest(method string, fn func(ctx context.Context, orbID string, params json.RawMessage) (any, error))
 	HandleNotify(method string, fn func(ctx context.Context, orbID string, params json.RawMessage))

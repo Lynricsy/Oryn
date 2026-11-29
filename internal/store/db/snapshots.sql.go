@@ -37,19 +37,6 @@ func (q *Queries) CancelBuildingProjectSnapshot(ctx context.Context, arg CancelB
 	return result.RowsAffected()
 }
 
-const deleteBuildingProjectSnapshot = `-- name: DeleteBuildingProjectSnapshot :execrows
-DELETE FROM project_snapshots WHERE id = ?1 AND state = 'building'
-`
-
-// 0 rows = the row already left 'building' (published or cancelled meanwhile): the caller must not delete the image.
-func (q *Queries) DeleteBuildingProjectSnapshot(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteBuildingProjectSnapshot, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deleteProjectSnapshot = `-- name: DeleteProjectSnapshot :exec
 DELETE FROM project_snapshots WHERE id = ?1
 `
@@ -173,7 +160,7 @@ func (q *Queries) InsertBuildingProjectSnapshot(ctx context.Context, arg InsertB
 const listProjectSnapshotsByProject = `-- name: ListProjectSnapshotsByProject :many
 SELECT s.id, s.project_id, s.provider_id, s.type, s.state, s.config_hash, s.base_commit, s.depth, s.lineage_at, s.source_orb_id, s.size_bytes, s.use_count, s.last_used_at, s.created_at, s.ready_at, s.retired_at, s.retire_reason, s.gc_job_id, s.gc_attempt_at, p.name AS provider_name
 FROM project_snapshots s JOIN providers p ON p.id = s.provider_id
-WHERE s.project_id = CAST(?1 AS TEXT)
+WHERE s.project_id = CAST(?1 AS TEXT) AND COALESCE(s.retire_reason, '') <> 'build_failed'
 ORDER BY s.created_at DESC, s.id DESC
 `
 
@@ -182,6 +169,7 @@ type ListProjectSnapshotsByProjectRow struct {
 	ProviderName    string          `json:"providerName"`
 }
 
+// Abandoned builds (retire_reason build_failed) are only tracked until their image is deleted; they are not listed.
 func (q *Queries) ListProjectSnapshotsByProject(ctx context.Context, projectID string) ([]ListProjectSnapshotsByProjectRow, error) {
 	rows, err := q.db.QueryContext(ctx, listProjectSnapshotsByProject, projectID)
 	if err != nil {

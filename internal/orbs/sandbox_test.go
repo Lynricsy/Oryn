@@ -112,7 +112,7 @@ func TestSandboxOrbExemptions(t *testing.T) {
 	require.ErrorIs(t, b.svc.Wake(ctx, stopped.ID), ErrInvalidState)
 	assert.Equal(t, StateStopped, b.state(stopped.ID))
 	require.ErrorIs(t, b.svc.Pause(ctx, sbx.ID, PauseFreeze), ErrInvalidState)
-	_, err = b.svc.Snapshot(ctx, sbx.ID)
+	_, err = takeSnapshot(ctx, b.svc, sbx.ID)
 	require.ErrorIs(t, err, ErrInvalidState)
 	assert.Empty(t, b.pending(sbx.ID))
 	assert.Empty(t, b.pending(stopped.ID))

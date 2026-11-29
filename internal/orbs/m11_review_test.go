@@ -131,7 +131,7 @@ func TestForkSnapshotRotatesSourceToken(t *testing.T) {
 	a := e.createReady(CreateParams{})
 	before := e.lastSpawn(a.ID).Env.OrynOrbToken
 
-	_, err := e.svc.Snapshot(ctx, a.ID)
+	_, err := takeSnapshot(ctx, e.svc, a.ID)
 	require.NoError(t, err)
 	_, err = e.svc.orbForToken(ctx, before)
 	assert.Error(t, err, "fork 快照里的令牌已作废")
@@ -152,7 +152,7 @@ func TestForkSnapshotRotatesSourceToken(t *testing.T) {
 	require.NoError(t, e.svc.Pause(ctx, a.ID, PauseStop))
 	stopped := e.waitState(a.ID, StateStopped, 10*time.Second)
 	spawns := e.drv.countOps("spawn")
-	_, err = e.svc.Snapshot(ctx, a.ID)
+	_, err = takeSnapshot(ctx, e.svc, a.ID)
 	require.NoError(t, err)
 	assert.Equal(t, stopped.TokenGen+1, mustOrb(t, e, a.ID).TokenGen)
 	assert.Equal(t, spawns, e.drv.countOps("spawn"), "不为送达令牌拉起停机的机器")
@@ -174,16 +174,16 @@ func TestSnapshotRotateFailureDiscardsSnapshot(t *testing.T) {
 		e := newM11Env(t, nil, true, nil)
 		a := e.createReady(CreateParams{})
 		e.svc.hookRotateToken = func(string) error { return boom }
-		snap, err := e.svc.Snapshot(ctx, a.ID)
+		snap, err := takeSnapshot(ctx, e.svc, a.ID)
 		require.ErrorIs(t, err, errTokenRotate)
-		assert.Empty(t, snap, "失败时不返回快照 id")
+		assert.NotEmpty(t, snap)
 		assert.Equal(t, 1, e.drv.countOps("snapshot"))
 		assert.Equal(t, a.TokenGen, mustOrb(t, e, a.ID).TokenGen, "令牌没有轮换")
 		require.Eventually(t, func() bool {
 			e.drv.mu.Lock()
 			defer e.drv.mu.Unlock()
-			return len(e.drv.deletedSnaps) == 1
-		}, 10*time.Second, 20*time.Millisecond, "带着有效令牌的快照被入队删除")
+			return len(e.drv.deletedSnaps) == 1 && e.drv.deletedSnaps[0] == snap
+		}, 10*time.Second, 20*time.Millisecond, "带着有效令牌的快照（调用方给定的 id）被入队删除")
 	})
 
 	t.Run("project", func(t *testing.T) {
@@ -197,7 +197,8 @@ func TestSnapshotRotateFailureDiscardsSnapshot(t *testing.T) {
 			defer e.drv.mu.Unlock()
 			return len(e.drv.deletedSnaps) == 1
 		}, 10*time.Second, 20*time.Millisecond, "快照镜像被回收")
-		assert.Empty(t, e.snapshots(prj), "不发布、building 行也已删除")
+		require.Eventually(t, func() bool { return len(e.snapshots(prj)) == 0 }, 10*time.Second, 20*time.Millisecond,
+			"不发布；跟踪行在镜像删除成功后才删除")
 		assert.EqualValues(t, 1, mustOrb(t, e, a.ID).TokenGen, "令牌没有轮换")
 	})
 }
@@ -226,7 +227,7 @@ func TestRotateClosesOldGenLinkReconnectedMidRotation(t *testing.T) {
 		require.ErrorAs(t, err, &ce)
 		require.Equal(t, link.CodeMethodNotFound, ce.Code)
 	}
-	_, err := e.svc.Snapshot(ctx, a.ID)
+	_, err := takeSnapshot(ctx, e.svc, a.ID)
 	require.NoError(t, err)
 	require.NotNil(t, mid)
 	select {
