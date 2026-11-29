@@ -64,8 +64,8 @@ var (
 	errReauthFailed = newErr(http.StatusForbidden, "reauth_failed", "密码或验证码错误")
 	// errPasswordBusy 在 Argon2id 闸门已满时返回：此时尚未比对任何凭据，不泄露密码或验证码对不对。
 	errPasswordBusy = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "请求过于频繁，请稍后再试", RetryAfter: 1}
-	errEnrollCode  = newErr(http.StatusBadRequest, "invalid_request", "验证码不对：请确认验证器里添加的是这次显示的密钥，并且设备时间准确")
-	totpEncoding   = base32.StdEncoding.WithPadding(base32.NoPadding)
+	errEnrollCode   = newErr(http.StatusBadRequest, "invalid_request", "验证码不对：请确认验证器里添加的是这次显示的密钥，并且设备时间准确")
+	totpEncoding    = base32.StdEncoding.WithPadding(base32.NoPadding)
 )
 
 // TOTPEnrollment 是待登记的 TOTP 密钥：ID 在 finish 时回传，Secret 与 URI 交给验证器 App。
