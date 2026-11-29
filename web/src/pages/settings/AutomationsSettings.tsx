@@ -31,6 +31,8 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
 const PAGE = 50;
+/** `GET automation/actions` 的 limit 上限（服务端对 >200 回 400）。 */
+const MAX_ACTIONS = 200;
 
 type Editing =
 	| { kind: "new" }
@@ -311,12 +313,12 @@ function ActionsLog(): ReactNode {
 						))}
 					</GroupList>
 				)}
-				{list.length >= limit && (
+				{list.length >= limit && limit < MAX_ACTIONS && (
 					<div>
 						<Button
 							size="sm"
 							disabled={actions.isFetching}
-							onClick={() => setLimit((n) => n + PAGE)}
+							onClick={() => setLimit((n) => Math.min(n + PAGE, MAX_ACTIONS))}
 						>
 							{t("automation.loadMore")}
 						</Button>

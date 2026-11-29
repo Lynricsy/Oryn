@@ -198,6 +198,37 @@ describe("设置 → 自动化：操作记录", () => {
 		expect(requests).toContain("GET /api/v1/automation/actions?limit=100");
 		expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
 	});
+
+	it("「加载更多」封顶在接口上限 200 条：不发 limit>200，到 200 条后不再显示按钮", async () => {
+		const base = server.automation.actions[0];
+		if (!base) throw new Error("夹具缺操作记录");
+		for (let i = 0; i < 250; i++)
+			server.automation.actions.push({
+				...base,
+				id: `cac_01JD0000000000000MORE${String(i).padStart(3, "0")}`,
+			});
+		mount(<AutomationsSettings />);
+		const log = screen.getByTestId("automation-actions");
+		for (const n of [50, 100, 150]) {
+			await waitFor(() =>
+				expect(log.querySelectorAll("[data-action]")).toHaveLength(n),
+			);
+			const more = await screen.findByRole("button", { name: "加载更多" });
+			await waitFor(() => expect(more).toBeEnabled());
+			fireEvent.click(more);
+		}
+		await waitFor(() =>
+			expect(log.querySelectorAll("[data-action]")).toHaveLength(200),
+		);
+		// 服务端（ListAutomationActions）对 limit>200 回 400；到上限后不再给翻页入口
+		expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
+		const limits = requests
+			.filter((r) => r.startsWith("GET /api/v1/automation/actions?"))
+			.map((r) =>
+				Number(new URL(r.slice(4), "http://x").searchParams.get("limit")),
+			);
+		expect(Math.max(...limits)).toBe(200);
+	});
 });
 
 describe("项目设置里的定时任务", () => {
