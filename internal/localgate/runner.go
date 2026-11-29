@@ -43,6 +43,8 @@ const (
 	OutputHalf = 16 << 10
 	// maxGatesCopy 是复制进沙箱的 gates/ 目录总大小上限。
 	maxGatesCopy = 16 << 20
+	// maxGatesEntries 是复制进沙箱的 gates/ 目录条目数上限。
+	maxGatesEntries = 10000
 	// proxyEnv 是父进程交给子进程的代理地址（含口令）所在的环境变量；子进程据此设置 HTTP(S)_PROXY。
 	proxyEnv = "ORYN_GATE_PROXY"
 	// statusFD 是子进程施加沙箱成功、即将 exec 命令时写一行 "ok" 的管道（之后关闭，不带进命令）。
@@ -142,7 +144,7 @@ func (r *Runner) Run(ctx context.Context, command, label string, timeout time.Du
 		return "", "", 0, fmt.Errorf("work dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	uid, gid, err := r.prepare(dir)
+	uid, gid, err := r.prepare(ctx, dir)
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -155,10 +157,10 @@ func (r *Runner) Run(ctx context.Context, command, label string, timeout time.Du
 }
 
 // prepare 在 dir 下建 gates/（数据目录 gates/ 的副本，工作目录）与 tmp/，并返回子进程降权到的 uid / gid：
-// orynd 以 root 运行时降到 nobody（目录随之改属主），否则不切换用户（-1）。
-func (r *Runner) prepare(dir string) (uid, gid int, err error) {
+// orynd 以 root 运行时降到 nobody（目录随之改属主），否则不切换用户（-1）。复制跟随 ctx：服务停机时不再把整份 gates/ 复制完。
+func (r *Runner) prepare(ctx context.Context, dir string) (uid, gid int, err error) {
 	gates := filepath.Join(dir, "gates")
-	if err := copyTree(r.cfg.GatesDir, gates); err != nil {
+	if err := copyTree(ctx, r.cfg.GatesDir, gates); err != nil {
 		return 0, 0, fmt.Errorf("copy gates dir: %w", err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "tmp"), 0o700); err != nil {
@@ -246,8 +248,8 @@ func lastLine(w io.Writer) string {
 }
 
 // copyTree 把 src 下的普通文件与目录（保留权限位，不跟随符号链接）复制到 dst；src 不存在时只建空的 dst。
-// 总大小超过 maxGatesCopy 时报错。
-func copyTree(src, dst string) error {
+// 总大小超过 maxGatesCopy、条目数超过 maxGatesEntries 时报错（大量空文件不占字节预算，同样要挡住）；逐条检查 ctx。
+func copyTree(ctx context.Context, src, dst string) error {
 	if err := os.Mkdir(dst, 0o755); err != nil {
 		return err
 	}
@@ -258,9 +260,16 @@ func copyTree(src, dst string) error {
 		return nil
 	}
 	var total int64
+	entries := 0
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entries++; entries > maxGatesEntries {
+			return fmt.Errorf("gates dir exceeds %d entries", maxGatesEntries)
 		}
 		rel, err := filepath.Rel(src, p)
 		if err != nil || rel == "." {

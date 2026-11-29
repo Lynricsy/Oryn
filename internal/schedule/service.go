@@ -222,6 +222,21 @@ type Service struct {
 	stopArm  func()
 	wake     chan struct{}
 
+	// 以下只在持 loopMu 时读写：到期事务持续失败时不热转、不挡其余定时。
+	// fireFails 是触发事务连续失败的定时（id → 失败次数与隔离到期时刻）：隔离期内 tick 跳过它。
+	fireFails map[string]fireFail
+	// listStall 是读到期列表 / 最早触发时间连续失败时的退避时长（成功即清零）。
+	listStall time.Duration
+	// holdUntil 非 0 表示上一轮 tick 之后剩下的已到期定时都暂不处理（在隔离期，或读库失败退避中）：
+	// 定时器不早于此时（毫秒）为它们醒来，更早到期的其他定时照常。
+	holdUntil int64
+
+	// localGates / sshGates 限制同时执行与排队的运行前闸门（本机沙箱 / 经 SSH 网关）。
+	localGates, sshGates *gateLimiter
+	// life 是服务生命期的 ctx：闸门不随触发它的请求结束，但随 Run 的 ctx（服务停机）取消。
+	life     context.Context
+	stopLife context.CancelFunc
+
 	// 测试钩子（nil = 不调用）。
 	// afterMinNext 在 armLocked 读到最早触发时间之后、取 mu 之前调用（契约 C8）。
 	afterMinNext func()
@@ -296,13 +311,19 @@ func New(cfg Config, st *store.Store, th Threads, orbs Orbs, n Notifier) *Servic
 	if cfg.Go == nil {
 		cfg.Go = func(f func()) { go f() }
 	}
+	life, stopLife := context.WithCancel(context.Background())
 	return &Service{
 		cfg: cfg, st: st, th: th, orbs: orbs, n: n,
-		open:      map[string]string{},
-		pending:   map[string]*delivery{},
-		tagged:    map[string]string{},
-		recovered: map[string]*recoveredRun{},
-		wake:      make(chan struct{}, 1),
+		open:       map[string]string{},
+		pending:    map[string]*delivery{},
+		tagged:     map[string]string{},
+		recovered:  map[string]*recoveredRun{},
+		wake:       make(chan struct{}, 1),
+		fireFails:  map[string]fireFail{},
+		localGates: newGateLimiter(localGateWorkers, localGateQueue),
+		sshGates:   newGateLimiter(sshGateWorkers, sshGateQueue),
+		life:       life,
+		stopLife:   stopLife,
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,9 @@ const runTagPrefix = "srn_"
 // ---- 事件循环 ----
 
 // Run 恢复未结束的运行 → 补跑到期定时 → 按最早的 next_run_at 上定时器并处理事件，直到 ctx 结束。
+// 返回时取消服务生命期的 ctx：在途与排队的闸门随之结束。
 func (s *Service) Run(ctx context.Context) {
+	defer s.stopLife()
 	s.recover(ctx)
 	s.Tick(ctx)
 	defer func() {
@@ -64,32 +67,108 @@ func (s *Service) Tick(ctx context.Context) {
 	s.armLocked(ctx)
 }
 
+// tickPage 是到期列表每页条数；tickBudget 是单次 Tick 最多尝试触发的定时数（变量：测试缩小）。超出预算的到期定时留给
+// 下一次 Tick：armLocked 看到仍有到期的就立即上 0 延迟定时器，其间释放 loopMu，事件与定义修改不被一长串补跑挡住。
+const tickPage = 100
+
+var tickBudget = 200
+
+const (
+	// fireStallMin / fireStallMax 是单个定时触发事务连续失败后的隔离时长区间（翻倍）。
+	fireStallMin = time.Second
+	fireStallMax = 5 * time.Minute
+	// listStallMax 是读到期列表 / 最早触发时间连续失败时的退避上限（从 fireStallMin 起翻倍）。
+	listStallMax = time.Minute
+)
+
+// fireFail 是一个定时触发事务的连续失败记录。
+type fireFail struct {
+	n     int
+	until int64 // 毫秒；之前不再尝试
+}
+
+// stallStep 把退避时长翻倍（从 lo 起，封顶 hi）。
+func stallStep(d, lo, hi time.Duration) time.Duration {
+	return min(max(d*2, lo), hi)
+}
+
+// tickLocked 按 (next_run_at, id) 游标逐页走完全部到期定时并触发。触发事务失败的定时按次数翻倍隔离，隔离期内跳过，
+// 不再每轮重读同一批、也不挡住排在它后面的定时；读库失败则整体退避。结果记进 holdUntil 供 armLocked 上定时器。
 func (s *Service) tickLocked(ctx context.Context) {
+	now := s.cfg.Now()
+	nowMs := now.UnixMilli()
+	s.holdUntil = 0
+	hold := func(until int64) {
+		if s.holdUntil == 0 || until < s.holdUntil {
+			s.holdUntil = until
+		}
+	}
+	seen := map[string]bool{}
+	afterAt, afterID := int64(math.MinInt64), ""
+	attempts := 0
 	for {
-		now := s.cfg.Now()
-		due, err := s.st.Q.ListDueSchedules(ctx, now.UnixMilli())
+		page, err := s.st.Q.ListDueSchedules(ctx, db.ListDueSchedulesParams{Now: nowMs, AfterAt: afterAt, AfterID: afterID, Lim: tickPage})
 		if err != nil {
-			slog.Warn("schedule: 读取到期定时失败", "err", err)
+			s.listStall = stallStep(s.listStall, fireStallMin, listStallMax)
+			s.holdUntil = nowMs + s.listStall.Milliseconds()
+			slog.Warn("schedule: 读取到期定时失败，退避后重试", "wait", s.listStall, "err", err)
 			return
 		}
-		for _, sc := range due {
-			s.fire(ctx, sc.ID, now)
+		s.listStall = 0
+		for _, sc := range page {
+			afterAt, afterID = *sc.NextRunAt, sc.ID
+			seen[sc.ID] = true
+			if f, ok := s.fireFails[sc.ID]; ok && f.until > nowMs {
+				hold(f.until)
+				continue
+			}
+			if attempts >= tickBudget {
+				s.holdUntil = 0 // 还有没处理的到期定时：下一次 Tick 立即继续
+				return
+			}
+			attempts++
+			if err := s.fire(ctx, sc.ID, now); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				f := s.fireFails[sc.ID]
+				f.n++
+				f.until = nowMs + min(fireStallMin<<min(f.n-1, 20), fireStallMax).Milliseconds()
+				s.fireFails[sc.ID] = f
+				hold(f.until)
+				slog.Warn("schedule: 触发失败，隔离后重试", "schedule", sc.ID, "failures", f.n, "err", err)
+				continue
+			}
+			delete(s.fireFails, sc.ID)
 		}
-		// 每次触发都把 next_run_at 推到 now 之后（或停用），满 100 条时再查一轮
-		if len(due) < 100 || ctx.Err() != nil {
-			return
+		if len(page) < tickPage || ctx.Err() != nil {
+			break
+		}
+	}
+	// 完整走过一遍：不再到期的定时（已删除、停用或别处推进）不必再记失败
+	for id := range s.fireFails {
+		if !seen[id] {
+			delete(s.fireFails, id)
 		}
 	}
 }
 
-// armLocked 按最早的 next_run_at 上定时器（封顶 1 小时）。
+// armLocked 按最早的 next_run_at 上定时器（封顶 1 小时）。剩下的已到期定时都在隔离 / 退避中（holdUntil）时，
+// 醒在它们可重试之时或下一个未到期定时，取早者；读最早触发时间失败时按退避重试，而不是不上定时器。
 // 前提：调用方持有 loopMu（契约 C8）——「读最早触发时间 + 替换定时器」只在这一个串行区里发生，
 // 定时行的写入也都在 loopMu 下，读到的值不会在替换之前过期。
 func (s *Service) armLocked(ctx context.Context) {
+	nowMs := s.cfg.Now().UnixMilli()
 	next, err := s.st.Q.MinNextRun(ctx)
 	if err != nil {
-		slog.Warn("schedule: 读取下一次触发失败", "err", err)
-		return
+		s.listStall = stallStep(s.listStall, fireStallMin, listStallMax)
+		slog.Warn("schedule: 读取下一次触发失败，退避后重试", "wait", s.listStall, "err", err)
+		next = nowMs + s.listStall.Milliseconds()
+	} else if s.holdUntil > 0 && next <= nowMs {
+		next = s.holdUntil
+		if future, err := s.st.Q.MinNextRunAfter(ctx, nowMs); err == nil && future > 0 {
+			next = min(next, future)
+		}
 	}
 	if s.afterMinNext != nil {
 		s.afterMinNext()
@@ -216,8 +295,9 @@ type fireParams struct {
 	payload string
 }
 
-// fire 处理一个到期的定时：事务里推进并判定，事务外投递 / 建线程。调用方持有 loopMu。
-func (s *Service) fire(ctx context.Context, id string, now time.Time) {
+// fire 处理一个到期的定时：事务里推进并判定，事务外投递 / 建线程。返回推进事务的错误（next_run_at 没变，
+// 调用方据此隔离、退避）；事务之后的投递失败另有运行记录承载，不算。调用方持有 loopMu。
+func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 	nowMs := now.UnixMilli()
 	var fp *fireParams
 	var threadID string
@@ -272,11 +352,10 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) {
 		return nil
 	})
 	if err != nil {
-		slog.Warn("schedule: 触发失败", "schedule", id, "err", err)
-		return
+		return err
 	}
 	if !advanced {
-		return
+		return nil
 	}
 	if threadID != "" {
 		s.th.Publish(ctx, threadID)
@@ -285,6 +364,7 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) {
 	if fp != nil {
 		s.start(ctx, *fp)
 	}
+	return nil
 }
 
 // decide 判定一次运行是投递（pending）还是跳过；archived 为真表示目标已归档、定时应停用。

@@ -67,15 +67,23 @@ SELECT COUNT(*) FROM schedules WHERE enabled = 1;
 -- name: CountEnabledSchedulesBy :one
 SELECT COUNT(*) FROM schedules WHERE enabled = 1 AND created_by = @created_by;
 
+-- Due schedules after the keyset cursor (after_at, after_id), oldest first: the tick walks every due row page by page,
+-- so rows it skips (quarantined after repeated failures) cannot hide the rest behind a fixed first page.
 -- name: ListDueSchedules :many
 SELECT * FROM schedules
 WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= CAST(@now AS INTEGER)
+  AND (next_run_at > CAST(@after_at AS INTEGER) OR (next_run_at = CAST(@after_at AS INTEGER) AND id > CAST(@after_id AS TEXT)))
 ORDER BY next_run_at, id
-LIMIT 100;
+LIMIT @lim;
 
 -- Earliest next_run_at among enabled schedules; 0 = nothing scheduled.
 -- name: MinNextRun :one
 SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM schedules WHERE enabled = 1 AND next_run_at IS NOT NULL;
+
+-- Earliest next_run_at strictly after @after; 0 = none (arming while overdue rows are quarantined).
+-- name: MinNextRunAfter :one
+SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM schedules
+WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at > CAST(@after AS INTEGER);
 
 -- Written when a run fires (or RunNow): next_run_at NULL = will not fire again.
 -- rev is bumped only when enabled changes (auto-finish / auto-pause), not on a plain fire.

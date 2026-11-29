@@ -519,12 +519,27 @@ func (q *Queries) InsertScheduleRun(ctx context.Context, arg InsertScheduleRunPa
 const listDueSchedules = `-- name: ListDueSchedules :many
 SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout FROM schedules
 WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= CAST(?1 AS INTEGER)
+  AND (next_run_at > CAST(?2 AS INTEGER) OR (next_run_at = CAST(?2 AS INTEGER) AND id > CAST(?3 AS TEXT)))
 ORDER BY next_run_at, id
-LIMIT 100
+LIMIT ?4
 `
 
-func (q *Queries) ListDueSchedules(ctx context.Context, now int64) ([]Schedule, error) {
-	rows, err := q.db.QueryContext(ctx, listDueSchedules, now)
+type ListDueSchedulesParams struct {
+	Now     int64  `json:"now"`
+	AfterAt int64  `json:"afterAt"`
+	AfterID string `json:"afterId"`
+	Lim     int64  `json:"lim"`
+}
+
+// Due schedules after the keyset cursor (after_at, after_id), oldest first: the tick walks every due row page by page,
+// so rows it skips (quarantined after repeated failures) cannot hide the rest behind a fixed first page.
+func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesParams) ([]Schedule, error) {
+	rows, err := q.db.QueryContext(ctx, listDueSchedules,
+		arg.Now,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -801,6 +816,19 @@ SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM schedules WHERE enabl
 // Earliest next_run_at among enabled schedules; 0 = nothing scheduled.
 func (q *Queries) MinNextRun(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, minNextRun)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const minNextRunAfter = `-- name: MinNextRunAfter :one
+SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM schedules
+WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at > CAST(?1 AS INTEGER)
+`
+
+// Earliest next_run_at strictly after @after; 0 = none (arming while overdue rows are quarantined).
+func (q *Queries) MinNextRunAfter(ctx context.Context, after int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, minNextRunAfter, after)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err

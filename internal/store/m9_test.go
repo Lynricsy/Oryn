@@ -201,7 +201,7 @@ func TestM9ScheduleQueries(t *testing.T) {
 	n, err := q.CountEnabledSchedules(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, n)
-	due, err := q.ListDueSchedules(ctx, 60)
+	due, err := q.ListDueSchedules(ctx, db.ListDueSchedulesParams{Now: 60, AfterAt: -1, Lim: 100})
 	require.NoError(t, err)
 	require.Len(t, due, 1)
 	assert.Equal(t, "sch_t2", due[0].ID)
