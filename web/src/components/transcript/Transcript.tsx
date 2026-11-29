@@ -6,7 +6,7 @@
  * 同时写成滚动容器的 scroll-padding，让键盘聚焦与 scrollIntoView 落在两块覆盖层之间。
  * 左缘只有一条锚线：agent 头像（回合起点内容上方单独一行）与其余一切左对齐的块共用；用户气泡靠右。
  */
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import {
 	memo,
 	type ReactNode,
@@ -845,6 +845,13 @@ export const Transcript = memo(function Transcript({
 	// （directDomUpdates，同一帧生效、不经 React 重渲染；只有可见范围变了才重渲染），贴底跟随在这里接上
 	const onResize = useRef(() => {});
 	const lastTotal = useRef(0);
+	// 行挂载时的同步测高（measureElement 作行的 ref，在提交阶段逐行调用）：虚拟列表测完一行就写它的 top 与总高，
+	// 下一行再读 offsetHeight 便要重新布局，首屏挂载与并入更早一页时逐行强制同步布局。改为先读后写：
+	// 本次提交里第一个要读 DOM 的行把同批挂上的兄弟行一并读完（只布局一次），其余行取读好的值；
+	// 测高引起的总高变化攒到提交末尾只贴底一次。ResizeObserver 回报与已测过的行照旧
+	const rowHeights = useRef<Map<Element, number> | null>(null);
+	const measuringRows = useRef(false);
+	const resizeQueued = useRef(false);
 	const virtualizer = useVirtualizer({
 		count,
 		getScrollElement: () => scrollRef.current,
@@ -858,13 +865,47 @@ export const Transcript = memo(function Transcript({
 		},
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
+		measureElement: (el, entry, v) => {
+			if (
+				entry ||
+				v.itemSizeCache.has(v.options.getItemKey(v.indexFromElement(el)))
+			)
+				return measureElement(el, entry, v);
+			let batch = rowHeights.current;
+			if (!batch) {
+				batch = new Map();
+				rowHeights.current = batch;
+				for (const row of el.parentElement?.children ?? [])
+					if (row instanceof HTMLElement && row.hasAttribute("data-index"))
+						batch.set(row, row.offsetHeight);
+			}
+			return batch.get(el) ?? measureElement(el, entry, v);
+		},
 		onChange: (v) => {
 			const size = v.getTotalSize();
 			if (size === lastTotal.current) return;
 			lastTotal.current = size;
-			onResize.current();
+			if (measuringRows.current) resizeQueued.current = true;
+			else onResize.current();
 		},
 	});
+	// 本次提交随后会重写 scrollTop（贴底直接到底、并入更早一页后恢复阅读位置）：测高不必逐行补偿滚动位置，
+	// 逐行补偿还要读滚动上限，又是每行一次强制布局
+	const repositioning = useRef(false);
+	const measureRow = useCallback(
+		(el: HTMLDivElement | null) => {
+			measuringRows.current = true;
+			if (repositioning.current)
+				virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+			try {
+				virtualizer.measureElement(el);
+			} finally {
+				measuringRows.current = false;
+				virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+			}
+		},
+		[virtualizer],
+	);
 
 	// 贴底跟随：snap 直接到底；follow 平滑追到底（逐帧指数逼近，每帧重读目标，内容边长边追）；
 	// jump（「回到底部」）远处先跳近再滑。用户一接手（滚轮 / 触摸 / 拖滚动条）、退出跟随或选区暂停就停下。
@@ -1085,6 +1126,13 @@ export const Transcript = memo(function Transcript({
 	onResize.current = () => {
 		if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
 	};
+	// 提交末尾（行位置与总高已写好）：丢掉本次读好的行高，行测高攒下的总高变化在这里贴底一次
+	useLayoutEffect(() => {
+		rowHeights.current = null;
+		if (!resizeQueued.current) return;
+		resizeQueued.current = false;
+		onResize.current();
+	});
 	const lastInset = useRef(insetBottom);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: items 与 insetBottom 变化即需要重新贴底
 	useLayoutEffect(() => {
@@ -1239,6 +1287,27 @@ export const Transcript = memo(function Transcript({
 		hadPending.current = pendingPrompts.length > 0;
 	});
 
+	// 可见范围按本次提交后的滚动位置取（同一提交的 layout effect 会把 scrollTop 写到那里）：贴底时内容一下长出
+	// 一屏以上（打开线程的首轮补发）随后必定直接到底；并入更早一页后恢复距底距离。否则先按旧位置挂上并测量一批
+	// 随即被换掉的行（首轮是开头几行，翻页是新并入的最早几行），到位后再换一批
+	const view = virtualizer.scrollRect?.height;
+	repositioning.current = false;
+	if (view) {
+		const r = restore.current;
+		const total = virtualizer.getTotalSize();
+		if (r && items.length !== r.count) {
+			virtualizer.scrollOffset = Math.max(0, total - r.fromBottom);
+			repositioning.current = true;
+		} else if (
+			stick.current &&
+			!hold.current &&
+			!rewind &&
+			total - view - (virtualizer.scrollOffset ?? 0) > view
+		) {
+			virtualizer.scrollOffset = total - view;
+			repositioning.current = true;
+		}
+	}
 	const virtualItems = virtualizer.getVirtualItems();
 	const rendered = useMemo(() => {
 		const now = performance.now();
@@ -1279,7 +1348,7 @@ export const Transcript = memo(function Transcript({
 					data-live={item?.kind === "message" && item.live ? "1" : undefined}
 					data-rewind-selected={rewindSelected ? "1" : undefined}
 					data-rewind-dropped={rewindDropped ? "1" : undefined}
-					ref={virtualizer.measureElement}
+					ref={measureRow}
 					// 行内菜单（消息操作）会溢出到相邻行：悬停 / 聚焦时把本行抬到兄弟行之上；
 					// 行是 inline-size 容器：助手正文的表格按行宽（100cqw）伸出正文列
 					className={`@container absolute left-0 w-full px-3 focus-within:z-10 hover:z-10 sm:px-5 ${rewindSelected ? "z-10" : ""}`}
@@ -1399,7 +1468,7 @@ export const Transcript = memo(function Transcript({
 		rows,
 		mainline,
 		footer,
-		virtualizer.measureElement,
+		measureRow,
 		turns,
 		gaps,
 		pendingPrompts,

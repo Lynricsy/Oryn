@@ -1049,6 +1049,205 @@ describe("贴底跟随", () => {
 	});
 });
 
+/**
+ * jsdom 没有布局：按浏览器的规则模拟强制同步布局。插拔节点、写 top / height / 内边距让布局失效；失效后读尺寸或滚动位置
+ * （offsetHeight / clientHeight / scrollHeight / scrollTop）、写滚动位置都要先重新布局，记一次强制布局。
+ * 行高固定 `rowH`，滚动容器视口 `view`，滚动高度取内层尺寸容器的 height（虚拟列表直接写 DOM）。
+ */
+function layoutModel(rowH: number, view: number) {
+	const model = { forced: 0, dirty: true };
+	const flush = () => {
+		if (!model.dirty) return;
+		model.forced++;
+		model.dirty = false;
+	};
+	const undo: (() => void)[] = [];
+	const patch = (proto: object, prop: string, desc: PropertyDescriptor) => {
+		const orig = Object.getOwnPropertyDescriptor(proto, prop);
+		Object.defineProperty(proto, prop, { configurable: true, ...desc });
+		undo.push(() =>
+			orig
+				? Object.defineProperty(proto, prop, orig)
+				: Reflect.deleteProperty(proto, prop),
+		);
+	};
+	const style = Object.getPrototypeOf(document.body.style) as object;
+	for (const prop of ["top", "height", "paddingTop", "paddingBottom"]) {
+		const d = Object.getOwnPropertyDescriptor(style, prop);
+		patch(style, prop, {
+			get: d?.get,
+			set(this: unknown, v: string) {
+				model.dirty = true;
+				d?.set?.call(this, v);
+			},
+		});
+	}
+	for (const m of ["appendChild", "insertBefore", "removeChild"] as const) {
+		const orig = Node.prototype[m] as (...a: unknown[]) => unknown;
+		patch(Node.prototype, m, {
+			writable: true,
+			value(this: Node, ...a: unknown[]) {
+				model.dirty = true;
+				return orig.apply(this, a);
+			},
+		});
+	}
+	const scroller = (el: Element) =>
+		el.getAttribute("data-testid") === "transcript";
+	const height = (el: Element) =>
+		scroller(el)
+			? Math.max(
+					view,
+					Number.parseFloat(
+						(el.firstElementChild as HTMLElement | null)?.style.height ?? "",
+					) || 0,
+				)
+			: 0;
+	const tops = new WeakMap<Element, number>();
+	const scrollTo = (el: Element, v: number) => {
+		flush();
+		tops.set(el, Math.max(0, Math.min(v, height(el) - view)));
+	};
+	patch(HTMLElement.prototype, "offsetHeight", {
+		get(this: HTMLElement) {
+			flush();
+			return this.hasAttribute("data-index") ? rowH : 0;
+		},
+	});
+	patch(HTMLElement.prototype, "clientHeight", {
+		get(this: HTMLElement) {
+			flush();
+			return scroller(this) ? view : 0;
+		},
+	});
+	patch(HTMLElement.prototype, "clientWidth", { get: () => 800 });
+	patch(HTMLElement.prototype, "scrollHeight", {
+		get(this: HTMLElement) {
+			flush();
+			return height(this);
+		},
+	});
+	patch(HTMLElement.prototype, "scrollTop", {
+		get(this: HTMLElement) {
+			flush();
+			return tops.get(this) ?? 0;
+		},
+		set(this: HTMLElement, v: number) {
+			scrollTo(this, v);
+		},
+	});
+	patch(HTMLElement.prototype, "scrollTo", {
+		writable: true,
+		value(this: HTMLElement, o: ScrollToOptions) {
+			scrollTo(this, o.top ?? tops.get(this) ?? 0);
+		},
+	});
+	return {
+		model,
+		restore: () => {
+			for (const f of undo.reverse()) f();
+		},
+	};
+}
+
+describe("行测高不逐行强制布局", () => {
+	const u = { input: 1, output: 1, cacheRead: 0, cost: 0 };
+	/** 第 from..to 条：用户 / 助手交替。 */
+	const range = (from: number, to: number) =>
+		Array.from({ length: to - from + 1 }, (_, i) => {
+			const seq = from + i;
+			return seq % 2 ? user(seq) : msg(seq, assistant(`a${seq}`, u));
+		});
+	let restoreLayout: (() => void) | undefined;
+
+	afterEach(() => {
+		restoreLayout?.();
+		restoreLayout = undefined;
+		vi.restoreAllMocks();
+		indexStore.setState({ threads: {} });
+	});
+
+	function setup() {
+		const layout = layoutModel(150, 600);
+		restoreLayout = layout.restore;
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		client.setQueryData(qk.agentIdentity, {});
+		client.setQueryData(qk.userIdentity, {});
+		client.setQueryData(qk.gitIdentity, {});
+		return {
+			model: layout.model,
+			tree: (
+				list: TranscriptItem[],
+				extra: {
+					hasEarlier?: boolean;
+					onLoadEarlier?: () => Promise<void>;
+				} = {},
+			) => (
+				<QueryClientProvider client={client}>
+					<TranscriptContext.Provider value={ctx}>
+						<Transcript items={list} {...extra} />
+					</TranscriptContext.Provider>
+				</QueryClientProvider>
+			),
+		};
+	}
+	const rowsInDom = (el: HTMLElement) =>
+		[...el.querySelectorAll<HTMLElement>("[data-entry-id]")].map(
+			(r) => r.dataset.entryId,
+		);
+
+	it("打开线程（F15-02）：首轮条目到达时挂上的一屏行一并测高，只强制布局常数次，并直接挂底部的行", () => {
+		const { model, tree } = setup();
+		// 线程页先挂上空转录，补发的条目随后整批到达
+		const r = render(tree([]));
+		const el = screen.getByTestId("transcript");
+		model.forced = 0;
+		r.rerender(tree(range(1, 200)));
+		const rows = rowsInDom(el);
+		expect(rows.length).toBeGreaterThan(5);
+		// 修复前：每测一行就写一次 top 与总高，下一行读高、补偿滚动读滚动上限、贴底读 scrollHeight 都要强制布局，
+		// 随行数增长（17 次）。修复后与行数无关：两次提交（条目到达、测高后范围变化）合计 5 次
+		expect(model.forced).toBeLessThanOrEqual(5);
+		// 贴底：一开始就挂最后一屏，不先挂开头几行再换
+		expect(rows).toContain("E200");
+		expect(rows).not.toContain("E1");
+	});
+
+	it("加载更早的消息（F15-03）：并入一页后按恢复的阅读位置取行，不挂新并入的最早几行，也不逐行强制布局", async () => {
+		const { model, tree } = setup();
+		let resolveLoad = () => {};
+		const onLoadEarlier = vi.fn(
+			() =>
+				new Promise<void>((res) => {
+					resolveLoad = res;
+				}),
+		);
+		const later = range(501, 560);
+		const r = render(tree(later, { hasEarlier: true, onLoadEarlier }));
+		const el = screen.getByTestId("transcript");
+		// 读者往上翻到顶部，滚动停下
+		fireEvent.wheel(el, { deltaY: -120 });
+		el.scrollTop = 0;
+		fireEvent.scroll(el);
+		await act(() => new Promise((res) => setTimeout(res, 200)));
+		const before = rowsInDom(el);
+		expect(before).toContain("E501");
+		fireEvent.click(screen.getByRole("button", { name: "加载更早的消息" }));
+		model.forced = 0;
+		r.rerender(tree([...range(1, 500), ...later], { onLoadEarlier }));
+		const after = rowsInDom(el);
+		// 修复前：仍按旧的 scrollTop 取范围，先挂上并逐行测量新并入的开头几行（随即被恢复位置换掉）
+		expect(model.forced).toBeLessThanOrEqual(4);
+		expect(after).not.toContain("E1");
+		expect(after).toContain("E501");
+		await act(async () => resolveLoad());
+	});
+});
+
 describe("定位条目", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
