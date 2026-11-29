@@ -2,6 +2,8 @@ package ownermem_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -159,6 +161,39 @@ func TestOwnerMemoryForgetSource(t *testing.T) {
 	assert.Equal(t, 1, e.scan(t), "有新内容时重新写入")
 
 	assert.Equal(t, 404, memErr(t, func() error { _, err := e.svc.ForgetSource(ctx, "none"); return err }()).Status)
+}
+
+// MM1-02：按来源遗忘后同一对话又来了新消息，之后的写入只写遗忘之后的内容，遗忘前的原文不再写回 bank；
+// 再往后的增量写入也保持这一点。
+func TestOwnerMemoryForgetSourceWritesOnlyNewContent(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "c", "assistant", "idle", 3, time.Hour)
+	require.Equal(t, 1, e.scan(t))
+
+	_, err := e.svc.ForgetSource(ctx, "c")
+	require.NoError(t, err)
+	written := func(from int) string {
+		e.hs.mu.Lock()
+		defer e.hs.mu.Unlock()
+		raw, err := json.Marshal(e.hs.retains[from:])
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	for i := 3; i < 5; i++ {
+		before := e.retainCount()
+		e.now = e.now.Add(2 * time.Hour)
+		e.turns(t, "c", i, 1) // 遗忘后主人在同一对话继续发一条
+		e.touch(t, "c", time.Hour)
+		require.Equal(t, 1, e.scan(t))
+		body := written(before)
+		require.Contains(t, body, fmt.Sprintf("第 %d 个问题", i), "新消息应写入")
+		for j := range 3 {
+			assert.NotContains(t, body, fmt.Sprintf("第 %d 个问题", j), "遗忘前的原文不应被写回 bank（第 %d 轮）", i)
+		}
+	}
 }
 
 // TestOwnerMemoryExclusions:排除对话或项目时已写入的立即遗忘；列表带名称；取消排除。

@@ -41,7 +41,8 @@ func (s *Service) Sources(ctx context.Context, p apigen.ListOwnerMemorySourcesPa
 
 // ForgetSource 按来源遗忘：删除它写入的全部 document。之后有新内容时仍会再写入（除非设了排除），
 // 所以记下当前线程版本、块数 0，而不是删掉来源记录（否则下一轮扫描会把旧内容原样写回）。删除与记下版本都在
-// 来源的门内完成：等门的写入拿到门后看到版本已是当前的，就不会把旧内容写回。
+// 来源的门内完成：等门的写入拿到门后看到版本已是当前的，就不会把旧内容写回。进度里另记遗忘水位（线程已分配的
+// 最大 seq 之后）：之后有新消息时只写水位之后的条目，遗忘前的原文不会随新消息整条写回。
 func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
 	if errors.Is(err, errNoRows) {
@@ -68,9 +69,12 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 		return out, err
 	}
 	now := s.cfg.Now().UnixMilli()
-	return out, s.cfg.Q.MarkOwnerMemorySourceRetained(ctx, db.MarkOwnerMemorySourceRetainedParams{
+	if err := s.cfg.Q.MarkOwnerMemorySourceRetained(ctx, db.MarkOwnerMemorySourceRetainedParams{
 		ThreadID: threadID, Kind: src.Kind, LastMessageAt: t.LastMessageAt, TranscriptRev: t.TranscriptRev, Now: &now,
-	})
+	}); err != nil {
+		return out, err
+	}
+	return out, s.saveProgress(ctx, threadID, t.TranscriptRev, "", nil, nil, t.LastSeq+1)
 }
 
 // Exclusions 列出排除项（带对话标题或项目名）。

@@ -240,15 +240,16 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	redact := s.redact(ctx)
 	head := headContext(meta, redact)
+	forgot := forgotSeq(src.Progress)
 	start, from := resumeAt(src.Progress, t.TranscriptRev, head, branch, old)
 	chunks, next, err := s.buildTail(ctx, t, meta, branch, start, from, redact)
 	if err != nil {
 		return err
 	}
 	if start > 0 && next == nil && len(chunks) == 0 {
-		// 尾部没有任何行（不应发生：尾部至少含上次的最后一块）：退回整条重建
-		start, from = 0, 0
-		if chunks, next, err = s.buildTail(ctx, t, meta, branch, 0, 0, redact); err != nil {
+		// 尾部没有任何行（不应发生：尾部至少含上次的最后一块）：退回整条重建（遗忘水位之前的不算）
+		start, from = 0, forgot
+		if chunks, next, err = s.buildTail(ctx, t, meta, branch, 0, forgot, redact); err != nil {
 			return err
 		}
 	}
@@ -283,7 +284,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	if next != nil {
 		// 只写了已定稿的块：记下进度，来源仍到期（不记已写入的线程版本），下一轮从 next 接着做
-		if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, next); err != nil {
+		if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, next, forgot); err != nil {
 			return err
 		}
 		return errMoreWork
@@ -314,7 +315,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	if len(chunks) > 0 {
 		last = &chunks[len(chunks)-1]
 	}
-	if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, last); err != nil {
+	if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, last, forgot); err != nil {
 		return err
 	}
 	// 记下读转录之前的线程版本：读的过程中有新消息时，下一轮仍会到期
@@ -326,10 +327,12 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 
 // progress 是来源的增量提取进度（owner_memory_sources.progress）：块 0..Frozen-1 已定稿并写入，
 // 重建从第 Frozen 块的第一行（seq = From）开始；Sig 是记下时转录版本、块头与活动分支上 From 之前条目序列的签名。
+// Forgot 是按来源遗忘的水位：seq < Forgot 的条目已被遗忘，任何重建都不再写入它们（ForgetSource 记下，之后的进度沿用）。
 type progress struct {
 	Frozen int    `json:"frozen"`
 	From   int64  `json:"from"`
 	Sig    string `json:"sig"`
+	Forgot int64  `json:"forgot,omitempty"`
 }
 
 // progressSig 计算进度签名：转录被重写（版本变）、分支切换（From 之前的活动条目变）、标题或项目变（块头变）都会让它变。
@@ -353,17 +356,18 @@ func progressSig(rev int64, head string, frozen int, from int64, branch []transc
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// resumeAt 按已存进度决定从第几块、哪个 seq 起重建；进度缺失、签名不符或定稿的块没有全部写入时从头（0, 0）。
+// resumeAt 按已存进度决定从第几块、哪个 seq 起重建；进度缺失、签名不符或定稿的块没有全部写入时从头（第 0 块、
+// 遗忘水位起）。
 func resumeAt(raw *string, rev int64, head string, branch []transcript.Entry, old []db.OwnerMemoryChunk) (int, int64) {
 	if raw == nil || *raw == "" {
 		return 0, 0
 	}
 	var p progress
-	if json.Unmarshal([]byte(*raw), &p) != nil || p.Frozen <= 0 {
+	if json.Unmarshal([]byte(*raw), &p) != nil {
 		return 0, 0
 	}
-	if progressSig(rev, head, p.Frozen, p.From, branch) != p.Sig {
-		return 0, 0
+	if p.Frozen <= 0 || progressSig(rev, head, p.Frozen, p.From, branch) != p.Sig {
+		return 0, p.Forgot
 	}
 	done := 0
 	for _, c := range old {
@@ -372,17 +376,29 @@ func resumeAt(raw *string, rev int64, head string, branch []transcript.Entry, ol
 		}
 	}
 	if done != p.Frozen {
-		return 0, 0
+		return 0, p.Forgot
 	}
 	return p.Frozen, p.From
 }
 
-// saveProgress 记下进度：next 是下一轮从它重建的块（之前的块已定稿）；nil 表示没有可复用的进度。
-func (s *Service) saveProgress(ctx context.Context, threadID string, rev int64, head string, branch []transcript.Entry, next *Chunk) error {
-	var raw *string
+// forgotSeq 读出进度里的遗忘水位（没有为 0）。
+func forgotSeq(raw *string) int64 {
+	var p progress
+	if raw == nil || json.Unmarshal([]byte(*raw), &p) != nil {
+		return 0
+	}
+	return p.Forgot
+}
+
+// saveProgress 记下进度：next 是下一轮从它重建的块（之前的块已定稿）；nil 表示没有可复用的进度。forgot 是沿用的遗忘水位。
+func (s *Service) saveProgress(ctx context.Context, threadID string, rev int64, head string, branch []transcript.Entry, next *Chunk, forgot int64) error {
+	p := progress{Forgot: forgot}
 	if next != nil && next.Idx > 0 {
-		b, err := json.Marshal(progress{Frozen: next.Idx, From: next.SeqFrom,
-			Sig: progressSig(rev, head, next.Idx, next.SeqFrom, branch)})
+		p.Frozen, p.From, p.Sig = next.Idx, next.SeqFrom, progressSig(rev, head, next.Idx, next.SeqFrom, branch)
+	}
+	var raw *string
+	if p.Frozen > 0 || p.Forgot > 0 {
+		b, err := json.Marshal(p)
 		if err != nil {
 			return err
 		}
