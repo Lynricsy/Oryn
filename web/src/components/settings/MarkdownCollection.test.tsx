@@ -368,4 +368,80 @@ describe("MarkdownCollection（技能）", () => {
 		});
 		expect(home.files["skills/review/scripts/run.sh"]).toBeUndefined();
 	});
+
+	/** 打开导入框，选一个顶层目录为 review、与已有技能同名的 zip，返回对话框。 */
+	async function pickSameNameZip() {
+		fireEvent.click(await screen.findByRole("button", { name: "导入技能" }));
+		const dialog = await screen.findByRole("dialog");
+		const zip = zipSync({
+			"review/SKILL.md": strToU8("---\ndescription: 另一个技能\n---\n新正文\n"),
+		});
+		fireEvent.change(within(dialog).getByTestId("pick-zip-input"), {
+			target: { files: [new File([zip], "review.zip")] },
+		});
+		expect(await within(dialog).findByDisplayValue("review")).toBeVisible();
+		return dialog;
+	}
+
+	/** 只拦文件清单 GET，其余照常走内存 omp-home。 */
+	function stubFilesList(respond: () => Promise<Response>) {
+		vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(
+				input instanceof Request ? input.url : String(input),
+				"http://x",
+			);
+			return url.pathname === "/api/v1/agent-config/files"
+				? respond()
+				: agentFetch(input, init);
+		});
+	}
+
+	it("导入：文件清单读取失败时不能提交并提示，不把未知当作不存在（WG2-01）", async () => {
+		stubFilesList(() =>
+			Promise.resolve(
+				Response.json({ code: "internal", message: "boom" }, { status: 500 }),
+			),
+		);
+		mountSkills();
+		const dialog = await pickSameNameZip();
+		expect(await within(dialog).findByText(/读取已有文件失败/)).toBeVisible();
+		expect(within(dialog).getByRole("button", { name: "导入" })).toBeDisabled();
+		expect(home.batches).toEqual([]);
+	});
+
+	it("导入：文件清单还没读到时不能提交并提示（WG2-01）", async () => {
+		// 永不返回
+		stubFilesList(() => new Promise<Response>(() => {}));
+		mountSkills();
+		const dialog = await pickSameNameZip();
+		expect(within(dialog).getByText(/正在读取已有文件/)).toBeVisible();
+		expect(within(dialog).getByRole("button", { name: "导入" })).toBeDisabled();
+		expect(home.batches).toEqual([]);
+	});
+
+	it("导入：提交前重取清单，期间别处建了同名技能时不覆写，改为要求确认替换（WG1-01）", async () => {
+		const OLD = "---\ndescription: 旧技能\n---\n旧正文\n";
+		resetHome({});
+		mountSkills();
+		await screen.findByText("还没有技能。");
+		const dialog = await pickSameNameZip();
+		const submit = within(dialog).getByRole("button", { name: "导入" });
+		await waitFor(() => expect(submit).toBeEnabled());
+		// 另一个标签页 / CLI 在服务端建了同名技能，本页缓存不知道
+		home.files["skills/review/SKILL.md"] = OLD;
+		home.files["skills/review/scripts/old.sh"] = "echo old\n";
+		fireEvent.click(submit);
+		const replace = await within(dialog).findByRole("checkbox", {
+			name: /^整体替换/,
+		});
+		expect(home.batches).toEqual([]);
+		expect(home.files["skills/review/SKILL.md"]).toBe(OLD);
+		expect(submit).toBeDisabled();
+
+		fireEvent.click(replace);
+		fireEvent.click(submit);
+		await waitFor(() => expect(home.batches).toHaveLength(1));
+		expect(home.batches[0]?.delete).toEqual(["skills/review"]);
+		expect(home.files["skills/review/scripts/old.sh"]).toBeUndefined();
+	});
 });

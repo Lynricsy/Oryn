@@ -2746,6 +2746,9 @@
 			"exists": "{{path}} already exists.",
 			"replace": "Replace it: delete all its files, then write the imported ones",
 			"fileTaken": "{{path}} is an existing single file; choose another name.",
+			"listLoading": "Reading existing files; importing waits until it can check for an entry with the same name…",
+			"listFailed": "Couldn't read existing files, so it can't check for an entry with the same name. Importing is unavailable for now.",
+			"listRetry": "Retry",
 			"submit": "Import",
 			"errors": {
 				"empty": "Nothing to import.",

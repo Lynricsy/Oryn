@@ -3,11 +3,14 @@
  * - 所有文件都在同一个顶层文件夹下时去掉这一层，并以它的名字作建议名称；zip 没有顶层文件夹时以 zip 文件名作建议；
  * - 技能：根下没有 SKILL.md 但恰有一个子目录含 SKILL.md 时收窄到它（GitHub 仓库下载的 zip 常见）；多个时请逐个导入；
  * - 目标目录已存在时须勾选「替换」：同一批里先删除该目录再写入，整批一次请求；
+ * - 已有文件清单还没读到或读取失败时无法判断是否同名，不能导入；提交前重取一次清单再判断，
+ *   期间别处建了同名条目时不提交，改为要求勾选「替换」；
  * - 条目入口缺失（技能缺 description、扩展缺 index / package.json、工具缺 index.ts）只提示，不阻止导入。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	type AgentFile,
 	useAgentFileActions,
 	useAgentFiles,
 } from "../../api/agent-config-queries";
@@ -156,9 +159,9 @@ export function EntryImportDialog({
 
 	const trimmed = name.trim();
 	const target = `${dir}/${trimmed}`;
-	const all = files.data ?? [];
-	const exists = all.some((f) => f.path.startsWith(`${target}/`));
-	const fileTaken = all.some((f) => f.path === target);
+	// 清单未读到或（重）取失败时不把未知当作不存在
+	const listReady = files.isSuccess;
+	const { exists, fileTaken } = targetState(files.data ?? [], target);
 	const nameError = !trimmed
 		? t("agentPages.errors.nameRequired")
 		: !KIND_NAME[kind].test(trimmed)
@@ -169,15 +172,27 @@ export function EntryImportDialog({
 
 	const warning = parsed ? entryWarning(kind, parsed.files) : null;
 	const canImport =
-		parsed !== null && nameError === null && (!exists || replace) && !busy;
+		parsed !== null &&
+		listReady &&
+		nameError === null &&
+		(!exists || replace) &&
+		!busy;
 
 	const submit = async () => {
 		if (!parsed || !canImport) return;
 		setBusy(true);
 		setError(null);
 		try {
+			// 对话框打开期间别处（另一标签页、CLI）可能建了同名条目：按刚取到的清单重新判断，
+			// 新出现的冲突交回界面（替换确认 / 名称错误），不提交
+			const fresh = await files.refetch();
+			const now = fresh.isSuccess ? targetState(fresh.data, target) : null;
+			if (!now || now.fileTaken || (now.exists && !replace)) {
+				setBusy(false);
+				return;
+			}
 			await actions.apply({
-				...(exists ? { delete: [target] } : {}),
+				...(now.exists ? { delete: [target] } : {}),
 				files: toBatchFiles(target, parsed.files),
 			});
 			onClose();
@@ -276,7 +291,28 @@ export function EntryImportDialog({
 								{t(warning)}
 							</Callout>
 						)}
-						{exists && nameError === null && (
+						{files.isPending && (
+							<p className="flex items-center gap-2 text-[12.5px] text-muted">
+								<Spinner size={12} />
+								{t("agentPages.import.listLoading")}
+							</p>
+						)}
+						{files.isError && (
+							<Callout tone="warn" icon="alert">
+								<div className="flex flex-col items-start gap-1.5">
+									<span>{t("agentPages.import.listFailed")}</span>
+									<ErrorText error={files.error} />
+									<Button
+										size="sm"
+										disabled={files.isFetching}
+										onClick={() => void files.refetch()}
+									>
+										{t("agentPages.import.listRetry")}
+									</Button>
+								</div>
+							</Callout>
+						)}
+						{listReady && exists && nameError === null && (
 							<Callout tone="warn" icon="alert">
 								<div className="flex flex-col gap-1.5">
 									<span>
@@ -299,6 +335,17 @@ export function EntryImportDialog({
 			</div>
 		</Dialog>
 	);
+}
+
+/** 目标目录是否已有文件、目标路径是否已是单个文件。 */
+function targetState(
+	all: readonly AgentFile[],
+	target: string,
+): { exists: boolean; fileTaken: boolean } {
+	return {
+		exists: all.some((f) => f.path.startsWith(`${target}/`)),
+		fileTaken: all.some((f) => f.path === target),
+	};
 }
 
 /** 条目入口缺失时的提示键（不阻止导入）。 */
