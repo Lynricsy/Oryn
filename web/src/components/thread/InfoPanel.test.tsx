@@ -3,7 +3,7 @@
  * 关掉面板期间上下文变了，重新打开时即便缓存的报告还在保鲜期内，也要按节流语义补取一次。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type { ResponseData } from "../../omp/types";
@@ -212,5 +212,95 @@ describe("InfoPanel orb 唤醒", () => {
 		renderStopped("T-runner-stopped", { kind: "runner", type: "runner" });
 		await act(() => vi.advanceTimersByTimeAsync(0));
 		expect(screen.queryByRole("button", { name: "唤醒" })).toBeNull();
+	});
+});
+
+describe("InfoPanel 待办连续修改（WH1-01）", () => {
+	type Phase = { name: string; tasks: { content: string; status: string }[] };
+	const XY: Phase[] = [
+		{
+			name: "",
+			tasks: [
+				{ content: "X", status: "pending" },
+				{ content: "Y", status: "pending" },
+			],
+		},
+	];
+
+	/** 挂上只有待办 X、Y 的线程面板；返回各行的状态钮取法。 */
+	function mountTodos(id: string) {
+		getThreadStore(id)
+			.getState()
+			.patchLocal({
+				agentStatus: "ready",
+				state: { todoPhases: XY },
+			} as unknown as Partial<ThreadViewState>);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<InfoPanel threadId={id} />
+			</QueryClientProvider>,
+		);
+		// 卡头折叠钮也叫「待办」：按列表行取各自的状态钮
+		return (content: string) =>
+			within(
+				screen.getByText(content).closest("li") as HTMLElement,
+			).getAllByRole("button")[0] as HTMLElement;
+	}
+
+	const statuses = (id: string) =>
+		getThreadStore(id)
+			.getState()
+			.state?.todoPhases?.[0]?.tasks.map((t) => t.status);
+
+	it("第一个 set_todos 未应答时再点第二条：两次修改都送到 Core 并留在面板上", async () => {
+		const id = "T-wh1-01-both";
+		let core: Phase[] = XY;
+		const sent: Phase[][] = [];
+		const releases: (() => void)[] = [];
+		vi.spyOn(realtime, "cmd").mockImplementation(async (_id, frame) => {
+			if (frame.type !== "set_todos") return { subagents: [] } as never;
+			const phases = frame.phases;
+			sent.push(phases);
+			// Core 按到达顺序整表替换，应答由测试放行
+			core = phases;
+			await new Promise<void>((r) => releases.push(r));
+			return { todoPhases: phases } as never;
+		});
+		const statusBtn = mountTodos(id);
+		await act(async () => {
+			fireEvent.click(statusBtn("X")); // X → 进行中，应答悬挂
+		});
+		await act(async () => {
+			fireEvent.click(statusBtn("Y")); // Y → 进行中
+		});
+		// 应答逐个放行（串行发送时第二个请求在第一个应答后才发出）
+		while (releases.length > 0 || sent.length < 2) {
+			await act(async () => {
+				releases.shift()?.();
+			});
+		}
+		expect(sent).toHaveLength(2);
+		expect(core[0]?.tasks.map((t) => t.status)).toEqual([
+			"in_progress",
+			"in_progress",
+		]);
+		expect(statuses(id)).toEqual(["in_progress", "in_progress"]);
+	});
+
+	it("set_todos 失败：面板回到修改前的清单并显示错误", async () => {
+		const id = "T-wh1-01-fail";
+		vi.spyOn(realtime, "cmd").mockImplementation(async (_id, frame) => {
+			if (frame.type !== "set_todos") return { subagents: [] } as never;
+			throw new Error("写入失败");
+		});
+		const statusBtn = mountTodos(id);
+		await act(async () => {
+			fireEvent.click(statusBtn("X"));
+		});
+		expect(statuses(id)).toEqual(["pending", "pending"]);
+		expect(screen.getByText("写入失败")).toBeInTheDocument();
 	});
 });

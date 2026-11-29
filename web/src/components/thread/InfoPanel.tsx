@@ -583,22 +583,40 @@ function TodoSection({ threadId }: { threadId: string }) {
 	useEffect(() => {
 		if (adding) inputRef.current?.focus();
 	}, [adding]);
-	const save = async (next: TodoPhase[]) => {
+	// set_todos 整表替换：每次编辑先乐观写进 store（下一次编辑据此派生，连点不会拿旧清单覆盖前一次），
+	// 请求串行发出；只有最后一个在途请求的结果写回——应答写回权威清单，失败回到最近一次确认的清单
+	const queue = useRef<Promise<void>>(Promise.resolve());
+	const inFlight = useRef(0);
+	const confirmed = useRef<TodoPhase[]>([]);
+	const writeLocal = (todoPhases: TodoPhase[]) => {
+		const store = getThreadStore(threadId);
+		const st = store.getState().state;
+		if (st) store.getState().patchLocal({ state: { ...st, todoPhases } });
+	};
+	const save = (next: TodoPhase[]) => {
 		setError(null);
-		try {
-			const res = await realtime.cmd(threadId, {
-				type: "set_todos",
-				phases: next,
-			});
-			const store = getThreadStore(threadId);
-			const st = store.getState().state;
-			if (st)
-				store
-					.getState()
-					.patchLocal({ state: { ...st, todoPhases: res.todoPhases } });
-		} catch (e) {
-			setError(e instanceof Error ? e.message : String(e));
-		}
+		if (inFlight.current === 0)
+			confirmed.current =
+				getThreadStore(threadId).getState().state?.todoPhases ?? [];
+		inFlight.current++;
+		writeLocal(next);
+		const run = queue.current.then(async () => {
+			try {
+				const res = await realtime.cmd(threadId, {
+					type: "set_todos",
+					phases: next,
+				});
+				confirmed.current = res.todoPhases;
+				if (inFlight.current === 1) writeLocal(res.todoPhases);
+			} catch (e) {
+				setError(e instanceof Error ? e.message : String(e));
+				if (inFlight.current === 1) writeLocal(confirmed.current);
+			} finally {
+				inFlight.current--;
+			}
+		});
+		queue.current = run;
+		return run;
 	};
 	const update = (pi: number, ti: number, patch: Partial<TodoItem> | null) =>
 		phases.map((p, i) =>
