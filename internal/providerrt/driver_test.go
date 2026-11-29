@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -256,6 +257,72 @@ func TestDockerDriverCommands(t *testing.T) {
 		}
 		assert.Equal(t, 1, commits, "任务超时与重试期间 dockerd 里只能有一份 commit")
 		assert.NotContains(t, fd.log(t), "rmi oryn-snap-1")
+	})
+
+	// PR1-04：快照 A 的 commit 长时间不返回、占着提交资格；另一台 orb 的快照 B（不同 id）在排队时等待者全部超时离开
+	// （jobs.DefaultMaxAttempts 次尝试都超时，控制面已终态失败）。B 不得留在队列里、也不得在 A 释放后停机/提交/重启 orb-b；
+	// 仍有人在等的排队项（C）照常在 A 之后执行。
+	t.Run("queued snapshot abandoned by all waiters never runs", func(t *testing.T) {
+		fd.set(t, "running", false)
+		fd.write(t, "runtime", "sysbox-runc")
+		fd.write(t, "log", "")
+		fd.write(t, "block.commit", "")
+		hd := NewDocker(d.Cfg)
+		hasLine := func(pred func(string) bool) bool { return slices.ContainsFunc(fd.log(t), pred) }
+		committed := func(orb, snap string) func(string) bool {
+			return func(l string) bool { return strings.HasPrefix(l, "commit ") && strings.HasSuffix(l, orb+" "+snap) }
+		}
+
+		aDone := make(chan error, 1)
+		go func() {
+			aDone <- execErr(hd, context.Background(), Job{Op: "snapshot", OrbID: "orb-a", SnapshotID: "oryn-snap-a"}, newTailBuffer(1<<16))
+		}()
+		eventually(t, func() bool { return hasLine(committed("orb-a", "oryn-snap-a")) }, "A 应已进入 commit 并阻塞")
+
+		jobB := Job{Op: "snapshot", OrbID: "orb-b", SnapshotID: "oryn-snap-b"}
+		// 排队期间到达的重试加入同一排队项（不重新排队）；还有等待者时排队项保留。
+		firstCtx, firstCancel := context.WithCancel(context.Background())
+		firstDone := make(chan error, 1)
+		go func() { firstDone <- execErr(hd, firstCtx, jobB, newTailBuffer(1<<16)) }()
+		eventually(t, func() bool { return hd.snapshotOp("oryn-snap-b") != nil }, "B 应已排队")
+		op := hd.snapshotOp("oryn-snap-b")
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		out := newTailBuffer(1 << 16)
+		require.ErrorIs(t, execErr(hd, ctx, jobB, out), context.DeadlineExceeded)
+		cancel()
+		assert.Contains(t, out.String(), "等待它完成而不重新提交")
+		assert.Same(t, op, hd.snapshotOp("oryn-snap-b"), "仍有等待者时排队项保留")
+		firstCancel()
+		require.ErrorIs(t, <-firstDone, context.Canceled)
+		assert.Nil(t, hd.snapshotOp("oryn-snap-b"), "全部等待者离开后排队项应撤销")
+
+		for range 3 {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			require.ErrorIs(t, execErr(hd, ctx, jobB, newTailBuffer(1<<16)), context.DeadlineExceeded)
+			cancel()
+		}
+		assert.Nil(t, hd.snapshotOp("oryn-snap-b"), "终态失败的快照不得留在提交队列")
+
+		// C 有人一直在等：A 释放后照常提交。
+		cDone := make(chan error, 1)
+		go func() {
+			cDone <- execErr(hd, context.Background(), Job{Op: "snapshot", OrbID: "orb-c", SnapshotID: "oryn-snap-c"}, newTailBuffer(1<<16))
+		}()
+		eventually(t, func() bool { return hd.snapshotOp("oryn-snap-c") != nil }, "C 应已排队")
+
+		require.NoError(t, os.Remove(filepath.Join(fd.dir, "block.commit")))
+		for _, ch := range []chan error{aDone, cDone} {
+			select {
+			case err := <-ch:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("快照未完成")
+			}
+		}
+		eventually(t, func() bool { return hd.snapshotOp("oryn-snap-b") == nil }, "B 不得残留在提交队列")
+		assert.True(t, hasLine(committed("orb-c", "oryn-snap-c")), "仍有等待者的排队项照常提交")
+		assert.False(t, hasLine(func(l string) bool { return l == "stop -t 10 orb-b" }), "已放弃的快照不得停机源 orb")
+		assert.False(t, hasLine(committed("orb-b", "oryn-snap-b")), "已放弃的快照不得提交")
 	})
 
 	t.Run("paused sysbox container: unpause, stop, commit, stays stopped", func(t *testing.T) {

@@ -52,10 +52,10 @@ type Docker struct {
 	orbDiskLastErr string
 	// sysboxRoot 覆盖 sysbox 数据目录（测试用；空 = defaultSysboxDataRoot）。
 	sysboxRoot string
-	// snapOps 是按快照 id 的在途快照流程，commitMu 串行全部 commit（见 snapshot）。
-	snapMu   sync.Mutex
-	snapOps  map[string]*dockerSnapshotOp
-	commitMu sync.Mutex
+	// snapOps 是按快照 id 的在途快照流程，commitSem（容量 1，随 snapOps 惰性创建）串行全部 commit（见 snapshot）。
+	snapMu    sync.Mutex
+	snapOps   map[string]*dockerSnapshotOp
+	commitSem chan struct{}
 	// offline 缓存停机 orb 的文件索引（只读预览，见 offlinefs_docker.go）。
 	offline indexCache
 	// relays 是各沙箱的 link 中继（M30）：<socket_dir>/<orbId>/link.sock → ORYN_URL 的 host:port。
@@ -270,11 +270,17 @@ func commitArgs(orbID, snapshotID string) []string {
 func isSysboxRuntime(rt string) bool { return strings.Contains(rt, "sysbox") }
 
 // dockerSnapshotOp 是一次在途的快照流程（commit 及 sysbox 的停机/重启），按快照 id 单飞；done 关闭后 err 只读。
+// waiters 与 started 受 snapMu 保护：尚未取得提交资格（!started）时等待者全部离开，流程即被放弃，不再进 dockerd。
 type dockerSnapshotOp struct {
-	done chan struct{}
-	err  error
-	log  *tailBuffer
+	done    chan struct{}
+	err     error
+	log     *tailBuffer
+	waiters int
+	started bool
 }
+
+// errSnapshotAbandoned 是排队中的快照因等待者全部离开而撤销时 op 的结果（只有 delete_snapshot 可能看到）。
+var errSnapshotAbandoned = errors.New("docker: 快照尚未开始提交，等待者已全部离开，撤销排队")
 
 func (d *Docker) snapshotOp(snapshotID string) *dockerSnapshotOp {
 	d.snapMu.Lock()
@@ -287,14 +293,20 @@ func (d *Docker) snapshotOp(snapshotID string) *dockerSnapshotOp {
 // `docker commit` 在 dockerd 里不随客户端断开而停止：classic overlay2 不能走原生 diff 时同样经 NaiveDiff
 // 把容器新旧两层的整棵文件树建在内存里（与 `docker ps --size` 撑爆 dockerd 是同一路径）。若任务超时就杀 CLI、
 // 控制面重排后再发一份，dockerd 里会叠加多份。所以：
-//   - 快照流程脱离任务 ctx 在后台跑到 dockerd 返回为止，从不主动结束 CLI；
+//   - 已取得提交资格的快照流程脱离任务 ctx 在后台跑到 dockerd 返回为止，从不主动结束 CLI；
 //   - 同一快照 id 的重试（任务超时后重排）等待在途流程，不重新提交；
-//   - 全部快照经 commitMu 串行，同一 provider 在 dockerd 里同一时刻最多一份 commit。
+//   - 全部快照经 commitSem 串行，同一 provider 在 dockerd 里同一时刻最多一份 commit；
+//   - 还在排队等提交资格的流程不脱离等待者：等待者全部离开（终态失败）即撤销，不停机、不提交。
 //
 // 任务 ctx 结束时只是不再等待，返回错误；流程的输出在完成后由等到它的那次任务一并写出。
 // provider 重启会丢失在途记录（旧 commit 可能仍在 dockerd 里），这一缺口只在重启时出现。
 func (d *Docker) snapshot(ctx context.Context, orbID, snapshotID string, out io.Writer) error {
-	op := d.snapshotOp(snapshotID)
+	d.snapMu.Lock()
+	op := d.snapOps[snapshotID]
+	if op != nil {
+		op.waiters++
+	}
+	d.snapMu.Unlock()
 	if op == nil {
 		exists, err := d.imageExists(ctx, snapshotID, out)
 		if err != nil || exists {
@@ -305,10 +317,12 @@ func (d *Docker) snapshot(ctx context.Context, orbID, snapshotID string, out io.
 			op = &dockerSnapshotOp{done: make(chan struct{}), log: newTailBuffer(jobs.MaxOutputBytes)}
 			if d.snapOps == nil {
 				d.snapOps = map[string]*dockerSnapshotOp{}
+				d.commitSem = make(chan struct{}, 1)
 			}
 			d.snapOps[snapshotID] = op
 			go d.runSnapshot(op, orbID, snapshotID)
 		}
+		op.waiters++
 		d.snapMu.Unlock()
 	} else {
 		fmt.Fprintf(out, "oryn: 快照 %s 仍在进行（上一次尝试发起），等待它完成而不重新提交\n", snapshotID)
@@ -316,17 +330,45 @@ func (d *Docker) snapshot(ctx context.Context, orbID, snapshotID string, out io.
 	select {
 	case <-op.done:
 	case <-ctx.Done():
-		fmt.Fprintln(out, "oryn: 等待快照超时；快照继续在后台进行，重试会等它完成而不重新提交")
+		d.snapMu.Lock()
+		op.waiters--
+		abandon := op.waiters == 0 && !op.started
+		if abandon {
+			delete(d.snapOps, snapshotID)
+			op.err = errSnapshotAbandoned
+			close(op.done)
+		}
+		d.snapMu.Unlock()
+		if abandon {
+			fmt.Fprintln(out, "oryn: 等待快照超时；快照尚未开始提交且已无等待者，撤销排队")
+		} else {
+			fmt.Fprintln(out, "oryn: 等待快照超时；快照继续在后台进行，重试会等它完成而不重新提交")
+		}
 		return ctx.Err()
 	}
 	_, _ = io.WriteString(out, op.log.String())
 	return op.err
 }
 
+// runSnapshot 排队取得提交资格后执行 commit；排队期间被放弃（op.done 已由 snapshot 关闭）则直接退出。
 func (d *Docker) runSnapshot(op *dockerSnapshotOp, orbID, snapshotID string) {
-	d.commitMu.Lock()
+	select {
+	case d.commitSem <- struct{}{}:
+	case <-op.done:
+		return
+	}
+	d.snapMu.Lock()
+	select {
+	case <-op.done: // 取得资格的同时已被放弃
+		d.snapMu.Unlock()
+		<-d.commitSem
+		return
+	default:
+	}
+	op.started = true
+	d.snapMu.Unlock()
 	err := d.commit(context.Background(), orbID, snapshotID, op.log)
-	d.commitMu.Unlock()
+	<-d.commitSem
 	d.snapMu.Lock()
 	delete(d.snapOps, snapshotID)
 	op.err = err
