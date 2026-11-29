@@ -273,15 +273,15 @@ strip_diff() { rdiff "$1" "$2" "$3" "$fy" "$4" "$fh"; }
 # at_most <比值> <阈值>
 at_most() { awk -v r="$1" -v t="$2" 'BEGIN { exit !(r <= t) }'; }
 
-# 限时截图（见 ios-sim.sh 的 sim_shot）；普通步骤截不到图直接判失败
-shot() { sim_shot "$out/e2e-$1.png" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"; }
+# 限时截图（见 ios-sim.sh 的 sim_shot_retry：稳定检查点超时重截一次）；普通步骤截不到图直接判失败
+shot() { sim_shot_retry "$out/e2e-$1.png" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"; }
 # steady_shot <步骤>：程序化开合由原生逐帧推进、系统吸附也没有「停稳」事件；连拍到胶囊横条前后两张一致（≤ 0.01）才收下后一张。
 # 120 秒停稳预算在拿到基线（首张截图与缩放比）之后才开始，且至少比较一次：准备阶段慢不会变成「比较 0 次」。
 # 没停稳时把最后比较的一对图存成 e2e-<步骤>-steady-{a,b}.png，报错带比较次数、最后的差异率与各阶段耗时（区分画面在动还是模拟器慢）
 steady_shot() {
   local prev="$work/steady-prev.png" next="$work/steady-next.png" older="$work/steady-older.png"
   local t0=$SECONDS t base_s prep_s=0 shot_s=0 shot_max=0 end n=0 ratio=""
-  sim_shot "$prev" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"
+  sim_shot_retry "$prev" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"
   base_s=$((SECONDS - t0))
   if [[ -z ${scale:-} ]]; then
     t=$SECONDS
@@ -293,7 +293,7 @@ steady_shot() {
   end=$((SECONDS + 120))
   while :; do
     t=$SECONDS
-    sim_shot "$next" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"
+    sim_shot_retry "$next" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"
     t=$((SECONDS - t))
     shot_s=$((shot_s + t))
     if ((t > shot_max)); then shot_max=$t; fi

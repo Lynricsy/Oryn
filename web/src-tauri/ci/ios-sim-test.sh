@@ -108,9 +108,11 @@ check "IHDR 合法但像素截断 → 失败、不留图" '! SHOT=cut sim_shot "
 check "PNG 完整但没报写到本次路径 → 失败" '! SHOT=silent sim_shot "$t/hang-silent.png" 2 2>/dev/null && [[ ! -e $t/hang-silent.png ]]'
 check "没写出图的超时 → 失败、不留临时文件" '! SHOT=none sim_shot "$t/hang-none.png" 2 2>/dev/null && [[ ! -e $t/hang-none.png && ! -e $t/hang-none.part.png ]]'
 rm -f "$t/hang-calls"
-check "没写出图的超时只重截一次" '! SHOT=none sim_shot "$t/hang-twice.png" 2 2>/dev/null && [[ $(wc -l <"$t/hang-calls") -eq 2 ]]'
+check "sim_shot 只截一次（按住连拍不重截）：超时返回 2" 'rc=0; SHOT=none sim_shot "$t/hang-single.png" 2 2>/dev/null || rc=$?; ((rc == 2)) && [[ $(wc -l <"$t/hang-calls") -eq 1 ]]'
+rm -f "$t/hang-calls"
+check "sim_shot_retry：没写出图的超时只重截一次" '! SHOT=none sim_shot_retry "$t/hang-twice.png" 2 2>/dev/null && [[ $(wc -l <"$t/hang-calls") -eq 2 ]]'
 rm -f "$t/hang-calls" "$t/sim-shot-failures.log"
-check "第一次超时、重截成功 → 成功" 'SHOT=once sim_shot "$t/hang-once.png" 2 2>/dev/null && png_complete "$t/hang-once.png"'
+check "sim_shot_retry：第一次超时、重截成功 → 成功" 'SHOT=once sim_shot_retry "$t/hang-once.png" 2 2>/dev/null && png_complete "$t/hang-once.png"'
 check "重截前的超时记进 sim-shot-failures.log（第 1 次）" 'grep -q "hang-once.png 第 1 次" "$t/sim-shot-failures.log"'
 PATH=${PATH#"$t/bin-hang:"}
 
