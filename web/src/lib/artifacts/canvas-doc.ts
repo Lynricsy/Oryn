@@ -1399,6 +1399,35 @@ export function applyCanvasOps(
 }
 
 /**
+ * 把方案组 g 的 variants 原样写回的操作（撤销用）；`write` 给出真正写入的 add 或 set variants。add 与 set variants
+ * 要求至少两个方案，级联删除却能把组删到只剩一个：这时先在组所在的画布页加一个临时画框，连同只含它的临时方案凑足
+ * 两个写入，再删掉临时画框——级联删除去掉临时方案，组回到原来的一个方案（picked 指向的方案仍在，不受影响）。
+ */
+function writeVariants(
+	g: CanvasGroup,
+	write: (variants: CanvasVariant[]) => CanvasOp[],
+): CanvasOp[] {
+	if (g.variants.length >= GROUP_LIMITS.variantsMin)
+		return write([...g.variants]);
+	const page = canvasId("undo-");
+	const temp: CanvasVariant = {
+		id: canvasId("undo-"),
+		name: "undo",
+		note: "",
+		theme: "",
+		pages: [page],
+	};
+	return [
+		{
+			op: "add",
+			object: { type: "page", id: page, canvas: g.canvas, name: "undo" },
+		},
+		...write([...g.variants, temp]),
+		{ op: "remove", id: page },
+	];
+}
+
+/**
  * 撤销删除时被级联改掉的方案组：删掉的组重新 add 回原位，缩小的组改回原来的 variants 与 picked。
  * 设计画布的方案组由封存维护，不经操作恢复。
  */
@@ -1411,12 +1440,18 @@ function restoreGroups(before: CanvasDoc, after: CanvasDoc): CanvasOp[] {
 		if (cur === g) return;
 		if (!cur) {
 			out.push(
-				{ op: "add", object: { type: "group", ...g } },
-				{ op: "order", id: g.id, index },
+				...writeVariants(g, (variants) => [
+					{ op: "add", object: { type: "group", ...g, variants } },
+					{ op: "order", id: g.id, index },
+				]),
 			);
 			return;
 		}
-		out.push({ op: "set", id: g.id, key: "variants", value: g.variants });
+		out.push(
+			...writeVariants(g, (variants) => [
+				{ op: "set", id: g.id, key: "variants", value: variants },
+			]),
+		);
 		if (g.picked !== null && cur.picked === null)
 			out.push({ op: "set", id: g.id, key: "picked", value: g.picked });
 		if (g.pickedBy !== null && cur.picked === null)
@@ -1441,7 +1476,12 @@ function inverseOne(doc: CanvasDoc, op: CanvasOp): CanvasOp[] {
 				found.type === "page" && op.key === "device"
 					? (current.device ?? "none")
 					: current[op.key];
-			const out: CanvasOp[] = [{ op: "set", id: op.id, key: op.key, value }];
+			const out: CanvasOp[] =
+				found.type === "group" && op.key === "variants"
+					? writeVariants(found.value, (variants) => [
+							{ op: "set", id: op.id, key: op.key, value: variants },
+						])
+					: [{ op: "set", id: op.id, key: op.key, value }];
 			if (found.type === "page" && op.key === "canvas") {
 				// 换画布页会把吸附它的形状端点置空：撤销时接回来
 				for (const n of doc.notes) {

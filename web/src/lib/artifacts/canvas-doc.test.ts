@@ -108,6 +108,60 @@ describe("方案组", () => {
 		expect(after.groups?.[0]?.picked).toBeNull();
 		expect(applyCanvasOps(after, inverseOps(picked, ops))).toEqual(picked);
 	});
+
+	describe("级联删除到只剩一个方案后撤销（WL2-01）", () => {
+		const three = parseCanvasDoc(
+			JSON.stringify({
+				pages: [
+					{ id: "a1", name: "a", file: "a.html", x: 0, y: 0 },
+					{ id: "b1", name: "b", file: "b.html", x: 1328, y: 0 },
+					{ id: "b2", name: "b2", file: "b2.html", x: 2656, y: 0 },
+				],
+				groups: [
+					{
+						id: "home",
+						name: "首页",
+						variants: [
+							{ id: "a", name: "A", pages: ["a1"] },
+							{ id: "b", name: "B", pages: ["b1", "b2"] },
+						],
+					},
+				],
+			}),
+		);
+		// 删掉 a1 后组只剩方案 B
+		const single = applyCanvasOps(three, [{ op: "remove", id: "a1" }]);
+
+		/** 撤销后回到 before，再重做回到 after。 */
+		function roundTrip(before: CanvasDoc, ops: CanvasOp[]) {
+			const after = applyCanvasOps(before, ops);
+			const undo = inverseOps(before, ops);
+			expect(applyCanvasOps(after, undo)).toEqual(before);
+			expect(applyCanvasOps(before, inverseOps(after, undo))).toEqual(after);
+			return after;
+		}
+
+		it("删单方案组里的一个画框（组仍在）：撤销写回原来的单方案", () => {
+			expect(single.groups?.[0]?.variants.map((v) => v.id)).toEqual(["b"]);
+			roundTrip(single, [{ op: "remove", id: "b1" }]);
+		});
+
+		it("删掉单方案组的最后一个画框（组被删）：撤销恢复画框与单方案组", () => {
+			const last = applyCanvasOps(single, [{ op: "remove", id: "b1" }]);
+			const gone = roundTrip(last, [{ op: "remove", id: "b2" }]);
+			expect(gone.groups).toBeUndefined();
+		});
+
+		it("选定过的单方案组：撤销保留选定", () => {
+			const picked = applyCanvasOps(single, [
+				{ op: "set", id: "home", key: "picked", value: "b" },
+			]);
+			roundTrip(picked, [{ op: "remove", id: "b1" }]);
+			roundTrip(applyCanvasOps(picked, [{ op: "remove", id: "b1" }]), [
+				{ op: "remove", id: "b2" },
+			]);
+		});
+	});
 });
 
 const base = parseCanvasDoc(
