@@ -38,6 +38,8 @@ export interface WritingEditorProps {
 	kind: DraftKind;
 	title: string;
 	markdown: string;
+	/** 行内 / 全屏切换时旧实例的最新正文（可能还没落库）：新实例从它开始，不退回已存版本 */
+	initialMarkdown?: string;
 	/** 全屏层打开时把光标放到文末 */
 	autoFocus?: boolean;
 	/** 编辑器就绪 / 销毁时回报（写作块的复制、下载、邮件读编辑器里的最新内容，不等防抖保存） */
@@ -54,6 +56,7 @@ export default function WritingEditor({
 	kind,
 	title,
 	markdown,
+	initialMarkdown,
 	autoFocus = false,
 	onEditor,
 }: WritingEditorProps): ReactNode {
@@ -75,7 +78,7 @@ export default function WritingEditor({
 			// breaks 与转录静态渲染的 remark-breaks 一致：邮件落款的单换行不被合并
 			MarkdownExt.configure({ markedOptions: { gfm: true, breaks: true } }),
 		],
-		content: markdown,
+		content: initialMarkdown ?? markdown,
 		contentType: "markdown",
 		immediatelyRender: true,
 		shouldRerenderOnTransaction: false,

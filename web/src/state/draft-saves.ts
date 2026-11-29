@@ -210,7 +210,8 @@ export function hasPendingDraftSave(
 
 /**
  * 恢复原稿：先取消该块的待发保存。改稿还没交给过 agent 时直接删除；已交给过时把原文作为新的改稿保存，
- * 让 agent 下回合知道主人已恢复原稿。
+ * 让 agent 下回合知道主人已恢复原稿。送达标记只在服务端变（发消息时 orynd 附上改稿并标记），
+ * 本地缓存可能过期：排在该块在途保存之后重取服务端状态再决定。
  */
 export function resetDraft(
 	qc: QueryClient,
@@ -218,14 +219,31 @@ export function resetDraft(
 	entryId: string,
 	block: string,
 	original: DraftSavePayload,
-	delivered: boolean,
 ): Promise<void> {
 	const key = draftMapKey(entryId, block);
 	takePending(threadId, key);
 	bumpGeneration(chainKey(threadId, key));
-	if (delivered) return sendPut(qc, threadId, entryId, block, original);
 	return enqueue(threadId, key, async () => {
 		try {
+			const { drafts } = await unwrap(
+				api.GET("/api/v1/threads/{id}/drafts", {
+					params: { path: { id: threadId } },
+				}),
+			);
+			const delivered = drafts.some(
+				(d) =>
+					d.entryId === entryId && d.block === block && d.deliveredAt != null,
+			);
+			if (delivered) {
+				const saved = await unwrap(
+					api.PUT("/api/v1/threads/{id}/drafts/{entryId}/{block}", {
+						params: { path: { id: threadId, entryId, block } },
+						body: original,
+					}),
+				);
+				upsertCache(qc, threadId, saved);
+				return;
+			}
 			await unwrap(
 				api.DELETE("/api/v1/threads/{id}/drafts/{entryId}/{block}", {
 					params: { path: { id: threadId, entryId, block } },
@@ -235,7 +253,7 @@ export function resetDraft(
 			// 服务端本来就没有这份改稿（还没保存过）：视为已恢复
 			if (!(e instanceof ApiError && e.code === "draft_not_found")) {
 				failToast(() => {
-					void resetDraft(qc, threadId, entryId, block, original, delivered);
+					void resetDraft(qc, threadId, entryId, block, original);
 				});
 				return;
 			}

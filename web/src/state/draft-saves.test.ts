@@ -38,12 +38,16 @@ const payload = (text: string) => ({
 describe("draft-saves", () => {
 	const putSpy = vi.spyOn(api, "PUT");
 	const delSpy = vi.spyOn(api, "DELETE");
+	const getSpy = vi.spyOn(api, "GET");
 	let qc: QueryClient;
 
 	beforeEach(() => {
 		vi.useFakeTimers();
 		putSpy.mockReset();
 		delSpy.mockReset();
+		getSpy.mockReset();
+		// 服务端改稿列表：默认没有改稿
+		getSpy.mockImplementation(async () => ok({ drafts: [] }));
 		putSpy.mockImplementation(async (_path, init) => {
 			const { params, body } = init as never as {
 				params: { path: { entryId: string; block: string } };
@@ -127,11 +131,12 @@ describe("draft-saves", () => {
 	it("resetDraft：未送达过时取消待发保存并删除，缓存里去掉", async () => {
 		const prev = savedFrom({ entryId: "e1", block: "0.0" }, payload("old"));
 		qc.setQueryData(threadDraftsKey("T4"), { drafts: [prev] });
+		getSpy.mockImplementation(async () => ok({ drafts: [prev] }));
 		delSpy.mockImplementation(
 			async () => ({ response: new Response(null, { status: 204 }) }) as never,
 		);
 		scheduleDraftSave(qc, "T4", "e1", "0.0", payload("new"));
-		await resetDraft(qc, "T4", "e1", "0.0", payload("orig"), false);
+		await resetDraft(qc, "T4", "e1", "0.0", payload("orig"));
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(putSpy).not.toHaveBeenCalled();
 		expect(delSpy).toHaveBeenCalledTimes(1);
@@ -144,25 +149,38 @@ describe("draft-saves", () => {
 	it("resetDraft：服务端本来没有这份改稿（404）视为已恢复", async () => {
 		delSpy.mockImplementation(async () => fail(404, "draft_not_found"));
 		const before = toastsStore.getState().toasts.length;
-		await resetDraft(qc, "T5", "e1", "0.0", payload("orig"), false);
+		await resetDraft(qc, "T5", "e1", "0.0", payload("orig"));
 		expect(toastsStore.getState().toasts.length).toBe(before);
 	});
 
 	it("resetDraft：已送达过时把原文作为改稿保存", async () => {
-		qc.setQueryData(threadDraftsKey("T6"), {
-			drafts: [
-				{
-					...savedFrom({ entryId: "e1", block: "0.0" }, payload("old")),
-					deliveredAt: 900,
-				},
-			],
-		});
-		await resetDraft(qc, "T6", "e1", "0.0", payload("orig"), true);
+		const delivered = {
+			...savedFrom({ entryId: "e1", block: "0.0" }, payload("old")),
+			deliveredAt: 900,
+		};
+		qc.setQueryData(threadDraftsKey("T6"), { drafts: [delivered] });
+		getSpy.mockImplementation(async () => ok({ drafts: [delivered] }));
+		await resetDraft(qc, "T6", "e1", "0.0", payload("orig"));
 		expect(delSpy).not.toHaveBeenCalled();
 		expect(putSpy).toHaveBeenCalledTimes(1);
 		expect(putSpy.mock.calls[0]?.[1]).toMatchObject({ body: payload("orig") });
 		expect(qc.getQueryData(threadDraftsKey("T6"))).toEqual({
 			drafts: [savedFrom({ entryId: "e1", block: "0.0" }, payload("orig"))],
+		});
+	});
+
+	it("resetDraft：缓存里还没送达、服务端已标记送达（发消息只改服务端）时按服务端把原文保存", async () => {
+		const local = savedFrom({ entryId: "e1", block: "0.0" }, payload("old"));
+		qc.setQueryData(threadDraftsKey("T7"), { drafts: [local] });
+		getSpy.mockImplementation(async () =>
+			ok({ drafts: [{ ...local, deliveredAt: 1100 }] }),
+		);
+		await resetDraft(qc, "T7", "e1", "0.0", payload("orig"));
+		expect(delSpy).not.toHaveBeenCalled();
+		expect(putSpy).toHaveBeenCalledTimes(1);
+		expect(putSpy.mock.calls[0]?.[1]).toMatchObject({
+			params: { path: { id: "T7", entryId: "e1", block: "0.0" } },
+			body: payload("orig"),
 		});
 	});
 });

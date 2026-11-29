@@ -100,6 +100,8 @@ export function WritingBlock({
 	const [full, setFull] = useState(false);
 	// 恢复原稿后重建编辑器（清掉撤销栈，内容回到原稿）
 	const [generation, setGeneration] = useState(0);
+	// 行内 / 全屏切换时旧编辑器的最新正文：保存可能还在途，新实例从它开始，不从缓存里的旧版本继续
+	const [handoff, setHandoff] = useState<string>();
 	const onEditor = useCallback((e: Editor | null) => {
 		editorRef.current = e;
 	}, []);
@@ -214,14 +216,12 @@ export function WritingBlock({
 	const revert = async () => {
 		if (!entryId || !saved) return;
 		try {
-			await resetDraft(
-				qc,
-				ctx.threadId,
-				entryId,
-				blockKey,
-				{ kind, title, text: body },
-				saved.deliveredAt != null,
-			);
+			await resetDraft(qc, ctx.threadId, entryId, blockKey, {
+				kind,
+				title,
+				text: body,
+			});
+			setHandoff(undefined);
 			setGeneration((g) => g + 1);
 		} catch (e) {
 			showToast({
@@ -231,8 +231,13 @@ export function WritingBlock({
 		}
 	};
 
+	const toggleFull = (open: boolean) => {
+		setHandoff(editorRef.current?.getMarkdown());
+		setFull(open);
+	};
+
 	const closeFull = () => {
-		setFull(false);
+		toggleFull(false);
 		void flushDraftSaves(ctx.threadId);
 	};
 
@@ -342,7 +347,7 @@ export function WritingBlock({
 								box="sm"
 								size={15}
 								data-testid="writing-block-fullscreen"
-								onClick={() => setFull(true)}
+								onClick={() => toggleFull(true)}
 							/>
 						)}
 						<Menu
@@ -371,6 +376,7 @@ export function WritingBlock({
 							kind={kind}
 							title={title}
 							markdown={current}
+							initialMarkdown={handoff}
 							onEditor={onEditor}
 						/>
 					</Suspense>
@@ -394,6 +400,7 @@ export function WritingBlock({
 							kind={kind}
 							title={title}
 							markdown={current}
+							initialMarkdown={handoff}
 							autoFocus
 							onEditor={onEditor}
 						/>
