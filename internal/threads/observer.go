@@ -134,14 +134,15 @@ func (s *Service) Publish(ctx context.Context, threadID string) {
 	t.mu.Unlock()
 }
 
-// resetLiveLocked 丢弃实时缓冲，并对随之消失的待答请求与计划提案（含 gap 后尚未核对的）逐个发 InputResolved。
+// resetLiveLocked 是 agent 进程寿命结束（退出、orb 删除、fork 重开）时的实时缓冲丢弃，连同旧进程的后台任务标志与
+// get_state 快照（Live.ProcessEnded），并对随之消失的待答请求与计划提案（含 gap 后尚未核对的）逐个发 InputResolved。
 // 控制面发起的待答请求（hostUI）不随之消失：立即放回实时缓冲，不发 InputResolved。调用方持有 t.mu。
 func (s *Service) resetLiveLocked(t *thread) {
 	ids := t.live.PendingUIIDs()
 	if t.live.PlanProposal != nil {
 		ids = append(ids, PlanRequestID)
 	}
-	t.live.Reset()
+	t.live.ProcessEnded()
 	for id := range t.gapUI {
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)

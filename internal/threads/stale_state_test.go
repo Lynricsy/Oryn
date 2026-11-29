@@ -98,3 +98,67 @@ func TestSubscribeSnapshotCarriesWorkingWithoutPendingAsyncConflation(t *testing
 	require.NoError(t, err)
 	assert.Contains(t, string(rawAgent), `"working":false`, "快照必须显式发送 working:false，便于前端直接覆盖滞后的 state")
 }
+
+// 后台任务属于进程：get_state 报 hasPendingAsyncWork=true 之后进程结束，之后不会再有 session_settled 或 get_state
+// 来复位这个标志。重启耗尽的线程应进入 error、被停止的线程应进入 idle，且发出相应的 StateChanged；旧进程的
+// get_state 快照一并丢弃。还会重启的崩溃之后由新进程的 get_state 给出权威值。
+func TestPendingAsyncClearedWhenAgentProcessEnds(t *testing.T) {
+	exit := func(f *fixture, th *thread, left *int) {
+		raw, err := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited", RestartsLeft: left})
+		require.NoError(t, err)
+		f.s.onAgentStatus(f.ctx, th.orbID, raw)
+	}
+	lastState := func(o *recObserver) StateEvent {
+		evs := o.snapshot().states
+		require.NotEmpty(t, evs)
+		return evs[len(evs)-1]
+	}
+	zero, one := 0, 1
+
+	t.Run("restarts-exhausted", func(t *testing.T) {
+		f := newFixture(t, Config{})
+		th, a, o := readyThread(f)
+		asyncPending(t, f, th, a)
+		exit(f, th, &zero)
+		th.mu.Lock()
+		assert.Equal(t, StateError, th.state, "重启耗尽、不会再有进程：应为 error")
+		assert.Nil(t, th.live.State, "旧进程的 get_state 快照随进程丢弃")
+		th.mu.Unlock()
+		ev := lastState(o)
+		assert.Equal(t, StateWorking, ev.Prev)
+		assert.Equal(t, StateError, ev.State)
+	})
+	t.Run("stopped", func(t *testing.T) {
+		f := newFixture(t, Config{})
+		th, a, o := readyThread(f)
+		asyncPending(t, f, th, a)
+		exit(f, th, nil)
+		th.mu.Lock()
+		assert.Equal(t, StateIdle, th.state, "进程已停止、后台任务随进程消失：应为 idle")
+		assert.Nil(t, th.live.State, "旧进程的 get_state 快照随进程丢弃")
+		th.mu.Unlock()
+		ev := lastState(o)
+		assert.Equal(t, StateWorking, ev.Prev)
+		assert.Equal(t, StateIdle, ev.State)
+	})
+	t.Run("crash-then-restart", func(t *testing.T) {
+		f := newFixture(t, Config{})
+		th, a, _ := readyThread(f)
+		asyncPending(t, f, th, a)
+		exit(f, th, &one)
+		th.mu.Lock()
+		assert.NotEqual(t, StateError, th.state, "还会重启：不是 error")
+		th.agent = fakeAgent(64)
+		a2 := th.agent
+		th.mu.Unlock()
+		raw, err := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "ready"})
+		require.NoError(t, err)
+		f.s.onAgentStatus(f.ctx, th.orbID, raw)
+		getState := lastSent(sent(a2), "get_state")
+		require.NotEmpty(t, getState, "新进程就绪后刷新 state")
+		f.respond(th, getState, true, `{"isStreaming":false,"isSettled":true,"hasPendingAsyncWork":false}`)
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		assert.Equal(t, StateIdle, th.state, "新进程报没有后台任务：idle")
+	})
+}
