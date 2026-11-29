@@ -30,7 +30,7 @@ import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Button, IconButton, TextInput } from "../ui/primitives";
+import { Button, IconButton, TextArea } from "../ui/primitives";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -337,15 +337,25 @@ function Item({
 						}).then(() => setEditing(null));
 					}}
 				>
-					<div className="flex min-w-0 items-center gap-1">
-						<TextInput
+					{/* 多行正文（段落、代码块）：单行 input 会把换行净化掉，必须用 textarea；Enter 换行，⌘/Ctrl+Enter 保存，Esc 取消 */}
+					<div className="flex min-w-0 items-start gap-1">
+						<TextArea
 							autoFocus
-							className="h-6 py-0 text-xs"
+							mono={false}
+							rows={Math.min(editing.split("\n").length, 8)}
+							className="min-h-6 resize-y py-0.5 text-xs leading-5"
 							value={editing}
 							onKeyDown={(e) => {
 								if (e.key === "Escape") {
 									e.preventDefault();
 									setEditing(null);
+								} else if (
+									e.key === "Enter" &&
+									(e.metaKey || e.ctrlKey) &&
+									!e.nativeEvent.isComposing
+								) {
+									e.preventDefault();
+									e.currentTarget.form?.requestSubmit();
 								}
 							}}
 							onChange={(e) => setEditing(e.target.value)}

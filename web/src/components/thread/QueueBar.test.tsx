@@ -147,6 +147,55 @@ describe("QueueBar：引导与排队消息展示", () => {
 		cmdSpy.mockRestore();
 	});
 
+	it("编辑多行正文（段落 + 代码块）只改一个字：queue_edit 保留其它行、空行与附件块；Enter 换行不提交，Ctrl+Enter 保存（WL4-01）", async () => {
+		const body = "先看日志\n\n```sh\nmake test\nmake lint\n```";
+		const attBlock =
+			"<oryn-attachments>\n" +
+			"The user attached these files.\n" +
+			"- /home/user/.oryn/attachments/T-queue/att_01JCZ800000000000000000003/log.txt (text/plain, 10 bytes)\n" +
+			"</oryn-attachments>";
+		const cmdSpy = vi
+			.spyOn(realtime, "cmd")
+			.mockResolvedValue({ steering: [], followUp: [] } as never);
+		getThreadStore(TID)
+			.getState()
+			.apply([
+				{
+					type: "frame",
+					frame: {
+						type: "queue_update",
+						steering: [],
+						followUp: [
+							{
+								id: "f1",
+								text: `${body}\n\n${attBlock}`,
+								editable: true,
+								timestamp: 1,
+							},
+						],
+					},
+				},
+			]);
+		render(<QueueBar threadId={TID} />);
+		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+		const box = document.activeElement as HTMLTextAreaElement;
+		// 编辑框里是完整的多行正文（单行 input 会把换行净化掉）
+		expect(box.value).toBe(body);
+		fireEvent.change(box, { target: { value: box.value.replace("先", "再") } });
+		// Enter 只换行，不提交
+		expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+		expect(cmdSpy).not.toHaveBeenCalled();
+		await act(async () => {
+			fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+		});
+		expect(cmdSpy).toHaveBeenCalledWith(TID, {
+			type: "queue_edit",
+			queueId: "f1",
+			text: `${body.replace("先", "再")}\n\n${attBlock}`,
+		});
+		cmdSpy.mockRestore();
+	});
+
 	it("带附件的乐观引导项在权威 queue_update（追加了 <oryn-attachments>）到达后精准去重", () => {
 		const attBlock =
 			"<oryn-attachments>\n" +
