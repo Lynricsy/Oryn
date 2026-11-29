@@ -341,6 +341,9 @@ type thread struct {
 	research string
 	// cwd 是 runner 线程的工作目录（threads.cwd，创建后不变；空 = orb 线程，由 orbd 决定）。
 	cwd string
+	// parent 是父线程 id（threads.parent_thread_id，创建后不变；空 = 无父线程）。父线程被删后库里置空，
+	// 这里可能残留旧 id，publishParent 读不到行时不推送。
+	parent string
 	// agentRole / appendSystemPrompt / allowedTools 是按 subagent 配置启动工作线程时的持久化配置（创建后不变）。
 	agentRole          string
 	appendSystemPrompt string
@@ -543,6 +546,9 @@ func newThread(row db.Thread) *thread {
 	if row.Cwd != nil {
 		t.cwd = *row.Cwd
 	}
+	if row.ParentThreadID != nil {
+		t.parent = *row.ParentThreadID
+	}
 	if row.OrbID != nil {
 		t.orbID = *row.OrbID
 	}
@@ -720,6 +726,12 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	}
 	s.observer().StateChanged(ev)
 	s.publish(ctx, t.id)
+	// 父线程的子线程计数只按 idle 计完成数：跨越 idle 边界时补推父线程。调用方持有子线程锁，
+	// 不能在这里拿父线程锁（与按 id 顺序锁多个线程的 TryQuiesce 可能反向），改在后台推送
+	if t.parent != "" && (prev == StateIdle || st == StateIdle) {
+		parent := t.parent
+		s.go_(func(ctx context.Context) { s.publishParent(ctx, parent) })
+	}
 	return true
 }
 
@@ -750,6 +762,21 @@ func (s *Service) publish(ctx context.Context, id string) {
 		return
 	}
 	s.out().IndexUpsert(api)
+}
+
+// publishParent 在子线程增删或跨越 idle 边界后推送父线程摘要（childCount / childDoneCount 随之更新）。
+// 持父线程锁调用 publish，与父线程自身的推送串行；调用方不得持有任何线程锁。parentID 为空或父线程已删时不推送。
+func (s *Service) publishParent(ctx context.Context, parentID string) {
+	if parentID == "" {
+		return
+	}
+	p, err := s.get(ctx, parentID)
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	s.publish(ctx, parentID)
+	p.mu.Unlock()
 }
 
 // TryQuiesce 是 orbs 的冻结 / 停机闸门（契约 §1）：按线程 id 顺序锁住该 orb 的全部线程，确认它们都已 settled、

@@ -365,6 +365,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	s.out().IndexUpsert(out)
+	s.publishParent(ctx, p.ParentThreadID)
 	if orb.Box == 1 {
 		s.boxThreadsChanged()
 	}
@@ -828,6 +829,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		}
 	}
 	var n int64
+	parent := "" // 删除提交后推送父线程计数；行里的父 id 须在删除前取出
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		// 一个事务里：读线程行 → 把它当前的项目 / Space 写进三张事实表（删除后 thread_id 经外键置空，事实行冻结，
 		// 按项目 / Space 的历史不丢）→ inTx（它可能清 Space 引用，所以排在归属快照之后）→ 删线程行
@@ -839,6 +841,9 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		default:
 			if err := tombstoneFacts(ctx, q, id, row.ProjectID, row.SpaceID); err != nil {
 				return err
+			}
+			if row.ParentThreadID != nil {
+				parent = *row.ParentThreadID
 			}
 		}
 		if inTx != nil {
@@ -860,6 +865,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	t.mu.Lock()
 	s.out().IndexRemove(id)
 	t.mu.Unlock()
+	s.publishParent(ctx, parent)
 	if orbID != "" {
 		if o, err := s.st.Q.GetOrb(ctx, orbID); err == nil && o.Box == 1 {
 			s.boxThreadsChanged()
@@ -1202,6 +1208,7 @@ func (s *Service) forkShare(ctx context.Context, src *thread, child db.CreateThr
 		return apigen.Thread{}, err
 	}
 	s.out().IndexUpsert(out)
+	s.publishParent(ctx, src.id)
 	if box {
 		s.boxThreadsChanged()
 	}
@@ -1280,6 +1287,7 @@ func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThre
 		return apigen.Thread{}, err
 	}
 	s.out().IndexUpsert(out)
+	s.publishParent(ctx, src.id)
 	s.go_(func(ctx context.Context) { s.runForkCopy(ctx, t, op) })
 	return out, nil
 }
