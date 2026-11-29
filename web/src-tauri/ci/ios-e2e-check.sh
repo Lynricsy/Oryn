@@ -333,10 +333,16 @@ hold() {
     s=$((SECONDS - t))
     [[ $(count sink.show) == "$n" ]] ||
       fail "$step" "按住拖动期间出现了程序化开合（拖动应是系统滚动）：$(last sink.show)"
-    d_open=$(rdiff "$next" "$out/e2e-$opened.png" "$x" "$y" "$w" "$h")
-    d_closed=$(rdiff "$next" "$out/e2e-$closed.png" "$x" "$y" "$w" "$h")
+    # hold 在 if 里调用，set -e 不生效：比图失败（输出为空会被 at_most 当成 ≤ 阈值）必须显式报出
+    d_open=$(rdiff "$next" "$out/e2e-$opened.png" "$x" "$y" "$w" "$h") ||
+      fail "$step" "第 ${k} 张与打开基线 ${opened} 比图失败（region-diff 退出码 $?）"
+    d_closed=$(rdiff "$next" "$out/e2e-$closed.png" "$x" "$y" "$w" "$h") ||
+      fail "$step" "第 ${k} 张与关闭基线 ${closed} 比图失败（region-diff 退出码 $?）"
     d_prev=-
-    if [[ -n $prev ]]; then d_prev=$(rdiff "$next" "$prev" "$x" "$y" "$w" "$h"); fi
+    if [[ -n $prev ]]; then
+      d_prev=$(rdiff "$next" "$prev" "$x" "$y" "$w" "$h") ||
+        fail "$step" "第 ${k} 张与上一张比图失败（region-diff 退出码 $?）"
+    fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$k" "$s" "$d_open" "$d_prev" "$d_closed" >>"$trace"
     if at_most "$d_open" 0.01; then
       cp "$next" "$out/e2e-$step-as-open.png"
