@@ -57,7 +57,15 @@ type FirecrackerDriver struct {
 	digests digestCache
 
 	// launchMu 串行化「核对容量 → 启动」与槽位、基础盘的增删，保证并发 spawn 不会一起越过 limits。
+	// 物理复制不在它里面做（见 create）：一台 VM 从快照建盘不该挡住其它 VM 的启动与删除。
 	launchMu sync.Mutex
+	// pendingBases 是已分配槽位、正在建盘（尚未写 meta.json）的 VM 引用的基础盘 → 引用数；
+	// 建盘期间不持 launchMu，gcBases 靠它不回收这些基础盘。由 launchMu 保护。
+	pendingBases map[string]int
+	// copySlots 限制快照与从快照建盘的物理复制并发，独立于 launchMu；copyLimit 覆盖并发数（0 = fcCopyConcurrency，测试用）。
+	copyOnce  sync.Once
+	copySlots chan struct{}
+	copyLimit int
 	// orbMu 让同一台 VM 的任务串行执行。
 	orbMu sync.Map // orbID → *sync.Mutex
 	// diskGates 让停机预览的读盘与 spawn / delete 互斥（见 offlinefs_fc.go）。
@@ -242,6 +250,11 @@ func (d *FirecrackerDriver) spawn(ctx context.Context, j Job, out io.Writer) (*a
 
 // create 新建 VM 的元数据与可写盘：分配槽位，有快照则稀疏复制快照盘（基础盘取快照的），否则建空盘（基础盘取当前 rootfs）。
 // 快照不存在（或其基础盘已不在）：snapshotOptional 时退回空盘，否则报错。meta.json 最后写入，它在即 VM 在。
+//
+// 只有容量核对、槽位分配与发布在 launchMu 内：复制大盘可能要几分钟，持锁复制会让其它 VM 的建盘、启动与删除都等它。
+// 放锁期间的正确性：槽位已分配（并发 spawn 拿不到同一槽位）；快照盘先硬链接到本 VM 目录再复制，并发 delete_snapshot
+// 删掉快照也不影响这次复制；基础盘记进 pendingBases，并发 delete 的 gcBases 不会回收它；同一 orb 的任务由 lockOrb 串行。
+// 容量只按运行中的 VM 计（建盘不占名额），启动前 launch 仍在 launchMu 内再核对一次，放锁不改变容量语义。
 func (d *FirecrackerDriver) create(ctx context.Context, j Job, out io.Writer) (vmMeta, error) {
 	p := j.Spawn
 	if p.Sandbox != nil && !d.Cfg.Sandbox.Enabled {
@@ -260,59 +273,88 @@ func (d *FirecrackerDriver) create(ctx context.Context, j Job, out io.Writer) (v
 		typeName = d.Cfg.DefaultType
 		typ = d.Cfg.Types[typeName]
 	}
-	d.launchMu.Lock()
-	defer d.launchMu.Unlock()
-	// 先核对容量：起不来的 VM 不建盘、不占槽位（启动前 launch 还会再核对一次）。
-	if err := d.checkCapacity(vmMeta{OrbID: j.OrbID, MemMB: typ.MemoryMB()}); err != nil {
-		return vmMeta{}, err
-	}
-	snap, base := "", ""
-	if p.SnapshotID != nil && *p.SnapshotID != "" {
-		id := *p.SnapshotID
-		var sm snapMeta
-		found, err := readJSONFile(d.paths.snapMeta(id), &sm)
+	disk := d.paths.vmDisk(j.OrbID)
+	tmp, src := disk+".tmp", disk+".src"
+
+	// reserve 在 launchMu 内核对容量、选定快照与基础盘、分配槽位，并把快照盘与基础盘钉住供放锁后的复制使用。
+	reserve := func() (vmMeta, error) {
+		d.launchMu.Lock()
+		defer d.launchMu.Unlock()
+		// 先核对容量：起不来的 VM 不建盘、不占槽位（启动前 launch 还会再核对一次）。
+		if err := d.checkCapacity(vmMeta{OrbID: j.OrbID, MemMB: typ.MemoryMB()}); err != nil {
+			return vmMeta{}, err
+		}
+		snap, base := "", ""
+		if p.SnapshotID != nil && *p.SnapshotID != "" {
+			id := *p.SnapshotID
+			var sm snapMeta
+			found, err := readJSONFile(d.paths.snapMeta(id), &sm)
+			if err != nil {
+				return vmMeta{}, err
+			}
+			if found {
+				found = fileExists(d.paths.snapDisk(id)) && fileExists(d.paths.base(sm.Base))
+			}
+			switch {
+			case found:
+				snap, base = id, sm.Base
+			case p.SnapshotOptional != nil && *p.SnapshotOptional:
+				fmt.Fprintf(out, "oryn: 快照 %s 不存在，改用空盘\n", id)
+			default:
+				return vmMeta{}, fmt.Errorf("firecracker: 快照 %s 不存在", id)
+			}
+		}
+		if base == "" {
+			var err error
+			if base, err = d.ensureBase(); err != nil {
+				return vmMeta{}, err
+			}
+		}
+		slot, err := d.paths.allocSlot(j.OrbID)
 		if err != nil {
 			return vmMeta{}, err
 		}
-		if found {
-			found = fileExists(d.paths.snapDisk(id)) && fileExists(d.paths.base(sm.Base))
+		vm := newVMMeta(d.Cfg, j.OrbID, slot)
+		vm.Base, vm.Snapshot, vm.Type, vm.CPUs, vm.MemMB = base, snap, typeName, typ.CPUs, typ.MemoryMB()
+		if p.Sandbox != nil {
+			vm.Sandbox, vm.NoNIC, vm.LinkTarget = true, p.Sandbox.Network == apigen.SandboxNetworkNone, linkTarget
 		}
-		switch {
-		case found:
-			snap, base = id, sm.Base
-		case p.SnapshotOptional != nil && *p.SnapshotOptional:
-			fmt.Fprintf(out, "oryn: 快照 %s 不存在，改用空盘\n", id)
-		default:
-			return vmMeta{}, fmt.Errorf("firecracker: 快照 %s 不存在", id)
-		}
-	}
-	if base == "" {
-		var err error
-		if base, err = d.ensureBase(); err != nil {
+		if err := os.MkdirAll(d.paths.vmDir(j.OrbID), 0o700); err != nil {
 			return vmMeta{}, err
 		}
+		_ = os.Remove(tmp)
+		_ = os.Remove(src)
+		if snap != "" {
+			if err := os.Link(d.paths.snapDisk(snap), src); err != nil {
+				return vmMeta{}, fmt.Errorf("firecracker: 钉住快照盘（snapshots/ 与 vms/ 须在同一文件系统）: %w", err)
+			}
+		}
+		if d.pendingBases == nil {
+			d.pendingBases = map[string]int{}
+		}
+		d.pendingBases[base]++
+		return vm, nil
 	}
-	slot, err := d.paths.allocSlot(j.OrbID)
+	vm, err := reserve()
 	if err != nil {
 		return vmMeta{}, err
 	}
-	vm := newVMMeta(d.Cfg, j.OrbID, slot)
-	vm.Base, vm.Snapshot, vm.Type, vm.CPUs, vm.MemMB = base, snap, typeName, typ.CPUs, typ.MemoryMB()
-	if p.Sandbox != nil {
-		vm.Sandbox, vm.NoNIC, vm.LinkTarget = true, p.Sandbox.Network == apigen.SandboxNetworkNone, linkTarget
+
+	if vm.Snapshot != "" {
+		_, err = d.copyDisk(ctx, src, tmp, vm.UID)
+		_ = os.Remove(src)
+	} else {
+		err = d.host.MakeDisk(tmp, d.Cfg.DiskGB, vm.UID)
 	}
-	if err := os.MkdirAll(d.paths.vmDir(j.OrbID), 0o700); err != nil {
-		return vmMeta{}, err
+
+	// 发布：rename 与 meta.json 和解除基础盘的钉住在同一次 launchMu 内，gcBases 看到的总是其中之一。
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	if d.pendingBases[vm.Base]--; d.pendingBases[vm.Base] <= 0 {
+		delete(d.pendingBases, vm.Base)
 	}
-	disk := d.paths.vmDisk(j.OrbID)
-	tmp := disk + ".tmp"
-	_ = os.Remove(tmp)
-	if snap != "" {
-		if _, err := d.host.CopySparse(ctx, d.paths.snapDisk(snap), tmp, vm.UID); err != nil {
-			_ = os.Remove(tmp)
-			return vmMeta{}, err
-		}
-	} else if err := d.host.MakeDisk(tmp, d.Cfg.DiskGB, vm.UID); err != nil {
+	if err != nil {
+		_ = os.Remove(tmp)
 		return vmMeta{}, err
 	}
 	if err := os.Rename(tmp, disk); err != nil {
@@ -322,6 +364,37 @@ func (d *FirecrackerDriver) create(ctx context.Context, j Job, out io.Writer) (v
 		return vmMeta{}, err
 	}
 	return vm, nil
+}
+
+// fcCopyConcurrency 是快照与从快照建盘同时进行的物理复制数上限：不支持 reflink 的状态盘上每份都是整盘读写，
+// 不设限时并发的快照 / fork 会一起打满共享盘的 I/O。
+const fcCopyConcurrency = 2
+
+// acquireCopy 取得一个复制名额（等待受 ctx 约束），返回释放函数。
+func (d *FirecrackerDriver) acquireCopy(ctx context.Context) (func(), error) {
+	d.copyOnce.Do(func() {
+		n := d.copyLimit
+		if n <= 0 {
+			n = fcCopyConcurrency
+		}
+		d.copySlots = make(chan struct{}, n)
+	})
+	select {
+	case d.copySlots <- struct{}{}:
+		return func() { <-d.copySlots }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("firecracker: 等待磁盘复制名额: %w", ctx.Err())
+	}
+}
+
+// copyDisk 在复制名额内稀疏复制 src → dst。
+func (d *FirecrackerDriver) copyDisk(ctx context.Context, src, dst string, uid int) (int64, error) {
+	release, err := d.acquireCopy(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return d.host.CopySparse(ctx, src, dst, uid)
 }
 
 // ensureBase 返回当前 rootfs 的基础盘 id，首次见到时硬链接进 bases/。
@@ -636,6 +709,12 @@ func (d *FirecrackerDriver) snapshot(ctx context.Context, j Job, out io.Writer) 
 	if err := os.MkdirAll(d.paths.snapsDir(), 0o700); err != nil {
 		return nil, err
 	}
+	// 先取复制名额再查状态、冻结：等名额期间 VM 不能停在 fsfreeze / Paused 里。
+	release, err := d.acquireCopy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	state, err := d.vmState(ctx, j.OrbID)
 	if err != nil {
 		return nil, err
@@ -756,6 +835,10 @@ func (d *FirecrackerDriver) gcBases(out io.Writer) {
 	}
 	if sum, err := d.digests.sum(d.Cfg.Rootfs); err == nil {
 		refs[sum[:16]] = true
+	}
+	// 正在建盘、尚未写 meta.json 的 VM 也引用着基础盘（见 create）。
+	for id := range d.pendingBases {
+		refs[id] = true
 	}
 	ents, err := os.ReadDir(d.paths.basesDir())
 	if err != nil {

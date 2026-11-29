@@ -43,9 +43,10 @@ type fakeFC struct {
 	startNever  bool            // start 永远返回传输错误
 	syncErr     bool
 	shutdownErr bool
-	shutdownEOF bool  // shutdown 应答前连接被关（guest 已在重启）
-	stuck       bool  // shutdown 后进程不退出
-	copyErr     error // CopySparse 失败
+	shutdownEOF bool   // shutdown 应答前连接被关（guest 已在重启）
+	stuck       bool   // shutdown 后进程不退出
+	copyErr     error  // CopySparse 失败
+	copyHook    func() // CopySparse 开始复制前调用（不持 f.mu），测试用来卡住复制
 	launchErr   error
 	resumeErr   error // PATCH Resumed 失败（VM 留在 Paused）
 	thawErr     error // fsthaw 失败（文件系统留在冻结）
@@ -162,6 +163,12 @@ func (f *fakeFC) MakeDisk(path string, gb int, uid int) error {
 }
 
 func (f *fakeFC) CopySparse(_ context.Context, src, dst string, uid int) (int64, error) {
+	f.mu.Lock()
+	hook := f.copyHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log("CopySparse %s %s %d", filepath.Base(src), filepath.Base(dst), uid)
@@ -844,7 +851,8 @@ func TestFCSpawnSnapshotBranches(t *testing.T) {
 	require.NotNil(t, res)
 	assert.Equal(t, new(true), res.SnapshotUsed)
 	calls := c.f.take()
-	assert.Equal(t, "CopySparse "+snapA+".ext4 disk.ext4.tmp 2000000001", calls[0])
+	assert.Equal(t, "CopySparse disk.ext4.src disk.ext4.tmp 2000000001", calls[0], "复制的是钉在 VM 目录里的快照盘硬链接")
+	assert.NoFileExists(t, c.d.paths.vmDisk(orbB)+".src", "复制完删掉硬链接")
 	b, err := os.ReadFile(c.d.paths.vmDisk(orbB))
 	require.NoError(t, err)
 	assert.Equal(t, "from-a", string(b))
@@ -877,6 +885,104 @@ func TestFCSpawnSnapshotBranches(t *testing.T) {
 	_, err = c.exec(fcSpawn(orbD, withSnap("oryn-snap-orphan", false)))
 	require.ErrorContains(t, err, "不存在")
 	assert.Equal(t, new(false), c.must(fcSpawn(orbD, withSnap("oryn-snap-orphan", true))).SnapshotUsed)
+}
+
+// blockCopies 让之后的 CopySparse 在开始时报到 started 并卡到 gate 关闭。
+func (c *fcTest) blockCopies() (started chan struct{}, gate chan struct{}) {
+	started, gate = make(chan struct{}, 8), make(chan struct{})
+	c.f.mu.Lock()
+	c.f.copyHook = func() { started <- struct{}{}; <-gate }
+	c.f.mu.Unlock()
+	return started, gate
+}
+
+// 从快照建盘的复制不在 launchMu 内：复制卡住期间，其它 VM 照常建盘启动、快照与源 VM 照常删除；
+// 复制中的快照盘与基础盘被钉住，删掉快照、换掉 rootfs 后新 VM 仍拿到完整的盘与基础盘。
+func TestFCRestoreCopyOutsideLaunchLock(t *testing.T) {
+	c := newFCTest(t)
+	c.must(fcSpawn(orbA))
+	require.NoError(t, os.WriteFile(c.d.paths.vmDisk(orbA), []byte("from-a"), 0o600))
+	c.must(Job{Op: "snapshot", OrbID: orbA, SnapshotID: snapA})
+	oldBase := c.meta(orbA).Base
+	// 换根盘（新文件）：旧基础盘之后只被快照与正在建盘的 orbB 引用。
+	require.NoError(t, os.Remove(c.d.Cfg.Rootfs))
+	require.NoError(t, os.WriteFile(c.d.Cfg.Rootfs, []byte("rootfs-v2-new"), 0o644))
+	require.NotEqual(t, oldBase, c.baseID())
+
+	started, gate := c.blockCopies()
+	snap := snapA
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.d.Exec(context.Background(), fcSpawn(orbB, func(p *apigen.JobSpawnParams) { p.SnapshotID = &snap }), io.Discard)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("复制没有开始")
+	}
+
+	const orbC = "orb-01jcccccccccccccccccccccccc"
+	other := make(chan error, 1)
+	go func() {
+		_, err := c.d.Exec(context.Background(), fcSpawn(orbC), io.Discard)
+		if err == nil {
+			_, err = c.d.Exec(context.Background(), Job{Op: "delete", OrbID: orbA}, io.Discard)
+		}
+		if err == nil {
+			_, err = c.d.Exec(context.Background(), Job{Op: "delete_snapshot", SnapshotID: snapA}, io.Discard)
+		}
+		other <- err
+	}()
+	select {
+	case err := <-other:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("复制期间其它 VM 的 spawn / delete 被挡住")
+	}
+	assert.True(t, c.f.Alive(orbC))
+	assert.NoFileExists(t, c.d.paths.snapDisk(snapA))
+	assert.FileExists(t, c.d.paths.base(oldBase), "建盘中的 VM 引用的基础盘不被回收")
+
+	close(gate)
+	require.NoError(t, <-done)
+	b, err := os.ReadFile(c.d.paths.vmDisk(orbB))
+	require.NoError(t, err)
+	assert.Equal(t, "from-a", string(b))
+	assert.Equal(t, oldBase, c.meta(orbB).Base)
+	assert.FileExists(t, c.d.paths.base(oldBase))
+	assert.NoFileExists(t, c.d.paths.vmDisk(orbB)+".src")
+}
+
+// 复制名额：名额用尽时新的快照 / 从快照建盘在任务 ctx 内等待，超时失败且不启动复制。
+func TestFCCopySlots(t *testing.T) {
+	c := newFCTest(t)
+	c.d.copyLimit = 1
+	c.must(fcSpawn(orbA))
+	c.must(Job{Op: "pause", OrbID: orbA, PauseMode: "stop"})
+	started, gate := c.blockCopies()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.d.Exec(context.Background(), Job{Op: "snapshot", OrbID: orbA, SnapshotID: snapA}, io.Discard)
+		done <- err
+	}()
+	<-started
+	c.f.take()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	snap := "oryn-snap-other"
+	require.NoError(t, os.WriteFile(c.d.paths.snapDisk(snap), []byte("x"), 0o600))
+	require.NoError(t, writeJSONFile(c.d.paths.snapMeta(snap), snapMeta{Base: c.meta(orbA).Base, Bytes: 1}))
+	_, err := c.d.Exec(ctx, fcSpawn(orbB, func(p *apigen.JobSpawnParams) { p.SnapshotID = &snap }), io.Discard)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "等待磁盘复制名额")
+	for _, call := range c.f.take() {
+		assert.NotContains(t, call, "CopySparse", "名额用尽时不启动复制")
+	}
+
+	close(gate)
+	require.NoError(t, <-done)
 }
 
 // limits：运行中（含暂停）的 VM 数与内存总和；停机的不算；超限报 capacity 且不建盘、不占槽位。
