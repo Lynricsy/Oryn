@@ -359,8 +359,8 @@ func (f *freezer) freeze() {
 	}
 }
 
-// stuckFs 建好缓存的 SFTP 连接并冻结对端，返回一个已发出、永不应答的 Stat。
-func stuckFs(t *testing.T) (*gwEnv, *fsConn, chan error) {
+// frozenFs 建好缓存的 SFTP 连接（经可冻结的 Dial），尚未冻结。
+func frozenFs(t *testing.T) (*gwEnv, *fsConn, *freezer) {
 	t.Helper()
 	fz := &freezer{}
 	e := newGwEnvCfg(t, func(c *Config) { c.Dial = fz.dial }, sshgwtest.Options{})
@@ -370,7 +370,12 @@ func stuckFs(t *testing.T) (*gwEnv, *fsConn, chan error) {
 	_, err = fc.c.Getwd()
 	require.NoError(t, err)
 	t.Cleanup(fc.up.Close) // 收尾硬断传输，放走仍卡着的 goroutine
+	return e, fc, fz
+}
 
+// hangFs 冻结对端，返回一个已发出、永不应答的 Stat。
+func hangFs(t *testing.T, fc *fsConn, fz *freezer) chan error {
+	t.Helper()
 	fz.freeze()
 	// 冻结生效前 mux 读循环可能正阻塞在上一次 Read 里：先发的请求仍可能得到应答，重发直到有一个悬挂。
 	for range 3 {
@@ -384,10 +389,17 @@ func stuckFs(t *testing.T) (*gwEnv, *fsConn, chan error) {
 		fc.watch.mu.Lock()
 		require.Positive(t, fc.watch.pending, "应有一个已发出未应答的请求")
 		fc.watch.mu.Unlock()
-		return e, fc, done
+		return done
 	}
 	t.Fatal("冻结后请求仍在被应答")
-	return nil, nil, nil
+	return nil
+}
+
+// stuckFs 建好缓存的 SFTP 连接并冻结对端，返回一个已发出、永不应答的 Stat。
+func stuckFs(t *testing.T) (*gwEnv, *fsConn, chan error) {
+	t.Helper()
+	e, fc, fz := frozenFs(t)
+	return e, fc, hangFs(t, fc, fz)
 }
 
 // 卡死回收（reapFs）应在短期限内返回，并让卡在该连接上的请求出错返回，不得拖住维护循环。
@@ -429,4 +441,50 @@ func TestSFTPInvalidateStuckConnReturns(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("连接失效之后，卡在其上的 Stat 仍未返回")
 	}
+}
+
+// 目录专用通道卡住（OpenChannel 无应答，或 READDIR 无应答、对端不回 CLOSE）时，guardDir 在 ctx 结束后
+// fsDirGrace 内淘汰整条连接，让调用返回期限错误、归还名额。
+func TestSFTPDirSessionStuckReturns(t *testing.T) {
+	run := func(t *testing.T, ctx context.Context, e *gwEnv, fc *fsConn, fn func() error) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- e.svc.guardDir(ctx, fc, fn) }()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-time.After(time.Second + fsDirGrace + 3*time.Second):
+			t.Fatal("ctx 到期后目录请求仍未返回")
+		}
+		e.svc.fsMu.Lock()
+		cur := e.svc.fsConns[e.host.ID]
+		e.svc.fsMu.Unlock()
+		require.NotSame(t, fc, cur, "卡住的连接应被淘汰")
+	}
+
+	t.Run("open", func(t *testing.T) {
+		e, fc, _ := stuckFs(t)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		dir := t.TempDir()
+		run(t, ctx, e, fc, func() error {
+			_, _, err := listDir(ctx, fc.up.client, dir, 10, 1<<20)
+			return err
+		})
+	})
+
+	t.Run("list", func(t *testing.T) {
+		e, fc, fz := frozenFs(t)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		d, err := openDirSession(ctx, fc.up.client)
+		require.NoError(t, err)
+		defer d.Close()
+		hangFs(t, fc, fz)
+		dir := t.TempDir()
+		run(t, ctx, e, fc, func() error {
+			_, err := d.list(ctx, dir, func([]os.FileInfo) bool { return true })
+			return err
+		})
+	})
 }

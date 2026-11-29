@@ -60,7 +60,7 @@ type dirSession struct {
 func openDirSession(ctx context.Context, c *ssh.Client) (*dirSession, error) {
 	ch, reqs, err := c.OpenChannel("session", nil)
 	if err != nil {
-		return nil, err
+		return nil, ctxErr(ctx, err)
 	}
 	go ssh.DiscardRequests(reqs)
 	d := &dirSession{ch: ch, br: bufio.NewReader(ch)}

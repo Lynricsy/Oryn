@@ -30,6 +30,8 @@ const (
 	fsIdleTTL   = 2 * time.Minute
 	// fsStuckTTL：有 SFTP 请求等了这么久一个应答都没有，就当上游卡死，连同正在用它的请求一起回收（sftpWatch）。
 	fsStuckTTL = 2 * time.Minute
+	// fsDirGrace：用目录专用通道的请求在 ctx 结束后再等这么久仍未返回，就淘汰整条连接（guardDir）。
+	fsDirGrace = 5 * time.Second
 	// fsMaxBusy 是每台主机同时在用 SFTP 连接的请求数：列目录、递归删除另开一条子系统通道（sftpdir.go），
 	// 1 + 8 条不超过 OpenSSH 默认的 MaxSessions（10）。满了立即回 busy，不排队。
 	fsMaxBusy = 8
@@ -203,6 +205,31 @@ func (s *Service) reapFs() {
 	}
 }
 
+// guardDir 执行使用目录专用通道（sftpdir.go）的 fn。本地关闭通道唤不醒读端：对端（如子系统进程卡住时的 sshd）可能永不回 CLOSE，
+// OpenChannel 也不看 ctx。ctx 结束后 fsDirGrace 内 fn 仍未返回，就淘汰整条连接，硬断传输让卡住的调用出错返回、归还名额。
+func (s *Service) guardDir(ctx context.Context, fc *fsConn, fn func() error) error {
+	var mu sync.Mutex
+	var timer *time.Timer
+	returned := false
+	stop := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !returned {
+			timer = time.AfterFunc(fsDirGrace, func() { s.evictFs(fc) })
+		}
+	})
+	defer func() {
+		stop()
+		mu.Lock()
+		returned = true
+		if timer != nil {
+			timer.Stop()
+		}
+		mu.Unlock()
+	}()
+	return fn()
+}
+
 // fsAudit 记一行 SFTP 审计（只记会改动或下载的操作）。
 func (s *Service) fsAudit(ctx context.Context, h db.SshHost, detail string, err error) {
 	row := auditRow{source: srcOwner, host: h, kind: "sftp", detail: detail, ok: err == nil}
@@ -310,7 +337,12 @@ func (s *Service) FsList(ctx context.Context, hostID, p string) (apigen.FsListin
 	if !st.IsDir() {
 		return apigen.FsListing{}, fsErrf("not_a_directory", "%s 不是目录", abs)
 	}
-	fis, truncated, err := listDir(ctx, fc.up.client, abs, fsMaxList, fsListNameBytes)
+	var fis []os.FileInfo
+	var truncated bool
+	err = s.guardDir(ctx, fc, func() (err error) {
+		fis, truncated, err = listDir(ctx, fc.up.client, abs, fsMaxList, fsListNameBytes)
+		return err
+	})
 	if err != nil {
 		return apigen.FsListing{}, fsErr(err, abs)
 	}
@@ -750,12 +782,14 @@ func (s *Service) FsDelete(ctx context.Context, hostID, p string) error {
 		if !fi.IsDir() {
 			return fsErr(fc.c.Remove(abs), abs)
 		}
-		d, err := openDirSession(ctx, fc.up.client)
-		if err != nil {
-			return fsErr(err, abs)
-		}
-		defer d.Close()
-		return fsErr(removeAll(ctx, fc.c, d, abs, fi), abs)
+		return fsErr(s.guardDir(ctx, fc, func() error {
+			d, err := openDirSession(ctx, fc.up.client)
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			return removeAll(ctx, fc.c, d, abs, fi)
+		}), abs)
 	}()
 	s.fsAudit(ctx, fc.host, "delete "+abs, err)
 	return err
