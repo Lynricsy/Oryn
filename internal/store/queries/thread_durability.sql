@@ -6,8 +6,9 @@ UPDATE threads SET startup_frames = @startup_frames WHERE id = @id;
 -- name: SetThreadForkOp :exec
 UPDATE threads SET fork_op = @fork_op WHERE id = @id;
 
--- Binds the thread to its orb and advances the fork stage in one statement.
--- name: SetThreadOrbAndForkOp :exec
+-- Binds the thread to its orb and advances the fork stage in one statement. 0 rows = the thread was deleted
+-- meanwhile and the caller owns (and must reclaim) the orb.
+-- name: SetThreadOrbAndForkOp :execrows
 UPDATE threads SET orb_id = @orb_id, fork_op = @fork_op, updated_at = @updated_at WHERE id = @id;
 
 -- name: ListThreadsWithForkOp :many

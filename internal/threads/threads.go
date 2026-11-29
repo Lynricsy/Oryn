@@ -845,6 +845,12 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 			if row.ParentThreadID != nil {
 				parent = *row.ParentThreadID
 			}
+			// 回收以删除时行里的 orb 为准：fork copy 的后台绑定与删除争同一行，绑定先提交则这里回收，
+			// 删除先提交则绑定落空（0 行）、由后台回收（runForkCopy）
+			orbID = ""
+			if row.OrbID != nil {
+				orbID = *row.OrbID
+			}
 		}
 		if inTx != nil {
 			if err := inTx(q); err != nil {

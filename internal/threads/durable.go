@@ -298,9 +298,19 @@ func (s *Service) runForkCopy(ctx context.Context, t *thread, op forkOp) {
 	}
 	next := forkOp{Stage: forkStageCopy, Src: op.Src, SrcOrb: op.SrcOrb, ForkAt: op.ForkAt}
 	t.mu.Lock()
-	if err := s.st.Q.SetThreadOrbAndForkOp(ctx, db.SetThreadOrbAndForkOpParams{OrbID: &o.ID, ForkOp: next.bytes(), UpdatedAt: s.now(), ID: t.id}); err != nil {
+	n, err := s.st.Q.SetThreadOrbAndForkOp(ctx, db.SetThreadOrbAndForkOpParams{OrbID: &o.ID, ForkOp: next.bytes(), UpdatedAt: s.now(), ID: t.id})
+	if err != nil {
 		t.mu.Unlock()
 		slog.Warn("threads: 绑定 fork copy 的 orb 失败", "thread", t.id, "err", err)
+		return
+	}
+	if n == 0 {
+		// 线程在快照 / 建 orb 期间已删除：删除时还没有绑定，orb 由这里回收（删除 orb 时一并释放本次快照）。
+		// 快照阶段被删的同样走到这里：快照只能随以它新建的 orb 一起释放，所以照常建 orb 再回收。
+		t.mu.Unlock()
+		if _, err := s.orbs.DeleteUnused(ctx, o.ID, ""); err != nil {
+			slog.Warn("threads: 回收已删除 fork 的 orb 失败", "thread", t.id, "orb", o.ID, "err", err)
+		}
 		return
 	}
 	t.orbID, t.forkOp = o.ID, &next

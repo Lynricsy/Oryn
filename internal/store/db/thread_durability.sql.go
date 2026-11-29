@@ -208,7 +208,7 @@ func (q *Queries) SetThreadForkOp(ctx context.Context, arg SetThreadForkOpParams
 	return err
 }
 
-const setThreadOrbAndForkOp = `-- name: SetThreadOrbAndForkOp :exec
+const setThreadOrbAndForkOp = `-- name: SetThreadOrbAndForkOp :execrows
 UPDATE threads SET orb_id = ?1, fork_op = ?2, updated_at = ?3 WHERE id = ?4
 `
 
@@ -219,15 +219,19 @@ type SetThreadOrbAndForkOpParams struct {
 	ID        string  `json:"id"`
 }
 
-// Binds the thread to its orb and advances the fork stage in one statement.
-func (q *Queries) SetThreadOrbAndForkOp(ctx context.Context, arg SetThreadOrbAndForkOpParams) error {
-	_, err := q.db.ExecContext(ctx, setThreadOrbAndForkOp,
+// Binds the thread to its orb and advances the fork stage in one statement. 0 rows = the thread was deleted
+// meanwhile and the caller owns (and must reclaim) the orb.
+func (q *Queries) SetThreadOrbAndForkOp(ctx context.Context, arg SetThreadOrbAndForkOpParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setThreadOrbAndForkOp,
 		arg.OrbID,
 		arg.ForkOp,
 		arg.UpdatedAt,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setThreadStartupFrames = `-- name: SetThreadStartupFrames :exec

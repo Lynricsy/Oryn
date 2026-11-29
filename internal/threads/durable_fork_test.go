@@ -143,3 +143,97 @@ func TestRecoverForkSnapshotStageReusesSnapshotID(t *testing.T) {
 		})
 	}
 }
+
+// forkGateOrbs 在 Snapshot 或 Create 入口挂屏障：进入时关闭 entered，等 gate 关闭后放行。
+type forkGateOrbs struct {
+	*stubOrbs
+	at      string // "snapshot" | "create"
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (g *forkGateOrbs) wait(stage string) {
+	if g.at == stage {
+		close(g.entered)
+		<-g.gate
+	}
+}
+
+func (g *forkGateOrbs) Snapshot(ctx context.Context, src, snap string) error {
+	g.wait("snapshot")
+	return g.stubOrbs.Snapshot(ctx, src, snap)
+}
+
+func (g *forkGateOrbs) Create(ctx context.Context, p OrbCreate) (db.Orb, error) {
+	g.wait("create")
+	return g.stubOrbs.Create(ctx, p)
+}
+
+// F06-01：env=copy 分叉的后台快照 / 建 orb 尚未结束时删除新线程，之后建出的副本 orb 没有线程引用，
+// 必须由后台回收（删除它也释放本次快照），不能留在 provider 上。
+func TestForkCopyDeletedDuringBackgroundReleasesOrb(t *testing.T) {
+	for _, at := range []string{"snapshot", "create"} {
+		t.Run(at, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			st, err := store.Open(ctx, dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = st.Close() })
+			base := &stubOrbs{st: st, wakes: make(chan string, 16)}
+			g := &forkGateOrbs{stubOrbs: base, at: at, entered: make(chan struct{}), gate: make(chan struct{})}
+			s := New(Config{DataDir: dir}, st, g)
+			t.Cleanup(s.Close)
+			f := &fixture{t: t, ctx: ctx, st: st, orbs: base, sink: &recSink{}, s: s}
+			s.SetSink(f.sink)
+
+			srcOrb := f.orb("ready")
+			src := f.thread(srcOrb, StateIdle)
+			leaf := "e1"
+			src.mu.Lock()
+			src.leaf = &leaf
+			src.mu.Unlock()
+
+			child, err := s.Fork(ctx, src.id, nil, "copy")
+			require.NoError(t, err)
+			ct, err := s.get(ctx, child.ID)
+			require.NoError(t, err)
+			select {
+			case <-g.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("后台未进入 " + at)
+			}
+
+			// 后台仍卡在快照 / 建 orb：删除仍在 provisioning 的新线程，删除提交后再放行
+			require.NoError(t, s.Delete(ctx, child.ID))
+			_, err = st.Q.GetThread(ctx, child.ID)
+			require.Error(t, err, "线程行已删除")
+			close(g.gate)
+			require.Eventually(t, func() bool {
+				base.mu.Lock()
+				n := len(base.creates)
+				base.mu.Unlock()
+				ct.mu.Lock()
+				running := ct.forkRunning
+				ct.mu.Unlock()
+				return n == 1 && !running
+			}, 5*time.Second, 10*time.Millisecond, "后台建 orb 并尝试绑定后结束")
+
+			var unbound []string
+			rows, err := st.DB.QueryContext(ctx, `SELECT o.id FROM orbs o WHERE o.id <> ? AND o.deleted_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)`, srcOrb)
+			require.NoError(t, err)
+			for rows.Next() {
+				var id string
+				require.NoError(t, rows.Scan(&id))
+				unbound = append(unbound, id)
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			require.Len(t, unbound, 1, "后台建出了副本 orb")
+			base.mu.Lock()
+			deletes := append([]string(nil), base.deletes...)
+			base.mu.Unlock()
+			assert.Equal(t, unbound, deletes, "无线程引用的副本 orb 被回收")
+		})
+	}
+}
