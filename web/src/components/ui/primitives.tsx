@@ -334,17 +334,19 @@ export function Menu({
 			if (ref.current && !ref.current.contains(e.target as Node))
 				setOpen(false);
 		};
+		// 捕获阶段拦下 Escape：只关菜单，不再传给外层（对话框在 window 冒泡阶段监听 Escape，否则会被一起关掉）
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape") return;
+			e.stopPropagation();
 			if (ref.current?.contains(document.activeElement))
 				focusMenuTrigger(ref.current);
 			setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);
-		window.addEventListener("keydown", onKey);
+		window.addEventListener("keydown", onKey, true);
 		return () => {
 			document.removeEventListener("mousedown", onDown);
-			window.removeEventListener("keydown", onKey);
+			window.removeEventListener("keydown", onKey, true);
 		};
 	}, [open]);
 	const list = sub ? (items.find((i) => i.key === sub)?.children ?? []) : items;

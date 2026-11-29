@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { Dialog } from "./primitives";
+import { Dialog, Menu } from "./primitives";
 
 function Harness() {
 	const [open, setOpen] = useState(false);
@@ -97,5 +97,47 @@ describe("Dialog 焦点还原（内容 autoFocus）", () => {
 		});
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(document.activeElement).toBe(opener);
+	});
+});
+
+/** 对话框里的行菜单（如跟进对话框的话题操作）：表单里有未提交的输入。 */
+function MenuInDialogHarness() {
+	const [open, setOpen] = useState(true);
+	return (
+		<Dialog open={open} onClose={() => setOpen(false)} title="Follow-ups">
+			<input aria-label="title" />
+			<Menu
+				trigger={(p) => (
+					<button type="button" {...p}>
+						row actions
+					</button>
+				)}
+				items={[{ key: "pause", label: "pause" }]}
+			/>
+		</Dialog>
+	);
+}
+
+describe("对话框里的菜单（审查 WU1-05）", () => {
+	it("菜单开着时按 Esc：只关菜单、焦点回触发钮，对话框与输入都在；再按一次才关对话框", () => {
+		render(<MenuInDialogHarness />);
+		fireEvent.change(screen.getByRole("textbox", { name: "title" }), {
+			target: { value: "未提交的标题" },
+		});
+		const trigger = screen.getByRole("button", { name: "row actions" });
+		trigger.focus();
+		fireEvent.click(trigger);
+		expect(screen.getByRole("menu")).toBeInTheDocument();
+
+		fireEvent.keyDown(trigger, { key: "Escape" });
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		expect(screen.getByRole("textbox", { name: "title" })).toHaveValue(
+			"未提交的标题",
+		);
+		expect(document.activeElement).toBe(trigger);
+
+		fireEvent.keyDown(trigger, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });
