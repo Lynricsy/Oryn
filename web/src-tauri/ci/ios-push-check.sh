@@ -20,8 +20,9 @@
 #   auto（缺省）第 1 轮装原样的不签名包；NSE 没通过时第 2 轮装临时签名（codesign -）的副本再跑一遍：签入
 #               keychain-access-groups 与 aps-environment，让模拟器给 App 与扩展同一个钥匙串访问组（P3 的预案二）。
 #   1           只跑临时签名一轮；0 只跑不签名一轮。
-# 门禁：P2 与第 1 轮的 P1、challenge、自检必须通过；NSE 看 PUSH_NSE_GATE：hard（缺省）要求某一轮 nse.decrypted ok=true 与
-# nse.content parsed=true，soft 只记录（模拟器不调起 NSE 时切换，NSE 留给真机验收）。
+# 门禁：P2 与第 1 轮的 P1、challenge、自检必须通过，任何一轮 simctl push notify.apns 被拒都算失败；NSE 看 PUSH_NSE_GATE：
+# hard（缺省）要求某一轮 nse.decrypted ok=true 与 nse.content parsed=true，soft 只记录推送已注入但 NSE 没调起或没解开的情况
+# （模拟器不调起 NSE 时切换，NSE 留给真机验收）。
 # 结果写 <输出目录>/summary.md（日志原文在其中），完整系统日志存 push.log；全部门禁通过才写 <输出目录>/.complete。
 # 用法：ios-push-check.sh <Oryn.app> <输出目录>
 set -euo pipefail
@@ -315,6 +316,8 @@ round() {
     if xcrun simctl push "$udid" "$bundle" "$here/ios-push/notify.apns"; then
       pushed=1
     else
+      # 注入失败是硬失败（门禁见下方 p3_rejected）：PUSH_NSE_GATE=soft 只放过「推送发出去了但模拟器没调起 NSE」
+      p3_rejected=1
       note "- NSE：simctl push 被模拟器拒绝（错误原文见上方步骤日志）"
     fi
   else
@@ -358,6 +361,7 @@ round() {
 
 nse_ok=0
 nse_seen=0
+p3_rejected=0
 case $adhoc in
   1)
     signed=$(adhoc_copy)
@@ -387,11 +391,14 @@ if [[ $adhoc == auto ]] && ((nse_ok == 0)); then
 fi
 
 note ""
+if ((p3_rejected == 1)); then
+  bad "P3 NSE：simctl push notify.apns 被模拟器拒绝，加密通知没能注入（各轮记录见上）"
+fi
 if ((nse_ok == 1)); then
   pass "P3 NSE：第 1 轮解开了加密通知"
 elif ((nse_ok == 2)); then
   pass "P3 NSE：不签名包没解开，临时签名后解开（模拟器需要签入 keychain-access-groups 才能共享钥匙串）"
-else
+elif ((p3_rejected == 0)); then
   if ((nse_seen == 1)); then
     msg="P3 NSE：NSE 被调起但没有解开加密通知（各轮记录见上）"
   else
