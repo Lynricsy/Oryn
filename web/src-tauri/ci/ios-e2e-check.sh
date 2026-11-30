@@ -276,7 +276,8 @@ at_most() { awk -v r="$1" -v t="$2" 'BEGIN { exit !(r <= t) }'; }
 
 # 限时截图（见 ios-sim.sh 的 sim_shot_retry：稳定检查点超时重截一次）；普通步骤截不到图直接判失败
 shot() { sim_shot_retry "$out/e2e-$1.png" 60 || fail "$1" "截图连续两次各 60 秒没有返回（模拟器卡住）"; }
-# steady_shot <步骤>：程序化开合由原生逐帧推进、系统吸附也没有「停稳」事件；连拍到胶囊横条前后两张一致（≤ 0.01）才收下后一张。
+# steady_shot <步骤> [x y 宽 高（pt）]：程序化开合由原生逐帧推进、系统吸附也没有「停稳」事件；连拍到比较区域前后两张一致（≤ 0.01）
+# 才收下后一张。比较区域缺省是胶囊所在的底栏横条；页头基线传页头横条（液态玻璃透出背后的转录，转录还在排版或滚动时页头像素跟着变）。
 # 120 秒停稳预算在拿到基线（首张截图与缩放比）之后才开始，且至少比较一次：准备阶段慢不会变成「比较 0 次」。
 # 没停稳时把最后比较的一对图存成 e2e-<步骤>-steady-{a,b}.png，报错带比较次数、最后的差异率与各阶段耗时（区分画面在动还是模拟器慢）
 steady_shot() {
@@ -298,7 +299,7 @@ steady_shot() {
     t=$((SECONDS - t))
     shot_s=$((shot_s + t))
     if ((t > shot_max)); then shot_max=$t; fi
-    ratio=$(strip_diff "$next" "$prev" "$fx" "$fw") || fail "$1" "比较连拍截图失败（ios-region-diff 退出码非 0）"
+    ratio=$(rdiff "$next" "$prev" "${2:-$fx}" "${3:-$fy}" "${4:-$fw}" "${5:-$fh}") || fail "$1" "比较连拍截图失败（ios-region-diff 退出码非 0）"
     n=$((n + 1))
     if at_most "$ratio" 0.01; then
       mv "$next" "$out/e2e-$1.png"
@@ -310,7 +311,7 @@ steady_shot() {
   done
   cp "$older" "$out/e2e-$1-steady-a.png"
   cp "$prev" "$out/e2e-$1-steady-b.png"
-  fail "$1" "120 秒内底栏横条没有停稳（连拍两张总是不同）：比较 ${n} 次，最后一次差异率 ${ratio}；基线截图 ${base_s} 秒、sips/jq ${prep_s} 秒、连拍截图共 ${shot_s} 秒（单张最长 ${shot_max} 秒），总耗时 $((SECONDS - t0)) 秒"
+  fail "$1" "120 秒内比较区域没有停稳（连拍两张总是不同）：比较 ${n} 次，最后一次差异率 ${ratio}；基线截图 ${base_s} 秒、sips/jq ${prep_s} 秒、连拍截图共 ${shot_s} 秒（单张最长 ${shot_max} 秒），总耗时 $((SECONDS - t0)) 秒"
 }
 
 # hold <步骤> <截图名> <x> <y> <宽> <高>（pt）<关闭基线> <打开基线>：测试正按住拖动，连拍到区域停在拖开处——前后两张一致
@@ -573,11 +574,11 @@ done
 echo "页头：$(jq -c '{lead, title, trail}' <<<"$hset")，侧栏宽 ${sink_w}"
 ok h-loaded "$(jq -c --argjson w "$sink_w" '{lead, title, trail, sinkW: $w}' <<<"$hset")"
 
-# 原生三件接管、网页三件隐藏的无障碍树断言在测试里；这里确认原生页头此刻是显示的
+# 原生三件接管、网页三件隐藏的无障碍树断言在测试里（测试也等到页头下方出现了转录正文）；这里确认原生页头此刻是显示的。
+# 后面三处「原生页头原样回来」都拿 h-native 比，所以它要等页头横条停稳再收下：曾在转录还没排出来时截到空白背景（run 46372162539）
 wait_req h-native 120
 last_is header.show '.alpha == 1' >/dev/null || fail h-native "原生页头不在显示状态：$(last header.show)"
-sleep 0.5
-shot h-native
+steady_shot h-native "$rowx" "$ty" "$roww" "$th"
 ok h-native
 
 # 原生点击胶囊 → 插件事件 → Rust 记 header.event 并转给页面

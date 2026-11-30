@@ -6,7 +6,8 @@
 // 步骤（测试写 <步骤>.req，脚本断言事件日志并截图后放行，见 E2ESupport.swift）：
 //   h-loaded   原生侧栏钮出现：脚本确认 sink.set 先于原生接管、header.set（key = 线程 id）与 header.show（alpha 1），
 //              回传三件矩形与侧栏宽
-//   h-native   无障碍树：三件矩形里都是原生按钮，网页三件已退出无障碍树（aria-hidden）；记下原生侧栏钮在关闭位的矩形
+//   h-native   无障碍树：三件矩形里都是原生按钮，网页三件已退出无障碍树（aria-hidden）；记下原生侧栏钮在关闭位的矩形；
+//              页头下方出现了转录正文才放行（液态玻璃页头透出背后的内容，脚本在这里截之后三处「原样回来」的基线）
 //   h-menu     点原生标题胶囊：原生面板展开（出现「改名」行），脚本确认 header.event（menu = title）
 //   h-sub      点「颜色」行：面板原地换成子页（「返回, 颜色」行），不产生 select；面板贴合内容高度
 //              （返回行紧贴胶囊下方：面板间距 6 + 内边距 6，不被撑高的面板居中到下面去）
@@ -65,6 +66,9 @@ final class HeaderE2ETests: E2ECase {
     try expectHeader(app, slots, native: true, "接管")
     guard let base = try native(app, sidebar)?.frame else {
       throw E2EFailure("接管后找不到原生侧栏钮")
+    }
+    try until("页头下方没有出现转录正文（线程页的消息没有渲染出来）", timeout: 60) {
+      try self.webText(app, below: title.maxY)
     }
     _ = try checkpoint("h-native")
 
@@ -182,6 +186,18 @@ extension HeaderE2ETests {
     all.native.first { snap in
       labels.contains { prefix ? snap.label.hasPrefix($0) : snap.label == $0 }
     }
+  }
+
+  /// WebView 里有落在 `y` 以下、非空的文字（一次无障碍快照）：线程页的转录正文已经渲染出来。
+  private func webText(_ app: XCUIApplication, below y: CGFloat) throws -> Bool {
+    func walk(_ node: XCUIElementSnapshot, inWeb: Bool) -> Bool {
+      let inside = inWeb || node.elementType == .webView
+      if inside && node.elementType == .staticText && !node.label.isEmpty && node.frame.minY > y {
+        return true
+      }
+      return node.children.contains { walk($0, inWeb: inside) }
+    }
+    return walk(try app.snapshot(), inWeb: false)
   }
 
   /// 点原生面板里的一行。
