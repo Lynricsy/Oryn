@@ -215,12 +215,14 @@ PY
   echo "$signed"
 }
 
-# round <轮号> <说明> <Oryn.app>：装包、跑一遍 UI 测试与三项探测。结果在 round_core（P1 / 自检 / challenge 全过为 1）
-# 与 round_nse（NSE 解开为 1、被调起没解开为 0、没被调起为 -1）。
+# round <轮号> <说明> <Oryn.app>：装包、跑一遍 UI 测试与三项探测。结果在 round_core（P1 / 自检 / challenge 全过为 1）、
+# round_nse（NSE 解开为 1、被调起没解开为 0、没被调起为 -1）与 round_auth（通知权限由本次允许为 1）。
+# 没确认允许时不发任何 simctl push：模拟器会以 UNErrorDomain 2003 拒绝，set -e 下脚本会跳过收尾与诊断直接退出。
 round() {
   local n=$1 label=$2 app=$3 rc
   round_core=1
   round_nse=-1
+  round_auth=0
   note ""
   note "#### 第 ${n} 轮：${label}"
   sync="$work/sync$n"
@@ -250,17 +252,17 @@ round() {
   # P1 钩子、自检与 challenge（App 在前台）
   req=""
   if wait_req p-launched 300; then
-    local prompted=1
     if jq -e '.alert == true' <<<"$req" >/dev/null; then
+      round_auth=1
       note "系统授权框：已点「允许」"
     elif ((n > 1)); then
+      round_auth=1
       note "系统授权框：没有出现（前一轮已在这台模拟器上允许）"
     else
-      note "- 系统授权框：新建的模拟器上没有出现，不再等注册回调与 challenge（通知权限没由本次决定，两项结论都不可信）"
-      prompted=0
+      note "- 系统授权框：新建的模拟器上没有出现，不再等注册回调、challenge 与 NSE（通知权限没由本次决定，结论都不可信）"
       round_core=0
     fi
-    if ((prompted == 1)); then
+    if ((round_auth == 1)); then
       if wait_log 60 'probe\.start'; then
         if wait_log 90 'apns\.(registered|register_failed)'; then
           note "- P1 钩子：AppDelegate 收到了远程通知注册回调"
@@ -284,8 +286,10 @@ round() {
         round_core=0
       fi
 
-      xcrun simctl push "$udid" "$bundle" "$here/ios-push/challenge.apns"
-      if wait_log 30 'apns\.challenge foreground=true'; then
+      if ! xcrun simctl push "$udid" "$bundle" "$here/ios-push/challenge.apns"; then
+        note "- challenge：simctl push 被模拟器拒绝（错误原文见上方步骤日志）"
+        round_core=0
+      elif wait_log 30 'apns\.challenge foreground=true'; then
         note "- challenge：前台收到网关 challenge，未展示并转成 pushchallenge 事件"
         show 'apns\.challenge'
       else
@@ -302,12 +306,17 @@ round() {
   fi
 
   # P3 NSE（App 已退出）
-  # App 没退出时不发：拉起的会是还在前台的旧实例，NSE 的结果没有意义
+  # App 没退出时不发：拉起的会是还在前台的旧实例，NSE 的结果没有意义；没确认通知权限时也不发（见 round 的说明）
   local pushed=""
-  if app_stop; then
+  if ((round_auth == 0)); then
+    note "- NSE：没确认通知权限，P3 不发推送"
+  elif app_stop; then
     sleep 2
-    xcrun simctl push "$udid" "$bundle" "$here/ios-push/notify.apns"
-    pushed=1
+    if xcrun simctl push "$udid" "$bundle" "$here/ios-push/notify.apns"; then
+      pushed=1
+    else
+      note "- NSE：simctl push 被模拟器拒绝（错误原文见上方步骤日志）"
+    fi
   else
     note "- NSE：App 没能退出（SIGKILL 后仍在），P3 不发推送"
   fi
@@ -367,10 +376,14 @@ if ((round_nse == 1)); then nse_ok=1; fi
 if ((round_nse >= 0)); then nse_seen=1; fi
 
 if [[ $adhoc == auto ]] && ((nse_ok == 0)); then
-  signed=$(adhoc_copy)
-  round 2 "临时签名包（第 1 轮 NSE 没通过，自动重试）" "$signed"
-  if ((round_nse == 1)); then nse_ok=2; fi
-  if ((round_nse >= 0)); then nse_seen=1; fi
+  if ((round_auth == 1)); then
+    signed=$(adhoc_copy)
+    round 2 "临时签名包（第 1 轮 NSE 没通过，自动重试）" "$signed"
+    if ((round_nse == 1)); then nse_ok=2; fi
+    if ((round_nse >= 0)); then nse_seen=1; fi
+  else
+    note "- 第 1 轮没确认通知权限，不再用临时签名包复跑"
+  fi
 fi
 
 note ""
