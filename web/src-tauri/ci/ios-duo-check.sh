@@ -85,16 +85,18 @@ until_ok() {
 # pose <步骤> <open|close>：动画折叠（iOS 27.1 运行时上瞬间跳变会让模拟器之后切不了屏），读回状态写进摘要。
 # duoctl 拨完铰链后每 0.6 秒读一次当前屏，读到两块屏都没亮（换屏途中）就直接报 no display is active，
 # 不在它自己 8 秒的期限里接着等。CI 机器卡顿时换屏慢于 0.6 秒（runs 46383737516、46383741724 的 Duo
-# 都红在首次合上）：铰链已经拨过去，duoctl 报错后改由这里等目标屏亮起，等不到才判失败
+# 都红在首次合上）：duoctl 报错后改由这里等铰链角度到位且目标屏亮起，等不到才判失败。
+# 只看亮屏不够：首次合上前外屏可能本来就亮着，铰链命令自身失败也会被当成恢复
 pose() {
-  local screen=inner
-  [[ $2 == close ]] && screen=cover
+  local screen=inner hinge='.hingeAngle >= 120'
+  [[ $2 == close ]] && screen=cover hinge='.hingeAngle <= 30'
   duo "$2" --duration 1 ||
-    until_ok "$1" 30 "duoctl ${2} 报错后 ${screen} 屏亮起（见上面 duoctl 的报错；Xcode 更新后私有接口可能变了）" lit "$screen"
+    until_ok "$1" 30 "duoctl ${2} 报错后铰链到位（${hinge}）且 ${screen} 屏亮起（见上面 duoctl 的报错；Xcode 更新后私有接口可能变了）" \
+      posed "$screen" "$hinge"
   echo "- ${1}：\`$(duo state | jq -c '{hingeAngle, activeScreen, orientation, sizePoints}')\`" | tee -a "$summary"
 }
-# lit <cover|inner>：duoctl state 读到的当前屏是它
-lit() { duo state | jq -e --arg s "$1" '.activeScreen == $s'; }
+# posed <cover|inner> <jq 条件>：duoctl state 读到的当前屏是它，且铰链角度满足条件（读不到角度时 null 不满足）
+posed() { duo state | jq -e --arg s "$1" "(.activeScreen == \$s) and (.hingeAngle != null) and ($2)"; }
 shot() { sim_shot_retry "$out/duo-$1.png" 60 || fail "$1" "duoctl screenshot 连续两次各 60 秒没有返回"; }
 
 duo_setup || fail setup "没有支持 iPhone Duo 的 iOS 运行时（需要 Xcode 27.1+）"
