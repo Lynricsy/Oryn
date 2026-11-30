@@ -108,6 +108,49 @@ func TestHomePutGetDelete(t *testing.T) {
 	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
+// WL3-03：PutIfMatch 在写锁内比对 ETag。过期 → ErrModified 且文件不变；过期的 models.yml 草稿不改动密钥库；
+// models.yml 读出的模板按 Get 的 ETag 原样写回成功；空 ifMatch 同 Put。
+func TestHomePutIfMatch(t *testing.T) {
+	ctx := context.Background()
+	h, v, _ := newHome(t)
+	_, err := h.Put(ctx, "config.yml", []byte("a: 1\n"), 0, v)
+	require.NoError(t, err)
+	_, fiA, err := h.Get("config.yml")
+	require.NoError(t, err)
+	etagA := agentcfg.ETag(fiA.SHA256)
+
+	res, err := h.PutIfMatch(ctx, "config.yml", []byte("a: 2\n"), 0, v, etagA)
+	require.NoError(t, err)
+	etagB := agentcfg.ETag(res.File.SHA256)
+	_, err = h.PutIfMatch(ctx, "config.yml", []byte("a: 9\n"), 0, v, etagA)
+	require.ErrorIs(t, err, agentcfg.ErrModified)
+	b, _, err := h.Get("config.yml")
+	require.NoError(t, err)
+	assert.Equal(t, "a: 2\n", string(b), "过期 If-Match 不写入")
+	_, err = h.PutIfMatch(ctx, "missing.md", []byte("x"), 0, v, "*")
+	require.ErrorIs(t, err, agentcfg.ErrModified, "文件不存在时 * 也不符")
+	_, _, err = h.Get("missing.md")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	_, err = h.PutIfMatch(ctx, "config.yml", []byte("a: 3\n"), 0, v, `"other", `+etagB)
+	require.NoError(t, err)
+	_, err = h.PutIfMatch(ctx, "config.yml", []byte("a: 4\n"), 0, v, "")
+	require.NoError(t, err, "空 ifMatch 不比对")
+
+	_, err = h.Put(ctx, "models.yml", []byte(modelsYML), 0, v)
+	require.NoError(t, err)
+	tmpl, fi, err := h.Get("models.yml")
+	require.NoError(t, err)
+	_, err = h.PutIfMatch(ctx, "models.yml", tmpl, 0, v, agentcfg.ETag(fi.SHA256))
+	require.NoError(t, err, "读出 → 原样写回不误报")
+	stale := strings.ReplaceAll(modelsYML, "sk-literal-abcdefghijklmnop", "sk-literal-stale-draft-0000")
+	_, err = h.PutIfMatch(ctx, "models.yml", []byte(stale), 0, v, `"stale"`)
+	require.ErrorIs(t, err, agentcfg.ErrModified)
+	val, _, ok, err := v.Get(ctx, "omp/models/mine/apiKey")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "sk-literal-abcdefghijklmnop", val, "被拒的写入不改密钥库")
+}
+
 type tarEntry struct {
 	name string
 	body string

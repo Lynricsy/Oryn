@@ -422,3 +422,56 @@ func TestAgentConfigBatchAPI(t *testing.T) {
 		assert.True(t, os.IsNotExist(err))
 	}
 }
+
+// WL3-03：单文件 GET 带 ETag（存储文件的 "<sha256>"）；PUT 带过期 If-Match → 412 modified 且文件不变，
+// 带当前 ETag 写入成功并回新 ETag；不带 If-Match 照旧覆盖。全局与项目级共用处理逻辑。
+func TestAgentConfigFileIfMatchAPI(t *testing.T) {
+	e := newH2Env(t)
+	c := h2DeviceToken(t, e)
+	id := h2Project(t, e, c, "p")
+	ifMatch := func(v string) http.Header { return http.Header{"If-Match": {v}} }
+	for _, base := range []string{"/api/v1/agent-config/files/", "/api/v1/projects/" + id + "/agent-config/files/"} {
+		u := base + "config.yml"
+		require.Equal(t, 200, e.do("PUT", u, c, []byte("a: 1\nb: 1\n")).status)
+		r := e.do("GET", u, c, nil)
+		require.Equal(t, 200, r.status)
+		etagA := r.header.Get("ETag")
+		require.Regexp(t, `^"[0-9a-f]{64}"$`, etagA, base)
+
+		// B 用 A 读到的版本保存成功，响应带新 ETag
+		r = e.doHeader("PUT", u, c, []byte("a: 1\nb: 2\n"), ifMatch(etagA))
+		require.Equal(t, 200, r.status, string(r.body))
+		etagB := r.header.Get("ETag")
+		assert.NotEqual(t, etagA, etagB)
+		var wr struct{ File struct{ Sha256 string } }
+		r.json(t, &wr)
+		assert.Equal(t, `"`+wr.File.Sha256+`"`, etagB)
+
+		// A 仍拿旧 ETag 保存 → 412，B 的内容保留
+		r = e.doHeader("PUT", u, c, []byte("a: 9\nb: 1\n"), ifMatch(etagA))
+		assert.Equal(t, 412, r.status, string(r.body))
+		assert.Equal(t, "modified", r.code(t))
+		r = e.do("GET", u, c, nil)
+		assert.Equal(t, "a: 1\nb: 2\n", string(r.body), base)
+		assert.Equal(t, etagB, r.header.Get("ETag"))
+
+		// 多个值 / `*`；文件不存在时任何 If-Match 都 412 且不建文件
+		assert.Equal(t, 200, e.doHeader("PUT", u, c, []byte("a: 1\nb: 3\n"), ifMatch(etagA+", "+etagB)).status)
+		assert.Equal(t, 200, e.doHeader("PUT", u, c, []byte("a: 1\nb: 4\n"), ifMatch("*")).status)
+		assert.Equal(t, 412, e.doHeader("PUT", base+"rules%2Fnew.md", c, []byte("x"), ifMatch("*")).status)
+		assert.Equal(t, 404, e.do("GET", base+"rules%2Fnew.md", c, nil).status)
+
+		// 不带 If-Match：行为不变
+		require.Equal(t, 200, e.do("PUT", u, c, []byte("a: 5\n")).status)
+		assert.Equal(t, "a: 5\n", string(e.do("GET", u, c, nil).body))
+	}
+
+	// models.yml：读出的是模板，ETag 对应存储的那份；读出后原样写回不误报
+	r := e.do("PUT", "/api/v1/agent-config/files/models.yml", c, []byte("providers:\n  anthropic:\n    apiKey: sk-ant-literal-0123456789abcdef\n"))
+	require.Equal(t, 200, r.status, string(r.body))
+	r = e.do("GET", "/api/v1/agent-config/files/models.yml", c, nil)
+	require.Equal(t, 200, r.status)
+	assert.NotContains(t, string(r.body), "sk-ant-literal")
+	r = e.doHeader("PUT", "/api/v1/agent-config/files/models.yml", c, r.body, ifMatch(r.header.Get("ETag")))
+	assert.Equal(t, 200, r.status, string(r.body))
+}

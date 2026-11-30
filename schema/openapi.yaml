@@ -1068,6 +1068,10 @@ paths:
       responses:
         '200':
           description: 文件原文
+          headers:
+            ETag:
+              description: '`"<sha256>"`（存储文件的 SHA-256，同列表的 `sha256`，含引号，可直接用作 `If-Match`）'
+              schema: { type: string }
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
@@ -1082,6 +1086,7 @@ paths:
         含 NUL 或非 UTF-8 字节 → 400 `invalid_request`；单文件超过 1 MiB、合计超过 16 MiB、超过 2000 个文件，
         或与全局配置按下发编码合计超过单次下发上限（88 MiB）→ 413 `invalid_request`。
         不做密钥抽取（不支持 `${oryn:secret:…}`），形似密钥的内容只给 `possible_secret` 警告。
+        带 `If-Match` 且与当前 `ETag` 不符（含文件不存在）→ 412 `modified`，不写入（与写入在同一把写锁内比对）。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -1091,6 +1096,7 @@ paths:
           in: query
           description: 文件权限（八进制整数，如 420 = 0644）；缺省 0644
           schema: { type: integer, minimum: 0, maximum: 511 }
+        - { $ref: '#/components/parameters/AgentConfigIfMatch' }
       requestBody:
         required: true
         content:
@@ -1098,7 +1104,11 @@ paths:
             schema: { type: string, format: binary }
       responses:
         '200':
-          description: 写入结果
+          description: 写入结果（`file.sha256` 即新的 `ETag` 去掉引号）
+          headers:
+            ETag:
+              description: 写入后的 `"<sha256>"`
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AgentConfigWriteResult' }
@@ -3320,9 +3330,14 @@ paths:
       tags: [agent-config]
       operationId: getAgentConfigFile
       summary: 读取文件原文（`models.yml` 返回的是密钥已替换为 `${oryn:secret:…}` 的模板）
+      description: '`models.yml` 存储的就是该模板，`ETag` 对应存储的文件：读出后原样写回不会 412。'
       responses:
         '200':
           description: 文件原文
+          headers:
+            ETag:
+              description: '`"<sha256>"`（存储文件的 SHA-256，同列表的 `sha256`，含引号，可直接用作 `If-Match`）'
+              schema: { type: string }
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
@@ -3334,7 +3349,8 @@ paths:
       description: |
         路径非法或属于运行时数据、`config.yml` 不是单个 YAML 映射文档（含 `---` 分隔的多文档），或必须是文本的路径（`rules/` 下的一切与
         `.md` / `.yml` / `.yaml` / `.json`）含 NUL 或非 UTF-8 字节 → 400 `invalid_request`；单文件超过 16 MiB，或与最大的项目级配置按下发
-        编码合计超过单次下发上限（88 MiB）→ 413 `invalid_request`。
+        编码合计超过单次下发上限（88 MiB）→ 413 `invalid_request`。带 `If-Match` 且与当前 `ETag` 不符（含文件不存在）→ 412 `modified`，
+        不写入（与写入在同一把写锁内比对；`models.yml` 比的是存储的模板）。不带 `If-Match` 时直接覆盖。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -3344,6 +3360,7 @@ paths:
           in: query
           description: 文件权限（八进制整数，如 420 = 0644）；缺省 0644
           schema: { type: integer, minimum: 0, maximum: 511 }
+        - { $ref: '#/components/parameters/AgentConfigIfMatch' }
       requestBody:
         required: true
         content:
@@ -3351,7 +3368,11 @@ paths:
             schema: { type: string, format: binary }
       responses:
         '200':
-          description: 写入结果
+          description: 写入结果（`file.sha256` 即新的 `ETag` 去掉引号）
+          headers:
+            ETag:
+              description: 写入后的 `"<sha256>"`
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AgentConfigWriteResult' }
@@ -8621,6 +8642,11 @@ components:
       required: true
       description: 相对配置根的路径（全局为 omp-home 根，项目级为项目配置根，如 `skills/foo/SKILL.md`），`/` 编码为 `%2F`；不得含 `..`
       schema: { type: string, minLength: 1, maxLength: 1024 }
+    AgentConfigIfMatch:
+      name: If-Match
+      in: header
+      description: 期望的当前 `ETag`（`"<sha256>"`，逗号分隔多个或 `*` = 文件须存在）；不符（含文件不存在）→ 412 `modified`
+      schema: { type: string }
     FromQuery:
       name: from
       in: query

@@ -713,33 +713,34 @@ function configSource(
 			throw new ApiError(404, "not_found", path);
 		},
 		async readText(path, maxBytes = MAX_EDIT_BYTES) {
-			const { bytes, over } = await readCapped(
-				await rawFetch(agentUrl(path)),
-				maxBytes,
-			);
-			return { text: decodeUtf8(bytes, over), truncated: over };
+			const res = await rawFetch(agentUrl(path));
+			const { bytes, over } = await readCapped(res, maxBytes);
+			return {
+				text: decodeUtf8(bytes, over),
+				etag: res.headers.get("ETag") ?? undefined,
+				truncated: over,
+			};
 		},
 		async readBlob(path) {
 			return cappedBlob(await rawFetch(agentUrl(path)));
 		},
 		async write(path, body, opts = {}) {
 			// 服务端未给 mode 时一律按 0644 落盘；改已有文件只换正文，须带上原权限，免得把导入的可执行脚本降成 0644。
-			// 接口不支持 If-Match：带 etag 时用列表里的 sha256 先比对，不符按 412 `modified` 抛出；残余竞争窗口是比对到写入的一次往返。
+			// 带 etag 时发 If-Match：期间被别处改过（含已删除）服务端回 412 `modified`，不写入。
 			const existing = (await files()).find((x) => x.path === path);
 			if (existing && opts.overwrite === false)
 				throw new ApiError(409, "exists", path);
-			if (
-				opts.etag !== undefined &&
-				(existing === undefined || `"${existing.sha256}"` !== opts.etag)
-			)
-				throw new ApiError(412, "modified", path);
 			const size = bodySize(body);
 			const url = existing
 				? `${agentUrl(path)}?mode=${existing.mode}`
 				: agentUrl(path);
+			const headers: Record<string, string> = {
+				"Content-Type": "application/octet-stream",
+			};
+			if (opts.etag) headers["If-Match"] = opts.etag;
 			const res = await rawFetch(url, {
 				method: "PUT",
-				headers: { "Content-Type": "application/octet-stream" },
+				headers,
 				body,
 				signal: opts.signal,
 			});

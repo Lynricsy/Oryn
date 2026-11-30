@@ -165,12 +165,12 @@ describe("配置源旧草稿不覆盖新内容（WL3-03）", () => {
 	const PATH = "config.yml";
 	let disk: string;
 	let version: number;
-	let puts: number;
+	let ifMatch: (string | null)[];
 	beforeEach(() => {
 		disk = "a: 1\nb: 1\n";
 		version = 1;
-		puts = 0;
-		// 有状态的假服务端：同真实接口，GET 只回原文、PUT 直接落盘，都不处理版本；sha256 随内容变化
+		ifMatch = [];
+		// 有状态的假服务端，行为同真实接口：GET 带 ETag（"<sha256>"），PUT 带 If-Match 且不符 → 412 modified、不写入
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -183,18 +183,25 @@ describe("配置源旧草稿不覆盖新内容（WL3-03）", () => {
 					...f(PATH, disk.length, version),
 					sha256: `v${version}`,
 				});
+				const etag = () => `"v${version}"`;
 				if (url.pathname === "/api/v1/agent-config/files")
 					return Response.json({ files: [file()] });
-				if (req.method === "GET") return new Response(disk);
+				if (req.method === "GET")
+					return new Response(disk, { headers: { ETag: etag() } });
 				if (req.method === "PUT") {
-					puts++;
+					const im = req.headers.get("If-Match");
+					ifMatch.push(im);
+					if (im !== null && im !== etag())
+						return Response.json(
+							{ code: "modified", message: PATH },
+							{ status: 412 },
+						);
 					disk = await req.text();
 					version++;
-					return Response.json({
-						file: file(),
-						extractedSecrets: [],
-						warnings: [],
-					});
+					return Response.json(
+						{ file: file(), extractedSecrets: [], warnings: [] },
+						{ headers: { ETag: etag() } },
+					);
 				}
 				return new Response(null, { status: 204 });
 			}),
@@ -209,19 +216,20 @@ describe("配置源旧草稿不覆盖新内容（WL3-03）", () => {
 		return r.etag ?? entry.etag;
 	};
 
-	it("A 打开 → B 保存 → A 用旧基线保存得 412，不覆盖 B 的改动", async () => {
+	it("A 打开 → B 保存 → A 用旧基线保存：发 If-Match，服务端 412，不覆盖 B 的改动", async () => {
 		const a = agentConfigSource();
 		const base = await open(a);
-		expect(base).toBeDefined();
-		await agentConfigSource().write(PATH, "a: 1\nb: 2\n");
+		expect(base).toBe('"v1"');
+		const b = agentConfigSource();
+		await b.write(PATH, "a: 1\nb: 2\n", { etag: await open(b) });
 		await expect(
 			a.write(PATH, "a: 9\nb: 1\n", { etag: base }),
 		).rejects.toMatchObject({ status: 412, code: "modified" });
 		expect(disk).toBe("a: 1\nb: 2\n");
-		expect(puts).toBe(1);
+		expect(ifMatch).toEqual(['"v1"', '"v1"']);
 	});
 
-	it("基线未变时照常保存，返回的 etag 可接着保存；强制保存（不带 etag）直接覆盖", async () => {
+	it("基线未变时照常保存，返回的 etag 可接着保存；强制保存（不带 etag）不发 If-Match、直接覆盖", async () => {
 		const a = agentConfigSource();
 		const saved = await a.write(PATH, "a: 2\nb: 1\n", { etag: await open(a) });
 		await a.write(PATH, "a: 3\nb: 1\n", { etag: saved.etag });
@@ -230,6 +238,7 @@ describe("配置源旧草稿不覆盖新内容（WL3-03）", () => {
 		expect(disk).toBe("a: 3\nb: 1\n");
 		await a.write(PATH, "a: 4\nb: 1\n");
 		expect(disk).toBe("a: 4\nb: 1\n");
+		expect(ifMatch.at(-1)).toBeNull();
 	});
 });
 

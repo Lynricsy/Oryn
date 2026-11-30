@@ -49,7 +49,7 @@ func (s *Server) GetProjectAgentConfigFile(w http.ResponseWriter, r *http.Reques
 
 // PutProjectAgentConfigFile 写入项目级配置文件。成功后防抖下发到该项目运行中的 orb（M13）。
 func (s *Server) PutProjectAgentConfigFile(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, path apigen.AgentConfigPath, params apigen.PutProjectAgentConfigFileParams) {
-	if h, ok := s.projectHome(w, r, id); ok && putAgentFile(w, r, h, path, params.Mode, nil) {
+	if h, ok := s.projectHome(w, r, id); ok && putAgentFile(w, r, h, path, params.Mode, deref(params.IfMatch), nil) {
 		s.ompConfigChanged(id)
 	}
 }

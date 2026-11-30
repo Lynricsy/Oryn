@@ -14521,6 +14521,9 @@ type WsTicket struct {
 	Ticket    string `json:"ticket"`
 }
 
+// AgentConfigIfMatch defines model for AgentConfigIfMatch.
+type AgentConfigIfMatch = string
+
 // AgentConfigPath defines model for AgentConfigPath.
 type AgentConfigPath = string
 
@@ -14758,6 +14761,9 @@ type ToQuery = TimestampMs
 type PutAgentConfigFileParams struct {
 	// Mode 文件权限（八进制整数，如 420 = 0644）；缺省 0644
 	Mode *int `form:"mode,omitempty" json:"mode,omitempty"`
+
+	// IfMatch 期望的当前 `ETag`（`"<sha256>"`，逗号分隔多个或 `*` = 文件须存在）；不符（含文件不存在）→ 412 `modified`
+	IfMatch *AgentConfigIfMatch `json:"If-Match,omitempty"`
 }
 
 // ListArtifactsParams defines parameters for ListArtifacts.
@@ -15278,6 +15284,9 @@ type ListProjectsParams struct {
 type PutProjectAgentConfigFileParams struct {
 	// Mode 文件权限（八进制整数，如 420 = 0644）；缺省 0644
 	Mode *int `form:"mode,omitempty" json:"mode,omitempty"`
+
+	// IfMatch 期望的当前 `ETag`（`"<sha256>"`，逗号分隔多个或 `*` = 文件须存在）；不符（含文件不存在）→ 412 `modified`
+	IfMatch *AgentConfigIfMatch `json:"If-Match,omitempty"`
 }
 
 // ListGitHubRefsParams defines parameters for ListGitHubRefs.
@@ -22577,6 +22586,27 @@ func (siw *ServerInterfaceWrapper) PutAgentConfigFile(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mode", Err: err})
 		}
 		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch AgentConfigIfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29985,6 +30015,27 @@ func (siw *ServerInterfaceWrapper) PutProjectAgentConfigFile(w http.ResponseWrit
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mode", Err: err})
 		}
 		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch AgentConfigIfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

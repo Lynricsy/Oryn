@@ -917,6 +917,7 @@ export interface paths {
          *     含 NUL 或非 UTF-8 字节 → 400 `invalid_request`；单文件超过 1 MiB、合计超过 16 MiB、超过 2000 个文件，
          *     或与全局配置按下发编码合计超过单次下发上限（88 MiB）→ 413 `invalid_request`。
          *     不做密钥抽取（不支持 `${oryn:secret:…}`），形似密钥的内容只给 `possible_secret` 警告。
+         *     带 `If-Match` 且与当前 `ETag` 不符（含文件不存在）→ 412 `modified`，不写入（与写入在同一把写锁内比对）。
          */
         put: operations["putProjectAgentConfigFile"];
         post?: never;
@@ -2814,13 +2815,17 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 读取文件原文（`models.yml` 返回的是密钥已替换为 `${oryn:secret:…}` 的模板） */
+        /**
+         * 读取文件原文（`models.yml` 返回的是密钥已替换为 `${oryn:secret:…}` 的模板）
+         * @description `models.yml` 存储的就是该模板，`ETag` 对应存储的文件：读出后原样写回不会 412。
+         */
         get: operations["getAgentConfigFile"];
         /**
          * 写入文件（`models.yml` 会做 C5 的密钥抽取）
          * @description 路径非法或属于运行时数据、`config.yml` 不是单个 YAML 映射文档（含 `---` 分隔的多文档），或必须是文本的路径（`rules/` 下的一切与
          *     `.md` / `.yml` / `.yaml` / `.json`）含 NUL 或非 UTF-8 字节 → 400 `invalid_request`；单文件超过 16 MiB，或与最大的项目级配置按下发
-         *     编码合计超过单次下发上限（88 MiB）→ 413 `invalid_request`。
+         *     编码合计超过单次下发上限（88 MiB）→ 413 `invalid_request`。带 `If-Match` 且与当前 `ETag` 不符（含文件不存在）→ 412 `modified`，
+         *     不写入（与写入在同一把写锁内比对；`models.yml` 比的是存储的模板）。不带 `If-Match` 时直接覆盖。
          */
         put: operations["putAgentConfigFile"];
         post?: never;
@@ -14106,6 +14111,8 @@ export interface components {
         SecretNamePath: string;
         /** @description 相对配置根的路径（全局为 omp-home 根，项目级为项目配置根，如 `skills/foo/SKILL.md`），`/` 编码为 `%2F`；不得含 `..` */
         AgentConfigPath: string;
+        /** @description 期望的当前 `ETag`（`"<sha256>"`，逗号分隔多个或 `*` = 文件须存在）；不符（含文件不存在）→ 412 `modified` */
+        AgentConfigIfMatch: string;
         /** @description 起始时间（含，UTC 毫秒）；缺省 = 7 天前 */
         FromQuery: components["schemas"]["TimestampMs"];
         /** @description 结束时间（不含，UTC 毫秒）；缺省 = 现在 */
@@ -15430,6 +15437,8 @@ export interface operations {
             /** @description 文件原文 */
             200: {
                 headers: {
+                    /** @description `"<sha256>"`（存储文件的 SHA-256，同列表的 `sha256`，含引号，可直接用作 `If-Match`） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15445,7 +15454,10 @@ export interface operations {
                 /** @description 文件权限（八进制整数，如 420 = 0644）；缺省 0644 */
                 mode?: number;
             };
-            header?: never;
+            header?: {
+                /** @description 期望的当前 `ETag`（`"<sha256>"`，逗号分隔多个或 `*` = 文件须存在）；不符（含文件不存在）→ 412 `modified` */
+                "If-Match"?: components["parameters"]["AgentConfigIfMatch"];
+            };
             path: {
                 id: components["parameters"]["ProjectIdPath"];
                 /** @description 相对配置根的路径（全局为 omp-home 根，项目级为项目配置根，如 `skills/foo/SKILL.md`），`/` 编码为 `%2F`；不得含 `..` */
@@ -15459,9 +15471,11 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 写入结果 */
+            /** @description 写入结果（`file.sha256` 即新的 `ETag` 去掉引号） */
             200: {
                 headers: {
+                    /** @description 写入后的 `"<sha256>"` */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -18373,6 +18387,8 @@ export interface operations {
             /** @description 文件原文 */
             200: {
                 headers: {
+                    /** @description `"<sha256>"`（存储文件的 SHA-256，同列表的 `sha256`，含引号，可直接用作 `If-Match`） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -18388,7 +18404,10 @@ export interface operations {
                 /** @description 文件权限（八进制整数，如 420 = 0644）；缺省 0644 */
                 mode?: number;
             };
-            header?: never;
+            header?: {
+                /** @description 期望的当前 `ETag`（`"<sha256>"`，逗号分隔多个或 `*` = 文件须存在）；不符（含文件不存在）→ 412 `modified` */
+                "If-Match"?: components["parameters"]["AgentConfigIfMatch"];
+            };
             path: {
                 /** @description 相对配置根的路径（全局为 omp-home 根，项目级为项目配置根，如 `skills/foo/SKILL.md`），`/` 编码为 `%2F`；不得含 `..` */
                 path: components["parameters"]["AgentConfigPath"];
@@ -18401,9 +18420,11 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 写入结果 */
+            /** @description 写入结果（`file.sha256` 即新的 `ETag` 去掉引号） */
             200: {
                 headers: {
+                    /** @description 写入后的 `"<sha256>"` */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {

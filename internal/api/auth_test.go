@@ -87,6 +87,7 @@ type h2Resp struct {
 	status  int
 	body    []byte
 	cookies []*http.Cookie
+	header  http.Header
 }
 
 func (r h2Resp) json(t *testing.T, v any) {
@@ -112,6 +113,12 @@ func (r h2Resp) session() string {
 
 func (e *h2Env) do(method, path string, cred h2Cred, body any) h2Resp {
 	e.t.Helper()
+	return e.doHeader(method, path, cred, body, nil)
+}
+
+// doHeader 同 do，另带请求头 hdr。
+func (e *h2Env) doHeader(method, path string, cred h2Cred, body any, hdr http.Header) h2Resp {
+	e.t.Helper()
 	var rd io.Reader
 	ct := ""
 	switch b := body.(type) {
@@ -128,6 +135,9 @@ func (e *h2Env) do(method, path string, cred h2Cred, body any) h2Resp {
 	if ct != "" {
 		req.Header.Set("Content-Type", ct)
 	}
+	for k, vs := range hdr {
+		req.Header[k] = vs
+	}
 	if cred.bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+cred.bearer)
 	}
@@ -142,7 +152,7 @@ func (e *h2Env) do(method, path string, cred h2Cred, body any) h2Resp {
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
 	require.NoError(e.t, err)
-	return h2Resp{status: resp.StatusCode, body: b, cookies: resp.Cookies()}
+	return h2Resp{status: resp.StatusCode, body: b, cookies: resp.Cookies(), header: resp.Header}
 }
 
 func (e *h2Env) webSession() string {

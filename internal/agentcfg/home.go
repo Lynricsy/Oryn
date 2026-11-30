@@ -57,6 +57,8 @@ var (
 	ErrProjectRemoved = fmt.Errorf("项目已删除：%w", fs.ErrNotExist)
 	// ErrExists 表示批次的 RequireAbsent 前置条件不满足：路径已作为文件存在，或作为目录且其下有文件（REST 409 exists）。
 	ErrExists = errors.New("目标已存在")
+	// ErrModified 表示写入的 If-Match 与文件当前 ETag 不符（含文件不存在），未写入（REST 412 modified）。
+	ErrModified = errors.New("文件已被修改")
 )
 
 // Home 管理一个 omp 文本配置根：全局为 `<data_dir>/omp-home/`，项目级为 `<data_dir>/omp-projects/<projectId>/`。
@@ -298,6 +300,16 @@ func (h *Home) Get(p string) ([]byte, FileInfo, error) {
 // Put 写入单个文件。models.yml 先做密钥抽取（字面 apiKey 写入密钥库 mode=proxy，文件中替换为引用）。
 // mode 为 0 时取 0644。
 func (h *Home) Put(ctx context.Context, p string, content []byte, mode fs.FileMode, vault *secrets.Vault) (WriteResult, error) {
+	return h.PutIfMatch(ctx, p, content, mode, vault, "")
+}
+
+// ETag 是 FileInfo.SHA256 对应的强 ETag（`"<sha256>"`）；GET 响应头与 PutIfMatch 的比对用同一形式。
+func ETag(sha256 string) string { return `"` + sha256 + `"` }
+
+// PutIfMatch 同 Put；ifMatch 非空时（HTTP If-Match：逗号分隔的 ETag 或 `*`）与文件当前 ETag 比对，不符（含文件不存在）
+// → ErrModified，不写入。权威比对与写入在同一把写锁内；密钥抽取前先在读锁下预比对一次，过期的草稿不会改动密钥库。
+// models.yml 存储的是已抽取密钥的模板，ETag 也按它算（读出后原样写回不误报）。
+func (h *Home) PutIfMatch(ctx context.Context, p string, content []byte, mode fs.FileMode, vault *secrets.Vault, ifMatch string) (WriteResult, error) {
 	rel, err := h.clean(p)
 	if err != nil {
 		return WriteResult{}, err
@@ -310,6 +322,14 @@ func (h *Home) Put(ctx context.Context, p string, content []byte, mode fs.FileMo
 		return WriteResult{}, err
 	}
 	mode = normalizeMode(mode)
+	if ifMatch != "" {
+		h.mu.RLock()
+		err := h.checkIfMatchLocked(rel, ifMatch)
+		h.mu.RUnlock()
+		if err != nil {
+			return WriteResult{}, err
+		}
+	}
 	out, extracted, warns, err := importOne(ctx, rel, content, vault)
 	if err != nil {
 		return WriteResult{}, err
@@ -320,6 +340,11 @@ func (h *Home) Put(ctx context.Context, p string, content []byte, mode fs.FileMo
 	defer h.mu.Unlock()
 	if h.removed {
 		return WriteResult{}, ErrProjectRemoved
+	}
+	if ifMatch != "" {
+		if err := h.checkIfMatchLocked(rel, ifMatch); err != nil {
+			return WriteResult{}, err
+		}
 	}
 	if h.project {
 		if err := h.checkQuotaLocked(rel, len(out), totalMax, filesMax); err != nil {
@@ -344,6 +369,26 @@ func (h *Home) Put(ctx context.Context, p string, content []byte, mode fs.FileMo
 		warns = append(warns, renderWarnings(out, vault)...)
 	}
 	return WriteResult{File: fi, ExtractedSecrets: extracted, Warnings: warns}, nil
+}
+
+// checkIfMatchLocked 比对 If-Match 头与 rel 的当前 ETag（不存在 / 非普通文件时为空）：逗号分隔的值里有一个等于当前 ETag，
+// 或为 `*` 且文件存在时通过，否则 ErrModified。持读锁或写锁调用。
+func (h *Home) checkIfMatchLocked(rel, ifMatch string) error {
+	cur := ""
+	fi, err := fileInfo(rel, h.abs(rel))
+	switch {
+	case err == nil:
+		cur = ETag(fi.SHA256)
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	for v := range strings.SplitSeq(ifMatch, ",") {
+		v = strings.TrimSpace(v)
+		if cur != "" && (v == "*" || v == cur) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w：%s", ErrModified, rel)
 }
 
 // checkQuotaLocked 检查写入 rel（size 字节）后项目配置仍在合计大小与文件数上限内（不计 rel 的现有内容）。持写锁调用。

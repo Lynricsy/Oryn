@@ -12,6 +12,7 @@ import { ApiError } from "../../api/client";
 import i18n from "../../i18n";
 import { closeContextMenu } from "../../lib/context-menu/store";
 import {
+	agentConfigSource,
 	baseName,
 	type FileEntry,
 	type FileSource,
@@ -850,5 +851,74 @@ describe("FileBrowser 转为 artifact", () => {
 				name: t("files.actions.toArtifact"),
 			}),
 		).toBeNull();
+	});
+});
+
+describe("FileBrowser 中央配置的并发编辑（WL3-03）", () => {
+	let disk: string;
+	let version: number;
+	beforeEach(() => {
+		localStorage.clear();
+		draftStore.setState({ drafts: {} });
+		disk = "a: 1\nb: 1\n";
+		version = 1;
+		// 假服务端，行为同 /api/v1/agent-config/files：GET 带 ETag，PUT 带 If-Match 且不符 → 412 modified、不写入
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const req =
+					input instanceof Request
+						? input
+						: new Request(new URL(String(input), "http://x"), init);
+				const url = new URL(req.url);
+				const etag = () => `"v${version}"`;
+				const file = () => ({
+					path: "config.yml",
+					size: disk.length,
+					mode: 420,
+					sha256: `v${version}`,
+					updatedAt: version,
+				});
+				if (url.pathname === "/api/v1/agent-config/files")
+					return Response.json({ files: [file()] });
+				if (req.method === "GET")
+					return new Response(disk, { headers: { ETag: etag() } });
+				if (req.method === "PUT") {
+					const im = req.headers.get("If-Match");
+					if (im !== null && im !== etag())
+						return Response.json(
+							{ code: "modified", message: "config.yml" },
+							{ status: 412 },
+						);
+					disk = await req.text();
+					version++;
+					return Response.json(
+						{ file: file(), extractedSecrets: [], warnings: [] },
+						{ headers: { ETag: etag() } },
+					);
+				}
+				return new Response(null, { status: 204 });
+			}),
+		);
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("标签页 A 打开后标签页 B 保存：A 保存弹出冲突框，B 的修改保留", async () => {
+		render(<FileBrowser sources={[agentConfigSource()]} storageKey="wl3-03" />);
+		fireEvent.click(await screen.findByText("config.yml"));
+		const editor = await screen.findByLabelText("editor:config.yml");
+		await waitFor(() => expect(editor).toHaveValue("a: 1\nb: 1\n"));
+		fireEvent.change(editor, { target: { value: "a: 9\nb: 1\n" } });
+
+		// 标签页 B：另一个配置源实例读出后保存
+		const b = agentConfigSource();
+		const r = await b.readText("config.yml");
+		await b.write("config.yml", "a: 1\nb: 2\n", { etag: r.etag });
+
+		fireEvent.click(screen.getByRole("button", { name: t("common.save") }));
+		expect(
+			await screen.findByRole("dialog", { name: t("files.conflict.title") }),
+		).toBeInTheDocument();
+		expect(disk).toBe("a: 1\nb: 2\n");
 	});
 });

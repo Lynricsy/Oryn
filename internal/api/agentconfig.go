@@ -37,9 +37,9 @@ func (s *Server) GetAgentConfigFile(w http.ResponseWriter, r *http.Request, path
 	getAgentFile(w, r, s.Auth.Home, path)
 }
 
-// PutAgentConfigFile 写入文件；models.yml 做密钥抽取。成功后防抖下发到运行中的 orb（M13）。
+// PutAgentConfigFile 写入文件；models.yml 做密钥抽取；带 If-Match 时与当前 ETag 不符 → 412。成功后防抖下发到运行中的 orb（M13）。
 func (s *Server) PutAgentConfigFile(w http.ResponseWriter, r *http.Request, path apigen.AgentConfigPath, params apigen.PutAgentConfigFileParams) {
-	if putAgentFile(w, r, s.Auth.Home, path, params.Mode, s.Auth.Vault) {
+	if putAgentFile(w, r, s.Auth.Home, path, params.Mode, deref(params.IfMatch), s.Auth.Vault) {
 		s.ompConfigChanged("")
 	}
 }
@@ -130,20 +130,22 @@ func listAgentFiles(w http.ResponseWriter, r *http.Request, h *agentcfg.Home) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// getAgentFile 返回配置根 h 里一个文件的原文。
+// getAgentFile 返回配置根 h 里一个文件的原文，`ETag` 为存储文件的 `"<sha256>"`。
 func getAgentFile(w http.ResponseWriter, r *http.Request, h *agentcfg.Home, path string) {
-	b, _, err := h.Get(path)
+	b, fi, err := h.Get(path)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("ETag", agentcfg.ETag(fi.SHA256))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b)
 }
 
-// putAgentFile 写入配置根 h 的一个文件；请求体上限为 h 的单文件上限。返回是否写入成功（失败时已写出错误）。
-func putAgentFile(w http.ResponseWriter, r *http.Request, h *agentcfg.Home, path string, modeParam *int, vault *secrets.Vault) bool {
+// putAgentFile 写入配置根 h 的一个文件；请求体上限为 h 的单文件上限；ifMatch 非空时按 If-Match 比对（不符 412 modified），
+// 成功响应带新的 `ETag`。返回是否写入成功（失败时已写出错误）。
+func putAgentFile(w http.ResponseWriter, r *http.Request, h *agentcfg.Home, path string, modeParam *int, ifMatch string, vault *secrets.Vault) bool {
 	var mode fs.FileMode
 	if modeParam != nil {
 		if *modeParam < 0 || *modeParam > 0o777 {
@@ -157,7 +159,7 @@ func putAgentFile(w http.ResponseWriter, r *http.Request, h *agentcfg.Home, path
 		writeErr(w, r, err)
 		return false
 	}
-	res, err := h.Put(r.Context(), path, b, mode, vault)
+	res, err := h.PutIfMatch(r.Context(), path, b, mode, vault, ifMatch)
 	if err != nil {
 		writeErr(w, r, err)
 		return false
@@ -166,6 +168,7 @@ func putAgentFile(w http.ResponseWriter, r *http.Request, h *agentcfg.Home, path
 	if extracted == nil {
 		extracted = []string{}
 	}
+	w.Header().Set("ETag", agentcfg.ETag(res.File.SHA256))
 	WriteJSON(w, http.StatusOK, apigen.AgentConfigWriteResult{
 		File: agentFileJSON(res.File), ExtractedSecrets: extracted, Warnings: agentWarningsJSON(res.Warnings),
 	})

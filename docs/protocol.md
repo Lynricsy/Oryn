@@ -40,6 +40,7 @@
 - 密码 + TOTP（不用 Passkey 的登录方式）：密码（Argon2id）与 TOTP（RFC 6238，SHA1、6 位、30 秒，前后容忍一步）总是一起启用、替换、关闭。登记无状态：`begin` 返回 `TotpEnrollment{enrollmentId, secret, otpauthUri}`（`enrollmentId` 同仪式句柄，5 分钟有效），`finish` 回传 `enrollmentId`、密码与用该密钥算出的验证码；初始化 / 恢复走 `auth/password/setup/*`（入口规则同 `auth/setup/*`），设置页走 `auth/password/begin|finish`（要求 5 分钟内验证过）。`auth/password/login` 与 `auth/password/reauth` 两项都校验完再判定，不区分是哪一项错：登录失败为 401「密码或验证码错误」，复核失败为 403 `reauth_failed`（会话仍有效，不能用 401，否则客户端会当成登录失效踢回登录页）；Passkey 复核 `auth/reauth/finish` 同理，断言不对为 403 `passkey_reauth_failed`，签名计数回退为 403 `passkey_cloned`。被接受的时间步记在 `owner.totp_last_step`，且必须仍是校验时那一版 TOTP 密文，同一验证码不能再用，校验后被重设或关闭的旧凭据也签不出会话。恢复会话由 `ConsumeRecoverySession` 恰好消耗一次。由密码登录的会话记 `web_sessions.via_password = 1`，重设或关闭密码登录时吊销其它这类会话。Passkey 与密码登录至少保留一种（`last_passkey` / `last_login_method`）。这些端点不限流。
 - `ThreadPatch` / `ProjectPatch`：只改出现的字段；可选字符串传空串清除，`snoozedUntil` 传 0 清除（不使用 nullable 包装类型）。
 - `PUT agent-config/files/{path}` 请求体为原始字节（`application/octet-stream`），权限经查询参数 `mode`；`POST agent-config/import` 为 `application/x-tar`，整体替换 omp-home。项目级同形接口见「M12.2」。
+- 单文件 `GET agent-config/files/{path}` 带 `ETag: "<sha256>"`（存储文件的 SHA-256，同列表的 `sha256`；`models.yml` 存的就是抽取密钥后的模板，读出原样写回不会冲突）。`PUT` 可带 `If-Match`（逗号分隔的 ETag 或 `*`）：与当前 ETag 不符（含文件不存在）→ 412 `modified`，不写入；比对与写入在同一把写锁内。成功响应带新的 `ETag`。不带 `If-Match` 时直接覆盖（CLI 等旧客户端不变）。文件浏览器的配置源保存时带 `If-Match`，冲突走现有的「覆盖 / 重新加载」对话框。项目级同形接口相同。
 - `POST agent-config/batch`（`applyAgentConfigBatch`）一次增删多个文件，供多文件条目（`skills/<名称>/`、`extensions/<名称>/`、`tools/<名称>/`）的导入、替换与删除：体 `AgentConfigBatch{delete?, files?: [{path, content, encoding?: utf8|base64, mode?}], requireAbsent?}` → `AgentConfigBatchResult{files, deleted, extractedSecrets, warnings}`。先删后写；`delete` 的一项删除该文件或该目录下全部文件，不匹配不算错；整批先校验再执行（路径非法 / 运行时数据、`files` 内路径重复、变更后同一路径既是文件又是目录、内容规则、base64 解码失败 → 400，超限 → 413），失败时不改任何文件；`delete` 与 `files` 都空 → 400。`requireAbsent`（相对配置根的路径列表）是前置条件：在写锁内、先于 `delete` 检查，任一路径已作为文件存在或作为目录且其下有文件 → 409 `exists`，整批不改任何文件；省略时不检查。设置页导入新条目（未确认替换）时带 `requireAbsent: [条目路径]`，收到 409 后重取清单并改为替换确认，确认后先删后写、不再带它。请求体上限同导入（合计上限 + 32 MiB）。全局助手经它一次确认装好整个条目（确认卡与审计里文件内容只显示字节数）。
 
 ## M3：终端 / 文件 / 改动 / 附件
@@ -1714,8 +1715,8 @@ firecracker:
 |方法与路径|operationId|请求 / 响应|
 |---|---|---|
 |`GET /api/v1/projects/{id}/agent-config/files`|`listProjectAgentConfigFiles`|→ `AgentConfigFileList`（未写过为空列表）|
-|`GET /api/v1/projects/{id}/agent-config/files/{path}`|`getProjectAgentConfigFile`|→ `application/octet-stream`|
-|`PUT /api/v1/projects/{id}/agent-config/files/{path}?mode=`|`putProjectAgentConfigFile`|体 `application/octet-stream` → `AgentConfigWriteResult`（`extractedSecrets` 恒为空）|
+|`GET /api/v1/projects/{id}/agent-config/files/{path}`|`getProjectAgentConfigFile`|→ `application/octet-stream`，带 `ETag: "<sha256>"`|
+|`PUT /api/v1/projects/{id}/agent-config/files/{path}?mode=`|`putProjectAgentConfigFile`|体 `application/octet-stream`，可带 `If-Match`（不符 → 412 `modified`）→ `AgentConfigWriteResult`（`extractedSecrets` 恒为空），响应带新 `ETag`|
 |`DELETE /api/v1/projects/{id}/agent-config/files/{path}`|`deleteProjectAgentConfigFile`|→ 204|
 |`POST /api/v1/projects/{id}/agent-config/import`|`importProjectAgentConfig`|体 `application/x-tar` → `AgentConfigImportResult`；整体替换该项目的配置，被排除的路径静默跳过|
 |`POST /api/v1/projects/{id}/agent-config/batch`|`applyProjectAgentConfigBatch`|体 `AgentConfigBatch` → `AgentConfigBatchResult`；语义同全局 `applyAgentConfigBatch`（见「相对计划的补充与偏差」），项目规则与配额照常|
