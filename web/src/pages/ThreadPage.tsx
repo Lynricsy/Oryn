@@ -94,6 +94,7 @@ import {
 	leafBeforeWindow,
 	loadEarlierEntries,
 	loadEarlierUntilLeaf,
+	TAIL_ENTRIES,
 	useConnection,
 	useIndex,
 	useThread,
@@ -185,7 +186,9 @@ export function ThreadPage(): ReactNode {
 	if (kind === "assistant")
 		return <Navigate to={`/assistant/${threadId}`} replace />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
-	return <ThreadScreen threadId={threadId} variant="thread" />;
+	return (
+		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
+	);
 }
 
 /** Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。 */
@@ -197,7 +200,9 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	if (id) return <Navigate to={`/space/${id}`} replace />;
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
-	return <ThreadScreen threadId={threadId} variant="thread" />;
+	return (
+		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
+	);
 }
 
 /** 线程页最近一次「进入」的线程与当前挂着的线程页数：区分真正切换线程与布局跨断点引起的重新挂载。 */
@@ -264,7 +269,8 @@ export function ThreadScreen({
 	const plan = useThread(threadId, (s) => s.planProposal);
 	const snapshotReceived = useThread(threadId, (s) => s.snapshotReceived);
 	const running = useThread(threadId, (s) => s.running);
-	const hasEarlier = useThread(threadId, (s) => s.windowStart > 0);
+	const windowStart = useThread(threadId, (s) => s.windowStart);
+	const hasEarlier = windowStart > 0;
 	const loadEarlier = useCallback(
 		() => loadEarlierEntries(threadId),
 		[threadId],
@@ -695,7 +701,7 @@ export function ThreadScreen({
 										mainline={mainline && !rewind.active}
 										rewind={rewind.transcript}
 										{...(tail !== undefined
-											? { hasEarlier, onLoadEarlier: loadEarlier }
+											? { windowStart, onLoadEarlier: loadEarlier }
 											: {})}
 									/>
 								</ToolsExpandContext.Provider>

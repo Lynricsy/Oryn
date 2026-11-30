@@ -332,27 +332,45 @@ export function agentQueryable(s: ThreadViewState): boolean {
 	);
 }
 
+/** 尾部订阅的窗口（M19）：线程页与助手主线从头补发时只收最近这么多条，更早的在转录顶部逐页加载。 */
+export const TAIL_ENTRIES = 600;
+
 /** 向前翻页每页条数（M19）。 */
 export const EARLIER_PAGE_SIZE = 500;
 
+/**
+ * 在途的向前翻页：顶部按钮、滚到顶、定位条目、原位 Rewind 的过滤都可能同时要求翻页，
+ * 同一线程同一窗口起点（同一转录版本）只发一次请求，后来者等同一个结果。
+ */
+const earlierLoads = new Map<string, { key: string; run: Promise<void> }>();
+
 /** 加载 `windowStart` 之前的一页条目并入线程 store（M19 向前翻页）；没有开窗时不发请求。 */
-export async function loadEarlierEntries(threadId: string): Promise<void> {
+export function loadEarlierEntries(threadId: string): Promise<void> {
 	const store = getThreadStore(threadId);
 	const { windowStart, transcriptRev } = store.getState();
-	if (windowStart <= 0) return;
-	const page = await unwrap(
-		api.GET("/api/v1/threads/{id}/entries", {
-			params: {
-				path: { id: threadId },
-				query: { before: windowStart + 1, limit: EARLIER_PAGE_SIZE },
-			},
-		}),
-	);
-	// 请求在途期间转录被重置或窗口已前移：丢弃过期的页
-	const now = store.getState();
-	if (now.windowStart !== windowStart || now.transcriptRev !== transcriptRev)
-		return;
-	store.getState().apply([{ type: "entries.earlier", page }]);
+	if (windowStart <= 0) return Promise.resolve();
+	const key = `${windowStart}:${transcriptRev}`;
+	const running = earlierLoads.get(threadId);
+	if (running?.key === key) return running.run;
+	const run = (async () => {
+		const page = await unwrap(
+			api.GET("/api/v1/threads/{id}/entries", {
+				params: {
+					path: { id: threadId },
+					query: { before: windowStart + 1, limit: EARLIER_PAGE_SIZE },
+				},
+			}),
+		);
+		// 请求在途期间转录被重置或窗口已前移：丢弃过期的页
+		const now = store.getState();
+		if (now.windowStart !== windowStart || now.transcriptRev !== transcriptRev)
+			return;
+		store.getState().apply([{ type: "entries.earlier", page }]);
+	})().finally(() => {
+		if (earlierLoads.get(threadId)?.run === run) earlierLoads.delete(threadId);
+	});
+	earlierLoads.set(threadId, { key, run });
+	return run;
 }
 
 /**

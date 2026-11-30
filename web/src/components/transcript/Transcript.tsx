@@ -120,6 +120,8 @@ const DOWN_KEYS: Record<string, true> = {
 const READ_TRAVEL = 24;
 /** 顶部「加载更早的消息」按钮占的高度（px）。 */
 const EARLIER_H = 44;
+/** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
+const OVERSCAN = 6;
 /** 定位条目后描边的时长与寻找工具卡的最多帧数。 */
 const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
@@ -730,7 +732,7 @@ export const Transcript = memo(function Transcript({
 	startAtTop = false,
 	onReadDirection,
 	trayTop: trayTopOverride,
-	hasEarlier = false,
+	windowStart = 0,
 	onLoadEarlier,
 	mainline = false,
 	rewind,
@@ -750,8 +752,11 @@ export const Transcript = memo(function Transcript({
 	onReadDirection?: (dir: "back" | "forward") => void;
 	/** 输入坞托盘顶边离底部的距离（px），「回到底部」悬在它上方；默认按 `insetBottom` 推算。输入坞收成胶囊时托盘比留白矮，由调用方给出。 */
 	trayTop?: number;
-	/** 还有更早的条目未加载（M19 尾部订阅）：顶部显示「加载更早的消息」。 */
-	hasEarlier?: boolean;
+	/**
+	 * 尾部窗口起点（M19 尾部订阅，`thread.snapshot.windowStart`）：seq ≤ 它的条目尚未加载，大于 0 时顶部显示
+	 * 「加载更早的消息」。与 `items` 同一次渲染给出：它前移的那次提交里保持阅读位置。
+	 */
+	windowStart?: number;
 	/** 加载更早的一页；条目并入后保持阅读位置不动。 */
 	onLoadEarlier?: () => Promise<void>;
 	/** 主线对话（M19）：自动来料与幕后过程、沉默的回合各折叠成一行，助手回合下有「在新对话中继续」。 */
@@ -760,6 +765,7 @@ export const Transcript = memo(function Transcript({
 	rewind?: RewindTranscriptState;
 }): ReactNode {
 	const { t } = useTranslation();
+	const hasEarlier = windowStart > 0;
 	const { threadId, readOnly } = useTranscriptContext();
 	const pending = usePendingPrompts(threadId);
 	// 对应的 user 消息到了的不再画，避免同一句话出现两次
@@ -852,11 +858,26 @@ export const Transcript = memo(function Transcript({
 	const rowHeights = useRef<Map<Element, number> | null>(null);
 	const measuringRows = useRef(false);
 	const resizeQueued = useRef(false);
+	// 首屏分帧挂载：条目首次到达的那次提交只挂视口内的行（它们的排版、Markdown 解析与绘制已占满一帧），
+	// 视口外的 overscan 行推迟到下一帧另起一个任务再挂；此后照常带 overscan。在这之前滚动，可见范围照样跟着滚动位置取。
+	// 只在行首次出现时定一次：那时视口高度还没量到（滚动容器与行同一次挂载，如切回缓存着条目的线程）就没有「视口内」
+	// 可言，照常带 overscan，免得量到后把刚挂上的行卸掉、下一帧再挂回来
+	const viewKnown = useRef(false);
+	const firstRows = useRef<"none" | "deferred" | "full">("none");
+	if (firstRows.current === "none" && rows.length > 0)
+		firstRows.current = viewKnown.current ? "deferred" : "full";
+	const [overscanDone, setOverscanDone] = useState(false);
+	const deferOverscan = firstRows.current === "deferred" && !overscanDone;
+	useEffect(() => {
+		if (!deferOverscan) return;
+		const frame = requestAnimationFrame(() => setOverscanDone(true));
+		return () => cancelAnimationFrame(frame);
+	}, [deferOverscan]);
 	const virtualizer = useVirtualizer({
 		count,
 		getScrollElement: () => scrollRef.current,
 		estimateSize: () => 96,
-		overscan: 6,
+		overscan: deferOverscan ? 0 : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
 		getItemKey: (i) => {
@@ -1018,7 +1039,8 @@ export const Transcript = memo(function Transcript({
 	const bp = useBreakpoint();
 	const coarse = useCoarsePointer();
 	const quoteBar = selection.quote !== null && (bp === "compact" || coarse);
-
+	// 往上翻到离顶部不到一屏时自动加载更早的一页（与顶部按钮同一入口）；loadEarlier 在下面定义
+	const loadEarlierRef = useRef<() => void>(() => {});
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
@@ -1033,6 +1055,12 @@ export const Transcript = memo(function Transcript({
 			stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
 		setAtBottom(stick.current || bottom);
+		if (
+			movedUp &&
+			top < el.clientHeight &&
+			(now < intentUntil.current || dragging.current)
+		)
+			loadEarlierRef.current();
 
 		const report = onReadRef.current;
 		if (!report || Math.abs(delta) <= 1) return;
@@ -1142,37 +1170,35 @@ export const Transcript = memo(function Transcript({
 			scrollToEnd(docked ? "snap" : "follow");
 	}, [items, insetBottom, scrollToEnd, rewind]);
 
-	// 向前翻页：点击时记下距底距离，更早的条目并入后恢复它（内容从上方长出，阅读位置不动）
+	// 向前翻页（顶部按钮、往上翻到顶附近、定位早于窗口的条目）：退出跟随，条目并入后阅读位置不动（见下）
 	const [loadingEarlier, setLoadingEarlier] = useState(false);
-	const restore = useRef<{ fromBottom: number; count: number } | null>(null);
 	// 在途时不再发（定位早于窗口的条目时，重试会反复要求翻页）
 	const earlierBusy = useRef(false);
 	const loadEarlier = useCallback(() => {
-		const el = scrollRef.current;
-		if (!el || !onLoadEarlier || earlierBusy.current) return;
+		if (!onLoadEarlier || !hasEarlier || earlierBusy.current) return;
 		earlierBusy.current = true;
-		restore.current = {
-			fromBottom: el.scrollHeight - el.scrollTop,
-			count: items.length,
-		};
 		stick.current = false;
 		setLoadingEarlier(true);
 		onLoadEarlier()
-			.catch(() => {
-				restore.current = null;
-			})
+			.catch(() => {})
 			.finally(() => {
 				earlierBusy.current = false;
 				setLoadingEarlier(false);
 			});
-	}, [onLoadEarlier, items.length]);
+	}, [onLoadEarlier, hasEarlier]);
+	loadEarlierRef.current = loadEarlier;
+	// 更早的条目并入（窗口起点前移；不论谁翻的页：这里、原位 Rewind、活动叶补页）且没在贴底跟随时，保持距底距离，
+	// 内容从上方长出。距底距离在渲染时读（DOM 还是并入前的），本次提交的布局 effect 写回 scrollTop
+	const shownWindow = useRef(windowStart);
+	const restore = useRef<number | null>(null);
 	useLayoutEffect(() => {
-		const r = restore.current;
+		shownWindow.current = windowStart;
+		const fromBottom = restore.current;
 		const el = scrollRef.current;
-		if (!r || !el || items.length === r.count) return;
 		restore.current = null;
-		el.scrollTop = el.scrollHeight - r.fromBottom;
-	}, [items]);
+		if (fromBottom === null || !el) return;
+		el.scrollTop = el.scrollHeight - fromBottom;
+	}, [windowStart]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在挂载时定一次起始位置
 	useEffect(() => {
@@ -1195,8 +1221,6 @@ export const Transcript = memo(function Transcript({
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
 	rowsRef.current = rows;
-	const loadEarlierRef = useRef(loadEarlier);
-	loadEarlierRef.current = loadEarlier;
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
@@ -1291,17 +1315,21 @@ export const Transcript = memo(function Transcript({
 	// 一屏以上（打开线程的首轮补发）随后必定直接到底；并入更早一页后恢复距底距离。否则先按旧位置挂上并测量一批
 	// 随即被换掉的行（首轮是开头几行，翻页是新并入的最早几行），到位后再换一批
 	const view = virtualizer.scrollRect?.height;
+	viewKnown.current = Boolean(view);
+	const following = stick.current && !hold.current && !rewind;
+	const el = scrollRef.current;
+	restore.current =
+		windowStart < shownWindow.current && !following && el
+			? el.scrollHeight - el.scrollTop
+			: null;
 	repositioning.current = false;
 	if (view) {
-		const r = restore.current;
 		const total = virtualizer.getTotalSize();
-		if (r && items.length !== r.count) {
-			virtualizer.scrollOffset = Math.max(0, total - r.fromBottom);
+		if (restore.current !== null) {
+			virtualizer.scrollOffset = Math.max(0, total - restore.current);
 			repositioning.current = true;
 		} else if (
-			stick.current &&
-			!hold.current &&
-			!rewind &&
+			following &&
 			total - view - (virtualizer.scrollOffset ?? 0) > view
 		) {
 			virtualizer.scrollOffset = total - view;

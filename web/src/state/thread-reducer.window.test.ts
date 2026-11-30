@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread, WsThreadSnapshot } from "../api/client";
-import { reduceThread } from "./stores";
+import { getThreadStore, loadEarlierEntries, reduceThread } from "./stores";
 import {
 	applyEntries,
 	applySnapshot,
@@ -96,5 +96,39 @@ describe("尾部窗口（M19）", () => {
 		expect(s.entries.at(-1)?.seq).toBe(1001);
 		expect(s.lastSeq).toBe(1001);
 		expect(s.windowStart).toBe(400);
+	});
+});
+
+describe("loadEarlierEntries（向前翻页）", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		getThreadStore(TID).setState(initialThreadState(TID));
+	});
+
+	it("同一窗口起点的翻页在途时只发一次请求，后来者等同一个结果；页到后窗口前移，下一页照常请求", async () => {
+		getThreadStore(TID).setState(windowed());
+		const asked: string[] = [];
+		vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+			const url = new URL(
+				input instanceof Request ? input.url : String(input),
+				"http://x",
+			);
+			asked.push(url.search);
+			const before = Number(url.searchParams.get("before"));
+			const from = Math.max(1, before - 500);
+			return Response.json({
+				entries: range(from, before - 1),
+				hasMore: from > 1,
+			});
+		});
+		const a = loadEarlierEntries(TID);
+		const b = loadEarlierEntries(TID);
+		expect(b).toBe(a);
+		await Promise.all([a, b]);
+		expect(asked).toEqual(["?before=901&limit=500"]);
+		expect(getThreadStore(TID).getState().windowStart).toBe(400);
+		await loadEarlierEntries(TID);
+		expect(asked).toHaveLength(2);
+		expect(getThreadStore(TID).getState().windowStart).toBe(0);
 	});
 });

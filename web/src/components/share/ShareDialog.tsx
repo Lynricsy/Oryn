@@ -20,7 +20,8 @@ import {
 	useThreadShares,
 } from "../../api/share-queries";
 import { copyToClipboard } from "../../lib/clipboard";
-import { revealEntry } from "../transcript/reveal";
+import { peekThreadStore } from "../../state/stores";
+import { revealEntry, revealWhenReady } from "../transcript/reveal";
 import { CopyButton } from "../ui/CopyButton";
 import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
@@ -145,10 +146,19 @@ export function ShareDialog({
 		);
 	};
 
-	const locate = (f: ShareFinding) => {
-		const found = revealEntry(threadId, { entryId: f.entryId, seq: f.seq });
-		if (found) onClose();
-		return found;
+	// 早于已加载窗口（尾部订阅）的条目：先向前补页再定位（定位函数每次重试驱动翻页），到了再关对话框
+	const locate = (f: ShareFinding): boolean | Promise<boolean> => {
+		const target = { entryId: f.entryId, seq: f.seq };
+		const windowStart = peekThreadStore(threadId)?.getState().windowStart ?? 0;
+		if (f.seq > windowStart) {
+			const found = revealEntry(threadId, target);
+			if (found) onClose();
+			return found;
+		}
+		return revealWhenReady(threadId, target).then((found) => {
+			if (found) onClose();
+			return found;
+		});
 	};
 
 	return (

@@ -211,6 +211,14 @@ export function useRewindMode({
 		[active, targets, trimmedQuery],
 	);
 
+	// 过滤只能在已加载的条目里找：尾部订阅（M19）下带词过滤时逐页向前补齐（每并入一页条目变了，再补下一页），
+	// 更早的回合也能被搜到；同一窗口起点的翻页在途时 onLoadEarlier 不重复请求
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 每并入一页（entries 变化）再补下一页
+	useEffect(() => {
+		if (active && trimmedQuery && hasEarlier && onLoadEarlier)
+			onLoadEarlier().catch(() => {});
+	}, [active, trimmedQuery, hasEarlier, onLoadEarlier, entries]);
+
 	// 过滤词变化时，如果当前选中项不再匹配，自动吸附到它上方最近的匹配项（或最后一个匹配项）
 	useEffect(() => {
 		if (!active || !matchedIndices) return;

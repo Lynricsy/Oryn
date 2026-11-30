@@ -134,12 +134,16 @@ function Harness({
 	active = true,
 	startAt,
 	onClose = () => {},
+	hasEarlier,
+	onLoadEarlier,
 }: {
 	entries: Entry[];
 	leafEntryId: string;
 	active?: boolean;
 	startAt?: string;
 	onClose?: () => void;
+	hasEarlier?: boolean;
+	onLoadEarlier?: () => Promise<void>;
 }) {
 	const ctrl = useRewindMode({
 		threadId: THREAD_ID,
@@ -147,6 +151,8 @@ function Harness({
 		leafEntryId,
 		active,
 		startAt,
+		hasEarlier,
+		onLoadEarlier,
 		onClose,
 	});
 	return (
@@ -267,6 +273,45 @@ describe("RewindMode", () => {
 		// 再按 Esc 才取消 Rewind 模式
 		fireEvent.keyDown(window, { key: "Escape" });
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("尾部窗口（F15-02）：带词过滤时逐页向前补齐，更早的回合也能搜到；空过滤词不翻页", () => {
+		const all = sampleEntries();
+		const tail = all.filter((e) => e.seq >= 3);
+		getThreadStore(THREAD_ID)
+			.getState()
+			.apply([{ type: "entries", msg: { entries: tail, leafEntryId: "a3" } }]);
+		const onLoadEarlier = vi.fn(async () => {});
+		const harness = (entries: Entry[], hasEarlier: boolean) => (
+			<Harness
+				entries={entries}
+				leafEntryId="a3"
+				hasEarlier={hasEarlier}
+				onLoadEarlier={onLoadEarlier}
+			/>
+		);
+		const r = render(harness(tail, true));
+		fireEvent.keyDown(window, { key: "f" });
+		expect(onLoadEarlier).not.toHaveBeenCalled();
+		fireEvent.change(screen.getByTestId("rewind-filter-input"), {
+			target: { value: "第一轮提问" },
+		});
+		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+		// 并入一页（条目变了），窗口前还有更早的：接着补下一页
+		r.rerender(
+			harness(
+				all.filter((e) => e.seq >= 2),
+				true,
+			),
+		);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+		// 补到开头：不再翻页，最早那一轮的提问命中
+		r.rerender(harness(all, false));
+		expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId("harness")).toHaveAttribute(
+			"data-selected-key",
+			"e1",
+		);
 	});
 
 	it("对工具调用按 Enter 发送折叠后的 toolResult id 且不覆盖输入区草稿；对最后一条非用户消息提示已在该位置", async () => {

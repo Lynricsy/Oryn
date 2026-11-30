@@ -7,6 +7,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../../api/client";
@@ -874,6 +875,14 @@ describe("助手头像闪烁", () => {
 	});
 });
 
+/** 测试桩：每次提交在 layout effect 里执行 `run`（同一提交里先于后面兄弟组件的 layout effect）。 */
+function OnCommit({ run }: { run?: () => void }) {
+	useLayoutEffect(() => {
+		run?.();
+	}, [run]);
+	return null;
+}
+
 describe("贴底跟随", () => {
 	const u = { input: 1, output: 1, cacheRead: 0, cost: 0 };
 	const base: TranscriptItem[] = [
@@ -989,7 +998,11 @@ describe("贴底跟随", () => {
 		expect(jump()).not.toBeNull();
 	});
 
-	it("加载更早的消息（M19）：按钮触发回调，条目从上方并入后距底距离不变", async () => {
+	/**
+	 * 尾部窗口（seq ≤ 10 尚未加载）的转录，内容高 2000px。浏览器里并入的行在提交阶段才挂进 DOM：渲染时读到的还是
+	 * 并入前的内容高度。`tree` 的第三个参数是并入后的高度：放在转录之前的 `OnCommit` 在 layout effect 里（先于转录的）改模型。
+	 */
+	function mountEarlier() {
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
 			4000,
 		);
@@ -1005,31 +1018,54 @@ describe("贴底跟随", () => {
 		const later = base.map((it) =>
 			it.kind === "message" ? msg(it.seq + 10, it.message) : it,
 		);
-		let resolveLoad = () => {};
+		const load = { resolve: () => {} };
 		const onLoadEarlier = vi.fn(
 			() =>
 				new Promise<void>((r) => {
-					resolveLoad = r;
+					load.resolve = r;
 				}),
 		);
-		const tree = (list: TranscriptItem[], hasEarlier: boolean) => (
+		let model: { height: number; top: number } | undefined;
+		const tree = (
+			list: TranscriptItem[],
+			windowStart: number,
+			height?: number,
+		) => (
 			<QueryClientProvider client={client}>
 				<TranscriptContext.Provider value={ctx}>
+					<OnCommit
+						run={
+							height === undefined
+								? undefined
+								: () => {
+										if (model) model.height = height;
+									}
+						}
+					/>
 					<Transcript
 						items={list}
-						hasEarlier={hasEarlier}
+						windowStart={windowStart}
 						onLoadEarlier={onLoadEarlier}
 					/>
 				</TranscriptContext.Provider>
 			</QueryClientProvider>
 		);
-		const r = render(tree(later, true));
+		const r = render(tree(later, 10));
 		const el = screen.getByTestId("transcript");
-		const m = scrollModel(el);
-		// 读者往上翻到顶部附近
+		model = scrollModel(el);
+		model.height = 2000;
+		/** 更早的 4 条并入（窗口起点前移到 0），内容长高 800px */
+		const merge = () => r.rerender(tree([...base, ...later], 0, 2800));
+		return { el, m: model, load, onLoadEarlier, merge };
+	}
+
+	it("加载更早的消息（M19）：按钮触发回调，条目从上方并入后距底距离不变", async () => {
+		const { el, m, load, onLoadEarlier, merge } = mountEarlier();
+		// 读者往上翻（离顶部还有一屏多，不自动翻页）
 		fireEvent.wheel(el, { deltaY: -120 });
-		m.top = 120;
+		m.top = 600;
 		fireEvent.scroll(el);
+		expect(onLoadEarlier).not.toHaveBeenCalled();
 		const btn = screen.getByRole("button", { name: "加载更早的消息" });
 		fireEvent.click(btn);
 		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
@@ -1040,12 +1076,37 @@ describe("贴底跟随", () => {
 				}) as HTMLButtonElement
 			).disabled,
 		).toBe(true);
-		// 更早的 4 条并入：内容长高 800px，距底距离（1000 - 120）保持
-		m.height = 1800;
-		r.rerender(tree([...base, ...later], false));
-		expect(m.top).toBe(920);
-		await act(async () => resolveLoad());
+		// 距底距离（2000 - 600）保持
+		merge();
+		expect(m.top).toBe(1400);
+		await act(async () => load.resolve());
 		expect(screen.queryByRole("button", { name: "加载更早的消息" })).toBeNull();
+	});
+
+	it("往上翻到离顶部不到一屏（F15-02）：不用点按钮就加载更早的一页，并入后阅读位置不动", async () => {
+		const { el, m, load, onLoadEarlier, merge } = mountEarlier();
+		// 非用户滚动（程序写 scrollTop、测高补偿）到顶部附近不触发
+		m.top = 300;
+		fireEvent.scroll(el);
+		expect(onLoadEarlier).not.toHaveBeenCalled();
+		fireEvent.wheel(el, { deltaY: -120 });
+		m.top = 600;
+		fireEvent.scroll(el);
+		expect(onLoadEarlier).not.toHaveBeenCalled();
+		// 继续往上翻进顶部那一屏（视口 500px）
+		fireEvent.wheel(el, { deltaY: -120 });
+		m.top = 300;
+		fireEvent.scroll(el);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+		// 在途时继续翻不重复请求
+		fireEvent.wheel(el, { deltaY: -120 });
+		m.top = 200;
+		fireEvent.scroll(el);
+		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+		// 页到达时读者停在 200：距底 1800 保持
+		merge();
+		expect(m.top).toBe(1000);
+		await act(async () => load.resolve());
 	});
 });
 
@@ -1183,7 +1244,7 @@ describe("行测高不逐行强制布局", () => {
 			tree: (
 				list: TranscriptItem[],
 				extra: {
-					hasEarlier?: boolean;
+					windowStart?: number;
 					onLoadEarlier?: () => Promise<void>;
 				} = {},
 			) => (
@@ -1200,7 +1261,7 @@ describe("行测高不逐行强制布局", () => {
 			(r) => r.dataset.entryId,
 		);
 
-	it("打开线程（F15-02）：首轮条目到达时挂上的一屏行一并测高，只强制布局常数次，并直接挂底部的行", () => {
+	it("打开线程（F15-02）：首轮条目到达时只挂视口内的行（一并测高、强制布局常数次、直接挂底部），overscan 行下一帧再挂", async () => {
 		const { model, tree } = setup();
 		// 线程页先挂上空转录，补发的条目随后整批到达
 		const r = render(tree([]));
@@ -1208,13 +1269,27 @@ describe("行测高不逐行强制布局", () => {
 		model.forced = 0;
 		r.rerender(tree(range(1, 200)));
 		const rows = rowsInDom(el);
-		expect(rows.length).toBeGreaterThan(5);
-		// 修复前：每测一行就写一次 top 与总高，下一行读高、补偿滚动读滚动上限、贴底读 scrollHeight 都要强制布局，
-		// 随行数增长（17 次）。修复后与行数无关：两次提交（条目到达、测高后范围变化）合计 5 次
+		// 视口 600px、行高 150：首轮只挂视口里的四五行，视口上方的 overscan 行不在这一帧（之前一起挂，共 11 行）
+		expect(rows.length).toBeGreaterThanOrEqual(4);
+		expect(rows.length).toBeLessThanOrEqual(5);
+		// 之前每测一行就写一次 top 与总高，下一行读高、补偿滚动读滚动上限、贴底读 scrollHeight 都要强制布局，
+		// 随行数增长（17 次）。现在与行数无关：两次提交（条目到达、测高后范围变化）合计不超过 5 次
 		expect(model.forced).toBeLessThanOrEqual(5);
 		// 贴底：一开始就挂最后一屏，不先挂开头几行再换
 		expect(rows).toContain("E200");
 		expect(rows).not.toContain("E1");
+		const fromBottom = el.scrollHeight - el.scrollTop;
+		// 下一帧另起一个任务挂上 overscan 行；仍贴着底部，可见的行不动
+		await act(
+			() =>
+				new Promise<void>((res) =>
+					requestAnimationFrame(() => setTimeout(res, 0)),
+				),
+		);
+		const after = rowsInDom(el);
+		expect(after.length).toBeGreaterThan(rows.length + 3);
+		expect(after).toContain("E200");
+		expect(el.scrollHeight - el.scrollTop).toBe(fromBottom);
 	});
 
 	it("加载更早的消息（F15-03）：并入一页后按恢复的阅读位置取行，不挂新并入的最早几行，也不逐行强制布局", async () => {
@@ -1227,7 +1302,7 @@ describe("行测高不逐行强制布局", () => {
 				}),
 		);
 		const later = range(501, 560);
-		const r = render(tree(later, { hasEarlier: true, onLoadEarlier }));
+		const r = render(tree(later, { windowStart: 500, onLoadEarlier }));
 		const el = screen.getByTestId("transcript");
 		// 读者往上翻到顶部，滚动停下
 		fireEvent.wheel(el, { deltaY: -120 });
@@ -1380,14 +1455,17 @@ describe("定位条目", () => {
 			client.setQueryData(qk.agentIdentity, {});
 			client.setQueryData(qk.userIdentity, {});
 			client.setQueryData(qk.gitIdentity, {});
-			const tree = (items: TranscriptItem[]) => (
+			const tree = (
+				items: TranscriptItem[],
+				windowStart = opts.windowStart,
+			) => (
 				<QueryClientProvider client={client}>
 					<MemoryRouter>
 						<TranscriptContext.Provider value={ctx}>
 							<Transcript
 								items={items}
 								mainline
-								hasEarlier={(opts.windowStart ?? 0) > 0}
+								windowStart={windowStart}
 								onLoadEarlier={opts.onLoadEarlier}
 							/>
 						</TranscriptContext.Provider>
@@ -1478,6 +1556,48 @@ describe("定位条目", () => {
 			expect(
 				await revealWhenReady(ctx.threadId, { entryId: "E99", seq: 99 }, 300),
 			).toBe(false);
+		});
+
+		it("命中早于窗口好几页（F15-02）：逐页补齐再定位，每并入一页时限重新计起", async () => {
+			const first = [
+				say(1, "user", "最早的问题"),
+				say(2, "assistant", "最早的回复 quokka"),
+			];
+			const middle = [
+				say(3, "user", "中间的问题"),
+				say(4, "assistant", "中间"),
+			];
+			const later = [say(11, "user", "最近的问题"), say(12, "assistant", "好")];
+			// 每页 200ms 才到；时限 250ms 只够等一页
+			const pages = [
+				{ items: [...middle, ...later], windowStart: 2 },
+				{ items: [...first, ...middle, ...later], windowStart: 0 },
+			];
+			let rerender = (_: TranscriptItem[], __: number) => {};
+			const onLoadEarlier = vi.fn(async () => {
+				await new Promise((res) => setTimeout(res, 200));
+				const page = pages[onLoadEarlier.mock.calls.length - 1];
+				if (!page) return;
+				getThreadStore(ctx.threadId).setState({
+					entries: entriesOf(page.items),
+					windowStart: page.windowStart,
+				});
+				rerender(page.items, page.windowStart);
+			});
+			const r = mount(later, { windowStart: 10, onLoadEarlier });
+			rerender = (items, windowStart) => r.rerender(r.tree(items, windowStart));
+			const found = await revealWhenReady(
+				ctx.threadId,
+				{ entryId: "E2", seq: 2 },
+				250,
+			);
+			expect(found).toBe(true);
+			expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+			await waitFor(() =>
+				expect(
+					r.container.querySelector('[data-entry-id="E2"] > div')?.className,
+				).toContain("outline-warn"),
+			);
 		});
 	});
 });

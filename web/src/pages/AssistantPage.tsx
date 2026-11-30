@@ -6,7 +6,7 @@
  * 已有对话仍可只读浏览（输入区禁用，托盘里同样提示）。
  * 主线（M19）：页头标题是助手的名字，菜单只有「新对话」，另有「备忘」（1500 字，助手每段开头都会读到）、「提醒」
  * （主线上的多条线程内定时）与「跟进」（M26，后台研究的话题，`FollowUpsDialog`）三个按钮；订阅只收最近
- * {@link MAIN_TAIL} 条，转录顶部逐页加载更早的，转录用主线模式。
+ * {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，转录用主线模式。
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -51,7 +51,7 @@ import {
 } from "../lib/assistant-conversations";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
-import { useIndex } from "../state/stores";
+import { TAIL_ENTRIES, useIndex } from "../state/stores";
 import { uiStore, useSidebarToggleShown } from "../state/ui";
 import { type ScreenHeaderLayout, ThreadScreen } from "./ThreadPage";
 
@@ -73,9 +73,6 @@ function Unavailable({ reason }: { reason?: string }): ReactNode {
 		</Callout>
 	);
 }
-
-/** 主线订阅的尾部窗口：从头补发时只收最近这么多条。 */
-const MAIN_TAIL = 600;
 
 /** 主线的备忘：整段改写，带字数（上限同服务端）；超长时提示压缩、不能保存。 */
 function NotesDialog({ onClose }: { onClose: () => void }): ReactNode {
@@ -459,7 +456,7 @@ export function AssistantPage(): ReactNode {
 				variant="coordinator"
 				disabled={unavailable}
 				mainline={main}
-				tail={main ? MAIN_TAIL : undefined}
+				tail={main ? TAIL_ENTRIES : undefined}
 				deferSubscribe={!identified}
 				dockNotice={
 					unavailable ? (

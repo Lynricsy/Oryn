@@ -16,8 +16,8 @@ export type FindingSource =
 	| {
 			kind: "thread";
 			threadId: string;
-			/** 定位到所在消息；找不到返回 false */
-			onLocate: (f: ShareFinding) => boolean;
+			/** 定位到所在消息；找不到返回 false（早于已加载窗口的要先补页，异步给出结果） */
+			onLocate: (f: ShareFinding) => boolean | Promise<boolean>;
 	  }
 	| { kind: "files" };
 
@@ -107,7 +107,11 @@ function FindingRow({
 						variant="ghost"
 						icon="locate"
 						title={t("share.findings.locateTitle")}
-						onClick={() => setMissing(!thread.onLocate(f))}
+						onClick={() => {
+							const found = thread.onLocate(f);
+							if (typeof found === "boolean") setMissing(!found);
+							else void found.then((ok) => setMissing(!ok));
+						}}
 					>
 						{t("share.findings.locate")}
 					</Button>

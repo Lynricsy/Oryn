@@ -43,6 +43,7 @@ import {
 	getThreadStore,
 	indexStore,
 	resetThreadStores,
+	TAIL_ENTRIES,
 	type ThreadMessage,
 } from "../state/stores";
 import { activeBranch } from "../state/transcript";
@@ -67,12 +68,23 @@ vi.mock("../components/transcript/Transcript", () => ({
 	Transcript: ({
 		insetTop,
 		onReadDirection,
+		windowStart,
+		onLoadEarlier,
 	}: {
 		insetTop: number;
 		onReadDirection?: (dir: "back" | "forward") => void;
+		windowStart?: number;
+		onLoadEarlier?: () => Promise<void>;
 	}) => {
 		reportRead = onReadDirection;
-		return <div data-testid="transcript" data-inset-top={insetTop} />;
+		return (
+			<div
+				data-testid="transcript"
+				data-inset-top={insetTop}
+				data-window-start={windowStart}
+				data-load-earlier={String(Boolean(onLoadEarlier))}
+			/>
+		);
 	},
 }));
 vi.mock("../components/transcript/WorkingFooter", () => ({
@@ -642,5 +654,17 @@ describe("ThreadScreen 尾部订阅：活动叶落在窗口之前（M19）", () 
 			expect(getThreadStore(TID).getState().windowStart).toBe(0),
 		);
 		expect(pageRequests()).toBe(2);
+	});
+});
+
+describe("ThreadPage 打开普通线程：尾部订阅（F15-02）", () => {
+	it("和助手主线一样只订阅最近 TAIL_ENTRIES 条，转录拿到窗口起点与向前翻页", () => {
+		const subscribe = vi.spyOn(realtime, "subscribe");
+		getThreadStore(ID).getState().patchLocal({ windowStart: 4400 });
+		renderPage(1440);
+		expect(subscribe).toHaveBeenCalledWith(ID, { tail: TAIL_ENTRIES });
+		const transcript = screen.getByTestId("transcript");
+		expect(transcript).toHaveAttribute("data-window-start", "4400");
+		expect(transcript).toHaveAttribute("data-load-earlier", "true");
 	});
 });

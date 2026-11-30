@@ -2271,7 +2271,7 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 - `sub.tail`（可选整数，越界夹到 50–2000）：只在服务端实际从 seq 0 补发时生效（`afterSeq` 为 0，或因 `transcriptRev` 不一致改为全量重放）。这时补发窗口的起点是最后 `tail` 条里最小的 seq 减一，不足 `tail` 条时不开窗。带着有效 `afterSeq` 续传时忽略它。
 - `thread.snapshot.windowStart`（可选）：开窗时给出窗口起点，服务端只补发 `seq > windowStart` 的条目；省略或 0 表示没有开窗。
 - `GET /threads/{id}/entries?before=<seq>&limit=`：返回 `seq < before` 的最近至多 `limit` 条（1–500，默认 200），按 seq 升序；`hasMore` 表示还有更早的。`before` 与 `after` 同时给出时回 400。
-- Web：`realtime.subscribe(threadId, {tail})`；线程状态 `windowStart` 来自快照，`loadEarlierEntries` 以 `before = windowStart + 1` 每次取 500 条，并入后把 `windowStart` 前移到页内最小 seq 减一，翻到头时置 0。续传游标 `lastSeq` 不受翻页影响。只有主线页面带 `tail: 600`。
+- Web：`realtime.subscribe(threadId, {tail})`；线程状态 `windowStart` 来自快照，`loadEarlierEntries` 以 `before = windowStart + 1` 每次取 500 条，并入后把 `windowStart` 前移到页内最小 seq 减一，翻到头时置 0。续传游标 `lastSeq` 不受翻页影响。线程页（`/t/<id>`）与助手主线都带 `tail: 600`；转录往上翻到离顶部不到一屏时自动取下一页，定位到窗口之前的条目时先逐页补齐。
 
 ### 模型
 

@@ -20,6 +20,7 @@ import {
 } from "vitest";
 import type { ShareScan, ThreadShare } from "../../api/share-queries";
 import i18n from "../../i18n";
+import { getThreadStore } from "../../state/stores";
 import { registerRevealer } from "../transcript/reveal";
 import { ShareDialog } from "./ShareDialog";
 
@@ -267,6 +268,27 @@ describe("ShareDialog", () => {
 		off();
 		expect(seen).toEqual([{ entryId: "e3", seq: 3 }]);
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("命中早于已加载窗口（F15-02 尾部订阅）：「定位」先补页，条目并入后定位并关闭对话框", async () => {
+		const onClose = vi.fn();
+		// 线程页只加载了 seq > 5 的条目
+		getThreadStore(TID).setState({ windowStart: 5 });
+		setup({ findings: true, onClose });
+		fireEvent.click(createButton());
+		const locate = await screen.findByRole("button", {
+			name: T("share.findings.locate"),
+		});
+		// 转录的定位函数：前两次还没并入（它每次驱动向前翻页），第三次找到
+		let tries = 0;
+		const off = registerRevealer(TID, () => ++tries >= 3);
+		fireEvent.click(locate);
+		expect(screen.queryByText(T("share.findings.notShown"))).toBeNull();
+		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+		expect(tries).toBe(3);
+		expect(screen.queryByText(T("share.findings.notShown"))).toBeNull();
+		off();
+		getThreadStore(TID).setState({ windowStart: 0 });
 	});
 
 	it("标题与附件名的命中（seq 都是 0）：各自成行、写成「标题」/「附件 <名>」，没有「定位」", async () => {

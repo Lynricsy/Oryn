@@ -79,9 +79,10 @@ const RETRY_LIMIT_MS = 10_000;
 let cancelPending: (() => void) | undefined;
 
 /**
- * 跳到线程后再定位（命令面板的对话内容命中）：转录挂载、条目经 WS 到齐之前，定位函数还没登记或找不到目标，
- * 每 120ms 重试一次，直到找到或超过时限（条目不在活动分支上时永远找不到，到时限放弃）。
- * 目标早于尾部窗口时，定位函数每次重试驱动向前翻页，直到条目并入。结果：是否定位到（被新请求取代为 false）。
+ * 跳到线程后再定位（命令面板的对话内容命中、分享前密钥扫描命中的「定位」）：转录挂载、条目经 WS 到齐之前，
+ * 定位函数还没登记或找不到目标，每 120ms 重试一次，直到找到或超过时限（条目不在活动分支上时永远找不到，到时限放弃）。
+ * 目标早于尾部窗口时，定位函数每次重试驱动向前翻页，直到条目并入；每并入一页（窗口起点前移）时限重新计起，
+ * 长线程逐页补齐不会半途超时。结果：是否定位到（被新请求取代为 false）。
  */
 export function revealWhenReady(
 	threadId: string,
@@ -89,7 +90,8 @@ export function revealWhenReady(
 	limitMs = RETRY_LIMIT_MS,
 ): Promise<boolean> {
 	cancelPending?.();
-	const deadline = Date.now() + limitMs;
+	let deadline = Date.now() + limitMs;
+	let windowStart = peekThreadStore(threadId)?.getState().windowStart;
 	return new Promise((resolve) => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const finish = (found: boolean) => {
@@ -99,8 +101,13 @@ export function revealWhenReady(
 		};
 		const cancel = () => finish(false);
 		const attempt = () => {
-			if (revealEntry(threadId, target)) finish(true);
-			else if (Date.now() >= deadline) finish(false);
+			if (revealEntry(threadId, target)) return finish(true);
+			const now = peekThreadStore(threadId)?.getState().windowStart;
+			if (now !== windowStart) {
+				windowStart = now;
+				deadline = Date.now() + limitMs;
+			}
+			if (Date.now() >= deadline) finish(false);
 			else timer = setTimeout(attempt, RETRY_MS);
 		};
 		cancelPending = cancel;
