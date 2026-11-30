@@ -858,16 +858,25 @@ export class MockGitHub {
 		if (pr && (m === "PUT" || m === "DELETE")) {
 			const t = this.deps.threads.get(pr[1] ?? "");
 			const n = Number(pr[2]);
-			if (!t?.pulls?.some((x) => x.number === n))
+			const repo = url.searchParams.get("repo")?.toLowerCase();
+			const hits = (t?.pulls ?? []).filter(
+				(x) =>
+					x.number === n &&
+					(repo === undefined || x.repo.toLowerCase() === repo),
+			);
+			if (!t?.pulls || hits.length === 0)
 				return error(404, "not_found", "pull request not linked");
+			if (hits.length > 1)
+				return error(409, "conflict", "pass repo to pick one");
+			const hit = hits[0];
 			let pulls: Schemas["ThreadPull"][];
 			if (m === "PUT") {
 				const b = (await body()) as Json;
 				if (typeof b.listening !== "boolean")
 					return error(400, "invalid_request", "listening 必须是布尔值");
 				const listening = b.listening;
-				pulls = t.pulls.map((x) => (x.number === n ? { ...x, listening } : x));
-			} else pulls = t.pulls.filter((x) => x.number !== n);
+				pulls = t.pulls.map((x) => (x === hit ? { ...x, listening } : x));
+			} else pulls = t.pulls.filter((x) => x !== hit);
 			const { pulls: _old, ...rest } = t;
 			const next: Thread = pulls.length > 0 ? { ...rest, pulls } : rest;
 			this.deps.upsertThread(next);

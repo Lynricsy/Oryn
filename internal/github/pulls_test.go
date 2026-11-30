@@ -254,24 +254,24 @@ func TestSetPullListeningAndUnlink(t *testing.T) {
 	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_pulls SET ci_rounds = 3 WHERE thread_id = ?`, th)
 	require.NoError(t, err)
 
-	require.NoError(t, e.s.SetPullListening(e.ctx, th, 12, false))
+	require.NoError(t, e.s.SetPullListening(e.ctx, th, "", 12, false))
 	rows, err := e.st.Q.ListThreadPulls(e.ctx, th)
 	require.NoError(t, err)
 	assert.False(t, rows[0].Listening)
-	require.NoError(t, e.s.SetPullListening(e.ctx, th, 12, true))
+	require.NoError(t, e.s.SetPullListening(e.ctx, th, "", 12, true))
 	target, err := e.st.Q.PullTargetThread(e.ctx, db.PullTargetThreadParams{RepoID: 42, Number: 12})
 	require.NoError(t, err)
 	assert.True(t, target.Listening)
 	assert.Zero(t, target.CiRounds, "恢复时 CI 轮数清零")
 	assert.Contains(t, e.th.published, th)
 
-	assert.Equal(t, "not_found", e.s.SetPullListening(e.ctx, th, 99, true).(*Error).Code)
-	require.NoError(t, e.s.UnlinkPull(e.ctx, th, 12))
+	assert.Equal(t, "not_found", e.s.SetPullListening(e.ctx, th, "", 99, true).(*Error).Code)
+	require.NoError(t, e.s.UnlinkPull(e.ctx, th, "", 12))
 	assert.Empty(t, e.links(th))
-	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, th, 12).(*Error).Code)
-	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, "thr_missing", 12).(*Error).Code)
+	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, th, "", 12).(*Error).Code)
+	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, "thr_missing", "", 12).(*Error).Code)
 	plain := e.workThread(e.project(""))
-	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, plain, 12).(*Error).Code)
+	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, plain, "", 12).(*Error).Code)
 }
 
 // 出站代理关联的上游 PR（GH1-03）：编号在线程的关联里只有一条时，暂停 / 恢复 / 取消关联按这条关联的仓库定位，
@@ -285,13 +285,13 @@ func TestSetPullListeningCrossRepo(t *testing.T) {
 			require.Equal(t, int64(42), rows[0].RepoID)
 			return rows[0].Listening
 		}
-		require.NoError(t, e.s.SetPullListening(e.ctx, thr, 12, false), "暂停上游 PR")
+		require.NoError(t, e.s.SetPullListening(e.ctx, thr, "", 12, false), "暂停上游 PR")
 		assert.False(t, listening())
-		require.NoError(t, e.s.SetPullListening(e.ctx, thr, 12, true), "恢复上游 PR")
+		require.NoError(t, e.s.SetPullListening(e.ctx, thr, "", 12, true), "恢复上游 PR")
 		assert.True(t, listening())
-		require.NoError(t, e.s.UnlinkPull(e.ctx, thr, 12), "取消关联上游 PR")
+		require.NoError(t, e.s.UnlinkPull(e.ctx, thr, "", 12), "取消关联上游 PR")
 		assert.Empty(t, e.links(thr))
-		assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, thr, 12).(*Error).Code)
+		assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, thr, "", 12).(*Error).Code)
 	}
 
 	t.Run("只有上游有这个编号", func(t *testing.T) {
@@ -309,6 +309,47 @@ func TestSetPullListeningCrossRepo(t *testing.T) {
 		require.Equal(t, []int64{12}, e.links(bare))
 		check(t, e.testEnv, bare)
 	})
+}
+
+// GH1-03：同一线程同时关联项目仓库（fork，acme/widgets 42）的 #12 与出站代理关联的上游（upstream/widgets 77）#12。
+// 带 repo 时各自只改到自己那条（不区分大小写）；不带 repo → conflict；repo 不在该编号的关联里 → not_found。
+func TestSetPullListeningSameNumberRepos(t *testing.T) {
+	e := newEnv(t)
+	th := e.workThread(e.boundProject())
+	e.linkPull(th, 12)
+	require.NoError(t, e.st.Q.UpsertGithubPull(e.ctx, db.UpsertGithubPullParams{
+		RepoID: 77, Number: 12, RepoFullName: "upstream/widgets", Title: "Upstream fix", State: "open",
+		HeadRef: "fix", HeadSha: "def", BaseRef: "main", AuthorLogin: "owner", HtmlUrl: "https://github.com/upstream/widgets/pull/12", UpdatedAt: 1,
+	}))
+	_, err := e.st.Q.LinkThreadPullViaEgress(e.ctx, db.LinkThreadPullViaEgressParams{ThreadID: th, RepoID: 77, Number: 12, LinkedAt: 1})
+	require.NoError(t, err)
+	listening := func() map[int64]bool {
+		rows, err := e.st.Q.ListThreadPulls(e.ctx, th)
+		require.NoError(t, err)
+		out := map[int64]bool{}
+		for _, r := range rows {
+			out[r.RepoID] = r.Listening
+		}
+		return out
+	}
+
+	require.NoError(t, e.s.SetPullListening(e.ctx, th, "upstream/widgets", 12, false))
+	assert.Equal(t, map[int64]bool{42: true, 77: false}, listening(), "只暂停上游 #12")
+	require.NoError(t, e.s.SetPullListening(e.ctx, th, "Acme/Widgets", 12, false))
+	assert.Equal(t, map[int64]bool{42: false, 77: false}, listening())
+	require.NoError(t, e.s.SetPullListening(e.ctx, th, "upstream/widgets", 12, true))
+	assert.Equal(t, map[int64]bool{42: false, 77: true}, listening(), "只恢复上游 #12")
+
+	assert.Equal(t, "conflict", e.s.SetPullListening(e.ctx, th, "", 12, true).(*Error).Code)
+	assert.Equal(t, "conflict", e.s.UnlinkPull(e.ctx, th, "", 12).(*Error).Code)
+	assert.Equal(t, "not_found", e.s.SetPullListening(e.ctx, th, "other/widgets", 12, true).(*Error).Code)
+	assert.Equal(t, "not_found", e.s.UnlinkPull(e.ctx, th, "upstream/widgets", 99).(*Error).Code)
+	assert.Equal(t, map[int64]bool{42: false, 77: true}, listening(), "失败的请求不改动关联")
+
+	require.NoError(t, e.s.UnlinkPull(e.ctx, th, "acme/widgets", 12))
+	assert.Equal(t, map[int64]bool{77: true}, listening(), "只取消项目仓库 #12 的关联")
+	require.NoError(t, e.s.SetPullListening(e.ctx, th, "", 12, false), "只剩一条时不带 repo 仍可用")
+	assert.Equal(t, map[int64]bool{77: false}, listening())
 }
 
 // M15 3.2：出站代理创建的跨仓库 PR 被关联（GraphQL createPullRequest 与 REST POST …/pulls 两种形态），并登记对象级 watch。

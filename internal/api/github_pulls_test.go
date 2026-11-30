@@ -82,4 +82,40 @@ func TestThreadPullAPI(t *testing.T) {
 
 	code, _ = e.do("DELETE", "/api/v1/threads/"+th+"/github/pulls/12", nil)
 	assert.Equal(t, http.StatusNotFound, code)
+
+	// GH1-03：项目仓库与上游同号 #7 都关联在本线程：`repo` 指明哪一条，省略 → 409 conflict。
+	for _, p := range []struct {
+		repo int64
+		name string
+	}{{42, "acme/widgets"}, {77, "upstream/widgets"}} {
+		require.NoError(t, st.Q.UpsertGithubPull(ctx, db.UpsertGithubPullParams{
+			RepoID: p.repo, Number: 7, RepoFullName: p.name, Title: "Same number", State: "open",
+			HeadRef: "fix", HeadSha: "abc", BaseRef: "main", AuthorLogin: "alice", HtmlUrl: "https://github.com/" + p.name + "/pull/7", UpdatedAt: 1,
+		}))
+		_, err = st.Q.LinkThreadPull(ctx, db.LinkThreadPullParams{ThreadID: th, RepoID: p.repo, Number: 7, LinkedAt: 1})
+		require.NoError(t, err)
+	}
+	code, body = e.do("PUT", "/api/v1/threads/"+th+"/github/pulls/7", map[string]any{"listening": false})
+	require.Equal(t, http.StatusConflict, code, string(body))
+	assert.Contains(t, string(body), `"code":"conflict"`)
+	code, body = e.do("DELETE", "/api/v1/threads/"+th+"/github/pulls/7", nil)
+	require.Equal(t, http.StatusConflict, code, string(body))
+
+	code, body = e.do("PUT", "/api/v1/threads/"+th+"/github/pulls/7?repo=upstream%2Fwidgets", map[string]any{"listening": false})
+	require.Equal(t, http.StatusOK, code, string(body))
+	got = apigen.Thread{}
+	require.NoError(t, json.Unmarshal(body, &got))
+	require.Len(t, got.Pulls, 2)
+	for _, p := range got.Pulls {
+		assert.Equal(t, p.Repo != "upstream/widgets", p.Listening, p.Repo)
+	}
+	code, body = e.do("PUT", "/api/v1/threads/"+th+"/github/pulls/7?repo=other%2Fwidgets", map[string]any{"listening": false})
+	assert.Equal(t, http.StatusNotFound, code, string(body))
+
+	code, body = e.do("DELETE", "/api/v1/threads/"+th+"/github/pulls/7?repo=acme%2Fwidgets", nil)
+	require.Equal(t, http.StatusOK, code, string(body))
+	got = apigen.Thread{}
+	require.NoError(t, json.Unmarshal(body, &got))
+	require.Len(t, got.Pulls, 1)
+	assert.Equal(t, "upstream/widgets", got.Pulls[0].Repo)
 }

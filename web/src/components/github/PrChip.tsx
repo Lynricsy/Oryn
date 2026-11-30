@@ -88,15 +88,13 @@ export function PrChip({
 							? t("thread.pr.pause")
 							: t("thread.pr.resume"),
 						onSelect: () =>
-							run(
-								setThreadPullListening(threadId, pull.number, !pull.listening),
-							),
+							run(setThreadPullListening(threadId, pull, !pull.listening)),
 					},
 					{
 						key: "unlink",
 						icon: "close",
 						label: t("thread.pr.unlink"),
-						onSelect: () => run(unlinkThreadPull(threadId, pull.number)),
+						onSelect: () => run(unlinkThreadPull(threadId, pull)),
 					},
 				]}
 				trigger={(p) => (

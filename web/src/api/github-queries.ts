@@ -302,25 +302,37 @@ export function useDeleteGitHubTrigger(projectId: string) {
 	});
 }
 
-/** 暂停 / 恢复某个关联 PR 的事件回流（M14）；线程随 `index.patch` 更新，不需要失效查询。 */
+/**
+ * 暂停 / 恢复某个关联 PR 的事件回流（M14）；线程随 `index.patch` 更新，不需要失效查询。
+ * 带上 `repo`（`ThreadPull.repo`）：线程可能同时关联不同仓库的同号 PR。
+ */
 export function setThreadPullListening(
 	threadId: string,
-	number: number,
+	pull: Pick<Schemas["ThreadPull"], "repo" | "number">,
 	listening: boolean,
 ) {
 	return unwrap(
 		api.PUT("/api/v1/threads/{id}/github/pulls/{number}", {
-			params: { path: { id: threadId, number } },
+			params: {
+				path: { id: threadId, number: pull.number },
+				query: { repo: pull.repo },
+			},
 			body: { listening },
 		}),
 	);
 }
 
-/** 取消线程与 PR 的关联（服务端留墓碑，不会自动重连）。 */
-export function unlinkThreadPull(threadId: string, number: number) {
+/** 取消线程与 PR 的关联（服务端留墓碑，不会自动重连）；`repo` 同上。 */
+export function unlinkThreadPull(
+	threadId: string,
+	pull: Pick<Schemas["ThreadPull"], "repo" | "number">,
+) {
 	return unwrap(
 		api.DELETE("/api/v1/threads/{id}/github/pulls/{number}", {
-			params: { path: { id: threadId, number } },
+			params: {
+				path: { id: threadId, number: pull.number },
+				query: { repo: pull.repo },
+			},
 		}),
 	);
 }

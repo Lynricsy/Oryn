@@ -520,22 +520,34 @@ func (s *Service) threadRepoID(ctx context.Context, threadID string) (int64, err
 	return *prj.GithubRepoID, nil
 }
 
-// linkedPullRepoID 取线程关联里编号为 number 的 PR 所在仓库 id：管理接口只按编号寻址。线程未取消的关联里该编号只有
-// 一条时用它（含出站代理关联的跨仓库 PR、无项目线程）；没有或有多条（不同仓库同号）时退回线程项目的仓库。
-func (s *Service) linkedPullRepoID(ctx context.Context, threadID string, number int64) (int64, error) {
-	repos, err := s.st.Q.ListThreadPullReposByNumber(ctx, db.ListThreadPullReposByNumberParams{ThreadID: threadID, Number: number})
+// linkedPullRepoID 取线程未取消的关联里编号为 number 的 PR 所在仓库 id。repo 为 `owner/repo`（不区分大小写）：给了就只认
+// 该仓库的那条关联，没有 → not_found；为空时该编号只有一条关联就用它（含出站代理关联的跨仓库 PR、无项目线程），
+// 有多条（不同仓库同号）→ conflict，没有 → 退回线程项目的仓库。
+func (s *Service) linkedPullRepoID(ctx context.Context, threadID, repo string, number int64) (int64, error) {
+	links, err := s.st.Q.ListThreadPullLinksByNumber(ctx, db.ListThreadPullLinksByNumberParams{ThreadID: threadID, Number: number})
 	if err != nil {
 		return 0, err
 	}
-	if len(repos) == 1 {
-		return repos[0], nil
+	if repo != "" {
+		for _, l := range links {
+			if l.RepoFullName != nil && strings.EqualFold(*l.RepoFullName, repo) {
+				return l.RepoID, nil
+			}
+		}
+		return 0, errf("not_found", "pull request is not linked to this thread")
 	}
-	return s.threadRepoID(ctx, threadID)
+	switch len(links) {
+	case 0:
+		return s.threadRepoID(ctx, threadID)
+	case 1:
+		return links[0].RepoID, nil
+	}
+	return 0, errf("conflict", fmt.Sprintf("%d linked pull requests are numbered #%d; pass repo to pick one", len(links), number))
 }
 
-// SetPullListening 暂停或恢复线程关联 PR 的事件回流；恢复时 CI 回流轮数清零。
-func (s *Service) SetPullListening(ctx context.Context, threadID string, number int64, on bool) error {
-	repoID, err := s.linkedPullRepoID(ctx, threadID, number)
+// SetPullListening 暂停或恢复线程关联 PR 的事件回流；恢复时 CI 回流轮数清零。repo 见 linkedPullRepoID。
+func (s *Service) SetPullListening(ctx context.Context, threadID, repo string, number int64, on bool) error {
+	repoID, err := s.linkedPullRepoID(ctx, threadID, repo, number)
 	if err != nil {
 		return err
 	}
@@ -550,9 +562,9 @@ func (s *Service) SetPullListening(ctx context.Context, threadID string, number 
 	return nil
 }
 
-// UnlinkPull 取消线程与 PR 的关联（留下墓碑，阻止自动重连）。
-func (s *Service) UnlinkPull(ctx context.Context, threadID string, number int64) error {
-	repoID, err := s.linkedPullRepoID(ctx, threadID, number)
+// UnlinkPull 取消线程与 PR 的关联（留下墓碑，阻止自动重连）。repo 见 linkedPullRepoID。
+func (s *Service) UnlinkPull(ctx context.Context, threadID, repo string, number int64) error {
+	repoID, err := s.linkedPullRepoID(ctx, threadID, repo, number)
 	if err != nil {
 		return err
 	}

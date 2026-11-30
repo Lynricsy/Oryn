@@ -52,7 +52,7 @@ describe("PrChip", () => {
 		expect(chip()).toHaveAttribute("data-state", "merged");
 	});
 
-	it("菜单「暂停事件回流」发出 PUT …/pulls/128，body 为 { listening: false }", async () => {
+	it("菜单「暂停事件回流」发出 PUT …/pulls/128?repo=<PR 仓库>，body 为 { listening: false }", async () => {
 		const fetch = vi.fn(
 			async (_req: Request) =>
 				new Response(JSON.stringify({}), {
@@ -69,10 +69,34 @@ describe("PrChip", () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 		const req = fetch.mock.calls[0]?.[0] as Request;
 		expect(req.method).toBe("PUT");
-		expect(new URL(req.url).pathname).toBe(
-			"/api/v1/threads/T-1/github/pulls/128",
-		);
+		const u = new URL(req.url);
+		expect(u.pathname).toBe("/api/v1/threads/T-1/github/pulls/128");
+		expect(u.searchParams.get("repo")).toBe("oryn-demo/webapp");
 		expect(await req.json()).toEqual({ listening: false });
+	});
+
+	it("菜单「取消关联」发出 DELETE …/pulls/128?repo=<PR 仓库>", async () => {
+		const fetch = vi.fn(
+			async (_req: Request) =>
+				new Response(JSON.stringify({}), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+		);
+		vi.stubGlobal("fetch", fetch);
+		render(
+			<PrChip threadId="T-1" pull={{ ...PULL, repo: "upstream/webapp" }} />,
+		);
+		fireEvent.click(screen.getByTestId("pr-chip"));
+		await act(async () => {
+			fireEvent.click(screen.getByRole("menuitem", { name: "取消关联" }));
+		});
+		expect(fetch).toHaveBeenCalledTimes(1);
+		const req = fetch.mock.calls[0]?.[0] as Request;
+		expect(req.method).toBe("DELETE");
+		const u = new URL(req.url);
+		expect(u.pathname).toBe("/api/v1/threads/T-1/github/pulls/128");
+		expect(u.searchParams.get("repo")).toBe("upstream/webapp");
 	});
 
 	it("已暂停时菜单是「恢复事件回流」；「在 GitHub 打开」新标签页打开 PR", () => {

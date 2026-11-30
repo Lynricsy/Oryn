@@ -5762,7 +5762,10 @@ export interface paths {
     };
     "/api/v1/threads/{id}/github/pulls/{number}": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ThreadIdPath"];
@@ -5771,10 +5774,17 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零） */
+        /**
+         * 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
+         * @description 按 `(线程, repo, number)` 定位线程未取消的关联：给了 `repo` 但没有这条关联 → 404 `not_found`。
+         *     不给 `repo` 时：该编号只有一条关联则用它；有多条（不同仓库同号）→ 409 `conflict`；没有 → 按线程项目的仓库定位（找不到 → 404 `not_found`）。
+         */
         put: operations["putThreadPull"];
         post?: never;
-        /** 取消线程与 PR 的关联（之后不会自动重连） */
+        /**
+         * 取消线程与 PR 的关联（之后不会自动重连）
+         * @description 定位规则同 `putThreadPull`（给了 `repo` 但没有这条关联 → 404 `not_found`；不给 `repo` 且同号有多条关联 → 409 `conflict`）。
+         */
         delete: operations["deleteThreadPull"];
         options?: never;
         head?: never;
@@ -14133,6 +14143,8 @@ export interface components {
         GitHubIdentitySlotPath: components["schemas"]["GitHubIdentitySlot"];
         GitHubTriggerIdPath: string;
         GitHubNumberPath: number;
+        /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+        ThreadPullRepoQuery: string;
     };
     requestBodies: never;
     headers: never;
@@ -23174,7 +23186,10 @@ export interface operations {
     };
     putThreadPull: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ThreadIdPath"];
@@ -23202,7 +23217,10 @@ export interface operations {
     };
     deleteThreadPull: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ThreadIdPath"];

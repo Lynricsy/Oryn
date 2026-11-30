@@ -305,8 +305,8 @@ func (s *Server) AttachGitHubRef(w http.ResponseWriter, r *http.Request, id apig
 	WriteJSON(w, http.StatusCreated, attachmentAPI(a))
 }
 
-// PutThreadPull 对应 `PUT /api/v1/threads/{id}/github/pulls/{number}`：暂停或恢复关联 PR 的事件回流。
-func (s *Server) PutThreadPull(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath) {
+// PutThreadPull 对应 `PUT /api/v1/threads/{id}/github/pulls/{number}`：暂停或恢复关联 PR 的事件回流（可选 `repo` 指明仓库）。
+func (s *Server) PutThreadPull(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath, params apigen.PutThreadPullParams) {
 	svc, ok := s.githubSvc(w)
 	if !ok {
 		return
@@ -319,15 +319,15 @@ func (s *Server) PutThreadPull(w http.ResponseWriter, r *http.Request, id apigen
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := svc.SetPullListening(r.Context(), id, int64(number), req.Listening); err != nil {
+	if err := svc.SetPullListening(r.Context(), id, deref(params.Repo), int64(number), req.Listening); err != nil {
 		writeGitHubErr(w, r, err)
 		return
 	}
 	s.writeThread(w, r, th, id)
 }
 
-// DeleteThreadPull 对应 `DELETE /api/v1/threads/{id}/github/pulls/{number}`：取消线程与 PR 的关联。
-func (s *Server) DeleteThreadPull(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath) {
+// DeleteThreadPull 对应 `DELETE /api/v1/threads/{id}/github/pulls/{number}`：取消线程与 PR 的关联（可选 `repo` 指明仓库）。
+func (s *Server) DeleteThreadPull(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath, params apigen.DeleteThreadPullParams) {
 	svc, ok := s.githubSvc(w)
 	if !ok {
 		return
@@ -336,7 +336,7 @@ func (s *Server) DeleteThreadPull(w http.ResponseWriter, r *http.Request, id api
 	if !ok {
 		return
 	}
-	if err := svc.UnlinkPull(r.Context(), id, int64(number)); err != nil {
+	if err := svc.UnlinkPull(r.Context(), id, deref(params.Repo), int64(number)); err != nil {
 		writeGitHubErr(w, r, err)
 		return
 	}

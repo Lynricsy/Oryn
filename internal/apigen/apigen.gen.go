@@ -14744,6 +14744,9 @@ type StatsTzQuery = string
 // Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
 type ThreadIDPath = ThreadID
 
+// ThreadPullRepoQuery defines model for ThreadPullRepoQuery.
+type ThreadPullRepoQuery = string
+
 // ToQuery UTC 毫秒时间戳
 type ToQuery = TimestampMs
 
@@ -15636,6 +15639,18 @@ type ListThreadEntriesParams struct {
 	// Before 只返回 `seq < before` 的条目（M19，向前翻页）
 	Before *int64 `form:"before,omitempty" json:"before,omitempty"`
 	Limit  *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// DeleteThreadPullParams defines parameters for DeleteThreadPull.
+type DeleteThreadPullParams struct {
+	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
+	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
+}
+
+// PutThreadPullParams defines parameters for PutThreadPull.
+type PutThreadPullParams struct {
+	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
+	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
 // ProviderReplyFsJSONBody defines parameters for ProviderReplyFs.
@@ -19845,10 +19860,10 @@ type ServerInterface interface {
 	ForkThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteThreadPull 取消线程与 PR 的关联（之后不会自动重连）
 	// (DELETE /api/v1/threads/{id}/github/pulls/{number})
-	DeleteThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath)
+	DeleteThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params DeleteThreadPullParams)
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
-	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath)
+	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -22314,13 +22329,13 @@ func (_ Unimplemented) ForkThread(w http.ResponseWriter, r *http.Request, id Thr
 
 // DeleteThreadPull 取消线程与 PR 的关联（之后不会自动重连）
 // (DELETE /api/v1/threads/{id}/github/pulls/{number})
-func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath) {
+func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params DeleteThreadPullParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
-func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath) {
+func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -34416,8 +34431,24 @@ func (siw *ServerInterfaceWrapper) DeleteThreadPull(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteThreadPullParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteThreadPull(w, r, id, number)
+		siw.Handler.DeleteThreadPull(w, r, id, number, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -34451,8 +34482,24 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutThreadPullParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutThreadPull(w, r, id, number)
+		siw.Handler.PutThreadPull(w, r, id, number, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

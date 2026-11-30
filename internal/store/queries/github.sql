@@ -475,9 +475,14 @@ WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND unl
 UPDATE thread_pulls SET unlinked = 1
 WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND unlinked = 0;
 
--- Repos of a thread's live links with this PR number (the management API addresses links by number only).
--- name: ListThreadPullReposByNumber :many
-SELECT repo_id FROM thread_pulls WHERE thread_id = @thread_id AND number = @number AND unlinked = 0 ORDER BY repo_id;
+-- A thread's live links with this PR number and their repos' `owner/name` (NULL when the pull row is missing); the
+-- management API picks one by the optional `repo` query parameter.
+-- name: ListThreadPullLinksByNumber :many
+SELECT tp.repo_id, gp.repo_full_name
+FROM thread_pulls tp
+LEFT JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
+WHERE tp.thread_id = @thread_id AND tp.number = @number AND tp.unlinked = 0
+ORDER BY tp.repo_id;
 
 -- name: SetThreadPullCIRounds :exec
 UPDATE thread_pulls SET ci_rounds = @ci_rounds WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number;

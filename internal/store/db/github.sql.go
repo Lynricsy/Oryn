@@ -2506,29 +2506,39 @@ func (q *Queries) ListThreadIssues(ctx context.Context) ([]ThreadIssue, error) {
 	return items, nil
 }
 
-const listThreadPullReposByNumber = `-- name: ListThreadPullReposByNumber :many
-SELECT repo_id FROM thread_pulls WHERE thread_id = ?1 AND number = ?2 AND unlinked = 0 ORDER BY repo_id
+const listThreadPullLinksByNumber = `-- name: ListThreadPullLinksByNumber :many
+SELECT tp.repo_id, gp.repo_full_name
+FROM thread_pulls tp
+LEFT JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
+WHERE tp.thread_id = ?1 AND tp.number = ?2 AND tp.unlinked = 0
+ORDER BY tp.repo_id
 `
 
-type ListThreadPullReposByNumberParams struct {
+type ListThreadPullLinksByNumberParams struct {
 	ThreadID string `json:"threadId"`
 	Number   int64  `json:"number"`
 }
 
-// Repos of a thread's live links with this PR number (the management API addresses links by number only).
-func (q *Queries) ListThreadPullReposByNumber(ctx context.Context, arg ListThreadPullReposByNumberParams) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadPullReposByNumber, arg.ThreadID, arg.Number)
+type ListThreadPullLinksByNumberRow struct {
+	RepoID       int64   `json:"repoId"`
+	RepoFullName *string `json:"repoFullName"`
+}
+
+// A thread's live links with this PR number and their repos' `owner/name` (NULL when the pull row is missing); the
+// management API picks one by the optional `repo` query parameter.
+func (q *Queries) ListThreadPullLinksByNumber(ctx context.Context, arg ListThreadPullLinksByNumberParams) ([]ListThreadPullLinksByNumberRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadPullLinksByNumber, arg.ThreadID, arg.Number)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	items := []ListThreadPullLinksByNumberRow{}
 	for rows.Next() {
-		var repo_id int64
-		if err := rows.Scan(&repo_id); err != nil {
+		var i ListThreadPullLinksByNumberRow
+		if err := rows.Scan(&i.RepoID, &i.RepoFullName); err != nil {
 			return nil, err
 		}
-		items = append(items, repo_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
