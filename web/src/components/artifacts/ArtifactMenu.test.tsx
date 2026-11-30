@@ -39,6 +39,8 @@ let requests: { method: string; url: URL }[];
 let downloads: string[];
 // 能力里的 `office.convert`（配置了 Office 引擎）
 let officeConvert: boolean;
+// DELETE 回 423 `locked`（文档正在编辑器里编辑）
+let deleteLocked: boolean;
 
 function mount(
 	place: ArtifactMenuPlace = "card",
@@ -63,6 +65,7 @@ beforeEach(() => {
 	requests = [];
 	downloads = [];
 	officeConvert = false;
+	deleteLocked = false;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -117,6 +120,14 @@ beforeEach(() => {
 				);
 			if (url.pathname === `/api/v1/artifacts/${ID}/restore`)
 				return Response.json(ARTIFACT);
+			if (req.method === "DELETE" && deleteLocked)
+				return Response.json(
+					{
+						code: "locked",
+						message: "用户正在编辑器里编辑这个文档，现在不能删除",
+					},
+					{ status: 423 },
+				);
 			return new Response(null, { status: 204 });
 		}),
 	);
@@ -228,6 +239,21 @@ describe("ArtifactMenu", () => {
 				),
 			).toBe(true),
 		);
+	});
+
+	it("删除时文档正在编辑（423 locked）：提示先关闭编辑器，不显示「已删除」与撤销（AR3-01）", async () => {
+		deleteLocked = true;
+		mount();
+		fireEvent.click(screen.getByTestId("artifact-menu"));
+		fireEvent.click(item(i18n.t("artifacts.menu.delete")));
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts[0]?.text).toBe(
+				i18n.t("artifacts.toast.deleteLocked", { title: ARTIFACT.title }),
+			),
+		);
+		const toast = toastsStore.getState().toasts[0];
+		expect(toast?.tone).toBe("err");
+		expect(toast?.action).toBeUndefined();
 	});
 
 	it("回收站里只有恢复与永久删除", () => {

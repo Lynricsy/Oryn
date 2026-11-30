@@ -49,6 +49,8 @@ let findings: boolean;
 let puts: Schemas["ArtifactPublishRequest"][];
 let requests: { method: string; url: URL }[];
 let copied: string[];
+// DELETE artifacts/{id} 回 423 `locked`（文档正在编辑器里编辑）
+let deleteLocked: boolean;
 
 function publication(
 	over: Partial<Schemas["ArtifactPublication"]> = {},
@@ -86,6 +88,7 @@ beforeEach(() => {
 	puts = [];
 	requests = [];
 	copied = [];
+	deleteLocked = false;
 	localStorage.removeItem(FIRST_PUBLISH_KEY);
 	Object.defineProperty(navigator, "clipboard", {
 		configurable: true,
@@ -143,6 +146,18 @@ beforeEach(() => {
 				if (pub) pub = { ...pub, code: "zz99", codeLocked: false };
 				return state();
 			}
+			if (
+				deleteLocked &&
+				req.method === "DELETE" &&
+				url.pathname === `/api/v1/artifacts/${ID}`
+			)
+				return Response.json(
+					{
+						code: "locked",
+						message: "用户正在编辑器里编辑这个文档，现在不能删除",
+					},
+					{ status: 423 },
+				);
 			return new Response(null, { status: 204 });
 		}),
 	);
@@ -361,6 +376,19 @@ describe("删除已发布的 artifact", () => {
 		fireEvent.click(screen.getByTestId("artifact-delete-confirm"));
 		await waitFor(() => expect(deletes()).toHaveLength(1));
 		expect(deletes()[0]?.searchParams.has("unpublish")).toBe(false);
+	});
+
+	it("文档正在编辑（423 locked）：对话框留着并提示先关闭编辑器（AR3-01）", async () => {
+		deleteLocked = true;
+		openDelete();
+		fireEvent.click(await screen.findByTestId("artifact-delete-confirm"));
+		expect(
+			await screen.findByText(
+				i18n.t("artifacts.toast.deleteLocked", { title: ARTIFACT.title }),
+			),
+		).toBeInTheDocument();
+		expect(screen.getByTestId("artifact-delete-confirm")).toBeInTheDocument();
+		expect(toastsStore.getState().toasts).toEqual([]);
 	});
 
 	it("卡片菜单的「分享…」打开分享对话框", async () => {
