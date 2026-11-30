@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { api, type Schemas, unwrap } from "./client";
+import { ApiError, api, type Schemas, unwrap } from "./client";
 
 export type Artifact = Schemas["Artifact"];
 export type ArtifactDetail = Schemas["ArtifactDetail"];
@@ -151,7 +151,10 @@ export function useRenameArtifact() {
 	});
 }
 
-/** 移到「最近删除」；`unpublish` 时同时取消发布（同一事务）。 */
+/**
+ * 移到「最近删除」；`unpublish` 时同时取消发布（同一事务）。Office 文档在编辑器里仍打开着时服务端回 423 `locked`
+ * 且不删除（见 `isEditorLocked`）。
+ */
 export function useDeleteArtifact() {
 	const qc = useQueryClient();
 	return useMutation({
@@ -170,6 +173,11 @@ export function useDeleteArtifact() {
 		},
 		onSuccess: () => invalidateArtifacts(qc),
 	});
+}
+
+/** 删除被拒：这个 Office 文档正在编辑器里编辑（423 `locked`），要先关闭编辑器。 */
+export function isEditorLocked(e: unknown): boolean {
+	return e instanceof ApiError && e.status === 423 && e.code === "locked";
 }
 
 /** 从「最近删除」恢复。 */

@@ -4371,7 +4371,8 @@
 			"deleted": "已将“{{title}}”移到最近删除",
 			"undo": "撤销",
 			"restored": "已恢复“{{title}}”",
-			"purged": "已永久删除“{{title}}”"
+			"purged": "已永久删除“{{title}}”",
+			"deleteLocked": "“{{title}}”正在编辑器里编辑，请先关闭编辑器再删除。"
 		},
 		"import": {
 			"button": "导入",

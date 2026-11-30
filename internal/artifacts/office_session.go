@@ -30,6 +30,8 @@ import (
 // （artifact_office_holds 一行：WOPI 锁串、开编时的基准版本、自动保存的工作副本）。占用期间其他写入（Write、
 // RestoreVersion、UploadVersion）回 locked，只有 WOPI 的提交路径能落版本。版本只在显式保存、退出保存与占用释放
 // （最后一个会话过期或关闭宽限期满）三个时刻且内容有变时落下，作者是用户；自动保存只更新工作副本。
+// 用户删除（Delete、DeleteAndUnpublish，含 agent 的 delete_artifact）在编辑器仍打开时回 locked；只剩关闭宽限期或
+// 空闲回收期的占用时先立即释放（工作副本落成版本）再删除，见 officeVacate。
 
 // 时间常量（计划 C7）。
 const (
@@ -327,25 +329,53 @@ func (s *Service) releaseHold(ctx context.Context, id string) bool {
 	if err != nil || n > 0 {
 		return false
 	}
+	if err := s.releaseHoldLocked(ctx, id); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("artifacts: 释放 Office 编辑占用失败，下一轮重试", "artifact", id, "err", err)
+		}
+		return false
+	}
+	return true
+}
+
+// releaseHoldLocked 释放 id 的占用（调用方持有 officeKey 锁，且该文档已没有会话）：工作副本与最新版本不同时先落成
+// 版本；落版本遇到数据库等临时错误时保留占用与草稿并返回错误（之后再试）。没有占用时返回 sql.ErrNoRows。
+func (s *Service) releaseHoldLocked(ctx context.Context, id string) error {
 	h, err := s.st.Q.GetArtifactOfficeHold(ctx, id)
 	if err != nil {
-		return false
+		return err
 	}
 	if h.DraftSha != nil {
 		_, err := s.officeCommit(ctx, id, int(h.BaseVersion), stored{sha: *h.DraftSha, size: deref(h.DraftSize)}, officeAutosaveNote)
 		if _, op := AsOpError(err); err != nil && !op {
-			// 数据库等临时错误：保留占用与草稿，下一轮再试
-			slog.Warn("artifacts: 把编辑器工作副本落成版本失败，下一轮重试", "artifact", id, "err", err)
-			return false
+			return fmt.Errorf("把编辑器工作副本落成版本失败：%w", err)
 		} else if err != nil {
 			slog.Warn("artifacts: 编辑器工作副本没能落成版本，已丢弃", "artifact", id, "err", err)
 		}
 	}
-	if err := s.st.Q.DeleteArtifactOfficeHold(ctx, id); err != nil {
-		slog.Warn("artifacts: 释放 Office 编辑占用失败", "artifact", id, "err", err)
-		return false
+	return s.st.Q.DeleteArtifactOfficeHold(ctx, id)
+}
+
+// officeVacate 为用户删除腾出 artifact（调用方持有 officeKey(id) 锁，之后在锁内软删除，期间不会新开会话）：
+// 有打开着的编辑器（未关闭、未过期的会话，见 Editing）→ locked，不删除；占用只剩关闭宽限期或空闲回收期的会话时
+// 立即结束它们并释放占用（工作副本先落成版本），不让删除等宽限期满。没有占用时什么也不做。
+func (s *Service) officeVacate(ctx context.Context, id string) error {
+	editing, err := s.Editing(ctx, id)
+	if err != nil {
+		return err
 	}
-	return true
+	if editing {
+		return opErr(CodeLocked, "用户正在编辑器里编辑这个文档，现在不能删除；请稍后再试，或让用户先保存并关闭编辑器。")
+	}
+	if _, err := s.st.Q.GetArtifactOfficeHold(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := s.st.Q.DeleteArtifactOfficeSessions(ctx, id); err != nil {
+		return err
+	}
+	return s.releaseHoldLocked(ctx, id)
 }
 
 // officeCommit 把已落进内容存储的 st 作为入口文件以用户身份写成新版本（内容与最新版本相同则不写），

@@ -810,13 +810,19 @@ func (s *Service) SetDesignAutoNotes(ctx context.Context, id string, on bool) (D
 	return s.Design(ctx, id)
 }
 
-// Delete 把 artifact 移到「最近删除」（已在其中时不变）。
+// Delete 把 artifact 移到「最近删除」（已在其中时不变）。编辑器仍打开时回 locked；只剩关闭宽限期 / 空闲回收期的
+// 占用时先释放（工作副本落成版本）再删除（见 officeVacate）。
 func (s *Service) Delete(ctx context.Context, id string) (Artifact, error) {
+	unlock := s.locks.lock(officeKey(id))
+	defer unlock()
 	r, err := getRow(ctx, s.st.Q, id)
 	if err != nil {
 		return Artifact{}, err
 	}
 	if r.DeletedAt == nil {
+		if err := s.officeVacate(ctx, id); err != nil {
+			return Artifact{}, err
+		}
 		now := s.now().UnixMilli()
 		if _, err := s.st.Q.SetArtifactDeleted(ctx, db.SetArtifactDeletedParams{ID: id, DeletedAt: &now}); err != nil {
 			return Artifact{}, err

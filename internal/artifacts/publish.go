@@ -446,12 +446,19 @@ func (s *Service) Unpublish(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteAndUnpublish 把 artifact 移到「最近删除」，并在同一事务里取消发布。
+// DeleteAndUnpublish 把 artifact 移到「最近删除」，并在同一事务里取消发布。编辑占用的处理同 Delete（locked 时发布不变）。
 func (s *Service) DeleteAndUnpublish(ctx context.Context, id string) (Artifact, error) {
+	unlock := s.locks.lock(officeKey(id))
+	defer unlock()
 	defer s.pubLock(id)()
 	r, err := getRow(ctx, s.st.Q, id)
 	if err != nil {
 		return Artifact{}, err
+	}
+	if r.DeletedAt == nil {
+		if err := s.officeVacate(ctx, id); err != nil {
+			return Artifact{}, err
+		}
 	}
 	changed := false
 	err = s.st.Tx(ctx, func(q *db.Queries) error {

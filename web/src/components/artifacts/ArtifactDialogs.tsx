@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type Artifact,
+	isEditorLocked,
 	useDeleteArtifact,
 	useImportArtifact,
 	usePurgeArtifact,
@@ -214,7 +215,15 @@ export function DeleteDialog({
 					/>
 					{t("artifacts.dialogs.deleteUnpublish")}
 				</label>
-				<ErrorText error={remove.error} />
+				<ErrorText
+					error={
+						isEditorLocked(remove.error)
+							? new Error(
+									t("artifacts.toast.deleteLocked", { title: artifact.title }),
+								)
+							: remove.error
+					}
+				/>
 			</div>
 		</Dialog>
 	);

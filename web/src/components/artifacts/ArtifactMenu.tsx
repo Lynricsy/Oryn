@@ -20,6 +20,7 @@ import {
 	artifactQk,
 	fetchArtifactExport,
 	fetchArtifactPng,
+	isEditorLocked,
 	openArtifactLink,
 	uploadArtifactVersion,
 	useArtifactCapabilities,
@@ -359,7 +360,12 @@ export function ArtifactMenu({
 			await remove.mutateAsync({ id: a.id });
 			deletedToast();
 		} catch (e) {
-			showToast({ tone: "err", text: describeError(e, t) });
+			showToast({
+				tone: "err",
+				text: isEditorLocked(e)
+					? t("artifacts.toast.deleteLocked", { title: a.title })
+					: describeError(e, t),
+			});
 		}
 	};
 

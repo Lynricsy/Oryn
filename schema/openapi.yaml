@@ -4594,6 +4594,10 @@ paths:
       tags: [artifacts]
       operationId: deleteArtifact
       summary: 移到「最近删除」（保留 30 天）；`permanent=true` 永久删除回收站里的 artifact
+      description: |
+        软删除（缺省与 `unpublish=true`）时若该 Office 文档在编辑器里仍打开着（有未关闭、未过期的编辑会话）→ 423 `locked`，
+        不删除、发布不变；编辑器已关闭、只剩关闭宽限期或空闲回收期的占用时，先把编辑器的工作副本以用户身份落成版本
+        （备注「编辑器自动保存」）、结束余下的会话，再删除。agent 的 `delete_artifact` 规则相同。
       security:
         - cookieAuth: []
           csrfHeader: []

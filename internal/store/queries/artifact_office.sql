@@ -24,6 +24,10 @@ WHERE created_at < @created_before
    OR (closing_at IS NOT NULL AND closing_at < @closing_before)
    OR active_at < @active_before;
 
+-- All sessions of one artifact (a user delete ends the close grace / idle period early).
+-- name: DeleteArtifactOfficeSessions :exec
+DELETE FROM artifact_office_sessions WHERE artifact_id = @artifact_id;
+
 -- name: InsertArtifactOfficeHold :exec
 INSERT INTO artifact_office_holds (artifact_id, base_version) VALUES (@artifact_id, @base_version)
 ON CONFLICT (artifact_id) DO NOTHING;

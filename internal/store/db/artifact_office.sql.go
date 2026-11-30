@@ -89,6 +89,16 @@ func (q *Queries) DeleteArtifactOfficeHold(ctx context.Context, artifactID strin
 	return err
 }
 
+const deleteArtifactOfficeSessions = `-- name: DeleteArtifactOfficeSessions :exec
+DELETE FROM artifact_office_sessions WHERE artifact_id = ?1
+`
+
+// All sessions of one artifact (a user delete ends the close grace / idle period early).
+func (q *Queries) DeleteArtifactOfficeSessions(ctx context.Context, artifactID string) error {
+	_, err := q.db.ExecContext(ctx, deleteArtifactOfficeSessions, artifactID)
+	return err
+}
+
 const deleteStaleArtifactOfficeSessions = `-- name: DeleteStaleArtifactOfficeSessions :execrows
 DELETE FROM artifact_office_sessions
 WHERE created_at < ?1

@@ -4371,7 +4371,8 @@
 			"deleted": "Moved “{{title}}” to Recently deleted",
 			"undo": "Undo",
 			"restored": "Restored “{{title}}”",
-			"purged": "Deleted “{{title}}” permanently"
+			"purged": "Deleted “{{title}}” permanently",
+			"deleteLocked": "“{{title}}” is open in the editor. Close the editor first, then delete it."
 		},
 		"import": {
 			"button": "Import",
