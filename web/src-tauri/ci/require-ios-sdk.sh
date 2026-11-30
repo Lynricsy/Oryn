@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 断言当前 Xcode 自带的 iOS SDK 不低于给定版本，版本写进 Step Summary。mobile.yml（ios-check / ios-release）与
+# 断言当前 Xcode 自带的 iOS SDK 不低于给定版本，版本写进 Step Summary。mobile.yml（ios-build / ios-release）与
 # readme-ios-shots.yml 共用。按 SDK 版本判断而不是 Xcode 主版本：决定行为的是编进包里的 SDK——
 #   - 27：App Store 自 2027-04 起只收 iOS 27 SDK 构建的包（ITMS-90725）；
 #   - 27.1：iPhone Duo 上 App 铺满整块屏（27.0 SDK 构建的包在内屏右侧给状态栏留一条空白），系统工具栏 / 标签栏可竖排到右缘。

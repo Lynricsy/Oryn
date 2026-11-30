@@ -128,7 +128,7 @@ make android DIST=foss                                      # 仓库根目录：
 - debug 包可用 `chrome://inspect` 调试 WebView，并把事件写到 App 缓存目录的 `events.jsonl`：`adb shell run-as com.lynricsy.oryn cat cache/events.jsonl`。release 包没有事件日志、不能调试。
 - App 图标由 `web/scripts/gen-icons.py` 生成（各端总览见 [desktop.md 的「App 图标」](desktop.md#app-图标)），默认只用黑白两色：
   - Android：`res/mipmap-anydpi/ic_launcher*.xml` 自适应图标，前景是矢量字形，背景与字形颜色在 `values/ic_launcher.xml`，`values-night/` 给深色（启动器按深色配置解析资源时生效，取决于启动器）；单色层供 Android 13+ 的主题图标按壁纸着色。
-  - iOS：`icons/ios/AppIcon.appiconset` 带 Any / Dark / Tinted 三种外观（iOS 18+）。`gen/apple` 不入库，CI 在 `tauri ios init` 之后用 `ci/ios-appicon.sh` 换掉模板里的 tauri 默认图标；本机生成工程后也要跑一次。`ios-check` 与 `ios-release` 会断言包里的 `Assets.car` 有带深色外观的 AppIcon。
+  - iOS：`icons/ios/AppIcon.appiconset` 带 Any / Dark / Tinted 三种外观（iOS 18+）。`gen/apple` 不入库，CI 在 `tauri ios init` 之后用 `ci/ios-appicon.sh` 换掉模板里的 tauri 默认图标；本机生成工程后也要跑一次。`ios-build` 与 `ios-release` 会断言包里的 `Assets.car` 有带深色外观的 AppIcon。
   - iOS 可替换图标：目前有一个「品牌色」（`AppIconAccent`，光标竖条固定用默认强调色的色相，不随主题强调色变），在「设置 → 外观 → App 图标」里切换（壳 bridge ≥ 6）。iOS 会先弹出「已更改图标」提示，用户点掉后 `setAlternateIconName` 才回调，页面在此之前保持「切换中」。设置页缩略图的配色由 `gen-icons.py` 一并写进 `web/src/pages/settings/app-icon-palette.gen.ts`，与主屏图标同源，只按页面浅 / 深切换。新增一个图标时要改三处：`gen-icons.py` 的 `ALTERNATES`（资源名、页面 id、颜色）、壳的 `mobile_logic::APP_ICONS`（页面 id ↔ 资源名）、两份语言文件的 `appearance.appIcons`。`ci/ios-appicon.sh` 会把全部 `.appiconset` 装进工程，并打开 `ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS`；CI 断言每个可替换图标都编进了 `Assets.car`、登记在 `CFBundleAlternateIcons` 里，端到端测试（`ci/ios-e2e/Tests/AppIconE2ETests.swift`）在模拟器的设置页上真点一遍「品牌色 → 黑白」并点掉系统提示。Android 与桌面端不提供切换。
 
 ### 本机验收
@@ -148,7 +148,7 @@ make android DIST=foss                                      # 仓库根目录：
 
 1. 改 `web/src-tauri/Cargo.toml` 的 `version`（只写 `x.y.z`；`versionCode` = `major*1000000 + minor*1000 + patch`，预发布与正式版相同）。
 2. 打 tag `v<版本>` 或预发布 `v<版本>-rc.N` 并推送。
-3. `.github/workflows/release.yml` 校验 tag 并建草稿 Release，然后以 `workflow_call` 调用 `.github/workflows/mobile.yml`：`android-release`（foss / gms 各一套：分架构 debug APK、插件单测、签名的分架构 release APK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）与 Google Play 多 ABI AAB、`apksigner` / `zipalign` / `aapt2` 校验单 ABI 与包元数据并写进 Step Summary、上传 Release 资产）→ `android-smoke`（API 34 模拟器里装 foss `x86_64` debug 包，90 秒内出现 `launcher.ready`）→ `ios-check`（macOS 上不签名编译模拟器包）→ `ios-release`（Apple Distribution 签名导出 IPA，build number 为 `(run_number + 1000) × 100 + run_attempt`，重跑同一次运行也不会与已上传的构建撞号，+1000 让它高过旧 `mobile.yml` 时期上传过的号；校验包名与签名者后用 `xcrun altool` 上传 TestFlight；IPA 不进 Release）。服务端、桌面端与移动端全部成功后，`release.yml` 的 `publish` 才发布 Release。
+3. `.github/workflows/release.yml` 校验 tag 并建草稿 Release，然后以 `workflow_call` 调用 `.github/workflows/mobile.yml`：`android-release`（foss / gms 各一套：分架构 debug APK、插件单测、签名的分架构 release APK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）与 Google Play 多 ABI AAB、`apksigner` / `zipalign` / `aapt2` 校验单 ABI 与包元数据并写进 Step Summary、上传 Release 资产）→ `android-smoke`（API 34 模拟器里装 foss `x86_64` debug 包，90 秒内出现 `launcher.ready`）→ `ios-build`（macOS 上不签名编译模拟器包并断言产物）→ `ios-sim`（页头、端到端、Duo、推送探针、推送单测五项各占一台 runner 并行，某项失败时「Re-run failed jobs」只重跑那一项）→ `ios-release`（Apple Distribution 签名导出 IPA，build number 为 `(run_number + 1000) × 100 + run_attempt`，重跑同一次运行也不会与已上传的构建撞号，+1000 让它高过旧 `mobile.yml` 时期上传过的号；校验包名与签名者后用 `xcrun altool` 上传 TestFlight；IPA 不进 Release）。服务端、桌面端与移动端全部成功后，`release.yml` 的 `publish` 才发布 Release。
 4. Release 里移动端的资产只有 release 签名的分架构 APK（`Oryn_<版本>_android-{foss,gms}-{arm64-v8a,armeabi-v7a,x86_64}.apk`）与 Play 商店用的 `.aab`（`Oryn_<版本>_android-{foss,gms}.aab`）。debug APK（可调试、允许任意明文请求）只作为 workflow artifact，从 Actions 运行页下载，不进 Release。
 PR 与手动触发只产出 debug APK（workflow artifacts）并跑冒烟与 iOS 编译，拿不到签名密钥；来自 fork 的 PR 没有 `ANDROID_GOOGLE_SERVICES_JSON`，跳过 gms。手动触发可勾选 `export_ios_project`，把 `tauri ios init` 生成的 `gen/apple` 作为产物导出以便入库。
 
@@ -210,7 +210,7 @@ Team ID（`XDPWT9ABRD`）写在 `tauri.conf.json` 的 `bundle.iOS.developmentTea
 
 提交 App Store 审核所需的审核备注模板、「App 隐私」问卷答案、出口合规作答依据、隐私政策与支持地址，以及提交前检查见 [app-store.md](app-store.md)。
 
-iOS 专用的 Info.plist 键写在 `web/src-tauri/Info.ios.plist`，`tauri ios build` 会合并进生成的 Info.plist。目前含 `NSCameraUsageDescription`（连接页扫配对二维码、输入区拍照附件；缺了它 App Store Connect 会以 ITMS-90683 退回构建）与 `NSUserActivityTypes`（`INSendMessageIntent`，配合 `ci/ios-entitlements.sh` 合并的 `com.apple.developer.usernotifications.communication = true` 启用通信通知）。`ios-check` 与 `ios-release` 都会断言这些 Info.plist 键在、且 `CFBundleShortVersionString` 等于 Cargo.toml 的版本；`ios-release` 另用 `codesign -d --entitlements - --xml` 断言通信通知权限已签入 IPA。以后用到其它受保护能力（麦克风、定位、相册写入等）时，同样把用途说明加在这个文件里。
+iOS 专用的 Info.plist 键写在 `web/src-tauri/Info.ios.plist`，`tauri ios build` 会合并进生成的 Info.plist。目前含 `NSCameraUsageDescription`（连接页扫配对二维码、输入区拍照附件；缺了它 App Store Connect 会以 ITMS-90683 退回构建）与 `NSUserActivityTypes`（`INSendMessageIntent`，配合 `ci/ios-entitlements.sh` 合并的 `com.apple.developer.usernotifications.communication = true` 启用通信通知）。`ios-build` 与 `ios-release` 都会断言这些 Info.plist 键在、且 `CFBundleShortVersionString` 等于 Cargo.toml 的版本；`ios-release` 另用 `codesign -d --entitlements - --xml` 断言通信通知权限已签入 IPA。以后用到其它受保护能力（麦克风、定位、相册写入等）时，同样把用途说明加在这个文件里。
 
 iOS 26+ 的手机布局（下沉侧栏）用原生的底栏与页头（线程页三件；新建线程页只有左上角的侧栏钮，spec 的 `title`、`trail` 为 null、key 为 `home`），协议是壳 bridge 8（`web/src/lib/host.ts` 与 `web/src-tauri/src/host.rs` 的 `BRIDGE`；设计与探针结论见 `docs/plan-m20.md`）：
 
@@ -220,11 +220,11 @@ iOS 26+ 的手机布局（下沉侧栏）用原生的底栏与页头（线程页
 - **页头**（侧栏钮 / 标题胶囊 / 视图钮）在 `SinkFollow` 的同一次 KVO 回调里随 `contentOffset` 平移，与卡片同进程同帧，不需要对时；卡片离开关闭位时只显示不接触摸。网页的 `host_header_show` 只剩透明度（`{alpha, ms}`）：只有网页内容（对话框、弹层）盖住静止关闭的页头时原生才让位（`alpha 0`），侧栏被要求打开的过程中不做遮挡判定。**视图菜单**是系统菜单（`HeaderSystemMenu.swift`）：视图钮是 UIKit 玻璃钮（`UIButton.Configuration.glass`），点开的 `UIMenu` 本身就是 Liquid Glass，形变、行距、按压、长按滑选都由系统负责，提醒点画进图标（静态）；开合经 `UIContextMenuInteraction` 的回调上报网页。系统菜单没有公开的程序化打开，`host_header_menu` 对它只能收起。**标题菜单**是自绘面板（`HeaderMenuView.swift`），与胶囊同在一个 `GlassEffectContainer`，出现时从胶囊里形变长出来（`glassEffectID` + `matchedGeometry`）；玻璃上只铺一层薄底色（`HEADER_TUNE.tint` = 0.1），背后不压暗。面板高度贴合内容，上限 `min(480, 屏高 − 128)` pt，超出上限才在面板内滚动；限高用 `CapHeight` 布局（只封顶不撑开），不能用 `.frame(maxHeight:)`，否则父级提议整屏高度时面板会撑到上限、内容居中留白。
 - `host_sink_set` 生效前，非空的 `host_tab_bar_set` / `host_header_set` 一律返回 `unsupported`。bridge ≤ 7 的壳（页头靠跨进程对时跟随卡片）网页一律用网页页头与网页底栏，卡片用网页手势。
 
-CI 的 `ios-check` 先用 `ci/require-ios-sdk.sh 27.1` 确认 iOS SDK ≥ 27.1（27 是 App Store 的上传要求；27.1 起 iPhone Duo 上铺满整块屏，27.0 SDK 构建的包在内屏右侧给状态栏留一条空白；`ios-release` 与 `readme-ios-shots.yml` 同一断言），然后在 iOS 26+ 模拟器里跑 `ci/ios-header-check.sh`（原生页头演示：插件直接摆出页头与菜单，比像素并探测触摸归属）与 `ci/ios-e2e-check.sh`（端到端：mock Web UI + 远程能力 + XCUITest 真实触摸，底栏的开合、按住拖动、原生点选与横滑，首页原生侧栏钮的接管，页头的接管、菜单、对话框让位与随卡片开合；事件日志断言、无障碍树断言与逐区域像素比较，见脚本文件头）。底栏的裁切是否跟上卡片要和真实网页一起看，所以只在端到端里检查。网页侧的行为在浏览器里由 `bun run accept:m20`（本机 Chromium 模拟 iOS 壳）验收。
+CI 的 `ios-build` 先用 `ci/require-ios-sdk.sh 27.1` 确认 iOS SDK ≥ 27.1（27 是 App Store 的上传要求；27.1 起 iPhone Duo 上铺满整块屏，27.0 SDK 构建的包在内屏右侧给状态栏留一条空白；`ios-release` 与 `readme-ios-shots.yml` 同一断言），编出模拟器包后交给 `ios-sim` 矩阵，在 iOS 26+ 模拟器里分别跑 `ci/ios-header-check.sh`（`ios-sim (header)`，原生页头演示：插件直接摆出页头与菜单，比像素并探测触摸归属）与 `ci/ios-e2e-check.sh`（`ios-sim (e2e)`，端到端：mock Web UI + 远程能力 + XCUITest 真实触摸，底栏的开合、按住拖动、原生点选与横滑，首页原生侧栏钮的接管，页头的接管、菜单、对话框让位与随卡片开合；事件日志断言、无障碍树断言与逐区域像素比较，见脚本文件头）。底栏的裁切是否跟上卡片要和真实网页一起看，所以只在端到端里检查。网页侧的行为在浏览器里由 `bun run accept:m20`（本机 Chromium 模拟 iOS 壳）验收。
 
-iPhone Duo 由 `ci/ios-duo-check.sh` 单独检查：新建一台 Duo 模拟器，打开 mock 的线程页，同一会话里「外屏 → 展开 → 合上」跨 600pt 来回一趟，断言下沉侧栏与列侧栏随之切换、原生根滚动跟随随之撤掉与重建（`sink.set` off / on），并且应用壳的 `<main>` 全程只挂载一次（网页探针 `ios-e2e-preview.mjs` 的 `main.mount` / `layout`）。`simctl` 没有铰链命令，折叠由 [duoctl](https://github.com/skarol/duoctl) 驱动：固定到 v0.2.1 的提交、从源码运行；它用模拟器的私有 HID 接口，Xcode 更新后可能失效，失效时这一步红在 duoctl 的报错上。三个姿态的截图与 `duoctl state` 在产物 `ios-screenshot/duo/`；页头、端到端与 Duo 三步的产物在推送两步之前另传一份 `ios-screenshot-early`，推送步骤挂住被取消时也拿得到。同一回归在 `AppShell.test.tsx`「跨 compact 断点」里由 jsdom 覆盖（390 → 700 → 390，路由页不重挂载、输入内容与焦点保留）。
+iPhone Duo 由 `ci/ios-duo-check.sh`（`ios-sim (duo)`）单独检查：新建一台 Duo 模拟器，打开 mock 的线程页，同一会话里「外屏 → 展开 → 合上」跨 600pt 来回一趟，断言下沉侧栏与列侧栏随之切换、原生根滚动跟随随之撤掉与重建（`sink.set` off / on），并且应用壳的 `<main>` 全程只挂载一次（网页探针 `ios-e2e-preview.mjs` 的 `main.mount` / `layout`）。`simctl` 没有铰链命令，折叠由 [duoctl](https://github.com/skarol/duoctl) 驱动：固定到 v0.2.1 的提交、从源码运行；它用模拟器的私有 HID 接口，Xcode 更新后可能失效，失效时这一步红在 duoctl 的报错上。三个姿态的截图与 `duoctl state` 在产物 `ios-screenshot-duo` 的 `duo/` 下；每项检查各自上传产物 `ios-screenshot-<项>`，某一项挂住被取消也不影响其它项的产物。同一回归在 `AppShell.test.tsx`「跨 compact 断点」里由 jsdom 覆盖（390 → 700 → 390，路由页不重挂载、输入内容与焦点保留）。
 
-Duo 开机前，`ios-duo-check.sh` 先把开着的设备列表写进摘要，再关掉前面检查留下的 iPhone（端到端收尾不关它）：Duo 曾连续两次卡在 `simctl bootstatus`，关掉后两台模拟器不再争同一台 runner 的资源；后面的推送检查用 `sim_setup` 重新开机。
+Duo 开机前，`ios-duo-check.sh` 先把开着的设备列表写进摘要，再关掉已开着的 iPhone：Duo 曾连续两次卡在 `simctl bootstatus`，关掉后两台模拟器不再争同一台 runner 的资源。
 
 iPhone Duo 竖栏（iOS 27.1+）：合上时的外屏与展开后横放的内屏上，系统把状态栏、相机与工具栏、标签栏竖排在一侧（HIG「Designing for iPhone Duo → Vertical controls」）。Oryn 的页头与底栏是自绘的，系统不会替它们竖排，只会把那一条当安全区空着，内屏横放时还把竖排的状态栏算成整条顶边的安全区。插件的 `RailProbe.swift` 装在 WebView 的父视图上，读 `traitCollection.verticalBarEdge` 与该侧的 `layoutGuide(for: .bar(onEdge:extent: 64))`；竖栏以相机（同一列里的遮挡区，`reservedRegions(kind: .occlusion)`）为中线（系统竖排的状态栏也以它为轴，bar 指引的中线与相机差几 pt），顶端让开状态栏与相机；内容区安全区的左右取横向收角的 `safeArea(cornerAdaptation: .horizontal)` 再并上竖栏那一列，顶边只让开横向落在内容区里的遮挡区，没有就是 0。内屏横放时系统安全区与横向收角指引都按竖排状态栏让出整条顶边（实测 82pt），而唯一的遮挡区是右上角状态栏那一块、整个落在竖栏那一列里，照用会让侧栏与对话卡片顶上空出一大条；内屏相机只在启用时才是遮挡区（HIG「Reserved regions」），那时顶边随之下移。`ios-duo-check.sh` 在外屏、内屏横放、再合上三个竖栏姿态断言这条顶边。几何变了经 `{type: "rail", side?, frame?, safeArea}` 交给页面（Rust 记下最近一次，`host_ready` 时重发），竖栏矩形同时直接交给原生竖栏。页面（`lib/rail.ts`）在 `<html>` 上写 `data-rail` 与 `--rail-*`，`index.css` 用它们取代 `env()` 的 `--safe-*`。
 
@@ -234,13 +234,13 @@ iPhone Duo 竖栏（iOS 27.1+）：合上时的外屏与展开后横放的内屏
 
 按住拖动期间不能出现 `sink.show`（网页发起的程序化开合）。程序化开合到位后的观测窗口内，从别处重新发起原生 `jump` / `start`，或从终点位置离开超过 1pt 的 `move`，均判为回弹；后者覆盖网页直接 `scrollTo` 拉回、未再次调用原生的情况。`sink.trace` 是 debug 包记下的根滚动轨迹：程序化开合的 `start` / `jump` / `noop` / `busy` / `done` / `cancel`，以及外来位移 `move`（带调用栈，不含手指拖动与惯性）。
 
-验收以 `ios-check` 成功和下载后的 `ios-screenshot/e2e/.complete` 为准：该标记只在底栏、页头与图标检查全部跑完且通过后写入。产物还包含 `e2e/summary.md`（与 Actions 步骤摘要相同）与 `e2e/e2e-h-drag.png`；图标检查要求先切到品牌色、再切回默认。
+验收以 `ios-sim (e2e)` 成功和下载后产物 `ios-screenshot-e2e` 里的 `e2e/.complete` 为准：该标记只在底栏、页头与图标检查全部跑完且通过后写入。产物还包含 `e2e/summary.md`（与 Actions 步骤摘要相同）与 `e2e/e2e-h-drag.png`；图标检查要求先切到品牌色、再切回默认。
 
 CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取样比对页头与卡片的位置，开合只看到位后的截图，拖动、甩动、开合动画过程中页头 / 底栏与卡片是否每一帧都对齐，留给真机验收（`docs/plan-m20.md` 步骤 4.3）。
 
 ### 隐私清单
 
-主包与 NSE 各带一份 `PrivacyInfo.xcprivacy`（源文件 `web/src-tauri/ios/PrivacyInfo.xcprivacy` 与 `web/src-tauri/ios/NotificationService/PrivacyInfo.xcprivacy`），由 XcodeGen 模板 `web/src-tauri/ios/project.yml` 显式放进各自 target 的 resources 阶段，落在 `Oryn.app/` 与 `Oryn.app/PlugIns/NotificationService.appex/` 根目录。`ios-check`（模拟器包）与 `ios-release`（IPA）都断言两份清单在包里且通过 `plutil -lint`；缺清单或漏报 required reason API 时 App Store Connect 以 ITMS-91053 退回。
+主包与 NSE 各带一份 `PrivacyInfo.xcprivacy`（源文件 `web/src-tauri/ios/PrivacyInfo.xcprivacy` 与 `web/src-tauri/ios/NotificationService/PrivacyInfo.xcprivacy`），由 XcodeGen 模板 `web/src-tauri/ios/project.yml` 显式放进各自 target 的 resources 阶段，落在 `Oryn.app/` 与 `Oryn.app/PlugIns/NotificationService.appex/` 根目录。`ios-build`（模拟器包）与 `ios-release`（IPA）都断言两份清单在包里且通过 `plutil -lint`；缺清单或漏报 required reason API 时 App Store Connect 以 ITMS-91053 退回。
 
 收集与追踪：
 
@@ -273,7 +273,7 @@ iOS 只有一条推送通道：官方推送网关（`https://push.oryn.best`）�
 - **challenge**：网关的 challenge 推送（`kind: gateway_challenge`）App 在前台时不展示、直接交给登记流程；其它远程推送在前台也不展示（前台提示由页面负责）。
 - **NSE**：网关发的 APNs 通知带 `mutable-content`，载荷只有密文 `e`。Notification Service Extension（`web/src-tauri/ios/NotificationService`）先把占位换成按系统语言的「有新通知」，再用共享钥匙串里的密钥解开 `e`，以与本地通知同一套构造（`Sources/Shared/PushContent.swift`）填上真实标题、正文、线程归组与发送者头像；任何一步失败或超时只显示占位。App 离线期间被 APNs 丢弃的通知不补发。
 - **工程**：NSE 是 tauri 生成工程之外的 target，靠自定义 XcodeGen 模板加进来：`tauri.conf.json` 的 `bundle.iOS.template` 指向 `web/src-tauri/ios/project.yml`（tauri-cli 2.12.6 内置模板原样复制，只加 `NotificationService` target 与主 target 对它的依赖；target 名不能含 `_iOS`，tauri 按这个子串找主 target 同步签名）。升级 `@tauri-apps/cli` 时要把新版内置模板的改动合进来。`ci/ios-nse.sh` 在 `tauri ios init` 之后把扩展的两个版本号设成与主包相同，发版时另装扩展的描述文件、把 `ios/NotificationService/Signing.xcconfig` 写成手动签名并把扩展并进 `ExportOptions.plist`。
-- **CI**：`ios-check` 断言包里有 `PlugIns/NotificationService.appex`，并跑 `ci/ios-push-check.sh`（推送探针：debug 包带 `ORYN_PUSH_PROBE=1` 启动，确认注册回调钩子生效、前台 challenge 不展示、App 进程里的 `WebPushDecrypt` 解开 RFC 8291 附录 A），产物在 `ios-screenshot/push/`（`summary.md` 含日志原文，`.complete` 表示全部通过）。模拟器的 `simctl push` 是本地投递、不调起 NSE，所以 NSE 一项只记录（`PUSH_NSE_GATE=soft`）；NSE 的处理链改由 `ci/ios-push-unit.sh` 硬门禁：把 `Sources/Shared/*.swift` 编进独立的 XCTest 工程（`ci/ios-push-unit/`），在模拟器上跑附录 A 向量、`ci/ios-push/notify.apns` 解密 → 解析 → 构造通知、篡改与错 auth 失败、钥匙串读写，产物在 `ios-screenshot/push-unit/`。NSE 被系统调起与共享钥匙串访问组在 TestFlight 真机上验收。`ios-release` 断言主包 `aps-environment` 为 `production`、扩展在 IPA 里且包名、两个版本号与 push 组都对。
+- **CI**：`ios-build` 断言包里有 `PlugIns/NotificationService.appex`；`ios-sim (push)` 跑 `ci/ios-push-check.sh`（推送探针：每次新建一台模拟器，debug 包带 `ORYN_PUSH_PROBE=1` 首次启动必须弹出通知授权框，确认注册回调钩子生效、前台 challenge 不展示、App 进程里的 `WebPushDecrypt` 解开 RFC 8291 附录 A；没弹框说明通知权限不是本次决定的，直接判失败），产物在 `ios-screenshot-push` 的 `push/` 下（`summary.md` 含日志原文，`.complete` 表示全部通过）。模拟器的 `simctl push` 是本地投递、不调起 NSE，所以 NSE 一项只记录（`PUSH_NSE_GATE=soft`）；NSE 的处理链改由 `ios-sim (push-unit)` 的 `ci/ios-push-unit.sh` 硬门禁：把 `Sources/Shared/*.swift` 编进独立的 XCTest 工程（`ci/ios-push-unit/`），在模拟器上跑附录 A 向量、`ci/ios-push/notify.apns` 解密 → 解析 → 构造通知、篡改与错 auth 失败、钥匙串读写，产物在 `ios-screenshot-push-unit` 的 `push-unit/` 下。NSE 被系统调起与共享钥匙串访问组在 TestFlight 真机上验收。`ios-release` 断言主包 `aps-environment` 为 `production`、扩展在 IPA 里且包名、两个版本号与 push 组都对。
 
 Apple 门户（一次性）：
 
@@ -282,6 +282,6 @@ Apple 门户（一次性）：
 3. Profiles → 加号 → Distribution → App Store Connect → 选 `com.lynricsy.oryn.NotificationService` 与同一张 Apple Distribution 证书，下载后 `base64 -i NotificationService.mobileprovision | gh secret set IOS_NSE_MOBILE_PROVISION --env mobile-release`。
 4. APNs key（Keys → 加号 → Apple Push Notifications service，Sandbox & Production）只放在网关上，见 [push-gateway.md](push-gateway.md)；不进 CI。
 
-没做 1–3 时：`ios-check` 照常通过（模拟器包不签名），但 `ios-release` 在「检查签名与上传凭据」失败、整次 Release 不发布；只做了 3 没做 1 时，签名导出会因描述文件缺 `aps-environment` 失败。
+没做 1–3 时：`ios-build` 与 `ios-sim` 照常通过（模拟器包不签名），但 `ios-release` 在「检查签名与上传凭据」失败、整次 Release 不发布；只做了 3 没做 1 时，签名导出会因描述文件缺 `aps-environment` 失败。
 
 尚未完成：APNs 推送与 NSE 的真机验收（TestFlight：锁屏收到带真实标题与头像的通知、前台不重复弹、关闭后不再收到）；Share Extension（App Group 容器 + 同一条上传预填流程）；Universal Links（`/.well-known/apple-app-site-association`）；Keychain 令牌存储的真机验证；iOS 通信通知头像的真机验收；iPhone / iPad / iPhone Duo 真机验收（Duo 目前只有模拟器上的折叠往返，原生底栏与页头在 Duo 外屏上的几何没有单独比像素）。

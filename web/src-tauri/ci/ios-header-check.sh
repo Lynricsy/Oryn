@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# iOS 模拟器里的原生页头检查（mobile.yml 的 ios-check，硬门禁）。
+# iOS 模拟器里的原生页头检查（mobile.yml 的 ios-sim (header)，硬门禁）。
 # debug 包里的 Rust 调试钩子（mobile.rs 的 header_demo）读环境变量 ORYN_HEADER_DEMO=<模式>，在连接页上按夹具摆出页头、
 # 按模式打开菜单，并向事件日志写 header.demo（三件控件的矩形、scale、触摸探测 headerProbe 的结果）。
 # 本脚本先不带演示启动一次截基线 h-base.png，再对每个模式冷启动一次并截图：

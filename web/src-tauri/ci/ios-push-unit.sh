@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
-# 推送共享代码的单元测试（mobile.yml 的 ios-check「模拟器：推送共享代码单元测试」，硬门禁）。
+# 推送共享代码的单元测试（mobile.yml 的 ios-sim (push-unit)，硬门禁）。
 # 把 plugins/oryn-mobile/ios/Sources/Shared/*.swift（NSE 与插件共用的那一份）与 ci/ios-push/notify.apns 拷进
 # ci/ios-push-unit 的 XcodeGen 工程，在模拟器上跑 PushSharedTests：附录 A 向量、notify.apns 解密 → 解析 → 构造通知、
 # 篡改与错 auth 失败、钥匙串读写。模拟器不为 simctl push 调起 NSE（M28 P3），NSE 的处理链在这里把关。

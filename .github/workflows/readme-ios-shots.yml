@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   shots:
-    # 与 mobile.yml 的 ios-check 同一镜像（Xcode 27），截图与发版包同一套 SDK
+    # 与 mobile.yml 的 ios-build 同一镜像（Xcode 27），截图与发版包同一套 SDK
     runs-on: xcode-27
     permissions:
       contents: read

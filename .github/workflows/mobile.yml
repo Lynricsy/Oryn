@@ -3,12 +3,13 @@ name: mobile
 # 移动 App（同一 Tauri 工程的 Android / iOS 目标）的构建（M7 计划步骤 6；主人决定：UnifiedPush + FCM、仅 GitHub Release）；
 # 发版由 release.yml 统一调度，与桌面端同一个 tag、同一个 Release。
 # - PR / 手动触发：`android` 按架构拆分构建 foss 与 gms 的 debug APK（arm64-v8a / x86_64）并跑插件单测，`android-smoke` 在模拟器里冒烟，
-#   `ios-check` 在 macOS 上不签名编译模拟器包，并在 iOS 26+ 模拟器里截图断言原生底栏与原生页头（硬门禁）：web/src-tauri/ci/ios-header-check.sh
-#   是原生页头演示，ios-e2e-check.sh 是端到端（mock Web UI + 远程能力 + XCUITest 真实触摸；原生底栏的裁切要和真实网页的卡片一起看，只在这里检查）；
-#   ios-push-check.sh 是推送探针（AppDelegate 的 APNs 注册回调钩子、网关 challenge 的前台处理、Notification Service Extension 解密）。
-#   不签名、拿不到签名 secret。
+#   `ios-build` 在 macOS 上不签名编译模拟器包，`ios-sim` 矩阵在 iOS 26+ 模拟器里截图断言原生底栏与原生页头（硬门禁，五项各占一台 runner）：
+#   web/src-tauri/ci/ios-header-check.sh 是原生页头演示，ios-e2e-check.sh 是端到端（mock Web UI + 远程能力 + XCUITest 真实触摸；
+#   原生底栏的裁切要和真实网页的卡片一起看，只在这里检查），ios-duo-check.sh 是 iPhone Duo 折叠往返，
+#   ios-push-check.sh 是推送探针（AppDelegate 的 APNs 注册回调钩子、网关 challenge 的前台处理、Notification Service Extension 解密），
+#   ios-push-unit.sh 是推送共享代码单测。不签名、拿不到签名 secret。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`android-release` 额外以发布密钥构建签名的分架构 release APK（arm64-v8a / armeabi-v7a / x86_64）
-#   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA 并上传 TestFlight；`android-smoke` 与 `ios-check` 照跑。
+#   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA 并上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
 #   发布 Release 在 release.yml 的 `publish` 里，等服务端与桌面端也成功后才做。
 #   debug APK 只作为 workflow artifact（冒烟与下载调试用），从不上传到 Release：它可调试、允许明文流量，装错会泄露设备令牌。
 # - 签名 secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS，IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD /
@@ -408,12 +409,15 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
           script: bash "$RUNNER_TEMP/smoke.sh"
 
-  # iOS：PR / 手动 / 发布都跑的不签名编译 + 模拟器截图断言（签名构建见下方 ios-release）
-  ios-check:
+  # iOS：PR / 手动 / 发布都跑。ios-build 不签名编译模拟器包、断言产物，把包和 mock Web UI 打成产物 ios-sim-build；
+  # 五项模拟器检查（ios-sim 矩阵）各占一台 runner，互不共享模拟器状态，失败时「Re-run failed jobs」只重跑失败的那一项。
+  # 签名构建见下方 ios-release，它等五项全部通过。
+  ios-build:
     needs: prepare
     # macos-latest 仍是 Xcode 26.x（iOS 26.x SDK），App Store 自 2027-04 起只收 iOS 27 SDK 构建的包（ITMS-90725）；
-    # iPhone Duo 要 27.1 SDK 才铺满整块屏，并且要 27.1 的模拟器运行时跑下面的折叠往返
+    # iPhone Duo 要 27.1 SDK 才铺满整块屏，并且要 27.1 的模拟器运行时跑 ios-sim (duo) 的折叠往返
     runs-on: xcode-27
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -512,121 +516,22 @@ jobs:
           echo "产物：${app}（版本 ${ver}）" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "path=$app" >> "$GITHUB_OUTPUT"
 
-      # 硬门禁：debug 包的 ORYN_HEADER_DEMO 钩子在连接页摆出原生页头（hidden / bar）并打开标题菜单（title / title:env），
-      # 逐区域比像素 + headerProbe 触摸归属探测（菜单没开时屏幕中心不被原生截住），结果写进 Step Summary。
-      - name: 模拟器：原生页头与菜单
-        timeout-minutes: 15
-        shell: bash
-        env:
-          APP: ${{ steps.app.outputs.path }}
-        # 同样只在跑完全部断言且通过时写 .complete
-        run: |
-          rm -f ios-shot/header/.complete
-          bash web/src-tauri/ci/ios-header-check.sh "$APP" ios-shot/header
-          [[ -f ios-shot/header/.complete ]] || { echo "::error::页头演示检查没有跑完全部断言"; exit 1; }
-
-      # 硬门禁：真实网页 + 真实触摸。debug 包的 ORYN_E2E_URL 钩子跳过配对，经与生产相同的 open_remote（远程能力 + 宿主命令权限）
-      # 打开本机的 mock Web UI；XCUITest 合成触摸。卡片开合是 WKWebView 的根滚动（bridge 8），原生按 contentOffset 跟随。
-      # 底栏（系统 UITabBar 浮在 WebView 之上、右缘裁到卡片左缘）：点首页的原生侧栏钮打开、点卡片条关闭（原生 host_sink_show 逐帧开合）、
-      # 左缘拖到一半按住（连拍截图等卡片停住，揭示边 ≈ 手指位移）、点原生「项目」、在原生底栏上横滑回第 1 项、再点收起；
-      # 页头（线程页）：原生接管、点胶囊开面板、进子页再返回、选「改名」打开网页对话框（select 事件 + 原生让位）、关对话框、
-      # 开关侧栏与按住拖动（原生页头与卡片同帧平移，开合期间不发 header.show）。
-      # 可替换图标（设置 → 外观）：点「品牌色」、点掉系统提示、等 setAlternateIconName 完成回调后的 appicon.set，再换回「黑白」。
-      # 无障碍树断言在测试里，事件日志与逐区域像素断言在脚本里，结果写进 Step Summary，截图与 xcresult 随 ios-screenshot 上传。
-      - name: 模拟器：真实网页与触摸驱动的原生底栏、页头与可替换图标（端到端）
-        # 演示失败也照跑（互相独立），一次 CI 拿到各项结果
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        # 脚本与测试的等待、按住时长都乘以 E2E_WAIT_SCALE（缺省 4，见 ios-e2e-check.sh），步骤时限随之放宽
-        timeout-minutes: 90
+      # upload-artifact 不保留可执行位，先打成 tar；ios-sim 各项原样解开
+      - name: 打包模拟器包与 mock Web UI
         shell: bash
         env:
           APP: ${{ steps.app.outputs.path }}
         run: |
-          # 发布同一份 Step Summary 到产物，便于下载后核对各阶段结果。
-          mkdir -p ios-shot/e2e
-          step_summary="$GITHUB_STEP_SUMMARY"
-          export GITHUB_STEP_SUMMARY="$PWD/ios-shot/e2e/summary.md"
-          : > "$GITHUB_STEP_SUMMARY"
-          trap 'cat "$GITHUB_STEP_SUMMARY" >> "$step_summary"' EXIT
-          rm -f ios-shot/e2e/.complete
-          bash web/src-tauri/ci/ios-e2e-check.sh "$APP" web/dist-e2e ios-shot/e2e
-          [[ -f ios-shot/e2e/.complete ]] || { echo "::error::端到端检查没有跑完全部断言"; exit 1; }
-
-      # 硬门禁：iPhone Duo 折叠往返。同一会话里「外屏 → 展开 → 合上」跨 600px 断点来回一趟：应用壳的 <main> 只挂载一次、
-      # 下沉侧栏与列侧栏随之切换、原生根滚动跟随随之撤掉与重建（sink.set off / on）。折叠由固定提交的 duoctl 驱动，见脚本文件头
-      - name: 模拟器：iPhone Duo 折叠往返（跨 600px 不重挂载页面）
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        timeout-minutes: 30
-        shell: bash
-        env:
-          APP: ${{ steps.app.outputs.path }}
-        # 摘要与端到端一样先写进产物目录、退出时再并回 Actions 摘要：推送步骤挂住被取消时，提前上传的产物里也有失败原因
-        run: |
-          mkdir -p ios-shot/duo
-          step_summary="$GITHUB_STEP_SUMMARY"
-          export GITHUB_STEP_SUMMARY="$PWD/ios-shot/duo/summary.md"
-          : > "$GITHUB_STEP_SUMMARY"
-          trap 'cat "$GITHUB_STEP_SUMMARY" >> "$step_summary"' EXIT
-          rm -f ios-shot/duo/.complete
-          bash web/src-tauri/ci/ios-duo-check.sh "$APP" web/dist-e2e ios-shot/duo
-          [[ -f ios-shot/duo/.complete ]] || { echo "::error::iPhone Duo 折叠往返没有跑完全部断言"; exit 1; }
-
-      # 推送两步之前先传一份页头 / 端到端 / Duo 的产物：推送步骤曾在模拟器上挂到被取消（强制取消后不跑任何收尾），
-      # 前面失败步骤写好的日志、截图与主线程采样就跟着拿不到。最后那份 ios-screenshot 照旧上传全部（含推送）
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        continue-on-error: true
-        with:
-          name: ios-screenshot-early
-          path: |
-            ios-shot/header/
-            ios-shot/e2e/
-            ios-shot/duo/
-          if-no-files-found: ignore
-          # 保留 .complete：从产物里能确认哪一步跑完了全部断言
-          include-hidden-files: true
-
-      # 推送探针（M28 Step 0 / 5）：appex 的包名与版本号（P2）；debug 包带 ORYN_PUSH_PROBE=1 冷启动、点掉授权框后，
-      # AppDelegate 补上的 APNs 注册回调被调到（P1，apns.registered / apns.register_failed）；前台 simctl push 网关 challenge
-      # 不展示并转成事件；退出后 simctl push 加密通知，NSE 用共享钥匙串里的附录 A 密钥解开（P3，nse.decrypted ok=true）。
-      # 日志原文写进 push/summary.md 与 Step Summary。实测（run 45443153455，Xcode 27 / iOS 27.2 模拟器）：simctl push 走本地投递、
-      # 不调起 NSE；临时签名副本（签入 aps-environment）在模拟器上起不来。所以只跑不签名一轮，NSE 一项只记录（PUSH_NSE_GATE=soft），
-      # 解密与内容构造由下一步的单元测试硬门禁把关（同一份 Shared 源码），NSE 被调起与共享钥匙串留给 TestFlight 真机验收。
-      - name: 模拟器：推送探针（APNs 钩子、网关 challenge、Notification Service Extension）
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        timeout-minutes: 45
-        shell: bash
-        env:
-          APP: ${{ steps.app.outputs.path }}
-          PUSH_ADHOC_SIGN: "0"
-          PUSH_NSE_GATE: soft
-        run: |
-          mkdir -p ios-shot/push
-          rm -f ios-shot/push/.complete
-          trap 'cat ios-shot/push/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true' EXIT
-          bash web/src-tauri/ci/ios-push-check.sh "$APP" ios-shot/push
-          [[ -f ios-shot/push/.complete ]] || { echo "::error::推送探针没有跑完全部断言"; exit 1; }
-
-      # 硬门禁（M28 P3 预案）：NSE 与插件共用的 Shared/*.swift 编进独立 XCTest 工程（ci/ios-push-unit），在模拟器上跑
-      # RFC 8291 附录 A 向量、notify.apns 解密 → 解析 → 构造通知（标题、正文、归组、点击信息）、篡改与错 auth 失败、钥匙串读写。
-      - name: 模拟器：推送共享代码单元测试（NSE 的解密与内容构造）
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        timeout-minutes: 20
-        shell: bash
-        run: |
-          trap 'cat ios-shot/push-unit/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true' EXIT
-          bash web/src-tauri/ci/ios-push-unit.sh ios-shot/push-unit
-          [[ -f ios-shot/push-unit/.complete ]] || { echo "::error::推送单元测试没有全部通过"; exit 1; }
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/ios-sim-build.tgz" -C "$(dirname "$APP")" Oryn.app -C "$GITHUB_WORKSPACE/web" dist-e2e
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        continue-on-error: true
         with:
-          name: ios-screenshot
-          path: ios-shot/
-          if-no-files-found: ignore
-          # 保留 header/.complete、e2e/.complete、duo/.complete 与 push/.complete：验收要能从产物里确认脚本跑完了全部断言（upload-artifact 默认跳过隐藏文件）
-          include-hidden-files: true
+          name: ios-sim-build
+          path: ${{ runner.temp }}/ios-sim-build.tgz
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.export_ios_project
@@ -637,17 +542,159 @@ jobs:
             !web/src-tauri/gen/apple/build
           if-no-files-found: error
 
+  # 五项模拟器检查，各自的结果、截图与 xcresult 在产物 ios-screenshot-<项> 里（含 <项>/.complete：脚本跑完全部断言且通过才写）。
+  ios-sim:
+    needs: ios-build
+    name: ios-sim (${{ matrix.check }})
+    runs-on: xcode-27
+    timeout-minutes: ${{ matrix.timeout }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: header
+            timeout: 30
+          # 脚本与测试的等待、按住时长都乘以 E2E_WAIT_SCALE（缺省 4，见 ios-e2e-check.sh），时限随之放宽
+          - check: e2e
+            timeout: 105
+          - check: duo
+            timeout: 45
+          - check: push
+            timeout: 60
+          - check: push-unit
+            timeout: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 端到端与 Duo 用 Vite 预览 mock Web UI（ios-e2e-preview.mjs）
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.check == 'e2e' || matrix.check == 'duo'
+        with:
+          bun-version-file: web/package.json
+
+      - name: 安装 web 依赖
+        if: matrix.check == 'e2e' || matrix.check == 'duo'
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.check != 'push-unit'
+        with:
+          name: ios-sim-build
+          path: ${{ runner.temp }}/ios-sim-build
+
+      - name: 解开模拟器包与 mock Web UI
+        if: matrix.check != 'push-unit'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios-build
+          tar -xzf "$RUNNER_TEMP/ios-sim-build/ios-sim-build.tgz" -C ios-build
+          [[ -d ios-build/Oryn.app && -f ios-build/dist-e2e/index.html ]] || { echo "::error::ios-sim-build 产物不完整"; exit 1; }
+
+      # 硬门禁：debug 包的 ORYN_HEADER_DEMO 钩子在连接页摆出原生页头（hidden / bar）并打开标题菜单（title / title:env），
+      # 逐区域比像素 + headerProbe 触摸归属探测（菜单没开时屏幕中心不被原生截住），结果写进 Step Summary。
+      - name: 模拟器：原生页头与菜单
+        if: matrix.check == 'header'
+        shell: bash
+        # 同样只在跑完全部断言且通过时写 .complete
+        run: |
+          rm -f ios-shot/header/.complete
+          bash web/src-tauri/ci/ios-header-check.sh ios-build/Oryn.app ios-shot/header
+          [[ -f ios-shot/header/.complete ]] || { echo "::error::页头演示检查没有跑完全部断言"; exit 1; }
+
+      # 硬门禁：真实网页 + 真实触摸。debug 包的 ORYN_E2E_URL 钩子跳过配对，经与生产相同的 open_remote（远程能力 + 宿主命令权限）
+      # 打开本机的 mock Web UI；XCUITest 合成触摸。卡片开合是 WKWebView 的根滚动（bridge 8），原生按 contentOffset 跟随。
+      # 底栏（系统 UITabBar 浮在 WebView 之上、右缘裁到卡片左缘）：点首页的原生侧栏钮打开、点卡片条关闭（原生 host_sink_show 逐帧开合）、
+      # 左缘拖到一半按住（连拍截图等卡片停住，揭示边 ≈ 手指位移）、点原生「项目」、在原生底栏上横滑回第 1 项、再点收起；
+      # 页头（线程页）：原生接管、点胶囊开面板、进子页再返回、选「改名」打开网页对话框（select 事件 + 原生让位）、关对话框、
+      # 开关侧栏与按住拖动（原生页头与卡片同帧平移，开合期间不发 header.show）。
+      # 可替换图标（设置 → 外观）：点「品牌色」、点掉系统提示、等 setAlternateIconName 完成回调后的 appicon.set，再换回「黑白」。
+      # 无障碍树断言在测试里，事件日志与逐区域像素断言在脚本里，结果写进 Step Summary，截图与 xcresult 随 ios-screenshot-e2e 上传。
+      - name: 模拟器：真实网页与触摸驱动的原生底栏、页头与可替换图标（端到端）
+        if: matrix.check == 'e2e'
+        shell: bash
+        run: |
+          # 发布同一份 Step Summary 到产物，便于下载后核对各阶段结果。
+          mkdir -p ios-shot/e2e
+          step_summary="$GITHUB_STEP_SUMMARY"
+          export GITHUB_STEP_SUMMARY="$PWD/ios-shot/e2e/summary.md"
+          : > "$GITHUB_STEP_SUMMARY"
+          trap 'cat "$GITHUB_STEP_SUMMARY" >> "$step_summary"' EXIT
+          rm -f ios-shot/e2e/.complete
+          bash web/src-tauri/ci/ios-e2e-check.sh ios-build/Oryn.app ios-build/dist-e2e ios-shot/e2e
+          [[ -f ios-shot/e2e/.complete ]] || { echo "::error::端到端检查没有跑完全部断言"; exit 1; }
+
+      # 硬门禁：iPhone Duo 折叠往返。同一会话里「外屏 → 展开 → 合上」跨 600px 断点来回一趟：应用壳的 <main> 只挂载一次、
+      # 下沉侧栏与列侧栏随之切换、原生根滚动跟随随之撤掉与重建（sink.set off / on）。折叠由固定提交的 duoctl 驱动，见脚本文件头
+      - name: 模拟器：iPhone Duo 折叠往返（跨 600px 不重挂载页面）
+        if: matrix.check == 'duo'
+        shell: bash
+        # 摘要先写进产物目录、退出时再并回 Actions 摘要：步骤挂住被取消时，产物里也有失败原因
+        run: |
+          mkdir -p ios-shot/duo
+          step_summary="$GITHUB_STEP_SUMMARY"
+          export GITHUB_STEP_SUMMARY="$PWD/ios-shot/duo/summary.md"
+          : > "$GITHUB_STEP_SUMMARY"
+          trap 'cat "$GITHUB_STEP_SUMMARY" >> "$step_summary"' EXIT
+          rm -f ios-shot/duo/.complete
+          bash web/src-tauri/ci/ios-duo-check.sh ios-build/Oryn.app ios-build/dist-e2e ios-shot/duo
+          [[ -f ios-shot/duo/.complete ]] || { echo "::error::iPhone Duo 折叠往返没有跑完全部断言"; exit 1; }
+
+      # 推送探针（M28 Step 0 / 5）：appex 的包名与版本号（P2）；在新建的模拟器上，debug 包带 ORYN_PUSH_PROBE=1 冷启动、
+      # 点掉授权框（第 1 轮必须弹框）后，AppDelegate 补上的 APNs 注册回调被调到（P1，apns.registered / apns.register_failed）；
+      # 前台 simctl push 网关 challenge 不展示并转成事件；退出后 simctl push 加密通知，NSE 用共享钥匙串里的附录 A 密钥解开（P3）。
+      # 日志原文写进 push/summary.md 与 Step Summary。实测（run 45443153455，Xcode 27 / iOS 27.2 模拟器）：simctl push 走本地投递、
+      # 不调起 NSE；临时签名副本（签入 aps-environment）在模拟器上起不来。所以只跑不签名一轮，NSE 一项只记录（PUSH_NSE_GATE=soft），
+      # 解密与内容构造由 ios-sim (push-unit) 的单元测试硬门禁把关（同一份 Shared 源码），NSE 被调起与共享钥匙串留给 TestFlight 真机验收。
+      - name: 模拟器：推送探针（APNs 钩子、网关 challenge、Notification Service Extension）
+        if: matrix.check == 'push'
+        shell: bash
+        env:
+          PUSH_ADHOC_SIGN: "0"
+          PUSH_NSE_GATE: soft
+        run: |
+          mkdir -p ios-shot/push
+          rm -f ios-shot/push/.complete
+          trap 'cat ios-shot/push/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true' EXIT
+          bash web/src-tauri/ci/ios-push-check.sh ios-build/Oryn.app ios-shot/push
+          [[ -f ios-shot/push/.complete ]] || { echo "::error::推送探针没有跑完全部断言"; exit 1; }
+
+      # 硬门禁（M28 P3 预案）：NSE 与插件共用的 Shared/*.swift 编进独立 XCTest 工程（ci/ios-push-unit），在模拟器上跑
+      # RFC 8291 附录 A 向量、notify.apns 解密 → 解析 → 构造通知（标题、正文、归组、点击信息）、篡改与错 auth 失败、钥匙串读写。
+      - name: 模拟器：推送共享代码单元测试（NSE 的解密与内容构造）
+        if: matrix.check == 'push-unit'
+        shell: bash
+        run: |
+          trap 'cat ios-shot/push-unit/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true' EXIT
+          bash web/src-tauri/ci/ios-push-unit.sh ios-shot/push-unit
+          [[ -f ios-shot/push-unit/.complete ]] || { echo "::error::推送单元测试没有全部通过"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: ios-screenshot-${{ matrix.check }}
+          path: ios-shot/
+          if-no-files-found: ignore
+          # 保留 <项>/.complete：验收要能从产物里确认脚本跑完了全部断言（upload-artifact 默认跳过隐藏文件）
+          include-hidden-files: true
+
   # 发版：以 Apple Distribution 证书 + App Store Connect 描述文件手动签名，导出 app-store-connect 的 IPA 并上传 TestFlight。
   # IPA 不上传到 Release：它只能经 TestFlight / App Store 安装。签名 secrets（IOS_CERTIFICATE / IOS_CERTIFICATE_PASSWORD /
   # IOS_MOBILE_PROVISION，以及 Notification Service Extension 的描述文件 IOS_NSE_MOBILE_PROVISION）只放在 environment mobile-release；
   # 上传用的 App Store Connect API 密钥与 desktop.yml 公证共用
   # 仓库级 APPLE_API_ISSUER / APPLE_API_KEY / APPLE_API_KEY_P8。Team ID 写在 tauri.conf.json 的 bundle.iOS.developmentTeam。
-  # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以等 ios-check（编译、产物与隐私清单断言、模拟器端到端）通过再签名上传。
+  # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以等 ios-build（编译、产物与隐私清单断言）与 ios-sim 五项模拟器检查全部通过再签名上传。
   ios-release:
-    needs: [prepare, ios-check]
+    needs: [prepare, ios-sim]
     if: needs.prepare.outputs.is_release == 'true'
     environment: mobile-release
-    # 与 ios-check 同一镜像：上传的 IPA 必须由 iOS 27 SDK 构建（ITMS-90725），且与 ios-check 同为 27.1+（iPhone Duo 铺满整块屏）
+    # 与 ios-build 同一镜像：上传的 IPA 必须由 iOS 27 SDK 构建（ITMS-90725），且与 ios-build 同为 27.1+（iPhone Duo 铺满整块屏）
     runs-on: xcode-27
     permissions:
       contents: read

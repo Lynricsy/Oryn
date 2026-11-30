@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 谓词函数经 until_ok 间接调用
 # shellcheck disable=SC2329 source-path=SCRIPTDIR
-# iPhone Duo 折叠往返检查（mobile.yml 的 ios-check，硬门禁）：同一次会话里「外屏 → 展开 → 合上」，跨 600px 断点来回一趟，
+# iPhone Duo 折叠往返检查（mobile.yml 的 ios-sim (duo)，硬门禁）：同一次会话里「外屏 → 展开 → 合上」，跨 600px 断点来回一趟，
 # 确认换布局不重挂载页面、原生根滚动跟随随之撤掉与重建。只在内屏、外屏各跑一遍抓不到这一类问题。
 #   - 新建一台 iPhone Duo 模拟器（ios-sim.sh 的 duo_setup），debug 包经 ORYN_E2E_URL 打开 mock Web UI 的线程页
 #     （与 ios-e2e-check.sh 同一条生产路径：open_remote、远程能力、宿主命令权限）；
