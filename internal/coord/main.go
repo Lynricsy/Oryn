@@ -447,8 +447,8 @@ type inboxItem struct {
 // flushInbox 把待投收件按连续的组（受限与否、是否研究发现）投进主线（没有则先建主线），agent 接受后才标为已投递
 // （inboxAck）；还有剩余就再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后第一个
 // 不受限的组，不被堵住，但只投给仍在跑的完整 agent（受限切换已开始时，排队的消息会交给随后以受限 Profile 起来的
-// agent）；不受限的组在受限投递在途时等它结束。宿主不可用、投递失败或 agent 拒收时收件原样留着，由 Run 循环每分钟
-// 重试；已交出、等应答的行跳过。调 s.th.* 时不持 s.mu。
+// agent）；不受限的组在受限投递在途时等它结束，受限的一段结束后也要等受限 agent 停下。宿主不可用、投递失败或 agent
+// 拒收时收件原样留着，由 Run 循环每分钟重试；已交出、等应答的行跳过。调 s.th.* 时不持 s.mu。
 func (s *Service) flushInbox(ctx context.Context) {
 	s.inboxMu.Lock()
 	defer s.inboxMu.Unlock()
@@ -512,11 +512,20 @@ func (s *Service) flushInbox(ctx context.Context) {
 	if reset {
 		s.resetMainMode(ctx, main.ID)
 	}
-	if switching {
-		// 受限切换已开始：此后主线的任何一次启动都取受限 Profile，排进队列的消息会交给受限的 agent。普通组只投给
-		// 仍在跑的完整 agent，否则等受限的一段结束
+	if !busy {
 		v, known := s.th.AgentVariant(ctx, main.ID)
-		busy = !known || v == research.VariantMainRestricted
+		restricted := known && v == research.VariantMainRestricted
+		switch {
+		case switching:
+			// 受限切换已开始：此后主线的任何一次启动都取受限 Profile，排进队列的消息会交给受限的 agent。普通组只投给
+			// 仍在跑的完整 agent，否则等受限的一段结束
+			busy = !known || restricted
+		case restricted:
+			// 受限的一段已结束，受限 agent 却还在跑：回合终态先于 session_settled 到达，refresh 要等静止才停它，其间
+			// Deliver 会直接下发给它。让它静止后停掉（幂等），停下（停止途中排队的消息由下一次完整启动收下）再投
+			s.th.RefreshAgent(ctx, main.ID)
+			busy = true
+		}
 	}
 	if busy {
 		s.retryModeLater()
