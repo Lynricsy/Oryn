@@ -1,6 +1,7 @@
 // 推送探针的 UI 测试（ci/ios-push-check.sh 驱动，只在 CI 的模拟器里跑）：带 ORYN_PUSH_PROBE=1 冷启动 debug 包，
 // 探针（PushRegistrar.probe，仅 debug 构建）把 RFC 8291 附录 A 的接收端密钥写进共享钥匙串、请求通知授权并注册远程通知。
-// 系统授权框由 SpringBoard 弹出（simctl 不能预先授予通知权限），这里像用户一样点「允许」；没弹框（之前已授权）也照常继续。
+// 系统授权框由 SpringBoard 弹出（simctl 不能预先授予通知权限），这里像用户一样点「允许」；没弹框时照常走下去，
+// 把 alert=false 交给脚本判定（脚本新建模拟器，第 1 轮必须弹框）。
 // 之后两步交给脚本：
 //   p-launched  App 在前台：脚本等 AppDelegate 钩子的注册回调日志，simctl push challenge.apns，等 apns.challenge
 //   p-done      脚本 simctl terminate 后 push notify.apns，等 NSE 的 nse.* 日志

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # 单引号里的 '$(' 是字面量（找没展开的构建变量）；cleanup 经 trap 调用
 # shellcheck disable=SC2016,SC2329 source-path=SCRIPTDIR
-# iOS 推送探针（mobile.yml 的 ios-check「模拟器：推送探针」）：一次 CI 同时回答 M28 计划 Step 0 的三问并验收 Step 5。
+# iOS 推送探针（mobile.yml 的 ios-sim (push)）：一次 CI 同时回答 M28 计划 Step 0 的三问并验收 Step 5。
 #   P2 模板     包里有 PlugIns/NotificationService.appex，包名 com.lynricsy.oryn.NotificationService，两个版本号与主包相同
 #               （自定义 XcodeGen 模板 web/src-tauri/ios/project.yml 生效、ci/ios-nse.sh 跑过）。
-#   P1 钩子     debug 包带 ORYN_PUSH_PROBE=1 冷启动（PushE2ETests 点掉系统授权框），探针请求授权并 registerForRemoteNotifications；
-#               系统日志出现 apns.registered 或 apns.register_failed 之一即证明 tao 的 AppDelegate 补上的回调被 UIKit 调到了
-#               （不签名的包没有 aps-environment，失败回调同样算数）。
+#   P1 钩子     debug 包带 ORYN_PUSH_PROBE=1 在新建的模拟器上首次冷启动（PushE2ETests 点掉系统授权框），探针请求授权并
+#               registerForRemoteNotifications；系统日志出现 apns.registered 或 apns.register_failed 之一即证明 tao 的
+#               AppDelegate 补上的回调被 UIKit 调到了（不签名的包没有 aps-environment，失败回调同样算数）。
+#               第 1 轮必须弹出系统授权框：没弹框说明通知权限已被别的运行定下，注册回调与 challenge 的结论都不可信，直接判失败。
 #   challenge   App 在前台时 simctl push ci/ios-push/challenge.apns：出现 apns.challenge foreground=true（willPresent 不展示、
 #               转成 pushchallenge 事件）。
 #   P3 NSE      simctl terminate 后 push ci/ios-push/notify.apns：nse.received → nse.keys found=true → nse.decrypted ok=true
@@ -44,9 +45,14 @@ predicate='subsystem == "com.lynricsy.oryn.push"'
 work=$(mktemp -d)
 runner=""
 streamer=""
+udid=""
 cleanup() {
   if [[ -n $runner ]]; then kill "$runner" 2>/dev/null || true; fi
   if [[ -n $streamer ]]; then kill "$streamer" 2>/dev/null || true; fi
+  if [[ -n $udid ]]; then
+    xcrun simctl shutdown "$udid" 2>/dev/null || true
+    xcrun simctl delete "$udid" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -108,9 +114,11 @@ note ""
 
 # shellcheck source=ios-sim.sh
 source "$here/ios-sim.sh"
+# 新建一台同款模拟器（退出时删掉）：通知权限只能由 SpringBoard 的系统授权框决定（simctl 不能预先授予），
+# 镜像预置或之前用过的设备可能已经拒绝过授权，之后不再弹框，simctl push 也被拒（UNErrorDomain 2003）
 pick=$(pick_iphone)
-udid=$(jq -r .udid <<<"$pick")
-note "模拟器：$(jq -r '"\(.name)（iOS \(.os)）"' <<<"$pick")"
+udid=$(xcrun simctl create "Oryn CI Push" "$(jq -r .type <<<"$pick")" "$(jq -r .runtime <<<"$pick")")
+note "模拟器：$(jq -r '"\(.name)（iOS \(.os)）"' <<<"$pick")，本次新建（${udid}）"
 note ""
 
 command -v xcodegen >/dev/null || brew install xcodegen
@@ -242,41 +250,48 @@ round() {
   # P1 钩子、自检与 challenge（App 在前台）
   req=""
   if wait_req p-launched 300; then
+    local prompted=1
     if jq -e '.alert == true' <<<"$req" >/dev/null; then
       note "系统授权框：已点「允许」"
+    elif ((n > 1)); then
+      note "系统授权框：没有出现（前一轮已在这台模拟器上允许）"
     else
-      note "系统授权框：没有出现（这台模拟器之前已决定过通知权限）"
-    fi
-    if wait_log 60 'probe\.start'; then
-      if wait_log 90 'apns\.(registered|register_failed)'; then
-        note "- P1 钩子：AppDelegate 收到了远程通知注册回调"
-      else
-        note "- P1 钩子：$((90 * wait_scale)) 秒内既没有 apns.registered 也没有 apns.register_failed（UIKit 没调到补上的回调）"
-        round_core=0
-      fi
-      show 'apns\.hook'
-      show 'apns\.(registered|register_failed)'
-      if seen 'probe\.vector ok=true' >/dev/null; then
-        note "- 自检：App 进程里 WebPushDecrypt 解开了 RFC 8291 附录 A"
-      else
-        note "- 自检：没有 probe.vector ok=true（WebPushDecrypt 解不开 RFC 8291 附录 A）"
-        round_core=0
-      fi
-      show 'probe\.vector'
-      note "探针写入接收端密钥："
-      show 'probe\.keys'
-    else
-      note "- 探针没有启动（没有 probe.start）：debug 构建的 #if DEBUG 或环境变量 ORYN_PUSH_PROBE 没生效"
+      note "- 系统授权框：新建的模拟器上没有出现，不再等注册回调与 challenge（通知权限没由本次决定，两项结论都不可信）"
+      prompted=0
       round_core=0
     fi
+    if ((prompted == 1)); then
+      if wait_log 60 'probe\.start'; then
+        if wait_log 90 'apns\.(registered|register_failed)'; then
+          note "- P1 钩子：AppDelegate 收到了远程通知注册回调"
+        else
+          note "- P1 钩子：$((90 * wait_scale)) 秒内既没有 apns.registered 也没有 apns.register_failed（UIKit 没调到补上的回调）"
+          round_core=0
+        fi
+        show 'apns\.hook'
+        show 'apns\.(registered|register_failed)'
+        if seen 'probe\.vector ok=true' >/dev/null; then
+          note "- 自检：App 进程里 WebPushDecrypt 解开了 RFC 8291 附录 A"
+        else
+          note "- 自检：没有 probe.vector ok=true（WebPushDecrypt 解不开 RFC 8291 附录 A）"
+          round_core=0
+        fi
+        show 'probe\.vector'
+        note "探针写入接收端密钥："
+        show 'probe\.keys'
+      else
+        note "- 探针没有启动（没有 probe.start）：debug 构建的 #if DEBUG 或环境变量 ORYN_PUSH_PROBE 没生效"
+        round_core=0
+      fi
 
-    xcrun simctl push "$udid" "$bundle" "$here/ios-push/challenge.apns"
-    if wait_log 30 'apns\.challenge foreground=true'; then
-      note "- challenge：前台收到网关 challenge，未展示并转成 pushchallenge 事件"
-      show 'apns\.challenge'
-    else
-      note "- challenge：$((30 * wait_scale)) 秒内没有 apns.challenge foreground=true（willPresent 没收到 simctl push 的 challenge）"
-      round_core=0
+      xcrun simctl push "$udid" "$bundle" "$here/ios-push/challenge.apns"
+      if wait_log 30 'apns\.challenge foreground=true'; then
+        note "- challenge：前台收到网关 challenge，未展示并转成 pushchallenge 事件"
+        show 'apns\.challenge'
+      else
+        note "- challenge：$((30 * wait_scale)) 秒内没有 apns.challenge foreground=true（willPresent 没收到 simctl push 的 challenge）"
+        round_core=0
+      fi
     fi
     ok p-launched
   else
@@ -340,7 +355,7 @@ case $adhoc in
     round 1 "临时签名包（PUSH_ADHOC_SIGN=1）" "$signed"
     ;;
   *)
-    round 1 "不签名包（与 ios-check 编出的包相同）" "$built"
+    round 1 "不签名包（与 ios-build 编出的包相同）" "$built"
     ;;
 esac
 if ((round_core == 1)); then
