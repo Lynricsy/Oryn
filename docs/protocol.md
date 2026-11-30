@@ -1941,6 +1941,15 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 - 命令面板（`web/src/components/palette`，独立分块按需加载）：Ctrl/⌘+K 在 AppShell 内任何位置开关（输入框里同样生效），侧栏顶部的搜索按钮是所有宽度下（含手机）的入口。数据源：线程索引（标题、项目名、标签、worktree 分支；协调对话不列）、项目、Space、设置分区、操作（新建线程、收件箱、统计、设置、切换明暗）与本接口。本地匹配 `lib/palette-match.ts`：多词 AND、大小写与变音符折叠，折叠串逐码元记下原文来源区间，高亮落回原文。
 - 内容搜索在输入停顿 200ms 后请求（每组 3 条时 `limit = 4` 用来判断「更多」；展开后 `limit = 50`），查询变化时经 `AbortSignal` 取消在途请求。选中命中：跳到 `/t/<threadId>`（协调对话照常重定向到 Space / 助手页），再由 `transcript/reveal.ts` 的 `revealWhenReady` 每 120ms 重试定位，直到转录挂载、条目到齐并找到该条目（10 秒后放弃）。
 
+### 助手工具 `search_history`
+
+助手记忆开着时给全局助手对话（以及私有研究员、受限的一段）的宿主工具，用本接口同一套查询（`internal/coord/memory.go`）。
+
+- 入参 `{query, kind?: assistant|work, projectId?, before?, limit?, cursor?}`：`kind` 缺省两种都搜；`before` 只要该时间（UTC 毫秒）之前的消息；`limit` 缺省 10、上限 50；`cursor` 是上一次调用返回的 `nextCursor`，从那里往更早续扫（有 `cursor` 时以它为准，`before` 不再起作用；其余参数应与上次相同）。不带 `cursor` 的调用行为不变。
+- 出参 `{hits: [{threadId, title, kind, seq, ts, role, snippet}], nextCursor?}`，加不可信包裹。`nextCursor` 与 REST 同义：返回满一页，或全短词查询检查满 5000 条候选时给出，所以 `hits` 少于 `limit`、甚至为空时也可能有。
+- 工具描述与记忆段的用法说明都告诉助手：只要有 `nextCursor`，即使没有命中，也说明更早的历史还没扫到，可以带上 `cursor` 再调用。工具内部不自动连续翻页。
+- 错误：`kind` 不是两者之一、`query` 不合法（同 REST）、`cursor` 无法解析 → `invalid_request`。
+
 ## M15：GitHub OAuth App 与 robomp 等价能力
 
 计划见 `docs/plan-m15.md`（取代 `docs/plan-m14.md` 的 GitHub 部分）。部署、scope、组织批准、门禁与发布哨兵的使用说明见 `docs/deploy.md` 第 13 节。实现分布：

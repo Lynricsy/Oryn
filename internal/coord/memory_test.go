@@ -235,6 +235,47 @@ func TestSearchHistoryTool(t *testing.T) {
 	assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
 }
 
+// TestSearchHistoryCursor（审查 ST1-03）：较早的消息含短词「部署」，其后 5000 条都不含。全短词查询一页只检查 5000 条候选，
+// 首次调用没有命中，但带回 nextCursor；带上 cursor 续查后找到那条消息。
+func TestSearchHistoryCursor(t *testing.T) {
+	e := newEnv(t, true)
+	conv := e.assistant()
+	e.c.SetOwnerMemory(&fakeOwnerMemory{on: true}, nil)
+	w := e.work("w")
+	e.addMsgs(w.ID, 5001, func(i int) string {
+		if i == 0 {
+			return "上线前的部署清单"
+		}
+		return fmt.Sprintf("无关消息 %d", i)
+	})
+
+	type page struct {
+		Hits       []historyHit
+		NextCursor *string
+	}
+	call := func(args string) page {
+		t.Helper()
+		r := e.call(conv, ToolSearchHistory, args, true)
+		require.False(t, r.IsError, r.Text)
+		raw, _ := json.Marshal(r.Details)
+		var p page
+		require.NoError(t, json.Unmarshal(raw, &p))
+		return p
+	}
+	first := call(`{"query":"部署"}`)
+	assert.Empty(t, first.Hits)
+	require.NotNil(t, first.NextCursor, "空页也要给 nextCursor：更早的消息还没扫到")
+
+	next := call(`{"query":"部署","cursor":"` + *first.NextCursor + `"}`)
+	require.Len(t, next.Hits, 1)
+	assert.Equal(t, w.ID, next.Hits[0].ThreadID)
+	assert.Equal(t, "上线前的部署清单", next.Hits[0].Snippet)
+	assert.Nil(t, next.NextCursor)
+
+	r := e.call(conv, ToolSearchHistory, `{"query":"部署","cursor":"x"}`, true)
+	assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
+}
+
 // TestReadThreadSeq：全局助手可以读别的助手对话；aroundSeq / beforeSeq 读指定位置，每条带 seq；M19 起 Space 对话也可读。
 func TestReadThreadSeq(t *testing.T) {
 	e := newEnv(t, true)
