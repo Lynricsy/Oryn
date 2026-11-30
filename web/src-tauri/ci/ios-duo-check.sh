@@ -60,7 +60,10 @@ source "$here/ios-sim.sh"
 fail() {
   echo "::error::iPhone Duo 折叠往返（${1}）：${2}"
   echo "- ❌ ${1}：${2}" >>"$summary"
-  if [[ -n $udid && -n $duoctl ]]; then sim_shot "$out/duo-fail-$1.png" 30 || true; fi
+  if [[ -n $udid && -n $duoctl ]]; then
+    sim_shot "$out/duo-fail-$1.png" 30 || true
+    screens "fail-$1"
+  fi
   echo "--- 事件日志"
   cat "$log" 2>/dev/null || true
   [[ -n $log ]] && cp "$log" "$out/duo-events.jsonl" 2>/dev/null || true
@@ -83,9 +86,10 @@ until_ok() {
 }
 
 # pose <步骤> <open|close>：动画折叠（iOS 27.1 运行时上瞬间跳变会让模拟器之后切不了屏），读回状态写进摘要。
-# duoctl 拨完铰链后每 0.6 秒读一次当前屏，读到两块屏都没亮（换屏途中）就直接报 no display is active，
-# 不在它自己 8 秒的期限里接着等。CI 机器卡顿时换屏慢于 0.6 秒（runs 46383737516、46383741724 的 Duo
-# 都红在首次合上）：duoctl 报错后改由这里等铰链角度到位且目标屏亮起，等不到才判失败。
+# duoctl 拨完铰链后每 0.6 秒读一次当前屏，读到两块屏都没亮就直接报 no display is active，
+# 不在它自己 8 秒的期限里接着等（runs 46383737516、46383741724 的 Duo 都红在首次合上）。
+# duoctl 报错后改由这里等铰链角度到位且目标屏亮起，等不到才判失败。run 46422754343 等了 120 秒仍无亮屏，
+# 说明不全是换屏途中的瞬时空档；合上前后的屏幕状态见 screens 写进摘要的记录。
 # 只看亮屏不够：首次合上前外屏可能本来就亮着，铰链命令自身失败也会被当成恢复
 pose() {
   local screen=inner hinge='.hingeAngle >= 120'
@@ -97,6 +101,13 @@ pose() {
 }
 # posed <cover|inner> <jq 条件>：duoctl state 读到的当前屏是它，且铰链角度满足条件（读不到角度时 null 不满足）
 posed() { duo state | jq -e --arg s "$1" "(.activeScreen == \$s) and (.hingeAngle != null) and ($2)"; }
+# screens <标记>：duoctl 判当前屏用的 devicectl 屏幕列表（name / active / primary）写进摘要，原文存 duo-screens-<标记>.json。
+# run 46422754343 首次合上后 120 秒里一直 no display is active：区分合上前屏就没亮（休眠、没起来）还是合上后外屏没接上
+screens() {
+  sim_run 120 xcrun devicectl device info displays -d "$udid" --json-output - >"$out/duo-screens-$1.json" || true
+  echo "- ${1} 屏幕：\`$(jq -c '[.result.displays[] | {name, active, primary}]' "$out/duo-screens-$1.json" 2>/dev/null || echo 'devicectl 没有返回')\`" |
+    tee -a "$summary"
+}
 shot() { sim_shot_retry "$out/duo-$1.png" 60 || fail "$1" "duoctl screenshot 连续两次各 60 秒没有返回"; }
 
 duo_setup || fail setup "没有支持 iPhone Duo 的 iOS 运行时（需要 Xcode 27.1+）"
@@ -129,7 +140,8 @@ done
 sim_run 300 xcrun simctl boot "$udid" || fail setup "simctl boot 没有完成"
 sim_run 300 xcrun simctl bootstatus "$udid" -b || fail setup "simctl bootstatus 没有完成"
 sim_run 300 xcrun simctl install "$udid" "$app" || fail setup "simctl install 没有完成"
-# 先合上：从外屏起步
+# 先合上：从外屏起步（合上前的屏幕状态也记下，失败时对照）
+screens before-folded
 pose folded close
 # 与 boot / install 同一上限：Duo 模拟器上 install 返回后 LaunchServices 还在登记，get_app_container 实测卡过 74 秒以上
 data=$(sim_run 300 xcrun simctl get_app_container "$udid" "$bundle" data) || fail setup "simctl get_app_container 没有完成"
