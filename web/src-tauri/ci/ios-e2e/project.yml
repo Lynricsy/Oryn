@@ -43,5 +43,8 @@ schemes:
     test:
       targets: [OrynE2E]
       # 关掉 Xcode 的自动屏幕采集（缺省全程录屏、只在失败时保留）：截图全由脚本经 simctl 截，录屏用不上；
-      # 它全程占着模拟器的画面采集，同时段的 simctl io screenshot 常常卡到超时（run 46372162539 的 e2e.xcresult 里有 184 MB 录像）
+      # 它全程占着模拟器的画面采集，同时段的 simctl io screenshot 常常卡到超时（run 46372162539 的 e2e.xcresult 里有 184 MB 录像）。
+      # 前一项只让 scheme 写 systemAttachmentLifetime = keepNever（不保留）；采集格式缺省仍是 screenRecording，
+      # 显式改成 screenshots，录屏不从格式上留口子（ios-e2e-check.sh 把生成的 TestAction 打进日志核对）
       captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots

@@ -99,6 +99,12 @@ cp -R "$here/ios-e2e" "$work/proj"
 (cd "$work/proj" && xcodegen generate --quiet)
 xcb=(-project "$work/proj/OrynE2E.xcodeproj" -scheme OrynE2E -destination "id=$udid" -derivedDataPath "$work/dd")
 xcodebuild build-for-testing "${xcb[@]}" -quiet
+# 核对自动屏幕采集确实关了（project.yml）：生成的 scheme 与 build-for-testing 写出的 xctestrun 里的采集配置打进日志
+echo "--- 自动屏幕采集配置（scheme TestAction / xctestrun）"
+sed -n '/<TestAction/,/>/p' "$work/proj/OrynE2E.xcodeproj/xcshareddata/xcschemes/OrynE2E.xcscheme" | grep -E 'ScreenCapture|AttachmentLifetime' || true
+for run in "$work"/dd/Build/Products/*.xctestrun; do
+  plutil -p "$run" | grep -iE 'ScreenCapture|AttachmentLifetime' || echo "（${run##*/} 里没有采集相关的键）"
+done
 
 # mock Web UI 仍由 Vite 预览；探针把网页滚动、焦点与触摸记到单独的制品，和 sink.trace 按 ts 对齐。
 (cd "$web" && exec bun "$here/ios-e2e-preview.mjs" "$dist" "$port" "$out/sink-web.jsonl") >"$out/preview.log" 2>&1 &
