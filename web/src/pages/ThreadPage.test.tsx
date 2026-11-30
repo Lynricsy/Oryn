@@ -39,6 +39,7 @@ import type * as DockPillModule from "../components/composer/DockPill";
 import type * as CompactThreadHeaderModule from "../components/thread/CompactThreadHeader";
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
+import { realtime } from "../realtime/socket";
 import {
 	getThreadStore,
 	indexStore,

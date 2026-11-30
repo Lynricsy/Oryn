@@ -6,6 +6,7 @@
  */
 import type { Entry } from "../../api/client";
 import type { JsonRecord } from "../../state/message-builder";
+import { peekThreadStore } from "../../state/stores";
 import { toolResultIdOf } from "../../state/thread-reducer";
 import type { TranscriptItem } from "../../state/transcript";
 import { isRecord } from "../../tool-render/util";
