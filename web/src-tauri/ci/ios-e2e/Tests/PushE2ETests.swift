@@ -2,6 +2,8 @@
 // 探针（PushRegistrar.probe，仅 debug 构建）把 RFC 8291 附录 A 的接收端密钥写进共享钥匙串、请求通知授权并注册远程通知。
 // 系统授权框由 SpringBoard 弹出（simctl 不能预先授予通知权限），这里像用户一样点「允许」；没弹框时照常走下去，
 // 把 alert=false 交给脚本判定（脚本新建模拟器，第 1 轮必须弹框）。
+// 必须弹框的一轮（E2E_ALERT=1）等 120 × waitScale 秒：CI 机器卡顿时框在探针请求授权后 79 秒才出现
+// （run 46383737516），另一次 120 秒内没等到（run 46383741724）；其余轮次框不该出现，只等 30 × waitScale 秒。
 // 之后两步交给脚本：
 //   p-launched  App 在前台：脚本等 AppDelegate 钩子的注册回调日志，simctl push challenge.apns，等 apns.challenge
 //   p-done      脚本 simctl terminate 后 push notify.apns，等 NSE 的 nse.* 日志
@@ -24,7 +26,7 @@ final class PushE2ETests: E2ECase {
     // 页面语言随模拟器区域，两种文案都认；授权框可能挂在 SpringBoard 或 App 上
     let allow = NSPredicate(format: "label IN %@", ["Allow", "允许"])
     var tapped = false
-    _ = poll(timeout: 30) {
+    _ = poll(timeout: env["E2E_ALERT"] == "1" ? 120 : 30) {
       for alert in [springboard.alerts.firstMatch, app.alerts.firstMatch] where alert.exists {
         let button = alert.buttons.matching(allow).firstMatch
         if button.exists && button.isHittable {

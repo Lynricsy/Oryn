@@ -242,10 +242,12 @@ round() {
   mkdir -p "$data/tmp"
   rm -f "$data/tmp/events.jsonl"
 
-  # UI 测试在后台跑；TEST_RUNNER_ 前缀的变量由 xcodebuild 去掉前缀后交给测试进程（见 E2ESupport.swift 的交接）
+  # UI 测试在后台跑；TEST_RUNNER_ 前缀的变量由 xcodebuild 去掉前缀后交给测试进程（见 E2ESupport.swift 的交接）。
+  # E2E_ALERT=1：本轮必须弹授权框（新建模拟器的第 1 轮），测试按长预算等框
   local xlog="$out/xcodebuild-$n.log"
   rm -rf "$out/push-$n.xcresult"
   TEST_RUNNER_E2E_SYNC="$sync" TEST_RUNNER_E2E_LOG="$data/tmp/events.jsonl" TEST_RUNNER_E2E_WAIT_SCALE="$wait_scale" \
+    TEST_RUNNER_E2E_ALERT=$((n == 1 ? 1 : 0)) \
     xcodebuild test-without-building "${xcb[@]}" -only-testing:OrynE2E/PushE2ETests -parallel-testing-enabled NO \
     -resultBundlePath "$out/push-$n.xcresult" >"$xlog" 2>&1 &
   runner=$!
