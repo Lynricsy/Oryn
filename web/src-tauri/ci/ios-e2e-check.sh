@@ -251,6 +251,11 @@ calc() { awk "BEGIN { print $1 }"; }
 # 网页探针的事件（ios-e2e-preview.mjs 写入；beacon 到达顺序不保证，按 seq 排）
 wlog="$out/sink-web.jsonl"
 wlines() { wc -l <"$wlog" 2>/dev/null | tr -d ' ' || echo 0; }
+# transcript_shown：最近打开的页面（timeOrigin 最大）里，网页探针最后一次量到转录可视区里有消息行（页头基线等它）
+transcript_shown() {
+  jq -se 'map(select(.event == "transcript")) | (map(.nav) | max) as $n
+    | map(select(.nav == $n)) | sort_by(.seq) | last | .info.rows > 0' "$wlog"
+}
 # drag_card <起始行>：起始行之后第一次松手（touchend；系统滚动接走手势时可能是 touchcancel）时卡片的实际平移（pt）
 # = 侧栏宽 − 当时的根横滚位置（手指已按住静止，就是截图时的位置）；还没等到时退出码非 0
 drag_card() {
@@ -574,10 +579,12 @@ done
 echo "页头：$(jq -c '{lead, title, trail}' <<<"$hset")，侧栏宽 ${sink_w}"
 ok h-loaded "$(jq -c --argjson w "$sink_w" '{lead, title, trail, sinkW: $w}' <<<"$hset")"
 
-# 原生三件接管、网页三件隐藏的无障碍树断言在测试里（测试也等到页头下方出现了转录正文）；这里确认原生页头此刻是显示的。
-# 后面三处「原生页头原样回来」都拿 h-native 比，所以它要等页头横条停稳再收下：曾在转录还没排出来时截到空白背景（run 46372162539）
+# 原生三件接管、网页三件隐藏的无障碍树断言在测试里；这里确认原生页头此刻是显示的。后面三处「原生页头原样回来」都拿 h-native 比：
+# 液态玻璃页头透出背后的转录，所以先等网页探针量到转录可视区里有消息，再按页头横条连拍到停稳才收下
+# （曾在转录还没排出来时截到空白背景，run 46372162539）
 wait_req h-native 120
 last_is header.show '.alpha == 1' >/dev/null || fail h-native "原生页头不在显示状态：$(last header.show)"
+until_ok h-native 60 "转录可视区里有消息（网页探针 transcript.rows > 0）" transcript_shown
 steady_shot h-native "$rowx" "$ty" "$roww" "$th"
 ok h-native
 

@@ -175,6 +175,34 @@ function watchSink() {
 	window.addEventListener("resize", railSoon, { passive: true });
 	window.addEventListener("scroll", railSoon, { passive: true });
 	window.visualViewport?.addEventListener("resize", railSoon, { passive: true });
+	// 转录就绪（ios-e2e-check.sh 的 h-native 基线）：转录滚动容器里与它的可视区相交的消息行（带 data-entry-id 的行）数，
+	// 变化时记 transcript。同样推到两帧之后再量，避开虚拟列表测高与恢复滚动位置的过渡帧
+	let lastRows = -1;
+	let rowsQueued = false;
+	const transcriptSoon = () => {
+		if (rowsQueued) return;
+		rowsQueued = true;
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => {
+				rowsQueued = false;
+				const box = document.querySelector('[data-testid="transcript"]');
+				let rows = 0;
+				if (box) {
+					const view = box.getBoundingClientRect();
+					for (const row of box.querySelectorAll("[data-entry-id]")) {
+						const r = row.getBoundingClientRect();
+						if (r.height > 0 && r.bottom > view.top && r.top < view.bottom) rows++;
+					}
+				}
+				if (rows === lastRows) return;
+				lastRows = rows;
+				line("transcript", { rows });
+			}),
+		);
+	};
+	new MutationObserver(transcriptSoon).observe(document.documentElement, { subtree: true, childList: true });
+	// 转录容器自己滚动，scroll 不冒泡：在捕获阶段收
+	document.addEventListener("scroll", transcriptSoon, { capture: true, passive: true });
 	line("ready");
 }
 
