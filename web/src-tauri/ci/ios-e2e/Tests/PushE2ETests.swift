@@ -26,7 +26,8 @@ final class PushE2ETests: E2ECase {
     // 页面语言随模拟器区域，两种文案都认；授权框可能挂在 SpringBoard 或 App 上
     let allow = NSPredicate(format: "label IN %@", ["Allow", "允许"])
     var tapped = false
-    _ = poll(timeout: env["E2E_ALERT"] == "1" ? 120 : 30) {
+    let expectAlert = env["E2E_ALERT"] == "1"
+    _ = poll(timeout: expectAlert ? 120 : 30) {
       for alert in [springboard.alerts.firstMatch, app.alerts.firstMatch] where alert.exists {
         let button = alert.buttons.matching(allow).firstMatch
         if button.exists && button.isHittable {
@@ -37,7 +38,12 @@ final class PushE2ETests: E2ECase {
       }
       return false
     }
-    _ = try checkpoint("p-launched", ["alert": tapped])
+    if expectAlert && !tapped {
+      // 诊断（脚本收进制品）：框是没弹，还是弹了没被认出来（不在 alerts 里、按钮文案不同）
+      try? springboard.debugDescription.write(
+        to: sync.appendingPathComponent("springboard.txt"), atomically: true, encoding: .utf8)
+    }
+    _ = try checkpoint("p-launched", ["alert": tapped, "appState": app.state.rawValue])
     _ = try checkpoint("p-done")
   }
 }

@@ -264,6 +264,15 @@ round() {
     else
       note "- 系统授权框：新建的模拟器上没有出现，不再等注册回调、challenge 与 NSE（通知权限没由本次决定，结论都不可信）"
       round_core=0
+      # 诊断：两次都没弹框（runs 46383741724、46416214558，后一次等了 480 秒），App 也一直没收到授权回调。
+      # 留下此刻的画面、App 前后台状态、SpringBoard 无障碍树与通知相关的系统日志，判断框是没弹还是没被认出来
+      note "  App 状态（XCUIApplication.State：4 前台、3 后台、1 未运行）：$(jq -r '.appState // "?"' <<<"$req")"
+      sim_shot "$out/noalert-$n.png" 30 || true
+      cp "$sync/springboard.txt" "$out/springboard-$n.txt" 2>/dev/null || true
+      sim_run 180 xcrun simctl spawn "$udid" log show --style compact --start "$round_start" \
+        --predicate 'subsystem CONTAINS[c] "usernotification" OR process == "SpringBoard" AND eventMessage CONTAINS[c] "authoriz"' \
+        >"$out/noalert-$n-system.log" 2>&1 || true
+      note "  诊断：noalert-$n.png、springboard-$n.txt、noalert-$n-system.log（制品 ios-screenshot-push）"
     fi
     if ((round_auth == 1)); then
       if wait_log 60 'probe\.start'; then
