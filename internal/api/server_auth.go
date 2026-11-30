@@ -74,6 +74,8 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, agentcfg.ErrTooLarge):
 		WriteError(w, http.StatusRequestEntityTooLarge, "invalid_request", err.Error())
+	case errors.Is(err, agentcfg.ErrExists):
+		WriteError(w, http.StatusConflict, "exists", err.Error())
 	default:
 		slog.Error("处理请求失败", "method", r.Method, "path", r.URL.Path, "err", err)
 		WriteError(w, http.StatusInternalServerError, "internal", err.Error())

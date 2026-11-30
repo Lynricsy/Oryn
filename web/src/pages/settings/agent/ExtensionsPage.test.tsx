@@ -239,6 +239,7 @@ describe("ExtensionsPage", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "导入" }));
 		await waitFor(() => expect(home.batches).toHaveLength(1));
 		expect(home.batches[0]).toEqual({
+			requireAbsent: ["tools/weather"],
 			files: [
 				{
 					path: "tools/weather/data/icon.png",

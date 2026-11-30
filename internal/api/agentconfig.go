@@ -212,7 +212,7 @@ func applyAgentBatch(w http.ResponseWriter, r *http.Request, h *agentcfg.Home, v
 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是有效 JSON: "+err.Error())
 		return false
 	}
-	batch := agentcfg.Batch{Delete: req.Delete, Files: make([]agentcfg.BatchFile, 0, len(req.Files))}
+	batch := agentcfg.Batch{Delete: req.Delete, RequireAbsent: req.RequireAbsent, Files: make([]agentcfg.BatchFile, 0, len(req.Files))}
 	for _, f := range req.Files {
 		var content []byte
 		switch {

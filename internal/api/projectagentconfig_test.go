@@ -381,6 +381,31 @@ func TestAgentConfigBatchAPI(t *testing.T) {
 			assert.Equal(t, "invalid_request", r.code(t))
 		}
 		assert.Equal(t, []string{"rules/keep.md"}, h2ListPaths(t, e, c, base+"/files"))
+
+		// requireAbsent（WG2-01）：路径已作为文件、或作为其下有文件的目录存在 → 409 exists，整批不改盘
+		for _, ra := range []string{"rules/keep.md", "rules", "../x"} {
+			r := e.do("POST", base+"/batch", c, map[string]any{
+				"requireAbsent": []string{"skills/none", ra},
+				"delete":        []string{"rules/keep.md"},
+				"files":         []map[string]any{{"path": "rules/new.md", "content": "n"}},
+			})
+			if ra == "../x" {
+				assert.Equal(t, 400, r.status, "%s %s: %s", base, ra, r.body)
+				continue
+			}
+			assert.Equal(t, 409, r.status, "%s %s: %s", base, ra, r.body)
+			assert.Equal(t, "exists", r.code(t))
+		}
+		assert.Equal(t, []string{"rules/keep.md"}, h2ListPaths(t, e, c, base+"/files"))
+		r = e.do("GET", base+"/files/rules%2Fkeep.md", c, nil)
+		assert.Equal(t, "keep", string(r.body))
+		// 前缀只按整段路径匹配；不存在时照常写入
+		r = e.do("POST", base+"/batch", c, map[string]any{
+			"requireAbsent": []string{"rules/kee", "rules/new.md"},
+			"files":         []map[string]any{{"path": "rules/new.md", "content": "n"}},
+		})
+		require.Equal(t, 200, r.status, string(r.body))
+		assert.Equal(t, []string{"rules/keep.md", "rules/new.md"}, h2ListPaths(t, e, c, base+"/files"))
 	}
 
 	// 项目级：单文件超限 413；models.yml 400；未知项目 404 且不建目录

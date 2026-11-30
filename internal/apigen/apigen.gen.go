@@ -5035,13 +5035,17 @@ type AgentConfigApplyStatus struct {
 	Threads []AgentConfigRestartThread `json:"threads"`
 }
 
-// AgentConfigBatch 一批文件变更：先删 `delete`，再写 `files`
+// AgentConfigBatch 一批文件变更：先校验 `requireAbsent`，再删 `delete`，再写 `files`
 type AgentConfigBatch struct {
 	// Delete 要删除的路径（相对配置根）；是目录时删除其下全部文件，不匹配任何文件时忽略
 	Delete []string `json:"delete,omitempty"`
 
 	// Files 要写入的文件；已存在的覆盖
 	Files []AgentConfigBatchFile `json:"files,omitempty"`
+
+	// RequireAbsent 前置条件（相对配置根的路径）：执行时在写锁内检查，任一路径已作为文件存在、或作为目录且其下有文件 → 409 `exists`，
+	// 整批不改动任何文件。用于「新建式」导入，避免覆盖期间别处建出的同名条目；省略时不检查
+	RequireAbsent []string `json:"requireAbsent,omitempty"`
 }
 
 // AgentConfigBatchFile defines model for AgentConfigBatchFile.

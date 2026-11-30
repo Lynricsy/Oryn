@@ -3,14 +3,16 @@
  * - 所有文件都在同一个顶层文件夹下时去掉这一层，并以它的名字作建议名称；zip 没有顶层文件夹时以 zip 文件名作建议；
  * - 技能：根下没有 SKILL.md 但恰有一个子目录含 SKILL.md 时收窄到它（GitHub 仓库下载的 zip 常见）；多个时请逐个导入；
  * - 目标目录已存在时须勾选「替换」：同一批里先删除该目录再写入，整批一次请求；
- * - 已有文件清单还没读到或读取失败时无法判断是否同名，不能导入；提交前重取一次清单再判断，
- *   期间别处建了同名条目时不提交，改为要求勾选「替换」；
+ * - 已有文件清单还没读到或读取失败时无法判断是否同名，不能导入；
+ * - 新建（未确认替换）的批次带 `requireAbsent: [目标]`：期间别处建了同名条目时服务端整批拒绝（409 `exists`），
+ *   重取清单后改为要求勾选「替换」，不会静默覆盖；
  * - 条目入口缺失（技能缺 description、扩展缺 index / package.json、工具缺 index.ts）只提示，不阻止导入。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type AgentFile,
+	isExistsError,
 	useAgentFileActions,
 	useAgentFiles,
 } from "../../api/agent-config-queries";
@@ -182,22 +184,21 @@ export function EntryImportDialog({
 		if (!parsed || !canImport) return;
 		setBusy(true);
 		setError(null);
+		const batchFiles = toBatchFiles(target, parsed.files);
 		try {
-			// 对话框打开期间别处（另一标签页、CLI）可能建了同名条目：按刚取到的清单重新判断，
-			// 新出现的冲突交回界面（替换确认 / 名称错误），不提交
-			const fresh = await files.refetch();
-			const now = fresh.isSuccess ? targetState(fresh.data, target) : null;
-			if (!now || now.fileTaken || (now.exists && !replace)) {
-				setBusy(false);
-				return;
-			}
-			await actions.apply({
-				...(now.exists ? { delete: [target] } : {}),
-				files: toBatchFiles(target, parsed.files),
-			});
+			// 已确认替换：先删后写；新建：要求目标仍不存在，别处（另一标签页、CLI、助手）刚建的同名条目不被覆盖
+			await actions.apply(
+				exists
+					? { delete: [target], files: batchFiles }
+					: { requireAbsent: [target], files: batchFiles },
+			);
 			onClose();
 		} catch (e) {
-			setError(e);
+			if (isExistsError(e)) {
+				// 重取清单：同名目录 → 替换确认，同名文件 → 名称错误；重取失败 → 清单失败提示
+				setReplace(false);
+				await files.refetch();
+			} else setError(e);
 			setBusy(false);
 		}
 	};

@@ -419,7 +419,7 @@ describe("MarkdownCollection（技能）", () => {
 		expect(home.batches).toEqual([]);
 	});
 
-	it("导入：提交前重取清单，期间别处建了同名技能时不覆写，改为要求确认替换（WG1-01）", async () => {
+	it("导入：新建批次带 requireAbsent；期间别处建了同名技能、服务端回 409 exists 时不覆写，改为替换确认（WG2-01）", async () => {
 		const OLD = "---\ndescription: 旧技能\n---\n旧正文\n";
 		resetHome({});
 		mountSkills();
@@ -434,14 +434,19 @@ describe("MarkdownCollection（技能）", () => {
 		const replace = await within(dialog).findByRole("checkbox", {
 			name: /^整体替换/,
 		});
-		expect(home.batches).toEqual([]);
+		expect(home.batches).toHaveLength(1);
+		expect(home.batches[0]?.requireAbsent).toEqual(["skills/review"]);
+		expect(home.batches[0]?.delete).toBeUndefined();
 		expect(home.files["skills/review/SKILL.md"]).toBe(OLD);
+		expect(home.files["skills/review/scripts/old.sh"]).toBe("echo old\n");
+		expect(screen.getByRole("dialog")).toBe(dialog);
 		expect(submit).toBeDisabled();
 
 		fireEvent.click(replace);
 		fireEvent.click(submit);
-		await waitFor(() => expect(home.batches).toHaveLength(1));
-		expect(home.batches[0]?.delete).toEqual(["skills/review"]);
+		await waitFor(() => expect(home.batches).toHaveLength(2));
+		expect(home.batches[1]?.delete).toEqual(["skills/review"]);
+		expect(home.batches[1]?.requireAbsent).toBeUndefined();
 		expect(home.files["skills/review/scripts/old.sh"]).toBeUndefined();
 	});
 });

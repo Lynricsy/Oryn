@@ -2346,6 +2346,13 @@ export class MockServer {
 		}
 		if (p === "agent-config/batch" && m === "POST") {
 			const batch = (await req.json()) as Schemas["AgentConfigBatch"];
+			const taken = (batch.requireAbsent ?? []).find((a) =>
+				Object.keys(this.files).some(
+					(fp) => fp === a || fp.startsWith(`${a}/`),
+				),
+			);
+			if (taken !== undefined)
+				return json({ code: "exists", message: `目标已存在：${taken}` }, 409);
 			const deleted: string[] = [];
 			for (const d of batch.delete ?? [])
 				for (const fp of Object.keys(this.files))

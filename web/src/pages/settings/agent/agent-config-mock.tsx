@@ -78,6 +78,14 @@ export const agentFetch = vi.fn(
 		if (url.pathname === "/api/v1/agent-config/batch") {
 			const batch = (await req.json()) as Schemas["AgentConfigBatch"];
 			home.batches.push(batch);
+			const taken = (batch.requireAbsent ?? []).find((a) =>
+				Object.keys(home.files).some((p) => p === a || p.startsWith(`${a}/`)),
+			);
+			if (taken !== undefined)
+				return Response.json(
+					{ code: "exists", message: `目标已存在：${taken}` },
+					{ status: 409 },
+				);
 			const removed: string[] = [];
 			for (const d of batch.delete ?? [])
 				for (const p of Object.keys(home.files))

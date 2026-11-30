@@ -55,6 +55,8 @@ var (
 	ErrInvalidContent = errors.New("内容无效")
 	// ErrProjectRemoved 表示项目已删除（ProjectHomes.Remove 之后对其配置根的写入）；按「不存在」处理（REST 404）。
 	ErrProjectRemoved = fmt.Errorf("项目已删除：%w", fs.ErrNotExist)
+	// ErrExists 表示批次的 RequireAbsent 前置条件不满足：路径已作为文件存在，或作为目录且其下有文件（REST 409 exists）。
+	ErrExists = errors.New("目标已存在")
 )
 
 // Home 管理一个 omp 文本配置根：全局为 `<data_dir>/omp-home/`，项目级为 `<data_dir>/omp-projects/<projectId>/`。
@@ -393,9 +395,11 @@ type BatchFile struct {
 }
 
 // Batch 是一批文件变更：先删 Delete（每项是一个文件，或一个目录下的全部文件），再写 Files（覆盖已有）。
+// RequireAbsent 是前置条件：其中任一路径在执行时已作为文件存在、或作为目录且其下有文件，整批以 ErrExists 拒绝。
 type Batch struct {
-	Delete []string
-	Files  []BatchFile
+	Delete        []string
+	Files         []BatchFile
+	RequireAbsent []string
 }
 
 // BatchResult 是批量变更结果：Files 为本批写入的文件（按路径排序），Deleted 为被删除且未被本批重新写入的文件（排序）。
@@ -410,6 +414,7 @@ type BatchResult struct {
 // 路径非法或属于运行时数据、Files 内路径重复、内容不合规则、变更后同一路径既是文件又是目录 → ErrInvalidPath /
 // ErrExcludedPath / ErrInvalidContent；单文件、变更后整层的合计大小 / 文件数、两层下发预算超限 → ErrTooLarge；
 // 校验失败时不改任何文件。Delete 不匹配任何文件时忽略；目录删除只删 listLocked 列出、且不属于运行时数据的文件。
+// RequireAbsent 在写锁内按 listLocked 的现有文件检查（先于 Delete 生效），不满足 → ErrExists，同样不改任何文件。
 // models.yml 做密钥抽取（同 Put）。
 //
 // 落盘分三步（见 commitBatchLocked）：新文件先全部写进与配置根同一文件系统的暂存目录（文件名过长、磁盘满等写入错误
@@ -427,6 +432,14 @@ func (h *Home) Apply(ctx context.Context, b Batch, vault *secrets.Vault) (BatchR
 			return res, fmt.Errorf("%q: %w", p, err)
 		}
 		dels = append(dels, rel)
+	}
+	absent := make([]string, 0, len(b.RequireAbsent))
+	for _, p := range b.RequireAbsent {
+		rel, err := h.clean(p)
+		if err != nil {
+			return res, fmt.Errorf("%q: %w", p, err)
+		}
+		absent = append(absent, rel)
 	}
 	type entry struct {
 		content []byte
@@ -474,6 +487,13 @@ func (h *Home) Apply(ctx context.Context, b Batch, vault *secrets.Vault) (BatchR
 	list, err := h.listLocked()
 	if err != nil {
 		return res, err
+	}
+	for _, f := range list {
+		for _, a := range absent {
+			if f.Path == a || strings.HasPrefix(f.Path, a+"/") {
+				return res, fmt.Errorf("%w：%s", ErrExists, a)
+			}
+		}
 	}
 	// 变更后的最终文件集合（相对路径 → 大小）
 	final := make(map[string]int64, len(list)+len(paths))

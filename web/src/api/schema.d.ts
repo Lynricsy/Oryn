@@ -963,7 +963,7 @@ export interface paths {
         put?: never;
         /**
          * 批量增删项目级 omp 配置文件（M12.2；语义同 `applyAgentConfigBatch`）
-         * @description 先删后写，整批先校验再执行，规则同 `applyAgentConfigBatch`；项目级另拒绝 `models.yml` 与 `plans/`（400 `invalid_request`），
+         * @description 先删后写，整批先校验再执行，规则同 `applyAgentConfigBatch`（含 `requireAbsent` 不满足 → 409 `exists`）；项目级另拒绝 `models.yml` 与 `plans/`（400 `invalid_request`），
          *     配额同 `putProjectAgentConfigFile`（单文件 1 MiB、合计 16 MiB、2000 个文件，按变更后的整层计）。项目不存在 → 404 `not_found`。
          */
         post: operations["applyProjectAgentConfigBatch"];
@@ -2867,7 +2867,8 @@ export interface paths {
          *     「先删目录再写同一目录」即整体替换一个条目。整批先校验再执行：任一路径非法或属于运行时数据、`files` 内路径重复、
          *     写入后同一路径既是文件又是目录、内容校验失败（同 `putAgentConfigFile`）、`encoding: base64` 解码失败 → 400 `invalid_request`，
          *     不改动任何文件；单文件、合计、文件数或下发上限同 `putAgentConfigFile` 与 `importAgentConfig`（413 `invalid_request`）。
-         *     `delete` 与 `files` 不能都为空。成功后与单文件写入一样防抖下发。
+         *     `delete` 与 `files` 不能都为空。带 `requireAbsent` 时，其中任一路径在执行时已作为文件存在、或作为目录且其下有文件
+         *     → 409 `exists`，不改动任何文件（在写锁内检查，先于 `delete`）；省略时不检查。成功后与单文件写入一样防抖下发。
          */
         post: operations["applyAgentConfigBatch"];
         delete?: never;
@@ -11139,12 +11140,17 @@ export interface components {
             extractedSecrets: string[];
             warnings: components["schemas"]["AgentConfigWarning"][];
         };
-        /** @description 一批文件变更：先删 `delete`，再写 `files` */
+        /** @description 一批文件变更：先校验 `requireAbsent`，再删 `delete`，再写 `files` */
         AgentConfigBatch: {
             /** @description 要删除的路径（相对配置根）；是目录时删除其下全部文件，不匹配任何文件时忽略 */
             delete?: string[];
             /** @description 要写入的文件；已存在的覆盖 */
             files?: components["schemas"]["AgentConfigBatchFile"][];
+            /**
+             * @description 前置条件（相对配置根的路径）：执行时在写锁内检查，任一路径已作为文件存在、或作为目录且其下有文件 → 409 `exists`，
+             *     整批不改动任何文件。用于「新建式」导入，避免覆盖期间别处建出的同名条目；省略时不检查
+             */
+            requireAbsent?: string[];
         };
         AgentConfigBatchFile: {
             /** @description 相对配置根的路径，如 `skills/foo/scripts/run.sh` */

@@ -63,6 +63,11 @@ export function isModifiedError(e: unknown): boolean {
 	return e instanceof ApiError && e.status === 412;
 }
 
+/** 批次的 `requireAbsent` 前置条件不满足（目标已被别处建出）。 */
+export function isExistsError(e: unknown): boolean {
+	return e instanceof ApiError && e.status === 409 && e.code === "exists";
+}
+
 /**
  * 写入文本。给了 `base` 时先比对当前内容（`null` = 期望文件不存在），不一致抛 412 `modified`。
  */
@@ -81,7 +86,7 @@ export async function writeAgentText(
 	return (await res.json()) as AgentWriteResult;
 }
 
-/** 批量变更：先删 `delete`（文件或目录），再写 `files`；整批校验通过才执行。 */
+/** 批量变更：先删 `delete`（文件或目录），再写 `files`；整批校验通过才执行；`requireAbsent` 不满足时 409 `exists`。 */
 export async function applyAgentBatch(
 	batch: AgentBatch,
 ): Promise<AgentBatchResult> {

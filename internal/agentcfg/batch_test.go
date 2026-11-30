@@ -55,6 +55,55 @@ func TestHomeApplyReplaceDir(t *testing.T) {
 	assert.Len(t, all, 4)
 }
 
+// WG2-01：「新建式」导入带 RequireAbsent。目标已作为文件或非空目录存在 → ErrExists，整批不改盘（不留暂存目录）；
+// 不带 RequireAbsent 时照旧覆盖；目标不存在时照常写入。
+func TestHomeApplyRequireAbsent(t *testing.T) {
+	ctx := context.Background()
+	h, v, _ := newHome(t)
+	const oldSkill = "---\ndescription: 旧技能\n---\n旧正文\n"
+	const newSkill = "---\ndescription: 另一个技能\n---\n新正文\n"
+	_, err := h.Put(ctx, "skills/demo/SKILL.md", []byte(oldSkill), 0, v)
+	require.NoError(t, err)
+	_, err = h.Put(ctx, "skills/demo/scripts/old.sh", []byte("echo old\n"), 0, v)
+	require.NoError(t, err)
+	files := []agentcfg.BatchFile{
+		{Path: "skills/demo/SKILL.md", Content: []byte(newSkill)},
+		{Path: "skills/demo/ref/a.md", Content: []byte("参考\n")},
+	}
+	snapshot := func() map[string]string {
+		all, err := h.LoadAll()
+		require.NoError(t, err)
+		out := map[string]string{}
+		for p, b := range all {
+			out[p] = string(b)
+		}
+		return out
+	}
+	before := snapshot()
+
+	for _, ra := range []string{"skills/demo", "skills/demo/SKILL.md", "skills/demo/scripts", "skills"} {
+		_, err = h.Apply(ctx, agentcfg.Batch{RequireAbsent: []string{"skills/other", ra}, Files: files}, v)
+		require.ErrorIs(t, err, agentcfg.ErrExists, ra)
+		assert.Equal(t, before, snapshot(), "%s：整批不改盘", ra)
+	}
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(h.Dir()), "*.batch-*"))
+	assert.Empty(t, left, "不留暂存目录")
+	_, err = h.Apply(ctx, agentcfg.Batch{RequireAbsent: []string{"../x"}, Files: files}, v)
+	require.ErrorIs(t, err, agentcfg.ErrInvalidPath)
+
+	// 前缀按整段路径匹配：skills/dem 不算 skills/demo 的父目录
+	_, err = h.Apply(ctx, agentcfg.Batch{RequireAbsent: []string{"skills/dem", "skills/fresh"}, Files: []agentcfg.BatchFile{
+		{Path: "skills/fresh/SKILL.md", Content: []byte(newSkill)},
+	}}, v)
+	require.NoError(t, err)
+	assert.Equal(t, newSkill, snapshot()["skills/fresh/SKILL.md"])
+
+	// 不带 RequireAbsent：行为不变（覆盖已有文件）
+	_, err = h.Apply(ctx, agentcfg.Batch{Files: files}, v)
+	require.NoError(t, err)
+	assert.Equal(t, newSkill, snapshot()["skills/demo/SKILL.md"])
+}
+
 // 目录删除：只删该目录下的配置文件，变空的父目录一并清掉；同名前缀的兄弟目录不受影响；运行时数据不碰。
 func TestHomeApplyDeleteDir(t *testing.T) {
 	ctx := context.Background()
