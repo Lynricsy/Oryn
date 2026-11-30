@@ -251,10 +251,12 @@ calc() { awk "BEGIN { print $1 }"; }
 # 网页探针的事件（ios-e2e-preview.mjs 写入；beacon 到达顺序不保证，按 seq 排）
 wlog="$out/sink-web.jsonl"
 wlines() { wc -l <"$wlog" 2>/dev/null | tr -d ' ' || echo 0; }
-# transcript_shown：最近打开的页面（timeOrigin 最大）里，网页探针最后一次量到转录可视区里有消息行（页头基线等它）
+# transcript_shown：页头测试启动后（$hweb = 那时网页探针日志的行数；日志是追加写，同一输出目录重跑也会留着旧页）
+# 最近打开的页面（timeOrigin 最大，按所有事件算）里，网页探针最后一次量到转录可视区里有消息行。
+# 这一页还没有 transcript 读数时退出码非 0，继续等，不拿旧页的读数顶替
 transcript_shown() {
-  jq -se 'map(select(.event == "transcript")) | (map(.nav) | max) as $n
-    | map(select(.nav == $n)) | sort_by(.seq) | last | .info.rows > 0' "$wlog"
+  tail -n "+$((hweb + 1))" "$wlog" | jq -se '(map(.nav) | max) as $n
+    | map(select(.nav == $n and .event == "transcript")) | sort_by(.seq) | last | .info.rows > 0'
 }
 # drag_card <起始行>：起始行之后第一次松手（touchend；系统滚动接走手势时可能是 touchcancel）时卡片的实际平移（pt）
 # = 侧栏宽 − 当时的根横滚位置（手指已按住静止，就是截图时的位置）；还没等到时退出码非 0
@@ -545,9 +547,10 @@ echo "### iOS 原生页头端到端（真实网页 + 触摸）" >>"$summary"
 thread=T-0193a1b2-0000-7000-8000-00000000a001
 events=header-events.jsonl
 xlog="$out/xcodebuild-header.log"
-# 底栏测试留下的 App 先停掉，事件日志从头记
+# 底栏测试留下的 App 先停掉，事件日志从头记；记下网页探针日志此刻的行数，页头步骤只读之后的网页事件
 app_stop || exit 1
 rm -f "$log"
+hweb=$(wlines)
 TEST_RUNNER_E2E_SYNC="$sync" TEST_RUNNER_E2E_URL="$origin/t/$thread" TEST_RUNNER_E2E_LOG="$log" TEST_RUNNER_E2E_WAIT_SCALE="$wait_scale" \
   xcodebuild test-without-building "${xcb[@]}" -only-testing:OrynE2E/HeaderE2ETests -parallel-testing-enabled NO \
   -resultBundlePath "$out/header.xcresult" >"$xlog" 2>&1 &
