@@ -511,6 +511,17 @@
 			"ttsr": "Rules injected: {{rules}}"
 		},
 		"newSession": "New session",
+		"fleet": {
+			"job": "Background job {{name}}: {{status}}",
+			"agent": "Subagent {{name}}: {{status}}",
+			"running": "running",
+			"queued": "queued",
+			"done": "done",
+			"failed": "failed",
+			"stopped": "stopped",
+			"ended": "ended"
+		},
+		"reaction": "Reaction: {{emoji}}",
 		"redactedThinking": "(thinking redacted)",
 		"sending": "Sending",
 		"steer": "steer",

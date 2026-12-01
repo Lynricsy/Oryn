@@ -516,3 +516,52 @@ describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
 		);
 	});
 });
+
+describe("表情回应配对", () => {
+	it("用户消息之后的第一条回复开头的 Emoji 记到用户消息上；之后的回复不算", () => {
+		const entries = chain("a.jsonl", [
+			["message", user("帮我跑一下")],
+			["message", reply("🦊 好的")],
+			["message", reply("🎉 第二条")],
+			["message", user("再来")],
+			["message", reply("没有表情")],
+		]);
+		const [u1, a1, a2, u2, a3] = messages(build(entries));
+		expect(u1?.reaction).toBe("🦊");
+		expect(a1?.reacts).toBe(true);
+		expect(a2?.reacts).toBeUndefined();
+		expect(u2?.reaction).toBeUndefined();
+		expect(a3?.reacts).toBe(true);
+	});
+
+	it("在途回复回应历史里的用户消息：换掉那一行的副本，缓存的历史行不变", () => {
+		const entries = chain("a.jsonl", [["message", user("go")]]);
+		const history = buildTranscriptHistory({
+			entries,
+			leafEntryId: undefined,
+			notices: [],
+		});
+		const live: LiveMessage = {
+			messageId: "m1",
+			role: "assistant",
+			timestamp: 999,
+			rowKey: "live-0",
+			message: reply("👍 开始").message as JsonRecord,
+			partialJson: {},
+			ended: false,
+		};
+		const s = {
+			entries,
+			leafEntryId: undefined,
+			liveMessage: live,
+			liveTools: {},
+			liveToolOrder: [],
+			notices: [],
+		};
+		const [u, a] = messages(buildTranscript(s, history).items);
+		expect(u?.reaction).toBe("👍");
+		expect(a?.reacts).toBe(true);
+		const cached = messages(history.items)[0];
+		expect(cached?.reaction).toBeUndefined();
+	});
+});

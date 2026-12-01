@@ -46,6 +46,7 @@ vi.mock("../components/composer/DockTray", () => ({
 vi.mock("../components/thread/Dialogs", () => ({
 	PlanProposalDialog: () => null,
 	ThreadDialogs: () => null,
+	useSubagentTree: () => ({ nodes: [] }),
 }));
 vi.mock("../components/thread/EnvBanner", () => ({ EnvBanner: () => null }));
 vi.mock("../components/thread/ModeBar", () => ({

@@ -46,6 +46,7 @@ import { THEME_EVENT } from "../../state/theme";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { FrontmatterFields } from "./Frontmatter";
+import { remarkMentions } from "./mentions";
 import { MarkdownSourceContext, MdTable } from "./Table";
 import "./markdown.css";
 
@@ -63,6 +64,8 @@ const schema = {
 		span: [
 			...(defaultSchema.attributes?.span ?? []),
 			["className", "math-inline", "math-display"],
+			// 名字提及（`mentions.ts`）；只在调用方给的名字表里命中才换成芯片
+			"dataMention",
 		],
 		div: [
 			...(defaultSchema.attributes?.div ?? []),
@@ -382,6 +385,7 @@ function makeComponents(streaming: boolean, images = true): Components {
 			return <CodeBlock code={text} lang={lang} />;
 		},
 		a: MdLink,
+		span: MdSpan,
 		img: images ? MdImage : MdImageLink,
 		// 表格外包圆角描边容器（窄屏横向滚动，宽屏可伸出正文列），悬停时出复制按钮
 		table: ({ children, node }) => (
@@ -425,6 +429,26 @@ function isRelativeUrl(u: string): boolean {
 	return (
 		!/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWith("#") && !u.startsWith("//")
 	);
+}
+
+/** 正文里的名字提及：只在调用方给的名字表里才换成芯片（`MarkdownProps.mentions`）。 */
+export interface MarkdownMentions {
+	names: readonly string[];
+	render(name: string): ReactNode;
+}
+
+const MentionContext = createContext<MarkdownMentions | null>(null);
+
+function MdSpan({
+	node: _node,
+	children,
+	...rest
+}: ComponentProps<"span"> & { node?: unknown }): ReactNode {
+	const mentions = useContext(MentionContext);
+	const name = "data-mention" in rest ? rest["data-mention"] : undefined;
+	if (typeof name === "string" && mentions?.names.includes(name))
+		return mentions.render(name);
+	return <span {...rest}>{children}</span>;
 }
 
 function MdLink({ href, children }: ComponentProps<"a">): ReactNode {
@@ -498,6 +522,8 @@ export interface MarkdownProps {
 	 * mermaid 围栏按普通代码块显示（mermaid 渲染时会加载节点里的图片）
 	 */
 	images?: boolean;
+	/** 正文里整词出现的这些名字换成芯片（链接、代码里的不换）；流式中不要给，免得每个增量都重扫 */
+	mentions?: MarkdownMentions;
 }
 
 export const Markdown = memo(function Markdown({
@@ -506,6 +532,7 @@ export const Markdown = memo(function Markdown({
 	relativeTo,
 	document = false,
 	images = true,
+	mentions,
 }: MarkdownProps): ReactNode {
 	const assets = useAssetUrls();
 	const root = useRef<HTMLDivElement | null>(null);
@@ -562,6 +589,8 @@ export const Markdown = memo(function Markdown({
 		...(document ? [] : [remarkBreaks]),
 		...(math?.remark ?? []),
 	];
+	if (mentions && mentions.names.length > 0)
+		remarkPlugins.push([remarkMentions, { names: mentions.names }]);
 	// 内嵌 HTML 先解析成元素再统一清洗；先清洗再交给 KaTeX，避免其输出被剥掉样式类
 	const rehypePlugins: PluggableList = [
 		...(document ? [rehypeRaw] : []),
@@ -578,21 +607,23 @@ export const Markdown = memo(function Markdown({
 		>
 			{doc && <FrontmatterFields fields={doc.fields} />}
 			<RelativeUrlContext.Provider value={relativeTo ?? null}>
-				<MarkdownSourceContext.Provider value={source}>
-					<ReactMarkdown
-						remarkPlugins={remarkPlugins}
-						rehypePlugins={rehypePlugins}
-						components={
-							!images
-								? NO_IMAGE_COMPONENTS
-								: streaming
-									? STREAMING_COMPONENTS
-									: STATIC_COMPONENTS
-						}
-					>
-						{source}
-					</ReactMarkdown>
-				</MarkdownSourceContext.Provider>
+				<MentionContext.Provider value={mentions ?? null}>
+					<MarkdownSourceContext.Provider value={source}>
+						<ReactMarkdown
+							remarkPlugins={remarkPlugins}
+							rehypePlugins={rehypePlugins}
+							components={
+								!images
+									? NO_IMAGE_COMPONENTS
+									: streaming
+										? STREAMING_COMPONENTS
+										: STATIC_COMPONENTS
+							}
+						>
+							{source}
+						</ReactMarkdown>
+					</MarkdownSourceContext.Provider>
+				</MentionContext.Provider>
 			</RelativeUrlContext.Provider>
 			{lightbox && (
 				<ImageViewer

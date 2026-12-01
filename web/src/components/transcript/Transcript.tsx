@@ -221,6 +221,8 @@ function ItemView({
 					endedBlocks={item.endedBlocks}
 					turn={turn}
 					turnStart={turnStart}
+					reaction={item.reaction}
+					reacts={item.reacts}
 				/>
 			);
 		case "tool":

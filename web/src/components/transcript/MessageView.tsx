@@ -52,6 +52,7 @@ import {
 	parseOrynMessage,
 } from "../../lib/oryn-message";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
+import { splitReaction } from "../../lib/reaction";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
@@ -88,6 +89,7 @@ import { renderKnownCustomMessage } from "./CustomMessages";
 import { type TranscriptContextValue, useTranscriptContext } from "./context";
 import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
+import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useSmoothText } from "./smooth-text";
@@ -132,6 +134,23 @@ export function UserBubble({
 /** 用户消息开头的引用块（引用回复）：左侧竖线、弱色，与下面的回复正文分开。 */
 export const USER_QUOTE =
 	"whitespace-pre-wrap break-words border-border-strong border-l-2 pl-2.5 text-muted text-sm leading-5";
+
+/** 回复开头的表情回应，挂在被回应的用户消息上（与 omp / Tern 的气泡徽标一致）。 */
+function ReactionBadge({ emoji }: { emoji: string }): ReactNode {
+	const { t } = useTranslation();
+	const label = t("transcript.reaction", { emoji });
+	return (
+		<span
+			role="img"
+			aria-label={label}
+			title={label}
+			data-testid="reaction"
+			className="inline-flex h-7 min-w-9 items-center justify-center rounded-full border border-border bg-panel px-2 text-[15px] leading-none"
+		>
+			{emoji}
+		</span>
+	);
+}
 
 export function textOfContent(content: unknown): string {
 	if (typeof content === "string") return content;
@@ -733,12 +752,15 @@ function UserMessage({
 	entryId,
 	live,
 	turnStart,
+	reaction,
 }: {
 	message: JsonRecord;
 	entryId?: string;
 	live: boolean;
 	/** 连续用户消息中的第一条：右侧放用户头像。 */
 	turnStart: boolean;
+	/** 紧随其后的回复开头的回应 Emoji。 */
+	reaction?: string;
 }) {
 	const { t, i18n } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -808,6 +830,7 @@ function UserMessage({
 								<Badge icon="bolt">{t("transcript.synthetic")}</Badge>
 							)}
 							{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
+							{reaction && <ReactionBadge emoji={reaction} />}
 						</>
 					}
 				>
@@ -879,6 +902,11 @@ function UserMessage({
 				<Images content={message.content} />
 				<DraftEditChips drafts={draftEdits} />
 				<AttachmentChips attachments={attachments} />
+				{reaction && (
+					<div className="mt-1.5 flex justify-end">
+						<ReactionBadge emoji={reaction} />
+					</div>
+				)}
 			</UserBubble>
 			{menu}
 		</div>
@@ -1488,9 +1516,10 @@ function AssistantText({
 	contentIndex: number;
 }): ReactNode {
 	const shown = useSmoothText(text, streaming);
+	const mentions = useFleetMentions(shown, streaming);
 	const segs = useMemo(() => splitDrafts(shown), [shown]);
 	if (!segs.some((s) => s.type === "draft"))
-		return <Markdown text={shown} streaming={streaming} />;
+		return <Markdown text={shown} streaming={streaming} mentions={mentions} />;
 	return (
 		<>
 			{segs.map((s, k) =>
@@ -1500,6 +1529,7 @@ function AssistantText({
 						key={`m${k}`}
 						text={s.text}
 						streaming={streaming && k === segs.length - 1}
+						mentions={mentions}
 					/>
 				) : (
 					<div key={`d${s.ordinal}`} className="my-3 first:mt-0 last:mb-0">
@@ -1568,12 +1598,15 @@ function AssistantMessage({
 	live,
 	turn,
 	endedBlocks,
+	reacts,
 }: {
 	message: JsonRecord;
 	entryId?: string;
 	live: boolean;
 	turn?: TurnUsage;
 	endedBlocks?: readonly number[];
+	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
+	reacts?: boolean;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -1602,7 +1635,16 @@ function AssistantMessage({
 	});
 	let prev: FlowKind | null = null;
 	const blocks: ReactNode[] = [];
-	content.forEach((b, i) => {
+	let opening = reacts === true;
+	content.forEach((raw, i) => {
+		let b = raw;
+		if (opening && isRecord(raw) && raw.type === "text") {
+			// 回应只看第一个正文块；流式中还可能长成 Emoji 的开头先不显示
+			opening = false;
+			const split = splitReaction(String(raw.text ?? ""));
+			if (split.emoji !== undefined) b = { ...raw, text: split.body };
+			else if (split.pending && live) b = { ...raw, text: "" };
+		}
 		const kind = blockKind(b);
 		if (kind === null || !isRecord(b)) return;
 		const key = `${i}-${String(b.type)}`;
@@ -1899,6 +1941,8 @@ export function MessageView({
 	turn,
 	turnStart,
 	endedBlocks,
+	reaction,
+	reacts,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -1909,6 +1953,10 @@ export function MessageView({
 	turnStart?: boolean;
 	/** 在途消息里已收到 `*_end` 的内容块（按 contentIndex）：这些块不再算流式中。 */
 	endedBlocks?: readonly number[];
+	/** 用户消息：回复开头的回应 Emoji（见 `TranscriptItem`）。 */
+	reaction?: string;
+	/** 助手消息：开头的 Emoji 是回应，不进正文。 */
+	reacts?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -1919,6 +1967,7 @@ export function MessageView({
 					entryId={entryId}
 					live={live}
 					turnStart={turnStart === true}
+					reaction={reaction}
 				/>
 			);
 		case "assistant":
@@ -1929,6 +1978,7 @@ export function MessageView({
 					live={live}
 					turn={turn}
 					endedBlocks={endedBlocks}
+					reacts={reacts}
 				/>
 			);
 		case "bashExecution":

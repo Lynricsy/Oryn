@@ -192,4 +192,23 @@ describe("Markdown", () => {
 			vi.doUnmock("mermaid");
 		}
 	});
+
+	it("名字提及：正文里的整词换成芯片，反引号、链接与半个词里的不换", () => {
+		const { container } = render(
+			<Markdown
+				text={
+					"任务bg_1跑完了，`bg_1` 是代码，[bg_1](https://x.test) 是链接，xbg_1 不是，bg_12 也不是"
+				}
+				mentions={{
+					names: ["bg_1"],
+					render: (name) => <b data-testid="chip">{name}</b>,
+				}}
+			/>,
+		);
+		expect(screen.getAllByTestId("chip").map((c) => c.textContent)).toEqual([
+			"bg_1",
+		]);
+		expect(container.querySelector("code")?.textContent).toBe("bg_1");
+		expect(container.querySelector("a")?.textContent).toBe("bg_1");
+	});
 });

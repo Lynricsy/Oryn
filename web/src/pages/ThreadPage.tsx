@@ -37,6 +37,7 @@ import {
 	ThreadDialogs,
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
+import { useThreadFleet } from "../components/thread/fleet-hooks";
 import {
 	AboveEditorWidgets,
 	BelowEditorWidgets,
@@ -68,6 +69,7 @@ import {
 	type TranscriptContextValue,
 	type TranscriptViewHost,
 } from "../components/transcript/context";
+import { FleetContext } from "../components/transcript/fleet";
 import { Transcript } from "../components/transcript/Transcript";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
@@ -264,6 +266,8 @@ export function ThreadScreen({
 	const liveToolOrder = useThread(threadId, (s) => s.liveToolOrder);
 	const notices = useThread(threadId, (s) => s.notices);
 	const subagents = useThread(threadId, (s) => s.subagents);
+	// 正文里提到的后台任务 / 子 agent 渲染成带状态的芯片（transcript/fleet.tsx）
+	const fleet = useThreadFleet(threadId);
 	// 视图的阻塞请求（M33）不进输入坞，由转录里对应的视图作答
 	const pendingUi = useThread(threadId, dockPendingUi);
 	const plan = useThread(threadId, (s) => s.planProposal);
@@ -674,39 +678,43 @@ export function ThreadScreen({
 				>
 					<FileDropOverlay active={fileDrop.dragging} />
 					<TranscriptContext.Provider value={ctx}>
-						{/* morph-late：首条消息过渡时，气泡与「正在启动 agent…」在托盘走完约六成时淡入 */}
-						<div
-							className={`morph-late flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""} ${expanded && !showPanelColumn && edgeRight ? "dc-tr dc-br [--dc-r:calc(var(--sheet-r)_-_1px)] [--dc-gap:calc(0.5rem_+_1px)]" : ""}`}
-						>
-							{!snapshotReceived && entries.length === 0 ? (
-								<div className="flex flex-1 items-center justify-center text-muted">
-									{known || conn !== "open" ? (
-										<Spinner size={18} />
-									) : (
-										t("thread.notFound")
-									)}
-								</div>
-							) : (
-								<ToolsExpandContext.Provider value={rewind.toolsExpand}>
-									<Transcript
-										// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-										// 不能沿用上一线程的测高缓存、入场记录与贴底状态
-										key={threadId}
-										items={transcriptItems}
-										footer={rewind.active ? undefined : transcriptFooter}
-										insetTop={topInset + bleedTop + (rewind.active ? 32 : 0)}
-										insetBottom={dockH + 16}
-										onReadDirection={collapsible ? onReadDirection : undefined}
-										trayTop={mini && miniH > 0 ? miniH : undefined}
-										mainline={mainline && !rewind.active}
-										rewind={rewind.transcript}
-										{...(tail !== undefined
-											? { windowStart, onLoadEarlier: loadEarlier }
-											: {})}
-									/>
-								</ToolsExpandContext.Provider>
-							)}
-						</div>
+						<FleetContext.Provider value={fleet}>
+							{/* morph-late：首条消息过渡时，气泡与「正在启动 agent…」在托盘走完约六成时淡入 */}
+							<div
+								className={`morph-late flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""} ${expanded && !showPanelColumn && edgeRight ? "dc-tr dc-br [--dc-r:calc(var(--sheet-r)_-_1px)] [--dc-gap:calc(0.5rem_+_1px)]" : ""}`}
+							>
+								{!snapshotReceived && entries.length === 0 ? (
+									<div className="flex flex-1 items-center justify-center text-muted">
+										{known || conn !== "open" ? (
+											<Spinner size={18} />
+										) : (
+											t("thread.notFound")
+										)}
+									</div>
+								) : (
+									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
+										<Transcript
+											// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
+											// 不能沿用上一线程的测高缓存、入场记录与贴底状态
+											key={threadId}
+											items={transcriptItems}
+											footer={rewind.active ? undefined : transcriptFooter}
+											insetTop={topInset + bleedTop + (rewind.active ? 32 : 0)}
+											insetBottom={dockH + 16}
+											onReadDirection={
+												collapsible ? onReadDirection : undefined
+											}
+											trayTop={mini && miniH > 0 ? miniH : undefined}
+											mainline={mainline && !rewind.active}
+											rewind={rewind.transcript}
+											{...(tail !== undefined
+												? { windowStart, onLoadEarlier: loadEarlier }
+												: {})}
+										/>
+									</ToolsExpandContext.Provider>
+								)}
+							</div>
+						</FleetContext.Provider>
 					</TranscriptContext.Provider>
 					<div
 						className="absolute inset-x-0 top-0 z-30"

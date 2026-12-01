@@ -7,9 +7,12 @@
  * - 含叶子指针的文件沿 `parentId` 从叶子回溯到根得到活动分支；其它文件以其最后一条为叶子。
  * - 叠加层只渲染尚未被条目覆盖的在途消息（`(role,timestamp)`）与运行中工具（`toolCallId`）。
  * - 助手消息项带「走到它之前」的模型来源轨迹（`lib/turn-role.ts`），在途消息带分支末端的轨迹；回合头据此定身份。
+ * - 表情回应（`lib/reaction.ts`）：可回应的用户消息之后的第一条助手消息是它的回复，回复项标 `reacts`，
+ *   回复开头的 Emoji 记在用户消息项的 `reaction` 上；在途回复回应历史里的用户消息时，换掉那一项的副本。
  */
 
 import type { Entry } from "../api/client";
+import { openingText, splitReaction } from "../lib/reaction";
 import {
 	advanceTrail,
 	EMPTY_TRAIL,
@@ -41,6 +44,10 @@ export type TranscriptItem =
 			endedBlocks?: readonly number[];
 			/** 助手消息：走到它之前的模型来源轨迹（在途消息为分支末端的）。 */
 			trail?: SourceTrail;
+			/** 用户消息：紧随其后的回复开头的回应 Emoji。 */
+			reaction?: string;
+			/** 助手消息：它是一条可回应的用户消息的回复，第一个正文块开头的 Emoji 是回应、不进正文。 */
+			reacts?: boolean;
 	  }
 	| {
 			kind: "tool";
@@ -68,6 +75,8 @@ export type TranscriptItem =
 			prevMode?: JsonRecord;
 	  }
 	| { kind: "notice"; key: string; seq: number; notice: Notice };
+
+type MessageItem = Extract<TranscriptItem, { kind: "message" }>;
 
 const SYNTHETIC_IDS: Record<string, true> = {
 	__title__: true,
@@ -285,6 +294,21 @@ function userText(message: JsonRecord): string {
 		.join("\n\n");
 }
 
+/** 能收到表情回应的消息：用户消息（IRC 转述除外，与 omp 一致），且有正文。 */
+function reactable(message: JsonRecord): boolean {
+	return (
+		message.role === "user" &&
+		!isRecord(message.parentIrc) &&
+		userText(message) !== ""
+	);
+}
+
+/** 助手回复开头的回应 Emoji。 */
+function reactionOf(message: JsonRecord): string | undefined {
+	const text = openingText(message.content);
+	return text === undefined ? undefined : splitReaction(text).emoji;
+}
+
 /** 主人亲自发出的视图回执：IRC 转述、合成消息不算（自动消息以 `[Oryn ` 开头，回执的格式本身就排除了它）。 */
 function receiptOf(message: JsonRecord) {
 	if (message.role !== "user") return null;
@@ -342,6 +366,8 @@ export interface TranscriptHistory {
 	trail: SourceTrail;
 	/** 按时间戳分组的条目（消息条目取消息时间戳，注入消息条目取条目时间戳）：判断在途消息是否已被条目覆盖。 */
 	byTimestamp: Map<unknown, Entry[]>;
+	/** 还没等到回复的可回应用户消息在 `items` 里的下标：在途回复的回应记到它上面。 */
+	reactAt?: number;
 }
 
 export function buildTranscriptHistory(
@@ -468,6 +494,20 @@ export function buildTranscriptHistory(
 	}
 	const overlayAt = out.length;
 	for (; ni < notices.length; ni++) out.push(noticeItem(notices[ni] as Notice));
+	// 表情回应：本函数新建的行，直接记在行上
+	let reactAt: number | undefined;
+	for (let i = 0; i < overlayAt; i++) {
+		const it = out[i];
+		if (it?.kind !== "message") continue;
+		if (reactable(it.message)) reactAt = i;
+		else if (it.message.role === "assistant" && reactAt !== undefined) {
+			const target = out[reactAt];
+			it.reacts = true;
+			const emoji = reactionOf(it.message);
+			if (emoji && target?.kind === "message") target.reaction = emoji;
+			reactAt = undefined;
+		}
+	}
 	return {
 		items: out,
 		overlayAt,
@@ -477,6 +517,7 @@ export function buildTranscriptHistory(
 		lastSeq,
 		trail,
 		byTimestamp,
+		reactAt,
 	};
 }
 
@@ -504,6 +545,10 @@ export function buildTranscript(
 	// 在途消息：等条目接替的已结束消息（landing）在前，正在进行的一条在后；行键与在途时相同，交接不重挂载
 	const landing = s.landing ?? [];
 	const inflight = s.liveMessage ? [...landing, s.liveMessage] : landing;
+	// 表情回应接着历史段配对：在途的用户消息直接记；回应历史里的用户消息时换掉那一行的副本（历史行不改）
+	let reactAt = history.reactAt;
+	let reactLive: MessageItem | undefined;
+	let reacted: { at: number; emoji: string } | undefined;
 	for (const live of inflight) {
 		if (
 			hiddenMessage(live.message) ||
@@ -513,7 +558,7 @@ export function buildTranscript(
 				false)
 		)
 			continue;
-		const item: TranscriptItem = {
+		const item: MessageItem = {
 			kind: "message",
 			key: live.rowKey,
 			seq: lastSeq + 0.6,
@@ -523,6 +568,22 @@ export function buildTranscript(
 			...(live.message.role === "assistant" ? { trail: history.trail } : {}),
 		};
 		overlay.push(item);
+		if (reactable(item.message)) {
+			reactLive = item;
+			reactAt = undefined;
+		} else if (item.message.role === "assistant") {
+			if (reactLive) {
+				item.reacts = true;
+				const emoji = reactionOf(item.message);
+				if (emoji) reactLive.reaction = emoji;
+			} else if (reactAt !== undefined) {
+				item.reacts = true;
+				const emoji = reactionOf(item.message);
+				if (emoji) reacted = { at: reactAt, emoji };
+			}
+			reactLive = undefined;
+			reactAt = undefined;
+		}
 		toolCallIdsOf(live.message, calledIds);
 		addReceipt(extra, item);
 	}
@@ -549,15 +610,19 @@ export function buildTranscript(
 	}
 
 	const at = history.overlayAt;
+	if (overlay.length === 0)
+		return {
+			items: history.items,
+			toolResults,
+			liveTools: s.liveTools,
+			viewAnswers: mergeAnswers(history.viewAnswers, extra),
+		};
+	const head = history.items.slice(0, at);
+	const target = reacted ? head[reacted.at] : undefined;
+	if (reacted && target?.kind === "message")
+		head[reacted.at] = { ...target, reaction: reacted.emoji };
 	return {
-		items:
-			overlay.length === 0
-				? history.items
-				: [
-						...history.items.slice(0, at),
-						...overlay,
-						...history.items.slice(at),
-					],
+		items: [...head, ...overlay, ...history.items.slice(at)],
 		toolResults,
 		liveTools: s.liveTools,
 		viewAnswers: mergeAnswers(history.viewAnswers, extra),

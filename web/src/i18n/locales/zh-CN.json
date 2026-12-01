@@ -511,6 +511,17 @@
 			"ttsr": "注入规则：{{rules}}"
 		},
 		"newSession": "新会话",
+		"fleet": {
+			"job": "后台任务 {{name}}：{{status}}",
+			"agent": "子 agent {{name}}：{{status}}",
+			"running": "运行中",
+			"queued": "排队中",
+			"done": "已完成",
+			"failed": "失败",
+			"stopped": "已停止",
+			"ended": "已结束"
+		},
+		"reaction": "回应：{{emoji}}",
 		"redactedThinking": "（思考内容已隐藏）",
 		"sending": "发送中",
 		"steer": "引导",
