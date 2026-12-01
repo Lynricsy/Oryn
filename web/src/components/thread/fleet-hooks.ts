@@ -1,12 +1,18 @@
 /**
  * 线程页的 fleet（`transcript/fleet.tsx`）：本线程的后台任务（`useThreadJobs`）与子 agent 派发树（`useSubagentTree`）
- * 合成「名字 → 状态」。内容没变时返回同一个对象，轮询换来的新快照不让正文重渲染。
+ * 合成「名字 → 各次运行」。同一个任务 id 复用过时每次运行各占一项（带 key 与启动时刻），由提及按回复时间定到其中一次；
+ * 任务与子 agent 同名时两边都不当提及。内容没变时返回同一个对象，轮询换来的新快照不让正文重渲染。
  */
 import { useMemo } from "react";
 import type { JobStatus } from "../../state/jobs";
 import { subagentVisualState } from "../../state/subagent-tree";
 import { uiStore } from "../../state/ui";
-import type { Fleet, FleetItem, FleetStatus } from "../transcript/fleet";
+import type {
+	Fleet,
+	FleetItem,
+	FleetRun,
+	FleetStatus,
+} from "../transcript/fleet";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { useSubagentTree } from "./Dialogs";
 import { openJob, useThreadJobs } from "./jobs-hooks";
@@ -29,14 +35,14 @@ const AGENT_STATUS: Record<AgentVisualState, FleetStatus> = {
 	unknown: "ended",
 };
 
-function openItem(name: string, item: FleetItem) {
-	if (item.kind === "job") openJob(name);
+function openRun(name: string, kind: FleetItem["kind"], run: FleetRun) {
+	if (kind === "job") openJob(name, run.key);
 	else
 		uiStore
 			.getState()
 			.open(
-				item.file
-					? { kind: "subagent", id: name, file: item.file }
+				run.file
+					? { kind: "subagent", id: name, file: run.file }
 					: { kind: "subagent", id: name },
 			);
 }
@@ -44,25 +50,31 @@ function openItem(name: string, item: FleetItem) {
 export function useThreadFleet(threadId: string): Fleet {
 	const { jobs } = useThreadJobs(threadId);
 	const { nodes } = useSubagentTree(threadId);
-	const entries: [string, FleetItem][] = [];
+	const items = new Map<
+		string,
+		{ kind: FleetItem["kind"]; runs: FleetRun[] }
+	>();
+	const clashes = new Set<string>();
+	const add = (name: string, kind: FleetItem["kind"], run: FleetRun) => {
+		const item = items.get(name);
+		if (!item) items.set(name, { kind, runs: [run] });
+		else if (item.kind !== kind) clashes.add(name);
+		else item.runs.push(run);
+	};
 	for (const { row } of nodes)
-		entries.push([
-			row.id,
-			{
-				kind: "agent",
-				status: AGENT_STATUS[subagentVisualState(row)],
-				...(row.file ? { file: row.file } : {}),
-			},
-		]);
-	// 同一个 id 复用过时取最近一次运行（列表按启动顺序）
+		add(row.id, "agent", {
+			status: AGENT_STATUS[subagentVisualState(row)],
+			...(row.file ? { file: row.file } : {}),
+		});
+	// 列表按启动顺序：复用的 id 各次运行依次排下
 	for (const job of jobs)
-		entries.push([job.id, { kind: "job", status: JOB_STATUS[job.status] }]);
-	const sig = entries
-		.map(
-			([name, it]) =>
-				`${name}\u0000${it.kind}\u0000${it.status}\u0000${it.file ?? ""}`,
-		)
-		.join("\u0001");
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 按内容签名缓存，entries 每次渲染都是新数组
-	return useMemo(() => ({ items: new Map(entries), open: openItem }), [sig]);
+		add(job.id, "job", {
+			status: JOB_STATUS[job.status],
+			key: job.key,
+			...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
+		});
+	for (const name of clashes) items.delete(name);
+	const sig = JSON.stringify([...items]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 按内容签名缓存，items 每次渲染都是新对象
+	return useMemo(() => ({ items, open: openRun }), [sig]);
 }

@@ -1508,15 +1508,18 @@ function AssistantText({
 	streaming,
 	entryId,
 	contentIndex,
+	at,
 }: {
 	text: string;
 	streaming: boolean;
 	entryId?: string;
 	/** 正文块在助手消息 `content[]` 里的下标（写作块键的前半段） */
 	contentIndex: number;
+	/** 所在回复的时间（毫秒）：正文里的任务提及按它定到那时已启动的那次运行 */
+	at?: number;
 }): ReactNode {
 	const shown = useSmoothText(text, streaming);
-	const mentions = useFleetMentions(shown, streaming);
+	const mentions = useFleetMentions(shown, streaming, at);
 	const segs = useMemo(() => splitDrafts(shown), [shown]);
 	if (!segs.some((s) => s.type === "draft"))
 		return <Markdown text={shown} streaming={streaming} mentions={mentions} />;
@@ -1616,6 +1619,8 @@ function AssistantMessage({
 		typeof message.stopReason === "string" ? message.stopReason : undefined;
 	const error =
 		typeof message.errorMessage === "string" ? message.errorMessage : undefined;
+	const at =
+		typeof message.timestamp === "number" ? message.timestamp : undefined;
 	// 回合末尾的消息由脚注承载整回合菜单；其余已结束的消息各自带一个菜单
 	const ownMenu = !live && !turn;
 	const ctxRef = useContextTarget<HTMLDivElement>({
@@ -1661,6 +1666,7 @@ function AssistantMessage({
 						streaming={streaming}
 						entryId={entryId}
 						contentIndex={i}
+						at={at}
 					/>
 				);
 				break;
