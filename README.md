@@ -517,3 +517,7 @@ I have read the Oryn CLA (sha256:<CLA.md 的 SHA-256>) and I hereby sign it
 ```
 
 语句里的摘要就是该修订 `CLA.md` 的 `sha256sum`，签名只对这份确切文本有效：CLA 文本改动后摘要随之改变，旧的签署评论不会被算作同意新文本，贡献者需要重新签署。签名记录后 PR 上的 `cla/<摘要前 12 位>` 状态检查转为通过，同一账号对同一文本只需签一次。签名存放在 `cla-signatures` 分支的 `signatures/cla.json`。修复提交作者邮箱或补签后，评论 `recheck` 可立即重新检查。维护者修改 CLA 的流程见 [`docs/development.md`](docs/development.md#cla-换版)。
+
+## 友情链接
+
+- [LINUX DO](https://linux.do)：新的理想型社区。
