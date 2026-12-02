@@ -285,7 +285,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 | 浏览器 | Web / PWA | 无需安装 |
 | Windows / macOS / Linux | Tauri 2 桌面 App | 无系统标题栏，macOS 原生红绿灯；托盘、全局快捷键、`oryn://` 深链接、开机自启（可隐藏窗口） |
 | Android | Tauri 2 App（`foss` / `gms`） | 沉浸式全面屏；端到端加密推送：`foss` 走 UnifiedPush，`gms` 配对即经官方推送网关走 FCM；通知上直接作答 |
-| iOS | Tauri 2 App（TestFlight） | iOS 26 原生 Liquid Glass：系统底栏悬浮在内容之上，页头视图菜单是系统液态玻璃菜单，标题菜单从胶囊里形变展开；iPhone Duo（iOS 27.1+）合上与展开横放时页头按钮和分区竖排进相机一侧的原生竖栏，折叠展开不重载页面；APNs 推送经官方网关，见 [附录 A](docs/mobile.md#附录-aios) |
+| iOS | Tauri 2 App（[TestFlight](https://testflight.apple.com/join/8QRYdUua)） | iOS 26 原生 Liquid Glass：系统底栏悬浮在内容之上，页头视图菜单是系统液态玻璃菜单，标题菜单从胶囊里形变展开；iPhone Duo（iOS 27.1+）合上与展开横放时页头按钮和分区竖排进相机一侧的原生竖栏，折叠展开不重载页面；APNs 推送经官方网关，见 [附录 A](docs/mobile.md#附录-aios) |
 | 终端 | `oryn` CLI | `thread attach` 流式交互，`sync` 把远端改动实时镜像到本机 |
 | Chrome | 浏览器中继扩展 | 让 agent 复用本机 Chrome 的登录态与内网；按标签页授权，新标签与高危操作在扩展里非阻塞审批，见 [features.md](docs/features.md#本机浏览器中继chrome-扩展) |
 
