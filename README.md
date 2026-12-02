@@ -9,7 +9,7 @@
 
 **自托管的 Coding Agent 工作台：每个对话线程独占一台隔离环境，模型与 Git 凭据默认经控制面出站代理注入，<br>在浏览器、桌面、手机与终端里接续同一份工作。**
 
-[快速开始](#快速开始) · [🤖 让 Agent 部署](#让-agent-替你部署) · [功能详解](docs/features.md) · [生产部署](docs/deploy.md) · [桌面端](docs/desktop.md) · [移动端](docs/mobile.md) · [协议](docs/protocol.md)
+[快速开始](#快速开始) · [🤖 让 Agent 部署](#让-agent-替你部署) · [功能详解](docs/features.md) · [生产部署](docs/deploy.md) · [桌面端](docs/desktop.md) · [移动端](docs/mobile.md) · [iOS 测试版](https://testflight.apple.com/join/8QRYdUua) · [协议](docs/protocol.md)
 
 </div>
 
