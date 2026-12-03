@@ -6096,7 +6096,8 @@
 			"set_box_app_visibility": "Changed an app's visibility",
 			"delete_box": "Deleted a box",
 			"api_call": "API operation",
-			"follow_topic": "Added a follow-up topic"
+			"follow_topic": "Added a follow-up topic",
+			"add_todo": "Added a project todo"
 		}
 	},
 	"schedule": {

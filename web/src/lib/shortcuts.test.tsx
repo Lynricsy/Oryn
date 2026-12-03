@@ -30,6 +30,7 @@ vi.mock("../realtime/socket", () => ({
 		onGitHubChanged: vi.fn(() => () => undefined),
 		onSshChanged: vi.fn(() => () => undefined),
 		onProjectRepoChanged: vi.fn(() => () => undefined),
+		onProjectTodosChanged: vi.fn(() => () => undefined),
 		onBoxesChanged: vi.fn(() => () => undefined),
 		onSandboxesChanged: vi.fn(() => () => undefined),
 		onArtifactsChanged: vi.fn(() => () => undefined),

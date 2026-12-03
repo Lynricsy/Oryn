@@ -1,6 +1,6 @@
 /**
  * 项目分区各页测试共用的桩（M24）：两个项目、setup 记录与 orb 工厂；按路径记账的 fetch 桩（项目、已归档项目、
- * 线程、用量统计、项目记忆开关、项目快照与 Agent 配置、仓库镜像状态……）；与 App 里项目路由一致的 `mount`。
+ * 线程、用量统计、项目记忆开关、项目快照与 Agent 配置、仓库镜像状态、项目待办……）；与 App 里项目路由一致的 `mount`。
  * 用例改 `kit` 上的字段准备数据，`resetKit()`（放在 beforeEach）还原默认值并装上 fetch 桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { vi } from "vitest";
 import type { Orb, Project, Schemas, Thread } from "../../api/client";
+import type { ProjectTodo } from "../../api/project-todos-queries";
 import type { UsageStat, UsageStats } from "../../api/stats-queries";
 import { ProjectCreatePage } from "./ProjectCreatePage";
 import { ProjectHomePage } from "./ProjectHomePage";
@@ -158,6 +159,8 @@ export const kit = {
 	reads: [] as string[],
 	/** `GET /projects/<id>/repo`（缺省：没有仓库，主页只显示一条说明） */
 	repoStatus: NO_REPO as Schemas["ProjectRepoStatus"],
+	/** 项目待办：项目 id → 服务端顺序的清单（未完成在前） */
+	todos: {} as Record<string, ProjectTodo[]>,
 };
 
 /** 项目级 Agent 配置（M12.2）：按项目存扁平文件；PUT 回带一条 possible_secret 警告。 */
@@ -201,6 +204,68 @@ async function projectAgentConfig(
 	return c === undefined
 		? Response.json({ code: "not_found", message: path }, { status: 404 })
 		: new Response(c);
+}
+
+/** 项目待办的六个操作，语义同服务端（未完成在前；新增、重新打开排到未完成末尾；重排忽略未知 id）。 */
+function projectTodos(
+	req: Request,
+	pid: string,
+	todoId: string | undefined,
+	body: Partial<Schemas["ProjectTodoPatch"]> & { ids?: string[] },
+): Response {
+	const all = kit.todos[pid] ?? [];
+	const open = all.filter((t) => t.doneAt === undefined);
+	const done = all.filter((t) => t.doneAt !== undefined);
+	const set = (todos: ProjectTodo[]) => {
+		kit.todos[pid] = todos;
+		return Response.json({ todos });
+	};
+	if (todoId === undefined) {
+		if (req.method === "GET") return Response.json({ todos: all });
+		if (req.method === "POST") {
+			const t: ProjectTodo = {
+				id: `ptd_NEW${all.length}`,
+				text: String(body.text ?? ""),
+				origin: "owner",
+				createdAt: 9,
+				updatedAt: 9,
+			};
+			kit.todos[pid] = [...open, t, ...done];
+			return Response.json(t, { status: 201 });
+		}
+		if (req.method === "PUT") {
+			const ids = body.ids ?? [];
+			const head = ids.flatMap((id) => open.filter((t) => t.id === id));
+			return set([
+				...head,
+				...open.filter((t) => !ids.includes(t.id)),
+				...done,
+			]);
+		}
+		return set(open);
+	}
+	const cur = all.find((t) => t.id === todoId);
+	if (!cur) return Response.json({ code: "not_found" }, { status: 404 });
+	if (req.method === "DELETE") {
+		kit.todos[pid] = all.filter((t) => t.id !== todoId);
+		return new Response(null, { status: 204 });
+	}
+	const next: ProjectTodo = { ...cur, updatedAt: 10 };
+	if (body.text !== undefined) next.text = body.text;
+	if (body.threadId === "") delete next.threadId;
+	else if (body.threadId !== undefined) next.threadId = body.threadId;
+	if (body.done === true) next.doneAt = 10;
+	if (body.done === false) delete next.doneAt;
+	const rest = all.filter((t) => t.id !== todoId);
+	kit.todos[pid] =
+		body.done === undefined
+			? all.map((t) => (t.id === todoId ? next : t))
+			: [
+					...rest.filter((t) => t.doneAt === undefined),
+					next,
+					...rest.filter((t) => t.doneAt !== undefined),
+				];
+	return Response.json(next);
 }
 
 export async function handle(req: Request): Promise<Response> {
@@ -306,6 +371,10 @@ export async function handle(req: Request): Promise<Response> {
 		}
 		return Response.json(next);
 	}
+	const todos = /^\/api\/v1\/projects\/([^/]+)\/todos(?:\/([^/]+))?$/.exec(
+		path,
+	);
+	if (todos) return projectTodos(req, todos[1] ?? "", todos[2], body ?? {});
 	if (path === "/api/v1/threads") {
 		const archived = q.get("archived") === "true";
 		const project = q.get("project");
@@ -358,6 +427,7 @@ export function resetKit(): void {
 	kit.threads = [];
 	kit.snapshots = [];
 	kit.agentFiles = {};
+	kit.todos = {};
 	kit.usage = usageByProject({});
 	kit.memoryProjects = [];
 	kit.writes = [];

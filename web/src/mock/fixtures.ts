@@ -784,6 +784,39 @@ export const projectSecrets: Record<string, Schemas["ProjectSecret"][]> = {
 	],
 };
 
+/**
+ * 项目待办，按项目 id：Oryn 一条普通未完成、一条未完成且由主线程承接、一条已完成（由线程登记）。
+ * 顺序同服务端列表：未完成按排序在前，已完成按完成时间倒序在后。
+ */
+export const projectTodos: Record<string, Schemas["ProjectTodo"][]> = {
+	[projects[0]?.id ?? ""]: [
+		{
+			id: "ptd_01JCZ0000000000000000TD001",
+			text: "给项目主页补一张「最近部署」卡片",
+			origin: "owner",
+			createdAt: NOW - 3 * 24 * HOUR,
+			updatedAt: NOW - 3 * 24 * HOUR,
+		},
+		{
+			id: "ptd_01JCZ0000000000000000TD002",
+			text: "WebSocket 断线重连后补拉漏掉的条目\n\n重连时带上 afterSeq，服务端按序补发；补发期间新帧排队。",
+			origin: "owner",
+			threadId: MAIN_THREAD,
+			createdAt: NOW - 2 * 24 * HOUR,
+			updatedAt: NOW - 5 * HOUR,
+		},
+		{
+			id: "ptd_01JCZ0000000000000000TD003",
+			text: "socket.ts 的退避常量缺单元测试",
+			origin: "agent",
+			sourceThreadId: "T-0193a1b2-0000-7000-8000-00000000a002",
+			doneAt: NOW - 3 * HOUR,
+			createdAt: NOW - 30 * HOUR,
+			updatedAt: NOW - 3 * HOUR,
+		},
+	],
+};
+
 /** 运行记录 id → 日志全文。 */
 export const setupLogs: Record<string, string> = Object.fromEntries(
 	Object.values(orbEnv).flatMap((env) =>

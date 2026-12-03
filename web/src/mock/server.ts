@@ -86,6 +86,7 @@ import { handleNotifyFetch } from "./notify";
 import { handleOrbFetch } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
+import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
 import { MockSandboxes } from "./sandboxes";
@@ -646,6 +647,13 @@ export class MockServer {
 		changed: () => this.broadcast({ type: "ssh.changed" }),
 		threads: this.threads,
 		orbs: this.orbs,
+	});
+	/** 项目待办。 */
+	readonly projectTodos = new MockProjectTodos({
+		changed: (projectId) =>
+			this.broadcast({ type: "project_todos.changed", projectId }),
+		projects: () => this.projects,
+		threads: this.threads,
 	});
 	/** 项目仓库镜像（M24）。 */
 	readonly repo = new MockRepo({
@@ -2198,6 +2206,8 @@ export class MockServer {
 			}
 			return json(this.gitIdentity ? { identity: this.gitIdentity } : {});
 		}
+		const todosRes = await this.projectTodos.handle(p, m, body);
+		if (todosRes) return todosRes;
 		const repoRes = await this.repo.handle(req, p, m, url);
 		if (repoRes) return repoRes;
 		const githubRes = await this.github.handle(p, m, body, url);
@@ -2466,37 +2476,18 @@ export class MockServer {
 		if (attRes) return attRes;
 		if (p === "threads" && m === "POST") {
 			const b = await body();
-			const ids = Array.isArray(b.attachments)
-				? (b.attachments as string[])
-				: [];
-			if (ids.some((a) => this.attachments.get(a)?.meta.threadId))
-				return json(
-					{ code: "attachment_not_found", message: "attachment" },
-					404,
-				);
-			// 挂到已有 orb 时沿用那台 orb 的 Profile，不解析项目默认（与 internal/threads 一致），不做冲突预检；
-			// mock 照旧另起一台 orb 演示，给它一张不带 Profile 的桌面
-			const executor = b.executor as Json | undefined;
-			if (executor?.kind === "runner")
-				return this.createRunnerThread(b, executor);
-			if (executor?.kind === "box") {
-				const target = this.boxes.threadTarget(
-					String(executor.boxId ?? ""),
-					typeof executor.app === "string" ? executor.app : undefined,
-				);
-				if (target instanceof Response) return target;
-				const orb = this.orbs.get(target.orbId);
-				if (!orb) return json({ code: "box_not_found", message: "box" }, 404);
-				const t = this.attachThread(b, orb, { cwd: target.cwd });
-				this.boxes.threadsChanged(orb.id);
-				return json({ thread: t }, 201);
+			// 从项目待办派发：先预检待办（不白建 orb），建好后把待办挂到新线程
+			const todoId = typeof b.todoId === "string" ? b.todoId : undefined;
+			if (todoId) {
+				const bad = this.projectTodos.checkLinkable(b.projectId, todoId);
+				if (bad) return bad;
 			}
-			const existing = executor?.kind === "orb";
-			const desktop = this.desktop.forNewOrb(
-				existing ? { browserProfileId: "" } : b,
-			);
-			if (desktop instanceof Response) return desktop;
-			return json({ thread: this.createThread(b, desktop) }, 201);
+			const res = this.postThread(b);
+			if (todoId && res.status === 201) {
+				const { thread } = (await res.clone().json()) as { thread: Thread };
+				this.projectTodos.link(String(b.projectId), todoId, thread.id);
+			}
+			return res;
 		}
 		const entriesMatch = /^threads\/([^/]+)\/entries$/.exec(p);
 		if (entriesMatch && m === "GET") {
@@ -2972,6 +2963,36 @@ export class MockServer {
 		if (lines.length === 0) return message;
 		const block = `<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n${lines.join("\n")}\n</oryn-attachments>`;
 		return message ? `${message}\n\n${block}` : block;
+	}
+
+	/** `POST threads` 按执行位置建线程（runner、box、已有 orb 或新 orb）。 */
+	private postThread(b: Json): Response {
+		const ids = Array.isArray(b.attachments) ? (b.attachments as string[]) : [];
+		if (ids.some((a) => this.attachments.get(a)?.meta.threadId))
+			return json({ code: "attachment_not_found", message: "attachment" }, 404);
+		// 挂到已有 orb 时沿用那台 orb 的 Profile，不解析项目默认（与 internal/threads 一致），不做冲突预检；
+		// mock 照旧另起一台 orb 演示，给它一张不带 Profile 的桌面
+		const executor = b.executor as Json | undefined;
+		if (executor?.kind === "runner")
+			return this.createRunnerThread(b, executor);
+		if (executor?.kind === "box") {
+			const target = this.boxes.threadTarget(
+				String(executor.boxId ?? ""),
+				typeof executor.app === "string" ? executor.app : undefined,
+			);
+			if (target instanceof Response) return target;
+			const orb = this.orbs.get(target.orbId);
+			if (!orb) return json({ code: "box_not_found", message: "box" }, 404);
+			const t = this.attachThread(b, orb, { cwd: target.cwd });
+			this.boxes.threadsChanged(orb.id);
+			return json({ thread: t }, 201);
+		}
+		const existing = executor?.kind === "orb";
+		const desktop = this.desktop.forNewOrb(
+			existing ? { browserProfileId: "" } : b,
+		);
+		if (desktop instanceof Response) return desktop;
+		return json({ thread: this.createThread(b, desktop) }, 201);
 	}
 
 	private createThread(

@@ -279,6 +279,23 @@ export class RealtimeClient {
 		for (const cb of [...this.projectRepoListeners]) cb(projectId);
 	}
 
+	/** 项目待办变更的监听者：收到 `project_todos.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
+	private readonly projectTodosListeners = new Set<
+		(projectId: string | null) => void
+	>();
+
+	/** 订阅「某个项目的待办变了」；连接（重新）建立时以 null 通知（全部项目）。返回取消订阅。 */
+	onProjectTodosChanged(cb: (projectId: string | null) => void): () => void {
+		this.projectTodosListeners.add(cb);
+		return () => {
+			this.projectTodosListeners.delete(cb);
+		};
+	}
+
+	private emitProjectTodosChanged(projectId: string | null) {
+		for (const cb of [...this.projectTodosListeners]) cb(projectId);
+	}
+
 	/** artifact 列表变更的监听者（M14）：收到 `artifacts.changed` 与每次连接建立时调用。 */
 	private readonly artifactsListeners = new Set<() => void>();
 	/** 连接（重新）建立、artifact 观看已重发之后调用：断线期间错过的实时状态（画布等）靠它补回。 */
@@ -564,6 +581,7 @@ export class RealtimeClient {
 			this.emitGitHubChanged();
 			this.emitSshChanged();
 			this.emitProjectRepoChanged(null);
+			this.emitProjectTodosChanged(null);
 			this.emitBoxesChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
@@ -914,6 +932,9 @@ export class RealtimeClient {
 				return;
 			case "project_repo.changed":
 				this.emitProjectRepoChanged(msg.projectId);
+				return;
+			case "project_todos.changed":
+				this.emitProjectTodosChanged(msg.projectId);
 				return;
 			case "artifacts.changed":
 				this.emitArtifactsChanged();

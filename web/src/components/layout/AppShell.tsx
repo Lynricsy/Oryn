@@ -27,6 +27,7 @@ import { useRealtimeBoxSync } from "../../api/box-queries";
 import { ApiError, UNAUTHORIZED_EVENT } from "../../api/client";
 import { useRealtimeGitHubSync } from "../../api/github-queries";
 import { useLanguageSync } from "../../api/language-queries";
+import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
 import { useMe } from "../../api/queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
 import { useRealtimeSandboxSync } from "../../api/sandbox-queries";
@@ -229,6 +230,8 @@ export function AppShell(): ReactNode {
 	useRealtimeSshSync();
 	// 项目仓库镜像（M24）同理
 	useRealtimeRepoSync();
+	// 项目待办同理
+	useRealtimeProjectTodosSync();
 	// Boxes（M23）同理
 	useRealtimeBoxSync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效
