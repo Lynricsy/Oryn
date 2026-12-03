@@ -653,19 +653,24 @@ stats:
 
 ```yaml
 # orynd.yaml（以下为默认值）
-snapshots: { enabled: true, max_age: "72h", max_depth: 16, min_setup: "10s", max_total_gb: 40, max_snapshot_gb: 10 }
+snapshots: { enabled: true, max_age: "72h", max_depth: 16, min_setup: "10s", max_total_gb: 40, max_snapshot_gb: 10,
+             prebuild: { enabled: true, debounce: "60s", min_interval: "15m", max_concurrent: 1, max_total: 4,
+                         renew_before: "12h", poll_interval: "10m", failure_backoff: "1h" } }
 pool:      { max_total: 2, max_age: "12h", active_window: "72h" }
 ```
 
 ### 项目快照
 
-- **什么时候拍**：项目 orb 第一次 setup 成功、且 setup 用时不少于 `min_setup` 时，orynd 在它进入 ready 之前让 provider 把磁盘存成快照（docker 驱动是 `docker commit`，这期间容器暂停几秒；sysbox 类型要先停机再拍，见下文）。只在 agent 从未在这台 orb 上运行过时才拍，而且是在 setup 脚本跑完、resume 与受管服务启动**之前**拍。所以快照里只有 setup 的产物，没有会话、附件、浏览器 Profile、agent 的改动，也没有服务运行时写下的东西。认领来的预热 orb 已经跑过服务，不发布快照。
-- **怎么用**：之后同一项目、同一 provider、同一类型的新 orb 从快照启动。orbd 会 `git fetch` 基线：HEAD 没变就跳过 setup，只跑 resume；HEAD 变了就在快照的环境上把 setup 增量重跑一遍，成功后发布新快照。所以 setup 脚本要能重复执行。如果新的基线改动了仓库里的 `.oryn/setup`、`.agents/setup`、`.oryn/services.yaml` 或 `.amp/services.yaml`（内容、可执行位、符号链接目标任一变化都算），或者旧 HEAD 不是新基线的祖先（force push 等情况），旧快照就直接退役，下一个 orb 从基础镜像全新 setup。浅克隆的项目会多 fetch 一次历史来判断祖先关系；仍判断不了的，按「不是快进」处理。
-- **什么时候失效**：项目的仓库、分支、setup 脚本、env 模式密钥与降级模型 key（只看名字与修改时间），或者 provider 的基础镜像，任何一项变化，旧快照就退役，下一个 orb 从基础镜像重来。重建 orb 镜像（`make image`）会让该 provider 上的全部快照失效。同一条血统最多复用 `max_age`（72 小时），最多刷新 `max_depth` 次；orb 是否真的从快照启动，以 provider 的上报为准，orb 内的程序无法让控制面误判、借此续期。
-- **磁盘**：快照是 provider 宿主上的镜像，名字是 `oryn-snap-…`。单个快照超过 `max_snapshot_gb` 就直接作废，不会挤掉别的项目（不写时取 10 与 `max_total_gb` 中较小的一个）。`max_total_gb` 约束的是快照缓存：每个 provider 把可用（ready）快照「相对基础镜像多占的字节」加起来，超过上限时按最近使用时间退役其它项目的快照，新发布的那份总是保留。退役的快照如果还有 orb 在用，它的镜像归那台 orb，不计入上限，等 orb 删掉后由回收器删除；所以宿主上快照镜像的实际占用，可能暂时高于 `max_total_gb`，多出的部分正是这些 orb 引用着的镜像。`docker image prune -a` 删掉未被容器引用的快照也没关系，下一个 orb 会退回基础镜像并重新发布。
+- **谁来拍**：缺省开启后台预构建（M35，`snapshots.prebuild.enabled`）。快照由不绑定线程的构建 orb 制作（`pool_state = prebuild`，不可认领，不计入 `pool.max_total`）；用户线程的 orb 不再拍快照，还没被认领的预热 orb（`warming`）仍可发布。构建 orb 在 setup 脚本跑完、resume 与受管服务启动**之前**、进入 ready 之前让 provider 把磁盘存成快照（docker 驱动是 `docker commit`，这期间容器暂停几秒；sysbox 类型要先停机再拍，见下文）。所以快照里只有 setup 的产物，没有会话、附件、浏览器 Profile、agent 的改动，也没有服务运行时写下的东西。认领来的预热 orb 已经跑过服务，不发布快照。关闭预构建时回到 M11a 的做法：第一个完成 setup（用时不少于 `min_setup`、agent 尚未运行）的线程 orb 发布快照，从快照启动、HEAD 变了的 orb 增量 setup 后发布新快照。
+- **什么时候开建**：项目还没有快照；控制面读到的基线前进了（托管仓库直接读，外部仓库读镜像；GitHub webhook、orb 推送、镜像同步完成会立即触发对账，另有 30 秒一次的周期对账，每 `poll_interval` 兜底同步一次镜像）；血统离 `max_age` 不到 `renew_before`，或刷新次数到了 `max_depth`。
+- **从哪里建**：兼容的前进（快进，且 `.oryn/setup`、`.agents/setup`、`.oryn/services.yaml`、`.amp/services.yaml` 都没变）在旧快照上增量构建。setup 输入变化（内容、可执行位、符号链接目标任一变化都算）、不是快进、远端回滚或项目配置哈希变化时，旧快照立即退役（`setup_changed` / `config_changed`），后台从基础镜像重建，这期间新 orb 从基础镜像起。续期从基础镜像重建，新快照发布之前旧快照照常命中（先建后拆）。镜像读数早于快照的 ready 时间时，不据此判断基线，只踢一次同步。
+- **限速**：基线新提交被看到后等 `debounce` 再开建，连续推送只建最新的提交；同一项目、provider、类型两次开建至少相隔 `min_interval`；每个 provider 同时至多 `max_concurrent` 个、全局至多 `max_total` 个构建；只建活跃项目（`pool.active_window` 内有新线程），只建项目默认的 provider 与类型；同一目标提交失败后退避 `failure_backoff`；从基础镜像构建的 setup 短于 `min_setup` 时不发布，之后配置与 setup 输入不变就不再空建。这些状态存在 `project_prebuilds` 表里，重启不清零。构建结束时，项目预热台数没满就转为 `idle` 预热 orb（所以预热 orb 总在最新基线上），否则回收。
+- **怎么用**：同一项目、同一 provider、同一类型的新 orb 从快照启动。orbd 会 `git fetch` 基线：HEAD 没变就跳过 setup，只跑 resume；HEAD 变了就在快照的环境上把 setup 增量重跑一遍，但不发布快照。所以 setup 脚本要能重复执行。用户线程的 orb 增量 setup 时若发现 setup 输入变了或旧 HEAD 不是新基线的祖先，同样退役旧快照（`setup_changed`）。浅克隆的项目会多 fetch 一次历史来判断祖先关系；仍判断不了的，按「不是快进」处理。
+- **什么时候失效**：项目的仓库、分支、setup 脚本、env 模式密钥与降级模型 key（只看名字与修改时间），或者 provider 的基础镜像，任何一项变化，旧快照就退役，下一个 orb 从基础镜像重来。重建 orb 镜像（`make image`）会让该 provider 上的全部快照失效。同一条血统最多复用 `max_age`（72 小时），最多刷新 `max_depth` 次（开启预构建时会在这之前提前续期）；orb 是否真的从快照启动，以 provider 的上报为准，orb 内的程序无法让控制面误判、借此续期。
+- **磁盘**：快照是 provider 宿主上的镜像，名字是 `oryn-snap-…`。单个快照超过 `max_snapshot_gb` 就直接作废，不会挤掉别的项目（不写时取 10 与 `max_total_gb` 中较小的一个）。`max_total_gb` 约束的是快照缓存：每个 provider 把可用（ready）快照「相对基础镜像多占的字节」加起来，超过上限时按最近使用时间退役其它项目的快照，新发布的那份总是保留。退役的快照如果还有 orb 在用，它的镜像归那台 orb，不计入上限，等 orb 删掉后由回收器删除；所以宿主上快照镜像的实际占用，可能暂时高于 `max_total_gb`，多出的部分正是这些 orb 引用着的镜像。`docker image prune -a` 删掉未被容器引用的快照也没关系，下一个 orb 会退回基础镜像，快照随后重新构建。
 - **事故处置**：怀疑某次 setup 把不该留的东西（后门、泄露的凭据）拍进了快照时，执行 `oryn project snapshots rm <项目>`。这会把可用的和正在构建的快照一起作废，之后的 orb 从基础镜像全新 setup。快照镜像的配置里不保留 orb 令牌等环境变量。
 - **dispatch 驱动**：基础镜像只按引用名识别（`ref:<镜像>`），镜像内容变了但引用名不变时，要靠 72 小时上限兜底；它也不上报快照大小，所以配额对它不起作用。
-- **管理**：项目设置页的「项目快照」开关与快照表；CLI `oryn project snapshots ls <项目>`，`oryn project snapshots rm <项目> [--type <类型>]`。
+- **管理**：项目设置页的「项目快照」开关、快照表与每个 provider、类型的预构建状态；CLI `oryn project snapshots ls <项目>`（有预构建记录时另列一张表：`TYPE PROVIDER PREBUILD TARGET NEXT ERROR`，`PREBUILD` 为 `idle` / `waiting` / `building` / `backoff`），`oryn project snapshots rm <项目> [--type <类型>]`。
 
 ### 预热池
 

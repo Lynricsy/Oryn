@@ -4,7 +4,7 @@
 
 在线版（带截图）：https://docs.oryn.best/guide/projects/environment/
 
-每个新线程都在一台新的执行环境（orb）里开始。项目的开发环境由两个生命周期脚本声明：`setup` 在新环境首次创建时执行一次，`resume` 在环境冻结后唤醒时执行。setup 成功后 Oryn 给环境拍一份项目快照，之后的新线程从快照启动、跳过构建；高频项目还可以保留几台已经完成 setup 的预热环境。
+每个新线程都在一台新的执行环境（orb）里开始。项目的开发环境由两个生命周期脚本声明：`setup` 在新环境首次创建时执行一次，`resume` 在环境冻结后唤醒时执行。Oryn 在后台跟着项目基线把跑完 setup 的环境做成项目快照，新线程从快照启动、跳过构建；高频项目还可以保留几台已经完成 setup 的预热环境。
 
 脚本的查找顺序、日志与失效规则的完整说明见 [`.oryn/setup` 与 `.oryn/resume`](skill://oryn-docs/reference/project-files/setup-resume.md)。
 
@@ -75,23 +75,25 @@ git lfs pull
 
 ## 使用项目快照
 
-项目首次完成 `.oryn/setup` 后自动生成干净的磁盘快照：Docker 提交镜像，Firecracker 用 `reflink` 复制稀疏盘。之后同一项目、同一 Provider、同一类型的新环境从快照启动，跳过构建，直接运行 `.oryn/resume`。
+项目快照是跑完 `.oryn/setup` 的干净磁盘：Docker 提交镜像，Firecracker 用 `reflink` 复制稀疏盘。同一项目、同一 Provider、同一类型的新环境从快照启动，跳过构建，直接运行 `.oryn/resume`。
 
-**什么时候拍**：环境第一次 setup 成功、setup 用时不少于 `snapshots.min_setup`，并且 Agent 从未在这台环境上运行过。快照在 setup 脚本跑完、resume 与受管服务启动之前拍，所以快照里只有 setup 的产物，没有会话、附件、浏览器 Profile、Agent 的改动，也没有服务运行时写下的东西。
+**谁来拍、什么时候拍**：控制面另开一台不绑定线程的构建环境在后台制作快照，你的线程环境不拍。项目还没有快照、控制面读到的基线前进了（推送到基线分支后很快就会发现），或者快照血统快到期时，控制面开建。连续推送会被合并，只建最新的提交；只为最近有新线程的项目、只为项目默认的 Provider 与类型构建。快照在 setup 脚本跑完、resume 与受管服务启动之前拍，所以快照里只有 setup 的产物，没有会话、附件、浏览器 Profile、Agent 的改动，也没有服务运行时写下的东西。setup 用时短于 `snapshots.min_setup` 的项目不建快照。
 
-**从快照启动时**：环境会 `git fetch` 基线。HEAD 没变就跳过 setup、只跑 resume；HEAD 变了就在快照的环境上把 setup 增量重跑一遍，成功后发布新快照。
+**怎么建**：基线只是向前推进、setup 相关文件没变时，在旧快照上增量构建；血统到期前从基础镜像重建，新快照发布之前旧快照照常使用。构建结束后，项目的预热环境没满时，构建环境直接转为预热环境，所以预热环境总在最新基线上。
 
-**什么时候失效**：下列任一项变化，旧快照就退役，下一个环境从基础镜像全新 setup：
+**从快照启动时**：环境会 `git fetch` 基线。HEAD 没变就跳过 setup、只跑 resume；HEAD 变了（新快照还没建好）就在快照的环境上把 setup 增量重跑一遍，但不发布快照。
+
+**什么时候失效**：下列任一项变化，旧快照立即退役，后台从基础镜像重建，这期间的新环境从基础镜像全新 setup：
 
 - 项目的仓库、分支、setup 脚本；
 - 项目的 env 模式密钥与降级模型 key（只看名字与修改时间），以及项目级环境变量；
 - Provider 的基础镜像；
 - 新的基线改动了仓库里的 `.oryn/setup`、`.agents/setup`、`.oryn/services.yaml` 或 `.amp/services.yaml`（内容、可执行位、符号链接目标任一变化都算）；
-- 旧 HEAD 不是新基线的祖先（例如 force push）。
+- 旧 HEAD 不是新基线的祖先（例如 force push 或远端回滚）。
 
-同一条快照血统的复用时长与刷新次数也有上限，由管理员设置，见[快照与预热池](skill://oryn-docs/admin/backends/snapshots-pool.md)。
+同一条快照血统的复用时长与刷新次数、后台预构建的开关与限速都由管理员设置，见[快照与预热池](skill://oryn-docs/admin/backends/snapshots-pool.md)。管理员关闭后台预构建时，改由第一个完成 setup 的线程环境发布快照，从快照启动、HEAD 变了的环境增量 setup 后发布新快照。
 
-在项目设置「环境」分组的「快照与预热」里开关项目快照、查看快照表。等价命令：
+在项目设置「环境」分组的「快照与预热」里开关项目快照、查看快照表与每个 Provider、类型的预构建状态。等价命令（有预构建记录时，`ls` 另列一张预构建状态表）：
 
 ```bash
 oryn project snapshots ls <项目>

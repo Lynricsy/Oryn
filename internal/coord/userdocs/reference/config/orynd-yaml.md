@@ -104,6 +104,14 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | `snapshots.min_setup` | 时长 | `10s` | `min_setup` 是值得建立新血统的最短 setup 耗时；更快的 setup 不建快照。 约束：须为正。 |
 | `snapshots.max_total_gb` | 整数 | `40` | `max_total_gb` 是每个 provider 上项目快照（相对基础镜像）合计占用的上限。 约束：至少为 1。 可在 设置 → 控制面 覆盖，无需重启。 |
 | `snapshots.max_snapshot_gb` | 整数 | `0`（自动） | 单个快照（相对基础镜像）的大小上限，单位 GB；超出即作废删除，不挤占其它快照。`0` = 未设置，取 10 与 `max_total_gb` 中较小的一个。 约束：`0` 或 1 至 `max_total_gb`。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `snapshots.prebuild.enabled` | 布尔 | `true` | `enabled` 是后台预构建的全局开关：开启时由不绑定线程的构建 orb 跟着基线制作项目快照，用户线程的 orb 不再发布快照；关闭后用户线程的 orb 照旧自己发布快照。 |
+| `snapshots.prebuild.debounce` | 时长 | `60s` | `debounce` 是基线新提交首次被观察到之后等多久才开建：合并连续推送，只建最新的提交。 约束：须为正。 |
+| `snapshots.prebuild.min_interval` | 时长 | `15m` | `min_interval` 是同一个键（项目、provider、类型）两次开建之间的最小间隔。 约束：不小于 `debounce`。 |
+| `snapshots.prebuild.max_concurrent` | 整数 | `1` | `max_concurrent` 是每个 provider 上同时进行的预构建上限。 约束：1–8。 |
+| `snapshots.prebuild.max_total` | 整数 | `4` | `max_total` 是全局同时进行的预构建上限。 约束：1–32。 |
+| `snapshots.prebuild.renew_before` | 时长 | `12h` | `renew_before` 是血统到 `snapshots.max_age` 之前多久从基础镜像提前重建（旧快照在新快照发布之前照常使用）。 约束：须为正且小于 `snapshots.max_age`。 |
+| `snapshots.prebuild.poll_interval` | 时长 | `10m` | `poll_interval` 是兜底同步项目镜像的周期（没有 webhook 的项目靠它发现基线前进）。 约束：至少 `1m`。 |
+| `snapshots.prebuild.failure_backoff` | 时长 | `1h` | `failure_backoff` 是同一个目标提交构建失败后的退避时长。 约束：须为正。 |
 
 ## pool
 

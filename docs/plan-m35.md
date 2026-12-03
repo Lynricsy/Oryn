@@ -1,6 +1,6 @@
 # M35 — 项目快照后台预构建：实施计划
 
-> 状态：方案草案，D1–D5 待主人确认。行号只作提示，动手前按符号重读。
+> 状态：已实施（2026-12-03）。D1–D5 均按建议确认；与本文的出入见文末「实施记录」。行号只作提示，动手前按符号重读。
 > 调研底稿：`agent://SnapPoolScout`（快照与预热池）、`agent://BaselineScout`（基线信号、jobs、项目表）。
 > 本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。
 
@@ -242,3 +242,11 @@ snapshots:
 - **镜像落后**：只用新鲜读数（`readAt > ready_at`）比较，所以镜像还没同步到快照之后的状态时，不会被误判为远端回滚；这种情况走决策表第 3 行，先同步再判断。
 - **私有仓库镜像同步失败**：`BaselineSHA` 返回 `ok = false` 时只处理「没有快照」和续期两行，不按基线前进构建；同步错误已经在项目页显示。
 - **与用户线程争资源**：构建 orb 和用户线程在同一个 provider 上，由 `max_concurrent` 限制。暂不做优先级。
+
+## 实施记录
+
+- 实现：`internal/orbs/prebuild.go`（对账、闸门、构建 orb 生命周期、`PrebuildStatus`）、`internal/orbs/projsnap.go`（`publisher`、未命中触发对账、`markPrebuildFast`）、`internal/orbs/link.go`（构建 orb 的失败与结束）、`internal/repos/baseline.go`、`internal/setupinputs`。
+- 状态表比第 4 节多两列：`started_sha`（失败退避记在开建时的目标提交上）、`fast_sha`（与 `fast_hash` 配对，判断 setup 输入是否变过）。
+- 兼容判断的函数名是 `BaselineCompatible`，返回 `bool`；判断不了一律按不兼容，不再有 `unknown`。比较 setup 输入用 `diff-tree`（不受 external diff / textconv 配置影响）。
+- API 的预构建状态：`idle`、`waiting`、`building`、`backoff`；快照列表 `prebuilds[]` 带目标提交、下次可开建时间与最近错误。
+- 改 `base_branch` 与托管仓库 HEAD 不经过 `repos.Changed`，由 30 秒的周期对账发现。
