@@ -142,6 +142,8 @@ type CreateParams struct {
 	Prebuild bool
 	// FromBase 只与 Prebuild 一起用：从基础镜像全新构建，不选用（也不因选用而退役）项目快照。
 	FromBase bool
+	// PrebuildTarget 只与 Prebuild 一起用：开建时的目标基线提交（读不到基线时为空），与 orb 同一事务登记进 project_prebuilds。
+	PrebuildTarget string
 	// Computer 为真时建助手的电脑（M19）：无项目、不进预热池、不参与项目快照；全库至多一台未删除的。
 	Computer bool
 	// GithubIdentity 是 orb 的 GitHub 身份槽位（M14：user / agent）；空串等同 user。
@@ -845,8 +847,8 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (_ db.Orb, err err
 	if p.Prebuild && (p.ProjectID == "" || p.Pool || p.SnapshotID != "" || p.SnapshotOf != "" || p.BrowserProfileID != "") {
 		return db.Orb{}, fmt.Errorf("%w: 预构建 orb 须属于项目，且不能进预热池、指定快照或浏览器 Profile", ErrInvalidState)
 	}
-	if p.FromBase && !p.Prebuild {
-		return db.Orb{}, fmt.Errorf("%w: FromBase 只用于预构建 orb", ErrInvalidState)
+	if (p.FromBase || p.PrebuildTarget != "") && !p.Prebuild {
+		return db.Orb{}, fmt.Errorf("%w: FromBase / PrebuildTarget 只用于预构建 orb", ErrInvalidState)
 	}
 	if p.Computer && (p.Pool || p.ProjectID != "" || p.SnapshotID != "" || p.SnapshotOf != "") {
 		return db.Orb{}, fmt.Errorf("%w: 助手的电脑不属于项目，不能来自快照或预热池", ErrInvalidState)
@@ -967,6 +969,14 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 		}
 		if err := q.CreateOrb(ctx, params); err != nil {
 			return err
+		}
+		if p.Prebuild {
+			// M35：构建记录与 orb、spawn 任务同一事务，崩溃或登记失败不会留下没人跟踪、却占着并发名额的构建 orb
+			if err := q.StartProjectPrebuild(ctx, db.StartProjectPrebuildParams{
+				ProjectID: t.prj.ID, ProviderID: t.prov.ID, Type: t.typ, StartedAt: now, StartedSha: &p.PrebuildTarget, OrbID: &orbID,
+			}); err != nil {
+				return err
+			}
 		}
 		seq, err := q.InsertOrbEventSeq(ctx, db.InsertOrbEventSeqParams{OrbID: orbID, Ts: now, FromState: "", ToState: StateRequested, Detail: string(raw)})
 		if err != nil {

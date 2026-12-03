@@ -133,7 +133,11 @@ func (s *Service) countPrebuilds(ctx context.Context) (prebuildCounts, error) {
 	return c, nil
 }
 
-// sweepPrebuilds 结束失联的构建：orb 已删除或失效、已不是构建 orb，或超过最长存活时间（回收它）。
+// sweepPrebuilds 结束失联的构建与回收孤儿构建 orb：
+//   - 记录指向的 orb 已删除或失效、已不是构建 orb：结束记录；
+//   - 构建 orb 已进 ready（进 ready 即构建结束，runPhase 的收尾没做完，例如进程在两步之间退出）：结束记录并回收；
+//   - 超过最长存活时间：结束记录并回收；
+//   - 存活的构建 orb 没有任何记录指向它（不该出现：登记与建 orb 同一事务，见 insertOrb）：回收，不让它占并发名额。
 func (s *Service) sweepPrebuilds(ctx context.Context) {
 	rows, err := s.st.Q.ListRunningProjectPrebuilds(ctx)
 	if err != nil {
@@ -142,8 +146,10 @@ func (s *Service) sweepPrebuilds(ctx context.Context) {
 	}
 	now := s.nowMs()
 	stuck := (2*s.cfg.SetupTimeout + prebuildStuckSlack).Milliseconds()
+	tracked := map[string]bool{}
 	for _, r := range rows {
 		orbID := derefStr(r.OrbID)
+		tracked[orbID] = true
 		o, err := s.st.Q.GetOrb(ctx, orbID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows) || (err == nil && (o.DeletedAt != nil || poolDead(o.State))):
@@ -151,12 +157,26 @@ func (s *Service) sweepPrebuilds(ctx context.Context) {
 		case err != nil:
 			slog.Warn("读取构建 orb 失败", "orb", orbID, "err", err)
 		case derefStr(o.PoolState) != PoolPrebuild:
-			// 已转为 idle 或进入回收：结束标记在 runPhase 里没写成（例如进程在两步之间退出）
+			// 已转为 idle 或进入回收：结束标记在 runPhase 里没写成
 			s.endPrebuild(ctx, orbID, "构建结束但没有发布快照（原因见 orb 事件）")
+		case o.State == StateReady:
+			s.endPrebuild(ctx, orbID, "构建结束但没有发布快照（原因见 orb 事件）")
+			s.retirePoolOrb(ctx, orbID, PoolPrebuild, "prebuild_done")
 		case r.StartedAt != nil && now-*r.StartedAt >= stuck:
 			slog.Warn("预构建超时，回收构建 orb", "orb", orbID, "project", r.ProjectID)
 			s.endPrebuild(ctx, orbID, "构建超时")
 			s.retirePoolOrb(ctx, orbID, PoolPrebuild, "prebuild_stuck")
+		}
+	}
+	orbs, err := s.st.Q.ListPoolOrbs(ctx, nil)
+	if err != nil {
+		slog.Warn("预构建清理失败", "err", err)
+		return
+	}
+	for _, o := range orbs {
+		if derefStr(o.PoolState) == PoolPrebuild && !poolDead(o.State) && !tracked[o.ID] {
+			slog.Warn("回收没有构建记录的构建 orb", "orb", o.ID, "project", derefStr(o.ProjectID))
+			s.retirePoolOrb(ctx, o.ID, PoolPrebuild, "prebuild_orphan")
 		}
 	}
 }
@@ -283,17 +303,16 @@ func (s *Service) prebuildProject(ctx context.Context, prj *db.Project, counts *
 		return
 	}
 
-	orb, cerr := s.Create(ctx, CreateParams{ProjectID: prj.ID, Prebuild: true, FromBase: fromBase})
-	start := db.StartProjectPrebuildParams{ProjectID: prj.ID, ProviderID: t.prov.ID, Type: t.typ, StartedAt: nowMs, StartedSha: &target}
-	if cerr == nil {
-		start.OrbID = &orb.ID
-	}
-	// 创建失败也记开建时间：min_interval 照样约束重试
-	if err := s.st.Q.StartProjectPrebuild(ctx, start); err != nil {
-		slog.Warn("预构建：记录开建失败", "project", prj.ID, "err", err)
-	}
+	// 构建记录与 orb、spawn 任务同一事务写入（insertOrb）：不存在「orb 已在跑、记录没指向它」的中间状态
+	orb, cerr := s.Create(ctx, CreateParams{ProjectID: prj.ID, Prebuild: true, FromBase: fromBase, PrebuildTarget: target})
 	if cerr != nil {
 		slog.Warn("预构建：新建构建 orb 失败", "project", prj.ID, "err", cerr)
+		// 创建失败也记开建时间：min_interval 照样约束重试
+		if err := s.st.Q.StartProjectPrebuild(ctx, db.StartProjectPrebuildParams{
+			ProjectID: prj.ID, ProviderID: t.prov.ID, Type: t.typ, StartedAt: nowMs, StartedSha: &target,
+		}); err != nil {
+			slog.Warn("预构建：记录开建失败", "project", prj.ID, "err", err)
+		}
 		return
 	}
 	counts.total++

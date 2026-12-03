@@ -456,3 +456,52 @@ func TestPrebuildConcurrencyAndActivity(t *testing.T) {
 	e.buildEnded(a)
 	e.buildEnded(b)
 }
+
+// 构建记录与 orb 同一事务登记；没有记录指向的构建 orb（崩溃遗留）被回收、让出并发名额；进程在构建 orb 进 ready
+// 之后、收尾之前退出时，对账补做结束与回收。
+func TestPrebuildRegistrationAndOrphans(t *testing.T) {
+	e := newPrebuildEnv(t, nil)
+	ctx := context.Background()
+	prj := e.activeProject("app", sha1, nil)
+	gone := func(id string) func() bool {
+		return func() bool {
+			o, err := e.st.Q.GetOrb(ctx, id)
+			return err == nil && (o.State == StateDeleting || o.State == StateDeleted)
+		}
+	}
+
+	// 收尾前退出：一台已 ready、仍是 prebuild、记录还指向它的 orb
+	stale := e.createReady(CreateParams{ProjectID: prj})
+	_, err := e.st.DB.Exec(`UPDATE orbs SET pool_state = 'prebuild' WHERE id = ?`, stale.ID)
+	require.NoError(t, err)
+	require.NoError(t, e.st.Q.StartProjectPrebuild(ctx, db.StartProjectPrebuildParams{
+		ProjectID: prj, ProviderID: stale.ProviderID, Type: stale.Type, StartedAt: time.Now().UnixMilli(), StartedSha: new(sha1), OrbID: &stale.ID,
+	}))
+	e.svc.sweepPrebuilds(ctx)
+	row := e.buildEnded(prj)
+	assert.Equal(t, sha1, derefStr(row.FailedSha), "没有发布快照：按失败结束")
+	require.Eventually(t, gone(stale.ID), 10*time.Second, 20*time.Millisecond)
+	_, err = e.st.DB.Exec(`UPDATE project_prebuilds SET failed_sha = NULL, backoff_until = NULL WHERE project_id = ?`, prj)
+	require.NoError(t, err)
+
+	block := make(chan struct{})
+	e.block.Store(block)
+	b := e.startBuilder(prj)
+	cur, err := e.st.Q.GetProjectPrebuild(ctx, db.GetProjectPrebuildParams{ProjectID: prj, ProviderID: b.ProviderID, Type: b.Type})
+	require.NoError(t, err)
+	row = cur
+	assert.Equal(t, b.ID, derefStr(row.OrbID), "建 orb 的同一事务里登记")
+	assert.Equal(t, sha1, derefStr(row.StartedSha))
+
+	// 崩溃遗留：记录没有指向这台构建 orb
+	_, err = e.st.DB.Exec(`UPDATE project_prebuilds SET orb_id = NULL WHERE project_id = ?`, prj)
+	require.NoError(t, err)
+	e.svc.prebuildReconcile(ctx)
+	require.Eventually(t, gone(b.ID), 10*time.Second, 20*time.Millisecond, "孤儿构建 orb 被回收")
+	next := e.startBuilder(prj)
+	assert.NotEqual(t, b.ID, next.ID, "让出的并发名额可以再用")
+	e.block.Store((chan struct{})(nil))
+	close(block)
+	e.readySnapshot(prj, sha1)
+	e.buildEnded(prj)
+}
