@@ -1,13 +1,17 @@
 package server
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // TestE2EProjectTodos：从待办派发新线程时原子关联，线程标记已交付后待办自动完成，两次都推送 project_todos.changed。
@@ -63,6 +67,46 @@ func TestE2EProjectTodos(t *testing.T) {
 	got := get()
 	assert.Equal(t, created.Thread.ID, got.ThreadID, "建线程时关联")
 	assert.Nil(t, got.DoneAt)
+
+	// orb 里的 agent：真实的 `oryn todo add / ls` 经 orbd.sock → ctl todo.add / todo.list，推送 project_todos.changed 并记 add_todo
+	th := s.waitThread(created.Thread.ID, 90*time.Second, func(v threadView) bool { return v.State == "idle" && v.OrbID != "" })
+	home := s.drv.HomeDir(th.OrbID)
+	code, out, errOut := orynCLI(t, home, th.ID, "todo", "add", "补一条回归测试")
+	require.Equal(t, 0, code, "stdout=%s stderr=%s", out, errOut)
+	agentID := strings.TrimSpace(out)
+	require.NotEmpty(t, agentID)
+	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "project_todos.changed" && m.ProjectID == prj.ID })
+	var all struct {
+		Todos []apigen.ProjectTodo `json:"todos"`
+	}
+	s.rest("GET", "/api/v1/projects/"+prj.ID+"/todos", nil, &all, 200)
+	var agentTodo *apigen.ProjectTodo
+	for i := range all.Todos {
+		if all.Todos[i].ID == agentID {
+			agentTodo = &all.Todos[i]
+		}
+	}
+	require.NotNil(t, agentTodo, "CLI 加的待办在清单里")
+	assert.Equal(t, "补一条回归测试", agentTodo.Text)
+	assert.Equal(t, apigen.ProjectTodoOriginAgent, agentTodo.Origin)
+	require.NotNil(t, agentTodo.SourceThreadID)
+	assert.Equal(t, th.ID, *agentTodo.SourceThreadID)
+	acts, err := s.srv.Store.Q.ListCoordActions(context.Background(), db.ListCoordActionsParams{Limit: 50})
+	require.NoError(t, err)
+	audited := false
+	for _, a := range acts {
+		if a.Action == string(apigen.ActionAddTodo) && a.ActorKind == string(apigen.ActorKindAgent) && a.Ok &&
+			a.ActorThreadID != nil && *a.ActorThreadID == th.ID {
+			audited = true
+		}
+	}
+	assert.True(t, audited, "操作记录里有 add_todo")
+	code, out, errOut = orynCLI(t, home, th.ID, "todo", "ls")
+	require.Equal(t, 0, code, "stdout=%s stderr=%s", out, errOut)
+	assert.Contains(t, out, agentID)
+	assert.Contains(t, out, "补一条回归测试")
+	code, _, errOut = orynCLI(t, home, th.ID, "todo", "add", "  ")
+	assert.Equal(t, 2, code, "空文本是调用错误：%s", errOut)
 
 	s.rest("PATCH", "/api/v1/threads/"+created.Thread.ID, map[string]bool{"shipped": true}, nil, 200)
 	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "project_todos.changed" && m.ProjectID == prj.ID })

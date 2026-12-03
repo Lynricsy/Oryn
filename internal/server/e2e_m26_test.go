@@ -336,12 +336,12 @@ func TestE2EM26Mine(t *testing.T) {
 	assert.NotContains(t, priv.Env, "ORYN_MCP_TOKEN", "挖掘运行没有 MCP 凭据")
 }
 
-// followAddCLI 以工作线程在 orb 里的身份跑真实的 `oryn follow add`，返回退出码、标准输出与标准错误。
-func followAddCLI(t *testing.T, home, threadID string, args ...string) (int, string, string) {
+// orynCLI 以工作线程在 orb 里的身份跑真实的 `oryn <args…>`，返回退出码、标准输出与标准错误。
+func orynCLI(t *testing.T, home, threadID string, args ...string) (int, string, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(binDir, "oryn"), append([]string{"follow", "add"}, args...)...)
+	cmd := exec.CommandContext(ctx, filepath.Join(binDir, "oryn"), args...)
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "ORYN_ORB=1", "ORYN_THREAD_ID=" + threadID}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -368,7 +368,7 @@ func TestE2EM26Follow(t *testing.T) {
 	s.waitEntry(th.ID, "请跟进这个上游修复", 30*time.Second)
 	home := s.drv.HomeDir(th.OrbID)
 
-	code, out, errOut := followAddCLI(t, home, th.ID, "--title", "T", "--question", "Q", "--quote", "跟进这个上游修复")
+	code, out, errOut := orynCLI(t, home, th.ID, "follow", "add", "--title", "T", "--question", "Q", "--quote", "跟进这个上游修复")
 	require.Equal(t, 0, code, "stdout=%s stderr=%s", out, errOut)
 	id := strings.TrimSpace(out)
 	require.NotEmpty(t, id)
@@ -380,7 +380,7 @@ func TestE2EM26Follow(t *testing.T) {
 	assert.Equal(t, "T", topic.Title)
 	assert.Equal(t, "Q", topic.Question)
 
-	code, out, errOut = followAddCLI(t, home, th.ID, "--title", "T2", "--question", "Q2", "--quote", "主人从没说过这句话")
+	code, out, errOut = orynCLI(t, home, th.ID, "follow", "add", "--title", "T2", "--question", "Q2", "--quote", "主人从没说过这句话")
 	assert.NotZero(t, code, "stdout=%s", out)
 	assert.Contains(t, errOut, "forbidden")
 	for _, tp := range s.researchTopics() {
