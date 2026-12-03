@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/todos"
 )
 
 // threadErrStatus 把线程服务的错误码映射为 HTTP 状态。
@@ -226,10 +229,32 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 			p.OrbID, p.Cwd = orbID, cwd
 		}
 	}
+	// 从项目待办派发：先预检（不白建 orb），再在建线程的同一事务里把待办挂到新线程
+	var td *todos.Service
+	if req.TodoID != nil {
+		if td, ok = s.todosSvc(w); !ok {
+			return
+		}
+		if p.ProjectID == "" {
+			WriteError(w, http.StatusBadRequest, "invalid_request", "todoId requires projectId")
+			return
+		}
+		if err := td.CheckLinkable(r.Context(), p.ProjectID, *req.TodoID); err != nil {
+			writeTodoErr(w, r, err)
+			return
+		}
+		projectID, todoID := p.ProjectID, *req.TodoID
+		p.InitTx = func(ctx context.Context, q *db.Queries, threadID string) error {
+			return td.LinkTx(ctx, q, projectID, todoID, threadID)
+		}
+	}
 	t, err := svc.Create(r.Context(), p)
 	if err != nil {
 		writeThreadErr(w, err)
 		return
+	}
+	if td != nil {
+		td.Notify(p.ProjectID)
 	}
 	WriteJSON(w, http.StatusCreated, apigen.ThreadEnvelope{Thread: t})
 }

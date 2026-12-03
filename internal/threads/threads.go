@@ -393,6 +393,20 @@ func (s *Service) threadRetired(id string, deleted bool) {
 	}
 }
 
+// todosChanged 在线程交付使关联的项目待办自动完成之后，按项目去重通知（Config.ProjectTodosChanged 为 nil 时无操作）。
+func (s *Service) todosChanged(projectIDs []string) {
+	if s.cfg.ProjectTodosChanged == nil {
+		return
+	}
+	seen := make(map[string]bool, len(projectIDs))
+	for _, id := range projectIDs {
+		if !seen[id] {
+			seen[id] = true
+			s.cfg.ProjectTodosChanged(id)
+		}
+	}
+}
+
 // insertThread 在一个事务里写入线程行、标签与 extra（持久化的续作）。工作线程带 Space 时，事务的第一条语句复核
 // Space 仍存在（契约 C4：存储是单连接 + BEGIN IMMEDIATE，事务彼此串行，复核与写引用之间不会插入删除）。
 // 线程挂在 runner 上时同样复核 runner 仍在用（删除 runner 先提交 → 建线程失败；后提交 → 其 deleted 事件必能列到本线程）。
@@ -674,6 +688,7 @@ func (s *Service) Patch(ctx context.Context, id string, p apigen.ThreadPatch) (a
 	if p.Unread != nil {
 		m.Unread = *p.Unread
 	}
+	var todoProjects []string // 交付使其待办自动完成的项目
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if _, err := q.UpdateThreadMeta(ctx, m); err != nil {
 			return err
@@ -692,6 +707,14 @@ func (s *Service) Patch(ctx context.Context, id string, p apigen.ThreadPatch) (a
 		if p.Shipped != nil {
 			if err := q.SetThreadShipped(ctx, db.SetThreadShippedParams{ShippedAt: shipped, UpdatedAt: now, ID: id}); err != nil {
 				return err
+			}
+			if *p.Shipped {
+				// 关联本线程的未完成项目待办随交付自动完成；取消交付不重新打开
+				ps, err := q.CompleteProjectTodosByThread(ctx, db.CompleteProjectTodosByThreadParams{ThreadID: &id, DoneAt: &now})
+				if err != nil {
+					return err
+				}
+				todoProjects = ps
 			}
 		}
 		if p.Labels != nil {
@@ -727,6 +750,7 @@ func (s *Service) Patch(ctx context.Context, id string, p apigen.ThreadPatch) (a
 	if err != nil {
 		return apigen.Thread{}, err
 	}
+	s.todosChanged(todoProjects)
 	if archived {
 		s.dropThreadKey(id)
 		s.threadRetired(id, false)
@@ -742,6 +766,7 @@ func (s *Service) Patch(ctx context.Context, id string, p apigen.ThreadPatch) (a
 }
 
 // MarkShipped 把线程标为已交付（at 为毫秒时间戳），不归档；已有 shipped_at 时不改动（M14：关联 PR 合并）。
+// 关联本线程的未完成项目待办在同一事务里自动完成。
 func (s *Service) MarkShipped(ctx context.Context, id string, at int64) error {
 	row, err := s.st.Q.GetThread(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -753,9 +778,19 @@ func (s *Service) MarkShipped(ctx context.Context, id string, at int64) error {
 	if row.ShippedAt != nil {
 		return nil
 	}
-	if err := s.st.Q.SetThreadShipped(ctx, db.SetThreadShippedParams{ShippedAt: &at, UpdatedAt: s.now(), ID: id}); err != nil {
+	var todoProjects []string
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.SetThreadShipped(ctx, db.SetThreadShippedParams{ShippedAt: &at, UpdatedAt: s.now(), ID: id}); err != nil {
+			return err
+		}
+		ps, err := q.CompleteProjectTodosByThread(ctx, db.CompleteProjectTodosByThreadParams{ThreadID: &id, DoneAt: &at})
+		todoProjects = ps
+		return err
+	})
+	if err != nil {
 		return err
 	}
+	s.todosChanged(todoProjects)
 	s.Publish(ctx, id)
 	return nil
 }

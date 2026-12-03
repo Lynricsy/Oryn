@@ -173,11 +173,13 @@ func (s *stack) rest(method, path string, body, out any, want int) {
 }
 
 type wsMsg struct {
-	Type     string            `json:"type"`
-	ThreadID string            `json:"threadId"`
-	Frame    json.RawMessage   `json:"frame"`
-	Entries  []json.RawMessage `json:"entries"`
-	Agent    struct {
+	Type     string `json:"type"`
+	ThreadID string `json:"threadId"`
+	// ProjectID 是 project_todos.changed 等项目级事件的项目 id。
+	ProjectID string            `json:"projectId"`
+	Frame     json.RawMessage   `json:"frame"`
+	Entries   []json.RawMessage `json:"entries"`
+	Agent     struct {
 		Live      []json.RawMessage `json:"live"`
 		PendingUI []json.RawMessage `json:"pendingUi"`
 	} `json:"agent"`

@@ -270,6 +270,11 @@ func (s *Server) init(ctx context.Context) error {
 				s.Sandboxes.ThreadRetired(threadID, deleted)
 			}
 		},
+		ProjectTodosChanged: func(id string) {
+			if s.Hub != nil {
+				s.Hub.ProjectTodosChanged(id)
+			}
+		},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {

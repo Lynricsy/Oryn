@@ -78,6 +78,8 @@ type Config struct {
 	BoxThreadsChanged func()
 	// ThreadRetired 在线程归档（deleted=false）或删除（deleted=true）之后调用（M30：销毁它名下的沙箱）；nil = 不通知。
 	ThreadRetired func(threadID string, deleted bool)
+	// ProjectTodosChanged 在线程交付使关联的项目待办自动完成之后调用，参数是待办所属项目；nil = 不通知。
+	ProjectTodosChanged func(projectID string)
 }
 
 // DeliveredAttachment 是已投递到 orb 的附件（Path 为 orb 内绝对路径）。
