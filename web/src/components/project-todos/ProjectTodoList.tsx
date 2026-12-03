@@ -32,10 +32,13 @@ import { confirmAction } from "../../lib/confirm";
 import { useImeComposition } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
 import { useProjectThreads } from "../../pages/projects/project-threads";
+import { sendGeneratedPrompt } from "../../state/actions";
+import { showToast } from "../../state/toasts";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import {
 	Checkbox,
+	describeError,
 	ErrorText,
 	IconButton,
 	Menu,
@@ -59,6 +62,7 @@ const firstLine = (text: string): string => text.split("\n")[0] ?? "";
 export function ProjectTodoList({
 	projectId,
 	readOnly,
+	threadId,
 	variant,
 }: {
 	projectId: string;
@@ -88,6 +92,17 @@ export function ProjectTodoList({
 	const open = todos.filter((x) => !isTodoDone(x));
 	const done = todos.filter(isTodoDone);
 	const openIds = open.map((x) => x.id);
+	/** 把待办原文发到当前线程（agent 忙时排队），再把待办挂到这个线程：之后它交付时自动勾选。 */
+	const sendHere = async (todo: ProjectTodo, to: string) => {
+		try {
+			await sendGeneratedPrompt(to, todo.text);
+		} catch (e) {
+			showToast({ text: describeError(e, t), tone: "err" });
+			return;
+		}
+		update.mutate({ id: todo.id, patch: { threadId: to } });
+		showToast({ text: t("projectTodos.sentHere") });
+	};
 	/** 把 `id` 移到未完成段的下标 `to`。 */
 	const move = (id: string, to: number) => {
 		const from = openIds.indexOf(id);
@@ -139,6 +154,16 @@ export function ProjectTodoList({
 									disabled: dispatch.starting === todo.id,
 									onSelect: () => void dispatch.startThread(todo),
 								},
+								...(threadId
+									? [
+											{
+												key: "sendHere",
+												icon: "chats",
+												label: t("projectTodos.sendHere"),
+												onSelect: () => void sendHere(todo, threadId),
+											} satisfies MenuItem,
+										]
+									: []),
 							]}
 							menu={[
 								{

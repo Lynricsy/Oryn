@@ -11,8 +11,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
+import { isTodoDone, useProjectTodos } from "../../api/project-todos-queries";
 import {
+	useArchivedProjects,
 	useOrbMetrics,
+	useProjects,
 	useRunnerOfOrb,
 	useServiceAction,
 } from "../../api/queries";
@@ -25,6 +28,7 @@ import {
 } from "../../lib/format";
 import { keyed } from "../../lib/keys";
 import { contentTabs } from "../../lib/orb-features";
+import { isCoordinatorThread } from "../../lib/thread-kind";
 import type { ResponseData, TodoItem, TodoPhase } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { wakeThread } from "../../state/actions";
@@ -37,6 +41,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { BoxStartLink } from "../boxes/BoxStartLink";
 import { boxThreadLabel } from "../boxes/box-model";
 import { DesktopProfileRow } from "../desktop/profile-status";
+import { ProjectTodoList } from "../project-todos/ProjectTodoList";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import { AgentStatusRing } from "../ui/AgentStatusAvatar";
 import { ListRow, Meter, type Tone, thresholdTone } from "../ui/data";
@@ -1084,6 +1089,52 @@ const TOOL_ROWS: readonly {
 	{ icon: "bolt", report: "get_active_tools" },
 ];
 
+/** 线程所属项目的待办（协调对话、不属于项目的线程不显示）；菜单里多一项「发到当前线程」。 */
+function ProjectTodoSection({ threadId }: { threadId: string }) {
+	const projectId = useThread(threadId, (s) =>
+		s.thread && !isCoordinatorThread(s.thread) ? s.thread.projectId : undefined,
+	);
+	if (!projectId) return null;
+	return <ProjectTodoGroup threadId={threadId} projectId={projectId} />;
+}
+
+function ProjectTodoGroup({
+	threadId,
+	projectId,
+}: {
+	threadId: string;
+	projectId: string;
+}) {
+	const { t } = useTranslation();
+	// `useProjects` 只含未归档的：不在其中时再查归档列表，项目已归档则只读
+	const active = useProjects().data?.projects;
+	const archived = useArchivedProjects(
+		active !== undefined && !active.some((p) => p.id === projectId),
+	).data?.projects;
+	const readOnly = archived?.some((p) => p.id === projectId) ?? false;
+	// 与清单同一个查询键，不多发请求
+	const open =
+		useProjectTodos(projectId).data?.todos.filter((x) => !isTodoDone(x))
+			.length ?? 0;
+	const fold = useCardFold("projectTodos");
+	return (
+		<InfoGroup
+			title={t("projectTodos.title")}
+			icon="checkSquare"
+			right={open > 0 ? open : undefined}
+			collapsed={fold.collapsed}
+			onToggle={fold.onToggle}
+		>
+			<ProjectTodoList
+				projectId={projectId}
+				readOnly={readOnly}
+				threadId={threadId}
+				variant="panel"
+			/>
+		</InfoGroup>
+	);
+}
+
 export function InfoPanel({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	return (
@@ -1096,6 +1147,7 @@ export function InfoPanel({ threadId }: { threadId: string }): ReactNode {
 				<ContextSection threadId={threadId} />
 			</div>
 			<TodoSection threadId={threadId} />
+			<ProjectTodoSection threadId={threadId} />
 			<SubagentSection threadId={threadId} />
 			<JobsSection threadId={threadId} />
 			<SandboxSection threadId={threadId} />

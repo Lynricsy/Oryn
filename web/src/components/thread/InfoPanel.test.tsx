@@ -3,7 +3,15 @@
  * 关掉面板期间上下文变了，重新打开时即便缓存的报告还在保鲜期内，也要按节流语义补取一次。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type { ResponseData } from "../../omp/types";
@@ -302,5 +310,110 @@ describe("InfoPanel 待办连续修改（WH1-01）", () => {
 		});
 		expect(statuses(id)).toEqual(["pending", "pending"]);
 		expect(screen.getByText("写入失败")).toBeInTheDocument();
+	});
+});
+
+describe("InfoPanel 项目待办", () => {
+	const TODO = {
+		id: "ptd_A",
+		text: "补一条回归测试\n细节",
+		origin: "owner",
+		createdAt: 1,
+		updatedAt: 1,
+	};
+	let patches: { path: string; body: unknown }[];
+
+	function mountWith(id: string, projectId?: string) {
+		vi.useRealTimers();
+		patches = [];
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const req = input as Request;
+			const path = new URL(req.url).pathname;
+			if (req.method === "PATCH") {
+				const body = await req.json();
+				patches.push({ path, body });
+				return Response.json({ ...TODO, ...body });
+			}
+			if (path === "/api/v1/projects/prj_a/todos")
+				return Response.json({ todos: [TODO] });
+			if (path === "/api/v1/projects")
+				return Response.json({
+					projects: [
+						{
+							id: "prj_a",
+							name: "oryn",
+							shallowClone: false,
+							snapshots: true,
+							warmOrbs: 0,
+							createdAt: 1,
+							updatedAt: 1,
+						},
+					],
+				});
+			if (path === "/api/v1/threads") return Response.json({ threads: [] });
+			return Response.json({ code: "not_found" }, { status: 404 });
+		});
+		getThreadStore(id)
+			.getState()
+			.patchLocal({
+				agentStatus: "ready",
+				thread: {
+					id,
+					title: "当前线程",
+					titleSource: "auto",
+					state: "idle",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 1,
+					...(projectId ? { projectId } : {}),
+				},
+			} as unknown as Partial<ThreadViewState>);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<MemoryRouter>
+					<InfoPanel threadId={id} />
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+	}
+
+	it("线程属于项目：显示「项目待办」段；「发到当前线程」发 prompt 并把待办挂到本线程", async () => {
+		const id = "T-ptd-send";
+		const cmd = vi
+			.spyOn(realtime, "cmd")
+			.mockResolvedValue({ subagents: [] } as never);
+		mountWith(id, "prj_a");
+		const row = await screen.findByTestId("project-todo-row");
+		expect(
+			screen.getByRole("button", { name: "项目待办" }),
+		).toBeInTheDocument();
+		fireEvent.click(within(row).getByRole("button", { name: "更多操作" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "发到当前线程" }));
+		await waitFor(() =>
+			expect(patches).toEqual([
+				{
+					path: "/api/v1/projects/prj_a/todos/ptd_A",
+					body: { threadId: id },
+				},
+			]),
+		);
+		const prompts = cmd.mock.calls.filter(([, f]) => f.type === "prompt");
+		expect(prompts).toHaveLength(1);
+		expect(prompts[0]?.[0]).toBe(id);
+		expect(prompts[0]?.[1]).toMatchObject({ message: TODO.text });
+	});
+
+	it("线程不属于项目：不渲染该段", async () => {
+		vi.spyOn(realtime, "cmd").mockResolvedValue({ subagents: [] } as never);
+		mountWith("T-ptd-none");
+		await act(async () => {});
+		expect(screen.queryByRole("button", { name: "项目待办" })).toBeNull();
+		expect(screen.queryByTestId("project-todo-list")).toBeNull();
 	});
 });
