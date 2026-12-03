@@ -73,14 +73,15 @@
 
 **真源只有一个**：控制面自己读到的 `refs/heads/<base_branch>`。信号只负责「踢一下」，不携带可信的 sha。
 
-- 新增 `repos.BaselineSHA(ctx, projectID) (sha string, ok bool, err error)`：
-  - 托管项目读托管裸仓库；
-  - 外部仓库读镜像，用 `rev-parse --verify --end-of-options refs/heads/<base>^{commit}`；
+- 新增 `repos.BaselineSHA(ctx, projectID) (sha string, readAt int64, ok bool, err error)`：
+  - 托管项目读托管裸仓库，它本身就是权威，`readAt = now`；
+  - 外部仓库读镜像，用 `rev-parse --verify --end-of-options refs/heads/<base>^{commit}`，`readAt` 取最近一次成功同步的 `synced_at`；
   - 镜像不存在或从没同步成功时返回 `ok = false`。
-- 新增 `repos.BaselineCompat(ctx, projectID, old, new) (compat Compat, err error)`，在镜像里判断：
-  - `merge-base --is-ancestor old new` 不成立，判为 `incompatible`（对应 force push、非快进）；
-  - `diff --quiet old new -- .oryn/setup .agents/setup .oryn/services.yaml .amp/services.yaml` 有差异（git diff 同时比较内容、可执行位和符号链接），判为 `incompatible`；
-  - 对象缺失、判断不了时返回 `unknown`，交给 orbd 在 `updateRepo` 里判断（现有路径）。
+- **新鲜**：`readAt > ready.ready_at`。构建 orb 的 fetch 发生在快照 `ready_at` 之前，所以晚于它的读数反映的是快照之后远端的状态，可以拿来和 `base_commit` 比较。不新鲜的读数不参与「基线前进」的判断，只用来踢一次同步。
+- 新增 `repos.BaselineCompatible(ctx, projectID, old, new) (bool, error)`，在镜像里判断，同时满足以下两条才兼容：
+  - `merge-base --is-ancestor old new` 成立。不成立就说明远端回滚到更早的提交，或者 force push 到了分叉的历史；
+  - `diff --quiet old new -- .oryn/setup .agents/setup .oryn/services.yaml .amp/services.yaml` 没有差异（git diff 同时比较内容、可执行位和符号链接）。
+  - 对象缺失、判断不了时**按不兼容处理**，与 orbd `fastForward` 判断不了时一律当作非快进的规则一致（`orbdrt/setup.go:587-618`）。
   - 文件清单与 `orbdrt/setup.go:432` 的 `setupInputFiles` 共用一份常量，放进 `internal/orbs` 或 `internal/repos`，按依赖方向定。
 - 接线：
   - `server.go:466` 的 `Changed` 改为同时调用 `s.Hub.ProjectRepoChanged` 和 `s.Orbs.PrebuildKick`。GitHub push、egress 推送和懒同步都会经镜像同步走到这里，非基线分支的推送在对账时比较 sha 后不做任何事。
@@ -101,15 +102,20 @@
 
 **决定要不要建、从哪里建**：
 
-| 现状 | 动作 |
-|---|---|
-| 没有 ready 快照 | `FromBase` |
-| ready 的 `config_hash` ≠ 当前 `configHash` | 立即 `retireSnapshot(config_changed)`，然后 `FromBase` |
-| ready 的 `base_commit` 是目标的后代或相等 | 无需构建 |
-| 目标领先，`BaselineCompat = incompatible` | 立即 `retireSnapshot(setup_changed)`，然后 `FromBase` |
-| 目标领先，兼容或 `unknown`，且 `depth + 1 ≤ max_depth` | 从快照增量构建 |
-| 目标领先，兼容，但 `depth + 1 > max_depth` | `FromBase`，**不**退役旧快照（先建后拆） |
-| 已是最新，但 `now − lineage_at ≥ max_age − renew_before` 或 `depth = max_depth` | `FromBase` 续期，**不**退役旧快照 |
+按顺序匹配，取第一条命中的。下面的「续期阈值」指 `now − lineage_at ≥ max_age − renew_before` 或 `depth = max_depth`。
+
+| # | 现状 | 动作 |
+|---|---|---|
+| 1 | 没有 ready 快照 | `FromBase` |
+| 2 | ready 的 `config_hash` ≠ 当前 `configHash` | 立即 `retireSnapshot(config_changed)`，然后 `FromBase` |
+| 3 | 读不到基线，或读数不新鲜 | 不按基线判断：只要到了续期阈值就 `FromBase` 续期，**不**退役旧快照；否则踢一次镜像同步，本轮不建 |
+| 4 | 目标 = `base_commit`，没到续期阈值 | 无需构建 |
+| 5 | 目标 = `base_commit`，到了续期阈值 | `FromBase` 续期，**不**退役旧快照 |
+| 6 | 目标 ≠ `base_commit`，且 `BaselineCompatible` 为假（回滚到祖先、分叉、setup 输入变化、判断不了） | 立即 `retireSnapshot(setup_changed)`，然后 `FromBase` |
+| 7 | 目标 ≠ `base_commit`，兼容，到了续期阈值或 `depth + 1 > max_depth` | `FromBase`，**不**退役旧快照（先建后拆） |
+| 8 | 目标 ≠ `base_commit`，兼容，其它情况 | 从快照增量构建（`depth + 1`） |
+
+第 6 行覆盖了「`base_commit` 是目标的后代」的情形：读数新鲜时，这说明远端回滚了，不是镜像落后，所以按非快进全量重建。
 
 退役后的空窗里，`pickProjectSnapshot` 找不到 ready 快照，新线程就从基础镜像起。这正是「抢跑线程从干净基础镜像起」。
 
@@ -202,8 +208,8 @@ snapshots:
 
 1. **S1 配置与迁移**：新增 `snapshots.prebuild` 配置和校验、`0087_project_prebuilds.sql`、sqlc 查询。
    验收：`go test ./internal/config/ ./internal/store/...` 通过，`make check-gen` 干净。
-2. **S2 基线读取**：新增 `repos.BaselineSHA` 和 `repos.BaselineCompat`，共用 setup 输入文件清单。
-   验收：针对真实临时仓库的单测覆盖快进、非快进、setup 文件内容变化、可执行位变化、对象缺失时返回 `unknown`、托管与镜像两种来源。
+2. **S2 基线读取**：新增 `repos.BaselineSHA` 和 `repos.BaselineCompatible`，共用 setup 输入文件清单。
+   验收：针对真实临时仓库的单测覆盖快进、回滚到祖先、分叉、setup 文件内容变化、可执行位变化、对象缺失（按不兼容处理）、托管与镜像两种来源，以及 `readAt` 的取值。
 3. **S3 构建 orb**：实现 `CreateParams.Prebuild/FromBase`、`pool_state = prebuild`、不可认领、结束时按 D2 处理、失败删除、卡住回收。
    验收：`pool_test.go` 新增用例：`ClaimPool` 不选 `prebuild`；构建 orb ready 后按 D2 转换；setup 失败后 orb 被删除并记下退避。
 4. **S4 发布权收归**：`mayPublish` 和 `afterSetupSnapshot` 加条件，没命中时 `PrebuildKick`。
@@ -219,7 +225,9 @@ snapshots:
    验收：
    - setup 文件变化时，对账当轮立即退役，紧接着新建的线程拿不到快照、从基础镜像起；
    - `depth = max_depth` 时 `FromBase` 构建期间旧快照仍然命中，发布后旧快照变成 `superseded`；
-   - 到 `max_age − renew_before` 时提前续期；
+   - 基线与快照相同、到 `max_age − renew_before` 时提前续期（第 5 行），没到就不建（第 4 行）；
+   - 读数新鲜、远端回滚到 `base_commit` 的祖先时，立即退役 `setup_changed` 并 `FromBase`（第 6 行）；
+   - 镜像读数早于 `ready_at` 时，不按基线判断，只踢一次同步（第 3 行）；
    - 密钥修改时间变化时，对账时立即退役 `config_changed`。
 7. **S7 API、界面与文档**：openapi 加 `make gen`、Web 快照表、CLI、第 8 节列出的文档。
    验收：`bun run check`、`bun run test`、`make check-gen` 都通过；`oryn project snapshots ls` 实际输出带预构建状态。
@@ -231,6 +239,6 @@ snapshots:
 - **资源**：每次基线前进多跑一台 orb。约束有：活跃窗口、`min_interval`、每 provider 并发、全局上限、只建默认类型（D1）。Firecracker 容量不足时创建失败，按失败退避处理，不会打满。
 - **docker 层叠**：每次增量发布叠一层，由 `max_depth` 兜底（现有）；S6 的提前 `FromBase` 续期顺带压平。
 - **信号丢失**：webhook 漏投递有 `pollHooks` 补投（`internal/github/poll.go:34`），镜像同步有兜底轮询，对账只认控制面读到的 sha。
-- **镜像比快照旧**：决策表里「`base_commit` 是目标的后代」判为无需构建，避免回退构建。
+- **镜像落后**：只用新鲜读数（`readAt > ready_at`）比较，所以镜像还没同步到快照之后的状态时，不会被误判为远端回滚；这种情况走决策表第 3 行，先同步再判断。
 - **私有仓库镜像同步失败**：`BaselineSHA` 返回 `ok = false` 时只处理「没有快照」和续期两行，不按基线前进构建；同步错误已经在项目页显示。
 - **与用户线程争资源**：构建 orb 和用户线程在同一个 provider 上，由 `max_concurrent` 限制。暂不做优先级。
