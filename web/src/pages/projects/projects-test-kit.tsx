@@ -375,6 +375,27 @@ export async function handle(req: Request): Promise<Response> {
 		path,
 	);
 	if (todos) return projectTodos(req, todos[1] ?? "", todos[2], body ?? {});
+	// 建线程：回一个最小线程；带 todoId 时同服务端把待办挂到新线程
+	if (path === "/api/v1/threads" && req.method === "POST") {
+		const thread: Thread = {
+			id: "T-new",
+			title: "",
+			titleSource: "auto",
+			state: "provisioning",
+			stateChangedAt: 9,
+			pinned: false,
+			labels: [],
+			unread: false,
+			createdAt: 9,
+			updatedAt: 9,
+			...(body?.projectId ? { projectId: body.projectId } : {}),
+		};
+		const pid = String(body?.projectId ?? "");
+		kit.todos[pid] = (kit.todos[pid] ?? []).map((x) =>
+			x.id === body?.todoId ? { ...x, threadId: thread.id } : x,
+		);
+		return Response.json({ thread }, { status: 201 });
+	}
 	if (path === "/api/v1/threads") {
 		const archived = q.get("archived") === "true";
 		const project = q.get("project");

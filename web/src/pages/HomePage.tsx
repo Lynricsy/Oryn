@@ -221,6 +221,12 @@ export function HomePage(): ReactNode {
 	const [boxPick, setBoxPick] = useState<BoxPick | null>(null);
 	const boxes = useBoxes();
 	const [projectId, setProjectId] = useState<string | undefined>(undefined);
+	// 从项目待办派发（种子带 todoId）：建线程时带上，服务端把待办挂到新线程。换了项目或改发给全局助手就不关联
+	const [seedTodo, setSeedTodo] = useState<{
+		id: string;
+		projectId: string;
+		title: string;
+	} | null>(null);
 	// 用户在 role 胶囊里选的对象；还没选时跟随首屏偏好（偏好没读到或读取失败时是 default role）
 	const [picked, setPicked] = useState<Target | null>(null);
 	const prefs = useComposerPrefs();
@@ -230,6 +236,10 @@ export function HomePage(): ReactNode {
 			? { kind: "assistant" }
 			: { kind: "role", role: "default" });
 	const assistantTarget = target.kind === "assistant";
+	const linkedTodo =
+		seedTodo && projectId === seedTodo.projectId && !assistantTarget
+			? seedTodo
+			: null;
 	const assistantRef = useRef(assistantTarget);
 	assistantRef.current = assistantTarget;
 	// 用户切换过全局助手与普通对象之后，三个胶囊的收起 / 展开才播动画（偏好读到后的初始对象直接到位）
@@ -309,6 +319,15 @@ export function HomePage(): ReactNode {
 		if (!seed) return;
 		setPrompt(seed.text);
 		if (seed.projectId) setProjectId(seed.projectId);
+		setSeedTodo(
+			seed.todoId && seed.projectId
+				? {
+						id: seed.todoId,
+						projectId: seed.projectId,
+						title: seed.text.split("\n")[0] ?? "",
+					}
+				: null,
+		);
 		// box 页的「新线程」：立即预选（不等 box 列表——seed 取走即清空），对象切回工作线程（偏好是全局助手时也一样）
 		if (seed.executor) {
 			setBoxPick({
@@ -565,6 +584,7 @@ export function HomePage(): ReactNode {
 							? runnerExecutor(runnerPick, text)
 							: executor,
 					...(projectId ? { projectId } : {}),
+					...(linkedTodo ? { todoId: linkedTodo.id } : {}),
 					...(att.contents.length > 0 ? { images: att.contents } : {}),
 					...(att.attachmentIds.length > 0
 						? { attachments: att.attachmentIds }
@@ -689,6 +709,7 @@ export function HomePage(): ReactNode {
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
 			// 托盘连续变形到线程页输入坞；旧快照里仍是刚发出的文字，清空放到导航那一刻
 			morphToThread(trayRef.current, () => {
+				setSeedTodo(null);
 				setPrompt("");
 				att.clear();
 				navigate(`/t/${thread.id}`);
@@ -844,6 +865,30 @@ export function HomePage(): ReactNode {
 							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
 								<AttachmentStrip items={att.items} onRemove={att.remove} />
+								{linkedTodo && (
+									<div
+										data-testid="home-todo-chip"
+										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
+									>
+										<Icon
+											name="list"
+											size={14}
+											aria-hidden
+											className="shrink-0 text-faint"
+										/>
+										<span className="shrink-0 text-faint">
+											{t("projectTodos.fromTodo")}
+										</span>
+										<span className="min-w-0 truncate">{linkedTodo.title}</span>
+										<IconButton
+											icon="close"
+											box="sm"
+											size={12}
+											label={t("projectTodos.detach")}
+											onClick={() => setSeedTodo(null)}
+										/>
+									</div>
+								)}
 								<textarea
 									ref={ref}
 									rows={4}

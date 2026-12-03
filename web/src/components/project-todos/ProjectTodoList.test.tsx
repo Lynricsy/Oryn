@@ -1,6 +1,8 @@
 /**
- * 项目待办清单：顺序与已完成段折叠、添加、勾选（乐观进已完成段）、下移、只读。fetch 桩见 projects-test-kit。
+ * 项目待办清单：顺序与已完成段折叠、添加、勾选（乐观进已完成段）、下移、只读，以及派发（预填首屏、直接开线程）。
+ * fetch 桩见 projects-test-kit。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	fireEvent,
@@ -18,6 +20,9 @@ import {
 	resetKit,
 	Where,
 } from "../../pages/projects/projects-test-kit";
+import { indexStore } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
+import { uiStore } from "../../state/ui";
 import { ProjectTodoList } from "./ProjectTodoList";
 
 function todo(
@@ -70,6 +75,9 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	uiStore.setState({ homeSeed: null });
+	indexStore.getState().setAll([], 0);
+	toastsStore.setState({ toasts: [] });
 });
 
 describe("ProjectTodoList", () => {
@@ -150,5 +158,47 @@ describe("ProjectTodoList", () => {
 		expect(screen.queryByRole("button", { name: "更多操作" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "交给 Agent" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "清除已完成" })).toBeNull();
+	});
+
+	it("「交给 Agent」把原文、项目与待办 id 交给首屏并跳过去", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(
+			within(row(B.id)).getByRole("button", { name: "交给 Agent" }),
+		);
+		expect(uiStore.getState().homeSeed).toEqual({
+			text: B.text,
+			projectId: ORYN.id,
+			todoId: B.id,
+		});
+		expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+	});
+
+	it("菜单「直接开线程」用项目默认配置建线程并提示", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(
+			within(row(A.id)).getByRole("button", { name: "更多操作" }),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name: "直接开线程" }));
+		await waitFor(() =>
+			expect(kit.writes.filter((w) => w.path === "/api/v1/threads")).toEqual([
+				{
+					method: "POST",
+					path: "/api/v1/threads",
+					body: {
+						projectId: ORYN.id,
+						prompt: A.text,
+						executor: { kind: "new_orb" },
+						todoId: A.id,
+					},
+				},
+			]),
+		);
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
+				"已为这条待办开了新线程",
+			),
+		);
 	});
 });

@@ -10,6 +10,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -357,5 +358,45 @@ describe("Boxes 执行位置（M23）", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			i18n.t("errors.box_stopped"),
 		);
+	});
+});
+
+describe("从项目待办派发", () => {
+	const seed = () =>
+		uiStore.getState().seedHome({
+			text: "补测试\n细节",
+			projectId: "prj_a",
+			todoId: "ptd_A",
+		});
+
+	it("种子带 todoId：托盘里有「来自待办」，发送的请求带 todoId", async () => {
+		seed();
+		renderHome();
+		const chip = await screen.findByTestId("home-todo-chip");
+		expect(chip).toHaveTextContent("来自待办");
+		expect(chip).toHaveTextContent("补测试");
+		expect(chip).not.toHaveTextContent("细节");
+		await waitFor(() => expect(prompt()).toHaveValue("补测试\n细节"));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]).toMatchObject({
+			path: "/api/v1/threads",
+			body: { projectId: "prj_a", todoId: "ptd_A" },
+		});
+	});
+
+	it("点 chip 的关闭钮后再发送：不带 todoId", async () => {
+		seed();
+		renderHome();
+		const chip = await screen.findByTestId("home-todo-chip");
+		fireEvent.click(
+			within(chip).getByRole("button", { name: "不关联这条待办" }),
+		);
+		expect(screen.queryByTestId("home-todo-chip")).toBeNull();
+		await waitFor(() => expect(prompt()).toHaveValue("补测试\n细节"));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).toMatchObject({ projectId: "prj_a" });
+		expect(posts[0]?.body).not.toHaveProperty("todoId");
 	});
 });

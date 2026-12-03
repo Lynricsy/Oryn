@@ -102,6 +102,8 @@ export interface HomeSeed {
 	text: string;
 	projectId?: string;
 	executor?: Schemas["ThreadExecutorBox"];
+	/** 从项目待办派发：建线程时带上，服务端把待办挂到新线程；只在同时给了 `projectId` 时有意义 */
+	todoId?: string;
 }
 
 export const COLLAPSED_CARDS_KEY = "oryn.panel.collapsed";

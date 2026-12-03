@@ -43,6 +43,7 @@ import {
 	Spinner,
 	ThreadStateIcon,
 } from "../ui/primitives";
+import { useTodoDispatch } from "./use-todo-dispatch";
 
 const MAX_TEXT = 2000;
 
@@ -78,6 +79,7 @@ export function ProjectTodoList({
 	const reorder = useReorderProjectTodos(projectId);
 	const remove = useDeleteProjectTodo(projectId);
 	const clearDone = useClearDoneProjectTodos(projectId);
+	const dispatch = useTodoDispatch(projectId);
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [showDone, setShowDone] = useState(false);
 	if (query.isPending) return <Spinner />;
@@ -119,6 +121,25 @@ export function ProjectTodoList({
 									setDragging(null);
 								},
 							}}
+							actions={
+								<IconButton
+									icon="paperPlane"
+									box="sm"
+									size={14}
+									label={t("projectTodos.handOff")}
+									disabled={dispatch.starting === todo.id}
+									onClick={() => dispatch.prefill(todo)}
+								/>
+							}
+							leadMenu={[
+								{
+									key: "startThread",
+									icon: "play",
+									label: t("projectTodos.startThread"),
+									disabled: dispatch.starting === todo.id,
+									onSelect: () => void dispatch.startThread(todo),
+								},
+							]}
 							menu={[
 								{
 									key: "moveUp",
@@ -276,6 +297,7 @@ function OpenRow({
 	readOnly,
 	dragging,
 	drag,
+	leadMenu,
 	menu,
 	onDone,
 	onEdit,
@@ -287,6 +309,8 @@ function OpenRow({
 	readOnly: boolean;
 	dragging: boolean;
 	drag: DragHandlers;
+	/** 菜单里「编辑」之前的各项（派发） */
+	leadMenu: MenuItem[];
 	/** 菜单里「编辑」之后的各项（「编辑」由行自己处理） */
 	menu: MenuItem[];
 	onDone(): void;
@@ -381,13 +405,14 @@ function OpenRow({
 						trigger={(p) => (
 							<IconButton
 								icon="more"
-								box="xs"
+								box="sm"
 								size={14}
 								label={t("projectTodos.more")}
 								{...p}
 							/>
 						)}
 						items={[
+							...leadMenu,
 							{
 								key: "edit",
 								icon: "edit",
