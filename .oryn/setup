@@ -29,4 +29,9 @@ fi
 step "安装 web 依赖（bun install --frozen-lockfile）"
 (cd web && bun install --frozen-lockfile)
 
+step "预热 Go 编译缓存（编译并链接全部包与测试二进制，不执行测试）"
+# 产物进 GOCACHE、随项目快照分发，agent 首次 go build / go test 不再冷编译。
+# -exec true 只链接不运行，避免各包 TestMain 的副作用；vet 检查随 go test 一并缓存。
+go test -exec true -run '^$' ./...
+
 step "完成，用时 ${SECONDS}s"

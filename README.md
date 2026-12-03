@@ -328,7 +328,7 @@ flowchart LR
 **前置依赖**：Go `1.27+`、Bun `1.4+`、Docker；改 SQL 时还需要 `sqlc`（`go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`）。
 
 > [!TIP]
-> 在 Oryn orb 里开发本仓库时，[`.oryn/setup`](.oryn/setup) 会在新 orb 首次就绪时自动下载 Go 模块、安装 `sqlc v1.31.1` 并在 `web/` 里执行 `bun install --frozen-lockfile`，之后可直接 `make web && make build`。手动重跑：`oryn orb setup run`。
+> 在 Oryn orb 里开发本仓库时，[`.oryn/setup`](.oryn/setup) 会在新 orb 首次就绪时自动下载 Go 模块、安装 `sqlc v1.31.1`、在 `web/` 里执行 `bun install --frozen-lockfile`，并编译全部 Go 包与测试二进制以预热编译缓存（随项目快照分发，首次 `go test` 不再冷编译），之后可直接 `make web && make build`。手动重跑：`oryn orb setup run`。
 
 **1. 构建**
 
