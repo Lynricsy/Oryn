@@ -82,14 +82,15 @@ export function useArchivedProjects(enabled: boolean) {
 }
 
 /**
- * 兜底刷新间隔：有快照在建或池 orb 在预热时才启用（由调用方决定）。正常进展靠 orb 推送触发的失效，
- * 这里只补推送漏掉的情况（WS 重连期间的推送不会重放；回收器删掉残留的 building 行时也不推送）。
+ * 兜底刷新间隔：有快照在建、池 orb 在预热或预构建在等 / 在建时才启用。正常进展靠 orb 推送触发的失效，
+ * 这里只补推送漏掉的情况（WS 重连期间的推送不会重放；回收器删掉残留的 building 行时也不推送；预构建从
+ * waiting 到期开建前没有任何推送）。
  */
 export const SNAPSHOT_POLL_MS = 30_000;
 
 /**
- * 项目快照（M11a；含 building / ready / retired）。`poll` 为真，或列表里有 building 时按 {@link SNAPSHOT_POLL_MS}
- * 刷新；轮询挂在观察者上，卸载即停。
+ * 项目快照（M11a；含 building / ready / retired）与各键的预构建状态（M35）。`poll` 为真，或列表里有 building
+ * 快照、预构建处于 waiting / building 时按 {@link SNAPSHOT_POLL_MS} 刷新；轮询挂在观察者上，卸载即停。
  */
 export function useProjectSnapshots(projectId: string, poll = false) {
 	return useQuery({
@@ -102,7 +103,11 @@ export function useProjectSnapshots(projectId: string, poll = false) {
 			),
 		staleTime: 10_000,
 		refetchInterval: (q) =>
-			poll || q.state.data?.snapshots.some((s) => s.state === "building")
+			poll ||
+			q.state.data?.snapshots.some((s) => s.state === "building") ||
+			q.state.data?.prebuilds.some(
+				(p) => p.state === "waiting" || p.state === "building",
+			)
 				? SNAPSHOT_POLL_MS
 				: false,
 	});

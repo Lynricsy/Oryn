@@ -1,7 +1,8 @@
 /**
  * 项目设置页的加速部分（M11a）：表单里的「项目快照」开关与「预热 orb」步进器，以及「快照与预热」卡——
- * 快照表（类型、状态、提交前 7 位、血统年龄、大小、使用次数、退役原因）、带确认的「清除快照」、本项目当前的预热 orb。
- * 卡片随后台进展更新：池 orb 取实时 orb 索引；快照表在本项目 orb 的推送后失效，在建 / 预热期间另有低频兜底刷新。
+ * 快照表（类型、状态、提交前 7 位、血统年龄、大小、使用次数、退役原因）、带确认的「清除快照」、各键的后台预构建状态（M35：
+ * 状态、目标提交、下次开建、最近错误）、本项目当前的预热 orb（不含预构建的构建 orb）。
+ * 卡片随后台进展更新：池 orb 取实时 orb 索引；快照表在本项目 orb 的推送后失效，在建 / 预热 / 预构建等待期间另有低频兜底刷新。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -18,7 +19,7 @@ import { qk, useLiveOrbs, useProjectSnapshots } from "../../api/queries";
 import { useAsync } from "../../components/settings/useAsync";
 import { Badge, Card, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
-import { DockerBadge, WarmBadge } from "../../components/ui/OrbBadges";
+import { DockerBadge, PoolBadge } from "../../components/ui/OrbBadges";
 import { OrbBead } from "../../components/ui/OrbBead";
 import {
 	Button,
@@ -28,11 +29,12 @@ import {
 	Toggle,
 } from "../../components/ui/primitives";
 import { confirmAction } from "../../lib/confirm";
-import { formatBytes, formatDuration } from "../../lib/format";
+import { formatBytes, formatDuration, formatRelative } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
 import { indexStore } from "../../state/stores";
 
 type Snapshot = Schemas["ProjectSnapshot"];
+type Prebuild = Schemas["ProjectPrebuild"];
 
 /** 每个项目至多预热的 orb 数（服务端同样校验，越界 400）。 */
 export const MAX_WARM_ORBS = 3;
@@ -45,9 +47,28 @@ const STATE_BADGE: Record<Snapshot["state"], { tone: Tone; icon?: IconName }> =
 		retired: { tone: "neutral" },
 	};
 
+/** 预构建状态：在建带转圈，等待带沙漏，失败退避用警示色；空闲是常态，只用中性色文字。 */
+const PREBUILD_BADGE: Record<
+	Prebuild["state"],
+	{ tone: Tone; icon?: IconName }
+> = {
+	idle: { tone: "neutral" },
+	waiting: { tone: "neutral", icon: "hourglass" },
+	building: { tone: "accent" },
+	backoff: { tone: "warn", icon: "timer" },
+};
+
+/** 真正的预热池状态；`prebuild`（M35 的构建 orb）不可认领，不列在「预热 orb」里。 */
+const WARM_POOL: Partial<Record<NonNullable<Orb["pool"]>, true>> = {
+	warming: true,
+	idle: true,
+	claimed: true,
+};
+
 /** 已知的退役原因（契约里列出的全部取值）；其余原样显示。 */
 const RETIRE_REASONS = [
 	"config_changed",
+	"setup_changed",
 	"expired",
 	"image_missing",
 	"refresh_failed",
@@ -140,7 +161,7 @@ const SETUP_STATES: Partial<Record<Orb["state"], true>> = {
 
 /**
  * 本项目 orb 的 WS 推送 → 失效快照表。快照发布进展（building / ready / failed）在服务端会给来源 orb 写旁注并推送，
- * 但推送本身不带快照；所以在「状态或池变化」「orb 正在 setup / 预热」「表里有在建快照」时刷新，其余（就绪 orb 的
+ * 但推送本身不带快照；所以在「状态或池变化」「orb 正在 setup / 预热 / 预构建」「表里有在建快照或在建预构建」时刷新，其余（就绪 orb 的
  * 桌面、服务等推送）不打扰。订阅随卡片卸载而解除。
  */
 function useSnapshotRefreshOnPush(projectId: string, building: boolean): void {
@@ -162,7 +183,8 @@ function useSnapshotRefreshOnPush(projectId: string, building: boolean): void {
 					p.pool !== o.pool ||
 					buildingRef.current ||
 					SETUP_STATES[o.state] ||
-					o.pool === "warming"
+					o.pool === "warming" ||
+					o.pool === "prebuild"
 				);
 			});
 			if (!relevant) return;
@@ -180,7 +202,7 @@ function useSnapshotRefreshOnPush(projectId: string, building: boolean): void {
 	}, [projectId, qc]);
 }
 
-/** 快照与预热卡：快照表 + 清除快照 + 本项目的预热 orb。 */
+/** 快照与预热卡：快照表 + 清除快照 + 预构建状态 + 本项目的预热 orb。 */
 export function AccelCard({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
@@ -189,6 +211,7 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 		(o) =>
 			o.projectId === project.id &&
 			o.pool &&
+			WARM_POOL[o.pool] &&
 			o.state !== "deleted" &&
 			o.state !== "deleting",
 	);
@@ -198,10 +221,12 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 	);
 	const clear = useAsync();
 	const list = snaps.data?.snapshots ?? [];
+	const prebuilds = snaps.data?.prebuilds ?? [];
 	const anyReady = list.some((s) => s.state === "ready");
 	useSnapshotRefreshOnPush(
 		project.id,
-		list.some((s) => s.state === "building"),
+		list.some((s) => s.state === "building") ||
+			prebuilds.some((p) => p.state === "building"),
 	);
 	return (
 		<Card
@@ -262,6 +287,15 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 						<SnapshotList list={list} />
 					)}
 				</section>
+				{prebuilds.length > 0 && (
+					<section className="flex flex-col gap-1.5">
+						<h4 className="font-medium text-2xs text-faint">
+							{t("accel.prebuild.title")}
+						</h4>
+						<p className="text-faint text-xs">{t("accel.prebuild.hint")}</p>
+						<PrebuildList list={prebuilds} />
+					</section>
+				)}
 				<section className="flex flex-col gap-1.5">
 					<h4 className="font-medium text-2xs text-faint">
 						{t("accel.pool.title")}
@@ -403,6 +437,128 @@ function SnapshotList({ list }: { list: readonly Snapshot[] }): ReactNode {
 	);
 }
 
+function PrebuildBadge({ p }: { p: Prebuild }): ReactNode {
+	const { t } = useTranslation();
+	const b = PREBUILD_BADGE[p.state];
+	const label = t(`accel.prebuild.state.${p.state}`);
+	return (
+		<Badge
+			tone={b.tone}
+			icon={b.icon}
+			title={t(`accel.prebuild.stateHint.${p.state}`)}
+		>
+			{p.state === "building" ? (
+				<span className="inline-flex items-center gap-1">
+					<Spinner size={9} />
+					{label}
+				</span>
+			) : (
+				label
+			)}
+		</Badge>
+	);
+}
+
+/** 距下次开建不到这么久就显示「即将」。 */
+const SOON_MS = 60_000;
+
+/** 各键的预构建状态；版式同 {@link SnapshotList}：宽屏为表格，手机为两行的列表。 */
+function PrebuildList({ list }: { list: readonly Prebuild[] }): ReactNode {
+	const { t } = useTranslation();
+	const compact = useBreakpoint() === "compact";
+	const now = Date.now();
+	// 不到一分钟（或已过点、等下一轮对账）说「即将」，免得显示「此刻」「1 分钟前」
+	const next = (at: number) =>
+		at - now < SOON_MS ? t("accel.prebuild.soon") : formatRelative(at, now);
+	const key = (p: Prebuild) => `${p.providerId}/${p.type}`;
+	if (compact)
+		return (
+			<ul data-testid="prebuild-list" className="flex flex-col">
+				{list.map((p) => (
+					<li
+						key={key(p)}
+						data-prebuild={key(p)}
+						className="flex flex-col gap-0.5 border-border border-t py-1.5 first:border-t-0"
+					>
+						<span className="flex min-w-0 items-center gap-1.5 text-sm">
+							<span
+								className="min-w-0 truncate font-medium font-mono text-xs"
+								title={p.providerName ?? p.providerId}
+							>
+								{p.type}
+							</span>
+							<PrebuildBadge p={p} />
+						</span>
+						<span className="flex flex-wrap items-center gap-x-2.5 text-faint text-xs tabular-nums">
+							<span className="font-mono">{shortCommit(p.targetCommit)}</span>
+							{p.nextAt !== undefined && (
+								<span>
+									{t("accel.prebuild.nextAt", { when: next(p.nextAt) })}
+								</span>
+							)}
+						</span>
+						{p.lastError && (
+							<span className="truncate text-faint text-xs" title={p.lastError}>
+								{p.lastError}
+							</span>
+						)}
+					</li>
+				))}
+			</ul>
+		);
+	return (
+		<div className="-mx-1 overflow-x-auto">
+			<table data-testid="prebuild-list" className="w-full text-xs">
+				<thead>
+					<tr className="text-left text-faint">
+						<th className="px-1 py-1 font-medium">{t("accel.col.type")}</th>
+						<th className="px-1 py-1 font-medium">{t("accel.col.state")}</th>
+						<th className="px-1 py-1 font-medium">
+							{t("accel.prebuild.col.target")}
+						</th>
+						<th className="px-1 py-1 font-medium">
+							{t("accel.prebuild.col.next")}
+						</th>
+						<th className="py-1 pr-1 pl-4 font-medium">
+							{t("accel.prebuild.col.error")}
+						</th>
+					</tr>
+				</thead>
+				<tbody>
+					{list.map((p) => (
+						<tr
+							key={key(p)}
+							data-prebuild={key(p)}
+							className="border-border border-t text-muted"
+						>
+							<td
+								className="whitespace-nowrap px-1 py-1.5 font-medium font-mono text-fg"
+								title={p.providerName ?? p.providerId}
+							>
+								{p.type}
+							</td>
+							<td className="px-1 py-1.5">
+								<PrebuildBadge p={p} />
+							</td>
+							<td className="whitespace-nowrap px-1 py-1.5 font-mono">
+								{shortCommit(p.targetCommit)}
+							</td>
+							<td className="whitespace-nowrap px-1 py-1.5 tabular-nums">
+								{p.nextAt === undefined ? "—" : next(p.nextAt)}
+							</td>
+							<td className="py-1.5 pr-1 pl-4 text-faint">
+								<span className="block max-w-72 truncate" title={p.lastError}>
+									{p.lastError}
+								</span>
+							</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	);
+}
+
 function PoolOrbRow({ orb }: { orb: Orb }): ReactNode {
 	const { t } = useTranslation();
 	const pool = orb.pool;
@@ -418,7 +574,7 @@ function PoolOrbRow({ orb }: { orb: Orb }): ReactNode {
 			</span>
 			<Badge>{orb.type}</Badge>
 			{orb.nestedDocker && <DockerBadge />}
-			<WarmBadge pool={pool} />
+			<PoolBadge pool={pool} />
 			<span className="min-w-0 basis-full truncate pl-6 text-faint text-xs sm:basis-auto sm:pl-0">
 				{t(`accel.pool.${pool}`)}
 			</span>

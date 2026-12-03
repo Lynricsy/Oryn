@@ -63,6 +63,7 @@ import {
 	NOW,
 	orbEnv,
 	poolOrbs,
+	projectPrebuilds,
 	projectSecrets,
 	projectSnapshots,
 	providers,
@@ -1725,7 +1726,7 @@ export class MockServer {
 				);
 				return new Response(null, { status: 204 });
 			}
-			return json({ snapshots: list });
+			return json({ snapshots: list, prebuilds: projectPrebuilds[pid] ?? [] });
 		}
 		const prjCfg = /^projects\/([^/]+)\/agent-config\/files(?:\/(.+))?$/.exec(
 			p,

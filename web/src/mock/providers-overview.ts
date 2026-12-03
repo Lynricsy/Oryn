@@ -218,7 +218,8 @@ export function buildMockProvidersOverview(
 			} else if (o.state === "deleting") {
 				counts.deleting++;
 			}
-			if (o.pool) counts.warmPool++;
+			// 与服务端一致：预构建的构建 orb（M35）不可认领，不计入预热池台数
+			if (o.pool && o.pool !== "prebuild") counts.warmPool++;
 			if (o.box) counts.boxes++;
 			if (o.computer) counts.computers++;
 

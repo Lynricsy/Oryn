@@ -756,6 +756,40 @@ export const projectSnapshots: Record<string, Schemas["ProjectSnapshot"][]> = {
 	],
 };
 
+/** 项目快照的后台预构建状态（M35），按项目 id：一个键在建、一个等 debounce、一个失败退避。 */
+export const projectPrebuilds: Record<string, Schemas["ProjectPrebuild"][]> = {
+	[projects[0]?.id ?? ""]: [
+		{
+			providerId: providers[0]?.id ?? "prov",
+			providerName: "local",
+			type: "large",
+			state: "building",
+			targetCommit: "5b7e3c1a9d2f4e6081a3c5d7e9f1b2a4c6d8e0f2",
+			orbId: "orb-01jd2m35a0000000000000bld1",
+			startedAt: NOW - 2 * MIN,
+		},
+		{
+			providerId: providers[0]?.id ?? "prov",
+			providerName: "local",
+			type: "medium",
+			state: "waiting",
+			targetCommit: "5b7e3c1a9d2f4e6081a3c5d7e9f1b2a4c6d8e0f2",
+			startedAt: NOW - 5 * HOUR,
+			nextAt: NOW + 9 * MIN,
+		},
+		{
+			providerId: providers[0]?.id ?? "prov",
+			providerName: "local",
+			type: "dind",
+			state: "backoff",
+			targetCommit: "e2a91f3c7d5b4a08d41e0b9c2f7a5136e0d4c8b2",
+			startedAt: NOW - 20 * MIN,
+			nextAt: NOW + 40 * MIN,
+			lastError: "setup exited with status 1: npm ERR! code ERESOLVE",
+		},
+	],
+};
+
 /** 项目级密钥与环境变量（M24 阶段 ④），按项目 id；保密条目不带值（与服务端列表一致）。 */
 export const projectSecrets: Record<string, Schemas["ProjectSecret"][]> = {
 	[projects[0]?.id ?? ""]: [
