@@ -22,6 +22,7 @@ import { RecentThreadsCard } from "./home/RecentThreadsCard";
 import { RepoUnavailable } from "./home/RepoUnavailable";
 import { ServicesCard } from "./home/ServicesCard";
 import { StatusStrip } from "./home/StatusStrip";
+import { TodosCard } from "./home/TodosCard";
 import { ProjectGate, ProjectShell } from "./ProjectShell";
 import { repoReadable } from "./repo/RepoGate";
 
@@ -55,6 +56,7 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 					data-testid="project-home-columns"
 					className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] items-start gap-3"
 				>
+					<TodosCard project={project} />
 					<RecentThreadsCard project={project} />
 					{readable && (
 						<RecentCommitsCard projectId={project.id} branch={branch} />

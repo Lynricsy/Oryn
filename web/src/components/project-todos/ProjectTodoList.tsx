@@ -1,0 +1,587 @@
+/**
+ * 项目待办清单：项目主页的「项目待办」卡片与线程信息面板的「项目待办」段共用。
+ * - 未完成项按排序列出：勾选完成、点正文展开全文、菜单里编辑 / 上移 / 下移 / 解除线程关联 / 删除，整行可拖动排序
+ *   （拖动是鼠标捷径，键盘与读屏用菜单里的上移 / 下移）；行下弱色小字给出承接它的线程与来源。
+ * - 末尾一行「添加待办…」，点了换成输入框：Enter 提交并保持聚焦（连续添加），Shift+Enter 换行。
+ * - 已完成项折叠在「已完成 N 条」下，可重新打开、删除或一次清除。
+ * 已归档项目（`readOnly`）只读。
+ */
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import type { Thread } from "../../api/client";
+import {
+	isTodoDone,
+	type ProjectTodo,
+	useClearDoneProjectTodos,
+	useCreateProjectTodo,
+	useDeleteProjectTodo,
+	useProjectTodos,
+	useReorderProjectTodos,
+	useUpdateProjectTodo,
+} from "../../api/project-todos-queries";
+import { confirmAction } from "../../lib/confirm";
+import { useImeComposition } from "../../lib/ime";
+import { parseTitleCard } from "../../lib/title";
+import { useProjectThreads } from "../../pages/projects/project-threads";
+import { Badge } from "../ui/data";
+import { Icon } from "../ui/icons";
+import {
+	Checkbox,
+	ErrorText,
+	IconButton,
+	Menu,
+	type MenuItem,
+	Spinner,
+	ThreadStateIcon,
+} from "../ui/primitives";
+
+const MAX_TEXT = 2000;
+
+type Variant = "card" | "panel";
+
+/** 两种版式只差行的左右内边距：卡片里行背景外扩到卡片边距（同 `ProjectThreadRow`），面板里同 `TodoSection`。 */
+const PAD: Record<Variant, string> = { card: "px-2", panel: "px-3.5" };
+const BLEED: Record<Variant, string> = { card: "-mx-2", panel: "" };
+
+/** 首行（单行显示用）。 */
+const firstLine = (text: string): string => text.split("\n")[0] ?? "";
+
+export function ProjectTodoList({
+	projectId,
+	readOnly,
+	variant,
+}: {
+	projectId: string;
+	/** 已归档项目：不能增删改、不能派发 */
+	readOnly: boolean;
+	/** 给了就多一个「发到当前线程」（线程信息面板用） */
+	threadId?: string;
+	variant: Variant;
+}): ReactNode {
+	const { t } = useTranslation();
+	const query = useProjectTodos(projectId);
+	const { threads } = useProjectThreads(projectId);
+	const threadById = useMemo(
+		() => new Map(threads.map((th) => [th.id, th])),
+		[threads],
+	);
+	const update = useUpdateProjectTodo(projectId);
+	const reorder = useReorderProjectTodos(projectId);
+	const remove = useDeleteProjectTodo(projectId);
+	const clearDone = useClearDoneProjectTodos(projectId);
+	const [dragging, setDragging] = useState<string | null>(null);
+	const [showDone, setShowDone] = useState(false);
+	if (query.isPending) return <Spinner />;
+	if (query.error) return <ErrorText error={query.error} />;
+	const todos = query.data.todos;
+	const open = todos.filter((x) => !isTodoDone(x));
+	const done = todos.filter(isTodoDone);
+	const openIds = open.map((x) => x.id);
+	/** 把 `id` 移到未完成段的下标 `to`。 */
+	const move = (id: string, to: number) => {
+		const from = openIds.indexOf(id);
+		if (from < 0 || to < 0 || to >= openIds.length || from === to) return;
+		const next = openIds.filter((x) => x !== id);
+		next.splice(to, 0, id);
+		reorder.mutate(next);
+	};
+	const pad = PAD[variant];
+	return (
+		<div data-testid="project-todo-list" className="flex flex-col">
+			{todos.length === 0 && readOnly && (
+				<p className="text-faint text-sm">{t("projectTodos.empty")}</p>
+			)}
+			{open.length > 0 && (
+				<ul className={`flex flex-col gap-px ${BLEED[variant]}`}>
+					{open.map((todo, i) => (
+						<OpenRow
+							key={todo.id}
+							todo={todo}
+							thread={todo.threadId ? threadById.get(todo.threadId) : undefined}
+							pad={pad}
+							readOnly={readOnly}
+							dragging={dragging === todo.id}
+							drag={{
+								onStart: () => setDragging(todo.id),
+								onEnd: () => setDragging(null),
+								canDrop: dragging !== null,
+								onDrop: () => {
+									if (dragging) move(dragging, i);
+									setDragging(null);
+								},
+							}}
+							menu={[
+								{
+									key: "moveUp",
+									icon: "chevronUp",
+									label: t("projectTodos.moveUp"),
+									disabled: i === 0,
+									onSelect: () => move(todo.id, i - 1),
+								},
+								{
+									key: "moveDown",
+									icon: "chevronDown",
+									label: t("projectTodos.moveDown"),
+									disabled: i === open.length - 1,
+									onSelect: () => move(todo.id, i + 1),
+								},
+								...(todo.threadId
+									? [
+											{
+												key: "unlink",
+												icon: "close",
+												label: t("projectTodos.unlink"),
+												onSelect: () =>
+													update.mutate({
+														id: todo.id,
+														patch: { threadId: "" },
+													}),
+											} satisfies MenuItem,
+										]
+									: []),
+								{
+									key: "delete",
+									icon: "trash",
+									label: t("common.delete"),
+									danger: true,
+									onSelect: () => remove.mutate(todo.id),
+								},
+							]}
+							onDone={() =>
+								update.mutate({ id: todo.id, patch: { done: true } })
+							}
+							onEdit={(text) => update.mutate({ id: todo.id, patch: { text } })}
+						/>
+					))}
+				</ul>
+			)}
+			{!readOnly && (
+				<AddRow projectId={projectId} pad={pad} bleed={BLEED[variant]} />
+			)}
+			{done.length > 0 && (
+				<div className={`mt-1 ${BLEED[variant]}`}>
+					<div className={`flex h-8 items-center gap-2 ${pad}`}>
+						<button
+							type="button"
+							aria-expanded={showDone}
+							onClick={() => setShowDone((v) => !v)}
+							className="flex min-w-0 items-center gap-1 text-faint text-xs transition-colors duration-150 hover:text-fg"
+						>
+							<Icon
+								name={showDone ? "chevronDown" : "chevronRight"}
+								size={12}
+								aria-hidden
+							/>
+							{t("projectTodos.done", { count: done.length })}
+						</button>
+						<span className="flex-1" />
+						{!readOnly && (
+							<button
+								type="button"
+								className="shrink-0 text-faint text-xs transition-colors duration-150 hover:text-err"
+								onClick={async () => {
+									const ok = await confirmAction({
+										title: t("projectTodos.clearDoneConfirm", {
+											count: done.length,
+										}),
+										body: t("projectTodos.clearDoneBody"),
+										action: t("projectTodos.clearDone"),
+										danger: true,
+									});
+									if (ok) clearDone.mutate();
+								}}
+							>
+								{t("projectTodos.clearDone")}
+							</button>
+						)}
+					</div>
+					{showDone && (
+						<ul className="flex flex-col gap-px">
+							{done.map((todo) => (
+								<li
+									key={todo.id}
+									data-testid="project-todo-row"
+									data-todo={todo.id}
+									className={`group relative flex items-start gap-2.5 rounded-md py-1.5 text-sm transition-colors duration-150 hover:bg-hover ${pad}`}
+								>
+									<Checkbox
+										className="mt-[3px]"
+										checked
+										disabled={readOnly}
+										aria-label={t("projectTodos.reopen", {
+											text: firstLine(todo.text),
+										})}
+										onChange={() =>
+											update.mutate({ id: todo.id, patch: { done: false } })
+										}
+									/>
+									<div className="min-w-0 flex-1">
+										<p className="truncate text-muted line-through">
+											{firstLine(todo.text)}
+										</p>
+										<TodoMeta
+											todo={todo}
+											thread={
+												todo.threadId
+													? threadById.get(todo.threadId)
+													: undefined
+											}
+										/>
+									</div>
+									{!readOnly && (
+										<IconButton
+											icon="close"
+											box="xs"
+											size={12}
+											label={t("common.delete")}
+											className={HOVER_ONLY}
+											onClick={() => remove.mutate(todo.id)}
+										/>
+									)}
+								</li>
+							))}
+						</ul>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
+/** 行尾操作：有悬停的设备上悬停或聚焦才显示，触屏常显。 */
+const HOVER_ONLY =
+	"transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100";
+
+interface DragHandlers {
+	onStart(): void;
+	onEnd(): void;
+	/** 有行正在被拖动 */
+	canDrop: boolean;
+	onDrop(): void;
+}
+
+function OpenRow({
+	todo,
+	thread,
+	pad,
+	readOnly,
+	dragging,
+	drag,
+	menu,
+	onDone,
+	onEdit,
+	actions,
+}: {
+	todo: ProjectTodo;
+	thread: Thread | undefined;
+	pad: string;
+	readOnly: boolean;
+	dragging: boolean;
+	drag: DragHandlers;
+	/** 菜单里「编辑」之后的各项（「编辑」由行自己处理） */
+	menu: MenuItem[];
+	onDone(): void;
+	onEdit(text: string): void;
+	/** 菜单之前的行尾按钮 */
+	actions?: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [editing, setEditing] = useState(false);
+	const [expanded, setExpanded] = useState(false);
+	const first = firstLine(todo.text);
+	const multiline = todo.text.includes("\n");
+	// 单行截断时也可展开：量一下首行是否放不下（随宽度变化重量）
+	const bodyRef = useRef<HTMLSpanElement>(null);
+	const [clipped, setClipped] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 首行文字变了要重量（宽度变化由 ResizeObserver 覆盖）
+	useLayoutEffect(() => {
+		const el = bodyRef.current;
+		if (!el || expanded || editing) return;
+		const check = () => setClipped(el.scrollWidth > el.clientWidth);
+		check();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(check);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [first, expanded, editing]);
+	const expandable = multiline || clipped;
+	const body = expanded ? (
+		<span className="block whitespace-pre-wrap break-words">{todo.text}</span>
+	) : (
+		<span ref={bodyRef} className="block truncate">
+			{first}
+		</span>
+	);
+	return (
+		<li
+			data-testid="project-todo-row"
+			data-todo={todo.id}
+			draggable={!readOnly && !editing}
+			onDragStart={(e) => {
+				e.dataTransfer?.setData("text/plain", todo.id);
+				if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+				drag.onStart();
+			}}
+			onDragEnd={drag.onEnd}
+			onDragOver={(e) => {
+				if (drag.canDrop) e.preventDefault();
+			}}
+			onDrop={(e) => {
+				if (!drag.canDrop) return;
+				e.preventDefault();
+				drag.onDrop();
+			}}
+			className={`group relative flex items-start gap-2.5 rounded-md py-1.5 text-sm transition-colors duration-150 hover:bg-hover ${pad} ${dragging ? "opacity-50" : ""}`}
+		>
+			<Checkbox
+				className="mt-[3px]"
+				checked={false}
+				disabled={readOnly}
+				aria-label={t("projectTodos.markDone", { text: first })}
+				onChange={onDone}
+			/>
+			<div className="min-w-0 flex-1">
+				{editing ? (
+					<TodoEditor
+						initial={todo.text}
+						label={t("common.edit")}
+						onDone={(text) => {
+							setEditing(false);
+							if (text && text !== todo.text) onEdit(text);
+						}}
+					/>
+				) : expandable ? (
+					<button
+						type="button"
+						aria-expanded={expanded}
+						title={t("projectTodos.expand")}
+						onClick={() => setExpanded((v) => !v)}
+						className="block w-full min-w-0 text-left"
+					>
+						{body}
+					</button>
+				) : (
+					body
+				)}
+				<TodoMeta todo={todo} thread={thread} />
+			</div>
+			{!readOnly && !editing && (
+				<div className={`flex shrink-0 items-center gap-0.5 ${HOVER_ONLY}`}>
+					{actions}
+					<Menu
+						trigger={(p) => (
+							<IconButton
+								icon="more"
+								box="xs"
+								size={14}
+								label={t("projectTodos.more")}
+								{...p}
+							/>
+						)}
+						items={[
+							{
+								key: "edit",
+								icon: "edit",
+								label: t("common.edit"),
+								onSelect: () => setEditing(true),
+							},
+							...menu,
+						]}
+					/>
+				</div>
+			)}
+		</li>
+	);
+}
+
+/** 行下弱色小字：承接它的线程（状态、标题、已交付）与来源（由线程 / 助手添加）。都没有时不渲染。 */
+function TodoMeta({
+	todo,
+	thread,
+}: {
+	todo: ProjectTodo;
+	thread: Thread | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const origin =
+		todo.origin === "agent" ? (
+			todo.sourceThreadId ? (
+				<Link
+					to={`/t/${todo.sourceThreadId}`}
+					className="hover:text-fg hover:underline"
+				>
+					{t("projectTodos.fromAgent")}
+				</Link>
+			) : (
+				<span>{t("projectTodos.fromAgent")}</span>
+			)
+		) : todo.origin === "assistant" ? (
+			<span>{t("projectTodos.fromAssistant")}</span>
+		) : null;
+	// 关联线程找不到（已删除，或归档列表还没到）时不显示
+	if (!thread && !origin) return null;
+	return (
+		<div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-faint text-xs">
+			{thread && (
+				<span className="flex min-w-0 items-center gap-1.5">
+					<Link
+						to={`/t/${thread.id}`}
+						data-testid="project-todo-thread"
+						className="flex min-w-0 items-center gap-1 hover:text-fg"
+					>
+						<ThreadStateIcon state={thread.state} size={12} />
+						<span className="min-w-0 truncate hover:underline">
+							{parseTitleCard(thread.title).text || t("thread.untitled")}
+						</span>
+					</Link>
+					{thread.shippedAt !== undefined && (
+						<Badge tone="ok" icon="checkCircle">
+							{t("projectHome.shipped")}
+						</Badge>
+					)}
+				</span>
+			)}
+			{origin}
+		</div>
+	);
+}
+
+/** 待办输入框共用的样式：纸面上只用一层浅底，随内容增高。 */
+const FIELD =
+	"field-sizing-content block w-full resize-none rounded-md bg-raised px-2 py-1 text-fg text-sm placeholder:text-faint";
+
+/**
+ * 多行输入的按键：Enter（非 Shift、不在输入法组字中）提交，Esc 放弃；其余照常（Shift+Enter 换行）。
+ */
+function useTodoKeys(onEnter: () => void, onEscape: () => void) {
+	const ime = useImeComposition();
+	return {
+		onCompositionStart: ime.onCompositionStart,
+		onCompositionEnd: ime.onCompositionEnd,
+		onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => {
+			if (ime.shouldIgnoreKeyDown(e)) return;
+			if (e.key === "Enter" && !e.shiftKey) {
+				e.preventDefault();
+				onEnter();
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				onEscape();
+			}
+		},
+		imeBlur: ime.onBlur,
+	};
+}
+
+/** 编辑态：初值为全文；Enter 或失焦时交回去空白后的文字（调用方决定是否保存），Esc 交回原文（不保存）。 */
+function TodoEditor({
+	initial,
+	label,
+	onDone,
+}: {
+	initial: string;
+	label: string;
+	onDone(text: string): void;
+}): ReactNode {
+	const [text, setText] = useState(initial);
+	// Enter / Esc 之后输入框随即卸载，可能再来一次失焦：只结算一次
+	const settled = useRef(false);
+	const settle = (value: string) => {
+		if (settled.current) return;
+		settled.current = true;
+		onDone(value);
+	};
+	const { imeBlur, ...keys } = useTodoKeys(
+		() => settle(text.trim()),
+		() => settle(initial),
+	);
+	return (
+		<textarea
+			// biome-ignore lint/a11y/noAutofocus: 用户刚点了「编辑」，焦点应落在输入框
+			autoFocus
+			rows={1}
+			maxLength={MAX_TEXT}
+			aria-label={label}
+			className={FIELD}
+			value={text}
+			onChange={(e) => setText(e.target.value)}
+			onBlur={() => {
+				imeBlur();
+				settle(text.trim());
+			}}
+			{...keys}
+		/>
+	);
+}
+
+/** 末尾的添加行：平时是一行「＋ 添加待办…」，点了换成输入框并聚焦，空着失焦换回去。 */
+function AddRow({
+	projectId,
+	pad,
+	bleed,
+}: {
+	projectId: string;
+	pad: string;
+	bleed: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const create = useCreateProjectTodo(projectId);
+	const [adding, setAdding] = useState(false);
+	const [draft, setDraft] = useState("");
+	const ref = useRef<HTMLTextAreaElement>(null);
+	useEffect(() => {
+		if (adding) ref.current?.focus();
+	}, [adding]);
+	const { imeBlur, ...keys } = useTodoKeys(
+		() => {
+			const text = draft.trim();
+			if (!text || create.isPending) return;
+			create.mutate(text, { onSuccess: () => setDraft("") });
+		},
+		() => {
+			setDraft("");
+			setAdding(false);
+		},
+	);
+	if (!adding)
+		return (
+			<div className={bleed}>
+				<button
+					type="button"
+					onClick={() => setAdding(true)}
+					className={`flex h-8 w-full items-center gap-2.5 rounded-md text-left text-faint text-sm transition-colors duration-150 hover:bg-hover ${pad}`}
+				>
+					<Icon name="plus" size={16} aria-hidden className="text-ghost" />
+					{t("projectTodos.add")}
+				</button>
+			</div>
+		);
+	return (
+		<div className={`py-1 ${bleed} ${pad}`}>
+			<textarea
+				ref={ref}
+				rows={1}
+				maxLength={MAX_TEXT}
+				aria-label={t("projectTodos.add")}
+				placeholder={t("projectTodos.add")}
+				className={FIELD}
+				value={draft}
+				onChange={(e) => setDraft(e.target.value)}
+				onBlur={() => {
+					imeBlur();
+					if (!draft.trim()) setAdding(false);
+				}}
+				{...keys}
+			/>
+		</div>
+	);
+}

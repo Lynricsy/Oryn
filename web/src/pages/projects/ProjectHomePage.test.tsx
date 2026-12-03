@@ -181,6 +181,46 @@ describe("项目主页：页头与开头", () => {
 	});
 });
 
+describe("项目主页：项目待办", () => {
+	const todo = (id: string, text: string) => ({
+		id,
+		text,
+		origin: "owner" as const,
+		createdAt: 1,
+		updatedAt: 1,
+	});
+
+	it("卡片列出未完成的待办，标题行显示未完成数", async () => {
+		kit.todos[ORYN.id] = [
+			todo("ptd_1", "补测试"),
+			todo("ptd_2", "写发布说明"),
+			{ ...todo("ptd_3", "已做完"), doneAt: 2 },
+		];
+		mount(`/projects/${ORYN.id}`);
+		const card = await screen.findByTestId("project-todos");
+		await waitFor(() =>
+			expect(within(card).getAllByTestId("project-todo-row")).toHaveLength(2),
+		);
+		expect(card).toHaveTextContent("补测试");
+		expect(card).toHaveTextContent("写发布说明");
+		expect(card.querySelector("header")).toHaveTextContent("项目待办2");
+		expect(
+			within(card).getByRole("button", { name: "添加待办…" }),
+		).toBeInTheDocument();
+	});
+
+	it("已归档项目的卡片没有添加行", async () => {
+		kit.archived = [LEGACY];
+		kit.todos[LEGACY.id] = [todo("ptd_1", "旧事")];
+		mount(`/projects/${LEGACY.id}`);
+		const card = await screen.findByTestId("project-todos");
+		await waitFor(() => expect(card).toHaveTextContent("旧事"));
+		expect(
+			within(card).queryByRole("button", { name: "添加待办…" }),
+		).toBeNull();
+	});
+});
+
 describe("项目主页：状态条", () => {
 	it("等你回复、工作中（含 provisioning）、打开的 PR 与失败的 CI；别的项目、归档与协调线程不算", async () => {
 		indexStore.getState().setAll(

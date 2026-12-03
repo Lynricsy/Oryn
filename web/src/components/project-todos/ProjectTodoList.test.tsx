@@ -1,0 +1,154 @@
+/**
+ * 项目待办清单：顺序与已完成段折叠、添加、勾选（乐观进已完成段）、下移、只读。fetch 桩见 projects-test-kit。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectTodo } from "../../api/project-todos-queries";
+import {
+	kit,
+	ORYN,
+	resetKit,
+	Where,
+} from "../../pages/projects/projects-test-kit";
+import { ProjectTodoList } from "./ProjectTodoList";
+
+function todo(
+	id: string,
+	text: string,
+	p: Partial<ProjectTodo> = {},
+): ProjectTodo {
+	return { id, text, origin: "owner", createdAt: 1, updatedAt: 1, ...p };
+}
+
+const A = todo("ptd_A", "第一条");
+const B = todo("ptd_B", "第二条\n细节");
+const C = todo("ptd_C", "做完了", { doneAt: 5 });
+
+function show(readOnly = false) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter initialEntries={["/projects/x"]}>
+				<ProjectTodoList
+					projectId={ORYN.id}
+					readOnly={readOnly}
+					variant="card"
+				/>
+				<Where />
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+}
+
+const rows = () =>
+	screen
+		.queryAllByTestId("project-todo-row")
+		.map((r) => r.getAttribute("data-todo"));
+const row = (id: string) =>
+	screen
+		.getAllByTestId("project-todo-row")
+		.find((r) => r.getAttribute("data-todo") === id) as HTMLElement;
+const writes = () =>
+	kit.writes
+		.filter((w) => w.path.includes("/todos"))
+		.map((w) => [w.method, w.path, w.body]);
+
+beforeEach(() => {
+	resetKit();
+	kit.todos[ORYN.id] = [A, B, C];
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe("ProjectTodoList", () => {
+	it("未完成按序显示，已完成收起；点「已完成 1 条」后可见", async () => {
+		show();
+		await waitFor(() => expect(rows()).toEqual([A.id, B.id]));
+		// 多行文本只显示首行，可展开
+		const body = within(row(B.id)).getByRole("button", { name: "第二条" });
+		expect(body).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(body);
+		expect(row(B.id)).toHaveTextContent("细节");
+		fireEvent.click(screen.getByRole("button", { name: "已完成 1 条" }));
+		expect(rows()).toEqual([A.id, B.id, C.id]);
+		expect(
+			within(row(C.id)).getByRole("checkbox", { name: "重新打开：做完了" }),
+		).toBeChecked();
+	});
+
+	it("添加：输入回车发 POST，输入框清空", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(screen.getByRole("button", { name: "添加待办…" }));
+		const box = screen.getByRole("textbox", { name: "添加待办…" });
+		fireEvent.change(box, { target: { value: "  补测试 " } });
+		fireEvent.keyDown(box, { key: "Enter" });
+		await waitFor(() =>
+			expect(writes()).toEqual([
+				["POST", `/api/v1/projects/${ORYN.id}/todos`, { text: "补测试" }],
+			]),
+		);
+		await waitFor(() => expect(box).toHaveValue(""));
+		await waitFor(() => expect(rows()).toHaveLength(3));
+		// Shift+Enter 不提交
+		fireEvent.change(box, { target: { value: "一行" } });
+		fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+		expect(writes()).toHaveLength(1);
+	});
+
+	it("勾选：立刻进已完成段，发 PATCH done", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(
+			within(row(A.id)).getByRole("checkbox", { name: "标记完成：第一条" }),
+		);
+		await waitFor(() => expect(rows()).toEqual([B.id]));
+		expect(
+			screen.getByRole("button", { name: "已完成 2 条" }),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(writes()).toEqual([
+				["PATCH", `/api/v1/projects/${ORYN.id}/todos/${A.id}`, { done: true }],
+			]),
+		);
+	});
+
+	it("菜单「下移」发 PUT 新顺序", async () => {
+		show();
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		fireEvent.click(
+			within(row(A.id)).getByRole("button", { name: "更多操作" }),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name: "下移" }));
+		await waitFor(() => expect(rows()).toEqual([B.id, A.id]));
+		await waitFor(() =>
+			expect(writes()).toEqual([
+				["PUT", `/api/v1/projects/${ORYN.id}/todos`, { ids: [B.id, A.id] }],
+			]),
+		);
+	});
+
+	it("只读：没有添加行，复选框不可用，没有行尾操作", async () => {
+		show(true);
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		expect(screen.queryByRole("button", { name: "添加待办…" })).toBeNull();
+		expect(
+			within(row(A.id)).getByRole("checkbox", { name: "标记完成：第一条" }),
+		).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "更多操作" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "交给 Agent" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "清除已完成" })).toBeNull();
+	});
+});
