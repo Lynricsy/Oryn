@@ -1231,6 +1231,122 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/todos:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectTodos
+      summary: 项目待办清单
+      description: 未完成的按排序在前，已完成的按完成时间倒序在后。项目不存在 → 404 `not_found`。已归档的项目照常可读。
+      responses:
+        '200':
+          description: 全部待办
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTodoList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [projects]
+      operationId: createProjectTodo
+      summary: 添加一条待办（排在未完成的末尾）
+      description: |
+        文本去掉首尾空白后为空或超过 2000 字符 → 400 `invalid_request`；项目不存在 → 404 `not_found`；
+        项目已归档 → 409 `project_archived`；项目已有 500 条待办 → 409 `todo_limit`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectTodoCreate' }
+      responses:
+        '201':
+          description: 新建的待办
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTodo' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [projects]
+      operationId: reorderProjectTodos
+      summary: 调整未完成待办的顺序
+      description: |
+        `ids` 是未完成待办的新顺序；不存在或已完成的 id 被忽略，没列出的未完成项保持原相对顺序排在后面。
+        项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectTodoOrder' }
+      responses:
+        '200':
+          description: 调整后的全部待办
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTodoList' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: clearDoneProjectTodos
+      summary: 清除全部已完成的待办（未完成的不受影响）
+      description: 项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 清除后剩下的待办
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTodoList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/todos/{todoId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+      - { $ref: '#/components/parameters/ProjectTodoIdPath' }
+    patch:
+      tags: [projects]
+      operationId: updateProjectTodo
+      summary: 修改一条待办（文本、完成状态、承接线程）
+      description: |
+        `done:false` 重新打开已完成的待办时排到未完成的末尾。`threadId` 须是本项目的工作线程（否则 400 `invalid_request`），空串 = 解除关联。
+        三个字段都没给 → 400 `invalid_request`；项目或待办不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectTodoPatch' }
+      responses:
+        '200':
+          description: 修改后的待办
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTodo' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProjectTodo
+      summary: 删除一条待办
+      description: 项目或待办不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- providers
   /api/v1/providers:
@@ -8419,6 +8535,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/ProjectId' }
+    ProjectTodoIdPath:
+      name: todoId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/ProjectTodoId' }
     ProviderIdPath:
       name: id
       in: path
@@ -8840,6 +8961,10 @@ components:
       type: string
       pattern: '^prj_[0-9A-Z]{26}$'
       description: '`prj_<ulid>`'
+    ProjectTodoId:
+      type: string
+      pattern: '^ptd_[0-9A-Z]{26}$'
+      description: '`ptd_<ulid>`'
     ProviderId:
       type: string
       pattern: '^prov_[0-9A-Z]{26}$'
@@ -13181,6 +13306,12 @@ components:
           allOf:
             - $ref: '#/components/schemas/SpaceId'
           description: 新线程加入该 Space（M9；不存在 → 404 `space_not_found`）；未给 `projectId` 时取 Space 的项目
+        todoId:
+          allOf:
+            - $ref: '#/components/schemas/ProjectTodoId'
+          description: |
+            从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
+            须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
     DraftKind:
       type: string
       enum: [email, message, doc]
@@ -14551,14 +14682,15 @@ components:
             create_space, update_space, delete_space, set_trigger, delete_trigger, pause_orb, wake_orb, delete_orb,
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
-            set_box_app_visibility, delete_box, api_call, follow_topic]
+            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
             ActionSetTrigger, ActionDeleteTrigger, ActionPauseOrb, ActionWakeOrb, ActionDeleteOrb, ActionWriteThreadFile,
             ActionPutThreadFile, ActionWriteProjectConfig, ActionDeleteProjectConfig, ActionShareThread, ActionRevokeShare,
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
-            ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic]
+            ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
+            ActionAddTodo]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -14624,6 +14756,64 @@ components:
         secrets:
           type: array
           items: { $ref: '#/components/schemas/ProjectSecret' }
+    ProjectTodoOrigin:
+      type: string
+      description: 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+      enum: [owner, assistant, agent]
+      x-enum-varnames: [ProjectTodoOriginOwner, ProjectTodoOriginAssistant, ProjectTodoOriginAgent]
+    ProjectTodo:
+      type: object
+      description: 一条项目待办（属于项目，不属于任何线程）
+      required: [id, text, origin, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/ProjectTodoId' }
+        text: { type: string }
+        origin: { $ref: '#/components/schemas/ProjectTodoOrigin' }
+        doneAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 完成时间；未完成时省略
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 承接它的线程；没有（或线程已删除）时省略。该线程标记已交付时待办自动完成
+        sourceThreadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: '`origin = agent` 时登记它的线程（线程删除后仍保留 id）'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    ProjectTodoList:
+      type: object
+      required: [todos]
+      properties:
+        todos:
+          type: array
+          description: 未完成的按排序在前，已完成的按完成时间倒序在后
+          items: { $ref: '#/components/schemas/ProjectTodo' }
+    ProjectTodoCreate:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 2000 }
+    ProjectTodoPatch:
+      type: object
+      description: 至少给一个字段
+      properties:
+        text: { type: string, maxLength: 2000 }
+        done: { type: boolean }
+        threadId:
+          type: string
+          description: 承接它的线程（本项目的工作线程）；空串 = 解除关联
+    ProjectTodoOrder:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          maxItems: 500
+          description: 未完成待办的新顺序
+          items: { $ref: '#/components/schemas/ProjectTodoId' }
     ProjectSecretPut:
       type: object
       required: [value, mode]
@@ -16327,6 +16517,7 @@ components:
         - $ref: '#/components/schemas/WsServerBoxesChanged'
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
+        - $ref: '#/components/schemas/WsServerProjectTodosChanged'
         - $ref: '#/components/schemas/WsServerArtifactsChanged'
         - $ref: '#/components/schemas/WsServerArtifactVersion'
         - $ref: '#/components/schemas/WsServerArtifactActivity'
@@ -16363,6 +16554,7 @@ components:
           boxes.changed: '#/components/schemas/WsServerBoxesChanged'
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
+          project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
           artifacts.changed: '#/components/schemas/WsServerArtifactsChanged'
           artifact.version: '#/components/schemas/WsServerArtifactVersion'
           artifact.activity: '#/components/schemas/WsServerArtifactActivity'
@@ -16655,6 +16847,13 @@ components:
       required: [type, projectId]
       properties:
         type: { type: string, enum: [project_repo.changed], x-enum-varnames: [WsServerProjectRepoChangedTypeProjectRepoChanged] }
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+    WsServerProjectTodosChanged:
+      type: object
+      description: 项目待办变了（增删改、排序、关联线程交付后自动完成）；发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次
+      required: [type, projectId]
+      properties:
+        type: { type: string, enum: [project_todos.changed], x-enum-varnames: [WsServerProjectTodosChangedTypeProjectTodosChanged] }
         projectId: { $ref: '#/components/schemas/ProjectId' }
     WsServerArtifactsChanged:
       type: object
@@ -17267,6 +17466,8 @@ components:
         `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
         `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
         控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+        `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
+        `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
         `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
         `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
         `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -17324,6 +17525,8 @@ components:
         - computer.update
         - box.call
         - follow.add
+        - todo.list
+        - todo.add
       x-enum-varnames:
         - MethodHello
         - MethodEntriesCursors
@@ -17377,6 +17580,8 @@ components:
         - MethodComputerUpdate
         - MethodBoxCall
         - MethodFollowAdd
+        - MethodTodoList
+        - MethodTodoAdd
     LinkCtlRequest:
       type: object
       required: [id, method, params]
@@ -17766,6 +17971,31 @@ components:
       required: [topicId]
       properties:
         topicId: { type: string }
+    LinkCtlTodoListParams:
+      type: object
+      description: orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlTodoListResult:
+      type: object
+      required: [todos]
+      properties:
+        todos:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectTodo' }
+    LinkCtlTodoAddParams:
+      type: object
+      description: orbd→orynd：给调用方线程所属项目加一条待办（`origin = agent`）。每线程 10 条 / 10 分钟、40 条 / 24 小时，超出 → `rate_limited`。
+      required: [threadId, text]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        text: { type: string }
+    LinkCtlTodoAddResult:
+      type: object
+      required: [todo]
+      properties:
+        todo: { $ref: '#/components/schemas/ProjectTodo' }
     LinkCtlBoxCallParams:
       type: object
       description: M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。

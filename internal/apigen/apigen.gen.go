@@ -435,6 +435,7 @@ func (e AssistantMcpServerTransport) Valid() bool {
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
 	ActionAbortThread         AutomationActionAction = "abort_thread"
+	ActionAddTodo             AutomationActionAction = "add_todo"
 	ActionArchiveThread       AutomationActionAction = "archive_thread"
 	ActionCreateBox           AutomationActionAction = "create_box"
 	ActionCreateProject       AutomationActionAction = "create_project"
@@ -481,6 +482,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionAPICall:
 		return true
 	case ActionAbortThread:
+		return true
+	case ActionAddTodo:
 		return true
 	case ActionArchiveThread:
 		return true
@@ -1665,6 +1668,8 @@ const (
 	MethodThreadList          LinkCtlMethod = "thread.list"
 	MethodThreadPull          LinkCtlMethod = "thread.pull"
 	MethodThreadSend          LinkCtlMethod = "thread.send"
+	MethodTodoAdd             LinkCtlMethod = "todo.add"
+	MethodTodoList            LinkCtlMethod = "todo.list"
 	MethodWorktreeAdd         LinkCtlMethod = "worktree.add"
 	MethodWorktreeRemove      LinkCtlMethod = "worktree.remove"
 )
@@ -1771,6 +1776,10 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodThreadPull:
 		return true
 	case MethodThreadSend:
+		return true
+	case MethodTodoAdd:
+		return true
+	case MethodTodoList:
 		return true
 	case MethodWorktreeAdd:
 		return true
@@ -3152,6 +3161,27 @@ func (e ProjectSnapshotState) Valid() bool {
 	case ProjectSnapshotStateReady:
 		return true
 	case ProjectSnapshotStateRetired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectTodoOrigin.
+const (
+	ProjectTodoOriginAgent     ProjectTodoOrigin = "agent"
+	ProjectTodoOriginAssistant ProjectTodoOrigin = "assistant"
+	ProjectTodoOriginOwner     ProjectTodoOrigin = "owner"
+)
+
+// Valid indicates whether the value is a known member of the ProjectTodoOrigin enum.
+func (e ProjectTodoOrigin) Valid() bool {
+	switch e {
+	case ProjectTodoOriginAgent:
+		return true
+	case ProjectTodoOriginAssistant:
+		return true
+	case ProjectTodoOriginOwner:
 		return true
 	default:
 		return false
@@ -4772,6 +4802,21 @@ const (
 func (e WsServerProjectRepoChangedType) Valid() bool {
 	switch e {
 	case WsServerProjectRepoChangedTypeProjectRepoChanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerProjectTodosChangedType.
+const (
+	WsServerProjectTodosChangedTypeProjectTodosChanged WsServerProjectTodosChangedType = "project_todos.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerProjectTodosChangedType enum.
+func (e WsServerProjectTodosChangedType) Valid() bool {
+	switch e {
+	case WsServerProjectTodosChangedTypeProjectTodosChanged:
 		return true
 	default:
 		return false
@@ -6640,6 +6685,10 @@ type CreateThreadRequest struct {
 	SpaceID       *SpaceID `json:"spaceId,omitempty"`
 	ThinkingLevel *string  `json:"thinkingLevel,omitempty"`
 	Title         *string  `json:"title,omitempty"`
+
+	// TodoID 从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
+	// 须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
+	TodoID *ProjectTodoID `json:"todoId,omitempty"`
 }
 
 // CreateThreadShareRequest defines model for CreateThreadShareRequest.
@@ -8130,6 +8179,8 @@ type LinkCtlLibrarySyncResult struct {
 // `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 // `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 // 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
+// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 // `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -8167,6 +8218,8 @@ type LinkCtlNotification struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
+	// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -8297,6 +8350,8 @@ type LinkCtlRequest struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
+	// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -8695,6 +8750,35 @@ type LinkCtlThreadSendParams struct {
 
 	// ThreadID 调用方线程
 	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlTodoAddParams orbd→orynd：给调用方线程所属项目加一条待办（`origin = agent`）。每线程 10 条 / 10 分钟、40 条 / 24 小时，超出 → `rate_limited`。
+type LinkCtlTodoAddParams struct {
+	Text string `json:"text"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlTodoAddResult defines model for LinkCtlTodoAddResult.
+type LinkCtlTodoAddResult struct {
+	// Todo 一条项目待办（属于项目，不属于任何线程）
+	Todo ProjectTodo `json:"todo"`
+}
+
+// LinkCtlTodoListParams orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。
+type LinkCtlTodoListParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlTodoListResult defines model for LinkCtlTodoListResult.
+type LinkCtlTodoListResult struct {
+	Todos []ProjectTodo `json:"todos"`
 }
 
 // LinkCtlWorktreeAddParams `worktree.add`（orynd→orbd 请求，M11b，只有 runner 形态接受）：在 `repo` 旁新建 worktree 与同名分支；结果 `LinkCtlWorktreeAddResult`。
@@ -11277,6 +11361,63 @@ type ProjectSnapshotList struct {
 
 // ProjectSnapshotState `building` 正在提交镜像；`ready` 可被新 orb 使用（同键至多一个）；`retired` 已退役、等待回收器删除镜像
 type ProjectSnapshotState string
+
+// ProjectTodo 一条项目待办（属于项目，不属于任何线程）
+type ProjectTodo struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// DoneAt 完成时间；未完成时省略
+	DoneAt *TimestampMs `json:"doneAt,omitempty"`
+
+	// ID `ptd_<ulid>`
+	ID ProjectTodoID `json:"id"`
+
+	// Origin 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+	Origin ProjectTodoOrigin `json:"origin"`
+
+	// SourceThreadID `origin = agent` 时登记它的线程（线程删除后仍保留 id）
+	SourceThreadID *ThreadID `json:"sourceThreadId,omitempty"`
+	Text           string    `json:"text"`
+
+	// ThreadID 承接它的线程；没有（或线程已删除）时省略。该线程标记已交付时待办自动完成
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+}
+
+// ProjectTodoCreate defines model for ProjectTodoCreate.
+type ProjectTodoCreate struct {
+	Text string `json:"text"`
+}
+
+// ProjectTodoID `ptd_<ulid>`
+type ProjectTodoID = string
+
+// ProjectTodoList defines model for ProjectTodoList.
+type ProjectTodoList struct {
+	// Todos 未完成的按排序在前，已完成的按完成时间倒序在后
+	Todos []ProjectTodo `json:"todos"`
+}
+
+// ProjectTodoOrder defines model for ProjectTodoOrder.
+type ProjectTodoOrder struct {
+	// Ids 未完成待办的新顺序
+	Ids []ProjectTodoID `json:"ids"`
+}
+
+// ProjectTodoOrigin 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+type ProjectTodoOrigin string
+
+// ProjectTodoPatch 至少给一个字段
+type ProjectTodoPatch struct {
+	Done *bool   `json:"done,omitempty"`
+	Text *string `json:"text,omitempty"`
+
+	// ThreadID 承接它的线程（本项目的工作线程）；空串 = 解除关联
+	ThreadID *string `json:"threadId,omitempty"`
+}
 
 // ProjectWebhook 托管仓库的推送后 Webhook（M24 阶段 ③）：每次推送成功后异步 POST 一次 JSON，不重试
 type ProjectWebhook struct {
@@ -14373,6 +14514,16 @@ type WsServerProjectRepoChanged struct {
 // WsServerProjectRepoChangedType defines model for WsServerProjectRepoChanged.Type.
 type WsServerProjectRepoChangedType string
 
+// WsServerProjectTodosChanged 项目待办变了（增删改、排序、关联线程交付后自动完成）；发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次
+type WsServerProjectTodosChanged struct {
+	// ProjectID `prj_<ulid>`
+	ProjectID ProjectID                       `json:"projectId"`
+	Type      WsServerProjectTodosChangedType `json:"type"`
+}
+
+// WsServerProjectTodosChangedType defines model for WsServerProjectTodosChanged.Type.
+type WsServerProjectTodosChangedType string
+
 // WsServerRes `cmd` 的应答，只发给发起连接；`id` 为客户端原始 id
 type WsServerRes struct {
 	ID string `json:"id"`
@@ -14660,6 +14811,9 @@ type PortalPortPath = int
 
 // ProjectIDPath `prj_<ulid>`
 type ProjectIDPath = ProjectID
+
+// ProjectTodoIDPath `ptd_<ulid>`
+type ProjectTodoIDPath = ProjectTodoID
 
 // ProviderIDPath `prov_<ulid>`
 type ProviderIDPath = ProviderID
@@ -15929,6 +16083,15 @@ type CreateGitHubTriggerJSONRequestBody = GitHubTriggerInput
 
 // PutProjectSecretJSONRequestBody defines body for PutProjectSecret for application/json ContentType.
 type PutProjectSecretJSONRequestBody = ProjectSecretPut
+
+// CreateProjectTodoJSONRequestBody defines body for CreateProjectTodo for application/json ContentType.
+type CreateProjectTodoJSONRequestBody = ProjectTodoCreate
+
+// ReorderProjectTodosJSONRequestBody defines body for ReorderProjectTodos for application/json ContentType.
+type ReorderProjectTodosJSONRequestBody = ProjectTodoOrder
+
+// UpdateProjectTodoJSONRequestBody defines body for UpdateProjectTodo for application/json ContentType.
+type UpdateProjectTodoJSONRequestBody = ProjectTodoPatch
 
 // PutProjectWebhookJSONRequestBody defines body for PutProjectWebhook for application/json ContentType.
 type PutProjectWebhookJSONRequestBody = ProjectWebhookInput
@@ -18198,6 +18361,40 @@ func (t *WsServerMessage) MergeWsServerProjectRepoChanged(v WsServerProjectRepoC
 	return err
 }
 
+// AsWsServerProjectTodosChanged returns the union data inside the WsServerMessage as a WsServerProjectTodosChanged
+func (t WsServerMessage) AsWsServerProjectTodosChanged() (WsServerProjectTodosChanged, error) {
+	var body WsServerProjectTodosChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerProjectTodosChanged overwrites any union data inside the WsServerMessage as the provided WsServerProjectTodosChanged
+func (t *WsServerMessage) FromWsServerProjectTodosChanged(v WsServerProjectTodosChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"project_todos.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerProjectTodosChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerProjectTodosChanged
+func (t *WsServerMessage) MergeWsServerProjectTodosChanged(v WsServerProjectTodosChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"project_todos.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerArtifactsChanged returns the union data inside the WsServerMessage as a WsServerArtifactsChanged
 func (t WsServerMessage) AsWsServerArtifactsChanged() (WsServerArtifactsChanged, error) {
 	var body WsServerArtifactsChanged
@@ -18532,6 +18729,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerPong()
 	case "project_repo.changed":
 		return t.AsWsServerProjectRepoChanged()
+	case "project_todos.changed":
+		return t.AsWsServerProjectTodosChanged()
 	case "res":
 		return t.AsWsServerRes()
 	case "sandboxes.changed":
@@ -19508,6 +19707,24 @@ type ServerInterface interface {
 	// ListProjectSnapshots 项目快照列表（M11a；按 createdAt 倒序，含 building / ready / retired）
 	// (GET /api/v1/projects/{id}/snapshots)
 	ListProjectSnapshots(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ClearDoneProjectTodos 清除全部已完成的待办（未完成的不受影响）
+	// (DELETE /api/v1/projects/{id}/todos)
+	ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ListProjectTodos 项目待办清单
+	// (GET /api/v1/projects/{id}/todos)
+	ListProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// CreateProjectTodo 添加一条待办（排在未完成的末尾）
+	// (POST /api/v1/projects/{id}/todos)
+	CreateProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ReorderProjectTodos 调整未完成待办的顺序
+	// (PUT /api/v1/projects/{id}/todos)
+	ReorderProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// DeleteProjectTodo 删除一条待办
+	// (DELETE /api/v1/projects/{id}/todos/{todoId})
+	DeleteProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath)
+	// UpdateProjectTodo 修改一条待办（文本、完成状态、承接线程）
+	// (PATCH /api/v1/projects/{id}/todos/{todoId})
+	UpdateProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath)
 	// DeleteProjectWebhook 移除托管仓库的推送后 Webhook（M24 阶段 ③；幂等）
 	// (DELETE /api/v1/projects/{id}/webhook)
 	DeleteProjectWebhook(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -21611,6 +21828,42 @@ func (_ Unimplemented) DeleteProjectSnapshots(w http.ResponseWriter, r *http.Req
 // ListProjectSnapshots 项目快照列表（M11a；按 createdAt 倒序，含 building / ready / retired）
 // (GET /api/v1/projects/{id}/snapshots)
 func (_ Unimplemented) ListProjectSnapshots(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ClearDoneProjectTodos 清除全部已完成的待办（未完成的不受影响）
+// (DELETE /api/v1/projects/{id}/todos)
+func (_ Unimplemented) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectTodos 项目待办清单
+// (GET /api/v1/projects/{id}/todos)
+func (_ Unimplemented) ListProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateProjectTodo 添加一条待办（排在未完成的末尾）
+// (POST /api/v1/projects/{id}/todos)
+func (_ Unimplemented) CreateProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReorderProjectTodos 调整未完成待办的顺序
+// (PUT /api/v1/projects/{id}/todos)
+func (_ Unimplemented) ReorderProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteProjectTodo 删除一条待办
+// (DELETE /api/v1/projects/{id}/todos/{todoId})
+func (_ Unimplemented) DeleteProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateProjectTodo 修改一条待办（文本、完成状态、承接线程）
+// (PATCH /api/v1/projects/{id}/todos/{todoId})
+func (_ Unimplemented) UpdateProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -30886,6 +31139,180 @@ func (siw *ServerInterfaceWrapper) ListProjectSnapshots(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ClearDoneProjectTodos operation middleware
+func (siw *ServerInterfaceWrapper) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearDoneProjectTodos(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectTodos operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectTodos(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectTodos(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateProjectTodo operation middleware
+func (siw *ServerInterfaceWrapper) CreateProjectTodo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProjectTodo(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReorderProjectTodos operation middleware
+func (siw *ServerInterfaceWrapper) ReorderProjectTodos(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReorderProjectTodos(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteProjectTodo operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProjectTodo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "todoId" -------------
+	var todoID ProjectTodoIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "todoId", chi.URLParam(r, "todoId"), &todoID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "todoId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProjectTodo(w, r, id, todoID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateProjectTodo operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProjectTodo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "todoId" -------------
+	var todoID ProjectTodoIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "todoId", chi.URLParam(r, "todoId"), &todoID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "todoId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateProjectTodo(w, r, id, todoID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteProjectWebhook operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProjectWebhook(w http.ResponseWriter, r *http.Request) {
 
@@ -35251,6 +35678,24 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/projects/{id}/secrets/{name}", wrapper.PutProjectSecret)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{id}/todos", wrapper.ClearDoneProjectTodos)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/todos", wrapper.ListProjectTodos)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{id}/todos", wrapper.CreateProjectTodo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/projects/{id}/todos", wrapper.ReorderProjectTodos)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{id}/todos/{todoId}", wrapper.DeleteProjectTodo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/projects/{id}/todos/{todoId}", wrapper.UpdateProjectTodo)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/providers", wrapper.ListProviders)

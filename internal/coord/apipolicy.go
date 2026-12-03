@@ -69,7 +69,7 @@ func denyBinary(alt string) string  { return "binary or streamed content; " + al
 var apiDomains = []struct{ Name, Desc string }{
 	{"threads", "Rename, label, pin, snooze, move, archive, fork, wake and delete threads; stop a turn; switch model; attachments"},
 	{"thread-files", "Files and git state in a thread's orb or runner directory"},
-	{"projects", "Projects and their settings, repository mirror, hosted repositories and webhooks, snapshots, agent configuration files, project secrets"},
+	{"projects", "Projects and their settings, repository mirror, hosted repositories and webhooks, snapshots, agent configuration files, project secrets, project todos"},
 	{"spaces", "Spaces and their progress"},
 	{"assistant", "Your own settings, identity, computer, main-conversation notes and library files"},
 	{"orbs", "Orbs (pause, resume, delete, metrics, setup runs, services), providers and runners"},
@@ -135,16 +135,17 @@ func buildAPIPolicy() map[string]opPolicy {
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
 		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
-		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets")
+		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
-		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile")
+		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos")
 	set("projects", opWrite, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyProjectAgentConfigBatch")
 	set("projects", opWrite, opPolicy{
 		ConfirmWhen: func(body map[string]any, _ url.Values) bool { _, ok := body["githubGates"]; return ok },
 		ConfirmNote: "changing githubGates needs confirmation",
 	}, "updateProject")
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
-	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret")
+	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
+		"deleteProjectTodo", "clearDoneProjectTodos")
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
 
 	// spaces

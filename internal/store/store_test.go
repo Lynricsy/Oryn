@@ -44,7 +44,7 @@ var m2Tables = []string{
 	"memory_models", "memory_projects", "memory_settings", "memory_stale_holds", "memory_stale_models", "memory_tombstones", "memory_usage", "notification_channels", "notification_deliveries", "notifications", "orb_desktops",
 	"orb_events", "orb_samples", "orb_services", "orb_setup_runs", "orbs", "owner", "owner_memory_chunks", "owner_memory_exclusions", "owner_memory_explicit",
 	"owner_memory_settings", "owner_memory_snapshots", "owner_memory_sources", "owner_memory_topics", "passkeys", "portal_sessions", "portal_shares",
-	"project_repos", "project_snapshots", "project_webhooks", "projects", "providers", "published_files", "push_subscriptions", "recovery_codes", "repo_commit_threads", "repo_pushes",
+	"project_repos", "project_snapshots", "project_todos", "project_webhooks", "projects", "providers", "published_files", "push_subscriptions", "recovery_codes", "repo_commit_threads", "repo_pushes",
 	"research_mined", "research_runs", "research_settings", "research_topics", "role_avatars", "runners", "sandboxes", "schedule_runs", "schedule_webhooks", "schedules",
 	"search_docs", "search_fts", "search_fts_config", "search_fts_content", "search_fts_data", "search_fts_docsize", "search_fts_idx", "search_state",
 	"secrets", "spaces", "ssh_audit", "ssh_hosts", "ssh_keys", "stats_state", "thread_browser_relay_bindings", "thread_commits", "thread_drafts", "thread_issues", "thread_labels", "thread_pulls", "thread_reports", "thread_share_entries",

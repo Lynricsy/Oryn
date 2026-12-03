@@ -1026,6 +1026,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/todos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目待办清单
+         * @description 未完成的按排序在前，已完成的按完成时间倒序在后。项目不存在 → 404 `not_found`。已归档的项目照常可读。
+         */
+        get: operations["listProjectTodos"];
+        /**
+         * 调整未完成待办的顺序
+         * @description `ids` 是未完成待办的新顺序；不存在或已完成的 id 被忽略，没列出的未完成项保持原相对顺序排在后面。
+         *     项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+         */
+        put: operations["reorderProjectTodos"];
+        /**
+         * 添加一条待办（排在未完成的末尾）
+         * @description 文本去掉首尾空白后为空或超过 2000 字符 → 400 `invalid_request`；项目不存在 → 404 `not_found`；
+         *     项目已归档 → 409 `project_archived`；项目已有 500 条待办 → 409 `todo_limit`。
+         */
+        post: operations["createProjectTodo"];
+        /**
+         * 清除全部已完成的待办（未完成的不受影响）
+         * @description 项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+         */
+        delete: operations["clearDoneProjectTodos"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/todos/{todoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                todoId: components["parameters"]["ProjectTodoIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除一条待办
+         * @description 项目或待办不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+         */
+        delete: operations["deleteProjectTodo"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改一条待办（文本、完成状态、承接线程）
+         * @description `done:false` 重新打开已完成的待办时排到未完成的末尾。`threadId` 须是本项目的工作线程（否则 400 `invalid_request`），空串 = 解除关联。
+         *     三个字段都没给 → 400 `invalid_request`；项目或待办不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+         */
+        patch: operations["updateProjectTodo"];
+        trace?: never;
+    };
     "/api/v1/providers": {
         parameters: {
             query?: never;
@@ -6981,6 +7045,8 @@ export interface components {
         OrbId: string;
         /** @description `prj_<ulid>` */
         ProjectId: string;
+        /** @description `ptd_<ulid>` */
+        ProjectTodoId: string;
         /** @description `prov_<ulid>` */
         ProviderId: string;
         /** @description `dev_<ulid>` */
@@ -10098,6 +10164,11 @@ export interface components {
             profileMode?: components["schemas"]["BrowserProfileMode"];
             /** @description 新线程加入该 Space（M9；不存在 → 404 `space_not_found`）；未给 `projectId` 时取 Space 的项目 */
             spaceId?: components["schemas"]["SpaceId"];
+            /**
+             * @description 从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
+             *     须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
+             */
+            todoId?: components["schemas"]["ProjectTodoId"];
         };
         /**
          * @description 写作块类型（围栏语言 `draft-email` / `draft-message` / `draft-doc`）
@@ -11072,7 +11143,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -11113,6 +11184,43 @@ export interface components {
         };
         ProjectSecretList: {
             secrets: components["schemas"]["ProjectSecret"][];
+        };
+        /**
+         * @description 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+         * @enum {string}
+         */
+        ProjectTodoOrigin: "owner" | "assistant" | "agent";
+        /** @description 一条项目待办（属于项目，不属于任何线程） */
+        ProjectTodo: {
+            id: components["schemas"]["ProjectTodoId"];
+            text: string;
+            origin: components["schemas"]["ProjectTodoOrigin"];
+            /** @description 完成时间；未完成时省略 */
+            doneAt?: components["schemas"]["TimestampMs"];
+            /** @description 承接它的线程；没有（或线程已删除）时省略。该线程标记已交付时待办自动完成 */
+            threadId?: components["schemas"]["ThreadId"];
+            /** @description `origin = agent` 时登记它的线程（线程删除后仍保留 id） */
+            sourceThreadId?: components["schemas"]["ThreadId"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        ProjectTodoList: {
+            /** @description 未完成的按排序在前，已完成的按完成时间倒序在后 */
+            todos: components["schemas"]["ProjectTodo"][];
+        };
+        ProjectTodoCreate: {
+            text: string;
+        };
+        /** @description 至少给一个字段 */
+        ProjectTodoPatch: {
+            text?: string;
+            done?: boolean;
+            /** @description 承接它的线程（本项目的工作线程）；空串 = 解除关联 */
+            threadId?: string;
+        };
+        ProjectTodoOrder: {
+            /** @description 未完成待办的新顺序 */
+            ids: components["schemas"]["ProjectTodoId"][];
         };
         ProjectSecretPut: {
             value: string;
@@ -12352,7 +12460,7 @@ export interface components {
             id: components["schemas"]["ArtifactId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -12656,6 +12764,15 @@ export interface components {
              * @enum {string}
              */
             type: "project_repo.changed";
+            projectId: components["schemas"]["ProjectId"];
+        };
+        /** @description 项目待办变了（增删改、排序、关联线程交付后自动完成）；发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次 */
+        WsServerProjectTodosChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "project_todos.changed";
             projectId: components["schemas"]["ProjectId"];
         };
         /** @description artifact 列表变了（新建、新版本、改名、删除、恢复、清理、缩略图就绪）；发给全部私有连接。客户端据此让 artifact 列表查询失效，WS 每次重新 open 后也要自行失效一次 */
@@ -13165,13 +13282,15 @@ export interface components {
          *     `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
          *     `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
          *     控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+         *     `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
+         *     `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
          *     `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
          *     `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
          *     `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
          *     runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -13455,6 +13574,21 @@ export interface components {
         };
         LinkCtlFollowAddResult: {
             topicId: string;
+        };
+        /** @description orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。 */
+        LinkCtlTodoListParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlTodoListResult: {
+            todos: components["schemas"]["ProjectTodo"][];
+        };
+        /** @description orbd→orynd：给调用方线程所属项目加一条待办（`origin = agent`）。每线程 10 条 / 10 分钟、40 条 / 24 小时，超出 → `rate_limited`。 */
+        LinkCtlTodoAddParams: {
+            threadId: components["schemas"]["ThreadId"];
+            text: string;
+        };
+        LinkCtlTodoAddResult: {
+            todo: components["schemas"]["ProjectTodo"];
         };
         /** @description M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。 */
         LinkCtlBoxCallParams: {
@@ -14042,6 +14176,7 @@ export interface components {
     parameters: {
         DeviceIdPath: components["schemas"]["DeviceId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
+        ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
         ProviderIdPath: components["schemas"]["ProviderId"];
         ThreadIdPath: components["schemas"]["ThreadId"];
         /** @description 写作块所在助手消息的转录条目 id */
@@ -15638,6 +15773,156 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectTodos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部待办 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTodoList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reorderProjectTodos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectTodoOrder"];
+            };
+        };
+        responses: {
+            /** @description 调整后的全部待办 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTodoList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProjectTodo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectTodoCreate"];
+            };
+        };
+        responses: {
+            /** @description 新建的待办 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTodo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearDoneProjectTodos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 清除后剩下的待办 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTodoList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectTodo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                todoId: components["parameters"]["ProjectTodoIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProjectTodo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                todoId: components["parameters"]["ProjectTodoIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectTodoPatch"];
+            };
+        };
+        responses: {
+            /** @description 修改后的待办 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTodo"];
+                };
             };
             default: components["responses"]["Error"];
         };

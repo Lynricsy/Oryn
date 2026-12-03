@@ -1076,6 +1076,19 @@ type ProjectSnapshot struct {
 	GcAttemptAt  *int64  `json:"gcAttemptAt"`
 }
 
+type ProjectTodo struct {
+	ID             string  `json:"id"`
+	ProjectID      string  `json:"projectId"`
+	Text           string  `json:"text"`
+	Position       int64   `json:"position"`
+	DoneAt         *int64  `json:"doneAt"`
+	ThreadID       *string `json:"threadId"`
+	Origin         string  `json:"origin"`
+	SourceThreadID *string `json:"sourceThreadId"`
+	CreatedAt      int64   `json:"createdAt"`
+	UpdatedAt      int64   `json:"updatedAt"`
+}
+
 type ProjectWebhook struct {
 	ProjectID      string  `json:"projectId"`
 	Url            string  `json:"url"`
