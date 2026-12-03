@@ -33,7 +33,8 @@ const (
 	threadPullWait = 2 * time.Minute
 )
 
-// registerOrbMethods 注册 orb 内 `oryn thread …` / `oryn schedule …` / `oryn library put` / `oryn follow add` 经 orbd.sock 转来的十一个 ctl 请求。
+// registerOrbMethods 注册 orb 内 `oryn thread …` / `oryn schedule …` / `oryn library put` / `oryn follow add` / `oryn todo …`
+// 经 orbd.sock 转来的十三个 ctl 请求。
 func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestFunc)) {
 	handle(string(apigen.MethodThreadCreate), s.onThreadCreate)
 	handle(string(apigen.MethodThreadSend), s.onThreadSend)
@@ -46,6 +47,8 @@ func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestF
 	handle(string(apigen.MethodScheduleEnable), s.onScheduleEnable)
 	handle(string(apigen.MethodLibraryPut), s.onLibraryPut)
 	handle(string(apigen.MethodFollowAdd), s.onFollowAdd)
+	handle(string(apigen.MethodTodoList), s.onTodoList)
+	handle(string(apigen.MethodTodoAdd), s.onTodoAdd)
 }
 
 func ctlErr(code, msg string) *link.CtlError { return &link.CtlError{Code: code, Message: msg} }

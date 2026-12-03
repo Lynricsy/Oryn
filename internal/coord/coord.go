@@ -137,6 +137,8 @@ type Service struct {
 	// research / topics 是 M26 的后台研究（SetResearch 设置）；nil 时研究员没有工具、orb 内 follow.add 不可用。
 	research Research
 	topics   Topics
+	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 不可用。
+	todos Todos
 	// restrict 是主线受限一段的状态（M26，mu 保护）。
 	restrict mainRestrict
 	// views 是全局助手视图的在途阻塞作答（M33，views.go）。

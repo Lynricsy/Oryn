@@ -98,6 +98,12 @@ const (
 	// 由 orb 内 `oryn follow add` 发出，控制面核对 quote 是主人在该线程里的原话。只在 orbd.sock 上，runner.sock 不提供。
 	MethodFollowAdd = "follow.add"
 
+	// 项目待办：todo.list → ctl todo.list（LinkCtlTodoListParams → LinkCtlTodoListResult）、todo.add → ctl todo.add
+	// （LinkCtlTodoAddParams → LinkCtlTodoAddResult），threadId 恒为调用方线程；由 orb 内 `oryn todo ls|add` 发出，
+	// 只作用于调用方线程所属项目。只在 orbd.sock 上，runner.sock 不提供。
+	MethodTodoList = "todo.list"
+	MethodTodoAdd  = "todo.add"
+
 	// Agent 沙箱（M30，docs/plan-m30.md C5）：sandbox.call（SandboxCallParams）由 orbd 在 link 上打开一条 `sandbox` 流转给
 	// 控制面，op 与 params 原样放进请求行；exec 的输出作为 stdout / stderr 日志流回，结果是控制面回的 result 原文，
 	// 控制面的错误码原样透传。threadId 恒为调用方线程。只在 orbd.sock 上，runner.sock 与沙箱自身不提供。

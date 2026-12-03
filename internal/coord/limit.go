@@ -26,6 +26,8 @@ var (
 	shareRules = []rule{{10, 10 * time.Minute}}
 	// followAddRules 覆盖 orb 内的 follow.add（键 `<线程>|follow_add`）。
 	followAddRules = []rule{{5, 10 * time.Minute}, {20, 24 * time.Hour}}
+	// todoAddRules 覆盖 orb 内的 todo.add（键 `<线程>|todo_add`）。
+	todoAddRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 )
 
 // limiter 是内存中的滑动窗口计数（控制面重启后清零）。

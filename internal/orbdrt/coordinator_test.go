@@ -467,7 +467,7 @@ func TestOrdinaryOrbRejectsCoordinatorProfile(t *testing.T) {
 	assert.Equal(t, link.CodeInvalidParams, ctlCode(err), "%v", err)
 }
 
-// v1 4.1 / M26：orbd.sock 的八个转发方法按 ctl 原样往返，控制面错误码原样映射。
+// v1 4.1 / M26：orbd.sock 的十个转发方法按 ctl 原样往返，控制面错误码原样映射。
 func TestSockThreadMethodsForward(t *testing.T) {
 	cp := newFakeCP(t)
 	type call struct {
@@ -476,7 +476,8 @@ func TestSockThreadMethodsForward(t *testing.T) {
 	}
 	calls := make(chan call, 16)
 	cp.extra = func(method string, params json.RawMessage) (any, bool, error) {
-		if !strings.HasPrefix(method, "thread.") && !strings.HasPrefix(method, "schedule.") && !strings.HasPrefix(method, "follow.") {
+		if !strings.HasPrefix(method, "thread.") && !strings.HasPrefix(method, "schedule.") && !strings.HasPrefix(method, "follow.") &&
+			!strings.HasPrefix(method, "todo.") {
 			return nil, false, nil
 		}
 		var m map[string]any
@@ -503,6 +504,8 @@ func TestSockThreadMethodsForward(t *testing.T) {
 		{orbsock.MethodScheduleDelete, "schedule.delete"},
 		{orbsock.MethodScheduleEnable, "schedule.enable"},
 		{orbsock.MethodFollowAdd, "follow.add"},
+		{orbsock.MethodTodoList, "todo.list"},
+		{orbsock.MethodTodoAdd, "todo.add"},
 	} {
 		raw, err := orbsock.Call(ctx, sock, tc.sock, map[string]any{"threadId": "T-a", "target": "T-b", "prompt": "p", "message": "m"}, nil)
 		require.NoError(t, err, tc.sock)

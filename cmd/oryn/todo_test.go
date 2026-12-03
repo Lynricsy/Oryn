@@ -1,0 +1,104 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/orbsock"
+)
+
+// runTodo 执行 `oryn todo …` 并复位各子命令的 flag。
+func runTodo(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs(append([]string{"todo"}, args...))
+	t.Cleanup(func() { root.SetOut(nil); root.SetArgs(nil) })
+	for _, name := range []string{"all", "json"} {
+		_ = todoLsCmd.Flags().Set(name, "false")
+	}
+	_ = todoAddCmd.Flags().Set("json", "false")
+	err := root.ExecuteContext(context.Background())
+	return out.String(), err
+}
+
+func TestTodoAdd(t *testing.T) {
+	f := startFakeOrbd(t, func(_ context.Context, method string, params json.RawMessage, _ *orbsock.Responder) (any, error) {
+		require.Equal(t, orbsock.MethodTodoAdd, method)
+		var p map[string]any
+		require.NoError(t, json.Unmarshal(params, &p))
+		if p["text"] == "太多了" {
+			return nil, orbsock.Errorf("rate_limited", "project todos are limited to 10 per 10 minutes and 40 per 24 hours per thread")
+		}
+		return map[string]any{"todo": map[string]any{"id": "ptd_01JX", "text": p["text"], "origin": "agent", "createdAt": 1, "updatedAt": 1}}, nil
+	})
+	t.Setenv("ORYN_THREAD_ID", "T-caller")
+	t.Setenv("ORYN_API_TOKEN", "")
+
+	out, err := runTodo(t, "add", "补测试")
+	require.NoError(t, err)
+	assert.Equal(t, "ptd_01JX\n", out)
+	require.Len(t, f.reqs, 1)
+	assert.JSONEq(t, `{"threadId":"T-caller","text":"补测试"}`, string(f.reqs[0].Params))
+
+	out, err = runTodo(t, "add", "补测试", "--json")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"todo":{"id":"ptd_01JX","text":"补测试","origin":"agent","createdAt":1,"updatedAt":1}}`, out)
+
+	// 空文本：调用错误，不发请求
+	n := len(f.reqs)
+	_, err = runTodo(t, "add", "  ")
+	var ec *exitCodeError
+	require.ErrorAs(t, err, &ec)
+	assert.Equal(t, 2, ec.code)
+	assert.Len(t, f.reqs, n)
+
+	// 控制面拒绝：退出码 2，错误里带错误码
+	_, err = runTodo(t, "add", "太多了")
+	require.ErrorAs(t, err, &ec)
+	assert.Equal(t, 2, ec.code)
+	assert.ErrorContains(t, err, "rate_limited")
+}
+
+func TestTodoLs(t *testing.T) {
+	result := map[string]any{"todos": []map[string]any{
+		{"id": "ptd_A", "text": "第一行\n第二行", "origin": "owner", "threadId": "T-work", "createdAt": 1, "updatedAt": 1},
+		{"id": "ptd_B", "text": "已完成的", "origin": "agent", "doneAt": 5, "createdAt": 1, "updatedAt": 5},
+	}}
+	f := startFakeOrbd(t, func(_ context.Context, method string, _ json.RawMessage, _ *orbsock.Responder) (any, error) {
+		require.Equal(t, orbsock.MethodTodoList, method)
+		return result, nil
+	})
+	t.Setenv("ORYN_THREAD_ID", "T-caller")
+	t.Setenv("ORYN_API_TOKEN", "")
+
+	out, err := runTodo(t, "ls")
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 2, out)
+	assert.Equal(t, []string{"ID", "STATE", "THREAD", "TEXT"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"ptd_A", "open", "T-work", "第一行", "第二行"}, strings.Fields(lines[1]), "多行文本在表格里是一行")
+	assert.JSONEq(t, `{"threadId":"T-caller"}`, string(f.reqs[0].Params))
+
+	out, err = runTodo(t, "ls", "--all")
+	require.NoError(t, err)
+	assert.Contains(t, out, "ptd_B")
+	assert.Contains(t, out, "done")
+
+	out, err = runTodo(t, "ls", "--json")
+	require.NoError(t, err)
+	want, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), out, "--json 原样输出（含已完成）")
+
+	result = map[string]any{"todos": []map[string]any{result["todos"].([]map[string]any)[1]}}
+	out, err = runTodo(t, "ls")
+	require.NoError(t, err)
+	assert.Equal(t, "本项目没有未完成的待办\n", out)
+}
