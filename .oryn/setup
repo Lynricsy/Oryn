@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Oryn orb 首次就绪时运行一次：准备 Go 后端与 web 前端的开发依赖（对齐 .github/workflows/ci.yml 的 go / web job）。
+# 幂等：已就绪的步骤直接跳过；不启动常驻进程，不写任何凭据。
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+SQLC_VERSION=v1.31.1 # 与 ci.yml「安装 sqlc」一致
+
+step() {
+	printf '\n==> [%3ss] %s\n' "$SECONDS" "$*"
+}
+
+step "检查工具链（Go 版本由 go.mod 决定，GOTOOLCHAIN=auto 时自动补齐）"
+go version
+bun --version
+
+step "下载 Go 模块（含 go.mod tool 依赖 oapi-codegen）"
+go mod download
+
+step "安装 sqlc ${SQLC_VERSION}（make gen / check-gen 需要）"
+gobin="$(go env GOPATH)/bin"
+if [[ -x "$gobin/sqlc" ]] && [[ "$("$gobin/sqlc" version 2>/dev/null)" == "$SQLC_VERSION" ]]; then
+	echo "已安装：$gobin/sqlc ${SQLC_VERSION}"
+else
+	go install "github.com/sqlc-dev/sqlc/cmd/sqlc@${SQLC_VERSION}"
+fi
+
+step "安装 web 依赖（bun install --frozen-lockfile）"
+(cd web && bun install --frozen-lockfile)
+
+step "完成，用时 ${SECONDS}s"
