@@ -48,6 +48,8 @@ type area struct {
 	Research *ResearchDeps
 	// BrowserRelay 是 M27 客户端浏览器中继（browser_relay.go）；nil 时回 501。
 	BrowserRelay *BrowserRelayDeps
+	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
+	Todos *TodosDeps
 }
 
 // PortalDeps 是 portal 限时公开接口（portals.go）的依赖。

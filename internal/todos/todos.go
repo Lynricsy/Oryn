@@ -1,0 +1,372 @@
+// Package todos 是项目待办：属于项目、不属于任何线程的待办清单。REST（主人与全局助手）、orb 内的 `oryn todo`
+// 与建线程时的关联共用这里的校验与排序。包只依赖 store 与 apigen，不引用 threads / coord，保持为叶子包。
+package todos
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+const (
+	// MaxText 是单条待办的最大字符数（rune）。
+	MaxText = 2000
+	// MaxPerProject 是每个项目的待办上限（含已完成）。
+	MaxPerProject = 500
+)
+
+// 错误码。
+const (
+	CodeNotFound        = "not_found"
+	CodeInvalid         = "invalid_request"
+	CodeProjectArchived = "project_archived"
+	CodeLimit           = "todo_limit"
+)
+
+// Error 是项目待办的业务错误。
+type Error struct{ Code, Message string }
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Coded 让 threads 把它映射成同码的线程错误（建线程时关联待办失败）。
+func (e *Error) Coded() (code, message string) { return e.Code, e.Message }
+
+func errf(code, msg string) *Error { return &Error{Code: code, Message: msg} }
+
+// Config 是服务的可选配置。
+type Config struct {
+	// Now 缺省 time.Now。
+	Now func() time.Time
+	// Changed 在某项目的待办变了之后调用；nil = 不通知。
+	Changed func(projectID string)
+}
+
+// Service 是项目待办服务。
+type Service struct {
+	cfg Config
+	st  *store.Store
+}
+
+// New 创建服务。
+func New(cfg Config, st *store.Store) *Service {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Service{cfg: cfg, st: st}
+}
+
+// AddInput 是新增一条待办的输入。
+type AddInput struct {
+	Text   string
+	Origin apigen.ProjectTodoOrigin
+	// SourceThreadID 只在 Origin = agent 时给：登记它的线程。
+	SourceThreadID string
+}
+
+// List 返回项目的全部待办：未完成的按排序在前，已完成的按完成时间倒序在后。
+func (s *Service) List(ctx context.Context, projectID string) ([]apigen.ProjectTodo, error) {
+	if _, err := project(ctx, s.st.Q, projectID, false); err != nil {
+		return nil, err
+	}
+	return list(ctx, s.st.Q, projectID)
+}
+
+// Add 在未完成的末尾新增一条待办。
+func (s *Service) Add(ctx context.Context, projectID string, in AddInput) (apigen.ProjectTodo, error) {
+	text, err := cleanText(in.Text)
+	if err != nil {
+		return apigen.ProjectTodo{}, err
+	}
+	now := s.now()
+	id := ids.New("ptd")
+	var row db.ProjectTodo
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		n, err := q.CountProjectTodos(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if n >= MaxPerProject {
+			return errf(CodeLimit, "a project can have at most 500 todos; clear completed ones first")
+		}
+		pos, err := q.MaxProjectTodoPosition(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		var src *string
+		if in.Origin == apigen.ProjectTodoOriginAgent && in.SourceThreadID != "" {
+			src = &in.SourceThreadID
+		}
+		if err := q.InsertProjectTodo(ctx, db.InsertProjectTodoParams{ID: id, ProjectID: projectID, Text: text, Position: pos + 1,
+			Origin: string(in.Origin), SourceThreadID: src, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+		return err
+	})
+	if err != nil {
+		return apigen.ProjectTodo{}, err
+	}
+	s.Notify(projectID)
+	return toAPI(row), nil
+}
+
+// Patch 修改一条待办的文本、完成状态或承接线程。
+func (s *Service) Patch(ctx context.Context, projectID, id string, p apigen.ProjectTodoPatch) (apigen.ProjectTodo, error) {
+	if p.Text == nil && p.Done == nil && p.ThreadID == nil {
+		return apigen.ProjectTodo{}, errf(CodeInvalid, "nothing to change")
+	}
+	var text string
+	if p.Text != nil {
+		t, err := cleanText(*p.Text)
+		if err != nil {
+			return apigen.ProjectTodo{}, err
+		}
+		text = t
+	}
+	now := s.now()
+	var row db.ProjectTodo
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		cur, err := q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return errf(CodeNotFound, "todo not found")
+		}
+		if err != nil {
+			return err
+		}
+		up := db.UpdateProjectTodoParams{Text: cur.Text, Position: cur.Position, DoneAt: cur.DoneAt, ThreadID: cur.ThreadID,
+			UpdatedAt: now, ID: id, ProjectID: projectID}
+		if p.Text != nil {
+			up.Text = text
+		}
+		if p.Done != nil {
+			switch {
+			case *p.Done && cur.DoneAt == nil:
+				up.DoneAt = &now
+			case !*p.Done && cur.DoneAt != nil:
+				// 重新打开：排到未完成的末尾。
+				pos, err := q.MaxProjectTodoPosition(ctx, projectID)
+				if err != nil {
+					return err
+				}
+				up.DoneAt, up.Position = nil, pos+1
+			}
+		}
+		if p.ThreadID != nil {
+			if *p.ThreadID == "" {
+				up.ThreadID = nil
+			} else {
+				th, err := q.GetThread(ctx, *p.ThreadID)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err != nil || th.Kind != string(apigen.ThreadKindWork) || th.ProjectID == nil || *th.ProjectID != projectID {
+					return errf(CodeInvalid, "threadId must be a work thread of this project")
+				}
+				tid := *p.ThreadID
+				up.ThreadID = &tid
+			}
+		}
+		if _, err := q.UpdateProjectTodo(ctx, up); err != nil {
+			return err
+		}
+		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+		return err
+	})
+	if err != nil {
+		return apigen.ProjectTodo{}, err
+	}
+	s.Notify(projectID)
+	return toAPI(row), nil
+}
+
+// Reorder 调整未完成待办的顺序：ids 中存在且未完成的（去重，保留首次出现）在前，其余未完成项按原相对顺序在后。
+// 未知或已完成的 id 被忽略（并发下不报错）；已完成项不动。
+func (s *Service) Reorder(ctx context.Context, projectID string, order []string) ([]apigen.ProjectTodo, error) {
+	now := s.now()
+	var out []apigen.ProjectTodo
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		rows, err := q.ListProjectTodos(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		var open []db.ProjectTodo
+		byID := map[string]db.ProjectTodo{}
+		for _, r := range rows {
+			if r.DoneAt == nil {
+				open = append(open, r)
+				byID[r.ID] = r
+			}
+		}
+		final := make([]db.ProjectTodo, 0, len(open))
+		seen := make(map[string]bool, len(open))
+		for _, id := range order {
+			if r, ok := byID[id]; ok && !seen[id] {
+				seen[id] = true
+				final = append(final, r)
+			}
+		}
+		for _, r := range open {
+			if !seen[r.ID] {
+				final = append(final, r)
+			}
+		}
+		for i, r := range final {
+			pos := int64(i + 1)
+			if r.Position == pos {
+				continue
+			}
+			if err := q.SetProjectTodoPosition(ctx, db.SetProjectTodoPositionParams{Position: pos, UpdatedAt: now, ID: r.ID, ProjectID: projectID}); err != nil {
+				return err
+			}
+		}
+		out, err = list(ctx, q, projectID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.Notify(projectID)
+	return out, nil
+}
+
+// Delete 删除一条待办。
+func (s *Service) Delete(ctx context.Context, projectID, id string) error {
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		n, err := q.DeleteProjectTodo(ctx, db.DeleteProjectTodoParams{ID: id, ProjectID: projectID})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errf(CodeNotFound, "todo not found")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.Notify(projectID)
+	return nil
+}
+
+// ClearDone 删除项目全部已完成的待办，返回剩下的。
+func (s *Service) ClearDone(ctx context.Context, projectID string) ([]apigen.ProjectTodo, error) {
+	var out []apigen.ProjectTodo
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		if _, err := q.DeleteDoneProjectTodos(ctx, projectID); err != nil {
+			return err
+		}
+		var err error
+		out, err = list(ctx, q, projectID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.Notify(projectID)
+	return out, nil
+}
+
+// CheckLinkable 确认待办存在、属于该项目且未完成，否则 not_found（建线程前预检，避免白建 orb）。
+func (s *Service) CheckLinkable(ctx context.Context, projectID, id string) error {
+	row, err := s.st.Q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.DoneAt != nil) {
+		return errf(CodeNotFound, "todo not found or already done")
+	}
+	return err
+}
+
+// LinkTx 在建线程的事务里把待办挂到新线程（threads.CreateParams.InitTx 用）；待办不存在、不属于该项目或已完成 → not_found。
+// 不查项目是否归档：归档项目本就不能建线程。
+func (s *Service) LinkTx(ctx context.Context, q *db.Queries, projectID, id, threadID string) error {
+	n, err := q.LinkProjectTodoThread(ctx, db.LinkProjectTodoThreadParams{ThreadID: &threadID, UpdatedAt: s.now(), ID: id, ProjectID: projectID})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errf(CodeNotFound, "todo not found or already done")
+	}
+	return nil
+}
+
+// Notify 广播该项目的待办变了（事务外的调用方在提交后用）。
+func (s *Service) Notify(projectID string) {
+	if s.cfg.Changed != nil {
+		s.cfg.Changed(projectID)
+	}
+}
+
+func (s *Service) now() int64 { return s.cfg.Now().UnixMilli() }
+
+// project 读项目：不存在 → not_found；write 为真且项目已归档 → project_archived。
+func project(ctx context.Context, q *db.Queries, projectID string, write bool) (db.Project, error) {
+	p, err := q.GetProject(ctx, projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, errf(CodeNotFound, "project not found")
+	}
+	if err != nil {
+		return p, err
+	}
+	if write && p.ArchivedAt != nil {
+		return p, errf(CodeProjectArchived, "todos of an archived project are read-only")
+	}
+	return p, nil
+}
+
+func cleanText(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", errf(CodeInvalid, "text is required")
+	}
+	if utf8.RuneCountInString(s) > MaxText {
+		return "", errf(CodeInvalid, "text must be at most 2000 characters")
+	}
+	return s, nil
+}
+
+func list(ctx context.Context, q *db.Queries, projectID string) ([]apigen.ProjectTodo, error) {
+	rows, err := q.ListProjectTodos(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apigen.ProjectTodo, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toAPI(r))
+	}
+	return out, nil
+}
+
+func toAPI(r db.ProjectTodo) apigen.ProjectTodo {
+	return apigen.ProjectTodo{
+		ID:             r.ID,
+		Text:           r.Text,
+		Origin:         apigen.ProjectTodoOrigin(r.Origin),
+		DoneAt:         r.DoneAt,
+		ThreadID:       r.ThreadID,
+		SourceThreadID: r.SourceThreadID,
+		CreatedAt:      r.CreatedAt,
+		UpdatedAt:      r.UpdatedAt,
+	}
+}
