@@ -2521,9 +2521,10 @@ func (e OrbKind) Valid() bool {
 
 // Defines values for OrbPoolState.
 const (
-	OrbPoolStateClaimed OrbPoolState = "claimed"
-	OrbPoolStateIdle    OrbPoolState = "idle"
-	OrbPoolStateWarming OrbPoolState = "warming"
+	OrbPoolStateClaimed  OrbPoolState = "claimed"
+	OrbPoolStateIdle     OrbPoolState = "idle"
+	OrbPoolStatePrebuild OrbPoolState = "prebuild"
+	OrbPoolStateWarming  OrbPoolState = "warming"
 )
 
 // Valid indicates whether the value is a known member of the OrbPoolState enum.
@@ -2532,6 +2533,8 @@ func (e OrbPoolState) Valid() bool {
 	case OrbPoolStateClaimed:
 		return true
 	case OrbPoolStateIdle:
+		return true
+	case OrbPoolStatePrebuild:
 		return true
 	case OrbPoolStateWarming:
 		return true
@@ -2936,6 +2939,30 @@ func (e ProjectGitHubBindStatus) Valid() bool {
 	case GitHubBindOrgRestricted:
 		return true
 	case GitHubBindSsoRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectPrebuildState.
+const (
+	ProjectPrebuildStateBackoff  ProjectPrebuildState = "backoff"
+	ProjectPrebuildStateBuilding ProjectPrebuildState = "building"
+	ProjectPrebuildStateIdle     ProjectPrebuildState = "idle"
+	ProjectPrebuildStateWaiting  ProjectPrebuildState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the ProjectPrebuildState enum.
+func (e ProjectPrebuildState) Valid() bool {
+	switch e {
+	case ProjectPrebuildStateBackoff:
+		return true
+	case ProjectPrebuildStateBuilding:
+		return true
+	case ProjectPrebuildStateIdle:
+		return true
+	case ProjectPrebuildStateWaiting:
 		return true
 	default:
 		return false
@@ -10029,7 +10056,7 @@ type OrbPauseRequest struct {
 	Mode PauseMode `json:"mode"`
 }
 
-// OrbPoolState 预热池状态（M11a）：`warming` 已创建、尚未就绪；`idle` 就绪或冻结、可认领；`claimed` 已被线程认领、正在刷新
+// OrbPoolState 预热池状态（M11a）：`warming` 已创建、尚未就绪；`idle` 就绪或冻结、可认领；`claimed` 已被线程认领、正在刷新；`prebuild` 后台预构建的构建 orb（M35，不可认领）
 type OrbPoolState string
 
 // OrbPortal defines model for OrbPortal.
@@ -10924,6 +10951,39 @@ type ProjectPatch struct {
 	WarmOrbs *int `json:"warmOrbs,omitempty"`
 }
 
+// ProjectPrebuild 项目快照后台预构建（M35）在某个键（provider、orb 类型）上的状态
+type ProjectPrebuild struct {
+	// LastError 最近一次失败的原因；成功后清空
+	LastError *string `json:"lastError,omitempty"`
+
+	// NextAt `state=waiting` 或 `backoff` 时最早可以开建的时间
+	NextAt *TimestampMs `json:"nextAt,omitempty"`
+
+	// OrbID `state=building` 时的构建 orb
+	OrbID *OrbID `json:"orbId,omitempty"`
+
+	// ProviderID `prov_<ulid>`
+	ProviderID   ProviderID `json:"providerId"`
+	ProviderName *string    `json:"providerName,omitempty"`
+
+	// StartedAt 最近一次开建的时间
+	StartedAt *TimestampMs `json:"startedAt,omitempty"`
+
+	// State M35 预构建状态：`idle` 没有要做的事；`waiting` 基线已前进或还没有快照，正在等 debounce / min_interval；
+	// `building` 构建 orb 正在制作快照；`backoff` 目标提交构建失败，退避中
+	State ProjectPrebuildState `json:"state"`
+
+	// TargetCommit 控制面最近一次读到的基线提交；读不到基线时省略
+	TargetCommit *string `json:"targetCommit,omitempty"`
+
+	// Type orb 类型名
+	Type string `json:"type"`
+}
+
+// ProjectPrebuildState M35 预构建状态：`idle` 没有要做的事；`waiting` 基线已前进或还没有快照，正在等 debounce / min_interval；
+// `building` 构建 orb 正在制作快照；`backoff` 目标提交构建失败，退避中
+type ProjectPrebuildState string
+
 // ProjectRepoAvatar 一个提交里的人对上的 GitHub 账号
 type ProjectRepoAvatar struct {
 	// AvatarURL GitHub 头像地址（https）
@@ -11253,7 +11313,7 @@ type ProjectSnapshot struct {
 
 	// RetireReason `state=retired` 时的原因：`config_changed`（项目配置哈希变化）、`expired`（血统超过 `max_age`）、`image_missing`（provider 上镜像不存在，已退回基础镜像）、
 	// `refresh_failed`（刷新时 setup 失败）、`depth`（刷新次数超过 `max_depth`）、`superseded`（被同键的新快照取代）、`quota`（超出 `max_total_gb`，或单个快照超出 `max_snapshot_gb`）、
-	// `setup_changed`（`repo.update` 改动了 setup 相关文件或基线不是快进，不再以它为父发布）、
+	// `setup_changed`（`repo.update` 或预构建对账发现 setup 相关文件变了、基线不是快进或远端回滚，不再以它为父发布）、
 	// `manual`（用户清除）、`project_deleted`（项目被删除）、`provider_removed`（provider 被删除 / 停用）
 	RetireReason *string `json:"retireReason,omitempty"`
 
@@ -11272,6 +11332,8 @@ type ProjectSnapshot struct {
 
 // ProjectSnapshotList defines model for ProjectSnapshotList.
 type ProjectSnapshotList struct {
+	// Prebuilds M35：各键（provider、类型）的后台预构建状态；没有记录的键不列出
+	Prebuilds []ProjectPrebuild `json:"prebuilds"`
 	Snapshots []ProjectSnapshot `json:"snapshots"`
 }
 
@@ -11617,7 +11679,7 @@ type ProviderOrbSummary struct {
 	MemoryMB     int   `json:"memoryMB"`
 	NestedDocker *bool `json:"nestedDocker,omitempty"`
 
-	// Pool 预热池状态（M11a）：`warming` 已创建、尚未就绪；`idle` 就绪或冻结、可认领；`claimed` 已被线程认领、正在刷新
+	// Pool 预热池状态（M11a）：`warming` 已创建、尚未就绪；`idle` 就绪或冻结、可认领；`claimed` 已被线程认领、正在刷新；`prebuild` 后台预构建的构建 orb（M35，不可认领）
 	Pool *OrbPoolState `json:"pool,omitempty"`
 
 	// ProjectID `prj_<ulid>`

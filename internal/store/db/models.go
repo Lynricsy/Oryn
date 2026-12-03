@@ -1039,6 +1039,22 @@ type Project struct {
 	Hosted                  bool    `json:"hosted"`
 }
 
+type ProjectPrebuild struct {
+	ProjectID    string  `json:"projectId"`
+	ProviderID   string  `json:"providerId"`
+	Type         string  `json:"type"`
+	TargetSha    string  `json:"targetSha"`
+	SeenAt       *int64  `json:"seenAt"`
+	StartedAt    *int64  `json:"startedAt"`
+	StartedSha   *string `json:"startedSha"`
+	OrbID        *string `json:"orbId"`
+	FailedSha    *string `json:"failedSha"`
+	BackoffUntil *int64  `json:"backoffUntil"`
+	LastError    *string `json:"lastError"`
+	FastHash     *string `json:"fastHash"`
+	FastSha      *string `json:"fastSha"`
+}
+
 type ProjectRepo struct {
 	ProjectID     string  `json:"projectId"`
 	Kind          string  `json:"kind"`

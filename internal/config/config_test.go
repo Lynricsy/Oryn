@@ -188,7 +188,9 @@ func TestStatsRetention(t *testing.T) {
 // M11a：snapshots / pool 的默认值、校验与 YAML 读取（未写的键保持默认）。
 func TestSnapshotsAndPool(t *testing.T) {
 	d := DefaultOrynd()
-	assert.Equal(t, Snapshots{Enabled: true, MaxAge: Duration(72 * time.Hour), MaxDepth: 16, MinSetup: Duration(10 * time.Second), MaxTotalGB: 40}, d.Snapshots,
+	assert.Equal(t, Snapshots{Enabled: true, MaxAge: Duration(72 * time.Hour), MaxDepth: 16, MinSetup: Duration(10 * time.Second), MaxTotalGB: 40,
+		Prebuild: Prebuild{Enabled: true, Debounce: Duration(time.Minute), MinInterval: Duration(15 * time.Minute), MaxConcurrent: 1, MaxTotal: 4,
+			RenewBefore: Duration(12 * time.Hour), PollInterval: Duration(10 * time.Minute), FailureBackoff: Duration(time.Hour)}}, d.Snapshots,
 		"max_snapshot_gb 缺省 0 = 未设置")
 	assert.Equal(t, Pool{MaxTotal: 2, MaxAge: Duration(12 * time.Hour), ActiveWindow: Duration(72 * time.Hour)}, d.Pool)
 	assert.Equal(t, int64(40)<<30, d.Snapshots.MaxTotalBytes())
@@ -213,6 +215,12 @@ func TestSnapshotsAndPool(t *testing.T) {
 		"pool.max_total 超 16":                   func(c *Orynd) { c.Pool.MaxTotal = 17 },
 		"pool.max_age 为 0":                      func(c *Orynd) { c.Pool.MaxAge = 0 },
 		"pool.active_window 为负":                 func(c *Orynd) { c.Pool.ActiveWindow = Duration(-time.Hour) },
+		"prebuild.min_interval 小于 debounce":     func(c *Orynd) { c.Snapshots.Prebuild.MinInterval = Duration(time.Second) },
+		"prebuild.max_concurrent 为 0":           func(c *Orynd) { c.Snapshots.Prebuild.MaxConcurrent = 0 },
+		"prebuild.max_total 超 32":               func(c *Orynd) { c.Snapshots.Prebuild.MaxTotal = 33 },
+		"prebuild.renew_before 不小于 max_age":     func(c *Orynd) { c.Snapshots.Prebuild.RenewBefore = c.Snapshots.MaxAge },
+		"prebuild.poll_interval 小于 1m":          func(c *Orynd) { c.Snapshots.Prebuild.PollInterval = Duration(time.Second) },
+		"prebuild.failure_backoff 为 0":          func(c *Orynd) { c.Snapshots.Prebuild.FailureBackoff = 0 },
 	} {
 		c := base()
 		mod(&c)
@@ -233,7 +241,7 @@ func TestSnapshotsAndPool(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "orynd.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
-		"\nsnapshots: {min_setup: 1s, enabled: false}\npool: {max_total: 0}\n"), 0o600))
+		"\nsnapshots: {min_setup: 1s, enabled: false, prebuild: {debounce: 2m}}\npool: {max_total: 0}\n"), 0o600))
 	got, err := LoadOrynd(path)
 	require.NoError(t, err)
 	assert.False(t, got.Snapshots.Enabled)
@@ -243,6 +251,9 @@ func TestSnapshotsAndPool(t *testing.T) {
 	assert.Equal(t, 0, got.Pool.MaxTotal)
 	assert.Equal(t, 12*time.Hour, got.Pool.MaxAge.D())
 	assert.Equal(t, 0, got.Snapshots.MaxSnapshotGB, "未写的键保持默认（0 = 未设置）")
+	assert.Equal(t, 2*time.Minute, got.Snapshots.Prebuild.Debounce.D())
+	assert.True(t, got.Snapshots.Prebuild.Enabled, "prebuild 未写的键保持默认")
+	assert.Equal(t, 15*time.Minute, got.Snapshots.Prebuild.MinInterval.D())
 
 	// X9 回归：只写了小于 10 的 max_total_gb 的旧配置照常加载，单快照上限随之取 max_total_gb。
 	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+"\nsnapshots: {max_total_gb: 1}\n"), 0o600))

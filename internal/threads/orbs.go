@@ -67,6 +67,8 @@ type OrbCreate struct {
 	Coordinator bool
 	// Pool 对应 orbs.CreateParams.Pool（M11a 预热池 orb；本包从不置位）。
 	Pool bool
+	// Prebuild / FromBase 对应 orbs.CreateParams 的同名字段（M35 预构建的构建 orb；本包从不置位）。
+	Prebuild, FromBase bool
 	// Computer 对应 orbs.CreateParams.Computer（M19 助手的电脑；本包从不置位）。
 	Computer bool
 	// GithubIdentity 对应 orbs.CreateParams.GithubIdentity（M14：user / agent；空串等同 user）。

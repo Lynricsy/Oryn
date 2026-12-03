@@ -463,10 +463,14 @@ func (s *Server) init(ctx context.Context) error {
 		MinFreeBytes:     minFreeBytes,
 		MaxLFSCacheBytes: maxLFSCacheBytes,
 		ProxyEnv:         proxyEnv(os.Environ()),
-		Changed:          s.Hub.ProjectRepoChanged,
-		PublicURL:        cfg.PublicURL,
-		Ships:            s.Threads,
-		Box:              box,
+		// M35：镜像同步完成与托管仓库推送都经 Changed 通知；预构建对账据此重读基线
+		Changed: func(projectID string) {
+			s.Hub.ProjectRepoChanged(projectID)
+			s.Orbs.PrebuildKick()
+		},
+		PublicURL: cfg.PublicURL,
+		Ships:     s.Threads,
+		Box:       box,
 	}, s.Store, s.Vault, s.GitHub); err != nil {
 		return err
 	}
@@ -482,6 +486,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.GitHub.SetRepoSync(s.Repos)
 	// 出站代理观察到的成功推送 → 镜像拉取后展开成「提交 → 线程」（步骤 2.7）
 	s.Orbs.SetPushSink(s.Repos)
+	s.Orbs.SetBaseline(s.Repos)
 	// orb 经出站代理读写本项目的托管仓库：在本地服务，不转发（步骤 3.6）
 	s.Orbs.SetHostedGit(s.Repos)
 	s.Threads.AddObserver(s.Artifacts.TurnObserver())
