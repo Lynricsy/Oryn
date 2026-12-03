@@ -232,7 +232,8 @@ var projectSnapshotsRmCmd = &cobra.Command{
 	},
 }
 
-// projectSnapshotsLs 打印项目快照表：类型、provider、状态、退役原因、提交前 7 位、血统年龄、大小、使用次数。
+// projectSnapshotsLs 打印项目快照表：类型、provider、状态、退役原因、提交前 7 位、血统年龄、大小、使用次数；
+// 有预构建记录时（M35）再打印一张预构建表：类型、provider、状态、目标提交前 7 位、距下次可开建、最近错误。
 // 服务端给的文本都经 termText 清掉控制字符（baseCommit 来自 orb，不可信），再按字符截断。
 func projectSnapshotsLs(ctx context.Context, c *apiClient, name string, asJSON bool, now time.Time, w io.Writer) error {
 	pid, err := resolveProject(ctx, c, name)
@@ -265,6 +266,31 @@ func projectSnapshotsLs(ctx context.Context, c *apiClient, name string, asJSON b
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", orDash(termText(s.Type)), orDash(provider), orDash(termText(string(s.State))),
 			orDash(termText(deref(s.RetireReason))), commit, fmtDur(max(0, now.UnixMilli()-s.LineageAt)), size, s.UseCount)
+	}
+	if err := tw.Flush(); err != nil || len(list.Prebuilds) == 0 {
+		return err
+	}
+	fmt.Fprintln(w)
+	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "TYPE\tPROVIDER\tPREBUILD\tTARGET\tNEXT\tERROR")
+	for _, p := range list.Prebuilds {
+		provider := termText(p.ProviderID)
+		if p.ProviderName != nil && termText(*p.ProviderName) != "" {
+			provider = termText(*p.ProviderName)
+		}
+		target := "-"
+		if p.TargetCommit != nil {
+			if c := []rune(termText(*p.TargetCommit)); len(c) > 0 {
+				target = string(c[:min(7, len(c))])
+			}
+		}
+		next := "-"
+		if p.NextAt != nil {
+			next = fmtDur(max(0, *p.NextAt-now.UnixMilli()))
+		}
+		errText := []rune(termText(deref(p.LastError)))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", orDash(termText(p.Type)), orDash(provider), orDash(termText(string(p.State))),
+			target, next, orDash(string(errText[:min(60, len(errText))])))
 	}
 	return tw.Flush()
 }
