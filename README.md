@@ -225,6 +225,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 
 - **命令面板 `Ctrl/⌘ K`**：跳转任何线程、项目与设置，并对全部对话正文全文搜索。
 - **项目主页**：总览列出每个项目的线程数、近 14 天活动曲线与最后活跃时间；项目主页一屏看到描述与仓库、等你回复和工作中的线程、打开的 PR 与失败的 CI、最近的 setup 失败与近 7 天成本；线程子页可按标题、标签与状态筛选，设置按分组放在独立子页。
+- **项目待办**：每个项目一份不属于任何线程的待办清单，在项目主页与线程右栏「信息」里增删、勾选、拖动排序；一键「交给 Agent」（预填首屏或直接开线程），线程标记已交付时对应待办自动勾选。orb 里的 agent 可以 `oryn todo add` 把顺手发现的后续工作记进来。
 
 ## 全局助手与 Space
 
@@ -465,6 +466,7 @@ oryn sandbox ls --thread <线程> && oryn sandbox rm <沙箱>    # 列出线程�
 oryn orb setup run [--resume]                         # 手动重跑 setup 或 resume 生命周期脚本并上报控制面
 oryn orb setup status | logs [--resume]               # 查看最近一次环境配置状态与完整输出
 oryn orb service ls | start <名> | logs <名>           # 查看或启停 .oryn/services.yaml 定义的受管服务
+oryn todo ls [--all] && oryn todo add "补一条回归测试"   # 查看本项目待办；把不属于当前任务的后续工作记进项目待办
 oryn orb desktop status | browser start               # 查看虚拟桌面状态或拉起受管 Chromium
 oryn thread new "跑一遍全量集成测试" && oryn thread wait <id>   # 派生子线程并等待其静止（退出码 0/3/4/124）
 oryn boxes deploy --on workbench --name wiki --create        # 将当前仓库 HEAD 构建打包并部署到 box（首次可顺手建 box）

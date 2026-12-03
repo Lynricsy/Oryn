@@ -3318,3 +3318,48 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 - `design_head` 结果新增 `archived?: [帧 id]`（落选画框对应的帧，字典序）；orbd `design.check` 不点名帧时跳过它们，缓存匹配包含这个集合；`check_artifact` 不点名时同样跳过落选画框。
 - `design_notes` 结果新增 `picks: [{ref:"pick:<组>:<方案>", kind:"pick", new, group, variant, text, steps}]`；用户选定（`pickedBy` 为 `null`）随便签自动投递，ack 后键记入 `delivered`。
 - 交付：样机不传 `frames` 时排除落选画框，显式点名落选画框回 400 `invalid`；导出工程（含 eject、部署到 box）不打包落选帧文件与只被落选方案引用的主题文件，打包的 `src/variants.json` 去掉已选定的组（一个组都不剩时不打包），`oryn-frames.json` 帧项新增 `theme?`（eject 工程按路由在 `<html>` 上写 `data-oryn-theme`）；普通 zip 导出的 `canvas.json` 与概览页去掉落选画框、已选定的组与变空的「备选方案」页，落选画框的文件（设计画布另含只被落选帧引用的 `dist/assets/**`）不打包，`dist/frames.json` 去掉落选帧；原型不含落选画框。
+
+## 项目待办
+
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0087_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`。服务 `internal/todos`。
+
+### 模型
+
+- `ProjectTodo{id, text, origin: owner|assistant|agent, doneAt?, threadId?, sourceThreadId?, createdAt, updatedAt}`：`threadId` 是承接它的线程；`sourceThreadId` 只在 `origin = agent` 时给出。
+- `ProjectTodoList{todos}`：未完成的按 `position` 升序在前，已完成的按 `doneAt` 倒序在后。
+- `ProjectTodoCreate{text 1–2000}`；`ProjectTodoPatch{text?, done?, threadId?}`（`threadId` 空串 = 解除关联）；`ProjectTodoOrder{ids ≤500}`。
+
+### REST（tag `projects`）
+
+|操作|路径|语义|
+|---|---|---|
+|`listProjectTodos`|`GET /api/v1/projects/{id}/todos`|全部待办|
+|`createProjectTodo`|`POST /api/v1/projects/{id}/todos`|新增，排在未完成末尾 → 201；全局助手调用记 `origin = assistant`，其它记 `owner`|
+|`reorderProjectTodos`|`PUT /api/v1/projects/{id}/todos`|`ids` 中存在且未完成的（去重）在前，其余未完成项按原相对顺序在后；未知或已完成的 id 忽略|
+|`clearDoneProjectTodos`|`DELETE /api/v1/projects/{id}/todos`|删除全部已完成的，返回剩下的|
+|`updateProjectTodo`|`PATCH /api/v1/projects/{id}/todos/{todoId}`|`done:false` 重新打开时排到未完成末尾；`threadId` 须是本项目的工作线程|
+|`deleteProjectTodo`|`DELETE /api/v1/projects/{id}/todos/{todoId}`|→ 204|
+
+错误：`invalid_request` 400（文本为空或超过 2000 字符、PATCH 三个字段都没给、`threadId` 不是本项目的工作线程）；`not_found` 404（项目或待办不存在）；`project_archived` 409（已归档项目的写操作，读照常）；`todo_limit` 409（项目已有 500 条）。
+
+全局助手的 API 策略：`listProjectTodos` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡。
+
+### 与线程的关联
+
+- `CreateThreadRequest.todoId`：须同时给 `projectId`（否则 400 `invalid_request`）；先预检待办存在、属于该项目且未完成（否则 404 `not_found`，不建 orb），再在写线程行的同一事务里把待办的 `thread_id` 设为新线程（`threads.CreateParams.InitTx`）；预检之后待办被删或被勾选时整个建线程失败，同样回 404。
+- 交付：`PATCH threads/{id} {shipped:true}` 与 `MarkShipped`（关联 PR 合并）在写 `shipped_at` 的同一事务里完成该线程名下全部未完成的待办（`done_at` = 交付时间）。`shipped:false` 不重新打开；删除线程只把 `thread_id` 置空。
+
+### WS
+
+`project_todos.changed{projectId}`：某项目的待办变了（增删改、排序、派发关联、交付自动完成），发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次。
+
+### ctl `todo.list` / `todo.add`
+
+|方法|方向|参数 → 结果|语义|
+|---|---|---|---|
+|`todo.list`|orbd→orynd 请求|`LinkCtlTodoListParams{threadId}` → `LinkCtlTodoListResult{todos}`|调用方线程所属项目的全部待办（含已完成）；只读，不限速、不审计|
+|`todo.add`|orbd→orynd 请求|`LinkCtlTodoAddParams{threadId, text}` → `LinkCtlTodoAddResult{todo}`|新增一条 `origin = agent`、`sourceThreadId` = 调用方线程的待办|
+
+- 由 orb 内 `oryn todo ls|add` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
+- 校验顺序：调用方线程是本 orb 的未归档工作线程（否则 `forbidden`）；orb 不是全自动入口建立的（否则 `forbidden`）；线程属于某个项目（否则 `invalid_request`）；待办服务可用（否则 `coordinator_unavailable`）。`todo.add` 另按线程限速 10 次 / 10 分钟、40 次 / 24 小时（`rate_limited`），并记操作记录 `add_todo`（`AutomationAction.action` 追加）；服务的错误码原样透传。
+- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id），只在 orb 内可用（否则用法错误，退出码 2）。
