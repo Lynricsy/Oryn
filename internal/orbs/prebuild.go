@@ -240,8 +240,8 @@ func (s *Service) prebuildProject(ctx context.Context, prj *db.Project, counts *
 	case ready.ConfigHash != hash:
 		s.retireSnapshot(ctx, ready.ID, RetireConfigChanged)
 		fromBase, reason = true, prebuildConfig
-	case !ok || ready.ReadyAt == nil || readAt <= *ready.ReadyAt || sha == ready.BaseCommit:
-		// 读不到基线、读数不新鲜（早于快照）或基线未变：只看续期
+	case !ok || ready.ReadyAt == nil || readAt <= *ready.ReadyAt || sha == ready.BaseCommit || ready.BaseCommit == "":
+		// 读不到基线、读数不新鲜（早于快照）、基线未变，或快照没记下提交（无从比较，也不能当作回滚退役）：只看续期
 		if !renewDue {
 			return
 		}
