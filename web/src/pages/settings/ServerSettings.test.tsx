@@ -1,5 +1,5 @@
 /**
- * 设置 → 控制面：三组运维参数的显示、单字段提交、恢复为配置文件的值、缩短保留期的二次确认、服务端拒绝后还原。
+ * 设置 → 控制面：四组运维参数的显示、单字段提交、恢复为配置文件的值、缩短保留期的二次确认、服务端拒绝后还原。
  * 走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -61,10 +61,10 @@ async function commit(name: string, value: string) {
 }
 
 describe("设置 → 控制面", () => {
-	it("三个分组与生效值", async () => {
+	it("四个分组与生效值", async () => {
 		mount();
 		expect(await input("Agent 空闲时长")).toHaveValue(5);
-		for (const name of ["空闲回收", "数据保留", "磁盘上限"])
+		for (const name of ["空闲回收", "数据保留", "磁盘上限", "工作区回收"])
 			expect(screen.getByRole("region", { name })).toBeVisible();
 		expect(await input("离开时长")).toHaveValue(20);
 		expect(await input("冻结多久后停机")).toHaveValue(24);
@@ -153,5 +153,66 @@ describe("设置 → 控制面", () => {
 		);
 		await waitFor(() => expect(el).toHaveValue(30));
 		expect(patches).toEqual([{ statsRetention: { samplesMs: 43200000 } }]);
+	});
+
+	it("工作区回收：四项读写，0 的含义写在说明里", async () => {
+		mount();
+		const after = await input("无活动多久后释放环境");
+		expect(after).toHaveValue(7);
+		expect(await input("到期前提示")).toHaveValue(72);
+		expect(await input("工作区备份")).toHaveValue(0);
+		expect(await input("备份总量上限")).toHaveValue(200);
+		const group = screen.getByRole("region", { name: "工作区回收" });
+		for (const hint of [
+			"0 = 永不回收",
+			"0 = 不提示，须短于释放时长",
+			"0 = 跟随线程（线程全部删除后才删）",
+			"0 = 不限",
+		])
+			expect(group).toHaveTextContent(hint);
+
+		// 0 = 永不回收：直接提交，不弹确认
+		await commit("无活动多久后释放环境", "0");
+		await waitFor(() =>
+			expect(patches).toEqual([{ workspace: { reclaimAfterMs: 0 } }]),
+		);
+		await waitFor(() => expect(after).toHaveValue(0));
+		await commit("备份总量上限", "0");
+		await waitFor(() =>
+			expect(patches).toEqual([
+				{ workspace: { reclaimAfterMs: 0 } },
+				{ workspace: { archiveMaxTotalGb: 0 } },
+			]),
+		);
+		await waitFor(async () =>
+			expect(await input("备份总量上限")).toHaveValue(0),
+		);
+	});
+
+	it("备份保留期从「跟随线程」改成定期：先确认", async () => {
+		mount();
+		const el = await commit("工作区备份", "30");
+		const req = await answerConfirm(true);
+		expect(req.title).toBe("缩短「工作区备份」的保留期？");
+		expect(req.body).toBe(
+			"超出新保留期的工作区备份会被永久删除，对应线程无法再恢复工作区。",
+		);
+		await waitFor(() =>
+			expect(patches).toEqual([
+				{ workspace: { archiveRetentionMs: 2592000000 } },
+			]),
+		);
+		await waitFor(() => expect(el).toHaveValue(30));
+	});
+
+	it("到期前提示不短于释放时长：服务端拒绝，错误显示在工作区分组下", async () => {
+		mount();
+		const el = await commit("到期前提示", "168");
+		const group = screen.getByRole("region", { name: "工作区回收" });
+		expect(await within(group).findByRole("alert")).toHaveTextContent(
+			"workspace.reclaim_notice 必须小于 workspace.reclaim_after",
+		);
+		await waitFor(() => expect(el).toHaveValue(72));
+		expect(patches).toEqual([{ workspace: { reclaimNoticeMs: 604800000 } }]);
 	});
 });

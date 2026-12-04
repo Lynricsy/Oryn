@@ -103,5 +103,9 @@ func opsSettings(c config.Orynd) apigen.OpsSettings {
 	o.Repos.MaxLfsCacheGb = c.Repos.MaxLFSCacheGB
 	o.Snapshots.MaxTotalGb = c.Snapshots.MaxTotalGB
 	o.Snapshots.MaxSnapshotGb = c.Snapshots.MaxSnapshotGB
+	o.Workspace.ReclaimAfterMs = c.Workspace.ReclaimAfter.D().Milliseconds()
+	o.Workspace.ReclaimNoticeMs = c.Workspace.ReclaimNotice.D().Milliseconds()
+	o.Workspace.ArchiveRetentionMs = c.Workspace.ArchiveRetention.D().Milliseconds()
+	o.Workspace.ArchiveMaxTotalGb = c.Workspace.ArchiveMaxTotalGB
 	return o
 }

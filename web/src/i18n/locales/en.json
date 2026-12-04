@@ -1822,7 +1822,8 @@
 		"groups": {
 			"idle": "Idle reclaim",
 			"retention": "Data retention",
-			"disk": "Disk limits"
+			"disk": "Disk limits",
+			"workspace": "Workspace reclaim"
 		},
 		"fields": {
 			"agentIdleMs": {
@@ -1872,6 +1873,22 @@
 			"maxSnapshotGb": {
 				"title": "Single snapshot limit",
 				"hint": "0 = automatic (at most 10 GB and the total limit)"
+			},
+			"reclaimAfterMs": {
+				"title": "Release environment after inactivity",
+				"hint": "A stopped orb inactive this long has its workspace saved and is released; sending a message restores it. 0 = never reclaim"
+			},
+			"reclaimNoticeMs": {
+				"title": "Notice before release",
+				"hint": "Show a banner in the thread this long before release. 0 = no notice; must be shorter than the release time"
+			},
+			"archiveRetentionMs": {
+				"title": "Workspace backups",
+				"hint": "How long backups are kept after release. 0 = follow the threads (kept until every thread using it is deleted)"
+			},
+			"archiveMaxTotalGb": {
+				"title": "Total backup limit",
+				"hint": "0 = unlimited. Once reached, environments are no longer released and the orb is kept"
 			}
 		},
 		"units": {
@@ -1889,6 +1906,7 @@
 		"invalidInteger": "Enter a whole number of 0 or more",
 		"shortenTitle": "Shorten retention for “{{name}}”?",
 		"shortenBody": "Records older than the new retention period are permanently deleted at the next hourly cleanup.",
+		"shortenArchiveBody": "Workspace backups older than the new retention period are permanently deleted, and their threads can no longer restore the workspace.",
 		"shorten": "Shorten"
 	},
 	"compute": {

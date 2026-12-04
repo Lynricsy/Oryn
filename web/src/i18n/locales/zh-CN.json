@@ -1822,7 +1822,8 @@
 		"groups": {
 			"idle": "空闲回收",
 			"retention": "数据保留",
-			"disk": "磁盘上限"
+			"disk": "磁盘上限",
+			"workspace": "工作区回收"
 		},
 		"fields": {
 			"agentIdleMs": {
@@ -1872,6 +1873,22 @@
 			"maxSnapshotGb": {
 				"title": "单个快照上限",
 				"hint": "0 = 自动（不超过 10 GB 和总量上限）"
+			},
+			"reclaimAfterMs": {
+				"title": "无活动多久后释放环境",
+				"hint": "停机的 orb 无活动满这么久，保存工作区后释放，发消息即恢复；0 = 永不回收"
+			},
+			"reclaimNoticeMs": {
+				"title": "到期前提示",
+				"hint": "释放前这么久在线程里显示提示条；0 = 不提示，须短于释放时长"
+			},
+			"archiveRetentionMs": {
+				"title": "工作区备份",
+				"hint": "释放后备份保留多久；0 = 跟随线程（线程全部删除后才删）"
+			},
+			"archiveMaxTotalGb": {
+				"title": "备份总量上限",
+				"hint": "0 = 不限；达到上限后不再释放环境，保留原 orb"
 			}
 		},
 		"units": {
@@ -1889,6 +1906,7 @@
 		"invalidInteger": "请输入不小于 0 的整数",
 		"shortenTitle": "缩短「{{name}}」的保留期？",
 		"shortenBody": "超出新保留期的旧记录会在下一次清理（每小时一次）时永久删除。",
+		"shortenArchiveBody": "超出新保留期的工作区备份会被永久删除，对应线程无法再恢复工作区。",
 		"shorten": "缩短"
 	},
 	"compute": {

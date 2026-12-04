@@ -719,12 +719,17 @@ func TestValidateOps(t *testing.T) {
 	require.Error(t, base.Validate())
 
 	cases := map[string]func(c *Orynd){
-		"idle 为 0":            func(c *Orynd) { c.Idle.AgentIdle = 0 },
-		"保留期 1h":              func(c *Orynd) { c.Stats.Retention.Samples = Duration(time.Hour) },
-		"单个快照大于总量":            func(c *Orynd) { c.Snapshots.MaxSnapshotGB = c.Snapshots.MaxTotalGB + 1 },
-		"repos.max_mirror 为负": func(c *Orynd) { c.Repos.MaxMirrorGB = -1 },
-		"repos.min_free 为负":   func(c *Orynd) { c.Repos.MinFreeGB = -1 },
-		"repos.max_lfs 为负":    func(c *Orynd) { c.Repos.MaxLFSCacheGB = -1 },
+		"idle 为 0":             func(c *Orynd) { c.Idle.AgentIdle = 0 },
+		"保留期 1h":               func(c *Orynd) { c.Stats.Retention.Samples = Duration(time.Hour) },
+		"单个快照大于总量":             func(c *Orynd) { c.Snapshots.MaxSnapshotGB = c.Snapshots.MaxTotalGB + 1 },
+		"repos.max_mirror 为负":  func(c *Orynd) { c.Repos.MaxMirrorGB = -1 },
+		"repos.min_free 为负":    func(c *Orynd) { c.Repos.MinFreeGB = -1 },
+		"repos.max_lfs 为负":     func(c *Orynd) { c.Repos.MaxLFSCacheGB = -1 },
+		"reclaim_after 为负":     func(c *Orynd) { c.Workspace.ReclaimAfter = -1 },
+		"reclaim_notice 为负":    func(c *Orynd) { c.Workspace.ReclaimNotice = -1 },
+		"archive_retention 为负": func(c *Orynd) { c.Workspace.ArchiveRetention = -1 },
+		"archive_max 为负":       func(c *Orynd) { c.Workspace.ArchiveMaxTotalGB = -1 },
+		"notice 等于 reclaim":    func(c *Orynd) { c.Workspace.ReclaimNotice = c.Workspace.ReclaimAfter },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -733,6 +738,36 @@ func TestValidateOps(t *testing.T) {
 			assert.Error(t, c.ValidateOps())
 		})
 	}
+}
+
+// M39：workspace 段的默认值、0 的含义与 reclaim_notice < reclaim_after 的校验。
+func TestWorkspaceConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, Workspace{ReclaimAfter: Duration(168 * time.Hour), ReclaimNotice: Duration(72 * time.Hour), ArchiveMaxTotalGB: 200}, d.Workspace)
+	assert.Equal(t, int64(200)<<30, d.Workspace.ArchiveMaxTotalBytes())
+
+	c := DefaultOrynd()
+	c.Workspace = Workspace{}
+	assert.NoError(t, c.ValidateOps(), "0 = 永不回收 / 不提示 / 跟随线程 / 不限")
+	c.Workspace.ReclaimNotice = Duration(1000 * time.Hour)
+	assert.NoError(t, c.ValidateOps(), "reclaim_after 为 0 时不校验 reclaim_notice")
+	c.Workspace.ReclaimAfter = Duration(1000 * time.Hour)
+	assert.ErrorContains(t, c.ValidateOps(), "workspace.reclaim_notice 1000h0m0s 必须小于 workspace.reclaim_after")
+	c.Workspace.ReclaimAfter = Duration(1001 * time.Hour)
+	assert.NoError(t, c.ValidateOps())
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nworkspace: {reclaim_after: \"0\", archive_retention: 720h, archive_max_total_gb: 0}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, Workspace{ReclaimNotice: Duration(72 * time.Hour), ArchiveRetention: Duration(720 * time.Hour)}, got.Workspace, "未写的键保持默认")
+
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nworkspace: {reclaim_after: 48h, reclaim_notice: 48h}\n"), 0o600))
+	_, err = LoadOrynd(path)
+	assert.ErrorContains(t, err, "workspace.reclaim_notice")
 }
 
 // M37：swap 的默认值（24h / 2h / 5m）、0 的含义与校验。
