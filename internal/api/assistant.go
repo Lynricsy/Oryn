@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/coord"
 )
 
@@ -103,35 +104,66 @@ func (s *Server) PutAssistantNotes(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// 助手的电脑（M19 第二层）。
+// 助手的电脑（M19 第二层；M44 按 Bot，`assistant/computer*` 是主 Bot 的别名）。
 
-// GetAssistantComputer 对应 `GET assistant/computer`：还没有电脑时 orbId 省略。
+// GetAssistantComputer 对应 `GET assistant/computer`：主 Bot 的电脑，还没有时 orbId 省略。
 func (s *Server) GetAssistantComputer(w http.ResponseWriter, r *http.Request) {
-	s.assistantComputer(w, r, (*coord.Service).ComputerStatus)
+	s.botComputer(w, r, bots.PrimaryID, (*coord.Service).ComputerStatus)
 }
 
 // WakeAssistantComputer 对应 `POST assistant/computer/wake`：没有则创建，等到就绪（超时 409 computer_starting）。
 func (s *Server) WakeAssistantComputer(w http.ResponseWriter, r *http.Request) {
-	s.assistantComputer(w, r, (*coord.Service).WakeComputer)
+	s.botComputer(w, r, bots.PrimaryID, (*coord.Service).WakeComputer)
 }
 
 // PauseAssistantComputer 对应 `POST assistant/computer/pause`：冻结（没有 → 404）。
 func (s *Server) PauseAssistantComputer(w http.ResponseWriter, r *http.Request) {
-	s.assistantComputer(w, r, (*coord.Service).PauseComputer)
+	s.botComputer(w, r, bots.PrimaryID, (*coord.Service).PauseComputer)
 }
 
 // ResetAssistantComputer 对应 `POST assistant/computer/reset`：删除，下次用到时重新创建（没有时幂等）。
 func (s *Server) ResetAssistantComputer(w http.ResponseWriter, r *http.Request) {
-	s.assistantComputer(w, r, (*coord.Service).ResetComputer)
+	s.botComputer(w, r, bots.PrimaryID, (*coord.Service).ResetComputer)
 }
 
-func (s *Server) assistantComputer(w http.ResponseWriter, r *http.Request,
-	op func(*coord.Service, context.Context) (apigen.AssistantComputer, error)) {
+// GetBotComputer 对应 `GET bots/{id}/computer`：Bot 的电脑与绑定。
+func (s *Server) GetBotComputer(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.botComputer(w, r, id, (*coord.Service).ComputerStatus)
+}
+
+// WakeBotComputer 对应 `POST bots/{id}/computer/wake`：绑定的电脑不可用 → 409 computer_unavailable。
+func (s *Server) WakeBotComputer(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.botComputer(w, r, id, (*coord.Service).WakeComputer)
+}
+
+// PauseBotComputer 对应 `POST bots/{id}/computer/pause`。
+func (s *Server) PauseBotComputer(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.botComputer(w, r, id, (*coord.Service).PauseComputer)
+}
+
+// ResetBotComputer 对应 `POST bots/{id}/computer/reset`：共享电脑删除；独立电脑删除后建新的并改绑。
+func (s *Server) ResetBotComputer(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.botComputer(w, r, id, (*coord.Service).ResetComputer)
+}
+
+// PutBotComputerBinding 对应 `PUT bots/{id}/computer/binding`：shared | none | own。
+func (s *Server) PutBotComputerBinding(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	var in apigen.BotComputerBindingInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	s.botComputer(w, r, id, func(c *coord.Service, ctx context.Context, botID string) (apigen.AssistantComputer, error) {
+		return c.SetComputerBinding(ctx, botID, string(in.Binding))
+	})
+}
+
+func (s *Server) botComputer(w http.ResponseWriter, r *http.Request, botID string,
+	op func(*coord.Service, context.Context, string) (apigen.AssistantComputer, error)) {
 	svc, ok := s.coordSvc(w)
 	if !ok {
 		return
 	}
-	out, err := op(svc, r.Context())
+	out, err := op(svc, r.Context(), botID)
 	if err != nil {
 		writeCoordErr(w, r, err)
 		return

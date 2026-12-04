@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -25,10 +26,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 第二层：助手的电脑（M19 步骤 4.3）。全库至多一台 computer = 1 的普通 orb，主线与所有助手对话共用；第一次用到时创建，
-// 冻结或停机时在调用前唤醒。助手进程仍在协调宿主的沙箱里，经宿主工具遥控 orb 里不调模型的 omp 工具执行器
-// （orbd 的 computer.* ctl）：computer_<name> 原样转发参数，结果（含 image 块）原样透传，流式输出经 host_tool_update
-// 转给 omp，取消传到 orbd。操作只落在助手自己的电脑上，不写审计（同 artifact 工具）。
+// 第二层：助手的电脑（M19 步骤 4.3）。普通 orb（computer = 1），第一次用到时创建，冻结或停机时在调用前唤醒。助手进程仍在
+// 协调宿主的沙箱里，经宿主工具遥控 orb 里不调模型的 omp 工具执行器（orbd 的 computer.* ctl）：computer_<name> 原样转发参数，
+// 结果（含 image 块）原样透传，流式输出经 host_tool_update 转给 omp，取消传到 orbd。操作只落在助手的电脑上，不写审计（同
+// artifact 工具）。
+//
+// M44：电脑按 Bot 绑定（bots.computer_binding）。shared 用全库至多一台的共享电脑（删了就重建，跨 Bot 用租约互斥，见
+// computer_lease.go）；none 不下发 computer_* 工具；orb id 是这个 Bot 的独立电脑，不存在、已删除、失败或唤醒不了时回
+// computer_unavailable，不重建也不退回共享。单飞锁、工具定义缓存与租约都按绑定键（compShared 或独立电脑的 orb id）分。
 
 // 工具名与错误码。
 const (
@@ -39,6 +44,8 @@ const (
 	ToolComputerRecord   = "computer_record"
 	// CodeComputerStarting 是助手的电脑在等待时长内没有就绪（HTTP 409）。
 	CodeComputerStarting = "computer_starting"
+	// CodeComputerUnavailable 是 Bot 不用电脑，或它绑定的独立电脑不可用（M44，HTTP 409）。
+	CodeComputerUnavailable = "computer_unavailable"
 )
 
 // 时长与特性。
@@ -57,6 +64,10 @@ const (
 	featureComputer = "computer"
 	// computerDescPrefix 是电脑里的工具描述的前缀。
 	computerDescPrefix = "[On your computer] "
+	// compShared 是共享电脑的绑定键（单飞锁、工具定义缓存与租约）。
+	compShared = bots.ComputerShared
+	// computerBindingOwn 是 PUT bots/{id}/computer/binding 的「给它一台自己的电脑」。
+	computerBindingOwn = "own"
 )
 
 // computerTools 是向执行器要定义的内置工具（computer.start 的 names）。
@@ -64,14 +75,23 @@ var computerTools = []string{"bash", "read", "write", "edit", "grep", "glob", "f
 
 // computerState 是助手的电脑的进程内状态；零值可用。
 type computerState struct {
-	once sync.Once
-	// sem 让创建、唤醒与工具定义刷新单飞（容量 1 的信号量，等待可随 ctx 放弃）。
-	sem chan struct{}
-	mu  sync.Mutex
+	mu sync.Mutex
+	// sems 让创建、唤醒与工具定义刷新按绑定键单飞（容量 1 的信号量，等待可随 ctx 放弃）。
+	sems map[string]chan struct{}
 	// calls 是在途的 computer.call：callId → 所在 orb 与流式输出的去处。
 	calls map[string]computerCall
+	// tools 是按绑定键的工具定义缓存。共享电脑的那份启动后第一次读取时取 assistant_settings 的值作初值，更新时一并存库；
+	// 独立电脑的只在内存（持久化留到 M45）。
+	tools map[string]computerToolCache
+	// leases 是共享电脑的跨 Bot 租约（M44）。
+	leases leaseBook
 	// wait / poll（仅测试）覆盖 computerReadyWait / computerPoll。
 	wait, poll time.Duration
+}
+
+// computerToolCache 是一台电脑的工具定义（JSON 数组；空串 = 没有缓存）与其 omp 版本。
+type computerToolCache struct {
+	tools, version string
 }
 
 type computerCall struct {
@@ -79,17 +99,30 @@ type computerCall struct {
 	update func(json.RawMessage)
 }
 
-func (c *computerState) lock(ctx context.Context) error {
-	c.once.Do(func() { c.sem = make(chan struct{}, 1) })
+func (c *computerState) sem(key string) chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sems == nil {
+		c.sems = map[string]chan struct{}{}
+	}
+	ch := c.sems[key]
+	if ch == nil {
+		ch = make(chan struct{}, 1)
+		c.sems[key] = ch
+	}
+	return ch
+}
+
+func (c *computerState) lock(ctx context.Context, key string) error {
 	select {
-	case c.sem <- struct{}{}:
+	case c.sem(key) <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (c *computerState) unlock() { <-c.sem }
+func (c *computerState) unlock(key string) { <-c.sem(key) }
 
 func (c *computerState) register(callID string, cc computerCall) {
 	c.mu.Lock()
@@ -127,33 +160,154 @@ func derefStr(p *string) string {
 	return *p
 }
 
-// useComputer 返回可用的助手的电脑（单飞）：没有则按助手设置的 provider 与类型创建；非 ready 则唤醒并等到 ready 且
-// hello 含 computer，至多 computerReadyWait（超时 computer_starting）。随后记一次 agent 活动，并在需要时刷新工具定义缓存。
-func (s *Service) useComputer(ctx context.Context) (string, error) {
+// ---- 绑定解析（M44）----
+
+// compTarget 是一个 Bot 的电脑绑定的解析结果。
+type compTarget struct {
+	bot db.Bot
+	// key 是单飞锁、工具定义缓存与租约的键：共享电脑为 compShared，独立电脑为它的 orb id；不用电脑为空。
+	key string
+}
+
+func (t compTarget) none() bool   { return t.key == "" }
+func (t compTarget) shared() bool { return t.key == compShared }
+
+// owner 是 Machines 的 botID 参数：共享电脑为空，独立电脑为 Bot id。
+func (t compTarget) owner() string {
+	if t.shared() {
+		return ""
+	}
+	return t.bot.ID
+}
+
+// binding 是 Bot 的绑定原值（空按 shared）。
+func (t compTarget) binding() string {
+	if t.bot.ComputerBinding == "" {
+		return bots.ComputerShared
+	}
+	return t.bot.ComputerBinding
+}
+
+// targetOf 按 Bot 的 computer_binding 解析电脑：shared（含空）→ 共享电脑，none → 不用电脑，其余是独立电脑的 orb id。
+func targetOf(b db.Bot) compTarget {
+	switch b.ComputerBinding {
+	case bots.ComputerNone:
+		return compTarget{bot: b}
+	case bots.ComputerShared, "":
+		return compTarget{bot: b, key: compShared}
+	}
+	return compTarget{bot: b, key: b.ComputerBinding}
+}
+
+// isOwnBinding 报告绑定原值是否是独立电脑的 orb id。
+func isOwnBinding(binding string) bool {
+	return binding != "" && binding != bots.ComputerShared && binding != bots.ComputerNone
+}
+
+// botTarget 取 Bot botID 并解析它的电脑；不存在 → not_found。
+func (s *Service) botTarget(ctx context.Context, botID string) (compTarget, error) {
+	b, err := s.bots.Get(ctx, botID)
+	if errors.Is(err, bots.ErrNotFound) {
+		return compTarget{}, errf(CodeNotFound, "no bot %q", botID)
+	}
+	if err != nil {
+		return compTarget{}, err
+	}
+	return targetOf(b), nil
+}
+
+// computerKey 返回 Bot botID 的绑定键（工具表用）：不用电脑为空；读取失败按共享电脑（工具照旧下发，调用时再报错）。
+func (s *Service) computerKey(ctx context.Context, botID string) string {
+	b, err := s.bots.Get(ctx, botID)
+	if err != nil {
+		slog.Warn("coord: 读取 Bot 的电脑绑定失败", "bot", botID, "err", err)
+		return compShared
+	}
+	return targetOf(b).key
+}
+
+// errComputerNone 是 Bot 不用电脑时调用电脑的错误。
+func errComputerNone() error {
+	return errf(CodeComputerUnavailable, "This bot does not use a computer; ask the owner to change it in Settings → Bots")
+}
+
+// errComputerUnavailable 是 Bot 绑定的独立电脑不可用的错误（不重建、不退回共享）。
+func errComputerUnavailable() error {
+	return errf(CodeComputerUnavailable, "The computer bound to this bot is unavailable; ask the owner to fix it in Settings → Bots")
+}
+
+// computerGone 报告电脑是否已删除或删除中。
+func computerGone(o apigen.Orb) bool {
+	return string(o.State) == orbs.StateDeleting || string(o.State) == orbs.StateDeleted
+}
+
+// wakeUnavailable 报告唤醒独立电脑的错误是否说明它不可用（provider 没了、orb 没了、状态不允许）。
+func wakeUnavailable(err error) bool {
+	return errors.Is(err, orbs.ErrNoProvider) || errors.Is(err, orbs.ErrNotFound) || errors.Is(err, orbs.ErrInvalidState) ||
+		errors.Is(err, orbs.ErrOrbGone)
+}
+
+// leaseName 是 Bot 在 computer_busy 里的称呼。
+func leaseName(b db.Bot) string {
+	if name := botName(b); name != "" {
+		return name
+	}
+	if bots.IsPrimary(b) {
+		return "The main assistant"
+	}
+	return "Another bot"
+}
+
+// createComputer 按助手设置的 provider 与类型建电脑（botID 为空 = 共享的那台）；provider 或类型不对回 invalid_request。
+func (s *Service) createComputer(ctx context.Context, m Machines, botID string) (apigen.Orb, error) {
+	a, err := s.loadSettings(ctx)
+	if err != nil {
+		return apigen.Orb{}, err
+	}
+	o, err := m.CreateComputer(ctx, botID, derefStr(a.provider), derefStr(a.orbTyp))
+	if errors.Is(err, orbs.ErrNoProvider) || errors.Is(err, orbs.ErrBadType) {
+		return apigen.Orb{}, errf(CodeInvalid, "cannot create the computer: %s", err.Error())
+	}
+	return o, err
+}
+
+// useComputer 返回 Bot botID 可用的电脑（按绑定解析，见 useTarget）。
+func (s *Service) useComputer(ctx context.Context, botID string) (string, error) {
+	t, err := s.botTarget(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	return s.useTarget(ctx, t)
+}
+
+// useTarget 返回 t 可用的电脑（按绑定键单飞）。共享电脑没有则按助手设置的 provider 与类型创建；独立电脑不存在、已删除、
+// 失败或唤醒不了 → computer_unavailable。非 ready 则唤醒并等到 ready 且 hello 含 computer，至多 computerReadyWait（超时
+// computer_starting）。随后记一次 agent 活动，并在需要时刷新工具定义缓存。
+func (s *Service) useTarget(ctx context.Context, t compTarget) (string, error) {
+	if t.none() {
+		return "", errComputerNone()
+	}
 	m, err := s.machinesOr()
 	if err != nil {
 		return "", err
 	}
-	if err := s.comp.lock(ctx); err != nil {
+	if err := s.comp.lock(ctx, t.key); err != nil {
 		return "", err
 	}
-	defer s.comp.unlock()
-	o, ok, err := m.Computer(ctx)
+	defer s.comp.unlock(t.key)
+	o, ok, err := m.Computer(ctx, t.owner())
 	if err != nil {
 		return "", err
 	}
-	if !ok || o.State == apigen.OrbState(orbs.StateDeleting) || o.State == apigen.OrbState(orbs.StateDeleted) {
-		a, err := s.loadSettings(ctx)
-		if err != nil {
-			return "", err
-		}
-		if o, err = m.CreateComputer(ctx, derefStr(a.provider), derefStr(a.orbTyp)); err != nil {
-			if errors.Is(err, orbs.ErrNoProvider) || errors.Is(err, orbs.ErrBadType) {
-				return "", errf(CodeInvalid, "cannot create your computer: %s", err.Error())
+	if t.shared() {
+		if !ok || computerGone(o) {
+			if o, err = s.createComputer(ctx, m, ""); err != nil {
+				return "", err
 			}
-			return "", err
+			slog.Info("coord: 已创建共享的助手电脑", "orb", o.ID)
 		}
-		slog.Info("coord: 已创建助手的电脑", "orb", o.ID)
+	} else if !ok || o.ID != t.key || computerGone(o) || string(o.State) == orbs.StateFailed {
+		return "", errComputerUnavailable()
 	}
 	wait, poll := computerReadyWait, computerPoll
 	if s.comp.wait > 0 {
@@ -177,13 +331,22 @@ func (s *Service) useComputer(ctx context.Context) (string, error) {
 		}
 		switch string(o.State) {
 		case orbs.StateFrozen, orbs.StateStopped, orbs.StateFailed, orbs.StateFreezing, orbs.StateStopping:
+			if string(o.State) == orbs.StateFailed && !t.shared() {
+				return "", errComputerUnavailable()
+			}
 			if !woke {
 				if err := m.Wake(ctx, o.ID); err != nil {
+					if !t.shared() && wakeUnavailable(err) {
+						return "", errComputerUnavailable()
+					}
 					return "", err
 				}
 				woke = true
 			}
 		case orbs.StateDeleting, orbs.StateDeleted:
+			if !t.shared() {
+				return "", errComputerUnavailable()
+			}
 			return "", orbs.ErrOrbGone
 		}
 		select {
@@ -193,15 +356,18 @@ func (s *Service) useComputer(ctx context.Context) (string, error) {
 			return "", errf(CodeComputerStarting, "your computer is still starting; try again in a minute")
 		case <-tick.C:
 		}
-		if o, ok, err = m.Computer(ctx); err != nil {
+		if o, ok, err = m.Computer(ctx, t.owner()); err != nil {
 			return "", err
 		}
-		if !ok {
+		if !ok || !t.shared() && o.ID != t.key {
+			if !t.shared() {
+				return "", errComputerUnavailable()
+			}
 			return "", orbs.ErrOrbGone
 		}
 	}
 	m.TouchAgent(ctx, o.ID)
-	if err := s.refreshComputerTools(ctx, m, o); err != nil {
+	if err := s.refreshComputerTools(ctx, m, o, t.key); err != nil {
 		// 工具定义取不到不影响文件传输；computer_* 调用会各自报错
 		slog.Warn("coord: 取助手的电脑的工具定义失败", "orb", o.ID, "err", err)
 	}
@@ -219,10 +385,10 @@ func computerReady(o apigen.Orb) (bool, error) {
 	return true, nil
 }
 
-// refreshComputerTools 在缓存为空或缓存的版本与电脑的 omp 版本不同时，向执行器要一次工具定义并存库；内容变了就让
-// 全部未归档的助手对话在静止后重启 agent（下一轮带上新的 computer_* 工具）。调用方持有单飞锁。
-func (s *Service) refreshComputerTools(ctx context.Context, m Machines, o apigen.Orb) error {
-	tools, version, err := s.cachedComputerTools(ctx)
+// refreshComputerTools 在 key 的缓存为空或缓存的版本与电脑的 omp 版本不同时，向执行器要一次工具定义并缓存；内容变了就让
+// 用这台电脑的 Bot 的未归档助手对话在静止后重启 agent（下一轮带上新的 computer_* 工具）。调用方持有 key 的单飞锁。
+func (s *Service) refreshComputerTools(ctx context.Context, m Machines, o apigen.Orb, key string) error {
+	tools, version, err := s.cachedComputerTools(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -241,33 +407,93 @@ func (s *Service) refreshComputerTools(ctx context.Context, m Machines, o apigen
 		return err
 	}
 	fresh := string(b)
-	if err := s.st.Q.SetAssistantComputerTools(ctx, db.SetAssistantComputerToolsParams{
-		ComputerTools: &fresh, ComputerToolsVersion: &res.AgentVersion, UpdatedAt: s.nowMs(),
-	}); err != nil {
+	if err := s.storeComputerTools(ctx, key, fresh, res.AgentVersion); err != nil {
 		return err
 	}
 	if fresh != tools {
 		slog.Info("coord: 助手的电脑的工具定义已更新", "orb", o.ID, "version", res.AgentVersion, "tools", len(res.Tools))
-		s.refreshConversations(ctx)
+		s.refreshComputerConversations(ctx, key)
 	}
 	return nil
 }
 
-// cachedComputerTools 返回缓存的工具定义（JSON 数组；空串 = 没有缓存）与其 omp 版本。
-func (s *Service) cachedComputerTools(ctx context.Context) (tools, version string, err error) {
-	row, err := s.st.Q.GetAssistantSettings(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
+// cachedComputerTools 返回 key 缓存的工具定义（JSON 数组；空串 = 没有缓存）与其 omp 版本。共享电脑第一次读取时取库里的初值。
+func (s *Service) cachedComputerTools(ctx context.Context, key string) (tools, version string, err error) {
+	if key == "" {
 		return "", "", nil
 	}
-	if err != nil {
-		return "", "", err
+	s.comp.mu.Lock()
+	c, ok := s.comp.tools[key]
+	s.comp.mu.Unlock()
+	if ok || key != compShared {
+		return c.tools, c.version, nil
 	}
-	return derefStr(row.ComputerTools), derefStr(row.ComputerToolsVersion), nil
+	row, err := s.st.Q.GetAssistantSettings(ctx)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return "", "", err
+	default:
+		c = computerToolCache{tools: derefStr(row.ComputerTools), version: derefStr(row.ComputerToolsVersion)}
+	}
+	s.comp.mu.Lock()
+	defer s.comp.mu.Unlock()
+	if cur, ok := s.comp.tools[key]; ok {
+		return cur.tools, cur.version, nil
+	}
+	if s.comp.tools == nil {
+		s.comp.tools = map[string]computerToolCache{}
+	}
+	s.comp.tools[key] = c
+	return c.tools, c.version, nil
 }
 
-// computerToolList 解析缓存的工具定义，只保留 computerTools 里的名字。
-func (s *Service) computerToolList(ctx context.Context) []apigen.OmpFrame {
-	raw, _, err := s.cachedComputerTools(ctx)
+// storeComputerTools 缓存 key 的工具定义；共享电脑的一并存进 assistant_settings（下次启动时的初值）。
+func (s *Service) storeComputerTools(ctx context.Context, key, tools, version string) error {
+	if key == compShared {
+		if err := s.st.Q.SetAssistantComputerTools(ctx, db.SetAssistantComputerToolsParams{
+			ComputerTools: &tools, ComputerToolsVersion: &version, UpdatedAt: s.nowMs(),
+		}); err != nil {
+			return err
+		}
+	}
+	s.comp.mu.Lock()
+	defer s.comp.mu.Unlock()
+	if s.comp.tools == nil {
+		s.comp.tools = map[string]computerToolCache{}
+	}
+	s.comp.tools[key] = computerToolCache{tools: tools, version: version}
+	return nil
+}
+
+// refreshComputerConversations 让绑定键为 key 的 Bot 的未归档助手对话在静止后重启 agent。
+func (s *Service) refreshComputerConversations(ctx context.Context, key string) {
+	kind, archived := threads.KindAssistant, false
+	rows, err := s.st.Q.ListThreads(ctx, db.ListThreadsParams{Kind: &kind, Archived: &archived})
+	if err != nil {
+		slog.Warn("coord: 列出助手对话失败", "err", err)
+		return
+	}
+	keys := map[string]string{}
+	for _, t := range rows {
+		botID := bots.PrimaryID
+		if t.BotID != nil && *t.BotID != "" {
+			botID = *t.BotID
+		}
+		k, ok := keys[botID]
+		if !ok {
+			k = s.computerKey(ctx, botID)
+			keys[botID] = k
+		}
+		if k == key {
+			s.th.RefreshAgent(ctx, t.ID)
+		}
+	}
+}
+
+// computerToolList 解析 key 缓存的工具定义，只保留 computerTools 里的名字。
+func (s *Service) computerToolList(ctx context.Context, key string) []apigen.OmpFrame {
+	raw, _, err := s.cachedComputerTools(ctx, key)
 	if err != nil {
 		slog.Warn("coord: 读取助手的电脑的工具定义失败", "err", err)
 		return nil
@@ -289,9 +515,9 @@ func (s *Service) computerToolList(ctx context.Context) []apigen.OmpFrame {
 	return out
 }
 
-// computerDefs 返回追加到助手工具表的电脑工具：缓存的定义改名为 computer_<name>，描述加前缀。
-func (s *Service) computerDefs(ctx context.Context) []apigen.OmpFrame {
-	defs := s.computerToolList(ctx)
+// computerDefs 返回追加到助手工具表的电脑工具（绑定键 key 的缓存）：定义改名为 computer_<name>，描述加前缀。
+func (s *Service) computerDefs(ctx context.Context, key string) []apigen.OmpFrame {
+	defs := s.computerToolList(ctx, key)
 	out := make([]apigen.OmpFrame, 0, len(defs))
 	for _, d := range defs {
 		c := make(apigen.OmpFrame, len(d))
@@ -306,7 +532,7 @@ func (s *Service) computerDefs(ctx context.Context) []apigen.OmpFrame {
 	return out
 }
 
-// computerToolDefs 是始终给全局助手的四个电脑工具（其余 computer_* 来自缓存，见 computerDefs）。
+// computerToolDefs 是用电脑的 Bot 始终有的四个电脑工具（其余 computer_* 来自缓存，见 computerDefs）。
 func computerToolDefs() []apigen.OmpFrame {
 	return []apigen.OmpFrame{
 		tool(ToolComputerStatus, "Start or wake your computer (a persistent Linux machine that is yours alone) and report its state. The first time, the other computer_* tools become available from your next turn.", obj{}),
@@ -330,36 +556,50 @@ func computerToolDefs() []apigen.OmpFrame {
 	}
 }
 
-// computerTool 分派电脑工具：只给全局助手。上传与下载按文件类工具限速。
+// computerTool 分派电脑工具：只给全局助手，按对话所属 Bot 的绑定取电脑（不用电脑 → computer_unavailable）。上传与下载按
+// 文件类工具限速。
 func (s *Service) computerTool(ctx context.Context, c toolCtx) threads.HostToolResult {
 	if c.Kind != threads.KindAssistant {
 		return failResult(errf("unknown_tool", "no tool named %q", c.Name))
 	}
-	var (
-		v   any
-		err error
-	)
+	bot, err := s.threadBot(ctx, c.ThreadID)
+	if err != nil {
+		return failResult(err)
+	}
+	t := targetOf(bot)
+	if t.none() {
+		return failResult(errComputerNone())
+	}
+	var v any
 	switch c.Name {
 	case ToolComputerStatus:
-		v, err = s.toolComputerStatus(ctx)
+		v, err = s.toolComputerStatus(ctx, t)
 	case ToolComputerUpload, ToolComputerDownload:
 		if !s.lim.allow(c.ThreadID+"|file", s.cfg.Now(), fileRules) {
 			return failResult(errf(CodeRateLimited, "file tool limit reached (120 per 10 minutes per conversation)"))
 		}
 		if c.Name == ToolComputerUpload {
-			v, err = s.toolComputerUpload(ctx, c)
+			v, err = s.toolComputerUpload(ctx, c, t)
 		} else {
-			v, err = s.toolComputerDownload(ctx, c)
+			v, err = s.toolComputerDownload(ctx, c, t)
 		}
 	case ToolComputerRecord:
-		return s.toolComputerRecord(ctx, c)
+		return s.toolComputerRecord(ctx, c, t)
 	default:
-		return s.computerProxy(ctx, c)
+		return s.computerProxy(ctx, c, t)
 	}
 	if err != nil {
 		return failResult(err)
 	}
 	return threads.HostToolResult{Text: jsonText(v), Details: v}
+}
+
+// takeLease 在共享电脑上为对话 c 所属的 Bot 取租约（独立电脑不加锁，返回空操作），返回调用结束时的放回函数。
+func (s *Service) takeLease(ctx context.Context, c toolCtx, t compTarget) (func(), error) {
+	if !t.shared() {
+		return func() {}, nil
+	}
+	return s.comp.leases.acquire(ctx, t.key, t.bot.ID, leaseName(t.bot), c.ThreadID)
 }
 
 // computerCallParams 是 computer.call 的参数（args 原样转发，不经 map 往返）。
@@ -370,14 +610,19 @@ type computerCallParams struct {
 	TimeoutSec int             `json:"timeoutSec"`
 }
 
-// computerProxy 把 computer_<name> 转给电脑里的执行器：结果原样透传，流式输出转成 host_tool_update，调用被取消
-// （omp 取消或超时）时向 orbd 发 computer.cancel。
-func (s *Service) computerProxy(ctx context.Context, c toolCtx) threads.HostToolResult {
+// computerProxy 把 computer_<name> 转给电脑里的执行器：共享电脑先取租约；结果原样透传，流式输出转成 host_tool_update，
+// 调用被取消（omp 取消或超时）时向 orbd 发 computer.cancel。
+func (s *Service) computerProxy(ctx context.Context, c toolCtx, t compTarget) threads.HostToolResult {
 	name := strings.TrimPrefix(c.Name, computerToolPrefix)
-	if !slices.ContainsFunc(s.computerToolList(ctx), func(d apigen.OmpFrame) bool { return d["name"] == name }) {
+	if !slices.ContainsFunc(s.computerToolList(ctx, t.key), func(d apigen.OmpFrame) bool { return d["name"] == name }) {
 		return failResult(errf("unknown_tool", "no tool named %q (call computer_status first)", c.Name))
 	}
-	orbID, err := s.useComputer(ctx)
+	release, err := s.takeLease(ctx, c, t)
+	if err != nil {
+		return failResult(err)
+	}
+	defer release()
+	orbID, err := s.useTarget(ctx, t)
 	if err != nil {
 		return failResult(err)
 	}
@@ -435,17 +680,20 @@ func (s *Service) touchWhileRunning(ctx context.Context, m Machines, orbID strin
 }
 
 // toolComputerStatus 执行 computer_status：确保电脑可用并返回其状态。
-func (s *Service) toolComputerStatus(ctx context.Context) (any, error) {
-	if _, err := s.useComputer(ctx); err != nil {
+func (s *Service) toolComputerStatus(ctx context.Context, t compTarget) (any, error) {
+	if _, err := s.useTarget(ctx, t); err != nil {
 		return nil, err
 	}
-	st, err := s.ComputerStatus(ctx)
+	st, err := s.computerStatus(ctx, t)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]any{"orbId": st.OrbID, "state": st.State, "type": st.Type, "providerName": st.ProviderName, "toolsReady": st.ToolsReady}
 	if st.ToolsReady {
 		out["note"] = "Your computer is ready. If the computer_* tools are not in your tool list yet, they become available from your next turn."
+	}
+	if t.shared() {
+		out["shared"] = true
 	}
 	return out, nil
 }
@@ -461,7 +709,7 @@ type computerFileArgs struct {
 }
 
 // toolComputerUpload 把文件库文件或协调宿主沙箱里的文件放到电脑上（orbd 的 PUT /fs/file）。
-func (s *Service) toolComputerUpload(ctx context.Context, c toolCtx) (any, error) {
+func (s *Service) toolComputerUpload(ctx context.Context, c toolCtx, t compTarget) (any, error) {
 	var a computerFileArgs
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return nil, err
@@ -477,7 +725,7 @@ func (s *Service) toolComputerUpload(ctx context.Context, c toolCtx) (any, error
 	if err := s.libraryReady(); err != nil {
 		return nil, err
 	}
-	orbID, err := s.useComputer(ctx)
+	orbID, err := s.useTarget(ctx, t)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +764,7 @@ func (s *Service) toolComputerUpload(ctx context.Context, c toolCtx) (any, error
 }
 
 // toolComputerDownload 把电脑上的文件存进文件库（上限 transferMax），并同步到本对话所在的协调宿主。
-func (s *Service) toolComputerDownload(ctx context.Context, c toolCtx) (any, error) {
+func (s *Service) toolComputerDownload(ctx context.Context, c toolCtx, t compTarget) (any, error) {
 	if err := s.libraryReady(); err != nil {
 		return nil, err
 	}
@@ -532,7 +780,7 @@ func (s *Service) toolComputerDownload(ctx context.Context, c toolCtx) (any, err
 	if err != nil {
 		return nil, err
 	}
-	orbID, err := s.useComputer(ctx)
+	orbID, err := s.useTarget(ctx, t)
 	if err != nil {
 		return nil, err
 	}
@@ -591,7 +839,7 @@ type computerRecording struct {
 
 // toolComputerRecord 执行 computer_record：经电脑上 orbd 的本机路由开始或结束录屏；结束后视频不超过 transferMax 时存进
 // 文件库（本对话可见），否则留在电脑上。录制中电脑空闲冻结会连 ffmpeg 一起暂停，工具描述已提醒及时 stop，不另行保活。
-func (s *Service) toolComputerRecord(ctx context.Context, c toolCtx) threads.HostToolResult {
+func (s *Service) toolComputerRecord(ctx context.Context, c toolCtx, t compTarget) threads.HostToolResult {
 	var a struct {
 		Action string `json:"action"`
 	}
@@ -604,9 +852,9 @@ func (s *Service) toolComputerRecord(ctx context.Context, c toolCtx) threads.Hos
 	)
 	switch strings.TrimSpace(a.Action) {
 	case recordStart:
-		r, err = s.recordStart(ctx)
+		r, err = s.recordStart(ctx, c, t)
 	case recordStop:
-		r, err = s.recordStop(ctx, c)
+		r, err = s.recordStop(ctx, c, t)
 	default:
 		err = errf(CodeInvalid, "action must be start or stop")
 	}
@@ -616,9 +864,14 @@ func (s *Service) toolComputerRecord(ctx context.Context, c toolCtx) threads.Hos
 	return r
 }
 
-// recordStart 开始录制，详情为 {path}（录制完成后视频所在的电脑路径）。
-func (s *Service) recordStart(ctx context.Context) (threads.HostToolResult, error) {
-	orbID, err := s.useComputer(ctx)
+// recordStart 开始录制（共享电脑先取租约），详情为 {path}（录制完成后视频所在的电脑路径）。
+func (s *Service) recordStart(ctx context.Context, c toolCtx, t compTarget) (threads.HostToolResult, error) {
+	release, err := s.takeLease(ctx, c, t)
+	if err != nil {
+		return threads.HostToolResult{}, err
+	}
+	defer release()
+	orbID, err := s.useTarget(ctx, t)
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
@@ -639,7 +892,7 @@ func (s *Service) recordStart(ctx context.Context) (threads.HostToolResult, erro
 }
 
 // recordStop 结束录制并按大小决定是否存进文件库；存库失败时视频仍留在电脑上，结果照常给出（录制已被 orbd 取走，不能丢）。
-func (s *Service) recordStop(ctx context.Context, c toolCtx) (threads.HostToolResult, error) {
+func (s *Service) recordStop(ctx context.Context, c toolCtx, t compTarget) (threads.HostToolResult, error) {
 	if err := s.libraryReady(); err != nil {
 		return threads.HostToolResult{}, err
 	}
@@ -647,7 +900,7 @@ func (s *Service) recordStop(ctx context.Context, c toolCtx) (threads.HostToolRe
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
-	orbID, err := s.useComputer(ctx)
+	orbID, err := s.useTarget(ctx, t)
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
@@ -717,81 +970,194 @@ func recordErr(err error) error {
 	return err
 }
 
-// ---- REST ----
+// ---- REST（M44：按 Bot；/assistant/computer* 是主 Bot 的别名）----
 
-// ComputerStatus 返回助手的电脑的状态（还没有时 orbId 省略）。
-func (s *Service) ComputerStatus(ctx context.Context) (apigen.AssistantComputer, error) {
+// ComputerStatus 返回 Bot botID 的电脑的状态（还没有、或不用电脑时 orbId 省略）与绑定。
+func (s *Service) ComputerStatus(ctx context.Context, botID string) (apigen.AssistantComputer, error) {
+	t, err := s.botTarget(ctx, botID)
+	if err != nil {
+		return apigen.AssistantComputer{}, err
+	}
+	return s.computerStatus(ctx, t)
+}
+
+// computerStatus 返回 t 的电脑的状态。独立电脑只认绑定的那台。
+func (s *Service) computerStatus(ctx context.Context, t compTarget) (apigen.AssistantComputer, error) {
+	out := apigen.AssistantComputer{Binding: new(t.binding())}
+	if t.none() {
+		return out, nil
+	}
 	m, err := s.machinesOr()
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	tools, _, err := s.cachedComputerTools(ctx)
+	tools, _, err := s.cachedComputerTools(ctx, t.key)
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	out := apigen.AssistantComputer{ToolsReady: hasComputerTools(tools)}
-	o, ok, err := m.Computer(ctx)
+	out.ToolsReady = hasComputerTools(tools)
+	o, ok, err := m.Computer(ctx, t.owner())
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	if ok {
+	if ok && (t.shared() || o.ID == t.key) {
 		out.OrbID, out.State, out.ProviderName, out.Type = &o.ID, &o.State, o.ProviderName, &o.Type
 	}
 	return out, nil
 }
 
-// WakeComputer 唤醒助手的电脑（没有则创建），等到就绪。
-func (s *Service) WakeComputer(ctx context.Context) (apigen.AssistantComputer, error) {
-	if _, err := s.useComputer(ctx); err != nil {
+// WakeComputer 唤醒 Bot botID 的电脑（共享电脑没有则创建），等到就绪。
+func (s *Service) WakeComputer(ctx context.Context, botID string) (apigen.AssistantComputer, error) {
+	t, err := s.botTarget(ctx, botID)
+	if err != nil {
+		return apigen.AssistantComputer{}, err
+	}
+	if _, err := s.useTarget(ctx, t); err != nil {
 		return apigen.AssistantComputer{}, codedOrbErr(err)
 	}
-	return s.ComputerStatus(ctx)
+	return s.computerStatus(ctx, t)
 }
 
-// PauseComputer 冻结助手的电脑；没有 → not_found。
-func (s *Service) PauseComputer(ctx context.Context) (apigen.AssistantComputer, error) {
+// PauseComputer 冻结 Bot botID 的电脑；没有（或不用电脑）→ not_found。
+func (s *Service) PauseComputer(ctx context.Context, botID string) (apigen.AssistantComputer, error) {
+	t, err := s.botTarget(ctx, botID)
+	if err != nil {
+		return apigen.AssistantComputer{}, err
+	}
+	if t.none() {
+		return apigen.AssistantComputer{}, errf(CodeNotFound, "this bot does not use a computer")
+	}
 	m, err := s.machinesOr()
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	o, ok, err := m.Computer(ctx)
+	o, ok, err := m.Computer(ctx, t.owner())
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	if !ok {
-		return apigen.AssistantComputer{}, errf(CodeNotFound, "the assistant has no computer yet")
+	if !ok || !t.shared() && o.ID != t.key {
+		return apigen.AssistantComputer{}, errf(CodeNotFound, "the bot has no computer yet")
 	}
 	if err := m.Pause(ctx, o.ID, orbs.PauseFreeze); err != nil {
 		return apigen.AssistantComputer{}, codedOrbErr(err)
 	}
-	return s.ComputerStatus(ctx)
+	return s.computerStatus(ctx, t)
 }
 
-// ResetComputer 删除助手的电脑（没有时无操作）；下次用到时重新创建。
-func (s *Service) ResetComputer(ctx context.Context) (apigen.AssistantComputer, error) {
+// ResetComputer 删除 Bot botID 的电脑。共享电脑下次用到时重新创建（没有时无操作）；独立电脑删除后立即按助手设置建一台
+// 新的并改绑（独立电脑不会自动重建）。不用电脑 → invalid_request。
+func (s *Service) ResetComputer(ctx context.Context, botID string) (apigen.AssistantComputer, error) {
+	t, err := s.botTarget(ctx, botID)
+	if err != nil {
+		return apigen.AssistantComputer{}, err
+	}
+	if t.none() {
+		return apigen.AssistantComputer{}, errf(CodeInvalid, "this bot does not use a computer")
+	}
 	m, err := s.machinesOr()
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	if err := s.comp.lock(ctx); err != nil {
+	if err := s.comp.lock(ctx, t.key); err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	defer s.comp.unlock()
-	o, ok, err := m.Computer(ctx)
+	defer s.comp.unlock(t.key)
+	o, ok, err := m.Computer(ctx, t.owner())
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	if ok && string(o.State) != orbs.StateDeleting && string(o.State) != orbs.StateDeleted {
+	if ok && (t.shared() || o.ID == t.key) && !computerGone(o) {
 		if err := m.Delete(ctx, o.ID); err != nil {
 			return apigen.AssistantComputer{}, codedOrbErr(err)
 		}
-		slog.Info("coord: 已重置助手的电脑", "orb", o.ID)
+		slog.Info("coord: 已重置助手的电脑", "orb", o.ID, "bot", t.bot.ID)
 	}
-	tools, _, err := s.cachedComputerTools(ctx)
+	if t.shared() {
+		tools, _, err := s.cachedComputerTools(ctx, t.key)
+		if err != nil {
+			return apigen.AssistantComputer{}, err
+		}
+		return apigen.AssistantComputer{Binding: new(t.binding()), ToolsReady: hasComputerTools(tools)}, nil
+	}
+	n, err := s.createComputer(ctx, m, t.bot.ID)
+	if err != nil {
+		return apigen.AssistantComputer{}, codedOrbErr(err)
+	}
+	if err := s.rebind(ctx, t.bot.ID, n.ID); err != nil {
+		return apigen.AssistantComputer{}, err
+	}
+	slog.Info("coord: 已为 Bot 新建独立电脑", "orb", n.ID, "bot", t.bot.ID)
+	return s.ComputerStatus(ctx, t.bot.ID)
+}
+
+// SetComputerBinding 设置 Bot botID 的电脑绑定：shared、none，或 own（给它一台自己的电脑：已有未删除的就用它，没有就按
+// 助手设置的 provider 与类型建一台，绑定写成该 orb id）。从独立电脑改成别的不删那台 orb，结果的 note 提示主人可以在
+// orb 列表删除。绑定变了让这个 Bot 的对话在静止后重启（工具表随之更新）。
+func (s *Service) SetComputerBinding(ctx context.Context, botID, binding string) (apigen.AssistantComputer, error) {
+	t, err := s.botTarget(ctx, botID)
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	return apigen.AssistantComputer{ToolsReady: hasComputerTools(tools)}, nil
+	prev, next := t.binding(), binding
+	switch binding {
+	case bots.ComputerShared, bots.ComputerNone:
+	case computerBindingOwn:
+		if next, err = s.ownComputer(ctx, t.bot.ID); err != nil {
+			return apigen.AssistantComputer{}, err
+		}
+	default:
+		return apigen.AssistantComputer{}, errf(CodeInvalid, "binding must be shared, none or own")
+	}
+	if next != prev {
+		if err := s.rebind(ctx, t.bot.ID, next); err != nil {
+			return apigen.AssistantComputer{}, err
+		}
+	}
+	out, err := s.ComputerStatus(ctx, t.bot.ID)
+	if err != nil {
+		return apigen.AssistantComputer{}, err
+	}
+	if isOwnBinding(prev) && next != prev {
+		out.Note = new(fmt.Sprintf("这个 Bot 原来的独立电脑 %s 没有删除；不再需要时可以在 orb 列表里删除。", prev))
+	}
+	return out, nil
+}
+
+// ownComputer 返回 Bot botID 的独立电脑（未删除的；没有就按助手设置建一台），按 Bot 单飞。
+func (s *Service) ownComputer(ctx context.Context, botID string) (string, error) {
+	m, err := s.machinesOr()
+	if err != nil {
+		return "", err
+	}
+	key := "bot:" + botID
+	if err := s.comp.lock(ctx, key); err != nil {
+		return "", err
+	}
+	defer s.comp.unlock(key)
+	o, ok, err := m.Computer(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	if ok && !computerGone(o) {
+		return o.ID, nil
+	}
+	if o, err = s.createComputer(ctx, m, botID); err != nil {
+		return "", codedOrbErr(err)
+	}
+	slog.Info("coord: 已为 Bot 新建独立电脑", "orb", o.ID, "bot", botID)
+	return o.ID, nil
+}
+
+// rebind 写 Bot 的电脑绑定，并让它的对话在静止后重启（工具表随绑定变化）。
+func (s *Service) rebind(ctx context.Context, botID, binding string) error {
+	if err := s.bots.SetComputerBinding(ctx, botID, binding); err != nil {
+		if errors.Is(err, bots.ErrNotFound) {
+			return errf(CodeNotFound, "no bot %q", botID)
+		}
+		return err
+	}
+	s.OnBotChanged(ctx, botID)
+	return nil
 }
 
 // codedOrbErr 把 orbs 的哨兵错误转成带码的协调层错误（REST 按码映射状态）；其余原样返回。

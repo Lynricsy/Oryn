@@ -4497,6 +4497,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/computer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Bot 的电脑与绑定（M44；形状同 `getAssistantComputer`，还没有或不用电脑时 `orbId` 省略）
+         * @description 共享电脑返回共享的那台；独立电脑只认绑定的那台（被删后 `orbId` 省略，调用时报 409 `computer_unavailable`）。
+         *     不存在 → 404 `not_found`。
+         */
+        get: operations["getBotComputer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 唤醒 Bot 的电脑并等到就绪（同 `wakeAssistantComputer`；共享电脑没有则创建）
+         * @description 不用电脑，或绑定的独立电脑不存在、已删除、失败、唤醒不了 → 409 `computer_unavailable`（不重建、不退回共享）；
+         *     等不到就绪 → 409 `computer_starting`。
+         */
+        post: operations["wakeBotComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 冻结 Bot 的电脑（没有或不用电脑 → 404 `not_found`） */
+        post: operations["pauseBotComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重置 Bot 的电脑
+         * @description 共享电脑：删除，下次用到时重新创建（没有 → 200，幂等）。独立电脑：删除绑定的那台，按助手设置的 provider 与类型
+         *     立即建一台新的并改绑。不用电脑 → 400 `invalid_request`。
+         */
+        post: operations["resetBotComputer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置 Bot 的电脑绑定（M44）
+         * @description `shared` 用共享的助手电脑；`none` 不用电脑（它的对话里没有 `computer_*` 工具）；`own` 给它一台自己的电脑：已有未删除的
+         *     独立电脑就用它，没有就按助手设置的 provider 与类型建一台，绑定写成该 orb id。从独立电脑改成别的不删那台 orb，结果的
+         *     `note` 提示可以在 orb 列表删除。绑定变了，这个 Bot 的对话在静止后重启。不存在 → 404 `not_found`。
+         */
+        put: operations["putBotComputerBinding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/computer": {
         parameters: {
             query?: never;
@@ -11354,15 +11466,30 @@ export interface components {
             /** @description 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒 */
             warning?: string;
         };
-        /** @description 助手的电脑（M19） */
+        /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */
         AssistantComputer: {
-            /** @description 还没有电脑时省略 */
+            /** @description 还没有电脑、不用电脑，或绑定的独立电脑已不在时省略 */
             orbId?: components["schemas"]["OrbId"];
             state?: components["schemas"]["OrbState"];
             providerName?: string;
             type?: string;
             /** @description 电脑里的工具定义已缓存（`computer_*` 工具从下一轮起可用） */
             toolsReady: boolean;
+            /**
+             * @description Bot 的电脑绑定（M44，同 `Bot.computerBinding`）：`shared`、`none` 或独立电脑的 orb id。orynd 总是返回；
+             *     旧客户端可忽略
+             */
+            binding?: string;
+            /** @description 改绑的附注（`putBotComputerBinding`：原来的独立电脑没有删除，可以在 orb 列表删除）；省略 = 没有 */
+            note?: string;
+        };
+        /** @description 设置 Bot 的电脑绑定（M44） */
+        BotComputerBindingInput: {
+            /**
+             * @description `shared` 共享电脑；`none` 不用电脑；`own` 给它一台自己的电脑（没有就建）
+             * @enum {string}
+             */
+            binding: "shared" | "none" | "own";
         };
         OrbType: {
             name: string;
@@ -23263,6 +23390,125 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    wakeBotComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseBotComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resetBotComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 重置后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotComputerBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotComputerBindingInput"];
+            };
+        };
+        responses: {
+            /** @description 改绑后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
             };
             default: components["responses"]["Error"];
         };

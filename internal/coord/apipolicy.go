@@ -200,6 +200,12 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putBotIdentity")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putBotNotes")
 	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteSkillOfBot")
+	// M44 电脑绑定：读与暂停同 assistant/computer；唤醒走 computer_status；重置与改绑只有主人能做
+	set("assistant", opRead, none, "getBotComputer")
+	set("assistant", opWrite, none, "pauseBotComputer")
+	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
+	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")
+	set("assistant", opDeny, deny("only the owner changes a bot's computer binding, in Settings → Bots"), "putBotComputerBinding")
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",

@@ -824,6 +824,27 @@ func (e AutomationActionOrigin) Valid() bool {
 	}
 }
 
+// Defines values for BotComputerBindingInputBinding.
+const (
+	BotComputerBindingNone   BotComputerBindingInputBinding = "none"
+	BotComputerBindingOwn    BotComputerBindingInputBinding = "own"
+	BotComputerBindingShared BotComputerBindingInputBinding = "shared"
+)
+
+// Valid indicates whether the value is a known member of the BotComputerBindingInputBinding enum.
+func (e BotComputerBindingInputBinding) Valid() bool {
+	switch e {
+	case BotComputerBindingNone:
+		return true
+	case BotComputerBindingOwn:
+		return true
+	case BotComputerBindingShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BotSkillSummaryCreatedBy.
 const (
 	BotSkillByBot   BotSkillSummaryCreatedBy = "bot"
@@ -6934,9 +6955,16 @@ type ArtifactVersionRef struct {
 	Version int `json:"version"`
 }
 
-// AssistantComputer 助手的电脑（M19）
+// AssistantComputer 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）
 type AssistantComputer struct {
-	// OrbID 还没有电脑时省略
+	// Binding Bot 的电脑绑定（M44，同 `Bot.computerBinding`）：`shared`、`none` 或独立电脑的 orb id。orynd 总是返回；
+	// 旧客户端可忽略
+	Binding *string `json:"binding,omitempty"`
+
+	// Note 改绑的附注（`putBotComputerBinding`：原来的独立电脑没有删除，可以在 orb 列表删除）；省略 = 没有
+	Note *string `json:"note,omitempty"`
+
+	// OrbID 还没有电脑、不用电脑，或绑定的独立电脑已不在时省略
 	OrbID        *OrbID  `json:"orbId,omitempty"`
 	ProviderName *string `json:"providerName,omitempty"`
 
@@ -7563,6 +7591,15 @@ type Bot struct {
 	// Title 头衔；省略 = 未设置
 	Title *string `json:"title,omitempty"`
 }
+
+// BotComputerBindingInput 设置 Bot 的电脑绑定（M44）
+type BotComputerBindingInput struct {
+	// Binding `shared` 共享电脑；`none` 不用电脑；`own` 给它一台自己的电脑（没有就建）
+	Binding BotComputerBindingInputBinding `json:"binding"`
+}
+
+// BotComputerBindingInputBinding `shared` 共享电脑；`none` 不用电脑；`own` 给它一台自己的电脑（没有就建）
+type BotComputerBindingInputBinding string
 
 // BotCreate 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
 type BotCreate struct {
@@ -18706,6 +18743,9 @@ type AuthSetupFinishJSONRequestBody = AuthSetupFinishRequest
 // CreateBotJSONRequestBody defines body for CreateBot for application/json ContentType.
 type CreateBotJSONRequestBody = BotCreate
 
+// PutBotComputerBindingJSONRequestBody defines body for PutBotComputerBinding for application/json ContentType.
+type PutBotComputerBindingJSONRequestBody = BotComputerBindingInput
+
 // PutBotIdentityJSONRequestBody defines body for PutBotIdentity for application/json ContentType.
 type PutBotIdentityJSONRequestBody = AssistantIdentity
 
@@ -22164,6 +22204,21 @@ type ServerInterface interface {
 	// ArchiveBot 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
 	// (POST /api/v1/bots/{id}/archive)
 	ArchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotComputer Bot 的电脑与绑定（M44；形状同 `getAssistantComputer`，还没有或不用电脑时 `orbId` 省略）
+	// (GET /api/v1/bots/{id}/computer)
+	GetBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotComputerBinding 设置 Bot 的电脑绑定（M44）
+	// (PUT /api/v1/bots/{id}/computer/binding)
+	PutBotComputerBinding(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PauseBotComputer 冻结 Bot 的电脑（没有或不用电脑 → 404 `not_found`）
+	// (POST /api/v1/bots/{id}/computer/pause)
+	PauseBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// ResetBotComputer 重置 Bot 的电脑
+	// (POST /api/v1/bots/{id}/computer/reset)
+	ResetBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// WakeBotComputer 唤醒 Bot 的电脑并等到就绪（同 `wakeAssistantComputer`；共享电脑没有则创建）
+	// (POST /api/v1/bots/{id}/computer/wake)
+	WakeBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
 	// (PUT /api/v1/bots/{id}/identity)
 	PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -23937,6 +23992,36 @@ func (_ Unimplemented) GetBot(w http.ResponseWriter, r *http.Request, id BotIDPa
 // ArchiveBot 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
 // (POST /api/v1/bots/{id}/archive)
 func (_ Unimplemented) ArchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotComputer Bot 的电脑与绑定（M44；形状同 `getAssistantComputer`，还没有或不用电脑时 `orbId` 省略）
+// (GET /api/v1/bots/{id}/computer)
+func (_ Unimplemented) GetBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotComputerBinding 设置 Bot 的电脑绑定（M44）
+// (PUT /api/v1/bots/{id}/computer/binding)
+func (_ Unimplemented) PutBotComputerBinding(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PauseBotComputer 冻结 Bot 的电脑（没有或不用电脑 → 404 `not_found`）
+// (POST /api/v1/bots/{id}/computer/pause)
+func (_ Unimplemented) PauseBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ResetBotComputer 重置 Bot 的电脑
+// (POST /api/v1/bots/{id}/computer/reset)
+func (_ Unimplemented) ResetBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// WakeBotComputer 唤醒 Bot 的电脑并等到就绪（同 `wakeAssistantComputer`；共享电脑没有则创建）
+// (POST /api/v1/bots/{id}/computer/wake)
+func (_ Unimplemented) WakeBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -29209,6 +29294,136 @@ func (siw *ServerInterfaceWrapper) ArchiveBot(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ArchiveBot(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotComputer operation middleware
+func (siw *ServerInterfaceWrapper) GetBotComputer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotComputer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotComputerBinding operation middleware
+func (siw *ServerInterfaceWrapper) PutBotComputerBinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotComputerBinding(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PauseBotComputer operation middleware
+func (siw *ServerInterfaceWrapper) PauseBotComputer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PauseBotComputer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetBotComputer operation middleware
+func (siw *ServerInterfaceWrapper) ResetBotComputer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetBotComputer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WakeBotComputer operation middleware
+func (siw *ServerInterfaceWrapper) WakeBotComputer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WakeBotComputer(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40934,6 +41149,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/skills/{name}", wrapper.GetSkillOfBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/computer", wrapper.GetBotComputer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/wake", wrapper.WakeBotComputer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/pause", wrapper.PauseBotComputer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/reset", wrapper.ResetBotComputer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/computer/binding", wrapper.PutBotComputerBinding)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

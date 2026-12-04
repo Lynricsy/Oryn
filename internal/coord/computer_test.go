@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -12,17 +13,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// compMachines 在 fsMachines（orbd 本机 API）之上扮演助手的电脑：一台 orb 的状态、创建与唤醒，以及 computer.* ctl。
+// compMachines 在 fsMachines（orbd 本机 API）之上扮演助手的电脑：共享的那台（orb）与各 Bot 的独立电脑（own）的状态、
+// 创建与唤醒，以及 computer.* ctl。
 type compMachines struct {
 	*fsMachines
-	cmu     sync.Mutex
-	orb     *apigen.Orb
-	creates []string // provider/type
+	cmu sync.Mutex
+	orb *apigen.Orb
+	// own 是 Bot id → 独立电脑（M44）。
+	own     map[string]*apigen.Orb
+	creates []string // provider/type（独立电脑为 bot:provider/type）
 	events  []string // wake / computer.start / computer.call / computer.cancel
 	// wakeReady 为真时 Wake 让电脑立即就绪。
 	wakeReady bool
@@ -51,22 +56,64 @@ func readyOrb(id, version string) *apigen.Orb {
 		Features: []string{"fs", "computer"}, AgentVersion: &version}
 }
 
-func (m *compMachines) CreateComputer(_ context.Context, provider, orbType string) (apigen.Orb, error) {
+// ownOrbID 是 Bot 的独立电脑在测试里的 orb id（满足 bots.ValidComputerBinding 的格式）。
+func ownOrbID(n int) string { return fmt.Sprintf("orb-%026d", n) }
+
+func (m *compMachines) CreateComputer(_ context.Context, botID, provider, orbType string) (apigen.Orb, error) {
 	m.cmu.Lock()
 	defer m.cmu.Unlock()
 	time.Sleep(20 * time.Millisecond) // 并发调用若没有单飞，会在这里交错
+	if botID != "" {
+		m.creates = append(m.creates, botID+":"+provider+"/"+orbType)
+		if m.own == nil {
+			m.own = map[string]*apigen.Orb{}
+		}
+		o := readyOrb(ownOrbID(len(m.creates)), m.version)
+		m.own[botID] = o
+		return *o, nil
+	}
 	m.creates = append(m.creates, provider+"/"+orbType)
 	m.orb = readyOrb("orb_comp", m.version)
 	return *m.orb, nil
 }
 
-func (m *compMachines) Computer(context.Context) (apigen.Orb, bool, error) {
+func (m *compMachines) Computer(_ context.Context, botID string) (apigen.Orb, bool, error) {
 	m.cmu.Lock()
 	defer m.cmu.Unlock()
-	if m.orb == nil {
+	o := m.orb
+	if botID != "" {
+		o = m.own[botID]
+	}
+	if o == nil {
 		return apigen.Orb{}, false, nil
 	}
-	return *m.orb, true, nil
+	return *o, true, nil
+}
+
+// put 把 orbID 那台电脑换成 o（nil = 删除）；调用方持 cmu。
+func (m *compMachines) put(orbID string, o *apigen.Orb) {
+	if m.orb != nil && m.orb.ID == orbID {
+		m.orb = o
+		return
+	}
+	for b, cur := range m.own {
+		if cur != nil && cur.ID == orbID {
+			m.own[b] = o
+		}
+	}
+}
+
+// get 返回 orbID 那台电脑；调用方持 cmu。
+func (m *compMachines) get(orbID string) *apigen.Orb {
+	if m.orb != nil && m.orb.ID == orbID {
+		return m.orb
+	}
+	for _, cur := range m.own {
+		if cur != nil && cur.ID == orbID {
+			return cur
+		}
+	}
+	return nil
 }
 
 func (m *compMachines) Wake(_ context.Context, orbID string) error {
@@ -74,7 +121,7 @@ func (m *compMachines) Wake(_ context.Context, orbID string) error {
 	defer m.cmu.Unlock()
 	m.events = append(m.events, "wake")
 	if m.wakeReady {
-		m.orb = readyOrb(orbID, m.version)
+		m.put(orbID, readyOrb(orbID, m.version))
 	}
 	return nil
 }
@@ -83,7 +130,8 @@ func (m *compMachines) Pause(_ context.Context, orbID, mode string) error {
 	m.cmu.Lock()
 	defer m.cmu.Unlock()
 	m.events = append(m.events, "pause:"+mode)
-	m.orb.State, m.orb.Features = apigen.OrbState(orbs.StateFrozen), nil
+	o := m.get(orbID)
+	o.State, o.Features = apigen.OrbState(orbs.StateFrozen), nil
 	return nil
 }
 
@@ -91,7 +139,7 @@ func (m *compMachines) Delete(_ context.Context, orbID string) error {
 	m.cmu.Lock()
 	defer m.cmu.Unlock()
 	m.events = append(m.events, "delete:"+orbID)
-	m.orb = nil
+	m.put(orbID, nil)
 	return nil
 }
 
@@ -184,7 +232,7 @@ func TestComputerCreatedOnce(t *testing.T) {
 	got := make([]string, 5)
 	for i := range got {
 		wg.Go(func() {
-			id, err := e.c.useComputer(e.ctx)
+			id, err := e.c.useComputer(e.ctx, bots.PrimaryID)
 			assert.NoError(t, err)
 			got[i] = id
 		})
@@ -197,25 +245,25 @@ func TestComputerCreatedOnce(t *testing.T) {
 	assert.Equal(t, 1, m.count(string(apigen.MethodComputerStart)), "工具定义只取一次")
 	assert.GreaterOrEqual(t, m.touches, 5, "每次使用记 agent 活动")
 
-	st, err := e.c.ComputerStatus(e.ctx)
+	st, err := e.c.ComputerStatus(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 	assert.Equal(t, "orb_comp", deref(st.OrbID))
 	assert.Equal(t, apigen.OrbState(orbs.StateReady), *st.State)
 	assert.True(t, st.ToolsReady)
 
 	// 重置：删除；下一次使用重新创建
-	st, err = e.c.ResetComputer(e.ctx)
+	st, err = e.c.ResetComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 	assert.Nil(t, st.OrbID)
 	assert.Contains(t, m.eventsCopy(), "delete:orb_comp")
-	st, err = e.c.ResetComputer(e.ctx)
+	st, err = e.c.ResetComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err, "没有电脑时幂等")
-	_, err = e.c.PauseComputer(e.ctx)
+	_, err = e.c.PauseComputer(e.ctx, bots.PrimaryID)
 	assert.Equal(t, CodeNotFound, errCode(err))
-	_, err = e.c.WakeComputer(e.ctx)
+	_, err = e.c.WakeComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 	assert.Len(t, m.creates, 2)
-	_, err = e.c.PauseComputer(e.ctx)
+	_, err = e.c.PauseComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 	assert.Contains(t, m.eventsCopy(), "pause:freeze")
 }
@@ -227,7 +275,7 @@ func TestComputerWakeAndReadyTimeout(t *testing.T) {
 	m := newCompMachines()
 	e.c.SetMachines(m)
 	e.c.comp.wait, e.c.comp.poll = 300*time.Millisecond, 5*time.Millisecond
-	_, err := e.c.useComputer(e.ctx)
+	_, err := e.c.useComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 
 	m.cmu.Lock()
@@ -247,7 +295,7 @@ func TestComputerWakeAndReadyTimeout(t *testing.T) {
 	r = e.call(asst, ToolComputerStatus, `{}`, true)
 	assert.Equal(t, CodeComputerStarting, errCodeOf(t, r))
 	assert.Contains(t, r.Text, "try again in a minute")
-	_, err = e.c.WakeComputer(e.ctx)
+	_, err = e.c.WakeComputer(e.ctx, bots.PrimaryID)
 	assert.Equal(t, CodeComputerStarting, errCode(err))
 
 	m.cmu.Lock()
@@ -291,7 +339,7 @@ func TestComputerToolCache(t *testing.T) {
 	arrived, unblock := e.orbs.GateCall("agent.stop")
 	release := sync.OnceFunc(unblock)
 	defer release()
-	st, err := e.c.toolComputerStatus(e.ctx)
+	st, err := e.c.toolComputerStatus(e.ctx, compTarget{key: compShared})
 	require.NoError(t, err)
 	assert.Contains(t, st.(map[string]any)["note"], "next turn")
 	select {
@@ -317,7 +365,7 @@ func TestComputerToolCache(t *testing.T) {
 	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(conv, "computer_bogus", `{}`, true)))
 
 	// 同版本不重取
-	_, err = e.c.useComputer(e.ctx)
+	_, err = e.c.useComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, m.count(string(apigen.MethodComputerStart)))
 
@@ -356,10 +404,10 @@ func TestComputerToolCache(t *testing.T) {
 	m.tools = m.tools[:1]
 	m.orb.AgentVersion = new("v2")
 	m.cmu.Unlock()
-	_, err = e.c.useComputer(e.ctx)
+	_, err = e.c.useComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 	assert.Equal(t, 2, m.count(string(apigen.MethodComputerStart)))
-	tools, version, err := e.c.cachedComputerTools(e.ctx)
+	tools, version, err := e.c.cachedComputerTools(e.ctx, compShared)
 	require.NoError(t, err)
 	assert.Equal(t, "v2", version)
 	assert.NotContains(t, tools, `"read"`)
@@ -382,7 +430,7 @@ func TestComputerProxy(t *testing.T) {
 	asst := e.assistant()
 	m := newCompMachines()
 	e.c.SetMachines(m)
-	_, err := e.c.useComputer(e.ctx)
+	_, err := e.c.useComputer(e.ctx, bots.PrimaryID)
 	require.NoError(t, err)
 
 	result := `{"content":[{"type":"text","text":"Linux"},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}],"details":{"exitCode":0}}`

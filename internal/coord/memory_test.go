@@ -22,6 +22,13 @@ type fakeOwnerMemory struct {
 	calls    []string
 	queries  []string
 	remember []string
+	// M44 私有记忆：journal 是写进各 Bot 私有 bank 的日志（短 id|对话|内容），botQueries 是私有召回（短 id|查询|预算），
+	// recent 是 RecentBotJournal 的结果、recentCalls 是它的调用；botErr 非空时私有记忆的三个方法都返回它。
+	journal     []string
+	botQueries  []string
+	recent      string
+	recentCalls []string
+	botErr      error
 }
 
 func (f *fakeOwnerMemory) Enabled(context.Context) bool { return f.on }
@@ -47,6 +54,33 @@ func (f *fakeOwnerMemory) Remember(_ context.Context, threadID, content string, 
 		st = apigen.OwnerMemoryExplicitActive
 	}
 	return apigen.OwnerMemoryExplicit{ID: "ome_1", Status: st}, nil
+}
+
+func (f *fakeOwnerMemory) WriteBotJournal(_ context.Context, shortID, threadID, text string) (string, error) {
+	if shortID == ownermem.PrimaryShortID {
+		return "", ownermem.ErrPrimaryBotNoBank
+	}
+	if f.botErr != nil {
+		return "", f.botErr
+	}
+	f.journal = append(f.journal, shortID+"|"+threadID+"|"+text)
+	return "journal:2026-12-04:bj_1", nil
+}
+
+func (f *fakeOwnerMemory) RecallBot(_ context.Context, shortID, query string, budget int) ([]ownermem.RecallHit, error) {
+	f.botQueries = append(f.botQueries, fmt.Sprintf("%s|%s|%d", shortID, query, budget))
+	if f.botErr != nil {
+		return nil, f.botErr
+	}
+	return []ownermem.RecallHit{{Text: "部署前要先跑迁移", Type: "experience", Source: "这个 Bot 的工作日志"}}, nil
+}
+
+func (f *fakeOwnerMemory) RecentBotJournal(_ context.Context, shortID string, _, _ int) (string, error) {
+	f.recentCalls = append(f.recentCalls, shortID)
+	if f.botErr != nil {
+		return "", f.botErr
+	}
+	return f.recent, nil
 }
 
 type fakeEngMemory struct {

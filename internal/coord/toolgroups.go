@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -224,13 +225,21 @@ func (s *Service) episodeGroups(ctx context.Context, row db.Thread) map[string]b
 	return map[string]bool{}
 }
 
-// assistantToolSet 是全局助手对话完整工具表（拆分之前）的组成；restricted 为受限的一段（M26：没有视图工具）。
+// assistantToolSet 是全局助手对话完整工具表（拆分之前）的组成；restricted 为受限的一段（M26：没有视图工具）。电脑工具按
+// 对话所属 Bot 的绑定取（M44）：none 一个 computer_* 都没有（computer 组随之不出现），否则带该绑定的电脑的工具定义缓存。
 func (s *Service) assistantToolSet(ctx context.Context, row db.Thread, restricted bool) ToolSet {
+	botID := bots.PrimaryID
+	if row.BotID != nil && *row.BotID != "" {
+		botID = *row.BotID
+	}
+	key := s.computerKey(ctx, botID)
 	return ToolSet{
-		Memory:   s.memoryOn(ctx, row.Kind),
-		Main:     row.Main == 1,
-		Views:    !restricted && s.generativeUI(ctx),
-		Computer: s.computerDefs(ctx),
+		Memory:     s.memoryOn(ctx, row.Kind),
+		BotMemory:  s.botMemoryOn(ctx, row),
+		Main:       row.Main == 1,
+		Views:      !restricted && s.generativeUI(ctx),
+		NoComputer: key == "",
+		Computer:   s.computerDefs(ctx, key),
 	}
 }
 

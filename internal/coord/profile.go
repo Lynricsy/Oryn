@@ -12,6 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -198,9 +199,11 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		Tools:        tools,
 		Web:          space == nil,
 	}
+	var bot db.Bot // M44：对话所属的 Bot（只对全局助手取，记忆段注入也要用）
 	if space == nil {
 		// M44：对话所属的 Bot 决定身份、persona、同事段与技能白名单
-		bot, err := s.threadBot(ctx, threadID)
+		var err error
+		bot, err = s.threadBot(ctx, threadID)
 		if err != nil {
 			return threads.AgentProfile{}, err
 		}
@@ -238,6 +241,10 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 			slog.Warn("生成助手记忆段失败", "thread", threadID, "err", err)
 		} else if brief != "" {
 			prof.SystemPrompt += "\n\n" + brief
+		}
+		// M44 方案 6：专职 Bot 在「关于主人」之后接自己的近期工作日志（为空或取不到时不加）
+		if journal := s.botJournalSection(ctx, bot); journal != "" {
+			prof.SystemPrompt += "\n\n" + journal
 		}
 		if restricted {
 			// 受限的一段不拆工具表，记忆工具常驻，用法跟着记忆段
@@ -340,10 +347,14 @@ type ToolSet struct {
 	InSpace bool
 	// Memory 为真时（助手记忆运行中的全局助手）追加记忆工具。
 	Memory bool
+	// BotMemory 为真时（专职 Bot 的对话，且 Memory 为真）remember 带 scope、recall_memory 合并检索私有工作日志（M44）。
+	BotMemory bool
 	// Main 为真时（主线）追加主线专属工具。
 	Main bool
 	// Views 为真时（生成式 UI 开启的全局助手）追加视图工具 render_ui / render_html（M33）。
 	Views bool
+	// NoComputer 为真时（对话所属 Bot 的电脑绑定为 none，M44）不下发任何 computer_* 工具。
+	NoComputer bool
 	// Computer 是助手的电脑里的工具（已改名为 computer_<name>），追加在末尾。
 	Computer []apigen.OmpFrame
 }
@@ -483,9 +494,11 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	defs = append(defs, orynToolDef())
 	// M41：自管理工具（全局助手所有对话可用，作用于主 Bot）
 	defs = append(defs, botToolDefs()...)
-	defs = append(defs, computerToolDefs()...)
+	if !o.NoComputer {
+		defs = append(defs, computerToolDefs()...)
+	}
 	if o.Memory {
-		defs = append(defs, memoryToolDefs()...)
+		defs = append(defs, memoryToolDefs(o.BotMemory)...)
 	}
 	if o.Main {
 		defs = append(defs, mainToolDefs()...)

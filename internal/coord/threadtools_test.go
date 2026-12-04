@@ -34,10 +34,10 @@ func (f *fakeMachines) EnsureUsable(context.Context, string, string, bool, time.
 func (f *fakeMachines) Do(context.Context, string, *http.Request) (*http.Response, error) {
 	return nil, http.ErrNotSupported
 }
-func (f *fakeMachines) CreateComputer(context.Context, string, string) (apigen.Orb, error) {
+func (f *fakeMachines) CreateComputer(context.Context, string, string, string) (apigen.Orb, error) {
 	return apigen.Orb{}, http.ErrNotSupported
 }
-func (f *fakeMachines) Computer(context.Context) (apigen.Orb, bool, error) {
+func (f *fakeMachines) Computer(context.Context, string) (apigen.Orb, bool, error) {
 	return apigen.Orb{}, false, nil
 }
 func (f *fakeMachines) TouchAgent(context.Context, string) {}

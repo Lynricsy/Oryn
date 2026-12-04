@@ -23,10 +23,11 @@ type Machines interface {
 	Delete(ctx context.Context, orbID string) error
 	EnsureUsable(ctx context.Context, orbID, feature string, wake bool, wait time.Duration) error
 	Do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error)
-	// CreateComputer 新建助手的电脑（provider / orbType 空 = 默认解析）。
-	CreateComputer(ctx context.Context, provider, orbType string) (apigen.Orb, error)
-	// Computer 返回未删除的助手的电脑；没有时 ok = false。Features 只在有已 hello 的 link 时非 nil。
-	Computer(ctx context.Context) (orb apigen.Orb, ok bool, err error)
+	// CreateComputer 新建助手的电脑（provider / orbType 空 = 默认解析）：botID 为空建共享的那台，否则建该 Bot 的独立电脑（M44）。
+	CreateComputer(ctx context.Context, botID, provider, orbType string) (apigen.Orb, error)
+	// Computer 返回未删除的助手的电脑：botID 为空取共享的那台，否则取该 Bot 的独立电脑（M44）；没有时 ok = false。
+	// 删除中的也可能返回，调用方按 State 判断。Features 只在有已 hello 的 link 时非 nil。
+	Computer(ctx context.Context, botID string) (orb apigen.Orb, ok bool, err error)
 	// TouchAgent 记一次 agent 活动（推迟空闲冻结）。
 	TouchAgent(ctx context.Context, orbID string)
 	// ComputerCall 经 orb 当前的 link 发一次 computer.* ctl 请求；没有 link 时返回 orbs.ErrOrbNotReady。
@@ -58,18 +59,18 @@ type OrbMachines struct {
 	Q *db.Queries
 }
 
-// CreateComputer 新建助手的电脑。
-func (m OrbMachines) CreateComputer(ctx context.Context, provider, orbType string) (apigen.Orb, error) {
-	o, err := m.Create(ctx, orbs.CreateParams{Provider: provider, Type: orbType, Computer: true})
+// CreateComputer 新建助手的电脑（botID 为空 = 共享的那台）。
+func (m OrbMachines) CreateComputer(ctx context.Context, botID, provider, orbType string) (apigen.Orb, error) {
+	o, err := m.CreateComputerForBot(ctx, botID, orbs.CreateParams{Provider: provider, Type: orbType})
 	if err != nil {
 		return apigen.Orb{}, err
 	}
 	return orbs.View(ctx, m.Q, o)
 }
 
-// Computer 返回未删除的助手的电脑；活动 link 的特性覆盖库里的值。
-func (m OrbMachines) Computer(ctx context.Context) (apigen.Orb, bool, error) {
-	o, err := m.Q.GetComputerOrb(ctx)
+// Computer 返回未删除的助手的电脑（botID 为空 = 共享的那台）；活动 link 的特性覆盖库里的值。
+func (m OrbMachines) Computer(ctx context.Context, botID string) (apigen.Orb, bool, error) {
+	o, err := m.ComputerOf(ctx, botID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return apigen.Orb{}, false, nil
 	}
