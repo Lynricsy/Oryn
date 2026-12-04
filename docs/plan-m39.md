@@ -429,3 +429,22 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 归档的列表管理页、手动下载归档。
 - runner、box、助手的电脑、协调 orb、沙箱、池 / 预构建 orb 的回收或转移。
 - 恢复时重跑 setup（D2 建议不做）。
+
+## 实施记录
+
+### S1 orbd 导出 / 导入 / 比对
+
+- 新文件 `internal/orbdrt/wsarchive.go`：本机路由 `GET /workspace/export`、`PUT /workspace/import`、`GET /workspace/inspect`；特性位 `workspace-archive` 进普通 orb 与沙箱的列表（`runtime.go`）；`localapi.go` 挂接路由，沙箱放行 `/workspace/import`、`/workspace/inspect`（导出仍 404），runner 对 `/workspace/` 一律 404。openapi 新增 `WorkspaceArchiveMode`、`WorkspaceArchiveRoot`、`WorkspaceRef`、`WorkspaceTreeEntry(Type)`、`WorkspaceInspect`、`WorkspaceArchiveManifest`、`WorkspaceImportResult`（`make gen`）。
+- 新包 `internal/wsinspect`（只依赖 apigen，orbd 与控制面共用）：`Diff(want, got) Mismatch` 按 `mode, root, head, refs, indexTree, status, shallow, threads.<id>, backup, tree` 的顺序给出第一处不一致，`tree` 不一致且两边都带逐项清单时附首个差异路径（`FirstEntryDiff`）；`Mismatch.String()` 为 `field` 或 `field:path`，S5 的错误文本写 `inspect_mismatch:` + 它。不在 Target 列出的文件里，但不与其它步骤冲突。
+- `internal/orbdrt/wsarchive_test.go`：`partial_staged`（另含 `.oryn/setup`、未跟踪的可执行文件与符号链接）、`branches_stash`（另含未跟踪的嵌套仓库）、`shallow`、`plain` 四个往返用例，字节级负例（同状态不同内容的 `M` 文件、同长度的未跟踪文件、符号链接改指、去掉可执行位），tar 负例（`../x`、绝对路径、经过符号链接写入、布局之外、硬链接、缺 manifest、线程不符、git 归档缺 `.git`），缺失会话目录、runner 404、沙箱路由、409 单飞、截断的导入不动目标。
+- **与计划的出入**（S3 / S5 照此使用）：
+  - **manifest 走 HTTP trailer，不是响应头**：清单与打包同一遍计算，响应头发出时还没有结果。`Trailer: X-Oryn-Archive-Manifest` 在读完响应体后可得（`resp.Trailer`），是 base64 的 manifest JSON，**不含 `treeEntries`**（50 万条目时逐项清单约百 MB，不适合放头部）；完整的一份是 tar 最后一个条目 `manifest.json`。S3 若要存逐项清单（用于报出首个差异路径），在写盘时把流同时喂给 `tar.Reader` 取最后一个条目即可。
+  - **`WorkspaceInspect` 的形状**：`plainTree` 并入 `tree`，另加 `mode`、`root` 两个字段一起比较（plain 模式下 `head / refs / indexTree / status / shallow` 为空）；`refs` 是 `{name, oid}` 数组；`treeEntries` 只在导出 manifest 与 `inspect?entries=1` 里给出。清单项为 `(path, type, mode, size, sha256 | target)`，符号链接的 `mode` 记 0、`size` 记目标长度；摘要格式写在 openapi 的描述里。`threads[id]`、`backup` 用同一摘要（含符号链接，目录不计）；`~/orb-backup` 不存在时 `backup` 为空串，plain 模式下 `~/workspace` 不存在时 `tree` 为空清单的摘要。
+  - **git 环境**：全部 git 命令 `GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、`-c core.excludesFile=/dev/null -c core.attributesFile=/dev/null`、`GIT_OPTIONAL_LOCKS=0`：两端家目录配置不同（验收沙箱没有 `~/.gitconfig`），比对只能取决于仓库自己。代价：被用户全局忽略规则排除的文件也会导出；依赖全局配置的过滤器（典型是 git-lfs 的 `filter.lfs.*`）在恢复端因 stat 缓存失效而按原始内容比较，`status` 会不同 → 验收失败、不回收（失败在安全一侧，记入风险）。
+  - **`indexTree` 不写源仓库**：`write-tree --missing-ok` 在索引副本上运行，同时 `GIT_OBJECT_DIRECTORY` 指向临时目录、源对象库作 `GIT_ALTERNATE_OBJECT_DIRECTORIES`，否则部分暂存时会往 `.git/objects` 写新树对象。测试断言导出与比对前后源 `.git` 的全部条目（路径、大小、mtime、模式）不变。
+  - **`.git/index` 在字节级清单里**：`git diff`（不论可选锁）与带锁的 `git status` 都会刷新索引的 stat 缓存。验收沙箱里导入与比对之间除 orbd 外不能有别的 git 命令；测试里用 `git diff` 比较两端后把索引字节放回去。
+  - **导入先全部收进暂存目录**（`~/.oryn/tmp/wsimport-*`，经 `os.Root`），流完整、manifest 校验通过后才动目标：清理（git：目标工作区根上 `ls-files --cached --others --exclude-standard` 列出的文件、全部 `.git`（含嵌套仓库）与因此变空的目录，被忽略的文件保留；plain：`~/workspace` 下全部）→ 把 `repo/` 合并进去（目标里没有的目录整棵改名；挡路的文件或符号链接先删，写入不跟随目标里的符号链接）→ 会话目录与 `~/orb-backup` 整体替换（归档里没有备份目录时删掉目标的）→ 最后设目录权限。截断的流回 400，目标不变。落盘中途出错（盘满等）会留下半导入的目标，由调用方删除或重试，重试会重新清理。
+  - **符号链接**：目标原样还原（含绝对路径与指向根外的，归档须与源端逐字节一致）；「穿越的符号链接」按「条目经过包里先放进来的符号链接或文件写入」处理 → 400。此外重复条目、布局之外的条目、硬链接与其它类型一律 400（`/fs/tar` 是跳过并计数）。
+  - **错误码**：会话目录不存在 → 400 `session_missing`（导出与比对都是）；导出与导入共用一把锁，另一个在途 → 409 `busy`（比对不加锁）；导出条目超过 50 万 → 发流之前 413 `transfer_too_large`；导入不设字节上限（D3），只限 50 万条目与 manifest ≤ 256 MiB。读不了的文件报错而不是跳过（跳过的文件既不在归档里也不在清单里，比对发现不了）；套接字、管道等特殊文件跳过。
+  - 文件清单递归：`ls-files` 列出的是含 `.git` 的目录（检出的子模块、未跟踪的嵌套仓库）时，带上它的 `.git`（目录整棵或 gitdir 文件）并在其中递归同一命令；未检出的子模块目录跳过。会话目录是符号链接时导出它指向的目录，导入后是普通目录。
+- 留给后续步骤：控制面的特性常量（同 `orbs.FeatureSwapProbe`）由 S3 在 `internal/orbs` 加 `workspace-archive`；`setupInputsChanged` 比较的是导入前后工作区根的 `setupinputs.Files` 摘要（`setupInputsDigest`）。

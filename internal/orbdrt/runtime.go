@@ -325,6 +325,8 @@ type Runtime struct {
 	copies treeCopier
 	// swapProbeMu 让 swap.probe 同一时刻只有一个在跑（见 swapprobe.go）。
 	swapProbeMu sync.Mutex
+	// wsArchiveMu 让工作区导出与导入同一时刻只有一个在跑（见 wsarchive.go），另一个回 409 busy。
+	wsArchiveMu sync.Mutex
 	// tailScans 是全部线程 tailer 的全量核对并发预算（见 tailer.go），满时排队。
 	tailScans chan struct{}
 	// design 是设计画布工作副本的内存状态（M29，design.go）；零值可用。
@@ -993,7 +995,8 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// terminal（终端面板）与 metrics（metrics.sample）是 M11b 才有名字的既有能力，orb 一直具备。
 	// memory（M16）：agent.start 接受 memory 参数。computer（M19）：认识 computer.*（工具执行器）。
 	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe"}
+	// workspace-archive（M39）：本机 API 的 /workspace/export、/workspace/import、/workspace/inspect（wsarchive.go）。
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}
@@ -1014,7 +1017,8 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	}
 	if r.cfg.Sandbox {
 		// M30：精简模式只有本机 API 的 /fs/* 与 /sandbox/*、指标，监督着 dockerd 时另有 docker。
-		features = []string{"fs", "fs-tar", "metrics", "sandbox"}
+		// M39：删盘前验收在沙箱里恢复与比对，另有 /workspace/import 与 /workspace/inspect。
+		features = []string{"fs", "fs-tar", "metrics", "sandbox", "workspace-archive"}
 		if r.dockerd != nil {
 			features = append(features, "docker")
 		}

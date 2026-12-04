@@ -4637,6 +4637,60 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WorkspaceArchiveMode.
+const (
+	WorkspaceArchiveGit   WorkspaceArchiveMode = "git"
+	WorkspaceArchivePlain WorkspaceArchiveMode = "plain"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceArchiveMode enum.
+func (e WorkspaceArchiveMode) Valid() bool {
+	switch e {
+	case WorkspaceArchiveGit:
+		return true
+	case WorkspaceArchivePlain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkspaceArchiveRoot.
+const (
+	WorkspaceRootRepo      WorkspaceArchiveRoot = "workspace/repo"
+	WorkspaceRootWorkspace WorkspaceArchiveRoot = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceArchiveRoot enum.
+func (e WorkspaceArchiveRoot) Valid() bool {
+	switch e {
+	case WorkspaceRootRepo:
+		return true
+	case WorkspaceRootWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkspaceTreeEntryType.
+const (
+	WorkspaceTreeFile    WorkspaceTreeEntryType = "file"
+	WorkspaceTreeSymlink WorkspaceTreeEntryType = "symlink"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceTreeEntryType enum.
+func (e WorkspaceTreeEntryType) Valid() bool {
+	switch e {
+	case WorkspaceTreeFile:
+		return true
+	case WorkspaceTreeSymlink:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsClientArtifactUnwatchType.
 const (
 	WsClientArtifactUnwatchTypeArtifactUnwatch WsClientArtifactUnwatchType = "artifact.unwatch"
@@ -15268,6 +15322,113 @@ type WebhookChannelConfig struct {
 	Secret *string `json:"secret,omitempty"`
 	URL    string  `json:"url"`
 }
+
+// WorkspaceArchiveManifest M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
+// 同一份（去掉 `treeEntries`）以 base64 JSON 放在 HTTP trailer `X-Oryn-Archive-Manifest`。
+// `inspect` 与打包同一遍计算，描述的正是归档内容。
+type WorkspaceArchiveManifest struct {
+	// Inspect M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
+	// git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
+	// `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
+	// 清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
+	Inspect WorkspaceInspect `json:"inspect"`
+
+	// Mode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
+	Mode WorkspaceArchiveMode `json:"mode"`
+
+	// Root 工作区根（相对 `$HOME`）
+	Root    WorkspaceArchiveRoot `json:"root"`
+	Threads []ThreadID           `json:"threads"`
+
+	// Version 格式版本，当前为 1
+	Version int `json:"version"`
+}
+
+// WorkspaceArchiveMode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
+type WorkspaceArchiveMode string
+
+// WorkspaceArchiveRoot 工作区根（相对 `$HOME`）
+type WorkspaceArchiveRoot string
+
+// WorkspaceImportResult M39：orbd `PUT /workspace/import` 的结果
+type WorkspaceImportResult struct {
+	// Bytes 写入的普通文件字节数
+	Bytes int64 `json:"bytes"`
+
+	// Files 写入的普通文件数
+	Files int `json:"files"`
+
+	// SetupInputsChanged 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice）
+	SetupInputsChanged bool `json:"setupInputsChanged"`
+}
+
+// WorkspaceInspect M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
+// git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
+// `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
+// 清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
+type WorkspaceInspect struct {
+	// Backup `~/orb-backup/` 的清单摘要；目录不存在为空串
+	Backup string `json:"backup"`
+
+	// Head `symbolic-ref -q HEAD` 有值记 `ref:<名>`，否则 `sha:<rev-parse HEAD>`；`plain` 为空串
+	Head string `json:"head"`
+
+	// IndexTree 暂存区树：在索引副本上 `write-tree --missing-ok`（新对象写进临时对象目录，源仓库不变）；`plain` 为空串
+	IndexTree string `json:"indexTree"`
+
+	// Mode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
+	Mode WorkspaceArchiveMode `json:"mode"`
+
+	// Refs `for-each-ref` 的全部引用（含 `refs/stash`、tag、远端跟踪分支），按引用名排序；`plain` 为空
+	Refs []WorkspaceRef `json:"refs"`
+
+	// Root 工作区根（相对 `$HOME`）
+	Root WorkspaceArchiveRoot `json:"root"`
+
+	// Shallow `.git/shallow` 内容的 sha256；不存在或 `plain` 为空串
+	Shallow string `json:"shallow"`
+
+	// Status `status --porcelain=v2 -z --branch --untracked-files=all` 输出的 sha256；`plain` 为空串
+	Status string `json:"status"`
+
+	// Threads 线程 id → 会话目录（`~/.oryn/threads/<id>`，含子 agent 产物子目录）的清单摘要
+	Threads map[string]string `json:"threads"`
+
+	// Tree 工作区根的清单摘要。`git`：`.git/` 下全部文件与 `ls-files --cached --others --exclude-standard` 列出且存在的文件
+	// （检出的子模块与嵌套仓库递归同一规则，含它们的 `.git`）；`plain`：`~/workspace` 下全部普通文件与符号链接。目录不计。
+	Tree string `json:"tree"`
+
+	// TreeEntries `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径
+	TreeEntries []WorkspaceTreeEntry `json:"treeEntries,omitempty"`
+}
+
+// WorkspaceRef `git for-each-ref --format='%(refname) %(objectname)'` 的一行
+type WorkspaceRef struct {
+	Name string `json:"name"`
+	Oid  string `json:"oid"`
+}
+
+// WorkspaceTreeEntry 字节级清单的一项（M39 已定决策 6 补充）；目录不计
+type WorkspaceTreeEntry struct {
+	// Mode 权限位（`file` 为 `0..0777`，`symlink` 恒为 0）
+	Mode int `json:"mode"`
+
+	// Path 相对工作区根的路径（`/` 分隔）
+	Path string `json:"path"`
+
+	// Sha256 `file` 内容的 sha256（hex）
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// Size `file` 的字节数；`symlink` 为链接目标的字节数
+	Size int64 `json:"size"`
+
+	// Target `symlink` 的链接目标（原样）
+	Target *string                `json:"target,omitempty"`
+	Type   WorkspaceTreeEntryType `json:"type"`
+}
+
+// WorkspaceTreeEntryType defines model for WorkspaceTreeEntryType.
+type WorkspaceTreeEntryType string
 
 // WsClientArtifactUnwatch defines model for WsClientArtifactUnwatch.
 type WsClientArtifactUnwatch struct {
