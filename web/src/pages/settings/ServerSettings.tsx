@@ -1,8 +1,8 @@
 /**
- * 设置 → 控制面：控制面的运维参数（空闲回收、数据保留、磁盘上限），改动压在 orynd.yaml 之上，重启后仍在。
+ * 设置 → 控制面：控制面的运维参数（空闲回收、数据保留、磁盘上限、工作区回收），改动压在 orynd.yaml 之上，重启后仍在。
  * - 显示的都是生效值；数字框失焦或回车提交，每次只发改动的那一个字段。值没变、输入不合法都不发请求。
  * - 在这里改过的键：说明后追加配置文件里的原值，行尾多一个「恢复」（发 null，回落 orynd.yaml）。
- * - 保留期变短（0 = 永久，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录。
+ * - 保留期变短（0 = 永久 / 跟随线程，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录或备份。
  * - 同一时间只发一个请求，进行中禁用全部控件；服务端拒绝时错误显示在该分组下，输入框还原成生效值。
  */
 import { useQueryClient } from "@tanstack/react-query";
@@ -27,7 +27,7 @@ import {
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 
-type GroupId = "idle" | "retention" | "disk";
+type GroupId = "idle" | "retention" | "disk" | "workspace";
 type Unit = "minutes" | "hours" | "days" | "gb";
 
 /** 每个单位对应的原始值：时长是毫秒，容量本身就是 GB。 */
@@ -49,7 +49,11 @@ type NumberName =
 	| "minFreeGb"
 	| "maxLfsCacheGb"
 	| "maxTotalGb"
-	| "maxSnapshotGb";
+	| "maxSnapshotGb"
+	| "reclaimAfterMs"
+	| "reclaimNoticeMs"
+	| "archiveRetentionMs"
+	| "archiveMaxTotalGb";
 
 interface NumberSpec {
 	/** JSON 字段名，也是文案键 */
@@ -60,6 +64,10 @@ interface NumberSpec {
 	icon: IconName;
 	get: (s: OpsSettings) => number;
 	patch: (v: number | null) => OpsSettingsPatch;
+	/** 设了就是保留期：变短前二次确认，值是确认框正文的文案键 */
+	shortenBody?:
+		| "serverSettings.shortenBody"
+		| "serverSettings.shortenArchiveBody";
 }
 
 const IDLE: readonly NumberSpec[] = [
@@ -97,6 +105,7 @@ const RETENTION: readonly NumberSpec[] = [
 		icon: "chart",
 		get: (s) => s.statsRetention.samplesMs,
 		patch: (v) => ({ statsRetention: { samplesMs: v } }),
+		shortenBody: "serverSettings.shortenBody",
 	},
 	{
 		name: "eventsMs",
@@ -105,6 +114,7 @@ const RETENTION: readonly NumberSpec[] = [
 		icon: "history",
 		get: (s) => s.statsRetention.eventsMs,
 		patch: (v) => ({ statsRetention: { eventsMs: v } }),
+		shortenBody: "serverSettings.shortenBody",
 	},
 	{
 		name: "usageMs",
@@ -113,6 +123,7 @@ const RETENTION: readonly NumberSpec[] = [
 		icon: "coin",
 		get: (s) => s.statsRetention.usageMs,
 		patch: (v) => ({ statsRetention: { usageMs: v } }),
+		shortenBody: "serverSettings.shortenBody",
 	},
 ];
 
@@ -156,6 +167,43 @@ const DISK: readonly NumberSpec[] = [
 		icon: "snapshot",
 		get: (s) => s.snapshots.maxSnapshotGb,
 		patch: (v) => ({ snapshots: { maxSnapshotGb: v } }),
+	},
+];
+
+/** 工作区回收（M39）：四项取 0 都表示不做对应的回收或限制。 */
+const WORKSPACE: readonly NumberSpec[] = [
+	{
+		name: "reclaimAfterMs",
+		key: "workspace.reclaim_after",
+		unit: "days",
+		icon: "hourglass",
+		get: (s) => s.workspace.reclaimAfterMs,
+		patch: (v) => ({ workspace: { reclaimAfterMs: v } }),
+	},
+	{
+		name: "reclaimNoticeMs",
+		key: "workspace.reclaim_notice",
+		unit: "hours",
+		icon: "bell",
+		get: (s) => s.workspace.reclaimNoticeMs,
+		patch: (v) => ({ workspace: { reclaimNoticeMs: v } }),
+	},
+	{
+		name: "archiveRetentionMs",
+		key: "workspace.archive_retention",
+		unit: "days",
+		icon: "archive",
+		get: (s) => s.workspace.archiveRetentionMs,
+		patch: (v) => ({ workspace: { archiveRetentionMs: v } }),
+		shortenBody: "serverSettings.shortenArchiveBody",
+	},
+	{
+		name: "archiveMaxTotalGb",
+		key: "workspace.archive_max_total_gb",
+		unit: "gb",
+		icon: "package",
+		get: (s) => s.workspace.archiveMaxTotalGb,
+		patch: (v) => ({ workspace: { archiveMaxTotalGb: v } }),
 	},
 ];
 
@@ -315,7 +363,7 @@ export default function ServerSettings(): ReactNode {
 	const submit =
 		(group: GroupId) =>
 		async (spec: NumberSpec, v: number | null): Promise<boolean> => {
-			if (spec.unit === "days") {
+			if (spec.shortenBody) {
 				const next = v ?? spec.get(state.yaml);
 				if (
 					shorter(next, spec.get(state.effective)) &&
@@ -323,7 +371,7 @@ export default function ServerSettings(): ReactNode {
 						title: t("serverSettings.shortenTitle", {
 							name: t(`serverSettings.fields.${spec.name}.title`),
 						}),
-						body: t("serverSettings.shortenBody"),
+						body: t(spec.shortenBody),
 						action: t("serverSettings.shorten"),
 						danger: true,
 					}))
@@ -413,6 +461,10 @@ export default function ServerSettings(): ReactNode {
 			<Group title={t("serverSettings.groups.disk")}>
 				<GroupList>{rows("disk", DISK)}</GroupList>
 				{groupError("disk")}
+			</Group>
+			<Group title={t("serverSettings.groups.workspace")}>
+				<GroupList>{rows("workspace", WORKSPACE)}</GroupList>
+				{groupError("workspace")}
 			</Group>
 		</>
 	);

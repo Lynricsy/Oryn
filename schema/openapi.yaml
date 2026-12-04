@@ -16332,7 +16332,7 @@ components:
     OpsSettings:
       type: object
       description: 控制面运维参数（原始配置值，不做缺省换算）
-      required: [idle, statsRetention, repos, snapshots]
+      required: [idle, statsRetention, repos, snapshots, workspace]
       properties:
         idle:
           type: object
@@ -16356,6 +16356,15 @@ components:
           properties:
             maxTotalGb: { type: integer, minimum: 1, description: 快照总量上限 }
             maxSnapshotGb: { type: integer, minimum: 0, description: '单个快照上限；0 = min(10, maxTotalGb)' }
+        workspace:
+          type: object
+          description: 工作区回收与备份归档（M39）
+          required: [reclaimAfterMs, reclaimNoticeMs, archiveRetentionMs, archiveMaxTotalGb]
+          properties:
+            reclaimAfterMs: { type: integer, format: int64, minimum: 0, description: 'orb 无活动多久后保存工作区并释放；0 = 永不回收' }
+            reclaimNoticeMs: { type: integer, format: int64, minimum: 0, description: '到期前多久在线程里提示；0 = 不提示；reclaimAfterMs 非 0 时须小于它' }
+            archiveRetentionMs: { type: integer, format: int64, minimum: 0, description: '释放后备份保留多久；0 = 跟随线程（引用它的线程全部删除后才删）' }
+            archiveMaxTotalGb: { type: integer, minimum: 0, description: '备份总量上限；0 = 不限；达到上限时不回收、保留原 orb' }
     OpsSettingsPatch:
       type: object
       description: 与 OpsSettings 同形；字段全部可选，null = 删除覆盖
@@ -16384,6 +16393,13 @@ components:
           properties:
             maxTotalGb: { type: integer, nullable: true }
             maxSnapshotGb: { type: integer, nullable: true }
+        workspace:
+          type: object
+          properties:
+            reclaimAfterMs: { type: integer, format: int64, nullable: true }
+            reclaimNoticeMs: { type: integer, format: int64, nullable: true }
+            archiveRetentionMs: { type: integer, format: int64, nullable: true }
+            archiveMaxTotalGb: { type: integer, nullable: true }
     OpsSettingsState:
       type: object
       required: [effective, yaml, overridden, updatedAt]

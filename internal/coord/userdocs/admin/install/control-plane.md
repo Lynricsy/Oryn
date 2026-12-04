@@ -61,7 +61,7 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 
 ## 在界面里覆盖运维参数
 
-「设置 → 控制面」可以覆盖下面 12 个键。覆盖优先于 `orynd.yaml`，存在 `oryn.db` 里，改完不用重启。在那里点「恢复」删除覆盖后，回落到 `orynd.yaml` 里的值。
+「设置 → 控制面」可以覆盖下面 16 个键。覆盖优先于 `orynd.yaml`，存在 `oryn.db` 里，改完不用重启。在那里点「恢复」删除覆盖后，回落到 `orynd.yaml` 里的值。
 
 | 分组 | 键 |
 |---|---|
@@ -69,6 +69,7 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | 统计保留期 | `stats.retention.samples`、`stats.retention.events`、`stats.retention.usage` |
 | 仓库镜像 | `repos.max_mirror_gb`、`repos.min_free_gb`、`repos.max_lfs_cache_gb` |
 | 快照 | `snapshots.max_total_gb`、`snapshots.max_snapshot_gb` |
+| 工作区回收 | `workspace.reclaim_after`、`workspace.reclaim_notice`、`workspace.archive_retention`、`workspace.archive_max_total_gb` |
 
 其余键只能写在 `orynd.yaml` 里。
 
@@ -76,9 +77,10 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 
 | 项 | 值 |
 |---|---|
-| 可在「控制面」设置页覆盖的键 | 12 个 |
+| 可在「控制面」设置页覆盖的键 | 16 个 |
 | 界面覆盖的取值上限 | 时长 100 年；容量 1,000,000 GB |
 | `repos.*` 三个数值 | 不能为负；`0` 按缺省值处理 |
+| `workspace.*` 四个值 | 不能为负；`0` = 不做对应的回收或限制 |
 
 ## 相关
 

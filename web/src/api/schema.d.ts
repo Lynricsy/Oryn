@@ -12355,6 +12355,26 @@ export interface components {
                 /** @description 单个快照上限；0 = min(10, maxTotalGb) */
                 maxSnapshotGb: number;
             };
+            /** @description 工作区回收与备份归档（M39） */
+            workspace: {
+                /**
+                 * Format: int64
+                 * @description orb 无活动多久后保存工作区并释放；0 = 永不回收
+                 */
+                reclaimAfterMs: number;
+                /**
+                 * Format: int64
+                 * @description 到期前多久在线程里提示；0 = 不提示；reclaimAfterMs 非 0 时须小于它
+                 */
+                reclaimNoticeMs: number;
+                /**
+                 * Format: int64
+                 * @description 释放后备份保留多久；0 = 跟随线程（引用它的线程全部删除后才删）
+                 */
+                archiveRetentionMs: number;
+                /** @description 备份总量上限；0 = 不限；达到上限时不回收、保留原 orb */
+                archiveMaxTotalGb: number;
+            };
         };
         /** @description 与 OpsSettings 同形；字段全部可选，null = 删除覆盖 */
         OpsSettingsPatch: {
@@ -12383,6 +12403,15 @@ export interface components {
             snapshots?: {
                 maxTotalGb?: number | null;
                 maxSnapshotGb?: number | null;
+            };
+            workspace?: {
+                /** Format: int64 */
+                reclaimAfterMs?: number | null;
+                /** Format: int64 */
+                reclaimNoticeMs?: number | null;
+                /** Format: int64 */
+                archiveRetentionMs?: number | null;
+                archiveMaxTotalGb?: number | null;
             };
         };
         OpsSettingsState: {

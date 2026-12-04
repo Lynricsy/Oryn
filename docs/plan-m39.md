@@ -454,3 +454,13 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 计划之外补的隔离：验收沙箱对 owner orb 里的 agent 不可见（`list` 过滤，`own` 一律回 `sandbox_not_found`，碰不到 exec / cp / extend / destroy）；没有归属线程时不调用 `Changed`。
 - 回收器（`reconcileOne`）对 `restore_check`：不看线程归档 / 删除；**也不按空闲回收**（导入大归档期间没有 exec / cp 记活动）；硬寿命、TTL、owner orb 离场（事件与对账两条路径）、创建超时与失联照旧。
 - 验收：`go test ./internal/store/... ./internal/sandboxes/ -count=1` 通过（`TestWorkspaceArchivesMigration` 做带数据的 up / down / up 往返；`TestProbeCreate`、`TestProbeQuota`、`TestProbeReap`、`TestProbeNotReady`）；`make check-gen` 干净；`go vet ./...` 通过。
+
+### S4 配置与运维参数
+
+- `internal/config` 新增 `Workspace` 段（`orynd.yaml` 的 `workspace:`），默认 `reclaim_after = 168h`、`reclaim_notice = 72h`、`archive_retention = 0`、`archive_max_total_gb = 200`；`Workspace.validate` 进 `opsErrors`（所以 `Validate` 与 `ValidateOps` 都校验）：四项不能为负，`reclaim_after > 0` 时 `reclaim_notice` 须严格小于它。另加 `Workspace.ArchiveMaxTotalBytes()`（0 = 不限），与 `Snapshots.MaxTotalBytes` 对称。
+- `opsconf.Fields` / `ref` 加四键：`workspace.reclaim_after`（`reclaimAfterMs`）、`workspace.reclaim_notice`（`reclaimNoticeMs`）、`workspace.archive_retention`（`archiveRetentionMs`）为 `KindDurationMs`，`workspace.archive_max_total_gb`（`archiveMaxTotalGb`）为 `KindGB`。可覆盖键由 12 个变为 16 个。
+- openapi：`OpsSettings.workspace`（必填，四字段 `minimum: 0`，0 的含义写在描述里）与 `OpsSettingsPatch.workspace`（可空）；`internal/api/ops_settings.go` 的 `opsSettings` 填这四项。没有新接口，`apipolicy_test.go` 的计数不变。
+- 服务器设置页（`ServerSettings.tsx`）加「工作区回收」分组：释放时长（天）、到期前提示（小时）、工作区备份保留期（天）、备份总量上限（GB），说明里写明各自 0 的含义。出入：保留期变短的二次确认原先按单位（`days`）判定，改为 `NumberSpec.shortenBody`（文案键）显式标记；备份保留期也走确认（0 = 跟随线程按无穷大比较，从 0 改成定期视为变短），文案说明超期备份会被删、线程不能再恢复工作区；释放时长不确认（回收可恢复）。
+- mock 同步四个键并做 `reclaim_notice < reclaim_after` 的叠加校验；中英文案；用户文档 `reference/config/orynd-yaml.md` 加 `workspace` 一节，`admin/install/control-plane.md` 与 `docs/deploy.md` 的可覆盖键表 / 键数同步。
+- 本步只有配置链路，回收、提示条、保留期到期都在 S5 落地。S5 取值：`opsconf.Conf.Current().Workspace`（无锁）；热更新用 `Conf.Subscribe(func(config.Orynd))`（`Apply` 成功后持锁同步回调，回调里不得再 `Apply`），像 `orbs.Service.SetOps` 那样存进 atomic，下一轮对账读取。
+- 验收：`go test ./internal/config/ ./internal/opsconf/ ./internal/api/ ./internal/coord/ -count=1`（`TestWorkspaceConfig`、`TestValidateOps`、`TestWorkspaceOverrides`、`TestParsePatch`、`TestOpsSettings`）、`go vet ./...`、`make lint-spec`、`make check-gen`、`web` 下 `bun run check` 与 `bun run test`（`ServerSettings.test.tsx` 新增四项读写与 0 值说明、备份保留期确认、提示不短于释放时长被拒）通过。

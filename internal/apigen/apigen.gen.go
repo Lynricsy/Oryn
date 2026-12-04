@@ -10641,6 +10641,21 @@ type OpsSettings struct {
 
 	// StatsRetention 保留期（毫秒）；0 = 永久
 	StatsRetention StatsRetention `json:"statsRetention"`
+
+	// Workspace 工作区回收与备份归档（M39）
+	Workspace struct {
+		// ArchiveMaxTotalGb 备份总量上限；0 = 不限；达到上限时不回收、保留原 orb
+		ArchiveMaxTotalGb int `json:"archiveMaxTotalGb"`
+
+		// ArchiveRetentionMs 释放后备份保留多久；0 = 跟随线程（引用它的线程全部删除后才删）
+		ArchiveRetentionMs int64 `json:"archiveRetentionMs"`
+
+		// ReclaimAfterMs orb 无活动多久后保存工作区并释放；0 = 永不回收
+		ReclaimAfterMs int64 `json:"reclaimAfterMs"`
+
+		// ReclaimNoticeMs 到期前多久在线程里提示；0 = 不提示；reclaimAfterMs 非 0 时须小于它
+		ReclaimNoticeMs int64 `json:"reclaimNoticeMs"`
+	} `json:"workspace"`
 }
 
 // OpsSettingsPatch 与 OpsSettings 同形；字段全部可选，null = 删除覆盖
@@ -10665,6 +10680,12 @@ type OpsSettingsPatch struct {
 		SamplesMs *int64 `json:"samplesMs,omitempty"`
 		UsageMs   *int64 `json:"usageMs,omitempty"`
 	} `json:"statsRetention,omitempty"`
+	Workspace *struct {
+		ArchiveMaxTotalGb  *int   `json:"archiveMaxTotalGb,omitempty"`
+		ArchiveRetentionMs *int64 `json:"archiveRetentionMs,omitempty"`
+		ReclaimAfterMs     *int64 `json:"reclaimAfterMs,omitempty"`
+		ReclaimNoticeMs    *int64 `json:"reclaimNoticeMs,omitempty"`
+	} `json:"workspace,omitempty"`
 }
 
 // OpsSettingsState defines model for OpsSettingsState.

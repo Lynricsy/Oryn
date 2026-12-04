@@ -450,6 +450,12 @@ const OPS_YAML: Schemas["OpsSettings"] = {
 	},
 	repos: { maxMirrorGb: 0, minFreeGb: 0, maxLfsCacheGb: 0 },
 	snapshots: { maxTotalGb: 40, maxSnapshotGb: 0 },
+	workspace: {
+		reclaimAfterMs: 168 * OPS_HOUR,
+		reclaimNoticeMs: 72 * OPS_HOUR,
+		archiveRetentionMs: 0,
+		archiveMaxTotalGb: 200,
+	},
 };
 
 /** 可覆盖的字段：JSON 路径（分组.字段）→ YAML 点路径（`overridden` 的元素），同 internal/opsconf 的键表。 */
@@ -466,6 +472,10 @@ const OPS_KEYS: Readonly<Record<string, string>> = {
 	"repos.maxLfsCacheGb": "repos.max_lfs_cache_gb",
 	"snapshots.maxTotalGb": "snapshots.max_total_gb",
 	"snapshots.maxSnapshotGb": "snapshots.max_snapshot_gb",
+	"workspace.reclaimAfterMs": "workspace.reclaim_after",
+	"workspace.reclaimNoticeMs": "workspace.reclaim_notice",
+	"workspace.archiveRetentionMs": "workspace.archive_retention",
+	"workspace.archiveMaxTotalGb": "workspace.archive_max_total_gb",
 };
 
 /** 托管仓库的克隆地址（同 orbs.HostedCloneURL；mock 的 public_url 是 https://oryn.example.com）。 */
@@ -2172,6 +2182,23 @@ export class MockServer {
 						changes.push([path, v as number | boolean | null]);
 					}
 				}
+				// 叠上后 reclaim_notice 须小于非 0 的 reclaim_after（同 config.Workspace.validate）
+				const ws = (name: "reclaimAfterMs" | "reclaimNoticeMs"): number => {
+					const path = `workspace.${name}`;
+					const c = changes.find(([k]) => k === path);
+					const v = c ? c[1] : this.opsOverrides.get(path)?.value;
+					return typeof v === "number" ? v : OPS_YAML.workspace[name];
+				};
+				const reclaim = ws("reclaimAfterMs");
+				if (reclaim > 0 && ws("reclaimNoticeMs") >= reclaim)
+					return json(
+						{
+							code: "invalid_request",
+							message:
+								"workspace.reclaim_notice 必须小于 workspace.reclaim_after",
+						},
+						400,
+					);
 				const at = Date.now();
 				for (const [path, v] of changes) {
 					if (v === null) this.opsOverrides.delete(path);

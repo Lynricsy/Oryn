@@ -75,4 +75,20 @@ func TestOpsSettings(t *testing.T) {
 	assert.Equal(t, int64(300000), got.Effective.Idle.AgentIdleMs)
 	assert.Equal(t, []string{}, got.Overridden)
 	assert.Nil(t, got.UpdatedAt)
+
+	// M39：workspace 段，0 合法；reclaimNoticeMs 不小于非 0 的 reclaimAfterMs 被拒
+	assert.Equal(t, int64(168*3600_000), got.Effective.Workspace.ReclaimAfterMs)
+	assert.Equal(t, 200, got.Effective.Workspace.ArchiveMaxTotalGb)
+	r = e.do("PATCH", path, h2Cred{cookie: web, csrf: true}, map[string]any{"workspace": map[string]any{"reclaimNoticeMs": 168 * 3600_000}})
+	assert.Equal(t, 400, r.status)
+	assert.Equal(t, "invalid_request", r.code(t))
+	r = e.do("PATCH", path, h2Cred{cookie: web, csrf: true}, map[string]any{"workspace": map[string]any{"reclaimAfterMs": 0, "archiveMaxTotalGb": 0, "archiveRetentionMs": 86400_000}})
+	require.Equal(t, 200, r.status, string(r.body))
+	got = apigen.OpsSettingsState{}
+	r.json(t, &got)
+	assert.Equal(t, int64(0), got.Effective.Workspace.ReclaimAfterMs)
+	assert.Equal(t, int64(72*3600_000), got.Effective.Workspace.ReclaimNoticeMs)
+	assert.Equal(t, int64(86400_000), got.Effective.Workspace.ArchiveRetentionMs)
+	assert.Equal(t, 0, got.Effective.Workspace.ArchiveMaxTotalGb)
+	assert.Equal(t, []string{"workspace.archive_max_total_gb", "workspace.archive_retention", "workspace.reclaim_after"}, got.Overridden)
 }

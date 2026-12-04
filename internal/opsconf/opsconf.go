@@ -54,6 +54,10 @@ var Fields = []Field{
 	{"repos.max_lfs_cache_gb", "repos", "maxLfsCacheGb", KindGB},
 	{"snapshots.max_total_gb", "snapshots", "maxTotalGb", KindGB},
 	{"snapshots.max_snapshot_gb", "snapshots", "maxSnapshotGb", KindGB},
+	{"workspace.reclaim_after", "workspace", "reclaimAfterMs", KindDurationMs},
+	{"workspace.reclaim_notice", "workspace", "reclaimNoticeMs", KindDurationMs},
+	{"workspace.archive_retention", "workspace", "archiveRetentionMs", KindDurationMs},
+	{"workspace.archive_max_total_gb", "workspace", "archiveMaxTotalGb", KindGB},
 }
 
 // 取值上限：时长 100 年，容量 1,000,000 GB。
@@ -391,6 +395,14 @@ func ref(c *config.Orynd, key string) any {
 		return &c.Snapshots.MaxTotalGB
 	case "snapshots.max_snapshot_gb":
 		return &c.Snapshots.MaxSnapshotGB
+	case "workspace.reclaim_after":
+		return &c.Workspace.ReclaimAfter
+	case "workspace.reclaim_notice":
+		return &c.Workspace.ReclaimNotice
+	case "workspace.archive_retention":
+		return &c.Workspace.ArchiveRetention
+	case "workspace.archive_max_total_gb":
+		return &c.Workspace.ArchiveMaxTotalGB
 	}
 	panic("opsconf: 键表之外的键 " + key)
 }
