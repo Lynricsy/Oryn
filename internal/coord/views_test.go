@@ -82,19 +82,19 @@ func TestViewToolsInProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, hasViews(rp), "研究员没有视图")
 
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	mp, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
 	assert.True(t, hasViews(mp), "主线有视图")
 	e.c.mu.Lock()
-	e.c.restrict.want = true
+	e.c.botMainLocked("").restrict.want = true
 	e.c.mu.Unlock()
 	mp, err = e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
 	assert.False(t, hasViews(mp), "受限的一段没有视图")
 	e.c.mu.Lock()
-	e.c.restrict.want = false
+	e.c.botMainLocked("").restrict.want = false
 	e.c.mu.Unlock()
 
 	require.NoError(t, e.st.Q.CreateOwner(e.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))

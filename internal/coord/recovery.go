@@ -37,7 +37,8 @@ func (s *Service) noticeRecovery(ctx context.Context) {
 		}
 		seen[r.ThreadID] = true
 		s.mu.Lock()
-		isMain := r.ThreadID == s.mainID
+		// 每个 Bot 的主线都立即投恢复提示（M44），其它对话等下次进入 working
+		isMain := s.mainOfLocked(r.ThreadID) != nil
 		if !isMain {
 			if s.recoverWait == nil {
 				s.recoverWait = map[string]bool{}

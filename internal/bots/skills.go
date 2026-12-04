@@ -24,8 +24,6 @@ const (
 	MaxSkillContentBytes     = 64 << 10
 	// KeepSkillVersions 是每个技能保留的版本数（含墓碑）。
 	KeepSkillVersions = 20
-	// SkillDirPrefix 是主 Bot 技能在 omp-home 里的目录前缀，与内置技能（oryn、oryn-docs）区分；专职 Bot 见 SkillName。
-	SkillDirPrefix = "skills/bot-"
 )
 
 // 技能的写入者（bot_skills.created_by）。
@@ -83,7 +81,7 @@ func (s *Service) WriteSkill(ctx context.Context, botID, name, description, cont
 	}
 	v, err := s.appendSkill(ctx, botID, name, description, content, by)
 	if err == nil {
-		s.skillsChanged()
+		s.skillsChanged(botID)
 	}
 	return v, err
 }
@@ -100,7 +98,7 @@ func (s *Service) DeleteSkill(ctx context.Context, botID, name, by string) error
 	if _, err := s.appendSkill(ctx, botID, name, cur.Description, "", by); err != nil {
 		return err
 	}
-	s.skillsChanged()
+	s.skillsChanged(botID)
 	return nil
 }
 
@@ -203,9 +201,9 @@ func SkillMarkdown(full string, sk db.BotSkill) string {
 	return "---\nname: " + string(name) + "\ndescription: " + string(desc) + "\n---\n\n" + strings.TrimLeft(sk.Content, "\n")
 }
 
-func (s *Service) skillsChanged() {
+func (s *Service) skillsChanged(botID string) {
 	if s.cfg.SkillsChanged != nil {
-		s.cfg.SkillsChanged()
+		s.cfg.SkillsChanged(botID)
 	}
 }
 

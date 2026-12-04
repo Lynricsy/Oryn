@@ -77,17 +77,21 @@ func (s *Service) willWake(ctx context.Context, mainID string, since int64) bool
 	return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(promiseOpeners, n) })
 }
 
-// markMainAutoTurn 记下即将投给主线的是系统通知：它开启的回合结束时不计入一段的回合数、不做承诺核查。
+// markMainAutoTurn 记下即将投给主线 threadID 的是系统通知：它开启的回合结束时不计入一段的回合数、不做承诺核查。
+// 不是主线时什么也不做。
 func (s *Service) markMainAutoTurn(threadID string) {
-	s.mu.Lock()
-	if threadID == s.mainID {
-		s.mainEp.autoTurn = true
-	}
-	s.mu.Unlock()
+	s.setMainAutoTurn(threadID, true)
 }
 
-func (s *Service) clearMainAutoTurn() {
+// clearMainAutoTurn 撤回 markMainAutoTurn（系统通知没投出去）。
+func (s *Service) clearMainAutoTurn(threadID string) {
+	s.setMainAutoTurn(threadID, false)
+}
+
+func (s *Service) setMainAutoTurn(threadID string, on bool) {
 	s.mu.Lock()
-	s.mainEp.autoTurn = false
+	if bm := s.mainOfLocked(threadID); bm != nil {
+		bm.ep.autoTurn = on
+	}
 	s.mu.Unlock()
 }

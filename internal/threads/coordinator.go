@@ -97,6 +97,9 @@ type AgentProfile struct {
 	// Variant 非空时 agent.start 带 variant（M26：research_web / research_private / main_restricted，与 Web 互斥）；
 	// MCPToken 在 Variant 为 research_private 时同样生效。
 	Variant string
+	// Skills 是全局助手对话加载的技能白名单（M44：agent.start 的 skills，按对话所属的 Bot 算出；只在 Web 时下发）；
+	// nil = 不带，协调宿主用内置缺省。
+	Skills []string
 }
 
 // Coordinator 由 internal/coord 实现。
@@ -130,8 +133,10 @@ type CoordinatorParams struct {
 	Prompt string
 	Images []apigen.ImageContent
 	Files  []string
-	// Main 为真时新建的是全局助手的主线对话（只允许 kind = assistant；全库唯一，由 coord.EnsureMain 创建）。
+	// Main 为真时新建的是全局助手的主线对话（只允许 kind = assistant；每个 Bot 至多一条，由 coord.EnsureMain 创建）。
 	Main bool
+	// BotID 是助手对话所属的 Bot（M44，threads.bot_id；只允许 kind = assistant）；空 = 主 Bot。
+	BotID string
 	// Hidden 为真时新建的是备用助手对话（只允许 kind = assistant、不带首条消息）：照常起 agent，但认领（ClaimSpare）之前
 	// 不进线程列表与 index 推送。
 	Hidden bool
@@ -157,6 +162,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	}
 	if p.Research != "" && (p.Kind != KindAssistant || !p.Hidden || p.Main || (p.Research != "web" && p.Research != "private")) {
 		return apigen.Thread{}, errf("invalid", "researcher conversations must be hidden assistant conversations")
+	}
+	if p.BotID != "" && p.Kind != KindAssistant {
+		return apigen.Thread{}, errf("invalid", "only assistant conversations belong to a bot")
 	}
 	if err := checkStartupPrompt(p.Prompt, false); err != nil {
 		return apigen.Thread{}, err
@@ -196,6 +204,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	}
 	if p.Research != "" {
 		row.Research = &p.Research
+	}
+	if p.BotID != "" {
+		row.BotID = &p.BotID
 	}
 	extra := func(q *db.Queries) error {
 		if p.Extra != nil {

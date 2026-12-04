@@ -11,27 +11,32 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// avatarResolver 批量解析通知头像，避免 List() 对全局助手身份与同一线程重复查库。
+// avatarResolver 批量解析通知头像，避免 List() 对同一个 Bot 的身份与同一线程重复查库。
 type avatarResolver struct {
-	s           *Service
-	assistantOK bool
-	assistant   *apigen.NotificationAvatar
-	threads     map[string]*db.Thread
+	s *Service
+	// bots 是 Bot id → 已解析的头像（"" = 主 Bot）。
+	bots    map[string]*apigen.NotificationAvatar
+	threads map[string]*db.Thread
 }
 
 func (s *Service) newAvatarResolver() *avatarResolver {
-	return &avatarResolver{s: s, threads: map[string]*db.Thread{}}
+	return &avatarResolver{s: s, bots: map[string]*apigen.NotificationAvatar{}, threads: map[string]*db.Thread{}}
 }
 
 // resolve 返回一条通知的发送者头像元数据：
-//   - 全局助手主线（动态）与全局助手对话线程（kind == "assistant"），以及 /settings/assistant 系统通知 → 全局助手头像；
+//   - Bot 的主线（动态）与全局助手对话线程（kind == "assistant"）→ 对话所属 Bot 的头像（M44）；
+//     /settings/assistant 系统通知 → 主 Bot 的头像；
 //   - 其它普通线程 → 线程标题卡图标 + 线程色；
 //   - 无线程系统通知 → system 默认。
 func (r *avatarResolver) resolve(ctx context.Context, threadID, link *string, title string) *apigen.NotificationAvatar {
 	if threadID != nil && *threadID != "" {
 		th := r.thread(ctx, *threadID)
 		if th != nil && th.Kind == "assistant" {
-			return r.assistantAvatar(ctx)
+			botID := ""
+			if th.BotID != nil {
+				botID = *th.BotID
+			}
+			return r.assistantAvatar(ctx, botID)
 		}
 		rawTitle := title
 		if th != nil && th.Title != "" {
@@ -47,7 +52,7 @@ func (r *avatarResolver) resolve(ctx context.Context, threadID, link *string, ti
 		return av
 	}
 	if link != nil && isAssistantPath(*link) {
-		return r.assistantAvatar(ctx)
+		return r.assistantAvatar(ctx, "")
 	}
 	return &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindSystem}
 }
@@ -70,14 +75,21 @@ func (r *avatarResolver) thread(ctx context.Context, id string) *db.Thread {
 	return &row
 }
 
-// assistantAvatar 读取全局助手（主 Bot，M41）自己的头像设置（不跟随默认 Agent 身份，与客户端 AssistantMark 一致）：
+// assistantAvatar 读取 Bot（botID 空 = 主 Bot，M41/M44）自己的头像设置（不跟随默认 Agent 身份，与客户端 AssistantMark 一致）：
 // 自定义图片只下发 8 位摘要 hash，由移动端按需拉取并缓存；自定义字形直接随载荷下发并附 hash；
 // 均未设置时 icon 与 hash 皆空，客户端显示默认 sparkle 标记。
-func (r *avatarResolver) assistantAvatar(ctx context.Context) *apigen.NotificationAvatar {
-	if !r.assistantOK {
-		r.assistantOK = true
-		av := &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
-		if b, err := r.s.st.Q.GetPrimaryBot(ctx); err == nil {
+func (r *avatarResolver) assistantAvatar(ctx context.Context, botID string) *apigen.NotificationAvatar {
+	av, ok := r.bots[botID]
+	if !ok {
+		av = &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
+		var b db.Bot
+		var err error
+		if botID != "" {
+			b, err = r.s.st.Q.GetBot(ctx, botID)
+		} else {
+			b, err = r.s.st.Q.GetPrimaryBot(ctx)
+		}
+		if err == nil {
 			switch {
 			case b.AvatarImage != nil && *b.AvatarImage != "":
 				av.Hash = new(avatarDigest("image", *b.AvatarImage))
@@ -86,9 +98,9 @@ func (r *avatarResolver) assistantAvatar(ctx context.Context) *apigen.Notificati
 				av.Hash = new(avatarDigest("icon", *b.AvatarIcon))
 			}
 		}
-		r.assistant = av
+		r.bots[botID] = av
 	}
-	cp := *r.assistant
+	cp := *av
 	return &cp
 }
 

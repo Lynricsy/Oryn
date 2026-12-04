@@ -124,8 +124,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolTellOwner:
 		// M41：主线专属（toolTellOwner 自己核对是主线）
 		return s.toolTellOwner(ctx, tc)
-	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill:
-		// M41：自管理工具（只给全局助手，botTool 自己核对）
+	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot:
+		// M41：自管理工具；M44：建、归档专职 Bot（只给全局助手，botTool 自己核对）
 		v, err = s.botTool(ctx, tc)
 	case ToolRecallMemory, ToolSearchHistory, ToolRecallEngineering, ToolRemember:
 		// 记忆工具只属于助手记忆正在运行的全局助手
@@ -852,9 +852,15 @@ func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleA
 		Name: a.Name, Kind: a.Kind, Cron: a.Cron, Every: a.Every, Timezone: a.Timezone, Prompt: a.Prompt,
 		At: a.At, EndsAt: a.EndsAt, Enabled: a.Enabled, Mode: mode,
 	}
+	var owner *string
 	if c.Kind == threads.KindAssistant {
 		// 交给助手只给全局助手；thread 模式带 true 由 Validate 拒绝（invalid_schedule）
 		in.HandToAssistant = a.HandToAssistant
+		if a.ScheduleID == "" {
+			// M44：新建的定时归设定它的 Bot（对话所属，模型不能指定别的 Bot）；更新沿用现值
+			id := s.threadBotID(ctx, c.ThreadID)
+			owner = &id
+		}
 	}
 	switch mode {
 	case string(apigen.ScheduleModeThread):
@@ -867,16 +873,19 @@ func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleA
 			return in, tid, putByID, nil
 		}
 		if main {
+			// 主线上的提醒由定时服务按主线的 bot_id 归属
 			// 主线可有多条提醒：不带 scheduleId 一律新建，按名字区分
 			if strings.TrimSpace(a.Name) == "" {
 				return in, "", nil, errf(CodeInvalidSchedule, "reminders on the main conversation need a name; to change one, pass its scheduleId")
 			}
 			return in, tid, putByID, nil
 		}
+		in.BotID = owner
 		return in, tid, func(ctx context.Context, in schedule.Input) (apigen.Schedule, error) {
 			return s.sched.PutForThread(ctx, tid, in, "agent")
 		}, nil
 	case string(apigen.ScheduleModeNewThread):
+		in.BotID = owner
 		in.Role, in.ThinkingLevel, in.OrbType, in.Overlap, in.KeepLast = a.Role, a.ThinkingLevel, a.OrbType, a.Overlap, a.KeepLast
 		if a.Model != "" {
 			m, ok := parseModelRef(a.Model)

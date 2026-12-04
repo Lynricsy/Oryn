@@ -100,7 +100,7 @@ func (s *Service) watchdogOnSettled(ev threads.StateEvent) {
 		s.markMainAutoTurn(ev.ThreadID)
 		if _, err := s.autoDeliverFn(context.Background(), ev.ThreadID, threads.AutoMessage{Text: text, Tag: ids.New("wdg")}, nil); err != nil {
 			slog.Warn("coord: 投递看门狗说明失败", "thread", ev.ThreadID, "err", err)
-			s.clearMainAutoTurn()
+			s.clearMainAutoTurn(ev.ThreadID)
 		}
 	}()
 }

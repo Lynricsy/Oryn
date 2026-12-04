@@ -21,7 +21,7 @@ func TestEnsureMainSingleton(t *testing.T) {
 	got := make([]apigen.Thread, 2)
 	errs := make([]error, 2)
 	for i := range got {
-		wg.Go(func() { got[i], errs[i] = e.c.EnsureMain(e.ctx) })
+		wg.Go(func() { got[i], errs[i] = e.c.EnsureMain(e.ctx, "") })
 	}
 	wg.Wait()
 	require.NoError(t, errs[0])
@@ -51,7 +51,7 @@ func TestEnsureMainSingleton(t *testing.T) {
 // M19 步骤 3.4：助手在主线上按名字建多条提醒；改、停、恢复、删都要 scheduleId。
 func TestMainScheduleTool(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	failsWith := func(r threads.HostToolResult, code string) {
 		t.Helper()

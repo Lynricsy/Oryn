@@ -10,6 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -163,7 +164,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	memOn := space == nil && s.memoryOn(ctx, row.Kind)
 	main := row.Main == 1
 	// M26：受限的一段（来自外部内容的研究发现）：同一套拼法，但按联网关闭写提示词，再收窄工具表
-	restricted := main && s.mainRestricted()
+	restricted := main && s.mainRestricted(threadID)
 	var (
 		tools        []apigen.OmpFrame
 		views        bool
@@ -198,10 +199,16 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		Web:          space == nil,
 	}
 	if space == nil {
+		// M44：对话所属的 Bot 决定身份、persona、同事段与技能白名单
+		bot, err := s.threadBot(ctx, threadID)
+		if err != nil {
+			return threads.AgentProfile{}, err
+		}
+		prof.Skills = []string{SkillName, DocsSkillName, bots.SkillPattern(bot)}
 		// M42：按对话签发，出站代理验签后取回对话 id（守门人据此找回合）
 		prof.MCPToken = egress.SignMCPToken(s.cfg.MCPToken, threadID)
-		// M41：主 Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
-		intro, persona := s.botIdentity(ctx)
+		// M41：Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
+		intro, persona := botIdentity(bot)
 		if intro != "" {
 			prof.SystemPrompt = intro + " " + prof.SystemPrompt
 		}
@@ -210,6 +217,9 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		}
 		if groupsPrompt != "" {
 			prof.SystemPrompt += "\n\n" + groupsPrompt
+		}
+		if colleagues := s.colleaguesPrompt(ctx, bot); colleagues != "" {
+			prof.SystemPrompt += "\n\n" + colleagues
 		}
 		if persona != "" {
 			prof.SystemPrompt += "\n\n" + botPersonaHeader + persona

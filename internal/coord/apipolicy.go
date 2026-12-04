@@ -192,9 +192,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny("only the owner reads the action gate's statistics"), "getAssistantGateStats")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
-	set("assistant", opRead, none, "listBots", "getBot", "getBotNotes", "listSkillsOfBot", "getSkillOfBot")
-	set("assistant", opDeny, deny(denyNative("create_bot")), "createBot")
-	set("assistant", opDeny, deny(denyNative("archive_bot")), "archiveBot")
+	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理
+	set("assistant", opRead, none, "listBots", "getBot", "getBotNotes", "getBotMain", "listSkillsOfBot", "getSkillOfBot")
+	set("assistant", opDeny, deny(denyNative(ToolCreateBot)), "createBot")
+	set("assistant", opDeny, deny(denyNative(ToolArchiveBot)), "archiveBot")
 	set("assistant", opDeny, deny("only the owner unarchives bots, in Settings"), "unarchiveBot")
 	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putBotIdentity")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putBotNotes")

@@ -127,6 +127,9 @@ func (s *Server) CreateAssistantConversation(w http.ResponseWriter, r *http.Requ
 	if req.ThinkingLevel != nil {
 		p.ThinkingLevel = *req.ThinkingLevel
 	}
+	if req.BotID != nil {
+		p.BotID = *req.BotID
+	}
 	t, err := svc.CreateConversation(r.Context(), p)
 	if err != nil {
 		writeCoordErr(w, r, err)

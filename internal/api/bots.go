@@ -33,7 +33,8 @@ func (s *Server) ListBots(w http.ResponseWriter, r *http.Request, params apigen.
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// CreateBot 对应 `POST bots`：主人新建专职 Bot；超过 20 个未归档的专职 Bot 时照建，响应带 warning。
+// CreateBot 对应 `POST bots`：主人新建专职 Bot，并（协调服务在时）确保它的主线（与 create_bot 同一入口）；超过 20 个
+// 未归档的专职 Bot 时照建，响应带 warning。
 func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 	svc, ok := s.botsSvc(w)
 	if !ok {
@@ -47,7 +48,13 @@ func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 	if req.Persona != nil {
 		p.Persona = *req.Persona
 	}
-	c, err := svc.Create(r.Context(), p)
+	var c bots.Created
+	var err error
+	if s.Coord != nil && s.Coord.Service != nil {
+		c, _, err = s.Coord.Service.CreateBot(r.Context(), p)
+	} else {
+		c, err = svc.Create(r.Context(), p)
+	}
 	if err != nil {
 		writeBotErr(w, r, err)
 		return

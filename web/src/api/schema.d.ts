@@ -4235,9 +4235,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 全局助手的主线对话（M19；没有则创建）
-         * @description 主线是 `kind = assistant`、`main = true` 的单例，不能归档或删除，不出现在助手对话列表里。
-         *     需要新建而协调宿主不可用时 409 `coordinator_unavailable`。
+         * 主 Bot 的主线对话（M19；没有则创建；M44 起是 `getBotMain` 对主 Bot 的别名）
+         * @description 主线是 `kind = assistant`、`main = true` 的对话，每个 Bot 一条（M44），不能经 PATCH 归档或删除（专职 Bot 归档时随之归档），
+         *     不出现在助手对话列表里。需要新建而协调宿主不可用时 409 `coordinator_unavailable`。
          */
         get: operations["getAssistantMain"];
         put?: never;
@@ -4408,6 +4408,29 @@ export interface paths {
          * @description 主 Bot → 400 `invalid_request`；不存在 → 404 `not_found`。成功后广播 `bots.changed`。
          */
         post: operations["unarchiveBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/main": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
+         * @description 已归档的 Bot 返回它已归档的主线，没有主线时 400 `invalid_request`；不存在 → 404 `not_found`。需要新建而协调宿主
+         *     不可用时 409 `coordinator_unavailable`。
+         */
+        get: operations["getBotMain"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10803,6 +10826,8 @@ export interface components {
             images?: components["schemas"]["ImageContent"][];
             model?: components["schemas"]["ModelRef"];
             thinkingLevel?: string;
+            /** @description M44：新对话所属的 Bot；省略 = 主 Bot。不存在 → 404 `not_found`，已归档 → 400 `invalid_request` */
+            botId?: components["schemas"]["BotId"];
         };
         /** @description 全局助手的设置（M19） */
         AssistantSettings: {
@@ -11844,8 +11869,10 @@ export interface components {
             pulls?: components["schemas"]["ThreadPull"][];
             /** @description 触发规则建立的 issue 任务或发布哨兵状态（M15）；没有则省略 */
             githubTask?: components["schemas"]["GitHubThreadTask"];
-            /** @description 是否为全局助手的主线对话（M19，`kind = assistant` 的单例）；不是则省略 */
+            /** @description 是否为某个 Bot 的主线对话（M19；M44 起每个 Bot 一条，见 `botId`）；不是则省略 */
             main?: boolean;
+            /** @description M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略 */
+            botId?: components["schemas"]["BotId"];
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
@@ -13007,10 +13034,10 @@ export interface components {
              */
             origin: "owner" | "auto";
             /**
-             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -15766,6 +15793,13 @@ export interface components {
             profile?: "coordinator";
             /** @description M9 协调档的系统提示词（以字面量传给 omp `--system-prompt`，必须含换行，否则 `invalid_params`）；只有协调宿主接受 */
             systemPrompt?: string;
+            /**
+             * @description M44：全局助手对话加载的技能白名单（omp `--skills` 的 glob，按技能名匹配），由控制面按对话所属的 Bot 下发：
+             *     `[oryn, oryn-docs, bot-*]`（主 Bot）或 `[oryn, oryn-docs, b<短 id>-*]`（专职 Bot），各 Bot 的技能互不可见。
+             *     只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
+             *     一律不加载技能。只有协调宿主接受。
+             */
+            skills?: string[];
             /**
              * @description M19：协调档是否打开第一层（内置 `web_search` 与 `generate_image`、`read` 读 URL、环境带 `PI_PROXY` 走 orynd 的正向代理）。
              *     只给全局助手的对话；Space 协调者省略（= false），工具与环境同 M19 之前（D10）。只有协调宿主接受。
@@ -23084,6 +23118,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotMain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 主线 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadEnvelope"];
                 };
             };
             default: components["responses"]["Error"];

@@ -61,8 +61,8 @@ type Config struct {
 	Now func() time.Time
 	// IdentityChanged 在 Bot 的身份写入后调用（广播带 botId 的 assistant.identity.changed）；nil = 不通知。
 	IdentityChanged func(botID string)
-	// SkillsChanged 在 Bot 的技能写入或删除后调用（让助手对话下次启动时带上新技能）；nil = 不通知。
-	SkillsChanged func()
+	// SkillsChanged 在 Bot botID 的技能写入或删除后调用（让它的对话下次启动时带上新技能）；nil = 不通知。
+	SkillsChanged func(botID string)
 	// Changed 在 Bot 列表或归档状态变化后调用（新建、归档、取消归档；广播 bots.changed）；nil = 不通知。
 	Changed func()
 	// OnArchived 在专职 Bot 归档（archived = true）或取消归档后调用，由集成方接上主线归档与定时暂停 / 恢复；

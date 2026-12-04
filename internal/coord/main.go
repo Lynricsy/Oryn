@@ -2,7 +2,6 @@ package coord
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,8 +33,6 @@ const legacyStaySilent = "stay_silent"
 
 // 主线的固定值。
 const (
-	// mainNotesMax 是备忘的字数上限（Unicode 字符）。
-	mainNotesMax = 1500
 	// mainIdleStop 是主线静止多久后停掉 agent（下一条消息开始新的一段）。
 	mainIdleStop = 10 * time.Minute
 	// mainEpisodeTurns 是一段内的回合上限：满了在静止时停掉 agent。
@@ -78,35 +75,28 @@ func (s *Service) isMain(ctx context.Context, threadID string) bool {
 
 // ---- 备忘 ----
 
-// Notes 返回主线备忘（M44 起存在主 Bot 的 bots.main_notes）。
+// Notes 返回主 Bot 的主线备忘（/assistant/main/notes 是主 Bot 的别名；M44 起每个 Bot 一份，见 bots.Service.Notes）。
 func (s *Service) Notes(ctx context.Context) (apigen.AssistantNotes, error) {
-	b, err := s.st.Q.GetPrimaryBot(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
+	n, err := s.bots.Notes(ctx, bots.PrimaryID)
+	if errors.Is(err, bots.ErrNotFound) {
 		return apigen.AssistantNotes{Text: ""}, nil
 	}
 	if err != nil {
 		return apigen.AssistantNotes{}, err
 	}
-	return apigen.AssistantNotes{Text: b.MainNotes, UpdatedAt: b.MainNotesUpdatedAt}, nil
+	return apigen.AssistantNotes{Text: n.Text, UpdatedAt: n.UpdatedAt}, nil
 }
 
-// PutNotes 整体改写主线备忘（上限 mainNotesMax 字）。
+// PutNotes 整体改写主 Bot 的主线备忘（上限 bots.MaxNotesRunes 字）。
 func (s *Service) PutNotes(ctx context.Context, text string) (apigen.AssistantNotes, error) {
-	if n := utf8.RuneCountInString(text); n > mainNotesMax {
-		return apigen.AssistantNotes{}, errf(CodeInvalid, "the notes have %d characters; the limit is %d — compress them", n, mainNotesMax)
-	}
-	b, err := s.st.Q.GetPrimaryBot(ctx)
+	n, err := s.bots.SetNotes(ctx, bots.PrimaryID, text)
 	if err != nil {
-		return apigen.AssistantNotes{}, err
+		return apigen.AssistantNotes{}, botErr(err)
 	}
-	now := s.nowMs()
-	if _, err := s.st.Q.SetBotNotes(ctx, db.SetBotNotesParams{ID: b.ID, MainNotes: text, MainNotesUpdatedAt: now}); err != nil {
-		return apigen.AssistantNotes{}, err
-	}
-	return apigen.AssistantNotes{Text: text, UpdatedAt: &now}, nil
+	return apigen.AssistantNotes{Text: n.Text, UpdatedAt: n.UpdatedAt}, nil
 }
 
-// toolUpdateNotes 是主线的 update_main_notes。
+// toolUpdateNotes 是主线的 update_main_notes：改写这条主线所属 Bot 的备忘。
 func (s *Service) toolUpdateNotes(ctx context.Context, c toolCtx) (any, error) {
 	if c.Kind != threads.KindAssistant || !s.isMain(ctx, c.ThreadID) {
 		return nil, errf("unknown_tool", "no tool named %q", c.Name)
@@ -120,9 +110,9 @@ func (s *Service) toolUpdateNotes(ctx context.Context, c toolCtx) (any, error) {
 	if a.Text == nil {
 		return nil, errf(CodeInvalid, "text is required")
 	}
-	n, err := s.PutNotes(ctx, *a.Text)
+	n, err := s.bots.SetNotes(ctx, s.threadBotID(ctx, c.ThreadID), *a.Text)
 	if err != nil {
-		return nil, err
+		return nil, botErr(err)
 	}
 	return map[string]any{"ok": true, "characters": utf8.RuneCountInString(n.Text)}, nil
 }
@@ -134,7 +124,7 @@ func (s *Service) toolUpdateNotes(ctx context.Context, c toolCtx) (any, error) {
 // （M41，transcript.Speech）：切换之后每条 tell_owner 与兜底消息各算一条，草稿不取；之前的回合取说出口的最后一条
 // 助手消息，沉默（stay_silent）的回合不取。
 func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error) {
-	notes, err := s.Notes(ctx)
+	notes, err := s.bots.Notes(ctx, s.threadBotID(ctx, threadID))
 	if err != nil {
 		return "", err
 	}
@@ -294,33 +284,18 @@ func (ep *mainEpisode) cancelTimer() {
 	}
 }
 
-// setMainID 记下主线 id（Observer 回调据此识别主线，不读库）。
-func (s *Service) setMainID(id string) {
-	s.mu.Lock()
-	s.mainID = id
-	s.mu.Unlock()
-}
-
-// loadMainID 在启动时读出主线 id。
-func (s *Service) loadMainID(ctx context.Context) {
-	row, err := s.st.Q.GetMainThread(ctx)
-	if err == nil {
-		s.setMainID(row.ID)
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		slog.Warn("coord: 读取主线失败", "err", err)
-	}
-}
-
-// mainStateChanged 在 StateChanged（持线程锁、只能入队）里维护主线的分段：回合结束回到静止（working→idle，或 working→只剩
-// 控制面确认卡的 awaiting_input，见 threads.StateEvent.Settled）计一个回合并排静止定时器，进入 working 取消定时器；定时器
-// 到期或回合满 mainEpisodeTurns 时让主线在静止后停掉 agent（RefreshAgent 在别的 goroutine 里调，不在线程锁下）。
+// mainStateChanged 在 StateChanged（持线程锁、只能入队）里维护各 Bot 主线的分段：回合结束回到静止（working→idle，或
+// working→只剩控制面确认卡的 awaiting_input，见 threads.StateEvent.Settled）计一个回合并排静止定时器，进入 working 取消
+// 定时器；定时器到期或回合满 mainEpisodeTurns 时让主线在静止后停掉 agent（RefreshAgent 在别的 goroutine 里调，不在线程锁
+// 下）。每条主线各自计数（M44）。
 func (s *Service) mainStateChanged(ev threads.StateEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.mainID == "" || ev.ThreadID != s.mainID {
+	bm := s.mainOfLocked(ev.ThreadID)
+	if bm == nil {
 		return
 	}
-	ep := &s.mainEp
+	ep := &bm.ep
 	switch {
 	case ev.State == threads.StateWorking:
 		ep.cancelTimer()
@@ -341,13 +316,13 @@ func (s *Service) mainStateChanged(ev threads.StateEvent) {
 		gen := ep.gen
 		ep.stop = s.cfg.AfterFunc(mainIdleStop, func() {
 			s.mu.Lock()
-			if s.mainEp.gen != gen {
+			if bm.ep.gen != gen {
 				// 已被取消或被新的定时器取代
 				s.mu.Unlock()
 				return
 			}
-			s.mainEp.turns, s.mainEp.stop = 0, nil
-			s.mainEp.gen++
+			bm.ep.turns, bm.ep.stop = 0, nil
+			bm.ep.gen++
 			s.mu.Unlock()
 			s.endMainEpisode(id, "idle")
 		})
@@ -392,21 +367,25 @@ const (
 // inboxStatusHeader 是合并后的自动消息的头行（Web 的 parseOrynMessage 认它）。
 const inboxStatusHeader = "[Oryn automation results · automatic]"
 
-// inboxState 是收件的合并定时器与等主线换变体的重查定时器（s.mu 保护），以及已交给线程服务、还没等到 agent 应答的
-// 收件行（sending，inboxMu 保护）：它们在库里仍是待投（重启后由 retryInbox 重投），本进程内不再重复投递。
+// inboxState 是一个 Bot 的收件合并定时器与等主线换变体的重查定时器（s.mu 保护），以及已交给线程服务、还没等到 agent
+// 应答的收件行（sending，botMain.sendMu 保护）：它们在库里仍是待投（重启后由 retryInbox 重投），本进程内不再重复投递。
 type inboxState struct {
 	stop    func()
 	retry   func()
 	sending map[string]bool
 }
 
-// PostToMain 收下一次交给助手的运行结果（定时与 GitHub 触发规则的 HandOff 回调）：写进 assistant_inbox，并在没有
-// 待发的合并定时器时排一个；到点由 flushInbox 合并成一条自动消息投进主线。不阻塞、不调用线程服务。
-// h.Restricted（入站 Webhook 驱动的运行，M31）的收件只投给受限的主线一轮。
+// PostToMain 收下一次交给助手的运行结果（定时与 GitHub 触发规则的 HandOff 回调）：写进 assistant_inbox（bot_id = 交给的
+// Bot，主 Bot 为 NULL），并在这个 Bot 没有待发的合并定时器时排一个；到点由 flushBotInbox 合并成一条自动消息投进它的主线。
+// 不阻塞、不调用线程服务。h.Restricted（入站 Webhook 驱动的运行，M31）的收件只投给受限的主线一轮。
 func (s *Service) PostToMain(ctx context.Context, h schedule.HandOff) {
+	botID := s.handOffBot(ctx, h)
 	p := db.InsertAssistantInboxParams{
 		ID: ids.New("inb"), Kind: h.Kind, SourceID: h.SourceID, SourceName: h.SourceName, ThreadID: h.ThreadID,
 		Outcome: h.Outcome, Body: truncRunes(strings.TrimSpace(h.Text), inboxReplyMax), CreatedAt: s.nowMs(),
+	}
+	if botID != bots.PrimaryID {
+		p.BotID = &botID
 	}
 	if h.Error != "" {
 		p.Error = &h.Error
@@ -418,21 +397,36 @@ func (s *Service) PostToMain(ctx context.Context, h schedule.HandOff) {
 		slog.Warn("coord: 写入主线收件失败", "thread", h.ThreadID, "source", h.SourceID, "err", err)
 		return
 	}
-	s.armInbox()
+	s.armInbox(botID)
 }
 
-// armInbox 在没有待发的合并定时器时排一个（已有则不重排：合并窗口从第一条算起）。
-func (s *Service) armInbox() {
+// handOffBot 返回运行结果交给的 Bot：h.BotID 为空时是主 Bot。指定的 Bot 不存在或已归档时（触发规则不随 Bot 归档暂停，
+// 归档前在途的定时运行也可能晚到）改交主 Bot：结果不丢，由主 Bot 转告主人。
+func (s *Service) handOffBot(ctx context.Context, h schedule.HandOff) string {
+	if h.BotID == "" || h.BotID == bots.PrimaryID {
+		return bots.PrimaryID
+	}
+	b, err := s.st.Q.GetBot(ctx, h.BotID)
+	if err != nil || b.ArchivedAt != nil {
+		slog.Info("coord: 交给的 Bot 不存在或已归档，改交主 Bot", "bot", h.BotID, "source", h.SourceID, "err", err)
+		return bots.PrimaryID
+	}
+	return b.ID
+}
+
+// armInbox 在 Bot 没有待发的合并定时器时排一个（已有则不重排：合并窗口从第一条算起）。
+func (s *Service) armInbox(botID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.inbox.stop != nil {
+	bm := s.botMainLocked(botID)
+	if bm.inbox.stop != nil {
 		return
 	}
-	s.inbox.stop = s.cfg.AfterFunc(inboxDebounce, func() {
+	bm.inbox.stop = s.cfg.AfterFunc(inboxDebounce, func() {
 		s.mu.Lock()
-		s.inbox.stop = nil
+		bm.inbox.stop = nil
 		s.mu.Unlock()
-		s.flushInbox(context.Background())
+		s.flushBotInbox(context.Background(), bm)
 	})
 }
 
@@ -447,49 +441,74 @@ type inboxItem struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// flushInbox 把待投收件按连续的组（受限与否、是否研究发现）投进主线（没有则先建主线），agent 接受后才标为已投递
-// （inboxAck）；还有剩余就再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后第一个
-// 不受限的组，不被堵住，但只投给仍在跑的完整 agent（受限切换已开始时，排队的消息会交给随后以受限 Profile 起来的
-// agent）；不受限的组在受限投递在途时等它结束，受限的一段结束后也要等受限 agent 停下。宿主不可用、投递失败或 agent
-// 拒收时收件原样留着，由 Run 循环每分钟重试；已交出、等应答的行跳过。调 s.th.* 时不持 s.mu。
+// flushInbox 逐个 Bot 投递待投收件（flushBotInbox）：有待投收件的 Bot，加上内存里有状态的 Bot（复位受限的一段）。
 func (s *Service) flushInbox(ctx context.Context) {
-	s.inboxMu.Lock()
-	defer s.inboxMu.Unlock()
-	rows, err := s.st.Q.ListPendingAssistantInbox(ctx, inboxScan)
-	if err != nil {
+	for _, id := range s.inboxBots(ctx) {
+		s.flushBotInbox(ctx, s.botMain(id))
+	}
+}
+
+// inboxBots 返回有待投收件的 Bot 与内存里有状态的 Bot（去重）。
+func (s *Service) inboxBots(ctx context.Context) []string {
+	ids, err := s.st.Q.ListPendingAssistantInboxBots(ctx)
+	if err != nil && ctx.Err() == nil {
 		slog.Warn("coord: 读取主线收件失败", "err", err)
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(ids))
+	for _, id := range append(ids, s.knownBots()...) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// flushBotInbox 把一个 Bot 的待投收件按连续的组（受限与否、是否研究发现）投进它的主线（没有则先建主线），agent 接受后才
+// 标为已投递（inboxAck）；还有剩余就再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后
+// 第一个不受限的组，不被堵住，但只投给仍在跑的完整 agent（受限切换已开始时，排队的消息会交给随后以受限 Profile 起来的
+// agent）；不受限的组在受限投递在途时等它结束，受限的一段结束后也要等受限 agent 停下。宿主不可用、投递失败或 agent
+// 拒收时收件原样留着，由 Run 循环每分钟重试；已交出、等应答的行跳过。持这个 Bot 的 sendMu（别的 Bot 不受影响），
+// 调 s.th.* 时不持 s.mu。
+func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
+	bm.sendMu.Lock()
+	defer bm.sendMu.Unlock()
+	rows, err := s.st.Q.ListPendingAssistantInboxForBot(ctx, db.ListPendingAssistantInboxForBotParams{BotID: bm.botID, Lim: inboxScan})
+	if err != nil {
+		slog.Warn("coord: 读取主线收件失败", "bot", bm.botID, "err", err)
 		return
 	}
 	full := len(rows) == inboxScan
-	rows = slices.DeleteFunc(rows, func(r db.AssistantInbox) bool { return s.inbox.sending[r.ID] })
+	rows = slices.DeleteFunc(rows, func(r db.AssistantInbox) bool { return bm.inbox.sending[r.ID] })
 	if len(rows) == 0 {
 		s.mu.Lock()
-		reset := s.restrict.want && len(s.restrict.inflight) == 0
+		reset := bm.restrict.want && len(bm.restrict.inflight) == 0
 		if reset {
-			s.restrict.want = false
+			bm.restrict.want = false
 		}
-		mainID := s.mainID
+		mainID := bm.mainID
 		s.mu.Unlock()
 		if reset {
 			s.resetMainMode(ctx, mainID)
 		}
 		return
 	}
-	main, err := s.EnsureMain(ctx)
+	main, err := s.EnsureMain(ctx, bm.botID)
 	if err != nil {
-		slog.Info("coord: 主线暂不可用，收件稍后重试", "pending", len(rows), "err", err)
+		slog.Info("coord: 主线暂不可用，收件稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)
 		return
 	}
 	groups := groupInbox(rows)
 	g := &groups[0]
 	if g.restricted {
-		if text := s.groupText(ctx, g); text != "" && s.sendRestricted(ctx, main.ID, g.rows, text) {
+		if text := s.groupText(ctx, g); text != "" && s.sendRestricted(ctx, bm, main.ID, g.rows, text) {
 			if len(groups) > 1 || full {
-				s.armInbox()
+				s.armInbox(bm.botID)
 			}
 			return
 		} else if text == "" {
-			s.armInbox()
+			s.armInbox(bm.botID)
 			return
 		}
 		g = nil
@@ -504,12 +523,12 @@ func (s *Service) flushInbox(ctx context.Context) {
 		}
 	}
 	s.mu.Lock()
-	busy := len(s.restrict.inflight) > 0
-	switching := !busy && s.restrict.want
+	busy := len(bm.restrict.inflight) > 0
+	switching := !busy && bm.restrict.want
 	reset := switching && !groups[0].restricted
 	if reset {
 		// 受限收件已不在待投之首（丢弃或过期）：复位，普通组照常投给完整的主线
-		s.restrict.want, switching = false, false
+		bm.restrict.want, switching = false, false
 	}
 	s.mu.Unlock()
 	if reset {
@@ -531,22 +550,22 @@ func (s *Service) flushInbox(ctx context.Context) {
 		}
 	}
 	if busy {
-		s.retryModeLater()
+		s.retryModeLater(bm)
 		return
 	}
 	text := s.groupText(ctx, g)
 	if text == "" {
-		s.armInbox()
+		s.armInbox(bm.botID)
 		return
 	}
-	s.markSending(g.rows, true)
-	if _, err := s.th.Deliver(ctx, main.ID, threads.AutoMessage{Text: text}, s.inboxAck(main.ID, g.rows, text)); err != nil {
-		s.markSending(g.rows, false)
-		slog.Info("coord: 主线收件投递失败，稍后重试", "pending", len(rows), "err", err)
+	bm.markSending(g.rows, true)
+	if _, err := s.th.Deliver(ctx, main.ID, threads.AutoMessage{Text: text}, s.inboxAck(bm, main.ID, g.rows, text)); err != nil {
+		bm.markSending(g.rows, false)
+		slog.Info("coord: 主线收件投递失败，稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)
 		return
 	}
 	if len(groups) > 1 || full {
-		s.armInbox()
+		s.armInbox(bm.botID)
 	}
 }
 
@@ -579,16 +598,16 @@ func (s *Service) automationText(ctx context.Context, rows []db.AssistantInbox) 
 	return fmt.Sprintf("%s %d result(s).\n", inboxStatusHeader, len(items)) + wrapUntrusted("", map[string]any{"items": items})
 }
 
-// markSending 把一组收件记为（或撤出）已交给线程服务、等 agent 应答。调用方持 inboxMu。
-func (s *Service) markSending(rows []db.AssistantInbox, on bool) {
-	if s.inbox.sending == nil {
-		s.inbox.sending = map[string]bool{}
+// markSending 把一组收件记为（或撤出）已交给线程服务、等 agent 应答。调用方持 bm.sendMu。
+func (bm *botMain) markSending(rows []db.AssistantInbox, on bool) {
+	if bm.inbox.sending == nil {
+		bm.inbox.sending = map[string]bool{}
 	}
 	for _, r := range rows {
 		if on {
-			s.inbox.sending[r.ID] = true
+			bm.inbox.sending[r.ID] = true
 		} else {
-			delete(s.inbox.sending, r.ID)
+			delete(bm.inbox.sending, r.ID)
 		}
 	}
 }
@@ -596,17 +615,17 @@ func (s *Service) markSending(rows []db.AssistantInbox, on bool) {
 // inboxAck 是一组收件的 Deliver 应答：agent 接受（nil）后才标为已投递并通知测试钩子；拒收或 agent 退出时收件留在待投，
 // 由 Run 循环重试。只在内存队列里排着时不标记：此时重启，收件仍是待投，重启后重投（可能与已被接受却没等到应答的
 // 一次重复，但不丢）。应答在线程锁下回调，落库放到别的 goroutine。
-func (s *Service) inboxAck(mainID string, rows []db.AssistantInbox, text string) func(error) {
+func (s *Service) inboxAck(bm *botMain, mainID string, rows []db.AssistantInbox, text string) func(error) {
 	return func(err error) {
 		go func() {
-			s.inboxMu.Lock()
+			bm.sendMu.Lock()
 			if err == nil {
 				s.markInbox(context.Background(), rows)
 			}
-			s.markSending(rows, false)
-			s.inboxMu.Unlock()
+			bm.markSending(rows, false)
+			bm.sendMu.Unlock()
 			if err != nil {
-				slog.Info("coord: 主线未接受收件，稍后重试", "pending", len(rows), "err", err)
+				slog.Info("coord: 主线未接受收件，稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)
 				return
 			}
 			if s.sentInbox != nil {
@@ -631,10 +650,13 @@ func (s *Service) retryInbox(ctx context.Context) {
 	if _, err := s.st.Q.DeleteDeliveredAssistantInbox(ctx, &before); err != nil && ctx.Err() == nil {
 		slog.Warn("coord: 删除已投递的主线收件失败", "err", err)
 	}
-	s.mu.Lock()
-	armed := s.inbox.stop != nil
-	s.mu.Unlock()
-	if !armed {
-		s.flushInbox(ctx)
+	for _, id := range s.inboxBots(ctx) {
+		bm := s.botMain(id)
+		s.mu.Lock()
+		armed := bm.inbox.stop != nil
+		s.mu.Unlock()
+		if !armed {
+			s.flushBotInbox(ctx, bm)
+		}
 	}
 }

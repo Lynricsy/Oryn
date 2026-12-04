@@ -52,7 +52,7 @@ func (c *captureDeliver) to(threadID string) []threads.AutoMessage {
 // 其它助手对话等到下一次进入 working 才以 steer 收到；被接受后不再重复；没有中断项时不投。
 func TestRecoveryNotices(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	other := e.assistant()
 

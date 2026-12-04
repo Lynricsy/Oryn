@@ -102,7 +102,8 @@ type DefaultSetup struct {
 	PublicURL string
 	// CoordinatorSkill 返回下发给协调宿主的内置技能文件（omp-home 相对路径 → 内容，coord.SkillFiles）；nil = 不下发。
 	CoordinatorSkill func() map[string][]byte
-	// BotSkills 返回主 Bot 自己写的现行技能文件（M41，同上的路径 → 内容，bots.Service.SkillFiles）；nil = 不下发。
+	// BotSkills 返回全部未归档 Bot 自己写的现行技能文件（M41；M44 起含专职 Bot，同上的路径 → 内容，bots.Service.SkillFiles）；
+	// 各 Bot 的技能前缀不同，会话只按 agent.start 的 skills 白名单加载自己的那一份。nil = 不下发。
 	BotSkills func(ctx context.Context) (map[string][]byte, error)
 	// AIConsent 是 AI 数据同意：环境变量降级的模型密钥只对主人已同意的 provider 下发到工作 orb（降级的密钥让 omp
 	// 直连上游，出站代理管不到）。nil = 一律不下发降级的密钥。

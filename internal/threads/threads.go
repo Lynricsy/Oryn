@@ -720,11 +720,29 @@ func (s *Service) Index(ctx context.Context) ([]apigen.Thread, error) {
 
 // Patch 对应 `PATCH threads/{id}`：只改出现的字段；color 传空串清除，snoozedUntil 传 0 清除。
 func (s *Service) Patch(ctx context.Context, id string, p apigen.ThreadPatch) (apigen.Thread, error) {
+	return s.patch(ctx, id, p, false)
+}
+
+// SetMainArchived 归档或取消归档一条主线（M44：只供专职 Bot 归档与取消归档时连带主线；主线不能经 Patch 归档）。
+// id 不是主线 → invalid。
+func (s *Service) SetMainArchived(ctx context.Context, id string, archived bool) (apigen.Thread, error) {
 	t, err := s.get(ctx, id)
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	if t.main && ((p.Archived != nil && *p.Archived) || (p.Shipped != nil && *p.Shipped)) {
+	if !t.main {
+		return apigen.Thread{}, errf("invalid", "not a main conversation")
+	}
+	return s.patch(ctx, id, apigen.ThreadPatch{Archived: &archived}, true)
+}
+
+// patch 是 Patch 的实现；mainArchive 为真时允许归档主线（SetMainArchived）。
+func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, mainArchive bool) (apigen.Thread, error) {
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return apigen.Thread{}, err
+	}
+	if t.main && !mainArchive && ((p.Archived != nil && *p.Archived) || (p.Shipped != nil && *p.Shipped)) {
 		return apigen.Thread{}, errf(CodeMainConversation, "the main conversation cannot be archived")
 	}
 	if t.research != "" && ((p.Archived != nil && *p.Archived) || (p.Shipped != nil && *p.Shipped)) {

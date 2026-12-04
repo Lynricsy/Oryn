@@ -584,24 +584,39 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	}
 }
 
-// threadTitle 返回写入通知行的标题：主线始终用助手名；无标题的助手子对话也回落到助手名，避免推送空标题。
+// threadTitle 返回写入通知行的标题：主线始终用所属 Bot 的名字；无标题的助手子对话也回落到所属 Bot 的名字，避免推送空标题。
 func (s *Service) threadTitle(ctx context.Context, th apigen.Thread) string {
+	botID := ""
+	if th.BotID != nil {
+		botID = *th.BotID
+	}
 	if th.Main != nil && *th.Main {
-		return s.assistantName(ctx)
+		return s.assistantName(ctx, botID)
 	}
 	if strings.TrimSpace(th.Title) != "" {
 		return th.Title
 	}
 	if th.Kind != nil && *th.Kind == apigen.ThreadKindAssistant {
-		return s.assistantName(ctx)
+		return s.assistantName(ctx, botID)
 	}
 	return ""
 }
 
-// assistantName 是主线通知的标题：主 Bot（M41）的名字；未设置时跟随 agent 身份（与客户端的回落一致），都没有则为 Assistant。
-func (s *Service) assistantName(ctx context.Context) string {
-	if b, err := s.st.Q.GetPrimaryBot(ctx); err == nil && b.Name != nil && *b.Name != "" {
+// assistantName 是助手对话通知的标题：对话所属 Bot（M44；botID 空 = 主 Bot）的名字。主 Bot 未设置名字时跟随 agent 身份
+// （与客户端的回落一致），都没有则为 Assistant。
+func (s *Service) assistantName(ctx context.Context, botID string) string {
+	var b db.Bot
+	var err error
+	if botID != "" {
+		b, err = s.st.Q.GetBot(ctx, botID)
+	} else {
+		b, err = s.st.Q.GetPrimaryBot(ctx)
+	}
+	if err == nil && b.Name != nil && *b.Name != "" {
 		return *b.Name
+	}
+	if err == nil && b.IsPrimary == 0 {
+		return "Assistant"
 	}
 	if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil && *g.AgentName != "" {
 		return *g.AgentName

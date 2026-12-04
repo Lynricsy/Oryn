@@ -39,14 +39,21 @@ func (s *Server) ListMainMessages(w http.ResponseWriter, r *http.Request, id api
 		}
 		q.BeforeAt, q.BeforeID = &ts, &mid
 	}
-	if _, err := s.Store.Q.GetThread(ctx, id); errors.Is(err, sql.ErrNoRows) {
+	th, err := s.Store.Q.GetThread(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
 		WriteError(w, http.StatusNotFound, "not_found", "thread not found")
 		return
 	} else if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	bot, err := s.Store.Q.GetPrimaryBot(ctx)
+	// M44：发言口径取线程所属 Bot 的 speech_since（没有 bot_id 的按主 Bot）
+	var bot db.Bot
+	if th.BotID != nil {
+		bot, err = s.Store.Q.GetBot(ctx, *th.BotID)
+	} else {
+		bot, err = s.Store.Q.GetPrimaryBot(ctx)
+	}
 	if err != nil {
 		writeErr(w, r, err)
 		return

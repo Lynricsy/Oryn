@@ -314,7 +314,7 @@ func TestAssistantModelAndThinkingSettings(t *testing.T) {
 		Model: "openai/gpt-old", ThinkingLevel: "low", Prompt: "hi",
 	})
 	require.NoError(t, err)
-	mainTh, err := e.c.EnsureMain(e.ctx)
+	mainTh, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		a, err1 := e.th.Get(e.ctx, existing.ID)
@@ -444,7 +444,7 @@ func TestAssistantModelAndThinkingSettings(t *testing.T) {
 // coordinator.model 非空时，全局助手主线恢复默认应显式回落到 coordinator.model，且重启后 get_state 保持不变。
 func TestAssistantMainResetFallsBackToCoordinatorModel(t *testing.T) {
 	e := newEnv(t, false, func(cfg *Config) { cfg.Model = "google/gemini-3" })
-	mainTh, err := e.c.EnsureMain(e.ctx)
+	mainTh, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		m, err := e.th.Get(e.ctx, mainTh.ID)
@@ -542,7 +542,7 @@ func TestAssistantSystemPromptRefreshesConversations(t *testing.T) {
 
 	conv, err := e.c.CreateConversation(e.ctx, threads.CoordinatorParams{Prompt: "hi"})
 	require.NoError(t, err)
-	mainTh, err := e.c.EnsureMain(e.ctx)
+	mainTh, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		a, err1 := e.th.Get(e.ctx, conv.ID)

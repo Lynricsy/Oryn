@@ -69,6 +69,9 @@ type Scheduler interface {
 	Delete(ctx context.Context, id string) error
 	SetEnabled(ctx context.Context, id string, enabled bool) (apigen.Schedule, error)
 	List(ctx context.Context, f schedule.Filter) ([]apigen.Schedule, error)
+	// BotArchived / BotUnarchived 暂停与恢复 Bot 的定时与它主线上的提醒（M44 D2；mainThreadID 空 = 没有主线）。
+	BotArchived(ctx context.Context, botID, mainThreadID string) error
+	BotUnarchived(ctx context.Context, botID, mainThreadID string) error
 }
 
 // 错误码（REST 与宿主工具共用；工具结果的文本以错误码开头）。
@@ -148,8 +151,9 @@ type Service struct {
 	bots *bots.Service
 	// mainPush 推送一条主线消息（M41 D3，SetMainPush 设置）；nil = 不推送。
 	mainPush func(ctx context.Context, threadID, text string)
-	// restrict 是主线受限一段的状态（M26，mu 保护）。
-	restrict mainRestrict
+	// mains 是 Bot id → 主线状态（M44，mains.go；mu 保护）；mainBots 是主线 id → Bot id（Observer 回调据此识别主线，不读库）。
+	mains    map[string]*botMain
+	mainBots map[string]string
 	// views 是全局助手视图的在途阻塞作答（M33，views.go）。
 	views viewWaits
 	// toolGroupLocks 是线程 id → *sync.Mutex：串行化同一对话的 load_tools（读、合并、存库与 set_host_tools 应答整条链路，
@@ -180,19 +184,11 @@ type Service struct {
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcome 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck   map[string]bool
 	questions map[string]string
-	// mainID / mainEp 是主线 id 与当前一段的计数和静止定时器（M19；Observer 回调据此识别主线，不读库）。
-	mainID string
-	mainEp mainEpisode
 	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
 	recoverWait map[string]bool
-	// promiseKey 是最近一次承诺追问针对的回合链（开启它的 user 消息条目 id；M40 promise.go，mu 保护）。
-	promiseKey string
 	// wdg 是看门狗的处置记录（M40 watchdog.go，mu 保护）。
-	wdg watchdogState
-	// inbox 是主线收件（交给助手的运行结果）的合并定时器（M19 步骤 3.3，mu 保护）；inboxMu 串行化投递。
-	inbox   inboxState
-	inboxMu sync.Mutex
-	wake    chan struct{}
+	wdg  watchdogState
+	wake chan struct{}
 	// confirmers 是确认卡动作 → 主人批准后的执行函数（onConfirm 在 New 里登记，之后只读）。守门人卡（gate_review）不在这里：
 	// 作答、挂出与过期由 gate.go 处理。
 	confirmers map[string]confirmExec
@@ -241,13 +237,17 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
+		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
+		bots: bots.New(bots.Config{Now: cfg.Now}, st),
 	}
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)
 	s.onConfirm(actionAPICall, s.confirmAPICall)
-	// M41：自动回合里改自己的身份与技能
+	// M41：自动回合里改自己的身份与技能；M44：自动回合里建、归档 Bot
 	s.onConfirm(ToolUpdateProfile, s.confirmUpdateProfile)
 	s.onConfirm(ToolWriteSkill, s.confirmWriteSkill)
+	s.onConfirm(ToolCreateBot, s.confirmCreateBot)
+	s.onConfirm(ToolArchiveBot, s.confirmArchiveBot)
 	// M42：非主人回合里新建或修改定时
 	s.onConfirm(string(apigen.ActionSetSchedule), s.confirmSetSchedule)
 	s.initGateOryn()
@@ -261,7 +261,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		}
 	}
 	// 主线 id 在构造时读出：Observer 回调（主线分段）不读库
-	s.loadMainID(context.Background())
+	s.loadMainIDs(context.Background())
 	return s
 }
 
@@ -341,8 +341,9 @@ func (s *Service) keepWarmLoop(ctx context.Context) {
 	}
 }
 
-// keepWarm 在协调宿主可用时确保主线存在、协调 orb 在运行、主线的 agent 已就绪（已就绪时什么也不做），并备好一个
+// keepWarm 在协调宿主可用时确保主 Bot 的主线存在、协调 orb 在运行、主线的 agent 已就绪（已就绪时什么也不做），并备好一个
 // 备用助手对话（见 spare.go）。主线常驻后，助手的协调宿主子进程一直在；新对话认领备用对话，连自己的 agent 启动也省掉。
+// 专职 Bot 的主线不常驻（M44：每个多一个 omp 进程），收到来料或主人打开时才启动，空闲按分段规则停下。
 func (s *Service) keepWarm(ctx context.Context) {
 	if s.checkHost(ctx) != nil {
 		return
@@ -350,7 +351,7 @@ func (s *Service) keepWarm(ctx context.Context) {
 	if r, ok := s.host.(hostLiveness); ok && r.CrashLooping() {
 		return
 	}
-	main, err := s.EnsureMain(ctx)
+	main, err := s.EnsureMain(ctx, bots.PrimaryID)
 	if err != nil {
 		slog.Debug("coord: 常驻检查拿不到主线", "err", err)
 		return

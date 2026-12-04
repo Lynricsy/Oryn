@@ -44,3 +44,32 @@ func (f *fixture) exec(q string, args ...any) {
 	_, err := f.st.DB.ExecContext(f.ctx, q, args...)
 	require.NoError(f.t, err)
 }
+
+// M44：推送标题与头像取线程所属的 Bot：专职 Bot 的主线用它自己的名字与头像，主 Bot 的主线不受影响。
+func TestMainNotificationTitlePerBot(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.st.Q.UpdateBotIdentity(f.ctx, db.UpdateBotIdentityParams{ID: "bot_primary", Name: new("小狐"), AvatarIcon: new("🦊")}))
+	require.NoError(t, f.st.Q.InsertBot(f.ctx, db.InsertBotParams{
+		ID: "bot_ops", Name: new("运维"), AvatarIcon: new("🛠"), SpeechSince: 1, CreatedAt: 1, UpdatedAt: 1,
+		CreatedBy: "owner", ComputerBinding: "shared", ShortID: "opsbot22",
+	}))
+	primary := f.thread("Main")
+	f.exec(`UPDATE threads SET kind = 'assistant', main = 1, bot_id = 'bot_primary' WHERE id = ?`, primary)
+	ops := f.thread("Main")
+	f.exec(`UPDATE threads SET kind = 'assistant', main = 1, bot_id = 'bot_ops' WHERE id = ?`, ops)
+
+	f.done(primary)
+	f.done(ops)
+	titles := map[string]string{}
+	for _, n := range f.notifications() {
+		titles[*n.ThreadID] = n.Title
+	}
+	assert.Equal(t, "小狐", titles[primary])
+	assert.Equal(t, "运维", titles[ops])
+	av := f.s.resolveAvatar(f.ctx, &ops, nil, "")
+	require.NotNil(t, av.Icon)
+	assert.Equal(t, "🛠", *av.Icon)
+	av = f.s.resolveAvatar(f.ctx, &primary, nil, "")
+	require.NotNil(t, av.Icon)
+	assert.Equal(t, "🦊", *av.Icon)
+}

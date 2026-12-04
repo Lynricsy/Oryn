@@ -16,14 +16,14 @@ import (
 // 排静止定时器与回合核查；守门人熔断计数照样复位。agent 自己的待答请求造成的 working → awaiting_input 不算回合结束。
 func TestCardsOnlyTurnEnd(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	fa := &fakeAfter{}
 	e.c.cfg.AfterFunc = fa.AfterFunc
 	turns := func() int {
 		e.c.mu.Lock()
 		defer e.c.mu.Unlock()
-		return e.c.mainEp.turns
+		return e.c.botMainLocked("").ep.turns
 	}
 	ev := func(id, prev, st string, cards bool) {
 		e.c.StateChanged(threads.StateEvent{ThreadID: id, Prev: prev, State: st, CardsOnly: cards})
@@ -70,7 +70,7 @@ func TestCardsOnlyTurnEnd(t *testing.T) {
 // M42：主线回合核查（tell_owner 送达兜底）在只剩确认卡的 awaiting_input 下照常进行；agent 自己在等作答时不核查。
 func TestMainTurnCheckWithCard(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'awaiting_input' WHERE id = ?`, main.ID)
 	require.NoError(t, err)

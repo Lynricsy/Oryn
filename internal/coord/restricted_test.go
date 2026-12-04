@@ -59,7 +59,7 @@ func TestRestrictedDeliversOnlyToRestrictedAgent(t *testing.T) {
 	e.c.cfg.AfterFunc = fa.AfterFunc
 	sent := make(chan string, 8)
 	e.c.sentInbox = func(_, text string) { sent <- text }
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.NoError(t, e.th.KeepWarm(e.ctx, main.ID))
 	require.Eventually(t, func() bool {
@@ -109,7 +109,7 @@ func TestRestrictedWaitsForStop(t *testing.T) {
 	e.c.cfg.AfterFunc = fa.AfterFunc
 	sent := make(chan string, 8)
 	e.c.sentInbox = func(_, text string) { sent <- text }
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.NoError(t, e.th.KeepWarm(e.ctx, main.ID))
 	require.Eventually(t, func() bool {
@@ -141,7 +141,7 @@ func TestRestrictedWaitsForStop(t *testing.T) {
 
 func TestRestrictedRejectsWriteTools(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	call := func(name string) threads.HostToolResult {
 		return e.c.HostToolCall(e.ctx, threads.HostToolCall{ThreadID: main.ID, Kind: threads.KindAssistant,
@@ -153,7 +153,7 @@ func TestRestrictedRejectsWriteTools(t *testing.T) {
 
 	// 受限的 Profile：只读工具加 tell_owner，不联网、没有 MCP 凭据
 	e.c.mu.Lock()
-	e.c.restrict.want = true
+	e.c.botMainLocked("").restrict.want = true
 	e.c.mu.Unlock()
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
@@ -171,11 +171,11 @@ func TestRestrictedRejectsWriteTools(t *testing.T) {
 // 受限投递的回合结束后，主线下一次启动取完整的 Profile。
 func TestRestrictedEndsAfterTaggedTurn(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	e.c.mu.Lock()
-	e.c.restrict.want = true
-	e.c.restrict.inflight = map[string]*restrictedSend{"k1": {since: e.clk.Now()}}
+	e.c.botMainLocked("").restrict.want = true
+	e.c.botMainLocked("").restrict.inflight = map[string]*restrictedSend{"k1": {since: e.clk.Now()}}
 	e.c.mu.Unlock()
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: main.ID, Tag: "inr_other", Status: threads.TurnCompleted})
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
@@ -193,26 +193,27 @@ func TestRestrictedEndsAfterTaggedTurn(t *testing.T) {
 // 占位清空。
 func TestRestrictedValveCancelsQueued(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	e.c.PostFinding(e.ctx, restrictedFinding("T1"))
 	rows, err := e.st.Q.ListPendingAssistantInbox(e.ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+	bm := e.c.botMain("")
 	sending := func() bool {
-		e.c.inboxMu.Lock()
-		defer e.c.inboxMu.Unlock()
-		return e.c.inbox.sending[rows[0].ID]
+		bm.sendMu.Lock()
+		defer bm.sendMu.Unlock()
+		return bm.inbox.sending[rows[0].ID]
 	}
 	text := "[Oryn research findings · automatic] 1 finding(s)."
-	e.c.inboxMu.Lock()
-	e.c.markSending(rows, true)
-	e.c.inboxMu.Unlock()
-	cancel, err := e.th.Deliver(e.ctx, main.ID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + "k1"}, e.c.inboxAck(main.ID, rows, text))
+	bm.sendMu.Lock()
+	bm.markSending(rows, true)
+	bm.sendMu.Unlock()
+	cancel, err := e.th.Deliver(e.ctx, main.ID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + "k1"}, e.c.inboxAck(bm, main.ID, rows, text))
 	require.NoError(t, err)
 	e.c.mu.Lock()
-	e.c.restrict.want = true
-	e.c.restrict.inflight = map[string]*restrictedSend{"k1": {cancel: cancel, rows: []string{rows[0].ID}, since: e.clk.Now()}}
+	bm.restrict.want = true
+	bm.restrict.inflight = map[string]*restrictedSend{"k1": {cancel: cancel, rows: []string{rows[0].ID}, since: e.clk.Now()}}
 	e.c.mu.Unlock()
 	require.Equal(t, 1, e.pendingInbox(), "agent 没接受：库里仍是待投")
 	require.True(t, sending())
@@ -223,7 +224,7 @@ func TestRestrictedValveCancelsQueued(t *testing.T) {
 	assert.Equal(t, 1, e.pendingInbox())
 	e.c.flushInbox(e.ctx) // 合并定时器到点
 	e.c.mu.Lock()
-	assert.Empty(t, e.c.restrict.inflight)
+	assert.Empty(t, bm.restrict.inflight)
 	e.c.mu.Unlock()
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
@@ -247,7 +248,7 @@ func TestRestrictedSwitchHoldsAutomation(t *testing.T) {
 		v, known := e.th.AgentVariant(e.ctx, mainID)
 		sent <- accepted{text, v, known}
 	}
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.True(t, e.th.AgentCold(e.ctx, main.ID), "主线处于分段休息后的冷状态")
 
@@ -314,7 +315,7 @@ func TestRestrictedScheduleResultGoesToRestrictedAgent(t *testing.T) {
 	e.c.cfg.AfterFunc = fa.AfterFunc
 	sent := make(chan string, 8)
 	e.c.sentInbox = func(_, text string) { sent <- text }
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	require.NoError(t, e.th.KeepWarm(e.ctx, main.ID))
 	require.Eventually(t, func() bool {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -45,8 +46,8 @@ const mainRestrictedNote = `## Limited turn
 
 This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
 
-// mainRestrict 是受限一段的状态（s.mu 保护）：want 为真时主线下一次启动取受限的 Profile；inflight 是已投出、回合还没
-// 结束的受限投递（键 = 标签去掉前缀）。
+// mainRestrict 是一条主线受限一段的状态（s.mu 保护）：want 为真时主线下一次启动取受限的 Profile；inflight 是已投出、回合
+// 还没结束的受限投递（键 = 标签去掉前缀）。每个 Bot 一份（M44）。
 type mainRestrict struct {
 	want     bool
 	inflight map[string]*restrictedSend
@@ -58,11 +59,12 @@ type restrictedSend struct {
 	since  time.Time
 }
 
-// mainRestricted 报告主线下一次启动是否取受限的 Profile。
-func (s *Service) mainRestricted() bool {
+// mainRestricted 报告主线 threadID 下一次启动是否取受限的 Profile。
+func (s *Service) mainRestricted(threadID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.restrict.want || len(s.restrict.inflight) > 0
+	bm := s.mainOfLocked(threadID)
+	return bm != nil && (bm.restrict.want || len(bm.restrict.inflight) > 0)
 }
 
 // restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。
@@ -88,7 +90,8 @@ func (s *Service) restrictedToolGate(c threads.HostToolCall) error {
 	return nil
 }
 
-// PostFinding 实现 research.Host：把一条发现写进主线收件（不截断：字段长度由研究服务保证）。
+// PostFinding 实现 research.Host：把一条发现写进主 Bot 的主线收件（M44：研究话题本期不按 Bot 分，发现一律交给主 Bot；
+// 不截断：字段长度由研究服务保证）。
 func (s *Service) PostFinding(ctx context.Context, f research.Finding) {
 	body, err := json.Marshal(f)
 	if err != nil {
@@ -107,7 +110,7 @@ func (s *Service) PostFinding(ctx context.Context, f research.Finding) {
 		slog.Warn("coord: 写入研究发现失败", "run", f.RunID, "err", err)
 		return
 	}
-	s.armInbox()
+	s.armInbox(bots.PrimaryID)
 }
 
 // inboxGroup 是待投收件里一段连续的同类行（受限与否、是否研究发现都相同）。
@@ -160,43 +163,43 @@ func (s *Service) markInbox(ctx context.Context, rows []db.AssistantInbox) {
 	}
 }
 
-// sendRestricted 把一组受限收件投给受限的主线 agent（agent 接受后才标为已投递，见 inboxAck）。先占位（此后任何一次启动
-// 取到的都是受限 Profile），再看 orbd 报回的变体：不是 main_restricted 就让主线在静止后重启、排一次重查，本次不投。
-// 调用方持 inboxMu、不持 s.mu。
-func (s *Service) sendRestricted(ctx context.Context, mainID string, rows []db.AssistantInbox, text string) bool {
+// sendRestricted 把一组受限收件投给 Bot 受限的主线 agent（agent 接受后才标为已投递，见 inboxAck）。先占位（此后任何一次
+// 启动取到的都是受限 Profile），再看 orbd 报回的变体：不是 main_restricted 就让主线在静止后重启、排一次重查，本次不投。
+// 调用方持 bm.sendMu、不持 s.mu。
+func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string, rows []db.AssistantInbox, text string) bool {
 	key := ids.New("inr")
 	rowIDs := make([]string, len(rows))
 	for i, r := range rows {
 		rowIDs[i] = r.ID
 	}
 	s.mu.Lock()
-	s.restrict.want = true
-	if s.restrict.inflight == nil {
-		s.restrict.inflight = map[string]*restrictedSend{}
+	bm.restrict.want = true
+	if bm.restrict.inflight == nil {
+		bm.restrict.inflight = map[string]*restrictedSend{}
 	}
-	s.restrict.inflight[key] = &restrictedSend{rows: rowIDs, since: s.cfg.Now()}
+	bm.restrict.inflight[key] = &restrictedSend{rows: rowIDs, since: s.cfg.Now()}
 	s.mu.Unlock()
 
 	if v, known := s.th.AgentVariant(ctx, mainID); !known || v != research.VariantMainRestricted {
-		s.dropRestricted(key)
+		s.dropRestricted(bm, key)
 		s.th.RefreshAgent(ctx, mainID)
 		if err := s.th.KeepWarm(ctx, mainID); err == nil {
-			s.retryModeLater()
+			s.retryModeLater(bm)
 		} else {
-			slog.Info("coord: 主线暂不能以受限方式启动，稍后重试", "err", err)
+			slog.Info("coord: 主线暂不能以受限方式启动，稍后重试", "bot", bm.botID, "err", err)
 		}
 		return false
 	}
-	s.markSending(rows, true)
-	cancel, err := s.th.Deliver(ctx, mainID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + key}, s.inboxAck(mainID, rows, text))
+	bm.markSending(rows, true)
+	cancel, err := s.th.Deliver(ctx, mainID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + key}, s.inboxAck(bm, mainID, rows, text))
 	if err != nil {
-		s.markSending(rows, false)
-		slog.Info("coord: 受限收件投递失败，稍后重试", "pending", len(rows), "err", err)
-		s.dropRestricted(key)
+		bm.markSending(rows, false)
+		slog.Info("coord: 受限收件投递失败，稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)
+		s.dropRestricted(bm, key)
 		return false
 	}
 	s.mu.Lock()
-	if p := s.restrict.inflight[key]; p != nil {
+	if p := bm.restrict.inflight[key]; p != nil {
 		p.cancel = cancel
 	}
 	s.mu.Unlock()
@@ -204,24 +207,24 @@ func (s *Service) sendRestricted(ctx context.Context, mainID string, rows []db.A
 }
 
 // dropRestricted 删掉一个占位（不改 want）。
-func (s *Service) dropRestricted(key string) {
+func (s *Service) dropRestricted(bm *botMain, key string) {
 	s.mu.Lock()
-	delete(s.restrict.inflight, key)
+	delete(bm.restrict.inflight, key)
 	s.mu.Unlock()
 }
 
-// retryModeLater 在 mainModeRetry 之后重跑一次 flushInbox（已排过则不重排）。
-func (s *Service) retryModeLater() {
+// retryModeLater 在 mainModeRetry 之后重跑一次这个 Bot 的 flushBotInbox（已排过则不重排）。
+func (s *Service) retryModeLater(bm *botMain) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.inbox.retry != nil {
+	if bm.inbox.retry != nil {
 		return
 	}
-	s.inbox.retry = s.cfg.AfterFunc(mainModeRetry, func() {
+	bm.inbox.retry = s.cfg.AfterFunc(mainModeRetry, func() {
 		s.mu.Lock()
-		s.inbox.retry = nil
+		bm.inbox.retry = nil
 		s.mu.Unlock()
-		s.flushInbox(context.Background())
+		s.flushBotInbox(context.Background(), bm)
 	})
 }
 
@@ -229,21 +232,26 @@ func (s *Service) retryModeLater() {
 func (s *Service) restrictedTurnEnded(ev threads.TurnEvent) {
 	key := strings.TrimPrefix(ev.Tag, inboxTagPrefix)
 	s.mu.Lock()
-	if _, ok := s.restrict.inflight[key]; !ok {
+	bm := s.mainOfLocked(ev.ThreadID)
+	if bm == nil {
 		s.mu.Unlock()
 		return
 	}
-	delete(s.restrict.inflight, key)
-	ended := len(s.restrict.inflight) == 0
+	if _, ok := bm.restrict.inflight[key]; !ok {
+		s.mu.Unlock()
+		return
+	}
+	delete(bm.restrict.inflight, key)
+	ended := len(bm.restrict.inflight) == 0
 	if ended {
-		s.restrict.want = false
+		bm.restrict.want = false
 	}
 	s.mu.Unlock()
 	if ended {
 		go func() {
 			ctx := context.Background()
 			s.resetMainMode(ctx, ev.ThreadID)
-			s.flushInbox(ctx)
+			s.flushBotInbox(ctx, bm)
 		}()
 	}
 }
@@ -258,34 +266,40 @@ func (s *Service) resetMainMode(ctx context.Context, mainID string) {
 	}
 }
 
-// expireRestricted 是受限投递的保险（retryInbox 调用）：超过 mainRestrictMax 的占位先撤回还在排队的消息（撤回成功时
-// 收件不再等应答，下次 flushInbox 重投），再删除；占位因此清空时复位。
+// expireRestricted 是受限投递的保险（retryInbox 调用）：每个 Bot 超过 mainRestrictMax 的占位先撤回还在排队的消息（撤回
+// 成功时收件不再等应答，下次 flushBotInbox 重投），再删除；占位因此清空时复位。
 func (s *Service) expireRestricted(ctx context.Context) {
+	for _, id := range s.knownBots() {
+		s.expireBotRestricted(ctx, s.botMain(id))
+	}
+}
+
+func (s *Service) expireBotRestricted(ctx context.Context, bm *botMain) {
 	cutoff := s.cfg.Now().Add(-mainRestrictMax)
 	s.mu.Lock()
 	var old []*restrictedSend
-	for k, p := range s.restrict.inflight {
+	for k, p := range bm.restrict.inflight {
 		if p.since.Before(cutoff) {
 			old = append(old, p)
-			delete(s.restrict.inflight, k)
+			delete(bm.restrict.inflight, k)
 		}
 	}
-	ended := len(old) > 0 && len(s.restrict.inflight) == 0
+	ended := len(old) > 0 && len(bm.restrict.inflight) == 0
 	if ended {
-		s.restrict.want = false
+		bm.restrict.want = false
 	}
-	mainID := s.mainID
+	mainID := bm.mainID
 	s.mu.Unlock()
 	for _, p := range old {
-		slog.Warn("coord: 受限投递超时仍没有回合结束", "rows", len(p.rows))
+		slog.Warn("coord: 受限投递超时仍没有回合结束", "bot", bm.botID, "rows", len(p.rows))
 		if p.cancel == nil || !p.cancel() {
 			continue
 		}
-		s.inboxMu.Lock()
+		bm.sendMu.Lock()
 		for _, id := range p.rows {
-			delete(s.inbox.sending, id)
+			delete(bm.inbox.sending, id)
 		}
-		s.inboxMu.Unlock()
+		bm.sendMu.Unlock()
 	}
 	if ended {
 		s.resetMainMode(ctx, mainID)

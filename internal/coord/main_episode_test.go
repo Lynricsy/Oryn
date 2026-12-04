@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -91,7 +92,7 @@ func addMainEntry(t *testing.T, e *env, threadID, id, parent string, ts int64, r
 
 func TestMainInitFramesAndTools(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
@@ -123,7 +124,7 @@ func TestMainInitFramesAndTools(t *testing.T) {
 
 func TestMainNotes(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	n, err := e.c.Notes(e.ctx)
 	require.NoError(t, err)
@@ -137,7 +138,7 @@ func TestMainNotes(t *testing.T) {
 	require.NotNil(t, n.UpdatedAt)
 
 	// 上限按 Unicode 字符：1500 个汉字可以，1501 个不行
-	ok := strings.Repeat("字", mainNotesMax)
+	ok := strings.Repeat("字", bots.MaxNotesRunes)
 	_, err = e.c.PutNotes(e.ctx, ok)
 	require.NoError(t, err)
 	b, _ := json.Marshal(map[string]string{"text": ok + "多"})
@@ -155,7 +156,7 @@ func TestMainNotes(t *testing.T) {
 
 func TestMainBrief(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	brief, err := e.c.mainBrief(e.ctx, main.ID)
 	require.NoError(t, err)
@@ -209,7 +210,7 @@ func TestMainBrief(t *testing.T) {
 // 正文用落库的那份）、兜底锚点各一条；草稿与被拒绝（没有落库）的 tell_owner 不取；之前的回合仍按旧规则。
 func TestMainBriefSpeech(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	base := time.Date(2026, 11, 14, 2, 0, 0, 0, time.UTC).UnixMilli()
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bots SET speech_since = ? WHERE is_primary = 1`, base+3*60_000)
@@ -273,7 +274,7 @@ func TestMainBriefSpeech(t *testing.T) {
 // 新分支），不混入被舍弃的旧分支。
 func TestMainBriefIgnoresAbandonedBranch(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	base := time.Date(2026, 11, 14, 2, 0, 0, 0, time.UTC).UnixMilli()
 	n := 0
@@ -303,7 +304,7 @@ func TestMainBriefIgnoresAbandonedBranch(t *testing.T) {
 
 func TestMainEpisodeEnds(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	fa := &fakeAfter{}
 	e.c.cfg.AfterFunc = fa.AfterFunc
@@ -350,7 +351,7 @@ func TestMainEpisodeEnds(t *testing.T) {
 // 必须什么都不做——不清计数、不结束一段；新定时器照常生效。
 func TestMainEpisodeStaleTimer(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	fa := &fakeAfter{}
 	e.c.cfg.AfterFunc = fa.AfterFunc
@@ -373,7 +374,7 @@ func TestMainEpisodeStaleTimer(t *testing.T) {
 	default:
 	}
 	e.c.mu.Lock()
-	turns, hasTimer := e.c.mainEp.turns, e.c.mainEp.stop != nil
+	turns, hasTimer := e.c.botMainLocked("").ep.turns, e.c.botMainLocked("").ep.stop != nil
 	e.c.mu.Unlock()
 	assert.Equal(t, 2, turns, "旧回调不清计数")
 	assert.True(t, hasTimer, "新定时器仍在")
@@ -391,6 +392,6 @@ func TestMainEpisodeStaleTimer(t *testing.T) {
 	default:
 	}
 	e.c.mu.Lock()
-	assert.Equal(t, 1, e.c.mainEp.turns)
+	assert.Equal(t, 1, e.c.botMainLocked("").ep.turns)
 	e.c.mu.Unlock()
 }

@@ -637,7 +637,9 @@ const (
 	ActionAPICall             AutomationActionAction = "api_call"
 	ActionAbortThread         AutomationActionAction = "abort_thread"
 	ActionAddTodo             AutomationActionAction = "add_todo"
+	ActionArchiveBot          AutomationActionAction = "archive_bot"
 	ActionArchiveThread       AutomationActionAction = "archive_thread"
+	ActionCreateBot           AutomationActionAction = "create_bot"
 	ActionCreateBox           AutomationActionAction = "create_box"
 	ActionCreateProject       AutomationActionAction = "create_project"
 	ActionCreateSpace         AutomationActionAction = "create_space"
@@ -690,7 +692,11 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionAddTodo:
 		return true
+	case ActionArchiveBot:
+		return true
 	case ActionArchiveThread:
+		return true
+	case ActionCreateBot:
 		return true
 	case ActionCreateBox:
 		return true
@@ -7454,7 +7460,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -7486,7 +7492,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.
@@ -8208,6 +8214,9 @@ type CoordinatorStatus struct {
 
 // CreateAssistantConversationRequest 新助手对话的第一条用户消息；全部省略 = 空对话
 type CreateAssistantConversationRequest struct {
+	// BotID M44：新对话所属的 Bot；省略 = 主 Bot。不存在 → 404 `not_found`，已归档 → 400 `invalid_request`
+	BotID *BotID `json:"botId,omitempty"`
+
 	// Files 文件库里的文件 id（`uploadAssistantFile`）；绑定到新对话
 	Files         []AssistantFileID `json:"files,omitempty"`
 	Images        []ImageContent    `json:"images,omitempty"`
@@ -9411,6 +9420,12 @@ type LinkCtlAgentStartParams struct {
 	// ProjectID `prj_<ulid>`
 	ProjectID  *ProjectID `json:"projectId,omitempty"`
 	SessionDir string     `json:"sessionDir"`
+
+	// Skills M44：全局助手对话加载的技能白名单（omp `--skills` 的 glob，按技能名匹配），由控制面按对话所属的 Bot 下发：
+	// `[oryn, oryn-docs, bot-*]`（主 Bot）或 `[oryn, oryn-docs, b<短 id>-*]`（专职 Bot），各 Bot 的技能互不可见。
+	// 只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
+	// 一律不加载技能。只有协调宿主接受。
+	Skills []string `json:"skills,omitempty"`
 
 	// SystemPrompt M9 协调档的系统提示词（以字面量传给 omp `--system-prompt`，必须含换行，否则 `invalid_params`）；只有协调宿主接受
 	SystemPrompt *string `json:"systemPrompt,omitempty"`
@@ -15750,6 +15765,9 @@ type Thread struct {
 	// ArchivedAt UTC 毫秒时间戳
 	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
 
+	// BotID M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略
+	BotID *BotID `json:"botId,omitempty"`
+
 	// ChildCount 子线程（fork 产生）数量，侧边栏显示 `n/m` 用
 	ChildCount *int `json:"childCount,omitempty"`
 
@@ -15792,7 +15810,7 @@ type Thread struct {
 	// LeafEntryID 活动分支的叶子条目。省略 = 未知（按最后一条条目回溯）；空串 = 明确的空分支（回退到了会话第一条消息之前，当前会话文件不在活动分支上）
 	LeafEntryID *string `json:"leafEntryId,omitempty"`
 
-	// Main 是否为全局助手的主线对话（M19，`kind = assistant` 的单例）；不是则省略
+	// Main 是否为某个 Bot 的主线对话（M19；M44 起每个 Bot 一条，见 `botId`）；不是则省略
 	Main  *bool     `json:"main,omitempty"`
 	Model *ModelRef `json:"model,omitempty"`
 
@@ -21996,7 +22014,7 @@ type ServerInterface interface {
 	// ListAssistantGateTools 助手各 MCP 服务器的工具与守门人判定预览（M42）
 	// (GET /api/v1/assistant/gate/tools)
 	ListAssistantGateTools(w http.ResponseWriter, r *http.Request)
-	// GetAssistantMain 全局助手的主线对话（M19；没有则创建）
+	// GetAssistantMain 主 Bot 的主线对话（M19；没有则创建；M44 起是 `getBotMain` 对主 Bot 的别名）
 	// (GET /api/v1/assistant/main)
 	GetAssistantMain(w http.ResponseWriter, r *http.Request)
 	// GetAssistantNotes 主线备忘（M19）
@@ -22149,6 +22167,9 @@ type ServerInterface interface {
 	// PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
 	// (PUT /api/v1/bots/{id}/identity)
 	PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
+	// (GET /api/v1/bots/{id}/main)
+	GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// GetBotNotes Bot 的主线备忘（M44：每个 Bot 一份）
 	// (GET /api/v1/bots/{id}/notes)
 	GetBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -23619,7 +23640,7 @@ func (_ Unimplemented) ListAssistantGateTools(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAssistantMain 全局助手的主线对话（M19；没有则创建）
+// GetAssistantMain 主 Bot 的主线对话（M19；没有则创建；M44 起是 `getBotMain` 对主 Bot 的别名）
 // (GET /api/v1/assistant/main)
 func (_ Unimplemented) GetAssistantMain(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -23922,6 +23943,12 @@ func (_ Unimplemented) ArchiveBot(w http.ResponseWriter, r *http.Request, id Bot
 // PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
 // (PUT /api/v1/bots/{id}/identity)
 func (_ Unimplemented) PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
+// (GET /api/v1/bots/{id}/main)
+func (_ Unimplemented) GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -29208,6 +29235,32 @@ func (siw *ServerInterfaceWrapper) PutBotIdentity(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutBotIdentity(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotMain operation middleware
+func (siw *ServerInterfaceWrapper) GetBotMain(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotMain(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40863,6 +40916,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/unarchive", wrapper.UnarchiveBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/main", wrapper.GetBotMain)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/notes", wrapper.GetBotNotes)

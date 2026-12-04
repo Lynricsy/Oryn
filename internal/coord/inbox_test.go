@@ -225,7 +225,7 @@ func TestInboxMarkedOnlyAfterAgentAccepts(t *testing.T) {
 	e.c.cfg.AfterFunc = fa.AfterFunc
 	sent := make(chan string, 8)
 	e.c.sentInbox = func(_, text string) { sent <- text }
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 
 	arrived, release := e.orbs.GateCall("agent.start")
@@ -277,7 +277,7 @@ func hasTool(defs []apigen.OmpFrame, name string) bool {
 // orynEndTurn；空文本与超长被拒。
 func TestTellOwnerTool(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	var pushed []string
 	e.c.SetMainPush(func(_ context.Context, threadID, text string) { pushed = append(pushed, threadID+":"+text) })

@@ -60,6 +60,17 @@ VALUES (@id, @kind, @source_id, @source_name, @thread_id, @outcome, @body, sqlc.
 -- name: ListPendingAssistantInbox :many
 SELECT * FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT @lim;
 
+-- M44: one bot's pending rows (NULL bot_id = the primary bot).
+-- name: ListPendingAssistantInboxForBot :many
+SELECT * FROM assistant_inbox
+WHERE delivered_at IS NULL AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(@bot_id AS TEXT)
+ORDER BY created_at, id LIMIT @lim;
+
+-- M44: the bots that have pending rows (NULL bot_id = the primary bot).
+-- name: ListPendingAssistantInboxBots :many
+SELECT DISTINCT CAST(COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) AS TEXT) AS bot
+FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY bot;
+
 -- name: MarkAssistantInboxDelivered :exec
 UPDATE assistant_inbox SET delivered_at = @delivered_at WHERE id = @id;
 

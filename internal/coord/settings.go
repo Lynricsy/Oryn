@@ -212,9 +212,9 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	promptChanged := prev.systemPrompt != systemPrompt
 	willRestart := policyChanged || promptChanged
 	if modelChanged || thinkingChanged {
-		s.syncMainModel(ctx, modelChanged, model, thinkingChanged, thinking, willRestart)
+		s.syncMainModel(ctx, "", modelChanged, model, thinkingChanged, thinking, willRestart)
 	}
-	// M41 D5：主人改思考档位时清掉主 Bot 自己设的覆盖（上面已按设置切了主线）
+	// M41 D5：主人改思考档位时清掉各 Bot 自己设的覆盖（上面已按设置切了各条主线）
 	if thinkingChanged {
 		s.clearBotEffort(ctx)
 	}
@@ -250,17 +250,29 @@ func (s *Service) defaultThinkingLevel() string {
 	return agentcfg.ParseDefaultThinkingLevel(b)
 }
 
-// syncMainModel 将全局助手默认模型或思考档位的变化同步到已存在的主线对话（已有其他助手对话不切换）。
-// 恢复默认时显式传入解析出的默认值（coordinator.model 或 default role，以及 config.yml 的 defaultThinkingLevel），
-// 避免有历史会话的主线在 open_session 时恢复磁盘里的旧模型与旧思考档位。
-func (s *Service) syncMainModel(ctx context.Context, modelChanged bool, model *string, thinkingChanged bool, thinking *string, willRestart bool) {
-	row, err := s.st.Q.GetMainThread(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	if err != nil {
-		slog.Warn("coord: 查询主线对话失败", "err", err)
-		return
+// syncMainModel 将全局助手默认模型或思考档位的变化同步到已存在的主线对话（已有其他助手对话不切换）：botID 非空时只同步
+// 这个 Bot 的主线（set_effort），空 = 全部主线（设置变更）。恢复默认时显式传入解析出的默认值（coordinator.model 或
+// default role，以及 config.yml 的 defaultThinkingLevel），避免有历史会话的主线在 open_session 时恢复磁盘里的旧模型与
+// 旧思考档位。
+func (s *Service) syncMainModel(ctx context.Context, botID string, modelChanged bool, model *string, thinkingChanged bool, thinking *string, willRestart bool) {
+	var mains []db.Thread
+	if botID != "" {
+		row, err := s.st.Q.GetMainThreadByBot(ctx, botID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return
+		}
+		if err != nil {
+			slog.Warn("coord: 查询主线对话失败", "bot", botID, "err", err)
+			return
+		}
+		mains = []db.Thread{row}
+	} else {
+		rows, err := s.st.Q.ListMainThreads(ctx)
+		if err != nil {
+			slog.Warn("coord: 查询主线对话失败", "err", err)
+			return
+		}
+		mains = rows
 	}
 	u := threads.CoordinatorModelUpdate{
 		SetModel:    modelChanged,
@@ -282,8 +294,13 @@ func (s *Service) syncMainModel(ctx context.Context, modelChanged bool, model *s
 			u.ResetToDefaultThinking = true
 		}
 	}
-	if err := s.th.SyncCoordinatorModel(ctx, row.ID, u); err != nil {
-		slog.Warn("coord: 同步主线模型或思考档位失败", "thread", row.ID, "err", err)
+	for _, row := range mains {
+		if row.ArchivedAt != nil {
+			continue
+		}
+		if err := s.th.SyncCoordinatorModel(ctx, row.ID, u); err != nil {
+			slog.Warn("coord: 同步主线模型或思考档位失败", "thread", row.ID, "err", err)
+		}
 	}
 }
 

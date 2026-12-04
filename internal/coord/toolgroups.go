@@ -91,8 +91,10 @@ var toolGroups = []toolGroup{
 	},
 	{
 		name:    "self",
-		summary: "change yourself: your name, title, persona, avatar, how hard you think, and your own skills.",
-		has:     func(n string) bool { return n == ToolUpdateProfile || n == ToolSetEffort || n == ToolWriteSkill },
+		summary: "change yourself: your name, title, persona, avatar, how hard you think, and your own skills; create a specialist bot as a colleague, or archive one you created.",
+		has: func(n string) bool {
+			return n == ToolUpdateProfile || n == ToolSetEffort || n == ToolWriteSkill || n == ToolCreateBot || n == ToolArchiveBot
+		},
 	},
 }
 

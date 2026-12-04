@@ -650,6 +650,83 @@ func (q *Queries) ListPendingAssistantInbox(ctx context.Context, lim int64) ([]A
 	return items, nil
 }
 
+const listPendingAssistantInboxBots = `-- name: ListPendingAssistantInboxBots :many
+SELECT DISTINCT CAST(COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) AS TEXT) AS bot
+FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY bot
+`
+
+// M44: the bots that have pending rows (NULL bot_id = the primary bot).
+func (q *Queries) ListPendingAssistantInboxBots(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingAssistantInboxBots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var bot string
+		if err := rows.Scan(&bot); err != nil {
+			return nil, err
+		}
+		items = append(items, bot)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingAssistantInboxForBot = `-- name: ListPendingAssistantInboxForBot :many
+SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id FROM assistant_inbox
+WHERE delivered_at IS NULL AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(?1 AS TEXT)
+ORDER BY created_at, id LIMIT ?2
+`
+
+type ListPendingAssistantInboxForBotParams struct {
+	BotID string `json:"botId"`
+	Lim   int64  `json:"lim"`
+}
+
+// M44: one bot's pending rows (NULL bot_id = the primary bot).
+func (q *Queries) ListPendingAssistantInboxForBot(ctx context.Context, arg ListPendingAssistantInboxForBotParams) ([]AssistantInbox, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingAssistantInboxForBot, arg.BotID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AssistantInbox{}
+	for rows.Next() {
+		var i AssistantInbox
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.SourceID,
+			&i.SourceName,
+			&i.ThreadID,
+			&i.Outcome,
+			&i.Body,
+			&i.Error,
+			&i.CreatedAt,
+			&i.DeliveredAt,
+			&i.Restricted,
+			&i.BotID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markAssistantInboxDelivered = `-- name: MarkAssistantInboxDelivered :exec
 UPDATE assistant_inbox SET delivered_at = ?1 WHERE id = ?2
 `

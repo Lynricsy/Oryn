@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -242,9 +243,17 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 }
 
 // CreateConversation 新建一个全局助手对话（无标题，由 omp 自动起标题）。p 只取第一条用户消息与模型、思考档位
-// （Prompt、Images、Files、Model、ThinkingLevel；全空 = 空对话），Kind 与 OrbID 由这里填；Model 为空用默认模型。
-// 有就绪的备用对话时直接认领它（agent 已在跑，免冷启动），否则新建并起 agent。
+// （Prompt、Images、Files、Model、ThinkingLevel；全空 = 空对话）与所属 Bot（BotID，空 = 主 Bot），Kind 与 OrbID 由这里填；
+// Model 为空用默认模型。主 Bot 的对话在有就绪的备用对话时直接认领它（agent 已在跑，免冷启动），否则新建并起 agent；
+// 备用对话只给主 Bot 预热，专职 Bot 的对话按需新建（M44）。
 func (s *Service) CreateConversation(ctx context.Context, p threads.CoordinatorParams) (apigen.Thread, error) {
+	botID := p.BotID
+	if botID == "" {
+		botID = bots.PrimaryID
+	}
+	if _, err := s.activeBot(ctx, botID); err != nil {
+		return apigen.Thread{}, err
+	}
 	if err := s.checkHost(ctx); err != nil {
 		return apigen.Thread{}, err
 	}
@@ -261,25 +270,51 @@ func (s *Service) CreateConversation(ctx context.Context, p threads.CoordinatorP
 	}
 	params := threads.CoordinatorParams{
 		Kind: threads.KindAssistant, OrbID: orbID, Model: p.Model, ThinkingLevel: p.ThinkingLevel,
-		Prompt: p.Prompt, Images: p.Images, Files: p.Files,
+		Prompt: p.Prompt, Images: p.Images, Files: p.Files, BotID: botID,
 	}
-	if t, ok, err := s.claimSpare(ctx, orbID, params); ok || err != nil {
-		return t, err
+	if botID == bots.PrimaryID {
+		if t, ok, err := s.claimSpare(ctx, orbID, params); ok || err != nil {
+			return t, err
+		}
 	}
 	return s.th.CreateCoordinator(ctx, params)
 }
 
-// EnsureMain 返回全局助手的主线对话，没有则创建（M19；全库唯一，只由这里创建）。持 createMu：并发调用只建一行。
-// 主线带固定标题（title_source = user），omp 不会改名。
-func (s *Service) EnsureMain(ctx context.Context) (apigen.Thread, error) {
-	s.createMu.Lock()
-	defer s.createMu.Unlock()
-	row, err := s.st.Q.GetMainThread(ctx)
+// activeBot 返回未归档的 Bot：不存在 → not_found，已归档 → invalid_request。
+func (s *Service) activeBot(ctx context.Context, botID string) (db.Bot, error) {
+	b, err := s.st.Q.GetBot(ctx, botID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Bot{}, errf(CodeNotFound, "no bot %s", botID)
+	}
+	if err != nil {
+		return db.Bot{}, err
+	}
+	if b.ArchivedAt != nil {
+		return db.Bot{}, errf(CodeInvalid, "bot %s is archived", botID)
+	}
+	return b, nil
+}
+
+// EnsureMain 返回 Bot 的主线对话，没有则创建（M19；M44 起每个 Bot 一条，只由这里创建）。按 Bot 单飞：同一 Bot 的并发
+// 调用只建一行，不同 Bot 互不等待。botID 为空 = 主 Bot。已有主线时原样返回（已归档的 Bot 返回它已归档的主线）；
+// 新建时 Bot 必须存在且未归档。主线带固定标题（title_source = user），omp 不会改名。
+func (s *Service) EnsureMain(ctx context.Context, botID string) (apigen.Thread, error) {
+	if botID == "" {
+		botID = bots.PrimaryID
+	}
+	bm := s.botMain(botID)
+	bm.ensureMu.Lock()
+	defer bm.ensureMu.Unlock()
+	row, err := s.st.Q.GetMainThreadByBot(ctx, botID)
 	if err == nil {
-		s.setMainID(row.ID)
+		s.setMainID(botID, row.ID)
 		return s.th.Get(ctx, row.ID)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return apigen.Thread{}, err
+	}
+	b, err := s.activeBot(ctx, botID)
+	if err != nil {
 		return apigen.Thread{}, err
 	}
 	if err := s.checkHost(ctx); err != nil {
@@ -290,15 +325,15 @@ func (s *Service) EnsureMain(ctx context.Context) (apigen.Thread, error) {
 		return apigen.Thread{}, err
 	}
 	defModel, defThinking := s.assistantDefaults(ctx)
-	// M41 D5：主 Bot 自己设的思考档位覆盖设置里的档位（只管主线）
-	if e := s.botEffort(ctx); e != "" {
-		defThinking = e
+	// M41 D5：Bot 自己设的思考档位覆盖设置里的档位（只管主线）
+	if b.Effort != nil && *b.Effort != "" {
+		defThinking = *b.Effort
 	}
 	t, err := s.th.CreateCoordinator(ctx, threads.CoordinatorParams{
-		Kind: threads.KindAssistant, Main: true, OrbID: orbID, Model: defModel, ThinkingLevel: defThinking, Title: "Main",
+		Kind: threads.KindAssistant, Main: true, BotID: botID, OrbID: orbID, Model: defModel, ThinkingLevel: defThinking, Title: "Main",
 	})
 	if err == nil {
-		s.setMainID(t.ID)
+		s.setMainID(botID, t.ID)
 	}
 	return t, err
 }

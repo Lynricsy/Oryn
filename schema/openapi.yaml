@@ -5113,10 +5113,10 @@ paths:
     get:
       tags: [spaces]
       operationId: getAssistantMain
-      summary: 全局助手的主线对话（M19；没有则创建）
+      summary: 主 Bot 的主线对话（M19；没有则创建；M44 起是 `getBotMain` 对主 Bot 的别名）
       description: |
-        主线是 `kind = assistant`、`main = true` 的单例，不能归档或删除，不出现在助手对话列表里。
-        需要新建而协调宿主不可用时 409 `coordinator_unavailable`。
+        主线是 `kind = assistant`、`main = true` 的对话，每个 Bot 一条（M44），不能经 PATCH 归档或删除（专职 Bot 归档时随之归档），
+        不出现在助手对话列表里。需要新建而协调宿主不可用时 409 `coordinator_unavailable`。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -5325,6 +5325,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Bot' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/main:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: getBotMain
+      summary: Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
+      description: |
+        已归档的 Bot 返回它已归档的主线，没有主线时 400 `invalid_request`；不存在 → 404 `not_found`。需要新建而协调宿主
+        不可用时 409 `coordinator_unavailable`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 主线
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadEnvelope' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/notes:
     parameters:
@@ -14055,6 +14076,10 @@ components:
           items: { $ref: '#/components/schemas/ImageContent' }
         model: { $ref: '#/components/schemas/ModelRef' }
         thinkingLevel: { type: string }
+        botId:
+          allOf:
+            - $ref: '#/components/schemas/BotId'
+          description: M44：新对话所属的 Bot；省略 = 主 Bot。不存在 → 404 `not_found`，已归档 → 400 `invalid_request`
     AssistantSettings:
       type: object
       description: 全局助手的设置（M19）
@@ -15464,7 +15489,11 @@ components:
           description: 触发规则建立的 issue 任务或发布哨兵状态（M15）；没有则省略
         main:
           type: boolean
-          description: 是否为全局助手的主线对话（M19，`kind = assistant` 的单例）；不是则省略
+          description: 是否为某个 Bot 的主线对话（M19；M44 起每个 Bot 一条，见 `botId`）；不是则省略
+        botId:
+          allOf:
+            - $ref: '#/components/schemas/BotId'
+          description: M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略
         workState:
           allOf:
             - $ref: '#/components/schemas/ThreadWorkState'
@@ -17127,13 +17156,14 @@ components:
           x-enum-varnames: [OriginOwner, OriginAuto]
         action:
           type: string
-          description: 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
+          description: 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
           enum: [create_thread, send_message, archive_thread, set_schedule, delete_schedule, update_thread, abort_thread,
             set_thread_model, fork_thread, wake_thread, delete_thread, create_project, update_project, delete_project,
             create_space, update_space, delete_space, set_trigger, delete_trigger, pause_orb, wake_orb, delete_orb,
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
-            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review]
+            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
+            create_bot, archive_bot]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -17141,7 +17171,7 @@ components:
             ActionPutThreadFile, ActionWriteProjectConfig, ActionDeleteProjectConfig, ActionShareThread, ActionRevokeShare,
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
-            ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview]
+            ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -20862,6 +20892,15 @@ components:
         systemPrompt:
           type: string
           description: M9 协调档的系统提示词（以字面量传给 omp `--system-prompt`，必须含换行，否则 `invalid_params`）；只有协调宿主接受
+        skills:
+          type: array
+          description: |
+            M44：全局助手对话加载的技能白名单（omp `--skills` 的 glob，按技能名匹配），由控制面按对话所属的 Bot 下发：
+            `[oryn, oryn-docs, bot-*]`（主 Bot）或 `[oryn, oryn-docs, b<短 id>-*]`（专职 Bot），各 Bot 的技能互不可见。
+            只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
+            一律不加载技能。只有协调宿主接受。
+          items: { type: string, pattern: '^[a-z0-9*-]{1,64}$' }
+          maxItems: 16
         web:
           type: boolean
           description: |

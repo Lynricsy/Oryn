@@ -55,7 +55,7 @@ func tellCall(id, text string) []any {
 // 有回报登记、本回合链派过线程时不追问）；主人回合里说过话又干了活没汇报 → 收尾提醒一次。
 func TestMainTurnCheck(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
 	require.NoError(t, err)
@@ -100,13 +100,13 @@ func TestMainTurnCheck(t *testing.T) {
 
 	// 追问开启的回合：结束时不计入一段的回合数，也不核查
 	e.c.mu.Lock()
-	turns := e.c.mainEp.turns
+	turns := e.c.botMainLocked("").ep.turns
 	e.c.mu.Unlock()
 	e.c.StateChanged(threads.StateEvent{ThreadID: main.ID, Prev: threads.StateIdle, State: threads.StateWorking})
 	e.c.StateChanged(threads.StateEvent{ThreadID: main.ID, Prev: threads.StateWorking, State: threads.StateIdle})
 	e.c.mu.Lock()
-	assert.Equal(t, turns, e.c.mainEp.turns, "追问开启的回合不计数")
-	assert.False(t, e.c.mainEp.autoTurn)
+	assert.Equal(t, turns, e.c.botMainLocked("").ep.turns, "追问开启的回合不计数")
+	assert.False(t, e.c.botMainLocked("").ep.autoTurn)
 	e.c.mu.Unlock()
 	say("user", selfCheckText)
 	say("assistant", "还在等结果，稍后告诉你。")

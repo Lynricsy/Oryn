@@ -17,15 +17,18 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// M41：全局助手就是主 Bot。它的名字、头衔与 persona 进全局助手（含主线）的系统提示词；Space 协调者与研究员不变。
-// 自管理工具 update_profile / set_effort / write_skill 在全局助手的所有对话里可用，作用对象都是主 Bot；按回合来源分信任：
-// 主人回合（OwnerTurn）直接生效，自动回合里改身份与技能要主人点确认卡，思考档位直接生效（只影响自己的花费与质量）。
+// M41：全局助手就是主 Bot；M44：主人还可以有专职 Bot。每个助手对话（含主线）属于一个 Bot（threads.bot_id），用它的名字、
+// 头衔与 persona；Space 协调者与研究员不变。自管理工具 update_profile / set_effort / write_skill 在全局助手的所有对话里
+// 可用，作用对象都是对话所属的 Bot；create_bot / archive_bot 建专职 Bot、归档自己建的 Bot。按回合来源分信任：主人回合
+// （OwnerTurn）直接生效，自动回合里改身份与技能、建与归档 Bot 要主人点确认卡，思考档位直接生效（只影响自己的花费与质量）。
 
 // 自管理工具名（也是审计动作名与确认卡动作名）。
 const (
 	ToolUpdateProfile = "update_profile"
 	ToolSetEffort     = "set_effort"
 	ToolWriteSkill    = "write_skill"
+	ToolCreateBot     = "create_bot"
+	ToolArchiveBot    = "archive_bot"
 )
 
 // botPersonaHeader 是 persona 段的段头：persona 只决定语气与风格，不能放宽规则。
@@ -34,25 +37,39 @@ const botPersonaHeader = "## Your persona (written by you or the owner)\n\nThis 
 // nextEpisodeNote 接在自管理工具的结果里：提示词与技能在下一段（这一段静止、agent 重启之后）生效。
 const nextEpisodeNote = "Takes effect from your next episode (after this one settles); this turn still runs with the old version."
 
-// SetBots 设置 Bot 服务；须在服务对外可用之前调用。未设置时自管理工具回 coordinator_unavailable。
+// SetBots 设置 Bot 服务（带身份、技能与列表变化的通知）；须在服务对外可用之前调用。未设置时用 New 里建的、不通知的那份。
 func (s *Service) SetBots(b *bots.Service) { s.bots = b }
 
-// OnBotChanged 在主 Bot 的身份或技能变了之后调用：丢弃旧备用对话，并让全部未归档的助手对话在静止后重启（提示词与
-// 下发的技能随之更新）。
-func (s *Service) OnBotChanged(ctx context.Context) {
-	s.resetSpare(ctx)
-	s.refreshConversations(ctx)
+// OnBotChanged 在 Bot botID 的身份或技能变了之后调用：只让这个 Bot 未归档的对话在静止后重启（提示词与下发的技能随之
+// 更新）；主 Bot 另丢弃旧备用对话。
+func (s *Service) OnBotChanged(ctx context.Context, botID string) {
+	if botID == "" {
+		botID = bots.PrimaryID
+	}
+	if botID == bots.PrimaryID {
+		s.resetSpare(ctx)
+	}
+	kind, archived := threads.KindAssistant, false
+	rows, err := s.st.Q.ListThreads(ctx, db.ListThreadsParams{Kind: &kind, Archived: &archived})
+	if err != nil {
+		slog.Warn("coord: 列出助手对话失败", "err", err)
+		return
+	}
+	for _, t := range rows {
+		owner := bots.PrimaryID
+		if t.BotID != nil && *t.BotID != "" {
+			owner = *t.BotID
+		}
+		if owner == botID {
+			s.th.RefreshAgent(ctx, t.ID)
+		}
+	}
 }
 
-// botIdentity 返回主 Bot 的身份开头句（没有名字时为空）与 persona；读取失败按没有处理。
-func (s *Service) botIdentity(ctx context.Context) (intro, persona string) {
-	b, err := s.st.Q.GetPrimaryBot(ctx)
-	if err != nil {
-		slog.Warn("coord: 读取主 Bot 失败", "err", err)
-		return "", ""
-	}
-	if b.Name != nil && *b.Name != "" {
-		intro = "Your name is " + *b.Name
+// botIdentity 返回 Bot 的身份开头句（没有名字时为空）与 persona。
+func botIdentity(b db.Bot) (intro, persona string) {
+	if name := botName(b); name != "" {
+		intro = "Your name is " + name
 		if b.Title != nil && *b.Title != "" {
 			intro += " (" + *b.Title + ")"
 		}
@@ -61,23 +78,71 @@ func (s *Service) botIdentity(ctx context.Context) (intro, persona string) {
 	return intro, strings.TrimSpace(b.Persona)
 }
 
-// botEffort 返回主 Bot 自己设的思考档位（空 = 跟随助手设置）。
-func (s *Service) botEffort(ctx context.Context) string {
-	b, err := s.st.Q.GetPrimaryBot(ctx)
-	if err != nil || b.Effort == nil {
+func botName(b db.Bot) string {
+	if b.Name == nil {
 		return ""
 	}
-	return *b.Effort
+	return strings.TrimSpace(*b.Name)
 }
 
-// clearBotEffort 清掉主 Bot 自己设的思考档位（D5：主人在设置里改了档位）。
+// colleaguesPrompt 是「同事」段：其它未归档 Bot 的名字与头衔（M44）。专职 Bot 的对话总有这一段；主 Bot 的对话只在有专职
+// Bot 时有。本期 Bot 之间不能直接对话（B4），需要时请主人转交。读取失败按没有处理。
+func (s *Service) colleaguesPrompt(ctx context.Context, self db.Bot) string {
+	list, err := s.bots.List(ctx, false)
+	if err != nil {
+		slog.Warn("coord: 列出 Bot 失败", "err", err)
+		return ""
+	}
+	var lines []string
+	for _, b := range list {
+		if b.ID == self.ID {
+			continue
+		}
+		name := botName(b)
+		switch {
+		case name == "" && bots.IsPrimary(b):
+			name = "The owner's main assistant"
+		case name == "":
+			name = "(unnamed)"
+		}
+		line := "- " + name
+		if b.Title != nil && *b.Title != "" {
+			line += " — " + *b.Title
+		}
+		if bots.IsPrimary(b) {
+			line += " (the owner's main assistant)"
+		}
+		lines = append(lines, line)
+	}
+	if bots.IsPrimary(self) {
+		if len(lines) == 0 {
+			return ""
+		}
+		return "## Your colleagues\n\nThe owner also works with these specialist bots, each with its own conversations, notes, skills and memory:\n" +
+			strings.Join(lines, "\n") +
+			"\n\nYou cannot contact them directly. When something is clearly one of their jobs, tell the owner and suggest handing it over."
+	}
+	out := "## Your colleagues\n\nYou are one of the owner's specialist bots. You have your own conversations, notes, skills and memory."
+	if len(lines) > 0 {
+		out += " The owner also works with:\n" + strings.Join(lines, "\n")
+	}
+	return out + "\n\nYou cannot contact other bots directly. When something belongs to another bot, tell the owner and ask them to hand it over."
+}
+
+// clearBotEffort 清掉各 Bot 自己设的思考档位（D5：主人在设置里改了档位）。
 func (s *Service) clearBotEffort(ctx context.Context) {
-	b, err := s.st.Q.GetPrimaryBot(ctx)
-	if err != nil || b.Effort == nil {
+	list, err := s.bots.List(ctx, true)
+	if err != nil {
+		slog.Warn("coord: 列出 Bot 失败", "err", err)
 		return
 	}
-	if err := s.st.Q.SetBotEffort(ctx, db.SetBotEffortParams{ID: b.ID, UpdatedAt: s.nowMs()}); err != nil {
-		slog.Warn("coord: 清除主 Bot 的思考档位失败", "err", err)
+	for _, b := range list {
+		if b.Effort == nil {
+			continue
+		}
+		if err := s.st.Q.SetBotEffort(ctx, db.SetBotEffortParams{ID: b.ID, UpdatedAt: s.nowMs()}); err != nil {
+			slog.Warn("coord: 清除 Bot 的思考档位失败", "bot", b.ID, "err", err)
+		}
 	}
 }
 
@@ -94,12 +159,21 @@ func botToolDefs() []apigen.OmpFrame {
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
 			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "default"),
 		}, "level"),
-		tool(ToolWriteSkill, "Write one of your own skills: instructions you load when its description matches the task (as skill://bot-<name>). Writing a skill that exists replaces it (older versions are kept); delete removes it. In automatic turns the owner confirms the change first.", obj{
+		tool(ToolWriteSkill, "Write one of your own skills: instructions you load when its description matches the task (the result gives its skill:// URL; only you see your skills). Writing a skill that exists replaces it (older versions are kept); delete removes it. In automatic turns the owner confirms the change first.", obj{
 			"name":        str("Skill name: 1-40 characters of a-z, 0-9 and -."),
 			"description": str("One line saying when to use the skill (at most 500 characters)."),
 			"content":     str("The skill's instructions in Markdown (at most 64KiB)."),
 			"delete":      boolean("Delete the skill instead (name only)."),
 		}, "name"),
+		tool(ToolCreateBot, "Create a specialist bot: a colleague of yours with its own main conversation, notes, skills and memory, for a recurring area of work the owner wants handed off. Only do this when the owner asked for it or clearly agreed. In automatic turns the owner confirms first.", obj{
+			"name":       str("Its display name (at most 40 characters)."),
+			"title":      str("Short title shown with its name (at most 80 characters), e.g. its area of work."),
+			"persona":    str("Its role, responsibilities and manner, in the second person (at most 30000 characters). It never relaxes its rules."),
+			"avatarIcon": str("A single emoji or Nerd Font glyph as its avatar."),
+		}, "name", "persona"),
+		tool(ToolArchiveBot, "Archive a specialist bot you created (its main conversation is archived and its schedules pause; the owner can restore it). You cannot archive bots the owner or other bots created. In automatic turns the owner confirms first.", obj{
+			"botId": str("The bot's id (bot_…)."),
+		}, "botId"),
 	}
 }
 
@@ -111,19 +185,20 @@ func botErr(err error) error {
 		return errf(ie.Code, "%s", ie.Message)
 	case errors.Is(err, bots.ErrSkillNotFound):
 		return errf(CodeNotFound, "no such skill")
+	case errors.Is(err, bots.ErrNotFound):
+		return errf(CodeNotFound, "no such bot")
+	case errors.Is(err, bots.ErrPrimary):
+		return errf(CodeForbidden, "the main assistant cannot be archived")
 	}
 	return err
 }
 
-// botTool 分派自管理工具（只给全局助手）。
+// botTool 分派自管理工具（只给全局助手），作用对象是对话所属的 Bot。
 func (s *Service) botTool(ctx context.Context, c toolCtx) (any, error) {
 	if c.Kind != threads.KindAssistant {
 		return nil, errf("unknown_tool", "no tool named %q", c.Name)
 	}
-	if s.bots == nil {
-		return nil, errf(CodeCoordinatorUnavailable, "bots are not available")
-	}
-	b, err := s.bots.Primary(ctx)
+	b, err := s.threadBot(ctx, c.ThreadID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +207,10 @@ func (s *Service) botTool(ctx context.Context, c toolCtx) (any, error) {
 		return s.toolUpdateProfile(ctx, c, b)
 	case ToolSetEffort:
 		return s.toolSetEffort(ctx, c, b)
+	case ToolCreateBot:
+		return s.toolCreateBot(ctx, c, b)
+	case ToolArchiveBot:
+		return s.toolArchiveBot(ctx, c, b)
 	default:
 		return s.toolWriteSkill(ctx, c, b)
 	}
@@ -191,6 +270,9 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 	if err != nil {
 		return nil, botErr(err)
 	}
+	if !bots.IsPrimary(b) && next.Name == nil {
+		return nil, errf(CodeInvalid, "a specialist bot needs a name")
+	}
 	if err := s.allowMutate(c); err != nil {
 		return nil, err
 	}
@@ -203,7 +285,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 			Summary: profileSummary(b, next, changed), Args: args,
 		})
 	}
-	_, err = s.bots.SetPrimaryIdentity(ctx, next)
+	_, err = s.bots.SetIdentity(ctx, b.ID, next)
 	s.audit(ctx, threads.KindAssistant, c.ThreadID, true, ToolUpdateProfile, "", "", summary, err)
 	if err != nil {
 		return nil, botErr(err)
@@ -243,16 +325,13 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string) string 
 	return sb.String()
 }
 
-// confirmUpdateProfile 是 update_profile 的确认执行函数：以卡片里的完整新身份整体替换。
-func (s *Service) confirmUpdateProfile(ctx context.Context, _ db.AssistantConfirmation, raw json.RawMessage) (string, error) {
+// confirmUpdateProfile 是 update_profile 的确认执行函数：以卡片里的完整新身份整体替换卡片目标（发起对话所属的 Bot）。
+func (s *Service) confirmUpdateProfile(ctx context.Context, row db.AssistantConfirmation, raw json.RawMessage) (string, error) {
 	var a profileArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", err
 	}
-	if s.bots == nil {
-		return "", errf(CodeCoordinatorUnavailable, "bots are not available")
-	}
-	if _, err := s.bots.SetPrimaryIdentity(ctx, a.profile()); err != nil {
+	if _, err := s.bots.SetIdentity(ctx, row.Target, a.profile()); err != nil {
 		return "", botErr(err)
 	}
 	return nextEpisodeNote, nil
@@ -283,7 +362,7 @@ func (s *Service) toolSetEffort(ctx context.Context, c toolCtx, b db.Bot) (any, 
 		"note": "Applies to your main conversation: right away if it is running, otherwise when it next starts. New assistant conversations keep the owner's setting."}, nil
 }
 
-// applyEffort 写 bots.effort 并切主线的思考档位；"default" 清掉覆盖，按设置下发档位（设置也没有则用 omp 的缺省档位）。
+// applyEffort 写 bots.effort 并切这个 Bot 主线的思考档位；"default" 清掉覆盖，按设置下发档位（设置也没有则用 omp 的缺省档位）。
 func (s *Service) applyEffort(ctx context.Context, b db.Bot, level string) error {
 	var stored, thinking *string
 	if level == "default" {
@@ -298,7 +377,7 @@ func (s *Service) applyEffort(ctx context.Context, b db.Bot, level string) error
 	if err := s.bots.SetEffort(ctx, b.ID, stored); err != nil {
 		return err
 	}
-	s.syncMainModel(ctx, false, nil, true, thinking, false)
+	s.syncMainModel(ctx, b.ID, false, nil, true, thinking, false)
 	return nil
 }
 
@@ -351,7 +430,7 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 	if err != nil {
 		return nil, botErr(err)
 	}
-	out := map[string]any{"ok": true, "skill": "skill://" + strings.TrimPrefix(bots.SkillDirPrefix, "skills/") + a.Name, "note": nextEpisodeNote}
+	out := map[string]any{"ok": true, "skill": "skill://" + bots.SkillName(b, a.Name), "note": nextEpisodeNote}
 	if !a.Delete {
 		out["version"] = v
 	}
@@ -371,11 +450,180 @@ func (s *Service) confirmWriteSkill(ctx context.Context, row db.AssistantConfirm
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", err
 	}
-	if s.bots == nil {
-		return "", errf(CodeCoordinatorUnavailable, "bots are not available")
-	}
 	if _, err := s.applySkill(ctx, row.Target, a, bots.ByOwner); err != nil {
 		return "", botErr(err)
 	}
 	return nextEpisodeNote, nil
+}
+
+// ---- create_bot / archive_bot ----
+
+// createBotArgs 是 create_bot 的参数，也是确认卡存的执行参数（By = 发起的 Bot，记进 created_by）。
+type createBotArgs struct {
+	Name       string  `json:"name"`
+	Title      *string `json:"title,omitempty"`
+	Persona    string  `json:"persona"`
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+	By         string  `json:"by,omitempty"`
+}
+
+// CreateBot 建一个专职 Bot 并确保它的主线（M44：REST 与 create_bot 同一入口）。主线建不出来（如协调宿主不可用）不算
+// 失败：mainID 为空，第一次来料或主人打开时再建。
+func (s *Service) CreateBot(ctx context.Context, p bots.CreateParams) (created bots.Created, mainID string, err error) {
+	created, err = s.bots.Create(ctx, p)
+	if err != nil {
+		return bots.Created{}, "", err
+	}
+	if t, err := s.EnsureMain(ctx, created.Bot.ID); err != nil {
+		slog.Warn("coord: 新 Bot 的主线暂时建不出来，稍后按需再建", "bot", created.Bot.ID, "err", err)
+	} else {
+		mainID = t.ID
+	}
+	return created, mainID, nil
+}
+
+func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, error) {
+	var a createBotArgs
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return nil, err
+	}
+	a.Name, a.Persona, a.By = strings.TrimSpace(a.Name), strings.TrimSpace(a.Persona), b.ID
+	switch {
+	case a.Name == "":
+		return nil, errf(CodeInvalid, "name is required")
+	case a.Persona == "":
+		return nil, errf(CodeInvalid, "persona is required: describe its role and responsibilities")
+	}
+	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Persona: a.Persona, AvatarIcon: a.AvatarIcon}).Normalize(); err != nil {
+		return nil, botErr(err)
+	}
+	if err := s.allowMutate(c); err != nil {
+		return nil, err
+	}
+	if !c.OwnerTurn {
+		title := ""
+		if a.Title != nil && *a.Title != "" {
+			title = " (" + *a.Title + ")"
+		}
+		return s.requestConfirm(ctx, c, confirmReq{
+			Action: ToolCreateBot, Target: a.Name, TargetLabel: a.Name,
+			Title: fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
+			Summary: fmt.Sprintf("The assistant wants to create a specialist bot %s%s with its own main conversation, notes, skills and memory. Its persona:\n\n%s",
+				a.Name, title, truncRunes(a.Persona, 1500)),
+			Args: a,
+		})
+	}
+	out, err := s.execCreateBot(ctx, a)
+	s.audit(ctx, threads.KindAssistant, c.ThreadID, true, ToolCreateBot, "", "", "Created bot "+a.Name, err)
+	if err != nil {
+		return nil, botErr(err)
+	}
+	return out, nil
+}
+
+// execCreateBot 建 Bot（created_by = bot:<发起者>）并确保主线，返回工具结果。
+func (s *Service) execCreateBot(ctx context.Context, a createBotArgs) (map[string]any, error) {
+	if a.By == "" {
+		return nil, errf(CodeInvalid, "missing creator")
+	}
+	created, mainID, err := s.CreateBot(ctx, bots.CreateParams{
+		Name: &a.Name, Title: a.Title, Persona: a.Persona, AvatarIcon: a.AvatarIcon, CreatedBy: bots.CreatedByBot(a.By),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"ok": true, "botId": created.Bot.ID, "name": a.Name,
+		"note": "It has its own main conversation, notes, skills and memory. You cannot talk to it directly: tell the owner it is ready."}
+	if mainID != "" {
+		out["mainThreadId"] = mainID
+	}
+	if created.Crowded() {
+		out["warning"] = fmt.Sprintf("The owner now has %d specialist bots, more than the suggested %d. Suggest archiving the ones no longer used.", created.Active, bots.MaxSpecialBots)
+	}
+	return out, nil
+}
+
+// confirmCreateBot 是 create_bot 的确认执行函数。
+func (s *Service) confirmCreateBot(ctx context.Context, _ db.AssistantConfirmation, raw json.RawMessage) (string, error) {
+	var a createBotArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", err
+	}
+	out, err := s.execCreateBot(ctx, a)
+	if err != nil {
+		return "", botErr(err)
+	}
+	return jsonText(out), nil
+}
+
+// archiveBotArgs 是 archive_bot 确认卡存的执行参数（By = 发起的 Bot：执行时再核对一次是它建的）。
+type archiveBotArgs struct {
+	BotID string `json:"botId"`
+	By    string `json:"by"`
+}
+
+func (s *Service) toolArchiveBot(ctx context.Context, c toolCtx, b db.Bot) (any, error) {
+	var a archiveBotArgs
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return nil, err
+	}
+	a.BotID, a.By = strings.TrimSpace(a.BotID), b.ID
+	target, err := s.ownBot(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	if target.ArchivedAt != nil {
+		return map[string]any{"ok": true, "botId": target.ID, "note": "It is already archived."}, nil
+	}
+	if err := s.allowMutate(c); err != nil {
+		return nil, err
+	}
+	name := botName(target)
+	if !c.OwnerTurn {
+		return s.requestConfirm(ctx, c, confirmReq{
+			Action: ToolArchiveBot, Target: target.ID, TargetLabel: name,
+			Title:   fmt.Sprintf("Let the assistant archive the bot %q?", name),
+			Summary: fmt.Sprintf("The assistant wants to archive the specialist bot %s it created. Its main conversation is archived and its schedules pause; you can restore it in Settings.", name),
+			Args:    a,
+		})
+	}
+	err = s.execArchiveBot(ctx, a)
+	s.audit(ctx, threads.KindAssistant, c.ThreadID, true, ToolArchiveBot, "", "", "Archived bot "+name, err)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "botId": target.ID, "note": "Archived. The owner can restore it in Settings."}, nil
+}
+
+// ownBot 返回 a.By 建的 Bot a.BotID：不存在 → not_found；不是它建的 → forbidden。
+func (s *Service) ownBot(ctx context.Context, a archiveBotArgs) (db.Bot, error) {
+	if a.BotID == "" {
+		return db.Bot{}, errf(CodeInvalid, "botId is required")
+	}
+	target, err := s.bots.Get(ctx, a.BotID)
+	if err != nil {
+		return db.Bot{}, botErr(err)
+	}
+	if target.CreatedBy != bots.CreatedByBot(a.By) {
+		return db.Bot{}, errf(CodeForbidden, "you can only archive bots you created; ask the owner to archive this one in Settings")
+	}
+	return target, nil
+}
+
+func (s *Service) execArchiveBot(ctx context.Context, a archiveBotArgs) error {
+	target, err := s.ownBot(ctx, a)
+	if err != nil {
+		return err
+	}
+	_, err = s.bots.Archive(ctx, target.ID)
+	return botErr(err)
+}
+
+// confirmArchiveBot 是 archive_bot 的确认执行函数。
+func (s *Service) confirmArchiveBot(ctx context.Context, _ db.AssistantConfirmation, raw json.RawMessage) (string, error) {
+	var a archiveBotArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", err
+	}
+	return "", s.execArchiveBot(ctx, a)
 }

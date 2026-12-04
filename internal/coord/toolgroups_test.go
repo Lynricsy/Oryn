@@ -151,7 +151,7 @@ func TestLoadToolsRetryAfterFailedSwap(t *testing.T) {
 // 主线每段从空上下文开始：每次启动清空已加载的组。
 func TestLoadToolsMainResetsPerEpisode(t *testing.T) {
 	e := newEnv(t, true)
-	main, err := e.c.EnsureMain(e.ctx)
+	main, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	res := e.call(main, ToolLoadTools, `{"groups":["computer"]}`, true)
 	require.False(t, res.IsError, res.Text)

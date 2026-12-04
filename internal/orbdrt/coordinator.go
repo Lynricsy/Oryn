@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -48,10 +49,14 @@ bash: { direnv: "off" }
 	return overlay
 }
 
-// coordinatorSkills 是全局助手加载的技能（--skills 的逗号列表，Core 按 glob 匹配技能名；与 coord.SkillName、
+// coordinatorSkills 是全局助手缺省加载的技能（--skills 的逗号列表，Core 按 glob 匹配技能名；与 coord.SkillName、
 // coord.DocsSkillName、bots.SkillMarkdown 的命名一致，文件由控制面经 omp-home 下发）：oryn 操作 Oryn，oryn-docs 是用户
-// 文档，bot-* 是主 Bot 自己写的技能（M41）。
+// 文档，bot-* 是主 Bot 自己写的技能（M41）。M44 起控制面在 agent.start 的 skills 里按对话所属 Bot 下发白名单，这里只是
+// 没收到时（旧控制面）的退路。
 const coordinatorSkills = "oryn,oryn-docs,bot-*"
+
+// skillGlob 是 agent.start skills 里一项的格式：技能名字符与 *（不能带逗号，否则会拆出额外的项）。
+var skillGlob = regexp.MustCompile(`^[a-z0-9*-]{1,64}$`)
 
 // 协调档 omp 开的内置工具（--tools）：Space 协调者只有 read / write（M13）；全局助手（web）另有 web_search 与 generate_image。
 const (
@@ -171,10 +176,20 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	// 内置工具（M13 起 read / write：读文件库、写 ~/library/out/；M19 第一层给全局助手加 web_search 与 generate_image，
 	// read 也能读 URL）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
 	// MCP 与宿主工具不受 --tools 限制。
-	// 技能：全局助手只加载内置的 oryn 与 oryn-docs（--skills 是白名单），Space 协调者与 M26 的变体一个都不加载。
+	// 技能：全局助手加载控制面按对话所属 Bot 下发的白名单（M44：oryn、oryn-docs 与这个 Bot 自己的技能前缀），没收到时
+	// 退回内置缺省 coordinatorSkills（旧控制面）；Space 协调者与 M26 的变体一个都不加载。
 	skills := []string{"--no-skills"}
 	if mode.web {
-		skills = []string{"--skills", coordinatorSkills}
+		list := coordinatorSkills
+		for _, sk := range p.Skills {
+			if !skillGlob.MatchString(sk) {
+				return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "invalid skill pattern %q", sk)
+			}
+		}
+		if len(p.Skills) > 0 {
+			list = strings.Join(p.Skills, ",")
+		}
+		skills = []string{"--skills", list}
 	}
 	args = []string{"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", dir, "--no-tools"}
 	if mode.tools != "" {

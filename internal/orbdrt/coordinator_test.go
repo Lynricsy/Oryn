@@ -406,6 +406,25 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 	assert.Contains(t, string(ov), "remoteOnly: true")
 	assert.Contains(t, string(ov), "fileMentions: false")
 
+	// M44：控制面下发的技能白名单照用（专职 Bot 只看得到自己的前缀）；Space 协调者与变体即使带了也不加载技能
+	withSkills := func(p apigen.LinkCtlAgentStartParams) apigen.LinkCtlAgentStartParams {
+		p.Skills = []string{"oryn", "oryn-docs", "babcdefgh-*"}
+		return p
+	}
+	args, _, _, _, err := rt.coordinatorAgentSpec(withSkills(params("", true, &tok)), dir)
+	require.NoError(t, err)
+	assert.Equal(t, argv([]string{"--tools", "read,write,web_search,generate_image"}, []string{"--skills", "oryn,oryn-docs,babcdefgh-*"}, "overlay-web.yml"), args)
+	args, _, _, _, err = rt.coordinatorAgentSpec(withSkills(params("", false, nil)), dir)
+	require.NoError(t, err)
+	assert.Contains(t, args, "--no-skills")
+	args, _, _, _, err = rt.coordinatorAgentSpec(withSkills(params(apigen.AgentVariantMainRestricted, false, nil)), dir)
+	require.NoError(t, err)
+	assert.Contains(t, args, "--no-skills")
+	bad := params("", true, nil)
+	bad.Skills = []string{"oryn,bot-*"}
+	_, _, _, _, err = rt.coordinatorAgentSpec(bad, dir)
+	assert.Equal(t, link.CodeInvalidParams, ctlCode(err), "逗号会拆出额外的项")
+
 	for name, p := range map[string]apigen.LinkCtlAgentStartParams{
 		"variant and web": params(apigen.AgentVariantResearchWeb, true, nil),
 		"unknown variant": params("research_everything", false, nil),

@@ -276,6 +276,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		if prof.Web {
 			web := true
 			params.Web = &web
+			params.Skills = slices.Clone(prof.Skills)
 		}
 		if prof.Variant != "" {
 			v := apigen.LinkCtlAgentStartParamsVariant(prof.Variant)

@@ -86,11 +86,21 @@ func TestBotToolsScope(t *testing.T) {
 	r := e.call(spChat, ToolSetEffort, `{"level":"low"}`, true)
 	require.True(t, r.IsError)
 	assert.Contains(t, r.Text, "unknown_tool")
+	self := []string{ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot}
 	for _, d := range ToolDefs(ToolSet{InSpace: true}) {
-		assert.NotContains(t, []string{ToolUpdateProfile, ToolSetEffort, ToolWriteSkill}, frameName(d), "Space 协调者没有自管理工具")
+		assert.NotContains(t, self, frameName(d), "Space 协调者没有自管理工具")
 	}
-	for _, name := range []string{ToolUpdateProfile, ToolSetEffort, ToolWriteSkill} {
+	for _, name := range self {
 		assert.False(t, restrictedMainTools[name], "受限的一段不放行 %s", name)
+	}
+	// M44：建 Bot 可能已生效（verify），归档重做无害（redo）；两者都在 self 组
+	assert.Equal(t, intentVerify, toolIntentClass[ToolCreateBot])
+	assert.Equal(t, intentRedo, toolIntentClass[ToolArchiveBot])
+	for _, g := range toolGroups {
+		if g.name == "self" {
+			assert.True(t, g.has(ToolCreateBot))
+			assert.True(t, g.has(ToolArchiveBot))
+		}
 	}
 }
 
@@ -188,7 +198,7 @@ func TestSetEffort(t *testing.T) {
 	withBots(e)
 	e.c.SetAgentConfig(fakeHome{"config.yml": []byte("defaultThinkingLevel: medium\n")}, nil)
 	conv := e.assistant()
-	mainTh, err := e.c.EnsureMain(e.ctx)
+	mainTh, err := e.c.EnsureMain(e.ctx, "")
 	require.NoError(t, err)
 	mainThinking := func(want string) {
 		t.Helper()

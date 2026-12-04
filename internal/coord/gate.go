@@ -255,7 +255,8 @@ func (s *Service) GateReview(ctx context.Context, call GateCall) GateResult {
 }
 
 func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, error) {
-	bot, err := s.st.Q.GetPrimaryBot(ctx)
+	// M44：Bot 取对话所属的 Bot（没有 bot_id 的线程按主 Bot），指纹、记录、队列与限额随之按 Bot 分
+	bot, err := s.threadBot(ctx, call.ThreadID)
 	if err != nil {
 		return GateResult{}, err
 	}

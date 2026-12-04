@@ -78,10 +78,10 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 	return threads.HostToolResult{Text: jsonText(details), Details: details}
 }
 
-// recordMainMessage 写一条主线消息；新写入时置未读并按 D3 推送，重复（同一工具调用 / 同一回合的兜底）时返回已有的 id、
-// 不再通知。
+// recordMainMessage 写一条主线消息（bot_id = 主线所属的 Bot）；新写入时置未读并按 D3 推送，重复（同一工具调用 / 同一
+// 回合的兜底）时返回已有的 id、不再通知。
 func (s *Service) recordMainMessage(ctx context.Context, threadID string, p db.InsertMainMessageParams) (string, error) {
-	b, err := s.st.Q.GetPrimaryBot(ctx)
+	b, err := s.threadBot(ctx, threadID)
 	if err != nil {
 		return "", err
 	}
@@ -182,7 +182,7 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 	if c.key == "" {
 		return
 	}
-	b, err := s.st.Q.GetPrimaryBot(ctx)
+	b, err := s.threadBot(ctx, mainID)
 	if err != nil || c.since < b.SpeechSince {
 		return // 切换之前开始的回合按旧规则，已经说出口了
 	}
@@ -214,16 +214,17 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 		return
 	}
 	s.mu.Lock()
-	if s.promiseKey == c.key {
+	bm := s.mainOfLocked(mainID)
+	if bm == nil || bm.promiseKey == c.key {
 		s.mu.Unlock()
 		return
 	}
-	s.promiseKey = c.key
+	bm.promiseKey = c.key
 	s.mu.Unlock()
 	s.markMainAutoTurn(mainID)
 	if _, err := s.autoDeliverFn(ctx, mainID, threads.AutoMessage{Text: check, Tag: ids.New("chk")}, nil); err != nil {
 		slog.Warn("coord: 投递主线追问失败", "thread", mainID, "err", err)
-		s.clearMainAutoTurn()
+		s.clearMainAutoTurn(mainID)
 	}
 }
 
