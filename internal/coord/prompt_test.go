@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // legacySpacePrompt 是 Space 协调者的完整模板（M19 之前的逐字拷贝，加上 How to work 里并行改同一仓库与交付方式的两条），
@@ -158,4 +159,50 @@ func TestProfileCustomSystemPrompt(t *testing.T) {
 	pCleared, err := e.c.AgentProfile(e.ctx, conv.ID)
 	require.NoError(t, err)
 	assert.Equal(t, base, pCleared.SystemPrompt)
+}
+
+// M37：主 Bot 的名字与头衔放在全局助手提示词最前，persona 在规则之后、主人自定义指令之前；Space 协调者与研究员不受影响。
+func TestProfileBotIdentity(t *testing.T) {
+	e := newEnv(t, true)
+	conv := e.assistant()
+	sp := e.space("s", "")
+	mainTh, err := e.c.EnsureMain(e.ctx)
+	require.NoError(t, err)
+	spBefore, err := e.c.AgentProfile(e.ctx, sp.ThreadID)
+	require.NoError(t, err)
+	base := newConvPrompt(t, e, conv.ID, true)
+
+	// 只有头衔没有名字：不加开头句
+	require.NoError(t, e.st.Q.UpdateBotIdentity(e.ctx, db.UpdateBotIdentityParams{ID: "bot_primary", Title: new("搭档")}))
+	p, err := e.c.AgentProfile(e.ctx, conv.ID)
+	require.NoError(t, err)
+	assert.Equal(t, base, p.SystemPrompt)
+
+	require.NoError(t, e.st.Q.UpdateBotIdentity(e.ctx, db.UpdateBotIdentityParams{
+		ID: "bot_primary", Name: new("酒狐"), Title: new("工程搭档"), Persona: "说话简短，偶尔俏皮。",
+	}))
+	custom := "始终使用简体中文回答。"
+	_, err = e.c.PutSettings(e.ctx, apigen.AssistantSettings{WebAccess: true, DisabledMcpServers: []string{}, SystemPrompt: &custom})
+	require.NoError(t, err)
+	p, err = e.c.AgentProfile(e.ctx, conv.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Your name is 酒狐 (工程搭档). "+base+"\n\n"+botPersonaHeader+"说话简短，偶尔俏皮。\n\n"+assistantCustomPromptHeader+custom, p.SystemPrompt)
+
+	mp, err := e.c.AgentProfile(e.ctx, mainTh.ID)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(mp.SystemPrompt, "Your name is 酒狐 (工程搭档). You are the owner's assistant"))
+	idxPersona := strings.Index(mp.SystemPrompt, botPersonaHeader)
+	idxMain := strings.Index(mp.SystemPrompt, "## This is the main conversation")
+	assert.Greater(t, idxPersona, 0)
+	assert.Greater(t, idxMain, idxPersona, "persona 在主线说明之前")
+
+	spAfter, err := e.c.AgentProfile(e.ctx, sp.ThreadID)
+	require.NoError(t, err)
+	assert.Equal(t, spBefore.SystemPrompt, spAfter.SystemPrompt, "Space 协调者不受影响")
+	resID, err := e.c.EnsureResearcher(e.ctx, "web")
+	require.NoError(t, err)
+	rp, err := e.c.AgentProfile(e.ctx, resID)
+	require.NoError(t, err)
+	assert.NotContains(t, rp.SystemPrompt, "酒狐")
+	assert.NotContains(t, rp.SystemPrompt, "偶尔俏皮")
 }

@@ -198,11 +198,19 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	if space == nil {
 		prof.MCPToken = s.cfg.MCPToken
+		// M37：主 Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
+		intro, persona := s.botIdentity(ctx)
+		if intro != "" {
+			prof.SystemPrompt = intro + " " + prof.SystemPrompt
+		}
 		if views {
 			prof.SystemPrompt += "\n\n" + viewTools().WritingGuide
 		}
 		if groupsPrompt != "" {
 			prof.SystemPrompt += "\n\n" + groupsPrompt
+		}
+		if persona != "" {
+			prof.SystemPrompt += "\n\n" + botPersonaHeader + persona
 		}
 		if customPrompt != "" {
 			prof.SystemPrompt += "\n\n" + assistantCustomPromptHeader + customPrompt
