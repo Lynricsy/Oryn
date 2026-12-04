@@ -1743,6 +1743,7 @@ const (
 	MethodSetupRun            LinkCtlMethod = "setup.run"
 	MethodShutdown            LinkCtlMethod = "shutdown"
 	MethodSnapshotPrepare     LinkCtlMethod = "snapshot.prepare"
+	MethodSwapProbe           LinkCtlMethod = "swap.probe"
 	MethodTerminalGap         LinkCtlMethod = "terminal.gap"
 	MethodThreadCreate        LinkCtlMethod = "thread.create"
 	MethodThreadGet           LinkCtlMethod = "thread.get"
@@ -1852,6 +1853,8 @@ func (e LinkCtlMethod) Valid() bool {
 		return true
 	case MethodSnapshotPrepare:
 		return true
+	case MethodSwapProbe:
+		return true
 	case MethodTerminalGap:
 		return true
 	case MethodThreadCreate:
@@ -1919,6 +1922,39 @@ func (e LinkCtlSetupLogParamsStream) Valid() bool {
 	case LinkCtlSetupLogParamsStreamStdout:
 		return true
 	case LinkCtlSetupLogParamsStreamSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LinkCtlSwapProbeReason.
+const (
+	SwapProbeCopyFailed        LinkCtlSwapProbeReason = "copy_failed"
+	SwapProbeCursorBeyondEOF   LinkCtlSwapProbeReason = "cursor_beyond_eof"
+	SwapProbeCursorFileMissing LinkCtlSwapProbeReason = "cursor_file_missing"
+	SwapProbeCursorMidLine     LinkCtlSwapProbeReason = "cursor_mid_line"
+	SwapProbeOpenFailed        LinkCtlSwapProbeReason = "open_failed"
+	SwapProbeSessionMismatch   LinkCtlSwapProbeReason = "session_mismatch"
+	SwapProbeTimeout           LinkCtlSwapProbeReason = "timeout"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlSwapProbeReason enum.
+func (e LinkCtlSwapProbeReason) Valid() bool {
+	switch e {
+	case SwapProbeCopyFailed:
+		return true
+	case SwapProbeCursorBeyondEOF:
+		return true
+	case SwapProbeCursorFileMissing:
+		return true
+	case SwapProbeCursorMidLine:
+		return true
+	case SwapProbeOpenFailed:
+		return true
+	case SwapProbeSessionMismatch:
+		return true
+	case SwapProbeTimeout:
 		return true
 	default:
 		return false
@@ -8447,6 +8483,7 @@ type LinkCtlHelloParams struct {
 	// M36 起：`browser-proxy`（orbd 在本机回环端口（缺省 `127.0.0.1:7824`）跑着桌面 Chromium 的出口转发器、认识 `desktop.proxy`，
 	// 且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
 	// `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
+	// M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
 	Features    []string `json:"features,omitempty"`
 	OrbdVersion string   `json:"orbdVersion"`
@@ -8555,6 +8592,9 @@ type LinkCtlLibrarySyncResult struct {
 // runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 // `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
 // `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 type LinkCtlMethod string
 
 // LinkCtlMetricsSampleParams defines model for LinkCtlMetricsSampleParams.
@@ -8598,6 +8638,9 @@ type LinkCtlNotification struct {
 	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
 	// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+	// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+	// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -8808,6 +8851,9 @@ type LinkCtlRequest struct {
 	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
 	// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+	// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+	// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -9044,6 +9090,73 @@ type LinkCtlSSHHost struct {
 	// Description `<用户>@<地址>:<端口>`，再接描述与标签
 	Description string `json:"description"`
 	Name        string `json:"name"`
+}
+
+// LinkCtlSwapProbeParams `swap.probe`（orynd→orbd 请求，M37，热换 / 回滚的 `probe` 阶段对目标 orb 调用；M39 导入后同样调用）。对每个线程依次：
+//  1. 每个游标文件存在、大小 ≥ `offset`，`offset > 0` 时第 `offset-1` 字节是 `\n`（游标落在整行边界）；
+//  2. 把会话目录（不存在时为空目录）复制到 `~/.oryn/tmp/swap-probe/<threadId>`（同 `fs.copyTree` 的实现），用与 `agent.start` 相同的 omp
+//     启动参数（不带 `memory`、`tools`、`appendSystemPrompt` 与浏览器转发前门）在副本上拉起一个不登记线程、不转发帧的 omp，
+//     发 `negotiate_protocol`、`open_session{sessionDir: 副本}` 与 `get_state`，要求都成功且 `basename(sessionFile)` 等于游标里最新的
+//     主会话文件（顶层 `*.jsonl` 中按名称最大者；没有主会话游标时不比较）；随后杀掉进程、删除副本。
+//
+// 探测不写真实会话目录，也不改登记表与线程表。线程依次探测，总时限 `timeoutSeconds`；到时尚未探测完的线程 `reason=timeout`。
+// 同一时刻只受理一个 `swap.probe`，另一个在途时回 `busy`。`threadId` 不合法、`sessionDir` 不在 `$HOME` 之下、游标 `file` 不是会话目录内的
+// 相对路径 → `invalid_params`。
+type LinkCtlSwapProbeParams struct {
+	Threads []LinkCtlSwapProbeThread `json:"threads"`
+
+	// TimeoutSeconds 整次探测的时限（秒）；缺省 300
+	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
+}
+
+// LinkCtlSwapProbeReason `swap.probe` 单个线程不通过的原因（`ok=false` 时必有）：
+// `cursor_file_missing` 游标文件不存在；`cursor_beyond_eof` 文件短于游标；`cursor_mid_line` 游标不在整行边界；
+// `copy_failed` 复制会话目录失败；`open_failed` omp 没能启动、`open_session` 或 `get_state` 失败；
+// `session_mismatch` omp 打开的不是最新主会话文件；`timeout` 整次探测到时。
+type LinkCtlSwapProbeReason string
+
+// LinkCtlSwapProbeResult defines model for LinkCtlSwapProbeResult.
+type LinkCtlSwapProbeResult struct {
+	// Threads 与参数中的线程一一对应、顺序相同
+	Threads []LinkCtlSwapProbeThreadResult `json:"threads"`
+}
+
+// LinkCtlSwapProbeThread defines model for LinkCtlSwapProbeThread.
+type LinkCtlSwapProbeThread struct {
+	// Cursors 控制面的转录游标（与 `entries.cursors` 同源）
+	Cursors []LinkCtlEntryCursor `json:"cursors"`
+
+	// Cwd omp 的工作目录（同 `agent.start` 的 `cwd`）；缺省为 orb 的当前工作目录
+	Cwd *string `json:"cwd,omitempty"`
+
+	// SessionDir 线程的会话目录（同 `agent.start` 的 `sessionDir`，`~/…` 形式）
+	SessionDir string `json:"sessionDir"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlSwapProbeThreadResult defines model for LinkCtlSwapProbeThreadResult.
+type LinkCtlSwapProbeThreadResult struct {
+	// Detail `ok=false` 时的说明（文件名、偏移、omp 的错误文本等）
+	Detail *string `json:"detail,omitempty"`
+	Ok     bool    `json:"ok"`
+
+	// Reason `swap.probe` 单个线程不通过的原因（`ok=false` 时必有）：
+	// `cursor_file_missing` 游标文件不存在；`cursor_beyond_eof` 文件短于游标；`cursor_mid_line` 游标不在整行边界；
+	// `copy_failed` 复制会话目录失败；`open_failed` omp 没能启动、`open_session` 或 `get_state` 失败；
+	// `session_mismatch` omp 打开的不是最新主会话文件；`timeout` 整次探测到时。
+	Reason *LinkCtlSwapProbeReason `json:"reason,omitempty"`
+
+	// SessionFile omp 在副本上打开的会话文件名（basename）；没走到 `get_state` 时省略
+	SessionFile *string `json:"sessionFile,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
 }
 
 // LinkCtlTerminalGapParams orbd 帧缓冲 ≥8MiB 时丢弃了该线程的 `terminal_output` 帧，缓冲回落到 ≤1MiB 后发送一次（M3）。

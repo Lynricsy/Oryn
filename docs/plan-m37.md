@@ -373,3 +373,16 @@ swap:
 - 工具调用边界的暂持（D2）、agent 自助换 orb（D1）。
 - runner、box、助手的电脑、协调 orb、沙箱、池 / 预构建 orb 的热换。
 - 保留运行中进程或内存状态（不做 VM 内存快照迁移）。
+
+## 实施记录
+
+### S5 orbd `swap.probe`
+
+- 实现：`internal/orbdrt/swapprobe.go`；`runtime.go` 加特性位 `swap-probe`（只由普通 orbd 上报）、ctl 分派（runner 回 `not_supported`，协调宿主与沙箱沿用现有规则回 `unknown_method`）；控制面薄封装 `orbs.Service.SwapProbe(ctx, orbID, threads, timeout)`（`internal/orbs/swapprobe.go`，`FeatureSwapProbe`、`DefaultSwapProbeTimeout = 5m`），只做 link / 特性检查、下发时限并核对结果与参数一一对应，不含状态机。
+- 与计划的出入：
+  - 参数比第 4 节多两项：`timeoutSeconds`（整次探测时限，缺省 300；封装把 `timeout` 向上取整到秒下发，请求本身多等 30s 让 orbd 收尾）与每线程可选的 `cwd`（同 `agent.start` 的 `cwd`，S6 取 `t.cwd`）。结果多一项 `detail`；`reason` 是枚举 `LinkCtlSwapProbeReason`：`cursor_file_missing`、`cursor_beyond_eof`、`cursor_mid_line`、`copy_failed`、`open_failed`、`session_mismatch`、`timeout`。
+  - 「与 `agentStart` 相同的启动参数」落成共用代码：从 `agentStart` 抽出 `agentEnv`（基础环境 + setup 环境 + 登录 shell + Oryn 变量）与 `orbAgentArgs`（rpc-ui、cwd、会话目录、orb 扩展、项目层、记忆覆盖层、桌面覆盖层），`agentStart` 与探测都调用它们（因此改了 Target 之外的 `internal/orbdrt/agent.go`，行为不变）。探测不带只有 `agent.start` 才有的记忆、角色工具 / 提示词、`p.Env` 与浏览器转发前门。
+  - 「最新的主会话文件」= 游标中顶层 `*.jsonl` 按名称最大者（同 tailer 的排序）；没有主会话游标（线程还没入库转录）时不比较。会话目录不存在时副本为空目录、omp 照常新建会话，探测仍要求它能起来。会话目录本身是符号链接时复制其指向的目录。
+  - 复制用 `fs.copyTree` 的同一实现（`r.copies.do` → `copyTreeStaged`，按目标单飞、暂存后原子发布）；副本在 `~/.oryn/tmp/swap-probe/<线程>`，orbd 启动时整个 `~/.oryn/tmp` 被清空，异常退出也不会长期残留。
+  - 探测中 omp 弹出的对话框一律以取消作答（同工具执行器）；同一时刻只受理一个 `swap.probe`，另一个回 `busy`；线程依次探测，到时后剩余线程 `reason=timeout`。
+  - 测试：`internal/orbdrt/swapprobe_test.go`（`TestSwapProbe`、`TestSwapProbeEmptyAndInvalid`；omp 打开失败用没有会话头的会话文件触发 fakeomp 的 `open_session` 失败，未改 fakeomp）、`internal/orbs/swapprobe_test.go`（`TestSwapProbeCall`）；`localapi_test.go` 的特性表断言加 `swap-probe`。
