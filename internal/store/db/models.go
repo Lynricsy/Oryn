@@ -225,6 +225,31 @@ type BlobRef struct {
 	ThreadID string `json:"threadId"`
 }
 
+type Bot struct {
+	ID          string  `json:"id"`
+	Name        *string `json:"name"`
+	Title       *string `json:"title"`
+	Persona     string  `json:"persona"`
+	AvatarIcon  *string `json:"avatarIcon"`
+	AvatarImage *string `json:"avatarImage"`
+	Effort      *string `json:"effort"`
+	IsPrimary   int64   `json:"isPrimary"`
+	SpeechSince int64   `json:"speechSince"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+}
+
+type BotSkill struct {
+	BotID       string `json:"botId"`
+	Name        string `json:"name"`
+	Version     int64  `json:"version"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	CreatedBy   string `json:"createdBy"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
 type Box struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
@@ -661,6 +686,18 @@ type Job struct {
 	CreatedAt  int64   `json:"createdAt"`
 	ClaimGen   int64   `json:"claimGen"`
 	Result     *string `json:"result"`
+}
+
+type MainMessage struct {
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	BotID         string  `json:"botId"`
+	Text          string  `json:"text"`
+	Source        string  `json:"source"`
+	ToolCallID    *string `json:"toolCallId"`
+	AnchorEntryID *string `json:"anchorEntryId"`
+	TurnKey       *string `json:"turnKey"`
+	CreatedAt     int64   `json:"createdAt"`
 }
 
 type MemoryCandidate struct {
