@@ -79,6 +79,13 @@ type Orbs struct {
 	starts map[string][]apigen.LinkCtlAgentStartParams
 	// deletes 记录 Delete 调用的 orb（按调用顺序）。
 	deletes []string
+	// pauses 记录 Pause 调用（"<orb> <mode>"，按调用顺序）。
+	pauses []string
+	// createErr 非 nil 时 Create 直接返回它；snapErr 非 nil 时 Snapshot 返回它（FailCreate / FailSnapshots）。
+	createErr error
+	snapErr   error
+	// probeFail 是 swap.probe 对线程强制回答的失败原因（FailSwapProbe）。
+	probeFail map[string]string
 	// gates 让 fake orbd 收到某个 ctl 方法时先阻塞（GateCall）。
 	gates map[string]*callGate
 	// worktreeErr 非 nil 时 fake orbd 对 worktree.add / worktree.remove 以它作答（M11b）。
@@ -233,13 +240,30 @@ func (o *Orbs) emit(ev threads.OrbEvent) {
 }
 
 // Create 插入 orb 行并在后台拉起 fake orbd；link 建立后 orb 进入 ready。
+// Type 非空时记为该类型（规格仍固定为 4 核 8G）；SwapOp 非空时与 orb 同一事务写 swap_ops.to_orb_id（同 orbs.insertOrb）。
+// FailCreate 设置的错误非 nil 时直接返回它（模拟 provider 建不出 orb）。
 func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) {
+	o.mu.Lock()
+	failErr := o.createErr
+	o.mu.Unlock()
+	if failErr != nil {
+		return db.Orb{}, failErr
+	}
 	id := ids.Orb()
 	row := db.CreateOrbParams{ID: id, ProviderID: o.provID, Type: "medium", Cpus: 4, MemoryMb: 8192, Image: "test",
 		State: "requested", StateChangedAt: time.Now().UnixMilli(), TokenHash: ids.Hash("oot_" + id), CreatedAt: time.Now().UnixMilli(),
 		Coordinator: p.Coordinator}
+	if p.Type != "" {
+		row.Type = p.Type
+	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
+	}
+	if p.GithubIdentity != "" {
+		row.GithubIdentity = &p.GithubIdentity
+	}
+	if p.Automation {
+		row.Automation = new(true)
 	}
 	if p.SnapshotID != "" {
 		row.Image = p.SnapshotID
@@ -251,10 +275,25 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 			return db.Orb{}, err
 		}
 	}
-	if err := o.st.Q.CreateOrb(ctx, row); err != nil {
+	if err := o.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.CreateOrb(ctx, row); err != nil {
+			return err
+		}
+		if p.SwapOp != "" {
+			n, err := q.SetSwapOpToOrb(ctx, db.SetSwapOpToOrbParams{ToOrbID: id, Now: time.Now().UnixMilli(), ID: p.SwapOp})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("swap %s already finished", p.SwapOp)
+			}
+		}
+		return nil
+	}); err != nil {
 		return db.Orb{}, err
 	}
-	orb, err := o.st.Q.GetOrb(ctx, id)
+	// 行已提交：之后不再随调用方取消而放弃（同真实 orbs.insertOrb，spawn 任务与 orb 同一事务入队），否则 orb 永远停在 requested
+	orb, err := o.st.Q.GetOrb(context.WithoutCancel(ctx), id)
 	if err != nil {
 		return db.Orb{}, err
 	}
@@ -460,6 +499,7 @@ func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 	o.snapshots = append(o.snapshots, orbID)
 	o.snapshotIDs = append(o.snapshotIDs, snapID)
 	gate := o.snapGate
+	snapErr := o.snapErr
 	o.mu.Unlock()
 	if gate != nil {
 		select {
@@ -468,7 +508,99 @@ func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 			return ctx.Err()
 		}
 	}
+	return snapErr
+}
+
+// FailSnapshots 让之后的 Snapshot 返回 err（nil 恢复成功）。
+func (o *Orbs) FailSnapshots(err error) {
+	o.mu.Lock()
+	o.snapErr = err
+	o.mu.Unlock()
+}
+
+// FailCreate 让之后的 Create 返回 err（nil 恢复成功）。
+func (o *Orbs) FailCreate(err error) {
+	o.mu.Lock()
+	o.createErr = err
+	o.mu.Unlock()
+}
+
+// Fail 让 orb 进入 failed（模拟 provider 起不来或连不上；Hold 住的 orb 不再放行）。
+func (o *Orbs) Fail(orbID string) {
+	o.mu.Lock()
+	delete(o.held, orbID)
+	o.mu.Unlock()
+	o.setState(orbID, "failed")
+}
+
+// FailSwapProbe 让 fake orbd 的 swap.probe 对线程回答 ok=false 与 reason（空串撤销）。
+func (o *Orbs) FailSwapProbe(threadID, reason string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.probeFail == nil {
+		o.probeFail = map[string]string{}
+	}
+	if reason == "" {
+		delete(o.probeFail, threadID)
+		return
+	}
+	o.probeFail[threadID] = reason
+}
+
+// Pause 实现 threads.Orbs：记录调用；ready 的 orb 关闭 fake orbd（含 agent 进程）后进入 frozen / stopped，
+// 已在该状态时无操作，其它状态同真实服务返回 orbs.ErrInvalidState。
+func (o *Orbs) Pause(ctx context.Context, orbID, mode string) error {
+	orb, err := o.st.Q.GetOrb(ctx, orbID)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	o.pauses = append(o.pauses, orbID+" "+mode)
+	o.mu.Unlock()
+	to := orbs.StateFrozen
+	if mode == orbs.PauseStop {
+		to = orbs.StateStopped
+	}
+	switch {
+	case orb.State == to:
+		return nil
+	case orb.State != "ready":
+		return fmt.Errorf("%w: orb %s is %s", orbs.ErrInvalidState, orbID, orb.State)
+	}
+	o.mu.Lock()
+	d := o.orbds[orbID]
+	delete(o.orbds, orbID)
+	o.mu.Unlock()
+	if d != nil {
+		d.Close()
+	}
+	for {
+		if _, ok := o.Ctl(orbID); !ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	o.setState(orbID, to)
 	return nil
+}
+
+// Pauses 返回 Pause 调用（"<orb> <mode>"）。
+func (o *Orbs) Pauses() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.pauses...)
+}
+
+// SwapProbe 实现 threads.Orbs：经 link 向 fake orbd 发 swap.probe（同 orbs.Service.SwapProbe，不查特性位）。
+func (o *Orbs) SwapProbe(ctx context.Context, orbID string, threads []apigen.LinkCtlSwapProbeThread, timeout time.Duration) (apigen.LinkCtlSwapProbeResult, error) {
+	ctl, ok := o.Ctl(orbID)
+	if !ok {
+		return apigen.LinkCtlSwapProbeResult{}, orbs.ErrOrbNotReady
+	}
+	secs := int(timeout / time.Second)
+	var res apigen.LinkCtlSwapProbeResult
+	err := ctl.Call(ctx, string(apigen.MethodSwapProbe), apigen.LinkCtlSwapProbeParams{Threads: threads, TimeoutSeconds: &secs}, &res)
+	return res, err
 }
 
 // Ctl 实现 threads.Orbs。
@@ -897,8 +1029,49 @@ func (d *Orbd) onRequest(ctx context.Context, method string, params json.RawMess
 			return nil, e
 		}
 		return apigen.LinkCtlWorktreeRemoveResult{Ok: true}, nil
+	case string(apigen.MethodSwapProbe):
+		var p apigen.LinkCtlSwapProbeParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return d.swapProbe(p), nil
 	}
 	return nil, link.ErrMethodNotFound
+}
+
+// swapProbe 是 swap.probe 的简化实现：只核对每个游标文件存在且不短于游标（不拉起 omp）；FailSwapProbe 登记的线程
+// 直接按登记的原因失败。
+func (d *Orbd) swapProbe(p apigen.LinkCtlSwapProbeParams) apigen.LinkCtlSwapProbeResult {
+	res := apigen.LinkCtlSwapProbeResult{Threads: make([]apigen.LinkCtlSwapProbeThreadResult, 0, len(p.Threads))}
+	for _, t := range p.Threads {
+		r := apigen.LinkCtlSwapProbeThreadResult{ThreadID: t.ThreadID, Ok: true}
+		fail := func(reason, detail string) {
+			r.Ok = false
+			r.Reason = (*apigen.LinkCtlSwapProbeReason)(&reason)
+			r.Detail = &detail
+		}
+		d.o.mu.Lock()
+		forced := d.o.probeFail[t.ThreadID]
+		d.o.mu.Unlock()
+		if forced != "" {
+			fail(forced, "injected")
+		}
+		dir := d.resolve(t.SessionDir)
+		for _, c := range t.Cursors {
+			if !r.Ok {
+				break
+			}
+			fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(c.File)))
+			switch {
+			case err != nil:
+				fail("cursor_file_missing", c.File)
+			case fi.Size() < c.Offset:
+				fail("cursor_beyond_eof", fmt.Sprintf("%s: %d < %d", c.File, fi.Size(), c.Offset))
+			}
+		}
+		res.Threads = append(res.Threads, r)
+	}
+	return res
 }
 
 func (d *Orbd) agentStart(p apigen.LinkCtlAgentStartParams) (any, error) {

@@ -128,6 +128,38 @@ func (q *Queries) GetActiveSwapOpByOrb(ctx context.Context, orbID string) (SwapO
 	return i, err
 }
 
+const getRetainedSwapOpByTarget = `-- name: GetRetainedSwapOpByTarget :one
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+WHERE stage = 'done' AND to_orb_id = CAST(?1 AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL
+ORDER BY finished_at DESC LIMIT 1
+`
+
+// The latest completed move onto @orb_id whose old orb is still retained (not yet handed to DeleteUnused): the rollback
+// candidate (threads.RollbackSwap, Orb.rollback). The caller checks retain_until against the clock.
+func (q *Queries) GetRetainedSwapOpByTarget(ctx context.Context, orbID string) (SwapOp, error) {
+	row := q.db.QueryRowContext(ctx, getRetainedSwapOpByTarget, orbID)
+	var i SwapOp
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Stage,
+		&i.FromOrbID,
+		&i.ToOrbID,
+		&i.SnapshotID,
+		&i.TargetProvider,
+		&i.TargetType,
+		&i.RequestedBy,
+		&i.ErrorCode,
+		&i.Error,
+		&i.RetainUntil,
+		&i.FromReleasedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getSwapOp = `-- name: GetSwapOp :one
 SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops WHERE id = ?1
 `

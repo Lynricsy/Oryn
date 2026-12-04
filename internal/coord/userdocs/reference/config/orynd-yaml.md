@@ -179,3 +179,13 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 | `browser_proxy.max_tunnels_per_orb` | 整数 | `128` | 每台 orb 同时经代理的隧道上限。 约束：`99`–`512`（不小于浏览器策略的 `MaxConnectionsPerProxy` 99）。 |
 | `browser_proxy.max_tunnels` | 整数 | `1024` | 全部 orb 合计同时经代理的隧道上限。 约束：不小于 `max_tunnels_per_orb`，不超过 `8192`。 |
 | `browser_proxy.tunnel_idle` | 时长 | `10m` | 隧道两个方向都没有数据多久后回收；还在传数据的长连接不受影响。 约束：至少 `1m`。 |
+
+## swap
+
+更换 Orb（热换：同一 provider 内换一种规格，线程、会话与工作区一起搬到新 orb）的安全边界。不在「设置 → 控制面」里覆盖，改了要重启。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `swap.retain_old` | 时长 | `24h` | 换完之后旧 orb 冻结保留多久，期间可以回滚到它；到期后旧 orb 被回收。`0s` = 换完立即回收旧 orb，此时没有回滚。 约束：不能为负。 |
+| `swap.quiesce_timeout` | 时长 | `2h` | 等这台 orb 上全部线程的当前回合结束的上限，超时后放弃更换、线程留在原 orb。`0s` = 不限（随时可以取消）。 约束：不能为负。 |
+| `swap.probe_timeout` | 时长 | `5m` | 新 orb 就绪后验证每个线程的会话都能续上的总时限，超时视为验证失败、线程留在原 orb。 约束：须为正。 |

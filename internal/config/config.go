@@ -423,6 +423,31 @@ func (b BrowserProxy) validate() []error {
 	return errs
 }
 
+// Swap 是 orb 热换（M37：同 provider 换规格）的安全边界；不进运维参数覆盖层（很少调整）。
+type Swap struct {
+	// RetainOld 是热换完成后被换下的旧 orb 保留多久供回滚；0 = 完成即回收（此时没有回滚）。
+	RetainOld Duration `yaml:"retain_old"`
+	// QuiesceTimeout 是等待全部线程当前回合结束的上限；0 = 不限（可随时取消）。
+	QuiesceTimeout Duration `yaml:"quiesce_timeout"`
+	// ProbeTimeout 是新 orb 上会话续传探测（ctl swap.probe）的总时限；须为正。
+	ProbeTimeout Duration `yaml:"probe_timeout"`
+}
+
+// validate 校验 swap 段；错误前缀均为 swap.。
+func (s Swap) validate() []error {
+	var errs []error
+	if s.RetainOld < 0 {
+		errs = append(errs, errors.New("swap.retain_old 不能为负（0 = 完成即回收旧 orb）"))
+	}
+	if s.QuiesceTimeout < 0 {
+		errs = append(errs, errors.New("swap.quiesce_timeout 不能为负（0 = 不限）"))
+	}
+	if s.ProbeTimeout <= 0 {
+		errs = append(errs, errors.New("swap.probe_timeout 必须为正"))
+	}
+	return errs
+}
+
 // Orynd 对应 /etc/oryn/orynd.yaml。
 type Orynd struct {
 	Listen       []string     `yaml:"listen"`
@@ -444,6 +469,7 @@ type Orynd struct {
 	Repos        Repos        `yaml:"repos"`
 	Sandbox      Sandbox      `yaml:"sandbox"`
 	BrowserProxy BrowserProxy `yaml:"browser_proxy"`
+	Swap         Swap         `yaml:"swap"`
 }
 
 // CoordinatorDir 返回协调宿主目录（未配置时为 <data_dir>/coordinator）。
@@ -520,6 +546,11 @@ func DefaultOrynd() Orynd {
 			MaxTunnelsPerOrb: 128,
 			MaxTunnels:       1024,
 			TunnelIdle:       Duration(10 * time.Minute),
+		},
+		Swap: Swap{
+			RetainOld:      Duration(24 * time.Hour),
+			QuiesceTimeout: Duration(2 * time.Hour),
+			ProbeTimeout:   Duration(5 * time.Minute),
 		},
 	}
 }
@@ -644,6 +675,7 @@ func (c Orynd) Validate() error {
 		errs = append(errs, errors.New("artifacts.render.user 不能是 root"))
 	}
 	errs = append(errs, c.Artifacts.Office.validate()...)
+	errs = append(errs, c.Swap.validate()...)
 	errs = append(errs, c.Sandbox.validate()...)
 	errs = append(errs, c.BrowserProxy.validate()...)
 	return errors.Join(errs...)

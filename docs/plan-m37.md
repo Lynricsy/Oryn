@@ -432,3 +432,25 @@ swap:
   - 复制用 `fs.copyTree` 的同一实现（`r.copies.do` → `copyTreeStaged`，按目标单飞、暂存后原子发布）；副本在 `~/.oryn/tmp/swap-probe/<线程>`，orbd 启动时整个 `~/.oryn/tmp` 被清空，异常退出也不会长期残留。
   - 探测中 omp 弹出的对话框一律以取消作答（同工具执行器）；同一时刻只受理一个 `swap.probe`，另一个回 `busy`；线程依次探测，到时后剩余线程 `reason=timeout`。
   - 测试：`internal/orbdrt/swapprobe_test.go`（`TestSwapProbe`、`TestSwapProbeEmptyAndInvalid`；omp 打开失败用没有会话头的会话文件触发 fakeomp 的 `open_session` 失败，未改 fakeomp）、`internal/orbs/swapprobe_test.go`（`TestSwapProbeCall`）；`localapi_test.go` 的特性表断言加 `swap-probe`。
+
+### S6 状态机
+
+- 实现：`internal/threads/swap.go`（`SwapOrb`、`CancelSwap`、`RollbackSwap`、`SwapOf`、`RollbackOf`、`runSwap` 各阶段、`failSwap`、`recoverSwaps`、`retainSweep`）；`orbs.CreateParams.SwapOp`（`insertOrb` 同一事务 `SetSwapOpToOrb`，0 行即不建 orb）、`EvaluateIdle` 跳过 `ListSwapOrbIDsActive`、`orbs.Pause / Delete` 返回 `ErrSwapping`；`desktop.Service.HandOver`；`config.Swap`（`retain_old` 24h、`quiesce_timeout` 2h、`probe_timeout` 5m；前两项 0 = 不保留 / 不限、不能为负，`probe_timeout` 须为正）与 `orynd-yaml.md` 的 swap 段；`server.go` 装配。
+- 与计划的出入：
+  - 线程服务没有 `Service.Run`：恢复与 30 秒保留期回收由新方法 `threads.Service.StartSwaps()` 启动，server 在 `SetHandOver(desktop)` 之后调用（续作可能直接走到改绑，必须先有 Profile 移交）；测试的「重启」同样 `New → SetHandOver → StartSwaps`。
+  - Profile 移交没有加进 `Profiles` 接口，而是单独的 `threads.ProfileHandOver`（`SetHandOver`），免得改动 api 包的测试替身；未设置时改绑直接在 `st.Tx` 里执行。
+  - `HandOver` 的细化：只有 from 当前确实持有租约时才「关闭式保存 → 释放 → 由 to 取得」；租约已被别的 orb 接管（或无人持有）时只复制绑定，to 装载时按现有规则处理。to 以原模式（独占 / 只读）写绑定，from 的绑定清为「不用」（旧 orb 冻结前的保存钩子不再对已移交的 Profile 报保存失败）；`proxy_override`（含临时直连 `''`）原样复制到 to（契约 8）。成功后 `BindingChanged(to)` 再 `syncLocked(to)`；装载失败只记录（改绑已提交）。
+  - 目标 orb 以 `swap_ops.to_orb_id` 为准（与 orb 同一事务写入），`FindUnboundSnapshotOrb` 只作没有 `to_orb_id` 的旧行的回退；`failSwap` 先重读行，阶段中途刚建出的目标同样被 `DeleteUnused`。
+  - 新增查询 `GetRetainedSwapOpByTarget(orb)`（`swap_ops.sql`，`make gen`）：回滚与 `Orb.rollback` 的数据源（最近一条 `done`、`to_orb_id = orb`、`from_released_at IS NULL` 的行，调用方比较 `retain_until`）。
+  - 回滚：`target_provider / target_type` 取旧 orb 的；回滚改绑事务里对被回滚的那条热换 `MarkFromReleased`（不能再回滚一次，也不再被 `retainSweep` 回收——它的旧 orb 现在又有线程了）；回滚失败时把唤醒的旧 orb 重新 `Pause(freeze)`、不删；`retainSweep` 跳过正参与在途搬迁的旧 orb。
+  - 受理的错误码：`type` 为空或不在类型表 → `invalid`（与 S7 约定）；orb 不存在 → `not_found`；`requestedBy` 只接受 `owner` / `assistant`（空 = owner），否则 `invalid`；`CancelSwap` 在没有未结束的搬迁时同样回 `swap_not_cancellable`（S7 约定）。`provider` 接受来源 provider 的名字或 id。
+  - `swap_fork_pending` 除了「这台 orb 上的线程有 fork_op」，还包括「某个 fork copy 正以这台 orb 为源、停在 snapshot / create_orb」（子线程此时还没有 orb_id）；`forkCopy` 写 fork_op 的事务里反向复核在途搬迁。
+  - 失败原因（`error_code`）：`quiesce_timeout`、`snapshot_failed`、`create_failed`（含建 orb 失败、目标 failed / 被删、回滚唤醒旧 orb 失败）、`probe_failed`、`threads_changed`，另加 `rebind_failed`（改绑事务的其它错误，例如 Profile 在移交时被别的 orb 取得）。
+  - 互斥落点：`checkOrbTx`（建线程挂已有 orb、fork share 的子线程，与受理同一把写锁）、`Fork` 入口预检与 `forkCopy` 事务复核、`desktop.SetOrbProfile`（锁内与事务内）、`browserproxy.SetOrbOverride`（事务内）都回 409 `orb_swapping`；`orbs.Pause / Delete` 回 `ErrSwapping`，`internal/api/server_orbs.go` 的 `writeOrbErr` 映射为 409 `orb_swapping`（S6 里加了这一条）。搬迁自己回收目标走 `DeleteUnused`、冻结旧 orb 在 `done` 之后，不受闸门影响。
+  - 暂持输入的放回：没有改 `swaphold.go`。`swapEnded`（失败 / 取消）对有 `t.swapHeld` 的线程调 `returnHeldLocked`，另外在来源已冻结 / 停机（`returnHeldLocked` 不唤醒）或线程在搬迁结束后才加载（暂持帧已在 `get` 里放出）且队列有待下发输入时补一次 `wake`。改绑后 `rebound` 按计划重置内存状态、`releaseHeldLocked`，归档线程只在有待下发输入时启动 agent（同 `handleOrbEvent` 的就绪规则）。
+  - `OrbSnapshotKind` 是 apigen 枚举，`swap` 值与 `view.go` 的标注留给 S7。不可信标记：M38 尚未引入 `orbs.untrusted`，建目标 orb 处留了注释（契约 10 由 M38 补）；热换只用本 orb 自己的快照，满足契约 11。
+  - `orbs.providerTypes` 导出为 `orbs.ProviderTypes`（受理校验目标类型用）。
+- 测试：
+  - `internal/threads/swap_test.go`（外部测试包，`threadstest` harness + 真实 fakeomp；`export_test.go` 把轮询间隔调到 20ms，并导出 `RetainSweepForTest` 与 `BlockQuiesceForTest`（借只挡冻结闸门的 `cfgSyncs` 计数让线程不静止））：`TestSwapHappyPath`（两线程含归档、CAS 2 行、沿用身份与全自动、只复制未过期分享、旧 orb 冻结、到期后 `DeleteUnused`、新 orb 上续会话、归档线程不启动）、`TestSwapFailures`（快照 / 建 orb / 目标 failed / 探测失败且暂持消息回旧 orb 下发 / 改绑时多出线程）、`TestSwapRestartResumes`（quiesce / snapshot / create_orb / probe / rebind 各阶段重启续作，只一台目标、快照 id 不变）、`TestSwapCancelAndQuiesceTimeout`、`TestSwapRollback`（成功、换后有新回合 → `probe_failed`、无可回滚）、`TestSwapValidationAndExclusion`（六类特殊 orb、requested、无线程、同类型、未知类型、跨 provider、fork 未完成、搬迁中再受理 / fork share / fork copy / 建线程）、`TestSwapRecoverSkipsUnknown`。
+  - harness（`threadstest`）：`Create` 记下 `Type`、`GithubIdentity`、`Automation` 并在同一事务写 `SwapOp`；新增 `Pause`、`SwapProbe`（fake orbd 的 `swap.probe` 只核对游标文件存在且不短于游标）、`FailSnapshots`、`FailCreate`、`Fail`、`FailSwapProbe`、`Pauses`。
+  - `internal/orbs/swap_test.go`（`TestSwapCreateRecordsTarget`、`TestSwapIdleSkipAndGates`）、`internal/desktop/handover_test.go`（`TestHandOver`：独占移交含契约 8 的 `proxy_override` 与模式断言、只读与临时直连、事务失败租约留在旧 orb 并重新装载、无桌面行；`TestHandOverSetOrbProfileBlockedWhileSwapping`）、`internal/config` 的 `TestSwapConfig`。

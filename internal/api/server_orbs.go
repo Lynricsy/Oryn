@@ -34,6 +34,8 @@ func writeOrbErr(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusConflict, "runner_offline", "runner 不在线")
 	case errors.Is(err, orbs.ErrBoxStopped):
 		WriteError(w, http.StatusConflict, "box_stopped", "这台 box 已停止；去 Boxes 页启动它")
+	case errors.Is(err, orbs.ErrSwapping):
+		WriteError(w, http.StatusConflict, "orb_swapping", "这台 orb 正在更换规格；完成或取消后再试")
 	case errors.Is(err, orbs.ErrRunnerUnsupported):
 		WriteError(w, http.StatusConflict, "runner_unsupported", "runner 不支持该操作")
 	case errors.Is(err, orbs.ErrNoProvider), errors.Is(err, orbs.ErrBadType):

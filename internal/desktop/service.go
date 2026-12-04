@@ -129,6 +129,8 @@ var (
 	errNotFound  = errf(http.StatusNotFound, "profile_not_found", "Profile 不存在")
 	errNoProfile = errf(http.StatusConflict, "no_profile", "该 orb 没有独占持有 Profile")
 	errReadonly  = errf(http.StatusConflict, "profile_readonly", "该 orb 以只读副本使用 Profile，不回写")
+	// errSwapping 是 orb 正在搬迁（M37 热换）时拒绝改 Profile 绑定的错误（与 threads.CodeOrbSwapping 同码）。
+	errSwapping = errf(http.StatusConflict, "orb_swapping", "这台 orb 正在更换规格；完成或取消后再改浏览器 Profile")
 )
 
 // Service 是 Profile 与桌面服务。

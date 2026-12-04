@@ -835,6 +835,10 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 		return err
 	}
 	defer unlock()
+	// 搬迁（M37 热换）期间不改绑定：HandOver 会把这台 orb 的绑定原样带到新 orb
+	if err := notSwapping(cctx, s.st.Q, orbID); err != nil {
+		return err
+	}
 	access := accessExclusive
 	if mode == apigen.BrowserProfileModeReadonly {
 		access = accessReadonly
@@ -870,6 +874,10 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 	rebind := !same || (mode == apigen.BrowserProfileModeTakeover && !s.holds(cctx, orbID, profileID))
 	// 释放旧租约、取得目标租约（与所有申请方同一个 CAS）与写绑定同一事务：取不到目标就什么都不改
 	err = s.st.Tx(cctx, func(q *db.Queries) error {
+		// 与搬迁受理同一把写锁复核：锁外检查之后受理的搬迁不会被这里的改绑落空
+		if err := notSwapping(cctx, q, orbID); err != nil {
+			return err
+		}
 		if leaving {
 			if _, err := q.ReleaseBrowserProfileByOrb(cctx, orbID); err != nil {
 				return err
@@ -906,6 +914,111 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 		s.bindingChanged(cctx, orbID)
 	}
 	return s.syncLocked(cctx, orbID)
+}
+
+// notSwapping 在 orb 有未结束的搬迁（M37 热换，作为来源或目标）时返回 409 orb_swapping。
+func notSwapping(ctx context.Context, q *db.Queries, orbID string) error {
+	_, err := q.GetActiveSwapOpByOrb(ctx, orbID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	return errSwapping
+}
+
+// HandOver 把 from 的 Profile 绑定与独占租约、以及桌面出口的临时覆盖（M36 proxy_override）移交给 to（M37 热换改绑；
+// 跨计划契约 8）。两台 orb 按 id 顺序加 orbLocks；from 独占持有 Profile 时先关闭式保存（失败记录并继续）；然后一个事务里
+// 释放 from 的租约 → 由 to 取得 → 以原模式写 to 的绑定、把 from 的绑定清为不用 → 复制 proxy_override → inTx(q)。
+// 事务失败时绑定与租约都不变，按原绑定重新装载 from；成功后通知出口重新下发（BindingChanged）并装载 to。
+// from 没有桌面行时只执行 inTx。from 的绑定是独占、但租约已被别的 orb 接管时只复制绑定（to 装载时视为 in_use）。
+func (s *Service) HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error {
+	cctx, cancel := context.WithTimeout(ctx, hookTimeout)
+	defer cancel()
+	first, second := from, to
+	if second < first {
+		first, second = second, first
+	}
+	unlock1, err := s.orbLocks.lock(cctx, first)
+	if err != nil {
+		return err
+	}
+	defer unlock1()
+	unlock2, err := s.orbLocks.lock(cctx, second)
+	if err != nil {
+		return err
+	}
+	defer unlock2()
+	d, ok, err := s.getDesktop(cctx, from)
+	if err != nil {
+		return err
+	}
+	bound := ok && d.ProfileID != nil
+	override := ok && d.ProxyOverride != nil
+	leaving := bound && d.ProfileMode == accessExclusive && s.holds(cctx, from, *d.ProfileID)
+	if leaving {
+		if err := s.checkinLocked(cctx, from, exportClosed); err != nil {
+			slog.Warn("移交 Profile 前保存失败（继续）", "from", from, "to", to, "profile", *d.ProfileID, "err", err)
+		}
+	}
+	err = s.st.Tx(cctx, func(q *db.Queries) error {
+		now := s.nowMs()
+		if leaving {
+			if _, err := q.ReleaseBrowserProfileByOrb(cctx, from); err != nil {
+				return err
+			}
+			if _, err := q.AcquireBrowserProfile(cctx, db.AcquireBrowserProfileParams{OrbID: to, Now: now, ID: *d.ProfileID}); err != nil {
+				if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				p, err := getProfile(cctx, q, *d.ProfileID)
+				if err != nil {
+					return err
+				}
+				return s.inUse(cctx, q, p)
+			}
+		}
+		if bound {
+			mode := apigen.BrowserProfileModeExclusive
+			if d.ProfileMode == accessReadonly {
+				mode = apigen.BrowserProfileModeReadonly
+			}
+			if err := q.UpsertOrbDesktopProfile(cctx, orbs.ProfileBinding(to, *d.ProfileID, mode, now)); err != nil {
+				return err
+			}
+			if err := q.UpsertOrbDesktopProfile(cctx, orbs.ProfileBinding(from, "", "", now)); err != nil {
+				return err
+			}
+		}
+		if override {
+			if err := q.SetOrbDesktopProxyOverride(cctx, db.SetOrbDesktopProxyOverrideParams{OrbID: to, ProxyOverride: d.ProxyOverride, Now: now}); err != nil {
+				return err
+			}
+		}
+		return inTx(q)
+	})
+	if err != nil {
+		if leaving {
+			// 关闭式保存已经关掉了旧浏览器：绑定与租约未变，按原绑定重新装载
+			if serr := s.syncLocked(cctx, from); serr != nil {
+				slog.Warn("移交失败后重新装载原 Profile 失败", "orb", from, "profile", *d.ProfileID, "err", serr)
+			}
+		}
+		return err
+	}
+	if !bound && !override {
+		return nil
+	}
+	// 有效出口可能随绑定 / 覆盖变了：在装载（浏览器启动）之前下发
+	s.bindingChanged(cctx, to)
+	if bound {
+		if err := s.syncLocked(cctx, to); err != nil {
+			// 改绑已提交：装载失败与 SetOrbProfile 之后的装载失败相同，由下一次 BeforeReady / 同步重试
+			slog.Warn("移交后装载 Profile 失败", "orb", to, "profile", *d.ProfileID, "err", err)
+		}
+	}
+	return nil
 }
 
 // Save 手动「立即保存」（活体）；该 orb 没有独占持有 Profile → no_profile，只读副本 → profile_readonly。

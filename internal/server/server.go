@@ -278,6 +278,7 @@ func (s *Server) init(ctx context.Context) error {
 				s.Hub.ProjectTodosChanged(id)
 			}
 		},
+		Swap: threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
@@ -372,6 +373,9 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
 	s.Threads.SetProfiles(s.Desktop)
+	// M37：热换改绑时移交 Profile 租约与桌面出口覆盖；之后才续作重启前未结束的搬迁
+	s.Threads.SetHandOver(s.Desktop)
+	s.Threads.StartSwaps()
 	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileUse), s.Desktop.OnProfileUse)
