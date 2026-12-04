@@ -248,8 +248,8 @@ func TestPlanCoordinatorMCPAndWeb(t *testing.T) {
 	assert.NotContains(t, got, "mcp-secret-token", "凭据本身不进沙箱里的文件")
 	assert.Equal(t, "mcp-secret-token", plan.Egress.MCPToken)
 	assert.Equal(t, map[string]egress.MCPRoute{
-		"m0": {URL: "http://10.0.0.2:8080/sse", Headers: map[string]string{}},
-		"m1": {URL: "https://mcp.example.com/v1", Headers: map[string]string{"Authorization": "Bearer npm-real"}},
+		"m0": {Name: "events", URL: "http://10.0.0.2:8080/sse", Headers: map[string]string{}},
+		"m1": {Name: "search", URL: "https://mcp.example.com/v1", Headers: map[string]string{"Authorization": "Bearer npm-real"}},
 	}, plan.Egress.MCP, "鉴权头只在出站路由里（env 模式密钥展开）")
 
 	// 关闭联网、关掉全部服务器：没有正向代理，也不下发 mcp.json

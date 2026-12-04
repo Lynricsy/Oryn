@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -18,7 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/mcpprobe"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -426,8 +425,9 @@ const (
 )
 
 // MCPServerTools 以 Streamable HTTP 连上全局 mcp.json 里名为 name 的服务器（带它的鉴权头），列出它的工具（M26：主人
-// 勾选后台研究可用的只读工具时用）。readOnly 是服务器自报的，不是保证。找不到 → not_found；不可用 → invalid_request；
-// SSE → unsupported_transport；上游失败 → upstream_failed（消息不含请求地址与任何请求头的值）。
+// 勾选后台研究可用的只读工具时用；M42 起经与出站代理共用的工具缓存，成功结果缓存 10 分钟）。readOnly 是服务器自报的，
+// 不是保证。找不到 → not_found；不可用 → invalid_request；SSE → unsupported_transport；上游失败 → upstream_failed
+// （消息不含请求地址与任何请求头的值）。
 func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.AssistantMcpTool, error) {
 	servers, err := s.globalMCP()
 	if errors.Is(err, errMCPUnparsable) {
@@ -449,7 +449,7 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 	}
 	ctx, cancel := context.WithTimeout(ctx, mcpProbeTimeout)
 	defer cancel()
-	tools, err := mcpprobe.ListTools(ctx, &http.Client{Timeout: mcpProbeTimeout}, srv.URL, srv.Headers)
+	tools, err := s.mcpTools.Tools(ctx, egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers})
 	if err != nil {
 		slog.Warn("coord: 列出 MCP 服务器的工具失败", "server", name, "err", err)
 		return nil, errf(CodeUpstreamFailed, "listing the tools of MCP server %q failed: %v", name, err)

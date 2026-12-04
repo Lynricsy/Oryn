@@ -301,7 +301,7 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		if plan.Egress.MCP == nil {
 			plan.Egress.MCP = map[string]egress.MCPRoute{}
 		}
-		route := egress.MCPRoute{URL: srv.URL, Headers: srv.Headers}
+		route := egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers}
 		if tools := research[srv.Name]; len(tools) > 0 {
 			route.ResearchTools = slices.Clone(tools)
 		}

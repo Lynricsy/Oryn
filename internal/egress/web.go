@@ -39,6 +39,8 @@ type WebPolicy struct {
 // Headers 是由出站代理注入的请求头（鉴权头只在这里，不进沙箱）。ResearchTools 是主人勾选的后台研究可用工具（M26）：
 // nil = 这个服务器不开放给后台研究（持研究凭据的请求 403）；非 nil 时研究凭据的 tools/call 只放行其中的工具。
 type MCPRoute struct {
+	// Name 是服务器在全局 mcp.json 里的名字（M42：守门人的目标与工具级覆盖按它取键，不按路由键 m<i>）。
+	Name          string
 	URL           string
 	Headers       map[string]string
 	ResearchTools []string
@@ -48,104 +50,134 @@ type MCPRoute struct {
 // Policy.MCPToken 或后台研究凭据，见 verifyMCPToken。
 const MCPTokenHeader = "X-Oryn-MCP-Token"
 
-// mcpFilterBodyMax 是持后台研究凭据的 /mcp/ 请求体上限（M26）：过滤要读完整个 JSON-RPC 对象才能判断。
-const mcpFilterBodyMax = 1 << 20
+// mcpFilterBodyMax 是持后台研究凭据的 /mcp/ 请求体上限（M26）；mcpGateBodyMax 是经守门人的助手请求体上限（M42：
+// 工具参数可能带附件）。过滤要读完整个 JSON-RPC 对象才能判断。
+const (
+	mcpFilterBodyMax = 1 << 20
+	mcpGateBodyMax   = 16 << 20
+)
 
 // mcpOpenMethods 是研究凭据不受工具白名单限制的 JSON-RPC 方法（握手、心跳、列出工具）；`notifications/` 前缀另判。
 var mcpOpenMethods = map[string]bool{"initialize": true, "ping": true, "tools/list": true, "server/discover": true}
 
-// mcpResearchFilter 过滤持后台研究凭据的 /mcp/ 请求（M26）：GET（SSE 流）与 DELETE（结束会话）放行；POST 的体
-// 必须是单个 JSON-RPC 对象：应答（没有 method）、握手与列工具放行，tools/call 只放行 allow 里的工具，其余方法一律
-// 不转发、直接回 JSON-RPC 错误。handled 为真时已写出响应；为假时请求体已复原，照常转发。
+// mcpRequest 是严格解析出的单个 JSON-RPC 请求（readMCPRequest）。
+type mcpRequest struct {
+	// msg 是顶层键 → 原始值；body 是请求体原文。
+	msg  map[string]json.RawMessage
+	body []byte
+	// method 是 JSON-RPC 方法；hasMethod 为假时是对服务器请求的应答。
+	method    string
+	hasMethod bool
+	// tool / args 是 tools/call 的 params.name 与 params.arguments（原文，可空）；hasTool 为假时 params 或 name 无效。
+	tool    string
+	args    json.RawMessage
+	hasTool bool
+	// nameHdr 是 Mcp-Name 请求头（至多一个）。
+	nameHdr []string
+}
+
+// readMCPRequest 读取并严格解析 /mcp/ 请求（后台研究过滤与守门人共用）：GET（SSE 流）与 DELETE（结束会话）不读体，
+// 返回 nil；其它 HTTP 方法 405。POST 的体必须是单个 JSON-RPC 对象（批量数组、对象后还有内容、压缩体、超过
+// limit 一律拒绝），并与 Mcp-Method / Mcp-Name 请求头一致。handled 为真时已写出 4xx；为假时请求体已复原。
 //
-// 上游可能用大小写不敏感的解码（Go 的 encoding/json 按 Unicode 折叠匹配字段名），所以 method、params 与 params.name
-// 只认精确的键：同一层里按大小写折叠相同的键、或与这几个名字折叠相同而写法不同的键一律 400，免得过滤看到的
-// 工具名与上游执行的不是同一个。
-func mcpResearchFilter(w http.ResponseWriter, r *http.Request, allow []string) (handled bool) {
+// 上游可能用大小写不敏感的解码（Go 的 encoding/json 按 Unicode 折叠匹配字段名），所以 method、params 与 params 里的
+// name、arguments 只认精确的键：同一层里按大小写折叠相同的键、或与这几个名字折叠相同而写法不同的键一律 400，
+// 免得代理看到的工具名与参数和上游执行的不是同一份。
+func readMCPRequest(w http.ResponseWriter, r *http.Request, limit int64) (m *mcpRequest, handled bool) {
 	switch r.Method {
 	case http.MethodGet, http.MethodDelete:
-		return false
+		return nil, false
 	case http.MethodPost:
 	default:
-		http.Error(w, "oryn: 后台研究的 MCP 请求只接受 GET、POST 与 DELETE", http.StatusMethodNotAllowed)
-		return true
+		http.Error(w, "oryn: MCP 请求只接受 GET、POST 与 DELETE", http.StatusMethodNotAllowed)
+		return nil, true
 	}
 	if !identityEncoding(r.Header) {
-		http.Error(w, "oryn: 后台研究的 MCP 请求体不能压缩", http.StatusUnsupportedMediaType)
-		return true
+		http.Error(w, "oryn: MCP 请求体不能压缩", http.StatusUnsupportedMediaType)
+		return nil, true
 	}
-	buf, err := io.ReadAll(io.LimitReader(r.Body, mcpFilterBodyMax+1))
+	buf, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		http.Error(w, "oryn: 读取请求体失败", http.StatusBadRequest)
-		return true
+		return nil, true
 	}
-	if len(buf) > mcpFilterBodyMax {
-		http.Error(w, "oryn: 后台研究的 MCP 请求体过大", http.StatusRequestEntityTooLarge)
-		return true
+	if int64(len(buf)) > limit {
+		http.Error(w, "oryn: MCP 请求体过大", http.StatusRequestEntityTooLarge)
+		return nil, true
 	}
 	r.Body = readCloser{bytes.NewReader(buf), r.Body}
 	msg, err := jsonObject(buf, "method", "params")
 	if err != nil {
-		http.Error(w, "oryn: 后台研究的 MCP 请求体必须是单个 JSON-RPC 对象", http.StatusBadRequest)
-		return true
+		http.Error(w, "oryn: MCP 请求体必须是单个 JSON-RPC 对象", http.StatusBadRequest)
+		return nil, true
 	}
-	method, hasMethod := "", false
+	m = &mcpRequest{msg: msg, body: buf}
 	if raw, ok := msg["method"]; ok {
 		var s *string
 		if json.Unmarshal(raw, &s) != nil || s == nil {
 			http.Error(w, "oryn: JSON-RPC 的 method 必须是字符串", http.StatusBadRequest)
-			return true
+			return nil, true
 		}
-		method, hasMethod = *s, true
+		m.method, m.hasMethod = *s, true
 	}
-	if hv := r.Header.Values("Mcp-Method"); len(hv) > 1 || (len(hv) == 1 && hv[0] != method) {
+	if hv := r.Header.Values("Mcp-Method"); len(hv) > 1 || (len(hv) == 1 && hv[0] != m.method) {
 		http.Error(w, "oryn: Mcp-Method 请求头与请求体不符", http.StatusBadRequest)
-		return true
+		return nil, true
 	}
-	nameHdr := r.Header.Values("Mcp-Name")
-	if len(nameHdr) > 1 {
+	m.nameHdr = r.Header.Values("Mcp-Name")
+	if len(m.nameHdr) > 1 || (!m.hasMethod && len(m.nameHdr) > 0) {
+		// 应答（没有 method）不触发任何操作，也不该带 Mcp-Name
 		http.Error(w, "oryn: Mcp-Name 请求头与请求体不符", http.StatusBadRequest)
-		return true
+		return nil, true
+	}
+	if m.method != "tools/call" {
+		return m, false
+	}
+	if raw := msg["params"]; len(raw) > 0 && raw[0] == '{' {
+		params, err := jsonObject(raw, "name", "arguments")
+		if err != nil {
+			http.Error(w, "oryn: tools/call 的 params 无效", http.StatusBadRequest)
+			return nil, true
+		}
+		var s *string
+		if json.Unmarshal(params["name"], &s) == nil && s != nil {
+			m.tool, m.hasTool = *s, true
+		}
+		m.args = params["arguments"]
+	}
+	if len(m.nameHdr) == 1 && (!m.hasTool || m.nameHdr[0] != m.tool) {
+		http.Error(w, "oryn: Mcp-Name 请求头与请求体不符", http.StatusBadRequest)
+		return nil, true
+	}
+	return m, false
+}
+
+// mcpResearchFilter 过滤持后台研究凭据的 /mcp/ 请求（M26）：请求先经 readMCPRequest 严格解析；GET 与 DELETE、
+// 应答（没有 method）、握手与列工具放行，tools/call 只放行 allow 里的工具，其余方法一律不转发、直接回 JSON-RPC 错误。
+// handled 为真时已写出响应；为假时请求体已复原，照常转发。
+func mcpResearchFilter(w http.ResponseWriter, r *http.Request, allow []string) (handled bool) {
+	m, handled := readMCPRequest(w, r, mcpFilterBodyMax)
+	if handled || m == nil {
+		return handled
 	}
 	switch {
-	case !hasMethod:
-		// 对服务器请求的应答：不触发任何操作
-		if len(nameHdr) > 0 {
+	case !m.hasMethod:
+		return false
+	case mcpOpenMethods[m.method] || strings.HasPrefix(m.method, "notifications/"):
+		if len(m.nameHdr) > 0 {
 			http.Error(w, "oryn: Mcp-Name 请求头与请求体不符", http.StatusBadRequest)
 			return true
 		}
 		return false
-	case mcpOpenMethods[method] || strings.HasPrefix(method, "notifications/"):
-		if len(nameHdr) > 0 {
-			http.Error(w, "oryn: Mcp-Name 请求头与请求体不符", http.StatusBadRequest)
-			return true
-		}
-		return false
-	case method == "tools/call":
-		name, ok := "", false
-		if raw := msg["params"]; len(raw) > 0 && raw[0] == '{' {
-			params, err := jsonObject(raw, "name")
-			if err != nil {
-				http.Error(w, "oryn: tools/call 的 params 无效", http.StatusBadRequest)
-				return true
-			}
-			var s *string
-			if json.Unmarshal(params["name"], &s) == nil && s != nil {
-				name, ok = *s, true
-			}
-		}
-		if len(nameHdr) == 1 && (!ok || nameHdr[0] != name) {
-			http.Error(w, "oryn: Mcp-Name 请求头与请求体不符", http.StatusBadRequest)
-			return true
-		}
-		if ok && slices.Contains(allow, name) {
+	case m.method == "tools/call":
+		if m.hasTool && slices.Contains(allow, m.tool) {
 			return false
 		}
-		slog.Info("egress: 后台研究调用了白名单外的 MCP 工具", "tool", name)
-		writeJSONRPCError(w, msg["id"], -32602, fmt.Sprintf("tool %q is not available to background research", name))
+		slog.Info("egress: 后台研究调用了白名单外的 MCP 工具", "tool", m.tool)
+		writeJSONRPCError(w, m.msg["id"], -32602, fmt.Sprintf("tool %q is not available to background research", m.tool))
 		return true
 	default:
-		writeJSONRPCError(w, msg["id"], -32601, fmt.Sprintf("method %q is not available to background research", method))
+		writeJSONRPCError(w, m.msg["id"], -32601, fmt.Sprintf("method %q is not available to background research", m.method))
 		return true
 	}
 }

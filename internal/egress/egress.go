@@ -19,7 +19,8 @@
 //     在连接建立时按实际连接的 IP 只放行公网地址（AllowHosts 例外）；没有 Web 时一律 403；
 //   - MCP 路由（/mcp/<key>/…，M19）转发到主人配置的 MCP 服务器：丢掉入站的 Authorization 后注入路由的请求头，
 //     凭据类请求头的值从响应里抹掉；持后台研究凭据（M26）的请求只能到达开放给研究的路由，且 JSON-RPC 请求逐个
-//     经工具白名单过滤（web.go 的 mcpResearchFilter）；
+//     经工具白名单过滤（web.go 的 mcpResearchFilter）；助手凭据的请求在 Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：
+//     tools/call 先审后转发，tools/list 的应答剔除主人禁用的工具；
 //   - AI 数据同意（App Store 5.1.2(i)，internal/aiconsent）：模型路由的上游与正向代理的公网目标是第三方 AI 接收方，
 //     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，一个字节也不发往上游；
 //     上游在本机或内网（aiconsent.IsLocalHost）的不需要同意。
@@ -254,8 +255,10 @@ type target struct {
 	// mcpAllow 非 nil 时请求持的是后台研究凭据（M26）：转发前经 mcpResearchFilter 过滤，tools/call 只放行其中的工具
 	// （空切片 = 一个也不放行）。
 	mcpAllow []string
-	// mcpCaller 是 MCP 路由通过凭据核对后的调用方（M42）：对话 id 与是否已归属，供 MCP 守门人挂钩使用。
+	// mcpCaller 是 MCP 路由通过凭据核对后的调用方（M42）：对话 id 与是否已归属，供 MCP 守门人挂钩使用；mcpRoute 是解析
+	// 请求时的路由（服务器名、研究可用工具）。
 	mcpCaller MCPCaller
+	mcpRoute  MCPRoute
 	// deny 非空时是 resolve 拒绝（非 200）的原因，代替按状态码给出的通用文案。
 	deny string
 	// push 为真时是 git-receive-pack 端点（任意主机），gitHost 是 git 主机（小写）；上游以 200 应答推送后交给 PushRecorder（M24）。
@@ -320,6 +323,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if t.mcpAllow != nil && mcpResearchFilter(w, r, t.mcpAllow) {
 		return
 	}
+	// M42：助手凭据的 MCP 请求经守门人（研究凭据已由上面的白名单过滤）
+	var mg *mcpGated
+	if t.mcpKey != "" && t.mcpAllow == nil {
+		if g, ok := h.R.(MCPGate); ok {
+			var handled bool
+			if mg, handled = h.mcpGate(w, r, t, g); handled {
+				return
+			}
+			// 要读应答：让 Transport 自己协商并解压
+			t.stripEncoding = true
+		}
+	}
 	used, ok := h.substitute(r, t)
 	if !ok {
 		http.Error(w, "oryn egress: 占位符位置无效或不允许用于该路由", http.StatusForbidden)
@@ -383,6 +398,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if t.mcpKey != "" {
 				mcpRedirect(resp, t.mcpKey, t.mcpBase)
+			}
+			if mg != nil {
+				mg.response(resp)
 			}
 			if t.lfsBatch {
 				switch {
@@ -585,7 +603,7 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		}
 		return target{
 			url: u, headers: hdr, query: u.RawQuery, redact: mcpRedact(rt.Headers), mcpKey: parts[1], mcpBase: &base, mcpAllow: allow,
-			mcpCaller: caller,
+			mcpCaller: caller, mcpRoute: rt,
 		}, http.StatusOK
 	}
 	return target{}, http.StatusNotFound

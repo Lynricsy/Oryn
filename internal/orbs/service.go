@@ -208,7 +208,9 @@ type Service struct {
 	aiConsent aiconsent.Checker
 	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
 	mcpTools *MCPToolCache
-	now      func() time.Time
+	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。
+	mcpGate MCPGate
+	now     func() time.Time
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
 	idle  atomic.Pointer[config.Idle]

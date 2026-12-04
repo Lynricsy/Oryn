@@ -510,6 +510,11 @@ func (s *Server) init(ctx context.Context) error {
 			return gate.ResolveModels(b, gate.GuardRole)
 		},
 	}))
+	// M42 S4：MCP 面的守门人：出站代理的 tools/call 经 coord 审查，tools/list 剔除工具级 deny 的工具；批准后由 orynd 重放；
+	// 设置页的工具列表与出站代理共用同一份注解缓存
+	s.Orbs.SetMCPGate(s.Coord)
+	s.Coord.SetMCPTools(s.Orbs.MCPTools())
+	s.Coord.OnGateExec(gate.SurfaceMCP, mcpGateExec(s.Orbs))
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Upstream: memRoutes.Upstream, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{

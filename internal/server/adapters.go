@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/realtime"
@@ -125,4 +127,20 @@ func (r runnerAgent) KnownSecrets(ctx context.Context) (map[string]string, error
 
 func (r runnerAgent) NoteWithheld(ctx context.Context, orbID, threadID string, withheld []agentcfg.Withheld) {
 	r.orbs.NoteRunnerWithheld(ctx, orbID, threadID, withheld)
+}
+
+// mcpGateExec 是 MCP 面守门人卡批准后的执行器（M42 D4）：按重放时的配置把记录里的 tools/call 重放到上游，结果文本由
+// coord 截断后回投原对话。服务器已不在配置里 → not_available；连接、协议或工具自报失败 → upstream_failed。
+func mcpGateExec(o *orbs.Service) coord.GateExec {
+	return func(ctx context.Context, rv db.GateReview) (string, error) {
+		text, err := o.ReplayMCP(ctx, json.RawMessage(rv.Request))
+		switch {
+		case err == nil:
+			return text, nil
+		case errors.Is(err, orbs.ErrMCPServerGone):
+			return text, &coord.Error{Code: coord.CodeNotAvailable, Message: err.Error()}
+		default:
+			return text, &coord.Error{Code: coord.CodeUpstreamFailed, Message: err.Error()}
+		}
+	}
 }

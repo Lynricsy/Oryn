@@ -564,6 +564,27 @@ func (s *Service) Progress(threadID string) (p Progress, ok bool) {
 	return p, true
 }
 
+// TurnOrigin 是对话当前的回合来源（与 HostToolCall 的同名字段同一口径），供不经宿主工具的调用方（M42 MCP 守门人）取用。
+type TurnOrigin struct {
+	// OwnerTurn 为真表示这段活动里没有下发过自动化消息（主人亲发的回合）。
+	OwnerTurn bool
+	// Research 是研究员对话的角色；Variant 是在跑的 agent 的启动变体（见 HostToolCall）。
+	Research, Variant string
+}
+
+// TurnOrigin 返回对话当前的回合来源；线程不在内存里（本进程没碰过它）时 ok 为假。
+func (s *Service) TurnOrigin(threadID string) (o TurnOrigin, ok bool) {
+	s.mu.Lock()
+	t := s.threads[threadID]
+	s.mu.Unlock()
+	if t == nil {
+		return TurnOrigin{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return TurnOrigin{OwnerTurn: !t.autoActive, Research: t.research, Variant: t.variant}, true
+}
+
 func newThread(row db.Thread) *thread {
 	t := &thread{
 		id: row.ID, sessionDir: row.SessionDir, kind: row.Kind,

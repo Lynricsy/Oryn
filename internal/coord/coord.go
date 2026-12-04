@@ -196,6 +196,8 @@ type Service struct {
 	keeper gateKeeper
 	// api 是进程内的 REST 调用入口（SetAPI 设置；oryn 工具用）。
 	api API
+	// mcpTools 是 MCP 工具清单与注解缓存（M42，SetMCPTools 设置为出站代理共用的那份；缺省是 New 里建的独立缓存）。
+	mcpTools *orbs.MCPToolCache
 	// sentConfirm（仅测试）在一条确认结果投递成功之后调用。
 	sentConfirm func(threadID, text string)
 
@@ -234,7 +236,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		cfg: cfg, st: st, th: th, orbs: o, host: host, sched: sched,
 		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
-		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(),
+		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 	}
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)

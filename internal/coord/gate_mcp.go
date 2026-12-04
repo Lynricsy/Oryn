@@ -1,0 +1,51 @@
+package coord
+
+import (
+	"context"
+	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/gate"
+	"github.com/Lynricsy/Oryn/internal/orbs"
+)
+
+// MCP 面的守门人（M42 S4）：出站代理把助手的 tools/call 经 orbs.MCPGate 交到这里（server 注入），回合来源向线程服务现查，
+// 再走 GateReview；tools/list 剔除的工具取自工具级 deny。批准后的重放执行器由 server 登记（OnGateExec(gate.SurfaceMCP)）。
+
+var _ orbs.MCPGate = (*Service)(nil)
+
+// MCPReview 实现 orbs.MCPGate：OwnerTurn / Research / Variant 取对话当前的事实（threads.TurnOrigin，与
+// HostToolCall.OwnerTurn 同一口径）；对话不在内存里时按自动回合审查。
+func (s *Service) MCPReview(ctx context.Context, c orbs.MCPGateCall) egress.MCPVerdict {
+	o, ok := s.th.TurnOrigin(c.ThreadID)
+	res := s.GateReview(ctx, GateCall{
+		ThreadID: c.ThreadID, OwnerTurn: ok && o.OwnerTurn, Research: o.Research, Variant: o.Variant,
+		Surface: gate.SurfaceMCP, Target: c.Server + "/" + c.Tool, Args: c.Args, Annotations: c.Annotations,
+		ResearchTool: c.ResearchTool, Request: c.Request,
+	})
+	return egress.MCPVerdict{Run: res.Verdict == GateRun, Text: res.Text, Done: res.Done}
+}
+
+// MCPDeniedTools 实现 orbs.MCPGate：守门人设置里服务器 server 上工具级 deny 的工具名（键 `<服务器名>/<工具名>`）。
+func (s *Service) MCPDeniedTools(ctx context.Context, server string) (map[string]bool, error) {
+	st, err := ReadGateSettings(ctx, s.st.Q)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]bool
+	for _, r := range st.ToolRules {
+		tool, ok := strings.CutPrefix(r.Target, server+"/")
+		if r.Surface != gate.SurfaceMCP || r.Decision != gate.ToolDeny || !ok || tool == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[tool] = true
+	}
+	return out, nil
+}
+
+// SetMCPTools 设置 MCP 工具清单与注解缓存（M42：与出站代理共用 orbs.Service.MCPTools，设置页的工具列表经它取）；
+// 须在服务对外可用之前调用。没有设置时用 New 里建的独立缓存。
+func (s *Service) SetMCPTools(c *orbs.MCPToolCache) { s.mcpTools = c }
