@@ -70,7 +70,7 @@
 - **R12** 全局助手可以经 `oryn` 的原生操作 `request_mcp_authorization {server, project?}`，在对话里挂一张「MCP 授权」卡片，`server` 可以是服务器名或 URL。
   - 服务器已经是 `ok` 状态：不挂卡片，直接返回 `{status: "authorized"}`。
   - 卡片显示服务器 URL 与引用来源，提供三个按钮：「去授权」在主人的客户端调 `authorizeMcpOAuthServer` 并打开返回的地址；「我已完成」；「取消」。
-  - 授权在控制面完成后，卡片自动收起，对话收到 `[Oryn confirmation · automatic] request_mcp_authorization <名>: approved`。
+  - 授权在控制面完成后，卡片自动收起，对话收到 `[Oryn confirmation · automatic] request_mcp_authorization <路由键>: authorized by the owner.`（确认卡的 target 是路由键，授权钩子按它匹配待答卡片）。
   - 主人点「我已完成」但实际没授权成功时，结果是 `failed`，并带 `not_authorized`；点「取消」时结果是 `rejected`。
 
 ## Non-goals
@@ -302,7 +302,7 @@ Accept: `go test ./internal/api/ ./internal/coord/ -run 'TestMcpOAuth|TestAPIPol
 Depends on: Step 6（`mcpauth` 已装配，`listMcpOAuthServers` 的合并逻辑可以复用）、0.1（`putMcpServer` 规格）。
 Files:
 - create `internal/coord/mcpauth.go`、`internal/coord/skilldocs/mcp.md`；
-- modify `internal/coord/skill.go`（`skillNativeDomain` 增加 `request_mcp_authorization: "mcp"`，`skillNativeDefs` 并入它的定义）、`internal/coord/apipolicy.go`（`putMcpServer` 为 opConfirm）、`internal/api/mcpoauth.go`（`putMcpServer` 处理器）；
+- modify `internal/coord/skill.go`（`skillNativeDomain` 增加 `request_mcp_authorization: "settings"`（MCP 的 REST 操作都在 `settings` 域，补充文档 `mcp.md` 挂在该域下），`skillNativeDefs` 并入它的定义）、`internal/coord/apipolicy.go`（`putMcpServer` 为 opConfirm）、`internal/api/mcpoauth.go`（`putMcpServer` 处理器）；
 - modify `web/src/components/thread/UiRequestCard.tsx` 与 i18n；
 - test `internal/coord/mcpauth_test.go`、`web/src/components/thread/UiRequestCard.test.tsx`。
 Do:

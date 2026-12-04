@@ -208,7 +208,7 @@ type Service struct {
 	aiConsent aiconsent.Checker
 	// mcpAuth 是 M42 的 MCP OAuth 令牌（SetMCPAuth 在服务对外可用之前设置；nil = OAuth 路由一律 401）。
 	mcpAuth MCPAuth
-	now       func() time.Time
+	now     func() time.Time
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
 	idle  atomic.Pointer[config.Idle]

@@ -66,11 +66,11 @@ type confirmReq struct {
 
 // confirmParams 是 assistant_confirmations.params：卡片的显示字段（重启后重建请求帧用）、审计目标与执行参数。
 type confirmParams struct {
-	Title         string          `json:"title"`
-	TargetLabel   string          `json:"targetLabel"`
-	AuditThread   string          `json:"auditThread,omitempty"`
-	AuditSchedule string          `json:"auditSchedule,omitempty"`
-	Args          json.RawMessage `json:"args,omitempty"`
+	Title         string            `json:"title"`
+	TargetLabel   string            `json:"targetLabel"`
+	AuditThread   string            `json:"auditThread,omitempty"`
+	AuditSchedule string            `json:"auditSchedule,omitempty"`
+	Args          json.RawMessage   `json:"args,omitempty"`
 	Extra         map[string]string `json:"extra,omitempty"`
 }
 
