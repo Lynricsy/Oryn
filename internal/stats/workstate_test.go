@@ -42,6 +42,8 @@ func (f *fakeReach) Kick(projectID string) {
 	f.kicks = append(f.kicks, projectID)
 }
 
+func (f *fakeReach) WarmMirror(context.Context, string) (bool, error) { return false, nil }
+
 func (f *fakeReach) set(r repos.Reach) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

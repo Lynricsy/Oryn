@@ -43,6 +43,7 @@ type Sample struct {
 // Repos 是核对用到的项目仓库（*repos.Service 实现）。
 type Repos interface {
 	HeadReach(ctx context.Context, projectID, head, boundary string, commits []string, complete bool) (repos.Reach, bool, error)
+	WarmMirror(ctx context.Context, projectID string) (bool, error)
 	Kick(projectID string)
 }
 
@@ -56,10 +57,11 @@ type Service struct {
 	st  *store.Store
 	pub Publisher
 
-	mu    sync.Mutex
-	repos Repos           // SetRepos 之前为 nil：只能给出 unverified
-	dirty map[string]bool // 待重新核对的项目
-	wake  chan struct{}
+	mu      sync.Mutex
+	checkMu sync.Mutex      // 串行全部核对（见 check）
+	repos   Repos           // SetRepos 之前为 nil：只能给出 unverified
+	dirty   map[string]bool // 待重新核对的项目
+	wake    chan struct{}
 }
 
 // New 构造服务；项目仓库服务在它之后构造，经 SetRepos 接上。
@@ -128,11 +130,7 @@ func (s *Service) Record(ctx context.Context, threadID, projectID string, smp Sa
 	}); err != nil {
 		return err
 	}
-	row, err := s.st.Q.GetThreadWorkState(ctx, threadID)
-	if err != nil {
-		return err
-	}
-	if _, err := s.check(ctx, row, projectID, true); err != nil {
+	if _, err := s.check(ctx, threadID, projectID, true); err != nil {
 		return err
 	}
 	s.pub.Publish(ctx, threadID)
@@ -153,7 +151,8 @@ func (s *Service) Clear(ctx context.Context, threadID string) error {
 	return nil
 }
 
-// recheckProject 用缓存的采样重新核对项目里的线程，结论变了的推送摘要。不请求同步：这正是同步之后的核对。
+// recheckProject 用缓存的采样重新核对项目里的线程，结论变了的推送摘要。镜像比采样旧时不再强制拉取：这正是同步
+// 之后的核对（镜像缺失时仍按 WarmMirror 的规则补克隆，它自带限频与失败不重试）。
 func (s *Service) recheckProject(ctx context.Context, projectID string) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -162,7 +161,7 @@ func (s *Service) recheckProject(ctx context.Context, projectID string) error {
 		return err
 	}
 	for _, row := range rows {
-		changed, err := s.check(ctx, row, projectID, false)
+		changed, err := s.check(ctx, row.ThreadID, projectID, false)
 		if err != nil {
 			return err
 		}
@@ -173,9 +172,19 @@ func (s *Service) recheckProject(ctx context.Context, projectID string) error {
 	return nil
 }
 
-// check 核对一行采样并写回结论，返回结论（state、未推送数）是否变化；只有读数时间变了时照写、不算变化，
-// 免得托管仓库每次推送都把项目里全部线程推一遍。kick 时镜像比采样旧会请求一次同步。
-func (s *Service) check(ctx context.Context, row db.ThreadWorkState, projectID string, kick bool) (bool, error) {
+// check 读出线程最新的一行采样、核对并写回结论，返回结论（state、未推送数）是否变化；只有读数时间变了时照写、
+// 不算变化，免得托管仓库每次推送都把项目里全部线程推一遍。kick 时镜像比采样旧会请求一次同步。
+// 全部核对经 checkMu 串行：拉取可能在算结论与写回之间完成并触发重新核对，串行保证较晚的结论不被较早的覆盖。
+func (s *Service) check(ctx context.Context, threadID, projectID string, kick bool) (bool, error) {
+	s.checkMu.Lock()
+	defer s.checkMu.Unlock()
+	row, err := s.st.Q.GetThreadWorkState(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	state, unpushed, checkedAt, err := s.verdict(ctx, row, projectID, kick)
 	if err != nil {
 		return false, err
@@ -218,8 +227,19 @@ func (s *Service) verdict(ctx context.Context, row db.ThreadWorkState, projectID
 	}
 	complete := row.Boundary != nil && row.CommitsTruncated == 0
 	reach, ok, err := r.HeadReach(ctx, projectID, head, deref(row.Boundary), commits, complete)
-	if err != nil || !ok {
-		return StateUnverified, nil, nil, err
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if !ok {
+		// 外部仓库的镜像是惰性建的：还没有（或过期待拉）时在这里补上，拉取完成经 ProjectChanged 再核对
+		busy, err := r.WarmMirror(ctx, projectID)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		if busy {
+			return StatePending, nil, nil, nil
+		}
+		return StateUnverified, nil, nil, nil
 	}
 	at := reach.ReadAt
 	switch {

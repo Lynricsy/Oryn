@@ -77,6 +77,31 @@ func (s *Service) HeadReach(ctx context.Context, projectID, head, boundary strin
 	return r, true, nil
 }
 
+// WarmMirror 让推送核对用的镜像就位：外部仓库的未归档项目按 Status 的规则在后台克隆或拉取（没有镜像时克隆、
+// 过期时拉取，首次克隆失败后不自动重试，等手动同步或推送事件）。返回之后是否会有一次拉取结束（进行中或刚开始；
+// 结束时经 Config.Changed 通知）。托管项目、没有仓库或已归档的项目与 git 不可用时返回 false。
+func (s *Service) WarmMirror(ctx context.Context, projectID string) (bool, error) {
+	if s.reason != "" {
+		return false, nil
+	}
+	prj, err := s.project(ctx, projectID)
+	if errors.Is(err, errNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if prj.Hosted || !hasRepo(prj) || prj.ArchivedAt != nil {
+		return false, nil
+	}
+	if _, err := s.ensure(ctx, prj, true); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flights[projectID] != nil, nil
+}
+
 // repoReadAt 返回读项目仓库时可依据的时间（毫秒）：托管仓库为当前时间（权威），镜像为最近一次成功同步；
 // 托管仓库不存在、镜像不存在或从未同步成功时 ok=false。
 func (s *Service) repoReadAt(prj db.Project, row *db.ProjectRepo) (int64, bool, error) {

@@ -10306,7 +10306,7 @@ export interface components {
              * @description HEAD 的推送状态：
              *     - `pushed`：HEAD 能从项目仓库的某个分支或标签到达，或等于线程关联的打开 / 已合并 PR 的头提交（fork PR、squash 合并）；
              *     - `unpushed`：到达不了，且项目仓库的读数晚于这次采样；
-             *     - `pending`：到达不了，但镜像上次同步早于这次采样（已请求同步，同步完重新判断）；
+             *     - `pending`：到达不了，但镜像上次同步早于这次采样，或外部仓库的镜像还没建好（已请求克隆 / 同步，完成后重新判断）；
              *     - `unverified`：控制面没有可用的项目仓库（git 不可用、镜像不存在或从未同步成功），或 HEAD 未出生。
              * @enum {string}
              */
