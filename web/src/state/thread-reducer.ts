@@ -192,6 +192,11 @@ export interface OptimisticQueuedMessage {
 	timestamp: number;
 	/** 命令已应答但尚未被权威帧消解时为真；后续权威帧、用户消息落盘或回合结束会清理它。 */
 	settled?: boolean;
+	/**
+	 * orb 搬迁（M37）期间发出、由服务端暂存的消息：显示「搬迁完成后发送」。不会出现在权威队列里，命令应答（放出并下发）
+	 * 后按普通乐观项清理；应答超时或断线时服务端仍持有它，标为 settled，等 user 条目落盘或回合结束清理。
+	 */
+	held?: boolean;
 }
 
 export interface CompactionStatus {

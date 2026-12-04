@@ -296,7 +296,7 @@ export function CompactThreadHeader({
 			...(schedule ? [] : ["schedule"]),
 		]),
 		[
-			...pick(["archiveShipped", "fork", "attachments"]),
+			...pick(["archiveShipped", "fork", "swapOrb", "attachments"]),
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
 			...pick(["link"]),
 		],

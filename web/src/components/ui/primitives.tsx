@@ -1042,6 +1042,14 @@ const FRIENDLY_CODES = [
 	"reauth_failed",
 	"passkey_reauth_failed",
 	"passkey_cloned",
+	// orb 热换（M37）
+	"orb_swapping",
+	"swap_unsupported",
+	"swap_cross_provider",
+	"swap_same_type",
+	"swap_fork_pending",
+	"swap_not_cancellable",
+	"swap_no_rollback",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];

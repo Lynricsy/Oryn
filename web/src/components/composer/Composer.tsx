@@ -27,6 +27,11 @@ import { composerKeyAction, parseComposerInput } from "../../lib/composer";
 import { predictionView } from "../../lib/composer-prediction";
 import { useImeComposition } from "../../lib/ime";
 import { selectModel } from "../../lib/model-select";
+import {
+	SWAP_HOLD_TIMEOUT_MS,
+	swapActive,
+	threadOrbNow,
+} from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
 import {
 	carriesAttachments,
@@ -35,7 +40,7 @@ import {
 	type SlashAction,
 } from "../../lib/slash";
 import type { OmpCommand, SessionState } from "../../omp/types";
-import { realtime } from "../../realtime/socket";
+import { OmpCommandError, realtime } from "../../realtime/socket";
 import {
 	commandTimeout,
 	describeSlashResult,
@@ -101,8 +106,17 @@ function hasQueuedMessages(threadId: string): boolean {
 			(ts.queue?.followUp.length ?? 0) +
 			(ts.queueItems?.steering.length ?? 0) +
 			(ts.queueItems?.followUp.length ?? 0) +
-			ts.optimisticQueue.length >
+			ts.optimisticQueue.filter((o) => !o.held).length >
 		0
+	);
+}
+
+/** 暂存消息的命令没等到应答（超时、写出后断线）：服务端已持久化暂存，搬完照样下发，不放回草稿。 */
+function heldByServer(e: unknown): boolean {
+	return (
+		e instanceof OmpCommandError &&
+		(e.code === "timeout" ||
+			(e.code === "disconnected" && e.message !== "not connected"))
 	);
 }
 /** memo：线程页因页头、面板、侧栏开合重渲染时输入区不跟着重算（props 都是原始值）。 */
@@ -616,6 +630,54 @@ export const Composer = memo(function Composer({
 				? { kind: "text" as const, text: sent.text.trim() }
 				: parsed;
 		setError(null);
+		// orb 搬迁（M37）期间消息类命令由服务端暂存、搬完才下发：放进排队条标「搬迁完成后发送」；引导（steer）照常直达 agent
+		const swapping = swapActive(threadOrbNow(threadId)?.swap);
+		// 引导 / 排队 / 暂存：发送后立即在输入框上方排队条中可见、清空输入区；服务端广播权威 `queue_update`（暂存的是
+		// 搬完下发）后自动无缝接管，发送失败则撤回乐观项并放回草稿。
+		const sendQueued = async (
+			lane: "steering" | "followUp",
+			outText: string,
+			frame: OmpCommand,
+			held: boolean,
+		) => {
+			const optAttachments = sent.items
+				.filter((i) => i.status === "done" && (i.attachment || i.libraryFile))
+				.map((i) => ({
+					id: i.attachment?.id ?? i.libraryFile?.id,
+					name: i.name,
+					size: i.size,
+					mime: i.attachment?.mime ?? i.libraryFile?.mime,
+				}));
+			const optId = addOptimisticQueue(
+				threadId,
+				lane,
+				outText,
+				att.contents,
+				optAttachments,
+				held,
+			);
+			reset(sent);
+			if (getComposerDraft(threadId).inFlight === marker)
+				patchComposerDraft(threadId, { inFlight: null });
+			try {
+				await realtime.cmd(
+					threadId,
+					frame,
+					held ? SWAP_HOLD_TIMEOUT_MS : undefined,
+				);
+				settleOptimisticQueue(threadId, optId);
+				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
+				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
+			} catch (e) {
+				if (held && heldByServer(e)) {
+					settleOptimisticQueue(threadId, optId);
+					return;
+				}
+				removeOptimisticQueue(threadId, optId);
+				restoreDraft(sent);
+				throw e;
+			}
+		};
 		setKeptFor(null);
 		if (att.uploading && parsed.kind !== "bash" && parsed.kind !== "eval") {
 			setError(new Error(t("attachments.waitUpload")));
@@ -647,36 +709,14 @@ export const Composer = memo(function Composer({
 					att.attachmentIds,
 					att.fileIds,
 				);
-				if (mode === "steer" || mode === "follow_up") {
-					const optAttachments = sent.items
-						.filter(
-							(i) => i.status === "done" && (i.attachment || i.libraryFile),
-						)
-						.map((i) => ({
-							id: i.attachment?.id ?? i.libraryFile?.id,
-							name: i.name,
-							size: i.size,
-							mime: i.attachment?.mime ?? i.libraryFile?.mime,
-						}));
-					const optId = addOptimisticQueue(
-						threadId,
+				const held = swapping && mode !== "steer";
+				if (mode === "steer" || mode === "follow_up" || held) {
+					await sendQueued(
 						mode === "steer" ? "steering" : "followUp",
 						outText,
-						att.contents,
-						optAttachments,
+						frame,
+						held,
 					);
-					reset(sent);
-					if (getComposerDraft(threadId).inFlight === marker)
-						patchComposerDraft(threadId, { inFlight: null });
-					try {
-						await realtime.cmd(threadId, frame);
-						settleOptimisticQueue(threadId, optId);
-						setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
-					} catch (e) {
-						removeOptimisticQueue(threadId, optId);
-						restoreDraft(sent);
-						throw e;
-					}
 					return;
 				}
 				await realtime.cmd(threadId, frame);
@@ -775,37 +815,14 @@ export const Composer = memo(function Composer({
 				att.attachmentIds,
 				att.fileIds,
 			);
-			// 引导（steer）与排队（follow_up）：发送后立即在输入框上方排队条中可见、清空输入区；
-			// 服务端广播权威 `queue_update` 后自动无缝接管，发送失败则撤回乐观项并放回草稿。
-			if (effectiveMode === "steer" || effectiveMode === "follow_up") {
-				const optAttachments = sent.items
-					.filter((i) => i.status === "done" && (i.attachment || i.libraryFile))
-					.map((i) => ({
-						id: i.attachment?.id ?? i.libraryFile?.id,
-						name: i.name,
-						size: i.size,
-						mime: i.attachment?.mime ?? i.libraryFile?.mime,
-					}));
-				const optId = addOptimisticQueue(
-					threadId,
+			const held = swapping && effectiveMode !== "steer";
+			if (effectiveMode === "steer" || effectiveMode === "follow_up" || held) {
+				await sendQueued(
 					effectiveMode === "steer" ? "steering" : "followUp",
 					outText,
-					att.contents,
-					optAttachments,
+					frame,
+					held,
 				);
-				reset(sent);
-				if (getComposerDraft(threadId).inFlight === marker)
-					patchComposerDraft(threadId, { inFlight: null });
-				try {
-					await realtime.cmd(threadId, frame);
-					settleOptimisticQueue(threadId, optId);
-					// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
-					setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
-				} catch (e) {
-					removeOptimisticQueue(threadId, optId);
-					restoreDraft(sent);
-					throw e;
-				}
 				return;
 			}
 			// agent 未就绪（orb 冻结 / 唤醒中、agent 启动中）时命令在服务端排队，agent 接下才应答：消息先以「发送中」气泡

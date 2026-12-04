@@ -8,7 +8,12 @@ import {
 } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { fetchHealth } from "../health";
-import { acceptOrbReply, orbPushMark, useIndex } from "../state/stores";
+import {
+	acceptOrbReply,
+	indexStore,
+	orbPushMark,
+	useIndex,
+} from "../state/stores";
 import { api, type Orb, rawFetch, type Schemas, unwrap } from "./client";
 
 export const qk = {
@@ -597,6 +602,75 @@ async function mutateOrb(
 	const orb = await send();
 	acceptOrbReply(orb, mark);
 	return orb;
+}
+
+type OrbSwap = Schemas["OrbSwap"];
+
+/**
+ * 发搬迁请求（M37）：应答是 `OrbSwap` 而不是 orb，按 `patch` 并进索引里的 orb（同 `mutateOrb`，在途期间有新推送时以推送为准），
+ * 信息面板与菜单不必等推送就能显示进度。
+ */
+async function mutateSwap(
+	orb: Orb,
+	send: () => Promise<OrbSwap>,
+	patch: (orb: Orb, swap: OrbSwap) => Orb,
+): Promise<OrbSwap> {
+	const mark = orbPushMark(orb.id);
+	const swap = await send();
+	acceptOrbReply(patch(indexStore.getState().orbs[orb.id] ?? orb, swap), mark);
+	return swap;
+}
+
+/** 把 orb 换成同 provider 的另一种类型（202，进度见 `Orb.swap`）；`provider` 省略 = 来源的 provider。 */
+export function useSwapOrb() {
+	return useMutation({
+		mutationFn: ({ orb, type }: { orb: Orb; type: string }) =>
+			mutateSwap(
+				orb,
+				() =>
+					unwrap(
+						api.POST("/api/v1/orbs/{id}/swap", {
+							params: { path: { id: orb.id } },
+							body: { type },
+						}),
+					),
+				(o, swap) => ({ ...o, swap }),
+			),
+	});
+}
+
+/** 取消搬迁：只在等待回合结束（`cancellable`）时接受，否则 409 `swap_not_cancellable`。 */
+export function useCancelOrbSwap() {
+	return useMutation({
+		mutationFn: (orb: Orb) =>
+			mutateSwap(
+				orb,
+				() =>
+					unwrap(
+						api.DELETE("/api/v1/orbs/{id}/swap", {
+							params: { path: { id: orb.id } },
+						}),
+					),
+				(o, swap) => ({ ...o, swap }),
+			),
+	});
+}
+
+/** 回滚到保留的旧 orb（`Orb.rollback` 存在时）；没有可回滚的热换时 409 `swap_no_rollback`。 */
+export function useRollbackOrbSwap() {
+	return useMutation({
+		mutationFn: (orb: Orb) =>
+			mutateSwap(
+				orb,
+				() =>
+					unwrap(
+						api.POST("/api/v1/orbs/{id}/swap/rollback", {
+							params: { path: { id: orb.id } },
+						}),
+					),
+				({ rollback: _, ...o }, swap) => ({ ...o, swap }),
+			),
+	});
 }
 
 /** 为 orb 选用 / 切换 / 解除 Profile（`profileId` 空串 = 解除）；被占用时抛 409 `profile_in_use`（见 `profileConflictOf`）。 */

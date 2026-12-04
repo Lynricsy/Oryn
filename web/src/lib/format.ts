@@ -68,6 +68,16 @@ export function formatDateTime(ts: number): string {
 	}).format(ts);
 }
 
+/** 紧凑的月日 + 时分（如 `12/5 08:46`），窄行里的期限用；完整时间放悬停提示（`formatDateTime`）。 */
+export function formatShortDateTime(ts: number): string {
+	return new Intl.DateTimeFormat(i18n.language, {
+		month: "numeric",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	}).format(ts);
+}
+
 /** 字节数：<1KiB 为 B，<1MiB 为 KB，<1GiB 为 MB（一位小数），否则 GB。 */
 export function formatBytes(n: number): string {
 	if (n < 1024) return `${n} B`;
