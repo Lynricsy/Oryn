@@ -4175,6 +4175,30 @@ func (e ThreadState) Valid() bool {
 	}
 }
 
+// Defines values for ThreadWorkStateState.
+const (
+	ThreadWorkStateStatePending    ThreadWorkStateState = "pending"
+	ThreadWorkStateStatePushed     ThreadWorkStateState = "pushed"
+	ThreadWorkStateStateUnpushed   ThreadWorkStateState = "unpushed"
+	ThreadWorkStateStateUnverified ThreadWorkStateState = "unverified"
+)
+
+// Valid indicates whether the value is a known member of the ThreadWorkStateState enum.
+func (e ThreadWorkStateState) Valid() bool {
+	switch e {
+	case ThreadWorkStateStatePending:
+		return true
+	case ThreadWorkStateStatePushed:
+		return true
+	case ThreadWorkStateStateUnpushed:
+		return true
+	case ThreadWorkStateStateUnverified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UsageGroupBy.
 const (
 	UsageGroupByDay     UsageGroupBy = "day"
@@ -13528,6 +13552,9 @@ type Thread struct {
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 
+	// WorkState 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送
+	WorkState *ThreadWorkState `json:"workState,omitempty"`
+
 	// Worktree Oryn 为该线程建的 worktree（M11b）；没有或已移除则省略
 	Worktree *ThreadWorktree `json:"worktree,omitempty"`
 }
@@ -13838,6 +13865,39 @@ type ThreadSSHHosts struct {
 // `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 // `idle` 其它。
 type ThreadState string
+
+// ThreadWorkState 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
+// 用项目的托管仓库或镜像（只看 refs/heads 与 refs/tags）判断，不依赖 orb 本地可能过期的 `origin/*`。
+type ThreadWorkState struct {
+	// CheckedAt 判断所依据的项目仓库读数时间（托管仓库为核对时刻，镜像为最近一次成功同步）；`unverified` 时省略
+	CheckedAt *TimestampMs `json:"checkedAt,omitempty"`
+
+	// SampledAt orb 上采样的时间
+	SampledAt TimestampMs `json:"sampledAt"`
+
+	// State HEAD 的推送状态：
+	// - `pushed`：HEAD 能从项目仓库的某个分支或标签到达，或等于线程关联的打开 / 已合并 PR 的头提交（fork PR、squash 合并）；
+	// - `unpushed`：到达不了，且项目仓库的读数晚于这次采样；
+	// - `pending`：到达不了，但镜像上次同步早于这次采样（已请求同步，同步完重新判断）；
+	// - `unverified`：控制面没有可用的项目仓库（git 不可用、镜像不存在或从未同步成功），或 HEAD 未出生。
+	State ThreadWorkStateState `json:"state"`
+
+	// Uncommitted 相对 HEAD 有改动的文件数（含未跟踪的新文件）
+	Uncommitted int `json:"uncommitted"`
+
+	// UncommittedTruncated 文件数达到 orbd 的列表上限、实际可能更多；否则省略
+	UncommittedTruncated *bool `json:"uncommittedTruncated,omitempty"`
+
+	// Unpushed 未推送的提交数；只在 `state=unpushed` 且能精确算出（采样的提交边界已在项目仓库里、提交列表未截断）时给出
+	Unpushed *int `json:"unpushed,omitempty"`
+}
+
+// ThreadWorkStateState HEAD 的推送状态：
+// - `pushed`：HEAD 能从项目仓库的某个分支或标签到达，或等于线程关联的打开 / 已合并 PR 的头提交（fork PR、squash 合并）；
+// - `unpushed`：到达不了，且项目仓库的读数晚于这次采样；
+// - `pending`：到达不了，但镜像上次同步早于这次采样（已请求同步，同步完重新判断）；
+// - `unverified`：控制面没有可用的项目仓库（git 不可用、镜像不存在或从未同步成功），或 HEAD 未出生。
+type ThreadWorkStateState string
 
 // ThreadWorktree Oryn 为 runner 线程建的 worktree（M11b）
 type ThreadWorktree struct {

@@ -197,6 +197,12 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	out.GithubTask = task
+	switch w, err := s.st.Q.GetThreadWorkState(ctx, t.ID); {
+	case err == nil:
+		out.WorkState = workStateAPI(w)
+	case !errors.Is(err, sql.ErrNoRows):
+		return apigen.Thread{}, err
+	}
 	if t.Main == 1 {
 		// 主线有多条提醒，单数的 schedule 摘要不适用
 		return out, nil
@@ -209,6 +215,22 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	return out, nil
+}
+
+// workStateAPI 把推送状态行转成 API 形状：未推送数只在 unpushed 时给出。
+func workStateAPI(w db.ThreadWorkState) *apigen.ThreadWorkState {
+	out := &apigen.ThreadWorkState{
+		State: apigen.ThreadWorkStateState(w.State), Uncommitted: int(w.Uncommitted), SampledAt: w.SampledAt, CheckedAt: w.CheckedAt,
+	}
+	if w.UncommittedTruncated != 0 {
+		yes := true
+		out.UncommittedTruncated = &yes
+	}
+	if w.State == string(apigen.ThreadWorkStateStateUnpushed) && w.Unpushed != nil && *w.Unpushed > 0 {
+		n := int(*w.Unpushed)
+		out.Unpushed = &n
+	}
+	return out
 }
 
 // threadTask 取单个线程的页头任务徽标：先取最新的 issue 任务，没有时取最新的发布哨兵行；都没有返回 nil。

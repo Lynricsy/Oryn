@@ -529,6 +529,14 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 	for _, r := range taskRows {
 		tasks[r.ThreadID] = issueTaskAPI(r)
 	}
+	workRows, err := s.st.Q.ListThreadWorkStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	works := make(map[string]db.ThreadWorkState, len(workRows))
+	for _, w := range workRows {
+		works[w.ThreadID] = w
+	}
 	archived := false
 	if f.Archived != nil {
 		archived = *f.Archived
@@ -573,6 +581,9 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		}
 		api.Pulls = pulls[t.ID]
 		api.GithubTask = tasks[t.ID]
+		if w, ok := works[t.ID]; ok {
+			api.WorkState = workStateAPI(w)
+		}
 		out = append(out, api)
 	}
 	return out, nil
