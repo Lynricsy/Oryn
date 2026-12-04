@@ -34,7 +34,7 @@ export interface AssistantDeps {
 	setOrb(orb: Orb): void;
 	/** 新电脑的桌面（带任务栏应用，见 MockDesktop.computerDesktop） */
 	desktop(): Schemas["OrbDesktop"];
-	/** OAuth 服务器的授权状态（M42，`MockMcpOAuth.status`） */
+	/** OAuth 服务器的授权状态（M43，`MockMcpOAuth.status`） */
 	mcpOAuthStatus?(key: string): Schemas["McpOAuthStatus"] | undefined;
 }
 

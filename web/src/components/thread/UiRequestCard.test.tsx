@@ -230,7 +230,7 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 	});
 });
 
-describe("UiRequestCard：全局助手的 MCP 授权卡（M42）", () => {
+describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 	const req = {
 		type: "extension_ui_request",
 		id: "cfm_mcp",

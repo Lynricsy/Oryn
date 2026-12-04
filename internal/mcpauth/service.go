@@ -1,4 +1,4 @@
-// Package mcpauth 是控制面统一的 MCP OAuth（M42）：按规范化的服务器 URL 发现授权服务器、注册客户端、完成授权码 + PKCE
+// Package mcpauth 是控制面统一的 MCP OAuth（M43）：按规范化的服务器 URL 发现授权服务器、注册客户端、完成授权码 + PKCE
 // 流程，并保管、刷新与吊销令牌。令牌与主人登记的 client secret 以 secrets.Box 加密存在 mcp_oauth_credentials，
 // 只在控制面使用（出站代理按路由键现取 access token 注入），从不进 orb。
 package mcpauth

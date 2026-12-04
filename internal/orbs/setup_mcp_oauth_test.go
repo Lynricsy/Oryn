@@ -37,7 +37,7 @@ func oauthRouteKey(t *testing.T, raw string) string {
 	return agentcfg.MCPRouteKey(c)
 }
 
-// M42 Step 5：普通 orb 的全局与项目层 mcp.json 里的 OAuth 服务器改写到出站代理；同一个服务器（URL 写法不同）合并成
+// M43 Step 5：普通 orb 的全局与项目层 mcp.json 里的 OAuth 服务器改写到出站代理；同一个服务器（URL 写法不同）合并成
 // 一条路由；client secret 与令牌不出现在下发的任何文件与环境变量里（R4）；非 OAuth 服务器逐字节不变。
 func TestPlanMCPOAuth(t *testing.T) {
 	ctx := context.Background()

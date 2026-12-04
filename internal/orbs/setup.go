@@ -304,7 +304,7 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		route := egress.MCPRoute{URL: srv.URL, Headers: srv.Headers}
 		var key string
 		if srv.OAuth {
-			// M42：OAuth 服务器以规范 URL 的路由键为键，令牌由出站代理现取注入（与普通 orb 同一条凭据）
+			// M43：OAuth 服务器以规范 URL 的路由键为键，令牌由出站代理现取注入（与普通 orb 同一条凭据）
 			key = srv.RouteKey
 			route.OAuthKey = srv.RouteKey
 			if prev, ok := plan.Egress.MCP[key]; ok {
@@ -532,7 +532,7 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		}
 		p.ProjectConfig = cfg
 	}
-	// M42：全局与项目层 mcp.json 里的 OAuth 服务器改写成经出站代理 /mcp/<key>，令牌由控制面注入，不进 orb。
+	// M43：全局与项目层 mcp.json 里的 OAuth 服务器改写成经出站代理 /mcp/<key>，令牌由控制面注入，不进 orb。
 	if err := rewriteOrbMCP(&plan, p.OmpHome, mcpEnv); err != nil {
 		return plan, err
 	}
@@ -554,7 +554,7 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 	return plan, nil
 }
 
-// rewriteOrbMCP 改写下发清单 files 里的 mcp.json（M42，agentcfg.RewriteMCP，base 为 orb 内出站代理地址）并把其中的
+// rewriteOrbMCP 改写下发清单 files 里的 mcp.json（M43，agentcfg.RewriteMCP，base 为 orb 内出站代理地址）并把其中的
 // OAuth 服务器写进出站策略：路由键相同（全局与项目层配了同一个服务器）时合并 Names。有 OAuth 路由时设 MCPOrbOpen。
 // 文件不是合法 JSON 时原样下发、只记日志（与改写前相同，omp 自己也读不了）。
 func rewriteOrbMCP(plan *SetupPlan, files []apigen.LinkCtlOmpHomeFile, env map[string]string) error {

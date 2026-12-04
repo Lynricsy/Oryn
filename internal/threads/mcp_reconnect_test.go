@@ -10,7 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
-// M42 Step 7（R8）：授权完成后只给引用该路由键的 orb 上、agent 正在运行的线程逐个服务器发 mcp_action reconnect；
+// M43 Step 7（R8）：授权完成后只给引用该路由键的 orb 上、agent 正在运行的线程逐个服务器发 mcp_action reconnect；
 // 不在名单里的 orb、agent 没起的线程都不发（也不唤醒）。
 func TestReconnectMCP(t *testing.T) {
 	f := newFixture(t, Config{CallTimeout: 50 * time.Millisecond})

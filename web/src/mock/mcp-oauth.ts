@@ -1,5 +1,5 @@
 /**
- * mock 的 MCP 授权（M42，与控制面同形）：
+ * mock 的 MCP 授权（M43，与控制面同形）：
  * - `GET /mcp/oauth`：按 serverUrl 排序的 OAuth 服务器（三台演示：未授权 / 已授权 / 需要重新授权）。
  * - `POST /mcp/oauth/{key}/authorize`：回一个假的授权地址；mock 没有授权服务器，就当主人随即在那边同意了，凭据直接置 `ok`。
  * - `DELETE /mcp/oauth/{key}`：删令牌，状态回到 `unauthorized`（204）。

@@ -1,4 +1,4 @@
--- M42 MCP OAuth credentials (internal/mcpauth). Keep comments ASCII: sqlc miscomputes offsets after multibyte text.
+-- M43 MCP OAuth credentials (internal/mcpauth). Keep comments ASCII: sqlc miscomputes offsets after multibyte text.
 
 -- name: GetMcpOAuthCredentialByKey :one
 SELECT * FROM mcp_oauth_credentials WHERE route_key = @route_key;

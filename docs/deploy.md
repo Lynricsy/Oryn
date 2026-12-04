@@ -575,7 +575,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 **MCP 路由**：助手用的 MCP 服务器来自全局 omp 配置里的 `mcp.json`（「设置 → Agent」或 `oryn config push`），orynd 解析它：
 
 - 可用：传输是 HTTP 或 SSE、请求头能由 orynd 注入的服务器。头里的 `${VAR}` 与 `${VAR:-默认}` 按 env 模式的密钥展开。
-- 需要 OAuth 的服务器（条目里有 `"oauth": {…}`，或 `"auth": {"type": "oauth"}`）同样可用，令牌由控制面统一管理（M42，见下文「MCP OAuth」）。
+- 需要 OAuth 的服务器（条目里有 `"oauth": {…}`，或 `"auth": {"type": "oauth"}`）同样可用，令牌由控制面统一管理（M43，见下文「MCP OAuth」）。
 - 不可用，并在设置页标出原因：stdio（本地进程型）、头的值由命令生成（以 `!` 开头）、头引用了不存在的变量、地址无效。
 
 可用且没被关掉的非 OAuth 服务器按名字排序后依次得到路由键 `m0`、`m1`……；OAuth 服务器的路由键由规范化后的服务器地址算出（`o` + sha256 的前 16 位十六进制），与普通 orb 用同一个键、同一份凭据。下发到沙箱的 `mcp.json` 每项只有 `{"type": "http" | "sse", "url": "${ORYN_MCP_BASE}/mcp/<路由键>", "headers": {"X-Oryn-MCP-Token": "${ORYN_MCP_TOKEN}"}}`，不含上游的任何头；omp 展开地址与头里的环境变量。
@@ -584,7 +584,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 出站代理把请求转发到原地址：先丢掉入站的 `Authorization`，再注入配置的头；名字含 auth、token、key、secret、cookie 的头，其值若出现在响应里会被抹掉。MCP 路由不做公网判定（主人配置的地址可以在内网），也不受联网总开关约束。全局 `mcp.json` 变化后，助手对话在静止后重启并重新下发。
 
-### MCP OAuth（M42）
+### MCP OAuth（M43）
 
 需要 OAuth 的 HTTP / SSE MCP 服务器（全局 `mcp.json` 与项目 Agent 配置里的 `mcp.json` 都算）由控制面统一授权：每个规范化后的服务器地址在控制面只有一份凭据，所有线程、全局助手共用。访问令牌与刷新令牌用 orynd 的 Box 加密存库，不进任何 orb、不进 `secrets` 表，也不经 env 下发。
 

@@ -15,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/mcpauth"
 )
 
-// M42：控制面统一的 MCP OAuth。列表与授权参数由协调层汇总全局与各项目 mcp.json（coord.MCPOAuthServers / MCPOAuthSpec），
+// M43：控制面统一的 MCP OAuth。列表与授权参数由协调层汇总全局与各项目 mcp.json（coord.MCPOAuthServers / MCPOAuthSpec），
 // 授权、回调、断开与主人登记的客户端交给 mcpauth；新增服务器写进对应层的 mcp.json 后与编辑配置文件一样防抖下发。
 
 // MCPOAuthDeps 是 MCP OAuth 接口的依赖。

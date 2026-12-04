@@ -413,7 +413,7 @@ func (s *Service) MCPServers(ctx context.Context) ([]apigen.AssistantMcpServer, 
 		}
 		auth := apigen.McpAuthNone
 		if srv.OAuth && srv.RouteKey != "" {
-			// M42：OAuth 服务器由控制面统一授权，附上凭据状态与路由键（设置页按 key 关联 listMcpOAuthServers）
+			// M43：OAuth 服务器由控制面统一授权，附上凭据状态与路由键（设置页按 key 关联 listMcpOAuthServers）
 			auth = apigen.McpAuthOauth
 			st, key := s.mcpAuthStatus(ctx, srv.RouteKey), srv.RouteKey
 			item.AuthStatus, item.OauthKey = &st, &key
@@ -460,7 +460,7 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 	defer cancel()
 	headers := srv.Headers
 	if srv.OAuth {
-		// M42：令牌由控制面现取（快过期时先刷新），只用于这次探测，不进日志与错误消息
+		// M43：令牌由控制面现取（快过期时先刷新），只用于这次探测，不进日志与错误消息
 		if s.mcpAuth == nil {
 			return nil, errf(CodeInvalid, "MCP server %q needs OAuth, which is not available", name)
 		}

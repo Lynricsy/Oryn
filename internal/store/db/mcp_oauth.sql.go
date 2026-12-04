@@ -92,7 +92,7 @@ const getMcpOAuthCredentialByKey = `-- name: GetMcpOAuthCredentialByKey :one
 SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials WHERE route_key = ?1
 `
 
-// M42 MCP OAuth credentials (internal/mcpauth). Keep comments ASCII: sqlc miscomputes offsets after multibyte text.
+// M43 MCP OAuth credentials (internal/mcpauth). Keep comments ASCII: sqlc miscomputes offsets after multibyte text.
 func (q *Queries) GetMcpOAuthCredentialByKey(ctx context.Context, routeKey string) (McpOauthCredential, error) {
 	row := q.db.QueryRowContext(ctx, getMcpOAuthCredentialByKey, routeKey)
 	var i McpOauthCredential

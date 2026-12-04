@@ -118,13 +118,13 @@ func (r egressResolver) SecretByID(id string) (string, []string, bool) {
 	return r.s.secrets.SecretByID(id)
 }
 
-// MCPAuth 是控制面的 MCP OAuth 令牌（M42，*mcpauth.Service 实现）。
+// MCPAuth 是控制面的 MCP OAuth 令牌（M43，*mcpauth.Service 实现）。
 type MCPAuth interface {
 	AccessToken(ctx context.Context, key string) (string, error)
 	TokenRejected(ctx context.Context, key, tok string) (newTok string, ok bool)
 }
 
-// SetMCPAuth 设置 MCP OAuth（M42）；须在服务对外可用之前调用。未设置时 OAuth 路由一律回 401。
+// SetMCPAuth 设置 MCP OAuth（M43）；须在服务对外可用之前调用。未设置时 OAuth 路由一律回 401。
 func (s *Service) SetMCPAuth(a MCPAuth) { s.mcpAuth = a }
 
 // MCPAccessToken 实现 egress.MCPAuthLookup：取 OAuth 路由的当前令牌（快过期时由 mcpauth 先刷新）。拿不到时 reason 是
@@ -157,7 +157,7 @@ func (r egressResolver) MCPTokenRejected(key, tok string) (string, bool) {
 	return r.s.mcpAuth.TokenRejected(ctx, key, tok)
 }
 
-// MCPRouteUsers 返回出站策略里引用了 OAuth 路由 key 的 orb 及其 mcp.json 服务器名（M42：授权完成后让这些 orb 里的
+// MCPRouteUsers 返回出站策略里引用了 OAuth 路由 key 的 orb 及其 mcp.json 服务器名（M43：授权完成后让这些 orb 里的
 // agent 重连）。只看已缓存的策略：运行中的 orb 在 setup / resume / 热下发时都写过缓存。
 func (s *Service) MCPRouteUsers(key string) map[string][]string {
 	s.mu.Lock()

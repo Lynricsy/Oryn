@@ -2,7 +2,7 @@
  * 停靠在输入坞托盘里的 extension UI 对话框（select / confirm / input / editor / ask / askDialog / form）。
  * 多端镜像：每个订阅者都显示同一请求；任一端作答后控制面广播 `ui.resolved`，其余端自动关闭（先答者生效）。
  * `ask` 超时：回 `{cancelled, timedOut}`，由 omp 取 recommended。
- * 全局助手的 MCP 授权卡（M42，`oryn.action === "request_mcp_authorization"`）：「去授权」在本端开始授权并打开地址（不作答），
+ * 全局助手的 MCP 授权卡（M43，`oryn.action === "request_mcp_authorization"`）：「去授权」在本端开始授权并打开地址（不作答），
  * 「我已完成」作答 true、「取消」作答 false；控制面在授权完成后自行收起卡片。
  */
 import type { ParseKeys } from "i18next";
@@ -212,7 +212,7 @@ function mcpAuthorizationOf(
 	return { mcpKey, serverUrl: typeof serverUrl === "string" ? serverUrl : "" };
 }
 
-/** 全局助手的 MCP 授权卡（M42）：服务器地址与「去授权 / 我已完成 / 取消」。 */
+/** 全局助手的 MCP 授权卡（M43）：服务器地址与「去授权 / 我已完成 / 取消」。 */
 function McpAuthorizationBody({
 	req,
 	mcpKey,

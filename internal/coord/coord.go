@@ -125,7 +125,7 @@ type Service struct {
 	// home / envSecrets 是全局 omp 配置与 env 模式密钥（M19，SetAgentConfig 设置）。
 	home       GlobalConfig
 	envSecrets EnvSecrets
-	// mcpAuth / mcpProjects 是 M42 的 MCP OAuth 凭据与项目配置根（SetMCPAuth 设置）；nil 时 OAuth 服务器按未授权、
+	// mcpAuth / mcpProjects 是 M43 的 MCP OAuth 凭据与项目配置根（SetMCPAuth 设置）；nil 时 OAuth 服务器按未授权、
 	// 授权卡片不可用。
 	mcpAuth     MCPAuth
 	mcpProjects ProjectConfigHomes
@@ -243,7 +243,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// M41：自动回合里改自己的身份与技能
 	s.onConfirm(ToolUpdateProfile, s.confirmUpdateProfile)
 	s.onConfirm(ToolWriteSkill, s.confirmWriteSkill)
-	// M42：MCP 授权卡片（主人点「我已完成」时核对凭据已授权）
+	// M43：MCP 授权卡片（主人点「我已完成」时核对凭据已授权）
 	s.onConfirm(ToolRequestMCPAuthorization, s.confirmMCPAuthorization)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)

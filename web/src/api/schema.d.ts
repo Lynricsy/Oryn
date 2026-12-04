@@ -3663,7 +3663,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M42）
+         * 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
          * @description 解析全局与全部项目的 `mcp.json`，取标了 OAuth 的 HTTP / SSE 服务器（`"oauth": {…}` 或 `"auth": {"type": "oauth"}`），
          *     按规范 URL 合并成一项，并附上控制面里的凭据状态。任何字段都不含令牌或 client secret。
          */
@@ -3754,7 +3754,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M42）
+         * 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M43）
          * @description 只新增，不覆盖：该层已有同名条目 → 409 `already_exists`。不接受请求头（静态鉴权头由主人在配置文件里写）。写入后与编辑配置文件一样热下发。
          *     项目不存在 → 404；`layer: project` 缺 `projectId`、地址无效或 `clientId` / `scope` 出现在非 OAuth 条目上 → 400 `invalid_request`。
          */
@@ -6194,7 +6194,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** MCP 服务器授权回调（M42；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`） */
+        /** MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`） */
         get: operations["finishMcpOAuth"];
         put?: never;
         post?: never;
@@ -9959,7 +9959,7 @@ export interface components {
             /** @description 不在助手设置的禁用表里 */
             enabled: boolean;
             /**
-             * @description 鉴权方式（M42）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+             * @description 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
              * @enum {string}
              */
             auth?: "none" | "oauth";
@@ -9980,7 +9980,7 @@ export interface components {
             tools: components["schemas"]["AssistantMcpTool"][];
         };
         /**
-         * @description 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+         * @description 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
          * @enum {string}
          */
         McpOAuthStatus: "unauthorized" | "ok" | "reauth";
@@ -10001,7 +10001,7 @@ export interface components {
             clientId: string;
             hasSecret: boolean;
         };
-        /** @description 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M42） */
+        /** @description 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M43） */
         McpOAuthServer: {
             /** @description 路由键（`o` + 规范 URL 的 sha256 前 16 位十六进制） */
             key: string;

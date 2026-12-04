@@ -36,7 +36,7 @@ import (
 // M26：research_topics、research_runs、research_mined、research_settings；
 // M27：thread_browser_relay_bindings；M29：artifact_designs；M30：sandboxes；M31：schedule_webhooks；设置页运维参数：config_overrides；
 // M32：artifact_office_sessions、artifact_office_holds；M36：browser_proxies；M40：host_tool_intents；M41：bots、main_messages、bot_skills；
-// M42：mcp_oauth_credentials、mcp_oauth_states）。
+// M43：mcp_oauth_credentials、mcp_oauth_states）。
 var m2Tables = []string{
 	"agent_avatars", "artifact_comment_threads", "artifact_comments", "artifact_consents", "artifact_data", "artifact_data_totals", "artifact_designs", "artifact_files", "artifact_office_holds", "artifact_office_sessions", "artifact_publications", "artifact_versions", "artifacts", "assistant_confirmations", "assistant_files", "assistant_inbox", "assistant_settings", "attachments", "blob_gc_state", "blob_refs", "blobs", "bot_skills", "bots", "box_activity", "box_apps", "box_deploys", "box_releases", "box_secrets", "boxes", "browser_profile_events", "browser_profiles", "browser_proxies", "budget", "budget_alerts", "config_overrides", "coord_actions", "device_pairings",
 	"devices", "entries", "entry_cursors", "github_audit", "github_autoclose", "github_deliveries", "github_hooks", "github_identities",

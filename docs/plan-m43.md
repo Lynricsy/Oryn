@@ -1,6 +1,6 @@
-# M42 — 控制面统一的 MCP OAuth 与凭据存储：实施计划
+# M43 — 控制面统一的 MCP OAuth 与凭据存储：实施计划
 
-> 状态：实施中（2026-12-04 主人确认 D1–D5 全部按建议执行）。本文起草时编号为 M40，上游已占用 M40/M41，改号为 M42；修订记录见文末。
+> 状态：实施中（2026-12-04 主人确认 D1–D5 全部按建议执行）。本文起草时编号为 M40，上游已占用 M40/M41，改号为 M42；修订记录见文末；上游又以 M42 占用守门人计划，再改号为 M43。
 > 本文自包含；行号只作提示，动手前按符号重读。Core 源码按 `core/source.json` 锁定的 `Lynricsy/oryn-core@7817e6db`（omp 19.2.0）核对。
 
 ## Context
@@ -345,10 +345,10 @@ Files:
 - `docs/features.md`、`docs/deploy.md`：协调宿主 MCP 一节，去掉「OAuth 不下发」。
 - `internal/coord/userdocs/` 由文档站仓库生成，本仓库不手改（M40 起的约定），留待文档站同步：`extensions-mcp.md`、`assistant-network.md`、`sandbox-untrusted.md`、`reference/ui/settings.md` 的改动点写进本计划的收尾说明。
 - `README.md`：在凭据说明处加一行。
-- `docs/plan-m26.md:28`：补注「M42 取代」。
+- `docs/plan-m26.md:28`：补注「M43 取代」。
 - `docs/features.md` 的 MCP 一节写明：`oauth.clientSecret` 写在 `mcp.json` 里不会生效，需要 secret 的客户端要在「设置 → MCP 授权」里登记，不要放进 env 密钥。
 - 升级说明：普通 orb 里原先靠 Core 在本地授权的 OAuth 服务器，升级后要在 Oryn 里授权一次。
-Accept: `rg -n '不做 MCP 的 OAuth|Reason="oauth"|reason.*oauth' docs/protocol.md docs/features.md docs/deploy.md README.md` → 无输出。历史计划 `docs/plan-m19.md`、`docs/plan-m26.md` 保留原文，只在 `plan-m26.md:28` 补注「M42 取代」。
+Accept: `rg -n '不做 MCP 的 OAuth|Reason="oauth"|reason.*oauth' docs/protocol.md docs/features.md docs/deploy.md README.md` → 无输出。历史计划 `docs/plan-m19.md`、`docs/plan-m26.md` 保留原文，只在 `plan-m26.md:28` 补注「M43 取代」。
 
 ### Step 10 — 端到端验收
 Depends on: Step 7、Step 8。
@@ -396,6 +396,7 @@ Accept: `go test ./internal/api/ -run TestMcpOAuthE2E -race` → ok；之后跑�
   - 上游合入了 M40（助手可靠性）与 M41（主 Bot），本计划由 M40 改号为 M42；迁移仍用 `0096`（A7）。
   - 主人要求全局助手能挂卡片，协助对已有的或由它新增的 MCP 服务器授权，新增条目可以写入全局层或指定的项目层：新增 R11（`putMcpServer`，confirm 级）、R12（`request_mcp_authorization` 授权卡片）和 Step 6b，Step 9、10 的依赖相应顺延。
   - 按 M40 的约定，`internal/coord/userdocs/` 不在本仓库手改，Step 9 改为只动 `docs/` 与 `README.md`。
+- **2026-12-04 · 改号 M43**：上游以 M42 占用守门人计划（尚未实施），本计划改号为 M43，计划文件移到 `docs/plan-m43.md`；迁移 `0096` 已先合入，守门人顺延。
 
 ## 收尾说明
 

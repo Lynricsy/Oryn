@@ -150,7 +150,7 @@ type Server struct {
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
 	GitHub *github.Service
-	// MCPAuth 是 M42 控制面统一的 MCP OAuth（令牌只在控制面，经出站代理注入）。
+	// MCPAuth 是 M43 控制面统一的 MCP OAuth（令牌只在控制面，经出站代理注入）。
 	MCPAuth *mcpauth.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
@@ -496,7 +496,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M15 4.3：issue 任务进入终态时冻结 orb；GitHub 投递的回合结束时检查完成提醒
 	s.GitHub.SetOrbs(githubOrbs{s.Orbs})
 	s.Threads.AddObserver(s.GitHub.TurnObserver())
-	// M42：控制面统一的 MCP OAuth。授权完成后撤回等它的授权卡片，并让引用该服务器的会话重连
+	// M43：控制面统一的 MCP OAuth。授权完成后撤回等它的授权卡片，并让引用该服务器的会话重连
 	s.MCPAuth = mcpauth.New(mcpauth.Config{Store: s.Store, Box: box, PublicURL: cfg.PublicURL})
 	s.Orbs.SetMCPAuth(s.MCPAuth)
 	s.Coord.SetMCPAuth(s.MCPAuth, s.ProjectHomes)

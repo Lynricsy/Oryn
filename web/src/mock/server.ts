@@ -668,7 +668,7 @@ export class MockServer {
 		desktop: () => this.desktop.computerDesktop(),
 		mcpOAuthStatus: (key) => this.mcpOAuth.status(key),
 	});
-	/** MCP 授权（M42）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
+	/** MCP 授权（M43）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
 	readonly mcpOAuth = new MockMcpOAuth({
 		projectExists: (id) => this.projects.some((x) => x.id === id),
 	});

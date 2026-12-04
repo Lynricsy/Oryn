@@ -1,5 +1,5 @@
 /**
- * 设置 → MCP 授权（M42）：列表的 URL、引用来源（项目名经项目列表解析）、状态与细节；授权调 POST 并打开返回的地址；
+ * 设置 → MCP 授权（M43）：列表的 URL、引用来源（项目名经项目列表解析）、状态与细节；授权调 POST 并打开返回的地址；
  * 断开前确认；登记客户端时 secret 留空不进 PUT 体；回调 query 的结果提示；空列表的说明。走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

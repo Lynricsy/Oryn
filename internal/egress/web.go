@@ -39,7 +39,7 @@ type WebPolicy struct {
 // Headers 是由出站代理注入的请求头（鉴权头只在这里，不进沙箱）。ResearchTools 是主人勾选的后台研究可用工具（M26）：
 // nil = 这个服务器不开放给后台研究（持研究凭据的请求 403）；非 nil 时研究凭据的 tools/call 只放行其中的工具。
 //
-// OAuthKey 非空时是 OAuth 路由（M42）：访问令牌在每次转发前经 Resolver.MCPAccessToken 现取并以 `Authorization: Bearer`
+// OAuthKey 非空时是 OAuth 路由（M43）：访问令牌在每次转发前经 Resolver.MCPAccessToken 现取并以 `Authorization: Bearer`
 // 注入，Headers 里的 Authorization 不再注入；上游回 401 时按 mcpOAuthRetry 刷新重放。Names 是引用这条路由的 mcp.json
 // 服务器名（授权完成后自动重连用），代理本身不读。
 type MCPRoute struct {
@@ -50,7 +50,7 @@ type MCPRoute struct {
 	Names         []string
 }
 
-// MCPAuthLookup 是 OAuth 路由（MCPRoute.OAuthKey）的令牌来源（M42，由控制面的 mcpauth 实现）。
+// MCPAuthLookup 是 OAuth 路由（MCPRoute.OAuthKey）的令牌来源（M43，由控制面的 mcpauth 实现）。
 type MCPAuthLookup interface {
 	// MCPAccessToken 返回 key 的当前访问令牌（快过期时由实现先刷新）；!ok 时请求不转发，reason 是给 agent 看的完整说明
 	// （代理回 401 `oryn: <reason>`）。
@@ -70,7 +70,7 @@ func (NoMCPAuth) MCPTokenRejected(string, string) (string, bool) { return "", fa
 // mcpReauthMsg 是 OAuth 路由上游仍回 401、又拿不到更具体说明时回给 orb 的正文（不含 `oryn: ` 前缀）。
 const mcpReauthMsg = "MCP server needs re-authorization in Oryn"
 
-// mcpOAuthRetry 是 OAuth 路由的上游 Transport（M42）：上游回 401 时调用 MCPTokenRejected 强制刷新；请求可以重放
+// mcpOAuthRetry 是 OAuth 路由的上游 Transport（M43）：上游回 401 时调用 MCPTokenRejected 强制刷新；请求可以重放
 // （请求体已完整缓冲，或没有请求体）且拿到新令牌时，用新令牌重放一次。新令牌记进 fresh，供响应脱敏。
 // 仍是 401 的响应由 ServeHTTP 的 ModifyResponse 换成 mcpUnauthorized。RoundTrip 先于 ModifyResponse 返回，
 // 同一请求里不会并发访问 fresh。

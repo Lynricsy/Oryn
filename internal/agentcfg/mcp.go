@@ -31,7 +31,7 @@ const (
 	MCPTransportStdio = "stdio"
 )
 
-// MCP 服务器对全局助手不可用的原因（M19）。RewriteMCP 也用 command_header / unresolved_env 标记被丢弃的头（M42）。
+// MCP 服务器对全局助手不可用的原因（M19）。RewriteMCP 也用 command_header / unresolved_env 标记被丢弃的头（M43）。
 const (
 	MCPReasonStdio         = "stdio"
 	MCPReasonCommandHeader = "command_header"
@@ -42,7 +42,7 @@ const (
 // MCPServer 是 mcp.json 里一个启用的服务器。Usable 为真时 URL 与 Headers 可直接用于出站（头里的环境变量已展开）；
 // 为假时 Reason 给出原因，Headers 为空。
 //
-// OAuth 为真表示它走控制面统一的 OAuth（M42，D2）：ServerURL 是规范 URL，RouteKey 是对应的路由键；ClientID 与 Scope
+// OAuth 为真表示它走控制面统一的 OAuth（M43，D2）：ServerURL 是规范 URL，RouteKey 是对应的路由键；ClientID 与 Scope
 // 是 oauth.clientId / oauth.scope 的字面值（不展开 ${VAR}）；oauth.clientSecret 从不读取，只用 ClientSecretIgnored
 // 记录它出现过。OAuth 服务器的 Headers 不含 Authorization（令牌由控制面注入）。
 type MCPServer struct {
@@ -68,7 +68,7 @@ type mcpEntry struct {
 	headers map[string]string
 }
 
-// ParseMCP 解析 mcp.json（M19 全局助手的 HTTP MCP；M42 起也用于识别 OAuth 服务器）：读顶层 mcpServers，跳过
+// ParseMCP 解析 mcp.json（M19 全局助手的 HTTP MCP；M43 起也用于识别 OAuth 服务器）：读顶层 mcpServers，跳过
 // enabled: false 与列在 disabledServers 里的条目；有 command 的是 stdio（不可用）；type 为 http / sse 取其值，缺省但有
 // url 按 http。有 oauth 对象（可为空对象）或 auth.type 为 "oauth" 的 http / sse 服务器是 OAuth 服务器（D2），其
 // Authorization 头被去掉、url 须能规范化。头的值以 ! 开头（命令生成）、头引用了 env 里没有且无默认的变量、url 不是带
@@ -248,7 +248,7 @@ func expandMCPValue(v string, env map[string]string) string {
 // mcpRewriteKeep 是 OAuth 服务器条目改写后保留的非鉴权字段，按此顺序写在 type、url 之后。
 var mcpRewriteKeep = []string{"enabled", "timeout", "instructions", "requestIdFormat"}
 
-// RewriteMCP 在 mcp.json 下发给普通 orb 前改写其中启用的 http / sse OAuth 服务器（M42，D3）：条目替换为
+// RewriteMCP 在 mcp.json 下发给普通 orb 前改写其中启用的 http / sse OAuth 服务器（M43，D3）：条目替换为
 // {"type": <传输>, "url": base + "/mcp/" + RouteKey}，保留 enabled / timeout / instructions / requestIdFormat，删掉
 // auth、oauth、headers 等其余字段。被删的非 Authorization 头展开后放进返回项的 Headers，由出站代理注入；引用了 env 里
 // 没有且无默认的变量的头丢弃并设 Reason = MCPReasonUnresolvedEnv，以 ! 开头的命令头丢弃并设
@@ -482,7 +482,7 @@ func mcpServerSpans(content []byte) (map[string][][2]int, error) {
 	return spans, nil
 }
 
-// MCPCanonical 把 MCP 服务器地址规范化成控制面统一 OAuth（M42）的服务器标识：scheme 与主机小写，去掉默认端口、
+// MCPCanonical 把 MCP 服务器地址规范化成控制面统一 OAuth（M43）的服务器标识：scheme 与主机小写，去掉默认端口、
 // fragment 与路径末尾的 `/`，保留路径与查询串。不是带主机的 http(s) 地址、或带 userinfo 时报错。
 func MCPCanonical(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))

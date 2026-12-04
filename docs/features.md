@@ -342,7 +342,7 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
 - 授权完成后，正在运行的会话自动重连该服务器，不必重启。
 - `mcp.json` 里的 `oauth.clientSecret` 不会生效（下发时删掉）。需要 client secret 的客户端在「设置 → MCP 授权 → 登记客户端」里填写；不要把它放进 env 密钥，env 密钥会以环境变量进入每台 orb。
 - 升级说明：之前在 orb 里由 Core 本地授权过的 OAuth 服务器，升级后要在「设置 → MCP 授权」里再授权一次。runner 不受影响，仍由那台机器自己授权。
-- 细节见 [deploy.md「MCP OAuth」](deploy.md#mcp-oauthm42)。
+- 细节见 [deploy.md「MCP OAuth」](deploy.md#mcp-oauthm43)。
 
 ### 项目级中央配置
 

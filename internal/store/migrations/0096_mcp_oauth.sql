@@ -1,5 +1,5 @@
 -- +goose Up
--- M42：控制面统一的 MCP OAuth。每个规范化的服务器 URL 一份凭据（实例级，全局层与各项目层共用）；令牌与主人登记的
+-- M43：控制面统一的 MCP OAuth。每个规范化的服务器 URL 一份凭据（实例级，全局层与各项目层共用）；令牌与主人登记的
 -- client secret 都以 secrets.Box 加密，只在控制面使用，不进 secrets 表、env 注入或占位符解析。
 CREATE TABLE mcp_oauth_credentials (
     id                     TEXT    PRIMARY KEY,                 -- ids.New("mcc")

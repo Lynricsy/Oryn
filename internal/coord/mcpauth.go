@@ -18,7 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// M42：控制面统一的 MCP OAuth 在协调层的部分——汇总全局与各项目 mcp.json 里标了 OAuth 的服务器（设置页与授权卡片共用），
+// M43：控制面统一的 MCP OAuth 在协调层的部分——汇总全局与各项目 mcp.json 里标了 OAuth 的服务器（设置页与授权卡片共用），
 // 以及全局助手的 request_mcp_authorization：在对话里挂一张「MCP 授权」卡片，主人在自己的客户端打开授权页；授权在控制面
 // 完成后卡片自动收起并把结果投递回对话。助手全程拿不到授权地址以外的任何凭据（授权地址也只由主人的客户端去取）。
 

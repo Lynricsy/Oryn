@@ -2019,7 +2019,7 @@ func (s *Service) MCPServers(ctx context.Context, threadID string) ([]MCPServerS
 }
 
 // ReconnectMCP 让 agent 正在运行、且 orb 在 users（orbID → mcp.json 服务器名，orbs.MCPRouteUsers 的结果）里的线程逐个
-// 服务器重连（M42：控制面完成 OAuth 授权后，之前因 401 断开的 MCP 连接不必等会话重启）。不唤醒 orb、不启动 agent；
+// 服务器重连（M43：控制面完成 OAuth 授权后，之前因 401 断开的 MCP 连接不必等会话重启）。不唤醒 orb、不启动 agent；
 // 命令在后台发出，失败只记日志。
 func (s *Service) ReconnectMCP(users map[string][]string) {
 	if len(users) == 0 {

@@ -71,7 +71,7 @@ func TestParseMCP(t *testing.T) {
 	assert.Equal(t, MCPTransportStdio, byName["local"].Transport)
 }
 
-// M42 D2：两种写法都识别为 OAuth 服务器；auth 的其余字段与 oauth.clientSecret 的值一律不读，Authorization 头去掉。
+// M43 D2：两种写法都识别为 OAuth 服务器；auth 的其余字段与 oauth.clientSecret 的值一律不读，Authorization 头去掉。
 func TestParseMCPOAuth(t *testing.T) {
 	content := []byte(`{
 	  "mcpServers": {
@@ -128,7 +128,7 @@ func TestParseMCPOAuth(t *testing.T) {
 	}
 }
 
-// M42：只改写启用的 http / sse OAuth 服务器，其余条目逐字节保留；没有 OAuth 服务器时整个文件字节相同。
+// M43：只改写启用的 http / sse OAuth 服务器，其余条目逐字节保留；没有 OAuth 服务器时整个文件字节相同。
 func TestRewriteMCP(t *testing.T) {
 	const base = "http://169.254.0.1:8080"
 	env := map[string]string{"TOKEN": "tok-sentinel", "ORG": "acme", "SECRET": "env-sentinel"}
@@ -223,7 +223,7 @@ func TestRewriteMCP(t *testing.T) {
 	}
 }
 
-// M42：同一服务器的不同写法得到同一个规范 URL 与路由键；查询串不同则键不同。
+// M43：同一服务器的不同写法得到同一个规范 URL 与路由键；查询串不同则键不同。
 func TestMCPCanonical(t *testing.T) {
 	want := "https://mcp.example.com/v1/mcp"
 	for _, raw := range []string{

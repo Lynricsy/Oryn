@@ -98,7 +98,7 @@ func TestAssistantSettings(t *testing.T) {
 	require.Eventually(t, func() bool { return stops() > before }, 10*time.Second, 20*time.Millisecond, "静止的助手对话停掉 agent")
 }
 
-// M19 1.2：MCP 列表带可用性、原因、主机与是否开启；没有 mcp.json 时为空。M42：OAuth 服务器可用，带授权状态与路由键。
+// M19 1.2：MCP 列表带可用性、原因、主机与是否开启；没有 mcp.json 时为空。M43：OAuth 服务器可用，带授权状态与路由键。
 func TestAssistantMCPServers(t *testing.T) {
 	e := newEnv(t, true)
 	got, err := e.c.MCPServers(e.ctx)

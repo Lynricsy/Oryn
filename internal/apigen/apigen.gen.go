@@ -6443,10 +6443,10 @@ type AssistantIdentity struct {
 
 // AssistantMcpServer defines model for AssistantMcpServer.
 type AssistantMcpServer struct {
-	// Auth 鉴权方式（M42）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+	// Auth 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
 	Auth *AssistantMcpServerAuth `json:"auth,omitempty"`
 
-	// AuthStatus 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+	// AuthStatus 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
 	AuthStatus *McpOAuthStatus `json:"authStatus,omitempty"`
 
 	// Enabled 不在助手设置的禁用表里
@@ -6467,7 +6467,7 @@ type AssistantMcpServer struct {
 	Usable bool `json:"usable"`
 }
 
-// AssistantMcpServerAuth 鉴权方式（M42）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+// AssistantMcpServerAuth 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
 type AssistantMcpServerAuth string
 
 // AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
@@ -9891,7 +9891,7 @@ type McpOAuthClientInput struct {
 	ClientSecret *string `json:"clientSecret,omitempty"`
 }
 
-// McpOAuthServer 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M42）
+// McpOAuthServer 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M43）
 type McpOAuthServer struct {
 	// Client 授权用的 OAuth 客户端（不回传 secret）
 	Client *McpOAuthClient `json:"client,omitempty"`
@@ -9915,7 +9915,7 @@ type McpOAuthServer struct {
 	// ServerURL 规范化后的服务器 URL
 	ServerURL string `json:"serverUrl"`
 
-	// Status 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+	// Status 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
 	Status McpOAuthStatus `json:"status"`
 }
 
@@ -9924,7 +9924,7 @@ type McpOAuthServerList struct {
 	Servers []McpOAuthServer `json:"servers"`
 }
 
-// McpOAuthStatus 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+// McpOAuthStatus 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
 type McpOAuthStatus string
 
 // McpServerInput defines model for McpServerInput.
@@ -20665,7 +20665,7 @@ type ServerInterface interface {
 	// UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 	// (PATCH /api/v1/github/triggers/{id})
 	UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath)
-	// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M42）
+	// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
 	// (GET /api/v1/mcp/oauth)
 	ListMcpOAuthServers(w http.ResponseWriter, r *http.Request)
 	// DisconnectMcpOAuthServer 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销）
@@ -20677,7 +20677,7 @@ type ServerInterface interface {
 	// PutMcpOAuthClient 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
 	// (PUT /api/v1/mcp/oauth/{key}/client)
 	PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key string)
-	// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M42）
+	// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M43）
 	// (PUT /api/v1/mcp/servers/{name})
 	PutMcpServer(w http.ResponseWriter, r *http.Request, name string)
 	// GetMe 当前身份
@@ -21115,7 +21115,7 @@ type ServerInterface interface {
 	// ReceiveScheduleWebhook 定时的入站 Webhook（M31）：触发一次运行（`trigger = webhook`）
 	// (POST /api/v1/public/hooks/{key})
 	ReceiveScheduleWebhook(w http.ResponseWriter, r *http.Request, key string)
-	// FinishMcpOAuth MCP 服务器授权回调（M42；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+	// FinishMcpOAuth MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
 	// (GET /api/v1/public/mcp/oauth/callback)
 	FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params FinishMcpOAuthParams)
 	// GetPublicShare 公开分享的元数据（不含线程 id、orb、项目、标签、模型配置）
@@ -22468,7 +22468,7 @@ func (_ Unimplemented) UpdateGitHubTrigger(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M42）
+// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
 // (GET /api/v1/mcp/oauth)
 func (_ Unimplemented) ListMcpOAuthServers(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -22492,7 +22492,7 @@ func (_ Unimplemented) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M42）
+// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M43）
 // (PUT /api/v1/mcp/servers/{name})
 func (_ Unimplemented) PutMcpServer(w http.ResponseWriter, r *http.Request, name string) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -23368,7 +23368,7 @@ func (_ Unimplemented) ReceiveScheduleWebhook(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// FinishMcpOAuth MCP 服务器授权回调（M42；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+// FinishMcpOAuth MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
 // (GET /api/v1/public/mcp/oauth/callback)
 func (_ Unimplemented) FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params FinishMcpOAuthParams) {
 	w.WriteHeader(http.StatusNotImplemented)

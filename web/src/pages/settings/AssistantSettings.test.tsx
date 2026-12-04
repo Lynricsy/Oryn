@@ -126,7 +126,7 @@ describe("设置 → 全局助手", () => {
 		).toBeNull();
 	});
 
-	it("OAuth 服务器（M42）可用，显示授权状态并链到「设置 → MCP 授权」", async () => {
+	it("OAuth 服务器（M43）可用，显示授权状态并链到「设置 → MCP 授权」", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "助手使用 notion" });
 		expect(row("notion")).not.toHaveTextContent("不可用");

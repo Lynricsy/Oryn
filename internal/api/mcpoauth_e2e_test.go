@@ -310,7 +310,7 @@ func e2eProxyURL(t *testing.T, mcpJSON, name string) string {
 	return u.Path
 }
 
-// M42 Step 10：主人登记客户端 → 浏览器授权 → 普通 orb 经出站代理用 MCP（令牌注入与脱敏、凭据不进 orb）→
+// M43 Step 10：主人登记客户端 → 浏览器授权 → 普通 orb 经出站代理用 MCP（令牌注入与脱敏、凭据不进 orb）→
 // 提前刷新只刷一次 → refresh token 失效转 reauth → 断开后 401。
 func TestMcpOAuthE2E(t *testing.T) {
 	ctx := context.Background()
