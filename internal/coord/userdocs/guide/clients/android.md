@@ -23,7 +23,7 @@ Android App 与桌面 App 是同一个 Tauri 2 工程。App 本身只带一个�
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/Lynricsy/Oryn/releases) 的 `v<版本>` 下载。服务端、桌面与移动 App 在同一个 Release 里；`0.1.0` 及更早的预发布在 `mobile-v<版本>`。
+从 [GitHub Releases](https://github.com/Lynricsy/Oryn/releases) 的 `v<版本>` 下载。服务端、桌面与移动 App 在同一个 Release 里；`0.1.0` 及更早的预发布在 `mobile-v<版本>`。App 的界面来自所连服务器，移动端没有改动的版本不附 APK，Release 说明末尾的「客户端」一节会写明去哪个版本下载。
 
 APK 按 CPU 架构拆分，每个包各有三个文件，按手机的架构选一个：
 

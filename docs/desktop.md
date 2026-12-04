@@ -8,7 +8,7 @@ Windows / macOS / Linux 的 Oryn 桌面客户端。App 本身只带一个很小�
 
 ## 安装
 
-从 GitHub Releases 的 `v<版本>` 下载（服务端、桌面与移动 App 同一个 Release；`0.1.0` 及更早的预发布在 `desktop-v<版本>`）：
+从 GitHub Releases 的 `v<版本>` 下载（服务端、桌面与移动 App 同一个 Release；`0.1.0` 及更早的预发布在 `desktop-v<版本>`）。客户端没有改动的版本不附安装包，Release 说明末尾的「客户端」一节会写明去哪个版本下载：
 
 | 平台 | 安装包 |
 |---|---|
@@ -138,22 +138,26 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 ## 发版
 
-服务端、orb 镜像、桌面与移动 App 一起发版：一个 tag、一个 Release，同时包含服务端二进制、GHCR 上的 orb 镜像、三平台安装包、Android APK / AAB，并上传 iOS TestFlight。
+服务端、orb 镜像、桌面与移动 App 共用一个版本号：一个 tag、一个 Release。服务端二进制与 GHCR 上的 orb 镜像每次都发；三平台安装包、Android APK / AAB 与 iOS TestFlight **只在客户端有改动时**才构建——App 只带连接页，界面来自所连服务器，只改服务端的版本不需要新客户端。
 
 1. 修改 `web/src-tauri/Cargo.toml` 的 `version`。这是全产品版本号的唯一来源，`tauri.conf.json` 不写版本，服务端的版本号由 tag 注入。
 2. 提交并推送到 `main`。
-3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。
+3. `git tag v<版本> && git push origin v<版本>`；预发布打 `v<版本>-rc.N`。`Cargo.toml` 的版本只写 `x.y.z`（rpm 不接受 `-`，msi 只接受纯数字预发布号），tag 去掉后缀后必须与它一致，否则工作流直接失败。要不管有没有改动都重建全部客户端，改打注解 tag 并在说明里写上 `[clients]`：`git tag -a v<版本> -m "… [clients]"`。
 
 `.github/workflows/release.yml` 依次执行：
 
-- 校验 tag，创建草稿 Release（标题 `Oryn <版本>`）。
-- 并行四路：
+- 校验 tag，并按平台判断客户端要不要重建：桌面端与移动端各自以**最近一个带该平台安装包的正式 Release**（不算预发布与只发了服务端的版本）为基线，比对基线到本次提交之间打进 App 的文件——`web/src-tauri/**`、连接页（`web/src/launcher/**`、`web/launcher.html` 与它引用的 `web/public/webview-check.js`）、`web/vite.config.ts`、`web/package.json`、`web/bun.lock`，以及该平台的 `desktop.yml` / `mobile.yml`。`Cargo.toml` 与 `Cargo.lock` 按去掉应用自身版本号后的内容比较：第 1 步的改版本号不算改动。有改动、还没有这样的基线，或 tag 说明里带 `[clients]` 时构建，否则跳过；判断结果与改动的文件写在运行摘要里。连接页引用的其它共享模块不在清单里（与 PR 触发桌面构建的范围一致），只改它们时要客户端跟上就打 `[clients]`。
+- 创建草稿 Release（标题 `Oryn <版本>`）。
+- 并行：
   - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`gemini-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
   - 调用 `orb-image.yml`：amd64 与 arm64 各在原生 runner 上构建 orb 镜像并跑离线冒烟（确认没有内置微软官方 VS Code），推送后合成多架构的 `ghcr.io/<owner>/oryn-orb:<版本>` 与 `:<版本>-<UTC 日期>`。这个工作流每周一还会重建最近一个已发布 Release 的镜像，覆盖 `:<版本>`、另加新的日期标签，也可在 Actions 里手动指定 tag 重建。
-  - 调用 `desktop.yml`：分别构建 Linux x64（Ubuntu 22.04）、Windows x64、macOS arm64、macOS x64（独立架构，不打 universal），原生架构跑 `--smoke`，把安装包上传到 Release。
-  - 调用 `mobile.yml`：见 [mobile.md](mobile.md)「发版」。
-- 四路全部成功后，生成 `latest.json`（`web/scripts/updater-manifest.ts`），然后发布 Release。任一路失败时 Release 停在草稿，修好后在 Actions 里「Re-run failed jobs」续跑。
-- 不是预发布时，用新的 `latest.json` 覆盖 `desktop-updater`，已安装的 App 随后会收到更新。
+  - 需要时调用 `desktop.yml`：分别构建 Linux x64（Ubuntu 22.04）、Windows x64、macOS arm64、macOS x64（独立架构，不打 universal），原生架构跑 `--smoke`，把安装包上传到 Release。
+  - 需要时调用 `mobile.yml`：见 [mobile.md](mobile.md)「发版」。
+- 服务端与 orb 镜像必须成功；客户端只有「本次没选中」才允许跳过，选中了就必须成功。满足后发布 Release，否则 Release 停在草稿，修好后在 Actions 里「Re-run failed jobs」续跑。
+- 构建了桌面端时生成 `latest.json`（`web/scripts/updater-manifest.ts`）；不是预发布时再用它覆盖 `desktop-updater`，已安装的 App 随后会收到更新。没构建桌面端时不动更新通道。
+- 跳过了哪个客户端，就在 Release 说明末尾的「客户端」一节写明沿用哪个版本的安装包。
+
+只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每周重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 

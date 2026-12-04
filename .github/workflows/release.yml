@@ -1,13 +1,18 @@
 name: release
 
-# Oryn 的统一发版：一个 tag、一个 Release，服务端、orb 镜像、桌面与移动 App 同一个版本号一起发布——
+# Oryn 的统一发版：一个 tag、一个 Release，服务端、orb 镜像、桌面与移动 App 同一个版本号——
 # 服务端二进制（orynd / orbd / oryn / gemini-rerank，Linux 包另附钉定版本的 Oryn Core `omp`）、GHCR 上的 orb 镜像
 # ghcr.io/<owner>/oryn-orb:<标签>、Windows / macOS / Linux 安装包、Android APK / AAB，以及 iOS TestFlight。
 # - 推送 tag `v<版本>` 或预发布 `v<版本>-rc.N`（<版本> 须与 web/src-tauri/Cargo.toml 的 version 一致，后者只写 x.y.z，是全产品唯一的版本来源）：
-#   `prepare` 校验 tag → `release` 建草稿 Release → 并行：`server` 交叉编译服务端并上传，调用 orb-image.yml、desktop.yml 与 mobile.yml
-#   （workflow_call，各自构建并上传资产或推送镜像）→ 全部成功后 `publish` 生成 updater 清单 latest.json 并发布 Release；
-#   非预发布版本同时刷新滚动发布 `desktop-updater`。
-#   任一端失败，Release 停在草稿，不会出现只有一部分产物的已发布版本；修好后在 Actions 里「Re-run failed jobs」即可续跑。
+#   `prepare` 校验 tag，并按平台判断客户端要不要重建 → `release` 建草稿 Release → 并行：`server` 交叉编译服务端并上传，
+#   调用 orb-image.yml，以及按需调用 desktop.yml 与 mobile.yml（workflow_call，各自构建并上传资产或推送镜像）→
+#   `publish` 生成 updater 清单 latest.json（只在本次构建了桌面端时）并发布 Release；非预发布版本同时刷新滚动发布 `desktop-updater`。
+# - 客户端按需构建：App 只带连接页，配对后加载服务器自己的 Web UI（docs/desktop.md），只改服务端的版本不需要新客户端。
+#   每个平台以「最近一个带该平台安装包的正式 Release」为基线，比对基线到本次提交之间打进 App 的文件（Tauri 壳、连接页、
+#   构建它们的依赖与配置，以及该平台的工作流）：有改动、找不到基线，或注解 tag 的说明里带 `[clients]` 时才构建。
+#   基线不用最近一个 Release：只发过预发布或只发过服务端的版本不能算客户端已经发出。
+# - 服务端与 orb 镜像必须成功；客户端只有「本次没选中」才允许跳过，选中了却失败或取消，Release 都停在草稿，
+#   不会出现只有一部分产物的已发布版本；修好后在 Actions 里「Re-run failed jobs」即可续跑。
 # - PR / 手动触发的构建仍由 ci.yml、desktop.yml、mobile.yml 各自负责，本工作流只处理发版。
 #
 # 供应链约束（同 desktop.yml）：第三方 action 一律钉到完整提交 SHA（行尾注释为对应版本）；checkout 不保留凭据；
@@ -32,9 +37,15 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       label: ${{ steps.meta.outputs.label }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      desktop: ${{ steps.clients.outputs.desktop }}
+      desktop_base: ${{ steps.clients.outputs.desktop_base }}
+      mobile: ${{ steps.clients.outputs.mobile }}
+      mobile_base: ${{ steps.clients.outputs.mobile_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # 判断客户端要不要重建时要 diff 到基线 tag：取完整历史与全部 tag
+          fetch-depth: 0
           persist-credentials: false
       - name: 读取版本并校验 tag
         id: meta
@@ -67,6 +78,87 @@ jobs:
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
           echo "版本 ${version}（产物标签 ${label}）；预发布：$prerelease" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 判断客户端要不要重建
+        id: clients
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # 注解 tag 的说明里带 [clients] 时强制构建全部客户端（经 API 读：checkout 拿到的 tag 不保证还是注解 tag）
+          force=false
+          ref=$(gh api "repos/${GH_REPO}/git/ref/tags/${GITHUB_REF_NAME}")
+          if [[ $(jq -r .object.type <<<"$ref") == tag ]] &&
+            gh api "repos/${GH_REPO}/git/tags/$(jq -r .object.sha <<<"$ref")" -q .message | grep -qF '[clients]'; then
+            force=true
+          fi
+          # 已发布的正式版，新的在前（草稿、预发布与滚动发布 desktop-updater 不算）
+          mapfile -t published < <(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+            -q '.[].tagName | select(startswith("v"))')
+          # 打进 App 的只有 Tauri 壳与连接页（launcher.html → dist-launcher/，连同它引用的 public/webview-check.js），
+          # 外加决定它们怎么构建的依赖与配置；页面的其余部分随服务器下发。不直接用 mobile.yml 的 pull_request.paths：
+          # 那份清单还含 ThreadPage 等服务器下发的页面，是为了 PR 里跑模拟器布局检查，不代表要出新 App。
+          shell=(
+            'web/src-tauri/**'
+            'web/src/launcher/**'
+            'web/launcher.html'
+            'web/public/webview-check.js'
+            'web/vite.config.ts'
+            'web/package.json'
+            'web/bun.lock'
+          )
+          # 每次发版都要改 Cargo.toml 的版本号（锁文件里应用自身那一条随之变）：这两个文件按去掉应用版本号之后的内容比较，
+          # 只改版本号不算客户端改动，依赖或配置变了才算
+          app=$(awk '/^\[/{p = ($0 == "[package]")} p && /^name *=/{gsub(/^name *= *"|".*$/, ""); print; exit}' web/src-tauri/Cargo.toml)
+          cargo_sans_version() {
+            git show "$1:web/src-tauri/Cargo.toml" | awk '/^\[/{p = ($0 == "[package]")} !(p && /^version *=/)'
+            git show "$1:web/src-tauri/Cargo.lock" |
+              awk -v n="name = \"${app}\"" 'skip && /^version = /{skip = 0; next} {print; skip = ($0 == n)}'
+          }
+          # decide <平台> <安装包资产正则> <文件…>：以最近一个带该平台安装包的正式 Release 为基线，
+          # 比对基线到本次提交之间这些文件有没有改动
+          decide() {
+            local name=$1 re=$2 base="" t p build=true why changed
+            shift 2
+            local -a globs=(':(exclude)web/src-tauri/Cargo.toml' ':(exclude)web/src-tauri/Cargo.lock')
+            for p in "$@"; do globs+=(":(glob)$p"); done
+            for t in "${published[@]}"; do
+              if gh release view "$t" --json assets -q '.assets[].name' | grep -Eq "$re"; then
+                base=$t
+                break
+              fi
+            done
+            if [[ $force == true ]]; then
+              why="tag 说明里带 [clients]"
+            elif [[ -z $base ]]; then
+              why="还没有带该平台安装包的正式版"
+            else
+              changed=$(git diff --name-only "$base" "$GITHUB_SHA" -- "${globs[@]}")
+              if ! cmp -s <(cargo_sans_version "$base") <(cargo_sans_version "$GITHUB_SHA"); then
+                changed+=$'\n'"web/src-tauri/Cargo.toml|Cargo.lock（版本号以外）"
+              fi
+              changed=$(sed '/^$/d' <<<"$changed")
+              if [[ -n $changed ]]; then
+                why="自 ${base} 起客户端文件有改动：$(paste -sd ' ' <<<"$changed" | cut -c1-500)"
+              else
+                build=false
+                why="自 ${base} 起客户端文件没有改动"
+              fi
+            fi
+            {
+              echo "${name}=${build}"
+              echo "${name}_base=${base}"
+            } >> "$GITHUB_OUTPUT"
+            if [[ $build == true ]]; then
+              echo "- ${name}：构建（${why}）" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- ${name}：跳过（${why}）" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          decide desktop '^Oryn_.*(\.dmg|\.msi|\.AppImage|-setup\.exe)$' "${shell[@]}" .github/workflows/desktop.yml
+          decide mobile '^Oryn_.*_android-.*\.apk$' "${shell[@]}" .github/workflows/mobile.yml
 
   release:
     needs: prepare
@@ -222,7 +314,8 @@ jobs:
 
   # 被调用工作流的令牌权限以这里为上限：两端都要往 Release 上传资产
   desktop:
-    needs: release
+    needs: [prepare, release]
+    if: needs.prepare.outputs.desktop == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/desktop.yml
@@ -233,6 +326,7 @@ jobs:
 
   mobile:
     needs: [prepare, release]
+    if: needs.prepare.outputs.mobile == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/mobile.yml
@@ -243,6 +337,13 @@ jobs:
 
   publish:
     needs: [prepare, server, orb-image, desktop, mobile]
+    # 服务端与 orb 镜像必须成功；客户端只有本次没选中（skipped）才放行，选中了就必须成功
+    if: >-
+      !cancelled()
+      && needs.server.result == 'success'
+      && needs.orb-image.result == 'success'
+      && (needs.desktop.result == 'success' || (needs.prepare.outputs.desktop == 'false' && needs.desktop.result == 'skipped'))
+      && (needs.mobile.result == 'success' || (needs.prepare.outputs.mobile == 'false' && needs.mobile.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -261,6 +362,8 @@ jobs:
       # 写权限令牌只给调用 gh 的步骤，不放进 job 级 env（第三方 action 及其 post 步骤看不到）
       - name: 生成 updater 清单
         id: manifest
+        # 只有本次构建了桌面端才有新的更新包；没构建时已安装的 App 继续用上一份 latest.json
+        if: needs.prepare.outputs.desktop == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -278,6 +381,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" latest.json --clobber
+      - name: 注明沿用的客户端
+        if: needs.prepare.outputs.desktop == 'false' || needs.prepare.outputs.mobile == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP: ${{ needs.prepare.outputs.desktop }}
+          DESKTOP_BASE: ${{ needs.prepare.outputs.desktop_base }}
+          MOBILE: ${{ needs.prepare.outputs.mobile }}
+          MOBILE_BASE: ${{ needs.prepare.outputs.mobile_base }}
+        run: |
+          set -euo pipefail
+          body=$(gh release view "$TAG" --json body -q .body)
+          # 重跑时已经写过就不再追加
+          if grep -qF '## 客户端' <<<"$body"; then exit 0; fi
+          note=$'\n\n## 客户端\n\nApp 只带连接页，配对后加载服务器自己的 Web UI，界面随服务器升级。\n'
+          if [[ $DESKTOP == false ]]; then
+            note+=$'\n'"- 桌面端没有改动，本版本不附安装包；安装与自动更新沿用 ${DESKTOP_BASE}。"
+          fi
+          if [[ $MOBILE == false ]]; then
+            note+=$'\n'"- 移动端没有改动，本版本不附 APK / AAB，也没有上传 TestFlight；沿用 ${MOBILE_BASE}。"
+          fi
+          gh release edit "$TAG" --notes "${body}${note}"
       - name: 发布 Release
         env:
           GH_TOKEN: ${{ github.token }}

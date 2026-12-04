@@ -5,9 +5,11 @@ name: orb-image
 # （许可不允许再分发；需要时部署方在本机构建派生镜像，见 images/orb/Dockerfile.vscode）。
 # - 被 release.yml 调用（workflow_call）：用发版 tag 的源码构建。
 # - 每周一定时（schedule）：镜像基于滚动更新的 Arch，要定期重建以跟进安全更新；重建最近一个已发布 Release 的 tag。
-# - 手动（workflow_dispatch）：重建指定 tag，留空同定时。
+# - 手动（workflow_dispatch）：重建指定 tag，留空同定时；或改填 ref（提交 SHA 或分支）构建任意提交，不建 Release，
+#   只推 `sha-<提交前 12 位>` 一个标签（服务端修复先出镜像验证、不必为此发一次版）。tag 与 ref 只能填一个。
 # 标签：`<标签>`（tag 去掉 v，与服务端包同名，如 0.1.0-rc.12）每次重建都会覆盖，部署方 `docker pull` 即取到最新安全更新；
-# `<标签>-<UTC 日期>` 不再覆盖，用于钉定与回滚。`<标签>-amd64` / `<标签>-arm64` 是合成多架构标签用的单架构中间产物。
+# `<标签>-<UTC 日期>` 不再覆盖，用于钉定与回滚。`sha-<短哈希>` 对应一个确定的提交，不加日期标签，也不进每周重建。
+# `<标签>-amd64` / `<标签>-arm64` 是合成多架构标签用的单架构中间产物。
 # 首次推送后 GHCR 的包默认私有，要在包设置里改为 Public 一次（docs/desktop.md「发版」）。
 on:
   workflow_call:
@@ -21,14 +23,18 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 要重建的 tag（v*）；留空 = 最近一个已发布的 Release
+        description: 要重建的 tag（v*）；留空且不填 ref = 最近一个已发布的 Release
+        required: false
+        type: string
+      ref:
+        description: 改为构建任意提交（SHA 或分支），只推 sha-<短哈希> 标签；与 tag 二选一
         required: false
         type: string
 
 permissions: {}
 
 concurrency:
-  group: orb-image-${{ inputs.tag || 'latest' }}
+  group: orb-image-${{ inputs.tag || inputs.ref || 'latest' }}
   cancel-in-progress: false
 
 jobs:
@@ -39,7 +45,8 @@ jobs:
       contents: read
     outputs:
       publishable: ${{ steps.meta.outputs.publishable }}
-      tag: ${{ steps.meta.outputs.tag }}
+      checkout: ${{ steps.meta.outputs.checkout }}
+      version: ${{ steps.meta.outputs.version }}
       label: ${{ steps.meta.outputs.label }}
       date: ${{ steps.meta.outputs.date }}
       image: ${{ steps.meta.outputs.image }}
@@ -51,38 +58,60 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
           tag="$INPUT_TAG"
-          if [[ -z "$tag" ]]; then
-            # 按创建时间倒序，跳过草稿；预发布也算（目前只有预发布版本）
-            tag=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
-          fi
-          if [[ ! "$tag" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
-            echo "::error::无效的 tag「${tag}」"
+          ref="$INPUT_REF"
+          if [[ -n "$tag" && -n "$ref" ]]; then
+            echo "::error::tag 与 ref 只能填一个"
             exit 1
           fi
-          # 构建跑的是该 tag 自己的 Dockerfile 与构建脚本。改用 VSCodium 之前的 tag 会把微软官方 VS Code 装进镜像，
+          if [[ -n "$ref" ]]; then
+            if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::无效的 ref「${ref}」"
+              exit 1
+            fi
+            # 先解析成完整 SHA：之后的 Dockerfile 检查、checkout 与标签都钉在同一个提交上，分支期间前进也不受影响
+            checkout=$(gh api "repos/${GH_REPO}/commits/${ref}" -q .sha)
+            label="sha-${checkout:0:12}"
+            # 留空：构建脚本按 git describe 取版本（如 v0.1.2-16-gf7c80b7d）
+            version=""
+          else
+            if [[ -z "$tag" ]]; then
+              # 按创建时间倒序，跳过草稿；预发布也算（目前只有预发布版本）
+              tag=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
+            fi
+            if [[ ! "$tag" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+              echo "::error::无效的 tag「${tag}」"
+              exit 1
+            fi
+            checkout=$tag
+            label=${tag#v}
+            version=$tag
+          fi
+          # 构建跑的是该提交自己的 Dockerfile 与构建脚本。改用 VSCodium 之前的 tag 会把微软官方 VS Code 装进镜像，
           # 不能公开发布：定时任务跳过（等下一个 Release），手动指定或发版调用时直接失败。
-          dockerfile=$(gh api -H "Accept: application/vnd.github.raw" "repos/${GH_REPO}/contents/images/orb/Dockerfile?ref=${tag}")
+          dockerfile=$(gh api -H "Accept: application/vnd.github.raw" "repos/${GH_REPO}/contents/images/orb/Dockerfile?ref=${checkout}")
           publishable=true
           if grep -q 'update.code.visualstudio.com' <<<"$dockerfile"; then
             publishable=false
             if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-              echo "::notice::${tag} 的镜像内置微软官方 VS Code，不能公开发布；跳过本次重建"
+              echo "::notice::${checkout} 的镜像内置微软官方 VS Code，不能公开发布；跳过本次重建"
             else
-              echo "::error::${tag} 的镜像内置微软官方 VS Code（许可不允许再分发），拒绝构建与推送"
+              echo "::error::${checkout} 的镜像内置微软官方 VS Code（许可不允许再分发），拒绝构建与推送"
               exit 1
             fi
           fi
           {
-            echo "tag=$tag"
-            echo "label=${tag#v}"
+            echo "checkout=$checkout"
+            echo "version=$version"
+            echo "label=$label"
             echo "date=$(date -u +%Y%m%d)"
             echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/oryn-orb"
             echo "publishable=$publishable"
           } >> "$GITHUB_OUTPUT"
-          echo "orb 镜像：${tag}（可发布：${publishable}）" >> "$GITHUB_STEP_SUMMARY"
+          echo "orb 镜像：${checkout} → ${label}（可发布：${publishable}）" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: resolve
@@ -100,7 +129,7 @@ jobs:
       contents: read
       packages: write
     env:
-      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
       ARCH: ${{ matrix.arch }}
       IMAGE: ${{ needs.resolve.outputs.image }}:${{ needs.resolve.outputs.label }}-${{ matrix.goarch }}
     steps:
@@ -114,7 +143,9 @@ jobs:
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.checkout }}
+          # 按提交构建时版本号来自 git describe，要完整历史与 tag
+          fetch-depth: ${{ needs.resolve.outputs.version == '' && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -127,7 +158,7 @@ jobs:
         run: scripts/fetch-core.sh "$ARCH"
       - name: 构建并冒烟
         shell: bash
-        run: IMAGE="$IMAGE" VERSION="$TAG" scripts/build-orb-image.sh "$ARCH"
+        run: IMAGE="$IMAGE" VERSION="$VERSION" scripts/build-orb-image.sh "$ARCH"
       # 推送前由本工作流自己再查一次，不依赖被构建 tag 的脚本：没有 /opt/vscode，code 不指向它，
       # 整个根文件系统里也没有任何一份 nameLong 为 Visual Studio Code 的 product.json（微软官方发行版的标识）
       - name: 确认没有内置微软官方 VS Code
@@ -166,8 +197,10 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx imagetools create \
-            -t "$IMAGE:$LABEL" -t "$IMAGE:$LABEL-$DATE" \
+          # 按提交构建（sha-<短哈希>）本身就钉定在一个提交上，不再加日期标签
+          tags=(-t "$IMAGE:$LABEL")
+          if [[ "$LABEL" != sha-* ]]; then tags+=(-t "$IMAGE:$LABEL-$DATE"); fi
+          docker buildx imagetools create "${tags[@]}" \
             "$IMAGE:$LABEL-amd64" "$IMAGE:$LABEL-arm64"
           {
             echo "### orb 镜像"

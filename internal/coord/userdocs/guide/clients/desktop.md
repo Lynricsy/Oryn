@@ -14,7 +14,7 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/Lynricsy/Oryn/releases) 的 `v<版本>` 下载。服务端、桌面与移动 App 在同一个 Release 里；`0.1.0` 及更早的预发布在 `desktop-v<版本>`。
+从 [GitHub Releases](https://github.com/Lynricsy/Oryn/releases) 的 `v<版本>` 下载。服务端、桌面与移动 App 在同一个 Release 里；`0.1.0` 及更早的预发布在 `desktop-v<版本>`。App 的界面来自所连服务器，桌面端没有改动的版本不附安装包，Release 说明末尾的「客户端」一节会写明去哪个版本下载。
 
 | 平台 | 安装包 |
 |---|---|
