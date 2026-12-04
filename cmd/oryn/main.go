@@ -20,6 +20,12 @@ var root = &cobra.Command{
 	SilenceErrors: true,
 }
 
+func init() {
+	// 访问令牌闸门挂在根上；子命令（如 stats）自己的 PersistentPreRunE 也要照跑，所以逐级执行全部持久钩子。
+	cobra.EnableTraverseRunHooks = true
+	root.PersistentPreRunE = accessTokenGate
+}
+
 func main() {
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "oryn:", err)

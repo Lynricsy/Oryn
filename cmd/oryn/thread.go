@@ -58,6 +58,9 @@ var threadNewCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if isAccessToken(c.token) {
+			return patThreadNew(cmd, c, args[0])
+		}
 		t, err := threadNew(cmd.Context(), c, args[0], threadNewOpts)
 		if err != nil {
 			return err
@@ -433,6 +436,9 @@ var threadShowCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if isAccessToken(c.token) {
+			return patThreadShow(cmd, c, args[0])
+		}
 		ctx := cmd.Context()
 		id := url.PathEscape(args[0])
 		if o.entries {
@@ -516,6 +522,9 @@ var threadSendCmd = &cobra.Command{
 		c, err := newClient()
 		if err != nil {
 			return err
+		}
+		if isAccessToken(c.token) {
+			return patThreadSend(cmd, c, args[0], args[1])
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), threadSendOpts.timeout)
 		defer cancel()

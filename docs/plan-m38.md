@@ -583,3 +583,17 @@ access_tokens:
 - i18n：`accessTokens` 命名空间、`settings["access-tokens"]` 与 `settings.keywords["access-tokens"]`（中英）。作用域本身含 `.` 与 `:`，i18n 键用 `write / metaRead / contentsRead`。
 - 测试 `AccessTokensSettings.test.tsx`：列表（hint、作用域、两种项目显示、项目全删）；`tokenStatus`；App 会话只给浏览器提示；创建后明文只出现一次、关闭后只剩 hint；限定项目时没勾项目不能创建、请求带 `projectIds` 与所选有效期；`reauth_required` → 密码验证 → 重试；取消验证不重试不报错；吊销先确认（取消不发请求）；吊销遇 `reauth_required` 时只有 Passkey 走确认 + 系统提示再重试；审计翻页带 `nextBefore`、按令牌筛选。`PasskeySettings.test.tsx` 原样通过。
 - 验收：`bun run check` 通过；`bun run test` 4284/4285，唯一失败的 `HtmlView.test.tsx`（与本步无关的 iframe 消息用例）单独重跑 9/9 通过，属负载下的偶发失败。`VITE_MOCK=1` 下走通新建（明文显示一次）→ 列表 → 吊销 → 审计翻页，截图 `/tmp/m38-s7-secret-light.png`、`/tmp/m38-s7-light.png`、`/tmp/m38-s7-dark.png`。
+
+### S8 CLI
+
+- `cmd/oryn/client.go`：`accessTokenMode()`，沿用 `loadCredentials`（`ORYN_API_URL + ORYN_API_TOKEN` 同时设置才优先于 `credentials.json`），令牌以 `oat_` 开头即为访问令牌模式。`inOrb()` 不改；`inOrb()` 为真时 `accessTokenMode()` 返回假：orb 内经 `orbd.sock` 调用，根本不用这份凭据，不能因为 `credentials.json` 里恰好存着 `oat_` 就拦掉 orb 内的命令。orb 里把访问令牌设进 `ORYN_API_TOKEN` 时 `inOrb()` 为假，照常走 REST。
+- 新文件 `cmd/oryn/thread_pat.go`：
+  - 统一拒绝：根命令的 `PersistentPreRunE = accessTokenGate`，放行之外的命令报 `访问令牌只能用于 oryn thread new / show / send`（退出码 2），不发请求。`stats` 有自己的 `PersistentPreRunE`，cobra 默认会盖掉根上的钩子，所以打开 `cobra.EnableTraverseRunHooks`（逐级执行，目前只有这两处持久钩子）。
+  - 放行：`thread new / show / send`；`login`（本身就是换凭据）、`provider run`（用自己配置里的令牌文件）、`help`、`completion` 与 shell 补全（不发请求）。`git-credential` 拒绝，否则会把 `oat_` 交给 git。CLI 没有 `logout` 命令。
+  - `thread new`：只接受 `--project`（原样作 `project`，不调 `GET /api/v1/projects`）、`--title`、`--label`、`--json`，其余参数用法错误（退出码 2，不发请求）；调 `POST /api/v1/external/threads`，stdout 打线程 id、stderr 打网页地址，`--json` 输出 `ExternalThread`。不支持 `--model`：契约有 `model` 字段，但现有 `thread new` 没有对应参数。
+  - `thread show`：调 `GET /external/threads/{id}`，打印 ID、标题、state、status、settled、项目、标签、归档、URL、更新时间与 `lastAssistantText`；`--entries` 时每页 `limit=200` 跟随 `nextCursor` 读到 `hasMore = false`，逐条打印 `[role] text`（服务端说还有下一页却没给新游标时报错，不死循环）；`--json` 原样输出。
+  - `thread send`：调 `POST /external/threads/{id}/messages`，`--steer` 映射为 `steer: true`，不换 WS 票据；`--timeout` 只对等待 WS 应答有意义，访问令牌下回退出码 2。
+  - 服务端 `Error{code,message}` 沿用现有 `apiError` 的显示（退出码 1）；打印到终端的标题、标签、URL 与消息正文都经现有的终端清洗（控制字符换成空格，消息里的换行保留）。
+- `thread.go`：`new / show / send` 在 `newClient()` 之后按令牌前缀转到 `pat*` 分支；orb 路径与设备令牌路径不变。
+- 测试 `cmd/oryn/thread_pat_test.go`（httptest 假服务端，记录全部请求路径）：三条命令只打对外接口、不调 `/api/v1/projects` 与 `/ws-ticket`；服务端错误显示；`thread new` 逐个不支持的参数与 `thread send --timeout` 退出码 2 且零请求；`--entries` 分页与游标卡住；`--steer` 映射；其余命令（thread list / archive / wait / rpc / abort / fork、project ls、stats、clone、git-identity get、git-credential get、provider ls）退出码 2 且零请求；本地命令放行；`accessTokenMode` 的凭据来源与 orb 内判定；`ORYN_ORB=1` 加访问令牌时 new / show / send 走 REST、假 orbd 收到 0 个请求；设备令牌回归（`thread show` 读 `/api/v1/threads/{id}`、`thread new --project` 仍先调 `/api/v1/projects`）。
+- 验收：`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go vet ./cmd/oryn/` 通过。对外四个接口在 S5 落地前于 main 上回 501，CLI 按 openapi 契约编写。
