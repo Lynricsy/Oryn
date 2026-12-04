@@ -9,7 +9,7 @@ oryn 与 orbd 读取的环境变量，以及环境内进程与 box 应用能读�
 | 变量 | 作用 | 未设置时 |
 |---|---|---|
 | `ORYN_API_URL` | 控制面地址。与 `ORYN_API_TOKEN` 都不为空时，`oryn` 直接用这两个值，不读凭据文件 | 读凭据文件 |
-| `ORYN_API_TOKEN` | 访问控制面的令牌，与 `ORYN_API_URL` 配合使用。不为空时，即使在执行环境（orb）内，`oryn` 也走控制面 REST API，不走 orbd 控制口 | 读凭据文件；在环境内走 orbd 控制口 |
+| `ORYN_API_TOKEN` | 访问控制面的令牌，与 `ORYN_API_URL` 配合使用：设备令牌 `odt_…`，或访问令牌 `oat_…`（只能用 `oryn thread new / show / send`，见[命令行总览](skill://oryn-docs/reference/cli/index.md#访问令牌模式)）。不为空时，即使在执行环境（orb）内，`oryn` 也走控制面 REST API，不走 orbd 控制口 | 读凭据文件；在环境内走 orbd 控制口 |
 | `ORYN_CREDENTIALS` | 凭据文件路径；`oryn login` 写入这里，其它命令从这里读取 | 用户配置目录下的 `oryn/credentials.json`（Linux 上缺省为 `~/.config/oryn/credentials.json`） |
 | `ORYN_ORB` | 为 `1` 且 `ORYN_API_TOKEN` 为空时，`oryn` 按环境内处理；`oryn orb setup`、`oryn orb service`、`oryn orb desktop` 要求它为 `1` | 按环境外处理 |
 | `ORYN_THREAD_ID` | 环境内命令的调用方线程 | 环境内需要调用方线程的命令报调用错误 |

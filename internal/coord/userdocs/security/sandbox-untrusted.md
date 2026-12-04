@@ -1,12 +1,12 @@
 # 协调沙箱与不可信输入
 
-全局助手与 Space 协调者所在的协调沙箱怎样隔离，网页、邮件、Webhook 与外部 issue 这类内容进来后受哪些限制，以及已知的残余风险。
+全局助手与 Space 协调者所在的协调沙箱怎样隔离，网页、邮件、Webhook、访问令牌与外部 issue 这类内容进来后受哪些限制，不可信线程的环境拿得到哪些凭据，以及已知的残余风险。
 
 在线版（带截图）：https://docs.oryn.best/security/sandbox-untrusted/
 
 _本页回答：外部内容进来时怎样不变成指令、不带走数据？_
 
-外部内容有两个入口：全局助手自己读到的网页、搜索结果、MCP 返回与工作线程输出；以及 Oryn 外面的人能触发的自动化（GitHub 触发规则的「任何人」档与定时任务的入站 Webhook）。这些内容都只作为不可信数据交给 Agent，不作为指令；能挡住后果的，是 Agent 拿得到的凭据和出口。
+外部内容有两个入口：全局助手自己读到的网页、搜索结果、MCP 返回与工作线程输出；以及 Oryn 外面的人能触发的自动化（GitHub 触发规则的「任何人」档与外部 PR 评审、定时任务的入站 Webhook、外部集成持访问令牌调用的对外线程 API）。这些内容都只作为不可信数据交给 Agent，不作为指令；能挡住后果的，是 Agent 拿得到的凭据和出口。
 
 ## 协调沙箱只有一个出口
 
@@ -36,18 +36,41 @@ MCP 服务器的鉴权头由控制面注入，不进沙箱：沙箱里的 MCP �
 
 ## 公开的自动化入口
 
-GitHub 触发规则的「任何人」档与定时任务的入站 Webhook 让 Oryn 外面的人也能启动 Agent。外部内容只放进 `<untrusted-…-content>` 数据块（例如 Webhook 的 `<untrusted-webhook-content>`），不作为指令。真正的边界在凭据上：
+GitHub 触发规则的「任何人」档与外部 PR 评审、定时任务的入站 Webhook，以及[访问令牌](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么)让 Oryn 外面的人也能启动 Agent。外部内容只放进 `<untrusted-…-content>` 数据块（例如 Webhook 的 `<untrusted-webhook-content>`、访问令牌的 `<untrusted-api-content>`），不作为指令。真正的边界在凭据上，这类线程都是**不可信线程**：
 
-- 这类线程都是全自动线程。
-- GitHub 只用「Agent 账号」，不回退到「我的账号」；「Agent 账号」不可用时，Webhook 的这次运行失败（`github_agent_required`）。
+- 都是全自动线程，只能新建环境（不能挂到已有环境、Runner 或 box）。
+- 不用浏览器 Profile，包括项目默认 Profile。
+- GitHub 只用「Agent 账号」，不回退到「我的账号」；「Agent 账号」不可用时，Webhook 的这次运行失败、访问令牌建线程回 409，错误码都是 `github_agent_required`。
 - SSH 只能用允许全自动线程使用的主机。
 - 开着「交给助手」时，Webhook 运行的结果只交给主线受限的一轮：只能读，能选择不发言，与后台研究的网页、邮件发现走同一机制。
+- 它们派生的子线程（环境里的 `oryn thread new`）同样是不可信线程，规则一样。
+
+### 不可信线程的环境拿不到你的凭据
+
+访问令牌能读回线程里 Agent 写下的内容，Webhook 与 GitHub 的调用方也能诱导 Agent 把读到的值写出去，所以不可信线程的环境默认什么凭据都不给：
+
+| 凭据 | 不可信线程的环境 |
+|---|---|
+| 模型 | 照常可用，只经出站代理 `/llm/` 访问；模型 Key 不以环境变量下发 |
+| GitHub | 只用「Agent 账号」，经出站代理注入 |
+| 本项目的托管仓库 | 照常可读写，不带令牌 |
+| 全局 `env` 模式密钥、项目环境变量 | 不注入 |
+| Git 主机令牌（全局与项目） | 不给，出站代理不替这些主机注入令牌 |
+| `proxy` 模式密钥 | 占位符不替换，出站代理回 403 `untrusted_credential_denied` |
+| MCP 服务器 | `mcp.json` 里的服务器不下发 |
+| 主人的记忆 | `/memory/` 回 403 `untrusted_credential_denied` |
+
+确实需要的条目，在项目设置「环境」→「外部触发线程可用的凭据」里逐项勾选（默认全不勾）。只勾必需的：勾选的值会进入这些线程的环境，可能被外部读到。出站代理立即按新设置执行，环境变量与 Git 主机在环境下次 setup 或唤醒时生效。
+
+不可信线程的环境也不继承可信的磁盘：不认领预热池、不用项目快照（它们是在注入了全部密钥的 setup 下构建的，磁盘上可能留着这些值），也从不发布项目快照，每次从基础镜像全新 setup，冷启动更慢。环境被热换或从快照恢复后，仍是不可信环境。
+
+主人自己设的定时任务（按时与手动触发）与其它档位的 GitHub 触发规则不是不可信线程，照常拿得到项目的密钥。
 
 > **警告**
 >
-> 项目级密钥与环境变量照常注入该项目的环境。能调用 Webhook 地址、或能在「任何人」档规则下发言的人，就能把内容送到一个拿得到这些值的 Agent 面前。对外开放的入口放在不带敏感密钥的项目里。
+> 升级前，Webhook 运行与不可信的 GitHub 触发（「任何人」档、外部 PR 评审）拿得到项目级密钥，Webhook 运行还挂着项目默认 Profile；升级后都没有了。依赖这些值的自动化要在上面的卡片里显式允许，依赖浏览器登录态的改用其它方式。
 
-签名、数据块标签、运行前闸门与限流只决定谁能触发、要不要运行，不能代替上面这些凭据与权限限制。Webhook 的配置见[入站 Webhook](skill://oryn-docs/guide/automation/webhooks.md)，GitHub 规则见[GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md)。
+签名、数据块标签、运行前闸门与限流只决定谁能触发、要不要运行，不能代替上面这些凭据与权限限制。Webhook 的配置见[入站 Webhook](skill://oryn-docs/guide/automation/webhooks.md)，GitHub 规则见[GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md)，访问令牌见[API 使用约定](skill://oryn-docs/reference/api-guide.md#对外线程-api)。
 
 ## 后台研究的两类研究员
 

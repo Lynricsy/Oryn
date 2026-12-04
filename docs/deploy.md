@@ -78,6 +78,16 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 `data_dir` 里的 `repos/` 不全是可再生的缓存：Oryn 托管仓库（[features.md「托管仓库」](features.md#托管仓库)）的正本也在这里（`<data_dir>/repos/<项目 id>.git`，目录里有标记文件 `oryn-hosted`），没有别的副本，**备份 `data_dir` 时必须包含 `repos/`**，并与 `oryn.db` 一起备份、一起恢复。把库恢复到旧备份后，找不到项目行的托管仓库在 orynd 启动时会被移到 `<data_dir>/repos/orphaned/<项目 id>.git-<Unix 秒>` 而不是删除（日志记一条错误），镜像的任何清理逻辑都不会删带标记的目录。
 
+访问令牌（M38，外部集成调用对外线程 API 的凭据，「设置 → 访问令牌」）的限流在 `access_tokens` 段，缺省值如下，只能在本文件里改、改完重启（不能在「设置 → 控制面」覆盖）：
+
+```yaml
+access_tokens:
+  rate: { burst: 60, per_minute: 60 }   # 每令牌请求桶，四个对外接口共用；burst 1–1000，per_minute 1–6000
+  threads_per_hour: 20                  # 每令牌每小时最多新建线程（1–500），按最近一小时建成的线程计，重启不清零
+```
+
+令牌建的线程要求 GitHub 集成的 Agent 账号已连接（见第 13 节），否则建线程回 409 `github_agent_required`。这类线程是不可信线程：orb 默认拿不到主人的任何凭据，不认领预热池、不用项目快照，每次从基础镜像全量 setup。见 [features.md「访问令牌与对外线程 API」](features.md#访问令牌与对外线程-api)。
+
 ### 移动 App 推送
 
 orynd 只有两条推送路径：Web Push（含 Android 的 UnifiedPush）与官方推送网关，协议见 [protocol.md「官方推送网关（M28）」](protocol.md#官方推送网关m28)。
@@ -413,7 +423,7 @@ git 的执行方式：
 
 Oryn 托管仓库（M24）经 `<public_url>/git/<项目 id>.git/…` 提供 smart-HTTP 与 Git LFS。orynd 直接执行 `git upload-pack` / `git receive-pack --stateless-rpc`（不需要 `git http-backend`），用与镜像相同的受控 argv 与空白环境。
 
-- **只认设备令牌**：`Authorization: Basic <任意用户名>:<odt_…>`（git 凭据助手 `oryn git-credential` 给的就是这个）或 `Bearer odt_…`，令牌须存在且未吊销；从不读 Cookie，浏览器的登录会话访问不了。这条路径挂在 `/api/v1` 的鉴权组之外，先鉴权再查项目，项目是否存在不向匿名者泄露。鉴权失败回 401 加 `WWW-Authenticate: Basic realm="Oryn"`（LFS 端点另加 `LFS-Authenticate`）；带 `Sec-Fetch-Site` 的浏览器请求不回这两个头，免得弹出原生口令框。路径只接受固定的几种端点（正则匹配，不含转义字符），`..`、多余的段一律 404。吊销设备即撤销它对全部托管仓库的访问。
+- **只认设备令牌**：`Authorization: Basic <任意用户名>:<odt_…>`（git 凭据助手 `oryn git-credential` 给的就是这个）或 `Bearer odt_…`，令牌须存在且未吊销；从不读 Cookie，浏览器的登录会话访问不了。这条路径挂在 `/api/v1` 的鉴权组之外，先鉴权再查项目，项目是否存在不向匿名者泄露。鉴权失败回 401 加 `WWW-Authenticate: Basic realm="Oryn"`（LFS 端点另加 `LFS-Authenticate`）；带 `Sec-Fetch-Site` 的浏览器请求不回这两个头，免得弹出原生口令框。访问令牌 `oat_…`（M38）一律 403「访问令牌不能访问托管仓库」，不带这两个头。路径只接受固定的几种端点（正则匹配，不含转义字符），`..`、多余的段一律 404。吊销设备即撤销它对全部托管仓库的访问。
 - **只读与写**：已归档项目的仓库只读（推送与 LFS 上传 403「项目已归档，仓库只读」）。每个项目同一时刻只处理一个推送，等锁超过 60 秒回 503「仓库正忙」。客户端断开时 `receive-pack` 不会被强杀（它读到 EOF 后自己退出并清理锁文件），请求体 120 秒没有新数据就关闭它的输入。
 - **orb 只能访问本项目的仓库**：托管项目的 orb 经出站代理访问克隆地址，请求在控制面本地服务，入站的 `Authorization` 被丢掉、不注入任何令牌；同一 Oryn 地址上别的托管仓库回 403「这个 orb 只能访问本项目的托管仓库」；只读评审线程的推送、LFS 上传 403。orb 推上来的对象先过 `receive.fsckObjects`：带 `.git` 路径项或恶意 `.gitmodules` 的树进不来，主人之后在本机克隆不会中招（主人本机的推送不开 fsck，免得历史仓库因旧瑕疵被拒）。
 - **隐藏 ref**：被删除或被强推覆盖的分支旧值留存在 `refs/oryn/saved/` 下 30 天；两个服务都带 `transfer.hideRefs=refs/oryn`，客户端看不见、也改不了这些 ref。

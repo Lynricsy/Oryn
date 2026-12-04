@@ -18,6 +18,18 @@
 | `wait` | 不可用，改用 `oryn thread attach --exit-on-idle` | 可用 |
 | `list`、`archive`、`rpc`、`abort`、`fork`、`attach` | 可用 | 不可用 |
 
+### 访问令牌
+
+凭据是访问令牌（`oat_…`，例如设了 `ORYN_API_URL` 与 `ORYN_API_TOKEN=oat_…`）时，`new`、`show`、`send` 改走[对外线程 API](skill://oryn-docs/reference/api-guide.md#对外线程-api)，各自只接受一部分参数；其余子命令报 `访问令牌只能用于 oryn thread new / show / send` 并以 2 退出，不发请求。在环境内设了访问令牌时同样如此。
+
+| 子命令 | 访问令牌下 |
+|---|---|
+| `new` | 只接受 `--project`（项目名或 id，原样交给服务端解析）、`--title`、`--label`、`--json`；标准输出打印线程 id，标准错误打印网页地址。线程一律新建环境、不可信，见[令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么) |
+| `show` | 只接受 `--json`、`--entries`；打印 ID、标题、state、status、settled、项目、标签、URL、更新时间与最后一条回复（令牌有读消息的作用域时）；`--entries` 读完全部消息，逐条打印 `[role] text` |
+| `send` | 只接受 `--steer`；服务端受理即返回，不等 Agent 应答 |
+
+不支持的参数（包括 `new --model`、`send --timeout`）是调用错误，退出码 2，不发请求。只能读写这个令牌自己建的线程。
+
 ### 退出码
 
 | 命令 | 退出码 |

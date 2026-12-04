@@ -10,11 +10,13 @@
 
 | 术语 | 定义 | 详见 |
 |---|---|---|
+| 不可信线程 | 由外部输入驱动的全自动线程（访问令牌建的线程、入站 Webhook 运行、GitHub「任何人」档与外部 PR 评审）及其子线程：只新建环境、不用浏览器 Profile、GitHub 只用 Agent 账号，环境默认拿不到你的任何凭据 | [协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md) |
 | 出站代理 | 控制面上的代理：环境里的模型与 Git 请求经它发出，由它按上游主机注入真实的 API Key 与令牌，并把响应里回显的凭据脱敏回占位符 | [凭据隔离与出站代理](skill://oryn-docs/security/credentials.md) |
 | 触发规则 | 按 GitHub 事件启动线程的规则，有分诊、PR 评审、发布哨兵三个预设 | [GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
 | 定时任务 | 按 Cron 或固定间隔运行的任务：线程内定时在已有线程里触发，项目级定时每次拉起全新线程 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
 | 冻结 | Agent 与用户空闲达到阈值后，环境自动暂停（暂停容器或 vCPU）；打开线程或访问受管服务时自动唤醒 | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | 发布哨兵 | 触发规则预设之一：发布提交的 CI 被阻塞时开线程修复，至多 5 轮 | [GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
+| 访问令牌 | 给外部集成用的 API 凭据，前缀 `oat_`，在「设置 → 访问令牌」创建；只能调对外线程 API（建线程、读状态与消息、追加消息） | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | 分叉 | 从线程的某个条目分出一个新线程，新线程共用原环境（`share`）或从环境快照复制出一台副本（`copy`） | [回退、分叉与会话树](skill://oryn-docs/guide/threads/rewind-fork.md) |
 | 工作线程 | 在执行环境或 Runner 上运行 Agent、实际干活的线程；Space 协调者与全局助手派出的也是工作线程 | [Space](skill://oryn-docs/guide/automation/spaces.md) |
 | 规则 | Agent 配置里的一类条目，可放在全局或项目层；`/omfg` 能把你对错误做法的吐槽生成一条规则 | [技能、规则与指令](skill://oryn-docs/guide/agent/instructions.md) |
@@ -78,6 +80,8 @@
 |---|---|---|
 | `ost_` | 初始化令牌：控制面首次启动、还没有所有者时打印在 setup 链接里，用来注册第一个 Passkey | [启动与初始化](skill://oryn-docs/admin/install/first-start.md) |
 | `odt_` | 设备令牌，以 `Authorization: Bearer odt_…` 访问 REST API | [API 使用约定](skill://oryn-docs/reference/api-guide.md) |
+| `oat_` | 访问令牌，以 `Authorization: Bearer oat_…` 调用对外线程 API `/api/v1/external/threads`；其余接口、`/git/` 与 Portal 一律拒绝 | [API 使用约定](skill://oryn-docs/reference/api-guide.md) |
+| `tok_` | 访问令牌的 id（不是凭据），出现在令牌列表、审计与转录头行里 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | `opv_` | Provider 令牌，用于 Provider 协议 | [接入 Docker Provider](skill://oryn-docs/admin/install/docker-provider.md) |
 | `oot_` | 环境令牌（orb 令牌）；每次创建、唤醒及拍摄快照后轮换 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | `ort_` | Runner 令牌，只用于 `/orb/v1/link` 与 `/orb/v1/whoami` | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |

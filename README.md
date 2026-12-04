@@ -254,7 +254,8 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 </picture>
 
 - **Space**：协调者在严格沙箱里拆解目标、并发派出工作线程（默认使用 `default`，可按需指定非 cycle 的 subagent 角色配置，以及覆盖模型与思考强度，并用 `list_models` 查询可用模型），需要你决策时汇总提醒。
-- **定时任务**：在已有线程里按 Cron 巡检，或每次拉起全新线程并自动归档旧运行；新线程可指定开场的 role 或模型。运行前闸门先跑一条检查命令（默认在控制面本机的沙箱里，也可放到 SSH 主机上），没事就跳过、不调模型；agent 回复 `[SILENT]` 即安静结束。项目级定时还可以开一个[入站 Webhook](docs/features.md#入站-webhook)，让 CI、监控告警等外部系统 POST 一次就跑一次；请求按不可信输入处理，线程只用 Agent 的 GitHub 账号。
+- **定时任务**：在已有线程里按 Cron 巡检，或每次拉起全新线程并自动归档旧运行；新线程可指定开场的 role 或模型。运行前闸门先跑一条检查命令（默认在控制面本机的沙箱里，也可放到 SSH 主机上），没事就跳过、不调模型；agent 回复 `[SILENT]` 即安静结束。项目级定时还可以开一个[入站 Webhook](docs/features.md#入站-webhook)，让 CI、监控告警等外部系统 POST 一次就跑一次；请求按不可信输入处理，线程只用 Agent 的 GitHub 账号，环境默认拿不到你的密钥。
+- **对外线程 API**：在「设置 → 访问令牌」给 CI、脚本或第三方服务发一个带作用域、可限定项目、会到期的令牌（`oat_…`），它只能经 `/api/v1/external/threads` 建线程、轮询状态、读消息、追加消息，其余接口一律拒绝；令牌建的线程是不可信线程，新开 orb、不带浏览器登录态与项目密钥，GitHub 只用 Agent 账号。见 [features.md](docs/features.md#访问令牌与对外线程-api)。
 - **成本统计**：按模型、项目、Space 穿透成本、缓存命中率与首字延迟，支持日 / 月预算告警。
 
 ## Agent 配置、记忆与集成

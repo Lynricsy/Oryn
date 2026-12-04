@@ -1,6 +1,6 @@
 # M38 — 带作用域的访问令牌与对外线程 HTTP API：实施计划
 
-> 状态：待实施。
+> 状态：已完成（S1–S9 合入，2026-12-04）。
 > 调研底稿：`agent://ThreadApiScout`（认证体系、线程 API、webhook、审计、前端设置页）、`agent://BrowserProfileScout`（浏览器 Profile 解析）；Amp 参照：https://ampcode.com/api/external （Personal Access Token、`POST /threads`、`GET|POST /threads/{id}/messages`）。
 > 本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。行号只作提示，动手前按符号重读。
 
@@ -507,7 +507,7 @@ access_tokens:
 
 ### S1 迁移、查询与配置
 
-- 迁移 `0093_access_tokens.sql` 与计划第 1 节逐字一致；`threads.untrusted` 经 `CreateThread` 的 `@untrusted` 写入（`db.CreateThreadParams.Untrusted bool`）。threads 包的调用方都是带字段名的结构体字面量，零值即 `false`，没有改动。
+- 迁移 `0094_access_tokens.sql`（落地时按契约顺延一位，原写 0093）与计划第 1 节逐字一致；`threads.untrusted` 经 `CreateThread` 的 `@untrusted` 写入（`db.CreateThreadParams.Untrusted bool`）。threads 包的调用方都是带字段名的结构体字面量，零值即 `false`，没有改动。
 - `access_tokens.sql` 里的时间参数一律 `CAST(@x AS INTEGER)`，生成的参数是 `int64` 而不是 `*int64`（`expires_at` 等列可空，sqlc 默认推成指针）；文件只用 ASCII（sqlc 的 sqlite 引擎按字节偏移改写命名参数，注释里的多字节字符会让改写错位）。
 - 迁移往返测试 `internal/store/access_tokens_migration_test.go`；`store_test.go` 的表清单补上四张新表。
 - `config.AccessTokens{Rate{Burst, PerMinute}, ThreadsPerHour}`，默认 `60 / 60 / 20`，校验进 `Validate`；`orynd-yaml.md` 新增 `access_tokens` 一节。`docs/deploy.md` 不在本步范围，未改。
@@ -632,3 +632,28 @@ access_tokens:
 - `thread.go`：`new / show / send` 在 `newClient()` 之后按令牌前缀转到 `pat*` 分支；orb 路径与设备令牌路径不变。
 - 测试 `cmd/oryn/thread_pat_test.go`（httptest 假服务端，记录全部请求路径）：三条命令只打对外接口、不调 `/api/v1/projects` 与 `/ws-ticket`；服务端错误显示；`thread new` 逐个不支持的参数与 `thread send --timeout` 退出码 2 且零请求；`--entries` 分页与游标卡住；`--steer` 映射；其余命令（thread list / archive / wait / rpc / abort / fork、project ls、stats、clone、git-identity get、git-credential get、provider ls）退出码 2 且零请求；本地命令放行；`accessTokenMode` 的凭据来源与 orb 内判定；`ORYN_ORB=1` 加访问令牌时 new / show / send 走 REST、假 orbd 收到 0 个请求；设备令牌回归（`thread show` 读 `/api/v1/threads/{id}`、`thread new --project` 仍先调 `/api/v1/projects`）。
 - 验收：`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go vet ./cmd/oryn/` 通过。对外四个接口在 S5 落地前于 main 上回 501，CLI 按 openapi 契约编写。
+
+### S9 文档
+
+以 S1–S8 的实施记录与 main（dd790db2）上的代码、`schema/openapi.yaml` 为准，计划原文与实现不符处一律按实现写。
+
+- `docs/protocol.md`：
+  - 通用约定的鉴权补 `Bearer oat_…`（`accessTokenBearer`，其余接口 403 `token_forbidden`）。
+  - M4 portal：数据面第 4 步与握手 E 补 `Bearer oat_…` → 403 `token_not_allowed`、不透传给应用；握手 B 补「访问令牌主体 → 403」。
+  - M24 `/git/` 鉴权补 `oat_` → 403（正文 `oryn: 访问令牌不能访问托管仓库`，LFS 为 JSON 错误体，不带 `WWW-Authenticate` / `LFS-Authenticate`）。代码在这里没有错误码，`token_not_allowed` 只用于 portal，文档照此区分。
+  - M31 Webhook 的「线程」一条去掉过时的「项目级密钥照常注入」，改为指向凭据边界。
+  - 新增「M38：访问令牌与对外线程 API」一节：令牌与主体、令牌闸门（含 WebSocket、`/git/`、portal、App 会话）、四个对外接口（请求校验、归属、建线程步骤、`status` 推导表与 10 秒转录追赶、游标与 `cursor_invalid`、追加消息、不可信包裹原文）、管理接口（`requireTokenAdmin`、reauth、D4、助手策略）、审计（动作、`detail` 只有长度与 sha256 前 12 位、`denied` 节流、90 天保留）、不可信线程与不可信 orb 的凭据边界（`restrictUntrusted`、子线程继承、`orbs.untrusted` 经快照派生沿用到 fork copy / M37 热换 / M39 恢复、不认领预热池与项目快照、`untrustedCredentials` 六种 kind、setup 过滤与 `NoEnvFallback`、`mcp.json` 过滤、egress 403 `untrusted_credential_denied`、行为变化）、`access_tokens` 配置、CLI、错误码表、存储（`0094_access_tokens.sql`、`0095_untrusted_credentials.sql`）。
+- `docs/features.md`：「定时任务」之后新增「访问令牌与对外线程 API」（设置页用法、谁能管、能做什么、令牌线程的限制与 Agent 账号前提、状态、限流、审计、命令行）；「公开的自动化入口」加入访问令牌，并补一段令牌泄露时的影响面。
+- `docs/deploy.md`：第 2 节补 `access_tokens` 段与 Agent 账号前提（S1 记录里留下未改）；「托管仓库入口 `/git/`」补 `oat_` → 403。
+- `README.md`：「全局助手与 Space」列表加「对外线程 API」，Webhook 一句补「环境默认拿不到你的密钥」。
+- `internal/coord/userdocs/`：
+  - `reference/api-guide.md`：分区表加对外线程 API；鉴权一节加访问令牌（与 `token_required` 的反向关系）；WebSocket 步骤注明令牌换不到票据；新增「对外线程 API」一节（四个接口、建线程字段、`ExternalThread` 字段与 `status` 表、读消息与游标、追加、归属与限流），含 curl 完整示例：建线程 → 轮询到 `settled` → 逐页读消息 → 追加 → 再等 → 从游标读新消息。
+  - `security/tokens-trust.md`：凭据表加 `oat_…`；新增「访问令牌能做什么、不能做什么」。
+  - `reference/glossary.md`：中文术语加「不可信线程」「访问令牌」；前缀表加 `oat_` 与 `tok_`。
+  - `security/sandbox-untrusted.md`、`guide/automation/webhooks.md`：「项目级密钥照常注入」的警告已过时（S3a 之后不再如此），改写为不可信线程的凭据表与白名单用法，并加入访问令牌入口与升级说明。
+  - `reference/ui/settings.md`：设置分区加「访问令牌」，顺带补上缺失的「隐私与数据」，分区数改为 23（与 `registry.ts` 一致）；项目设置「环境」补「外部触发线程可用的凭据」。
+  - `reference/cli/thread.md`、`reference/cli/index.md`、`reference/env-vars.md`：访问令牌模式（只放行 `thread new / show / send` 与各自的参数子集，其余命令与 `git-credential` 退出码 2）。
+  - `reference/config/orynd-yaml.md` 的 `access_tokens` 段已由 S1 写好，`guide/projects/secrets.md` 已由 S3a 写好，本步未改。
+- 没有新增文档页（目录与 `TestDocsSkillFiles` 不变），`internal/coord/skilldocs/` 无需改动（计划没有要求，操作文档由 `apiPolicy` 生成）。
+- 与计划验收的出入：计划要求「文中示例的 curl 在本地 `orynd` 上实际跑通一次」。令牌建线程要求 GitHub 集成的 Agent 账号已连接（否则 409 `github_agent_required`），本地 orynd 没有可用的 OAuth 连接，所以没有对真实 orynd 跑。改为两项核对：示例脚本对一个按 `schema/openapi.yaml` 的形状返回数据、并强制每页一条的模拟服务端完整跑通（建线程、轮询、分页读消息、追加、续读新消息，`set -euo pipefail` 下退出码 0）；同一流程由 S5 的端到端测试 `go test ./internal/api/ -run External` 覆盖。
+- 验收：`go test ./internal/coord/ -count=1`（含 `TestDocsSkillFiles` 的目录与 `skill://` 引用检查）通过；`make check-gen` 干净；`go test ./internal/api/ -run External -count=1` 通过。
