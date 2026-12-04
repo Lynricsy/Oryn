@@ -1544,6 +1544,7 @@
 		"agent-subagents": "Subagents",
 		"agent-instructions": "Skills & instructions",
 		"agent-extensions": "Extensions & tools",
+		"mcp": "MCP authorization",
 		"agent-memory": "Memory",
 		"agent-config": "Config files",
 		"automations": "Automations",
@@ -1573,6 +1574,7 @@
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
 			"agent-extensions": "extensions tools hooks plugins 扩展",
+			"mcp": "MCP OAuth authorize authorization token client Client ID Client Secret mcp.json 授权",
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
 			"automations": "schedules cron timers automation 定时",
@@ -6084,7 +6086,8 @@
 			"delete_schedule": "Delete schedule “{{targetLabel}}”?",
 			"api_call": "Allow the assistant to run “{{targetLabel}}”?",
 			"update_profile": "Let the assistant change its identity ({{targetLabel}})?",
-			"write_skill": "Let the assistant change its skill “{{targetLabel}}”?"
+			"write_skill": "Let the assistant change its skill “{{targetLabel}}”?",
+			"request_mcp_authorization": "Authorize MCP server “{{targetLabel}}”"
 		}
 	},
 	"library": {
@@ -7509,7 +7512,7 @@
 		"webAccess": "Let the assistant use the web",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). Oryn injects the auth headers; they never enter the assistant's sandbox. Only HTTP and SSE servers are supported.",
+		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Authorize OAuth servers in Settings › MCP authorization. Only HTTP and SSE servers are supported.",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
 		"mcpToggle": "Assistant uses {{name}}",
 		"unusable": "Unavailable",
@@ -7520,7 +7523,6 @@
 		},
 		"reason": {
 			"stdio": "Local process server; it cannot run in the assistant's sandbox",
-			"oauth": "Needs OAuth sign-in, not supported yet",
 			"command_header": "Headers come from a command, not supported yet",
 			"unresolved_env": "A header uses an environment variable that does not exist",
 			"invalid_url": "Invalid URL"
@@ -7530,6 +7532,70 @@
 		"computerProvider": "Provider",
 		"computerOrbType": "Type",
 		"computerDefault": "Default"
+	},
+	"mcpOAuth": {
+		"title": "OAuth servers",
+		"hint": "HTTP / SSE servers marked as OAuth in the global or project mcp.json are authorized once by the Oryn control plane, and the global assistant and every thread can use them. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
+		"empty": "No server in the global or project mcp.json is marked as OAuth yet.",
+		"emptyHint": "Add \"oauth\": {} to an HTTP / SSE server entry to mark it (clientId and scope are optional); it shows up here once saved:",
+		"status": {
+			"unauthorized": "Not authorized",
+			"ok": "Authorized",
+			"reauth": "Needs re-authorization"
+		},
+		"authorize": "Authorize",
+		"reauthorize": "Re-authorize",
+		"openAgain": "Didn't open? Open the authorization page",
+		"more": "More actions for {{url}}",
+		"registerClient": "Register client",
+		"disconnect": "Disconnect",
+		"disconnectConfirm": "Disconnect {{url}}?",
+		"disconnectBody": "Deletes the tokens Oryn holds. Threads and the global assistant that use this server can't call it until it is authorized again.",
+		"ref": {
+			"global": "Global · {{name}}",
+			"project": "{{project}} · {{name}}"
+		},
+		"scope": "Scope",
+		"expires": "Token expires",
+		"client": "Client",
+		"clientSource": {
+			"owner": "Registered by you",
+			"config": "mcp.json",
+			"dcr": "Dynamic registration"
+		},
+		"lastError": "Last error",
+		"secretIgnored": "The clientSecret in mcp.json has no effect; register it here instead",
+		"dialog": {
+			"title": "Register client",
+			"intro": "Register an OAuth client here when the authorization server doesn't support dynamic registration, or to use a client of your own. The client secret stays in the control plane; it never enters the secret store or environment variables. Server:",
+			"clientId": "Client ID",
+			"clientSecret": "Client Secret",
+			"optional": "Optional",
+			"secretSet": "Set",
+			"secretKeep": "Leave empty to keep it",
+			"clearHint": "Clear the Client ID and save to remove the registration and fall back to the mcp.json clientId or dynamic registration.",
+			"fallbackHint": "Without a registration, the mcp.json clientId or dynamic registration is used.",
+			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again."
+		},
+		"notice": {
+			"authorized": "Authorized {{url}}",
+			"authorizedAny": "Authorization complete"
+		},
+		"error": {
+			"state_invalid": "The authorization request expired or was already used. Authorize again.",
+			"token_exchange_failed": "Couldn't exchange the code for tokens with the authorization server. Try again.",
+			"access_denied": "The authorization server denied the request.",
+			"discovery_failed": "Couldn't find the authorization server for this server (discovery failed).",
+			"public_url_required": "Set public_url on the control plane first: the authorization callback needs it.",
+			"oauth_client_required": "The authorization server doesn't support dynamic registration. Register a client first.",
+			"not_found": "This server is no longer in any mcp.json.",
+			"unknown": "Authorization failed ({{code}})."
+		},
+		"card": {
+			"hint": "This card closes on its own once you approve on the authorization server.",
+			"go": "Authorize",
+			"done": "I'm done"
+		}
 	},
 	"assistantComputer": {
 		"title": "Assistant's computer",

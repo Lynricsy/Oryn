@@ -2,10 +2,16 @@
  * 停靠在输入坞托盘里的 extension UI 对话框（select / confirm / input / editor / ask / askDialog / form）。
  * 多端镜像：每个订阅者都显示同一请求；任一端作答后控制面广播 `ui.resolved`，其余端自动关闭（先答者生效）。
  * `ask` 超时：回 `{cancelled, timedOut}`，由 omp 取 recommended。
+ * 全局助手的 MCP 授权卡（M42，`oryn.action === "request_mcp_authorization"`）：「去授权」在本端开始授权并打开地址（不作答），
+ * 「我已完成」作答 true、「取消」作答 false；控制面在授权完成后自行收起卡片。
  */
 import type { ParseKeys } from "i18next";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	openAuthorizeUrl,
+	useAuthorizeMcpOAuthServer,
+} from "../../api/mcp-oauth-queries";
 import i18n from "../../i18n";
 import { coreLabelKey, OMFG_SAVE_TITLE } from "../../lib/core-labels";
 import {
@@ -20,6 +26,7 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
+import { McpAuthorizeError } from "../../pages/settings/McpOAuthSettings";
 import { answerUi } from "../../state/actions";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
@@ -184,6 +191,69 @@ function ConfirmBody({
 					}
 				>
 					{t("common.yes")}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+/** 确认卡帧 `oryn` 里 MCP 授权卡的字段；不是授权卡（或字段不全）时为 null。 */
+function mcpAuthorizationOf(
+	req: ExtensionUiRequest,
+): { mcpKey: string; serverUrl: string } | null {
+	if (req.method !== "confirm" || !("oryn" in req)) return null;
+	const oryn = req.oryn;
+	if (typeof oryn !== "object" || oryn === null) return null;
+	if (!("action" in oryn) || oryn.action !== "request_mcp_authorization")
+		return null;
+	const mcpKey = "mcpKey" in oryn ? oryn.mcpKey : undefined;
+	const serverUrl = "serverUrl" in oryn ? oryn.serverUrl : undefined;
+	if (typeof mcpKey !== "string" || !mcpKey) return null;
+	return { mcpKey, serverUrl: typeof serverUrl === "string" ? serverUrl : "" };
+}
+
+/** 全局助手的 MCP 授权卡（M42）：服务器地址与「去授权 / 我已完成 / 取消」。 */
+function McpAuthorizationBody({
+	req,
+	mcpKey,
+	serverUrl,
+	answer,
+}: {
+	req: ExtensionUiRequestOf<"confirm">;
+	mcpKey: string;
+	serverUrl: string;
+	answer: Answer;
+}) {
+	const { t } = useTranslation();
+	const authorize = useAuthorizeMcpOAuthServer();
+	const reply = (confirmed: boolean) =>
+		answer({ type: "extension_ui_response", id: req.id, confirmed });
+	return (
+		<div data-testid="mcp-auth-card" className="flex flex-col gap-2">
+			{serverUrl && (
+				<p className="break-all font-mono text-fg text-xs">{serverUrl}</p>
+			)}
+			<p className="text-muted text-xs">{t("mcpOAuth.card.hint")}</p>
+			<McpAuthorizeError error={authorize.error} />
+			<div className="flex flex-wrap gap-1.5">
+				<Button
+					size="sm"
+					variant="primary"
+					icon="external"
+					disabled={authorize.isPending}
+					onClick={() =>
+						authorize.mutate(mcpKey, {
+							onSuccess: (res) => openAuthorizeUrl(res.authorizeUrl),
+						})
+					}
+				>
+					{t("mcpOAuth.card.go")}
+				</Button>
+				<Button size="sm" icon="check" onClick={() => reply(true)}>
+					{t("mcpOAuth.card.done")}
+				</Button>
+				<Button size="sm" variant="ghost" onClick={() => reply(false)}>
+					{t("common.cancel")}
 				</Button>
 			</div>
 		</div>
@@ -532,9 +602,20 @@ export function UiRequestCard({
 				<SelectBody req={req} answer={answer} />
 			);
 			break;
-		case "confirm":
-			body = <ConfirmBody req={req} answer={answer} />;
+		case "confirm": {
+			const mcp = mcpAuthorizationOf(req);
+			body = mcp ? (
+				<McpAuthorizationBody
+					req={req}
+					mcpKey={mcp.mcpKey}
+					serverUrl={mcp.serverUrl}
+					answer={answer}
+				/>
+			) : (
+				<ConfirmBody req={req} answer={answer} />
+			);
 			break;
+		}
 		case "input":
 			body = <InputBody req={req} answer={answer} />;
 			break;

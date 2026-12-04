@@ -120,14 +120,20 @@ describe("设置 → 全局助手", () => {
 		expect(row("filesystem")).toHaveTextContent(
 			"本地进程型服务器，助手的沙箱里无法运行",
 		);
-		expect(row("notion")).toHaveTextContent("需要 OAuth 登录，暂不支持");
-		expect(row("notion")).toHaveTextContent("不可用");
-		expect(
-			screen.queryByRole("switch", { name: "助手使用 notion" }),
-		).toBeNull();
+		expect(row("filesystem")).toHaveTextContent("不可用");
 		expect(
 			screen.queryByRole("switch", { name: "助手使用 filesystem" }),
 		).toBeNull();
+	});
+
+	it("OAuth 服务器（M42）可用，显示授权状态并链到「设置 → MCP 授权」", async () => {
+		mount();
+		await screen.findByRole("switch", { name: "助手使用 notion" });
+		expect(row("notion")).not.toHaveTextContent("不可用");
+		const link = within(row("notion")).getByRole("link", { name: "未授权" });
+		expect(link).toHaveAttribute("href", "/settings/mcp");
+		expect(link).toHaveAttribute("data-mcp-auth-status", "unauthorized");
+		expect(within(row("github")).queryByRole("link")).toBeNull();
 	});
 
 	it("助手的电脑：provider 与类型进设置，换 provider 时类型回到默认", async () => {

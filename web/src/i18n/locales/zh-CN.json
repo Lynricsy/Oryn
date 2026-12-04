@@ -1544,6 +1544,7 @@
 		"agent-subagents": "子 agent",
 		"agent-instructions": "技能与指令",
 		"agent-extensions": "扩展与工具",
+		"mcp": "MCP 授权",
 		"agent-memory": "记忆",
 		"agent-config": "配置文件",
 		"automations": "自动化",
@@ -1573,6 +1574,7 @@
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
 			"agent-extensions": "扩展 工具 hook 插件 extension tool",
+			"mcp": "MCP OAuth 授权 令牌 客户端 Client ID Client Secret mcp.json token authorize",
 			"agent-memory": "记忆 Hindsight 嵌入 重排 导出 memory",
 			"agent-config": "配置文件 config.yml models.yml mcp.json 高级 advanced",
 			"automations": "定时 计划 schedule cron 自动化",
@@ -6084,7 +6086,8 @@
 			"delete_schedule": "删除定时「{{targetLabel}}」？",
 			"api_call": "允许助手执行「{{targetLabel}}」？",
 			"update_profile": "允许助手修改自己的身份（{{targetLabel}}）？",
-			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？"
+			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？",
+			"request_mcp_authorization": "授权 MCP 服务器「{{targetLabel}}」"
 		}
 	},
 	"library": {
@@ -7509,7 +7512,7 @@
 		"webAccess": "允许助手联网",
 		"webHint": "助手经 Oryn 的代理访问公网，用于 web_search 与读网页；内网地址默认拒绝。关闭后这两项会失败。改动在助手对话空闲后生效。",
 		"mcpTitle": "MCP 服务器",
-		"mcpHint": "来自全局 mcp.json（Agent › 扩展与工具）。鉴权头由 Oryn 注入，不进助手的沙箱；只支持 HTTP 与 SSE 服务器。",
+		"mcpHint": "来自全局 mcp.json（Agent › 扩展与工具）。鉴权头与 OAuth 令牌由 Oryn 注入，不进助手的沙箱；OAuth 服务器在「设置 › MCP 授权」里授权。只支持 HTTP 与 SSE 服务器。",
 		"mcpEmpty": "全局 mcp.json 里没有 MCP 服务器。",
 		"mcpToggle": "助手使用 {{name}}",
 		"unusable": "不可用",
@@ -7520,7 +7523,6 @@
 		},
 		"reason": {
 			"stdio": "本地进程型服务器，助手的沙箱里无法运行",
-			"oauth": "需要 OAuth 登录，暂不支持",
 			"command_header": "请求头由命令生成，暂不支持",
 			"unresolved_env": "请求头引用了不存在的环境变量",
 			"invalid_url": "地址无效"
@@ -7530,6 +7532,70 @@
 		"computerProvider": "Provider",
 		"computerOrbType": "类型",
 		"computerDefault": "默认"
+	},
+	"mcpOAuth": {
+		"title": "OAuth 服务器",
+		"hint": "全局与各项目 mcp.json 里标了 OAuth 的 HTTP / SSE 服务器由 Oryn 控制面统一授权：在这里授权一次，全局助手和所有线程都能用。令牌只存在控制面，经出站代理注入，不进任何 orb。",
+		"empty": "全局与项目的 mcp.json 里还没有标记为 OAuth 的服务器。",
+		"emptyHint": "在 HTTP / SSE 服务器条目里加上 \"oauth\": {} 即可标记（可选写 clientId 与 scope），保存后会出现在这里：",
+		"status": {
+			"unauthorized": "未授权",
+			"ok": "已授权",
+			"reauth": "需要重新授权"
+		},
+		"authorize": "授权",
+		"reauthorize": "重新授权",
+		"openAgain": "没有自动打开？点这里打开授权页",
+		"more": "{{url}} 的更多操作",
+		"registerClient": "登记客户端",
+		"disconnect": "断开",
+		"disconnectConfirm": "断开 {{url}}？",
+		"disconnectBody": "删除 Oryn 保存的令牌。引用它的线程和全局助手将无法调用这个服务器，直到重新授权。",
+		"ref": {
+			"global": "全局 · {{name}}",
+			"project": "{{project}} · {{name}}"
+		},
+		"scope": "Scope",
+		"expires": "令牌到期",
+		"client": "客户端",
+		"clientSource": {
+			"owner": "主人登记",
+			"config": "mcp.json",
+			"dcr": "动态注册"
+		},
+		"lastError": "最近错误",
+		"secretIgnored": "mcp.json 里的 clientSecret 不会生效，请在这里登记",
+		"dialog": {
+			"title": "登记客户端",
+			"intro": "授权服务器不支持动态注册，或要用自己申请的 OAuth 客户端时，在这里登记。Client Secret 只存在控制面，不进密钥库与环境变量。服务器：",
+			"clientId": "Client ID",
+			"clientSecret": "Client Secret",
+			"optional": "可选",
+			"secretSet": "已设置",
+			"secretKeep": "留空保留原值",
+			"clearHint": "清空 Client ID 并保存即清除登记，改用 mcp.json 的 clientId 或动态注册。",
+			"fallbackHint": "不登记时使用 mcp.json 的 clientId，或向授权服务器动态注册。",
+			"changeHint": "修改 Client ID 会清空已有令牌，需要重新授权。"
+		},
+		"notice": {
+			"authorized": "已授权 {{url}}",
+			"authorizedAny": "授权完成"
+		},
+		"error": {
+			"state_invalid": "授权请求已过期或已经用过，请重新授权。",
+			"token_exchange_failed": "向授权服务器换取令牌失败，请重试。",
+			"access_denied": "授权服务器拒绝了这次授权。",
+			"discovery_failed": "找不到这个服务器的授权服务器（发现失败）。",
+			"public_url_required": "需要先在控制面配置 public_url：授权回调要用它。",
+			"oauth_client_required": "授权服务器不支持动态注册，请先「登记客户端」。",
+			"not_found": "这个服务器已不在任何 mcp.json 里。",
+			"unknown": "授权失败（{{code}}）。"
+		},
+		"card": {
+			"hint": "在授权服务器上同意后，这张卡片会自动收起。",
+			"go": "去授权",
+			"done": "我已完成"
+		}
 	},
 	"assistantComputer": {
 		"title": "助手的电脑",

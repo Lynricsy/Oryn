@@ -83,6 +83,7 @@ import {
 } from "./fixtures";
 import { MockGitHub } from "./github";
 import { MockLibrary } from "./library";
+import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { handleNotifyFetch } from "./notify";
 import { handleOrbFetch } from "./orbfs";
@@ -665,6 +666,11 @@ export class MockServer {
 		orbs: this.orbs,
 		setOrb: (orb) => this.setOrb(orb),
 		desktop: () => this.desktop.computerDesktop(),
+		mcpOAuthStatus: (key) => this.mcpOAuth.status(key),
+	});
+	/** MCP 授权（M42）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
+	readonly mcpOAuth = new MockMcpOAuth({
+		projectExists: (id) => this.projects.some((x) => x.id === id),
 	});
 	/** Space、助手对话、定时、操作记录与协调宿主状态（M9）。 */
 	readonly automation = new MockAutomation({
@@ -1684,6 +1690,8 @@ export class MockServer {
 		if (searchRes) return searchRes;
 		const asstRes = await this.assistant.handle(req, p, m);
 		if (asstRes) return asstRes;
+		const mcpRes = await this.mcpOAuth.handle(req, p, m);
+		if (mcpRes) return mcpRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",

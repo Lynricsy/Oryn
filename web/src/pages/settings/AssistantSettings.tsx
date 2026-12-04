@@ -5,8 +5,8 @@
  * 3. 模型与思考档位：全局助手默认使用的模型与思考档位（留空跟随系统默认）；改动同时切换主线，已有其他对话不变。
  * 4. 自定义提示词：附加到全局助手系统提示词中的指令（最多 8000 字，不影响内置工具与安全规则）；改动后未归档助手对话在空闲后自动应用。
  * 5. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；全局 `mcp.json` 里的服务器——
- *    名字、主机、传输方式、不可用的原因，可用的逐个开关；可用且开着的行尾有「研究可用工具（N）」，打开
- *    `McpResearchToolsDialog` 勾选后台研究可调用的工具（M26）。
+ *    名字、主机、传输方式、不可用的原因，可用的逐个开关；OAuth 服务器（M42）另有授权状态，链到「设置 → MCP 授权」；
+ *    可用且开着的行尾有「研究可用工具（N）」，打开 `McpResearchToolsDialog` 勾选后台研究可调用的工具（M26）。
  * 6. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，整体 PUT 研究设置。
  * 7. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
  * 8. 助手记忆（M17，`OwnerMemorySection`）。
@@ -15,6 +15,7 @@
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import {
 	type AssistantMcpServer,
 	type AssistantSettings as Settings,
@@ -58,6 +59,7 @@ import { useModelCaps } from "../../state/model-caps";
 import { OwnerMemorySection } from "./agent/memory/OwnerMemorySection";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { AssistantIdentityCard } from "./IdentitySettings";
+import { STATUS_TONE } from "./McpOAuthSettings";
 import { ResearchCard } from "./ResearchCard";
 
 /** 自定义附加系统提示词的字数上限（同服务端）。 */
@@ -112,6 +114,22 @@ function ServerRow({
 						<>
 							{SEP}
 							<span>{t(`assistantSettings.reason.${server.reason}`)}</span>
+						</>
+					)}
+					{server.auth === "oauth" && (
+						<>
+							{SEP}
+							<Link
+								to="/settings/mcp"
+								data-mcp-auth-status={server.authStatus ?? "unauthorized"}
+								className="inline-flex min-w-0 underline-offset-2 hover:underline"
+							>
+								<StatusText
+									tone={STATUS_TONE[server.authStatus ?? "unauthorized"]}
+								>
+									{t(`mcpOAuth.status.${server.authStatus ?? "unauthorized"}`)}
+								</StatusText>
+							</Link>
 						</>
 					)}
 				</>

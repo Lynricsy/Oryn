@@ -34,6 +34,7 @@ import ComputeSettings from "./settings/ComputeSettings";
 import DesktopSettings from "./settings/DesktopSettings";
 import GitSettings from "./settings/GitSettings";
 import InputSettings from "./settings/InputSettings";
+import McpOAuthSettings from "./settings/McpOAuthSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
 import PrivacySettings from "./settings/PrivacySettings";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/registry";
@@ -54,6 +55,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	"agent-subagents": () => <SubagentsPage />,
 	"agent-instructions": () => <InstructionsPage />,
 	"agent-extensions": () => <ExtensionsPage />,
+	mcp: () => <McpOAuthSettings />,
 	"agent-memory": () => <MemoryPage />,
 	"agent-config": () => <AgentConfigSettings />,
 	automations: () => <AutomationsSettings />,
