@@ -52,7 +52,10 @@ func (a orbsAdapter) HandleStream(t string, fn func(context.Context, string, lin
 }
 
 func (a orbsAdapter) Subscribe(fn func(threads.OrbEvent)) {
-	a.Service.Subscribe(func(e orbs.Event) { fn(threads.OrbEvent(e)) })
+	// orbs.Event 另有 Screen（M45 EventDesktop 的屏）；线程服务只需推送整台 orb，不关心是哪块屏
+	a.Service.Subscribe(func(e orbs.Event) {
+		fn(threads.OrbEvent{OrbID: e.OrbID, Kind: e.Kind, From: e.From, To: e.To, Orb: e.Orb, Seq: e.Seq})
+	})
 }
 
 // revocations 把 auth.Service 的吊销订阅适配为 realtime.Revocations。

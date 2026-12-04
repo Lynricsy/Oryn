@@ -229,17 +229,17 @@ func TestComputerLeaseHeldWhileCalling(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	book.now = func() time.Time { return now }
 	book.wait = 100 * time.Millisecond
-	release, err := book.acquire(context.Background(), compShared, "bot_a", "A", "T-a")
+	release, err := book.acquire(context.Background(), compShared, "bot_a", "A", "T-a", computerBusy)
 	require.NoError(t, err)
 	now = now.Add(10 * time.Minute)
-	_, err = book.acquire(context.Background(), compShared, "bot_b", "B", "T-b")
+	_, err = book.acquire(context.Background(), compShared, "bot_b", "B", "T-b", computerBusy)
 	assert.Equal(t, CodeComputerBusy, errCode(err))
 	release()
 	release() // 重复放回无害
-	_, err = book.acquire(context.Background(), compShared, "bot_b", "B", "T-b")
+	_, err = book.acquire(context.Background(), compShared, "bot_b", "B", "T-b", computerBusy)
 	assert.Equal(t, CodeComputerBusy, errCode(err), "放回即续期")
 	now = now.Add(computerLeaseIdle)
-	rb, err := book.acquire(context.Background(), compShared, "bot_b", "B", "T-b")
+	rb, err := book.acquire(context.Background(), compShared, "bot_b", "B", "T-b", computerBusy)
 	require.NoError(t, err)
 	rb()
 	assert.Equal(t, "bot_b", book.holder(compShared))

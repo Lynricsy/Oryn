@@ -50,6 +50,8 @@ type StreamHeader struct {
 	Port int `json:"port,omitempty"`
 	// Target：browser_proxy 流要连接的目标 host:port（M36）。
 	Target string `json:"target,omitempty"`
+	// Screen：desk 流要对接的屏幕 id（M45）；空 = main。
+	Screen string `json:"screen,omitempty"`
 	// Raw 是解码时读到的完整流头 JSON（编码时若非空则原样发送，忽略上面的字段）。
 	Raw json.RawMessage `json:"-"`
 }

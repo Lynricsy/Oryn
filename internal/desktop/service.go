@@ -43,7 +43,7 @@ var (
 	wakeWait = 25 * time.Second
 	// browserTimeout 是浏览器启停请求的上限。
 	browserTimeout = 45 * time.Second
-	// maxViewers 是每台 orb 的桌面观看者上限。
+	// maxViewers 是每块屏的桌面观看者上限（M45 起按屏计；线程 orb 只有 main，等同每台 orb）。
 	maxViewers = 8
 	// wsWriteTimeout 是桌面 WS 每次写的截止时间。
 	wsWriteTimeout = 30 * time.Second
@@ -59,10 +59,15 @@ type Orbs interface {
 	Get(ctx context.Context, orbID string) (db.Orb, error)
 	EnsureUsable(ctx context.Context, orbID, feature string, wake bool, wait time.Duration) error
 	Do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error)
-	DialDesk(ctx context.Context, orbID string) (net.Conn, error)
+	// DialDesk 打开对接 screen 这块屏（空 = main）的 desk 流（M45）。
+	DialDesk(ctx context.Context, orbID, screen string) (net.Conn, error)
 	TouchUserCoalesced(ctx context.Context, orbID string)
-	ApplyDesktopReply(ctx context.Context, orbID string, st apigen.LinkCtlDesktopStateParams)
-	RefreshDesktop(ctx context.Context, orbID string)
+	// ApplyDesktopReply 把 orbd 本机 API 回包（顶层字段即 screen 这块屏）写进镜像。
+	ApplyDesktopReply(ctx context.Context, orbID, screen string, st apigen.LinkCtlDesktopStateParams)
+	// RefreshDesktopScreen 推送 orb 更新（EventDesktop 带屏；空 = 不限于一块屏）。
+	RefreshDesktopScreen(ctx context.Context, orbID, screen string)
+	// HasFeature 报告 orb 当前已 hello 的 link 是否声明了 feature（非 main 屏的请求只发给声明了 desktop-screens 的 orbd）。
+	HasFeature(orbID, feature string) bool
 	SendProfileMode(ctx context.Context, orbID string, p apigen.LinkCtlProfileModeParams) error
 	Subscribe(fn func(orbs.Event))
 	SetDesktopHooks(h orbs.DesktopHooks)
@@ -91,6 +96,10 @@ type Config struct {
 	BindingChanged func(ctx context.Context, orbID string)
 	// ProfileProxyChanged 在 Profile 绑定的出口代理变了之后调用，由 server 接到 browserproxy.ApplyProfile（M36）。nil = 不通知。
 	ProfileProxyChanged func(ctx context.Context, profileID string)
+	// ParkIdle 是非 main 屏空闲多久后被 park（M45 D1；默认 15 分钟）。
+	ParkIdle time.Duration
+	// ParkInterval 是 park 循环的周期（默认 1 分钟）；负值 = 不跑循环（测试直接调用 parkIdle）。
+	ParkInterval time.Duration
 }
 
 // bindingChanged 通知 orb 的 Profile 绑定变了（Config.BindingChanged）。
@@ -143,24 +152,28 @@ type Service struct {
 
 	orbLocks  keyLocks
 	profLocks keyLocks
-	releases  queue
-	// modeFixes 是待纠正 Profile 使用方式的 orb（DesktopReported 排入）；fixes 存每台 orb 最新的报告。
-	modeFixes queue
+	releases  queue[string]
+	// modeFixes 是待纠正 Profile 使用方式的屏（DesktopReported 排入）；fixes 存每块屏最新上报的标记。
+	modeFixes queue[deskKey]
 	fixMu     sync.Mutex
-	fixes     map[string]apigen.LinkCtlDesktopStateParams
+	fixes     map[deskKey]reportedMode
+
+	// activity 是 desktop.state 的 screens[] 里每块屏最近一次上报（park 判定的第一道筛选，见 screens.go）。
+	actMu    sync.Mutex
+	activity map[deskKey]apigen.LinkDesktopScreen
 
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
 	wmu     sync.Mutex
-	viewers map[string]int
+	viewers map[deskKey]int
 	conns   map[*deskConn]struct{}
 
 	// 测试钩子（生产为 nil）：onReleased 在释放队列处理完一个 orb 之后调用；beforeSave 在导出体写完、
 	// 提交新修订之前调用；onWSDone 在一个桌面 WS 处理器完全退出（观看者名额已回收）后调用；
 	// beforeLease 在保存读完绑定、复核租约之前调用；beforeSteal 在接管的每次 CAS 之前调用；
-	// onModeFixed 在纠正队列处理完一个 orb 之后调用。
+	// onModeFixed 在纠正队列处理完一块屏之后调用（参数为 deskKey.String()，main 屏即 orb id）。
 	onReleased  func(orbID string)
 	beforeSave  func(orbID string)
 	onWSDone    func(orbID string)
@@ -183,6 +196,12 @@ func newService(cfg Config, st *store.Store, o Orbs, tickets TicketRedeemer, ini
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.ParkIdle <= 0 {
+		cfg.ParkIdle = defaultParkIdle
+	}
+	if cfg.ParkInterval == 0 {
+		cfg.ParkInterval = defaultParkInterval
+	}
 	dir := filepath.Join(cfg.DataDir, "browser-profiles")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("desktop: 创建 %s: %w", dir, err)
@@ -199,7 +218,8 @@ func newService(cfg Config, st *store.Store, o Orbs, tickets TicketRedeemer, ini
 	s := &Service{
 		cfg: cfg, st: st, o: o, tickets: tickets, dir: dir, ctx: ctx, cancel: cancel,
 		orbLocks: keyLocks{m: map[string]*keyLock{}}, profLocks: keyLocks{m: map[string]*keyLock{}},
-		viewers: map[string]int{}, conns: map[*deskConn]struct{}{}, fixes: map[string]apigen.LinkCtlDesktopStateParams{},
+		viewers: map[deskKey]int{}, conns: map[*deskConn]struct{}{}, fixes: map[deskKey]reportedMode{},
+		activity: map[deskKey]apigen.LinkDesktopScreen{},
 	}
 	s.releases.init()
 	s.modeFixes.init()
@@ -215,6 +235,13 @@ func newService(cfg Config, st *store.Store, o Orbs, tickets TicketRedeemer, ini
 		defer s.wg.Done()
 		s.modeFixLoop()
 	}()
+	if cfg.ParkInterval > 0 {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.parkLoop()
+		}()
+	}
 	o.SetDesktopHooks(s)
 	o.Subscribe(s.onOrbEvent)
 	s.recoverReleases(ctx)
@@ -316,22 +343,22 @@ func (s *Service) releaseIfDown(ctx context.Context, orbID string) {
 	}
 	if n > 0 {
 		slog.Info("orb 离开运行态，释放浏览器 Profile 租约", "orb", orbID)
-		s.o.RefreshDesktop(ctx, orbID)
+		s.o.RefreshDesktopScreen(ctx, orbID, "")
 	}
 }
 
 // ---- 小工具 ----
 
 // queue 是无界 FIFO（推入不阻塞），由单个消费者取出。
-type queue struct {
+type queue[T any] struct {
 	mu   sync.Mutex
-	q    []string
+	q    []T
 	wake chan struct{}
 }
 
-func (q *queue) init() { q.wake = make(chan struct{}, 1) }
+func (q *queue[T]) init() { q.wake = make(chan struct{}, 1) }
 
-func (q *queue) push(v string) {
+func (q *queue[T]) push(v T) {
 	q.mu.Lock()
 	q.q = append(q.q, v)
 	q.mu.Unlock()
@@ -341,7 +368,7 @@ func (q *queue) push(v string) {
 	}
 }
 
-func (q *queue) pop(ctx context.Context) (string, bool) {
+func (q *queue[T]) pop(ctx context.Context) (T, bool) {
 	for {
 		q.mu.Lock()
 		if len(q.q) > 0 {
@@ -353,7 +380,8 @@ func (q *queue) pop(ctx context.Context) (string, bool) {
 		q.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return "", false
+			var zero T
+			return zero, false
 		case <-q.wake:
 		}
 	}

@@ -260,7 +260,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	slog.Info("浏览器 Profile 已删除", "profile", id)
 	for _, r := range readers {
-		s.o.RefreshDesktop(ctx, r.OrbID)
+		s.o.RefreshDesktopScreen(ctx, r.OrbID, r.Screen)
 	}
 	for _, orbID := range bound {
 		s.bindingChanged(ctx, orbID)

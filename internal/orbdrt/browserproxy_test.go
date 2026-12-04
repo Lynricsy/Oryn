@@ -323,7 +323,7 @@ func TestBrowserProxyLastErr(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	n := 0
-	p := newBrowserProxy(ln, t.TempDir(), func() (int, bool) { return 0, false }, slog.Default(), func() { n++ })
+	p := newBrowserProxy(ln, t.TempDir(), func() ([]int, bool) { return nil, false }, slog.Default(), func() { n++ })
 	p.apply(apigen.OrbDesktopProxyModeDirect, "", apigen.OrbDesktopProxySourceDefault)
 	require.Equal(t, 1, n)
 	gen := p.gen
@@ -410,7 +410,7 @@ func TestBrowserProxyAttribution(t *testing.T) {
 		pgid      int
 		unsettled bool
 	}{pgid: pgid}
-	a := newConnAttributor(f.root, net.IPv4(127, 0, 0, 1), proxyPort, func() (int, bool) { return browser.pgid, browser.unsettled })
+	a := newConnAttributor(f.root, net.IPv4(127, 0, 0, 1), proxyPort, func() ([]int, bool) { return groupsOf(browser.pgid), browser.unsettled })
 	at := func(port int) connOrigin {
 		return a.attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	}
@@ -443,14 +443,29 @@ func TestBrowserProxyAttribution(t *testing.T) {
 	assert.Equal(t, originDesktop, at(40002))
 	assert.Equal(t, originOther, at(40001))
 
+	// M45：多块屏的浏览器同时在运行，任一进程组持有都算桌面。
+	multi := newConnAttributor(f.root, net.IPv4(127, 0, 0, 1), proxyPort, func() ([]int, bool) { return []int{pgid, 200}, false })
+	for _, port := range []int{40001, 40002, 40004} {
+		assert.Equal(t, originDesktop, multi.attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}), "port %d", port)
+	}
+	assert.Equal(t, originUnknown, multi.attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40003}))
+
 	// /proc 读失败。
 	assert.Equal(t, originUnknown, newConnAttributor(filepath.Join(t.TempDir(), "missing"), net.IPv4(127, 0, 0, 1), proxyPort,
-		func() (int, bool) { return pgid, false }).attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40001}))
+		func() ([]int, bool) { return []int{pgid}, false }).attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40001}))
 	// net/tcp 里有这条连接，但没有任何进程目录（持有者已退出或 fd 读不到）→ 持有者缺失。
 	g := newFakeProc(t)
 	g.conn(40001, proxyPort, "1001")
 	assert.Equal(t, originUnknown, newConnAttributor(g.root, net.IPv4(127, 0, 0, 1), proxyPort,
-		func() (int, bool) { return pgid, false }).attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40001}))
+		func() ([]int, bool) { return []int{pgid}, false }).attributeConn(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40001}))
+}
+
+// groupsOf 把单个进程组号转成 browser 回调的形状（0 = 没有浏览器在运行）。
+func groupsOf(pgid int) []int {
+	if pgid == 0 {
+		return nil
+	}
+	return []int{pgid}
 }
 
 // 真实 /proc（sock_diag 精确查询）：测试进程自己发起的连接，桌面进程组是自己的进程组时 → desktop，否则 → other。
@@ -492,7 +507,7 @@ func TestBrowserProxyAttributionRealProc(t *testing.T) {
 		unsettled bool
 		want      connOrigin
 	}{{self, false, originDesktop}, {0, false, originOther}, {self + 1_000_000, false, originOther}, {0, true, originUnknown}} {
-		a := newConnAttributor(defaultProcRoot, net.IPv4(127, 0, 0, 1), port, func() (int, bool) { return tc.pgid, tc.unsettled })
+		a := newConnAttributor(defaultProcRoot, net.IPv4(127, 0, 0, 1), port, func() ([]int, bool) { return groupsOf(tc.pgid), tc.unsettled })
 		t.Cleanup(a.close)
 		assert.Equal(t, tc.want, a.attributeConn(remote), "pgid=%d unsettled=%v", tc.pgid, tc.unsettled)
 	}

@@ -38,7 +38,7 @@ type fakeHooks struct {
 	reported []string
 }
 
-func (f *fakeHooks) DesktopReported(orbID string, st apigen.LinkCtlDesktopStateParams) {
+func (f *fakeHooks) DesktopReported(orbID, _ string, st apigen.LinkCtlDesktopStateParams) {
 	mode := ""
 	if st.ProfileMode != nil {
 		mode = string(*st.ProfileMode)
@@ -382,7 +382,7 @@ func TestDialDesk(t *testing.T) {
 	ctx := context.Background()
 	orb, _ := h.readyOrb(drv, "")
 
-	conn, err := h.svc.DialDesk(ctx, orb.ID)
+	conn, err := h.svc.DialDesk(ctx, orb.ID, "")
 	require.NoError(t, err)
 	banner := make([]byte, 12)
 	_, err = io.ReadFull(conn, banner)
@@ -398,19 +398,19 @@ func TestDialDesk(t *testing.T) {
 
 	for m, code := range map[string]string{"unavailable": "display_unavailable", "bare": "failed", "silent": "timeout"} {
 		mode.Store(m)
-		_, err := h.svc.DialDesk(ctx, orb.ID)
+		_, err := h.svc.DialDesk(ctx, orb.ID, "")
 		var de *DeskDialError
 		require.ErrorAs(t, err, &de, m)
 		assert.Equal(t, code, de.Code, m)
 	}
-	_, err = h.svc.DialDesk(ctx, "orb-missing")
+	_, err = h.svc.DialDesk(ctx, "orb-missing", "")
 	assert.ErrorIs(t, err, ErrOrbNotReady)
 
 	drv.mu.Lock()
 	drv.features = []string{FeatureFS}
 	drv.mu.Unlock()
 	oldOrb, _ := h.readyOrb(drv, "")
-	_, err = h.svc.DialDesk(ctx, oldOrb.ID)
+	_, err = h.svc.DialDesk(ctx, oldOrb.ID, "")
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
 	assert.ErrorIs(t, h.svc.SendProfileMode(ctx, oldOrb.ID, apigen.LinkCtlProfileModeParams{}), ErrOrbdOutdated)
 
@@ -529,7 +529,7 @@ func TestDesktopReplyKeepsWindows(t *testing.T) {
 	fresh := []apigen.OrbDesktopWindow{{ID: "4194307", AppID: &app, Title: "main.go", Active: true}}
 	apps := []apigen.OrbDesktopApp{{ID: app, Name: "VS Code", Running: true}}
 	h.svc.ApplyDesktopState(ctx, orb.ID, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusStopped, Apps: apps, Windows: fresh})
-	h.svc.ApplyDesktopReply(ctx, orb.ID, apigen.LinkCtlDesktopStateParams{
+	h.svc.ApplyDesktopReply(ctx, orb.ID, "", apigen.LinkCtlDesktopStateParams{
 		DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning,
 		Apps: []apigen.OrbDesktopApp{{ID: app, Name: "VS Code", Launching: true}}, Windows: []apigen.OrbDesktopWindow{},
 	})
@@ -544,7 +544,7 @@ func TestDesktopReplyKeepsWindows(t *testing.T) {
 
 	// 镜像还没有行时，回包照样建行（apps / windows 为 NULL）
 	other, _ := h.readyOrb(drv, "")
-	h.svc.ApplyDesktopReply(ctx, other.ID, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, Windows: fresh})
+	h.svc.ApplyDesktopReply(ctx, other.ID, "", apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, Windows: fresh})
 	row, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: other.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, row.Reported)

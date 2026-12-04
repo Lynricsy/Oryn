@@ -594,7 +594,9 @@ func New(cfg Config) (_ *Runtime, err error) {
 		}
 		if err := r.writeAgentAssets(); err != nil {
 			if r.desk != nil {
-				_ = r.desk.cdpLn.Close()
+				for _, d := range r.desk.set.all() {
+					_ = d.cdpLn.Close()
+				}
 			}
 			return nil, fmt.Errorf("orbdrt: %w", err)
 		}
@@ -691,6 +693,12 @@ func (r *Runtime) Run(ctx context.Context) error {
 		wg.Go(func() { d.run(ctx) })
 		wg.Go(func() { d.serveCDP(ctx) })
 		wg.Go(func() { d.reportLoop(ctx) })
+		// M45：非 main 屏的 CDP 前门与显示栈；ctx 结束后等它们退出。
+		d.set.start(ctx)
+		wg.Go(func() {
+			<-ctx.Done()
+			d.set.wait()
+		})
 	}
 	if dk := r.dockerd; dk != nil {
 		wg.Go(func() { dk.run(ctx) })
@@ -729,7 +737,7 @@ func (r *Runtime) Shutdown(grace time.Duration) {
 		}
 	})
 	if d := r.desk; d != nil {
-		wg.Go(func() { d.stopBrowser(min(grace, browserStopGrace)) })
+		wg.Go(func() { d.set.stopBrowsers(min(grace, browserStopGrace)) })
 	}
 	if c := r.comp; c != nil {
 		wg.Go(func() { c.stop(min(grace, computerStopGrace)) })
@@ -1002,6 +1010,8 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	}
 	if r.desk != nil {
 		features = append(features, "desktop", "desktop-apps") // M25：/desktop/apps、/desktop/windows，快照带 apps / windows
+		// M45：每 Bot 一块屏（desk 流头、computer.call / cancel、profile.mode 与本机 API 认识 screen，desktop.state 带 screens[]）
+		features = append(features, "desktop-screens")
 	}
 	if bp := r.browserProxy; bp != nil && browserPolicyOK(r.cfg.BrowserPolicyPath, bp.port()) {
 		features = append(features, "browser-proxy") // M36：桌面 Chromium 的出口转发器与 desktop.proxy；镜像策略须指向它
@@ -1178,7 +1188,11 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 		if err != nil {
 			return nil, err
 		}
-		return r.desk.setProfileMode(p)
+		d := r.desk.set.get(screenArg(p.Screen))
+		if d == nil {
+			return nil, ctlErr("profile_mismatch", "no screen %q on this orb", screenArg(p.Screen))
+		}
+		return d.setProfileMode(p)
 	case string(apigen.MethodDesktopProxy):
 		// 不要求桌面：转发器不依赖桌面，归属规则对所有非桌面来源都是直连。
 		if r.browserProxy == nil {
@@ -1418,7 +1432,7 @@ func (r *Runtime) reservedPort(port int) bool {
 	if tcp, ok := r.egressLn.Addr().(*net.TCPAddr); ok && port == tcp.Port {
 		return true
 	}
-	if d := r.desk; d != nil && (port == d.cdpPort() || port == d.devtoolsPort()) {
+	if d := r.desk; d != nil && d.set.reservedPort(port) {
 		return true
 	}
 	if r.browserRelay != nil && r.browserRelay.reservedPort(port) {

@@ -107,9 +107,25 @@ func (s *Server) DeleteBrowserProfile(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// deskScreen 读可选的 `screen` 查询参数（M45；缺省 main）：格式不对写出 400 invalid_request 并返回 false。
+func deskScreen(w http.ResponseWriter, p *apigen.OrbScreenQuery) (string, bool) {
+	if p == nil || *p == "" {
+		return orbs.MainScreen, true
+	}
+	if !orbs.ValidScreenID(*p) {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "screen must match ^[a-z0-9]{1,16}$")
+		return "", false
+	}
+	return *p, true
+}
+
 // SetOrbDesktopProfile 实现 PUT /api/v1/orbs/{id}/desktop/profile。
-func (s *Server) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
+func (s *Server) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.SetOrbDesktopProfileParams) {
 	svc, ok := s.desktopSvc(w)
+	if !ok {
+		return
+	}
+	screen, ok := deskScreen(w, params.Screen)
 	if !ok {
 		return
 	}
@@ -121,7 +137,7 @@ func (s *Server) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id
 	if req.ProfileMode != nil {
 		mode = *req.ProfileMode
 	}
-	if err := svc.SetOrbProfile(r.Context(), id, req.ProfileID, mode); err != nil {
+	if err := svc.SetOrbProfile(r.Context(), id, screen, req.ProfileID, mode); err != nil {
 		writeDesktopErr(w, r, err)
 		return
 	}
@@ -129,8 +145,12 @@ func (s *Server) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id
 }
 
 // SetOrbDesktopControl 实现 POST /api/v1/orbs/{id}/desktop/control。
-func (s *Server) SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
+func (s *Server) SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.SetOrbDesktopControlParams) {
 	svc, ok := s.desktopSvc(w)
+	if !ok {
+		return
+	}
+	screen, ok := deskScreen(w, params.Screen)
 	if !ok {
 		return
 	}
@@ -142,7 +162,7 @@ func (s *Server) SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id
 		WriteError(w, http.StatusBadRequest, "invalid_request", "action must be take or release")
 		return
 	}
-	if err := svc.SetControl(r.Context(), id, req.Action == apigen.OrbDesktopControlActionTake); err != nil {
+	if err := svc.SetControl(r.Context(), id, screen, req.Action == apigen.OrbDesktopControlActionTake); err != nil {
 		writeDesktopErr(w, r, err)
 		return
 	}
@@ -150,12 +170,16 @@ func (s *Server) SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id
 }
 
 // SaveOrbDesktopProfile 实现 POST /api/v1/orbs/{id}/desktop/profile/save。
-func (s *Server) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
+func (s *Server) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.SaveOrbDesktopProfileParams) {
 	svc, ok := s.desktopSvc(w)
 	if !ok {
 		return
 	}
-	p, err := svc.Save(r.Context(), id)
+	screen, ok := deskScreen(w, params.Screen)
+	if !ok {
+		return
+	}
+	p, err := svc.Save(r.Context(), id, screen)
 	if err != nil {
 		writeDesktopErr(w, r, err)
 		return
@@ -164,22 +188,26 @@ func (s *Server) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, i
 }
 
 // StartOrbBrowser 实现 POST /api/v1/orbs/{id}/desktop/browser/start。
-func (s *Server) StartOrbBrowser(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
-	s.setOrbBrowser(w, r, id, true)
+func (s *Server) StartOrbBrowser(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.StartOrbBrowserParams) {
+	s.setOrbBrowser(w, r, id, params.Screen, true)
 }
 
 // StopOrbBrowser 实现 POST /api/v1/orbs/{id}/desktop/browser/stop。
-func (s *Server) StopOrbBrowser(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
-	s.setOrbBrowser(w, r, id, false)
+func (s *Server) StopOrbBrowser(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.StopOrbBrowserParams) {
+	s.setOrbBrowser(w, r, id, params.Screen, false)
 }
 
 // LaunchOrbDesktopApp 实现 POST /api/v1/orbs/{id}/desktop/apps/{app}/launch（M25）。
-func (s *Server) LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, app apigen.OrbDesktopAppIDPath) {
+func (s *Server) LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, app apigen.OrbDesktopAppIDPath, params apigen.LaunchOrbDesktopAppParams) {
 	svc, ok := s.desktopSvc(w)
 	if !ok {
 		return
 	}
-	if err := svc.LaunchApp(r.Context(), id, app); err != nil {
+	screen, ok := deskScreen(w, params.Screen)
+	if !ok {
+		return
+	}
+	if err := svc.LaunchApp(r.Context(), id, screen, app); err != nil {
 		writeDesktopErr(w, r, err)
 		return
 	}
@@ -187,12 +215,16 @@ func (s *Server) LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id 
 }
 
 // GetOrbDesktopAppIcon 实现 GET /api/v1/orbs/{id}/desktop/apps/{app}/icon（M25）。不唤醒 orb。
-func (s *Server) GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, app apigen.OrbDesktopAppIDPath) {
+func (s *Server) GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, app apigen.OrbDesktopAppIDPath, params apigen.GetOrbDesktopAppIconParams) {
 	svc, ok := s.desktopSvc(w)
 	if !ok {
 		return
 	}
-	ct, body, err := svc.AppIcon(r.Context(), id, app)
+	screen, ok := deskScreen(w, params.Screen)
+	if !ok {
+		return
+	}
+	ct, body, err := svc.AppIcon(r.Context(), id, screen, app)
 	if err != nil {
 		writeDesktopErr(w, r, err)
 		return
@@ -209,24 +241,32 @@ func (s *Server) GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id
 }
 
 // OperateOrbDesktopWindow 实现 POST /api/v1/orbs/{id}/desktop/windows/{window}/{action}（M25）。
-func (s *Server) OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, window apigen.OrbDesktopWindowIDPath, action apigen.OrbDesktopWindowActionPath) {
+func (s *Server) OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, window apigen.OrbDesktopWindowIDPath, action apigen.OrbDesktopWindowActionPath, params apigen.OperateOrbDesktopWindowParams) {
 	svc, ok := s.desktopSvc(w)
 	if !ok {
 		return
 	}
-	if err := svc.WindowAction(r.Context(), id, window, string(action)); err != nil {
+	screen, ok := deskScreen(w, params.Screen)
+	if !ok {
+		return
+	}
+	if err := svc.WindowAction(r.Context(), id, screen, window, string(action)); err != nil {
 		writeDesktopErr(w, r, err)
 		return
 	}
 	s.writeOrb(w, r, id, http.StatusOK)
 }
 
-func (s *Server) setOrbBrowser(w http.ResponseWriter, r *http.Request, id string, run bool) {
+func (s *Server) setOrbBrowser(w http.ResponseWriter, r *http.Request, id string, screenParam *apigen.OrbScreenQuery, run bool) {
 	svc, ok := s.desktopSvc(w)
 	if !ok {
 		return
 	}
-	if err := svc.SetBrowser(r.Context(), id, run); err != nil {
+	screen, ok := deskScreen(w, screenParam)
+	if !ok {
+		return
+	}
+	if err := svc.SetBrowser(r.Context(), id, screen, run); err != nil {
 		writeDesktopErr(w, r, err)
 		return
 	}

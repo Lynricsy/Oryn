@@ -232,6 +232,13 @@ func (d *desktop) launchApp(ctx context.Context, id string) error {
 	a, ok := d.app(id)
 	agent, ready, wsDir := d.agentControlsLocked(), d.displayReady, d.wsDir
 	d.mu.Unlock()
+	if d.id != mainScreen {
+		// 工作区就绪只记在 main 上（各屏共用同一个工作区）。
+		m := d.set.main
+		m.mu.Lock()
+		wsDir = m.wsDir
+		m.mu.Unlock()
+	}
 	switch {
 	case agent:
 		return errControlAgent
@@ -266,7 +273,7 @@ func (d *desktop) launchApp(ctx context.Context, id string) error {
 	if id == vscodeApp && !d.sandbox {
 		args = append(args, "--no-sandbox")
 	}
-	if _, _, err := d.spawnIn(dir, "app-"+id, a.Exec[0], args, d.r.baseEnv()); err != nil {
+	if _, _, err := d.spawnIn(dir, "app-"+id, a.Exec[0], args, d.env()); err != nil {
 		cancel()
 		return errf(http.StatusInternalServerError, "failed", "start %s: %v", id, err)
 	}

@@ -48,6 +48,9 @@ var coordErrStatus = map[string]int{
 	// M44：Bot 不用电脑或绑定的独立电脑不可用；共享电脑正被别的 Bot 使用
 	coord.CodeComputerUnavailable: http.StatusConflict,
 	coord.CodeComputerBusy:        http.StatusConflict,
+	// M45：这块屏正被同一 Bot 的另一个对话使用；orbd 拉起 Bot 的屏失败
+	coord.CodeScreenBusy:        http.StatusConflict,
+	coord.CodeScreenUnavailable: http.StatusServiceUnavailable,
 	// M26：列出 MCP 服务器的工具：SSE 服务器不支持；连接上游失败
 	coord.CodeUnsupportedTransport: http.StatusBadRequest,
 	coord.CodeUpstreamFailed:       http.StatusBadGateway,

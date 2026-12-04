@@ -36,10 +36,23 @@ type compMachines struct {
 	version string
 	calls   []computerCallParams
 	cancels []string
+	// cancelScreens 是每次 computer.cancel 的 screen（省略记为空串，M45）。
+	cancelScreens []string
+	// multi 为真时电脑的 hello 含 desktop-screens（M45 的新 orbd）。
+	multi bool
 	// callFn 决定 computer.call 的结果；nil = 回显参数。
 	callFn  func(ctx context.Context, p computerCallParams) (json.RawMessage, error)
 	update  func(orbID, callID string, partial json.RawMessage)
 	touches int
+}
+
+// ready 返回一台就绪的电脑（multi 时带 desktop-screens）；调用方持 cmu。
+func (m *compMachines) ready(id string) *apigen.Orb {
+	o := readyOrb(id, m.version)
+	if m.multi {
+		o.Features = append(o.Features, orbs.FeatureDesktopScreens)
+	}
+	return o
 }
 
 func newCompMachines() *compMachines {
@@ -68,12 +81,12 @@ func (m *compMachines) CreateComputer(_ context.Context, botID, provider, orbTyp
 		if m.own == nil {
 			m.own = map[string]*apigen.Orb{}
 		}
-		o := readyOrb(ownOrbID(len(m.creates)), m.version)
+		o := m.ready(ownOrbID(len(m.creates)))
 		m.own[botID] = o
 		return *o, nil
 	}
 	m.creates = append(m.creates, provider+"/"+orbType)
-	m.orb = readyOrb("orb_comp", m.version)
+	m.orb = m.ready("orb_comp")
 	return *m.orb, nil
 }
 
@@ -121,7 +134,7 @@ func (m *compMachines) Wake(_ context.Context, orbID string) error {
 	defer m.cmu.Unlock()
 	m.events = append(m.events, "wake")
 	if m.wakeReady {
-		m.put(orbID, readyOrb(orbID, m.version))
+		m.put(orbID, m.ready(orbID))
 	}
 	return nil
 }
@@ -169,6 +182,7 @@ func (m *compMachines) ComputerCall(ctx context.Context, orbID, method string, p
 		_ = json.Unmarshal(raw, &p)
 		m.cmu.Lock()
 		m.cancels = append(m.cancels, p.CallID)
+		m.cancelScreens = append(m.cancelScreens, deref(p.Screen))
 		m.cmu.Unlock()
 		out = map[string]any{"ok": true}
 	case apigen.MethodComputerCall:

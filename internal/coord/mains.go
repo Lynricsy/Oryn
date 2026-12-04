@@ -154,7 +154,8 @@ func (s *Service) knownBots() []string {
 }
 
 // OnBotArchived 接 bots.Config.OnArchived（M44）。归档：把这个 Bot 在途的确认卡与守门人卡（含排队的）按过期处理，归档
-// 它的主线，暂停它的定时与主线上的提醒。取消归档反过来：先恢复主线，再恢复因归档暂停的定时。它的手动对话不动。
+// 它的主线，暂停它的定时与主线上的提醒，并 park 它在共享电脑上的屏（M45）。取消归档反过来：先恢复主线，再恢复因归档
+// 暂停的定时（屏按需再起）。它的手动对话不动。
 func (s *Service) OnBotArchived(ctx context.Context, botID string, archived bool) {
 	mainID := ""
 	switch row, err := s.st.Q.GetMainThreadByBot(ctx, botID); {
@@ -175,6 +176,7 @@ func (s *Service) OnBotArchived(ctx context.Context, botID string, archived bool
 				slog.Warn("coord: 暂停 Bot 的定时失败", "bot", botID, "err", err)
 			}
 		}
+		s.parkBotScreen(ctx, botID)
 		return
 	}
 	if mainID != "" {

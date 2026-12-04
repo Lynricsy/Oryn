@@ -19,6 +19,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
+	"github.com/Lynricsy/Oryn/internal/desktop"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -33,6 +35,8 @@ type computerMachines struct {
 	ownCreates int
 	// stuck 为真时创建出来的电脑一直停在 provisioning。
 	stuck bool
+	// multi 为真时电脑的 hello 含 desktop-screens（M45）。
+	multi bool
 }
 
 func (m *computerMachines) ListRunners(context.Context) ([]apigen.Runner, error) { return nil, nil }
@@ -64,6 +68,8 @@ func (m *computerMachines) CreateComputer(_ context.Context, botID, provider, or
 		Features: []string{"fs", "computer"}, AgentVersion: new("v1")}
 	if m.stuck {
 		o.State, o.Features = apigen.OrbStateSpawning, nil
+	} else if m.multi {
+		o.Features = append(o.Features, orbs.FeatureDesktopScreens)
 	}
 	if botID != "" {
 		// M44：Bot 的独立电脑（id 满足绑定的格式）
@@ -239,4 +245,74 @@ func TestAssistantComputerREST(t *testing.T) {
 	defer cancel()
 	_, err := c.WakeComputer(ctx2, bots.PrimaryID)
 	assert.Error(t, err, "迟迟不就绪时不返回成功")
+}
+
+// screensStub 是 coord.ComputerScreens：记下借用 / 归还（"<orb>/<screen>/<profile>/<mode>"），可注入错误。
+type screensStub struct {
+	sets []string
+	err  error
+}
+
+func (s *screensStub) ParkScreen(context.Context, string, string) error { return nil }
+func (s *screensStub) SetOrbProfile(_ context.Context, orbID, screen, profileID string, mode apigen.BrowserProfileMode) error {
+	s.sets = append(s.sets, orbID+"/"+screen+"/"+profileID+"/"+string(mode))
+	return s.err
+}
+
+// M45：`PUT|DELETE bots/{id}/computer/profile`。共享电脑作用于 Bot 的屏（新 orbd 上专职 Bot 是它的 short_id），独立电脑
+// 作用于 main，不用电脑 → 400；桌面服务的错误（profile_in_use）按其状态与码写出。
+func TestBotComputerProfileREST(t *testing.T) {
+	e, c, m := newComputerREST(t)
+	m.multi = true
+	sc := &screensStub{}
+	c.SetScreens(sc)
+	ctx := context.Background()
+	b, err := bots.New(bots.Config{}, e.st).Create(ctx, bots.CreateParams{Name: new("Scout"), CreatedBy: bots.CreatedByOwner})
+	require.NoError(t, err)
+	short := *b.Bot.ShortID
+	base := "/api/v1/bots/" + b.Bot.ID + "/computer/profile"
+	const pid = "bpf_01HZZZZZZZZZZZZZZZZZZZZZZZ"
+
+	// 共享电脑：Bot 的屏
+	code, out, body := computerCall(e, "PUT", base, map[string]string{"profileId": pid, "mode": "readonly"})
+	require.Equal(t, 200, code, string(body))
+	assert.Equal(t, short, deref(out.Screen))
+	assert.Equal(t, new(true), out.Shared)
+	code, _, body = computerCall(e, "DELETE", base, nil)
+	require.Equal(t, 200, code, string(body))
+	code, _, body = computerCall(e, "PUT", base, map[string]string{"profileId": pid, "mode": "takeover"})
+	assert.Equal(t, 400, code, string(body))
+	code, _, body = computerCall(e, "PUT", base, map[string]string{"mode": "exclusive"})
+	assert.Equal(t, 400, code, string(body))
+
+	// 独立电脑：main
+	code, out, body = computerCall(e, "PUT", "/api/v1/bots/"+b.Bot.ID+"/computer/binding", map[string]string{"binding": "own"})
+	require.Equal(t, 200, code, string(body))
+	own := deref(out.OrbID)
+	code, out, body = computerCall(e, "PUT", base, map[string]string{"profileId": pid, "mode": "exclusive"})
+	require.Equal(t, 200, code, string(body))
+	assert.Equal(t, "main", deref(out.Screen))
+	assert.Equal(t, new(false), out.Shared)
+	assert.Equal(t, []string{
+		"orb_comp/" + short + "/" + pid + "/readonly",
+		"orb_comp/" + short + "//exclusive",
+		own + "/main/" + pid + "/exclusive",
+	}, sc.sets)
+
+	sc.err = &desktop.Error{Code: "profile_in_use", Status: http.StatusConflict, Message: "in use"}
+	code, _, body = computerCall(e, "PUT", base, map[string]string{"profileId": pid, "mode": "exclusive"})
+	assert.Equal(t, 409, code, string(body))
+	assert.Equal(t, "profile_in_use", errCode(body))
+	sc.err = nil
+
+	// 不用电脑：400
+	code, _, body = computerCall(e, "PUT", "/api/v1/bots/"+b.Bot.ID+"/computer/binding", map[string]string{"binding": "none"})
+	require.Equal(t, 200, code, string(body))
+	code, _, body = computerCall(e, "PUT", base, map[string]string{"profileId": pid, "mode": "exclusive"})
+	assert.Equal(t, 400, code, string(body))
+	code, _, body = computerCall(e, "DELETE", base, nil)
+	assert.Equal(t, 400, code, string(body))
+	code, _, body = computerCall(e, "DELETE", "/api/v1/bots/bot_nope/computer/profile", nil)
+	assert.Equal(t, 404, code, string(body))
+	assert.Len(t, sc.sets, 4)
 }

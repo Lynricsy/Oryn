@@ -97,7 +97,7 @@ func TestHandOver(t *testing.T) {
 		require.NotNil(t, e.get(p).HolderOrbID)
 		assert.Equal(t, from, *e.get(p).HolderOrbID, "租约仍在旧 orb")
 		assert.Equal(t, p, *e.desk(from).ProfileID, "旧绑定不变")
-		_, ok, err := e.svc.getDesktop(e.ctx, to)
+		_, ok, err := e.svc.getDesktop(e.ctx, mainKey(to))
 		require.NoError(t, err)
 		assert.False(t, ok, "新 orb 没有任何桌面状态")
 		lastReq := last(e.fo.orbd(from).requests())
@@ -109,7 +109,7 @@ func TestHandOver(t *testing.T) {
 		ran := false
 		require.NoError(t, e.svc.HandOver(e.ctx, from, to, func(*db.Queries) error { ran = true; return nil }))
 		assert.True(t, ran)
-		_, ok, err := e.svc.getDesktop(e.ctx, to)
+		_, ok, err := e.svc.getDesktop(e.ctx, mainKey(to))
 		require.NoError(t, err)
 		assert.False(t, ok)
 		assert.Empty(t, e.fo.orbd(to).requests())
@@ -126,7 +126,7 @@ func TestHandOverSetOrbProfileBlockedWhileSwapping(t *testing.T) {
 	snap := ids.Snapshot()
 	require.NoError(t, e.st.Q.CreateSwapOp(e.ctx, db.CreateSwapOpParams{ID: ids.New("swp"), Kind: "snapshot", Stage: "quiesce", FromOrbID: &a,
 		SnapshotID: &snap, TargetProvider: e.provID, TargetType: "large", RequestedBy: "owner", Now: 1}))
-	err := e.svc.SetOrbProfile(e.ctx, a, p2, "")
+	err := e.svc.SetOrbProfile(e.ctx, a, "", p2, "")
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "orb_swapping", de.Code)

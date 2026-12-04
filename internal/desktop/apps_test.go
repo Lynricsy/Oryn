@@ -42,22 +42,22 @@ func TestLaunchAppAndWindowAction(t *testing.T) {
 	od := e.fo.orbd(o)
 	appsOrbd(od, nil)
 
-	require.NoError(t, e.svc.LaunchApp(e.ctx, o, "vscode"))
+	require.NoError(t, e.svc.LaunchApp(e.ctx, o, "", "vscode"))
 	assert.Equal(t, "POST /desktop/apps/vscode/launch?", last(od.requests()))
 	assert.Equal(t, o+" desktop-apps true", e.fo.ensured[len(e.fo.ensured)-1])
 	require.Len(t, e.fo.applied[o].Apps, 1)
 	assert.True(t, e.fo.applied[o].Apps[0].Launching)
 
-	require.NoError(t, e.svc.WindowAction(e.ctx, o, "4194307", "minimize"))
+	require.NoError(t, e.svc.WindowAction(e.ctx, o, "", "4194307", "minimize"))
 	assert.Equal(t, "POST /desktop/windows/4194307/minimize?", last(od.requests()))
 	assert.Equal(t, o+" desktop-apps true", e.fo.ensured[len(e.fo.ensured)-1])
 
 	// 参数不合法：400，不发给 orbd
 	n := len(od.requests())
 	for _, err := range []error{
-		e.svc.LaunchApp(e.ctx, o, "../profile"),
-		e.svc.WindowAction(e.ctx, o, "abc", "close"),
-		e.svc.WindowAction(e.ctx, o, "1", "maximize"),
+		e.svc.LaunchApp(e.ctx, o, "", "../profile"),
+		e.svc.WindowAction(e.ctx, o, "", "abc", "close"),
+		e.svc.WindowAction(e.ctx, o, "", "1", "maximize"),
 	} {
 		var de *Error
 		require.ErrorAs(t, err, &de)
@@ -72,9 +72,9 @@ func TestDesktopAppsOutdated(t *testing.T) {
 	e := newEnv(t)
 	o := e.orb("")
 	e.fo.lacks = map[string]string{o: orbs.FeatureDesktopApps}
-	require.ErrorIs(t, e.svc.LaunchApp(e.ctx, o, "vscode"), orbs.ErrOrbdOutdated)
-	require.ErrorIs(t, e.svc.WindowAction(e.ctx, o, "1", "close"), orbs.ErrOrbdOutdated)
-	_, _, err := e.svc.AppIcon(e.ctx, o, "vscode")
+	require.ErrorIs(t, e.svc.LaunchApp(e.ctx, o, "", "vscode"), orbs.ErrOrbdOutdated)
+	require.ErrorIs(t, e.svc.WindowAction(e.ctx, o, "", "1", "close"), orbs.ErrOrbdOutdated)
+	_, _, err := e.svc.AppIcon(e.ctx, o, "", "vscode")
 	require.ErrorIs(t, err, orbs.ErrOrbdOutdated)
 	assert.Empty(t, e.fo.orbd(o).requests())
 }
@@ -97,7 +97,7 @@ func TestDesktopAppsErrorMapping(t *testing.T) {
 		{409, "not_ready", 503, "orb_unavailable"},
 	} {
 		appsOrbd(od, func(*http.Request) *http.Response { return errResp(c.status, c.code) })
-		for _, err := range []error{e.svc.LaunchApp(e.ctx, o, "vscode"), e.svc.WindowAction(e.ctx, o, "7", "activate")} {
+		for _, err := range []error{e.svc.LaunchApp(e.ctx, o, "", "vscode"), e.svc.WindowAction(e.ctx, o, "", "7", "activate")} {
 			var de *Error
 			require.ErrorAs(t, err, &de, c.code)
 			assert.Equal(t, c.want, de.Status, c.code)
@@ -105,13 +105,13 @@ func TestDesktopAppsErrorMapping(t *testing.T) {
 		}
 	}
 	appsOrbd(od, func(*http.Request) *http.Response { return errResp(500, "failed") })
-	err := e.svc.LaunchApp(e.ctx, o, "vscode")
+	err := e.svc.LaunchApp(e.ctx, o, "", "vscode")
 	var de *Error
 	assert.False(t, errors.As(err, &de), "orbd 的 failed 不映射成业务错误")
 	assert.Equal(t, "failed", orbdCode(err))
 	// orbd 没有这些路由（404 not_found）：视同旧 orbd
 	appsOrbd(od, func(*http.Request) *http.Response { return errResp(404, "not_found") })
-	require.ErrorIs(t, e.svc.LaunchApp(e.ctx, o, "vscode"), orbs.ErrOrbdOutdated)
+	require.ErrorIs(t, e.svc.LaunchApp(e.ctx, o, "", "vscode"), orbs.ErrOrbdOutdated)
 }
 
 // 图标：不唤醒；只转发 image/svg+xml 与 image/png（去掉参数），没声明长度或超过上限 → 502；orb 不可用 → 409 orb_unavailable。
@@ -130,7 +130,7 @@ func TestAppIcon(t *testing.T) {
 	}
 
 	next = iconResp("image/svg+xml; charset=utf-8", svg, int64(len(svg)))
-	ct, body, err := e.svc.AppIcon(e.ctx, o, "vscode")
+	ct, body, err := e.svc.AppIcon(e.ctx, o, "", "vscode")
 	require.NoError(t, err)
 	got, err := io.ReadAll(body)
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestAppIcon(t *testing.T) {
 	assert.Equal(t, o+" desktop-apps false", e.fo.ensured[len(e.fo.ensured)-1])
 
 	next = iconResp("image/png", png, int64(len(png)))
-	ct, body, err = e.svc.AppIcon(e.ctx, o, "vscode")
+	ct, body, err = e.svc.AppIcon(e.ctx, o, "", "vscode")
 	require.NoError(t, err)
 	got, _ = io.ReadAll(body)
 	require.NoError(t, body.Close())
@@ -158,20 +158,20 @@ func TestAppIcon(t *testing.T) {
 		"超过上限":      iconResp("image/png", png, int64(len(png))),
 	} {
 		next = r
-		_, _, err := e.svc.AppIcon(e.ctx, o, "vscode")
+		_, _, err := e.svc.AppIcon(e.ctx, o, "", "vscode")
 		var de *Error
 		require.ErrorAs(t, err, &de, name)
 		assert.Equal(t, http.StatusBadGateway, de.Status, name)
 		assert.Equal(t, "orbd_bad_response", de.Code, name)
 	}
 
-	_, _, err = e.svc.AppIcon(e.ctx, o, "nope")
+	_, _, err = e.svc.AppIcon(e.ctx, o, "", "nope")
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, http.StatusNotFound, de.Status)
 	assert.Equal(t, "app_not_found", de.Code)
 
-	_, _, err = e.svc.AppIcon(e.ctx, o, "Bad/..")
+	_, _, err = e.svc.AppIcon(e.ctx, o, "", "Bad/..")
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, http.StatusBadRequest, de.Status)
 
@@ -179,7 +179,7 @@ func TestAppIcon(t *testing.T) {
 	e.fo.usable[o] = orbs.ErrOrbNotReady
 	e.fo.mu.Unlock()
 	n := len(od.requests())
-	_, _, err = e.svc.AppIcon(e.ctx, o, "vscode")
+	_, _, err = e.svc.AppIcon(e.ctx, o, "", "vscode")
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, http.StatusConflict, de.Status)
 	assert.Equal(t, "orb_unavailable", de.Code)

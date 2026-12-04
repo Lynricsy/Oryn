@@ -33,7 +33,7 @@ func TestDesktopWSUpstreamEOFReleasesViewer(t *testing.T) {
 	assert.Equal(t, websocket.StatusCode(4502), closeCode(t, c))
 	require.Equal(t, o, <-done, "处理器退出")
 	w.svc.wmu.Lock()
-	assert.Zero(t, w.svc.viewers[o], "名额已回收")
+	assert.Zero(t, w.svc.viewers[mainKey(o)], "名额已回收")
 	assert.Empty(t, w.svc.conns)
 	w.svc.wmu.Unlock()
 

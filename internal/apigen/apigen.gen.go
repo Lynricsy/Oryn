@@ -2312,6 +2312,30 @@ func (e LinkCtlThreadListItemRelation) Valid() bool {
 	}
 }
 
+// Defines values for LinkDesktopScreenState.
+const (
+	LinkDesktopScreenStateFailed   LinkDesktopScreenState = "failed"
+	LinkDesktopScreenStateParked   LinkDesktopScreenState = "parked"
+	LinkDesktopScreenStateReady    LinkDesktopScreenState = "ready"
+	LinkDesktopScreenStateStarting LinkDesktopScreenState = "starting"
+)
+
+// Valid indicates whether the value is a known member of the LinkDesktopScreenState enum.
+func (e LinkDesktopScreenState) Valid() bool {
+	switch e {
+	case LinkDesktopScreenStateFailed:
+		return true
+	case LinkDesktopScreenStateParked:
+		return true
+	case LinkDesktopScreenStateReady:
+		return true
+	case LinkDesktopScreenStateStarting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LinkStreamAgentT.
 const (
 	LinkStreamAgentTAgent LinkStreamAgentT = "agent"
@@ -3224,6 +3248,30 @@ func (e OrbSandboxJobState) Valid() bool {
 	case OrbSandboxJobExited:
 		return true
 	case OrbSandboxJobRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbScreenState.
+const (
+	OrbScreenStateFailed   OrbScreenState = "failed"
+	OrbScreenStateParked   OrbScreenState = "parked"
+	OrbScreenStateReady    OrbScreenState = "ready"
+	OrbScreenStateStarting OrbScreenState = "starting"
+)
+
+// Valid indicates whether the value is a known member of the OrbScreenState enum.
+func (e OrbScreenState) Valid() bool {
+	switch e {
+	case OrbScreenStateFailed:
+		return true
+	case OrbScreenStateParked:
+		return true
+	case OrbScreenStateReady:
+		return true
+	case OrbScreenStateStarting:
 		return true
 	default:
 		return false
@@ -6978,8 +7026,21 @@ type AssistantComputer struct {
 	Note *string `json:"note,omitempty"`
 
 	// OrbID 还没有电脑、不用电脑，或绑定的独立电脑已不在时省略
-	OrbID        *OrbID  `json:"orbId,omitempty"`
-	ProviderName *string `json:"providerName,omitempty"`
+	OrbID *OrbID `json:"orbId,omitempty"`
+
+	// ProfileID M45：这块屏借用的浏览器 Profile；没有借用时省略
+	ProfileID *BrowserProfileID `json:"profileId,omitempty"`
+
+	// ProfileMode M45：这块屏使用借用的 Profile 的方式；没有借用时省略
+	ProfileMode  *BrowserProfileAccess `json:"profileMode,omitempty"`
+	ProviderName *string               `json:"providerName,omitempty"`
+
+	// Screen M45：这个 Bot 在电脑上的屏。共享电脑且 orbd 支持多屏（hello 含 `desktop-screens`）时主 Bot 为 `main`、专职 Bot 为它的
+	// `short_id`；独立电脑与旧 orbd 为 `main`。电脑离线时按库里上报过的屏推断。不用电脑或还没有电脑时省略
+	Screen *OrbScreenID `json:"screen,omitempty"`
+
+	// Shared M45：用的是共享电脑（`binding = shared`）；不用电脑时为 false
+	Shared *bool `json:"shared,omitempty"`
 
 	// State orb 状态机（计划 E 节）
 	State *OrbState `json:"state,omitempty"`
@@ -7621,6 +7682,15 @@ type BotComputerBindingInput struct {
 
 // BotComputerBindingInputBinding `shared` 共享电脑；`none` 不用电脑；`own` 给它一台自己的电脑（没有就建）
 type BotComputerBindingInputBinding string
+
+// BotComputerProfileInput 给 Bot 的屏借用浏览器 Profile（M45）
+type BotComputerProfileInput struct {
+	// Mode orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
+	Mode BrowserProfileAccess `json:"mode"`
+
+	// ProfileID `bpf_<ulid>`
+	ProfileID BrowserProfileID `json:"profileId"`
+}
 
 // BotCreate 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
 type BotCreate struct {
@@ -9647,9 +9717,14 @@ type LinkCtlComputerCallParams struct {
 	Args map[string]interface{} `json:"args"`
 
 	// CallID 调用 id（流式通知与取消按它配对）
-	CallID     string `json:"callId"`
-	TimeoutSec int    `json:"timeoutSec"`
-	Tool       string `json:"tool"`
+	CallID string `json:"callId"`
+
+	// Screen 在哪块屏的执行器里执行（M45；hello 含 `desktop-screens` 的 orbd）；省略 = `main`。非 `main` 屏不存在或已 park 时 orbd 先拉起它，
+	// 失败回错误 `screen_unavailable`；桌面未启用时非 `main` 回 `not_supported`。每块屏一个执行器进程，`DISPLAY`、session dbus 与
+	// `browser.cdpUrl`（这块屏的 CDP 前门）按屏设置
+	Screen     *LinkDesktopScreenID `json:"screen,omitempty"`
+	TimeoutSec int                  `json:"timeoutSec"`
+	Tool       string               `json:"tool"`
 }
 
 // LinkCtlComputerCallResult defines model for LinkCtlComputerCallResult.
@@ -9661,6 +9736,9 @@ type LinkCtlComputerCallResult struct {
 // LinkCtlComputerCancelParams defines model for LinkCtlComputerCancelParams.
 type LinkCtlComputerCancelParams struct {
 	CallID string `json:"callId"`
+
+	// Screen 调用所在的屏（M45）；省略 = `main`
+	Screen *LinkDesktopScreenID `json:"screen,omitempty"`
 }
 
 // LinkCtlComputerStartParams M19（orynd→orbd）：确保工具执行器在跑，返回所列工具的定义（取不到的名字跳过）
@@ -9735,6 +9813,11 @@ type LinkCtlDesktopStateParams struct {
 
 	// ReadonlyReason `profileMode=readonly` 时的原因
 	ReadonlyReason *BrowserProfileReadonlyReason `json:"readonlyReason,omitempty"`
+
+	// Screens M45：每块屏的状态（`main` 在前，其余按 id 排序）。只在这台 orb 上存在过非 `main` 屏时出现（含 orbd 启动时从磁盘认出的已 park 屏）；
+	// 线程 orb 与独立电脑永远只有 `main`，省略本字段，快照与旧版完全相同。顶层字段始终是 `main` 屏。
+	// `lastActiveAt`、`viewers`、`inflight`、`recording` 的变化也触发发送。
+	Screens []LinkDesktopScreen `json:"screens,omitempty"`
 
 	// Windows 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；旧 orbd 省略
 	Windows []OrbDesktopWindow `json:"windows,omitempty"`
@@ -10172,6 +10255,9 @@ type LinkCtlProfileModeParams struct {
 
 	// Reason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
 	Reason BrowserProfileReadonlyReason `json:"reason"`
+
+	// Screen 作用于哪块屏的标记（M45）；省略 = `main`；这块屏不存在 → `profile_mismatch`
+	Screen *LinkDesktopScreenID `json:"screen,omitempty"`
 }
 
 // LinkCtlProfileUseParams orbd→orynd（M36）：orb 内 agent 换用浏览器 Profile（`oryn profile use <名称> [--readonly]`；`name` 为空串 = `oryn profile none`），
@@ -10808,11 +10894,61 @@ type LinkCtlWorktreeRemoveResult struct {
 
 // LinkDeskReply orbd 对 `desk` 流的应答行
 type LinkDeskReply struct {
-	// Code `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）
+	// Code `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败）
 	Code    *string `json:"code,omitempty"`
 	Message *string `json:"message,omitempty"`
 	Ok      bool    `json:"ok"`
 }
+
+// LinkDesktopScreen 一块屏的状态（M45，`desktop.state` 的 `screens[]` 与本机 API `/desktop/screens*`）；字段含义同 `LinkCtlDesktopStateParams` 顶层同名字段
+type LinkDesktopScreen struct {
+	Apps []OrbDesktopApp `json:"apps,omitempty"`
+
+	// Browser orb 桌面上唯一那个 Chromium 的状态（由 orbd 启动；进程退出后不自动重启，也不做空闲回收）
+	Browser OrbBrowserStatus   `json:"browser"`
+	Control *OrbDesktopControl `json:"control,omitempty"`
+	Dirty   bool               `json:"dirty"`
+
+	// Display X 显示（`main` 恒为 `:1`，其余每次拉起时从 `:2` 起取第一个空闲号）；已 park 的屏为空串
+	Display      string `json:"display"`
+	DisplayReady bool   `json:"displayReady"`
+
+	// ID 屏幕 id（M45）：orbd 只认不透明 id，不知道 Bot；`main` 是原有的 `:1`
+	ID LinkDesktopScreenID `json:"id"`
+
+	// Inflight 这块屏的执行器上进行中的 `computer.start` / `computer.call` 数
+	Inflight int `json:"inflight"`
+
+	// LastActiveAt 最近一次活动（拉起、观看者进出、接管 / 交还、录制开始 / 结束、执行器调用开始 / 结束）；控制面据此判定空闲 park
+	LastActiveAt TimestampMs `json:"lastActiveAt"`
+
+	// ProfileID 这块屏本地标记里的 Profile；省略 = 没有
+	ProfileID *string `json:"profileId,omitempty"`
+
+	// ProfileMode orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
+	ProfileMode *BrowserProfileAccess `json:"profileMode,omitempty"`
+
+	// ReadonlyReason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
+	ReadonlyReason *BrowserProfileReadonlyReason `json:"readonlyReason,omitempty"`
+
+	// Recording 这块屏有录制在进行或正在开始
+	Recording bool `json:"recording"`
+
+	// State 屏幕的运行状态（M45）：`starting` 显示栈启动中；`ready` 显示就绪；`parked` 进程已停、目录保留（下次使用时重新拉起）；
+	// `failed` 显示栈刚失败、正按退避重启
+	State LinkDesktopScreenState `json:"state"`
+
+	// Viewers 当前对接这块屏的 desk 流数
+	Viewers int                `json:"viewers"`
+	Windows []OrbDesktopWindow `json:"windows,omitempty"`
+}
+
+// LinkDesktopScreenID 屏幕 id（M45）：orbd 只认不透明 id，不知道 Bot；`main` 是原有的 `:1`
+type LinkDesktopScreenID = string
+
+// LinkDesktopScreenState 屏幕的运行状态（M45）：`starting` 显示栈启动中；`ready` 显示就绪；`parked` 进程已停、目录保留（下次使用时重新拉起）；
+// `failed` 显示栈刚失败、正按退避重启
+type LinkDesktopScreenState string
 
 // LinkLibraryReply 协调宿主对同步用 `library` 流的应答行
 type LinkLibraryReply struct {
@@ -10899,8 +11035,12 @@ type LinkStreamCtlT string
 
 // LinkStreamDesk 由 orynd 打开（M8），每个桌面观看者一条。orbd 先回一行 `LinkDeskReply` + `\n`；`ok=true` 之后流上是与
 // Xvnc（unix socket `$HOME/.oryn/vnc.sock`）之间的原始 RFB 字节。只有 hello `features` 含 `desktop` 的 orbd 才接受。
+// M45：`screen` 选屏（缺省 `main`，只有 hello 含 `desktop-screens` 的 orbd 认识）；目标屏不存在或已 park 时 orbd 先拉起它再对接，
+// 拉起失败回 `screen_unavailable`，绝不退回别的屏。
 type LinkStreamDesk struct {
-	T LinkStreamDeskT `json:"t"`
+	// Screen 要对接的屏幕（M45）；省略 = `main`
+	Screen *LinkDesktopScreenID `json:"screen,omitempty"`
+	T      LinkStreamDeskT      `json:"t"`
 }
 
 // LinkStreamDeskT defines model for LinkStreamDesk.T.
@@ -11958,6 +12098,10 @@ type Orb struct {
 	// Sandbox M30：agent 沙箱（由创建它的线程管理）；为 false 时省略
 	Sandbox *bool `json:"sandbox,omitempty"`
 
+	// Screens M45：这台 orb 上的每块屏（`main` 在前，其余按 id）。只在 orbd 声明了 `desktop-screens`、且上报过非 `main` 屏时给出
+	// （共享的助手电脑）；线程 orb、独立电脑与旧 orbd 省略。`main` 一项的 `desktop` 与顶层 `desktop` 相同。
+	Screens []OrbScreen `json:"screens,omitempty"`
+
 	// Services orbd 上报的受管服务（控制面镜像，M4）；orb 已删除时省略
 	Services []OrbService `json:"services,omitempty"`
 
@@ -12494,6 +12638,29 @@ type OrbSandboxJobStart struct {
 
 // OrbSandboxJobState defines model for OrbSandboxJobState.
 type OrbSandboxJobState string
+
+// OrbScreen orb 上的一块屏（M45）
+type OrbScreen struct {
+	// Desktop 这块屏的桌面镜像（形态与 `Orb.desktop` 相同，`proxy` 只在 `main` 上给出）；未上报过时省略
+	Desktop *OrbDesktop `json:"desktop,omitempty"`
+
+	// ID 屏幕 id（M45）：`main` 是原有的那块屏，共享电脑上专职 Bot 的屏是它的 `short_id`
+	ID OrbScreenID `json:"id"`
+
+	// LastActiveAt orbd 上报的最近一次活动；控制面据此把空闲满 15 分钟的非 `main` 屏 park；未上报时省略
+	LastActiveAt *TimestampMs `json:"lastActiveAt,omitempty"`
+
+	// State 屏幕状态（M45，orbd 上报）：`starting` 启动中；`ready` 就绪；`parked` 空闲后已停（目录与 Profile 保留，下次使用时重新拉起）；
+	// `failed` 显示栈刚失败、正按退避重启
+	State OrbScreenState `json:"state"`
+}
+
+// OrbScreenID 屏幕 id（M45）：`main` 是原有的那块屏，共享电脑上专职 Bot 的屏是它的 `short_id`
+type OrbScreenID = string
+
+// OrbScreenState 屏幕状态（M45，orbd 上报）：`starting` 启动中；`ready` 就绪；`parked` 空闲后已停（目录与 Profile 保留，下次使用时重新拉起）；
+// `failed` 显示栈刚失败、正按退避重启
+type OrbScreenState string
 
 // OrbService defines model for OrbService.
 type OrbService struct {
@@ -17594,6 +17761,9 @@ type OrbIDPath = OrbID
 // OrbOfflineQuery defines model for OrbOfflineQuery.
 type OrbOfflineQuery = bool
 
+// OrbScreenQuery 屏幕 id（M45）：`main` 是原有的那块屏，共享电脑上专职 Bot 的屏是它的 `short_id`
+type OrbScreenQuery = OrbScreenID
+
 // OrbThreadQuery `T-<uuidv7>`
 //
 // Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
@@ -17999,6 +18169,62 @@ type ListNotificationsParams struct {
 type ListOrbsParams struct {
 	State          *OrbState `form:"state,omitempty" json:"state,omitempty"`
 	IncludeDeleted *bool     `form:"includeDeleted,omitempty" json:"includeDeleted,omitempty"`
+}
+
+// GetOrbDesktopAppIconParams defines parameters for GetOrbDesktopAppIcon.
+type GetOrbDesktopAppIconParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// LaunchOrbDesktopAppParams defines parameters for LaunchOrbDesktopApp.
+type LaunchOrbDesktopAppParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// StartOrbBrowserParams defines parameters for StartOrbBrowser.
+type StartOrbBrowserParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// StopOrbBrowserParams defines parameters for StopOrbBrowser.
+type StopOrbBrowserParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// SetOrbDesktopControlParams defines parameters for SetOrbDesktopControl.
+type SetOrbDesktopControlParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// SetOrbDesktopProfileParams defines parameters for SetOrbDesktopProfile.
+type SetOrbDesktopProfileParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// SaveOrbDesktopProfileParams defines parameters for SaveOrbDesktopProfile.
+type SaveOrbDesktopProfileParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
+}
+
+// OperateOrbDesktopWindowParams defines parameters for OperateOrbDesktopWindow.
+type OperateOrbDesktopWindowParams struct {
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // DeleteOrbFsParams defines parameters for DeleteOrbFs.
@@ -18814,6 +19040,9 @@ type CreateBotJSONRequestBody = BotCreate
 
 // PutBotComputerBindingJSONRequestBody defines body for PutBotComputerBinding for application/json ContentType.
 type PutBotComputerBindingJSONRequestBody = BotComputerBindingInput
+
+// PutBotComputerProfileJSONRequestBody defines body for PutBotComputerProfile for application/json ContentType.
+type PutBotComputerProfileJSONRequestBody = BotComputerProfileInput
 
 // PutBotIdentityJSONRequestBody defines body for PutBotIdentity for application/json ContentType.
 type PutBotIdentityJSONRequestBody = AssistantIdentity
@@ -22285,6 +22514,12 @@ type ServerInterface interface {
 	// PauseBotComputer 冻结 Bot 的电脑（没有或不用电脑 → 404 `not_found`）
 	// (POST /api/v1/bots/{id}/computer/pause)
 	PauseBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// DeleteBotComputerProfile 归还 Bot 的屏借用的浏览器 Profile（M45）
+	// (DELETE /api/v1/bots/{id}/computer/profile)
+	DeleteBotComputerProfile(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotComputerProfile 给 Bot 的屏借用浏览器 Profile（M45）
+	// (PUT /api/v1/bots/{id}/computer/profile)
+	PutBotComputerProfile(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// ResetBotComputer 重置 Bot 的电脑
 	// (POST /api/v1/bots/{id}/computer/reset)
 	ResetBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -22629,31 +22864,31 @@ type ServerInterface interface {
 	GetOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// GetOrbDesktopAppIcon 应用图标（M25；取自 orb 镜像里已安装应用自带的图标）
 	// (GET /api/v1/orbs/{id}/desktop/apps/{app}/icon)
-	GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath)
+	GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath, params GetOrbDesktopAppIconParams)
 	// LaunchOrbDesktopApp 在桌面上启动一个应用（M25；每次都起一个新实例）
 	// (POST /api/v1/orbs/{id}/desktop/apps/{app}/launch)
-	LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath)
+	LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath, params LaunchOrbDesktopAppParams)
 	// StartOrbBrowser 启动桌面上的 Chromium（幂等；返回时 DevTools 已就绪）
 	// (POST /api/v1/orbs/{id}/desktop/browser/start)
-	StartOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	StartOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StartOrbBrowserParams)
 	// StopOrbBrowser 关闭桌面上的 Chromium（SIGTERM，10s 后 SIGKILL；已停止则无操作）
 	// (POST /api/v1/orbs/{id}/desktop/browser/stop)
-	StopOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	StopOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StopOrbBrowserParams)
 	// SetOrbDesktopControl 接管或交还桌面控制
 	// (POST /api/v1/orbs/{id}/desktop/control)
-	SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SetOrbDesktopControlParams)
 	// SetOrbDesktopProfile 为 orb 选用、切换或解除浏览器 Profile
 	// (PUT /api/v1/orbs/{id}/desktop/profile)
-	SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SetOrbDesktopProfileParams)
 	// SaveOrbDesktopProfile 立即保存本 orb 持有的 Profile（活体保存，浏览器不关闭）
 	// (POST /api/v1/orbs/{id}/desktop/profile/save)
-	SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SaveOrbDesktopProfileParams)
 	// SetOrbDesktopProxy 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
 	// (PUT /api/v1/orbs/{id}/desktop/proxy)
 	SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// OperateOrbDesktopWindow 激活、最小化或关闭桌面上的一个窗口（M25）
 	// (POST /api/v1/orbs/{id}/desktop/windows/{window}/{action})
-	OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath)
+	OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath, params OperateOrbDesktopWindowParams)
 	// DeleteOrbFs 删除文件或目录（递归）
 	// (POST /api/v1/orbs/{id}/fs/delete)
 	DeleteOrbFs(w http.ResponseWriter, r *http.Request, id OrbIDPath, params DeleteOrbFsParams)
@@ -24091,6 +24326,18 @@ func (_ Unimplemented) PauseBotComputer(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// DeleteBotComputerProfile 归还 Bot 的屏借用的浏览器 Profile（M45）
+// (DELETE /api/v1/bots/{id}/computer/profile)
+func (_ Unimplemented) DeleteBotComputerProfile(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotComputerProfile 给 Bot 的屏借用浏览器 Profile（M45）
+// (PUT /api/v1/bots/{id}/computer/profile)
+func (_ Unimplemented) PutBotComputerProfile(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ResetBotComputer 重置 Bot 的电脑
 // (POST /api/v1/bots/{id}/computer/reset)
 func (_ Unimplemented) ResetBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath) {
@@ -24777,43 +25024,43 @@ func (_ Unimplemented) GetOrb(w http.ResponseWriter, r *http.Request, id OrbIDPa
 
 // GetOrbDesktopAppIcon 应用图标（M25；取自 orb 镜像里已安装应用自带的图标）
 // (GET /api/v1/orbs/{id}/desktop/apps/{app}/icon)
-func (_ Unimplemented) GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath) {
+func (_ Unimplemented) GetOrbDesktopAppIcon(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath, params GetOrbDesktopAppIconParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // LaunchOrbDesktopApp 在桌面上启动一个应用（M25；每次都起一个新实例）
 // (POST /api/v1/orbs/{id}/desktop/apps/{app}/launch)
-func (_ Unimplemented) LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath) {
+func (_ Unimplemented) LaunchOrbDesktopApp(w http.ResponseWriter, r *http.Request, id OrbIDPath, app OrbDesktopAppIDPath, params LaunchOrbDesktopAppParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // StartOrbBrowser 启动桌面上的 Chromium（幂等；返回时 DevTools 已就绪）
 // (POST /api/v1/orbs/{id}/desktop/browser/start)
-func (_ Unimplemented) StartOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+func (_ Unimplemented) StartOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StartOrbBrowserParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // StopOrbBrowser 关闭桌面上的 Chromium（SIGTERM，10s 后 SIGKILL；已停止则无操作）
 // (POST /api/v1/orbs/{id}/desktop/browser/stop)
-func (_ Unimplemented) StopOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+func (_ Unimplemented) StopOrbBrowser(w http.ResponseWriter, r *http.Request, id OrbIDPath, params StopOrbBrowserParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // SetOrbDesktopControl 接管或交还桌面控制
 // (POST /api/v1/orbs/{id}/desktop/control)
-func (_ Unimplemented) SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+func (_ Unimplemented) SetOrbDesktopControl(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SetOrbDesktopControlParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // SetOrbDesktopProfile 为 orb 选用、切换或解除浏览器 Profile
 // (PUT /api/v1/orbs/{id}/desktop/profile)
-func (_ Unimplemented) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+func (_ Unimplemented) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SetOrbDesktopProfileParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // SaveOrbDesktopProfile 立即保存本 orb 持有的 Profile（活体保存，浏览器不关闭）
 // (POST /api/v1/orbs/{id}/desktop/profile/save)
-func (_ Unimplemented) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+func (_ Unimplemented) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath, params SaveOrbDesktopProfileParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -24825,7 +25072,7 @@ func (_ Unimplemented) SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request
 
 // OperateOrbDesktopWindow 激活、最小化或关闭桌面上的一个窗口（M25）
 // (POST /api/v1/orbs/{id}/desktop/windows/{window}/{action})
-func (_ Unimplemented) OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath) {
+func (_ Unimplemented) OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath, params OperateOrbDesktopWindowParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -29471,6 +29718,58 @@ func (siw *ServerInterfaceWrapper) PauseBotComputer(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteBotComputerProfile operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBotComputerProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBotComputerProfile(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotComputerProfile operation middleware
+func (siw *ServerInterfaceWrapper) PutBotComputerProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotComputerProfile(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResetBotComputer operation middleware
 func (siw *ServerInterfaceWrapper) ResetBotComputer(w http.ResponseWriter, r *http.Request) {
 
@@ -32354,8 +32653,24 @@ func (siw *ServerInterfaceWrapper) GetOrbDesktopAppIcon(w http.ResponseWriter, r
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOrbDesktopAppIconParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetOrbDesktopAppIcon(w, r, id, app)
+		siw.Handler.GetOrbDesktopAppIcon(w, r, id, app, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32389,8 +32704,24 @@ func (siw *ServerInterfaceWrapper) LaunchOrbDesktopApp(w http.ResponseWriter, r 
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LaunchOrbDesktopAppParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.LaunchOrbDesktopApp(w, r, id, app)
+		siw.Handler.LaunchOrbDesktopApp(w, r, id, app, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32415,8 +32746,24 @@ func (siw *ServerInterfaceWrapper) StartOrbBrowser(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartOrbBrowserParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartOrbBrowser(w, r, id)
+		siw.Handler.StartOrbBrowser(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32441,8 +32788,24 @@ func (siw *ServerInterfaceWrapper) StopOrbBrowser(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StopOrbBrowserParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StopOrbBrowser(w, r, id)
+		siw.Handler.StopOrbBrowser(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32467,8 +32830,24 @@ func (siw *ServerInterfaceWrapper) SetOrbDesktopControl(w http.ResponseWriter, r
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetOrbDesktopControlParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetOrbDesktopControl(w, r, id)
+		siw.Handler.SetOrbDesktopControl(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32493,8 +32872,24 @@ func (siw *ServerInterfaceWrapper) SetOrbDesktopProfile(w http.ResponseWriter, r
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetOrbDesktopProfileParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetOrbDesktopProfile(w, r, id)
+		siw.Handler.SetOrbDesktopProfile(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32519,8 +32914,24 @@ func (siw *ServerInterfaceWrapper) SaveOrbDesktopProfile(w http.ResponseWriter, 
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SaveOrbDesktopProfileParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SaveOrbDesktopProfile(w, r, id)
+		siw.Handler.SaveOrbDesktopProfile(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32589,8 +33000,24 @@ func (siw *ServerInterfaceWrapper) OperateOrbDesktopWindow(w http.ResponseWriter
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OperateOrbDesktopWindowParams
+
+	// ------------- Optional query parameter "screen" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "screen", r.URL.Query(), &params.Screen, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "screen"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "screen", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.OperateOrbDesktopWindow(w, r, id, window, action)
+		siw.Handler.OperateOrbDesktopWindow(w, r, id, window, action, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -41288,6 +41715,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/computer/binding", wrapper.PutBotComputerBinding)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/bots/{id}/computer/profile", wrapper.DeleteBotComputerProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/computer/profile", wrapper.PutBotComputerProfile)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

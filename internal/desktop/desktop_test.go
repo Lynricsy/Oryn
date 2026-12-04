@@ -216,6 +216,8 @@ type fakeOrbs struct {
 	// 每次 EnsureUsable 的 "orbID feature wake"。
 	lacks   map[string]string
 	ensured []string
+	// dialed 记下每次 DialDesk 的 "orbID screen"。
+	dialed []string
 }
 
 func newFakeOrbs(st *store.Store) *fakeOrbs {
@@ -223,6 +225,14 @@ func newFakeOrbs(st *store.Store) *fakeOrbs {
 		st: st, orbds: map[string]*fakeOrbd{}, usable: map[string]error{}, dialErr: map[string]error{},
 		touches: map[string]int{}, touched: make(chan string, 1024), applied: map[string]apigen.LinkCtlDesktopStateParams{},
 	}
+}
+
+// fakeKey 是假 orbd 的键：main 屏就是 orb id，其余为 orb/屏（每块屏一个独立的假 orbd，各有自己的 Profile 目录）。
+func fakeKey(orbID, screen string) string {
+	if screen == "" || screen == orbs.MainScreen {
+		return orbID
+	}
+	return orbID + "/" + screen
 }
 
 func (f *fakeOrbs) orbd(id string) *fakeOrbd {
@@ -255,16 +265,17 @@ func (f *fakeOrbs) EnsureUsable(_ context.Context, orbID, feature string, wake b
 }
 
 func (f *fakeOrbs) Do(_ context.Context, orbID string, req *http.Request) (*http.Response, error) {
-	o := f.orbd(orbID)
+	o := f.orbd(fakeKey(orbID, req.URL.Query().Get("screen")))
 	f.mu.Lock()
 	f.order = append(f.order, orbID+" "+req.Method+" "+req.URL.Path+"?"+req.URL.RawQuery)
 	f.mu.Unlock()
 	return o.serve(req)
 }
 
-func (f *fakeOrbs) DialDesk(_ context.Context, orbID string) (net.Conn, error) {
+func (f *fakeOrbs) DialDesk(_ context.Context, orbID, screen string) (net.Conn, error) {
 	f.mu.Lock()
 	err, peer := f.dialErr[orbID], f.deskPeer
+	f.dialed = append(f.dialed, orbID+" "+screen)
 	f.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -288,16 +299,22 @@ func (f *fakeOrbs) TouchUserCoalesced(_ context.Context, orbID string) {
 	f.touched <- orbID
 }
 
-func (f *fakeOrbs) ApplyDesktopReply(_ context.Context, orbID string, st apigen.LinkCtlDesktopStateParams) {
+func (f *fakeOrbs) ApplyDesktopReply(_ context.Context, orbID, screen string, st apigen.LinkCtlDesktopStateParams) {
 	f.mu.Lock()
-	f.applied[orbID] = st
+	f.applied[fakeKey(orbID, screen)] = st
 	f.mu.Unlock()
 }
 
-func (f *fakeOrbs) RefreshDesktop(context.Context, string) {
+func (f *fakeOrbs) RefreshDesktopScreen(context.Context, string, string) {
 	f.mu.Lock()
 	f.refreshN++
 	f.mu.Unlock()
+}
+
+func (f *fakeOrbs) HasFeature(orbID, feature string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lacks[orbID] != feature
 }
 
 func (f *fakeOrbs) SendProfileMode(_ context.Context, orbID string, p apigen.LinkCtlProfileModeParams) error {
@@ -319,7 +336,11 @@ func (f *fakeOrbs) deliverModes() {
 	hooks := f.hooks
 	f.mu.Unlock()
 	for _, m := range pending {
-		o := f.orbd(m.orbID)
+		screen := ""
+		if m.p.Screen != nil {
+			screen = *m.p.Screen
+		}
+		o := f.orbd(fakeKey(m.orbID, screen))
 		o.mu.Lock()
 		if o.markerID == m.p.ProfileID {
 			o.mode = string(m.p.Mode)
@@ -335,7 +356,7 @@ func (f *fakeOrbs) report(h orbs.DesktopHooks, orbID string) {
 	o.mu.Lock()
 	id, mode := o.markerID, apigen.BrowserProfileAccess(o.mode)
 	o.mu.Unlock()
-	h.DesktopReported(orbID, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, ProfileID: &id, ProfileMode: &mode})
+	h.DesktopReported(orbID, orbs.MainScreen, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, ProfileID: &id, ProfileMode: &mode})
 }
 
 func (f *fakeOrbs) Subscribe(fn func(orbs.Event)) {
@@ -391,7 +412,8 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	fo := newFakeOrbs(st)
 	e := &env{t: t, ctx: ctx, st: st, fo: fo, dir: filepath.Join(dir, "data", "browser-profiles"), released: make(chan string, 64), fixed: make(chan string, 64), box: box}
-	svc, err := newService(Config{DataDir: filepath.Join(dir, "data"), Box: box}, st, fo, nil, func(s *Service) {
+	// park 循环不在后台跑：M45 的测试直接调用 parkIdle
+	svc, err := newService(Config{DataDir: filepath.Join(dir, "data"), Box: box, ParkInterval: -1}, st, fo, nil, func(s *Service) {
 		s.onReleased = func(id string) { e.released <- id }
 		s.onModeFixed = func(id string) { e.fixed <- id }
 	})
@@ -672,13 +694,13 @@ func TestCheckinFailures(t *testing.T) {
 	// 手动保存的错误映射
 	e.dirty(b, strings.Repeat("big", 10))
 	maxArchiveBytes = 16
-	_, err = e.svc.Save(e.ctx, b)
+	_, err = e.svc.Save(e.ctx, b, "")
 	maxArchiveBytes = old
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_too_large", de.Code)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, de.Status)
-	_, err = e.svc.Save(e.ctx, a)
+	_, err = e.svc.Save(e.ctx, a, "")
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "no_profile", de.Code)
 }
@@ -715,7 +737,7 @@ func TestReadonlyNeverWritesBack(t *testing.T) {
 	e.svc.BeforeShutdown(e.ctx, r)
 	assert.Len(t, e.fo.orbd(r).requests(), n, "没有导出请求")
 	assert.EqualValues(t, 1, e.get(p).Revision)
-	_, err = e.svc.Save(e.ctx, r)
+	_, err = e.svc.Save(e.ctx, r, "")
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_readonly", de.Code)
@@ -843,7 +865,7 @@ func TestTakeoverFencesLateSave(t *testing.T) {
 	// 此时 B 接管：对 A 的保存等不到 A 的锁（超时）→ takeover_unsaved，照常换主
 	b := e.orb("B")
 	e.bind(b, p, "")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p, apigen.BrowserProfileModeTakeover))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, "", p, apigen.BrowserProfileModeTakeover))
 	got := e.get(p)
 	assert.Equal(t, b, *got.HolderOrbID)
 	assert.Equal(t, "takeover_unsaved", *got.SaveError)
@@ -1008,7 +1030,7 @@ func TestSetOrbProfileSwitch(t *testing.T) {
 	e.svc.BeforeReady(e.ctx, a)
 	e.dirty(a, "one-data")
 
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, p2, ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", p2, ""))
 	reqs := e.fo.orbd(a).requests()
 	assert.Contains(t, reqs, "GET /desktop/profile/export?mode=closed")
 	assert.EqualValues(t, 1, e.get(p1).Revision)
@@ -1019,7 +1041,7 @@ func TestSetOrbProfileSwitch(t *testing.T) {
 	// p1 被 other 持有：以 exclusive 选它 → 409，绑定不变
 	e.bind(other, p1, "")
 	e.svc.BeforeReady(e.ctx, other)
-	err := e.svc.SetOrbProfile(e.ctx, a, p1, "")
+	err := e.svc.SetOrbProfile(e.ctx, a, "", p1, "")
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_in_use", de.Code)
@@ -1027,15 +1049,15 @@ func TestSetOrbProfileSwitch(t *testing.T) {
 	assert.Equal(t, a, *e.get(p2).HolderOrbID)
 
 	// 解除
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", "", ""))
 	assert.Nil(t, e.desk(a).ProfileID)
 	assert.Nil(t, e.get(p2).HolderOrbID)
 	assert.Equal(t, "DELETE /desktop/profile?", last(e.fo.orbd(a).requests()))
 
 	// orb 不可用 → 原样返回 orb 通道错误
 	e.fo.usable[a] = orbs.ErrOrbdOutdated
-	assert.ErrorIs(t, e.svc.SetOrbProfile(e.ctx, a, p2, ""), orbs.ErrOrbdOutdated)
-	_, err = e.svc.Save(e.ctx, a)
+	assert.ErrorIs(t, e.svc.SetOrbProfile(e.ctx, a, "", p2, ""), orbs.ErrOrbdOutdated)
+	_, err = e.svc.Save(e.ctx, a, "")
 	assert.ErrorIs(t, err, orbs.ErrOrbdOutdated)
 }
 
@@ -1063,14 +1085,14 @@ func TestSetOrbProfileTargetTakenAfterPrecheck(t *testing.T) {
 	unlock, err := e.svc.orbLocks.lock(e.ctx, a)
 	require.NoError(t, err)
 	errc := make(chan error, 1)
-	go func() { errc <- e.svc.SetOrbProfile(e.ctx, a, p2, "") }()
+	go func() { errc <- e.svc.SetOrbProfile(e.ctx, a, "", p2, "") }()
 	require.Eventually(t, func() bool {
 		e.svc.orbLocks.mu.Lock()
 		defer e.svc.orbLocks.mu.Unlock()
 		l := e.svc.orbLocks.m[a]
 		return l != nil && l.refs == 2
 	}, 5*time.Second, 5*time.Millisecond, "A 应已通过预检、在等 orb 锁")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p2, ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, "", p2, ""))
 	require.Equal(t, b, *e.get(p2).HolderOrbID)
 	unlock()
 
@@ -1089,9 +1111,9 @@ func TestSetOrbProfileTargetTakenAfterPrecheck(t *testing.T) {
 	oa.mu.Lock()
 	oa.exportGate = gate
 	oa.mu.Unlock()
-	go func() { errc <- e.svc.SetOrbProfile(e.ctx, a, p3, "") }()
+	go func() { errc <- e.svc.SetOrbProfile(e.ctx, a, "", p3, "") }()
 	require.Eventually(t, exported, 5*time.Second, 5*time.Millisecond, "A 未进入导出")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p3, ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, "", p3, ""))
 	close(gate)
 	err = <-errc
 	require.ErrorAs(t, err, &de, "期望 409 profile_in_use，实际 err=%v", err)
@@ -1108,12 +1130,12 @@ func TestSetOrbProfileTargetTakenAfterPrecheck(t *testing.T) {
 func TestSetBrowser(t *testing.T) {
 	e := newEnv(t)
 	o := e.orb("")
-	require.NoError(t, e.svc.SetBrowser(e.ctx, o, true))
+	require.NoError(t, e.svc.SetBrowser(e.ctx, o, "", true))
 	assert.Equal(t, apigen.OrbBrowserStatusRunning, e.fo.applied[o].Browser)
-	require.NoError(t, e.svc.SetBrowser(e.ctx, o, false))
+	require.NoError(t, e.svc.SetBrowser(e.ctx, o, "", false))
 	assert.Equal(t, apigen.OrbBrowserStatusStopped, e.fo.applied[o].Browser)
 	e.fo.orbd(o).notReady = true
-	err := e.svc.SetBrowser(e.ctx, o, true)
+	err := e.svc.SetBrowser(e.ctx, o, "", true)
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "orb_unavailable", de.Code)

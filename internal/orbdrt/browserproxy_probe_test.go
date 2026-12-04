@@ -60,10 +60,10 @@ func (b *probeBrowser) exited() {
 	b.mu.Unlock()
 }
 
-func (b *probeBrowser) info() (int, bool) {
+func (b *probeBrowser) info() ([]int, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.pgid, !b.exitedAt.IsZero() && time.Since(b.exitedAt) < browserUnsettledAfterExit
+	return groupsOf(b.pgid), !b.exitedAt.IsZero() && time.Since(b.exitedAt) < browserUnsettledAfterExit
 }
 
 // probeRecorder 记录真实转发器上发生的事：CONNECT 目标与 absolute-form 地址、每条连接的归属与查找耗时、

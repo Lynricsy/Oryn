@@ -147,10 +147,10 @@ func TestReassertRequiresCurrentLease(t *testing.T) {
 	e.dirty(a, "a-data")
 	e.lateReadonly(a)
 	// 导出被拒之后、复核之前租约换过手：代数不符或已不再持有都不纠正
-	assert.False(t, e.svc.reassertExclusive(e.ctx, a, p, d.Fence+1), "代数不符")
+	assert.False(t, e.svc.reassertExclusive(e.ctx, mainKey(a), p, d.Fence+1), "代数不符")
 	_, err := e.st.Q.ReleaseBrowserProfileByOrb(e.ctx, a)
 	require.NoError(t, err)
-	assert.False(t, e.svc.reassertExclusive(e.ctx, a, p, d.Fence), "不再持有")
+	assert.False(t, e.svc.reassertExclusive(e.ctx, mainKey(a), p, d.Fence), "不再持有")
 	for _, r := range e.fo.orbd(a).requests() {
 		assert.NotContains(t, r, "keep=1&mode=exclusive")
 	}

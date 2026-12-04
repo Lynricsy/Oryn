@@ -119,8 +119,11 @@ func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartRe
 		// 与检查控制状态在同一次 d.mu 里登记：此后会放开人工输入的控制变化都会先来停这次录制
 		// （stopForControl 要等 rr.mu，也就是等 start 返回）。
 		d.ctl.recording = true
+		d.lastActive = time.Now()
+		d.unlockAndEmit()
+	} else {
+		d.mu.Unlock()
 	}
-	d.mu.Unlock()
 	if !ready {
 		return orbsock.DesktopRecordStartResult{}, errDisplayNotReady
 	}
@@ -128,7 +131,7 @@ func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartRe
 		return orbsock.DesktopRecordStartResult{}, errControlUser
 	}
 	w, h := d.rootSize(ctx)
-	path, err := newRecordingPath(filepath.Join(d.r.home, "recordings"), time.Now())
+	path, err := newRecordingPath(d.recordDir(), time.Now())
 	if err != nil {
 		rr.clearRecordingLocked()
 		return orbsock.DesktopRecordStartResult{}, err
@@ -198,7 +201,8 @@ func (rr *deskRecorder) stopForControl() {
 func (rr *deskRecorder) clearRecordingLocked() {
 	rr.d.mu.Lock()
 	rr.d.ctl.recording = false
-	rr.d.mu.Unlock()
+	rr.d.lastActive = time.Now()
+	rr.d.unlockAndEmit()
 }
 
 // watch 等到调用方停止、到达上限、ffmpeg 自己退出或显示失效（显示掉了，或 Xvnc 换了进程）之一，然后收尾。
@@ -282,8 +286,8 @@ func (d *desktop) rootSize(ctx context.Context) (int, int) {
 	w, h := recordFallbackWidth, recordFallbackHeight
 	if _, err := d.r.bins.look("xdpyinfo"); err == nil {
 		pctx, cancel := context.WithTimeout(ctx, recordProbeTimeout)
-		cmd := d.r.bins.command(pctx, "xdpyinfo", "-display", desktopDisplay)
-		cmd.Env = envList(d.r.baseEnv())
+		cmd := d.r.bins.command(pctx, "xdpyinfo", "-display", d.disp())
+		cmd.Env = envList(d.env())
 		out, err := cmd.Output()
 		cancel()
 		if m := xdpyinfoDimsRe.FindSubmatch(out); err == nil && m != nil {
@@ -360,14 +364,14 @@ func (d *desktop) startFFmpeg(path string, w, h int) (*recording, error) {
 	args := []string{
 		"-hide_banner", "-nostats", "-loglevel", "warning",
 		"-f", "x11grab", "-framerate", strconv.Itoa(recordFPS), "-video_size", fmt.Sprintf("%dx%d", w, h),
-		"-i", desktopDisplay,
+		"-i", d.disp(),
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
 		"-y", path,
 	}
 	lg := d.logFor("ffmpeg")
 	cmd := d.r.bins.command(context.Background(), "ffmpeg", args...)
 	cmd.Dir = d.r.home
-	cmd.Env = envList(d.r.baseEnv())
+	cmd.Env = envList(d.env())
 	cmd.Stdout, cmd.Stderr = lg, lg
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second

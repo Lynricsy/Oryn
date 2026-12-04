@@ -141,6 +141,10 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 		if v.Desktop != nil && v.Desktop.Proxy != nil && !DesktopProxyKind(o) {
 			v.Desktop.Proxy.Supported = false
 		}
+		// M45：共享电脑上的每块屏（main 一项复用上面裁剪过的 Orb.desktop）
+		if v.Screens, err = ScreensView(ctx, q, o, v.Desktop); err != nil {
+			return apigen.Orb{}, err
+		}
 	}
 	return v, nil
 }

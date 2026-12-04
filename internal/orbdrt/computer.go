@@ -81,13 +81,20 @@ var computerDialogs = map[string]bool{
 	"select": true, "confirm": true, "askDialog": true, "input": true, "editor": true, "ask": true, "form": true,
 }
 
-// computer 管理唯一的执行器进程。
+// computer 管理工具执行器：每块屏一个进程（M45；屏幕 id → screenExec，main 是原有的那一个）。
+// omp 的 oryn_tool_call 不能按调用设置环境（工具读进程自己的 env：bash 子进程继承它，computer 工具的 X 连接按
+// DISPLAY，browser 工具的 cdpUrl 来自启动时的设置），所以按屏分进程，env 与覆盖层在拉起时按屏写定。
 type computer struct {
 	r    *Runtime
 	idle time.Duration
 	seq  atomic.Uint64
 
-	mu   sync.Mutex
+	mu    sync.Mutex
+	execs map[string]*screenExec
+}
+
+// screenExec 是一块屏的执行器。字段受 computer.mu 保护。
+type screenExec struct {
 	proc *computerProc // 在跑或正在初始化的进程；nil = 没有
 	// inflight 是进行中的 computer.start / computer.call 数；为 0 时空闲计时。
 	inflight int
@@ -99,7 +106,17 @@ func newComputer(r *Runtime) *computer {
 	if idle <= 0 {
 		idle = DefaultComputerIdleExit
 	}
-	return &computer{r: r, idle: idle}
+	return &computer{r: r, idle: idle, execs: map[string]*screenExec{}}
+}
+
+// execLocked 返回屏 screen 的执行器槽位（没有就建）。调用方持 c.mu。
+func (c *computer) execLocked(screen string) *screenExec {
+	e := c.execs[screen]
+	if e == nil {
+		e = &screenExec{}
+		c.execs[screen] = e
+	}
+	return e
 }
 
 // computerProc 是一代执行器进程。
@@ -136,59 +153,70 @@ type computerStartResult struct {
 }
 
 // begin / end 包住每个 computer.start / computer.call：在途期间不计空闲，最后一个结束时重新开始计时。
-func (c *computer) begin() {
+// d 是调用所在的屏（桌面未启用时为 nil）：在途数与最近活动随 desktop.state 的 screens[] 上报。
+func (c *computer) begin(screen string, d *desktop) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.inflight++
-	if c.idleTm != nil {
-		c.idleTm.Stop()
-		c.idleTm = nil
+	e := c.execLocked(screen)
+	e.inflight++
+	if e.idleTm != nil {
+		e.idleTm.Stop()
+		e.idleTm = nil
+	}
+	c.mu.Unlock()
+	if d != nil {
+		d.noteCall(1)
 	}
 }
 
-func (c *computer) end() {
+func (c *computer) end(screen string, d *desktop) {
+	if d != nil {
+		d.noteCall(-1)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.inflight--
-	if c.inflight > 0 || c.proc == nil {
+	e := c.execLocked(screen)
+	e.inflight--
+	if e.inflight > 0 || e.proc == nil {
 		return
 	}
 	var tm *time.Timer
 	tm = time.AfterFunc(c.idle, func() {
 		c.mu.Lock()
-		if c.idleTm != tm || c.inflight > 0 {
+		if e.idleTm != tm || e.inflight > 0 {
 			c.mu.Unlock()
 			return
 		}
-		c.idleTm = nil
-		p := c.proc
-		c.proc = nil
+		e.idleTm = nil
+		p := e.proc
+		e.proc = nil
 		c.mu.Unlock()
 		if p != nil {
-			c.r.log.Info("tool executor idle, stopping", "pid", p.pid)
+			c.r.log.Info("tool executor idle, stopping", "screen", screen, "pid", p.pid)
 			p.stop(computerStopGrace)
 		}
 	})
-	c.idleTm = tm
+	e.idleTm = tm
 }
 
-// ensure 返回已初始化的执行器，没有（或已退出）时拉起一个；并发调用共用同一次拉起。
-func (c *computer) ensure(ctx context.Context) (*computerProc, error) {
+// ensure 返回屏 screen 上已初始化的执行器，没有（或已退出）时拉起一个；并发调用共用同一次拉起。
+// d 是这块屏（非 main 屏必须给出；main 在桌面未启用时为 nil）。
+func (c *computer) ensure(ctx context.Context, screen string, d *desktop) (*computerProc, error) {
 	c.mu.Lock()
-	p := c.proc
+	e := c.execLocked(screen)
+	p := e.proc
 	if p == nil || p.isExited() {
 		var err error
-		if p, err = c.spawn(); err != nil {
+		if p, err = c.spawn(screen, d); err != nil {
 			c.mu.Unlock()
 			return nil, ctlErr(CodeAgentStartFailed, "start the tool executor: %v", err)
 		}
-		c.proc = p
+		e.proc = p
 		go c.initialize(p)
 		go func() {
 			<-p.exited
 			c.mu.Lock()
-			if c.proc == p {
-				c.proc = nil
+			if e.proc == p {
+				e.proc = nil
 			}
 			c.mu.Unlock()
 		}()
@@ -205,9 +233,10 @@ func (c *computer) ensure(ctx context.Context) (*computerProc, error) {
 	return p, nil
 }
 
-// spawn 启动执行器进程。环境与普通线程的 agent 相同（基础环境 + setup 环境 + 登录 shell）；
-// 设置覆盖层之后，桌面启用时再加桌面覆盖层，让 eval 的浏览器 prelude 连到本机 CDP 前门。调用方持 c.mu。
-func (c *computer) spawn() (*computerProc, error) {
+// spawn 启动屏 screen 的执行器进程。环境与普通线程的 agent 相同（基础环境 + setup 环境 + 登录 shell）；
+// 设置覆盖层之后，桌面启用时再加这块屏的桌面覆盖层，让 eval 的浏览器 prelude 连到这块屏的 CDP 前门。
+// 非 main 屏的 DISPLAY、session dbus 与 XDG_RUNTIME_DIR 在登录 shell 之后按屏覆盖。调用方持 c.mu。
+func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 	r := c.r
 	env := r.baseEnv()
 	for k, v := range r.setupEnvSnapshot() {
@@ -219,8 +248,14 @@ func (c *computer) spawn() (*computerProc, error) {
 		"--mode", "rpc", "--no-session", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files",
 		"--cwd", r.home, "--config", r.computerOverlayPath(),
 	}
-	if r.desk != nil {
-		args = append(args, "--config", r.desktopOverlayPath())
+	if d != nil {
+		args = append(args, "--config", d.overlayPath())
+		if screen != mainScreen {
+			senv := d.env()
+			for _, k := range []string{"DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"} {
+				env[k] = senv[k]
+			}
+		}
 	}
 
 	inR, inW, err := os.Pipe()
@@ -444,11 +479,37 @@ func lastLine(s string) string {
 
 // ---- ctl 方法 ----
 
-// start 是 computer.start：确保执行器在跑，返回所列工具的定义与 omp 版本。
+// CodeScreenUnavailable：computer.call 的目标屏不合法或拉起失败（M45）。
+const CodeScreenUnavailable = "screen_unavailable"
+
+// screenFor 解析 computer.call 的 screen（空 = main）：返回规范化的屏幕 id 与那块屏（main 在桌面未启用时为 nil）。
+// 非 main 屏不存在或已 park 时先拉起（ensure，至多到 ctx 截止）。
+func (c *computer) screenFor(ctx context.Context, id string) (string, *desktop, error) {
+	if id == "" || id == mainScreen {
+		if c.r.desk == nil {
+			return mainScreen, nil, nil
+		}
+		return mainScreen, c.r.desk, nil
+	}
+	if !validScreenID(id) {
+		return "", nil, ctlErr(link.CodeInvalidParams, "invalid screen %q", id)
+	}
+	if c.r.desk == nil {
+		return "", nil, ctlErr(CodeNotSupported, "the desktop is not enabled on this orb; only the main screen exists")
+	}
+	d, err := c.r.desk.set.ensure(ctx, id)
+	if err != nil {
+		return "", nil, ctlErr(CodeScreenUnavailable, "screen %s: %v", id, err)
+	}
+	return id, d, nil
+}
+
+// start 是 computer.start：确保 main 屏的执行器在跑，返回所列工具的定义与 omp 版本（工具定义与屏无关）。
 func (c *computer) start(ctx context.Context, p apigen.LinkCtlComputerStartParams) (computerStartResult, error) {
-	c.begin()
-	defer c.end()
-	proc, err := c.ensure(ctx)
+	screen, d, _ := c.screenFor(ctx, mainScreen)
+	c.begin(screen, d)
+	defer c.end(screen, d)
+	proc, err := c.ensure(ctx, screen, d)
 	if err != nil {
 		return computerStartResult{}, err
 	}
@@ -488,11 +549,15 @@ func (c *computer) call(reqCtx context.Context, p apigen.LinkCtlComputerCallPara
 	if timeoutSec < 1 || timeoutSec > computerMaxTimeoutSec {
 		return computerCallResult{}, ctlErr(link.CodeInvalidParams, "timeoutSec must be between 1 and %d", computerMaxTimeoutSec)
 	}
-	c.begin()
-	defer c.end()
 	ctx, cancel := context.WithTimeout(reqCtx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
-	proc, err := c.ensure(ctx)
+	screen, d, err := c.screenFor(ctx, screenArg(p.Screen))
+	if err != nil {
+		return computerCallResult{}, err
+	}
+	c.begin(screen, d)
+	defer c.end(screen, d)
+	proc, err := c.ensure(ctx, screen, d)
 	if err != nil {
 		if ctx.Err() != nil && reqCtx.Err() == nil {
 			return computerCallResult{}, ctlErr(CodeTimeout, "the tool executor did not start within %ds", timeoutSec)
@@ -544,8 +609,15 @@ func (c *computer) cancel(p apigen.LinkCtlComputerCancelParams) (apigen.LinkCtlO
 	if p.CallID == "" {
 		return apigen.LinkCtlOkResult{}, ctlErr(link.CodeInvalidParams, "callId is required")
 	}
+	screen := screenArg(p.Screen)
+	if screen == "" {
+		screen = mainScreen
+	}
 	c.mu.Lock()
-	proc := c.proc
+	var proc *computerProc
+	if e := c.execs[screen]; e != nil {
+		proc = e.proc
+	}
 	c.mu.Unlock()
 	if proc == nil || proc.isExited() {
 		return apigen.LinkCtlOkResult{Ok: true}, nil
@@ -570,27 +642,59 @@ func (c *computer) cancel(p apigen.LinkCtlComputerCancelParams) (apigen.LinkCtlO
 	return apigen.LinkCtlOkResult{Ok: true}, nil
 }
 
-// stop 是 computer.stop（也用于 orbd 优雅退出）：停掉执行器，在途调用以 agent_exited 失败。
+// stop 是 computer.stop（也用于 orbd 优雅退出）：停掉全部屏的执行器，在途调用以 agent_exited 失败。
 func (c *computer) stop(grace time.Duration) apigen.LinkCtlOkResult {
 	c.mu.Lock()
-	p := c.proc
-	c.proc = nil
-	if c.idleTm != nil {
-		c.idleTm.Stop()
-		c.idleTm = nil
+	screens := make([]string, 0, len(c.execs))
+	for s := range c.execs {
+		screens = append(screens, s)
+	}
+	c.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, s := range screens {
+		wg.Go(func() { c.stopScreen(s, grace) })
+	}
+	wg.Wait()
+	return apigen.LinkCtlOkResult{Ok: true}
+}
+
+// stopScreen 停掉屏 screen 的执行器（park 与 stop 用）；没在跑时什么都不做。
+func (c *computer) stopScreen(screen string, grace time.Duration) {
+	c.mu.Lock()
+	var p *computerProc
+	if e := c.execs[screen]; e != nil {
+		p = e.proc
+		e.proc = nil
+		if e.idleTm != nil {
+			e.idleTm.Stop()
+			e.idleTm = nil
+		}
 	}
 	c.mu.Unlock()
 	if p != nil {
 		p.stop(grace)
 	}
-	return apigen.LinkCtlOkResult{Ok: true}
 }
 
-// running 报告执行器进程是否在跑（测试用）。
-func (c *computer) running() bool {
+// running 报告 main 屏的执行器进程是否在跑（测试用）。
+func (c *computer) running() bool { return c.runningOn(mainScreen) }
+
+// runningOn 报告屏 screen 的执行器进程是否在跑（测试用）。
+func (c *computer) runningOn(screen string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.proc != nil && !c.proc.isExited()
+	e := c.execs[screen]
+	return e != nil && e.proc != nil && !e.proc.isExited()
+}
+
+// procOn 返回屏 screen 当前的执行器进程（测试用）；没有为 nil。
+func (c *computer) procOn(screen string) *computerProc {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.execs[screen]; e != nil {
+		return e.proc
+	}
+	return nil
 }
 
 // responseData 解出应答的 data 字段。

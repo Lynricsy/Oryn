@@ -99,13 +99,13 @@ func TestProfileProxy(t *testing.T) {
 
 	// SetOrbProfile：写了新绑定才通知。
 	a := e.orb("A")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, p, ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", p, ""))
 	bindings, _ := cb.take()
 	assert.Equal(t, []string{a}, bindings)
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, p, ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", p, ""))
 	bindings, _ = cb.take()
 	assert.Empty(t, bindings, "同一绑定不重写、不通知")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", ""))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", "", ""))
 	bindings, _ = cb.take()
 	assert.Equal(t, []string{a}, bindings)
 

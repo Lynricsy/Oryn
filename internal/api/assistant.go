@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -155,6 +156,43 @@ func (s *Server) PutBotComputerBinding(w http.ResponseWriter, r *http.Request, i
 	s.botComputer(w, r, id, func(c *coord.Service, ctx context.Context, botID string) (apigen.AssistantComputer, error) {
 		return c.SetComputerBinding(ctx, botID, string(in.Binding))
 	})
+}
+
+// PutBotComputerProfile 对应 `PUT bots/{id}/computer/profile`（M45）：给 Bot 的屏借用浏览器 Profile。
+func (s *Server) PutBotComputerProfile(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	var in apigen.BotComputerProfileInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.ProfileID == "" {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "profileId is required (DELETE returns the profile)")
+		return
+	}
+	s.botComputerProfile(w, r, id, in.ProfileID, in.Mode)
+}
+
+// DeleteBotComputerProfile 对应 `DELETE bots/{id}/computer/profile`（M45）：归还 Bot 的屏借用的 Profile。
+func (s *Server) DeleteBotComputerProfile(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.botComputerProfile(w, r, id, "", "")
+}
+
+// botComputerProfile 切换 Bot 的屏的 Profile：协调层的错误按码映射，桌面服务的错误（profile_in_use 的体为
+// ProfileInUseConflict）按 writeDesktopErr。
+func (s *Server) botComputerProfile(w http.ResponseWriter, r *http.Request, botID, profileID string, mode apigen.BrowserProfileAccess) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.SetComputerProfile(r.Context(), botID, profileID, mode)
+	if err != nil {
+		if ce := (*coord.Error)(nil); errors.As(err, &ce) {
+			writeCoordErr(w, r, err)
+		} else {
+			writeDesktopErr(w, r, err)
+		}
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) botComputer(w http.ResponseWriter, r *http.Request, botID string,

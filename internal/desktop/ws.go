@@ -31,7 +31,8 @@ const (
 
 // deskConn 是一个桌面观看者。
 type deskConn struct {
-	orbID     string
+	// key 是观看的那块屏（M45；观看者上限按屏计）。
+	key       deskKey
 	principal auth.Principal
 	ws        *websocket.Conn
 	// ctx 管唤醒、拨号与 desk 流；WS 自身的读写不挂在它上面（取消读写的 ctx 会不发关闭帧就断开）。
@@ -48,8 +49,9 @@ func (c *deskConn) closeWith(code websocket.StatusCode, reason string) {
 	})
 }
 
-// WSHandler 返回 `GET /api/v1/orbs/{id}/desktop/ws?ticket=…` 的处理器：票据无效 → 401（升级前）；orb 不存在 → 404；
-// 之后：观看者名额 → 唤醒 → DialDesk → 双向拷贝。客户端发来的每条消息记一次（合并后的）用户交互。
+// WSHandler 返回 `GET /api/v1/orbs/{id}/desktop/ws?ticket=…[&screen=…]` 的处理器：票据无效 → 401（升级前）；
+// screen 格式不对 → 400；orb 不存在 → 404；之后：这块屏的观看者名额 → 唤醒（非 main 屏要求 orbd 声明 desktop-screens，
+// 否则 4409）→ DialDesk（orbd 先拉起已 park 的屏）→ 双向拷贝。客户端发来的每条消息记一次（合并后的）用户交互。
 func (s *Service) WSHandler() http.Handler {
 	return http.HandlerFunc(s.serveWS)
 }
@@ -61,6 +63,12 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orbID := chi.URLParam(r, "id")
+	screen := r.URL.Query().Get("screen")
+	if screen != "" && !orbs.ValidScreenID(screen) {
+		http.Error(w, `{"code":"invalid_request","message":"invalid screen"}`, http.StatusBadRequest)
+		return
+	}
+	k := keyOf(orbID, screen)
 	if _, err := s.o.Get(r.Context(), orbID); err != nil {
 		if errors.Is(err, orbs.ErrNotFound) {
 			http.Error(w, `{"code":"not_found","message":"orb not found"}`, http.StatusNotFound)
@@ -78,9 +86,9 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(wsReadLimit)
 	ctx, cancel := context.WithCancel(s.ctx)
-	c := &deskConn{orbID: orbID, principal: p, ws: ws, ctx: ctx, cancel: cancel}
+	c := &deskConn{key: k, principal: p, ws: ws, ctx: ctx, cancel: cancel}
 	if s.onWSDone != nil {
-		defer s.onWSDone(orbID)
+		defer s.onWSDone(k.String())
 	}
 	defer c.closeWith(websocket.StatusNormalClosure, "")
 	if !s.register(c) {
@@ -95,7 +103,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.o.EnsureUsable(ctx, orbID, orbs.FeatureDesktop, true, wakeWait); err != nil {
+	if err := s.usable(ctx, k, orbs.FeatureDesktop, true, wakeWait); err != nil {
 		switch {
 		case errors.Is(err, orbs.ErrOrbdOutdated):
 			c.closeWith(closeOutdated, "orbd_outdated")
@@ -106,7 +114,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	desk, err := s.o.DialDesk(ctx, orbID)
+	desk, err := s.o.DialDesk(ctx, orbID, k.Screen)
 	if err != nil {
 		reason := "failed"
 		var de *orbs.DeskDialError
@@ -117,7 +125,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 			c.closeWith(closeOutdated, "orbd_outdated")
 			return
 		}
-		slog.Info("桌面不可达", "orb", orbID, "err", err)
+		slog.Info("桌面不可达", "screen", k.String(), "err", err)
 		c.closeWith(closeUnreachable, reason)
 		return
 	}
@@ -136,7 +144,7 @@ func (s *Service) pumpToOrb(c *deskConn, desk net.Conn) {
 		if err != nil {
 			return
 		}
-		s.o.TouchUserCoalesced(c.ctx, c.orbID)
+		s.o.TouchUserCoalesced(c.ctx, c.key.OrbID)
 		if _, err := desk.Write(data); err != nil {
 			return
 		}
@@ -166,21 +174,21 @@ func (s *Service) pumpToClient(c *deskConn, desk net.Conn) {
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) && c.ctx.Err() == nil {
-				slog.Debug("desk 流读取结束", "orb", c.orbID, "err", err)
+				slog.Debug("desk 流读取结束", "screen", c.key.String(), "err", err)
 			}
 			return
 		}
 	}
 }
 
-// register 登记观看者；超过每 orb 上限返回 false。
+// register 登记观看者；超过每块屏的上限返回 false。
 func (s *Service) register(c *deskConn) bool {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if s.viewers[c.orbID] >= maxViewers {
+	if s.viewers[c.key] >= maxViewers {
 		return false
 	}
-	s.viewers[c.orbID]++
+	s.viewers[c.key]++
 	s.conns[c] = struct{}{}
 	return true
 }
@@ -192,8 +200,8 @@ func (s *Service) unregister(c *deskConn) {
 		return
 	}
 	delete(s.conns, c)
-	if s.viewers[c.orbID]--; s.viewers[c.orbID] <= 0 {
-		delete(s.viewers, c.orbID)
+	if s.viewers[c.key]--; s.viewers[c.key] <= 0 {
+		delete(s.viewers, c.key)
 	}
 }
 

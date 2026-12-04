@@ -83,7 +83,7 @@ type computerState struct {
 	// tools 是按绑定键的工具定义缓存。共享电脑的那份启动后第一次读取时取 assistant_settings 的值作初值，更新时一并存库；
 	// 独立电脑的只在内存（持久化留到 M45）。
 	tools map[string]computerToolCache
-	// leases 是共享电脑的跨 Bot 租约（M44）。
+	// leases 是屏幕锁（M45 D3）与旧 orbd 上共享电脑的跨 Bot 租约（M44），见 computer_lease.go。
 	leases leaseBook
 	// wait / poll（仅测试）覆盖 computerReadyWait / computerPoll。
 	wait, poll time.Duration
@@ -167,6 +167,9 @@ type compTarget struct {
 	bot db.Bot
 	// key 是单飞锁、工具定义缓存与租约的键：共享电脑为 compShared，独立电脑为它的 orb id；不用电脑为空。
 	key string
+	// screen 是这个 Bot 在电脑上的屏（M45），multi 是电脑的 orbd 是否支持多屏；都在解析出电脑之后由 withScreen 填写。
+	screen string
+	multi  bool
 }
 
 func (t compTarget) none() bool   { return t.key == "" }
@@ -197,6 +200,47 @@ func targetOf(b db.Bot) compTarget {
 		return compTarget{bot: b, key: compShared}
 	}
 	return compTarget{bot: b, key: b.ComputerBinding}
+}
+
+// multiScreen 报告电脑 o 的 orbd 是否支持多屏：有活动 link 时看 hello 的 desktop-screens；离线（Features 为 nil）时按库里
+// 是否上报过非 main 屏推断（只有支持多屏的 orbd 才会上报）。
+func multiScreen(o apigen.Orb) bool {
+	if o.Features != nil {
+		return slices.Contains(o.Features, orbs.FeatureDesktopScreens)
+	}
+	return len(o.Screens) > 0
+}
+
+// withScreen 按电脑 o 填写 t 的屏（M45）：共享电脑且 orbd 支持多屏时主 Bot 用 main、专职 Bot 用它的 short_id（小写）；
+// 独立电脑与旧 orbd 只有 main。short_id 不是合法的屏幕 id（或撞上 main）→ computer_unavailable 并写明。
+func (t compTarget) withScreen(o apigen.Orb) (compTarget, error) {
+	t.multi, t.screen = multiScreen(o), orbs.MainScreen
+	if !t.multi || !t.shared() || bots.IsPrimary(t.bot) {
+		return t, nil
+	}
+	id := strings.ToLower(bots.ShortID(t.bot))
+	if !orbs.ValidScreenID(id) || id == orbs.MainScreen {
+		return t, errf(CodeComputerUnavailable, "this bot's short id %q cannot name its own screen on the shared computer "+
+			"(it must match ^[a-z0-9]{1,16}$ and not be %q); ask the owner to give it its own computer in Settings → Bots", id, orbs.MainScreen)
+	}
+	t.screen = id
+	return t, nil
+}
+
+// screenParam 是 computer.call / computer.cancel 的 screen：main 省略（旧 orbd 不认识这个字段也照旧工作）。
+func (t compTarget) screenParam() *string {
+	if t.screen == "" || t.screen == orbs.MainScreen {
+		return nil
+	}
+	return &t.screen
+}
+
+// screenQuery 是 orbd 本机 /desktop/* 路由的 ?screen=：main 省略。
+func (t compTarget) screenQuery() url.Values {
+	if p := t.screenParam(); p != nil {
+		return url.Values{"screen": {*p}}
+	}
+	return nil
 }
 
 // isOwnBinding 报告绑定原值是否是独立电脑的 orb id。
@@ -280,34 +324,50 @@ func (s *Service) useComputer(ctx context.Context, botID string) (string, error)
 	return s.useTarget(ctx, t)
 }
 
-// useTarget 返回 t 可用的电脑（按绑定键单飞）。共享电脑没有则按助手设置的 provider 与类型创建；独立电脑不存在、已删除、
+// useTarget 返回 t 可用的电脑的 orb id（见 useOrb）。
+func (s *Service) useTarget(ctx context.Context, t compTarget) (string, error) {
+	o, err := s.useOrb(ctx, t)
+	return o.ID, err
+}
+
+// useScreen 返回 t 可用的电脑，以及填好了屏（withScreen）的 t。
+func (s *Service) useScreen(ctx context.Context, t compTarget) (compTarget, string, error) {
+	o, err := s.useOrb(ctx, t)
+	if err != nil {
+		return t, "", err
+	}
+	t, err = t.withScreen(o)
+	return t, o.ID, err
+}
+
+// useOrb 返回 t 可用的电脑（按绑定键单飞）。共享电脑没有则按助手设置的 provider 与类型创建；独立电脑不存在、已删除、
 // 失败或唤醒不了 → computer_unavailable。非 ready 则唤醒并等到 ready 且 hello 含 computer，至多 computerReadyWait（超时
 // computer_starting）。随后记一次 agent 活动，并在需要时刷新工具定义缓存。
-func (s *Service) useTarget(ctx context.Context, t compTarget) (string, error) {
+func (s *Service) useOrb(ctx context.Context, t compTarget) (apigen.Orb, error) {
 	if t.none() {
-		return "", errComputerNone()
+		return apigen.Orb{}, errComputerNone()
 	}
 	m, err := s.machinesOr()
 	if err != nil {
-		return "", err
+		return apigen.Orb{}, err
 	}
 	if err := s.comp.lock(ctx, t.key); err != nil {
-		return "", err
+		return apigen.Orb{}, err
 	}
 	defer s.comp.unlock(t.key)
 	o, ok, err := m.Computer(ctx, t.owner())
 	if err != nil {
-		return "", err
+		return apigen.Orb{}, err
 	}
 	if t.shared() {
 		if !ok || computerGone(o) {
 			if o, err = s.createComputer(ctx, m, ""); err != nil {
-				return "", err
+				return apigen.Orb{}, err
 			}
 			slog.Info("coord: 已创建共享的助手电脑", "orb", o.ID)
 		}
 	} else if !ok || o.ID != t.key || computerGone(o) || string(o.State) == orbs.StateFailed {
-		return "", errComputerUnavailable()
+		return apigen.Orb{}, errComputerUnavailable()
 	}
 	wait, poll := computerReadyWait, computerPoll
 	if s.comp.wait > 0 {
@@ -324,7 +384,7 @@ func (s *Service) useTarget(ctx context.Context, t compTarget) (string, error) {
 	for {
 		ready, err := computerReady(o)
 		if err != nil {
-			return "", err
+			return apigen.Orb{}, err
 		}
 		if ready {
 			break
@@ -332,38 +392,38 @@ func (s *Service) useTarget(ctx context.Context, t compTarget) (string, error) {
 		switch string(o.State) {
 		case orbs.StateFrozen, orbs.StateStopped, orbs.StateFailed, orbs.StateFreezing, orbs.StateStopping:
 			if string(o.State) == orbs.StateFailed && !t.shared() {
-				return "", errComputerUnavailable()
+				return apigen.Orb{}, errComputerUnavailable()
 			}
 			if !woke {
 				if err := m.Wake(ctx, o.ID); err != nil {
 					if !t.shared() && wakeUnavailable(err) {
-						return "", errComputerUnavailable()
+						return apigen.Orb{}, errComputerUnavailable()
 					}
-					return "", err
+					return apigen.Orb{}, err
 				}
 				woke = true
 			}
 		case orbs.StateDeleting, orbs.StateDeleted:
 			if !t.shared() {
-				return "", errComputerUnavailable()
+				return apigen.Orb{}, errComputerUnavailable()
 			}
-			return "", orbs.ErrOrbGone
+			return apigen.Orb{}, orbs.ErrOrbGone
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return apigen.Orb{}, ctx.Err()
 		case <-deadline.C:
-			return "", errf(CodeComputerStarting, "your computer is still starting; try again in a minute")
+			return apigen.Orb{}, errf(CodeComputerStarting, "your computer is still starting; try again in a minute")
 		case <-tick.C:
 		}
 		if o, ok, err = m.Computer(ctx, t.owner()); err != nil {
-			return "", err
+			return apigen.Orb{}, err
 		}
 		if !ok || !t.shared() && o.ID != t.key {
 			if !t.shared() {
-				return "", errComputerUnavailable()
+				return apigen.Orb{}, errComputerUnavailable()
 			}
-			return "", orbs.ErrOrbGone
+			return apigen.Orb{}, orbs.ErrOrbGone
 		}
 	}
 	m.TouchAgent(ctx, o.ID)
@@ -371,7 +431,7 @@ func (s *Service) useTarget(ctx context.Context, t compTarget) (string, error) {
 		// 工具定义取不到不影响文件传输；computer_* 调用会各自报错
 		slog.Warn("coord: 取助手的电脑的工具定义失败", "orb", o.ID, "err", err)
 	}
-	return o.ID, nil
+	return o, nil
 }
 
 // computerReady 报告电脑是否可用：ready 且已 hello 的 link 上报了 computer。link 在但没有该特性 → orbd_outdated。
@@ -594,12 +654,43 @@ func (s *Service) computerTool(ctx context.Context, c toolCtx) threads.HostToolR
 	return threads.HostToolResult{Text: jsonText(v), Details: v}
 }
 
-// takeLease 在共享电脑上为对话 c 所属的 Bot 取租约（独立电脑不加锁，返回空操作），返回调用结束时的放回函数。
+// takeLease 为对话 c 取电脑的锁（t 已经 withScreen），返回调用结束时的放回函数：orbd 支持多屏时取这块屏的屏幕锁
+// （持有者是对话，M45 D3）；旧 orbd 上的共享电脑取跨 Bot 的整机租约（M44）；旧 orbd 上的独立电脑不加锁。
 func (s *Service) takeLease(ctx context.Context, c toolCtx, t compTarget) (func(), error) {
-	if !t.shared() {
-		return func() {}, nil
+	switch {
+	case t.multi:
+		return s.comp.leases.acquire(ctx, t.key+"/"+t.screen, c.ThreadID, "", c.ThreadID, func(holder, _ string) error {
+			return errf(CodeScreenBusy, "your screen is in use by another conversation of yours (%q); it is freed when that conversation's turn ends "+
+				"or after 2 idle minutes, so do something that does not need the computer and try again later", s.conversationTitle(ctx, holder))
+		})
+	case t.shared():
+		return s.comp.leases.acquire(ctx, t.key, t.bot.ID, leaseName(t.bot), c.ThreadID, computerBusy)
 	}
-	return s.comp.leases.acquire(ctx, t.key, t.bot.ID, leaseName(t.bot), c.ThreadID)
+	return func() {}, nil
+}
+
+// computerBusy 是旧 orbd 上共享电脑的整机租约排队超时的错误（M44）。
+func computerBusy(_, name string) error {
+	return errf(CodeComputerBusy, "%s is using the shared computer", name)
+}
+
+// conversationTitle 是 screen_busy 里对持有对话的称呼：标题，没有标题时用 id。
+func (s *Service) conversationTitle(ctx context.Context, threadID string) string {
+	if t, err := s.st.Q.GetThread(context.WithoutCancel(ctx), threadID); err == nil && t.Title != "" {
+		return t.Title
+	}
+	return threadID
+}
+
+// CodeScreenUnavailable 是 orbd 拉起这个 Bot 的屏失败（M45；orbd 的同名错误码，换成说给助手听的消息，HTTP 503）。
+const CodeScreenUnavailable = "screen_unavailable"
+
+// screenErr 把 orbd 的 screen_unavailable 换成说给助手听的消息（码不变）；其余原样返回。
+func screenErr(err error) error {
+	if errCode(err) == CodeScreenUnavailable {
+		return errf(CodeScreenUnavailable, "Your screen on the computer could not start; try again in a minute, or ask the owner to check the computer in Settings → Bots")
+	}
+	return err
 }
 
 // computerCallParams 是 computer.call 的参数（args 原样转发，不经 map 往返）。
@@ -608,24 +699,27 @@ type computerCallParams struct {
 	Tool       string          `json:"tool"`
 	Args       json.RawMessage `json:"args"`
 	TimeoutSec int             `json:"timeoutSec"`
+	// Screen 是执行的屏（M45）；省略 = main。
+	Screen *string `json:"screen,omitempty"`
 }
 
-// computerProxy 把 computer_<name> 转给电脑里的执行器：共享电脑先取租约；结果原样透传，流式输出转成 host_tool_update，
-// 调用被取消（omp 取消或超时）时向 orbd 发 computer.cancel。
+// computerProxy 把 computer_<name> 转给电脑里这个 Bot 的屏的执行器：先取锁（takeLease）；结果原样透传，流式输出转成
+// host_tool_update，调用被取消（omp 取消或超时）时向 orbd 发 computer.cancel。
 func (s *Service) computerProxy(ctx context.Context, c toolCtx, t compTarget) threads.HostToolResult {
 	name := strings.TrimPrefix(c.Name, computerToolPrefix)
 	if !slices.ContainsFunc(s.computerToolList(ctx, t.key), func(d apigen.OmpFrame) bool { return d["name"] == name }) {
 		return failResult(errf("unknown_tool", "no tool named %q (call computer_status first)", c.Name))
+	}
+	// 先解析电脑：锁的形态（屏幕锁或整机租约）取决于 orbd 是否支持多屏
+	t, orbID, err := s.useScreen(ctx, t)
+	if err != nil {
+		return failResult(err)
 	}
 	release, err := s.takeLease(ctx, c, t)
 	if err != nil {
 		return failResult(err)
 	}
 	defer release()
-	orbID, err := s.useTarget(ctx, t)
-	if err != nil {
-		return failResult(err)
-	}
 	m := s.machines
 	// callId 由控制面生成：omp 的调用 id 只在一个对话内唯一
 	callID := ids.New("ccl")
@@ -640,18 +734,19 @@ func (s *Service) computerProxy(ctx context.Context, c toolCtx, t compTarget) th
 		Result json.RawMessage `json:"result"`
 	}
 	err = m.ComputerCall(ctx, orbID, string(apigen.MethodComputerCall), computerCallParams{
-		CallID: callID, Tool: name, Args: args, TimeoutSec: int(computerCallTimeout / time.Second),
+		CallID: callID, Tool: name, Args: args, TimeoutSec: int(computerCallTimeout / time.Second), Screen: t.screenParam(),
 	}, &res)
 	stop()
 	if err != nil {
 		if ctx.Err() != nil {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), computerCancelWait)
-			if cerr := m.ComputerCall(cctx, orbID, string(apigen.MethodComputerCancel), apigen.LinkCtlComputerCancelParams{CallID: callID}, nil); cerr != nil {
+			if cerr := m.ComputerCall(cctx, orbID, string(apigen.MethodComputerCancel),
+				apigen.LinkCtlComputerCancelParams{CallID: callID, Screen: t.screenParam()}, nil); cerr != nil {
 				slog.Warn("coord: 取消助手的电脑里的工具失败", "orb", orbID, "call", callID, "err", cerr)
 			}
 			cancel()
 		}
-		return failResult(err)
+		return failResult(screenErr(err))
 	}
 	if len(res.Result) == 0 || string(res.Result) == "null" {
 		return failResult(errf("orbd_error", "your computer answered without a result"))
@@ -679,7 +774,7 @@ func (s *Service) touchWhileRunning(ctx context.Context, m Machines, orbID strin
 	return func() { close(done) }
 }
 
-// toolComputerStatus 执行 computer_status：确保电脑可用并返回其状态。
+// toolComputerStatus 执行 computer_status：确保电脑可用并返回其状态（含这个 Bot 的屏）。
 func (s *Service) toolComputerStatus(ctx context.Context, t compTarget) (any, error) {
 	if _, err := s.useTarget(ctx, t); err != nil {
 		return nil, err
@@ -688,7 +783,8 @@ func (s *Service) toolComputerStatus(ctx context.Context, t compTarget) (any, er
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"orbId": st.OrbID, "state": st.State, "type": st.Type, "providerName": st.ProviderName, "toolsReady": st.ToolsReady}
+	out := map[string]any{"orbId": st.OrbID, "state": st.State, "type": st.Type, "providerName": st.ProviderName, "toolsReady": st.ToolsReady,
+		"screen": st.Screen}
 	if st.ToolsReady {
 		out["note"] = "Your computer is ready. If the computer_* tools are not in your tool list yet, they become available from your next turn."
 	}
@@ -864,20 +960,28 @@ func (s *Service) toolComputerRecord(ctx context.Context, c toolCtx, t compTarge
 	return r
 }
 
-// recordStart 开始录制（共享电脑先取租约），详情为 {path}（录制完成后视频所在的电脑路径）。
+// recordStart 开始录制这个 Bot 的屏（先取锁），详情为 {path}（录制完成后视频所在的电脑路径）。非 main 屏先让 orbd 拉起
+// （已 park 或还没建过时；录屏路由本身不会拉起屏）。
 func (s *Service) recordStart(ctx context.Context, c toolCtx, t compTarget) (threads.HostToolResult, error) {
+	t, orbID, err := s.useScreen(ctx, t)
+	if err != nil {
+		return threads.HostToolResult{}, err
+	}
 	release, err := s.takeLease(ctx, c, t)
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
 	defer release()
-	orbID, err := s.useTarget(ctx, t)
-	if err != nil {
-		return threads.HostToolResult{}, err
+	if p := t.screenParam(); p != nil {
+		res, err := s.orbDoAt(ctx, s.machines, orbID, nil, orbRequest{method: http.MethodPost, path: "/desktop/screens/" + *p + "/ensure"})
+		if err != nil {
+			return threads.HostToolResult{}, screenErr(err)
+		}
+		res.Body.Close()
 	}
-	res, err := s.orbDoAt(ctx, s.machines, orbID, nil, orbRequest{method: http.MethodPost, path: "/desktop/record/start"})
+	res, err := s.orbDoAt(ctx, s.machines, orbID, nil, orbRequest{method: http.MethodPost, path: "/desktop/record/start", query: t.screenQuery()})
 	if err != nil {
-		return threads.HostToolResult{}, err
+		return threads.HostToolResult{}, screenErr(err)
 	}
 	defer res.Body.Close()
 	var v struct {
@@ -891,7 +995,8 @@ func (s *Service) recordStart(ctx context.Context, c toolCtx, t compTarget) (thr
 	return threads.HostToolResult{Text: text, Details: v}, nil
 }
 
-// recordStop 结束录制并按大小决定是否存进文件库；存库失败时视频仍留在电脑上，结果照常给出（录制已被 orbd 取走，不能丢）。
+// recordStop 结束这个 Bot 的屏上的录制（只停自己屏的：?screen= 选屏，别的屏的录制不受影响），并按大小决定是否存进文件库；
+// 存库失败时视频仍留在电脑上，结果照常给出（录制已被 orbd 取走，不能丢）。
 func (s *Service) recordStop(ctx context.Context, c toolCtx, t compTarget) (threads.HostToolResult, error) {
 	if err := s.libraryReady(); err != nil {
 		return threads.HostToolResult{}, err
@@ -900,11 +1005,11 @@ func (s *Service) recordStop(ctx context.Context, c toolCtx, t compTarget) (thre
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
-	orbID, err := s.useTarget(ctx, t)
+	t, orbID, err := s.useScreen(ctx, t)
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
-	res, err := s.orbDoAt(ctx, s.machines, orbID, nil, orbRequest{method: http.MethodPost, path: "/desktop/record/stop"})
+	res, err := s.orbDoAt(ctx, s.machines, orbID, nil, orbRequest{method: http.MethodPost, path: "/desktop/record/stop", query: t.screenQuery()})
 	if err != nil {
 		return threads.HostToolResult{}, err
 	}
@@ -957,6 +1062,9 @@ func recordErr(err error) error {
 		return err
 	}
 	switch e.Code {
+	case "screen_not_found":
+		// 这块屏还没建过：上面不可能有录制
+		return errf("not_recording", "no recording is running on your computer")
 	case "already_recording":
 		return errf(e.Code, "a recording is already running on your computer; call computer_record with action stop first")
 	case "not_recording":
@@ -981,9 +1089,10 @@ func (s *Service) ComputerStatus(ctx context.Context, botID string) (apigen.Assi
 	return s.computerStatus(ctx, t)
 }
 
-// computerStatus 返回 t 的电脑的状态。独立电脑只认绑定的那台。
+// computerStatus 返回 t 的电脑的状态。独立电脑只认绑定的那台。M45：带这个 Bot 的屏（short_id 不能作屏幕 id 时省略，
+// 调用时报错）、是否共享，以及这块屏借用的 Profile。
 func (s *Service) computerStatus(ctx context.Context, t compTarget) (apigen.AssistantComputer, error) {
-	out := apigen.AssistantComputer{Binding: new(t.binding())}
+	out := apigen.AssistantComputer{Binding: new(t.binding()), Shared: new(t.shared())}
 	if t.none() {
 		return out, nil
 	}
@@ -1000,10 +1109,31 @@ func (s *Service) computerStatus(ctx context.Context, t compTarget) (apigen.Assi
 	if err != nil {
 		return apigen.AssistantComputer{}, err
 	}
-	if ok && (t.shared() || o.ID == t.key) {
-		out.OrbID, out.State, out.ProviderName, out.Type = &o.ID, &o.State, o.ProviderName, &o.Type
+	if !ok || !t.shared() && o.ID != t.key {
+		return out, nil
+	}
+	out.OrbID, out.State, out.ProviderName, out.Type = &o.ID, &o.State, o.ProviderName, &o.Type
+	if st, err := t.withScreen(o); err == nil {
+		out.Screen = &st.screen
+		out.ProfileID, out.ProfileMode, err = s.screenProfile(ctx, o.ID, st.screen)
+		if err != nil {
+			return apigen.AssistantComputer{}, err
+		}
 	}
 	return out, nil
+}
+
+// screenProfile 返回电脑 orbID 上 screen 这块屏借用的 Profile 与使用方式（没有借用时都为 nil）。直接读 orb_desktops：
+// 先借 Profile、还没用过的屏 orbd 没上报过，不在 Orb.screens 里，但绑定已经在库里。
+func (s *Service) screenProfile(ctx context.Context, orbID, screen string) (*string, *apigen.BrowserProfileAccess, error) {
+	d, err := s.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: screen})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil || d.ProfileID == nil {
+		return nil, nil, err
+	}
+	return d.ProfileID, new(apigen.BrowserProfileAccess(d.ProfileMode)), nil
 }
 
 // WakeComputer 唤醒 Bot botID 的电脑（共享电脑没有则创建），等到就绪。
@@ -1077,7 +1207,7 @@ func (s *Service) ResetComputer(ctx context.Context, botID string) (apigen.Assis
 		if err != nil {
 			return apigen.AssistantComputer{}, err
 		}
-		return apigen.AssistantComputer{Binding: new(t.binding()), ToolsReady: hasComputerTools(tools)}, nil
+		return apigen.AssistantComputer{Binding: new(t.binding()), Shared: new(true), ToolsReady: hasComputerTools(tools)}, nil
 	}
 	n, err := s.createComputer(ctx, m, t.bot.ID)
 	if err != nil {

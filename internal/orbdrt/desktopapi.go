@@ -16,20 +16,28 @@ import (
 
 // 桌面本机 API（M8 计划 2.7，docs/protocol.md「orbd 本机 API（desktop 特性）」）与 orbd.sock 方法（2.10）。
 // 桌面未启用（r.desk == nil）时这些路由回 404 not_found、sock 方法回 not_supported。
+// M45：/desktop/* 接受 `?screen=`（缺省 main）；非 main 屏不存在回 404 screen_not_found，只有 PUT / DELETE /desktop/profile
+// 会顺带登记它（已 park，好在第一次拉起之前装进 Profile）。屏幕的拉起与 park 见 deskscreens.go。orbd.sock 方法只作用于 main。
 
 var profileIDRe = regexp.MustCompile(`^bpf_[0-9A-Z]{26}$`)
 
 // deskRoutes 把桌面路由挂到本机 API。
 func (r *Runtime) deskRoutes(mux *http.ServeMux) {
-	route := func(pattern string, h func(*desktop, http.ResponseWriter, *http.Request)) {
+	routeOn := func(create bool, pattern string, h func(*desktop, http.ResponseWriter, *http.Request)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 			if r.desk == nil {
 				writeErr(w, errf(http.StatusNotFound, "not_found", "the desktop is not enabled on this orb"))
 				return
 			}
-			h(r.desk, w, req)
+			d, err := r.desk.set.screenOf(req, create)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			h(d, w, req)
 		})
 	}
+	route := func(pattern string, h func(*desktop, http.ResponseWriter, *http.Request)) { routeOn(false, pattern, h) }
 	route("GET /desktop/state", func(d *desktop, w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, d.snapshot())
 	})
@@ -38,8 +46,8 @@ func (r *Runtime) deskRoutes(mux *http.ServeMux) {
 		d.stopBrowser(browserStopGrace)
 		writeJSON(w, http.StatusOK, d.snapshot())
 	})
-	route("PUT /desktop/profile", (*desktop).handleProfilePut)
-	route("DELETE /desktop/profile", (*desktop).handleProfileDelete)
+	routeOn(true, "PUT /desktop/profile", (*desktop).handleProfilePut)
+	routeOn(true, "DELETE /desktop/profile", (*desktop).handleProfileDelete)
 	route("GET /desktop/profile/export", (*desktop).handleProfileExport)
 	route("POST /desktop/control/take", func(d *desktop, w http.ResponseWriter, _ *http.Request) {
 		d.takeControl()
@@ -67,6 +75,8 @@ func (r *Runtime) deskRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, d.snapshot())
 	})
 	route("GET /desktop/apps/{id}/icon", (*desktop).handleAppIcon)
+	// M45 屏幕管理（不看 ?screen=：屏由路径里的 id 指定）。
+	r.screenRoutes(route)
 }
 
 func (d *desktop) handleBrowserStart(w http.ResponseWriter, req *http.Request) {
@@ -360,6 +370,7 @@ func (d *desktop) result() orbsock.DesktopResult {
 			name = d.marker.ProfileID
 		}
 	}
+	display := d.display
 	d.mu.Unlock()
-	return orbsock.DesktopResult{State: st, Display: desktopDisplay, CDPURL: "http://" + d.cdpAddr(), ProfileName: name}
+	return orbsock.DesktopResult{State: st, Display: display, CDPURL: "http://" + d.cdpAddr(), ProfileName: name}
 }

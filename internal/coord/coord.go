@@ -140,6 +140,8 @@ type Service struct {
 	machines Machines
 	// comp 是助手的电脑的单飞锁与在途调用（M19 第二层）。
 	comp computerState
+	// screens 是助手电脑上按屏的桌面操作（M45，SetScreens 设置）；nil 时 Profile 借用不可用、Bot 归档不 park 屏。
+	screens ComputerScreens
 	// boxes 是 M23 的 box 入口（SetBoxes 设置）；nil 时 create_thread 的 box 参数回 coordinator_unavailable。
 	boxes Boxes
 	// research / topics 是 M26 的后台研究（SetResearch 设置）；nil 时研究员没有工具、orb 内 follow.add 不可用。

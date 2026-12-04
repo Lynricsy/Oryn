@@ -84,7 +84,9 @@ func (s *Service) OnProfileList(ctx context.Context, orbID string, params json.R
 	if err := s.agentCaller(ctx, orbID, p.ThreadID); err != nil {
 		return nil, err
 	}
-	d, ok, err := s.getDesktop(ctx, orbID)
+	// orb 内 agent 只在线程 orb 上（只有 main 屏）
+	k := mainKey(orbID)
+	d, ok, err := s.getDesktop(ctx, k)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +114,7 @@ func (s *Service) OnProfileList(ctx context.Context, orbID string, params json.R
 		}
 		it := apigen.LinkCtlProfileListItem{
 			Name: r.Name, Current: current, SiteCount: r.SiteCount,
-			InUse: r.HolderOrbID != nil && *r.HolderOrbID != orbID,
+			InUse: heldByOther(r, k),
 		}
 		if current {
 			it.Mode = new(apigen.BrowserProfileAccess(d.ProfileMode))
@@ -137,7 +139,8 @@ func (s *Service) OnProfileUse(ctx context.Context, orbID string, params json.Ra
 	if err := s.agentCaller(ctx, orbID, p.ThreadID); err != nil {
 		return nil, err
 	}
-	d, hasDesk, err := s.getDesktop(ctx, orbID)
+	k := mainKey(orbID)
+	d, hasDesk, err := s.getDesktop(ctx, k)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +171,7 @@ func (s *Service) OnProfileUse(ctx context.Context, orbID string, params json.Ra
 		if o.Automation {
 			return nil, errAutomationOrb
 		}
-		if !readonly && target.HolderOrbID != nil && *target.HolderOrbID != orbID {
+		if !readonly && heldByOther(target, k) {
 			return nil, errAgentInUse
 		}
 	} else {
@@ -179,10 +182,10 @@ func (s *Service) OnProfileUse(ctx context.Context, orbID string, params json.Ra
 	if p.Name == "" && hasDesk && d.ProfileID != nil {
 		eventProfile = *d.ProfileID
 	}
-	if err := s.SetOrbProfile(ctx, orbID, target.ID, mode); err != nil {
+	if err := s.SetOrbProfile(ctx, orbID, k.Screen, target.ID, mode); err != nil {
 		return nil, agentCtlErr(err)
 	}
-	st, err := s.browser(ctx, orbID, true)
+	st, err := s.browser(ctx, k, true)
 	if err != nil {
 		return nil, &link.CtlError{Code: codeBrowserFailed, Message: "starting the browser failed: " + agentCtlErr(err).Error()}
 	}
@@ -190,7 +193,7 @@ func (s *Service) OnProfileUse(ctx context.Context, orbID string, params json.Ra
 		return nil, &link.CtlError{Code: codeBrowserFailed, Message: "the browser is " + string(st.Browser) + " after switching the profile"}
 	}
 	if eventProfile != "" {
-		s.event(ctx, eventProfile, orbID, apigen.BrowserProfileEventAgentSelected, map[string]any{"threadId": p.ThreadID, "mode": eventMode})
+		s.event(ctx, eventProfile, k, apigen.BrowserProfileEventAgentSelected, map[string]any{"threadId": p.ThreadID, "mode": eventMode})
 	}
 	// 出口：换绑定时已经下发并等 orbd 确认（BindingChanged），这里取 orbd 回包里转发器的实际状态
 	res := apigen.LinkCtlProfileUseResult{Browser: st.Browser, Proxy: new(orbsock.ProxyLine(st.Proxy))}

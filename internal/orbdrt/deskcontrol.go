@@ -168,6 +168,7 @@ func (d *desktop) takeControl() {
 		d.bumpLocked()
 	}
 	c.renewed = now
+	d.lastActive = now
 	d.armControlTimerLocked(now)
 	d.unlockAndEmit()
 	d.steer(steer, steerUserTook)
@@ -181,6 +182,7 @@ func (d *desktop) releaseControl(auto bool) {
 		return
 	}
 	steer := d.releaseLocked()
+	d.lastActive = time.Now()
 	d.unlockAndEmit()
 	msg := steerUserReleased
 	if auto {
@@ -252,12 +254,14 @@ func (d *desktop) controlTimerFired(gen int) {
 	d.steer(steer, steerAutoReleased)
 }
 
-// viewerJoined / viewerLeft 由 desk 流在对接 Xvnc 前后调用。
+// viewerJoined / viewerLeft 由 desk 流在对接 Xvnc 前后调用。观看者数只在 screens[] 里上报（单屏 orb 的快照不变）。
 func (d *desktop) viewerJoined() {
 	d.mu.Lock()
+	now := time.Now()
 	d.ctl.viewers++
-	d.armControlTimerLocked(time.Now())
-	d.mu.Unlock()
+	d.lastActive = now
+	d.armControlTimerLocked(now)
+	d.unlockAndEmit()
 }
 
 func (d *desktop) viewerLeft() {
@@ -267,8 +271,9 @@ func (d *desktop) viewerLeft() {
 	if d.ctl.viewers == 0 {
 		d.ctl.noViewerSince = now
 	}
+	d.lastActive = now
 	d.armControlTimerLocked(now)
-	d.mu.Unlock()
+	d.unlockAndEmit()
 }
 
 // waitUserRelease 在用户持有控制时等待交还，至多 max；返回是否已不再持有。

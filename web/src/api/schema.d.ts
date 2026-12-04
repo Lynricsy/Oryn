@@ -2330,7 +2330,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/profile": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2379,7 +2385,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/profile/save": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2402,7 +2414,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/browser/start": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2424,7 +2442,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/browser/stop": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2443,7 +2467,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/control": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2469,7 +2499,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/apps/{app}/launch": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2495,7 +2531,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/apps/{app}/icon": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2520,7 +2562,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/windows/{window}/{action}": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2547,7 +2595,13 @@ export interface paths {
     };
     "/api/v1/orbs/{id}/desktop/ws": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -2558,7 +2612,8 @@ export interface paths {
          * 桌面观看与操作通道（WebSocket，二进制消息 = RFB 字节）
          * @description 挂载方式同 `/api/v1/ws`（不经鉴权组，由一次性票据鉴权）。票据无效或已用过 → 升级前 HTTP 401；orb 不存在 → 404。
          *     升级后唤醒 orb（至多 25s）并经 link 的 `desk` 流对接 Xvnc；客户端发来的每条消息都算一次（合并后的）用户交互。
-         *     客户端单条消息 ≤1MiB；写超时 30s；每台 orb ≤8 个观看者。
+         *     客户端单条消息 ≤1MiB；写超时 30s；每块屏 ≤8 个观看者（M45：`screen` 选屏，缺省 `main`；非 `main` 屏而 orbd 不支持
+         *     `desktop-screens` → 关闭码 `4409`；目标屏已 park 时 orbd 先拉起它，拉起失败 → `4502`（reason `screen_unavailable`），绝不退回别的屏）。
          *     关闭码：`4401` 主体被吊销、`4409` `orbd_outdated`、`4410` `orb_deleted`、`4429` 观看者已满、
          *     `4502` 桌面不可达（`display_unavailable` / 拨号失败，reason 为错误码）、`4503` orb 不可用（冻结 / 停机 / 唤醒超时）。
          */
@@ -4625,6 +4680,37 @@ export interface paths {
         put: operations["putBotComputerBinding"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 给 Bot 的屏借用浏览器 Profile（M45）
+         * @description 共享电脑上作用于这个 Bot 的屏（`AssistantComputer.screen`：主 Bot 是 `main`，专职 Bot 是它的 `short_id`；orbd 不支持多屏时
+         *     是 `main`）；独立电脑作用于它的 `main`。电脑没有时先按 `wakeBotComputer` 的规则创建或唤醒。`mode` 语义同
+         *     `BrowserProfileMode` 的 `exclusive` / `readonly`；同一个 Profile 同一时间只能被一块屏独占，被别的屏独占持有 →
+         *     409 `ProfileInUseConflict`，不做任何改动。不用电脑 → 400 `invalid_request`；Profile 不存在 → 404 `profile_not_found`；
+         *     Bot 不存在 → 404 `not_found`。只有主人能做（助手经 `oryn` 调用被拒绝）。
+         */
+        put: operations["putBotComputerProfile"];
+        post?: never;
+        /**
+         * 归还 Bot 的屏借用的浏览器 Profile（M45）
+         * @description 作用的屏同 `putBotComputerProfile`；独占持有的 Profile 先做关闭式保存再释放租约，只读副本直接丢弃。没有借用时幂等。
+         *     不用电脑 → 400 `invalid_request`；Bot 不存在 → 404 `not_found`。只有主人能做。
+         */
+        delete: operations["deleteBotComputerProfile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11531,6 +11617,17 @@ export interface components {
             binding?: string;
             /** @description 改绑的附注（`putBotComputerBinding`：原来的独立电脑没有删除，可以在 orb 列表删除）；省略 = 没有 */
             note?: string;
+            /**
+             * @description M45：这个 Bot 在电脑上的屏。共享电脑且 orbd 支持多屏（hello 含 `desktop-screens`）时主 Bot 为 `main`、专职 Bot 为它的
+             *     `short_id`；独立电脑与旧 orbd 为 `main`。电脑离线时按库里上报过的屏推断。不用电脑或还没有电脑时省略
+             */
+            screen?: components["schemas"]["OrbScreenId"];
+            /** @description M45：用的是共享电脑（`binding = shared`）；不用电脑时为 false */
+            shared?: boolean;
+            /** @description M45：这块屏借用的浏览器 Profile；没有借用时省略 */
+            profileId?: components["schemas"]["BrowserProfileId"];
+            /** @description M45：这块屏使用借用的 Profile 的方式；没有借用时省略 */
+            profileMode?: components["schemas"]["BrowserProfileAccess"];
         };
         /** @description 设置 Bot 的电脑绑定（M44） */
         BotComputerBindingInput: {
@@ -11539,6 +11636,11 @@ export interface components {
              * @enum {string}
              */
             binding: "shared" | "none" | "own";
+        };
+        /** @description 给 Bot 的屏借用浏览器 Profile（M45） */
+        BotComputerProfileInput: {
+            profileId: components["schemas"]["BrowserProfileId"];
+            mode: components["schemas"]["BrowserProfileAccess"];
         };
         OrbType: {
             name: string;
@@ -12264,6 +12366,11 @@ export interface components {
             portals?: components["schemas"]["OrbPortal"][];
             /** @description 桌面镜像（M8）；orbd 上报过 `desktop.state` 才有，orb 已删除时省略 */
             desktop?: components["schemas"]["OrbDesktop"];
+            /**
+             * @description M45：这台 orb 上的每块屏（`main` 在前，其余按 id）。只在 orbd 声明了 `desktop-screens`、且上报过非 `main` 屏时给出
+             *     （共享的助手电脑）；线程 orb、独立电脑与旧 orbd 省略。`main` 一项的 `desktop` 与顶层 `desktop` 相同。
+             */
+            screens?: components["schemas"]["OrbScreen"][];
             /** @description 协调 orb（M9，provider `@host`，跑在控制面宿主上的协调宿主）；为 false 时省略 */
             coordinator?: boolean;
             /** @description 预热池状态（M11a）；不是池 orb 时省略 */
@@ -12305,6 +12412,23 @@ export interface components {
             reclaimAt?: components["schemas"]["TimestampMs"];
             /** @description M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略 */
             reclaimNoticeAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 屏幕 id（M45）：`main` 是原有的那块屏，共享电脑上专职 Bot 的屏是它的 `short_id` */
+        OrbScreenId: string;
+        /**
+         * @description 屏幕状态（M45，orbd 上报）：`starting` 启动中；`ready` 就绪；`parked` 空闲后已停（目录与 Profile 保留，下次使用时重新拉起）；
+         *     `failed` 显示栈刚失败、正按退避重启
+         * @enum {string}
+         */
+        OrbScreenState: "starting" | "ready" | "parked" | "failed";
+        /** @description orb 上的一块屏（M45） */
+        OrbScreen: {
+            id: components["schemas"]["OrbScreenId"];
+            state: components["schemas"]["OrbScreenState"];
+            /** @description orbd 上报的最近一次活动；控制面据此把空闲满 15 分钟的非 `main` 屏 park；未上报时省略 */
+            lastActiveAt?: components["schemas"]["TimestampMs"];
+            /** @description 这块屏的桌面镜像（形态与 `Orb.desktop` 相同，`proxy` 只在 `main` 上给出）；未上报过时省略 */
+            desktop?: components["schemas"]["OrbDesktop"];
         };
         /** @description `swp_<ulid>`（M37 orb 搬迁） */
         SwapOpId: string;
@@ -15344,6 +15468,8 @@ export interface components {
         /**
          * @description 由 orynd 打开（M8），每个桌面观看者一条。orbd 先回一行 `LinkDeskReply` + `\n`；`ok=true` 之后流上是与
          *     Xvnc（unix socket `$HOME/.oryn/vnc.sock`）之间的原始 RFB 字节。只有 hello `features` 含 `desktop` 的 orbd 才接受。
+         *     M45：`screen` 选屏（缺省 `main`，只有 hello 含 `desktop-screens` 的 orbd 认识）；目标屏不存在或已 park 时 orbd 先拉起它再对接，
+         *     拉起失败回 `screen_unavailable`，绝不退回别的屏。
          */
         LinkStreamDesk: {
             /**
@@ -15351,11 +15477,13 @@ export interface components {
              * @enum {string}
              */
             t: "desk";
+            /** @description 要对接的屏幕（M45）；省略 = `main` */
+            screen?: components["schemas"]["LinkDesktopScreenId"];
         };
         /** @description orbd 对 `desk` 流的应答行 */
         LinkDeskReply: {
             ok: boolean;
-            /** @description `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s） */
+            /** @description `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败） */
             code?: string;
             message?: string;
         };
@@ -16158,6 +16286,12 @@ export interface components {
                 [key: string]: unknown;
             };
             timeoutSec: number;
+            /**
+             * @description 在哪块屏的执行器里执行（M45；hello 含 `desktop-screens` 的 orbd）；省略 = `main`。非 `main` 屏不存在或已 park 时 orbd 先拉起它，
+             *     失败回错误 `screen_unavailable`；桌面未启用时非 `main` 回 `not_supported`。每块屏一个执行器进程，`DISPLAY`、session dbus 与
+             *     `browser.cdpUrl`（这块屏的 CDP 前门）按屏设置
+             */
+            screen?: components["schemas"]["LinkDesktopScreenId"];
         };
         LinkCtlComputerCallResult: {
             /** @description 工具结果 `{content, details?, isError?}`（content 可含 image 块） */
@@ -16167,6 +16301,8 @@ export interface components {
         };
         LinkCtlComputerCancelParams: {
             callId: string;
+            /** @description 调用所在的屏（M45）；省略 = `main` */
+            screen?: components["schemas"]["LinkDesktopScreenId"];
         };
         /** @description M19（orbd→orynd 通知）：在途工具的流式部分结果 */
         LinkCtlComputerUpdateParams: {
@@ -16230,6 +16366,45 @@ export interface components {
             windows?: components["schemas"]["OrbDesktopWindow"][];
             /** @description 桌面 Chromium 出口转发器的状态（M36）；转发器没有在运行（监听失败）或旧 orbd 省略 */
             proxy?: components["schemas"]["OrbDesktopProxyState"];
+            /**
+             * @description M45：每块屏的状态（`main` 在前，其余按 id 排序）。只在这台 orb 上存在过非 `main` 屏时出现（含 orbd 启动时从磁盘认出的已 park 屏）；
+             *     线程 orb 与独立电脑永远只有 `main`，省略本字段，快照与旧版完全相同。顶层字段始终是 `main` 屏。
+             *     `lastActiveAt`、`viewers`、`inflight`、`recording` 的变化也触发发送。
+             */
+            screens?: components["schemas"]["LinkDesktopScreen"][];
+        };
+        /** @description 屏幕 id（M45）：orbd 只认不透明 id，不知道 Bot；`main` 是原有的 `:1` */
+        LinkDesktopScreenId: string;
+        /**
+         * @description 屏幕的运行状态（M45）：`starting` 显示栈启动中；`ready` 显示就绪；`parked` 进程已停、目录保留（下次使用时重新拉起）；
+         *     `failed` 显示栈刚失败、正按退避重启
+         * @enum {string}
+         */
+        LinkDesktopScreenState: "starting" | "ready" | "parked" | "failed";
+        /** @description 一块屏的状态（M45，`desktop.state` 的 `screens[]` 与本机 API `/desktop/screens*`）；字段含义同 `LinkCtlDesktopStateParams` 顶层同名字段 */
+        LinkDesktopScreen: {
+            id: components["schemas"]["LinkDesktopScreenId"];
+            /** @description X 显示（`main` 恒为 `:1`，其余每次拉起时从 `:2` 起取第一个空闲号）；已 park 的屏为空串 */
+            display: string;
+            state: components["schemas"]["LinkDesktopScreenState"];
+            displayReady: boolean;
+            browser: components["schemas"]["OrbBrowserStatus"];
+            control?: components["schemas"]["OrbDesktopControl"];
+            windows?: components["schemas"]["OrbDesktopWindow"][];
+            apps?: components["schemas"]["OrbDesktopApp"][];
+            /** @description 这块屏本地标记里的 Profile；省略 = 没有 */
+            profileId?: string;
+            profileMode?: components["schemas"]["BrowserProfileAccess"];
+            readonlyReason?: components["schemas"]["BrowserProfileReadonlyReason"];
+            dirty: boolean;
+            /** @description 这块屏有录制在进行或正在开始 */
+            recording: boolean;
+            /** @description 当前对接这块屏的 desk 流数 */
+            viewers: number;
+            /** @description 这块屏的执行器上进行中的 `computer.start` / `computer.call` 数 */
+            inflight: number;
+            /** @description 最近一次活动（拉起、观看者进出、接管 / 交还、录制开始 / 结束、执行器调用开始 / 结束）；控制面据此判定空闲 park */
+            lastActiveAt: components["schemas"]["TimestampMs"];
         };
         /**
          * @description orynd→orbd 请求（M8；仅对 `features` 含 `desktop` 的 orbd；结果 `LinkCtlOkResult`，10s，失败只记日志）。
@@ -16245,6 +16420,8 @@ export interface components {
             profileId: components["schemas"]["BrowserProfileId"];
             mode: components["schemas"]["BrowserProfileAccess"];
             reason: components["schemas"]["BrowserProfileReadonlyReason"];
+            /** @description 作用于哪块屏的标记（M45）；省略 = `main`；这块屏不存在 → `profile_mismatch` */
+            screen?: components["schemas"]["LinkDesktopScreenId"];
             /**
              * @deprecated
              * @description 已废弃，控制面不再发送
@@ -16553,6 +16730,11 @@ export interface components {
         OwnerMemoryFactIdPath: string;
         OwnerMemoryExplicitIdPath: string;
         OrbIdPath: components["schemas"]["OrbId"];
+        /**
+         * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+         *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+         */
+        OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
@@ -20084,7 +20266,13 @@ export interface operations {
     };
     setOrbDesktopProfile: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20147,7 +20335,13 @@ export interface operations {
     };
     saveOrbDesktopProfile: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20170,7 +20364,13 @@ export interface operations {
     };
     startOrbBrowser: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20193,7 +20393,13 @@ export interface operations {
     };
     stopOrbBrowser: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20216,7 +20422,13 @@ export interface operations {
     };
     setOrbDesktopControl: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20243,7 +20455,13 @@ export interface operations {
     };
     launchOrbDesktopApp: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20267,7 +20485,13 @@ export interface operations {
     };
     getOrbDesktopAppIcon: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20294,7 +20518,13 @@ export interface operations {
     };
     operateOrbDesktopWindow: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["OrbIdPath"];
@@ -20320,6 +20550,11 @@ export interface operations {
     orbDesktopSocket: {
         parameters: {
             query: {
+                /**
+                 * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
+                 *     对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+                 */
+                screen?: components["parameters"]["OrbScreenQuery"];
                 /** @description `POST /api/v1/ws-ticket` 签发的票据 */
                 ticket: string;
             };
@@ -23622,6 +23857,65 @@ export interface operations {
         };
         responses: {
             /** @description 改绑后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotComputerProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotComputerProfileInput"];
+            };
+        };
+        responses: {
+            /** @description 借用后的状态（`profileId` / `profileMode` 为新绑定） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            /** @description `profile_in_use`（其它 409 为普通 `Error`） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileInUseConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBotComputerProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 归还后的状态（`profileId` 省略） */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -53,7 +53,7 @@ func TestLateSaveCannotReacquireAfterTakeover(t *testing.T) {
 
 	b := e.orb("B")
 	e.bind(b, p, "")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p, apigen.BrowserProfileModeTakeover))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, "", p, apigen.BrowserProfileModeTakeover))
 	require.Equal(t, b, *e.get(p).HolderOrbID)
 	require.Equal(t, apigen.OrbDesktopProfileStatusReadonly, e.view(a).Status)
 	// B 没有产生新修订就冻结：租约释放
@@ -172,10 +172,10 @@ func TestLateProfileModeCorrected(t *testing.T) {
 	e.fo.mu.Unlock()
 
 	e.bind(b, p, "")
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, p, apigen.BrowserProfileModeTakeover))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, b, "", p, apigen.BrowserProfileModeTakeover))
 	require.Equal(t, b, *e.get(p).HolderOrbID)
 	// A 反向接管：完整装载、本地独占
-	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, p, apigen.BrowserProfileModeTakeover))
+	require.NoError(t, e.svc.SetOrbProfile(e.ctx, a, "", p, apigen.BrowserProfileModeTakeover))
 	require.Equal(t, a, *e.get(p).HolderOrbID)
 	oa := e.fo.orbd(a)
 	oa.mu.Lock()
@@ -277,7 +277,7 @@ func TestExportTooLargeFromOrbd(t *testing.T) {
 	require.NotNil(t, got.SaveError)
 	assert.Equal(t, "too_large", *got.SaveError)
 	assert.Equal(t, []string{"1.oss"}, e.files(p))
-	_, err := e.svc.Save(e.ctx, a)
+	_, err := e.svc.Save(e.ctx, a, "")
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_too_large", de.Code)

@@ -92,6 +92,8 @@ type Event struct {
 	To    string
 	Orb   db.Orb
 	Seq   int64
+	// Screen：EventDesktop 时是镜像变化的那块屏（M45；空 = 不限于一块屏，例如一次上报涉及多块屏或绑定变化）。
+	Screen string
 }
 
 // Config 是生命周期参数。
@@ -1064,7 +1066,7 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 			}
 		}
 		if p.EgressOverride != nil {
-			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: p.EgressOverride, Now: now, Screen: "main"}); err != nil {
+			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: p.EgressOverride, Now: now, Screen: MainScreen}); err != nil {
 				return err
 			}
 		}

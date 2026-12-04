@@ -91,7 +91,8 @@ type DesktopProxyResolved struct {
 // （空串直连，否则该代理，来源 override）；否则所绑 Profile 的 proxy_id（来源 profile）；否则直连（来源 default）。
 // 状态全在 orb_desktops.proxy_override 与 Profile 绑定上，换 orb（M37 热换 / M39 恢复）时须原样拷到新 orb。
 func ResolveDesktopProxy(ctx context.Context, q *db.Queries, orbID string) (DesktopProxyResolved, error) {
-	d, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
+	// 出口转发器按 orb：有效出口跟随 main 屏的临时覆盖与 Profile 绑定（M45）
+	d, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: MainScreen})
 	if errors.Is(err, sql.ErrNoRows) {
 		return resolveDesktopProxy(ctx, q, nil)
 	}

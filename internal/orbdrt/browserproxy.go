@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,12 +104,13 @@ func (r *Runtime) listenBrowserProxy() net.Listener {
 	return ln
 }
 
-// desktopBrowser 返回桌面浏览器的进程组号与是否处在不稳定窗口（来源归属用）；桌面未启用时为 (0, false)。
-func (r *Runtime) desktopBrowser() (pgid int, unsettled bool) {
+// desktopBrowser 返回各屏桌面浏览器的进程组号（M45：所有屏的浏览器都归属桌面）与是否有屏处在不稳定窗口（来源归属用）；
+// 桌面未启用时为 (nil, false)。
+func (r *Runtime) desktopBrowser() (pgids []int, unsettled bool) {
 	if d := r.desk; d != nil {
-		return d.proxyBrowser()
+		return d.set.browserGroups()
 	}
-	return 0, false
+	return nil, false
 }
 
 // browserProxyChanged 在转发器需要上报的状态变化后触发一次 desktop.state（桌面未启用时没有上报通道）。
@@ -270,9 +272,9 @@ type browserProxy struct {
 	closed bool
 }
 
-// newBrowserProxy 在 ln 上建转发器（状态 unconfigured）；procRoot 是来源归属读取的 procfs，browser 返回桌面浏览器的
+// newBrowserProxy 在 ln 上建转发器（状态 unconfigured）；procRoot 是来源归属读取的 procfs，browser 返回各屏桌面浏览器的
 // 进程组号与是否处在不稳定窗口，onChange 见 browserProxy.onChange（可为 nil）。
-func newBrowserProxy(ln net.Listener, procRoot string, browser func() (int, bool), log *slog.Logger, onChange func()) *browserProxy {
+func newBrowserProxy(ln net.Listener, procRoot string, browser func() ([]int, bool), log *slog.Logger, onChange func()) *browserProxy {
 	ip, port := net.IPv4(127, 0, 0, 1), 0
 	if a, ok := ln.Addr().(*net.TCPAddr); ok {
 		ip, port = a.IP, a.Port
@@ -710,6 +712,7 @@ func (o connOrigin) String() string {
 
 // connAttributor 判定转发器上一条连接是不是桌面浏览器发起的：先找到客户端 socket 的 inode，再在桌面浏览器的进程组
 // （组号等于浏览器 pid）里找持有它的进程。M36 S1 / S3 在真机上验证过这套做法（单次查找 p99 约 1ms）。
+// M45：一台 orb 上可以有多块屏、多个桌面浏览器，任一屏的浏览器进程组都算桌面。
 type connAttributor struct {
 	procRoot string
 	// diag：procRoot 就是本机 /proc 时先用 NETLINK_SOCK_DIAG 按四元组精确查 inode（与 /proc 同一网络命名空间）；
@@ -718,35 +721,39 @@ type connAttributor struct {
 	diagSock sockDiag
 	ip       net.IP // 转发器监听的地址（sock_diag 查询的目的地址）
 	port     int    // 转发器监听的端口
-	// browser 返回桌面浏览器的进程组号（未运行为 0）与是否处在不稳定窗口（启动中、退出后 5s 内）。
-	browser func() (pgid int, unsettled bool)
+	// browser 返回各屏桌面浏览器的进程组号（没在运行的屏不列）与是否有屏处在不稳定窗口（启动中、退出后 5s 内）。
+	browser func() (pgids []int, unsettled bool)
 
-	// mu 保护成员缓存与 socket 索引，并串行化重扫：并发查找排队等同一次重扫，扫完大多直接命中。
-	mu        sync.Mutex
-	pgid      int                 // members 与 socks 所属的进程组
+	// mu 保护各进程组的成员缓存与 socket 索引，并串行化重扫：并发查找排队等同一次重扫，扫完大多直接命中。
+	mu     sync.Mutex
+	groups map[int]*groupCache // 进程组号 → 缓存；不再出现在 browser() 里的组随下一次查找丢弃
+}
+
+// groupCache 是一个浏览器进程组的成员与 socket 索引。
+type groupCache struct {
 	members   []int               // 进程组里持有网络连接的进程（只取网络服务进程，找不到时取全部成员）
 	membersAt time.Time           // members 的扫描时刻
 	socks     map[string]struct{} // members 持有的 socket inode
 }
 
-func newConnAttributor(procRoot string, ip net.IP, port int, browser func() (int, bool)) *connAttributor {
+func newConnAttributor(procRoot string, ip net.IP, port int, browser func() ([]int, bool)) *connAttributor {
 	if procRoot == "" {
 		procRoot = defaultProcRoot
 	}
-	return &connAttributor{procRoot: procRoot, diag: procRoot == defaultProcRoot, ip: ip, port: port, browser: browser}
+	return &connAttributor{procRoot: procRoot, diag: procRoot == defaultProcRoot, ip: ip, port: port, browser: browser, groups: map[int]*groupCache{}}
 }
 
 // close 释放 sock_diag 套接字。
 func (a *connAttributor) close() { a.diagSock.close() }
 
 // attributeConn 判定对端地址为 remote 的连接的来源：
-//   - 持有客户端 socket 的进程在桌面浏览器的进程组里 → originDesktop；
-//   - 找到持有者且确认它不在该进程组里 → originOther；
-//   - 读 /proc 失败（权限、进程已退出）、inode 没找到、持有者没找到（连接建立与扫描之间的竞态），以及桌面浏览器正在
+//   - 持有客户端 socket 的进程在某个桌面浏览器的进程组里 → originDesktop；
+//   - 找到持有者且确认它不在这些进程组里 → originOther；
+//   - 读 /proc 失败（权限、进程已退出）、inode 没找到、持有者没找到（连接建立与扫描之间的竞态），以及有桌面浏览器正在
 //     启动或刚退出（不稳定窗口内本会判成 other 的）→ originUnknown。
 func (a *connAttributor) attributeConn(remote *net.TCPAddr) connOrigin {
-	pgid, unsettled := a.browser()
-	o := a.classify(remote, pgid)
+	pgids, unsettled := a.browser()
+	o := a.classify(remote, pgids)
 	if o == originOther {
 		// 分类期间浏览器可能刚开始启动或刚退出：再看一次窗口。
 		if _, now := a.browser(); unsettled || now {
@@ -756,23 +763,37 @@ func (a *connAttributor) attributeConn(remote *net.TCPAddr) connOrigin {
 	return o
 }
 
-func (a *connAttributor) classify(remote *net.TCPAddr, pgid int) connOrigin {
+func (a *connAttributor) classify(remote *net.TCPAddr, pgids []int) connOrigin {
 	inode, err := a.inode(remote)
 	if err != nil || inode == "" {
 		return originUnknown
 	}
-	if pgid != 0 && a.holds(pgid, inode) {
-		return originDesktop
+	a.prune(pgids)
+	for _, pgid := range pgids {
+		if a.holds(pgid, inode) {
+			return originDesktop
+		}
 	}
 	// 组内没找到：全量扫描确认持有者是谁。
 	pg, err := holderPgrp(a.procRoot, inode)
 	switch {
 	case err != nil || pg == 0:
 		return originUnknown
-	case pgid != 0 && pg == pgid:
+	case slices.Contains(pgids, pg):
 		return originDesktop
 	}
 	return originOther
+}
+
+// prune 丢掉不在 pgids 里的进程组缓存（浏览器退出或换了进程）。
+func (a *connAttributor) prune(pgids []int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for pg := range a.groups {
+		if !slices.Contains(pgids, pg) {
+			delete(a.groups, pg)
+		}
+	}
 }
 
 // inode 返回客户端 socket（remote → 转发器）的 inode；没有这条连接时为空串。
@@ -786,32 +807,31 @@ func (a *connAttributor) inode(remote *net.TCPAddr) (string, error) {
 	return procNetInode(a.procRoot, remote.Port, a.port)
 }
 
-// holds 报告桌面浏览器进程组是否持有 socket:[inode]：先查索引；未命中时用缓存的成员列表重建索引再查，仍未命中再
+// holds 报告桌面浏览器进程组 pgid 是否持有 socket:[inode]：先查索引；未命中时用缓存的成员列表重建索引再查，仍未命中再
 // 刷新成员列表（新起的子进程）重建一次。
 func (a *connAttributor) holds(pgid int, inode string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.pgid != pgid {
-		a.pgid, a.members, a.socks = pgid, nil, nil
+	g := a.groups[pgid]
+	if g == nil {
+		g = &groupCache{socks: map[string]struct{}{}}
+		a.groups[pgid] = g
 	}
-	if _, ok := a.socks[inode]; ok {
+	if _, ok := g.socks[inode]; ok {
 		return true
 	}
-	if a.socks == nil {
-		a.socks = map[string]struct{}{}
-	}
 	for _, refresh := range []bool{false, true} {
-		if refresh || a.members == nil || time.Since(a.membersAt) >= groupMembersTTL {
-			a.members, a.membersAt = scanGroup(a.procRoot, pgid), time.Now()
+		if refresh || g.members == nil || time.Since(g.membersAt) >= groupMembersTTL {
+			g.members, g.membersAt = scanGroup(a.procRoot, pgid), time.Now()
 		}
-		clear(a.socks)
-		for _, pid := range a.members {
+		clear(g.socks)
+		for _, pid := range g.members {
 			fdSockets(filepath.Join(a.procRoot, strconv.Itoa(pid), "fd"), func(ino string) bool {
-				a.socks[ino] = struct{}{}
+				g.socks[ino] = struct{}{}
 				return true
 			})
 		}
-		if _, ok := a.socks[inode]; ok {
+		if _, ok := g.socks[inode]; ok {
 			return true
 		}
 	}

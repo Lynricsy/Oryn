@@ -212,6 +212,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")
 	set("assistant", opDeny, deny("only the owner changes a bot's computer binding, in Settings → Bots"), "putBotComputerBinding")
+	// M45：给 Bot 的屏借用 / 归还浏览器 Profile 只有主人能做（Profile 带登录态，Bot 不能自己拿）
+	set("assistant", opDeny, deny("only the owner lends a browser profile to a bot's screen, in Settings → Bots"),
+		"putBotComputerProfile", "deleteBotComputerProfile")
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",

@@ -74,6 +74,9 @@ type browserProc struct {
 	exited chan struct{}
 }
 
+// desktop 是一块屏（M45）：`main` 是原有的 `:1`（r.desk），其余屏由 screenSet（deskscreens.go）按需拉起、可 park。
+// 每块屏各有显示栈、session dbus、窗口监视、Chromium、CDP 前门、控制状态、观看者计数与录制器；
+// 应用清单、图标目录、沙箱探测与出口转发器在屏之间共用。
 type desktop struct {
 	r       *Runtime
 	log     *slog.Logger
@@ -82,10 +85,16 @@ type desktop struct {
 	backoff func(int) time.Duration
 	onState func(apigen.LinkCtlDesktopStateParams)
 
+	// id 是屏幕 id（main = 原有的 :1）；set 是这台 orb 的全部屏（各屏共用同一个）。
+	id  string
+	set *screenSet
+
 	// opMu 串行化「启动浏览器进程」「装载」「清空」「导出」与 profile.mode（计划 2.6）。
 	opMu sync.Mutex
 
-	mu           sync.Mutex
+	mu sync.Mutex
+	// display 是这块屏的 X 显示（main 恒为 :1；其余屏每次从 park 拉起时重新分配）。
+	display      string
 	displayReady bool
 	xvncPid      int
 	browser      apigen.OrbBrowserStatus
@@ -98,6 +107,17 @@ type desktop struct {
 	// exitedAt 是浏览器最近一次退出（被回收）的时刻：之后 browserUnsettledAfterExit 内是出口转发器来源归属的
 	// 不稳定窗口（M36）。
 	exitedAt time.Time
+
+	// 屏幕的运行状态（M45，deskscreens.go；受 mu 保护）。
+	parked   bool // 进程已停（非 main 屏从磁盘认出或 park 之后；main 从不）
+	failing  bool // 显示栈刚失败、正按退避重启；显示就绪时清除
+	inflight int  // 这块屏的执行器上进行中的调用数（computer.go）
+	// lastActive 是最近一次活动（拉起、观看者进出、接管 / 交还、录制开始 / 结束、执行器调用开始 / 结束）。
+	lastActive time.Time
+	// runCancel / runDone：非 main 屏显示栈的运行（ensure 起、park 停）；只在 lifeMu 下读写，nil = 没在运行。
+	lifeMu    sync.Mutex
+	runCancel context.CancelFunc
+	runDone   chan struct{}
 
 	// 桌面 resume 脚本（M25，deskresume.go）。
 	displayGen uint64 // runDisplayOnce 每次走到 openbox 起来加 1
@@ -160,6 +180,8 @@ func newDesktop(r *Runtime) *desktop {
 		tmpDir:  r.cfg.DesktopTmpDir,
 		backoff: r.cfg.DesktopBackoff,
 		onState: r.cfg.OnDesktopState,
+		id:      mainScreen,
+		display: desktopDisplay,
 		browser: apigen.OrbBrowserStatusStopped,
 		changed: make(chan struct{}),
 		report:  make(chan struct{}, 1),
@@ -186,6 +208,7 @@ func newDesktop(r *Runtime) *desktop {
 	if t := r.cfg.DesktopControlTimings; t != nil {
 		d.ctlT = *t
 	}
+	d.lastActive = time.Now()
 	if !d.sandbox {
 		d.log.Warn("user namespaces unavailable; Chromium will run with --no-sandbox")
 	}
@@ -194,25 +217,75 @@ func newDesktop(r *Runtime) *desktop {
 	_ = os.RemoveAll(filepath.Join(d.r.home, ".cache", "oryn", "chromium-cache"))
 	// 上次装载中断留下的半成品。
 	_ = os.RemoveAll(d.profileNewDir())
+	d.set = newScreenSet(d)
+	// 上次运行留下的非 main 屏：登记为已 park（进程不起，目录与 Profile 保留），控制面因此看得到它们。
+	d.set.loadParked()
 	return d
 }
 
 // ---- 路径 ----
 
-func (d *desktop) dir() string           { return filepath.Join(d.r.home, ".oryn", "desktop") }
-func (d *desktop) sockPath() string      { return filepath.Join(d.r.home, ".oryn", "vnc.sock") }
+// dir 是这块屏的状态目录：main 为 ~/.oryn/desktop，其余为 ~/.oryn/desktop/screens/<id>。
+func (d *desktop) dir() string {
+	if d.id != mainScreen {
+		return filepath.Join(screensRoot(d.r.home), d.id)
+	}
+	return filepath.Join(d.r.home, ".oryn", "desktop")
+}
+
+// sockPath 是 Xvnc 的 RFB socket：main 为 ~/.oryn/vnc.sock，其余在屏的目录里。
+func (d *desktop) sockPath() string {
+	if d.id != mainScreen {
+		return filepath.Join(d.dir(), "vnc.sock")
+	}
+	return filepath.Join(d.r.home, ".oryn", "vnc.sock")
+}
 func (d *desktop) profileDir() string    { return filepath.Join(d.dir(), "profile") }
 func (d *desktop) profileNewDir() string { return filepath.Join(d.dir(), "profile.new") }
 func (d *desktop) markerPath() string    { return filepath.Join(d.dir(), "profile.json") }
-func (d *desktop) rcPath() string        { return filepath.Join(d.dir(), "openbox-rc.xml") }
 func (d *desktop) runtimeDir() string    { return filepath.Join(d.dir(), "run") }
 func (d *desktop) busPath() string       { return filepath.Join(d.runtimeDir(), "bus") }
+
+// rcPath 是 openbox 配置（各屏共用 main 目录里的那一份，由 writeAgentAssets 写出）。
+func (d *desktop) rcPath() string {
+	return filepath.Join(d.r.home, ".oryn", "desktop", "openbox-rc.xml")
+}
 
 // themeDir 是 openbox 主题 Oryn 的目录：openbox 按主题名先找 ~/.themes/<名字>/openbox-3/，与 XDG_DATA_HOME 无关。
 func (d *desktop) themeDir() string { return filepath.Join(d.r.home, ".themes", "Oryn", "openbox-3") }
 
 func (d *desktop) logPath(n string) string {
+	if d.id != mainScreen {
+		return filepath.Join(d.r.home, ".cache", "oryn", "logs", "desktop", "screens", d.id, n+".log")
+	}
 	return filepath.Join(d.r.home, ".cache", "oryn", "logs", "desktop", n+".log")
+}
+
+// recordDir 是录制文件的目录：main 为 ~/recordings，其余为 ~/recordings/<id>（各保留 recordKeep 个）。
+func (d *desktop) recordDir() string {
+	if d.id != mainScreen {
+		return filepath.Join(d.r.home, "recordings", d.id)
+	}
+	return filepath.Join(d.r.home, "recordings")
+}
+
+// disp 返回这块屏当前的 X 显示。
+func (d *desktop) disp() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.display
+}
+
+// env 是这块屏上子进程的基础环境：baseEnv（DISPLAY 与 session dbus 指向 main）换成这块屏的显示、总线与运行时目录。
+// main 屏与 baseEnv 完全相同。
+func (d *desktop) env() map[string]string {
+	env := d.r.baseEnv()
+	if d.id != mainScreen {
+		env["DISPLAY"] = d.disp()
+		env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + d.busPath()
+		env["XDG_RUNTIME_DIR"] = d.runtimeDir()
+	}
+	return env
 }
 
 // desktopOverlayPath 是给 omp 的设置覆盖层（`--config`）。桌面未启用时它不存在。
@@ -270,6 +343,8 @@ func (d *desktop) snapshot() apigen.LinkCtlDesktopStateParams {
 	return d.snapshotLocked()
 }
 
+// snapshotLocked 返回这块屏的状态（顶层字段）；main 屏在这台 orb 上存在过非 main 屏时另带 screens[]（main 在前）。
+// 调用方持有 mu。
 func (d *desktop) snapshotLocked() apigen.LinkCtlDesktopStateParams {
 	st := apigen.LinkCtlDesktopStateParams{DisplayReady: d.displayReady, Browser: d.browser, Dirty: d.dirty, Control: new(d.controlLocked())}
 	if m := d.marker; m != nil && m.ProfileID != "" {
@@ -286,12 +361,34 @@ func (d *desktop) snapshotLocked() apigen.LinkCtlDesktopStateParams {
 	if bp := d.r.browserProxy; bp != nil {
 		st.Proxy = new(bp.state())
 	}
+	if d.id == mainScreen {
+		if others := d.set.snaps(); len(others) > 0 {
+			st.Screens = append([]apigen.LinkDesktopScreen{d.screenLocked()}, others...)
+		}
+	}
 	return st
 }
 
 // unlockAndEmit 释放 mu，并在快照与上一次交出的不同时同步回调 OnDesktopState、唤醒上报 goroutine。
 // emitMu 在释放 mu 之前取得，因此回调顺序与状态修改顺序一致。调用方持有 mu。
+// 非 main 屏：自己的 LinkDesktopScreen 变了就记进 screenSet，再让 main 发一次（screens[] 随 main 的快照上报）。
 func (d *desktop) unlockAndEmit() {
+	if d.id != mainScreen {
+		d.emitMu.Lock()
+		scr := d.screenLocked()
+		d.mu.Unlock()
+		b, _ := json.Marshal(scr)
+		changed := string(b) != string(d.last)
+		if changed {
+			d.last = b
+			d.set.putSnap(scr)
+		}
+		d.emitMu.Unlock()
+		if changed {
+			d.set.main.proxyChanged()
+		}
+		return
+	}
 	d.emitMu.Lock()
 	snap := d.snapshotLocked()
 	d.mu.Unlock()
@@ -308,7 +405,11 @@ func (d *desktop) unlockAndEmit() {
 }
 
 // proxyChanged 在出口转发器需要上报的状态变化后发一次 desktop.state（快照与上次相同时不发）。
+// 出口转发器的状态是整台 orb 的，只经 main 上报。
 func (d *desktop) proxyChanged() {
+	if d.id != mainScreen {
+		d = d.set.main
+	}
 	d.mu.Lock()
 	d.unlockAndEmit()
 }
@@ -327,6 +428,9 @@ func (d *desktop) proxyBrowser() (pgid int, unsettled bool) {
 }
 
 func (d *desktop) markDirty() {
+	if d.id != mainScreen {
+		d = d.set.main
+	}
 	select {
 	case d.report <- struct{}{}:
 	default:
@@ -420,6 +524,7 @@ func (d *desktop) run(ctx context.Context) {
 			failures = 0
 		}
 		failures++
+		d.setFailing()
 		t := time.NewTimer(d.backoff(failures))
 		select {
 		case <-t.C:
@@ -431,9 +536,9 @@ func (d *desktop) run(ctx context.Context) {
 }
 
 // cleanStale 删除残留的 X 锁、X socket 与 RFB socket：容器停机再启动后 /tmp 仍在而 pid 会被复用，
-// 不能靠 X 自己判断锁是否过期；orbd 是它们唯一的管理者。
+// 不能靠 X 自己判断锁是否过期；orbd 是它们唯一的管理者（非 main 屏的显示号是分配时确认空闲的，同样归 orbd 管）。
 func (d *desktop) cleanStale() {
-	n := strings.TrimPrefix(desktopDisplay, ":")
+	n := strings.TrimPrefix(d.disp(), ":")
 	for _, p := range []string{
 		filepath.Join(d.tmpDir, ".X"+n+"-lock"),
 		filepath.Join(d.tmpDir, ".X11-unix", "X"+n),
@@ -447,7 +552,7 @@ func (d *desktop) cleanStale() {
 
 func (d *desktop) xvncArgs() []string {
 	return []string{
-		desktopDisplay, "-geometry", desktopGeometry, "-depth", "24",
+		d.disp(), "-geometry", desktopGeometry, "-depth", "24",
 		"-rfbunixpath", d.sockPath(), "-rfbunixmode", "0600", "-rfbport", "-1",
 		"-SecurityTypes", "None", "-AlwaysShared", "-AcceptSetDesktopSize=1",
 		"-SendPrimary=0", "-SetPrimary=0", "-desktop", "Oryn", "-nolisten", "tcp",
@@ -456,7 +561,7 @@ func (d *desktop) xvncArgs() []string {
 
 func (d *desktop) runDisplayOnce(ctx context.Context) {
 	d.cleanStale()
-	env := d.r.baseEnv()
+	env := d.env()
 	delete(env, "DISPLAY")
 	xpid, xdone, err := d.spawn("xvnc", "Xvnc", d.xvncArgs(), env)
 	if err != nil {
@@ -473,8 +578,8 @@ func (d *desktop) runDisplayOnce(ctx context.Context) {
 		}
 		return
 	}
-	env = d.r.baseEnv()
-	env["DISPLAY"] = desktopDisplay
+	env = d.env()
+	env["DISPLAY"] = d.disp()
 	// dbus 随显示一起重启；它自己退出不算显示失效（下面的 select 只记警告）。
 	var dbusDone <-chan struct{}
 	if dpid, ddone := d.startDbus(ctx, env); ddone != nil {
@@ -605,6 +710,10 @@ func (d *desktop) setDisplayReady(v bool) {
 		d.displayReady = v
 		d.bumpLocked()
 	}
+	if v && d.failing {
+		d.failing = false
+		d.bumpLocked()
+	}
 	if !v {
 		d.wm, d.wins = nil, nil
 		if d.winsTimer != nil {
@@ -627,6 +736,10 @@ func (d *desktop) startBrowser(ctx context.Context) error {
 		case d.browser == apigen.OrbBrowserStatusRunning:
 			d.mu.Unlock()
 			return nil
+		case d.parked:
+			// 已 park（或正在 park）的屏不起浏览器：拉起屏幕是 ensure 的事。
+			d.mu.Unlock()
+			return errNotReady
 		case d.browser == apigen.OrbBrowserStatusStopped && d.displayReady && d.marker != nil:
 			d.browser = apigen.OrbBrowserStatusStarting
 			d.bumpLocked()
@@ -702,8 +815,8 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	if err := w.Add(dir); err != nil {
 		return fail(err)
 	}
-	env := d.r.baseEnv()
-	env["DISPLAY"] = desktopDisplay
+	env := d.env()
+	env["DISPLAY"] = d.disp()
 	// 先把 dirty 落进标记再起浏览器：之后浏览器写进 Profile 的改动，orbd 重启后仍算未保存
 	d.persistDirty(true)
 	pid, done, err := d.spawn("chromium", "chromium", d.browserArgs(), env)

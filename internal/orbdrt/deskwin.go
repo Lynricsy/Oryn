@@ -58,9 +58,9 @@ type wmClient interface {
 
 // ---- desktop 侧 ----
 
-// xSocket 是显示 desktopDisplay 的 X unix 套接字（与 cleanStale 清理的是同一个）。
+// xSocket 是这块屏的 X unix 套接字（与 cleanStale 清理的是同一个）。
 func (d *desktop) xSocket() string {
-	return filepath.Join(d.tmpDir, ".X11-unix", "X"+strings.TrimPrefix(desktopDisplay, ":"))
+	return filepath.Join(d.tmpDir, ".X11-unix", "X"+strings.TrimPrefix(d.disp(), ":"))
 }
 
 // watchWindows 在 ctx 结束前持续监视窗口；Watch 出错时记一行日志，等 wmRetryDelay 后重连。

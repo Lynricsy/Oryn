@@ -500,6 +500,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetArtifacts(s.Artifacts)
 	s.Coord.SetAgentConfig(s.Home, s.Vault)
 	s.Coord.SetMachines(coord.OrbMachines{Service: s.Orbs, Q: s.Store.Q})
+	// M45：Bot 的屏借用 Profile、Bot 归档时 park 它的屏
+	s.Coord.SetScreens(s.Desktop)
 	s.Coord.SetBoxes(s.Boxes)
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetBots(s.Bots)
