@@ -10,8 +10,12 @@
  * 与临时覆盖它的 orb）。Profile 的 `proxyName` 按当前代理名给出。桌面出口 `OrbDesktop.proxy` 按「临时覆盖 > Profile 绑定 > 直连」
  * 算出，`PUT …/desktop/proxy` 改临时覆盖（不上报任务栏的旧 orbd 视为不支持出口代理 → 409 `orbd_outdated`），夹具里的出错由下一次切换清除。
  * 改动经 `setOrb` 写回内存并广播 `orb`。
+ * 按屏（M45）：桌面接口的 `?screen=` 选屏（缺省 main），非 main 屏的镜像在 `orb.screens[]`；没有 `screens` 的 orb 给非 main 屏 → 409
+ * `orbd_outdated`。控制、启动中的应用按屏的键（main 就是 orb id）记；Profile 租约另记持有者的屏，同一 Profile 同时只能被一块屏独占。
+ * 非 main 屏的出口不上报。`GET orbs/{id}/desktop/ws?screen=` 是 mock 会话的「连接」：把 park 的屏拉起，就绪后才应答。
  */
 import type { Orb, Project, Schemas } from "../api/client";
+import { MAIN_SCREEN, screenDesktop, screenOf } from "../lib/desktop-screens";
 import {
 	browserProfiles,
 	browserProxies,
@@ -115,6 +119,31 @@ function launchMs(): number {
 	return Number.isFinite(v) && v > 0 ? v : 300;
 }
 
+/** 非 main 屏从 park 到就绪的时间；`localStorage["oryn.mock.screen-start-ms"]` 可改（截图拉长它来截「正在启动这块屏」）。 */
+function screenStartMs(): number {
+	const v = Number(
+		globalThis.localStorage?.getItem("oryn.mock.screen-start-ms"),
+	);
+	return Number.isFinite(v) && v > 0 ? v : 1200;
+}
+
+/** 屏的键：main 屏就是 orb id（单屏时的各表照旧），其余是 `<orb id>/<屏>`。 */
+function deskKey(orbId: string, screen: string): string {
+	return screen === MAIN_SCREEN ? orbId : `${orbId}/${screen}`;
+}
+
+/** 换掉 orb 上一块屏的桌面镜像；非 main 屏还没有时补一项已 park 的屏（main 一项由 server 的 `setOrb` 同步）。 */
+function withScreenDesktop(orb: Orb, screen: string, desktop: Desktop): Orb {
+	if (screen === MAIN_SCREEN) return { ...orb, desktop };
+	const screens = orb.screens ?? [];
+	return {
+		...orb,
+		screens: screens.some((s) => s.id === screen)
+			? screens.map((s) => (s.id === screen ? { ...s, desktop } : s))
+			: [...screens, { id: screen, state: "parked", desktop }],
+	};
+}
+
 function iconSvg(glyph: string): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="11" fill="#7d838c"/><g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${glyph}</g></svg>`;
 }
@@ -176,19 +205,22 @@ export class MockDesktop {
 		};
 	}
 
-	/** 写入新的窗口列表（与浏览器状态）并推送；没有任务栏的 orb 不动。 */
+	/** 写入这块屏新的窗口列表（与浏览器状态）并推送；没有任务栏的屏不动。 */
 	private pushWindows(
 		orbId: string,
+		screen: string,
 		windows: Win[],
 		browser?: Desktop["browser"],
 	): Orb | undefined {
 		const orb = this.deps.orbs.get(orbId);
-		if (!orb?.desktop?.apps) return orb;
-		const desktop = browser ? { ...orb.desktop, browser } : orb.desktop;
-		const next: Orb = {
-			...orb,
-			desktop: this.withApps(orbId, desktop, windows),
-		};
+		const cur = orb && screenDesktop(orb, screen);
+		if (!orb || !cur?.apps) return orb;
+		const desktop = browser ? { ...cur, browser } : cur;
+		const next = withScreenDesktop(
+			orb,
+			screen,
+			this.withApps(deskKey(orbId, screen), desktop, windows),
+		);
 		this.deps.setOrb(next);
 		return next;
 	}
@@ -303,21 +335,25 @@ export class MockDesktop {
 
 	/** `<img>` 的图标地址 → 占位 SVG 的 data: 地址；不是图标地址或应用不在清单里时返回 undefined。 */
 	iconDataUrl(src: string): string | undefined {
-		const m = /\/api\/v1\/orbs\/[^/]+\/desktop\/apps\/([^/]+)\/icon$/.exec(src);
+		const m =
+			/\/api\/v1\/orbs\/[^/]+\/desktop\/apps\/([^/]+)\/icon(?:\?.*)?$/.exec(
+				src,
+			);
 		const app = m && APPS.find((a) => a.id === decodeURIComponent(m[1] ?? ""));
 		return app
 			? `data:image/svg+xml,${encodeURIComponent(iconSvg(app.glyph))}`
 			: undefined;
 	}
 
-	private controlOf(orbId: string): Schemas["OrbDesktopControl"] {
-		const since = this.held.get(orbId);
-		const ask = this.asks.get(orbId);
+	/** 控制状态；`key` 是屏的键（main 屏就是 orb id）。 */
+	private controlOf(key: string): Schemas["OrbDesktopControl"] {
+		const since = this.held.get(key);
+		const ask = this.asks.get(key);
 		const state = ask
 			? "ask"
 			: since !== undefined
 				? "user"
-				: this.working.has(orbId)
+				: this.working.has(key)
 					? "agent"
 					: "idle";
 		return {
@@ -328,14 +364,15 @@ export class MockDesktop {
 		};
 	}
 
-	/** 按当前数据重算 orb 的控制状态并推送；返回推送后的 orb。 */
-	private pushControl(orbId: string): Orb | undefined {
+	/** 按当前数据重算这块屏的控制状态并推送；返回推送后的 orb。 */
+	private pushControl(orbId: string, screen = MAIN_SCREEN): Orb | undefined {
 		const orb = this.deps.orbs.get(orbId);
-		if (!orb?.desktop) return orb;
-		const next: Orb = {
-			...orb,
-			desktop: { ...orb.desktop, control: this.controlOf(orbId) },
-		};
+		const desktop = orb && screenDesktop(orb, screen);
+		if (!orb || !desktop) return orb;
+		const next = withScreenDesktop(orb, screen, {
+			...desktop,
+			control: this.controlOf(deskKey(orbId, screen)),
+		});
 		this.deps.setOrb(next);
 		return next;
 	}
@@ -354,6 +391,21 @@ export class MockDesktop {
 		if (ask) this.asks.set(orbId, ask);
 		else this.asks.delete(orbId);
 		this.pushControl(orbId);
+	}
+
+	/**
+	 * 持有者所在的屏（M45）：`Holder` 只有 orb id，同一台电脑上各屏的租约另记屏幕 id（缺省 main）。
+	 * 独占持有按 Profile 记；只读登记按登记对象记。
+	 */
+	private readonly holderScreen = new Map<string, string>();
+	private readonly readerScreen = new WeakMap<Holder, string>();
+
+	/** 这块屏持有 `p` 的独占租约。 */
+	private heldHere(p: Profile, orbId: string, screen: string): boolean {
+		return (
+			p.holder?.orbId === orbId &&
+			(this.holderScreen.get(p.id) ?? MAIN_SCREEN) === screen
+		);
 	}
 
 	private holderOf(orb: Orb, now = Date.now()): Holder {
@@ -387,30 +439,40 @@ export class MockDesktop {
 			.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
-	/** 释放本 orb 的租约与只读登记。 */
-	private release(orbId: string) {
+	/** 释放这块屏的租约与只读登记。 */
+	private release(orbId: string, screen = MAIN_SCREEN) {
 		for (const p of this.profiles) {
-			if (p.holder?.orbId === orbId) delete p.holder;
+			if (this.heldHere(p, orbId, screen)) {
+				delete p.holder;
+				this.holderScreen.delete(p.id);
+			}
 			if (p.readers) {
-				p.readers = p.readers.filter((r) => r.orbId !== orbId);
+				p.readers = p.readers.filter(
+					(r) =>
+						r.orbId !== orbId ||
+						(this.readerScreen.get(r) ?? MAIN_SCREEN) !== screen,
+				);
 				if (p.readers.length === 0) delete p.readers;
 			}
 		}
 	}
 
 	/**
-	 * 给 orb 定 Profile，返回它的桌面 Profile 视图。`takeover`：原持有者先「保存」（修订 +1），
-	 * 再降级为只读（`taken_over`）并推送它的 `orb`。
+	 * 给 orb 的一块屏定 Profile，返回它的桌面 Profile 视图。`takeover`：原持有者先「保存」（修订 +1），
+	 * 再降级为只读（`taken_over`）并推送它的 `orb`（原持有者可能是同一台电脑上的另一块屏）。
 	 */
 	private bind(
 		orb: Orb,
 		p: Profile,
 		mode: Mode,
+		screen = MAIN_SCREEN,
 		now = Date.now(),
 	): Schemas["OrbDesktopProfile"] {
-		this.release(orb.id);
+		this.release(orb.id, screen);
 		if (mode === "readonly") {
-			p.readers = [...(p.readers ?? []), this.holderOf(orb, now)];
+			const reader = this.holderOf(orb, now);
+			this.readerScreen.set(reader, screen);
+			p.readers = [...(p.readers ?? []), reader];
 			return {
 				id: p.id,
 				name: p.name,
@@ -421,19 +483,23 @@ export class MockDesktop {
 			};
 		}
 		const prev = p.holder;
-		if (mode === "takeover" && prev && prev.orbId !== orb.id) {
+		if (mode === "takeover" && prev && !this.heldHere(p, orb.id, screen)) {
+			const prevScreen = this.holderScreen.get(p.id) ?? MAIN_SCREEN;
 			p.revision += 1;
 			p.savedAt = now;
+			// 同一台电脑上的另一块屏：取最新的 orb（本屏的改动由调用方随后写入）
 			const held = this.deps.orbs.get(prev.orbId);
+			const heldDesk = held && screenDesktop(held, prevScreen);
 			const me = this.holderOf(orb, now);
-			p.readers = [...(p.readers ?? []), { ...prev, since: now }];
-			if (held?.desktop?.profile)
-				this.deps.setOrb({
-					...held,
-					desktop: {
-						...held.desktop,
+			const demoted = { ...prev, since: now };
+			this.readerScreen.set(demoted, prevScreen);
+			p.readers = [...(p.readers ?? []), demoted];
+			if (held && heldDesk?.profile)
+				this.deps.setOrb(
+					withScreenDesktop(held, prevScreen, {
+						...heldDesk,
 						profile: {
-							...held.desktop.profile,
+							...heldDesk.profile,
 							status: "readonly",
 							mode: "readonly",
 							readonlyReason: "taken_over",
@@ -443,10 +509,11 @@ export class MockDesktop {
 								at: now,
 							},
 						},
-					},
-				});
+					}),
+				);
 		}
 		p.holder = this.holderOf(orb, now);
+		this.holderScreen.set(p.id, screen);
 		p.updatedAt = now;
 		return {
 			id: p.id,
@@ -574,6 +641,8 @@ export class MockDesktop {
 		}
 		if (p === "browser-proxies" || p.startsWith("browser-proxies/"))
 			return this.proxyRoute(p, m, body);
+		// M45：`?screen=` 选屏，缺省 main
+		const screen = new URL(req.url).searchParams.get("screen") ?? MAIN_SCREEN;
 		const appOp = /^orbs\/([^/]+)\/desktop\/apps\/([^/]+)\/(launch|icon)$/.exec(
 			p,
 		);
@@ -581,7 +650,9 @@ export class MockDesktop {
 			/^orbs\/([^/]+)\/desktop\/windows\/([^/]+)\/(activate|minimize|close)$/.exec(
 				p,
 			);
-		if (appOp || winOp) return this.dock(m, appOp, winOp);
+		if (appOp || winOp) return this.dock(m, appOp, winOp, screen);
+		const dial = /^orbs\/([^/]+)\/desktop\/ws$/.exec(p);
+		if (dial && m === "GET") return this.dial(dial[1] ?? "", screen);
 		const desk =
 			/^orbs\/([^/]+)\/desktop\/(profile|profile\/save|proxy|browser\/start|browser\/stop|control)$/.exec(
 				p,
@@ -590,39 +661,16 @@ export class MockDesktop {
 		const orb = this.deps.orbs.get(desk[1] ?? "");
 		if (!orb) return err("not_found", "orb", 404);
 		if (!orb.desktop) return err("orbd_outdated", "orbd has no desktop", 409);
+		if (screen !== MAIN_SCREEN && !orb.screens)
+			return err("orbd_outdated", "orbd has no desktop-screens", 409);
 		const op = desk[2];
-		const desktop = orb.desktop;
 		if (op === "profile" && m === "PUT") {
 			const b = (await body()) as Schemas["OrbDesktopProfilePut"];
-			if (!b.profileId) {
-				this.release(orb.id);
-				const { profile: _, ...rest } = desktop;
-				const next = {
-					...orb,
-					desktop: this.withEgress(
-						orb.id,
-						this.withBrowser(orb.id, rest, "stopped"),
-					),
-				};
-				this.deps.setOrb(next);
-				return json(next);
-			}
-			const prof = this.profiles.find((x) => x.id === b.profileId);
-			if (!prof) return err("profile_not_found", b.profileId, 404);
-			const mode = b.profileMode ?? "exclusive";
-			if (mode === "exclusive" && prof.holder && prof.holder.orbId !== orb.id)
-				return this.conflict(prof);
-			const next: Orb = {
-				...orb,
-				desktop: this.withEgress(orb.id, {
-					...this.withBrowser(orb.id, desktop, "stopped"),
-					profile: this.bind(orb, prof, mode),
-				}),
-			};
-			this.deps.setOrb(next);
-			return json(next);
+			return this.setProfile(orb.id, screen, b.profileId, b.profileMode);
 		}
 		if (op === "proxy" && m === "PUT") {
+			// 出口只在 main 屏（非 main 屏不上报 `proxy`）
+			const desktop = orb.desktop;
 			const b = (await body()) as Schemas["OrbDesktopProxyPut"];
 			if (!desktop.apps)
 				return err("orbd_outdated", "orbd has no browser-proxy", 409);
@@ -639,32 +687,38 @@ export class MockDesktop {
 			this.deps.setOrb(next);
 			return json(next);
 		}
+		const desktop = screenDesktop(orb, screen);
+		if (!desktop) return err("screen_unavailable", screen, 409);
+		const key = deskKey(orb.id, screen);
 		if (op === "profile/save" && m === "POST") {
 			const cur = desktop.profile;
 			if (!cur) return err("no_profile", "no profile", 409);
 			if (cur.mode === "readonly")
 				return err("profile_readonly", "read-only copy", 409);
 			const prof = this.profiles.find((x) => x.id === cur.id);
-			if (!prof || prof.holder?.orbId !== orb.id)
+			if (!prof || !this.heldHere(prof, orb.id, screen))
 				return err("no_profile", "not held", 409);
 			prof.revision += 1;
 			prof.savedAt = Date.now();
 			delete prof.saveError;
-			this.deps.setOrb({
-				...orb,
-				desktop: { ...desktop, profile: { ...cur, revision: prof.revision } },
-			});
+			this.deps.setOrb(
+				withScreenDesktop(orb, screen, {
+					...desktop,
+					profile: { ...cur, revision: prof.revision },
+				}),
+			);
 			return json(this.profileView(prof));
 		}
 		if (op?.startsWith("browser/") && m === "POST") {
-			const next: Orb = {
-				...orb,
-				desktop: this.withBrowser(
-					orb.id,
+			const next = withScreenDesktop(
+				orb,
+				screen,
+				this.withBrowser(
+					key,
 					desktop,
 					op === "browser/start" ? "running" : "stopped",
 				),
-			};
+			);
 			this.deps.setOrb(next);
 			return json(next);
 		}
@@ -672,11 +726,122 @@ export class MockDesktop {
 			const b = (await body()) as Schemas["OrbDesktopControlRequest"];
 			if (b.action !== "take" && b.action !== "release")
 				return err("invalid_request", "action", 400);
-			if (b.action === "release") this.held.delete(orb.id);
-			else if (!this.held.has(orb.id)) this.held.set(orb.id, Date.now());
-			return json(this.pushControl(orb.id));
+			if (b.action === "release") this.held.delete(key);
+			else if (!this.held.has(key)) this.held.set(key, Date.now());
+			return json(this.pushControl(orb.id, screen));
 		}
 		return null;
+	}
+
+	/**
+	 * 给 orb 的一块屏选用 / 解除 Profile（`profileId` 空串 = 解除），浏览器随之关闭；同一 Profile 被别的屏独占 → 409。
+	 * 非 main 屏还不存在时建成已 park 的屏（同 orbd 的 `PUT /desktop/profile?screen=`）。返回新的 orb 或错误响应。
+	 * Bot 的 `PUT | DELETE bots/{id}/computer/profile`（M45）也走这里。
+	 */
+	setProfile(
+		orbId: string,
+		screen: string,
+		profileId: string,
+		mode: Mode = "exclusive",
+	): Response {
+		const orb = this.deps.orbs.get(orbId);
+		if (!orb?.desktop) return err("not_found", "orb", 404);
+		if (screen !== MAIN_SCREEN && !orb.screens)
+			return err("orbd_outdated", "orbd has no desktop-screens", 409);
+		const key = deskKey(orbId, screen);
+		let profile: Schemas["OrbDesktopProfile"] | undefined;
+		if (profileId) {
+			const prof = this.profiles.find((x) => x.id === profileId);
+			if (!prof) return err("profile_not_found", profileId, 404);
+			if (
+				mode === "exclusive" &&
+				prof.holder &&
+				!this.heldHere(prof, orbId, screen)
+			)
+				return this.conflict(prof);
+			profile = this.bind(orb, prof, mode, screen);
+		} else this.release(orbId, screen);
+		// 接管可能刚改过同一台电脑上的另一块屏：在最新的 orb 上写
+		const latest = this.deps.orbs.get(orbId) ?? orb;
+		const { profile: _, ...rest } = screenDesktop(latest, screen) ?? {
+			displayReady: false,
+			browser: "stopped" as const,
+		};
+		const desktop = {
+			...this.withBrowser(key, rest, "stopped"),
+			...(profile ? { profile } : {}),
+		};
+		const next = withScreenDesktop(
+			latest,
+			screen,
+			screen === MAIN_SCREEN ? this.withEgress(orbId, desktop) : desktop,
+		);
+		this.deps.setOrb(next);
+		return json(next);
+	}
+
+	/**
+	 * mock 的桌面连接（M45，`session.ts` 的 mock 会话以一次 GET 代替 WS 升级）：非 main 屏已 park 或还没有时先拉起
+	 * （`starting`，`localStorage["oryn.mock.screen-start-ms"]` 毫秒后 `ready`，浏览器开着一个 Chromium 窗口），就绪后才应答。
+	 * 不支持多屏的 orb 给非 main 屏 → 409（会话报 4409）。
+	 */
+	private async dial(orbId: string, screen: string): Promise<Response> {
+		const orb = this.deps.orbs.get(orbId);
+		if (!orb?.desktop) return err("not_found", "orb", 404);
+		if (screen === MAIN_SCREEN) return new Response(null, { status: 204 });
+		if (!orb.screens)
+			return err("orbd_outdated", "orbd has no desktop-screens", 409);
+		if (screenOf(orb, screen)?.state === "ready")
+			return new Response(null, { status: 204 });
+		const parked = screenDesktop(orb, screen);
+		this.putScreen(orbId, screen, "starting", {
+			...(parked ?? { browser: "stopped" }),
+			displayReady: false,
+		});
+		await new Promise((r) => setTimeout(r, screenStartMs()));
+		const cur = this.deps.orbs.get(orbId);
+		if (!cur) return err("orb_unavailable", "orb is gone", 409);
+		const key = deskKey(orbId, screen);
+		this.putScreen(
+			orbId,
+			screen,
+			"ready",
+			this.withApps(
+				key,
+				{
+					...(screenDesktop(cur, screen) ?? { browser: "stopped" }),
+					displayReady: true,
+					browser: "running",
+					control: this.controlOf(key),
+				},
+				[this.newWindow("chromium", "cs.IR new - Chromium")],
+			),
+		);
+		return new Response(null, { status: 204 });
+	}
+
+	/** 写一块非 main 屏的状态与桌面镜像并推送。 */
+	private putScreen(
+		orbId: string,
+		screen: string,
+		state: Schemas["OrbScreenState"],
+		desktop: Desktop,
+	) {
+		const orb = this.deps.orbs.get(orbId);
+		if (!orb) return;
+		const entry: Schemas["OrbScreen"] = {
+			id: screen,
+			state,
+			lastActiveAt: Date.now(),
+			desktop,
+		};
+		const screens = orb.screens ?? [];
+		this.deps.setOrb({
+			...orb,
+			screens: screens.some((s) => s.id === screen)
+				? screens.map((s) => (s.id === screen ? entry : s))
+				: [...screens, entry],
+		});
 	}
 
 	/** 409 `proxy_in_use` 的引用方：绑定它的 Profile 与临时覆盖它的 orb（用代表线程标识）。 */
@@ -827,9 +992,9 @@ export class MockDesktop {
 		return null;
 	}
 
-	/** 浏览器启停时同步 Chromium 窗口：启动时没有就开一个，关闭时全部去掉（没有任务栏的 orb 只改 `browser`）。 */
+	/** 浏览器启停时同步 Chromium 窗口：启动时没有就开一个，关闭时全部去掉（没有任务栏的屏只改 `browser`）。`key` 是屏的键。 */
 	private withBrowser(
-		orbId: string,
+		key: string,
 		desktop: Desktop,
 		browser: Desktop["browser"],
 	): Desktop {
@@ -844,20 +1009,24 @@ export class MockDesktop {
 							...wins.map((w) => ({ ...w, active: false })),
 							this.newWindow("chromium", APPS[0].title),
 						];
-		return this.withApps(orbId, { ...desktop, browser }, windows);
+		return this.withApps(key, { ...desktop, browser }, windows);
 	}
 
-	/** 任务栏（M25）：启动应用、取图标、窗口操作。 */
+	/** 任务栏（M25）：启动应用、取图标、窗口操作；M45 起作用于 `screen`。 */
 	private dock(
 		m: string,
 		appOp: RegExpExecArray | null,
 		winOp: RegExpExecArray | null,
+		screen: string,
 	): Response | null {
 		const orb = this.deps.orbs.get((appOp ?? winOp)?.[1] ?? "");
 		if (!orb) return err("not_found", "orb", 404);
-		const desktop = orb.desktop;
+		if (screen !== MAIN_SCREEN && !orb.screens)
+			return err("orbd_outdated", "orbd has no desktop-screens", 409);
+		const desktop = screenDesktop(orb, screen);
 		if (!desktop?.apps)
 			return err("orbd_outdated", "orbd has no desktop apps", 409);
+		const key = deskKey(orb.id, screen);
 		if (appOp) {
 			const id = appOp[2] ?? "";
 			const app = APPS.find((a) => a.id === id);
@@ -874,18 +1043,20 @@ export class MockDesktop {
 				});
 			}
 			if (m !== "POST") return null;
-			if (this.controlOf(orb.id).state === "agent")
+			if (this.controlOf(key).state === "agent")
 				return err("control_agent", "agent is using the desktop", 409);
 			if (!app) return err("app_not_found", id, 404);
-			const pending = this.launching.get(orb.id) ?? new Set<string>();
+			const pending = this.launching.get(key) ?? new Set<string>();
 			pending.add(app.id);
-			this.launching.set(orb.id, pending);
+			this.launching.set(key, pending);
 			const chromium = app.id === "chromium";
 			setTimeout(() => {
 				pending.delete(app.id);
-				const wins = this.deps.orbs.get(orb.id)?.desktop?.windows ?? [];
+				const now = this.deps.orbs.get(orb.id);
+				const wins = (now && screenDesktop(now, screen)?.windows) ?? [];
 				this.pushWindows(
 					orb.id,
+					screen,
 					[
 						...wins.map((w) => ({ ...w, active: false })),
 						this.newWindow(app.id, app.title),
@@ -896,13 +1067,14 @@ export class MockDesktop {
 			return json(
 				this.pushWindows(
 					orb.id,
+					screen,
 					desktop.windows ?? [],
 					chromium && desktop.browser !== "running" ? "starting" : undefined,
 				),
 			);
 		}
 		if (!winOp || m !== "POST") return null;
-		if (this.controlOf(orb.id).state === "agent")
+		if (this.controlOf(key).state === "agent")
 			return err("control_agent", "agent is using the desktop", 409);
 		const action = winOp[3];
 		const wins = desktop.windows ?? [];
@@ -927,7 +1099,12 @@ export class MockDesktop {
 			target.appId === "chromium" &&
 			!windows.some((w) => w.appId === "chromium");
 		return json(
-			this.pushWindows(orb.id, windows, browserGone ? "stopped" : undefined),
+			this.pushWindows(
+				orb.id,
+				screen,
+				windows,
+				browserGone ? "stopped" : undefined,
+			),
 		);
 	}
 }

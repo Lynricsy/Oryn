@@ -15,10 +15,12 @@
  * （缺省现行版本，已删除 → 404）、`DELETE /assistant/skills/{name}`（追加主人写的墓碑版；没有或已删除 → 404）。
  */
 import type { Orb, Schemas } from "../api/client";
+import { MAIN_SCREEN, screenDesktop } from "../lib/desktop-screens";
 import {
 	type BotSkillVersion,
 	botSkillFixtures,
 	M9_IDS,
+	M44_IDS,
 	makeOrb,
 } from "./fixtures";
 import { MOCK_MCP_OAUTH_KEYS } from "./mcp-oauth";
@@ -500,29 +502,49 @@ export class MockAssistant {
 		return orb && orb.state !== "deleted" ? orb : undefined;
 	}
 
-	/** `AssistantComputer` 视图；`binding` 是 Bot 的电脑绑定（`shared` / `none` / orb id）。 */
-	computerView(slot: ComputerSlot | undefined, binding: string): Computer {
+	/**
+	 * `AssistantComputer` 视图；`binding` 是 Bot 的电脑绑定（`shared` / `none` / orb id），`screen` 是这个 Bot 的屏（M45）：
+	 * 带上 `shared` 与这块屏借用的 Profile（取自屏的桌面镜像）。
+	 */
+	computerView(
+		slot: ComputerSlot | undefined,
+		binding: string,
+		screen: string = MAIN_SCREEN,
+	): Computer {
 		const orb = this.computerOrb(slot);
+		const profile = orb && screenDesktop(orb, screen)?.profile;
 		return {
 			toolsReady: slot?.toolsReady ?? false,
 			binding,
+			shared: binding === "shared",
 			...(orb
 				? {
 						orbId: orb.id,
 						state: orb.state,
 						providerName: orb.providerName,
 						type: orb.type,
+						screen,
+					}
+				: {}),
+			...(profile
+				? {
+						profileId: profile.id,
+						profileMode: profile.mode === "readonly" ? "readonly" : "exclusive",
 					}
 				: {}),
 		};
 	}
 
-	/** 按设置里的 provider 与类型建一台电脑放进存储位（直接到 ready）；没有 deps 时什么也不做。 */
+	/**
+	 * 按设置里的 provider 与类型建一台电脑放进存储位（直接到 ready）；没有 deps 时什么也不做。
+	 * 共享电脑（M45）带两块屏：main（主 Bot）与研究员的屏（已 park，打开它时由桌面连接拉起）。
+	 */
 	createComputer(slot: ComputerSlot): void {
 		if (!this.deps) return;
 		const now = Date.now();
 		const id = `orb-computer${(this.seq++).toString(16).padStart(14, "0")}`;
 		slot.orbId = id;
+		const desktop = this.deps.desktop();
 		this.deps.setOrb({
 			...makeOrb(id, []),
 			projectId: undefined,
@@ -531,7 +553,20 @@ export class MockAssistant {
 			computer: true,
 			createdAt: now,
 			stateChangedAt: now,
-			desktop: this.deps.desktop(),
+			desktop,
+			...(slot === this.sharedComputer
+				? {
+						screens: [
+							{ id: MAIN_SCREEN, state: "ready", lastActiveAt: now, desktop },
+							{
+								id: M44_IDS.researcherShort,
+								state: "parked",
+								lastActiveAt: now - 40 * 60_000,
+								desktop: { displayReady: false, browser: "stopped" },
+							},
+						],
+					}
+				: {}),
 		});
 	}
 
@@ -550,13 +585,14 @@ export class MockAssistant {
 	}
 
 	/**
-	 * 唤醒（没有则创建）、暂停（冻结；没有 → 404）、重置（删除）。`binding` 只用于回显；
+	 * 唤醒（没有则创建）、暂停（冻结；没有 → 404）、重置（删除）。`binding` 与 `screen` 只用于回显；
 	 * 独立电脑「不在了不重建」与重置后立即新建由 `MockBots` 处理。
 	 */
 	computerAction(
 		slot: ComputerSlot,
 		action: string,
 		binding: string,
+		screen: string = MAIN_SCREEN,
 	): Response {
 		if (!this.deps)
 			return json({ code: "coordinator_unavailable", message: "mock" }, 503);
@@ -567,7 +603,7 @@ export class MockAssistant {
 			else if (orb.state !== "ready")
 				this.deps.setOrb({ ...orb, state: "ready", stateChangedAt: now });
 			slot.toolsReady = true;
-			return json(this.computerView(slot, binding));
+			return json(this.computerView(slot, binding, screen));
 		}
 		if (action === "pause") {
 			if (!orb)
@@ -576,10 +612,10 @@ export class MockAssistant {
 					404,
 				);
 			this.deps.setOrb({ ...orb, state: "frozen", stateChangedAt: now });
-			return json(this.computerView(slot, binding));
+			return json(this.computerView(slot, binding, screen));
 		}
 		this.deleteComputer(slot);
-		return json(this.computerView(slot, binding));
+		return json(this.computerView(slot, binding, screen));
 	}
 
 	private put(b: Settings): Response {

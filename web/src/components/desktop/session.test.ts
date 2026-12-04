@@ -1,6 +1,7 @@
 /**
  * 桌面会话：票据换 URL、两种缩放对应的 RFB 属性、只读 / 粘贴 / 发键透传、事件转成 onStatus / onClipboard（带关闭码），
- * 软键盘期间关掉点按聚焦、RFB 构造失败时关掉 WebSocket，close 之后不再回调。noVNC 用假 RFB 替换。
+ * 软键盘期间关掉点按聚焦、RFB 构造失败时关掉 WebSocket，close 之后不再回调；按屏（M45）的地址：main 不带 `screen`，其余带。
+ * noVNC 用假 RFB 替换。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -121,6 +122,26 @@ describe("openDesktopSession", () => {
 		expect(onStatus).toHaveBeenCalledWith("connecting", undefined);
 		rfb.dispatchEvent(new CustomEvent("connect"));
 		expect(onStatus).toHaveBeenLastCalledWith("connected", undefined);
+	});
+
+	it("按屏（M45）：非 main 屏的地址带 screen，显式传 main 与缺省相同", async () => {
+		expect(desktopSocketUrl("orb-abc", "tk/1", "main")).toBe(
+			desktopSocketUrl("orb-abc", "tk/1"),
+		);
+		expect(desktopSocketUrl("orb-abc", "tk/1", "r3s7q2ab")).toBe(
+			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&screen=r3s7q2ab`,
+		);
+		const target = document.createElement("div");
+		openDesktopSession(
+			target,
+			"orb-abc",
+			{ onStatus: vi.fn(), onClipboard: vi.fn() },
+			"r3s7q2ab",
+		);
+		await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+		expect(FakeSocket.instances[0]?.url).toBe(
+			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&screen=r3s7q2ab`,
+		);
 	});
 
 	it("缩放：follow = resizeSession + scaleViewport；fit = 只 scaleViewport；都不裁剪", async () => {

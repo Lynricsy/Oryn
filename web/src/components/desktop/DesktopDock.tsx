@@ -1,6 +1,7 @@
 /**
- * 桌面任务栏（M25）：舞台正下方居中的一条胶囊，按 `orb.desktop.apps` 的顺序放应用图标，
+ * 桌面任务栏（M25）：舞台正下方居中的一条胶囊，按这块屏桌面镜像的 `apps` 顺序放应用图标，
  * 有不属于任何应用的窗口时末尾再加一个「其它窗口」。旧 orbd 不上报 `apps`，此时不渲染（面板保留舞台中央的「启动浏览器」）。
+ * M45 起按屏：启动、窗口操作与图标请求都作用于 `screen`（非 main 屏带 `screen` 查询参数）。
  *
  * 图标取自 orb（`/api/v1/orbs/{id}/desktop/apps/{app}/icon`，同源 Cookie），加载失败换成占位图标。
  * 运行中的应用图标下有一个中性色圆点，`launching` 时叠一个转圈，拥有活动窗口的应用底色加深（比悬停与菜单展开深一档）。
@@ -24,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import type { Orb, Schemas } from "../../api/client";
 import { useOrbDesktopApp, useOrbDesktopWindow } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
+import { MAIN_SCREEN } from "../../lib/desktop-screens";
 import { useBreakpoint } from "../../lib/viewport";
 import { Floating } from "../ui/Floating";
 import { Icon } from "../ui/icons";
@@ -41,6 +43,14 @@ type Slot =
 const OTHER_KEY = "other";
 /** 触屏长按多久打开窗口菜单。 */
 const LONG_PRESS_MS = 500;
+
+/** 应用图标地址；非 main 屏带 `screen`（不同屏的应用清单可能不同）。 */
+function appIconUrl(orbId: string, screen: string, appId: string): string {
+	const base = `/api/v1/orbs/${encodeURIComponent(orbId)}/desktop/apps/${encodeURIComponent(appId)}/icon`;
+	return screen === MAIN_SCREEN
+		? base
+		: `${base}?screen=${encodeURIComponent(screen)}`;
+}
 
 function slotsOf(desktop: Orb["desktop"]): Slot[] {
 	const apps = desktop?.apps ?? [];
@@ -60,7 +70,7 @@ function slotsOf(desktop: Orb["desktop"]): Slot[] {
 
 function DockButton({
 	slot,
-	orbId,
+	iconUrl,
 	size,
 	focusable,
 	expanded,
@@ -70,7 +80,8 @@ function DockButton({
 	buttonRef,
 }: {
 	slot: Slot;
-	orbId: string;
+	/** 应用的图标地址 */
+	iconUrl: (appId: string) => string;
 	size: number;
 	focusable: boolean;
 	expanded: boolean;
@@ -143,7 +154,7 @@ function DockButton({
 			>
 				{slot.kind === "app" && !broken ? (
 					<img
-						src={`/api/v1/orbs/${encodeURIComponent(orbId)}/desktop/apps/${encodeURIComponent(slot.app.id)}/icon`}
+						src={iconUrl(slot.app.id)}
 						alt={name}
 						width={size}
 						height={size}
@@ -207,12 +218,18 @@ function onMenuKey(e: KeyboardEvent<HTMLDivElement>, close: () => void) {
 }
 
 export function DesktopDock({
-	orb,
+	orbId,
+	screen,
+	desktop,
 	controlLocked,
 	onTakeOver,
 	onError,
 }: {
-	orb: Orb;
+	orbId: string;
+	/** 屏幕 id（M45；`main` 或共享电脑上专职 Bot 的屏） */
+	screen: string;
+	/** 这块屏的桌面镜像（应用与窗口） */
+	desktop: Orb["desktop"];
 	/** agent 正在操作桌面（`control.state == agent`）：操作前先确认接管 */
 	controlLocked: boolean;
 	/** 接管桌面（面板横幅上的同一个动作）；失败时抛出，原操作不再执行 */
@@ -222,15 +239,15 @@ export function DesktopDock({
 }): ReactNode {
 	const { t } = useTranslation();
 	const iconSize = useBreakpoint() === "compact" ? 20 : 22;
-	const launch = useOrbDesktopApp(orb.id);
-	const operate = useOrbDesktopWindow(orb.id);
+	const launch = useOrbDesktopApp(orbId, screen);
+	const operate = useOrbDesktopWindow(orbId, screen);
 	const [menu, setMenu] = useState<string | null>(null);
 	const [focusIdx, setFocusIdx] = useState(0);
 	const buttons = useRef(new Map<string, HTMLButtonElement>());
 	const anchor = useRef<HTMLButtonElement | null>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
 
-	const slots = slotsOf(orb.desktop);
+	const slots = slotsOf(desktop);
 	const open = menu ? slots.find((s) => s.key === menu) : undefined;
 	// 菜单所属的格子已消失（窗口全关了）：收起，免得它重新出现时菜单自己弹出来
 	if (menu && !open) setMenu(null);
@@ -346,7 +363,7 @@ export function DesktopDock({
 						)}
 						<DockButton
 							slot={slot}
-							orbId={orb.id}
+							iconUrl={(appId) => appIconUrl(orbId, screen, appId)}
 							size={iconSize}
 							focusable={i === current}
 							expanded={menu === slot.key}

@@ -10,8 +10,12 @@
  *   `shared` 用 `MockAssistant` 的共享电脑；`own` 是该 Bot 自己的一台（不在了时唤醒 → 409 `computer_unavailable`，不重建；
  *   重置删掉并立即新建、改绑到新的那台）；`none` 不用电脑（唤醒 409、暂停 404、重置 400）。
  *   改绑 `own` 时已有未删除的独立电脑就用它，没有就新建；从独立电脑改成别的不删那台，结果带 `note`；绑定变了推 `bots.changed`。
+ * - 屏（M45）：共享电脑上主 Bot 的屏是 `main`、专职 Bot 的是它的 `shortId`，独立电脑是 `main`；视图带 `screen`、`shared` 与借用的 Profile。
+ *   `PUT | DELETE bots/{id}/computer/profile` 给这块屏借用 / 归还 Profile（经 `MockDesktop.setProfile`，被别的屏独占 → 409）；
+ *   电脑还没有时先唤醒（建出来）；不用电脑 → 400。
  */
 import type { Schemas, Thread } from "../api/client";
+import { MAIN_SCREEN } from "../lib/desktop-screens";
 import type { ComputerSlot, MockAssistant } from "./assistant";
 import { type BotSkillVersion, M9_IDS, M44_IDS } from "./fixtures";
 
@@ -56,6 +60,13 @@ export interface BotsDeps {
 		| "createComputer"
 		| "deleteComputer"
 	>;
+	/** 给 orb 的一块屏选用 / 解除 Profile（`MockDesktop.setProfile`；`profileId` 空串 = 解除），返回新的 orb 或错误响应 */
+	setScreenProfile(
+		orbId: string,
+		screen: string,
+		profileId: string,
+		mode?: Schemas["BrowserProfileAccess"],
+	): Response;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -231,7 +242,7 @@ export class MockBots {
 		return slot;
 	}
 
-	/** `rest` 是 `computer`、`computer/<动作>` 或 `computer/binding`。 */
+	/** `rest` 是 `computer`、`computer/<动作>`、`computer/binding` 或 `computer/profile`。 */
 	private async handleComputer(
 		req: Request,
 		id: string,
@@ -247,8 +258,41 @@ export class MockBots {
 				: choice === "own"
 					? this.ownSlot(id)
 					: undefined;
+		// 这个 Bot 的屏：共享电脑上专职 Bot 用自己的 shortId
+		const screen =
+			choice === "shared"
+				? (this.record(id)?.bot.shortId ?? MAIN_SCREEN)
+				: MAIN_SCREEN;
 		if (rest === "computer" && m === "GET")
-			return json(c.computerView(slot, binding));
+			return json(c.computerView(slot, binding, screen));
+		if (rest === "computer/profile" && (m === "PUT" || m === "DELETE")) {
+			if (!slot)
+				return fail(400, "invalid_request", "this bot does not use a computer");
+			if (!c.computerOrb(slot)) {
+				if (choice === "own")
+					return fail(
+						409,
+						"computer_unavailable",
+						"这个 Bot 绑定的电脑不可用，请主人在设置里处理",
+					);
+				c.computerAction(slot, "wake", binding, screen);
+			}
+			const orbId = c.computerOrb(slot)?.id ?? "";
+			const b =
+				m === "PUT"
+					? ((await req.json()) as Schemas["BotComputerProfileInput"])
+					: undefined;
+			if (b && (!b.profileId || !["exclusive", "readonly"].includes(b.mode)))
+				return fail(400, "invalid_request", "profileId and mode are required");
+			const res = this.deps.setScreenProfile(
+				orbId,
+				screen,
+				b?.profileId ?? "",
+				b?.mode,
+			);
+			if (!res.ok) return res;
+			return json(c.computerView(slot, binding, screen));
+		}
 		const action = /^computer\/(wake|pause|reset)$/.exec(rest)?.[1];
 		if (action && m === "POST") {
 			if (!slot) {
@@ -263,7 +307,7 @@ export class MockBots {
 				const next = slot.orbId ?? binding;
 				this.setBinding(id, next);
 				this.deps.broadcast({ type: "bots.changed" });
-				return json(c.computerView(slot, next));
+				return json(c.computerView(slot, next, screen));
 			}
 			if (choice === "own" && action === "wake" && !c.computerOrb(slot))
 				return fail(
@@ -271,7 +315,7 @@ export class MockBots {
 					"computer_unavailable",
 					"这个 Bot 绑定的电脑不可用，请主人在设置里处理",
 				);
-			return c.computerAction(slot, action, binding);
+			return c.computerAction(slot, action, binding, screen);
 		}
 		if (rest !== "computer/binding" || m !== "PUT") return null;
 		const b = (await req.json()) as Schemas["BotComputerBindingInput"];
@@ -291,7 +335,13 @@ export class MockBots {
 		}
 		this.setBinding(id, next);
 		if (next !== binding) this.deps.broadcast({ type: "bots.changed" });
-		const view = c.computerView(nextSlot, next);
+		const view = c.computerView(
+			nextSlot,
+			next,
+			b.binding === "shared"
+				? (this.record(id)?.bot.shortId ?? MAIN_SCREEN)
+				: MAIN_SCREEN,
+		);
 		if (choice === "own" && b.binding !== "own" && c.computerOrb(slot))
 			view.note = "原来的独立电脑没有删除，可以在 orb 列表删除。";
 		return json(view);

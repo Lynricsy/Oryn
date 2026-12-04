@@ -25,6 +25,7 @@ import {
 	DESKTOP_ASK_SKIP,
 	desktopAskTitle,
 } from "../lib/desktop-ask";
+import { MAIN_SCREEN } from "../lib/desktop-screens";
 import { buildDraftEditsBlock } from "../lib/draft-edits";
 import { readConfigDoc } from "../lib/omp-config";
 import { parseSideQuestion } from "../lib/side-ask";
@@ -770,6 +771,8 @@ export class MockServer {
 			this.assistant.handleSkills(req, name, m, versions),
 		primarySkills: () => this.assistant.skills,
 		computers: this.assistant,
+		setScreenProfile: (orbId, screen, profileId, mode) =>
+			this.desktop.setProfile(orbId, screen, profileId, mode),
 	});
 	/** SSH 主机与网关（M18）。 */
 	readonly ssh = new MockSsh({
@@ -3215,8 +3218,18 @@ export class MockServer {
 	}
 
 	private setOrb(orb: Orb) {
-		this.orbs.set(orb.id, orb);
-		this.broadcast({ type: "orb", orb });
+		// M45：`screens[]` 里 main 一项的桌面镜像与顶层 `desktop` 相同
+		const next: Orb =
+			orb.screens && orb.desktop
+				? {
+						...orb,
+						screens: orb.screens.map((s) =>
+							s.id === MAIN_SCREEN ? { ...s, desktop: orb.desktop } : s,
+						),
+					}
+				: orb;
+		this.orbs.set(next.id, next);
+		this.broadcast({ type: "orb", orb: next });
 	}
 
 	/** 进行中的工作区恢复（M39），按归档 id。 */

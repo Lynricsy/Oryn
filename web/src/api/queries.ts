@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { fetchHealth } from "../health";
+import { MAIN_SCREEN, screenQuery } from "../lib/desktop-screens";
 import {
 	acceptOrbReply,
 	indexStore,
@@ -45,6 +46,9 @@ export const qk = {
 		["orbs", orbId, "services", name, "log"] as const,
 	threads: (archived: boolean) => ["threads", { archived }] as const,
 	threadUsage: (id: string) => ["stats", "usage", "thread", id] as const,
+	/** orb 上一块屏（M45）的桌面变更键前缀；main 屏也带屏幕 id，切屏后的在途变更互不混淆 */
+	orbDesktop: (orbId: string, screen: string) =>
+		["orbs", orbId, "desktop", screen] as const,
 	browserProfiles: ["browser-profiles"] as const,
 	browserProxies: ["browser-proxies"] as const,
 	/** 测试连通的 mutation 键（变量是代理 id）：行内按 id 读最近一次结果，见 `useBrowserProxyTestState` */
@@ -745,15 +749,22 @@ export function useRollbackOrbSwap() {
 	});
 }
 
-/** 为 orb 选用 / 切换 / 解除 Profile（`profileId` 空串 = 解除）；被占用时抛 409 `profile_in_use`（见 `profileConflictOf`）。 */
-export function useSetOrbDesktopProfile(orbId: string) {
+/**
+ * 为 orb 的一块屏选用 / 切换 / 解除 Profile（`profileId` 空串 = 解除；`screen` 缺省 main，main 时请求不带 `screen`）；
+ * 被占用时抛 409 `profile_in_use`（见 `profileConflictOf`）。
+ */
+export function useSetOrbDesktopProfile(
+	orbId: string,
+	screen: string = MAIN_SCREEN,
+) {
 	const invalidate = useProfilesInvalidate();
 	return useMutation({
+		mutationKey: [...qk.orbDesktop(orbId, screen), "profile"],
 		mutationFn: (body: Schemas["OrbDesktopProfilePut"]) =>
 			mutateOrb(orbId, () =>
 				unwrap(
 					api.PUT("/api/v1/orbs/{id}/desktop/profile", {
-						params: { path: { id: orbId } },
+						params: { path: { id: orbId }, ...screenQuery(screen) },
 						body,
 					}),
 				),
@@ -765,6 +776,7 @@ export function useSetOrbDesktopProfile(orbId: string) {
 /**
  * 设置 orb 桌面 Chromium 的出口（M36）：`follow` 跟随所绑 Profile、`direct` 临时直连、`proxy` 临时指定代理。
  * 等 orbd 确认后才返回，进行中的连接随之断开；不支持出口代理的 orb 回 409 `orbd_outdated`，下发失败回 502 `orbd_unreachable`（已入库）。
+ * 只作用于 main 屏（M45 的非 main 屏不上报出口，面板也不显示出口一项）。
  */
 export function useSetOrbDesktopProxy(orbId: string) {
 	return useMutation({
@@ -780,25 +792,32 @@ export function useSetOrbDesktopProxy(orbId: string) {
 	});
 }
 
-/** 立即保存（活体保存，浏览器不关闭）。 */
-export function useSaveOrbDesktopProfile(orbId: string) {
+/** 立即保存这块屏借用的 Profile（活体保存，浏览器不关闭）。 */
+export function useSaveOrbDesktopProfile(
+	orbId: string,
+	screen: string = MAIN_SCREEN,
+) {
 	const invalidate = useProfilesInvalidate();
 	return useMutation({
+		mutationKey: [...qk.orbDesktop(orbId, screen), "save"],
 		mutationFn: () =>
 			unwrap(
 				api.POST("/api/v1/orbs/{id}/desktop/profile/save", {
-					params: { path: { id: orbId } },
+					params: { path: { id: orbId }, ...screenQuery(screen) },
 				}),
 			),
 		onSettled: invalidate,
 	});
 }
 
-/** 启动（`true`）/ 关闭（`false`）桌面上的浏览器。 */
-export function useOrbBrowser(orbId: string) {
+/** 启动（`true`）/ 关闭（`false`）这块屏上的浏览器。 */
+export function useOrbBrowser(orbId: string, screen: string = MAIN_SCREEN) {
 	return useMutation({
+		mutationKey: [...qk.orbDesktop(orbId, screen), "browser"],
 		mutationFn: (run: boolean) => {
-			const params = { params: { path: { id: orbId } } };
+			const params = {
+				params: { path: { id: orbId }, ...screenQuery(screen) },
+			};
 			return mutateOrb(orbId, () =>
 				unwrap(
 					run
@@ -810,23 +829,31 @@ export function useOrbBrowser(orbId: string) {
 	});
 }
 
-/** 启动桌面应用（M25；每次起一个新实例，`chromium` 走浏览器启动）。 */
-export function useOrbDesktopApp(orbId: string) {
+/** 在这块屏上启动桌面应用（M25；每次起一个新实例，`chromium` 走浏览器启动）。 */
+export function useOrbDesktopApp(orbId: string, screen: string = MAIN_SCREEN) {
 	return useMutation({
+		mutationKey: [...qk.orbDesktop(orbId, screen), "app"],
 		mutationFn: (appId: string) =>
 			mutateOrb(orbId, () =>
 				unwrap(
 					api.POST("/api/v1/orbs/{id}/desktop/apps/{app}/launch", {
-						params: { path: { id: orbId, app: appId } },
+						params: {
+							path: { id: orbId, app: appId },
+							...screenQuery(screen),
+						},
 					}),
 				),
 			),
 	});
 }
 
-/** 操作桌面上的窗口（M25）：切到前台、最小化、关闭。 */
-export function useOrbDesktopWindow(orbId: string) {
+/** 操作这块屏上的窗口（M25）：切到前台、最小化、关闭。 */
+export function useOrbDesktopWindow(
+	orbId: string,
+	screen: string = MAIN_SCREEN,
+) {
 	return useMutation({
+		mutationKey: [...qk.orbDesktop(orbId, screen), "window"],
 		mutationFn: ({
 			windowId,
 			action,
@@ -837,21 +864,28 @@ export function useOrbDesktopWindow(orbId: string) {
 			mutateOrb(orbId, () =>
 				unwrap(
 					api.POST("/api/v1/orbs/{id}/desktop/windows/{window}/{action}", {
-						params: { path: { id: orbId, window: windowId, action } },
+						params: {
+							path: { id: orbId, window: windowId, action },
+							...screenQuery(screen),
+						},
 					}),
 				),
 			),
 	});
 }
 
-/** 接管（`take`，已接管时续期）/ 交还（`release`）桌面控制。 */
-export function useOrbDesktopControl(orbId: string) {
+/** 接管（`take`，已接管时续期）/ 交还（`release`）这块屏的桌面控制（M45 起控制状态按屏）。 */
+export function useOrbDesktopControl(
+	orbId: string,
+	screen: string = MAIN_SCREEN,
+) {
 	return useMutation({
+		mutationKey: [...qk.orbDesktop(orbId, screen), "control"],
 		mutationFn: (action: Schemas["OrbDesktopControlRequest"]["action"]) =>
 			mutateOrb(orbId, () =>
 				unwrap(
 					api.POST("/api/v1/orbs/{id}/desktop/control", {
-						params: { path: { id: orbId } },
+						params: { path: { id: orbId }, ...screenQuery(screen) },
 						body: { action },
 					}),
 				),

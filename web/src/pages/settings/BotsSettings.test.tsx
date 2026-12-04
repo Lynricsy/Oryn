@@ -1,7 +1,8 @@
 /**
  * 设置 → Bots（M44）：列表（主 Bot 标「主」）、新建（名字必填）、超过 20 个时显示响应里的提醒、归档前确认并说明后果、
  * 已归档的折叠组里取消归档、详情里改身份走 `PUT bots/{id}/identity`、电脑卡改绑定走 `PUT bots/{id}/computer/binding`。
- * 走 mock 后端（`MockBots`）。
+ * M45：电脑卡的浏览器 Profile 走 `PUT | DELETE bots/{id}/computer/profile`（被别的屏独占时说明并可改为只读借用），
+ * 共享电脑说明分屏不是隔离，不用电脑时不显示。走 mock 后端（`MockBots`）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -14,8 +15,9 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
-import { M44_IDS } from "../../mock/fixtures";
+import { BROWSER_PROFILE_IDS, M44_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
+import { pickOption } from "../../test/select";
 import BotsSettings from "./BotsSettings";
 
 let server: MockServer;
@@ -255,5 +257,64 @@ describe("设置 → Bots", () => {
 		await waitFor(() => expect(binds()).toHaveLength(3));
 		expect(await screen.findByText("这个 Bot 不用电脑")).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "打开" })).toBeNull();
+		expect(
+			screen.queryByRole("combobox", { name: "浏览器 Profile" }),
+		).toBeNull();
+	});
+
+	it("详情的电脑卡：浏览器 Profile 选择调 PUT / DELETE bots/{id}/computer/profile，被别的屏独占时可改为只读借用", async () => {
+		mount(`/settings/bots/${M44_IDS.researcher}`);
+		const select = await screen.findByRole("combobox", {
+			name: "浏览器 Profile",
+		});
+		expect(screen.getByTestId("bot-screen-isolation")).toHaveTextContent(
+			"分屏不是隔离",
+		);
+		const path = `/api/v1/bots/${M44_IDS.researcher}/computer/profile`;
+		const sent = () =>
+			calls
+				.filter((c) => c.path === path)
+				.map((c) => (c.body ? [c.method, c.body] : [c.method]));
+
+		// 工作账号被另一台 orb 独占：说明持有者，改为只读借用
+		await waitFor(() => expect(select).not.toBeDisabled());
+		pickOption(select, /工作账号/);
+		expect(await screen.findByText(/正被另一块屏独占/)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "改为只读借用" }));
+		await waitFor(() =>
+			expect(sent()).toEqual([
+				["PUT", { profileId: BROWSER_PROFILE_IDS.work, mode: "exclusive" }],
+				["PUT", { profileId: BROWSER_PROFILE_IDS.work, mode: "readonly" }],
+			]),
+		);
+		const mode = (m: string) =>
+			document.querySelector<HTMLInputElement>(
+				`[data-profile-mode="${m}"] input`,
+			) as HTMLInputElement;
+		await waitFor(() => expect(mode("readonly")).toBeChecked());
+
+		// 换成空闲的 Profile（沿用只读），再改成独占
+		pickOption(
+			screen.getByRole("combobox", { name: "浏览器 Profile" }),
+			/淘宝采购/,
+		);
+		await waitFor(() => expect(sent()).toHaveLength(3));
+		await waitFor(() => expect(mode("readonly")).toBeChecked());
+		fireEvent.click(mode("exclusive"));
+		await waitFor(() =>
+			expect(sent().slice(2)).toEqual([
+				["PUT", { profileId: BROWSER_PROFILE_IDS.shop, mode: "readonly" }],
+				["PUT", { profileId: BROWSER_PROFILE_IDS.shop, mode: "exclusive" }],
+			]),
+		);
+		await waitFor(() => expect(mode("exclusive")).toBeChecked());
+
+		// 不借用：归还
+		pickOption(
+			screen.getByRole("combobox", { name: "浏览器 Profile" }),
+			"不借用",
+		);
+		await waitFor(() => expect(sent().at(-1)).toEqual(["DELETE"]));
+		await waitFor(() => expect(mode("exclusive")).toBeNull());
 	});
 });

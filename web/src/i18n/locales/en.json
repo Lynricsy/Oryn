@@ -6181,6 +6181,8 @@
 		"orbFailed": "The orb failed to start. See the error banner at the top of the thread for the reason and a retry button.",
 		"orbStarting": "Orb is {{state}}; the desktop connects when it is ready…",
 		"displayStarting": "Desktop is starting…",
+		"screenStarting": "Starting this screen…",
+		"screenRestarting": "This screen just failed and is restarting…",
 		"connecting": "Connecting to the desktop…",
 		"browserStarting": "Starting the browser…",
 		"startBrowser": "Start browser",
@@ -6246,7 +6248,9 @@
 			"lost": "Can’t reach the desktop",
 			"unreachableHint": "The display server in the orb did not respond; it usually recovers within seconds. Reconnect shortly.",
 			"unavailableHint": "The orb is unavailable (asleep or waking). Reconnect once it is ready.",
-			"networkHint": "The connection dropped and 3 automatic retries failed. Check your network, then reconnect."
+			"networkHint": "The connection dropped and 3 automatic retries failed. Check your network, then reconnect.",
+			"screenOutdated": "This computer doesn't support separate screens yet",
+			"screenOutdatedHint": "Its orbd is older and has only one screen. Reset the computer or wait for it to update, then open this screen again."
 		},
 		"kb": {
 			"show": "Show keyboard",
@@ -7361,7 +7365,7 @@
 	},
 	"botComputer": {
 		"title": "Computer",
-		"hint": "The shared computer is one orb used by every bot set to Shared; only one bot uses it at a time and the others wait. After a binding change, this bot's conversations restart once they're idle.",
+		"hint": "The shared computer is one orb used by every bot set to Shared. Each bot gets its own screen, so they don't wait for each other (on an older computer there is only one screen and bots still take turns). After a binding change, this bot's conversations restart once they're idle.",
 		"choice": {
 			"shared": "Shared computer",
 			"own": "Its own computer",
@@ -7384,6 +7388,26 @@
 			"notYet": "Not started yet",
 			"notYetHint": "Created the first time it's needed, or start it from the computer page.",
 			"sharedWith": "shared with other bots"
+		},
+		"profile": {
+			"title": "Browser profile",
+			"hint": "Borrow an Oryn browser profile so the browser on this bot's screen carries its sign-ins.",
+			"none": "Don't borrow",
+			"inUse": "In use",
+			"modeLabel": "Access",
+			"mode": {
+				"exclusive": "Exclusive",
+				"readonly": "Read-only"
+			},
+			"modeHint": {
+				"exclusive": "sign-in changes are saved back",
+				"readonly": "uses the last saved version; changes aren't saved"
+			},
+			"conflictTitle": "“{{name}}” is held exclusively by another screen",
+			"conflictHint": "Held by: {{holder}}. Borrow it read-only instead, or release it there first.",
+			"useReadonly": "Borrow read-only",
+			"leaseNote": "Only one screen can hold a profile exclusively at a time. While held exclusively, it is saved back before this screen goes idle or the computer freezes.",
+			"notIsolation": "Separate screens aren't isolation: files, processes and network are still shared with the other bots on the shared computer. Give it its own computer if it needs isolation."
 		}
 	},
 	"botSkills": {
@@ -8319,6 +8343,17 @@
 		"resetBody": "This deletes the orb and every file in it, for every bot using the shared computer. A fresh computer is created the next time it's needed.",
 		"resetBodyOwn": "This deletes the orb and every file in it, then creates a fresh computer for this bot right away.",
 		"filesAsleep": "The computer is not running; wake it to browse files",
+		"screens": {
+			"label": "Screen",
+			"ownTitle": "{{name}}'s own screen",
+			"status": {
+				"running": "Running",
+				"parked": "Asleep",
+				"starting": "Starting",
+				"restarting": "Restarting",
+				"user": "Taken over"
+			}
+		},
 		"tabs": {
 			"overview": "Overview",
 			"desktop": "Desktop",

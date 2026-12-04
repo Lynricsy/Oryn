@@ -6,6 +6,8 @@
  *   技能没有 WS 推送：删除成功后让该 Bot 的技能查询全部失效。
  * - 电脑同样按 Bot 走 `bots/{id}/computer*`（`/assistant/computer*` 只是主 Bot 的别名）：动作与改绑的响应体就是新的状态，
  *   直接写回缓存；改绑另让该 Bot 与列表失效（`Bot.computerBinding` 随之变）。
+ * - 屏借用的浏览器 Profile（M45）：`PUT | DELETE bots/{id}/computer/profile`，响应同样是新的电脑状态；另让 Profile 列表
+ *   （持有者变了）与 orb 列表（屏的桌面镜像变了）失效。
  */
 import {
 	keepPreviousData,
@@ -30,6 +32,10 @@ export type BotComputer = Schemas["AssistantComputer"];
 export type ComputerBindingChoice =
 	Schemas["BotComputerBindingInput"]["binding"];
 export type ComputerAction = "wake" | "pause" | "reset";
+/** 给 Bot 的屏借用的 Profile 与方式（M45）；`null` = 归还。 */
+export type BotComputerProfileChoice =
+	| Schemas["BotComputerProfileInput"]
+	| null;
 
 /** 主线备忘的长度上限（Unicode 字符，同服务端）。 */
 export const NOTES_LIMIT = 1500;
@@ -301,6 +307,33 @@ export function usePutBotComputerBinding(botId: string) {
 		onSettled: () => {
 			void qc.invalidateQueries({ queryKey: identityKeys.bot(botId) });
 			void qc.invalidateQueries({ queryKey: botKeys.lists });
+			void qc.invalidateQueries({ queryKey: qk.orbs });
+		},
+	});
+}
+
+/**
+ * 给 Bot 的屏借用浏览器 Profile（`PUT bots/{id}/computer/profile`）或归还（`null` → `DELETE`）。
+ * 被别的屏独占时抛 409 `profile_in_use`（`ProfileInUseConflict`，见 `profileConflictOf`），不做任何改动。
+ */
+export function useBotComputerProfile(botId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (choice: BotComputerProfileChoice) => {
+			const params = { params: { path: { id: botId } } };
+			return choice
+				? unwrap(
+						api.PUT("/api/v1/bots/{id}/computer/profile", {
+							...params,
+							body: choice,
+						}),
+					)
+				: unwrap(api.DELETE("/api/v1/bots/{id}/computer/profile", params));
+		},
+		onSuccess: (saved) => qc.setQueryData(botKeys.computer(botId), saved),
+		onSettled: () => {
+			void qc.invalidateQueries({ queryKey: botKeys.computers });
+			void qc.invalidateQueries({ queryKey: qk.browserProfiles });
 			void qc.invalidateQueries({ queryKey: qk.orbs });
 		},
 	});

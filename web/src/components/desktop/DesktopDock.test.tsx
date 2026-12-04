@@ -1,6 +1,7 @@
 /**
  * 桌面任务栏（M25）：旧 orbd 不渲染；运行中有圆点；单窗口点击按活动 / 非活动发出 minimize / activate；
  * 多窗口弹菜单（切到前台、关闭、新建窗口）；agent 操作中先确认、接管、再启动；图标加载失败换占位图标；方向键与 Shift+F10。
+ * M45：非 main 屏的启动、窗口操作与图标都带 `screen`，main 屏不带。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -67,10 +68,12 @@ function mount(
 		controlLocked = false,
 		onTakeOver = vi.fn(async () => {}),
 		onError = vi.fn(),
+		screen: shown = "main",
 	}: {
 		controlLocked?: boolean;
 		onTakeOver?: () => Promise<void>;
 		onError?: (e: unknown) => void;
+		screen?: string;
 	} = {},
 ) {
 	const client = new QueryClient({
@@ -79,7 +82,9 @@ function mount(
 	return render(
 		<QueryClientProvider client={client}>
 			<DesktopDock
-				orb={orb}
+				orbId={orb.id}
+				screen={shown}
+				desktop={orb.desktop}
 				controlLocked={controlLocked}
 				onTakeOver={onTakeOver}
 				onError={onError}
@@ -102,8 +107,8 @@ beforeEach(() => {
 				input instanceof Request
 					? input
 					: new Request(new URL(String(input), location.origin), init);
-			const path = new URL(req.url).pathname;
-			requests.push({ method: req.method, path });
+			const url = new URL(req.url);
+			requests.push({ method: req.method, path: url.pathname + url.search });
 			return Response.json(orbWith({}));
 		}),
 	);
@@ -155,6 +160,32 @@ describe("DesktopDock", () => {
 		});
 		await waitFor(() =>
 			expect(posts()).toEqual([`${base}/apps/terminal/launch`]),
+		);
+	});
+
+	it("非 main 屏（M45）：启动、窗口操作与图标地址都带 screen", async () => {
+		mount(
+			orbWith({
+				apps: [app("terminal", "Terminal"), app("files", "Files", true)],
+				windows: [win("7", "files", "workspace")],
+			}),
+			{ screen: "r3s7q2ab" },
+		);
+		expect(screen.getByAltText("Terminal")).toHaveAttribute(
+			"src",
+			`${base}/apps/terminal/icon?screen=r3s7q2ab`,
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("dock-terminal"));
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("dock-files"));
+		});
+		await waitFor(() =>
+			expect(posts()).toEqual([
+				`${base}/apps/terminal/launch?screen=r3s7q2ab`,
+				`${base}/windows/7/activate?screen=r3s7q2ab`,
+			]),
 		);
 	});
 

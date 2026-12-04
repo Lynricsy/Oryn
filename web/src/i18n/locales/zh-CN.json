@@ -6181,6 +6181,8 @@
 		"orbFailed": "orb 没能启动，原因和重试按钮在线程顶部的错误提示里。",
 		"orbStarting": "orb {{state}}，就绪后自动连接桌面…",
 		"displayStarting": "桌面正在启动…",
+		"screenStarting": "正在启动这块屏…",
+		"screenRestarting": "这块屏刚出错，正在重启…",
 		"connecting": "正在连接桌面…",
 		"browserStarting": "浏览器正在启动…",
 		"startBrowser": "启动浏览器",
@@ -6246,7 +6248,9 @@
 			"lost": "连不上桌面",
 			"unreachableHint": "orb 里的显示服务没有响应，通常几秒内会自动恢复。稍后点「重新连接」。",
 			"unavailableHint": "orb 暂时不可用（休眠或正在唤醒）。等它就绪后点「重新连接」。",
-			"networkHint": "连接中断，已自动重试 3 次。检查网络后点「重新连接」。"
+			"networkHint": "连接中断，已自动重试 3 次。检查网络后点「重新连接」。",
+			"screenOutdated": "这台电脑还不支持分屏",
+			"screenOutdatedHint": "它的 orbd 版本较旧，只有一块屏。重置电脑或等它更新后再看这块屏。"
 		},
 		"kb": {
 			"show": "打开软键盘",
@@ -7361,7 +7365,7 @@
 	},
 	"botComputer": {
 		"title": "电脑",
-		"hint": "共享电脑是所有选了「共享」的 Bot 共用的一台，同一时间只有一个 Bot 在用，其它排队。改了绑定，这个 Bot 的对话会在静止后重启。",
+		"hint": "共享电脑是所有选了「共享」的 Bot 共用的一台，每个 Bot 有自己的一块屏，互不排队（电脑版本较旧时只有一块屏，Bot 之间仍要排队）。改了绑定，这个 Bot 的对话会在静止后重启。",
 		"choice": {
 			"shared": "共享电脑",
 			"own": "它自己的电脑",
@@ -7384,6 +7388,26 @@
 			"notYet": "还没有启动",
 			"notYetHint": "第一次用到时自动创建，也可以在电脑页启动。",
 			"sharedWith": "与其它 Bot 共用"
+		},
+		"profile": {
+			"title": "浏览器 Profile",
+			"hint": "借用一个 Oryn 浏览器 Profile，这个 Bot 的屏上的浏览器就带着它的登录状态。",
+			"none": "不借用",
+			"inUse": "使用中",
+			"modeLabel": "使用方式",
+			"mode": {
+				"exclusive": "独占",
+				"readonly": "只读"
+			},
+			"modeHint": {
+				"exclusive": "登录状态的改动会写回",
+				"readonly": "用最近一次保存的版本，改动不保存"
+			},
+			"conflictTitle": "「{{name}}」正被另一块屏独占",
+			"conflictHint": "持有者：{{holder}}。可以改为只读借用，或先在那边归还。",
+			"useReadonly": "改为只读借用",
+			"leaseNote": "同一个 Profile 同一时间只能被一块屏独占；独占时，这块屏休眠或电脑冻结前会先把登录状态写回。",
+			"notIsolation": "分屏不是隔离：文件、进程和网络仍与共享电脑上的其它 Bot 共用。需要隔离就给它一台自己的电脑。"
 		}
 	},
 	"botSkills": {
@@ -8319,6 +8343,17 @@
 		"resetBody": "这会删除这台 orb 和里面的全部文件，用共享电脑的 Bot 都会受影响。下次用到时会重新创建一台空白的电脑。",
 		"resetBodyOwn": "这会删除这台 orb 和里面的全部文件，并马上新建一台空白的电脑给这个 Bot。",
 		"filesAsleep": "电脑没在运行，唤醒后可以浏览文件",
+		"screens": {
+			"label": "屏幕",
+			"ownTitle": "{{name}}自己的屏",
+			"status": {
+				"running": "运行中",
+				"parked": "已休眠",
+				"starting": "启动中",
+				"restarting": "重启中",
+				"user": "有人接管"
+			}
+		},
 		"tabs": {
 			"overview": "概览",
 			"desktop": "桌面",

@@ -5,6 +5,8 @@
  * Profile 菜单（被占用 / 409 → 对话框 → 只读使用；只读副本换另一个被占用的 Profile 仍可只读）、可控制 / 仅观看开关、全屏与回退、
  * 迟到的 REST 应答不盖掉更新的推送、键盘进出舞台、软键盘期间点画面不抢焦点、剪贴板只在显式操作时收发、
  * 桌面控制状态（agent 强制仅观看并可接管、user 续期与交还、ask 横幅作答同一条请求）。
+ * 按屏（M45）：非 main 屏不等 displayReady 就连接且会话带屏幕 id，没就绪时显示「正在启动这块屏」，控制状态取该屏的镜像、
+ * 请求带 `screen`，4409 提示电脑不支持分屏，换屏即重建会话。
  * 假会话照 noVNC 1.7 的画布行为：tabIndex=-1、focusOnClick 时 mousedown / touchstart 抢焦点、keydown 全部 preventDefault。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -23,7 +25,7 @@ import i18n from "../../i18n";
 import { acceptOrbPush, getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { ConfirmHost } from "../ui/ConfirmHost";
-import DesktopPanel, { AWAY_MS, RETRY_MS } from "./DesktopPanel";
+import DesktopPanel, { AWAY_MS, OrbDesktop, RETRY_MS } from "./DesktopPanel";
 import type { DesktopHandlers } from "./session";
 
 const answerUi = vi.hoisted(() => vi.fn(() => true));
@@ -35,6 +37,7 @@ vi.mock("../../state/actions", async (orig) => ({
 interface FakeSession {
 	target: HTMLElement;
 	orbId: string;
+	screen: string;
 	h: DesktopHandlers;
 	setViewOnly: ReturnType<typeof vi.fn>;
 	setScale: ReturnType<typeof vi.fn>;
@@ -55,6 +58,7 @@ vi.mock("./session", () => ({
 		target: HTMLElement,
 		orbId: string,
 		h: DesktopHandlers,
+		screen = "main",
 	) => {
 		// 与 noVNC 1.7 的画布一致（core/rfb.js:231、584-585、693-699；input/keyboard.js 的 stopEvent）
 		const canvas = document.createElement("canvas");
@@ -75,6 +79,7 @@ vi.mock("./session", () => ({
 		const s: FakeSession = {
 			target,
 			orbId,
+			screen,
 			h,
 			setViewOnly: vi.fn(),
 			setScale: vi.fn(),
@@ -104,7 +109,13 @@ const HOLDER: Schemas["BrowserProfileHolder"] = {
 };
 
 let seq = 0;
-let requests: { method: string; path: string; body: unknown }[];
+let requests: {
+	method: string;
+	path: string;
+	/** 查询串（M45 的 `?screen=`）；没有时省略 */
+	search?: string;
+	body: unknown;
+}[];
 let putReply: (
 	body: Schemas["OrbDesktopProfilePut"],
 ) => Response | Promise<Response>;
@@ -210,10 +221,16 @@ beforeEach(() => {
 				input instanceof Request
 					? input
 					: new Request(new URL(String(input), location.origin), init);
-			const path = new URL(req.url).pathname;
+			const url = new URL(req.url);
+			const path = url.pathname;
 			const text = req.method === "GET" ? "" : await req.text();
 			const body = text ? JSON.parse(text) : undefined;
-			requests.push({ method: req.method, path, body });
+			requests.push({
+				method: req.method,
+				path,
+				...(url.search ? { search: url.search } : {}),
+				body,
+			});
 			if (path === "/api/v1/browser-profiles")
 				return Response.json({
 					profiles: [
@@ -1222,5 +1239,101 @@ describe("DesktopPanel 控制状态", () => {
 		);
 		mount(threadId);
 		expect(screen.queryByTestId("desktop-take")).toBeNull();
+	});
+});
+
+describe("OrbDesktop 按屏（M45）", () => {
+	const SHORT = "r3s7q2ab";
+	const PARKED: Schemas["OrbDesktop"] = {
+		displayReady: false,
+		browser: "stopped",
+	};
+
+	function sharedOrb(
+		state: Schemas["OrbScreenState"],
+		desktop: Schemas["OrbDesktop"],
+	): Orb {
+		seq++;
+		return {
+			id: `orb-shared${String(seq).padStart(16, "0")}`,
+			state: "ready",
+			stateChangedAt: seq,
+			threadIds: [],
+			desktop: READY,
+			screens: [
+				{ id: "main", state: "ready", desktop: READY },
+				{ id: SHORT, state, desktop },
+			],
+		} as unknown as Orb;
+	}
+
+	function view(orb: Orb, shown: string) {
+		return (
+			<QueryClientProvider
+				client={
+					new QueryClient({ defaultOptions: { queries: { retry: false } } })
+				}
+			>
+				<MemoryRouter>
+					<OrbDesktop orb={orb} screen={shown} onWake={async () => {}} />
+					<ConfirmHost />
+				</MemoryRouter>
+			</QueryClientProvider>
+		);
+	}
+
+	it("parked 的屏：不等 displayReady 就连这块屏，连上前只显示「正在启动这块屏」", () => {
+		render(view(sharedOrb("parked", PARKED), SHORT));
+		expect(sessions).toHaveLength(1);
+		expect(last().screen).toBe(SHORT);
+		expect(screen.getByTestId("desktop-screen-starting")).toHaveTextContent(
+			i18n.t("deskPanel.screenStarting"),
+		);
+		// main 屏的浏览器在跑，但这块屏的镜像没有：不给任务栏，也不借用 main 的状态
+		expect(screen.queryByTestId("desktop-dock")).toBeNull();
+		act(() => last().h.onStatus("connected"));
+		expect(screen.queryByTestId("desktop-screen-starting")).toBeNull();
+	});
+
+	it("main 屏仍等 displayReady；会话不带非 main 的屏幕 id", () => {
+		render(view(sharedOrb("ready", READY), "main"));
+		expect(sessions).toHaveLength(1);
+		expect(last().screen).toBe("main");
+	});
+
+	it("控制状态取这块屏的镜像，接管请求带 screen", async () => {
+		render(
+			view(
+				sharedOrb("ready", {
+					...READY,
+					control: { state: "agent", userHeld: false },
+				}),
+				SHORT,
+			),
+		);
+		fireEvent.click(screen.getByTestId("desktop-take"));
+		await waitFor(() =>
+			expect(
+				requests.find((r) => r.path.endsWith("/desktop/control")),
+			).toMatchObject({ search: `?screen=${SHORT}`, body: { action: "take" } }),
+		);
+	});
+
+	it("非 main 屏 4409：提示电脑不支持分屏，不重试", () => {
+		render(view(sharedOrb("ready", READY), SHORT));
+		act(() => last().h.onStatus("closed", 4409));
+		expect(screen.getByTestId("desktop-closed")).toHaveTextContent(
+			i18n.t("deskPanel.closed.screenOutdated"),
+		);
+		expect(sessions).toHaveLength(1);
+	});
+
+	it("换屏即重建会话", () => {
+		const orb = sharedOrb("ready", READY);
+		const { rerender } = render(view(orb, "main"));
+		const first = last();
+		rerender(view(orb, SHORT));
+		expect(first.close).toHaveBeenCalled();
+		expect(last().screen).toBe(SHORT);
 	});
 });

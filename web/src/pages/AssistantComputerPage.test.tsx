@@ -3,7 +3,8 @@
  * 页头的电源钮随状态在「暂停」与「唤醒」之间切换，重置在更多菜单里；概览列出 provider 与类型，
  * 文件页签走 orb 的文件接口（不带 thread），桌面页签的遮罩唤醒走 `bots/{id}/computer/wake`。所选页签记在 localStorage。
  * 专职 Bot（`/assistant/b/<id>/computer`）：绑定 `none` 时只有「这个 Bot 不用电脑」，独立电脑不在了时不能启动，
- * 独立电脑重置后改绑到新的那台。走 mock 后端。
+ * 独立电脑重置后改绑到新的那台。M45：共享电脑的桌面页签默认这个 Bot 的屏，顶部的屏幕切换器列出每块屏的 Bot 与状态，
+ * 切屏写进 `?screen=`（链接直接打开那块屏，不在列表里的值忽略）；独立电脑没有切换器。走 mock 后端，桌面会话换成记录屏幕的假会话。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -15,7 +16,8 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb } from "../api/client";
 import { M44_IDS } from "../mock/fixtures";
@@ -29,6 +31,34 @@ vi.mock("../components/editor/CodeEditor", () => ({
 		<textarea aria-label={`editor:${path}`} value={value} readOnly />
 	),
 }));
+
+// 桌面会话：只记下连的是哪块屏（真会话要 noVNC 与 WebSocket）
+const dialed = vi.hoisted(() => [] as string[]);
+vi.mock("../components/desktop/session", () => ({
+	openDesktopSession: (
+		_target: HTMLElement,
+		_orbId: string,
+		h: { onStatus(s: string): void },
+		screen = "main",
+	) => {
+		dialed.push(screen);
+		h.onStatus("connecting");
+		return {
+			setViewOnly() {},
+			setScale() {},
+			paste: () => true,
+			sendKey() {},
+			focus() {},
+			setFocusOnClick() {},
+			close() {},
+		};
+	},
+}));
+
+/** 当前地址的查询串（切屏写进 `?screen=`）。 */
+function Search(): ReactNode {
+	return <output data-testid="search">{useLocation().search}</output>;
+}
 
 let server: MockServer;
 let requests: { method: string; url: URL }[];
@@ -98,6 +128,7 @@ function mount(path = "/assistant/computer") {
 						element={<AssistantComputerPage />}
 					/>
 				</Routes>
+				<Search />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -318,5 +349,65 @@ describe("专职 Bot 的电脑页（M44）", () => {
 		expect(within(gone).queryByRole("button", { name: "启动" })).toBeNull();
 		const wake = await call("POST", `bots/${bot}/computer/wake`);
 		expect(wake?.status).toBe(409);
+	});
+});
+
+describe("共享电脑的屏幕（M45）", () => {
+	const bot = M44_IDS.researcher;
+	const short = M44_IDS.researcherShort;
+	const switcher = () => screen.getByTestId("screen-switcher");
+	const option = (id: string) =>
+		switcher().querySelector(`[data-screen="${id}"]`) as HTMLElement;
+
+	beforeEach(() => {
+		dialed.length = 0;
+		localStorage.setItem("oryn.assistantComputer.tab", "desktop");
+	});
+
+	it("专职 Bot 默认看自己的屏；切换器列出两块屏的 Bot 与状态，切到 main 写进 ?screen=", async () => {
+		await prepare("wake");
+		mount(`/assistant/b/${bot}/computer`);
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		await screen.findByTestId("screen-switcher");
+		const group = within(switcher()).getByRole("tablist", {
+			name: "屏幕",
+		});
+		expect(within(group).getAllByRole("tab")).toHaveLength(2);
+		expect(option(short)).toHaveAttribute("aria-selected", "true");
+		await waitFor(() => expect(option(short)).toHaveTextContent("研究员"));
+		expect(option(short)).toHaveTextContent("已休眠");
+		expect(option("main")).toHaveTextContent("运行中");
+		// 连的是研究员的屏；它已 park，舞台只说正在启动，不显示 main 屏
+		expect(dialed.at(-1)).toBe(short);
+		expect(screen.getByTestId("desktop-screen-starting")).toBeInTheDocument();
+
+		fireEvent.click(option("main"));
+		await waitFor(() => expect(dialed.at(-1)).toBe("main"));
+		expect(option("main")).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByTestId("search")).toHaveTextContent("?screen=main");
+		expect(screen.queryByTestId("desktop-screen-starting")).toBeNull();
+
+		// 切回自己的屏：查询参数去掉
+		fireEvent.keyDown(option("main"), { key: "ArrowRight" });
+		await waitFor(() => expect(dialed.at(-1)).toBe(short));
+		expect(screen.getByTestId("search")).toBeEmptyDOMElement();
+	});
+
+	it("?screen= 打开指定的屏；不在列表里的值忽略，退回这个 Bot 的屏", async () => {
+		await prepare("wake");
+		const first = mount(`/assistant/computer?screen=${short}`);
+		await waitFor(() => expect(dialed.at(-1)).toBe(short));
+		expect(option(short)).toHaveAttribute("aria-selected", "true");
+		first.unmount();
+		mount("/assistant/computer?screen=nosuch");
+		await waitFor(() => expect(dialed.at(-1)).toBe("main"));
+		expect(option("main")).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("自己的电脑：只有 main，没有切换器", async () => {
+		await call("PUT", `bots/${bot}/computer/binding`, { binding: "own" });
+		mount(`/assistant/b/${bot}/computer`);
+		await waitFor(() => expect(dialed.at(-1)).toBe("main"));
+		expect(screen.queryByTestId("screen-switcher")).toBeNull();
 	});
 });

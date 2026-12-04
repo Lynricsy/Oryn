@@ -10,13 +10,15 @@
  * 「概览」= orb 徽记与规格、CPU / 内存曲线（`orbs/{id}/metrics`）、最近 24 小时的状态时间线（`orbs/{id}/timeline`）
  *   与详情（绑定、工具是否就绪、最近使用、镜像、版本）；
  * 「桌面」= 与线程右面板同一个桌面内核 `OrbDesktop`，遮罩上的「唤醒」同样走 `POST …/wake`
- *   （经同一个 mutation，状态随之刷新）；
+ *   （经同一个 mutation，状态随之刷新）。M45：默认显示这个 Bot 自己的屏（`AssistantComputer.screen`）；
+ *   共享电脑且 orb 上报了 `screens` 时页签顶部是屏幕切换器（`ScreenSwitcher`），所选的屏记在 URL 的 `?screen=`
+ *   （链接可分享；不在列表里的值忽略，退回这个 Bot 的屏）；
  * 「文件」= `FileBrowser` + `orbFileSource(orbId)`（电脑不属于任何线程，请求不带 `thread`；没在运行时不浏览，免得把它唤醒）。
  * 状态取 `GET bots/{id}/computer`；orb 本体（桌面、实时状态）取 REST 列表叠加 WS 推送的实时 orb。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import {
 	type BotComputer,
 	bindingChoice,
@@ -29,6 +31,7 @@ import { useOrbTimeline } from "../api/stats-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { TimelineStrip } from "../components/charts/TimelineStrip";
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
+import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
 import {
 	ChromeLead,
@@ -57,6 +60,7 @@ import {
 } from "../components/ui/primitives";
 import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
+import { MAIN_SCREEN, type OrbScreen } from "../lib/desktop-screens";
 import { orbFileSource } from "../lib/file-source";
 import {
 	cpuShare,
@@ -99,6 +103,18 @@ function saveTab(tab: Tab) {
 }
 
 const DAY = 24 * 3600_000;
+
+/**
+ * 切换器列出的屏：orb 上报的 `screens`，这个 Bot 的屏还没上报过（第一次用）时补在末尾、按已休眠显示，
+ * 切到它时连接会把它建出来。
+ */
+function withOwnScreen(
+	screens: readonly OrbScreen[],
+	own: string,
+): readonly OrbScreen[] {
+	if (screens.some((s) => s.id === own)) return screens;
+	return [...screens, { id: own, state: "parked" }];
+}
 
 function ResetDialog({
 	own,
@@ -436,12 +452,32 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const action = useBotComputerAction(botId);
 	const orbs = useLiveOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
+	const [params, setParams] = useSearchParams();
 	const [confirmReset, setConfirmReset] = useState(false);
 	const computer = status.data;
 	const orbId = computer?.orbId;
 	const orb: Orb | undefined = orbId
 		? orbs.find((o) => o.id === orbId)
 		: undefined;
+	// 屏幕（M45）：这个 Bot 自己的屏；共享电脑上有多屏时可以切到别的屏
+	const ownScreen = computer?.screen ?? MAIN_SCREEN;
+	const screens =
+		computer?.shared && orb?.screens?.length
+			? withOwnScreen(orb.screens, ownScreen)
+			: undefined;
+	const asked = params.get("screen");
+	const screen =
+		asked && screens?.some((s) => s.id === asked) ? asked : ownScreen;
+	const selectScreen = (id: string) =>
+		setParams(
+			(prev) => {
+				const next = new URLSearchParams(prev);
+				if (id === ownScreen) next.delete("screen");
+				else next.set("screen", id);
+				return next;
+			},
+			{ replace: true },
+		);
 	const binding = computer?.binding
 		? bindingChoice(computer.binding)
 		: "shared";
@@ -548,7 +584,24 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 						onWake={() => action.mutate("wake")}
 					/>
 				) : orb ? (
-					<OrbDesktop orb={orb} onWake={() => action.mutateAsync("wake")} />
+					<>
+						{screens && (
+							<ScreenSwitcher
+								orb={orb}
+								screens={screens}
+								value={screen}
+								own={ownScreen}
+								onChange={selectScreen}
+							/>
+						)}
+						<div className="min-h-0 flex-1">
+							<OrbDesktop
+								orb={orb}
+								screen={screen}
+								onWake={() => action.mutateAsync("wake")}
+							/>
+						</div>
+					</>
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<Spinner />

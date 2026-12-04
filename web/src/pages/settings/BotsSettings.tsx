@@ -5,7 +5,8 @@
  *   响应里的 `warning` 显示在列表上方。归档前先确认，说明后果（主线归档、定时暂停；取消归档恢复）；主 Bot 不能归档。
  * - 详情（`/settings/bots/<id>`）：身份（`BotIdentityCard`，`PUT bots/{id}/identity`）、技能（`BotSkillsCard`）、
  *   主线备忘（`PUT bots/{id}/notes`，上限 {@link NOTES_LIMIT} 字）、电脑（`BotComputerCard`：绑定共享 / 自己的 / 不用，
- *   `PUT bots/{id}/computer/binding`，改成「自己的电脑」先确认——没有时会新建一台；下面是电脑的状态与改绑附注 `note`）与归档状态。
+ *   `PUT bots/{id}/computer/binding`，改成「自己的电脑」先确认——没有时会新建一台；下面是电脑的状态与改绑附注 `note`；
+ *   用电脑时再给它的屏借用一个浏览器 Profile（M45，`PUT | DELETE bots/{id}/computer/profile`，独占或只读））与归档状态。
  * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，「全局助手」页只放指向主 Bot 详情的入口（`BotsEntryCard`）。
  */
 import { type ReactNode, useState } from "react";
@@ -13,11 +14,14 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import {
 	type Bot,
+	type BotComputer,
+	type BotComputerProfileChoice,
 	bindingChoice,
 	type ComputerBindingChoice,
 	NOTES_LIMIT,
 	useBot,
 	useBotComputer,
+	useBotComputerProfile,
 	useBotNotes,
 	useBots,
 	useCreateBot,
@@ -26,8 +30,13 @@ import {
 	useSetBotArchived,
 } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
-import { useLiveOrbs } from "../../api/queries";
+import { useBrowserProfiles, useLiveOrbs } from "../../api/queries";
 import { useBotName } from "../../components/assistant/bot-name";
+import {
+	holderTitle,
+	type ProfileConflict,
+	profileConflictOf,
+} from "../../components/desktop/profile-status";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../components/ui/data";
@@ -40,6 +49,7 @@ import {
 	ErrorText,
 	IconButton,
 	Radio,
+	Select,
 	Spinner,
 	TextArea,
 	TextInput,
@@ -553,7 +563,157 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 			{data?.note && <Callout tone="neutral">{data.note}</Callout>}
 			<ErrorText error={computer.error ?? put.error} />
 			<GroupNote>{t("botComputer.hint")}</GroupNote>
+			{data && current !== "none" && !put.isPending && (
+				<BotProfileCard botId={botId} computer={data} />
+			)}
 		</Group>
+	);
+}
+
+type ProfileMode = Schemas["BrowserProfileAccess"];
+const PROFILE_MODES: readonly ProfileMode[] = ["exclusive", "readonly"];
+
+/**
+ * 电脑卡里的「浏览器 Profile」（M45）：给这个 Bot 的屏借用一个 Oryn 浏览器 Profile（或不借用），独占或只读。
+ * 选中即保存；同一个 Profile 同一时间只能被一块屏独占，被别的屏独占时（409 `profile_in_use`）说明持有者并给「改为只读借用」。
+ * 共享电脑上另说明分屏不是隔离。绑定为「不用电脑」时不显示（由调用方判断）。
+ */
+function BotProfileCard({
+	botId,
+	computer,
+}: {
+	botId: string;
+	computer: BotComputer;
+}): ReactNode {
+	const { t } = useTranslation();
+	const profiles = useBrowserProfiles();
+	const mut = useBotComputerProfile(botId);
+	const [conflict, setConflict] = useState<ProfileConflict | null>(null);
+	const saved: BotComputerProfileChoice = computer.profileId
+		? {
+				profileId: computer.profileId,
+				mode: computer.profileMode ?? "exclusive",
+			}
+		: null;
+	// 保存中先显示所选的
+	const shown = mut.isPending ? (mut.variables ?? null) : saved;
+	const list = profiles.data?.profiles ?? [];
+	const pick = (choice: BotComputerProfileChoice) => {
+		if (choice?.profileId === saved?.profileId && choice?.mode === saved?.mode)
+			return;
+		setConflict(null);
+		mut.mutate(choice, {
+			onError: (e) => setConflict(profileConflictOf(e)),
+		});
+	};
+	const options = [
+		{ value: "", label: t("botComputer.profile.none") },
+		...list.map((p) => ({
+			value: p.id,
+			label: p.name,
+			// 别处持有（独占）的标「使用中」；这块屏自己持有的不标
+			...(p.holder && p.id !== saved?.profileId
+				? { hint: t("botComputer.profile.inUse") }
+				: {}),
+		})),
+	];
+	return (
+		<GroupList>
+			<GroupRow
+				icon="browser"
+				title={t("botComputer.profile.title")}
+				meta={<span>{t("botComputer.profile.hint")}</span>}
+				trailing={
+					<>
+						{mut.isPending && <Spinner />}
+						<Select
+							size="sm"
+							className="w-44"
+							aria-label={t("botComputer.profile.title")}
+							value={shown?.profileId ?? ""}
+							options={options}
+							disabled={mut.isPending || profiles.isPending}
+							onChange={(id) =>
+								pick(
+									id
+										? { profileId: id, mode: shown?.mode ?? "exclusive" }
+										: null,
+								)
+							}
+						/>
+					</>
+				}
+			>
+				<div className="flex flex-col gap-2">
+					{shown && (
+						<fieldset
+							data-testid="bot-profile-mode"
+							disabled={mut.isPending}
+							className="flex flex-wrap gap-x-4 gap-y-1.5"
+							aria-label={t("botComputer.profile.modeLabel")}
+						>
+							{PROFILE_MODES.map((m) => (
+								// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
+								<label
+									key={m}
+									data-profile-mode={m}
+									className="flex cursor-pointer items-center gap-2 text-fg text-sm"
+								>
+									<Radio
+										name={`bot-profile-mode-${botId}`}
+										checked={shown.mode === m}
+										onChange={() =>
+											pick({ profileId: shown.profileId, mode: m })
+										}
+									/>
+									<span>{t(`botComputer.profile.mode.${m}`)}</span>
+									<span className="text-[12.5px] text-muted">
+										{t(`botComputer.profile.modeHint.${m}`)}
+									</span>
+								</label>
+							))}
+						</fieldset>
+					)}
+					{conflict ? (
+						<Callout
+							tone="warn"
+							icon="browser"
+							title={t("botComputer.profile.conflictTitle", {
+								name: conflict.profileName,
+							})}
+							actions={
+								<Button
+									size="sm"
+									disabled={mut.isPending}
+									onClick={() =>
+										pick({ profileId: conflict.profileId, mode: "readonly" })
+									}
+								>
+									{t("botComputer.profile.useReadonly")}
+								</Button>
+							}
+						>
+							{t("botComputer.profile.conflictHint", {
+								holder: holderTitle(conflict.holder, t),
+							})}
+						</Callout>
+					) : (
+						<ErrorText error={mut.error} />
+					)}
+					<p className="text-[12.5px] text-muted leading-normal">
+						{t("botComputer.profile.leaseNote")}
+					</p>
+					{computer.shared && (
+						<p
+							data-testid="bot-screen-isolation"
+							className="text-[12.5px] text-muted leading-normal"
+						>
+							{t("botComputer.profile.notIsolation")}
+						</p>
+					)}
+				</div>
+			</GroupRow>
+		</GroupList>
 	);
 }
 

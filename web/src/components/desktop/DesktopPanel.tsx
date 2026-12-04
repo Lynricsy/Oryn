@@ -22,6 +22,10 @@
  * 控制状态（orbd 权威，`Orb.desktop.control`，见 lib/desktop-ask.ts）：`agent` 时强制仅观看，横幅给「接管」；
  * `user` 时放开输入，横幅给「交还」，有输入时至多每 30 秒续期一次（orbd 10 分钟无续期自动交还）；
  * `ask` 时横幅显示 agent 的请求与「完成」「跳过」，作答与转录里的卡片是同一条 select 请求。
+ *
+ * 按屏（M45）：{@link OrbDesktop} 的 `screen` 缺省 `main`（取顶层 `orb.desktop`，线程 orb 的行为不变）；其余屏取 `orb.screens[]`
+ * 里那一项的桌面镜像，控制状态、浏览器、Profile、应用与窗口都只作用于这块屏，请求带 `screen`。非 main 屏不等 `displayReady`
+ * 就连接（连接会唤醒 park 的屏），没就绪时舞台显示「正在启动这块屏」，绝不显示别的屏；换屏即重建会话。
  */
 import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -39,6 +43,12 @@ import {
 	DESKTOP_ASK_SKIP,
 	deriveDesktopControl,
 } from "../../lib/desktop-ask";
+import {
+	MAIN_SCREEN,
+	type OrbScreenState,
+	screenDesktop,
+	screenOf,
+} from "../../lib/desktop-screens";
 import { useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
@@ -193,10 +203,11 @@ function OrbCover({
 	);
 }
 
-/** 关闭码 → 遮罩的标题与下一步说明。 */
+/** 关闭码 → 遮罩的标题与下一步说明；非 main 屏的 4409 是 orbd 不支持多屏。 */
 function closedText(
 	code: number | undefined,
 	t: TFunction,
+	screen: string,
 ): { title: string; hint: string } {
 	switch (code) {
 		case 4401:
@@ -205,10 +216,15 @@ function closedText(
 				hint: t("deskPanel.closed.revokedHint"),
 			};
 		case 4409:
-			return {
-				title: t("deskPanel.closed.outdated"),
-				hint: t("deskPanel.closed.outdatedHint"),
-			};
+			return screen === MAIN_SCREEN
+				? {
+						title: t("deskPanel.closed.outdated"),
+						hint: t("deskPanel.closed.outdatedHint"),
+					}
+				: {
+						title: t("deskPanel.closed.screenOutdated"),
+						hint: t("deskPanel.closed.screenOutdatedHint"),
+					};
 		case 4410:
 			return {
 				title: t("deskPanel.closed.deleted"),
@@ -237,17 +253,40 @@ function closedText(
 	}
 }
 
+/** 非 main 屏还没就绪（M45）：连接已经在唤醒它，舞台只说「正在启动这块屏」。 */
+function ScreenCover({ state }: { state: OrbScreenState }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<StageCover testId="desktop-screen-starting">
+			<p className="flex items-center gap-2 text-muted text-sm">
+				<Spinner size={12} />
+				{state === "failed"
+					? t("deskPanel.screenRestarting")
+					: t("deskPanel.screenStarting")}
+			</p>
+		</StageCover>
+	);
+}
+
 function DesktopView({
 	orb,
+	screen,
+	desktop,
+	screenState,
 	onWake,
 	onAnswerAsk,
 }: {
-	orb: Orb & { desktop: NonNullable<Orb["desktop"]> };
+	orb: Orb;
+	/** 屏幕 id（`main` 或共享电脑上专职 Bot 的 shortId） */
+	screen: string;
+	/** 这块屏的桌面镜像（main 是顶层 `orb.desktop`） */
+	desktop: NonNullable<Orb["desktop"]>;
+	/** 非 main 屏的状态（`orb.screens[]`）；main 屏为 undefined */
+	screenState: OrbScreenState | undefined;
 	onWake: () => Promise<unknown>;
 	onAnswerAsk?: (ask: Schemas["OrbDesktopAsk"], value: string) => boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const desktop = orb.desktop;
 	const profile = desktop.profile;
 	const controlPref = useUi((s) => s.desktopControl);
 	const ctl = deriveDesktopControl(
@@ -255,12 +294,18 @@ function DesktopView({
 	);
 	// agent 操作期间强制仅观看；其余时候按本地的「可控制 / 仅观看」偏好
 	const control = controlPref && !ctl.locked;
-	const ctlMut = useOrbDesktopControl(orb.id);
+	const ctlMut = useOrbDesktopControl(orb.id, screen);
 	const [answered, setAnswered] = useState<string | null>(null);
 	const scale = useDesktopScale();
 	const coarse = useCoarsePointer();
 	const away = usePageAway(AWAY_MS);
-	const want = orb.state === "ready" && desktop.displayReady && !away;
+	const isMain = screen === MAIN_SCREEN;
+	// 非 main 屏不等 displayReady：连接本身会把 park 的屏拉起（M45）
+	const want =
+		orb.state === "ready" && (desktop.displayReady || !isMain) && !away;
+	// 非 main 屏没就绪：未连上之前舞台显示「正在启动这块屏」
+	const screenPending =
+		!isMain && (screenState !== "ready" || !desktop.displayReady);
 
 	const stageRef = useRef<HTMLDivElement>(null);
 	const screenRef = useRef<HTMLDivElement>(null);
@@ -278,11 +323,12 @@ function DesktopView({
 	// 任务栏操作的错误，显示在横幅区
 	const [dockError, setDockError] = useState<unknown>(null);
 
-	const browser = useOrbBrowser(orb.id);
-	const save = useSaveOrbDesktopProfile(orb.id);
+	const browser = useOrbBrowser(orb.id, screen);
+	const save = useSaveOrbDesktopProfile(orb.id, screen);
 	const choice = useOrbProfileChoice(
 		orb.id,
 		profile?.mode === "readonly" ? profile.id : undefined,
+		screen,
 	);
 
 	// 会话里读最新偏好（会话只在连接条件变化时重建）
@@ -311,31 +357,36 @@ function DesktopView({
 		if (!want || gaveUp || !el) return;
 		let alive = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const s = openDesktopSession(el, orb.id, {
-			onStatus: (st, code) => {
-				if (!alive) return;
-				setStatus(st);
-				if (st === "connected") {
-					attemptRef.current = 0;
-					setCloseCode(undefined);
-				} else if (st === "closed") {
-					setCloseCode(code);
-					if (code !== undefined && FATAL.has(code)) return;
-					const n = attemptRef.current;
-					const delay = RETRY_MS[n];
-					if (delay === undefined) {
-						setGaveUp(true);
-						return;
+		const s = openDesktopSession(
+			el,
+			orb.id,
+			{
+				onStatus: (st, code) => {
+					if (!alive) return;
+					setStatus(st);
+					if (st === "connected") {
+						attemptRef.current = 0;
+						setCloseCode(undefined);
+					} else if (st === "closed") {
+						setCloseCode(code);
+						if (code !== undefined && FATAL.has(code)) return;
+						const n = attemptRef.current;
+						const delay = RETRY_MS[n];
+						if (delay === undefined) {
+							setGaveUp(true);
+							return;
+						}
+						attemptRef.current = n + 1;
+						timer = setTimeout(() => setNonce((x) => x + 1), delay);
 					}
-					attemptRef.current = n + 1;
-					timer = setTimeout(() => setNonce((x) => x + 1), delay);
-				}
+				},
+				// 只显示在弹层里；写本机剪贴板要用户点「复制到本机」
+				onClipboard: (text) => {
+					if (alive) setRemoteClip(text);
+				},
 			},
-			// 只显示在弹层里；写本机剪贴板要用户点「复制到本机」
-			onClipboard: (text) => {
-				if (alive) setRemoteClip(text);
-			},
-		});
+			screen,
+		);
 		s.setViewOnly(!prefs.current.control);
 		s.setScale(prefs.current.scale);
 		s.setFocusOnClick(!prefs.current.kbActive);
@@ -346,7 +397,7 @@ function DesktopView({
 			s.close();
 			if (sessionRef.current === s) sessionRef.current = null;
 		};
-	}, [want, gaveUp, orb.id, nonce]);
+	}, [want, gaveUp, orb.id, screen, nonce]);
 
 	useEffect(() => {
 		sessionRef.current?.setViewOnly(!control);
@@ -584,7 +635,7 @@ function DesktopView({
 	const closed = shownStatus === "closed" && want;
 	const fatal = closeCode !== undefined && FATAL.has(closeCode);
 	const showClosed = closed && (gaveUp || fatal);
-	const text = closedText(closeCode, t);
+	const text = closedText(closeCode, t, screen);
 
 	let controlBanner: ReactNode = null;
 	if (ctl.state === "agent") {
@@ -910,7 +961,7 @@ function DesktopView({
 								: t("deskPanel.watching")}
 						</span>
 					)}
-					{orb.state !== "ready" || !desktop.displayReady ? (
+					{orb.state !== "ready" || (isMain && !desktop.displayReady) ? (
 						<OrbCover orb={orb} onWake={onWake} />
 					) : showClosed ? (
 						<StageCover testId="desktop-closed">
@@ -929,6 +980,8 @@ function DesktopView({
 									</Button>
 								)}
 						</StageCover>
+					) : screenPending && shownStatus !== "connected" ? (
+						<ScreenCover state={screenState ?? "parked"} />
 					) : shownStatus === "connecting" ||
 						(shownStatus === "closed" && want) ? (
 						<StageCover testId="desktop-connecting">
@@ -960,7 +1013,9 @@ function DesktopView({
 				</div>
 			</div>
 			<DesktopDock
-				orb={orb}
+				orbId={orb.id}
+				screen={screen}
+				desktop={desktop}
 				controlLocked={ctl.locked}
 				onTakeOver={takeOverAsync}
 				onError={setDockError}
@@ -977,14 +1032,17 @@ function DesktopView({
 
 /**
  * 以 orb 为参数的桌面内核（M19）：线程页的 {@link DesktopPanel} 与助手的电脑页共用。
- * `onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求，省略时作答按钮禁用。
+ * `screen`（M45）：看哪块屏，缺省 `main`；非 main 屏取 `orb.screens[]` 里那一项，还没上报过（第一次打开这块屏）时按已 park 处理，
+ * 连接会把它建出来。`onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求，省略时作答按钮禁用。
  */
 export function OrbDesktop({
 	orb,
+	screen = MAIN_SCREEN,
 	onWake,
 	onAnswerAsk,
 }: {
 	orb: Orb | undefined;
+	screen?: string;
 	onWake: () => Promise<unknown>;
 	onAnswerAsk?: (ask: Schemas["OrbDesktopAsk"], value: string) => boolean;
 }): ReactNode {
@@ -1001,16 +1059,29 @@ export function OrbDesktop({
 				{t("deskPanel.unsupportedHint")}
 			</EmptyState>
 		);
+	const entry = screen === MAIN_SCREEN ? undefined : screenOf(orb, screen);
+	const desktop = screenDesktop(orb, screen) ?? PARKED_DESKTOP;
 	return (
-		// 换 orb 即重建：会话、重试计数与剪贴板都属于这台 orb
+		// 换 orb 或换屏即重建：会话、重试计数与剪贴板都属于这块屏
 		<DesktopView
-			key={orb.id}
-			orb={orb as Orb & { desktop: NonNullable<Orb["desktop"]> }}
+			key={`${orb.id}/${screen}`}
+			orb={orb}
+			screen={screen}
+			desktop={desktop}
+			screenState={
+				screen === MAIN_SCREEN ? undefined : (entry?.state ?? "parked")
+			}
 			onWake={onWake}
 			onAnswerAsk={onAnswerAsk}
 		/>
 	);
 }
+
+/** 还没上报过的非 main 屏：按已 park 的空桌面显示，连接时由服务端拉起。 */
+const PARKED_DESKTOP: NonNullable<Orb["desktop"]> = {
+	displayReady: false,
+	browser: "stopped",
+};
 
 export default function DesktopPanel({
 	threadId,
