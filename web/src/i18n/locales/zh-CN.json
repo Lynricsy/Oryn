@@ -1151,9 +1151,7 @@
 		"panel": {
 			"title": "后台任务",
 			"running": "{{n}} 个运行中",
-			"total": "共 {{n}} 个",
-			"showAll": "显示全部 {{n}} 个已结束的任务",
-			"showLess": "只显示最近的"
+			"total": "共 {{n}} 个"
 		},
 		"dialog": {
 			"title": "后台任务 {{id}}",
@@ -1388,6 +1386,8 @@
 		"uptime": "已运行 {{d}}",
 		"subagentsRunning": "{{n}} 个运行中",
 		"subagentsTotal": "共 {{n}} 个",
+		"settledShow": "已结束 {{n}} 个",
+		"settledHide": "收起已结束的",
 		"ssh": "SSH 主机",
 		"faults_one": "{{count}} 项故障",
 		"faults_other": "{{count}} 项故障",

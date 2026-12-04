@@ -1151,9 +1151,7 @@
 		"panel": {
 			"title": "Background jobs",
 			"running": "{{n}} running",
-			"total": "{{n}} total",
-			"showAll": "Show all {{n}} finished jobs",
-			"showLess": "Show recent only"
+			"total": "{{n}} total"
 		},
 		"dialog": {
 			"title": "Background job {{id}}",
@@ -1388,6 +1386,8 @@
 		"uptime": "Up {{d}}",
 		"subagentsRunning": "{{n}} running",
 		"subagentsTotal": "{{n}} total",
+		"settledShow": "{{n}} finished",
+		"settledHide": "Hide finished",
 		"ssh": "SSH hosts",
 		"faults_one": "{{count}} issue",
 		"faults_other": "{{count}} issues",

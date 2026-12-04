@@ -69,6 +69,7 @@ import {
 	ServicesRow,
 } from "./ServicesSection";
 import { SshSection } from "./SshSection";
+import { SettledFold, useSettled } from "./settle";
 import { useOrbOf } from "./ThreadHeader";
 
 // 稳定的空数组，避免 zustand 选择器每次返回新引用
@@ -791,14 +792,29 @@ const GUIDE = "pointer-events-none absolute z-[1] border-border-strong";
  * 子 agent 分组：实时、快照与已入库存档合并成的派发树（`useSubagentTree`）。与左侧线程列表的 fork 层级同一种画法：
  * 下级从上级头像的中线引出 L 形引导线连到自己的头像，非最后一个下级时竖线继续向下；标题行右侧的计数含所有层级。
  * 每行以 agent 头像开头，头像外圈与角标表示状态（M13 R10），标题行的运行汇总用同一种运行光环。
+ * 整棵子树都已结束并静置一会儿的根收进末尾的折叠行（`settle.tsx`），保持树的形状：运行中的子树整棵照常列出。
  */
 function SubagentSection({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const { nodes } = useSubagentTree(threadId);
 	const fold = useCardFold("subagents");
+	const [open, setOpen] = useState(false);
+	const states = new Map(
+		nodes.map((n) => [n.row.key, subagentVisualState(n.row)]),
+	);
 	const running = nodes.filter(
-		(n) => subagentVisualState(n.row) === "running",
+		(n) => states.get(n.row.key) === "running",
 	).length;
+	const settled = useSettled(
+		`${threadId}:subagents`,
+		nodes.map((n) => {
+			const state = states.get(n.row.key);
+			return {
+				key: n.row.key,
+				active: state === "running" || state === "pending",
+			};
+		}),
+	);
 	// 先序序列 → 上级 key 到下级的映射；上级不在序列里（缺失 / 断环）的挂在根上
 	const keys = new Set(nodes.map((n) => n.row.key));
 	const kids = new Map<string | undefined, SubagentNode[]>();
@@ -810,6 +826,12 @@ function SubagentSection({ threadId }: { threadId: string }) {
 	}
 	// 没有子 agent 时不占位，等有了再出现
 	if (nodes.length === 0) return null;
+	const subtreeSettled = (n: SubagentNode): boolean =>
+		settled.has(n.row.key) && (kids.get(n.row.key) ?? []).every(subtreeSettled);
+	const roots = kids.get(undefined) ?? [];
+	const recent = roots.filter((n) => !subtreeSettled(n));
+	const folded = roots.filter(subtreeSettled);
+	const listed = open ? [...recent, ...folded] : recent;
 	return (
 		<InfoGroup
 			title={t("panel.subagents")}
@@ -829,10 +851,17 @@ function SubagentSection({ threadId }: { threadId: string }) {
 		>
 			{/* ListRow 自带 8px 内边距，外加 6px 与分组标题的 14px 对齐 */}
 			<ul className="flex flex-col gap-px px-1.5">
-				{(kids.get(undefined) ?? []).map((n) => (
+				{listed.map((n) => (
 					<SubagentBranch key={n.row.key} node={n} kids={kids} root last />
 				))}
 			</ul>
+			{folded.length > 0 && (
+				<SettledFold
+					count={folded.length}
+					open={open}
+					onToggle={() => setOpen((v) => !v)}
+				/>
+			)}
 		</InfoGroup>
 	);
 }
