@@ -8750,6 +8750,98 @@ export interface components {
             /** @description 跳过的条目数（指向目标根之外的符号链接、硬链接与其他类型） */
             skipped: number;
         };
+        /**
+         * @description `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
+         * @enum {string}
+         */
+        WorkspaceArchiveMode: "git" | "plain";
+        /**
+         * @description 工作区根（相对 `$HOME`）
+         * @enum {string}
+         */
+        WorkspaceArchiveRoot: "workspace/repo" | "workspace";
+        /** @description `git for-each-ref --format='%(refname) %(objectname)'` 的一行 */
+        WorkspaceRef: {
+            name: string;
+            oid: string;
+        };
+        /** @enum {string} */
+        WorkspaceTreeEntryType: "file" | "symlink";
+        /** @description 字节级清单的一项（M39 已定决策 6 补充）；目录不计 */
+        WorkspaceTreeEntry: {
+            /** @description 相对工作区根的路径（`/` 分隔） */
+            path: string;
+            type: components["schemas"]["WorkspaceTreeEntryType"];
+            /** @description 权限位（`file` 为 `0..0777`，`symlink` 恒为 0） */
+            mode: number;
+            /**
+             * Format: int64
+             * @description `file` 的字节数；`symlink` 为链接目标的字节数
+             */
+            size: number;
+            /** @description `file` 内容的 sha256（hex） */
+            sha256?: string;
+            /** @description `symlink` 的链接目标（原样） */
+            target?: string;
+        };
+        /**
+         * @description M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
+         *     git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
+         *     `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
+         *     清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
+         */
+        WorkspaceInspect: {
+            mode: components["schemas"]["WorkspaceArchiveMode"];
+            root: components["schemas"]["WorkspaceArchiveRoot"];
+            /** @description `symbolic-ref -q HEAD` 有值记 `ref:<名>`，否则 `sha:<rev-parse HEAD>`；`plain` 为空串 */
+            head: string;
+            /** @description `for-each-ref` 的全部引用（含 `refs/stash`、tag、远端跟踪分支），按引用名排序；`plain` 为空 */
+            refs: components["schemas"]["WorkspaceRef"][];
+            /** @description 暂存区树：在索引副本上 `write-tree --missing-ok`（新对象写进临时对象目录，源仓库不变）；`plain` 为空串 */
+            indexTree: string;
+            /** @description `status --porcelain=v2 -z --branch --untracked-files=all` 输出的 sha256；`plain` 为空串 */
+            status: string;
+            /** @description `.git/shallow` 内容的 sha256；不存在或 `plain` 为空串 */
+            shallow: string;
+            /** @description 线程 id → 会话目录（`~/.oryn/threads/<id>`，含子 agent 产物子目录）的清单摘要 */
+            threads: {
+                [key: string]: string;
+            };
+            /** @description `~/orb-backup/` 的清单摘要；目录不存在为空串 */
+            backup: string;
+            /**
+             * @description 工作区根的清单摘要。`git`：`.git/` 下全部文件与 `ls-files --cached --others --exclude-standard` 列出且存在的文件
+             *     （检出的子模块与嵌套仓库递归同一规则，含它们的 `.git`）；`plain`：`~/workspace` 下全部普通文件与符号链接。目录不计。
+             */
+            tree: string;
+            /** @description `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径 */
+            treeEntries?: components["schemas"]["WorkspaceTreeEntry"][];
+        };
+        /**
+         * @description M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
+         *     同一份（去掉 `treeEntries`）以 base64 JSON 放在 HTTP trailer `X-Oryn-Archive-Manifest`。
+         *     `inspect` 与打包同一遍计算，描述的正是归档内容。
+         */
+        WorkspaceArchiveManifest: {
+            /** @description 格式版本，当前为 1 */
+            version: number;
+            root: components["schemas"]["WorkspaceArchiveRoot"];
+            mode: components["schemas"]["WorkspaceArchiveMode"];
+            threads: components["schemas"]["ThreadId"][];
+            inspect: components["schemas"]["WorkspaceInspect"];
+        };
+        /** @description M39：orbd `PUT /workspace/import` 的结果 */
+        WorkspaceImportResult: {
+            /** @description 写入的普通文件数 */
+            files: number;
+            /**
+             * Format: int64
+             * @description 写入的普通文件字节数
+             */
+            bytes: number;
+            /** @description 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice） */
+            setupInputsChanged: boolean;
+        };
         OrbBoxAppState: {
             name: string;
             port: number;
