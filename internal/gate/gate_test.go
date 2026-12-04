@@ -880,6 +880,7 @@ func TestStagesSharePrefix(t *testing.T) {
 	s, _ := newService(m)
 	st := baseSettings()
 	st.AllowInstructions = []AllowInstruction{{Text: "Reply to Alice freely."}}
+	st.Language = "zh-CN"
 	s.Decide(context.Background(), st, baseRequest())
 	sys1 := field(t, m.texts[0], "messages", "0", "content").(string)
 	sys2 := field(t, m.tools[0], "messages", "0", "content").(string)
@@ -887,6 +888,9 @@ func TestStagesSharePrefix(t *testing.T) {
 	u2 := field(t, m.tools[0], "messages", "1", "content").(string)
 	if sys1 != sys2 || !strings.HasPrefix(sys1, systemPrompt) || !strings.Contains(sys1, "[A1] Reply to Alice freely.") {
 		t.Error("两阶段的系统消息应一致且含主人设置")
+	}
+	if !strings.Contains(sys1, "proposed_allow_instruction in Simplified Chinese") {
+		t.Error("给主人看的字段应按主人语言写")
 	}
 	if !strings.HasSuffix(u1, stage1Tail) || !strings.HasSuffix(u2, stage2Tail) ||
 		strings.TrimSuffix(u1, stage1Tail) != strings.TrimSuffix(u2, stage2Tail) {

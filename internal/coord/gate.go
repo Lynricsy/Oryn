@@ -181,6 +181,9 @@ func ReadGateSettings(ctx context.Context, q *db.Queries) (gate.Settings, error)
 		BulkDeleteThreshold:     int(row.BulkDeleteThreshold),
 		Environment:             row.Environment,
 	}
+	if lang, err := q.GetOwnerLanguage(ctx); err == nil {
+		st.Language = lang
+	}
 	switch st.Mode {
 	case gate.ModeAsk, gate.ModeAuto, gate.ModeAllow:
 	default:

@@ -178,7 +178,18 @@ func buildPrefix(st Settings, allow []AllowInstruction, in *reviewInput) string 
 	for _, s := range st.BlockInstructions {
 		in.block = append(in.block, oneLine(s))
 	}
+	b.WriteString("\n## Language\nWrite action_description, reason, who_sees_it and proposed_allow_instruction in ")
+	b.WriteString(languageName(st.Language))
+	b.WriteString("; they are shown to the owner. Keep addresses, names and quoted text as they are.\n")
 	return b.String()
+}
+
+// languageName 把主人的界面语言码换成提示词里的语言名，未知或空按英文。
+func languageName(code string) string {
+	if code == "zh-CN" {
+		return "Simplified Chinese"
+	}
+	return "English"
 }
 
 // writeList 每行写一条（截断、转义、去掉换行），空列表写 (none)。

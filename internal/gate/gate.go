@@ -94,6 +94,9 @@ type Settings struct {
 	// AllowInstructions、BlockInstructions 是主人保存的允许 / 禁止说明（自然语言，可信输入）。
 	AllowInstructions []AllowInstruction `json:"allowInstructions,omitempty"`
 	BlockInstructions []string           `json:"blockInstructions,omitempty"`
+	// Language 是主人的界面语言（`zh-CN` / `en`，空 = 英文）：判官给主人看的文字（动作描述、理由、谁能看到、
+	// 起草的允许说明）用它写。
+	Language string `json:"language,omitempty"`
 }
 
 // TrustedKind 是可信块条目的来源。
