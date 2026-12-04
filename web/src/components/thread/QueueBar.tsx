@@ -34,6 +34,8 @@ import { Button, IconButton, TextArea } from "../ui/primitives";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
+	/** orb 搬迁期间由服务端暂存（M37）：搬完才下发 */
+	held?: boolean;
 	optimisticAttachments?: OptimisticAttachmentMeta[];
 };
 
@@ -85,6 +87,7 @@ function mergeLane(
 		editable: false,
 		timestamp: o.timestamp,
 		pending: true,
+		...(o.held ? { held: true } : {}),
 	}));
 	return [...base, ...extra];
 }
@@ -280,6 +283,7 @@ function Item({
 			draggable={item.editable}
 			data-queue-lane={lane}
 			data-queue-pending={item.pending ? "true" : undefined}
+			data-queue-held={item.held ? "true" : undefined}
 			onDragStart={(e) =>
 				e.dataTransfer.setData(
 					"text/x-oryn-queue",
@@ -505,7 +509,7 @@ function Item({
 			)}
 			{item.pending && (
 				<span className="mt-0.5 shrink-0 pr-1 text-2xs text-faint">
-					{t("queue.sending")}
+					{item.held ? t("orbSwap.held") : t("queue.sending")}
 				</span>
 			)}
 			{item.editable && editing === null && (

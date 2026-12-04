@@ -436,13 +436,17 @@ export function loadEarlierUntilLeaf(threadId: string): Promise<void> {
 
 let optimisticQueueSeq = 0;
 
-/** 往线程本地乐观队列压入一条引导 / 排队消息，记录提交时刻的权威基线以便精确去重。 */
+/**
+ * 往线程本地乐观队列压入一条引导 / 排队消息，记录提交时刻的权威基线以便精确去重。
+ * `held`：orb 搬迁期间由服务端暂存的消息（见 `OptimisticQueuedMessage.held`）。
+ */
 export function addOptimisticQueue(
 	threadId: string,
 	lane: QueueLane,
 	text: string,
 	images?: ImageContent[],
 	attachments?: OptimisticAttachmentMeta[],
+	held?: boolean,
 ): string {
 	const id = `__opt_q_${++optimisticQueueSeq}`;
 	const store = getThreadStore(threadId);
@@ -459,6 +463,7 @@ export function addOptimisticQueue(
 		baselineIds,
 		baselineCount,
 		timestamp: Date.now(),
+		...(held ? { held } : {}),
 	};
 	store.getState().patchLocal({
 		optimisticQueue: [...state.optimisticQueue, item],

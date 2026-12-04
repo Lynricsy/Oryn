@@ -1,6 +1,6 @@
 /**
  * 右侧信息面板，纸面上只有一层底色（版式件见 `info-parts.tsx`）：
- * - 浅色块：orb（徽记、状态、故障提示行、规格）、CPU / 内存（`GET orbs/{id}/metrics` 的面积曲线）、
+ * - 浅色块：orb（徽记、状态、故障提示行、热换进度 / 失败 / 回滚提示行、规格与「更换…」）、CPU / 内存（`GET orbs/{id}/metrics` 的面积曲线）、
  *   上下文占用（主动请求上下文报告，分段条 + 图例）；
  * - 纸面上的分组：todo（可编辑，`set_todos`）、子 agent 树（含已入库、agent 离线时仍可看的子 agent 会话）；
  * - 入口行：服务（M4）、环境（最近 setup / resume）、浏览器 Profile（M8）、能力（只读）、SSH 主机（M18），
@@ -14,25 +14,42 @@ import type { Orb, Schemas } from "../../api/client";
 import { isTodoDone, useProjectTodos } from "../../api/project-todos-queries";
 import {
 	useArchivedProjects,
+	useCancelOrbSwap,
 	useOrbMetrics,
 	useProjects,
+	useRollbackOrbSwap,
 	useRunnerOfOrb,
 	useServiceAction,
 } from "../../api/queries";
+import { confirmAction } from "../../lib/confirm";
 import {
+	formatDateTime,
 	formatOrbCpus,
 	formatOrbMemory,
 	formatPercent,
+	formatShortDateTime,
 	formatTokens,
 	formatUptime,
 } from "../../lib/format";
 import { keyed } from "../../lib/keys";
 import { contentTabs } from "../../lib/orb-features";
+import {
+	swapActive,
+	swapBlock,
+	swapFailed,
+	swapFailKey,
+	swapStageKey,
+} from "../../lib/orb-swap";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import type { ResponseData, TodoItem, TodoPhase } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { wakeThread } from "../../state/actions";
-import { agentQueryable, getThreadStore, useThread } from "../../state/stores";
+import {
+	agentQueryable,
+	getThreadStore,
+	useIndex,
+	useThread,
+} from "../../state/stores";
 import {
 	type SubagentNode,
 	subagentVisualState,
@@ -140,7 +157,7 @@ function FaultLine({
 	title,
 	children,
 }: {
-	mark?: "err" | "ok" | "pending";
+	mark?: "err" | "ok" | "info" | "pending";
 	message: ReactNode;
 	title?: string;
 	children?: ReactNode;
@@ -154,7 +171,7 @@ function FaultLine({
 			) : (
 				<span
 					aria-hidden
-					className={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${mark === "ok" ? "bg-ok" : "bg-err"}`}
+					className={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${mark === "ok" ? "bg-ok" : mark === "info" ? "bg-accent" : "bg-err"}`}
 				/>
 			)}
 			{/* 重启的进度与结果由读屏播报 */}
@@ -433,6 +450,7 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 				)}
 			</div>
 		);
+	const swappable = swapBlock(orb) === null;
 	return (
 		<div className={cls}>
 			<Spec icon="box">{orb.type}</Spec>
@@ -445,7 +463,122 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 					@{orb.githubLogin}
 				</Spec>
 			)}
+			{swappable && (
+				<button
+					type="button"
+					onClick={() => uiStore.getState().open({ kind: "swapOrb" })}
+					className="-my-0.5 ml-auto rounded px-1 py-0.5 font-medium text-accent-ink transition-colors duration-150 hover:bg-accent-soft"
+				>
+					{t("orbSwap.change")}
+				</button>
+			)}
 		</div>
+	);
+}
+
+/**
+ * orb 块里的热换（M37）提示行：搬迁进行中显示阶段（等待回合结束时可取消）；失败显示原因与「再试一次…」；
+ * 这台 orb 是一次热换的目标、旧 orb 仍保留时显示回滚期限与「回滚…」。未知的种类 / 阶段按通用文案显示。
+ */
+export function SwapNotice({ orb }: { orb: Orb }) {
+	const { t } = useTranslation();
+	const cancel = useCancelOrbSwap();
+	const rollback = useRollbackOrbSwap();
+	const oldType = useIndex((s) =>
+		orb.rollback ? s.orbs[orb.rollback.fromOrbId]?.type : undefined,
+	);
+	const swap = orb.swap;
+	const isRollback = swap?.kind === "rollback";
+	const active = swapActive(swap);
+	const confirmRollback = async () => {
+		if (
+			await confirmAction({
+				title: t("orbSwap.rollbackConfirm.title"),
+				body: t("orbSwap.rollbackConfirm.body"),
+				action: t("orbSwap.rollbackConfirm.action"),
+				danger: true,
+			})
+		)
+			rollback.mutate(orb);
+	};
+	return (
+		<>
+			{swap && active && (
+				<div data-testid="swap-progress" data-stage={swap.stage}>
+					<FaultLine
+						mark="pending"
+						message={t(
+							isRollback ? "orbSwap.rollbackProgress" : "orbSwap.progress",
+							{
+								type: swap.targetType,
+								stage: t(`orbSwap.stage.${swapStageKey(swap.stage)}`),
+							},
+						)}
+					>
+						{swap.cancellable && (
+							<button
+								type="button"
+								disabled={cancel.isPending}
+								onClick={() => cancel.mutate(orb)}
+								className={`${FAULT_ACTION} text-muted text-sm hover:bg-hover hover:text-fg`}
+							>
+								{t("orbSwap.cancel")}
+							</button>
+						)}
+					</FaultLine>
+				</div>
+			)}
+			{swap && swapFailed(swap) && (
+				<div data-testid="swap-failed">
+					<FaultLine
+						title={swap.error}
+						message={t(
+							isRollback ? "orbSwap.rollbackFailed" : "orbSwap.failed",
+							{
+								reason: t(`orbSwap.fail.${swapFailKey(swap.errorCode)}`),
+							},
+						)}
+					>
+						{!isRollback && (
+							<button
+								type="button"
+								onClick={() => uiStore.getState().open({ kind: "swapOrb" })}
+								className={`${FAULT_ACTION} text-accent-ink text-sm hover:bg-accent-soft`}
+							>
+								{t("orbSwap.retry")}
+							</button>
+						)}
+					</FaultLine>
+				</div>
+			)}
+			{orb.rollback && !active && (
+				<div data-testid="swap-rollback">
+					<FaultLine
+						mark="info"
+						title={formatDateTime(orb.rollback.until)}
+						message={t(
+							oldType ? "orbSwap.rollbackFrom" : "orbSwap.rollbackFromOld",
+							{
+								type: oldType,
+								time: formatShortDateTime(orb.rollback.until),
+							},
+						)}
+					>
+						<button
+							type="button"
+							disabled={rollback.isPending}
+							onClick={() => void confirmRollback()}
+							className={`${FAULT_ACTION} text-muted text-sm hover:bg-hover hover:text-fg`}
+						>
+							{t("orbSwap.rollback")}
+						</button>
+					</FaultLine>
+				</div>
+			)}
+			<div className="empty:hidden">
+				<ErrorText error={cancel.error ?? rollback.error} />
+			</div>
+		</>
 	);
 }
 
@@ -534,6 +667,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 					faulty={services}
 					failedRun={failedRun}
 				/>
+				<SwapNotice orb={orb} />
 				<OrbSpecs threadId={threadId} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && <OrbMetricTiles samples={samples} />}

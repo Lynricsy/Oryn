@@ -887,6 +887,72 @@
 		"copy": "连环境一起分叉",
 		"copyHint": "快照当前 orb 出一台副本，新线程在副本上运行。"
 	},
+	"orbSwap": {
+		"menu": "更换 Orb…",
+		"change": "更换…",
+		"blocked": {
+			"noOrb": "这个线程没有 orb",
+			"runner": "runner 不能更换规格",
+			"box": "box 的规格在 Boxes 页管理",
+			"computer": "助手的电脑不能更换规格",
+			"sandbox": "沙箱不能更换规格",
+			"coordinator": "协调 orb 不能更换规格",
+			"pool": "预热池 orb 不能更换规格",
+			"deleted": "orb 已删除或还没建好",
+			"swapping": "这台 orb 正在更换规格"
+		},
+		"title": "更换 Orb",
+		"intro": "把整台 orb 换成同一 provider 的另一种规格：先拍快照，再按新规格建出 orb，磁盘原样带过去。",
+		"current": "当前规格",
+		"target": "换成",
+		"currentBadge": "当前",
+		"noTypes": "这个 provider 没有其它规格可换",
+		"threads": "一起搬的线程",
+		"threadsHint": "这台 orb 上的全部线程一起换，包括已归档的和共用这台 orb 的 fork。",
+		"archived": "已归档",
+		"thisThread": "本线程",
+		"untitled": "未命名线程",
+		"impactTitle": "换的时候会发生什么",
+		"impact": {
+			"turn": "正在进行的回合会等它结束才开始搬迁；期间发出的新消息先暂存，搬完后发送。",
+			"services": "受管服务会在新 orb 上重启，进程里的内存状态和没保存的数据会丢失。",
+			"browser": "桌面浏览器会关闭，在新 orb 上重新打开（Profile 先保存）。",
+			"rollback": "换完后旧 orb 保留一段时间供回滚；回滚会丢掉换之后在新 orb 上的全部改动。"
+		},
+		"submit": "开始更换",
+		"stage": {
+			"quiesce": "等待回合结束",
+			"snapshot": "拍快照",
+			"create_orb": "准备新 orb",
+			"probe": "验证",
+			"rebind": "切换",
+			"unknown": "进行中"
+		},
+		"progress": "正在换成 {{type}} · {{stage}}",
+		"rollbackProgress": "正在回滚 · {{stage}}",
+		"cancel": "取消",
+		"failed": "更换失败：{{reason}}",
+		"rollbackFailed": "回滚失败：{{reason}}",
+		"fail": {
+			"quiesce_timeout": "等回合结束超时",
+			"snapshot_failed": "拍快照失败",
+			"create_failed": "新 orb 没能建起来",
+			"probe_failed": "会话在新 orb 上续不上",
+			"threads_changed": "搬迁期间这台 orb 挂上了新线程",
+			"rebind_failed": "切换线程失败",
+			"unknown": "未知原因"
+		},
+		"retry": "再试一次…",
+		"rollbackFrom": "已从 {{type}} 换来，{{time}} 前可回滚",
+		"rollbackFromOld": "已从旧规格换来，{{time}} 前可回滚",
+		"rollback": "回滚…",
+		"rollbackConfirm": {
+			"title": "回滚到旧 orb？",
+			"body": "线程会搬回换之前的那台 orb，换之后在新 orb 上的全部改动（文件、依赖、会话）都会丢失。换之后在新 orb 上已经有过新回合的，回滚会被拒绝。",
+			"action": "回滚"
+		},
+		"held": "搬迁完成后发送"
+	},
 	"report": {
 		"get_context_report": "上下文报告",
 		"get_usage": "用量",
@@ -1503,7 +1569,14 @@
 		"last_login_method": "这是唯一的登录方式，不能关闭。请先添加一把 Passkey",
 		"reauth_failed": "密码或验证码错误，请重新输入（验证码只能用一次，等下一个）",
 		"passkey_reauth_failed": "Passkey 验证没通过，请重试或换一把 Passkey",
-		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它"
+		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它",
+		"orb_swapping": "这台 orb 正在更换规格，等搬迁结束或取消后再试",
+		"swap_unsupported": "这台 orb 不能更换规格（runner、box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
+		"swap_cross_provider": "只能换成同一个 provider 的规格",
+		"swap_same_type": "已经是这个规格了",
+		"swap_fork_pending": "这台 orb 上有还没完成的连环境 fork，等它完成后再换",
+		"swap_not_cancellable": "已经开始拍快照，不能再取消",
+		"swap_no_rollback": "没有可以回滚的更换：保留期已过，或旧 orb 已回收"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",

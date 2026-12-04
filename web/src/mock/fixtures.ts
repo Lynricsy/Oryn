@@ -638,6 +638,23 @@ export const orbEnv: Record<string, Partial<Orb>> = {
 		nestedDocker: true,
 		snapshotOf: "oryn-snap-01jd2m11a0000000000000rdy1",
 		snapshotKind: "project",
+		// M37：最近一次热换（dind → large）在验证阶段失败，线程留在这台 orb 上；信息面板显示原因与「再试一次…」
+		swap: {
+			id: "swp_01JD37SWAPFAILED000000000001",
+			kind: "snapshot",
+			stage: "failed",
+			fromOrbId: DOCKER_ORB,
+			targetProvider: "prov_01JCZ000000000000000LOCAL",
+			targetType: "large",
+			threadIds: ["T-0193a1b2-0000-7000-8000-00000000a004"],
+			cancellable: false,
+			errorCode: "probe_failed",
+			error:
+				"T-0193a1b2-0000-7000-8000-00000000a004: session_mismatch: opened 2026-12-04T08-12.jsonl, cursor expects 2026-12-04T08-10.jsonl",
+			createdAt: NOW - 14 * MIN,
+			updatedAt: NOW - 6 * MIN,
+			finishedAt: NOW - 6 * MIN,
+		},
 		lastSetup: setupRun(DOCKER_ORB, 1, {
 			phase: "setup",
 			durationMs: 18_400,
@@ -1073,6 +1090,16 @@ export const threads: Thread[] = [
 		state: "working",
 		lastMessageAt: NOW - MIN,
 		activity: "读 socket.ts 定位重连逻辑",
+	}),
+	// M37：主 orb 上一个已归档的线程（更换 Orb 时一起搬，对话框里带「已归档」标记）
+	thread({
+		id: "T-0193a1b2-0000-7000-8000-00000000a0a1",
+		title: "📝 DRAFT: 旧的重连方案草稿",
+		projectId: projects[0]?.id,
+		orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1e2",
+		parentThreadId: MAIN_THREAD,
+		archivedAt: NOW - 48 * HOUR,
+		lastMessageAt: NOW - 48 * HOUR,
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a003",

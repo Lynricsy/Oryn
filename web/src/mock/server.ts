@@ -523,6 +523,17 @@ function normalizeSelectionActions(
 	return { actions };
 }
 
+/** 搬迁未结束（M37）：`swap` 在且不在终态。 */
+function swapRunning(orb: Orb | undefined): boolean {
+	const stage = orb?.swap?.stage;
+	return (
+		stage !== undefined &&
+		stage !== "done" &&
+		stage !== "failed" &&
+		stage !== "cancelled"
+	);
+}
+
 function sleep(ms: number) {
 	return new Promise((r) => setTimeout(r, ms));
 }
@@ -2434,6 +2445,16 @@ export class MockServer {
 				headers: { "Content-Type": "text/plain; charset=utf-8" },
 			});
 		}
+		// orb 热换（M37）：受理、取消、回滚；阶段推进见 `runSwap`
+		const swapMatch = /^orbs\/([^/]+)\/swap(\/rollback)?$/.exec(p);
+		if (swapMatch) {
+			const orb = this.orbs.get(swapMatch[1] ?? "");
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (swapMatch[2]) return m === "POST" ? this.rollbackSwap(orb) : null;
+			if (m === "DELETE") return this.cancelSwap(orb);
+			if (m === "POST") return this.startSwap(orb, await body());
+			return null;
+		}
 		const orbAction = /^orbs\/([^/]+)\/(pause|resume)$/.exec(p);
 		if (orbAction) {
 			const orb = this.orbs.get(orbAction[1] ?? "");
@@ -2758,6 +2779,198 @@ export class MockServer {
 			portals: orb.portals?.map((x) => (x.port === port ? next : x)),
 		});
 		return m === "PUT" ? json(next) : new Response(null, { status: 204 });
+	}
+
+	/** 热换（M37）的单号 */
+	private swapSeq = 0;
+
+	/** 受理热换：校验同 orynd（特殊 orb、搬迁中、跨 provider、同类型、未知类型），然后后台推进阶段。 */
+	private startSwap(orb: Orb, b: Json): Response {
+		if (
+			orb.kind === "runner" ||
+			orb.box ||
+			orb.computer ||
+			orb.sandbox ||
+			orb.coordinator ||
+			orb.pool ||
+			orb.threadIds.length === 0
+		)
+			return json({ code: "swap_unsupported", message: "unsupported" }, 400);
+		if (swapRunning(orb))
+			return json({ code: "orb_swapping", message: "swapping" }, 409);
+		const provider = typeof b.provider === "string" ? b.provider : "";
+		if (
+			provider &&
+			provider !== orb.providerId &&
+			provider !== orb.providerName
+		)
+			return json({ code: "swap_cross_provider", message: "provider" }, 400);
+		const type = typeof b.type === "string" ? b.type : "";
+		const ot = providers
+			.find((x) => x.id === orb.providerId)
+			?.orbTypes.find((x) => x.name === type);
+		if (!ot) return json({ code: "invalid", message: `type ${type}` }, 400);
+		if (type === orb.type)
+			return json({ code: "swap_same_type", message: "same type" }, 400);
+		const now = Date.now();
+		const op: Schemas["OrbSwap"] = {
+			id: `swp_01JD37SWAP${String(++this.swapSeq).padStart(15, "0")}`,
+			kind: "snapshot",
+			stage: "quiesce",
+			fromOrbId: orb.id,
+			targetProvider: orb.providerId,
+			targetType: type,
+			threadIds: [...orb.threadIds],
+			cancellable: true,
+			createdAt: now,
+			updatedAt: now,
+		};
+		this.setOrb({ ...orb, swap: op });
+		const toId = `orb-01jd37sw${String(this.swapSeq).padStart(18, "0")}`;
+		void this.runSwap(op, ["snapshot", "create_orb", "probe", "rebind"], {
+			create_orb: (cur) => {
+				const { rollback: _, swap: __, nestedDocker: ___, ...base } = cur;
+				this.setOrb({
+					...base,
+					id: toId,
+					type: ot.name,
+					cpus: ot.cpus,
+					memoryMB: ot.memoryMB,
+					...(ot.features?.includes("docker") ? { nestedDocker: true } : {}),
+					snapshotOf: `oryn-snap-${op.id.slice(4).toLowerCase()}`,
+					snapshotKind: "swap",
+					state: "ready",
+					stateChangedAt: Date.now(),
+					createdAt: Date.now(),
+					threadIds: [],
+				});
+				return toId;
+			},
+			done: (from, to) => {
+				const until = Date.now() + 24 * 3600_000;
+				this.setOrb({
+					...to,
+					threadIds: op.threadIds,
+					rollback: { fromOrbId: from.id, until },
+				});
+				this.setOrb({
+					...from,
+					threadIds: [],
+					state: "frozen",
+					stateChangedAt: Date.now(),
+				});
+			},
+		});
+		return json(op, 202);
+	}
+
+	/** 取消：只在等待回合结束时接受。 */
+	private cancelSwap(orb: Orb): Response {
+		const swap = orb.swap;
+		if (swap?.stage !== "quiesce")
+			return json(
+				{ code: "swap_not_cancellable", message: "not cancellable" },
+				409,
+			);
+		const now = Date.now();
+		const { swap: _, ...rest } = orb;
+		this.setOrb(rest);
+		return json({
+			...swap,
+			stage: "cancelled",
+			cancellable: false,
+			updatedAt: now,
+			finishedAt: now,
+		});
+	}
+
+	/** 回滚到保留的旧 orb：quiesce → create_orb（唤醒旧 orb）→ probe → rebind → done，被回滚掉的 orb 立即回收。 */
+	private rollbackSwap(orb: Orb): Response {
+		const old = orb.rollback && this.orbs.get(orb.rollback.fromOrbId);
+		if (!orb.rollback || !old || orb.rollback.until <= Date.now())
+			return json({ code: "swap_no_rollback", message: "no rollback" }, 409);
+		if (swapRunning(orb))
+			return json({ code: "orb_swapping", message: "swapping" }, 409);
+		const now = Date.now();
+		const op: Schemas["OrbSwap"] = {
+			id: `swp_01JD37SWAP${String(++this.swapSeq).padStart(15, "0")}`,
+			kind: "rollback",
+			stage: "quiesce",
+			fromOrbId: orb.id,
+			toOrbId: old.id,
+			targetProvider: old.providerId,
+			targetType: old.type,
+			threadIds: [...orb.threadIds],
+			cancellable: true,
+			createdAt: now,
+			updatedAt: now,
+		};
+		const { rollback: _, ...rest } = orb;
+		this.setOrb({ ...rest, swap: op });
+		void this.runSwap(op, ["create_orb", "probe", "rebind"], {
+			create_orb: () => {
+				const cur = this.orbs.get(old.id) ?? old;
+				this.setOrb({ ...cur, state: "ready", stateChangedAt: Date.now() });
+				return old.id;
+			},
+			done: (from, to) => {
+				this.setOrb({ ...to, threadIds: op.threadIds });
+				this.setOrb({
+					...from,
+					threadIds: [],
+					state: "deleted",
+					stateChangedAt: Date.now(),
+					deletedAt: Date.now(),
+				});
+			},
+		});
+		return json(op, 202);
+	}
+
+	/**
+	 * 推进一次搬迁：每个阶段停 `oryn.mock.swap-delay` 毫秒（默认 1500，等待回合结束停两倍），被取消（来源 orb 上的
+	 * `swap` 换了或没了）就停下。`create_orb` 回调建出 / 唤醒目标 orb 并返回其 id；`done` 时改绑线程、收起 `swap`。
+	 */
+	private async runSwap(
+		start: Schemas["OrbSwap"],
+		stages: Schemas["OrbSwapStage"][],
+		hooks: {
+			create_orb: (from: Orb) => string;
+			done: (from: Orb, to: Orb) => void;
+		},
+	) {
+		const delay = Number(localStorage.getItem("oryn.mock.swap-delay") ?? 1500);
+		let op = start;
+		const current = () => {
+			const from = this.orbs.get(op.fromOrbId);
+			return from?.swap?.id === op.id ? from : undefined;
+		};
+		const publish = (from: Orb) => {
+			this.setOrb({ ...from, swap: op });
+			const to = op.toOrbId ? this.orbs.get(op.toOrbId) : undefined;
+			if (to) this.setOrb({ ...to, swap: op });
+		};
+		await sleep(delay * 2);
+		for (const stage of stages) {
+			const from = current();
+			if (!from) return;
+			op = { ...op, stage, cancellable: false, updatedAt: Date.now() };
+			if (stage === "create_orb")
+				op = { ...op, toOrbId: hooks.create_orb(from) };
+			publish(from);
+			await sleep(delay);
+		}
+		const from = current();
+		const to = op.toOrbId ? this.orbs.get(op.toOrbId) : undefined;
+		if (!from || !to) return;
+		const { swap: _, ...fromRest } = from;
+		const { swap: __, ...toRest } = to;
+		// 先推目标 orb，线程改绑后页面立即能取到它
+		hooks.done(fromRest, toRest);
+		for (const tid of op.threadIds) {
+			const t = this.threads.get(tid);
+			if (t) this.upsertThread({ ...t, orbId: to.id });
+		}
 	}
 
 	private setOrb(orb: Orb) {
@@ -3889,9 +4102,30 @@ export class MockServer {
 					});
 					return;
 				}
+				// orb 搬迁中（M37）：消息类命令暂存，搬迁结束（完成 / 取消）后再下发，同 orynd 的 holdLocked
+				if (
+					["prompt", "follow_up", "abort_and_prompt"].includes(
+						String(frame?.type),
+					) &&
+					swapRunning(this.orbs.get(t?.orbId ?? ""))
+				) {
+					void this.releaseWhenSwapped(threadId).then(() =>
+						this.handleCmd(socket, threadId, String(msg.id), frame),
+					);
+					return;
+				}
 				void this.handleCmd(socket, threadId, String(msg.id), frame);
 				return;
 			}
+		}
+	}
+
+	/** 等线程所在 orb 的搬迁结束（线程改绑后看新 orb）。 */
+	private async releaseWhenSwapped(threadId: string) {
+		for (;;) {
+			const orb = this.orbs.get(this.threads.get(threadId)?.orbId ?? "");
+			if (!swapRunning(orb)) return;
+			await sleep(200);
 		}
 	}
 

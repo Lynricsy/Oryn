@@ -887,6 +887,72 @@
 		"copy": "Fork the environment too",
 		"copyHint": "Snapshot the orb into a copy and run the new thread there."
 	},
+	"orbSwap": {
+		"menu": "Change orb…",
+		"change": "Change…",
+		"blocked": {
+			"noOrb": "This thread has no orb",
+			"runner": "Runners can't change size",
+			"box": "Manage a box's size from the Boxes page",
+			"computer": "The assistant's computer can't change size",
+			"sandbox": "Sandboxes can't change size",
+			"coordinator": "Coordinator orbs can't change size",
+			"pool": "Warm-pool orbs can't change size",
+			"deleted": "The orb was deleted or isn't created yet",
+			"swapping": "This orb is already changing size"
+		},
+		"title": "Change orb",
+		"intro": "Move the whole orb to another size from the same provider: Oryn snapshots it, creates an orb of the new size from the snapshot, and keeps the disk as it is.",
+		"current": "Current size",
+		"target": "Change to",
+		"currentBadge": "Current",
+		"noTypes": "This provider has no other sizes",
+		"threads": "Threads that move with it",
+		"threadsHint": "Every thread on this orb moves together, including archived ones and forks that share the orb.",
+		"archived": "Archived",
+		"thisThread": "This thread",
+		"untitled": "Untitled thread",
+		"impactTitle": "What happens during the change",
+		"impact": {
+			"turn": "A turn in progress finishes before the move starts. New messages sent meanwhile are held and sent once the move is done.",
+			"services": "Managed services restart on the new orb. In-memory process state and unsaved data are lost.",
+			"browser": "The desktop browser closes and reopens on the new orb (the profile is saved first).",
+			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
+		},
+		"submit": "Change orb",
+		"stage": {
+			"quiesce": "Waiting for turns to finish",
+			"snapshot": "Taking a snapshot",
+			"create_orb": "Preparing the new orb",
+			"probe": "Verifying",
+			"rebind": "Switching over",
+			"unknown": "In progress"
+		},
+		"progress": "Changing to {{type}} · {{stage}}",
+		"rollbackProgress": "Rolling back · {{stage}}",
+		"cancel": "Cancel",
+		"failed": "Change failed: {{reason}}",
+		"rollbackFailed": "Rollback failed: {{reason}}",
+		"fail": {
+			"quiesce_timeout": "turns didn't finish in time",
+			"snapshot_failed": "the snapshot failed",
+			"create_failed": "the new orb couldn't be created",
+			"probe_failed": "the sessions couldn't resume on the new orb",
+			"threads_changed": "a new thread joined the orb during the move",
+			"rebind_failed": "switching the threads failed",
+			"unknown": "unknown reason"
+		},
+		"retry": "Try again…",
+		"rollbackFrom": "Changed from {{type}} · roll back before {{time}}",
+		"rollbackFromOld": "Changed from the previous size · roll back before {{time}}",
+		"rollback": "Roll back…",
+		"rollbackConfirm": {
+			"title": "Roll back to the old orb?",
+			"body": "The threads move back to the orb they were on before. Every change made on the new orb since the swap (files, dependencies, sessions) is lost. If the new orb has already run a new turn, the rollback is refused.",
+			"action": "Roll back"
+		},
+		"held": "Sends after the move"
+	},
 	"report": {
 		"get_context_report": "Context report",
 		"get_usage": "Usage",
@@ -1503,7 +1569,14 @@
 		"last_login_method": "This is your only sign-in method, so it can't be turned off. Add a passkey first.",
 		"reauth_failed": "Wrong password or code. Try again with the next code; each code works once.",
 		"passkey_reauth_failed": "Passkey verification failed. Try again or use another passkey.",
-		"passkey_cloned": "This passkey's signature counter went backwards, so it may have been copied. Verify with another passkey and consider deleting this one."
+		"passkey_cloned": "This passkey's signature counter went backwards, so it may have been copied. Verify with another passkey and consider deleting this one.",
+		"orb_swapping": "This orb is changing size. Try again once the swap finishes or is cancelled.",
+		"swap_unsupported": "This orb can't change size (runners, boxes, the assistant's computer, coordinator orbs, sandboxes, warm-pool orbs, or an orb without work threads).",
+		"swap_cross_provider": "You can only switch to a size from the same provider.",
+		"swap_same_type": "The orb is already this size.",
+		"swap_fork_pending": "A fork with environment from this orb hasn't finished yet. Try again once it's done.",
+		"swap_not_cancellable": "The snapshot has started, so the swap can't be cancelled anymore.",
+		"swap_no_rollback": "There's no swap to roll back: the retention period ended or the old orb was reclaimed."
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
