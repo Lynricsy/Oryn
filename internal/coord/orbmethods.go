@@ -378,6 +378,10 @@ func (s *Service) onThreadPull(ctx context.Context, orbID string, params json.Ra
 		return nil, ctlErr("invalid_params", "bundlePath must be an absolute path")
 	}
 	if t.OrbID == nil {
+		if t.WorkspaceArchiveID != nil {
+			// M39：orb 已被闲置回收，工作区存在备份里（同 fileTarget）
+			return nil, ctlErr(threads.CodeWorkspaceSaved, "thread "+t.ID+"'s workspace was saved and its orb released; send the thread a message to restore it")
+		}
 		return nil, ctlErr(CodeNoOrb, "thread "+t.ID+" has no orb (it never started, or its orb was deleted)")
 	}
 	m, err := s.machinesOr()

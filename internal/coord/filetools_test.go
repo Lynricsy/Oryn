@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // fsReq 是 fsMachines 收到的一次 orbd 请求。
@@ -236,6 +237,13 @@ func TestThreadFileTools(t *testing.T) {
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET orb_id = NULL WHERE id = ?`, w.ID)
 	require.NoError(t, err)
 	assert.Equal(t, CodeNoOrb, errCodeOf(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+w.ID+`"}`, true)))
+	// M39：orb 被闲置回收、工作区在备份里 → workspace_saved（不在这里触发恢复）
+	_, err = e.st.DB.ExecContext(e.ctx, `INSERT INTO workspace_archives (id, orb_id, provider_id, type, purpose, state, started_at)
+		SELECT 'wsa_files', id, provider_id, type, 'reclaim', 'ready', 1 FROM orbs WHERE id = ?`, orbID)
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET workspace_archive_id = 'wsa_files' WHERE id = ?`, w.ID)
+	require.NoError(t, err)
+	assert.Equal(t, threads.CodeWorkspaceSaved, errCodeOf(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+w.ID+`"}`, true)))
 	assert.Equal(t, CodeInvalidTarget, errCodeOf(t, e.call(asst, ToolListThreadFiles, `{"threadId":"`+asst.ID+`"}`, true)))
 	chat := e.spaceChat(e.space("Alpha", ""))
 	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(chat, ToolReadThreadFile, `{"threadId":"`+w.ID+`","path":"/x"}`, true)))

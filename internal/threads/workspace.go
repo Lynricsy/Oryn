@@ -251,12 +251,15 @@ func (s *Service) wakeRestore(ctx context.Context, t *thread) error {
 		t.mu.Unlock()
 		return err
 	}
+	// 标记时恢复行还没写，那次推送的 workspace 不是 restoring：行写好后再推一次（Thread.workspace 读最近一次恢复）
+	s.publish(ctx, t.id)
 	return nil
 }
 
 // beginRestoreLocked 在一条消息暂持之后启动（或加入）恢复，并把线程标为恢复中。启动失败只记录：消息已持久化在
 // startup_frames 里，下一条消息或 POST …/workspace/restore 会再启动。调用方持有 t.mu。
-// 先标记再启动：恢复可能很快失败，failRestore 要等 t.mu，之后清掉标记、置 error，不会被这里的标记覆盖。
+// 先标记再启动：恢复可能很快失败，failRestore 要等 t.mu，之后清掉标记、置 error，不会被这里的标记覆盖。标记时恢复行
+// 还没写，那次推送是 provisioning + saved（或上次的 restore_failed）：行写好后再推一次，前端才看到 restoring。
 func (s *Service) beginRestoreLocked(ctx context.Context, t *thread, archiveID string) {
 	if archiveID == "" {
 		return
@@ -265,7 +268,9 @@ func (s *Service) beginRestoreLocked(ctx context.Context, t *thread, archiveID s
 	if _, err := s.startRestore(ctx, archiveID, "owner"); err != nil {
 		slog.Warn("threads: 启动工作区恢复失败，消息保持暂持", "thread", t.id, "archive", archiveID, "err", err)
 		s.unmarkRestoringLocked(ctx, t)
+		return
 	}
+	s.publish(ctx, t.id)
 }
 
 // restoreHeldAfterDelete 在回收删掉的 orb 的 deleted 事件之后（线程已与 orb 解绑）为删盘窗口里暂持了消息的线程启动

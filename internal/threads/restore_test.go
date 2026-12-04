@@ -59,11 +59,40 @@ func (p *profStub) defaults() int {
 	return n
 }
 
-// frameSink 记录推给线程的实时帧（notice）。
+// frameSink 记录推给线程的实时帧（notice）与 index.patch 推送的线程视图。
 type frameSink struct {
 	threads.NopSink
 	mu     sync.Mutex
 	frames map[string][]string
+	pushes map[string][]apigen.Thread
+}
+
+func (f *frameSink) IndexUpsert(th apigen.Thread) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pushes == nil {
+		f.pushes = map[string][]apigen.Thread{}
+	}
+	f.pushes[th.ID] = append(f.pushes[th.ID], th)
+}
+
+// pushCount 返回线程 id 至今的推送次数。
+func (f *frameSink) pushCount(id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pushes[id])
+}
+
+// pushedSince 报告第 from 次之后是否有满足 cond 的推送。
+func (f *frameSink) pushedSince(id string, from int, cond func(apigen.Thread) bool) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, th := range f.pushes[id][min(from, len(f.pushes[id])):] {
+		if cond(th) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *frameSink) Frame(id string, frame json.RawMessage) {
@@ -698,4 +727,51 @@ func TestRestoreReclaimDeleteWindow(t *testing.T) {
 	assert.False(t, w.held(a))
 	assert.Equal(t, calls, w.o.CallsTo(x), "旧 orb 自始至终没收到 ctl")
 	assert.Contains(t, w.o.CallsTo(y), string(apigen.MethodAgentStart), "agent 在新 orb 上启动")
+}
+
+// Thread.workspace 的推送（S9 前端的假设）：发消息触发恢复后推送 state = provisioning 且 workspace.state = restoring；
+// 失败推送 restore_failed 带 errorCode；重试（POST …/workspace/restore）同样先推 restoring；完成后推送新的 orbId、不带
+// workspace。
+func TestRestorePushes(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	arc := w.reclaim(x)
+	restoring := func(th apigen.Thread) bool {
+		return th.State == apigen.ThreadStateProvisioning && th.Workspace != nil && th.Workspace.State == apigen.ThreadWorkspaceRestoring
+	}
+	waitPush := func(from int, what string, cond func(apigen.Thread) bool) {
+		t.Helper()
+		require.Eventually(t, func() bool { return w.sink.pushedSince(a, from, cond) }, 10*time.Second, 10*time.Millisecond, what)
+	}
+
+	// 消息触发：目标 orb 停在 requested，恢复停在 create_orb
+	w.o.Hold(true)
+	w.o.FailImport(errors.New("disk full"))
+	n := w.sink.pushCount(a)
+	w.prompt(a, "pushed along")
+	waitPush(n, "恢复中：provisioning + restoring", restoring)
+	op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.ToOrbID != nil })
+	n = w.sink.pushCount(a)
+	w.o.Hold(false)
+	w.o.Release(*op.ToOrbID)
+	failed := w.waitFinished(op.ID)
+	require.Equal(t, threads.SwapStageFailed, failed.Stage)
+	waitPush(n, "恢复失败：restore_failed 带 errorCode", func(th apigen.Thread) bool {
+		return th.Workspace != nil && th.Workspace.State == apigen.ThreadWorkspaceRestoreFailed &&
+			th.Workspace.ErrorCode != nil && *th.Workspace.ErrorCode == threads.SwapFailImport && th.State == apigen.ThreadStateError
+	})
+
+	// 重试：先推 restoring，完成后推新 orbId 且不带 workspace
+	w.o.FailImport(nil)
+	n = w.sink.pushCount(a)
+	v, err := w.s.RestoreWorkspace(w.ctx, a, "owner")
+	require.NoError(t, err)
+	waitPush(n, "重试中：provisioning + restoring", restoring)
+	done := w.waitFinished(v.ID)
+	require.Equal(t, threads.SwapStageDone, done.Stage, "error: %v", done.Error)
+	waitPush(n, "完成：新 orbId、没有 workspace", func(th apigen.Thread) bool {
+		return th.OrbID != nil && *th.OrbID == *done.ToOrbID && th.Workspace == nil
+	})
+	w.deliveredOnce(a, "pushed along")
 }

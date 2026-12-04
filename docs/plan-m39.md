@@ -639,3 +639,16 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
   - `StoppedSource`：停机的来源被唤醒导出，期间来源上没有 `agent.start`；`RestartResumes`：目标已建未就绪时重启，续作到 `done`，只导出一次、只建一台，暂持的消息恰好下发一次；`Validation`：未知 / 停用 provider、没有的类型 → `invalid`，回收维护中 → `orb_swapping`。
   - M37 的 `TestSwap*`、S6 的 `TestRestore*`、S5 的 `TestReclaim*` 原样通过。
 - 变异证据（逐条注入、跑一次、还原）：`failSwap` 对 `transfer` 不删目标、不删归档 → `TestSwapTransferFailures` 五个子测试全部失败（「目标 orb 被删」「中转归档已释放」）；`workspaceTarget` 不带 `Untrusted` → `TestSwapTransferDesktopState/d_untrusted` 失败；`swapExport` 先唤醒再写维护标记 → `TestSwapTransferStoppedSource` 失败（来源上出现 `agent.start`）。
+
+### S8 处理器接线
+
+- `internal/api/orbswap.go`：`RestoreThreadWorkspace`（`POST /api/v1/threads/{id}/workspace/restore`）→ `threads.RestoreWorkspace`，202 `OrbSwap`（`kind = restore`，`archiveId` = 被恢复的备份）；已有未结束的恢复时返回那一次；线程有 orb → 409 `conflict`；没有可恢复的备份 → 409 `no_orb`；`requestedBy` 同热换（全局助手为 `assistant`）。取代 S8 契约阶段的 501。
+- `OrbSwap.archiveId`：`SwapToAPI` 填 `swap_ops.archive_id`（S7 提交里落地；`transfer` 在 `export` 阶段不给）。
+- `threadErrStatus` 的 `"workspace_restoring"` / `"workspace_saved"` 字面量换成 `threads.CodeWorkspaceRestoring` / `CodeWorkspaceSaved`（`TestWorkspaceErrorStatus` 仍按线上取值断言）。
+- `coord/filetools.go` 的 `fileTarget`（线程文件工具）与 `coord/orbmethods.go` 的 `onThreadPull`：线程没有 orb 但挂着归档 → `workspace_saved`（「工作区已保存，给线程发消息即可恢复」），不在这里触发恢复；没有归档仍是 `no_orb`。
+- openapi 的 `Error.code` 描述把 `swap_cross_provider` 改为「控制面尚不支持跨 provider 热换时」（与 `swapOrb` 的描述一致；`make gen`）。
+- 与 S9 前端假设的核对（`Thread.workspace` 推送）：
+  - 发现的缺口：消息 / `Wake` 触发恢复时，`markRestoringLocked` 在恢复行写入之前推送，那次推送是 `provisioning` + `saved`（重试时是上次的 `restore_failed`）；之后 `runSwap` 的 `markRestoring` 因线程已标记而不再推送，前端要等别的事件才看到 `restoring`。修法：`beginRestoreLocked` 与 `wakeRestore` 在 `startRestore` 成功（恢复行已写）后再 `publish` 一次。`POST …/workspace/restore` 由 `runSwap` 的 `markRestoring` 标记，那时行已在，原本就对。
+  - 其余与假设一致：完成时 `rebound` 推送新 `orbId`，`workspaceView` 因 `orb_id` 非空不再给出 `workspace`；失败时 `markFailed` 在 `FinishSwapOp` 之后推送，`state = error`、`workspace.state = restore_failed` 带 `errorCode`；暂持的消息类命令在恢复完成前不应答。
+- 测试：`internal/threads` 的 `TestRestorePushes`（消息触发后推送 `provisioning + restoring`；导入失败推送 `restore_failed` 带 `import_failed`、线程 `error`；`RestoreWorkspace` 重试先推 `restoring`，完成推新 `orbId` 且无 `workspace`；消息恰好下发一次；修复前第一步失败）；`internal/api` 的 `TestRestoreThreadWorkspaceAPI`（`conflict`、`no_orb`、202 带 `archiveId`、重复请求返回同一次、视图 `provisioning + restoring`、完成后新 `orbId` 无 `workspace`）；`internal/coord` 的 `TestThreadFileTools`、`TestOnThreadPull` 各加 `workspace_saved` 用例。
+- 验收：`go test ./internal/api/ -run 'TestWorkspace|TestRestore|TestSwap' -count=1`、`go test ./internal/coord/ -count=1` 通过。
