@@ -143,12 +143,13 @@ export class RealtimeClient {
 	private flushScheduled = false;
 	private readonly effectTimers = new Map<string, Timer>();
 	/**
-	 * 订阅临时失败（`sub_failed`）后的重订阅：连续失败次数决定退避，补发追平快照后清零。计时器只对当前连接有效，
-	 * 重连时全部订阅本就会重发。
+	 * 订阅临时失败（`sub_failed`）后的重订阅：连续失败次数决定退避，失败后收到新快照、且补发追平它时清零。
+	 * 失败前登记的旧订阅可能还在推实时 `entries`（新订阅在快照前失败时服务端保留旧订阅），它们比的是旧快照，
+	 * 不能算这次成功（`snapshotSeen`）。计时器只对当前连接有效，重连时全部订阅本就会重发。
 	 */
 	private readonly subRetries = new Map<
 		string,
-		{ attempts: number; timer?: Timer }
+		{ attempts: number; timer?: Timer; snapshotSeen: boolean }
 	>();
 	/** open() 正在等待票据 */
 	private opening = false;
@@ -567,9 +568,10 @@ export class RealtimeClient {
 		if (!this.subs.has(threadId)) return;
 		let r = this.subRetries.get(threadId);
 		if (!r) {
-			r = { attempts: 0 };
+			r = { attempts: 0, snapshotSeen: false };
 			this.subRetries.set(threadId, r);
 		}
+		r.snapshotSeen = false;
 		if (r.timer !== undefined) return;
 		const retry = r;
 		retry.timer = setTimeout(
@@ -581,10 +583,10 @@ export class RealtimeClient {
 		);
 	}
 
-	/** 补发已追平快照：这次订阅成功，清掉连续失败计数。 */
+	/** 失败后的新订阅已补发追平它的快照：这次订阅成功，清掉连续失败计数。 */
 	private subSettled(threadId: string, lastSeq: number) {
 		const r = this.subRetries.get(threadId);
-		if (!r) return;
+		if (!r?.snapshotSeen) return;
 		const target = peekThreadStore(threadId)?.getState().snapshotLastSeq;
 		if (target === undefined || lastSeq < target) return;
 		clearTimeout(r.timer);
@@ -873,8 +875,10 @@ export class RealtimeClient {
 							this.scheduleEffect(msg.threadId, eff);
 				}
 				terminalHub.onSnapshot(msg.threadId);
-				// 无需补发（本地已追平快照）时订阅即已成功
+				// 失败之后的快照只可能来自新发出的 sub；无需补发（本地已追平快照）时订阅即已成功
 				{
+					const r = this.subRetries.get(msg.threadId);
+					if (r) r.snapshotSeen = true;
 					const s = peekThreadStore(msg.threadId)?.getState();
 					if (s) this.subSettled(msg.threadId, s.lastSeq);
 				}

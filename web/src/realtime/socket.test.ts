@@ -733,6 +733,46 @@ describe("RealtimeClient", () => {
 		expect(ws.subs()).toHaveLength(before + 3);
 	});
 
+	it("sub_failed 后旧订阅的实时 entries（比的是旧快照）不取消重试、不清零退避", async () => {
+		const ws = await connected(client);
+		client.subscribe(TID);
+		ws.recv(snapshot({ lastSeq: 3 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(1), entry(2), entry(3)],
+			lastSeq: 3,
+		});
+		client.flush();
+		const fail = () =>
+			ws.recv({
+				type: "error",
+				code: "sub_failed",
+				message: "db",
+				threadId: TID,
+			});
+		const live = (seq: number) =>
+			ws.recv({
+				type: "entries",
+				threadId: TID,
+				entries: [entry(seq)],
+				lastSeq: seq,
+			});
+		const before = ws.subs().length;
+		fail();
+		live(4);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(ws.subs()).toHaveLength(before + 1);
+
+		// 新 sub 在快照前又失败：期间旧订阅的 entries 不清零，退避照常增长到 1s
+		fail();
+		live(5);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(ws.subs()).toHaveLength(before + 1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ws.subs()).toHaveLength(before + 2);
+	});
+
 	it("终端：四种终端帧交给 terminalHub 不进 reducer；term.watch 未订阅时只记下，重连后在 sub 之后重发", async () => {
 		const onFrame = vi
 			.spyOn(terminalHub, "onFrame")
