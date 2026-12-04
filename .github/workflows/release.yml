@@ -100,11 +100,18 @@ jobs:
           # 打进 App 的只有 Tauri 壳与连接页（launcher.html → dist-launcher/，连同它引用的 public/webview-check.js），
           # 外加决定它们怎么构建的依赖与配置；页面的其余部分随服务器下发。不直接用 mobile.yml 的 pull_request.paths：
           # 那份清单还含 ThreadPage 等服务器下发的页面，是为了 PR 里跑模拟器布局检查，不代表要出新 App。
+          # 连接页从 src/ 导入的模块里，与壳交互的宿主桥接（launcher/bridge.ts 等直接导入）一并算进来；
+          # 文案、通用 UI 组件与样式只影响连接页外观，不在清单里（要客户端跟上就打 [clients]）。
           shell=(
             'web/src-tauri/**'
             'web/src/launcher/**'
             'web/launcher.html'
             'web/public/webview-check.js'
+            'web/src/lib/host.ts'
+            'web/src/lib/host-chrome.ts'
+            'web/src/lib/window-chrome.ts'
+            'web/src/lib/device-corners.ts'
+            'web/src/lib/pair-qr.ts'
             'web/vite.config.ts'
             'web/package.json'
             'web/bun.lock'
