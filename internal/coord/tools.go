@@ -123,6 +123,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolStaySilent:
 		// M19 3.3：主线专属（toolStaySilent 自己核对是主线）
 		v, err = s.toolStaySilent(ctx, tc)
+	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill:
+		// M37：自管理工具（只给全局助手，botTool 自己核对）
+		v, err = s.botTool(ctx, tc)
 	case ToolRecallMemory, ToolSearchHistory, ToolRecallEngineering, ToolRemember:
 		// 记忆工具只属于助手记忆正在运行的全局助手
 		return s.toolMemory(ctx, tc)

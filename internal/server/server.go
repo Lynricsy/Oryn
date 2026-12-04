@@ -249,7 +249,9 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL:                cfg.PublicURL,
 		// 全局助手的内置技能 oryn（只下发到协调宿主）
 		CoordinatorSkill: coord.SkillFiles,
-		AIConsent:        consent,
+		// M37：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
+		BotSkills: func(ctx context.Context) (map[string][]byte, error) { return s.Bots.SkillFiles(ctx) },
+		AIConsent: consent,
 	}
 	// 运维参数覆盖层须在第一个用到这些参数的服务（orbs）之前建立
 	if s.Ops, err = opsconf.New(ctx, s.Store, cfg); err != nil {
@@ -288,11 +290,21 @@ func (s *Server) init(ctx context.Context) error {
 		}
 	}}, s.Store)
 	// M37：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
-	s.Bots = bots.New(bots.Config{IdentityChanged: func() {
-		if s.Hub != nil {
-			s.Hub.AssistantIdentityChanged()
-		}
-	}}, s.Store)
+	s.Bots = bots.New(bots.Config{
+		IdentityChanged: func() {
+			if s.Hub != nil {
+				s.Hub.AssistantIdentityChanged()
+			}
+			if s.Coord != nil {
+				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+		SkillsChanged: func() {
+			if s.Coord != nil {
+				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+	}, s.Store)
 	// M23：box。须在 ctl 方法登记（box.call 与 ssh.call 同处）之前构造，并在 orb 服务接受 link 之前注册闸门；
 	// s.Hub 在后面才构造，回调晚绑定
 	s.Boxes = boxes.New(boxes.Config{
@@ -434,6 +446,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetMachines(coord.OrbMachines{Service: s.Orbs, Q: s.Store.Q})
 	s.Coord.SetBoxes(s.Boxes)
 	s.Coord.SetTodos(s.Todos)
+	s.Coord.SetBots(s.Bots)
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)

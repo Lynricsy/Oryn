@@ -40,9 +40,9 @@ const (
 )
 
 const (
-	intentSummaryMax = 500       // 参数摘要的字符上限（D4）
-	intentHintMax    = 200       // result_hint 的字符上限
-	intentResultMax  = 64 << 10  // 可回放结果的字节上限；更大的不存
+	intentSummaryMax = 500      // 参数摘要的字符上限（D4）
+	intentHintMax    = 200      // result_hint 的字符上限
+	intentResultMax  = 64 << 10 // 可回放结果的字节上限；更大的不存
 	intentRetention  = 7 * 24 * time.Hour
 )
 
@@ -55,30 +55,33 @@ var toolIntentClass = map[string]string{
 	ToolSetThreadModel:         intentRedo,
 	ToolRemember:               intentRedo,
 	ToolUpdateNotes:            intentRedo,
+	ToolUpdateProfile:          intentRedo,
+	ToolSetEffort:              intentRedo,
+	ToolWriteSkill:             intentRedo,
 	ToolComputerDownload:       intentRedo,
 	ToolDeleteArtifact:         intentRedo,
 	ToolResolveArtifactComment: intentRedo,
 	ToolDesignResolveNote:      intentRedo,
 	ToolWriteArtifactData:      intentRedo,
 
-	ToolCreateThread:           intentVerify,
-	ToolSendMessage:            intentVerify,
-	ToolSetSchedule:            intentVerify,
-	ToolWriteThreadFile:        intentVerify,
-	ToolPutThreadFile:          intentVerify,
-	ToolFetchThreadFile:        intentVerify,
-	ToolSaveFile:               intentVerify,
-	ToolShareFile:              intentVerify,
-	ToolCreateArtifact:         intentVerify,
-	ToolUpdateArtifact:         intentVerify,
-	ToolRestoreArtifactVersion: intentVerify,
-	ToolReplyArtifactComment:   intentVerify,
-	ToolExportArtifact:         intentVerify,
-	ToolImportArtifact:         intentVerify,
-	ToolDesignDirections:       intentVerify,
-	ToolDesignDirection:        intentVerify,
-	ToolComputerUpload:         intentVerify,
-	ToolComputerRecord:         intentVerify,
+	ToolCreateThread:                intentVerify,
+	ToolSendMessage:                 intentVerify,
+	ToolSetSchedule:                 intentVerify,
+	ToolWriteThreadFile:             intentVerify,
+	ToolPutThreadFile:               intentVerify,
+	ToolFetchThreadFile:             intentVerify,
+	ToolSaveFile:                    intentVerify,
+	ToolShareFile:                   intentVerify,
+	ToolCreateArtifact:              intentVerify,
+	ToolUpdateArtifact:              intentVerify,
+	ToolRestoreArtifactVersion:      intentVerify,
+	ToolReplyArtifactComment:        intentVerify,
+	ToolExportArtifact:              intentVerify,
+	ToolImportArtifact:              intentVerify,
+	ToolDesignDirections:            intentVerify,
+	ToolDesignDirection:             intentVerify,
+	ToolComputerUpload:              intentVerify,
+	ToolComputerRecord:              intentVerify,
 	computerToolPrefix + "bash":     intentVerify,
 	computerToolPrefix + "write":    intentVerify,
 	computerToolPrefix + "edit":     intentVerify,

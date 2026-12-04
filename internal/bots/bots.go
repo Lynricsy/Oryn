@@ -17,6 +17,8 @@ type Config struct {
 	Now func() time.Time
 	// IdentityChanged 在主 Bot 的身份写入后调用（广播 assistant.identity.changed）；nil = 不通知。
 	IdentityChanged func()
+	// SkillsChanged 在主 Bot 的技能写入或删除后调用（让助手对话下次启动时带上新技能）；nil = 不通知。
+	SkillsChanged func()
 }
 
 // Service 读写 Bot。

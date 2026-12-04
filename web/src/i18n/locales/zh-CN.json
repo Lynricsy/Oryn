@@ -5987,7 +5987,9 @@
 		"ownerMemoryExclude": "不进助手记忆",
 		"confirm": {
 			"delete_schedule": "删除定时「{{targetLabel}}」？",
-			"api_call": "允许助手执行「{{targetLabel}}」？"
+			"api_call": "允许助手执行「{{targetLabel}}」？",
+			"update_profile": "允许助手修改自己的身份（{{targetLabel}}）？",
+			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？"
 		}
 	},
 	"library": {
@@ -6111,7 +6113,10 @@
 			"delete_box": "删除 box",
 			"api_call": "接口操作",
 			"follow_topic": "登记跟进话题",
-			"add_todo": "添加项目待办"
+			"add_todo": "添加项目待办",
+			"update_profile": "修改自己的身份",
+			"set_effort": "调整自己的思考强度",
+			"write_skill": "修改自己的技能"
 		}
 	},
 	"schedule": {

@@ -4478,6 +4478,53 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantNotes' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/skills:
+    get:
+      tags: [spaces]
+      operationId: listBotSkills
+      summary: 主 Bot 自己写的现行技能（M37，按名字；已删除的不列）
+      responses:
+        '200':
+          description: 技能列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSkillList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/skills/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9-]{1,40}$' }
+    get:
+      tags: [spaces]
+      operationId: getBotSkill
+      summary: 技能的一版（缺省现行版本）与全部保留版本的列表
+      description: |
+        `version` 省略 = 现行版本：技能已删除 → 404 `not_found`；给了 `version` 可读任一保留的版本（墓碑版 `deleted = true`、正文为空）。
+        每个技能保留最近 20 版。
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 技能
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSkillDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [spaces]
+      operationId: deleteBotSkill
+      summary: 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/computer:
     get:
       tags: [spaces]
@@ -12834,6 +12881,38 @@ components:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
           readOnly: true
+    BotSkillSummary:
+      type: object
+      description: M37：主 Bot 技能的一版（不含正文）
+      required: [name, version, description, createdBy, createdAt, deleted]
+      properties:
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        description: { type: string }
+        createdBy:
+          type: string
+          enum: [bot, owner]
+          x-enum-varnames: [BotSkillByBot, BotSkillByOwner]
+          description: '`bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        deleted: { type: boolean, description: 墓碑版（删除） }
+    BotSkillList:
+      type: object
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/BotSkillSummary' }
+    BotSkillDetail:
+      type: object
+      required: [skill, content, versions]
+      properties:
+        skill: { $ref: '#/components/schemas/BotSkillSummary' }
+        content: { type: string, description: 'Markdown 正文；墓碑版为空' }
+        versions:
+          type: array
+          description: 全部保留的版本，新的在前
+          items: { $ref: '#/components/schemas/BotSkillSummary' }
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）
@@ -14781,13 +14860,13 @@ components:
           x-enum-varnames: [OriginOwner, OriginAuto]
         action:
           type: string
-          description: 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+          description: 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
           enum: [create_thread, send_message, archive_thread, set_schedule, delete_schedule, update_thread, abort_thread,
             set_thread_model, fork_thread, wake_thread, delete_thread, create_project, update_project, delete_project,
             create_space, update_space, delete_space, set_trigger, delete_trigger, pause_orb, wake_orb, delete_orb,
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
-            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo]
+            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -14795,7 +14874,7 @@ components:
             ActionPutThreadFile, ActionWriteProjectConfig, ActionDeleteProjectConfig, ActionShareThread, ActionRevokeShare,
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
-            ActionAddTodo]
+            ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:

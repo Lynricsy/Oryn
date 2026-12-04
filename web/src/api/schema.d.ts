@@ -3662,6 +3662,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 主 Bot 自己写的现行技能（M37，按名字；已删除的不列） */
+        get: operations["listBotSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 技能的一版（缺省现行版本）与全部保留版本的列表
+         * @description `version` 省略 = 现行版本：技能已删除 → 404 `not_found`；给了 `version` 可读任一保留的版本（墓碑版 `deleted = true`、正文为空）。
+         *     每个技能保留最近 20 版。
+         */
+        get: operations["getBotSkill"];
+        put?: never;
+        post?: never;
+        /** 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`） */
+        delete: operations["deleteBotSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/computer": {
         parameters: {
             query?: never;
@@ -9804,6 +9845,31 @@ export interface components {
             text: string;
             readonly updatedAt?: components["schemas"]["TimestampMs"];
         };
+        /** @description M37：主 Bot 技能的一版（不含正文） */
+        BotSkillSummary: {
+            name: string;
+            /** Format: int64 */
+            version: number;
+            description: string;
+            /**
+             * @description `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+             * @enum {string}
+             */
+            createdBy: "bot" | "owner";
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 墓碑版（删除） */
+            deleted: boolean;
+        };
+        BotSkillList: {
+            skills: components["schemas"]["BotSkillSummary"][];
+        };
+        BotSkillDetail: {
+            skill: components["schemas"]["BotSkillSummary"];
+            /** @description Markdown 正文；墓碑版为空 */
+            content: string;
+            /** @description 全部保留的版本，新的在前 */
+            versions: components["schemas"]["BotSkillSummary"][];
+        };
         /** @description 助手的电脑（M19） */
         AssistantComputer: {
             /** @description 还没有电脑时省略 */
@@ -11207,10 +11273,10 @@ export interface components {
              */
             origin: "owner" | "auto";
             /**
-             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -20067,6 +20133,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AssistantNotes"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBotSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 技能列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSkillList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotSkill: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 技能 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSkillDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBotSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

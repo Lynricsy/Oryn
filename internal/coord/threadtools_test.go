@@ -217,7 +217,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models；全局助手恰为 23 个（其余能力都是 oryn 技能的操作），oryn 以顶层工具出现；
+// 顶层工具表：Space 协调者为基础 9 个 + list_models；全局助手恰为 26 个（其余能力都是 oryn 技能的操作），oryn 以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
 	names := func(defs []apigen.OmpFrame) map[string]apigen.OmpFrame {
@@ -233,7 +233,8 @@ func TestAssistantToolDefs(t *testing.T) {
 	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels), slices.Collect(maps.Keys(space)))
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
-		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord)
+		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord,
+		ToolUpdateProfile, ToolSetEffort, ToolWriteSkill)
 	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(asst)))
 	assert.Equal(t, "essential", asst[ToolOryn]["loadMode"])
 	views := names(ToolDefs(ToolSet{Views: true}))

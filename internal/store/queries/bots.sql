@@ -45,9 +45,9 @@ SELECT CAST(COALESCE(MAX(version), 0) AS INTEGER) FROM bot_skills WHERE bot_id =
 INSERT INTO bot_skills (bot_id, name, version, description, content, created_by, created_at)
 VALUES (@bot_id, @name, @version, @description, @content, @created_by, @created_at);
 
--- Keeps the newest @keep versions of one skill.
+-- Drops the versions of one skill at or below @floor (the caller keeps the newest ones).
 -- name: TrimBotSkillVersions :exec
-DELETE FROM bot_skills WHERE bot_id = @bot_id AND name = @name AND version <= @max_version - @keep;
+DELETE FROM bot_skills WHERE bot_id = @bot_id AND name = @name AND version <= CAST(@floor AS INTEGER);
 
 -- Current (newest, not deleted) version of every skill of a bot, by name.
 -- name: ListCurrentBotSkills :many

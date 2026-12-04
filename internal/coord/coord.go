@@ -21,6 +21,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -139,6 +140,8 @@ type Service struct {
 	topics   Topics
 	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 不可用。
 	todos Todos
+	// bots 是 M37 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
+	bots *bots.Service
 	// restrict 是主线受限一段的状态（M26，mu 保护）。
 	restrict mainRestrict
 	// views 是全局助手视图的在途阻塞作答（M33，views.go）。
@@ -231,6 +234,9 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)
 	s.onConfirm(actionAPICall, s.confirmAPICall)
+	// M37：自动回合里改自己的身份与技能
+	s.onConfirm(ToolUpdateProfile, s.confirmUpdateProfile)
+	s.onConfirm(ToolWriteSkill, s.confirmWriteSkill)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)
 		s.refreshPolicy = func(ctx context.Context, orbID string) error {

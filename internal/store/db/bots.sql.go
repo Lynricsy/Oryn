@@ -366,24 +366,18 @@ func (q *Queries) SetBotEffort(ctx context.Context, arg SetBotEffortParams) erro
 }
 
 const trimBotSkillVersions = `-- name: TrimBotSkillVersions :exec
-DELETE FROM bot_skills WHERE bot_id = ?1 AND name = ?2 AND version <= ?3 - ?4
+DELETE FROM bot_skills WHERE bot_id = ?1 AND name = ?2 AND version <= CAST(?3 AS INTEGER)
 `
 
 type TrimBotSkillVersionsParams struct {
-	BotID      string      `json:"botId"`
-	Name       string      `json:"name"`
-	MaxVersion interface{} `json:"maxVersion"`
-	Keep       interface{} `json:"keep"`
+	BotID string `json:"botId"`
+	Name  string `json:"name"`
+	Floor int64  `json:"floor"`
 }
 
-// Keeps the newest @keep versions of one skill.
+// Drops the versions of one skill at or below @floor (the caller keeps the newest ones).
 func (q *Queries) TrimBotSkillVersions(ctx context.Context, arg TrimBotSkillVersionsParams) error {
-	_, err := q.db.ExecContext(ctx, trimBotSkillVersions,
-		arg.BotID,
-		arg.Name,
-		arg.MaxVersion,
-		arg.Keep,
-	)
+	_, err := q.db.ExecContext(ctx, trimBotSkillVersions, arg.BotID, arg.Name, arg.Floor)
 	return err
 }
 

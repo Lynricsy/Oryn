@@ -458,6 +458,7 @@ const (
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
 	ActionSetBoxSchedule      AutomationActionAction = "set_box_schedule"
+	ActionSetEffort           AutomationActionAction = "set_effort"
 	ActionSetSchedule         AutomationActionAction = "set_schedule"
 	ActionSetThreadModel      AutomationActionAction = "set_thread_model"
 	ActionSetTrigger          AutomationActionAction = "set_trigger"
@@ -467,12 +468,14 @@ const (
 	ActionStopBox             AutomationActionAction = "stop_box"
 	ActionUnpublishArtifact   AutomationActionAction = "unpublish_artifact"
 	ActionUnsharePortal       AutomationActionAction = "unshare_portal"
+	ActionUpdateProfile       AutomationActionAction = "update_profile"
 	ActionUpdateProject       AutomationActionAction = "update_project"
 	ActionUpdateSpace         AutomationActionAction = "update_space"
 	ActionUpdateThread        AutomationActionAction = "update_thread"
 	ActionWakeOrb             AutomationActionAction = "wake_orb"
 	ActionWakeThread          AutomationActionAction = "wake_thread"
 	ActionWriteProjectConfig  AutomationActionAction = "write_project_config"
+	ActionWriteSkill          AutomationActionAction = "write_skill"
 	ActionWriteThreadFile     AutomationActionAction = "write_thread_file"
 )
 
@@ -529,6 +532,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionSetBoxSchedule:
 		return true
+	case ActionSetEffort:
+		return true
 	case ActionSetSchedule:
 		return true
 	case ActionSetThreadModel:
@@ -547,6 +552,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionUnsharePortal:
 		return true
+	case ActionUpdateProfile:
+		return true
 	case ActionUpdateProject:
 		return true
 	case ActionUpdateSpace:
@@ -558,6 +565,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionWakeThread:
 		return true
 	case ActionWriteProjectConfig:
+		return true
+	case ActionWriteSkill:
 		return true
 	case ActionWriteThreadFile:
 		return true
@@ -599,6 +608,24 @@ func (e AutomationActionOrigin) Valid() bool {
 	case OriginAuto:
 		return true
 	case OriginOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotSkillSummaryCreatedBy.
+const (
+	BotSkillByBot   BotSkillSummaryCreatedBy = "bot"
+	BotSkillByOwner BotSkillSummaryCreatedBy = "owner"
+)
+
+// Valid indicates whether the value is a known member of the BotSkillSummaryCreatedBy enum.
+func (e BotSkillSummaryCreatedBy) Valid() bool {
+	switch e {
+	case BotSkillByBot:
+		return true
+	case BotSkillByOwner:
 		return true
 	default:
 		return false
@@ -6201,7 +6228,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -6233,7 +6260,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.
@@ -6266,6 +6293,41 @@ type BarkChannelConfig struct {
 	// Server 默认 `https://api.day.app`
 	Server *string `json:"server,omitempty"`
 }
+
+// BotSkillDetail defines model for BotSkillDetail.
+type BotSkillDetail struct {
+	// Content Markdown 正文；墓碑版为空
+	Content string `json:"content"`
+
+	// Skill M37：主 Bot 技能的一版（不含正文）
+	Skill BotSkillSummary `json:"skill"`
+
+	// Versions 全部保留的版本，新的在前
+	Versions []BotSkillSummary `json:"versions"`
+}
+
+// BotSkillList defines model for BotSkillList.
+type BotSkillList struct {
+	Skills []BotSkillSummary `json:"skills"`
+}
+
+// BotSkillSummary M37：主 Bot 技能的一版（不含正文）
+type BotSkillSummary struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// CreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+	CreatedBy BotSkillSummaryCreatedBy `json:"createdBy"`
+
+	// Deleted 墓碑版（删除）
+	Deleted     bool   `json:"deleted"`
+	Description string `json:"description"`
+	Name        string `json:"name"`
+	Version     int64  `json:"version"`
+}
+
+// BotSkillSummaryCreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+type BotSkillSummaryCreatedBy string
 
 // Box defines model for Box.
 type Box struct {
@@ -15215,6 +15277,11 @@ type ListResearchTopicsParams struct {
 // ListResearchTopicsParamsState defines parameters for ListResearchTopics.
 type ListResearchTopicsParamsState string
 
+// GetBotSkillParams defines parameters for GetBotSkill.
+type GetBotSkillParams struct {
+	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
+}
+
 // UploadAttachmentParams defines parameters for UploadAttachment.
 type UploadAttachmentParams struct {
 	// Name 原始文件名（服务端净化后 ≤200 字节）
@@ -19285,6 +19352,15 @@ type ServerInterface interface {
 	// RunResearchTopic 立即检查一个活跃话题（M26；非 `active` → 400 `invalid_request`）
 	// (POST /api/v1/assistant/research/topics/{id}/run)
 	RunResearchTopic(w http.ResponseWriter, r *http.Request, id string)
+	// ListBotSkills 主 Bot 自己写的现行技能（M37，按名字；已删除的不列）
+	// (GET /api/v1/assistant/skills)
+	ListBotSkills(w http.ResponseWriter, r *http.Request)
+	// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+	// (DELETE /api/v1/assistant/skills/{name})
+	DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string)
+	// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
+	// (GET /api/v1/assistant/skills/{name})
+	GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams)
 	// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
 	// (POST /api/v1/attachments)
 	UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams)
@@ -20785,6 +20861,24 @@ func (_ Unimplemented) UpdateResearchTopic(w http.ResponseWriter, r *http.Reques
 // RunResearchTopic 立即检查一个活跃话题（M26；非 `active` → 400 `invalid_request`）
 // (POST /api/v1/assistant/research/topics/{id}/run)
 func (_ Unimplemented) RunResearchTopic(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBotSkills 主 Bot 自己写的现行技能（M37，按名字；已删除的不列）
+// (GET /api/v1/assistant/skills)
+func (_ Unimplemented) ListBotSkills(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+// (DELETE /api/v1/assistant/skills/{name})
+func (_ Unimplemented) DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
+// (GET /api/v1/assistant/skills/{name})
+func (_ Unimplemented) GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -25058,6 +25152,88 @@ func (siw *ServerInterfaceWrapper) RunResearchTopic(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RunResearchTopic(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBotSkills operation middleware
+func (siw *ServerInterfaceWrapper) ListBotSkills(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBotSkills(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBotSkill operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBotSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBotSkill(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotSkill operation middleware
+func (siw *ServerInterfaceWrapper) GetBotSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBotSkillParams
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotSkill(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -36360,6 +36536,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/assistant/main/notes", wrapper.PutAssistantNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/skills", wrapper.ListBotSkills)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.DeleteBotSkill)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.GetBotSkill)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

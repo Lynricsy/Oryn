@@ -166,9 +166,12 @@ func TestPlanCoordinator(t *testing.T) {
 	require.NotNil(t, plan.Egress.Web, "没有助手设置时联网缺省开")
 	assert.Empty(t, plan.Egress.MCP, "mcp.json 里没有服务器时不下发 mcp.json、没有 MCP 路由")
 
-	// 内置技能：设了 CoordinatorSkill 时并入 omp-home（主人 omp-home 里的 skills/ 仍不下发）
+	// 内置技能与主 Bot 的技能（M37）：设了 CoordinatorSkill / BotSkills 时并入 omp-home（主人 omp-home 里的 skills/ 仍不下发）
 	d.CoordinatorSkill = func() map[string][]byte {
 		return map[string][]byte{"skills/oryn/SKILL.md": []byte("---\nname: oryn\n---\n"), "skills/oryn/domains/x.md": []byte("x")}
+	}
+	d.BotSkills = func(context.Context) (map[string][]byte, error) {
+		return map[string][]byte{"skills/bot-tone/SKILL.md": []byte("---\nname: \"bot-tone\"\n---\n")}, nil
 	}
 	withSkill, err := d.Plan(ctx, db.Orb{ID: "orb-c", Coordinator: true, ProjectID: &prj})
 	require.NoError(t, err)
@@ -176,11 +179,15 @@ func TestPlanCoordinator(t *testing.T) {
 	for _, f := range withSkill.Params.OmpHome {
 		got[f.Path] = f
 	}
-	assert.Len(t, got, 4)
+	assert.Len(t, got, 5)
 	require.Contains(t, got, "skills/oryn/SKILL.md")
 	assert.Equal(t, 0o644, got["skills/oryn/SKILL.md"].Mode)
+	require.Contains(t, got, "skills/bot-tone/SKILL.md")
 	assert.NotContains(t, got, "skills/a/SKILL.md")
-	d.CoordinatorSkill = nil
+	d.BotSkills = func(context.Context) (map[string][]byte, error) { return nil, errors.New("db down") }
+	_, err = d.Plan(ctx, db.Orb{ID: "orb-c", Coordinator: true, ProjectID: &prj})
+	require.Error(t, err, "读不到 Bot 技能时不带着残缺的技能启动")
+	d.CoordinatorSkill, d.BotSkills = nil, nil
 
 	// 对照：同样的配置给普通 orb 时 7811、git 主机与 env 密钥都在
 	normal, err := d.Plan(ctx, db.Orb{ID: "orb-n", ProjectID: &prj})
