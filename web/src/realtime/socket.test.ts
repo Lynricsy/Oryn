@@ -217,7 +217,7 @@ describe("RealtimeClient", () => {
 		expect(ws.subs().at(-1)).not.toHaveProperty("tail");
 	});
 
-	it("fullReplay 快照先丢弃缓存条目", async () => {
+	it("fullReplay 快照作废缓存条目：补发到达前暂留显示，首批补发到达时换掉", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
 		ws.recv(snapshot({ lastSeq: 3 }));
@@ -229,10 +229,23 @@ describe("RealtimeClient", () => {
 		});
 		ws.recv(snapshot({ lastSeq: 5, transcriptRev: 2, fullReplay: true }));
 		client.flush();
-		const st = getThreadStore(TID).getState();
-		expect(st.entries).toEqual([]);
+		let st = getThreadStore(TID).getState();
+		expect(st.awaitingReplay).toBe(true);
+		expect(st.entries.map((e) => e.seq)).toEqual([1, 2, 3]);
 		expect(st.lastSeq).toBe(0);
 		expect(st.transcriptRev).toBe(2);
+
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(4), entry(5)],
+			lastSeq: 5,
+		});
+		client.flush();
+		st = getThreadStore(TID).getState();
+		expect(st.awaitingReplay).toBe(false);
+		expect(st.entries.map((e) => e.seq)).toEqual([4, 5]);
+		expect(st.lastSeq).toBe(5);
 	});
 
 	it("transcript.reset：清空条目并立即以 afterSeq=0 + 新 rev 重新订阅", async () => {
@@ -665,6 +678,99 @@ describe("RealtimeClient", () => {
 		const key = connectionStore.getState().errors[0]?.key as number;
 		client.dismissError(key);
 		expect(connectionStore.getState().errors).toEqual([]);
+	});
+
+	it("sub_failed：不弹错误，按退避重订阅并以本地游标续传；补发追平后清零，退订后不再重试", async () => {
+		const ws = await connected(client);
+		const off = client.subscribe(TID);
+		ws.recv(snapshot({ lastSeq: 3 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(1)],
+			lastSeq: 1,
+		});
+		client.flush();
+		const fail = () =>
+			ws.recv({
+				type: "error",
+				code: "sub_failed",
+				message: "db",
+				threadId: TID,
+			});
+		fail();
+		expect(connectionStore.getState().errors).toEqual([]);
+		const before = ws.subs().length;
+		await vi.advanceTimersByTimeAsync(499);
+		expect(ws.subs()).toHaveLength(before);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ws.subs()).toHaveLength(before + 1);
+		expect(ws.subs().at(-1)).toMatchObject({ threadId: TID, afterSeq: 1 });
+
+		// 连续失败退避增长
+		fail();
+		await vi.advanceTimersByTimeAsync(999);
+		expect(ws.subs()).toHaveLength(before + 1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ws.subs()).toHaveLength(before + 2);
+
+		// 补发追平快照：计数清零，下次失败又从 500ms 起
+		ws.recv(snapshot({ lastSeq: 3 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(2), entry(3)],
+			lastSeq: 3,
+		});
+		client.flush();
+		fail();
+		await vi.advanceTimersByTimeAsync(500);
+		expect(ws.subs()).toHaveLength(before + 3);
+
+		fail();
+		off();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(ws.subs()).toHaveLength(before + 3);
+	});
+
+	it("sub_failed 后旧订阅的实时 entries（比的是旧快照）不取消重试、不清零退避", async () => {
+		const ws = await connected(client);
+		client.subscribe(TID);
+		ws.recv(snapshot({ lastSeq: 3 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(1), entry(2), entry(3)],
+			lastSeq: 3,
+		});
+		client.flush();
+		const fail = () =>
+			ws.recv({
+				type: "error",
+				code: "sub_failed",
+				message: "db",
+				threadId: TID,
+			});
+		const live = (seq: number) =>
+			ws.recv({
+				type: "entries",
+				threadId: TID,
+				entries: [entry(seq)],
+				lastSeq: seq,
+			});
+		const before = ws.subs().length;
+		fail();
+		live(4);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(ws.subs()).toHaveLength(before + 1);
+
+		// 新 sub 在快照前又失败：期间旧订阅的 entries 不清零，退避照常增长到 1s
+		fail();
+		live(5);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(ws.subs()).toHaveLength(before + 1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ws.subs()).toHaveLength(before + 2);
 	});
 
 	it("终端：四种终端帧交给 terminalHub 不进 reducer；term.watch 未订阅时只记下，重连后在 sub 之后重发", async () => {

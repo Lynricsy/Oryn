@@ -13017,8 +13017,9 @@ export interface components {
              */
             transcriptRev?: number;
             /**
-             * @description 只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-             *     更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+             * @description 只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+             *     更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+             *     并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
              */
             tail?: number;
         };
@@ -13194,7 +13195,8 @@ export interface components {
             leafEntryId?: string;
             /**
              * Format: int64
-             * @description 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+             * @description 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+             *     `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
              */
             lastSeq: number;
         };
@@ -13288,6 +13290,10 @@ export interface components {
              * @enum {string}
              */
             type: "error";
+            /**
+             * @description 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+             *     线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
+             */
             code: string;
             message: string;
             threadId?: components["schemas"]["ThreadId"];
