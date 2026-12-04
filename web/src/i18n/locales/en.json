@@ -3376,6 +3376,7 @@
 			"export_interrupted": "the control plane restarted during the export",
 			"verify_failed": "the restored workspace didn't match the original",
 			"user_activity": "the thread was used while saving, so it was cancelled",
+			"orbd_outdated": "the orb's orbd is too old to save its workspace; it won't be reclaimed until its orbd is updated",
 			"unknown": "unknown reason"
 		}
 	},

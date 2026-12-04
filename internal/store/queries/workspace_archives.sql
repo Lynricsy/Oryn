@@ -68,8 +68,9 @@ ORDER BY expires_at, id;
 
 -- Reclaim candidates: stopped orbs whose last activity (newest message of any of their threads, archived ones included;
 -- the orb's last agent activity; its creation) is at or before @before, oldest first. Excluded: runners, boxes, the
--- assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs that never reached ready, orbs without
--- threads or with a non-work thread, orbs taking part in an unfinished move and orbs with an archive in progress.
+-- assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs whose orbd last said hello without the
+-- workspace-archive feature, orbs that never reached ready, orbs without threads or with a non-work thread, orbs taking
+-- part in an unfinished move and orbs with an archive in progress.
 -- name: ListReclaimCandidates :many
 SELECT id, last_activity FROM (
     SELECT o.id,
@@ -78,7 +79,7 @@ SELECT id, last_activity FROM (
     FROM orbs o
     WHERE o.state = 'stopped' AND o.deleted_at IS NULL
       AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
-      AND o.sandbox_network IS NULL AND o.pool_state IS NULL
+      AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
       AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
       AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
       AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
@@ -95,7 +96,7 @@ SELECT CAST(MAX(COALESCE((SELECT MAX(t.last_message_at) FROM threads t WHERE t.o
 FROM orbs o
 WHERE o.id = @orb_id AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at IS NULL
   AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
-  AND o.sandbox_network IS NULL AND o.pool_state IS NULL
+  AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
   AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
   AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
   AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')

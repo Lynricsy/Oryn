@@ -3376,6 +3376,7 @@
 			"export_interrupted": "导出时控制面重启",
 			"verify_failed": "验收时恢复出的工作区与原来不一致",
 			"user_activity": "保存期间有人使用了线程，已取消",
+			"orbd_outdated": "这台 orb 的 orbd 太旧，不支持保存工作区；在它的 orbd 更新之前不再回收",
 			"unknown": "未知原因"
 		}
 	},

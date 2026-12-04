@@ -78,7 +78,7 @@ func TestM11bRunners(t *testing.T) {
 
 	require.NoError(t, q.UpdateRunnerHello(ctx, db.UpdateRunnerHelloParams{Hostname: "box", Os: "linux", Arch: "amd64",
 		Dirs: `[{"path":"/w","name":"w","git":true}]`, Features: `["fs","git"]`, LastSeenAt: 10, OrbID: "orb-r1"}))
-	require.NoError(t, q.SetOrbVersions(ctx, db.SetOrbVersionsParams{OrbdVersion: new("1.2"), AgentVersion: new("0.9"), ID: "orb-r1"}))
+	require.NoError(t, q.SetOrbHello(ctx, db.SetOrbHelloParams{OrbdVersion: new("1.2"), AgentVersion: new("0.9"), ID: "orb-r1"}))
 	require.NoError(t, q.TouchRunner(ctx, db.TouchRunnerParams{LastSeenAt: 20, OrbID: "orb-r2"}))
 
 	list, err := q.ListRunners(ctx)

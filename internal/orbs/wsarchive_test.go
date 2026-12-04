@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,4 +102,42 @@ func TestWorkspaceArchiveCalls(t *testing.T) {
 	mu.Lock()
 	assert.Len(t, seen, 4)
 	mu.Unlock()
+}
+
+// hello 时落库「orbd 不支持工作区归档」（闲置回收的候选口径据此跳过旧 orb）：每次 hello 按声明重写，orbd 换成新版后的
+// 第一次 hello 即清除；HelloFeatures 区分「没有已 hello 的 link」与「连上了但没声明」。
+func TestHelloRecordsWorkspaceArchive(t *testing.T) {
+	ctx := context.Background()
+	drv := newFakeDriver()
+	drv.features = []string{FeatureFS}
+	h := newHarness(t, drv, nil, nil)
+	orb, _ := h.readyOrb(drv, "")
+	got, err := h.st.Q.GetOrb(ctx, orb.ID)
+	require.NoError(t, err)
+	assert.True(t, got.WorkspaceArchiveUnsupported, "旧 orbd 的 hello")
+	f, ok := h.svc.HelloFeatures(orb.ID)
+	assert.True(t, ok)
+	assert.Equal(t, []string{FeatureFS}, f)
+	_, ok = h.svc.HelloFeatures("orb-missing")
+	assert.False(t, ok, "没有 link")
+
+	require.NoError(t, h.svc.Pause(ctx, orb.ID, PauseStop))
+	h.waitState(orb.ID, StateStopped, 10*time.Second)
+	got, err = h.st.Q.GetOrb(ctx, orb.ID)
+	require.NoError(t, err)
+	assert.True(t, got.WorkspaceArchiveUnsupported, "停机后标记仍在")
+
+	// orbd 换成新版（如 process 驱动换了宿主机上的 orbd）：下次唤醒的 hello 声明了特性 → 标记清除
+	o := drv.orbd(orb.ID)
+	o.mu.Lock()
+	o.features = []string{FeatureFS, FeatureWorkspaceArchive}
+	o.mu.Unlock()
+	require.NoError(t, h.svc.Wake(ctx, orb.ID))
+	h.waitState(orb.ID, StateReady, 10*time.Second)
+	got, err = h.st.Q.GetOrb(ctx, orb.ID)
+	require.NoError(t, err)
+	assert.False(t, got.WorkspaceArchiveUnsupported)
+	f, ok = h.svc.HelloFeatures(orb.ID)
+	assert.True(t, ok)
+	assert.Contains(t, f, FeatureWorkspaceArchive)
 }

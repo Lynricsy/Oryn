@@ -10891,7 +10891,8 @@ type Orb struct {
 
 	// ReclaimAt M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
 	// orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
-	// （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪或正在搬迁时省略
+	// （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪、正在搬迁，
+	// 或最近一次连上时 orbd 不支持工作区归档（旧镜像建的 orb）时省略
 	ReclaimAt *TimestampMs `json:"reclaimAt,omitempty"`
 
 	// ReclaimNoticeAt M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略
@@ -15461,7 +15462,8 @@ type WorkspaceArchiveFailure struct {
 
 	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
 	// `export_failed`、`export_interrupted`（导出时控制面重启）、`verify_failed`（验收沙箱里恢复出的工作区与源端不一致，
-	// `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）；客户端应容忍未知值
+	// `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）、
+	// `orbd_outdated`（维护唤醒后发现这台 orb 的 orbd 太旧、不支持工作区归档；之后不再回收它，直到它的 orbd 换成新版）；客户端应容忍未知值
 	ErrorCode string `json:"errorCode"`
 
 	// OrbID 来源 orb
@@ -15515,7 +15517,7 @@ type WorkspaceArchiveUsage struct {
 	// LimitBytes 总量上限（`workspace.archive_max_total_gb` 换算的字节数）；0 = 不限
 	LimitBytes int64 `json:"limitBytes"`
 
-	// Reclaimable 已到回收时刻、等待回收的 orb 数（已停机且符合回收条件）；`workspace.reclaim_after = 0` 时为 0
+	// Reclaimable 已到回收时刻、等待回收的 orb 数（已停机且符合回收条件，不含 orbd 不支持工作区归档的）；`workspace.reclaim_after = 0` 时为 0
 	Reclaimable int `json:"reclaimable"`
 
 	// TotalBytes 这些归档加密后的字节数之和

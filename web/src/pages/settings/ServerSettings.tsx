@@ -356,6 +356,7 @@ const ARCHIVE_FAIL_CODES = [
 	"export_interrupted",
 	"verify_failed",
 	"user_activity",
+	"orbd_outdated",
 ] as const;
 
 /** 设置页只列最近这么多条失败，其余看服务端日志。 */
