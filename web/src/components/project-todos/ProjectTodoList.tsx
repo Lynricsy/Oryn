@@ -488,7 +488,11 @@ function TodoMeta({
 						data-testid="project-todo-thread"
 						className="flex min-w-0 items-center gap-1 hover:text-fg"
 					>
-						<ThreadStateIcon state={thread.state} size={12} />
+						<ThreadStateIcon
+							state={thread.state}
+							size={12}
+							error={thread.error}
+						/>
 						<span className="min-w-0 truncate hover:underline">
 							{parseTitleCard(thread.title).text || t("thread.untitled")}
 						</span>

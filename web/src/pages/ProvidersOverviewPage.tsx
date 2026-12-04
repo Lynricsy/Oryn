@@ -32,6 +32,7 @@ import {
 	TextInput,
 } from "../components/ui/primitives";
 import {
+	cpuShare,
 	formatBytes,
 	formatCpus,
 	formatMemoryMB,
@@ -445,7 +446,7 @@ export function ProvidersOverviewPage(): ReactNode {
 									label={t("providers.overview.kpi.cpu")}
 									value={
 										summary.live.sampledOrbs > 0
-											? formatPercent(summary.live.cpuPct)
+											? formatPercent(cpuShare(summary.live))
 											: t("panel.cores", {
 													n: formatCpus(summary.allocated.runningCpus),
 												})

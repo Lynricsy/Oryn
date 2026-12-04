@@ -149,13 +149,15 @@ func buildAPIPolicy() map[string]opPolicy {
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos")
 	set("projects", opWrite, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyProjectAgentConfigBatch")
 	set("projects", opWrite, opPolicy{
-		// M38：untrustedCredentials 放宽不可信线程（访问令牌、webhook）的凭据边界，同门禁一样要主人在场
+		// M38：untrustedCredentials 放宽不可信线程（访问令牌、webhook）的凭据边界，同门禁一样要主人在场；
+		// agentAutoResume（issue #9）决定有副作用的工具会不会在崩溃后被自动重来，同全局开关一样要确认
 		ConfirmWhen: func(body map[string]any, _ url.Values) bool {
 			_, gates := body["githubGates"]
 			_, untrusted := body["untrustedCredentials"]
-			return gates || untrusted
+			_, autoResume := body["agentAutoResume"]
+			return gates || untrusted || autoResume
 		},
-		ConfirmNote: "changing githubGates or untrustedCredentials needs confirmation",
+		ConfirmNote: "changing githubGates, untrustedCredentials or agentAutoResume needs confirmation",
 	}, "updateProject")
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
@@ -342,7 +344,7 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// settings
 	set("settings", opRead, none, "getGitIdentity", "getAgentIdentity", "listRoleIdentities", "listAgentAvatars", "getComposerPrefs",
-		"getLanguageSettings", "getGenerativeUISettings", "getSelectionActions", "getModelCatalog", "getUserIdentity", "listAgentConfigFiles", "getAgentConfigApplyStatus", "listSecrets", "listDevices",
+		"getLanguageSettings", "getGenerativeUISettings", "getAgentAutoResumeSettings", "getSelectionActions", "getModelCatalog", "getUserIdentity", "listAgentConfigFiles", "getAgentConfigApplyStatus", "listSecrets", "listDevices",
 		"getOpsSettings", "getAiDataConsent")
 	set("settings", opRead, opPolicy{Check: func(path map[string]string) error {
 		// 与 Home.Get 同一套规范化（agentcfg.CleanPath）：./mcp.json、x/../mcp.json 之类的等价路径同样拒绝。
@@ -354,9 +356,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	}}, "getAgentConfigFile")
 	set("settings", opWrite, none, "putGitIdentity", "deleteGitIdentity", "putAgentIdentity", "putRoleIdentity", "putAgentAvatar",
 		"putComposerPrefs", "putLanguageSettings", "putSelectionActions", "putUserIdentity")
-	// 生成式 UI 开关改变助手自己的工具表与指引（关掉的视图不能由助手自己打开），同其它约束助手的设置一样要确认
+	// 生成式 UI 开关改变助手自己的工具表与指引（关掉的视图不能由助手自己打开），同其它约束助手的设置一样要确认；
+	// 崩溃后自动续跑（issue #9）决定有副作用的工具会不会被自动重来，主人关掉的不能由助手自己打开
 	set("settings", opConfirm, none, "putAgentConfigFile", "deleteAgentConfigFile", "restartAgentConfigSessions", "putSecret", "deleteSecret", "revokeDevice",
-		"putGenerativeUISettings")
+		"putGenerativeUISettings", "putAgentAutoResumeSettings")
 	set("settings", opConfirm, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyAgentConfigBatch")
 	set("settings", opDeny, deny(denyBinary("write a whole entry with applyAgentConfigBatch")), "importAgentConfig")
 	set("settings", opDeny, deny(denyClient), "getMe")

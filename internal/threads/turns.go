@@ -175,6 +175,7 @@ func (s *Service) trackLostLocked(t *thread) {
 // endAllTurnsLocked 以同一终态结束全部仍在跟踪的带标签投递并清空登记（agent 退出、重新同步、线程删除）。
 // 调用方持有 t.mu。
 func (s *Service) endAllTurnsLocked(t *thread, status, errMsg string) {
+	s.dropCrashResumeLocked(t) // 排定的续跑带着被打断回合的标签：线程删除等场合一并结算
 	for _, ref := range t.turns {
 		if ref.tag != "" {
 			s.endTurn(t.id, TurnEvent{Tag: ref.tag, Status: status, Error: errMsg})

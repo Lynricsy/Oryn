@@ -669,7 +669,11 @@ function InboxRow({
 					className={`flex items-start gap-3 transition-colors duration-150 ${card ? "rounded-lg px-3.5 py-3" : reply ? "bg-accent-soft/45 px-3.5 py-2.5 hover:bg-accent-soft/75" : "px-3.5 py-2.5 hover:bg-hover"}`}
 				>
 					<span className="mt-[3px] inline-flex">
-						<ThreadStateIcon state={thread.state} size={14} />
+						<ThreadStateIcon
+							state={thread.state}
+							size={14}
+							error={thread.error}
+						/>
 					</span>
 					<span className="flex min-w-0 flex-1 flex-col gap-1">
 						<span className="flex min-w-0 items-center gap-2">
@@ -735,9 +739,17 @@ function InboxRow({
 								</span>
 							)}
 						</span>
-						{preview && !ask && (
-							<Preview state={state} text={preview} failure={thread.error} />
-						)}
+						{/* 回合被 agent 崩溃打断：stderr 尾可能为空，也要标出「上一轮异常结束」 */}
+						{(preview ||
+							(state === "stopped" &&
+								thread.error?.kind === "agent_crashed")) &&
+							!ask && (
+								<Preview
+									state={state}
+									text={preview ?? ""}
+									failure={thread.error}
+								/>
+							)}
 					</span>
 				</Link>
 				{ask?.quickAnswer && (
@@ -889,6 +901,36 @@ function Preview({
 				</span>
 			</span>
 		);
+	if (state === "stopped" && failure?.kind === "agent_crashed") {
+		// detail 是退出码字符串（-1 = 未知）；text 是 stderr 尾或最近的出错通知
+		const code =
+			failure.detail && failure.detail !== "-1" ? failure.detail : "";
+		return (
+			<span
+				data-inbox-preview=""
+				data-inbox-crash=""
+				className="mt-1 flex min-w-0 flex-col gap-1 rounded-md bg-err/8 px-2.5 py-1.5"
+			>
+				<span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-err text-sm">
+					<Icon name="alert" size={13} aria-hidden className="shrink-0" />
+					<span className="font-medium">{t("threadState.agentCrashed")}</span>
+					{code && (
+						<code className="min-w-0 truncate rounded-xs bg-err/10 px-1.5 font-mono text-xs">
+							{t("inbox.exitCode", { code })}
+						</code>
+					)}
+				</span>
+				{text && (
+					<span
+						title={text}
+						className="min-w-0 truncate font-mono text-[11px] text-err/70 leading-4"
+					>
+						{text}
+					</span>
+				)}
+			</span>
+		);
+	}
 	if (state === "stopped" && failure?.cause && failure.cause !== "unknown")
 		return (
 			<span

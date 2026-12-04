@@ -116,12 +116,14 @@ func TestProvidersOverviewAPI(t *testing.T) {
 	}))
 	require.NoError(t, e.st.Q.InsertOrbSample(ctx, db.InsertOrbSampleParams{
 		OrbID: "orb-run1", Ts: now - 5_000, CpuPct: 85.5, MemUsedMb: 6144, MemLimitMb: 16384, DiskUsedMb: sharedDiskMB, NetRxBytes: 5000, NetTxBytes: 2500,
+		CpuLimitCores: 8, MemCacheMb: 512.5, // orb-run2 模拟旧 orbd：不报核数与缓存（列为 0）
 	}))
 	require.NoError(t, e.st.Q.InsertOrbSample(ctx, db.InsertOrbSampleParams{
 		OrbID: "orb-run2", Ts: now - 5_000, CpuPct: 14.5, MemUsedMb: 2048, MemLimitMb: 4096, DiskUsedMb: sharedDiskMB, NetRxBytes: 2000, NetTxBytes: 1000,
 	}))
 	require.NoError(t, e.st.Q.InsertOrbSample(ctx, db.InsertOrbSampleParams{
 		OrbID: "orb-frz1", Ts: now - 60_000, CpuPct: 50, MemUsedMb: 2048, MemLimitMb: 4096, DiskUsedMb: sharedDiskMB, NetRxBytes: 1000, NetTxBytes: 500,
+		CpuLimitCores: 4, // 冻结 orb 的核数不进实时汇总
 	}))
 	// 项目快照：1 ready（2GiB）+ 1 building
 	_, err = e.st.Q.InsertBuildingProjectSnapshot(ctx, db.InsertBuildingProjectSnapshotParams{
@@ -174,6 +176,8 @@ func TestProvidersOverviewAPI(t *testing.T) {
 	// 两个运行中 orb 的 CPU/内存正常汇总，但共享底盘 statfs 不做跨 orb 累加（宿主机磁盘只记一次 180 GiB，orb 独占盘精确计 3.5 GiB）
 	assert.Equal(t, 2, ov.Summary.Live.SampledOrbs)
 	assert.InDelta(t, 100.0, float64(ov.Summary.Live.CPUPct), 0.01)
+	require.NotNil(t, ov.Summary.Live.CPULimitCores, "只汇总运行中且报了核数的 orb")
+	assert.InDelta(t, 8.0, float64(*ov.Summary.Live.CPULimitCores), 0.01)
 	assert.InDelta(t, 8192.0, float64(ov.Summary.Live.MemUsedMB), 0.01)
 	assert.Equal(t, int64(8000), ov.Summary.Live.NetRxBytes)
 	assert.Equal(t, int64(4000), ov.Summary.Live.NetTxBytes)
@@ -198,6 +202,9 @@ func TestProvidersOverviewAPI(t *testing.T) {
 	require.NotNil(t, p0.HostMetrics)
 	assert.Equal(t, "gpu-node-01", *p0.HostMetrics.Hostname)
 	require.Len(t, p0.OrbItems, 4)
+	require.NotNil(t, p0.Live.CPULimitCores)
+	assert.InDelta(t, 8.0, float64(*p0.Live.CPULimitCores), 0.01)
+	assert.Nil(t, ov.Providers[1].Live.CPULimitCores, "没有运行中 orb 报核数时不输出")
 
 	// 逐台 orb 明细仍保留各自的 statfs 文件系统样本（与同底盘一致，不会被汇总成 3x）
 	var run1, run2, failedOrb *apigen.ProviderOrbSummary
@@ -221,12 +228,18 @@ func TestProvidersOverviewAPI(t *testing.T) {
 	require.NotNil(t, run1.LatestSample)
 	assert.InDelta(t, 85.5, float64(run1.LatestSample.CPUPct), 0.01)
 	assert.InDelta(t, float64(sharedDiskMB), float64(run1.LatestSample.DiskUsedMB), 0.1)
+	require.NotNil(t, run1.LatestSample.CPULimitCores)
+	assert.InDelta(t, 8.0, float64(*run1.LatestSample.CPULimitCores), 0.01)
+	require.NotNil(t, run1.LatestSample.MemCacheMB)
+	assert.InDelta(t, 512.5, float64(*run1.LatestSample.MemCacheMB), 0.01)
 	require.NotNil(t, run1.DiskBytes)
 	assert.Equal(t, int64(2048<<20), *run1.DiskBytes)
 
 	require.NotNil(t, run2)
 	require.NotNil(t, run2.LatestSample)
 	assert.InDelta(t, float64(sharedDiskMB), float64(run2.LatestSample.DiskUsedMB), 0.1)
+	assert.Nil(t, run2.LatestSample.CPULimitCores, "0 = 未知，不输出")
+	assert.Nil(t, run2.LatestSample.MemCacheMB)
 	require.NotNil(t, run2.DiskBytes)
 	assert.Equal(t, int64(1024<<20), *run2.DiskBytes)
 

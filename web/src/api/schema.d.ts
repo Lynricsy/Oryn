@@ -3162,6 +3162,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/agent-auto-resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** agent 崩溃后自动续跑（全局） */
+        get: operations["getAgentAutoResumeSettings"];
+        /**
+         * 设置 agent 崩溃后自动续跑的全局开关（整体替换）
+         * @description 尚未初始化所有者 → 409。项目可用 `Project.agentAutoResume` 覆盖；下一次崩溃时生效。
+         */
+        put: operations["putAgentAutoResumeSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/server/ops-settings": {
         parameters: {
             query?: never;
@@ -8188,6 +8209,11 @@ export interface components {
              *     只列名字，从不含值
              */
             untrustedCredentials: components["schemas"]["UntrustedCredential"][];
+            /**
+             * @description agent 崩溃后自动续跑的项目覆盖（issue #9）：回合中途 agent 进程崩溃、重启后自动把被打断的一轮跑完（每轮至多一次）。
+             *     省略 = 继承全局设置（`/api/v1/settings/agent-auto-resume`）
+             */
+            agentAutoResume?: boolean;
         };
         /**
          * @description `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
@@ -8251,6 +8277,8 @@ export interface components {
             hosted?: boolean;
             /** @description 只与 hosted 同用：不建初始提交（oryn project create --push 用，本机已有的历史才能推上来）；缺省 false */
             emptyRepo?: boolean;
+            /** @description agent 崩溃后自动续跑的项目覆盖（issue */
+            agentAutoResume?: boolean | null;
         };
         /** @description 只修改出现的字段；可选字符串字段传空串表示清除 */
         ProjectPatch: {
@@ -8287,6 +8315,8 @@ export interface components {
              *     不可信 orb 的出站代理立即生效；setup 下发的环境变量与 git 主机在下一次 setup / resume 时生效
              */
             untrustedCredentials?: components["schemas"]["UntrustedCredential"][];
+            /** @description agent 崩溃后自动续跑的项目覆盖（issue */
+            agentAutoResume?: boolean | null;
         };
         /**
          * @description `building` 正在提交镜像；`ready` 可被新 orb 使用（同键至多一个）；`retired` 已退役、等待回收器删除镜像
@@ -9687,6 +9717,13 @@ export interface components {
         };
         AiDataConsentUpdate: {
             recipientIds: string[];
+        };
+        AgentAutoResumeSettings: {
+            /**
+             * @description issue #9：回合中途 agent 进程崩溃、orbd 自动重启后，是否接着把被打断的一轮跑完（每轮至多一次；缺省开启）。
+             *     关闭时线程停在错误状态（`agent_crashed`），等主人决定
+             */
+            enabled: boolean;
         };
         GenerativeUISettings: {
             /** @description M33：agent 是否可以用 render_ui / render_html 在对话里给出视图（关闭后不注册工具、不注入指引） */
@@ -11253,7 +11290,10 @@ export interface components {
         /** @description orb 最新采样汇总（CPU / 内存仅汇总运行中 orb，网络收发汇总未删除 orb；不累加 orb 级 statfs 磁盘以免共享底盘重复计数） */
         ProviderLiveMetrics: {
             sampledOrbs: number;
+            /** @description 运行中 orb 的 cpuPct 之和（单核 = 100，见 OrbMetricSample.cpuPct；cpuPct / 100 即占用核数） */
             cpuPct: number;
+            /** @description 运行中且样本带 cpuLimitCores 的 orb 的可用核数之和；没有任何 orb 上报时不输出。cpuPct / cpuLimitCores 即占可用 CPU 的比例（0–100） */
+            cpuLimitCores?: number;
             memUsedMB: number;
             memLimitMB: number;
             /** Format: int64 */
@@ -11664,10 +11704,13 @@ export interface components {
          *     - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
          *       （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
          *       工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
+         *     - `agent_crashed`：agent 进程在回合中途意外退出，这一轮被中断且没有自动续跑（续跑已关、续跑后又崩溃或重启次数用完）；
+         *       reason 为 agent 的 stderr 尾部（可能为空串），detail 为退出码，没有 cause。主人发下一条消息开始新回合时清除；
+         *       只在控制面内存中维护。转录里另有 orbd 写入的 `oryn-agent-crash` 提示。
          */
         ThreadError: {
             /** @enum {string} */
-            kind: "orb_failed" | "agent_failed";
+            kind: "orb_failed" | "agent_failed" | "agent_crashed";
             reason: string;
             /**
              * @description 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
@@ -12441,10 +12484,16 @@ export interface components {
         };
         OrbMetricSample: {
             ts: components["schemas"]["TimestampMs"];
+            /** @description CPU 占用，单核 = 100（与 docker stats 一致，多核可超过 100；cpuPct / 100 即占用核数）。占可用 CPU 的比例为 cpuPct / cpuLimitCores */
             cpuPct: number;
+            /** @description orb 可用的 CPU 核数（cgroup cpu.max 的 quota/period，不限时取 cpuset 核数；Firecracker guest 为在线 vCPU 数）。旧 orbd 不上报 */
+            cpuLimitCores?: number;
+            /** @description 已用内存（working set，不含可回收的文件页缓存：cgroup 为 memory.current − inactive_file，/proc 为 MemTotal − MemAvailable） */
             memUsedMB: number;
             memLimitMB: number;
             diskUsedMB: number;
+            /** @description 未计入 memUsedMB 的可回收页缓存（cgroup 为 memory.stat 的 inactive_file，/proc 为 MemAvailable − MemFree）。旧 orbd 不上报 */
+            memCacheMB?: number;
             /** Format: int64 */
             netRxBytes: number;
             /** Format: int64 */
@@ -12699,7 +12748,7 @@ export interface components {
             deliveredAt?: components["schemas"]["TimestampMs"];
             finishedAt?: components["schemas"]["TimestampMs"];
             status: components["schemas"]["ScheduleRunStatus"];
-            /** @description 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因 */
+            /** @description 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因 */
             error?: string;
             /** @description 仅 `trigger = webhook`：收到的请求（不可信的外部内容） */
             payload?: components["schemas"]["ScheduleWebhookPayload"];
@@ -15139,6 +15188,12 @@ export interface components {
             stderrTail?: string;
             /** @description `exited` 时剩余自动重启次数；0 表示不再重启 */
             restartsLeft?: number;
+            /**
+             * @description `exited` 且是崩溃（带 restartsLeft）时：进程退出时正处在回合中（收到过 agent_start、还没有终结的 agent_end）。
+             *     orbd 已在会话文件末尾为悬挂的工具调用补了出错的 toolResult（details.orynInterrupted = true），并追加一条
+             *     `customType: oryn-agent-crash` 的 custom_message（details: exitCode、stderrTail、interruptedTools）。
+             */
+            interrupted?: boolean;
         };
         /** @description 断连期间帧缓冲溢出，实时状态不连续 */
         LinkCtlAgentGapParams: {
@@ -20890,6 +20945,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GenerativeUISettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAgentAutoResumeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前设置（尚未初始化所有者时为缺省值：开启） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAutoResumeSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putAgentAutoResumeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAutoResumeSettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAutoResumeSettings"];
                 };
             };
             default: components["responses"]["Error"];

@@ -23,6 +23,7 @@ import {
 } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import {
+	cpuShare,
 	formatBytes,
 	formatDateTime,
 	formatOrbCpus,
@@ -747,7 +748,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 					<OrbEmblem
 						state={orb.state}
 						active={working}
-						cpu={samples.map((s) => s.cpuPct)}
+						cpu={samples.map(cpuShare)}
 						fault={faults > 0}
 						label={faultLabel ? `${stateLabel} · ${faultLabel}` : stateLabel}
 						className="-my-0.5 -ml-0.5"

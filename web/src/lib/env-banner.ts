@@ -96,6 +96,8 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 		return [
 			{ kind: "agent_failed", key: "agent_failed", reason: error.reason },
 		];
+	// `agent_crashed`（回合被 agent 崩溃打断，issue #9）不是环境问题：agent 已重启或下一条消息会拉起它，提示与「继续」
+	// 在转录里的崩溃提示上，这里不弹「重试 / 唤醒」的失败条，照常给出环境提示
 	if (!orb || orb.state === "deleted" || orb.state === "deleting") return [];
 	const now = input.now ?? Date.now();
 	const out: EnvBanner[] = [];

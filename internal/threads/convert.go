@@ -154,7 +154,7 @@ func (s *Service) threadError(ctx context.Context, t db.Thread, reasons map[stri
 	if reason, ok := s.agentFailReason(t.ID); ok {
 		return newThreadError(apigen.AgentFailed, reason)
 	}
-	return nil
+	return s.agentCrashError(t.ID)
 }
 
 // orbError 返回 orb 为 failed 时的 {orb_failed, reason}，否则 nil；结果按 orb id 缓存在 reasons 里。

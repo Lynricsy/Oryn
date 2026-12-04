@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
 	ADVISOR_MESSAGE_TYPE,
+	AGENT_CRASH_MESSAGE_TYPE,
 	BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE,
 	firstCustomMessagePreview,
 	HANDOFF_MESSAGE_TYPE,
 	isSilentAbortMessage,
 	LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE,
 	parseAdvisorMessage,
+	parseAgentCrash,
 	parseHandoffMessage,
 	parseIrcCustomMessage,
 	parseLateDiagnostics,
@@ -251,6 +253,54 @@ describe("parseIrcCustomMessage & parseTanDispatch", () => {
 				details: { jobId: "tan_1", work: "Check CI logs" },
 			}),
 		).toMatchObject({ jobId: "tan_1", work: "Check CI logs" });
+	});
+});
+
+describe("parseAgentCrash", () => {
+	it("解析 orbd 的崩溃提示：退出码、stderr 尾（去掉首尾空行）、被中断的工具", () => {
+		expect(
+			parseAgentCrash({
+				customType: AGENT_CRASH_MESSAGE_TYPE,
+				content: "The agent process exited unexpectedly (exit code 134)…",
+				display: true,
+				details: {
+					exitCode: 134,
+					stderrTail: "\n  panic: thread spawn failed\nAborted\n\n",
+					interruptedTools: [
+						{ toolCallId: "call_1", toolName: "wait" },
+						{ toolCallId: "call_2" },
+						{ toolName: "bash" },
+						"call_3",
+					],
+				},
+			}),
+		).toEqual({
+			exitCode: 134,
+			stderrTail: "  panic: thread spawn failed\nAborted",
+			interruptedTools: [
+				{ toolCallId: "call_1", toolName: "wait" },
+				{ toolCallId: "call_2", toolName: "" },
+			],
+		});
+	});
+
+	it("退出码未知（-1 / 缺失）时省略；details 残缺照样认出", () => {
+		expect(
+			parseAgentCrash({
+				customType: AGENT_CRASH_MESSAGE_TYPE,
+				details: { exitCode: -1, stderrTail: "" },
+			}),
+		).toEqual({ stderrTail: "", interruptedTools: [] });
+		expect(parseAgentCrash({ customType: AGENT_CRASH_MESSAGE_TYPE })).toEqual({
+			stderrTail: "",
+			interruptedTools: [],
+		});
+	});
+
+	it("其它 customType 不认", () => {
+		expect(
+			parseAgentCrash({ customType: "handoff", details: { exitCode: 1 } }),
+		).toBeNull();
 	});
 });
 

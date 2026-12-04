@@ -244,7 +244,7 @@ export function CommandPalette(): ReactNode {
 						row: (ranges) => ({
 							kind: "item",
 							key: `thread:${th.id}`,
-							leading: <ThreadStateIcon state={th.state} />,
+							leading: <ThreadStateIcon state={th.state} error={th.error} />,
 							label: title,
 							labelRanges: ranges[0],
 							detail: detail || undefined,

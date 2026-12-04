@@ -398,19 +398,21 @@ func (q *Queries) InsertOrbEventSeq(ctx context.Context, arg InsertOrbEventSeqPa
 }
 
 const insertOrbSample = `-- name: InsertOrbSample :exec
-INSERT OR IGNORE INTO orb_samples (orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+INSERT OR IGNORE INTO orb_samples (orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes, cpu_limit_cores, mem_cache_mb)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 `
 
 type InsertOrbSampleParams struct {
-	OrbID      string  `json:"orbId"`
-	Ts         int64   `json:"ts"`
-	CpuPct     float64 `json:"cpuPct"`
-	MemUsedMb  int64   `json:"memUsedMb"`
-	MemLimitMb int64   `json:"memLimitMb"`
-	DiskUsedMb int64   `json:"diskUsedMb"`
-	NetRxBytes int64   `json:"netRxBytes"`
-	NetTxBytes int64   `json:"netTxBytes"`
+	OrbID         string  `json:"orbId"`
+	Ts            int64   `json:"ts"`
+	CpuPct        float64 `json:"cpuPct"`
+	MemUsedMb     int64   `json:"memUsedMb"`
+	MemLimitMb    int64   `json:"memLimitMb"`
+	DiskUsedMb    int64   `json:"diskUsedMb"`
+	NetRxBytes    int64   `json:"netRxBytes"`
+	NetTxBytes    int64   `json:"netTxBytes"`
+	CpuLimitCores float64 `json:"cpuLimitCores"`
+	MemCacheMb    float64 `json:"memCacheMb"`
 }
 
 func (q *Queries) InsertOrbSample(ctx context.Context, arg InsertOrbSampleParams) error {
@@ -423,6 +425,8 @@ func (q *Queries) InsertOrbSample(ctx context.Context, arg InsertOrbSampleParams
 		arg.DiskUsedMb,
 		arg.NetRxBytes,
 		arg.NetTxBytes,
+		arg.CpuLimitCores,
+		arg.MemCacheMb,
 	)
 	return err
 }
@@ -540,7 +544,7 @@ func (q *Queries) ListOrbEventsSince(ctx context.Context, arg ListOrbEventsSince
 }
 
 const listOrbSamples = `-- name: ListOrbSamples :many
-SELECT orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes FROM orb_samples WHERE orb_id = ?1 AND ts >= ?2 AND ts < ?3 ORDER BY ts
+SELECT orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes, cpu_limit_cores, mem_cache_mb FROM orb_samples WHERE orb_id = ?1 AND ts >= ?2 AND ts < ?3 ORDER BY ts
 `
 
 type ListOrbSamplesParams struct {
@@ -567,6 +571,8 @@ func (q *Queries) ListOrbSamples(ctx context.Context, arg ListOrbSamplesParams) 
 			&i.DiskUsedMb,
 			&i.NetRxBytes,
 			&i.NetTxBytes,
+			&i.CpuLimitCores,
+			&i.MemCacheMb,
 		); err != nil {
 			return nil, err
 		}

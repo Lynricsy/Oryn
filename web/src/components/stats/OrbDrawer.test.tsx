@@ -13,7 +13,7 @@ const DAY0 = Date.UTC(2026, 10, 15);
 const ORB = "orb-aaa";
 
 let urls: URL[];
-let samples: { ts: number; cpuPct: number }[];
+let samples: { ts: number; cpuPct: number; cpuLimitCores?: number }[];
 let events: { ts: number; state: string }[];
 
 beforeEach(() => {
@@ -140,5 +140,31 @@ describe("OrbDrawer 轮询窗口", () => {
 		const ends = [...requested("timeline"), ...requested("metrics")];
 		expect(ends.length).toBeGreaterThanOrEqual(4);
 		for (const end of ends) expect(end).toBe(to);
+	});
+});
+
+/** CPU 图纵轴刻度文字（自下而上）。 */
+function cpuTicks(): string[] {
+	const chart = within(screen.getByTestId("orb-drawer")).getAllByTestId(
+		"line-chart",
+	)[0];
+	return [...(chart?.querySelectorAll("text[text-anchor=end]") ?? [])].map(
+		(el) => el.textContent ?? "",
+	);
+}
+
+describe("OrbDrawer CPU 口径", () => {
+	it("样本带可用核数：按占可用 CPU 的比例画，16 核里用 4 核是 25%，纵轴顶格 100%", async () => {
+		samples = [{ ts: NOW - 30_000, cpuPct: 400, cpuLimitCores: 16 }];
+		mount(DAY0, DAY0 + DAY);
+		await tick(0);
+		expect(cpuTicks()).toEqual(["0%", "25%", "50%", "75%", "100%"]);
+	});
+
+	it("旧 orbd 不报核数：保持原读数（单核 = 100），纵轴按数据取到 400%", async () => {
+		samples = [{ ts: NOW - 30_000, cpuPct: 400 }];
+		mount(DAY0, DAY0 + DAY);
+		await tick(0);
+		expect(cpuTicks().at(-1)).toBe("400%");
 	});
 });

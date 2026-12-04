@@ -429,9 +429,16 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 			slog.Warn("metrics.sample 参数无效", "orb", l.orbID, "err", err)
 			return
 		}
+		f64 := func(p *float32) float64 { // 旧 orbd 不报：记 0（未知）
+			if p == nil {
+				return 0
+			}
+			return float64(*p)
+		}
 		if err := s.st.Q.InsertOrbSample(ctx, db.InsertOrbSampleParams{
 			OrbID: l.orbID, Ts: m.TS, CpuPct: float64(m.CPUPct), MemUsedMb: int64(m.MemUsedMB), MemLimitMb: int64(m.MemLimitMB),
 			DiskUsedMb: int64(m.DiskUsedMB), NetRxBytes: m.NetRxBytes, NetTxBytes: m.NetTxBytes,
+			CpuLimitCores: f64(m.CPULimitCores), MemCacheMb: f64(m.MemCacheMB),
 		}); err != nil {
 			slog.Warn("写入 orb 采样失败", "orb", l.orbID, "err", err)
 		}

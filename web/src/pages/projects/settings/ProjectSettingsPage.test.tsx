@@ -535,6 +535,33 @@ describe("项目设置：Agent", () => {
 			await screen.findByText(i18n.t("projectSettings.memory.archived")),
 		).toBeInTheDocument();
 	});
+
+	it("崩溃后自动续跑：缺省继承全局（显示全局值）；选「关」发 false，改回继承发 null", async () => {
+		mount(`/projects/${ORYN.id}/settings/agent`);
+		const select = await screen.findByRole("combobox", {
+			name: new RegExp(`^${i18n.t("projectSettings.autoResume.title")}`),
+		});
+		await waitFor(() => expect(select).toHaveTextContent("继承全局（开）"));
+		fireEvent.click(select);
+		fireEvent.click(await screen.findByRole("option", { name: "关" }));
+		await waitFor(() =>
+			expect(writesOnly()).toEqual([
+				["PATCH", `/api/v1/projects/${ORYN.id}`, { agentAutoResume: false }],
+			]),
+		);
+		await waitFor(() => expect(select).toHaveTextContent("关"));
+		fireEvent.click(select);
+		fireEvent.click(
+			await screen.findByRole("option", { name: "继承全局（开）" }),
+		);
+		await waitFor(() =>
+			expect(writesOnly()).toEqual([
+				["PATCH", `/api/v1/projects/${ORYN.id}`, { agentAutoResume: false }],
+				["PATCH", `/api/v1/projects/${ORYN.id}`, { agentAutoResume: null }],
+			]),
+		);
+		await waitFor(() => expect(select).toHaveTextContent("继承全局（开）"));
+	});
 });
 
 describe("项目设置：GitHub 与定时任务", () => {

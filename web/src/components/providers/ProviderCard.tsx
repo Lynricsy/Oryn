@@ -11,6 +11,7 @@ import { api, type Schemas, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import {
+	cpuShare,
 	formatBytes,
 	formatCpus,
 	formatMemoryMB,
@@ -454,7 +455,7 @@ function OrbRow({
 							title={t("providers.overview.node.cpu")}
 						>
 							<Icon name="cpu" size={12} className="text-faint" />
-							{orb.state === "ready" ? formatPercent(sample.cpuPct) : "—"}
+							{orb.state === "ready" ? formatPercent(cpuShare(sample)) : "—"}
 						</span>
 						<span
 							className="inline-flex items-center gap-1"
@@ -618,7 +619,7 @@ export function ProviderCard({
 			: undefined;
 	const cpuPrimary =
 		live.sampledOrbs > 0
-			? `${formatPercent(live.cpuPct)} · ${t("panel.cores", { n: formatCpus(orbCpuCores) })}`
+			? `${formatPercent(cpuShare(live))} · ${t("panel.cores", { n: formatCpus(orbCpuCores) })}`
 			: t("panel.cores", { n: formatCpus(allocated.runningCpus) });
 	const cpuBar: StackedResourceBarProps | undefined =
 		orbCpuHostPct !== undefined

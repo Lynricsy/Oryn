@@ -9,6 +9,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -77,6 +78,9 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 			DiskUsedMB: float32(sr.DiskUsedMb),
 			NetRxBytes: sr.NetRxBytes,
 			NetTxBytes: sr.NetTxBytes,
+			// 0 = 旧 orbd 没报（或迁移前的样本），按缺失不输出。
+			CPULimitCores: stats.PositiveF32(sr.CpuLimitCores),
+			MemCacheMB:    stats.PositiveF32(sr.MemCacheMb),
 		}
 	}
 	deletedByProv := make(map[string]int, len(deletedRows))
@@ -140,6 +144,8 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 运行中且样本带核数的 orb 的可用核数之和（全局）；0 时 Summary.Live.CPULimitCores 不输出。
+	var summaryCores float64
 	for _, p := range provRows {
 		if p.Driver == orbs.HostDriver {
 			// 内置的 @host（协调宿主）不是用户的算力 provider
@@ -175,6 +181,7 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 		}
 
 		item.Orbs.Deleted = deletedByProv[p.ID]
+		var liveCores float64 // 本 provider 运行中且样本带核数的 orb 的可用核数之和
 		for _, o := range orbsByProv[p.ID] {
 			item.Orbs.Total++
 			item.Allocated.TotalCpus += float32(o.Cpus)
@@ -296,11 +303,16 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 					item.Live.CPUPct += smp.CPUPct
 					item.Live.MemUsedMB += smp.MemUsedMB
 					item.Live.MemLimitMB += smp.MemLimitMB
+					if smp.CPULimitCores != nil {
+						liveCores += float64(*smp.CPULimitCores)
+					}
 				}
 			}
 
 			item.OrbItems = append(item.OrbItems, summary)
 		}
+		item.Live.CPULimitCores = stats.PositiveF32(liveCores)
+		summaryCores += liveCores
 
 		// orb 明细按运行优先级排序，同组按最近状态变更倒序。
 		slices.SortFunc(item.OrbItems, func(a, b apigen.ProviderOrbSummary) int {
@@ -362,6 +374,7 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 
 		out.Providers = append(out.Providers, item)
 	}
+	out.Summary.Live.CPULimitCores = stats.PositiveF32(summaryCores)
 
 	// provider 排序：在线 > 离线 > 已停用，同组按名称排序。
 	slices.SortFunc(out.Providers, func(a, b apigen.ProviderOverviewItem) int {

@@ -137,7 +137,8 @@ func (o *fakeOrbd) connect() error {
 	if err := ctl.Notify("hello", apigen.LinkCtlHelloParams{OrbdVersion: "fake-1", AgentVersion: "omp/test", Os: "linux", Arch: "amd64", Threads: []apigen.LinkCtlHelloThread{}, Features: o.features}); err != nil {
 		return err
 	}
-	return ctl.Notify("metrics.sample", apigen.OrbMetricSample{TS: time.Now().UnixMilli(), CPUPct: 12.5, MemUsedMB: 100, MemLimitMB: 4096, DiskUsedMB: 10, NetRxBytes: 1, NetTxBytes: 2})
+	return ctl.Notify("metrics.sample", apigen.OrbMetricSample{TS: time.Now().UnixMilli(), CPUPct: 12.5, MemUsedMB: 100, MemLimitMB: 4096, DiskUsedMB: 10, NetRxBytes: 1, NetTxBytes: 2,
+		CPULimitCores: new(float32(4)), MemCacheMB: new(float32(256.5))})
 }
 
 func (o *fakeOrbd) disconnect() {
@@ -504,6 +505,8 @@ func TestLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, samples, 1)
 	assert.InDelta(t, 12.5, samples[0].CpuPct, 0.001)
+	assert.InDelta(t, 4, samples[0].CpuLimitCores, 0.001)
+	assert.InDelta(t, 256.5, samples[0].MemCacheMb, 0.001)
 
 	// egress：占位符在控制面被替换成真实密钥。
 	o.mu.Lock()

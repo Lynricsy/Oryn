@@ -29,7 +29,7 @@
 | 模型与角色 | `/settings/agent-models` | 角色（role）与轮换顺序、头像、标签、默认身份、思考档位 | [模型角色与思考档位](skill://oryn-docs/guide/agent/roles.md) |
 | 子 agent | `/settings/agent-subagents` | 子 Agent 的启停与模型覆盖 | [子 Agent](skill://oryn-docs/guide/agent/subagents.md) |
 | 技能与指令 | `/settings/agent-instructions` | 技能、提示词与上下文文件（`AGENTS.md`、`RULES.md`、`SYSTEM.md`）、命令、规则 | [技能、规则与指令](skill://oryn-docs/guide/agent/instructions.md) |
-| 扩展与工具 | `/settings/agent-extensions` | 扩展、工具、hook | [扩展、工具与 MCP](skill://oryn-docs/guide/agent/extensions-mcp.md) |
+| 扩展与工具 | `/settings/agent-extensions` | 扩展、工具、hook；生成式 UI 与崩溃后自动续跑开关 | [扩展、工具与 MCP](skill://oryn-docs/guide/agent/extensions-mcp.md) |
 | 记忆 | `/settings/agent-memory` | Hindsight 记忆、嵌入与重排模型、导出 | [记忆](skill://oryn-docs/guide/agent/memory.md) |
 | 配置文件 | `/settings/agent-config` | `config.yml`、`models.yml`、`mcp.json` 等原始配置文件（高级） | [模型与密钥](skill://oryn-docs/guide/agent/models-and-keys.md) |
 
@@ -77,7 +77,7 @@
 |---|---|---|---|
 | 概览 | `overview` | 名称、图标、描述、仓库地址与基线分支、git 作者；「仓库镜像」卡（外部仓库）或「托管仓库」卡；「危险操作」里的归档 / 取消归档与删除项目 | [创建与管理项目](skill://oryn-docs/guide/projects/manage.md)、[托管仓库](skill://oryn-docs/guide/projects/hosted-repo.md) |
 | 环境 | `environment` | 默认模型供应商、环境类型、浏览器 Profile、浅克隆、setup 与 resume 脚本；最近一次环境 setup 的结果；「快照与预热」；「外部触发线程可用的凭据」（不可信线程可用的密钥、Git 主机、MCP 与记忆，默认全不勾） | [环境配置](skill://oryn-docs/guide/projects/environment.md)、[协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md) |
-| Agent | `agent` | 项目级 Agent 配置与项目记忆开关 | [项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md)、[记忆](skill://oryn-docs/guide/agent/memory.md) |
+| Agent | `agent` | 项目级 Agent 配置、项目记忆开关与「agent 崩溃后自动续跑」的项目覆盖（继承全局 / 开 / 关） | [项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md)、[记忆](skill://oryn-docs/guide/agent/memory.md) |
 | GitHub | `github` | 仓库绑定、事件回流、触发规则与推送门禁；仓库不在 GitHub 上时只给出改仓库地址的入口 | [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md)、[GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
 | 定时任务 | `schedules` | 本项目的定时任务 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
 | SSH 主机 | `ssh` | 限定到本项目的 SSH 主机 | [SSH 主机](skill://oryn-docs/guide/automation/ssh-hosts.md) |

@@ -12,6 +12,7 @@ import {
 	useOrbTimeline,
 } from "../../api/stats-queries";
 import {
+	cpuShare,
 	formatDateTime,
 	formatDuration,
 	formatMemoryMB,
@@ -142,7 +143,7 @@ export function OrbDrawer({
 							<Card title={t("stats.orbs.drawer.cpu")}>
 								<LineChart
 									ariaLabel={t("stats.orbs.drawer.cpu")}
-									points={samples.map((s) => ({ x: s.ts, ys: [s.cpuPct] }))}
+									points={samples.map((s) => ({ x: s.ts, ys: [cpuShare(s)] }))}
 									series={[
 										{
 											key: "cpu",

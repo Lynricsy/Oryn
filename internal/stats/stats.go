@@ -110,7 +110,7 @@ func Window(from, to *int64, now time.Time) (int64, int64) {
 }
 
 // Metrics 返回 orb 在 [from, to) 的采样；step（秒）> 0 时按 step 对齐分桶，
-// CPU / 内存 / 磁盘取桶内均值，网络字节取桶内最后一个值。
+// CPU / 内存 / 可回收缓存 / 磁盘取桶内均值，网络字节取桶内最后一个值，可用核数取桶内最后一个非 0 值。
 func Metrics(ctx context.Context, q *db.Queries, orbID string, from, to int64, step int) (apigen.OrbMetrics, error) {
 	rows, err := q.ListOrbSamples(ctx, db.ListOrbSamplesParams{OrbID: orbID, FromTs: from, ToTs: to})
 	if err != nil {
@@ -126,10 +126,11 @@ func Metrics(ctx context.Context, q *db.Queries, orbID string, from, to int64, s
 	out.Step = step
 	stepMs := int64(step) * 1000
 	type acc struct {
-		n                   int
-		cpu, mem, lim, disk float64
-		rx, tx              int64
-		bucket              int64
+		n                          int
+		cpu, mem, cache, lim, disk float64
+		cores                      float64
+		rx, tx                     int64
+		bucket                     int64
 	}
 	var cur *acc
 	flush := func() {
@@ -140,6 +141,7 @@ func Metrics(ctx context.Context, q *db.Queries, orbID string, from, to int64, s
 		out.Samples = append(out.Samples, apigen.OrbMetricSample{
 			TS: cur.bucket, CPUPct: float32(cur.cpu / n), MemUsedMB: float32(cur.mem / n), MemLimitMB: float32(cur.lim / n),
 			DiskUsedMB: float32(cur.disk / n), NetRxBytes: cur.rx, NetTxBytes: cur.tx,
+			CPULimitCores: PositiveF32(cur.cores), MemCacheMB: PositiveF32(cur.cache / n),
 		})
 	}
 	for _, r := range rows {
@@ -151,6 +153,10 @@ func Metrics(ctx context.Context, q *db.Queries, orbID string, from, to int64, s
 		cur.n++
 		cur.cpu += r.CpuPct
 		cur.mem += float64(r.MemUsedMb)
+		cur.cache += r.MemCacheMb
+		if r.CpuLimitCores > 0 {
+			cur.cores = r.CpuLimitCores
+		}
 		cur.lim += float64(r.MemLimitMb)
 		cur.disk += float64(r.DiskUsedMb)
 		cur.rx, cur.tx = r.NetRxBytes, r.NetTxBytes
@@ -171,5 +177,15 @@ func sample(r db.OrbSample) apigen.OrbMetricSample {
 	return apigen.OrbMetricSample{
 		TS: r.Ts, CPUPct: float32(r.CpuPct), MemUsedMB: float32(r.MemUsedMb), MemLimitMB: float32(r.MemLimitMb),
 		DiskUsedMB: float32(r.DiskUsedMb), NetRxBytes: r.NetRxBytes, NetTxBytes: r.NetTxBytes,
+		CPULimitCores: PositiveF32(r.CpuLimitCores), MemCacheMB: PositiveF32(r.MemCacheMb),
 	}
+}
+
+// PositiveF32 把 orb_samples 里「0 = 未知」的可选列转成 API 的可选字段：≤ 0 时为 nil（不输出）。
+func PositiveF32(v float64) *float32 {
+	if v <= 0 {
+		return nil
+	}
+	f := float32(v)
+	return &f
 }

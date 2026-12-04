@@ -190,6 +190,11 @@ export interface ToolViewProps {
 	started?: boolean;
 	/** `tool_execution_start` 带来的已修复参数（直出渲染器的规格来源之一，C10）。 */
 	liveArgs?: unknown;
+	/**
+	 * 调用被 agent 崩溃打断（issue #9）：宿主推断（没有结果、不在跑，后面已有崩溃提示）。结果带
+	 * `details.orynInterrupted`（orbd 补的出错结果）时卡片自己认出，不必传。
+	 */
+	interrupted?: boolean;
 }
 
 function normalizeArgs(raw: unknown): {
@@ -313,16 +318,23 @@ function ToolCardChrome({
 	);
 
 	const job = props.job;
-	const isError = props.result?.isError === true;
+	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）也是 isError：按「已中断」显示，不当普通失败
+	const resultDetails = props.result?.details;
+	const interrupted =
+		props.interrupted === true ||
+		(isRecord(resultDetails) && resultDetails.orynInterrupted === true);
+	const isError = props.result?.isError === true && !interrupted;
 	// 调用已返回、任务还在后台跑：头部仍是「运行中」
 	const status =
 		props.running || job?.status === "running"
 			? "run"
-			: isError || job?.status === "failed"
-				? "err"
-				: props.result
-					? "ok"
-					: "pending";
+			: interrupted
+				? "int"
+				: isError || job?.status === "failed"
+					? "err"
+					: props.result
+						? "ok"
+						: "pending";
 	const partial =
 		props.running &&
 		!props.result &&
@@ -341,7 +353,7 @@ function ToolCardChrome({
 				cardRef.current = el;
 				props.rootRef?.(el);
 			}}
-			className={`tv-card${isError ? " tv-card--error" : ""}${status === "run" ? " tv-card--running" : ""}`}
+			className={`tv-card${isError ? " tv-card--error" : ""}${status === "int" ? " tv-card--interrupted" : ""}${status === "run" ? " tv-card--running" : ""}`}
 		>
 			<button
 				type="button"
@@ -400,6 +412,15 @@ function ToolCardChrome({
 						{t(`toolRender.job.${job.status}`)}
 					</span>
 				)}
+				{status === "int" && (
+					<span
+						className="tv-badge tv-badge--warn"
+						data-testid="tool-interrupted"
+						title={t("toolRender.interruptedHint")}
+					>
+						{t("toolRender.interrupted")}
+					</span>
+				)}
 				{/* 调用本身在跑：已用时长每秒走动（CSS 延迟 1 秒才显现，瞬间完成的调用不闪一下） */}
 				{props.running && props.startedAt !== undefined && (
 					<Elapsed since={props.startedAt} className="tv-elapsed" />
@@ -421,7 +442,9 @@ function ToolCardChrome({
 									? "checkCircle"
 									: status === "err"
 										? "xCircle"
-										: "circle"
+										: status === "int"
+											? "minusCircle"
+											: "circle"
 							}
 							size={14}
 						/>

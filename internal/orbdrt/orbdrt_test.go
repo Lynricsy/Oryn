@@ -704,11 +704,41 @@ func TestMetricsSample(t *testing.T) {
 	assert.EqualValues(t, 123, s.NetRxBytes)
 	assert.EqualValues(t, 456, s.NetTxBytes)
 	assert.Positive(t, s.DiskUsedMB)
+	// 没有 memory.stat：inactive_file 按 0；没有 cpu.max 与 cpuset：取 runtime.NumCPU()。
+	require.NotNil(t, s.MemCacheMB)
+	assert.Zero(t, *s.MemCacheMB)
+	require.NotNil(t, s.CPULimitCores)
+	assert.InDelta(t, runtime.NumCPU(), *s.CPULimitCores, 0.001)
 
-	// 数据源缺失：全部为 0，不报错。
+	// 已用扣掉可回收的 inactive_file（active_file 不扣），扣下的部分进 memCacheMB。
+	write(filepath.Join(cg, "memory.stat"), "anon 20971520\nactive_file 10485760\ninactive_file 31457280\nslab 1048576\n")
+	s = m.sample(time.Now())
+	assert.InDelta(t, 70, s.MemUsedMB, 0.01)
+	assert.InDelta(t, 30, *s.MemCacheMB, 0.01)
+	// 两个文件不同时刻读到 inactive_file > current：已用夹到 0，缓存不超过 current。
+	write(filepath.Join(cg, "memory.stat"), "inactive_file 209715200\n")
+	s = m.sample(time.Now())
+	assert.Zero(t, s.MemUsedMB)
+	assert.InDelta(t, 100, *s.MemCacheMB, 0.01)
+
+	cores := func() float32 { t.Helper(); c := m.sample(time.Now()).CPULimitCores; require.NotNil(t, c); return *c }
+	write(filepath.Join(cg, "cpu.max"), "250000 100000\n")
+	assert.InDelta(t, 2.5, cores(), 0.001, "quota/period")
+	write(filepath.Join(cg, "cpu.max"), "max 100000\n")
+	write(filepath.Join(cg, "cpuset.cpus.effective"), "0-3,8,10-11\n")
+	assert.InDelta(t, 7, cores(), 0.001, "不限配额时数 cpuset 的核")
+	write(filepath.Join(cg, "cpu.max"), "1600000 100000\n")
+	write(filepath.Join(cg, "cpuset.cpus.effective"), "0-7\n")
+	assert.InDelta(t, 8, cores(), 0.001, "配额多于可用核时以 cpuset 为准")
+	write(filepath.Join(cg, "cpuset.cpus.effective"), "0-31\n")
+	assert.InDelta(t, 16, cores(), 0.001, "--cpus 16 的 orb")
+
+	// 数据源缺失：全部为 0，不报错；核数回退到 runtime.NumCPU()。
 	empty := newMetricsReader(Config{CgroupDir: "/nonexistent", NetDir: "/nonexistent", MemInfo: "/nonexistent", DiskPath: "/nonexistent"})
 	z := empty.sample(time.Now())
 	assert.Zero(t, z.CPUPct)
 	assert.Zero(t, z.MemUsedMB)
+	assert.Zero(t, *z.MemCacheMB)
 	assert.Zero(t, z.DiskUsedMB)
+	assert.InDelta(t, runtime.NumCPU(), *z.CPULimitCores, 0.001)
 }

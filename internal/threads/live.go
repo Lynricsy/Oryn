@@ -92,7 +92,9 @@ type Live struct {
 	working          bool
 	promptError      bool
 	restartExhausted bool
-	pendingAsync     bool
+	// crashed：agent 在回合中途崩溃、这一轮被中断且没有自动续跑（Thread.error 的 agent_crashed）；下一个 agent_start 清除。
+	crashed      bool
+	pendingAsync bool
 }
 
 // NewLive 返回空缓冲。
@@ -437,6 +439,9 @@ func (l *Live) AgentReady() { l.agentEverReady = true; l.restartExhausted = fals
 // RestartExhausted 标记 agent 重启耗尽。
 func (l *Live) RestartExhausted() { l.restartExhausted = true; l.working = false }
 
+// SetCrashed 标记 / 清除「回合被 agent 崩溃打断、没有自动续跑」（见 crashresume.go）。
+func (l *Live) SetCrashed(v bool) { l.crashed = v }
+
 // Reset 丢弃全部在途帧（live.reset / agent.gap / agent 重启）；保留就绪与错误标志。展示类 UI 一并丢弃：agent 重启后
 // 新进程从零开始；gap 后同一进程由 orbd 在新流上重放当前值（见 orbdrt pendingUI）。
 func (l *Live) Reset() {
@@ -476,7 +481,7 @@ func (l *Live) Status(orbReady, busy bool, host map[string]json.RawMessage) stri
 		return StateWorking
 	case len(l.pendingUI) > 0 && !busy:
 		return StateAwaitingInput // 只剩确认卡
-	case l.promptError || l.restartExhausted:
+	case l.promptError || l.restartExhausted || l.crashed:
 		return StateError
 	case busy:
 		return StateWorking

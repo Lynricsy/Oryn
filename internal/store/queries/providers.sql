@@ -57,7 +57,8 @@ UPDATE providers SET instance_id = @instance_id, lease_until = @lease_until WHER
 
 -- Latest metric sample per live (non-deleted) orb for the providers overview page.
 -- name: ListLatestOrbSamples :many
-SELECT s.orb_id, s.ts, s.cpu_pct, s.mem_used_mb, s.mem_limit_mb, s.disk_used_mb, s.net_rx_bytes, s.net_tx_bytes
+SELECT s.orb_id, s.ts, s.cpu_pct, s.mem_used_mb, s.mem_limit_mb, s.disk_used_mb, s.net_rx_bytes, s.net_tx_bytes,
+       s.cpu_limit_cores, s.mem_cache_mb
 FROM orb_samples s
 JOIN (
     SELECT orb_id, MAX(ts) AS max_ts

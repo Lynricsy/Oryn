@@ -157,7 +157,8 @@
 		"awaiting_input": "等待输入",
 		"working": "工作中",
 		"error": "出错",
-		"idle": "空闲"
+		"idle": "空闲",
+		"agentCrashed": "上一轮异常结束"
 	},
 	"workState": {
 		"unpushed_one": "{{count}} 个提交未推送",
@@ -498,6 +499,15 @@
 		},
 		"tanDispatch": {
 			"title": "后台分支"
+		},
+		"agentCrash": {
+			"title": "agent 进程意外退出（退出码 {{code}}），本轮已中断",
+			"titleUnknown": "agent 进程意外退出，本轮已中断",
+			"stderr": "stderr 尾部",
+			"tools": "被中断的工具",
+			"continue": "继续",
+			"continueHint": "发一条消息，让 agent 接着做被中断的工作",
+			"continuePrompt": "继续上一轮被中断的工作。agent 进程崩溃前正在执行的那一步可能已部分完成，先确认它的实际状态（后台任务、残留进程、写了一半的文件），再接着做。"
 		},
 		"automated": "自动投递",
 		"branchSummary": "分支摘要",
@@ -1547,6 +1557,8 @@
 		"capabilities": "能力",
 		"cpu": "CPU",
 		"cores": "{{n}} 核",
+		"coresUsed": "{{used}} / {{n}} 核",
+		"memCache": "另有 {{size}} 可回收缓存（文件页缓存，内存紧张时内核会回收，不算在已用里）",
 		"cpuUnlimited": "CPU 不限",
 		"memoryUnlimited": "内存不限",
 		"resourcesUnlimited": "资源不限",
@@ -1751,7 +1763,7 @@
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
-			"agent-extensions": "扩展 工具 hook 插件 extension tool",
+			"agent-extensions": "扩展 工具 hook 插件 extension tool 崩溃 自动续跑 恢复 crash resume",
 			"mcp": "MCP OAuth 授权 令牌 客户端 Client ID Client Secret mcp.json token authorize",
 			"agent-memory": "记忆 Hindsight 嵌入 重排 导出 memory",
 			"agent-config": "配置文件 config.yml models.yml mcp.json 高级 advanced",
@@ -3112,6 +3124,11 @@
 				"label": "在对话里给出视图",
 				"hint": "允许 agent 用可交互的视图（表单、按钮、图表等）回答。下次启动 agent 时生效，已有的视图照常显示。"
 			},
+			"autoResume": {
+				"title": "崩溃恢复",
+				"label": "agent 崩溃后自动续跑",
+				"hint": "回合中途 agent 进程崩溃、自动重启后，接着把被打断的一轮跑完；每轮至多一次。不想让有副作用的工具在不确定状态下重来时关掉。项目设置可单独覆盖。"
+			},
 			"notLoaded": "不会加载",
 			"open": "编辑 {{name}} 的源码",
 			"restart": "扩展、hook 与自定义工具在会话重启后才生效。",
@@ -3560,6 +3577,8 @@
 		}
 	},
 	"toolRender": {
+		"interrupted": "已中断",
+		"interruptedHint": "agent 进程意外退出，这次调用的结果丢失，它可能已部分执行",
 		"sandbox": {
 			"auto": "自动",
 			"network": {
@@ -6819,6 +6838,8 @@
 		"automation_other": "{{count}} 条运行结果 · 交给助手",
 		"research_one": "后台研究 · {{count}} 条发现",
 		"research_other": "后台研究 · {{count}} 条发现",
+		"resume": "系统自动续跑 · agent 崩溃（退出码 {{code}}）后重启，继续被中断的一轮",
+		"resumeUnknown": "系统自动续跑 · agent 崩溃后重启，继续被中断的一轮",
 		"researchSources": "来源",
 		"researchThread": "打开相关对话",
 		"pipeline": {
@@ -7158,6 +7179,14 @@
 		"memory": {
 			"title": "项目记忆",
 			"archived": "已归档的项目不在记忆的项目列表里，取消归档后才能设置。"
+		},
+		"autoResume": {
+			"title": "agent 崩溃后自动续跑",
+			"hint": "回合中途 agent 进程崩溃、自动重启后，接着把被打断的一轮跑完；每轮至多一次。不想让有副作用的工具在不确定状态下重来时关掉。",
+			"inherit": "继承全局",
+			"inheritWith": "继承全局（{{value}}）",
+			"on": "开",
+			"off": "关"
 		},
 		"github": {
 			"noneTitle": "仓库不在 GitHub 上",

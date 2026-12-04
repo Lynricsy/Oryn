@@ -51,7 +51,7 @@ curl -H "Authorization: Bearer <设备令牌>" https://oryn.example.com/api/v1/t
 | 时间 | UTC 毫秒整数（`TimestampMs`） |
 | 错误 | JSON 对象 `{"code": "…", "message": "…"}`（`Error`）；每个操作都以 `default` 响应描述错误 |
 | 列表 | 包在一层对象里，例如 `{threads}`、`{orbs}` |
-| 部分更新（`ThreadPatch`、`ProjectPatch`） | 只修改请求里出现的字段；可选字符串传空串表示清除；`snoozedUntil` 传 `0` 表示清除 |
+| 部分更新（`ThreadPatch`、`ProjectPatch`） | 只修改请求里出现的字段；可选字符串传空串表示清除；`snoozedUntil` 传 `0` 表示清除；`agentAutoResume` 传 `null` 表示改回继承全局 |
 | omp 的命令与帧 | `OmpFrame`（任意对象），控制面不解释其内容 |
 
 通用错误码包括 `unauthorized`、`forbidden`、`not_found`、`invalid_request`、`conflict`、`rate_limited`（429，带 `Retry-After` 头）与 `internal`；各功能另有专用错误码，完整列表见规格里 `Error.code` 的说明。

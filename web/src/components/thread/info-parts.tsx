@@ -9,7 +9,12 @@
 import { type ReactNode, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { formatMemoryMB, formatPercent } from "../../lib/format";
+import {
+	cpuShare,
+	formatCoresUsed,
+	formatMemoryMB,
+	formatPercent,
+} from "../../lib/format";
 import { uiStore, useUi } from "../../state/ui";
 import { type Tone, thresholdTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -318,20 +323,25 @@ export function Spec({
 	);
 }
 
-/** 大号读数：数字用大字，单位（%、GB）与 `suffix` 小一号灰字。 */
+/** 大号读数：数字用大字，单位（%、GB）与 `suffix` 小一号灰字；`title` 是悬停说明。 */
 export function BigValue({
 	value,
 	suffix,
+	title,
 	className = "",
 }: {
 	value: string;
 	suffix?: string;
+	title?: string;
 	className?: string;
 }): ReactNode {
 	const m = /^([\d.,]+)\s*(.*)$/.exec(value);
 	const unit = [m?.[2], suffix].filter(Boolean).join(" ");
 	return (
-		<div className={`font-semibold tabular-nums tracking-tight ${className}`}>
+		<div
+			title={title}
+			className={`font-semibold tabular-nums tracking-tight ${className}`}
+		>
 			{m ? m[1] : value}
 			{unit && (
 				<small className="ml-0.5 font-semibold text-faint text-sm tracking-normal">
@@ -355,6 +365,7 @@ function MetricTile({
 	label,
 	value,
 	suffix,
+	hint,
 	chart,
 	className,
 }: {
@@ -362,6 +373,8 @@ function MetricTile({
 	label: string;
 	value: string;
 	suffix?: string;
+	/** 读数的悬停说明 */
+	hint?: string;
 	chart: ReactNode;
 	className: string;
 }): ReactNode {
@@ -370,6 +383,7 @@ function MetricTile({
 			<BigValue
 				value={value}
 				suffix={suffix}
+				title={hint}
 				className="relative z-[1] mt-1 text-2xl leading-8"
 			/>
 			<div className={`absolute inset-x-0 bottom-0 ${className}`}>{chart}</div>
@@ -377,7 +391,11 @@ function MetricTile({
 	);
 }
 
-/** orb 的 CPU / 内存两块（`GET orbs/{id}/metrics` 的采样，旧 → 新）：最新读数 + 面积曲线。 */
+/**
+ * orb 的 CPU / 内存两块（`GET orbs/{id}/metrics` 的采样，旧 → 新）：最新读数 + 面积曲线。
+ * CPU 读数、着色与曲线都按占可用核数的比例（`cpuShare`，曲线顶格 = 配额打满），副读数给实际核数；
+ * 内存是 working set，可回收的页缓存放在悬停说明里。
+ */
 export function OrbMetricTiles({
 	samples,
 }: {
@@ -385,7 +403,8 @@ export function OrbMetricTiles({
 }): ReactNode {
 	const { t } = useTranslation();
 	const last = samples[samples.length - 1];
-	const cpuTone = last ? thresholdTone(last.cpuPct) : "neutral";
+	const lastCpu = last ? cpuShare(last) : undefined;
+	const cpuTone = lastCpu !== undefined ? thresholdTone(lastCpu) : "neutral";
 	const memLimit = last?.memLimitMB ?? 0;
 	const memTone =
 		last && memLimit > 0
@@ -396,11 +415,12 @@ export function OrbMetricTiles({
 			<MetricTile
 				icon="cpu"
 				label={t("panel.cpu")}
-				value={last ? formatPercent(last.cpuPct) : "—"}
+				value={lastCpu !== undefined ? formatPercent(lastCpu) : "—"}
+				suffix={last ? formatCoresUsed(last) : undefined}
 				className={chartTone(cpuTone, "text-accent")}
 				chart={
 					<Sparkline
-						values={samples.map((s) => s.cpuPct)}
+						values={samples.map(cpuShare)}
 						max={100}
 						label={t("panel.cpuChart")}
 						className="h-12!"
@@ -412,6 +432,11 @@ export function OrbMetricTiles({
 				label={t("panel.memory")}
 				value={last ? formatMemoryMB(last.memUsedMB) : "—"}
 				suffix={memLimit > 0 ? `/ ${formatMemoryMB(memLimit)}` : undefined}
+				hint={
+					last?.memCacheMB
+						? t("panel.memCache", { size: formatMemoryMB(last.memCacheMB) })
+						: undefined
+				}
 				className={chartTone(memTone, "text-ok")}
 				chart={
 					<Sparkline

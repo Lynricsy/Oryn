@@ -30,7 +30,7 @@
 
 ## 在网页上编辑
 
-打开项目设置的「Agent」分组。这里有项目级 Agent 配置的文件编辑，以及项目记忆开关（见[记忆](skill://oryn-docs/guide/agent/memory.md)）。
+打开项目设置的「Agent」分组。这里有项目级 Agent 配置的文件编辑、项目记忆开关（见[记忆](skill://oryn-docs/guide/agent/memory.md)），以及「agent 崩溃后自动续跑」的项目覆盖：继承全局（缺省）、开或关，全局开关见[扩展、工具与 MCP](skill://oryn-docs/guide/agent/extensions-mcp.md)。
 
 不要把令牌直接写进文件：在「密钥」里建一个环境变量模式的密钥，然后在 `mcp.json` 里写 `${变量名}`。项目级密钥见[密钥与环境变量](skill://oryn-docs/guide/projects/secrets.md)。
 

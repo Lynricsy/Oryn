@@ -181,6 +181,22 @@ describe("环境提示条选择", () => {
 		).toEqual({ kind: "orb_failed", key: "orb_failed", reason: "orb 原因" });
 	});
 
+	it("回合被 agent 崩溃打断（agent_crashed）：不当成 agent 没能启动，照常给出环境提示", () => {
+		const thread: EnvBannerInput["thread"] = {
+			state: "error",
+			error: {
+				kind: "agent_crashed",
+				reason: "panic: thread spawn failed",
+				detail: "134",
+			},
+		};
+		expect(selectEnvBanner(input({}, { thread }), NONE)).toBeNull();
+		const setup = run({ ok: false });
+		expect(
+			selectEnvBanner(input({ lastSetup: setup }, { thread }), NONE),
+		).toEqual({ kind: "run_failed", key: `failed:${setup.id}`, run: setup });
+	});
+
 	it("orb 已删除时不再提示环境问题", () => {
 		expect(
 			selectEnvBanner(

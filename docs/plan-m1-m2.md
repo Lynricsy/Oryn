@@ -498,7 +498,7 @@ M1 完成标志：`make gen && make build && make test` 全绿；`./bin/orynd --
 
 #### H6. 指标采集与统计接口
 
-1. `orbd` 每 15s 采样：`/sys/fs/cgroup/cpu.stat` 的 `usage_usec` 差分换算 CPU%、`memory.current`、`memory.max`、`statfs("/")`、`/sys/class/net/eth0/statistics/{rx,tx}_bytes` → `metrics.sample` → `orb_samples`。
+1. `orbd` 每 15s 采样：`/sys/fs/cgroup/cpu.stat` 的 `usage_usec` 差分换算 CPU%、`memory.current`、`memory.max`、`statfs("/")`、`/sys/class/net/eth0/statistics/{rx,tx}_bytes` → `metrics.sample` → `orb_samples`。（issue #10 起已用内存改为 `memory.current − inactive_file`，并加报 `cpuLimitCores` / `memCacheMB`，现行口径见 `protocol.md`「统计口径」的 orb 资源采样。）
 2. `GET orbs/{id}/metrics`（按 `step` 降采样）、`GET stats/usage`（`usage_records` 分组聚合）、`GET stats/orbs`（由 `orb_events` 计算各类型的运行 / 冻结 / 停机时长与次数）。
 3. 信息面板与状态栏接入上述接口。
 

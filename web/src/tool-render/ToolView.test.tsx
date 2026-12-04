@@ -945,3 +945,40 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 		]);
 	});
 });
+
+describe("被 agent 崩溃打断的调用（issue #9）", () => {
+	it("orbd 补的结果（details.orynInterrupted）显示「已中断」，不按普通失败", () => {
+		const { container } = render(
+			<ToolView
+				name="bash"
+				args={{ command: "sleep 600" }}
+				result={{
+					content: [{ type: "text", text: "agent process exited" }],
+					details: { orynInterrupted: true, exitCode: 134 },
+					isError: true,
+				}}
+			/>,
+		);
+		const card = container.querySelector(".tv-card");
+		expect(card?.classList.contains("tv-card--interrupted")).toBe(true);
+		expect(card?.classList.contains("tv-card--error")).toBe(false);
+		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		expect(screen.getByTestId("tool-interrupted").textContent).toBe("已中断");
+	});
+
+	it("宿主推断的中断（没有结果）同样显示；普通失败不显示", () => {
+		const { container } = render(
+			<ToolView name="bash" args={{ command: "sleep 600" }} interrupted />,
+		);
+		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		const { container: failed } = render(
+			<ToolView
+				name="bash"
+				args={{ command: "false" }}
+				result={{ content: [{ type: "text", text: "exit 1" }], isError: true }}
+			/>,
+		);
+		expect(failed.querySelector(".tv-status--err")).not.toBeNull();
+		expect(failed.querySelector(".tv-status--int")).toBeNull();
+	});
+});

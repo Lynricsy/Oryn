@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
 	ApiError,
+	type Schemas,
 	type ThreadState,
 	type ThreadWorkState,
 } from "../../api/client";
@@ -939,18 +940,35 @@ function ThreadStateGlyph({
 	}
 }
 
+/**
+ * 线程状态的文案：出错且是回合被 agent 崩溃打断（`error.kind = agent_crashed`，issue #9）时说「上一轮异常结束」，
+ * 而不是笼统的「出错」。
+ */
+export function threadStateLabel(
+	t: TFunction,
+	state: ThreadState,
+	error?: Pick<Schemas["ThreadError"], "kind">,
+): string {
+	return state === "error" && error?.kind === "agent_crashed"
+		? t("threadState.agentCrashed")
+		: t(`threadState.${state}`);
+}
+
 export function ThreadStateIcon({
 	state,
 	size = 14,
 	work,
+	error,
 }: {
 	state: ThreadState;
 	size?: number;
 	/** 线程仓库的推送状态：空闲且工作还没推送（或正在核对）时，淡色对钩换成上传图标 */
 	work?: ThreadWorkState;
+	/** 线程的 `error`：出错的原因是 agent 崩溃时提示文案换成「上一轮异常结束」 */
+	error?: Pick<Schemas["ThreadError"], "kind">;
 }) {
 	const { t } = useTranslation();
-	const label = t(`threadState.${state}`);
+	const label = threadStateLabel(t, state, error);
 	const alert = workAlert(state, work);
 	// 槽宽固定为 size：工作中的转圈比其它字形小 2px，状态切换时后面的标题不能跟着挪动
 	if (alert && work) {

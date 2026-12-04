@@ -552,6 +552,8 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 	if err != nil {
 		return
 	}
+	// 回合中途崩溃时要读续跑设置（读库），在拿线程锁之前读
+	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.agentAutoResume(ctx, t.id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch p.Status {
@@ -559,7 +561,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		if t.procReady {
 			// 旧进程就绪过却没报 exited 就换了新进程（orbd 硬重启：SIGKILL 不经监督器，新 orbd 也不补报旧进程的终态）：
 			// 旧进程的应答与 prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
-			s.endProcLocked(t)
+			s.endProcLocked(t, "agent_exited")
 			t.unsynced = true
 		}
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
@@ -571,8 +573,15 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		s.clearFailedLocked(t)
 		s.onReadyLocked(ctx, t)
 	case "exited":
+		endReason, resume := "agent_exited", (*crashResume)(nil)
+		if !t.stopping && p.RestartsLeft != nil {
+			endReason, resume = s.onAgentCrashedLocked(t, p, autoResume)
+		} else {
+			s.dropCrashResumeLocked(t)
+		}
 		s.setAgentStatusLocked(t, apigen.AgentStatusExited)
-		s.endProcLocked(t)
+		s.endProcLocked(t, endReason)
+		t.crashResume = resume
 		if p.RestartsLeft == nil || *p.RestartsLeft <= 0 {
 			if t.statusSinceStart {
 				// orbd 的监督器已结束（停止，或重启次数用尽）：私钥随之删除，runner 线程的 SSH 公钥失效（M21）。
@@ -617,11 +626,12 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 }
 
 // endProcLocked 结算已结束的 agent 进程留下的一切：已下发未应答的命令按失败结束，仍在跟踪的回合不会再有
-// prompt_result（规则 6），丢弃实时缓冲与只属于旧进程的标记。调用方持有 t.mu。
-func (s *Service) endProcLocked(t *thread) {
+// prompt_result（规则 6），以 reason（agent_exited；回合中途崩溃为 agent_crashed）结算；丢弃实时缓冲与只属于旧进程的标记。
+// 调用方持有 t.mu。
+func (s *Service) endProcLocked(t *thread, reason string) {
 	t.procReady = false
 	s.failPendingLocked(t, "agent exited", false)
-	s.endAllTurnsLocked(t, TurnError, "agent_exited")
+	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t)
@@ -713,12 +723,14 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	// M13 6.3：先补发挂起的 reload_plugins（例如冻结期间改了配置），再下发待同步的模型/档位与排队命令
 	s.reloadPluginsLocked(t)
 	s.flushModelSyncLocked(t)
+	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
 	q := t.queue
 	t.queue = nil
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
 	s.refreshStateLocked(t)
+	s.resumeCrashLocked(t, ownerFirst) // 排在 get_state 之后（见 resumeCrashLocked）
 }
 
 // flushModelSyncLocked 下发主线离线/重启前挂起的显式模型与思考档位切换帧（位于用户排队消息与 get_state 之前）。
@@ -960,9 +972,11 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	switch x.Type {
 	case "agent_start":
 		t.settled = false
+		s.clearCrashLocked(t)
 	case "session_settled":
 		t.settled = true
 		t.autoActive, t.segMsgs = false, false
+		t.crashResumed = false
 		if t.refresh {
 			s.stopForRefreshLocked(t)
 		}
@@ -1608,6 +1622,9 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	needWake := !t.agentReady() || s.orbState(orbID) != orbStateReady // 冻结的 orb 上 agent 流仍在，但进程已暂停
 	if origin == originUser {
 		s.clearUnreadLocked(ctx, t)
+		if messageCommands[cmdType] {
+			t.crashResumed = false // 主人开始新的一轮：它再被崩溃打断时可以重新自动续跑
+		}
 	}
 	s.recompute(ctx, t)
 	if origin == originUser {
