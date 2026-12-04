@@ -7058,6 +7058,10 @@ type CreateThreadRequest struct {
 	Labels   []string       `json:"labels,omitempty"`
 	Model    *ModelRef      `json:"model,omitempty"`
 
+	// PlanMode 新线程以计划模式开场：首条提示词之前先发 `set_plan_mode{enabled:true}`（排在 `oryn_select_model` 之后，
+	// 该 role 成为退出计划模式时的基线），首条提示词即第一个计划轮。网页首页输入 `/plan <任务>` 时置真。
+	PlanMode *bool `json:"planMode,omitempty"`
+
 	// ProfileMode 选用方式，缺省 `exclusive`；没有解析出 Profile 时忽略
 	ProfileMode *BrowserProfileMode `json:"profileMode,omitempty"`
 

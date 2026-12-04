@@ -267,6 +267,7 @@
 		},
 		"prompt": "提示词",
 		"placeholder": "描述任务… 可粘贴或拖入图片",
+		"planMode": "计划模式开场：agent 先写计划、经你批准再动手",
 		"start": "开始",
 		"newOrb": "新 orb",
 		"newOrbDefault": "新 orb（默认）",

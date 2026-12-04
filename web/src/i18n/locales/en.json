@@ -267,6 +267,7 @@
 		},
 		"prompt": "Prompt",
 		"placeholder": "Describe the task… paste or drop images",
+		"planMode": "Starts in plan mode: the agent plans first and waits for your approval",
 		"start": "Start",
 		"newOrb": "New orb",
 		"newOrbDefault": "New orb (default)",

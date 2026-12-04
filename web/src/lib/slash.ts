@@ -112,6 +112,15 @@ export function parseSlash(text: string): ParsedSlash | null {
 	return { name: m[1].toLowerCase(), args: (m[2] ?? "").trim() };
 }
 
+/**
+ * 新建线程输入框里的 `/plan <任务>`：返回去掉命令后的任务（可为空），新线程以计划模式开场（`CreateThreadRequest.planMode`）；
+ * 不是 `/plan` 开头返回 null。
+ */
+export function planPrompt(text: string): string | null {
+	const parsed = parseSlash(text);
+	return parsed?.name === "plan" ? parsed.args : null;
+}
+
 /** 显式的开 / 关参数；其它词返回 undefined。 */
 function switchArg(args: string): boolean | undefined {
 	const a = args.toLowerCase();

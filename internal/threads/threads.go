@@ -59,6 +59,9 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
+	// PlanMode 为真时新线程以计划模式开场：首批命令在 prompt 之前发 set_plan_mode{enabled:true}，排在 Role 的
+	// oryn_select_model 之后（该 role 成为退出计划模式时的基线），首条提示词即第一个计划轮。只作用于首条提示词。
+	PlanMode bool
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
@@ -309,6 +312,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			sel["thinkingLevel"] = p.ThinkingLevel
 		}
 		f, _ := json.Marshal(sel)
+		frames = append(frames, f)
+	}
+	if p.PlanMode {
+		f, _ := json.Marshal(map[string]any{"type": "set_plan_mode", "enabled": true})
 		frames = append(frames, f)
 	}
 	frames = append(frames, frame)

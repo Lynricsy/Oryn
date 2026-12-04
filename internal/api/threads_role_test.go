@@ -66,6 +66,22 @@ func TestCreateThreadWithRole(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(row.StartupFrames), "oryn_select_model")
 
+	// planMode：set_plan_mode 排在 oryn_select_model 之后、prompt 之前
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "plan hello", "executor": map[string]any{"kind": "new_orb"}, "role": "Cyrene", "planMode": true,
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	frames = string(row.StartupFrames)
+	sel = strings.Index(frames, `"oryn_select_model"`)
+	plan := strings.Index(frames, `{"enabled":true,"type":"set_plan_mode"}`)
+	prompt = strings.Index(frames, `plan hello`)
+	require.GreaterOrEqual(t, plan, 0, frames)
+	assert.Less(t, sel, plan, "set_plan_mode 排在 oryn_select_model 之后")
+	assert.Less(t, plan, prompt, "set_plan_mode 排在 prompt 之前")
+
 	// 非法 role → 400
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "role": "a\nb"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))

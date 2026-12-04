@@ -114,6 +114,7 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
+import { planPrompt } from "../lib/slash";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { createThread } from "../state/actions";
 import { shareIntakeStore, useShareIntake } from "../state/share-intake";
@@ -245,6 +246,8 @@ export function HomePage(): ReactNode {
 		seedTodo && projectId === seedTodo.projectId && !assistantTarget
 			? seedTodo
 			: null;
+	// `/plan <任务>`：新线程以计划模式开场，命令本身不发给模型（全局助手的协调对话没有计划模式，原样发送）
+	const planned = assistantTarget ? null : planPrompt(prompt);
 	const assistantRef = useRef(assistantTarget);
 	assistantRef.current = assistantTarget;
 	// 用户切换过全局助手与普通对象之后，三个胶囊的收起 / 展开才播动画（偏好读到后的初始对象直接到位）
@@ -544,7 +547,7 @@ export function HomePage(): ReactNode {
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
 	const submit = () =>
 		exclusive(async () => {
-			const text = prompt.trim();
+			const text = planned ?? prompt.trim();
 			if (!text && !att.hasFiles) return false;
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
@@ -593,6 +596,7 @@ export function HomePage(): ReactNode {
 					...(att.attachmentIds.length > 0
 						? { attachments: att.attachmentIds }
 						: {}),
+					...(planned !== null ? { planMode: true } : {}),
 					...(target.kind === "role"
 						? { role: target.role }
 						: {
@@ -870,6 +874,22 @@ export function HomePage(): ReactNode {
 							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
 								<AttachmentStrip items={att.items} onRemove={att.remove} />
+								{planned !== null && (
+									<div
+										data-testid="home-plan-chip"
+										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
+									>
+										<Icon
+											name="map"
+											size={14}
+											aria-hidden
+											className="shrink-0 text-faint"
+										/>
+										<span className="min-w-0 truncate">
+											{t("newThread.planMode")}
+										</span>
+									</div>
+								)}
 								{linkedTodo && (
 									<div
 										data-testid="home-todo-chip"

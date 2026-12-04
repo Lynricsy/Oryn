@@ -10261,6 +10261,11 @@ export interface components {
              *     退出计划模式时切到它。与 `model` 同时给出时以 role 为准（`model` 只决定 agent 启动时的初始模型）。
              */
             role?: string;
+            /**
+             * @description 新线程以计划模式开场：首条提示词之前先发 `set_plan_mode{enabled:true}`（排在 `oryn_select_model` 之后，
+             *     该 role 成为退出计划模式时的基线），首条提示词即第一个计划轮。网页首页输入 `/plan <任务>` 时置真。
+             */
+            planMode?: boolean;
             title?: string;
             labels?: string[];
             /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空 */
