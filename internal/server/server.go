@@ -33,6 +33,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/coordhost"
 	"github.com/Lynricsy/Oryn/internal/desktop"
+	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/jobs"
@@ -497,6 +498,18 @@ func (s *Server) init(ctx context.Context) error {
 	// 探测与转发各自用 context 限时
 	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）
 	memRoutes := relayroute.New(s.Home, s.Vault, consent)
+	// M42：守门人审查模型由控制面直连（D3）：上游与凭据注入沿用这套模型路由（第三方模型的 AI 数据同意由路由的出站策略按
+	// aiconsent 现查，接收方带上游主机；没同意时审查按失败出卡）；模型按全局 config.yml 的 modelRoles 解析 guard → smol → default。
+	s.Coord.SetGate(gate.New(gate.Config{
+		Upstream: memRoutes,
+		Models: func(context.Context) ([]gate.ModelRef, error) {
+			b, _, err := s.Home.Get(agentcfg.ConfigFile)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", gate.ErrModelUnresolved, err)
+			}
+			return gate.ResolveModels(b, gate.GuardRole)
+		},
+	}))
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Upstream: memRoutes.Upstream, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{

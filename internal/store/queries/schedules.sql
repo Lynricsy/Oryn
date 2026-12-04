@@ -136,6 +136,14 @@ WHERE schedule_id = @schedule_id
 -- name: ListOpenScheduleRuns :many
 SELECT * FROM schedule_runs WHERE status IN ('pending', 'running', 'needs_input') ORDER BY started_at, id;
 
+-- Delivered, unfinished runs (running / needs_input) in one thread with their schedule, newest first
+-- (M42 gate: which schedule started the current turn, and whether the owner made it).
+-- name: ListOpenScheduleRunsInThread :many
+SELECT s.id AS schedule_id, s.name, s.prompt, s.created_by
+FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id
+WHERE r.thread_id = @thread_id AND r.status IN ('running', 'needs_input')
+ORDER BY r.started_at DESC, r.id DESC;
+
 -- NULL delivered_at / finished_at / error keep the stored value.
 -- name: SetScheduleRunStatus :exec
 UPDATE schedule_runs SET status = @status,

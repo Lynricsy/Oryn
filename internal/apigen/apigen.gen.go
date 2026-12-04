@@ -451,6 +451,7 @@ const (
 	ActionDeleteTrigger       AutomationActionAction = "delete_trigger"
 	ActionFollowTopic         AutomationActionAction = "follow_topic"
 	ActionForkThread          AutomationActionAction = "fork_thread"
+	ActionGateReview          AutomationActionAction = "gate_review"
 	ActionPauseOrb            AutomationActionAction = "pause_orb"
 	ActionPublishArtifact     AutomationActionAction = "publish_artifact"
 	ActionPutThreadFile       AutomationActionAction = "put_thread_file"
@@ -517,6 +518,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionFollowTopic:
 		return true
 	case ActionForkThread:
+		return true
+	case ActionGateReview:
 		return true
 	case ActionPauseOrb:
 		return true
@@ -6462,7 +6465,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -6494,7 +6497,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.

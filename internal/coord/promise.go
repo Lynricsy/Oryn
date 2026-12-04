@@ -20,7 +20,7 @@ const selfCheckText = "[Oryn self-check · automatic] Your last message promised
 	"or dispatch a thread that will report back, or tell the owner plainly what you are waiting for. If you already answered, do nothing."
 
 // 系统通知的首行开头：以它们开头的消息开启的回合不核查。
-var systemNoticeHeads = []string{"[Oryn self-check · automatic]", "[Oryn recovery · automatic]", "[Oryn watchdog · automatic]"}
+var systemNoticeHeads = []string{"[Oryn self-check · automatic]", "[Oryn recovery · automatic]", "[Oryn watchdog · automatic]", gateStopHeader}
 
 // promiseCheckDelay 是主线回到 idle 之后等转录入库、再做回合核查的时间（变量：测试可调）。
 var promiseCheckDelay = 3 * time.Second

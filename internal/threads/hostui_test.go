@@ -42,7 +42,8 @@ func TestRequestUIAwaitsInput(t *testing.T) {
 
 	for _, bad := range []string{
 		`{"type":"extension_ui_request","id":"ui-1","method":"confirm","title":"t"}`,
-		`{"type":"extension_ui_request","id":"cfm_2","method":"select","title":"t","options":["a","b"]}`,
+		`{"type":"extension_ui_request","id":"ui-2","method":"select","title":"t","options":["a","b"]}`,
+		`{"type":"extension_ui_request","id":"cfm_2","method":"input","title":"t"}`,
 		`{"type":"host_tool_call","id":"cfm_3"}`,
 		`not json`,
 	} {

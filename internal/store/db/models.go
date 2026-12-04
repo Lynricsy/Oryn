@@ -488,6 +488,7 @@ type GateReview struct {
 	ScheduleID     *string `json:"scheduleId"`
 	Outcome        string  `json:"outcome"`
 	Reason         string  `json:"reason"`
+	Card           string  `json:"card"`
 	ConfirmationID *string `json:"confirmationId"`
 	OwnerTurn      bool    `json:"ownerTurn"`
 	CreatedAt      int64   `json:"createdAt"`

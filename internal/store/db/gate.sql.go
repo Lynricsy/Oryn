@@ -90,7 +90,7 @@ func (q *Queries) GateReviewStats(ctx context.Context, since int64) ([]GateRevie
 }
 
 const getGateReview = `-- name: GetGateReview :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE id = ?1
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE id = ?1
 `
 
 func (q *Queries) GetGateReview(ctx context.Context, id string) (GateReview, error) {
@@ -115,6 +115,7 @@ func (q *Queries) GetGateReview(ctx context.Context, id string) (GateReview, err
 		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
+		&i.Card,
 		&i.ConfirmationID,
 		&i.OwnerTurn,
 		&i.CreatedAt,
@@ -124,7 +125,7 @@ func (q *Queries) GetGateReview(ctx context.Context, id string) (GateReview, err
 }
 
 const getGateReviewByConfirmation = `-- name: GetGateReviewByConfirmation :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE confirmation_id = CAST(?1 AS TEXT)
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE confirmation_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationID string) (GateReview, error) {
@@ -149,6 +150,7 @@ func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationI
 		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
+		&i.Card,
 		&i.ConfirmationID,
 		&i.OwnerTurn,
 		&i.CreatedAt,
@@ -197,6 +199,18 @@ func (q *Queries) HasCardedGateReview(ctx context.Context, botID string) (bool, 
 	return carded, err
 }
 
+const hasCardedGateReviewInThread = `-- name: HasCardedGateReviewInThread :one
+SELECT CAST(EXISTS (SELECT 1 FROM gate_reviews WHERE thread_id = ?1 AND outcome = 'carded') AS BOOLEAN) AS carded
+`
+
+// Whether the thread has a gate card showing (the review then skips the quick first stage).
+func (q *Queries) HasCardedGateReviewInThread(ctx context.Context, threadID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasCardedGateReviewInThread, threadID)
+	var carded bool
+	err := row.Scan(&carded)
+	return carded, err
+}
+
 const insertGateRecipient = `-- name: InsertGateRecipient :exec
 
 INSERT INTO gate_recipients (bot_id, address, first_sent_at) VALUES (?1, ?2, ?3)
@@ -219,11 +233,11 @@ func (q *Queries) InsertGateRecipient(ctx context.Context, arg InsertGateRecipie
 const insertGateReview = `-- name: InsertGateReview :exec
 
 INSERT INTO gate_reviews (id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms,
-                          model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason,
+                          model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card,
                           confirmation_id, owner_turn, created_at, decided_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-        ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-        ?19, ?20, ?21, ?22)
+        ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
+        ?20, ?21, ?22, ?23)
 `
 
 type InsertGateReviewParams struct {
@@ -245,6 +259,7 @@ type InsertGateReviewParams struct {
 	ScheduleID     *string `json:"scheduleId"`
 	Outcome        string  `json:"outcome"`
 	Reason         string  `json:"reason"`
+	Card           string  `json:"card"`
 	ConfirmationID *string `json:"confirmationId"`
 	OwnerTurn      bool    `json:"ownerTurn"`
 	CreatedAt      int64   `json:"createdAt"`
@@ -272,6 +287,7 @@ func (q *Queries) InsertGateReview(ctx context.Context, arg InsertGateReviewPara
 		arg.ScheduleID,
 		arg.Outcome,
 		arg.Reason,
+		arg.Card,
 		arg.ConfirmationID,
 		arg.OwnerTurn,
 		arg.CreatedAt,
@@ -281,7 +297,7 @@ func (q *Queries) InsertGateReview(ctx context.Context, arg InsertGateReviewPara
 }
 
 const lastGateReviewByFingerprint = `-- name: LastGateReviewByFingerprint :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
 WHERE thread_id = ?1 AND fingerprint = ?2 AND created_at >= ?3
   AND outcome IN (/*SLICE:outcomes*/?)
 ORDER BY created_at DESC, id DESC LIMIT 1
@@ -331,12 +347,41 @@ func (q *Queries) LastGateReviewByFingerprint(ctx context.Context, arg LastGateR
 		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
+		&i.Card,
 		&i.ConfirmationID,
 		&i.OwnerTurn,
 		&i.CreatedAt,
 		&i.DecidedAt,
 	)
 	return i, err
+}
+
+const listGateQueueBots = `-- name: ListGateQueueBots :many
+SELECT DISTINCT bot_id FROM gate_reviews WHERE outcome = 'queued' ORDER BY bot_id
+`
+
+// Bots with cards waiting in the queue (startup lights each queue's head when nothing of that bot is showing).
+func (q *Queries) ListGateQueueBots(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listGateQueueBots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var bot_id string
+		if err := rows.Scan(&bot_id); err != nil {
+			return nil, err
+		}
+		items = append(items, bot_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listGateRecipients = `-- name: ListGateRecipients :many
@@ -384,7 +429,7 @@ func (q *Queries) ListGateRecipients(ctx context.Context, arg ListGateRecipients
 }
 
 const listGateReviews = `-- name: ListGateReviews :many
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
 WHERE (CAST(?1 AS TEXT) IS NULL OR surface = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) IS NULL OR outcome = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) IS NULL OR thread_id = CAST(?3 AS TEXT))
@@ -439,6 +484,7 @@ func (q *Queries) ListGateReviews(ctx context.Context, arg ListGateReviewsParams
 			&i.ScheduleID,
 			&i.Outcome,
 			&i.Reason,
+			&i.Card,
 			&i.ConfirmationID,
 			&i.OwnerTurn,
 			&i.CreatedAt,
@@ -458,7 +504,7 @@ func (q *Queries) ListGateReviews(ctx context.Context, arg ListGateReviewsParams
 }
 
 const nextQueuedGateReview = `-- name: NextQueuedGateReview :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE bot_id = ?1 AND outcome = 'queued' ORDER BY created_at, id LIMIT 1
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE bot_id = ?1 AND outcome = 'queued' ORDER BY created_at, id LIMIT 1
 `
 
 // Head of a bot's card queue.
@@ -484,6 +530,7 @@ func (q *Queries) NextQueuedGateReview(ctx context.Context, botID string) (GateR
 		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
+		&i.Card,
 		&i.ConfirmationID,
 		&i.OwnerTurn,
 		&i.CreatedAt,
@@ -493,7 +540,7 @@ func (q *Queries) NextQueuedGateReview(ctx context.Context, botID string) (GateR
 }
 
 const pendingGateReviewForSchedule = `-- name: PendingGateReviewForSchedule :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
 WHERE schedule_id = CAST(?1 AS TEXT) AND outcome IN ('queued', 'carded')
 ORDER BY created_at, id LIMIT 1
 `
@@ -521,6 +568,7 @@ func (q *Queries) PendingGateReviewForSchedule(ctx context.Context, scheduleID s
 		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
+		&i.Card,
 		&i.ConfirmationID,
 		&i.OwnerTurn,
 		&i.CreatedAt,

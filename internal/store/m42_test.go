@@ -109,7 +109,7 @@ func TestGateRecipientsFirstSent(t *testing.T) {
 func review(id, outcome string, at int64) db.InsertGateReviewParams {
 	return db.InsertGateReviewParams{
 		ID: id, BotID: "bot_primary", ThreadID: "thr_1", Surface: "mcp", Target: "mail/send", Fingerprint: "fp",
-		Request: `{"route":"m0"}`, Path: "stage2", Stage: 2, AuthorizedBy: "[]", Outcome: outcome, CreatedAt: at,
+		Request: `{"route":"m0"}`, Path: "stage2", Stage: 2, AuthorizedBy: "[]", Outcome: outcome, Card: "{}", CreatedAt: at,
 	}
 }
 

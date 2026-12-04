@@ -121,6 +121,9 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 
 // showConfirm 把确认卡作为 confirm 请求挂到对话上（RequestUI 对同一 id 幂等）。
 func (s *Service) showConfirm(ctx context.Context, row db.AssistantConfirmation) error {
+	if row.Action == actionGateReview {
+		return s.showGateCard(ctx, row)
+	}
 	var p confirmParams
 	_ = json.Unmarshal([]byte(row.Params), &p)
 	if p.TargetLabel == "" {
@@ -155,6 +158,10 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 		return
 	}
 	if row.ThreadID != threadID || row.State != confirmPending {
+		return
+	}
+	if row.Action == actionGateReview {
+		s.gateAnswered(ctx, row, response)
 		return
 	}
 	var resp struct {
@@ -236,7 +243,7 @@ func (s *Service) restoreConfirmations(ctx context.Context) {
 		return
 	}
 	for _, row := range rows {
-		if _, ok := s.confirmers[row.Action]; !ok {
+		if _, ok := s.confirmers[row.Action]; !ok && row.Action != actionGateReview {
 			s.expireConfirmation(ctx, row)
 			continue
 		}
@@ -268,5 +275,9 @@ func (s *Service) expireConfirmation(ctx context.Context, row db.AssistantConfir
 		return
 	}
 	s.th.WithdrawUI(ctx, row.ThreadID, row.ID)
+	if row.Action == actionGateReview {
+		s.gateExpired(ctx, row)
+		return
+	}
 	s.deliverConfirm(ctx, row, "expired without an answer.", "")
 }

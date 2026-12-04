@@ -711,6 +711,50 @@ func (q *Queries) ListOpenScheduleRuns(ctx context.Context) ([]ScheduleRun, erro
 	return items, nil
 }
 
+const listOpenScheduleRunsInThread = `-- name: ListOpenScheduleRunsInThread :many
+SELECT s.id AS schedule_id, s.name, s.prompt, s.created_by
+FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id
+WHERE r.thread_id = ?1 AND r.status IN ('running', 'needs_input')
+ORDER BY r.started_at DESC, r.id DESC
+`
+
+type ListOpenScheduleRunsInThreadRow struct {
+	ScheduleID string `json:"scheduleId"`
+	Name       string `json:"name"`
+	Prompt     string `json:"prompt"`
+	CreatedBy  string `json:"createdBy"`
+}
+
+// Delivered, unfinished runs (running / needs_input) in one thread with their schedule, newest first
+// (M42 gate: which schedule started the current turn, and whether the owner made it).
+func (q *Queries) ListOpenScheduleRunsInThread(ctx context.Context, threadID *string) ([]ListOpenScheduleRunsInThreadRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenScheduleRunsInThread, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenScheduleRunsInThreadRow{}
+	for rows.Next() {
+		var i ListOpenScheduleRunsInThreadRow
+		if err := rows.Scan(
+			&i.ScheduleID,
+			&i.Name,
+			&i.Prompt,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScheduleRuns = `-- name: ListScheduleRuns :many
 SELECT id, schedule_id, thread_id, "trigger", scheduled_for, missed, started_at, delivered_at, finished_at, status, error, payload FROM schedule_runs WHERE schedule_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?2
 `

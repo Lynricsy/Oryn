@@ -25,10 +25,10 @@ const watchdogText = "[Oryn watchdog · automatic] Your previous turn made no pr
 	"external action, check its state first."
 
 // watchdogState 是看门狗的内存状态（s.mu 保护）：last 是各对话上次处置的时间（毫秒），stopped 是已中止、等回到空闲后
-// 投说明的对话。
+// 投说明的对话及要投的说明（看门狗为 watchdogText，守门人熔断为 gateStopText）。
 type watchdogState struct {
 	last    map[string]int64
-	stopped map[string]bool
+	stopped map[string]string
 }
 
 // progressFn 返回对话的回合进度（测试可替换）。
@@ -60,12 +60,12 @@ func (s *Service) watchdog(ctx context.Context) {
 		}
 		s.mu.Lock()
 		if s.wdg.last == nil {
-			s.wdg.last, s.wdg.stopped = map[string]int64{}, map[string]bool{}
+			s.wdg.last, s.wdg.stopped = map[string]int64{}, map[string]string{}
 		}
 		recent := now-s.wdg.last[r.ID] < watchdogCooldown.Milliseconds()
 		if !recent {
 			s.wdg.last[r.ID] = now
-			s.wdg.stopped[r.ID] = true
+			s.wdg.stopped[r.ID] = watchdogText
 		}
 		s.mu.Unlock()
 		if recent {
@@ -83,21 +83,22 @@ func (s *Service) watchdog(ctx context.Context) {
 	}
 }
 
-// watchdogOnSettled 在被看门狗中止的对话离开 working 时（StateChanged，持线程锁）投说明：只动内存，投递在别的 goroutine。
+// watchdogOnSettled 在被中止的对话（看门狗、守门人熔断）离开 working 时（StateChanged，持线程锁）投说明：只动内存，
+// 投递在别的 goroutine。
 func (s *Service) watchdogOnSettled(ev threads.StateEvent) {
 	if ev.Prev != threads.StateWorking || ev.State == threads.StateWorking {
 		return
 	}
 	s.mu.Lock()
-	stopped := s.wdg.stopped[ev.ThreadID]
+	text := s.wdg.stopped[ev.ThreadID]
 	delete(s.wdg.stopped, ev.ThreadID)
 	s.mu.Unlock()
-	if !stopped {
+	if text == "" {
 		return
 	}
 	go func() {
 		s.markMainAutoTurn(ev.ThreadID)
-		if _, err := s.autoDeliverFn(context.Background(), ev.ThreadID, threads.AutoMessage{Text: watchdogText, Tag: ids.New("wdg")}, nil); err != nil {
+		if _, err := s.autoDeliverFn(context.Background(), ev.ThreadID, threads.AutoMessage{Text: text, Tag: ids.New("wdg")}, nil); err != nil {
 			slog.Warn("coord: 投递看门狗说明失败", "thread", ev.ThreadID, "err", err)
 			s.clearMainAutoTurn()
 		}

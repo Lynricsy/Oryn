@@ -347,3 +347,19 @@ func sentSet(addrs []string) map[string]bool {
 	}
 	return m
 }
+
+// RecipientValues 返回参数里抽出的收件人类目标（邮件地址、账号、电话）的规范形式（即 Target.Value），供调用方在 Decide 之前
+// 查这个 Bot 已发过哪些地址（Request.SentAddresses）。参数为空返回 nil；不是合法 JSON 返回错误。
+func RecipientValues(args json.RawMessage) ([]string, error) {
+	v, err := decodeArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, t := range extractTargets(v) {
+		if t.Recipient() {
+			out = append(out, t.Value)
+		}
+	}
+	return out, nil
+}

@@ -43,10 +43,10 @@ SELECT COUNT(*) FROM gate_recipients WHERE bot_id = @bot_id AND first_sent_at >=
 
 -- name: InsertGateReview :exec
 INSERT INTO gate_reviews (id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms,
-                          model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason,
+                          model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card,
                           confirmation_id, owner_turn, created_at, decided_at)
 VALUES (@id, @bot_id, @thread_id, @surface, @target, @fingerprint, @request, sqlc.narg(verdict), @path, @stage, @latency_ms,
-        @model, @recipients, @new_recipients, @authorized_by, sqlc.narg(schedule_id), @outcome, @reason,
+        @model, @recipients, @new_recipients, @authorized_by, sqlc.narg(schedule_id), @outcome, @reason, @card,
         sqlc.narg(confirmation_id), @owner_turn, @created_at, sqlc.narg(decided_at));
 
 -- name: GetGateReview :one
@@ -69,6 +69,14 @@ SELECT * FROM gate_reviews WHERE bot_id = @bot_id AND outcome = 'queued' ORDER B
 
 -- name: HasCardedGateReview :one
 SELECT CAST(EXISTS (SELECT 1 FROM gate_reviews WHERE bot_id = @bot_id AND outcome = 'carded') AS BOOLEAN) AS carded;
+
+-- Whether the thread has a gate card showing (the review then skips the quick first stage).
+-- name: HasCardedGateReviewInThread :one
+SELECT CAST(EXISTS (SELECT 1 FROM gate_reviews WHERE thread_id = @thread_id AND outcome = 'carded') AS BOOLEAN) AS carded;
+
+-- Bots with cards waiting in the queue (startup lights each queue's head when nothing of that bot is showing).
+-- name: ListGateQueueBots :many
+SELECT DISTINCT bot_id FROM gate_reviews WHERE outcome = 'queued' ORDER BY bot_id;
 
 -- name: GetGateReviewByConfirmation :one
 SELECT * FROM gate_reviews WHERE confirmation_id = CAST(@confirmation_id AS TEXT);

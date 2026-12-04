@@ -69,6 +69,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.mainStateChanged(ev)
 	s.recoveryOnWorking(ev)
 	s.watchdogOnSettled(ev)
+	s.gateTurnEnded(ev)
 	switch {
 	case ev.State == threads.StateError:
 	case ev.Prev == threads.StateWorking && (ev.State == threads.StateIdle || ev.State == threads.StateAwaitingInput):

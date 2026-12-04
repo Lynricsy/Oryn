@@ -37,7 +37,8 @@ CREATE INDEX gate_recipients_first_sent ON gate_recipients (bot_id, first_sent_a
 -- thread_id 不设外键：对话删除后记录仍保留。request 是重放所需的原始请求（MCP 为路由键 + JSON-RPC 体，oryn 为 op + args）；
 -- verdict 是第二阶段的输出 JSON，未到第二阶段时为 NULL。path 是判定路径，stage 是走到的审查阶段（0 未调模型）；
 -- recipients / new_recipients 是本次对外目标数与其中的新地址数（非对外为 0）；authorized_by 是判官引用的可信块条目 JSON；
--- schedule_id 是触发本回合的定时（同一定时至多一张待批卡）。
+-- schedule_id 是触发本回合的定时（同一定时至多一张待批卡）；card 是出卡时程序算好的卡面 JSON（排队的卡亮出、重启补亮时据此
+-- 重建，不出卡的记录为 '{}'）。
 CREATE TABLE gate_reviews (
     id              TEXT    PRIMARY KEY,                 -- grv_<ULID>
     bot_id          TEXT    NOT NULL REFERENCES bots (id),
@@ -60,6 +61,7 @@ CREATE TABLE gate_reviews (
     outcome         TEXT    NOT NULL CHECK (outcome IN ('allowed', 'skipped', 'blocked', 'refused', 'queued', 'carded',
                                                         'approved', 'denied', 'expired', 'failed')),
     reason          TEXT    NOT NULL DEFAULT '',
+    card            TEXT    NOT NULL DEFAULT '{}',
     confirmation_id TEXT,                                -- 亮卡后对应的 assistant_confirmations.id
     owner_turn      BOOLEAN NOT NULL,
     created_at      INTEGER NOT NULL,

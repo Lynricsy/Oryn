@@ -189,8 +189,11 @@ type Service struct {
 	inbox   inboxState
 	inboxMu sync.Mutex
 	wake    chan struct{}
-	// confirmers 是确认卡动作 → 主人批准后的执行函数（onConfirm 在 New 里登记，之后只读）。
+	// confirmers 是确认卡动作 → 主人批准后的执行函数（onConfirm 在 New 里登记，之后只读）。守门人卡（gate_review）不在这里：
+	// 作答、挂出与过期由 gate.go 处理。
 	confirmers map[string]confirmExec
+	// keeper 是 M42 守门人的引擎、执行器、熔断计数与卡片队列锁（gate.go）。
+	keeper gateKeeper
 	// api 是进程内的 REST 调用入口（SetAPI 设置；oryn 工具用）。
 	api API
 	// sentConfirm（仅测试）在一条确认结果投递成功之后调用。
@@ -266,6 +269,7 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.expireConfirmations(ctx)
 	s.restoreConfirmations(ctx)
+	s.restoreGateQueue(ctx)
 	s.interruptIntents(ctx)
 	s.noticeRecovery(ctx)
 	s.trimActions(ctx)
