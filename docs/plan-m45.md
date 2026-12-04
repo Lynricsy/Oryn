@@ -176,4 +176,13 @@ M45 要回答的是：**怎样在一台共享电脑上给每个 Bot 一块自己
 
 ## 执行记录
 
-（实施时逐步追加。）
+- **S3（2026-12-04，`bfe02447`）**：`0107_desktop_screens.sql`：`orb_desktops` 主键 `(orb_id, screen)`，加 `state`、`last_active_at`；`browser_profiles.holder_screen` 与按屏的部分唯一索引；屏幕 id 以 CHECK 约束校验（漏传 `Screen` 会直接报错，不会写进空 id）；新增触发器在 `holder_orb_id` 清空时一并清 `holder_screen`。偏离：`state` 与 `last_active_at` 由单独的 `SetOrbDesktopActivity` 写（sqlc 不能在 upsert 的冲突分支里做「未给就保留」），S4 在同一事务里接着调。
+- **S1+S2（2026-12-04，`9f36668e`）**：`internal/orbdrt/deskscreens.go` 屏幕管理器；每屏显示栈、dbus、CDP 前门（非 main 监听 `127.0.0.1:0`，park 后端口保留）、控制状态、录制器、执行器；desk 流按 `StreamHeader.Screen` 选屏，未知或启动失败回 `screen_unavailable`，绝不退回 main。偏离与补充：
+  - `screens[]` 只在这台 orb 出现过非 main 屏后才上报（线程 orb 与独立电脑的上报不变）；
+  - 额外的 schema：`LinkCtlProfileModeParams.screen`（跨屏接管 Profile 用）、`LinkDesktopScreen.readonlyReason`；
+  - 新屏缺省「不用 Profile」，浏览器不等控制面；`PUT|DELETE /desktop/profile?screen=` 会建出 park 状态的屏，便于首次使用前装载；
+  - 非 main 屏不跑工作区恢复脚本；
+  - omp 的 `oryn_tool_call` 不能按调用设 env（bash 继承进程 env，computer worker 取进程的 `DISPLAY`，`cdpUrl` 启动时读设置），所以必须每屏一个执行器；
+  - **实测**（本机 `:7`，Chromium 打开 `about:blank` 约 15 秒后）：显示栈 PSS 约 229 MiB（Chromium 9 个进程 205 MiB、Xvnc 16 MiB、openbox 7 MiB、dbus 1 MiB），空闲 omp 执行器 PSS 约 168 MiB；**每多一块屏约 400 MiB**。4 GB 的电脑同时活跃 4–5 块屏就会吃紧，文档要写明调大规格。
+- **S4（2026-12-04，`9f36668e`）**：`internal/desktop` 改用 `deskKey{OrbID, Screen}`；非 main 屏的 orbd 调用只在 orbd 声明 `desktop-screens` 时发出（旧 orbd 会忽略 `screen` 把请求落到 main），否则 `orbd_outdated`；上报里消失的屏标 `parked` 而不删行（行上挂着 Profile 绑定、本地修订与围栏）；park 循环先用镜像与控制面自己的 WS 观看者数筛选，再向 orbd 复核，写回失败只记日志继续 park（目录保留）；park 后租约仍留在这块屏上。偏离：`/desktop/proxy` 不分屏（出口转发器整台一个，助手电脑固定直连）；`HandOver` 只作用于 main（热换只发生在线程 orb）；`internal/server/adapters.go` 的 `orbs.Event` 转换改为逐字段拷贝。
+- **S5（2026-12-04，`9f36668e`）**：`compTarget.withScreen` 选屏；屏幕锁键 `<绑定键>/<屏幕>`、持有者为对话，错误码 `screen_busy`（409）；`screen_unavailable` 映射 503。偏离：先解析电脑再取锁（用屏幕锁还是 M44 整机租约取决于 orbd 是否支持多屏）；独立电脑在新 orbd 上也加屏幕锁（同一 Bot 的多个对话同样会踩踏）；电脑离线时 REST 的 `screen` 按是否上报过 `Orb.screens` 推断。复核时补了一处：旧 orbd 上给专职 Bot 借 Profile 原本会落到主 Bot 的 main 屏，改为回 `orbd_outdated`（`TestComputerProfileOldOrbd`）。
