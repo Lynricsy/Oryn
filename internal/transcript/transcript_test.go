@@ -6,7 +6,6 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +91,6 @@ func TestActiveBranch(t *testing.T) {
 	}
 	assert.Equal(t, []string{"u1", "x2", "v1"}, ids(ActiveBranch(off, new("v1"))))
 	assert.Equal(t, []string{"u1", "x2", "v1"}, ids(ActiveBranch(off, nil)))
-	assert.Equal(t, []int64{4, 5}, slices.Sorted(slices.Values(FileTailSeqs(off))))
 	// activeLeafId 为 null：该文件不贡献条目
 	off[3].Payload = json.RawMessage(`{"type":"model_usage","activeLeafId":null}`)
 	assert.Equal(t, []string{"v1"}, ids(ActiveBranch(off, new("v1"))))

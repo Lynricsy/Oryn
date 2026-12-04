@@ -2,39 +2,47 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
+// offBranchNowhere 是末条带 activeLeafId 但不指向任何条目（null 或非字符串）时交给 ActiveBranch 的最小 payload。
+var offBranchNowhere = json.RawMessage(`{"activeLeafId":null}`)
+
 // MainBranchLinks 返回线程 seq ≤ until 的主会话条目链路（Seq / File / EntryID / ParentID / Type，按 seq 升序），
-// 供 transcript.ActiveBranch 定活动分支。正文只读各主会话文件的末条：末条写在活动分支之外（迟到的 model_usage）时，
-// ActiveBranch 按它的 activeLeafId 定该文件的叶子，与 Web 的 branchPath 一致。
+// 供 transcript.ActiveBranch 定活动分支。不读任何正文进内存：各主会话文件末条的 activeLeafId 由 SQLite 就地取出，
+// 写在活动分支之外的末条（迟到的 model_usage）带上只含 activeLeafId 的最小 payload，ActiveBranch 据此定该文件的叶子，
+// 与 Web 的 branchPath 一致。
 func (s *Store) MainBranchLinks(ctx context.Context, threadID string, until int64) ([]transcript.Entry, error) {
 	rows, err := s.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: until})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	links := make([]transcript.Entry, len(rows))
-	for i, r := range rows {
-		links[i] = transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type}
-	}
-	tailSeqs := transcript.FileTailSeqs(links)
-	if len(tailSeqs) == 0 {
-		return links, nil
-	}
-	tails, err := s.Q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: tailSeqs})
+	tails, err := s.Q.ListMainFileTailLeaves(ctx, db.ListMainFileTailLeavesParams{ThreadID: threadID, UntilSeq: until})
 	if err != nil {
 		return nil, err
 	}
-	payloads := make(map[int64][]byte, len(tails))
+	off := map[int64]json.RawMessage{}
 	for _, t := range tails {
-		payloads[t.Seq] = t.Payload
-	}
-	for i := range links {
-		if p, ok := payloads[links[i].Seq]; ok {
-			links[i].Payload = p
+		switch t.LeafKind {
+		case "":
+		case "text":
+			p, err := json.Marshal(struct {
+				ActiveLeafID string `json:"activeLeafId"`
+			}{t.LeafID})
+			if err != nil {
+				return nil, err
+			}
+			off[t.Seq] = p
+		default:
+			off[t.Seq] = offBranchNowhere
 		}
+	}
+	links := make([]transcript.Entry, len(rows))
+	for i, r := range rows {
+		links[i] = transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, Payload: off[r.Seq]}
 	}
 	return links, nil
 }

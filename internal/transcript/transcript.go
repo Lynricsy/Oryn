@@ -116,22 +116,6 @@ func offBranchLeaf(payload json.RawMessage) (to string, off bool) {
 	return to, true
 }
 
-// FileTailSeqs 返回每个主会话文件最后一条非合成条目的 seq：只取了链路（不带 Payload）的调用方补上这些条目的 Payload，
-// ActiveBranch 才能认出写在活动分支之外的末条。
-func FileTailSeqs(entries []Entry) []int64 {
-	last := map[string]int64{}
-	for _, e := range entries {
-		if IsMainFile(e.File) && !isSynthetic(e.EntryID) {
-			last[e.File] = e.Seq
-		}
-	}
-	out := make([]int64, 0, len(last))
-	for _, seq := range last {
-		out = append(out, seq)
-	}
-	return out
-}
-
 // ToolCall 是 assistant 消息里的一次工具调用。
 type ToolCall struct {
 	ID, Name string

@@ -23,8 +23,12 @@ func TestMainBranchLinksOffBranchTail(t *testing.T) {
 		{ThreadID: th, File: "a.jsonl", EntryID: "x1", ParentID: ptr("u1"), Type: "message", Payload: []byte(`{"text":"x1"}`)},
 		{ThreadID: th, File: "a.jsonl", EntryID: "x2", ParentID: ptr("u1"), Type: "message", Payload: []byte(`{"text":"x2"}`)},
 		{ThreadID: th, File: "a.jsonl", EntryID: "m", ParentID: ptr("x1"), Type: "model_usage", Payload: []byte(`{"type":"model_usage","activeLeafId":"x2"}`)},
-		{ThreadID: th, File: "a/sub.jsonl", EntryID: "s1", Type: "message", Payload: []byte(`{}`)},
-		{ThreadID: th, File: "b.jsonl", EntryID: "v1", Type: "message", Payload: []byte(`{"text":"v1"}`)},
+		{ThreadID: th, File: "a.jsonl", EntryID: "__title__", Type: "title", Payload: []byte(`{"activeLeafId":"u1"}`)},
+		{ThreadID: th, File: "a/sub.jsonl", EntryID: "s1", Type: "message", Payload: []byte(`{"activeLeafId":null}`)},
+		// 末条正文不是合法 JSON 却含该键：当作在分支上，查询不出错
+		{ThreadID: th, File: "b.jsonl", EntryID: "v1", Type: "message", Payload: []byte(`not json "activeLeafId"`)},
+		{ThreadID: th, File: "c.jsonl", EntryID: "w1", Type: "message", Payload: []byte(`{"text":"w1"}`)},
+		{ThreadID: th, File: "c.jsonl", EntryID: "w2", ParentID: ptr("w1"), Type: "model_usage", Payload: []byte(`{"type":"model_usage","activeLeafId":null}`)},
 	} {
 		_, err := s.Q.UpsertEntry(ctx, e)
 		require.NoError(t, err)
@@ -32,13 +36,14 @@ func TestMainBranchLinksOffBranchTail(t *testing.T) {
 
 	links, err := s.MainBranchLinks(ctx, th, 100)
 	require.NoError(t, err)
-	var withPayload []string
+	payloads := map[string]string{}
 	for _, l := range links {
 		if len(l.Payload) > 0 {
-			withPayload = append(withPayload, l.EntryID)
+			payloads[l.EntryID] = string(l.Payload)
 		}
 	}
-	assert.Equal(t, []string{"m", "v1"}, withPayload, "只读各主会话文件末条的正文")
+	// 不带正文，只有末条写在分支之外时带上只含 activeLeafId 的最小 payload；合成条目与子 agent 文件不算末条
+	assert.Equal(t, map[string]string{"m": `{"activeLeafId":"x2"}`, "w2": `{"activeLeafId":null}`}, payloads)
 	var ids []string
 	for _, e := range transcript.ActiveBranch(links, ptr("v1")) {
 		ids = append(ids, e.EntryID)
