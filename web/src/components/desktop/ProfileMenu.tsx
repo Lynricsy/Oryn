@@ -1,6 +1,9 @@
 /**
- * Desktop 工具条最左的 Profile 菜单（M8 4.3）与「为 orb 选用 Profile」的流程钩子。
- * 菜单：各 Profile（当前的打勾；被别的 orb 持有的带「使用中」）、不使用 Profile、立即保存（仅独占持有时）、管理 Profile…
+ * Desktop 工具条最左的 Profile 菜单（M8 4.3、M36）与「为 orb 选用 Profile」的流程钩子。
+ * 触发钮是当前 Profile 的头像与名字。菜单顶部是头部卡片：有 Profile 时为头像、名字、「已登录约 N 个站点」（未知不显示）与「管理」
+ * （打开 `ProfileManageDialog`）；没有时说明不使用 Profile 意味着什么。
+ * 菜单项：各 Profile（带小头像，当前的打勾；被别的 orb 持有的带「使用中」）、不使用 Profile、新建 Profile…
+ * （`ProfileCreateDialog`，建好后对本 orb 发起切换）、立即保存（仅独占持有时）、管理 Profile…（设置页）。
  * 切换前用应用内确认（`confirmAction`）提示「当前浏览器会被关闭」。被占用（列表里有持有者，或 PUT 回 409 `profile_in_use`）时弹冲突对话框，
  * 由用户在「只读使用」与「接管」之间选择后重发。
  */
@@ -12,11 +15,14 @@ import { useBrowserProfiles, useSetOrbDesktopProfile } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { Menu, type MenuItem } from "../ui/primitives";
+import { Button, Menu, type MenuItem } from "../ui/primitives";
+import { ProfileAvatar } from "./ProfileAvatar";
 import {
 	type ConflictChoice,
 	ProfileConflictDialog,
 } from "./ProfileConflictDialog";
+import { ProfileCreateDialog } from "./ProfileCreateDialog";
+import { ProfileManageDialog } from "./ProfileManageDialog";
 import {
 	type OrbDesktopProfile,
 	type ProfileConflict,
@@ -24,6 +30,7 @@ import {
 } from "./profile-status";
 
 type Mode = Schemas["BrowserProfileMode"];
+type Profile = Schemas["BrowserProfile"];
 
 /** `useOrbProfileChoice` 的返回值。 */
 export interface OrbProfileChoice {
@@ -109,6 +116,75 @@ export function useOrbProfileChoice(
 	};
 }
 
+/** 菜单头部卡片：有 Profile 时头像、名字、站点数与「管理」；没有时一句说明。 */
+function ProfileCard({
+	current,
+	profile,
+	onManage,
+}: {
+	current: OrbDesktopProfile | undefined;
+	/** 列表里的当前 Profile（带头像色与站点数）；列表还没到时缺省 */
+	profile: Profile | undefined;
+	onManage: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	if (!current)
+		return (
+			<div
+				data-testid="profile-card"
+				className="flex items-start gap-2.5 px-2 py-2"
+			>
+				<span
+					aria-hidden
+					className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-inset text-muted"
+				>
+					<Icon name="minusCircle" size={16} />
+				</span>
+				<div className="flex min-w-0 flex-col gap-0.5">
+					<span className="font-medium text-fg text-sm">
+						{t("deskPanel.menu.none")}
+					</span>
+					<span className="text-faint text-xs leading-normal">
+						{t("deskPanel.card.noneHint")}
+					</span>
+				</div>
+			</div>
+		);
+	const sites = profile?.siteCount;
+	return (
+		<div
+			data-testid="profile-card"
+			className="flex items-center gap-2.5 px-2 py-2"
+		>
+			<ProfileAvatar profile={profile ?? current} size={32} />
+			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<span className="flex min-w-0 items-center gap-1.5 font-medium text-fg text-sm">
+					<span className="truncate">{current.name}</span>
+					{current.mode === "readonly" && (
+						<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
+					)}
+				</span>
+				{sites !== undefined && (
+					<span
+						data-testid="profile-card-sites"
+						className="text-muted text-xs tabular-nums"
+						title={t("deskPanel.card.sitesHint")}
+					>
+						{sites === 0
+							? t("deskPanel.card.noSites")
+							: t("deskPanel.card.sites", { count: sites })}
+					</span>
+				)}
+			</div>
+			{profile && (
+				<Button size="sm" variant="secondary" onClick={onManage}>
+					{t("deskPanel.card.manage")}
+				</Button>
+			)}
+		</div>
+	);
+}
+
 export function ProfileMenu({
 	orbId,
 	current,
@@ -127,6 +203,9 @@ export function ProfileMenu({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const profiles = useBrowserProfiles();
+	const [dialog, setDialog] = useState<"create" | "manage" | null>(null);
+	const list = profiles.data?.profiles ?? [];
+	const listed = current ? list.find((p) => p.id === current.id) : undefined;
 	// 浏览器在跑、或本地装着某个 Profile 时，切换会关闭当前浏览器：确认后再执行
 	const switchTo = async (run: () => void) => {
 		if (
@@ -141,12 +220,12 @@ export function ProfileMenu({
 		run();
 	};
 	const items: MenuItem[] = [
-		...(profiles.data?.profiles ?? []).map((p): MenuItem => {
+		...list.map((p): MenuItem => {
 			const other = p.holder && p.holder.orbId !== orbId ? p.holder : null;
 			return {
 				key: p.id,
 				label: p.name,
-				icon: "browser",
+				leading: <ProfileAvatar profile={p} size={14} />,
 				checked: current?.id === p.id,
 				hint: other ? t("deskPanel.menu.inUse") : undefined,
 				onSelect: () => {
@@ -173,6 +252,13 @@ export function ProfileMenu({
 				void switchTo(() => void choice.apply(""));
 			},
 		},
+		{
+			key: "new",
+			label: t("deskPanel.menu.new"),
+			icon: "plus",
+			onSelect: () => setDialog("create"),
+		},
+		// 第二部分：「出口」子菜单（跟随 Profile / 直连 / 各代理 / 管理代理…）插在这里
 		...(current?.status === "attached"
 			? [
 					{
@@ -193,28 +279,55 @@ export function ProfileMenu({
 	];
 	const label = current?.name ?? t("deskPanel.menu.noProfile");
 	return (
-		<Menu
-			align="left"
-			className="min-w-0 shrink"
-			items={items}
-			trigger={(p) => (
-				<button
-					type="button"
-					data-testid="desktop-profile-menu"
-					aria-label={t("deskPanel.menu.label", { name: label })}
-					title={t("deskPanel.menu.label", { name: label })}
-					disabled={choice.pending}
-					className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50 ${p["aria-expanded"] ? "bg-active text-fg" : "text-muted"}`}
-					{...p}
-				>
-					<Icon name="browser" size={14} className="shrink-0" />
-					<span className="min-w-0 truncate">{label}</span>
-					{current?.mode === "readonly" && (
-						<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
-					)}
-					<Icon name="chevronDown" size={11} className="shrink-0 text-faint" />
-				</button>
+		<>
+			<Menu
+				align="left"
+				className="min-w-0 shrink"
+				items={items}
+				header={
+					<ProfileCard
+						current={current}
+						profile={listed}
+						onManage={() => setDialog("manage")}
+					/>
+				}
+				trigger={(p) => (
+					<button
+						type="button"
+						data-testid="desktop-profile-menu"
+						aria-label={t("deskPanel.menu.label", { name: label })}
+						title={t("deskPanel.menu.label", { name: label })}
+						disabled={choice.pending}
+						className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50 ${p["aria-expanded"] ? "bg-active text-fg" : "text-muted"}`}
+						{...p}
+					>
+						{current ? (
+							<ProfileAvatar profile={listed ?? current} size={16} />
+						) : (
+							<Icon name="browser" size={14} className="shrink-0" />
+						)}
+						<span className="min-w-0 truncate">{label}</span>
+						{current?.mode === "readonly" && (
+							<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
+						)}
+						<Icon
+							name="chevronDown"
+							size={11}
+							className="shrink-0 text-faint"
+						/>
+					</button>
+				)}
+			/>
+			{dialog === "create" && (
+				<ProfileCreateDialog
+					onClose={() => setDialog(null)}
+					// 新建的 Profile 没人持有：照常走切换确认后直接选用
+					onCreated={(p) => void switchTo(() => void choice.apply(p.id))}
+				/>
 			)}
-		/>
+			{dialog === "manage" && listed && (
+				<ProfileManageDialog profile={listed} onClose={() => setDialog(null)} />
+			)}
+		</>
 	);
 }

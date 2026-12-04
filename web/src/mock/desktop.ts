@@ -1,21 +1,69 @@
 /**
- * mock 的浏览器 Profile 与 orb 桌面接口（M8，与控制面同形）：Profile 增删改查、orb 选用 / 切换 / 解除 Profile
+ * mock 的浏览器 Profile 与 orb 桌面接口（M8，与控制面同形）：Profile 增删改查（M36：头像色、站点数、Agent 选用）、orb 选用 / 切换 / 解除 Profile
  * （独占被占用 → 409 `ProfileInUseConflict`；只读 → 只读副本；接管 → 原持有者降级为只读并推送它的 `orb`）、
  * 立即保存（修订 +1）、浏览器启停、桌面控制（接管 / 交还；回合与 `desktop_ask_user` 由 server 的脚本经
  * `turn` / `setAsk` 驱动，状态推导同 orbd）；新建线程时按 `browserProfileId` / `profileMode` 给新 orb 定 Profile。
  * 任务栏（M25）：有桌面的 orb 都带镜像清单里的 6 个应用（`seed` 给夹具 orb 摆好初始窗口），启动 300ms 后出现新窗口，
  * 窗口操作立即生效；agent 操作中两者都回 409 `control_agent`。图标是中性的占位 SVG（`iconDataUrl` 供 `<img>` 拦截用）。
+ * 出口代理（M36）：增删改（凭据只记有无，响应不含 userinfo）、测试连通（约 0.8s；主机名含 `unreachable` / `badauth` /
+ * `refused` / `noecho` 时回对应错误码）、仍被引用时删除回 409 `ProxyInUseConflict`（引用来自夹具里的绑定与临时覆盖）。
  * 改动经 `setOrb` 写回内存并广播 `orb`。
  */
 import type { Orb, Project, Schemas } from "../api/client";
-import { browserProfiles, DESKTOP_THREADS } from "./fixtures";
+import {
+	browserProfiles,
+	browserProxies,
+	browserProxyBindings,
+	browserProxyOverrides,
+	DESKTOP_THREADS,
+} from "./fixtures";
 
 type Json = Record<string, unknown>;
 type Profile = Schemas["BrowserProfile"];
+type Proxy = Schemas["BrowserProxy"];
+type ProxyScheme = Schemas["BrowserProxyScheme"];
 type Holder = Schemas["BrowserProfileHolder"];
 type Mode = Schemas["BrowserProfileMode"];
 type Desktop = Schemas["OrbDesktop"];
 type Win = Schemas["OrbDesktopWindow"];
+
+const AVATAR_COLORS: readonly string[] = [
+	"red",
+	"orange",
+	"yellow",
+	"green",
+	"teal",
+	"blue",
+	"purple",
+	"pink",
+];
+
+/**
+ * 解析代理 URL（规则同控制面 `parseProxyURL` 的要点）：`http|https|socks5h`、端口必填、不带路径；
+ * 返回去掉 userinfo 的 URL 与是否带凭据，非法时返回原因。
+ */
+function parseProxyUrl(
+	raw: string,
+): { url: string; scheme: ProxyScheme; auth: boolean } | string {
+	const m =
+		/^([a-z0-9]+):\/\/(?:([^@/]*)@)?([^/@:[\]]+|\[[^\]]+\]):(\d{1,5})$/i.exec(
+			raw.trim(),
+		);
+	if (!m) return "url: want scheme://[user:pass@]host:port";
+	const scheme = (m[1] ?? "").toLowerCase();
+	if (scheme === "socks5") return "url: use socks5h";
+	if (scheme !== "http" && scheme !== "https" && scheme !== "socks5h")
+		return "url: scheme";
+	const port = Number(m[4]);
+	if (port < 1 || port > 65535) return "url: port";
+	const userinfo = m[2];
+	if (userinfo !== undefined && !userinfo.split(":")[0]) return "url: user";
+	return {
+		url: `${scheme}://${(m[3] ?? "").toLowerCase()}:${port}`,
+		scheme,
+		auth: userinfo !== undefined,
+	};
+}
 
 /** 任务栏应用：与镜像的 `desktop-apps.json` 同序同名；`title` 是新窗口的标题，`glyph` 是占位图标里的线条。 */
 const APPS = [
@@ -88,6 +136,14 @@ const err = (code: string, message: string, status: number) =>
 
 export class MockDesktop {
 	readonly profiles: Profile[] = structuredClone(browserProfiles);
+	readonly proxies: Proxy[] = structuredClone(browserProxies);
+	/** 代理的引用：Profile → 代理、orb 临时覆盖 → 代理（mock 内部，见 fixtures） */
+	private readonly proxyBindings = new Map(
+		Object.entries(browserProxyBindings),
+	);
+	private readonly proxyOverrides = new Map(
+		Object.entries(browserProxyOverrides),
+	);
 	private seq = 0;
 	/** 桌面控制：用户接管时间、回合中的 orb、待答的桌面请求（按 orb）。 */
 	private readonly held = new Map<string, number>();
@@ -377,9 +433,13 @@ export class MockDesktop {
 		if (p === "browser-profiles") {
 			if (m === "GET") return json({ profiles: this.sorted() });
 			if (m !== "POST") return null;
-			const name = String((await body()).name ?? "").trim();
+			const b = await body();
+			const name = String(b.name ?? "").trim();
 			if (!name || [...name].length > 40)
 				return err("invalid_request", "name", 400);
+			const color = b.avatarColor;
+			if (color !== undefined && !AVATAR_COLORS.includes(String(color)))
+				return err("invalid_request", "avatarColor", 400);
 			if (this.profiles.some((x) => x.name === name))
 				return err("profile_name_taken", name, 409);
 			if (this.profiles.length >= 50) return err("profile_limit", "50", 409);
@@ -389,6 +449,7 @@ export class MockDesktop {
 				name,
 				revision: 0,
 				sizeBytes: 0,
+				...(color ? { avatarColor: color as Profile["avatarColor"] } : {}),
 				agentSelectable: false,
 				createdAt: now,
 				updatedAt: now,
@@ -402,18 +463,35 @@ export class MockDesktop {
 			const cur = this.profiles[i];
 			if (!cur) return err("profile_not_found", one[1] ?? "", 404);
 			if (m === "PATCH") {
-				const name = String((await body()).name ?? "").trim();
-				if (!name || [...name].length > 40)
-					return err("invalid_request", "name", 400);
-				if (this.profiles.some((x) => x.name === name && x.id !== cur.id))
-					return err("profile_name_taken", name, 409);
-				cur.name = name;
+				const b = (await body()) as Schemas["BrowserProfilePatch"];
+				if (Object.keys(b).length === 0)
+					return err("invalid_request", "empty patch", 400);
+				const name = b.name === undefined ? undefined : b.name.trim();
+				if (name !== undefined) {
+					if (!name || [...name].length > 40)
+						return err("invalid_request", "name", 400);
+					if (this.profiles.some((x) => x.name === name && x.id !== cur.id))
+						return err("profile_name_taken", name, 409);
+				}
+				if (
+					b.avatarColor !== undefined &&
+					b.avatarColor !== "" &&
+					!AVATAR_COLORS.includes(b.avatarColor)
+				)
+					return err("invalid_request", "avatarColor", 400);
+				if (name !== undefined) cur.name = name;
+				if (b.avatarColor === "") delete cur.avatarColor;
+				else if (b.avatarColor !== undefined)
+					cur.avatarColor = b.avatarColor as Profile["avatarColor"];
+				if (b.agentSelectable !== undefined)
+					cur.agentSelectable = b.agentSelectable;
 				cur.updatedAt = Date.now();
 				return json(cur);
 			}
 			if (m === "DELETE") {
 				if (cur.holder) return this.conflict(cur);
 				this.profiles.splice(i, 1);
+				this.proxyBindings.delete(cur.id);
 				for (const proj of this.deps.projects())
 					if (proj.defaultBrowserProfileId === cur.id)
 						delete proj.defaultBrowserProfileId;
@@ -421,6 +499,8 @@ export class MockDesktop {
 			}
 			return null;
 		}
+		if (p === "browser-proxies" || p.startsWith("browser-proxies/"))
+			return this.proxyRoute(p, m, body);
 		const appOp = /^orbs\/([^/]+)\/desktop\/apps\/([^/]+)\/(launch|icon)$/.exec(
 			p,
 		);
@@ -502,6 +582,155 @@ export class MockDesktop {
 			if (b.action === "release") this.held.delete(orb.id);
 			else if (!this.held.has(orb.id)) this.held.set(orb.id, Date.now());
 			return json(this.pushControl(orb.id));
+		}
+		return null;
+	}
+
+	/** 409 `proxy_in_use` 的引用方：绑定它的 Profile 与临时覆盖它的 orb（用代表线程标识）。 */
+	private proxyRefs(id: string): Schemas["ProxyInUseConflict"] | null {
+		const profiles = [...this.proxyBindings]
+			.filter(([, px]) => px === id)
+			.flatMap(([pid]) => {
+				const p = this.profiles.find((x) => x.id === pid);
+				return p ? [{ id: p.id, name: p.name }] : [];
+			});
+		const orbs = [...this.proxyOverrides]
+			.filter(([, px]) => px === id)
+			.map(([orbId]): Schemas["ProxyInUseOrb"] => {
+				const threadId = this.deps.orbs.get(orbId)?.threadIds[0];
+				const threadTitle = threadId
+					? this.deps.threadTitle(threadId)
+					: undefined;
+				return {
+					id: orbId,
+					...(threadId ? { threadId } : {}),
+					...(threadTitle ? { threadTitle } : {}),
+				};
+			});
+		if (profiles.length === 0 && orbs.length === 0) return null;
+		return {
+			code: "proxy_in_use",
+			message: `proxy ${id} is in use`,
+			proxyId: id,
+			profiles,
+			orbs,
+		};
+	}
+
+	/** 测试连通：主机名里的关键字决定失败方式，其余成功（出口 IP 由 id 定，延迟带一点抖动）。 */
+	private async testProxy(px: Proxy): Promise<Response> {
+		// tsconfig 的 lib 不含 Promise.withResolvers
+		await new Promise((r) => setTimeout(r, 800));
+		const host = px.url.split("://")[1] ?? "";
+		const code = host.includes("unreachable")
+			? "proxy_unreachable"
+			: host.includes("badauth")
+				? "proxy_auth_failed"
+				: host.includes("refused")
+					? "proxy_refused"
+					: host.includes("noecho")
+						? "ip_echo_failed"
+						: undefined;
+		const at = Date.now();
+		const latencyMs = 120 + Math.round(Math.random() * 180);
+		if (code) {
+			px.lastTest = { at, error: code };
+			return json({
+				ok: false,
+				latencyMs,
+				error: { code, message: `mock ${code}` },
+			} satisfies Schemas["BrowserProxyTestResult"]);
+		}
+		let n = 0;
+		for (const ch of px.id) n = (n * 31 + ch.charCodeAt(0)) % 250;
+		const exitIp = `203.0.113.${n + 1}`;
+		px.lastTest = { at, exitIp };
+		return json({
+			ok: true,
+			exitIp,
+			latencyMs,
+		} satisfies Schemas["BrowserProxyTestResult"]);
+	}
+
+	/** `browser-proxies[/{id}[/test]]`。 */
+	private async proxyRoute(
+		p: string,
+		m: string,
+		body: () => Promise<Json>,
+	): Promise<Response | null> {
+		if (p === "browser-proxies") {
+			if (m === "GET")
+				return json({
+					proxies: [...this.proxies].sort((a, b) =>
+						a.name.localeCompare(b.name),
+					),
+				});
+			if (m !== "POST") return null;
+			const b = await body();
+			const name = String(b.name ?? "").trim();
+			if (!name || [...name].length > 40)
+				return err("invalid_request", "name", 400);
+			const u = parseProxyUrl(String(b.url ?? ""));
+			if (typeof u === "string") return err("invalid_request", u, 400);
+			if (this.proxies.some((x) => x.name === name))
+				return err("proxy_name_taken", name, 409);
+			if (this.proxies.length >= 50) return err("proxy_limit", "50", 409);
+			const now = Date.now();
+			const created: Proxy = {
+				id: `bpx_01MOCK${String(this.seq++).padStart(19, "0")}`,
+				name,
+				url: u.url,
+				scheme: u.scheme,
+				hasCredentials: u.auth,
+				createdAt: now,
+				updatedAt: now,
+			};
+			this.proxies.push(created);
+			return json(created, 201);
+		}
+		const one = /^browser-proxies\/([^/]+)(\/test)?$/.exec(p);
+		if (!one) return null;
+		const i = this.proxies.findIndex((x) => x.id === one[1]);
+		const cur = this.proxies[i];
+		if (!cur) return err("proxy_not_found", one[1] ?? "", 404);
+		if (one[2]) return m === "POST" ? this.testProxy(cur) : null;
+		if (m === "PATCH") {
+			const b = (await body()) as Schemas["BrowserProxyPatch"];
+			if (Object.keys(b).length === 0)
+				return err("invalid_request", "empty patch", 400);
+			const name = b.name === undefined ? undefined : b.name.trim();
+			if (name !== undefined) {
+				if (!name || [...name].length > 40)
+					return err("invalid_request", "name", 400);
+				if (this.proxies.some((x) => x.name === name && x.id !== cur.id))
+					return err("proxy_name_taken", name, 409);
+			}
+			const u = b.url === undefined ? undefined : parseProxyUrl(b.url);
+			if (typeof u === "string") return err("invalid_request", u, 400);
+			if (u?.auth && b.clearCredentials)
+				return err("invalid_request", "url with credentials and clear", 400);
+			if (name !== undefined) cur.name = name;
+			// 地址或凭据变了：清空上次测试结果（同控制面）
+			let changed = false;
+			if (u) {
+				changed = u.url !== cur.url || u.auth;
+				cur.url = u.url;
+				cur.scheme = u.scheme;
+				if (u.auth) cur.hasCredentials = true;
+			}
+			if (b.clearCredentials && cur.hasCredentials) {
+				cur.hasCredentials = false;
+				changed = true;
+			}
+			if (changed) delete cur.lastTest;
+			cur.updatedAt = Date.now();
+			return json(cur);
+		}
+		if (m === "DELETE") {
+			const refs = this.proxyRefs(cur.id);
+			if (refs) return json(refs, 409);
+			this.proxies.splice(i, 1);
+			return new Response(null, { status: 204 });
 		}
 		return null;
 	}

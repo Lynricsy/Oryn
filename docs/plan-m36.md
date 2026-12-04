@@ -671,3 +671,22 @@ browser_proxy:
 - `apipolicy.go` 按 D2 分级：read 144、write 90、confirm 65、deny 139（write 只 +1：`setOrbDesktopProxy` 属 S5）；`apispec_test.go` 的操作数 433 → 438，`skill_test.go` 允许的操作 297 → 299。
 - 装配：`server.go` 构造 `browserproxy.New(Config{Box, Settings: cfg.BrowserProxy}, Store, Orbs)`，`api.BrowserProxiesDeps`；`ServeStream`、resolver、`HandleStream` 留给 S5。
 - 验收：`go test ./internal/browserproxy/ ./internal/egress/ ./internal/nettunnel/ ./internal/config/ ./internal/coord/ ./internal/api/ ./internal/store/ ./internal/ids/ -count=1`、`go test -race ./internal/browserproxy/ ./internal/nettunnel/ ./internal/egress/`、`go vet ./...`、`make lint-spec`（3 条警告与 main 相同）、`make check-gen` 通过。
+
+### S7（第一部分）Profile 菜单、管理弹层与代理设置（2026-12-04）
+
+- `Menu` 增加 `header`（只在顶层、渲染在菜单项之上）：其中的按钮或链接被点击时先执行它自己的 onClick，再关菜单、把焦点还给触发钮（同选中菜单项；否则随后打开的对话框记不到打开者，且菜单在捕获阶段拦 Escape 会吞掉对话框的 Esc）。
+- 新组件（`web/src/components/desktop/`）：
+  - `ProfileAvatar`：`firstGrapheme`（`Intl.Segmenter` 字素、转大写）+ `.avatar` + `hueVar(threadHue(c))`，圆形；`profileColor` 在没有 `avatarColor` 时用 `id` 的 FNV-1a 哈希在 `THREAD_COLORS` 里选。新建对话框里还没有 id 又选「自动」时用中性底色。同文件的 `ProfileColorPicker`：原生 radio 组，「自动」加 8 色（色点用 `.thread-mark`，「自动」显示按 id 实际会取到的颜色）。
+  - `ProfileCreateDialog`：从设置页的旧 `NameDialog` 抽出，加颜色；`validProfileName` 随之移到这里（出口代理的名字同一规则）。颜色为「自动」时请求体不带 `avatarColor`。
+  - `ProfileManageDialog`：改名、颜色、「允许 Agent 选用」开关与风险说明、删除；保存只发改动过的字段（颜色改回自动发空串），什么都没改直接关闭。删除：被独占持有时禁用并写明持有方；列表过期撞上 409 `profile_in_use` 时用 `profileConflictOf` 显示持有方。
+- `ProfileMenu`：触发钮换成头像（没有 Profile 时仍是浏览器图标）；头部卡片（`ProfileCard`，`data-testid=profile-card`）；菜单项为各 Profile（`leading` 小头像）、不使用、新建 Profile…、立即保存、管理 Profile…。新建成功后经 `switchTo`（浏览器在跑或已有 Profile 时先确认）再 `choice.apply(newId)`。
+- 设置页：旧的「⋯ → 重命名 / 删除」整体换成行尾「管理」按钮（删除进了管理弹层，行内不再有 ⋯）；行首用头像（`GroupRow` 新增 `leading`，与 `icon` 二选一），标题旁「Agent 可选」徽标，meta 加站点数。同页新增 `BrowserProxiesGroup` 与 `ProxyEditDialog`（`web/src/pages/settings/`）：
+  - URL 输入框的密码掩码：显示串里密码段逐个 UTF-16 单元换成「•」，长度不变；`applyMaskedEdit` 以编辑后的光标为界把对显示串的改动映射回实际值（一串相同的掩码只比前后缀分不清删的是哪一个），光标在重新掩码后恢复。密码在输入 `@` 之前还认不出是密码，这一段会明文显示（粘贴整条 URL 时不出现）。
+  - 编辑：URL 没改不发 `url`；「清除凭据」在 URL 带 userinfo 时禁用（服务端对两者同时出现回 400）。
+  - 测试连通：`useTestBrowserProxy` 带 `mutationKey`，行内用 `useBrowserProxyTestState(id)`（`useMutationState`）按代理 id 读最近一次结果，所以保存后由分组发起的自动测试与行内「测试」显示在同一处；本次结果带延迟，否则显示服务端的 `lastTest`。错误码 `proxy_unreachable|proxy_auth_failed|proxy_refused|ip_echo_failed` 有文案，其余退回服务端消息。
+  - 删除 409 `proxy_in_use`：行下列出绑定它的 Profile 与临时覆盖它的 orb（代表线程标题，有线程时链接过去）。
+- queries：`useCreateBrowserProfile` 改收 `BrowserProfileCreate`；`useRenameBrowserProfile` 泛化为 `useUpdateBrowserProfile({id, patch})`；新增 `useBrowserProxies`、`useCreateBrowserProxy`、`useUpdateBrowserProxy`、`useDeleteBrowserProxy`、`useTestBrowserProxy`、`useBrowserProxyTestState`。`describeError` 的友好错误码加 `proxy_not_found|proxy_name_taken|proxy_limit|proxy_in_use`。
+- mock：Profile POST / PATCH 接受新字段（PATCH 各字段独立、可只发一项）；`browser-proxies` 增删改、测试（约 0.8s，主机名含 `unreachable` / `badauth` / `refused` / `noecho` 时回对应错误码）与 409。Profile 上还没有 `proxyId`，引用关系暂存在 mock 内部（fixtures 的 `browserProxyBindings`、`browserProxyOverrides`：「工作账号」绑定、Docker 线程的 orb 覆盖「家里宽带」）。fixtures 里「工作账号」蓝色、14 个站点、允许 Agent 选用；「GitHub 测试号」0 个站点；「淘宝采购」橙色、站点数未知。
+- i18n：`deskPanel.menu.new`、`deskPanel.card.*`（站点数用 `_one/_other`）、`browserProfiles.*`（管理、颜色、Agent 选用、`proxy.*`）；删掉不再使用的 `browserProfiles.rename/renameTitle`；设置搜索关键词加「代理 出口 proxy egress」。
+- 留给第二部分的挂载点（代码里有注释标明）：`ProfileMenu` 菜单项「新建 Profile…」之后插「出口」子菜单；`ProfileManageDialog` 颜色之后插绑定代理下拉（`BrowserProfilePatch.proxyId`）；设置页 Profile 行标题里 Agent 徽标之前放代理名（`proxyName`）。届时 mock 的 `browserProxyBindings` 换成 Profile 上的 `proxyId`。
+- 验收：`cd web && bun run check` 通过；`bun run test` 410 个文件、4219 个用例全部通过（新增 `ProfileMenu.test.tsx` 5 个，`BrowserProfilesSettings.test.tsx` 扩到 16 个）。mock 模式实际界面（亮 / 暗）截图：设置页的 Profile 行与代理分组、新增代理（密码掩码）、新增后自动测试、删除 409 引用方、管理弹层、桌面 Profile 菜单头部卡片与从菜单打开的管理弹层。
