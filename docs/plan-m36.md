@@ -489,9 +489,9 @@ browser_proxy:
    - 新增 `images/orb/chromium-policy.json`（内容见「已定决策」的细则；本步还不接入 Dockerfile）。
    - 新增 `internal/orbdrt/browserproxy_probe_test.go`：
      - 只有设置了 `ORYN_M36_CHROMIUM=1`，并且 `/etc/chromium/policies/managed/oryn.json` 与该文件逐字节相同时才运行，否则 `t.Skip`；
-     - 测试内用一个最小的记录型代理（CONNECT 加 absolute-form）监听 `127.0.0.1:7824`，起 headless Chromium，加上 `--log-net-log`。
+     - 测试内用一个最小的记录型代理（CONNECT 加 absolute-form）监听 `127.0.0.1:7824`，起 headless Chromium，加上 `--log-net-log`。NetLog 只有浏览器正常退出才会写完整：经 DevTools `Browser.close` 关闭（SIGTERM 下 headless Chromium 会退出但不收尾 NetLog）。
    - 断言并记录以下各项：
-     1. `https://m36.test/` 让代理收到 `CONNECT m36.test:443`，收到的是主机名而不是 IP。`.test` 本身不可解析，页面能加载就说明 Chromium 没有在本地做 DNS 解析；net-log 里也没有针对 `m36.test` 的 `HOST_RESOLVER` 任务。
+     1. `https://m36.test/` 让代理收到 `CONNECT m36.test:443`，收到的是主机名而不是 IP。`.test` 本身不可解析，页面能加载就说明 Chromium 没有在本地做 DNS 解析；NetLog 里也没有针对 `m36.test` 及其子域的 `HOST_RESOLVER_MANAGER_JOB`（只有要查网络时才会建 Job）。阳性对照：不带点、命中 `<local>` 旁路而直连的 `m36probe`，在同样采集的 NetLog 里必须有解析 Job。经代理的目标出现在 `HOST_RESOLVER_MANAGER_REQUEST` 里是允许的：这类请求只查缓存和 hosts 文件（任务序列 `[4,9]`），不会发 DNS（见实施记录）。
      2. `http://m36.test/` 走 absolute-form。
      3. `ws://` 与 `wss://` 走 CONNECT。
      4. 用 `--origin-to-force-quic-on=127.0.0.1:<udp>` 让 Chromium 直接对回环源站发 QUIC（源站写 IP，`localhost` 会解析到 `::1`），该 UDP 端口收不到任何包（`QuicAllowed` 生效）。
@@ -603,8 +603,11 @@ browser_proxy:
 - 运行环境：本 orb（Chromium 158.0.8127.88，Arch），桌面 Chromium 当时处于停止状态；没有可用的沙箱 provider，所以在本机临时替换策略文件，跑完立即恢复（恢复后核对文件仍是 `ProxyMode: direct`）。
 - 运行方式（与原验收命令的出入）：包内测试的 TestMain 把假的 `chromium` 放在 `PATH` 最前面，探针改为固定用 `/usr/bin/chromium`（`ORYN_M36_CHROMIUM_BIN` 可覆盖）；先 `go test -c` 再在包目录下执行测试二进制：
   `sudo install -m0644 images/orb/chromium-policy.json /etc/chromium/policies/managed/oryn.json && (cd internal/orbdrt && ORYN_M36_CHROMIUM=1 /tmp/orbdrt.test -test.run TestBrowserProxyChromiumProbe -test.v)`，跑完 `sudo install` 回原文件。
-- 结果：正式模式 `--- PASS: TestBrowserProxyChromiumProbe (10.86s)`；第 4、5 项的阳性对照（`ORYN_M36_CONTROL=1`）`--- PASS (7.82s)`。
-  1. https 经 `CONNECT m36.test:443` 取到响应，代理收到的是主机名（`.test` 本地不可解析，说明 DNS 由代理侧负责）。
+- 结果：正式模式 `--- PASS: TestBrowserProxyChromiumProbe (15.08s)`；第 4、5 项的阳性对照（`ORYN_M36_CONTROL=1`）`--- PASS (7.84s)`。
+  1. https 经 `CONNECT m36.test:443` 取到响应，代理收到的是主机名。NetLog（经 `Browser.close` 正常关闭后的完整文件）里没有任何解析 Job；阳性对照中直连的 `m36probe` 有 1 个解析 Job。
+     - 计划原文是「没有任何 `HOST_RESOLVER` 事件」，按这个字面判据不通过：经代理的每个目标（`m36.test`、60 个 `h*.m36.test`、Chromium 自己的 `www.google.com` 等，共 64 种主机）都有一次 `HOST_RESOLVER_MANAGER_REQUEST`。这些请求的任务序列只有 `[4,9]`（只查缓存和 hosts 文件），会发 DNS 的解析是 `[4,9,0]` 并另建 Job。
+     - strace 全程（`connect` / `sendto` / `sendmmsg`）没有任何发往 `127.0.0.11:53` 的调用；唯一的 `8.8.8.8:53` 是用于选择源地址的 UDP `connect`，没有发包。可解析的 `www.google.com` 也在这类请求里立即得到 `ERR_NAME_NOT_RESOLVED`。
+     - 结论：这些请求不产生 DNS 流量，所以判据改为「没有解析 Job」，并用会真正发 DNS 的直连主机做阳性对照。
   2. http 走 absolute-form。
   3. `ws://` 与 `wss://` 都打开，走 `CONNECT m36.test:80` / `:443`。
   4. 强制 QUIC 的回环源站：正式策略下收到 0 个 UDP 包；对照策略（仅 `QuicAllowed=true`）下收到 6 个。最初的版本用 Alt-Svc 宣告加 `localhost` 源站，对照策略下也是 0 个包（`localhost` 先解析到 `::1`），那一版的「0 个包」不构成证据，已改为现在的写法。
@@ -612,7 +615,7 @@ browser_proxy:
   6. `127.0.0.1` 与 `localhost` 直连源站，没有经过代理。Chromium 自身的后台请求（`www.google.com`、`accounts.google.com`、`clients2.google.com` 时间同步）照常经代理，属预期。
   7. 60 个长轮询全部完成，代理上同时在线连接峰值 65（`MaxConnectionsPerProxy` 生效）。
   8. 设计预览同款 headless 参数的 Chromium 同样读取策略、经代理。
-  9. 归属：桌面连接 70 条全部判为 `desktop`，0 条 `other`、0 条 `unknown`；桌面连接单次查找 p99 **1.02–1.48ms**（< 2ms，多次运行）；测试进程自己的连接判为 `other`；浏览器重启（杀掉后立即重新拉起）期间 114 条连接全部 `desktop`；`/proc` 不可读时判为 `unknown`。
+  9. 归属：桌面连接 70 条全部判为 `desktop`，0 条 `other`、0 条 `unknown`；桌面连接单次查找 p99 **0.99–1.48ms**（< 2ms，多次运行）；测试进程自己的连接判为 `other`；浏览器重启（杀掉后立即重新拉起）期间 114 条连接全部 `desktop`；`/proc` 不可读时判为 `unknown`。
   10. 本机没有 Playwright 自带的 Chromium。
 - 过程中修正的归属实现（已写回第 3 节）：最初每次查找都读 `/proc/net/tcp` 全表并扫描所有进程的 fd，并发 60 条时桌面连接 p99 为 18–36ms，且有 2 条因竞态判成 `unknown`；改用 sock_diag 精确查询 inode、只扫网络服务进程、共享 inode 索引后降到 1.02ms，`unknown` 消失。
 - 结论：第 1–8 项全部通过，第 4、5 项有阳性对照，可以进入 S3；D5 的前提（`/proc/<pid>/fd` 对 `user` 可读、p99 < 2ms）成立，按建议方案实现「只有桌面 Chromium 跟随所选出口」。

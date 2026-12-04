@@ -610,23 +610,122 @@ func probeEnv(dir string) []string {
 	return append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+dir, "XDG_CACHE_HOME="+dir)
 }
 
-// probeStart 起一个常驻的 headless Chromium（独立进程组），返回进程组号与停止函数。
-func probeStart(t *testing.T, bin, url string) (int, func()) {
+// probeStart 起一个常驻的 headless Chromium（独立进程组），extra 追加在 URL 之前。返回进程组号与停止函数：
+// stop(false) 直接 SIGKILL 整个进程组；stop(true) 经 DevTools 发 Browser.close 让浏览器正常退出（NetLog 才会写完整；
+// SIGTERM 下 headless Chromium 会退出但不收尾 NetLog），10s 内没退再 SIGKILL。
+func probeStart(t *testing.T, bin, url string, extra ...string) (int, func(graceful bool)) {
 	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command(bin, probeChromiumArgs(dir, "--remote-debugging-port=0", url)...)
+	args := append(append([]string{"--remote-debugging-port=0"}, extra...), url)
+	cmd := exec.Command(bin, probeChromiumArgs(dir, args...)...)
 	cmd.Env = probeEnv(dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	require.NoError(t, cmd.Start())
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
 	var once sync.Once
-	stop := func() {
+	stop := func(graceful bool) {
 		once.Do(func() {
+			if graceful {
+				if err := probeBrowserClose(dir); err != nil {
+					t.Logf("Browser.close 失败：%v", err)
+				}
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Log("Chromium 收到 Browser.close 后 10s 未退出，改用 SIGKILL")
+				}
+			}
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			_ = cmd.Wait()
+			<-done
 		})
 	}
-	t.Cleanup(stop)
+	t.Cleanup(func() { stop(false) })
 	return cmd.Process.Pid, stop
+}
+
+// probeBrowserClose 读 user-data-dir 下的 DevToolsActivePort，经浏览器级 DevTools 连接发 Browser.close。
+func probeBrowserClose(dir string) error {
+	b, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) < 2 {
+		return fmt.Errorf("DevToolsActivePort 内容不完整：%q", b)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws://127.0.0.1:"+lines[0]+lines[1], nil)
+	if err != nil {
+		return err
+	}
+	defer c.CloseNow()
+	if err := c.Write(ctx, websocket.MessageText, []byte(`{"id":1,"method":"Browser.close"}`)); err != nil {
+		return err
+	}
+	// 浏览器关闭时会断开连接；读到应答或连接断开都算发出成功。
+	_, _, _ = c.Read(ctx)
+	return nil
+}
+
+// probeNetLogResolves 解析 --log-net-log 写出的 NetLog（必须是浏览器正常退出后的完整 JSON），返回两类主机的出现次数：
+//   - jobs：HOST_RESOLVER_MANAGER_JOB 的 params.host。只有真正要查网络（SYSTEM / DNS / 安全 DNS / mDNS 任务）时
+//     HostResolverManager 才会建 Job，这是「本地做了 DNS 解析」的判据。
+//   - requests：HOST_RESOLVER_MANAGER_REQUEST 的 params.host。经代理的目标也会出现在这里：实测 Chromium 158 对每个
+//     经代理的请求都会发一次只查缓存与 hosts 文件的本地请求（任务序列 [4,9]，不建 Job，strace 下没有任何 :53 系统调用，
+//     可解析的 www.google.com 也立即返回 ERR_NAME_NOT_RESOLVED），它不产生 DNS 流量，只记录不判失败。
+func probeNetLogResolves(t *testing.T, path string) (jobs, requests map[string]int) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var nl struct {
+		Constants struct {
+			LogEventTypes map[string]int `json:"logEventTypes"`
+		} `json:"constants"`
+		Events []struct {
+			Type   int             `json:"type"`
+			Params json.RawMessage `json:"params"`
+		} `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal(data, &nl), "NetLog 不是完整 JSON（浏览器没有正常退出？）")
+	jobType, ok1 := nl.Constants.LogEventTypes["HOST_RESOLVER_MANAGER_JOB"]
+	reqType, ok2 := nl.Constants.LogEventTypes["HOST_RESOLVER_MANAGER_REQUEST"]
+	require.True(t, ok1 && ok2, "NetLog 常量表里缺 HOST_RESOLVER_MANAGER_JOB / _REQUEST")
+	jobs, requests = map[string]int{}, map[string]int{}
+	for _, e := range nl.Events {
+		if (e.Type != jobType && e.Type != reqType) || len(e.Params) == 0 {
+			continue
+		}
+		var p struct {
+			Host string `json:"host"`
+		}
+		if json.Unmarshal(e.Params, &p) != nil || p.Host == "" {
+			continue
+		}
+		if e.Type == jobType {
+			jobs[p.Host]++
+		} else {
+			requests[p.Host]++
+		}
+	}
+	return jobs, requests
+}
+
+// probeResolved 报告 hosts 里是否有 name 或其子域（params.host 形如 "name"、"scheme://name"、"scheme://name:port"）。
+func probeResolved(hosts map[string]int, name string) bool {
+	for h := range hosts {
+		if _, rest, ok := strings.Cut(h, "://"); ok {
+			h = rest
+		}
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
+		}
+		if h == name || strings.HasSuffix(h, "."+name) {
+			return true
+		}
+	}
+	return false
 }
 
 // probeDumpDOM 用设计预览同款参数跑一次 --dump-dom，extra 追加在 URL 之前。
@@ -774,7 +873,7 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 		pgid, stop := probeStart(t, bin, "http://m36.test/page?stun="+stun)
 		browser.set(pgid)
 		report := origin.wait(t, "main", 90*time.Second)
-		stop()
+		stop(false)
 		t.Logf("对照：主页面报告 %s；STUN 端口收到 UDP 包 %d", report, udpCount())
 		assert.Contains(t, string(report), `"ice":"started"`, "对照：ICE 正常启动")
 		assert.NotContains(t, string(report), `"candidates":[]`, "对照：收集到 ICE 候选")
@@ -791,12 +890,20 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	assert.Contains(t, dom, "ok", "8. 设计预览参数的 Chromium 经代理取到 m36.test")
 	assert.Contains(t, abs, "http://m36.test/echo", "8. 请求以 absolute-form 到达代理")
 
-	// 主页面：1–3、5、7、9。
+	// 主页面：1–3、5、7、9。第 1 项的 DNS 检查靠 NetLog：浏览器必须正常退出才会写出完整文件。
 	proxy.reset()
-	pgid, stopMain := probeStart(t, bin, "http://m36.test/page?stun="+stun)
+	// ORYN_M36_NETLOG_DIR 指定时把 NetLog 留在该目录，便于事后排查。
+	netLogDir := os.Getenv("ORYN_M36_NETLOG_DIR")
+	if netLogDir == "" {
+		netLogDir = t.TempDir()
+	}
+	netLog := filepath.Join(netLogDir, "main-netlog.json")
+	pgid, stopMain := probeStart(t, bin, "http://m36.test/page?stun="+stun, "--log-net-log="+netLog)
 	browser.set(pgid)
 	main := origin.wait(t, "main", 90*time.Second)
-	stopMain()
+	stopMain(true)
+	jobs, localReqs := probeNetLogResolves(t, netLog)
+	t.Logf("NetLog：解析 Job（会查网络）%v；只查缓存与 hosts 的本地请求 %d 种主机", jobs, len(localReqs))
 	raw, final, peak, connects, abs, p99 := proxy.counts()
 	t.Logf("主页面报告：%s", main)
 	t.Logf("CONNECT：%v", connects)
@@ -808,6 +915,7 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 
 	assert.Contains(t, string(main), `"https":"ok"`, "1. https 经 CONNECT 拿到响应")
 	assert.Contains(t, connects, "m36.test:443", "1. 代理收到的是主机名而不是 IP")
+	assert.False(t, probeResolved(jobs, "m36.test"), "1. NetLog 里没有针对 m36.test 及其子域的解析 Job（Chromium 没在本地查 DNS）")
 	assert.Contains(t, abs, "http://m36.test/page?stun="+stun, "2. http 走 absolute-form")
 	assert.Contains(t, string(main), `"ws":"open"`, "3. ws 打开")
 	assert.Contains(t, string(main), `"wss":"open"`, "3. wss 打开")
@@ -826,6 +934,13 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	proxy.reset()
 	_, port, _ := net.SplitHostPort(plainAddr)
 	assert.Contains(t, probeDumpDOM(t, bin, "http://127.0.0.1:"+port+"/direct"), "direct")
+	// 第 1 项 NetLog 检查的阳性对照：不带点的主机名命中旁路规则 <local> 而直连，Chromium 必须在本地解析它，
+	// 同样采集方式的 NetLog 里应当出现针对它的解析 Job，证明「没有 m36.test 的 Job」不是采集或解析漏掉了。
+	directLog := filepath.Join(t.TempDir(), "direct-netlog.json")
+	probeDumpDOM(t, bin, "http://m36probe:"+port+"/", "--log-net-log="+directLog)
+	directJobs, _ := probeNetLogResolves(t, directLog)
+	t.Logf("对照 NetLog（直连 m36probe）：解析 Job %v", directJobs)
+	assert.True(t, probeResolved(directJobs, "m36probe"), "1. 对照：直连的 m36probe 在 NetLog 里有解析 Job")
 	assert.Contains(t, probeDumpDOM(t, bin, "http://localhost:"+port+"/direct"), "direct")
 	_, _, _, connects, abs, _ = proxy.counts()
 	// Chromium 自己的后台请求（google 时间同步等）照常经代理，只检查回环目标。
@@ -852,12 +967,12 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	pgA, stopA := probeStart(t, bin, "http://m36.test/loop")
 	browser.set(pgA)
 	time.Sleep(3 * time.Second)
-	stopA()
+	stopA(false)
 	browser.exited()
 	pgB, stopB := probeStart(t, bin, "http://m36.test/loop")
 	browser.set(pgB)
 	time.Sleep(3 * time.Second)
-	stopB()
+	stopB(false)
 	browser.exited()
 	raw, final, _, _, _, _ = proxy.counts()
 	t.Logf("重启：归属（未套窗口）%v，（套窗口）%v", raw, final)
