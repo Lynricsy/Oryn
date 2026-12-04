@@ -35,12 +35,13 @@ import (
 // M24 阶段 ②：project_repos、repo_pushes、repo_commit_threads；阶段 ③：project_webhooks；
 // M26：research_topics、research_runs、research_mined、research_settings；
 // M27：thread_browser_relay_bindings；M29：artifact_designs；M30：sandboxes；M31：schedule_webhooks；设置页运维参数：config_overrides；
-// M32：artifact_office_sessions、artifact_office_holds；M36：browser_proxies；M40：host_tool_intents；M41：bots、main_messages、bot_skills）。
+// M32：artifact_office_sessions、artifact_office_holds；M36：browser_proxies；M40：host_tool_intents；M41：bots、main_messages、bot_skills；
+// M42：mcp_oauth_credentials、mcp_oauth_states）。
 var m2Tables = []string{
 	"agent_avatars", "artifact_comment_threads", "artifact_comments", "artifact_consents", "artifact_data", "artifact_data_totals", "artifact_designs", "artifact_files", "artifact_office_holds", "artifact_office_sessions", "artifact_publications", "artifact_versions", "artifacts", "assistant_confirmations", "assistant_files", "assistant_inbox", "assistant_settings", "attachments", "blob_gc_state", "blob_refs", "blobs", "bot_skills", "bots", "box_activity", "box_apps", "box_deploys", "box_releases", "box_secrets", "boxes", "browser_profile_events", "browser_profiles", "browser_proxies", "budget", "budget_alerts", "config_overrides", "coord_actions", "device_pairings",
 	"devices", "entries", "entry_cursors", "github_audit", "github_autoclose", "github_deliveries", "github_hooks", "github_identities",
 	"github_oauth_app", "github_oauth_states", "github_outbox", "github_prepare", "github_pulls", "github_releases", "github_repo_watches", "github_self_keys",
-	"github_self_writes", "github_sender_runs", "github_triggers", "github_watches", "host_tool_intents", "jobs", "main_messages", "memory_candidates", "memory_documents", "memory_endpoints",
+	"github_self_writes", "github_sender_runs", "github_triggers", "github_watches", "host_tool_intents", "jobs", "main_messages", "mcp_oauth_credentials", "mcp_oauth_states", "memory_candidates", "memory_documents", "memory_endpoints",
 	"memory_models", "memory_projects", "memory_settings", "memory_stale_holds", "memory_stale_models", "memory_tombstones", "memory_usage", "notification_channels", "notification_deliveries", "notifications", "orb_desktops",
 	"orb_events", "orb_samples", "orb_services", "orb_setup_runs", "orbs", "owner", "owner_memory_chunks", "owner_memory_exclusions", "owner_memory_explicit",
 	"owner_memory_settings", "owner_memory_snapshots", "owner_memory_sources", "owner_memory_topics", "passkeys", "portal_sessions", "portal_shares",

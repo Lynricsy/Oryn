@@ -1,8 +1,12 @@
 package agentcfg
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"sort"
@@ -149,4 +153,37 @@ func expandMCPHeaders(headers map[string]string, env map[string]string) map[stri
 		})
 	}
 	return out
+}
+
+// MCPCanonical 把 MCP 服务器地址规范化成控制面统一 OAuth（M42）的服务器标识：scheme 与主机小写，去掉默认端口、
+// fragment 与路径末尾的 `/`，保留路径与查询串。不是带主机的 http(s) 地址、或带 userinfo 时报错。
+func MCPCanonical(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", fmt.Errorf("MCP 服务器地址无效: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return "", errors.New("MCP 服务器地址必须是带主机的 http(s) 地址")
+	}
+	if u.User != nil {
+		return "", errors.New("MCP 服务器地址不能带用户名或密码")
+	}
+	host := strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" && !(scheme == "http" && port == "80") && !(scheme == "https" && port == "443") {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	out := scheme + "://" + host + strings.TrimRight(u.EscapedPath(), "/")
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out, nil
+}
+
+// MCPRouteKey 是规范 URL 对应的路由键（`/mcp/<key>`、凭据表的 route_key）：`o` + sha256 的前 16 位十六进制。
+func MCPRouteKey(canonical string) string {
+	sum := sha256.Sum256([]byte(canonical))
+	return "o" + hex.EncodeToString(sum[:])[:16]
 }

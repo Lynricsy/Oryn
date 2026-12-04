@@ -334,6 +334,11 @@ func buildAPIPolicy() map[string]opPolicy {
 		"passwordReauth", "setPasswordBegin", "setPasswordFinish", "deletePassword")
 	// AI 数据共享同意（App Store 5.1.2(i)）只能由主人本人在界面上给出或撤回，助手只读
 	set("settings", opDeny, deny(denyHuman), "putAiDataConsent", "deleteAiDataConsent")
+	// MCP OAuth（M42）：授权地址只能由主人的客户端取（助手经 request_mcp_authorization 挂授权卡片）；client secret 只由主人登记
+	set("settings", opRead, none, "listMcpOAuthServers")
+	set("settings", opConfirm, none, "disconnectMcpOAuthServer", "putMcpServer")
+	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "authorizeMcpOAuthServer")
+	set("settings", opDeny, deny(denyCredential), "putMcpOAuthClient")
 
 	// insights
 	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
@@ -348,7 +353,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("", opDeny, none, "getBlob", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
 		"getPublicShare", "getPublicShareIdentity", "listPublicShareEntries", "getPublicShareBlob", "openPublicShareViewFrame",
 		"receiveGitHubWebhook", "receiveScheduleWebhook",
-		"finishGitHubOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
+		"finishGitHubOAuth", "finishMcpOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
 		"providerReplyFs", "orbLink", "orbWhoami", "prepareOrbSync", "getOrbSyncBundle")
 	return m
 }
