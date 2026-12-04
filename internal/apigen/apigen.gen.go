@@ -1637,6 +1637,24 @@ func (e LinkCtlAgentStatusParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for LinkCtlDesktopProxyMode.
+const (
+	LinkCtlDesktopProxyModeDirect LinkCtlDesktopProxyMode = "direct"
+	LinkCtlDesktopProxyModeProxy  LinkCtlDesktopProxyMode = "proxy"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlDesktopProxyMode enum.
+func (e LinkCtlDesktopProxyMode) Valid() bool {
+	switch e {
+	case LinkCtlDesktopProxyModeDirect:
+		return true
+	case LinkCtlDesktopProxyModeProxy:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LinkCtlGithubPrepareReportParamsLevel.
 const (
 	GitHubPrepareLevelPr   LinkCtlGithubPrepareReportParamsLevel = "pr"
@@ -1669,6 +1687,7 @@ const (
 	MethodComputerStart       LinkCtlMethod = "computer.start"
 	MethodComputerStop        LinkCtlMethod = "computer.stop"
 	MethodComputerUpdate      LinkCtlMethod = "computer.update"
+	MethodDesktopProxy        LinkCtlMethod = "desktop.proxy"
 	MethodDesktopState        LinkCtlMethod = "desktop.state"
 	MethodEntriesAppend       LinkCtlMethod = "entries.append"
 	MethodEntriesCursors      LinkCtlMethod = "entries.cursors"
@@ -1739,6 +1758,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodComputerStop:
 		return true
 	case MethodComputerUpdate:
+		return true
+	case MethodDesktopProxy:
 		return true
 	case MethodDesktopState:
 		return true
@@ -2492,6 +2513,48 @@ func (e OrbDesktopProfileStatus) Valid() bool {
 	case OrbDesktopProfileStatusReadonly:
 		return true
 	case OrbDesktopProfileStatusReleased:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopProxyMode.
+const (
+	OrbDesktopProxyModeDirect       OrbDesktopProxyMode = "direct"
+	OrbDesktopProxyModeProxy        OrbDesktopProxyMode = "proxy"
+	OrbDesktopProxyModeUnconfigured OrbDesktopProxyMode = "unconfigured"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopProxyMode enum.
+func (e OrbDesktopProxyMode) Valid() bool {
+	switch e {
+	case OrbDesktopProxyModeDirect:
+		return true
+	case OrbDesktopProxyModeProxy:
+		return true
+	case OrbDesktopProxyModeUnconfigured:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopProxySource.
+const (
+	OrbDesktopProxySourceDefault  OrbDesktopProxySource = "default"
+	OrbDesktopProxySourceOverride OrbDesktopProxySource = "override"
+	OrbDesktopProxySourceProfile  OrbDesktopProxySource = "profile"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopProxySource enum.
+func (e OrbDesktopProxySource) Valid() bool {
+	switch e {
+	case OrbDesktopProxySourceDefault:
+		return true
+	case OrbDesktopProxySourceOverride:
+		return true
+	case OrbDesktopProxySourceProfile:
 		return true
 	default:
 		return false
@@ -7969,9 +8032,28 @@ type LinkCtlComputerUpdateParams struct {
 	PartialResult map[string]interface{} `json:"partialResult"`
 }
 
+// LinkCtlDesktopProxyMode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+type LinkCtlDesktopProxyMode string
+
+// LinkCtlDesktopProxyParams orynd→orbd 请求（M36；仅对 `features` 含 `browser-proxy` 的普通 orb；结果 `LinkCtlOkResult`，10s）。下发桌面 Chromium 的有效出口：
+// hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
+// 桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
+// 浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
+// orbd 不认识的 `mode`、`source` → `invalid_params`。尚不支持代理模式的 orbd 收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
+type LinkCtlDesktopProxyParams struct {
+	// Mode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+	Mode LinkCtlDesktopProxyMode `json:"mode"`
+
+	// ProxyName `mode=proxy` 时所选代理的名称（只用于展示与判断是否切换；凭据与地址永远不进 orb）；代理已不存在时省略
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// Source 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+	Source OrbDesktopProxySource `json:"source"`
+}
+
 // LinkCtlDesktopStateParams orbd→orynd 通知（M8）：桌面全量状态。发送时机：`displayReady`、`browser`、标记里的 `profileId` / `profileMode`、`dirty`、`control`、
-// `apps`（M25）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；以及 link 建立后（脏标记 + 单发送者，
-// 断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
+// `apps`（M25）、`proxy` 的 `mode` / `proxyName` / `source` 与错误码（M36）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；
+// 以及 link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
 type LinkCtlDesktopStateParams struct {
 	// Apps 桌面应用清单与运行状态（M25，按任务栏顺序）；旧 orbd 省略
 	Apps []OrbDesktopApp `json:"apps,omitempty"`
@@ -7991,6 +8073,9 @@ type LinkCtlDesktopStateParams struct {
 
 	// ProfileMode 标记里的使用方式；没有 Profile 时省略
 	ProfileMode *BrowserProfileAccess `json:"profileMode,omitempty"`
+
+	// Proxy 桌面 Chromium 出口转发器的状态（M36）；转发器没有在运行（监听失败）或旧 orbd 省略
+	Proxy *OrbDesktopProxyState `json:"proxy,omitempty"`
 
 	// ReadonlyBy 已废弃：控制面不再把接管方信息发给 orbd（防跨线程信息外泄），恒为空；界面从控制面库里的 `orb_desktops.readonly_by*` 取
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
@@ -8170,6 +8255,9 @@ type LinkCtlHelloParams struct {
 	// M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
 	// M25 起：`desktop-apps`（`desktop.state` 带 `apps` / `windows`，本机路由 `/desktop/apps/*` 与 `/desktop/windows/*`；只在有 `desktop` 时上报）。
 	// M30 起：`fs-tar`（本机路由 `GET/PUT /fs/tar`，普通 orbd 与沙箱上报）、`sandbox`（精简模式 orbd，此时特性表恰为 `["fs", "fs-tar", "metrics", "sandbox"]`，监督着 dockerd 时再加 `docker`）。
+	// M36 起：`browser-proxy`（orbd 在本机回环端口（缺省 `127.0.0.1:7824`）跑着桌面 Chromium 的出口转发器、认识 `desktop.proxy`，
+	// 且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
+	// `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
 	Features    []string `json:"features,omitempty"`
 	OrbdVersion string   `json:"orbdVersion"`
@@ -8274,6 +8362,8 @@ type LinkCtlLibrarySyncResult struct {
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 // runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+// `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 type LinkCtlMethod string
 
 // LinkCtlMetricsSampleParams defines model for LinkCtlMetricsSampleParams.
@@ -8313,6 +8403,8 @@ type LinkCtlNotification struct {
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 	// runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+	// `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -8445,6 +8537,8 @@ type LinkCtlRequest struct {
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 	// runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+	// `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -10110,6 +10204,41 @@ type OrbDesktopProfilePut struct {
 // `released`（独占方式但没人持有；本 orb 下次运行时自动取回）、`in_use`（独占方式但被另一台 orb 持有；本地目录已清空）、
 // `error`（装载失败，见 `error`）。
 type OrbDesktopProfileStatus string
+
+// OrbDesktopProxyError 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除
+type OrbDesktopProxyError struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Code `proxy_unreachable`、`proxy_auth_failed`、`proxy_refused`、`tunnel_limit`、`link_down` 等
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// OrbDesktopProxyMode 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
+type OrbDesktopProxyMode string
+
+// OrbDesktopProxySource 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+type OrbDesktopProxySource string
+
+// OrbDesktopProxyState orbd 上报的桌面 Chromium 出口转发器状态（M36，随 `desktop.state` 与 orb 内 `desktop.status` 带出）
+type OrbDesktopProxyState struct {
+	// Error 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除
+	Error *OrbDesktopProxyError `json:"error,omitempty"`
+
+	// Mode 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
+	Mode OrbDesktopProxyMode `json:"mode"`
+
+	// ProxyName `mode=proxy` 时所选代理的名称
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// Source 最近一次 `desktop.proxy` 的来源；`unconfigured` 时省略
+	Source *OrbDesktopProxySource `json:"source,omitempty"`
+
+	// UnknownConns 本次 orbd 运行以来来源判不出的连接数（查不到持有 socket 的进程、/proc 读取失败、桌面浏览器启动或刚退出的窗口内）；
+	// 这些连接按桌面处理、跟随当前出口。长期增长说明来源归属失效。为 0 时省略；只随其它变化一起上报，本身不触发 `desktop.state`
+	UnknownConns *int64 `json:"unknownConns,omitempty"`
+}
 
 // OrbDesktopTakenOver 本 orb 因被接管而降级为只读的记录
 type OrbDesktopTakenOver struct {

@@ -151,6 +151,14 @@ type Config struct {
 	BrowserRelayIdleGrace time.Duration
 	// ComputerIdleExit 是工具执行器（M19 助手的电脑）没有调用后停掉进程的时长，默认 DefaultComputerIdleExit（测试可调小）。
 	ComputerIdleExit time.Duration
+
+	// 桌面 Chromium 的出口转发器（M36，browserproxy.go）：只在普通 orb 上运行（协调宿主、runner、沙箱没有）。
+	// BrowserProxyAddr 是监听地址（默认 127.0.0.1:7824，ORYN_BROWSER_PROXY_ADDR 覆盖，测试用 127.0.0.1:0）；
+	// BrowserPolicyPath 是 Chromium 受管策略（默认 /etc/chromium/policies/managed/oryn.json），指向转发器时 hello 才带
+	// browser-proxy；ProcRoot 是来源归属读取的 procfs（默认 /proc，测试注入假目录）。
+	BrowserProxyAddr  string
+	BrowserPolicyPath string
+	ProcRoot          string
 }
 
 // ConfigFromEnv 从环境变量读取 orbd 配置。ORYN_ORB_TOKEN 可缺省：$HOME/.oryn/orb-token 存在时以它为准
@@ -166,7 +174,9 @@ func ConfigFromEnv(version string) (Config, error) {
 		EgressAddr: os.Getenv("ORYN_EGRESS_ADDR"),
 		// ORYN_SSH_ADDR 同样仅供测试（同机并行多个 orbd）。
 		SSHAddr: os.Getenv("ORYN_SSH_ADDR"),
-		Version: version,
+		// ORYN_BROWSER_PROXY_ADDR 同理（M36 出口转发器）。
+		BrowserProxyAddr: os.Getenv("ORYN_BROWSER_PROXY_ADDR"),
+		Version:          version,
 	}
 	var missing []string
 	for k, v := range map[string]string{"ORYN_URL": cfg.URL, "ORYN_ORB_ID": cfg.OrbID} {
@@ -330,6 +340,8 @@ type Runtime struct {
 	comp *computer
 	// browserRelay 是客户端浏览器中继前门与按需子进程管理器（M27）；协调宿主为 nil。
 	browserRelay *browserRelayManager
+	// browserProxy 是桌面 Chromium 的出口转发器（M36）；协调宿主、runner、沙箱与监听失败时为 nil。
+	browserProxy *browserProxy
 	// sbxJobs 是沙箱里的后台作业（M30，sandboxjobs.go）；只在精简模式下非 nil。
 	sbxJobs *sandboxJobs
 }
@@ -385,6 +397,15 @@ func New(cfg Config) (_ *Runtime, err error) {
 	}
 	if cfg.SSHAddr == "" {
 		cfg.SSHAddr = DefaultSSHAddr
+	}
+	if cfg.BrowserProxyAddr == "" {
+		cfg.BrowserProxyAddr = DefaultBrowserProxyAddr
+	}
+	if cfg.BrowserPolicyPath == "" {
+		cfg.BrowserPolicyPath = defaultBrowserPolicyPath
+	}
+	if cfg.ProcRoot == "" {
+		cfg.ProcRoot = defaultProcRoot
 	}
 	if cfg.MetricsInterval <= 0 {
 		cfg.MetricsInterval = DefaultMetricsInterval
@@ -574,6 +595,15 @@ func New(cfg Config) (_ *Runtime, err error) {
 			return nil, fmt.Errorf("orbdrt: %w", err)
 		}
 	}
+	if !cfg.Coordinator && rs == nil && !cfg.Sandbox {
+		// 不依赖桌面：桌面未启用时同样监听，别的进程的连接照常直连。
+		if bln := r.listenBrowserProxy(); bln != nil {
+			r.browserProxy = newBrowserProxy(bln, cfg.ProcRoot, r.desktopBrowser, r.log, r.browserProxyChanged)
+			if !browserPolicyOK(cfg.BrowserPolicyPath, r.browserProxy.port()) {
+				r.log.Info("chromium policy does not point at the browser proxy; browser-proxy is not reported", "policy", cfg.BrowserPolicyPath)
+			}
+		}
+	}
 	if !cfg.Coordinator && !cfg.Sandbox {
 		r.sshLn = r.listenSSH()
 		r.browserRelay = newBrowserRelayManager(r)
@@ -635,6 +665,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 	if r.sshLn != nil {
 		wg.Go(func() { r.serveSSH(ctx, r.sshLn) })
+	}
+	if bp := r.browserProxy; bp != nil {
+		wg.Go(func() { bp.serve(ctx) })
 	}
 	if !r.cfg.Coordinator {
 		wg.Go(func() { r.metricsLoop(ctx) })
@@ -963,6 +996,9 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	if r.desk != nil {
 		features = append(features, "desktop", "desktop-apps") // M25：/desktop/apps、/desktop/windows，快照带 apps / windows
 	}
+	if bp := r.browserProxy; bp != nil && browserPolicyOK(r.cfg.BrowserPolicyPath, bp.port()) {
+		features = append(features, "browser-proxy") // M36：桌面 Chromium 的出口转发器与 desktop.proxy；镜像策略须指向它
+	}
 	if r.dockerd != nil {
 		features = append(features, "docker")
 	}
@@ -1125,6 +1161,16 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 			return nil, err
 		}
 		return r.desk.setProfileMode(p)
+	case string(apigen.MethodDesktopProxy):
+		// 不要求桌面：转发器不依赖桌面，归属规则对所有非桌面来源都是直连。
+		if r.browserProxy == nil {
+			return nil, ctlErr(CodeNotSupported, "the browser proxy is not running on this orb")
+		}
+		p, err := decode[apigen.LinkCtlDesktopProxyParams](params)
+		if err != nil {
+			return nil, err
+		}
+		return r.browserProxy.configure(p)
 	case string(apigen.MethodSnapshotPrepare):
 		return r.snapshotPrepare(ctx)
 	case string(apigen.MethodWorktreeAdd):
@@ -1339,11 +1385,14 @@ func (r *Runtime) baseEnv() map[string]string {
 	return env
 }
 
-// reservedPort 报告端口是否被 orbd 保留：egress 端口、CDP 前门端口与 Chromium 当前的 DevTools 端口。
-// 保留端口不经 portal 暴露，也不能分配给受管服务（M8 计划 2.11）。
+// reservedPort 报告端口是否被 orbd 保留：egress 端口、CDP 前门端口、Chromium 当前的 DevTools 端口、浏览器中继与
+// 出口转发器（M36）的端口。保留端口不经 portal 暴露，也不能分配给受管服务（M8 计划 2.11）。
 func (r *Runtime) reservedPort(port int) bool {
 	if port <= 0 {
 		return false
+	}
+	if bp := r.browserProxy; bp != nil && port == bp.port() {
+		return true
 	}
 	if r.egressLn == nil {
 		return false

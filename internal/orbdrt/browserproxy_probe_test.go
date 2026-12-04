@@ -1,18 +1,17 @@
 package orbdrt
 
-// M36 S1：Chromium 在「固定代理 + 本地转发器」受管策略下的行为探针（plan-m36 S1）。
+// M36 Chromium 在「固定代理 + 本地转发器」受管策略下的行为探针（plan-m36 S1，S3 起驱动真实的转发器 browserProxy）。
 // 只在 ORYN_M36_CHROMIUM=1、且 /etc/chromium/policies/managed/oryn.json 与 images/orb/chromium-policy.json
 // 逐字节相同时运行；会占用 127.0.0.1:7824。策略对本机所有 Chromium 生效（含桌面 Chromium），
-// 所以应在一次性环境（沙箱）里跑，跑完恢复原策略。
+// 所以应在一次性环境（沙箱）里跑，或在桌面 Chromium 停止时跑，跑完恢复原策略。
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +31,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 const (
@@ -40,65 +41,17 @@ const (
 	probeProxyPort  = 7824
 )
 
-// probeOrigin 是连接来源归属的三态（plan-m36 第 3 节 attributeConn）。
-type probeOrigin string
-
-const (
-	originDesktop probeOrigin = "desktop"
-	originOther   probeOrigin = "other"
-	originUnknown probeOrigin = "unknown"
-)
-
-// probeBrowser 模拟 orbd 对桌面浏览器的认知：当前进程组号、最近一次退出的时刻、进程组成员缓存（2s）。
+// probeBrowser 模拟 orbd 对桌面浏览器的认知（desktop.proxyBrowser）：当前进程组号与最近一次退出的时刻。
 type probeBrowser struct {
-	mu        sync.Mutex
-	pgid      int
-	exitedAt  time.Time
-	members   []int
-	membersAt time.Time
-
-	sockMu sync.Mutex          // 串行化重扫：并发查找排队等同一次扫描，扫完大多直接命中
-	socks  map[string]struct{} // 桌面进程组持有的 socket inode
-}
-
-// holds 报告桌面浏览器进程组是否持有 socket:[inode]：先查索引，未命中时重扫进程组成员的 fd 重建索引再查一次。
-func (b *probeBrowser) holds(procRoot, inode string) bool {
-	b.sockMu.Lock()
-	defer b.sockMu.Unlock()
-	if _, ok := b.socks[inode]; ok {
-		return true
-	}
-	// 先用缓存的成员列表重建；仍未命中再刷新成员列表（新起的子进程）重建一次。
-	for _, refresh := range []bool{false, true} {
-		socks := map[string]struct{}{}
-		for _, pid := range b.groupMembers(procRoot, refresh) {
-			fdDir := filepath.Join(procRoot, strconv.Itoa(pid), "fd")
-			fds, err := os.ReadDir(fdDir)
-			if err != nil {
-				continue
-			}
-			for _, fd := range fds {
-				l, _ := os.Readlink(filepath.Join(fdDir, fd.Name()))
-				if s, ok := strings.CutPrefix(l, "socket:["); ok {
-					socks[strings.TrimSuffix(s, "]")] = struct{}{}
-				}
-			}
-		}
-		b.socks = socks
-		if _, ok := socks[inode]; ok {
-			return true
-		}
-	}
-	return false
+	mu       sync.Mutex
+	pgid     int
+	exitedAt time.Time
 }
 
 func (b *probeBrowser) set(pgid int) {
 	b.mu.Lock()
-	b.pgid, b.members = pgid, nil
+	b.pgid = pgid
 	b.mu.Unlock()
-	b.sockMu.Lock()
-	b.socks = nil
-	b.sockMu.Unlock()
 }
 
 func (b *probeBrowser) exited() {
@@ -107,353 +60,123 @@ func (b *probeBrowser) exited() {
 	b.mu.Unlock()
 }
 
-func (b *probeBrowser) snapshot() (int, time.Time) {
+func (b *probeBrowser) info() (int, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.pgid, b.exitedAt
+	return b.pgid, !b.exitedAt.IsZero() && time.Since(b.exitedAt) < browserUnsettledAfterExit
 }
 
-// groupMembers 返回桌面浏览器进程组的成员；缓存 2s，refresh 时重扫。
-func (b *probeBrowser) groupMembers(procRoot string, refresh bool) []int {
-	b.mu.Lock()
-	pgid, cached, fresh := b.pgid, b.members, time.Since(b.membersAt) < 2*time.Second
-	b.mu.Unlock()
-	if pgid == 0 {
-		return nil
-	}
-	if !refresh && fresh && cached != nil {
-		return cached
-	}
-	ms := probeScanGroup(procRoot, pgid)
-	b.mu.Lock()
-	if b.pgid == pgid {
-		b.members, b.membersAt = ms, time.Now()
-	}
-	b.mu.Unlock()
-	return ms
-}
-
-// probeScanGroup 返回进程组里持有网络连接的进程：Chromium 的连接都由网络服务进程
-// （--utility-sub-type=network.mojom.NetworkService）发起，找到它就只返回它；找不到时返回全部成员。
-func probeScanGroup(procRoot string, pgid int) []int {
-	ents, err := os.ReadDir(procRoot)
-	if err != nil {
-		return nil
-	}
-	var all, network []int
-	for _, e := range ents {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if pg, err := probePgrp(procRoot, pid); err != nil || pg != pgid {
-			continue
-		}
-		all = append(all, pid)
-		if cl, err := os.ReadFile(filepath.Join(procRoot, e.Name(), "cmdline")); err == nil &&
-			bytes.Contains(cl, []byte("--utility-sub-type=network.mojom.NetworkService")) {
-			network = append(network, pid)
-		}
-	}
-	if len(network) > 0 {
-		return network
-	}
-	return all
-}
-
-// probeConnInode 在 procRoot/net/tcp{,6} 里找本端端口为 port、对端端口为代理端口的 socket inode。
-func probeConnInode(procRoot string, port int) (string, error) {
-	for _, f := range []string{"net/tcp", "net/tcp6"} {
-		b, err := os.ReadFile(filepath.Join(procRoot, f))
-		if err != nil {
-			return "", err
-		}
-		for _, line := range strings.Split(string(b), "\n")[1:] {
-			fs := strings.Fields(line)
-			if len(fs) < 10 {
-				continue
-			}
-			if hexPort(fs[1]) == port && hexPort(fs[2]) == probeProxyPort {
-				return fs[9], nil
-			}
-		}
-	}
-	return "", nil
-}
-
-func hexPort(addr string) int {
-	i := strings.LastIndexByte(addr, ':')
-	if i < 0 {
-		return -1
-	}
-	v, err := strconv.ParseInt(addr[i+1:], 16, 32)
-	if err != nil {
-		return -1
-	}
-	return int(v)
-}
-
-// probeHolder 找持有 socket:[inode] 的进程，返回它的进程组号；找不到返回 0。
-func probeHolder(procRoot, inode string) (pgrp int, err error) {
-	ents, err := os.ReadDir(procRoot)
-	if err != nil {
-		return 0, err
-	}
-	want := "socket:[" + inode + "]"
-	for _, e := range ents {
-		pid, perr := strconv.Atoi(e.Name())
-		if perr != nil {
-			continue
-		}
-		fdDir := filepath.Join(procRoot, e.Name(), "fd")
-		fds, ferr := os.ReadDir(fdDir)
-		if ferr != nil {
-			continue
-		}
-		for _, fd := range fds {
-			if l, _ := os.Readlink(filepath.Join(fdDir, fd.Name())); l == want {
-				return probePgrp(procRoot, pid)
-			}
-		}
-	}
-	return 0, nil
-}
-
-func probePgrp(procRoot string, pid int) (int, error) {
-	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return 0, err
-	}
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	if i < 0 {
-		return 0, fmt.Errorf("bad stat")
-	}
-	fs := strings.Fields(s[i+1:]) // state ppid pgrp …
-	if len(fs) < 3 {
-		return 0, fmt.Errorf("bad stat")
-	}
-	return strconv.Atoi(fs[2])
-}
-
-// probeDiagInode 用 NETLINK_SOCK_DIAG 按四元组精确查询 127.0.0.1:port → 代理端口这条 TCP 连接的客户端 socket inode，
-// 不读 /proc/net/tcp 全表。查不到返回空串。
-func probeDiagInode(remote *net.TCPAddr) (string, error) {
-	const (
-		netlinkSockDiag  = 4
-		sockDiagByFamily = 20
-		nlmsgError       = 2
-	)
-	src := remote.IP.To4()
-	if src == nil {
-		return "", fmt.Errorf("只处理 IPv4")
-	}
-	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, netlinkSockDiag)
-	if err != nil {
-		return "", err
-	}
-	defer syscall.Close(fd)
-	// nlmsghdr(16) + inet_diag_req_v2(56)
-	req := make([]byte, 16+56)
-	binary.LittleEndian.PutUint32(req[0:], uint32(len(req)))
-	binary.LittleEndian.PutUint16(req[4:], sockDiagByFamily)
-	binary.LittleEndian.PutUint16(req[6:], syscall.NLM_F_REQUEST)
-	b := req[16:]
-	b[0], b[1] = syscall.AF_INET, syscall.IPPROTO_TCP
-	binary.LittleEndian.PutUint32(b[4:], 0xffffffff) // 所有状态
-	id := b[8:]                                      // inet_diag_sockid
-	binary.BigEndian.PutUint16(id[0:], uint16(remote.Port))
-	binary.BigEndian.PutUint16(id[2:], probeProxyPort)
-	copy(id[4:8], src)
-	copy(id[20:24], net.IPv4(127, 0, 0, 1).To4())
-	binary.LittleEndian.PutUint32(id[40:], 0xffffffff) // INET_DIAG_NOCOOKIE
-	binary.LittleEndian.PutUint32(id[44:], 0xffffffff)
-	if err := syscall.Sendto(fd, req, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
-		return "", err
-	}
-	buf := make([]byte, 8192)
-	n, _, err := syscall.Recvfrom(fd, buf, 0)
-	if err != nil {
-		return "", err
-	}
-	if n < 16 {
-		return "", fmt.Errorf("sock_diag 应答过短")
-	}
-	switch binary.LittleEndian.Uint16(buf[4:]) {
-	case nlmsgError:
-		if n >= 20 && int32(binary.LittleEndian.Uint32(buf[16:])) == -int32(syscall.ENOENT) {
-			return "", nil
-		}
-		return "", fmt.Errorf("sock_diag 错误应答")
-	case sockDiagByFamily:
-		// inet_diag_msg：family state timer retrans(4) + id(48) + expires rqueue wqueue uid(16) + inode
-		if n < 16+72 {
-			return "", fmt.Errorf("sock_diag 应答过短")
-		}
-		return strconv.FormatUint(uint64(binary.LittleEndian.Uint32(buf[16+68:])), 10), nil
-	}
-	return "", fmt.Errorf("sock_diag 意外应答")
-}
-
-// probeClassify 是 attributeConn 的探针版：先在进程组成员（缓存，未命中刷新一次）里找持有者，找不到再全量扫描
-// 以确认是别的进程。raw 是不考虑重启窗口的判定，final 套上「退出后 5s 内的 other 一律 unknown」。
-func probeClassify(procRoot string, b *probeBrowser, remote *net.TCPAddr) (raw, final probeOrigin) {
-	_, exitedAt := b.snapshot()
-	raw = func() probeOrigin {
-		inode, err := probeDiagInode(remote)
-		if err != nil {
-			// sock_diag 不可用时退回 /proc/net/tcp（慢：每次读全表）。
-			inode, err = probeConnInode(procRoot, remote.Port)
-		}
-		if err != nil || inode == "" {
-			return originUnknown
-		}
-		if b.holds(procRoot, inode) {
-			return originDesktop
-		}
-		pg, err := probeHolder(procRoot, inode)
-		pgid, _ := b.snapshot()
-		switch {
-		case err != nil || pg == 0:
-			return originUnknown
-		case pgid != 0 && pg == pgid:
-			return originDesktop
-		default:
-			return originOther
-		}
-	}()
-	final = raw
-	if raw == originOther && !exitedAt.IsZero() && time.Since(exitedAt) < 5*time.Second {
-		final = originUnknown
-	}
-	return raw, final
-}
-
-// probeProxy 是记录型代理：CONNECT 与 absolute-form 都按 route 转到本地源站。
-type probeProxy struct {
-	ln       net.Listener
-	route    func(hostport string) string
-	procRoot string
-	browser  *probeBrowser
-	tr       *http.Transport
-
+// probeRecorder 记录真实转发器上发生的事：CONNECT 目标与 absolute-form 地址、每条连接的归属与查找耗时、
+// 同时在线的 Chromium→转发器连接数。
+type probeRecorder struct {
 	mu        sync.Mutex
 	connects  []string
 	absolutes []string
-	raw       map[probeOrigin]int
-	final     map[probeOrigin]int
+	origins   map[connOrigin]int
 	lookups   []time.Duration // 归到桌面的连接的查找耗时（热路径）
 	slow      []string        // 其余连接的归属与耗时（要全量扫描，单独记录）
 	active    int
 	peak      int
 }
 
-func (p *probeProxy) reset() {
+func (p *probeRecorder) reset() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.connects, p.absolutes = nil, nil
-	p.raw, p.final = map[probeOrigin]int{}, map[probeOrigin]int{}
+	p.origins = map[connOrigin]int{}
 	p.lookups, p.slow = nil, nil
 	p.peak = p.active
 }
 
-func (p *probeProxy) serve() {
-	for {
-		c, err := p.ln.Accept()
-		if err != nil {
-			return
-		}
-		go p.handle(c)
-	}
-}
-
-func (p *probeProxy) handle(c net.Conn) {
-	defer c.Close()
-	start := time.Now()
-	raw, final := probeClassify(p.procRoot, p.browser, c.RemoteAddr().(*net.TCPAddr))
-	took := time.Since(start)
-	p.mu.Lock()
-	p.raw[raw]++
-	p.final[final]++
-	if raw == originDesktop {
-		p.lookups = append(p.lookups, took)
-	} else {
-		p.slow = append(p.slow, fmt.Sprintf("%s:%s", raw, took.Round(time.Microsecond)))
-	}
-	p.active++
-	if p.active > p.peak {
-		p.peak = p.active
-	}
-	p.mu.Unlock()
-	defer func() {
-		p.mu.Lock()
-		p.active--
-		p.mu.Unlock()
-	}()
-	br := bufio.NewReader(c)
-	for {
-		req, err := http.ReadRequest(br)
-		if err != nil {
-			return
-		}
-		if req.Method == http.MethodConnect {
-			p.mu.Lock()
-			p.connects = append(p.connects, req.Host)
-			p.mu.Unlock()
-			up, err := net.DialTimeout("tcp", p.route(req.Host), 5*time.Second)
-			if err != nil {
-				_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
-				return
-			}
-			defer up.Close()
-			_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
-			go func() {
-				_, _ = io.Copy(up, br)
-				_ = up.(*net.TCPConn).CloseWrite()
-			}()
-			_, _ = io.Copy(c, up)
-			return
-		}
-		p.mu.Lock()
-		p.absolutes = append(p.absolutes, req.URL.String())
-		p.mu.Unlock()
-		host := req.Host
-		if _, _, err := net.SplitHostPort(host); err != nil {
-			host = net.JoinHostPort(host, "80")
-		}
-		out := req.Clone(context.Background())
-		out.RequestURI = ""
-		out.URL.Scheme, out.URL.Host, out.Host = "http", p.route(host), req.Host
-		out.Header.Del("Proxy-Connection")
-		resp, err := p.tr.RoundTrip(out)
-		if err != nil {
-			_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
-			return
-		}
-		err = resp.Write(c)
-		resp.Body.Close()
-		if err != nil {
-			return
-		}
-	}
-}
-
-func (p *probeProxy) counts() (raw, final map[probeOrigin]int, peak int, connects, absolutes []string, p99 time.Duration) {
+func (p *probeRecorder) request(r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	raw, final = map[probeOrigin]int{}, map[probeOrigin]int{}
-	for k, v := range p.raw {
-		raw[k] = v
+	if r.Method == http.MethodConnect {
+		p.connects = append(p.connects, r.Host)
+	} else if r.URL.Host != "" {
+		p.absolutes = append(p.absolutes, r.URL.String())
 	}
-	for k, v := range p.final {
-		final[k] = v
+}
+
+func (p *probeRecorder) origin(o connOrigin, took time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.origins[o]++
+	if o == originDesktop {
+		p.lookups = append(p.lookups, took)
+	} else {
+		p.slow = append(p.slow, fmt.Sprintf("%s:%s", o, took.Round(time.Microsecond)))
+	}
+}
+
+func (p *probeRecorder) conn(delta int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.active += delta
+	p.peak = max(p.peak, p.active)
+}
+
+func (p *probeRecorder) counts() (origins map[connOrigin]int, peak int, connects, absolutes []string, p99 time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	origins = map[connOrigin]int{}
+	for k, v := range p.origins {
+		origins[k] = v
 	}
 	l := append([]time.Duration(nil), p.lookups...)
 	sort.Slice(l, func(i, j int) bool { return l[i] < l[j] })
 	if len(l) > 0 {
 		p99 = l[(len(l)*99)/100]
 	}
-	return raw, final, p.peak, append([]string(nil), p.connects...), append([]string(nil), p.absolutes...), p99
+	return origins, p.peak, append([]string(nil), p.connects...), append([]string(nil), p.absolutes...), p99
+}
+
+// probeForwarder 在 127.0.0.1:7824 上起真实的转发器（直连模式），直连拨号经 route 把目标指到本地源站，
+// 归属换成「调用生产的 attributeConn 并计时」的包装。同时在线的连接数用 ConnState 计（不包装连接，隧道与生产一样
+// 走 splice），只计普通 http 连接，被劫持的隧道不计。
+func probeForwarder(t *testing.T, browser *probeBrowser, route func(hostport string) string) (*browserProxy, *probeRecorder) {
+	t.Helper()
+	ln, err := net.Listen("tcp", probeProxyAddr)
+	require.NoError(t, err, "127.0.0.1:7824 被占用")
+	rec := &probeRecorder{}
+	rec.reset()
+	fwd := newBrowserProxy(ln, defaultProcRoot, browser.info, slog.Default(), nil)
+	fwd.srv.ConnState = func(_ net.Conn, s http.ConnState) {
+		switch s {
+		case http.StateNew:
+			rec.conn(1)
+		case http.StateHijacked, http.StateClosed:
+			rec.conn(-1)
+		}
+	}
+	fwd.dialDirect = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, route(addr))
+	}
+	fwd.attribute = func(remote *net.TCPAddr) connOrigin {
+		start := time.Now()
+		o := fwd.attr.attributeConn(remote)
+		rec.origin(o, time.Since(start))
+		return o
+	}
+	inner := fwd.srv.Handler
+	fwd.srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.request(r)
+		inner.ServeHTTP(w, r)
+	})
+	_, err = fwd.configure(apigen.LinkCtlDesktopProxyParams{Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fwd.serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return fwd, rec
 }
 
 // probeOriginServer 是 m36.test 背后的本地源站（HTTP 与 TLS 共用一个 handler）。
@@ -839,24 +562,13 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	plainAddr := strings.TrimPrefix(plain.URL, "http://")
 	tlsAddr := strings.TrimPrefix(tlsSrv.URL, "https://")
 
-	ln, err := net.Listen("tcp", probeProxyAddr)
-	require.NoError(t, err, "127.0.0.1:7824 被占用")
 	browser := &probeBrowser{}
-	proxy := &probeProxy{
-		ln:       ln,
-		procRoot: "/proc",
-		browser:  browser,
-		tr:       &http.Transport{MaxIdleConnsPerHost: 100},
-		route: func(hostport string) string {
-			if strings.HasSuffix(hostport, ":443") {
-				return tlsAddr
-			}
-			return plainAddr
-		},
-	}
-	proxy.reset()
-	t.Cleanup(func() { ln.Close() })
-	go proxy.serve()
+	_, rec := probeForwarder(t, browser, func(hostport string) string {
+		if strings.HasSuffix(hostport, ":443") {
+			return tlsAddr
+		}
+		return plainAddr
+	})
 
 	// 第 4、5 项（QUIC、WebRTC）：正式模式断言 0 个 UDP 包，对照模式断言有 UDP 包。
 	extIP := probeExternalIP()
@@ -884,14 +596,14 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	assert.Zero(t, quicCount(), "4. QuicAllowed=false：强制 QUIC 的端口收到 0 个 UDP 包")
 
 	// 第 8 项：设计预览同款 headless 参数也走策略里的代理（m36.test 只有经代理才能解析）。
-	proxy.reset()
+	rec.reset()
 	dom := probeDumpDOM(t, bin, "http://m36.test/echo")
-	_, _, _, _, abs, _ := proxy.counts()
+	_, _, _, abs, _ := rec.counts()
 	assert.Contains(t, dom, "ok", "8. 设计预览参数的 Chromium 经代理取到 m36.test")
 	assert.Contains(t, abs, "http://m36.test/echo", "8. 请求以 absolute-form 到达代理")
 
 	// 主页面：1–3、5、7、9。第 1 项的 DNS 检查靠 NetLog：浏览器必须正常退出才会写出完整文件。
-	proxy.reset()
+	rec.reset()
 	// ORYN_M36_NETLOG_DIR 指定时把 NetLog 留在该目录，便于事后排查。
 	netLogDir := os.Getenv("ORYN_M36_NETLOG_DIR")
 	if netLogDir == "" {
@@ -904,14 +616,15 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	stopMain(true)
 	jobs, localReqs := probeNetLogResolves(t, netLog)
 	t.Logf("NetLog：解析 Job（会查网络）%v；只查缓存与 hosts 的本地请求 %d 种主机", jobs, len(localReqs))
-	raw, final, peak, connects, abs, p99 := proxy.counts()
+	origins, peak, connects, abs, p99 := rec.counts()
 	t.Logf("主页面报告：%s", main)
 	t.Logf("CONNECT：%v", connects)
 	t.Logf("代理上同时在线连接峰值：%d", peak)
-	t.Logf("归属（未套窗口）%v，（套窗口）%v，桌面连接单次查找 p99 %s", raw, final, p99)
-	proxy.mu.Lock()
-	t.Logf("非桌面连接（全量扫描）：%v", proxy.slow)
-	proxy.mu.Unlock()
+	t.Logf("归属 %v，桌面连接单次查找 p99 %s", origins, p99)
+	rec.mu.Lock()
+	t.Logf("非桌面连接（全量扫描）：%v", rec.slow)
+	t.Logf("桌面连接查找耗时（按发生顺序）：%v", rec.lookups)
+	rec.mu.Unlock()
 
 	assert.Contains(t, string(main), `"https":"ok"`, "1. https 经 CONNECT 拿到响应")
 	assert.Contains(t, connects, "m36.test:443", "1. 代理收到的是主机名而不是 IP")
@@ -926,12 +639,12 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	assert.Zero(t, udpCount(), "5. STUN 监听收到 0 个 UDP 包")
 	assert.Contains(t, string(main), `"polls":60`, "7. 60 个长轮询全部完成")
 	assert.Greater(t, peak, 32, "7. MaxConnectionsPerProxy 生效，同时在线连接超过 32")
-	assert.Zero(t, final[originOther], "9. 桌面浏览器的连接没有一条被判成 other")
-	assert.Greater(t, final[originDesktop], 0, "9. 至少有连接被归到桌面浏览器")
+	assert.Zero(t, origins[originOther], "9. 桌面浏览器的连接没有一条被判成 other")
+	assert.Greater(t, origins[originDesktop], 0, "9. 至少有连接被归到桌面浏览器")
 	assert.Less(t, p99, 2*time.Millisecond, "9. 单次归属查找 p99 < 2ms")
 
 	// 第 6 项：127.0.0.1 与 localhost 不经代理。
-	proxy.reset()
+	rec.reset()
 	_, port, _ := net.SplitHostPort(plainAddr)
 	assert.Contains(t, probeDumpDOM(t, bin, "http://127.0.0.1:"+port+"/direct"), "direct")
 	// 第 1 项 NetLog 检查的阳性对照：不带点的主机名命中旁路规则 <local> 而直连，Chromium 必须在本地解析它，
@@ -942,7 +655,7 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	t.Logf("对照 NetLog（直连 m36probe）：解析 Job %v", directJobs)
 	assert.True(t, probeResolved(directJobs, "m36probe"), "1. 对照：直连的 m36probe 在 NetLog 里有解析 Job")
 	assert.Contains(t, probeDumpDOM(t, bin, "http://localhost:"+port+"/direct"), "direct")
-	_, _, _, connects, abs, _ = proxy.counts()
+	_, _, connects, abs, _ = rec.counts()
 	// Chromium 自己的后台请求（google 时间同步等）照常经代理，只检查回环目标。
 	for _, s := range append(connects, abs...) {
 		assert.NotContains(t, s, "127.0.0.1", "6. 回环地址不经代理")
@@ -954,16 +667,16 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	origin.mu.Unlock()
 
 	// 第 9 项 (c)：桌面以外的进程经代理 → other。
-	proxy.reset()
+	rec.reset()
 	cl := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(mustURL(t, "http://"+probeProxyAddr))}, Timeout: 10 * time.Second}
 	resp, err := cl.Get("http://m36.test/echo")
 	require.NoError(t, err)
 	resp.Body.Close()
-	_, final, _, _, _, _ = proxy.counts()
-	assert.Equal(t, 1, final[originOther], "9c. 测试进程自己的连接被确认为 other")
+	origins, _, _, _, _ = rec.counts()
+	assert.Equal(t, 1, origins[originOther], "9c. 测试进程自己的连接被确认为 other")
 
 	// 第 9 项 (a)：浏览器重启。旧浏览器退出后立刻拉起新的，重启窗口内不能有连接被判成 other。
-	proxy.reset()
+	rec.reset()
 	pgA, stopA := probeStart(t, bin, "http://m36.test/loop")
 	browser.set(pgA)
 	time.Sleep(3 * time.Second)
@@ -974,22 +687,23 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	stopB(false)
 	browser.exited()
-	raw, final, _, _, _, _ = proxy.counts()
-	t.Logf("重启：归属（未套窗口）%v，（套窗口）%v", raw, final)
-	assert.Zero(t, final[originOther], "9a. 重启窗口内没有连接被判成 other")
-	assert.Greater(t, final[originDesktop], 0, "9a. 重启前后都有桌面连接")
+	origins, _, _, _, _ = rec.counts()
+	t.Logf("重启：归属 %v", origins)
+	assert.Zero(t, origins[originOther], "9a. 重启窗口内没有连接被判成 other")
+	assert.Greater(t, origins[originDesktop], 0, "9a. 重启前后都有桌面连接")
 
 	// 第 9 项 (b)：/proc 不可读 → unknown。
 	locked := t.TempDir()
 	require.NoError(t, os.Chmod(locked, 0))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	r1, f1 := probeClassify(locked, browser, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40000})
+	remote := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40000}
+	root := locked
 	if os.Geteuid() == 0 {
 		t.Log("9b. 以 root 运行，权限 000 拦不住读取，改用不存在的目录")
-		r1, f1 = probeClassify(filepath.Join(locked, "missing"), browser, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40000})
+		root = filepath.Join(locked, "missing")
 	}
-	assert.Equal(t, originUnknown, r1, "9b. /proc 不可读时归属为 unknown")
-	assert.Equal(t, originUnknown, f1)
+	assert.Equal(t, originUnknown, newConnAttributor(root, net.IPv4(127, 0, 0, 1), probeProxyPort, browser.info).attributeConn(remote),
+		"9b. /proc 不可读时归属为 unknown")
 
 	// 第 10 项：Playwright 自带的 Chromium。
 	if ms, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".cache", "ms-playwright", "chromium-*")); len(ms) > 0 {

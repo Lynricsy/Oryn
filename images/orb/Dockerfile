@@ -100,14 +100,13 @@ RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d
 # 它的依赖 lxml、Pillow、XlsxWriter、typing_extensions 都已由上面的 pacman 装好，所以 --no-deps。
 RUN pip install --no-cache-dir --no-deps --break-system-packages --root-user-action=ignore python-pptx==1.0.2 \
  && python3 -c 'import pptx; print("python-pptx", pptx.__version__)'
-# Chromium 受管策略（root 所有，不随 Profile 归档传播）：禁止安装任何扩展、代理固定直连。
+# Chromium 受管策略（root 所有、静态，不随 Profile 归档传播）：禁止安装任何扩展；代理固定为 orbd 的本机出口转发器
+# 127.0.0.1:7824（M36：直连或主人配置的上游代理由转发器决定，运行时不改写策略），并关掉会绕过代理的 QUIC 与非代理 UDP。
 # 防止被注入的 agent 往独占持有的 Profile 里放扩展或代理设置、经保存长期驻留（M8 安全审查 F2）。
-RUN mkdir -p /etc/chromium/policies/managed \
- && printf '%s\n' '{' \
-      '  "ExtensionInstallBlocklist": ["*"],' \
-      '  "ProxySettings": { "ProxyMode": "direct" }' \
-      '}' > /etc/chromium/policies/managed/oryn.json \
- && chmod 0644 /etc/chromium/policies/managed/oryn.json && jq -e . /etc/chromium/policies/managed/oryn.json
+# 构建上下文是 scripts/build-orb-image.sh 组装的扁平目录，源文件是 images/orb/chromium-policy.json。
+COPY --chmod=0644 chromium-policy.json /etc/chromium/policies/managed/oryn.json
+RUN jq -e . /etc/chromium/policies/managed/oryn.json \
+ && test "$(stat -c '%U:%G %a' /etc/chromium/policies/managed/oryn.json)" = 'root:root 644'
 ENV ORYN_DESKTOP=1
 # gdk-pixbuf（≥2.44）经 glycin 解码图片与图标，glycin 默认把解码器放进 bwrap 沙箱。orb 的 seccomp 允许 userns 但不允许
 # mount，bwrap 报「Failed to make / slave」；glycin 的可用性检测只认几种 namespace 报错，误判 bwrap 可用，pcmanfm、mousepad

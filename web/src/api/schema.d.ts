@@ -13338,9 +13338,11 @@ export interface components {
          *     `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
          *     `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
          *     runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+         *     `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+         *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "desktop.proxy";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -13410,6 +13412,9 @@ export interface components {
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
              *     M25 起：`desktop-apps`（`desktop.state` 带 `apps` / `windows`，本机路由 `/desktop/apps/*` 与 `/desktop/windows/*`；只在有 `desktop` 时上报）。
              *     M30 起：`fs-tar`（本机路由 `GET/PUT /fs/tar`，普通 orbd 与沙箱上报）、`sandbox`（精简模式 orbd，此时特性表恰为 `["fs", "fs-tar", "metrics", "sandbox"]`，监督着 dockerd 时再加 `docker`）。
+             *     M36 起：`browser-proxy`（orbd 在本机回环端口（缺省 `127.0.0.1:7824`）跑着桌面 Chromium 的出口转发器、认识 `desktop.proxy`，
+             *     且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
+             *     `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
              *     缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
              */
             features?: string[];
@@ -13972,8 +13977,8 @@ export interface components {
         };
         /**
          * @description orbd→orynd 通知（M8）：桌面全量状态。发送时机：`displayReady`、`browser`、标记里的 `profileId` / `profileMode`、`dirty`、`control`、
-         *     `apps`（M25）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；以及 link 建立后（脏标记 + 单发送者，
-         *     断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
+         *     `apps`（M25）、`proxy` 的 `mode` / `proxyName` / `source` 与错误码（M36）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；
+         *     以及 link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
          */
         LinkCtlDesktopStateParams: {
             displayReady: boolean;
@@ -13997,6 +14002,8 @@ export interface components {
             apps?: components["schemas"]["OrbDesktopApp"][];
             /** @description 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；旧 orbd 省略 */
             windows?: components["schemas"]["OrbDesktopWindow"][];
+            /** @description 桌面 Chromium 出口转发器的状态（M36）；转发器没有在运行（监听失败）或旧 orbd 省略 */
+            proxy?: components["schemas"]["OrbDesktopProxyState"];
         };
         /**
          * @description orynd→orbd 请求（M8；仅对 `features` 含 `desktop` 的 orbd；结果 `LinkCtlOkResult`，10s，失败只记日志）。
@@ -14022,6 +14029,56 @@ export interface components {
              * @description 已废弃，控制面不再发送
              */
             byThreadId?: components["schemas"]["ThreadId"];
+        };
+        /**
+         * @description `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+         * @enum {string}
+         */
+        LinkCtlDesktopProxyMode: "direct" | "proxy";
+        /**
+         * @description orynd→orbd 请求（M36；仅对 `features` 含 `browser-proxy` 的普通 orb；结果 `LinkCtlOkResult`，10s）。下发桌面 Chromium 的有效出口：
+         *     hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
+         *     桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
+         *     浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
+         *     orbd 不认识的 `mode`、`source` → `invalid_params`。尚不支持代理模式的 orbd 收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
+         */
+        LinkCtlDesktopProxyParams: {
+            mode: components["schemas"]["LinkCtlDesktopProxyMode"];
+            /** @description `mode=proxy` 时所选代理的名称（只用于展示与判断是否切换；凭据与地址永远不进 orb）；代理已不存在时省略 */
+            proxyName?: string;
+            source: components["schemas"]["OrbDesktopProxySource"];
+        };
+        /**
+         * @description 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
+         * @enum {string}
+         */
+        OrbDesktopProxyMode: "unconfigured" | "direct" | "proxy";
+        /**
+         * @description 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+         * @enum {string}
+         */
+        OrbDesktopProxySource: "override" | "profile" | "default";
+        /** @description 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除 */
+        OrbDesktopProxyError: {
+            /** @description `proxy_unreachable`、`proxy_auth_failed`、`proxy_refused`、`tunnel_limit`、`link_down` 等 */
+            code: string;
+            message: string;
+            at: components["schemas"]["TimestampMs"];
+        };
+        /** @description orbd 上报的桌面 Chromium 出口转发器状态（M36，随 `desktop.state` 与 orb 内 `desktop.status` 带出） */
+        OrbDesktopProxyState: {
+            mode: components["schemas"]["OrbDesktopProxyMode"];
+            /** @description `mode=proxy` 时所选代理的名称 */
+            proxyName?: string;
+            /** @description 最近一次 `desktop.proxy` 的来源；`unconfigured` 时省略 */
+            source?: components["schemas"]["OrbDesktopProxySource"];
+            error?: components["schemas"]["OrbDesktopProxyError"];
+            /**
+             * Format: int64
+             * @description 本次 orbd 运行以来来源判不出的连接数（查不到持有 socket 的进程、/proc 读取失败、桌面浏览器启动或刚退出的窗口内）；
+             *     这些连接按桌面处理、跟随当前出口。长期增长说明来源归属失效。为 0 时省略；只随其它变化一起上报，本身不触发 `desktop.state`
+             */
+            unknownConns?: number;
         };
         /**
          * @description orbd→orynd 请求（M9，`features` 含 `threads` 的 orbd；由 orb 内 `oryn thread new` 经 `orbd.sock` 转来）。
