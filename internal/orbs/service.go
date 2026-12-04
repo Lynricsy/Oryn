@@ -146,7 +146,8 @@ type CreateParams struct {
 	FromBase bool
 	// PrebuildTarget 只与 Prebuild 一起用：开建时的目标基线提交（读不到基线时为空），与 orb 同一事务登记进 project_prebuilds。
 	PrebuildTarget string
-	// Computer 为真时建助手的电脑（M19）：无项目、不进预热池、不参与项目快照；全库至多一台未删除的。
+	// Computer 为真时建共享的助手电脑（M19）：无项目、不进预热池、不参与项目快照；全库至多一台未删除的。Bot 的独立电脑
+	// 用 CreateComputerForBot（M44）。
 	Computer bool
 	// GithubIdentity 是 orb 的 GitHub 身份槽位（M14：user / agent）；空串等同 user。
 	GithubIdentity string
@@ -847,7 +848,19 @@ func ProviderTypes(prov db.Provider) []apigen.OrbType {
 }
 
 // Create 新建 orb（requested）并入队 spawn 任务。有项目时按 M11a 2.2 选用该项目的就绪快照。
-func (s *Service) Create(ctx context.Context, p CreateParams) (_ db.Orb, err error) {
+func (s *Service) Create(ctx context.Context, p CreateParams) (db.Orb, error) {
+	return s.create(ctx, p, "")
+}
+
+// CreateComputerForBot 建 botID 的独立电脑（M44，orbs.computer_bot_id）：p 同 Create 的电脑参数（Computer 视为真），
+// 每个 Bot 至多一台未删除的。botID 为空时等同建共享的助手电脑。
+func (s *Service) CreateComputerForBot(ctx context.Context, botID string, p CreateParams) (db.Orb, error) {
+	p.Computer = true
+	return s.create(ctx, p, botID)
+}
+
+// create 是 Create 的实现；computerBot 非空时（只与 p.Computer 一起）建该 Bot 的独立电脑。
+func (s *Service) create(ctx context.Context, p CreateParams, computerBot string) (_ db.Orb, err error) {
 	if p.SandboxNetwork != "" && (p.SandboxNetwork != SandboxNetNone && p.SandboxNetwork != SandboxNetEgress ||
 		p.Coordinator || p.Pool || p.Box || p.Computer || p.ProjectID != "" || p.SnapshotID != "" || p.SnapshotOf != "" ||
 		p.BrowserProfileID != "" || p.Provider == "") {
@@ -861,7 +874,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (_ db.Orb, err err
 		if err != nil {
 			return db.Orb{}, err
 		}
-		return s.insertOrb(ctx, CreateParams{Coordinator: true}, target{prov: prov, typ: HostType}, snapPick{})
+		return s.insertOrb(ctx, CreateParams{Coordinator: true}, target{prov: prov, typ: HostType}, snapPick{}, "")
 	}
 	if p.Pool && (p.ProjectID == "" || p.SnapshotID != "" || p.BrowserProfileID != "") {
 		return db.Orb{}, fmt.Errorf("%w: 预热池 orb 须属于项目，且不能指定快照或浏览器 Profile", ErrInvalidState)
@@ -910,12 +923,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (_ db.Orb, err err
 	if err != nil {
 		return db.Orb{}, err
 	}
-	return s.insertOrb(ctx, p, t, s.pickProjectSnapshot(ctx, p, t))
+	return s.insertOrb(ctx, p, t, s.pickProjectSnapshot(ctx, p, t), computerBot)
 }
 
 // insertOrb 写入 orb 行（requested）、requested 事件与首个 spawn 任务（同一事务），然后发布。
 // pick.snapID 非空时在同一事务里登记一次项目快照的使用；快照已被退役（0 行）则照常从基础镜像起。
-func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick snapPick) (db.Orb, error) {
+// computerBot 非空时（只与 p.Computer 一起）这台电脑是该 Bot 的独立电脑。
+func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick snapPick, computerBot string) (db.Orb, error) {
 	orbID := ids.Orb()
 	now := s.nowMs()
 	// 第 0 代令牌从不下发：入队 spawn 时立即轮换到第 1 代。
@@ -957,6 +971,9 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 	}
 	if p.Computer {
 		base.Computer = new(int64(1))
+		if computerBot != "" {
+			base.ComputerBotID = &computerBot
+		}
 	}
 	if p.Box {
 		base.Box = new(int64(1))
@@ -994,8 +1011,14 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 		}
 		raw, _ := json.Marshal(detail)
 		if p.Computer {
-			// 全库至多一台未删除的助手的电脑（M19 R23）：与插入同一事务复核
-			cur, err := q.GetComputerOrb(ctx)
+			// 共享电脑全库至多一台、每个 Bot 至多一台独立电脑（M19 R23、M44）：与插入同一事务复核；删除中的旧电脑不占名额
+			var cur db.Orb
+			var err error
+			if computerBot == "" {
+				cur, err = q.GetComputerOrb(ctx)
+			} else {
+				cur, err = q.GetComputerOrbForBot(ctx, computerBot)
+			}
 			if err == nil && cur.State != StateDeleting && cur.State != StateDeleted {
 				return fmt.Errorf("%w: 助手的电脑已存在（%s）", ErrInvalidState, cur.ID)
 			}
