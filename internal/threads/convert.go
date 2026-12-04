@@ -98,7 +98,8 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 	return out
 }
 
-// orbAPI 把 orb 行转换成 API 形态（orbs.View），特性取活动 link 的 hello（M11b）；读库失败时记录并返回已有字段。
+// orbAPI 把 orb 行转换成 API 形态（orbs.View），特性取活动 link 的 hello（M11b），附 M37 的 swap / rollback；
+// 读库失败时记录并返回已有字段。
 func (s *Service) orbAPI(ctx context.Context, o db.Orb) apigen.Orb {
 	v, err := orbs.View(ctx, s.st.Q, o)
 	if err != nil {
@@ -108,6 +109,11 @@ func (s *Service) orbAPI(ctx context.Context, o db.Orb) apigen.Orb {
 	}
 	if _, f := s.orbs.Features(o.ID); f != nil {
 		v.Features = f
+	}
+	if st, err := s.SwapStates(ctx, o.ID); err != nil {
+		slog.Warn("threads: 读取 orb 搬迁状态失败", "orb", o.ID, "err", err)
+	} else {
+		ApplySwapState(&v, st[o.ID])
 	}
 	return v
 }

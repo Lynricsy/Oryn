@@ -79,3 +79,21 @@ SELECT CAST(to_orb_id AS TEXT) AS orb_id FROM swap_ops WHERE finished_at IS NULL
 -- name: RebindThreadsCAS :execrows
 UPDATE threads SET orb_id = CAST(@to_orb AS TEXT), updated_at = @updated_at
 WHERE orb_id = CAST(@from_orb AS TEXT);
+
+-- Moves that can still show up as Orb.swap: unfinished ones and those created or finished at or after @since
+-- (threads.SwapStates picks per orb; the table is small, one row per move ever made).
+-- name: ListRecentSwapOps :many
+SELECT * FROM swap_ops
+WHERE finished_at IS NULL OR finished_at >= CAST(@since AS INTEGER) OR created_at >= CAST(@since AS INTEGER)
+ORDER BY created_at, id;
+
+-- Completed moves whose old orb has not been handed to DeleteUnused yet: Orb.rollback candidates in bulk (the
+-- per-orb form is GetRetainedSwapOpByTarget; threads.SwapStates applies the same checks).
+-- name: ListRetainedSwapOps :many
+SELECT * FROM swap_ops
+WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL AND to_orb_id IS NOT NULL
+ORDER BY finished_at, id;
+
+-- The snapshot an orb was spawned from was taken by a swap (Orb.snapshotKind = swap).
+-- name: IsSwapSnapshot :one
+SELECT CAST(EXISTS (SELECT 1 FROM swap_ops WHERE snapshot_id = CAST(@snapshot_id AS TEXT)) AS BOOLEAN);

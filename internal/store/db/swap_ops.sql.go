@@ -188,6 +188,18 @@ func (q *Queries) GetSwapOp(ctx context.Context, id string) (SwapOp, error) {
 	return i, err
 }
 
+const isSwapSnapshot = `-- name: IsSwapSnapshot :one
+SELECT CAST(EXISTS (SELECT 1 FROM swap_ops WHERE snapshot_id = CAST(?1 AS TEXT)) AS BOOLEAN)
+`
+
+// The snapshot an orb was spawned from was taken by a swap (Orb.snapshotKind = swap).
+func (q *Queries) IsSwapSnapshot(ctx context.Context, snapshotID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isSwapSnapshot, snapshotID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listExpiredRetainedOrbs = `-- name: ListExpiredRetainedOrbs :many
 SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
 WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL
@@ -198,6 +210,102 @@ ORDER BY finished_at
 // Completed moves whose old orb is past its retention window (NULL = not retained) and not yet handed to DeleteUnused.
 func (q *Queries) ListExpiredRetainedOrbs(ctx context.Context, now int64) ([]SwapOp, error) {
 	rows, err := q.db.QueryContext(ctx, listExpiredRetainedOrbs, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SwapOp{}
+	for rows.Next() {
+		var i SwapOp
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Stage,
+			&i.FromOrbID,
+			&i.ToOrbID,
+			&i.SnapshotID,
+			&i.TargetProvider,
+			&i.TargetType,
+			&i.RequestedBy,
+			&i.ErrorCode,
+			&i.Error,
+			&i.RetainUntil,
+			&i.FromReleasedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentSwapOps = `-- name: ListRecentSwapOps :many
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+WHERE finished_at IS NULL OR finished_at >= CAST(?1 AS INTEGER) OR created_at >= CAST(?1 AS INTEGER)
+ORDER BY created_at, id
+`
+
+// Moves that can still show up as Orb.swap: unfinished ones and those created or finished at or after @since
+// (threads.SwapStates picks per orb; the table is small, one row per move ever made).
+func (q *Queries) ListRecentSwapOps(ctx context.Context, since int64) ([]SwapOp, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentSwapOps, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SwapOp{}
+	for rows.Next() {
+		var i SwapOp
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Stage,
+			&i.FromOrbID,
+			&i.ToOrbID,
+			&i.SnapshotID,
+			&i.TargetProvider,
+			&i.TargetType,
+			&i.RequestedBy,
+			&i.ErrorCode,
+			&i.Error,
+			&i.RetainUntil,
+			&i.FromReleasedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRetainedSwapOps = `-- name: ListRetainedSwapOps :many
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL AND to_orb_id IS NOT NULL
+ORDER BY finished_at, id
+`
+
+// Completed moves whose old orb has not been handed to DeleteUnused yet: Orb.rollback candidates in bulk (the
+// per-orb form is GetRetainedSwapOpByTarget; threads.SwapStates applies the same checks).
+func (q *Queries) ListRetainedSwapOps(ctx context.Context) ([]SwapOp, error) {
+	rows, err := q.db.QueryContext(ctx, listRetainedSwapOps)
 	if err != nil {
 		return nil, err
 	}

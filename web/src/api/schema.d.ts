@@ -10933,7 +10933,10 @@ export interface components {
             box?: boolean;
             /** @description M30：agent 沙箱（由创建它的线程管理）；为 false 时省略 */
             sandbox?: boolean;
-            /** @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时省略 */
+            /**
+             * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
+             *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
+             */
             swap?: components["schemas"]["OrbSwap"];
             /** @description M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略 */
             rollback?: components["schemas"]["OrbRollback"];
@@ -10977,7 +10980,8 @@ export interface components {
             cancellable: boolean;
             /**
              * @description `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
-             *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）
+             *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
+             *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）
              */
             errorCode?: string;
             /** @description 失败详情 */

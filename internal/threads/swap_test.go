@@ -48,18 +48,28 @@ func swapFakeomp(t *testing.T) string {
 // swapTypes 是测试 provider 的类型表（harness 建的 orb 都是 medium）。
 const swapTypes = `[{"name":"medium","cpus":4,"memoryMB":8192},{"name":"large","cpus":8,"memoryMB":16384}]`
 
-// recHandOver 是没有桌面服务时的 ProfileHandOver：记录调用后在一个事务里执行 inTx；fail 非 nil 时直接失败。
+// recHandOver 是没有桌面服务时的 ProfileHandOver：记录调用后在一个事务里执行 inTx。block 非 nil 时提交后先关闭
+// committed，再阻塞到 block 关闭才返回（模拟 Profile 在新 orb 上装载得慢）。
 type recHandOver struct {
 	st    *store.Store
 	mu    sync.Mutex
 	calls []string
+
+	block     chan struct{}
+	committed chan struct{}
 }
 
 func (r *recHandOver) HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error {
 	r.mu.Lock()
 	r.calls = append(r.calls, from+">"+to)
+	block, committed := r.block, r.committed
 	r.mu.Unlock()
-	return r.st.Tx(ctx, inTx)
+	if err := r.st.Tx(ctx, inTx); err != nil || block == nil {
+		return err
+	}
+	close(committed)
+	<-block
+	return nil
 }
 
 func (r *recHandOver) Calls() []string {
@@ -240,6 +250,8 @@ func TestSwapHappyPath(t *testing.T) {
 	require.NoError(t, e.st.Q.UpsertPortalShare(e.ctx, db.UpsertPortalShareParams{OrbID: x, Port: 3000, CreatedAt: now, ExpiresAt: now + time.Hour.Milliseconds()}))
 	require.NoError(t, e.st.Q.UpsertPortalShare(e.ctx, db.UpsertPortalShareParams{OrbID: x, Port: 3001, CreatedAt: now - 10, ExpiresAt: now - 1}))
 	startsB := len(e.o.Starts(b))
+	sink := &orbPushes{}
+	e.s.SetSink(sink)
 
 	v := e.swap(x, "large")
 	assert.Equal(t, threads.SwapKindSnapshot, v.Kind)
@@ -260,6 +272,27 @@ func TestSwapHappyPath(t *testing.T) {
 	assert.Equal(t, []string{x}, e.o.Snapshots())
 	assert.Equal(t, []string{*op.SnapshotID}, e.o.SnapshotIDs(), "用受理时落库的快照 id")
 
+	// 推送（S8 前端依赖）：阶段变化时两台 orb 都推，视图带 swap；改绑后来源没有 swap 与线程，目标带 rollback 与改绑后的线程
+	stages := map[string][]string{}
+	for _, o := range sink.all() {
+		if o.Swap != nil && o.Swap.ID == v.ID {
+			stages[o.ID] = append(stages[o.ID], string(o.Swap.Stage))
+		}
+	}
+	assert.Contains(t, stages[x], threads.SwapStageQuiesce)
+	assert.Contains(t, stages[x], threads.SwapStageRebind)
+	assert.Contains(t, stages[y], threads.SwapStageProbe, "目标 orb 同样推送阶段")
+	assert.Contains(t, stages[y], threads.SwapStageRebind)
+	require.Eventually(t, func() bool {
+		dst := sink.last(y)
+		return dst.Rollback != nil && len(dst.ThreadIds) == 2
+	}, 5*time.Second, 10*time.Millisecond, "改绑后推送目标 orb")
+	src, dst := sink.last(x), sink.last(y)
+	assert.Nil(t, src.Swap)
+	assert.Empty(t, src.ThreadIds)
+	assert.Nil(t, dst.Swap)
+	assert.Equal(t, x, dst.Rollback.FromOrbID)
+	assert.ElementsMatch(t, []string{a, b}, dst.ThreadIds, "目标带改绑后的线程")
 	to := e.orb(y)
 	assert.Equal(t, "large", to.Type)
 	assert.True(t, to.Automation, "沿用来源的全自动标记")
@@ -548,8 +581,12 @@ func TestSwapRollback(t *testing.T) {
 		e.s.RetainSweepForTest(e.ctx)
 		assert.Contains(t, e.o.Deletes(), y)
 		assert.NotContains(t, e.o.Deletes(), x)
+		// 回滚完成后线程回到旧 orb：ThreadSwappedAway(x, a) 仍为真，但内存与库里的 orb 一致，闸门照常放行
 		e.prompt(a, "back home")
 		e.waitText(a, "back home")
+		row, err := e.st.Q.GetThread(e.ctx, a)
+		require.NoError(t, err)
+		assert.NotContains(t, string(row.StartupFrames), `"orynHeld":true`, "没有被暂持")
 	})
 	t.Run("diverged", func(t *testing.T) {
 		e := newSwapEnv(t, nil)
@@ -675,4 +712,98 @@ func TestSwapRecoverSkipsUnknown(t *testing.T) {
 		assert.Nil(t, op.FinishedAt)
 	}
 	assert.Empty(t, e.o.Snapshots())
+}
+
+// 改绑事务已提交、Profile 还在新 orb 上装载（rebound 尚未交接内存路由）的窗口里：搬迁已是 done，但消息类命令仍须暂持、
+// 其余命令回 orb_swapping，旧 orb 上的 agent 与 ctl 什么都收不到、旧 orb 不被唤醒；交接后暂持的消息只在新 orb 上下发一次。
+// 回滚完成后线程回到旧 orb，闸门不能一直关着（TestSwapRollback/ok 的 "back home" 同样覆盖）。
+func TestSwapRebindWindowHolds(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	release := make(chan struct{})
+	e.ho.mu.Lock()
+	e.ho.block, e.ho.committed = release, make(chan struct{})
+	committed := e.ho.committed
+	e.ho.mu.Unlock()
+
+	v := e.swap(x, "large")
+	select {
+	case <-committed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("改绑事务没有提交")
+	}
+	op := e.op(v.ID)
+	require.Equal(t, threads.SwapStageDone, op.Stage, "窗口内搬迁已是 done")
+	y := *op.ToOrbID
+	require.Equal(t, y, e.orbOf(a), "库已改绑")
+	calls, starts := len(e.o.Calls()), len(e.o.Starts(a))
+
+	e.prompt(a, "inside the rebind window")
+	err := e.s.Command(e.ctx, a, json.RawMessage(`{"type":"bash","command":"ls"}`), nil)
+	assert.Equal(t, threads.CodeOrbSwapping, errCodeOf(err), "非暂持类命令回 orb_swapping")
+	row, err := e.st.Q.GetThread(e.ctx, a)
+	require.NoError(t, err)
+	assert.Contains(t, string(row.StartupFrames), `"orynHeld":true`, "消息进了暂持")
+	assert.Contains(t, string(row.StartupFrames), "inside the rebind window")
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, calls, len(e.o.Calls()), "旧 orb 没收到 ctl（没有唤醒、没有 agent.start）")
+	assert.Len(t, e.o.Starts(a), starts)
+	assert.Zero(t, e.userMessages(a, "inside the rebind window"), "旧 orb 的 agent 没收到消息")
+	assert.NotContains(t, e.o.Pauses(), x+" freeze", "交接前不冻结旧 orb")
+
+	close(release)
+	e.waitText(a, "inside the rebind window")
+	require.Eventually(t, func() bool { return slices.Contains(e.o.Pauses(), x+" freeze") }, 5*time.Second, 10*time.Millisecond)
+	e.waitIdle(a)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, 1, e.userMessages(a, "inside the rebind window"), "交接后只下发一次")
+	assert.Greater(t, len(e.o.Starts(a)), starts, "在新 orb 上启动 agent")
+	assert.Equal(t, y, e.orbOf(a))
+	row, err = e.st.Q.GetThread(e.ctx, a)
+	require.NoError(t, err)
+	assert.NotContains(t, string(row.StartupFrames), `"orynHeld":true`, "暂持已放出")
+
+	// 窗口之外闸门照常打开
+	e.prompt(a, "after the window")
+	e.waitText(a, "after the window")
+}
+
+// userMessages 数线程转录里含 text 的 user 消息条目。
+func (e *swapEnv) userMessages(id, text string) int {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM entries WHERE thread_id = ? AND type = 'message'
+		AND json_extract(payload, '$.message.role') = 'user' AND CAST(payload AS TEXT) LIKE ?`, id, "%"+text+"%").Scan(&n))
+	return n
+}
+
+// orbPushes 记录推送的 orb（Sink.Orb），其余事件丢弃。
+type orbPushes struct {
+	threads.NopSink
+	mu   sync.Mutex
+	orbs []apigen.Orb
+}
+
+func (p *orbPushes) Orb(o apigen.Orb) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.orbs = append(p.orbs, o)
+}
+
+func (p *orbPushes) all() []apigen.Orb {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]apigen.Orb(nil), p.orbs...)
+}
+
+// last 返回最近一次推送的 id 那台 orb（没有时为零值）。
+func (p *orbPushes) last(id string) apigen.Orb {
+	all := p.all()
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].ID == id {
+			return all[i]
+		}
+	}
+	return apigen.Orb{}
 }
