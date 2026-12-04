@@ -675,3 +675,18 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
   - `GET /api/v1/sandboxes`（省略 `thread`）的全部在用列表包含 `restore_check` 验收沙箱，其 `ownerThreadId` 为空串，不符合 `Sandbox.ownerThreadId` 引用的 `ThreadId` 模式。
   - 用 M39 之前镜像建的 orb 没有 `workspace-archive` 特性：回收每 24 小时维护唤醒它一次、等满 10 分钟后记 `export_failed`，不会自行停止（deploy.md 已写明，要彻底避免需重建这些 orb 或把 `reclaim_after` 设为 0）。
 - 验收：`go test ./internal/coord/ -count=1`（userdocs 嵌入与 `skill://` 链接检查）通过；`make check-gen` 干净。
+
+### 启动对账：重启时丢失的 deleted 事件
+
+- 问题：`orbs.transitionTx` 已提交 `deleted`、事件还没送到线程服务时控制面重启。线程行的 `orb_id` 只由 `handleOrbEvent` 的 `deleted` 分支置空，`orbs.recover` 只扫 `ListLiveOrbs`，线程服务也没有启动对账，于是这些线程永远指着已删的 orb：挂着归档的 `POST …/workspace/restore` 回 409 `conflict`（`RestoreWorkspace` 见 `orb_id` 非空）、续作的恢复在 `RebindArchivedThreadsCAS`（要求 `orb_id IS NULL`）以 `threads_changed` 失败；删盘窗口里暂持的消息永远暂持（`restoreHeldAfterDelete` 只在 `deleted` 事件之后调用）；没有归档的普通删除同样留下指着已删 orb 的线程。
+- 查询 `ListDeletedOrbsWithThreads`（`threads.sql`）：`threads JOIN orbs`，`state = 'deleted'`，去重。orb 只软删（没有 `DELETE FROM orbs`），且 `threads.orb_id` 是 `ON DELETE SET NULL`（`foreign_keys(1)`），orb 行不在的情况不会留下这种线程，不另做覆盖。
+- 修法（`swap.go` 的 `unbindDeletedOrbs`）：`StartSwaps` 起的后台任务里先对账、再 `recoverSwaps`。对每台 orb 往线程服务的事件队列排一个 `orbEventResync`（线程服务自己的事件种类，走 `handleOrbEvent` 里 link 事件那一支：状态按库里的当前行），与 `deleted` 事件同一条路径：解绑（内存与库）、推送、全部线程解绑后对有暂持帧的线程 `restoreHeldAfterDelete`。`get` 从库加载时挂着归档的线程暂持帧继续暂持（合入门槛的修法），所以这里能正常启动恢复。事件队列加屏障项（`barrier()`），对账等排入的事件处理完才续作搬迁。
+- 顺序理由：对账先于续作。恢复的改绑要求归档上的全部线程都已解绑，仍指着已删 orb 的线程会让续作的恢复失败；已删的 orb 是终态，没有搬迁需要线程继续指着它。对账启动的恢复与续作的同一次恢复由 `claimSwap` 去重。
+- 幂等：经事件队列处理，与之后到达的真实事件串行；解绑后 `ListThreadsByOrb` 查不到这些线程，迟到的 `deleted` 事件（或下次启动的对账）不再动它们（包括已恢复到新 orb 的线程）。
+- 装配：`server.go` 里 `SetReclaimer`、`SetWorkspaceArchives` 都在 `StartSwaps` 之前，对账需要的归档服务已就绪；`SetSink` 在其后，对账时的推送落到空接收方，客户端连上后照常拉取。不需要在 orbs 或 server 加钩子。
+- 测试（`restore_test.go`，抽出 `deleteWindow` 供 `TestRestoreReclaimDeleteWindow` 共用；`crashDeleted` = 关服务、退订、`Delete`（事件无人接收）、起新服务）：
+  - `TestRestoreStartupUnbindsHeld`：删盘窗口里暂持一条消息后重启 → 两个线程 `orb_id` 为 NULL，恢复启动并完成，消息只在新 orb 下发一次，旧 orb 没有任何 ctl；之后迟到的 `deleted` 事件不动已恢复的线程。
+  - `TestRestoreStartupUnbindsSaved`：同样的窗口、没有暂持消息 → 解绑、不自动恢复，`RestoreWorkspace` 不再回 `conflict`，恢复成功。
+  - `TestRestoreStartupUnbindsPlain`：普通线程（无归档）→ 解绑，`prompt` 与 `Wake` 回 `no_orb`，已删的 orb 没被唤醒。
+- 变异证据：去掉 `StartSwaps` 里的 `unbindDeletedOrbs` → 三个测试都失败（线程一直指着已删的 orb）。
+- 验收：`go test ./internal/threads/... ./internal/orbs/ ./internal/wsarchive/ ./internal/api/ ./internal/store/... -count=1`、`go test ./internal/server/ -count=1`、`go vet ./...`、`make check-gen` 通过。

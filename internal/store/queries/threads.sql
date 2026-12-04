@@ -52,6 +52,12 @@ ORDER BY pinned DESC, COALESCE(last_message_at, updated_at) DESC, id;
 -- name: ListThreadsByOrb :many
 SELECT * FROM threads WHERE orb_id = @orb_id ORDER BY created_at;
 
+-- Startup reconciliation (threads.unbindDeletedOrbs): deleted orbs that threads still point at. The deleted transition
+-- committed but the control plane stopped before its event was handled, so nothing cleared those threads' orb_id.
+-- Orbs are only soft-deleted, and threads.orb_id is ON DELETE SET NULL, so a missing orb row cannot leave such a thread.
+-- name: ListDeletedOrbsWithThreads :many
+SELECT DISTINCT o.id FROM threads t JOIN orbs o ON o.id = t.orb_id WHERE o.state = 'deleted' ORDER BY o.id;
+
 -- name: ListThreadsByOrbSince :many
 SELECT id, title, created_at, cwd, kind FROM threads WHERE orb_id = @orb_id AND created_at >= @since AND hidden = 0 ORDER BY created_at;
 

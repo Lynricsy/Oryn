@@ -943,15 +943,30 @@ func (s *Service) touchUser(orbID string) {
 // eventQueue 把 orbs 的事件回调转到单个 goroutine 顺序处理（回调可能发生在 orbs 的锁或事务内）。
 type eventQueue struct {
 	mu   sync.Mutex
-	q    []OrbEvent
+	q    []queuedEvent
 	wake chan struct{}
+}
+
+// queuedEvent 是队列里的一项：done 非 nil 时是屏障（barrier），不调用处理函数，轮到它时关闭 done。
+type queuedEvent struct {
+	ev   OrbEvent
+	done chan struct{}
 }
 
 func (e *eventQueue) init() { e.wake = make(chan struct{}, 1) }
 
-func (e *eventQueue) push(ev OrbEvent) {
+func (e *eventQueue) push(ev OrbEvent) { e.add(queuedEvent{ev: ev}) }
+
+// barrier 返回一个通道：在它之前入队的事件全部处理完时关闭（处理 goroutine 退出时不再关闭）。
+func (e *eventQueue) barrier() <-chan struct{} {
+	done := make(chan struct{})
+	e.add(queuedEvent{done: done})
+	return done
+}
+
+func (e *eventQueue) add(it queuedEvent) {
 	e.mu.Lock()
-	e.q = append(e.q, ev)
+	e.q = append(e.q, it)
 	e.mu.Unlock()
 	select {
 	case e.wake <- struct{}{}:
@@ -965,8 +980,12 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 		q := e.q
 		e.q = nil
 		e.mu.Unlock()
-		for _, ev := range q {
-			fn(ctx, ev)
+		for _, it := range q {
+			if it.done != nil {
+				close(it.done)
+				continue
+			}
+			fn(ctx, it.ev)
 		}
 		if len(q) > 0 {
 			continue
@@ -1005,6 +1024,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			s.runnerAgent.DropOrbKeys(ev.OrbID)
 		}
 	} else {
+		// link 事件与启动对账的重读事件（orbEventResync）：状态取库里的当前行
 		r, err := s.st.Q.GetOrbStateSeq(ctx, ev.OrbID)
 		if err != nil {
 			slog.Warn("threads: 读取 orb 失败", "orb", ev.OrbID, "err", err)
