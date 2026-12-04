@@ -9,6 +9,7 @@ import type { components, paths } from "./schema";
 export type Schemas = components["schemas"];
 export type Thread = Schemas["Thread"];
 export type ThreadState = Schemas["ThreadState"];
+export type ThreadWorkState = Schemas["ThreadWorkState"];
 export type Orb = Schemas["Orb"];
 export type OrbState = Schemas["OrbState"];
 export type Entry = Schemas["Entry"];

@@ -18,10 +18,15 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ApiError, type ThreadState } from "../../api/client";
+import {
+	ApiError,
+	type ThreadState,
+	type ThreadWorkState,
+} from "../../api/client";
 import { focusablesIn, isTopModal, pushModal, trapTab } from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
 import { useCoarsePointer } from "../../lib/viewport";
+import { workAlert, workStateDetails } from "../../lib/work-state";
 import { Floating } from "./Floating";
 import { Icon, type IconName } from "./icons";
 import { OrbBead } from "./OrbBead";
@@ -937,17 +942,42 @@ function ThreadStateGlyph({
 export function ThreadStateIcon({
 	state,
 	size = 14,
+	work,
 }: {
 	state: ThreadState;
 	size?: number;
+	/** 线程仓库的推送状态：空闲且工作还没推送（或正在核对）时，淡色对钩换成上传图标 */
+	work?: ThreadWorkState;
 }) {
 	const { t } = useTranslation();
+	const label = t(`threadState.${state}`);
+	const alert = workAlert(state, work);
 	// 槽宽固定为 size：工作中的转圈比其它字形小 2px，状态切换时后面的标题不能跟着挪动
+	if (alert && work) {
+		const text = [label, ...workStateDetails(t, work)].join(" · ");
+		return (
+			<span
+				role="img"
+				aria-label={text}
+				title={text}
+				data-work={alert}
+				className="inline-flex shrink-0 items-center justify-center"
+				style={{ width: size }}
+			>
+				<Icon
+					name="upload"
+					size={size}
+					aria-hidden
+					className={alert === "push" ? "text-warn" : "text-faint"}
+				/>
+			</span>
+		);
+	}
 	return (
 		<span
 			className="inline-flex shrink-0 items-center justify-center"
 			style={{ width: size }}
-			title={t(`threadState.${state}`)}
+			title={label}
 		>
 			<ThreadStateGlyph state={state} size={size} />
 		</span>

@@ -1,6 +1,7 @@
 // Package realtime 实现客户端 WebSocket hub（计划 C3 `GET /api/v1/ws?ticket=`）：
 // 连接建立后推 `index`，之后 `index.patch`；`sub` 时先发 `thread.snapshot`，再分批补发条目，
-// 然后转实时；`cmd` 的应答只回发起连接；`ui.response` 先到先得；待发超过 8MiB 的慢连接被断开。
+// 然后转实时；`cmd` 的应答只回发起连接；`ui.response` 先到先得；积压超过 8MiB 的慢连接被断开。
+// 快照与补发批次不计入这份预算：它们由 subscribe 自己按发送进度流控（一条再大也不算「消费慢」）。
 // 终端输出（M3）只发给 `term.watch` 开启的订阅，单连接待发超过 TermLag 时丢弃并改发 `term.lagged`，不断开。
 // 公开分享（M5）的匿名连接在独立的 pubs 表里（public.go），只收到显式写给它的消息。
 package realtime
@@ -41,7 +42,8 @@ type Revocations interface {
 
 // 默认参数。
 const (
-	// MaxPendingBytes 是单连接待发字节上限，超过即断开让其重连补拉。
+	// MaxPendingBytes 是单连接积压字节上限：新消息到达时已排队 / 暂存而未写出的字节超过它即断开，让其重连补拉。
+	// 只看此前的积压，不看新消息本身的大小：单条再大的消息也不会让空闲连接被判为慢消费者。
 	MaxPendingBytes = 8 << 20
 	// TermLagBytes 是终端输出的软上限：单连接待发超过它时丢弃 terminal_output 并发 term.lagged。
 	TermLagBytes = 1 << 20
@@ -113,10 +115,13 @@ type conn struct {
 	public bool
 
 	mu    sync.Mutex
-	queue [][]byte
-	// pending 是已排队与暂存（补发期间的 sub.buf、index 发出前的 indexBuf）消息的总字节数，统一受 MaxPending 约束。
+	queue []outMsg
+	// pending 是已排队与暂存（补发期间的 sub.buf、index 发出前的 indexBuf）消息的总字节数，统一受 MaxPending 约束；
+	// 快照与补发批次（replay）不计入。
 	pending int
-	closed  bool
+	// replay 是已排队、尚未写出的快照与补发批次的字节数，供补发流控（waitReplay）。
+	replay int
+	closed bool
 	// closing 为真时不再接受新消息，队列写完后以 closeCode 关闭（finish）。
 	closing     bool
 	closeCode   websocket.StatusCode
@@ -136,6 +141,12 @@ type sub struct {
 	buffering bool
 	buf       [][]byte
 	term      bool
+}
+
+// outMsg 是发送队列里的一条消息；replay 为真表示快照或补发批次（计入 conn.replay 而非 pending）。
+type outMsg struct {
+	b      []byte
+	replay bool
 }
 
 // ServeHTTP 处理 `GET /api/v1/ws?ticket=…`。
@@ -224,15 +235,56 @@ func (c *conn) send(v any) {
 	c.enqueue(b)
 }
 
-// admit 把 n 字节计入待发预算；超过上限即断开并返回 false。
+// sendReplay 排入快照或补发批次：不计入 MaxPending 预算（不会因它断开），由调用方经 waitReplay 按发送进度流控。
+func (c *conn) sendReplay(v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("realtime: 编码消息失败", "err", err)
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.closing {
+		c.mu.Unlock()
+		return
+	}
+	c.replay += len(b)
+	c.queue = append(c.queue, outMsg{b: b, replay: true})
+	c.mu.Unlock()
+	c.wakeWriter()
+}
+
+// waitReplay 等已排队未写出的快照与补发批次回落到 limit 字节以下；连接关闭或 ctx 结束时返回错误。
+func (c *conn) waitReplay(ctx context.Context, limit int) error {
+	for {
+		c.mu.Lock()
+		queued, closed := c.replay, c.closed
+		c.mu.Unlock()
+		if closed {
+			return context.Canceled
+		}
+		if queued <= limit {
+			return nil
+		}
+		t := time.NewTimer(replayDrainPoll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// admit 把 n 字节计入待发预算；此前的积压已超过上限即断开并返回 false。
+// 只看已有积压、不看 n：一条超过上限的消息本身不说明客户端消费慢（如带大图的 prompt 帧）。
 func (c *conn) admit(n int) bool {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return false
 	}
-	c.pending += n
 	over := c.pending > c.h.MaxPending
+	c.pending += n
 	c.mu.Unlock()
 	if over {
 		slog.Info("realtime: 慢消费者，断开", "conn", c.id)
@@ -277,8 +329,14 @@ func (c *conn) release(bs [][]byte) {
 		c.mu.Unlock()
 		return
 	}
-	c.queue = append(c.queue, bs...)
+	for _, b := range bs {
+		c.queue = append(c.queue, outMsg{b: b})
+	}
 	c.mu.Unlock()
+	c.wakeWriter()
+}
+
+func (c *conn) wakeWriter() {
 	select {
 	case c.wake <- struct{}{}:
 	default:
@@ -307,16 +365,20 @@ func (c *conn) writeLoop() {
 			c.close(c.closeCode, c.closeReason)
 			return
 		}
-		for _, b := range q {
+		for _, m := range q {
 			wctx, cancel := context.WithTimeout(c.ctx, writeTimeout)
-			err := c.ws.Write(wctx, websocket.MessageText, b)
+			err := c.ws.Write(wctx, websocket.MessageText, m.b)
 			cancel()
 			if err != nil {
 				c.close(websocket.StatusGoingAway, "write failed")
 				return
 			}
 			c.mu.Lock()
-			c.pending -= len(b)
+			if m.replay {
+				c.replay -= len(m.b)
+			} else {
+				c.pending -= len(m.b)
+			}
 			c.mu.Unlock()
 		}
 		if len(q) > 0 {
@@ -339,12 +401,9 @@ func (c *conn) finish(b []byte, code websocket.StatusCode, reason string) {
 	}
 	c.closing, c.closeCode, c.closeReason = true, code, reason
 	c.pending += len(b)
-	c.queue = append(c.queue, b)
+	c.queue = append(c.queue, outMsg{b: b})
 	c.mu.Unlock()
-	select {
-	case c.wake <- struct{}{}:
-	default:
-	}
+	c.wakeWriter()
 }
 
 // waitClosed 等到连接关闭（writeLoop 写完 finish 的消息并完成关闭握手）。
@@ -502,7 +561,13 @@ func (c *conn) handle(m clientMsg) {
 // 客户端的转录版本与当前不同（或缺省但 afterSeq > 0 且线程已被重写过）时从头补发并置 fullReplay（CP11）。
 // tail > 0 且实际从 seq 0 补发时只补最近 tail 条，快照的 windowStart 给出窗口起点（M19）。
 // 每批补发的 lastSeq 只到该批实际覆盖的 seq（CP2）：在两批之间断线的客户端以它续传，不会跳过后续条目。
+// 快照与补发批次不计入积压预算，改由这里流控：每次订阅（含无需补发的）先等此前的快照与批次大体写出，
+// 慢连接上反复 sub 也只积压约一个窗口加一份快照。等待在线程锁外，且 subscribe 跑在读循环里，只拖慢本连接。
 func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int64, tail int) error {
+	if err := c.waitReplay(c.ctx, h.MaxPending); err != nil {
+		// 连接已断开，没有可报告的对象
+		return nil
+	}
 	var snap threads.Snapshot
 	var mine *sub
 	var tailErr error
@@ -534,7 +599,7 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		}
 		m[c] = mine
 		h.mu.Unlock()
-		c.send(s)
+		c.sendReplay(s)
 	})
 	if err == nil {
 		err = tailErr
@@ -543,6 +608,12 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		return err
 	}
 	for after < snap.LastSeq {
+		// 上一批（或快照）大体写出后再取下一批：补发再长也只在内存里留约一个窗口
+		if err := c.waitReplay(c.ctx, c.h.MaxPending); err != nil {
+			// 连接已断开，没有可报告的对象
+			h.unsubscribe(c, threadID, mine)
+			return nil
+		}
 		es, err := h.svc.EntriesRange(c.ctx, threadID, after, snap.LastSeq, entriesBatch)
 		if err != nil {
 			h.unsubscribe(c, threadID, mine)
@@ -556,7 +627,7 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 			// 不满一批：(after, snap.LastSeq] 已全部取完（其余 seq 已被删除或超出快照）
 			covered = snap.LastSeq
 		}
-		c.send(entriesMsg{Type: "entries", ThreadID: threadID, Entries: es, LeafEntryID: snap.LeafEntryID, LastSeq: covered})
+		c.sendReplay(entriesMsg{Type: "entries", ThreadID: threadID, Entries: es, LeafEntryID: snap.LeafEntryID, LastSeq: covered})
 		after = covered
 	}
 	h.mu.Lock()

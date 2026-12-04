@@ -26,6 +26,7 @@ export function RecentCommitsCard({
 	return (
 		<div data-testid="repo-commits-card" className="min-w-0">
 			<Card
+				className="h-full"
 				title={t("projectRepo.commits.title", { branch })}
 				icon="commit"
 				action={

@@ -159,6 +159,18 @@
 		"error": "出错",
 		"idle": "空闲"
 	},
+	"workState": {
+		"unpushed_one": "{{count}} 个提交未推送",
+		"unpushed_other": "{{count}} 个提交未推送",
+		"unpushedSome": "有未推送的提交",
+		"uncommitted_one": "{{count}} 个文件未提交",
+		"uncommitted_other": "{{count}} 个文件未提交",
+		"uncommittedMore_one": "{{count}}+ 个文件未提交",
+		"uncommittedMore_other": "{{count}}+ 个文件未提交",
+		"pending": "正在与远端核对",
+		"checking": "正在核对推送状态",
+		"sampledAt": "采样于 {{when}}"
+	},
 	"orbState": {
 		"requested": "已请求",
 		"spawning": "创建中",
@@ -446,7 +458,9 @@
 				"workpool": "工作池"
 			},
 			"progress": "进度",
-			"broadcast": "广播"
+			"broadcast": "广播",
+			"replyTo": "回复消息 {{id}}",
+			"copy": "复制 IRC 消息"
 		},
 		"lateDiagnostics": {
 			"title": "迟到诊断",
@@ -1139,9 +1153,7 @@
 		"panel": {
 			"title": "后台任务",
 			"running": "{{n}} 个运行中",
-			"total": "共 {{n}} 个",
-			"showAll": "显示全部 {{n}} 个已结束的任务",
-			"showLess": "只显示最近的"
+			"total": "共 {{n}} 个"
 		},
 		"dialog": {
 			"title": "后台任务 {{id}}",
@@ -1376,6 +1388,8 @@
 		"uptime": "已运行 {{d}}",
 		"subagentsRunning": "{{n}} 个运行中",
 		"subagentsTotal": "共 {{n}} 个",
+		"settledShow": "已结束 {{n}} 个",
+		"settledHide": "收起已结束的",
 		"ssh": "SSH 主机",
 		"faults_one": "{{count}} 项故障",
 		"faults_other": "{{count}} 项故障",

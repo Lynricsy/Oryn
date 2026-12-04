@@ -2,6 +2,7 @@ package threads
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,29 @@ func TestLiveMessageAndToolLifecycle(t *testing.T) {
 	l.ApplyFrame(raw(`{"type":"agent_start"}`))
 	l.ApplyFrame(raw(`{"type":"agent_end"}`))
 	assert.Equal(t, StateIdle, l.Status(true), "新一轮开始清除错误")
+}
+
+// Issue #6：tool_execution_* 帧与 toolResult 条目经不同通道到达，晚于条目的帧不得重建槽位，
+// 否则它（连同累积的 details.trace）一直留在快照里，直到 agent 进程结束。
+func TestLiveLateToolFramesAfterToolResult(t *testing.T) {
+	l := NewLive()
+	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`))
+	l.ApplyEntry("message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":1}}`))
+	l.ApplyFrame(raw(`{"type":"tool_execution_update","toolCallId":"c1","partialResult":{"details":{"trace":"x"}}}`))
+	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"c1","result":{"details":{"trace":"x"}}}`))
+	assert.Empty(t, l.LiveFrames(), "迟到帧不重建已清除的槽位")
+
+	// 只记最近 doneToolsCap 个：更早的 id 被淘汰，内存有界
+	for i := range doneToolsCap {
+		l.ApplyEntry("message", raw(fmt.Sprintf(`{"message":{"role":"toolResult","toolCallId":"d%d","timestamp":1}}`, i)))
+	}
+	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"c1"}`))
+	assert.Len(t, l.LiveFrames(), 1)
+	assert.Len(t, l.doneTools, doneToolsCap)
+
+	// Reset（agent 重启）后忘掉旧进程的 id
+	l.Reset()
+	assert.Empty(t, l.doneTools)
 }
 
 // 注入消息（后台任务交付等）落盘为 custom_message 条目：按 customType + 条目时间戳清掉在途帧，迟到订阅者不再重放出重影。

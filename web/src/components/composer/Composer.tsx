@@ -89,7 +89,7 @@ import { Icon } from "../ui/icons";
 import { describeError, IconButton, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
-import { ModelChip, SessionReadout } from "./ComposerMeta";
+import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleShortcut } from "./RoleTrack";
@@ -1168,6 +1168,7 @@ export const Composer = memo(function Composer({
 				</p>
 			)}
 			<div className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4">
+				<ContextReadout threadId={threadId} />
 				{!coordinator && <ModeStatus threadId={threadId} />}
 				<span className="flex-1" />
 				{predicted.cycle && (

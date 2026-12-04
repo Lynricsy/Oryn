@@ -3,7 +3,13 @@
  * 信息面板的子 agent 列表也列出这些已入库的子 agent。存档按完整路径区分，标签读持久化标题。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../../api/client";
@@ -102,6 +108,12 @@ function renderPanel(patch: Partial<ThreadViewState>) {
 			<InfoPanel threadId={T} />
 		</QueryClientProvider>,
 	);
+}
+
+/** 冷加载 / 无时刻的行都已结束、默认收在分组末尾：确认收起后点开折叠行。 */
+function expandSettled(n: number, name: RegExp) {
+	expect(screen.queryByRole("button", { name })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: `已结束 ${n} 个` }));
 }
 
 /** 发给 agent 的命令类型（对话框会拉 `get_subagents` 快照组派发树）。 */
@@ -307,6 +319,7 @@ describe("SubagentDialog", () => {
 describe("信息面板子 agent 列表", () => {
 	it("agent 离线、无实时与快照：列出已入库的子 agent（标签是持久化标题），点开即该存档的对话框", () => {
 		renderPanel({ agentStatus: "none", entries: ENTRIES });
+		expandSettled(1, /scout/);
 		const row = screen.getByRole("button", { name: /scout/ });
 		expect(row).toHaveTextContent(TITLE);
 		expect(row).not.toHaveTextContent("请逐条核对");
@@ -321,6 +334,7 @@ describe("信息面板子 agent 列表", () => {
 
 	it("热态（实时 description）与冷态（持久化标题）的行标签一致", () => {
 		const cold = renderPanel({ agentStatus: "none", entries: ENTRIES });
+		expandSettled(1, /scout/);
 		const coldText = screen.getByRole("button", { name: /scout/ }).textContent;
 		cold.unmount();
 		resetThreadStores();
@@ -329,6 +343,7 @@ describe("信息面板子 agent 列表", () => {
 			entries: ENTRIES,
 			subagents: liveSub({ description: TITLE, task: LONG_TASK }),
 		});
+		expandSettled(1, /scout/);
 		expect(screen.getByRole("button", { name: /scout/ }).textContent).toBe(
 			coldText,
 		);
@@ -340,6 +355,7 @@ describe("信息面板子 agent 列表", () => {
 			entries: ENTRIES,
 			subagents: liveSub({ task: LONG_TASK }),
 		});
+		expandSettled(1, /scout/);
 		const row = screen.getByRole("button", { name: /scout/ });
 		expect(row).toHaveTextContent(TITLE);
 		expect(row).not.toHaveTextContent("请逐条核对");
@@ -350,6 +366,7 @@ describe("信息面板子 agent 列表", () => {
 			agentStatus: "none",
 			entries: [text(1, SUB, "旧"), text(2, SUB2, "新")],
 		});
+		expandSettled(2, /0-Scout/);
 		const rows = screen.getAllByRole("button", { name: /0-Scout/ });
 		expect(rows).toHaveLength(2);
 		fireEvent.click(rows[0] as HTMLElement);
@@ -391,6 +408,7 @@ describe("信息面板子 agent 列表", () => {
 
 	it("只剩存档的行：头像是存档态，tooltip 说明只剩保存的转录", () => {
 		renderPanel({ agentStatus: "none", entries: ENTRIES });
+		expandSettled(1, /scout/);
 		const avatar = within(
 			screen.getByRole("button", { name: /scout/ }),
 		).getByRole("img");
@@ -476,6 +494,8 @@ describe("子 agent 派发树", () => {
 
 	it("orb 冻结只剩存档：按存档路径推出层级，下级以引导线连到上级，摘要计数含所有层级", () => {
 		renderPanel({ agentStatus: "none", entries: NESTED });
+		// 按根收起：两棵根子树都已结束
+		expandSettled(2, /scout/);
 		expect(panelRows()).toEqual([
 			["scout", 0, false],
 			["worker", 1, true],
@@ -487,6 +507,7 @@ describe("子 agent 派发树", () => {
 
 	it("热态（实时帧的 parentSubagentId）与冷态得到同一棵树", () => {
 		const cold = renderPanel({ agentStatus: "none", entries: NESTED });
+		expandSettled(2, /scout/);
 		const coldRows = panelRows();
 		cold.unmount();
 		resetThreadStores();
@@ -581,5 +602,98 @@ describe("子 agent 派发树", () => {
 	it("根上、没有下级的子 agent 不显示层级区", () => {
 		renderDialog("1-Other", { agentStatus: "none", entries: NESTED });
 		expect(screen.queryByRole("navigation", { name: "派发层级" })).toBeNull();
+	});
+});
+
+describe("已结束子 agent 的自动收起", () => {
+	/** 订阅快照：`agent.subagents` 里带着服务端保留的、早已结束的子 agent 帧（会经 reducer 重放）。 */
+	function subscribeSnapshot() {
+		getThreadStore(T)
+			.getState()
+			.apply([
+				{
+					type: "thread.snapshot",
+					snapshot: {
+						type: "thread.snapshot",
+						threadId: T,
+						thread: {
+							id: T,
+							title: "t",
+							titleSource: "auto",
+							state: "idle",
+							stateChangedAt: 0,
+							pinned: false,
+							labels: [],
+							unread: false,
+							createdAt: 0,
+							updatedAt: 0,
+						},
+						agent: {
+							status: "ready",
+							working: false,
+							pendingUi: [],
+							subagents: [
+								{
+									type: "subagent_lifecycle",
+									payload: {
+										id: "0-Scout",
+										agent: "scout",
+										index: 0,
+										status: "completed",
+									},
+								},
+							],
+							live: [],
+						},
+						lastSeq: 0,
+						transcriptRev: 0,
+						fullReplay: false,
+					},
+				},
+			]);
+	}
+
+	/** `get_subagents` 快照：Core 记的最后更新时刻。 */
+	function coreSnapshot(lastUpdate: number) {
+		cmd.mockImplementation(async (_t: string, f: { type: string }) =>
+			f.type === "get_subagents"
+				? {
+						subagents: [
+							{
+								id: "0-Scout",
+								agent: "scout",
+								index: 0,
+								status: "completed",
+								lastUpdate,
+							},
+						],
+					}
+				: {},
+		);
+	}
+
+	function mountPanel() {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<InfoPanel threadId={T} />
+			</QueryClientProvider>,
+		);
+	}
+
+	it("冷打开：快照重放的旧终态按 Core 时刻直接收起，不因重放时刻多列一分钟", async () => {
+		coreSnapshot(Date.now() - 10 * 60_000);
+		subscribeSnapshot();
+		mountPanel();
+		await waitFor(() => expect(sentTypes()).toContain("get_subagents"));
+		await screen.findByRole("button", { name: "已结束 1 个" });
+		expect(screen.queryByRole("button", { name: /scout/ })).toBeNull();
+	});
+
+	it("冷打开：刚在 Core 里结束（含复活后再结束）的照常列出", async () => {
+		coreSnapshot(Date.now() - 1_000);
+		subscribeSnapshot();
+		mountPanel();
+		await screen.findByRole("button", { name: /scout/ });
+		expect(screen.queryByRole("button", { name: /^已结束/ })).toBeNull();
 	});
 });

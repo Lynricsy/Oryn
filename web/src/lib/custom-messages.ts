@@ -335,6 +335,29 @@ export interface ParsedIrcMessage {
 	broadcast: boolean;
 }
 
+/** omp 转发给主会话的卡片正文：`[IRC \`from\` → \`to\`]`、空行、原文（`irc/bus.ts` 的 `#relayToMainUi`）。 */
+const IRC_RELAY_HEADER_RE = /^\[IRC `([^`]+)` → `([^`]+)`\]\s*/;
+/** 署名后的冒号（全角 / 半角）与其后的空白。 */
+const SENDER_COLON_RE = /^[ \t]*[:：]\s*/;
+
+/**
+ * agent 常在正文开头再署一次名（「M37SwapS6：……」），卡片头已写明发送方，去掉这层重复。
+ * 只认与发送方完全一致的名字加冒号，且去掉后仍有正文。
+ */
+function stripSenderPrefix(
+	body: string,
+	names: readonly (string | undefined)[],
+): string {
+	for (const name of names) {
+		if (!name || !body.startsWith(name)) continue;
+		const rest = body.slice(name.length);
+		const colon = SENDER_COLON_RE.exec(rest);
+		if (colon && rest.length > colon[0].length)
+			return rest.slice(colon[0].length);
+	}
+	return body;
+}
+
 export function parseIrcCustomMessage(
 	message: JsonRecord,
 ): ParsedIrcMessage | null {
@@ -343,13 +366,21 @@ export function parseIrcCustomMessage(
 	const kind = IRC_CUSTOM_TYPES[customType];
 	if (!kind) return null;
 	const details = isRecord(message.details) ? message.details : null;
-	const from = nonEmptyStr(details?.fromLabel) ?? nonEmptyStr(details?.from);
-	const to = nonEmptyStr(details?.to);
+	const text = customMessageText(message.content).trim();
+	const header = IRC_RELAY_HEADER_RE.exec(text);
+	const rawFrom = nonEmptyStr(details?.from) ?? header?.[1];
+	const label = nonEmptyStr(details?.fromLabel);
+	const from = label ?? rawFrom;
+	const to = nonEmptyStr(details?.to) ?? header?.[2];
 	const rawBody = kind === "incoming" ? details?.message : details?.body;
-	const body =
+	const body = stripSenderPrefix(
 		typeof rawBody === "string" && rawBody.trim()
 			? rawBody.trim()
-			: stripOuterTag(customMessageText(message.content), "irc");
+			: header
+				? text.slice(header[0].length).trim()
+				: stripOuterTag(text, "irc"),
+		[label, rawFrom],
+	);
 	if (!body && !from && !to) return null;
 	return {
 		kind,
@@ -362,6 +393,28 @@ export function parseIrcCustomMessage(
 		progress: details?.progress === true,
 		broadcast: details?.broadcast === true,
 	};
+}
+
+/**
+ * 一条 IRC 记录的身份（`customType` + 消息 id，没有 id 时用时间戳）：同一条记录先以 `irc_message` 事件到达、
+ * 随后又作为消息落盘时据此去重（omp 自己的界面同样按 customType + 时间戳只画一次）。
+ */
+export function ircMessageKey(message: JsonRecord): string | null {
+	const customType =
+		typeof message.customType === "string" ? message.customType : "";
+	if (!IRC_CUSTOM_TYPES[customType]) return null;
+	const details = isRecord(message.details) ? message.details : null;
+	const id =
+		nonEmptyStr(details?.id) ??
+		(typeof message.timestamp === "number"
+			? String(message.timestamp)
+			: undefined);
+	return id ? `${customType}:${id}` : null;
+}
+
+/** `irc_message` 内联提示里携带的那条 IRC 记录（提示的 `detail` 是整帧 `{ type, message }`）。 */
+export function ircNoticeMessage(detail: unknown): JsonRecord | null {
+	return isRecord(detail) && isRecord(detail.message) ? detail.message : null;
 }
 
 // ─── Background Tan Dispatch ──────────────────────────────────────────────────

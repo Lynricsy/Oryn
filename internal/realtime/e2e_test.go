@@ -477,27 +477,26 @@ func TestForeignThreadKicksLink(t *testing.T) {
 	}
 }
 
-func TestSlowConsumerDisconnected(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
+// Issue #6：快照与补发批次超过单连接积压预算时照常送达，不以 1008 slow consumer 断开（否则客户端无限重连、线程永远打不开）。
+func TestOversizedSnapshotDelivered(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	th, err := e.svc.Create(ctx, threads.CreateParams{Prompt: "hi"})
 	require.NoError(t, err)
-	defer st.Close()
-	orbs, err := threadstest.NewOrbs(st, fakeompBin, dir+"/orbs")
+	e.waitState(th.ID, threads.StateIdle)
+	e.waitMessages(th.ID, 2)
+	page, err := e.svc.Entries(ctx, th.ID, 0, 500)
 	require.NoError(t, err)
-	defer orbs.Close()
-	svc := threads.New(threads.Config{DataDir: dir}, st, orbs)
-	defer svc.Close()
-	hub := realtime.New(svc, tickets{}, nil, nil)
-	hub.MaxPending = 8
-	srv := httptest.NewServer(hub)
-	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/?ticket=x", nil)
-	require.NoError(t, err)
-	_, _, err = ws.Read(ctx)
-	require.Error(t, err)
-	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
+	// 建连之前调小：快照与补发批次都远大于它
+	e.hub.MaxPending = 16
+	c := e.dial("dev_a")
+	c.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	snap := c.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.Greater(t, len(snap.raw), 16)
+	assert.Equal(t, page.LastSeq, snap.LastSeq)
+	ent := c.next(func(m msg) bool { return m.Type == "entries" })
+	assert.Equal(t, page.LastSeq, ent.LastSeq)
+	assert.Len(t, ent.Entries, len(page.Entries))
 }
 
 func TestQueueFullWhileOrbAway(t *testing.T) {

@@ -39,21 +39,12 @@ func (s *Service) BaselineSHA(ctx context.Context, projectID string) (sha string
 		return "", 0, false, nil
 	}
 	// readAt 都在读 ref 之前取：读到的提交至少反映 readAt 时的状态，拿来判断「新鲜」不会偏乐观
-	dir := s.dir(projectID)
-	if prj.Hosted {
-		switch _, err := s.hostedDir(projectID); {
-		case errors.Is(err, errHostedMissing), errors.Is(err, ErrRepoExists):
-			return "", 0, false, nil
-		case err != nil:
-			return "", 0, false, err
-		}
-		readAt = s.cfg.Now().UnixMilli()
-	} else {
-		if row == nil || row.SyncedAt == nil || !exists(dir) {
-			return "", 0, false, nil
-		}
-		readAt = *row.SyncedAt
+	at, ok, err := s.repoReadAt(prj, row)
+	if err != nil || !ok {
+		return "", 0, false, err
 	}
+	readAt = at
+	dir := s.dir(projectID)
 	res, err := s.git(ctx, gitRun{dir: dir, read: true, limit: 256},
 		"rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+branch+"^{commit}")
 	if err != nil {

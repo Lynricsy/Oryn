@@ -131,7 +131,8 @@ export interface SubagentLive {
 	parentSubagentId?: string;
 	sessionFile?: string;
 	progress?: JsonRecord;
-	updatedAt: number;
+	/** 本页收到它最后一帧的时刻（epoch ms）；快照重放出来、时刻未知的缺失（见 `replayedSubagents`）。 */
+	updatedAt?: number;
 }
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -705,8 +706,9 @@ function upsertSubagent(
 	const sub: SubagentLive = {
 		key,
 		index,
-		updatedAt: Date.now(),
 		...prev,
+		// 每一帧都刷新：信息面板按它判断子 agent 结束（或复活后再结束）多久了
+		updatedAt: Date.now(),
 		id: id ?? prev?.id,
 		agent: str(payload.agent) ?? prev?.agent,
 		description: str(payload.description) ?? prev?.description,
@@ -1013,6 +1015,8 @@ export function applyFrame(
 			return s.state ? { ...s, state: { ...s.state, todoPhases: [] } } : s;
 		case "irc_message": {
 			const m = isRecord(f.message) ? f.message : {};
+			// 与 omp 一致：`display: false` 的记录（父 agent 的 steer，随后以用户消息卡片出现）不画
+			if (m.display === false) return s;
 			const content = m.content;
 			const text =
 				typeof content === "string"
@@ -1028,9 +1032,9 @@ export function applyFrame(
 			return pushNotice(s, "irc_message", "info", text, f);
 		}
 		case "notice": {
-			// omp 的工具挂载变动提示（旧版 `xdev` / 新版 `tool-commands`）只是罗列工具名，对人没有信息量；
+			// omp 的工具挂载变动提示（旧版 `xdev` / 新版 `toolCommands`）只是罗列工具名，对人没有信息量；
 			// 模型照样会随下一条 prompt 得知变动，这里不进转录
-			if (f.source === "xdev" || f.source === "tool-commands") return s;
+			if (f.source === "xdev" || f.source === "toolCommands") return s;
 			const level =
 				f.level === "warning" || f.level === "error" ? f.level : "info";
 			return pushNotice(s, "notice", level, str(f.message) ?? "", f);
@@ -1290,6 +1294,26 @@ export function viewAwaitOf(
 	return s.pendingUi.find((r) => viewAwaitCallIdOf(r) === toolCallId);
 }
 
+/**
+ * 快照重放的子 agent 帧不是此刻发生的，`upsertSubagent` 记下的重放时刻不可信：状态没变的沿用重放前的时刻，
+ * 新出现或状态变了的不记时刻（信息面板改用同 id 的 Core 快照时刻 `lastUpdate`，再没有就按看到的变化计）。
+ */
+function replayedSubagents(
+	before: Readonly<Record<string, SubagentLive>>,
+	after: Readonly<Record<string, SubagentLive>>,
+): Record<string, SubagentLive> {
+	const out: Record<string, SubagentLive> = {};
+	for (const [key, sub] of Object.entries(after)) {
+		const prev = before[key];
+		const { updatedAt: _replayed, ...rest } = sub;
+		out[key] =
+			prev?.updatedAt !== undefined && prev.status === sub.status
+				? { ...rest, updatedAt: prev.updatedAt }
+				: rest;
+	}
+	return out;
+}
+
 /** `thread.snapshot`：以服务端缓冲为准重建叠加层与 agent 状态；已有条目保留（随后按 afterSeq 补发）。 */
 export function applySnapshot(
 	s: ThreadViewState,
@@ -1376,6 +1400,7 @@ export function applySnapshot(
 		if (isRecord(fr) && typeof fr.type === "string")
 			next = applyFrame(next, fr as OmpFrame);
 	}
+	next = { ...next, subagents: replayedSubagents(s.subagents, next.subagents) };
 	// 叠加层里可能有已被已有条目覆盖的部分
 	const covered = new Set<string>();
 	for (const e of next.entries) {

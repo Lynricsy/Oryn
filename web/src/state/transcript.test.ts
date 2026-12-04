@@ -565,3 +565,44 @@ describe("表情回应配对", () => {
 		expect(cached?.reaction).toBeUndefined();
 	});
 });
+
+describe("IRC 提示去重", () => {
+	const record = {
+		role: "custom",
+		customType: "irc:incoming",
+		display: true,
+		content: "<irc>\nhi\n</irc>",
+		details: { id: "m-1", from: "scout", message: "hi" },
+		timestamp: 42,
+	};
+	const ircNotice = (key: string, id: string): Notice => ({
+		key,
+		afterSeq: 0,
+		kind: "irc_message",
+		level: "info",
+		text: "",
+		detail: {
+			type: "irc_message",
+			message: { ...record, details: { ...record.details, id } },
+		},
+		ts: 0,
+	});
+
+	it("同一条 IRC 记录落盘后不再显示实时提示，别的 IRC 提示照常", () => {
+		const entries = chain("s.jsonl", [
+			["message", user("go")],
+			["message", { message: record }],
+		]);
+		const items = buildTranscript({
+			entries,
+			leafEntryId: undefined,
+			liveMessage: null,
+			liveTools: {},
+			liveToolOrder: [],
+			notices: [ircNotice("n1", "m-1"), ircNotice("n2", "m-2")],
+		}).items;
+		expect(
+			items.flatMap((it) => (it.kind === "notice" ? [it.key] : [])),
+		).toEqual(["n2"]);
+	});
+});

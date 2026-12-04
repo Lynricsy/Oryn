@@ -1,6 +1,6 @@
 /**
  * 信息面板的「后台任务」分组：与子 agent 分组并列，列出这个线程的后台命令 / 代码任务（子 agent 的任务在子 agent 分组里）。
- * 运行中的在前（新的在上），之后是最近结束的（默认只列几条，可展开全部）；每行是任务字形 + 意图 + 一行读数，
+ * 运行中的在前（新的在上），之后是已结束的；结束后静置一会儿的收进末尾的折叠行（`settle.tsx`）。每行是任务字形 + 意图 + 一行读数，
  * 运行中的读数随时间走动并带上最近一行输出；Core 给了小组件时行下面挂它的紧凑版（读数 + 主块）。点开是任务详情对话框。
  */
 import { type ReactNode, useState } from "react";
@@ -22,9 +22,7 @@ import {
 import { JobWidgetCompact } from "./job-widget";
 import { openJob, useThreadJobs } from "./jobs-hooks";
 import { useTicker } from "./reports/parts";
-
-/** 收起时列出的已结束任务条数。 */
-const RECENT_DONE = 4;
+import { SettledFold, useSettled } from "./settle";
 
 function JobRow({ job, now }: { job: JobView; now: number }): ReactNode {
 	const { t } = useTranslation();
@@ -78,7 +76,7 @@ export function JobsSection({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const { jobs } = useThreadJobs(threadId);
 	const collapsed = useUi((s) => !!s.collapsedCards.jobs);
-	const [all, setAll] = useState(false);
+	const [open, setOpen] = useState(false);
 	// 子 agent 的任务（task）已在子 agent 分组里，这里只列命令 / 代码任务
 	const shown = jobs.filter((j) => j.type !== "task");
 	const running = shown.filter((j) => j.status === "running").toReversed();
@@ -88,10 +86,20 @@ export function JobsSection({ threadId }: { threadId: string }): ReactNode {
 			(a, b) =>
 				(b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0),
 		);
+	const settled = useSettled(
+		threadId,
+		"jobs",
+		shown.map((j) => ({
+			key: j.key,
+			active: j.status === "running",
+			endedAt: j.endedAt,
+		})),
+	);
 	const now = useTicker(running.length > 0 && !collapsed);
 	// 没有后台任务时不占位，等有了再出现
 	if (shown.length === 0) return null;
-	const visibleDone = all ? done : done.slice(0, RECENT_DONE);
+	const recent = done.filter((j) => !settled.has(j.key));
+	const folded = done.filter((j) => settled.has(j.key));
 	return (
 		<InfoGroup
 			title={t("jobs.panel.title")}
@@ -114,20 +122,17 @@ export function JobsSection({ threadId }: { threadId: string }): ReactNode {
 				{running.map((j) => (
 					<JobRow key={j.key} job={j} now={now} />
 				))}
-				{visibleDone.map((j) => (
+				{recent.map((j) => (
 					<JobRow key={j.key} job={j} now={now} />
 				))}
+				{open && folded.map((j) => <JobRow key={j.key} job={j} now={now} />)}
 			</ul>
-			{done.length > RECENT_DONE && (
-				<button
-					type="button"
-					onClick={() => setAll((v) => !v)}
-					className="mx-1.5 mt-px flex h-8 w-[calc(100%-12px)] items-center rounded-md px-2 text-left text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-muted"
-				>
-					{all
-						? t("jobs.panel.showLess")
-						: t("jobs.panel.showAll", { n: done.length })}
-				</button>
+			{folded.length > 0 && (
+				<SettledFold
+					count={folded.length}
+					open={open}
+					onToggle={() => setOpen((v) => !v)}
+				/>
 			)}
 		</InfoGroup>
 	);

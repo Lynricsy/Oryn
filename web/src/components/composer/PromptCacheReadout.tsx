@@ -449,7 +449,7 @@ export function PromptCacheReadout({
 					ref={card}
 					anchor={anchor}
 					side="top"
-					align="end"
+					align="start"
 					gap={8}
 					bare
 					motion={false}

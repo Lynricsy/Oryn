@@ -246,6 +246,7 @@ export function ThreadRow({
 					<ThreadStateIcon
 						state={rollupState(thread, childMap, new Set(ancestors))}
 						size={14}
+						work={thread.workState}
 					/>
 					{card.icon && <CardGlyph icon={card.icon} />}
 					<span

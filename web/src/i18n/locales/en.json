@@ -159,6 +159,18 @@
 		"error": "Error",
 		"idle": "Idle"
 	},
+	"workState": {
+		"unpushed_one": "{{count}} commit not pushed",
+		"unpushed_other": "{{count}} commits not pushed",
+		"unpushedSome": "Has unpushed commits",
+		"uncommitted_one": "{{count}} file uncommitted",
+		"uncommitted_other": "{{count}} files uncommitted",
+		"uncommittedMore_one": "{{count}}+ files uncommitted",
+		"uncommittedMore_other": "{{count}}+ files uncommitted",
+		"pending": "Checking with the remote",
+		"checking": "Checking push status",
+		"sampledAt": "sampled {{when}}"
+	},
 	"orbState": {
 		"requested": "Requested",
 		"spawning": "Spawning",
@@ -446,7 +458,9 @@
 				"workpool": "Workpool"
 			},
 			"progress": "Progress",
-			"broadcast": "Broadcast"
+			"broadcast": "Broadcast",
+			"replyTo": "Reply to message {{id}}",
+			"copy": "Copy IRC message"
 		},
 		"lateDiagnostics": {
 			"title": "Late diagnostics",
@@ -1139,9 +1153,7 @@
 		"panel": {
 			"title": "Background jobs",
 			"running": "{{n}} running",
-			"total": "{{n}} total",
-			"showAll": "Show all {{n}} finished jobs",
-			"showLess": "Show recent only"
+			"total": "{{n}} total"
 		},
 		"dialog": {
 			"title": "Background job {{id}}",
@@ -1376,6 +1388,8 @@
 		"uptime": "Up {{d}}",
 		"subagentsRunning": "{{n}} running",
 		"subagentsTotal": "{{n}} total",
+		"settledShow": "{{n}} finished",
+		"settledHide": "Hide finished",
 		"ssh": "SSH hosts",
 		"faults_one": "{{count}} issue",
 		"faults_other": "{{count}} issues",
