@@ -399,6 +399,8 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
    - 导入失败 / 探测失败 → 目标 orb 被删、归档仍 `ready`、线程 error 且 `Thread.workspace.state = restore_failed`；`POST …/workspace/restore` 重试成功；
    - 归档已过期的线程发消息 → `no_orb`；`Fork` → `workspace_saved`；
    - 恢复期间删除其中一个线程 → CAS 行数与重读的计数一致、恢复成功。
+   - **桌面状态不重新继承**：项目设了默认 Profile `P`。(a) 来源线程显式无 Profile → 恢复后新 orb 无 Profile，`ResolveForNewOrb` 的项目默认分支未被调用；(b) 来源绑定 Profile `Q`（只读模式）并有出口覆盖 → 恢复后仍是 `Q`、只读、出口覆盖一致；(c) `Q` 在回收期间被删除 → 以无 Profile 恢复并有 notice，不落到 `P`；(d) `untrusted = 1` 的归档 → 新 orb `untrusted = 1`、`automation` 与 `github_identity` 同来源、无 Profile、未认领预热池、未选用项目快照；人为把其 `desktop_state.profileId` 改成 `Q` → `restore_failed: untrusted_profile`，没有留下 orb；
+   - 跨 provider 热换（S7）对 (a)(b)(d) 做同样断言。
 7. **S7 跨 provider 热换**：`kind = transfer`、导出 / 导入阶段、来源停机时的维护唤醒、失败回收归档。
    验收：`go test ./internal/threads/ -run TestSwapTransfer`：两 provider 的 harness 上完成转移；每阶段注入失败后线程留在旧 orb、目标 orb 被删、归档被删；超限 → `quota_exceeded`；M37 的 `TestSwap*` 全部原样通过。
 8. **S8 API、助手、CLI、agent 指引**：openapi 新字段与两个操作（`make gen`）、处理器与错误码、`apipolicy.go` 与计数、CLI、`oryn-orb.ts` 与 `oryn-setup/SKILL.md`。
