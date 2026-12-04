@@ -30,9 +30,10 @@ oryn: `oryn profile` 只能在 orb 内使用
 ```text
 profile 工作账号 exclusive
 browser running
+proxy 家里宽带 (via profile)
 ```
 
-`none` 的第一行是 `profile none`；`readonly` 表示只读副本。结果带出口信息时再打印一行 `proxy …`，取值同 [`oryn orb desktop status`](skill://oryn-docs/reference/cli/orb.md) 的 `proxy` 行。
+`none` 的第一行是 `profile none`；`readonly` 表示只读副本。`proxy` 一行是换好之后转发器的实际出口，取值同 [`oryn orb desktop status`](skill://oryn-docs/reference/cli/orb.md) 的 `proxy` 行（含出错时追加的 `error …`）；环境的 `orbd` 没有出口转发器时为 `proxy unsupported`。
 
 `ls` 的表格列：`NAME`、`CURRENT`（本 orb 当前在用时为 `exclusive` 或 `readonly`，否则 `-`）、`IN USE`（被另一台 orb 独占时为 `yes (readonly only)`）、`SITES`（已登录站点数，近似值，未知为 `-`）、`PROXY`（Profile 绑定的出口代理，没有为 `-`）。`--json` 输出原始结果。
 

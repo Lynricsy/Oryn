@@ -728,6 +728,7 @@ browser_proxy:
   - `internal/coord/docskill.go` 注明 `userdocs/` 由文档站仓库 OrynDocSite 导出生成；这里的改动要同步回文档站，否则下次导出会被覆盖。
 - `README.md`：工作台的桌面段落补一句出口代理。
 - S5、S7 未合入，相关内容按计划写（接口名取第 4 节，界面文案取第 5 节，已有的 S7 中文文案取其工作区）：`setOrbDesktopProxy` 及其错误码、`OrbDesktopProxy`、`browser_proxy` 流与拒绝码、`Effective` / `Apply` 的触发时机、D4、`proxy` 行的格式、「出口」子菜单与红点 / 置灰、Manage 弹层、`updateBrowserProfile` 带 `proxyId` 时的确认卡。S5、S7 合入后逐条核对。
+- S5 核对完成（S5 合入后，按代码与「S5 实施记录」）：助手的电脑与 box 也跑转发器、hello 时固定下发直连、`setOrbDesktopProxy` 回 409 `not_supported`；`supported` 取自 `proxy_state` 是否非空，`proxy unsupported` 只在 orbd 没有转发器时出现；有效出口在 `orbs.ResolveDesktopProxy`；D4 多「最后一段全数字或 `0x` 开头」；拒绝码补 `invalid_target`、`internal`，`not_allowed` 覆盖沙箱与助手的电脑；`proxy_unreachable` 的说明只提代理名；`target_denied` / `invalid_target` / `proxy_off` 不进 `desktop.state.proxy.error`；删除 Profile 对删除前全部绑定它的 orb 重新下发；`setOrbDesktopProxy` 的完整错误码；`oryn profile use` 的 `proxy` 行取 orbd 回包（`orbsock.ProxyLine`），`profile ls` 每项带 `proxyName`。界面文案（「出口」子菜单、红点、置灰）仍等 S7 第二部分。
 - 验收：`go test ./internal/coord/ -count=1` 通过；`make check-gen` 无改动。
 ### S7（第一部分）Profile 菜单、管理弹层与代理设置（2026-12-04）
 
