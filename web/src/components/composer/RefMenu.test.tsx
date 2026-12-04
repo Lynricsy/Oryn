@@ -84,6 +84,15 @@ const REF: Schemas["GitHubRef"] = {
 	updatedAt: 1,
 };
 
+/** 空查询（刚敲下 `#`）给出的最近项：与按 `12` 查到的不是同一个编号 */
+const RECENT: Schemas["GitHubRef"] = {
+	...REF,
+	number: 128,
+	title: "Recent unrelated issue",
+	kind: "issue",
+	url: "https://github.com/acme/widgets/issues/128",
+};
+
 const ATTACHMENT: Schemas["Attachment"] = {
 	id: "att_01JCZ8M3W4X5Y6Z7A8B9C0REF9",
 	name: "widgets-pr-12.md",
@@ -144,9 +153,13 @@ beforeEach(() => {
 				query: url.search,
 			});
 			if (url.pathname === `/api/v1/projects/${BOUND}/github/refs`)
-				return Response.json({ refs: [REF] });
+				return Response.json({
+					refs: url.searchParams.get("q") ? [REF] : [RECENT],
+				});
 			if (
-				url.pathname === `/api/v1/projects/${BOUND}/github/refs/12/attachment`
+				/^\/api\/v1\/projects\/[^/]+\/github\/refs\/\d+\/attachment$/.test(
+					url.pathname,
+				)
 			) {
 				await attachGate;
 				return Response.json(ATTACHMENT, { status: 201 });
@@ -293,6 +306,58 @@ describe("Composer 的 # 菜单", () => {
 		fireEvent.change(box(), { target: { value: "#log" } });
 		await waitFor(() =>
 			expect(screen.getByTestId("ref-menu")).toBeInTheDocument(),
+		);
+	});
+
+	it("防抖期间 #12 立即回车：按编号 12 引用，不挂上空查询候选里的 #128", async () => {
+		mount(T_BOUND);
+		fireEvent.change(box(), { target: { value: "看 #" } });
+		await screen.findByRole("option", { name: /#128/ });
+		fireEvent.change(box(), { target: { value: "看 #12" } });
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("看 ");
+		await waitFor(() =>
+			expect(
+				requests.some(
+					(r) =>
+						r.method === "POST" &&
+						r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
+				),
+			).toBe(true),
+		);
+		expect(requests.some((r) => r.path.includes("/refs/128/"))).toBe(false);
+	});
+
+	it("防抖期间 #lo 立即回车：不选旧候选也不发送；候选到齐后回车才选中", async () => {
+		mount(T_BOUND);
+		fireEvent.change(box(), { target: { value: "#" } });
+		await screen.findByRole("option", { name: /#128/ });
+		fireEvent.change(box(), { target: { value: "#lo" } });
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("#lo");
+		expect(requests.some((r) => r.method === "POST")).toBe(false);
+		expect(
+			cmd.mock.calls.some(
+				(c) => (c[1] as Record<string, unknown>).type === "prompt",
+			),
+		).toBe(false);
+		await screen.findByRole("option", { name: /#12/ });
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("");
+		await waitFor(() =>
+			expect(
+				requests.some(
+					(r) =>
+						r.method === "POST" &&
+						r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
+				),
+			).toBe(true),
 		);
 	});
 });

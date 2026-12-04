@@ -2,6 +2,8 @@
  * 输入框里的 `#` 引用（M14）：已绑定 GitHub 的项目里，光标前是 `#查询`（`#` 在行首或空白之后）时弹出该仓库的
  * issue / PR 候选；选中后把 `#查询` 片段从文本里删掉，并把该 issue / PR 渲染成 Markdown 附件加入本条消息。
  * 键盘：↑ / ↓ 循环移动，Enter（无 Shift）或 Tab 选中，Esc 只关菜单（文本再变化后重新允许打开）。
+ * 候选只有属于当前查询时才可选：防抖或请求在途时按 Enter / Tab，纯编号（`#12`）直接按编号引用，其余忽略，
+ * 不会挂上上一次查询的另一个编号，也不会把半截 `#查询` 当消息发出去。
  * 面板与列表项的样式与 `/` 命令菜单一致。
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -16,6 +18,8 @@ type GitHubRef = Schemas["GitHubRef"];
 
 const TOKEN_RE = /(^|\s)#([^\s#]{0,50})$/;
 const DEBOUNCE_MS = 200;
+/** 可直接按编号引用的查询：不带前导零的正整数 */
+const NUMBER_RE = /^[1-9]\d{0,9}$/;
 
 /** 光标前的 `#查询` 片段：`#` 须在行首或空白之后；没有则返回 null。 */
 export function refToken(
@@ -61,21 +65,25 @@ export function useRefMenu(o: {
 		return () => clearTimeout(id);
 	}, [raw]);
 	const refs = useGitHubRefs(o.projectId ?? "", query, open);
-	const entries = open ? (refs.data?.refs ?? []) : [];
+	// 防抖期间 query 仍是上一次的值，refs 也是旧查询的结果：只展示、只允许选中与当前输入一致的候选
+	const current = open && query === raw;
+	const entries = current ? (refs.data?.refs ?? []) : [];
+	const loading = open && (!current || refs.isPending);
 	// 高亮项按查询词记：查询变了回到第一项（渲染期派生，不用 effect）
 	const [cursor, setCursor] = useState({ query, index: 0 });
 	const active =
 		cursor.query === query && cursor.index < entries.length ? cursor.index : 0;
 
-	const pick = (r: GitHubRef) => {
+	const pickNumber = (n: number) => {
 		const projectId = o.projectId;
 		if (!token || !projectId) return;
 		o.setText(
 			o.text.slice(0, token.start) + o.text.slice(o.caret),
 			token.start,
 		);
-		o.onAttach(`#${r.number}`, () => attachGitHubRef(projectId, r.number));
+		o.onAttach(`#${n}`, () => attachGitHubRef(projectId, n));
 	};
+	const pick = (r: GitHubRef) => pickNumber(r.number);
 	const dismiss = () => setDismissedAt(o.text);
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -83,6 +91,13 @@ export function useRefMenu(o: {
 		if (e.key === "Escape") {
 			e.preventDefault();
 			dismiss();
+			return true;
+		}
+		const accept = (e.key === "Enter" && !e.shiftKey) || e.key === "Tab";
+		if (loading) {
+			if (!accept) return false;
+			e.preventDefault();
+			if (NUMBER_RE.test(raw)) pickNumber(Number(raw));
 			return true;
 		}
 		if (entries.length === 0) return false;
@@ -96,7 +111,7 @@ export function useRefMenu(o: {
 		};
 		if (e.key === "ArrowDown") return move(1);
 		if (e.key === "ArrowUp") return move(-1);
-		if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+		if (accept) {
 			e.preventDefault();
 			const r = entries[active];
 			if (r) pick(r);
@@ -109,7 +124,7 @@ export function useRefMenu(o: {
 		open,
 		entries,
 		active,
-		pending: open && (refs.isPending || query !== raw),
+		pending: loading,
 		onKeyDown,
 		pick,
 		dismiss,
