@@ -148,7 +148,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
   <img alt="线程右面板的桌面页签：左侧对话里有 desktop_record 开始与停止的工具卡，右侧远程桌面里终端窗口叠在代码编辑器之上，画面下方居中一条任务栏，依次为 Chromium、终端、代码编辑器、文件管理器、文本编辑器与 LibreOffice。" src="docs/assets/desktop-dock-light.png" width="100%">
 </picture>
 
-画面下方的任务栏内置 Chromium、终端、代码编辑器（公开镜像为 VSCodium，本机派生镜像可换成官方 VS Code）、文件管理器、文本编辑器与 LibreOffice，窗口用与面板同色的扁平主题。Agent 可直接读取窗口无障碍树、按 `.oryn/desktop/resume` 自启动桌面环境，并用 `desktop_record` 把操作录成视频放进对话。
+画面下方的任务栏内置 Chromium、终端、代码编辑器（公开镜像为 VSCodium，本机派生镜像可换成官方 VS Code）、文件管理器、文本编辑器与 LibreOffice，窗口用与面板同色的扁平主题。Agent 可直接读取窗口无障碍树、按 `.oryn/desktop/resume` 自启动桌面环境，并用 `desktop_record` 把操作录成视频放进对话。桌面 Chromium 可以按 Profile 或按线程经你配置的[出口代理](docs/features.md#浏览器出口代理)上网，代理凭据只留在控制面，出错时失败关闭、不退回直连。
 
 ## 执行环境
 

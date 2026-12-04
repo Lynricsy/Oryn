@@ -688,3 +688,16 @@ browser_proxy:
   - `OnProfileList` 对全自动 orb 不设限（计划没有要求；能看到的只是允许选用的 Profile 名字）。
 - 验收：`go test ./internal/desktop/ -count=1`（含 `TestProfileUse*`、`TestProfileList`）、`go test ./cmd/oryn/ -count=1`（含 `TestProfileCmd*`）、`go test ./internal/orbdrt/ -run 'Sock|Ctl|Thread' -count=1`（含 `TestSockProfileForward`、`TestSockProfileUseTimeout`）、`go test ./internal/server/ ./internal/orbsock/ ./internal/coord/ ./internal/orbs/ ./internal/link/ ./internal/api/ -count=1`、`go vet ./...`、`make lint-spec`（3 条警告与 main 相同）、`make check-gen` 通过。
   - `cmd/oryn` 的 `TestOrbServiceStartOutcomes` 在设置了 `ORYN_THREAD_ID` 的 orb 里会失败（期望的请求参数里没有 `threadId`，与本步无关）；`cmd/oryn` 整包在 `env -u ORYN_THREAD_ID` 下通过。
+
+### S8 文档（2026-12-04）
+
+- `docs/protocol.md`：
+  - M8 节就地更新：`desktop.state` 加 `proxy?`；`OrbDesktop.proxy`；`BrowserProfile` 的 `avatarColor`、`siteCount`（口径）、`agentSelectable`、`proxyId`、`proxyName`；事件 `profile.agent_selected`；REST 表的 `BrowserProfileCreate` / `BrowserProfilePatch` 与删除时只读使用者的出口；限额表加「桌面 Chromium 出口转发器 `127.0.0.1:7824`」一行（协议里没有独立的端口表，CDP 前门也在这张表里）。
+  - 新增「M36：桌面浏览器出口代理与 Profile 管理」节，放在 M25 之后（与 M8、M25 同属桌面）：镜像策略、转发器（模式、来源归属、切换、错误上报）、link（hello `browser-proxy`、`desktop.proxy`、`desktop.state.proxy`、`browser_proxy` 流、`desktop.profile.list` / `use`）、有效出口与下发、流的校验与拨上游、REST（6 个操作）、全局助手策略、orb 内换用 Profile、限额（代理 50 条、每台 orb 的隧道数等）、错误码、存储。
+- `docs/features.md`：原来没有「浏览器 Profile」一节，在「工作台」的「远程桌面与人机控制」之后新增「浏览器 Profile」与「浏览器出口代理」两节；工程面板表的「桌面」行、本机浏览器中继（加与出口代理的对比）、「出站代理凭据隔离」（加代理凭据）、「公开的自动化入口」（全自动线程的 Agent 不能换 Profile）各补一句。目录只列二级标题，不用改。
+- `docs/deploy.md` 第 7 节：「桌面浏览器沙箱（M8）」的 F2 一条改为新形态；新增「桌面浏览器出口代理（M36）」（镜像、上游须从控制面可达、流量绕行、凭据与 `master.key` 备份、`browser_proxy` 配置段、残余风险）。
+- 用户文档：`guide/workbench/browser-profiles.md`（管理弹层、站点数、菜单、「让 Agent 自己换 Profile」、「让浏览器经代理上网」、限制与相关链接）、`desktop.md`（「浏览器的登录态与出口」）、`reference/cli/orb.md`（`oryn orb desktop status` 的逐行输出与 `proxy` 行）、`security/credentials.md`（出口代理凭据）。核对 `reference/cli/profile.md`：补 `use` 结果带出口时的 `proxy` 行；`reference/config/orynd-yaml.md`：设置入口改为「出口代理」分组（S7 的分组名），键与约束与代码一致。
+  - `internal/coord/docskill.go` 注明 `userdocs/` 由文档站仓库 OrynDocSite 导出生成；这里的改动要同步回文档站，否则下次导出会被覆盖。
+- `README.md`：工作台的桌面段落补一句出口代理。
+- S5、S7 未合入，相关内容按计划写（接口名取第 4 节，界面文案取第 5 节，已有的 S7 中文文案取其工作区）：`setOrbDesktopProxy` 及其错误码、`OrbDesktopProxy`、`browser_proxy` 流与拒绝码、`Effective` / `Apply` 的触发时机、D4、`proxy` 行的格式、「出口」子菜单与红点 / 置灰、Manage 弹层、`updateBrowserProfile` 带 `proxyId` 时的确认卡。S5、S7 合入后逐条核对。
+- 验收：`go test ./internal/coord/ -count=1` 通过；`make check-gen` 无改动。
