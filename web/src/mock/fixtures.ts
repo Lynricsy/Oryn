@@ -382,6 +382,11 @@ export const BROWSER_PROFILE_IDS = {
 	shop: "bpf_01JCZ8M3W4X5Y6Z7A8B9C0D1P3",
 } as const;
 
+export const BROWSER_PROXY_IDS = {
+	home: "bpx_01JD36M36000000000000HOME",
+	corp: "bpx_01JD36M36000000000000CORP",
+} as const;
+
 /** 浏览器 Profile（与控制面的 `BrowserProfile` 同形）。 */
 export const browserProfiles: Schemas["BrowserProfile"][] = [
 	{
@@ -392,6 +397,8 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		avatarColor: "blue",
 		siteCount: 14,
 		agentSelectable: true,
+		proxyId: BROWSER_PROXY_IDS.home,
+		proxyName: "家里宽带",
 		savedAt: NOW - 12 * MIN,
 		holder: {
 			orbId: MAIN_ORB,
@@ -446,11 +453,6 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 
 // ---------------------------------------------------------------- 浏览器出口代理（M36）
 
-export const BROWSER_PROXY_IDS = {
-	home: "bpx_01JD36M36000000000000HOME",
-	corp: "bpx_01JD36M36000000000000CORP",
-} as const;
-
 /** 出口代理（与 `BrowserProxy` 同形，不含凭据）：家里宽带带凭据且上次测试成功；公司出口上次测试认证失败。 */
 export const browserProxies: Schemas["BrowserProxy"][] = [
 	{
@@ -476,14 +478,22 @@ export const browserProxies: Schemas["BrowserProxy"][] = [
 ];
 
 /**
- * 出口代理的引用（mock 内部，Profile 上的 `proxyId` 与 orb 的临时覆盖还没进 API）：
- * 「工作账号」绑定家里宽带，Docker 线程的 orb 也临时改用它，所以删除家里宽带回 409 并列出这两处引用方。
+ * orb 的出口临时覆盖（`orb_desktops.proxy_override`：`""` = 直连，`bpx_…` = 该代理；不在表里 = 跟随 Profile）
+ * 与转发器最近的出错（orbd 上报）。Docker 线程的 orb 临时改用家里宽带且认证失败：出口子菜单与头部卡片显示红点和原因；
+ * 「工作账号」又绑定了家里宽带，所以删除家里宽带回 409 并列出这两处引用方。
  */
-export const browserProxyBindings: Record<string, string> = {
-	[BROWSER_PROFILE_IDS.work]: BROWSER_PROXY_IDS.home,
-};
 export const browserProxyOverrides: Record<string, string> = {
 	[DOCKER_ORB]: BROWSER_PROXY_IDS.home,
+};
+export const desktopProxyErrors: Record<
+	string,
+	Schemas["OrbDesktopProxyError"]
+> = {
+	[DOCKER_ORB]: {
+		code: "proxy_auth_failed",
+		message: "upstream proxy answered 407",
+		at: NOW - 3 * MIN,
+	},
 };
 
 // ---------------------------------------------------------------- runner（M11b）

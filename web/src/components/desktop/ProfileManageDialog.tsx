@@ -1,12 +1,13 @@
 /**
- * 管理浏览器 Profile（M36）：改名、头像色（8 色加「自动」）、「允许 Agent 选用」开关、删除。
+ * 管理浏览器 Profile（M36）：改名、头像色（8 色加「自动」）、绑定出口代理（直连或某个代理）、「允许 Agent 选用」开关、删除。
  * 桌面 Profile 菜单头部的「管理」与设置页每行的「管理」共用这一个弹层。
- * 保存只发改动过的字段；删除先经应用内确认，被别的 orb 独占持有时禁用并说明，列表过期撞上 409 时显示持有方。
+ * 保存只发改动过的字段（解除代理绑定发 `proxyId: ""`）；删除先经应用内确认，被别的 orb 独占持有时禁用并说明，列表过期撞上 409 时显示持有方。
  */
 import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
+	useBrowserProxies,
 	useDeleteBrowserProfile,
 	useUpdateBrowserProfile,
 } from "../../api/queries";
@@ -15,6 +16,8 @@ import {
 	Button,
 	Dialog,
 	ErrorText,
+	Select,
+	type SelectOption,
 	Spinner,
 	TextInput,
 	Toggle,
@@ -41,11 +44,26 @@ export function ProfileManageDialog({
 	const formId = useId();
 	const update = useUpdateBrowserProfile();
 	const del = useDeleteBrowserProfile();
+	const proxies = useBrowserProxies();
 	const [name, setName] = useState(profile.name);
 	const [color, setColor] = useState<ProfileAvatarColor | "">(
 		profile.avatarColor ?? "",
 	);
+	const [proxyId, setProxyId] = useState(profile.proxyId ?? "");
 	const [agent, setAgent] = useState(profile.agentSelectable);
+	// 「直连」+ 各代理；列表还没到时先放上当前绑定，下拉不至于显示成空
+	const proxyOptions: SelectOption<string>[] = [
+		{ value: "", label: t("browserProfiles.proxyNone") },
+		...(proxies.data?.proxies ?? []).map((p) => ({
+			value: p.id,
+			label: p.name,
+		})),
+	];
+	if (profile.proxyId && !proxyOptions.some((o) => o.value === profile.proxyId))
+		proxyOptions.push({
+			value: profile.proxyId,
+			label: profile.proxyName ?? profile.proxyId,
+		});
 	const valid = validProfileName(name);
 	const busy = update.isPending || del.isPending;
 	const held = profile.holder;
@@ -59,6 +77,7 @@ export function ProfileManageDialog({
 		if (next !== profile.name) patch.name = next;
 		if (color !== (profile.avatarColor ?? "")) patch.avatarColor = color;
 		if (agent !== profile.agentSelectable) patch.agentSelectable = agent;
+		if (proxyId !== (profile.proxyId ?? "")) patch.proxyId = proxyId;
 		if (Object.keys(patch).length === 0) {
 			onClose();
 			return;
@@ -145,7 +164,19 @@ export function ProfileManageDialog({
 					onChange={setColor}
 					autoOf={profile.id}
 				/>
-				{/* 第二部分：绑定出口代理的下拉（直连 + 各代理，`BrowserProfilePatch.proxyId`）放在这里 */}
+				<FormField
+					label={t("browserProfiles.proxyBinding")}
+					aside={t("browserProfiles.proxyBindingHint")}
+				>
+					{(p) => (
+						<Select
+							{...p}
+							value={proxyId}
+							options={proxyOptions}
+							onChange={setProxyId}
+						/>
+					)}
+				</FormField>
 				<div className="flex flex-col gap-1.5 rounded-[14px] bg-inset px-3.5 py-3">
 					<Toggle
 						checked={agent}

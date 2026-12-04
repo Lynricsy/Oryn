@@ -1,21 +1,30 @@
 /**
  * Desktop 工具条最左的 Profile 菜单（M8 4.3、M36）与「为 orb 选用 Profile」的流程钩子。
  * 触发钮是当前 Profile 的头像与名字。菜单顶部是头部卡片：有 Profile 时为头像、名字、「已登录约 N 个站点」（未知不显示）与「管理」
- * （打开 `ProfileManageDialog`）；没有时说明不使用 Profile 意味着什么。
+ * （打开 `ProfileManageDialog`）；没有时说明不使用 Profile 意味着什么。卡片下方一行是桌面 Chromium 的当前出口（还没生效时标「生效中」，
+ * 出错时红点加原因）。
  * 菜单项：各 Profile（带小头像，当前的打勾；被别的 orb 持有的带「使用中」）、不使用 Profile、新建 Profile…
- * （`ProfileCreateDialog`，建好后对本 orb 发起切换）、立即保存（仅独占持有时）、管理 Profile…（设置页）。
+ * （`ProfileCreateDialog`，建好后对本 orb 发起切换）、出口（子菜单单选：跟随 Profile / 直连 / 各代理，另有「管理代理…」；
+ * orb 镜像不支持时整项置灰）、立即保存（仅独占持有时）、管理 Profile…（设置页）。
  * 切换前用应用内确认（`confirmAction`）提示「当前浏览器会被关闭」。被占用（列表里有持有者，或 PUT 回 409 `profile_in_use`）时弹冲突对话框，
- * 由用户在「只读使用」与「接管」之间选择后重发。
+ * 由用户在「只读使用」与「接管」之间选择后重发。切换出口不关浏览器、不确认，成功后提示进行中的连接已断开。
  */
+import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import type { Schemas } from "../../api/client";
-import { useBrowserProfiles, useSetOrbDesktopProfile } from "../../api/queries";
+import { ApiError, type Schemas } from "../../api/client";
+import {
+	useBrowserProfiles,
+	useBrowserProxies,
+	useSetOrbDesktopProfile,
+	useSetOrbDesktopProxy,
+} from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
+import { showToast } from "../../state/toasts";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { Button, Menu, type MenuItem } from "../ui/primitives";
+import { Button, describeError, Menu, type MenuItem } from "../ui/primitives";
 import { ProfileAvatar } from "./ProfileAvatar";
 import {
 	type ConflictChoice,
@@ -31,6 +40,80 @@ import {
 
 type Mode = Schemas["BrowserProfileMode"];
 type Profile = Schemas["BrowserProfile"];
+type Egress = Schemas["OrbDesktopProxy"];
+
+const EGRESS_ERRORS = [
+	"proxy_unreachable",
+	"proxy_auth_failed",
+	"proxy_refused",
+	"proxy_missing",
+	"tunnel_limit",
+	"link_down",
+] as const;
+
+/** 出口错误的文案：已知错误码走 i18n，其余用 orbd 上报的说明。 */
+function egressErrorText(e: Schemas["OrbDesktopProxyError"], t: TFunction) {
+	const known = EGRESS_ERRORS.find((c) => c === e.code);
+	return known ? t(`deskPanel.egress.errors.${known}`) : e.message || e.code;
+}
+
+/** 当前有效出口的名字：代理名，或「直连」；代理已被删掉时（失败关闭）给「代理已不存在」。 */
+function egressName(p: Egress, t: TFunction): string {
+	if (p.effective.mode !== "proxy") return t("deskPanel.egress.direct");
+	return p.effective.proxyName ?? t("deskPanel.egress.missing");
+}
+
+/** 头部卡片下的出口行：不支持 / 当前出口（来源、是否已生效）/ 最近的错误。 */
+function EgressLine({ proxy }: { proxy: Egress }): ReactNode {
+	const { t } = useTranslation();
+	if (!proxy.supported)
+		return (
+			<p
+				data-testid="egress-status"
+				className="flex items-start gap-1.5 px-2 pb-1.5 text-faint text-xs leading-normal"
+			>
+				<Icon name="globe" size={12} className="mt-[3px] shrink-0" />
+				{/* 菜单宽度按内容（w-max）定、上限 max-w-72：文字包一层 min-w-0 才会在上限处折行 */}
+				<span className="min-w-0">{t("deskPanel.egress.unsupported")}</span>
+			</p>
+		);
+	return (
+		<div
+			data-testid="egress-status"
+			className="flex flex-col gap-0.5 px-2 pb-1.5 text-xs leading-normal"
+		>
+			<span className="flex min-w-0 items-center gap-1.5 text-muted">
+				<Icon name="globe" size={12} className="shrink-0" />
+				<span className="truncate">
+					{t(`deskPanel.egress.current.${proxy.effective.source}`, {
+						name: egressName(proxy, t),
+					})}
+				</span>
+				{!proxy.applied && (
+					<span className="shrink-0 text-faint">
+						{t("deskPanel.egress.applying")}
+					</span>
+				)}
+			</span>
+			{proxy.error && (
+				<span
+					role="alert"
+					className="flex min-w-0 items-start gap-1.5 text-err"
+				>
+					<span
+						aria-hidden
+						className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-err"
+					/>
+					<span className="min-w-0">
+						{t("deskPanel.egress.failed", {
+							reason: egressErrorText(proxy.error, t),
+						})}
+					</span>
+				</span>
+			)}
+		</div>
+	);
+}
 
 /** `useOrbProfileChoice` 的返回值。 */
 export interface OrbProfileChoice {
@@ -188,6 +271,7 @@ function ProfileCard({
 export function ProfileMenu({
 	orbId,
 	current,
+	proxy,
 	browserRunning,
 	choice,
 	onSave,
@@ -195,6 +279,8 @@ export function ProfileMenu({
 }: {
 	orbId: string;
 	current: OrbDesktopProfile | undefined;
+	/** 桌面 Chromium 的出口（`OrbDesktop.proxy`）；控制面不支持时缺省，不显示出口一项 */
+	proxy: Egress | undefined;
 	browserRunning: boolean;
 	choice: OrbProfileChoice;
 	onSave: () => void;
@@ -203,9 +289,33 @@ export function ProfileMenu({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const profiles = useBrowserProfiles();
+	const proxies = useBrowserProxies();
+	const setProxy = useSetOrbDesktopProxy(orbId);
 	const [dialog, setDialog] = useState<"create" | "manage" | null>(null);
 	const list = profiles.data?.profiles ?? [];
 	const listed = current ? list.find((p) => p.id === current.id) : undefined;
+	// 切换出口：不关浏览器、不确认；已选中的再选不发请求
+	const pickEgress = (body: Schemas["OrbDesktopProxyPut"]) => {
+		if (
+			proxy?.choice === body.choice &&
+			(body.choice !== "proxy" || proxy.proxyId === body.proxyId)
+		)
+			return;
+		setProxy.mutate(body, {
+			onSuccess: () => showToast({ text: t("deskPanel.egress.switched") }),
+			onError: (e) =>
+				showToast({
+					// 502 `orbd_unreachable`：新值已入库，orb 下次连上时生效
+					text:
+						e instanceof ApiError && e.code === "orbd_unreachable"
+							? t("deskPanel.egress.savedPending")
+							: t("deskPanel.egress.switchFailed", {
+									reason: describeError(e, t),
+								}),
+					tone: "err",
+				}),
+		});
+	};
 	// 浏览器在跑、或本地装着某个 Profile 时，切换会关闭当前浏览器：确认后再执行
 	const switchTo = async (run: () => void) => {
 		if (
@@ -219,6 +329,67 @@ export function ProfileMenu({
 			return;
 		run();
 	};
+	// 出口：子菜单单选。不支持的 orb 整项置灰（桌面 Chromium 实际直连）；出错时标签带红点，悬停给原因
+	const egress: MenuItem | null = proxy
+		? {
+				key: "egress",
+				icon: "globe",
+				label: (
+					<span className="inline-flex items-center gap-1.5">
+						{t("deskPanel.egress.title")}
+						{proxy.supported && proxy.error && (
+							<span
+								data-testid="egress-error-dot"
+								aria-hidden
+								className="h-1.5 w-1.5 rounded-full bg-err"
+							/>
+						)}
+					</span>
+				),
+				attrs: { "data-egress": proxy.supported ? "on" : "unsupported" },
+				hint: proxy.supported
+					? egressName(proxy, t)
+					: t("deskPanel.egress.unsupportedShort"),
+				disabled: !proxy.supported || setProxy.isPending,
+				title: !proxy.supported
+					? t("deskPanel.egress.unsupported")
+					: proxy.error
+						? t("deskPanel.egress.failed", {
+								reason: egressErrorText(proxy.error, t),
+							})
+						: undefined,
+				children: [
+					{
+						key: "follow",
+						label: t("deskPanel.egress.follow", {
+							name: listed?.proxyName ?? t("deskPanel.egress.direct"),
+						}),
+						checked: proxy.choice === "follow",
+						onSelect: () => pickEgress({ choice: "follow" }),
+					},
+					{
+						key: "direct",
+						label: t("deskPanel.egress.direct"),
+						checked: proxy.choice === "direct",
+						onSelect: () => pickEgress({ choice: "direct" }),
+					},
+					...(proxies.data?.proxies ?? []).map(
+						(px): MenuItem => ({
+							key: `proxy:${px.id}`,
+							label: px.name,
+							checked: proxy.choice === "proxy" && proxy.proxyId === px.id,
+							onSelect: () => pickEgress({ choice: "proxy", proxyId: px.id }),
+						}),
+					),
+					{
+						key: "manageProxies",
+						label: t("deskPanel.egress.manage"),
+						icon: "settings",
+						onSelect: () => navigate("/settings/browser-profiles"),
+					},
+				],
+			}
+		: null;
 	const items: MenuItem[] = [
 		...list.map((p): MenuItem => {
 			const other = p.holder && p.holder.orbId !== orbId ? p.holder : null;
@@ -258,7 +429,7 @@ export function ProfileMenu({
 			icon: "plus",
 			onSelect: () => setDialog("create"),
 		},
-		// 第二部分：「出口」子菜单（跟随 Profile / 直连 / 各代理 / 管理代理…）插在这里
+		...(egress ? [egress] : []),
 		...(current?.status === "attached"
 			? [
 					{
@@ -285,11 +456,14 @@ export function ProfileMenu({
 				className="min-w-0 shrink"
 				items={items}
 				header={
-					<ProfileCard
-						current={current}
-						profile={listed}
-						onManage={() => setDialog("manage")}
-					/>
+					<>
+						<ProfileCard
+							current={current}
+							profile={listed}
+							onManage={() => setDialog("manage")}
+						/>
+						{proxy && <EgressLine proxy={proxy} />}
+					</>
 				}
 				trigger={(p) => (
 					<button
@@ -307,6 +481,15 @@ export function ProfileMenu({
 							<Icon name="browser" size={14} className="shrink-0" />
 						)}
 						<span className="min-w-0 truncate">{label}</span>
+						{proxy?.supported && proxy.error && (
+							<span
+								data-testid="desktop-egress-error"
+								title={t("deskPanel.egress.failed", {
+									reason: egressErrorText(proxy.error, t),
+								})}
+								className="h-1.5 w-1.5 shrink-0 rounded-full bg-err"
+							/>
+						)}
 						{current?.mode === "readonly" && (
 							<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
 						)}

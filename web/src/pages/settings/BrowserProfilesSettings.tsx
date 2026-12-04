@@ -1,7 +1,7 @@
 /**
  * 设置 → 浏览器 Profile（M8 4.6、M36）：分组右上「新建」打开 `ProfileCreateDialog`（名字 + 头像色）；
- * 每行 = 头像 · 名字 · 「Agent 可选」徽标 · 状态（空闲 / 使用中 · 线程（链接）/ 只读副本数 / 上次保存失败的原因）、
- * 已登录站点数（近似）、大小、上次保存时间 · 「管理」（`ProfileManageDialog`：改名、头像色、Agent 选用、删除）。
+ * 每行 = 头像 · 名字 · 绑定的出口代理 · 「Agent 可选」徽标 · 状态（空闲 / 使用中 · 线程（链接）/ 只读副本数 / 上次保存失败的原因）、
+ * 已登录站点数（近似）、大小、上次保存时间 · 「管理」（`ProfileManageDialog`：改名、头像色、出口代理、Agent 选用、删除）。
  * 同页下方是出口代理分组（`BrowserProxiesGroup`）。
  */
 import { type ReactNode, useState } from "react";
@@ -45,7 +45,11 @@ function ProfileRow({
 					<span data-testid="browser-profile-row" className="truncate">
 						{profile.name}
 					</span>
-					{/* 第二部分：绑定的出口代理名（`proxyName`）放在这里 */}
+					{profile.proxyId && (
+						<Badge icon="globe" title={t("browserProfiles.proxyBinding")}>
+							{profile.proxyName ?? t("deskPanel.egress.missing")}
+						</Badge>
+					)}
 					{profile.agentSelectable && (
 						<Badge
 							icon="robot"

@@ -748,3 +748,19 @@ browser_proxy:
 - i18n：`deskPanel.menu.new`、`deskPanel.card.*`（站点数用 `_one/_other`）、`browserProfiles.*`（管理、颜色、Agent 选用、`proxy.*`）；删掉不再使用的 `browserProfiles.rename/renameTitle`；设置搜索关键词加「代理 出口 proxy egress」。
 - 留给第二部分的挂载点（代码里有注释标明）：`ProfileMenu` 菜单项「新建 Profile…」之后插「出口」子菜单；`ProfileManageDialog` 颜色之后插绑定代理下拉（`BrowserProfilePatch.proxyId`）；设置页 Profile 行标题里 Agent 徽标之前放代理名（`proxyName`）。届时 mock 的 `browserProxyBindings` 换成 Profile 上的 `proxyId`。
 - 验收：`cd web && bun run check` 通过；`bun run test` 410 个文件、4219 个用例全部通过（新增 `ProfileMenu.test.tsx` 5 个，`BrowserProfilesSettings.test.tsx` 扩到 16 个）。mock 模式实际界面（亮 / 暗）截图：设置页的 Profile 行与代理分组、新增代理（密码掩码）、新增后自动测试、删除 409 引用方、管理弹层、桌面 Profile 菜单头部卡片与从菜单打开的管理弹层。
+
+### S7（第二部分）出口子菜单与代理绑定（2026-12-04）
+
+- 基线：S5 分支的 `e98c4eba`（含 `setOrbDesktopProxy`、`OrbDesktopProxy`、`OrbDesktopProxyPut`、`BrowserProfilePatch.proxyId`、`BrowserProfile.proxyId/proxyName`；`web/src/api/schema.d.ts` 已是最新，未重新生成）。只改 `web/src/**` 与本文。
+- queries：新增 `useSetOrbDesktopProxy(orbId)`（PUT `/api/v1/orbs/{id}/desktop/proxy`，同其它 orb 变更经 `mutateOrb` 写回索引）。
+- `ProfileMenu`：新增 `proxy` 属性（`DesktopPanel` 传 `desktop.proxy`；缺省时不显示出口相关内容）。
+  - 菜单项「出口」放在「新建 Profile…」之后，行尾提示当前有效出口名。子菜单为单选：「跟随 Profile（当前：X）」（X 取列表里当前 Profile 的 `proxyName`，没有绑定或没有 Profile 时为「直连」）、「直连」、各代理，另有「管理代理…」（设置页）。选中已选中的项不发请求；PUT 体分别为 `{choice:"follow"}`、`{choice:"direct"}`、`{choice:"proxy", proxyId}`。
+  - 成功后 toast「出口已切换，进行中的连接已断开」；失败 toast 走 `describeError`（409 `orbd_outdated`、404 `proxy_not_found` 等友好错误码）；502 `orbd_unreachable` 单独说明「已保存，orb 下次连上时生效」（这个错误码在别处含义更泛，所以没有加进全局友好错误码）。
+  - `supported=false`：「出口」整项置灰，行尾「不支持」，悬停与头部卡片下的出口行都写「此 orb 镜像不支持出口代理，浏览器直连」。
+  - 头部卡片下加出口行（`EgressLine`）：「出口：X（随 Profile / 本线程临时指定）」，`applied=false` 时加「· 生效中」；`error` 时红点加原因（`proxy_unreachable|proxy_auth_failed|proxy_refused|proxy_missing|tunnel_limit|link_down` 有文案，其余用 orbd 的 message）。出错时「出口」标签与触发钮也带红点，悬停给原因。
+- `ProfileManageDialog`：颜色之后加「出口代理」下拉（直连 + 各代理；代理列表未到时先放上当前绑定）。保存时只在改动时带 `proxyId`，解除绑定发空串（按 schema：`BrowserProfilePatch.proxyId` 空串 = 解除）。
+- 设置页 Profile 行：有 `proxyId` 时在名字后显示代理名徽标（`proxyName` 缺省时显示「代理已不存在」）。
+- mock：去掉 `browserProxyBindings`，引用关系改用 Profile 的 `proxyId`（fixtures「工作账号」绑定家里宽带），`proxyName` 按代理当前名字给出（代理改名后跟着变）；Profile PATCH 接受 `proxyId`（不存在 → 404 `proxy_not_found`）。`OrbDesktop.proxy` 按「临时覆盖 > Profile 绑定 > 直连」计算，`applied` 恒为真；不上报任务栏的旧 orbd（Profile 被占用场景）为 `supported=false`，PUT 回 409 `orbd_outdated`；fixtures 的 `desktopProxyErrors` 让 Docker 线程的 orb 带 `proxy_auth_failed`，下一次切换清除。绑定变化、代理改名、选用 / 解除 Profile 时重算并推送 orb。
+- i18n：`deskPanel.egress.*`、`browserProfiles.proxyBinding/proxyBindingHint/proxyNone`（中英）。
+- 对 schema 的依赖假设：`OrbDesktopProxy` 的 `choice/proxyId/effective{mode,proxyId?,proxyName?,source}/applied/supported/error?{code,message,at}` 与 S5 当前 openapi 一致；`effective.mode` 只有 `direct|proxy`；`BrowserProfilePatch.proxyId` 用空串解除。S5 若改这些字段，`ProfileMenu.tsx` 的 `EgressLine`/出口菜单项与 mock 的 `withEgress` 需同步。
+- 验收：`cd web && bun run check` 通过；`bun run test` 410 个文件、4230 个用例全部通过（`ProfileMenu.test.tsx` 新增 6 个出口用例；`BrowserProfilesSettings.test.tsx` 加绑定下拉与代理名；`mock/desktop.test.ts` 新增 4 个：出口计算与 PUT、不支持时 409、删除代理的 409 引用方来自 `proxyId`、代理改名与绑定 404）。mock 模式截图：出口子菜单（亮 / 暗）、出错态、不支持态、切换后的提示、设置页代理名、管理弹层的绑定下拉。

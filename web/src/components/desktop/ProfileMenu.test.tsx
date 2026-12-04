@@ -1,6 +1,8 @@
 /**
  * Desktop 面板的 Profile 菜单（M36）：触发钮是当前 Profile 的头像；头部卡片按站点数（有 / 0 / 未知）与是否有 Profile 显示；
  * 头部的「管理」关掉菜单并打开管理弹层（PATCH 只带改动的字段）；「新建 Profile…」建好后照常走切换确认，再对本 orb 发 PUT。
+ * 出口子菜单：单选（跟随 Profile 写出当前绑定 / 直连 / 各代理）发出对应的 PUT 体，成功后提示连接已断开；
+ * 镜像不支持时整项置灰；出错时子菜单标签、触发钮与头部卡片都带红点和原因；409 走友好错误码。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -16,11 +18,50 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import i18n from "../../i18n";
+import { toastsStore } from "../../state/toasts";
 import { ConfirmHost } from "../ui/ConfirmHost";
 import { ProfileMenu, useOrbProfileChoice } from "./ProfileMenu";
 import type { OrbDesktopProfile } from "./profile-status";
 
 type Profile = Schemas["BrowserProfile"];
+type Egress = Schemas["OrbDesktopProxy"];
+
+const HOME = "bpx_01JD36M36000000000000HOME";
+const CORP = "bpx_01JD36M36000000000000CORP";
+
+const PROXIES: Schemas["BrowserProxy"][] = [
+	{
+		id: HOME,
+		name: "家里宽带",
+		url: "socks5h://home.example.net:1080",
+		scheme: "socks5h",
+		hasCredentials: true,
+		createdAt: 1,
+		updatedAt: 1,
+	},
+	{
+		id: CORP,
+		name: "公司出口",
+		url: "http://proxy.corp.example:3128",
+		scheme: "http",
+		hasCredentials: false,
+		createdAt: 1,
+		updatedAt: 1,
+	},
+];
+
+/** 跟随 Profile、所绑的家里宽带已生效。 */
+const FOLLOW: Egress = {
+	choice: "follow",
+	effective: {
+		mode: "proxy",
+		proxyId: HOME,
+		proxyName: "家里宽带",
+		source: "profile",
+	},
+	applied: true,
+	supported: true,
+};
 
 const ORB = "orb-menu00000000000000000001";
 
@@ -32,6 +73,8 @@ const WORK: Profile = {
 	avatarColor: "teal",
 	siteCount: 14,
 	agentSelectable: false,
+	proxyId: HOME,
+	proxyName: "家里宽带",
 	holder: { orbId: ORB, threadIds: ["T-1"], since: 1 },
 	createdAt: 1,
 	updatedAt: 1,
@@ -57,10 +100,19 @@ const attached = (p: Profile): OrbDesktopProfile => ({
 
 let profiles: Profile[];
 let requests: { method: string; path: string; body: unknown }[];
+let proxyReply: () => Response;
 
 beforeEach(() => {
 	requests = [];
 	profiles = [WORK, FRESH];
+	proxyReply = () =>
+		Response.json({
+			id: ORB,
+			state: "ready",
+			stateChangedAt: 1,
+			threadIds: ["T-1"],
+		});
+	toastsStore.setState({ toasts: [] });
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL) => {
@@ -91,6 +143,9 @@ beforeEach(() => {
 				);
 				return Response.json(profiles.find((p) => p.id === one[1]));
 			}
+			if (path === "/api/v1/browser-proxies")
+				return Response.json({ proxies: PROXIES });
+			if (path === `/api/v1/orbs/${ORB}/desktop/proxy`) return proxyReply();
 			if (path === `/api/v1/orbs/${ORB}/desktop/profile`)
 				return Response.json({
 					id: ORB,
@@ -110,9 +165,11 @@ afterEach(() => {
 
 function Harness({
 	current,
+	proxy,
 	browserRunning,
 }: {
 	current: OrbDesktopProfile | undefined;
+	proxy: Egress | undefined;
 	browserRunning: boolean;
 }) {
 	const choice = useOrbProfileChoice(ORB);
@@ -121,6 +178,7 @@ function Harness({
 			<ProfileMenu
 				orbId={ORB}
 				current={current}
+				proxy={proxy}
 				browserRunning={browserRunning}
 				choice={choice}
 				onSave={() => {}}
@@ -131,19 +189,44 @@ function Harness({
 	);
 }
 
-function mount(current: OrbDesktopProfile | undefined, browserRunning = true) {
+function mount(
+	current: OrbDesktopProfile | undefined,
+	browserRunning = true,
+	proxy?: Egress,
+) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
 	render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
-				<Harness current={current} browserRunning={browserRunning} />
+				<Harness
+					current={current}
+					proxy={proxy}
+					browserRunning={browserRunning}
+				/>
 				<ConfirmHost />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
+
+/** 在已打开的菜单里进入出口子菜单（等代理列表到达）。 */
+async function enterEgress() {
+	fireEvent.click(
+		screen.getByRole("menuitem", {
+			name: new RegExp(i18n.t("deskPanel.egress.title")),
+		}),
+	);
+	await screen.findByRole("menuitemradio", { name: "公司出口" });
+}
+
+async function openEgress() {
+	await openMenu();
+	await enterEgress();
+}
+
+const toastTexts = () => toastsStore.getState().toasts.map((t) => t.text);
 
 /** 打开菜单并等列表到达（各 Profile 菜单项出现），返回头部卡片。 */
 async function openMenu(): Promise<HTMLElement> {
@@ -284,6 +367,175 @@ describe("ProfileMenu", () => {
 				path: `/api/v1/orbs/${ORB}/desktop/profile`,
 				body: { profileId: "bpf_NEW" },
 			}),
+		);
+	});
+});
+
+describe("ProfileMenu 出口", () => {
+	const puts = () =>
+		requests.filter(
+			(r) => r.method === "PUT" && r.path.endsWith("/desktop/proxy"),
+		);
+
+	it("没有 `OrbDesktop.proxy` 时不显示出口一项", async () => {
+		mount(attached(WORK));
+		await openMenu();
+		expect(
+			screen.queryByRole("menuitem", {
+				name: new RegExp(i18n.t("deskPanel.egress.title")),
+			}),
+		).toBeNull();
+		expect(screen.queryByTestId("egress-status")).toBeNull();
+	});
+
+	it("头部卡片写出当前出口与来源；子菜单单选：跟随 Profile 写出所绑代理，当前项打勾", async () => {
+		mount(attached(WORK), true, FOLLOW);
+		await openMenu();
+		expect(screen.getByTestId("egress-status")).toHaveTextContent(
+			i18n.t("deskPanel.egress.current.profile", { name: "家里宽带" }),
+		);
+		await enterEgress();
+		const follow = screen.getByRole("menuitemradio", {
+			name: i18n.t("deskPanel.egress.follow", { name: "家里宽带" }),
+		});
+		expect(follow).toHaveAttribute("aria-checked", "true");
+		expect(
+			screen.getByRole("menuitemradio", {
+				name: i18n.t("deskPanel.egress.direct"),
+			}),
+		).toHaveAttribute("aria-checked", "false");
+		// 已选中的再选不发请求
+		fireEvent.click(follow);
+		expect(puts()).toHaveLength(0);
+	});
+
+	it("选直连 / 某个代理 / 跟随 Profile 发出对应的 PUT 体，成功后提示进行中的连接已断开", async () => {
+		mount(attached(WORK), true, FOLLOW);
+		await openEgress();
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("menuitemradio", {
+					name: i18n.t("deskPanel.egress.direct"),
+				}),
+			);
+		});
+		await waitFor(() =>
+			expect(toastTexts()).toContain(i18n.t("deskPanel.egress.switched")),
+		);
+		await openEgress();
+		await act(async () => {
+			fireEvent.click(screen.getByRole("menuitemradio", { name: "公司出口" }));
+		});
+		cleanup();
+		// 当前是临时覆盖：再选「跟随 Profile」清掉它
+		mount(attached(WORK), true, {
+			...FOLLOW,
+			choice: "proxy",
+			proxyId: CORP,
+			effective: {
+				mode: "proxy",
+				proxyId: CORP,
+				proxyName: "公司出口",
+				source: "override",
+			},
+		});
+		await openEgress();
+		expect(
+			screen.getByRole("menuitemradio", { name: "公司出口" }),
+		).toHaveAttribute("aria-checked", "true");
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("menuitemradio", {
+					name: i18n.t("deskPanel.egress.follow", { name: "家里宽带" }),
+				}),
+			);
+		});
+		await waitFor(() => expect(puts()).toHaveLength(3));
+		expect(puts().map((r) => r.body)).toEqual([
+			{ choice: "direct" },
+			{ choice: "proxy", proxyId: CORP },
+			{ choice: "follow" },
+		]);
+		expect(puts()[0]?.path).toBe(`/api/v1/orbs/${ORB}/desktop/proxy`);
+	});
+
+	it("镜像不支持出口代理：整项置灰并说明浏览器直连", async () => {
+		mount(attached(WORK), true, {
+			choice: "follow",
+			effective: { mode: "direct", source: "default" },
+			applied: false,
+			supported: false,
+		});
+		await openMenu();
+		const item = screen.getByRole("menuitem", {
+			name: new RegExp(i18n.t("deskPanel.egress.title")),
+		});
+		expect(item).toBeDisabled();
+		expect(item).toHaveAttribute(
+			"title",
+			i18n.t("deskPanel.egress.unsupported"),
+		);
+		expect(item).toHaveTextContent(i18n.t("deskPanel.egress.unsupportedShort"));
+		expect(screen.getByTestId("egress-status")).toHaveTextContent(
+			i18n.t("deskPanel.egress.unsupported"),
+		);
+	});
+
+	it("出口出错：触发钮与子菜单标签带红点，头部卡片写出原因；还没生效时标「生效中」", async () => {
+		const error = {
+			code: "proxy_auth_failed",
+			message: "407",
+			at: 1,
+		};
+		mount(attached(WORK), true, { ...FOLLOW, applied: false, error });
+		expect(screen.getByTestId("desktop-egress-error")).toBeInTheDocument();
+		await openMenu();
+		const reason = i18n.t("deskPanel.egress.failed", {
+			reason: i18n.t("deskPanel.egress.errors.proxy_auth_failed"),
+		});
+		const status = screen.getByTestId("egress-status");
+		expect(within(status).getByRole("alert")).toHaveTextContent(reason);
+		expect(status).toHaveTextContent(i18n.t("deskPanel.egress.applying"));
+		const item = screen.getByRole("menuitem", {
+			name: new RegExp(i18n.t("deskPanel.egress.title")),
+		});
+		expect(within(item).getByTestId("egress-error-dot")).toBeInTheDocument();
+		expect(item).toHaveAttribute("title", reason);
+	});
+
+	it("切换失败：409 走友好错误码；502 orbd_unreachable 说明已保存、下次连上时生效", async () => {
+		proxyReply = () =>
+			Response.json(
+				{ code: "orbd_outdated", message: "no browser-proxy" },
+				{ status: 409 },
+			);
+		mount(attached(WORK), true, FOLLOW);
+		await openEgress();
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("menuitemradio", {
+					name: i18n.t("deskPanel.egress.direct"),
+				}),
+			);
+		});
+		await waitFor(() =>
+			expect(toastTexts()).toContain(
+				i18n.t("deskPanel.egress.switchFailed", {
+					reason: i18n.t("errors.orbd_outdated"),
+				}),
+			),
+		);
+		proxyReply = () =>
+			Response.json(
+				{ code: "orbd_unreachable", message: "down" },
+				{ status: 502 },
+			);
+		await openEgress();
+		await act(async () => {
+			fireEvent.click(screen.getByRole("menuitemradio", { name: "公司出口" }));
+		});
+		await waitFor(() =>
+			expect(toastTexts()).toContain(i18n.t("deskPanel.egress.savedPending")),
 		);
 	});
 });

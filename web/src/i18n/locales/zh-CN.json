@@ -5908,6 +5908,33 @@
 			"sitesHint": "按最近一次保存时浏览器里的持久 Cookie 估算，是近似值",
 			"noneHint": "登录态只留在这台 orb 上，不会存进 Profile，也不能给别的线程复用。"
 		},
+		"egress": {
+			"title": "出口",
+			"direct": "直连",
+			"missing": "代理已不存在",
+			"follow": "跟随 Profile（当前：{{name}}）",
+			"manage": "管理代理…",
+			"current": {
+				"override": "出口：{{name}}（本线程临时指定）",
+				"profile": "出口：{{name}}（随 Profile）",
+				"default": "出口：{{name}}"
+			},
+			"applying": "· 生效中",
+			"unsupported": "此 orb 镜像不支持出口代理，浏览器直连",
+			"unsupportedShort": "不支持",
+			"failed": "出口出错：{{reason}}",
+			"errors": {
+				"proxy_unreachable": "连不上代理",
+				"proxy_auth_failed": "代理拒绝了用户名或密码",
+				"proxy_refused": "代理拒绝建立连接",
+				"proxy_missing": "所选代理已不存在",
+				"tunnel_limit": "同时连接数到了上限",
+				"link_down": "orb 与控制面断开了"
+			},
+			"switched": "出口已切换，进行中的连接已断开",
+			"savedPending": "出口已保存，但没能下发到 orb；orb 下次连上时生效",
+			"switchFailed": "没能切换出口：{{reason}}"
+		},
 		"profile": {
 			"title": "浏览器 Profile",
 			"attached": "独占使用",
@@ -5981,6 +6008,9 @@
 		"agentSelectable": "允许 Agent 选用",
 		"agentSelectableHint": "开启后，orb 里的 agent 可以用 oryn profile use 命令以这个 Profile 的登录态上网。",
 		"agentBadge": "Agent 可选",
+		"proxyBinding": "出口代理",
+		"proxyBindingHint": "线程里临时改过出口时以线程为准",
+		"proxyNone": "直连",
 		"proxy": {
 			"title": "出口代理",
 			"add": "新增",
