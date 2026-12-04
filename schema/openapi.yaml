@@ -13557,6 +13557,10 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         lastMessageAt: { $ref: '#/components/schemas/TimestampMs' }
+        lastPromptAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`）
         childCount:
           type: integer
           description: 子线程（fork 产生）数量，侧边栏显示 `n/m` 用

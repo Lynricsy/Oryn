@@ -97,8 +97,11 @@ UPDATE threads SET model = @model, thinking_level = @thinking_level, updated_at 
 -- name: SetThreadAutoTitle :execrows
 UPDATE threads SET title = @title, updated_at = @updated_at WHERE id = @id AND title_source = 'auto';
 
+-- last_prompt_at advances only when the batch has a user message (NULL keeps the old value).
 -- name: TouchThreadLastMessage :exec
-UPDATE threads SET last_message_at = @last_message_at, updated_at = @last_message_at WHERE id = @id;
+UPDATE threads SET last_message_at = @last_message_at, updated_at = @last_message_at,
+    last_prompt_at = COALESCE(sqlc.narg(last_prompt_at), last_prompt_at)
+WHERE id = @id;
 
 -- name: DeleteThread :execrows
 DELETE FROM threads WHERE id = @id;

@@ -78,6 +78,7 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 		CreatedAt:         t.CreatedAt,
 		UpdatedAt:         t.UpdatedAt,
 		LastMessageAt:     t.LastMessageAt,
+		LastPromptAt:      t.LastPromptAt,
 		SpaceID:           t.SpaceID,
 		ShippedAt:         t.ShippedAt,
 	}

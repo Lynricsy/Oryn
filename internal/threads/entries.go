@@ -136,10 +136,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	leaf := t.leaf
 	titled, leafJumped := false, false
 	var jumped []string
-	var lastMsg *int64
+	var lastMsg, lastPrompt *int64
 	var rev int64
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		out, leaf, titled, lastMsg, leafJumped, jumped, rev = nil, t.leaf, false, nil, false, nil, 0
+		out, leaf, titled, lastMsg, lastPrompt, leafJumped, jumped, rev = nil, t.leaf, false, nil, nil, false, nil, 0
 		for _, line := range p.Lines {
 			pe, err := ParseLine(line)
 			if err != nil {
@@ -215,6 +215,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					ts = *pe.TS
 				}
 				lastMsg = &ts
+				if pe.TurnTS != nil {
+					// 用户消息（提示）另记 last_prompt_at：侧栏按它排序，agent 的回复与工具调用不让线程重排
+					lastPrompt = &ts
+				}
 			}
 		}
 		if len(out) > 0 && main {
@@ -229,7 +233,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 		}
 		if lastMsg != nil {
-			if err := q.TouchThreadLastMessage(ctx, db.TouchThreadLastMessageParams{LastMessageAt: lastMsg, ID: t.id}); err != nil {
+			if err := q.TouchThreadLastMessage(ctx, db.TouchThreadLastMessageParams{LastMessageAt: lastMsg, LastPromptAt: lastPrompt, ID: t.id}); err != nil {
 				return err
 			}
 		}

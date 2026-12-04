@@ -10360,6 +10360,8 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             lastMessageAt?: components["schemas"]["TimestampMs"];
+            /** @description 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`） */
+            lastPromptAt?: components["schemas"]["TimestampMs"];
             /** @description 子线程（fork 产生）数量，侧边栏显示 `n/m` 用 */
             childCount?: number;
             /** @description 处于 `idle` 的子线程数量 */

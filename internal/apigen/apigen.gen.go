@@ -14160,6 +14160,9 @@ type Thread struct {
 	// LastMessageAt UTC 毫秒时间戳
 	LastMessageAt *TimestampMs `json:"lastMessageAt,omitempty"`
 
+	// LastPromptAt 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`）
+	LastPromptAt *TimestampMs `json:"lastPromptAt,omitempty"`
+
 	// LeafEntryID 活动分支的叶子条目。省略 = 未知（按最后一条条目回溯）；空串 = 明确的空分支（回退到了会话第一条消息之前，当前会话文件不在活动分支上）
 	LeafEntryID *string `json:"leafEntryId,omitempty"`
 

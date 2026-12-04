@@ -1512,6 +1512,7 @@ type Thread struct {
 	AppendSystemPrompt *string `json:"appendSystemPrompt"`
 	AllowedTools       *string `json:"allowedTools"`
 	ToolGroups         *string `json:"toolGroups"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
 }
 
 type ThreadBrowserRelayBinding struct {
