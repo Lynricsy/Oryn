@@ -992,8 +992,17 @@ function useContextBreakdown(threadId: string) {
 			Math.max(dataUpdatedAt, errorUpdatedAt) + CONTEXT_REFRESH_MS - Date.now();
 		const timer = window.setTimeout(() => void refetch(), Math.max(0, wait));
 		return () => window.clearTimeout(timer);
-	}, [ready, tokens, data, dataUpdatedAt, errorUpdatedAt, isFetching, refetch]);
-	return data?.breakdown;
+	}, [
+		ready,
+		tokens,
+		data,
+		dataUpdatedAt,
+		errorUpdatedAt,
+		isFetching,
+		refetch,
+		fresh,
+	]);
+	return fresh ? pushed : data?.breakdown;
 }
 
 /** 占用偏高时百分比数字用阈值色（与量表外圈描边同一信号）。 */

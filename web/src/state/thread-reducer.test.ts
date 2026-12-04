@@ -519,6 +519,16 @@ describe("帧覆盖面", () => {
 		expect(effectsOf(frame)).toEqual([]);
 	});
 
+	it("助手消息落地与每轮结束都刷新上下文用量，用户消息不刷新", () => {
+		expect(
+			effectsOf({ type: "message_end", message: { role: "assistant" } }),
+		).toEqual(["refresh_context"]);
+		expect(
+			effectsOf({ type: "message_end", message: { role: "user" } }),
+		).toEqual([]);
+		expect(effectsOf({ type: "turn_end" })).toEqual(["refresh_context"]);
+	});
+
 	it("xd:// 挂载变动提示不进转录，其它 notice 照常", () => {
 		const s = frames(initialThreadState(TID), [
 			{

@@ -14,8 +14,8 @@ import {
 	type WsEntries,
 	type WsThreadSnapshot,
 } from "../api/client";
-import type { OptimisticAttachmentMeta } from "../lib/queue-message";
 import type { ContextBreakdown } from "../lib/context-segments";
+import type { OptimisticAttachmentMeta } from "../lib/queue-message";
 import type { ImageContent, SessionState } from "../omp/types";
 import {
 	applyAgentStatus,

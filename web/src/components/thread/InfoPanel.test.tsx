@@ -119,6 +119,48 @@ describe("InfoPanel 上下文分项", () => {
 		await act(() => vi.advanceTimersByTimeAsync(60_000));
 		expect(reports()).toBe(2);
 	});
+
+	it("回合进行中 store 写入的报告立即生效：读数与分段同一份，不等节流、不再重取", async () => {
+		const id = "T-ctx-live";
+		const cmd = vi
+			.spyOn(realtime, "cmd")
+			.mockImplementation(
+				async (_id, frame) =>
+					(frame.type === "get_context_report"
+						? report(48_000)
+						: { subagents: [] }) as never,
+			);
+		const reports = () =>
+			cmd.mock.calls.filter(([, f]) => f.type === "get_context_report").length;
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		setContext(id, 48_000);
+		render(
+			<QueryClientProvider client={client}>
+				<InfoPanel threadId={id} />
+			</QueryClientProvider>,
+		);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(reports()).toBe(1);
+		expect(meterValues().every((v) => v === "24")).toBe(true);
+
+		// 助手消息落地后按帧拉到的报告（工具还在执行，没有 turn_end）：面板缓存的旧报告仍在保鲜期内
+		const live = report(160_000).breakdown;
+		if (!live) throw new Error("report() 必须带 breakdown");
+		act(() =>
+			getThreadStore(id)
+				.getState()
+				.apply([{ type: "context", breakdown: live }]),
+		);
+		expect(getThreadStore(id).getState().state?.contextUsage?.tokens).toBe(
+			160_000,
+		);
+		expect(meterValues().every((v) => v === "80")).toBe(true);
+
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(reports()).toBe(1);
+	});
 });
 
 describe("InfoPanel orb 规格（M14）", () => {
