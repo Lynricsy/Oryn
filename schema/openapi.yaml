@@ -5207,6 +5207,206 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots:
+    get:
+      tags: [spaces]
+      operationId: listBots
+      summary: Bot 列表（M44：主 Bot 在前，专职 Bot 按创建先后；缺省不含已归档的）
+      parameters:
+        - name: archived
+          in: query
+          description: 真 = 含已归档的专职 Bot
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Bot 列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [spaces]
+      operationId: createBot
+      summary: 新建专职 Bot（M44，主人建：`createdBy = owner`）
+      description: |
+        身份字段的校验同 `putAssistantIdentity`，另外 `name` 必填。非法值 → 400 `invalid_request`，persona 过长 → 413 `too_large`。
+        未归档的专职 Bot 超过 20 个时照样新建，响应带 `warning`。成功后向全部私有连接广播 `bots.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotCreate' }
+      responses:
+        '201':
+          description: 新建的 Bot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotCreated' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: getBot
+      summary: 一个 Bot（含已归档的；不存在 → 404 `not_found`）
+      responses:
+        '200':
+          description: Bot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bot' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/identity:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    put:
+      tags: [spaces]
+      operationId: putBotIdentity
+      summary: 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
+      description: |
+        写入后向全部私有连接广播带 `botId` 的 `assistant.identity.changed`。不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantIdentity' }
+      responses:
+        '200':
+          description: 写入后的 Bot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bot' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: archiveBot
+      summary: 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
+      description: |
+        主 Bot 不能归档 → 400 `invalid_request`；不存在 → 404 `not_found`。成功后广播 `bots.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 归档后的 Bot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bot' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/unarchive:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: unarchiveBot
+      summary: 取消归档专职 Bot（主线与因归档暂停的定时随之恢复；未归档时原样返回）
+      description: |
+        主 Bot → 400 `invalid_request`；不存在 → 404 `not_found`。成功后广播 `bots.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 取消归档后的 Bot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bot' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/notes:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: getBotNotes
+      summary: Bot 的主线备忘（M44：每个 Bot 一份）
+      responses:
+        '200':
+          description: 备忘
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantNotes' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [spaces]
+      operationId: putBotNotes
+      summary: 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantNotes' }
+      responses:
+        '200':
+          description: 写入后的备忘
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/skills:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: listSkillsOfBot
+      summary: Bot 自己写的现行技能（按名字；已删除的不列；形状同 `listBotSkills`）
+      responses:
+        '200':
+          description: 技能列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSkillList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/skills/{name}:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9-]{1,40}$' }
+    get:
+      tags: [spaces]
+      operationId: getSkillOfBot
+      summary: Bot 技能的一版（缺省现行版本）与全部保留版本的列表（同 `getBotSkill`）
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 技能
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSkillDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [spaces]
+      operationId: deleteSkillOfBot
+      summary: 删除 Bot 的技能（写一个墓碑版；同 `deleteBotSkill`）
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/computer:
     get:
       tags: [spaces]
@@ -9271,6 +9471,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/DeviceId' }
+    BotIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/BotId' }
     AccessTokenIdPath:
       name: id
       in: path
@@ -9724,6 +9929,10 @@ components:
       type: string
       pattern: '^dev_[0-9A-Z]{26}$'
       description: '`dev_<ulid>`'
+    BotId:
+      type: string
+      pattern: '^bot_[0-9A-Za-z]{1,40}$'
+      description: '`bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`'
     AccessTokenId:
       type: string
       pattern: '^tok_[0-9A-Z]{26}$'
@@ -14487,6 +14696,90 @@ components:
           type: array
           description: 全部保留的版本，新的在前
           items: { $ref: '#/components/schemas/BotSkillSummary' }
+    Bot:
+      type: object
+      description: |
+        M44：一个 Bot（主 Bot 即全局助手，其余是专职 Bot）。身份字段同 `AssistantIdentity`（原始值：主 Bot 的名字、头像省略 = 跟随
+        agent 身份）。
+      required: [id, shortId, isPrimary, createdBy, computerBinding, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/BotId' }
+        shortId:
+          type: string
+          description: 短 id：主 Bot 为 `primary`，专职 Bot 为 8 位小写 base32；用于技能前缀（`b<shortId>-<名字>`）与私有记忆 bank 名
+        isPrimary: { type: boolean }
+        createdBy:
+          type: string
+          description: '`owner`（主人建的，含主 Bot）或 `bot:<id>`（由那个 Bot 的工具建的）'
+        computerBinding:
+          type: string
+          description: '电脑绑定：`shared`（共享的助手电脑）、`none`（不用电脑）或 orb id（独立电脑）'
+        name:
+          type: string
+          maxLength: 40
+          description: 显示名；省略 = 未设置
+        title:
+          type: string
+          maxLength: 80
+          description: 头衔；省略 = 未设置
+        persona:
+          type: string
+          maxLength: 30000
+          description: persona；省略 = 未设置
+        avatarIcon:
+          type: string
+          maxLength: 64
+          description: 内置图标字形；省略 = 未设置
+        avatarImage:
+          type: string
+          maxLength: 131072
+          description: '`data:image/(png|webp|jpeg);base64,...`；省略 = 未设置'
+        archivedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 归档时刻；省略 = 未归档
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+    BotList:
+      type: object
+      required: [bots]
+      properties:
+        bots:
+          type: array
+          description: 主 Bot 在前，专职 Bot 按创建先后
+          items: { $ref: '#/components/schemas/Bot' }
+    BotCreate:
+      type: object
+      description: 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 40
+          description: 显示名（去首尾空白后 1–40 个字符，不含控制字符）
+        title:
+          type: string
+          maxLength: 80
+          description: 头衔；空串等同省略
+        persona:
+          type: string
+          maxLength: 30000
+          description: persona（这个 Bot 的职责与风格，进它的系统提示词）；空串等同省略
+        avatarIcon:
+          type: string
+          maxLength: 64
+          description: 内置图标字形；空串等同省略
+        avatarImage:
+          type: string
+          maxLength: 131072
+          description: '`data:image/(png|webp|jpeg);base64,...`；空串等同省略'
+    BotCreated:
+      type: object
+      required: [bot]
+      properties:
+        bot: { $ref: '#/components/schemas/Bot' }
+        warning:
+          type: string
+          description: 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）
@@ -18691,6 +18984,7 @@ components:
         - $ref: '#/components/schemas/WsServerSshChanged'
         - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerAssistantGateChanged'
+        - $ref: '#/components/schemas/WsServerBotsChanged'
         - $ref: '#/components/schemas/WsServerBoxesChanged'
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
@@ -18730,6 +19024,7 @@ components:
           ssh.changed: '#/components/schemas/WsServerSshChanged'
           assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           assistant.gate.changed: '#/components/schemas/WsServerAssistantGateChanged'
+          bots.changed: '#/components/schemas/WsServerBotsChanged'
           boxes.changed: '#/components/schemas/WsServerBoxesChanged'
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
@@ -19022,16 +19317,26 @@ components:
         type: { type: string, enum: [ssh.changed], x-enum-varnames: [WsServerSshChangedTypeSshChanged] }
     WsServerAssistantIdentityChanged:
       type: object
-      description: M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+      description: M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
       required: [type]
       properties:
         type: { type: string, enum: [assistant.identity.changed], x-enum-varnames: [WsServerAssistantIdentityChangedTypeAssistantIdentityChanged] }
+        botId:
+          allOf:
+            - $ref: '#/components/schemas/BotId'
+          description: M44：身份变了的 Bot；省略 = 主 Bot（旧服务端）。旧客户端忽略此字段、照旧重拉主 Bot
     WsServerAssistantGateChanged:
       type: object
       description: M42：守门人设置变了（设置里保存，或主人在守门人卡上「批准并记住」追加了允许说明）；发给全部私有连接。客户端据此让守门人设置查询失效，WS 每次重新 open 后也要自行失效一次
       required: [type]
       properties:
         type: { type: string, enum: [assistant.gate.changed], x-enum-varnames: [WsServerAssistantGateChangedTypeAssistantGateChanged] }
+    WsServerBotsChanged:
+      type: object
+      description: M44：Bot 列表或归档状态变了（新建、归档、取消归档）；发给全部私有连接。客户端据此让 Bot 列表查询失效，WS 每次重新 open 后也要自行失效一次
+      required: [type]
+      properties:
+        type: { type: string, enum: [bots.changed], x-enum-varnames: [WsServerBotsChangedTypeBotsChanged] }
     WsServerBoxesChanged:
       type: object
       description: M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次

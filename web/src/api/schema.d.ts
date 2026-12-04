@@ -4307,6 +4307,173 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bot 列表（M44：主 Bot 在前，专职 Bot 按创建先后；缺省不含已归档的） */
+        get: operations["listBots"];
+        put?: never;
+        /**
+         * 新建专职 Bot（M44，主人建：`createdBy = owner`）
+         * @description 身份字段的校验同 `putAssistantIdentity`，另外 `name` 必填。非法值 → 400 `invalid_request`，persona 过长 → 413 `too_large`。
+         *     未归档的专职 Bot 超过 20 个时照样新建，响应带 `warning`。成功后向全部私有连接广播 `bots.changed`。
+         */
+        post: operations["createBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个 Bot（含已归档的；不存在 → 404 `not_found`） */
+        get: operations["getBot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
+         * @description 写入后向全部私有连接广播带 `botId` 的 `assistant.identity.changed`。不存在 → 404 `not_found`。
+         */
+        put: operations["putBotIdentity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
+         * @description 主 Bot 不能归档 → 400 `invalid_request`；不存在 → 404 `not_found`。成功后广播 `bots.changed`。
+         */
+        post: operations["archiveBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消归档专职 Bot（主线与因归档暂停的定时随之恢复；未归档时原样返回）
+         * @description 主 Bot → 400 `invalid_request`；不存在 → 404 `not_found`。成功后广播 `bots.changed`。
+         */
+        post: operations["unarchiveBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /** Bot 的主线备忘（M44：每个 Bot 一份） */
+        get: operations["getBotNotes"];
+        /** 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`） */
+        put: operations["putBotNotes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /** Bot 自己写的现行技能（按名字；已删除的不列；形状同 `listBotSkills`） */
+        get: operations["listSkillsOfBot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Bot 技能的一版（缺省现行版本）与全部保留版本的列表（同 `getBotSkill`） */
+        get: operations["getSkillOfBot"];
+        put?: never;
+        post?: never;
+        /** 删除 Bot 的技能（写一个墓碑版；同 `deleteBotSkill`） */
+        delete: operations["deleteSkillOfBot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/computer": {
         parameters: {
             query?: never;
@@ -7695,6 +7862,8 @@ export interface components {
         ProviderId: string;
         /** @description `dev_<ulid>` */
         DeviceId: string;
+        /** @description `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary` */
+        BotId: string;
         /** @description `tok_<ulid>` */
         AccessTokenId: string;
         /** @description `job_<ulid>` */
@@ -11111,6 +11280,55 @@ export interface components {
             /** @description 全部保留的版本，新的在前 */
             versions: components["schemas"]["BotSkillSummary"][];
         };
+        /**
+         * @description M44：一个 Bot（主 Bot 即全局助手，其余是专职 Bot）。身份字段同 `AssistantIdentity`（原始值：主 Bot 的名字、头像省略 = 跟随
+         *     agent 身份）。
+         */
+        Bot: {
+            id: components["schemas"]["BotId"];
+            /** @description 短 id：主 Bot 为 `primary`，专职 Bot 为 8 位小写 base32；用于技能前缀（`b<shortId>-<名字>`）与私有记忆 bank 名 */
+            shortId: string;
+            isPrimary: boolean;
+            /** @description `owner`（主人建的，含主 Bot）或 `bot:<id>`（由那个 Bot 的工具建的） */
+            createdBy: string;
+            /** @description 电脑绑定：`shared`（共享的助手电脑）、`none`（不用电脑）或 orb id（独立电脑） */
+            computerBinding: string;
+            /** @description 显示名；省略 = 未设置 */
+            name?: string;
+            /** @description 头衔；省略 = 未设置 */
+            title?: string;
+            /** @description persona；省略 = 未设置 */
+            persona?: string;
+            /** @description 内置图标字形；省略 = 未设置 */
+            avatarIcon?: string;
+            /** @description `data:image/(png|webp|jpeg);base64,...`；省略 = 未设置 */
+            avatarImage?: string;
+            /** @description 归档时刻；省略 = 未归档 */
+            archivedAt?: components["schemas"]["TimestampMs"];
+            createdAt: components["schemas"]["TimestampMs"];
+        };
+        BotList: {
+            /** @description 主 Bot 在前，专职 Bot 按创建先后 */
+            bots: components["schemas"]["Bot"][];
+        };
+        /** @description 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填） */
+        BotCreate: {
+            /** @description 显示名（去首尾空白后 1–40 个字符，不含控制字符） */
+            name: string;
+            /** @description 头衔；空串等同省略 */
+            title?: string;
+            /** @description persona（这个 Bot 的职责与风格，进它的系统提示词）；空串等同省略 */
+            persona?: string;
+            /** @description 内置图标字形；空串等同省略 */
+            avatarIcon?: string;
+            /** @description `data:image/(png|webp|jpeg);base64,...`；空串等同省略 */
+            avatarImage?: string;
+        };
+        BotCreated: {
+            bot: components["schemas"]["Bot"];
+            /** @description 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒 */
+            warning?: string;
+        };
         /** @description 助手的电脑（M19） */
         AssistantComputer: {
             /** @description 还没有电脑时省略 */
@@ -14139,7 +14357,7 @@ export interface components {
             id: components["schemas"]["ArtifactId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -14430,13 +14648,15 @@ export interface components {
              */
             type: "ssh.changed";
         };
-        /** @description M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
+        /** @description M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerAssistantIdentityChanged: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             type: "assistant.identity.changed";
+            /** @description M44：身份变了的 Bot；省略 = 主 Bot（旧服务端）。旧客户端忽略此字段、照旧重拉主 Bot */
+            botId?: components["schemas"]["BotId"];
         };
         /** @description M42：守门人设置变了（设置里保存，或主人在守门人卡上「批准并记住」追加了允许说明）；发给全部私有连接。客户端据此让守门人设置查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerAssistantGateChanged: {
@@ -14445,6 +14665,14 @@ export interface components {
              * @enum {string}
              */
             type: "assistant.gate.changed";
+        };
+        /** @description M44：Bot 列表或归档状态变了（新建、归档、取消归档）；发给全部私有连接。客户端据此让 Bot 列表查询失效，WS 每次重新 open 后也要自行失效一次 */
+        WsServerBotsChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "bots.changed";
         };
         /** @description M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerBoxesChanged: {
@@ -16073,6 +16301,7 @@ export interface components {
     };
     parameters: {
         DeviceIdPath: components["schemas"]["DeviceId"];
+        BotIdPath: components["schemas"]["BotId"];
         AccessTokenIdPath: components["schemas"]["AccessTokenId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
         ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
@@ -22699,6 +22928,272 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBots: {
+        parameters: {
+            query?: {
+                /** @description 真 = 含已归档的专职 Bot */
+                archived?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bot 列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotCreate"];
+            };
+        };
+        responses: {
+            /** @description 新建的 Bot */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantIdentity"];
+            };
+        };
+        responses: {
+            /** @description 写入后的 Bot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    archiveBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 归档后的 Bot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unarchiveBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 取消归档后的 Bot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 备忘 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantNotes"];
+            };
+        };
+        responses: {
+            /** @description 写入后的备忘 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSkillsOfBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 技能列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSkillList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSkillOfBot: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 技能 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSkillDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSkillOfBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
                 name: string;
             };
             cookie?: never;

@@ -523,9 +523,18 @@ func (h *Hub) SshChanged() {
 	h.toAll(apigen.WsServerSSHChanged{Type: apigen.WsServerSSHChangedTypeSSHChanged})
 }
 
-// AssistantIdentityChanged 实现 bots.Config.IdentityChanged：主 Bot（全局助手）的身份变了，广播给全部私有连接（M41）。
-func (h *Hub) AssistantIdentityChanged() {
-	h.toAll(apigen.WsServerAssistantIdentityChanged{Type: apigen.WsServerAssistantIdentityChangedTypeAssistantIdentityChanged})
+// AssistantIdentityChanged 实现 bots.Config.IdentityChanged：Bot 的身份变了，带 botId 广播给全部私有连接（M41；M44 加 botId）。
+func (h *Hub) AssistantIdentityChanged(botID string) {
+	msg := apigen.WsServerAssistantIdentityChanged{Type: apigen.WsServerAssistantIdentityChangedTypeAssistantIdentityChanged}
+	if botID != "" {
+		msg.BotID = &botID
+	}
+	h.toAll(msg)
+}
+
+// BotsChanged 实现 bots.Config.Changed：Bot 列表或归档状态变了，广播给全部私有连接（M44）。
+func (h *Hub) BotsChanged() {
+	h.toAll(apigen.WsServerBotsChanged{Type: apigen.WsServerBotsChangedTypeBotsChanged})
 }
 
 // AssistantGateChanged 实现 coord.Service.OnGateChanged：守门人设置变了，广播给全部私有连接（M42）。

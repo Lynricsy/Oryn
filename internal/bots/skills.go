@@ -15,15 +15,16 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// Bot 自己写的技能（M41）：按版本保存，最新版本即现行；删除写一个空内容的墓碑版。现行技能以 skills/bot-<name>/SKILL.md
-// 并入协调宿主的 omp-home（SkillFiles），与内置技能同一下发机制。
+// Bot 自己写的技能（M41）：按版本保存，最新版本即现行；删除写一个空内容的墓碑版。现行技能以 skills/<技能名>/SKILL.md
+// 并入协调宿主的 omp-home（SkillFiles），与内置技能同一下发机制。技能名带 Bot 前缀（M44 D4）：主 Bot 为 bot-<name>，
+// 专职 Bot 为 b<短 id>-<name>，两套前缀互不匹配，按会话的技能白名单（SkillPattern）做硬隔离。
 const (
 	// MaxSkillDescriptionRunes / MaxSkillContentBytes 是技能描述与正文的上限。
 	MaxSkillDescriptionRunes = 500
 	MaxSkillContentBytes     = 64 << 10
 	// KeepSkillVersions 是每个技能保留的版本数（含墓碑）。
 	KeepSkillVersions = 20
-	// SkillDirPrefix 是技能在 omp-home 里的目录前缀，与内置技能（oryn、oryn-docs）区分。
+	// SkillDirPrefix 是主 Bot 技能在 omp-home 里的目录前缀，与内置技能（oryn、oryn-docs）区分；专职 Bot 见 SkillName。
 	SkillDirPrefix = "skills/bot-"
 )
 
@@ -160,26 +161,44 @@ func (s *Service) SkillVersion(ctx context.Context, botID, name string, version 
 	return v, err
 }
 
-// SkillFiles 返回主 Bot 现行技能下发到协调宿主的文件：omp-home 相对路径 → 内容。
+// SkillFiles 返回全部未归档 Bot 的现行技能下发到协调宿主的文件：omp-home 相对路径（skills/<技能名>/SKILL.md）→ 内容。
 func (s *Service) SkillFiles(ctx context.Context) (map[string][]byte, error) {
-	b, err := s.Primary(ctx)
+	list, err := s.List(ctx, false)
 	if err != nil {
 		return nil, err
 	}
-	skills, err := s.Skills(ctx, b.ID)
-	if err != nil {
-		return nil, err
-	}
-	files := make(map[string][]byte, len(skills))
-	for _, sk := range skills {
-		files[SkillDirPrefix+sk.Name+"/SKILL.md"] = []byte(SkillMarkdown(sk))
+	files := map[string][]byte{}
+	for _, b := range list {
+		skills, err := s.Skills(ctx, b.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, sk := range skills {
+			full := SkillName(b, sk.Name)
+			files["skills/"+full+"/SKILL.md"] = []byte(SkillMarkdown(full, sk))
+		}
 	}
 	return files, nil
 }
 
-// SkillMarkdown 生成技能的 SKILL.md：frontmatter 的 name 与 description 用 JSON 字符串（合法的 YAML 双引号标量）。
-func SkillMarkdown(sk db.BotSkill) string {
-	name, _ := json.Marshal("bot-" + sk.Name)
+// skillPrefix 返回 Bot 技能名的前缀：主 Bot 为 bot-，专职 Bot 为 b<短 id>-。
+func skillPrefix(b db.Bot) string {
+	if IsPrimary(b) {
+		return "bot-"
+	}
+	return "b" + ShortID(b) + "-"
+}
+
+// SkillName 返回 Bot 的技能 name 在 omp 里的全名（即目录名与 frontmatter 的 name，skill://<全名>）。
+func SkillName(b db.Bot, name string) string { return skillPrefix(b) + name }
+
+// SkillPattern 返回只匹配这个 Bot 自己技能的 omp --skills glob：主 Bot 为 bot-*，专职 Bot 为 b<短 id>-*。
+func SkillPattern(b db.Bot) string { return skillPrefix(b) + "*" }
+
+// SkillMarkdown 生成技能的 SKILL.md：frontmatter 的 name（全名 full，见 SkillName）与 description 用 JSON 字符串
+// （合法的 YAML 双引号标量）。
+func SkillMarkdown(full string, sk db.BotSkill) string {
+	name, _ := json.Marshal(full)
 	desc, _ := json.Marshal(sk.Description)
 	return "---\nname: " + string(name) + "\ndescription: " + string(desc) + "\n---\n\n" + strings.TrimLeft(sk.Content, "\n")
 }

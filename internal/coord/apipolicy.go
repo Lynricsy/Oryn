@@ -73,7 +73,7 @@ var apiDomains = []struct{ Name, Desc string }{
 	{"thread-files", "Files and git state in a thread's orb or runner directory"},
 	{"projects", "Projects and their settings, repository mirror, hosted repositories and webhooks, snapshots, agent configuration files, project secrets, project todos"},
 	{"spaces", "Spaces and their progress"},
-	{"assistant", "Your own settings, identity, computer, main-conversation notes and library files"},
+	{"assistant", "Your own settings, identity, computer, main-conversation notes and library files; the owner's bots (read-only)"},
 	{"orbs", "Orbs (pause, resume, delete, swap, metrics, setup runs, services), providers and runners, workspace backup usage"},
 	{"desktop", "Browser profiles and the desktop of an orb"},
 	{"boxes", "Boxes and their apps, releases, schedules and secrets"},
@@ -190,6 +190,15 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny("only the owner reviews the action gate's tool table"), "listAssistantGateTools")
 	set("assistant", opDeny, deny("only the owner reads the action gate's review log"), "listAssistantGateReviews")
 	set("assistant", opDeny, deny("only the owner reads the action gate's statistics"), "getAssistantGateStats")
+	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
+	// 取消归档只有主人能做
+	set("assistant", opRead, none, "listBots", "getBot", "getBotNotes", "listSkillsOfBot", "getSkillOfBot")
+	set("assistant", opDeny, deny(denyNative("create_bot")), "createBot")
+	set("assistant", opDeny, deny(denyNative("archive_bot")), "archiveBot")
+	set("assistant", opDeny, deny("only the owner unarchives bots, in Settings"), "unarchiveBot")
+	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putBotIdentity")
+	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putBotNotes")
+	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteSkillOfBot")
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",

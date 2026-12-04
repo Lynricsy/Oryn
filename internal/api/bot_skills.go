@@ -9,15 +9,33 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 主 Bot 自己写的技能（M41 D4）：设置页列出、查看、看历史版本、删除。写入只经全局助手的 write_skill。
+// Bot 自己写的技能（M41 D4）：设置页列出、查看、看历史版本、删除。写入只经全局助手的 write_skill。
+// `assistant/skills*` 是主 Bot 的别名，`bots/{id}/skills*`（M44）按 Bot，两者共用下面的实现。
 
 // ListBotSkills 对应 `GET assistant/skills`。
 func (s *Server) ListBotSkills(w http.ResponseWriter, r *http.Request) {
-	svc, b, ok := s.primaryBot(w, r)
-	if !ok {
-		return
+	if svc, b, ok := s.primaryBot(w, r); ok {
+		listSkills(w, r, svc, b.ID)
 	}
-	rows, err := svc.Skills(r.Context(), b.ID)
+}
+
+// GetBotSkill 对应 `GET assistant/skills/{name}?version=`。
+func (s *Server) GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params apigen.GetBotSkillParams) {
+	if svc, b, ok := s.primaryBot(w, r); ok {
+		getSkill(w, r, svc, b.ID, name, params.Version)
+	}
+}
+
+// DeleteBotSkill 对应 `DELETE assistant/skills/{name}`。
+func (s *Server) DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string) {
+	if svc, b, ok := s.primaryBot(w, r); ok {
+		deleteSkill(w, r, svc, b.ID, name)
+	}
+}
+
+// listSkills 写出 Bot 的现行技能列表。
+func listSkills(w http.ResponseWriter, r *http.Request, svc *bots.Service, botID string) {
+	rows, err := svc.Skills(r.Context(), botID)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -29,22 +47,18 @@ func (s *Server) ListBotSkills(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// GetBotSkill 对应 `GET assistant/skills/{name}?version=`。
-func (s *Server) GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params apigen.GetBotSkillParams) {
-	svc, b, ok := s.primaryBot(w, r)
-	if !ok {
-		return
+// getSkill 写出技能的一版（version 为 nil = 现行版本）与全部保留版本。
+func getSkill(w http.ResponseWriter, r *http.Request, svc *bots.Service, botID, name string, version *int64) {
+	var v int64
+	if version != nil {
+		v = *version
 	}
-	var version int64
-	if params.Version != nil {
-		version = *params.Version
-	}
-	sk, err := svc.SkillVersion(r.Context(), b.ID, name, version)
+	sk, err := svc.SkillVersion(r.Context(), botID, name, v)
 	if err != nil {
 		writeBotErr(w, r, err)
 		return
 	}
-	vs, err := svc.SkillVersions(r.Context(), b.ID, name)
+	vs, err := svc.SkillVersions(r.Context(), botID, name)
 	if err != nil {
 		writeBotErr(w, r, err)
 		return
@@ -56,13 +70,9 @@ func (s *Server) GetBotSkill(w http.ResponseWriter, r *http.Request, name string
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// DeleteBotSkill 对应 `DELETE assistant/skills/{name}`。
-func (s *Server) DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string) {
-	svc, b, ok := s.primaryBot(w, r)
-	if !ok {
-		return
-	}
-	if err := svc.DeleteSkill(r.Context(), b.ID, name, bots.ByOwner); err != nil {
+// deleteSkill 给技能写墓碑版（主人操作）。
+func deleteSkill(w http.ResponseWriter, r *http.Request, svc *bots.Service, botID, name string) {
+	if err := svc.DeleteSkill(r.Context(), botID, name, bots.ByOwner); err != nil {
 		writeBotErr(w, r, err)
 		return
 	}
@@ -83,13 +93,18 @@ func (s *Server) primaryBot(w http.ResponseWriter, r *http.Request) (*bots.Servi
 	return s.Bots.Service, b, true
 }
 
-// writeBotErr 把技能不存在映射为 404，校验错误按 identityErr。
+// writeBotErr 把技能或 Bot 不存在映射为 404、主 Bot 不能归档映射为 400，校验错误按 identityErr。
 func writeBotErr(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, bots.ErrSkillNotFound) {
+	switch {
+	case errors.Is(err, bots.ErrSkillNotFound):
 		WriteError(w, http.StatusNotFound, "not_found", "技能不存在")
-		return
+	case errors.Is(err, bots.ErrNotFound):
+		WriteError(w, http.StatusNotFound, "not_found", "Bot 不存在")
+	case errors.Is(err, bots.ErrPrimary):
+		WriteError(w, http.StatusBadRequest, "invalid_request", "主 Bot 不能归档")
+	default:
+		writeErr(w, r, identityErr(err))
 	}
-	writeErr(w, r, identityErr(err))
 }
 
 func botSkillSummary(sk db.BotSkill) apigen.BotSkillSummary {

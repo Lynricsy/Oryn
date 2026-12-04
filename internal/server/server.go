@@ -300,14 +300,19 @@ func (s *Server) init(ctx context.Context) error {
 			s.Hub.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
-	// M41：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
+	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化。s.Hub 在后面才构造，回调晚绑定
 	s.Bots = bots.New(bots.Config{
-		IdentityChanged: func() {
+		IdentityChanged: func(botID string) {
 			if s.Hub != nil {
-				s.Hub.AssistantIdentityChanged()
+				s.Hub.AssistantIdentityChanged(botID)
 			}
 			if s.Coord != nil {
 				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+		Changed: func() {
+			if s.Hub != nil {
+				s.Hub.BotsChanged()
 			}
 		},
 		SkillsChanged: func() {

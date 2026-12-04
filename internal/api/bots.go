@@ -1,0 +1,203 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/identity"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// Bot 资源（M44）：主人在设置里列出、新建、归档与取消归档专职 Bot，按 Bot 改身份、备忘，看与删技能。
+// 旧的单例路径（settings/assistant-identity、assistant/main/notes、assistant/skills*）仍是主 Bot 的别名。
+// 助手经 oryn 工具只能读；写操作走它自己的工具（见 coord 的 apiPolicy）。
+
+// ListBots 对应 `GET bots?archived=`。
+func (s *Server) ListBots(w http.ResponseWriter, r *http.Request, params apigen.ListBotsParams) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return
+	}
+	rows, err := svc.List(r.Context(), params.Archived != nil && *params.Archived)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	out := apigen.BotList{Bots: make([]apigen.Bot, 0, len(rows))}
+	for _, b := range rows {
+		out.Bots = append(out.Bots, botJSON(b))
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// CreateBot 对应 `POST bots`：主人新建专职 Bot；超过 20 个未归档的专职 Bot 时照建，响应带 warning。
+func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.BotCreate
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	p := bots.CreateParams{Name: &req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage, CreatedBy: bots.CreatedByOwner}
+	if req.Persona != nil {
+		p.Persona = *req.Persona
+	}
+	c, err := svc.Create(r.Context(), p)
+	if err != nil {
+		writeBotErr(w, r, err)
+		return
+	}
+	out := apigen.BotCreated{Bot: botJSON(c.Bot)}
+	if c.Crowded() {
+		msg := fmt.Sprintf("已有 %d 个未归档的专职 Bot，超过建议的 %d 个；不再用的可以归档", c.Active, bots.MaxSpecialBots)
+		out.Warning = &msg
+	}
+	WriteJSON(w, http.StatusCreated, out)
+}
+
+// GetBot 对应 `GET bots/{id}`。
+func (s *Server) GetBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	if _, b, ok := s.botByID(w, r, id); ok {
+		WriteJSON(w, http.StatusOK, botJSON(b))
+	}
+}
+
+// PutBotIdentity 对应 `PUT bots/{id}/identity`：字段与校验同 PutAssistantIdentity，写入后广播带 botId 的
+// assistant.identity.changed。
+func (s *Server) PutBotIdentity(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.AssistantIdentity
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage}
+	if req.Persona != nil {
+		p.Persona = *req.Persona
+	}
+	if _, err := svc.SetIdentity(r.Context(), id, p); err != nil {
+		writeBotErr(w, r, err)
+		return
+	}
+	if _, b, ok := s.botByID(w, r, id); ok {
+		WriteJSON(w, http.StatusOK, botJSON(b))
+	}
+}
+
+// ArchiveBot 对应 `POST bots/{id}/archive`：主 Bot → 400。
+func (s *Server) ArchiveBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.setBotArchived(w, r, id, (*bots.Service).Archive)
+}
+
+// UnarchiveBot 对应 `POST bots/{id}/unarchive`：主 Bot → 400。
+func (s *Server) UnarchiveBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	s.setBotArchived(w, r, id, (*bots.Service).Unarchive)
+}
+
+func (s *Server) setBotArchived(w http.ResponseWriter, r *http.Request, id string, op func(*bots.Service, context.Context, string) (db.Bot, error)) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return
+	}
+	b, err := op(svc, r.Context(), id)
+	if err != nil {
+		writeBotErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, botJSON(b))
+}
+
+// GetBotNotes 对应 `GET bots/{id}/notes`。
+func (s *Server) GetBotNotes(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return
+	}
+	n, err := svc.Notes(r.Context(), id)
+	if err != nil {
+		writeBotErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.AssistantNotes{Text: n.Text, UpdatedAt: n.UpdatedAt})
+}
+
+// PutBotNotes 对应 `PUT bots/{id}/notes`：整体改写，上限 1500 字（超出 400 `invalid_request`）。
+func (s *Server) PutBotNotes(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.AssistantNotes
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	n, err := svc.SetNotes(r.Context(), id, in.Text)
+	if err != nil {
+		writeBotErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.AssistantNotes{Text: n.Text, UpdatedAt: n.UpdatedAt})
+}
+
+// ListSkillsOfBot 对应 `GET bots/{id}/skills`。
+func (s *Server) ListSkillsOfBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	if svc, b, ok := s.botByID(w, r, id); ok {
+		listSkills(w, r, svc, b.ID)
+	}
+}
+
+// GetSkillOfBot 对应 `GET bots/{id}/skills/{name}?version=`。
+func (s *Server) GetSkillOfBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath, name string, params apigen.GetSkillOfBotParams) {
+	if svc, b, ok := s.botByID(w, r, id); ok {
+		getSkill(w, r, svc, b.ID, name, params.Version)
+	}
+}
+
+// DeleteSkillOfBot 对应 `DELETE bots/{id}/skills/{name}`。
+func (s *Server) DeleteSkillOfBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath, name string) {
+	if svc, b, ok := s.botByID(w, r, id); ok {
+		deleteSkill(w, r, svc, b.ID, name)
+	}
+}
+
+// botsSvc 取 Bot 服务；未启用时已写出 501。
+func (s *Server) botsSvc(w http.ResponseWriter) (*bots.Service, bool) {
+	if s.Bots == nil {
+		WriteError(w, http.StatusNotImplemented, "not_implemented", "Bot 服务未启用")
+		return nil, false
+	}
+	return s.Bots.Service, true
+}
+
+// botByID 取 Bot 服务与一个 Bot；服务未启用（501）、不存在（404）或读取失败时已写出响应。
+func (s *Server) botByID(w http.ResponseWriter, r *http.Request, id string) (*bots.Service, db.Bot, bool) {
+	svc, ok := s.botsSvc(w)
+	if !ok {
+		return nil, db.Bot{}, false
+	}
+	b, err := svc.Get(r.Context(), id)
+	if err != nil {
+		writeBotErr(w, r, err)
+		return nil, db.Bot{}, false
+	}
+	return svc, b, true
+}
+
+func botJSON(b db.Bot) apigen.Bot {
+	out := apigen.Bot{
+		ID: b.ID, ShortID: bots.ShortID(b), IsPrimary: bots.IsPrimary(b), CreatedBy: b.CreatedBy,
+		ComputerBinding: b.ComputerBinding, Name: nonEmpty(b.Name), Title: nonEmpty(b.Title),
+		AvatarIcon: nonEmpty(b.AvatarIcon), AvatarImage: nonEmpty(b.AvatarImage), ArchivedAt: b.ArchivedAt, CreatedAt: b.CreatedAt,
+	}
+	if b.Persona != "" {
+		out.Persona = &b.Persona
+	}
+	return out
+}

@@ -5474,6 +5474,21 @@ func (e WsServerAssistantIdentityChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerBotsChangedType.
+const (
+	WsServerBotsChangedTypeBotsChanged WsServerBotsChangedType = "bots.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerBotsChangedType enum.
+func (e WsServerBotsChangedType) Valid() bool {
+	switch e {
+	case WsServerBotsChangedTypeBotsChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerBoxesChangedType.
 const (
 	WsServerBoxesChangedTypeBoxesChanged WsServerBoxesChangedType = "boxes.changed"
@@ -7503,6 +7518,81 @@ type BarkChannelConfig struct {
 
 	// Server 默认 `https://api.day.app`
 	Server *string `json:"server,omitempty"`
+}
+
+// Bot M44：一个 Bot（主 Bot 即全局助手，其余是专职 Bot）。身份字段同 `AssistantIdentity`（原始值：主 Bot 的名字、头像省略 = 跟随
+// agent 身份）。
+type Bot struct {
+	// ArchivedAt 归档时刻；省略 = 未归档
+	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
+
+	// AvatarIcon 内置图标字形；省略 = 未设置
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// AvatarImage `data:image/(png|webp|jpeg);base64,...`；省略 = 未设置
+	AvatarImage *string `json:"avatarImage,omitempty"`
+
+	// ComputerBinding 电脑绑定：`shared`（共享的助手电脑）、`none`（不用电脑）或 orb id（独立电脑）
+	ComputerBinding string `json:"computerBinding"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// CreatedBy `owner`（主人建的，含主 Bot）或 `bot:<id>`（由那个 Bot 的工具建的）
+	CreatedBy string `json:"createdBy"`
+
+	// ID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	ID        BotID `json:"id"`
+	IsPrimary bool  `json:"isPrimary"`
+
+	// Name 显示名；省略 = 未设置
+	Name *string `json:"name,omitempty"`
+
+	// Persona persona；省略 = 未设置
+	Persona *string `json:"persona,omitempty"`
+
+	// ShortID 短 id：主 Bot 为 `primary`，专职 Bot 为 8 位小写 base32；用于技能前缀（`b<shortId>-<名字>`）与私有记忆 bank 名
+	ShortID string `json:"shortId"`
+
+	// Title 头衔；省略 = 未设置
+	Title *string `json:"title,omitempty"`
+}
+
+// BotCreate 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
+type BotCreate struct {
+	// AvatarIcon 内置图标字形；空串等同省略
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// AvatarImage `data:image/(png|webp|jpeg);base64,...`；空串等同省略
+	AvatarImage *string `json:"avatarImage,omitempty"`
+
+	// Name 显示名（去首尾空白后 1–40 个字符，不含控制字符）
+	Name string `json:"name"`
+
+	// Persona persona（这个 Bot 的职责与风格，进它的系统提示词）；空串等同省略
+	Persona *string `json:"persona,omitempty"`
+
+	// Title 头衔；空串等同省略
+	Title *string `json:"title,omitempty"`
+}
+
+// BotCreated defines model for BotCreated.
+type BotCreated struct {
+	// Bot M44：一个 Bot（主 Bot 即全局助手，其余是专职 Bot）。身份字段同 `AssistantIdentity`（原始值：主 Bot 的名字、头像省略 = 跟随
+	// agent 身份）。
+	Bot Bot `json:"bot"`
+
+	// Warning 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒
+	Warning *string `json:"warning,omitempty"`
+}
+
+// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+type BotID = string
+
+// BotList defines model for BotList.
+type BotList struct {
+	// Bots 主 Bot 在前，专职 Bot 按创建先后
+	Bots []Bot `json:"bots"`
 }
 
 // BotSkillDetail defines model for BotSkillDetail.
@@ -16869,13 +16959,23 @@ type WsServerAssistantGateChanged struct {
 // WsServerAssistantGateChangedType defines model for WsServerAssistantGateChanged.Type.
 type WsServerAssistantGateChangedType string
 
-// WsServerAssistantIdentityChanged M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+// WsServerAssistantIdentityChanged M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerAssistantIdentityChanged struct {
-	Type WsServerAssistantIdentityChangedType `json:"type"`
+	// BotID M44：身份变了的 Bot；省略 = 主 Bot（旧服务端）。旧客户端忽略此字段、照旧重拉主 Bot
+	BotID *BotID                               `json:"botId,omitempty"`
+	Type  WsServerAssistantIdentityChangedType `json:"type"`
 }
 
 // WsServerAssistantIdentityChangedType defines model for WsServerAssistantIdentityChanged.Type.
 type WsServerAssistantIdentityChangedType string
+
+// WsServerBotsChanged M44：Bot 列表或归档状态变了（新建、归档、取消归档）；发给全部私有连接。客户端据此让 Bot 列表查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerBotsChanged struct {
+	Type WsServerBotsChangedType `json:"type"`
+}
+
+// WsServerBotsChangedType defines model for WsServerBotsChanged.Type.
+type WsServerBotsChangedType string
 
 // WsServerBoxesChanged M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerBoxesChanged struct {
@@ -17267,6 +17367,9 @@ type AssistantFileIDPath = AssistantFileID
 
 // AttachmentIDPath `att_<ulid>`
 type AttachmentIDPath = AttachmentID
+
+// BotIDPath `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+type BotIDPath = BotID
 
 // BoxActivityLimit defines model for BoxActivityLimit.
 type BoxActivityLimit = int
@@ -17672,6 +17775,17 @@ type ListAutomationActionsParams struct {
 	// Thread 只返回该线程作为发起方或目标的记录
 	Thread *ThreadID `form:"thread,omitempty" json:"thread,omitempty"`
 	Limit  *int      `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListBotsParams defines parameters for ListBots.
+type ListBotsParams struct {
+	// Archived 真 = 含已归档的专职 Bot
+	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
+}
+
+// GetSkillOfBotParams defines parameters for GetSkillOfBot.
+type GetSkillOfBotParams struct {
+	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
 }
 
 // ListAllBoxActivityParams defines parameters for ListAllBoxActivity.
@@ -18570,6 +18684,15 @@ type AuthSetupBeginJSONRequestBody = AuthSetupBeginRequest
 
 // AuthSetupFinishJSONRequestBody defines body for AuthSetupFinish for application/json ContentType.
 type AuthSetupFinishJSONRequestBody = AuthSetupFinishRequest
+
+// CreateBotJSONRequestBody defines body for CreateBot for application/json ContentType.
+type CreateBotJSONRequestBody = BotCreate
+
+// PutBotIdentityJSONRequestBody defines body for PutBotIdentity for application/json ContentType.
+type PutBotIdentityJSONRequestBody = AssistantIdentity
+
+// PutBotNotesJSONRequestBody defines body for PutBotNotes for application/json ContentType.
+type PutBotNotesJSONRequestBody = AssistantNotes
 
 // CreateBoxJSONRequestBody defines body for CreateBox for application/json ContentType.
 type CreateBoxJSONRequestBody = CreateBoxRequest
@@ -21021,6 +21144,40 @@ func (t *WsServerMessage) MergeWsServerAssistantGateChanged(v WsServerAssistantG
 	return err
 }
 
+// AsWsServerBotsChanged returns the union data inside the WsServerMessage as a WsServerBotsChanged
+func (t WsServerMessage) AsWsServerBotsChanged() (WsServerBotsChanged, error) {
+	var body WsServerBotsChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerBotsChanged overwrites any union data inside the WsServerMessage as the provided WsServerBotsChanged
+func (t *WsServerMessage) FromWsServerBotsChanged(v WsServerBotsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"bots.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerBotsChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerBotsChanged
+func (t *WsServerMessage) MergeWsServerBotsChanged(v WsServerBotsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"bots.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerBoxesChanged returns the union data inside the WsServerMessage as a WsServerBoxesChanged
 func (t WsServerMessage) AsWsServerBoxesChanged() (WsServerBoxesChanged, error) {
 	var body WsServerBoxesChanged
@@ -21461,6 +21618,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerAssistantGateChanged()
 	case "assistant.identity.changed":
 		return t.AsWsServerAssistantIdentityChanged()
+	case "bots.changed":
+		return t.AsWsServerBotsChanged()
 	case "boxes.changed":
 		return t.AsWsServerBoxesChanged()
 	case "browser_relay.clients":
@@ -21975,6 +22134,39 @@ type ServerInterface interface {
 	// GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 	// (GET /api/v1/blobs/{sha256})
 	GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256)
+	// ListBots Bot 列表（M44：主 Bot 在前，专职 Bot 按创建先后；缺省不含已归档的）
+	// (GET /api/v1/bots)
+	ListBots(w http.ResponseWriter, r *http.Request, params ListBotsParams)
+	// CreateBot 新建专职 Bot（M44，主人建：`createdBy = owner`）
+	// (POST /api/v1/bots)
+	CreateBot(w http.ResponseWriter, r *http.Request)
+	// GetBot 一个 Bot（含已归档的；不存在 → 404 `not_found`）
+	// (GET /api/v1/bots/{id})
+	GetBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// ArchiveBot 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
+	// (POST /api/v1/bots/{id}/archive)
+	ArchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
+	// (PUT /api/v1/bots/{id}/identity)
+	PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotNotes Bot 的主线备忘（M44：每个 Bot 一份）
+	// (GET /api/v1/bots/{id}/notes)
+	GetBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotNotes 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
+	// (PUT /api/v1/bots/{id}/notes)
+	PutBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// ListSkillsOfBot Bot 自己写的现行技能（按名字；已删除的不列；形状同 `listBotSkills`）
+	// (GET /api/v1/bots/{id}/skills)
+	ListSkillsOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// DeleteSkillOfBot 删除 Bot 的技能（写一个墓碑版；同 `deleteBotSkill`）
+	// (DELETE /api/v1/bots/{id}/skills/{name})
+	DeleteSkillOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath, name string)
+	// GetSkillOfBot Bot 技能的一版（缺省现行版本）与全部保留版本的列表（同 `getBotSkill`）
+	// (GET /api/v1/bots/{id}/skills/{name})
+	GetSkillOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath, name string, params GetSkillOfBotParams)
+	// UnarchiveBot 取消归档专职 Bot（主线与因归档暂停的定时随之恢复；未归档时原样返回）
+	// (POST /api/v1/bots/{id}/unarchive)
+	UnarchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// ListAllBoxActivity 全部 box 的最近活动（新到旧）
 	// (GET /api/v1/box-activity)
 	ListAllBoxActivity(w http.ResponseWriter, r *http.Request, params ListAllBoxActivityParams)
@@ -23700,6 +23892,72 @@ func (_ Unimplemented) ListAutomationActions(w http.ResponseWriter, r *http.Requ
 // GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 // (GET /api/v1/blobs/{sha256})
 func (_ Unimplemented) GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBots Bot 列表（M44：主 Bot 在前，专职 Bot 按创建先后；缺省不含已归档的）
+// (GET /api/v1/bots)
+func (_ Unimplemented) ListBots(w http.ResponseWriter, r *http.Request, params ListBotsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateBot 新建专职 Bot（M44，主人建：`createdBy = owner`）
+// (POST /api/v1/bots)
+func (_ Unimplemented) CreateBot(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBot 一个 Bot（含已归档的；不存在 → 404 `not_found`）
+// (GET /api/v1/bots/{id})
+func (_ Unimplemented) GetBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ArchiveBot 归档专职 Bot（主线随之归档、它的定时暂停；已归档时原样返回）
+// (POST /api/v1/bots/{id}/archive)
+func (_ Unimplemented) ArchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
+// (PUT /api/v1/bots/{id}/identity)
+func (_ Unimplemented) PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotNotes Bot 的主线备忘（M44：每个 Bot 一份）
+// (GET /api/v1/bots/{id}/notes)
+func (_ Unimplemented) GetBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotNotes 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
+// (PUT /api/v1/bots/{id}/notes)
+func (_ Unimplemented) PutBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSkillsOfBot Bot 自己写的现行技能（按名字；已删除的不列；形状同 `listBotSkills`）
+// (GET /api/v1/bots/{id}/skills)
+func (_ Unimplemented) ListSkillsOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteSkillOfBot 删除 Bot 的技能（写一个墓碑版；同 `deleteBotSkill`）
+// (DELETE /api/v1/bots/{id}/skills/{name})
+func (_ Unimplemented) DeleteSkillOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath, name string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetSkillOfBot Bot 技能的一版（缺省现行版本）与全部保留版本的列表（同 `getBotSkill`）
+// (GET /api/v1/bots/{id}/skills/{name})
+func (_ Unimplemented) GetSkillOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath, name string, params GetSkillOfBotParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnarchiveBot 取消归档专职 Bot（主线与因归档暂停的定时随之恢复；未归档时原样返回）
+// (POST /api/v1/bots/{id}/unarchive)
+func (_ Unimplemented) UnarchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -28825,6 +29083,321 @@ func (siw *ServerInterfaceWrapper) GetBlob(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBlob(w, r, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBots operation middleware
+func (siw *ServerInterfaceWrapper) ListBots(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBotsParams
+
+	// ------------- Optional query parameter "archived" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "archived", r.URL.Query(), &params.Archived, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "archived"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "archived", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBots(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBot operation middleware
+func (siw *ServerInterfaceWrapper) CreateBot(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBot(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBot operation middleware
+func (siw *ServerInterfaceWrapper) GetBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBot(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ArchiveBot operation middleware
+func (siw *ServerInterfaceWrapper) ArchiveBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ArchiveBot(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotIdentity operation middleware
+func (siw *ServerInterfaceWrapper) PutBotIdentity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotIdentity(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotNotes operation middleware
+func (siw *ServerInterfaceWrapper) GetBotNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotNotes operation middleware
+func (siw *ServerInterfaceWrapper) PutBotNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSkillsOfBot operation middleware
+func (siw *ServerInterfaceWrapper) ListSkillsOfBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSkillsOfBot(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSkillOfBot operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSkillOfBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSkillOfBot(w, r, id, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSkillOfBot operation middleware
+func (siw *ServerInterfaceWrapper) GetSkillOfBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSkillOfBotParams
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSkillOfBot(w, r, id, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnarchiveBot operation middleware
+func (siw *ServerInterfaceWrapper) UnarchiveBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnarchiveBot(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40272,6 +40845,39 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.GetBotSkill)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots", wrapper.ListBots)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots", wrapper.CreateBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}", wrapper.GetBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/identity", wrapper.PutBotIdentity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/archive", wrapper.ArchiveBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/unarchive", wrapper.UnarchiveBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/notes", wrapper.GetBotNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/notes", wrapper.PutBotNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/skills", wrapper.ListSkillsOfBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/bots/{id}/skills/{name}", wrapper.DeleteSkillOfBot)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/skills/{name}", wrapper.GetSkillOfBot)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)
