@@ -1690,6 +1690,8 @@ const (
 	MethodComputerStart       LinkCtlMethod = "computer.start"
 	MethodComputerStop        LinkCtlMethod = "computer.stop"
 	MethodComputerUpdate      LinkCtlMethod = "computer.update"
+	MethodDesktopProfileList  LinkCtlMethod = "desktop.profile.list"
+	MethodDesktopProfileUse   LinkCtlMethod = "desktop.profile.use"
 	MethodDesktopState        LinkCtlMethod = "desktop.state"
 	MethodEntriesAppend       LinkCtlMethod = "entries.append"
 	MethodEntriesCursors      LinkCtlMethod = "entries.cursors"
@@ -1760,6 +1762,10 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodComputerStop:
 		return true
 	case MethodComputerUpdate:
+		return true
+	case MethodDesktopProfileList:
+		return true
+	case MethodDesktopProfileUse:
 		return true
 	case MethodDesktopState:
 		return true
@@ -8400,6 +8406,8 @@ type LinkCtlLibrarySyncResult struct {
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 // runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
 type LinkCtlMethod string
 
 // LinkCtlMetricsSampleParams defines model for LinkCtlMetricsSampleParams.
@@ -8439,6 +8447,8 @@ type LinkCtlNotification struct {
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 	// runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+	// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+	// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -8484,6 +8494,40 @@ type LinkCtlPortalConfigureParams struct {
 	URLTemplate string `json:"urlTemplate"`
 }
 
+// LinkCtlProfileListItem defines model for LinkCtlProfileListItem.
+type LinkCtlProfileListItem struct {
+	// Current 是否是本 orb 当前绑定的 Profile
+	Current bool `json:"current"`
+
+	// InUse 是否正被另一台 orb 独占持有（此时只能以 `readonly` 选用）
+	InUse bool `json:"inUse"`
+
+	// Mode 本 orb 使用它的方式；只在 `current` 时给出
+	Mode *BrowserProfileAccess `json:"mode,omitempty"`
+	Name string                `json:"name"`
+
+	// ProxyName 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// SiteCount 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
+	SiteCount *int64 `json:"siteCount,omitempty"`
+}
+
+// LinkCtlProfileListParams orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。
+// 结果只含主人开了「允许 Agent 选用」的 Profile，加上本 orb 当前绑定的 Profile（即使它不允许选用）；不带任何持有方信息。
+type LinkCtlProfileListParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlProfileListResult defines model for LinkCtlProfileListResult.
+type LinkCtlProfileListResult struct {
+	// Profiles 按名字排序
+	Profiles []LinkCtlProfileListItem `json:"profiles"`
+}
+
 // LinkCtlProfileModeParams orynd→orbd 请求（M8；仅对 `features` 含 `desktop` 的 orbd；结果 `LinkCtlOkResult`，10s，失败只记日志）。
 // 目前只在接管时发给原持有者：`{profileId, mode: readonly, reason: taken_over}`；不带接管方的任何信息（orb 内 agent 可读标记文件）。
 // orbd 只在标记的 `profileId` 与之相同时生效：改写标记的使用方式、`dirty=false`，浏览器照常运行、标签页不动，
@@ -8509,6 +8553,46 @@ type LinkCtlProfileModeParams struct {
 
 	// Reason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
 	Reason BrowserProfileReadonlyReason `json:"reason"`
+}
+
+// LinkCtlProfileUseParams orbd→orynd（M36）：orb 内 agent 换用浏览器 Profile（`oryn profile use <名称> [--readonly]`；`name` 为空串 = `oryn profile none`），
+// 控制面切换绑定、启动浏览器并等到 DevTools 就绪才应答（orbd 的转发上限 4 分钟）。依次检查：
+// 调用方线程须属于本 orb、`kind = work`、未归档 → 否则 `forbidden`；
+// 桌面控制状态为 `user` / `ask` → `control_user`；
+// 找不到该名字或它没开「允许 Agent 选用」→ `profile_not_allowed`（两种情况措辞相同）；
+// 全自动入口建立的 orb 选非空的 `name` → `automation_orb`（只允许 `none`）；
+// 不带 `readonly` 而它正被另一台 orb 独占持有 → `profile_in_use`（消息不带持有方，这条路径从不接管）。
+// 浏览器没能进入 running → `browser_failed`。成功后记 Profile 事件 `profile.agent_selected`。
+type LinkCtlProfileUseParams struct {
+	// Name Profile 名字；空串表示不使用 Profile
+	Name string `json:"name"`
+
+	// Readonly 以只读副本使用（改动不回写）
+	Readonly *bool `json:"readonly,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlProfileUseProfile defines model for LinkCtlProfileUseProfile.
+type LinkCtlProfileUseProfile struct {
+	// Mode orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
+	Mode BrowserProfileAccess `json:"mode"`
+	Name string               `json:"name"`
+}
+
+// LinkCtlProfileUseResult defines model for LinkCtlProfileUseResult.
+type LinkCtlProfileUseResult struct {
+	// Browser orb 桌面上唯一那个 Chromium 的状态（由 orbd 启动；进程退出后不自动重启，也不做空闲回收）
+	Browser OrbBrowserStatus `json:"browser"`
+
+	// Profile 切换后本 orb 使用的 Profile；`none` 时省略
+	Profile *LinkCtlProfileUseProfile `json:"profile,omitempty"`
+
+	// Proxy 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略
+	Proxy *string `json:"proxy,omitempty"`
 }
 
 // LinkCtlProjectConfig 项目级 omp 配置（M12.2）。出现即表示 orb 属于某个项目：orbd 把 `$HOME/.oryn/project-config/.omp/` 镜像成 `files`，目录里不在其中的文件一律删除
@@ -8571,6 +8655,8 @@ type LinkCtlRequest struct {
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 	// runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+	// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+	// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`

@@ -13503,9 +13503,11 @@ export interface components {
          *     `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
          *     `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
          *     runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+         *     `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+         *     `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "desktop.profile.list" | "desktop.profile.use";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -13804,6 +13806,61 @@ export interface components {
         };
         LinkCtlTodoAddResult: {
             todo: components["schemas"]["ProjectTodo"];
+        };
+        /**
+         * @description orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。
+         *     结果只含主人开了「允许 Agent 选用」的 Profile，加上本 orb 当前绑定的 Profile（即使它不允许选用）；不带任何持有方信息。
+         */
+        LinkCtlProfileListParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlProfileListItem: {
+            name: string;
+            /** @description 是否是本 orb 当前绑定的 Profile */
+            current: boolean;
+            /** @description 本 orb 使用它的方式；只在 `current` 时给出 */
+            mode?: components["schemas"]["BrowserProfileAccess"];
+            /** @description 是否正被另一台 orb 独占持有（此时只能以 `readonly` 选用） */
+            inUse: boolean;
+            /**
+             * Format: int64
+             * @description 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
+             */
+            siteCount?: number;
+            /** @description 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略 */
+            proxyName?: string;
+        };
+        LinkCtlProfileListResult: {
+            /** @description 按名字排序 */
+            profiles: components["schemas"]["LinkCtlProfileListItem"][];
+        };
+        /**
+         * @description orbd→orynd（M36）：orb 内 agent 换用浏览器 Profile（`oryn profile use <名称> [--readonly]`；`name` 为空串 = `oryn profile none`），
+         *     控制面切换绑定、启动浏览器并等到 DevTools 就绪才应答（orbd 的转发上限 4 分钟）。依次检查：
+         *     调用方线程须属于本 orb、`kind = work`、未归档 → 否则 `forbidden`；
+         *     桌面控制状态为 `user` / `ask` → `control_user`；
+         *     找不到该名字或它没开「允许 Agent 选用」→ `profile_not_allowed`（两种情况措辞相同）；
+         *     全自动入口建立的 orb 选非空的 `name` → `automation_orb`（只允许 `none`）；
+         *     不带 `readonly` 而它正被另一台 orb 独占持有 → `profile_in_use`（消息不带持有方，这条路径从不接管）。
+         *     浏览器没能进入 running → `browser_failed`。成功后记 Profile 事件 `profile.agent_selected`。
+         */
+        LinkCtlProfileUseParams: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description Profile 名字；空串表示不使用 Profile */
+            name: string;
+            /** @description 以只读副本使用（改动不回写） */
+            readonly?: boolean;
+        };
+        LinkCtlProfileUseProfile: {
+            name: string;
+            mode: components["schemas"]["BrowserProfileAccess"];
+        };
+        LinkCtlProfileUseResult: {
+            /** @description 切换后本 orb 使用的 Profile；`none` 时省略 */
+            profile?: components["schemas"]["LinkCtlProfileUseProfile"];
+            browser: components["schemas"]["OrbBrowserStatus"];
+            /** @description 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略 */
+            proxy?: string;
         };
         /** @description M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。 */
         LinkCtlBoxCallParams: {
