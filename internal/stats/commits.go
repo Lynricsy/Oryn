@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/workstate"
 )
 
 // MaxSampledCommits 是每线程采样的提交上限。
@@ -173,8 +174,20 @@ func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 	if err := s.gitGet(ctx, orbID, t.Cwd, "/git/status", q, &st); err != nil {
 		return err
 	}
-	if !st.Repo || st.Base == nil {
+	if !st.Repo {
+		if err := s.clearWork(ctx, threadID); err != nil {
+			return err
+		}
 		return s.st.Tx(ctx, func(q *db.Queries) error { return q.DeleteThreadCommits(ctx, threadID) })
+	}
+	work := workstate.Sample{
+		Head: deref(st.Head), Uncommitted: len(st.Files), UncommittedTruncated: st.Truncated, SampledAt: s.Now(),
+	}
+	if st.Base == nil {
+		if err := s.st.Tx(ctx, func(q *db.Queries) error { return q.DeleteThreadCommits(ctx, threadID) }); err != nil {
+			return err
+		}
+		return s.recordWork(ctx, threadID, *t.ProjectID, work)
 	}
 	q = url.Values{"limit": {fmt.Sprint(MaxSampledCommits)}}
 	if base != "" {
@@ -213,13 +226,41 @@ func (s *Service) SampleCommits(ctx context.Context, threadID string) error {
 		return err
 	}
 	if s.cfg.CommitsSampled != nil {
-		head := ""
-		if st.Head != nil {
-			head = *st.Head
-		}
-		s.cfg.CommitsSampled(threadID, head)
+		s.cfg.CommitsSampled(threadID, work.Head)
 	}
-	return nil
+	// 推送状态的提交数要「基线以来的全部提交」：近似基线（浅克隆、无共同祖先）不算边界；时间不合法的提交照样算，
+	// 那只是统计口径的过滤。sha 不合法的丢弃并按截断处理（列表不完整）。
+	if !st.Base.Approximate {
+		work.Boundary = st.Base.MergeBase
+	}
+	work.CommitsTruncated = list.Truncated || len(list.Commits) > MaxSampledCommits
+	for i, c := range list.Commits {
+		if i == MaxSampledCommits {
+			break
+		}
+		if !commitShaRe.MatchString(c.Sha) {
+			work.CommitsTruncated = true
+			continue
+		}
+		work.Commits = append(work.Commits, c.Sha)
+	}
+	return s.recordWork(ctx, threadID, *t.ProjectID, work)
+}
+
+// recordWork 把推送状态的采样交给 workstate（未配置时跳过）。
+func (s *Service) recordWork(ctx context.Context, threadID, projectID string, w workstate.Sample) error {
+	if s.cfg.Work == nil {
+		return nil
+	}
+	return s.cfg.Work.Record(ctx, threadID, projectID, w)
+}
+
+// clearWork 清掉线程的推送状态（工作目录不在仓库里；未配置时跳过）。
+func (s *Service) clearWork(ctx context.Context, threadID string) error {
+	if s.cfg.Work == nil {
+		return nil
+	}
+	return s.cfg.Work.Clear(ctx, threadID)
 }
 
 // gitGet 经 orb 的 fs 流 GET orbd 的 git 接口并解析 JSON 应答；cwd 非空时带 X-Oryn-Workdir。

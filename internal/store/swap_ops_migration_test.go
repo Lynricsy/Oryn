@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestSwapOpsMigration 覆盖 0091：Down 删表删列、Up 重建（up / down / up 往返，带数据）；已有线程的 startup_after 默认 0；
+// TestSwapOpsMigration 覆盖 0092：Down 删表删列、Up 重建（up / down / up 往返，带数据）；已有线程的 startup_after 默认 0；
 // 一台 orb 同时至多一个未结束的搬迁（来源、目标各一条部分唯一索引）；阶段按期望值条件推进；改绑 CAS；
 // ThreadSwappedAway 只认已完成搬迁的来源；保留期到期列表与 MarkFromReleased；删搬迁级联删线程清单。
 func TestSwapOpsMigration(t *testing.T) {
@@ -27,7 +27,7 @@ func TestSwapOpsMigration(t *testing.T) {
 			queryInt(ctx, t, s, `SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name = 'startup_after'`)
 	}
 
-	downTo(ctx, t, p, 90)
+	downTo(ctx, t, p, 91)
 	tables, cols := schema()
 	assert.Zero(t, tables+cols, "Down 删掉两张表与 startup_after")
 	require.NoError(t, exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('prov_1', 'p', 'h', 1)`))

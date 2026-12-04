@@ -97,7 +97,7 @@
 
 ### 1. 数据与迁移
 
-迁移 `internal/store/migrations/0091_swap_ops.sql`（M37 预留 0091–0092，只用 0091）：
+迁移 `internal/store/migrations/0092_swap_ops.sql`（M37 预留 0092–0093，只用 0092；原计划 0091，因上游 `0089_thread_work_states.sql` 整体顺延一位）：
 
 ```sql
 -- +goose Up
@@ -339,7 +339,7 @@ swap:
      - 磁盘大小：Firecracker 盘大小是 provider 级 `disk_gb`、不随类型变（读代码结论）；V2 确认后，对话框不展示「磁盘」一项，`非目标` 保持「不支持扩盘」。
      - runc ↔ sysbox 换类型若 V1 失败 → 受理时拒绝跨运行时的类型。
    - 验收：两组测试在对应宿主上通过，或失败项已按上面的分支改写本文。`go vet ./...` 干净。
-2. **S2 迁移与查询**：`0091_swap_ops.sql`、`queries/swap_ops.sql`、`SetThreadStartupHold`；`make gen`。
+2. **S2 迁移与查询**：`0092_swap_ops.sql`、`queries/swap_ops.sql`、`SetThreadStartupHold`；`make gen`。
    验收：`go test ./internal/store/...` 通过；`make check-gen` 干净；迁移 up / down / up 在测试库上往返通过（`internal/store` 现有迁移测试 [待核]）。
 3. **S3 暂持输入与 `startup_after`**：`holdLocked`、`advanceHeldLocked`、`pendingStartup` 新规则；搬迁期间的命令分类（暂持 / 放行 / `orb_swapping`）。
    验收：`go test ./internal/threads/ -run 'TestSwapHold|TestPendingStartup'`：

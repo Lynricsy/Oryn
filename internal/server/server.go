@@ -62,6 +62,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/todos"
 	"github.com/Lynricsy/Oryn/internal/webui"
+	"github.com/Lynricsy/Oryn/internal/workstate"
 )
 
 // evalInterval 是 orb 空闲评估周期；0 = orbs 默认（30s）。测试可调小。
@@ -142,6 +143,7 @@ type Server struct {
 	Coord     *coord.Service
 	// Stats 是 M10 的统计后台（提交采样、保留期、预算）与 meta / 预算接口。
 	Stats *stats.Service
+	Work  *workstate.Service
 	// Ops 是控制面运维参数的覆盖层（设置→控制面）：Config 是纯 YAML，Ops.Current() 才是叠上覆盖后的生效值。
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
@@ -481,9 +483,12 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	// 记忆网关：orb 出站代理的 /memory/t/<threadId>/… 经它强制 bank、标签与放行清单（步骤 2.2）
 	s.Orbs.SetMemory(memory.NewGateway(s.Memory))
-	// M10：统计（提交采样观察线程转入 idle；预算告警经 notify 的系统通知送达）；M14：采样落库后按提交关联 GitHub PR
+	// M10：统计（提交采样观察线程转入 idle；预算告警经 notify 的系统通知送达）；M14：采样落库后按提交关联 GitHub PR；
+	// 同一次采样上报线程仓库的推送状态（侧边栏的未推送提醒），由 workstate 用项目仓库核对
+	s.Work = workstate.New(s.Store, s.Threads)
 	s.Stats = stats.New(stats.Config{
 		Now: statsNow, Retention: live.Stats.Retention, BudgetInterval: statsBudgetInterval, CommitsSampled: s.GitHub.ThreadCommitsSampled,
+		Work: s.Work,
 	}, s.Store, s.Orbs, s.Notify)
 	s.GitHub.SetSampler(s.Stats)
 	s.Threads.AddObserver(s.Stats)
@@ -495,10 +500,11 @@ func (s *Server) init(ctx context.Context) error {
 		MinFreeBytes:     minFreeBytes,
 		MaxLFSCacheBytes: maxLFSCacheBytes,
 		ProxyEnv:         proxyEnv(os.Environ()),
-		// M35：镜像同步完成与托管仓库推送都经 Changed 通知；预构建对账据此重读基线
+		// M35：镜像同步完成与托管仓库推送都经 Changed 通知；预构建对账据此重读基线，线程推送状态据此重新核对
 		Changed: func(projectID string) {
 			s.Hub.ProjectRepoChanged(projectID)
 			s.Orbs.PrebuildKick()
+			s.Work.ProjectChanged(projectID)
 		},
 		PublicURL: cfg.PublicURL,
 		Ships:     s.Threads,
@@ -507,6 +513,7 @@ func (s *Server) init(ctx context.Context) error {
 		return err
 	}
 	s.closers = append(s.closers, s.Repos.Close)
+	s.Work.SetRepos(s.Repos)
 	// 设置页改了运维参数 → 推给四个服务（orbs / threads / stats / repos 都已建好）
 	s.Ops.Subscribe(func(c config.Orynd) {
 		s.Orbs.SetOps(c.Idle, c.Snapshots)
@@ -574,6 +581,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Coord.Run(runCtx)
 	go s.Research.Run(runCtx)
 	go s.Stats.Run(runCtx)
+	go s.Work.Run(runCtx)
 	go s.GitHub.Run(runCtx)
 	go s.SSH.Run(runCtx)
 	go s.Boxes.Run(runCtx)

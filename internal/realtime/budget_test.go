@@ -43,12 +43,13 @@ func (c *conn) isClosed() bool {
 	return c.closed
 }
 
-// CP18：index 发出前暂存的广播与补发期间暂存的线程事件同样计入单连接预算，超限即断开。
+// CP18：index 发出前暂存的广播与补发期间暂存的线程事件同样计入单连接预算，积压超限后再来消息即断开。
+// 单条超过预算的消息本身不算慢（Issue #6），第二条到达时积压已超限才断开。
 func TestBufferedMessagesCountTowardBudget(t *testing.T) {
 	h := &Hub{MaxPending: 100, conns: map[*conn]struct{}{}, subs: map[string]map[*conn]*sub{}}
 	idx := serverConn(t, h)
 	h.conns[idx] = struct{}{}
-	big := map[string]string{"type": "orb", "pad": strings.Repeat("x", 60)}
+	big := map[string]string{"type": "orb", "pad": strings.Repeat("x", 110)}
 	h.toAll(big)
 	assert.False(t, idx.isClosed())
 	h.toAll(big)
@@ -74,4 +75,70 @@ func TestBufferedMessagesCountTowardBudget(t *testing.T) {
 	c3.mu.Lock()
 	assert.Zero(t, c3.pending)
 	c3.mu.Unlock()
+}
+
+// Issue #6：单条超过预算的消息（如带大图的帧）不让空闲连接被判为慢消费者；快照与补发批次不计入预算，
+// 由 waitReplay 按写出进度流控。积压真正超限后再来消息才以 1008 断开。
+func TestOversizedMessageNotSlowConsumer(t *testing.T) {
+	h := &Hub{MaxPending: 100}
+	c := serverConn(t, h)
+	huge := map[string]string{"pad": strings.Repeat("x", 1000)}
+
+	c.sendReplay(huge)
+	c.sendReplay(huge)
+	c.mu.Lock()
+	assert.Zero(t, c.pending, "快照与补发批次不计入积压预算")
+	assert.Greater(t, c.replay, 2000)
+	c.mu.Unlock()
+
+	c.send(huge)
+	assert.False(t, c.isClosed(), "单条超大消息不算慢消费者")
+	c.send(map[string]string{"type": "pong"})
+	assert.True(t, c.isClosed(), "积压已超限时再来消息即断开")
+}
+
+func TestWaitReplayFollowsWrites(t *testing.T) {
+	h := &Hub{MaxPending: 100}
+	c := serverConn(t, h)
+	go c.writeLoop()
+	c.sendReplay(map[string]string{"pad": strings.Repeat("x", 1000)})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, c.waitReplay(ctx, 0))
+	c.mu.Lock()
+	assert.Zero(t, c.replay)
+	c.mu.Unlock()
+
+	c.close(websocket.StatusNormalClosure, "")
+	assert.ErrorIs(t, c.waitReplay(ctx, -1), context.Canceled, "连接关闭后不再等待")
+}
+
+// 无需补发的订阅（afterSeq = lastSeq）同样受补发流控：此前的快照未写出时不再取、不再排入新快照，
+// 慢连接上反复 sub 不会无限积压。svc 为 nil：越过等待就会 panic。
+func TestSubscribeWaitsForPendingSnapshot(t *testing.T) {
+	h := &Hub{MaxPending: 100}
+	c := serverConn(t, h) // 不跑 writeLoop：模拟不读的慢客户端
+	c.sendReplay(map[string]string{"pad": strings.Repeat("x", 1000)})
+	c.mu.Lock()
+	before := c.replay
+	c.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { done <- h.subscribe(c, "T-1", 5, nil, 0) }()
+	select {
+	case err := <-done:
+		t.Fatalf("积压未回落时订阅不应继续：%v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	c.mu.Lock()
+	assert.Equal(t, before, c.replay, "没有排入新快照")
+	c.mu.Unlock()
+
+	c.close(websocket.StatusNormalClosure, "")
+	select {
+	case err := <-done:
+		assert.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("连接关闭后订阅应立即返回")
+	}
 }

@@ -898,7 +898,7 @@ describe("贴底跟随", () => {
 	});
 
 	/** 给滚动容器一个可控的滚动模型：jsdom 没有布局，scrollHeight / scrollTop 由测试决定。 */
-	function scrollModel(el: HTMLElement, client = 500) {
+	function scrollModel(el: HTMLElement, client = 500, clamp = true) {
 		const m = { height: 1000, top: 0 };
 		Object.defineProperty(el, "scrollHeight", {
 			configurable: true,
@@ -912,13 +912,14 @@ describe("贴底跟随", () => {
 			configurable: true,
 			get: () => m.top,
 			set: (v: number) => {
-				m.top = Math.max(0, Math.min(v, m.height - client));
+				// clamp 为假：模拟 WebKit 回弹中布局缩短后位置留在新上限之外
+				m.top = clamp ? Math.max(0, Math.min(v, m.height - client)) : v;
 			},
 		});
 		return m;
 	}
 
-	function mount(items: TranscriptItem[], startAtTop = false) {
+	function mount(items: TranscriptItem[], startAtTop = false, clamp = true) {
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
 			4000,
 		);
@@ -940,7 +941,7 @@ describe("贴底跟随", () => {
 		);
 		const r = render(tree(items));
 		const el = screen.getByTestId("transcript");
-		const m = scrollModel(el);
+		const m = scrollModel(el, 500, clamp);
 		return {
 			el,
 			m,
@@ -996,6 +997,27 @@ describe("贴底跟随", () => {
 		fireEvent.scroll(el);
 		expect(m.top).toBe(0);
 		expect(jump()).not.toBeNull();
+	});
+
+	it("越过滚动上限（回弹中卡片收起）时不写 scrollTop，回弹静止后拉回上限", () => {
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "performance"],
+		});
+		try {
+			const { el, m, rerender } = mount(base, false, false);
+			m.top = 500;
+			fireEvent.scroll(el);
+			// 回弹中一批卡片收起：内容缩到 700，位置仍停在 500（上限 200 之外），回弹还在派发滚动事件
+			m.height = 700;
+			fireEvent.scroll(el);
+			rerender([...base, user(5)]);
+			expect(m.top).toBe(500);
+			vi.advanceTimersByTime(150);
+			expect(m.top).toBe(200);
+			expect(jump()).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	/**

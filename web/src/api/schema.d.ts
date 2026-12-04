@@ -10728,6 +10728,33 @@ export interface components {
             githubTask?: components["schemas"]["GitHubThreadTask"];
             /** @description 是否为全局助手的主线对话（M19，`kind = assistant` 的单例）；不是则省略 */
             main?: boolean;
+            /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
+            readonly workState?: components["schemas"]["ThreadWorkState"];
+        };
+        /**
+         * @description 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
+         *     用项目的托管仓库或镜像（只看 refs/heads 与 refs/tags）判断，不依赖 orb 本地可能过期的 `origin/*`。
+         */
+        ThreadWorkState: {
+            /**
+             * @description HEAD 的推送状态：
+             *     - `pushed`：HEAD 能从项目仓库的某个分支或标签到达，或等于线程关联的打开 / 已合并 PR 的头提交（fork PR、squash 合并）；
+             *     - `unpushed`：到达不了，且项目仓库的读数晚于这次采样；
+             *     - `pending`：到达不了，但镜像上次同步早于这次采样，或外部仓库的镜像还没建好（已请求克隆 / 同步，完成后重新判断）；
+             *     - `unverified`：控制面没有可用的项目仓库（git 不可用、镜像不存在或从未同步成功），或 HEAD 未出生。
+             * @enum {string}
+             */
+            state: "pushed" | "unpushed" | "pending" | "unverified";
+            /** @description 未推送的提交数；只在 `state=unpushed` 且能精确算出（采样的提交边界已在项目仓库里、提交列表未截断）时给出 */
+            unpushed?: number;
+            /** @description 相对 HEAD 有改动的文件数（含未跟踪的新文件） */
+            uncommitted: number;
+            /** @description 文件数达到 orbd 的列表上限、实际可能更多；否则省略 */
+            uncommittedTruncated?: boolean;
+            /** @description orb 上采样的时间 */
+            sampledAt: components["schemas"]["TimestampMs"];
+            /** @description 判断所依据的项目仓库读数时间（托管仓库为核对时刻，镜像为最近一次成功同步）；`unverified` 时省略 */
+            checkedAt?: components["schemas"]["TimestampMs"];
         };
         /**
          * @description `state=error` 的原因（均可 `POST threads/{id}/wake` 重试）：

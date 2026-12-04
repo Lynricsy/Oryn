@@ -29,6 +29,9 @@ type msgKey struct {
 	customType string // 注入消息（custom / hookMessage）落盘为 custom_message 条目，按它与时间戳认
 }
 
+// doneToolsCap 是记住的已完成工具调用 id 数：迟到帧紧跟在 toolResult 条目之后到达，只需覆盖最近的一批。
+const doneToolsCap = 256
+
 type toolSlot struct {
 	seq    int // 首次出现的顺序，快照按此排序
 	start  json.RawMessage
@@ -69,7 +72,12 @@ type Live struct {
 	openMessage []json.RawMessage
 	openKey     *msgKey
 
-	tools     map[string]*toolSlot
+	tools map[string]*toolSlot
+	// doneTools / doneOrder 是最近已被 toolResult 条目清除的工具调用（按清除顺序，至多 doneToolsCap 个）。
+	// Core 的 tool_execution_* 帧与条目经不同通道到达，晚于条目的帧不得重建槽位：重建的槽位连同帧里累积的
+	// details（如 bash trace）会一直留在快照里，直到 agent 进程结束。
+	doneTools map[string]struct{}
+	doneOrder []string
 	subagents map[string]*subSlot // 子 agent id → 最新帧
 	pendingUI map[string]uiSlot
 	displays  map[string]uiSlot // 方法 + key → 最新的 setStatus / setWidget 帧
@@ -91,6 +99,7 @@ type Live struct {
 func NewLive() *Live {
 	return &Live{
 		tools:     map[string]*toolSlot{},
+		doneTools: map[string]struct{}{},
 		subagents: map[string]*subSlot{},
 		pendingUI: map[string]uiSlot{},
 		displays:  map[string]uiSlot{},
@@ -166,6 +175,9 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		}
 	case "tool_execution_start", "tool_execution_update", "tool_stream_update", "tool_execution_end":
 		if h.ToolCallID == "" {
+			break
+		}
+		if _, done := l.doneTools[h.ToolCallID]; done {
 			break
 		}
 		t := l.tools[h.ToolCallID]
@@ -317,6 +329,14 @@ func (l *Live) applyCustomEntry(payload json.RawMessage) {
 
 func (l *Live) clearTool(id string) {
 	delete(l.tools, id)
+	if _, ok := l.doneTools[id]; !ok {
+		l.doneTools[id] = struct{}{}
+		l.doneOrder = append(l.doneOrder, id)
+		if len(l.doneOrder) > doneToolsCap {
+			delete(l.doneTools, l.doneOrder[0])
+			l.doneOrder = l.doneOrder[1:]
+		}
+	}
 	// 父工具结束时清掉它派发的子 agent，以及这些子 agent 再派发的各级下级（下级的 task 调用在子会话里，
 	// 主会话不会有它们的 toolResult）
 	gone := map[string]bool{}
@@ -422,6 +442,7 @@ func (l *Live) RestartExhausted() { l.restartExhausted = true; l.working = false
 func (l *Live) Reset() {
 	l.openMessage, l.openKey = nil, nil
 	l.tools = map[string]*toolSlot{}
+	l.doneTools, l.doneOrder = map[string]struct{}{}, nil
 	l.subagents = map[string]*subSlot{}
 	l.pendingUI = map[string]uiSlot{}
 	l.displays = map[string]uiSlot{}

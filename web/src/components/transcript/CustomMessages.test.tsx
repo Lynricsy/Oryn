@@ -215,6 +215,33 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 		expect(screen.getByText("已经定位到配置文件位置")).toBeTruthy();
 	});
 
+	it("irc:relay 头部分列发送方 / 接收方名签，正文去掉重复署名", () => {
+		const msg: JsonRecord = {
+			role: "custom",
+			customType: "irc:relay",
+			display: true,
+			content:
+				"[IRC `M37SwapS6` → `M37ApiS7`]\n\nM37SwapS6：ErrSwapping 已加，你那条可直接删掉。",
+			details: {
+				from: "M37SwapS6",
+				to: "M37ApiS7",
+				body: "M37SwapS6：ErrSwapping 已加，你那条可直接删掉。",
+			},
+		};
+		const { container } = renderInTranscript(
+			<MessageView message={msg} live={false} />,
+		);
+		const card = screen.getByTestId("irc-message-card");
+		expect(card.getAttribute("aria-label")).toMatch(/M37SwapS6 → M37ApiS7$/);
+		const agent = (role: string) =>
+			container.querySelector(`[data-irc-agent="${role}"]`)?.textContent;
+		expect(agent("from")).toBe("M37SwapS6");
+		expect(agent("to")).toBe("M37ApiS7");
+		expect(screen.getByTestId("irc-body").textContent).toBe(
+			"ErrSwapping 已加，你那条可直接删掉。",
+		);
+	});
+
 	it("AssistantMessage 遇到 Core 静默中止哨兵时不显示中断提示框", () => {
 		const silent: JsonRecord = {
 			role: "assistant",

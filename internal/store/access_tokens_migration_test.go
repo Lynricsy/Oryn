@@ -10,7 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestAccessTokensMigration 覆盖 0093：Down 删四张表与 threads.untrusted、Up 重建；token_hash 唯一、action 的 CHECK；
+// TestAccessTokensMigration 覆盖 0094：Down 删四张表与 threads.untrusted、Up 重建；token_hash 唯一、action 的 CHECK；
 // 删项目级联删白名单行、删线程级联删归属行、审计行无外键；吊销只改一次、denied 节流、计数与审计分页。
 func TestAccessTokensMigration(t *testing.T) {
 	ctx := context.Background()
@@ -24,7 +24,7 @@ func TestAccessTokensMigration(t *testing.T) {
 		('access_tokens', 'access_token_projects', 'access_token_threads', 'access_token_audit')`
 	untrustedCol := `SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name = 'untrusted'`
 
-	downTo(ctx, t, p, 90)
+	downTo(ctx, t, p, 93)
 	assert.Zero(t, queryInt(ctx, t, s, tables), "Down 删掉表")
 	assert.Zero(t, queryInt(ctx, t, s, untrustedCol), "Down 删掉 threads.untrusted")
 	_, err := p.Up(ctx)

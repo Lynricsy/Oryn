@@ -969,6 +969,14 @@ function m9Threads(): Thread[] {
 			spaceId: M9_IDS.space,
 			orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1f4",
 			lastMessageAt: NOW - 25 * MIN,
+			// 推送提醒：3 个提交还只在 orb 里，另有 2 个文件未提交
+			workState: {
+				state: "unpushed",
+				unpushed: 3,
+				uncommitted: 2,
+				sampledAt: NOW - 24 * MIN,
+				checkedAt: NOW - 23 * MIN,
+			},
 		}),
 		thread({
 			id: M9_IDS.assistant,
@@ -993,6 +1001,12 @@ function m9Threads(): Thread[] {
 			orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1f5",
 			schedule: { enabled: true, nextRunAt: NOW + 14 * HOUR },
 			lastMessageAt: NOW - 50 * MIN,
+			// 推送提醒：镜像较旧，正在与远端核对
+			workState: {
+				state: "pending",
+				uncommitted: 0,
+				sampledAt: NOW - 49 * MIN,
+			},
 		}),
 		thread({
 			id: M9_IDS.run1,
@@ -5313,11 +5327,13 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 	];
 }
 
-/** 工具样例线程首次订阅时按位置插入的帧（`afterSeq` 之后投递）：一条 warning 提示。 */
+/** 工具样例线程首次订阅时按位置插入的帧（`afterSeq` 之后投递）：一条 warning 提示与几条 agent 间 IRC 消息。 */
 export function toolZooReplayFrames(
 	entries: readonly Entry[],
 ): { afterSeq: number; frame: Record<string, unknown> }[] {
 	const compaction = entries.find((e) => e.type === "compaction");
+	const tail = entries.at(-1)?.seq ?? 1;
+	const ts = Date.parse("2026-11-12T09:30:00Z");
 	return [
 		{
 			afterSeq: (compaction?.seq ?? 1) - 1,
@@ -5325,6 +5341,70 @@ export function toolZooReplayFrames(
 				type: "notice",
 				level: "warning",
 				message: "上下文已用 71%，即将自动压缩。",
+			},
+		},
+		// omp `irc/bus.ts` 转发给主会话的 agent 间消息：正文里常再署一次名
+		{
+			afterSeq: tail,
+			frame: {
+				type: "irc_message",
+				message: {
+					role: "custom",
+					customType: "irc:relay",
+					content:
+						"[IRC `M37SwapS6` → `M37ApiS7`]\n\nM37SwapS6：writeOrbErr 的 ErrSwapping → 409 orb_swapping 我已在 S6 分支里加了（`internal/api/server_orbs.go` 一行 case），你那条待办合入后可直接删掉，不用再加。",
+					display: true,
+					details: {
+						from: "M37SwapS6",
+						to: "M37ApiS7",
+						body: "M37SwapS6：writeOrbErr 的 ErrSwapping → 409 orb_swapping 我已在 S6 分支里加了（`internal/api/server_orbs.go` 一行 case），你那条待办合入后可直接删掉，不用再加。",
+					},
+					attribution: "agent",
+					timestamp: ts,
+				},
+			},
+		},
+		{
+			afterSeq: tail,
+			frame: {
+				type: "irc_message",
+				message: {
+					role: "custom",
+					customType: "irc:incoming",
+					content: "<irc>\n进度：迁移脚本已跑完 3/5 张表。\n</irc>",
+					display: true,
+					details: {
+						id: "irc-zoo-2",
+						from: "M37MigrateS3",
+						message:
+							"进度：迁移脚本已跑完 3/5 张表，剩下 `orb_events` 与 `orb_swaps` 预计 2 分钟。",
+						replyTo: "irc-zoo-1",
+						progress: true,
+					},
+					attribution: "agent",
+					timestamp: ts + 1000,
+				},
+			},
+		},
+		{
+			afterSeq: tail,
+			frame: {
+				type: "irc_message",
+				message: {
+					role: "custom",
+					customType: "irc:incoming",
+					content:
+						"<irc>\n合并窗口 10 分钟后关闭，各分支请先 rebase 到最新 main。\n</irc>",
+					display: true,
+					details: {
+						id: "irc-zoo-3",
+						from: "M37LeadS0",
+						message: "合并窗口 10 分钟后关闭，各分支请先 rebase 到最新 main。",
+						broadcast: true,
+					},
+					attribution: "agent",
+					timestamp: ts + 2000,
+				},
 			},
 		},
 	];

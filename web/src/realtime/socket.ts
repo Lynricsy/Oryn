@@ -106,6 +106,11 @@ const TERMINAL_FRAMES: Record<string, true> = {
 const PING_INTERVAL_MS = 25_000;
 /** 移动壳转入后台后多久挂起连接。 */
 export const MOBILE_SUSPEND_MS = 30_000;
+/**
+ * 连接保持这么久才把退避计数归零。服务端在建连后立刻关闭（如 1008 slow consumer）时，
+ * 每次 open 都归零会让重连固定在 0.5 秒一轮的死循环里。
+ */
+export const STABLE_CONNECTION_MS = 10_000;
 
 function backoffMs(attempt: number): number {
 	return Math.min(15_000, 500 * 2 ** attempt);
@@ -116,6 +121,8 @@ export class RealtimeClient {
 	private closedByUser = false;
 	private reconnectTimer: Timer | null = null;
 	private pingTimer: ReturnType<typeof setInterval> | undefined;
+	/** 连接稳定后把退避计数归零（见 `STABLE_CONNECTION_MS`）。 */
+	private stableTimer: Timer | undefined;
 	/** 发出 ping 后还没收到任何消息（下一次心跳时仍为真 = 连接已死）。 */
 	private awaitingPong = false;
 	private networkBound = false;
@@ -513,6 +520,8 @@ export class RealtimeClient {
 		}
 		clearInterval(this.pingTimer);
 		this.pingTimer = undefined;
+		clearTimeout(this.stableTimer);
+		this.stableTimer = undefined;
 		this.awaitingPong = false;
 		for (const [id, p] of this.pending) {
 			clearTimeout(p.timer);
@@ -558,11 +567,11 @@ export class RealtimeClient {
 		this.ws = ws;
 		ws.onopen = () => {
 			if (this.ws !== ws) return;
-			connectionStore.setState({
-				status: "open",
-				attempts: 0,
-				lastError: undefined,
-			});
+			connectionStore.setState({ status: "open", lastError: undefined });
+			this.stableTimer = setTimeout(() => {
+				this.stableTimer = undefined;
+				connectionStore.setState({ attempts: 0 });
+			}, STABLE_CONNECTION_MS);
 			this.sendFocus(true);
 			for (const [threadId] of this.subs) this.sendSub(threadId);
 			for (const threadId of this.watching)
@@ -603,10 +612,14 @@ export class RealtimeClient {
 			}
 			this.handle(msg);
 		};
-		ws.onclose = () => {
+		ws.onclose = (ev?: CloseEvent) => {
 			if (this.ws !== ws) return;
+			// 带上关闭码与原因，便于从连接状态看出是服务端主动断开（如 1008 slow consumer）
+			const reason = ev?.code
+				? `closed ${ev.code}${ev.reason ? ` ${ev.reason}` : ""}`
+				: "closed";
 			this.teardown(ws, "connection closed");
-			if (!this.closedByUser) this.scheduleReconnect("closed");
+			if (!this.closedByUser) this.scheduleReconnect(reason);
 		};
 	}
 

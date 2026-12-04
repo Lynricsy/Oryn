@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/workstate"
 )
 
 // stats_state 的键（与 internal/threads 的回填约定一致）。
@@ -48,6 +49,14 @@ type Config struct {
 	SampleDelay time.Duration
 	// CommitsSampled 在一次提交采样成功落库后调用（M14：按提交关联 GitHub PR）；head 是采样时的 HEAD，没有为空串。
 	CommitsSampled func(threadID, head string)
+	// Work 接收线程仓库的推送状态采样（*workstate.Service）；nil = 不采。
+	Work WorkRecorder
+}
+
+// WorkRecorder 是推送状态的采样入口（*workstate.Service 实现）。
+type WorkRecorder interface {
+	Record(ctx context.Context, threadID, projectID string, smp workstate.Sample) error
+	Clear(ctx context.Context, threadID string) error
 }
 
 // OrbClient 是提交采样用到的 orb 服务（*orbs.Service 实现）。计划里叫 Orbs，与 orb 统计函数 Orbs 同名，故改名。

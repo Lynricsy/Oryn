@@ -12,6 +12,7 @@
  */
 
 import type { Entry } from "../api/client";
+import { ircMessageKey, ircNoticeMessage } from "../lib/custom-messages";
 import { openingText, splitReaction } from "../lib/reaction";
 import {
 	advanceTrail,
@@ -348,6 +349,35 @@ function addReceipt(seen: AnswerSeen, it: TranscriptItem) {
 }
 
 /**
+ * 同一条 IRC 记录（`irc:incoming` 唤醒 / 插话）先以 `irc_message` 提示到达，随后作为消息落盘：
+ * 落盘的那一行在，就不再画提示，免得同一封信出现两张卡片。没有 IRC 提示时原样返回，不新建数组。
+ */
+function withoutLandedIrc(
+	notices: readonly Notice[],
+	items: readonly TranscriptItem[],
+): readonly Notice[] {
+	if (!notices.some((n) => n.kind === "irc_message")) return notices;
+	const landed = new Set<string>();
+	for (const it of items) {
+		const m =
+			it.kind === "message"
+				? it.message
+				: it.kind === "custom_message"
+					? it.entry
+					: null;
+		const key = m && ircMessageKey(m);
+		if (key) landed.add(key);
+	}
+	if (landed.size === 0) return notices;
+	return notices.filter((n) => {
+		if (n.kind !== "irc_message") return true;
+		const m = ircNoticeMessage(n.detail);
+		const key = m && ircMessageKey(m);
+		return !key || !landed.has(key);
+	});
+}
+
+/**
  * 转录的历史段：只由条目、叶子、行键与内联提示决定。流式批次只换叠加层（在途消息、运行中工具），
  * 调用方按这些输入单独缓存本段，`buildTranscript` 每批只做与历史长度无关的叠加，历史行、工具结果与作答的引用保持不变。
  */
@@ -474,7 +504,7 @@ export function buildTranscriptHistory(
 	// 内联提示按到达时的 lastSeq 插在历史行之间；排不进去的（到达时已在分支末尾之后）排在在途项之后
 	const out: TranscriptItem[] = [];
 	let ni = 0;
-	const notices = s.notices;
+	const notices = withoutLandedIrc(s.notices, items);
 	const noticeItem = (n: Notice): TranscriptItem => ({
 		kind: "notice",
 		key: n.key,

@@ -529,13 +529,19 @@ describe("帧覆盖面", () => {
 		expect(effectsOf({ type: "turn_end" })).toEqual(["refresh_context"]);
 	});
 
-	it("xd:// 挂载变动提示不进转录，其它 notice 照常", () => {
+	it("工具挂载变动提示（xdev / toolCommands）不进转录，其它 notice 照常", () => {
 		const s = frames(initialThreadState(TID), [
 			{
 				type: "notice",
 				level: "info",
 				message: "xd://: mounted list_threads, read_thread",
 				source: "xdev",
+			},
+			{
+				type: "notice",
+				level: "info",
+				message: "Tool commands: added mcp__x86sim_aot_status",
+				source: "toolCommands",
 			},
 			{ type: "notice", level: "warning", message: "w", source: "oryn" },
 		]);

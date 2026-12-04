@@ -107,6 +107,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |附件|单文件 100MiB；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
+|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；只看此前积压、不看新消息本身大小。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
 |orbd 终端背压阈值|帧缓冲 ≥8MiB 丢弃 `terminal_output`，回落到 ≤1MiB 时发 `terminal.gap`|
 
 ### 错误码
@@ -468,7 +469,7 @@ Sec-Fetch-Site 不存在：
 |`share.revoked`|`WsPublicRevoked`|撤销或线程删除；随后以 4001 关闭|
 |`pong`|`WsServerPong`|客户端只许发 `WsClientPing`，其它消息以 1008 关闭|
 
-匿名连接不算 focus、不记用户交互、不唤醒 orb；沿用 8MiB 待发预算（超出断开，客户端重连补拉）。
+匿名连接不算 focus、不记用户交互、不唤醒 orb；沿用 8MiB 积压预算（超出断开，客户端重连补拉；`share.snapshot` 与补发页同样不计入，按写出进度流控）。
 
 私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
 
@@ -1116,8 +1117,8 @@ http 站点也经 CONNECT 隧道（目标端口 80）。不允许 CONNECT 到 44
 
 ### 存储
 
-- `0089_browser_profile_meta.sql`：`browser_profiles` 加 `avatar_color`（NULL = 自动）、`site_count`（NULL = 未知）、`agent_selectable`（缺省 0）。
-- `0090_browser_proxies.sql`：表 `browser_proxies(id bpx_…, name UNIQUE, scheme, host, port, auth_enc, last_test_at, last_test_ip, last_test_error, created_at, updated_at)`；`browser_profiles.proxy_id`（NULL = 直连）；`orb_desktops.proxy_override`（NULL = 跟随 Profile，空串 = 直连，`bpx_…` = 该代理）与 `orb_desktops.proxy_state`（orbd 上报的 `OrbDesktopProxyState` JSON，NULL = 未上报）。不建外键（同 0014 的约定），删除代理前由代码检查引用。
+- `0090_browser_profile_meta.sql`：`browser_profiles` 加 `avatar_color`（NULL = 自动）、`site_count`（NULL = 未知）、`agent_selectable`（缺省 0）。
+- `0091_browser_proxies.sql`：表 `browser_proxies(id bpx_…, name UNIQUE, scheme, host, port, auth_enc, last_test_at, last_test_ip, last_test_error, created_at, updated_at)`；`browser_profiles.proxy_id`（NULL = 直连）；`orb_desktops.proxy_override`（NULL = 跟随 Profile，空串 = 直连，`bpx_…` = 该代理）与 `orb_desktops.proxy_state`（orbd 上报的 `OrbDesktopProxyState` JSON，NULL = 未上报）。不建外键（同 0014 的约定），删除代理前由代码检查引用。
 - 查询见 `internal/store/queries/browser_proxies.sql` 与 `desktop.sql`（`ListOrbDesktopsByProfile`、`ListOrbDesktopsUsingProxy`、`SetOrbDesktopProxyOverride`、`SetOrbDesktopProxyState`）。代理的增、删、改、测试只写 slog，不另建审计表。
 
 ## M9：Space、助手、定时与协调宿主

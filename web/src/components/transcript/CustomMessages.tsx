@@ -497,55 +497,125 @@ export function SkillPromptCard({
 
 // ─── IrcMessageCard ───────────────────────────────────────────────────────────
 
+/** 一个 agent 名：等宽小签；发送方用正文色加重，接收方退一档。 */
+function IrcAgent({
+	name,
+	side,
+}: {
+	name: string;
+	side: "from" | "to";
+}): ReactNode {
+	return (
+		<span
+			data-irc-agent={side}
+			title={name}
+			className={`inline-flex h-5 min-w-0 max-w-56 items-center rounded-[5px] border border-border bg-panel px-1.5 font-mono text-[11.5px] leading-none ${side === "from" ? "font-medium text-fg" : "text-muted"}`}
+		>
+			<span className="truncate">{name}</span>
+		</span>
+	);
+}
+
+/**
+ * agent 间 IRC 协作消息：头部是「发送方 › 接收方」两枚等宽名签 + 种类 / 进度 / 广播 / 工作池徽标 + 回复引用，
+ * 悬停出现复制；正文按 Markdown 渲染，过长折叠。落盘的 `irc:*` 自定义消息与 `irc_message` 实时提示共用这张卡片。
+ */
 export function IrcMessageCard({
 	parsed,
 }: {
 	parsed: ParsedIrcMessage;
 }): ReactNode {
 	const { t } = useTranslation();
-	const route =
-		parsed.from && parsed.to
-			? `${parsed.from} → ${parsed.to}`
-			: (parsed.from ?? parsed.to ?? t("transcript.irc.title"));
+	const title = t("transcript.irc.title");
+	const route = [parsed.from, parsed.to].filter(Boolean).join(" → ");
+	// 广播没有单一接收方：用广播徽标占接收方的位置
+	const toAll = parsed.broadcast && !parsed.to;
 
 	return (
 		<section
 			data-testid="irc-message-card"
 			data-irc-kind={parsed.kind}
-			className="overflow-hidden rounded-lg border border-border bg-panel/60"
+			aria-label={route ? `${title} · ${route}` : title}
+			className="group/irc min-w-0 overflow-hidden rounded-lg border border-border bg-panel/60"
 		>
-			<header className="flex min-h-9 min-w-0 flex-wrap items-center gap-2 border-border border-b bg-inset/40 pr-3 pl-2.5 py-1.5">
+			<header className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-border/70 border-b bg-inset/40 py-1.5 pr-1.5 pl-2.5">
 				<span
 					aria-hidden
-					className="inline-grid h-[22px] w-[22px] shrink-0 place-items-center rounded-sm bg-inset text-muted"
+					className="mr-0.5 inline-grid size-[22px] shrink-0 place-items-center rounded-sm bg-inset text-muted"
 				>
-					<Icon name="chats" size={13} />
+					<Icon name={parsed.broadcast ? "broadcast" : "chats"} size={13} />
 				</span>
-				<span className="min-w-0 truncate font-medium text-[12.5px] text-fg">
-					{route}
-				</span>
-				<Badge>{t(`transcript.irc.kind.${parsed.kind}`)}</Badge>
-				{parsed.progress && <Badge>{t("transcript.irc.progress")}</Badge>}
-				{parsed.broadcast && <Badge>{t("transcript.irc.broadcast")}</Badge>}
-				{parsed.pool && <Badge>{parsed.pool}</Badge>}
-				{parsed.replyTo && (
-					<span className="truncate font-mono text-2xs text-faint">
-						{`#${parsed.replyTo}`}
+				{parsed.from || parsed.to || toAll ? (
+					<span className="flex min-w-0 items-center gap-1">
+						{parsed.from && <IrcAgent name={parsed.from} side="from" />}
+						{parsed.from && (parsed.to || toAll) && (
+							<Icon
+								name="chevronRight"
+								size={11}
+								weight="bold"
+								aria-hidden
+								className="shrink-0 text-faint"
+							/>
+						)}
+						{parsed.to && <IrcAgent name={parsed.to} side="to" />}
+						{toAll && (
+							<Badge tone="accent" icon="broadcast">
+								{t("transcript.irc.broadcast")}
+							</Badge>
+						)}
 					</span>
+				) : (
+					<span className="font-medium text-[12.5px] text-fg">{title}</span>
 				)}
+				<span className="flex min-w-0 flex-wrap items-center gap-1">
+					<Badge>{t(`transcript.irc.kind.${parsed.kind}`)}</Badge>
+					{parsed.broadcast && !toAll && (
+						<Badge tone="accent" icon="broadcast">
+							{t("transcript.irc.broadcast")}
+						</Badge>
+					)}
+					{parsed.progress && (
+						<Badge tone="frost" icon="hourglass">
+							{t("transcript.irc.progress")}
+						</Badge>
+					)}
+					{parsed.pool && (
+						<Badge icon="stack" title={parsed.mode}>
+							{parsed.pool}
+						</Badge>
+					)}
+				</span>
+				<span className="ml-auto flex shrink-0 items-center gap-1 pl-1">
+					{parsed.replyTo && (
+						<span
+							title={t("transcript.irc.replyTo", { id: parsed.replyTo })}
+							className="inline-flex max-w-40 items-center gap-0.5 font-mono text-2xs text-faint"
+						>
+							<Icon name="undo" size={11} aria-hidden className="shrink-0" />
+							<span className="truncate">{`#${parsed.replyTo}`}</span>
+						</span>
+					)}
+					{parsed.body && (
+						<span className="opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/irc:opacity-100 pointer-coarse:opacity-100">
+							<CopyButton
+								text={parsed.body}
+								ariaLabel={t("transcript.irc.copy")}
+								testId="irc-copy"
+							/>
+						</span>
+					)}
+				</span>
 			</header>
 			{parsed.body && (
-				<div className="px-3.5 py-2.5">
-					<Foldable
-						lines={parsed.body.split("\n").length}
-						testId="irc-body"
-						toggleClassName="-ml-1.5 pt-1"
-					>
-						<div className={`text-fg ${MD_SIZE}`}>
-							<Markdown text={escapeAngles(parsed.body)} />
-						</div>
-					</Foldable>
-				</div>
+				<Foldable
+					lines={parsed.body.split("\n").length}
+					testId="irc-body"
+					toggleClassName="px-2 pb-1.5"
+				>
+					<div className={`px-3.5 py-2.5 text-fg ${MD_SIZE}`}>
+						<Markdown text={escapeAngles(parsed.body)} />
+					</div>
+				</Foldable>
 			)}
 		</section>
 	);

@@ -14,7 +14,11 @@ import {
 	resetThreadStores,
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
-import { MOBILE_SUSPEND_MS, RealtimeClient } from "./socket";
+import {
+	MOBILE_SUSPEND_MS,
+	RealtimeClient,
+	STABLE_CONNECTION_MS,
+} from "./socket";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000c1";
 
@@ -162,6 +166,27 @@ describe("RealtimeClient", () => {
 		expect(ws2.subs()).toEqual([
 			{ type: "sub", threadId: TID, afterSeq: 200, transcriptRev: 1 },
 		]);
+	});
+
+	it("建连后立刻被服务端关闭（如 1008 slow consumer）：退避照常增长，连接稳定后才归零（Issue #6）", async () => {
+		const ws = await connected(client);
+		ws.drop();
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		(FakeWS.instances[1] as FakeWS).accept();
+		(FakeWS.instances[1] as FakeWS).drop();
+		// 第二次短命连接：退避翻倍，不再固定 0.5 秒一轮
+		await vi.advanceTimersByTimeAsync(500);
+		expect(FakeWS.instances).toHaveLength(2);
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(3));
+		const ws3 = FakeWS.instances[2] as FakeWS;
+		ws3.accept();
+		await vi.advanceTimersByTimeAsync(STABLE_CONNECTION_MS);
+		expect(connectionStore.getState().attempts).toBe(0);
+		ws3.drop();
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(4));
 	});
 
 	it("tail 订阅（M19）：sub 带 tail，快照的 windowStart 落地；重连续传仍带 tail，退订后清除", async () => {

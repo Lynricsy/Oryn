@@ -30,7 +30,11 @@ import {
 	useContextTarget,
 } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
-import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
+import {
+	ircNoticeMessage,
+	isSkillPromptCustomMessage,
+	parseIrcCustomMessage,
+} from "../../lib/custom-messages";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { motionAllowed } from "../../lib/motion";
 import { describeOrynHeader, parseOrynMessage } from "../../lib/oryn-message";
@@ -60,6 +64,7 @@ import {
 	activeToolCallIds,
 	NO_ACTIVE_TOOL_CALLS,
 } from "./active-tools";
+import { IrcMessageCard } from "./CustomMessages";
 import {
 	AwaitingReplyContext,
 	type TurnIdentities,
@@ -129,6 +134,8 @@ const REVEAL_TRIES = 30;
 const FOLLOW_TAU = 90;
 /** 「回到底部」从很远处出发时先跳到离底 (1 + JUMP_LEAD) 屏处，再滑完最后一段。 */
 const JUMP_LEAD = 0.6;
+/** 越过滚动上限后，多久没有滚动事件才算回弹已停、可以把位置拉回上限（ms）。 */
+const OVERSCROLL_IDLE_MS = 150;
 /** 定位描边：警示色细线，不改变布局（outline 不占位）。 */
 const REVEAL_RING = [
 	"outline-2",
@@ -241,8 +248,19 @@ function ItemView({
 			);
 		case "meta":
 			return <MetaLine entry={item.entry} prevMode={item.prevMode} />;
-		case "notice":
-			return <NoticeLine notice={item.notice} />;
+		case "notice": {
+			// omp 的 IRC 实时提示带着整条记录：解析出收发双方与正文，与落盘的 IRC 消息同一张卡片
+			const irc =
+				item.notice.kind === "irc_message"
+					? ircNoticeMessage(item.notice.detail)
+					: null;
+			const parsed = irc && parseIrcCustomMessage(irc);
+			return parsed ? (
+				<IrcMessageCard parsed={parsed} />
+			) : (
+				<NoticeLine notice={item.notice} />
+			);
+		}
 	}
 }
 
@@ -936,12 +954,45 @@ export const Transcript = memo(function Transcript({
 	const glide = useRef(0);
 	const touching = useRef(false);
 	const [mountedAt] = useState(() => performance.now());
+	// 最近一次滚动事件的时刻：判断回弹是否还在走
+	const lastScrollAt = useRef(0);
+	// 越界拉回的待检定时器
+	const reclaim = useRef(0);
+	// 元素停在自己的滚动上限之外（scrollTop > scrollHeight − clientHeight）：WebKit 回弹期间布局缩短（一批卡片收起）
+	// 时不把位置钳回新上限，这时写 scrollTop 会被丢弃并把回弹冻在原处，此后没有滚动事件，视口停在最新内容下方的空白里。
+	// 回弹还在走（仍有滚动事件、手指或滚动条按着）时不写，静止 OVERSCROLL_IDLE_MS 后仍越界才拉回上限；
+	// 这一写仍被丢弃时，由下一次内容变化的 scrollToEnd 再来
+	const pullBack = useCallback(() => {
+		if (reclaim.current) return;
+		const check = () => {
+			reclaim.current = 0;
+			const el = scrollRef.current;
+			if (!el || !stick.current || hold.current) return;
+			const max = Math.max(0, el.scrollHeight - el.clientHeight);
+			if (el.scrollTop - max <= 1) return;
+			if (
+				touching.current ||
+				dragging.current ||
+				performance.now() - lastScrollAt.current < OVERSCROLL_IDLE_MS
+			) {
+				reclaim.current = window.setTimeout(check, OVERSCROLL_IDLE_MS);
+				return;
+			}
+			el.scrollTop = max;
+		};
+		check();
+	}, []);
 	const scrollToEnd = useCallback(
 		(mode: "snap" | "follow" | "jump" = "snap") => {
 			const el = scrollRef.current;
 			if (!el) return;
 			const view = el.clientHeight;
 			const left = el.scrollHeight - view - el.scrollTop;
+			// 越过上限不算到位，也不能照常写（见 pullBack）
+			if (left < -1) {
+				pullBack();
+				return;
+			}
 			const smooth =
 				mode !== "snap" &&
 				motionAllowed() &&
@@ -969,7 +1020,10 @@ export const Transcript = memo(function Transcript({
 				)
 					return;
 				const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
-				if (rest <= 0.5) return;
+				if (rest <= 0.5) {
+					if (rest < -1) pullBack();
+					return;
+				}
 				const dt = Math.min(48, Math.max(0, now - last));
 				last = now;
 				const step = rest * (1 - Math.exp(-dt / FOLLOW_TAU));
@@ -980,9 +1034,15 @@ export const Transcript = memo(function Transcript({
 			};
 			glide.current = requestAnimationFrame(tick);
 		},
-		[mountedAt],
+		[mountedAt, pullBack],
 	);
-	useEffect(() => () => cancelAnimationFrame(glide.current), []);
+	useEffect(
+		() => () => {
+			cancelAnimationFrame(glide.current);
+			clearTimeout(reclaim.current);
+		},
+		[],
+	);
 
 	// 引用回复：转录里有选区时暂停贴底跟随（stick 不变），选区没了再补一次贴底
 	const hold = useRef(false);
@@ -1047,11 +1107,12 @@ export const Transcript = memo(function Transcript({
 		const el = scrollRef.current;
 		if (!el) return;
 		const top = el.scrollTop;
+		const now = performance.now();
+		lastScrollAt.current = now;
 		const delta = top - lastTop.current;
 		const movedUp = delta < -1;
 		lastTop.current = top;
 		const bottom = el.scrollHeight - top - el.clientHeight < 48;
-		const now = performance.now();
 		if (bottom) stick.current = true;
 		else if (now < intentUntil.current || (dragging.current && movedUp))
 			stick.current = false;
@@ -1518,11 +1579,12 @@ export const Transcript = memo(function Transcript({
 
 	return (
 		<div className="relative min-h-0 flex-1">
-			{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片） */}
+			{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
+			    精确指针（桌面触控板）连纵向回弹也关掉：macOS WebKit 回弹中写 scrollTop 会被丢弃并冻住回弹，贴底跟随会停进空白（见 pullBack）；触屏保留原生回弹 */}
 			<div
 				ref={setScrollEl}
 				onScroll={onScroll}
-				className="h-full overflow-y-auto overscroll-y-contain"
+				className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"}`}
 				style={{
 					scrollPaddingTop: insetTop,
 					scrollPaddingBottom: insetBottom,

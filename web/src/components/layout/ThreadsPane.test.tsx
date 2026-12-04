@@ -114,6 +114,35 @@ describe("侧边栏线程树", () => {
 		).toBe("读取 socket.ts");
 	});
 
+	it("idle 且有未推送提交：状态位换成推送提醒，链接文字仍只是标题；工作中则不提醒", () => {
+		const work = {
+			state: "unpushed",
+			unpushed: 3,
+			uncommitted: 5,
+			sampledAt: NOW - 2 * 60_000,
+		} as const;
+		const { rerender } = render(
+			<MemoryRouter>
+				<ThreadRow thread={th("w", { workState: work })} now={NOW} />
+			</MemoryRouter>,
+		);
+		const mark = screen.getByRole("img", { name: /3 个提交未推送/ });
+		expect(mark.getAttribute("data-work")).toBe("push");
+		expect(mark.getAttribute("title")).toMatch(
+			/^空闲 · 3 个提交未推送 · 5 个文件未提交 · 采样于 /,
+		);
+		expect(screen.getByRole("link").textContent).toBe("w");
+		rerender(
+			<MemoryRouter>
+				<ThreadRow
+					thread={th("w", { workState: work, state: "working" })}
+					now={NOW}
+				/>
+			</MemoryRouter>,
+		);
+		expect(screen.queryByRole("img", { name: /未推送/ })).toBeNull();
+	});
+
 	it("右键线程行：出现线程菜单，链接文字仍只是标题（M22）", () => {
 		const off = installContextMenu();
 		try {

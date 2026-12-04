@@ -7,9 +7,9 @@
 ## Context
 
 **前提：M37 已完成。** 本文依赖它留下的以下契约（定义见 `docs/plan-m37.md`「共享契约」）：
-- 表 `swap_ops` / `swap_op_threads`（迁移 `0091_swap_ops.sql`）；`kind` 为 `snapshot | rollback`，`stage` 为 `quiesce | snapshot | create_orb | probe | rebind | done | failed | cancelled`。恢复循环跳过未知的 `kind` / `stage`，所以本文追加的值不会被旧二进制误推进。
+- 表 `swap_ops` / `swap_op_threads`（迁移 `0092_swap_ops.sql`）；`kind` 为 `snapshot | rollback`，`stage` 为 `quiesce | snapshot | create_orb | probe | rebind | done | failed | cancelled`。恢复循环跳过未知的 `kind` / `stage`，所以本文追加的值不会被旧二进制误推进。
 - `threads.Service` 的 `SwapOrb`、`runSwap`、`failSwap`、`recoverSwaps`、`retainSweep`、`rebindTx`；`CreateParams.SwapOp`（目标 orb 与搬迁行同一事务写入）；`desktop.HandOver(ctx, from, to, inTx)`。
-- 暂持输入：`threads.startup_frames` + `threads.startup_after`（含 prompt 且主会话消息数 > `startup_after` 才视为已送达），`holdLocked` / `advanceHeldLocked`。
+- 暂持输入：`threads.startup_frames` 里的暂持帧（`orynHoldId`、发出前写的 `orynSent{seq, sha}`、应答后的墓碑 `orynAcked`），重启时只凭每一帧自己的投递凭据与会话条目一一对应才跳过，否则重发（见 `docs/plan-m37.md`「实施记录」S3）；`holdLocked` / `releaseHeldLocked` / `returnHeldLocked`。
 - orbd ctl `swap.probe`（在会话目录副本上起 omp 验证能续上）；`ownThread` 对「已迁出 orb」回 `foreign_thread`（查 `swap_op_threads`）。
 - REST `POST|DELETE /api/v1/orbs/{id}/swap`、`POST /api/v1/orbs/{id}/swap/rollback`，`Orb.swap` / `Orb.rollback`；M37 对 `provider` 与来源不同的请求回 `swap_cross_provider`。
 - `swap` 配置段（`retain_old`、`quiesce_timeout`、`probe_timeout`）。
@@ -119,7 +119,7 @@ reclaimAt(orb)    = lastActivity + workspace.reclaim_after
 
 ### 3. 数据与迁移
 
-迁移 `internal/store/migrations/0095_workspace_archives.sql`（M39 预留 0095–0096，只用 0095）：
+迁移 `internal/store/migrations/0096_workspace_archives.sql`（M39 预留 0096–0097，只用 0096；原计划 0095，因上游 `0089_thread_work_states.sql` 整体顺延一位）：
 
 ```sql
 -- +goose Up
@@ -375,7 +375,7 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
    - **字节级负例**：导入后在恢复端把一个已是 `M` 状态的已跟踪文件改成另一份同样有改动的内容、把未跟踪文件 `u.txt` 改成同长度的不同内容，断言两端 `status` 字段仍相等而 `tree` 字段不相等，且报出的首个差异路径正确；再把符号链接改指别处、把可执行位去掉，各自让 `tree` 不相等。
    - 负例：tar 里含 `../x`、绝对路径、穿越的符号链接 → 400；runner 模式 → 404；导出缺失的线程目录 → 400。
    验收命令：`go test ./internal/orbdrt/ -run 'TestWorkspaceArchive' -v` 通过；`make check-gen` 干净。
-2. **S2 迁移、查询与验收沙箱入口**：`0095_workspace_archives.sql`、`queries/workspace_archives.sql`、`sandboxes.CreateProbe/DestroyProbe`、回收器对 `restore_check` 的规则。
+2. **S2 迁移、查询与验收沙箱入口**：`0096_workspace_archives.sql`、`queries/workspace_archives.sql`、`sandboxes.CreateProbe/DestroyProbe`、回收器对 `restore_check` 的规则。
    验收：`go test ./internal/store/... ./internal/sandboxes/ -run 'TestProbe'`：`restore_check` 沙箱不因线程归档被回收、到硬寿命被回收、计入 `max_total`；`make check-gen` 干净。
 3. **S3 归档服务（写盘、读盘、比对）**：`internal/wsarchive` 的 `Export/Import/Inspect/Release/Usage`。
    验收：`go test ./internal/wsarchive/ -run 'TestExportImport'`：用 fake orbs 把 S1 的真实 tar 流过一遍：落盘文件是密文（不含明文仓库内容）、权限 `0600`、sha256 记录正确；篡改一个密文字节导入失败；中断（ctx 取消）后只剩 `failed` 行、无临时文件；`exporting` 行在重启后被置 `failed(export_interrupted)`。

@@ -182,7 +182,7 @@
 
 ### 1. 数据与迁移
 
-**`0089_browser_profile_meta.sql`（S2）**：
+**`0090_browser_profile_meta.sql`（S2）**（原计划 0089，因上游 `0089_thread_work_states.sql` 顺延）：
 
 ```sql
 -- M36：Profile 头像色、站点数（近似）、是否允许 orb 内 agent 选用
@@ -193,7 +193,7 @@ ALTER TABLE browser_profiles ADD COLUMN agent_selectable INTEGER NOT NULL DEFAUL
 
 Down 依次 `DROP COLUMN`。
 
-**`0090_browser_proxies.sql`（S4）**：
+**`0091_browser_proxies.sql`（S4）**（原计划 0090，顺延）：
 
 ```sql
 -- M36：浏览器出口代理。凭据 auth_enc = Box.Seal("browser-proxy/<id>", JSON{username,password})，永远不进 orb。
@@ -505,7 +505,7 @@ browser_proxy:
    - 验收：`sudo install -m0644 images/orb/chromium-policy.json /etc/chromium/policies/managed/oryn.json && ORYN_M36_CHROMIUM=1 go test ./internal/orbdrt/ -run TestBrowserProxyChromiumProbe -count=1 -v` 通过，验完恢复原策略文件。第 1–8 项必须全部通过，否则先调整策略再进 S3；第 9、10 项的结果用来定 D5。不带环境变量时 `go test ./internal/orbdrt/ -run TestBrowserProxyChromiumProbe` 显示 skip。
    - 第 4、5 项的阳性对照：装一份只把 `QuicAllowed` 改成 `true`、`WebRtcIPHandling` 改成 `default` 的策略（`jq '.QuicAllowed=true | .WebRtcIPHandling="default"' images/orb/chromium-policy.json`），以 `ORYN_M36_CONTROL=1` 再跑一次，必须通过：ICE 正常启动且有候选、STUN 端口与 QUIC 端口都收到 UDP 包。测试在对照模式下校验系统策略与正式策略只差这两个键，否则 skip。没有对照通过，第 4、5 项的「0 个包」不算证据。
 2. **S2 Profile 元数据与站点数**
-   - 迁移 `0089_browser_profile_meta.sql` 与对应 sqlc 查询。
+   - 迁移 `0090_browser_profile_meta.sql` 与对应 sqlc 查询。
    - orbd：`siteCount`、`refreshSites`、标记的 `Sites` 字段、`X-Oryn-Profile-Sites` 响应头。
    - 控制面：`checkinLocked` 入库；`Update` 取代 `Rename`，处理 `avatarColor` 和 `agentSelectable`，本步暂不处理 `proxyId`；`view` 输出新字段。
    - openapi：`BrowserProfile`、`BrowserProfileCreate`、`BrowserProfilePatch` 加字段，事件枚举加 `profile.agent_selected`；`apipolicy.go` 给 `updateBrowserProfile` 加 `ConfirmWhen`（判断 `agentSelectable`）。
@@ -526,7 +526,7 @@ browser_proxy:
      - `go vet ./...`、`make check-gen` 通过。
      - 换上新镜像的 orb 里，桌面 Chromium 能正常打开 https 站点。
 4. **S4 代理的增删改与测试连通**
-   - 迁移 `0090_browser_proxies.sql` 与 sqlc 查询。
+   - 迁移 `0091_browser_proxies.sql` 与 sqlc 查询。
    - 新包 `internal/browserproxy` 的 CRUD、`parseProxyURL`、`dialUpstream`、`Test`。
    - `internal/nettunnel` 抽取，egress 改用它。
    - 配置段 `browser_proxy`。

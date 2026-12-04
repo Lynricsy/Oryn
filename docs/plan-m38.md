@@ -74,7 +74,7 @@
 
 ### 1. 数据与迁移
 
-迁移 `internal/store/migrations/0093_access_tokens.sql`（M38 预留 0093–0094，本计划只用 0093）：
+迁移 `internal/store/migrations/0094_access_tokens.sql`（M38 预留 0094–0095，本计划只用 0094；原计划 0093，因上游 `0089_thread_work_states.sql` 整体顺延一位，S3a 的凭据边界迁移相应用 0095）：
 
 ```sql
 -- +goose Up
@@ -375,7 +375,7 @@ access_tokens:
 ## 步骤（每步单独提交，带测试）
 
 1. **S1 迁移、查询与配置**
-   - 改动：`0093_access_tokens.sql`、`internal/store/queries/access_tokens.sql`、`threads.sql` 的 `CreateThread` 增加 `untrusted`、`make gen-sqlc` 产物；`config.AccessTokens` 及校验、`DefaultOrynd`、`orynd-yaml.md`。
+   - 改动：`0094_access_tokens.sql`、`internal/store/queries/access_tokens.sql`、`threads.sql` 的 `CreateThread` 增加 `untrusted`、`make gen-sqlc` 产物；`config.AccessTokens` 及校验、`DefaultOrynd`、`orynd-yaml.md`。
    - 测试：`internal/config` 新用例覆盖默认值与越界报错。
    - 验收：`go test ./internal/store/... ./internal/config/` 通过；`make check-gen` 干净。
 

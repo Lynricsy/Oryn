@@ -23,7 +23,8 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { joinPath } from "../../lib/file-source";
-import { useThread } from "../../state/stores";
+import { workAlertOf, workStateDetails } from "../../lib/work-state";
+import { useIndex, useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import {
 	isOrbdOutdated,
@@ -282,6 +283,9 @@ export default function ChangesPanel({
 	const { t } = useTranslation();
 	const orbState = useThread(threadId, (s) => s.orb?.state);
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
+	const threadState = useIndex((s) => s.threads[threadId]?.state);
+	const workState = useIndex((s) => s.threads[threadId]?.workState);
+	const workNote = threadState === "working" ? null : workAlertOf(workState);
 	const [root, setRootState] = useState<string | undefined>(() =>
 		readChangesRoot(threadId),
 	);
@@ -615,6 +619,18 @@ export default function ChangesPanel({
 						<SyncMenu threadId={threadId} />
 					</div>
 				</div>
+			)}
+			{status?.repo && workState && workNote && (
+				// 推送状态的细节：工作中时采样已过时，不显示
+				<p
+					data-work={workNote}
+					className={`flex min-w-0 items-center gap-1 px-0.5 text-xs ${workNote === "push" ? "text-warn" : "text-faint"}`}
+				>
+					<Icon name="upload" size={11} aria-hidden className="shrink-0" />
+					<span className="min-w-0">
+						{workStateDetails(t, workState).join(" · ")}
+					</span>
+				</p>
 			)}
 		</div>
 	);

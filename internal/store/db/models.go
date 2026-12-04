@@ -1667,6 +1667,20 @@ type ThreadShareIdentity struct {
 	Payload string `json:"payload"`
 }
 
+type ThreadWorkState struct {
+	ThreadID             string  `json:"threadId"`
+	Head                 *string `json:"head"`
+	Uncommitted          int64   `json:"uncommitted"`
+	UncommittedTruncated int64   `json:"uncommittedTruncated"`
+	Boundary             *string `json:"boundary"`
+	Commits              string  `json:"commits"`
+	CommitsTruncated     int64   `json:"commitsTruncated"`
+	SampledAt            int64   `json:"sampledAt"`
+	State                string  `json:"state"`
+	Unpushed             *int64  `json:"unpushed"`
+	CheckedAt            *int64  `json:"checkedAt"`
+}
+
 type ToolCall struct {
 	ID        int64   `json:"id"`
 	ThreadID  *string `json:"threadId"`
