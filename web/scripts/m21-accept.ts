@@ -1667,7 +1667,7 @@ async function R6() {
 		"B 对全局主机有自己的成功连接（没有复用 A 已认证的 master）",
 	);
 	// 本项目 / 对方项目主机：以线程自己的私钥直连本机网关（bash 的用法），网关按线程项目放行
-	const port = procEnv(kA1.pid).ORYN_SSH_PORT ?? "7822";
+	const port = procEnv(kA1.pid).ORYN_SSH_PORT ?? "7823";
 	const via = (key: string, host: string, cmd: string) =>
 		asUser(
 			`ssh -F ~/.oryn/ssh/config -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 -p ${port} ${host}@127.0.0.1 ${q(cmd)}`,
@@ -1938,7 +1938,7 @@ async function R9() {
 		note(`—— ${field}（${host}）`);
 		await readRemote(a, `${field} 前 A`, [host]);
 		const k = threadKey(a);
-		const port = procEnv(k.pid).ORYN_SSH_PORT ?? "7822";
+		const port = procEnv(k.pid).ORYN_SSH_PORT ?? "7823";
 		const ms = mastersOf(k.key);
 		note(
 			`A 的 ssh master：${ms.map(([p, c]) => `${p}:${c.slice(0, 160)}`).join(" ; ") || "无"}`,

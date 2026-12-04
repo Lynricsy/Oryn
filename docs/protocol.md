@@ -2225,12 +2225,12 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 主人在控制面登记 SSH 主机（全局，或只对某个项目的 orb 可见）与钥匙。私钥和密码只经 `secrets.Box` 加密存在控制面（AAD `ssh/key/<id>`、`ssh/host/<id>/password`），从不进 orb。orb 里的 agent、bash 与 Core 的 `ssh://` 都连 orb 自己的回环端口，由控制面网关替它们拨到目标机。计划与设计决定见 `docs/plan-m18.md`。
 
 ```
-orb 内 ssh 客户端 ──> orbd 127.0.0.1:7822 ──link 的 ssh 流──> orynd 网关（SSH 服务端）──[跳板…]──> 目标机
+orb 内 ssh 客户端 ──> orbd 127.0.0.1:7823 ──link 的 ssh 流──> orynd 网关（SSH 服务端）──[跳板…]──> 目标机
 ```
 
 ### orbd 侧
 
-- **监听**：orbd 在 `127.0.0.1:7822` 监听（`ORYN_SSH_ADDR` 可改，测试用 `127.0.0.1:0`）。每接一条 TCP 连接，就向控制面开一条 `ssh` 流（流头 `{"t":"ssh"}`），之后双向原样搬运 SSH 字节。监听失败时 orbd 照常启动，只是不上报下面的特性。协调宿主不监听；runner（M21）监听，认证见下文「runner 的流」。
+- **监听**：orbd 在 `127.0.0.1:7823` 监听（`ORYN_SSH_ADDR` 可改，测试用 `127.0.0.1:0`；7822 是桌面的 CDP 前门）。每接一条 TCP 连接，就向控制面开一条 `ssh` 流（流头 `{"t":"ssh"}`），之后双向原样搬运 SSH 字节。监听失败时 orbd 照常启动，只是不上报下面的特性。协调宿主不监听；runner（M21）监听，认证见下文「runner 的流」。
 - **hello 特性** `ssh`：认识 `setup.run` / `omphome.apply` 的 `ssh` 参数，并在 agent 环境里设 `ORYN_SSH=1`。
 - **下发** `LinkCtlSSHConfig{hostKey, hosts[{name, description, compat?}]}`：随 `setup.run` 与 `omphome.apply` 的 `ssh` 字段到达，缺省表示不动 orb 里的 SSH 配置。orbd 把它并入 omp 配置的写入编号序列（`writeOmpConfigAt`，写在用户层与项目层之后），据此重写四处：
   - `~/.omp/agent/ssh.json`：每台主机写成 `{host: "127.0.0.1", port: <监听端口>, username: <主机名>, description, compat?}`；描述变了或已删除的主机，顺手删掉 Core 的远端探测缓存 `~/.omp/remote-host/<名>.json`。

@@ -33,7 +33,7 @@ import (
 // 计划中固定的默认值。
 const (
 	DefaultEgressAddr      = "127.0.0.1:7811"
-	DefaultSSHAddr         = "127.0.0.1:7822" // M18：orb 内 SSH 网关的回环端口
+	DefaultSSHAddr         = "127.0.0.1:7823" // M18：orb 内 SSH 网关的回环端口；不能与桌面 CDP 前门（DefaultDesktopCDPAddr）同端口
 	DefaultMetricsInterval = 15 * time.Second
 	DefaultPollInterval    = 2 * time.Second
 	// DefaultReconcileInterval 是 tailer 在 fsnotify 正常时的全量核对间隔（变化本身靠事件驱动）。
@@ -57,7 +57,7 @@ type Config struct {
 	// EgressListener 非 nil 时就是 egress 的监听（New 不再自己监听 EgressAddr）：协调宿主在施加沙箱之前建好它，
 	// 沙箱内因此不需要任何 bind 权限（M9 L3）。
 	EgressListener net.Listener
-	// SSHAddr 是 orb 内 SSH 网关的监听地址（M18），默认 127.0.0.1:7822；测试用 127.0.0.1:0。
+	// SSHAddr 是 orb 内 SSH 网关的监听地址（M18），默认 127.0.0.1:7823；测试用 127.0.0.1:0。
 	SSHAddr string
 	// SSHListener 非 nil 时就是 SSH 网关的监听（测试注入）。
 	SSHListener net.Listener

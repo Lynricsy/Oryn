@@ -77,7 +77,7 @@ Runner 令牌（`ort_…`）在控制面只存哈希。令牌与信任关系的�
 |---|---|
 | 无法直连 GitHub 下载 Oryn Core | 设 `ORYN_CORE_BASE_URL=<镜像根>`，`orbd` 请求 `<ORYN_CORE_BASE_URL>/<tag>/omp-<os>-<arch>` |
 | 出站通道端口 `127.0.0.1:7811` 被占用（启动失败） | 设 `ORYN_EGRESS_ADDR=127.0.0.1:<端口>`，只允许 `127.0.0.0/8` 或 `[::1]` 回环地址 |
-| SSH 网关端口 `127.0.0.1:7822` 需要换 | 设 `ORYN_SSH_ADDR`。监听失败不影响启动，只是该 Runner 上 SSH 网关不可用 |
+| SSH 网关端口 `127.0.0.1:7823` 需要换 | 设 `ORYN_SSH_ADDR`。监听失败不影响启动，只是该 Runner 上 SSH 网关不可用 |
 
 ### 本机写入了哪些文件
 

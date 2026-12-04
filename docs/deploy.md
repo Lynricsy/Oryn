@@ -739,7 +739,7 @@ runner 是你自己的机器（笔记本、工作站、NAS，支持 Linux 与 ma
   - **出站只放行模型中转与记忆**：runner 在 `127.0.0.1:7811`（`ORYN_EGRESS_ADDR` 可改）常驻开一条本地出站通道，orynd 的 `runnerEgressHandler` 只放行 origin-form 的 `/llm/`（模型中转）与 `/memory/`（记忆网关，第 14 节），由 orynd 在控制面注入真实的模型 key 与 Hindsight key（响应回显同步脱敏）；`/git/`、`/gh/`、`/mcp/`、CONNECT 与代理形式请求一律 403。因此控制了这台机器的进程可以经中转调用中央模型（消耗额度）或访问该 runner 线程所属项目的记忆，但拿不到任何密钥明文。
   - **GitHub 与 git 凭据不下发**：orynd 不往 runner 下发 GitHub OAuth 凭据、git 主机令牌、git 代理改写或提交身份，也不改那台机器的 git 配置；runner 上的 git 操作使用本机自己的凭据。
   - **link 与本地控制口白名单**：runner 的 link 只受理转录同步（`entries.cursors` / `entries.append`）、artifact 工具调用（`artifact.call`，runner 线程只看得到自己建过或写过的 artifact）、文件库存入（`library.put`，只收调用方线程工作目录内的普通文件）和状态类通知，`thread.*`、`schedule.*`、`github.*`、`ssh.call` 等其余请求一律回 `runner_unsupported`，所以 runner 也没法借别的线程把密钥绕回来；hello 里的主机名、目录、特性等字段有长度和数量上限，超出截断。本机 `~/.oryn/orbd/runner.sock`（0600）只认 `artifact.call` 与 `library.put`。
-  - **SSH 每线程密钥与局限**：Oryn 登记的 SSH 主机私钥和密码留在 orynd，runner 上的 `orbd` 在 `127.0.0.1:7822` 监听并把连接转给控制面网关。因为一台 runner 可同时跑多个项目的线程，`orbd` 为每个线程的每一代监督器生成一把临时 ed25519 密钥（私钥写在 `~/.oryn/threads/<线程>/ssh/` 下，公钥随 `agent.start` 报给 orynd），网关对 runner 的流要求公钥认证，按认出的线程及其所属项目放行主机并记审计。**局限**：同一系统用户下的任何本机进程都能读到其它线程的私钥文件——这把密钥防的是某个线程的 agent 误用别的项目的主机，不防恶意本机进程。
+  - **SSH 每线程密钥与局限**：Oryn 登记的 SSH 主机私钥和密码留在 orynd，runner 上的 `orbd` 在 `127.0.0.1:7823` 监听并把连接转给控制面网关。因为一台 runner 可同时跑多个项目的线程，`orbd` 为每个线程的每一代监督器生成一把临时 ed25519 密钥（私钥写在 `~/.oryn/threads/<线程>/ssh/` 下，公钥随 `agent.start` 报给 orynd），网关对 runner 的流要求公钥认证，按认出的线程及其所属项目放行主机并记审计。**局限**：同一系统用户下的任何本机进程都能读到其它线程的私钥文件——这把密钥防的是某个线程的 agent 误用别的项目的主机，不防恶意本机进程。
 - **谁能操作 runner 线程。** 除了你自己，只有全局助手（M19）：它可以像你一样在 runner 上新建线程（指定目录、worktree 或共用目录），给 runner 线程发消息、读取、归档、中止、改模型、fork（只能共用环境）、设线程内定时，读写线程目录里的文件、查看改动；删除要你点确认卡。Space 协调者的 send_message、read_thread、归档、定时等工具对 runner 线程仍一律回 `runner_unsupported`，orb 内 agent 只能联系自己的父子线程：普通 orb 里产出的内容不能经它们转成你机器上的指令。全局助手会读网页与工作线程的输出，注入的指令有可能经它到达 runner 线程（见第 8 节「残余风险」）。
 - **面板按声明收窄**：Files / Changes 只能看到线程工作目录里面的内容；线程的目录必须落在 `--dir` 声明的目录里（或 Oryn 在它旁边建的 worktree）；终端只有带 `--terminal` 才开。runner 上没有 Portal、受管服务、Desktop、`oryn sync`、项目快照，不能冻结、删除或「连环境 fork」，也不能绑浏览器 Profile。
 - runner 令牌（`ort_…`）库里只存哈希。在「设置 → Runner」里删除 runner 即吊销，已连着的 link 会被断开。
@@ -757,7 +757,7 @@ runner 是你自己的机器（笔记本、工作站、NAS，支持 Linux 与 ma
    ```
 
    - **下载 Core**：首次启动（或升级 `orbd` 换了钉定版本时）按内嵌的 `core/source.json` 从 GitHub Release 下载对应平台的 Oryn Core，校验 SHA-256 后缓存在 `~/.oryn/core/<tag>/omp`（旧版本目录自动清理）。无法直连 GitHub 时设 `ORYN_CORE_BASE_URL=<镜像根>`（请求 `<ORYN_CORE_BASE_URL>/<tag>/omp-<os>-<arch>`）；下载或校验失败即启动失败，不会回退到本机 `omp`。（`ORYN_AGENT_BIN` 仅供开发与测试。）
-   - **本地端口**：出站通道常驻监听 `127.0.0.1:7811`，端口被占用时启动失败，可设 `ORYN_EGRESS_ADDR=127.0.0.1:<端口>`（只允许 `127.0.0.0/8` 或 `[::1]` 回环地址，下发的 `models.yml` 自动改写到该地址）。SSH 网关默认监听 `127.0.0.1:7822`（`ORYN_SSH_ADDR` 可改；监听失败不影响启动，只是该 runner 上 SSH 网关不可用）。
+   - **本地端口**：出站通道常驻监听 `127.0.0.1:7811`，端口被占用时启动失败，可设 `ORYN_EGRESS_ADDR=127.0.0.1:<端口>`（只允许 `127.0.0.0/8` 或 `[::1]` 回环地址，下发的 `models.yml` 自动改写到该地址）。SSH 网关默认监听 `127.0.0.1:7823`（`ORYN_SSH_ADDR` 可改；监听失败不影响启动，只是该 runner 上 SSH 网关不可用）。
    - **目录与单实例**：`--dir` 可以重复，符号链接会先解析成真实路径；同一个系统用户只能跑一个 runner 实例。
    - **本机写入清单**：`orbd` 只在 `~/.oryn/` 下维护自己的文件，不会写进项目目录：
      - `~/.oryn/core/<tag>/omp`：下载并校验后的 Oryn Core；
@@ -1247,7 +1247,7 @@ ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_BANK=oryn-ow
 
 ## 15. SSH 主机与控制面网关（M18）
 
-在「更多 → Agent → SSH 主机」（或 `oryn ssh …`）登记的主机，由 orynd 自己发起 SSH 连接；orb 与 runner 里的 agent 只连本机的 `127.0.0.1:7822`，经 link 交给 orynd 的网关。私钥和密码只存在 orynd 的数据库里（`secrets.Box` 加密），不进 orb 或 runner。协议细节见 [protocol.md](protocol.md)「M18」。
+在「更多 → Agent → SSH 主机」（或 `oryn ssh …`）登记的主机，由 orynd 自己发起 SSH 连接；orb 与 runner 里的 agent 只连本机的 `127.0.0.1:7823`，经 link 交给 orynd 的网关。私钥和密码只存在 orynd 的数据库里（`secrets.Box` 加密），不进 orb 或 runner。协议细节见 [protocol.md](protocol.md)「M18」。
 
 - **网络**：目标机（以及跳板）要能从 **orynd 所在的机器**访问，orb 或 runner 能不能直接访问无所谓。orb 的网络隔离（第 7 节）不用为 SSH 开口子。
 - **网关主机密钥**：`<data_dir>/ssh-gateway.key`，首次启动时生成。备份数据目录时一并备份；换掉它之后，各 orb 与在线 runner 会在下一次下发时拿到新的 known_hosts 条目，不用手工处理。

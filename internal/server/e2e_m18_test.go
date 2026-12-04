@@ -28,7 +28,7 @@ import (
 )
 
 // M18 验收（docs/plan-m18.md「Verification」第 3 条）：真实 orynd（newStack：process 驱动的 orbd + fakeomp）、
-// 进程内假目标机（sshgwtest），orb 里用真实 OpenSSH 客户端经 orbd 的 7822 回环端口 → link 的 ssh 流 → 控制面网关连到目标机。
+// 进程内假目标机（sshgwtest），orb 里用真实 OpenSSH 客户端经 orbd 的 SSH 回环端口 → link 的 ssh 流 → 控制面网关连到目标机。
 // 子用例按顺序共享一套环境，前一步失败时停止。
 
 type m18Env struct {
