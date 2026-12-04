@@ -65,7 +65,7 @@ func TestAssistantMessagesSpace(t *testing.T) {
 	assert.Equal(t, []any{sp.ThreadID}, details(t, r)["threadIds"])
 	select {
 	case text := <-e.texts:
-		assert.True(t, strings.HasPrefix(text, "[Oryn thread report · automatic] "+sp.ThreadID+" is now idle.\n"), text)
+		assert.True(t, strings.HasPrefix(text, "[Oryn thread report · automatic] "+sp.ThreadID+" is now idle (rep_"), text)
 	case <-time.After(30 * time.Second):
 		t.Fatal("Space 那一轮结束后没有回报")
 	}

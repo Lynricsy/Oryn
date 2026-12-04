@@ -251,6 +251,15 @@ describe("新格式（M9 审查 M1 / M3 / C9）", () => {
 		});
 	});
 
+	it("报告首行带登记代号（M36）", () => {
+		expect(parseOrynHeader(`[Oryn thread report · automatic] ${ID} is now idle (rep_01KABCDEF).`)).toEqual({
+			kind: "report",
+			threadId: ID,
+			title: "",
+			state: "idle",
+		});
+	});
+
 	it("包裹里的 JSON：正文取 reply，带上标题与结果", () => {
 		const m = parseOrynMessage(
 			`${head("idle")}\n${wrapJson(ID, { title: "侧栏折叠", outcome: "completed", reply: "**做完了**\n\n- a" })}`,

@@ -9,7 +9,7 @@
  *   [Oryn message from Space "<name>" (<threadId>) — sent by an agent, not typed by the owner]
  *   [Oryn message from assistant "" (<threadId>) — sent by an agent, not typed by the owner]
  *   [Oryn message from thread "" (<threadId>) — sent by an agent, not typed by the owner]
- *   [Oryn thread report · automatic] <threadId> is now <state>.
+ *   [Oryn thread report · automatic] <threadId> is now <state> (<rep_…>).   登记代号（M36）重复投递时用来识别；旧转录没有
  *   [Oryn GitHub event on <owner>/<repo>#<n> — delivered automatically, not typed by the owner]   PR / issue 事件回流（M14）
  *   [Oryn GitHub trigger "<name>" on <owner>/<repo>#<n> — started automatically, not typed by the owner]   触发规则建的线程
  *   [Oryn confirmation · automatic] <action> <target>: approved and done.   确认卡结果（M19，`internal/coord/confirm.go`）
@@ -142,9 +142,9 @@ const SCHEDULE_RE =
 	/^\[Oryn scheduled run ("(?:[^"\\]|\\.)*") #(\d+) · scheduled for (\S+) \(([^()]*)\)(?: · late, (\d+) missed runs coalesced)?( · defined by an agent)?\]$/;
 const MESSAGE_RE =
 	/^\[Oryn message from (Space|assistant|thread) "([^"]*)" \(([^()\s]+)\) — sent by an agent, not typed by the owner\]$/;
-/** 标题段可选：新格式没有，旧转录有 */
+/** 标题段可选：新格式没有，旧转录有；登记代号段（M36）新格式有，旧转录没有 */
 const REPORT_RE =
-	/^\[Oryn thread report · automatic\] (\S+)(?: "([^"]*)")? is now ([a-z_]+)\.$/;
+	/^\[Oryn thread report · automatic\] (\S+)(?: "([^"]*)")? is now ([a-z_]+)(?: \(rep_[0-9A-Za-z]+\))?\.$/;
 const GITHUB_EVENT_RE =
 	/^\[Oryn GitHub event on ([\w.-]+\/[\w.-]+)#(\d+) — delivered automatically, not typed by the owner\]$/;
 const GITHUB_TRIGGER_RE =

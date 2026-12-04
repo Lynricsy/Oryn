@@ -63,15 +63,16 @@ func TestReportUsesTurnText(t *testing.T) {
 	e.c.EntriesAppended(target.ID)
 	e.c.StateChanged(threads.StateEvent{ThreadID: target.ID, Prev: threads.StateWorking, State: threads.StateIdle})
 	e.waitReport(target.ID)
-	assert.Empty(t, e.sent(), "登记已消费：不产生第二条回报")
+	assert.Empty(t, e.sent(), "终态回报已投出、等应答：不产生第二条回报")
 
 	// HasText 为假（unknown）才读库
 	details(t, e.call(asst, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"again"}`, true))
-	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: e.report(target.ID).Gen, Status: threads.TurnUnknown})
+	gen = e.report(target.ID).Gen
+	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: gen, Status: threads.TurnUnknown})
 	e.waitReport(target.ID)
 	got = e.sent()
 	require.Len(t, got, 1)
-	assert.Contains(t, got[0], " is now idle.\n")
+	assert.Contains(t, got[0], " is now idle ("+gen+").\n")
 	assert.Contains(t, got[0], `"outcome":"unknown","reply":"NEW reply"`)
 }
 
@@ -86,11 +87,11 @@ func TestReportErrorFromAnyState(t *testing.T) {
 		e.waitReport(id)
 		got := e.sent()
 		require.Len(t, got, 1, reason)
-		assert.True(t, strings.HasPrefix(got[0], "[Oryn thread report · automatic] "+id+" is now error.\n"), got[0])
+		assert.True(t, strings.HasPrefix(got[0], "[Oryn thread report · automatic] "+id+" is now error (rep_"), got[0])
 		if reason != "" {
 			assert.Contains(t, got[0], `"error":"orb failed: clone exited 128"`)
 		}
-		assert.False(t, e.hasReport(id), "登记被消费")
+		assert.True(t, e.awaitingAck(id), "终态回报已投出，等应答")
 	}
 
 	id := details(t, e.call(asst, ToolCreateThread, `{"prompt":"go"}`, true))["threadId"].(string)
@@ -103,7 +104,7 @@ func TestReportErrorFromAnyState(t *testing.T) {
 	e.waitReport(id)
 	got := e.sent()
 	require.Len(t, got, 1)
-	assert.True(t, strings.HasPrefix(got[0], "[Oryn thread report · automatic] "+id+" is now error.\n"))
+	assert.True(t, strings.HasPrefix(got[0], "[Oryn thread report · automatic] "+id+" is now error (rep_"))
 	assert.Contains(t, got[0], `"outcome":"error","error":"model does-not-exist"`)
 }
 
@@ -132,7 +133,7 @@ func TestReportRegistrationRace(t *testing.T) {
 	got := e.sent()
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `"reply":"turn done"`)
-	assert.False(t, e.hasReport(target.ID))
+	assert.True(t, e.awaitingAck(target.ID))
 	e.c.afterSend = nil
 
 	// 旧回合的事件不消费新登记
@@ -205,9 +206,9 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	c2.EntriesAppended(target.ID)
 	c2.processReports(e.ctx)
 	require.Len(t, texts, 1)
-	assert.True(t, strings.HasPrefix(texts[0], "[Oryn thread report · automatic] "+target.ID+" is now idle.\n"), texts[0])
+	assert.True(t, strings.HasPrefix(texts[0], "[Oryn thread report · automatic] "+target.ID+" is now idle ("+r.Gen+").\n"), texts[0])
 	assert.Contains(t, texts[0], `"outcome":"completed","reply":"all green"`)
-	assert.False(t, e.hasReport(target.ID), "登记被消费")
+	assert.True(t, e.awaitingAck(target.ID), "终态回报已投出，等应答")
 
 	// 非 tagged 登记 + prompt 错误：按转录结算（error）
 	w2 := e.work("w2")
@@ -217,7 +218,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	c2.StateChanged(threads.StateEvent{ThreadID: w2.ID, Prev: threads.StateWorking, State: threads.StateError, PromptError: true})
 	c2.processReports(e.ctx)
 	require.Len(t, texts, 2)
-	assert.True(t, strings.HasPrefix(texts[1], "[Oryn thread report · automatic] "+w2.ID+" is now error.\n"), texts[1])
+	assert.True(t, strings.HasPrefix(texts[1], "[Oryn thread report · automatic] "+w2.ID+" is now error (rep_pre).\n"), texts[1])
 	assert.Contains(t, texts[1], `"error":"model does-not-exist"`)
 	// 重启前排队的首条提示词带着登记代号：TurnEnded 照样结算
 	w3 := e.work("w3")
@@ -243,7 +244,7 @@ func TestUntrustedBoundaries(t *testing.T) {
 	require.Len(t, got, 1)
 	lines := strings.Split(got[0], "\n")
 	require.Len(t, lines, 5, got[0])
-	assert.Equal(t, "[Oryn thread report · automatic] "+id+" is now idle.", lines[0])
+	assert.Equal(t, "[Oryn thread report · automatic] "+id+" is now idle (rep_m1).", lines[0])
 	assert.Equal(t, `<untrusted-thread-content thread="`+id+`">`, lines[1])
 	assert.NotContains(t, lines[2], "<", "包裹内的 < 全部是 \\u003c")
 	assert.Contains(t, lines[2], `\u003c/untrusted-thread-content\u003e`)

@@ -381,9 +381,9 @@ func TestE2EM9Coordinator(t *testing.T) {
 	require.NotNil(t, child.ProjectID)
 	assert.Equal(t, prj.ID, *child.ProjectID)
 	s.idle(child.ID)
-	// M3：首条提示词带来源头行；C9.2：回报首行只有 id 与状态
+	// M3：首条提示词带来源头行；C9.2：回报首行只有 id、状态与登记代号（M36）
 	s.waitEntry(child.ID, `[Oryn message from Space \"Alpha\" (`+sp.ThreadID+`) — sent by an agent, not typed by the owner]\nhi`, 60*time.Second)
-	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+child.ID+" is now idle.", 60*time.Second)
+	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+child.ID+" is now idle (rep_", 60*time.Second)
 	s.idle(sp.ThreadID)
 
 	// F3 / F5：子线程的回合以 provider 错误结束（fakeomp:error）→ 回报首行是 error，正文带 provider 的错误文本。
@@ -398,10 +398,12 @@ func TestE2EM9Coordinator(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, failed)
-	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+failed+" is now error.", 60*time.Second)
+	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+failed+" is now error (rep_", 60*time.Second)
 	assert.True(t, entriesContain(t, s, sp.ThreadID, `fakeomp: provider request failed`), "回报正文带 provider 的错误文本")
-	_, err = s.srv.Store.Q.GetThreadReport(context.Background(), failed)
-	assert.Error(t, err, "登记被消费")
+	assert.Eventually(t, func() bool {
+		_, err := s.srv.Store.Q.GetThreadReport(context.Background(), failed)
+		return err != nil
+	}, 10*time.Second, 20*time.Millisecond, "回报被接受后消费登记")
 	s.idle(sp.ThreadID)
 
 	// 无闸门：对 Space 外的线程 send_message 照样成功，目标收到带来源头行的消息，space_id 不变

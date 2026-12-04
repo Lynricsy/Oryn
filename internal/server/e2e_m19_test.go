@@ -285,7 +285,7 @@ func TestE2EM19Runner(t *testing.T) {
 	assert.Equal(t, work, *row.Cwd)
 	s.idle(child)
 	s.waitEntry(child, "hello runner", 60*time.Second)
-	s.waitEntry(conv, "[Oryn thread report · automatic] "+child+" is now idle.", 60*time.Second)
+	s.waitEntry(conv, "[Oryn thread report · automatic] "+child+" is now idle (rep_", 60*time.Second)
 	s.settledReply(conv)
 
 	s.prompt(conv, `hosttool send_message {"threadId":"`+child+`","message":"second from the assistant"}`)

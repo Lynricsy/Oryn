@@ -195,6 +195,8 @@ type Service struct {
 	afterSend func()
 	// sentReport（仅测试）在一条回报投递成功之后调用（持 repMu）。
 	sentReport func(reportTo, text string)
+	// reportDeliver（仅测试）替换回报的投递入口（模拟 queue_full 与应答报错）；nil = threads.Service.Deliver。
+	reportDeliver func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error)
 	// afterQuotaCheck（仅测试）在 thread.create 的三项计数之后、Create 之前调用（仍持 createMu）。
 	afterQuotaCheck func()
 	// xferMax（仅测试）覆盖整文件传输的单文件上限；0 = transferMaxBytes。
@@ -249,6 +251,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.interruptIntents(ctx)
 	s.trimActions(ctx)
 	s.trimIntents(ctx)
+	s.retryReports(ctx)
 	trim := time.NewTicker(24 * time.Hour)
 	defer trim.Stop()
 	sweep := time.NewTicker(confirmSweepEvery)
@@ -268,6 +271,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.expireConfirmations(ctx)
 		case <-inbox.C:
 			s.retryInbox(ctx)
+			s.retryReports(ctx)
 		}
 	}
 }
