@@ -15,6 +15,7 @@ CREATE TABLE gate_settings (
     quota_hourly               INTEGER NOT NULL DEFAULT 100 CHECK (quota_hourly > 0),
     quota_new_recipients_daily INTEGER NOT NULL DEFAULT 50 CHECK (quota_new_recipients_daily > 0),
     quota_per_message          INTEGER NOT NULL DEFAULT 50 CHECK (quota_per_message > 0),
+    bulk_delete_threshold      INTEGER NOT NULL DEFAULT 10 CHECK (bulk_delete_threshold > 0),
     identities                 TEXT    NOT NULL DEFAULT '[]',
     environment                TEXT    NOT NULL DEFAULT '',
     allow_instructions         TEXT    NOT NULL DEFAULT '[]',

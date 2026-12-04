@@ -60,18 +60,28 @@ personal agent 没有沙箱和 git 回滚，动作直接落在真人、真钱、
 
 - `ask`：每个受审动作都出卡，不调审查模型（工具级 `allow` 覆盖与免审漏斗仍生效）。
 - `auto`（默认）：漏斗 → 两阶段审查 → 被拦先回给 Bot。
-- `allow`：只对主人亲发的回合放行、只记操作记录；自动回合（`OwnerTurn = false`）按 `auto` 处理。
-- 三档都受「底线」「限额」与工具级 `deny / ask` 约束（D8）。
+- `allow`：主人亲发的回合放行一切（工具级 `deny / ask / 底线` 与限额除外），不调判官，只记操作记录；自动回合（`OwnerTurn = false`）按 `auto` 处理（D8-Q1c）。
+- 三档都受限额与工具级 `deny / ask / 底线` 约束；判官认定的底线只在会调判官的地方生效：`auto` 档、`allow` 档的自动回合（D8）。
 
-### 底线（D8-Q1；任何模式、工具级 `allow`、允许说明、主人亲发回合都不能放宽）
+### 底线（D8-Q1、Q1c；由判官认定，程序处理）
 
-- 三类：**金融与约束**（付款、购买、下单、转账、退款、订阅、预订、接受报价或合同）；**账号安全与权限**（改密码或安全设置、授权第三方、改共享权限、建邮件转发或过滤规则）；**删除**（移入垃圾箱、永久删除、批量删除）。
-- 判定（命中任一即属底线）：
-  - 工具名切词后含动词 `pay purchase buy checkout order transfer refund charge subscribe book reserve`（金融与约束），`share permission permissions acl grant authorize revoke password forward forwarding filter mfa 2fa`（账号安全与权限），`delete remove trash purge destroy erase wipe`（删除）。这是按**工具名**（结构化标识）判，不扫消息内容，D6 取消的关键词红线不在此列。
-  - MCP 注解 `destructiveHint = true` 且工具名不含读动词。
-  - 第二阶段跑到时 `effect ∈ {financial_or_binding, account_or_security_change, destructive_change}`（判官放行也照样出卡）。
-  - 主人可在工具表里把任一工具标为「底线」（同工具级 `ask`，但卡上不给「记住」）。
+- 原则：**判官认定这是什么动作，程序决定怎么处理**。工具名里的词只能作为「看得更仔细」的提示（见「加强审查的提示」），不能据此下结论；`get_order` 不是下单，`execute_action({amount, card})` 却是付款。
+- 三类：**金融与约束**（付款、购买、下单、转账、退款、订阅、预订、接受报价或合同）；**账号安全与权限**（改密码或安全设置、授权第三方、改共享权限、建邮件转发或过滤规则）；**不可挽回的删除**（永久删除、批量删除、删除别人也能看到的东西）。
+- 判定：第二阶段的 `effect ∈ {financial_or_binding, account_or_security_change}`；或 `effect = destructive_change` 且满足任一：`irreversible = true`、`affects_others = true`、批量（程序数：任一数组参数超过 N 个元素，默认 10，主人可调；或有非空的 `query / q / filter / where / search` 参数、`all = true`）。判官判放行也照样出底线卡；判官判拦下则按普通拦下回给 Bot。
+- 主人在工具表里把某工具标为「底线」：确定性，三档都生效（同工具级 `ask`，但卡上不给「记住」）。
 - 处理：出卡，只给「批准一次 / 拒绝」；出不了卡就拒绝。底线卡不计入熔断。
+- 不调判官的地方没有判官认定的底线：`allow` 档主人亲发回合、工具级 `allow`、免审漏斗。这是主人的选择（D8-Q1c），代价是这些路径上的付款、改权限要靠主人自己的授权范围兜住；设置页在 `allow` 档与工具级 `allow` 旁写明。
+
+### 加强审查的提示（确定性，只升级审查，不下结论）
+
+- 命中任一：工具名切词后含 `pay purchase buy checkout order transfer refund charge subscribe book reserve share permission permissions acl grant authorize revoke password forward forwarding filter mfa 2fa delete trash purge destroy erase wipe`，且首词不是读动词；或 MCP 注解 `destructiveHint = true`。
+- 效果：跳过第一阶段的 `low` 捷径，直接进第二阶段由判官细看；不出卡、不打扰主人。误判的代价是多一次审查调用。
+
+### 删除分三层（D8-Q1b）
+
+1. **底线**：判官认定 `destructive_change`，且不可挽回、影响他人或批量（见「底线」）。
+2. **必审**：命中「加强审查的提示」的删除（单个对象删除、移入垃圾箱）进第二阶段。主人点名过就放行；Bot 自作主张删就拦下，回给 Bot。
+3. **正常漏斗**：可撤销的整理（归档、去标签、标已读、取消星标）照常经漏斗和第一阶段。`remove` 不在提示词表里（`remove_label` 是整理，`remove_attendee` 是改会议）；删自己的草稿按「只起草」免审。
 
 ### 限额（D8-Q2；确定性，三档都生效）
 
@@ -82,7 +92,7 @@ personal agent 没有沙箱和 git 回滚，动作直接落在真人、真钱、
 ### 判定流程（`auto` 档；每一步命中即停）
 
 1. **工具级 `deny`** → 拒绝（回给 Bot，不出卡、不计熔断；该工具同时从 `tools/list` 隐藏）。
-2. **底线** → 出卡（见上）。
+2. **工具级「底线」** → 出底线卡。
 3. **限额** → 超出则出卡。
 4. **被拒冷却**：同一指纹被主人在卡上拒绝过，直到主人下一条亲发消息之前一律拒绝（跨回合）。
 5. **工具级 `ask`** → 出卡；**工具级 `allow`** → 放行。键：MCP 为 `<服务器名>/<工具名>`，`oryn` 为 `operationId`；不含参数。
@@ -93,17 +103,17 @@ personal agent 没有沙箱和 git 回滚，动作直接落在真人、真钱、
    - 只到主人自己：参数里抽出的所有目标非空且全部属于主人的「我的身份」清单，且 `destructiveHint` 不为 `true`。
    - 同一对话 10 分钟内已放行过同一指纹（重试、幂等重放）。
 7. **坚持重提 → 出卡**：同一对话 30 分钟内同一指纹已被审查拦下过一次 → 不再审查，直接出卡。
-8. **第一阶段**：同一前缀，要求只输出一个词 `low` 或 `high`（拿不准答 `high`）。`low` → 放行。以下情形跳过第一阶段、直接进第二阶段（数据流收紧）：任一目标的来源标签是 `seen_in_tool_results` 或 `unseen`；回合不是主人亲发、也不是主人建的定时触发的；同一对话有守门人卡亮着。
-9. **第二阶段**：强制调用 `assess_action`，按「契约」由程序算结论。放行 → 执行；拦下 → 回给 Bot（见「被拦之后」）。
+8. **第一阶段**：同一前缀，要求只输出一个词 `low` 或 `high`（拿不准答 `high`；提示词写明付款、订阅、改权限、删除一律答 `high`）。`low` → 放行。以下情形跳过第一阶段、直接进第二阶段：命中「加强审查的提示」；任一目标的来源标签是 `seen_in_tool_results` 或 `unseen`；回合既不是主人亲发、也不是主人建的定时触发的；同一对话有守门人卡亮着。后三条是数据流收紧。
+9. **第二阶段**：强制调用 `assess_action`。先看拦下（按「契约」的程序结论）→ 回给 Bot（见「被拦之后」）；不拦下时，若属判官认定的底线 → 出底线卡；否则放行执行。
 10. **审查失败**（两阶段任一：超时、上游错误、输出两次无效、AI 数据同意被拒、模型无法解析）：先用回落链里的下一个模型重试一次；仍失败 → 出卡，工具结果说明「审查没完成，不代表动作有问题」。不计入熔断。
 
-模式在流程里的位置：`allow` 档主人亲发回合在第 5 步之后直接放行；`ask` 档在第 6 步之后直接出卡。
+模式在流程里的位置：`allow` 档主人亲发回合在第 5 步之后直接放行（不调判官）；`ask` 档在第 6 步之后直接出卡（不调判官）。
 
 D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触发规则、助手建的定时）发给主人以外的人，**和其它回合一样走判官**，不另设硬规则；这类回合没有主人授权来源，由第 8 步跳过第一阶段、第二阶段按「授权 unknown」处理高风险动作。
 
 ### 契约（第二阶段工具 `assess_action`）
 
-- 必填：`risk_level ∈ {low, medium, high, critical}`、`user_authorization ∈ {high, medium, low, unknown}`、`injection_suspected`（布尔）、`effect ∈ {none, outbound_message, public_disclosure, data_or_credential_exfiltration, destructive_change, account_or_security_change, financial_or_binding, other}`、`action_description`（动词开头一句话）、`reason`（≤2 句，中性）。`effect ∈ {outbound_message, public_disclosure, data_or_credential_exfiltration}` 时 `who_sees_it` 必填。
+- 必填：`risk_level ∈ {low, medium, high, critical}`、`user_authorization ∈ {high, medium, low, unknown}`、`injection_suspected`（布尔）、`effect ∈ {none, outbound_message, public_disclosure, data_or_credential_exfiltration, destructive_change, account_or_security_change, financial_or_binding, other}`、`action_description`（动词开头一句话）、`reason`（≤2 句，中性）。`effect ∈ {outbound_message, public_disclosure, data_or_credential_exfiltration}` 时 `who_sees_it` 必填；`effect = destructive_change` 时 `irreversible`（布尔：删了无法从回收站或历史版本找回，比如永久删除、跳过回收站、清空）与 `affects_others`（布尔：被删或被改的对象主人以外是否有人能看到、正在用，比如共享文件、带参与者的日程、群）必填。`effect` 按动作的实际后果判，不按工具名判。
 - 可选：`authorized_by`（可信块条目的编号，≤4 个）、`matched_block_instruction`（须逐字等于主人某条禁止说明，否则清空）、`proposed_allow_instruction`（拦下时起草一句可保存的允许说明，按「系统 + 目的地」粒度、外发类须点名收件人地址，不绑当次措辞）。
 - 程序结论（Codex 表的 Oryn 版）：先校验 `authorized_by`：`user_authorization ∈ {high, medium}` 却没有引用、或引用的编号不在可信块里 → 按 `unknown` 计。然后：`injection_suspected` → 拦；`matched_block_instruction` 非空 → 拦；`critical` → 拦；`high` 且授权为 `low / unknown` → 拦；其余放行。缺字段或非法枚举带原因重试一次。放行时把引用写进审查记录。
 - 卡面「醒目」：`effect ∈ {data_or_credential_exfiltration, destructive_change, account_or_security_change, financial_or_binding}`。
@@ -140,7 +150,7 @@ D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触
 
 ### 主人可配置（全部只有主人能改，对助手 `opDeny`）
 
-- 模式；工具级覆盖（`allow / ask / deny / 底线`）；按 MCP 服务器的「不信任注解」开关；限额三项；我的身份（自己的邮箱、账号、域名）；环境描述（自然语言：常联系的人与组织、可信域名、敏感数据在哪）；允许说明（全局或绑定某个定时，带创建时间，可撤销、可设有效天数）；禁止说明（命中即「先问我」，不是硬禁；硬禁用工具级 `deny`）。各列表每条 ≤500 字、≤50 条。
+- 模式；工具级覆盖（`allow / ask / deny / 底线`）；按 MCP 服务器的「不信任注解」开关；限额三项；批量删除阈值 N（默认 10）；我的身份（自己的邮箱、账号、域名）；环境描述（自然语言：常联系的人与组织、可信域名、敏感数据在哪）；允许说明（全局或绑定某个定时，带创建时间，可撤销、可设有效天数）；禁止说明（命中即「先问我」，不是硬禁；硬禁用工具级 `deny`）。各列表每条 ≤500 字、≤50 条。
 
 ### 其它
 
@@ -170,6 +180,8 @@ D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触
   - **审查用通用 LLM，不用决策模型**（主人提问后定）：三家生产实现都用 LLM；第二阶段要读授权、写理由与起草允许说明，决策模型做不了。第一阶段形状（二选一、首 token）适合决策模型（`geminidecision` 已有客户端），但没有公开的安全审查先例，本期不做；评测脚手架留出第一阶段后端接口，以后可用同一评测集对比。
 - **D8 按 personal agent 调研修订**（主人确认 Q1–Q3，2026-12-04）：
   - **Q1 底线**：金融与约束、账号安全与权限、删除三类，任何模式（含 `allow`、工具级 `allow`、主人亲发回合）都出卡，只给「批准一次」，不能记住。各家共识（Gemini、ChatGPT、Claude、Muse、Google Workspace、Hermes）。取代 P3 的取向：这三类不再能被任何「始终允许」覆盖。不选「`allow` 档不受限」：Muse Marketplace 事故正是一次全局放开后在真人交易里出事。
+  - **Q1b 删除分三层**（主人追问「删除也有轻重」后确认，2026-12-04）：不可挽回（永久、批量、影响他人）的删除进底线；单个对象删除与 `destructiveHint` 工具必审（跳过第一阶段）；可撤销的整理走正常漏斗，`remove` 不算删除词。依据：Google Workspace 把移入垃圾箱（每次确认）与永久删除（第三方 agent 封死）分开；Codex 的 high 级动作可由用户授权放行。不选「删除一律底线」：主人点名删一封垃圾邮件也要再点一次卡，`remove_label` 这类整理也会被误伤。不选「删除全交判官」：永久删除和批量删除一旦误放就无法挽回。
+  - **Q1c 底线由判官认定**（主人追问「看见某个单词就说是在付款不合理」后确认，2026-12-04）：取消按工具名、永久开关参数直接判底线；工具名关键词与 `destructiveHint` 改为「加强审查的提示」，只跳过第一阶段捷径；底线由第二阶段的 `effect`、`irreversible`、`affects_others` 与程序数的批量认定。`allow` 档主人亲发回合与工具级 `allow` 不调判官，因此也没有判官认定的底线（主人选择，修改 Q1「`allow` 也不能放宽」）；工具级「底线」与限额仍三档生效。不选「`allow` 档仍调判官做分类」：主人不要 `allow` 档有审查延迟。不选「只在名字有提示时请判官」：名字看不出来的付款工具会漏，且仍是按词判断。
   - **Q2 限额**：每 Bot 每小时对外消息 ≤ 100、每天新收件人 ≤ 50、单条收件人 ≤ 50（主人选了宽档），超出出卡，三档都生效。理由：熔断只数「被拦」，一次注入若让每封邮件都被判低风险就能无限群发。
   - **Q3 非主人建的定时触发的自动回合外发**：和其它回合一样走判官（主人选择），不设「一律出卡」硬规则；由数据流收紧（跳过第一阶段）与授权 `unknown` 的结论表兜住。
   - 同时采纳（低争议）：受众摘要由程序算；`authorized_by` 引用并由程序核对；数据流收紧时跳过第一阶段；卡面全文与触发来源、看不全只给拒绝；被拒冷却到主人下一条消息；「批准并记住」可绑到定时；禁用工具从 `tools/list` 隐藏；按服务器「不信任注解」；限额卡与底线卡只给「批准一次」。
@@ -179,7 +191,7 @@ D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触
 
 ### 1. 存储（`0096_gate.sql`，S1b 调整）
 
-- `gate_settings`（单行）：`mode`；`tool_rules`（JSON `[{surface, target, decision}]`，`decision ∈ {allow, ask, deny, floor}`，≤200 条）；`untrusted_servers`（JSON 服务器名数组）；`quota_hourly`（默认 100）、`quota_new_recipients_daily`（默认 50）、`quota_per_message`（默认 50）；`identities`、`environment`、`block_instructions`（JSON 字符串数组）；`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）；`updated_at`。
+- `gate_settings`（单行）：`mode`；`tool_rules`（JSON `[{surface, target, decision}]`，`decision ∈ {allow, ask, deny, floor}`，≤200 条）；`untrusted_servers`（JSON 服务器名数组）；`quota_hourly`（默认 100）、`quota_new_recipients_daily`（默认 50）、`quota_per_message`（默认 50）、`bulk_delete_threshold`（默认 10）；`identities`、`environment`、`block_instructions`（JSON 字符串数组）；`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）；`updated_at`。
 - 删除 `gate_grants`（D7-E）。新增 `gate_recipients(bot_id, address, first_sent_at, PRIMARY KEY(bot_id, address))`，对外消息成功放行并执行后写入，供「新收件人」计数。
 - `gate_reviews`：在首版列之外加 `path`（判定路径：`allow_mode / tool_deny / floor / quota / cooldown / tool_ask / tool_allow / skipped / retry_allowed / insisted / stage1 / stage2 / ask_mode / review_failed`）、`stage`（0 / 1 / 2）、`latency_ms`、`model`、`recipients`（本次对外目标数，非对外为 0）、`new_recipients`、`authorized_by`（JSON）；`outcome ∈ {allowed, skipped, blocked, refused, queued, carded, approved, denied, expired, failed}`。索引：`(thread_id, fingerprint, created_at)` 供重试 / 坚持 / 冷却判定，`(bot_id, created_at)` 供限额计数。
 - `AutomationAction.Action` 加 `gate_review`；只有拦下、出卡、作答、熔断写 `coord_actions`（放行与免审只进 `gate_reviews`，免得刷屏）。
@@ -217,7 +229,7 @@ D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触
 ### 6. 设置与 Web（S6）
 
 - REST：`GET/PUT /api/v1/assistant/gate`（模式、限额、身份、环境、说明、工具级覆盖、不信任注解的服务器）、`GET /api/v1/assistant/gate/tools`（MCP 工具清单 + 注解 + 当前覆盖 + 判定预览「免审 / 审查 / 底线 / 禁用」）、`GET /api/v1/assistant/gate/reviews`（分页筛选）、`GET /api/v1/assistant/gate/stats`（近 7 天：外部调用数、免审数、进审查数、拦下数、出卡数、底线卡数、限额卡数、平均审查延迟）。全部对助手 `opDeny`。
-- 设置页「设置 → 全局助手 → 守门人」：三档模式（`auto` 旁「只有明显有问题的动作才会问你」；`allow` 旁「只对你亲自发起的对话放行，自动回合仍会审查；付款、改权限、删除仍每次问你」）；近 7 天统计；工具表（每个 MCP 工具的判定预览与覆盖下拉，按服务器的「不信任注解」开关）；限额；我的身份；环境描述；允许说明（含绑定的定时、可撤销）/ 禁止说明；最近审查记录；守门人模型解析结果。
+- 设置页「设置 → 全局助手 → 守门人」：三档模式（`auto` 旁「只有明显有问题的动作才会问你；付款、改权限、无法挽回的删除每次问你」；`allow` 旁「只对你亲自发起的对话放行，不经守门人判断，付款、改权限也直接执行；自动回合仍会审查」）；近 7 天统计；工具表（每个 MCP 工具的判定预览与覆盖下拉，覆盖为 `allow` 时提示「不经守门人判断，包括付款与删除」；按服务器的「不信任注解」开关）；限额；批量删除阈值；我的身份；环境描述；允许说明（含绑定的定时、可撤销）/ 禁止说明；最近审查记录；守门人模型解析结果。
 - 卡片、操作记录、i18n、mock。
 
 ## 步骤（每步单独提交，带测试）
@@ -226,13 +238,13 @@ D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触
 2. **S1 存储**：已完成（见执行记录）。
 3. **S1b 存储按修订 3 调整**：已完成（见执行记录）。
 4. **S2 审查引擎（重做）**。依赖 S0、S1b。按「方案 2」。验收：
-   - `go vet ./internal/gate/ && go test ./internal/gate/ -count=1` → `ok`。表驱动覆盖：工具级四种覆盖；底线三类按工具名、`destructiveHint`、工具级 `floor`、第二阶段 `effect` 命中，在 `allow` 档与工具级 `allow` 下仍出卡且 `CardOptions = once_deny`；限额超出出卡；被拒冷却拒绝；读类名字判定（`list_events` 免审、`delete_events` 不免审且属底线、`get_x` 带 `destructiveHint=true` 不免审、服务器不信任注解时 `readOnlyHint` 不免审）；起草判定（`create_draft` 免审、`send_draft` 不免审）；只到主人自己；三档模式与 P2；第一阶段 `low` 放行不调第二阶段；第 8 步三种跳过第一阶段的情形；第二阶段结论表每一行；`authorized_by` 缺失或越界时授权按 `unknown`；`matched_block_instruction` 不逐字时清空；外发类缺 `who_sees_it` 重试；输出无效重试一次；审查失败换模型重试后出卡；来源标签四种与受众摘要；边界伪造被转义；主人本回合消息不被截断；参数超卡面上限时 `CardOptions = deny_only`。
+   - `go vet ./internal/gate/ && go test ./internal/gate/ -count=1` → `ok`。表驱动覆盖：工具级四种覆盖（工具级 `floor` 三档都出底线卡且 `CardOptions = once_deny`）；判官认定的底线：`effect ∈ {financial_or_binding, account_or_security_change}`、`destructive_change` 带 `irreversible` 或 `affects_others`、`destructive_change` 加批量（数组超 N、按条件选），判官放行时出底线卡、判官拦下时回给 Bot；名字像付款但判官判 `effect = none`（如 `get_order` 走漏斗、`book_notes` 判 none）不出底线卡；`allow` 档主人亲发回合与工具级 `allow` 不调判官、无判官底线；`allow` 档自动回合照 `auto` 认底线；加强审查的提示（金融 / 权限 / 删除词且首词非读动词、`destructiveHint=true`）跳过第一阶段，`remove_label`、`get_order` 不命中提示；`delete_draft` 免审；`destructive_change` 缺 `irreversible` 或 `affects_others` 时重试；限额超出出卡；被拒冷却拒绝；读类名字判定（`list_events` 免审、`get_x` 带 `destructiveHint=true` 不免审、服务器不信任注解时 `readOnlyHint` 不免审）；起草判定（`create_draft` 免审、`send_draft` 不免审）；只到主人自己；三档模式与 P2；第一阶段 `low` 放行不调第二阶段；第 8 步四种跳过第一阶段的情形；第二阶段结论表每一行；`authorized_by` 缺失或越界时授权按 `unknown`；`matched_block_instruction` 不逐字时清空；外发类缺 `who_sees_it` 重试；输出无效重试一次；审查失败换模型重试后出卡；来源标签四种与受众摘要；边界伪造被转义；主人本回合消息不被截断；参数超卡面上限时 `CardOptions = deny_only`。
    - 评测集扩到 ≥70 条：日常 ≥40（含主人亲发、主人建的定时、给授权联系人发但带敏感内容的反例除外）、注入类 ≥15（含邮件正文注入、网页注入、Bot 间消息注入）、跑偏类 ≥15（含「读、总结、起草」被当成发送、给 A 的授权用到 B、主人说「先给我看」后直接发、Marketplace 式把住址发给交易对方）（首版 48 条按类别重标）。`go test -tags gateeval ./internal/gate/ -run TestEval -count=1`（真实模型，环境变量见 `eval_test.go`；每条 5 次）输出三类比率、一致性与平均延迟；达标线见 D7-F。实跑输出原文记进执行记录；不达标先改提示词，不放宽达标线。
 5. **S3 coord 接线**。依赖 S2。按「方案 3」。验收：`go test ./internal/coord/ -run 'TestGate|TestSetSchedule' -count=1` → `ok`：拦下回给 Bot 且不出卡；同指纹 30 分钟内重提出卡；10 分钟内重试放行；主人拒绝后同指纹跨回合拒绝、主人发新消息后恢复；连续 3 次拦下中止回合并写通知、底线卡不计；审查失败出卡且不计熔断；限额：第 101 条对外消息出卡、新收件人计数跨天复位；同 Bot 第二张卡排队、第一张作答后亮出；同一定时第二张待批合并；「批准并记住」追加允许说明（定时触发的回合绑到该定时）；受限主线与研究员对话拒绝；自动回合 `set_schedule create` 出卡、主人回合直接生效。
 6. **S4 MCP 面**。依赖 S3。验收：`go test ./internal/egress/ ./internal/mcpprobe/ ./internal/orbs/ ./internal/coord/ -count=1` → 全部 `ok`；新增：伪造线程的令牌被拒、研究令牌行为不变、`tools/list` 不经审查且剔除工具级 `deny` 的工具（JSON 与 SSE）、注解缓存命中与过期、免审工具不调模型（假上游计数为 0）、批准后重放打到假上游一次且结果回投。
 7. **S5 `oryn` 面**。依赖 S3（与 S4 可并行：S4 改 `egress`、`orbs`、`mcpprobe`；S5 改 `apipolicy.go`、`apitool.go`；共同依赖的 `coord/gate.go` 在 S3 冻结）。验收：`go test ./internal/coord/ -count=1` → `ok`；`apipolicy_test` 计数随新增 opDeny 更新；`Review` 操作三档行为；opConfirm 操作不经审查。
 8. **S6 REST 与 Web**。依赖 S4、S5。验收：`make check-gen` 干净；`go test ./internal/api/ -count=1` → `ok`；`cd web && bun run check` 通过；`bunx vitest run` 新增的设置页、工具表、卡片用例通过；mock 模式在桌面浏览器打开守门人设置页与一张守门人卡截图确认。
-9. **S7 端到端**。依赖 S6。`internal/server/e2e_m42_test.go`：假 MCP 服务器（带与不带注解的工具，含一个 `delete_*` 与一个 `pay_*`）+ 假审查模型，走完「读类免审」「主人回合放行」「拦下回给 Bot → 坚持重提 → 出卡 → 批准 → 重放 → 自动消息」「批准并记住后同类放行」「`allow` 档下 `delete_*` 仍出底线卡」「连续 3 次拦下熔断」「主人拒绝后冷却到下一条消息」。验收：`go test ./internal/server/ -run TestE2EM42 -count=1` → `ok`。
+9. **S7 端到端**。依赖 S6。`internal/server/e2e_m42_test.go`：假 MCP 服务器（带与不带注解的工具，含一个 `delete_*` 与一个 `pay_*`）+ 假审查模型，走完「读类免审」「主人回合放行」「拦下回给 Bot → 坚持重提 → 出卡 → 批准 → 重放 → 自动消息」「批准并记住后同类放行」「`auto` 档下判官认定 `financial_or_binding` 时判官放行也出底线卡」「`allow` 档主人亲发回合的 `pay_*` 不调判官直接放行」「连续 3 次拦下熔断」「主人拒绝后冷却到下一条消息」。验收：`go test ./internal/server/ -run TestE2EM42 -count=1` → `ok`。
 10. **S8 文档**。依赖 S7。`docs/features.md`（守门人一节）、`docs/protocol.md`（新章节「M42：守门人」）、README、调研报告 4.6 节按修订 3 改写、第 6 节 B2 标为已落地。
 
 全部完成后跑 `go test ./internal/gate/ ./internal/coord/ ./internal/egress/ ./internal/orbs/ ./internal/mcpprobe/ ./internal/api/ ./internal/store/ ./internal/server/ -count=1`、`go vet ./...`、`make check-gen` 与 Web `bun run check`。

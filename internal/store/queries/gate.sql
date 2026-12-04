@@ -8,12 +8,15 @@ SELECT * FROM gate_settings WHERE id = 1;
 -- Replaces the settings as a whole.
 -- name: PutGateSettings :exec
 INSERT INTO gate_settings (id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily,
-                           quota_per_message, identities, environment, allow_instructions, block_instructions, updated_at)
+                           quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions,
+                           block_instructions, updated_at)
 VALUES (1, @mode, @tool_rules, @untrusted_servers, @quota_hourly, @quota_new_recipients_daily,
-        @quota_per_message, @identities, @environment, @allow_instructions, @block_instructions, @updated_at)
+        @quota_per_message, @bulk_delete_threshold, @identities, @environment, @allow_instructions,
+        @block_instructions, @updated_at)
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, tool_rules = excluded.tool_rules,
     untrusted_servers = excluded.untrusted_servers, quota_hourly = excluded.quota_hourly,
     quota_new_recipients_daily = excluded.quota_new_recipients_daily, quota_per_message = excluded.quota_per_message,
+    bulk_delete_threshold = excluded.bulk_delete_threshold,
     identities = excluded.identities, environment = excluded.environment,
     allow_instructions = excluded.allow_instructions, block_instructions = excluded.block_instructions,
     updated_at = excluded.updated_at;

@@ -160,7 +160,7 @@ func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationI
 const getGateSettings = `-- name: GetGateSettings :one
 
 
-SELECT id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily, quota_per_message, identities, environment, allow_instructions, block_instructions, updated_at FROM gate_settings WHERE id = 1
+SELECT id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily, quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions, block_instructions, updated_at FROM gate_settings WHERE id = 1
 `
 
 // Gate (M42): reviews of a bot's outward actions (MCP tools/call, outward oryn operations) before they run.
@@ -176,6 +176,7 @@ func (q *Queries) GetGateSettings(ctx context.Context) (GateSetting, error) {
 		&i.QuotaHourly,
 		&i.QuotaNewRecipientsDaily,
 		&i.QuotaPerMessage,
+		&i.BulkDeleteThreshold,
 		&i.Identities,
 		&i.Environment,
 		&i.AllowInstructions,
@@ -530,12 +531,15 @@ func (q *Queries) PendingGateReviewForSchedule(ctx context.Context, scheduleID s
 
 const putGateSettings = `-- name: PutGateSettings :exec
 INSERT INTO gate_settings (id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily,
-                           quota_per_message, identities, environment, allow_instructions, block_instructions, updated_at)
+                           quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions,
+                           block_instructions, updated_at)
 VALUES (1, ?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8, ?9, ?10, ?11)
+        ?6, ?7, ?8, ?9, ?10,
+        ?11, ?12)
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, tool_rules = excluded.tool_rules,
     untrusted_servers = excluded.untrusted_servers, quota_hourly = excluded.quota_hourly,
     quota_new_recipients_daily = excluded.quota_new_recipients_daily, quota_per_message = excluded.quota_per_message,
+    bulk_delete_threshold = excluded.bulk_delete_threshold,
     identities = excluded.identities, environment = excluded.environment,
     allow_instructions = excluded.allow_instructions, block_instructions = excluded.block_instructions,
     updated_at = excluded.updated_at
@@ -548,6 +552,7 @@ type PutGateSettingsParams struct {
 	QuotaHourly             int64  `json:"quotaHourly"`
 	QuotaNewRecipientsDaily int64  `json:"quotaNewRecipientsDaily"`
 	QuotaPerMessage         int64  `json:"quotaPerMessage"`
+	BulkDeleteThreshold     int64  `json:"bulkDeleteThreshold"`
 	Identities              string `json:"identities"`
 	Environment             string `json:"environment"`
 	AllowInstructions       string `json:"allowInstructions"`
@@ -564,6 +569,7 @@ func (q *Queries) PutGateSettings(ctx context.Context, arg PutGateSettingsParams
 		arg.QuotaHourly,
 		arg.QuotaNewRecipientsDaily,
 		arg.QuotaPerMessage,
+		arg.BulkDeleteThreshold,
 		arg.Identities,
 		arg.Environment,
 		arg.AllowInstructions,

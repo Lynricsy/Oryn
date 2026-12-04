@@ -502,6 +502,7 @@ type GateSetting struct {
 	QuotaHourly             int64  `json:"quotaHourly"`
 	QuotaNewRecipientsDaily int64  `json:"quotaNewRecipientsDaily"`
 	QuotaPerMessage         int64  `json:"quotaPerMessage"`
+	BulkDeleteThreshold     int64  `json:"bulkDeleteThreshold"`
 	Identities              string `json:"identities"`
 	Environment             string `json:"environment"`
 	AllowInstructions       string `json:"allowInstructions"`

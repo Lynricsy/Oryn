@@ -48,14 +48,14 @@ func TestGateSettingsDefaults(t *testing.T) {
 	got.UpdatedAt = 0
 	assert.Equal(t, db.GateSetting{
 		ID: 1, Mode: "auto", ToolRules: "[]", UntrustedServers: "[]", QuotaHourly: 100, QuotaNewRecipientsDaily: 50,
-		QuotaPerMessage: 50, Identities: "[]", AllowInstructions: "[]", BlockInstructions: "[]",
+		QuotaPerMessage: 50, BulkDeleteThreshold: 10, Identities: "[]", AllowInstructions: "[]", BlockInstructions: "[]",
 	}, got)
 
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO gate_settings (id, updated_at) VALUES (2, 1)`)
 	assert.Error(t, err, "只允许 id = 1")
 	put := db.PutGateSettingsParams{
 		Mode: "allow", ToolRules: `[{"surface":"mcp","target":"mail/delete","decision":"deny"}]`, UntrustedServers: `["shop"]`,
-		QuotaHourly: 10, QuotaNewRecipientsDaily: 5, QuotaPerMessage: 3, Identities: `["me@x.com"]`, Environment: "同事在 x.com",
+		QuotaHourly: 10, QuotaNewRecipientsDaily: 5, QuotaPerMessage: 3, BulkDeleteThreshold: 4, Identities: `["me@x.com"]`, Environment: "同事在 x.com",
 		AllowInstructions: `[{"text":"发给同事可以","createdAt":1}]`, BlockInstructions: `["不许群发"]`, UpdatedAt: 3,
 	}
 	bad := put
@@ -70,7 +70,7 @@ func TestGateSettingsDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, db.GateSetting{
 		ID: 1, Mode: put.Mode, ToolRules: put.ToolRules, UntrustedServers: put.UntrustedServers, QuotaHourly: 10,
-		QuotaNewRecipientsDaily: 5, QuotaPerMessage: 3, Identities: put.Identities, Environment: put.Environment,
+		QuotaNewRecipientsDaily: 5, QuotaPerMessage: 3, BulkDeleteThreshold: 4, Identities: put.Identities, Environment: put.Environment,
 		AllowInstructions: put.AllowInstructions, BlockInstructions: put.BlockInstructions, UpdatedAt: 3,
 	}, got)
 
