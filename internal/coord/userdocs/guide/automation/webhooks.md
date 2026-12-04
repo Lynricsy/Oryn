@@ -85,10 +85,12 @@ Webhook 触发的运行按不可信输入处理。同一定时按时与手动触
 - GitHub 只用 Agent 账号。Agent 账号未连接或需要重新授权时，这次运行失败（`github_agent_required`），不回退到你的账号。见 [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md)。
 - SSH 只能用允许全自动线程使用的主机。见 [SSH 主机](skill://oryn-docs/guide/automation/ssh-hosts.md)。
 - 开着「交给助手」时，结果只交给[主线](skill://oryn-docs/guide/assistant/mainline.md)受限的一轮：只能读、能 `stay_silent`。
+- 不用浏览器 Profile，包括项目默认 Profile。
+- 线程的环境默认拿不到你的任何凭据：全局密钥、项目环境变量、Git 主机令牌、`proxy` 模式密钥、MCP 与记忆都不给，只保留模型、Agent 账号的 GitHub 与本项目的托管仓库；也不认领预热池、不用项目快照，冷启动更慢。需要的条目在项目设置「环境」→「外部触发线程可用的凭据」里逐项允许，见[协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md#不可信线程的环境拿不到你的凭据)。
 
 > **警告**
 >
-> 项目级密钥与环境变量照常注入该项目的线程：能调用这个地址的人，就能把内容送到一个拿得到这些值的 Agent 面前。处理外部输入的定时放在不带敏感密钥的项目里。签名、数据块标签与运行前闸门只决定谁能触发、要不要运行，不能代替上面这些凭据与权限限制。
+> 在「外部触发线程可用的凭据」里允许的值会进入 Webhook 运行的环境：能调用这个地址的人，就能把内容送到一个拿得到这些值的 Agent 面前。只允许必需的条目。签名、数据块标签与运行前闸门只决定谁能触发、要不要运行，不能代替上面这些凭据与权限限制。
 
 ## 限制
 

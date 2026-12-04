@@ -1,6 +1,6 @@
 # 设置页索引
 
-「设置」的 21 个分区与项目设置的 7 个分组：名称、地址、管什么、对应的指南。
+「设置」的 23 个分区与项目设置的 7 个分组：名称、地址、管什么、对应的指南。
 
 在线版（带截图）：https://docs.oryn.best/reference/ui/settings/
 
@@ -15,6 +15,7 @@
 | 名称 | 地址 | 管什么 | 指南 |
 |---|---|---|---|
 | 账户与设备 | `/settings/account` | 头像、设备配对与吊销、退出登录、更换服务器、Passkey、恢复码 | [浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md) |
+| 访问令牌 | `/settings/access-tokens` | 外部集成用的访问令牌（`oat_…`）：新建（作用域、项目、有效期）、列表、吊销、审计；只能在浏览器里已登录的网页上管理 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md)、[API 使用约定](skill://oryn-docs/reference/api-guide.md) |
 | 外观 | `/settings/appearance` | 明暗主题、主题色、壁纸、图标、语言、布局与侧栏 | [浏览器：登录、设备与外观](skill://oryn-docs/guide/clients/web.md) |
 | 输入与快捷键 | `/settings/input` | 发送键、快捷键一览、消息预测、新对话默认对象、选区动作 | [输入框](skill://oryn-docs/guide/threads/composer.md)、[选区动作与右键菜单](skill://oryn-docs/guide/threads/selection-actions.md)、[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md) |
 | 通知与预算 | `/settings/notifications` | 推送渠道（Telegram、Webhook、ntfy、Bark 等）、花费预算与告警 | [通知渠道](skill://oryn-docs/guide/automation/notifications.md)、[成本统计与预算](skill://oryn-docs/guide/automation/stats.md) |
@@ -49,6 +50,7 @@
 | 名称 | 地址 | 管什么 | 指南 |
 |---|---|---|---|
 | 分享与 Artifacts | `/settings/sharing` | 公开分享链接、Artifacts 的自动发布与页面能力授权 | [公开分享线程](skill://oryn-docs/guide/threads/sharing.md)、[发布 Artifact 与页面能力](skill://oryn-docs/guide/artifacts/publishing.md) |
+| 隐私与数据 | `/settings/privacy` | 第三方 AI 接收方与同意时间、撤回同意、推送网关、隐私政策 | [隐私政策](skill://oryn-docs/privacy/index.md) |
 | 关于 | `/settings/about` | 版本、协调宿主 | [协调宿主](skill://oryn-docs/admin/components/coordinator.md) |
 
 ## 旧地址
@@ -74,7 +76,7 @@
 | 名称 | 分组 | 管什么 | 指南 |
 |---|---|---|---|
 | 概览 | `overview` | 名称、图标、描述、仓库地址与基线分支、git 作者；「仓库镜像」卡（外部仓库）或「托管仓库」卡；「危险操作」里的归档 / 取消归档与删除项目 | [创建与管理项目](skill://oryn-docs/guide/projects/manage.md)、[托管仓库](skill://oryn-docs/guide/projects/hosted-repo.md) |
-| 环境 | `environment` | 默认模型供应商、环境类型、浏览器 Profile、浅克隆、setup 与 resume 脚本；最近一次环境 setup 的结果；「快照与预热」 | [环境配置](skill://oryn-docs/guide/projects/environment.md) |
+| 环境 | `environment` | 默认模型供应商、环境类型、浏览器 Profile、浅克隆、setup 与 resume 脚本；最近一次环境 setup 的结果；「快照与预热」；「外部触发线程可用的凭据」（不可信线程可用的密钥、Git 主机、MCP 与记忆，默认全不勾） | [环境配置](skill://oryn-docs/guide/projects/environment.md)、[协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md) |
 | Agent | `agent` | 项目级 Agent 配置与项目记忆开关 | [项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md)、[记忆](skill://oryn-docs/guide/agent/memory.md) |
 | GitHub | `github` | 仓库绑定、事件回流、触发规则与推送门禁；仓库不在 GitHub 上时只给出改仓库地址的入口 | [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md)、[GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
 | 定时任务 | `schedules` | 本项目的定时任务 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
