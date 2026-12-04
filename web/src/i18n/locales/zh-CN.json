@@ -6084,7 +6084,8 @@
 			"delete_schedule": "删除定时「{{targetLabel}}」？",
 			"api_call": "允许助手执行「{{targetLabel}}」？",
 			"update_profile": "允许助手修改自己的身份（{{targetLabel}}）？",
-			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？"
+			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？",
+			"set_schedule": "允许助手设置定时「{{targetLabel}}」？（这一轮不是你发起的）"
 		}
 	},
 	"library": {

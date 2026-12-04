@@ -6084,7 +6084,8 @@
 			"delete_schedule": "Delete schedule “{{targetLabel}}”?",
 			"api_call": "Allow the assistant to run “{{targetLabel}}”?",
 			"update_profile": "Let the assistant change its identity ({{targetLabel}})?",
-			"write_skill": "Let the assistant change its skill “{{targetLabel}}”?"
+			"write_skill": "Let the assistant change its skill “{{targetLabel}}”?",
+			"set_schedule": "Let the assistant set the schedule “{{targetLabel}}”? (You didn't start this turn.)"
 		}
 	},
 	"library": {
