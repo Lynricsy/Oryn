@@ -316,8 +316,9 @@ ALTER TABLE orb_desktops     ADD COLUMN proxy_state TEXT;    -- orbd 上报的�
   - absolute-form（`http://…`）→ `httputil.ReverseProxy`，Transport 的 `DialContext` 用同一个 `dial`，`Proxy: nil`，去掉 `Proxy-Connection` 与 hop-by-hop 头。
   - origin-form 请求 → 400。
 - 状态：`proxyState{mode: unconfigured|direct|proxy; name, source string; gen uint64; lastErr *apigen.OrbDesktopProxyError}`。
-- `dial(ctx, target string, desktop bool) (net.Conn, error)`：
-  - 非桌面来源（D5）→ 直连。
+- `dial(ctx, target string, origin connOrigin) (net.Conn, error)`：
+  - `originOther`（确认是桌面以外的进程，D5）→ 直连；
+  - `originDesktop` 与 `originUnknown` → 按当前模式处理。也就是代理开启时，查不出来源的连接**一律走代理，绝不直连**；直连模式下三态结果相同。
   - `unconfigured` → `errProxyUnconfigured`，CONNECT 回 503 并带头 `X-Oryn-Proxy-Error: proxy_unconfigured`。
   - `direct` → `net.Dialer{Timeout: 15s}`，DNS 由 orb 的解析器负责。
   - `proxy` → `openProxyStream`：`waitConn` 最多 10s，否则 `link_down`；`sess.Open` 流头 `{t: "browser_proxy", target}`；读应答行，期限 25s；`ok=false` 时记 `lastErr`。
@@ -333,7 +334,12 @@ ALTER TABLE orb_desktops     ADD COLUMN proxy_state TEXT;    -- orbd 上报的�
     - 下载中断，Chromium 可以从中断处续传，前提是服务端支持 Range。
   - 浏览器不重启，Cookie 与标签页都不变。
   - 界面在切换后提示「进行中的连接已断开，必要时刷新页面」。
-- **来源归属**（D5 的建议方案）：`attributeConn(remote *net.TCPAddr) (desktop bool)`。先在 `/proc/net/tcp` 和 `/proc/net/tcp6` 里查到 inode，再在桌面浏览器进程组的成员里找 `socket:[inode]`。上次命中的 pid 先查；成员列表缓存 2s，未命中时刷新一次。浏览器没在运行时，结果一律为非桌面。
+- **来源归属**（D5 的建议方案）：`type connOrigin uint8`，取值 `originDesktop`、`originOther`、`originUnknown`；`attributeConn(remote *net.TCPAddr) connOrigin`。
+  - 在 `/proc/net/tcp` 和 `/proc/net/tcp6` 里按对端端口查到 inode，再找持有 `socket:[inode]` 的进程：持有者在桌面浏览器进程组里 → `originDesktop`；**找到持有者且确认它不在该进程组** → `originOther`。
+  - 下面这些一律是 `originUnknown`，不能当成 `originOther`：读 `/proc/net/tcp*` 或 `/proc/<pid>/fd` 失败（权限、`ENOENT`、进程已退出）；inode 没找到；持有者没找到（连接建立与扫描之间的竞态）；桌面浏览器正在启动、重启或刚退出（`launchBrowser` 到 DevTools 就绪之间、以及退出后 5s 内）。
+  - 上次命中的 pid 先查；成员列表缓存 2s，未命中时刷新一次再判，仍未命中才落到 `originUnknown`。
+  - 每次 `originUnknown` 计数并随 `desktop.state.proxy` 上报（`unknownConns`），便于发现归属长期失效。
+  - 测试用 `Config.ProcRoot`（默认 `/proc`）注入假的 procfs 目录。
 - **ctl**：`runtime.go` 增加 `case string(apigen.MethodDesktopProxy)`，解析 `LinkCtlDesktopProxyParams{mode: direct|proxy, proxyName?, source}`，应用后返回 `LinkCtlOkResult`。桌面未启用时同样接受：转发器不依赖桌面，归属规则对所有非桌面来源都是直连。
 - **特性检测**：`browserPolicyOK(path, port) bool` 读 `browserPolicyPath`（默认 `/etc/chromium/policies/managed/oryn.json`，`Config.BrowserPolicyPath` 可覆盖，供测试）。下面几项全都满足才在 hello 上报 `browser-proxy`：
   - `ProxyMode == "fixed_servers"`；
@@ -490,7 +496,7 @@ browser_proxy:
      6. `http://127.0.0.1:<p>/` 与 `http://localhost:<p>/` 不经过代理。
      7. 并发打开 60 条到不同主机的长轮询，代理上同时在线的连接数大于 32（`MaxConnectionsPerProxy` 生效）。
      8. 设计预览用的 headless Chromium 同样读取这份策略。
-     9. D5 归属：在桌面浏览器进程组里找到持有代理对端 socket 的 pid，打印 `/proc/<pid>/fd` 是否可读和单次查找的 p99。
+     9. D5 归属：在桌面浏览器进程组里找到持有代理对端 socket 的 pid，打印 `/proc/<pid>/fd` 是否可读和单次查找的 p99。另测两种情形并记录归属结果：(a) 浏览器重启：一边持续发请求一边 `kill` 桌面 Chromium 并立即重新拉起，重启窗口内所有连接的归属都是 `originDesktop` 或 `originUnknown`，没有一条是 `originOther`；(b) `/proc` 不可读：把 `ProcRoot` 指向一个权限 000 的目录，归属全部为 `originUnknown`。
      10. 如果 orb 里有 Playwright 自带的 Chromium，检查它是否读这份策略。
    - 验收：`sudo install -m0644 images/orb/chromium-policy.json /etc/chromium/policies/managed/oryn.json && ORYN_M36_CHROMIUM=1 go test ./internal/orbdrt/ -run TestBrowserProxyChromiumProbe -count=1 -v` 通过，验完恢复原策略文件。第 1–8 项必须全部通过，否则先调整策略再进 S3；第 9、10 项的结果用来定 D5。不带环境变量时 `go test ./internal/orbdrt/ -run TestBrowserProxyChromiumProbe` 显示 skip。
 2. **S2 Profile 元数据与站点数**
@@ -509,7 +515,8 @@ browser_proxy:
    - S1 的探针改为驱动真实的转发器。
    - openapi：`desktop.proxy`、`LinkCtlDesktopProxyParams`、`OrbDesktopProxyState`、hello 特性。
    - 验收：
-     - `go test ./internal/orbdrt/ -run 'TestBrowserProxy' -count=1`。用例覆盖：`unconfigured` 回 503；直连 CONNECT 与 absolute-form 能通；切换模式后旧连接在 1s 内关闭；端口在 `reservedPort` 里，portal 拒绝它；策略不符时 hello 不带 `browser-proxy`；非桌面来源走直连。
+     - `go test ./internal/orbdrt/ -run 'TestBrowserProxy' -count=1`。用例覆盖：`unconfigured` 回 503；直连 CONNECT 与 absolute-form 能通；切换模式后旧连接在 1s 内关闭；端口在 `reservedPort` 里，portal 拒绝它；策略不符时 hello 不带 `browser-proxy`；归属三态（用假 procfs）：持有者在进程组内 → `originDesktop`，确认在组外 → `originOther`，`/proc` 读失败、inode 缺失、持有者缺失、浏览器重启窗口 → `originUnknown`。
+     - S5 补对应的代理模式断言：代理开启时 `originUnknown` 的连接经 link 走代理、**从不直连**（fake 直连拨号器记录调用次数为 0），`originOther` 才直连。
      - `go test ./internal/orbs/ -run 'TestHelloDesktopProxy' -count=1`：`desktop.proxy` 在 `prepared` 关闭之前发出，orbd 不支持时不发。
      - `go vet ./...`、`make check-gen` 通过。
      - 换上新镜像的 orb 里，桌面 Chromium 能正常打开 https 站点。
