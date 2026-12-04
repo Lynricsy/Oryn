@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,24 @@ func TestActiveBranch(t *testing.T) {
 	assert.Equal(t, []string{"r3"}, ids(ActiveBranch(broken, nil)))
 	assert.Empty(t, ActiveBranch(nil, nil))
 	assert.Empty(t, ActiveBranch(broken, new("")))
+
+	// 旧文件末条写在活动分支之外（迟到的 model_usage，parentId 与 activeLeafId 不同）：按 activeLeafId 定该文件的叶子，同 Web 的 branchPath
+	off := []Entry{
+		{Seq: 1, File: "a.jsonl", EntryID: "u1", Type: "message"},
+		{Seq: 2, File: "a.jsonl", EntryID: "x1", ParentID: new("u1"), Type: "message"},
+		{Seq: 3, File: "a.jsonl", EntryID: "x2", ParentID: new("u1"), Type: "message"},
+		{Seq: 4, File: "a.jsonl", EntryID: "m", ParentID: new("x1"), Type: "model_usage", Payload: json.RawMessage(`{"type":"model_usage","activeLeafId":"x2"}`)},
+		{Seq: 5, File: "b.jsonl", EntryID: "v1", Type: "message"},
+	}
+	assert.Equal(t, []string{"u1", "x2", "v1"}, ids(ActiveBranch(off, new("v1"))))
+	assert.Equal(t, []string{"u1", "x2", "v1"}, ids(ActiveBranch(off, nil)))
+	assert.Equal(t, []int64{4, 5}, slices.Sorted(slices.Values(FileTailSeqs(off))))
+	// activeLeafId 为 null：该文件不贡献条目
+	off[3].Payload = json.RawMessage(`{"type":"model_usage","activeLeafId":null}`)
+	assert.Equal(t, []string{"v1"}, ids(ActiveBranch(off, new("v1"))))
+	// 不带 Payload（只取了链路）时照旧沿末条的 parentId 回溯
+	off[3].Payload = nil
+	assert.Equal(t, []string{"u1", "x1", "m", "v1"}, ids(ActiveBranch(off, new("v1"))))
 }
 
 func TestParseMessageAndLineText(t *testing.T) {

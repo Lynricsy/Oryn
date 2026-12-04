@@ -98,3 +98,46 @@ func TestSubscribeTailWindowTrail(t *testing.T) {
 	bSnap := b.next(func(m msg) bool { return m.Type == "thread.snapshot" })
 	assert.NotContains(t, string(bSnap.raw), "windowTrail")
 }
+
+// 跨文件：旧主会话文件的末条是迟到的 model_usage（parentId 指向废弃分支，activeLeafId 指向活动分支），新文件的窗口里只有普通消息。
+// 窗口前的轨迹按 activeLeafId 定旧文件的叶子（同 Web 的 branchPath），取活动分支上的记录而不是废弃分支上的。
+func TestSubscribeTailWindowTrailOffBranchTail(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	const id = "T-tail-trail-files"
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: id, Title: "seeded", TitleSource: "auto", State: "idle", SessionDir: "/x", CreatedAt: 1, UpdatedAt: 1}))
+	put := func(file, eid, parent, typ, payload string) int64 {
+		var pp *string
+		if parent != "" {
+			pp = new(parent)
+		}
+		seq, err := e.st.Q.UpsertEntry(ctx, db.UpsertEntryParams{ThreadID: id, File: file, EntryID: eid, ParentID: pp, Type: typ, Payload: []byte(payload)})
+		require.NoError(t, err)
+		return seq
+	}
+	const msgPayload = `{"type":"message","message":{"role":"user","content":"hi"}}`
+	const sourceRec = `{"type":"custom","customType":"oryn-model-source","data":{"v":1,"source":"role","model":"p/m","role":"%s"}}`
+	put("a.jsonl", "u0", "", "message", msgPayload)
+	put("a.jsonl", "srcB", "u0", "custom", fmt.Sprintf(sourceRec, "Gone"))
+	put("a.jsonl", "aB", "srcB", "message", msgPayload)
+	srcA := put("a.jsonl", "srcA", "u0", "custom", fmt.Sprintf(sourceRec, "Mare"))
+	put("a.jsonl", "aA", "srcA", "message", msgPayload)
+	put("a.jsonl", "usage", "aB", "model_usage", `{"type":"model_usage","parentId":"aB","activeLeafId":"aA"}`)
+	parent := ""
+	for i := range 150 {
+		eid := fmt.Sprintf("n%03d", i)
+		put("b.jsonl", eid, parent, "message", msgPayload)
+		parent = eid
+	}
+	require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &parent, ID: id}))
+
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0, "tail": 100})
+	snap := a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	require.Positive(t, snap.WindowStart)
+	seqs := make([]int64, 0, len(snap.WindowTrail))
+	for _, en := range snap.WindowTrail {
+		seqs = append(seqs, en.Seq)
+	}
+	assert.Equal(t, []int64{srcA}, seqs)
+}

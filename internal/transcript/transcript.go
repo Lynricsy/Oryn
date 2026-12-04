@@ -33,11 +33,13 @@ func IsMainFile(file string) bool {
 func isSynthetic(id string) bool { return strings.HasPrefix(id, "__") }
 
 // ActiveBranch 返回活动分支上的主会话条目：主会话文件按首次出现的 seq 拼接；
-// 含 leaf 的文件从 leaf 沿 parentId 回溯，其余文件从其最后一条（按输入顺序）回溯。
+// 含 leaf 的文件从 leaf 沿 parentId 回溯，其余文件从其最后一条（按输入顺序）回溯。最后一条带 `activeLeafId`
+// （写在活动分支之外的条目，如迟到的 model_usage）时改从它指向的条目回溯，指向 null 或本文件里没有的条目时该文件不贡献条目
+// （与 web/src/state/transcript.ts 的 branchPath 一致；只看得到 Payload 时生效，见 FileTailSeqs）。
 // leaf 为 nil 表示叶子未知（各文件都从最后一条回溯）；指向 "" 表示明确的空分支（回退到了会话的第一条消息之前）：
 // 当前会话文件（最晚开始的主会话文件）不贡献条目，更早的文件照常。
 // 合成 id 的条目与子 agent 文件不在结果里；遇到环或断链即停止回溯。
-// 只用到 Seq / File / EntryID / ParentID（Payload 可为空），输入应按 seq 升序。
+// 只用到 Seq / File / EntryID / ParentID 与各文件最后一条的 Payload（其余 Payload 可为空），输入应按 seq 升序。
 func ActiveBranch(entries []Entry, leaf *string) []Entry {
 	type fileEntries struct {
 		first int64
@@ -70,6 +72,9 @@ func ActiveBranch(entries []Entry, leaf *string) []Entry {
 			break
 		}
 		start := f.last
+		if to, off := offBranchLeaf(f.byID[f.last].Payload); off {
+			start = to
+		}
 		if leaf != nil {
 			if _, ok := f.byID[*leaf]; ok {
 				start = *leaf
@@ -92,6 +97,37 @@ func ActiveBranch(entries []Entry, leaf *string) []Entry {
 		for i := len(chain) - 1; i >= 0; i-- {
 			out = append(out, chain[i])
 		}
+	}
+	return out
+}
+
+// offBranchLeaf 读条目的 `activeLeafId`：off 表示字段存在（条目不在活动分支上），to 是它指向的条目（null 或非字符串为 ""）。
+func offBranchLeaf(payload json.RawMessage) (to string, off bool) {
+	if len(payload) == 0 {
+		return "", false
+	}
+	var h struct {
+		ActiveLeafID json.RawMessage `json:"activeLeafId"`
+	}
+	if json.Unmarshal(payload, &h) != nil || len(h.ActiveLeafID) == 0 {
+		return "", false
+	}
+	_ = json.Unmarshal(h.ActiveLeafID, &to)
+	return to, true
+}
+
+// FileTailSeqs 返回每个主会话文件最后一条非合成条目的 seq：只取了链路（不带 Payload）的调用方补上这些条目的 Payload，
+// ActiveBranch 才能认出写在活动分支之外的末条。
+func FileTailSeqs(entries []Entry) []int64 {
+	last := map[string]int64{}
+	for _, e := range entries {
+		if IsMainFile(e.File) && !isSynthetic(e.EntryID) {
+			last[e.File] = e.Seq
+		}
+	}
+	out := make([]int64, 0, len(last))
+	for _, seq := range last {
+		out = append(out, seq)
 	}
 	return out
 }
