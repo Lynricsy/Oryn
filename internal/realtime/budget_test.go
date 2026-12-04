@@ -112,3 +112,33 @@ func TestWaitReplayFollowsWrites(t *testing.T) {
 	c.close(websocket.StatusNormalClosure, "")
 	assert.ErrorIs(t, c.waitReplay(ctx, -1), context.Canceled, "连接关闭后不再等待")
 }
+
+// 无需补发的订阅（afterSeq = lastSeq）同样受补发流控：此前的快照未写出时不再取、不再排入新快照，
+// 慢连接上反复 sub 不会无限积压。svc 为 nil：越过等待就会 panic。
+func TestSubscribeWaitsForPendingSnapshot(t *testing.T) {
+	h := &Hub{MaxPending: 100}
+	c := serverConn(t, h) // 不跑 writeLoop：模拟不读的慢客户端
+	c.sendReplay(map[string]string{"pad": strings.Repeat("x", 1000)})
+	c.mu.Lock()
+	before := c.replay
+	c.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { done <- h.subscribe(c, "T-1", 5, nil, 0) }()
+	select {
+	case err := <-done:
+		t.Fatalf("积压未回落时订阅不应继续：%v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	c.mu.Lock()
+	assert.Equal(t, before, c.replay, "没有排入新快照")
+	c.mu.Unlock()
+
+	c.close(websocket.StatusNormalClosure, "")
+	select {
+	case err := <-done:
+		assert.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("连接关闭后订阅应立即返回")
+	}
+}
