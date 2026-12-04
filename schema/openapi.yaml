@@ -34,6 +34,10 @@ tags:
     description: Passkey 初始化、登录、恢复码
   - name: devices
     description: 设备配对与吊销
+  - name: access-tokens
+    description: 访问令牌（M38：外部集成调用对外线程 API 的凭据，只在网页上管理）
+  - name: external
+    description: 对外线程 API（M38：只接受访问令牌 `Bearer oat_…`）
   - name: projects
     description: 项目
   - name: providers
@@ -661,6 +665,182 @@ paths:
         - deviceBearer: []
       responses:
         '204': { description: 已吊销 }
+        default: { $ref: '#/components/responses/Error' }
+
+  # ---------------------------------------------------------------- access-tokens（M38）
+  /api/v1/access-tokens:
+    get:
+      tags: [access-tokens]
+      operationId: listAccessTokens
+      summary: 访问令牌列表（含已吊销与已过期）
+      description: 只接受完整网页会话（App 会话、恢复会话、设备令牌、访问令牌 → 403 `forbidden`）；全局助手也可读。永远不含哈希与明文。
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: 按创建时间倒序
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessTokenList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [access-tokens]
+      operationId: createAccessToken
+      summary: 新建访问令牌（明文只返回这一次）
+      description: |
+        只接受完整网页会话，且要求 5 分钟内验证过身份（否则 403 `reauth_required`）。
+        名称去空白后 1–64 个字符、不含控制字符；至少一个作用域；`expiresInDays` 1–365（缺省 90，不提供永不过期）；
+        `projectIds` 缺省 = 不限项目，给出时项目必须存在且未归档。未吊销且未过期的令牌最多 50 个，超出 → 409 `token_limit`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessTokenCreate' }
+      responses:
+        '201':
+          description: 已创建；`secret` 只在这里出现一次
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessTokenCreated' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/access-tokens/audit:
+    get:
+      tags: [access-tokens]
+      operationId: listAccessTokenAudit
+      summary: 访问令牌审计（按时间倒序，保留 90 天）
+      description: |
+        主体要求同 `listAccessTokens`。记录签发、吊销、建线程、追加消息（成功与失败）与被拒绝的请求（每令牌每分钟最多一条）；
+        读操作不逐条记录。`detail` 只有摘要（长度与哈希前缀、被拒的方法与路径），从不含消息正文。
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: token
+          in: query
+          description: 只看这个令牌
+          schema: { $ref: '#/components/schemas/AccessTokenId' }
+        - name: before
+          in: query
+          description: 只返回 id 小于该值的记录（分页游标）
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: 审计记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessTokenAuditList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/access-tokens/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/AccessTokenIdPath' }
+    delete:
+      tags: [access-tokens]
+      operationId: revokeAccessToken
+      summary: 吊销访问令牌（即时生效，之后该令牌的请求返回 401）
+      description: |
+        网页主体要求完整网页会话且 5 分钟内验证过身份（否则 403 `reauth_required`）；全局助手经确认卡吊销，不要求重新验证。
+        不存在 → 404；已吊销时幂等。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+      responses:
+        '204': { description: 已吊销 }
+        default: { $ref: '#/components/responses/Error' }
+
+  # ---------------------------------------------------------------- external（M38 对外线程 API）
+  /api/v1/external/threads:
+    post:
+      tags: [external]
+      operationId: externalCreateThread
+      summary: 用访问令牌新建线程（作用域 `threads:write`）
+      description: |
+        只接受访问令牌（其它主体 → 403 `token_required`），请求体上限 256 KiB。线程一律受限：新建 orb、不用浏览器 Profile、全自动、
+        不可信（GitHub 只用 Agent 账号，未连接 → 409 `github_agent_required`），`message` 包进不可信数据块后作为首条消息。
+        `project` 可给 id 或名称（未知或已归档 → 404 `not_found`）；限定项目的令牌不在白名单里 → 403 `project_not_allowed`，
+        不给 → 400 `project_required`。每令牌每小时建线程数受 `access_tokens.threads_per_hour` 限制，超出 → 429 `thread_quota_exceeded`（带 `Retry-After`）。
+      security:
+        - accessTokenBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExternalCreateThreadRequest' }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalThread' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/external/threads/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [external]
+      operationId: externalGetThread
+      summary: 读本令牌所建线程的状态（作用域 `threads.meta:read`）
+      description: |
+        只能读同一令牌建的线程，其它线程一律 404 `not_found`（不区分不存在与无权）。令牌另有 `threads.contents:read` 时附 `lastAssistantText`。
+      security:
+        - accessTokenBearer: []
+      responses:
+        '200':
+          description: 线程状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalThread' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/external/threads/{id}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [external]
+      operationId: listExternalThreadMessages
+      summary: 读本令牌所建线程的消息（作用域 `threads.contents:read`）
+      description: |
+        活动分支上的 user 与 assistant 消息，旧在前；工具结果不外露。读回的 user 消息是转录原文，含不可信数据块的包裹。
+        `cursor` 指向上一页最后一条；它已不在活动分支上时 → 409 `cursor_invalid`，从头读。本页有消息时总返回 `nextCursor`，便于轮询新消息。
+      security:
+        - accessTokenBearer: []
+      parameters:
+        - name: cursor
+          in: query
+          description: 上一页的 `nextCursor`；缺省从头读
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: 一页消息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalMessagePage' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [external]
+      operationId: postExternalThreadMessage
+      summary: 向本令牌所建线程追加消息（作用域 `threads:write`）
+      description: |
+        以自动化身份投递（同定时任务：不清未读、支持 `[SILENT]`），正文包进不可信数据块。线程已归档或没有 orb → 409，队列已满 → 429 `queue_full`。
+      security:
+        - accessTokenBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExternalPostMessageRequest' }
+      responses:
+        '202':
+          description: 已接受（排队或已投递）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalMessageAccepted' }
         default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- projects
@@ -8714,6 +8894,10 @@ components:
       type: http
       scheme: bearer
       description: 设备令牌 `odt_…`
+    accessTokenBearer:
+      type: http
+      scheme: bearer
+      description: 访问令牌 `oat_…`（M38）；只能调用 `external` tag 下的操作，其余接口一律 403 `token_forbidden`
     providerBearer:
       type: http
       scheme: bearer
@@ -8733,6 +8917,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/DeviceId' }
+    AccessTokenIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/AccessTokenId' }
     ProjectIdPath:
       name: id
       in: path
@@ -9181,6 +9370,10 @@ components:
       type: string
       pattern: '^dev_[0-9A-Z]{26}$'
       description: '`dev_<ulid>`'
+    AccessTokenId:
+      type: string
+      pattern: '^tok_[0-9A-Z]{26}$'
+      description: '`tok_<ulid>`'
     JobId:
       type: string
       pattern: '^job_[0-9A-Z]{26}$'
@@ -9299,6 +9492,11 @@ components:
             M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
             `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，目标 provider 与来源不同）、`swap_same_type`（400）、
             `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
+            M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
+            `token_required`（403，对外线程接口只接受访问令牌）、`token_limit`（409，有效的访问令牌已达 50 个）、`token_not_allowed`（403，portal 主机上带了访问令牌）、
+            `project_not_allowed`（403，项目不在令牌的白名单里）、`project_required`（400，限定项目的令牌建线程时没给项目）、
+            `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
+            `rate_limited`（429）与 `github_agent_required`（409）同上。
         message:
           type: string
     HealthResponse:
@@ -9631,6 +9829,202 @@ components:
           type: string
           description: '`odt_…`，只返回这一次'
         device: { $ref: '#/components/schemas/Device' }
+
+    # ============================================================ 访问令牌与对外线程 API（M38）
+    AccessTokenScope:
+      type: string
+      description: '`threads:write` 建线程与追加消息；`threads.meta:read` 读线程状态；`threads.contents:read` 读消息内容'
+      enum: [threads:write, threads.meta:read, threads.contents:read]
+      x-enum-varnames: [AccessTokenScopeThreadsWrite, AccessTokenScopeThreadsMetaRead, AccessTokenScopeThreadsContentsRead]
+    AccessToken:
+      type: object
+      required: [id, name, hint, scopes, projectScoped, createdAt, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/AccessTokenId' }
+        name: { type: string }
+        hint:
+          type: string
+          description: 明文末 4 位，显示为 `oat_…<hint>`
+        scopes:
+          type: array
+          items: { $ref: '#/components/schemas/AccessTokenScope' }
+        projectScoped:
+          type: boolean
+          description: 为真时只能用于 `projectIds` 里的项目；`projectIds` 为空（项目全被删除）时不能用于任何项目，也不能建无项目线程
+        projectIds:
+          type: array
+          description: 限定的项目（项目被删除后从这里消失）；只在 `projectScoped` 为真时给出
+          items: { $ref: '#/components/schemas/ProjectId' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        expiresAt: { $ref: '#/components/schemas/TimestampMs' }
+        lastUsedAt: { $ref: '#/components/schemas/TimestampMs' }
+        revokedAt: { $ref: '#/components/schemas/TimestampMs' }
+    AccessTokenList:
+      type: object
+      required: [tokens]
+      properties:
+        tokens:
+          type: array
+          items: { $ref: '#/components/schemas/AccessToken' }
+    AccessTokenCreate:
+      type: object
+      required: [name, scopes]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        scopes:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AccessTokenScope' }
+        projectIds:
+          type: array
+          minItems: 1
+          description: 限定到这些项目；缺省 = 不限项目
+          items: { $ref: '#/components/schemas/ProjectId' }
+        expiresInDays: { type: integer, minimum: 1, maximum: 365, default: 90 }
+    AccessTokenCreated:
+      type: object
+      required: [token, secret]
+      properties:
+        token: { $ref: '#/components/schemas/AccessToken' }
+        secret:
+          type: string
+          description: '`oat_…`，只返回这一次'
+    AccessTokenAuditEntry:
+      type: object
+      required: [id, at, tokenId, tokenName, action, ip, status, detail, ok]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        tokenId: { type: string }
+        tokenName:
+          type: string
+          description: 记录时的令牌名称快照
+        action:
+          type: string
+          enum: [token_created, token_revoked, create_thread, send_message, denied]
+          x-enum-varnames: [AccessTokenAuditTokenCreated, AccessTokenAuditTokenRevoked, AccessTokenAuditCreateThread, AccessTokenAuditSendMessage, AccessTokenAuditDenied]
+        threadId: { type: string }
+        projectId: { type: string }
+        ip: { type: string }
+        status:
+          type: integer
+          description: HTTP 状态
+        code:
+          type: string
+          description: 错误码；成功时缺省
+        detail:
+          type: string
+          description: 摘要（如 `len=<字节> sha256=<前 12 位>`、被拒的方法与路径），从不含消息正文
+        ok: { type: boolean }
+    AccessTokenAuditList:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/AccessTokenAuditEntry' }
+        nextBefore:
+          type: integer
+          format: int64
+          description: 还有更早的记录时给出，作为下一页的 `before`
+    ExternalCreateThreadRequest:
+      type: object
+      required: [message]
+      additionalProperties: false
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: 首条消息，1–65536 字节的合法 UTF-8；包进不可信数据块后发给 agent
+        project:
+          type: string
+          description: 项目 id 或名称；缺省 = 无项目线程（限定项目的令牌必须给）
+        title: { type: string }
+        labels:
+          type: array
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 64 }
+        model: { $ref: '#/components/schemas/ModelRef' }
+    ExternalThread:
+      type: object
+      required: [id, url, title, labels, archived, createdAt, updatedAt, state, status, settled]
+      properties:
+        id: { $ref: '#/components/schemas/ThreadId' }
+        url:
+          type: string
+          description: 线程在网页上的地址
+        title: { type: string }
+        labels:
+          type: array
+          items: { type: string }
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        archived: { type: boolean }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        state: { $ref: '#/components/schemas/ThreadState' }
+        status:
+          type: string
+          description: |
+            面向调用方的状态：`starting` orb 准备中；`working` 在处理（含消息已排队、orb 唤醒中）；`waiting_for_owner` 在等主人回答；
+            `completed` 本轮已结束；`error` 出错。
+          enum: [starting, working, waiting_for_owner, completed, error]
+          x-enum-varnames: [ExternalThreadStarting, ExternalThreadWorking, ExternalThreadWaitingForOwner, ExternalThreadCompleted, ExternalThreadError]
+        settled:
+          type: boolean
+          description: 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`）
+        lastAssistantText:
+          type: string
+          description: 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出
+    ExternalMessage:
+      type: object
+      required: [id, role, text]
+      properties:
+        id:
+          type: string
+          description: 转录条目 id
+        role:
+          type: string
+          enum: [user, assistant]
+          x-enum-varnames: [ExternalMessageUser, ExternalMessageAssistant]
+        text:
+          type: string
+          description: 文本块原样，工具调用写成 `<tool 名 参数>`，图片写成 `<image>`；单条 ≤32000 字符
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        truncated:
+          type: boolean
+          description: 为真表示 `text` 被截断
+    ExternalMessagePage:
+      type: object
+      required: [messages, hasMore]
+      properties:
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/ExternalMessage' }
+        nextCursor:
+          type: string
+          description: 下一页的 `cursor`；本页有消息时总给出
+        hasMore: { type: boolean }
+    ExternalPostMessageRequest:
+      type: object
+      required: [message]
+      additionalProperties: false
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: 1–65536 字节的合法 UTF-8；包进不可信数据块后投递
+        steer:
+          type: boolean
+          description: 为真且 agent 正在工作时作为插话投递
+    ExternalMessageAccepted:
+      type: object
+      required: [threadId, queued]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        queued:
+          type: boolean
+          description: 恒为 true
 
     # ============================================================ 项目
     Project:
