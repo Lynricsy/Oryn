@@ -281,6 +281,55 @@ func (q *Queries) ListExpiredArchives(ctx context.Context, now int64) ([]Workspa
 	return items, nil
 }
 
+const listRecentArchiveFailures = `-- name: ListRecentArchiveFailures :many
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT ?1
+`
+
+// The newest failed archives (Usage's lastFailures), newest first.
+func (q *Queries) ListRecentArchiveFailures(ctx context.Context, limit int64) ([]WorkspaceArchive, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentArchiveFailures, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkspaceArchive{}
+	for rows.Next() {
+		var i WorkspaceArchive
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrbID,
+			&i.ProjectID,
+			&i.ProviderID,
+			&i.Type,
+			&i.GithubIdentity,
+			&i.Automation,
+			&i.Untrusted,
+			&i.DesktopState,
+			&i.Purpose,
+			&i.State,
+			&i.SizeBytes,
+			&i.ContentSha256,
+			&i.Manifest,
+			&i.ErrorCode,
+			&i.Error,
+			&i.StartedAt,
+			&i.ReadyAt,
+			&i.ExpiresAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReclaimCandidates = `-- name: ListReclaimCandidates :many
 SELECT id, last_activity FROM (
     SELECT o.id,
@@ -457,4 +506,22 @@ func (q *Queries) SumArchiveBytes(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const workspaceArchiveUsage = `-- name: WorkspaceArchiveUsage :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count, CAST(COALESCE(SUM(size_bytes), 0) AS INTEGER) AS total_bytes
+FROM workspace_archives WHERE state IN ('exporting', 'verifying', 'ready')
+`
+
+type WorkspaceArchiveUsageRow struct {
+	Count      int64 `json:"count"`
+	TotalBytes int64 `json:"totalBytes"`
+}
+
+// The archive store's usage (Usage / the total cap): live archives and their bytes.
+func (q *Queries) WorkspaceArchiveUsage(ctx context.Context) (WorkspaceArchiveUsageRow, error) {
+	row := q.db.QueryRowContext(ctx, workspaceArchiveUsage)
+	var i WorkspaceArchiveUsageRow
+	err := row.Scan(&i.Count, &i.TotalBytes)
+	return i, err
 }
