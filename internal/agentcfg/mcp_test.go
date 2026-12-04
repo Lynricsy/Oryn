@@ -1,6 +1,9 @@
 package agentcfg
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,7 +27,8 @@ func TestParseMCP(t *testing.T) {
 	    "off": {"type": "http", "url": "https://off.example.com", "enabled": false},
 	    "hidden": {"type": "http", "url": "https://hidden.example.com"},
 	    "oauthy": {"type": "http", "url": "https://o.example.com", "oauth": {"clientId": "x"}},
-	    "authy": {"type": "http", "url": "https://o.example.com", "auth": {"type": "apikey"}},
+	    "keyed": {"type": "http", "url": "https://k.example.com", "auth": {"type": "apikey"}},
+	    "oauthbad": {"type": "http", "url": "https://u:p@o.example.com", "oauth": {}},
 	    "cmd": {"type": "http", "url": "https://c.example.com", "headers": {"Authorization": "!pass show x"}},
 	    "unset": {"type": "http", "url": "https://u.example.com", "headers": {"Authorization": "Bearer ${MISSING}"}},
 	    "badurl": {"type": "http", "url": "ftp://x"},
@@ -40,7 +44,7 @@ func TestParseMCP(t *testing.T) {
 		byName[s.Name] = s
 		names = append(names, s.Name)
 	}
-	assert.Equal(t, []string{"alpha", "authy", "badurl", "cmd", "local", "nohost", "oauthy", "sse", "unset", "zeta"}, names, "按名字排序，停用与 disabledServers 里的不列")
+	assert.Equal(t, []string{"alpha", "badurl", "cmd", "keyed", "local", "nohost", "oauthbad", "oauthy", "sse", "unset", "zeta"}, names, "按名字排序，停用与 disabledServers 里的不列")
 
 	z := byName["zeta"]
 	assert.True(t, z.Usable)
@@ -49,10 +53,15 @@ func TestParseMCP(t *testing.T) {
 	assert.Equal(t, MCPServer{Name: "alpha", Transport: MCPTransportHTTP, URL: "https://a.example.com/mcp", Headers: map[string]string{}, Usable: true}, byName["alpha"], "缺省 type 但有 url 按 http")
 	assert.True(t, byName["sse"].Usable)
 	assert.Equal(t, MCPTransportSSE, byName["sse"].Transport)
+	assert.True(t, byName["oauthy"].Usable, "OAuth 服务器不再因 oauth 不可用")
+	assert.True(t, byName["oauthy"].OAuth)
+	assert.True(t, byName["keyed"].Usable, "非 oauth 的 auth 不算 OAuth 服务器")
+	assert.False(t, byName["keyed"].OAuth)
+	assert.True(t, byName["oauthbad"].OAuth)
 
 	for name, reason := range map[string]string{
-		"local": MCPReasonStdio, "oauthy": MCPReasonOAuth, "authy": MCPReasonOAuth, "cmd": MCPReasonCommandHeader,
-		"unset": MCPReasonUnresolvedEnv, "badurl": MCPReasonInvalidURL, "nohost": MCPReasonInvalidURL,
+		"local": MCPReasonStdio, "cmd": MCPReasonCommandHeader, "unset": MCPReasonUnresolvedEnv,
+		"badurl": MCPReasonInvalidURL, "nohost": MCPReasonInvalidURL, "oauthbad": MCPReasonInvalidURL,
 	} {
 		s := byName[name]
 		assert.False(t, s.Usable, name)
@@ -60,6 +69,150 @@ func TestParseMCP(t *testing.T) {
 		assert.Nil(t, s.Headers, "不可用的服务器不带头："+name)
 	}
 	assert.Equal(t, MCPTransportStdio, byName["local"].Transport)
+}
+
+// M42 D2：两种写法都识别为 OAuth 服务器；auth 的其余字段与 oauth.clientSecret 的值一律不读，Authorization 头去掉。
+func TestParseMCPOAuth(t *testing.T) {
+	content := []byte(`{
+	  "mcpServers": {
+	    "linear": {"type": "http", "url": "https://MCP.Linear.app/mcp/", "oauth": {"clientId": "${CID}", "scope": "read write", "clientSecret": "plain-sentinel"},
+	               "headers": {"authorization": "Bearer ${TOKEN}", "X-Org": "${ORG}"}},
+	    "notion": {"type": "sse", "url": "https://mcp.notion.com/sse", "auth": {"type": "oauth", "credentialId": "cred-1", "clientId": "dcr-client", "clientSecret": "dcr-secret", "tokenUrl": "http://127.0.0.1:1/token", "resource": "r"}},
+	    "envsecret": {"url": "https://e.example.com/mcp", "oauth": {"clientSecret": "${SECRET}"}},
+	    "empty": {"url": "https://empty.example.com/mcp", "oauth": {}},
+	    "cmdhdr": {"url": "https://c.example.com/mcp", "oauth": {}, "headers": {"X-Key": "!pass show x", "Authorization": "!pass show y"}},
+	    "static": {"type": "http", "url": "https://s.example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}
+	  }
+	}`)
+	env := map[string]string{"TOKEN": "tok-sentinel", "ORG": "acme", "SECRET": "env-sentinel", "CID": "expanded-cid"}
+	got, err := ParseMCP(content, env)
+	require.NoError(t, err)
+	byName := map[string]MCPServer{}
+	for _, s := range got {
+		byName[s.Name] = s
+	}
+
+	canon := "https://mcp.linear.app/mcp"
+	assert.Equal(t, MCPServer{
+		Name: "linear", Transport: MCPTransportHTTP, URL: "https://MCP.Linear.app/mcp/", Headers: map[string]string{"X-Org": "acme"}, Usable: true,
+		OAuth: true, ServerURL: canon, RouteKey: MCPRouteKey(canon), ClientID: "${CID}", Scope: "read write", ClientSecretIgnored: true,
+	}, byName["linear"], "oauth 对象：clientId 取字面值，Authorization 头去掉（大小写不敏感）")
+
+	n := byName["notion"]
+	assert.True(t, n.OAuth && n.Usable, "auth.type = oauth 也识别")
+	assert.Equal(t, MCPTransportSSE, n.Transport)
+	assert.Empty(t, n.ClientID, "auth.clientId 忽略")
+	assert.False(t, n.ClientSecretIgnored, "auth.clientSecret 不算 oauth.clientSecret")
+	assert.Equal(t, "https://mcp.notion.com/sse", n.ServerURL)
+
+	assert.True(t, byName["envsecret"].ClientSecretIgnored)
+	assert.True(t, byName["empty"].OAuth && byName["empty"].Usable, "空 oauth 对象也算")
+	assert.False(t, byName["empty"].ClientSecretIgnored)
+	assert.Equal(t, MCPReasonCommandHeader, byName["cmdhdr"].Reason, "其余头仍按原规则判")
+	assert.False(t, byName["cmdhdr"].Usable)
+
+	s := byName["static"]
+	assert.False(t, s.OAuth)
+	assert.Equal(t, map[string]string{"Authorization": "Bearer tok-sentinel"}, s.Headers, "静态头服务器不受影响")
+
+	dump := fmt.Sprintf("%#v", got)
+	for _, secret := range []string{"plain-sentinel", "env-sentinel", "dcr-secret", "dcr-client", "cred-1", "expanded-cid"} {
+		assert.NotContains(t, dump, secret)
+	}
+	for _, srv := range got {
+		if srv.OAuth {
+			for k := range srv.Headers {
+				assert.NotEqual(t, "authorization", strings.ToLower(k), srv.Name)
+			}
+		}
+	}
+}
+
+// M42：只改写启用的 http / sse OAuth 服务器，其余条目逐字节保留；没有 OAuth 服务器时整个文件字节相同。
+func TestRewriteMCP(t *testing.T) {
+	const base = "http://169.254.0.1:8080"
+	env := map[string]string{"TOKEN": "tok-sentinel", "ORG": "acme", "SECRET": "env-sentinel"}
+
+	for _, plain := range [][]byte{nil, []byte(""), []byte("  \n"), []byte("{\"mcpServers\": {\n  \"s\": {\"url\": \"https://s.example.com\",   \"headers\": {\"Authorization\": \"Bearer ${TOKEN}\"}},\n  \"off\": {\"url\": \"https://o.example.com\", \"enabled\": false, \"oauth\": {}}\n},\n \"disabledServers\": []}")} {
+		out, routes, err := RewriteMCP(plain, env, base)
+		require.NoError(t, err)
+		assert.Equal(t, plain, out, "没有启用的 OAuth 服务器：逐字节相同")
+		assert.Empty(t, routes)
+	}
+	_, _, err := RewriteMCP([]byte(`{"mcpServers": `), env, base)
+	require.Error(t, err)
+
+	content := []byte(`{
+  "x-top": {"keep": [1, 2,   3]},
+  "mcpServers": {
+    "static": {"type": "http",   "url": "https://s.example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}},
+    "linear": {"type": "http", "url": "https://mcp.linear.app/mcp", "timeout": 30000, "enabled": true,
+               "instructions": "use <it>", "requestIdFormat": "number",
+               "oauth": {"clientId": "cid", "clientSecret": "plain-sentinel"},
+               "headers": {"AUTHORIZATION": "Bearer ${TOKEN}", "X-Org": "${ORG}", "X-Missing": "${NOPE}", "X-Def": "${NOPE:-d}"}},
+    "notion": {"type": "sse", "url": "https://mcp.notion.com/sse", "auth": {"type": "oauth", "credentialId": "cred-1"}},
+    "envsecret": {"url": "https://e.example.com/mcp", "oauth": {"clientSecret": "${SECRET}"}, "headers": {"X-Cmd": "!pass show k"}},
+    "local": {"command": "npx", "args": ["x"], "oauth": {}},
+    "off": {"url": "https://off.example.com", "enabled": false, "oauth": {"clientSecret": "off-secret"}}
+  },
+  "disabledServers": ["gone"]
+}`)
+	out, routes, err := RewriteMCP(content, env, base)
+	require.NoError(t, err)
+
+	var names []string
+	for _, r := range routes {
+		names = append(names, r.Name)
+		assert.True(t, r.Usable && r.OAuth, r.Name)
+		assert.Equal(t, MCPRouteKey(r.ServerURL), r.RouteKey, r.Name)
+		for k := range r.Headers {
+			assert.NotEqual(t, "authorization", strings.ToLower(k), "Authorization 不进代理注入的头："+r.Name)
+		}
+	}
+	require.Equal(t, []string{"envsecret", "linear", "notion"}, names, "按名字排序；stdio 与停用的不改写")
+	lin := routes[1]
+	assert.Equal(t, "https://mcp.linear.app/mcp", lin.URL, "URL 是原上游地址")
+	assert.Equal(t, map[string]string{"X-Org": "acme", "X-Def": "d"}, lin.Headers)
+	assert.Equal(t, MCPReasonUnresolvedEnv, lin.Reason, "展开失败的头丢弃并标记")
+	assert.Equal(t, "cid", lin.ClientID)
+	assert.True(t, lin.ClientSecretIgnored)
+	assert.Equal(t, MCPReasonCommandHeader, routes[0].Reason, "命令头丢弃并标记")
+	assert.Empty(t, routes[0].Headers)
+	assert.True(t, routes[0].ClientSecretIgnored)
+	assert.Empty(t, routes[2].Reason)
+
+	// 改写后的文件：OAuth 条目只剩 type、url 与非鉴权字段；其余条目与顶层其它字段逐字节保留。
+	var doc struct {
+		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal(out, &doc))
+	assert.Equal(t, map[string]json.RawMessage{
+		"type": json.RawMessage(`"http"`), "url": json.RawMessage(`"` + base + "/mcp/" + lin.RouteKey + `"`),
+		"enabled": json.RawMessage(`true`), "timeout": json.RawMessage(`30000`),
+		"instructions": json.RawMessage(`"use <it>"`), "requestIdFormat": json.RawMessage(`"number"`),
+	}, doc.MCPServers["linear"])
+	assert.Equal(t, map[string]json.RawMessage{
+		"type": json.RawMessage(`"sse"`), "url": json.RawMessage(`"` + base + "/mcp/" + routes[2].RouteKey + `"`),
+	}, doc.MCPServers["notion"])
+	assert.Equal(t, `"`+base+"/mcp/"+routes[0].RouteKey+`"`, string(doc.MCPServers["envsecret"]["url"]))
+	assert.Equal(t, `"http"`, string(doc.MCPServers["envsecret"]["type"]), "缺省 type 写成 http")
+	for _, keep := range []string{
+		`"x-top": {"keep": [1, 2,   3]}`,
+		`"static": {"type": "http",   "url": "https://s.example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}`,
+		`"local": {"command": "npx", "args": ["x"], "oauth": {}}`,
+		`"off": {"url": "https://off.example.com", "enabled": false, "oauth": {"clientSecret": "off-secret"}}`,
+		`"disabledServers": ["gone"]`,
+	} {
+		assert.Contains(t, string(out), keep)
+	}
+	dump := fmt.Sprintf("%#v", routes)
+	for _, secret := range []string{"plain-sentinel", "env-sentinel", "${SECRET}", "cred-1", "!pass"} {
+		assert.NotContains(t, dump, secret)
+	}
+	// 静态头服务器原样保留（含其 ${TOKEN} 引用），OAuth 条目里的 Authorization 与 secret 不再出现。
+	for _, secret := range []string{"plain-sentinel", "env-sentinel", "${SECRET}", "cred-1", "tok-sentinel", "!pass", "AUTHORIZATION"} {
+		assert.NotContains(t, string(out), secret)
+	}
 }
 
 // M42：同一服务器的不同写法得到同一个规范 URL 与路由键；查询串不同则键不同。

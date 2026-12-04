@@ -1,6 +1,7 @@
 package agentcfg
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,34 +31,64 @@ const (
 	MCPTransportStdio = "stdio"
 )
 
-// MCP 服务器对全局助手不可用的原因（M19）。
+// MCP 服务器对全局助手不可用的原因（M19）。RewriteMCP 也用 command_header / unresolved_env 标记被丢弃的头（M42）。
 const (
 	MCPReasonStdio         = "stdio"
-	MCPReasonOAuth         = "oauth"
 	MCPReasonCommandHeader = "command_header"
 	MCPReasonUnresolvedEnv = "unresolved_env"
 	MCPReasonInvalidURL    = "invalid_url"
 )
 
-// MCPServer 是全局 mcp.json 里一个启用的服务器。Usable 为真时 URL 与 Headers 可直接用于出站（头里的环境变量已展开）；
+// MCPServer 是 mcp.json 里一个启用的服务器。Usable 为真时 URL 与 Headers 可直接用于出站（头里的环境变量已展开）；
 // 为假时 Reason 给出原因，Headers 为空。
+//
+// OAuth 为真表示它走控制面统一的 OAuth（M42，D2）：ServerURL 是规范 URL，RouteKey 是对应的路由键；ClientID 与 Scope
+// 是 oauth.clientId / oauth.scope 的字面值（不展开 ${VAR}）；oauth.clientSecret 从不读取，只用 ClientSecretIgnored
+// 记录它出现过。OAuth 服务器的 Headers 不含 Authorization（令牌由控制面注入）。
 type MCPServer struct {
 	Name, Transport, URL string
 	Headers              map[string]string
 	Usable               bool
 	Reason               string
+
+	OAuth               bool
+	ServerURL           string
+	RouteKey            string
+	ClientID, Scope     string
+	ClientSecretIgnored bool
 }
 
 // mcpEnvRe 匹配 ${VAR} 与 ${VAR:-默认}。
 var mcpEnvRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
-// ParseMCP 解析全局 mcp.json（M19，全局助手的 HTTP MCP）：读顶层 mcpServers，跳过 enabled: false 与列在 disabledServers
-// 里的条目；有 command 的是 stdio（不可用）；type 为 http / sse 取其值，缺省但有 url 按 http；有 auth / oauth 字段、头的值
-// 以 ! 开头（命令生成）、头引用了 env 里没有且无默认的变量、url 不是带主机的 http(s) 地址时不可用。结果按名字排序。
-// 内容为空返回空表；不是合法 JSON 返回错误。
+// mcpEntry 是 mcp.json 里一个启用、传输已识别的服务器条目：srv 是解析结果，headers 是未展开的头（OAuth 服务器已去掉
+// Authorization）。
+type mcpEntry struct {
+	srv     MCPServer
+	headers map[string]string
+}
+
+// ParseMCP 解析 mcp.json（M19 全局助手的 HTTP MCP；M42 起也用于识别 OAuth 服务器）：读顶层 mcpServers，跳过
+// enabled: false 与列在 disabledServers 里的条目；有 command 的是 stdio（不可用）；type 为 http / sse 取其值，缺省但有
+// url 按 http。有 oauth 对象（可为空对象）或 auth.type 为 "oauth" 的 http / sse 服务器是 OAuth 服务器（D2），其
+// Authorization 头被去掉、url 须能规范化。头的值以 ! 开头（命令生成）、头引用了 env 里没有且无默认的变量、url 不是带
+// 主机的 http(s) 地址时不可用。结果按名字排序。内容为空返回空表；不是合法 JSON 返回错误。
 func ParseMCP(content []byte, env map[string]string) ([]MCPServer, error) {
+	entries, err := parseMCPEntries(content, env)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MCPServer, len(entries))
+	for i, e := range entries {
+		out[i] = e.srv
+	}
+	return out, nil
+}
+
+// parseMCPEntries 是 ParseMCP 的实现，额外带出每个条目未展开的头，供 RewriteMCP 逐个处理。
+func parseMCPEntries(content []byte, env map[string]string) ([]mcpEntry, error) {
 	if len(strings.TrimSpace(string(content))) == 0 {
-		return []MCPServer{}, nil
+		return []mcpEntry{}, nil
 	}
 	var doc struct {
 		MCPServers      map[string]json.RawMessage `json:"mcpServers"`
@@ -70,7 +101,7 @@ func ParseMCP(content []byte, env map[string]string) ([]MCPServer, error) {
 	for _, n := range doc.DisabledServers {
 		disabled[n] = true
 	}
-	out := []MCPServer{}
+	out := []mcpEntry{}
 	for name, raw := range doc.MCPServers {
 		if disabled[name] {
 			continue
@@ -102,35 +133,79 @@ func ParseMCP(content []byte, env map[string]string) ([]MCPServer, error) {
 			// 未知传输：omp 自己也不认，不列出
 			continue
 		}
+		headers := c.Headers
 		if srv.Reason == "" {
 			srv.URL = c.URL
-			srv.Reason = mcpUnusable(c.URL, c.Headers, len(c.Auth) > 0 && string(c.Auth) != "null" || len(c.OAuth) > 0 && string(c.OAuth) != "null", env)
+			if mcpOAuthEntry(&srv, c.Auth, c.OAuth) {
+				headers = withoutAuthorization(c.Headers)
+				if canon, err := MCPCanonical(c.URL); err == nil {
+					srv.ServerURL, srv.RouteKey = canon, MCPRouteKey(canon)
+				}
+			}
+			srv.Reason = mcpUnusable(c.URL, headers, env)
+			if srv.Reason == "" && srv.OAuth && srv.RouteKey == "" {
+				srv.Reason = MCPReasonInvalidURL
+			}
 		}
 		if srv.Reason == "" {
 			srv.Usable = true
-			srv.Headers = expandMCPHeaders(c.Headers, env)
+			srv.Headers = expandMCPHeaders(headers, env)
 		}
-		out = append(out, srv)
+		out = append(out, mcpEntry{srv: srv, headers: headers})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out, func(i, j int) bool { return out[i].srv.Name < out[j].srv.Name })
 	return out, nil
 }
 
-// mcpUnusable 返回 HTTP / SSE 服务器不能交给全局助手的原因；可用时为空。
-func mcpUnusable(raw string, headers map[string]string, oauth bool, env map[string]string) string {
-	if oauth {
-		return MCPReasonOAuth
+// mcpOAuthEntry 按 D2 判定条目是否走控制面 OAuth：有 oauth 对象（可为空对象），或 auth.type 为 "oauth"。是时在 srv 上
+// 记下 oauth.clientId / oauth.scope 的字面值与 clientSecret 是否出现；clientSecret 的值与 auth 的其余字段一律不读。
+func mcpOAuthEntry(srv *MCPServer, auth, oauth json.RawMessage) bool {
+	var o struct {
+		ClientID     string          `json:"clientId"`
+		Scope        string          `json:"scope"`
+		ClientSecret json.RawMessage `json:"clientSecret"`
 	}
+	hasOAuth := isJSONObject(oauth) && json.Unmarshal(oauth, &o) == nil
+	var a struct {
+		Type string `json:"type"`
+	}
+	authOAuth := isJSONObject(auth) && json.Unmarshal(auth, &a) == nil && a.Type == "oauth"
+	if !hasOAuth && !authOAuth {
+		return false
+	}
+	srv.OAuth = true
+	srv.ClientID, srv.Scope = o.ClientID, o.Scope
+	srv.ClientSecretIgnored = len(o.ClientSecret) > 0 && string(o.ClientSecret) != "null"
+	return true
+}
+
+// isJSONObject 判断原始 JSON 值是否是对象。
+func isJSONObject(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && t[0] == '{'
+}
+
+// withoutAuthorization 返回去掉 Authorization 头（大小写不敏感）后的头表。
+func withoutAuthorization(headers map[string]string) map[string]string {
+	out := make(map[string]string, len(headers))
+	for k, v := range headers {
+		if !strings.EqualFold(k, "Authorization") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// mcpUnusable 返回 HTTP / SSE 服务器不能交给全局助手的原因；可用时为空。
+func mcpUnusable(raw string, headers map[string]string, env map[string]string) string {
 	for _, v := range headers {
 		if strings.HasPrefix(v, "!") {
 			return MCPReasonCommandHeader
 		}
 	}
 	for _, v := range headers {
-		for _, m := range mcpEnvRe.FindAllStringSubmatch(v, -1) {
-			if _, ok := env[m[1]]; !ok && !strings.Contains(m[0], ":-") {
-				return MCPReasonUnresolvedEnv
-			}
+		if !mcpEnvResolved(v, env) {
+			return MCPReasonUnresolvedEnv
 		}
 	}
 	u, err := url.Parse(raw)
@@ -140,19 +215,178 @@ func mcpUnusable(raw string, headers map[string]string, oauth bool, env map[stri
 	return ""
 }
 
+// mcpEnvResolved 判断值里引用的变量是否都在 env 里或带默认值。
+func mcpEnvResolved(v string, env map[string]string) bool {
+	for _, m := range mcpEnvRe.FindAllStringSubmatch(v, -1) {
+		if _, ok := env[m[1]]; !ok && !strings.Contains(m[0], ":-") {
+			return false
+		}
+	}
+	return true
+}
+
 // expandMCPHeaders 展开头里的 ${VAR} 与 ${VAR:-默认}（调用方已确认变量都有值或默认）。
 func expandMCPHeaders(headers map[string]string, env map[string]string) map[string]string {
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		out[k] = mcpEnvRe.ReplaceAllStringFunc(v, func(s string) string {
-			m := mcpEnvRe.FindStringSubmatch(s)
-			if val, ok := env[m[1]]; ok {
-				return val
-			}
-			return m[2]
-		})
+		out[k] = expandMCPValue(v, env)
 	}
 	return out
+}
+
+// expandMCPValue 展开一个值里的 ${VAR} 与 ${VAR:-默认}。
+func expandMCPValue(v string, env map[string]string) string {
+	return mcpEnvRe.ReplaceAllStringFunc(v, func(s string) string {
+		m := mcpEnvRe.FindStringSubmatch(s)
+		if val, ok := env[m[1]]; ok {
+			return val
+		}
+		return m[2]
+	})
+}
+
+// mcpRewriteKeep 是 OAuth 服务器条目改写后保留的非鉴权字段，按此顺序写在 type、url 之后。
+var mcpRewriteKeep = []string{"enabled", "timeout", "instructions", "requestIdFormat"}
+
+// RewriteMCP 在 mcp.json 下发给普通 orb 前改写其中启用的 http / sse OAuth 服务器（M42，D3）：条目替换为
+// {"type": <传输>, "url": base + "/mcp/" + RouteKey}，保留 enabled / timeout / instructions / requestIdFormat，删掉
+// auth、oauth、headers 等其余字段。被删的非 Authorization 头展开后放进返回项的 Headers，由出站代理注入；引用了 env 里
+// 没有且无默认的变量的头丢弃并设 Reason = MCPReasonUnresolvedEnv，以 ! 开头的命令头丢弃并设
+// Reason = MCPReasonCommandHeader（两者都有时取后者）。返回项 Usable 为真、按名字排序，URL 是原上游地址。
+//
+// 文件其余部分逐字节保留：只替换被改写条目的值所在的字节区间。没有可改写的服务器（或内容为空）时 out 就是 content、
+// routes 为空；不是合法 JSON 返回错误。
+func RewriteMCP(content []byte, env map[string]string, base string) (out []byte, routes []MCPServer, err error) {
+	entries, err := parseMCPEntries(content, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	routes = []MCPServer{}
+	for _, e := range entries {
+		s := e.srv
+		if !s.OAuth || s.RouteKey == "" {
+			continue
+		}
+		route := MCPServer{
+			Name: s.Name, Transport: s.Transport, URL: s.URL, Headers: map[string]string{}, Usable: true,
+			OAuth: true, ServerURL: s.ServerURL, RouteKey: s.RouteKey, ClientID: s.ClientID, Scope: s.Scope,
+			ClientSecretIgnored: s.ClientSecretIgnored,
+		}
+		for k, v := range e.headers {
+			switch {
+			case strings.HasPrefix(v, "!"):
+				route.Reason = MCPReasonCommandHeader
+			case !mcpEnvResolved(v, env):
+				if route.Reason == "" {
+					route.Reason = MCPReasonUnresolvedEnv
+				}
+			default:
+				route.Headers[k] = expandMCPValue(v, env)
+			}
+		}
+		routes = append(routes, route)
+	}
+	if len(routes) == 0 {
+		return content, routes, nil
+	}
+	spans, err := mcpServerSpans(content)
+	if err != nil {
+		return nil, nil, err
+	}
+	type splice struct {
+		start, end int
+		repl       []byte
+	}
+	var splices []splice
+	for _, r := range routes {
+		for _, sp := range spans[r.Name] {
+			repl, err := rewriteMCPEntry(content[sp[0]:sp[1]], r, base)
+			if err != nil {
+				return nil, nil, err
+			}
+			splices = append(splices, splice{sp[0], sp[1], repl})
+		}
+	}
+	sort.Slice(splices, func(i, j int) bool { return splices[i].start < splices[j].start })
+	var buf bytes.Buffer
+	prev := 0
+	for _, sp := range splices {
+		buf.Write(content[prev:sp.start])
+		buf.Write(sp.repl)
+		prev = sp.end
+	}
+	buf.Write(content[prev:])
+	return buf.Bytes(), routes, nil
+}
+
+// rewriteMCPEntry 生成 OAuth 服务器改写后的条目：type、url，再接原条目里保留的非鉴权字段（值原样）。
+func rewriteMCPEntry(raw []byte, r MCPServer, base string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, fmt.Errorf("mcp.json: server %q: %w", r.Name, err)
+	}
+	typ, _ := json.Marshal(r.Transport)
+	u, _ := json.Marshal(strings.TrimRight(base, "/") + "/mcp/" + r.RouteKey)
+	var buf bytes.Buffer
+	buf.WriteString(`{"type": `)
+	buf.Write(typ)
+	buf.WriteString(`, "url": `)
+	buf.Write(u)
+	for _, k := range mcpRewriteKeep {
+		if v, ok := fields[k]; ok {
+			buf.WriteString(`, "` + k + `": `)
+			buf.Write(v)
+		}
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// mcpServerSpans 返回顶层 mcpServers 里每个条目的值在 content 中的字节区间 [start, end)；同名条目重复出现时全部列出，
+// 免得前一份带着 auth / oauth 原样下发。
+func mcpServerSpans(content []byte) (map[string][][2]int, error) {
+	dec := json.NewDecoder(bytes.NewReader(content))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("mcp.json: 顶层不是对象")
+	}
+	spans := map[string][][2]int{}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("mcp.json: %w", err)
+		}
+		if key != "mcpServers" {
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, fmt.Errorf("mcp.json: %w", err)
+			}
+			continue
+		}
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("mcp.json: %w", err)
+		}
+		if tok != json.Delim('{') {
+			continue // null：没有条目
+		}
+		for dec.More() {
+			name, err := dec.Token()
+			if err != nil {
+				return nil, fmt.Errorf("mcp.json: %w", err)
+			}
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return nil, fmt.Errorf("mcp.json: %w", err)
+			}
+			end := int(dec.InputOffset())
+			n, _ := name.(string)
+			spans[n] = append(spans[n], [2]int{end - len(raw), end})
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, fmt.Errorf("mcp.json: %w", err)
+		}
+	}
+	return spans, nil
 }
 
 // MCPCanonical 把 MCP 服务器地址规范化成控制面统一 OAuth（M42）的服务器标识：scheme 与主机小写，去掉默认端口、
