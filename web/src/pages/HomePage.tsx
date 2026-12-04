@@ -129,6 +129,7 @@ import {
 	resolveSlash,
 	type SlashContext,
 	startModePrompt,
+	TEXT_ONLY_START_MODES,
 } from "../lib/slash";
 import { commandIcon } from "../lib/slash-icons";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
@@ -630,9 +631,13 @@ export function HomePage(): ReactNode {
 		exclusive(async () => {
 			const text = started ? started.prompt : prompt.trim();
 			if (!text && !att.hasFiles) return false;
-			// goal 开场把任务作为目标交给 set_goal：目标只是文字，带不走附件
-			if (started?.mode === "goal" && (att.hasFiles || !text)) {
-				setError(t("newThread.goalNoAttachments"));
+			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
+			if (
+				started &&
+				TEXT_ONLY_START_MODES[started.mode] &&
+				(att.hasFiles || !text)
+			) {
+				setError(t("newThread.textOnlyStart", { name: started.mode }));
 				return false;
 			}
 			if (att.uploading) {

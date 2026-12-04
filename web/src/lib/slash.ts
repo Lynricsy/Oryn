@@ -113,13 +113,20 @@ export function parseSlash(text: string): ParsedSlash | null {
 }
 
 /** 新建线程能开场的模式（`CreateThreadRequest.startMode`）。 */
-export const START_MODES = ["plan", "vibe", "goal"] as const;
+export const START_MODES = ["plan", "vibe", "goal", "loop"] as const;
 export type StartMode = (typeof START_MODES)[number];
 
+/** 只带文字开场的模式：任务交给 Core（`set_goal{objective}` / `set_loop_mode{args}`）由它提交第一轮，带不走附件。 */
+export const TEXT_ONLY_START_MODES: Partial<Record<StartMode, true>> = {
+	goal: true,
+	loop: true,
+};
+
 /**
- * 新建线程输入框里的 `/plan|/vibe|/goal <任务>`：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
- * 不是这三条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`），`/goal set <目标>` 同义；
+ * 新建线程输入框里的 `/plan|/vibe|/goal|/loop <任务>`：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
+ * 不是这几条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`），`/goal set <目标>` 同义；
  * `/goal` 的其它子命令（show、pause、budget…）操作已有目标，不算开场，返回 null。
+ * `/loop` 的参数原样交给 Core 解析（次数 / 时长、`--while` / `--until`、任务）；`/loop on|off` 是开关，不算开场。
  */
 export function startModePrompt(
 	text: string,
@@ -127,6 +134,12 @@ export function startModePrompt(
 	const parsed = parseSlash(text);
 	const mode = START_MODES.find((m) => m === parsed?.name);
 	if (!parsed || !mode) return null;
+	if (mode === "loop") {
+		const lower = parsed.args.toLowerCase();
+		return lower === "on" || lower === "off"
+			? null
+			: { mode, prompt: parsed.args };
+	}
 	if (mode !== "goal") return { mode, prompt: parsed.args };
 	const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(parsed.args);
 	const sub = m?.[1]?.toLowerCase();

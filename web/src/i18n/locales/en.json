@@ -270,9 +270,10 @@
 		"startMode": {
 			"plan": "Starts in plan mode: the agent plans first and waits for your approval",
 			"vibe": "Starts in vibe mode: read-only tools that drive worker sessions",
-			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own"
+			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
+			"loop": "Starts in loop mode: the task re-submits every time the agent yields; bound it by count / duration or gate it with --while / --until"
 		},
-		"goalNoAttachments": "/goal takes a text objective only: remove the attachments, or start with a normal message.",
+		"textOnlyStart": "/{{name}} takes a text task only: remove the attachments, or start with a normal message.",
 		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
 		"start": "Start",
 		"newOrb": "New orb",

@@ -97,7 +97,17 @@ func TestCreateThreadWithRole(t *testing.T) {
 		"images": []map[string]any{{"type": "image", "data": "AA==", "mimeType": "image/png"}},
 	})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
-	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop"})
+	// startMode loop：不落 prompt，set_loop_mode 带 `/loop` 参数原文
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "5 --until 'make test' 修好单测", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop",
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(row.StartupFrames), `{"args":"5 --until 'make test' 修好单测","enabled":true,"type":"set_loop_mode"}`)
+	assert.NotContains(t, string(row.StartupFrames), `"prompt"`)
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "bogus"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
 
 	// 首条提示词是会换会话文件 / 改 SSH 目录的内置斜杠命令：与 Command 一样拦下，不建线程

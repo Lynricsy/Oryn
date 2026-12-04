@@ -81,9 +81,10 @@ func startupFrames(frames ...[]byte) []byte {
 	return b
 }
 
-// pendingStartup 返回线程行里仍未被 agent 确认的首批命令。含首条消息（prompt，或 goal 开场的 set_goal）且主会话已有
-// 消息条目时，说明它在重启前已被 agent 接收（应答丢在了重启里），此时清除记录而不重发，免得同一任务执行两遍；
-// 不含首条消息的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
+// pendingStartup 返回线程行里仍未被 agent 确认的首批命令。含首条消息（prompt，或 goal / loop 开场的 set_goal /
+// set_loop_mode：由 Core 自己提交第一轮）且主会话已有消息条目时，说明它在重启前已被 agent 接收（应答丢在了重启里），
+// 此时清除记录而不重发，免得同一任务执行两遍；不含首条消息的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也
+// 保留到下次就绪执行。
 func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawMessage {
 	if len(row.StartupFrames) == 0 {
 		return nil
@@ -93,7 +94,7 @@ func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawM
 		slog.Warn("threads: 无法解析首批命令，丢弃", "thread", row.ID, "err", err)
 		frames = nil
 	}
-	if len(frames) > 0 && (hasFrame(frames, "prompt") || hasFrame(frames, "set_goal")) {
+	if len(frames) > 0 && (hasFrame(frames, "prompt") || hasFrame(frames, "set_goal") || hasFrame(frames, "set_loop_mode")) {
 		if n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID); err == nil && n > 0 {
 			frames = nil
 		}
@@ -141,13 +142,14 @@ const (
 	StartModePlan = "plan"
 	StartModeVibe = "vibe"
 	StartModeGoal = "goal"
+	StartModeLoop = "loop"
 )
 
 // startModeFrame 是各开场模式在首批命令里的开启命令。
-var startModeFrame = map[string]string{StartModePlan: "set_plan_mode", StartModeVibe: "set_vibe_mode", StartModeGoal: "set_goal"}
+var startModeFrame = map[string]string{StartModePlan: "set_plan_mode", StartModeVibe: "set_vibe_mode", StartModeGoal: "set_goal", StartModeLoop: "set_loop_mode"}
 
 // startModeOf 是开启命令 → 开场模式。
-var startModeOf = map[string]string{"set_plan_mode": StartModePlan, "set_vibe_mode": StartModeVibe, "set_goal": StartModeGoal}
+var startModeOf = map[string]string{"set_plan_mode": StartModePlan, "set_vibe_mode": StartModeVibe, "set_goal": StartModeGoal, "set_loop_mode": StartModeLoop}
 
 // queueStartupLocked 排入首批命令；批里的 prompt（没有 prompt 时是最后一条，如认领备用对话时只改模型）收到 agent 的
 // 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。
@@ -177,8 +179,9 @@ func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 // startRefusedNotice 是开场模式被 Core 拒绝时广播的 notice 的 code：客户端据此收回「发送中」的首条任务、放回输入框。
 const startRefusedNotice = "start_mode_refused"
 
-// queueStartGateLocked 排入开场模式的开启命令 f（set_plan_mode / set_vibe_mode{enabled:true}，或 set_goal{objective}）；
-// rest 是其后的首批命令（plan / vibe 含首条 prompt；goal 的首轮由 Core 用目标提交，rest 里没有 prompt）。
+// queueStartGateLocked 排入开场模式的开启命令 f（set_plan_mode / set_vibe_mode{enabled:true}、set_goal{objective}，
+// 或 set_loop_mode{enabled:true, args}）；rest 是其后的首批命令（plan / vibe 含首条 prompt；goal / loop 的首轮由 Core
+// 用目标或循环任务提交，rest 里没有 prompt）。
 // Core 应答成功且 enabled 为真才排 rest：首条任务一定在该模式里执行，不会因开启失败落到普通模式直接动手。
 // 被拒绝（应答失败或 enabled 为假）时不发 prompt：清除持久化记录、带标签的按 error 结算，并向线程广播 error notice；
 // rest 里不是 prompt 的命令（set_session_name）照常排。「未送达」时连同 rest 原样重排。调用方持有 t.mu。
@@ -197,7 +200,7 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 			}
 			if json.Unmarshal(data, &st) == nil && st.Enabled {
 				if !hasFrame(rest, "prompt") {
-					// goal 开场：set_goal 本身就是首条消息，它被受理即可清除记录
+					// goal / loop 开场：开启命令本身就是首条消息，它被受理即可清除记录
 					s.clearStartupLocked(t)
 				}
 				s.queueStartupLocked(t, rest)

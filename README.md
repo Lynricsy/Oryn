@@ -123,7 +123,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 - **输入框**：选中回复一键引用、`#` 引用 GitHub issue / PR，可选的「下一条消息预测」按 Tab 插入；`/` 命令菜单给每条命令配图标（与 omp TUI 一致），skill、MCP prompt 等按来源区分，输入参数时光标后有灰字提示（如 `/btw [question]`），子命令边输边补全。
 - **回退（Esc Esc）**：在转录里原位框选要回到的位置，用户消息、助手回复与工具回合都能选；`←` / `→` 预览同一分叉点的兄弟分支，`f` 过滤，`Ctrl+O` 展开工具与思考块。原路径保留为分支，提示条上可撤销。
 - **计划模式**：输入 `/plan <任务>` 进入计划模式，agent 提交计划后弹出审批对话框，可选执行、压缩后执行、保留上下文执行、仅保存或提修改意见；和 omp TUI 一样可在「继续使用」里挑执行用的模型档位（默认是 `default`）。关掉后收成输入坞里的胶囊，`/plan-review` 重新打开。
-- **新建线程的 `/` 命令**：首页输入框同样有命令菜单。`/plan`、`/vibe`、`/goal <任务>` 让新线程直接以该模式开场（Core 确认开启后才发出任务，被拒绝时任务放回输入框）；技能（`/skill:<name>`）、自定义命令、文件命令与 MCP prompt 原样作为首条消息交给 agent 展开。菜单列的是控制面 omp 配置里的技能与命令，加上同一项目最近一个线程的 agent 上报过的命令（含仓库里的）。`/compact`、`/model` 这类作用于已有会话的命令要在线程里用；`/move`、`/wt`、`/session delete` 等在建线程时同样被控制面拦下。
+- **新建线程的 `/` 命令**：首页输入框同样有命令菜单。`/plan`、`/vibe`、`/goal`、`/loop <任务>` 让新线程直接以该模式开场（Core 确认开启后才开始，被拒绝时任务放回输入框）；技能（`/skill:<name>`）、自定义命令、文件命令与 MCP prompt 原样作为首条消息交给 agent 展开。菜单列的是控制面 omp 配置里的技能与命令，加上同一项目最近一个线程的 agent 上报过的命令（含仓库里的）。`/compact`、`/model` 这类作用于已有会话的命令要在线程里用；`/move`、`/wt`、`/session delete` 等在建线程时同样被控制面拦下。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/explain-changes-dark.png">

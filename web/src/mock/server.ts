@@ -764,6 +764,8 @@ export class MockServer {
 	private idSeq = 100;
 	/** btw 旁路提问的话题记录（按线程）；验收脚本经 `__orynMock.btwRecords` 读发出去的问题。 */
 	readonly btwRecords = new Map<string, RpcBtwHistoryRecord[]>();
+	/** loop 开场的线程 → `/loop` 参数原文（同 Core 受理 set_loop_mode{enabled:true, args}；mock 不解析次数 / 条件） */
+	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly btwTimers = new Map<
 		string,
@@ -3067,6 +3069,7 @@ export class MockServer {
 					: null,
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
+		if (b.startMode === "loop" && prompt) this.loopStarts.set(id, prompt);
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
@@ -3080,6 +3083,13 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({ ...t, state: "idle" });
+			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
+			const loop = this.loopStarts.get(id);
+			if (loop !== undefined)
+				this.frame(id, {
+					type: "loop_mode_update",
+					state: { enabled: true, state: "running", prompt: loop },
+				});
 			if (prompt) await this.runPrompt(id, prompt);
 		})();
 		return t;
@@ -4241,11 +4251,18 @@ export class MockServer {
 				return this.respond(socket, threadId, id, type, { cleared: 0 });
 			case "get_vibe_mode":
 				return this.respond(socket, threadId, id, type, { enabled: false });
-			case "get_loop_mode":
-				return this.respond(socket, threadId, id, type, {
-					enabled: false,
-					state: "off",
-				});
+			case "get_loop_mode": {
+				const loop = this.loopStarts.get(threadId);
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					loop === undefined
+						? { enabled: false, state: "off" }
+						: { enabled: true, state: "running", prompt: loop },
+				);
+			}
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
 					return this.respond(socket, threadId, id, type, { jobs: [] });

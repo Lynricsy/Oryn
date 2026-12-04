@@ -78,10 +78,25 @@ func TestGoalStartSetsObjectiveWithoutPrompt(t *testing.T) {
 	assert.Empty(t, row.StartupFrames, "set_goal 受理即清除，重启不再重设目标")
 }
 
+// loop：首批命令里没有 prompt，set_loop_mode 带 `/loop` 参数原文由 Core 解析；受理后清除记录，只再写出标题。
+func TestLoopStartSendsArgsWithoutPrompt(t *testing.T) {
+	f, th, a, _, frames := modeStart(t, StartModeLoop)
+	assert.Contains(t, frames[1], `"enabled":true`)
+	assert.Contains(t, frames[1], `"args":"mode hello"`)
+	f.respond(th, frames[1], true, `{"enabled":true,"state":"running","prompt":"mode hello"}`)
+	next := withoutGetState(sent(a))
+	assertNoPrompt(t, next)
+	require.Len(t, next, 1, next)
+	assert.Contains(t, next[0], `"set_session_name"`)
+	row, err := f.st.Q.GetThread(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupFrames, "set_loop_mode 受理即清除，重启不再重开循环")
+}
+
 // Core 拒绝开启（失败应答）或应答 enabled:false：一条 prompt 都不发，首批命令记录清除（重启不重发），
 // 线程收到 code 为 start_mode_refused 的 error notice；标题照常设置。
 func TestStartModeRefusedSendsNoPrompt(t *testing.T) {
-	for _, mode := range []string{StartModePlan, StartModeVibe, StartModeGoal} {
+	for _, mode := range []string{StartModePlan, StartModeVibe, StartModeGoal, StartModeLoop} {
 		for name, refuse := range map[string]func(f *fixture, th *thread, frame string){
 			"失败应答":          func(f *fixture, th *thread, frame string) { f.respondErr(th, frame, "Exit goal mode first") },
 			"enabled false": func(f *fixture, th *thread, frame string) { f.respond(th, frame, true, `{"enabled":false}`) },
@@ -138,20 +153,24 @@ func TestStartModeUndeliveredKeepsGate(t *testing.T) {
 	assert.Contains(t, next[0], `mode hello`)
 }
 
-// goal 开场：重启时若会话里已有消息（set_goal 已被受理、应答丢在重启里），不再重发 set_goal。
-func TestGoalStartNotResentAfterMessages(t *testing.T) {
-	f := newFixture(t, Config{})
-	out, err := f.s.Create(f.ctx, CreateParams{Prompt: "obj", StartMode: StartModeGoal})
-	require.NoError(t, err)
-	row, err := f.st.Q.GetThread(f.ctx, out.ID)
-	require.NoError(t, err)
-	require.NotEmpty(t, row.StartupFrames)
-	th, err := f.s.get(f.ctx, out.ID)
-	require.NoError(t, err)
-	f.appendLines(th, *row.OrbID, "main.jsonl", 0, msgLine("u1", "", "user", 1))
-	row, err = f.st.Q.GetThread(f.ctx, out.ID)
-	require.NoError(t, err)
-	assert.Empty(t, f.s.pendingStartup(f.ctx, row))
+// goal / loop 开场：重启时若会话里已有消息（开启命令已被受理、应答丢在重启里），不再重发。
+func TestTextStartNotResentAfterMessages(t *testing.T) {
+	for _, mode := range []string{StartModeGoal, StartModeLoop} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			out, err := f.s.Create(f.ctx, CreateParams{Prompt: "obj", StartMode: mode})
+			require.NoError(t, err)
+			row, err := f.st.Q.GetThread(f.ctx, out.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, row.StartupFrames)
+			th, err := f.s.get(f.ctx, out.ID)
+			require.NoError(t, err)
+			f.appendLines(th, *row.OrbID, "main.jsonl", 0, msgLine("u1", "", "user", 1))
+			row, err = f.st.Q.GetThread(f.ctx, out.ID)
+			require.NoError(t, err)
+			assert.Empty(t, f.s.pendingStartup(f.ctx, row))
+		})
+	}
 }
 
 // 首条提示词是会换会话文件 / 改 SSH 目录的内置斜杠命令：Create 直接拒绝（不经 Command 也拦）。

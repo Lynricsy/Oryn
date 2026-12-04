@@ -59,9 +59,11 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
-	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal），排在 Role 的 oryn_select_model
-	// 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode / set_vibe_mode{enabled:true}，
-	// Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，由 Core 把目标作为第一轮提交。
+	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal / StartModeLoop），排在 Role 的
+	// oryn_select_model 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode /
+	// set_vibe_mode{enabled:true}，Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，
+	// 由 Core 把目标作为第一轮提交；loop：不发 prompt，发 set_loop_mode{enabled:true, args: Prompt}，Prompt 是 `/loop` 的
+	// 参数原文（次数 / 时长、--while / --until、任务），由 Core 解析并把任务作为第一轮提交（没写任务时循环开着、等下一条消息）。
 	// 被拒绝时首条任务不发（见 queueStartGateLocked）。只作用于首条提示词。
 	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
@@ -127,13 +129,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	}
 	switch p.StartMode {
 	case "", StartModePlan, StartModeVibe:
-	case StartModeGoal:
-		// set_goal 只带目标文字：图片、附件无处可放；投递标签挂在 prompt 帧上，goal 开场没有 prompt
+	case StartModeGoal, StartModeLoop:
+		// set_goal / set_loop_mode 只带文字：图片、附件无处可放；投递标签挂在 prompt 帧上，这两种开场没有 prompt
 		if strings.TrimSpace(p.Prompt) == "" || len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
-			return apigen.Thread{}, errf("invalid", "goal start mode needs an objective and takes no images or attachments")
+			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode needs text and takes no images or attachments")
 		}
 	default:
-		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe or goal")
+		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, goal or loop")
 	}
 	// 首条提示词直接落库、不经 Command 的路由：同样拦下会换会话文件的内置斜杠命令；runner 线程的 SSH 判定要等解析出 orb
 	if err := checkStartupPrompt(p.Prompt, p.RunnerID == ""); err != nil {
@@ -342,6 +344,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		frames = append(frames, f, frame)
 	case StartModeGoal:
 		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	case StartModeLoop:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt)})
 		frames = append(frames, f)
 	default:
 		frames = append(frames, frame)

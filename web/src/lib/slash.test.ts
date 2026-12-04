@@ -533,6 +533,16 @@ describe("新建线程开场模式", () => {
 		expect(startModePrompt("/goal pause")).toBeNull();
 		expect(startModePrompt("/goal budget 100")).toBeNull();
 	});
+
+	it("/loop 的参数原样作为循环任务交给 Core；/loop on|off 是开关不算开场", () => {
+		expect(startModePrompt("/loop 5 --until 'make test' 修好单测")).toEqual({
+			mode: "loop",
+			prompt: "5 --until 'make test' 修好单测",
+		});
+		expect(startModePrompt("/loop")).toEqual({ mode: "loop", prompt: "" });
+		expect(startModePrompt("/loop off")).toBeNull();
+		expect(startModePrompt("/loop ON")).toBeNull();
+	});
 });
 
 describe("模型选择器", () => {
