@@ -19,10 +19,7 @@ import (
 // crashErrorReason 是被崩溃打断的回合的 TurnEvent.Error。
 const crashErrorReason = "agent_crashed"
 
-// crashResumeStderrMax 是续跑提示里附带的 stderr 尾部上限（字节）。
-const crashResumeStderrMax = 1 << 10
-
-// crashResume 是排定的一次自动续跑：崩溃时的退出码与 stderr 尾、被打断回合的投递标签。
+// crashResume 是排定的一次自动续跑：崩溃时的退出码与 stderr 尾（只用于续跑作罢时的 Thread.error）、被打断回合的投递标签。
 type crashResume struct {
 	exitCode int
 	stderr   string
@@ -30,21 +27,14 @@ type crashResume struct {
 }
 
 // crashResumeMessage 是自动续跑投递给 agent 的消息；首行是 Oryn 自动消息的固定格式（前端据此渲染成事件卡）。
-func crashResumeMessage(exitCode int, stderr string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "[Oryn auto-resume · automatic] The agent process crashed (exit code %d) and was restarted; resuming the interrupted turn.\n\n", exitCode)
-	b.WriteString("The previous turn was cut short when the agent process exited unexpectedly. Tool calls that were still running " +
-		"lost their results and may have partially executed (see the crash notice above). Before continuing, check the actual state " +
-		"the interrupted step left behind (background jobs, leftover processes, half-written files), then carry on with the task " +
-		"from where it stopped. If the crash looks environmental (for example the process or memory limit was exhausted), deal with " +
-		"that first instead of repeating the same step.")
-	if tail := strings.TrimSpace(stderr); tail != "" {
-		if len(tail) > crashResumeStderrMax {
-			tail = tail[len(tail)-crashResumeStderrMax:]
-		}
-		b.WriteString("\n\nLast stderr lines of the crashed process:\n```\n" + tail + "\n```")
-	}
-	return b.String()
+// 它是一条普通 user 消息，公开分享原样可见：只用固定文案与退出码，不带 stderr（stderr 只在私有视图的崩溃提示里）。
+func crashResumeMessage(exitCode int) string {
+	return fmt.Sprintf("[Oryn auto-resume · automatic] The agent process crashed (exit code %d) and was restarted; resuming the interrupted turn.\n\n", exitCode) +
+		"The previous turn was cut short when the agent process exited unexpectedly. Tool calls that were still running " +
+		"lost their results and may have partially executed; the crash notice above has the details. Before continuing, check " +
+		"the actual state the interrupted step left behind (background jobs, leftover processes, half-written files), then carry " +
+		"on with the task from where it stopped. If the crash looks environmental (for example the process or memory limit was " +
+		"exhausted), deal with that first instead of repeating the same step."
 }
 
 // takeTurnTagsLocked 取走仍在跟踪的带标签投递（等 prompt_result 的回合、steer、已下发未应答的消息命令）的标签，
@@ -148,7 +138,7 @@ func (s *Service) resumeCrashLocked(t *thread, ownerFirst bool) {
 	}
 	id := s.newCmdID()
 	frame, _ := json.Marshal(map[string]any{
-		"type": "prompt", "id": id, "message": crashResumeMessage(r.exitCode, r.stderr), "streamingBehavior": "followUp",
+		"type": "prompt", "id": id, "message": crashResumeMessage(r.exitCode), "streamingBehavior": "followUp",
 	})
 	p := &pendingCmd{cmdType: "prompt", id: id, origin: originAuto}
 	if len(r.tags) > 0 {

@@ -74,7 +74,7 @@ func TestCrashMidTurnAutoResume(t *testing.T) {
 	require.GreaterOrEqual(t, getState, 0)
 	require.Greater(t, resume, getState, "续跑消息排在 get_state 之后")
 	assert.Contains(t, all[resume], "exit code 134")
-	assert.Contains(t, all[resume], "panic: boom")
+	assert.NotContains(t, all[resume], "panic: boom", "续跑消息是公开可见的 user 消息，不带 stderr")
 
 	// 重新同步的快照是续跑之前的静止状态：不得把续跑回合的标签当作已结束
 	f.respond(th, all[getState], true, `{"isStreaming":false,"isSettled":true}`)

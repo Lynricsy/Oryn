@@ -923,3 +923,35 @@ func TestPublicEntriesRedactDraftEdits(t *testing.T) {
 		assert.Contains(t, md.Body.String(), "*[edited draft: Friday sync]*", mode)
 	}
 }
+
+// issue #9：orbd 写的 agent 崩溃提示带崩溃进程的 stderr（可能有路径、环境变量甚至凭据）。公开面的条目分页与 `.md` 里
+// 只剩固定文案、退出码与被中断的工具，stderr 哨兵不可见。
+func TestPublicEntriesRedactAgentCrashStderr(t *testing.T) {
+	e := newEnv(t)
+	e.thread(tid, "Crash", nil)
+	const sentinel = "STDERR-SENTINEL-7f3a"
+	e.add(tid, "s1.jsonl", "u1", "", "message", msg("user", "build it"))
+	e.add(tid, "s1.jsonl", "c1", "u1", "custom_message", map[string]any{
+		"customType": "oryn-agent-crash", "display": true,
+		"content": "[Oryn] The agent process exited unexpectedly (exit code 134).\n\n```\n" + sentinel + "\n```",
+		"details": map[string]any{"exitCode": 134, "stderrTail": sentinel,
+			"interruptedTools": []map[string]string{{"toolCallId": "tc1", "toolName": "bash"}}},
+	})
+	e.leaf(tid, "c1")
+	for _, mode := range []apigen.ShareMode{apigen.ShareModeSnapshot, apigen.ShareModeLive} {
+		sh, err := e.svc.Create(e.ctx, tid, mode, false)
+		require.NoError(t, err)
+		got := e.allEntries(sh.Slug, 500)
+		require.Equal(t, []string{"u1", "c1"}, ids(got))
+		b, _ := json.Marshal(got)
+		assert.NotContains(t, string(b), sentinel, mode)
+		p := payloadOf(got[1])
+		assert.Contains(t, p["content"], "exit code 134", mode)
+		d := p["details"].(map[string]any)
+		assert.InDelta(t, 134, d["exitCode"], 0, mode)
+		assert.Len(t, d["interruptedTools"], 1, mode)
+		md := do(t, e.svc.PageHandler(spa()), http.MethodGet, "/s/"+sh.Slug+".md")
+		require.Equal(t, http.StatusOK, md.Code)
+		assert.NotContains(t, md.Body.String(), sentinel, mode)
+	}
+}

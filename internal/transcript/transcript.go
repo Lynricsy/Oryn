@@ -8,6 +8,7 @@ package transcript
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -282,7 +283,7 @@ var publicTypes = map[string]bool{
 // Public 返回条目的公开视图。子 agent 文件 → ok=false（不公开）。
 // 类型不在白名单、`role ∈ {custom, hookMessage}` 且 `display:false` 的消息、`display:false` 的 custom_message
 // → Payload 换成 `{"type":"<type>"}`（保留链、清空内容）；用户消息末尾的写作块改稿块缩成只含 kind / title 的空壳
-// （见 redactDraftEdits）；其余原样返回。
+// （见 redactDraftEdits）；agent 崩溃提示去掉 stderr（见 redactCrashNotice）；其余原样返回。
 func Public(e Entry) (Entry, bool) {
 	if !IsMainFile(e.File) {
 		return Entry{}, false
@@ -294,10 +295,46 @@ func Public(e Entry) (Entry, bool) {
 		e.Payload = b
 		return e, true
 	}
-	if e.Type == "message" {
+	switch e.Type {
+	case "message":
 		e.Payload, _ = redactDraftEdits(e.Payload)
+	case "custom_message":
+		e.Payload = redactCrashNotice(e.Payload)
 	}
 	return e, true
+}
+
+// AgentCrashCustomType 是 orbd 在回合中途崩溃后写进会话的提示（orbdrt/crashmark.go 的 crashCustomType）。
+const AgentCrashCustomType = "oryn-agent-crash"
+
+// redactCrashNotice 把 agent 崩溃提示换成公开形态：stderr 可能带路径、环境变量甚至凭据，只在私有视图里出现。
+// content 换成只含退出码的固定文案，details 只留 exitCode 与 interruptedTools；其余字段（链、时间戳、display）原样保留。
+// 不是崩溃提示或载荷解析失败时原样返回。
+func redactCrashNotice(payload json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(payload, &m) != nil {
+		return payload
+	}
+	var ct string
+	if json.Unmarshal(m["customType"], &ct) != nil || ct != AgentCrashCustomType {
+		return payload
+	}
+	var d struct {
+		ExitCode         *int            `json:"exitCode,omitempty"`
+		InterruptedTools json.RawMessage `json:"interruptedTools,omitempty"`
+	}
+	_ = json.Unmarshal(m["details"], &d)
+	text := "[Oryn] The agent process exited unexpectedly in the middle of a turn, so the turn was interrupted."
+	if d.ExitCode != nil {
+		text = fmt.Sprintf("[Oryn] The agent process exited unexpectedly (exit code %d) in the middle of a turn, so the turn was interrupted.", *d.ExitCode)
+	}
+	m["content"], _ = json.Marshal(text)
+	m["details"], _ = json.Marshal(d)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return json.RawMessage(`{"type":"custom_message"}`)
+	}
+	return out
 }
 
 // PublicLiveMessage 返回实时帧里一条消息对象的公开形态（与已入库条目同一条 Public 规则）：
