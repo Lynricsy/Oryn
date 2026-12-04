@@ -24,7 +24,7 @@
 | `/tan` | `<work>` | 派一个克隆会话在后台做旁支工作，进度见 /jobs |
 | `/omfg` | `<complaint>` | 吐槽 agent 的错误做法，生成一条防止再犯的规则 |
 | `/vibe` | `[prompt]` | vibe 模式：只读工具 + 直接驱动工作会话；带上文字则进入后发出 |
-| `/loop` | `[count\|duration] [--while\|--until '<cmd>'] [prompt]` | 循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长，或用命令判定是否继续 |
+| `/loop` | `[count\|duration] [prompt]` | 循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长 |
 | `/goal` | `[objective \| subcommand]` | 目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop |
 | `/guided-goal` | `[rough objective]` | 让 agent 在对话里先问你几个问题，再据此设定目标 |
 | `/pause` | `[on\|off]` | 暂停 / 恢复全部 agent |
@@ -86,6 +86,7 @@
 | `/export` | 会把会话导出成环境里的 HTML 文件，Oryn 还没有下载入口 |
 | `/session delete` | 会删掉线程绑定的会话文件。要删除这段对话，在线程标题栏的「更多操作」里选「删除线程」；只想从列表收起，选「归档」 |
 | `/ssh add`、`/ssh remove`、`/ssh rm`（环境里的工作线程） | SSH 主机由 Oryn 集中管理：到「设置 → SSH 主机」里添加或修改。`/ssh list` 与 `/ssh help` 照常交给 omp |
+| `/loop --while '<cmd>'`、`/loop --until '<cmd>'` | Oryn 用的 Core RPC 循环不执行判定命令，带条件的循环会一直跑下去，所以拦下。请改用次数或时长限制，如 `/loop 5 <任务>`、`/loop 30m <任务>` |
 
 ## 协调对话里可用的命令
 

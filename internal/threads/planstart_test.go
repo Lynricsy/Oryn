@@ -93,6 +93,17 @@ func TestLoopStartSendsArgsWithoutPrompt(t *testing.T) {
 	assert.Empty(t, row.StartupFrames, "set_loop_mode 受理即清除，重启不再重开循环")
 }
 
+// loop 带 --while / --until：Core 的 RPC 循环不执行条件，Create 直接拒绝；条件词落在任务深处不算。
+func TestLoopStartRejectsCondition(t *testing.T) {
+	f := newFixture(t, Config{})
+	for _, args := range []string{"--until 'make test' 修", "5 --while=true 修", "10 minutes --UNTIL x 修"} {
+		_, err := f.s.Create(f.ctx, CreateParams{Prompt: args, StartMode: StartModeLoop})
+		require.Error(t, err, args)
+	}
+	_, err := f.s.Create(f.ctx, CreateParams{Prompt: "5 修好单测 然后 别用 --until", StartMode: StartModeLoop})
+	assert.NoError(t, err)
+}
+
 // Core 拒绝开启（失败应答）或应答 enabled:false：一条 prompt 都不发，首批命令记录清除（重启不重发），
 // 线程收到 code 为 start_mode_refused 的 error notice；标题照常设置。
 func TestStartModeRefusedSendsNoPrompt(t *testing.T) {

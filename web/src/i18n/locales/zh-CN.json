@@ -271,7 +271,7 @@
 			"plan": "计划模式开场：agent 先写计划、经你批准再动手",
 			"vibe": "vibe 模式开场：只读工具 + 直接驱动工作会话",
 			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进",
-			"loop": "循环模式开场：任务在每次 agent 停下后重发，可限次数 / 时长，或用 --while / --until 命令判定"
+			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数或时长（如 5、30m）限制"
 		},
 		"textOnlyStart": "/{{name}} 只接收文字任务：去掉附件，或改用普通消息开场。",
 		"threadOnlyCommand": "/{{name}} 作用于已开始的会话：先发一条消息开线程，再在线程里用它。",
@@ -365,7 +365,7 @@
 			"tan": "派一个克隆会话在后台做旁支工作，进度见 /jobs",
 			"omfg": "吐槽 agent 的错误做法，生成一条防止再犯的规则",
 			"vibe": "vibe 模式：只读工具 + 直接驱动工作会话；带上文字则进入后发出",
-			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长，或用命令判定是否继续",
+			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长",
 			"goal": "目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop",
 			"guided-goal": "让 agent 在对话里先问你几个问题，再据此设定目标",
 			"pause": "暂停 / 恢复全部 agent",
@@ -395,7 +395,8 @@
 			"stats": "/stats 会在 orb 里启动本地仪表盘，浏览器打不开。看会话统计请用 /session。",
 			"export": "/export 会把会话导出成 orb 里的 HTML 文件，Oryn 还没有下载入口，暂时不能用。",
 			"sessionDelete": "/session delete 会删掉线程绑定的会话文件，Oryn 里不能这样删。要删除这段对话，请在线程标题栏的「更多操作」里选「删除线程」；只想从列表收起，选「归档」。",
-			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。"
+			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。",
+			"loopCondition": "/{{name}} 在 Oryn 里还不支持 --while / --until：Core 的 RPC 循环不会执行判定命令，循环会一直跑下去。请改用次数或时长限制，如 /loop 5 <任务>、/loop 30m <任务>。"
 		},
 		"result": {
 			"shake": "精简上下文：{{summary}}",

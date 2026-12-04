@@ -10305,8 +10305,8 @@ export interface components {
              * @description 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
              *     `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
              *     后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
-             *     prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、`--while` /
-             *     `--until`、任务），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+             *     prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+             *     不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
              *     `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              *     网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
              * @enum {string}

@@ -535,13 +535,23 @@ describe("新建线程开场模式", () => {
 	});
 
 	it("/loop 的参数原样作为循环任务交给 Core；/loop on|off 是开关不算开场", () => {
-		expect(startModePrompt("/loop 5 --until 'make test' 修好单测")).toEqual({
+		expect(startModePrompt("/loop 5 修好单测")).toEqual({
 			mode: "loop",
-			prompt: "5 --until 'make test' 修好单测",
+			prompt: "5 修好单测",
 		});
 		expect(startModePrompt("/loop")).toEqual({ mode: "loop", prompt: "" });
 		expect(startModePrompt("/loop off")).toBeNull();
 		expect(startModePrompt("/loop ON")).toBeNull();
+	});
+
+	it("/loop 的 --while / --until 条件被拦下（Core 的 RPC 循环不执行条件）", () => {
+		expect(loopHasCondition("--until 'make test' 修")).toBe(true);
+		expect(loopHasCondition("5 --while=true 修")).toBe(true);
+		expect(loopHasCondition("10 minutes --until x 修")).toBe(true);
+		expect(loopHasCondition("5 修好单测 然后 别用 --until")).toBe(false);
+		expect(
+			resolveSlash({ name: "loop", args: "5 --until 'make test' 修" }, ctx),
+		).toEqual({ kind: "unavailable", name: "loop", reason: "loopCondition" });
 	});
 });
 

@@ -640,6 +640,11 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.textOnlyStart", { name: started.mode }));
 				return false;
 			}
+			// Core 的 RPC 循环不执行 --while / --until：带条件的循环会一直跑，拦下
+			if (started?.mode === "loop" && loopHasCondition(text)) {
+				setError(t("slash.unavailable.loopCondition", { name: "loop" }));
+				return false;
+			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
 				return false;
