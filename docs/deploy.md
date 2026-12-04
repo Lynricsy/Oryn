@@ -575,13 +575,26 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 **MCP 路由**：助手用的 MCP 服务器来自全局 omp 配置里的 `mcp.json`（「设置 → Agent」或 `oryn config push`），orynd 解析它：
 
 - 可用：传输是 HTTP 或 SSE、请求头能由 orynd 注入的服务器。头里的 `${VAR}` 与 `${VAR:-默认}` 按 env 模式的密钥展开。
-- 不可用，并在设置页标出原因：stdio（本地进程型）、需要 OAuth（`auth` / `oauth` 字段）、头的值由命令生成（以 `!` 开头）、头引用了不存在的变量、地址无效。
+- 需要 OAuth 的服务器（条目里有 `"oauth": {…}`，或 `"auth": {"type": "oauth"}`）同样可用，令牌由控制面统一管理（M42，见下文「MCP OAuth」）。
+- 不可用，并在设置页标出原因：stdio（本地进程型）、头的值由命令生成（以 `!` 开头）、头引用了不存在的变量、地址无效。
 
-可用且没被关掉的服务器按名字排序后依次得到路由键 `m0`、`m1`……。下发到沙箱的 `mcp.json` 每项只有 `{"type": "http" | "sse", "url": "${ORYN_MCP_BASE}/mcp/m<i>", "headers": {"X-Oryn-MCP-Token": "${ORYN_MCP_TOKEN}"}}`，不含上游的任何头；omp 展开地址与头里的环境变量。
+可用且没被关掉的非 OAuth 服务器按名字排序后依次得到路由键 `m0`、`m1`……；OAuth 服务器的路由键由规范化后的服务器地址算出（`o` + sha256 的前 16 位十六进制），与普通 orb 用同一个键、同一份凭据。下发到沙箱的 `mcp.json` 每项只有 `{"type": "http" | "sse", "url": "${ORYN_MCP_BASE}/mcp/<路由键>", "headers": {"X-Oryn-MCP-Token": "${ORYN_MCP_TOKEN}"}}`，不含上游的任何头；omp 展开地址与头里的环境变量。
 
 **MCP 路由凭据**：orynd 每次启动随机生成一个凭据，放进协调宿主的出站策略，并只经 `agent.start` 的 `mcpToken` 交给全局助手的 agent（orbd 以 `ORYN_MCP_TOKEN` 注入）。出站代理对 `/mcp/` 下的每个请求（任何方法、任何子路径，含 SSE 的 GET）先核对请求头 `X-Oryn-MCP-Token`（常量时间比较）：头缺失、值不对，或策略里没有凭据，一律 403，并且这一步在路由查找之前，不暴露某个路由键是否存在。核对通过后去掉该头再转发。上游回重定向时，同源且在该服务器地址路径之下的改写回 `/mcp/m<i>/…` 继续走代理，跳到别的主机或路径之外的一律回 502：客户端跟随重定向会保留自定义请求头，不拦就会把凭据带到别的服务器。所以 Space 协调者既不会自动连上 MCP（没有 `ORYN_MCP_BASE`），直接请求 `/mcp/m<i>` 也会被拒（没有凭据）。协调宿主随 orynd 一起重启，凭据随之更换。
 
 出站代理把请求转发到原地址：先丢掉入站的 `Authorization`，再注入配置的头；名字含 auth、token、key、secret、cookie 的头，其值若出现在响应里会被抹掉。MCP 路由不做公网判定（主人配置的地址可以在内网），也不受联网总开关约束。全局 `mcp.json` 变化后，助手对话在静止后重启并重新下发。
+
+### MCP OAuth（M42）
+
+需要 OAuth 的 HTTP / SSE MCP 服务器（全局 `mcp.json` 与项目 Agent 配置里的 `mcp.json` 都算）由控制面统一授权：每个规范化后的服务器地址在控制面只有一份凭据，所有线程、全局助手共用。访问令牌与刷新令牌用 orynd 的 Box 加密存库，不进任何 orb、不进 `secrets` 表，也不经 env 下发。
+
+- **授权**：「设置 → MCP 授权」列出所有标了 OAuth 的服务器、引用它们的配置（全局或项目 · 服务器名）与授权状态。点「授权」后 orynd 按 MCP 规范发现授权服务器（RFC 9728 受保护资源元数据、RFC 8414 / OIDC 元数据），按「设置页登记的客户端 → `mcp.json` 里的 `oauth.clientId` → 动态客户端注册（RFC 7591）」的顺序选客户端，生成带 PKCE（S256）与 `resource`（RFC 8707）的授权地址，主人在自己的浏览器里登录。授权服务器回调 `<public_url>/api/v1/public/mcp/oauth/callback`，orynd 换取令牌后 302 回设置页。没有 `public_url` 时无法授权。全局助手也可以在对话里挂一张「授权」卡片请主人去授权，卡片在授权完成后自动收起。
+- **client secret**：`mcp.json` 里的 `oauth.clientSecret` / `auth.clientSecret` 一律不生效（下发时被删掉，设置页会提示）。需要 secret 的客户端在「设置 → MCP 授权 → 登记客户端」里填写，只存在凭据表的专属密文列；不要放进 env 密钥：env 密钥会以环境变量下发到每台普通 orb。
+- **下发与注入**：普通 orb 拿到的 `mcp.json` 里，OAuth 条目被改写成 `{"type": "http" | "sse", "url": "http://127.0.0.1:7811/mcp/<路由键>"}`（保留 `enabled`、`timeout`、`instructions`、`requestIdFormat`，删掉 `auth`、`oauth`、`headers`），其余条目逐字节不变。orb 内的出站代理不要求 `X-Oryn-MCP-Token`（只对有 OAuth 路由的普通 orb 开放；协调宿主仍要凭据），orynd 每次转发前现取令牌（快过期时先刷新，同一凭据并发只刷新一次）并注入 `Authorization: Bearer`，响应里回显的令牌会被抹掉。条目里其它请求头按 env 密钥与项目环境变量展开后由代理注入。
+- **失效**：上游回 401 时 orynd 强制刷新一次并重放；刷新被拒（`invalid_grant` / `invalid_client`）或没有刷新令牌时凭据转为「需要重新授权」。重放后仍是 401、或凭据不可用时，代理回 401，正文说明到 `<public_url>/settings/mcp` 授权，并去掉上游的 `WWW-Authenticate`，Core 不会在 orb 里自己发起 OAuth。授权完成后，orynd 让引用该服务器、agent 正在运行的会话重连这个 MCP 服务器，不必重启会话。
+- **runner**：runner（M21）下发的 `mcp.json` 不改写，OAuth 服务器仍由那台机器上的 Core 自己授权。
+- **授权服务器的地址**：令牌、注册与吊销端点若不在 MCP 服务器同一主机，必须是 https，且只连公网地址；MCP 服务器本身所在主机可以在内网。
+- **升级说明**：之前在普通 orb 里由 Core 本地完成授权的 OAuth 服务器（令牌在 orb 的 `agent.db`），升级后要在「设置 → MCP 授权」里授权一次；orb 里的旧令牌不再使用。
 
 ### 后台研究（M26）
 

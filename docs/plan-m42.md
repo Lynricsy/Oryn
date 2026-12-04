@@ -396,3 +396,16 @@ Accept: `go test ./internal/api/ -run TestMcpOAuthE2E -race` → ok；之后跑�
   - 上游合入了 M40（助手可靠性）与 M41（主 Bot），本计划由 M40 改号为 M42；迁移仍用 `0096`（A7）。
   - 主人要求全局助手能挂卡片，协助对已有的或由它新增的 MCP 服务器授权，新增条目可以写入全局层或指定的项目层：新增 R11（`putMcpServer`，confirm 级）、R12（`request_mcp_authorization` 授权卡片）和 Step 6b，Step 9、10 的依赖相应顺延。
   - 按 M40 的约定，`internal/coord/userdocs/` 不在本仓库手改，Step 9 改为只动 `docs/` 与 `README.md`。
+
+## 收尾说明
+
+- 落地顺序：Step 0（契约）→ 1+2（`internal/mcpauth`）、3（`agentcfg`）、4（`egress`）、8（Web）并行 → 5（`orbs` 下发）→ 7（`threads.ReconnectMCP`）→ 6 / 6b（REST、协调层、装配）→ 9（文档）→ 10（端到端）。
+- 与计划的出入：
+  - `threads.ReconnectMCP` 的参数是 `orbs.MCPRouteUsers(key)` 的结果（orbID → 服务器名），由 `server.go` 的 `OnAuthorized` 钩子组装，`threads` 不因此依赖 `orbs` 的新接口。
+  - `orbs.DefaultSetup` 不需要 `MCPAuth` 字段：下发改写不取令牌；令牌由 `orbs.Service.SetMCPAuth` 交给出站解析器。
+  - `mcpauth` 多一个错误码 `refresh_failed`（502）：刷新临时失败且旧令牌已过期。
+- `internal/coord/userdocs/` 待文档站同步的改动点：
+  - `guide/agent/extensions-mcp.md`「配置 MCP 服务器」：写明 `"oauth": {}` 的用法、在「设置 → MCP 授权」授权、`oauth.clientSecret` 不生效（改在设置页登记客户端），不要把 secret 放进 env 密钥。
+  - `admin/components/assistant-network.md`：助手的 MCP 不再把 OAuth 服务器标为不可用；OAuth 服务器的路由键与凭据和普通 orb 共用；助手可新增服务器（确认卡）并挂授权卡片。
+  - `security/sandbox-untrusted.md`：MCP OAuth 令牌与 client secret 只在控制面，普通 orb 经出站代理使用；runner 不改写、不放行 `/mcp/`。
+  - `reference/ui/settings.md`：新增分区「MCP 授权」（`/settings/mcp`，Agent 组）。
