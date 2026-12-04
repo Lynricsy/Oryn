@@ -137,7 +137,7 @@ CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at, id);
 | 推送正文 `notify` | `tell_owner` / 兜底写入时直接推送消息正文（S5） |
 | 近况 `mainBrief` | 切换之后每条已发送消息各算一条；之前的回合仍取最后一条、跳过 `stay_silent` 的回合 |
 | 主人记忆 `ownermem` | `ThreadMeta.Speech`：草稿丢弃，相邻的已发送消息合并（保留第一条的 seq，增量提取结果不变） |
-| 全文搜索 | 迁移 `0092` 改 `search_source`：主线切换之后的 assistant 条目正文只取 `tell_owner` 的 `arguments.text`，兜底锚点取 text 块；`main_messages` 插入兜底时触发器重建锚点条目的索引；迁移内重建已按旧口径入索引的主线新条目 |
+| 全文搜索 | 迁移 `0092` 改 `search_source`：主线切换之后的 assistant 条目正文只取已落库的 `main_messages`（`tell_owner` 按调用 id、兜底按锚点，被拒绝的调用不算）；`main_messages` 插入时触发器重建对应条目的索引；迁移内重建已按旧口径入索引的主线新条目 |
 | `search_history` / `read_thread`（读主线） | 前者走索引；后者按口径取助手正文，草稿不返回 |
 | 承诺核查 | 见上 |
 | Web | `GET /threads/{id}/main-messages`（从新到旧分页，带 `speechSince`）；渲染见下 |

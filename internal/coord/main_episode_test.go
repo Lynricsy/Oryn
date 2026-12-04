@@ -205,8 +205,8 @@ func TestMainBrief(t *testing.T) {
 	assert.NotContains(t, brief, "帮我看看 CI")
 }
 
-// M37：切换（speech_since）之后，近况与 read_thread 的助手一侧只取发给主人的话——每条 tell_owner、兜底锚点各一条，
-// 草稿不取；之前的回合仍按旧规则。
+// M37：切换（speech_since）之后，近况与 read_thread 的助手一侧只取已落库的话——每条 tell_owner（按调用 id 对上 main_messages，
+// 正文用落库的那份）、兜底锚点各一条；草稿与被拒绝（没有落库）的 tell_owner 不取；之前的回合仍按旧规则。
 func TestMainBriefSpeech(t *testing.T) {
 	e := newEnv(t, true)
 	main, err := e.c.EnsureMain(e.ctx)
@@ -222,27 +222,36 @@ func TestMainBriefSpeech(t *testing.T) {
 	say := func(id, text string) map[string]any {
 		return map[string]any{"type": "toolCall", "id": id, "name": ToolTellOwner, "arguments": map[string]any{"text": text}}
 	}
+	record := func(p db.InsertMainMessageParams) {
+		t.Helper()
+		p.ThreadID, p.BotID, p.CreatedAt = main.ID, "bot_primary", base+8*60_000
+		_, err := e.st.Q.InsertMainMessage(e.ctx, p)
+		require.NoError(t, err)
+	}
 	add("user", "旧问题")
 	add("assistant", "旧回答")
 	add("user", "看看 CI") // m003：切换时刻
-	add("assistant", []any{map[string]any{"type": "text", "text": "草稿一"}, say("c1", "开始看了")})
-	add("assistant", []any{map[string]any{"type": "text", "text": "草稿二"}, say("c2", "CI 挂在 lint")})
+	add("assistant", []any{map[string]any{"type": "text", "text": "草稿一"}, say("c1", " 开始看了 ")})
+	add("assistant", []any{
+		map[string]any{"type": "text", "text": "草稿二"}, say("c3", "被拒绝的超长消息"), say("c2", "CI 挂在 lint"),
+	})
 	add("user", "那部署呢")
 	add("assistant", "部署好了") // m007：兜底锚点
 	add("user", "[Oryn automation results · automatic] 1 result(s).\n{}")
 	add("assistant", "自动回合的草稿")
-	_, err = e.st.Q.InsertMainMessage(e.ctx, db.InsertMainMessageParams{
-		ID: "mmsg_f", ThreadID: main.ID, BotID: "bot_primary", Text: "部署好了", Source: "fallback",
-		AnchorEntryID: new("m007"), TurnKey: new("m006"), CreatedAt: base + 8*60_000,
+	// c3 被 tell_owner 拒绝（超长），没有落库
+	record(db.InsertMainMessageParams{ID: "mmsg_1", Text: "开始看了", Source: mainMsgTool, ToolCallID: new("c1")})
+	record(db.InsertMainMessageParams{ID: "mmsg_2", Text: "CI 挂在 lint", Source: mainMsgTool, ToolCallID: new("c2")})
+	record(db.InsertMainMessageParams{
+		ID: "mmsg_f", Text: "部署好了", Source: mainMsgFallback, AnchorEntryID: new("m007"), TurnKey: new("m006"),
 	})
-	require.NoError(t, err)
 
 	brief, err := e.c.mainBrief(e.ctx, main.ID)
 	require.NoError(t, err)
 	for _, s := range []string{"你：旧回答", "你：开始看了", "你：CI 挂在 lint", "你：部署好了"} {
 		assert.Contains(t, brief, s)
 	}
-	for _, s := range []string{"草稿", "[Oryn"} {
+	for _, s := range []string{"草稿", "[Oryn", "被拒绝"} {
 		assert.NotContains(t, brief, s)
 	}
 	assert.Less(t, strings.Index(brief, "开始看了"), strings.Index(brief, "CI 挂在 lint"))

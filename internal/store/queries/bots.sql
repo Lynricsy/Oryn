@@ -36,10 +36,10 @@ LIMIT @limit;
 -- name: ListMainMessagesSince :many
 SELECT * FROM main_messages WHERE thread_id = @thread_id AND created_at >= @since ORDER BY created_at, id;
 
--- Entries whose text was delivered as a fallback message (the rest of the main conversation's assistant text is a draft).
--- name: ListMainMessageAnchors :many
-SELECT CAST(anchor_entry_id AS TEXT) FROM main_messages
-WHERE thread_id = @thread_id AND source = 'fallback' AND anchor_entry_id IS NOT NULL;
+-- What was actually delivered, keyed by where it shows up in the transcript: tell_owner calls by tool call id, fallback
+-- messages by the assistant entry they anchor to. Everything else in the main conversation's assistant output is a draft.
+-- name: ListMainSpeech :many
+SELECT source, tool_call_id, anchor_entry_id, text FROM main_messages WHERE thread_id = @thread_id;
 
 -- ---------- bot skills ----------
 

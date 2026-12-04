@@ -397,8 +397,9 @@ func TestSearchHistoryFilters(t *testing.T) {
 	}
 }
 
-// TestMainSpeechIndex：M37 主线在 speech_since 之后只索引发给主人的话（tell_owner 的 text、兜底锚点的正文），草稿搜不到；
-// 之前的条目与其它线程口径不变；兜底消息晚于条目落库时补进索引。
+// TestMainSpeechIndex：M37 主线在 speech_since 之后只索引已落库（main_messages）的话：tell_owner 按调用 id、兜底按锚点，
+// 正文用落库的那份；草稿与被拒绝（没有落库）的 tell_owner 搜不到；之前的条目与其它线程口径不变。主线消息晚于条目落库时
+// 触发器按新口径重建该条目。
 func TestMainSpeechIndex(t *testing.T) {
 	f := newFixture(t)
 	f.thread("main", 1)
@@ -407,12 +408,24 @@ func TestMainSpeechIndex(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.st.DB.Exec(`UPDATE bots SET speech_since = 5000 WHERE is_primary = 1`)
 	require.NoError(t, err)
+	record := func(id, source, text string, call, anchor *string) {
+		t.Helper()
+		_, err := f.st.Q.InsertMainMessage(f.ctx, db.InsertMainMessageParams{
+			ID: id, ThreadID: "main", BotID: "bot_primary", Text: text, Source: source,
+			ToolCallID: call, AnchorEntryID: anchor, TurnKey: new("u1"), CreatedAt: 7100,
+		})
+		require.NoError(t, err)
+	}
+	tellOwner := func(id, text string) map[string]any {
+		return map[string]any{"type": "toolCall", "id": id, "name": "tell_owner", "arguments": map[string]any{"text": text}}
+	}
 
 	f.msg("main", "s.jsonl", "a0", "assistant", 1000, "legacy reply alpha")
 	f.msg("main", "s.jsonl", "u1", "user", 5500, "status bravo?")
 	f.msg("main", "s.jsonl", "a1", "assistant", 6000, []map[string]any{
 		{"type": "text", "text": "draft musing bravo"},
-		{"type": "toolCall", "id": "c1", "name": "tell_owner", "arguments": map[string]any{"text": "told charlie"}},
+		tellOwner("c1", "told charlie"),
+		tellOwner("c3", "rejected foxtrot "+strings.Repeat("x", 9000)),
 		{"type": "toolCall", "id": "c2", "name": "bash", "arguments": map[string]any{"text": "bash echo"}},
 	})
 	f.msg("main", "s.jsonl", "a2", "assistant", 7000, "fallback delta")
@@ -420,17 +433,22 @@ func TestMainSpeechIndex(t *testing.T) {
 
 	assert.Equal(t, []string{"a0"}, entryIDs(f.search("alpha")), "切换之前按正文")
 	assert.Equal(t, []string{"u1"}, entryIDs(f.search("bravo")), "草稿不进索引")
-	assert.Equal(t, []string{"a1"}, entryIDs(f.search("charlie")), "tell_owner 的正文进索引")
-	assert.Empty(t, f.search("echo"), "别的工具参数不进索引")
+	assert.Empty(t, f.search("charlie"), "tell_owner 还没落库")
 	assert.Empty(t, f.search("delta"), "还没兜底送达的正文是草稿")
 	assert.Equal(t, []string{"w1"}, entryIDs(f.search("musing")), "其它线程不受影响")
 
-	anchor, turn := "a2", "u1"
-	_, err = f.st.Q.InsertMainMessage(f.ctx, db.InsertMainMessageParams{
-		ID: "mmsg_1", ThreadID: "main", BotID: "bot_primary", Text: "fallback delta", Source: "fallback",
-		AnchorEntryID: &anchor, TurnKey: &turn, CreatedAt: 7100,
-	})
-	require.NoError(t, err)
+	// tell_owner 执行后落库（c3 超长被拒绝，没有落库）
+	record("mmsg_c1", "tool", "told charlie", new("c1"), nil)
+	assert.Equal(t, []string{"a1"}, entryIDs(f.search("charlie")), "落库后补进索引")
+	assert.Empty(t, f.search("foxtrot"), "被拒绝的 tell_owner 不进索引")
+	assert.Empty(t, f.search("echo"), "别的工具参数不进索引")
+
+	record("mmsg_fb", "fallback", "fallback delta", nil, new("a2"))
 	assert.Equal(t, []string{"a2"}, entryIDs(f.search("delta")), "兜底送达后补进索引")
+
+	// 条目重发（同内容）也按新口径重建
+	f.msg("main", "s.jsonl", "a1", "assistant", 6000, []map[string]any{tellOwner("c1", "told charlie"), tellOwner("c3", "rejected foxtrot")})
+	assert.Equal(t, []string{"a1"}, entryIDs(f.search("charlie")))
+	assert.Empty(t, f.search("foxtrot"))
 	require.Equal(t, f.count("search_docs"), f.count("search_fts"))
 }

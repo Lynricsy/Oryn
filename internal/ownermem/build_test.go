@@ -98,8 +98,8 @@ func TestBuildConv(t *testing.T) {
 	assert.Equal(t, "主人与 Space 协调助手的对话", space[0].Items[0].Context)
 }
 
-// TestBuildMainSpeech：M37 主线切换之后助手一侧只取发给主人的话（tell_owner、兜底锚点），草稿丢弃，相邻的已发送消息合并；
-// 之前的回合按正文。
+// TestBuildMainSpeech：M37 主线切换之后助手一侧只取已落库的话（tell_owner 按调用 id、兜底按锚点），草稿与被拒绝的
+// tell_owner 丢弃，相邻的已发送消息合并；之前的回合按正文。
 func TestBuildMainSpeech(t *testing.T) {
 	say := func(id, s string) map[string]any {
 		return map[string]any{"type": "toolCall", "id": id, "name": transcript.ToolTellOwner, "arguments": map[string]any{"text": s}}
@@ -110,13 +110,17 @@ func TestBuildMainSpeech(t *testing.T) {
 		ent(3, "user", "看看 CI"),
 		ent(4, "assistant", blocks(text("草稿一"), say("c1", "开始看了"))),
 		ent(5, "toolResult", blocks(text("ok"))),
-		ent(6, "assistant", blocks(text("草稿二"), say("c2", "CI 挂在 lint"))),
+		ent(6, "assistant", blocks(text("草稿二"), say("c3", "被拒绝的超长消息"), say("c2", "CI 挂在 lint"))),
 		ent(7, "user", "那部署呢"),
 		ent(8, "assistant", "部署好了"),
 		ent(9, "user", "还有吗"),
-		ent(10, "assistant", "只是草稿"),
+		ent(10, "assistant", blocks(say("c4", "又一条被拒绝的"))),
 	}
-	sp := &transcript.Speech{Since: baseTS + 3000, Anchors: map[string]bool{"e8": true}}
+	sp := &transcript.Speech{
+		Since:   baseTS + 3000,
+		Said:    map[string]string{"c1": "开始看了", "c2": "CI 挂在 lint"},
+		Anchors: map[string]string{"e8": "部署好了"},
+	}
 	cs := Build(ThreadMeta{ID: "m", Kind: "assistant", Title: "主线", Speech: sp}, branch, nil)
 	assert.Equal(t, []string{
 		"主人：旧问题",
@@ -125,7 +129,9 @@ func TestBuildMainSpeech(t *testing.T) {
 		"助手（上一条）：部署好了\n主人：还有吗",
 	}, contents(cs))
 	assert.Equal(t, "4,7", cs[0].Items[2].Metadata["seqs"], "合并的行保留第一条的 seq")
-	assert.NotContains(t, strings.Join(contents(cs), "\n"), "草稿")
+	all := strings.Join(contents(cs), "\n")
+	assert.NotContains(t, all, "草稿")
+	assert.NotContains(t, all, "被拒绝")
 }
 
 // TestBuildThread：工作线程一块一个 item，自动消息标为「自动消息」并截断，块头含标题、项目、状态与 PR。

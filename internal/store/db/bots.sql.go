@@ -234,35 +234,6 @@ func (q *Queries) ListCurrentBotSkills(ctx context.Context, botID string) ([]Bot
 	return items, nil
 }
 
-const listMainMessageAnchors = `-- name: ListMainMessageAnchors :many
-SELECT CAST(anchor_entry_id AS TEXT) FROM main_messages
-WHERE thread_id = ?1 AND source = 'fallback' AND anchor_entry_id IS NOT NULL
-`
-
-// Entries whose text was delivered as a fallback message (the rest of the main conversation's assistant text is a draft).
-func (q *Queries) ListMainMessageAnchors(ctx context.Context, threadID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listMainMessageAnchors, threadID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var anchor_entry_id string
-		if err := rows.Scan(&anchor_entry_id); err != nil {
-			return nil, err
-		}
-		items = append(items, anchor_entry_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listMainMessages = `-- name: ListMainMessages :many
 SELECT id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at FROM main_messages
 WHERE thread_id = ?1
@@ -347,6 +318,47 @@ func (q *Queries) ListMainMessagesSince(ctx context.Context, arg ListMainMessage
 			&i.AnchorEntryID,
 			&i.TurnKey,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMainSpeech = `-- name: ListMainSpeech :many
+SELECT source, tool_call_id, anchor_entry_id, text FROM main_messages WHERE thread_id = ?1
+`
+
+type ListMainSpeechRow struct {
+	Source        string  `json:"source"`
+	ToolCallID    *string `json:"toolCallId"`
+	AnchorEntryID *string `json:"anchorEntryId"`
+	Text          string  `json:"text"`
+}
+
+// What was actually delivered, keyed by where it shows up in the transcript: tell_owner calls by tool call id, fallback
+// messages by the assistant entry they anchor to. Everything else in the main conversation's assistant output is a draft.
+func (q *Queries) ListMainSpeech(ctx context.Context, threadID string) ([]ListMainSpeechRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMainSpeech, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMainSpeechRow{}
+	for rows.Next() {
+		var i ListMainSpeechRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.ToolCallID,
+			&i.AnchorEntryID,
+			&i.Text,
 		); err != nil {
 			return nil, err
 		}

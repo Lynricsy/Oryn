@@ -3486,7 +3486,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ### 发言口径
 
-`transcript.Speech`（`bots.Speech` 按线程构造；非主线为 nil）：主线条目时间 ≥ `speech_since` 的 assistant 消息，主人看得到的正文只有各次 `tell_owner` 的 `arguments.text`（以空行连接）与兜底锚点条目的正文，其余是草稿；更早的条目与没有时间的条目按旧规则（正文即回复）。使用方：
+`transcript.Speech`（`bots.Speech` 按线程构造；非主线为 nil）：主线条目时间 ≥ `speech_since` 的 assistant 消息，主人看得到的正文只有已落库（`main_messages`）的那几条：`tell_owner` 调用按调用 id 对上 `source = tool` 的消息（多次以空行连接），兜底消息按 `anchor_entry_id` 对上它锚定的条目，正文都取落库的那份；被拒绝的 `tell_owner`（空、超长，没有落库）与其余正文是草稿；更早的条目与没有时间的条目按旧规则（正文即回复）。使用方：
 
 - 主线近况：切换之后每条发给主人的消息各算一条；之前的回合取最后一条有文本的助手消息、跳过调用过 `stay_silent` 的回合。
 - `read_thread` 读主线：草稿不返回。
