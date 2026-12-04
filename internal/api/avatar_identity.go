@@ -12,7 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 身份有三组：owner 表上的全局 agent（名字 + 头像）与用户（只有头像），以及主 Bot（M37：全局助手的名字、头衔、
+// 身份有三组：owner 表上的全局 agent（名字 + 头像）与用户（只有头像），以及主 Bot（M41：全局助手的名字、头衔、
 // persona、头像，原始值，回落由客户端做）。校验都在 internal/identity。
 
 // saveAvatar 把规范化后的头像写入某一组列，返回受影响行数（0 = 尚无所有者）。
@@ -36,7 +36,7 @@ func (s *Server) PutAgentIdentity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GetAssistantIdentity 返回全局助手（主 Bot，M37）身份的原始值（名字、头像省略 = 跟随 agent 身份，由客户端回落）。
+// GetAssistantIdentity 返回全局助手（主 Bot，M41）身份的原始值（名字、头像省略 = 跟随 agent 身份，由客户端回落）。
 func (s *Server) GetAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	if s.Bots == nil {
 		WriteError(w, http.StatusNotImplemented, "not_implemented", "Bot 服务未启用")

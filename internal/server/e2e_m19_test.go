@@ -154,7 +154,7 @@ func TestE2EM19Confirm(t *testing.T) {
 }
 
 // 主线：开着 handToAssistant 的定时（new_thread）运行结束 → 15 秒合并窗口（假时钟）到点后主线收到
-// `[Oryn automation results · automatic]`，该运行线程没有 done 通知。M37：主线只经 tell_owner 说话——自动回合以纯文本
+// `[Oryn automation results · automatic]`，该运行线程没有 done 通知。M41：主线只经 tell_owner 说话——自动回合以纯文本
 // 结束是沉默（不置未读、不推送）；tell_owner 置未读并推送这条消息；主人回合以纯文本结束 → 兜底送达一次。
 func TestE2EM19Main(t *testing.T) {
 	useM19Notify(t)

@@ -1,5 +1,5 @@
 /**
- * 设置 → 全局助手 › Bot 技能（M37 D4）：列出现行技能（已删除的不列）、查看正文并切换历史版本（墓碑版标「已删除」）、
+ * 设置 → 全局助手 › Bot 技能（M41 D4）：列出现行技能（已删除的不列）、查看正文并切换历史版本（墓碑版标「已删除」）、
  * 删除先确认、成功后列表重拉；没有技能时的空状态。走 mock 后端（`MockAssistant` 的三个技能端点）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

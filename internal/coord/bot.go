@@ -17,7 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// M37：全局助手就是主 Bot。它的名字、头衔与 persona 进全局助手（含主线）的系统提示词；Space 协调者与研究员不变。
+// M41：全局助手就是主 Bot。它的名字、头衔与 persona 进全局助手（含主线）的系统提示词；Space 协调者与研究员不变。
 // 自管理工具 update_profile / set_effort / write_skill 在全局助手的所有对话里可用，作用对象都是主 Bot；按回合来源分信任：
 // 主人回合（OwnerTurn）直接生效，自动回合里改身份与技能要主人点确认卡，思考档位直接生效（只影响自己的花费与质量）。
 

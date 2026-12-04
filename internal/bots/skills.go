@@ -15,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// Bot 自己写的技能（M37）：按版本保存，最新版本即现行；删除写一个空内容的墓碑版。现行技能以 skills/bot-<name>/SKILL.md
+// Bot 自己写的技能（M41）：按版本保存，最新版本即现行；删除写一个空内容的墓碑版。现行技能以 skills/bot-<name>/SKILL.md
 // 并入协调宿主的 omp-home（SkillFiles），与内置技能同一下发机制。
 const (
 	// MaxSkillDescriptionRunes / MaxSkillContentBytes 是技能描述与正文的上限。

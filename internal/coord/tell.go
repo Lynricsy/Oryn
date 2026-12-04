@@ -13,7 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// M37：主线默认沉默，说话是工具调用。只有 tell_owner 的内容（和主人回合以纯文本结束时的送达兜底）进主人的视线：写进
+// M41：主线默认沉默，说话是工具调用。只有 tell_owner 的内容（和主人回合以纯文本结束时的送达兜底）进主人的视线：写进
 // main_messages、置未读、没人在看时推送；其余 assistant 文本、思考与工具调用都是幕后。普通助手对话不受影响。
 
 // ToolTellOwner 是主线专属的发言工具。
@@ -166,7 +166,7 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 
 // checkMainTurn 在主线一回合结束（回到 idle、转录入库）后核查：主人亲发的回合以纯文本结束、没调 tell_owner → 以最后的
 // 文本送达一次（兜底）；自动回合以纯文本结束 → 沉默（D1）。然后至多追问一次：主人回合里说过话又干了活没汇报（D2），
-// 或说出口的最后一条消息承诺了稍后汇报却没有东西会叫醒它（M36 承诺核查）。同一开启消息至多兜底一次、追问一次。
+// 或说出口的最后一条消息承诺了稍后汇报却没有东西会叫醒它（M40 承诺核查）。同一开启消息至多兜底一次、追问一次。
 func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 	t, err := s.st.Q.GetThread(ctx, mainID)
 	if err != nil || t.State != threads.StateIdle || t.ArchivedAt != nil {

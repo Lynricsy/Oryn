@@ -167,7 +167,7 @@ function at<T extends TranscriptItem>(ts: number, it: T): T {
 
 const say = (text: string) => ({ name: "tell_owner", arguments: { text } });
 
-/** M37：切换之前一段旧回合；之后主人问（草稿 + 两次 tell_owner）、来料没说话、主人问（兜底送达）、主人问还没说话。 */
+/** M41：切换之前一段旧回合；之后主人问（草稿 + 两次 tell_owner）、来料没说话、主人问（兜底送达）、主人问还没说话。 */
 const SPEECH_ITEMS: TranscriptItem[] = [
 	at(100, userText(1, AUTOMATION)),
 	at(101, reply(2, "旧回合的回复。")),
@@ -198,7 +198,7 @@ const shape = (rows: MainlineRow[]) =>
 				: r.kind,
 	);
 
-describe("foldMainline：说话是工具调用（M37）", () => {
+describe("foldMainline：说话是工具调用（M41）", () => {
 	it("切换之后只有 tell_owner 与兜底消息是气泡，其余收进幕后；一句话没说的来料回合整段收起", () => {
 		const rows = foldMainline(SPEECH_ITEMS, SPEECH);
 		const text = (t: string) =>
@@ -400,7 +400,7 @@ describe("Transcript：主线模式", () => {
 		});
 	});
 
-	it("M37：tell_owner 显示为助手气泡、草稿收进幕后；「在新对话中继续」带出说出口的话", async () => {
+	it("M41：tell_owner 显示为助手气泡、草稿收进幕后；「在新对话中继续」带出说出口的话", async () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async () =>

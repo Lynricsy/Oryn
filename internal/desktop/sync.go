@@ -435,6 +435,7 @@ func (s *Service) checkinLocked(ctx context.Context, orbID, mode string) error {
 		slog.Warn("导出的 Profile 与绑定不符，放弃保存", "orb", orbID, "want", p.ID, "got", got)
 		return nil
 	}
+	sites := profileSites(resp.Header)
 	base := p.Revision
 	dir := s.profileDir(p.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -497,6 +498,14 @@ func (s *Service) checkinLocked(ctx context.Context, orbID, mode string) error {
 	}
 	if cur.Revision == base && cur.ContentSha256 != nil && *cur.ContentSha256 == sum {
 		slog.Debug("Profile 内容未变，不产生新修订", "orb", orbID, "profile", p.ID)
+		if sites != nil && (cur.SiteCount == nil || *cur.SiteCount != *sites) {
+			// 内容没变但站点数变了（例如上次保存时浏览器没在运行、没算出计数）：按同样的持有者与围栏条件只写计数
+			if _, err := s.st.Q.SetBrowserProfileSiteCount(ctx, db.SetBrowserProfileSiteCountParams{
+				SiteCount: sites, ID: p.ID, OrbID: orbID, Fence: fence,
+			}); err != nil {
+				slog.Warn("记录 Profile 站点数失败", "orb", orbID, "profile", p.ID, "err", err)
+			}
+		}
 		return nil
 	}
 	if cur.Revision != base {
@@ -511,7 +520,7 @@ func (s *Service) checkinLocked(ctx context.Context, orbID, mode string) error {
 	committed = true
 	syncDir(dir)
 	rev, err := s.st.Q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{
-		SizeBytes: st.Size(), ContentSha256: sum, Now: s.nowMs(), ID: p.ID, OrbID: orbID, Fence: fence,
+		SizeBytes: st.Size(), ContentSha256: sum, Now: s.nowMs(), SiteCount: sites, ID: p.ID, OrbID: orbID, Fence: fence,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = os.Remove(final)
@@ -532,6 +541,20 @@ func (s *Service) checkinLocked(ctx context.Context, orbID, mode string) error {
 	s.pruneArchives(p.ID, rev)
 	s.event(ctx, p.ID, orbID, apigen.BrowserProfileEventSaved, map[string]any{"revision": rev, "sizeBytes": st.Size(), "mode": mode})
 	return nil
+}
+
+// profileSites 读导出响应头 X-Oryn-Profile-Sites（orbd 最近一次在浏览器运行时算出的站点数）：
+// 非负十进制整数才采用；没有或非法 → nil（未知，库里保留旧值）。
+func profileSites(h http.Header) *int64 {
+	v := h.Get("X-Oryn-Profile-Sites")
+	if v == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return nil
+	}
+	return &n
 }
 
 // confirmLease 在一个事务里复核保存资格，给出本次保存要出示的围栏代数（ok=false = 不保存）：
@@ -878,6 +901,10 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 		}
 		return err
 	}
+	if rebind {
+		// 有效出口可能跟着 Profile 的代理变了：在装载（浏览器重启）之前下发
+		s.bindingChanged(cctx, orbID)
+	}
 	return s.syncLocked(cctx, orbID)
 }
 
@@ -918,8 +945,15 @@ func (s *Service) Save(ctx context.Context, orbID string) (apigen.BrowserProfile
 
 // SetBrowser 启动或停止 orb 桌面上的浏览器，把 orbd 返回的状态写进镜像。
 func (s *Service) SetBrowser(ctx context.Context, orbID string, run bool) error {
+	_, err := s.browser(ctx, orbID, run)
+	return err
+}
+
+// browser 同 SetBrowser，另返回 orbd 回的桌面状态（start 时 orbd 等到 DevTools 就绪才应答）。
+func (s *Service) browser(ctx context.Context, orbID string, run bool) (apigen.LinkCtlDesktopStateParams, error) {
+	var st apigen.LinkCtlDesktopStateParams
 	if err := s.o.EnsureUsable(ctx, orbID, orbs.FeatureDesktop, true, wakeWait); err != nil {
-		return err
+		return st, err
 	}
 	path := "/desktop/browser/stop"
 	if run {
@@ -930,17 +964,16 @@ func (s *Service) SetBrowser(ctx context.Context, orbID string, run bool) error 
 	resp, err := s.orbdCall(cctx, orbID, http.MethodPost, path, nil, nil, 0)
 	if err != nil {
 		if orbdCode(err) == "not_ready" {
-			return errf(http.StatusServiceUnavailable, "orb_unavailable", "桌面或 Profile 尚未就绪")
+			return st, errf(http.StatusServiceUnavailable, "orb_unavailable", "桌面或 Profile 尚未就绪")
 		}
-		return err
+		return st, err
 	}
 	defer resp.Body.Close()
-	var st apigen.LinkCtlDesktopStateParams
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&st); err != nil {
-		return fmt.Errorf("desktop: orbd 返回的桌面状态无效: %w", err)
+		return st, fmt.Errorf("desktop: orbd 返回的桌面状态无效: %w", err)
 	}
 	s.o.ApplyDesktopReply(ctx, orbID, st)
-	return nil
+	return st, nil
 }
 
 // SetControl 接管（take）或交还（release）orb 的桌面控制，把 orbd 返回的状态写进镜像。take 先唤醒 orb；

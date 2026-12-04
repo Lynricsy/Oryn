@@ -155,7 +155,7 @@ const (
 	lateAfter = 60 * time.Second
 	// staleAfter 之前开始、至今未结束的运行在恢复时记为 stale。
 	staleAfter = 24 * time.Hour
-	// requeueWithin 内（按计划时刻算）重启前没投出的线程内运行在恢复时重投一次（M36 D1），更早的记 interrupted。
+	// requeueWithin 内（按计划时刻算）重启前没投出的线程内运行在恢复时重投一次（M40 D1），更早的记 interrupted。
 	requeueWithin = time.Hour
 	// maxArm 是定时器的最长延迟（防时钟跳变）。
 	maxArm = time.Hour

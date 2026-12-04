@@ -343,7 +343,7 @@ func TestHostToolCallDispatch(t *testing.T) {
 	assert.Empty(t, sent(a), "取消的调用不写回结果")
 }
 
-// M37：SerialHostTool 的工具在本线程内按到达顺序一个接一个执行；其它工具不排队。
+// M41：SerialHostTool 的工具在本线程内按到达顺序一个接一个执行；其它工具不排队。
 func TestSerialHostToolsRunInArrivalOrder(t *testing.T) {
 	f := newFixture(t, Config{})
 	coord := newFakeCoord()

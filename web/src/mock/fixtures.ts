@@ -382,6 +382,11 @@ export const BROWSER_PROFILE_IDS = {
 	shop: "bpf_01JCZ8M3W4X5Y6Z7A8B9C0D1P3",
 } as const;
 
+export const BROWSER_PROXY_IDS = {
+	home: "bpx_01JD36M36000000000000HOME",
+	corp: "bpx_01JD36M36000000000000CORP",
+} as const;
+
 /** 浏览器 Profile（与控制面的 `BrowserProfile` 同形）。 */
 export const browserProfiles: Schemas["BrowserProfile"][] = [
 	{
@@ -389,6 +394,11 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "工作账号",
 		revision: 3,
 		sizeBytes: 18_874_368,
+		avatarColor: "blue",
+		siteCount: 14,
+		agentSelectable: true,
+		proxyId: BROWSER_PROXY_IDS.home,
+		proxyName: "家里宽带",
 		savedAt: NOW - 12 * MIN,
 		holder: {
 			orbId: MAIN_ORB,
@@ -414,6 +424,8 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "GitHub 测试号",
 		revision: 1,
 		sizeBytes: 4_718_592,
+		siteCount: 0,
+		agentSelectable: false,
 		savedAt: NOW - 2 * 24 * HOUR,
 		holder: {
 			orbId: DOCKER_ORB,
@@ -430,12 +442,59 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "淘宝采购",
 		revision: 2,
 		sizeBytes: 271_581_184,
+		avatarColor: "orange",
+		agentSelectable: false,
 		savedAt: NOW - 3 * 24 * HOUR,
 		saveError: "too_large",
 		createdAt: NOW - 20 * 24 * HOUR,
 		updatedAt: NOW - 3 * HOUR,
 	},
 ];
+
+// ---------------------------------------------------------------- 浏览器出口代理（M36）
+
+/** 出口代理（与 `BrowserProxy` 同形，不含凭据）：家里宽带带凭据且上次测试成功；公司出口上次测试认证失败。 */
+export const browserProxies: Schemas["BrowserProxy"][] = [
+	{
+		id: BROWSER_PROXY_IDS.home,
+		name: "家里宽带",
+		url: "socks5h://home.example.net:1080",
+		scheme: "socks5h",
+		hasCredentials: true,
+		lastTest: { at: NOW - 35 * MIN, exitIp: "203.0.113.24" },
+		createdAt: NOW - 5 * 24 * HOUR,
+		updatedAt: NOW - 35 * MIN,
+	},
+	{
+		id: BROWSER_PROXY_IDS.corp,
+		name: "公司出口",
+		url: "http://proxy.corp.example:3128",
+		scheme: "http",
+		hasCredentials: false,
+		lastTest: { at: NOW - 2 * HOUR, error: "proxy_auth_failed" },
+		createdAt: NOW - 2 * 24 * HOUR,
+		updatedAt: NOW - 2 * HOUR,
+	},
+];
+
+/**
+ * orb 的出口临时覆盖（`orb_desktops.proxy_override`：`""` = 直连，`bpx_…` = 该代理；不在表里 = 跟随 Profile）
+ * 与转发器最近的出错（orbd 上报）。Docker 线程的 orb 临时改用家里宽带且认证失败：出口子菜单与头部卡片显示红点和原因；
+ * 「工作账号」又绑定了家里宽带，所以删除家里宽带回 409 并列出这两处引用方。
+ */
+export const browserProxyOverrides: Record<string, string> = {
+	[DOCKER_ORB]: BROWSER_PROXY_IDS.home,
+};
+export const desktopProxyErrors: Record<
+	string,
+	Schemas["OrbDesktopProxyError"]
+> = {
+	[DOCKER_ORB]: {
+		code: "proxy_auth_failed",
+		message: "upstream proxy answered 407",
+		at: NOW - 3 * MIN,
+	},
+};
 
 // ---------------------------------------------------------------- runner（M11b）
 
@@ -5731,7 +5790,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			],
 		},
 		{ assistant: "已设好明早 9:30 的提醒「看发布说明」。" },
-		// M37 之后（MAIN_SPEECH_FROM 起）：说话是工具调用
+		// M41 之后（MAIN_SPEECH_FROM 起）：说话是工具调用
 		{ user: MAIN_SPEECH_FROM },
 		{
 			assistant: "先看一眼写作线程的进度。",
@@ -5770,7 +5829,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 	};
 }
 
-/** mock 主线改为「说话是工具调用」（M37）的那条主人消息：它的时间即 `speechSince`。 */
+/** mock 主线改为「说话是工具调用」（M41）的那条主人消息：它的时间即 `speechSince`。 */
 export const MAIN_SPEECH_FROM = "发布说明草稿写好了吗？";
 
 /**
@@ -6260,7 +6319,7 @@ export function memoryFixtures(): {
 	};
 }
 
-/** 主 Bot 技能（M37 D4）的一版：摘要 + 正文（墓碑版正文为空）。 */
+/** 主 Bot 技能（M41 D4）的一版：摘要 + 正文（墓碑版正文为空）。 */
 export interface BotSkillVersion {
 	summary: Schemas["BotSkillSummary"];
 	content: string;

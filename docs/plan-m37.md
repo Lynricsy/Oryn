@@ -1,178 +1,388 @@
-# M37 — 主 Bot（B1）：Bot 对象、自管理工具、信任分级、主线「说话是工具调用」：实施计划
+# M37 — orb 热换（第一期：同 provider 快照热换）：实施计划
 
-> 状态：已完成（2026-12-04，S1–S8）。D1–D5 已定（2026-12-04，见「决策记录」）。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.1、4.2、4.5 节与第 6 节的 B1；E1、E2 已定（2026-12-04）。前置：M36（[`plan-m36.md`](plan-m36.md)）。
-> 调研底稿：`agent://BotIdentityCfg`（身份、设置、提示词、omp-home）、`agent://MainOutputPath`（主线输出的全部读取方）、`agent://TrustAndTurns`（回合来源、确认卡、回合钩子、宿主工具并发）。Core 行为核对自 `Lynricsy/oryn-core@oryn-v19.2.0-6`。
-> 行号只作提示，动手前按符号重读。本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。
-> B1 不改主人看到的数量：仍只有一个全局助手（主 Bot）。专职 Bot、私有记忆 bank、电脑绑定是 B3 的事。
+> 状态：待实施。
+> 调研底稿：`agent://OrbSwapScout`（热换与闲置回收）、`agent://ThreadApiScout`（API、助手分级、前端设置页）、`agent://BrowserProfileScout`（Profile 租约）。
+> 本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。行号只作提示，动手前按符号重读；标「[待核]」的引用未逐行复核。
+> 后续：`docs/plan-m39.md`（跨 provider 热换、闲置回收与恢复）沿用本文的状态机、表结构与改绑契约，见「共享契约」一节。
 
 ## Context
 
-### 核心问题
+现状（已核对源码）：
 
-全局助手现在只是 `owner` 行上的三列名字头像，加 `assistant_settings` 的一组全局设置；模型不知道自己叫什么、没有可自己维护的 persona 与技能；主线用「文本即回复 + `stay_silent`」，失败模式是「忘了沉默」，而且推送、近况、主人记忆、搜索读的都是原始 assistant 文本，草稿会上锁屏。B1 要给出：
+- **线程与 orb 的绑定没有 CAS。** 写 `threads.orb_id` 的地方：
+  - 建线程：`internal/threads/threads.go:212-246`。新 orb 由 `ResolveForNewOrb` 解析 Profile 后调用 `orbs.Create`，有项目、无 Profile 时先试 `ClaimPool`。
+  - fork copy 绑定：`internal/store/queries/thread_durability.sql:11-12` 的 `SetThreadOrbAndForkOp`，条件只有 `WHERE id = @id`。
+  - orb 删除后置空：`internal/threads/service.go:998-1008`（`handleOrbEvent` 的 `state == deleted` 分支：清 `t.agent`、`resetLiveLocked`、`SetThreadOrb(nil)`、`broadcastLiveResetLocked`）。
+  - `SetThreadOrb` 在 `queries/threads.sql:85-86`，同样没有 CAS。
+- **fork copy 的持久化状态机**是热换最接近的样板：
+  - 阶段 `snapshot → create_orb → copy → fork`（`internal/threads/durable.go:21-30`），JSON 存在 `threads.fork_op`（`durable.go:33-43`，迁移 `0006_thread_durability.sql`）。
+  - `runForkCopy`（`durable.go:224-317`）：快照 id 先落库再入队（`orbs.Snapshot` 按 `(orb, snapID)` 幂等，`internal/orbs/service.go:1319-1340`）；用 `FindUnboundSnapshotOrb`（`thread_durability.sql:39-43`）复用重启前已建未绑定的 orb；新 orb 沿用源 orb 的 `GithubIdentity` 与 `Automation`（`durable.go:272-277`）；绑定返回 0 行时用 `DeleteUnused` 回收新 orb（`durable.go:290-299`）。
+  - `recoverForks`（`durable.go:190-222`）对未知阶段走 `default` 分支：orb ready 就 `startAgent`。**旧二进制读到新阶段会误处理**，所以热换不能复用 `fork_op` 列。
+- **`ownThread` 的「快照后代」豁免实际不生效。** `ownThread`（`internal/threads/agent.go:509-531`）在线程不属于报上来的 orb 时，只有 `snapshotOf(orb, owner)` 为真才回 `foreign_thread`，否则 `orbs.Kick` 并回 `forbidden`。但 `snapshotOf`（`agent.go:534-546`）沿 `orbs.snapshot_of` 逐代 `GetOrb`，而 `insertOrb` 往这一列写的是**快照 id**（`internal/orbs/service.go:904-906`；spawn 也把它当 `SnapshotID` 用，`service.go:572-573`），不是源 orb id，所以这条链永远对不上。
+  - 快照派生的新 orb 不会报上源 orb 的线程，靠的是 orbd 登记表带 `orbId`、不符就整体忽略（`internal/orbdrt/registry.go:11-45`）。
+  - **热换后被换下的旧 orb** 登记表里仍有这些线程（`agentStop` 只停进程、不移出登记表，`orbdrt/agent.go:826-838`；只有收到 `foreign_thread` 才 `dropThread`，`orbdrt/runtime.go:1249-1270`，它不删会话目录）。旧 orb 一重连就会被 `Kick`，必须处理。
+- **静止闸门**：`TryQuiesce`（`internal/threads/service.go:794-849`）锁住 orb 上全部线程，`quiescentLocked`（`service.go:852-854`）要求 settled、无排队、无在途命令与投递。冻结 / 停机经它提交（`orbs/service.go:292-296`、`:1727-1779`）。控制面**看不到也拦不住单次工具调用**：agent 循环在 orb 内的 omp 里，Oryn 只观察 `tool_execution_*` 帧（`internal/threads/live.go:167-185`），没有「在工具调用边界暂停」的 RPC。
+- **首批命令持久化**：`threads.startup_frames`（`durable.go:75-106`）。`pendingStartup` 在「含 prompt 且主会话已有消息条目」时整批丢弃（`durable.go:98-102`），这条规则只适用于建线程的首条消息；线程加载时排队（`service.go:515-524`）。运行中被排进 `t.queue` 的普通消息只在内存里。
+- **快照与新 orb 的规格**：
+  - `resolveProvider`（`orbs/service.go:715-760`）：没显式指定 provider 时沿用源 orb 的 provider；`resolveTarget`（`:771-818`）：显式 `Type` 优先。`Create` 对「专为本次创建拍的快照」在失败时释放快照（`:864-874`）。
+  - 快照随以它新建的 orb 删除时释放（`releaseSnapshot`，`:1297-1316`；调用在 delete 任务完成处 `:1569-1571`）。
+  - Firecracker：`snapshot`（`internal/providerrt/firecracker.go:685-740`）注释写明「运行中先 fsfreeze → 暂停 → 稀疏复制 → 恢复 → fsthaw；已暂停或已停机直接复制」；从快照建 VM 时 CPU / 内存取**本次请求的类型**（`firecracker.go:264-268,312`），磁盘是快照盘的稀疏复制（`:343-345`），空盘才用 provider 级 `disk_gb`（`:347`；`internal/config/firecracker.go:26-27`）。`FirecrackerType` 只有 CPU 与内存，**磁盘大小不是类型属性**。冻结前只做 `sync` 不做 fsfreeze（`firecracker.go:608-627`）。
+  - Docker：`commit`（`internal/providerrt/docker.go:379-430`）对 sysbox 运行中的容器先 stop 再 commit 再 start，暂停的 unpause→stop→commit 且拍完保持停机，已停机直接 commit；普通容器直接 commit。建容器时 `--cpus` / `--memory` 取请求的类型（`docker.go:~540-578`）。
+  - 四个驱动的能力位都声明 `Snapshot: true`（`dispatch.go:53`、`docker.go:75`、`firecracker.go:125`、`process.go:74`）。
+  - 以上「停机 orb 能拍快照」「从快照建 orb 能换规格」只是读代码的结论，**没有实跑**，见 S1。
+- **会话续传靠游标**：`entries.append` 要求 `baseOffset == 游标`（`internal/threads/entries.go:55-96`），游标按 `(thread, file)` 存字节偏移。新 orb 的盘来自快照，会话文件字节与旧盘一致，所以只要快照晚于最后一次入库，游标就能续上。omp 的 `get_state` 返回 `sessionFile` / `sessionId`（`web/src/omp/rpc-types.d.ts:6936` 起的 `RpcSessionState`）。
+- **Profile 租约**：独占 = `browser_profiles.holder_orb_id`，部分唯一索引（`0014_desktop_profiles.sql:13,21`）。`SetOrbProfile`（`internal/desktop/sync.go:791-883`）的做法：原持有者先关闭式保存（`checkinLocked(exportClosed)`），再在一个事务里释放旧租约、取得新租约、写绑定；失败则按原绑定重新装载。
+- **随 orb 删除丢失的东西**：orb 是软删除，外键级联不触发；delete 任务完成时代码清理 `orb_desktops`（`orbs/service.go:1566`）与服务镜像、公开分享（`dropPortalState`，`internal/orbs/services.go:278-285`）。`portal_shares` 按 `(orb_id, port)` 存（`0010_services_portals.sql:21-27`）；portal 主机名用**线程短码**解析到线程当前的 orb（`internal/portal/portal.go:181-190`），分享按 `(orb, port)` 查（`portal.go:351`）。
+- **特殊 orb**：runner、box、协调 orb、助手的电脑、沙箱由 `DeleteUnused` 排除（`orbs/service.go:1223-1235`）；fork copy 拒绝 runner / box（`threads.go:1178-1184`）；建线程拒绝池 orb、电脑、沙箱、协调 orb（`threads.go:188-207`）。
+- **入口**：线程操作菜单 `useThreadActions`（`web/src/components/thread/ThreadHeader.tsx:360`，fork 项 `:498-502`）；`ForkDialog`（`web/src/components/thread/Dialogs.tsx:359`，dialog switch `:1880`）；对话框类型 `web/src/state/ui.ts:22`；信息面板 `OrbSection`（`web/src/components/thread/InfoPanel.tsx:451`，`OrbSpecs` `:397`）。`Orb.threadIds` 已在 API 里（`schema/openapi.yaml:13665-13667`）。
+- **助手分级**：`internal/coord/apipolicy.go:171-178`（orbs 域）；orb 路径上的写操作必须 `guardOrb`（`apipolicy_test.go` 的守卫断言），计数断言在 `apipolicy_test.go:87`（当前 read 143 / write 89 / confirm 65 / deny 136）。
+- **CLI**：`oryn orb pause|resume|rm`（`cmd/oryn/orb.go:72-97`）。
 
-1. **Bot 是一等对象**：`bots` 表，现有助手迁为主 Bot（`is_primary = 1`）；主线是它的唯一持久对话。后续专职 Bot 只是多几行。
-2. **Bot 能维护自己**：`update_profile`（名字、头衔、persona、头像）、`set_effort`（思考强度）、`write_skill`（自己的技能），按回合来源分信任。
-3. **主线默认沉默、说话显式**：只有 `tell_owner` 进主线；单一「已发送消息」记录是主线气泡、未读、推送、近况、主人记忆、搜索、「在新对话中继续」的唯一来源；送达有兜底。
-
-### 现状锚点（已核对代码）
-
-- **身份**：`owner.assistant_name / assistant_avatar_icon / assistant_avatar_image`（`0017_identity_roles.sql`），REST `getAssistantIdentity / putAssistantIdentity`（`api/avatar_identity.go:54-66`，校验在同文件 `validIdentityName / validAvatar`，`coord` 不能反向 import `api`）。名字不进提示词，只用于推送标题（`notify/notify.go:603`）与头像 hash（`notify/avatar.go`）。Web 读点 8 处以上（`identity-queries.ts` 的 `useAssistantIdentity` 等），没有 WS 推送，靠 `setQueryData` 与 5 分钟新鲜期。助手现在经 `oryn` 的 `putAssistantIdentity`（`apipolicy.go:158`，`opWrite`）就能直接改名改头像。
-- **设置**：`assistant_settings`（单行）存联网、MCP、电脑、备忘、`model / thinking_level / system_prompt`；`PutSettings → syncMainModel → threads.SyncCoordinatorModel`（`settings.go:~245`、`threads/coordinator.go:438`）在线切主线模型与档位，离线写 `startup_frames`。
-- **提示词**：`AgentProfile`（`profile.go:~130-240`）= `SystemPrompt`（`<CAPS>`…Rules…`<LIMITS>`）→ 视图指引 → 工具组 → `## Owner's custom instructions` → 记忆 → 主线 `mainGuide + mainBrief`。主线每段结束 `RefreshAgent`，下一段重新装配，所以 persona 与技能改动「下一段生效」不需要额外机制。
-- **协调宿主技能**：`orbs/setup.go:116` 只下发 `models.yml / config.yml` 与内置技能（`addCoordinatorSkill`，来源 `coord.SkillFiles()`）；每次 agent 启动都重跑 setup，清掉不在清单里的受管文件。主人 omp-home 的 `skills/` 不进协调宿主。没有任何版本存储。
-- **回合来源**：`HostToolCall.OwnerTurn = !t.autoActive`（`threads/coordinator.go:802`），`autoActive` 在一段活动里一旦有自动消息下发就黏到 `session_settled`。只会把主人回合误判成自动（偏保守），不会反过来。主人消息没有 Tag，`TurnEnded` 不覆盖主人回合；`agent_end` 对主线不解析（`turns.go:199-203`）。
-- **宿主工具并发**：每个 `host_tool_call` 帧在 `t.mu` 下按到达顺序处理，各起 goroutine（`coordinator.go:807`），没有顺序保证。Core 侧宿主工具固定 `concurrency = "shared"`（`oryn-core/.../modes/rpc/host-tools.ts:51`），同批调用按记录顺序发帧。
-- **结束回合**：宿主工具结果带 `details.orynEndTurn: true` 时，Core 跑完这批工具就结束回合（`oryn-core/packages/agent/src/oryn-end-turn.ts`），`render_ui` 已在用（`coord/views.go:169-180`）。
-- **`stay_silent` 链路**：`main.go:128-143 toolStaySilent → threads.MarkQuiet`（仅 `autoOnly`）→ `recompute` 不置未读（`service.go:753`）→ `notify.go:348` 不推送 → Web `mainline.ts segmentSilence` 折叠；`restrictedMainTools`、`mainGuide`、`mainBrief` 都认它。
-- **读主线原文的地方**：推送正文 `notify.lastAssistantText`（`notify.go:564,789-801`）；近况 `mainBrief`（`main.go:148-250`）；主人记忆写入（`ownermem/build.go:183-210`，`ListDueOwnerMemoryThreads` 不排除主线）；全文搜索（`0027_search.sql` 的 `search_source` 视图与入库触发器，所有主会话 user/assistant 文本）；`search_history` / `read_thread` 读主线时走原文；承诺核查 `promise.go lastTurnChain`；Web 「在新对话中继续」（纯前端 `Transcript.tsx turnFinalText / ContinueInNew`）。
+核心问题：**让一台 orb 上的全部线程在不丢会话、不丢工作区的前提下搬到同 provider 的另一种规格上；任何一步失败都留在旧 orb，旧盘在新 orb 验证通过、线程改绑提交之前绝不删除。**
 
 ## 已定决策
 
-- 新的主线发送工具叫 **`tell_owner`**（`send_message` 已是给线程发话的工具；避开 omp 内置名）。
-- 已发送消息独立成表 **`main_messages`**，不以 entries 为准：同步落库、幂等、写入即置未读，不受转录 reset / fork / 回退影响，兜底与历史消息也能记。
-- 回合来源判断沿用 `OwnerTurn`（偏保守，只会把主人回合降级为自动），不新增字段；它的注释改为「也用于 Bot 自管理工具的信任分级」。
-- 宿主工具调用在 threads 侧按到达顺序分配每线程递增序号 `Seq`，`tell_owner` 按序号串行写入；其余工具照旧并发。不改 Core。
-- 主人手动开的普通助手对话保持现状（E2）：没有 `tell_owner`，也不受下面主线语义影响；`update_profile / set_effort / write_skill` 在所有助手对话里都可用，作用对象都是主 Bot。
-- 现有 REST 与 Web 读取身份的路径保持不变，内部改读写主 Bot；`owner.assistant_*` 三列迁移后不再读写（不删列，回滚安全）。
-- 助手经 `oryn` 改自己身份的旁路关闭：`putAssistantIdentity` 对助手 `denyNative("update_profile")`。
+1. 第一期只做**同 provider** 换类型（规格），走快照：给旧 orb 拍快照 → `orbs.Create{SnapshotOf, SnapshotID, Type}` 建新 orb；整块磁盘继承（会话目录、依赖、被忽略的文件都在）。跨 provider 放 M39。
+2. **以 orb 为单位**：这台 orb 上的全部线程（含已归档的、fork share 出来的）一起搬。对话框列出会被一起搬的线程。
+3. 持久化状态单独存，不往 `fork_op` 塞新阶段。本文选**独立表 `swap_ops`**（理由见方案第 1 节），控制面重启可续作。
+4. 流程：受理后暂持后续输入 → 等正在进行的工作结束 → 快照 → 建新 orb → 在新 orb 启动 agent 并验证会话能续上 → 验证通过后在一个事务里以 CAS（`WHERE orb_id = @old`）改绑全部线程 → 旧 orb 冻结保留一段时间供回滚，到期按现有无引用规则回收。任何一步失败：删新 orb，线程留在旧 orb。**绝不先删旧盘。** 不取消任何正在做的事；快照开始之前可以取消。
+5. 被换下的旧 orb 重连时不能被 `Kick`（方案见第 4 节）。
+6. 排除 runner、box、助手的电脑、协调 orb、沙箱、预热池 orb（含 M35 预构建 orb）。
+7. 浏览器 Profile 独占租约先从旧 orb 释放、再由新 orb 取得；沿用旧 orb 的 `GithubIdentity` / `Automation`；portal、受管服务、公开分享的影响写进对话框与文档。
+8. 入口：线程操作菜单「更换 Orb…」与信息面板 orb 段；REST 用 orb 级路径（理由见第 5 节）；助手按 `apipolicy` 分级。
+9. **S1 是技术验证**，结论决定后续步骤的分支（见步骤 S1）。
 
-## 决策记录（2026-12-04 主人确认）
+默认值（`orynd.yaml`，见第 7 节）：旧 orb 保留 `24h`，等待静止上限 `2h`，探测超时 `5m`。
 
-- **D1** 自动回合以纯文本结束、没调 `tell_owner`：当作沉默，不追问。
-- **D2** 主人回合发过消息、之后又干了活却没再汇报：追问一次。
-- **D3** 推送：**每条 `tell_owner`（与兜底消息）在没有客户端正在看主线时推送**（`threads.Service.Focused`），正文就是这条消息；主线回合结束不再另发完成通知（出错照常通知）。
-- **D4** Bot 技能在设置里管：列出、查看、看历史版本、删除。
-- **D5** `set_effort` 覆盖设置里的思考档位；主人改设置时清掉 Bot 的覆盖。
+## 决策记录（2026-12-04 主人确认：以下各条全部按建议执行）
+
+- **D1 agent 能否自己请求换 orb**：建议本期**不支持**。agent 在回合中请求换 orb 时，静止闸门要等它自己的回合结束，换完后新 orb 上的 agent 是静止的，没人续做原任务；要做好需要「换完自动投递一条续作消息」和确认卡两件事。本期 agent 可在回复里建议主人换，主人或全局助手（确认卡）执行。以后要做：orb 内 ctl `orb.swap` → 控制面挂确认卡 → 完成后以自动化身份投递续作消息。
+- **D2 工具调用边界暂持**：已定决策写的是「等正在跑的工具调用结束、暂持后续调用」。Oryn 的 agent 循环在 orb 内（omp），控制面拦不住单次工具调用的开始。建议本期落成**回合边界**：受理后暂持一切新输入，等每个线程走到静止（`TryQuiesce` 同一判定）再快照。真正的工具调用边界暂持需要 oryn-core 新增 RPC（暂停在下一次工具调用前、报告「无在跑工具」），跨仓库，留到后续。见风险 R1。
 
 ## 方案
 
-### 1. `bots` 表与身份
+### 共享契约（M39 沿用，改名须同步两份计划）
 
-迁移 `0091_bots.sql`：
+- 表 `swap_ops` 与 `swap_op_threads`（第 1 节），一行 = 一次搬迁。
+- `kind`：M37 定义 `snapshot`（快照热换）、`rollback`（回滚到保留的旧 orb）；M39 增加 `transfer`（跨 provider 导出导入）、`restore`（从归档恢复）。
+- `stage`：M37 定义 `quiesce`、`snapshot`、`create_orb`、`probe`、`rebind`，终态 `done`、`failed`、`cancelled`；M39 增加 `export`、`import`。各 kind 的阶段序列：
+
+  | kind | 阶段 |
+  |---|---|
+  | `snapshot` | `quiesce → snapshot → create_orb → probe → rebind → done` |
+  | `rollback` | `quiesce → create_orb`（唤醒保留的旧 orb，不新建）`→ probe → rebind → done` |
+  | `transfer`（M39） | `quiesce → export → create_orb → import → probe → rebind → done` |
+  | `restore`（M39） | `create_orb → import → probe → rebind → done` |
+
+- **前向兼容**：恢复循环只处理自己认识的 `kind` 与 `stage`，遇到未知值记一条 `slog.Warn` 后跳过该行、不改动它。M37 二进制因此不会误推进 M39 的行。
+- 改绑：`threads.Service.rebindTx(ctx, q, op swapOp) (int64, error)`，语义见第 3 节第 6 步；M39 的 `restore` 用同一函数，`from` 为空串时条件换成 `orb_id IS NULL AND workspace_archive_id = @archive`。
+- 暂持输入：`threads.startup_frames` + 新列 `threads.startup_after`（第 3 节第 1 步），M39 恢复期间的排队复用它。
+- 探测：orbd ctl `swap.probe`（第 4 节），M39 导入后同样调用。
+- 旧 orb 豁免：`ownThread` 查 `swap_op_threads`（第 4 节）。
+
+### 1. 数据与迁移
+
+迁移 `internal/store/migrations/0091_swap_ops.sql`（M37 预留 0091–0092，只用 0091）：
 
 ```sql
-CREATE TABLE bots (
-    id           TEXT    PRIMARY KEY,                 -- bot_<ULID>
-    name         TEXT,                                -- NULL = 跟随缺省显示名（与现在 assistant_name 为空同义）
-    title        TEXT,                                -- 头衔，≤80 字符
-    persona      TEXT    NOT NULL DEFAULT '',         -- ≤30000 字符
-    avatar_icon  TEXT,
-    avatar_image TEXT,
-    effort       TEXT,                                -- Bot 自己设的思考档位；NULL = 跟随助手设置（D5）
-    is_primary   INTEGER NOT NULL DEFAULT 0,
-    created_at   INTEGER NOT NULL,
-    updated_at   INTEGER NOT NULL,
-    archived_at  INTEGER
+-- +goose Up
+-- M37：orb 搬迁（热换 / 回滚；M39 增加跨 provider 与恢复）的持久化续作。
+CREATE TABLE swap_ops (
+    id               TEXT    PRIMARY KEY,                 -- swp_<ULID>
+    kind             TEXT    NOT NULL,                    -- snapshot | rollback（M39：transfer | restore）；不加 CHECK，见前向兼容
+    stage            TEXT    NOT NULL,                    -- 见共享契约；终态 done | failed | cancelled
+    from_orb_id      TEXT    REFERENCES orbs (id),        -- 被换下的 orb；软删除后行仍在
+    to_orb_id        TEXT    REFERENCES orbs (id),        -- 新 orb；create_orb 阶段与 orb 同一事务写入
+    snapshot_id      TEXT,                                -- kind = snapshot：受理时生成、先落库再入队
+    target_provider  TEXT    NOT NULL,                    -- provider id
+    target_type      TEXT    NOT NULL,
+    requested_by     TEXT    NOT NULL,                    -- owner | assistant
+    error_code       TEXT,
+    error            TEXT,
+    retain_until     INTEGER,                             -- done 后旧 orb 保留到此刻（毫秒）；NULL = 不保留
+    from_released_at INTEGER,                             -- 旧 orb 已交给 DeleteUnused 的时刻
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL,
+    finished_at      INTEGER
 );
-CREATE UNIQUE INDEX bots_primary ON bots (is_primary) WHERE is_primary = 1;
-INSERT INTO bots (id, name, avatar_icon, avatar_image, is_primary, created_at, updated_at)
-SELECT 'bot_primary', assistant_name, assistant_avatar_icon, assistant_avatar_image, 1, …, … FROM owner WHERE id = 1;
+-- 同一台 orb 同时至多一个未结束的搬迁（作为来源或目标）
+CREATE UNIQUE INDEX swap_ops_active_from ON swap_ops (from_orb_id) WHERE finished_at IS NULL;
+CREATE UNIQUE INDEX swap_ops_active_to   ON swap_ops (to_orb_id)   WHERE finished_at IS NULL AND to_orb_id IS NOT NULL;
+CREATE INDEX swap_ops_retain ON swap_ops (retain_until) WHERE stage = 'done' AND from_released_at IS NULL;
+
+-- 受理时这台 orb 上的线程（改绑的对象；也是旧 orb 重连豁免的依据）
+CREATE TABLE swap_op_threads (
+    op_id     TEXT NOT NULL REFERENCES swap_ops (id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,                              -- 不加外键：线程删除后保留，豁免照样成立
+    PRIMARY KEY (op_id, thread_id)
+);
+CREATE INDEX swap_op_threads_thread ON swap_op_threads (thread_id);
+
+-- 暂持输入（热换期间、M39 恢复期间）：startup_frames 里的 prompt 只有在主会话消息数 > startup_after 时才视为已送达
+ALTER TABLE threads ADD COLUMN startup_after INTEGER NOT NULL DEFAULT 0;
+
+-- +goose Down
+ALTER TABLE threads DROP COLUMN startup_after;
+DROP TABLE swap_op_threads;
+DROP TABLE swap_ops;
 ```
 
-没有所有者行时由 `GetPrimaryBot` 的调用方按需插入（`EnsurePrimaryBot`，幂等）。`threads` 不加 `bot_id`：B1 只有主 Bot，主线 = `threads.main = 1`；B3 再加。
+选独立表而不是 `orbs.swap_op` 列或 `threads` 列的理由：
+- 搬迁是 orb 级操作，涉及两台 orb；放在来源 orb 行上，目标 orb 无从知道自己是「未绑定的搬迁目标」（空闲评估、恢复都要用）；放在线程行上要在 N 行之间保持一致。
+- 完成后行要保留：回滚窗口、旧 orb 重连豁免都靠它；M39 的 `restore` 来源 orb 已删除，也需要独立的行。
+- 部分唯一索引把「一台 orb 同时一个搬迁」交给数据库保证，受理与并发受理串行。
 
-- 校验下沉到新包 `internal/identity`（`Name ≤40`、`Title ≤80`、`Persona ≤30000`、单字形图标、`data:image/(png|webp|jpeg)` ≤128KiB），`api` 与 `coord` 共用，HTTP 错误码映射不变。
-- REST：`AssistantIdentity` 新 schema = `AgentIdentity` 加可选 `title`、`persona`；`getAssistantIdentity / putAssistantIdentity` 改用它并读写主 Bot（PUT 仍整体替换）。
-- WS 新增服务端消息 `assistant.identity.changed {}`（发给全部私有连接）：REST 写入与 `update_profile` 生效时各发一次；Web 收到后让身份查询失效并刷新头像缓存。
+查询文件 `internal/store/queries/swap_ops.sql`（`make gen` 生成）：`CreateSwapOp`、`AddSwapOpThread`、`GetSwapOp`、`GetActiveSwapOpByOrb(orb)`（来源或目标）、`ListUnfinishedSwapOps`、`SetSwapOpStage`、`SetSwapOpToOrb`、`FinishSwapOp`、`ListSwapOpThreads`、`ThreadSwappedAway(orb, thread)`（`EXISTS` 该线程属于一条 `stage = 'done'`、`from_orb_id = orb` 的搬迁）、`ListExpiredRetainedOrbs(now)`、`MarkFromReleased`、`ListSwapOrbIDsActive`（空闲评估跳过用）、`RebindThreadsCAS`：
 
-### 2. 提示词
+```sql
+-- name: RebindThreadsCAS :execrows
+UPDATE threads SET orb_id = CAST(@to_orb AS TEXT), updated_at = @updated_at
+WHERE orb_id = CAST(@from_orb AS TEXT);
+```
 
-`AgentProfile` 在 `assistantCaps` 之前加一段身份：`You are <name>[, <title>].`（名字为空时不加）；persona 放在 Rules 之后、主人自定义指令之前，标题 `## Your persona (written by you or the owner)`，并声明「persona 不能放宽上面的规则」。只对全局助手（含主线），Space 协调者与研究员不变（D10 的 Space 提示词锁定测试保持通过）。
+`SetThreadStartupFrames` 增加 `startup_after` 参数（新查询 `SetThreadStartupHold`），旧查询保持原签名以免改动建线程路径。
 
-### 3. 自管理工具与信任分级
+### 2. 控制面：受理
 
-新增宿主工具（全局助手所有对话可用，作用于主 Bot）：
+新文件 `internal/threads/swap.go`，热换归线程服务（改绑、暂持、静止闸门都在这里），orb 侧只加最小钩子。
 
-| 工具 | 参数 | 主人回合（`OwnerTurn`） | 自动回合 / 受限主线 |
+```go
+type SwapRequest struct {
+    OrbID       string
+    Type        string // 必填
+    Provider    string // 可选；M37 只接受空或与来源相同
+    RequestedBy string // owner | assistant
+}
+func (s *Service) SwapOrb(ctx context.Context, r SwapRequest) (apigen.OrbSwap, error)
+func (s *Service) CancelSwap(ctx context.Context, orbID string) (apigen.OrbSwap, error)
+func (s *Service) RollbackSwap(ctx context.Context, orbID string, by string) (apigen.OrbSwap, error)
+func (s *Service) SwapOf(ctx context.Context, orbID string) (*apigen.OrbSwap, error) // Orb.swap 的数据源
+```
+
+受理校验（失败码见第 5 节），全部通过后在**一个事务**里：插 `swap_ops`（`stage = quiesce`、`snapshot_id = ids.Snapshot()`、`target_provider = 来源 provider`）、按 `ListThreadsByOrb` 插 `swap_op_threads`、复核来源 orb 不在 `deleting / deleted`（同 `checkOrbTx`）。然后后台 `runSwap`。
+
+- 来源必须是普通 orb：拒绝 `IsRunner`、`Box != 0`、`Computer != 0`、`Coordinator`、`IsSandbox`、`PoolState != nil`、`state ∈ {deleting, deleted, requested}`。
+- 至少一个线程，且全部 `kind = work`。
+- 线程有未完成的 `fork_op` → 拒绝（fork copy 正在以这台 orb 为源拍快照）。
+- `Type` 存在于来源 provider 的 `orbTypes` 且不等于当前类型。
+- provider 已停用 / 离线 → `orb_create_failed` 照常在建 orb 时报，不提前判。
+
+搬迁期间（`GetActiveSwapOpByOrb` 命中）的互斥：
+- `Fork`（share 与 copy）、建线程 `executor.kind = orb` 指向来源、`SetOrbProfile`、`orbs.Pause/Delete` 的 REST 入口 → 409 `orb_swapping`。删除线程不拦（CAS 能处理）；删除 orb 不拦会让改绑落空，所以拦。
+- `EvaluateIdle` 跳过来源与目标（`ListSwapOrbIDsActive`），避免在途搬迁被冻结。
+
+### 3. 控制面：状态机 `runSwap`
+
+每推进一步先写 `stage` 再做下一步；`ctx` 取消（控制面关闭）时保留阶段返回，重启由 `recoverSwaps`（`Service.Run` 启动时，与 `recoverForks` 并列）按 `ListUnfinishedSwapOps` 续作。单飞：`s.swapRunning map[opID]bool`。
+
+1. **`quiesce`**（可取消）
+   - 暂持：搬迁期间到达的消息类命令（`prompt`、`follow_up`、`abort_and_prompt` 及带附件的同类）与自动化投递（`Deliver`）不下发到 agent，而是 `holdLocked(t, frame, p)`：追加进 `threads.startup_frames`；该列为空时同时写 `startup_after = CountThreadMessageEntries`；内存里把 `pendingCmd`（应答回调、投递标签、来源）挂在 `t.swapHeld`。`steer`、`abort`、只读查询照常放行（`steer` 只作用于当前回合，`abort` 能让静止来得更快）。其余改变 agent 状态的命令 → 409 `orb_swapping`。
+   - 等静止：每 2 秒调 `TryQuiesce(from, commit)`，`commit` 里把阶段写成 `snapshot` 并返回 true。闸门要求的 `len(t.queue)==0` 不受暂持影响，因为暂持的帧不进 `t.queue`。
+   - 超过 `swap.quiesce_timeout` → `failed(quiesce_timeout)`。
+   - 来源已 `frozen` / `stopped`：线程本就静止，直接进入下一步，不唤醒。
+2. **`snapshot`**：`orbs.Snapshot(from, snapshot_id)`。Docker sysbox 会停机再启动、Firecracker 运行中会短暂 fsfreeze；快照后轮换令牌，旧 orbd 自行重连（现有行为）。失败 → `failed(snapshot_failed)`。
+3. **`create_orb`**：先 `FindUnboundSnapshotOrb(snapshot_id)` 复用；否则 `orbs.Create(CreateParams{SnapshotOf: from, SnapshotID: snapshot_id, Type: target_type, ProjectID: 来源项目, GithubIdentity: 来源, Automation: 来源, SwapOp: op.ID})`。
+   - `CreateParams.SwapOp`（新字段）：`insertOrb` 在建 orb 的同一事务里 `SetSwapOpToOrb`，同 M35 `StartProjectPrebuild` 的写法（`orbs/service.go:~965-972`），崩溃不会留下没人跟踪的目标 orb。
+   - 不带 `BrowserProfileID`（租约在改绑时移交，第 6 步）。
+   - 等目标 orb `ready`（订阅 orb 事件 + 周期复查）。目标 orb 盘上有 `~/.oryn/setup.done`，只跑 resume；登记表 `orbId` 不符被忽略，不会报上任何线程。目标 `failed` → `failed(create_failed)`。
+4. **`probe`**：对目标 orb 调 ctl `swap.probe`（第 4 节），参数为每个线程的会话目录与控制面游标（`entries.cursors` 同源数据）。任何线程不通过 → `failed(probe_failed)`，`error` 记线程 id 与原因。超时 `swap.probe_timeout`。
+5. **改绑前收尾**：对来源 orb 上每个线程，有 link 时发 `agent.stop`（同 `deleteThread`，`threads.go:857-863`）。
+6. **`rebind`**：`desktop.HandOver(ctx, from, to, inTx)`（第 6 节）里执行 `inTx`：
+   - `ListThreadsByOrb(from)` 必须是 `swap_op_threads` 的子集（有新挂上的线程 → 回滚事务、`failed(threads_changed)`）；
+   - `RebindThreadsCAS(from, to)` 返回行数必须等于上一步的行数；
+   - 复制未过期的 `portal_shares` 行到 `to`（同端口、同 `expires_at`）；
+   - `SetSwapOpStage(done)`、`finished_at = now`、`retain_until = now + swap.retain_old`（为 0 时立即可回收）。
+   - 提交后：对每个线程取锁，`t.orbID = to`、`t.agent = nil`、`setAgentStatusLocked(None)`、`resetLiveLocked`、`broadcastLiveResetLocked`、`publish`（照 `service.go:998-1008`）；有 `t.swapHeld` 时按原顺序 `queueStartupLocked` 并保留应答回调；之后 `scheduleStart`。
+7. **旧 orb**：`orbs.Pause(from, freeze)`。`retainSweep`（挂在 `Service.Run` 的 30 秒周期）对 `ListExpiredRetainedOrbs` 调 `orbs.DeleteUnused(from, "")`，然后 `MarkFromReleased`。冻结超过 `stop_after_frozen` 照常停机（现有规则，旧 orb 已无线程，不影响）。
+
+失败处理 `failSwap(op, code, err)`：
+- `to_orb_id` 非空 → `orbs.DeleteUnused(to, "")`（目标没有线程，必删；快照随它释放）；目标还没建出来、快照已拍 → 交给 `Create` 的失败释放或单独 `releaseSnapshot`。
+- 暂持的帧按原顺序放回来源 orb：内存里的 `t.swapHeld` 进 `t.queue`；重启后经 `pendingStartup` 进队列。
+- `stage = failed`，写 `error_code / error / finished_at`；线程**不进 error**（它们仍在旧 orb 上，可继续用），在线程上推一条 notice（复用 `broadcastNotice` 一类的现有通道 [待核]）。
+- 来源 orb 任何时候都不删。
+
+`CancelSwap`：只在 `stage = quiesce` 时接受（条件更新 `WHERE stage = 'quiesce'`，0 行 → 409 `swap_not_cancellable`），然后按失败处理的暂持归还逻辑，`stage = cancelled`。
+
+`RollbackSwap(orbID)`：`orbID` 是搬迁的**目标**，且存在 `stage = done`、`to_orb_id = orbID`、`from_released_at IS NULL`、`retain_until > now` 的行。新建 `kind = rollback` 的行：`from = 当前 orb`，`to = 保留的旧 orb`，`snapshot_id` 为空。阶段：`quiesce` → `create_orb`（对旧 orb `orbs.Wake`，不新建）→ `probe` → `rebind` → `done`，`retain_until = now`（被回滚掉的 orb 立即回收）。回滚会丢掉换 orb 之后在新 orb 上产生的磁盘改动（会话目录同样回到旧盘的版本），对话框必须写明；控制面转录 `entries` 不回退，探测按旧盘的会话文件长度与游标比较，旧盘短于游标 → `probe_failed`，所以**换完之后在新 orb 上有过新回合的，回滚会被探测拒绝**。这是有意的：不允许转录与盘上会话分叉。
+
+`pendingStartup` 规则改为：含 prompt 且 `CountThreadMessageEntries > startup_after` 时视为已送达。建线程路径 `startup_after = 0`，行为不变。暂持的多条 prompt 每条得到应答后，把已送达的前缀从 `startup_frames` 移除并把 `startup_after` 更新为当时的消息数（新 helper `advanceHeldLocked`），重启后不会重复下发前面的、也不会丢后面的。
+
+### 4. orbd 与归属校验
+
+**ctl `swap.probe`**（`internal/orbdrt/swapprobe.go`，新特性位 `swap-probe` 加进 `runtime.go:959` 的列表）：
+
+```
+LinkCtlSwapProbeParams  { threads: [{ threadId, sessionDir, cursors: [{file, offset}] }] }
+LinkCtlSwapProbeResult  { threads: [{ threadId, ok, reason?, sessionFile? }] }
+```
+
+对每个线程：
+1. 每个游标文件存在、大小 ≥ `offset`，且 `offset > 0` 时第 `offset-1` 字节是 `\n`（游标落在整行边界）。
+2. 把会话目录复制到 `~/.oryn/tmp/swap-probe/<threadId>`（`fsCopyTree` 同一实现，`orbdrt/fsops.go`），用与 `agentStart` 相同的 omp 启动参数在该副本上拉起一个**不登记、不转发帧**的进程，发 `open_session{sessionDir: 副本}` 与 `get_state`，要求两者成功且 `basename(sessionFile)` 等于游标里最新的主会话文件；随后杀进程、删副本。
+3. 用副本而不是原目录，探测不会往真实会话里写任何东西。
+
+这就是已定决策里「在新 orb 启动 agent 并验证会话能续上」的落法：真正的 `agent.start` 要等改绑之后才能发（之前目标 orb 不是线程的所属 orb，`ownThread` 会拒绝它的帧）。改绑后 `startAgent` 失败按现有 `markFailed` 处理；此时旧 orb 仍在保留期内，可回滚。
+
+**旧 orb 重连**（已定决策 5）——两层都做：
+- **豁免**：`ownThread` 在 `owner != orbID` 时先查 `ThreadSwappedAway(orbID, threadID)`，命中 → 回 `foreign_thread`，orbd `dropThread`（移出登记表、停 agent、不删会话目录）。不再 `Kick`。替换掉不生效的 `snapshotOf` 分支：删除 `snapshotOf` 函数与其调用，注释改写为搬迁豁免。fork copy 的源线程从不出现在目标 orb 登记表里（登记表 `orbId` 不符即忽略），不依赖这条分支。
+- **主动清理**：第 3 节第 5 步的 `agent.stop` 让旧 orb 在冻结前停掉进程；登记表的清理交给下一次重连时的豁免。不新增「强制移出登记表」的 ctl，避免旧 orb 离线时无法送达而需要另一套补偿。
+- 回滚时被换回的旧 orb 已 `dropThread` 过这些线程，改绑后 `agent.start` 重新登记，会话目录仍在原处。
+
+### 5. API
+
+路径选 **orb 级** `/api/v1/orbs/{id}/swap`，不用 `/threads/{id}/swap-orb`：
+- 操作对象是整台 orb 及其全部线程，CAS 的条件就是 orb id；
+- 助手的 `guardOrb`（`apipolicy.go`）已排除协调宿主、电脑、box、池 orb，线程路径要另写一套；
+- 前端在线程页本就有 `Thread.orbId`。
+
+`schema/openapi.yaml`：
+
+| 方法与路径 | operationId | 请求 | 响应 |
 |---|---|---|---|
-| `update_profile` | `name? title? persona? avatarIcon? avatarImage?`（给出的字段才改） | 直接生效，结果说明「下一段生效」 | 确认卡 `update_profile` |
-| `set_effort` | `level`（`agentcfg.ValidThinkingLevel`，或 `default`） | 直接生效 | 直接生效（低风险、可回滚，只影响自己的花费与质量） |
-| `write_skill` | `name`（`[a-z0-9-]{1,40}`）、`description`、`content`（≤64KiB）、`delete?` | 直接生效 | 确认卡 `write_skill` |
+| `POST /api/v1/orbs/{id}/swap` | `swapOrb` | `OrbSwapRequest{type, provider?}` | 202 `OrbSwap` |
+| `DELETE /api/v1/orbs/{id}/swap` | `cancelOrbSwap` | — | 200 `OrbSwap` |
+| `POST /api/v1/orbs/{id}/swap/rollback` | `rollbackOrbSwap` | — | 202 `OrbSwap` |
 
-- 受限主线（`main_restricted`）不放行这三个工具。`update_main_notes` 与 `remember` 保持各自现有规则（备忘在自动回合直接写；`remember` 继续按主人原话判定）。
-- 定时：`set_schedule` 在自动回合里 `set / delete` 现在直接执行（删除本来就出卡）；B1 不改，留到 B2 守门人统一处理（见风险）。
-- 确认卡：`onConfirm("update_profile" | "write_skill")`，`Args` 存完整新值；`AutomationAction.action` 枚举加 `update_profile`、`write_skill`、`set_effort`（openapi、apigen、`schema.d.ts`、i18n 卡片与审计文案）。三个工具都写 `coord_actions`；`toolIntentClass` 归为 `redo`。
-- **`set_effort`**：写 `bots.effort`，再 `SyncCoordinatorModel(mainID, {SetThinking: true, Thinking: level})` 切主线（在线当场生效、离线下一段启动生效）。`default` 清空 `bots.effort` 并按 `syncMainModel` 的做法显式下发设置里的档位。主人在设置里改思考档位时清空 `bots.effort`（D5）。新开的普通助手对话不受影响。
-- **`write_skill`**：表 `bot_skills(bot_id, name, version, description, content, created_by, created_at, PRIMARY KEY (bot_id, name, version))`，最新版本即现行，每个技能保留最近 20 版，删除写一个 `content = ''` 的墓碑版。协调宿主 setup 增加一个来源：主 Bot 的现行技能以 `skills/bot-<name>/SKILL.md`（frontmatter 由 `name`、`description` 生成）并入下发清单，与 `oryn`、`oryn-docs` 同一机制；写入后对主线 `RefreshAgent`（静止后生效），结果说明「下一段生效」。REST `listBotSkills / getBotSkill / deleteBotSkill`（只读历史版本 `?version=`），供设置页（D4）。
+- `OrbSwap{id, kind: snapshot|rollback, stage, fromOrbId, toOrbId?, targetProvider, targetType, threadIds[], cancellable, errorCode?, error?, createdAt, updatedAt, finishedAt?, retainUntil?}`。`kind` 与 `stage` 写成带描述的 `string` 枚举，M39 追加值。
+- `Orb.swap?: OrbSwap`：该 orb 作为来源或目标的未结束搬迁；`Orb.rollback?: {fromOrbId, until}`：该 orb 是一次已完成热换的目标、旧 orb 仍保留。`OrbSnapshotKind` 增加 `swap`。
+- 错误码：`orb_swapping` 409、`swap_unsupported` 400（特殊 orb、非 work 线程、无线程）、`swap_cross_provider` 400（`provider` 与来源不同；M39 移除）、`swap_same_type` 400、`swap_fork_pending` 409、`swap_not_cancellable` 409、`swap_no_rollback` 409；在 `internal/api` 的错误码映射表登记（`internal/api/threads.go:25` 一带）。
+- 进度推送：每次阶段变化 `s.out().Orb(...)` 推来源与目标两台 orb，前端已订阅 orb 变化。
+- 助手分级（`apipolicy.go` orbs 域，全部 `guardOrb`）：`swapOrb` → `opConfirm`（会重启服务、关公开分享以外的会话状态，属后果性操作）；`cancelOrbSwap` → `opWrite`；`rollbackOrbSwap` → `opConfirm`。`apipolicy_test.go:87` 的计数在落地时的基础上 write +1、confirm +2。
 
-### 4. 主线：说话是工具调用
+### 6. Profile、身份与 orb 级状态
 
-**`tell_owner`**（主线专属，`essentialTool`）：`text`（必填，≤8000 字符）、`endTurn?`（默认 `false`）。
+- **Profile 移交**：`internal/desktop` 新增
 
-- 执行：按 `HostToolCall.Seq` 在本线程内串行；写 `main_messages`（`source = tool`，`UNIQUE(thread_id, tool_call_id)` 幂等）→ `threads.MarkSpoke(threadID)`（置未读、`index.patch`，本段活动标记「已说话」）。`endTurn` 为真时结果带 `orynEndTurn`。结果是 `{"ok":true,"messageId":"mmsg_…"}`。
-- 取消 `stay_silent`：删工具、`toolStaySilent`、`MarkQuiet` 及其调用方；`restrictedMainTools` 把 `stay_silent` 换成 `tell_owner`。threads 对主线改为：离开 working 时不置未读、`StateEvent.Quiet` 恒为真（未读只由 `MarkSpoke` 置，推送只由消息触发，见 D3）。普通线程与普通助手对话不受影响。
-- **送达兜底**（主线回合结束后，与 M36 承诺核查同一钩子 `mainStateChanged → 3 秒后读活动分支`）：回合链由主人消息开启、链内没有 `tell_owner` 调用、最后一条 assistant 有文本 → 以它写一条 `main_messages`（`source = fallback`，`anchor_entry_id` = 该条目），置未读，按 D3 推送。同一开启消息至多一次。自动回合以纯文本结束：不追问（D1），草稿留在幕后。
-- **收尾提醒**（D2）：主人回合链里发过 `tell_owner`、其后又有工具调用、最后没再发 → 追问一次（`[Oryn self-check · automatic] You did more work after your last message but did not tell the owner the result…`，Tag `chk_`，不计分段回合数）。
-- **承诺核查**改读本回合链的 `main_messages`（不再读草稿）。
-- **推送**（D3）：`tell_owner` 与兜底消息写入后，`!Focused(主线)` 时立即 `PostThread(主线, done, 消息正文)`。主线离开 working 时 `StateEvent.Quiet` 恒为真（不排完成通知），错误通知照旧。
+  ```go
+  // HandOver 把 from 的 Profile 绑定与独占租约移交给 to：两台 orb 按 id 顺序加 orbLocks；from 独占持有时先关闭式保存；
+  // 然后一个事务里 ReleaseBrowserProfileByOrb(from) → AcquireBrowserProfile(to) → UpsertOrbDesktopProfile(to, 原模式) → inTx(q)。
+  // 事务失败：按原绑定重新装载 from；成功：syncLocked(to) 装载。from 没有绑定时只执行 inTx。
+  func (s *Service) HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error
+  ```
 
-**`main_messages` 表**（同一迁移）：
+  `threads.Service` 依赖的 Profile 接口（现有 `s.profiles`，`threads.go:213-219`）加这个方法；未配置桌面时直接执行 `inTx`。顺序满足「先释放、再取得」，且与改绑同一事务：要么线程和租约一起过去，要么都不动。只读绑定原样复制模式，不涉及租约。
+- **GitHub 身份与全自动标记**：沿用来源 orb（同 `durable.go:272-277`）。
+- **受管服务**：`.oryn/services.yaml` 在仓库里，随快照到新盘；新 orb 就绪后 Oryn 按现有规则拉起服务。运行中进程的内存状态、未持久化的数据会丢。
+- **portal**：主机名按线程短码解析到线程当前的 orb，地址不变；改绑后指向新 orb 的同一端口。公开分享在改绑事务里复制到新 orb，旧 orb 删除时 `dropPortalState` 清它自己的行。
+- **桌面**：Chromium 会被关闭（关闭式保存）后在新 orb 重新装载 Profile；`~/recordings` 等盘上文件随快照保留。
+- **对话框文案**必须列出：一起搬的线程（含已归档、fork share 出的）；服务会重启、进程状态丢失；浏览器会重开；回滚窗口与回滚会丢掉新 orb 上的改动。
 
-```sql
-CREATE TABLE main_messages (
-    id              TEXT    PRIMARY KEY,                -- mmsg_<ULID>
-    thread_id       TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-    bot_id          TEXT    NOT NULL,
-    text            TEXT    NOT NULL,
-    source          TEXT    NOT NULL CHECK (source IN ('tool', 'fallback')),
-    tool_call_id    TEXT,                               -- source = tool
-    anchor_entry_id TEXT,                               -- fallback：承载正文的 assistant 条目
-    turn_key        TEXT,                               -- 开启回合链的 user 条目 id（尽力而为）
-    created_at      INTEGER NOT NULL
-);
-CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at, id);
--- 幂等：tool 按 (thread_id, tool_call_id)、fallback 按 (thread_id, turn_key) 的部分唯一索引
+### 7. 配置
+
+`orynd.yaml`（`internal/config/config.go` 新增 `Swap` 段并校验）：
+
+```yaml
+swap:
+  retain_old: "24h"        # 热换完成后旧 orb 保留多久供回滚；0 = 完成即回收（此时没有回滚）
+  quiesce_timeout: "2h"    # 等待全部线程静止的上限；0 = 不限（可随时取消）
+  probe_timeout: "5m"      # swap.probe 的总时限；须为正
 ```
 
-- **不回填历史**（实现时改定，S6）：切换之前的回合各读取方按旧规则读转录，结果与回填一样，少一次启动任务和一种来源。
-- **切换时刻**：`bots.speech_since`（迁移写入）。Web 与服务端都以它区分新旧回合：之前的回合按旧规则显示，之后的回合按新规则。
+不进运维参数覆盖层（`opsconf`）：都是很少调整的安全边界。同步 `internal/coord/userdocs/reference/config/orynd-yaml.md` 的生成源。
 
-### 5. 读取方：同一发言口径
+### 8. 前端
 
-口径 `transcript.Speech`（`bots.Speech` 按线程构造，非主线为 nil）：`speech_since` 及之后的 assistant 条目只取 `tell_owner` 调用的 `text`（多次以空行连接）与兜底锚点（`main_messages.anchor_entry_id`）的正文，其余是草稿；之前的条目与没有时间的条目按正文。
+- 菜单：`useThreadActions`（`ThreadHeader.tsx:360`）在 fork 项后加「更换 Orb…」，`uiStore.open({kind: "swapOrb"})`；`state/ui.ts` 加 `{ kind: "swapOrb" }`。线程无 orb、orb 是 runner / box / 电脑、或 `Orb.swap` 存在时禁用并给出原因。紧凑页头与手机菜单共用 `useThreadActions`，无需另改。
+- 对话框 `SwapOrbDialog`（`Dialogs.tsx`，仿 `ForkDialog`，在 `:1880` 一带的 switch 登记）：
+  - 当前规格与可选类型（`useProviders` 的 `orbTypes`，只列同 provider，标出核数 / 内存）；
+  - 会一起搬的线程：`Orb.threadIds`，标题取线程索引，已归档的带标记；
+  - 第 6 节的影响清单；
+  - 提交后关闭，进度在信息面板显示。
+- 信息面板 `OrbSection`（`InfoPanel.tsx:451`）：
+  - 规格行旁加「更换…」入口；
+  - `Orb.swap` 存在时显示阶段（等待回合结束 / 拍快照 / 准备新 orb / 验证 / 切换）与「取消」（仅 `cancellable`）；
+  - `Orb.rollback` 存在时显示「已从旧规格换来，<时间> 前可回滚」与「回滚…」（确认框写明丢失新 orb 上的改动）；
+  - 失败显示 `errorCode` 对应文案。
+- 输入框：`Orb.swap.stage = quiesce` 及之后，发送的消息显示「搬迁完成后发送」的排队态（复用现有排队消息样式 [待核]）。
+- i18n：`web/src/i18n/locales/{zh-CN,en}.json` 新增 `orbSwap.*`。`web/src/mock/server.ts` 补三个接口的 mock。
 
-| 读取方 | 改动 |
-|---|---|
-| 推送正文 `notify` | `tell_owner` / 兜底写入时直接推送消息正文（S5） |
-| 近况 `mainBrief` | 切换之后每条已发送消息各算一条；之前的回合仍取最后一条、跳过 `stay_silent` 的回合 |
-| 主人记忆 `ownermem` | `ThreadMeta.Speech`：草稿丢弃，相邻的已发送消息合并（保留第一条的 seq，增量提取结果不变） |
-| 全文搜索 | 迁移 `0092` 改 `search_source`：主线切换之后的 assistant 条目正文只取已落库的 `main_messages`（`tell_owner` 按调用 id、兜底按锚点，被拒绝的调用不算）；`main_messages` 插入时触发器重建对应条目的索引；迁移内重建已按旧口径入索引的主线新条目 |
-| `search_history` / `read_thread`（读主线） | 前者走索引；后者按口径取助手正文，草稿不返回 |
-| 承诺核查 | 见上 |
-| Web | `GET /threads/{id}/main-messages`（从新到旧分页，带 `speechSince`）；渲染见下 |
+### 9. CLI
 
-### 6. Web
+`cmd/oryn/orb.go`：
+- `oryn orb swap <orb-id> --type <类型>` → `POST /swap`，打印 `OrbSwap`；
+- `oryn orb swap cancel <orb-id>` → `DELETE /swap`；
+- `oryn orb swap rollback <orb-id>` → `POST /swap/rollback`。
 
-- `mainline.ts foldMainline` 重写（`ts ≥ mainSpeechSince` 的回合）：`tell_owner` 调用渲染为助手气泡（流式时随参数显示），兜底消息按 `anchor_entry_id` 渲染为气泡（锚点列表随主线条目一起取：`GET /threads/{id}/main-messages` + `index.patch` 时刷新）；其余 assistant 正文、思考、工具卡、自动消息收进相邻气泡下的「幕后」；没有任何消息的回合折成一行「没有打扰你」。旧回合保持现有规则。删 `STAY_SILENT_TOOL`、`silentReason`。
-- 「在新对话中继续」改取该回合的 `main_messages` 文本。
-- 设置 → 身份：助手卡片加头衔与 persona（多行，30000 字计数）；设置 → 全局助手加「Bot 技能」卡片（D4：列出、查看、查看历史版本、删除）。
-- WS `assistant.identity.changed` → 身份查询失效。
+### 10. 文档
+
+- `docs/features.md`「orb 跟随线程」一节：热换、保留与回滚。
+- `docs/protocol.md`：三个接口、`OrbSwap`、`Orb.swap / rollback`、ctl `swap.probe`、`swap_ops` 两张表、`foreign_thread` 的新豁免、`startup_after` 语义。
+- `docs/deploy.md`：`swap` 配置段。
+- `internal/coord/userdocs/guide/environments/lifecycle.md`：更换 Orb 的用户说明。
+- `internal/coord/userdocs/reference/config/orynd-yaml.md`。
 
 ## 步骤（每步单独提交，带测试）
 
-1. **S1 存储**：`0091_bots.sql`（`bots`（含 `speech_since`）、`main_messages`、`bot_skills`）、sqlc 查询、`make gen`、`store_test` 表清单。验收：`go test ./internal/store/...`，`make check-gen` 干净。
-2. **S2 身份**：`internal/identity` 校验下沉；`EnsurePrimaryBot`；REST 身份读写主 Bot、新 schema 字段；`assistant.identity.changed`；推送标题与头像 hash 改读主 Bot；`putAssistantIdentity` 对助手关闭。验收：现有 `api` 身份测试改走主 Bot 后通过；迁移回填测试；WS 事件测试。
-3. **S3 提示词**：名字 / 头衔 / persona 注入。验收：`prompt_test.go` 新增用例；Space 锁定测试不变。
-4. **S4 自管理工具**：`update_profile`、`set_effort`、`write_skill`、信任分级、确认卡、意图分级、审计枚举、技能下发与 REST。验收：主人回合直接生效 / 自动回合出卡（批准后生效）/ 受限主线拒绝；`set_effort` 在线切档与 `default` 复位；技能写入后出现在下一次 `CoordinatorSetup` 清单、保留 20 版、删除墓碑；`TestIntentClassCoversEveryAssistantTool` 通过。
-5. **S5 `tell_owner` 与主线语义**：工具、`Seq` 串行、`MarkSpoke`、取消 `stay_silent`、受限主线、送达兜底、收尾提醒、承诺核查改读记录、推送。验收：多条 `tell_owner` 按序落库；沉默回合不置未读不推送；主人回合纯文本 → 兜底一次；自动回合纯文本 → 无消息；收尾提醒一次；`endTurn` 结果带 `orynEndTurn`；现有 `inbox / main_episode / restricted / research / quiet / handoff` 测试按新语义更新后通过；`e2e_m19_test.go` 主线用例改为 `tell_owner`。
-6. **S6 读取方**：发言口径 `transcript.Speech`；近况、主人记忆、搜索迁移 `0092`、`read_thread`；`GET /threads/{id}/main-messages`。验收：近况与记忆只含已发送消息；草稿搜不到、`tell_owner` 正文搜得到、兜底送达后补进索引；接口分页。
-7. **S7 Web**：主线渲染、在新对话中继续、身份与技能设置、WS 失效、i18n、mock fixtures。验收：`bun run check`、`mainline.test.tsx` 与 `Transcript.test.tsx` 新用例；在桌面浏览器里打开主线与设置页截图确认。
-8. **S8 文档**：`docs/features.md`（全局助手、主线）、`docs/protocol.md`（新章节「M37：主 Bot」：表、工具、WS、确认动作、`speech_since`、`main-messages`）、README、研究报告第 6 节 B1 标为已落地。
+1. **S1 技术验证（不改产品代码，只加真机测试）**
+   - 新增 `internal/providerrt/swap_real_test.go`，沿用现有真机门控（`ORYN_TEST_DOCKER=1`，`docker_real_test.go:21-27`；Firecracker 用 `firecracker_real_test.go` 同一门控 [待核]）：
+     - V1 Docker（runc 与 sysbox 各一）：建 orb、在 `$HOME` 写入标记文件与 `~/.oryn/threads/x/s.jsonl` → 分别在 running / paused / stopped（`docker stop`）三种状态下 `snapshot` → 以**另一种类型**（不同 `--cpus` / `--memory`，以及 runc ↔ sysbox）从快照 `spawn` → `docker inspect` 核对 `NanoCpus` / `Memory`，`docker exec` 读回标记文件与会话文件字节一致。
+     - V2 Firecracker：同上三种状态（running / Paused / 已停机），换一个 CPU / 内存不同的类型 spawn；核对 `vm.json` 的 `CPUs / MemMB` 与 guest 内 `nproc` / `/proc/meminfo`；核对可写盘大小仍等于快照盘大小。
+   - 本地执行：有 Docker 的机器 `ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run 'TestSwapReal' -v`；有 KVM 的 Firecracker 宿主按 `docs/deploy.md` 的 firecracker 节准备 rootfs 后跑同一命令。这台开发 orb 没有 Docker 守护进程，S1 须在部署宿主上执行。
+   - 结论对后续的影响（写进本文「已定决策」后面的一段验证记录再继续）：
+     - 停机 orb 能拍完整快照 → `quiesce` 不唤醒已停机的来源（现方案）。不能 → `quiesce` 前对 `stopped` 来源先 `Wake`，并把唤醒计入超时。
+     - 从快照建 orb 能换 CPU / 内存 → 现方案。某驱动不能 → 该驱动的 provider 在受理时返回 `swap_unsupported`，对话框不列它。
+     - 磁盘大小：Firecracker 盘大小是 provider 级 `disk_gb`、不随类型变（读代码结论）；V2 确认后，对话框不展示「磁盘」一项，`非目标` 保持「不支持扩盘」。
+     - runc ↔ sysbox 换类型若 V1 失败 → 受理时拒绝跨运行时的类型。
+   - 验收：两组测试在对应宿主上通过，或失败项已按上面的分支改写本文。`go vet ./...` 干净。
+2. **S2 迁移与查询**：`0091_swap_ops.sql`、`queries/swap_ops.sql`、`SetThreadStartupHold`；`make gen`。
+   验收：`go test ./internal/store/...` 通过；`make check-gen` 干净；迁移 up / down / up 在测试库上往返通过（`internal/store` 现有迁移测试 [待核]）。
+3. **S3 暂持输入与 `startup_after`**：`holdLocked`、`advanceHeldLocked`、`pendingStartup` 新规则；搬迁期间的命令分类（暂持 / 放行 / `orb_swapping`）。
+   验收：`go test ./internal/threads/ -run 'TestSwapHold|TestPendingStartup'`：
+   - 暂持 3 条 prompt 后重启服务，3 条按序下发一次；
+   - 第 1 条已应答后重启，只下发后 2 条；
+   - `steer` 与 `abort` 在暂持期间直达 agent；`bash` 返回 `orb_swapping`；
+   - 建线程首条 prompt 的既有测试（`durable` 相关）原样通过。
+4. **S4 归属豁免**：`ownThread` 改用 `ThreadSwappedAway`，删除 `snapshotOf`。
+   验收：`own_test.go` 新增：已完成搬迁的来源 orb 报上该线程 → `foreign_thread`、不 `Kick`；无关 orb 报上 → 仍 `forbidden` 并 `Kick`；线程已删除 → `foreign_thread`（原行为）。
+5. **S5 orbd `swap.probe`**：ctl 方法、特性位、`LinkCtlSwapProbe*` 类型进 openapi（`make gen`）。
+   验收：`go test ./internal/orbdrt/ -run TestSwapProbe`：文件缺失、短于游标、游标不在行边界、omp 打开失败（fakeomp 返回错误）各自 `ok=false` 且原因正确；成功时副本目录被删除、原会话目录字节不变、登记表不变。
+6. **S6 状态机**：`swap.go`（受理、`runSwap`、`failSwap`、`CancelSwap`、`RollbackSwap`、`recoverSwaps`、`retainSweep`）、`CreateParams.SwapOp`、`desktop.HandOver`、`EvaluateIdle` 跳过、互斥检查、`Swap` 配置与校验。
+   验收：`go test ./internal/threads/ -run TestSwap ./internal/orbs/ -run TestSwap ./internal/desktop/ -run TestHandOver ./internal/config/`，用 `threadstest` harness 覆盖：
+   - 正常路径：两线程（一个已归档）一起改绑；`RebindThreadsCAS` 行数 = 2；旧 orb 被 `Pause(freeze)`，`retain_until` 到期后被 `DeleteUnused`；
+   - 每个阶段注入失败（快照、建 orb、目标 failed、探测失败、改绑时多出一个线程）：目标 orb 被删、线程 `orb_id` 不变、暂持消息回到旧 orb 并下发、来源 orb 从未进入 `deleting`；
+   - 每个阶段之后「重启」（新建 Service 读同一库）能续作到 `done`，且不建第二台目标 orb；
+   - `quiesce` 中取消成功，`snapshot` 后取消得 `swap_not_cancellable`；
+   - `quiesce_timeout` 触发 `failed(quiesce_timeout)`；
+   - Profile 独占时：改绑后租约在新 orb、旧 orb 无租约；注入改绑事务失败时租约仍在旧 orb 并已重新装载；
+   - 公开分享复制到新 orb；
+   - 回滚：保留期内回滚成功、旧 orb 重新持有线程；换后新 orb 上有新回合时回滚得 `probe_failed`；
+   - 来源是 runner / box / 电脑 / 协调 / 沙箱 / 池 orb 时受理返回 `swap_unsupported`；
+   - 未知 `kind` 的行被 `recoverSwaps` 跳过且不被修改。
+7. **S7 API、助手、CLI**：openapi 三个操作与 schema，`make gen`；`internal/api` 处理器与错误码映射；`apipolicy.go` 分级与 `apipolicy_test.go` 计数；CLI 三个子命令。
+   验收：`make lint-spec`、`make check-gen` 通过；`go test ./internal/api/ -run TestSwap ./internal/coord/ -run TestAPIPolicy ./cmd/oryn/ -run TestOrbSwap` 通过。
+8. **S8 前端与文档**：菜单、对话框、信息面板、排队态、i18n、mock；第 10 节文档。
+   验收：`web` 下 `bun run check`、`bun run test` 通过；新增 vitest：菜单在 runner / box / 搬迁中禁用；对话框列出含归档线程的全部线程；信息面板按 `stage` 显示取消按钮；回滚入口只在 `Orb.rollback` 存在时出现。
 
-全部完成后跑 `go test ./internal/coord/ ./internal/threads/ ./internal/notify/ ./internal/ownermem/ ./internal/search/ ./internal/api/ ./internal/server/`、`go vet ./...` 与 Web `bun run check`。
+全部完成后跑一次 `go test ./internal/threads/ ./internal/orbs/ ./internal/desktop/ ./internal/orbdrt/ ./internal/api/ ./internal/coord/` 与 `go vet ./...`。
 
 ## 风险
 
-- **自动回合仍能直接改定时**：B1 只给 persona / 技能加卡，`set_schedule` 的新建与修改留给 B2 守门人；在此之前，被注入的自动回合理论上能给自己设定时。缓解：定时本就带「agent 定义」标记且有限速；B2 第一优先处理。
-- **`OwnerTurn` 是整段黏性的**：主人插话进自动回合时会被当作自动回合，Bot 自管理会多出确认卡（只降级不越权）。
-- **送达兜底与新消息竞争**：3 秒延迟内主人又发了消息，兜底消息会出现在新回合之后。按开启消息去重，只多不丢。
-- **模型不习惯显式发送**：第三方模型容易「忘了说」。兜底只覆盖主人回合；自动回合忘了说就是沉默（D1），值得说的事可能漏掉——上线后按日志看漏报率，必要时改 D1。
-- **Web 新旧回合两套规则**：以 `speechSince` 分界，旧回合永远按旧规则；测试覆盖跨界的一段。
+- **R1 回合边界而非工具调用边界**：长回合会让搬迁等很久，期间新消息被暂持。缓解：对话框与信息面板显示「等待 N 个线程当前回合结束」，可随时取消、可 `abort`；`quiesce_timeout` 兜底。真正的工具边界暂持见 D2。
+- **R2 sysbox 快照会停机重启来源容器**（`docker.go:400-414`），运行中的服务会被重启一次；Firecracker 运行中快照有短暂 fsfreeze。失败时线程留在旧 orb，但旧 orb 已经历过一次重启。
+- **R3 双份磁盘**：保留期内旧 orb 与新 orb 各占一份盘，Firecracker 的快照盘还要随新 orb 存活到它删除（现有 fork copy 同样如此）。`retain_old` 可调为 0。
+- **R4 Profile 关闭式保存失败**：沿用 `SetOrbProfile` 的处理（记录并继续），最近一次保存之后的浏览器状态可能丢失。
+- **R5 探测与真实启动的差距**：探测在副本上打开会话，真实 `agent.start` 仍可能因环境原因失败（例如新类型内存不足）。此时线程已在新 orb，`markFailed` 可见；保留期内可回滚。
+- **R6 删除 `snapshotOf` 分支**：读代码判断它从未生效；若有未覆盖的路径依赖它，S4 的测试与 `own_test.go` 现有用例会暴露。
+- **R7 公开分享复制**：分享是主人对某个端口的限时授权，复制到新 orb 保持了原意；若 S1 之后发现新 orb 上服务端口变了（`services.yaml` 未固定端口），分享会指向错误的服务。`services.yaml` 的端口由仓库固定 [待核]。
 
-## Assumptions & contingencies
+## 非目标
 
-- Core 对 `host_tool_call` 帧按同批调用的书写顺序发出（`host-tools.ts` 固定 `shared`，执行按记录顺序启动）。若发现乱序，改为在 Core 的宿主工具定义里支持 `concurrency: "exclusive"`（`agent-loop.ts:4014` 已有该机制），把 `tell_owner` 标为独占。
-- 宿主工具结果的 `orynEndTurn` 由 Core `isOrynEndTurnToolResult` 识别（`oryn-v19.2.0-6` 已有）。
+- 跨 provider 热换、导出导入、闲置回收与恢复（M39）。
+- 扩大或缩小磁盘（Firecracker 盘大小是 provider 级，S1 只确认不变）。
+- 只搬一台 orb 上的部分线程（工作区会分叉）。
+- 工具调用边界的暂持（D2）、agent 自助换 orb（D1）。
+- runner、box、助手的电脑、协调 orb、沙箱、池 / 预构建 orb 的热换。
+- 保留运行中进程或内存状态（不做 VM 内存快照迁移）。
 
-（D1–D5 已定，见「决策记录」。）
+## 实施记录
+
+### S5 orbd `swap.probe`
+
+- 实现：`internal/orbdrt/swapprobe.go`；`runtime.go` 加特性位 `swap-probe`（只由普通 orbd 上报）、ctl 分派（runner 回 `not_supported`，协调宿主与沙箱沿用现有规则回 `unknown_method`）；控制面薄封装 `orbs.Service.SwapProbe(ctx, orbID, threads, timeout)`（`internal/orbs/swapprobe.go`，`FeatureSwapProbe`、`DefaultSwapProbeTimeout = 5m`），只做 link / 特性检查、下发时限并核对结果与参数一一对应，不含状态机。
+- 与计划的出入：
+  - 参数比第 4 节多两项：`timeoutSeconds`（整次探测时限，缺省 300；封装把 `timeout` 向上取整到秒下发，请求本身多等 30s 让 orbd 收尾）与每线程可选的 `cwd`（同 `agent.start` 的 `cwd`，S6 取 `t.cwd`）。结果多一项 `detail`；`reason` 是枚举 `LinkCtlSwapProbeReason`：`cursor_file_missing`、`cursor_beyond_eof`、`cursor_mid_line`、`copy_failed`、`open_failed`、`session_mismatch`、`timeout`。
+  - 「与 `agentStart` 相同的启动参数」落成共用代码：从 `agentStart` 抽出 `agentEnv`（基础环境 + setup 环境 + 登录 shell + Oryn 变量）与 `orbAgentArgs`（rpc-ui、cwd、会话目录、orb 扩展、项目层、记忆覆盖层、桌面覆盖层），`agentStart` 与探测都调用它们（因此改了 Target 之外的 `internal/orbdrt/agent.go`，行为不变）。探测不带只有 `agent.start` 才有的记忆、角色工具 / 提示词、`p.Env` 与浏览器转发前门。
+  - 「最新的主会话文件」= 游标中顶层 `*.jsonl` 按名称最大者（同 tailer 的排序）；没有主会话游标（线程还没入库转录）时不比较。会话目录不存在时副本为空目录、omp 照常新建会话，探测仍要求它能起来。会话目录本身是符号链接时复制其指向的目录。
+  - 复制用 `fs.copyTree` 的同一实现（`r.copies.do` → `copyTreeStaged`，按目标单飞、暂存后原子发布）；副本在 `~/.oryn/tmp/swap-probe/<线程>`，orbd 启动时整个 `~/.oryn/tmp` 被清空，异常退出也不会长期残留。
+  - 探测中 omp 弹出的对话框一律以取消作答（同工具执行器）；同一时刻只受理一个 `swap.probe`，另一个回 `busy`；线程依次探测，到时后剩余线程 `reason=timeout`。
+  - 测试：`internal/orbdrt/swapprobe_test.go`（`TestSwapProbe`、`TestSwapProbeEmptyAndInvalid`；omp 打开失败用没有会话头的会话文件触发 fakeomp 的 `open_session` 失败，未改 fakeomp）、`internal/orbs/swapprobe_test.go`（`TestSwapProbeCall`）；`localapi_test.go` 的特性表断言加 `swap-probe`。

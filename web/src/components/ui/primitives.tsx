@@ -309,13 +309,16 @@ function focusMenuTrigger(root: HTMLElement | null) {
 
 /**
  * 下拉菜单（支持一级子菜单）；`side="top"` 时向上展开（贴近输入坞的消息菜单）。
- * `footer`：菜单项之下的一段说明（不可点，只在顶层显示）。`className` 加在根元素上（默认是块级的 relative 容器）。
+ * `header`：顶层菜单项之上的一块内容（如 Profile 菜单的头部卡片），只在顶层显示；其中的按钮或链接被点击后菜单关闭、
+ * 焦点回到触发钮（同选中菜单项）。`footer`：菜单项之下的一段说明（不可点，只在顶层显示）。
+ * `className` 加在根元素上（默认是块级的 relative 容器）。
  */
 export function Menu({
 	trigger,
 	items,
 	align = "right",
 	side = "bottom",
+	header,
 	footer,
 	className = "",
 }: {
@@ -327,6 +330,7 @@ export function Menu({
 	items: MenuItem[];
 	align?: "left" | "right";
 	side?: "top" | "bottom";
+	header?: ReactNode;
 	footer?: ReactNode;
 	className?: string;
 }) {
@@ -373,6 +377,21 @@ export function Menu({
 					className="w-max min-w-52 max-w-72"
 					bodyClassName="p-1"
 				>
+					{header && !sub && (
+						// 冒泡阶段收尾：头部按钮自己的 onClick（如打开对话框）先执行，再关菜单、把焦点还给触发钮
+						// biome-ignore lint/a11y/useKeyWithClickEvents: 只是接住内部按钮或链接冒上来的 click（键盘激活同样派发 click）
+						// biome-ignore lint/a11y/noStaticElementInteractions: 同上，容器本身不可交互
+						<div
+							className="mb-1 border-border border-b pb-1"
+							onClick={(e) => {
+								if (!(e.target as Element).closest("button, a[href]")) return;
+								setOpen(false);
+								focusMenuTrigger(ref.current);
+							}}
+						>
+							{header}
+						</div>
+					)}
 					{sub && (
 						<button
 							type="button"
@@ -1009,6 +1028,11 @@ const FRIENDLY_CODES = [
 	"profile_readonly",
 	"profile_too_large",
 	"profile_save_failed",
+	// 浏览器出口代理（M36）
+	"proxy_not_found",
+	"proxy_name_taken",
+	"proxy_limit",
+	"proxy_in_use",
 	// 定时与协调（M9）
 	"schedule_busy",
 	"thread_archived",

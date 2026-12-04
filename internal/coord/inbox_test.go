@@ -20,7 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// 主线收件与发言（M19 步骤 3.3、M37）。
+// 主线收件与发言（M19 步骤 3.3、M41）。
 
 // inboxEnv 起测试环境（主线 agent 能起来：收件在 agent 接受后才算投递）并接管收件的合并定时器与投递钩子。
 func inboxEnv(t *testing.T) (*env, *fakeAfter, chan string) {
@@ -273,7 +273,7 @@ func hasTool(defs []apigen.OmpFrame, name string) bool {
 	return slices.Contains(toolNames(defs), name)
 }
 
-// M37：tell_owner 只属于主线：写一条 main_messages、置未读、没人看时推送；同一工具调用重放只记一条；endTurn 结果带
+// M41：tell_owner 只属于主线：写一条 main_messages、置未读、没人看时推送；同一工具调用重放只记一条；endTurn 结果带
 // orynEndTurn；空文本与超长被拒。
 func TestTellOwnerTool(t *testing.T) {
 	e := newEnv(t, true)

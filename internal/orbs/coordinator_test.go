@@ -166,7 +166,7 @@ func TestPlanCoordinator(t *testing.T) {
 	require.NotNil(t, plan.Egress.Web, "没有助手设置时联网缺省开")
 	assert.Empty(t, plan.Egress.MCP, "mcp.json 里没有服务器时不下发 mcp.json、没有 MCP 路由")
 
-	// 内置技能与主 Bot 的技能（M37）：设了 CoordinatorSkill / BotSkills 时并入 omp-home（主人 omp-home 里的 skills/ 仍不下发）
+	// 内置技能与主 Bot 的技能（M41）：设了 CoordinatorSkill / BotSkills 时并入 omp-home（主人 omp-home 里的 skills/ 仍不下发）
 	d.CoordinatorSkill = func() map[string][]byte {
 		return map[string][]byte{"skills/oryn/SKILL.md": []byte("---\nname: oryn\n---\n"), "skills/oryn/domains/x.md": []byte("x")}
 	}

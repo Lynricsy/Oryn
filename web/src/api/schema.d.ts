@@ -1262,7 +1262,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 主线发给主人的消息（M37，从新到旧）
+         * 主线发给主人的消息（M41，从新到旧）
          * @description 主线（`main: true`）里经 `tell_owner` 发出、以及主人亲发的回合以纯文本结束时兜底送达的消息，按时间从新到旧分页；
          *     客户端据此（与 `speechSince`）区分气泡与幕后。其它线程返回空列表。线程不存在 → 404 `not_found`。
          */
@@ -2108,6 +2108,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/desktop/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
+         * @description `follow` 清掉临时覆盖、跟随所绑 Profile 的代理；`direct`、`proxy` 写临时覆盖（存在 orb 上，同一台 orb 上的线程共用，
+         *     切换 Profile 不清）。先唤醒 orb 并至多等 25s，写库，再下发 orbd 并等它确认后返回；进行中的连接会断开，浏览器不重启。
+         *     `choice=proxy` 而代理不存在 → 404 `proxy_not_found`；orbd 不支持出口代理（hello 不含 `browser-proxy`）→ 409 `orbd_outdated`，不改库；
+         *     下发失败 → 502 `orbd_unreachable`，新值已入库，orbd 下次连上时补上。
+         */
+        put: operations["setOrbDesktopProxy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/desktop/profile/save": {
         parameters: {
             query?: never;
@@ -2343,10 +2368,87 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 重命名 Profile
-         * @description 不存在 → 404 `profile_not_found`；名字非法 → 400 `invalid_request`；重名 → 409 `profile_name_taken`。
+         * 修改 Profile 的名字、头像色或「允许 Agent 选用」
+         * @description 只改出现的字段（至少一个）。不存在 → 404 `profile_not_found`；名字非法、颜色不在 8 色之内 → 400 `invalid_request`；
+         *     重名 → 409 `profile_name_taken`。全局助手的请求带 `agentSelectable` 时改走确认卡（它给 orb 内的 agent 授予选用权）。
          */
         patch: operations["updateBrowserProfile"];
+        trace?: never;
+    };
+    "/api/v1/browser-proxies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 浏览器出口代理列表（按 `name`；响应不含凭据） */
+        get: operations["listBrowserProxies"];
+        put?: never;
+        /**
+         * 新增浏览器出口代理（M36）
+         * @description `url` 形如 `scheme://[user:pass@]host:port`，凭据由控制面用主密钥加密保存，永远不进 orb，任何响应都不返回。
+         *     名字或地址非法（含写成 `socks5`：请改用 `socks5h`）→ 400 `invalid_request`；重名 → 409 `proxy_name_taken`；
+         *     已有 50 个 → 409 `proxy_limit`。全局助手不能调用（结果涉及凭据）。
+         */
+        post: operations["createBrowserProxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/browser-proxies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除浏览器出口代理
+         * @description 仍有 Profile 绑定它，或有未删除的 orb 用它做临时覆盖 → 409 `ProxyInUseConflict`（列出引用方），不做级联改直连。
+         *     不存在 → 404 `proxy_not_found`。全局助手不能调用。
+         */
+        delete: operations["deleteBrowserProxy"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改浏览器出口代理的名字、地址或凭据
+         * @description 只改出现的字段（至少一个）。`url` 带 userinfo 时替换凭据；不带时保留原凭据，除非同时给 `clearCredentials: true`
+         *     （`url` 带 userinfo 又给 `clearCredentials: true` → 400）。地址或凭据变化时清空上次测试结果。
+         *     不存在 → 404 `proxy_not_found`；名字或地址非法 → 400 `invalid_request`；重名 → 409 `proxy_name_taken`。
+         *     全局助手不能调用（请求体涉及凭据）。
+         */
+        patch: operations["updateBrowserProxy"];
+        trace?: never;
+    };
+    "/api/v1/browser-proxies/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试代理连通性并取出口 IP
+         * @description 控制面经该代理连到 `browser_proxy.ip_echo_url`（TLS 加 GET），整体上限 20s；结果同时记为代理的 `lastTest`。
+         *     连不通也回 200，结果在 `ok` / `error` 里。不存在 → 404 `proxy_not_found`。
+         */
+        post: operations["testBrowserProxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/blobs/{sha256}": {
@@ -2599,7 +2701,7 @@ export interface paths {
         };
         /**
          * 全局助手（主 Bot）身份（原始值）
-         * @description M37：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
+         * @description M41：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
          *     头衔与 persona 没有回落。
          */
         get: operations["getAssistantIdentity"];
@@ -3692,7 +3794,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 主 Bot 自己写的现行技能（M37，按名字；已删除的不列） */
+        /** 主 Bot 自己写的现行技能（M41，按名字；已删除的不列） */
         get: operations["listBotSkills"];
         put?: never;
         post?: never;
@@ -5880,26 +5982,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{id}/github/refs/{number}/attachment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectIdPath"];
-                number: components["parameters"]["GitHubNumberPath"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定） */
-        post: operations["attachGitHubRef"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/threads/{id}/github/pulls/{number}": {
         parameters: {
             query?: {
@@ -7145,6 +7227,8 @@ export interface components {
         PushSubscriptionId: string;
         /** @description `bpf_<ulid>` */
         BrowserProfileId: string;
+        /** @description `bpx_<ulid>`（M36 浏览器出口代理） */
+        BrowserProxyId: string;
         /** @description `spc_<ulid>`（M9） */
         SpaceId: string;
         /** @description `sch_<ulid>`（M9） */
@@ -8659,7 +8743,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
         };
-        /** @description M37：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置 */
+        /** @description M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置 */
         AssistantIdentity: {
             /** @description 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略 */
             name?: string;
@@ -9868,7 +9952,7 @@ export interface components {
             text: string;
             readonly updatedAt?: components["schemas"]["TimestampMs"];
         };
-        /** @description M37：主 Bot 技能的一版（不含正文） */
+        /** @description M41：主 Bot 技能的一版（不含正文） */
         BotSkillSummary: {
             name: string;
             /** Format: int64 */
@@ -10359,6 +10443,8 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             lastMessageAt?: components["schemas"]["TimestampMs"];
+            /** @description 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`） */
+            lastPromptAt?: components["schemas"]["TimestampMs"];
             /** @description 子线程（fork 产生）数量，侧边栏显示 `n/m` 用 */
             childCount?: number;
             /** @description 处于 `idle` 的子线程数量 */
@@ -10548,12 +10634,12 @@ export interface components {
             /** @description 还有更早的消息时给出，原样传回 `cursor` */
             nextCursor?: string;
             /**
-             * @description 主线改为「说话是工具调用」（M37）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+             * @description 主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
              *     之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
              */
             speechSince: components["schemas"]["TimestampMs"];
         };
-        /** @description 主线里发给主人的一条消息（M37） */
+        /** @description 主线里发给主人的一条消息（M41） */
         MainMessage: {
             /** @description `mmsg_` 前缀 */
             id: string;
@@ -10784,10 +10870,16 @@ export interface components {
         /**
          * @description Profile 审计事件名（表 `browser_profile_events.event`，同时作为 slog 的 `event` 字段；不推送给客户端）：
          *     `profile.saved`（产生新修订）、`profile.save_failed`、
-         *     `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）。
+         *     `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）、
+         *     `profile.agent_selected`（M36：orb 内 agent 经 `oryn profile use|none` 换了 Profile；`detail` = `{threadId, mode}`，`none` 时记原 Profile）。
          * @enum {string}
          */
-        BrowserProfileEvent: "profile.saved" | "profile.save_failed" | "profile.save_fenced" | "profile.taken_over";
+        BrowserProfileEvent: "profile.saved" | "profile.save_failed" | "profile.save_fenced" | "profile.taken_over" | "profile.agent_selected";
+        /**
+         * @description Profile 头像色（与线程色同一套 8 色）
+         * @enum {string}
+         */
+        BrowserProfileAvatarColor: "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink";
         /** @description 正在使用 Profile 的 orb（独占持有者或只读使用者） */
         BrowserProfileHolder: {
             orbId: components["schemas"]["OrbId"];
@@ -10815,6 +10907,20 @@ export interface components {
             sizeBytes: number;
             savedAt?: components["schemas"]["TimestampMs"];
             saveError?: components["schemas"]["BrowserProfileSaveError"];
+            /** @description 头像色；省略 = 自动（客户端按 `id` 取色） */
+            avatarColor?: components["schemas"]["BrowserProfileAvatarColor"];
+            /**
+             * Format: int64
+             * @description 已登录站点数（近似值）：最近一次独占保存时，浏览器里持久 Cookie（不含分区 Cookie）的可注册域（eTLD+1）去重个数。
+             *     未知（从未在浏览器运行时保存过）时省略。
+             */
+            siteCount?: number;
+            /** @description 是否允许 orb 内的 agent 用 `oryn profile use` 选用它 */
+            agentSelectable: boolean;
+            /** @description 绑定的出口代理；省略 = 直连 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+            /** @description 绑定的出口代理的名称 */
+            proxyName?: string;
             /** @description 独占持有者（租约）；没人持有时省略 */
             holder?: components["schemas"]["BrowserProfileHolder"];
             /** @description 以只读副本使用它的 orb（不含已删除的）；为空时省略 */
@@ -10828,10 +10934,19 @@ export interface components {
         BrowserProfileCreate: {
             /** @description 1–40 个字符，trim 后非空，不含控制字符；全局唯一 */
             name: string;
+            /** @description 头像色；省略 = 自动 */
+            avatarColor?: components["schemas"]["BrowserProfileAvatarColor"];
         };
+        /** @description 只修改出现的字段，至少一个 */
         BrowserProfilePatch: {
             /** @description 规则同 `BrowserProfileCreate.name` */
-            name: string;
+            name?: string;
+            /** @description `BrowserProfileAvatarColor` 中的一种；空串 = 改回自动 */
+            avatarColor?: string;
+            /** @description 是否允许 orb 内的 agent 选用（全局助手修改它需要主人确认） */
+            agentSelectable?: boolean;
+            /** @description 绑定的出口代理（`bpx_…`）；空串 = 解除绑定（直连）。代理不存在 → 404 `proxy_not_found`。全局助手修改它需要主人确认 */
+            proxyId?: string;
         };
         /**
          * @description Profile 被另一台运行中的 orb 独占持有时的 409 体（`createThread` / `setOrbDesktopProfile` 以 `exclusive` 选用，
@@ -10848,6 +10963,93 @@ export interface components {
             profileName: string;
             /** @description 当前持有者（带代表线程的标题与开始持有的时间） */
             holder: components["schemas"]["BrowserProfileHolder"];
+        };
+        /**
+         * @description 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+         * @enum {string}
+         */
+        BrowserProxyScheme: "http" | "https" | "socks5h";
+        /** @description 最近一次测试连通的结果 */
+        BrowserProxyLastTest: {
+            at: components["schemas"]["TimestampMs"];
+            /** @description 出口 IP（成功时） */
+            exitIp?: string;
+            /** @description 错误码（失败时），取值同 `BrowserProxyTestError.code` */
+            error?: string;
+        };
+        /** @description 浏览器出口代理（M36）。没有任何返回凭据的字段。 */
+        BrowserProxy: {
+            id: components["schemas"]["BrowserProxyId"];
+            name: string;
+            /** @description 去掉凭据的上游地址 `scheme://host:port` */
+            url: string;
+            scheme: components["schemas"]["BrowserProxyScheme"];
+            /** @description 是否保存了用户名密码 */
+            hasCredentials: boolean;
+            lastTest?: components["schemas"]["BrowserProxyLastTest"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        BrowserProxyList: {
+            proxies: components["schemas"]["BrowserProxy"][];
+        };
+        BrowserProxyCreate: {
+            /** @description 1–40 个字符，trim 后非空，不含控制字符；全局唯一 */
+            name: string;
+            /**
+             * @description `http|https|socks5h://[user:pass@]host:port`：端口必须写明；不能带路径、查询串与 fragment；
+             *     用户名（非空）与密码各不超过 255 字节，含特殊字符时按 URL 规则百分号编码。上游可以是内网地址（由控制面拨号）。
+             */
+            url: string;
+        };
+        /** @description 只修改出现的字段，至少一个 */
+        BrowserProxyPatch: {
+            /** @description 规则同 `BrowserProxyCreate.name` */
+            name?: string;
+            /** @description 规则同 `BrowserProxyCreate.url`；不带 userinfo 时保留原凭据 */
+            url?: string;
+            /** @description 为真时清除已保存的凭据（不能与带 userinfo 的 `url` 同时给） */
+            clearCredentials?: boolean;
+        };
+        BrowserProxyTestError: {
+            /**
+             * @description `proxy_unreachable`（连不上代理、TLS 失败或超时）、`proxy_auth_failed`（HTTP 407 或 SOCKS 认证失败）、
+             *     `proxy_refused`（代理拒绝建隧道：其它 HTTP 状态或 SOCKS 回复码非 0）、`ip_echo_failed`（隧道已建好，但回显请求失败或正文里没有 IP）
+             */
+            code: string;
+            message: string;
+        };
+        BrowserProxyTestResult: {
+            ok: boolean;
+            /** @description 经该代理访问时的出口 IP（成功时） */
+            exitIp?: string;
+            /**
+             * Format: int64
+             * @description 从开始拨号到拿到回显的耗时（毫秒）
+             */
+            latencyMs: number;
+            error?: components["schemas"]["BrowserProxyTestError"];
+        };
+        ProxyInUseProfile: {
+            id: components["schemas"]["BrowserProfileId"];
+            name: string;
+        };
+        /** @description 用该代理做临时覆盖的 orb；orb 没有自己的名字，用代表线程（该 orb 最早创建的线程）标识 */
+        ProxyInUseOrb: {
+            id: components["schemas"]["OrbId"];
+            /** @description 代表线程；orb 上没有线程时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            /** @description 代表线程的标题 */
+            threadTitle?: string;
+        };
+        /** @description 删除仍被引用的出口代理时的 409 体：绑定它的 Profile 与用它做临时覆盖的未删除 orb。 */
+        ProxyInUseConflict: {
+            /** @enum {string} */
+            code: "proxy_in_use";
+            message: string;
+            proxyId: components["schemas"]["BrowserProxyId"];
+            profiles: components["schemas"]["ProxyInUseProfile"][];
+            orbs: components["schemas"]["ProxyInUseOrb"][];
         };
         /**
          * @description 本 orb 与所选 Profile 的关系：`attached`（本 orb 独占持有）、`readonly`（本 orb 以只读副本使用，见 `readonlyReason`）、
@@ -10895,6 +11097,8 @@ export interface components {
             apps?: components["schemas"]["OrbDesktopApp"][];
             /** @description 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；省略条件同 `apps` */
             windows?: components["schemas"]["OrbDesktopWindow"][];
+            /** @description 桌面 Chromium 的出口（M36）；省略条件同 `desktop` 本身 */
+            proxy?: components["schemas"]["OrbDesktopProxy"];
         };
         /**
          * @description 桌面控制状态（优先级从高到低）：`ask` 有待答的 `desktop_ask_user` 请求（界面放开输入并显示横幅）；
@@ -10965,6 +11169,38 @@ export interface components {
             profileId: string;
             /** @description 选用方式，缺省 `exclusive`；`profileId` 为空串时忽略 */
             profileMode?: components["schemas"]["BrowserProfileMode"];
+        };
+        /**
+         * @description 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+         * @enum {string}
+         */
+        OrbDesktopProxyChoice: "follow" | "direct" | "proxy";
+        OrbDesktopProxyPut: {
+            choice: components["schemas"]["OrbDesktopProxyChoice"];
+            /** @description `choice=proxy` 时必填；其余时忽略 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+        };
+        /** @description 控制面按「临时覆盖 > Profile 绑定 > 直连」算出的有效出口 */
+        OrbDesktopProxyEffective: {
+            mode: components["schemas"]["LinkCtlDesktopProxyMode"];
+            /** @description `mode=proxy` 时所选代理 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+            /** @description `mode=proxy` 时所选代理的名称；代理已不存在时省略（此时 orynd 拒绝隧道，失败关闭） */
+            proxyName?: string;
+            source: components["schemas"]["OrbDesktopProxySource"];
+        };
+        /** @description 桌面 Chromium 的出口（M36） */
+        OrbDesktopProxy: {
+            choice: components["schemas"]["OrbDesktopProxyChoice"];
+            /** @description `choice=proxy` 时临时覆盖指定的代理 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+            effective: components["schemas"]["OrbDesktopProxyEffective"];
+            /** @description orbd 最近上报的转发器 `(mode, proxyName)` 等于 `effective`；为假时界面显示「生效中」 */
+            applied: boolean;
+            /** @description orbd 跑着出口转发器且镜像策略指向它（hello 含 `browser-proxy`）；为假时桌面 Chromium 实际直连，出口选择不生效 */
+            supported: boolean;
+            /** @description 转发器最近一次出口失败（orbd 上报）；下一条隧道成功或出口变化后清除 */
+            error?: components["schemas"]["OrbDesktopProxyError"];
         };
         OrbList: {
             orbs: components["schemas"]["Orb"][];
@@ -11105,7 +11341,7 @@ export interface components {
          *     `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
          *     `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
          *     安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-         *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M37）。
+         *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
          */
         ScheduleInput: {
             mode?: components["schemas"]["ScheduleMode"];
@@ -11322,7 +11558,7 @@ export interface components {
              */
             origin: "owner" | "auto";
             /**
-             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
+             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
              * @enum {string}
              */
             action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill";
@@ -12719,6 +12955,12 @@ export interface components {
              *     省略或 0 = 没有开窗
              */
             windowStart?: number;
+            /**
+             * @description 开窗时窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，不带 `ts`）：
+             *     客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为回合头 role 判定的轨迹初值（M9.6）；向前翻页后按新的
+             *     `windowStart` 重新截取。没有开窗或没有这类条目时省略
+             */
+            windowTrail?: components["schemas"]["Entry"][];
         };
         WsServerEntries: {
             /**
@@ -12922,7 +13164,7 @@ export interface components {
              */
             type: "ssh.changed";
         };
-        /** @description M37：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
+        /** @description M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerAssistantIdentityChanged: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -13308,7 +13550,7 @@ export interface components {
             snapshotUsed?: boolean;
         };
         /** @description yamux 流的第一行（JSON + `\n`）。 */
-        LinkStreamHeader: components["schemas"]["LinkStreamCtl"] | components["schemas"]["LinkStreamAgent"] | components["schemas"]["LinkStreamEgress"] | components["schemas"]["LinkStreamBlob"] | components["schemas"]["LinkStreamFs"] | components["schemas"]["LinkStreamPortal"] | components["schemas"]["LinkStreamDesk"] | components["schemas"]["LinkStreamLibrary"] | components["schemas"]["LinkStreamSandbox"] | components["schemas"]["LinkStreamSsh"] | components["schemas"]["LinkStreamBrowserRelay"];
+        LinkStreamHeader: components["schemas"]["LinkStreamCtl"] | components["schemas"]["LinkStreamAgent"] | components["schemas"]["LinkStreamEgress"] | components["schemas"]["LinkStreamBlob"] | components["schemas"]["LinkStreamFs"] | components["schemas"]["LinkStreamPortal"] | components["schemas"]["LinkStreamDesk"] | components["schemas"]["LinkStreamLibrary"] | components["schemas"]["LinkStreamSandbox"] | components["schemas"]["LinkStreamSsh"] | components["schemas"]["LinkStreamBrowserRelay"] | components["schemas"]["LinkStreamBrowserProxy"];
         /** @description orbd 建连后开的第一条且唯一的控制流 */
         LinkStreamCtl: {
             /**
@@ -13478,9 +13720,16 @@ export interface components {
          *     `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
          *     `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
          *     runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+         *     `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+         *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+         *     `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+         *     `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+         *     `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+         *     游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+         *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -13550,6 +13799,10 @@ export interface components {
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
              *     M25 起：`desktop-apps`（`desktop.state` 带 `apps` / `windows`，本机路由 `/desktop/apps/*` 与 `/desktop/windows/*`；只在有 `desktop` 时上报）。
              *     M30 起：`fs-tar`（本机路由 `GET/PUT /fs/tar`，普通 orbd 与沙箱上报）、`sandbox`（精简模式 orbd，此时特性表恰为 `["fs", "fs-tar", "metrics", "sandbox"]`，监督着 dockerd 时再加 `docker`）。
+             *     M36 起：`browser-proxy`（orbd 在本机回环端口（缺省 `127.0.0.1:7824`）跑着桌面 Chromium 的出口转发器、认识 `desktop.proxy`，
+             *     且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
+             *     `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
+             *     M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
              *     缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
              */
             features?: string[];
@@ -13780,6 +14033,61 @@ export interface components {
         LinkCtlTodoAddResult: {
             todo: components["schemas"]["ProjectTodo"];
         };
+        /**
+         * @description orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。
+         *     结果只含主人开了「允许 Agent 选用」的 Profile，加上本 orb 当前绑定的 Profile（即使它不允许选用）；不带任何持有方信息。
+         */
+        LinkCtlProfileListParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlProfileListItem: {
+            name: string;
+            /** @description 是否是本 orb 当前绑定的 Profile */
+            current: boolean;
+            /** @description 本 orb 使用它的方式；只在 `current` 时给出 */
+            mode?: components["schemas"]["BrowserProfileAccess"];
+            /** @description 是否正被另一台 orb 独占持有（此时只能以 `readonly` 选用） */
+            inUse: boolean;
+            /**
+             * Format: int64
+             * @description 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
+             */
+            siteCount?: number;
+            /** @description 该 Profile 绑定的出口代理名；不绑定时省略 */
+            proxyName?: string;
+        };
+        LinkCtlProfileListResult: {
+            /** @description 按名字排序 */
+            profiles: components["schemas"]["LinkCtlProfileListItem"][];
+        };
+        /**
+         * @description orbd→orynd（M36）：orb 内 agent 换用浏览器 Profile（`oryn profile use <名称> [--readonly]`；`name` 为空串 = `oryn profile none`），
+         *     控制面切换绑定、启动浏览器并等到 DevTools 就绪才应答（orbd 的转发上限 4 分钟）。依次检查：
+         *     调用方线程须属于本 orb、`kind = work`、未归档 → 否则 `forbidden`；
+         *     桌面控制状态为 `user` / `ask` → `control_user`；
+         *     找不到该名字或它没开「允许 Agent 选用」→ `profile_not_allowed`（两种情况措辞相同）；
+         *     全自动入口建立的 orb 选非空的 `name` → `automation_orb`（只允许 `none`）；
+         *     不带 `readonly` 而它正被另一台 orb 独占持有 → `profile_in_use`（消息不带持有方，这条路径从不接管）。
+         *     浏览器没能进入 running → `browser_failed`。成功后记 Profile 事件 `profile.agent_selected`。
+         */
+        LinkCtlProfileUseParams: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description Profile 名字；空串表示不使用 Profile */
+            name: string;
+            /** @description 以只读副本使用（改动不回写） */
+            readonly?: boolean;
+        };
+        LinkCtlProfileUseProfile: {
+            name: string;
+            mode: components["schemas"]["BrowserProfileAccess"];
+        };
+        LinkCtlProfileUseResult: {
+            /** @description 切换后本 orb 使用的 Profile；`none` 时省略 */
+            profile?: components["schemas"]["LinkCtlProfileUseProfile"];
+            browser: components["schemas"]["OrbBrowserStatus"];
+            /** @description 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给 */
+            proxy?: string;
+        };
         /** @description M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。 */
         LinkCtlBoxCallParams: {
             threadId: components["schemas"]["ThreadId"];
@@ -13865,6 +14173,52 @@ export interface components {
         LinkCtlSnapshotPrepareResult: {
             ok: boolean;
         };
+        /**
+         * @description `swap.probe`（orynd→orbd 请求，M37，热换 / 回滚的 `probe` 阶段对目标 orb 调用；M39 导入后同样调用）。对每个线程依次：
+         *     1. 每个游标文件存在、大小 ≥ `offset`，`offset > 0` 时第 `offset-1` 字节是 `\n`（游标落在整行边界）；
+         *     2. 把会话目录（不存在时为空目录）复制到 `~/.oryn/tmp/swap-probe/<threadId>`（同 `fs.copyTree` 的实现），用与 `agent.start` 相同的 omp
+         *        启动参数（不带 `memory`、`tools`、`appendSystemPrompt` 与浏览器转发前门）在副本上拉起一个不登记线程、不转发帧的 omp，
+         *        发 `negotiate_protocol`、`open_session{sessionDir: 副本}` 与 `get_state`，要求都成功且 `basename(sessionFile)` 等于游标里最新的
+         *        主会话文件（顶层 `*.jsonl` 中按名称最大者；没有主会话游标时不比较）；随后杀掉进程、删除副本。
+         *     探测不写真实会话目录，也不改登记表与线程表。线程依次探测，总时限 `timeoutSeconds`；到时尚未探测完的线程 `reason=timeout`。
+         *     同一时刻只受理一个 `swap.probe`，另一个在途时回 `busy`。`threadId` 不合法、`sessionDir` 不在 `$HOME` 之下、游标 `file` 不是会话目录内的
+         *     相对路径 → `invalid_params`。
+         */
+        LinkCtlSwapProbeParams: {
+            threads: components["schemas"]["LinkCtlSwapProbeThread"][];
+            /** @description 整次探测的时限（秒）；缺省 300 */
+            timeoutSeconds?: number;
+        };
+        LinkCtlSwapProbeThread: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 线程的会话目录（同 `agent.start` 的 `sessionDir`，`~/…` 形式） */
+            sessionDir: string;
+            /** @description omp 的工作目录（同 `agent.start` 的 `cwd`）；缺省为 orb 的当前工作目录 */
+            cwd?: string;
+            /** @description 控制面的转录游标（与 `entries.cursors` 同源） */
+            cursors: components["schemas"]["LinkCtlEntryCursor"][];
+        };
+        LinkCtlSwapProbeResult: {
+            /** @description 与参数中的线程一一对应、顺序相同 */
+            threads: components["schemas"]["LinkCtlSwapProbeThreadResult"][];
+        };
+        LinkCtlSwapProbeThreadResult: {
+            threadId: components["schemas"]["ThreadId"];
+            ok: boolean;
+            reason?: components["schemas"]["LinkCtlSwapProbeReason"];
+            /** @description `ok=false` 时的说明（文件名、偏移、omp 的错误文本等） */
+            detail?: string;
+            /** @description omp 在副本上打开的会话文件名（basename）；没走到 `get_state` 时省略 */
+            sessionFile?: string;
+        };
+        /**
+         * @description `swap.probe` 单个线程不通过的原因（`ok=false` 时必有）：
+         *     `cursor_file_missing` 游标文件不存在；`cursor_beyond_eof` 文件短于游标；`cursor_mid_line` 游标不在整行边界；
+         *     `copy_failed` 复制会话目录失败；`open_failed` omp 没能启动、`open_session` 或 `get_state` 失败；
+         *     `session_mismatch` omp 打开的不是最新主会话文件；`timeout` 整次探测到时。
+         * @enum {string}
+         */
+        LinkCtlSwapProbeReason: "cursor_file_missing" | "cursor_beyond_eof" | "cursor_mid_line" | "copy_failed" | "open_failed" | "session_mismatch" | "timeout";
         /**
          * @description `worktree.add`（orynd→orbd 请求，M11b，只有 runner 形态接受）：在 `repo` 旁新建 worktree 与同名分支；结果 `LinkCtlWorktreeAddResult`。
          *     `repo` 须在声明的目录内（否则 `dir_not_served`）且含 `.git`；`name` 须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`（否则 `invalid_params`）。
@@ -14112,8 +14466,8 @@ export interface components {
         };
         /**
          * @description orbd→orynd 通知（M8）：桌面全量状态。发送时机：`displayReady`、`browser`、标记里的 `profileId` / `profileMode`、`dirty`、`control`、
-         *     `apps`（M25）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；以及 link 建立后（脏标记 + 单发送者，
-         *     断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
+         *     `apps`（M25）、`proxy` 的 `mode` / `proxyName` / `source` 与错误码（M36）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；
+         *     以及 link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
          */
         LinkCtlDesktopStateParams: {
             displayReady: boolean;
@@ -14137,6 +14491,8 @@ export interface components {
             apps?: components["schemas"]["OrbDesktopApp"][];
             /** @description 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；旧 orbd 省略 */
             windows?: components["schemas"]["OrbDesktopWindow"][];
+            /** @description 桌面 Chromium 出口转发器的状态（M36）；转发器没有在运行（监听失败）或旧 orbd 省略 */
+            proxy?: components["schemas"]["OrbDesktopProxyState"];
         };
         /**
          * @description orynd→orbd 请求（M8；仅对 `features` 含 `desktop` 的 orbd；结果 `LinkCtlOkResult`，10s，失败只记日志）。
@@ -14162,6 +14518,57 @@ export interface components {
              * @description 已废弃，控制面不再发送
              */
             byThreadId?: components["schemas"]["ThreadId"];
+        };
+        /**
+         * @description `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+         * @enum {string}
+         */
+        LinkCtlDesktopProxyMode: "direct" | "proxy";
+        /**
+         * @description orynd→orbd 请求（M36；仅对 `features` 含 `browser-proxy` 的普通 orb；结果 `LinkCtlOkResult`，10s）。下发桌面 Chromium 的有效出口：
+         *     hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
+         *     桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
+         *     浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
+         *     orbd 不认识的 `mode`、`source` → `invalid_params`。`mode=proxy` 时 orbd 经 link 的 `browser_proxy` 流把每条连接交给 orynd；
+         *     S3 版 orbd（尚不支持代理模式）收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
+         */
+        LinkCtlDesktopProxyParams: {
+            mode: components["schemas"]["LinkCtlDesktopProxyMode"];
+            /** @description `mode=proxy` 时所选代理的名称（只用于展示与判断是否切换；凭据与地址永远不进 orb）；代理已不存在时省略 */
+            proxyName?: string;
+            source: components["schemas"]["OrbDesktopProxySource"];
+        };
+        /**
+         * @description 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
+         * @enum {string}
+         */
+        OrbDesktopProxyMode: "unconfigured" | "direct" | "proxy";
+        /**
+         * @description 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+         * @enum {string}
+         */
+        OrbDesktopProxySource: "override" | "profile" | "default";
+        /** @description 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除 */
+        OrbDesktopProxyError: {
+            /** @description `proxy_unreachable`、`proxy_auth_failed`、`proxy_refused`、`tunnel_limit`、`link_down` 等 */
+            code: string;
+            message: string;
+            at: components["schemas"]["TimestampMs"];
+        };
+        /** @description orbd 上报的桌面 Chromium 出口转发器状态（M36，随 `desktop.state` 与 orb 内 `desktop.status` 带出） */
+        OrbDesktopProxyState: {
+            mode: components["schemas"]["OrbDesktopProxyMode"];
+            /** @description `mode=proxy` 时所选代理的名称 */
+            proxyName?: string;
+            /** @description 最近一次 `desktop.proxy` 的来源；`unconfigured` 时省略 */
+            source?: components["schemas"]["OrbDesktopProxySource"];
+            error?: components["schemas"]["OrbDesktopProxyError"];
+            /**
+             * Format: int64
+             * @description 本次 orbd 运行以来来源判不出的连接数（查不到持有 socket 的进程、/proc 读取失败、桌面浏览器启动或刚退出的窗口内）；
+             *     这些连接按桌面处理、跟随当前出口。长期增长说明来源归属失效。为 0 时省略；只随其它变化一起上报，本身不触发 `desktop.state`
+             */
+            unknownConns?: number;
         };
         /**
          * @description orbd→orynd 请求（M9，`features` 含 `threads` 的 orbd；由 orb 内 `oryn thread new` 经 `orbd.sock` 转来）。
@@ -14351,6 +14758,33 @@ export interface components {
             t: "browser_relay";
             threadId: components["schemas"]["ThreadId"];
         };
+        /**
+         * @description orbd→orynd（M36）：桌面 Chromium 经出口转发器发往 `target` 的一条连接（代理模式下每条隧道或 http 上游连接一条）。
+         *     orynd 按有效出口经所选上游代理拨通后回一行 `LinkBrowserProxyReply` + `\n`；`ok=true` 之后流上是与目标之间的原始字节。
+         *     只接受 hello `features` 含 `browser-proxy` 的普通 orb（runner、协调宿主、box、沙箱、助手的电脑回 `not_allowed`）。
+         *     orbd 打开流前至多等 link 10s（否则本地记 `link_down`），读应答行至多 25s；从不因为失败改走直连。
+         */
+        LinkStreamBrowserProxy: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            t: "browser_proxy";
+            /** @description `host:port`（IPv6 带方括号）；主机名原样交给上游代理解析 */
+            target: string;
+        };
+        /** @description orynd 对 `browser_proxy` 流的应答行 */
+        LinkBrowserProxyReply: {
+            ok: boolean;
+            /**
+             * @description `ok=false` 时：`not_allowed`（orb 种类不支持）、`invalid_target`、`proxy_off`（有效出口是直连，orbd 的配置已过时）、
+             *     `proxy_missing`（所选代理已不存在）、`target_denied`（非公网 IP 字面量、`localhost` / `*.localhost`、单标签主机名、
+             *     `.local` / `.internal` / `.lan` / `.home.arpa`）、`tunnel_limit`（隧道额度不足）、`proxy_unreachable`、`proxy_auth_failed`、
+             *     `proxy_refused`、`internal`
+             */
+            code?: string;
+            message?: string;
+        };
     };
     responses: {
         /** @description 错误 */
@@ -14478,6 +14912,7 @@ export interface components {
         NotificationIdPath: components["schemas"]["NotificationId"];
         PushSubscriptionIdPath: components["schemas"]["PushSubscriptionId"];
         BrowserProfileIdPath: components["schemas"]["BrowserProfileId"];
+        BrowserProxyIdPath: components["schemas"]["BrowserProxyId"];
         OrbDesktopAppIdPath: components["schemas"]["OrbDesktopAppId"];
         OrbDesktopWindowIdPath: components["schemas"]["OrbDesktopWindowId"];
         OrbDesktopWindowActionPath: components["schemas"]["OrbDesktopWindowAction"];
@@ -17631,6 +18066,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    setOrbDesktopProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbDesktopProxyPut"];
+            };
+        };
+        responses: {
+            /** @description orb（`desktop.proxy` 为新的出口） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Orb"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     saveOrbDesktopProfile: {
         parameters: {
             query?: never;
@@ -17925,6 +18387,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBrowserProxies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 代理列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserProxyCreate"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxy"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `proxy_in_use` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyInUseConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserProxyPatch"];
+            };
+        };
+        responses: {
+            /** @description 修改后的代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxy"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 测试结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxyTestResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -23756,30 +24344,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitHubRefList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    attachGitHubRef: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectIdPath"];
-                number: components["parameters"]["GitHubNumberPath"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 已保存的附件 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Attachment"];
                 };
             };
             default: components["responses"]["Error"];

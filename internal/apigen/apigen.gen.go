@@ -809,17 +809,56 @@ func (e BrowserProfileAccess) Valid() bool {
 	}
 }
 
+// Defines values for BrowserProfileAvatarColor.
+const (
+	BrowserProfileAvatarColorBlue   BrowserProfileAvatarColor = "blue"
+	BrowserProfileAvatarColorGreen  BrowserProfileAvatarColor = "green"
+	BrowserProfileAvatarColorOrange BrowserProfileAvatarColor = "orange"
+	BrowserProfileAvatarColorPink   BrowserProfileAvatarColor = "pink"
+	BrowserProfileAvatarColorPurple BrowserProfileAvatarColor = "purple"
+	BrowserProfileAvatarColorRed    BrowserProfileAvatarColor = "red"
+	BrowserProfileAvatarColorTeal   BrowserProfileAvatarColor = "teal"
+	BrowserProfileAvatarColorYellow BrowserProfileAvatarColor = "yellow"
+)
+
+// Valid indicates whether the value is a known member of the BrowserProfileAvatarColor enum.
+func (e BrowserProfileAvatarColor) Valid() bool {
+	switch e {
+	case BrowserProfileAvatarColorBlue:
+		return true
+	case BrowserProfileAvatarColorGreen:
+		return true
+	case BrowserProfileAvatarColorOrange:
+		return true
+	case BrowserProfileAvatarColorPink:
+		return true
+	case BrowserProfileAvatarColorPurple:
+		return true
+	case BrowserProfileAvatarColorRed:
+		return true
+	case BrowserProfileAvatarColorTeal:
+		return true
+	case BrowserProfileAvatarColorYellow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BrowserProfileEvent.
 const (
-	BrowserProfileEventSaveFailed BrowserProfileEvent = "profile.save_failed"
-	BrowserProfileEventSaveFenced BrowserProfileEvent = "profile.save_fenced"
-	BrowserProfileEventSaved      BrowserProfileEvent = "profile.saved"
-	BrowserProfileEventTakenOver  BrowserProfileEvent = "profile.taken_over"
+	BrowserProfileEventAgentSelected BrowserProfileEvent = "profile.agent_selected"
+	BrowserProfileEventSaveFailed    BrowserProfileEvent = "profile.save_failed"
+	BrowserProfileEventSaveFenced    BrowserProfileEvent = "profile.save_fenced"
+	BrowserProfileEventSaved         BrowserProfileEvent = "profile.saved"
+	BrowserProfileEventTakenOver     BrowserProfileEvent = "profile.taken_over"
 )
 
 // Valid indicates whether the value is a known member of the BrowserProfileEvent enum.
 func (e BrowserProfileEvent) Valid() bool {
 	switch e {
+	case BrowserProfileEventAgentSelected:
+		return true
 	case BrowserProfileEventSaveFailed:
 		return true
 	case BrowserProfileEventSaveFenced:
@@ -887,6 +926,27 @@ func (e BrowserProfileSaveError) Valid() bool {
 	case TakeoverUnsaved:
 		return true
 	case TooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserProxyScheme.
+const (
+	BrowserProxySchemeHTTP    BrowserProxyScheme = "http"
+	BrowserProxySchemeHTTPS   BrowserProxyScheme = "https"
+	BrowserProxySchemeSocks5H BrowserProxyScheme = "socks5h"
+)
+
+// Valid indicates whether the value is a known member of the BrowserProxyScheme enum.
+func (e BrowserProxyScheme) Valid() bool {
+	switch e {
+	case BrowserProxySchemeHTTP:
+		return true
+	case BrowserProxySchemeHTTPS:
+		return true
+	case BrowserProxySchemeSocks5H:
 		return true
 	default:
 		return false
@@ -1625,6 +1685,24 @@ func (e LinkCtlAgentStatusParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for LinkCtlDesktopProxyMode.
+const (
+	LinkCtlDesktopProxyModeDirect LinkCtlDesktopProxyMode = "direct"
+	LinkCtlDesktopProxyModeProxy  LinkCtlDesktopProxyMode = "proxy"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlDesktopProxyMode enum.
+func (e LinkCtlDesktopProxyMode) Valid() bool {
+	switch e {
+	case LinkCtlDesktopProxyModeDirect:
+		return true
+	case LinkCtlDesktopProxyModeProxy:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LinkCtlGithubPrepareReportParamsLevel.
 const (
 	GitHubPrepareLevelPr   LinkCtlGithubPrepareReportParamsLevel = "pr"
@@ -1657,6 +1735,9 @@ const (
 	MethodComputerStart       LinkCtlMethod = "computer.start"
 	MethodComputerStop        LinkCtlMethod = "computer.stop"
 	MethodComputerUpdate      LinkCtlMethod = "computer.update"
+	MethodDesktopProfileList  LinkCtlMethod = "desktop.profile.list"
+	MethodDesktopProfileUse   LinkCtlMethod = "desktop.profile.use"
+	MethodDesktopProxy        LinkCtlMethod = "desktop.proxy"
 	MethodDesktopState        LinkCtlMethod = "desktop.state"
 	MethodEntriesAppend       LinkCtlMethod = "entries.append"
 	MethodEntriesCursors      LinkCtlMethod = "entries.cursors"
@@ -1689,6 +1770,7 @@ const (
 	MethodSetupRun            LinkCtlMethod = "setup.run"
 	MethodShutdown            LinkCtlMethod = "shutdown"
 	MethodSnapshotPrepare     LinkCtlMethod = "snapshot.prepare"
+	MethodSwapProbe           LinkCtlMethod = "swap.probe"
 	MethodTerminalGap         LinkCtlMethod = "terminal.gap"
 	MethodThreadCreate        LinkCtlMethod = "thread.create"
 	MethodThreadGet           LinkCtlMethod = "thread.get"
@@ -1727,6 +1809,12 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodComputerStop:
 		return true
 	case MethodComputerUpdate:
+		return true
+	case MethodDesktopProfileList:
+		return true
+	case MethodDesktopProfileUse:
+		return true
+	case MethodDesktopProxy:
 		return true
 	case MethodDesktopState:
 		return true
@@ -1791,6 +1879,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodShutdown:
 		return true
 	case MethodSnapshotPrepare:
+		return true
+	case MethodSwapProbe:
 		return true
 	case MethodTerminalGap:
 		return true
@@ -1865,6 +1955,39 @@ func (e LinkCtlSetupLogParamsStream) Valid() bool {
 	}
 }
 
+// Defines values for LinkCtlSwapProbeReason.
+const (
+	SwapProbeCopyFailed        LinkCtlSwapProbeReason = "copy_failed"
+	SwapProbeCursorBeyondEOF   LinkCtlSwapProbeReason = "cursor_beyond_eof"
+	SwapProbeCursorFileMissing LinkCtlSwapProbeReason = "cursor_file_missing"
+	SwapProbeCursorMidLine     LinkCtlSwapProbeReason = "cursor_mid_line"
+	SwapProbeOpenFailed        LinkCtlSwapProbeReason = "open_failed"
+	SwapProbeSessionMismatch   LinkCtlSwapProbeReason = "session_mismatch"
+	SwapProbeTimeout           LinkCtlSwapProbeReason = "timeout"
+)
+
+// Valid indicates whether the value is a known member of the LinkCtlSwapProbeReason enum.
+func (e LinkCtlSwapProbeReason) Valid() bool {
+	switch e {
+	case SwapProbeCopyFailed:
+		return true
+	case SwapProbeCursorBeyondEOF:
+		return true
+	case SwapProbeCursorFileMissing:
+		return true
+	case SwapProbeCursorMidLine:
+		return true
+	case SwapProbeOpenFailed:
+		return true
+	case SwapProbeSessionMismatch:
+		return true
+	case SwapProbeTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LinkCtlThreadListItemRelation.
 const (
 	ThreadRelationChild   LinkCtlThreadListItemRelation = "child"
@@ -1913,6 +2036,21 @@ const (
 func (e LinkStreamBlobT) Valid() bool {
 	switch e {
 	case Blob:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LinkStreamBrowserProxyT.
+const (
+	LinkStreamBrowserProxyTBrowserProxy LinkStreamBrowserProxyT = "browser_proxy"
+)
+
+// Valid indicates whether the value is a known member of the LinkStreamBrowserProxyT enum.
+func (e LinkStreamBrowserProxyT) Valid() bool {
+	switch e {
+	case LinkStreamBrowserProxyTBrowserProxy:
 		return true
 	default:
 		return false
@@ -2498,6 +2636,69 @@ func (e OrbDesktopProfileStatus) Valid() bool {
 	case OrbDesktopProfileStatusReadonly:
 		return true
 	case OrbDesktopProfileStatusReleased:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopProxyChoice.
+const (
+	OrbDesktopProxyChoiceDirect OrbDesktopProxyChoice = "direct"
+	OrbDesktopProxyChoiceFollow OrbDesktopProxyChoice = "follow"
+	OrbDesktopProxyChoiceProxy  OrbDesktopProxyChoice = "proxy"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopProxyChoice enum.
+func (e OrbDesktopProxyChoice) Valid() bool {
+	switch e {
+	case OrbDesktopProxyChoiceDirect:
+		return true
+	case OrbDesktopProxyChoiceFollow:
+		return true
+	case OrbDesktopProxyChoiceProxy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopProxyMode.
+const (
+	OrbDesktopProxyModeDirect       OrbDesktopProxyMode = "direct"
+	OrbDesktopProxyModeProxy        OrbDesktopProxyMode = "proxy"
+	OrbDesktopProxyModeUnconfigured OrbDesktopProxyMode = "unconfigured"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopProxyMode enum.
+func (e OrbDesktopProxyMode) Valid() bool {
+	switch e {
+	case OrbDesktopProxyModeDirect:
+		return true
+	case OrbDesktopProxyModeProxy:
+		return true
+	case OrbDesktopProxyModeUnconfigured:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopProxySource.
+const (
+	OrbDesktopProxySourceDefault  OrbDesktopProxySource = "default"
+	OrbDesktopProxySourceOverride OrbDesktopProxySource = "override"
+	OrbDesktopProxySourceProfile  OrbDesktopProxySource = "profile"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopProxySource enum.
+func (e OrbDesktopProxySource) Valid() bool {
+	switch e {
+	case OrbDesktopProxySourceDefault:
+		return true
+	case OrbDesktopProxySourceOverride:
+		return true
+	case OrbDesktopProxySourceProfile:
 		return true
 	default:
 		return false
@@ -3305,6 +3506,21 @@ func (e ProviderFsRequestOp) Valid() bool {
 	case Roots:
 		return true
 	case Stat:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProxyInUseConflictCode.
+const (
+	ProxyInUseConflictCodeProxyInUse ProxyInUseConflictCode = "proxy_in_use"
+)
+
+// Valid indicates whether the value is a known member of the ProxyInUseConflictCode enum.
+func (e ProxyInUseConflictCode) Valid() bool {
+	switch e {
+	case ProxyInUseConflictCodeProxyInUse:
 		return true
 	default:
 		return false
@@ -6078,7 +6294,7 @@ type AssistantFilePatch struct {
 // AssistantFileScope `conversation` 只有所属助手对话可见；`shared` 所有助手对话可见
 type AssistantFileScope string
 
-// AssistantIdentity M37：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+// AssistantIdentity M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
 type AssistantIdentity struct {
 	// AvatarIcon 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略
 	AvatarIcon *string `json:"avatarIcon,omitempty"`
@@ -6246,7 +6462,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -6278,7 +6494,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M37）
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.
@@ -6317,7 +6533,7 @@ type BotSkillDetail struct {
 	// Content Markdown 正文；墓碑版为空
 	Content string `json:"content"`
 
-	// Skill M37：主 Bot 技能的一版（不含正文）
+	// Skill M41：主 Bot 技能的一版（不含正文）
 	Skill BotSkillSummary `json:"skill"`
 
 	// Versions 全部保留的版本，新的在前
@@ -6329,7 +6545,7 @@ type BotSkillList struct {
 	Skills []BotSkillSummary `json:"skills"`
 }
 
-// BotSkillSummary M37：主 Bot 技能的一版（不含正文）
+// BotSkillSummary M41：主 Bot 技能的一版（不含正文）
 type BotSkillSummary struct {
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
@@ -6559,6 +6775,12 @@ type BoxUsageDay struct {
 
 // BrowserProfile defines model for BrowserProfile.
 type BrowserProfile struct {
+	// AgentSelectable 是否允许 orb 内的 agent 用 `oryn profile use` 选用它
+	AgentSelectable bool `json:"agentSelectable"`
+
+	// AvatarColor 头像色；省略 = 自动（客户端按 `id` 取色）
+	AvatarColor *BrowserProfileAvatarColor `json:"avatarColor,omitempty"`
+
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
 
@@ -6568,6 +6790,12 @@ type BrowserProfile struct {
 	// ID `bpf_<ulid>`
 	ID   BrowserProfileID `json:"id"`
 	Name string           `json:"name"`
+
+	// ProxyID 绑定的出口代理；省略 = 直连
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+
+	// ProxyName 绑定的出口代理的名称
+	ProxyName *string `json:"proxyName,omitempty"`
 
 	// Readers 以只读副本使用它的 orb（不含已删除的）；为空时省略
 	Readers []BrowserProfileHolder `json:"readers,omitempty"`
@@ -6582,6 +6810,10 @@ type BrowserProfile struct {
 	// SavedAt UTC 毫秒时间戳
 	SavedAt *TimestampMs `json:"savedAt,omitempty"`
 
+	// SiteCount 已登录站点数（近似值）：最近一次独占保存时，浏览器里持久 Cookie（不含分区 Cookie）的可注册域（eTLD+1）去重个数。
+	// 未知（从未在浏览器运行时保存过）时省略。
+	SiteCount *int64 `json:"siteCount,omitempty"`
+
 	// SizeBytes 当前修订归档的密文字节数
 	SizeBytes int64 `json:"sizeBytes"`
 
@@ -6592,15 +6824,22 @@ type BrowserProfile struct {
 // BrowserProfileAccess orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
 type BrowserProfileAccess string
 
+// BrowserProfileAvatarColor Profile 头像色（与线程色同一套 8 色）
+type BrowserProfileAvatarColor string
+
 // BrowserProfileCreate defines model for BrowserProfileCreate.
 type BrowserProfileCreate struct {
+	// AvatarColor 头像色；省略 = 自动
+	AvatarColor *BrowserProfileAvatarColor `json:"avatarColor,omitempty"`
+
 	// Name 1–40 个字符，trim 后非空，不含控制字符；全局唯一
 	Name string `json:"name"`
 }
 
 // BrowserProfileEvent Profile 审计事件名（表 `browser_profile_events.event`，同时作为 slog 的 `event` 字段；不推送给客户端）：
 // `profile.saved`（产生新修订）、`profile.save_failed`、
-// `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）。
+// `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）、
+// `profile.agent_selected`（M36：orb 内 agent 经 `oryn profile use|none` 换了 Profile；`detail` = `{threadId, mode}`，`none` 时记原 Profile）。
 type BrowserProfileEvent string
 
 // BrowserProfileHolder 正在使用 Profile 的 orb（独占持有者或只读使用者）
@@ -6642,10 +6881,19 @@ type BrowserProfileList struct {
 //     它要重新写回只能反过来再接管一次。
 type BrowserProfileMode string
 
-// BrowserProfilePatch defines model for BrowserProfilePatch.
+// BrowserProfilePatch 只修改出现的字段，至少一个
 type BrowserProfilePatch struct {
+	// AgentSelectable 是否允许 orb 内的 agent 选用（全局助手修改它需要主人确认）
+	AgentSelectable *bool `json:"agentSelectable,omitempty"`
+
+	// AvatarColor `BrowserProfileAvatarColor` 中的一种；空串 = 改回自动
+	AvatarColor *string `json:"avatarColor,omitempty"`
+
 	// Name 规则同 `BrowserProfileCreate.name`
-	Name string `json:"name"`
+	Name *string `json:"name,omitempty"`
+
+	// ProxyID 绑定的出口代理（`bpx_…`）；空串 = 解除绑定（直连）。代理不存在 → 404 `proxy_not_found`。全局助手修改它需要主人确认
+	ProxyID *string `json:"proxyId,omitempty"`
 }
 
 // BrowserProfileReadonlyReason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
@@ -6654,6 +6902,96 @@ type BrowserProfileReadonlyReason string
 // BrowserProfileSaveError 最近一次保存失败的原因（成功保存后清除）：`too_large`（归档超过 256MiB）、`export_failed`（orbd 导出或落盘失败）、
 // `takeover_unsaved`（接管前对原持有者的保存失败，接管方装载的是更早的修订）。
 type BrowserProfileSaveError string
+
+// BrowserProxy 浏览器出口代理（M36）。没有任何返回凭据的字段。
+type BrowserProxy struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// HasCredentials 是否保存了用户名密码
+	HasCredentials bool `json:"hasCredentials"`
+
+	// ID `bpx_<ulid>`（M36 浏览器出口代理）
+	ID BrowserProxyID `json:"id"`
+
+	// LastTest 最近一次测试连通的结果
+	LastTest *BrowserProxyLastTest `json:"lastTest,omitempty"`
+	Name     string                `json:"name"`
+
+	// Scheme 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+	Scheme BrowserProxyScheme `json:"scheme"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// URL 去掉凭据的上游地址 `scheme://host:port`
+	URL string `json:"url"`
+}
+
+// BrowserProxyCreate defines model for BrowserProxyCreate.
+type BrowserProxyCreate struct {
+	// Name 1–40 个字符，trim 后非空，不含控制字符；全局唯一
+	Name string `json:"name"`
+
+	// URL `http|https|socks5h://[user:pass@]host:port`：端口必须写明；不能带路径、查询串与 fragment；
+	// 用户名（非空）与密码各不超过 255 字节，含特殊字符时按 URL 规则百分号编码。上游可以是内网地址（由控制面拨号）。
+	URL string `json:"url"`
+}
+
+// BrowserProxyID `bpx_<ulid>`（M36 浏览器出口代理）
+type BrowserProxyID = string
+
+// BrowserProxyLastTest 最近一次测试连通的结果
+type BrowserProxyLastTest struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Error 错误码（失败时），取值同 `BrowserProxyTestError.code`
+	Error *string `json:"error,omitempty"`
+
+	// ExitIP 出口 IP（成功时）
+	ExitIP *string `json:"exitIp,omitempty"`
+}
+
+// BrowserProxyList defines model for BrowserProxyList.
+type BrowserProxyList struct {
+	Proxies []BrowserProxy `json:"proxies"`
+}
+
+// BrowserProxyPatch 只修改出现的字段，至少一个
+type BrowserProxyPatch struct {
+	// ClearCredentials 为真时清除已保存的凭据（不能与带 userinfo 的 `url` 同时给）
+	ClearCredentials *bool `json:"clearCredentials,omitempty"`
+
+	// Name 规则同 `BrowserProxyCreate.name`
+	Name *string `json:"name,omitempty"`
+
+	// URL 规则同 `BrowserProxyCreate.url`；不带 userinfo 时保留原凭据
+	URL *string `json:"url,omitempty"`
+}
+
+// BrowserProxyScheme 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+type BrowserProxyScheme string
+
+// BrowserProxyTestError defines model for BrowserProxyTestError.
+type BrowserProxyTestError struct {
+	// Code `proxy_unreachable`（连不上代理、TLS 失败或超时）、`proxy_auth_failed`（HTTP 407 或 SOCKS 认证失败）、
+	// `proxy_refused`（代理拒绝建隧道：其它 HTTP 状态或 SOCKS 回复码非 0）、`ip_echo_failed`（隧道已建好，但回显请求失败或正文里没有 IP）
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// BrowserProxyTestResult defines model for BrowserProxyTestResult.
+type BrowserProxyTestResult struct {
+	Error *BrowserProxyTestError `json:"error,omitempty"`
+
+	// ExitIP 经该代理访问时的出口 IP（成功时）
+	ExitIP *string `json:"exitIp,omitempty"`
+
+	// LatencyMs 从开始拨号到拿到回显的耗时（毫秒）
+	LatencyMs int64 `json:"latencyMs"`
+	Ok        bool  `json:"ok"`
+}
 
 // BrowserRelayBindingSummary defines model for BrowserRelayBindingSummary.
 type BrowserRelayBindingSummary struct {
@@ -7804,6 +8142,17 @@ type LanguageSettings struct {
 	Language LanguageCode `json:"language"`
 }
 
+// LinkBrowserProxyReply orynd 对 `browser_proxy` 流的应答行
+type LinkBrowserProxyReply struct {
+	// Code `ok=false` 时：`not_allowed`（orb 种类不支持）、`invalid_target`、`proxy_off`（有效出口是直连，orbd 的配置已过时）、
+	// `proxy_missing`（所选代理已不存在）、`target_denied`（非公网 IP 字面量、`localhost` / `*.localhost`、单标签主机名、
+	// `.local` / `.internal` / `.lan` / `.home.arpa`）、`tunnel_limit`（隧道额度不足）、`proxy_unreachable`、`proxy_auth_failed`、
+	// `proxy_refused`、`internal`
+	Code    *string `json:"code,omitempty"`
+	Message *string `json:"message,omitempty"`
+	Ok      bool    `json:"ok"`
+}
+
 // LinkCtlAgentGapParams 断连期间帧缓冲溢出，实时状态不连续
 type LinkCtlAgentGapParams struct {
 	// ThreadID `T-<uuidv7>`
@@ -8044,9 +8393,29 @@ type LinkCtlComputerUpdateParams struct {
 	PartialResult map[string]interface{} `json:"partialResult"`
 }
 
+// LinkCtlDesktopProxyMode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+type LinkCtlDesktopProxyMode string
+
+// LinkCtlDesktopProxyParams orynd→orbd 请求（M36；仅对 `features` 含 `browser-proxy` 的普通 orb；结果 `LinkCtlOkResult`，10s）。下发桌面 Chromium 的有效出口：
+// hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
+// 桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
+// 浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
+// orbd 不认识的 `mode`、`source` → `invalid_params`。`mode=proxy` 时 orbd 经 link 的 `browser_proxy` 流把每条连接交给 orynd；
+// S3 版 orbd（尚不支持代理模式）收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
+type LinkCtlDesktopProxyParams struct {
+	// Mode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+	Mode LinkCtlDesktopProxyMode `json:"mode"`
+
+	// ProxyName `mode=proxy` 时所选代理的名称（只用于展示与判断是否切换；凭据与地址永远不进 orb）；代理已不存在时省略
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// Source 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+	Source OrbDesktopProxySource `json:"source"`
+}
+
 // LinkCtlDesktopStateParams orbd→orynd 通知（M8）：桌面全量状态。发送时机：`displayReady`、`browser`、标记里的 `profileId` / `profileMode`、`dirty`、`control`、
-// `apps`（M25）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；以及 link 建立后（脏标记 + 单发送者，
-// 断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
+// `apps`（M25）、`proxy` 的 `mode` / `proxyName` / `source` 与错误码（M36）任一变化立即发送；只有 `windows`（M25）变化时合并发送，至少间隔 500ms；
+// 以及 link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写入 `orb_desktops` 镜像并经 WS `orb` 消息推送。
 type LinkCtlDesktopStateParams struct {
 	// Apps 桌面应用清单与运行状态（M25，按任务栏顺序）；旧 orbd 省略
 	Apps []OrbDesktopApp `json:"apps,omitempty"`
@@ -8066,6 +8435,9 @@ type LinkCtlDesktopStateParams struct {
 
 	// ProfileMode 标记里的使用方式；没有 Profile 时省略
 	ProfileMode *BrowserProfileAccess `json:"profileMode,omitempty"`
+
+	// Proxy 桌面 Chromium 出口转发器的状态（M36）；转发器没有在运行（监听失败）或旧 orbd 省略
+	Proxy *OrbDesktopProxyState `json:"proxy,omitempty"`
 
 	// ReadonlyBy 已废弃：控制面不再把接管方信息发给 orbd（防跨线程信息外泄），恒为空；界面从控制面库里的 `orb_desktops.readonly_by*` 取
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
@@ -8245,6 +8617,10 @@ type LinkCtlHelloParams struct {
 	// M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
 	// M25 起：`desktop-apps`（`desktop.state` 带 `apps` / `windows`，本机路由 `/desktop/apps/*` 与 `/desktop/windows/*`；只在有 `desktop` 时上报）。
 	// M30 起：`fs-tar`（本机路由 `GET/PUT /fs/tar`，普通 orbd 与沙箱上报）、`sandbox`（精简模式 orbd，此时特性表恰为 `["fs", "fs-tar", "metrics", "sandbox"]`，监督着 dockerd 时再加 `docker`）。
+	// M36 起：`browser-proxy`（orbd 在本机回环端口（缺省 `127.0.0.1:7824`）跑着桌面 Chromium 的出口转发器、认识 `desktop.proxy`，
+	// 且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
+	// `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
+	// M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
 	Features    []string `json:"features,omitempty"`
 	OrbdVersion string   `json:"orbdVersion"`
@@ -8349,6 +8725,13 @@ type LinkCtlLibrarySyncResult struct {
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 // runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+// `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 type LinkCtlMethod string
 
 // LinkCtlMetricsSampleParams defines model for LinkCtlMetricsSampleParams.
@@ -8388,6 +8771,13 @@ type LinkCtlNotification struct {
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 	// runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+	// `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+	// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+	// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+	// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+	// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -8433,6 +8823,40 @@ type LinkCtlPortalConfigureParams struct {
 	URLTemplate string `json:"urlTemplate"`
 }
 
+// LinkCtlProfileListItem defines model for LinkCtlProfileListItem.
+type LinkCtlProfileListItem struct {
+	// Current 是否是本 orb 当前绑定的 Profile
+	Current bool `json:"current"`
+
+	// InUse 是否正被另一台 orb 独占持有（此时只能以 `readonly` 选用）
+	InUse bool `json:"inUse"`
+
+	// Mode 本 orb 使用它的方式；只在 `current` 时给出
+	Mode *BrowserProfileAccess `json:"mode,omitempty"`
+	Name string                `json:"name"`
+
+	// ProxyName 该 Profile 绑定的出口代理名；不绑定时省略
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// SiteCount 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
+	SiteCount *int64 `json:"siteCount,omitempty"`
+}
+
+// LinkCtlProfileListParams orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。
+// 结果只含主人开了「允许 Agent 选用」的 Profile，加上本 orb 当前绑定的 Profile（即使它不允许选用）；不带任何持有方信息。
+type LinkCtlProfileListParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlProfileListResult defines model for LinkCtlProfileListResult.
+type LinkCtlProfileListResult struct {
+	// Profiles 按名字排序
+	Profiles []LinkCtlProfileListItem `json:"profiles"`
+}
+
 // LinkCtlProfileModeParams orynd→orbd 请求（M8；仅对 `features` 含 `desktop` 的 orbd；结果 `LinkCtlOkResult`，10s，失败只记日志）。
 // 目前只在接管时发给原持有者：`{profileId, mode: readonly, reason: taken_over}`；不带接管方的任何信息（orb 内 agent 可读标记文件）。
 // orbd 只在标记的 `profileId` 与之相同时生效：改写标记的使用方式、`dirty=false`，浏览器照常运行、标签页不动，
@@ -8458,6 +8882,46 @@ type LinkCtlProfileModeParams struct {
 
 	// Reason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
 	Reason BrowserProfileReadonlyReason `json:"reason"`
+}
+
+// LinkCtlProfileUseParams orbd→orynd（M36）：orb 内 agent 换用浏览器 Profile（`oryn profile use <名称> [--readonly]`；`name` 为空串 = `oryn profile none`），
+// 控制面切换绑定、启动浏览器并等到 DevTools 就绪才应答（orbd 的转发上限 4 分钟）。依次检查：
+// 调用方线程须属于本 orb、`kind = work`、未归档 → 否则 `forbidden`；
+// 桌面控制状态为 `user` / `ask` → `control_user`；
+// 找不到该名字或它没开「允许 Agent 选用」→ `profile_not_allowed`（两种情况措辞相同）；
+// 全自动入口建立的 orb 选非空的 `name` → `automation_orb`（只允许 `none`）；
+// 不带 `readonly` 而它正被另一台 orb 独占持有 → `profile_in_use`（消息不带持有方，这条路径从不接管）。
+// 浏览器没能进入 running → `browser_failed`。成功后记 Profile 事件 `profile.agent_selected`。
+type LinkCtlProfileUseParams struct {
+	// Name Profile 名字；空串表示不使用 Profile
+	Name string `json:"name"`
+
+	// Readonly 以只读副本使用（改动不回写）
+	Readonly *bool `json:"readonly,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlProfileUseProfile defines model for LinkCtlProfileUseProfile.
+type LinkCtlProfileUseProfile struct {
+	// Mode orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
+	Mode BrowserProfileAccess `json:"mode"`
+	Name string               `json:"name"`
+}
+
+// LinkCtlProfileUseResult defines model for LinkCtlProfileUseResult.
+type LinkCtlProfileUseResult struct {
+	// Browser orb 桌面上唯一那个 Chromium 的状态（由 orbd 启动；进程退出后不自动重启，也不做空闲回收）
+	Browser OrbBrowserStatus `json:"browser"`
+
+	// Profile 切换后本 orb 使用的 Profile；`none` 时省略
+	Profile *LinkCtlProfileUseProfile `json:"profile,omitempty"`
+
+	// Proxy 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给
+	Proxy *string `json:"proxy,omitempty"`
 }
 
 // LinkCtlProjectConfig 项目级 omp 配置（M12.2）。出现即表示 orb 属于某个项目：orbd 把 `$HOME/.oryn/project-config/.omp/` 镜像成 `files`，目录里不在其中的文件一律删除
@@ -8520,6 +8984,13 @@ type LinkCtlRequest struct {
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
 	// runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
+	// `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+	// `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+	// `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+	// `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+	// 游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+	// runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -8568,7 +9039,7 @@ type LinkCtlSchedulePutParams struct {
 	// `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
 	// `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
 	// 安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-	// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M37）。
+	// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 	Input ScheduleInput `json:"input"`
 
 	// ThreadID 调用方线程
@@ -8756,6 +9227,73 @@ type LinkCtlSSHHost struct {
 	// Description `<用户>@<地址>:<端口>`，再接描述与标签
 	Description string `json:"description"`
 	Name        string `json:"name"`
+}
+
+// LinkCtlSwapProbeParams `swap.probe`（orynd→orbd 请求，M37，热换 / 回滚的 `probe` 阶段对目标 orb 调用；M39 导入后同样调用）。对每个线程依次：
+//  1. 每个游标文件存在、大小 ≥ `offset`，`offset > 0` 时第 `offset-1` 字节是 `\n`（游标落在整行边界）；
+//  2. 把会话目录（不存在时为空目录）复制到 `~/.oryn/tmp/swap-probe/<threadId>`（同 `fs.copyTree` 的实现），用与 `agent.start` 相同的 omp
+//     启动参数（不带 `memory`、`tools`、`appendSystemPrompt` 与浏览器转发前门）在副本上拉起一个不登记线程、不转发帧的 omp，
+//     发 `negotiate_protocol`、`open_session{sessionDir: 副本}` 与 `get_state`，要求都成功且 `basename(sessionFile)` 等于游标里最新的
+//     主会话文件（顶层 `*.jsonl` 中按名称最大者；没有主会话游标时不比较）；随后杀掉进程、删除副本。
+//
+// 探测不写真实会话目录，也不改登记表与线程表。线程依次探测，总时限 `timeoutSeconds`；到时尚未探测完的线程 `reason=timeout`。
+// 同一时刻只受理一个 `swap.probe`，另一个在途时回 `busy`。`threadId` 不合法、`sessionDir` 不在 `$HOME` 之下、游标 `file` 不是会话目录内的
+// 相对路径 → `invalid_params`。
+type LinkCtlSwapProbeParams struct {
+	Threads []LinkCtlSwapProbeThread `json:"threads"`
+
+	// TimeoutSeconds 整次探测的时限（秒）；缺省 300
+	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
+}
+
+// LinkCtlSwapProbeReason `swap.probe` 单个线程不通过的原因（`ok=false` 时必有）：
+// `cursor_file_missing` 游标文件不存在；`cursor_beyond_eof` 文件短于游标；`cursor_mid_line` 游标不在整行边界；
+// `copy_failed` 复制会话目录失败；`open_failed` omp 没能启动、`open_session` 或 `get_state` 失败；
+// `session_mismatch` omp 打开的不是最新主会话文件；`timeout` 整次探测到时。
+type LinkCtlSwapProbeReason string
+
+// LinkCtlSwapProbeResult defines model for LinkCtlSwapProbeResult.
+type LinkCtlSwapProbeResult struct {
+	// Threads 与参数中的线程一一对应、顺序相同
+	Threads []LinkCtlSwapProbeThreadResult `json:"threads"`
+}
+
+// LinkCtlSwapProbeThread defines model for LinkCtlSwapProbeThread.
+type LinkCtlSwapProbeThread struct {
+	// Cursors 控制面的转录游标（与 `entries.cursors` 同源）
+	Cursors []LinkCtlEntryCursor `json:"cursors"`
+
+	// Cwd omp 的工作目录（同 `agent.start` 的 `cwd`）；缺省为 orb 的当前工作目录
+	Cwd *string `json:"cwd,omitempty"`
+
+	// SessionDir 线程的会话目录（同 `agent.start` 的 `sessionDir`，`~/…` 形式）
+	SessionDir string `json:"sessionDir"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlSwapProbeThreadResult defines model for LinkCtlSwapProbeThreadResult.
+type LinkCtlSwapProbeThreadResult struct {
+	// Detail `ok=false` 时的说明（文件名、偏移、omp 的错误文本等）
+	Detail *string `json:"detail,omitempty"`
+	Ok     bool    `json:"ok"`
+
+	// Reason `swap.probe` 单个线程不通过的原因（`ok=false` 时必有）：
+	// `cursor_file_missing` 游标文件不存在；`cursor_beyond_eof` 文件短于游标；`cursor_mid_line` 游标不在整行边界；
+	// `copy_failed` 复制会话目录失败；`open_failed` omp 没能启动、`open_session` 或 `get_state` 失败；
+	// `session_mismatch` omp 打开的不是最新主会话文件；`timeout` 整次探测到时。
+	Reason *LinkCtlSwapProbeReason `json:"reason,omitempty"`
+
+	// SessionFile omp 在副本上打开的会话文件名（basename）；没走到 `get_state` 时省略
+	SessionFile *string `json:"sessionFile,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
 }
 
 // LinkCtlTerminalGapParams orbd 帧缓冲 ≥8MiB 时丢弃了该线程的 `terminal_output` 帧，缓冲回落到 ≤1MiB 后发送一次（M3）。
@@ -9030,6 +9568,20 @@ type LinkStreamBlob struct {
 // LinkStreamBlobT defines model for LinkStreamBlob.T.
 type LinkStreamBlobT string
 
+// LinkStreamBrowserProxy orbd→orynd（M36）：桌面 Chromium 经出口转发器发往 `target` 的一条连接（代理模式下每条隧道或 http 上游连接一条）。
+// orynd 按有效出口经所选上游代理拨通后回一行 `LinkBrowserProxyReply` + `\n`；`ok=true` 之后流上是与目标之间的原始字节。
+// 只接受 hello `features` 含 `browser-proxy` 的普通 orb（runner、协调宿主、box、沙箱、助手的电脑回 `not_allowed`）。
+// orbd 打开流前至多等 link 10s（否则本地记 `link_down`），读应答行至多 25s；从不因为失败改走直连。
+type LinkStreamBrowserProxy struct {
+	T LinkStreamBrowserProxyT `json:"t"`
+
+	// Target `host:port`（IPv6 带方括号）；主机名原样交给上游代理解析
+	Target string `json:"target"`
+}
+
+// LinkStreamBrowserProxyT defines model for LinkStreamBrowserProxy.T.
+type LinkStreamBrowserProxyT string
+
 // LinkStreamBrowserRelay 由 orynd 打开（M27），对应一个已绑定在线浏览器扩展的线程。
 // 流头之后为换行分隔 JSON（NDJSON）：orynd→orbd 传扩展的 ExtToRelayMessage，
 // orbd→orynd 传 orb 内 omp browser-relay 的 RelayToExtMessage。
@@ -9137,7 +9689,7 @@ type LinkStreamSSH struct {
 // LinkStreamSSHT defines model for LinkStreamSSH.T.
 type LinkStreamSSHT string
 
-// MainMessage 主线里发给主人的一条消息（M37）
+// MainMessage 主线里发给主人的一条消息（M41）
 type MainMessage struct {
 	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id
 	AnchorEntryID *string `json:"anchorEntryId,omitempty"`
@@ -9166,7 +9718,7 @@ type MainMessagePage struct {
 	// NextCursor 还有更早的消息时给出，原样传回 `cursor`
 	NextCursor *string `json:"nextCursor,omitempty"`
 
-	// SpeechSince 主线改为「说话是工具调用」（M37）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+	// SpeechSince 主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
 	// 之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
 	SpeechSince TimestampMs `json:"speechSince"`
 }
@@ -10106,6 +10658,9 @@ type OrbDesktop struct {
 	// Profile 选用的 Profile；不用 Profile 时省略
 	Profile *OrbDesktopProfile `json:"profile,omitempty"`
 
+	// Proxy 桌面 Chromium 的出口（M36）；省略条件同 `desktop` 本身
+	Proxy *OrbDesktopProxy `json:"proxy,omitempty"`
+
 	// Windows 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；省略条件同 `apps`
 	Windows []OrbDesktopWindow `json:"windows,omitempty"`
 }
@@ -10219,6 +10774,89 @@ type OrbDesktopProfilePut struct {
 // `released`（独占方式但没人持有；本 orb 下次运行时自动取回）、`in_use`（独占方式但被另一台 orb 持有；本地目录已清空）、
 // `error`（装载失败，见 `error`）。
 type OrbDesktopProfileStatus string
+
+// OrbDesktopProxy 桌面 Chromium 的出口（M36）
+type OrbDesktopProxy struct {
+	// Applied orbd 最近上报的转发器 `(mode, proxyName)` 等于 `effective`；为假时界面显示「生效中」
+	Applied bool `json:"applied"`
+
+	// Choice 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+	Choice OrbDesktopProxyChoice `json:"choice"`
+
+	// Effective 控制面按「临时覆盖 > Profile 绑定 > 直连」算出的有效出口
+	Effective OrbDesktopProxyEffective `json:"effective"`
+
+	// Error 转发器最近一次出口失败（orbd 上报）；下一条隧道成功或出口变化后清除
+	Error *OrbDesktopProxyError `json:"error,omitempty"`
+
+	// ProxyID `choice=proxy` 时临时覆盖指定的代理
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+
+	// Supported orbd 跑着出口转发器且镜像策略指向它（hello 含 `browser-proxy`）；为假时桌面 Chromium 实际直连，出口选择不生效
+	Supported bool `json:"supported"`
+}
+
+// OrbDesktopProxyChoice 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+type OrbDesktopProxyChoice string
+
+// OrbDesktopProxyEffective 控制面按「临时覆盖 > Profile 绑定 > 直连」算出的有效出口
+type OrbDesktopProxyEffective struct {
+	// Mode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+	Mode LinkCtlDesktopProxyMode `json:"mode"`
+
+	// ProxyID `mode=proxy` 时所选代理
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+
+	// ProxyName `mode=proxy` 时所选代理的名称；代理已不存在时省略（此时 orynd 拒绝隧道，失败关闭）
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// Source 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+	Source OrbDesktopProxySource `json:"source"`
+}
+
+// OrbDesktopProxyError 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除
+type OrbDesktopProxyError struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Code `proxy_unreachable`、`proxy_auth_failed`、`proxy_refused`、`tunnel_limit`、`link_down` 等
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// OrbDesktopProxyMode 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
+type OrbDesktopProxyMode string
+
+// OrbDesktopProxyPut defines model for OrbDesktopProxyPut.
+type OrbDesktopProxyPut struct {
+	// Choice 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+	Choice OrbDesktopProxyChoice `json:"choice"`
+
+	// ProxyID `choice=proxy` 时必填；其余时忽略
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+}
+
+// OrbDesktopProxySource 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+type OrbDesktopProxySource string
+
+// OrbDesktopProxyState orbd 上报的桌面 Chromium 出口转发器状态（M36，随 `desktop.state` 与 orb 内 `desktop.status` 带出）
+type OrbDesktopProxyState struct {
+	// Error 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除
+	Error *OrbDesktopProxyError `json:"error,omitempty"`
+
+	// Mode 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
+	Mode OrbDesktopProxyMode `json:"mode"`
+
+	// ProxyName `mode=proxy` 时所选代理的名称
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// Source 最近一次 `desktop.proxy` 的来源；`unconfigured` 时省略
+	Source *OrbDesktopProxySource `json:"source,omitempty"`
+
+	// UnknownConns 本次 orbd 运行以来来源判不出的连接数（查不到持有 socket 的进程、/proc 读取失败、桌面浏览器启动或刚退出的窗口内）；
+	// 这些连接按桌面处理、跟随当前出口。长期增长说明来源归属失效。为 0 时省略；只随其它变化一起上报，本身不触发 `desktop.state`
+	UnknownConns *int64 `json:"unknownConns,omitempty"`
+}
 
 // OrbDesktopTakenOver 本 orb 因被接管而降级为只读的记录
 type OrbDesktopTakenOver struct {
@@ -12113,6 +12751,41 @@ type ProvidersSummary struct {
 	Snapshots ProviderSnapshotStats `json:"snapshots"`
 }
 
+// ProxyInUseConflict 删除仍被引用的出口代理时的 409 体：绑定它的 Profile 与用它做临时覆盖的未删除 orb。
+type ProxyInUseConflict struct {
+	Code     ProxyInUseConflictCode `json:"code"`
+	Message  string                 `json:"message"`
+	Orbs     []ProxyInUseOrb        `json:"orbs"`
+	Profiles []ProxyInUseProfile    `json:"profiles"`
+
+	// ProxyID `bpx_<ulid>`（M36 浏览器出口代理）
+	ProxyID BrowserProxyID `json:"proxyId"`
+}
+
+// ProxyInUseConflictCode defines model for ProxyInUseConflict.Code.
+type ProxyInUseConflictCode string
+
+// ProxyInUseOrb 用该代理做临时覆盖的 orb；orb 没有自己的名字，用代表线程（该 orb 最早创建的线程）标识
+type ProxyInUseOrb struct {
+	// ID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）
+	//
+	// Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
+	ID OrbID `json:"id"`
+
+	// ThreadID 代表线程；orb 上没有线程时省略
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// ThreadTitle 代表线程的标题
+	ThreadTitle *string `json:"threadTitle,omitempty"`
+}
+
+// ProxyInUseProfile defines model for ProxyInUseProfile.
+type ProxyInUseProfile struct {
+	// ID `bpf_<ulid>`
+	ID   BrowserProfileID `json:"id"`
+	Name string           `json:"name"`
+}
+
 // PublicAgentIdentity defines model for PublicAgentIdentity.
 type PublicAgentIdentity struct {
 	AvatarIcon  *string `json:"avatarIcon,omitempty"`
@@ -12817,7 +13490,7 @@ type ScheduleID = string
 // `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
 // `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
 // 安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M37）。
+// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 type ScheduleInput struct {
 	// At UTC 毫秒时间戳
 	At   *TimestampMs `json:"at,omitempty"`
@@ -13633,6 +14306,9 @@ type Thread struct {
 
 	// LastMessageAt UTC 毫秒时间戳
 	LastMessageAt *TimestampMs `json:"lastMessageAt,omitempty"`
+
+	// LastPromptAt 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`）
+	LastPromptAt *TimestampMs `json:"lastPromptAt,omitempty"`
 
 	// LeafEntryID 活动分支的叶子条目。省略 = 未知（按最后一条条目回溯）；空串 = 明确的空分支（回退到了会话第一条消息之前，当前会话文件不在活动分支上）
 	LeafEntryID *string `json:"leafEntryId,omitempty"`
@@ -14585,7 +15261,7 @@ type WsServerArtifactsChanged struct {
 // WsServerArtifactsChangedType defines model for WsServerArtifactsChanged.Type.
 type WsServerArtifactsChangedType string
 
-// WsServerAssistantIdentityChanged M37：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+// WsServerAssistantIdentityChanged M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerAssistantIdentityChanged struct {
 	Type WsServerAssistantIdentityChangedType `json:"type"`
 }
@@ -14907,6 +15583,11 @@ type WsServerThreadSnapshot struct {
 	// WindowStart 带 `tail` 订阅时补发窗口的起点（M19）：只补发 `seq > windowStart` 的条目，更早的经 REST `before` 翻页；
 	// 省略或 0 = 没有开窗
 	WindowStart *int64 `json:"windowStart,omitempty"`
+
+	// WindowTrail 开窗时窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，不带 `ts`）：
+	// 客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为回合头 role 判定的轨迹初值（M9.6）；向前翻页后按新的
+	// `windowStart` 重新截取。没有开窗或没有这类条目时省略
+	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
 // WsServerThreadSnapshotType defines model for WsServerThreadSnapshot.Type.
@@ -14987,6 +15668,9 @@ type BoxSecretNamePath = string
 
 // BrowserProfileIDPath `bpf_<ulid>`
 type BrowserProfileIDPath = BrowserProfileID
+
+// BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
+type BrowserProxyIDPath = BrowserProxyID
 
 // DeviceIDPath `dev_<ulid>`
 type DeviceIDPath = DeviceID
@@ -16251,6 +16935,12 @@ type CreateBrowserProfileJSONRequestBody = BrowserProfileCreate
 // UpdateBrowserProfileJSONRequestBody defines body for UpdateBrowserProfile for application/json ContentType.
 type UpdateBrowserProfileJSONRequestBody = BrowserProfilePatch
 
+// CreateBrowserProxyJSONRequestBody defines body for CreateBrowserProxy for application/json ContentType.
+type CreateBrowserProxyJSONRequestBody = BrowserProxyCreate
+
+// UpdateBrowserProxyJSONRequestBody defines body for UpdateBrowserProxy for application/json ContentType.
+type UpdateBrowserProxyJSONRequestBody = BrowserProxyPatch
+
 // DevicePairApproveJSONRequestBody defines body for DevicePairApprove for application/json ContentType.
 type DevicePairApproveJSONRequestBody = DevicePairApproveRequest
 
@@ -16313,6 +17003,9 @@ type SetOrbDesktopControlJSONRequestBody = OrbDesktopControlRequest
 
 // SetOrbDesktopProfileJSONRequestBody defines body for SetOrbDesktopProfile for application/json ContentType.
 type SetOrbDesktopProfileJSONRequestBody = OrbDesktopProfilePut
+
+// SetOrbDesktopProxyJSONRequestBody defines body for SetOrbDesktopProxy for application/json ContentType.
+type SetOrbDesktopProxyJSONRequestBody = OrbDesktopProxyPut
 
 // DeleteOrbFsJSONRequestBody defines body for DeleteOrbFs for application/json ContentType.
 type DeleteOrbFsJSONRequestBody = FsPathRequest
@@ -16907,6 +17600,40 @@ func (t *LinkStreamHeader) MergeLinkStreamBrowserRelay(v LinkStreamBrowserRelay)
 	return err
 }
 
+// AsLinkStreamBrowserProxy returns the union data inside the LinkStreamHeader as a LinkStreamBrowserProxy
+func (t LinkStreamHeader) AsLinkStreamBrowserProxy() (LinkStreamBrowserProxy, error) {
+	var body LinkStreamBrowserProxy
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromLinkStreamBrowserProxy overwrites any union data inside the LinkStreamHeader as the provided LinkStreamBrowserProxy
+func (t *LinkStreamHeader) FromLinkStreamBrowserProxy(v LinkStreamBrowserProxy) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"t":"browser_proxy"}`))
+	t.union = b
+	return err
+}
+
+// MergeLinkStreamBrowserProxy performs a merge with any union data inside the LinkStreamHeader, using the provided LinkStreamBrowserProxy
+func (t *LinkStreamHeader) MergeLinkStreamBrowserProxy(v LinkStreamBrowserProxy) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"t":"browser_proxy"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t LinkStreamHeader) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"t"`
@@ -16925,6 +17652,8 @@ func (t LinkStreamHeader) ValueByDiscriminator() (interface{}, error) {
 		return t.AsLinkStreamAgent()
 	case "blob":
 		return t.AsLinkStreamBlob()
+	case "browser_proxy":
+		return t.AsLinkStreamBrowserProxy()
 	case "browser_relay":
 		return t.AsLinkStreamBrowserRelay()
 	case "ctl":
@@ -19412,7 +20141,7 @@ type ServerInterface interface {
 	// RunResearchTopic 立即检查一个活跃话题（M26；非 `active` → 400 `invalid_request`）
 	// (POST /api/v1/assistant/research/topics/{id}/run)
 	RunResearchTopic(w http.ResponseWriter, r *http.Request, id string)
-	// ListBotSkills 主 Bot 自己写的现行技能（M37，按名字；已删除的不列）
+	// ListBotSkills 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
 	// (GET /api/v1/assistant/skills)
 	ListBotSkills(w http.ResponseWriter, r *http.Request)
 	// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
@@ -19577,9 +20306,24 @@ type ServerInterface interface {
 	// DeleteBrowserProfile 删除 Profile 及其全部归档（同时清除引用它的项目默认值）
 	// (DELETE /api/v1/browser-profiles/{id})
 	DeleteBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath)
-	// UpdateBrowserProfile 重命名 Profile
+	// UpdateBrowserProfile 修改 Profile 的名字、头像色或「允许 Agent 选用」
 	// (PATCH /api/v1/browser-profiles/{id})
 	UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath)
+	// ListBrowserProxies 浏览器出口代理列表（按 `name`；响应不含凭据）
+	// (GET /api/v1/browser-proxies)
+	ListBrowserProxies(w http.ResponseWriter, r *http.Request)
+	// CreateBrowserProxy 新增浏览器出口代理（M36）
+	// (POST /api/v1/browser-proxies)
+	CreateBrowserProxy(w http.ResponseWriter, r *http.Request)
+	// DeleteBrowserProxy 删除浏览器出口代理
+	// (DELETE /api/v1/browser-proxies/{id})
+	DeleteBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath)
+	// UpdateBrowserProxy 修改浏览器出口代理的名字、地址或凭据
+	// (PATCH /api/v1/browser-proxies/{id})
+	UpdateBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath)
+	// TestBrowserProxy 测试代理连通性并取出口 IP
+	// (POST /api/v1/browser-proxies/{id}/test)
+	TestBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath)
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
@@ -19799,6 +20543,9 @@ type ServerInterface interface {
 	// SaveOrbDesktopProfile 立即保存本 orb 持有的 Profile（活体保存，浏览器不关闭）
 	// (POST /api/v1/orbs/{id}/desktop/profile/save)
 	SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	// SetOrbDesktopProxy 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
+	// (PUT /api/v1/orbs/{id}/desktop/proxy)
+	SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// OperateOrbDesktopWindow 激活、最小化或关闭桌面上的一个窗口（M25）
 	// (POST /api/v1/orbs/{id}/desktop/windows/{window}/{action})
 	OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath)
@@ -19988,9 +20735,6 @@ type ServerInterface interface {
 	// ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 	// (GET /api/v1/projects/{id}/github/refs)
 	ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams)
-	// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-	// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-	AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath)
 	// ListGitHubTriggers 项目的 GitHub 触发规则
 	// (GET /api/v1/projects/{id}/github/triggers)
 	ListGitHubTriggers(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -20429,7 +21173,7 @@ type ServerInterface interface {
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
-	// ListMainMessages 主线发给主人的消息（M37，从新到旧）
+	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
 	// (GET /api/v1/threads/{id}/main-messages)
 	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
@@ -20927,7 +21671,7 @@ func (_ Unimplemented) RunResearchTopic(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListBotSkills 主 Bot 自己写的现行技能（M37，按名字；已删除的不列）
+// ListBotSkills 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
 // (GET /api/v1/assistant/skills)
 func (_ Unimplemented) ListBotSkills(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -21257,9 +22001,39 @@ func (_ Unimplemented) DeleteBrowserProfile(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UpdateBrowserProfile 重命名 Profile
+// UpdateBrowserProfile 修改 Profile 的名字、头像色或「允许 Agent 选用」
 // (PATCH /api/v1/browser-profiles/{id})
 func (_ Unimplemented) UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBrowserProxies 浏览器出口代理列表（按 `name`；响应不含凭据）
+// (GET /api/v1/browser-proxies)
+func (_ Unimplemented) ListBrowserProxies(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateBrowserProxy 新增浏览器出口代理（M36）
+// (POST /api/v1/browser-proxies)
+func (_ Unimplemented) CreateBrowserProxy(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBrowserProxy 删除浏览器出口代理
+// (DELETE /api/v1/browser-proxies/{id})
+func (_ Unimplemented) DeleteBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateBrowserProxy 修改浏览器出口代理的名字、地址或凭据
+// (PATCH /api/v1/browser-proxies/{id})
+func (_ Unimplemented) UpdateBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestBrowserProxy 测试代理连通性并取出口 IP
+// (POST /api/v1/browser-proxies/{id}/test)
+func (_ Unimplemented) TestBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -21701,6 +22475,12 @@ func (_ Unimplemented) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// SetOrbDesktopProxy 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
+// (PUT /api/v1/orbs/{id}/desktop/proxy)
+func (_ Unimplemented) SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // OperateOrbDesktopWindow 激活、最小化或关闭桌面上的一个窗口（M25）
 // (POST /api/v1/orbs/{id}/desktop/windows/{window}/{action})
 func (_ Unimplemented) OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath) {
@@ -22076,12 +22856,6 @@ func (_ Unimplemented) ImportProjectAgentConfig(w http.ResponseWriter, r *http.R
 // ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 // (GET /api/v1/projects/{id}/github/refs)
 func (_ Unimplemented) ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-func (_ Unimplemented) AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -22961,7 +23735,7 @@ func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ListMainMessages 主线发给主人的消息（M37，从新到旧）
+// ListMainMessages 主线发给主人的消息（M41，从新到旧）
 // (GET /api/v1/threads/{id}/main-messages)
 func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -26584,6 +27358,112 @@ func (siw *ServerInterfaceWrapper) UpdateBrowserProfile(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ListBrowserProxies operation middleware
+func (siw *ServerInterfaceWrapper) ListBrowserProxies(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBrowserProxies(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) CreateBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBrowserProxy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BrowserProxyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBrowserProxy(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BrowserProxyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBrowserProxy(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) TestBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BrowserProxyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestBrowserProxy(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListBrowserRelayClients operation middleware
 func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter, r *http.Request) {
 
@@ -28281,6 +29161,32 @@ func (siw *ServerInterfaceWrapper) SaveOrbDesktopProfile(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SaveOrbDesktopProfile(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrbDesktopProxy operation middleware
+func (siw *ServerInterfaceWrapper) SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrbDesktopProxy(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -30805,41 +31711,6 @@ func (siw *ServerInterfaceWrapper) ListGitHubRefs(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGitHubRefs(w, r, id, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AttachGitHubRef operation middleware
-func (siw *ServerInterfaceWrapper) AttachGitHubRef(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ProjectIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "number" -------------
-	var number GitHubNumberPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AttachGitHubRef(w, r, id, number)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -36353,6 +37224,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/orbs/{id}/desktop/profile", wrapper.SetOrbDesktopProfile)
 	})
 	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/orbs/{id}/desktop/proxy", wrapper.SetOrbDesktopProxy)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/desktop/profile/save", wrapper.SaveOrbDesktopProfile)
 	})
 	r.Group(func(r chi.Router) {
@@ -36384,6 +37258,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/browser-profiles/{id}", wrapper.UpdateBrowserProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/browser-proxies", wrapper.ListBrowserProxies)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/browser-proxies", wrapper.CreateBrowserProxy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/browser-proxies/{id}", wrapper.DeleteBrowserProxy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/browser-proxies/{id}", wrapper.UpdateBrowserProxy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/browser-proxies/{id}/test", wrapper.TestBrowserProxy)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
@@ -37095,9 +37984,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/github/refs", wrapper.ListGitHubRefs)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/projects/{id}/github/refs/{number}/attachment", wrapper.AttachGitHubRef)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.DeleteThreadPull)

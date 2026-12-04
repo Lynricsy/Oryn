@@ -816,7 +816,7 @@ export const Transcript = memo(function Transcript({
 				pending.map((p) => p.id),
 			);
 	}, [pending, pendingPrompts, threadId]);
-	// 显示行：主线把幕后过程与沉默的回合折叠起来（M37 之后只有发给主人的话是气泡），其余转录原样
+	// 显示行：主线把幕后过程与沉默的回合折叠起来（M41 之后只有发给主人的话是气泡），其余转录原样
 	const oldestTs = useMemo(() => {
 		for (const it of items)
 			if (it.kind === "message" && typeof it.message.timestamp === "number")
@@ -858,10 +858,14 @@ export const Transcript = memo(function Transcript({
 	);
 	const entries = useThread(threadId, (s) => s.entries);
 	const leafEntryId = useThread(threadId, (s) => s.leafEntryId);
+	const startTrail = useThread(threadId, (s) => s.startTrail);
 	// 待回复回合头的 role：与即将到来的助手消息同一条轨迹（活动分支末端），接替时脸不跳
 	const awaitingTrail = useMemo(
-		() => (awaiting ? trailOf(activeBranch(entries, leafEntryId)) : undefined),
-		[awaiting, entries, leafEntryId],
+		() =>
+			awaiting
+				? trailOf(activeBranch(entries, leafEntryId), startTrail)
+				: undefined,
+		[awaiting, entries, leafEntryId, startTrail],
 	);
 	const gaps = useMemo(
 		() => rowGaps(rows, turns.footers, turns.hidden),
@@ -1607,7 +1611,10 @@ export const Transcript = memo(function Transcript({
 				}}
 				data-testid="transcript"
 			>
-				<div ref={setContentEl} className="relative w-full">
+				{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
+				    整张往下平移，平移出的部分会撑高 scrollHeight；贴底跟随追着它滚进最新内容下方的空白（长卡收起时整屏变空）。
+				    可见部分始终在原排版范围内，裁剪不吃掉内容；横向保持 visible */}
+				<div ref={setContentEl} className="relative w-full overflow-y-clip">
 					{hasEarlier && (
 						<div
 							className="absolute left-0 flex w-full items-center justify-center"

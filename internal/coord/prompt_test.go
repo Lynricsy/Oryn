@@ -161,7 +161,7 @@ func TestProfileCustomSystemPrompt(t *testing.T) {
 	assert.Equal(t, base, pCleared.SystemPrompt)
 }
 
-// M37：主 Bot 的名字与头衔放在全局助手提示词最前，persona 在规则之后、主人自定义指令之前；Space 协调者与研究员不受影响。
+// M41：主 Bot 的名字与头衔放在全局助手提示词最前，persona 在规则之后、主人自定义指令之前；Space 协调者与研究员不受影响。
 func TestProfileBotIdentity(t *testing.T) {
 	e := newEnv(t, true)
 	conv := e.assistant()

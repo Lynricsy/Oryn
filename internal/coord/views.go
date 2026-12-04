@@ -184,7 +184,7 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 	if title = strings.TrimSpace(title); title == "" {
 		title = s.viewWaitingTitle(ctx)
 	}
-	// M36：挂起等作答的视图记意图（redo：重问一次无害）；orynd 在等待中重启时，恢复提示告诉助手主人的作答已丢失
+	// M40：挂起等作答的视图记意图（redo：重问一次无害）；orynd 在等待中重启时，恢复提示告诉助手主人的作答已丢失
 	return s.withIntent(ctx, c, c.Name, intentRedo, title, func(ctx context.Context) threads.HostToolResult {
 		return s.awaitView(ctx, c, title, spec)
 	})

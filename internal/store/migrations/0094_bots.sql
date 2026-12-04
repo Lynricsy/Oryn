@@ -1,5 +1,5 @@
 -- +goose Up
--- M37：主 Bot。全局助手成为 bots 表里 is_primary = 1 的一行；主线只经 tell_owner 说话，已发送消息单独落表；Bot 自己
+-- M41：主 Bot。全局助手成为 bots 表里 is_primary = 1 的一行；主线只经 tell_owner 说话，已发送消息单独落表；Bot 自己
 -- 维护的技能按版本保存。
 
 -- Bot：身份（名字、头衔、persona、头像）与自己设的思考档位。主线 = 主 Bot 的唯一持久对话（threads.main = 1）。

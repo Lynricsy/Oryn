@@ -19,6 +19,8 @@ type area struct {
 	Notify *NotifyDeps
 	// Desktop 是 M8 桌面与浏览器 Profile（desktop.go）；nil 时这些接口回 501。
 	Desktop *DesktopDeps
+	// BrowserProxies 是 M36 浏览器出口代理（browser_proxies.go）；nil 时这些接口回 501。
+	BrowserProxies *BrowserProxiesDeps
 	// Coord 是 M9 的 Space、全局助手、协调宿主状态与操作记录（spaces.go、coordinator.go）；nil 时回 501。
 	Coord *CoordDeps
 	// Schedules 是 M9 的定时（schedules.go）；nil 时回 501。
@@ -53,7 +55,7 @@ type area struct {
 	BrowserRelay *BrowserRelayDeps
 	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
 	Todos *TodosDeps
-	// Bots 是 M37 的 Bot（主 Bot 即全局助手）身份与技能；nil 时回 501。
+	// Bots 是 M41 的 Bot（主 Bot 即全局助手）身份与技能；nil 时回 501。
 	Bots *BotsDeps
 }
 

@@ -97,7 +97,7 @@ func TestPublicAddr(t *testing.T) {
 		"::ffff:169.254.169.254": false,
 		"::ffff:100.64.0.1":      false,
 	} {
-		assert.Equal(t, want, publicAddr(netip.MustParseAddr(addr)), addr)
+		assert.Equal(t, want, PublicAddr(netip.MustParseAddr(addr)), addr)
 	}
 	// Control 收到的是实际连接的 ip:port；解析失败按非公网处理
 	assert.ErrorIs(t, publicOnly("tcp4", "127.0.0.1:443", nil), errNotPublic)

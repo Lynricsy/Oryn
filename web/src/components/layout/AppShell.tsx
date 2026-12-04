@@ -235,7 +235,7 @@ export function AppShell(): ReactNode {
 	useRealtimeProjectTodosSync();
 	// Boxes（M23）同理
 	useRealtimeBoxSync();
-	// 主 Bot 身份（M37）：设置保存或 Bot 用 update_profile 自己改时推送 `assistant.identity.changed`，重连时也失效
+	// 主 Bot 身份（M41）：设置保存或 Bot 用 update_profile 自己改时推送 `assistant.identity.changed`，重连时也失效
 	useRealtimeAssistantIdentitySync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效
 	useRealtimeSandboxSync();

@@ -212,7 +212,7 @@ export class RealtimeClient {
 		for (const cb of [...this.boxesListeners]) cb();
 	}
 
-	/** 主 Bot 身份变更的监听者（M37）：收到 `assistant.identity.changed` 与每次连接建立时调用。 */
+	/** 主 Bot 身份变更的监听者（M41）：收到 `assistant.identity.changed` 与每次连接建立时调用。 */
 	private readonly assistantIdentityListeners = new Set<() => void>();
 
 	/** 订阅「全局助手（主 Bot）的身份可能变了」；连接（重新）建立时也通知。返回取消订阅。 */

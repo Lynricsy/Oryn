@@ -124,8 +124,10 @@ type fakeCP struct {
 	// sshs 收到 orbd 为 orb 内 ssh 连接打开的 ssh 流（M18）。
 	sshs chan *link.Stream
 	// sbx 收到 orbd 应 sandbox.call 打开的 sandbox 流（M30）。
-	sbx    chan *link.Stream
-	egress *streamListener
+	sbx chan *link.Stream
+	// bproxies 收到 orbd 在代理模式下为桌面 Chromium 的每条连接打开的 browser_proxy 流（M36）。
+	bproxies chan *link.Stream
+	egress   *streamListener
 	// egressH 非 nil（http.Handler）时代替内置的回显处理 egress 流上的请求。
 	egressH atomic.Value
 
@@ -140,15 +142,16 @@ func newFakeCPTLS(t *testing.T) *fakeCP { return newFakeCPWith(t, true) }
 
 func newFakeCPWith(t *testing.T, useTLS bool) *fakeCP {
 	cp := &fakeCP{
-		t:       t,
-		files:   map[string]map[string]*cpFile{},
-		foreign: map[string]bool{},
-		agents:  make(chan *link.Stream, 16),
-		blobs:   make(chan *link.Stream, 4),
-		libs:    make(chan *link.Stream, 4),
-		sshs:    make(chan *link.Stream, 4),
-		sbx:     make(chan *link.Stream, 4),
-		egress:  &streamListener{ch: make(chan net.Conn, 16), done: make(chan struct{})},
+		t:        t,
+		files:    map[string]map[string]*cpFile{},
+		foreign:  map[string]bool{},
+		agents:   make(chan *link.Stream, 16),
+		blobs:    make(chan *link.Stream, 4),
+		libs:     make(chan *link.Stream, 4),
+		sshs:     make(chan *link.Stream, 4),
+		sbx:      make(chan *link.Stream, 4),
+		bproxies: make(chan *link.Stream, 16),
+		egress:   &streamListener{ch: make(chan net.Conn, 16), done: make(chan struct{})},
 	}
 	cp.token.Store(testToken)
 	mux := http.NewServeMux()
@@ -250,6 +253,8 @@ func (cp *fakeCP) serve(sess *link.Session) {
 			cp.sshs <- s
 		case link.StreamSandbox:
 			cp.sbx <- s
+		case link.StreamBrowserProxy:
+			cp.bproxies <- s
 		default:
 			_ = s.Close()
 		}
@@ -445,6 +450,9 @@ func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 		MetricsInterval: time.Hour,
 		RestartDelays:   []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 		InitTimeout:     20 * time.Second,
+
+		// 测试并行：出口转发器同样用临时端口（hello 的 browser-proxy 要求策略指向实际端口，默认不上报）。
+		BrowserProxyAddr: "127.0.0.1:0",
 	}
 	if mutate != nil {
 		mutate(&cfg)

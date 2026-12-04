@@ -147,6 +147,8 @@ func TestRepoUpdate(t *testing.T) {
 			assert.False(t, deref(n.SetupChanged))
 			assert.Equal(t, c2, deref(n.BaseCommit))
 			assert.Equal(t, c2, gitOut(t, workdir, "rev-parse", "HEAD"))
+			// 远端跟踪引用随基线移动：否则 origin/main 停在 c1，HEAD 看起来领先一个提交。
+			assert.Equal(t, c2, gitOut(t, workdir, "rev-parse", "refs/remotes/origin/main"))
 			b, err := os.ReadFile(filepath.Join(workdir, "a.txt"))
 			require.NoError(t, err)
 			assert.Equal(t, "2\n", string(b))
@@ -168,6 +170,32 @@ func TestRepoUpdate(t *testing.T) {
 			assert.Contains(t, string(log), "repo update: fetch failed")
 		})
 	}
+}
+
+// TestRepoUpdateDefaultBranchMoved：远端把默认分支从 main 改成 trunk 后，更新按远端宣告的 trunk 取基线，
+// 提交记进 origin/trunk、origin/HEAD 改指 origin/trunk，origin/main 保持远端 main 的提交，不被 trunk 的提交覆盖。
+func TestRepoUpdateDefaultBranchMoved(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	bare, src, c1 := upstreamRepo(t)
+	params := apigen.LinkCtlSetupRunParams{Repo: &apigen.LinkCtlSetupRepo{URL: bare, Update: new(true)}}
+	setupCall(t, cp, params)
+	workdir := filepath.Join(rt.home, "workspace", "repo")
+
+	gitRun(t, src, "checkout", "-q", "-b", "trunk")
+	require.NoError(t, os.WriteFile(filepath.Join(src, "a.txt"), []byte("trunk\n"), 0o644))
+	gitRun(t, src, "commit", "-q", "-am", "trunk")
+	gitRun(t, src, "push", "-q", bare, "HEAD:refs/heads/trunk")
+	trunk := gitOut(t, src, "rev-parse", "HEAD")
+	gitRun(t, bare, "symbolic-ref", "HEAD", "refs/heads/trunk")
+
+	res, _ := setupCall(t, cp, params)
+	assert.True(t, deref(res.RepoUpdated))
+	assert.Equal(t, trunk, deref(res.BaseCommit))
+	assert.Equal(t, trunk, gitOut(t, workdir, "rev-parse", "HEAD"))
+	assert.Equal(t, trunk, gitOut(t, workdir, "rev-parse", "refs/remotes/origin/trunk"))
+	assert.Equal(t, c1, gitOut(t, workdir, "rev-parse", "refs/remotes/origin/main"))
+	assert.Equal(t, "refs/remotes/origin/trunk", gitOut(t, workdir, "symbolic-ref", "refs/remotes/origin/HEAD"))
 }
 
 // TestRepoUpdateNotRequested：没有 update 时已有检出原样保留（即使基线有新提交）。

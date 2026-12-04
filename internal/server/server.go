@@ -26,6 +26,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
+	"github.com/Lynricsy/Oryn/internal/browserproxy"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
 	"github.com/Lynricsy/Oryn/internal/config"
@@ -133,6 +134,8 @@ type Server struct {
 	ProjectHomes *agentcfg.ProjectHomes
 	// Desktop 是浏览器 Profile 与桌面 WS（M8）。
 	Desktop *desktop.Service
+	// BrowserProxies 是 M36 orb 桌面浏览器的出口代理（代理的增删改、凭据与测试连通）。
+	BrowserProxies *browserproxy.Service
 	// BrowserRelay 是 M27 客户端浏览器中继控制面（扩展直连 WS + orb 流桥接）。
 	BrowserRelay *browserrelay.Service
 	// Host 是协调宿主（M9，内置 provider @host）；Schedules 是定时；Coord 是 Space / 助手 / 宿主工具。
@@ -156,7 +159,7 @@ type Server struct {
 	Sandboxes *sandboxes.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
-	// Bots 是 M37 的 Bot（主 Bot 即全局助手）
+	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
 	Bots *bots.Service
 	// Memory 是 M16 的内置 Hindsight 记忆（连接设置、状态与 .env 生成）。
 	Memory *memory.Service
@@ -249,7 +252,7 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL:                cfg.PublicURL,
 		// 全局助手的内置技能 oryn（只下发到协调宿主）
 		CoordinatorSkill: coord.SkillFiles,
-		// M37：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
+		// M41：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
 		BotSkills: func(ctx context.Context) (map[string][]byte, error) { return s.Bots.SkillFiles(ctx) },
 		AIConsent: consent,
 	}
@@ -289,7 +292,7 @@ func (s *Server) init(ctx context.Context) error {
 			s.Hub.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
-	// M37：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
+	// M41：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
 	s.Bots = bots.New(bots.Config{
 		IdentityChanged: func() {
 			if s.Hub != nil {
@@ -375,12 +378,26 @@ func (s *Server) init(ctx context.Context) error {
 	// 同步器在 orb 服务接受 link 之前注册 library 流的处理器
 	s.LibrarySync = library.NewSyncer(s.Library, s.Orbs)
 	s.Threads.SetLibrary(library.ThreadFiles{S: s.Library, Sync: s.LibrarySync})
+	// M36：浏览器出口代理（凭据用主密钥加密，只在控制面）。在 orb 服务接受 link 之前注册 browser_proxy 流与 hello 时
+	// 下发用的有效出口计算；Profile 绑定或 Profile 的代理变了时经 desktop 的回调重新下发
+	if s.BrowserProxies, err = browserproxy.New(browserproxy.Config{Box: box, Settings: cfg.BrowserProxy}, s.Store, s.Orbs); err != nil {
+		return err
+	}
+	s.Orbs.HandleStream(link.StreamBrowserProxy, s.BrowserProxies.ServeStream)
+	s.Orbs.SetDesktopProxyResolver(s.BrowserProxies.Resolver)
 	// 浏览器 Profile（M8）：在 orb 服务接受 link 之前注册生命周期钩子
-	if s.Desktop, err = desktop.New(desktop.Config{DataDir: cfg.DataDir, Box: box, Valid: s.Auth}, s.Store, s.Orbs, s.Tickets); err != nil {
+	if s.Desktop, err = desktop.New(desktop.Config{
+		DataDir: cfg.DataDir, Box: box, Valid: s.Auth,
+		BindingChanged:      func(ctx context.Context, orbID string) { _ = s.BrowserProxies.Apply(ctx, orbID) },
+		ProfileProxyChanged: s.BrowserProxies.ApplyProfile,
+	}, s.Store, s.Orbs, s.Tickets); err != nil {
 		return err
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
 	s.Threads.SetProfiles(s.Desktop)
+	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
+	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)
+	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileUse), s.Desktop.OnProfileUse)
 	s.Auth.Subscribe(s.Desktop.Revoke)
 	s.Auth.Subscribe(s.SSH.Revoke)
 	// 吊销时同时作废该主体未兑换的 WS 票据，连接登记后再向库复核一次主体（H3）
@@ -447,7 +464,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetBoxes(s.Boxes)
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetBots(s.Bots)
-	// M37 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
+	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
 		if err := s.Notify.PostThread(ctx, threadID, notify.KindDone, text); err != nil {
 			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
@@ -468,7 +485,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.GitHub = github.New(github.Config{
 		PublicURL: cfg.PublicURL, APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, Box: box, Changed: s.Hub.GitHubChanged,
 		HandOff: func(ctx context.Context, h schedule.HandOff) { s.Coord.PostToMain(ctx, h) },
-	}, s.Store, s.Threads, s.Notify, s.Attachments)
+	}, s.Store, s.Threads, s.Notify)
 	s.Threads.SetGitHub(s.GitHub)
 	// orb 的 setup 计划与出站代理：工作 orb 下发 gh 登录名、提交身份，出站代理注入身份槽位的 OAuth 令牌
 	setup.GitHub = s.GitHub
@@ -570,7 +587,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
 	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText, AIConsent: consent})
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
-	// M36：助手宿主工具意图日志的参数摘要同样先脱敏
+	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
 	s.Coord.SetRedact(s.Share.RedactText)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
@@ -703,6 +720,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Shares = &api.ShareDeps{Service: s.Share}
 	s.API.Notify = &api.NotifyDeps{Service: s.Notify}
 	s.API.Desktop = &api.DesktopDeps{Service: s.Desktop}
+	s.API.BrowserProxies = &api.BrowserProxiesDeps{Service: s.BrowserProxies}
 	s.API.BrowserRelay = &api.BrowserRelayDeps{Service: s.BrowserRelay}
 	s.API.Coord = &api.CoordDeps{Service: s.Coord, Host: s.Host}
 	s.API.Research = &api.ResearchDeps{Service: s.Research}

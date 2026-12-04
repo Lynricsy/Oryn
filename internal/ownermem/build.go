@@ -71,7 +71,7 @@ type ThreadMeta struct {
 	State                  string
 	Archived, Shipped      bool
 	Pulls                  []int64
-	// Speech 是主线的发言口径（M37，bots.Speech）：切换之后助手一侧只取发给主人的消息；nil = 不是主线。
+	// Speech 是主线的发言口径（M41，bots.Speech）：切换之后助手一侧只取发给主人的消息；nil = 不是主线。
 	Speech *transcript.Speech
 }
 

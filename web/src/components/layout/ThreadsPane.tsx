@@ -5,6 +5,7 @@
  * 线程行 = 状态图标 + 标题卡图标 + 标题 + 相对时间 / 子线程计数 / 未读点（标题前最多两个标记）；线程色是行左缘的一根细竖条，
  * 有标题卡图标时图标底色也取线程色。fork 出的子线程挂在父线程下，带 L 形引导线；子孙在等待输入或出错时，父线程的状态图标随之上卷。
  * 带线程内定时的行标一个时钟。「每次新建线程」定时建出的线程在项目分组里按定时折叠成一行（防刷屏），点开才是各次运行。
+ * 线程与项目分组按最后一次收到提示的先后排（`promptedAt`），不按最后活动：agent 每次工具调用都会推进最后活动，按它排会让行不停换位、点不中。
  * 链接的 textContent 必须只等于标题文字：图标字形、时间、计数、活动行一律走 data 属性 + 伪元素（或无文字的图标）。
  */
 
@@ -19,7 +20,7 @@ import { type Space, useSpaces } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
-import { activityOf, inboxBadgeCount } from "../../lib/inbox";
+import { activityOf, inboxBadgeCount, promptedAt } from "../../lib/inbox";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { patchThread } from "../../state/actions";
@@ -125,8 +126,8 @@ export function groupThreads(
 		} else roots.push(t);
 	}
 	for (const list of children.values())
-		list.sort((a, b) => activityOf(b) - activityOf(a));
-	roots.sort((a, b) => activityOf(b) - activityOf(a));
+		list.sort((a, b) => promptedAt(b) - promptedAt(a));
+	roots.sort((a, b) => promptedAt(b) - promptedAt(a));
 	const g: SidebarGroups = {
 		needsYou: visible
 			.filter(
@@ -170,7 +171,7 @@ export function groupThreads(
 			g.inactive.push(t);
 		else bucket(t.projectId ?? null).push(t);
 	}
-	// 「无项目」排在各项目之前；项目之间按各自最新活动的先后
+	// 「无项目」排在各项目之前；项目之间按各自最近一次提示的先后（roots 已按 promptedAt 排好，Map 保留插入序）
 	g.byProject = [...projects.entries()]
 		.sort(([a], [b]) => Number(a !== null) - Number(b !== null))
 		.map(([projectId, list]) => ({

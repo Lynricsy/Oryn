@@ -14,7 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 宿主工具意图日志（M36 S2）：全局助手有副作用的宿主工具「先写意图、再执行」。orynd 在执行中途退出时那一行停在
+// 宿主工具意图日志（M40 S2）：全局助手有副作用的宿主工具「先写意图、再执行」。orynd 在执行中途退出时那一行停在
 // pending，下次启动改记 interrupted，助手醒来时由恢复提示（recovery.go）告诉它那一步可能已经生效——Core 恢复会话时
 // 把没等到结果的调用补成「No result provided」，模型自己看不出来。
 

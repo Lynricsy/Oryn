@@ -415,7 +415,7 @@ function avatarFields(
 	return { avatar: { avatarIcon, avatarImage } };
 }
 
-/** 主 Bot 的头衔与 persona（M37，同 orynd）：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
+/** 主 Bot 的头衔与 persona（M41，同 orynd）：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
  * persona ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
 function botProfile(
 	b: Schemas["AssistantIdentity"],
@@ -722,19 +722,6 @@ export class MockServer {
 		threads: this.threads,
 		upsertThread: (t) => this.upsertThread(t),
 		projects: () => this.projects,
-		addAttachment: (name, mime, text) => {
-			const data = new Blob([text], { type: mime });
-			const meta: Schemas["Attachment"] = {
-				id: `att_${(this.idSeq++).toString(36).toUpperCase().padStart(26, "0")}`,
-				name,
-				mime,
-				size: data.size,
-				sha256: "0".repeat(64),
-				createdAt: Date.now(),
-			};
-			this.attachments.set(meta.id, { meta, data });
-			return meta;
-		},
 		startThread: (t, prompt) => {
 			this.addThread(t);
 			this.appendEntry(t.id, {
@@ -761,7 +748,7 @@ export class MockServer {
 	};
 	/** 全局 agent 身份（名字 + 头像，内存态）；都缺省 = 默认品牌标、不显示名字。 */
 	agentIdentity: Schemas["AgentIdentity"] = {};
-	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔与 persona（M37）。 */
+	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔与 persona（M41）。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
@@ -3813,6 +3800,18 @@ export class MockServer {
 						windowStart = (list[list.length - tail]?.seq ?? 1) - 1;
 					after = windowStart;
 				}
+				const leafEntryId = this.leafOf(threadId, list);
+				// 窗口之前活动分支上的来源轨迹条目（回合头 role 判定的轨迹初值）
+				const windowTrail =
+					windowStart > 0
+						? activeBranch(list, leafEntryId)
+								.flat()
+								.filter(
+									(e) =>
+										e.seq <= windowStart &&
+										(e.type === "model_change" || !!parseModelSource(e)),
+								)
+						: [];
 				const orb = t.orbId ? this.orbs.get(t.orbId) : undefined;
 				const last = list[list.length - 1];
 				socket.deliver({
@@ -3829,11 +3828,12 @@ export class MockServer {
 						live: this.liveFrames.get(threadId) ?? [],
 						composerPrediction: this.predictions.get(threadId),
 					},
-					leafEntryId: this.leafOf(threadId, list),
+					leafEntryId,
 					lastSeq: last?.seq ?? 0,
 					transcriptRev: 0,
 					fullReplay: false,
 					...(windowStart > 0 ? { windowStart } : {}),
+					...(windowTrail.length > 0 ? { windowTrail } : {}),
 				});
 				const rest = list.filter((e) => e.seq > after);
 				// 重放帧只在首次订阅时投递，续传（afterSeq>0）不重复

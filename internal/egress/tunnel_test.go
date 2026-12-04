@@ -25,9 +25,9 @@ func connectTo(t *testing.T, srv *httptest.Server, target string) (int, io.ReadW
 // 每个代理的隧道额度：超额 503（不拨号）；客户端关掉一条后额度归还；代理 Close 回收全部隧道并不再接受新的。
 func TestTunnelLimitReleaseAndClose(t *testing.T) {
 	echo := echoServer(t)
-	base := tunnelsGlobal.n.Load()
+	base := tunnelsGlobal.InUse()
 	h := NewHandler("orb-x", fakeR{pol: Policy{NoGit: true, Web: &WebPolicy{AllowHosts: []string{"127.0.0.1"}}}})
-	h.tunnels.max = 2
+	h.tunnels.Max = 2
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
@@ -37,11 +37,11 @@ func TestTunnelLimitReleaseAndClose(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	code, _ = connectTo(t, srv, echo)
 	assert.Equal(t, http.StatusServiceUnavailable, code, "超出每代理额度")
-	assert.Equal(t, 2, h.tunnels.count())
-	assert.Equal(t, base+2, tunnelsGlobal.n.Load())
+	assert.Equal(t, 2, h.tunnels.Count())
+	assert.Equal(t, base+2, tunnelsGlobal.InUse())
 
 	_ = c1.Close()
-	require.Eventually(t, func() bool { return h.tunnels.count() == 1 }, 5*time.Second, 10*time.Millisecond, "客户端关闭后归还额度")
+	require.Eventually(t, func() bool { return h.tunnels.Count() == 1 }, 5*time.Second, 10*time.Millisecond, "客户端关闭后归还额度")
 	code, rw3 := connectTo(t, srv, echo)
 	require.Equal(t, http.StatusOK, code, "额度归还后可再建")
 
@@ -50,8 +50,8 @@ func TestTunnelLimitReleaseAndClose(t *testing.T) {
 		_, err := io.ReadAll(rw)
 		assert.NoError(t, err, "代理关闭时隧道被关掉（读到 EOF 而不是超时）")
 	}
-	assert.Zero(t, h.tunnels.count())
-	assert.Equal(t, base, tunnelsGlobal.n.Load())
+	assert.Zero(t, h.tunnels.Count())
+	assert.Equal(t, base, tunnelsGlobal.InUse())
 	code, _ = connectTo(t, srv, echo)
 	assert.Equal(t, http.StatusServiceUnavailable, code, "关闭后不再接受隧道")
 }
@@ -59,9 +59,9 @@ func TestTunnelLimitReleaseAndClose(t *testing.T) {
 // 进程全局额度跨代理生效。
 func TestTunnelGlobalLimit(t *testing.T) {
 	echo := echoServer(t)
-	old := tunnelsGlobal.max
-	tunnelsGlobal.max = tunnelsGlobal.n.Load() + 1
-	t.Cleanup(func() { tunnelsGlobal.max = old })
+	old := tunnelsGlobal.Max()
+	tunnelsGlobal.SetMax(tunnelsGlobal.InUse() + 1)
+	t.Cleanup(func() { tunnelsGlobal.SetMax(old) })
 	pol := fakeR{pol: Policy{NoGit: true, Web: &WebPolicy{AllowHosts: []string{"127.0.0.1"}}}}
 	h1, h2 := NewHandler("orb-a", pol), NewHandler("orb-b", pol)
 	s1, s2 := httptest.NewServer(h1), httptest.NewServer(h2)
@@ -73,15 +73,15 @@ func TestTunnelGlobalLimit(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	code, _ = connectTo(t, s2, echo)
 	assert.Equal(t, http.StatusServiceUnavailable, code, "另一台 orb 也受全局额度约束")
-	assert.Zero(t, h2.tunnels.count())
+	assert.Zero(t, h2.tunnels.Count())
 }
 
 // 两个方向都没有数据超过空闲期限就回收；有数据往来（哪怕只有一个方向）就不回收。
 func TestTunnelIdleReclaim(t *testing.T) {
 	echo := echoServer(t)
-	base := tunnelsGlobal.n.Load()
+	base := tunnelsGlobal.InUse()
 	h := NewHandler("orb-x", fakeR{pol: Policy{NoGit: true, Web: &WebPolicy{AllowHosts: []string{"127.0.0.1"}}}})
-	h.tunnels.idle = 300 * time.Millisecond
+	h.tunnels.Idle = 300 * time.Millisecond
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
@@ -95,12 +95,12 @@ func TestTunnelIdleReclaim(t *testing.T) {
 		require.NoError(t, err)
 		time.Sleep(100 * time.Millisecond)
 	}
-	assert.Equal(t, 1, h.tunnels.count(), "持续有数据（总时长已超空闲期限数倍）不回收")
+	assert.Equal(t, 1, h.tunnels.Count(), "持续有数据（总时长已超空闲期限数倍）不回收")
 
 	start := time.Now()
 	_, err := io.ReadAll(rw)
 	assert.NoError(t, err, "空闲到期后隧道被关闭")
 	assert.Less(t, time.Since(start), 3*time.Second)
-	require.Eventually(t, func() bool { return tunnelsGlobal.n.Load() == base }, time.Second, 10*time.Millisecond)
-	assert.Zero(t, h.tunnels.count())
+	require.Eventually(t, func() bool { return tunnelsGlobal.InUse() == base }, time.Second, 10*time.Millisecond)
+	assert.Zero(t, h.tunnels.Count())
 }

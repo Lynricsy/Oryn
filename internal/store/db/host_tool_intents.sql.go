@@ -81,7 +81,7 @@ type InsertHostToolIntentParams struct {
 	StartedAt int64  `json:"startedAt"`
 }
 
-// Assistant host tool intents (M36). Written before a side-effecting host tool runs; no FKs.
+// Assistant host tool intents (M40). Written before a side-effecting host tool runs; no FKs.
 func (q *Queries) InsertHostToolIntent(ctx context.Context, arg InsertHostToolIntentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertHostToolIntent,
 		arg.ID,

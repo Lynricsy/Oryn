@@ -1,4 +1,4 @@
--- Bots (M37): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
+-- Bots (M41): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
 
 -- name: GetPrimaryBot :one
 SELECT * FROM bots WHERE is_primary = 1;

@@ -381,7 +381,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	require.NotNil(t, child.ProjectID)
 	assert.Equal(t, prj.ID, *child.ProjectID)
 	s.idle(child.ID)
-	// M3：首条提示词带来源头行；C9.2：回报首行只有 id、状态与登记代号（M36）
+	// M3：首条提示词带来源头行；C9.2：回报首行只有 id、状态与登记代号（M40）
 	s.waitEntry(child.ID, `[Oryn message from Space \"Alpha\" (`+sp.ThreadID+`) — sent by an agent, not typed by the owner]\nhi`, 60*time.Second)
 	s.waitEntry(sp.ThreadID, "[Oryn thread report · automatic] "+child.ID+" is now idle (rep_", 60*time.Second)
 	s.idle(sp.ThreadID)

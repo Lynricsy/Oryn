@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
+	"github.com/Lynricsy/Oryn/internal/nettunnel"
 )
 
 // webDialTimeout 是正向代理（CONNECT 隧道与 absolute-form 转发）连接上游的拨号超时。
@@ -306,8 +307,8 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 }
 
-// publicAddr 报告 a 是否是可经正向代理连接的公网地址。
-func publicAddr(a netip.Addr) bool {
+// PublicAddr 报告 a 是否是可经正向代理连接的公网地址（M36 浏览器出口代理也用它拒绝非公网 IP 字面量目标）。
+func PublicAddr(a netip.Addr) bool {
 	a = a.Unmap()
 	if !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsMulticast() || a.IsUnspecified() {
@@ -319,7 +320,7 @@ func publicAddr(a netip.Addr) bool {
 // publicOnly 是 net.Dialer.Control：在连接建立前检查实际要连的 IP（域名解析之后），不是公网地址就中止。
 func publicOnly(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
-	if err != nil || !publicAddr(ap.Addr()) {
+	if err != nil || !PublicAddr(ap.Addr()) {
 		return errNotPublic
 	}
 	return nil
@@ -397,7 +398,7 @@ func (h *Handler) serveConnect(w http.ResponseWriter, r *http.Request) {
 	if pol != nil && !h.webConsented(w, pol, r.Host) {
 		return
 	}
-	serveWebConnect(w, r, pol, h.OrbID, &h.tunnels)
+	serveWebConnect(w, r, pol, h.OrbID, h.tunnels)
 }
 
 // serveForward 处理协调宿主的 absolute-form 请求（M19 正向代理），见 serveWebForward；同意判定同 serveConnect。
@@ -428,7 +429,7 @@ func (h *Handler) webConsented(w http.ResponseWriter, pol *WebPolicy, hostport s
 
 // serveWebConnect 处理 `CONNECT host:port`：pol 为 nil 时 403；在 ts 里预留隧道额度（满了回 503，不拨号），
 // 拨号成功后接管连接，回 200 并在两端之间双向转发。不看隧道里的内容（TLS 由沙箱里的客户端自己校验）。
-func serveWebConnect(w http.ResponseWriter, r *http.Request, pol *WebPolicy, who string, ts *tunnelSet) {
+func serveWebConnect(w http.ResponseWriter, r *http.Request, pol *WebPolicy, who string, ts *nettunnel.Set) {
 	if pol == nil {
 		http.Error(w, "web access is turned off", http.StatusForbidden)
 		return
@@ -443,7 +444,7 @@ func serveWebConnect(w http.ResponseWriter, r *http.Request, pol *WebPolicy, who
 		http.Error(w, "oryn egress: 连接不支持隧道", http.StatusInternalServerError)
 		return
 	}
-	t, err := ts.reserve()
+	t, err := ts.Reserve()
 	if err != nil {
 		slog.Warn("出站代理隧道额度已满", "caller", who, "host", r.Host)
 		denyTunnelLimit(w)
@@ -451,7 +452,7 @@ func serveWebConnect(w http.ResponseWriter, r *http.Request, pol *WebPolicy, who
 	}
 	up, err := dialWeb(r.Context(), pol, host, port)
 	if err != nil {
-		t.release()
+		t.Release()
 		denyWeb(w, who, r.Host, err)
 		return
 	}
@@ -459,11 +460,11 @@ func serveWebConnect(w http.ResponseWriter, r *http.Request, pol *WebPolicy, who
 }
 
 // startTunnel 接管客户端连接、回 200 并开始转发；失败时关掉上游并归还额度。
-func startTunnel(hj http.Hijacker, up net.Conn, t *tunnel) {
+func startTunnel(hj http.Hijacker, up net.Conn, t *nettunnel.Tunnel) {
 	down, buf, err := hj.Hijack()
 	if err != nil {
 		_ = up.Close()
-		t.release()
+		t.Release()
 		return
 	}
 	// 服务端为读请求头设过的期限不能带进隧道
@@ -471,11 +472,11 @@ func startTunnel(hj http.Hijacker, up net.Conn, t *tunnel) {
 	if _, err := down.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		_ = up.Close()
 		_ = down.Close()
-		t.release()
+		t.Release()
 		return
 	}
 	// 从 buf.Reader 读：客户端紧跟 CONNECT 发来、已被服务端预读进缓冲的字节（如 TLS ClientHello）也会转发出去
-	go t.run(down, buf.Reader, up)
+	go t.Run(down, buf.Reader, up)
 }
 
 // serveWebForward 处理 absolute-form 请求（`GET http://host/… HTTP/1.1`）：pol 为 nil 时 403，只接受 http；
@@ -505,7 +506,7 @@ func serveWebForward(w http.ResponseWriter, r *http.Request, pol *WebPolicy, who
 // 按 pol 只连公网地址（AllowHosts 例外）。隧道有独立额度与空闲期限（tunnel.go），空闲到期自行回收。token 非空时要求 Proxy-Authorization 为 Basic、密码等于 token（用户名任意），
 // 否则 407；其它形式的请求 400。who 是日志里的调用方。
 func WebProxy(pol *WebPolicy, token, who string) http.Handler {
-	ts := &tunnelSet{}
+	ts := newTunnelSet()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token != "" {
 			_, pass, ok := proxyBasicAuth(r)

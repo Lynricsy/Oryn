@@ -397,7 +397,7 @@ func TestSearchHistoryFilters(t *testing.T) {
 	}
 }
 
-// TestMainSpeechIndex：M37 主线在 speech_since 之后只索引已落库（main_messages）的话：tell_owner 按调用 id、兜底按锚点，
+// TestMainSpeechIndex：M41 主线在 speech_since 之后只索引已落库（main_messages）的话：tell_owner 按调用 id、兜底按锚点，
 // 正文用落库的那份；草稿与被拒绝（没有落库）的 tell_owner 搜不到；之前的条目与其它线程口径不变。主线消息晚于条目落库时
 // 触发器按新口径重建该条目。
 func TestMainSpeechIndex(t *testing.T) {

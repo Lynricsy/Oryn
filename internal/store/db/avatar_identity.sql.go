@@ -56,7 +56,7 @@ type GetOwnerAgentIdentityRow struct {
 }
 
 // Identities (owner-level): agent name + avatar on assistant turns, user avatar on user turns,
-// and per-role avatars for omp roles. The global assistant identity lives on the primary bot (M37, bots.sql).
+// and per-role avatars for omp roles. The global assistant identity lives on the primary bot (M41, bots.sql).
 func (q *Queries) GetOwnerAgentIdentity(ctx context.Context) (GetOwnerAgentIdentityRow, error) {
 	row := q.db.QueryRowContext(ctx, getOwnerAgentIdentity)
 	var i GetOwnerAgentIdentityRow

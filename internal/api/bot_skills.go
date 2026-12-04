@@ -9,7 +9,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 主 Bot 自己写的技能（M37 D4）：设置页列出、查看、看历史版本、删除。写入只经全局助手的 write_skill。
+// 主 Bot 自己写的技能（M41 D4）：设置页列出、查看、看历史版本、删除。写入只经全局助手的 write_skill。
 
 // ListBotSkills 对应 `GET assistant/skills`。
 func (s *Server) ListBotSkills(w http.ResponseWriter, r *http.Request) {

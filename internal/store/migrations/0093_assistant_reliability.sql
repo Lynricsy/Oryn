@@ -1,5 +1,5 @@
 -- +goose Up
--- M36：全局助手的可靠性。
+-- M40：全局助手的可靠性。
 -- 1. host_tool_intents：助手有副作用的宿主工具「先写意图、再执行」。重启时仍为 pending 的行改记 interrupted，作为恢复提示的
 --    来源（Core 恢复会话时把没等到结果的调用补成「No result provided」，模型看不出那一步其实可能已经生效）。
 --    同一 (thread_id, call_key) 再来一次（链路重放）时不再执行：done 的回放存下的结果，pending 的回报仍在执行。

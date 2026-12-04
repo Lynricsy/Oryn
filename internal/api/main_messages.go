@@ -17,7 +17,7 @@ const (
 	mainMessagesMax     = 500
 )
 
-// ListMainMessages 对应 `GET threads/{id}/main-messages`（M37）：主线发给主人的消息，从新到旧分页。
+// ListMainMessages 对应 `GET threads/{id}/main-messages`（M41）：主线发给主人的消息，从新到旧分页。
 // 游标是上一页最后一条的 `createdAt:id`。
 func (s *Server) ListMainMessages(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.ListMainMessagesParams) {
 	ctx := r.Context()

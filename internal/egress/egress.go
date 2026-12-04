@@ -46,6 +46,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/lfs"
 	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/nettunnel"
 )
 
 // Route 是一条模型路由：上游前缀与允许在该路由上使用的密钥 id。
@@ -211,15 +212,17 @@ type Handler struct {
 	// transport 为 nil 时用 http.DefaultTransport（只有测试赋值：把非本机主机名的上游拨到测试服务器）。
 	transport http.RoundTripper
 	// tunnels 是这个代理的 CONNECT 隧道（tunnel.go）：接管后的连接不归 http.Server 管，由 Close 回收。
-	tunnels tunnelSet
+	tunnels *nettunnel.Set
 }
 
 // NewHandler 构造代理。
-func NewHandler(orbID string, r Resolver) *Handler { return &Handler{OrbID: orbID, R: r} }
+func NewHandler(orbID string, r Resolver) *Handler {
+	return &Handler{OrbID: orbID, R: r, tunnels: newTunnelSet()}
+}
 
 // Close 关掉这个代理的全部 CONNECT 隧道，此后不再接受新隧道。承载它的 http.Server 关闭时一并调用：
 // Server.Close 只关它仍在跟踪的连接，已被接管的隧道要靠这里回收。
-func (h *Handler) Close() { h.tunnels.close() }
+func (h *Handler) Close() { h.tunnels.Close() }
 
 type target struct {
 	url    *url.URL

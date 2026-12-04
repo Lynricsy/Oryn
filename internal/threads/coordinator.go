@@ -107,7 +107,7 @@ type Coordinator interface {
 	HostToolCall(ctx context.Context, c HostToolCall) HostToolResult
 	// HostToolTimeout 返回工具 name 的单次调用上限；0 表示缺省的 hostToolTimeout。
 	HostToolTimeout(name string) time.Duration
-	// SerialHostTool 报告工具 name 的调用是否须在本线程内按到达顺序串行执行（M37 tell_owner：消息按模型写的顺序落库）；
+	// SerialHostTool 报告工具 name 的调用是否须在本线程内按到达顺序串行执行（M41 tell_owner：消息按模型写的顺序落库）；
 	// 其余工具照旧并发。
 	SerialHostTool(name string) bool
 	// UIAnswered 收到主人对控制面发起的待答请求（RequestUI）的应答；response 是 extension_ui_response 帧。

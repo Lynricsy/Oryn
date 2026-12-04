@@ -1,9 +1,9 @@
 package transcript
 
-// ToolTellOwner 是主线（M37）对主人说话的宿主工具名（coord 注册它；各读取方据此识别已发送的消息）。
+// ToolTellOwner 是主线（M41）对主人说话的宿主工具名（coord 注册它；各读取方据此识别已发送的消息）。
 const ToolTellOwner = "tell_owner"
 
-// Speech 是主线（M37）「主人看得到什么」的口径：Since（主 Bot 的 speech_since）及之后的 assistant 消息里，只有已落库的
+// Speech 是主线（M41）「主人看得到什么」的口径：Since（主 Bot 的 speech_since）及之后的 assistant 消息里，只有已落库的
 // 消息（main_messages）发给了主人——tell_owner 调用按调用 id 对上 Said，兜底消息按锚定的条目 id 对上 Anchors，正文
 // 取落库的那份；被拒绝的 tell_owner（空、超长）与其余 assistant 正文是幕后草稿。更早的条目与没有时间的条目按旧规则
 // （正文即回复）。nil 表示不是主线，一律按正文。

@@ -1,4 +1,4 @@
--- Assistant host tool intents (M36). Written before a side-effecting host tool runs; no FKs.
+-- Assistant host tool intents (M40). Written before a side-effecting host tool runs; no FKs.
 
 -- name: InsertHostToolIntent :execrows
 INSERT INTO host_tool_intents (id, thread_id, call_key, tool_name, class, summary, boot_id, state, started_at)

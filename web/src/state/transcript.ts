@@ -402,13 +402,14 @@ export interface TranscriptHistory {
 
 export function buildTranscriptHistory(
 	s: Pick<ThreadViewState, "entries" | "leafEntryId" | "notices"> &
-		Partial<Pick<ThreadViewState, "rowKeys">>,
+		Partial<Pick<ThreadViewState, "rowKeys" | "startTrail">>,
 ): TranscriptHistory {
 	const items: TranscriptItem[] = [];
 	const branches = activeBranch(s.entries, s.leafEntryId).filter(
 		(b) => b.length > 0,
 	);
-	let trail = EMPTY_TRAIL;
+	// 只加载了尾部窗口时从窗口起点的轨迹起步：来源记录常在很早的位置（M19 尾部订阅）
+	let trail = s.startTrail ?? EMPTY_TRAIL;
 	let lastMode: JsonRecord | undefined;
 	let shown = 0;
 	let hasContent = false;

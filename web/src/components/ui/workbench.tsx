@@ -79,12 +79,15 @@ export function Tile({ icon }: { icon: IconName }): ReactNode {
  */
 export function GroupRow({
 	icon,
+	leading,
 	title,
 	meta,
 	trailing,
 	children,
 }: {
 	icon?: IconName;
+	/** 自定义行首图形（如 Profile 头像，宽 28px 与图标方块对齐）；与 `icon` 二选一 */
+	leading?: ReactNode;
 	title: ReactNode;
 	meta?: ReactNode;
 	trailing?: ReactNode;
@@ -93,7 +96,7 @@ export function GroupRow({
 	return (
 		<li className="group/row transition-colors duration-150 hover:bg-raised">
 			<div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 py-2 pr-3 pl-3.5">
-				{icon && <Tile icon={icon} />}
+				{leading ?? (icon && <Tile icon={icon} />)}
 				<div className="flex min-w-40 flex-1 flex-col gap-0.5">
 					<div className="flex min-w-0 items-center gap-1.5 font-[550] text-fg text-sm">
 						{title}

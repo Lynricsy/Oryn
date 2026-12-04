@@ -522,7 +522,7 @@ describe("RealtimeClient", () => {
 		expect(seen).toHaveBeenCalledTimes(3);
 	});
 
-	it("assistant.identity.changed 与每次连接建立都通知主 Bot 身份监听者；取消订阅后不再通知（M37）", async () => {
+	it("assistant.identity.changed 与每次连接建立都通知主 Bot 身份监听者；取消订阅后不再通知（M41）", async () => {
 		const seen = vi.fn();
 		const off = client.onAssistantIdentityChanged(seen);
 		const ws = await connected(client);

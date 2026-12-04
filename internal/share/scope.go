@@ -73,13 +73,9 @@ func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 	}
 	key := fmt.Sprintf("L\x00%s\x00%d\x00%d\x00%s", th.ID, th.TranscriptRev, until, leafKey)
 	idx, err := s.cachedIndex(ctx, key, func(ctx context.Context) (*branchIndex, error) {
-		rows, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: th.ID, UntilSeq: until})
+		links, err := s.st.MainBranchLinks(ctx, th.ID, until)
 		if err != nil {
 			return nil, err
-		}
-		links := make([]transcript.Entry, len(rows))
-		for i, r := range rows {
-			links[i] = transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type}
 		}
 		br := transcript.ActiveBranch(links, leaf)
 		seqs := make([]int64, len(br))

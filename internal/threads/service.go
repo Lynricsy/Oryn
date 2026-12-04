@@ -437,10 +437,10 @@ type thread struct {
 	quiet    bool
 	// hostCalls 是在途的宿主工具调用：omp 的调用 id → 取消函数（协调线程）。
 	hostCalls map[string]context.CancelFunc
-	// serialTail 是要求按到达顺序串行执行的宿主工具（Coordinator.SerialHostTool，M37 tell_owner）里最后一个的完成信号；
+	// serialTail 是要求按到达顺序串行执行的宿主工具（Coordinator.SerialHostTool，M41 tell_owner）里最后一个的完成信号；
 	// 下一个这类调用等它关闭再执行。nil = 前面没有。
 	serialTail chan struct{}
-	// lastFrameAt 是本进程收到的最后一个 agent 帧的时间（毫秒；0 = 还没有）；看门狗读（M36，原子读写，不取线程锁）。
+	// lastFrameAt 是本进程收到的最后一个 agent 帧的时间（毫秒；0 = 还没有）；看门狗读（M40，原子读写，不取线程锁）。
 	lastFrameAt atomic.Int64
 	// hostUI 是控制面发起的待答请求（RequestUI，M19 确认卡）：请求 id → extension_ui_request 帧。它们不来自 agent，
 	// 主人的应答不写 agent 流而交给 Coordinator.UIAnswered；实时缓冲重置后重新放回；不挡冻结闸门。
@@ -537,7 +537,7 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 	return t, nil
 }
 
-// Progress 是助手看门狗（M36）读的回合进度。
+// Progress 是助手看门狗（M40）读的回合进度。
 type Progress struct {
 	// Working：线程状态是 working。
 	Working bool
@@ -752,7 +752,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		slog.Warn("threads: 写入线程状态失败", "thread", t.id, "err", err)
 	}
 	focused := s.Focused(t.id)
-	// 不置未读的两种情况（出错仍照常）：工作线程的自动化回合以 [SILENT] 收尾；主线（M37）——它只经 tell_owner 说话，
+	// 不置未读的两种情况（出错仍照常）：工作线程的自动化回合以 [SILENT] 收尾；主线（M41）——它只经 tell_owner 说话，
 	// 未读由 MarkSpoke 置，离开 working 本身不算有话要说
 	silent := (t.quiet || t.main) && st != StateError
 	if prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent {
@@ -776,7 +776,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	return true
 }
 
-// MarkSpoke 记下全局助手在主线里对主人说了话（M37 tell_owner 与送达兜底）：没有客户端正在看时置未读，并推送 index.patch。
+// MarkSpoke 记下全局助手在主线里对主人说了话（M41 tell_owner 与送达兜底）：没有客户端正在看时置未读，并推送 index.patch。
 func (s *Service) MarkSpoke(ctx context.Context, threadID string) {
 	t, err := s.get(ctx, threadID)
 	if err != nil {

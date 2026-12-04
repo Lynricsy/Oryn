@@ -313,8 +313,37 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 
 - docker 驱动给新容器加 `--security-opt seccomp=<orb-seccomp.json>`（`internal/providerrt/orb-seccomp.json`）：moby 默认配置末尾追加一条规则，放行 `clone` / `unshare` 建 user namespace，供 Chromium 自己的沙箱使用（mount、setns、clone3 仍按默认只给有 CAP_SYS_ADMIN 的进程）。`extra_run_args` 里自带 `seccomp` 选项时不追加。代价是 orb 内进程能建 user namespace，内核暴露面略增，与 Chrome 官方推荐的容器配置相同。
 - orbd 启动时探测能否建 user namespace：能则 Chromium 与代码编辑器带沙箱运行；不能（升级前建的旧容器、dispatch 驱动的机器）都退回 `--no-sandbox`（Chromium 保留警告条）。新建的 orb 才有沙箱。
-- 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（root 所有，不随 Profile 传播）禁止安装扩展、代理固定直连，防止被注入的 agent 往共享 Profile 里植入扩展或代理。
+- 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（源文件 `images/orb/chromium-policy.json`，root 所有、权限 0644，不随 Profile 传播，运行时不改写）禁止安装扩展，并把代理固定指向 orbd 的本地转发器 `http://127.0.0.1:7824`（M36 之前是固定直连）。被注入的 agent 因此无法往共享 Profile 里植入扩展或代理设置；出口由转发器按控制面下发的配置决定，见下文「桌面浏览器出口代理」。这条策略防的是经 Profile 归档长期驻留：orb 里的 agent 有 sudo，挡不住正在运行的 agent 改动本机。
 - Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时定期重新 `docker pull` 同一标签（每周重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
+
+### 桌面浏览器出口代理（M36）
+
+主人可以登记上游代理，让桌面 Chromium 经它上网（行为见 [features.md「浏览器出口代理」](features.md#浏览器出口代理)，协议见 [protocol.md「M36」](protocol.md#m36桌面浏览器出口代理与-profile-管理)）。部署上要注意：
+
+- **镜像**：要用带 M36 策略的 orb 镜像（拉新的 GHCR 镜像，或重跑 `make image`），已存在的 orb 重建后才生效。旧镜像的 orb 与 process provider 的宿主机上，orbd 不上报 `browser-proxy`：桌面浏览器仍直连，界面显示不支持，`PUT /api/v1/orbs/{id}/desktop/proxy` 回 409 `orbd_outdated`，Profile 绑定的代理不生效。控制面没法替旧 orbd 失败关闭。助手的电脑与 box 的 orbd 也跑转发器，但控制面固定给它们下发直连，不能选出口（该接口回 409 `not_supported`）。
+- **上游代理必须能从控制面主机访问到**：拨上游的是 `orynd`，不是 orb。家里的代理要么和 orynd 在同一网络（或同一 VPN），要么给出 orynd 可达的地址。上游可以在内网，上文「网络隔离」的防火墙不用为它开口子：orb 只连自己的 `127.0.0.1:7824`，代理流量走已有的 link。
+- **流量经控制面绕一次**：桌面 Chromium → orbd 转发器 → link → orynd → 上游代理 → 目标。控制面机器的带宽、延迟与流量费都要算进去。直连时流量不经控制面。
+- **凭据**：代理的用户名密码由 orynd 用主密钥加密存在 `oryn.db`（附加数据 `browser-proxy/<id>`），不进 orb。备份 `oryn.db` 时必须连同 `master.key`，否则恢复后这些凭据解不开。
+- **配置**：`orynd.yaml` 的 `browser_proxy:` 段，改动后重启 orynd：
+
+  ```yaml
+  browser_proxy: { ip_echo_url: "https://www.cloudflare.com/cdn-cgi/trace", dial_timeout: "15s", max_tunnels_per_orb: 128, max_tunnels: 1024, tunnel_idle: "10m" }   # 以上为默认值
+  ```
+
+  | 键 | 类型 | 默认 | 校验 | 含义 |
+  |---|---|---|---|---|
+  | `ip_echo_url` | string | `https://www.cloudflare.com/cdn-cgi/trace` | https，不带 userinfo 与 fragment | 「测试」时经代理访问的回显地址：正文里有 `ip=` 行就取它，否则把整段正文当出口 IP |
+  | `dial_timeout` | 时长 | `15s` | 1s–60s | 拨上游代理并建好隧道的期限（含 TLS 与代理认证） |
+  | `max_tunnels_per_orb` | int | `128` | 99–512 | 每台 orb 同时经代理的隧道上限；不能小于浏览器策略的 `MaxConnectionsPerProxy`（99） |
+  | `max_tunnels` | int | `1024` | ≥ `max_tunnels_per_orb`，≤ 8192 | 全部 orb 合计的隧道上限 |
+  | `tunnel_idle` | 时长 | `10m` | ≥ 1m | 两个方向都没有数据多久后回收隧道 |
+
+  校验失败时 orynd 拒绝启动，错误以 `browser_proxy.` 开头。
+- **残余风险**：
+  - 经代理时 orynd 拒绝非公网 IP、`localhost`、单标签主机名、`.local` / `.internal` / `.lan` / `.home.arpa` 主机，以及最后一段全是数字或以 `0x` 开头的主机名，但目标域名由上游代理解析，公网域名解析到代理所在内网的 IP 时挡不住。
+  - 转发器端口不是隔离边界：orb 里任何进程都能连 `127.0.0.1:7824`，按来源分流挡不住有 root 的 agent 伪装成桌面浏览器用上代理。只把你愿意让该 orb 上的 agent 使用的代理绑给它的 Profile 或临时覆盖。
+  - 从直连切到代理时，orbd 确认之前新连接仍会直连（接口等 orbd 确认后才返回）。
+  - 策略静态关掉了 QUIC，并禁止 WebRTC 走不经代理的 UDP；直连时同样如此，音视频通话只能走 TURN over TCP。
 
 ### 网络隔离
 

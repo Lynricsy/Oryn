@@ -60,7 +60,7 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 		}
 		tc.space = &sp
 	}
-	// M36：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
+	// M40：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
 	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。
 	if class := toolIntentClass[c.Name]; class != "" {
 		return s.withIntent(ctx, tc, c.Name, class, string(c.Args), func(ctx context.Context) threads.HostToolResult {
@@ -121,10 +121,10 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		// M19 3.2：主线专属（toolUpdateNotes 自己核对是主线）
 		v, err = s.toolUpdateNotes(ctx, tc)
 	case ToolTellOwner:
-		// M37：主线专属（toolTellOwner 自己核对是主线）
+		// M41：主线专属（toolTellOwner 自己核对是主线）
 		return s.toolTellOwner(ctx, tc)
 	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill:
-		// M37：自管理工具（只给全局助手，botTool 自己核对）
+		// M41：自管理工具（只给全局助手，botTool 自己核对）
 		v, err = s.botTool(ctx, tc)
 	case ToolRecallMemory, ToolSearchHistory, ToolRecallEngineering, ToolRemember:
 		// 记忆工具只属于助手记忆正在运行的全局助手

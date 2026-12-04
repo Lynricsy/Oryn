@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 )
 
-// 设置页的 Bot 技能（M37 D4）：列出现行技能、看某一版与版本列表、删除写墓碑（历史仍可读）。
+// 设置页的 Bot 技能（M41 D4）：列出现行技能、看某一版与版本列表、删除写墓碑（历史仍可读）。
 func TestBotSkillsAPI(t *testing.T) {
 	e := newH2Env(t)
 	c := h2DeviceToken(t, e)

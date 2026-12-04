@@ -55,20 +55,27 @@ func (q *Queries) CountBrowserProfiles(ctx context.Context) (int64, error) {
 
 const createBrowserProfile = `-- name: CreateBrowserProfile :exec
 
-INSERT INTO browser_profiles (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)
+INSERT INTO browser_profiles (id, name, avatar_color, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?4)
 `
 
 type CreateBrowserProfileParams struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Now  int64  `json:"now"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	AvatarColor *string `json:"avatarColor"`
+	Now         int64   `json:"now"`
 }
 
 // M8: browser profiles, per-orb desktop mirror and profile binding, profile audit events.
 // Lease = browser_profiles.holder_orb_id/held_at; fence is bumped every time the lease changes hands
 // (NULL -> orb, or takeover). Saves must present the fence obtained with the lease.
 func (q *Queries) CreateBrowserProfile(ctx context.Context, arg CreateBrowserProfileParams) error {
-	_, err := q.db.ExecContext(ctx, createBrowserProfile, arg.ID, arg.Name, arg.Now)
+	_, err := q.db.ExecContext(ctx, createBrowserProfile,
+		arg.ID,
+		arg.Name,
+		arg.AvatarColor,
+		arg.Now,
+	)
 	return err
 }
 
@@ -126,7 +133,7 @@ func (q *Queries) DemoteOrbDesktopReadonly(ctx context.Context, arg DemoteOrbDes
 }
 
 const getBrowserProfile = `-- name: GetBrowserProfile :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at FROM browser_profiles WHERE id = ?1
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE id = ?1
 `
 
 func (q *Queries) GetBrowserProfile(ctx context.Context, id string) (BrowserProfile, error) {
@@ -145,12 +152,16 @@ func (q *Queries) GetBrowserProfile(ctx context.Context, id string) (BrowserProf
 		&i.SavedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AvatarColor,
+		&i.SiteCount,
+		&i.AgentSelectable,
+		&i.ProxyID,
 	)
 	return i, err
 }
 
 const getBrowserProfileByHolder = `-- name: GetBrowserProfileByHolder :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at FROM browser_profiles WHERE holder_orb_id = CAST(?1 AS TEXT)
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE holder_orb_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, orbID string) (BrowserProfile, error) {
@@ -169,12 +180,16 @@ func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, orbID string) (
 		&i.SavedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AvatarColor,
+		&i.SiteCount,
+		&i.AgentSelectable,
+		&i.ProxyID,
 	)
 	return i, err
 }
 
 const getBrowserProfileByName = `-- name: GetBrowserProfileByName :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at FROM browser_profiles WHERE name = ?1
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE name = ?1
 `
 
 func (q *Queries) GetBrowserProfileByName(ctx context.Context, name string) (BrowserProfile, error) {
@@ -193,12 +208,16 @@ func (q *Queries) GetBrowserProfileByName(ctx context.Context, name string) (Bro
 		&i.SavedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AvatarColor,
+		&i.SiteCount,
+		&i.AgentSelectable,
+		&i.ProxyID,
 	)
 	return i, err
 }
 
 const getOrbDesktop = `-- name: GetOrbDesktop :one
-SELECT orb_id, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows FROM orb_desktops WHERE orb_id = ?1
+SELECT orb_id, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows, proxy_override, proxy_state FROM orb_desktops WHERE orb_id = ?1
 `
 
 func (q *Queries) GetOrbDesktop(ctx context.Context, orbID string) (OrbDesktop, error) {
@@ -224,6 +243,8 @@ func (q *Queries) GetOrbDesktop(ctx context.Context, orbID string) (OrbDesktop, 
 		&i.Control,
 		&i.Apps,
 		&i.Windows,
+		&i.ProxyOverride,
+		&i.ProxyState,
 	)
 	return i, err
 }
@@ -355,7 +376,7 @@ func (q *Queries) ListBrowserProfileReaders(ctx context.Context, profileID *stri
 }
 
 const listBrowserProfiles = `-- name: ListBrowserProfiles :many
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at FROM browser_profiles ORDER BY name, id
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles ORDER BY name, id
 `
 
 func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, error) {
@@ -380,10 +401,81 @@ func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, er
 			&i.SavedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AvatarColor,
+			&i.SiteCount,
+			&i.AgentSelectable,
+			&i.ProxyID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrbDesktopsByProfile = `-- name: ListOrbDesktopsByProfile :many
+SELECT d.orb_id
+FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
+WHERE d.profile_id = CAST(?1 AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
+ORDER BY d.orb_id
+`
+
+// M36: orbs bound to a profile (exclusive or read-only), excluding deleted orbs.
+func (q *Queries) ListOrbDesktopsByProfile(ctx context.Context, profileID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbDesktopsByProfile, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var orb_id string
+		if err := rows.Scan(&orb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, orb_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrbDesktopsUsingProxy = `-- name: ListOrbDesktopsUsingProxy :many
+SELECT d.orb_id
+FROM orb_desktops d
+JOIN orbs o ON o.id = d.orb_id
+LEFT JOIN browser_profiles p ON p.id = d.profile_id
+WHERE o.state NOT IN ('deleting', 'deleted')
+  AND (d.proxy_override = CAST(?1 AS TEXT)
+       OR (d.proxy_override IS NULL AND p.proxy_id = CAST(?1 AS TEXT)))
+ORDER BY d.orb_id
+`
+
+// M36: orbs whose effective egress is the proxy: an override naming it, or no override (follow the
+// profile) with a bound profile whose proxy_id is it. Excludes deleted orbs.
+func (q *Queries) ListOrbDesktopsUsingProxy(ctx context.Context, proxyID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbDesktopsUsingProxy, proxyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var orb_id string
+		if err := rows.Scan(&orb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, orb_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -407,29 +499,12 @@ func (q *Queries) ReleaseBrowserProfileByOrb(ctx context.Context, orbID string) 
 	return result.RowsAffected()
 }
 
-const renameBrowserProfile = `-- name: RenameBrowserProfile :execrows
-UPDATE browser_profiles SET name = ?1, updated_at = ?2 WHERE id = ?3
-`
-
-type RenameBrowserProfileParams struct {
-	Name string `json:"name"`
-	Now  int64  `json:"now"`
-	ID   string `json:"id"`
-}
-
-func (q *Queries) RenameBrowserProfile(ctx context.Context, arg RenameBrowserProfileParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, renameBrowserProfile, arg.Name, arg.Now, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const saveBrowserProfileRevision = `-- name: SaveBrowserProfileRevision :one
 UPDATE browser_profiles
 SET revision = revision + 1, size_bytes = ?1, content_sha256 = CAST(?2 AS TEXT),
-    saved_at = CAST(?3 AS INTEGER), save_error = NULL, updated_at = CAST(?3 AS INTEGER)
-WHERE id = ?4 AND holder_orb_id = CAST(?5 AS TEXT) AND fence = ?6
+    saved_at = CAST(?3 AS INTEGER), save_error = NULL, updated_at = CAST(?3 AS INTEGER),
+    site_count = COALESCE(?4, site_count)
+WHERE id = ?5 AND holder_orb_id = CAST(?6 AS TEXT) AND fence = ?7
 RETURNING revision
 `
 
@@ -437,6 +512,7 @@ type SaveBrowserProfileRevisionParams struct {
 	SizeBytes     int64  `json:"sizeBytes"`
 	ContentSha256 string `json:"contentSha256"`
 	Now           int64  `json:"now"`
+	SiteCount     *int64 `json:"siteCount"`
 	ID            string `json:"id"`
 	OrbID         string `json:"orbId"`
 	Fence         int64  `json:"fence"`
@@ -444,11 +520,13 @@ type SaveBrowserProfileRevisionParams struct {
 
 // Commit a new revision; only the holder with the current fence may write.
 // sql.ErrNoRows = fenced (lease moved or re-acquired since): drop the new file, record profile.save_fenced.
+// site_count NULL = orbd reported no count; keep the previous one.
 func (q *Queries) SaveBrowserProfileRevision(ctx context.Context, arg SaveBrowserProfileRevisionParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, saveBrowserProfileRevision,
 		arg.SizeBytes,
 		arg.ContentSha256,
 		arg.Now,
+		arg.SiteCount,
 		arg.ID,
 		arg.OrbID,
 		arg.Fence,
@@ -471,6 +549,33 @@ type SetBrowserProfileSaveErrorParams struct {
 func (q *Queries) SetBrowserProfileSaveError(ctx context.Context, arg SetBrowserProfileSaveErrorParams) error {
 	_, err := q.db.ExecContext(ctx, setBrowserProfileSaveError, arg.SaveError, arg.Now, arg.ID)
 	return err
+}
+
+const setBrowserProfileSiteCount = `-- name: SetBrowserProfileSiteCount :execrows
+UPDATE browser_profiles SET site_count = ?1
+WHERE id = ?2 AND holder_orb_id = CAST(?3 AS TEXT) AND fence = ?4
+`
+
+type SetBrowserProfileSiteCountParams struct {
+	SiteCount *int64 `json:"siteCount"`
+	ID        string `json:"id"`
+	OrbID     string `json:"orbId"`
+	Fence     int64  `json:"fence"`
+}
+
+// Site count reported with an export whose content matched the current revision (no new revision).
+// Same holder/fence rule as a save; 0 rows = fenced or unchanged.
+func (q *Queries) SetBrowserProfileSiteCount(ctx context.Context, arg SetBrowserProfileSiteCountParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBrowserProfileSiteCount,
+		arg.SiteCount,
+		arg.ID,
+		arg.OrbID,
+		arg.Fence,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setOrbDesktopLocal = `-- name: SetOrbDesktopLocal :exec
@@ -496,6 +601,42 @@ func (q *Queries) SetOrbDesktopLocal(ctx context.Context, arg SetOrbDesktopLocal
 		arg.Now,
 		arg.OrbID,
 	)
+	return err
+}
+
+const setOrbDesktopProxyOverride = `-- name: SetOrbDesktopProxyOverride :exec
+INSERT INTO orb_desktops (orb_id, proxy_override, updated_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_override = excluded.proxy_override, updated_at = excluded.updated_at
+`
+
+type SetOrbDesktopProxyOverrideParams struct {
+	OrbID         string  `json:"orbId"`
+	ProxyOverride *string `json:"proxyOverride"`
+	Now           int64   `json:"now"`
+}
+
+// M36: temporary egress override; NULL = follow the profile, ” = direct, bpx_<id> = that proxy.
+func (q *Queries) SetOrbDesktopProxyOverride(ctx context.Context, arg SetOrbDesktopProxyOverrideParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyOverride, arg.OrbID, arg.ProxyOverride, arg.Now)
+	return err
+}
+
+const setOrbDesktopProxyState = `-- name: SetOrbDesktopProxyState :exec
+INSERT INTO orb_desktops (orb_id, proxy_state, updated_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_state = excluded.proxy_state, updated_at = excluded.updated_at
+`
+
+type SetOrbDesktopProxyStateParams struct {
+	OrbID      string  `json:"orbId"`
+	ProxyState *string `json:"proxyState"`
+	Now        int64   `json:"now"`
+}
+
+// M36: forwarder state reported by orbd (OrbDesktopProxyState JSON); NULL = not reported.
+func (q *Queries) SetOrbDesktopProxyState(ctx context.Context, arg SetOrbDesktopProxyStateParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyState, arg.OrbID, arg.ProxyState, arg.Now)
 	return err
 }
 
@@ -526,6 +667,46 @@ func (q *Queries) StealBrowserProfile(ctx context.Context, arg StealBrowserProfi
 	var fence int64
 	err := row.Scan(&fence)
 	return fence, err
+}
+
+const updateBrowserProfileMeta = `-- name: UpdateBrowserProfileMeta :execrows
+UPDATE browser_profiles
+SET name             = COALESCE(?1, name),
+    avatar_color     = CASE WHEN CAST(?2 AS TEXT) IS NULL THEN avatar_color
+                            WHEN CAST(?2 AS TEXT) = '' THEN NULL
+                            ELSE CAST(?2 AS TEXT) END,
+    agent_selectable = COALESCE(?3, agent_selectable),
+    proxy_id         = CASE WHEN CAST(?4 AS TEXT) IS NULL THEN proxy_id
+                            WHEN CAST(?4 AS TEXT) = '' THEN NULL
+                            ELSE CAST(?4 AS TEXT) END,
+    updated_at       = ?5
+WHERE id = ?6
+`
+
+type UpdateBrowserProfileMetaParams struct {
+	Name            *string `json:"name"`
+	AvatarColor     *string `json:"avatarColor"`
+	AgentSelectable *int64  `json:"agentSelectable"`
+	ProxyID         *string `json:"proxyId"`
+	Now             int64   `json:"now"`
+	ID              string  `json:"id"`
+}
+
+// M36: every field is optional (NULL = keep). avatar_color ” clears it back to automatic (NULL);
+// proxy_id ” clears the binding (direct).
+func (q *Queries) UpdateBrowserProfileMeta(ctx context.Context, arg UpdateBrowserProfileMetaParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateBrowserProfileMeta,
+		arg.Name,
+		arg.AvatarColor,
+		arg.AgentSelectable,
+		arg.ProxyID,
+		arg.Now,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const upsertOrbDesktopProfile = `-- name: UpsertOrbDesktopProfile :exec

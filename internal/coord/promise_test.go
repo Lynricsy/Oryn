@@ -50,7 +50,7 @@ func tellCall(id, text string) []any {
 	return []any{map[string]any{"type": "toolCall", "id": id, "name": ToolTellOwner, "arguments": map[string]any{"text": text}}}
 }
 
-// M37 + M36 S6：主线回合结束后的核查。主人回合以纯文本结束 → 以最后的文本兜底送达一次；自动回合以纯文本结束 → 沉默；
+// M41 + M40 S6：主线回合结束后的核查。主人回合以纯文本结束 → 以最后的文本兜底送达一次；自动回合以纯文本结束 → 沉默；
 // 说出口的最后一条消息承诺「稍后告诉你」却没有东西会叫醒它 → 追问一次（同一回合链不重复；追问开启的回合不核查、不计数；
 // 有回报登记、本回合链派过线程时不追问）；主人回合里说过话又干了活没汇报 → 收尾提醒一次。
 func TestMainTurnCheck(t *testing.T) {

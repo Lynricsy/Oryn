@@ -26,6 +26,32 @@ Runner 上的线程不设置 `ORYN_ORB`，`desktop`、`service`、`setup` 在 Ru
 
 `oryn orb service` 的输出约定：每个受影响的服务向 stderr 写一行 `<name>: <status>, port <port>`；服务未停止、未失败且有 Portal 地址时，再向 stdout 写一行 `<Portal 地址>/`。
 
+### `oryn orb desktop status` 的输出
+
+每项一行，依次为：
+
+| 行 | 内容 |
+|---|---|
+| `display <显示> ready` 或 `display <显示> not ready` | 图形桌面是否就绪 |
+| `browser <状态>` | 桌面浏览器的状态 |
+| `cdp <地址>` | `browser` 工具附着的 CDP 地址 |
+| `profile <名字>` | 当前 Profile；不用 Profile 时为 `profile none` |
+| `control <状态>` | 桌面控制状态：`idle`、`agent`、`user`，或 `ask <事项>: <原因>`；`ask` 期间主人同时接管了桌面时追加 `(user holds control)` |
+| `proxy …` | 桌面浏览器的出口，见下 |
+
+`proxy` 一行的取值：
+
+- `proxy direct`：直连。
+- `proxy <代理名> (via profile)`：经当前 Profile 绑定的出口代理。
+- `proxy <代理名> (via override)`：经主人给这台环境临时选的出口代理。
+- 所选代理已被删除时，代理名写作 `(deleted proxy)`，浏览器的连接一律被拒。
+- `proxy unconfigured`：转发器还没收到控制面的出口配置，浏览器的连接一律被拒。
+- `proxy unsupported`：环境里的 `orbd` 没有出口转发器（镜像早于这项功能），浏览器直连。
+
+出口出错时，这一行末尾追加 `error <错误码>: <说明> (<RFC 3339 UTC 时间>)`，错误码为 `proxy_unreachable`（连不上代理；说明里只有代理名，没有地址）、`proxy_auth_failed`（代理拒绝了凭据）、`proxy_refused`（代理拒绝建立连接）、`proxy_missing`（所选代理已被删除）、`tunnel_limit`（连接数用完）、`link_down`（环境与控制面断开）等；单个目标被拒（`target_denied`，例如内网地址）不算出口出错，不出现在这里。下一次连接成功后消失。出口出错时，请主人检查代理，不要尝试绕过。
+
+`--json` 输出原始结果。
+
 ### 相关指南
 
 - [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md)

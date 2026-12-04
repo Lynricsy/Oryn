@@ -104,6 +104,13 @@ const (
 	MethodTodoList = "todo.list"
 	MethodTodoAdd  = "todo.add"
 
+	// 浏览器 Profile（M36）：profile.list → ctl desktop.profile.list（LinkCtlProfileListParams → LinkCtlProfileListResult）、
+	// profile.use → ctl desktop.profile.use（LinkCtlProfileUseParams → LinkCtlProfileUseResult，name 空串 = 不用 Profile），
+	// threadId 恒为调用方线程；由 orb 内 `oryn profile ls|use|none` 发出，只列出与换用主人允许 agent 选用的 Profile。
+	// profile.use 在控制面切换完、浏览器 DevTools 就绪后才应答（orbd 转发上限 4 分钟）。只在 orbd.sock 上，runner.sock 不提供。
+	MethodProfileList = "profile.list"
+	MethodProfileUse  = "profile.use"
+
 	// Agent 沙箱（M30，docs/plan-m30.md C5）：sandbox.call（SandboxCallParams）由 orbd 在 link 上打开一条 `sandbox` 流转给
 	// 控制面，op 与 params 原样放进请求行；exec 的输出作为 stdout / stderr 日志流回，结果是控制面回的 result 原文，
 	// 控制面的错误码原样透传。threadId 恒为调用方线程。只在 orbd.sock 上，runner.sock 与沙箱自身不提供。
@@ -165,6 +172,13 @@ const (
 
 	CodeBuildFailed = "build_failed" // design.seal：vite build 或依赖安装失败，没有落版本
 	CodeNoDesign    = "no_design"    // 本线程没有该 artifact 的工作副本（先 design.open）
+
+	// profile.use 的拒绝（M36，控制面经 ctl 返回）；主人正在操作桌面时同样回 CodeControlUser。
+	CodeProfileNotAllowed = "profile_not_allowed" // 没有该名字，或主人没允许 agent 选用（两者措辞相同）
+	CodeProfileInUse      = "profile_in_use"      // 被另一台 orb 独占持有：只能以只读选用
+	CodeAutomationOrb     = "automation_orb"      // 全自动入口建立的 orb 只能选「不用 Profile」
+	CodeBrowserFailed     = "browser_failed"      // 切换后浏览器没能启动
+	CodeForbidden         = "forbidden"           // 调用方线程不属于本 orb 或已归档
 )
 
 // MaxRequestBytes 是请求行上限（项目脚本随 project.scripts.set 传入）。
@@ -271,6 +285,30 @@ type DesktopResult struct {
 	Display     string                           `json:"display"`
 	CDPURL      string                           `json:"cdpUrl"`
 	ProfileName string                           `json:"profileName,omitempty"`
+}
+
+// ProxyLine 是桌面 Chromium 出口的一行描述（M36；`oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，
+// 也是 desktop.profile.use 结果的 proxy）：`direct`、`<代理名> (via profile|override)`、`unconfigured`（还没收到控制面的
+// 下发，浏览器连不上网）、`unsupported`（orbd 没有出口转发器）；转发器记着最近一次出口失败时追加
+// ` error <code>: <message> (<RFC3339 UTC 时间>)`。代理已删除（没有名字）时名字写作 `(deleted proxy)`。
+func ProxyLine(st *apigen.OrbDesktopProxyState) string {
+	if st == nil {
+		return "unsupported"
+	}
+	s := string(st.Mode)
+	if st.Mode == apigen.OrbDesktopProxyModeProxy {
+		s = "(deleted proxy)"
+		if st.ProxyName != nil && *st.ProxyName != "" {
+			s = *st.ProxyName
+		}
+		if st.Source != nil {
+			s += " (via " + string(*st.Source) + ")"
+		}
+	}
+	if e := st.Error; e != nil {
+		s += fmt.Sprintf(" error %s: %s (%s)", e.Code, e.Message, time.UnixMilli(e.At).UTC().Format(time.RFC3339))
+	}
+	return s
 }
 
 // DesktopRecordStartResult 是 desktop.record.start（以及本机路由 POST /desktop/record/start）的结果：

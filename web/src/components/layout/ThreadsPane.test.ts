@@ -47,6 +47,49 @@ describe("侧边栏分区", () => {
 		expect(g.inactive.map((t) => t.id)).toEqual(["old"]);
 		expect(g.snoozed.map((t) => t.id)).toEqual(["snoozed"]);
 	});
+
+	it("按最后一次提示排序：agent 的消息（工具调用、回复）推进最后活动也不换位", () => {
+		const at = (id: string, p: Partial<Thread>) =>
+			th(id, { createdAt: NOW - 10_000, ...p });
+		const g = groupThreads(
+			[
+				at("busy", { projectId: "p1", lastPromptAt: NOW - 3000 }),
+				at("prompted", {
+					projectId: "p1",
+					lastPromptAt: NOW - 1000,
+					lastMessageAt: NOW - 1000,
+				}),
+				at("other", { projectId: "p2", lastPromptAt: NOW - 2000 }),
+				at("fresh", { projectId: "p2", createdAt: NOW - 4000 }),
+			],
+			NOW,
+		);
+		expect(
+			g.byProject.map((x) => [x.projectId, x.threads.map((t) => t.id)]),
+		).toEqual([
+			["p1", ["prompted", "busy"]],
+			["p2", ["other", "fresh"]],
+		]);
+	});
+
+	it("fork 拷来的旧用户消息不让新线程下沉：排序键不早于创建时刻", () => {
+		const g = groupThreads(
+			[
+				th("older", {
+					projectId: "p1",
+					createdAt: NOW - 8000,
+					lastPromptAt: NOW - 5000,
+				}),
+				th("fork", {
+					projectId: "p1",
+					createdAt: NOW - 1000,
+					lastPromptAt: NOW - 9000,
+				}),
+			],
+			NOW,
+		);
+		expect(g.byProject[0]?.threads.map((t) => t.id)).toEqual(["fork", "older"]);
+	});
 });
 
 describe("侧边栏分区（M9）", () => {

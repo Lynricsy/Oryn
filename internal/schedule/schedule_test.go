@@ -863,7 +863,7 @@ func TestRecoveryBranches(t *testing.T) {
 	}
 	now := f.clock.Now()
 	thP, sP := mk(apigen.ThreadStateIdle)
-	rPending := insert(sP, thP, runPending, now.Add(-2*time.Hour)) // 超过重投窗口（M36 D1）
+	rPending := insert(sP, thP, runPending, now.Add(-2*time.Hour)) // 超过重投窗口（M40 D1）
 	thS, sS := mk(apigen.ThreadStateWorking)
 	rStale := insert(sS, thS, runRunning, now.Add(-25*time.Hour))
 	thI, sI := mk(apigen.ThreadStateIdle)

@@ -9,7 +9,7 @@
  * 跟进话题的列出 / 新建 / 读取 / 修改 / 删除（置 `dismissed`）/ 立即检查，以及空的运行记录。校验同服务端。
  * 列出 MCP 服务器的工具（M26）：可用的 HTTP 服务器回 `MOCK_MCP_TOOLS`；SSE → 400 `unsupported_transport`；
  * 不可用 → 400 `invalid_request`；找不到 → 404。
- * 主 Bot 技能（M37 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
+ * 主 Bot 技能（M41 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
  * （缺省现行版本，已删除 → 404）、`DELETE /assistant/skills/{name}`（追加主人写的墓碑版；没有或已删除 → 404）。
  */
 import type { Orb, Schemas } from "../api/client";

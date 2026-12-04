@@ -98,7 +98,7 @@ func TestBuildConv(t *testing.T) {
 	assert.Equal(t, "主人与 Space 协调助手的对话", space[0].Items[0].Context)
 }
 
-// TestBuildMainSpeech：M37 主线切换之后助手一侧只取已落库的话（tell_owner 按调用 id、兜底按锚点），草稿与被拒绝的
+// TestBuildMainSpeech：M41 主线切换之后助手一侧只取已落库的话（tell_owner 按调用 id、兜底按锚点），草稿与被拒绝的
 // tell_owner 丢弃，相邻的已发送消息合并；之前的回合按正文。
 func TestBuildMainSpeech(t *testing.T) {
 	say := func(id, s string) map[string]any {

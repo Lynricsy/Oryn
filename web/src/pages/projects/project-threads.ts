@@ -4,12 +4,12 @@
  */
 import type { Thread } from "../../api/client";
 import { useArchivedThreads } from "../../api/queries";
-import { activityOf } from "../../lib/inbox";
+import { promptedAt } from "../../lib/inbox";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 
-/** 合并索引与归档列表：同一 id 以索引为准（实时），按最后活动降序。 */
+/** 合并索引与归档列表：同一 id 以索引为准（实时），按最后一次提示降序（agent 干活时不换位）。 */
 export function mergeProjectThreads(
 	index: Readonly<Record<string, Thread>>,
 	archived: readonly Thread[] | undefined,
@@ -20,7 +20,7 @@ export function mergeProjectThreads(
 	for (const t of Object.values(index)) byId.set(t.id, t);
 	return [...byId.values()]
 		.filter((t) => t.projectId === projectId && !isCoordinatorThread(t))
-		.sort((a, b) => activityOf(b) - activityOf(a));
+		.sort((a, b) => promptedAt(b) - promptedAt(a));
 }
 
 /** 本项目的线程：索引 + 只拉本项目的归档线程（`GET /threads?archived=true&project=<id>`）。 */

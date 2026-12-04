@@ -182,12 +182,25 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// desktop
 	set("desktop", opRead, none, "listBrowserProfiles")
-	set("desktop", opWrite, none, "createBrowserProfile", "updateBrowserProfile")
+	set("desktop", opWrite, none, "createBrowserProfile")
+	set("desktop", opWrite, opPolicy{
+		// M36 D2：agentSelectable 给 orb 内的 agent 授予选用这个 Profile（主人的登录态）的权限；proxyId 改变主人登录态的出口
+		ConfirmWhen: func(body map[string]any, _ url.Values) bool {
+			_, sel := body["agentSelectable"]
+			_, proxy := body["proxyId"]
+			return sel || proxy
+		},
+		ConfirmNote: "changing agentSelectable or proxyId needs confirmation",
+	}, "updateBrowserProfile")
 	set("desktop", opWrite, orb, "setOrbDesktopProfile", "saveOrbDesktopProfile", "startOrbBrowser", "stopOrbBrowser",
-		"launchOrbDesktopApp", "operateOrbDesktopWindow")
+		"launchOrbDesktopApp", "operateOrbDesktopWindow", "setOrbDesktopProxy")
 	set("desktop", opConfirm, none, "deleteBrowserProfile")
 	set("desktop", opDeny, deny(denyHuman), "setOrbDesktopControl")
 	set("desktop", opDeny, deny(denyBinary("an image")), "getOrbDesktopAppIcon")
+	// M36 D2：出口代理的列表与测试不含凭据；增改删的请求体带凭据
+	set("desktop", opRead, none, "listBrowserProxies")
+	set("desktop", opWrite, none, "testBrowserProxy")
+	set("desktop", opDeny, deny(denyCredential), "createBrowserProxy", "updateBrowserProxy", "deleteBrowserProxy")
 
 	// boxes
 	set("boxes", opRead, none, "listBoxes", "listAllBoxActivity", "getBox", "listBoxActivity", "getBoxUsage", "listBoxReleases", "listBoxSecrets")
@@ -258,7 +271,6 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("github", opConfirm, none, "deleteGitHubTrigger", "deleteGitHubIdentity", "putGitHubSettings", "setGitHubOAuthApp", "deleteGitHubOAuthApp")
 	set("github", opConfirm, thread, "deleteThreadPull")
 	set("github", opDeny, deny(denyHuman), "authorizeGitHubIdentity")
-	set("github", opDeny, deny(denyClient), "attachGitHubRef")
 
 	// ssh
 	set("ssh", opRead, none, "listSshHosts", "getSshHost", "listSshKeys", "listSshAudit", "listThreadSshHosts")

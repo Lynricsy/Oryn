@@ -531,16 +531,24 @@ func (r *Runtime) lfsPull(ctx context.Context, lg *setupLogger, workdir string, 
 // 退出码为 0 也可能没动，例如 HEAD 领先于基线），仍不等就 reset --hard；移动成功后删掉 setup 完成标记。
 // updated 报告 HEAD 是否真的移到了基线；setupChanged（S-P2-1）在基线不是原 HEAD 的快进、或 setupinputs.Files
 // 有变化时为真。fetch 或移动失败只记日志：沿用当前检出（快照里的提交），不让 orb 失败。
+//
+// 没指定分支时先问远端 HEAD 此刻指向哪个分支，再用显式 refspec 取它：同一次 fetch 写 FETCH_HEAD 和
+// origin/<该分支>，跟踪引用不会停在克隆时的提交（否则 git status 与界面把差距当成本地领先），远端改了默认分支
+// 也不会把新分支的提交记进旧分支的跟踪引用。远端不宣告 HEAD 指向时退回按名字 fetch HEAD，不动跟踪引用。
 func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir string, env []string, repo *apigen.LinkCtlSetupRepo) (updated, setupChanged bool) {
-	ref := "HEAD"
+	ref, refspec := "HEAD", "HEAD"
+	defaultBranch := ""
 	if repo.Branch != nil && *repo.Branch != "" {
-		ref = *repo.Branch
+		ref, refspec = *repo.Branch, *repo.Branch
+	} else if b := r.remoteDefaultBranch(ctx, lg, workdir, env); b != "" {
+		defaultBranch = b
+		ref, refspec = b, "+refs/heads/"+b+":refs/remotes/origin/"+b
 	}
 	args := []string{"-C", workdir, "fetch"}
 	if repo.Shallow {
 		args = append(args, "--depth", "1")
 	}
-	args = append(args, "--", "origin", ref)
+	args = append(args, "--", "origin", refspec)
 	cctx, cancel := context.WithTimeout(ctx, setupTimeout)
 	err := lg.run(cctx, apigen.Git, workdir, env, "git", args...)
 	cancel()
@@ -552,6 +560,13 @@ func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir strin
 	if fetched == "" {
 		lg.system(apigen.Git, "repo update: FETCH_HEAD unreadable; keeping the current checkout")
 		return false, false
+	}
+	if defaultBranch != "" {
+		// 本地 origin/HEAD 跟着远端的默认分支走（只改符号引用，不联网）。
+		if err := lg.run(ctx, apigen.Git, workdir, env, "git", "-C", workdir, "symbolic-ref",
+			"refs/remotes/origin/HEAD", "refs/remotes/origin/"+defaultBranch); err != nil {
+			lg.system(apigen.Git, "repo update: could not point origin/HEAD at "+defaultBranch+": "+err.Error())
+		}
 	}
 	if head == fetched {
 		lg.system(apigen.Git, "repo update: already at "+shortRev(head))
@@ -581,6 +596,42 @@ func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir strin
 	lg.system(apigen.Git, fmt.Sprintf("repo update: %s -> %s (fast-forward: %t, setup inputs changed: %t); setup scripts will rerun",
 		shortRev(head), shortRev(fetched), ff, inputsChanged))
 	return true, setupChanged
+}
+
+// remoteDefaultBranch 返回远端 HEAD 此刻指向的分支名（`git ls-remote --symref origin HEAD`）；查询失败、远端不宣告
+// 指向或名字不是合法分支名时返回空串。只认远端的宣告、不读本地的 origin/HEAD：那是克隆时的缓存，远端改了默认分支就过期。
+func (r *Runtime) remoteDefaultBranch(ctx context.Context, lg *setupLogger, workdir string, env []string) string {
+	cctx, cancel := context.WithTimeout(ctx, setupTimeout)
+	defer cancel()
+	cmd := r.bins.command(cctx, "git", "-C", workdir, "ls-remote", "--symref", "origin", "HEAD")
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		lg.system(apigen.Git, "repo update: could not ask origin for its default branch; fetching HEAD by name")
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		sym, ok := strings.CutPrefix(line, "ref: ")
+		if !ok {
+			continue
+		}
+		target, name, ok := strings.Cut(sym, "\t")
+		if !ok || name != "HEAD" {
+			continue
+		}
+		b, ok := strings.CutPrefix(target, "refs/heads/")
+		if !ok || b == "" {
+			break
+		}
+		check := r.bins.command(cctx, "git", "check-ref-format", "refs/heads/"+b)
+		check.Env = env
+		if check.Run() != nil {
+			break
+		}
+		return b
+	}
+	lg.system(apigen.Git, "repo update: origin does not name its default branch; fetching HEAD by name")
+	return ""
 }
 
 // fastForward 报告 fetched 是否是 head 的后代（基线快进）。浅克隆里祖先关系常被截断：判不出时按 head 的提交时间

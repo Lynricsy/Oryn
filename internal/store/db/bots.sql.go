@@ -65,7 +65,7 @@ const getPrimaryBot = `-- name: GetPrimaryBot :one
 SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at FROM bots WHERE is_primary = 1
 `
 
-// Bots (M37): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
+// Bots (M41): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
 func (q *Queries) GetPrimaryBot(ctx context.Context) (Bot, error) {
 	row := q.db.QueryRowContext(ctx, getPrimaryBot)
 	var i Bot

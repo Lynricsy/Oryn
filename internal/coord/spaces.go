@@ -290,7 +290,7 @@ func (s *Service) EnsureMain(ctx context.Context) (apigen.Thread, error) {
 		return apigen.Thread{}, err
 	}
 	defModel, defThinking := s.assistantDefaults(ctx)
-	// M37 D5：主 Bot 自己设的思考档位覆盖设置里的档位（只管主线）
+	// M41 D5：主 Bot 自己设的思考档位覆盖设置里的档位（只管主线）
 	if e := s.botEffort(ctx); e != "" {
 		defThinking = e
 	}

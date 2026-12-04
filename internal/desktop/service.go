@@ -86,6 +86,18 @@ type Config struct {
 	Now func() time.Time
 	// Valid 非 nil 时，桌面 WS 登记连接之后再向库复核一次主体（与 /api/v1/ws 相同）。
 	Valid PrincipalChecker
+	// BindingChanged 在 orb 的 Profile 绑定变了之后调用（SetOrbProfile 写了新绑定、删除 Profile 清掉了 orb 的绑定）：
+	// 有效出口可能随之改变，由 server 接到 browserproxy.Apply（M36）。nil = 不通知。
+	BindingChanged func(ctx context.Context, orbID string)
+	// ProfileProxyChanged 在 Profile 绑定的出口代理变了之后调用，由 server 接到 browserproxy.ApplyProfile（M36）。nil = 不通知。
+	ProfileProxyChanged func(ctx context.Context, profileID string)
+}
+
+// bindingChanged 通知 orb 的 Profile 绑定变了（Config.BindingChanged）。
+func (s *Service) bindingChanged(ctx context.Context, orbID string) {
+	if s.cfg.BindingChanged != nil {
+		s.cfg.BindingChanged(ctx, orbID)
+	}
 }
 
 // Error 是带 HTTP 状态的业务错误；Conflict 非 nil 时（profile_in_use）API 以它作为响应体。

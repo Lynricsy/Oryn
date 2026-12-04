@@ -170,12 +170,12 @@ SELECT * FROM thread_reports WHERE thread_id = @thread_id;
 -- name: DeleteThreadReportGen :execrows
 DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;
 
--- A final report was handed to Deliver and waits for omp's ack (M36). Clears any backoff: only the ack (or its failure)
+-- A final report was handed to Deliver and waits for omp's ack (M40). Clears any backoff: only the ack (or its failure)
 -- decides what happens next, so the periodic retry must not pick it up again.
 -- name: MarkThreadReportSent :exec
 UPDATE thread_reports SET sent_at = @sent_at, next_at = NULL WHERE thread_id = @thread_id AND gen = @gen;
 
--- A final report could not be delivered: back off before the next attempt (M36).
+-- A final report could not be delivered: back off before the next attempt (M40).
 -- name: DeferThreadReport :exec
 UPDATE thread_reports SET attempts = attempts + 1, next_at = @next_at, sent_at = NULL
 WHERE thread_id = @thread_id AND gen = @gen;
@@ -186,7 +186,7 @@ SELECT * FROM thread_reports
 WHERE (next_at IS NOT NULL AND next_at <= @now) OR (sent_at IS NOT NULL AND sent_at < @booted_at)
 ORDER BY thread_id;
 
--- Registrations reporting back to a conversation (M36 promise check and recovery notices).
+-- Registrations reporting back to a conversation (M40 promise check and recovery notices).
 -- name: ListThreadReportsTo :many
 SELECT * FROM thread_reports WHERE report_to = @report_to ORDER BY requested_at;
 
@@ -215,6 +215,6 @@ UPDATE schedule_webhooks SET last_called_at = @last_called_at WHERE schedule_id 
 -- name: DeleteScheduleWebhook :execrows
 DELETE FROM schedule_webhooks WHERE schedule_id = @schedule_id;
 
--- Enabled in-thread schedules (reminders) on a thread (M36 promise check).
+-- Enabled in-thread schedules (reminders) on a thread (M40 promise check).
 -- name: CountEnabledThreadSchedules :one
 SELECT COUNT(*) FROM schedules WHERE thread_id = @thread_id AND mode = 'thread' AND enabled = 1;

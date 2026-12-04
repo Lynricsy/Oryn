@@ -1,7 +1,7 @@
 /**
  * 主线对话的转录折叠：主线里大多是助手在幕后干活，读的人只关心发给自己的话。
  *
- * M37 之后（回合时间 ≥ `MainlineSpeech.since`）说话是工具调用：
+ * M41 之后（回合时间 ≥ `MainlineSpeech.since`）说话是工具调用：
  * - 每次 `tell_owner` 调用显示为一条助手气泡（正文取调用参数，流式中随参数增长）；兜底送达的消息（条目 id 在
  *   `anchors` 里）那条助手消息原样显示为气泡。
  * - 其余一切（助手的草稿正文、思考、工具卡、自动来料）收进相邻气泡之间的「幕后」行；由自动消息开头的回合，
@@ -25,7 +25,7 @@ import { textOfContent } from "./MessageView";
 /** 主线的发言工具名（`internal/transcript/speech.go` 的 `ToolTellOwner`）。 */
 export const TELL_OWNER_TOOL = "tell_owner";
 
-/** M37 之前主线的沉默工具名：切换之前的回合仍按它折叠。 */
+/** M41 之前主线的沉默工具名：切换之前的回合仍按它折叠。 */
 export const LEGACY_STAY_SILENT_TOOL = "stay_silent";
 
 /** 主线的发言口径（`GET threads/{id}/main-messages`）。 */
@@ -154,7 +154,7 @@ function speechItem(
 	};
 }
 
-/** M37 之前的回合。 */
+/** M41 之前的回合。 */
 function foldLegacy(seg: readonly TranscriptItem[], out: MainlineRow[]): void {
 	const head = seg[0] as TranscriptItem;
 	const source = autoText(head);
@@ -184,7 +184,7 @@ function foldLegacy(seg: readonly TranscriptItem[], out: MainlineRow[]): void {
 	out.push(...seg.slice(cut));
 }
 
-/** M37 之后的回合：只有 `tell_owner` 与兜底消息是气泡，其余收进幕后。 */
+/** M41 之后的回合：只有 `tell_owner` 与兜底消息是气泡，其余收进幕后。 */
 function foldSpeech(
 	seg: readonly TranscriptItem[],
 	sp: MainlineSpeech,

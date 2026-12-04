@@ -10,7 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 看门狗（M36 S7，D3）：助手对话 working 却长时间没有任何进展——watchdogStall 内没有 agent 帧、没有在途宿主工具调用、
+// 看门狗（M40 S7，D3）：助手对话 working 却长时间没有任何进展——watchdogStall 内没有 agent 帧、没有在途宿主工具调用、
 // Core 也没有未完成的异步工作——就中止这一回合，回到空闲后投一条说明。否则主线卡在 working 时，后续自动来料全部
 // 排在 followUp 后面出不来。同一对话 watchdogCooldown 内至多处置一次；每次处置写操作记录（abort_thread，自动来源）。
 

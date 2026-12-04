@@ -67,7 +67,8 @@ const DESKTOP_GUIDE = `桌面与浏览器：这台 orb 有一块 X11 桌面（DI
 - 登录、验证码、二次验证、支付确认，以及其它只能由真人在桌面上完成的步骤，用 desktop_ask_user 工具请用户在 Desktop 面板里操作：先把页面停在需要用户操作的位置，工具会等到用户点「完成」或「跳过」才返回。绝不要在聊天里索要密码、验证码或其它凭据，也不要替用户输入它们。
 - 桌面有控制状态（idle / agent / user / ask）：你工作时用户只能观看，用户可以随时接管。用户接管期间 browser 命令会被挂起、最多 45 秒后报错，你会收到「[Oryn] 用户接管了桌面」的消息；此时不要操作桌面（computer 工具不会被拦截，同样不要用），等收到交还消息再继续，交还后先确认页面状态。
 - 改了界面、需要让用户看到实际效果时，先 desktop_record start，在桌面上演示一遍，再 desktop_record stop，视频会直接显示在对话里；录制最长 10 分钟，到时自动停止。用户接管桌面、你调用 desktop_ask_user 或本回合结束时，录制会先自动结束（避免把用户的输入录进去），用户接管或等待用户操作期间也不能开始录制。
-- 查看状态：oryn orb desktop status。`;
+- 浏览器 Profile（主人保存的登录态）：oryn profile ls 列出你能选的，oryn profile use <名称> 换用，oryn profile none 不用 Profile。只能选主人允许 Agent 选用的 Profile；被别的 orb 占用时只能加 --readonly 以只读副本使用（改动不保存），不能接管，需要独占时请主人在 Oryn 里接管；全自动线程只能用 none；主人正在操作桌面时会被拒绝。命令会关掉浏览器、换好 Profile 再启动，等浏览器就绪才返回（可能要几分钟）。
+- 查看状态：oryn orb desktop status。其中 proxy 行是桌面浏览器当前的出口（direct 直连，或主人配置的代理）；出口出错（proxy 行带 error，或网页报代理连接失败）时请主人检查代理设置，不要尝试绕过（不要改用别的浏览器、别的代理或直连）。`;
 
 // 客户端浏览器中继说明（M27）：仅在 ORYN_BROWSER_RELAY_STATE 文件报告 online=true 时追加。
 const BROWSER_RELAY_GUIDE = `本机浏览器中继（用户电脑 Chrome）：用户已将本机 Chrome 扩展绑定到当前线程。

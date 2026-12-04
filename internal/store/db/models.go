@@ -341,18 +341,22 @@ type BoxSecret struct {
 }
 
 type BrowserProfile struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Revision      int64   `json:"revision"`
-	SizeBytes     int64   `json:"sizeBytes"`
-	ContentSha256 *string `json:"contentSha256"`
-	HolderOrbID   *string `json:"holderOrbId"`
-	HeldAt        *int64  `json:"heldAt"`
-	Fence         int64   `json:"fence"`
-	SaveError     *string `json:"saveError"`
-	SavedAt       *int64  `json:"savedAt"`
-	CreatedAt     int64   `json:"createdAt"`
-	UpdatedAt     int64   `json:"updatedAt"`
+	ID              string  `json:"id"`
+	Name            string  `json:"name"`
+	Revision        int64   `json:"revision"`
+	SizeBytes       int64   `json:"sizeBytes"`
+	ContentSha256   *string `json:"contentSha256"`
+	HolderOrbID     *string `json:"holderOrbId"`
+	HeldAt          *int64  `json:"heldAt"`
+	Fence           int64   `json:"fence"`
+	SaveError       *string `json:"saveError"`
+	SavedAt         *int64  `json:"savedAt"`
+	CreatedAt       int64   `json:"createdAt"`
+	UpdatedAt       int64   `json:"updatedAt"`
+	AvatarColor     *string `json:"avatarColor"`
+	SiteCount       *int64  `json:"siteCount"`
+	AgentSelectable int64   `json:"agentSelectable"`
+	ProxyID         *string `json:"proxyId"`
 }
 
 type BrowserProfileEvent struct {
@@ -362,6 +366,20 @@ type BrowserProfileEvent struct {
 	Ts        int64   `json:"ts"`
 	Event     string  `json:"event"`
 	Detail    string  `json:"detail"`
+}
+
+type BrowserProxy struct {
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Scheme        string  `json:"scheme"`
+	Host          string  `json:"host"`
+	Port          int64   `json:"port"`
+	AuthEnc       []byte  `json:"authEnc"`
+	LastTestAt    *int64  `json:"lastTestAt"`
+	LastTestIp    *string `json:"lastTestIp"`
+	LastTestError *string `json:"lastTestError"`
+	CreatedAt     int64   `json:"createdAt"`
+	UpdatedAt     int64   `json:"updatedAt"`
 }
 
 type Budget struct {
@@ -884,6 +902,8 @@ type OrbDesktop struct {
 	Control            *string `json:"control"`
 	Apps               *string `json:"apps"`
 	Windows            *string `json:"windows"`
+	ProxyOverride      *string `json:"proxyOverride"`
+	ProxyState         *string `json:"proxyState"`
 }
 
 type OrbEvent struct {
@@ -1545,6 +1565,7 @@ type Thread struct {
 	AppendSystemPrompt *string `json:"appendSystemPrompt"`
 	AllowedTools       *string `json:"allowedTools"`
 	ToolGroups         *string `json:"toolGroups"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
 }
 
 type ThreadBrowserRelayBinding struct {

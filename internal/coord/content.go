@@ -58,7 +58,7 @@ func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) ([]tex
 // readMessages 返回活动分支上的 n 条 user / assistant 文本消息（时间正序）：默认最近的 n 条；给了 before 时是
 // seq 小于它的最近 n 条；给了 around 时是以它为中心的 n 条（之前约一半）。单条截到 4000 字符，合计不超过
 // 40000 字符（超出时丢弃离锚点远的一端：默认与 before 丢更早的，around 丢更晚的）。主线的 assistant 消息只取
-// 发给主人的正文（M37，transcript.Speech），草稿不返回。
+// 发给主人的正文（M41，transcript.Speech），草稿不返回。
 func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64) ([]textMessage, error) {
 	branch, err := s.activeBranch(ctx, t)
 	if err != nil {

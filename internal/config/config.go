@@ -384,26 +384,66 @@ func (s Sandbox) validate() []error {
 	return errs
 }
 
+// BrowserProxy 是 orb 桌面浏览器出口代理的控制面配置（M36）。
+type BrowserProxy struct {
+	// IPEchoURL 是测试连通时经代理访问的回显地址：必须是 https；正文取 ip= 行，否则整段当 IP。
+	IPEchoURL string `yaml:"ip_echo_url"`
+	// DialTimeout 是拨上游代理并建好隧道的期限。
+	DialTimeout Duration `yaml:"dial_timeout"`
+	// MaxTunnelsPerOrb 是每台 orb 同时经代理的隧道上限；MaxTunnels 是全局上限。
+	MaxTunnelsPerOrb int `yaml:"max_tunnels_per_orb"`
+	MaxTunnels       int `yaml:"max_tunnels"`
+	// TunnelIdle 是隧道两个方向都没有数据多久后回收。
+	TunnelIdle Duration `yaml:"tunnel_idle"`
+}
+
+// browserPolicyConns 是镜像策略 images/orb/chromium-policy.json 的 MaxConnectionsPerProxy：
+// 每台 orb 的隧道上限不能比它小，否则 Chromium 以为还能开的连接会被控制面拒绝。
+const browserPolicyConns = 99
+
+// validate 按 docs/plan-m36.md 第 7 节校验；错误前缀均为 browser_proxy.。
+func (b BrowserProxy) validate() []error {
+	var errs []error
+	if u, err := url.Parse(b.IPEchoURL); err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.Fragment != "" || strings.Contains(b.IPEchoURL, "#") {
+		errs = append(errs, fmt.Errorf("browser_proxy.ip_echo_url %q 必须是不带 userinfo 与 fragment 的 https 地址", b.IPEchoURL))
+	}
+	if d := b.DialTimeout.D(); d < time.Second || d > time.Minute {
+		errs = append(errs, fmt.Errorf("browser_proxy.dial_timeout %s 必须在 1s–60s 之间", d))
+	}
+	if n := b.MaxTunnelsPerOrb; n < max(16, browserPolicyConns) || n > 512 {
+		errs = append(errs, fmt.Errorf("browser_proxy.max_tunnels_per_orb %d 必须在 16–512 之间，且不小于浏览器策略的 MaxConnectionsPerProxy（%d）", n, browserPolicyConns))
+	}
+	if n := b.MaxTunnels; n < b.MaxTunnelsPerOrb || n > 8192 {
+		errs = append(errs, fmt.Errorf("browser_proxy.max_tunnels %d 必须不小于 max_tunnels_per_orb（%d）且不超过 8192", n, b.MaxTunnelsPerOrb))
+	}
+	if d := b.TunnelIdle.D(); d < time.Minute {
+		errs = append(errs, fmt.Errorf("browser_proxy.tunnel_idle %s 至少为 1m", d))
+	}
+	return errs
+}
+
 // Orynd 对应 /etc/oryn/orynd.yaml。
 type Orynd struct {
-	Listen       []string    `yaml:"listen"`
-	PublicURL    string      `yaml:"public_url"`
-	PortalDomain string      `yaml:"portal_domain"`
-	DataDir      string      `yaml:"data_dir"`
-	LogLevel     string      `yaml:"log_level"`
-	Idle         Idle        `yaml:"idle"`
-	OrbDefaults  OrbDefaults `yaml:"orb_defaults"`
-	Push         Push        `yaml:"push"`
-	Coordinator  Coordinator `yaml:"coordinator"`
-	Schedule     Schedule    `yaml:"schedule"`
-	Stats        Stats       `yaml:"stats"`
-	Snapshots    Snapshots   `yaml:"snapshots"`
-	Pool         Pool        `yaml:"pool"`
-	OrbTLS       OrbTLS      `yaml:"orb_tls"`
-	GitHub       GitHub      `yaml:"github"`
-	Artifacts    Artifacts   `yaml:"artifacts"`
-	Repos        Repos       `yaml:"repos"`
-	Sandbox      Sandbox     `yaml:"sandbox"`
+	Listen       []string     `yaml:"listen"`
+	PublicURL    string       `yaml:"public_url"`
+	PortalDomain string       `yaml:"portal_domain"`
+	DataDir      string       `yaml:"data_dir"`
+	LogLevel     string       `yaml:"log_level"`
+	Idle         Idle         `yaml:"idle"`
+	OrbDefaults  OrbDefaults  `yaml:"orb_defaults"`
+	Push         Push         `yaml:"push"`
+	Coordinator  Coordinator  `yaml:"coordinator"`
+	Schedule     Schedule     `yaml:"schedule"`
+	Stats        Stats        `yaml:"stats"`
+	Snapshots    Snapshots    `yaml:"snapshots"`
+	Pool         Pool         `yaml:"pool"`
+	OrbTLS       OrbTLS       `yaml:"orb_tls"`
+	GitHub       GitHub       `yaml:"github"`
+	Artifacts    Artifacts    `yaml:"artifacts"`
+	Repos        Repos        `yaml:"repos"`
+	Sandbox      Sandbox      `yaml:"sandbox"`
+	BrowserProxy BrowserProxy `yaml:"browser_proxy"`
 }
 
 // CoordinatorDir 返回协调宿主目录（未配置时为 <data_dir>/coordinator）。
@@ -473,6 +513,13 @@ func DefaultOrynd() Orynd {
 			Idle:           Duration(30 * time.Minute),
 			MaxLifetime:    Duration(12 * time.Hour),
 			DefaultBackend: "kvm",
+		},
+		BrowserProxy: BrowserProxy{
+			IPEchoURL:        "https://www.cloudflare.com/cdn-cgi/trace",
+			DialTimeout:      Duration(15 * time.Second),
+			MaxTunnelsPerOrb: 128,
+			MaxTunnels:       1024,
+			TunnelIdle:       Duration(10 * time.Minute),
 		},
 	}
 }
@@ -598,6 +645,7 @@ func (c Orynd) Validate() error {
 	}
 	errs = append(errs, c.Artifacts.Office.validate()...)
 	errs = append(errs, c.Sandbox.validate()...)
+	errs = append(errs, c.BrowserProxy.validate()...)
 	return errors.Join(errs...)
 }
 

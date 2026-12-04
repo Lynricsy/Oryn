@@ -723,6 +723,65 @@ func (q *Queries) ListMainEntryLinks(ctx context.Context, arg ListMainEntryLinks
 	return items, nil
 }
 
+const listMainFileTailLeaves = `-- name: ListMainFileTailLeaves :many
+SELECT e.seq,
+  CAST(CASE
+    WHEN instr(e.payload, CAST('"activeLeafId"' AS BLOB)) = 0 THEN ''
+    WHEN NOT json_valid(CAST(e.payload AS TEXT)) THEN ''
+    ELSE COALESCE(json_type(CAST(e.payload AS TEXT), '$.activeLeafId'), '')
+  END AS TEXT) AS leaf_kind,
+  CAST(CASE
+    WHEN instr(e.payload, CAST('"activeLeafId"' AS BLOB)) = 0 THEN ''
+    WHEN NOT json_valid(CAST(e.payload AS TEXT)) THEN ''
+    WHEN json_type(CAST(e.payload AS TEXT), '$.activeLeafId') = 'text' THEN json_extract(CAST(e.payload AS TEXT), '$.activeLeafId')
+    ELSE ''
+  END AS TEXT) AS leaf_id
+FROM (
+  SELECT MAX(i.seq) AS seq FROM entries AS i
+  WHERE i.thread_id = ?1 AND i.seq <= ?2 AND instr(i.file, '/') = 0 AND substr(i.entry_id, 1, 2) <> '__'
+  GROUP BY i.file
+) AS t
+JOIN entries AS e ON e.thread_id = ?1 AND e.seq = t.seq
+ORDER BY e.seq
+`
+
+type ListMainFileTailLeavesParams struct {
+	ThreadID string `json:"threadId"`
+	UntilSeq int64  `json:"untilSeq"`
+}
+
+type ListMainFileTailLeavesRow struct {
+	Seq      int64  `json:"seq"`
+	LeafKind string `json:"leafKind"`
+	LeafID   string `json:"leafId"`
+}
+
+// activeLeafId metadata of each main-session file's last non-synthetic entry (seq <= until_seq); payloads stay in SQLite.
+// leaf_kind: empty = no activeLeafId (entry is on the branch), "text" = points at leaf_id, anything else (null, non-string) = points nowhere.
+// Payloads without the key skip JSON parsing; invalid JSON counts as no key.
+func (q *Queries) ListMainFileTailLeaves(ctx context.Context, arg ListMainFileTailLeavesParams) ([]ListMainFileTailLeavesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMainFileTailLeaves, arg.ThreadID, arg.UntilSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMainFileTailLeavesRow{}
+	for rows.Next() {
+		var i ListMainFileTailLeavesRow
+		if err := rows.Scan(&i.Seq, &i.LeafKind, &i.LeafID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelSourceEntries = `-- name: ListModelSourceEntries :many
 SELECT seq, type, payload FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0

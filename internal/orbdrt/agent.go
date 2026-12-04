@@ -646,41 +646,17 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		frames = append(frames, r.fixOpenSession(b, dir))
 	}
 	if !r.cfg.Coordinator {
-		env = r.baseEnv()
-		for k, v := range r.setupEnvSnapshot() {
-			env[k] = v
-		}
-		// agent 以登录 shell 的环境启动（setup 写进 ~/.profile 的开发环境由此生效）；Oryn 自己的变量与
-		// agent.start 下发的环境（env 模式密钥）在其后覆盖。
-		env = loginEnv(r.ctx, cwd, env)
-		env["PI_RPC_EMIT_TITLE"] = "1"
-		env["PI_NOTIFICATIONS"] = "off"
-		// Core 19 起 RPC 默认不要求工具调用带 intent；Web 的工具卡与后台任务标题要显示它
-		env["PI_INTENT_TRACING"] = "1"
-		// Core oryn-v19.0.1-4 起：Web 自带 Symbols Nerd Font，标题卡片用 Nerd 字形而不是 emoji（rpc 宿主缺省只给 emoji）
-		env["ORYN_NERD_GLYPHS"] = "1"
-		env["ORYN_THREAD_ID"] = p.ThreadID
-		if r.sshLn != nil {
-			env["ORYN_SSH"] = "1" // M18：orb 扩展据此注册 ssh_exec_many 与 SSH 提示
-		}
-		// artifact 工具（M14，oryn-orb.ts）经这个控制口发 artifact.call：orb 是 orbd.sock，runner 是只认这一个方法的 runner.sock。
-		sock := orbsock.Path(r.home)
-		if r.runner != nil {
-			sock = orbsock.RunnerPath(r.home)
-		}
-		env["ORYN_ARTIFACT_SOCK"] = sock
+		env = r.agentEnv(cwd, p.ThreadID)
 		for k, v := range p.Env {
 			env[k] = v
 		}
 		// M16：记忆的环境变量在 p.Env 之后设置，env 模式的密钥覆盖不了；覆盖层排在项目层 --config 之后、桌面覆盖层之前。
 		memOverlay := r.applyMemory(env, p.ThreadID, p.Memory)
-		args = []string{"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", dir}
 		if r.runner == nil {
-			// orb 环境说明扩展。
-			args = append(args, "-e", r.extensionPath())
+			args = r.orbAgentArgs(env, cwd, dir, memOverlay)
 		} else {
 			// runner 只加载 orbd 自带的扩展（ORYN_RUNNER=1 时只注册 artifact / 文件库工具与 Runner 的指引）。
-			args = append(args, "-e", runnerExtensionPath(r.home))
+			args = []string{"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", dir, "-e", runnerExtensionPath(r.home)}
 			// M21：独立的 omp 配置根（与用户自己的 ~/.omp 无关）并屏蔽用户级发现源（~/.agents、~/.claude 等）；
 			// 在 p.Env 之后设置，env 模式的密钥覆盖不了。会改 agent 目录或 profile 的变量一律去掉。
 			env["PI_CONFIG_DIR"] = runnerOmpConfigDir
@@ -699,23 +675,16 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 					r.refreshRunnerSSHConfig() // 本项目的主机名进 bash 用的 SSH 配置
 				}
 			}
-		}
-		if r.runner == nil {
-			// 项目级中央配置（M12.2，C1）：在 p.Env 之后设置，env 密钥不能覆盖；--config 排在记忆与桌面覆盖层之前。
-			args = r.applyProjectConfig(env, args)
-		} else if projDir != "" {
-			// runner（M21）：本线程项目的那一版项目层（按内容寻址的目录，见 runnerproject.go），规则同 orb。
-			args = r.applyProjectRoot(env, args, projDir)
-		} else {
-			delete(env, envCentralConfig)
-			delete(env, envProjectConfigRoot)
-		}
-		if memOverlay != "" {
-			args = append(args, "--config", memOverlay)
-		}
-		if r.desk != nil {
-			// 桌面覆盖层：browser 工具附着到桌面上的 Chromium、启用 computer 工具（高于用户的全局 / 项目设置）。
-			args = append(args, "--config", r.desktopOverlayPath())
+			if projDir != "" {
+				// runner（M21）：本线程项目的那一版项目层（按内容寻址的目录，见 runnerproject.go），规则同 orb。
+				args = r.applyProjectRoot(env, args, projDir)
+			} else {
+				delete(env, envCentralConfig)
+				delete(env, envProjectConfigRoot)
+			}
+			if memOverlay != "" {
+				args = append(args, "--config", memOverlay)
+			}
 		}
 		if r.browserRelay != nil {
 			if _, statePath, overlayPath, berr := r.browserRelay.ensureThreadFront(p.ThreadID); berr == nil {
@@ -793,6 +762,51 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		res.Variant = &running
 	}
 	return res, nil
+}
+
+// agentEnv 是工作线程 omp 的基础环境（orb 与 runner 共用）：基础环境 + setup 环境 + 登录 shell，再加 Oryn 自己的变量。
+// 调用方随后合并 agent.start 下发的环境（env 模式密钥），再设置不可被覆盖的变量。swap.probe 用同一份环境在会话副本上拉起 omp。
+func (r *Runtime) agentEnv(cwd, threadID string) map[string]string {
+	env := r.baseEnv()
+	for k, v := range r.setupEnvSnapshot() {
+		env[k] = v
+	}
+	// agent 以登录 shell 的环境启动（setup 写进 ~/.profile 的开发环境由此生效）；Oryn 自己的变量与
+	// agent.start 下发的环境（env 模式密钥）在其后覆盖。
+	env = loginEnv(r.ctx, cwd, env)
+	env["PI_RPC_EMIT_TITLE"] = "1"
+	env["PI_NOTIFICATIONS"] = "off"
+	// Core 19 起 RPC 默认不要求工具调用带 intent；Web 的工具卡与后台任务标题要显示它
+	env["PI_INTENT_TRACING"] = "1"
+	// Core oryn-v19.0.1-4 起：Web 自带 Symbols Nerd Font，标题卡片用 Nerd 字形而不是 emoji（rpc 宿主缺省只给 emoji）
+	env["ORYN_NERD_GLYPHS"] = "1"
+	env["ORYN_THREAD_ID"] = threadID
+	if r.sshLn != nil {
+		env["ORYN_SSH"] = "1" // M18：orb 扩展据此注册 ssh_exec_many 与 SSH 提示
+	}
+	// artifact 工具（M14，oryn-orb.ts）经这个控制口发 artifact.call：orb 是 orbd.sock，runner 是只认这一个方法的 runner.sock。
+	sock := orbsock.Path(r.home)
+	if r.runner != nil {
+		sock = orbsock.RunnerPath(r.home)
+	}
+	env["ORYN_ARTIFACT_SOCK"] = sock
+	return env
+}
+
+// orbAgentArgs 是 orb 形态（非 runner、非协调宿主）工作线程 omp 的启动参数：rpc-ui、工作目录与会话目录、orb 环境说明扩展、
+// 项目级中央配置（M12.2，C1）、记忆覆盖层（memOverlay 为空时不加）与桌面覆盖层（高于用户的全局 / 项目设置）。
+// env 须已合并 agent.start 下发的环境：项目层的变量在其后设置，env 密钥不能覆盖。swap.probe 用同一组参数在会话副本上拉起 omp。
+func (r *Runtime) orbAgentArgs(env map[string]string, cwd, dir, memOverlay string) []string {
+	args := []string{"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", dir, "-e", r.extensionPath()}
+	args = r.applyProjectConfig(env, args)
+	if memOverlay != "" {
+		args = append(args, "--config", memOverlay)
+	}
+	if r.desk != nil {
+		// 桌面覆盖层：browser 工具附着到桌面上的 Chromium、启用 computer 工具。
+		args = append(args, "--config", r.desktopOverlayPath())
+	}
+	return args
 }
 
 // fixOpenSession 把 open_session 帧里 `~/…` 或相对形式的 sessionDir 换成本机绝对路径，

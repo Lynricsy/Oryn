@@ -3,7 +3,7 @@
  * 写入成功后直接写回设置缓存，并让 MCP 列表重新拉取（`enabled` 随禁用表变化）。
  * 另有主线的备忘（`GET / PUT assistant/main/notes`，上限 {@link NOTES_LIMIT} 个字符）。
  * 以及助手的电脑（`GET assistant/computer` 与 `POST …/wake | pause | reset`）：动作的响应体就是新的状态，直接写回缓存。
- * 主 Bot 的技能（M37 D4）：现行技能列表、某个技能的一版（缺省现行版）与版本历史、删除（写墓碑版）。
+ * 主 Bot 的技能（M41 D4）：现行技能列表、某个技能的一版（缺省现行版）与版本历史、删除（写墓碑版）。
  * 技能没有 WS 推送：删除成功后让 `["assistant", "skills"]` 前缀全部失效。
  */
 import {

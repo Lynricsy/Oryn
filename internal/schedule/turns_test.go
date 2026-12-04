@@ -316,7 +316,7 @@ func TestRecoveredManualRunWithMillis(t *testing.T) {
 	assert.Equal(t, runCompleted, f.run(run.ID).Status)
 }
 
-// M36 D1：重启前到点、没等到应答的线程内运行，计划时刻 1 小时内的在恢复时以原运行 id 与原头行重投，之后照常结算；
+// M40 D1：重启前到点、没等到应答的线程内运行，计划时刻 1 小时内的在恢复时以原运行 id 与原头行重投，之后照常结算；
 // 超过 1 小时的记 interrupted。
 func TestRecoverRequeuesUndeliveredRun(t *testing.T) {
 	f, th, sid := recoverFixture(t, "standup")

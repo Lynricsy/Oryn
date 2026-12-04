@@ -48,7 +48,7 @@ func (c *captureDeliver) to(threadID string) []threads.AutoMessage {
 	return out
 }
 
-// M36 S5：重启后，主线立即收到一条恢复提示（create_thread 自动核实为已生效、电脑上的写操作「不确定」、视图作答已丢失）；
+// M40 S5：重启后，主线立即收到一条恢复提示（create_thread 自动核实为已生效、电脑上的写操作「不确定」、视图作答已丢失）；
 // 其它助手对话等到下一次进入 working 才以 steer 收到；被接受后不再重复；没有中断项时不投。
 func TestRecoveryNotices(t *testing.T) {
 	e := newEnv(t, true)

@@ -140,9 +140,9 @@ type Service struct {
 	topics   Topics
 	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 不可用。
 	todos Todos
-	// bots 是 M37 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
+	// bots 是 M41 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
 	bots *bots.Service
-	// mainPush 推送一条主线消息（M37 D3，SetMainPush 设置）；nil = 不推送。
+	// mainPush 推送一条主线消息（M41 D3，SetMainPush 设置）；nil = 不推送。
 	mainPush func(ctx context.Context, threadID, text string)
 	// restrict 是主线受限一段的状态（M26，mu 保护）。
 	restrict mainRestrict
@@ -151,7 +151,7 @@ type Service struct {
 	// toolGroupLocks 是线程 id → *sync.Mutex：串行化同一对话的 load_tools（读、合并、存库与 set_host_tools 应答整条链路，
 	// toolgroups.go）。Core 的宿主工具可并发，同一回合两次 load_tools 各自从旧值算整张表会互相覆盖。
 	toolGroupLocks sync.Map
-	// bootID / bootedAt 标识本次 orynd 进程（M36）：意图日志按 bootID 区分上次运行留下的 pending；回报按 bootedAt
+	// bootID / bootedAt 标识本次 orynd 进程（M40）：意图日志按 bootID 区分上次运行留下的 pending；回报按 bootedAt
 	// 识别重启前已投出、没等到应答的登记。
 	bootID   string
 	bootedAt int64
@@ -179,11 +179,11 @@ type Service struct {
 	// mainID / mainEp 是主线 id 与当前一段的计数和静止定时器（M19；Observer 回调据此识别主线，不读库）。
 	mainID string
 	mainEp mainEpisode
-	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M36 recovery.go，mu 保护）。
+	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
 	recoverWait map[string]bool
-	// promiseKey 是最近一次承诺追问针对的回合链（开启它的 user 消息条目 id；M36 promise.go，mu 保护）。
+	// promiseKey 是最近一次承诺追问针对的回合链（开启它的 user 消息条目 id；M40 promise.go，mu 保护）。
 	promiseKey string
-	// wdg 是看门狗的处置记录（M36 watchdog.go，mu 保护）。
+	// wdg 是看门狗的处置记录（M40 watchdog.go，mu 保护）。
 	wdg watchdogState
 	// inbox 是主线收件（交给助手的运行结果）的合并定时器（M19 步骤 3.3，mu 保护）；inboxMu 串行化投递。
 	inbox   inboxState
@@ -236,7 +236,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)
 	s.onConfirm(actionAPICall, s.confirmAPICall)
-	// M37：自动回合里改自己的身份与技能
+	// M41：自动回合里改自己的身份与技能
 	s.onConfirm(ToolUpdateProfile, s.confirmUpdateProfile)
 	s.onConfirm(ToolWriteSkill, s.confirmWriteSkill)
 	if o != nil {

@@ -43,6 +43,8 @@ type profileMarker struct {
 	// Dirty 随内存里的 dirty 落盘（自上次装载或关闭式导出以来浏览器启动过）：orbd 重启后据此恢复，
 	// 否则新一代会把有未保存改动的副本报成干净、控制面就跳过保存。
 	Dirty bool `json:"dirty,omitempty"`
+	// Sites 是最近一次在浏览器运行时算出的站点数（siteCount）；nil = 还没算过。导出时经 X-Oryn-Profile-Sites 交给控制面。
+	Sites *int `json:"sites,omitempty"`
 }
 
 // access 返回使用方式（缺省 exclusive）。

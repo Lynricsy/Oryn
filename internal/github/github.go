@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
-	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -102,11 +100,6 @@ type Notifier interface {
 	PostSystem(ctx context.Context, kind, title, body, link string) error
 }
 
-// Attachments 上传一个附件（*attachments.Service 实现）。
-type Attachments interface {
-	Upload(ctx context.Context, name, threadID string, r io.Reader) (db.Attachment, error)
-}
-
 // Sampler 立即采样一个线程相对基线的提交（*stats.Service 实现）。
 type Sampler interface {
 	SampleCommits(ctx context.Context, threadID string) error
@@ -152,7 +145,6 @@ type Service struct {
 	st      *store.Store
 	th      Threads
 	n       Notifier
-	att     Attachments
 	sampler Sampler
 	models  ModelCatalog // nil = 没有模型目录：`/model` 只在规则的模型池里查找
 	orbs    Orbs         // nil = 不冻结（测试）
@@ -222,7 +214,7 @@ type Service struct {
 }
 
 // New 构造服务。
-func New(cfg Config, st *store.Store, th Threads, n Notifier, att Attachments) *Service {
+func New(cfg Config, st *store.Store, th Threads, n Notifier) *Service {
 	if cfg.HTTP == nil {
 		cfg.HTTP = &http.Client{Timeout: 20 * time.Second}
 	}
@@ -245,7 +237,7 @@ func New(cfg Config, st *store.Store, th Threads, n Notifier, att Attachments) *
 		}
 	}
 	s := &Service{
-		cfg: cfg, st: st, th: th, n: n, att: att, intn: rand.IntN,
+		cfg: cfg, st: st, th: th, n: n, intn: rand.IntN,
 		jobs:     make(chan func(ctx context.Context), jobQueueSize),
 		inflight: map[string]bool{},
 		retryAt:  map[string]time.Time{},

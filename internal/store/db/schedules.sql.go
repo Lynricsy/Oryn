@@ -79,7 +79,7 @@ const countEnabledThreadSchedules = `-- name: CountEnabledThreadSchedules :one
 SELECT COUNT(*) FROM schedules WHERE thread_id = ?1 AND mode = 'thread' AND enabled = 1
 `
 
-// Enabled in-thread schedules (reminders) on a thread (M36 promise check).
+// Enabled in-thread schedules (reminders) on a thread (M40 promise check).
 func (q *Queries) CountEnabledThreadSchedules(ctx context.Context, threadID *string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countEnabledThreadSchedules, threadID)
 	var count int64
@@ -117,7 +117,7 @@ type DeferThreadReportParams struct {
 	Gen      string `json:"gen"`
 }
 
-// A final report could not be delivered: back off before the next attempt (M36).
+// A final report could not be delivered: back off before the next attempt (M40).
 func (q *Queries) DeferThreadReport(ctx context.Context, arg DeferThreadReportParams) error {
 	_, err := q.db.ExecContext(ctx, deferThreadReport, arg.NextAt, arg.ThreadID, arg.Gen)
 	return err
@@ -888,7 +888,7 @@ const listThreadReportsTo = `-- name: ListThreadReportsTo :many
 SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE report_to = ?1 ORDER BY requested_at
 `
 
-// Registrations reporting back to a conversation (M36 promise check and recovery notices).
+// Registrations reporting back to a conversation (M40 promise check and recovery notices).
 func (q *Queries) ListThreadReportsTo(ctx context.Context, reportTo string) ([]ThreadReport, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadReportsTo, reportTo)
 	if err != nil {
@@ -930,7 +930,7 @@ type MarkThreadReportSentParams struct {
 	Gen      string `json:"gen"`
 }
 
-// A final report was handed to Deliver and waits for omp's ack (M36). Clears any backoff: only the ack (or its failure)
+// A final report was handed to Deliver and waits for omp's ack (M40). Clears any backoff: only the ack (or its failure)
 // decides what happens next, so the periodic retry must not pick it up again.
 func (q *Queries) MarkThreadReportSent(ctx context.Context, arg MarkThreadReportSentParams) error {
 	_, err := q.db.ExecContext(ctx, markThreadReportSent, arg.SentAt, arg.ThreadID, arg.Gen)

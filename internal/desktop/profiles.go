@@ -44,11 +44,25 @@ func getProfile(ctx context.Context, q *db.Queries, id string) (db.BrowserProfil
 func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, readers []db.ListBrowserProfileReadersRow) (apigen.BrowserProfile, error) {
 	v := apigen.BrowserProfile{
 		ID: p.ID, Name: p.Name, Revision: p.Revision, SizeBytes: p.SizeBytes, SavedAt: p.SavedAt,
-		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		SiteCount: p.SiteCount, AgentSelectable: p.AgentSelectable != 0, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+	}
+	if p.AvatarColor != nil {
+		c := apigen.BrowserProfileAvatarColor(*p.AvatarColor)
+		v.AvatarColor = &c
 	}
 	if p.SaveError != nil {
 		e := apigen.BrowserProfileSaveError(*p.SaveError)
 		v.SaveError = &e
+	}
+	if p.ProxyID != nil {
+		v.ProxyID = p.ProxyID
+		bp, err := q.GetBrowserProxy(ctx, *p.ProxyID)
+		switch {
+		case err == nil:
+			v.ProxyName = &bp.Name
+		case !errors.Is(err, sql.ErrNoRows):
+			return v, err
+		}
 	}
 	if p.HolderOrbID != nil {
 		h, err := orbs.HolderView(ctx, q, *p.HolderOrbID, deref64(p.HeldAt))
@@ -104,11 +118,26 @@ func (s *Service) List(ctx context.Context) ([]apigen.BrowserProfile, error) {
 	return out, nil
 }
 
+// cleanColor 校验头像色：8 色之一；allowEmpty 时空串表示改回自动。
+func cleanColor(c string, allowEmpty bool) error {
+	if (allowEmpty && c == "") || apigen.BrowserProfileAvatarColor(c).Valid() {
+		return nil
+	}
+	return errf(http.StatusBadRequest, "invalid_request", "头像色须为 red、orange、yellow、green、teal、blue、purple、pink 之一")
+}
+
 // Create 新建空 Profile（修订 0）。
-func (s *Service) Create(ctx context.Context, name string) (apigen.BrowserProfile, error) {
-	n, err := cleanName(name)
+func (s *Service) Create(ctx context.Context, req apigen.BrowserProfileCreate) (apigen.BrowserProfile, error) {
+	n, err := cleanName(req.Name)
 	if err != nil {
 		return apigen.BrowserProfile{}, err
+	}
+	var color *string
+	if req.AvatarColor != nil {
+		if err := cleanColor(string(*req.AvatarColor), false); err != nil {
+			return apigen.BrowserProfile{}, err
+		}
+		color = (*string)(req.AvatarColor)
 	}
 	id := ids.BrowserProfile()
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
@@ -119,7 +148,7 @@ func (s *Service) Create(ctx context.Context, name string) (apigen.BrowserProfil
 		if cnt >= maxProfiles {
 			return errf(http.StatusConflict, "profile_limit", fmt.Sprintf("Profile 最多 %d 个", maxProfiles))
 		}
-		err = q.CreateBrowserProfile(ctx, db.CreateBrowserProfileParams{ID: id, Name: n, Now: s.nowMs()})
+		err = q.CreateBrowserProfile(ctx, db.CreateBrowserProfileParams{ID: id, Name: n, AvatarColor: color, Now: s.nowMs()})
 		if isUnique(err) {
 			return errf(http.StatusConflict, "profile_name_taken", "已有同名 Profile")
 		}
@@ -131,27 +160,70 @@ func (s *Service) Create(ctx context.Context, name string) (apigen.BrowserProfil
 	return s.get(ctx, id)
 }
 
-// Rename 改名。
-func (s *Service) Rename(ctx context.Context, id, name string) (apigen.BrowserProfile, error) {
-	n, err := cleanName(name)
+// Update 只改 patch 里出现的字段（名字、头像色、是否允许 orb 内 agent 选用、绑定的出口代理）；一个字段都没有 → invalid_request。
+// proxyId 空串解除绑定；代理不存在 → 404 proxy_not_found。绑定的代理变了时通知 Config.ProfileProxyChanged（重新下发到
+// 绑定这个 Profile 的 orb）。
+func (s *Service) Update(ctx context.Context, id string, patch apigen.BrowserProfilePatch) (apigen.BrowserProfile, error) {
+	if patch.Name == nil && patch.AvatarColor == nil && patch.AgentSelectable == nil && patch.ProxyID == nil {
+		return apigen.BrowserProfile{}, errf(http.StatusBadRequest, "invalid_request", "至少要修改一个字段")
+	}
+	arg := db.UpdateBrowserProfileMetaParams{AvatarColor: patch.AvatarColor, ProxyID: patch.ProxyID, Now: s.nowMs(), ID: id}
+	if patch.Name != nil {
+		n, err := cleanName(*patch.Name)
+		if err != nil {
+			return apigen.BrowserProfile{}, err
+		}
+		arg.Name = &n
+	}
+	if patch.AvatarColor != nil {
+		if err := cleanColor(*patch.AvatarColor, true); err != nil {
+			return apigen.BrowserProfile{}, err
+		}
+	}
+	if patch.AgentSelectable != nil {
+		v := int64(0)
+		if *patch.AgentSelectable {
+			v = 1
+		}
+		arg.AgentSelectable = &v
+	}
+	var proxyChanged bool
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		cur, err := getProfile(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if patch.ProxyID != nil {
+			// 与删除代理（检查引用后删除）在同一把写锁下：不会绑到一个刚被删掉的代理
+			if *patch.ProxyID != "" {
+				if _, err := q.GetBrowserProxy(ctx, *patch.ProxyID); errors.Is(err, sql.ErrNoRows) {
+					return errf(http.StatusNotFound, "proxy_not_found", "代理不存在")
+				} else if err != nil {
+					return err
+				}
+			}
+			proxyChanged = strOr(cur.ProxyID, "") != *patch.ProxyID
+		}
+		_, err = q.UpdateBrowserProfileMeta(ctx, arg)
+		if isUnique(err) {
+			return errf(http.StatusConflict, "profile_name_taken", "已有同名 Profile")
+		}
+		return err
+	})
 	if err != nil {
 		return apigen.BrowserProfile{}, err
 	}
-	rows, err := s.st.Q.RenameBrowserProfile(ctx, db.RenameBrowserProfileParams{Name: n, Now: s.nowMs(), ID: id})
-	if isUnique(err) {
-		return apigen.BrowserProfile{}, errf(http.StatusConflict, "profile_name_taken", "已有同名 Profile")
-	}
-	if err != nil {
-		return apigen.BrowserProfile{}, err
-	}
-	if rows == 0 {
-		return apigen.BrowserProfile{}, errNotFound
+	if proxyChanged {
+		slog.Info("浏览器 Profile 的出口代理已修改", "profile", id, "proxy", *patch.ProxyID)
+		if s.cfg.ProfileProxyChanged != nil {
+			s.cfg.ProfileProxyChanged(ctx, id)
+		}
 	}
 	return s.get(ctx, id)
 }
 
 // Delete 删除 Profile：被独占持有 → profile_in_use；成功后清空引用它的项目默认值并删除归档目录。
-// 只读使用者不阻止删除（其绑定经外键置空）。
+// 只读使用者与没持有租约的独占绑定不阻止删除（绑定经外键置空），它们的有效出口随之可能改变（通知 BindingChanged）。
 func (s *Service) Delete(ctx context.Context, id string) error {
 	unlock, err := s.profLocks.lock(ctx, id)
 	if err != nil {
@@ -159,6 +231,10 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	defer unlock()
 	readers, err := s.st.Q.ListBrowserProfileReaders(ctx, &id)
+	if err != nil {
+		return err
+	}
+	bound, err := s.st.Q.ListOrbDesktopsByProfile(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -185,6 +261,9 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	slog.Info("浏览器 Profile 已删除", "profile", id)
 	for _, r := range readers {
 		s.o.RefreshDesktop(ctx, r.OrbID)
+	}
+	for _, orbID := range bound {
+		s.bindingChanged(ctx, orbID)
 	}
 	return nil
 }

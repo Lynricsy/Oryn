@@ -198,7 +198,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	if space == nil {
 		prof.MCPToken = s.cfg.MCPToken
-		// M37：主 Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
+		// M41：主 Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
 		intro, persona := s.botIdentity(ctx)
 		if intro != "" {
 			prof.SystemPrompt = intro + " " + prof.SystemPrompt
@@ -469,7 +469,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	}
 	// 其余能力（线程、项目、Space、box、orb、分享、设置…）都是 oryn 技能的操作
 	defs = append(defs, orynToolDef())
-	// M37：自管理工具（全局助手所有对话可用，作用于主 Bot）
+	// M41：自管理工具（全局助手所有对话可用，作用于主 Bot）
 	defs = append(defs, botToolDefs()...)
 	defs = append(defs, computerToolDefs()...)
 	if o.Memory {

@@ -23,15 +23,20 @@ function th(id: string, p: Partial<Thread> = {}): Thread {
 }
 
 describe("mergeProjectThreads", () => {
-	it("只留本项目的非协调线程，同 id 以索引为准，按活动降序", () => {
+	it("只留本项目的非协调线程，同 id 以索引为准，按最后一次提示降序（不看最后活动）", () => {
 		const index = {
-			a: th("a", { projectId: "p", lastMessageAt: 5, title: "live" }),
-			b: th("b", { projectId: "q", lastMessageAt: 9 }),
-			c: th("c", { projectId: "p", kind: "space", lastMessageAt: 9 }),
+			a: th("a", {
+				projectId: "p",
+				lastPromptAt: 5,
+				lastMessageAt: 50,
+				title: "live",
+			}),
+			b: th("b", { projectId: "q", lastPromptAt: 9 }),
+			c: th("c", { projectId: "p", kind: "space", lastPromptAt: 9 }),
 		};
 		const archived = [
-			th("a", { projectId: "p", lastMessageAt: 1, title: "stale" }),
-			th("d", { projectId: "p", lastMessageAt: 7, archivedAt: 7 }),
+			th("a", { projectId: "p", lastPromptAt: 1, title: "stale" }),
+			th("d", { projectId: "p", lastPromptAt: 7, archivedAt: 7 }),
 		];
 		const out = mergeProjectThreads(index, archived, "p");
 		expect(out.map((t) => t.id)).toEqual(["d", "a"]);

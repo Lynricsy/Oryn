@@ -24,7 +24,7 @@ func (e *env) watchdogAborts(threadID string) int {
 	return n
 }
 
-// M36 S7：working 且 10 分钟没有帧、没有在途宿主工具、没有异步工作 → 中止并在回到空闲后投说明；有在途工具、有异步
+// M40 S7：working 且 10 分钟没有帧、没有在途宿主工具、没有异步工作 → 中止并在回到空闲后投说明；有在途工具、有异步
 // 工作、刚有帧或刚进入 working 时不处置；30 分钟内不重复处置。
 func TestWatchdog(t *testing.T) {
 	e := newEnv(t, true)

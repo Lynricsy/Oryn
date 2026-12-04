@@ -13,7 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 恢复提示（M36 S5）：orynd 重启后，告诉每个助手对话上次运行被打断的宿主工具调用（host_tool_intents 里 interrupted、
+// 恢复提示（M40 S5）：orynd 重启后，告诉每个助手对话上次运行被打断的宿主工具调用（host_tool_intents 里 interrupted、
 // 还没提示过的行），按「可直接重做 / 先核实」分级。主线在 Run 启动时就投（它常驻）；其它助手对话不为此唤醒，等它下一次
 // 进入 working（主人发话或别的自动来料）时以 steer 插进那一回合。投出并被 omp 接受后才记 noticed_at；没被接受的
 // 下次重启再提示（至少一次）。

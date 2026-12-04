@@ -17,7 +17,7 @@ func lastState(t *testing.T, o *recObserver) StateEvent {
 	return got[len(got)-1]
 }
 
-// M37：主线只经 tell_owner 说话——离开 working 不置未读、StateEvent 恒带 Quiet（出错除外）；MarkSpoke 才置未读。
+// M41：主线只经 tell_owner 说话——离开 working 不置未读、StateEvent 恒带 Quiet（出错除外）；MarkSpoke 才置未读。
 func TestMainLeavingWorkingIsQuiet(t *testing.T) {
 	f := newFixture(t, Config{})
 	th, a, o := readyThread(f)

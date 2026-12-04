@@ -291,20 +291,6 @@ func (s *Server) ListGitHubRefs(w http.ResponseWriter, r *http.Request, id apige
 	WriteJSON(w, http.StatusOK, apigen.GitHubRefList{Refs: refs})
 }
 
-// AttachGitHubRef 对应 `POST /api/v1/projects/{id}/github/refs/{number}/attachment`：把 issue / PR 渲染成 Markdown 附件。
-func (s *Server) AttachGitHubRef(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, number apigen.GitHubNumberPath) {
-	svc, ok := s.githubSvc(w)
-	if !ok {
-		return
-	}
-	a, err := svc.AttachRef(r.Context(), id, int64(number))
-	if err != nil {
-		writeGitHubErr(w, r, err)
-		return
-	}
-	WriteJSON(w, http.StatusCreated, attachmentAPI(a))
-}
-
 // PutThreadPull 对应 `PUT /api/v1/threads/{id}/github/pulls/{number}`：暂停或恢复关联 PR 的事件回流（可选 `repo` 指明仓库）。
 func (s *Server) PutThreadPull(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath, params apigen.PutThreadPullParams) {
 	svc, ok := s.githubSvc(w)

@@ -25,6 +25,9 @@ const (
 	StreamBrowserRelay = "browser_relay"
 	// StreamSandbox 是 orbd→orynd 的一条流（M30）：owner orb 内对 Agent 沙箱的一次调用，其后是 JSON 行。
 	StreamSandbox = "sandbox"
+	// StreamBrowserProxy 是 orbd→orynd 的一条流（M36）：桌面 Chromium 经出口转发器发往 Target 的一条连接，由 orynd 经所选
+	// 上游代理拨通；orynd 先回一行 JSON 应答（{"ok":true} 或 {"ok":false,"code","message"}），其后是裸字节流。
+	StreamBrowserProxy = "browser_proxy"
 )
 
 // MaxHeaderBytes 是流头行（含换行）的上限。
@@ -45,6 +48,8 @@ type StreamHeader struct {
 	Path string `json:"path,omitempty"`
 	// Port：portal 流要对接的 orb 内本机端口（M4）。
 	Port int `json:"port,omitempty"`
+	// Target：browser_proxy 流要连接的目标 host:port（M36）。
+	Target string `json:"target,omitempty"`
 	// Raw 是解码时读到的完整流头 JSON（编码时若非空则原样发送，忽略上面的字段）。
 	Raw json.RawMessage `json:"-"`
 }

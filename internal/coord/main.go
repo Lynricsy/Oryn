@@ -29,7 +29,7 @@ import (
 // 宿主工具与之重名时 set_host_tools 失败，主线的 agent 起不来。
 const ToolUpdateNotes = "update_main_notes"
 
-// legacyStaySilent 是 M37 之前主线的沉默工具名：近况按它识别切换之前沉默的回合。
+// legacyStaySilent 是 M41 之前主线的沉默工具名：近况按它识别切换之前沉默的回合。
 const legacyStaySilent = "stay_silent"
 
 // 主线的固定值。
@@ -127,7 +127,7 @@ func (s *Service) toolUpdateNotes(ctx context.Context, c toolCtx) (any, error) {
 
 // mainBrief 生成「主线近况」：备忘全文与活动分支上最近的对话（主人的消息、助手发给主人的消息）。回退舍弃的旧分支
 // 不算：先只读主会话条目的链路求活动分支，再按 seq 取最近 mainBriefScan 条消息的正文。助手一侧按发言口径
-// （M37，transcript.Speech）：切换之后每条 tell_owner 与兜底消息各算一条，草稿不取；之前的回合取说出口的最后一条
+// （M41，transcript.Speech）：切换之后每条 tell_owner 与兜底消息各算一条，草稿不取；之前的回合取说出口的最后一条
 // 助手消息，沉默（stay_silent）的回合不取。
 func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error) {
 	notes, err := s.Notes(ctx)
@@ -236,13 +236,9 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 // mainBriefMessages 返回主线活动分支上最近 mainBriefScan 条 message 条目（按分支顺序）。链路（不带正文）读全，正文只读选中的。
 func (s *Service) mainBriefMessages(ctx context.Context, th db.Thread) ([]db.Entry, error) {
 	threadID := th.ID
-	links, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: math.MaxInt64})
+	heads, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
 	if err != nil {
 		return nil, err
-	}
-	heads := make([]transcript.Entry, len(links))
-	for i, l := range links {
-		heads[i] = transcript.Entry{Seq: l.Seq, File: l.File, EntryID: l.EntryID, ParentID: l.ParentID, Type: l.Type}
 	}
 	var seqs []int64
 	for _, e := range transcript.ActiveBranch(heads, th.LeafEntryID) {
@@ -281,7 +277,7 @@ type mainEpisode struct {
 	turns int
 	stop  func()
 	gen   uint64
-	// autoTurn 为真时，下一次 working→idle 结束的是系统通知（追问、恢复、看门狗）开启的回合：不计数、不做承诺核查（M36）。
+	// autoTurn 为真时，下一次 working→idle 结束的是系统通知（追问、恢复、看门狗）开启的回合：不计数、不做承诺核查（M40）。
 	autoTurn bool
 }
 

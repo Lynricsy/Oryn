@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"path"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // CreateParams 是新建线程的参数（对应 `POST threads` 请求体）。
@@ -1048,6 +1050,43 @@ func (s *Service) TailStart(ctx context.Context, id string, n int) (int64, error
 	return s.st.Q.GetTailStartSeq(ctx, db.GetTailStartSeqParams{ThreadID: id, N: int64(n)})
 }
 
+// WindowTrail 返回活动分支上 seq ≤ until 的来源轨迹条目（model_change 与合法的模型来源记录，按分支顺序；payload 完整，
+// 不带 ts）。带 tail 订阅时窗口之前的条目不补发，客户端沿它们走到窗口起点，作为回合头 role 判定的轨迹初值
+// （docs/protocol.md「M9.6：模型选择来源」）。leaf 同快照的 leafEntryId。只查库、不取线程锁（hub 在 Subscribe 的回调里调用它）。
+func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf *string) ([]Entry, error) {
+	if until <= 0 {
+		return nil, nil
+	}
+	srcs, err := s.st.Q.ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: id, UntilSeq: until})
+	if err != nil || len(srcs) == 0 {
+		return nil, err
+	}
+	payloads := make(map[int64][]byte, len(srcs))
+	for _, r := range srcs {
+		payloads[r.Seq] = r.Payload
+	}
+	// 活动分支要按全部条目定（叶子在窗口里），再截到 until
+	heads, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for _, e := range transcript.ActiveBranch(heads, leaf) {
+		p, ok := payloads[e.Seq]
+		if !ok || e.Seq > until {
+			continue
+		}
+		e.Payload = p
+		if e.Type == "custom" {
+			if _, ok := transcript.ParseModelSource(e); !ok {
+				continue
+			}
+		}
+		out = append(out, Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, Payload: p})
+	}
+	return out, nil
+}
+
 // EntriesRange 返回 after < seq ≤ upTo 的条目（WS 订阅补发用）。
 func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64, limit int) ([]Entry, error) {
 	rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
@@ -1078,6 +1117,8 @@ type Snapshot struct {
 	FullReplay    bool  `json:"fullReplay"`
 	// WindowStart 是带 tail 订阅时的补发窗口起点（M19）：只补发 seq > WindowStart 的条目；0 = 没有开窗。
 	WindowStart int64 `json:"windowStart,omitempty"`
+	// WindowTrail 是开窗时窗口之前活动分支上的来源轨迹条目（见 WindowTrail）；没有开窗或没有这类条目时省略。
+	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。

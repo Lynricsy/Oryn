@@ -210,7 +210,7 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 		return
 	}
 	if r.NextAt != nil || r.SentAt != nil {
-		return // 终态回报已投出等应答，或在退避中：由应答与 retryReports 处理（M36）
+		return // 终态回报已投出等应答，或在退避中：由应答与 retryReports 处理（M40）
 	}
 	s.mu.Lock()
 	a, has := s.armed[id]
@@ -293,7 +293,7 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 }
 
 // deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
-// 或应答报错时保留登记、退避后由 retryReports 重投（M36）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
+// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
 // 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
 	drop := func(why string) {

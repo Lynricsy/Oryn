@@ -1,5 +1,5 @@
 /**
- * 主线发给主人的消息（M37，`GET threads/{id}/main-messages`，从新到旧分页）：主线转录据此区分气泡与幕后。
+ * 主线发给主人的消息（M41，`GET threads/{id}/main-messages`，从新到旧分页）：主线转录据此区分气泡与幕后。
  * 只用到两样：`speechSince`（之前的回合按旧规则显示）与兜底消息的锚点条目 id（`source = fallback` 的
  * `anchorEntryId`：那条 assistant 条目的正文就是发给主人的话）；`tell_owner` 的正文直接取转录里的调用参数。
  *

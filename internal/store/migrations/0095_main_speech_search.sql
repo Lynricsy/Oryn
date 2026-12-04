@@ -1,5 +1,5 @@
 -- +goose Up
--- M37：主线（threads.main = 1）在主 Bot 的 speech_since 及之后只有发给主人的话进索引，正文取落库的那份（main_messages）：
+-- M41：主线（threads.main = 1）在主 Bot 的 speech_since 及之后只有发给主人的话进索引，正文取落库的那份（main_messages）：
 -- assistant 条目里的 tell_owner 调用按调用 id 对上 source = tool 的消息；兜底消息按 anchor_entry_id 对上它锚定的条目。
 -- 被拒绝的 tell_owner（没有落库）与其余 assistant 正文是幕后草稿，不进索引。之前的条目、其它线程与 user 消息口径不变
 -- （transcript.Speech 是同一口径的 Go 版）。
@@ -70,7 +70,7 @@ BEGIN
 END;
 -- +goose StatementEnd
 
--- 按旧口径已入索引的主线新条目（0091 之后写入的）按新口径重建。
+-- 按旧口径已入索引的主线新条目（0094 之后写入的）按新口径重建。
 DELETE FROM search_docs
 WHERE thread_id IN (SELECT id FROM threads WHERE main = 1)
   AND ts >= (SELECT speech_since FROM bots WHERE is_primary = 1);

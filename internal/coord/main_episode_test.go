@@ -205,7 +205,7 @@ func TestMainBrief(t *testing.T) {
 	assert.NotContains(t, brief, "帮我看看 CI")
 }
 
-// M37：切换（speech_since）之后，近况与 read_thread 的助手一侧只取已落库的话——每条 tell_owner（按调用 id 对上 main_messages，
+// M41：切换（speech_since）之后，近况与 read_thread 的助手一侧只取已落库的话——每条 tell_owner（按调用 id 对上 main_messages，
 // 正文用落库的那份）、兜底锚点各一条；草稿与被拒绝（没有落库）的 tell_owner 不取；之前的回合仍按旧规则。
 func TestMainBriefSpeech(t *testing.T) {
 	e := newEnv(t, true)

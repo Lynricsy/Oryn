@@ -94,6 +94,9 @@ type desktop struct {
 	marker       *profileMarker // nil = Profile 未定（还没收到控制面的 PUT / DELETE）
 	changed      chan struct{}  // 任何状态变化时关闭并替换
 	ctl          deskControl    // 控制状态（deskcontrol.go）
+	// exitedAt 是浏览器最近一次退出（被回收）的时刻：之后 browserUnsettledAfterExit 内是出口转发器来源归属的
+	// 不稳定窗口（M36）。
+	exitedAt time.Time
 
 	// 桌面 resume 脚本（M25，deskresume.go）。
 	displayGen uint64 // runDisplayOnce 每次走到 openbox 起来加 1
@@ -279,6 +282,9 @@ func (d *desktop) snapshotLocked() apigen.LinkCtlDesktopStateParams {
 	}
 	st.Windows = d.windowsLocked()
 	st.Apps = d.appsLocked()
+	if bp := d.r.browserProxy; bp != nil {
+		st.Proxy = new(bp.state())
+	}
 	return st
 }
 
@@ -298,6 +304,25 @@ func (d *desktop) unlockAndEmit() {
 		d.onState(snap)
 	}
 	d.markDirty()
+}
+
+// proxyChanged 在出口转发器需要上报的状态变化后发一次 desktop.state（快照与上次相同时不发）。
+func (d *desktop) proxyChanged() {
+	d.mu.Lock()
+	d.unlockAndEmit()
+}
+
+// proxyBrowser 返回桌面浏览器的进程组号（等于主进程 pid；未运行为 0），以及是否处在来源归属的不稳定窗口：
+// 正在启动（置为 starting 到 DevTools 就绪之间）或退出后 browserUnsettledAfterExit 之内。
+func (d *desktop) proxyBrowser() (pgid int, unsettled bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.proc != nil {
+		pgid = d.proc.pid
+	}
+	unsettled = d.browser == apigen.OrbBrowserStatusStarting ||
+		(!d.exitedAt.IsZero() && time.Since(d.exitedAt) < browserUnsettledAfterExit)
+	return pgid, unsettled
 }
 
 func (d *desktop) markDirty() {
@@ -783,6 +808,7 @@ func (d *desktop) onBrowserExit(p *browserProc) {
 	if d.proc == p {
 		d.proc = nil
 		d.devPort = 0
+		d.exitedAt = time.Now()
 		d.browser = apigen.OrbBrowserStatusStopped
 		d.bumpLocked()
 	}
@@ -810,6 +836,8 @@ func (d *desktop) stopBrowserLocked(grace time.Duration) {
 		return
 	}
 	if grace > 0 {
+		// 浏览器还在运行：先刷新站点数，之后的导出（关闭式保存、换 Profile 前的保存）带上最新的计数
+		d.refreshSites(port)
 		ctx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
 		d.requestClose(ctx, p, port)

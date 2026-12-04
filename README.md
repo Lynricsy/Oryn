@@ -96,7 +96,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
   <img alt="Oryn macOS 客户端三栏工作台：左侧是项目线程树、收件箱与悬浮分区底栏；中间是 Firecracker 快照恢复线程，收起的 read / edit 工具卡写明意图，运行中的 bash 卡以 Pseudo 视图显示执行轨迹，输入坞页脚有提示缓存倒计时与命中率；右侧是 microVM 的资源曲线、上下文分解与待办。" src="docs/assets/workbench-light.png" width="100%">
 </picture>
 
-左边是按项目组织的线程树，中间是对话，右边是这台环境的一切：资源曲线、上下文构成、待办、Git 改动、文件、终端、Portal、远程桌面与 Artifacts。「信息」页把 orb、服务、沙箱、浏览器 Profile 与 SSH 主机收成一层入口行，服务故障就地重启并显示进度，停机的环境在这里一键唤醒。
+左边是按项目组织的线程树（线程与项目按最近一次提示排序，agent 干活时不换位），中间是对话，右边是这台环境的一切：资源曲线、上下文构成、待办、Git 改动、文件、终端、Portal、远程桌面与 Artifacts。「信息」页把 orb、服务、沙箱、浏览器 Profile 与 SSH 主机收成一层入口行，服务故障就地重启并显示进度，停机的环境在这里一键唤醒。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tool-cards-dark.png">
@@ -149,7 +149,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
   <img alt="线程右面板的桌面页签：左侧对话里有 desktop_record 开始与停止的工具卡，右侧远程桌面里终端窗口叠在代码编辑器之上，画面下方居中一条任务栏，依次为 Chromium、终端、代码编辑器、文件管理器、文本编辑器与 LibreOffice。" src="docs/assets/desktop-dock-light.png" width="100%">
 </picture>
 
-画面下方的任务栏内置 Chromium、终端、代码编辑器（公开镜像为 VSCodium，本机派生镜像可换成官方 VS Code）、文件管理器、文本编辑器与 LibreOffice，窗口用与面板同色的扁平主题。Agent 可直接读取窗口无障碍树、按 `.oryn/desktop/resume` 自启动桌面环境，并用 `desktop_record` 把操作录成视频放进对话。
+画面下方的任务栏内置 Chromium、终端、代码编辑器（公开镜像为 VSCodium，本机派生镜像可换成官方 VS Code）、文件管理器、文本编辑器与 LibreOffice，窗口用与面板同色的扁平主题。Agent 可直接读取窗口无障碍树、按 `.oryn/desktop/resume` 自启动桌面环境，并用 `desktop_record` 把操作录成视频放进对话。桌面 Chromium 可以按 Profile 或按线程经你配置的[出口代理](docs/features.md#浏览器出口代理)上网，代理凭据只留在控制面，出错时失败关闭、不退回直连。
 
 ## 执行环境
 
@@ -225,7 +225,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 </picture>
 
 - **命令面板 `Ctrl/⌘ K`**：跳转任何线程、项目与设置，并对全部对话正文全文搜索。
-- **项目主页**：总览列出每个项目的线程数、近 14 天活动曲线与最后活跃时间；项目主页一屏看到描述与仓库、等你回复和工作中的线程、打开的 PR 与失败的 CI、最近的 setup 失败与近 7 天成本，下面是并排等高的最近线程与最近提交、整行的项目待办，再往下是文件表与 README；线程子页可按标题、标签与状态筛选，设置按分组放在独立子页。
+- **项目主页**：总览列出每个项目的线程数、近 14 天活动曲线与最后活跃时间，按最近一次提示排序（agent 干活时不换位）；项目主页一屏看到描述与仓库、等你回复和工作中的线程、打开的 PR 与失败的 CI、最近的 setup 失败与近 7 天成本，下面是并排等高的最近线程与最近提交、整行的项目待办，再往下是文件表与 README；线程子页可按标题、标签与状态筛选，设置按分组放在独立子页。
 - **项目待办**：每个项目一份不属于任何线程的待办清单，在项目主页与线程右栏「信息」里增删、勾选、拖动排序；一键「交给 Agent」（预填首屏或直接开线程），线程标记已交付时对应待办自动勾选。orb 里的 agent 可以 `oryn todo add` 把顺手发现的后续工作记进来。
 
 ## 全局助手与 Space

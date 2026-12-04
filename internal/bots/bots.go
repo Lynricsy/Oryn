@@ -1,4 +1,4 @@
-// Package bots 管理 Bot（M37）：B1 只有一个主 Bot，即全局助手；主线是它的唯一持久对话。
+// Package bots 管理 Bot（M41）：B1 只有一个主 Bot，即全局助手；主线是它的唯一持久对话。
 // REST 与全局助手的自管理工具都经这里读写主 Bot 的身份，写入后通知客户端刷新。
 package bots
 

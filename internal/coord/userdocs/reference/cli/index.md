@@ -76,6 +76,7 @@ oryn: 尚未登录：先运行 `oryn login --url <服务器地址>`
 | [`oryn orb setup run`](skill://oryn-docs/reference/cli/orb.md) | 0 成功；1 失败；2 调用错误 |
 | [`oryn orb service start`、`restart`](skill://oryn-docs/reference/cli/orb.md) | 0 全部服务 running；1 有服务不是 running；2 调用错误 |
 | [`oryn orb desktop …`](skill://oryn-docs/reference/cli/orb.md) | 0 成功；1 未就绪、桌面未启用或启动失败；2 调用错误 |
+| [`oryn profile …`](skill://oryn-docs/reference/cli/profile.md) | 0 成功；1 被控制面拒绝或浏览器没能启动；2 调用错误 |
 | [`oryn boxes exec`](skill://oryn-docs/reference/cli/boxes.md) | 透传 box 上命令的退出码 |
 | [`oryn sandbox exec`](skill://oryn-docs/reference/cli/sandbox.md) | 透传沙箱内命令的退出码 |
 | [`oryn clone`](skill://oryn-docs/reference/cli/clone.md) | `git clone` 失败时透传其退出码 |
@@ -100,6 +101,7 @@ oryn: 尚未登录：先运行 `oryn login --url <服务器地址>`
 | [`oryn library`](skill://oryn-docs/reference/cli/library.md) | 全局助手文件库（orb 内） | 环境内 |
 | [`oryn login`](skill://oryn-docs/reference/cli/login.md) | 发起设备配对：打印网页批准地址与配对码，在已登录的浏览器里批准后自动取得设备令牌。 | 你的电脑 |
 | [`oryn orb`](skill://oryn-docs/reference/cli/orb.md) | 管理 orb（列表、详情、冻结 / 停机、唤醒、删除、资源采样） | 你的电脑；`desktop`、`service`、`setup` 只在环境内 |
+| [`oryn profile`](skill://oryn-docs/reference/cli/profile.md) | 桌面浏览器的 Profile（orb 内） | 环境内 |
 | [`oryn project`](skill://oryn-docs/reference/cli/project.md) | 项目管理 | 你的电脑 |
 | [`oryn provider`](skill://oryn-docs/reference/cli/provider.md) | orb provider 管理 | 你的电脑；`run`、`preflight` 在 Provider 主机 |
 | [`oryn runner`](skill://oryn-docs/reference/cli/runner.md) | runner 管理（自己的机器以 orbd run --runner 接入） | 你的电脑 |

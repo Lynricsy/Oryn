@@ -213,7 +213,7 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	if modelChanged || thinkingChanged {
 		s.syncMainModel(ctx, modelChanged, model, thinkingChanged, thinking, willRestart)
 	}
-	// M37 D5：主人改思考档位时清掉主 Bot 自己设的覆盖（上面已按设置切了主线）
+	// M41 D5：主人改思考档位时清掉主 Bot 自己设的覆盖（上面已按设置切了主线）
 	if thinkingChanged {
 		s.clearBotEffort(ctx)
 	}

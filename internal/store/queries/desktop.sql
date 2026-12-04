@@ -3,7 +3,8 @@
 -- (NULL -> orb, or takeover). Saves must present the fence obtained with the lease.
 
 -- name: CreateBrowserProfile :exec
-INSERT INTO browser_profiles (id, name, created_at, updated_at) VALUES (@id, @name, @now, @now);
+INSERT INTO browser_profiles (id, name, avatar_color, created_at, updated_at)
+VALUES (@id, @name, sqlc.narg(avatar_color), @now, @now);
 
 -- name: GetBrowserProfile :one
 SELECT * FROM browser_profiles WHERE id = @id;
@@ -20,8 +21,20 @@ SELECT * FROM browser_profiles ORDER BY name, id;
 -- name: CountBrowserProfiles :one
 SELECT COUNT(*) FROM browser_profiles;
 
--- name: RenameBrowserProfile :execrows
-UPDATE browser_profiles SET name = @name, updated_at = @now WHERE id = @id;
+-- M36: every field is optional (NULL = keep). avatar_color '' clears it back to automatic (NULL);
+-- proxy_id '' clears the binding (direct).
+-- name: UpdateBrowserProfileMeta :execrows
+UPDATE browser_profiles
+SET name             = COALESCE(sqlc.narg(name), name),
+    avatar_color     = CASE WHEN CAST(sqlc.narg(avatar_color) AS TEXT) IS NULL THEN avatar_color
+                            WHEN CAST(sqlc.narg(avatar_color) AS TEXT) = '' THEN NULL
+                            ELSE CAST(sqlc.narg(avatar_color) AS TEXT) END,
+    agent_selectable = COALESCE(sqlc.narg(agent_selectable), agent_selectable),
+    proxy_id         = CASE WHEN CAST(sqlc.narg(proxy_id) AS TEXT) IS NULL THEN proxy_id
+                            WHEN CAST(sqlc.narg(proxy_id) AS TEXT) = '' THEN NULL
+                            ELSE CAST(sqlc.narg(proxy_id) AS TEXT) END,
+    updated_at       = @now
+WHERE id = @id;
 
 -- Only when nobody holds the exclusive lease (0 rows + profile exists = profile_in_use).
 -- name: DeleteBrowserProfile :execrows
@@ -52,12 +65,20 @@ UPDATE browser_profiles SET holder_orb_id = NULL, held_at = NULL WHERE holder_or
 
 -- Commit a new revision; only the holder with the current fence may write.
 -- sql.ErrNoRows = fenced (lease moved or re-acquired since): drop the new file, record profile.save_fenced.
+-- site_count NULL = orbd reported no count; keep the previous one.
 -- name: SaveBrowserProfileRevision :one
 UPDATE browser_profiles
 SET revision = revision + 1, size_bytes = @size_bytes, content_sha256 = CAST(@content_sha256 AS TEXT),
-    saved_at = CAST(@now AS INTEGER), save_error = NULL, updated_at = CAST(@now AS INTEGER)
+    saved_at = CAST(@now AS INTEGER), save_error = NULL, updated_at = CAST(@now AS INTEGER),
+    site_count = COALESCE(sqlc.narg(site_count), site_count)
 WHERE id = @id AND holder_orb_id = CAST(@orb_id AS TEXT) AND fence = @fence
 RETURNING revision;
+
+-- Site count reported with an export whose content matched the current revision (no new revision).
+-- Same holder/fence rule as a save; 0 rows = fenced or unchanged.
+-- name: SetBrowserProfileSiteCount :execrows
+UPDATE browser_profiles SET site_count = @site_count
+WHERE id = @id AND holder_orb_id = CAST(@orb_id AS TEXT) AND fence = @fence;
 
 -- name: SetBrowserProfileSaveError :exec
 UPDATE browser_profiles SET save_error = sqlc.narg(save_error), updated_at = @now WHERE id = @id;
@@ -130,6 +151,37 @@ WHERE d.profile_mode = 'readonly' AND d.profile_id IS NOT NULL
   AND (CAST(sqlc.narg(profile_id) AS TEXT) IS NULL OR d.profile_id = CAST(sqlc.narg(profile_id) AS TEXT))
   AND o.state NOT IN ('deleting', 'deleted')
 ORDER BY d.profile_id, d.readonly_at, d.orb_id;
+
+-- M36: orbs bound to a profile (exclusive or read-only), excluding deleted orbs.
+-- name: ListOrbDesktopsByProfile :many
+SELECT d.orb_id
+FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
+WHERE d.profile_id = CAST(@profile_id AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
+ORDER BY d.orb_id;
+
+-- M36: orbs whose effective egress is the proxy: an override naming it, or no override (follow the
+-- profile) with a bound profile whose proxy_id is it. Excludes deleted orbs.
+-- name: ListOrbDesktopsUsingProxy :many
+SELECT d.orb_id
+FROM orb_desktops d
+JOIN orbs o ON o.id = d.orb_id
+LEFT JOIN browser_profiles p ON p.id = d.profile_id
+WHERE o.state NOT IN ('deleting', 'deleted')
+  AND (d.proxy_override = CAST(@proxy_id AS TEXT)
+       OR (d.proxy_override IS NULL AND p.proxy_id = CAST(@proxy_id AS TEXT)))
+ORDER BY d.orb_id;
+
+-- M36: temporary egress override; NULL = follow the profile, '' = direct, bpx_<id> = that proxy.
+-- name: SetOrbDesktopProxyOverride :exec
+INSERT INTO orb_desktops (orb_id, proxy_override, updated_at)
+VALUES (@orb_id, sqlc.narg(proxy_override), @now)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_override = excluded.proxy_override, updated_at = excluded.updated_at;
+
+-- M36: forwarder state reported by orbd (OrbDesktopProxyState JSON); NULL = not reported.
+-- name: SetOrbDesktopProxyState :exec
+INSERT INTO orb_desktops (orb_id, proxy_state, updated_at)
+VALUES (@orb_id, sqlc.narg(proxy_state), @now)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_state = excluded.proxy_state, updated_at = excluded.updated_at;
 
 -- name: DeleteOrbDesktop :exec
 DELETE FROM orb_desktops WHERE orb_id = @orb_id;

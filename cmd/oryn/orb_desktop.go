@@ -93,7 +93,8 @@ func desktopStatus(ctx context.Context, asJSON bool, stdout, stderr io.Writer) i
 	if res.ProfileName != "" {
 		profile = res.ProfileName
 	}
-	fmt.Fprintf(stdout, "display %s %s\nbrowser %s\ncdp %s\nprofile %s\ncontrol %s\n", res.Display, ready, res.State.Browser, res.CDPURL, profile, controlLine(res.State.Control))
+	fmt.Fprintf(stdout, "display %s %s\nbrowser %s\ncdp %s\nprofile %s\ncontrol %s\nproxy %s\n", res.Display, ready, res.State.Browser, res.CDPURL, profile,
+		controlLine(res.State.Control), orbsock.ProxyLine(res.State.Proxy))
 	return exitDesktopOK
 }
 

@@ -1,136 +1,37 @@
 /**
- * 设置 → 浏览器 Profile（M8 4.6）：分组右上「新建」打开对话框（名字）；
- * 每行 = 名字 · 状态（空闲 / 使用中 · 线程（链接）/ 只读副本数 / 上次保存失败的原因）、大小、上次保存时间 ·
- * ⋯（重命名走对话框；删除先经应用内确认 `confirmAction`，被独占持有时禁用并提示先在 Desktop 面板解除）。
+ * 设置 → 浏览器 Profile（M8 4.6、M36）：分组右上「新建」打开 `ProfileCreateDialog`（名字 + 头像色）；
+ * 每行 = 头像 · 名字 · 绑定的出口代理 · 「Agent 可选」徽标 · 状态（空闲 / 使用中 · 线程（链接）/ 只读副本数 / 上次保存失败的原因）、
+ * 已登录站点数（近似）、大小、上次保存时间 · 「管理」（`ProfileManageDialog`：改名、头像色、出口代理、Agent 选用、删除）。
+ * 同页下方是出口代理分组（`BrowserProxiesGroup`）。
  */
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Schemas } from "../../api/client";
-import {
-	useBrowserProfiles,
-	useCreateBrowserProfile,
-	useDeleteBrowserProfile,
-	useRenameBrowserProfile,
-} from "../../api/queries";
+import { useBrowserProfiles } from "../../api/queries";
+import { ProfileAvatar } from "../../components/desktop/ProfileAvatar";
+import { ProfileCreateDialog } from "../../components/desktop/ProfileCreateDialog";
+import { ProfileManageDialog } from "../../components/desktop/ProfileManageDialog";
 import { holderTitle } from "../../components/desktop/profile-status";
 import { Badge } from "../../components/ui/data";
-import {
-	Button,
-	Dialog,
-	ErrorText,
-	IconButton,
-	Menu,
-	Spinner,
-	TextInput,
-} from "../../components/ui/primitives";
-import {
-	FormField,
-	Group,
-	GroupList,
-	GroupRow,
-} from "../../components/ui/workbench";
-import { confirmAction } from "../../lib/confirm";
+import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatBytes, formatRelative } from "../../lib/format";
+import BrowserProxiesGroup from "./BrowserProxiesGroup";
 
 type Profile = Schemas["BrowserProfile"];
 
-/** 名字：trim 后 1–40 个字符、不含控制字符（服务端同样校验）。 */
-export function validProfileName(name: string): boolean {
-	const chars = [...name.trim()];
-	return (
-		chars.length >= 1 &&
-		chars.length <= 40 &&
-		!chars.some((c) => {
-			const cp = c.codePointAt(0) ?? 0;
-			return cp < 0x20 || cp === 0x7f;
-		})
-	);
-}
-
-/** 新建或重命名：只有名字一个字段；`profile` 给出时是重命名。 */
-function NameDialog({
-	profile,
-	onClose,
-}: {
-	profile?: Profile;
-	onClose: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	const formId = useId();
-	const create = useCreateBrowserProfile();
-	const rename = useRenameBrowserProfile();
-	const [name, setName] = useState(profile?.name ?? "");
-	const pending = create.isPending || rename.isPending;
-	const valid = validProfileName(name);
-	const submit = () => {
-		if (!valid || pending) return;
-		const next = name.trim();
-		if (!profile) create.mutate(next, { onSuccess: onClose });
-		else if (next === profile.name) onClose();
-		else rename.mutate({ id: profile.id, name: next }, { onSuccess: onClose });
-	};
-	return (
-		<Dialog
-			open
-			onClose={onClose}
-			title={
-				profile ? t("browserProfiles.renameTitle") : t("browserProfiles.new")
-			}
-			footer={
-				<>
-					<Button variant="ghost" onClick={onClose}>
-						{t("common.cancel")}
-					</Button>
-					<Button
-						type="submit"
-						form={formId}
-						variant="primary"
-						disabled={!valid || pending}
-					>
-						{pending && <Spinner size={13} />}
-						{profile ? t("common.save") : t("common.create")}
-					</Button>
-				</>
-			}
-		>
-			<form
-				id={formId}
-				className="flex flex-col gap-4"
-				onSubmit={(e) => {
-					e.preventDefault();
-					submit();
-				}}
-			>
-				<FormField label={t("browserProfiles.name")}>
-					{(p) => (
-						<TextInput
-							{...p}
-							autoFocus
-							maxLength={40}
-							placeholder={t("browserProfiles.namePlaceholder")}
-							value={name}
-							onChange={(e) => setName(e.target.value)}
-						/>
-					)}
-				</FormField>
-				<ErrorText error={create.error ?? rename.error} />
-			</form>
-		</Dialog>
-	);
-}
-
 function ProfileRow({
 	profile,
-	onRename,
+	onManage,
 }: {
 	profile: Profile;
-	onRename: () => void;
+	onManage: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const del = useDeleteBrowserProfile();
 	const holder = profile.holder;
 	const readers = profile.readers?.length ?? 0;
+	const sites = profile.siteCount;
 	const inUse = holder && (
 		<Badge tone="frost" icon="lock">
 			{t("browserProfiles.inUse", { thread: holderTitle(holder, t) })}
@@ -138,11 +39,26 @@ function ProfileRow({
 	);
 	return (
 		<GroupRow
-			icon="browser"
+			leading={<ProfileAvatar profile={profile} size={28} />}
 			title={
-				<span data-testid="browser-profile-row" className="truncate">
-					{profile.name}
-				</span>
+				<>
+					<span data-testid="browser-profile-row" className="truncate">
+						{profile.name}
+					</span>
+					{profile.proxyId && (
+						<Badge icon="globe" title={t("browserProfiles.proxyBinding")}>
+							{profile.proxyName ?? t("deskPanel.egress.missing")}
+						</Badge>
+					)}
+					{profile.agentSelectable && (
+						<Badge
+							icon="robot"
+							title={t("browserProfiles.agentSelectableHint")}
+						>
+							{t("browserProfiles.agentBadge")}
+						</Badge>
+					)}
+				</>
 			}
 			meta={
 				<>
@@ -164,6 +80,16 @@ function ProfileRow({
 							{t("browserProfiles.readers", { count: readers })}
 						</Badge>
 					)}
+					{sites !== undefined && (
+						<span
+							className="tabular-nums"
+							title={t("deskPanel.card.sitesHint")}
+						>
+							{sites === 0
+								? t("deskPanel.card.noSites")
+								: t("deskPanel.card.sites", { count: sites })}
+						</span>
+					)}
 					<span className="tabular-nums">
 						{profile.revision > 0
 							? formatBytes(profile.sizeBytes)
@@ -179,59 +105,21 @@ function ProfileRow({
 				</>
 			}
 			trailing={
-				<Menu
-					trigger={(p) => (
-						<IconButton
-							icon="more"
-							box="sm"
-							label={t("browserProfiles.more", { name: profile.name })}
-							{...p}
-						/>
-					)}
-					items={[
-						{
-							key: "rename",
-							icon: "edit",
-							label: t("browserProfiles.rename"),
-							onSelect: onRename,
-						},
-						{
-							key: "delete",
-							icon: "trash",
-							label: t("common.delete"),
-							danger: true,
-							disabled: !!holder || del.isPending,
-							hint: holder ? t("browserProfiles.deleteHeld") : undefined,
-							title: holder ? t("browserProfiles.deleteHeld") : undefined,
-							onSelect: async () => {
-								if (
-									await confirmAction({
-										title: t("browserProfiles.deleteConfirm", {
-											name: profile.name,
-										}),
-										body: t("browserProfiles.deleteConfirmBody"),
-										action: t("common.delete"),
-										danger: true,
-									})
-								)
-									del.mutate(profile.id);
-							},
-						},
-					]}
-				/>
+				<Button
+					size="sm"
+					onClick={onManage}
+					aria-label={t("browserProfiles.manageNamed", { name: profile.name })}
+				>
+					{t("browserProfiles.manage")}
+				</Button>
 			}
 		>
-			{(profile.saveError || del.error) && (
-				<div className="flex flex-col gap-1">
-					{profile.saveError && (
-						<p className="text-[12.5px] text-warn-ink">
-							{t("browserProfiles.saveFailed", {
-								reason: t(`browserProfiles.saveError.${profile.saveError}`),
-							})}
-						</p>
-					)}
-					<ErrorText error={del.error} />
-				</div>
+			{profile.saveError && (
+				<p className="text-[12.5px] text-warn-ink">
+					{t("browserProfiles.saveFailed", {
+						reason: t(`browserProfiles.saveError.${profile.saveError}`),
+					})}
+				</p>
 			)}
 		</GroupRow>
 	);
@@ -240,43 +128,55 @@ function ProfileRow({
 export default function BrowserProfilesSettings(): ReactNode {
 	const { t } = useTranslation();
 	const profiles = useBrowserProfiles();
-	const [editing, setEditing] = useState<Profile | "new" | null>(null);
+	const [creating, setCreating] = useState(false);
+	// 记 id 而不是对象：列表刷新后弹层拿到的是最新的 Profile
+	const [managing, setManaging] = useState<string | null>(null);
 	const list = profiles.data?.profiles ?? [];
+	const managed = list.find((p) => p.id === managing);
 	return (
-		<Group
-			title={t("browserProfiles.title")}
-			action={
-				<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
-					{t("browserProfiles.add")}
-				</Button>
-			}
-		>
-			{profiles.isPending && <Spinner />}
-			<ErrorText error={profiles.error} />
-			{list.length > 0 && (
-				<GroupList>
-					{list.map((p) => (
-						<ProfileRow key={p.id} profile={p} onRename={() => setEditing(p)} />
-					))}
-				</GroupList>
-			)}
-			{profiles.isSuccess && (
-				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("browserProfiles.emptyTitle")}
-							{" · "}
-						</span>
-					)}
-					{t("browserProfiles.emptyHint")}
-				</p>
-			)}
-			{editing && (
-				<NameDialog
-					profile={editing === "new" ? undefined : editing}
-					onClose={() => setEditing(null)}
-				/>
-			)}
-		</Group>
+		<>
+			<Group
+				title={t("browserProfiles.title")}
+				action={
+					<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
+						{t("browserProfiles.add")}
+					</Button>
+				}
+			>
+				{profiles.isPending && <Spinner />}
+				<ErrorText error={profiles.error} />
+				{list.length > 0 && (
+					<GroupList>
+						{list.map((p) => (
+							<ProfileRow
+								key={p.id}
+								profile={p}
+								onManage={() => setManaging(p.id)}
+							/>
+						))}
+					</GroupList>
+				)}
+				{profiles.isSuccess && (
+					<p className="px-1.5 text-faint text-sm">
+						{list.length === 0 && (
+							<span className="text-muted">
+								{t("browserProfiles.emptyTitle")}
+								{" · "}
+							</span>
+						)}
+						{t("browserProfiles.emptyHint")}
+					</p>
+				)}
+				{creating && <ProfileCreateDialog onClose={() => setCreating(false)} />}
+				{managed && (
+					<ProfileManageDialog
+						key={managed.id}
+						profile={managed}
+						onClose={() => setManaging(null)}
+					/>
+				)}
+			</Group>
+			<BrowserProxiesGroup />
+		</>
 	);
 }

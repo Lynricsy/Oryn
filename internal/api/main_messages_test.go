@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 主线发给主人的消息（M37）：从新到旧分页，游标续接；带 speechSince；线程不存在 → 404，坏游标 → 400。
+// 主线发给主人的消息（M41）：从新到旧分页，游标续接；带 speechSince；线程不存在 → 404，坏游标 → 400。
 func TestMainMessagesAPI(t *testing.T) {
 	e := newH2Env(t)
 	c := h2DeviceToken(t, e)

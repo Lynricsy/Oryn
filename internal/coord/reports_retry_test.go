@@ -58,7 +58,7 @@ func (e *env) armFinished(reply string) (string, string) {
 	return target.ID, r.Gen
 }
 
-// M36 S3：终态回报投递失败（同步 queue_full、应答报错）时保留登记并按退避重投；重投正文从转录重推，与首次一致；
+// M40 S3：终态回报投递失败（同步 queue_full、应答报错）时保留登记并按退避重投；重投正文从转录重推，与首次一致；
 // 应答接受后才消费登记。
 func TestReportRetriedUntilAcked(t *testing.T) {
 	e := newEnv(t, true)
@@ -92,7 +92,7 @@ func TestReportRetriedUntilAcked(t *testing.T) {
 	assert.Equal(t, texts[0], texts[2], "重投正文与首次一致")
 }
 
-// M36 S3 回归：同步失败 → 退避到期后重投被受理、应答还没回来 → 之后的扫描不再重投（投出时清掉退避）；应答接受后消费。
+// M40 S3 回归：同步失败 → 退避到期后重投被受理、应答还没回来 → 之后的扫描不再重投（投出时清掉退避）；应答接受后消费。
 func TestReportNotResentWhileAwaitingAck(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail", "hold"}}
@@ -113,7 +113,7 @@ func TestReportNotResentWhileAwaitingAck(t *testing.T) {
 	assert.True(t, e.awaitingAck(id))
 }
 
-// M36 S3：连续 reportMaxAttempts 次失败后丢弃。
+// M40 S3：连续 reportMaxAttempts 次失败后丢弃。
 func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail"}}
@@ -128,7 +128,7 @@ func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 	assert.Len(t, sc.sentTexts(), reportMaxAttempts)
 }
 
-// M36 S3：重启前已投出、没等到应答的终态回报，重启后由新进程按转录再投一次，正文一致。
+// M40 S3：重启前已投出、没等到应答的终态回报，重启后由新进程按转录再投一次，正文一致。
 func TestReportResentAfterRestart(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"hold"}}

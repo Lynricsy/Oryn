@@ -10,7 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
-// TestE2EAssistantIdentity：M37 设置里保存助手身份读写主 Bot（含头衔与 persona），并推送 assistant.identity.changed。
+// TestE2EAssistantIdentity：M41 设置里保存助手身份读写主 Bot（含头衔与 persona），并推送 assistant.identity.changed。
 func TestE2EAssistantIdentity(t *testing.T) {
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	ws := s.dial()

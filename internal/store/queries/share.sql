@@ -39,6 +39,30 @@ SELECT seq, file, entry_id, parent_id, type FROM entries
 WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
 ORDER BY seq;
 
+-- activeLeafId metadata of each main-session file's last non-synthetic entry (seq <= until_seq); payloads stay in SQLite.
+-- leaf_kind: empty = no activeLeafId (entry is on the branch), "text" = points at leaf_id, anything else (null, non-string) = points nowhere.
+-- Payloads without the key skip JSON parsing; invalid JSON counts as no key.
+-- name: ListMainFileTailLeaves :many
+SELECT e.seq,
+  CAST(CASE
+    WHEN instr(e.payload, CAST('"activeLeafId"' AS BLOB)) = 0 THEN ''
+    WHEN NOT json_valid(CAST(e.payload AS TEXT)) THEN ''
+    ELSE COALESCE(json_type(CAST(e.payload AS TEXT), '$.activeLeafId'), '')
+  END AS TEXT) AS leaf_kind,
+  CAST(CASE
+    WHEN instr(e.payload, CAST('"activeLeafId"' AS BLOB)) = 0 THEN ''
+    WHEN NOT json_valid(CAST(e.payload AS TEXT)) THEN ''
+    WHEN json_type(CAST(e.payload AS TEXT), '$.activeLeafId') = 'text' THEN json_extract(CAST(e.payload AS TEXT), '$.activeLeafId')
+    ELSE ''
+  END AS TEXT) AS leaf_id
+FROM (
+  SELECT MAX(i.seq) AS seq FROM entries AS i
+  WHERE i.thread_id = @thread_id AND i.seq <= @until_seq AND instr(i.file, '/') = 0 AND substr(i.entry_id, 1, 2) <> '__'
+  GROUP BY i.file
+) AS t
+JOIN entries AS e ON e.thread_id = @thread_id AND e.seq = t.seq
+ORDER BY e.seq;
+
 -- Main-session entries with after_seq < seq <= until_seq.
 -- name: ListEntriesBySeqRange :many
 SELECT * FROM entries

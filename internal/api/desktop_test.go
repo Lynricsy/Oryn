@@ -114,10 +114,10 @@ func TestBrowserProfilesAPI(t *testing.T) {
 	assert.Equal(t, 400, code)
 	assert.Equal(t, "invalid_request", codeOf(raw))
 
-	code, raw = e.do("PATCH", "/api/v1/browser-profiles/"+p.ID, apigen.BrowserProfilePatch{Name: "个人"})
+	code, raw = e.do("PATCH", "/api/v1/browser-profiles/"+p.ID, apigen.BrowserProfilePatch{Name: new("个人")})
 	require.Equal(t, 200, code, string(raw))
 	missing := "bpf_01JCZ8M3W4X5Y6Z7A8B9C0D1E2"
-	code, raw = e.do("PATCH", "/api/v1/browser-profiles/"+missing, apigen.BrowserProfilePatch{Name: "x"})
+	code, raw = e.do("PATCH", "/api/v1/browser-profiles/"+missing, apigen.BrowserProfilePatch{Name: new("x")})
 	assert.Equal(t, 404, code)
 	assert.Equal(t, "profile_not_found", codeOf(raw))
 
