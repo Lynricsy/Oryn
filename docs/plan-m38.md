@@ -181,6 +181,12 @@ DROP TABLE access_tokens;
 ### 3a. 不可信 orb 的凭据边界（已定决策 11）
 
 - **标记落到 orb**：`orbs` 新增 `untrusted BOOLEAN NOT NULL DEFAULT 0`（迁移 `0094_untrusted_credentials.sql`）。`orbs.CreateParams` 新增 `Untrusted bool`，由 `threads.Create` 在 `p.Untrusted` 时传入；快照派生（fork copy）、M37 热换、M39 恢复建出的 orb 必须沿用来源 orb 的值（写进 `docs/plan-m36-m39.md` 共享契约）。setup 与 egress 都只认 orb 上的标记，不回查线程。
+- **不继承可信磁盘**：预热池 orb 与项目快照都是在可信 setup 下构建的（注入了全部密钥，setup 脚本可能把它们写进 `~/.npmrc`、`~/.config`、仓库里的 `.env` 等）。`claimReady`（`internal/orbs/pool.go:147-168`）只是改标记、轮换令牌后带 `repo.update` 重跑 setup，`pickProjectSnapshot`（`internal/orbs/projsnap.go:142-177`）也不看信任级，所以不可信 orb 一旦认领池 orb 或从项目快照起，磁盘上就带着这些值。首版规则：
+  - `ClaimPool` 的前置条件（`pool.go:74`）加 `p.Untrusted` 即不认领；
+  - `pickProjectSnapshot` 在 `p.Untrusted` 时只算哈希、不选用（同 `FromBase` 分支，`projsnap.go:152`），也不触发 `PrebuildKick`；
+  - 不可信 orb **永不发布**项目快照（`mayPublish` / `afterSetupSnapshot` 对 `orb.untrusted` 返回否），也不能被转成池 orb，防止不可信 setup 的产物流进可信线程；
+  - 不可信 orb 自己的 fork copy 快照只给它的派生 orb 用，派生 orb 沿用 `untrusted = 1`（已有规则）。
+  代价：令牌线程每次都从基础镜像全量 setup，冷启动更慢；写进风险一节。以后若要加速，另建「不可信专用池」，不在本计划内。
 - **项目白名单**：`projects` 新增 `untrusted_credentials TEXT NOT NULL DEFAULT '[]'`（同一迁移），JSON 数组，元素 `{kind, name}`，`kind ∈ {env, project_env, git_host, proxy_secret, mcp, memory}`。默认空数组 = 什么都不给。经 `ProjectPatch.untrustedCredentials` 修改：只接受完整网页会话；助手策略 `opConfirm`（放宽权限要主人在场）。
 - **setup 计划**（`internal/orbs/setup.go` 的 `planSetup`，现 `:430-459`）：`orb.Untrusted` 时，`EnvSecrets` 与 `ProjectEnv` 只取白名单里列出的名字；`GitHosts` / `ProjectGitHosts` 只取白名单里的主机；本项目托管仓库的 `HostedGit` 路由照常（不带令牌）。函数签名不变，新增纯函数 `func filterUntrusted(allow []UntrustedCredential, env map[string]string, hosts []string) (map[string]string, []string)` 便于单测。
 - **egress**（`internal/egress`）：出站策略里新增 `Untrusted bool` 与 `Allow` 集合，由 setup 计划随 `plan.Egress` 下发。`Untrusted` 时：`proxy` 模式占位符只替换白名单里的名字与模型 provider 的密钥，其余占位符原样不替换并回 403 `untrusted_credential_denied`；`/mcp/` 只放行白名单里的服务器；`/memory/` 在 `memory` 未被允许时回 403；`/llm/`、`/gh/`（Agent 槽位）照常。具体结构体名动手前重读 `internal/egress/egress.go:271-300` 的路由分发 [待核]。
@@ -401,6 +407,7 @@ access_tokens:
      - `internal/orbs/setup_untrusted_test.go`：项目配了全局 `env` 密钥 `G`、项目环境变量 `P`、项目 Git 主机 `git.example.com` 令牌；`Untrusted` orb 的 setup 参数 `Env` 不含 `G`、`P`，Git 主机列表不含 `git.example.com`，托管仓库路由仍在；把 `G` 与 `git.example.com` 加进白名单后两者出现、`P` 仍不出现；非 `Untrusted` orb 的结果与改动前逐字段相同。
      - `internal/egress/untrusted_test.go`：`Untrusted` orb 带 `proxy` 模式占位符请求绑定主机 → 403 `untrusted_credential_denied` 且上游收不到真实值；白名单允许后替换成功；`/mcp/` 未允许 → 403；`/memory/` 未允许 → 403；`/llm/` 正常。
      - fork copy 派生的 orb `untrusted` 与来源一致。
+     - `internal/orbs/pool_test.go` / `projsnap_test.go`：`CreateParams{Untrusted: true}` 时 `ClaimPool` 返回未认领、`pickProjectSnapshot` 不选用就绪快照也不退役它、不触发 `PrebuildKick`；`untrusted` orb 到 ready 后 `mayPublish` 为假、没有入队 snapshot job；可信 orb 的行为与改动前一致。
    - 验收：`go test ./internal/orbs/ -run Untrusted`、`go test ./internal/egress/ -run Untrusted`、`go test ./internal/threads/ -run Untrusted` 通过；`make check-gen` 干净。
 
 4. **S4 规格、生成与令牌管理接口**
@@ -453,7 +460,7 @@ access_tokens:
        3. `recordingAutomation` 收到 `untrusted = true`；
        4. 线程行 `untrusted = 1`；
        5. 把 GitHub 桩换成 `github_agent_required` 后建线程回 409 `github_agent_required`，且没有留下 orb；
-       6. 项目开了预热池（`warm_orbs ≥ 1`）、认领路径同样满足 2；
+       6. **不继承可信磁盘**：项目开了预热池（`warm_orbs ≥ 1`）与项目快照，先让可信池 orb 与项目快照镜像各写一个 canary 文件（`~/.canary-pool`、`~/workspace/repo/.canary-snapshot`，内容是随机串）。令牌建线程后断言：`ClaimPool` 未被调用、池 orb 仍在池里；新 orb 行 `snapshot_of` 为空（没选用项目快照）；新 orb 的磁盘上两个 canary 文件都不存在（真机测试经 orbd `fs` 读，单测经 fake provider 记录的 spawn 参数）；该 orb 走到 ready 后没有发出 `snapshot.prepare`、`project_snapshots` 没有新行、`pool_state` 一直为空；
        7. 该线程的 orb 内 agent 经 ctl `thread.create` 建的子线程同样满足 1–4。
        8. **凭据边界**：项目同时配了全局 `env` 密钥、项目环境变量、项目 Git 主机令牌、绑定主机的 `proxy` 模式密钥、一个 MCP 服务器并开启记忆，白名单为空。令牌建的线程：新 orb 行 `untrusted = 1`；下发的 setup 参数里没有这些密钥名与 Git 主机；经 egress 用占位符访问绑定主机回 403；`/mcp/`、`/memory/` 回 403；随后经对外接口读该线程消息，回复里拿不到任何一个真实值（agent 桩尝试 `printenv` 与占位符请求，断言输出不含真实值）。同一组断言对 webhook 运行建的线程（`schedule` 测试夹具）与第 7 项的子线程也成立。
    - 验收：`go test ./internal/api/ -run 'TestAccessTokenDefaultDeny|TestExternalThreadDropsOwnerPrivileges|WsTicket'`、`go test ./internal/realtime/ -run Token` 通过。
