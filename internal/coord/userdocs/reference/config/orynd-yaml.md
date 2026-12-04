@@ -163,7 +163,7 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 |---|---|---|---|
 | `sandbox.enabled` | 布尔 | `true` | 控制面是否提供 Agent 沙箱。关掉后新建沙箱返回 `sandbox_disabled`，Agent 的系统提示里也不再有沙箱指引。Provider 默认不提供沙箱，须在 `provider.yaml` 里另行开启。 |
 | `sandbox.max_per_orb` | 整数 | `2` | `max_per_orb` 是每台 owner orb 同时在用的沙箱上限；`max_total` 是全局上限。 约束：至少为 1。 |
-| `sandbox.max_total` | 整数 | `8` | 全局同时在用（创建中与就绪）的沙箱上限。 约束：不小于 `max_per_orb`。 |
+| `sandbox.max_total` | 整数 | `8` | 全局同时在用（创建中与就绪）的沙箱上限；工作区回收的删盘前验收沙箱也计入（不计入 `max_per_orb`）。 约束：不小于 `max_per_orb`。 |
 | `sandbox.idle` | 时长 | `30m` | `idle` 是缺省空闲超时（创建时可设 5–240 分钟覆盖）；`max_lifetime` 是最长寿命硬上限。 约束：`5m`–`4h`。 |
 | `sandbox.max_lifetime` | 时长 | `12h` | 沙箱最长寿命的硬上限，绝对 TTL 与续期都不能越过它。 约束：不小于 `idle`，不超过 `72h`。 |
 | `sandbox.default_backend` | 字符串 | `kvm` | `default_backend` 是 backend 省略时优先选的后端：kvm 或 docker。 约束：`kvm` 或 `docker`。 |
@@ -182,7 +182,7 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 
 ## swap
 
-更换 Orb（热换：同一 provider 内换一种规格，线程、会话与工作区一起搬到新 orb）的安全边界。不在「设置 → 控制面」里覆盖，改了要重启。
+更换 Orb（热换：同一 provider 内换一种规格，或换到另一个 provider；线程、会话与工作区一起搬到新 orb）的安全边界，两种热换都适用。不在「设置 → 控制面」里覆盖，改了要重启。
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -202,7 +202,7 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 
 ## workspace
 
-工作区回收：停机的环境长时间没有活动时，控制面把工作区（仓库与未提交的改动）存成备份后释放环境；在线程里发消息时从备份恢复到新环境。四个键取 `0` 都表示不做对应的回收或限制。
+工作区回收：停机的环境长时间没有活动时，控制面把工作区（仓库的整个 `.git` 与未被 `.gitignore` 忽略的文件、各线程的会话、`~/orb-backup/`）加密存成备份（`<data_dir>/workspace-archives/`），在一台断网、零凭据的沙箱里核对无误后释放环境；在线程里发消息或点「立即恢复」时从备份恢复到新环境。删盘前的核对要用 Agent 沙箱：`sandbox.enabled` 为 `false` 或没有 Provider 开启沙箱时不会回收。跨 provider 热换的中转备份同样计入 `archive_max_total_gb`。四个键取 `0` 都表示不做对应的回收或限制。行为见[环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md)，备份文件见[备份](skill://oryn-docs/admin/operations/backup.md)。
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|

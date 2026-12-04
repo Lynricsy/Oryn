@@ -1782,6 +1782,8 @@ snapshots:
 |---|---|
 |`snapshot`|`quiesce → snapshot → create_orb → probe → rebind → done`|
 |`rollback`|`quiesce → create_orb`（唤醒保留的旧 orb，不新建）`→ probe → rebind → done`|
+|`transfer`（M39）|`quiesce → export → create_orb → import → probe → rebind → done`|
+|`restore`（M39）|`create_orb → import → probe → rebind → done`（行直接以 `create_orb` 写入）|
 
 1. **`quiesce`**：暂持输入立即生效（见「暂持输入」）。每 2s 调一次 `TryQuiesce(from)`（与冻结、停机同一判定：全部线程 settled、无排队、无在途命令与投递），静止时在闸门内把阶段推进到下一步。来源已冻结 / 停机时直接推进、不唤醒。超过 `swap.quiesce_timeout`（0 = 不限）→ `quiesce_timeout`。只在回合边界等待：控制面拦不住 orb 内 omp 的单次工具调用。
 2. **`snapshot`**：`orbs.Snapshot(from, snapshot_id)`，按 `(orb, id)` 幂等，重启后加入原任务。Docker sysbox 的运行中容器会被停机、提交、再启动；Firecracker 运行中先 fsfreeze。快照后照常轮换令牌。
@@ -1882,6 +1884,176 @@ orbd 对每个线程依次：
 ### 配置
 
 `orynd.yaml` 的 `swap` 段：`retain_old`（缺省 `24h`，0 = 完成即回收、没有回滚）、`quiesce_timeout`（缺省 `2h`，0 = 不限）、`probe_timeout`（缺省 `5m`，须为正）。前两项不能为负。不进「设置 → 控制面」的覆盖层。部署说明见 deploy.md「orb 热换（M37）」。
+
+## M39：工作区导出导入、闲置回收与恢复
+
+给停机很久的 orb 一个可验证的离盘保存（工作区归档），让它的磁盘能被删掉；线程再被使用时在新 orb 上原样恢复。同一条导出 / 导入通道支撑跨 provider 热换（`swap_ops.kind = transfer`，受理、阶段与失败见上文「M37」）。实现：`internal/orbdrt/wsarchive.go`（orbd 三条路由）、`internal/wsinspect`（比对，orbd 与控制面共用）、`internal/orbs/wsarchive.go`（控制面封装）、`internal/wsarchive`（加密落盘、读盘、比对、回收与到期）、`internal/threads/workspace.go` 与 `reclaim.go`（恢复、转移与线程侧钩子）、`internal/sandboxes` 的 `CreateProbe / DestroyProbe`（验收沙箱）。计划与实施记录见 `docs/plan-m39.md`，行为见 [features.md「orb 跟随线程」](features.md#orb-跟随线程)，部署见 [deploy.md「工作区回收（M39）」](deploy.md#工作区回收m39)。
+
+### orbd 本机路由 `/workspace/*`（`workspace-archive` 特性，`fs` 流上）
+
+普通 orbd 与沙箱 orbd 的 hello 都上报 `workspace-archive`（控制面常量 `orbs.FeatureWorkspaceArchive`）。沙箱（精简模式）只放行 `/workspace/import` 与 `/workspace/inspect`（删盘前验收在沙箱里导入与比对），`/workspace/export` 为 404；runner 上 `/workspace/` 一律 404。错误体同其它本机路由 `{code, message}`。
+
+|路由|请求 → 响应|语义与错误|
+|---|---|---|
+|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），HTTP trailer `X-Oryn-Archive-Manifest`|`thread` 可重复（去重排序；非法 id → 400 `invalid_request`），列出要带上的会话目录；任一线程没有会话目录 → 400 `session_missing`。条目超过 500000 → 发流之前 413 `transfer_too_large`。与 import 共用一把锁，另一个在途 → 409 `busy`。读不了的文件报错中止（跳过的文件既不在归档里也不在清单里，比对发现不了），套接字、管道等特殊文件跳过。trailer 是 base64 的 manifest JSON（不含 `treeEntries`），读完响应体后可得（`resp.Trailer`）：清单与打包同一遍计算，响应头发出时还没有结果|
+|`PUT /workspace/import`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged}`|整包先收进暂存目录 `~/.oryn/tmp/wsimport-*`（经 `os.Root`），流完整、manifest 校验通过后才动目标。截断的流、`..` / 绝对路径、经过包里先放进来的符号链接或文件写入、重复条目、布局之外的条目、硬链接与其它类型、缺 `manifest.json`、`threads/` 与 manifest 的线程集合不符、git 归档缺 `.git` → 400 `invalid_request`，目标不变；条目超过 500000 或 `manifest.json` 超过 256 MiB → 413 `transfer_too_large`；不设字节上限；工作区根解析到 `$HOME` 本身或 `~/.oryn` 内 → 403 `protected_path`；另一个导出 / 导入在途 → 409 `busy`|
+|`GET /workspace/inspect?thread=<id>…[&entries=1]`|— → `200 WorkspaceInspect`|恢复一致性的比对项；不加锁；会话目录缺失 → 400 `session_missing`。`entries=1` 时带 `treeEntries`|
+
+tar 布局：
+
+```
+repo/.git/**          工作区根的整个 .git（原样：index、refs、packed-refs、logs、stash、shallow、config、hooks、modules）
+repo/<路径>            ls-files --cached --others --exclude-standard 列出且存在的文件（嵌套仓库与检出的子模块递归，含其 .git）
+threads/<threadId>/** ~/.oryn/threads/<threadId> 整个目录（含子 agent 产物子目录）
+backup/**             ~/orb-backup/（存在时）
+manifest.json         WorkspaceArchiveManifest，最后一个条目
+```
+
+- **工作区根**：`~/workspace/repo/.git` 存在用 `workspace/repo`，否则 `~/workspace/.git` 存在用 `workspace`，都没有为 `plain` 模式（`root = workspace`，打包 `~/workspace` 下全部普通文件与符号链接）。
+- **文件清单**：`git -c core.quotepath=off ls-files -z --cached --others --exclude-standard`；列出的是含 `.git` 的目录（检出的子模块、未跟踪的嵌套仓库）时带上它的 `.git`（目录整棵或 gitdir 文件）并在其中递归同一命令，未检出的子模块目录跳过。符号链接原样保存（含绝对路径与指向根外的）；会话目录本身是符号链接时导出它指向的目录，导入后是普通目录。
+- **git 环境**：全部 git 命令带 `GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、`-c core.excludesFile=/dev/null -c core.attributesFile=/dev/null`、`GIT_OPTIONAL_LOCKS=0`：两端家目录配置不同（验收沙箱没有 `~/.gitconfig`），比对只能取决于仓库自己。代价：被用户全局忽略规则排除的文件也会导出；依赖全局配置的过滤器（典型是 git-lfs）在恢复端按原始内容比较，`status` 不同 → 验收失败、不回收。
+- **不改写源仓库**：导出与比对不运行任何会改动仓库的 git 命令。`indexTree` 在索引副本上 `write-tree --missing-ok`，`GIT_OBJECT_DIRECTORY` 指向临时目录、源对象库作 `GIT_ALTERNATE_OBJECT_DIRECTORIES`。`.git/index` 本身在字节级清单里，所以验收沙箱里导入与比对之间除 orbd 外不能有别的 git 命令（`git diff`、带锁的 `git status` 都会刷新索引的 stat 缓存）。
+- **导入顺序**：清理目标（`git`：目标工作区根上 `ls-files --cached --others --exclude-standard` 列出的文件、全部 `.git`（含嵌套仓库）与因此变空的目录，**被忽略的文件保留**，项目快照里装好的依赖仍可用；`plain`：`~/workspace` 下全部）→ 把 `repo/` 合并进去（目标里没有的目录整棵改名；挡路的文件或符号链接先删，写入不跟随目标里的符号链接）→ 会话目录与 `~/orb-backup` 整体替换（归档里没有备份目录时删掉目标的）→ 最后设目录权限。落盘中途出错（盘满等）会留下半导入的目标，由调用方删除或重试，重试会重新清理。
+- `setupInputsChanged`：导入前后工作区根的 setup 输入文件（`internal/setupinputs`）摘要不同。控制面据此推 notice，不重跑 setup。
+
+### manifest 与 `WorkspaceInspect`
+
+- `WorkspaceArchiveManifest{version: 1, root, mode, threads[], inspect}`：tar 最后一个条目是完整的一份（`inspect` 含 `treeEntries`）；trailer 是去掉 `treeEntries` 的同一份（50 万条目时逐项清单约百 MB，不适合进头部与数据库）。
+- `WorkspaceInspect`（全部由 orbd 计算，控制面逐字段比较）：
+
+  |字段|计算|
+  |---|---|
+  |`mode` / `root`|`WorkspaceArchiveMode`（`git` / `plain`）与 `WorkspaceArchiveRoot`（`workspace/repo` / `workspace`）|
+  |`head`|`symbolic-ref -q HEAD` 有值记 `ref:<名>`，否则 `sha:<rev-parse HEAD>`|
+  |`refs`|`for-each-ref` 的全部引用 `[{name, oid}]`（含 `refs/stash`、tag、远端跟踪分支），按引用名排序|
+  |`indexTree`|索引副本上的 `write-tree --missing-ok`|
+  |`status`|`status --porcelain=v2 -z --branch --untracked-files=all` 输出的 sha256|
+  |`shallow`|`.git/shallow` 内容的 sha256，不存在为空串|
+  |`threads`|线程 id → 会话目录的清单摘要|
+  |`backup`|`~/orb-backup/` 的清单摘要，不存在为空串|
+  |`tree`|工作区根的清单摘要：`.git/` 下全部文件与 `ls-files` 列出且存在的文件（`plain` 为 `~/workspace` 下全部普通文件与符号链接），目录不计|
+  |`treeEntries`|`tree` 的逐项清单 `WorkspaceTreeEntry{path, type: file\|symlink, mode, size, sha256 \| target}`（符号链接 `mode = 0`、`size` = 目标长度），只在导出 manifest 与 `inspect?entries=1` 中给出|
+
+  `plain` 模式下 `head / refs / indexTree / status / shallow` 为空。清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256；`~/workspace` 不存在时 `tree` 为空清单的摘要。`git status` 只反映状态、不反映内容，字节级清单让「同状态不同内容」的文件也能比出来。
+- 比对 `wsinspect.Diff(want, got)` 按 `mode, root, head, refs, indexTree, status, shallow, threads.<id>, backup, tree` 的顺序给出第一处不一致；`tree` 不一致且两边都有逐项清单时附首个差异路径。`Mismatch.String()` 为 `<字段>` 或 `tree:<路径>`，回收的错误文本写 `inspect_mismatch:` + 它。
+
+### 控制面：归档服务（`internal/wsarchive`）
+
+- **orbd 封装**（`internal/orbs/wsarchive.go`）：`WorkspaceExport(ctx, orb, threads)`（200 的流式应答，读完响应体后 `resp.Trailer` 有 manifest）、`WorkspaceImport(ctx, orb, body)`、`WorkspaceInspect(ctx, orb, threads, entries)`。先查 link 与特性（无 link → `ErrOrbNotReady`，未声明 → `ErrOrbdOutdated`，都不发请求），不唤醒；非 2xx 返回 `*orbs.OrbdError{Status, Code, Message}`。
+- **开始**（`Begin(orb, purpose)`）：写 `exporting` 行，它同时是这台 orb 的「维护中」标记；同一 orb 已有 `exporting / verifying` → `ErrBusy`，orb 不存在或已删除 → `ErrOrbGone`。同一事务记下来源 orb 的 `provider_id / type / github_identity / automation / untrusted / project_id` 与 `desktop_state`（`{profileId, profileMode, egressOverride}`，取自 `orb_desktops`；没有桌面行 = `{"profileId":""}`，显式无 Profile）。
+- **写盘**（`Write`）：`<id>.tmp` 以 `O_EXCL`、`0600` 创建 → `secrets.Box.SealStream(tmp, "workspace-archive/"+id)` → 明文同时进 sha256 与一个并行的 `tar.Reader`（校验流是完整的 tar、`manifest.json` 是最后一个条目）→ tar 里的 manifest 去掉 `treeEntries` 后须与 trailer 那份逐字节相同、线程集合与请求相同 → `Close` → `fsync` → `rename` 到 `<id>.oss` → `fsync` 目录 → 事务里推进行：`reclaim` → `verifying`，`transfer` → `ready`。行里的 `manifest` 存 trailer 那份；逐项清单只在归档文件里，比对 `tree` 不一致时才解密读取。`size_bytes` 是密文字节数，`content_sha256` 是明文 tar 的 sha256。
+- **总量上限**（`workspace.archive_max_total_gb`，0 = 不限，每次判定时读当前值）：`Write` 开始前已用 ≥ 上限 → 不联系 orb，`failed(quota_exceeded)`；写盘时密文超出剩余额度即中止；提交事务里再算一次「其它归档 + 本次 > 上限」→ `failed(quota_exceeded)` 并删文件。已用 = `exporting / verifying / ready` 行的 `size_bytes` 之和。
+- **失败与中止**：其余错误（含 ctx 取消）→ `failed(export_failed)`，临时文件与归档文件都不留。写盘期间行被别处结束（`Fail` / `Release`）→ 提交时 0 行，删文件。控制面中途放弃导出时，link 层（`link.NewHTTPServerConn`）读到对端 FIN 即让 orbd 处理器的写立即失败，同一 orb 可以马上重试。
+- **读盘**（`Import(archive, orb)`，只接受 `verifying / ready`）：`OpenStream` 解密，边读边算 sha256，到结尾不符就以错误代替 EOF；解密失败（篡改、截断）同样在 orbd 读到结尾前中止请求（orbd 先整包收进暂存目录，目标不变），返回 `ErrCorrupt`。
+- **比对**（`Check(archive, orb)`）：先不带清单比；`tree` 不同时再取恢复端清单、从归档文件解出源端清单，报出首个差异路径。
+- **释放**（`Release`）：一个事务里软删行（`state = deleted`）并清空引用它的线程的 `workspace_archive_id`（软删不会触发外键的 `ON DELETE SET NULL`），再删文件；重复释放无操作。
+- **启动**（`Recover`，在任何导出之前同步调用）：`exporting` 行一律 `failed(export_interrupted)`；删除目录里全部 `wsa_*.tmp`，以及不属于 `verifying / ready` 行的 `wsa_*.oss`。目录为 `data_dir/workspace-archives/`（`0700`）。
+
+### 闲置回收
+
+`wsarchive.Service.Run` 先收尾上次进程留下的 `verifying` 回收归档（`failed(export_interrupted)` 并让 orb 停机），之后每 60 秒一轮：按保留期重算到期时刻 → 释放到期的归档 → 回收至多一台 orb。运维参数经 `opsconf.Conf.Subscribe` 热更新，下一轮生效。
+
+- **候选**（`ListReclaimCandidates(now − reclaim_after)`，`reclaim_after = 0` 时没有）：
+
+  ```
+  last_activity = max(MAX(threads.last_message_at) over 该 orb 的全部线程（含已归档）,
+                      orbs.last_agent_activity_at, orbs.created_at)
+  ```
+
+  条件：`state = stopped`、未删除；不是 runner、box、助手的电脑、协调宿主、沙箱（`sandbox_network` 非空）、池 / 预构建 orb（`pool_state` 非空）；曾经 `ready` 过；至少有一个线程且全部是 `work` 线程；没有未结束的 `swap_ops`（来源或目标）；没有 `exporting / verifying` 的归档。按 `last_activity` 升序。`last_user_interaction_at`（打开线程、`Wake` 都会写）不参与，打开线程不推迟回收。
+- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
+- **流程**（`reclaim`）：
+  1. `Begin(orb, reclaim)` 写维护标记，并在同一把锁下登记回收任务；复核 orb 仍是 `stopped`（被唤醒了就 `Release` 标记，不算失败）。
+  2. **维护唤醒**：`orbs.Wake`，等 `ready` 且 link 声明 `workspace-archive`（至多 10 分钟）。`threads` 的 `handleOrbEvent` 就绪分支在 `Reclaiming(orb)`（读库：有 `exporting / verifying` 归档，不分用途）时直接返回、不 `scheduleStart`；`EvaluateIdle` 同样跳过这台 orb。everReady 的 orb 只跑 resume、不跑 setup。
+  3. `Write` → `verifying`。
+  4. **删盘前验收**（`verify`）：`CreateProbe` → `Import(archive, probe)` → `Check(archive, probe)` → `DestroyProbe`（`defer`，失败只记录，硬寿命兜底）。建不出沙箱 = `no_sandbox`；导入或比对出错、比对不一致 = `verify_failed`（不一致时 `error = inspect_mismatch:<字段>[:<路径>]`）。
+  5. **删盘提交**：`orbs.DeleteIf(orb, commitCheck)`，`commitCheck` 在 orb 进入 `deleting` 的同一事务里：归档仍 `verifying`；`ListThreadsByOrb(orb)` 与 manifest 的线程集合相同；每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`（`started_at` 是归档行的开始时刻，早于维护唤醒）。全部满足才 `MarkWorkspaceArchiveReady`（`ready_at = now`，保留期 > 0 时 `expires_at = now + 保留期`）+ `AttachArchiveToOrbThreads`；否则什么也不写、归档 `failed(user_activity)`、orb 照常。提交后由既有链路完成删除，`handleOrbEvent` 的 deleted 分支置空线程的 `orb_id`，`workspace_archive_id` 保留。
+
+  唤醒、导出、超额、验收或提交出错：归档 `failed`（唤醒失败记 `export_failed`，`error` 以 `maintenance wake:` 开头）、`Pause(stop)`、这台 orb 24 小时内不再试（只在内存里）。
+- **用户活动中止**（`AbortReclaim(orb)`）：`threads` 在 `command`（非只读查询）与 `commandWithAttachments` 入队之前、`Wake` 唤醒之前同步调用，`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、建线程挂已有 orb 等）；`Deliver` 经 `command`。只认本进程在跑的回收任务（内存查找）：置 `failed(user_activity)`、删文件、取消任务；之后回收方不让 orb 停机，取消成功且 orb 已就绪时补启动 agent。`transfer` 的导出不受影响。
+- **删盘窗口**：删盘事务提交到 orb 的 `deleted` 事件之间，线程已挂上 `ready` 归档、内存里仍指着旧 orb。`swapGateLocked` 对非只读命令读线程行，`workspace_archive_id` 非空且库里 `orb_id` 为空或就是内存 orb 时按「已保存」处理：消息类命令暂持进 `startup_frames`，其余回 `workspace_saved`，不下发、不唤醒旧 orb；`deleted` 事件解绑全部线程后对暂持了消息的线程启动恢复。控制面在窗口里重启：加载时带 `workspace_archive_id` 的线程的暂持帧继续暂持。
+- **到期与跟随线程**：`archive_retention` 变化（含首次）时 `SetReclaimArchiveExpiry` 按 `ready_at + 新保留期` 重算全部 `ready` 回收归档（0 = `NULL`）；`ListExpiredArchives(now)` → `Release`，之后线程只读、不能恢复。线程删除（`deleteThread` 在删行事务里取 `workspace_archive_id`，提交后）调 `ReleaseIfUnused`：`ready` 回收归档已没有线程引用就释放，不论保留期。
+- **到期提示的数据源**：`Orb.reclaimAt = OrbReclaimAt(orb) + reclaim_after`（`OrbReclaimAt` 同候选口径与排除集，但不要求 `stopped`）；`Orb.reclaimNoticeAt = reclaimAt − reclaim_notice`，`reclaim_notice = 0` 时省略。`getOrb`、`listOrbs` 与实时 `orb` 推送都经 `ApplyReclaim` 填写。
+
+### 验收沙箱（`purpose = restore_check`）
+
+`sandboxes.CreateProbe(ProbeParams{OwnerOrbID, Backend})` 由控制面直接建（没有 owner 线程，`owner_thread_id = ''`）：与 agent 沙箱共用 `start` / `awaitReady`，`orbs.Create` 只带 provider、类型与 `network = none`，零凭据（不带项目、GitHub 身份与全自动标记）；计入 `sandbox.max_total`、不计 `max_per_orb`；硬寿命 `min(sandbox.max_lifetime, 2h)`；就绪失败或 ctx 结束时就地销毁；未知 owner orb → `invalid_request`。`DestroyProbe` 只认 `restore_check`，`destroy_reason = restore_check_done`。
+
+- 对 owner orb 里的 agent 不可见：orb 内的 `list` 过滤掉，按 id 操作一律回 `sandbox_not_found`，碰不到 `exec` / `cp` / `extend` / `destroy`；没有归属线程，不发 `sandboxes.changed`。主人侧 `GET /api/v1/sandboxes`（省略 `thread`）的全部在用列表里会出现，`ownerThreadId` 为空串。
+- 回收器（`reconcileOne`）对它不看线程归档 / 删除，也不按空闲回收（导入大归档期间没有 `exec` / `cp` 记活动）；硬寿命、TTL、owner orb 离场、创建超时与失联照旧。
+
+### 恢复（`swap_ops.kind = restore`）
+
+线程没有 orb 但 `workspace_archive_id` 指向 `ready` 归档时，入口按语义分三类（控制面没有装配归档服务、或线程不是 `work` 线程时一律 `no_orb`）：
+
+|入口|行为|
+|---|---|
+|`Command`、`commandWithAttachments`（含 `Deliver`）：`restoreGateLocked`|消息类命令（`prompt`、`follow_up`、`abort_and_prompt`，同 M37 暂持）暂持进 `startup_frames`（复用 `holdLocked` 与逐帧投递凭据），然后启动或加入恢复；其余命令回 `workspace_restoring`（正在恢复）或 `workspace_saved`。改绑已提交、内存还没交接（库里已有 `orb_id`）时消息照样暂持、其余回 `workspace_restoring`|
+|`Wake`：`wakeRestore`|启动或加入恢复|
+|`call`、`UIResponse`、`waitAgentReady`、`Fork`：`noOrbErr`|不触发恢复：`workspace_saved` / `workspace_restoring`；没有可恢复的归档 → `no_orb`|
+|助手的线程文件工具（`coord/filetools.go` 的 `fileTarget`）、ctl `thread.pull`（`onThreadPull`）|不触发恢复：`workspace_saved`（「工作区已保存，给线程发消息即可恢复」）；没有归档仍是 `no_orb`|
+|`POST /api/v1/threads/{id}/workspace/restore`|启动或加入恢复，返回那一次搬迁|
+
+恢复启动失败只记日志：消息已持久化，下一条消息或重试接口会再启动。归档不是 `ready`（已过期、被释放）或已没有线程挂在上面 → `no_orb`。
+
+- **受理**（`startRestore(archive, by)`）：事务里先查 `GetActiveSwapOpByOrb(归档的 orb)`（`swap_ops_active_from` 保证一台 orb 只有一次未结束的搬迁）：已有同一归档的 `restore` 就加入，有别的搬迁 → `workspace_restoring`；否则写行（`stage = create_orb`、`archive_id` = 归档、`from_orb_id` = 已删除的来源 orb）与 `swap_op_threads`（`ListThreadsByArchive`：`orb_id` 为空、仍指向归档的线程，含已归档的）。消息或 `Wake` 触发时，行写入后再推送一次线程（`provisioning` + `restoring`）。
+- **`create_orb`**（`workspaceTarget` 的 `restore` 分支）：provider / 类型沿用归档的；provider 已停用、不存在、是 runner / 协调宿主或类型已不在类型表里时留空（`orbs.Create` 按项目默认解析）。`GithubIdentity`、`Automation`、`Untrusted` 取归档行。桌面状态按归档的 `desktop_state` 显式指定：`profileId` 为空 = 显式无 Profile，不调用 `ResolveForNewOrb`；非空且 Profile 仍在 → 以显式指针与原模式解析；已被删除 → 以无 Profile 恢复并推 notice；出口覆盖经 `CreateParams.EgressOverride` 在 `insertOrb` 同一事务写入 `orb_desktops.proxy_override`，指向的代理已被删除时去掉并推 notice。不可信归档记着 Profile → 在建 orb 之前 `untrusted_profile` 失败。从不认领预热池；`Untrusted` 时 `orbs.Create` 不选用项目快照。目标与 `swap_ops.to_orb_id` 同事务写入，重启不建第二台。
+- **`import`**：`wsarchive.Import(archive, to)`（sha256 与解密都在流上校验）；`setupInputsChanged` 为真时推 notice（不重跑 setup）。**`probe`**：同 M37 的 `swap.probe`。
+- **`rebind`**（`restoreRebind`，一个事务）：`CountThreadsByArchive` → `RebindArchivedThreadsCAS`（`UPDATE threads SET orb_id = @to, workspace_archive_id = NULL WHERE orb_id IS NULL AND workspace_archive_id = @archive`），行数必须等于计数，否则 `threads_changed`（并发删除线程会让两者一起变小）→ 软删归档行 → `FinishSwapOp(rebind → done)` → `MarkFromReleased`（来源早已删除，不交给 `retainSweep`）。不调用 `HandOver`。提交后删归档文件，各线程改指新 orb、放出暂持帧并启动 agent。
+- **失败**（`failRestore`）：删除已建的目标 orb，**归档保留**；每个线程 `markFailed`：`state = error`，`ThreadError.code = agent_failed`，`reason = restore_failed: <errorCode>: <详情>`；暂持帧留在 `startup_frames`，下一次恢复成功后恰好下发一次。重试：再发一条消息或 `POST …/workspace/restore`。
+- **线程状态**：恢复中报 `provisioning`。
+
+### 模型
+
+- `Thread.workspace?: ThreadWorkspace{state, archiveId, savedAt, sizeBytes, expiresAt?, errorCode?, error?}`（`readOnly`，随 `index.patch` 推送）：线程没有 orb 且挂在 `ready` 归档上时给出。`state`（`ThreadWorkspaceState`）：`saved`；该归档最近一次恢复（`GetLatestSwapOpByArchive`）未结束时 `restoring`；失败时 `restore_failed` 并带 `errorCode`（搬迁的 `error_code`）与 `error`。`savedAt` = `ready_at`，`sizeBytes` = 密文字节数，`expiresAt` 省略 = 跟随线程。恢复完成后线程推送新 `orbId`，不再有 `workspace`。
+- `Orb.reclaimAt?`、`Orb.reclaimNoticeAt?`（`TimestampMs`）：见上文「到期提示的数据源」；特殊 orb、没有线程、有非 work 线程、从未就绪、正在搬迁或保存中、`reclaim_after = 0` 时省略。
+- `OrbSwap.archiveId?`（`WorkspaceArchiveId`，`^wsa_[0-9A-Z]{26}$`）：`transfer` 在 `export` 完成后给出中转归档，`restore` 为被恢复的备份。`restore` 的 `fromOrbId` 是已删除的来源 orb，`cancellable` 恒为 `false`。
+- `OpsSettings.workspace{reclaimAfterMs, reclaimNoticeMs, archiveRetentionMs, archiveMaxTotalGb}`（必填，均 `minimum: 0`，0 的含义见描述）；`OpsSettingsPatch.workspace` 同形、字段可空。opsconf 键 `workspace.reclaim_after`、`workspace.reclaim_notice`、`workspace.archive_retention`（`KindDurationMs`）、`workspace.archive_max_total_gb`（`KindGB`），可覆盖键由 12 个变为 16 个。
+- `WorkspaceArchiveUsage{count, totalBytes, limitBytes, reclaimable, lastFailures[]}`：`count` / `totalBytes` 计 `exporting / verifying / ready`；`limitBytes` 0 = 不限；`reclaimable` = 此刻的候选数（`reclaim_after = 0` 时为 0）；`lastFailures` 是 `WorkspaceArchiveFailure{orbId, archiveId?, purpose, errorCode, error?, at}`，合并 `failed` 归档行（`at` 取 `started_at`）与内存里的跳过（没有 `archiveId`），新的在前，至多 10 条。`purpose`（`WorkspaceArchivePurpose`）：`reclaim | transfer`。
+- `Sandbox.destroyReason` 增加 `restore_check_done`。
+
+### REST
+
+|方法与路径|operationId|响应|说明|
+|---|---|---|---|
+|`POST /api/v1/threads/{id}/workspace/restore`|`restoreThreadWorkspace`（tag `threads`）|202 `OrbSwap`（`kind = restore`，`archiveId` = 被恢复的备份）|立即恢复或重试失败的恢复；已有未结束的恢复时返回那一次。线程有 orb → 409 `conflict`；没有可恢复的备份 → 409 `no_orb`；线程不存在 → 404|
+|`GET /api/v1/workspace-archives/usage`|`getWorkspaceArchiveUsage`（tag `orbs`）|200 `WorkspaceArchiveUsage`|服务器设置页「工作区回收」的用量行；没有装配归档服务 → 501 `not_implemented`|
+
+鉴权同 C3。`requestedBy` 同热换（经 `api.Internal` 由全局助手调用记 `assistant`）。全局助手策略：`restoreThreadWorkspace` 为 `opWrite` + `guardThread`（与 `wakeThread` 同级，直接执行：备份保留到恢复成功，不丢数据），`getWorkspaceArchiveUsage` 为 `opRead`；`swapOrb` 的确认卡正文写明跨 provider 不随迁的内容。CLI：`oryn orb swap <orb-id> --type <类型> [--provider <provider-id>]`（`--provider` 与来源不同时为 `transfer`），`oryn thread restore <id> [--json]`（orb 内不可用），输出多一行 `archive`。
+
+### 错误码（M39 新增或新用途）
+
+|code|HTTP|含义|
+|---|---|---|
+|`workspace_saved`|409|线程的工作区已保存、orb 已释放，这个操作不触发恢复（fork、非消息命令、回答提问、文件工具、`thread.pull` 等）；发一条消息即可恢复|
+|`workspace_restoring`|409|线程的工作区正在恢复，这条命令要等恢复完成|
+|`no_orb`|409|线程没有 orb，也没有可恢复的备份（已过期或被释放）；`restoreThreadWorkspace` 同|
+|`conflict`|409|`restoreThreadWorkspace`：线程有 orb|
+|`orb_swapping`|409|`swapOrb`：闲置回收正在保存这台 orb（有 `exporting / verifying` 的归档）|
+|`not_implemented`|501|`getWorkspaceArchiveUsage`：控制面没有装配归档服务|
+|`session_missing`|400|orbd：要导出或比对的线程没有会话目录|
+|`busy`|409|orbd：同一 orb 上另一个导出 / 导入在途|
+|`transfer_too_large`|413|orbd：条目超过 500000，或 `manifest.json` 超过 256 MiB|
+|`invalid_request`|400|orbd：导入的 tar 不合格（截断、路径非法、布局之外、硬链接、缺 manifest、线程不符等）|
+|`protected_path`|403|orbd：导入的工作区根解析到 `$HOME` 本身或 `~/.oryn` 内|
+
+- 搬迁失败码（`OrbSwap.errorCode`、`ThreadWorkspace.errorCode`）新增 `export_failed`、`import_failed`、`quota_exceeded`（`transfer` 导出）、`untrusted_profile`（`restore`）；`restore` 还可能是 `create_failed`、`probe_failed`、`threads_changed`、`rebind_failed`。
+- 归档失败码（`workspace_archives.error_code`、`WorkspaceArchiveFailure.errorCode`）：`quota_exceeded`、`no_sandbox`、`export_failed`、`export_interrupted`、`verify_failed`（`error` 为 `inspect_mismatch:<字段>[:<路径>]` 或导入 / 比对的错误）、`user_activity`。
+- 线程错误原因前缀 `restore_failed`（`threads.RestoreFailedPrefix`）：`restore_failed: <errorCode>: <详情>`。
+
+### 存储
+
+`0096_workspace_archives.sql`（总纲为 M39 预留 0096–0097，只用 0096）：
+
+- `workspace_archives(id wsa_…, orb_id → orbs, project_id → projects ON DELETE SET NULL, provider_id, type, github_identity DEFAULT '', automation, untrusted, desktop_state BLOB DEFAULT '{}', purpose CHECK (reclaim|transfer), state CHECK (exporting|verifying|ready|failed|deleted), size_bytes, content_sha256, manifest BLOB, error_code, error, started_at, ready_at, expires_at, deleted_at)`；索引 `workspace_archives_orb(orb_id, state)`、`workspace_archives_state(state, expires_at)`。行是软删（`state = deleted`），来源 orb 软删除后行仍在。`expires_at` 为 `NULL` = 跟随线程。文件 `data_dir/workspace-archives/<id>.oss`。
+- `threads.workspace_archive_id → workspace_archives ON DELETE SET NULL`，部分索引 `threads_workspace_archive`（非空）。只由删盘事务写入，由恢复改绑与 `Release` 清掉。
+- `swap_ops.archive_id → workspace_archives`：`transfer` 为本次导出的中转归档（导出完成后 `SetSwapOpArchive`），`restore` 为被恢复的归档（建行即写）。
+- `sandboxes.purpose TEXT NOT NULL DEFAULT 'agent' CHECK (agent|restore_check)`。`CountLiveSandboxesByOwnerOrb` 只计 `agent`，`CountLiveSandboxes` 计全部。
+- 查询（`queries/workspace_archives.sql`）：`CreateWorkspaceArchive`、`GetWorkspaceArchive`、`GetActiveArchiveByOrb`、`SetWorkspaceArchiveExported`（`exporting` → `verifying | ready`）、`MarkWorkspaceArchiveReady`（`verifying` → `ready`）、`FailWorkspaceArchive`（`exporting / verifying` → `failed`）、`SetWorkspaceArchiveDeleted`、`ClearThreadsArchive`、`ListArchivesByState`、`SumArchiveBytes`、`WorkspaceArchiveUsage`、`ListRecentArchiveFailures`、`CountThreadsByArchive`、`AttachArchiveToOrbThreads`、`ListExpiredArchives`、`SetReclaimArchiveExpiry`、`ListReclaimCandidates`、`OrbReclaimAt`、`RebindArchivedThreadsCAS`；`swap_ops.sql` 加 `SetSwapOpArchive`、`ListThreadsByArchive`、`GetLatestSwapOpByArchive`，`CreateSwapOp` 接受可选 `archive_id`。状态推进都按期望的当前状态条件更新。
+
+### 配置
+
+`orynd.yaml` 的 `workspace` 段：`reclaim_after`（缺省 `168h`，0 = 永不回收）、`reclaim_notice`（缺省 `72h`，0 = 不提示；`reclaim_after > 0` 时须严格小于它）、`archive_retention`（缺省 0 = 跟随线程）、`archive_max_total_gb`（缺省 200，0 = 不限）；均不能为负，校验进 `Validate` 与 `ValidateOps`。四项都进「设置 → 控制面」的覆盖层。部署说明见 deploy.md「工作区回收（M39）」。
 
 ## M11b：runner 与 Firecracker
 
@@ -3405,6 +3577,7 @@ orb 内的工作线程可以临时开出沙箱：一台 `orbs.sandbox_network` �
 
 - **`orbs.sandbox_network`**（`none|egress`，`NULL` = 不是沙箱；值是创建时的网络模式。API `Orb.sandbox?: boolean` 与 `ProviderOrbSummary.sandbox?: boolean`，为 `false` 时省略；provider 总览的 `orbs.sandboxes` 是未删除的沙箱 orb 数）：创建时必须指定 provider，与 `Pool`、`Box`、`Computer`、`Coordinator`、`ProjectID`、`SnapshotID`、`SnapshotOf`、`BrowserProfileID` 互斥（`ErrInvalidState`）。豁免 `EvaluateIdle`（不空闲冻结）、`retired`（不随线程归档冻结）与 `DeleteUnused`（无线程不回收）；`Wake`、`Pause`、`Snapshot` 对沙箱回 `ErrInvalidState`。经 `/api/v1/orbs/{id}` 暂停、恢复、删除沙箱 orb 回 409 `orb_is_sandbox`；以 `executor.kind = orb` 在沙箱上建线程回 `invalid`（`orb is a sandbox; threads cannot run on it`）；全局助手的 orb 工具指向沙箱回 `invalid_target`。
 - **`sandboxes(id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at)`**：`id` 为 `sbx_<ULID>`，`orb_id` 唯一；`owner_orb_id` 与 `owner_thread_id` 不加外键（owner 软删除、线程删除后行仍可读）。时间一律 Unix 毫秒。`backend ∈ docker|kvm`；`created_network` 与 `network ∈ none|egress`；`state ∈ creating|ready|destroying|destroyed|failed`；`destroy_reason ∈ agent|owner|idle|ttl|max_lifetime|thread_archived|thread_deleted|owner_orb_gone|lost|create_failed|create_timeout`；`destroy_attempts` / `destroy_retry_at` 是删除失败后的重试次数与下次可重试时刻。已结束的行保留 7 天后裁剪。
+- **`sandboxes.purpose`**（M39，`0096_workspace_archives.sql`）：`agent`（缺省，agent 经 `sandbox` 流开的）或 `restore_check`（控制面为闲置回收的删盘前验收直接建的，`owner_thread_id = ''`；`destroy_reason` 另有 `restore_check_done`），规则见「M39：工作区导出导入、闲置回收与恢复」的「验收沙箱」。
 - **状态迁移**：`create` 写 `creating` 行（`hard_deadline = now + sandbox.max_lifetime`，给了 `ttlMinutes` 时 `ttl_deadline = min(now + ttl, hard_deadline)`）→ orb `ready`、link 在线且 hello 带 `sandbox` 时 `ready`（`last_active_at = ready_at`）；orb `failed` → `failed`（`error` 取 orb 的失败原因，随后删 orb）。销毁一律先置 `destroying` 并删 orb，orb 到达 `deleted` 时由 orb 事件或对账置为 `destroyed`。
 - **对账**（`sandboxes.Service.Run`：启动时一轮，之后每 30 秒一轮，另处理 orb 状态事件）。只读库的步骤先对全部沙箱做完，需要向沙箱发请求的空闲探测放在最后，至多 8 台并发、整个阶段共用 10 秒期限（到期未应答的本轮跳过），单台不应答的沙箱不挡其余沙箱的回收：
   - 孤儿：创建超过 60 秒、没有 `creating` / `ready` / `destroying` 行的沙箱 orb 直接删除；`destroying` 的行 orb 已删则补记 `destroyed`，orb 不在 `deleting`（上次删除失败）则按退避重试删除：第 n 次重试之后至少等 30s·2ⁿ，封顶 1 小时，退避记在行上、重启不清零。
