@@ -21,7 +21,8 @@ SELECT * FROM browser_profiles ORDER BY name, id;
 -- name: CountBrowserProfiles :one
 SELECT COUNT(*) FROM browser_profiles;
 
--- M36: every field is optional (NULL = keep). avatar_color '' clears it back to automatic (NULL).
+-- M36: every field is optional (NULL = keep). avatar_color '' clears it back to automatic (NULL);
+-- proxy_id '' clears the binding (direct).
 -- name: UpdateBrowserProfileMeta :execrows
 UPDATE browser_profiles
 SET name             = COALESCE(sqlc.narg(name), name),
@@ -29,6 +30,9 @@ SET name             = COALESCE(sqlc.narg(name), name),
                             WHEN CAST(sqlc.narg(avatar_color) AS TEXT) = '' THEN NULL
                             ELSE CAST(sqlc.narg(avatar_color) AS TEXT) END,
     agent_selectable = COALESCE(sqlc.narg(agent_selectable), agent_selectable),
+    proxy_id         = CASE WHEN CAST(sqlc.narg(proxy_id) AS TEXT) IS NULL THEN proxy_id
+                            WHEN CAST(sqlc.narg(proxy_id) AS TEXT) = '' THEN NULL
+                            ELSE CAST(sqlc.narg(proxy_id) AS TEXT) END,
     updated_at       = @now
 WHERE id = @id;
 

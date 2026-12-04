@@ -676,24 +676,30 @@ SET name             = COALESCE(?1, name),
                             WHEN CAST(?2 AS TEXT) = '' THEN NULL
                             ELSE CAST(?2 AS TEXT) END,
     agent_selectable = COALESCE(?3, agent_selectable),
-    updated_at       = ?4
-WHERE id = ?5
+    proxy_id         = CASE WHEN CAST(?4 AS TEXT) IS NULL THEN proxy_id
+                            WHEN CAST(?4 AS TEXT) = '' THEN NULL
+                            ELSE CAST(?4 AS TEXT) END,
+    updated_at       = ?5
+WHERE id = ?6
 `
 
 type UpdateBrowserProfileMetaParams struct {
 	Name            *string `json:"name"`
 	AvatarColor     *string `json:"avatarColor"`
 	AgentSelectable *int64  `json:"agentSelectable"`
+	ProxyID         *string `json:"proxyId"`
 	Now             int64   `json:"now"`
 	ID              string  `json:"id"`
 }
 
-// M36: every field is optional (NULL = keep). avatar_color ” clears it back to automatic (NULL).
+// M36: every field is optional (NULL = keep). avatar_color ” clears it back to automatic (NULL);
+// proxy_id ” clears the binding (direct).
 func (q *Queries) UpdateBrowserProfileMeta(ctx context.Context, arg UpdateBrowserProfileMetaParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateBrowserProfileMeta,
 		arg.Name,
 		arg.AvatarColor,
 		arg.AgentSelectable,
+		arg.ProxyID,
 		arg.Now,
 		arg.ID,
 	)

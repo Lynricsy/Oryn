@@ -29,8 +29,10 @@ import (
 
 // 桌面 Chromium 的出口转发器（M36 计划第 3 节）：镜像里 root 所有的静态受管策略把 Chromium 的代理固定为本机
 // 127.0.0.1:7824（images/orb/chromium-policy.json），orbd 在这里承接 CONNECT 隧道与 http absolute-form 请求，
-// 按控制面经 desktop.proxy 下发的有效出口转出：直连由 orbd 自己拨目标；代理模式（S5）经 link 交给 orynd。
-// 收到第一次下发之前处于 unconfigured，桌面 Chromium 的连接一律回 503（失败关闭）。
+// 按控制面经 desktop.proxy 下发的有效出口转出：直连由 orbd 自己拨目标；代理模式每条连接在 link 上开一条 browser_proxy 流，
+// 由 orynd 带凭据拨上游代理（凭据与代理地址永远不进 orb）。
+// 收到第一次下发之前处于 unconfigured，桌面 Chromium 的连接一律回 503（失败关闭）；代理模式下出错回 502 / 504 / 503，
+// 从不改走直连。
 //
 // 策略对 orb 内所有读系统策略的 Chromium 都生效（设计预览、agent 自己起的 Chromium），转发器按连接来源归属（D5）：
 // 确认是桌面浏览器以外的进程发起的连接一律直连；桌面浏览器的，以及判不出来源的，跟随当前出口（宁可走代理也不漏到直连）。
@@ -55,10 +57,22 @@ const (
 	networkServiceArg = "--utility-sub-type=network.mojom.NetworkService"
 	// proxyErrorHeader 是转发器出错时给 Chromium 的回应头，值为错误码。
 	proxyErrorHeader = "X-Oryn-Proxy-Error"
+	// proxyOpenTimeout 是在 link 上打开 browser_proxy 流的上限。
+	proxyOpenTimeout = 10 * time.Second
+	// proxyReplyMax 是 browser_proxy 流应答行的字节上限。
+	proxyReplyMax = 4096
+)
+
+// 代理模式的等待上限（变量仅为测试可缩短；生产代码不修改）：
+//   - proxyLinkWait：link 不在时新连接等待重连的上限，之后回 link_down（不改走直连）；
+//   - proxyReplyTimeout：等 orynd 应答行（含它拨上游代理）的上限，超时回 504。
+var (
+	proxyLinkWait     = 10 * time.Second
+	proxyReplyTimeout = 25 * time.Second
 )
 
 // proxyError 是转发器拒绝或拨号失败时的回应：status 是给 Chromium 的状态码，code 进 X-Oryn-Proxy-Error 头；
-// report 为真的错误同时记进 lastErr、经 desktop.state 上报（代理模式下的上游错误，S5）。
+// report 为真的错误（出口本身的问题：上游代理不可达、认证失败、额度不足、link 不在等）同时记进 lastErr、经 desktop.state 上报。
 type proxyError struct {
 	status    int
 	code, msg string
@@ -70,6 +84,10 @@ func (e *proxyError) Error() string { return "browser proxy: " + e.code + ": " +
 var (
 	// errProxyUnconfigured：还没收到 desktop.proxy（或本版本不能照办的配置），桌面 Chromium 的连接失败关闭。
 	errProxyUnconfigured = &proxyError{status: http.StatusServiceUnavailable, code: "proxy_unconfigured", msg: "the desktop browser egress is not configured"}
+	// errProxyLinkDown：代理模式下与控制面的 link 不在（等了 proxyLinkWait）或打开流失败；不改走直连。
+	errProxyLinkDown = &proxyError{status: http.StatusBadGateway, code: "link_down", msg: "the link to the control plane is down; the egress proxy is unavailable", report: true}
+	// errProxyReplyTimeout：orynd 没有在 proxyReplyTimeout 内应答（多半是上游代理拨不通）。
+	errProxyReplyTimeout = &proxyError{status: http.StatusGatewayTimeout, code: "proxy_unreachable", msg: "the egress proxy did not answer in time", report: true}
 	// errProxySwitched：拨号期间出口配置变了，按旧配置拨通的连接作废（Chromium 重试时按新配置建立）。
 	errProxySwitched = &proxyError{status: http.StatusBadGateway, code: "proxy_switched", msg: "the desktop browser egress changed during the dial"}
 )
@@ -99,6 +117,90 @@ func (r *Runtime) browserProxyChanged() {
 		d.proxyChanged()
 	}
 }
+
+// openProxyStream 是代理模式的拨号：等 link 至多 proxyLinkWait（否则 link_down），在其上开一条 browser_proxy 流
+// （流头带 target），读出 orynd 的应答行（至多 proxyReplyTimeout，超时 504）。ok=false 时按应答的错误码回 proxyError：
+// tunnel_limit 503，其余 502；出口本身的问题（上游不可达、认证失败、额度不足、代理已删除等）记进 lastErr。
+// 成功时返回该流（之后是与目标之间的原始字节）。
+func (r *Runtime) openProxyStream(ctx context.Context, target string) (net.Conn, error) {
+	wctx, cancel := context.WithTimeout(ctx, proxyLinkWait)
+	c, err := r.waitConn(wctx)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errProxyLinkDown
+	}
+	octx, cancel := context.WithTimeout(ctx, proxyOpenTimeout)
+	st, err := c.sess.Open(octx, link.StreamHeader{T: link.StreamBrowserProxy, Target: target})
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		r.log.Debug("browser proxy: open stream failed", "err", err)
+		return nil, errProxyLinkDown
+	}
+	_ = st.SetReadDeadline(time.Now().Add(proxyReplyTimeout))
+	stop := context.AfterFunc(ctx, func() { _ = st.SetReadDeadline(time.Unix(1, 0)) })
+	line, err := st.ReadLine(proxyReplyMax)
+	stopped := stop()
+	if err != nil {
+		_ = st.Close()
+		var ne net.Error
+		switch {
+		case !stopped || ctx.Err() != nil:
+			return nil, context.Cause(ctx)
+		case errors.As(err, &ne) && ne.Timeout():
+			return nil, errProxyReplyTimeout
+		}
+		return nil, errProxyLinkDown
+	}
+	var rep apigen.LinkBrowserProxyReply
+	if err := json.Unmarshal(line, &rep); err != nil {
+		_ = st.Close()
+		return nil, &proxyError{status: http.StatusBadGateway, code: "internal", msg: "invalid reply from the control plane", report: true}
+	}
+	if !rep.Ok {
+		_ = st.Close()
+		return nil, replyError(rep)
+	}
+	_ = st.SetReadDeadline(time.Time{})
+	return &proxyStream{Stream: st}, nil
+}
+
+// replyError 把 orynd 对 browser_proxy 流的拒绝转成给 Chromium 的回应：tunnel_limit 503，其余 502。只针对单个目标的拒绝
+// （target_denied、invalid_target）与 orbd 配置过时（proxy_off，控制面随后会重新下发）不算出口故障，不记进 lastErr。
+func replyError(rep apigen.LinkBrowserProxyReply) *proxyError {
+	e := &proxyError{status: http.StatusBadGateway, code: "internal", msg: "the egress proxy refused the connection", report: true}
+	if rep.Code != nil && *rep.Code != "" {
+		e.code = *rep.Code
+	}
+	if rep.Message != nil && *rep.Message != "" {
+		e.msg = *rep.Message
+	}
+	switch e.code {
+	case "tunnel_limit":
+		e.status = http.StatusServiceUnavailable
+	case "target_denied", "invalid_target", "proxy_off":
+		e.report = false
+	}
+	return e
+}
+
+// proxyStream 是经 link 的一条出口连接。Close 是整条关闭：link.Stream.Close 只半关闭写方向，切换出口、Transport 回收
+// 连接时还要让本端的读立即返回；只关写方向用 CloseWrite（隧道里客户端先半关闭时）。
+type proxyStream struct {
+	*link.Stream
+}
+
+func (s *proxyStream) Close() error {
+	_ = s.SetReadDeadline(time.Unix(1, 0))
+	return s.Stream.Close()
+}
+
+func (s *proxyStream) CloseWrite() error { return s.Stream.Close() }
 
 // browserPolicyOK 报告 path 处的 Chromium 受管策略是否把代理固定到端口 port 上的转发器，且关掉了会绕过代理的 UDP：
 // ProxyMode 为 fixed_servers、ProxyServer 是 http 且端口为 port、QuicAllowed 为 false、WebRtcIPHandling 为
@@ -143,6 +245,9 @@ type browserProxy struct {
 	attribute func(remote *net.TCPAddr) connOrigin
 	// dialDirect 是直连拨号（缺省 net.Dialer{Timeout: browserProxyDialTimeout}）。
 	dialDirect func(ctx context.Context, network, addr string) (net.Conn, error)
+	// openProxy 是代理模式的拨号：在 link 上开 browser_proxy 流并读出 orynd 的应答（Runtime.openProxyStream）；
+	// nil（测试里单独构造的转发器）时代理模式回 link_down。
+	openProxy func(ctx context.Context, target string) (net.Conn, error)
 	// onChange 在需要上报的状态（模式、代理名、来源、错误码）变化后调用，调用时不持锁。
 	onChange func()
 	// http 上游按来源分两组：跟随出口的（桌面与判不出来源的）与一律直连的（别的进程）。两组的空闲连接不能混用，
@@ -259,8 +364,8 @@ func (p *browserProxy) changed() {
 	}
 }
 
-// configure 处理 ctl desktop.proxy。代理模式经 link 的 browser_proxy 流实现（S5），本版本收到 mode=proxy 时转为
-// unconfigured（失败关闭：不留在旧出口上），并回 invalid_params。
+// configure 处理 ctl desktop.proxy：direct 由转发器直连；proxy 经 link 交 orynd 拨所选代理（proxyName 只用于展示与判断是否
+// 切换，代理已不存在时省略）。
 func (p *browserProxy) configure(params apigen.LinkCtlDesktopProxyParams) (any, error) {
 	if !params.Source.Valid() {
 		return nil, ctlErr(link.CodeInvalidParams, "unknown source %q", params.Source)
@@ -270,8 +375,12 @@ func (p *browserProxy) configure(params apigen.LinkCtlDesktopProxyParams) (any, 
 		p.apply(apigen.OrbDesktopProxyModeDirect, "", params.Source)
 		return apigen.LinkCtlOkResult{Ok: true}, nil
 	case apigen.LinkCtlDesktopProxyModeProxy:
-		p.apply(apigen.OrbDesktopProxyModeUnconfigured, "", "")
-		return nil, ctlErr(link.CodeInvalidParams, "proxy mode is not supported by this orbd; the desktop browser egress is now unconfigured")
+		name := ""
+		if params.ProxyName != nil {
+			name = *params.ProxyName
+		}
+		p.apply(apigen.OrbDesktopProxyModeProxy, name, params.Source)
+		return apigen.LinkCtlOkResult{Ok: true}, nil
 	}
 	return nil, ctlErr(link.CodeInvalidParams, "unknown mode %q", params.Mode)
 }
@@ -334,22 +443,28 @@ func (p *browserProxy) noteResult(gen uint64, err error) {
 
 // dial 按来源与当前出口拨 target（host:port），返回连接与拨号时的 gen：
 //   - originOther（确认是桌面浏览器以外的进程）：一律直连，与出口无关；
-//   - originDesktop 与 originUnknown：按当前出口。unconfigured 回 errProxyUnconfigured，绝不改走直连。
+//   - originDesktop 与 originUnknown：按当前出口。unconfigured 回 errProxyUnconfigured；proxy 经 link 走 orynd，
+//     出错时回对应的 proxyError，绝不改走直连。
 func (p *browserProxy) dial(ctx context.Context, target string, origin connOrigin) (net.Conn, uint64, error) {
 	p.mu.Lock()
-	mode, gen := p.mode, p.gen
+	mode, gen, direct, open := p.mode, p.gen, p.dialDirect, p.openProxy
 	p.mu.Unlock()
 	if origin == originOther {
-		c, err := p.dialDirect(ctx, "tcp", target)
+		c, err := direct(ctx, "tcp", target)
 		return c, gen, err
 	}
 	var c net.Conn
 	var err error
 	switch mode {
 	case apigen.OrbDesktopProxyModeDirect:
-		c, err = p.dialDirect(ctx, "tcp", target)
+		c, err = direct(ctx, "tcp", target)
+	case apigen.OrbDesktopProxyModeProxy:
+		if open == nil {
+			err = errProxyLinkDown
+		} else {
+			c, err = open(ctx, target)
+		}
 	default:
-		// unconfigured；proxy 在本版本不会被设上（configure 转为 unconfigured），由 S5 在这里经 link 开 browser_proxy 流。
 		err = errProxyUnconfigured
 	}
 	p.noteResult(gen, err)
@@ -495,8 +610,9 @@ func (p *browserProxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(done)
 		_, _ = io.Copy(up, down)
-		if tc, ok := up.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
+		// 半关闭：直连的 TCP 连接与经 link 的流都能只关写方向，对端读到 EOF 后仍可把剩余数据发完
+		if cw, ok := up.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
 		} else {
 			_ = up.Close()
 		}

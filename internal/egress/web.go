@@ -307,8 +307,8 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 }
 
-// publicAddr 报告 a 是否是可经正向代理连接的公网地址。
-func publicAddr(a netip.Addr) bool {
+// PublicAddr 报告 a 是否是可经正向代理连接的公网地址（M36 浏览器出口代理也用它拒绝非公网 IP 字面量目标）。
+func PublicAddr(a netip.Addr) bool {
 	a = a.Unmap()
 	if !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsMulticast() || a.IsUnspecified() {
@@ -320,7 +320,7 @@ func publicAddr(a netip.Addr) bool {
 // publicOnly 是 net.Dialer.Control：在连接建立前检查实际要连的 IP（域名解析之后），不是公网地址就中止。
 func publicOnly(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
-	if err != nil || !publicAddr(ap.Addr()) {
+	if err != nil || !PublicAddr(ap.Addr()) {
 		return errNotPublic
 	}
 	return nil

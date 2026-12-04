@@ -149,10 +149,20 @@ func (s *Service) applyDesktop(ctx context.Context, orbID string, st apigen.Link
 				OrbID: orbID, DisplayReady: b2i(st.DisplayReady), Browser: string(st.Browser), Dirty: dirty, Control: control, Now: now,
 			})
 		}
-		return q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{
+		if err := q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{
 			OrbID: orbID, DisplayReady: b2i(st.DisplayReady), Browser: string(st.Browser), Dirty: dirty, Control: control,
 			Apps: desktopList(st.Apps, maxDesktopApps), Windows: desktopList(st.Windows, maxDesktopWindows), Now: now,
-		})
+		}); err != nil {
+			return err
+		}
+		// 转发器状态（M36）同 apps / windows 只认通知；只在 hello 含 browser-proxy 时记下（非 NULL 即 OrbDesktop.proxy.supported），
+		// 跑着转发器但镜像策略不指向它的 orbd（旧镜像、process provider 宿主机）记 NULL
+		var proxyState *string
+		if st.Proxy != nil && s.linkHasFeature(orbID, FeatureBrowserProxy) {
+			b, _ := json.Marshal(st.Proxy)
+			proxyState = new(string(b))
+		}
+		return q.SetOrbDesktopProxyState(ctx, db.SetOrbDesktopProxyStateParams{OrbID: orbID, ProxyState: proxyState, Now: now})
 	})
 	if errors.Is(err, errOrbDeletedTx) {
 		return
@@ -336,6 +346,9 @@ func DesktopView(ctx context.Context, q *db.Queries, orbID string) (*apigen.OrbD
 	}
 	out.Apps = desktopListOf[apigen.OrbDesktopApp](d.Apps)
 	out.Windows = desktopListOf[apigen.OrbDesktopWindow](d.Windows)
+	if out.Proxy, err = desktopProxyView(ctx, q, d); err != nil {
+		return nil, err
+	}
 	if d.ProfileID == nil {
 		return out, nil
 	}
