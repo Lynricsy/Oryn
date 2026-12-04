@@ -15,10 +15,12 @@ beforeAll(async () => {
 	DTS = fs.readFileSync("src/omp/rpc-types.d.ts", "utf8");
 });
 
-/** 接口体内第一处 `type:` 的字符串字面量；`typeof CONST` 按同文件的 `declare const CONST = "…"` 解析。 */
+/** 接口体内第一处 `type:` 的字符串字面量；`typeof CONST` 按同文件的 `declare const CONST = "…"` 解析。
+ * 打包器给同名声明加的 `$1` 后缀要转义，否则 `$` 在正则里成了行尾。 */
 function entryTypeOf(name: string): string | undefined {
+	const escaped = name.replace(/[$]/g, "\\$");
 	const decl = new RegExp(
-		`^(?:export )?interface ${name}\\b[^{]*\\{([\\s\\S]*?)^\\}`,
+		`^(?:export )?interface ${escaped}\\b[^{]*\\{([\\s\\S]*?)^\\}`,
 		"m",
 	).exec(DTS);
 	const body = decl?.[1];
@@ -88,6 +90,9 @@ describe("omp 扩展 UI 请求方法都已归类", () => {
 				"setTitle",
 				"set_editor_text",
 				"open_url",
+				"setWorkingMessage",
+				"setPanel",
+				"customView",
 			].sort(),
 		);
 	});

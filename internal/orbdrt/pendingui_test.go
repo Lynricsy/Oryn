@@ -10,6 +10,8 @@ func TestPendingUIReplay(t *testing.T) {
 	var p pendingUI
 	p.observeOut([]byte(`{"type":"extension_ui_request","id":"a","method":"select"}`))
 	p.observeOut([]byte(`{"type":"extension_ui_request","id":"n","method":"notify"}`))
+	p.observeOut([]byte(`{"type":"extension_ui_request","id":"w","method":"setWorkingMessage","message":"busy"}`))
+	p.observeOut([]byte(`{"type":"extension_ui_request","id":"p","method":"setPanel","position":"footer","lines":["x"]}`))
 	p.observeOut([]byte(`{"type":"extension_ui_request","id":"b","method":"form"}`))
 	p.observeOut([]byte(`{"type":"extension_ui_request","id":"c","method":"ask"}`))
 	p.observeOut([]byte(`{"type":"plan_proposal","title":"x"}`))
