@@ -145,11 +145,42 @@ type OrbRollback struct {
 // 须在服务对外可用之前调用。
 func (s *Service) SetHandOver(h ProfileHandOver) { s.handOver = h }
 
-// StartSwaps 续作控制面重启前未结束的搬迁（recoverSwaps），并开始周期性回收保留期已过的旧 orb（retainSweep）。
-// 须在 SetHandOver 之后、服务对外可用之前调用一次：续作可能直接走到改绑，改绑要用到 Profile 移交。
+// StartSwaps 先做启动对账（unbindDeletedOrbs：线程与重启前已删、但 deleted 事件丢失的 orb 解绑），再续作控制面重启前
+// 未结束的搬迁（recoverSwaps），并开始周期性回收保留期已过的旧 orb（retainSweep）。
+// 须在 SetHandOver、SetWorkspaceArchives、SetReclaimer 之后、服务对外可用之前调用一次：续作可能直接走到改绑，改绑要用到
+// Profile 移交；对账可能为删盘窗口里暂持了消息的线程启动恢复，要用到归档服务。
 func (s *Service) StartSwaps() {
-	s.go_(s.recoverSwaps)
+	s.go_(func(ctx context.Context) {
+		// 对账先于续作：恢复的改绑（RebindArchivedThreadsCAS）要求归档上的全部线程都已解绑（orb_id IS NULL），仍指着
+		// 已删 orb 的线程会让续作的恢复以 threads_changed 失败；而已删的 orb 是终态，不会有搬迁需要线程继续指着它。
+		s.unbindDeletedOrbs(ctx)
+		s.recoverSwaps(ctx)
+	})
 	s.go_(s.retainLoop)
+}
+
+// unbindDeletedOrbs 是启动对账：orb 的 deleted 已提交（orbs.transitionTx）、事件还没送到线程服务时控制面重启，那台 orb 上
+// 的线程仍指着它（orbs 启动只扫活着的 orb，不会补发事件）。这样的线程永远不会解绑：挂着归档的恢复回 conflict、删盘窗口
+// 里暂持的消息永远不放出。为每台这样的 orb 排入一个重读事件（orbEventResync），与 deleted 事件走同一条路径
+// （handleOrbEvent：解绑、推送、为暂持了消息的线程启动恢复），等它们处理完才返回。
+// 经事件队列处理，与之后到达的真实事件串行；解绑后 ListThreadsByOrb 再查不到这些线程，重复的 deleted 事件不再动它们。
+func (s *Service) unbindDeletedOrbs(ctx context.Context) {
+	orbIDs, err := s.st.Q.ListDeletedOrbsWithThreads(ctx)
+	if err != nil {
+		slog.Warn("threads: 读取仍有线程指着的已删 orb 失败", "err", err)
+		return
+	}
+	if len(orbIDs) == 0 {
+		return
+	}
+	for _, id := range orbIDs {
+		slog.Info("threads: 启动对账：线程仍指着已删的 orb，补做解绑", "orb", id)
+		s.events.push(OrbEvent{OrbID: id, Kind: orbEventResync})
+	}
+	select {
+	case <-s.events.barrier():
+	case <-ctx.Done():
+	}
 }
 
 // swapFailure 是让搬迁以 failed 结束的阶段错误。

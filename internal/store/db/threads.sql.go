@@ -468,6 +468,36 @@ func (q *Queries) ListAllThreadLabels(ctx context.Context) ([]ThreadLabel, error
 	return items, nil
 }
 
+const listDeletedOrbsWithThreads = `-- name: ListDeletedOrbsWithThreads :many
+SELECT DISTINCT o.id FROM threads t JOIN orbs o ON o.id = t.orb_id WHERE o.state = 'deleted' ORDER BY o.id
+`
+
+// Startup reconciliation (threads.unbindDeletedOrbs): deleted orbs that threads still point at. The deleted transition
+// committed but the control plane stopped before its event was handled, so nothing cleared those threads' orb_id.
+// Orbs are only soft-deleted, and threads.orb_id is ON DELETE SET NULL, so a missing orb row cannot leave such a thread.
+func (q *Queries) ListDeletedOrbsWithThreads(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listDeletedOrbsWithThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScheduleThreads = `-- name: ListScheduleThreads :many
 SELECT id, state, pinned, orb_id FROM threads
 WHERE schedule_id = CAST(?1 AS TEXT) AND archived_at IS NULL

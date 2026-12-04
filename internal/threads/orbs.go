@@ -57,6 +57,10 @@ const (
 	OrbEventPool = "pool"
 )
 
+// orbEventResync 是线程服务自己排入的事件（不来自 orbs）：按库里的当前行重读 orb 状态，走 handleOrbEvent 的同一条路径。
+// 启动对账（unbindDeletedOrbs）用它补上重启时丢失的 deleted 事件。
+const orbEventResync = "resync"
+
 // OrbCreate 是新建 orb 的参数（对应 orbs.CreateParams）；空 Provider / Type 由 orbs 按 C3 规则取默认。
 // 字段须与 orbs.CreateParams 逐一相同（适配器直接做类型转换）。
 type OrbCreate struct {
