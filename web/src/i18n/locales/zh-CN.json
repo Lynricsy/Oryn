@@ -788,6 +788,74 @@
 		"imageLoadFailed": "图片加载失败",
 		"imageZoomHint": "点击查看大图",
 		"timeLeft": "{{s}} 秒",
+		"gate": {
+			"head": "守门人：这个动作要你批准",
+			"waitedLabel": "已等待",
+			"waitedJustNow": "刚刚亮起",
+			"internal": "内部",
+			"external": "外部",
+			"newAddress": "新地址",
+			"source": {
+				"owner_identity": "你自己的身份",
+				"owner_mentioned": "你提到过",
+				"seen_in_tool_results": "工具结果里出现过",
+				"unseen": "来历不明"
+			},
+			"floor": "底线：{{category}}",
+			"floorKind": {
+				"financial": "付款或签约",
+				"account_security": "账号与安全",
+				"deletion": "无法挽回的删除",
+				"tool_rule": "你设为每次都问的工具"
+			},
+			"warning": {
+				"irreversible": "无法撤销",
+				"account_security": "改登录或安全设置",
+				"shares_outside": "把数据共享到对话之外",
+				"over_quota": "超出限额",
+				"over_quota_kind": "超出限额：{{quota}}"
+			},
+			"quota": {
+				"hourly": "每小时对外调用数",
+				"new_recipients_daily": "每天新收件人数",
+				"per_message": "单条消息收件人数"
+			},
+			"reviewError": "守门人的审查没完成（{{error}}）。这不代表动作有问题，请你自己判断。",
+			"surface": {
+				"mcp": "MCP 工具",
+				"oryn": "Oryn 接口"
+			},
+			"audience": "受众",
+			"recipients_one": "收件人 {{count}} 个",
+			"recipients_other": "收件人 {{count}} 个",
+			"internalCount_one": "内部 {{count}}",
+			"internalCount_other": "内部 {{count}}",
+			"externalCount_one": "外部 {{count}}",
+			"externalCount_other": "外部 {{count}}",
+			"newCount_one": "新地址 {{count}} 个",
+			"newCount_other": "新地址 {{count}} 个",
+			"whoSeesIt": "谁会看到",
+			"targets": "目标",
+			"sources": "来源",
+			"sourceCount": "{{source}} {{n}}",
+			"triggerLabel": "触发",
+			"trigger": {
+				"owner": "你亲自发的消息",
+				"schedule": "定时「{{name}}」",
+				"automatic": "自动消息（回报或触发规则）",
+				"automaticLabel": "自动消息：{{label}}"
+			},
+			"argsTruncated": "参数太长，卡上看不全，只能拒绝。",
+			"args": "参数全文",
+			"option": {
+				"approve": "批准一次",
+				"remember": "批准并记住",
+				"deny": "拒绝"
+			},
+			"rememberQuote": "「{{text}}」",
+			"rememberSchedule": "只对这个定时生效",
+			"rememberGlobal": "存进你的全局允许说明"
+		},
 		"validation": {
 			"required": "此项为必填",
 			"number": "请输入有效数字",
@@ -6212,7 +6280,8 @@
 			"add_todo": "添加项目待办",
 			"update_profile": "修改自己的身份",
 			"set_effort": "调整自己的思考强度",
-			"write_skill": "修改自己的技能"
+			"write_skill": "修改自己的技能",
+			"gate_review": "守门人审查"
 		}
 	},
 	"schedule": {

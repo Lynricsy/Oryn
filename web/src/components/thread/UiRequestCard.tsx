@@ -1,5 +1,6 @@
 /**
- * 停靠在输入坞托盘里的 extension UI 对话框（select / confirm / input / editor / ask / askDialog / form）。
+ * 停靠在输入坞托盘里的 extension UI 对话框（select / confirm / input / editor / ask / askDialog / form），
+ * 以及控制面挂出的守门人卡（select + `oryn.action = "gate_review"`，见 GateReviewCard）。
  * 多端镜像：每个订阅者都显示同一请求；任一端作答后控制面广播 `ui.resolved`，其余端自动关闭（先答者生效）。
  * `ask` 超时：回 `{cancelled, timedOut}`，由 omp 取 recommended。
  */
@@ -13,6 +14,7 @@ import {
 	DESKTOP_ASK_SKIP,
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
+import { parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import type {
 	AskQuestion,
@@ -28,6 +30,7 @@ import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Radio, TextArea, TextInput } from "../ui/primitives";
 import { AskFormBody } from "./AskFormView";
+import { GateReviewBody } from "./GateReviewCard";
 import { RuleCard } from "./RuleCard";
 
 /** 选项行：细描边半透明底，选中时强调色描边 + 浅强调底。 */
@@ -520,13 +523,26 @@ export function UiRequestCard({
 			timedOut: true,
 		}),
 	);
+	// 守门人卡（M42）：select 帧带 `oryn.action = "gate_review"`；不认识的 action 照常走 select 卡
+	const gate = req.method === "select" ? parseGateCard(req) : null;
 	const desk =
-		req.method === "select" ? parseDesktopAsk(req.title, req.options) : null;
-	const isForm = req.method === "form";
+		req.method === "select" && !gate
+			? parseDesktopAsk(req.title, req.options)
+			: null;
+	// 表单与守门人卡自己排正文与底栏
+	const ownLayout = req.method === "form" || gate !== null;
 	let body: ReactNode = null;
 	switch (req.method) {
 		case "select":
-			body = desk ? (
+			body = gate ? (
+				<GateReviewBody
+					req={req}
+					card={gate}
+					answer={(value) =>
+						answer({ type: "extension_ui_response", id: req.id, value })
+					}
+				/>
+			) : desk ? (
 				<DesktopAskBody req={req} reason={desk.reason} answer={answer} />
 			) : (
 				<SelectBody req={req} answer={answer} />
@@ -554,11 +570,13 @@ export function UiRequestCard({
 	// 标题可能是多行：Core 在 RPC 下没有审批对话框，工具审批走 select，整段提示（`Allow tool: …` + 参数）
 	// 都在 title 里。标题栏只放首行，其余作正文，免得命令 / 路径被截掉、盲批。
 	const [head = "", ...more] = (
-		desk
-			? t("deskPanel.control.askTitle", {
-					kind: t(`deskPanel.control.kind.${desk.kind}`),
-				})
-			: (orynConfirmTitle(req) ?? titleOf(req, t))
+		gate
+			? t("ui.gate.head")
+			: desk
+				? t("deskPanel.control.askTitle", {
+						kind: t(`deskPanel.control.kind.${desk.kind}`),
+					})
+				: (orynConfirmTitle(req) ?? titleOf(req, t))
 	).split("\n");
 	const detail = more
 		.join("\n")
@@ -568,11 +586,26 @@ export function UiRequestCard({
 		<div
 			role="dialog"
 			aria-label={head}
+			data-gate-prominent={gate?.prominent ? "" : undefined}
 			className="flex max-h-[58dvh] flex-col overflow-hidden"
 		>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
-				<span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-accent-soft text-accent">
-					<Icon name={desk ? "monitor" : "message"} size={12} weight="fill" />
+				<span
+					className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${gate?.prominent ? "bg-warn/15 text-warn-ink" : "bg-accent-soft text-accent"}`}
+				>
+					<Icon
+						name={
+							gate
+								? gate.prominent
+									? "octagonAlert"
+									: "shield"
+								: desk
+									? "monitor"
+									: "message"
+						}
+						size={12}
+						weight="fill"
+					/>
 				</span>
 				<h3
 					className="min-w-0 flex-1 truncate font-medium text-fg text-sm"
@@ -590,7 +623,8 @@ export function UiRequestCard({
 						{t("ui.timeLeft", { s: left })}
 					</Badge>
 				)}
-				{!isForm && (
+				{/* 守门人卡的「拒绝」就是取消的效果，不再另给「忽略」 */}
+				{!ownLayout && (
 					<Button
 						size="sm"
 						variant="ghost"
@@ -606,7 +640,7 @@ export function UiRequestCard({
 					</Button>
 				)}
 			</div>
-			{isForm ? (
+			{ownLayout ? (
 				body
 			) : (
 				<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">

@@ -51,6 +51,8 @@ import {
 	projects as fixtureProjects,
 	runners as fixtureRunners,
 	threads as fixtureThreads,
+	GATE_CARD_THREAD,
+	gateCardRequest,
 	M96_IDS,
 	M96_ROLE_THREAD_MODEL,
 	MAIN_THREAD,
@@ -1072,6 +1074,8 @@ export class MockServer {
 				options: ["允许一次", "本会话总是允许", "拒绝"],
 			},
 		]);
+		// 主线上待答的守门人卡（M42）
+		this.pendingUi.set(GATE_CARD_THREAD, [gateCardRequest]);
 		this.seedShares();
 	}
 

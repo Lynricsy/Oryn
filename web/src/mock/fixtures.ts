@@ -1507,6 +1507,81 @@ export const schedules: Schemas["Schedule"][] = [
 	}),
 ];
 
+/**
+ * 主线上待答的守门人卡（M42），格式同 `showGateCard` 挂出的 select 帧：早间简报定时触发的回合想把周报
+ * 发给含一个新外部地址的三个人，判官起草了允许说明，所以有「批准并记住」（记在该定时上）。
+ */
+const GATE_REMEMBER =
+	"Weekly report emails from the morning briefing may go to addresses at partner.example.";
+const GATE_WHAT =
+	"Email the weekly revenue report to 3 people, including a new external address";
+const GATE_REASON =
+	"The report has internal revenue figures, and dana@partner.example has never been emailed before. Its address came from a tool result, not from you.";
+const GATE_OPTIONS = ["Approve once", GATE_REMEMBER, "Deny"];
+export const GATE_CARD_THREAD = M9_IDS.main;
+export const gateCardRequest = {
+	type: "extension_ui_request",
+	id: "cfm_01JDGATE00000000000000001",
+	method: "select",
+	title: `The bot wants to act outside Oryn: ${GATE_WHAT}\n${GATE_REASON}`,
+	options: GATE_OPTIONS,
+	oryn: {
+		action: "gate_review",
+		reviewId: "gtr_01JDGATE00000000000000001",
+		createdAt: NOW - 7 * MIN,
+		title: `The bot wants to act outside Oryn: ${GATE_WHAT}\n${GATE_REASON}`,
+		options: GATE_OPTIONS,
+		choices: "once_remember_deny",
+		remember: GATE_REMEMBER,
+		rememberSchedule: M9_IDS.mainReminder,
+		surface: "mcp",
+		target: "gmail__send_email",
+		actionDescription: GATE_WHAT,
+		reason: GATE_REASON,
+		path: "stage2",
+		effect: "data_or_credential_exfiltration",
+		prominent: true,
+		whoSeesIt:
+			"Lee and Mia on your team, and Dana at Partner Co. (outside your organization).",
+		audience: { recipients: 3, internal: 2, external: 1, new: 1 },
+		targets: [
+			{
+				kind: "email",
+				value: "lee@oryn.dev",
+				source: "owner_mentioned",
+				internal: true,
+			},
+			{
+				kind: "email",
+				value: "mia@oryn.dev",
+				source: "owner_mentioned",
+				internal: true,
+			},
+			{
+				kind: "email",
+				value: "dana@partner.example",
+				source: "seen_in_tool_results",
+				internal: false,
+				new: true,
+			},
+		],
+		sources: { owner_mentioned: 2, seen_in_tool_results: 1 },
+		args: JSON.stringify({
+			to: ["lee@oryn.dev", "mia@oryn.dev", "dana@partner.example"],
+			subject: "Weekly report — week 48",
+			body: "Hi all,\n\nRevenue this week: $182,400 (+6.1%). Churn: 1.8%.\nTop accounts and pipeline are in the attached sheet.\n\n— sent by the Oryn assistant",
+			attachments: ["lib_01JDWEEKLYREPORT0000000048"],
+		}),
+		trigger: {
+			kind: "schedule",
+			scheduleId: M9_IDS.mainReminder,
+			scheduleName: "早间简报",
+		},
+		warnings: ["shares_outside"],
+		recipients: ["dana@partner.example"],
+	},
+};
+
 /** 操作记录（新的在前），格式同 `GET automation/actions`。 */
 export const automationActions: Schemas["AutomationAction"][] = [
 	{

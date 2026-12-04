@@ -788,6 +788,74 @@
 		"imageLoadFailed": "Failed to load image",
 		"imageZoomHint": "Click to zoom",
 		"timeLeft": "{{s}}s",
+		"gate": {
+			"head": "Gate: this action needs your approval",
+			"waitedLabel": "Waiting",
+			"waitedJustNow": "Just now",
+			"internal": "internal",
+			"external": "external",
+			"newAddress": "new",
+			"source": {
+				"owner_identity": "your own identity",
+				"owner_mentioned": "you mentioned it",
+				"seen_in_tool_results": "seen in tool results",
+				"unseen": "unknown origin"
+			},
+			"floor": "Hard limit: {{category}}",
+			"floorKind": {
+				"financial": "payment or commitment",
+				"account_security": "account and security",
+				"deletion": "permanent deletion",
+				"tool_rule": "a tool you set to always ask"
+			},
+			"warning": {
+				"irreversible": "Can't be undone",
+				"account_security": "Changes sign-in or security settings",
+				"shares_outside": "Shares data outside the conversation",
+				"over_quota": "Over limit",
+				"over_quota_kind": "Over limit: {{quota}}"
+			},
+			"quota": {
+				"hourly": "outside calls per hour",
+				"new_recipients_daily": "new recipients per day",
+				"per_message": "recipients per message"
+			},
+			"reviewError": "The gate couldn't finish its review ({{error}}). That doesn't mean the action is a problem; use your own judgment.",
+			"surface": {
+				"mcp": "MCP tool",
+				"oryn": "Oryn API"
+			},
+			"audience": "Audience",
+			"recipients_one": "{{count}} recipient",
+			"recipients_other": "{{count}} recipients",
+			"internalCount_one": "{{count}} internal",
+			"internalCount_other": "{{count}} internal",
+			"externalCount_one": "{{count}} external",
+			"externalCount_other": "{{count}} external",
+			"newCount_one": "{{count}} new address",
+			"newCount_other": "{{count}} new addresses",
+			"whoSeesIt": "Who sees it",
+			"targets": "Targets",
+			"sources": "Sources",
+			"sourceCount": "{{source}} {{n}}",
+			"triggerLabel": "Triggered by",
+			"trigger": {
+				"owner": "Your own message",
+				"schedule": "Schedule “{{name}}”",
+				"automatic": "Automatic message (report or trigger rule)",
+				"automaticLabel": "Automatic message: {{label}}"
+			},
+			"argsTruncated": "The arguments are too long to show in full, so this can only be denied.",
+			"args": "Full arguments",
+			"option": {
+				"approve": "Approve once",
+				"remember": "Approve and remember",
+				"deny": "Deny"
+			},
+			"rememberQuote": "“{{text}}”",
+			"rememberSchedule": "Only for this schedule",
+			"rememberGlobal": "Saved to your global allow instructions"
+		},
 		"validation": {
 			"required": "This field is required",
 			"number": "Enter a valid number",
@@ -6212,7 +6280,8 @@
 			"add_todo": "Added a project todo",
 			"update_profile": "Changed its own identity",
 			"set_effort": "Changed its own thinking level",
-			"write_skill": "Changed one of its skills"
+			"write_skill": "Changed one of its skills",
+			"gate_review": "Gate review"
 		}
 	},
 	"schedule": {
