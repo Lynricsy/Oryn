@@ -89,3 +89,63 @@ func TestColdMirrorThenUnpushed(t *testing.T) {
 		return err == nil && row.State == workstate.StatePushed
 	}, 20*time.Second, 20*time.Millisecond)
 }
+
+// blockingRepos 让 head == slow 的核对卡在 HeadReach 里，直到 release 关闭；其它 head 立即判为已推送。
+type blockingRepos struct {
+	slow    string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingRepos) HeadReach(ctx context.Context, _, head, _ string, _ []string, _ bool) (repos.Reach, bool, error) {
+	if head == b.slow {
+		b.entered <- struct{}{}
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return repos.Reach{}, false, ctx.Err()
+		}
+	}
+	return repos.Reach{ReadAt: time.Now().UnixMilli(), Pushed: true}, true, nil
+}
+
+func (*blockingRepos) WarmMirror(context.Context, string) (bool, error) { return false, nil }
+
+func (*blockingRepos) Kick(string) {}
+
+// 核对锁按线程：一个线程的核对卡在慢的 git 读里时，别的线程照常核对；同一线程的下一次核对排在后面，等锁随 ctx 取消。
+func TestCheckLockPerThread(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	pid := "prj_a"
+	require.NoError(t, st.Q.CreateProject(ctx, db.CreateProjectParams{ID: pid, Name: "a", CreatedAt: 1, UpdatedAt: 1}))
+	for _, id := range []string{"A", "B"} {
+		require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{ID: id, ProjectID: &pid, Title: "t", TitleSource: "auto",
+			State: "idle", SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: "work"}))
+	}
+	slow, fast := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	r := &blockingRepos{slow: slow, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	w := workstate.New(st, pubs{})
+	w.SetRepos(r)
+
+	first := make(chan error, 1)
+	go func() { first <- w.Record(ctx, "A", pid, workstate.Sample{Head: slow, SampledAt: 1}) }()
+	<-r.entered // A 的核对卡在 git 读里，持有 A 的锁
+
+	bctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, w.Record(bctx, "B", pid, workstate.Sample{Head: fast, SampledAt: 1}), "B 不等 A")
+	row, err := st.Q.GetThreadWorkState(ctx, "B")
+	require.NoError(t, err)
+	assert.Equal(t, workstate.StatePushed, row.State)
+
+	actx, cancelA := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancelA()
+	err = w.Record(actx, "A", pid, workstate.Sample{Head: slow, SampledAt: 2})
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "同一线程的核对排在后面，等锁随 ctx 取消")
+
+	close(r.release)
+	require.NoError(t, <-first)
+}

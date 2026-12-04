@@ -57,11 +57,11 @@ type Service struct {
 	st  *store.Store
 	pub Publisher
 
-	mu      sync.Mutex
-	checkMu sync.Mutex      // 串行全部核对（见 check）
-	repos   Repos           // SetRepos 之前为 nil：只能给出 unverified
-	dirty   map[string]bool // 待重新核对的项目
-	wake    chan struct{}
+	mu    sync.Mutex
+	locks threadLocks     // 每线程的核对锁（见 check）
+	repos Repos           // SetRepos 之前为 nil：只能给出 unverified
+	dirty map[string]bool // 待重新核对的项目
+	wake  chan struct{}
 }
 
 // New 构造服务；项目仓库服务在它之后构造，经 SetRepos 接上。
@@ -174,10 +174,14 @@ func (s *Service) recheckProject(ctx context.Context, projectID string) error {
 
 // check 读出线程最新的一行采样、核对并写回结论，返回结论（state、未推送数）是否变化；只有读数时间变了时照写、
 // 不算变化，免得托管仓库每次推送都把项目里全部线程推一遍。kick 时镜像比采样旧会请求一次同步。
-// 全部核对经 checkMu 串行：拉取可能在算结论与写回之间完成并触发重新核对，串行保证较晚的结论不被较早的覆盖。
+// 同一线程的核对经 locks 串行：拉取可能在算结论与写回之间完成并触发重新核对，串行保证较晚的结论不被较早的覆盖；
+// 不同线程互不等待（核对里的 git 读可能很慢），等锁随 ctx 取消。
 func (s *Service) check(ctx context.Context, threadID, projectID string, kick bool) (bool, error) {
-	s.checkMu.Lock()
-	defer s.checkMu.Unlock()
+	release, err := s.locks.lock(ctx, threadID)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	row, err := s.st.Q.GetThreadWorkState(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -256,6 +260,47 @@ func (s *Service) verdict(ctx context.Context, row db.ThreadWorkState, projectID
 			r.Kick(projectID)
 		}
 		return StatePending, nil, &at, nil
+	}
+}
+
+// threadLocks 是每线程的核对锁（容量 1 的 chan，等锁能随 ctx 取消），零值可用。没人持有也没人等的线程从表里删掉。
+type threadLocks struct {
+	mu sync.Mutex
+	m  map[string]*threadLock
+}
+
+type threadLock struct {
+	ch   chan struct{}
+	refs int // 持有者与等待者的数目
+}
+
+// lock 等线程的核对锁：ctx 结束返回 ctx.Err()。
+func (l *threadLocks) lock(ctx context.Context, threadID string) (release func(), err error) {
+	l.mu.Lock()
+	if l.m == nil {
+		l.m = map[string]*threadLock{}
+	}
+	e := l.m[threadID]
+	if e == nil {
+		e = &threadLock{ch: make(chan struct{}, 1)}
+		l.m[threadID] = e
+	}
+	e.refs++
+	l.mu.Unlock()
+	select {
+	case e.ch <- struct{}{}:
+		return func() { <-e.ch; l.leave(threadID, e) }, nil
+	case <-ctx.Done():
+		l.leave(threadID, e)
+		return nil, ctx.Err()
+	}
+}
+
+func (l *threadLocks) leave(threadID string, e *threadLock) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e.refs--; e.refs == 0 {
+		delete(l.m, threadID)
 	}
 }
 
