@@ -279,6 +279,8 @@ func (d *DefaultSetup) researchMCPTools(ctx context.Context) (map[string][]strin
 // coordinatorMCP 把全局 mcp.json 里助手可用、未被关掉的 HTTP / SSE 服务器写进出站路由（/mcp/m<i>，带鉴权头），
 // 并生成协调宿主的 mcp.json（只有类型与 orynd 代理地址，不含任何头）。research 里名单非空的服务器在路由上带
 // ResearchTools（M26：研究凭据只能调这些工具），其余路由不开放给后台研究。没有可用服务器时不下发该文件；解析失败只记日志。
+// 每个配置名一条路由（M42：守门人按 Name 取工具级覆盖，各名字的请求头互不覆盖）；OAuth 服务器（M43）另带 OAuthKey，
+// 同一地址的几个名字共用一份令牌，MCPRouteUsers 按 OAuthKey 收集要重连的名字。
 func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled map[string]bool, research map[string][]string) error {
 	var env map[string]string
 	if d.Vault != nil {
@@ -301,20 +303,12 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		if plan.Egress.MCP == nil {
 			plan.Egress.MCP = map[string]egress.MCPRoute{}
 		}
+		key := fmt.Sprintf("m%d", n)
+		n++
 		route := egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers}
-		var key string
 		if srv.OAuth {
-			// M43：OAuth 服务器以规范 URL 的路由键为键，令牌由出站代理现取注入（与普通 orb 同一条凭据）；同一地址配了
-			// 多个名字时守门人按第一个名字（M42 的 Name）取设置
-			key = srv.RouteKey
-			route.OAuthKey = srv.RouteKey
-			if prev, ok := plan.Egress.MCP[key]; ok {
-				route.Name, route.Names, route.ResearchTools = prev.Name, prev.Names, prev.ResearchTools
-			}
-			route.Names = append(route.Names, srv.Name)
-		} else {
-			key = fmt.Sprintf("m%d", n)
-			n++
+			// M43：令牌由出站代理按规范 URL 的路由键现取注入（与普通 orb 同一条凭据）
+			route.OAuthKey, route.Names = srv.RouteKey, []string{srv.Name}
 		}
 		if tools := research[srv.Name]; len(tools) > 0 {
 			route.ResearchTools = append(slices.Clone(route.ResearchTools), tools...)

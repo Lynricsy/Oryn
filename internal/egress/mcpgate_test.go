@@ -343,6 +343,53 @@ func TestMCPGateSkipsOpenOrb(t *testing.T) {
 	assert.Equal(t, 1, up.count("tools/call"))
 }
 
+// gateOAuthR 同时实现 OAuth 令牌来源与守门人。
+type gateOAuthR struct {
+	oauthR
+	*fakeMCPGate
+}
+
+// M42 × M43：同一 OAuth 地址的两个名字是两条路由（协调宿主按名字分开），守门人按各自的 Name 取设置：只对第二个名字
+// 禁用的工具，经第一个名字的路由仍列出，经第二个的被剔除；tools/call 交给守门人的是第二个名字。
+func TestMCPGateOAuthAliases(t *testing.T) {
+	up := &fakeMCPUpstream{hits: map[string]int{}}
+	ups := httptest.NewServer(up)
+	defer ups.Close()
+	g := &fakeMCPGate{hidden: map[string]map[string]bool{"notion-b": {"wipe_all": true}}, verdict: MCPVerdict{Text: "Not run"}}
+	srv := httptest.NewServer(NewHandler("orb-c", gateOAuthR{oauthR: oauthR{fakeR: fakeR{pol: Policy{
+		NoGit: true, MCPToken: assistantTok,
+		MCP: map[string]MCPRoute{
+			"m0": {Name: "notion-a", URL: ups.URL + "/mcp", Headers: map[string]string{"X-Workspace": "a"}, OAuthKey: oauthKey, Names: []string{"notion-a"}},
+			"m1": {Name: "notion-b", URL: ups.URL + "/mcp", Headers: map[string]string{"X-Workspace": "b"}, OAuthKey: oauthKey, Names: []string{"notion-b"}},
+		},
+	}}, a: &oauthFake{tok: oauthTok}}, fakeMCPGate: g}))
+	defer srv.Close()
+	tok := SignMCPToken(assistantTok, "thr-1")
+
+	post := func(route, body string) string {
+		t.Helper()
+		req, err := http.NewRequest("POST", srv.URL+"/mcp/"+route, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(MCPTokenHeader, tok)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
+		return string(b)
+	}
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	assert.Contains(t, post("m0", list), "wipe_all")
+	assert.NotContains(t, post("m1", list), "wipe_all")
+
+	assert.Contains(t, post("m1", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wipe_all","arguments":{}}}`), "Not run")
+	calls, _ := g.state()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "notion-b", calls[0].Route.Name)
+	assert.Zero(t, up.count("tools/call"))
+}
+
 // sseEvents 按事件改写：超限的事件原样转交，跨读缓冲的长行也不丢字节。
 func TestSSEEventsPassThrough(t *testing.T) {
 	long := strings.Repeat("x", 100<<10)

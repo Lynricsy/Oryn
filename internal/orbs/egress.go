@@ -165,15 +165,24 @@ func (r egressResolver) MCPTokenRejected(key, tok string) (string, bool) {
 }
 
 // MCPRouteUsers 返回出站策略里引用了 OAuth 路由 key 的 orb 及其 mcp.json 服务器名（M43：授权完成后让这些 orb 里的
-// agent 重连）。只看已缓存的策略：运行中的 orb 在 setup / resume / 热下发时都写过缓存。
+// agent 重连）。按 OAuthKey 收集：普通 orb 以 key 为路由键、几个名字合并在一条路由的 Names 里；协调宿主每个名字一条
+// m<i> 路由（M42）。只看已缓存的策略：运行中的 orb 在 setup / resume / 热下发时都写过缓存。
 func (s *Service) MCPRouteUsers(key string) map[string][]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string][]string{}
 	for orbID, pol := range s.policies {
-		if rt, ok := pol.MCP[key]; ok && rt.OAuthKey != "" && len(rt.Names) > 0 {
-			out[orbID] = slices.Clone(rt.Names)
+		for _, rt := range pol.MCP {
+			if rt.OAuthKey != key || key == "" {
+				continue
+			}
+			for _, n := range rt.Names {
+				if !slices.Contains(out[orbID], n) {
+					out[orbID] = append(out[orbID], n)
+				}
+			}
 		}
+		slices.Sort(out[orbID])
 	}
 	return out
 }

@@ -111,7 +111,7 @@ func (s *Service) ReplayMCP(ctx context.Context, request json.RawMessage) (strin
 		return "", fmt.Errorf("读取协调 orb: %w", err)
 	}
 	for _, rt := range s.policyFor(o.ID).MCP {
-		if rt.Name == req.Server || slices.Contains(rt.Names, req.Server) {
+		if rt.Name == req.Server {
 			// OAuth 路由（M43）现取令牌：路由里只有配置的请求头，令牌由控制面注入
 			var auth func(context.Context, string) (string, error)
 			if s.mcpAuth != nil {

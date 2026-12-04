@@ -4320,6 +4320,6 @@ access_tokens:
 ### 下发改写与出站代理
 
 - 普通 orb（`DefaultSetup.plan`，不含 runner 与协调宿主）：全局 omp-home 与项目层的 `mcp.json` 都经 `agentcfg.RewriteMCP`，env 表为全局 env 密钥并上项目环境变量。OAuth 条目替换为 `{"type": <传输>, "url": "http://127.0.0.1:7811/mcp/<路由键>"}`，保留 `enabled`、`timeout`、`instructions`、`requestIdFormat`；条目的其余请求头（Authorization 除外）展开后进出站路由。没被改写的 OAuth 条目只删掉 `oauth.clientSecret` / `auth.clientSecret`。文件其余字节原样；没有 OAuth 条目时整个文件不变。不是合法 JSON 时原样下发并记日志。
-- 出站策略：`Policy.MCP[<路由键>] = MCPRoute{URL, Headers, OAuthKey: <路由键>, Names: [引用它的服务器名]}`，全局与项目同键合并 `Names`；有 OAuth 路由时 `Policy.MCPOrbOpen = true`：`/mcp/` 不要求 `X-Oryn-MCP-Token`。协调宿主的 `MCPOrbOpen` 恒为假，OAuth 服务器在那里用同一路由键，仍要助手或研究凭据。
+- 出站策略：`Policy.MCP[<路由键>] = MCPRoute{URL, Headers, OAuthKey: <路由键>, Names: [引用它的服务器名]}`，全局与项目同键合并 `Names`；有 OAuth 路由时 `Policy.MCPOrbOpen = true`：`/mcp/` 不要求 `X-Oryn-MCP-Token`，这类免凭据请求不是全局助手，不经守门人（M42）。协调宿主的 `MCPOrbOpen` 恒为假，仍要助手或研究凭据；那里每个配置名一条 `m<i>` 路由（带自己的 `Name` 与请求头，守门人按 `Name` 取工具级覆盖），OAuth 服务器只共享 `OAuthKey`。`MCPRouteUsers(key)` 按 `OAuthKey` 收集各 orb 要重连的服务器名。MCP 工具缓存与批准后的重放对 OAuth 路由同样现取令牌。
 - 转发 OAuth 路由：先 `Resolver.MCPAccessToken(key)` 取令牌（拿不到 → 401 `oryn: <原因>`，原因带 `<public_url>/settings/mcp`，上游收不到请求），去掉入站 `Authorization`，注入 `Authorization: Bearer <令牌>`，令牌加入响应脱敏。请求体先缓冲；上游回 401 时 `MCPTokenRejected` 刷新一次并重放，重放仍 401 或刷新失败时回 401 并去掉 `WWW-Authenticate`（Core 不会在 orb 里自己发起 OAuth）。
 - runner 的下发不改写，`/mcp/` 对 runner 仍一律 403。
