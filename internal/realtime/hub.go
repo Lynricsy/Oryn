@@ -563,6 +563,8 @@ func (c *conn) handle(m clientMsg) {
 // tail > 0 的续传缺口超过 tail 条时同样改为尾窗补发并置 fullReplay：客户端缓存停在很久之前时，逐批补齐整段缺口
 // 要很久才追到当前状态，期间页面一直停在旧状态；尾窗之前的条目照常经 REST 向前翻页。
 // 每批补发的 lastSeq 只到该批实际覆盖的 seq（CP2）：在两批之间断线的客户端以它续传，不会跳过后续条目。
+// 补发区间非空时总以一条 lastSeq = 快照 lastSeq 的 entries 收尾，区间里的条目都已删除（lastSeq 不回退）时也发一条空的：
+// 客户端据此结束「等补发」（Web 的 awaitingReplay），不会一直转圈或停在旧条目上。
 // 快照与补发批次不计入积压预算，改由这里流控：每次订阅（含无需补发的）先等此前的快照与批次大体写出，
 // 慢连接上反复 sub 也只积压约一个窗口加一份快照。等待在线程锁外，且 subscribe 跑在读循环里，只拖慢本连接。
 func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int64, tail int) error {
@@ -642,13 +644,10 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 			h.unsubscribe(c, threadID, mine)
 			return err
 		}
-		if len(es) == 0 {
-			break
-		}
-		covered := es[len(es)-1].Seq
-		if len(es) < entriesBatch {
-			// 不满一批：(after, snap.LastSeq] 已全部取完（其余 seq 已被删除或超出快照）
-			covered = snap.LastSeq
+		// 不满一批：(after, snap.LastSeq] 已全部取完（其余 seq 已被删除或超出快照），零条时同样发出作收尾
+		covered := snap.LastSeq
+		if len(es) == entriesBatch {
+			covered = es[len(es)-1].Seq
 		}
 		c.sendReplay(entriesMsg{Type: "entries", ThreadID: threadID, Entries: es, LeafEntryID: snap.LeafEntryID, LastSeq: covered})
 		after = covered

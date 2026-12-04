@@ -2484,7 +2484,8 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 - `thread.snapshot.windowTrail`（可选）：开窗时给出窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，完整 payload、不带 `ts`）。来源记录常落在很早的位置（从 role 开始、之后不再切换的线程只有开头一条），窗口内的条目不足以判出回合头的 role；客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为 M9.6「回合头的 role 判定规则」的轨迹初值。没有开窗或没有这类条目时省略。活动分支的定法与 Web 的 `branchPath` 相同：不含叶子的主会话文件从末条回溯，末条带 `activeLeafId`（迟到的 `model_usage` 等写在分支之外的条目）时改从它指向的条目回溯，指向 null 时该文件不贡献条目。
 - `GET /threads/{id}/entries?before=<seq>&limit=`：返回 `seq < before` 的最近至多 `limit` 条（1–500，默认 200），按 seq 升序；`hasMore` 表示还有更早的。`before` 与 `after` 同时给出时回 400。
 - Web：`realtime.subscribe(threadId, {tail})`；线程状态 `windowStart`、`windowTrail` 来自快照，`startTrail = windowTrailAt(windowTrail, windowStart)` 是转录历史段、待回复回合头与输入区角色轨道的轨迹初值。`loadEarlierEntries` 以 `before = windowStart + 1` 每次取 500 条，并入后把 `windowStart` 前移到页内最小 seq 减一、按新起点重算 `startTrail`，翻到头时置 0 并回到空轨迹。续传游标 `lastSeq` 不受翻页影响。线程页（`/t/<id>`）与助手主线都带 `tail: 600`；转录往上翻到离顶部不到一屏时自动取下一页，定位到窗口之前的条目时先逐页补齐。
-- Web：要整段换掉转录的快照（`fullReplay`，或本地本就没有条目）而补发还有条目要来时，线程状态置 `awaitingReplay`：首批补发（或向前翻页）落地前 `entries` 暂留换掉之前的旧条目，没有旧条目时线程页显示加载中，不先画一个空线程；暂留的旧条目不作续传基础（`lastSeq` 为 0）。
+- 订阅补发区间 `(after, snapshot.lastSeq]` 非空时，服务端总以一条 `lastSeq` 等于快照 `lastSeq` 的 `entries` 收尾；区间里的条目都已删除（`threads.last_seq` 不回退）时这条的 `entries` 为空数组。
+- Web：要整段换掉转录的快照（`fullReplay`，或本地本就没有条目）而补发区间非空时，线程状态置 `awaitingReplay`：首条补发的 `entries`（可能是零条的收尾消息）或向前翻页落地前 `entries` 暂留换掉之前的旧条目，没有旧条目时线程页显示加载中，不先画一个空线程；暂留的旧条目不作续传基础（`lastSeq` 为 0）。
 
 ### 模型
 

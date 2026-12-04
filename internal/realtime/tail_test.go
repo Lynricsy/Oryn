@@ -85,6 +85,23 @@ func TestSubscribeTailSparseResume(t *testing.T) {
 	assert.EqualValues(t, 901, b.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
 }
 
+// 补发区间里的条目都已删除（threads.last_seq 不回退）：仍以一条零条、lastSeq = 快照 lastSeq 的 entries 收尾。
+func TestSubscribeReplayEmptyTerminator(t *testing.T) {
+	e := newEnv(t)
+	const id = "T-tail-empty"
+	e.seedThread(id, 9) // seq 1–10
+	_, err := e.st.DB.Exec(`DELETE FROM entries WHERE thread_id = ?`, id)
+	require.NoError(t, err)
+
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0, "tail": 100})
+	snap := a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	require.EqualValues(t, 10, snap.LastSeq)
+	end := a.next(func(m msg) bool { return m.Type == "entries" })
+	assert.Empty(t, end.Entries)
+	assert.EqualValues(t, 10, end.LastSeq)
+}
+
 // 开窗时快照带上窗口之前活动分支上的来源轨迹条目：废弃分支上的记录、非来源的 custom 条目与窗口内的条目都不在其中。
 func TestSubscribeTailWindowTrail(t *testing.T) {
 	e := newEnv(t)

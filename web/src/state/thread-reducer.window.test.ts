@@ -129,6 +129,18 @@ describe("尾部窗口（M19）", () => {
 		expect(paged.entries.at(-1)?.seq).toBe(1900);
 	});
 
+	it("补发区间的条目都已删除（lastSeq 不回退）：零条的收尾消息结束等待、丢弃旧条目", () => {
+		let s = applySnapshot(
+			windowed(),
+			snapshot({ lastSeq: 2000, fullReplay: true }),
+		);
+		expect(s.awaitingReplay).toBe(true);
+		s = applyEntries(s, { entries: [] });
+		expect(s.awaitingReplay).toBe(false);
+		expect(s.entries).toEqual([]);
+		expect(s.lastSeq).toBe(0);
+	});
+
 	it("没有条目要补发的快照不进入等待", () => {
 		const s = applySnapshot(initialThreadState(TID), snapshot({ lastSeq: 0 }));
 		expect(s.awaitingReplay).toBe(false);

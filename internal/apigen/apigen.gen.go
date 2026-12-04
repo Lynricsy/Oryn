@@ -15300,7 +15300,8 @@ type WsServerBrowserRelayStateType string
 type WsServerEntries struct {
 	Entries []Entry `json:"entries"`
 
-	// LastSeq 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+	// LastSeq 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+	// `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
 	LastSeq int64 `json:"lastSeq"`
 
 	// LeafEntryID 同 `Thread.leafEntryId`（空串 = 空分支）

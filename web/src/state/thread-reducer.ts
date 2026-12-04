@@ -230,7 +230,7 @@ export interface ThreadViewState {
 	lastSeq: number;
 	/**
 	 * 快照要求整段换掉转录（从头补发、`fullReplay`）而补发的条目还没到：`entries` 暂留换掉之前的旧条目（没有时为空，
-	 * 线程页显示加载中），首批条目（补发或向前翻页）落地时一并丢弃，切换线程时不会先闪一下空白。
+	 * 线程页显示加载中），首条补发的 `entries` 消息（可能是零条的收尾消息）或向前翻页落地时一并丢弃，切换线程时不会先闪一下空白。
 	 */
 	awaitingReplay: boolean;
 	/** 服务端转录版本（`thread.snapshot.transcriptRev`）；未知为 null。重订阅时带上，不一致则服务端全量重放。 */
@@ -1459,8 +1459,12 @@ export function applySnapshot(
 			next = { ...next, liveMessage: null };
 	}
 	next = removeTools(next, covered);
-	// 转录被清空（或本就是空的）而补发还有条目要来：先留着旧条目（叠加层的覆盖判断已按空转录做完）
-	if (next.entries.length === 0 && snap.lastSeq > next.windowStart)
+	// 转录被清空（或本就是空的）而服务端要补发 (max(lastSeq, windowStart), snap.lastSeq]：先留着旧条目（叠加层的覆盖判断
+	// 已按空转录做完）。区间非空时服务端总以一条 entries 收尾，区间里的条目都已删除时也发一条空的，等待必有终点
+	if (
+		next.entries.length === 0 &&
+		snap.lastSeq > Math.max(next.lastSeq, next.windowStart)
+	)
 		next = {
 			...next,
 			awaitingReplay: true,
