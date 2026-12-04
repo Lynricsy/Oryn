@@ -50,8 +50,8 @@ func takeTurnTagsLocked(t *thread) []string {
 	t.turns, t.steers = nil, nil
 	for _, p := range t.pending {
 		if p.sent && p.tag != "" && messageCommands[p.cmdType] {
-			tags = append(tags, p.tag)
-			p.tag = ""
+			tags = append(append(tags, p.tag), p.extraTags...)
+			p.tag, p.extraTags = "", nil
 		}
 	}
 	return tags
@@ -142,9 +142,9 @@ func (s *Service) resumeCrashLocked(t *thread, ownerFirst bool) {
 	})
 	p := &pendingCmd{cmdType: "prompt", id: id, origin: originAuto}
 	if len(r.tags) > 0 {
-		// 第一个标签随续跑的 prompt 结算（prompt_result）；其余的在回合终结的 agent_end 结算（同 steer）
-		p.tag = r.tags[0]
-		t.steers = append(t.steers, r.tags[1:]...)
+		// 第一个标签随续跑的 prompt 结算（prompt_result）；其余的挂在同一条命令上，受理成功后才登记为等终态 agent_end
+		// （同 steer）。不能现在就放进 t.steers：前面那次 get_state 的静止快照会把它们当作已结束的回合按 unknown 结算。
+		p.tag, p.extraTags = r.tags[0], r.tags[1:]
 	}
 	t.crashResumed = true
 	if err := s.enqueueLocked(t, frame, p); err != nil {

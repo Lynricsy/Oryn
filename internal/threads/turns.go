@@ -96,14 +96,20 @@ func (s *Service) endTurn(threadID string, ev TurnEvent) {
 	s.observer().TurnEnded(ev)
 }
 
-// failTagged 以 error 结算一条带标签、尚未得到终态的命令（失败应答，含合成的），并清掉标签保证只结算一次。
+// failTagged 以 error 结算一条带标签、尚未得到终态的命令（失败应答，含合成的）及其附带标签，并清掉标签保证只结算一次。
 func (s *Service) failTagged(threadID string, p *pendingCmd, msg string) {
-	if p == nil || p.tag == "" {
+	if p == nil {
 		return
 	}
-	tag := p.tag
-	p.tag = ""
-	s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+	if p.tag != "" {
+		tag := p.tag
+		p.tag = ""
+		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+	}
+	for _, tag := range p.extraTags {
+		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+	}
+	p.extraTags = nil
 }
 
 // settleResponseLocked 在应答交给发起方之后结算带标签的投递（规则 3）。调用方持有 t.mu。
@@ -119,15 +125,17 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 		}
 		_ = json.Unmarshal(r.Data, &d)
 		if d.AgentInvoked != nil && !*d.AgentInvoked {
-			if p.tag != "" {
-				tag := p.tag
-				p.tag = ""
-				s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnCompleted, Local: true})
+			for _, tag := range append([]string{p.tag}, p.extraTags...) {
+				if tag != "" {
+					s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnCompleted, Local: true})
+				}
 			}
+			p.tag, p.extraTags = "", nil
 			return
 		}
 		s.addTurnLocked(t, turnRef{cmdID: env.ID, tag: p.tag})
-		p.tag = ""
+		t.steers = append(t.steers, p.extraTags...)
+		p.tag, p.extraTags = "", nil
 	case "steer":
 		if p.tag == "" {
 			return
@@ -164,7 +172,8 @@ func (s *Service) trackLostLocked(t *thread) {
 		switch p.cmdType {
 		case "prompt", "abort_and_prompt":
 			s.addTurnLocked(t, turnRef{cmdID: id, tag: p.tag})
-			p.tag = ""
+			t.steers = append(t.steers, p.extraTags...)
+			p.tag, p.extraTags = "", nil
 		case "steer":
 			t.steers = append(t.steers, p.tag)
 			p.tag = ""

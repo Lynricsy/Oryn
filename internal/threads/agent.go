@@ -124,6 +124,9 @@ type pendingCmd struct {
 	origin cmdOrigin
 	// tag 非空时这条消息是带标签的自动化投递，恰好结算一次 TurnEnded（契约 C1）；结算后清空。
 	tag string
+	// extraTags 是随这条 prompt 一起结算的其余标签（崩溃续跑接手多个被打断投递时，见 crashresume.go）：受理成功后
+	// 登记为等终态 agent_end（同 steer），本地处理按 completed 结算，失败（含进程退出时的合成失败）随 tag 一起按 error 结算。
+	extraTags []string
 	// omfg 是客户端发起的 omfg 命令在保存位置对话框里的作答记录（M12.2，admitOmfgLocked / noteOmfgChoiceLocked）；
 	// 其它命令为 nil。授权随命令结束（应答、失败、删除）一起消失。
 	omfg *omfgChoice
