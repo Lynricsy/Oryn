@@ -39,6 +39,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/localgate"
+	"github.com/Lynricsy/Oryn/internal/mcpauth"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/memory/relayroute"
 	"github.com/Lynricsy/Oryn/internal/modelcat"
@@ -149,6 +150,8 @@ type Server struct {
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
 	GitHub *github.Service
+	// MCPAuth 是 M42 控制面统一的 MCP OAuth（令牌只在控制面，经出站代理注入）。
+	MCPAuth *mcpauth.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
 	// Repos 是 M24 的项目仓库裸镜像（克隆、拉取与仓库浏览）。
@@ -493,6 +496,16 @@ func (s *Server) init(ctx context.Context) error {
 	// M15 4.3：issue 任务进入终态时冻结 orb；GitHub 投递的回合结束时检查完成提醒
 	s.GitHub.SetOrbs(githubOrbs{s.Orbs})
 	s.Threads.AddObserver(s.GitHub.TurnObserver())
+	// M42：控制面统一的 MCP OAuth。授权完成后撤回等它的授权卡片，并让引用该服务器的会话重连
+	s.MCPAuth = mcpauth.New(mcpauth.Config{Store: s.Store, Box: box, PublicURL: cfg.PublicURL})
+	s.Orbs.SetMCPAuth(s.MCPAuth)
+	s.Coord.SetMCPAuth(s.MCPAuth, s.ProjectHomes)
+	s.MCPAuth.OnAuthorized(func(key string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.Coord.MCPAuthorized(ctx, key)
+		s.Threads.ReconnectMCP(s.Orbs.MCPRouteUsers(key))
+	})
 	// M16：内置 Hindsight 记忆。Hindsight 的 key 用 Box 加密存库；没有总超时（网关转发的 reflect 可能很慢），
 	// 探测与转发各自用 context 限时
 	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）
@@ -613,6 +626,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)
 	go s.GitHub.Run(runCtx)
+	go s.MCPAuth.Run(runCtx)
 	go s.SSH.Run(runCtx)
 	go s.Boxes.Run(runCtx)
 	go s.Sandboxes.Run(runCtx)
@@ -735,6 +749,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}
 	s.API.Repos = &api.ReposDeps{Service: s.Repos}
+	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
 	if s.Portal != nil {
 		s.API.PortalShares = &api.PortalDeps{Service: s.Portal}

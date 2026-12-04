@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -410,6 +411,14 @@ func (s *Service) MCPServers(ctx context.Context) ([]apigen.AssistantMcpServer, 
 			h := u.Hostname()
 			item.Host = &h
 		}
+		auth := apigen.McpAuthNone
+		if srv.OAuth && srv.RouteKey != "" {
+			// M42：OAuth 服务器由控制面统一授权，附上凭据状态与路由键（设置页按 key 关联 listMcpOAuthServers）
+			auth = apigen.McpAuthOauth
+			st, key := s.mcpAuthStatus(ctx, srv.RouteKey), srv.RouteKey
+			item.AuthStatus, item.OauthKey = &st, &key
+		}
+		item.Auth = &auth
 		out = append(out, item)
 	}
 	return out, nil
@@ -449,7 +458,23 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 	}
 	ctx, cancel := context.WithTimeout(ctx, mcpProbeTimeout)
 	defer cancel()
-	tools, err := mcpprobe.ListTools(ctx, &http.Client{Timeout: mcpProbeTimeout}, srv.URL, srv.Headers)
+	headers := srv.Headers
+	if srv.OAuth {
+		// M42：令牌由控制面现取（快过期时先刷新），只用于这次探测，不进日志与错误消息
+		if s.mcpAuth == nil {
+			return nil, errf(CodeInvalid, "MCP server %q needs OAuth, which is not available", name)
+		}
+		tok, err := s.mcpAuth.AccessToken(ctx, srv.RouteKey)
+		if err != nil {
+			return nil, errf(CodeInvalid, "MCP server %q is not authorized yet; authorize it in Settings → MCP authorization", name)
+		}
+		headers = maps.Clone(srv.Headers)
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers["Authorization"] = "Bearer " + tok
+	}
+	tools, err := mcpprobe.ListTools(ctx, &http.Client{Timeout: mcpProbeTimeout}, srv.URL, headers)
 	if err != nil {
 		slog.Warn("coord: 列出 MCP 服务器的工具失败", "server", name, "err", err)
 		return nil, errf(CodeUpstreamFailed, "listing the tools of MCP server %q failed: %v", name, err)

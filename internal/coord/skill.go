@@ -42,15 +42,18 @@ var skillNativeDomain = map[string]string{
 	ToolReadArtifactData: "artifacts", ToolWriteArtifactData: "artifacts", ToolExportArtifact: "artifacts",
 	ToolImportArtifact: "artifacts", ToolCheckArtifact: "artifacts", ToolDesignDirections: "artifacts",
 	ToolDesignDirection: "artifacts", ToolDesignNotes: "artifacts", ToolDesignResolveNote: "artifacts",
+	ToolRequestMCPAuthorization: "settings",
 }
 
 // domainSupplements 是追加在域说明（skilldocs/<域>.md）之后的专题段落：skilldocs/ 下的文件名，按顺序拼接。
 // design.md 是设计画布的做法（M29 C9 的助手版：没有工作副本，用 HTML 画框）。
 var domainSupplements = map[string][]string{
 	"artifacts": {"design.md"},
+	"settings":  {"mcp.md"},
 }
 
-// skillNativeDefs 返回技能原生操作的定义：artifactToolDefs() 里不在 topLevelArtifactTools 的、threadToolDefs()、fileToolDefs()。
+// skillNativeDefs 返回技能原生操作的定义：artifactToolDefs() 里不在 topLevelArtifactTools 的、threadToolDefs()、fileToolDefs()、
+// mcpToolDefs()。
 func skillNativeDefs() []apigen.OmpFrame {
 	var out []apigen.OmpFrame
 	for _, d := range artifactToolDefs() {
@@ -59,7 +62,8 @@ func skillNativeDefs() []apigen.OmpFrame {
 		}
 	}
 	out = append(out, threadToolDefs()...)
-	return append(out, fileToolDefs()...)
+	out = append(out, fileToolDefs()...)
+	return append(out, mcpToolDefs()...)
 }
 
 func frameName(d apigen.OmpFrame) string {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 
@@ -59,6 +60,8 @@ type confirmReq struct {
 	AuditThread, AuditSchedule string
 	// Args 是执行函数需要的参数（编成 JSON 存库）。
 	Args any
+	// Extra 是并进卡片帧 `oryn` 对象的额外字段（专用卡片的客户端渲染用，如 MCP 授权卡的 mcpKey、serverUrl）。
+	Extra map[string]string
 }
 
 // confirmParams 是 assistant_confirmations.params：卡片的显示字段（重启后重建请求帧用）、审计目标与执行参数。
@@ -68,6 +71,7 @@ type confirmParams struct {
 	AuditThread   string          `json:"auditThread,omitempty"`
 	AuditSchedule string          `json:"auditSchedule,omitempty"`
 	Args          json.RawMessage `json:"args,omitempty"`
+	Extra         map[string]string `json:"extra,omitempty"`
 }
 
 // requestConfirm 在对话 c 里挂一张确认卡并返回工具结果 {status: "awaiting_owner", confirmationId}。
@@ -90,7 +94,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 	if r.TargetLabel == "" {
 		r.TargetLabel = r.Target
 	}
-	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule, Args: args})
+	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule, Args: args, Extra: r.Extra})
 	if err != nil {
 		return nil, err
 	}
@@ -129,9 +133,12 @@ func (s *Service) showConfirm(ctx context.Context, row db.AssistantConfirmation)
 	if p.Title == "" {
 		p.Title = row.Action + " " + row.Target + "?"
 	}
+	oryn := map[string]string{}
+	maps.Copy(oryn, p.Extra)
+	oryn["action"], oryn["targetLabel"] = row.Action, p.TargetLabel
 	frame, err := json.Marshal(map[string]any{
 		"type": "extension_ui_request", "id": row.ID, "method": "confirm", "title": p.Title, "message": row.Summary,
-		"oryn": map[string]string{"action": row.Action, "targetLabel": p.TargetLabel},
+		"oryn": oryn,
 	})
 	if err != nil {
 		return err
