@@ -120,14 +120,20 @@ describe("设置 → 全局助手", () => {
 		expect(row("filesystem")).toHaveTextContent(
 			"本地进程型服务器，助手的沙箱里无法运行",
 		);
-		expect(row("notion")).toHaveTextContent("需要 OAuth 登录，暂不支持");
-		expect(row("notion")).toHaveTextContent("不可用");
-		expect(
-			screen.queryByRole("switch", { name: "助手使用 notion" }),
-		).toBeNull();
+		expect(row("filesystem")).toHaveTextContent("不可用");
 		expect(
 			screen.queryByRole("switch", { name: "助手使用 filesystem" }),
 		).toBeNull();
+	});
+
+	it("OAuth 服务器（M43）可用，显示授权状态并链到「设置 → MCP 授权」", async () => {
+		mount();
+		await screen.findByRole("switch", { name: "助手使用 notion" });
+		expect(row("notion")).not.toHaveTextContent("不可用");
+		const link = within(row("notion")).getByRole("link", { name: "未授权" });
+		expect(link).toHaveAttribute("href", "/settings/mcp");
+		expect(link).toHaveAttribute("data-mcp-auth-status", "unauthorized");
+		expect(within(row("github")).queryByRole("link")).toBeNull();
 	});
 
 	it("助手的电脑：provider 与类型进设置，换 provider 时类型回到默认", async () => {
@@ -155,14 +161,15 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() => expect(server.assistant.settings.computer).toEqual({}));
 	});
 
-	it("页内按顺序是助手身份、模型、提示词、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
+	it("页内按顺序是助手身份、Bot 技能、模型、提示词、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
 		const titles = screen
 			.getAllByRole("heading", { level: 3 })
 			.map((h) => h.textContent);
-		expect(titles.slice(0, 6)).toEqual([
+		expect(titles.slice(0, 7)).toEqual([
 			"全局助手",
+			"Bot 技能",
 			"模型与思考档位",
 			"自定义提示词",
 			"联网与 MCP",

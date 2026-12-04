@@ -1324,11 +1324,17 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 	/*
 	 * 手机下沉式侧栏（compact）：侧栏常驻底层（页面底色、无外框无圆角），内容是一张卡片，
 	 * 打开时整张卡片右移 --sink-w 露出侧栏、左缘留一条（宽侧栏：底栏胶囊尽量宽，卡片只露窄条）。进度 --sink-p（0 关、1 开；拖动时由手势写入）只驱动平移。
-	 * 卡片四角与屏幕圆角同心：卡片贴满屏幕（间距 0），半径 = max(较大的圆角令牌 2xl, 视口角半径)；静止关闭时归 0（沉浸）。
-	 * 圆角与投影不插值、离散切换：两者都不能交给合成器，插值时开合的每一帧都要在主线程重绘整张卡片与它的圆角裁剪
-	 * （顶部还压着页头纱的多层 backdrop-filter，掉帧最重）。卡片贴在屏幕边上时圆角被屏幕圆角挡住、投影落在屏幕外，
-	 * 所以「起步那一刻就到位、收回停稳那一刻才撤掉」看不出跳变：打开 / 拖动立即切到圆角 + 投影，关闭时等平移走完再撤。
-	 * 打开时卡片裁剪内容（overflow: clip），关闭时不裁剪（对话纸面的页头纱需要祖先不带圆角裁剪）。
+	 * 卡片四角与屏幕圆角同心：卡片贴满屏幕（间距 0），半径 = max(较大的圆角令牌 2xl, 视口角半径)；静止关闭时不显示（沉浸）。
+	 * 开合时卡片自身的样式只有 translate 在变（合成器动画），其它一律不动：
+	 * - 圆角、发丝线与投影不画在卡片上，画在常驻的 `.sink-edge` 合成层上（SinkLayout），开合只切它的 opacity。
+	 *   以前在卡片上切 border-radius + overflow: clip + box-shadow：桌面 Chromium 追踪里，起步时整张卡片重新栅格化，
+	 *   开合的帧明显变少（Android WebView 上开合卡顿掉帧，转屏不卡）。
+	 *   圆角是「盖角」：`::before` 在四角画出圆弧外那一小块，颜色取底层的页面底色（卡片角后面露出的就是它）；
+	 *   `::after` 是同圆角的透明盒，只画外面的发丝线与投影，叠在盖角之上，角上的投影与真裁剪时一样。
+	 * - 内容的矩形裁剪（`.sink-content` 的 overflow: clip）常驻：矩形裁剪不影响页头纱的 mask，开合时也不用切。
+	 * - 卡片在动（JS 手势与过渡，`data-moving`）时卡片里的 backdrop-filter 全部撤掉：卡片一动，每层模糊（页头纱 6 层、
+	 *   玻璃钮、输入坞，共约 10 层）每帧都要重算，桌面 Chromium 软件渲染下逐帧 GPU 绘制约 1ms → 0.1ms；停稳立即恢复。
+	 *   iOS 根滚动模式（WebKit，原生驱动）不设 `data-moving`，模糊照旧。
 	 */
 	.sink-root {
 		/* 87%：底栏胶囊尽量宽；24rem 上限让 440pt 的大屏也按 87% 走，卡片露出的关闭条仍 ≥ 44px */
@@ -1339,30 +1345,62 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		--sink-p: 0;
 		background: var(--bg);
 		translate: calc(var(--sink-w) * var(--sink-p)) 0;
-		transition:
-			translate 260ms var(--ease),
-			border-radius 0s 260ms,
-			box-shadow 0s 260ms;
+		transition: translate 260ms var(--ease);
 	}
 	.sink-card[data-open] {
 		--sink-p: 1;
 	}
-	.sink-card[data-open],
-	.sink-card[data-dragging] {
-		overflow: clip;
-		border-radius: max(var(--r-2xl), var(--device-r-tl))
-			max(var(--r-2xl), var(--device-r-tr))
-			max(var(--r-2xl), var(--device-r-br))
-			max(var(--r-2xl), var(--device-r-bl));
+	.sink-card[data-dragging],
+	.sink-card[data-instant] {
+		transition: none;
+	}
+	.sink-edge {
+		--edge-tl: max(var(--r-2xl), var(--device-r-tl));
+		--edge-tr: max(var(--r-2xl), var(--device-r-tr));
+		--edge-br: max(var(--r-2xl), var(--device-r-br));
+		--edge-bl: max(var(--r-2xl), var(--device-r-bl));
+		opacity: 0;
+		will-change: opacity;
+	}
+	.sink-card:is([data-open], [data-dragging], [data-moving]) > .sink-edge {
+		opacity: 1;
+	}
+	.sink-edge::before,
+	.sink-edge::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: var(--edge-tl) var(--edge-tr) var(--edge-br) var(--edge-bl);
+	}
+	/* 盖角：圆角盒向外的整屏扩展投影，裁回自己的盒子，只剩四角圆弧外那一小块；投影跟着 corner-shape 走，与超椭圆角同形 */
+	.sink-edge::before {
+		box-shadow: 0 0 0 100vmax var(--bg);
+		clip-path: inset(0);
+	}
+	.sink-edge::after {
 		/* 深色下投影几乎看不见：加一圈发丝线分开卡片与底层侧栏 */
 		box-shadow:
 			0 0 0 1px var(--line),
 			var(--sh-xl);
-		transition: translate 260ms var(--ease);
 	}
-	.sink-card[data-dragging],
-	.sink-card[data-instant] {
-		transition: none;
+	.sink-card[data-moving] .veil > i,
+	.sink-card[data-moving] .glass::before,
+	.sink-card[data-moving] .glass-dock::before {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+	/* 没了模糊，底下的字会清楚地透上来：移动的这一小段把玻璃与纱的底色加厚，近似磨砂的观感 */
+	.sink-card[data-moving] .glass::before,
+	.sink-card[data-moving] .glass-dock::before {
+		background: color-mix(in oklab, var(--panel) 90%, transparent);
+	}
+	.sink-card[data-moving] .veil::after {
+		background: linear-gradient(
+			to bottom,
+			color-mix(in oklab, var(--panel) 92%, transparent),
+			color-mix(in oklab, var(--panel) 70%, transparent) 60%,
+			transparent
+		);
 	}
 	/* 名字色相方块（头像、项目徽标）：比中性色饱和一档 */
 	.avatar {

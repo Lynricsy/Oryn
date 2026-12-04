@@ -60,6 +60,7 @@ import {
 	MODEL_SOURCE_TYPE,
 	mainState,
 	makeOrb,
+	mockMainMessages,
 	mockSpeedCaps,
 	NOW,
 	orbEnv,
@@ -83,6 +84,7 @@ import {
 } from "./fixtures";
 import { MockGitHub } from "./github";
 import { MockLibrary } from "./library";
+import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { handleNotifyFetch } from "./notify";
 import { handleOrbFetch } from "./orbfs";
@@ -415,6 +417,45 @@ function avatarFields(
 	return { avatar: { avatarIcon, avatarImage } };
 }
 
+/** 主 Bot 的头衔与 persona（M41，同 orynd）：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
+ * persona ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
+function botProfile(
+	b: Schemas["AssistantIdentity"],
+): { profile: { title?: string; persona?: string } } | { error: Response } {
+	const title = typeof b.title === "string" ? b.title.trim() : "";
+	const persona = typeof b.persona === "string" ? b.persona.trim() : "";
+	if ([...title].length > 80 || CONTROL_CHARS.test(title))
+		return {
+			error: json(
+				{
+					code: "invalid_request",
+					message: "title 须不超过 80 个字符且不含控制字符",
+				},
+				400,
+			),
+		};
+	if ([...persona].length > 30000)
+		return {
+			error: json(
+				{ code: "too_large", message: "persona 超过 30000 个字符" },
+				413,
+			),
+		};
+	if (CONTROL_CHARS.test(persona.replace(/[\n\t]/g, "")))
+		return {
+			error: json(
+				{ code: "invalid_request", message: "persona 含控制字符" },
+				400,
+			),
+		};
+	return {
+		profile: {
+			...(title ? { title } : {}),
+			...(persona ? { persona } : {}),
+		},
+	};
+}
+
 interface MockTerm {
 	info: RpcTerminalInfo;
 	data: string;
@@ -651,6 +692,11 @@ export class MockServer {
 		orbs: this.orbs,
 		setOrb: (orb) => this.setOrb(orb),
 		desktop: () => this.desktop.computerDesktop(),
+		mcpOAuthStatus: (key) => this.mcpOAuth.status(key),
+	});
+	/** MCP 授权（M43）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
+	readonly mcpOAuth = new MockMcpOAuth({
+		projectExists: (id) => this.projects.some((x) => x.id === id),
 	});
 	/** Space、助手对话、定时、操作记录与协调宿主状态（M9）。 */
 	readonly automation = new MockAutomation({
@@ -708,19 +754,6 @@ export class MockServer {
 		threads: this.threads,
 		upsertThread: (t) => this.upsertThread(t),
 		projects: () => this.projects,
-		addAttachment: (name, mime, text) => {
-			const data = new Blob([text], { type: mime });
-			const meta: Schemas["Attachment"] = {
-				id: `att_${(this.idSeq++).toString(36).toUpperCase().padStart(26, "0")}`,
-				name,
-				mime,
-				size: data.size,
-				sha256: "0".repeat(64),
-				createdAt: Date.now(),
-			};
-			this.attachments.set(meta.id, { meta, data });
-			return meta;
-		},
 		startThread: (t, prompt) => {
 			this.addThread(t);
 			this.appendEntry(t.id, {
@@ -747,8 +780,8 @@ export class MockServer {
 	};
 	/** 全局 agent 身份（名字 + 头像，内存态）；都缺省 = 默认品牌标、不显示名字。 */
 	agentIdentity: Schemas["AgentIdentity"] = {};
-	/** 全局助手身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）。 */
-	assistantIdentity: Schemas["AgentIdentity"] = {};
+	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔与 persona（M41）。 */
+	assistantIdentity: Schemas["AssistantIdentity"] = {};
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
@@ -803,6 +836,8 @@ export class MockServer {
 	private idSeq = 100;
 	/** btw 旁路提问的话题记录（按线程）；验收脚本经 `__orynMock.btwRecords` 读发出去的问题。 */
 	readonly btwRecords = new Map<string, RpcBtwHistoryRecord[]>();
+	/** loop 开场的线程 → `/loop` 参数原文（同 Core 受理 set_loop_mode{enabled:true, args}；mock 不解析次数 / 条件） */
+	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly btwTimers = new Map<
 		string,
@@ -1685,6 +1720,8 @@ export class MockServer {
 		if (searchRes) return searchRes;
 		const asstRes = await this.assistant.handle(req, p, m);
 		if (asstRes) return asstRes;
+		const mcpRes = await this.mcpOAuth.handle(req, p, m);
+		if (mcpRes) return mcpRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",
@@ -2009,16 +2046,25 @@ export class MockServer {
 			p === "settings/agent-identity" ||
 			p === "settings/assistant-identity"
 		) {
-			const key =
-				p === "settings/agent-identity" ? "agentIdentity" : "assistantIdentity";
+			const assistant = p === "settings/assistant-identity";
+			const key = assistant ? "assistantIdentity" : "agentIdentity";
 			if (m === "PUT") {
-				const b = (await body()) as Schemas["AgentIdentity"];
+				const b = (await body()) as Schemas["AssistantIdentity"];
 				const name = identityName(b.name);
 				if (name.error)
 					return json({ code: "invalid_request", message: name.error }, 400);
+				// Agent 身份没有头衔与 persona：忽略这两个字段
+				const bot = assistant ? botProfile(b) : { profile: {} };
+				if ("error" in bot) return bot.error;
 				const av = avatarFields(b);
 				if ("error" in av) return av.error;
-				this[key] = { ...(name.name ? { name: name.name } : {}), ...av.avatar };
+				this[key] = {
+					...(name.name ? { name: name.name } : {}),
+					...bot.profile,
+					...av.avatar,
+				};
+				// 主 Bot 身份变了：推给全部连接（Bot 用 update_profile 自己改时同样会推）
+				if (assistant) this.broadcast({ type: "assistant.identity.changed" });
 			}
 			return json(this[key]);
 		}
@@ -2092,6 +2138,35 @@ export class MockServer {
 			}
 			return json(this.agentAvatarList());
 		}
+		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
+		if (p === "slash-commands" && m === "GET")
+			return json({
+				commands: [
+					{
+						name: "skill:code-review",
+						description: "按团队规范审查当前分支的改动",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "skill:release-notes",
+						description: "根据最近的提交整理发布说明",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "deploy",
+						description: "构建并部署到指定环境",
+						hint: "<env>",
+						source: "file",
+					},
+					{
+						name: "github:triage",
+						description: "分拣新开的 issue",
+						source: "mcp_prompt",
+					},
+				],
+			} satisfies Schemas["SlashCommandList"]);
 		if (p === "settings/composer") {
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["ComposerPrefs"];
@@ -2576,6 +2651,14 @@ export class MockServer {
 				lastSeq: last?.seq ?? 0,
 				leafEntryId: this.leafOf(entriesMatch[1] ?? "", list),
 			});
+		}
+		const mainMsgMatch = /^threads\/([^/]+)\/main-messages$/.exec(p);
+		if (mainMsgMatch && m === "GET") {
+			const tid = mainMsgMatch[1] ?? "";
+			const t = this.threads.get(tid);
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			const page = mockMainMessages(this.entries.get(tid) ?? []);
+			return json(t.main ? page : { items: [], speechSince: page.speechSince });
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);
 		if (draftsMatch && m === "GET") {
@@ -3447,8 +3530,27 @@ export class MockServer {
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],
+			planModeEnabled: b.startMode === "plan",
+			// goal 开场：同 Core 受理 set_goal{objective}，目标即首条任务
+			goal:
+				b.startMode === "goal" && prompt
+					? {
+							enabled: true,
+							mode: "active",
+							goal: {
+								id: `goal-${id}`,
+								objective: prompt,
+								status: "active",
+								tokensUsed: 0,
+								timeUsedSeconds: 0,
+								createdAt: Date.now(),
+								updatedAt: Date.now(),
+							},
+						}
+					: null,
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
+		if (b.startMode === "loop" && prompt) this.loopStarts.set(id, prompt);
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
@@ -3462,6 +3564,13 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({ ...t, state: "idle" });
+			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
+			const loop = this.loopStarts.get(id);
+			if (loop !== undefined)
+				this.frame(id, {
+					type: "loop_mode_update",
+					state: { enabled: true, state: "running", prompt: loop },
+				});
 			if (prompt) await this.runPrompt(id, prompt);
 		})();
 		return t;
@@ -4164,14 +4273,37 @@ export class MockServer {
 				}
 				const list = this.entries.get(threadId) ?? [];
 				let after = typeof msg.afterSeq === "number" ? msg.afterSeq : 0;
-				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）
+				const tail =
+					typeof msg.tail === "number"
+						? Math.min(2000, Math.max(50, msg.tail))
+						: 0;
+				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）；续传缺口超过 tail 条时同样改为尾窗并置 fullReplay
+				let fullReplay = false;
+				if (tail > 0 && after > 0) {
+					const gap = list.filter((e) => e.seq > after).length;
+					if (gap > tail) {
+						fullReplay = true;
+						after = 0;
+					}
+				}
 				let windowStart = 0;
-				if (after === 0 && typeof msg.tail === "number") {
-					const tail = Math.min(2000, Math.max(50, msg.tail));
+				if (after === 0 && tail > 0) {
 					if (list.length >= tail)
 						windowStart = (list[list.length - tail]?.seq ?? 1) - 1;
 					after = windowStart;
 				}
+				const leafEntryId = this.leafOf(threadId, list);
+				// 窗口之前活动分支上的来源轨迹条目（回合头 role 判定的轨迹初值）
+				const windowTrail =
+					windowStart > 0
+						? activeBranch(list, leafEntryId)
+								.flat()
+								.filter(
+									(e) =>
+										e.seq <= windowStart &&
+										(e.type === "model_change" || !!parseModelSource(e)),
+								)
+						: [];
 				const orb = t.orbId ? this.orbs.get(t.orbId) : undefined;
 				const last = list[list.length - 1];
 				socket.deliver({
@@ -4188,11 +4320,12 @@ export class MockServer {
 						live: this.liveFrames.get(threadId) ?? [],
 						composerPrediction: this.predictions.get(threadId),
 					},
-					leafEntryId: this.leafOf(threadId, list),
+					leafEntryId,
 					lastSeq: last?.seq ?? 0,
 					transcriptRev: 0,
-					fullReplay: false,
+					fullReplay,
 					...(windowStart > 0 ? { windowStart } : {}),
+					...(windowTrail.length > 0 ? { windowTrail } : {}),
 				});
 				const rest = list.filter((e) => e.seq > after);
 				// 重放帧只在首次订阅时投递，续传（afterSeq>0）不重复
@@ -4646,11 +4779,18 @@ export class MockServer {
 				return this.respond(socket, threadId, id, type, { cleared: 0 });
 			case "get_vibe_mode":
 				return this.respond(socket, threadId, id, type, { enabled: false });
-			case "get_loop_mode":
-				return this.respond(socket, threadId, id, type, {
-					enabled: false,
-					state: "off",
-				});
+			case "get_loop_mode": {
+				const loop = this.loopStarts.get(threadId);
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					loop === undefined
+						? { enabled: false, state: "off" }
+						: { enabled: true, state: "running", prompt: loop },
+				);
+			}
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
 					return this.respond(socket, threadId, id, type, { jobs: [] });
@@ -4672,8 +4812,26 @@ export class MockServer {
 			}
 			case "get_subagents":
 				return this.respond(socket, threadId, id, type, { subagents: [] });
-			case "get_goal":
-				return this.respond(socket, threadId, id, type, { enabled: false });
+			case "get_goal": {
+				const g = this.states.get(threadId)?.goal;
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					g
+						? {
+								enabled: g.enabled,
+								status: g.goal.status,
+								objective: g.goal.objective,
+								tokenBudget: g.goal.tokenBudget,
+								tokensUsed: g.goal.tokensUsed,
+								timeUsedSeconds: g.goal.timeUsedSeconds,
+								mode: g.mode,
+							}
+						: { enabled: false },
+				);
+			}
 			case "get_btw_history":
 				return this.respond(socket, threadId, id, type, {
 					records: [...(this.btwRecords.get(threadId) ?? [])].sort(

@@ -75,6 +75,18 @@ func (q *Queries) CountEnabledSchedulesBy(ctx context.Context, createdBy string)
 	return count, err
 }
 
+const countEnabledThreadSchedules = `-- name: CountEnabledThreadSchedules :one
+SELECT COUNT(*) FROM schedules WHERE thread_id = ?1 AND mode = 'thread' AND enabled = 1
+`
+
+// Enabled in-thread schedules (reminders) on a thread (M40 promise check).
+func (q *Queries) CountEnabledThreadSchedules(ctx context.Context, threadID *string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEnabledThreadSchedules, threadID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOpenScheduleRuns = `-- name: CountOpenScheduleRuns :one
 SELECT COUNT(*) FROM schedule_runs
 WHERE schedule_id = ?1
@@ -92,6 +104,23 @@ func (q *Queries) CountOpenScheduleRuns(ctx context.Context, arg CountOpenSchedu
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deferThreadReport = `-- name: DeferThreadReport :exec
+UPDATE thread_reports SET attempts = attempts + 1, next_at = ?1, sent_at = NULL
+WHERE thread_id = ?2 AND gen = ?3
+`
+
+type DeferThreadReportParams struct {
+	NextAt   *int64 `json:"nextAt"`
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+// A final report could not be delivered: back off before the next attempt (M40).
+func (q *Queries) DeferThreadReport(ctx context.Context, arg DeferThreadReportParams) error {
+	_, err := q.db.ExecContext(ctx, deferThreadReport, arg.NextAt, arg.ThreadID, arg.Gen)
+	return err
 }
 
 const deleteSchedule = `-- name: DeleteSchedule :execrows
@@ -375,7 +404,7 @@ func (q *Queries) GetScheduleWebhookByKey(ctx context.Context, keyHash string) (
 }
 
 const getThreadReport = `-- name: GetThreadReport :one
-SELECT thread_id, report_to, requested_at, gen FROM thread_reports WHERE thread_id = ?1
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1
 `
 
 func (q *Queries) GetThreadReport(ctx context.Context, threadID string) (ThreadReport, error) {
@@ -386,6 +415,9 @@ func (q *Queries) GetThreadReport(ctx context.Context, threadID string) (ThreadR
 		&i.ReportTo,
 		&i.RequestedAt,
 		&i.Gen,
+		&i.Attempts,
+		&i.NextAt,
+		&i.SentAt,
 	)
 	return i, err
 }
@@ -581,6 +613,49 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 			&i.GateHost,
 			&i.GateCommand,
 			&i.GateTimeout,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDueThreadReports = `-- name: ListDueThreadReports :many
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports
+WHERE (next_at IS NOT NULL AND next_at <= ?1) OR (sent_at IS NOT NULL AND sent_at < ?2)
+ORDER BY thread_id
+`
+
+type ListDueThreadReportsParams struct {
+	Now      *int64 `json:"now"`
+	BootedAt *int64 `json:"bootedAt"`
+}
+
+// Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
+func (q *Queries) ListDueThreadReports(ctx context.Context, arg ListDueThreadReportsParams) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listDueThreadReports, arg.Now, arg.BootedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadReport{}
+	for rows.Next() {
+		var i ThreadReport
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ReportTo,
+			&i.RequestedAt,
+			&i.Gen,
+			&i.Attempts,
+			&i.NextAt,
+			&i.SentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -807,6 +882,59 @@ func (q *Queries) ListSchedules(ctx context.Context, arg ListSchedulesParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const listThreadReportsTo = `-- name: ListThreadReportsTo :many
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE report_to = ?1 ORDER BY requested_at
+`
+
+// Registrations reporting back to a conversation (M40 promise check and recovery notices).
+func (q *Queries) ListThreadReportsTo(ctx context.Context, reportTo string) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadReportsTo, reportTo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadReport{}
+	for rows.Next() {
+		var i ThreadReport
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ReportTo,
+			&i.RequestedAt,
+			&i.Gen,
+			&i.Attempts,
+			&i.NextAt,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markThreadReportSent = `-- name: MarkThreadReportSent :exec
+UPDATE thread_reports SET sent_at = ?1, next_at = NULL WHERE thread_id = ?2 AND gen = ?3
+`
+
+type MarkThreadReportSentParams struct {
+	SentAt   *int64 `json:"sentAt"`
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+// A final report was handed to Deliver and waits for omp's ack (M40). Clears any backoff: only the ack (or its failure)
+// decides what happens next, so the periodic retry must not pick it up again.
+func (q *Queries) MarkThreadReportSent(ctx context.Context, arg MarkThreadReportSentParams) error {
+	_, err := q.db.ExecContext(ctx, markThreadReportSent, arg.SentAt, arg.ThreadID, arg.Gen)
+	return err
 }
 
 const minNextRun = `-- name: MinNextRun :one
@@ -1059,7 +1187,7 @@ const upsertThreadReport = `-- name: UpsertThreadReport :exec
 
 INSERT INTO thread_reports (thread_id, report_to, requested_at, gen) VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_at = excluded.requested_at,
-    gen = excluded.gen
+    gen = excluded.gen, attempts = 0, next_at = NULL, sent_at = NULL
 `
 
 type UpsertThreadReportParams struct {

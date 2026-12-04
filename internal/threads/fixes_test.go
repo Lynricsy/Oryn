@@ -410,6 +410,36 @@ func TestIngestCommitsLeafWithEntries(t *testing.T) {
 	assert.Equal(t, int64(10), cur.ByteOffset)
 }
 
+// last_prompt_at 只随用户消息推进：agent 的回复与工具结果只推进 last_message_at（侧栏按前者排序，不随工具调用重排）。
+func TestIngestLastPromptOnlyOnUserMessage(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	row := func() db.Thread {
+		t.Helper()
+		r, err := f.st.Q.GetThread(f.ctx, th.id)
+		require.NoError(t, err)
+		return r
+	}
+	line := func(id, parent, role, ts string) string {
+		p := "null"
+		if parent != "" {
+			p = fmt.Sprintf("%q", parent)
+		}
+		return fmt.Sprintf(`{"type":"message","id":%q,"parentId":%s,"timestamp":%q,"message":{"role":%q,"content":"x"}}`, id, p, ts, role)
+	}
+	_, end := f.appendLines(th, orb, "main.jsonl", 0, line("u1", "", "user", "2026-11-12T10:00:00.000Z"))
+	first := row()
+	require.NotNil(t, first.LastPromptAt)
+	assert.Equal(t, int64(1794477600000), *first.LastPromptAt)
+
+	f.appendLines(th, orb, "main.jsonl", end,
+		line("a1", "u1", "assistant", "2026-11-12T10:01:00.000Z"), line("r1", "a1", "toolResult", "2026-11-12T10:02:00.000Z"))
+	after := row()
+	assert.Equal(t, int64(1794477600000), *after.LastPromptAt, "agent 的消息不推进 last_prompt_at")
+	assert.Equal(t, int64(1794477720000), *after.LastMessageAt)
+}
+
 // ---- CP2（实时入库路径） ----
 
 // 一次入库超过一批时，每批的 lastSeq 只到该批覆盖的 seq。

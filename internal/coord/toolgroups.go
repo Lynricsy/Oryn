@@ -89,6 +89,11 @@ var toolGroups = []toolGroup{
 		guide:   func() string { return filesGuide },
 		has:     func(n string) bool { return n == ToolSaveFile || n == ToolListFiles || n == ToolShareFile },
 	},
+	{
+		name:    "self",
+		summary: "change yourself: your name, title, persona, avatar, how hard you think, and your own skills.",
+		has:     func(n string) bool { return n == ToolUpdateProfile || n == ToolSetEffort || n == ToolWriteSkill },
+	},
 }
 
 // onDemandHeader 是系统提示词里目录的开头。

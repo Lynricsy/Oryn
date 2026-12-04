@@ -1,8 +1,10 @@
 /**
- * 身份分组（M9.6 / M13），分别挂在各自的设置分区，都是工作台原生（D）的 `Group`：
- * - 默认 Agent 身份（名字 + 头像）→「模型与角色」；全局助手（名字 + 头像，留空显示「全局助手」与 sparkle，带底栏预览）→「全局助手」；
+ * 身份分组（M9.6 / M13 / M41），分别挂在各自的设置分区，都是工作台原生（D）的 `Group`：
+ * - 默认 Agent 身份（名字 + 头像）→「模型与角色」；
+ * - 全局助手（主 Bot：名字、头衔、头像、persona；名字与头像留空显示「全局助手」与 sparkle，带底栏预览）→「全局助手」；
  * - 新对话默认对象 →「输入与快捷键」；我的头像 →「账户与设备」。
- * 身份接口是整体替换：每次保存都发完整对象——只改名字时带上当前头像，只改头像时带上当前名字（见 `useIdentityWriter`）。
+ * 身份接口是整体替换：每次保存都发完整对象——只改一个字段时其余字段按缓存里的当前值原样带回（见 `useIdentityWriter`），
+ * 否则 Bot 自己写的 persona 会被改名字的保存清空。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -23,9 +25,11 @@ import {
 	IdentityAvatar,
 } from "../../components/ui/IdentityAvatar";
 import {
+	Button,
 	ErrorText,
 	Radio,
 	Spinner,
+	TextArea,
 	TextInput,
 } from "../../components/ui/primitives";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -37,30 +41,48 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 
-type AgentIdentity = Schemas["AgentIdentity"];
+/** 身份的读写形状；Agent 身份没有头衔与 persona（缓存里没有，PUT 体里也就不会带）。 */
+type Identity = Schemas["AssistantIdentity"];
 type AvatarIdentity = Schemas["AvatarIdentity"];
 type NewThreadTarget = Schemas["ComposerPrefs"]["defaultTarget"];
 
-/** PUT 体：名字去空白后为空则不带；头像图片与字形至多其一。 */
+/** 主 Bot 头衔与 persona 的长度上限（Unicode 字符，同服务端）。 */
+const TITLE_LIMIT = 80;
+const PERSONA_LIMIT = 30000;
+
+/** 一次身份编辑只是局部意图：改名字、头衔、persona 或头像之一。 */
+type IdentityPatch =
+	| { name: string }
+	| { title: string }
+	| { persona: string }
+	| { avatar: AvatarIdentity };
+
+/** PUT 体：当前身份合并本次改动；文字字段去首尾空白后为空则不带；头像图片与字形至多其一。 */
 function identityBody(
-	name: string | undefined,
-	avatar: AvatarIdentity | undefined,
-): AgentIdentity {
-	const out: AgentIdentity = {};
-	const n = name?.trim();
-	if (n) out.name = n;
+	cur: Identity | undefined,
+	patch: IdentityPatch,
+): Identity {
+	const text = {
+		name: cur?.name,
+		title: cur?.title,
+		persona: cur?.persona,
+		...("avatar" in patch ? {} : patch),
+	};
+	const out: Identity = {};
+	for (const k of ["name", "title", "persona"] as const) {
+		const v = text[k]?.trim();
+		if (v) out[k] = v;
+	}
+	const avatar = "avatar" in patch ? patch.avatar : cur;
 	if (avatar?.avatarImage) out.avatarImage = avatar.avatarImage;
 	else if (avatar?.avatarIcon) out.avatarIcon = avatar.avatarIcon;
 	return out;
 }
 
-/** 一次身份编辑只是局部意图：改名字或改头像。 */
-type IdentityPatch = { name: string } | { avatar: AvatarIdentity };
-
 /**
  * Agent / 助手身份的写入。写入串行排队，轮到时才取缓存里的最新身份（前一次成功后已写回缓存）合并本次改动再发，
  * 不复用事件闭包里的旧对象——否则头像 PUT 未完成时提交名字，会把旧头像随整体替换带回去。
- * 排队而不锁输入：等待期间两个字段的改动都不丢。
+ * 排队而不锁输入：等待期间各字段的改动都不丢。
  */
 function useIdentityWriter(who: "agent" | "assistant") {
 	const qc = useQueryClient();
@@ -69,10 +91,8 @@ function useIdentityWriter(who: "agent" | "assistant") {
 	const write = (patch: IdentityPatch): Promise<boolean> => {
 		const next = queue.current.then(() =>
 			save.run(() => {
-				const cur = qc.getQueryData<AgentIdentity>(identityKeys[who]);
-				const name = "name" in patch ? patch.name : cur?.name;
-				const avatar = "avatar" in patch ? patch.avatar : cur;
-				return saveIdentity(qc, who, identityBody(name, avatar));
+				const cur = qc.getQueryData<Identity>(identityKeys[who]);
+				return saveIdentity(qc, who, identityBody(cur, patch));
 			}),
 		);
 		queue.current = next;
@@ -101,28 +121,41 @@ function AvatarKind({
 	);
 }
 
-/** 名字输入：失焦或回车时与服务端值不同才保存（回车即失焦，只走一条保存路径）。 */
-function NameField({
+/**
+ * 单行文字（名字、头衔）：失焦或回车时与服务端值不同才保存（回车即失焦，只走一条保存路径）。
+ * `counted` 时标签旁显示字数与上限。
+ */
+function LineField({
+	label,
 	value,
 	placeholder,
+	maxLength,
+	counted,
+	className,
 	disabled,
 	onCommit,
 }: {
+	label: string;
 	value: string | undefined;
 	placeholder: string;
+	maxLength: number;
+	counted?: boolean;
+	className: string;
 	disabled: boolean;
-	onCommit: (name: string) => void;
+	onCommit: (text: string) => void;
 }): ReactNode {
-	const { t } = useTranslation();
 	const [draft, setDraft] = useState(value ?? "");
 	useEffect(() => setDraft(value ?? ""), [value]);
 	return (
-		<FormField label={t("identity.name")}>
+		<FormField
+			label={label}
+			aside={counted ? `${[...draft].length} / ${maxLength}` : undefined}
+		>
 			{(p) => (
 				<TextInput
 					{...p}
-					className="max-w-72"
-					maxLength={40}
+					className={className}
+					maxLength={maxLength}
 					placeholder={placeholder}
 					disabled={disabled}
 					value={draft}
@@ -136,6 +169,88 @@ function NameField({
 						e.currentTarget.blur();
 					}}
 				/>
+			)}
+		</FormField>
+	);
+}
+
+/**
+ * 主 Bot 的 persona：多行草稿，显式保存（null = 未编辑，显示服务端值；服务端值变了——如 Bot 自己改了——草稿不丢）。
+ * 显示字数；超过上限时提示并禁止保存。保存失败时草稿保留，错误由卡片统一显示。
+ */
+function PersonaField({
+	value,
+	disabled,
+	busy,
+	onSave,
+}: {
+	value: string | undefined;
+	disabled: boolean;
+	busy: boolean;
+	onSave: (persona: string) => Promise<boolean>;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [draft, setDraft] = useState<string | null>(null);
+	const saved = value ?? "";
+	const text = draft ?? saved;
+	const count = [...text].length;
+	const over = count > PERSONA_LIMIT;
+	const dirty = draft !== null && draft.trim() !== saved;
+	return (
+		<FormField label={t("identity.persona")}>
+			{(p) => (
+				<div className="flex flex-col gap-2">
+					<TextArea
+						{...p}
+						mono={false}
+						rows={6}
+						aria-invalid={over || undefined}
+						placeholder={t("identity.personaPlaceholder")}
+						disabled={disabled}
+						value={text}
+						onChange={(e) => setDraft(e.target.value)}
+					/>
+					<p className="text-[12.5px] text-muted leading-normal">
+						{t("identity.personaHint")}
+					</p>
+					<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+						<span role={over ? "alert" : undefined} className="text-err">
+							{over
+								? t("identity.personaTooLong", { limit: PERSONA_LIMIT })
+								: ""}
+						</span>
+						<span className="ml-auto flex shrink-0 items-center gap-2">
+							<span
+								data-testid="assistant-persona-count"
+								className={`tabular-nums ${over ? "text-err" : "text-faint"}`}
+							>
+								{count} / {PERSONA_LIMIT}
+							</span>
+							{dirty && (
+								<Button
+									size="sm"
+									variant="ghost"
+									disabled={busy}
+									onClick={() => setDraft(null)}
+								>
+									{t("identity.personaRevert")}
+								</Button>
+							)}
+							<Button
+								size="sm"
+								variant="primary"
+								disabled={!dirty || over || busy || disabled}
+								onClick={() =>
+									void onSave(text).then((ok) => {
+										if (ok) setDraft(null);
+									})
+								}
+							>
+								{t("common.save")}
+							</Button>
+						</span>
+					</div>
+				</div>
 			)}
 		</FormField>
 	);
@@ -187,9 +302,12 @@ export function AgentIdentityCard(): ReactNode {
 						}
 						hint={t("identity.agentHint")}
 					/>
-					<NameField
+					<LineField
+						label={t("identity.name")}
 						value={cur?.name}
 						placeholder={t("identity.namePlaceholder")}
+						maxLength={40}
+						className="max-w-72"
 						disabled={q.isPending}
 						onCommit={(name) => void save.write({ name })}
 					/>
@@ -242,17 +360,36 @@ export function AssistantIdentityCard(): ReactNode {
 							</figure>
 						}
 					/>
-					<NameField
+					<LineField
+						label={t("identity.name")}
 						value={cur?.name}
 						placeholder={t("tabBar.assistant")}
+						maxLength={40}
+						className="max-w-72"
 						disabled={own.isPending}
 						onCommit={(name) => void save.write({ name })}
+					/>
+					<LineField
+						label={t("identity.title")}
+						value={cur?.title}
+						placeholder={t("identity.titlePlaceholder")}
+						maxLength={TITLE_LIMIT}
+						counted
+						className="max-w-md"
+						disabled={own.isPending}
+						onCommit={(title) => void save.write({ title })}
 					/>
 					<AvatarEditor
 						value={cur}
 						busy={save.busy || own.isPending}
 						resetLabel={t("appearance.avatarReset")}
 						onChange={(avatar) => save.write({ avatar })}
+					/>
+					<PersonaField
+						value={cur?.persona}
+						disabled={own.isPending}
+						busy={save.busy}
+						onSave={(persona) => save.write({ persona })}
 					/>
 					<ErrorText error={save.error ?? own.error} />
 				</div>
@@ -341,7 +478,9 @@ export function UserAvatarCard(): ReactNode {
 						busy={save.busy || q.isPending}
 						resetLabel={t("appearance.avatarReset")}
 						onChange={(avatar) =>
-							save.run(() => saveIdentity(qc, "user", identityBody("", avatar)))
+							save.run(() =>
+								saveIdentity(qc, "user", identityBody(undefined, { avatar })),
+							)
 						}
 					/>
 					<ErrorText error={save.error ?? q.error} />

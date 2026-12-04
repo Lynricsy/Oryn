@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestOrbWorkspaceArchiveMigration 覆盖 0097：Down 删列、Up 加回（带数据往返），已有 orb 默认 0（仍是回收候选）；
+// TestOrbWorkspaceArchiveMigration 覆盖 0102：Down 删列、Up 加回（带数据往返），已有 orb 默认 0（仍是回收候选）；
 // SetOrbHello 按 hello 重写标记，为 1 时不进回收候选、没有回收时刻，再次写 0 即恢复。
 func TestOrbWorkspaceArchiveMigration(t *testing.T) {
 	ctx := context.Background()
@@ -26,7 +26,7 @@ func TestOrbWorkspaceArchiveMigration(t *testing.T) {
 		return queryInt(ctx, t, s, `SELECT COUNT(*) FROM pragma_table_info('orbs') WHERE name = 'workspace_archive_unsupported'`)
 	}
 
-	downTo(ctx, t, p, 96)
+	downTo(ctx, t, p, 101)
 	assert.Zero(t, col(), "Down 删列")
 	exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('prov_1', 'p', 'h', 1)`)
 	exec(`INSERT INTO orbs (id, provider_id, type, cpus, memory_mb, image, state, state_changed_at, token_hash, created_at)
@@ -69,7 +69,7 @@ func TestOrbWorkspaceArchiveMigration(t *testing.T) {
 
 	// 带数据再往返一次。
 	exec(`UPDATE orbs SET workspace_archive_unsupported = 1 WHERE id = 'orb-old'`)
-	downTo(ctx, t, p, 96)
+	downTo(ctx, t, p, 101)
 	assert.Zero(t, col())
 	_, err = p.Up(ctx)
 	require.NoError(t, err)

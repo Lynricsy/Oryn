@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -66,6 +67,8 @@ func (s *Service) push(e repEvent) {
 // awaiting_input 的变化才可能产生回报。主线（M19）的分段计数与静止定时器也在这里维护（只动内存与定时器）。
 func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.mainStateChanged(ev)
+	s.recoveryOnWorking(ev)
+	s.watchdogOnSettled(ev)
 	switch {
 	case ev.State == threads.StateError:
 	case ev.Prev == threads.StateWorking && (ev.State == threads.StateIdle || ev.State == threads.StateAwaitingInput):
@@ -206,6 +209,9 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 		slog.Warn("coord: 读取回报登记失败", "thread", id, "err", err)
 		return
 	}
+	if r.NextAt != nil || r.SentAt != nil {
+		return // 终态回报已投出等应答，或在退避中：由应答与 retryReports 处理（M40）
+	}
 	s.mu.Lock()
 	a, has := s.armed[id]
 	s.mu.Unlock()
@@ -286,8 +292,9 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 	s.deliverReport(ctx, r, state, body, !ev.HasText, true)
 }
 
-// deliverReport 向回报对象投递一次回报；final 为真时随后消费登记。回报对象已归档 / 不存在、超过回报限速、
-// 目标线程已不存在时同样按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。
+// deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
+// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
+// 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
 	drop := func(why string) {
 		slog.Info("coord: 丢弃线程回报", "thread", r.ThreadID, "reportTo", r.ReportTo, "why", why)
@@ -313,18 +320,112 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
 		}
 	}
-	text := reportText(t.ID, state, body)
-	if _, err := s.th.Deliver(ctx, r.ReportTo, threads.AutoMessage{Text: text}, nil); err != nil {
-		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
-	} else if s.sentReport != nil {
-		s.sentReport(r.ReportTo, text)
-	}
+	text := reportText(t.ID, r.Gen, state, body)
+	var ack func(error)
 	if final {
-		s.consume(ctx, r.ThreadID, r.Gen)
+		now := s.nowMs()
+		if err := s.st.Q.MarkThreadReportSent(ctx, db.MarkThreadReportSentParams{SentAt: &now, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
+			slog.Warn("coord: 记录回报投出时间失败", "thread", t.ID, "err", err)
+		}
+		// ack 在线程锁下调用：库操作放到别的 goroutine
+		ack = func(err error) { go s.reportAcked(context.WithoutCancel(ctx), r, err) }
+	}
+	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text}, ack); err != nil {
+		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
+		if final {
+			s.deferReport(ctx, r, err)
+		}
+		return
+	}
+	if s.sentReport != nil {
+		s.sentReport(r.ReportTo, text)
 	}
 }
 
-// reportText 是回报正文（C9.2）：首行只有线程 id 与状态，来自线程的内容一律在包裹内的 JSON 里。
-func reportText(threadID, state string, body reportBody) string {
-	return "[Oryn thread report · automatic] " + threadID + " is now " + state + ".\n" + wrapUntrusted(threadID, body)
+// autoDeliverFn 是回报与恢复提示的投递入口（测试可替换以模拟投递失败与应答）。
+func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
+	if s.autoDeliver != nil {
+		return s.autoDeliver(ctx, threadID, m, ack)
+	}
+	return s.th.Deliver(ctx, threadID, m, ack)
+}
+
+// reportAcked 处理终态回报的应答：接受则消费登记，报错则退避重投。按代号操作：登记已被替换时什么也不改。
+func (s *Service) reportAcked(ctx context.Context, r db.ThreadReport, err error) {
+	if err == nil {
+		s.consume(ctx, r.ThreadID, r.Gen)
+		return
+	}
+	slog.Warn("coord: 线程回报未被接受", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
+	s.deferReport(ctx, r, err)
+}
+
+const (
+	// reportMaxAttempts 次投递失败后丢弃回报。
+	reportMaxAttempts = 8
+	reportBackoffBase = 10 * time.Second
+	reportBackoffMax  = 5 * time.Minute
+)
+
+// deferReport 记一次失败：保留登记，next_at = now + min(5m, 10s·2^attempts)；第 reportMaxAttempts 次失败后丢弃。
+func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause error) {
+	if r.Attempts+1 >= reportMaxAttempts {
+		slog.Info("coord: 丢弃线程回报", "thread", r.ThreadID, "reportTo", r.ReportTo, "why", "delivery failed", "err", cause)
+		s.consume(ctx, r.ThreadID, r.Gen)
+		return
+	}
+	wait := reportBackoffMax
+	if r.Attempts < 5 {
+		wait = min(reportBackoffMax, reportBackoffBase<<r.Attempts)
+	}
+	next := s.cfg.Now().Add(wait).UnixMilli()
+	if err := s.st.Q.DeferThreadReport(context.WithoutCancel(ctx), db.DeferThreadReportParams{NextAt: &next, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
+		slog.Warn("coord: 记录回报重投时间失败", "thread", r.ThreadID, "err", err)
+	}
+}
+
+// retryReports 重投到期的终态回报（Run 启动时与每分钟）：退避已到的，以及重启前已投出、没等到应答的。正文从转录
+// 重推（与首次相同）；推不出终态时按线程当前状态回报，回复从库里取。
+func (s *Service) retryReports(ctx context.Context) {
+	now := s.nowMs()
+	rows, err := s.st.Q.ListDueThreadReports(ctx, db.ListDueThreadReportsParams{Now: &now, BootedAt: &s.bootedAt})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("coord: 读取待重投的回报失败", "err", err)
+		}
+		return
+	}
+	for _, r := range rows {
+		s.repMu.Lock()
+		s.redeliverReport(ctx, r)
+		s.repMu.Unlock()
+	}
+}
+
+// redeliverReport 重投一份登记的终态回报。调用方持 repMu。
+func (s *Service) redeliverReport(ctx context.Context, r db.ThreadReport) {
+	cur, err := s.st.Q.GetThreadReport(ctx, r.ThreadID)
+	if err != nil || cur.Gen != r.Gen {
+		return // 已消费或已被新登记替换
+	}
+	if out, ok := s.recovered(ctx, cur); ok {
+		s.finalFromTurn(ctx, cur, out)
+		return
+	}
+	t, err := s.st.Q.GetThread(ctx, cur.ThreadID)
+	if err != nil {
+		s.deliverReport(ctx, cur, threads.StateError, reportBody{Outcome: threads.TurnError}, false, true) // 线程不在：丢弃
+		return
+	}
+	if t.State == threads.StateError {
+		s.deliverReport(ctx, cur, threads.StateError, reportBody{Outcome: threads.TurnError}, false, true)
+		return
+	}
+	s.deliverReport(ctx, cur, t.State, reportBody{Outcome: threads.TurnUnknown}, true, true)
+}
+
+// reportText 是回报正文（C9.2）：首行只有线程 id、状态与登记代号（at-least-once 投递时用来识别重复），来自线程的
+// 内容一律在包裹内的 JSON 里。
+func reportText(threadID, gen, state string, body reportBody) string {
+	return "[Oryn thread report · automatic] " + threadID + " is now " + state + " (" + gen + ").\n" + wrapUntrusted(threadID, body)
 }

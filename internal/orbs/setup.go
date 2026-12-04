@@ -100,6 +100,8 @@ type DefaultSetup struct {
 	PublicURL string
 	// CoordinatorSkill 返回下发给协调宿主的内置技能文件（omp-home 相对路径 → 内容，coord.SkillFiles）；nil = 不下发。
 	CoordinatorSkill func() map[string][]byte
+	// BotSkills 返回主 Bot 自己写的现行技能文件（M41，同上的路径 → 内容，bots.Service.SkillFiles）；nil = 不下发。
+	BotSkills func(ctx context.Context) (map[string][]byte, error)
 	// AIConsent 是 AI 数据同意：环境变量降级的模型密钥只对主人已同意的 provider 下发到工作 orb（降级的密钥让 omp
 	// 直连上游，出站代理管不到）。nil = 一律不下发降级的密钥。
 	AIConsent aiconsent.Checker
@@ -136,8 +138,7 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 		plan.Egress.Web = &egress.WebPolicy{AllowHosts: d.CoordinatorWebAllow}
 	}
 	if d.Home == nil {
-		d.addCoordinatorSkill(&plan)
-		return plan, nil
+		return plan, d.addCoordinatorSkill(ctx, &plan)
 	}
 	files, err := d.Home.LoadAll()
 	if err != nil {
@@ -199,16 +200,22 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 	if err := d.coordinatorMCP(&plan, files[agentcfg.MCPFile], disabled, research); err != nil {
 		return plan, err
 	}
-	d.addCoordinatorSkill(&plan)
-	return plan, nil
+	return plan, d.addCoordinatorSkill(ctx, &plan)
 }
 
-// addCoordinatorSkill 把内置技能文件并入协调宿主的 omp-home（路径排序，权限 0644）。
-func (d *DefaultSetup) addCoordinatorSkill(plan *SetupPlan) {
-	if d.CoordinatorSkill == nil {
-		return
+// addCoordinatorSkill 把内置技能文件与主 Bot 的技能（M41）并入协调宿主的 omp-home（路径排序，权限 0644）。
+func (d *DefaultSetup) addCoordinatorSkill(ctx context.Context, plan *SetupPlan) error {
+	files := map[string][]byte{}
+	if d.CoordinatorSkill != nil {
+		maps.Copy(files, d.CoordinatorSkill())
 	}
-	files := d.CoordinatorSkill()
+	if d.BotSkills != nil {
+		bot, err := d.BotSkills(ctx)
+		if err != nil {
+			return fmt.Errorf("读取 Bot 技能: %w", err)
+		}
+		maps.Copy(files, bot)
+	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
@@ -219,6 +226,7 @@ func (d *DefaultSetup) addCoordinatorSkill(plan *SetupPlan) {
 			Path: p, Mode: 0o644, ContentB64: base64.StdEncoding.EncodeToString(files[p]),
 		})
 	}
+	return nil
 }
 
 // assistantSettings 读全局助手的联网开关与关掉的 MCP 服务器（M19）；没有设置行时按默认（联网开、无禁用项）。
@@ -285,17 +293,30 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		return nil
 	}
 	out := map[string]map[string]any{}
+	n := 0
 	for _, srv := range servers {
 		if !srv.Usable || disabled[srv.Name] {
 			continue
 		}
-		key := fmt.Sprintf("m%d", len(out))
 		if plan.Egress.MCP == nil {
 			plan.Egress.MCP = map[string]egress.MCPRoute{}
 		}
 		route := egress.MCPRoute{URL: srv.URL, Headers: srv.Headers}
+		var key string
+		if srv.OAuth {
+			// M43：OAuth 服务器以规范 URL 的路由键为键，令牌由出站代理现取注入（与普通 orb 同一条凭据）
+			key = srv.RouteKey
+			route.OAuthKey = srv.RouteKey
+			if prev, ok := plan.Egress.MCP[key]; ok {
+				route.Names, route.ResearchTools = prev.Names, prev.ResearchTools
+			}
+			route.Names = append(route.Names, srv.Name)
+		} else {
+			key = fmt.Sprintf("m%d", n)
+			n++
+		}
 		if tools := research[srv.Name]; len(tools) > 0 {
-			route.ResearchTools = slices.Clone(tools)
+			route.ResearchTools = append(slices.Clone(route.ResearchTools), tools...)
 		}
 		plan.Egress.MCP[key] = route
 		// 地址前缀与凭据都由环境变量给出（omp 展开 url / headers 里的 ${VAR}）：协调宿主只给全局助手的 agent 设置它们；
@@ -474,6 +495,8 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		maps.Copy(p.Env, env)
 		maps.Copy(p.Env, penv)
 	}
+	// mcp.json 里 ${VAR} 展开用的表：全局 env 密钥 + 项目环境变量（不含模型密钥的环境变量降级）。
+	mcpEnv := maps.Clone(p.Env)
 	// GitHub（M15）：工作 orb 只要身份槽位可用就下发 gh 登录名（含 uploads.github.com）、/gh/ 路由与整个 github.com 主机的
 	// insteadOf，有没有项目、项目在哪个主机都一样；git 与 gh 都经出站代理注入 OAuth 令牌，不需要 PAT。runner（planRunner）
 	// 与协调宿主不下发。agent 身份的提交作者固定为 Agent 账号，user 身份只在项目与所有者都没设时用 GitHub 账号推出的身份。
@@ -536,6 +559,15 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		}
 		p.ProjectConfig = cfg
 	}
+	// M43：全局与项目层 mcp.json 里的 OAuth 服务器改写成经出站代理 /mcp/<key>，令牌由控制面注入，不进 orb。
+	if err := rewriteOrbMCP(&plan, p.OmpHome, mcpEnv); err != nil {
+		return plan, err
+	}
+	if p.ProjectConfig != nil {
+		if err := rewriteOrbMCP(&plan, p.ProjectConfig.Files, mcpEnv); err != nil {
+			return plan, err
+		}
+	}
 	if d.SSH != nil {
 		cfg, err := d.SSH.OrbConfig(ctx, orb)
 		if err != nil {
@@ -547,6 +579,42 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		return plan, err
 	}
 	return plan, nil
+}
+
+// rewriteOrbMCP 改写下发清单 files 里的 mcp.json（M43，agentcfg.RewriteMCP，base 为 orb 内出站代理地址）并把其中的
+// OAuth 服务器写进出站策略：路由键相同（全局与项目层配了同一个服务器）时合并 Names。有 OAuth 路由时设 MCPOrbOpen。
+// 文件不是合法 JSON 时原样下发、只记日志（与改写前相同，omp 自己也读不了）。
+func rewriteOrbMCP(plan *SetupPlan, files []apigen.LinkCtlOmpHomeFile, env map[string]string) error {
+	for i := range files {
+		if files[i].Path != agentcfg.MCPFile {
+			continue
+		}
+		content, err := base64.StdEncoding.DecodeString(files[i].ContentB64)
+		if err != nil {
+			return fmt.Errorf("解码 mcp.json: %w", err)
+		}
+		out, routes, err := agentcfg.RewriteMCP(content, env, "http://"+agentcfg.EgressAddr)
+		if err != nil {
+			slog.Warn("orbs: mcp.json 无法解析，原样下发", "err", err)
+			continue
+		}
+		files[i].ContentB64 = base64.StdEncoding.EncodeToString(out)
+		for _, srv := range routes {
+			if plan.Egress.MCP == nil {
+				plan.Egress.MCP = map[string]egress.MCPRoute{}
+			}
+			route, ok := plan.Egress.MCP[srv.RouteKey]
+			if !ok {
+				route = egress.MCPRoute{URL: srv.URL, Headers: srv.Headers, OAuthKey: srv.RouteKey}
+			}
+			if !slices.Contains(route.Names, srv.Name) {
+				route.Names = append(route.Names, srv.Name)
+			}
+			plan.Egress.MCP[srv.RouteKey] = route
+			plan.Egress.MCPOrbOpen = true
+		}
+	}
+	return nil
 }
 
 // ProjectConfigOf 读项目层并生成下发清单（按路径排序，没有文件时是非 nil 的空清单）。orb 随 setup.run / omphome.apply

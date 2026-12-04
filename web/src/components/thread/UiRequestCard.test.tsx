@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { answerUi } from "../../state/actions";
@@ -226,6 +227,95 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		};
 		const { container } = card(req);
 		expect(container.querySelector("h3")?.textContent).toBe(base.title);
+	});
+});
+
+describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
+	const req = {
+		type: "extension_ui_request",
+		id: "cfm_mcp",
+		method: "confirm",
+		title: 'Authorize MCP server "notion"?',
+		message: "Authorize https://mcp.notion.com/mcp in Oryn.",
+		oryn: {
+			action: "request_mcp_authorization",
+			targetLabel: "notion",
+			mcpKey: "o3f1c2a9b8e7d6054",
+			serverUrl: "https://mcp.notion.com/mcp",
+		},
+	} as const;
+	const AUTHORIZE_URL = "https://auth.example.com/oauth/authorize?state=x";
+
+	function mcpCard() {
+		vi.mocked(answerUi).mockClear();
+		const calls: string[] = [];
+		const open = vi.fn<Window["open"]>(() => null);
+		vi.stubGlobal("open", open);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: Request) => {
+				calls.push(`${input.method} ${new URL(input.url).pathname}`);
+				return Response.json({ authorizeUrl: AUTHORIZE_URL });
+			}),
+		);
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const view = render(
+			<QueryClientProvider client={qc}>
+				<UiRequestCard threadId="T-ui" req={req} queued={0} />
+			</QueryClientProvider>,
+		);
+		return { view, calls, open };
+	}
+
+	it("标题用语言包文案，显示服务器地址与三个按钮", () => {
+		const { view } = mcpCard();
+		expect(view.container.querySelector("h3")?.textContent).toBe(
+			"授权 MCP 服务器「notion」",
+		);
+		expect(screen.getByTestId("mcp-auth-card")).toHaveTextContent(
+			"https://mcp.notion.com/mcp",
+		);
+		for (const name of ["去授权", "我已完成", "取消"])
+			expect(screen.getByRole("button", { name })).toBeInTheDocument();
+		// 不再是通用的「是 / 否」
+		expect(screen.queryByRole("button", { name: "是" })).toBeNull();
+		vi.unstubAllGlobals();
+	});
+
+	it("去授权：用 mcpKey 调 authorize 并打开返回的地址，不作答", async () => {
+		const { calls, open } = mcpCard();
+		fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+		await waitFor(() =>
+			expect(open).toHaveBeenCalledWith(AUTHORIZE_URL, "_blank", "noopener"),
+		);
+		expect(calls).toEqual([
+			"POST /api/v1/mcp/oauth/o3f1c2a9b8e7d6054/authorize",
+		]);
+		expect(answerUi).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
+
+	it("我已完成作答 true，取消作答 false", () => {
+		const { view, calls } = mcpCard();
+		fireEvent.click(screen.getByRole("button", { name: "我已完成" }));
+		expect(answerUi).toHaveBeenLastCalledWith("T-ui", {
+			type: "extension_ui_response",
+			id: "cfm_mcp",
+			confirmed: true,
+		});
+		view.unmount();
+		mcpCard();
+		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		expect(answerUi).toHaveBeenLastCalledWith("T-ui", {
+			type: "extension_ui_response",
+			id: "cfm_mcp",
+			confirmed: false,
+		});
+		expect(answerUi).toHaveBeenCalledTimes(1);
+		expect(calls).toEqual([]);
+		vi.unstubAllGlobals();
 	});
 });
 

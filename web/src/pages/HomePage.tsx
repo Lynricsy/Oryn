@@ -32,7 +32,12 @@ import { useNavigate } from "react-router";
 import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import { useComposerPrefs } from "../api/identity-queries";
-import { useBrowserProfiles, useProjects, useProviders } from "../api/queries";
+import {
+	useBrowserProfiles,
+	useProjects,
+	useProviders,
+	useSlashCommands,
+} from "../api/queries";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { type BoxPick, boxLabel } from "../components/boxes/box-model";
@@ -41,10 +46,20 @@ import {
 	AttachmentStrip,
 	useAttachments,
 } from "../components/composer/attachments";
+import {
+	CommandMenu,
+	type MenuEntry,
+	useCommandMenu,
+} from "../components/composer/CommandMenu";
 import { morphToThread } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { HomeHeading } from "../components/composer/HomeHeading";
 import { PillButton, type PillText } from "../components/composer/PillButton";
-import { RefMenu, useRefMenu } from "../components/composer/RefMenu";
+import {
+	RefHighlight,
+	RefMenu,
+	useRefMenu,
+} from "../components/composer/RefMenu";
 import {
 	RoleCapsule,
 	type Target,
@@ -109,7 +124,17 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
+import {
+	loopHasCondition,
+	parseSlash,
+	resolveSlash,
+	type SlashContext,
+	startModePrompt,
+	TEXT_ONLY_START_MODES,
+} from "../lib/slash";
+import { commandIcon } from "../lib/slash-icons";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
+import type { RpcAvailableSlashCommand } from "../omp/types";
 import { createThread } from "../state/actions";
 import { shareIntakeStore, useShareIntake } from "../state/share-intake";
 import {
@@ -161,6 +186,32 @@ function inEditable(target: EventTarget | null): boolean {
 		target instanceof HTMLElement &&
 		!!target.closest("input, textarea, select, [contenteditable]")
 	);
+}
+
+/** 首页解析斜杠命令的上下文：还没有会话，开关类状态一律为关；orb 线程的 SSH 主机由 Oryn 管理。 */
+const NEW_THREAD_SLASH_CONTEXT: SlashContext = {
+	planModeEnabled: false,
+	vibeEnabled: false,
+	loopEnabled: false,
+	agentsPaused: false,
+	fastModeEnabled: false,
+	slowModeEnabled: false,
+	commands: [],
+	sshManaged: true,
+};
+
+const COMMAND_SOURCES: Record<RpcAvailableSlashCommand["source"], true> = {
+	builtin: true,
+	skill: true,
+	extension: true,
+	custom: true,
+	mcp_prompt: true,
+	file: true,
+};
+
+/** `listSlashCommands` 的 `source` 是普通字符串：认得的来源才进菜单。 */
+function isCommandSource(s: string): s is RpcAvailableSlashCommand["source"] {
+	return Object.hasOwn(COMMAND_SOURCES, s);
 }
 
 /** 首次出场动效只在本次页面会话里第一次挂载首页时播放 */
@@ -240,6 +291,8 @@ export function HomePage(): ReactNode {
 		seedTodo && projectId === seedTodo.projectId && !assistantTarget
 			? seedTodo
 			: null;
+	// `/plan|/vibe|/goal <任务>`：新线程以该模式开场，命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）
+	const started = assistantTarget ? null : startModePrompt(prompt);
 	const assistantRef = useRef(assistantTarget);
 	assistantRef.current = assistantTarget;
 	// 用户切换过全局助手与普通对象之后，三个胶囊的收起 / 展开才播动画（偏好读到后的初始对象直接到位）
@@ -283,8 +336,45 @@ export function HomePage(): ReactNode {
 			setCaret(c);
 			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
 		},
-		onAttach: att.addGenerated,
 	});
+	// `/` 命令菜单：开场模式 + 同项目最近线程上报的命令 + 控制面 omp 配置里的技能与文件命令（全局助手不列）
+	const slashCommands = useSlashCommands(
+		projectId ?? null,
+		!assistantTarget && prompt.startsWith("/"),
+	);
+	const menuCommands = useMemo(
+		() =>
+			slashCommands.data?.commands.flatMap((c): RpcAvailableSlashCommand[] =>
+				isCommandSource(c.source)
+					? [
+							{
+								name: c.name,
+								description: c.description,
+								source: c.source,
+								input: c.hint ? { hint: c.hint } : undefined,
+								allowArgs: true,
+							},
+						]
+					: [],
+			) ?? null,
+		[slashCommands.data],
+	);
+	const menu = useCommandMenu(
+		null,
+		assistantTarget ? "" : prompt,
+		menuCommands,
+		"new_thread",
+	);
+	const [menuActive, setMenuActive] = useState(0);
+	const [menuDismissed, setMenuDismissed] = useState(false);
+	const menuOpen = menu !== null && !menuDismissed;
+	const menuEntries = menu?.entries ?? [];
+	const pickCommand = (entry: MenuEntry) => {
+		setPrompt(entry.submit ? entry.insert.trim() : entry.insert);
+		setMenuDismissed(entry.submit);
+		setMenuActive(0);
+		ref.current?.focus();
+	};
 	// 首次出场：品牌标、标题、输入卡依次上移淡入（仅本次页面会话里第一次挂载）
 	const [intro] = useState(() => !introPlayed);
 	// 启动画面的大品牌标落到输入框上方的品牌标（lib/boot-splash.ts）；已交接过时无操作
@@ -540,10 +630,39 @@ export function HomePage(): ReactNode {
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
 	const submit = () =>
 		exclusive(async () => {
-			const text = prompt.trim();
+			const text = started ? started.prompt : prompt.trim();
 			if (!text && !att.hasFiles) return false;
+			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
+			if (
+				started &&
+				TEXT_ONLY_START_MODES[started.mode] &&
+				(att.hasFiles || !text)
+			) {
+				setError(t("newThread.textOnlyStart", { name: started.mode }));
+				return false;
+			}
+			// Core 的 RPC 循环不执行 --while / --until：带条件的循环会一直跑，拦下
+			if (started?.mode === "loop" && loopHasCondition(text)) {
+				setError(t("slash.unavailable.loopCondition", { name: "loop" }));
+				return false;
+			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
+				return false;
+			}
+			// 其余斜杠命令：Oryn 不让用的报原因；客户端接管的（/compact、/model…）都作用于已有会话，开线程之后再用；
+			// 交给 omp 的（技能、自定义 / 文件命令…）照原文作为首条提示词
+			const slash =
+				started || target.kind === "assistant" ? null : parseSlash(prompt);
+			const action = slash && resolveSlash(slash, NEW_THREAD_SLASH_CONTEXT);
+			if (action?.kind === "unavailable") {
+				setError(
+					t(`slash.unavailable.${action.reason}`, { name: action.name }),
+				);
+				return false;
+			}
+			if (slash && action && action.kind !== "prompt") {
+				setError(t("newThread.threadOnlyCommand", { name: slash.name }));
 				return false;
 			}
 			if (target.kind === "assistant") {
@@ -589,6 +708,7 @@ export function HomePage(): ReactNode {
 					...(att.attachmentIds.length > 0
 						? { attachments: att.attachmentIds }
 						: {}),
+					...(started ? { startMode: started.mode } : {}),
 					...(target.kind === "role"
 						? { role: target.role }
 						: {
@@ -811,11 +931,12 @@ export function HomePage(): ReactNode {
 					<div className={`mb-3 flex justify-center ${rise("")}`}>
 						<BrandMark ref={markRef} size={32} blink />
 					</div>
-					<h1
-						className={`mb-5 text-center font-semibold text-fg text-xl tracking-tight ${rise("delay-[60ms]")}`}
-					>
-						{t("newThread.heading")}
-					</h1>
+					<HomeHeading
+						target={target}
+						roles={roles}
+						project={projectId ? projectName : undefined}
+						className={`mb-5 text-balance text-center font-semibold text-fg text-xl tracking-tight ${rise("delay-[60ms]")}`}
+					/>
 					{/*
 					 * 舞台：单格 grid，托盘与地平线锚点叠在同一格，锚点纵向居中（零高）。按对象换色（R15）：全局助手是助手色相，
 					 * 普通 role 是该 role 的色相；全局助手的点阵呼吸、线上流光，普通对象静止——没有包住托盘的描边特效。
@@ -863,8 +984,32 @@ export function HomePage(): ReactNode {
 									onPick={refMenu.pick}
 								/>
 							)}
+							{menuOpen && (
+								<CommandMenu
+									entries={menuEntries}
+									usage={menu.usage}
+									active={menuActive}
+									onPick={pickCommand}
+								/>
+							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
 								<AttachmentStrip items={att.items} onRemove={att.remove} />
+								{started && (
+									<div
+										data-testid="home-start-mode-chip"
+										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
+									>
+										<Icon
+											name={commandIcon(started.mode)}
+											size={14}
+											aria-hidden
+											className="shrink-0 text-faint"
+										/>
+										<span className="min-w-0 truncate">
+											{t(`newThread.startMode.${started.mode}`)}
+										</span>
+									</div>
+								)}
 								{linkedTodo && (
 									<div
 										data-testid="home-todo-chip"
@@ -889,39 +1034,78 @@ export function HomePage(): ReactNode {
 										/>
 									</div>
 								)}
-								<textarea
-									ref={ref}
-									rows={4}
-									value={prompt}
-									aria-label={t("newThread.prompt")}
-									placeholder={t("newThread.placeholder")}
-									// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线
-									className="block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
-									onChange={(e) => {
-										setPrompt(e.target.value);
-										setCaret(e.target.selectionStart);
-									}}
-									onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-									onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
-									onPaste={(e) => {
-										const files = [...e.clipboardData.files];
-										if (files.length > 0) {
-											e.preventDefault();
-											void att.addFiles(files);
-										}
-									}}
-									onCompositionStart={ime.onCompositionStart}
-									onCompositionEnd={ime.onCompositionEnd}
-									onBlur={ime.onBlur}
-									onKeyDown={(e) => {
-										if (ime.shouldIgnoreKeyDown(e)) return;
-										if (refMenu.onKeyDown(e)) return;
-										if (e.key === "Enter" && !e.shiftKey) {
-											e.preventDefault();
-											void submit();
-										}
-									}}
-								/>
+								<div className="relative">
+									<RefHighlight
+										text={prompt}
+										inputRef={ref}
+										className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
+									/>
+									<textarea
+										ref={ref}
+										rows={4}
+										value={prompt}
+										aria-label={t("newThread.prompt")}
+										placeholder={t("newThread.placeholder")}
+										// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线
+										className="relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+										onChange={(e) => {
+											setPrompt(e.target.value);
+											setMenuActive(0);
+											setMenuDismissed(false);
+											setCaret(e.target.selectionStart);
+										}}
+										onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+										onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
+										onPaste={(e) => {
+											const files = [...e.clipboardData.files];
+											if (files.length > 0) {
+												e.preventDefault();
+												void att.addFiles(files);
+											}
+										}}
+										onCompositionStart={ime.onCompositionStart}
+										onCompositionEnd={ime.onCompositionEnd}
+										onBlur={ime.onBlur}
+										onKeyDown={(e) => {
+											if (ime.shouldIgnoreKeyDown(e)) return;
+											if (refMenu.onKeyDown(e)) return;
+											if (menuOpen && menuEntries.length > 0) {
+												const entry = menuEntries[menuActive];
+												if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+													e.preventDefault();
+													const step = e.key === "ArrowDown" ? 1 : -1;
+													setMenuActive(
+														(a) =>
+															(a + step + menuEntries.length) %
+															menuEntries.length,
+													);
+													return;
+												}
+												// Tab 总是补全；Enter 在输入还不是这一项时补全，已是这一项时照常发送
+												if (
+													entry &&
+													(e.key === "Tab" ||
+														(e.key === "Enter" &&
+															!e.shiftKey &&
+															prompt.trim() !== entry.insert.trim()))
+												) {
+													e.preventDefault();
+													pickCommand(entry);
+													return;
+												}
+											}
+											if (menuOpen && e.key === "Escape") {
+												e.preventDefault();
+												setMenuDismissed(true);
+												return;
+											}
+											if (e.key === "Enter" && !e.shiftKey) {
+												e.preventDefault();
+												void submit();
+											}
+										}}
+									/>
+								</div>
 								{/*
 								 * 工具行。宽屏一行：附件 + 分隔、选项胶囊（对象在最前，其余三个在选全局助手时收起）、发送钮。
 								 * 窄屏两行：附件与发送钮在第一行两端；分隔线下选项单独占第二行——对象、orb 是小圆圈，项目名拿剩下的宽度。
@@ -1003,7 +1187,10 @@ export function HomePage(): ReactNode {
 										title={t("newThread.start")}
 										aria-label={t("composer.send")}
 										disabled={
-											busy || att.uploading || (!prompt.trim() && !att.hasFiles)
+											busy ||
+											att.uploading ||
+											(!(started ? started.prompt : prompt.trim()) &&
+												!att.hasFiles)
 										}
 										onClick={() => void submit()}
 										// 与线程页发送钮相同：强调色实心圆角方块，空态只降不透明度

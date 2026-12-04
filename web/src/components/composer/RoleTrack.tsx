@@ -308,7 +308,8 @@ function waitForRecord(threadId: string, role: string): Promise<void> {
 	const hit = () => {
 		const s = store.getState();
 		return (
-			trailOf(activeBranch(s.entries, s.leafEntryId)).record?.role === role
+			trailOf(activeBranch(s.entries, s.leafEntryId), s.startTrail).record
+				?.role === role
 		);
 	};
 	if (hit()) return Promise.resolve();
@@ -474,7 +475,7 @@ export async function cycleRole(
 				cycle,
 				cur,
 				threadId,
-				trailOf(activeBranch(ts.entries, ts.leafEntryId)),
+				trailOf(activeBranch(ts.entries, ts.leafEntryId), ts.startTrail),
 				lastModelChangeRole(ts.entries),
 			);
 	const next = stepRole(cycle, from, dir);
@@ -524,6 +525,7 @@ export function useRoleView(
 	const state = useThread(threadId, (s) => s.state);
 	const threadEntries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
+	const startTrail = useThread(threadId, (s) => s.startTrail);
 	const pending = useStore(roleStore, (s) => s.threads[threadId]?.pending);
 	useStore(roleStore, (s) => s.memory[threadId]);
 	const lastRole = useMemo(
@@ -531,8 +533,8 @@ export function useRoleView(
 		[threadEntries],
 	);
 	const trail = useMemo(
-		() => trailOf(activeBranch(threadEntries, leaf)),
-		[threadEntries, leaf],
+		() => trailOf(activeBranch(threadEntries, leaf), startTrail),
+		[threadEntries, leaf, startTrail],
 	);
 	const settingsDone = !settings.isPending || settings.isError;
 	const modelsDone = !wantModels || !models.isPending || models.isError;

@@ -51,7 +51,7 @@ func newGitHubEnvWith(t *testing.T, th github.Threads) (*h2Env, *githubtest.Serv
 	cfg := config.DefaultOrynd()
 	cfg.PublicURL, cfg.DataDir = h2PublicURL, dir
 	cfg.GitHub = config.GitHub{APIURL: fake.URL(), WebURL: fake.URL()}
-	gh := github.New(github.Config{PublicURL: h2PublicURL, APIURL: fake.URL(), WebURL: fake.URL(), Box: box}, st, th, nil, nil)
+	gh := github.New(github.Config{PublicURL: h2PublicURL, APIURL: fake.URL(), WebURL: fake.URL(), Box: box}, st, th, nil)
 	s := &api.Server{Deps: api.Deps{Config: cfg, Store: st, AuthMiddleware: auth.Middleware(st)}}
 	e := &h2Env{t: t, st: st, dataDir: dir, vault: secrets.NewVault(st, box), tickets: auth.NewTickets(), svc: svc}
 	s.Auth = &api.AuthDeps{Service: svc, Tickets: e.tickets, Vault: e.vault, Home: home, ProjectHomes: projectHomes}
@@ -513,9 +513,6 @@ func TestGitHubRefsAPINotBound(t *testing.T) {
 	var p struct{ ID string }
 	r.json(t, &p)
 	r = e.do("GET", "/api/v1/projects/"+p.ID+"/github/refs?q=x", dev, nil)
-	assert.Equal(t, 409, r.status)
-	assert.Equal(t, "github_not_bound", r.code(t))
-	r = e.do("POST", "/api/v1/projects/"+p.ID+"/github/refs/7/attachment", dev, nil)
 	assert.Equal(t, 409, r.status)
 	assert.Equal(t, "github_not_bound", r.code(t))
 	r = e.do("GET", "/api/v1/projects/prj_01HZZZZZZZZZZZZZZZZZZZZZZZ/github/refs", dev, nil)

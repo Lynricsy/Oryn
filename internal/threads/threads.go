@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"path"
 	"strings"
 	"time"
@@ -58,6 +59,14 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
+	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal / StartModeLoop），排在 Role 的
+	// oryn_select_model 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode /
+	// set_vibe_mode{enabled:true}，Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，
+	// 由 Core 把目标作为第一轮提交；loop：不发 prompt，发 set_loop_mode{enabled:true, args: Prompt}，Prompt 是 `/loop` 的
+	// 参数原文（次数 / 时长、任务），由 Core 解析并把任务作为第一轮提交（没写任务时循环开着、等下一条消息）；
+	// 带 --while / --until 条件的拒绝（见 loopHasCondition）。
+	// 被拒绝时首条任务不发（见 queueStartGateLocked）。只作用于首条提示词。
+	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
@@ -151,10 +160,46 @@ func (s *Service) orbAutomation(ctx context.Context, p CreateParams) bool {
 	return p.Automation
 }
 
+// loopHasCondition 报告 `/loop` 参数里有没有 --while / --until 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、
+// 从不执行条件命令，带条件的循环会无条件跑下去。条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，这里保守地看
+// 前三个词：任务里的同名词偶尔会被误拦，但不会放过真的条件。与网页 `loopHasCondition`（lib/slash.ts）同一规则。
+func loopHasCondition(args string) bool {
+	words := strings.Fields(args)
+	for i, w := range words {
+		if i == 3 {
+			break
+		}
+		w = strings.ToLower(w)
+		for _, flag := range []string{"--while", "--until"} {
+			if w == flag || strings.HasPrefix(w, flag+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
 func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, error) {
 	if strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
 		return apigen.Thread{}, errf("invalid", "prompt, images or attachments required")
+	}
+	switch p.StartMode {
+	case "", StartModePlan, StartModeVibe:
+	case StartModeGoal, StartModeLoop:
+		// set_goal / set_loop_mode 只带文字：图片、附件无处可放；投递标签挂在 prompt 帧上，这两种开场没有 prompt
+		if strings.TrimSpace(p.Prompt) == "" || len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
+			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode needs text and takes no images or attachments")
+		}
+		if p.StartMode == StartModeLoop && loopHasCondition(p.Prompt) {
+			return apigen.Thread{}, errf("invalid", "loop start mode does not support --while / --until: Core's RPC loop never runs the condition; bound it by count or duration")
+		}
+	default:
+		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, goal or loop")
+	}
+	// 首条提示词直接落库、不经 Command 的路由：同样拦下会换会话文件的内置斜杠命令；runner 线程的 SSH 判定要等解析出 orb
+	if err := checkStartupPrompt(p.Prompt, p.RunnerID == ""); err != nil {
+		return apigen.Thread{}, err
 	}
 	role := strings.TrimSpace(p.Role)
 	if len(role) > maxRoleLen || strings.ContainsFunc(role, unicode.IsControl) {
@@ -217,6 +262,12 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, err
 		}
 		rt, orb = t, t.orb
+		if err := checkStartupPrompt(p.Prompt, !s.orbSSHSelfManaged(ctx, orb.ID)); err != nil {
+			if rt.worktree != nil {
+				s.dropWorktree(context.WithoutCancel(ctx), orb.ID, rt.worktree)
+			}
+			return apigen.Thread{}, err
+		}
 	case p.OrbID != "":
 		o, err := s.st.Q.GetOrb(ctx, p.OrbID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (o.DeletedAt != nil || o.State == orbStateDeleted || o.State == "deleting")) {
@@ -351,7 +402,19 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		f, _ := json.Marshal(sel)
 		frames = append(frames, f)
 	}
-	frames = append(frames, frame)
+	switch p.StartMode {
+	case StartModePlan, StartModeVibe:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
+		frames = append(frames, f, frame)
+	case StartModeGoal:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	case StartModeLoop:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	default:
+		frames = append(frames, frame)
+	}
 	if title != "" {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
 		frames = append(frames, f)
@@ -1138,6 +1201,43 @@ func (s *Service) TailStart(ctx context.Context, id string, n int) (int64, error
 	return s.st.Q.GetTailStartSeq(ctx, db.GetTailStartSeqParams{ThreadID: id, N: int64(n)})
 }
 
+// WindowTrail 返回活动分支上 seq ≤ until 的来源轨迹条目（model_change 与合法的模型来源记录，按分支顺序；payload 完整，
+// 不带 ts）。带 tail 订阅时窗口之前的条目不补发，客户端沿它们走到窗口起点，作为回合头 role 判定的轨迹初值
+// （docs/protocol.md「M9.6：模型选择来源」）。leaf 同快照的 leafEntryId。只查库、不取线程锁（hub 在 Subscribe 的回调里调用它）。
+func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf *string) ([]Entry, error) {
+	if until <= 0 {
+		return nil, nil
+	}
+	srcs, err := s.st.Q.ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: id, UntilSeq: until})
+	if err != nil || len(srcs) == 0 {
+		return nil, err
+	}
+	payloads := make(map[int64][]byte, len(srcs))
+	for _, r := range srcs {
+		payloads[r.Seq] = r.Payload
+	}
+	// 活动分支要按全部条目定（叶子在窗口里），再截到 until
+	heads, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for _, e := range transcript.ActiveBranch(heads, leaf) {
+		p, ok := payloads[e.Seq]
+		if !ok || e.Seq > until {
+			continue
+		}
+		e.Payload = p
+		if e.Type == "custom" {
+			if _, ok := transcript.ParseModelSource(e); !ok {
+				continue
+			}
+		}
+		out = append(out, Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, Payload: p})
+	}
+	return out, nil
+}
+
 // EntriesRange 返回 after < seq ≤ upTo 的条目（WS 订阅补发用）。
 func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64, limit int) ([]Entry, error) {
 	rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
@@ -1168,6 +1268,8 @@ type Snapshot struct {
 	FullReplay    bool  `json:"fullReplay"`
 	// WindowStart 是带 tail 订阅时的补发窗口起点（M19）：只补发 seq > WindowStart 的条目；0 = 没有开窗。
 	WindowStart int64 `json:"windowStart,omitempty"`
+	// WindowTrail 是开窗时窗口之前活动分支上的来源轨迹条目（见 WindowTrail）；没有开窗或没有这类条目时省略。
+	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。

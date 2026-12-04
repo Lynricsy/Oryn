@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -421,7 +422,7 @@ func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, b
 			seqs = append(seqs, e.Seq)
 		}
 	}
-	c := rowCleaner{redact: redact, keepAuto: SourceKindOf(meta.Kind) == SourceThread}
+	c := rowCleaner{redact: redact, keepAuto: SourceKindOf(meta.Kind) == SourceThread, speech: meta.Speech}
 	read := 0
 	for i := 0; i < len(seqs); i += payloadPage {
 		if err := ctx.Err(); err != nil {
@@ -574,7 +575,8 @@ func (s *Service) threadMeta(ctx context.Context, t db.Thread) (ThreadMeta, erro
 	for _, p := range pulls {
 		meta.Pulls = append(meta.Pulls, p.Number)
 	}
-	return meta, nil
+	meta.Speech, err = bots.Speech(ctx, s.cfg.Q, t)
+	return meta, err
 }
 
 // branchHeads 只读主会话条目的结构（不含载荷）求活动分支（按 seq 升序）；条目超过 maxBranchEntries 时报错。

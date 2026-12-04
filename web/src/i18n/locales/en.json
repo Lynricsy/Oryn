@@ -254,9 +254,27 @@
 		}
 	},
 	"newThread": {
-		"heading": "What should we work on?",
+		"heading": "{{greeting}} — what should we work on?",
+		"headingIn": "{{greeting}} — what should we work on in {{project}}?",
+		"headingWho": "{{greeting}} — what should{{who}}work on?",
+		"headingWhoIn": "{{greeting}} — what should{{who}}work on in {{project}}?",
+		"greeting": {
+			"morning": "Good morning",
+			"noon": "Hello",
+			"afternoon": "Good afternoon",
+			"evening": "Good evening",
+			"night": "Working late"
+		},
 		"prompt": "Prompt",
 		"placeholder": "Describe the task… paste or drop images",
+		"startMode": {
+			"plan": "Starts in plan mode: the agent plans first and waits for your approval",
+			"vibe": "Starts in vibe mode: read-only tools that drive worker sessions",
+			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
+			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
+		},
+		"textOnlyStart": "/{{name}} takes a text task only: remove the attachments, or start with a normal message.",
+		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
 		"start": "Start",
 		"newOrb": "New orb",
 		"newOrbDefault": "New orb (default)",
@@ -312,7 +330,7 @@
 		"commands": "Commands",
 		"refs": {
 			"label": "GitHub issues and pull requests",
-			"hint": "↑↓ select · Enter attach · Esc close",
+			"hint": "↑↓ select · Enter insert reference · Esc close",
 			"loading": "Searching…",
 			"empty": "No matching issues or pull requests",
 			"state": {
@@ -347,7 +365,7 @@
 			"tan": "Run tangent work in a background clone session; track it with /jobs",
 			"omfg": "Complain about what the agent did wrong and turn it into a rule",
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
-			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration or gate it with a command",
+			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
 			"pause": "Pause or resume all agents",
@@ -377,7 +395,8 @@
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
 			"sessionDelete": "/session delete removes the session file this thread is bound to, so Oryn doesn't allow it. To delete this conversation, open “More actions” in the thread header and choose “Delete thread”; to just hide it from the list, choose “Archive”.",
-			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts."
+			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts.",
+			"loopCondition": "/{{name}} doesn't support --while / --until in Oryn yet: Core's RPC loop never runs the check command, so the loop would run forever. Bound it by count or duration instead, e.g. /loop 5 <task> or /loop 30m <task>."
 		},
 		"result": {
 			"shake": "Shake: {{summary}}",
@@ -1632,6 +1651,7 @@
 		"agent-subagents": "Subagents",
 		"agent-instructions": "Skills & instructions",
 		"agent-extensions": "Extensions & tools",
+		"mcp": "MCP authorization",
 		"agent-memory": "Memory",
 		"agent-config": "Config files",
 		"automations": "Automations",
@@ -1662,6 +1682,7 @@
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
 			"agent-extensions": "extensions tools hooks plugins 扩展",
+			"mcp": "MCP OAuth authorize authorization token client Client ID Client Secret mcp.json 授权",
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
 			"automations": "schedules cron timers automation 定时",
@@ -6326,7 +6347,10 @@
 		"ownerMemoryExclude": "Keep out of assistant memory",
 		"confirm": {
 			"delete_schedule": "Delete schedule “{{targetLabel}}”?",
-			"api_call": "Allow the assistant to run “{{targetLabel}}”?"
+			"api_call": "Allow the assistant to run “{{targetLabel}}”?",
+			"update_profile": "Let the assistant change its identity ({{targetLabel}})?",
+			"write_skill": "Let the assistant change its skill “{{targetLabel}}”?",
+			"request_mcp_authorization": "Authorize MCP server “{{targetLabel}}”"
 		}
 	},
 	"library": {
@@ -6450,7 +6474,10 @@
 			"delete_box": "Deleted a box",
 			"api_call": "API operation",
 			"follow_topic": "Added a follow-up topic",
-			"add_todo": "Added a project todo"
+			"add_todo": "Added a project todo",
+			"update_profile": "Changed its own identity",
+			"set_effort": "Changed its own thinking level",
+			"write_skill": "Changed one of its skills"
 		}
 	},
 	"schedule": {
@@ -6739,6 +6766,7 @@
 	},
 	"mainline": {
 		"behind": "Behind the scenes · {{source}}",
+		"work": "Behind the scenes",
 		"sourceResearch": "Background research",
 		"silent": "The assistant looked and didn't disturb you",
 		"silentReason": "The assistant looked and didn't disturb you: {{reason}}",
@@ -7171,7 +7199,34 @@
 			"roleHint": "Works in a new thread with the default role from config.yml.",
 			"assistant": "Global assistant",
 			"assistantHint": "Sends it to the global assistant, which decides what to do."
-		}
+		},
+		"title": "Title",
+		"titlePlaceholder": "e.g. Personal assistant",
+		"persona": "Persona",
+		"personaPlaceholder": "e.g. Be brief and direct, lead with the answer; call me \"boss\"; say so when you're unsure.",
+		"personaHint": "The persona is the bot's personality and way of speaking. It goes into the global assistant's system prompt (it can't loosen the built-in rules). The bot can also change it itself with update_profile. Changes take effect from the next conversation.",
+		"personaTooLong": "Over the {{limit}}-character limit. Shorten it before saving.",
+		"personaRevert": "Revert"
+	},
+	"botSkills": {
+		"title": "Bot skills",
+		"hint": "Skills the bot writes itself with write_skill during conversations; every change is saved as a new version. New, changed or deleted skills take effect from the next conversation.",
+		"empty": "No skills yet. The bot writes its own skills during conversations (write_skill); they take effect from the next conversation.",
+		"view": "View",
+		"viewNamed": "View skill {{name}}",
+		"deleteNamed": "Delete skill {{name}}",
+		"by": {
+			"bot": "By the bot",
+			"owner": "By you"
+		},
+		"version": "v{{n}}",
+		"versionDeleted": "v{{n}} · deleted",
+		"versionPick": "Version",
+		"updated": "Updated {{when}}",
+		"deleted": "Deleted",
+		"tombstone": "This version records the deletion and has no content. Pick an earlier version to see what it said before.",
+		"deleteTitle": "Delete skill {{name}}?",
+		"deleteBody": "The bot stops using this skill from the next conversation. Past versions are kept and can still be viewed here."
 	},
 	"avatarCrop": {
 		"title": "Crop avatar",
@@ -7733,7 +7788,7 @@
 		"webAccess": "Let the assistant use the web",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). Oryn injects the auth headers; they never enter the assistant's sandbox. Only HTTP and SSE servers are supported.",
+		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Authorize OAuth servers in Settings › MCP authorization. Only HTTP and SSE servers are supported.",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
 		"mcpToggle": "Assistant uses {{name}}",
 		"unusable": "Unavailable",
@@ -7744,7 +7799,6 @@
 		},
 		"reason": {
 			"stdio": "Local process server; it cannot run in the assistant's sandbox",
-			"oauth": "Needs OAuth sign-in, not supported yet",
 			"command_header": "Headers come from a command, not supported yet",
 			"unresolved_env": "A header uses an environment variable that does not exist",
 			"invalid_url": "Invalid URL"
@@ -7754,6 +7808,70 @@
 		"computerProvider": "Provider",
 		"computerOrbType": "Type",
 		"computerDefault": "Default"
+	},
+	"mcpOAuth": {
+		"title": "OAuth servers",
+		"hint": "HTTP / SSE servers marked as OAuth in the global or project mcp.json are authorized once by the Oryn control plane, and the global assistant and every thread can use them. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
+		"empty": "No server in the global or project mcp.json is marked as OAuth yet.",
+		"emptyHint": "Add \"oauth\": {} to an HTTP / SSE server entry to mark it (clientId and scope are optional); it shows up here once saved:",
+		"status": {
+			"unauthorized": "Not authorized",
+			"ok": "Authorized",
+			"reauth": "Needs re-authorization"
+		},
+		"authorize": "Authorize",
+		"reauthorize": "Re-authorize",
+		"openAgain": "Didn't open? Open the authorization page",
+		"more": "More actions for {{url}}",
+		"registerClient": "Register client",
+		"disconnect": "Disconnect",
+		"disconnectConfirm": "Disconnect {{url}}?",
+		"disconnectBody": "Deletes the tokens Oryn holds. Threads and the global assistant that use this server can't call it until it is authorized again.",
+		"ref": {
+			"global": "Global · {{name}}",
+			"project": "{{project}} · {{name}}"
+		},
+		"scope": "Scope",
+		"expires": "Token expires",
+		"client": "Client",
+		"clientSource": {
+			"owner": "Registered by you",
+			"config": "mcp.json",
+			"dcr": "Dynamic registration"
+		},
+		"lastError": "Last error",
+		"secretIgnored": "The clientSecret in mcp.json has no effect; register it here instead",
+		"dialog": {
+			"title": "Register client",
+			"intro": "Register an OAuth client here when the authorization server doesn't support dynamic registration, or to use a client of your own. The client secret stays in the control plane; it never enters the secret store or environment variables. Server:",
+			"clientId": "Client ID",
+			"clientSecret": "Client Secret",
+			"optional": "Optional",
+			"secretSet": "Set",
+			"secretKeep": "Leave empty to keep it",
+			"clearHint": "Clear the Client ID and save to remove the registration and fall back to the mcp.json clientId or dynamic registration.",
+			"fallbackHint": "Without a registration, the mcp.json clientId or dynamic registration is used.",
+			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again."
+		},
+		"notice": {
+			"authorized": "Authorized {{url}}",
+			"authorizedAny": "Authorization complete"
+		},
+		"error": {
+			"state_invalid": "The authorization request expired or was already used. Authorize again.",
+			"token_exchange_failed": "Couldn't exchange the code for tokens with the authorization server. Try again.",
+			"access_denied": "The authorization server denied the request.",
+			"discovery_failed": "Couldn't find the authorization server for this server (discovery failed).",
+			"public_url_required": "Set public_url on the control plane first: the authorization callback needs it.",
+			"oauth_client_required": "The authorization server doesn't support dynamic registration. Register a client first.",
+			"not_found": "This server is no longer in any mcp.json.",
+			"unknown": "Authorization failed ({{code}})."
+		},
+		"card": {
+			"hint": "This card closes on its own once you approve on the authorization server.",
+			"go": "Authorize",
+			"done": "I'm done"
+		}
 	},
 	"assistantComputer": {
 		"title": "Assistant's computer",

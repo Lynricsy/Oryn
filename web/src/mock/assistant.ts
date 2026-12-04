@@ -1,7 +1,8 @@
 /**
  * mock 的全局助手设置（M19，与控制面同形）：`GET / PUT /settings/assistant` 与 `GET /assistant/mcp-servers`。
- * 全局 `mcp.json` 用内置的四台服务器代替：两台可用（HTTP / SSE），一台 stdio、一台需要 OAuth；
- * `enabled` 随禁用表变化。PUT 的校验与去重同服务端。主线备忘 `GET / PUT /assistant/main/notes` 也在这里（上限同服务端）。
+ * 全局 `mcp.json` 用内置的四台服务器代替：三台可用（HTTP / SSE，其中 notion 由控制面统一做 OAuth，授权状态经
+ * `deps.mcpOAuthStatus` 取自 `MockMcpOAuth`），一台 stdio；`enabled` 随禁用表变化。PUT 的校验与去重同服务端。
+ * 主线备忘 `GET / PUT /assistant/main/notes` 也在这里（上限同服务端）。
  * 助手的电脑（M19 步骤 4.3）：`GET /assistant/computer` 与 `POST …/wake | pause | reset`。唤醒时没有则按设置里的
  * provider 与类型建一台带桌面、不属于任何线程的 orb（`computer: true`），直接到 ready；暂停是冻结（没有 → 404）；
  * 重置删除它（没有时无操作）。orb 经 `deps.setOrb` 写进 server 的 orb 表并推送，文件与桌面接口照常可用。
@@ -9,9 +10,17 @@
  * 跟进话题的列出 / 新建 / 读取 / 修改 / 删除（置 `dismissed`）/ 立即检查，以及空的运行记录。校验同服务端。
  * 列出 MCP 服务器的工具（M26）：可用的 HTTP 服务器回 `MOCK_MCP_TOOLS`；SSE → 400 `unsupported_transport`；
  * 不可用 → 400 `invalid_request`；找不到 → 404。
+ * 主 Bot 技能（M41 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
+ * （缺省现行版本，已删除 → 404）、`DELETE /assistant/skills/{name}`（追加主人写的墓碑版；没有或已删除 → 404）。
  */
 import type { Orb, Schemas } from "../api/client";
-import { M9_IDS, makeOrb } from "./fixtures";
+import {
+	type BotSkillVersion,
+	botSkillFixtures,
+	M9_IDS,
+	makeOrb,
+} from "./fixtures";
+import { MOCK_MCP_OAUTH_KEYS } from "./mcp-oauth";
 
 type Settings = Schemas["AssistantSettings"];
 type ResearchSettings = Schemas["ResearchSettings"];
@@ -25,6 +34,8 @@ export interface AssistantDeps {
 	setOrb(orb: Orb): void;
 	/** 新电脑的桌面（带任务栏应用，见 MockDesktop.computerDesktop） */
 	desktop(): Schemas["OrbDesktop"];
+	/** OAuth 服务器的授权状态（M43，`MockMcpOAuth.status`） */
+	mcpOAuthStatus?(key: string): Schemas["McpOAuthStatus"] | undefined;
 }
 
 const MAX_DISABLED = 200;
@@ -43,25 +54,34 @@ const THINKING_LEVELS: Record<string, true> = {
 
 /** 全局 `mcp.json` 解析后的服务器（按名字排序，同服务端）。 */
 export const MOCK_MCP_SERVERS: readonly Omit<McpServer, "enabled">[] = [
-	{ name: "filesystem", transport: "stdio", usable: false, reason: "stdio" },
+	{
+		name: "filesystem",
+		transport: "stdio",
+		usable: false,
+		reason: "stdio",
+		auth: "none",
+	},
 	{
 		name: "github",
 		transport: "http",
 		host: "api.githubcopilot.com",
 		usable: true,
+		auth: "none",
 	},
 	{
 		name: "linear",
 		transport: "sse",
 		host: "mcp.linear.app",
 		usable: true,
+		auth: "none",
 	},
 	{
 		name: "notion",
 		transport: "http",
 		host: "mcp.notion.com",
-		usable: false,
-		reason: "oauth",
+		usable: true,
+		auth: "oauth",
+		oauthKey: MOCK_MCP_OAUTH_KEYS.notion,
 	},
 ];
 
@@ -190,6 +210,62 @@ export class MockAssistant {
 		this.deps = deps;
 	}
 
+	/** 主 Bot 技能的全部版本（旧的在前，各技能混排） */
+	skills: BotSkillVersion[] = botSkillFixtures();
+
+	/** 某个技能的全部版本，新的在前 */
+	private skillVersions(name: string): BotSkillVersion[] {
+		return this.skills
+			.filter((s) => s.summary.name === name)
+			.sort((a, b) => b.summary.version - a.summary.version);
+	}
+
+	private handleSkills(req: Request, name: string, m: string): Response | null {
+		const notFound = json(
+			{ code: "not_found", message: `no skill named "${name}"` },
+			404,
+		);
+		if (!name) {
+			if (m !== "GET") return null;
+			const names = [...new Set(this.skills.map((s) => s.summary.name))];
+			const skills = names
+				.map((n) => this.skillVersions(n)[0]?.summary)
+				.filter((s): s is Schemas["BotSkillSummary"] => !!s && !s.deleted)
+				.sort((a, b) => a.name.localeCompare(b.name));
+			return json({ skills } satisfies Schemas["BotSkillList"]);
+		}
+		const versions = this.skillVersions(name);
+		const current = versions[0];
+		if (m === "DELETE") {
+			if (!current || current.summary.deleted) return notFound;
+			this.skills.push({
+				summary: {
+					...current.summary,
+					version: current.summary.version + 1,
+					createdBy: "owner",
+					createdAt: Date.now(),
+					deleted: true,
+				},
+				content: "",
+			});
+			return new Response(null, { status: 204 });
+		}
+		if (m !== "GET") return null;
+		const raw = new URL(req.url, "http://x").searchParams.get("version");
+		const picked =
+			raw === null
+				? current?.summary.deleted
+					? undefined
+					: current
+				: versions.find((v) => v.summary.version === Number(raw));
+		if (!picked) return notFound;
+		return json({
+			skill: picked.summary,
+			content: picked.content,
+			versions: versions.map((v) => v.summary),
+		} satisfies Schemas["BotSkillDetail"]);
+	}
+
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {
 		if (p === "settings/assistant") {
 			if (m === "GET") return json(this.settings);
@@ -198,10 +274,17 @@ export class MockAssistant {
 		}
 		if (p === "assistant/mcp-servers" && m === "GET")
 			return json({
-				servers: MOCK_MCP_SERVERS.map((s) => ({
-					...s,
-					enabled: !this.settings.disabledMcpServers.includes(s.name),
-				})),
+				servers: MOCK_MCP_SERVERS.map((s) => {
+					const status =
+						s.auth === "oauth" && s.oauthKey
+							? (this.deps?.mcpOAuthStatus?.(s.oauthKey) ?? "unauthorized")
+							: undefined;
+					return {
+						...s,
+						...(status ? { authStatus: status } : {}),
+						enabled: !this.settings.disabledMcpServers.includes(s.name),
+					};
+				}),
 			});
 		const probe = /^assistant\/mcp-servers\/([^/]+)\/tools$/.exec(p);
 		if (probe && m === "GET") {
@@ -237,6 +320,10 @@ export class MockAssistant {
 			return json(this.computerView());
 		const action = /^assistant\/computer\/(wake|pause|reset)$/.exec(p);
 		if (action && m === "POST") return this.computerAction(action[1] ?? "");
+		if (p === "assistant/skills") return this.handleSkills(req, "", m);
+		const skill = /^assistant\/skills\/([^/]+)$/.exec(p);
+		if (skill)
+			return this.handleSkills(req, decodeURIComponent(skill[1] ?? ""), m);
 		if (p.startsWith("assistant/research/"))
 			return this.handleResearch(req, p.slice("assistant/research/".length), m);
 		return null;

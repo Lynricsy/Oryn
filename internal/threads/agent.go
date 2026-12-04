@@ -941,6 +941,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		return
 	}
 	frame := json.RawMessage(line)
+	t.lastFrameAt.Store(s.now())
 	// 终端输出走热路径：不进实时缓冲、不算 agent 活动（开着 dev server 的 orb 仍能冻结）、不重算状态，
 	// 也不取线程锁——它是可丢弃、可经 terminal_snapshot 重同步的流。
 	if env.Type == "terminal_output" {
@@ -982,6 +983,8 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			}
 			s.adoptProjectIcon(ctx, t.id, title)
 		}
+	case "available_commands_update":
+		s.cacheSlashCommandsLocked(ctx, t, line)
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
 	case "prompt_result":
@@ -1144,7 +1147,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 	}
 	if messageCommands[h.Type] {
-		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 stay_silent 失效
+		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 [SILENT] 失效
 		if t.segMsgs {
 			t.autoOnly = t.autoOnly && auto
 		} else {
@@ -1428,6 +1431,11 @@ func (s *Service) sshSelfManaged(ctx context.Context, t *thread) bool {
 	t.mu.Lock()
 	orbID := t.orbID
 	t.mu.Unlock()
+	return s.orbSSHSelfManaged(ctx, orbID)
+}
+
+// orbSSHSelfManaged 报告该 orb 上的线程是否自己管理 SSH 主机目录：只有不支持 omp-home 下发的旧版 runner 是。
+func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 	if orbID == "" {
 		return false
 	}
@@ -1507,7 +1515,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	// M18：orb 线程的 SSH 主机由 Oryn 集中管理并下发，agent 自己改 ssh.json 会被下一次下发覆盖；
 	// 旧版 runner 的线程管理的是那台机器自己的 ssh.json，照常放行。
 	if t.kind == KindWork && sshManageCommand(cmdType, frame) && !s.sshSelfManaged(ctx, t) {
-		return nil, errf(RouteManaged, "SSH 主机由 Oryn 集中管理：请到 设置 → SSH 主机 里添加或修改")
+		return nil, errf(RouteManaged, sshManagedMessage)
 	}
 	if len(ids) > 0 {
 		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts)
@@ -2071,6 +2079,35 @@ func (s *Service) MCPServers(ctx context.Context, threadID string) ([]MCPServerS
 		return nil, fmt.Errorf("get_mcp_servers: %w", err)
 	}
 	return r.Servers, nil
+}
+
+// ReconnectMCP 让 agent 正在运行、且 orb 在 users（orbID → mcp.json 服务器名，orbs.MCPRouteUsers 的结果）里的线程逐个
+// 服务器重连（M43：控制面完成 OAuth 授权后，之前因 401 断开的 MCP 连接不必等会话重启）。不唤醒 orb、不启动 agent；
+// 命令在后台发出，失败只记日志。
+func (s *Service) ReconnectMCP(users map[string][]string) {
+	if len(users) == 0 {
+		return
+	}
+	for _, t := range s.loadedThreads() {
+		t.mu.Lock()
+		names, ok := users[t.orbID]
+		live := ok && t.agentReady() && s.orbState(t.orbID) == orbStateReady
+		t.mu.Unlock()
+		if !live {
+			continue
+		}
+		s.go_(func(ctx context.Context) {
+			for _, name := range names {
+				frame, err := json.Marshal(map[string]string{"type": "mcp_action", "name": name, "action": "reconnect"})
+				if err != nil {
+					continue
+				}
+				if _, _, err := s.call(ctx, t, frame); err != nil {
+					slog.Warn("threads: MCP 重连失败", "thread", t.id, "server", name, "err", err)
+				}
+			}
+		})
+	}
 }
 
 // wake 唤醒线程所在 orb；orb 已就绪但 agent 未运行时直接启动 agent。调用方可能持有 t.mu，因此全部在后台进行。

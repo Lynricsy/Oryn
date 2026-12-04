@@ -50,6 +50,9 @@ export const qk = {
 	/** 测试连通的 mutation 键（变量是代理 id）：行内按 id 读最近一次结果，见 `useBrowserProxyTestState` */
 	browserProxyTest: ["browser-proxies", "test"] as const,
 	runners: ["runners"] as const,
+	/** 新建线程输入框的命令补全（`listSlashCommands`）；无项目时 `projectId` 为 null */
+	slashCommands: (projectId: string | null) =>
+		["slash-commands", projectId] as const,
 };
 
 export function useHealth() {
@@ -307,6 +310,21 @@ export function useArchivedThreads(enabled: boolean, projectId?: string) {
 			unwrap(
 				api.GET("/api/v1/threads", {
 					params: { query: { archived: true, project: projectId } },
+				}),
+			),
+	});
+}
+
+/** 新建线程输入框的命令补全：同项目最近线程上报的非内置命令 + 控制面 omp 配置里的技能与文件命令。 */
+export function useSlashCommands(projectId: string | null, enabled: boolean) {
+	return useQuery({
+		queryKey: qk.slashCommands(projectId),
+		enabled,
+		staleTime: 60_000,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/slash-commands", {
+					params: { query: projectId ? { projectId } : {} },
 				}),
 			),
 	});

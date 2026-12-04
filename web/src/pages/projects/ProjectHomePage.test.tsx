@@ -306,11 +306,11 @@ describe("项目主页：最近线程与服务", () => {
 	it("最近线程最多 5 行，含归档线程；「查看全部」去线程子页", async () => {
 		indexStore.getState().setAll(
 			Array.from({ length: 6 }, (_, i) =>
-				th(`L${i}`, { lastMessageAt: 10 + i }),
+				th(`L${i}`, { lastPromptAt: 10 + i }),
 			),
 			1,
 		);
-		kit.threads = [th("Z", { archivedAt: 50, lastMessageAt: 100 })];
+		kit.threads = [th("Z", { archivedAt: 50, lastPromptAt: 100 })];
 		mount(`/projects/${ORYN.id}`);
 		const card = await screen.findByTestId("project-recent");
 		await waitFor(() =>

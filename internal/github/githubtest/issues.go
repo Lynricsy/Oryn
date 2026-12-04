@@ -38,10 +38,7 @@ type Pull struct {
 	HeadSHA  string
 	BaseRef  string
 	// HeadRepoID 是头分支所在仓库；0 = 与 base 同仓库。
-	HeadRepoID   int64
-	Additions    int
-	Deletions    int
-	ChangedFiles int
+	HeadRepoID int64
 }
 
 // Comment 是 issue / PR 的会话评论；Path 非空时是 PR 的行内评审评论。
@@ -312,11 +309,10 @@ func (s *Server) pullJSON(r *http.Request, rp *Repo, pr *Pull) map[string]any {
 		"id": PullID(rp.ID, pr.Number), "number": pr.Number, "node_id": PullNodeID(rp.ID, pr.Number), "title": pr.Title,
 		"body": nullable(pr.Body), "state": state, "draft": pr.Draft,
 		"merged": !pr.MergedAt.IsZero(), "merged_at": ts(pr.MergedAt), "merged_by": nil,
-		"html_url":  fmt.Sprintf("%s/%s/pull/%d", s.baseURL(r), rp.FullName, pr.Number),
-		"user":      userJSON(pr.Author),
-		"head":      map[string]any{"ref": pr.HeadRef, "sha": pr.HeadSHA, "repo": head},
-		"base":      map[string]any{"ref": pr.BaseRef, "repo": map[string]any{"id": rp.ID, "full_name": rp.FullName}},
-		"additions": pr.Additions, "deletions": pr.Deletions, "changed_files": pr.ChangedFiles,
+		"html_url":   fmt.Sprintf("%s/%s/pull/%d", s.baseURL(r), rp.FullName, pr.Number),
+		"user":       userJSON(pr.Author),
+		"head":       map[string]any{"ref": pr.HeadRef, "sha": pr.HeadSHA, "repo": head},
+		"base":       map[string]any{"ref": pr.BaseRef, "repo": map[string]any{"id": rp.ID, "full_name": rp.FullName}},
 		"updated_at": ts(pr.UpdatedAt), "created_at": ts(createdOf(&pr.Issue)), "author_association": s.assocOf(rp, pr.Author),
 	}
 	if pr.MergedBy != "" {

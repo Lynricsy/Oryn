@@ -997,7 +997,8 @@ func (s *Service) post(ctx context.Context, threadID, title, body string) {
 
 // ---- 恢复 ----
 
-// recover 在启动时核对未结束的运行：pending（重启前没等到应答 / 没建出线程）→ failed(interrupted)；
+// recover 在启动时核对未结束的运行：pending（重启前没等到应答 / 没建出线程）→ 线程内定时计划时刻在 requeueWithin
+// 之内的重投一次（M40 D1，沿用原运行 id 与头行，runAnchor 照样认得出），其余 failed(interrupted)；
 // 开始超过 24 小时 → failed(stale)；其余重新登记为恢复运行，终态按已入库的转录推断（补充契约 C1.6）。
 func (s *Service) recover(ctx context.Context) {
 	s.loopMu.Lock()
@@ -1011,6 +1012,8 @@ func (s *Service) recover(ctx context.Context) {
 	for _, r := range runs {
 		threadID := deref(r.ThreadID)
 		switch {
+		case r.Status == runPending && threadID != "" && s.requeue(ctx, r, now):
+			continue
 		case r.Status == runPending || threadID == "":
 			s.finishRun(ctx, r.ScheduleID, r.ID, runFailed, "interrupted")
 			continue
@@ -1049,6 +1052,26 @@ func (s *Service) recover(ctx context.Context) {
 		}
 		s.applyState(ctx, r, threadID, string(t.State), false)
 	}
+}
+
+// requeue 重投一次重启前没投出的线程内运行（M40 D1）：计划时刻在 requeueWithin 之内、定义仍在且仍是线程内定时、
+// 目标线程没有归档。头行的运行序号取定义现在的 run_count（运行之后没有再触发时就是原序号）。返回是否已接手。
+// 调用方持有 loopMu。
+func (s *Service) requeue(ctx context.Context, r db.ScheduleRun, now time.Time) bool {
+	if now.Sub(time.UnixMilli(r.ScheduledFor)) > requeueWithin {
+		return false
+	}
+	sc, err := s.st.Q.GetSchedule(ctx, r.ScheduleID)
+	if err != nil || sc.Mode != ModeThread || deref(sc.ThreadID) != deref(r.ThreadID) {
+		return false
+	}
+	t, err := s.st.Q.GetThread(ctx, deref(r.ThreadID))
+	if err != nil || t.ArchivedAt != nil {
+		return false
+	}
+	slog.Info("schedule: 重投重启前没投出的运行", "schedule", sc.ID, "run", r.ID)
+	s.start(ctx, fireParams{sc: sc, runID: r.ID, run: sc.RunCount, scheduledFor: r.ScheduledFor, trigger: r.Trigger, missed: r.Missed})
+	return true
 }
 
 // ---- 文本 ----

@@ -104,8 +104,11 @@ UPDATE threads SET model = @model, thinking_level = @thinking_level, updated_at 
 -- name: SetThreadAutoTitle :execrows
 UPDATE threads SET title = @title, updated_at = @updated_at WHERE id = @id AND title_source = 'auto';
 
+-- last_prompt_at advances only when the batch has a user message (NULL keeps the old value).
 -- name: TouchThreadLastMessage :exec
-UPDATE threads SET last_message_at = @last_message_at, updated_at = @last_message_at WHERE id = @id;
+UPDATE threads SET last_message_at = @last_message_at, updated_at = @last_message_at,
+    last_prompt_at = COALESCE(sqlc.narg(last_prompt_at), last_prompt_at)
+WHERE id = @id;
 
 -- name: DeleteThread :execrows
 DELETE FROM threads WHERE id = @id;
@@ -152,6 +155,18 @@ WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND archived_at IS NULL
 -- name: CountAgentThreadsSince :one
 SELECT COUNT(*) FROM threads
 WHERE parent_thread_id IS NOT NULL AND forked_from_entry_id IS NULL AND created_at >= @since;
+
+-- Threads a conversation started (not forks) since a point in time, oldest first (M40 recovery: did create_thread take effect?).
+-- name: ListChildThreadsSince :many
+SELECT id, title, created_at FROM threads
+WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND forked_from_entry_id IS NULL AND created_at >= @since
+ORDER BY created_at, id;
+
+-- Assistant conversations in a turn (M40 watchdog).
+-- name: ListWorkingAssistantThreads :many
+SELECT id, state_changed_at FROM threads
+WHERE kind = 'assistant' AND state = 'working' AND archived_at IS NULL
+ORDER BY id;
 
 -- Space progress chart input.
 -- name: ListSpaceThreadTimes :many

@@ -1,4 +1,4 @@
-/** 项目总览（M24）：按最近活动排序、活动曲线（14 天、折叠时隐藏）、空状态与「显示已归档项目」开关。 */
+/** 项目总览（M24）：按最近一次提示排序、活动曲线（14 天、折叠时隐藏）、空状态与「显示已归档项目」开关。 */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
@@ -51,7 +51,7 @@ describe("ProjectsOverviewPage", () => {
 		expect(where()).toHaveTextContent("/projects/new");
 	});
 
-	it("按最近活动排序：线程更新的项目在前；行上有描述 · 仓库、线程数与活跃时间", async () => {
+	it("按最近一次提示排序：线程更新的项目在前；行上有描述 · 仓库、线程数与活跃时间", async () => {
 		kit.projects = [{ ...ORYN, description: "控制面" }, CORE];
 		indexStore
 			.getState()

@@ -265,6 +265,31 @@ type BlobRef struct {
 	ThreadID string `json:"threadId"`
 }
 
+type Bot struct {
+	ID          string  `json:"id"`
+	Name        *string `json:"name"`
+	Title       *string `json:"title"`
+	Persona     string  `json:"persona"`
+	AvatarIcon  *string `json:"avatarIcon"`
+	AvatarImage *string `json:"avatarImage"`
+	Effort      *string `json:"effort"`
+	IsPrimary   int64   `json:"isPrimary"`
+	SpeechSince int64   `json:"speechSince"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+}
+
+type BotSkill struct {
+	BotID       string `json:"botId"`
+	Name        string `json:"name"`
+	Version     int64  `json:"version"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	CreatedBy   string `json:"createdBy"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
 type Box struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
@@ -687,6 +712,22 @@ type GithubWatch struct {
 	DoneAt             *int64  `json:"doneAt"`
 }
 
+type HostToolIntent struct {
+	ID         string  `json:"id"`
+	ThreadID   string  `json:"threadId"`
+	CallKey    string  `json:"callKey"`
+	ToolName   string  `json:"toolName"`
+	Class      string  `json:"class"`
+	Summary    string  `json:"summary"`
+	BootID     string  `json:"bootId"`
+	State      string  `json:"state"`
+	StartedAt  int64   `json:"startedAt"`
+	FinishedAt *int64  `json:"finishedAt"`
+	ResultHint *string `json:"resultHint"`
+	Result     *string `json:"result"`
+	NoticedAt  *int64  `json:"noticedAt"`
+}
+
 type Job struct {
 	ID         string  `json:"id"`
 	ProviderID string  `json:"providerId"`
@@ -703,6 +744,52 @@ type Job struct {
 	CreatedAt  int64   `json:"createdAt"`
 	ClaimGen   int64   `json:"claimGen"`
 	Result     *string `json:"result"`
+}
+
+type MainMessage struct {
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	BotID         string  `json:"botId"`
+	Text          string  `json:"text"`
+	Source        string  `json:"source"`
+	ToolCallID    *string `json:"toolCallId"`
+	AnchorEntryID *string `json:"anchorEntryId"`
+	TurnKey       *string `json:"turnKey"`
+	CreatedAt     int64   `json:"createdAt"`
+}
+
+type McpOauthCredential struct {
+	ID                    string  `json:"id"`
+	ServerUrl             string  `json:"serverUrl"`
+	RouteKey              string  `json:"routeKey"`
+	Resource              *string `json:"resource"`
+	Issuer                *string `json:"issuer"`
+	AuthorizationEndpoint *string `json:"authorizationEndpoint"`
+	TokenEndpoint         *string `json:"tokenEndpoint"`
+	RevocationEndpoint    *string `json:"revocationEndpoint"`
+	TokenAuthMethod       *string `json:"tokenAuthMethod"`
+	ClientID              *string `json:"clientId"`
+	ClientSecretEnc       []byte  `json:"clientSecretEnc"`
+	ClientSource          *string `json:"clientSource"`
+	RedirectUri           *string `json:"redirectUri"`
+	Scope                 string  `json:"scope"`
+	AccessEnc             []byte  `json:"accessEnc"`
+	RefreshEnc            []byte  `json:"refreshEnc"`
+	ExpiresAt             *int64  `json:"expiresAt"`
+	Status                string  `json:"status"`
+	ConnectedAt           *int64  `json:"connectedAt"`
+	LastError             *string `json:"lastError"`
+	CreatedAt             int64   `json:"createdAt"`
+	UpdatedAt             int64   `json:"updatedAt"`
+}
+
+type McpOauthState struct {
+	StateHash    string `json:"stateHash"`
+	CredentialID string `json:"credentialId"`
+	VerifierEnc  []byte `json:"verifierEnc"`
+	ClientID     string `json:"clientId"`
+	RedirectUri  string `json:"redirectUri"`
+	ExpiresAt    int64  `json:"expiresAt"`
 }
 
 type MemoryCandidate struct {
@@ -1446,6 +1533,13 @@ type Secret struct {
 	Secret    bool    `json:"secret"`
 }
 
+type SlashCommandCache struct {
+	ProjectID string `json:"projectId"`
+	ThreadID  string `json:"threadId"`
+	Commands  string `json:"commands"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
 type Space struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`
@@ -1581,6 +1675,7 @@ type Thread struct {
 	AppendSystemPrompt *string `json:"appendSystemPrompt"`
 	AllowedTools       *string `json:"allowedTools"`
 	ToolGroups         *string `json:"toolGroups"`
+	LastPromptAt       *int64  `json:"lastPromptAt"`
 	StartupAfter       int64   `json:"startupAfter"`
 	Untrusted          bool    `json:"untrusted"`
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
@@ -1646,6 +1741,9 @@ type ThreadReport struct {
 	ReportTo    string `json:"reportTo"`
 	RequestedAt int64  `json:"requestedAt"`
 	Gen         string `json:"gen"`
+	Attempts    int64  `json:"attempts"`
+	NextAt      *int64 `json:"nextAt"`
+	SentAt      *int64 `json:"sentAt"`
 }
 
 type ThreadShare struct {

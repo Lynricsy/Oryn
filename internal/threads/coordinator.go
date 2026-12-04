@@ -107,6 +107,9 @@ type Coordinator interface {
 	HostToolCall(ctx context.Context, c HostToolCall) HostToolResult
 	// HostToolTimeout 返回工具 name 的单次调用上限；0 表示缺省的 hostToolTimeout。
 	HostToolTimeout(name string) time.Duration
+	// SerialHostTool 报告工具 name 的调用是否须在本线程内按到达顺序串行执行（M41 tell_owner：消息按模型写的顺序落库）；
+	// 其余工具照旧并发。
+	SerialHostTool(name string) bool
 	// UIAnswered 收到主人对控制面发起的待答请求（RequestUI）的应答；response 是 extension_ui_response 帧。
 	// 在后台调用，每个请求至多一次。
 	UIAnswered(ctx context.Context, threadID, requestID string, response json.RawMessage)
@@ -153,6 +156,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	}
 	if p.Research != "" && (p.Kind != KindAssistant || !p.Hidden || p.Main || (p.Research != "web" && p.Research != "private")) {
 		return apigen.Thread{}, errf("invalid", "researcher conversations must be hidden assistant conversations")
+	}
+	if err := checkStartupPrompt(p.Prompt, false); err != nil {
+		return apigen.Thread{}, err
 	}
 	first := strings.TrimSpace(p.Prompt) != "" || len(p.Images) > 0 || len(p.Files) > 0
 	if first && (p.Kind != KindAssistant || p.Hidden) {
@@ -277,6 +283,9 @@ func spareReadyLocked(t *thread) bool {
 // 备用对话保持隐藏、原样可用。备用对话不在可认领状态或已被认领时返回 ErrSpareUnavailable，调用方改走 CreateCoordinator。
 func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams) (apigen.Thread, error) {
 	if err := checkIDList("files", p.Files); err != nil {
+		return apigen.Thread{}, err
+	}
+	if err := checkStartupPrompt(p.Prompt, false); err != nil {
 		return apigen.Thread{}, err
 	}
 	if len(p.Files) > 0 && s.lib == nil {
@@ -805,8 +814,23 @@ func (s *Service) hostToolCallLocked(t *thread, line []byte) {
 		OwnerTurn: !t.autoActive, Research: t.research, Variant: t.variant,
 		Update: func(partial json.RawMessage) { s.hostToolUpdate(t, f.ID, partial) },
 	}
+	// 串行工具排在本线程上一个串行调用之后（帧按到达顺序在 t.mu 下处理，链即到达顺序）
+	var prev, done chan struct{}
+	if coord != nil && coord.SerialHostTool(f.ToolName) {
+		prev, done = t.serialTail, make(chan struct{})
+		t.serialTail = done
+	}
 	s.go_(func(context.Context) {
 		defer cancel()
+		if done != nil {
+			defer close(done)
+		}
+		if prev != nil {
+			select {
+			case <-prev:
+			case <-ctx.Done():
+			}
+		}
 		res := HostToolResult{Text: "coordinator_unavailable: coordinator is not configured", IsError: true}
 		if coord != nil {
 			res = coord.HostToolCall(ctx, call)

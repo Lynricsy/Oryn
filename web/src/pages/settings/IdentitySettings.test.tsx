@@ -1,6 +1,7 @@
 /**
- * 设置 → 身份与头像（M9.6 / M13）：各卡的保存语义（整体替换、名字与头像互相带上）、全局助手不跟随 Agent 身份与底栏预览、
- * 角色头像链接卡、新对话默认对象、上传入口都先经裁剪对话框。fetch 换成按路径记账的桩，图片解码与编码换成桩。
+ * 设置 → 身份与头像（M9.6 / M13 / M41）：各卡的保存语义（整体替换、各字段互相带上）、全局助手不跟随 Agent 身份与底栏预览、
+ * 主 Bot 的头衔与 persona（字数、超限禁止保存、413 错误）、角色头像链接卡、新对话默认对象、上传入口都先经裁剪对话框。
+ * fetch 换成按路径记账的桩，图片解码与编码换成桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -39,7 +40,7 @@ interface Write {
 }
 
 let agent: AgentIdentity;
-let assistant: AgentIdentity;
+let assistant: Schemas["AssistantIdentity"];
 let user: Schemas["AvatarIdentity"];
 let composer: Schemas["ComposerPrefs"];
 let writes: Write[];
@@ -68,6 +69,11 @@ async function handle(req: Request): Promise<Response> {
 				return Response.json(
 					{ code: "invalid_request", message: "名字太长" },
 					{ status: 400 },
+				);
+			if (body?.persona === "触发 413")
+				return Response.json(
+					{ code: "too_large", message: "persona 太长" },
+					{ status: 413 },
 				);
 			if (who === "agent") agent = body;
 			else if (who === "assistant") assistant = body;
@@ -306,6 +312,113 @@ describe("全局助手", () => {
 			expect(within(card("assistant")).getByLabelText("名字")).toBeEnabled(),
 		);
 		expect(container).not.toHaveTextContent("跟随 Agent 身份");
+	});
+
+	it("改头衔：PUT 体带回名字、persona 与头像；头衔旁显示字数", async () => {
+		assistant = { name: "小助", persona: "说话简洁", avatarIcon: "🤖" };
+		mount();
+		const scope = card("assistant");
+		const title = within(scope).getByLabelText("头衔");
+		await waitFor(() => expect(title).toBeEnabled());
+		expect(scope).toHaveTextContent("0 / 80");
+		fireEvent.change(title, { target: { value: " 私人助理 " } });
+		expect(scope).toHaveTextContent("6 / 80");
+		fireEvent.blur(title);
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		expect(puts()[0]).toEqual({
+			method: "PUT",
+			path: "/api/v1/settings/assistant-identity",
+			body: {
+				name: "小助",
+				title: "私人助理",
+				persona: "说话简洁",
+				avatarIcon: "🤖",
+			},
+		});
+		await waitFor(() => expect(title).toHaveValue("私人助理"));
+	});
+
+	it("改名字或换头像：头衔与 persona 原样带回，不被整体替换清空", async () => {
+		assistant = { name: "小助", title: "私人助理", persona: "说话简洁" };
+		mount();
+		const scope = card("assistant");
+		const name = within(scope).getByLabelText("名字");
+		await waitFor(() => expect(name).toHaveValue("小助"));
+		fireEvent.change(name, { target: { value: "阿布" } });
+		fireEvent.blur(name);
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		pickAvatarGlyph(scope, "🐱");
+		await waitFor(() => expect(puts()).toHaveLength(2));
+		expect(puts().map((w) => w.body)).toEqual([
+			{ name: "阿布", title: "私人助理", persona: "说话简洁" },
+			{
+				name: "阿布",
+				title: "私人助理",
+				persona: "说话简洁",
+				avatarIcon: "🐱",
+			},
+		]);
+	});
+
+	it("persona：显式保存，去首尾空白，带上其余字段；保存后回到未编辑", async () => {
+		assistant = { name: "小助", title: "私人助理" };
+		mount();
+		const scope = card("assistant");
+		const persona = within(scope).getByLabelText("Persona");
+		await waitFor(() => expect(persona).toBeEnabled());
+		const save = within(scope).getByRole("button", { name: "保存" });
+		expect(save).toBeDisabled();
+		fireEvent.change(persona, { target: { value: "  先给结论\n再展开  " } });
+		expect(
+			within(scope).getByTestId("assistant-persona-count"),
+		).toHaveTextContent("12 / 30000");
+		expect(save).toBeEnabled();
+		fireEvent.click(save);
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		expect(puts()[0]?.body).toEqual({
+			name: "小助",
+			title: "私人助理",
+			persona: "先给结论\n再展开",
+		});
+		await waitFor(() => expect(persona).toHaveValue("先给结论\n再展开"));
+		expect(save).toBeDisabled();
+		expect(client.getQueryData(identityKeys.assistant)).toEqual({
+			name: "小助",
+			title: "私人助理",
+			persona: "先给结论\n再展开",
+		});
+	});
+
+	it("persona 超过 30000 字：提示并禁止保存", async () => {
+		mount();
+		const scope = card("assistant");
+		const persona = within(scope).getByLabelText("Persona");
+		await waitFor(() => expect(persona).toBeEnabled());
+		fireEvent.change(persona, { target: { value: "字".repeat(30001) } });
+		expect(within(scope).getByRole("alert")).toHaveTextContent("30000");
+		expect(
+			within(scope).getByTestId("assistant-persona-count"),
+		).toHaveTextContent("30001 / 30000");
+		expect(within(scope).getByRole("button", { name: "保存" })).toBeDisabled();
+		// 删回上限以内即可保存
+		fireEvent.change(persona, { target: { value: "字".repeat(30000) } });
+		expect(within(scope).queryByRole("alert")).toBeNull();
+		expect(within(scope).getByRole("button", { name: "保存" })).toBeEnabled();
+		expect(puts()).toEqual([]);
+	});
+
+	it("persona 保存被拒（413）：显示错误，草稿保留", async () => {
+		mount();
+		const scope = card("assistant");
+		const persona = within(scope).getByLabelText("Persona");
+		await waitFor(() => expect(persona).toBeEnabled());
+		fireEvent.change(persona, { target: { value: "触发 413" } });
+		fireEvent.click(within(scope).getByRole("button", { name: "保存" }));
+		expect(await within(scope).findByRole("alert")).toHaveTextContent(
+			"persona 太长",
+		);
+		expect(persona).toHaveValue("触发 413");
+		expect(client.getQueryData(identityKeys.assistant)).toEqual({});
 	});
 });
 

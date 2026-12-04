@@ -117,7 +117,7 @@ func newEnv(t *testing.T) *testEnv {
 	e.s = New(Config{
 		PublicURL: testPublicURL, APIURL: fake.URL(), WebURL: fake.URL(), Box: box, Now: e.clock.Now,
 		Changed: func() { e.chMu.Lock(); e.changes++; e.chMu.Unlock() },
-	}, st, e.th, nil, nil)
+	}, st, e.th, nil)
 	return e
 }
 

@@ -431,11 +431,28 @@ func (e AssistantFileScope) Valid() bool {
 	}
 }
 
+// Defines values for AssistantMcpServerAuth.
+const (
+	McpAuthNone  AssistantMcpServerAuth = "none"
+	McpAuthOauth AssistantMcpServerAuth = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the AssistantMcpServerAuth enum.
+func (e AssistantMcpServerAuth) Valid() bool {
+	switch e {
+	case McpAuthNone:
+		return true
+	case McpAuthOauth:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantMcpServerReason.
 const (
 	McpReasonCommandHeader AssistantMcpServerReason = "command_header"
 	McpReasonInvalidURL    AssistantMcpServerReason = "invalid_url"
-	McpReasonOauth         AssistantMcpServerReason = "oauth"
 	McpReasonStdio         AssistantMcpServerReason = "stdio"
 	McpReasonUnresolvedEnv AssistantMcpServerReason = "unresolved_env"
 )
@@ -446,8 +463,6 @@ func (e AssistantMcpServerReason) Valid() bool {
 	case McpReasonCommandHeader:
 		return true
 	case McpReasonInvalidURL:
-		return true
-	case McpReasonOauth:
 		return true
 	case McpReasonStdio:
 		return true
@@ -506,6 +521,7 @@ const (
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
 	ActionSetBoxSchedule      AutomationActionAction = "set_box_schedule"
+	ActionSetEffort           AutomationActionAction = "set_effort"
 	ActionSetSchedule         AutomationActionAction = "set_schedule"
 	ActionSetThreadModel      AutomationActionAction = "set_thread_model"
 	ActionSetTrigger          AutomationActionAction = "set_trigger"
@@ -515,12 +531,14 @@ const (
 	ActionStopBox             AutomationActionAction = "stop_box"
 	ActionUnpublishArtifact   AutomationActionAction = "unpublish_artifact"
 	ActionUnsharePortal       AutomationActionAction = "unshare_portal"
+	ActionUpdateProfile       AutomationActionAction = "update_profile"
 	ActionUpdateProject       AutomationActionAction = "update_project"
 	ActionUpdateSpace         AutomationActionAction = "update_space"
 	ActionUpdateThread        AutomationActionAction = "update_thread"
 	ActionWakeOrb             AutomationActionAction = "wake_orb"
 	ActionWakeThread          AutomationActionAction = "wake_thread"
 	ActionWriteProjectConfig  AutomationActionAction = "write_project_config"
+	ActionWriteSkill          AutomationActionAction = "write_skill"
 	ActionWriteThreadFile     AutomationActionAction = "write_thread_file"
 )
 
@@ -577,6 +595,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionSetBoxSchedule:
 		return true
+	case ActionSetEffort:
+		return true
 	case ActionSetSchedule:
 		return true
 	case ActionSetThreadModel:
@@ -595,6 +615,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionUnsharePortal:
 		return true
+	case ActionUpdateProfile:
+		return true
 	case ActionUpdateProject:
 		return true
 	case ActionUpdateSpace:
@@ -606,6 +628,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionWakeThread:
 		return true
 	case ActionWriteProjectConfig:
+		return true
+	case ActionWriteSkill:
 		return true
 	case ActionWriteThreadFile:
 		return true
@@ -647,6 +671,24 @@ func (e AutomationActionOrigin) Valid() bool {
 	case OriginAuto:
 		return true
 	case OriginOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotSkillSummaryCreatedBy.
+const (
+	BotSkillByBot   BotSkillSummaryCreatedBy = "bot"
+	BotSkillByOwner BotSkillSummaryCreatedBy = "owner"
+)
+
+// Valid indicates whether the value is a known member of the BotSkillSummaryCreatedBy enum.
+func (e BotSkillSummaryCreatedBy) Valid() bool {
+	switch e {
+	case BotSkillByBot:
+		return true
+	case BotSkillByOwner:
 		return true
 	default:
 		return false
@@ -1025,6 +1067,30 @@ func (e CoordinatorSandboxNetwork) Valid() bool {
 	case SandboxNetworkNamespace:
 		return true
 	case SandboxNetworkPort:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateThreadRequestStartMode.
+const (
+	Goal CreateThreadRequestStartMode = "goal"
+	Loop CreateThreadRequestStartMode = "loop"
+	Plan CreateThreadRequestStartMode = "plan"
+	Vibe CreateThreadRequestStartMode = "vibe"
+)
+
+// Valid indicates whether the value is a known member of the CreateThreadRequestStartMode enum.
+func (e CreateThreadRequestStartMode) Valid() bool {
+	switch e {
+	case Goal:
+		return true
+	case Loop:
+		return true
+	case Plan:
+		return true
+	case Vibe:
 		return true
 	default:
 		return false
@@ -2252,6 +2318,138 @@ const (
 func (e LinkStreamSSHT) Valid() bool {
 	switch e {
 	case SSH:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MainMessageSource.
+const (
+	MainMessageSourceFallback MainMessageSource = "fallback"
+	MainMessageSourceTool     MainMessageSource = "tool"
+)
+
+// Valid indicates whether the value is a known member of the MainMessageSource enum.
+func (e MainMessageSource) Valid() bool {
+	switch e {
+	case MainMessageSourceFallback:
+		return true
+	case MainMessageSourceTool:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpOAuthClientSource.
+const (
+	McpClientConfig McpOAuthClientSource = "config"
+	McpClientDcr    McpOAuthClientSource = "dcr"
+	McpClientOwner  McpOAuthClientSource = "owner"
+)
+
+// Valid indicates whether the value is a known member of the McpOAuthClientSource enum.
+func (e McpOAuthClientSource) Valid() bool {
+	switch e {
+	case McpClientConfig:
+		return true
+	case McpClientDcr:
+		return true
+	case McpClientOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpOAuthStatus.
+const (
+	McpOAuthOk           McpOAuthStatus = "ok"
+	McpOAuthReauth       McpOAuthStatus = "reauth"
+	McpOAuthUnauthorized McpOAuthStatus = "unauthorized"
+)
+
+// Valid indicates whether the value is a known member of the McpOAuthStatus enum.
+func (e McpOAuthStatus) Valid() bool {
+	switch e {
+	case McpOAuthOk:
+		return true
+	case McpOAuthReauth:
+		return true
+	case McpOAuthUnauthorized:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerInputLayer.
+const (
+	McpServerInputLayerGlobal  McpServerInputLayer = "global"
+	McpServerInputLayerProject McpServerInputLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the McpServerInputLayer enum.
+func (e McpServerInputLayer) Valid() bool {
+	switch e {
+	case McpServerInputLayerGlobal:
+		return true
+	case McpServerInputLayerProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerInputTransport.
+const (
+	McpServerInputHTTP McpServerInputTransport = "http"
+	McpServerInputSse  McpServerInputTransport = "sse"
+)
+
+// Valid indicates whether the value is a known member of the McpServerInputTransport enum.
+func (e McpServerInputTransport) Valid() bool {
+	switch e {
+	case McpServerInputHTTP:
+		return true
+	case McpServerInputSse:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerRefLayer.
+const (
+	McpLayerGlobal  McpServerRefLayer = "global"
+	McpLayerProject McpServerRefLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the McpServerRefLayer enum.
+func (e McpServerRefLayer) Valid() bool {
+	switch e {
+	case McpLayerGlobal:
+		return true
+	case McpLayerProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerWriteResultLayer.
+const (
+	McpWriteLayerGlobal  McpServerWriteResultLayer = "global"
+	McpWriteLayerProject McpServerWriteResultLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the McpServerWriteResultLayer enum.
+func (e McpServerWriteResultLayer) Valid() bool {
+	switch e {
+	case McpWriteLayerGlobal:
+		return true
+	case McpWriteLayerProject:
 		return true
 	default:
 		return false
@@ -5105,6 +5303,21 @@ func (e WsServerArtifactsChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerAssistantIdentityChangedType.
+const (
+	WsServerAssistantIdentityChangedTypeAssistantIdentityChanged WsServerAssistantIdentityChangedType = "assistant.identity.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAssistantIdentityChangedType enum.
+func (e WsServerAssistantIdentityChangedType) Valid() bool {
+	switch e {
+	case WsServerAssistantIdentityChangedTypeAssistantIdentityChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerBoxesChangedType.
 const (
 	WsServerBoxesChangedTypeBoxesChanged WsServerBoxesChangedType = "boxes.changed"
@@ -6613,8 +6826,32 @@ type AssistantFilePatch struct {
 // AssistantFileScope `conversation` 只有所属助手对话可见；`shared` 所有助手对话可见
 type AssistantFileScope string
 
+// AssistantIdentity M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+type AssistantIdentity struct {
+	// AvatarIcon 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// AvatarImage `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略
+	AvatarImage *string `json:"avatarImage,omitempty"`
+
+	// Name 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略
+	Name *string `json:"name,omitempty"`
+
+	// Persona persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+	Persona *string `json:"persona,omitempty"`
+
+	// Title 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略
+	Title *string `json:"title,omitempty"`
+}
+
 // AssistantMcpServer defines model for AssistantMcpServer.
 type AssistantMcpServer struct {
+	// Auth 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+	Auth *AssistantMcpServerAuth `json:"auth,omitempty"`
+
+	// AuthStatus 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+	AuthStatus *McpOAuthStatus `json:"authStatus,omitempty"`
+
 	// Enabled 不在助手设置的禁用表里
 	Enabled bool `json:"enabled"`
 
@@ -6622,7 +6859,10 @@ type AssistantMcpServer struct {
 	Host *string `json:"host,omitempty"`
 	Name string  `json:"name"`
 
-	// Reason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+	// OauthKey `auth: oauth` 时的路由键（`listMcpOAuthServers` 的 `key`）
+	OauthKey *string `json:"oauthKey,omitempty"`
+
+	// Reason `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
 	Reason    *AssistantMcpServerReason   `json:"reason,omitempty"`
 	Transport AssistantMcpServerTransport `json:"transport"`
 
@@ -6630,7 +6870,10 @@ type AssistantMcpServer struct {
 	Usable bool `json:"usable"`
 }
 
-// AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+// AssistantMcpServerAuth 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+type AssistantMcpServerAuth string
+
+// AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
 type AssistantMcpServerReason string
 
 // AssistantMcpServerTransport defines model for AssistantMcpServer.Transport.
@@ -6763,7 +7006,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -6795,7 +7038,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.
@@ -6828,6 +7071,41 @@ type BarkChannelConfig struct {
 	// Server 默认 `https://api.day.app`
 	Server *string `json:"server,omitempty"`
 }
+
+// BotSkillDetail defines model for BotSkillDetail.
+type BotSkillDetail struct {
+	// Content Markdown 正文；墓碑版为空
+	Content string `json:"content"`
+
+	// Skill M41：主 Bot 技能的一版（不含正文）
+	Skill BotSkillSummary `json:"skill"`
+
+	// Versions 全部保留的版本，新的在前
+	Versions []BotSkillSummary `json:"versions"`
+}
+
+// BotSkillList defines model for BotSkillList.
+type BotSkillList struct {
+	Skills []BotSkillSummary `json:"skills"`
+}
+
+// BotSkillSummary M41：主 Bot 技能的一版（不含正文）
+type BotSkillSummary struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// CreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+	CreatedBy BotSkillSummaryCreatedBy `json:"createdBy"`
+
+	// Deleted 墓碑版（删除）
+	Deleted     bool   `json:"deleted"`
+	Description string `json:"description"`
+	Name        string `json:"name"`
+	Version     int64  `json:"version"`
+}
+
+// BotSkillSummaryCreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+type BotSkillSummaryCreatedBy string
 
 // Box defines model for Box.
 type Box struct {
@@ -7450,14 +7728,32 @@ type CreateThreadRequest struct {
 	Role *string `json:"role,omitempty"`
 
 	// SpaceID 新线程加入该 Space（M9；不存在 → 404 `space_not_found`）；未给 `projectId` 时取 Space 的项目
-	SpaceID       *SpaceID `json:"spaceId,omitempty"`
-	ThinkingLevel *string  `json:"thinkingLevel,omitempty"`
-	Title         *string  `json:"title,omitempty"`
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+
+	// StartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+	// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+	// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
+	// prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+	// 不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+	// `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
+	// 网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
+	ThinkingLevel *string                       `json:"thinkingLevel,omitempty"`
+	Title         *string                       `json:"title,omitempty"`
 
 	// TodoID 从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
 	// 须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
 	TodoID *ProjectTodoID `json:"todoId,omitempty"`
 }
+
+// CreateThreadRequestStartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
+// prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+// 不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+// `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
+// 网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+type CreateThreadRequestStartMode string
 
 // CreateThreadShareRequest defines model for CreateThreadShareRequest.
 type CreateThreadShareRequest struct {
@@ -9422,7 +9718,7 @@ type LinkCtlSchedulePutParams struct {
 	// `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
 	// `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
 	// 安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-	// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+	// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 	Input ScheduleInput `json:"input"`
 
 	// ThreadID 调用方线程
@@ -10071,6 +10367,151 @@ type LinkStreamSSH struct {
 
 // LinkStreamSSHT defines model for LinkStreamSSH.T.
 type LinkStreamSSHT string
+
+// MainMessage 主线里发给主人的一条消息（M41）
+type MainMessage struct {
+	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id
+	AnchorEntryID *string `json:"anchorEntryId,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ID `mmsg_` 前缀
+	ID string `json:"id"`
+
+	// Source `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+	Source MainMessageSource `json:"source"`
+	Text   string            `json:"text"`
+
+	// ToolCallID `source = tool` 时是 `tell_owner` 的调用 id
+	ToolCallID *string `json:"toolCallId,omitempty"`
+}
+
+// MainMessageSource `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+type MainMessageSource string
+
+// MainMessagePage defines model for MainMessagePage.
+type MainMessagePage struct {
+	Items []MainMessage `json:"items"`
+
+	// NextCursor 还有更早的消息时给出，原样传回 `cursor`
+	NextCursor *string `json:"nextCursor,omitempty"`
+
+	// SpeechSince 主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+	// 之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+	SpeechSince TimestampMs `json:"speechSince"`
+}
+
+// McpOAuthAuthorizeResult defines model for McpOAuthAuthorizeResult.
+type McpOAuthAuthorizeResult struct {
+	// AuthorizeURL 授权服务器的授权地址（在浏览器里打开）
+	AuthorizeURL string `json:"authorizeUrl"`
+}
+
+// McpOAuthClient 授权用的 OAuth 客户端（不回传 secret）
+type McpOAuthClient struct {
+	ClientID  string `json:"clientId"`
+	HasSecret bool   `json:"hasSecret"`
+
+	// Source `owner` 主人在设置页登记；`config` 来自 `mcp.json` 的 `oauth.clientId`；`dcr` 动态注册
+	Source McpOAuthClientSource `json:"source"`
+}
+
+// McpOAuthClientSource `owner` 主人在设置页登记；`config` 来自 `mcp.json` 的 `oauth.clientId`；`dcr` 动态注册
+type McpOAuthClientSource string
+
+// McpOAuthClientInput defines model for McpOAuthClientInput.
+type McpOAuthClientInput struct {
+	// ClientID 空串 = 清除主人登记的客户端
+	ClientID string `json:"clientId"`
+
+	// ClientSecret 省略且 `clientId` 未变 = 保留原值
+	ClientSecret *string `json:"clientSecret,omitempty"`
+}
+
+// McpOAuthServer 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M43）
+type McpOAuthServer struct {
+	// Client 授权用的 OAuth 客户端（不回传 secret）
+	Client *McpOAuthClient `json:"client,omitempty"`
+
+	// ClientSecretIgnored 某个引用条目在 `mcp.json` 里写了 `oauth.clientSecret`（不会生效，须经 `putMcpOAuthClient` 登记）
+	ClientSecretIgnored bool   `json:"clientSecretIgnored"`
+	ConnectedAt         *int64 `json:"connectedAt,omitempty"`
+
+	// ExpiresAt access token 的过期时间（毫秒）
+	ExpiresAt *int64  `json:"expiresAt,omitempty"`
+	Issuer    *string `json:"issuer,omitempty"`
+
+	// Key 路由键（`o` + 规范 URL 的 sha256 前 16 位十六进制）
+	Key       string         `json:"key"`
+	LastError *string        `json:"lastError,omitempty"`
+	Refs      []McpServerRef `json:"refs"`
+
+	// Scope 实际授予的 scope（空格分隔）
+	Scope *string `json:"scope,omitempty"`
+
+	// ServerURL 规范化后的服务器 URL
+	ServerURL string `json:"serverUrl"`
+
+	// Status 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+	Status McpOAuthStatus `json:"status"`
+}
+
+// McpOAuthServerList defines model for McpOAuthServerList.
+type McpOAuthServerList struct {
+	Servers []McpOAuthServer `json:"servers"`
+}
+
+// McpOAuthStatus 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+type McpOAuthStatus string
+
+// McpServerInput defines model for McpServerInput.
+type McpServerInput struct {
+	// ClientID 写进 `oauth.clientId`（只在 `oauth: true` 时允许）
+	ClientID *string             `json:"clientId,omitempty"`
+	Layer    McpServerInputLayer `json:"layer"`
+
+	// Oauth 标记为由控制面统一做 OAuth
+	Oauth *bool `json:"oauth,omitempty"`
+
+	// ProjectID `layer: project` 时必填
+	ProjectID *string `json:"projectId,omitempty"`
+
+	// Scope 写进 `oauth.scope`（只在 `oauth: true` 时允许）
+	Scope *string `json:"scope,omitempty"`
+
+	// Transport 缺省 `http`
+	Transport *McpServerInputTransport `json:"transport,omitempty"`
+	URL       string                   `json:"url"`
+}
+
+// McpServerInputLayer defines model for McpServerInput.Layer.
+type McpServerInputLayer string
+
+// McpServerInputTransport 缺省 `http`
+type McpServerInputTransport string
+
+// McpServerRef 引用某个 OAuth 服务器的 `mcp.json` 条目
+type McpServerRef struct {
+	Layer     McpServerRefLayer `json:"layer"`
+	Name      string            `json:"name"`
+	ProjectID *string           `json:"projectId,omitempty"`
+}
+
+// McpServerRefLayer defines model for McpServerRef.Layer.
+type McpServerRefLayer string
+
+// McpServerWriteResult defines model for McpServerWriteResult.
+type McpServerWriteResult struct {
+	// Key `oauth: true` 时的路由键
+	Key       *string                   `json:"key,omitempty"`
+	Layer     McpServerWriteResultLayer `json:"layer"`
+	Name      string                    `json:"name"`
+	ProjectID *string                   `json:"projectId,omitempty"`
+}
+
+// McpServerWriteResultLayer defines model for McpServerWriteResult.Layer.
+type McpServerWriteResultLayer string
 
 // Me defines model for Me.
 type Me struct {
@@ -13976,7 +14417,7 @@ type ScheduleID = string
 // `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
 // `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
 // 安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 type ScheduleInput struct {
 	// At UTC 毫秒时间戳
 	At   *TimestampMs `json:"at,omitempty"`
@@ -14349,6 +14790,28 @@ type ShareScanConflictCode string
 
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
 type ShareSlug = string
+
+// SlashCommandInfo defines model for SlashCommandInfo.
+type SlashCommandInfo struct {
+	Description *string `json:"description,omitempty"`
+
+	// Hint 参数提示（命令名后的灰字）
+	Hint *string `json:"hint,omitempty"`
+
+	// Name 命令名（不含 `/`），如 `skill:review`、`deploy`
+	Name string `json:"name"`
+
+	// Source 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file`
+	Source string `json:"source"`
+}
+
+// SlashCommandList defines model for SlashCommandList.
+type SlashCommandList struct {
+	Commands []SlashCommandInfo `json:"commands"`
+
+	// FromThreadID 第一处来源取自的线程；没有记录时省略
+	FromThreadID *ThreadID `json:"fromThreadId,omitempty"`
+}
 
 // SnapshotID 快照 id，同时是 Docker 镜像名
 type SnapshotID = string
@@ -14796,6 +15259,9 @@ type Thread struct {
 
 	// LastMessageAt UTC 毫秒时间戳
 	LastMessageAt *TimestampMs `json:"lastMessageAt,omitempty"`
+
+	// LastPromptAt 最后一次收到提示（主会话里的用户消息）的时间；agent 的回复与工具调用不推进它。侧栏按它排序，从未收到提示时省略（客户端回落到 `createdAt`）
+	LastPromptAt *TimestampMs `json:"lastPromptAt,omitempty"`
 
 	// LeafEntryID 活动分支的叶子条目。省略 = 未知（按最后一条条目回溯）；空串 = 明确的空分支（回退到了会话第一条消息之前，当前会话文件不在活动分支上）
 	LeafEntryID *string `json:"leafEntryId,omitempty"`
@@ -15675,8 +16141,9 @@ type WsClientSub struct {
 	// AfterSeq 客户端已有条目的可续传游标（最近一条 `entries` 消息的 `lastSeq`）；缺省 0 = 全量
 	AfterSeq *int64 `json:"afterSeq,omitempty"`
 
-	// Tail 只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-	// 更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+	// Tail 只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+	// 更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+	// 并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
 	Tail *int `json:"tail,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
@@ -15954,6 +16421,14 @@ type WsServerArtifactsChanged struct {
 // WsServerArtifactsChangedType defines model for WsServerArtifactsChanged.Type.
 type WsServerArtifactsChangedType string
 
+// WsServerAssistantIdentityChanged M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerAssistantIdentityChanged struct {
+	Type WsServerAssistantIdentityChangedType `json:"type"`
+}
+
+// WsServerAssistantIdentityChangedType defines model for WsServerAssistantIdentityChanged.Type.
+type WsServerAssistantIdentityChangedType string
+
 // WsServerBoxesChanged M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerBoxesChanged struct {
 	Type WsServerBoxesChangedType `json:"type"`
@@ -15984,7 +16459,8 @@ type WsServerBrowserRelayStateType string
 type WsServerEntries struct {
 	Entries []Entry `json:"entries"`
 
-	// LastSeq 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+	// LastSeq 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+	// `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
 	LastSeq int64 `json:"lastSeq"`
 
 	// LeafEntryID 同 `Thread.leafEntryId`（空串 = 空分支）
@@ -16002,6 +16478,8 @@ type WsServerEntriesType string
 
 // WsServerError defines model for WsServerError.
 type WsServerError struct {
+	// Code 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+	// 线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
 	Code string `json:"code"`
 
 	// ID 若由某条 `cmd` 引起，为其客户端 id
@@ -16268,6 +16746,11 @@ type WsServerThreadSnapshot struct {
 	// WindowStart 带 `tail` 订阅时补发窗口的起点（M19）：只补发 `seq > windowStart` 的条目，更早的经 REST `before` 翻页；
 	// 省略或 0 = 没有开窗
 	WindowStart *int64 `json:"windowStart,omitempty"`
+
+	// WindowTrail 开窗时窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，不带 `ts`）：
+	// 客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为回合头 role 判定的轨迹初值（M9.6）；向前翻页后按新的
+	// `windowStart` 重新截取。没有开窗或没有这类条目时省略
+	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
 // WsServerThreadSnapshotType defines model for WsServerThreadSnapshot.Type.
@@ -16705,6 +17188,11 @@ type ListResearchTopicsParams struct {
 
 // ListResearchTopicsParamsState defines parameters for ListResearchTopics.
 type ListResearchTopicsParamsState string
+
+// GetBotSkillParams defines parameters for GetBotSkill.
+type GetBotSkillParams struct {
+	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
+}
 
 // UploadAttachmentParams defines parameters for UploadAttachment.
 type UploadAttachmentParams struct {
@@ -17184,6 +17672,13 @@ type FinishGitHubOAuthParams struct {
 // ReceiveGitHubWebhookJSONBody defines parameters for ReceiveGitHubWebhook.
 type ReceiveGitHubWebhookJSONBody map[string]interface{}
 
+// FinishMcpOAuthParams defines parameters for FinishMcpOAuth.
+type FinishMcpOAuthParams struct {
+	Code  *string `form:"code,omitempty" json:"code,omitempty"`
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+	Error *string `form:"error,omitempty" json:"error,omitempty"`
+}
+
 // ListPublicShareEntriesParams defines parameters for ListPublicShareEntries.
 type ListPublicShareEntriesParams struct {
 	// After 只返回 `seq > after` 的条目
@@ -17225,6 +17720,11 @@ type SearchMessagesParams struct {
 
 	// Cursor 上一页的 `nextCursor`（不透明）
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListSlashCommandsParams defines parameters for ListSlashCommands.
+type ListSlashCommandsParams struct {
+	ProjectID *ProjectID `form:"projectId,omitempty" json:"projectId,omitempty"`
 }
 
 // ListSpacesParams defines parameters for ListSpaces.
@@ -17481,6 +17981,14 @@ type PutThreadPullParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// ListMainMessagesParams defines parameters for ListMainMessages.
+type ListMainMessagesParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`（不透明）
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ProviderReplyFsJSONBody defines parameters for ProviderReplyFs.
 type ProviderReplyFsJSONBody = interface{}
 
@@ -17661,6 +18169,12 @@ type TriageGitHubIssueJSONRequestBody = GitHubTriageRequest
 // UpdateGitHubTriggerJSONRequestBody defines body for UpdateGitHubTrigger for application/json ContentType.
 type UpdateGitHubTriggerJSONRequestBody = GitHubTriggerPatch
 
+// PutMcpOAuthClientJSONRequestBody defines body for PutMcpOAuthClient for application/json ContentType.
+type PutMcpOAuthClientJSONRequestBody = McpOAuthClientInput
+
+// PutMcpServerJSONRequestBody defines body for PutMcpServer for application/json ContentType.
+type PutMcpServerJSONRequestBody = McpServerInput
+
 // ApproveMemoryCandidateJSONRequestBody defines body for ApproveMemoryCandidate for application/json ContentType.
 type ApproveMemoryCandidateJSONRequestBody = MemoryCandidateApprove
 
@@ -17827,7 +18341,7 @@ type PutArtifactPrefsJSONRequestBody = ArtifactPrefs
 type PutAssistantSettingsJSONRequestBody = AssistantSettings
 
 // PutAssistantIdentityJSONRequestBody defines body for PutAssistantIdentity for application/json ContentType.
-type PutAssistantIdentityJSONRequestBody = AgentIdentity
+type PutAssistantIdentityJSONRequestBody = AssistantIdentity
 
 // PutComposerPrefsJSONRequestBody defines body for PutComposerPrefs for application/json ContentType.
 type PutComposerPrefsJSONRequestBody = ComposerPrefs
@@ -19977,6 +20491,40 @@ func (t *WsServerMessage) MergeWsServerSSHChanged(v WsServerSSHChanged) error {
 	return err
 }
 
+// AsWsServerAssistantIdentityChanged returns the union data inside the WsServerMessage as a WsServerAssistantIdentityChanged
+func (t WsServerMessage) AsWsServerAssistantIdentityChanged() (WsServerAssistantIdentityChanged, error) {
+	var body WsServerAssistantIdentityChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAssistantIdentityChanged overwrites any union data inside the WsServerMessage as the provided WsServerAssistantIdentityChanged
+func (t *WsServerMessage) FromWsServerAssistantIdentityChanged(v WsServerAssistantIdentityChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.identity.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAssistantIdentityChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerAssistantIdentityChanged
+func (t *WsServerMessage) MergeWsServerAssistantIdentityChanged(v WsServerAssistantIdentityChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.identity.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerBoxesChanged returns the union data inside the WsServerMessage as a WsServerBoxesChanged
 func (t WsServerMessage) AsWsServerBoxesChanged() (WsServerBoxesChanged, error) {
 	var body WsServerBoxesChanged
@@ -20413,6 +20961,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerArtifactVersion()
 	case "artifacts.changed":
 		return t.AsWsServerArtifactsChanged()
+	case "assistant.identity.changed":
+		return t.AsWsServerAssistantIdentityChanged()
 	case "boxes.changed":
 		return t.AsWsServerBoxesChanged()
 	case "browser_relay.clients":
@@ -20816,6 +21366,15 @@ type ServerInterface interface {
 	// RunResearchTopic 立即检查一个活跃话题（M26；非 `active` → 400 `invalid_request`）
 	// (POST /api/v1/assistant/research/topics/{id}/run)
 	RunResearchTopic(w http.ResponseWriter, r *http.Request, id string)
+	// ListBotSkills 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
+	// (GET /api/v1/assistant/skills)
+	ListBotSkills(w http.ResponseWriter, r *http.Request)
+	// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+	// (DELETE /api/v1/assistant/skills/{name})
+	DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string)
+	// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
+	// (GET /api/v1/assistant/skills/{name})
+	GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams)
 	// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
 	// (POST /api/v1/attachments)
 	UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams)
@@ -21074,6 +21633,21 @@ type ServerInterface interface {
 	// UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 	// (PATCH /api/v1/github/triggers/{id})
 	UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath)
+	// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
+	// (GET /api/v1/mcp/oauth)
+	ListMcpOAuthServers(w http.ResponseWriter, r *http.Request)
+	// DisconnectMcpOAuthServer 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销）
+	// (DELETE /api/v1/mcp/oauth/{key})
+	DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string)
+	// AuthorizeMcpOAuthServer 开始授权：发现授权服务器、准备客户端，返回授权地址
+	// (POST /api/v1/mcp/oauth/{key}/authorize)
+	AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string)
+	// PutMcpOAuthClient 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
+	// (PUT /api/v1/mcp/oauth/{key}/client)
+	PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key string)
+	// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M43）
+	// (PUT /api/v1/mcp/servers/{name})
+	PutMcpServer(w http.ResponseWriter, r *http.Request, name string)
 	// GetMe 当前身份
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
@@ -21422,9 +21996,6 @@ type ServerInterface interface {
 	// ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 	// (GET /api/v1/projects/{id}/github/refs)
 	ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams)
-	// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-	// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-	AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath)
 	// ListGitHubTriggers 项目的 GitHub 触发规则
 	// (GET /api/v1/projects/{id}/github/triggers)
 	ListGitHubTriggers(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -21521,6 +22092,9 @@ type ServerInterface interface {
 	// ReceiveScheduleWebhook 定时的入站 Webhook（M31）：触发一次运行（`trigger = webhook`）
 	// (POST /api/v1/public/hooks/{key})
 	ReceiveScheduleWebhook(w http.ResponseWriter, r *http.Request, key string)
+	// FinishMcpOAuth MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+	// (GET /api/v1/public/mcp/oauth/callback)
+	FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params FinishMcpOAuthParams)
 	// GetPublicShare 公开分享的元数据（不含线程 id、orb、项目、标签、模型配置）
 	// (GET /api/v1/public/shares/{slug})
 	GetPublicShare(w http.ResponseWriter, r *http.Request, slug ShareSlugPath)
@@ -21656,10 +22230,10 @@ type ServerInterface interface {
 	// PutAssistantSettings 设置全局助手（整体替换）
 	// (PUT /api/v1/settings/assistant)
 	PutAssistantSettings(w http.ResponseWriter, r *http.Request)
-	// GetAssistantIdentity 全局助手身份（原始值）
+	// GetAssistantIdentity 全局助手（主 Bot）身份（原始值）
 	// (GET /api/v1/settings/assistant-identity)
 	GetAssistantIdentity(w http.ResponseWriter, r *http.Request)
-	// PutAssistantIdentity 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
+	// PutAssistantIdentity 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
 	// (PUT /api/v1/settings/assistant-identity)
 	PutAssistantIdentity(w http.ResponseWriter, r *http.Request)
 	// GetComposerPrefs 新对话输入框的偏好（首屏默认对象）
@@ -21713,6 +22287,9 @@ type ServerInterface interface {
 	// RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 	// (DELETE /api/v1/shares/{id})
 	RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath)
+	// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+	// (GET /api/v1/slash-commands)
+	ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams)
 	// ListSpaces Space 列表（按名称）
 	// (GET /api/v1/spaces)
 	ListSpaces(w http.ResponseWriter, r *http.Request, params ListSpacesParams)
@@ -21863,6 +22440,9 @@ type ServerInterface interface {
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
+	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
+	// (GET /api/v1/threads/{id}/main-messages)
+	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -22388,6 +22968,24 @@ func (_ Unimplemented) RunResearchTopic(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListBotSkills 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
+// (GET /api/v1/assistant/skills)
+func (_ Unimplemented) ListBotSkills(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+// (DELETE /api/v1/assistant/skills/{name})
+func (_ Unimplemented) DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
+// (GET /api/v1/assistant/skills/{name})
+func (_ Unimplemented) GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
 // (POST /api/v1/attachments)
 func (_ Unimplemented) UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams) {
@@ -22901,6 +23499,36 @@ func (_ Unimplemented) DeleteGitHubTrigger(w http.ResponseWriter, r *http.Reques
 // UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 // (PATCH /api/v1/github/triggers/{id})
 func (_ Unimplemented) UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
+// (GET /api/v1/mcp/oauth)
+func (_ Unimplemented) ListMcpOAuthServers(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DisconnectMcpOAuthServer 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销）
+// (DELETE /api/v1/mcp/oauth/{key})
+func (_ Unimplemented) DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AuthorizeMcpOAuthServer 开始授权：发现授权服务器、准备客户端，返回授权地址
+// (POST /api/v1/mcp/oauth/{key}/authorize)
+func (_ Unimplemented) AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutMcpOAuthClient 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
+// (PUT /api/v1/mcp/oauth/{key}/client)
+func (_ Unimplemented) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M43）
+// (PUT /api/v1/mcp/servers/{name})
+func (_ Unimplemented) PutMcpServer(w http.ResponseWriter, r *http.Request, name string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -23600,12 +24228,6 @@ func (_ Unimplemented) ListGitHubRefs(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-func (_ Unimplemented) AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // ListGitHubTriggers 项目的 GitHub 触发规则
 // (GET /api/v1/projects/{id}/github/triggers)
 func (_ Unimplemented) ListGitHubTriggers(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
@@ -23795,6 +24417,12 @@ func (_ Unimplemented) ReceiveGitHubWebhook(w http.ResponseWriter, r *http.Reque
 // ReceiveScheduleWebhook 定时的入站 Webhook（M31）：触发一次运行（`trigger = webhook`）
 // (POST /api/v1/public/hooks/{key})
 func (_ Unimplemented) ReceiveScheduleWebhook(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FinishMcpOAuth MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+// (GET /api/v1/public/mcp/oauth/callback)
+func (_ Unimplemented) FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params FinishMcpOAuthParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -24068,13 +24696,13 @@ func (_ Unimplemented) PutAssistantSettings(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAssistantIdentity 全局助手身份（原始值）
+// GetAssistantIdentity 全局助手（主 Bot）身份（原始值）
 // (GET /api/v1/settings/assistant-identity)
 func (_ Unimplemented) GetAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutAssistantIdentity 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
+// PutAssistantIdentity 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
 // (PUT /api/v1/settings/assistant-identity)
 func (_ Unimplemented) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -24179,6 +24807,12 @@ func (_ Unimplemented) ListShares(w http.ResponseWriter, r *http.Request) {
 // RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 // (DELETE /api/v1/shares/{id})
 func (_ Unimplemented) RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+// (GET /api/v1/slash-commands)
+func (_ Unimplemented) ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -24479,6 +25113,12 @@ func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, 
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
 func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMainMessages 主线发给主人的消息（M41，从新到旧）
+// (GET /api/v1/threads/{id}/main-messages)
+func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -26870,6 +27510,88 @@ func (siw *ServerInterfaceWrapper) RunResearchTopic(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListBotSkills operation middleware
+func (siw *ServerInterfaceWrapper) ListBotSkills(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBotSkills(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBotSkill operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBotSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBotSkill(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotSkill operation middleware
+func (siw *ServerInterfaceWrapper) GetBotSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBotSkillParams
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotSkill(w, r, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UploadAttachment operation middleware
 func (siw *ServerInterfaceWrapper) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 
@@ -28857,6 +29579,124 @@ func (siw *ServerInterfaceWrapper) UpdateGitHubTrigger(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateGitHubTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMcpOAuthServers operation middleware
+func (siw *ServerInterfaceWrapper) ListMcpOAuthServers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMcpOAuthServers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DisconnectMcpOAuthServer operation middleware
+func (siw *ServerInterfaceWrapper) DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DisconnectMcpOAuthServer(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AuthorizeMcpOAuthServer operation middleware
+func (siw *ServerInterfaceWrapper) AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AuthorizeMcpOAuthServer(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMcpOAuthClient operation middleware
+func (siw *ServerInterfaceWrapper) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMcpOAuthClient(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMcpServer operation middleware
+func (siw *ServerInterfaceWrapper) PutMcpServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMcpServer(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32703,41 +33543,6 @@ func (siw *ServerInterfaceWrapper) ListGitHubRefs(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// AttachGitHubRef operation middleware
-func (siw *ServerInterfaceWrapper) AttachGitHubRef(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ProjectIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "number" -------------
-	var number GitHubNumberPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AttachGitHubRef(w, r, id, number)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ListGitHubTriggers operation middleware
 func (siw *ServerInterfaceWrapper) ListGitHubTriggers(w http.ResponseWriter, r *http.Request) {
 
@@ -33856,6 +34661,65 @@ func (siw *ServerInterfaceWrapper) ReceiveScheduleWebhook(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReceiveScheduleWebhook(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishMcpOAuth operation middleware
+func (siw *ServerInterfaceWrapper) FinishMcpOAuth(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishMcpOAuthParams
+
+	// ------------- Optional query parameter "code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "code", r.URL.Query(), &params.Code, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "code"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "error" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error", r.URL.Query(), &params.Error, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "error"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "error", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishMcpOAuth(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -35180,6 +36044,39 @@ func (siw *ServerInterfaceWrapper) RevokeShare(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeShare(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSlashCommands operation middleware
+func (siw *ServerInterfaceWrapper) ListSlashCommands(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSlashCommandsParams
+
+	// ------------- Optional query parameter "projectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectId", r.URL.Query(), &params.ProjectID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSlashCommands(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -37324,6 +38221,61 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListMainMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListMainMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMainMessagesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMainMessages(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -38134,6 +39086,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/entries", wrapper.ListThreadEntries)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/main-messages", wrapper.ListMainMessages)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/fork", wrapper.ForkThread)
 	})
 	r.Group(func(r chi.Router) {
@@ -38380,6 +39335,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/settings/role-identities", wrapper.PutRoleIdentity)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/slash-commands", wrapper.ListSlashCommands)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/agent-avatars", wrapper.ListAgentAvatars)
 	})
 	r.Group(func(r chi.Router) {
@@ -38557,6 +39515,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/assistant/mcp-servers/{name}/tools", wrapper.ListAssistantMcpServerTools)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/mcp/oauth", wrapper.ListMcpOAuthServers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/mcp/oauth/{key}", wrapper.DisconnectMcpOAuthServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/mcp/oauth/{key}/authorize", wrapper.AuthorizeMcpOAuthServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/mcp/oauth/{key}/client", wrapper.PutMcpOAuthClient)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/mcp/servers/{name}", wrapper.PutMcpServer)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.GetResearchSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -38591,6 +39564,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/assistant/main/notes", wrapper.PutAssistantNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/skills", wrapper.ListBotSkills)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.DeleteBotSkill)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.GetBotSkill)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)
@@ -39016,9 +39998,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/github/refs", wrapper.ListGitHubRefs)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/projects/{id}/github/refs/{number}/attachment", wrapper.AttachGitHubRef)
-	})
-	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.DeleteThreadPull)
 	})
 	r.Group(func(r chi.Router) {
@@ -39032,6 +40011,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/public/github/oauth/callback", wrapper.FinishGitHubOAuth)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/public/mcp/oauth/callback", wrapper.FinishMcpOAuth)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/boxes", wrapper.ListBoxes)

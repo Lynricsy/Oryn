@@ -523,6 +523,11 @@ func (h *Hub) SshChanged() {
 	h.toAll(apigen.WsServerSSHChanged{Type: apigen.WsServerSSHChangedTypeSSHChanged})
 }
 
+// AssistantIdentityChanged 实现 bots.Config.IdentityChanged：主 Bot（全局助手）的身份变了，广播给全部私有连接（M41）。
+func (h *Hub) AssistantIdentityChanged() {
+	h.toAll(apigen.WsServerAssistantIdentityChanged{Type: apigen.WsServerAssistantIdentityChangedTypeAssistantIdentityChanged})
+}
+
 // ProjectRepoChanged 实现 repos.Config.Changed：项目仓库镜像状态变了，广播给全部私有连接（M24）。
 func (h *Hub) ProjectRepoChanged(projectID string) {
 	h.toAll(apigen.WsServerProjectRepoChanged{Type: apigen.WsServerProjectRepoChangedTypeProjectRepoChanged, ProjectID: projectID})

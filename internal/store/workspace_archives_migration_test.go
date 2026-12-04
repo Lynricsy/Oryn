@@ -11,7 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestWorkspaceArchivesMigration 覆盖 0096：Down 删表删列、Up 重建（up / down / up 往返，带数据）；已有行的新列默认值
+// TestWorkspaceArchivesMigration 覆盖 0101：Down 删表删列、Up 重建（up / down / up 往返，带数据）；已有行的新列默认值
 // （sandboxes.purpose = agent，threads.workspace_archive_id 与 swap_ops.archive_id 为 NULL）；purpose / state 的 CHECK；
 // 归档状态按期望值条件推进；删盘提交挂线程、恢复改绑 CAS、释放清引用；总量与到期列表；回收候选口径与排除集。
 func TestWorkspaceArchivesMigration(t *testing.T) {
@@ -29,7 +29,7 @@ func TestWorkspaceArchivesMigration(t *testing.T) {
 				+ (SELECT COUNT(*) FROM pragma_table_info('sandboxes') WHERE name = 'purpose')`)
 	}
 
-	downTo(ctx, t, p, 95)
+	downTo(ctx, t, p, 100)
 	tables, cols := schema()
 	assert.Zero(t, tables+cols, "Down 删表与三列")
 	require.NoError(t, exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('prov_1', 'p', 'h', 1)`))
@@ -269,7 +269,7 @@ func TestWorkspaceArchivesMigration(t *testing.T) {
 	}
 
 	// 带数据再往返一次。
-	downTo(ctx, t, p, 95)
+	downTo(ctx, t, p, 100)
 	tables, cols = schema()
 	assert.Zero(t, tables+cols)
 	_, err = p.Up(ctx)

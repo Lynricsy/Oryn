@@ -19,9 +19,19 @@ export const INBOX_ORDER: readonly InboxState[] = [
 	"running",
 ];
 
-/** 线程的最后活动时刻（与侧栏一致：最后一条消息，没有则取更新时间）。 */
+/** 线程的最后活动时刻（显示与 72 小时未活动判断用：最后一条消息，没有则取更新时间）。 */
 export function activityOf(t: Thread): number {
 	return t.lastMessageAt ?? t.updatedAt;
+}
+
+/**
+ * 侧栏排序键：最后一次收到提示（用户消息）的时刻，不早于创建时刻。agent 的回复与工具调用只推进
+ * `lastMessageAt`，不推进它：线程与项目分组只在新建或收到提示时换位，不会在 agent 干活时反复重排。
+ * 取创建时刻作下限：fork 出的线程会把源会话里更早的用户消息当新条目入库，`lastPromptAt` 早于创建时刻，
+ * 不设下限的话，刚建的线程在历史入库后会突然下沉。
+ */
+export function promptedAt(t: Thread): number {
+	return Math.max(t.createdAt, t.lastPromptAt ?? 0);
 }
 
 /** 线程在收件箱里的状态；不进收件箱时为 null。`now` 用来判断稍后提醒是否已到期。 */

@@ -112,7 +112,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listThreadAttachments", "listThreadDrafts")
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listThreadDrafts", "listSlashCommands")
 	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
@@ -166,10 +166,13 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opRead, none, "listAssistantMcpServers", "getAssistantMain", "getAssistantNotes", "getAssistantComputer",
 		"listAssistantFiles", "getAssistantSettings", "getAssistantIdentity", "getResearchSettings", "listResearchTopics",
 		"getResearchTopic", "listResearchRuns")
-	set("assistant", opWrite, none, "pauseAssistantComputer", "putAssistantIdentity", "createResearchTopic",
+	set("assistant", opWrite, none, "pauseAssistantComputer", "createResearchTopic",
 		"updateResearchTopic", "deleteResearchTopic", "runResearchTopic")
 	set("assistant", opConfirm, none, "resetAssistantComputer", "deleteAssistantFile", "putAssistantSettings", "putResearchSettings")
 	set("assistant", opDeny, deny("only the owner starts assistant conversations"), "createAssistantConversation")
+	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putAssistantIdentity")
+	set("assistant", opRead, none, "listBotSkills", "getBotSkill")
+	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteBotSkill")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putAssistantNotes")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeAssistantComputer")
 	set("assistant", opDeny, deny(denyNative("save_file")), "uploadAssistantFile")
@@ -285,7 +288,6 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("github", opConfirm, none, "deleteGitHubTrigger", "deleteGitHubIdentity", "putGitHubSettings", "setGitHubOAuthApp", "deleteGitHubOAuthApp")
 	set("github", opConfirm, thread, "deleteThreadPull")
 	set("github", opDeny, deny(denyHuman), "authorizeGitHubIdentity")
-	set("github", opDeny, deny(denyClient), "attachGitHubRef")
 
 	// ssh
 	set("ssh", opRead, none, "listSshHosts", "getSshHost", "listSshKeys", "listSshAudit", "listThreadSshHosts")
@@ -353,6 +355,11 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opDeny, deny(denyCredential), "createAccessToken")
 	set("settings", opRead, none, "listAccessTokens", "listAccessTokenAudit")
 	set("settings", opConfirm, none, "revokeAccessToken")
+	// MCP OAuth（M43）：授权地址只能由主人的客户端取（助手经 request_mcp_authorization 挂授权卡片）；client secret 只由主人登记
+	set("settings", opRead, none, "listMcpOAuthServers")
+	set("settings", opConfirm, none, "disconnectMcpOAuthServer", "putMcpServer")
+	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "authorizeMcpOAuthServer")
+	set("settings", opDeny, deny(denyCredential), "putMcpOAuthClient")
 
 	// insights
 	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
@@ -367,7 +374,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("", opDeny, none, "getBlob", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
 		"getPublicShare", "getPublicShareIdentity", "listPublicShareEntries", "getPublicShareBlob", "openPublicShareViewFrame",
 		"receiveGitHubWebhook", "receiveScheduleWebhook",
-		"finishGitHubOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
+		"finishGitHubOAuth", "finishMcpOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
 		"providerReplyFs", "orbLink", "orbWhoami", "prepareOrbSync", "getOrbSyncBundle")
 	return m
 }

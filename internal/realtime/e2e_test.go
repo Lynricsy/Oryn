@@ -100,9 +100,10 @@ type msg struct {
 	Cols       int    `json:"cols"`
 	Rows       int    `json:"rows"`
 	// thread.snapshot / transcript.reset
-	TranscriptRev int64 `json:"transcriptRev"`
-	FullReplay    bool  `json:"fullReplay"`
-	WindowStart   int64 `json:"windowStart"`
+	TranscriptRev int64           `json:"transcriptRev"`
+	FullReplay    bool            `json:"fullReplay"`
+	WindowStart   int64           `json:"windowStart"`
+	WindowTrail   []threads.Entry `json:"windowTrail"`
 	Upsert        []struct {
 		ID    string `json:"id"`
 		State string `json:"state"`

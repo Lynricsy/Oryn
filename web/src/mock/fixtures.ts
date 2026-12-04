@@ -5899,6 +5899,36 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			],
 		},
 		{ assistant: "已设好明早 9:30 的提醒「看发布说明」。" },
+		// M41 之后（MAIN_SPEECH_FROM 起）：说话是工具调用
+		{ user: MAIN_SPEECH_FROM },
+		{
+			assistant: "先看一眼写作线程的进度。",
+			calls: [
+				{
+					name: "read_thread",
+					args: { threadId: M9_IDS.run1, tail: 2 },
+					text: wrapUntrusted(M9_IDS.run1, readRun),
+					details: readRun,
+				},
+			],
+		},
+		{
+			assistant: "草稿基本齐了，只差 changelog。",
+			calls: [
+				{
+					name: "tell_owner",
+					args: {
+						text: "草稿写好了，只差 **changelog** 一节。要我让写作线程补上吗？",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock1" }),
+					details: { ok: true, messageId: "mmsg_mock1" },
+				},
+			],
+		},
+		{ user: automation([{ ...nightly, title: "nightly · 11-15 09:00" }]) },
+		{ assistant: "例行夜间测试全部通过，和上次一样，不必打扰。" },
+		{ user: "好，补上吧" },
+		{ assistant: "好的，已经让写作线程去补 changelog 了。" },
 	]);
 	return {
 		[M9_IDS.spaceChat]: space,
@@ -5906,6 +5936,78 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		[M9_IDS.main]: main,
 		[M9_IDS.scheduledThread]: scheduled,
 	};
+}
+
+/** mock 主线改为「说话是工具调用」（M41）的那条主人消息：它的时间即 `speechSince`。 */
+export const MAIN_SPEECH_FROM = "发布说明草稿写好了吗？";
+
+/**
+ * 由主线转录推出 `GET threads/{id}/main-messages` 的一页（从新到旧，mock 不分页）：`speechSince` 是
+ * {@link MAIN_SPEECH_FROM} 那条消息的时间（没有则为远未来，全部按旧规则）；之后每次 `tell_owner` 一条，
+ * 主人亲发、没有调用 `tell_owner` 的回合以最后一条有正文的助手消息兜底（同服务端规则）。
+ */
+export function mockMainMessages(entries: readonly Entry[]): {
+	items: Schemas["MainMessage"][];
+	speechSince: number;
+} {
+	const msgOf = (e: Entry): Record<string, unknown> | null => {
+		const p = e.payload as { message?: Record<string, unknown> } | null;
+		return e.type === "message" && p?.message ? p.message : null;
+	};
+	const start = entries.find(
+		(e) => msgOf(e)?.role === "user" && msgOf(e)?.content === MAIN_SPEECH_FROM,
+	);
+	const since = start?.ts ?? Number.MAX_SAFE_INTEGER;
+	const items: Schemas["MainMessage"][] = [];
+	let owner: Entry | null = null;
+	let told = false;
+	// 回合里最后一条有正文的助手消息与它的正文
+	let last: { entry: Entry; text: string } | null = null;
+	const settle = () => {
+		if (owner && !told && last) {
+			items.push({
+				id: `mmsg_fb_${last.entry.entryId}`,
+				text: last.text,
+				source: "fallback",
+				anchorEntryId: last.entry.entryId,
+				createdAt: (last.entry.ts ?? 0) + 3000,
+			});
+		}
+		owner = null;
+		told = false;
+		last = null;
+	};
+	for (const e of entries) {
+		const m = msgOf(e);
+		if (!m || (e.ts ?? 0) < since) continue;
+		if (m.role === "user") {
+			settle();
+			const text = typeof m.content === "string" ? m.content : "";
+			if (!text.startsWith("[Oryn ")) owner = e;
+			continue;
+		}
+		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+		const blocks = m.content as Record<string, unknown>[];
+		for (const b of blocks) {
+			if (b.type !== "toolCall" || b.name !== "tell_owner") continue;
+			const args = b.arguments as { text?: string };
+			told = true;
+			items.push({
+				id: `mmsg_${String(b.id)}`,
+				text: args.text ?? "",
+				source: "tool",
+				toolCallId: String(b.id),
+				createdAt: e.ts ?? 0,
+			});
+		}
+		const text = blocks
+			.filter((b) => b.type === "text")
+			.map((b) => String(b.text ?? ""))
+			.join("\n");
+		if (text.trim()) last = { entry: e, text };
+	}
+	settle();
+	return { items: items.reverse(), speechSince: since };
 }
 
 // ---------------------------------------------------------------- M9.6：模型来源记录
@@ -6324,4 +6426,81 @@ export function memoryFixtures(): {
 		usage,
 		pendingDeletes,
 	};
+}
+
+/** 主 Bot 技能（M41 D4）的一版：摘要 + 正文（墓碑版正文为空）。 */
+export interface BotSkillVersion {
+	summary: Schemas["BotSkillSummary"];
+	content: string;
+}
+
+/**
+ * 主 Bot 技能的全部版本（旧的在前）：「weekly-report」三版（两版 Bot 写、一版主人批准），「travel-booking」一版，
+ * 「standup-notes」写过一版后被删（墓碑版，不进现行列表，历史仍可读）。
+ */
+export function botSkillFixtures(now = Date.now()): BotSkillVersion[] {
+	const DAY = 24 * 3600_000;
+	const v = (
+		name: string,
+		version: number,
+		description: string,
+		createdBy: "bot" | "owner",
+		ago: number,
+		content: string,
+		deleted = false,
+	): BotSkillVersion => ({
+		summary: {
+			name,
+			version,
+			description,
+			createdBy,
+			createdAt: now - ago,
+			deleted,
+		},
+		content,
+	});
+	const report = "按主人习惯的格式起草周报";
+	return [
+		v(
+			"weekly-report",
+			1,
+			report,
+			"bot",
+			12 * DAY,
+			"# 周报\n\n1. 列出本周完成的事\n2. 列出下周计划",
+		),
+		v(
+			"weekly-report",
+			2,
+			report,
+			"bot",
+			5 * DAY,
+			"# 周报\n\n## 本周完成\n\n- 每条一句话，附链接\n\n## 下周计划\n\n- 按优先级排序",
+		),
+		v(
+			"weekly-report",
+			3,
+			report,
+			"owner",
+			2 * 3600_000,
+			"# 周报\n\n周五 17 点前发给主人过目，**不要**直接发到群里。\n\n## 本周完成\n\n- 每条一句话，附链接\n- 数字写清楚（比如 `p99 从 420ms 降到 180ms`）\n\n## 风险与求助\n\n- 没有就写「无」\n\n## 下周计划\n\n- 按优先级排序，最多五条",
+		),
+		v(
+			"travel-booking",
+			1,
+			"订机票和酒店时按主人的偏好筛选",
+			"bot",
+			3 * DAY,
+			"# 订行程\n\n- 航班：优先直飞，早上 9 点后出发，靠过道座位\n- 酒店：离会场步行 15 分钟内，含早餐\n- 下单前把三个候选列成表格给主人选",
+		),
+		v(
+			"standup-notes",
+			1,
+			"整理每日站会纪要",
+			"bot",
+			9 * DAY,
+			"# 站会纪要\n\n按人列出昨天、今天、阻塞。",
+		),
+		v("standup-notes", 2, "整理每日站会纪要", "owner", 1 * DAY, "", true),
+	];
 }

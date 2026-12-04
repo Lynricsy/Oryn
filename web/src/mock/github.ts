@@ -7,8 +7,7 @@
  * 线程 ↔ PR 关联（步骤 5.4）：`PUT / DELETE threads/{id}/github/pulls/{n}` 改线程的 `pulls` 后经 `upsertThread` 广播；
  * `setChecks()` 模拟 CI 汇总变化。
  * 仓库列表（步骤 2.3）：`GET github/repos` 给 6 个仓库（支持 `q`）；`projectGitHub(repoUrl)` 供项目新建 / 编辑时补上绑定字段。
- * 输入框 `#` 引用（步骤 8.2）：`GET projects/{id}/github/refs` 给 8 条固定的 issue / PR（`q` 按标题过滤，纯数字按编号）；
- * `POST …/refs/{n}/attachment` 把它渲染成 `text/markdown` 附件放进 `MockServer.attachments`，201 返回元数据。
+ * 输入框 `#` 引用（步骤 8.2）：`GET projects/{id}/github/refs` 给 8 条固定的 issue / PR（`q` 按标题过滤，纯数字按编号）。
  * 触发规则（步骤 7.2）：项目的规则增删改查（初始给第一个项目一条「打标签 oryn」规则）；`fireTrigger()` 模拟一次命中：
  * 新建线程（首条用户消息以触发首行开头，issue 作为不可信数据块附在后面，线程带 `githubTask`）并广播。
  * M15：`PUT / DELETE github/oauth-app`、`GET github/hooks`（项目绑定的仓库 + 几个演示仓库，覆盖各种 hook 状态）、
@@ -36,12 +35,6 @@ export interface GitHubDeps {
 	upsertThread(t: Thread): void;
 	/** 项目表（只读；看是否已绑定 GitHub） */
 	projects(): readonly Schemas["Project"][];
-	/** 存一个附件（未绑定线程）并返回其元数据 */
-	addAttachment(
-		name: string,
-		mime: string,
-		text: string,
-	): Schemas["Attachment"];
 	/** 新建线程并写入首条用户消息，推送 `index.patch` */
 	startThread(t: Thread, prompt: string): void;
 }
@@ -882,12 +875,8 @@ export class MockGitHub {
 			this.deps.upsertThread(next);
 			return json(next);
 		}
-		const refs =
-			/^projects\/([^/]+)\/github\/refs(?:\/(\d+)\/attachment)?$/.exec(p);
-		if (
-			refs &&
-			((refs[2] === undefined && m === "GET") || (refs[2] && m === "POST"))
-		) {
+		const refs = /^projects\/([^/]+)\/github\/refs$/.exec(p);
+		if (refs && m === "GET") {
 			const project = this.deps.projects().find((x) => x.id === refs[1]);
 			if (!project?.github?.bound)
 				return error(409, "github_not_bound", "project is not bound to GitHub");
@@ -898,27 +887,12 @@ export class MockGitHub {
 				url: `https://github.com/${repo}/${r.kind === "pull" ? "pull" : "issues"}/${r.number}`,
 				updatedAt: now - ago,
 			}));
-			if (refs[2] === undefined) {
-				const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
-				return json({
-					refs: /^\d+$/.test(q)
-						? all.filter((r) => r.number === Number(q))
-						: all.filter((r) => r.title.toLowerCase().includes(q)),
-				});
-			}
-			const ref = all.find((r) => r.number === Number(refs[2]));
-			if (!ref) return error(404, "not_found", "issue not found");
-			const name = repo.slice(repo.indexOf("/") + 1);
-			const kind = ref.kind === "pull" ? "pr" : "issue";
-			const md = `# ${ref.title} (${repo}#${ref.number})\n\n- Type: ${ref.kind === "pull" ? "pull request" : "issue"}\n- State: ${ref.state}\n- Author: @oryn-owner\n- URL: ${ref.url}\n\n## Description\n\n_No description._\n`;
-			return json(
-				this.deps.addAttachment(
-					`${name}-${kind}-${ref.number}.md`,
-					"text/markdown",
-					md,
-				),
-				201,
-			);
+			const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+			return json({
+				refs: /^\d+$/.test(q)
+					? all.filter((r) => r.number === Number(q))
+					: all.filter((r) => r.title.toLowerCase().includes(q)),
+			});
 		}
 		const prjTriggers = /^projects\/([^/]+)\/github\/triggers$/.exec(p);
 		if (prjTriggers && (m === "GET" || m === "POST")) {

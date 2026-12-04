@@ -1,0 +1,135 @@
+// Package identity 校验与规范化 agent 侧身份（显示名、头衔、persona、头像）：REST 与全局助手的 update_profile 共用同一套规则。
+package identity
+
+import (
+	"encoding/base64"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/glyph"
+)
+
+const (
+	// MaxNameRunes 是显示名去首尾空白后的字符上限。
+	MaxNameRunes = 40
+	// MaxTitleRunes 是头衔的字符上限。
+	MaxTitleRunes = 80
+	// MaxPersonaRunes 是 persona 的字符上限。
+	MaxPersonaRunes = 30000
+	// MaxAvatarIconBytes / MaxAvatarImageBytes 是头像两个字段的上限（图片按整个 data URL 计）。
+	MaxAvatarIconBytes  = 64
+	MaxAvatarImageBytes = 128 << 10
+)
+
+// 错误码（与 REST 错误码同名）。
+const (
+	CodeInvalid  = "invalid_request"
+	CodeTooLarge = "too_large"
+)
+
+// Error 是校验错误。
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func invalid(msg string) error { return &Error{Code: CodeInvalid, Message: msg} }
+
+var avatarDataURL = regexp.MustCompile(`^data:image/(png|webp|jpeg);base64,`)
+
+// Name 去首尾空白；空 → nil；含控制字符或超过 MaxNameRunes 个字符 → invalid_request。
+func Name(p *string) (*string, error) {
+	return line(p, MaxNameRunes, "name")
+}
+
+// Title 同 Name，上限 MaxTitleRunes。
+func Title(p *string) (*string, error) {
+	return line(p, MaxTitleRunes, "title")
+}
+
+func line(p *string, max int, field string) (*string, error) {
+	if p == nil {
+		return nil, nil
+	}
+	v := strings.TrimSpace(*p)
+	if v == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(v) > max || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+		return nil, invalid(field + " must be 1-" + strconv.Itoa(max) + " characters without control characters")
+	}
+	return &v, nil
+}
+
+// Persona 去首尾空白；超过 MaxPersonaRunes 个字符 → too_large；含换行与制表符以外的控制字符 → invalid_request。
+func Persona(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > MaxPersonaRunes {
+		return "", &Error{Code: CodeTooLarge, Message: "persona exceeds " + strconv.Itoa(MaxPersonaRunes) + " characters"}
+	}
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) >= 0 {
+		return "", invalid("persona must not contain control characters")
+	}
+	return s, nil
+}
+
+// Avatar 校验并规范化头像两个字段：空串视为省略；两者互斥；图标须是单个字形；图片须是 png / webp / jpeg 的 base64
+// data URL 且整串不超过 MaxAvatarImageBytes。
+func Avatar(iconIn, imageIn *string) (icon, image *string, err error) {
+	if iconIn != nil {
+		if v := strings.TrimSpace(*iconIn); v != "" {
+			icon = &v
+		}
+	}
+	if imageIn != nil && *imageIn != "" {
+		image = imageIn
+	}
+	switch {
+	case icon != nil && image != nil:
+		return nil, nil, invalid("avatarIcon and avatarImage are mutually exclusive")
+	case icon != nil && !glyph.Single(*icon, MaxAvatarIconBytes):
+		return nil, nil, invalid("avatarIcon must be a single glyph (at most 64 bytes)")
+	case image != nil && len(*image) > MaxAvatarImageBytes:
+		return nil, nil, &Error{Code: CodeTooLarge, Message: "avatarImage exceeds 128KiB"}
+	case image != nil:
+		prefix := avatarDataURL.FindString(*image)
+		if prefix == "" {
+			return nil, nil, invalid("avatarImage must be a data:image/(png|webp|jpeg);base64, URL")
+		}
+		if _, err := base64.StdEncoding.DecodeString((*image)[len(prefix):]); err != nil {
+			return nil, nil, invalid("avatarImage is not valid base64")
+		}
+	}
+	return icon, image, nil
+}
+
+// Profile 是一个 Bot 的完整身份（规范化之后：空值为 nil / 空串）。
+type Profile struct {
+	Name, Title             *string
+	Persona                 string
+	AvatarIcon, AvatarImage *string
+}
+
+// Normalize 校验并规范化全部字段。
+func (p Profile) Normalize() (Profile, error) {
+	var out Profile
+	var err error
+	if out.Name, err = Name(p.Name); err != nil {
+		return Profile{}, err
+	}
+	if out.Title, err = Title(p.Title); err != nil {
+		return Profile{}, err
+	}
+	if out.Persona, err = Persona(p.Persona); err != nil {
+		return Profile{}, err
+	}
+	if out.AvatarIcon, out.AvatarImage, err = Avatar(p.AvatarIcon, p.AvatarImage); err != nil {
+		return Profile{}, err
+	}
+	return out, nil
+}

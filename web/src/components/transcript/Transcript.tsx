@@ -24,6 +24,7 @@ import {
 	useIdentity,
 	useRoleIdentities,
 } from "../../api/identity-queries";
+import { useMainSpeech } from "../../api/main-messages-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
 	resolveAskThread,
@@ -53,6 +54,7 @@ import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { activeBranch, type TranscriptItem } from "../../state/transcript";
 import type { RewindTranscriptState } from "../thread/RewindMode";
+import { setComposerText } from "../thread/rewind";
 import { Badge } from "../ui/data";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
@@ -286,13 +288,15 @@ function FoldRow({
 			? fold.reason
 				? t("mainline.silentReason", { reason: fold.reason })
 				: t("mainline.silent")
-			: t("mainline.behind", {
-					source: !msg
-						? ""
-						: msg.header.kind === "research"
-							? t("mainline.sourceResearch")
-							: describeOrynHeader(msg, t, i18n.language),
-				});
+			: fold.fold === "work"
+				? t("mainline.work")
+				: t("mainline.behind", {
+						source: !msg
+							? ""
+							: msg.header.kind === "research"
+								? t("mainline.sourceResearch")
+								: describeOrynHeader(msg, t, i18n.language),
+					});
 	return (
 		<div data-testid="mainline-fold" data-fold={fold.fold}>
 			<button
@@ -302,7 +306,13 @@ function FoldRow({
 				aria-expanded={open}
 			>
 				<Icon
-					name={fold.fold === "silent" ? "minusCircle" : "bell"}
+					name={
+						fold.fold === "silent"
+							? "minusCircle"
+							: fold.fold === "work"
+								? "sparkle"
+								: "bell"
+					}
 					size={14}
 					className="shrink-0 text-faint"
 				/>
@@ -389,6 +399,20 @@ function isAgentRow(item: MainlineRow | undefined): boolean {
 
 function isUserRow(item: MainlineRow): boolean {
 	return item.kind === "message" && item.message.role === "user";
+}
+
+/**
+ * 能认领「发送中」气泡的行：user 消息，以及主人发起的自定义消息（`attribution: "user"`）——
+ * `/skill:<name>` 在 Core 里写成 `custom_message{customType:"skill-prompt", attribution:"user"}`（在途时是 role=custom 的消息），
+ * 不产生 user 行；不算它的话，从首页用技能开线程时气泡永远停在「发送中」。
+ */
+function claimsPendingPrompt(item: MainlineRow): boolean {
+	if (item.kind === "custom_message") return item.entry.attribution === "user";
+	if (item.kind !== "message") return false;
+	return (
+		item.message.role === "user" ||
+		(item.message.role === "custom" && item.message.attribution === "user")
+	);
 }
 
 /** 虚拟列表与入场记录的行键：接替在途消息的条目沿用在途时的行键，原地交接、不按估高重挂载。 */
@@ -795,7 +819,7 @@ export const Transcript = memo(function Transcript({
 				? pending
 				: waitingPendingPrompts(
 						pending,
-						items.filter(isUserRow).map((it) => it.seq),
+						items.filter(claimsPendingPrompt).map((it) => it.seq),
 					),
 		[pending, items],
 	);
@@ -807,10 +831,38 @@ export const Transcript = memo(function Transcript({
 				pending.map((p) => p.id),
 			);
 	}, [pending, pendingPrompts, threadId]);
-	// 显示行：主线把自动来料与沉默的回合折叠起来，其余转录原样
+	// 开场模式被 Core 拒绝（服务端 notice 的 code = start_mode_refused）：首条任务没有发出，
+	// 收回「发送中」气泡（建线程时记下的那条，afterSeq 为 0），把任务放回输入框
+	const startRefused = useThread(threadId, (s) =>
+		s.notices.some(
+			(n) =>
+				typeof n.detail === "object" &&
+				n.detail !== null &&
+				"code" in n.detail &&
+				n.detail.code === "start_mode_refused",
+		),
+	);
+	useEffect(() => {
+		if (!startRefused || readOnly) return;
+		const first = pending.filter((p) => p.afterSeq === 0);
+		if (first.length === 0) return;
+		removePendingPrompts(
+			threadId,
+			first.map((p) => p.id),
+		);
+		setComposerText(threadId, first.map((p) => p.text).join("\n\n"));
+	}, [startRefused, readOnly, pending, threadId]);
+	// 显示行：主线把幕后过程与沉默的回合折叠起来（M41 之后只有发给主人的话是气泡），其余转录原样
+	const oldestTs = useMemo(() => {
+		for (const it of items)
+			if (it.kind === "message" && typeof it.message.timestamp === "number")
+				return it.message.timestamp;
+		return undefined;
+	}, [items]);
+	const speech = useMainSpeech(threadId, mainline, oldestTs);
 	const rows = useMemo<MainlineRow[]>(
-		() => (mainline ? foldMainline(items) : items),
-		[mainline, items],
+		() => (mainline ? foldMainline(items, speech) : items),
+		[mainline, items, speech],
 	);
 	const turns = useMemo(() => layoutTurns(rows), [rows]);
 	const identities = useTurnIdentities();
@@ -842,10 +894,14 @@ export const Transcript = memo(function Transcript({
 	);
 	const entries = useThread(threadId, (s) => s.entries);
 	const leafEntryId = useThread(threadId, (s) => s.leafEntryId);
+	const startTrail = useThread(threadId, (s) => s.startTrail);
 	// 待回复回合头的 role：与即将到来的助手消息同一条轨迹（活动分支末端），接替时脸不跳
 	const awaitingTrail = useMemo(
-		() => (awaiting ? trailOf(activeBranch(entries, leafEntryId)) : undefined),
-		[awaiting, entries, leafEntryId],
+		() =>
+			awaiting
+				? trailOf(activeBranch(entries, leafEntryId), startTrail)
+				: undefined,
+		[awaiting, entries, leafEntryId, startTrail],
 	);
 	const gaps = useMemo(
 		() => rowGaps(rows, turns.footers, turns.hidden),
@@ -1367,7 +1423,7 @@ export const Transcript = memo(function Transcript({
 		armed,
 		(row) =>
 			!(row.kind === "message" && row.message.role === "assistant") &&
-			!(isUserRow(row) && hadPending.current),
+			!(claimsPendingPrompt(row) && hadPending.current),
 		performance.now(),
 	);
 	useEffect(() => {
@@ -1591,7 +1647,10 @@ export const Transcript = memo(function Transcript({
 				}}
 				data-testid="transcript"
 			>
-				<div ref={setContentEl} className="relative w-full">
+				{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
+				    整张往下平移，平移出的部分会撑高 scrollHeight；贴底跟随追着它滚进最新内容下方的空白（长卡收起时整屏变空）。
+				    可见部分始终在原排版范围内，裁剪不吃掉内容；横向保持 visible */}
+				<div ref={setContentEl} className="relative w-full overflow-y-clip">
 					{hasEarlier && (
 						<div
 							className="absolute left-0 flex w-full items-center justify-center"

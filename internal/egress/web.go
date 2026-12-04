@@ -35,13 +35,118 @@ type WebPolicy struct {
 	AllowHosts []string
 }
 
-// MCPRoute 是一条 MCP 路由（`/mcp/<key>/…`，M19）：上游是主人在全局 mcp.json 里配置的 HTTP / SSE 服务器地址，
+// MCPRoute 是一条 MCP 路由（`/mcp/<key>/…`，M19）：上游是主人在 mcp.json 里配置的 HTTP / SSE 服务器地址，
 // Headers 是由出站代理注入的请求头（鉴权头只在这里，不进沙箱）。ResearchTools 是主人勾选的后台研究可用工具（M26）：
 // nil = 这个服务器不开放给后台研究（持研究凭据的请求 403）；非 nil 时研究凭据的 tools/call 只放行其中的工具。
+//
+// OAuthKey 非空时是 OAuth 路由（M43）：访问令牌在每次转发前经 Resolver.MCPAccessToken 现取并以 `Authorization: Bearer`
+// 注入，Headers 里的 Authorization 不再注入；上游回 401 时按 mcpOAuthRetry 刷新重放。Names 是引用这条路由的 mcp.json
+// 服务器名（授权完成后自动重连用），代理本身不读。
 type MCPRoute struct {
 	URL           string
 	Headers       map[string]string
 	ResearchTools []string
+	OAuthKey      string
+	Names         []string
+}
+
+// MCPAuthLookup 是 OAuth 路由（MCPRoute.OAuthKey）的令牌来源（M43，由控制面的 mcpauth 实现）。
+type MCPAuthLookup interface {
+	// MCPAccessToken 返回 key 的当前访问令牌（快过期时由实现先刷新）；!ok 时请求不转发，reason 是给 agent 看的完整说明
+	// （代理回 401 `oryn: <reason>`）。
+	MCPAccessToken(key string) (tok string, ok bool, reason string)
+	// MCPTokenRejected 在上游对注入的 tok 回 401 时调用：实现强制刷新一次；ok 时 newTok 是可以重放的新令牌。
+	MCPTokenRejected(key, tok string) (newTok string, ok bool)
+}
+
+// NoMCPAuth 是没有 MCP OAuth 的 Resolver 用的 MCPAuthLookup：OAuth 路由一律 401。
+type NoMCPAuth struct{}
+
+func (NoMCPAuth) MCPAccessToken(string) (string, bool, string) {
+	return "", false, "MCP OAuth is not configured"
+}
+func (NoMCPAuth) MCPTokenRejected(string, string) (string, bool) { return "", false }
+
+// mcpReauthMsg 是 OAuth 路由上游仍回 401、又拿不到更具体说明时回给 orb 的正文（不含 `oryn: ` 前缀）。
+const mcpReauthMsg = "MCP server needs re-authorization in Oryn"
+
+// mcpOAuthRetry 是 OAuth 路由的上游 Transport（M43）：上游回 401 时调用 MCPTokenRejected 强制刷新；请求可以重放
+// （请求体已完整缓冲，或没有请求体）且拿到新令牌时，用新令牌重放一次。新令牌记进 fresh，供响应脱敏。
+// 仍是 401 的响应由 ServeHTTP 的 ModifyResponse 换成 mcpUnauthorized。RoundTrip 先于 ModifyResponse 返回，
+// 同一请求里不会并发访问 fresh。
+type mcpOAuthRetry struct {
+	base   http.RoundTripper
+	auth   MCPAuthLookup
+	key    string
+	tok    string
+	body   []byte // replay 为真时的完整请求体（nil = 没有请求体）
+	replay bool
+	fresh  []string
+}
+
+// buffer 在转发前读入请求体（上限 mcpFilterBodyMax）：不超过上限的可以重放，超过的原样接回继续流式转发，不重放
+// （没有请求体的 GET 等总能重放）。返回 false 时读取失败，已写出 400。
+func (o *mcpOAuthRetry) buffer(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		o.replay = true
+		return true
+	}
+	buf, err := io.ReadAll(io.LimitReader(r.Body, mcpFilterBodyMax+1))
+	if err != nil {
+		http.Error(w, "oryn: 读取请求体失败", http.StatusBadRequest)
+		return false
+	}
+	if len(buf) > mcpFilterBodyMax {
+		r.Body = readCloser{io.MultiReader(bytes.NewReader(buf), r.Body), r.Body}
+		return true
+	}
+	r.Body = readCloser{bytes.NewReader(buf), r.Body}
+	o.body, o.replay = buf, true
+	return true
+}
+
+func (o *mcpOAuthRetry) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := o.base.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	// 不能重放时也刷新：下一个请求就能用上新令牌
+	newTok, ok := o.auth.MCPTokenRejected(o.key, o.tok)
+	if !ok || newTok == "" || !o.replay {
+		if ok && len(newTok) >= mcpRedactMin {
+			o.fresh = append(o.fresh, newTok)
+		}
+		return resp, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	if len(newTok) >= mcpRedactMin {
+		o.fresh = append(o.fresh, newTok)
+	}
+	o.tok = newTok
+	again := req.Clone(req.Context())
+	again.Header.Set("Authorization", "Bearer "+newTok)
+	again.Body, again.ContentLength = nil, 0
+	if o.body != nil {
+		again.Body, again.ContentLength = io.NopCloser(bytes.NewReader(o.body)), int64(len(o.body))
+	}
+	return o.base.RoundTrip(again)
+}
+
+// mcpUnauthorized 把 OAuth 路由上游的 401 换成代理自己的 401：去掉 WWW-Authenticate（orb 内的客户端不该自己发起
+// OAuth），正文优先用 MCPAccessToken 给出的说明（如需要重新授权时的设置页地址），否则是 mcpReauthMsg。
+func mcpUnauthorized(resp *http.Response, auth MCPAuthLookup, key string) {
+	msg := mcpReauthMsg
+	if _, ok, reason := auth.MCPAccessToken(key); !ok && reason != "" {
+		msg = reason
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	body := "oryn: " + msg + "\n"
+	resp.Status = "401 Unauthorized"
+	resp.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}, "X-Content-Type-Options": {"nosniff"}}
+	resp.Body = io.NopCloser(strings.NewReader(body))
+	resp.ContentLength = int64(len(body))
 }
 
 // MCPTokenHeader 是 /mcp/ 路由的凭据请求头（M19 D10）：值须等于 Policy.MCPToken，只有全局助手的 agent 持有。

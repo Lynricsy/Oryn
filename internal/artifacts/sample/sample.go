@@ -211,6 +211,7 @@ type policyResolver struct {
 	resolver
 	egress.NoGateLookup // 没有 GitHub 路由，门禁查询不会被调用
 	egress.NoMemory     // 没有记忆通道
+	egress.NoMCPAuth    // 没有 MCP 路由
 	egress.NoHostedGit  // 没有托管仓库通道
 	routes              map[string]egress.Route
 	consent             aiconsent.Checker

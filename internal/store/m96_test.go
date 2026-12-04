@@ -45,12 +45,12 @@ func TestRoleAvatarsCheck(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
-// TestOwnerIdentityColumns 覆盖 agent 名字与助手身份三列的读写；无所有者行时写入影响 0 行。
+// TestOwnerIdentityColumns 覆盖 agent 身份列的读写；无所有者行时写入影响 0 行，整体替换即清除。
 func TestOwnerIdentityColumns(t *testing.T) {
 	ctx := context.Background()
 	q := openTemp(t, t.TempDir()).Q
 
-	n, err := q.SetOwnerAssistantIdentity(ctx, db.SetOwnerAssistantIdentityParams{AssistantName: ptr("x")})
+	n, err := q.SetOwnerAgentIdentity(ctx, db.SetOwnerAgentIdentityParams{AgentName: ptr("x")})
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	require.NoError(t, q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
@@ -58,30 +58,17 @@ func TestOwnerIdentityColumns(t *testing.T) {
 	n, err = q.SetOwnerAgentIdentity(ctx, db.SetOwnerAgentIdentityParams{AgentName: ptr("Oryn"), AgentAvatarIcon: ptr("🦊")})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
-	n, err = q.SetOwnerAssistantIdentity(ctx, db.SetOwnerAssistantIdentityParams{AssistantName: ptr("小助手")})
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, n)
-
 	agent, err := q.GetOwnerAgentIdentity(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "Oryn", *agent.AgentName)
 	assert.Equal(t, "🦊", *agent.AgentAvatarIcon)
 	assert.Nil(t, agent.AgentAvatarImage)
-	asst, err := q.GetOwnerAssistantIdentity(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, "小助手", *asst.AssistantName)
-	assert.Nil(t, asst.AssistantAvatarIcon, "助手头像未设置 = NULL（跟随 agent）")
-	assert.Nil(t, asst.AssistantAvatarImage)
 
-	// 整体替换：省略即清除，且两组列互不影响。
-	_, err = q.SetOwnerAssistantIdentity(ctx, db.SetOwnerAssistantIdentityParams{})
+	_, err = q.SetOwnerAgentIdentity(ctx, db.SetOwnerAgentIdentityParams{})
 	require.NoError(t, err)
-	asst, err = q.GetOwnerAssistantIdentity(ctx)
-	require.NoError(t, err)
-	assert.Nil(t, asst.AssistantName)
 	agent, err = q.GetOwnerAgentIdentity(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, "Oryn", *agent.AgentName)
+	assert.Nil(t, agent.AgentName)
 }
 
 // TestShareIdentityQueries 覆盖快照分享身份行的读写删、线程删除的级联，以及来源条目查询的过滤。

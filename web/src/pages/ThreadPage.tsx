@@ -272,8 +272,11 @@ export function ThreadScreen({
 	const pendingUi = useThread(threadId, dockPendingUi);
 	const plan = useThread(threadId, (s) => s.planProposal);
 	const snapshotReceived = useThread(threadId, (s) => s.snapshotReceived);
+	// 快照已到、补发的条目还没到：转录为空时同样显示加载中，不先画一个空线程
+	const awaitingReplay = useThread(threadId, (s) => s.awaitingReplay);
 	const running = useThread(threadId, (s) => s.running);
 	const windowStart = useThread(threadId, (s) => s.windowStart);
+	const startTrail = useThread(threadId, (s) => s.startTrail);
 	const hasEarlier = windowStart > 0;
 	const loadEarlier = useCallback(
 		() => loadEarlierEntries(threadId),
@@ -344,10 +347,17 @@ export function ThreadScreen({
 		onClose: closeDialog,
 	});
 	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
-	// 历史段只随条目、叶子、行键与提示变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
+	// 历史段只随条目、叶子、行键、提示与轨迹初值变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
 	const history = useMemo(
-		() => buildTranscriptHistory({ entries, leafEntryId, rowKeys, notices }),
-		[entries, leafEntryId, rowKeys, notices],
+		() =>
+			buildTranscriptHistory({
+				entries,
+				leafEntryId,
+				rowKeys,
+				notices,
+				startTrail,
+			}),
+		[entries, leafEntryId, rowKeys, notices, startTrail],
 	);
 	const model = useMemo(
 		() =>
@@ -684,7 +694,8 @@ export function ThreadScreen({
 							<div
 								className={`morph-late flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""} ${expanded && !showPanelColumn && edgeRight ? "dc-tr dc-br [--dc-r:calc(var(--sheet-r)_-_1px)] [--dc-gap:calc(0.5rem_+_1px)]" : ""}`}
 							>
-								{!snapshotReceived && entries.length === 0 ? (
+								{(!snapshotReceived || awaitingReplay) &&
+								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
 										{known || conn !== "open" ? (
 											<Spinner size={18} />

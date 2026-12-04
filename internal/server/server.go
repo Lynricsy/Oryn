@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts/sample"
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/browserproxy"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
@@ -38,6 +39,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/localgate"
+	"github.com/Lynricsy/Oryn/internal/mcpauth"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/memory/relayroute"
 	"github.com/Lynricsy/Oryn/internal/modelcat"
@@ -149,6 +151,8 @@ type Server struct {
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
 	GitHub *github.Service
+	// MCPAuth 是 M43 控制面统一的 MCP OAuth（令牌只在控制面，经出站代理注入）。
+	MCPAuth *mcpauth.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
 	// Repos 是 M24 的项目仓库裸镜像（克隆、拉取与仓库浏览）。
@@ -161,6 +165,8 @@ type Server struct {
 	WorkspaceArchives *wsarchive.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
+	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
+	Bots *bots.Service
 	// Memory 是 M16 的内置 Hindsight 记忆（连接设置、状态与 .env 生成）。
 	Memory *memory.Service
 	// OwnerMemory 是 M17 全局助手的主人记忆（bank `oryn-owner`，连接与 key 与 Memory 共用）。
@@ -252,7 +258,9 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL:                cfg.PublicURL,
 		// 全局助手的内置技能 oryn（只下发到协调宿主）
 		CoordinatorSkill: coord.SkillFiles,
-		AIConsent:        consent,
+		// M41：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
+		BotSkills: func(ctx context.Context) (map[string][]byte, error) { return s.Bots.SkillFiles(ctx) },
+		AIConsent: consent,
 	}
 	// 运维参数覆盖层须在第一个用到这些参数的服务（orbs）之前建立
 	if s.Ops, err = opsconf.New(ctx, s.Store, cfg); err != nil {
@@ -291,6 +299,22 @@ func (s *Server) init(ctx context.Context) error {
 			s.Hub.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
+	// M41：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
+	s.Bots = bots.New(bots.Config{
+		IdentityChanged: func() {
+			if s.Hub != nil {
+				s.Hub.AssistantIdentityChanged()
+			}
+			if s.Coord != nil {
+				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+		SkillsChanged: func() {
+			if s.Coord != nil {
+				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+	}, s.Store)
 	// M23：box。须在 ctl 方法登记（box.call 与 ssh.call 同处）之前构造，并在 orb 服务接受 link 之前注册闸门；
 	// s.Hub 在后面才构造，回调晚绑定
 	s.Boxes = boxes.New(boxes.Config{
@@ -467,6 +491,13 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetMachines(coord.OrbMachines{Service: s.Orbs, Q: s.Store.Q})
 	s.Coord.SetBoxes(s.Boxes)
 	s.Coord.SetTodos(s.Todos)
+	s.Coord.SetBots(s.Bots)
+	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
+	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
+		if err := s.Notify.PostThread(ctx, threadID, notify.KindDone, text); err != nil {
+			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
+		}
+	})
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)
@@ -482,7 +513,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.GitHub = github.New(github.Config{
 		PublicURL: cfg.PublicURL, APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, Box: box, Changed: s.Hub.GitHubChanged,
 		HandOff: func(ctx context.Context, h schedule.HandOff) { s.Coord.PostToMain(ctx, h) },
-	}, s.Store, s.Threads, s.Notify, s.Attachments)
+	}, s.Store, s.Threads, s.Notify)
 	s.Threads.SetGitHub(s.GitHub)
 	// orb 的 setup 计划与出站代理：工作 orb 下发 gh 登录名、提交身份，出站代理注入身份槽位的 OAuth 令牌
 	setup.GitHub = s.GitHub
@@ -490,6 +521,16 @@ func (s *Server) init(ctx context.Context) error {
 	// M15 4.3：issue 任务进入终态时冻结 orb；GitHub 投递的回合结束时检查完成提醒
 	s.GitHub.SetOrbs(githubOrbs{s.Orbs})
 	s.Threads.AddObserver(s.GitHub.TurnObserver())
+	// M43：控制面统一的 MCP OAuth。授权完成后撤回等它的授权卡片，并让引用该服务器的会话重连
+	s.MCPAuth = mcpauth.New(mcpauth.Config{Store: s.Store, Box: box, PublicURL: cfg.PublicURL})
+	s.Orbs.SetMCPAuth(s.MCPAuth)
+	s.Coord.SetMCPAuth(s.MCPAuth, s.ProjectHomes)
+	s.MCPAuth.OnAuthorized(func(key string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.Coord.MCPAuthorized(ctx, key)
+		s.Threads.ReconnectMCP(s.Orbs.MCPRouteUsers(key))
+	})
 	// M16：内置 Hindsight 记忆。Hindsight 的 key 用 Box 加密存库；没有总超时（网关转发的 reflect 可能很慢），
 	// 探测与转发各自用 context 限时
 	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）
@@ -585,6 +626,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
 	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText, AIConsent: consent})
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
+	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
+	s.Coord.SetRedact(s.Share.RedactText)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
@@ -609,6 +652,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)
 	go s.GitHub.Run(runCtx)
+	go s.MCPAuth.Run(runCtx)
 	go s.SSH.Run(runCtx)
 	go s.Boxes.Run(runCtx)
 	go s.Sandboxes.Run(runCtx)
@@ -711,6 +755,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
+	s.API.Bots = &api.BotsDeps{Service: s.Bots}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}
@@ -732,6 +777,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}
 	s.API.WorkspaceArchives = &api.WorkspaceArchivesDeps{Service: s.WorkspaceArchives}
 	s.API.Repos = &api.ReposDeps{Service: s.Repos}
+	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
 	if s.Portal != nil {
 		s.API.PortalShares = &api.PortalDeps{Service: s.Portal}

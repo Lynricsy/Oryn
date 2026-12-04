@@ -2,10 +2,8 @@ package github
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,48 +11,35 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// maxRefBody 是引用附件里单条正文的字符上限。
-const maxRefBody = 20000
-
 type loginPayload struct {
 	Login string `json:"login"`
 }
 
 // issuePayload 是 REST / webhook 里的 issue（PR 的 issue 视图带 pull_request）。
 type issuePayload struct {
-	Number      int64          `json:"number"`
-	Title       string         `json:"title"`
-	Body        *string        `json:"body"`
-	State       string         `json:"state"`
-	HTMLURL     string         `json:"html_url"`
-	User        loginPayload   `json:"user"`
-	Labels      []labelPayload `json:"labels"`
-	UpdatedAt   string         `json:"updated_at"`
+	Number      int64  `json:"number"`
+	Title       string `json:"title"`
+	State       string `json:"state"`
+	HTMLURL     string `json:"html_url"`
+	UpdatedAt   string `json:"updated_at"`
 	PullRequest *struct {
 		MergedAt *string `json:"merged_at"`
 	} `json:"pull_request"`
 }
 
-type labelPayload struct {
-	Name string `json:"name"`
-}
-
 // pullPayload 是 REST / webhook 里的 pull_request。
 type pullPayload struct {
-	Number       int64         `json:"number"`
-	Title        string        `json:"title"`
-	Body         *string       `json:"body"`
-	State        string        `json:"state"`
-	Draft        bool          `json:"draft"`
-	Merged       bool          `json:"merged"`
-	MergedAt     *string       `json:"merged_at"`
-	HTMLURL      string        `json:"html_url"`
-	User         loginPayload  `json:"user"`
-	Head         branchPayload `json:"head"`
-	Base         branchPayload `json:"base"`
-	Additions    int           `json:"additions"`
-	Deletions    int           `json:"deletions"`
-	ChangedFiles int           `json:"changed_files"`
+	Number   int64         `json:"number"`
+	Title    string        `json:"title"`
+	Body     *string       `json:"body"`
+	State    string        `json:"state"`
+	Draft    bool          `json:"draft"`
+	Merged   bool          `json:"merged"`
+	MergedAt *string       `json:"merged_at"`
+	HTMLURL  string        `json:"html_url"`
+	User     loginPayload  `json:"user"`
+	Head     branchPayload `json:"head"`
+	Base     branchPayload `json:"base"`
 }
 
 type branchPayload struct {
@@ -68,17 +53,6 @@ type branchPayload struct {
 
 // merged 报告 PR 是否已合并（webhook 与 REST 都带 merged_at；部分载荷没有 merged）。
 func (p pullPayload) merged() bool { return p.Merged || p.MergedAt != nil && *p.MergedAt != "" }
-
-// commentPayload 是会话评论或行内评审评论。
-type commentPayload struct {
-	ID           int64        `json:"id"`
-	User         loginPayload `json:"user"`
-	Body         string       `json:"body"`
-	CreatedAt    string       `json:"created_at"`
-	Path         string       `json:"path"`
-	Line         *int         `json:"line"`
-	OriginalLine *int         `json:"original_line"`
-}
 
 // githubTimeMs 把 GitHub 的 RFC 3339 时间解析成毫秒；空或无法解析返回 0。
 func githubTimeMs(v string) int64 {
@@ -169,105 +143,4 @@ func refAPI(it issuePayload) apigen.GitHubRef {
 		}
 	}
 	return ref
-}
-
-// AttachRef 把已绑定项目仓库的 issue / PR（含评论）渲染成 Markdown 附件（不属于任何线程）。
-func (s *Service) AttachRef(ctx context.Context, projectID string, number int64) (db.Attachment, error) {
-	full, err := s.boundRepo(ctx, projectID)
-	if err != nil {
-		return db.Attachment{}, err
-	}
-	base := fmt.Sprintf("/repos/%s/issues/%d", full, number)
-	var issue issuePayload
-	if err := s.callAs(ctx, slotUser, http.MethodGet, base, nil, &issue); err != nil {
-		if isStatus(err, http.StatusNotFound) {
-			return db.Attachment{}, errf("not_found", "issue or pull request not found")
-		}
-		return db.Attachment{}, err
-	}
-	var comments []commentPayload
-	if err := s.callAs(ctx, slotUser, http.MethodGet, base+"/comments?per_page=50", nil, &comments); err != nil {
-		return db.Attachment{}, err
-	}
-	kind := "issue"
-	var pull *pullPayload
-	var reviews []commentPayload
-	if issue.PullRequest != nil {
-		kind = "pr"
-		pull = &pullPayload{}
-		pbase := fmt.Sprintf("/repos/%s/pulls/%d", full, number)
-		if err := s.callAs(ctx, slotUser, http.MethodGet, pbase, nil, pull); err != nil {
-			return db.Attachment{}, err
-		}
-		if err := s.callAs(ctx, slotUser, http.MethodGet, pbase+"/comments?per_page=50", nil, &reviews); err != nil {
-			return db.Attachment{}, err
-		}
-	}
-	md := renderRef(full, issue, pull, comments, reviews)
-	_, name, _ := strings.Cut(full, "/")
-	return s.att.Upload(ctx, fmt.Sprintf("%s-%s-%d.md", name, kind, number), "", strings.NewReader(md))
-}
-
-// renderRef 把 issue / PR 渲染成 Markdown（格式见 docs/plan-m14.md 步骤 8.1）。
-func renderRef(repo string, issue issuePayload, pull *pullPayload, comments, reviewComments []commentPayload) string {
-	typ, state := "issue", issue.State
-	if pull != nil {
-		typ, state = "pull request", pull.State
-		if pull.merged() {
-			state = "merged"
-		}
-	}
-	meta := []string{
-		"- Type: " + typ,
-		"- State: " + state,
-		"- Author: @" + issue.User.Login,
-	}
-	if len(issue.Labels) > 0 {
-		names := make([]string, len(issue.Labels))
-		for i, l := range issue.Labels {
-			names[i] = l.Name
-		}
-		meta = append(meta, "- Labels: "+strings.Join(names, ", "))
-	}
-	meta = append(meta, "- URL: "+issue.HTMLURL)
-	if pull != nil {
-		files := "files"
-		if pull.ChangedFiles == 1 {
-			files = "file"
-		}
-		meta = append(meta,
-			fmt.Sprintf("- Branches: %s → %s", pull.Head.Ref, pull.Base.Ref),
-			fmt.Sprintf("- Changes: +%d −%d in %d %s", pull.Additions, pull.Deletions, pull.ChangedFiles, files))
-	}
-	desc := "_No description._"
-	if issue.Body != nil && strings.TrimSpace(*issue.Body) != "" {
-		desc = clip(*issue.Body, maxRefBody)
-	}
-	blocks := []string{
-		fmt.Sprintf("# %s (%s#%d)", issue.Title, repo, issue.Number),
-		strings.Join(meta, "\n"),
-		"## Description",
-		desc,
-	}
-	if len(comments) > 0 {
-		blocks = append(blocks, fmt.Sprintf("## Comments (%d)", len(comments)))
-		for _, c := range comments {
-			blocks = append(blocks, fmt.Sprintf("### @%s · %s", c.User.Login, c.CreatedAt), clip(c.Body, maxRefBody))
-		}
-	}
-	if pull != nil && len(reviewComments) > 0 {
-		blocks = append(blocks, fmt.Sprintf("## Review comments (%d)", len(reviewComments)))
-		for _, c := range reviewComments {
-			where := c.Path
-			line := c.Line
-			if line == nil {
-				line = c.OriginalLine
-			}
-			if line != nil && *line > 0 {
-				where += ":" + strconv.Itoa(*line)
-			}
-			blocks = append(blocks, fmt.Sprintf("### @%s · %s · %s", c.User.Login, where, c.CreatedAt), clip(c.Body, maxRefBody))
-		}
-	}
-	return strings.Join(blocks, "\n\n") + "\n"
 }

@@ -863,7 +863,7 @@ func TestRecoveryBranches(t *testing.T) {
 	}
 	now := f.clock.Now()
 	thP, sP := mk(apigen.ThreadStateIdle)
-	rPending := insert(sP, thP, runPending, now.Add(-time.Minute))
+	rPending := insert(sP, thP, runPending, now.Add(-2*time.Hour)) // 超过重投窗口（M40 D1）
 	thS, sS := mk(apigen.ThreadStateWorking)
 	rStale := insert(sS, thS, runRunning, now.Add(-25*time.Hour))
 	thI, sI := mk(apigen.ThreadStateIdle)
@@ -877,6 +877,7 @@ func TestRecoveryBranches(t *testing.T) {
 	f.th.setOutcome(thI, &threads.TurnEvent{Status: threads.TurnCompleted})
 	s := f.newService()
 	s.recover(f.ctx)
+	assert.Empty(t, f.th.Delivers(), "超窗的 pending 运行不重投")
 	get := func(id string) db.ScheduleRun {
 		r, err := f.st.Q.GetScheduleRun(f.ctx, id)
 		require.NoError(t, err)
