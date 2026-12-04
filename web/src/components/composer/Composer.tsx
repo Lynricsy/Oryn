@@ -173,7 +173,12 @@ export const Composer = memo(function Composer({
 		if (pendingRestores.length === 0) return;
 		for (const op of takeComposerRestores(threadId)) applyRestore(op);
 	}, [pendingRestores, threadId, applyRestore]);
-	const menu = useCommandMenu(threadId, text, commands, coordinator);
+	const menu = useCommandMenu(
+		threadId,
+		text,
+		commands,
+		coordinator ? "coordinator" : "thread",
+	);
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];
 	const project = useThreadProject(

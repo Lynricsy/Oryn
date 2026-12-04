@@ -111,7 +111,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listThreadDrafts")
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listThreadDrafts", "listSlashCommands")
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
 	set("threads", opConfirm, thread, "deleteThread")

@@ -80,7 +80,8 @@ export function draftFromLeafSwitch(
 	return { text, items };
 }
 
-function setComposerText(threadId: string, text: string): void {
+/** 把输入框换成 `text`（Composer 未挂载时挂载后再应用）。 */
+export function setComposerText(threadId: string, text: string): void {
 	const store = getThreadStore(threadId);
 	store.getState().patchLocal({
 		editorText: {

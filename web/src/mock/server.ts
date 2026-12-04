@@ -810,6 +810,8 @@ export class MockServer {
 	private idSeq = 100;
 	/** btw 旁路提问的话题记录（按线程）；验收脚本经 `__orynMock.btwRecords` 读发出去的问题。 */
 	readonly btwRecords = new Map<string, RpcBtwHistoryRecord[]>();
+	/** loop 开场的线程 → `/loop` 参数原文（同 Core 受理 set_loop_mode{enabled:true, args}；mock 不解析次数 / 条件） */
+	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly btwTimers = new Map<
 		string,
@@ -2107,6 +2109,35 @@ export class MockServer {
 			}
 			return json(this.agentAvatarList());
 		}
+		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
+		if (p === "slash-commands" && m === "GET")
+			return json({
+				commands: [
+					{
+						name: "skill:code-review",
+						description: "按团队规范审查当前分支的改动",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "skill:release-notes",
+						description: "根据最近的提交整理发布说明",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "deploy",
+						description: "构建并部署到指定环境",
+						hint: "<env>",
+						source: "file",
+					},
+					{
+						name: "github:triage",
+						description: "分拣新开的 issue",
+						source: "mcp_prompt",
+					},
+				],
+			} satisfies Schemas["SlashCommandList"]);
 		if (p === "settings/composer") {
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["ComposerPrefs"];
@@ -3083,8 +3114,27 @@ export class MockServer {
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],
+			planModeEnabled: b.startMode === "plan",
+			// goal 开场：同 Core 受理 set_goal{objective}，目标即首条任务
+			goal:
+				b.startMode === "goal" && prompt
+					? {
+							enabled: true,
+							mode: "active",
+							goal: {
+								id: `goal-${id}`,
+								objective: prompt,
+								status: "active",
+								tokensUsed: 0,
+								timeUsedSeconds: 0,
+								createdAt: Date.now(),
+								updatedAt: Date.now(),
+							},
+						}
+					: null,
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
+		if (b.startMode === "loop" && prompt) this.loopStarts.set(id, prompt);
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
@@ -3098,6 +3148,13 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({ ...t, state: "idle" });
+			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
+			const loop = this.loopStarts.get(id);
+			if (loop !== undefined)
+				this.frame(id, {
+					type: "loop_mode_update",
+					state: { enabled: true, state: "running", prompt: loop },
+				});
 			if (prompt) await this.runPrompt(id, prompt);
 		})();
 		return t;
@@ -4270,11 +4327,18 @@ export class MockServer {
 				return this.respond(socket, threadId, id, type, { cleared: 0 });
 			case "get_vibe_mode":
 				return this.respond(socket, threadId, id, type, { enabled: false });
-			case "get_loop_mode":
-				return this.respond(socket, threadId, id, type, {
-					enabled: false,
-					state: "off",
-				});
+			case "get_loop_mode": {
+				const loop = this.loopStarts.get(threadId);
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					loop === undefined
+						? { enabled: false, state: "off" }
+						: { enabled: true, state: "running", prompt: loop },
+				);
+			}
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
 					return this.respond(socket, threadId, id, type, { jobs: [] });
@@ -4296,8 +4360,26 @@ export class MockServer {
 			}
 			case "get_subagents":
 				return this.respond(socket, threadId, id, type, { subagents: [] });
-			case "get_goal":
-				return this.respond(socket, threadId, id, type, { enabled: false });
+			case "get_goal": {
+				const g = this.states.get(threadId)?.goal;
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					g
+						? {
+								enabled: g.enabled,
+								status: g.goal.status,
+								objective: g.goal.objective,
+								tokenBudget: g.goal.tokenBudget,
+								tokensUsed: g.goal.tokensUsed,
+								timeUsedSeconds: g.goal.timeUsedSeconds,
+								mode: g.mode,
+							}
+						: { enabled: false },
+				);
+			}
 			case "get_btw_history":
 				return this.respond(socket, threadId, id, type, {
 					records: [...(this.btwRecords.get(threadId) ?? [])].sort(

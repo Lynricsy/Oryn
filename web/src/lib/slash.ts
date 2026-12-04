@@ -32,7 +32,8 @@ export type UnavailableReason =
 	| "stats"
 	| "export"
 	| "sessionDelete"
-	| "sshManaged";
+	| "sshManaged"
+	| "loopCondition";
 
 /**
  * 有文本实现、但在 Oryn 里执行会出问题的命令，客户端先行拦下并说明原因：
@@ -112,6 +113,63 @@ export function parseSlash(text: string): ParsedSlash | null {
 	return { name: m[1].toLowerCase(), args: (m[2] ?? "").trim() };
 }
 
+/** 新建线程能开场的模式（`CreateThreadRequest.startMode`）。 */
+export const START_MODES = ["plan", "vibe", "goal", "loop"] as const;
+export type StartMode = (typeof START_MODES)[number];
+
+/** 只带文字开场的模式：任务交给 Core（`set_goal{objective}` / `set_loop_mode{args}`）由它提交第一轮，带不走附件。 */
+export const TEXT_ONLY_START_MODES: Partial<Record<StartMode, true>> = {
+	goal: true,
+	loop: true,
+};
+
+/**
+ * 新建线程输入框里的 `/plan|/vibe|/goal|/loop <任务>`：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
+ * 不是这几条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`），`/goal set <目标>` 同义；
+ * `/goal` 的其它子命令（show、pause、budget…）操作已有目标，不算开场，返回 null。
+ * `/loop` 的参数原样交给 Core 解析（次数 / 时长、任务）；`/loop on|off` 是开关，不算开场。
+ */
+export function startModePrompt(
+	text: string,
+): { mode: StartMode; prompt: string } | null {
+	const parsed = parseSlash(text);
+	const mode = START_MODES.find((m) => m === parsed?.name);
+	if (!parsed || !mode) return null;
+	if (mode === "loop") {
+		const lower = parsed.args.toLowerCase();
+		return lower === "on" || lower === "off"
+			? null
+			: { mode, prompt: parsed.args };
+	}
+	if (mode !== "goal") return { mode, prompt: parsed.args };
+	const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(parsed.args);
+	const sub = m?.[1]?.toLowerCase();
+	if (sub === "set") return { mode, prompt: (m?.[2] ?? "").trim() };
+	if (sub && GOAL_SUBCOMMANDS[sub]) return null;
+	return { mode, prompt: parsed.args };
+}
+
+/**
+ * `/loop` 参数里有没有 `--while` / `--until` 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、从不执行条件命令，
+ * 带了条件的循环会无条件跑下去，所以 Oryn 拦下。Core 的条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，
+ * 这里保守地看前三个词：落在任务里的同名词偶尔会被误拦，但不会放过真的条件。
+ */
+export function loopHasCondition(args: string): boolean {
+	return args
+		.trim()
+		.split(/\s+/, 3)
+		.some((w) => /^--(while|until)(=|$)/i.test(w));
+}
+
+/** `/goal` 操作已有目标的子命令（`resolveGoal`）。 */
+const GOAL_SUBCOMMANDS: Record<string, true> = {
+	show: true,
+	pause: true,
+	resume: true,
+	drop: true,
+	budget: true,
+};
+
 /** 显式的开 / 关参数；其它词返回 undefined。 */
 function switchArg(args: string): boolean | undefined {
 	const a = args.toLowerCase();
@@ -151,7 +209,7 @@ export const COMMAND_HINTS: Record<string, string> = {
 	btw: "[question]",
 	tan: "<work>",
 	omfg: "<complaint>",
-	loop: "[count|duration] [--while|--until '<cmd>'] [prompt]",
+	loop: "[count|duration] [prompt]",
 	goal: "[objective | subcommand]",
 	"guided-goal": "[rough objective]",
 	pause: "[on|off]",
@@ -364,6 +422,8 @@ export function resolveSlash(
 					kind: "rpc",
 					frame: { type: "set_loop_mode", enabled: !ctx.loopEnabled },
 				};
+			if (loopHasCondition(args))
+				return { kind: "unavailable", name, reason: "loopCondition" };
 			return {
 				kind: "rpc",
 				frame: { type: "set_loop_mode", enabled: true, args },

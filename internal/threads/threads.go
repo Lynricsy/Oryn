@@ -59,6 +59,14 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
+	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal / StartModeLoop），排在 Role 的
+	// oryn_select_model 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode /
+	// set_vibe_mode{enabled:true}，Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，
+	// 由 Core 把目标作为第一轮提交；loop：不发 prompt，发 set_loop_mode{enabled:true, args: Prompt}，Prompt 是 `/loop` 的
+	// 参数原文（次数 / 时长、任务），由 Core 解析并把任务作为第一轮提交（没写任务时循环开着、等下一条消息）；
+	// 带 --while / --until 条件的拒绝（见 loopHasCondition）。
+	// 被拒绝时首条任务不发（见 queueStartGateLocked）。只作用于首条提示词。
+	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
@@ -115,10 +123,46 @@ func (s *Service) orbAutomation(ctx context.Context, p CreateParams) bool {
 	return p.Automation
 }
 
+// loopHasCondition 报告 `/loop` 参数里有没有 --while / --until 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、
+// 从不执行条件命令，带条件的循环会无条件跑下去。条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，这里保守地看
+// 前三个词：任务里的同名词偶尔会被误拦，但不会放过真的条件。与网页 `loopHasCondition`（lib/slash.ts）同一规则。
+func loopHasCondition(args string) bool {
+	words := strings.Fields(args)
+	for i, w := range words {
+		if i == 3 {
+			break
+		}
+		w = strings.ToLower(w)
+		for _, flag := range []string{"--while", "--until"} {
+			if w == flag || strings.HasPrefix(w, flag+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
 func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, error) {
 	if strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
 		return apigen.Thread{}, errf("invalid", "prompt, images or attachments required")
+	}
+	switch p.StartMode {
+	case "", StartModePlan, StartModeVibe:
+	case StartModeGoal, StartModeLoop:
+		// set_goal / set_loop_mode 只带文字：图片、附件无处可放；投递标签挂在 prompt 帧上，这两种开场没有 prompt
+		if strings.TrimSpace(p.Prompt) == "" || len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
+			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode needs text and takes no images or attachments")
+		}
+		if p.StartMode == StartModeLoop && loopHasCondition(p.Prompt) {
+			return apigen.Thread{}, errf("invalid", "loop start mode does not support --while / --until: Core's RPC loop never runs the condition; bound it by count or duration")
+		}
+	default:
+		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, goal or loop")
+	}
+	// 首条提示词直接落库、不经 Command 的路由：同样拦下会换会话文件的内置斜杠命令；runner 线程的 SSH 判定要等解析出 orb
+	if err := checkStartupPrompt(p.Prompt, p.RunnerID == ""); err != nil {
+		return apigen.Thread{}, err
 	}
 	role := strings.TrimSpace(p.Role)
 	if len(role) > maxRoleLen || strings.ContainsFunc(role, unicode.IsControl) {
@@ -178,6 +222,12 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, err
 		}
 		rt, orb = t, t.orb
+		if err := checkStartupPrompt(p.Prompt, !s.orbSSHSelfManaged(ctx, orb.ID)); err != nil {
+			if rt.worktree != nil {
+				s.dropWorktree(context.WithoutCancel(ctx), orb.ID, rt.worktree)
+			}
+			return apigen.Thread{}, err
+		}
 	case p.OrbID != "":
 		o, err := s.st.Q.GetOrb(ctx, p.OrbID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (o.DeletedAt != nil || o.State == orbStateDeleted || o.State == "deleting")) {
@@ -311,7 +361,19 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		f, _ := json.Marshal(sel)
 		frames = append(frames, f)
 	}
-	frames = append(frames, frame)
+	switch p.StartMode {
+	case StartModePlan, StartModeVibe:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
+		frames = append(frames, f, frame)
+	case StartModeGoal:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	case StartModeLoop:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	default:
+		frames = append(frames, frame)
+	}
 	if title != "" {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
 		frames = append(frames, f)

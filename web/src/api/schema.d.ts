@@ -2769,6 +2769,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/slash-commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+         * @description 合并两处来源，同名只列一次、先到者优先：
+         *     1. 同一项目（省略 `projectId` = 无项目的线程）最近一个工作线程的 agent 上报的 `available_commands_update`
+         *        里的非内置命令（技能、扩展、自定义 / MCP prompt、文件命令），含项目仓库里的命令；该线程 id 见 `fromThreadId`。
+         *     2. 控制面的 omp 配置：项目级配置（给了 `projectId` 时）在前、全局在后，`skills/*\/SKILL.md` → `/skill:<name>`、
+         *        `commands/*.md` → `/<文件名>`。
+         *     内置命令不列：首页只认开场模式（`/plan`、`/vibe`、`/goal`，客户端自带），其余内置命令都要在已开始的线程里用。
+         *     `projectId` 指向不存在的项目 → 404 `not_found`。
+         */
+        get: operations["listSlashCommands"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/agent-avatars": {
         parameters: {
             query?: never;
@@ -8922,6 +8948,20 @@ export interface components {
             avatarIcon?: string;
             avatarImage?: string;
         };
+        SlashCommandInfo: {
+            /** @description 命令名（不含 `/`），如 `skill:review`、`deploy` */
+            name: string;
+            description?: string;
+            /** @description 参数提示（命令名后的灰字） */
+            hint?: string;
+            /** @description 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file` */
+            source: string;
+        };
+        SlashCommandList: {
+            commands: components["schemas"]["SlashCommandInfo"][];
+            /** @description 第一处来源取自的线程；没有记录时省略 */
+            fromThreadId?: components["schemas"]["ThreadId"];
+        };
         AgentAvatarList: {
             /** @description 先内置（固定顺序），再自定义（按名字），最后遗留项（按名字） */
             agents: components["schemas"]["AgentAvatar"][];
@@ -10584,6 +10624,17 @@ export interface components {
              *     退出计划模式时切到它。与 `model` 同时给出时以 role 为准（`model` 只决定 agent 启动时的初始模型）。
              */
             role?: string;
+            /**
+             * @description 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+             *     `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+             *     后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
+             *     prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+             *     不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+             *     `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
+             *     网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+             * @enum {string}
+             */
+            startMode?: "plan" | "vibe" | "goal" | "loop";
             title?: string;
             labels?: string[];
             /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空 */
@@ -19254,6 +19305,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoleIdentity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSlashCommands: {
+        parameters: {
+            query?: {
+                projectId?: components["schemas"]["ProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 命令列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlashCommandList"];
                 };
             };
             default: components["responses"]["Error"];

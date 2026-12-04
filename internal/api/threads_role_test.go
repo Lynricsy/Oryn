@@ -66,6 +66,68 @@ func TestCreateThreadWithRole(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(row.StartupFrames), "oryn_select_model")
 
+	// startMode plan：set_plan_mode 排在 oryn_select_model 之后、prompt 之前
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "plan hello", "executor": map[string]any{"kind": "new_orb"}, "role": "Cyrene", "startMode": "plan",
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	frames = string(row.StartupFrames)
+	sel = strings.Index(frames, `"oryn_select_model"`)
+	plan := strings.Index(frames, `{"enabled":true,"type":"set_plan_mode"}`)
+	prompt = strings.Index(frames, `plan hello`)
+	require.GreaterOrEqual(t, plan, 0, frames)
+	assert.Less(t, sel, plan, "set_plan_mode 排在 oryn_select_model 之后")
+	assert.Less(t, plan, prompt, "set_plan_mode 排在 prompt 之前")
+
+	// startMode goal：不落 prompt，set_goal 带目标；带图片或未知模式 → 400
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": " 把测试补齐 ", "executor": map[string]any{"kind": "new_orb"}, "startMode": "goal",
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(row.StartupFrames), `{"objective":"把测试补齐","type":"set_goal"}`)
+	assert.NotContains(t, string(row.StartupFrames), `"prompt"`)
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "goal",
+		"images": []map[string]any{{"type": "image", "data": "AA==", "mimeType": "image/png"}},
+	})
+	assert.Equal(t, http.StatusBadRequest, code, string(body))
+	// startMode loop：不落 prompt，set_loop_mode 带 `/loop` 参数原文；带 --while / --until 条件 → 400（Core 的 RPC 循环不执行条件）
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "5 修好单测", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop",
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(row.StartupFrames), `{"args":"5 修好单测","enabled":true,"type":"set_loop_mode"}`)
+	assert.NotContains(t, string(row.StartupFrames), `"prompt"`)
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "5 --until 'make test' 修好单测", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop",
+	})
+	assert.Equal(t, http.StatusBadRequest, code, string(body))
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "bogus"})
+	assert.Equal(t, http.StatusBadRequest, code, string(body))
+
+	// 首条提示词是会换会话文件 / 改 SSH 目录的内置斜杠命令：与 Command 一样拦下，不建线程
+	for _, msg := range []string{"/move /tmp", "/wt feature", "/session delete", "/ssh add box user@h"} {
+		code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": msg, "executor": map[string]any{"kind": "new_orb"}})
+		assert.NotEqual(t, http.StatusCreated, code, msg)
+		assert.Contains(t, string(body), "managed_by_oryn", msg)
+	}
+
+	// 新建线程的命令补全：没有项目的线程上报过的非内置命令；不存在的项目 → 404
+	code, body = e.do("GET", "/api/v1/slash-commands", nil)
+	require.Equal(t, http.StatusOK, code, string(body))
+	assert.JSONEq(t, `{"commands":[]}`, string(body))
+	code, body = e.do("GET", "/api/v1/slash-commands?projectId=prj_01JD2NOPE00000000000000000", nil)
+	assert.Equal(t, http.StatusNotFound, code, string(body))
+
 	// 非法 role → 400
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "role": "a\nb"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))

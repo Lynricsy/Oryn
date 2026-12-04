@@ -3,7 +3,7 @@
  * - 新建线程的首条任务：服务端的 Thread 不带 prompt 字段，任务要等 agent 启动后才作为 user 条目出现（`afterSeq` 为 0）；
  * - 线程里 agent 未就绪（orb 冻结 / 唤醒中、agent 启动中）时从输入区发出的消息：命令在服务端排队，要等 agent 接下
  *   才应答、才有 user 条目。输入区记下发送时线程的 `lastSeq`，发送失败时自行清除。
- * 转录按发送先后把 `afterSeq` 之后到达的 user 行逐条认领给气泡（`waitingPendingPrompts`），只画没认领到的，
+ * 转录按发送先后把 `afterSeq` 之后到达的 user 行（含主人发起的技能消息，见 Transcript 的 `claimsPendingPrompt`）逐条认领给气泡（`waitingPendingPrompts`），只画没认领到的，
  * 同一句话不会出现两次，应答与条目到达之间也不会空一下。全部认领到才一并清除：先清掉前面的，它认领过的 user 行
  * 会被后面的气泡再认领一次。刷新页面后丢失（已知并接受，不为此改协议）。
  */

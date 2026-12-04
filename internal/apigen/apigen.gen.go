@@ -1025,6 +1025,30 @@ func (e CoordinatorSandboxNetwork) Valid() bool {
 	}
 }
 
+// Defines values for CreateThreadRequestStartMode.
+const (
+	Goal CreateThreadRequestStartMode = "goal"
+	Loop CreateThreadRequestStartMode = "loop"
+	Plan CreateThreadRequestStartMode = "plan"
+	Vibe CreateThreadRequestStartMode = "vibe"
+)
+
+// Valid indicates whether the value is a known member of the CreateThreadRequestStartMode enum.
+func (e CreateThreadRequestStartMode) Valid() bool {
+	switch e {
+	case Goal:
+		return true
+	case Loop:
+		return true
+	case Plan:
+		return true
+	case Vibe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeviceKind.
 const (
 	BrowserExtension DeviceKind = "browser_extension"
@@ -7325,14 +7349,32 @@ type CreateThreadRequest struct {
 	Role *string `json:"role,omitempty"`
 
 	// SpaceID 新线程加入该 Space（M9；不存在 → 404 `space_not_found`）；未给 `projectId` 时取 Space 的项目
-	SpaceID       *SpaceID `json:"spaceId,omitempty"`
-	ThinkingLevel *string  `json:"thinkingLevel,omitempty"`
-	Title         *string  `json:"title,omitempty"`
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+
+	// StartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+	// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+	// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
+	// prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+	// 不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+	// `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
+	// 网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
+	ThinkingLevel *string                       `json:"thinkingLevel,omitempty"`
+	Title         *string                       `json:"title,omitempty"`
 
 	// TodoID 从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
 	// 须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
 	TodoID *ProjectTodoID `json:"todoId,omitempty"`
 }
+
+// CreateThreadRequestStartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
+// prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+// 不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+// `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
+// 网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+type CreateThreadRequestStartMode string
 
 // CreateThreadShareRequest defines model for CreateThreadShareRequest.
 type CreateThreadShareRequest struct {
@@ -14116,6 +14158,28 @@ type ShareScanConflictCode string
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
 type ShareSlug = string
 
+// SlashCommandInfo defines model for SlashCommandInfo.
+type SlashCommandInfo struct {
+	Description *string `json:"description,omitempty"`
+
+	// Hint 参数提示（命令名后的灰字）
+	Hint *string `json:"hint,omitempty"`
+
+	// Name 命令名（不含 `/`），如 `skill:review`、`deploy`
+	Name string `json:"name"`
+
+	// Source 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file`
+	Source string `json:"source"`
+}
+
+// SlashCommandList defines model for SlashCommandList.
+type SlashCommandList struct {
+	Commands []SlashCommandInfo `json:"commands"`
+
+	// FromThreadID 第一处来源取自的线程；没有记录时省略
+	FromThreadID *ThreadID `json:"fromThreadId,omitempty"`
+}
+
 // SnapshotID 快照 id，同时是 Docker 镜像名
 type SnapshotID = string
 
@@ -16793,6 +16857,11 @@ type SearchMessagesParams struct {
 
 	// Cursor 上一页的 `nextCursor`（不透明）
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListSlashCommandsParams defines parameters for ListSlashCommands.
+type ListSlashCommandsParams struct {
+	ProjectID *ProjectID `form:"projectId,omitempty" json:"projectId,omitempty"`
 }
 
 // ListSpacesParams defines parameters for ListSpaces.
@@ -21310,6 +21379,9 @@ type ServerInterface interface {
 	// RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 	// (DELETE /api/v1/shares/{id})
 	RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath)
+	// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+	// (GET /api/v1/slash-commands)
+	ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams)
 	// ListSpaces Space 列表（按名称）
 	// (GET /api/v1/spaces)
 	ListSpaces(w http.ResponseWriter, r *http.Request, params ListSpacesParams)
@@ -23755,6 +23827,12 @@ func (_ Unimplemented) ListShares(w http.ResponseWriter, r *http.Request) {
 // RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 // (DELETE /api/v1/shares/{id})
 func (_ Unimplemented) RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+// (GET /api/v1/slash-commands)
+func (_ Unimplemented) ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -34671,6 +34749,39 @@ func (siw *ServerInterfaceWrapper) RevokeShare(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListSlashCommands operation middleware
+func (siw *ServerInterfaceWrapper) ListSlashCommands(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSlashCommandsParams
+
+	// ------------- Optional query parameter "projectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectId", r.URL.Query(), &params.ProjectID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSlashCommands(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSpaces operation middleware
 func (siw *ServerInterfaceWrapper) ListSpaces(w http.ResponseWriter, r *http.Request) {
 
@@ -37839,6 +37950,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/role-identities", wrapper.PutRoleIdentity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/slash-commands", wrapper.ListSlashCommands)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/agent-avatars", wrapper.ListAgentAvatars)

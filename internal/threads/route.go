@@ -185,6 +185,23 @@ func sshManageCommand(cmdType string, frame json.RawMessage) bool {
 	return false
 }
 
+// sshManagedMessage 是拦下改动 SSH 主机目录的命令时的说明。
+const sshManagedMessage = "SSH 主机由 Oryn 集中管理：请到 设置 → SSH 主机 里添加或修改"
+
+// checkStartupPrompt 检查建线程时直接落库的首条提示词（工作线程的 Create、助手对话的首条消息）：它们不经 Command 的路由，
+// omp 照样把以 "/" 开头的正文当内置斜杠命令执行。判定与 Command 相同：managedSlash（`/move`、`/wt`、`/session delete`）；
+// sshManaged 为真（orb 线程，主机由 Oryn 集中管理）时另拦 `/ssh add|remove|rm`。
+func checkStartupPrompt(message string, sshManaged bool) error {
+	frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": message})
+	if slash, managed := managedSlash(frame); managed {
+		return errf(RouteManaged, slash+" is managed by Oryn")
+	}
+	if sshManaged && sshManageCommand("prompt", frame) {
+		return errf(RouteManaged, sshManagedMessage)
+	}
+	return nil
+}
+
 // jsSpace 报告 r 是否属于 JS 正则 `\s`（也是 String.prototype.trim 去掉的字符集）；它与 unicode.IsSpace 不同：
 // 含 U+FEFF，不含 U+0085。
 func jsSpace(r rune) bool {

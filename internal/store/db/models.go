@@ -1489,6 +1489,13 @@ type Secret struct {
 	Secret    bool    `json:"secret"`
 }
 
+type SlashCommandCache struct {
+	ProjectID string `json:"projectId"`
+	ThreadID  string `json:"threadId"`
+	Commands  string `json:"commands"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
 type Space struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`

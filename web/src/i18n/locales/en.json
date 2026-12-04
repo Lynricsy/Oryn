@@ -267,6 +267,14 @@
 		},
 		"prompt": "Prompt",
 		"placeholder": "Describe the task… paste or drop images",
+		"startMode": {
+			"plan": "Starts in plan mode: the agent plans first and waits for your approval",
+			"vibe": "Starts in vibe mode: read-only tools that drive worker sessions",
+			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
+			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
+		},
+		"textOnlyStart": "/{{name}} takes a text task only: remove the attachments, or start with a normal message.",
+		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
 		"start": "Start",
 		"newOrb": "New orb",
 		"newOrbDefault": "New orb (default)",
@@ -357,7 +365,7 @@
 			"tan": "Run tangent work in a background clone session; track it with /jobs",
 			"omfg": "Complain about what the agent did wrong and turn it into a rule",
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
-			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration or gate it with a command",
+			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
 			"pause": "Pause or resume all agents",
@@ -387,7 +395,8 @@
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
 			"sessionDelete": "/session delete removes the session file this thread is bound to, so Oryn doesn't allow it. To delete this conversation, open “More actions” in the thread header and choose “Delete thread”; to just hide it from the list, choose “Archive”.",
-			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts."
+			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts.",
+			"loopCondition": "/{{name}} doesn't support --while / --until in Oryn yet: Core's RPC loop never runs the check command, so the loop would run forever. Bound it by count or duration instead, e.g. /loop 5 <task> or /loop 30m <task>."
 		},
 		"result": {
 			"shake": "Shake: {{summary}}",

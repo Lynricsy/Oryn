@@ -5,10 +5,12 @@ import {
 	coordinatorAllows,
 	hiddenFromMenu,
 	inlineArgHint,
+	loopHasCondition,
 	matchModelSelector,
 	parseSlash,
 	resolveSlash,
 	type SlashContext,
+	startModePrompt,
 	UNAVAILABLE_COMMANDS,
 } from "./slash";
 
@@ -498,6 +500,59 @@ describe("输入框参数灰字", () => {
 		expect(
 			inlineArgHint("add demo --scope user ", undefined, mcp),
 		).toBeUndefined();
+	});
+});
+
+describe("新建线程开场模式", () => {
+	it("/plan /vibe /goal 带任务时给出模式与去掉命令的任务", () => {
+		expect(startModePrompt("/plan 重构登录")).toEqual({
+			mode: "plan",
+			prompt: "重构登录",
+		});
+		expect(startModePrompt("/vibe\n多行\n任务")).toEqual({
+			mode: "vibe",
+			prompt: "多行\n任务",
+		});
+		expect(startModePrompt("/goal")).toEqual({ mode: "goal", prompt: "" });
+	});
+
+	it("其它命令或普通文字不算开场模式", () => {
+		expect(startModePrompt("/planner x")).toBeNull();
+		expect(startModePrompt("/skill:plan x")).toBeNull();
+		expect(startModePrompt("plan x")).toBeNull();
+	});
+
+	it("/goal set <目标> 同义；/goal 的其它子命令不算开场", () => {
+		expect(startModePrompt("/goal set 补齐测试")).toEqual({
+			mode: "goal",
+			prompt: "补齐测试",
+		});
+		expect(startModePrompt("/goal 让 CI 全绿")).toEqual({
+			mode: "goal",
+			prompt: "让 CI 全绿",
+		});
+		expect(startModePrompt("/goal pause")).toBeNull();
+		expect(startModePrompt("/goal budget 100")).toBeNull();
+	});
+
+	it("/loop 的参数原样作为循环任务交给 Core；/loop on|off 是开关不算开场", () => {
+		expect(startModePrompt("/loop 5 修好单测")).toEqual({
+			mode: "loop",
+			prompt: "5 修好单测",
+		});
+		expect(startModePrompt("/loop")).toEqual({ mode: "loop", prompt: "" });
+		expect(startModePrompt("/loop off")).toBeNull();
+		expect(startModePrompt("/loop ON")).toBeNull();
+	});
+
+	it("/loop 的 --while / --until 条件被拦下（Core 的 RPC 循环不执行条件）", () => {
+		expect(loopHasCondition("--until 'make test' 修")).toBe(true);
+		expect(loopHasCondition("5 --while=true 修")).toBe(true);
+		expect(loopHasCondition("10 minutes --until x 修")).toBe(true);
+		expect(loopHasCondition("5 修好单测 然后 别用 --until")).toBe(false);
+		expect(
+			resolveSlash({ name: "loop", args: "5 --until 'make test' 修" }, ctx),
+		).toEqual({ kind: "unavailable", name: "loop", reason: "loopCondition" });
 	});
 });
 

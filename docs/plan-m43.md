@@ -146,7 +146,7 @@ Accept: `make gen && make lint-spec && go build ./...` → 全部退出码 0。
 
 ### Step 0.2 — 冻结存储契约（迁移与查询）
 Depends on: 无，与 0.1 可以并行：一边只改 `schema/openapi.yaml`，一边只改 `internal/store`，没有共享文件。
-Files: create `internal/store/migrations/0096_mcp_oauth.sql`，modify `internal/store/queries/*.sql`（新文件 `mcp_oauth.sql`），生成 `internal/store/db`
+Files: create `internal/store/migrations/0097_mcp_oauth.sql`，modify `internal/store/queries/*.sql`（新文件 `mcp_oauth.sql`），生成 `internal/store/db`
 Produces:
 - 表 `mcp_oauth_credentials`：
   - `id TEXT PK`（`ids.New("mcc")`）、`server_url TEXT NOT NULL UNIQUE`、`route_key TEXT NOT NULL UNIQUE`；
@@ -396,7 +396,7 @@ Accept: `go test ./internal/api/ -run TestMcpOAuthE2E -race` → ok；之后跑�
   - 上游合入了 M40（助手可靠性）与 M41（主 Bot），本计划由 M40 改号为 M42；迁移仍用 `0096`（A7）。
   - 主人要求全局助手能挂卡片，协助对已有的或由它新增的 MCP 服务器授权，新增条目可以写入全局层或指定的项目层：新增 R11（`putMcpServer`，confirm 级）、R12（`request_mcp_authorization` 授权卡片）和 Step 6b，Step 9、10 的依赖相应顺延。
   - 按 M40 的约定，`internal/coord/userdocs/` 不在本仓库手改，Step 9 改为只动 `docs/` 与 `README.md`。
-- **2026-12-04 · 改号 M43**：上游以 M42 占用守门人计划（尚未实施），本计划改号为 M43，计划文件移到 `docs/plan-m43.md`；迁移 `0096` 已先合入，守门人顺延。
+- **2026-12-04 · 改号 M43**：上游以 M42 占用守门人计划（尚未实施），本计划改号为 M43，计划文件移到 `docs/plan-m43.md`。上游又以 `0096_slash_command_cache.sql` 用掉了 `0096`，本计划的迁移顺延为 `0097_mcp_oauth.sql`（A7「后合入的一方改号」）。
 
 ## 收尾说明
 
