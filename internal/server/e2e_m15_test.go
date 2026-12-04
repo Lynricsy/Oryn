@@ -530,8 +530,14 @@ func (e *m15Env) stepRelease(t *testing.T) {
 		assert.Equal(t, "release", th.GithubTask.Kind)
 		assert.Equal(t, m15Version, th.GithubTask.Version)
 	}
-	assert.Contains(t, e.raw("GET", "/api/v1/threads/"+th.ID+"/entries?limit=500"),
-		"[Oryn release sentinel on acme/widgets v"+m15Version+" — started automatically, not typed by the owner]")
+	// settled 只看状态与 OrbID：首条提示可能仍在投递途中，等哨兵条目真正写进转录再断言
+	sentinel := "[Oryn release sentinel on acme/widgets v" + m15Version + " — started automatically, not typed by the owner]"
+	entriesPath := "/api/v1/threads/" + th.ID + "/entries?limit=500"
+	deadline := time.Now().Add(30 * time.Second)
+	for !strings.Contains(e.raw("GET", entriesPath), sentinel) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	assert.Contains(t, e.raw("GET", entriesPath), sentinel)
 	o := e.orbOf(t, th)
 	assert.Equal(t, "oryn-bot", e.ghLogin(t, o))
 
