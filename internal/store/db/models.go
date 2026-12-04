@@ -463,15 +463,10 @@ type EntryCursor struct {
 	ByteOffset int64  `json:"byteOffset"`
 }
 
-type GateGrant struct {
-	ID          string `json:"id"`
+type GateRecipient struct {
 	BotID       string `json:"botId"`
-	Surface     string `json:"surface"`
-	Fingerprint string `json:"fingerprint"`
-	Target      string `json:"target"`
-	Summary     string `json:"summary"`
-	CreatedAt   int64  `json:"createdAt"`
-	ExpiresAt   int64  `json:"expiresAt"`
+	Address     string `json:"address"`
+	FirstSentAt int64  `json:"firstSentAt"`
 }
 
 type GateReview struct {
@@ -483,6 +478,14 @@ type GateReview struct {
 	Fingerprint    string  `json:"fingerprint"`
 	Request        string  `json:"request"`
 	Verdict        *string `json:"verdict"`
+	Path           string  `json:"path"`
+	Stage          int64   `json:"stage"`
+	LatencyMs      int64   `json:"latencyMs"`
+	Model          string  `json:"model"`
+	Recipients     int64   `json:"recipients"`
+	NewRecipients  int64   `json:"newRecipients"`
+	AuthorizedBy   string  `json:"authorizedBy"`
+	ScheduleID     *string `json:"scheduleId"`
 	Outcome        string  `json:"outcome"`
 	Reason         string  `json:"reason"`
 	ConfirmationID *string `json:"confirmationId"`
@@ -492,11 +495,18 @@ type GateReview struct {
 }
 
 type GateSetting struct {
-	ID                int64  `json:"id"`
-	Mode              string `json:"mode"`
-	AllowInstructions string `json:"allowInstructions"`
-	BlockInstructions string `json:"blockInstructions"`
-	UpdatedAt         int64  `json:"updatedAt"`
+	ID                      int64  `json:"id"`
+	Mode                    string `json:"mode"`
+	ToolRules               string `json:"toolRules"`
+	UntrustedServers        string `json:"untrustedServers"`
+	QuotaHourly             int64  `json:"quotaHourly"`
+	QuotaNewRecipientsDaily int64  `json:"quotaNewRecipientsDaily"`
+	QuotaPerMessage         int64  `json:"quotaPerMessage"`
+	Identities              string `json:"identities"`
+	Environment             string `json:"environment"`
+	AllowInstructions       string `json:"allowInstructions"`
+	BlockInstructions       string `json:"blockInstructions"`
+	UpdatedAt               int64  `json:"updatedAt"`
 }
 
 type GithubAudit struct {

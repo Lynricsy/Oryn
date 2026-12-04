@@ -7,78 +7,90 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
-const countGateGrants = `-- name: CountGateGrants :one
-SELECT COUNT(*) FROM gate_grants
+const countNewRecipientsSince = `-- name: CountNewRecipientsSince :one
+SELECT COUNT(*) FROM gate_recipients WHERE bot_id = ?1 AND first_sent_at >= ?2
 `
 
-func (q *Queries) CountGateGrants(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countGateGrants)
+type CountNewRecipientsSinceParams struct {
+	BotID string `json:"botId"`
+	Since int64  `json:"since"`
+}
+
+func (q *Queries) CountNewRecipientsSince(ctx context.Context, arg CountNewRecipientsSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNewRecipientsSince, arg.BotID, arg.Since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const deleteExpiredGateGrants = `-- name: DeleteExpiredGateGrants :execrows
-DELETE FROM gate_grants WHERE expires_at <= ?1
+const countOutboundSince = `-- name: CountOutboundSince :one
+SELECT COUNT(*) FROM gate_reviews
+WHERE bot_id = ?1 AND recipients > 0 AND created_at >= ?2
+  AND outcome IN ('allowed', 'skipped', 'queued', 'carded', 'approved')
 `
 
-func (q *Queries) DeleteExpiredGateGrants(ctx context.Context, now int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteExpiredGateGrants, now)
+type CountOutboundSinceParams struct {
+	BotID string `json:"botId"`
+	Since int64  `json:"since"`
+}
+
+// Outward messages the bot has let through (or that wait on a card) since @since, for the hourly quota.
+func (q *Queries) CountOutboundSince(ctx context.Context, arg CountOutboundSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOutboundSince, arg.BotID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const gateReviewStats = `-- name: GateReviewStats :many
+SELECT path, outcome, stage, COUNT(*) AS n, CAST(COALESCE(SUM(latency_ms), 0) AS INTEGER) AS latency_ms
+FROM gate_reviews WHERE created_at >= ?1
+GROUP BY path, outcome, stage ORDER BY path, outcome, stage
+`
+
+type GateReviewStatsRow struct {
+	Path      string `json:"path"`
+	Outcome   string `json:"outcome"`
+	Stage     int64  `json:"stage"`
+	N         int64  `json:"n"`
+	LatencyMs int64  `json:"latencyMs"`
+}
+
+// Counts per path and outcome since @since, for the settings page's 7-day summary.
+func (q *Queries) GateReviewStats(ctx context.Context, since int64) ([]GateReviewStatsRow, error) {
+	rows, err := q.db.QueryContext(ctx, gateReviewStats, since)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected()
-}
-
-const deleteGateGrant = `-- name: DeleteGateGrant :execrows
-DELETE FROM gate_grants WHERE id = ?1
-`
-
-func (q *Queries) DeleteGateGrant(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteGateGrant, id)
-	if err != nil {
-		return 0, err
+	defer rows.Close()
+	items := []GateReviewStatsRow{}
+	for rows.Next() {
+		var i GateReviewStatsRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Outcome,
+			&i.Stage,
+			&i.N,
+			&i.LatencyMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
-	return result.RowsAffected()
-}
-
-const findGateGrant = `-- name: FindGateGrant :one
-SELECT id, bot_id, surface, fingerprint, target, summary, created_at, expires_at FROM gate_grants
-WHERE bot_id = ?1 AND surface = ?2 AND fingerprint = ?3 AND expires_at > ?4
-`
-
-type FindGateGrantParams struct {
-	BotID       string `json:"botId"`
-	Surface     string `json:"surface"`
-	Fingerprint string `json:"fingerprint"`
-	Now         int64  `json:"now"`
-}
-
-func (q *Queries) FindGateGrant(ctx context.Context, arg FindGateGrantParams) (GateGrant, error) {
-	row := q.db.QueryRowContext(ctx, findGateGrant,
-		arg.BotID,
-		arg.Surface,
-		arg.Fingerprint,
-		arg.Now,
-	)
-	var i GateGrant
-	err := row.Scan(
-		&i.ID,
-		&i.BotID,
-		&i.Surface,
-		&i.Fingerprint,
-		&i.Target,
-		&i.Summary,
-		&i.CreatedAt,
-		&i.ExpiresAt,
-	)
-	return i, err
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getGateReview = `-- name: GetGateReview :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE id = ?1
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE id = ?1
 `
 
 func (q *Queries) GetGateReview(ctx context.Context, id string) (GateReview, error) {
@@ -93,6 +105,14 @@ func (q *Queries) GetGateReview(ctx context.Context, id string) (GateReview, err
 		&i.Fingerprint,
 		&i.Request,
 		&i.Verdict,
+		&i.Path,
+		&i.Stage,
+		&i.LatencyMs,
+		&i.Model,
+		&i.Recipients,
+		&i.NewRecipients,
+		&i.AuthorizedBy,
+		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
 		&i.ConfirmationID,
@@ -104,7 +124,7 @@ func (q *Queries) GetGateReview(ctx context.Context, id string) (GateReview, err
 }
 
 const getGateReviewByConfirmation = `-- name: GetGateReviewByConfirmation :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE confirmation_id = CAST(?1 AS TEXT)
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE confirmation_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationID string) (GateReview, error) {
@@ -119,6 +139,14 @@ func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationI
 		&i.Fingerprint,
 		&i.Request,
 		&i.Verdict,
+		&i.Path,
+		&i.Stage,
+		&i.LatencyMs,
+		&i.Model,
+		&i.Recipients,
+		&i.NewRecipients,
+		&i.AuthorizedBy,
+		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
 		&i.ConfirmationID,
@@ -132,7 +160,7 @@ func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationI
 const getGateSettings = `-- name: GetGateSettings :one
 
 
-SELECT id, mode, allow_instructions, block_instructions, updated_at FROM gate_settings WHERE id = 1
+SELECT id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily, quota_per_message, identities, environment, allow_instructions, block_instructions, updated_at FROM gate_settings WHERE id = 1
 `
 
 // Gate (M42): reviews of a bot's outward actions (MCP tools/call, outward oryn operations) before they run.
@@ -143,6 +171,13 @@ func (q *Queries) GetGateSettings(ctx context.Context) (GateSetting, error) {
 	err := row.Scan(
 		&i.ID,
 		&i.Mode,
+		&i.ToolRules,
+		&i.UntrustedServers,
+		&i.QuotaHourly,
+		&i.QuotaNewRecipientsDaily,
+		&i.QuotaPerMessage,
+		&i.Identities,
+		&i.Environment,
 		&i.AllowInstructions,
 		&i.BlockInstructions,
 		&i.UpdatedAt,
@@ -161,12 +196,33 @@ func (q *Queries) HasCardedGateReview(ctx context.Context, botID string) (bool, 
 	return carded, err
 }
 
+const insertGateRecipient = `-- name: InsertGateRecipient :exec
+
+INSERT INTO gate_recipients (bot_id, address, first_sent_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (bot_id, address) DO NOTHING
+`
+
+type InsertGateRecipientParams struct {
+	BotID       string `json:"botId"`
+	Address     string `json:"address"`
+	FirstSentAt int64  `json:"firstSentAt"`
+}
+
+// ---------- recipients ----------
+// A recipient already on record keeps its first_sent_at.
+func (q *Queries) InsertGateRecipient(ctx context.Context, arg InsertGateRecipientParams) error {
+	_, err := q.db.ExecContext(ctx, insertGateRecipient, arg.BotID, arg.Address, arg.FirstSentAt)
+	return err
+}
+
 const insertGateReview = `-- name: InsertGateReview :exec
 
-INSERT INTO gate_reviews (id, bot_id, thread_id, surface, target, fingerprint, request, verdict, outcome, reason,
+INSERT INTO gate_reviews (id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms,
+                          model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason,
                           confirmation_id, owner_turn, created_at, decided_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-        ?11, ?12, ?13, ?14)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+        ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+        ?19, ?20, ?21, ?22)
 `
 
 type InsertGateReviewParams struct {
@@ -178,6 +234,14 @@ type InsertGateReviewParams struct {
 	Fingerprint    string  `json:"fingerprint"`
 	Request        string  `json:"request"`
 	Verdict        *string `json:"verdict"`
+	Path           string  `json:"path"`
+	Stage          int64   `json:"stage"`
+	LatencyMs      int64   `json:"latencyMs"`
+	Model          string  `json:"model"`
+	Recipients     int64   `json:"recipients"`
+	NewRecipients  int64   `json:"newRecipients"`
+	AuthorizedBy   string  `json:"authorizedBy"`
+	ScheduleID     *string `json:"scheduleId"`
 	Outcome        string  `json:"outcome"`
 	Reason         string  `json:"reason"`
 	ConfirmationID *string `json:"confirmationId"`
@@ -197,6 +261,14 @@ func (q *Queries) InsertGateReview(ctx context.Context, arg InsertGateReviewPara
 		arg.Fingerprint,
 		arg.Request,
 		arg.Verdict,
+		arg.Path,
+		arg.Stage,
+		arg.LatencyMs,
+		arg.Model,
+		arg.Recipients,
+		arg.NewRecipients,
+		arg.AuthorizedBy,
+		arg.ScheduleID,
 		arg.Outcome,
 		arg.Reason,
 		arg.ConfirmationID,
@@ -207,33 +279,99 @@ func (q *Queries) InsertGateReview(ctx context.Context, arg InsertGateReviewPara
 	return err
 }
 
-const listGateGrants = `-- name: ListGateGrants :many
-SELECT id, bot_id, surface, fingerprint, target, summary, created_at, expires_at FROM gate_grants WHERE expires_at > ?1 ORDER BY created_at DESC, id DESC
+const lastGateReviewByFingerprint = `-- name: LastGateReviewByFingerprint :one
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
+WHERE thread_id = ?1 AND fingerprint = ?2 AND created_at >= ?3
+  AND outcome IN (/*SLICE:outcomes*/?)
+ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
-// Live grants, newest first.
-func (q *Queries) ListGateGrants(ctx context.Context, now int64) ([]GateGrant, error) {
-	rows, err := q.db.QueryContext(ctx, listGateGrants, now)
+type LastGateReviewByFingerprintParams struct {
+	ThreadID    string   `json:"threadId"`
+	Fingerprint string   `json:"fingerprint"`
+	Since       int64    `json:"since"`
+	Outcomes    []string `json:"outcomes"`
+}
+
+// Newest review of the same action in the thread since @since whose outcome is one of @outcomes
+// (retry allowance, insisting after a block, cooldown after the owner denied).
+func (q *Queries) LastGateReviewByFingerprint(ctx context.Context, arg LastGateReviewByFingerprintParams) (GateReview, error) {
+	query := lastGateReviewByFingerprint
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	queryParams = append(queryParams, arg.Fingerprint)
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.Outcomes) > 0 {
+		for _, v := range arg.Outcomes {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:outcomes*/?", strings.Repeat(",?", len(arg.Outcomes))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:outcomes*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var i GateReview
+	err := row.Scan(
+		&i.ID,
+		&i.BotID,
+		&i.ThreadID,
+		&i.Surface,
+		&i.Target,
+		&i.Fingerprint,
+		&i.Request,
+		&i.Verdict,
+		&i.Path,
+		&i.Stage,
+		&i.LatencyMs,
+		&i.Model,
+		&i.Recipients,
+		&i.NewRecipients,
+		&i.AuthorizedBy,
+		&i.ScheduleID,
+		&i.Outcome,
+		&i.Reason,
+		&i.ConfirmationID,
+		&i.OwnerTurn,
+		&i.CreatedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const listGateRecipients = `-- name: ListGateRecipients :many
+SELECT address FROM gate_recipients WHERE bot_id = ?1 AND address IN (/*SLICE:addresses*/?) ORDER BY address
+`
+
+type ListGateRecipientsParams struct {
+	BotID     string   `json:"botId"`
+	Addresses []string `json:"addresses"`
+}
+
+// Which of @addresses the bot has already sent to.
+func (q *Queries) ListGateRecipients(ctx context.Context, arg ListGateRecipientsParams) ([]string, error) {
+	query := listGateRecipients
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.BotID)
+	if len(arg.Addresses) > 0 {
+		for _, v := range arg.Addresses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:addresses*/?", strings.Repeat(",?", len(arg.Addresses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:addresses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []GateGrant{}
+	items := []string{}
 	for rows.Next() {
-		var i GateGrant
-		if err := rows.Scan(
-			&i.ID,
-			&i.BotID,
-			&i.Surface,
-			&i.Fingerprint,
-			&i.Target,
-			&i.Summary,
-			&i.CreatedAt,
-			&i.ExpiresAt,
-		); err != nil {
+		var address string
+		if err := rows.Scan(&address); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, address)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -245,7 +383,7 @@ func (q *Queries) ListGateGrants(ctx context.Context, now int64) ([]GateGrant, e
 }
 
 const listGateReviews = `-- name: ListGateReviews :many
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
 WHERE (CAST(?1 AS TEXT) IS NULL OR surface = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) IS NULL OR outcome = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) IS NULL OR thread_id = CAST(?3 AS TEXT))
@@ -290,6 +428,14 @@ func (q *Queries) ListGateReviews(ctx context.Context, arg ListGateReviewsParams
 			&i.Fingerprint,
 			&i.Request,
 			&i.Verdict,
+			&i.Path,
+			&i.Stage,
+			&i.LatencyMs,
+			&i.Model,
+			&i.Recipients,
+			&i.NewRecipients,
+			&i.AuthorizedBy,
+			&i.ScheduleID,
 			&i.Outcome,
 			&i.Reason,
 			&i.ConfirmationID,
@@ -311,7 +457,7 @@ func (q *Queries) ListGateReviews(ctx context.Context, arg ListGateReviewsParams
 }
 
 const nextQueuedGateReview = `-- name: NextQueuedGateReview :one
-SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE bot_id = ?1 AND outcome = 'queued' ORDER BY created_at, id LIMIT 1
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE bot_id = ?1 AND outcome = 'queued' ORDER BY created_at, id LIMIT 1
 `
 
 // Head of a bot's card queue.
@@ -327,6 +473,51 @@ func (q *Queries) NextQueuedGateReview(ctx context.Context, botID string) (GateR
 		&i.Fingerprint,
 		&i.Request,
 		&i.Verdict,
+		&i.Path,
+		&i.Stage,
+		&i.LatencyMs,
+		&i.Model,
+		&i.Recipients,
+		&i.NewRecipients,
+		&i.AuthorizedBy,
+		&i.ScheduleID,
+		&i.Outcome,
+		&i.Reason,
+		&i.ConfirmationID,
+		&i.OwnerTurn,
+		&i.CreatedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const pendingGateReviewForSchedule = `-- name: PendingGateReviewForSchedule :one
+SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews
+WHERE schedule_id = CAST(?1 AS TEXT) AND outcome IN ('queued', 'carded')
+ORDER BY created_at, id LIMIT 1
+`
+
+// The schedule's card that is still waiting (queued or carded), if any: one pending card per schedule.
+func (q *Queries) PendingGateReviewForSchedule(ctx context.Context, scheduleID string) (GateReview, error) {
+	row := q.db.QueryRowContext(ctx, pendingGateReviewForSchedule, scheduleID)
+	var i GateReview
+	err := row.Scan(
+		&i.ID,
+		&i.BotID,
+		&i.ThreadID,
+		&i.Surface,
+		&i.Target,
+		&i.Fingerprint,
+		&i.Request,
+		&i.Verdict,
+		&i.Path,
+		&i.Stage,
+		&i.LatencyMs,
+		&i.Model,
+		&i.Recipients,
+		&i.NewRecipients,
+		&i.AuthorizedBy,
+		&i.ScheduleID,
 		&i.Outcome,
 		&i.Reason,
 		&i.ConfirmationID,
@@ -338,28 +529,62 @@ func (q *Queries) NextQueuedGateReview(ctx context.Context, botID string) (GateR
 }
 
 const putGateSettings = `-- name: PutGateSettings :exec
-INSERT INTO gate_settings (id, mode, allow_instructions, block_instructions, updated_at)
-VALUES (1, ?1, ?2, ?3, ?4)
-ON CONFLICT (id) DO UPDATE SET mode = excluded.mode,
+INSERT INTO gate_settings (id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily,
+                           quota_per_message, identities, environment, allow_instructions, block_instructions, updated_at)
+VALUES (1, ?1, ?2, ?3, ?4, ?5,
+        ?6, ?7, ?8, ?9, ?10, ?11)
+ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, tool_rules = excluded.tool_rules,
+    untrusted_servers = excluded.untrusted_servers, quota_hourly = excluded.quota_hourly,
+    quota_new_recipients_daily = excluded.quota_new_recipients_daily, quota_per_message = excluded.quota_per_message,
+    identities = excluded.identities, environment = excluded.environment,
     allow_instructions = excluded.allow_instructions, block_instructions = excluded.block_instructions,
     updated_at = excluded.updated_at
 `
 
 type PutGateSettingsParams struct {
-	Mode              string `json:"mode"`
-	AllowInstructions string `json:"allowInstructions"`
-	BlockInstructions string `json:"blockInstructions"`
-	UpdatedAt         int64  `json:"updatedAt"`
+	Mode                    string `json:"mode"`
+	ToolRules               string `json:"toolRules"`
+	UntrustedServers        string `json:"untrustedServers"`
+	QuotaHourly             int64  `json:"quotaHourly"`
+	QuotaNewRecipientsDaily int64  `json:"quotaNewRecipientsDaily"`
+	QuotaPerMessage         int64  `json:"quotaPerMessage"`
+	Identities              string `json:"identities"`
+	Environment             string `json:"environment"`
+	AllowInstructions       string `json:"allowInstructions"`
+	BlockInstructions       string `json:"blockInstructions"`
+	UpdatedAt               int64  `json:"updatedAt"`
 }
 
 // Replaces the settings as a whole.
 func (q *Queries) PutGateSettings(ctx context.Context, arg PutGateSettingsParams) error {
 	_, err := q.db.ExecContext(ctx, putGateSettings,
 		arg.Mode,
+		arg.ToolRules,
+		arg.UntrustedServers,
+		arg.QuotaHourly,
+		arg.QuotaNewRecipientsDaily,
+		arg.QuotaPerMessage,
+		arg.Identities,
+		arg.Environment,
 		arg.AllowInstructions,
 		arg.BlockInstructions,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const setGateAllowInstructions = `-- name: SetGateAllowInstructions :exec
+UPDATE gate_settings SET allow_instructions = ?1, updated_at = ?2 WHERE id = 1
+`
+
+type SetGateAllowInstructionsParams struct {
+	AllowInstructions string `json:"allowInstructions"`
+	UpdatedAt         int64  `json:"updatedAt"`
+}
+
+// Only the allow instructions ("approve and remember" appends without touching the rest).
+func (q *Queries) SetGateAllowInstructions(ctx context.Context, arg SetGateAllowInstructionsParams) error {
+	_, err := q.db.ExecContext(ctx, setGateAllowInstructions, arg.AllowInstructions, arg.UpdatedAt)
 	return err
 }
 
@@ -410,50 +635,4 @@ func (q *Queries) SetGateReviewOutcome(ctx context.Context, arg SetGateReviewOut
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const upsertGateGrant = `-- name: UpsertGateGrant :one
-
-INSERT INTO gate_grants (id, bot_id, surface, fingerprint, target, summary, created_at, expires_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-ON CONFLICT (bot_id, surface, fingerprint) DO UPDATE SET expires_at = excluded.expires_at, summary = excluded.summary
-RETURNING id, bot_id, surface, fingerprint, target, summary, created_at, expires_at
-`
-
-type UpsertGateGrantParams struct {
-	ID          string `json:"id"`
-	BotID       string `json:"botId"`
-	Surface     string `json:"surface"`
-	Fingerprint string `json:"fingerprint"`
-	Target      string `json:"target"`
-	Summary     string `json:"summary"`
-	CreatedAt   int64  `json:"createdAt"`
-	ExpiresAt   int64  `json:"expiresAt"`
-}
-
-// ---------- grants ----------
-// Choosing "always allow" again for the same fingerprint keeps the row (id, created_at) and refreshes expiry and summary.
-func (q *Queries) UpsertGateGrant(ctx context.Context, arg UpsertGateGrantParams) (GateGrant, error) {
-	row := q.db.QueryRowContext(ctx, upsertGateGrant,
-		arg.ID,
-		arg.BotID,
-		arg.Surface,
-		arg.Fingerprint,
-		arg.Target,
-		arg.Summary,
-		arg.CreatedAt,
-		arg.ExpiresAt,
-	)
-	var i GateGrant
-	err := row.Scan(
-		&i.ID,
-		&i.BotID,
-		&i.Surface,
-		&i.Fingerprint,
-		&i.Target,
-		&i.Summary,
-		&i.CreatedAt,
-		&i.ExpiresAt,
-	)
-	return i, err
 }

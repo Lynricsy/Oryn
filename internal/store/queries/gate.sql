@@ -7,44 +7,43 @@ SELECT * FROM gate_settings WHERE id = 1;
 
 -- Replaces the settings as a whole.
 -- name: PutGateSettings :exec
-INSERT INTO gate_settings (id, mode, allow_instructions, block_instructions, updated_at)
-VALUES (1, @mode, @allow_instructions, @block_instructions, @updated_at)
-ON CONFLICT (id) DO UPDATE SET mode = excluded.mode,
+INSERT INTO gate_settings (id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily,
+                           quota_per_message, identities, environment, allow_instructions, block_instructions, updated_at)
+VALUES (1, @mode, @tool_rules, @untrusted_servers, @quota_hourly, @quota_new_recipients_daily,
+        @quota_per_message, @identities, @environment, @allow_instructions, @block_instructions, @updated_at)
+ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, tool_rules = excluded.tool_rules,
+    untrusted_servers = excluded.untrusted_servers, quota_hourly = excluded.quota_hourly,
+    quota_new_recipients_daily = excluded.quota_new_recipients_daily, quota_per_message = excluded.quota_per_message,
+    identities = excluded.identities, environment = excluded.environment,
     allow_instructions = excluded.allow_instructions, block_instructions = excluded.block_instructions,
     updated_at = excluded.updated_at;
 
--- ---------- grants ----------
+-- Only the allow instructions ("approve and remember" appends without touching the rest).
+-- name: SetGateAllowInstructions :exec
+UPDATE gate_settings SET allow_instructions = @allow_instructions, updated_at = @updated_at WHERE id = 1;
 
--- Choosing "always allow" again for the same fingerprint keeps the row (id, created_at) and refreshes expiry and summary.
--- name: UpsertGateGrant :one
-INSERT INTO gate_grants (id, bot_id, surface, fingerprint, target, summary, created_at, expires_at)
-VALUES (@id, @bot_id, @surface, @fingerprint, @target, @summary, @created_at, @expires_at)
-ON CONFLICT (bot_id, surface, fingerprint) DO UPDATE SET expires_at = excluded.expires_at, summary = excluded.summary
-RETURNING *;
+-- ---------- recipients ----------
 
--- name: FindGateGrant :one
-SELECT * FROM gate_grants
-WHERE bot_id = @bot_id AND surface = @surface AND fingerprint = @fingerprint AND expires_at > @now;
+-- A recipient already on record keeps its first_sent_at.
+-- name: InsertGateRecipient :exec
+INSERT INTO gate_recipients (bot_id, address, first_sent_at) VALUES (@bot_id, @address, @first_sent_at)
+ON CONFLICT (bot_id, address) DO NOTHING;
 
--- Live grants, newest first.
--- name: ListGateGrants :many
-SELECT * FROM gate_grants WHERE expires_at > @now ORDER BY created_at DESC, id DESC;
+-- Which of @addresses the bot has already sent to.
+-- name: ListGateRecipients :many
+SELECT address FROM gate_recipients WHERE bot_id = @bot_id AND address IN (sqlc.slice(addresses)) ORDER BY address;
 
--- name: DeleteGateGrant :execrows
-DELETE FROM gate_grants WHERE id = @id;
-
--- name: DeleteExpiredGateGrants :execrows
-DELETE FROM gate_grants WHERE expires_at <= @now;
-
--- name: CountGateGrants :one
-SELECT COUNT(*) FROM gate_grants;
+-- name: CountNewRecipientsSince :one
+SELECT COUNT(*) FROM gate_recipients WHERE bot_id = @bot_id AND first_sent_at >= @since;
 
 -- ---------- reviews ----------
 
 -- name: InsertGateReview :exec
-INSERT INTO gate_reviews (id, bot_id, thread_id, surface, target, fingerprint, request, verdict, outcome, reason,
+INSERT INTO gate_reviews (id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms,
+                          model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason,
                           confirmation_id, owner_turn, created_at, decided_at)
-VALUES (@id, @bot_id, @thread_id, @surface, @target, @fingerprint, @request, sqlc.narg(verdict), @outcome, @reason,
+VALUES (@id, @bot_id, @thread_id, @surface, @target, @fingerprint, @request, sqlc.narg(verdict), @path, @stage, @latency_ms,
+        @model, @recipients, @new_recipients, @authorized_by, sqlc.narg(schedule_id), @outcome, @reason,
         sqlc.narg(confirmation_id), @owner_turn, @created_at, sqlc.narg(decided_at));
 
 -- name: GetGateReview :one
@@ -70,6 +69,32 @@ SELECT CAST(EXISTS (SELECT 1 FROM gate_reviews WHERE bot_id = @bot_id AND outcom
 
 -- name: GetGateReviewByConfirmation :one
 SELECT * FROM gate_reviews WHERE confirmation_id = CAST(@confirmation_id AS TEXT);
+
+-- The schedule's card that is still waiting (queued or carded), if any: one pending card per schedule.
+-- name: PendingGateReviewForSchedule :one
+SELECT * FROM gate_reviews
+WHERE schedule_id = CAST(@schedule_id AS TEXT) AND outcome IN ('queued', 'carded')
+ORDER BY created_at, id LIMIT 1;
+
+-- Newest review of the same action in the thread since @since whose outcome is one of @outcomes
+-- (retry allowance, insisting after a block, cooldown after the owner denied).
+-- name: LastGateReviewByFingerprint :one
+SELECT * FROM gate_reviews
+WHERE thread_id = @thread_id AND fingerprint = @fingerprint AND created_at >= @since
+  AND outcome IN (sqlc.slice(outcomes))
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- Outward messages the bot has let through (or that wait on a card) since @since, for the hourly quota.
+-- name: CountOutboundSince :one
+SELECT COUNT(*) FROM gate_reviews
+WHERE bot_id = @bot_id AND recipients > 0 AND created_at >= @since
+  AND outcome IN ('allowed', 'skipped', 'queued', 'carded', 'approved');
+
+-- Counts per path and outcome since @since, for the settings page's 7-day summary.
+-- name: GateReviewStats :many
+SELECT path, outcome, stage, COUNT(*) AS n, CAST(COALESCE(SUM(latency_ms), 0) AS INTEGER) AS latency_ms
+FROM gate_reviews WHERE created_at >= @since
+GROUP BY path, outcome, stage ORDER BY path, outcome, stage;
 
 -- Newest first, before an optional (created_at, id) cursor; surface, outcome and thread filters are optional.
 -- name: ListGateReviews :many
