@@ -267,8 +267,8 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 			}
 			if json.Unmarshal(data, &st) == nil && st.Enabled {
 				if !hasFrame(rest, "prompt") {
-					// goal / loop 开场：开启命令本身就是首条消息，它被受理即可清除记录
-					s.clearStartupLocked(t)
+					// goal / loop 开场：开启命令本身就是首条消息，它被受理即可清除首批命令（同列里热换期间受理的暂持帧保留）
+					s.clearStartupBatchLocked(t)
 				}
 				s.queueStartupLocked(t, rest)
 				return
@@ -280,17 +280,10 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 	s.queueStartupCmdLocked(t, f, p, hold)
 }
 
-// clearStartupLocked 清除线程的持久化首批命令。调用方持有 t.mu。
-func (s *Service) clearStartupLocked(t *thread) {
-	if err := s.st.Q.SetThreadStartupFrames(context.Background(), db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id}); err != nil {
-		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
-	}
-}
-
 // refuseStartLocked 结束被拒绝的开场模式：首条任务不发，其余首批命令照常排。调用方持有 t.mu。
 func (s *Service) refuseStartLocked(t *thread, mode string, rest []json.RawMessage, reason string) {
 	slog.Warn("threads: 开场模式被拒绝，首条任务未发送", "thread", t.id, "mode", mode, "reason", reason)
-	s.clearStartupLocked(t)
+	s.clearStartupBatchLocked(t)
 	msg := "Could not start in " + mode + " mode (" + reason + "), so the first task was not sent."
 	for _, g := range rest {
 		if typ, _, ok := frameHeader(g); ok && typ == "prompt" {

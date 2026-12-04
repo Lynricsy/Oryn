@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -134,6 +135,48 @@ func TestStartModeRefusedSendsNoPrompt(t *testing.T) {
 				require.NotEmpty(t, notice, out)
 				assert.Contains(t, notice, `"level":"error"`)
 				assert.Contains(t, notice, `"mode":"`+mode+`"`)
+			})
+		}
+	}
+}
+
+// 先暂持、后开场应答、再重启：热换 quiesce 期间受理的消息与首批命令同在 startup_frames，开场应答（受理或拒绝）只清首批
+// 命令，暂持帧保留，搬迁未结束时重启后仍在暂持，不丢。
+func TestStartModeAnswerKeepsSwapHeld(t *testing.T) {
+	for _, mode := range []string{StartModeGoal, StartModeLoop, StartModePlan} {
+		for name, answer := range map[string]func(f *fixture, th *thread, frame string){
+			"受理": func(f *fixture, th *thread, frame string) { f.respond(th, frame, true, `{"enabled":true}`) },
+			"拒绝": func(f *fixture, th *thread, frame string) { f.respondErr(th, frame, "Exit goal mode first") },
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				f, th, a, _, frames := modeStart(t, mode)
+				th.mu.Lock()
+				orb := th.orbID
+				th.mu.Unlock()
+				f.startSwap(orb)
+				require.NoError(t, f.s.Command(f.ctx, th.id, prompt("held during swap"), nil))
+				answer(f, th, frames[1])
+				for _, fr := range sent(a) {
+					assert.NotContains(t, fr, "held during swap", "搬迁未结束：暂持帧不下发")
+				}
+
+				rows, _ := f.startupRow(th.id)
+				var held []json.RawMessage
+				for _, fr := range rows {
+					if holdOf(fr) == holdPending {
+						held = append(held, fr)
+					}
+				}
+				require.Len(t, held, 1, "开场应答不清暂持帧")
+				assert.Equal(t, "held during swap", msgOf(t, string(held[0])))
+
+				f2 := f.restart()
+				th2, err := f2.s.get(f.ctx, th.id)
+				require.NoError(t, err)
+				th2.mu.Lock()
+				defer th2.mu.Unlock()
+				require.Len(t, th2.swapHeld, 1, "重启后仍在暂持")
+				assert.Equal(t, "held during swap", msgOf(t, string(th2.swapHeld[0].frame)))
 			})
 		}
 	}

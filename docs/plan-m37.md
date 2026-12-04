@@ -510,3 +510,9 @@ swap:
 - `README.md`：执行环境列表加「更换规格」一条。
 - 与实施记录的出入：S2 小节写的 `0091_swap_ops.sql` 实为 `0092_swap_ops.sql`（第 1 节已写明顺延），文档按 0092 写。
 - 验收：`go test ./internal/coord/ -count=1` 通过；`make check-gen` 无改动。
+
+### 合入上游后：开场应答不再清掉暂持帧
+
+- 问题：上游的 goal / loop 开场（`queueStartGateLocked` 受理开启命令）与开场被拒（`refuseStartLocked`）用 `clearStartupLocked` 把整列 `startup_frames` 写成 NULL；热换 quiesce 期间受理的消息正是暂持在同一列里。开场应答晚于暂持、随后在搬迁结束前重启时，已受理的消息丢失。
+- 修法：两处改用 `clearStartupBatchLocked`（只移除无标记的首批帧，暂持帧保留），删掉不再使用的 `clearStartupLocked`。另外两处整列写 NULL（`agent.go` 主线模型同步、`coordinator.go` 主线恢复默认）只作用于主线，主线不参与热换与回收，没有暂持帧，不改。
+- 测试：`TestStartModeAnswerKeepsSwapHeld`（goal / loop / plan × 受理 / 拒绝）：开场线程就绪 → 开始搬迁 → 发一条消息（暂持）→ 开场应答 → 库里仍有那条暂持帧 → 重启后仍在暂持。变异：恢复整列写 NULL，会走到清除路径的 5 例失败（plan 受理不清除，作对照）。
