@@ -566,6 +566,41 @@ access_tokens:
 - 助手策略按当前基线增量：`createAccessToken` 与四个对外操作 deny（新常量 `denyExternal`），`listAccessTokens`、`listAccessTokenAudit` 为 read，`revokeAccessToken` 为 confirm。计数改为 `read 146 / write 92 / confirm 68 / deny 144`，`skill_test.go` 的可用操作数 303 → 306，`apispec_test.go` 的路由数 442 → 450。`apiDomains` 的 settings 描述补上 access tokens。
 - 测试 `internal/api/accesstokens_test.go`：计划列的六条（reauth、其它主体 403、明文只出现一次、第 51 个回 `token_limit`、吊销即时生效、D4 助手），另加请求校验、项目删光后的视图、审计分页。
 
+### S5 对外线程接口
+
+- `internal/api/external_threads.go`：四个处理器、`externalBlock`（D5 引导语原文照第 4.3 节）、`ExternalThread` 组装、游标、请求体校验（256 KiB 上限，超出回 413；未知字段回 400，所以 `executor`、`browserProfileId` 之类给不进来）。`api.Server` 新增 `extCreateMu`，「计数 + 建线程」持锁。
+- 公共入口 `externalBegin`：主体不是令牌回 403 `token_required`；之后扣每令牌请求桶（`RateLimitKey("tok:"+id, AccessTokenLimit(rate))`，四个接口共用；闸门拒绝的请求在中间件就返回，不占桶）。
+- 归属（D1）：`access_token_threads.token_id` 必须是本令牌，线程项目仍须在白名单里（`AccessTokenAllowsProject`），否则一律 404 `not_found`。
+- 审计：`create_thread`、`send_message` 成功失败都记，`detail = len=<字节> sha256=<前 12 位>`（请求体解不开时为空）。`denied` 记限流、每小时上限、`project_not_allowed` 与归属不符，`detail = METHOD 路径`，节流沿用 `AuditAccessToken`。`project_required` 与未知项目算建线程失败，记 `create_thread`（`ok = 0`）。
+- 错误映射：`*threads.Error` 走 `threadErrStatus`（`archived` / `no_orb` 409、`queue_full` 429、`not_found` 404），`*github.Error` 的 `github_agent_required` 回 409，其它错误 500、不外露细节。
+- 与计划的出入：
+  - 新增查询 `OldestAccessTokenThreadSince`（窗口里最早一条的 `created_at`），`thread_quota_exceeded` 的 `Retry-After` 按它算到窗口滑出为止，而不是固定 3600。
+  - **转录追赶**：`TurnSettled` 为真时，回合最后一条 assistant 条目可能还没入库（条目经 orbd 异步同步，比 `session_settled` 晚几十毫秒；测试里稳定复现）。这时客户端会在 `completed` 时读到上一回合的回复，或者读不到回复。`state` 为 `idle` / `error` 且已静止时，如果活动分支上最后一条消息不是 assistant，在 `state_changed_at` 之后 10 秒内仍报 `working`、`settled = false`。超过 10 秒（例如回复前就被中止）不再等。
+  - 消息列表跳过文本为空的消息（只有 thinking 的 assistant 等），游标只会指向返回过的消息。游标解不开（不是 base64url，或缺少分隔符）回 400 `invalid_request`；解得开但条目已不在活动分支上，回 409 `cursor_invalid`。本页没有消息时不给 `nextCursor`，客户端继续用原游标轮询。
+  - 消息全是空白时回 400；`model` 给了就必须同时有 `provider` 与 `id`。
+- 测试 `internal/api/external_threads_test.go`（真实鉴权中间件与 `auth.Service`，fakeomp 用脚本回合：默认回合遇到含 `ask` 的提示词会弹选择框，引导语里的 `task` 会触发它）：端到端（建 → `completed` → 读消息 → 追加 → `working` → `completed` → 游标续读）、不可信块（伪造结束标签被转义、头行满足 `IsAutomatedUserText`、引导语）、项目解析与白名单与请求校验、D1 归属（另一令牌、主人线程、项目移出白名单、不存在的 id，以及网页会话和设备令牌回 `token_required`）、作用域、游标（逐条翻页、rewind 后 `cursor_invalid`、格式错误）、每小时上限与请求桶（都带 `Retry-After`）、审计只有摘要。
+
+### S6 安全回归测试
+
+- `router.go` 的公开判定抽成 `publicRequest(*http.Request) bool`，路由与测试共用；`internal/api/export_test.go` 只在测试里导出为 `api.PublicRequest`。生产代码没有其它改动。
+- `internal/api/token_gate_test.go`：
+  - `TestAccessTokenDefaultDeny` 用 `chi.Walk` 遍历 `NewRouter` 的全部路由。跳过公开路径、SPA 回落 `/*` 和 `Mounts`（Mounts 在鉴权组之外，各自鉴权，由下一条测试覆盖）。路径参数都填合法形状的线程 id，用三种作用域齐全、不限项目的令牌请求：白名单之外的每条都回 403 `token_forbidden`（实测遍历 400 多条），白名单里的不被闸门拒绝。另断言白名单恰好等于内嵌规格里 tag 为 `external` 的四个操作，每条都在路由表里，并且 `denied` 审计节流到一条。
+  - `TestAccessTokenWsTicketDenied`：令牌换 WS 票据回 403，对照网页会话能换。
+  - `TestAccessTokenOtherEntries`：`createAppSession` 403；`/auth/app` 带令牌、拿令牌当码都换不到会话 Cookie；`/git/` 403 且不带 `WWW-Authenticate`；四个令牌管理接口 403，令牌不能吊销自己。
+- `internal/realtime/token_test.go`（真实 `auth.Service` 作 `PrincipalChecker` 与吊销源，真实 `auth.Tickets`）：
+  - `TestTokenConnectionClosedOnRevoke`：令牌主体的连接在吊销发布后以 1008 关闭，囤积的票据一并作废。Hub 的吊销路径（`revoke` 按 `(kind, id)` 关闭，关闭码 `StatusPolicyViolation`）已核对。
+  - `TestTokenPrincipalValidRechecked`：已吊销（未发布）或已过期的令牌在登记后复核时被关闭。
+  - `TestTokenBearerWithoutTicket`：`/api/v1/ws` 只认票据，带 `Bearer oat_…`（或拿令牌当票据）回 401。
+- `internal/api/external_privileges_test.go` `TestExternalThreadDropsOwnerPrivileges`：线程服务的 Orbs 包一层记录器，记下建 orb 与认领预热池的参数，认领交给真实的 `orbs.Service.ClaimPool`。项目设了默认 Profile、开了预热池（一台真实的可信池 orb，就绪、在池里，`$HOME` 下有 canary），配齐全局 env 密钥、绑定主机的 proxy 密钥、项目环境变量和项目 Git 主机令牌，白名单为空。断言第 1–6 项与第 8 项；第 7 项的子线程按 `coord.onThreadCreate` 的参数建；第 8 项另对 webhook 形状的线程（`Automation && Untrusted`，与 `schedule` 的 webhook 运行同参）断言一遍。对照组：可信 orb 的 setup 计划含这些凭据，可信线程能认领这台池 orb。
+- `internal/coord/untrusted_child_test.go` `TestOrbThreadCreateFromUntrustedParent`：第 7 项走真实的 ctl `thread.create` 处理器（`onThreadCreate`），子线程不可信、不走项目默认 Profile、新 orb 全自动且身份是 Agent。
+- 为测试改动：`newExternalEnv` 拆出 `newExternalEnvOrbs`，可以给线程服务的 Orbs 包一层。
+- 与计划的出入：
+  - 第 6 项：计划写「`ClaimPool` 未被调用」。S3a 定下的做法是线程层照常调用、带上 `Untrusted`，由 `orbs.ClaimPool` 拒绝。所以这里断言认领请求带着不可信标记、真实的 `ClaimPool` 没有认领、池 orb 仍在池里、新 orb 的 `$HOME` 下没有 canary。项目快照的选用在 `orbs.Create` 内部，API 层的测试替身走不到，只断言建 orb 请求带 `Untrusted`、不带 `SnapshotID / SnapshotOf`，以及没有拍快照、没有新的 `project_snapshots` 行。`pickProjectSnapshot` 本身由 S3a 的 `TestProjectSnapshotUntrusted` 覆盖。
+  - 第 7 项在 API 测试里没有经 orbd 的 ctl 通道：`coord` 只把 orb 方法注册在真实的 `orbs.Service` 上，测试用 orbd 收不到，所以改在 coord 包里直接调 `onThreadCreate`。
+  - 第 8 项断言到 setup 计划（`orbs.DefaultSetup.Plan` 作用于这些线程实际的 orb 行）与出站策略（`Untrusted`、放行集合为空）为止。占位符、`/mcp/`、`/memory/` 回 403 由 S3a 的 `internal/egress/untrusted_test.go` 覆盖。测试用 orbd 不跑 setup，「agent 桩 `printenv`」在单测里证明不了什么，所以没做。
+  - portal Bearer 403 沿用 S2 的 `internal/portal/accesstoken_test.go`，没有重复写。
+- 变异验证：逐条去掉一处防护，再跑对应测试，测试都失败；跑完还原。去掉的防护包括：令牌闸门、白名单多放行 ws-ticket、`/git/` 的 `oat_` 判定、吊销发布、`PrincipalValid` 的到期与吊销判定、Hub 的票据检查、令牌线程的 `Untrusted`、线程层 nil Profile 改空串、认领预热池时的不可信标记（线程层与 `orbs.ClaimPool` 各一处）、setup 计划的不可信过滤、`github_agent_required` 的 409 映射、不可信线程的 Agent 身份、子线程继承，以及 portal 的 Bearer 拦截。
+
 ### S7 前端
 
 - `registry.ts`：`access-tokens` 插在 `account` 之后，`personal` 分组、`lock` 图标；`SettingsPage.tsx` 映射到新组件 `web/src/pages/settings/AccessTokensSettings.tsx`。
