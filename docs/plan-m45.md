@@ -1,6 +1,6 @@
 # M45 — 共享电脑上每个 Bot 一块屏幕：实施计划
 
-> 状态：计划（2026-12-04）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 4.1 与第 7 节 E3；M44 执行记录（[`plan-m44.md`](plan-m44.md)）拆出的 D1。调研：本仓库的 orbd 桌面层、助手电脑工具链路、Web 远程桌面面板，以及 RokBot / 原版 Grok Bot 的多屏实现（`/tmp/rokbot`、`/tmp/grokbot-src`、`/tmp/sandhost`）。
+> 状态：已落地（2026-12-04）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 4.1 与第 7 节 E3；M44 执行记录（[`plan-m44.md`](plan-m44.md)）拆出的 D1。调研：本仓库的 orbd 桌面层、助手电脑工具链路、Web 远程桌面面板，以及 RokBot / 原版 Grok Bot 的多屏实现（`/tmp/rokbot`、`/tmp/grokbot-src`、`/tmp/sandhost`）。
 
 ## Context
 
@@ -186,3 +186,6 @@ M45 要回答的是：**怎样在一台共享电脑上给每个 Bot 一块自己
   - **实测**（本机 `:7`，Chromium 打开 `about:blank` 约 15 秒后）：显示栈 PSS 约 229 MiB（Chromium 9 个进程 205 MiB、Xvnc 16 MiB、openbox 7 MiB、dbus 1 MiB），空闲 omp 执行器 PSS 约 168 MiB；**每多一块屏约 400 MiB**。4 GB 的电脑同时活跃 4–5 块屏就会吃紧，文档要写明调大规格。
 - **S4（2026-12-04，`9f36668e`）**：`internal/desktop` 改用 `deskKey{OrbID, Screen}`；非 main 屏的 orbd 调用只在 orbd 声明 `desktop-screens` 时发出（旧 orbd 会忽略 `screen` 把请求落到 main），否则 `orbd_outdated`；上报里消失的屏标 `parked` 而不删行（行上挂着 Profile 绑定、本地修订与围栏）；park 循环先用镜像与控制面自己的 WS 观看者数筛选，再向 orbd 复核，写回失败只记日志继续 park（目录保留）；park 后租约仍留在这块屏上。偏离：`/desktop/proxy` 不分屏（出口转发器整台一个，助手电脑固定直连）；`HandOver` 只作用于 main（热换只发生在线程 orb）；`internal/server/adapters.go` 的 `orbs.Event` 转换改为逐字段拷贝。
 - **S5（2026-12-04，`9f36668e`）**：`compTarget.withScreen` 选屏；屏幕锁键 `<绑定键>/<屏幕>`、持有者为对话，错误码 `screen_busy`（409）；`screen_unavailable` 映射 503。偏离：先解析电脑再取锁（用屏幕锁还是 M44 整机租约取决于 orbd 是否支持多屏）；独立电脑在新 orbd 上也加屏幕锁（同一 Bot 的多个对话同样会踩踏）；电脑离线时 REST 的 `screen` 按是否上报过 `Orb.screens` 推断。复核时补了一处：旧 orbd 上给专职 Bot 借 Profile 原本会落到主 Bot 的 main 屏，改为回 `orbd_outdated`（`TestComputerProfileOldOrbd`）。
+- **S6（2026-12-04，`d79be5ff`）**：按屏的远程桌面与屏幕切换器（tablist 语义）；所选屏写进 `?screen=`；非 main 屏未就绪只显示「正在启动这块屏」，4409 提示不支持分屏；Bot 详情页电脑卡的浏览器 Profile（409 时说明持有者并可改只读）。偏离：`BrowserProfileHolder` 没有屏字段，Profile 菜单的「使用中」只能按 orb 判断，同一电脑另一块屏的占用要等 PUT 回 409；顺手改了 M44 的电脑卡说明（原文说「同一时间只有一个 Bot 在用」）。
+- **S7（2026-12-04，`3200a58a`）**：`TestE2EM45` 七环全过（真实 orbd + fakedesk，真实空闲判定与 park 循环，测试钩子 `deskParkConfig` 拨快时钟）。发现并修复一个缺陷（`7816f433`）：非 main 屏的 `vnc.sock` 与 `run/bus` 放在 `HOME/.oryn/desktop/screens/<id>/` 下，process provider 的 HOME 较长时超过 unix socket 107 字节上限，Xvnc 绑不上、屏永远起不来；改放 `<TMPDIR>/oryn-scr-<HOME 摘要>/<id>/`，目录须为本用户独占（拒绝预建目录与符号链接），e2e 改回长根目录兼作回归。「缩短等待后 `screen_busy`」只在 coord 包测（等待时长是包内字段）。
+- **S8（2026-12-04，`63f87fb2`）**：`docs/protocol.md`「M45：每 Bot 一块屏幕」，M8 / M19 / M25 / M44 加指向；features、README、调研报告。复核时删掉了桌面服务里没有调用方的 `EnsureScreen`（屏幕由 orbd 在 `computer.call`、desk 流与录屏前的 ensure 时拉起），并修正 `OrbScreenQuery` 的说明（`95b9bd53`）。
