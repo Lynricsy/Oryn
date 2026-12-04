@@ -59,6 +59,7 @@
    - **触发口径定为「线程最后活动」**，并以 orb 已 `stopped` 为前提（论证见方案第 2 节）。
 5. 回收时**先唤醒一次再在线备份**，不做 provider 离线导出；这次唤醒不跑 setup、不拉起 agent。
 6. **删盘前验收**：用 Agent 沙箱（零凭据、断网）拉一台独立环境恢复归档，逐项比对 HEAD 指向、`git for-each-ref` 全部引用、暂存区树、`git status --porcelain=v2`、`.git/shallow`、每个会话目录的校验和；全部一致才删盘，否则不回收、保留原 orb并记录原因。测试必须覆盖部分暂存文件、多个本地分支 + stash、浅克隆。
+   **补充（字节级清单）**：`git status --porcelain=v2` 只反映状态，不反映内容：两份内容不同的未跟踪文件、两份字节不同但都显示 `M` 的已跟踪文件，状态完全一样。所以比对还必须包含归档范围内每个条目的清单 `(相对路径, 类型, 模式, 大小, sha256 或符号链接目标)`，源端在导出时、恢复端在导入后各算一份，必须逐条相等；任何一条不同都拒绝删盘。
 7. 恢复：**发消息即自动恢复**，消息先排队（复用 M37 的 `startup_frames` 暂持）；以 orb 为单位，所有引用该归档的线程改绑到同一台新 orb；新 orb 可用项目快照 / 预热池。失败：保留备份，线程进 error 并给出重试入口。
 8. 线程无 orb 时各处回 `no_orb` 的入口，有备份就改为触发恢复。前端：到期提示条、「已保存工作区，发消息即恢复」状态、服务器设置里的四个参数。
 9. 跨 provider 热换 = 导出 → 在目标 provider 建 orb → 导入 → 验证 → 改绑（套 M37 的状态机与 CAS）；会丢的东西（被忽略的文件、系统软件包、运行中的服务）在对话框里写明。
@@ -200,6 +201,7 @@ backup/**                     ~/orb-backup/
 | `shallow` | `.git/shallow` 内容的 sha256，不存在为空串 |
 | `threads[id]` | 会话目录逐项 `(相对路径, 模式, 大小, sha256)` 排序后的 sha256 |
 | `backup` | `~/orb-backup/` 同上 |
+| `tree` | 归档范围内全部条目（`.git/` 下全部文件、`ls-files --cached --others --exclude-standard` 列出且存在的工作区文件、空目录除外）逐项 `(相对路径, 类型 file/symlink, 模式, 大小, 文件内容 sha256 或链接目标)`，按路径字节序排序后整体的 sha256；manifest 里另存逐项清单，比对失败时据此报出第一条差异路径。源端清单在导出流里与打包同一遍计算，保证与归档内容同一时刻 |
 | `plainTree` | `plain` 模式下 `~/workspace` 同上（取代前五项） |
 
 ### 5. 控制面：归档服务与回收
@@ -366,6 +368,7 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
    - `plain`：`~/workspace` 无 `.git`；
    - 每个用例另建两个线程会话目录（含 `<file>/` 子 agent 产物子目录与二进制文件）和 `~/orb-backup/` 下的文件。
    - 断言：`GET /workspace/export` → `PUT /workspace/import`（目标端预先放一个旧仓库和一个被忽略的依赖目录）→ 两端 `GET /workspace/inspect` 全部字段相等；目标端被忽略的依赖目录仍在、`u.txt` 在、`node_modules/x` 不在（未导出）；`git stash list` 两条且内容一致；`.git/shallow` 一致且 `git rev-parse --is-shallow-repository` 为 `true`；`git diff --cached` 与 `git diff` 输出与源端逐字节相同；源端 `.git` 在导出前后的 `find .git -newer` 为空（导出不改仓库）。
+   - **字节级负例**：导入后在恢复端把一个已是 `M` 状态的已跟踪文件改成另一份同样有改动的内容、把未跟踪文件 `u.txt` 改成同长度的不同内容，断言两端 `status` 字段仍相等而 `tree` 字段不相等，且报出的首个差异路径正确；再把符号链接改指别处、把可执行位去掉，各自让 `tree` 不相等。
    - 负例：tar 里含 `../x`、绝对路径、穿越的符号链接 → 400；runner 模式 → 404；导出缺失的线程目录 → 400。
    验收命令：`go test ./internal/orbdrt/ -run 'TestWorkspaceArchive' -v` 通过；`make check-gen` 干净。
 2. **S2 迁移、查询与验收沙箱入口**：`0095_workspace_archives.sql`、`queries/workspace_archives.sql`、`sandboxes.CreateProbe/DestroyProbe`、回收器对 `restore_check` 的规则。
@@ -380,6 +383,7 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
    - `reclaim_after = 0` 从不回收；总量已满时不唤醒；导出后超限则删归档、保留 orb；
    - 维护唤醒后没有任何 `agent.start` 发出；
    - 验收沙箱比对出一个字段不同 → 不删盘、orb 回到停机、`error` 记字段名；没有沙箱 provider → `no_sandbox`；
+   - 验收沙箱里只改坏文件字节、`git status` 不变 → `tree` 不同 → 不删盘、`error` 为 `inspect_mismatch:tree:<首个差异路径>`；
    - 维护期内发消息 → 回收取消、消息下发、orb 未删除；
    - 删盘提交后线程 `orb_id` 为空、`workspace_archive_id` 指向 `ready` 归档；
    - `archive_retention = 0`：删除一个线程归档仍在，删除最后一个线程后归档文件被删；`= N 天`：到期删文件并清空线程引用；
