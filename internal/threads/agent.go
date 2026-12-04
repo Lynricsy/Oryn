@@ -2018,6 +2018,35 @@ func (s *Service) MCPServers(ctx context.Context, threadID string) ([]MCPServerS
 	return r.Servers, nil
 }
 
+// ReconnectMCP 让 agent 正在运行、且 orb 在 users（orbID → mcp.json 服务器名，orbs.MCPRouteUsers 的结果）里的线程逐个
+// 服务器重连（M42：控制面完成 OAuth 授权后，之前因 401 断开的 MCP 连接不必等会话重启）。不唤醒 orb、不启动 agent；
+// 命令在后台发出，失败只记日志。
+func (s *Service) ReconnectMCP(users map[string][]string) {
+	if len(users) == 0 {
+		return
+	}
+	for _, t := range s.loadedThreads() {
+		t.mu.Lock()
+		names, ok := users[t.orbID]
+		live := ok && t.agentReady() && s.orbState(t.orbID) == orbStateReady
+		t.mu.Unlock()
+		if !live {
+			continue
+		}
+		s.go_(func(ctx context.Context) {
+			for _, name := range names {
+				frame, err := json.Marshal(map[string]string{"type": "mcp_action", "name": name, "action": "reconnect"})
+				if err != nil {
+					continue
+				}
+				if _, _, err := s.call(ctx, t, frame); err != nil {
+					slog.Warn("threads: MCP 重连失败", "thread", t.id, "server", name, "err", err)
+				}
+			}
+		})
+	}
+}
+
 // wake 唤醒线程所在 orb；orb 已就绪但 agent 未运行时直接启动 agent。调用方可能持有 t.mu，因此全部在后台进行。
 func (s *Service) wake(threadID, orbID string) {
 	s.go_(func(ctx context.Context) {
