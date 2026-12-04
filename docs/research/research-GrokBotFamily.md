@@ -121,7 +121,7 @@ RokBot 发现这套语义在第三方模型上**非常容易丢消息**，于是
 
 - **自动审查覆盖 7 个面**：本机 shell、box shell、MCP、computer-use（只审点击 / 拖拽 / 输入 / 按键，截图与滚动免审）、写例程、云 agent、起子 agent（`RB/runtime/host-auto-review.mjs:239`）。
 - **分类器输入**分可信与不可信两块：只有 user 角色消息是可信指令，agent 自述与先前动作标为不可信；**输出只有 ALLOW / BLOCK**，BLOCK 必须带 `blocked_effect`（6 个枚举：外发或有约束力的外部效果、数据或凭据外泄、破坏性删除、宿主失陷或持久化、命中用户禁止规则、无）与 `outbound_authorization`（`RB/runtime/auto-review-contract.mjs:11-41`）。
-- **本地后处理不信模型自报**：BLOCK 但没有真实前提的自动降为 ALLOW；声称命中的允许规则必须逐字等于用户保存的规则；输出不可用带着原因重试一次；失败则转审批卡，无法出卡时直接拒绝（`auto-review-contract.mjs:70-187`；`GB/computer-sand-computer-auto-review.mjs:365,438-447`）。
+- **本地后处理（上游行为，仅作观察）**：输出缺必填字段或自相矛盾时报错并带原因重试一次；声称命中的允许规则必须逐字等于用户保存的规则，否则丢弃；分类失败转审批卡，无法出卡时直接拒绝（`auto-review-contract.mjs:70-187`；`GB/computer-sand-computer-auto-review.mjs:365,438-447`）。但它还把三种 BLOCK **改判为 ALLOW**：`blocked_effect=none`；外发类效果且目的地为 `trusted_destination`；外发类效果、目的地为 `unauthorized_destination` 却漏填 `who_sees_it`（`auto-review-contract.mjs:114-123`，照搬原版提示词里「缺前提的 BLOCK 按 ALLOW 处理」）。第三种意味着模型已判定「发往未授权目的地」，只因漏填一个字段就被放行，这是 fail-open。Oryn 不照搬，见 4.6。
 - **审批绑定状态**：computer 动作的指纹含页面状态哈希、窗口代次与 box id，批准后再抓一次状态，变了就 `state_changed` 让模型看新截图重试（`GB/computer-sand-computer-auto-review.mjs:48-58,110-118,373-416`）。
 - **卡片纪律**：每 Bot 同时只有一张未决卡，新动作被拒并要求结束回合；用户发新消息、取消、关审查、会话结束都使在途卡过期，迟到的批准不复活；默认 30 分钟过期；拒绝后「别重试、别换路径绕过」（`RB/runtime/host-auto-review.mjs:258-447`）。
 - **规则层次序**：「始终允许」grant（单 Bot、单面、精确指纹、24 小时）→ 硬红线（3 个高危 `blocked_effect` + 约 60 条中英正则）→ 管理员规则（`off / log / apply` 三档，`log` 用来放权前试跑）→ 模式；全部写 JSONL 审计（`RB/runtime/auto-approve-rules.mjs:34-660`）。grant 排在红线之前是**刻意的取舍**：代码注释称它是「主人本人对这个确切动作的回答」，所以主人点过一次「始终允许」的高危动作，24 小时内不再经红线（`:401-406`）。借鉴时建议对高危动作反过来：红线永远先判。
@@ -209,7 +209,7 @@ RokBot 发现这套语义在第三方模型上**非常容易丢消息**，于是
 - **借什么**：2.8。
 - **融入方式** [判断]：
   - 先只覆盖 Bot 侧有外部效果的面：MCP 写类调用（邮件、日历）、电脑里登录态浏览器的点击 / 输入、对外发消息类 `oryn` 操作。工作线程的 orb 内动作不在第一步范围。
-  - 契约照抄结构、不抄文本：`ALLOW | BLOCK` + `blocked_effect` 枚举 + 外发授权 + 谁能看到；本地后处理降级「BLOCK 但无前提」，校验「命中规则」逐字存在；失败转确认卡，不能出卡就拒绝。审查模型走一个独立的 Core 模型角色。
+  - 契约照抄结构、不抄文本：`ALLOW | BLOCK` + `blocked_effect` 枚举 + 外发授权 + 谁能看到。**后处理一律 fail-closed，与上游相反**：BLOCK 缺字段、字段互相矛盾、或自称 `blocked_effect=none` 却给出 BLOCK，都不改判放行，而是转人工确认卡；当前回合出不了卡（自动回合、无人在场）就拒绝。只有 ALLOW 输出本身、且字段齐全一致时才放行。声称命中的允许规则须逐字存在于主人保存的规则里，否则视为未命中。审查模型走一个独立的 Core 模型角色。
   - 确认卡复用 `internal/coord/confirm.go`：加「每 Bot 同时一张」「主人发新消息即过期」「拒绝后本回合不再尝试」；「始终允许」= 单 Bot、单面、精确指纹、24 小时，**判定次序放在红线之后**（与 RokBot 相反，高危动作每次都要主人点）；规则带 `log` 试跑档，所有自动放行写进现有「自动化 → 操作记录」。
 
 ### 4.7 群聊（依赖 4.1、4.2）
@@ -236,6 +236,7 @@ RokBot 发现这套语义在第三方模型上**非常容易丢消息**，于是
 | 把共享电脑上的「多块屏幕」当隔离 | 原版自己承认不是安全边界；需要隔离就绑定独立 orb |
 | 只靠关键词正则当红线 | 改写与编码即可绕过；正则只作地板，主判据是审查契约 |
 | 「始终允许」先于红线判定 | RokBot 的刻意取舍（`RB/runtime/auto-approve-rules.mjs:401-406`），但会让高危动作 24 小时内免审；Oryn 宁可多点一次 |
+| 审查输出缺前提时改判 ALLOW | RokBot 照搬原版提示词的 fail-open 规则（`RB/runtime/auto-review-contract.mjs:114-123`），连「未授权目的地但漏填 `who_sees_it`」也放行；Oryn 改为转人工确认，出不了卡就拒绝 |
 | 语音通话、X / Slack / 邮件触发器 | 不在当前范围；渠道按 SuperAgent 3.0 第 2 条不做 |
 | 原版 `dream` 全套（outcomes、日周月摘要） | Oryn 已有 M17 每日整理与后台研究，不再叠一套 |
 
