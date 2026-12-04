@@ -629,6 +629,22 @@ type GithubWatch struct {
 	DoneAt             *int64  `json:"doneAt"`
 }
 
+type HostToolIntent struct {
+	ID         string  `json:"id"`
+	ThreadID   string  `json:"threadId"`
+	CallKey    string  `json:"callKey"`
+	ToolName   string  `json:"toolName"`
+	Class      string  `json:"class"`
+	Summary    string  `json:"summary"`
+	BootID     string  `json:"bootId"`
+	State      string  `json:"state"`
+	StartedAt  int64   `json:"startedAt"`
+	FinishedAt *int64  `json:"finishedAt"`
+	ResultHint *string `json:"resultHint"`
+	Result     *string `json:"result"`
+	NoticedAt  *int64  `json:"noticedAt"`
+}
+
 type Job struct {
 	ID         string  `json:"id"`
 	ProviderID string  `json:"providerId"`
@@ -1554,6 +1570,9 @@ type ThreadReport struct {
 	ReportTo    string `json:"reportTo"`
 	RequestedAt int64  `json:"requestedAt"`
 	Gen         string `json:"gen"`
+	Attempts    int64  `json:"attempts"`
+	NextAt      *int64 `json:"nextAt"`
+	SentAt      *int64 `json:"sentAt"`
 }
 
 type ThreadShare struct {

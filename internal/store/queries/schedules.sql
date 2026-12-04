@@ -161,7 +161,7 @@ WHERE schedule_runs.schedule_id = CAST(@schedule_id AS TEXT)
 -- name: UpsertThreadReport :exec
 INSERT INTO thread_reports (thread_id, report_to, requested_at, gen) VALUES (@thread_id, @report_to, @requested_at, @gen)
 ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_at = excluded.requested_at,
-    gen = excluded.gen;
+    gen = excluded.gen, attempts = 0, next_at = NULL, sent_at = NULL;
 
 -- name: GetThreadReport :one
 SELECT * FROM thread_reports WHERE thread_id = @thread_id;
@@ -169,6 +169,25 @@ SELECT * FROM thread_reports WHERE thread_id = @thread_id;
 -- Consumes a registration only if it is still the given generation.
 -- name: DeleteThreadReportGen :execrows
 DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;
+
+-- A final report was handed to Deliver and waits for omp's ack (M36).
+-- name: MarkThreadReportSent :exec
+UPDATE thread_reports SET sent_at = @sent_at WHERE thread_id = @thread_id AND gen = @gen;
+
+-- A final report could not be delivered: back off before the next attempt (M36).
+-- name: DeferThreadReport :exec
+UPDATE thread_reports SET attempts = attempts + 1, next_at = @next_at, sent_at = NULL
+WHERE thread_id = @thread_id AND gen = @gen;
+
+-- Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
+-- name: ListDueThreadReports :many
+SELECT * FROM thread_reports
+WHERE (next_at IS NOT NULL AND next_at <= @now) OR (sent_at IS NOT NULL AND sent_at < @booted_at)
+ORDER BY thread_id;
+
+-- Registrations reporting back to a conversation (M36 promise check and recovery notices).
+-- name: ListThreadReportsTo :many
+SELECT * FROM thread_reports WHERE report_to = @report_to ORDER BY requested_at;
 
 -- Detach new_thread schedules from a deleted space (space_id has no FK; cleared by code).
 -- name: ClearSpaceSchedules :exec
@@ -194,3 +213,7 @@ UPDATE schedule_webhooks SET last_called_at = @last_called_at WHERE schedule_id 
 
 -- name: DeleteScheduleWebhook :execrows
 DELETE FROM schedule_webhooks WHERE schedule_id = @schedule_id;
+
+-- Enabled in-thread schedules (reminders) on a thread (M36 promise check).
+-- name: CountEnabledThreadSchedules :one
+SELECT COUNT(*) FROM schedules WHERE thread_id = @thread_id AND mode = 'thread' AND enabled = 1;
