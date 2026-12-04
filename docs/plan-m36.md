@@ -1,6 +1,7 @@
 # M36 — 助手可靠性（B0）：投递不丢、中断可知、承诺兑现、卡死自愈：实施计划
 
-> 状态：待实施。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.2、4.3 节与第 6 节的 B0；E1–E5 已定（2026-12-04）。
+> 状态：已实施（2026-12-04，S1–S8 各自提交）。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.2、4.3 节与第 6 节的 B0；E1–E5 已定（2026-12-04）。
+> 实施与本文的出入（协议以 [`protocol.md`](protocol.md)「M36：助手可靠性」为准）：迁移名为 `0090_assistant_reliability.sql`，意图表的键列为 `call_key`（即 `toolCallId`）并多一列可回放的 `result`；`coord_actions` 不加 `intent_id`；定时运行不新增 `requeued` 状态，重投时保持 `pending`、沿用原运行 id；看门狗的操作记录用现有的 `abort_thread`（摘要以 `watchdog:` 开头），不新增动作值；`internal/coord/userdocs` 由文档站仓库生成，本仓库不手改，留待文档站同步。
 > 调研底稿：`agent://AwaitDelivery`（投递）、`agent://HostToolReplay`（宿主工具与重放）、`agent://TurnLanes`（回合、排队、看门狗）。Core 行为核对自 `Lynricsy/oryn-core@oryn-v19.2.0-5`（`core/source.json` 锁定的提交）。
 > 行号只作提示，动手前按符号重读。本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。
 > B0 不改对象模型、不引入 `send_message`（那是 B1 的事）。主线仍是现在的「文本即回复 + `stay_silent`」。
