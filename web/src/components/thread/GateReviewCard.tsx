@@ -14,6 +14,7 @@ import {
 	gateOptionKind,
 	gateOptions,
 } from "../../lib/gate-card";
+import { localizeGateReason } from "../../lib/gate-reason";
 import type { ExtensionUiRequestOf } from "../../omp/types";
 import { CodeBlock } from "../markdown/Markdown";
 import { Badge } from "../ui/data";
@@ -107,6 +108,8 @@ function GateDetails({ card }: { card: GateCard }): ReactNode {
 						: t("ui.gate.trigger.automatic")
 					: null;
 	const hasBadges = card.floor || card.warnings.length > 0;
+	// 确定性路径的英文理由换成本地文案；参数太长的说明卡面另有提示，不再附在理由后
+	const reason = localizeGateReason(t, card, { argsNote: false });
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="flex flex-col gap-1">
@@ -118,9 +121,12 @@ function GateDetails({ card }: { card: GateCard }): ReactNode {
 						{what}
 					</h4>
 				)}
-				{card.reason && (
-					<p className="m-0 whitespace-pre-wrap break-words text-muted text-xs leading-relaxed">
-						{card.reason}
+				{reason && (
+					<p
+						data-gate-reason=""
+						className="m-0 whitespace-pre-wrap break-words text-muted text-xs leading-relaxed"
+					>
+						{reason}
 					</p>
 				)}
 			</div>

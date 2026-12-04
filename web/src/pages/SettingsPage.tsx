@@ -32,6 +32,7 @@ import SubagentsPage from "./settings/agent/SubagentsPage";
 import BrowserProfilesSettings from "./settings/BrowserProfilesSettings";
 import ComputeSettings from "./settings/ComputeSettings";
 import DesktopSettings from "./settings/DesktopSettings";
+import GateSettings from "./settings/GateSettings";
 import GitSettings from "./settings/GitSettings";
 import InputSettings from "./settings/InputSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
@@ -50,6 +51,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	notifications: () => <NotificationsSettings />,
 	desktop: () => <DesktopSettings />,
 	assistant: () => <AssistantSettings />,
+	"assistant-gate": () => <GateSettings />,
 	"agent-models": () => <RolesPage />,
 	"agent-subagents": () => <SubagentsPage />,
 	"agent-instructions": () => <InstructionsPage />,

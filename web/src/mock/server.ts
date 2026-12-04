@@ -83,6 +83,7 @@ import {
 	zooJobFrame,
 	zooJobsSnapshot,
 } from "./fixtures";
+import { MockGate } from "./gate";
 import { MockGitHub } from "./github";
 import { MockLibrary } from "./library";
 import { MockMemory } from "./memory";
@@ -667,6 +668,15 @@ export class MockServer {
 		orbs: this.orbs,
 		setOrb: (orb) => this.setOrb(orb),
 		desktop: () => this.desktop.computerDesktop(),
+	});
+	/** 守门人（M42）：设置、工具表与判定预览、审查记录、近 7 天统计。 */
+	readonly gate = new MockGate({
+		disabledServers: () => this.assistant.settings.disabledMcpServers,
+		researchTools: () =>
+			this.assistant.research.enabled && this.assistant.research.mcp
+				? this.assistant.research.mcpTools
+				: {},
+		changed: () => this.broadcast({ type: "assistant.gate.changed" }),
 	});
 	/** Space、助手对话、定时、操作记录与协调宿主状态（M9）。 */
 	readonly automation = new MockAutomation({
@@ -1688,6 +1698,8 @@ export class MockServer {
 		if (searchRes) return searchRes;
 		const asstRes = await this.assistant.handle(req, p, m);
 		if (asstRes) return asstRes;
+		const gateRes = await this.gate.handle(req, p, m);
+		if (gateRes) return gateRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",

@@ -159,6 +159,7 @@ import { SelectionForeground } from "@phosphor-icons/react/dist/csr/SelectionFor
 import { Shapes } from "@phosphor-icons/react/dist/csr/Shapes";
 import { ShareNetwork } from "@phosphor-icons/react/dist/csr/ShareNetwork";
 import { ShieldCheck } from "@phosphor-icons/react/dist/csr/ShieldCheck";
+import { ShieldChevron } from "@phosphor-icons/react/dist/csr/ShieldChevron";
 import { ShippingContainer } from "@phosphor-icons/react/dist/csr/ShippingContainer";
 import { ShoppingCart } from "@phosphor-icons/react/dist/csr/ShoppingCart";
 import { SidebarSimple } from "@phosphor-icons/react/dist/csr/SidebarSimple";
@@ -421,6 +422,7 @@ const ICONS = {
 	gavel: Gavel,
 	swap: ArrowsLeftRight,
 	shield: ShieldCheck,
+	gatekeeper: ShieldChevron,
 	cart: ShoppingCart,
 	package: Package,
 	puzzle: PuzzlePiece,

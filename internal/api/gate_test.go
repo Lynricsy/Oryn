@@ -262,10 +262,13 @@ func TestAssistantGateTools(t *testing.T) {
 	assert.Empty(t, down.Tools)
 	local := byName["local"]
 	assert.False(t, local.Usable)
-	require.NotNil(t, local.Error)
-	assert.Contains(t, *local.Error, "not usable")
+	// 不可用只给原因码，不拼英文 error
+	require.NotNil(t, local.Reason)
+	assert.Equal(t, apigen.McpReasonStdio, *local.Reason)
+	assert.Nil(t, local.Error)
 
 	mail := byName["mail"]
+	assert.Nil(t, mail.Reason)
 	assert.Nil(t, mail.Error)
 	assert.False(t, mail.Untrusted)
 	preview := map[string]apigen.AssistantGatePreview{}

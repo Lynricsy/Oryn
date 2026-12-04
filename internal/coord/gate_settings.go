@@ -300,7 +300,8 @@ func gateStrings(field string, in []string) ([]string, error) {
 // ---- 工具表 ----
 
 // GateTools 列出全局 mcp.json 里每个服务器的工具与判定预览（GET assistant/gate/tools）：开着且可用的服务器经与出站代理
-// 共用的工具缓存并行列出；关掉的不探测；不可用或取不到时 error 给出原因。mcp.json 解析失败时返回空表。
+// 共用的工具缓存并行列出；关掉的不探测；不可用时 reason 给出原因码（同助手设置的 MCP 列表），探测失败时 error 给出原文。
+// mcp.json 解析失败时返回空表。
 func (s *Service) GateTools(ctx context.Context) (apigen.AssistantGateToolList, error) {
 	out := apigen.AssistantGateToolList{Servers: []apigen.AssistantGateServer{}}
 	servers, err := s.globalMCP()
@@ -332,8 +333,10 @@ func (s *Service) GateTools(ctx context.Context) (apigen.AssistantGateToolList, 
 		}
 		switch {
 		case !srv.Usable:
-			msg := "not usable by the assistant (" + srv.Reason + ")"
-			out.Servers[i].Error = &msg
+			if srv.Reason != "" {
+				r := apigen.AssistantMcpServerReason(srv.Reason)
+				out.Servers[i].Reason = &r
+			}
 		case out.Servers[i].Enabled:
 			// 各服务器并行探测（单个最长 mcpProbeTimeout）；每个 goroutine 只写自己那一项
 			wg.Go(func() {

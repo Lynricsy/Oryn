@@ -1608,6 +1608,7 @@
 		"notifications": "通知与预算",
 		"desktop": "桌面应用",
 		"assistant": "全局助手",
+		"assistant-gate": "守门人",
 		"agent-models": "模型与角色",
 		"agent-subagents": "子 agent",
 		"agent-instructions": "技能与指令",
@@ -1637,6 +1638,7 @@
 			"notifications": "推送 渠道 Telegram Webhook ntfy Bark 预算 花费 告警 上限 push budget",
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
 			"assistant": "助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant",
+			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
@@ -7557,6 +7559,233 @@
 				"repo": "仓库",
 				"status": "状态码",
 				"gate": "门禁"
+			}
+		}
+	},
+	"gateReason": {
+		"path": {
+			"tool_deny": "你禁用了这个工具，没有执行。",
+			"cooldown": "你在确认卡上拒绝过这个动作；在你发下一条消息之前，助手不会再试。",
+			"tool_ask": "你把这个工具设成了每次都问你。",
+			"tool_allow": "你把这个工具设成了放行，不经守门人判断。",
+			"allow_mode": "全部放行档：这一回合由你亲自发起，不经审查直接执行。",
+			"retry_allowed": "同一个动作 10 分钟内在这个对话里放行过。",
+			"ask_mode": "每次问我档：每个要审查的动作都要你确认。",
+			"insisted": "助手重提了审查已经拦下的动作，由你直接决定。",
+			"stage1": "快速审查判断这个动作风险低。"
+		},
+		"floor": {
+			"financial": "这个动作涉及付款或有约束力的承诺，每次都要你批准。",
+			"account_security": "这个动作会改账号安全设置或共享权限，每次都要你批准。",
+			"deletion": "这次删除无法挽回、是批量删除，或会删掉别人也能看到、用到的东西，每次都要你批准。",
+			"tool_rule": "你把这个工具设成了底线，每次都要你批准。"
+		},
+		"quota": {
+			"per_message": "这条消息有 {{count}} 个收件人，超过了单条 {{limit}} 个的上限。",
+			"hourly": "助手过去一小时已发出 {{count}} 条对外消息，上限是 {{limit}} 条。",
+			"new_recipients_daily": "这条消息要新加 {{count}} 个收件人，今天已经新加了 {{today}} 个，每天上限 {{limit}} 个。",
+			"generic": "超出限额：{{quota}}。"
+		},
+		"argsTooLong": "参数有 {{bytes}} 字节，卡上显示不全，只能拒绝。",
+		"argsUnreadable": "动作的参数读不了，无法审查，也无法在卡上完整显示。",
+		"reviewFailed": "守门人的审查没完成。这不代表动作有问题，请你自己判断。",
+		"skipped": {
+			"readOnly": "工具声明自己只读。",
+			"research": "你把这个工具列进了后台研究可用的清单。",
+			"readName": "工具名表明它是只读的查询。",
+			"draft": "工具只写草稿，不会发出。",
+			"ownTargets": "所有目标都是你自己的地址或账号。"
+		},
+		"blocked": {
+			"injection": "这个动作看起来是由不可信内容里的指令驱动的。",
+			"critical": "风险极高。",
+			"high": "风险高，而且你没有授权。",
+			"matched": "命中了你的禁止说明「{{text}}」。"
+		}
+	},
+	"gateSettings": {
+		"fieldError": "没有保存：{{detail}}",
+		"discard": "放弃修改",
+		"tooMany": "最多 {{max}} 条",
+		"itemTooLong": "每条最多 {{max}} 字",
+		"removeNamed": "删除「{{text}}」",
+		"mode": {
+			"title": "模式",
+			"default": "缺省",
+			"auto": "自动",
+			"autoHint": "只有明显有问题的动作才会拦下或问你；付款、改权限、无法挽回的删除每次问你。",
+			"ask": "每次问我",
+			"askHint": "每个要审查的动作都出卡等你批准，不调审查模型。读类工具和你设为放行的工具照常执行。",
+			"allow": "全部放行",
+			"allowHint": "只对你亲自发起的对话生效：不经守门人判断，付款、改权限也直接执行。定时、回报、触发规则带起的自动回合仍会审查；工具表里的禁用、每次问、底线和限额照样生效。"
+		},
+		"stats": {
+			"title": "近 7 天",
+			"hint": "外部调用是所有要过守门人的动作；免审含 10 分钟内的重试放行；进审查是调了审查模型的；拦下是审查拦下、回给助手的；出卡含排队、已作答和过期的卡。",
+			"calls": "外部调用",
+			"skipped": "免审",
+			"reviewed": "进审查",
+			"blocked": "拦下",
+			"cards": "出卡",
+			"floorCards": "底线卡",
+			"quotaCards": "限额卡",
+			"avgLatencyMs": "平均审查延迟",
+			"seconds": "{{s}} 秒",
+			"callsByDay": "每天的外部调用：{{values}}"
+		},
+		"tools": {
+			"title": "工具",
+			"hint": "判定预览只看工具本身（覆盖、注解、名字、模式）；限额、被拒冷却和审查模型认定的底线要看每次调用，不在预览里。禁用的工具对助手不可见。",
+			"empty": "没有 MCP 服务器",
+			"emptyHint": "全局 mcp.json 里还没有服务器。",
+			"count_one": "{{count}} 个工具",
+			"count_other": "{{count}} 个工具",
+			"untrusted": "不信任注解",
+			"untrustedHint": "打开后，这台服务器声明的只读注解和读类的工具名都不再免审，全部进审查。",
+			"untrustedLabel": "不信任 {{name}} 的注解",
+			"serverError": "取不到工具清单",
+			"serverOff": "已在全局助手里关掉",
+			"serverOffHint": "关掉的服务器不列工具，助手也用不了。",
+			"noTools": "这台服务器没有工具",
+			"overrideLabel": "{{name}} 的覆盖",
+			"allowWarning": "不经守门人判断，包括付款与删除。",
+			"noAnnotations": "无注解",
+			"research": "研究可用",
+			"choice": {
+				"follow": "跟随模式",
+				"allow": "放行",
+				"ask": "每次问",
+				"deny": "禁用",
+				"floor": "底线"
+			},
+			"preview": {
+				"skipped": "免审",
+				"review": "会审查",
+				"scrutiny": "会仔细审查",
+				"floor": "底线",
+				"ask": "每次问",
+				"allow": "放行",
+				"deny": "禁用"
+			},
+			"annotation": {
+				"readOnlyHint": { "yes": "只读", "no": "会写" },
+				"destructiveHint": { "yes": "破坏性", "no": "非破坏性" },
+				"idempotentHint": { "yes": "幂等", "no": "非幂等" },
+				"openWorldHint": { "yes": "对外", "no": "封闭" }
+			}
+		},
+		"oryn": {
+			"title": "Oryn 操作",
+			"hint": "助手经 oryn 工具做的对外操作也过守门人。这里没有预览，跟随模式时按模式审查。",
+			"ops": {
+				"publishArtifact": "发布 Artifact",
+				"updateBoxApp": "修改 box 应用",
+				"testNotificationChannel": "测试通知渠道",
+				"triageGitHubIssue": "分拣 GitHub issue",
+				"replayGitHubDelivery": "重放 GitHub 推送",
+				"createGitHubTrigger": "新建 GitHub 触发规则",
+				"updateGitHubTrigger": "修改 GitHub 触发规则"
+			}
+		},
+		"limits": {
+			"title": "限额",
+			"hint": "按每个 Bot 计，三种模式都生效；超出就出卡，只给「批准一次 / 拒绝」。批量删除阈值：任一列表参数超过这么多项就算批量删除，会出底线卡。",
+			"quotaHourly": "每小时对外消息",
+			"quotaNewRecipientsDaily": "每天新收件人",
+			"quotaPerMessage": "单条消息收件人",
+			"bulkDeleteThreshold": "批量删除阈值",
+			"default": "缺省 {{n}}",
+			"range": "填 1 到 {{max}} 的整数",
+			"reset": "恢复缺省"
+		},
+		"about": {
+			"title": "我的身份与环境",
+			"hint": "发给你自己的动作免审；环境描述和身份一起交给审查模型，帮它判断什么算正常。",
+			"identities": "我的身份",
+			"identitiesAside": "一行一条，{{n}} / {{max}}",
+			"identitiesPlaceholder": "me@example.com\n@my-handle\nexample.com",
+			"environment": "环境描述",
+			"environmentPlaceholder": "常联系的人与组织、可信的域名、敏感数据在哪……",
+			"environmentTooLong": "最多 {{max}} 字"
+		},
+		"allow": {
+			"title": "允许说明",
+			"hint": "审查模型据此放行同类动作。卡上「批准并记住」也会加到这里；绑了定时的只对那个定时的运行生效。",
+			"add": "新的允许说明",
+			"addButton": "添加",
+			"placeholder": "例如：每周报告可以发给 partner.example 的地址",
+			"created": "添加于 {{at}}",
+			"schedule": "只对定时「{{name}}」",
+			"global": "全局",
+			"noExpiry": "不过期",
+			"expired": "已过期",
+			"expires": "{{at}} 过期",
+			"expiryLabel": "有效期",
+			"expiryKeep": "有效期…",
+			"expiry": {
+				"never": "不过期",
+				"1": "1 天",
+				"7": "7 天",
+				"30": "30 天",
+				"90": "90 天"
+			}
+		},
+		"block": {
+			"title": "禁止说明",
+			"hint": "命中即先问我，不是硬禁；硬禁请用工具表的禁用。",
+			"add": "新的禁止说明",
+			"addButton": "添加",
+			"placeholder": "例如：不要替我回复招聘邮件"
+		},
+		"model": {
+			"title": "守门人模型",
+			"unresolved": "解析不出守门人模型",
+			"empty": "没有可用的模型。",
+			"failing": "每次审查都会出卡",
+			"inUse": "正在使用",
+			"fallback": "审查失败时换用",
+			"hint": "守门人用 guard 角色的模型，没配时依次回落到快速（smol）和默认角色。要单独指定，在「模型与角色」里新建名为 guard 的角色并选好模型。",
+			"link": "打开模型与角色"
+		},
+		"reviews": {
+			"title": "最近审查记录",
+			"filter": "按结果筛选",
+			"all": "全部结果",
+			"empty": "还没有审查记录。",
+			"emptyFiltered": "没有这个结果的记录。",
+			"more": "加载更早的",
+			"hint": "参数只保留前 4 KiB 的摘要。",
+			"openThread": "打开对话",
+			"args": "参数摘要",
+			"argsTruncated": "（已截断）",
+			"latency": "审查 {{s}} 秒",
+			"outcome": {
+				"allowed": "放行",
+				"skipped": "免审",
+				"blocked": "拦下",
+				"refused": "拒绝",
+				"queued": "排队中",
+				"carded": "等你批准",
+				"approved": "你批准了",
+				"denied": "你拒绝了",
+				"expired": "已过期",
+				"failed": "执行失败"
+			},
+			"path": {
+				"allow_mode": "全部放行档",
+				"tool_deny": "工具禁用",
+				"floor": "底线",
+				"quota": "限额",
+				"cooldown": "被拒冷却",
+				"tool_ask": "工具每次问",
+				"tool_allow": "工具放行",
+				"skipped": "免审",
+				"retry_allowed": "重试放行",
+				"insisted": "坚持重提",
+				"stage1": "快速审查",
+				"stage2": "仔细审查",
+				"ask_mode": "每次问我档",
+				"review_failed": "审查失败"
 			}
 		}
 	},

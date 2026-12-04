@@ -74,7 +74,10 @@ export interface GateCard {
 	surface?: string;
 	target?: string;
 	actionDescription?: string;
+	/** 控制面写的理由；确定性路径是英文，显示前经 `localizeGateReason` 本地化。 */
 	reason?: string;
+	/** 判定路径（`floor` / `quota` / `tool_ask` / `ask_mode` / `insisted` / `review_failed` …） */
+	path?: string;
 	floor?: GateFloor;
 	quota?: GateQuota;
 	prominent: boolean;
@@ -172,6 +175,7 @@ export function parseGateCard(req: ExtensionUiRequest): GateCard | null {
 		target: str(o.target),
 		actionDescription: str(o.actionDescription),
 		reason: str(o.reason),
+		path: str(o.path),
 		floor: oneOf(GATE_FLOORS, o.floor),
 		quota: oneOf(GATE_QUOTAS, o.quota),
 		prominent: o.prominent === true,

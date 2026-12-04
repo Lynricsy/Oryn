@@ -9913,6 +9913,11 @@ export interface components {
             provider?: string;
             orbType?: string;
         };
+        /**
+         * @description `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+         * @enum {string}
+         */
+        AssistantMcpServerReason: "stdio" | "oauth" | "command_header" | "unresolved_env" | "invalid_url";
         AssistantMcpServer: {
             name: string;
             /** @enum {string} */
@@ -9921,11 +9926,7 @@ export interface components {
             host?: string;
             /** @description 助手能否使用（传输与鉴权方式受支持） */
             usable: boolean;
-            /**
-             * @description `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
-             * @enum {string}
-             */
-            reason?: "stdio" | "oauth" | "command_header" | "unresolved_env" | "invalid_url";
+            reason?: components["schemas"]["AssistantMcpServerReason"];
             /** @description 不在助手设置的禁用表里 */
             enabled: boolean;
         };
@@ -10046,7 +10047,8 @@ export interface components {
             /** @description 主人标了「不信任注解」 */
             untrusted: boolean;
             tools: components["schemas"]["AssistantGateTool"][];
-            /** @description 取不到工具清单的原因 */
+            reason?: components["schemas"]["AssistantMcpServerReason"];
+            /** @description 开着且可用、但探测工具清单失败的原因（原文）；不可用时不填，原因见 `reason` */
             error?: string;
         };
         AssistantGateToolList: {

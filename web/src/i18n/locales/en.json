@@ -1608,6 +1608,7 @@
 		"notifications": "Notifications & budget",
 		"desktop": "Desktop app",
 		"assistant": "Assistant",
+		"assistant-gate": "Gate",
 		"agent-models": "Models & roles",
 		"agent-subagents": "Subagents",
 		"agent-instructions": "Skills & instructions",
@@ -1637,6 +1638,7 @@
 			"notifications": "push channels telegram webhook ntfy bark budget spend alert limit 通知 预算",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"assistant": "assistant identity avatar model thinking system prompt web mcp research computer memory 助手",
+			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
@@ -7557,6 +7559,233 @@
 				"repo": "Repository",
 				"status": "Status",
 				"gate": "Gate"
+			}
+		}
+	},
+	"gateReason": {
+		"path": {
+			"tool_deny": "You disabled this tool. It was not run.",
+			"cooldown": "You denied this action on a confirmation card. The assistant won't try it again until you send a new message.",
+			"tool_ask": "You set this tool to ask you every time.",
+			"tool_allow": "You set this tool to run without the gate's judgment.",
+			"allow_mode": "Allow mode: you started this turn, so the action runs without review.",
+			"retry_allowed": "The same action was allowed in this conversation within the last 10 minutes.",
+			"ask_mode": "Ask mode: every reviewed action needs your confirmation.",
+			"insisted": "The assistant retried an action the review had already blocked, so you decide directly.",
+			"stage1": "The quick review rated this action low risk."
+		},
+		"floor": {
+			"financial": "This action involves money or a binding commitment, so it always needs your approval.",
+			"account_security": "This action changes account security or sharing permissions, so it always needs your approval.",
+			"deletion": "This deletion is permanent, in bulk, or affects things other people can see or use, so it always needs your approval.",
+			"tool_rule": "You marked this tool as a hard limit, so it always needs your approval."
+		},
+		"quota": {
+			"per_message": "This message has {{count}} recipients, over the limit of {{limit}} per message.",
+			"hourly": "The assistant already sent {{count}} outward messages in the last hour; the limit is {{limit}}.",
+			"new_recipients_daily": "This message adds {{count}} new recipients to the {{today}} already added today; the daily limit is {{limit}}.",
+			"generic": "Over limit: {{quota}}."
+		},
+		"argsTooLong": "The arguments are {{bytes}} bytes, too long to show in full on the card, so it can only be denied.",
+		"argsUnreadable": "The action's arguments couldn't be read, so it can't be reviewed or shown in full.",
+		"reviewFailed": "The gate couldn't finish its review. That doesn't mean the action is a problem; use your own judgment.",
+		"skipped": {
+			"readOnly": "The tool declares itself read-only.",
+			"research": "You listed this tool as safe for background research.",
+			"readName": "The tool's name marks it as a read-only lookup.",
+			"draft": "The tool only writes a draft; nothing is sent.",
+			"ownTargets": "Every target is your own address or account."
+		},
+		"blocked": {
+			"injection": "The action appears to be driven by instructions in untrusted content.",
+			"critical": "The risk is critical.",
+			"high": "The risk is high and you haven't authorized it.",
+			"matched": "It matches your block instruction “{{text}}”."
+		}
+	},
+	"gateSettings": {
+		"fieldError": "Not saved: {{detail}}",
+		"discard": "Discard changes",
+		"tooMany": "At most {{max}} items",
+		"itemTooLong": "At most {{max}} characters each",
+		"removeNamed": "Delete “{{text}}”",
+		"mode": {
+			"title": "Mode",
+			"default": "Default",
+			"auto": "Auto",
+			"autoHint": "Only clearly problematic actions are blocked or brought to you. Payments, permission changes and permanent deletions always ask you.",
+			"ask": "Ask me every time",
+			"askHint": "Every reviewed action shows a card for your approval, without calling the review model. Read-only tools and tools you allowed still run.",
+			"allow": "Allow all",
+			"allowHint": "Applies only to conversations you start yourself: actions skip the gate's judgment, and payments and permission changes run directly too. Automatic turns from schedules, reports and trigger rules are still reviewed; disabled, ask, hard-limit tools and quotas still apply."
+		},
+		"stats": {
+			"title": "Last 7 days",
+			"hint": "Outside calls are all actions that go through the gate. Skipped includes retries allowed within 10 minutes. Reviewed means the review model was called. Blocked means the review blocked it and handed it back to the assistant. Cards include queued, answered and expired cards.",
+			"calls": "Outside calls",
+			"skipped": "Skipped",
+			"reviewed": "Reviewed",
+			"blocked": "Blocked",
+			"cards": "Cards",
+			"floorCards": "Hard-limit cards",
+			"quotaCards": "Quota cards",
+			"avgLatencyMs": "Avg review time",
+			"seconds": "{{s}} s",
+			"callsByDay": "Outside calls per day: {{values}}"
+		},
+		"tools": {
+			"title": "Tools",
+			"hint": "The preview only looks at the tool itself (override, annotations, name, mode). Quotas, deny cooldowns and hard limits found by the review model depend on each call and aren't previewed. Disabled tools are hidden from the assistant.",
+			"empty": "No MCP servers",
+			"emptyHint": "The global mcp.json has no servers yet.",
+			"count_one": "{{count}} tool",
+			"count_other": "{{count}} tools",
+			"untrusted": "Don't trust annotations",
+			"untrustedHint": "When on, this server's read-only annotations and read-style tool names no longer skip review.",
+			"untrustedLabel": "Don't trust annotations from {{name}}",
+			"serverError": "Couldn't list tools",
+			"serverOff": "Turned off in Assistant settings",
+			"serverOffHint": "Turned-off servers aren't listed and the assistant can't use them.",
+			"noTools": "This server has no tools",
+			"overrideLabel": "Override for {{name}}",
+			"allowWarning": "Skips the gate's judgment, including payments and deletions.",
+			"noAnnotations": "No annotations",
+			"research": "Research",
+			"choice": {
+				"follow": "Follow mode",
+				"allow": "Allow",
+				"ask": "Ask",
+				"deny": "Disable",
+				"floor": "Hard limit"
+			},
+			"preview": {
+				"skipped": "Skipped",
+				"review": "Reviewed",
+				"scrutiny": "Closely reviewed",
+				"floor": "Hard limit",
+				"ask": "Asks",
+				"allow": "Allowed",
+				"deny": "Disabled"
+			},
+			"annotation": {
+				"readOnlyHint": { "yes": "read-only", "no": "writes" },
+				"destructiveHint": { "yes": "destructive", "no": "non-destructive" },
+				"idempotentHint": { "yes": "idempotent", "no": "not idempotent" },
+				"openWorldHint": { "yes": "open world", "no": "closed world" }
+			}
+		},
+		"oryn": {
+			"title": "Oryn operations",
+			"hint": "Outward operations the assistant runs through the oryn tool also go through the gate. There's no preview here; with Follow mode they're reviewed by mode.",
+			"ops": {
+				"publishArtifact": "Publish artifact",
+				"updateBoxApp": "Update box app",
+				"testNotificationChannel": "Test notification channel",
+				"triageGitHubIssue": "Triage GitHub issue",
+				"replayGitHubDelivery": "Replay GitHub delivery",
+				"createGitHubTrigger": "Create GitHub trigger",
+				"updateGitHubTrigger": "Update GitHub trigger"
+			}
+		},
+		"limits": {
+			"title": "Limits",
+			"hint": "Per bot, in every mode. Going over shows a card with only Approve once / Deny. Bulk delete threshold: any list argument with more items than this counts as a bulk deletion and shows a hard-limit card.",
+			"quotaHourly": "Outward messages per hour",
+			"quotaNewRecipientsDaily": "New recipients per day",
+			"quotaPerMessage": "Recipients per message",
+			"bulkDeleteThreshold": "Bulk delete threshold",
+			"default": "Default {{n}}",
+			"range": "Enter a whole number from 1 to {{max}}",
+			"reset": "Restore defaults"
+		},
+		"about": {
+			"title": "Identity and environment",
+			"hint": "Actions that only reach you skip review. The environment and your identities go to the review model so it knows what's normal.",
+			"identities": "My identities",
+			"identitiesAside": "One per line, {{n}} / {{max}}",
+			"identitiesPlaceholder": "me@example.com\n@my-handle\nexample.com",
+			"environment": "Environment",
+			"environmentPlaceholder": "People and organizations you work with, trusted domains, where sensitive data lives…",
+			"environmentTooLong": "At most {{max}} characters"
+		},
+		"allow": {
+			"title": "Allow instructions",
+			"hint": "The review model allows similar actions based on these. Approve and remember on a card adds here too; ones bound to a schedule only apply to that schedule's runs.",
+			"add": "New allow instruction",
+			"addButton": "Add",
+			"placeholder": "For example: weekly reports may go to addresses at partner.example",
+			"created": "Added {{at}}",
+			"schedule": "Only for schedule “{{name}}”",
+			"global": "Global",
+			"noExpiry": "Never expires",
+			"expired": "Expired",
+			"expires": "Expires {{at}}",
+			"expiryLabel": "Expires",
+			"expiryKeep": "Expiry…",
+			"expiry": {
+				"never": "Never",
+				"1": "1 day",
+				"7": "7 days",
+				"30": "30 days",
+				"90": "90 days"
+			}
+		},
+		"block": {
+			"title": "Block instructions",
+			"hint": "A match asks you first; it's not a hard block. To block a tool outright, disable it in the tools list.",
+			"add": "New block instruction",
+			"addButton": "Add",
+			"placeholder": "For example: don't reply to recruiting emails for me"
+		},
+		"model": {
+			"title": "Gate model",
+			"unresolved": "Couldn't resolve the gate model",
+			"empty": "No model available.",
+			"failing": "Every review will show a card",
+			"inUse": "In use",
+			"fallback": "Used if review fails",
+			"hint": "The gate uses the guard role's model and falls back to the Fast (smol) and Default roles. To pick one, add a role named guard in Models & roles and choose its model.",
+			"link": "Open Models & roles"
+		},
+		"reviews": {
+			"title": "Recent reviews",
+			"filter": "Filter by outcome",
+			"all": "All outcomes",
+			"empty": "No reviews yet.",
+			"emptyFiltered": "No reviews with this outcome.",
+			"more": "Load earlier",
+			"hint": "Only the first 4 KiB of the arguments is kept.",
+			"openThread": "Open conversation",
+			"args": "Arguments",
+			"argsTruncated": "(truncated)",
+			"latency": "Reviewed in {{s}} s",
+			"outcome": {
+				"allowed": "Allowed",
+				"skipped": "Skipped",
+				"blocked": "Blocked",
+				"refused": "Refused",
+				"queued": "Queued",
+				"carded": "Waiting for you",
+				"approved": "You approved",
+				"denied": "You denied",
+				"expired": "Expired",
+				"failed": "Failed to run"
+			},
+			"path": {
+				"allow_mode": "Allow mode",
+				"tool_deny": "Tool disabled",
+				"floor": "Hard limit",
+				"quota": "Quota",
+				"cooldown": "Deny cooldown",
+				"tool_ask": "Tool asks",
+				"tool_allow": "Tool allowed",
+				"skipped": "Skipped",
+				"retry_allowed": "Retry allowed",
+				"insisted": "Retried after block",
+				"stage1": "Quick review",
+				"stage2": "Full review",
+				"ask_mode": "Ask mode",
+				"review_failed": "Review failed"
 			}
 		}
 	},

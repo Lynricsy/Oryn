@@ -521,6 +521,27 @@ func (e AssistantGateToolDecision) Valid() bool {
 	}
 }
 
+// Defines values for AssistantMcpServerTransport.
+const (
+	McpTransportHTTP  AssistantMcpServerTransport = "http"
+	McpTransportSse   AssistantMcpServerTransport = "sse"
+	McpTransportStdio AssistantMcpServerTransport = "stdio"
+)
+
+// Valid indicates whether the value is a known member of the AssistantMcpServerTransport enum.
+func (e AssistantMcpServerTransport) Valid() bool {
+	switch e {
+	case McpTransportHTTP:
+		return true
+	case McpTransportSse:
+		return true
+	case McpTransportStdio:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantMcpServerReason.
 const (
 	McpReasonCommandHeader AssistantMcpServerReason = "command_header"
@@ -542,27 +563,6 @@ func (e AssistantMcpServerReason) Valid() bool {
 	case McpReasonStdio:
 		return true
 	case McpReasonUnresolvedEnv:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AssistantMcpServerTransport.
-const (
-	McpTransportHTTP  AssistantMcpServerTransport = "http"
-	McpTransportSse   AssistantMcpServerTransport = "sse"
-	McpTransportStdio AssistantMcpServerTransport = "stdio"
-)
-
-// Valid indicates whether the value is a known member of the AssistantMcpServerTransport enum.
-func (e AssistantMcpServerTransport) Valid() bool {
-	switch e {
-	case McpTransportHTTP:
-		return true
-	case McpTransportSse:
-		return true
-	case McpTransportStdio:
 		return true
 	default:
 		return false
@@ -6593,10 +6593,13 @@ type AssistantGateServer struct {
 	// Enabled 主人没有在助手设置里关掉它
 	Enabled bool `json:"enabled"`
 
-	// Error 取不到工具清单的原因
-	Error *string             `json:"error,omitempty"`
-	Name  string              `json:"name"`
-	Tools []AssistantGateTool `json:"tools"`
+	// Error 开着且可用、但探测工具清单失败的原因（原文）；不可用时不填，原因见 `reason`
+	Error *string `json:"error,omitempty"`
+	Name  string  `json:"name"`
+
+	// Reason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+	Reason *AssistantMcpServerReason `json:"reason,omitempty"`
+	Tools  []AssistantGateTool       `json:"tools"`
 
 	// Untrusted 主人标了「不信任注解」
 	Untrusted bool `json:"untrusted"`
@@ -6759,9 +6762,6 @@ type AssistantMcpServer struct {
 	Usable bool `json:"usable"`
 }
 
-// AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
-type AssistantMcpServerReason string
-
 // AssistantMcpServerTransport defines model for AssistantMcpServer.Transport.
 type AssistantMcpServerTransport string
 
@@ -6769,6 +6769,9 @@ type AssistantMcpServerTransport string
 type AssistantMcpServerList struct {
 	Servers []AssistantMcpServer `json:"servers"`
 }
+
+// AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+type AssistantMcpServerReason string
 
 // AssistantMcpTool defines model for AssistantMcpTool.
 type AssistantMcpTool struct {

@@ -227,6 +227,21 @@ export class RealtimeClient {
 		for (const cb of [...this.assistantIdentityListeners]) cb();
 	}
 
+	/** 守门人设置变更的监听者（M42）：收到 `assistant.gate.changed` 与每次连接建立时调用。 */
+	private readonly assistantGateListeners = new Set<() => void>();
+
+	/** 订阅「守门人设置可能变了」（另一端改了设置、批准并记住追加了允许说明）；连接（重新）建立时也通知。返回取消订阅。 */
+	onAssistantGateChanged(cb: () => void): () => void {
+		this.assistantGateListeners.add(cb);
+		return () => {
+			this.assistantGateListeners.delete(cb);
+		};
+	}
+
+	private emitAssistantGateChanged() {
+		for (const cb of [...this.assistantGateListeners]) cb();
+	}
+
 	/** 沙箱变更的监听者（M30）：收到 `sandboxes.changed` 时带线程 id，每次连接建立时带 null（全部重拉）。 */
 	private readonly sandboxesListeners = new Set<
 		(threadId: string | null) => void
@@ -608,6 +623,7 @@ export class RealtimeClient {
 			this.emitProjectTodosChanged(null);
 			this.emitBoxesChanged();
 			this.emitAssistantIdentityChanged();
+			this.emitAssistantGateChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
 			this.emitBrowserRelayClients(null);
@@ -952,6 +968,9 @@ export class RealtimeClient {
 				return;
 			case "assistant.identity.changed":
 				this.emitAssistantIdentityChanged();
+				return;
+			case "assistant.gate.changed":
+				this.emitAssistantGateChanged();
 				return;
 			case "sandboxes.changed":
 				this.emitSandboxesChanged(msg.threadId);

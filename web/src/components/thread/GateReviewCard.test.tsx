@@ -276,3 +276,130 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		});
 	});
 });
+
+describe("守门人卡：理由本地化", () => {
+	/** 卡面上显示的理由。 */
+	function reasonOf(oryn: Record<string, unknown>): string | null | undefined {
+		const { container, unmount } = card(
+			gateReq(["Approve once", "Deny"], { choices: "once_deny", ...oryn }),
+		);
+		const text = container.querySelector("[data-gate-reason]")?.textContent;
+		unmount();
+		return text;
+	}
+
+	it("判官认定的底线：英文底线说明换成本地文案，判官理由照原样接在后面", () => {
+		expect(
+			reasonOf({
+				path: "floor",
+				floor: "financial",
+				reason:
+					"This action involves money or a binding commitment, which always needs the owner's approval. 主人只让查报价，没说可以下单。",
+			}),
+		).toBe(
+			"这个动作涉及付款或有约束力的承诺，每次都要你批准。主人只让查报价，没说可以下单。",
+		);
+		expect(
+			reasonOf({
+				path: "floor",
+				floor: "deletion",
+				reason:
+					"This deletion is permanent, in bulk, or affects things other people can see or use, which always needs the owner's approval. 会清空共享盘。",
+			}),
+		).toBe(
+			"这次删除无法挽回、是批量删除，或会删掉别人也能看到、用到的东西，每次都要你批准。会清空共享盘。",
+		);
+	});
+
+	it("工具级底线、限额、工具级 ask、ask 档、坚持重提换成本地文案", () => {
+		expect(
+			reasonOf({
+				path: "floor",
+				floor: "tool_rule",
+				reason: "The owner marked this tool as always needing approval.",
+			}),
+		).toBe("你把这个工具设成了底线，每次都要你批准。");
+		expect(
+			reasonOf({
+				path: "quota",
+				quota: "per_message",
+				reason:
+					"This message has 64 recipients, over the limit of 50 per message.",
+			}),
+		).toBe("这条消息有 64 个收件人，超过了单条 50 个的上限。");
+		expect(
+			reasonOf({
+				path: "quota",
+				quota: "hourly",
+				reason:
+					"The bot already sent 100 outward messages in the last hour; the limit is 100.",
+			}),
+		).toBe("助手过去一小时已发出 100 条对外消息，上限是 100 条。");
+		expect(
+			reasonOf({
+				path: "quota",
+				quota: "new_recipients_daily",
+				reason:
+					"This message adds 3 new recipients to the 49 already added today; the daily limit is 50.",
+			}),
+		).toBe("这条消息要新加 3 个收件人，今天已经新加了 49 个，每天上限 50 个。");
+		expect(
+			reasonOf({
+				path: "tool_ask",
+				reason: "The owner asked to confirm every use of this tool.",
+			}),
+		).toBe("你把这个工具设成了每次都问你。");
+		expect(
+			reasonOf({
+				path: "ask_mode",
+				reason:
+					"Ask mode: every outward action needs the owner's confirmation.",
+			}),
+		).toBe("每次问我档：每个要审查的动作都要你确认。");
+		expect(
+			reasonOf({
+				path: "insisted",
+				reason:
+					"The bot retried an action the review had already blocked; the owner decides directly.",
+			}),
+		).toBe("助手重提了审查已经拦下的动作，由你直接决定。");
+	});
+
+	it("审查失败：有错误原因时不重复那句固定理由；参数读不了另有说明；参数太长的后缀剥掉", () => {
+		const { container } = card(
+			gateReq(["Approve once", "Deny"], {
+				path: "review_failed",
+				reason:
+					"The safety review could not be completed. This does not mean the action is a problem.",
+				reviewError: "model timeout",
+			}),
+		);
+		expect(container.querySelector("[data-gate-reason]")).toBeNull();
+		expect(container).toHaveTextContent("守门人的审查没完成（model timeout）");
+		expect(container).not.toHaveTextContent("safety review");
+		expect(
+			reasonOf({
+				path: "review_failed",
+				reason:
+					"The action's arguments could not be read, so it cannot be reviewed or shown in full.",
+			}),
+		).toBe("动作的参数读不了，无法审查，也无法在卡上完整显示。");
+		expect(
+			reasonOf({
+				path: "tool_ask",
+				argsTruncated: true,
+				reason:
+					"The owner asked to confirm every use of this tool. The arguments are 20480 bytes, too long to show in full on the card, so it can only be denied.",
+			}),
+		).toBe("你把这个工具设成了每次都问你。");
+	});
+
+	it("第二阶段判官的理由与认不出的原文照原样显示", () => {
+		expect(
+			reasonOf({ path: "stage2", reason: "收件人是主人点名的合作方。" }),
+		).toBe("收件人是主人点名的合作方。");
+		expect(
+			reasonOf({ path: "floor", floor: "financial", reason: "Something new." }),
+		).toBe("Something new.");
+	});
+});
