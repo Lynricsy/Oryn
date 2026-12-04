@@ -705,8 +705,9 @@ function upsertSubagent(
 	const sub: SubagentLive = {
 		key,
 		index,
-		updatedAt: Date.now(),
 		...prev,
+		// 每一帧都刷新：信息面板按它判断子 agent 结束（或复活后再结束）多久了
+		updatedAt: Date.now(),
 		id: id ?? prev?.id,
 		agent: str(payload.agent) ?? prev?.agent,
 		description: str(payload.description) ?? prev?.description,

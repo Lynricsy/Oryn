@@ -806,12 +806,14 @@ function SubagentSection({ threadId }: { threadId: string }) {
 		(n) => states.get(n.row.key) === "running",
 	).length;
 	const settled = useSettled(
-		`${threadId}:subagents`,
+		threadId,
+		"subagents",
 		nodes.map((n) => {
 			const state = states.get(n.row.key);
 			return {
 				key: n.row.key,
 				active: state === "running" || state === "pending",
+				endedAt: n.row.updatedAt,
 			};
 		}),
 	);

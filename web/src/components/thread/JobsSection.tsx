@@ -87,7 +87,8 @@ export function JobsSection({ threadId }: { threadId: string }): ReactNode {
 				(b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0),
 		);
 	const settled = useSettled(
-		`${threadId}:jobs`,
+		threadId,
+		"jobs",
 		shown.map((j) => ({
 			key: j.key,
 			active: j.status === "running",

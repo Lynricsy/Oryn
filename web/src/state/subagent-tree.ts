@@ -23,6 +23,10 @@ export interface SubagentSource {
 	parentSubagentId?: string;
 	/** Core 的原始 `AgentProgress`（实时 `subagent_progress` 帧或快照里的 `progress`）。 */
 	progress?: unknown;
+	/** 实时帧：本页收到它最后一帧的时刻（epoch ms）。 */
+	updatedAt?: number;
+	/** 快照：Core 记的最后更新时刻（epoch ms；复活后随之更新）。 */
+	lastUpdate?: number;
 }
 
 export interface SubagentRow {
@@ -43,6 +47,8 @@ export interface SubagentRow {
 	progress?: SubagentProgress;
 	/** 只有存档的行：为什么只剩保存的转录（见 `SubagentArchiveReason`）。 */
 	archiveReason?: SubagentArchiveReason;
+	/** 在线 / 快照行最后一次活动的时刻（epoch ms）：实时帧的 `updatedAt`，其次快照的 `lastUpdate`。 */
+	updatedAt?: number;
 }
 
 export interface SubagentProgress {
@@ -149,6 +155,8 @@ export function subagentRows(
 		};
 		const progress = progressOf(s.progress);
 		if (progress) row.progress = progress;
+		const updatedAt = s.updatedAt ?? s.lastUpdate;
+		if (updatedAt !== undefined) row.updatedAt = updatedAt;
 		if (saved) row.archive = saved.file;
 		online.push(row);
 	}
