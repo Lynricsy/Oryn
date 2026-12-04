@@ -271,9 +271,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		}
 		req := OrbCreate{
 			Provider: p.Provider, Type: p.Type, ProjectID: p.ProjectID, BrowserProfileID: profileID, ProfileMode: string(p.ProfileMode),
-			GithubIdentity: slot, Automation: s.orbAutomation(ctx, p),
+			GithubIdentity: slot, Automation: s.orbAutomation(ctx, p), Untrusted: p.Untrusted,
 		}
-		// 预热池（M11a）：只给有项目、不选浏览器 Profile 的线程认领（Profile 须在 ready 之前装载，池 orb 早已过了那一步）
+		// 预热池（M11a）：只给有项目、不选浏览器 Profile 的线程认领（Profile 须在 ready 之前装载，池 orb 早已过了那一步）；
+		// 不可信线程不认领（orbs.ClaimPool 对 Untrusted 恒返回 false，M38）
 		var claimed bool
 		if profileID == "" && p.ProjectID != "" {
 			orb, claimed = s.orbs.ClaimPool(ctx, req)

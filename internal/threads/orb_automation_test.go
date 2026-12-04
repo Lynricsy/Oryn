@@ -65,7 +65,7 @@ func (c *recordForkOrbs) Create(_ context.Context, p OrbCreate) (db.Orb, error) 
 	return db.Orb{ID: "orb-copy"}, nil
 }
 
-// M18 6.5：fork copy 新建的 orb 沿用源 orb 的全自动标记。
+// M18 6.5 / M38：fork copy 新建的 orb 沿用源 orb 的全自动与不可信标记。
 func TestForkCopyInheritsAutomation(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir())
@@ -74,7 +74,7 @@ func TestForkCopyInheritsAutomation(t *testing.T) {
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	const src, snap, id = "orb-src", "oryn-snap-auto", "T-fork-auto"
 	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: src, ProviderID: "prov_1", Type: "small", State: "ready",
-		StateChangedAt: 1, TokenHash: "t1", CreatedAt: 1, Automation: new(true)}))
+		StateChangedAt: 1, TokenHash: "t1", CreatedAt: 1, Automation: new(true), Untrusted: new(true)}))
 	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: id, TitleSource: "auto", State: StateProvisioning, SessionDir: "~/.oryn/threads/" + id}))
 	op := forkOp{Stage: forkStageCreateOrb, Src: "T-src", SrcOrb: src, SnapshotID: snap, Type: "small"}
 	_, err = st.DB.Exec(`UPDATE threads SET fork_op = ? WHERE id = ?`, op.bytes(), id)
@@ -94,5 +94,6 @@ func TestForkCopyInheritsAutomation(t *testing.T) {
 	defer orbs.mu.Unlock()
 	require.Len(t, orbs.req, 1)
 	assert.True(t, orbs.req[0].Automation)
+	assert.True(t, orbs.req[0].Untrusted)
 	assert.Equal(t, snap, orbs.req[0].SnapshotID)
 }

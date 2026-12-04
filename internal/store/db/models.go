@@ -867,6 +867,7 @@ type Orb struct {
 	Box                   int64   `json:"box"`
 	SandboxNetwork        *string `json:"sandboxNetwork"`
 	EnvFallback           *string `json:"envFallback"`
+	Untrusted             bool    `json:"untrusted"`
 }
 
 type OrbDesktop struct {
@@ -1097,6 +1098,7 @@ type Project struct {
 	GithubGates             *string `json:"githubGates"`
 	Description             *string `json:"description"`
 	Hosted                  bool    `json:"hosted"`
+	UntrustedCredentials    string  `json:"untrustedCredentials"`
 }
 
 type ProjectPrebuild struct {

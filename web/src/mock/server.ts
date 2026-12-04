@@ -1711,6 +1711,7 @@ export class MockServer {
 				shallowClone: Boolean(b.shallowClone),
 				snapshots: b.snapshots ?? true,
 				warmOrbs: b.warmOrbs ?? 0,
+				untrustedCredentials: [],
 				createdAt: Date.now(),
 				updatedAt: Date.now(),
 			};

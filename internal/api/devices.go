@@ -52,6 +52,12 @@ func requireWeb(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// ownerSession 报告主体是完整网页会话（不含 App 会话、恢复会话）；allowAssistant 时另含全局助手（它的写操作经确认卡，
+// 由主人在场批准）。设备令牌、访问令牌与其它主体一律为假。
+func ownerSession(p auth.Principal, allowAssistant bool) bool {
+	return p.Kind == auth.KindWeb && !p.Recovery && p.DeviceID == "" || allowAssistant && p.Kind == auth.KindAssistant
+}
+
 // requireTokenAdmin 是访问令牌管理接口（M38）的主体守卫：完整网页会话（不含 App 会话、恢复会话）放行，
 // allowAssistant 时另放行全局助手（D4）；设备令牌、访问令牌与其它主体一律 403。返回通过的主体。
 func requireTokenAdmin(w http.ResponseWriter, r *http.Request, allowAssistant bool) (auth.Principal, bool) {
@@ -59,11 +65,25 @@ func requireTokenAdmin(w http.ResponseWriter, r *http.Request, allowAssistant bo
 	if !ok {
 		return auth.Principal{}, false
 	}
-	if p.Kind == auth.KindWeb && !p.Recovery && p.DeviceID == "" || allowAssistant && p.Kind == auth.KindAssistant {
+	if ownerSession(p, allowAssistant) {
 		return p, true
 	}
 	WriteError(w, http.StatusForbidden, "forbidden", "访问令牌只能在已登录的网页上管理")
 	return auth.Principal{}, false
+}
+
+// requireUntrustedCredentialsEditor 是修改项目不可信凭据白名单（ProjectPatch.untrustedCredentials，M38）的主体守卫：
+// 放宽凭据边界只接受完整网页会话与全局助手（确认卡）；否则写出 401/403。
+func requireUntrustedCredentialsEditor(w http.ResponseWriter, r *http.Request) bool {
+	p, ok := principal(w, r)
+	if !ok {
+		return false
+	}
+	if !ownerSession(p, true) {
+		WriteError(w, http.StatusForbidden, "forbidden", "外部触发线程可用的凭据只能在已登录的网页上修改")
+		return false
+	}
+	return true
 }
 
 // GetDevicePairing 返回待批准配对请求的发起方信息（只接受完整网页会话）。

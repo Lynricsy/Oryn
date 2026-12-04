@@ -729,9 +729,10 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 		if err != nil {
 			return err
 		}
-		// M38 补：新 orb 沿用来源的 untrusted（跨计划契约 10）。热换只用这台 orb 自己的快照，不走项目快照或预热池（契约 11）。
+		// 新 orb 沿用来源的 GitHub 身份、全自动与不可信标记（跨计划契约 10，M38）。热换只用这台 orb 自己的快照（SnapshotID
+		// 非空时 orbs 不选用项目快照），也不认领预热池（契约 11）。
 		req := OrbCreate{Type: op.TargetType, ProjectID: deref(src.ProjectID), SnapshotOf: from, SnapshotID: deref(op.SnapshotID),
-			GithubIdentity: src.GithubIdentity, Automation: src.Automation, SwapOp: op.ID}
+			GithubIdentity: src.GithubIdentity, Automation: src.Automation, Untrusted: src.Untrusted, SwapOp: op.ID}
 		o, err := s.orbs.Create(ctx, req)
 		if err != nil {
 			if ctx.Err() != nil {

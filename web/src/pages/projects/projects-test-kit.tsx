@@ -34,6 +34,7 @@ export const ORYN: Project = {
 	shallowClone: false,
 	snapshots: true,
 	warmOrbs: 0,
+	untrustedCredentials: [],
 	icon: "\u{f07d3}",
 	createdAt: 1,
 	updatedAt: 1,
@@ -44,6 +45,7 @@ export const CORE: Project = {
 	shallowClone: true,
 	snapshots: true,
 	warmOrbs: 0,
+	untrustedCredentials: [],
 	createdAt: 2,
 	updatedAt: 2,
 };
@@ -54,6 +56,7 @@ export const LEGACY: Project = {
 	shallowClone: false,
 	snapshots: true,
 	warmOrbs: 0,
+	untrustedCredentials: [],
 	createdAt: 0,
 	updatedAt: 5,
 	archivedAt: 5,

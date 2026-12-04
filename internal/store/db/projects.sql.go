@@ -105,7 +105,7 @@ func (q *Queries) DeleteProject(ctx context.Context, id string) (int64, error) {
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted FROM projects WHERE id = ?1
+SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials FROM projects WHERE id = ?1
 `
 
 func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
@@ -140,12 +140,13 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 		&i.GithubGates,
 		&i.Description,
 		&i.Hosted,
+		&i.UntrustedCredentials,
 	)
 	return i, err
 }
 
 const getProjectByName = `-- name: GetProjectByName :one
-SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted FROM projects WHERE name = ?1
+SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials FROM projects WHERE name = ?1
 `
 
 func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, error) {
@@ -180,12 +181,13 @@ func (q *Queries) GetProjectByName(ctx context.Context, name string) (Project, e
 		&i.GithubGates,
 		&i.Description,
 		&i.Hosted,
+		&i.UntrustedCredentials,
 	)
 	return i, err
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted FROM projects
+SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials FROM projects
 WHERE (CAST(?1 AS BOOLEAN) IS NULL OR (archived_at IS NOT NULL) = CAST(?1 AS BOOLEAN))
 ORDER BY name
 `
@@ -228,6 +230,7 @@ func (q *Queries) ListProjects(ctx context.Context, archived *bool) ([]Project, 
 			&i.GithubGates,
 			&i.Description,
 			&i.Hosted,
+			&i.UntrustedCredentials,
 		); err != nil {
 			return nil, err
 		}
@@ -261,6 +264,22 @@ func (q *Queries) SetProjectHosted(ctx context.Context, arg SetProjectHostedPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setProjectUntrustedCredentials = `-- name: SetProjectUntrustedCredentials :exec
+UPDATE projects SET untrusted_credentials = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetProjectUntrustedCredentialsParams struct {
+	UntrustedCredentials string `json:"untrustedCredentials"`
+	UpdatedAt            int64  `json:"updatedAt"`
+	ID                   string `json:"id"`
+}
+
+// M38: credentials an untrusted orb of this project may use (JSON array of {kind, name}; '[]' = none).
+func (q *Queries) SetProjectUntrustedCredentials(ctx context.Context, arg SetProjectUntrustedCredentialsParams) error {
+	_, err := q.db.ExecContext(ctx, setProjectUntrustedCredentials, arg.UntrustedCredentials, arg.UpdatedAt, arg.ID)
+	return err
 }
 
 const unsetProjectHosted = `-- name: UnsetProjectHosted :execrows

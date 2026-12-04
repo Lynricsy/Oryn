@@ -41,6 +41,7 @@ export const projects: Project[] = [
 		snapshots: true,
 		// 预热 1 台（M11a）：mock 里对应 `POOL_ORB`
 		warmOrbs: 1,
+		untrustedCredentials: [],
 		// 浏览器 Profile「工作账号」（M8；与 `BROWSER_PROFILE_IDS.work` 相同）
 		defaultBrowserProfileId: "bpf_01JCZ8M3W4X5Y6Z7A8B9C0D1P1",
 		createdAt: NOW - 30 * 24 * HOUR,
@@ -55,6 +56,7 @@ export const projects: Project[] = [
 		shallowClone: false,
 		snapshots: true,
 		warmOrbs: 0,
+		untrustedCredentials: [],
 		gitAuthorName: "Oryn Agent",
 		gitAuthorEmail: "agent@oryn.example",
 		createdAt: NOW - 20 * 24 * HOUR,
@@ -68,6 +70,7 @@ export const projects: Project[] = [
 		shallowClone: false,
 		snapshots: true,
 		warmOrbs: 0,
+		untrustedCredentials: [],
 		createdAt: NOW - 120 * 24 * HOUR,
 		updatedAt: NOW - 10 * 24 * HOUR,
 		archivedAt: NOW - 10 * 24 * HOUR,
@@ -89,6 +92,7 @@ export const projects: Project[] = [
 		},
 		snapshots: true,
 		warmOrbs: 0,
+		untrustedCredentials: [],
 		createdAt: NOW - 3 * 24 * HOUR,
 		updatedAt: NOW - 25 * MIN,
 	},

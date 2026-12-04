@@ -69,6 +69,7 @@ func TestCreateUntrustedNoDefaultProfile(t *testing.T) {
 	assert.Empty(t, calls[0].BrowserProfileID)
 	assert.True(t, calls[0].Automation)
 	assert.Equal(t, "agent", calls[0].GithubIdentity)
+	assert.True(t, calls[0].Untrusted, "新 orb 标为不可信（M38 S3a）")
 	assert.Equal(t, []bool{true}, gh.untrusted)
 	row, err := f.st.Q.GetThread(f.ctx, th.ID)
 	require.NoError(t, err)
@@ -80,9 +81,27 @@ func TestCreateUntrustedNoDefaultProfile(t *testing.T) {
 	require.Len(t, prof.explicit, 2)
 	assert.Nil(t, prof.explicit[1])
 	assert.Equal(t, "bpf_default", f.orbs.createCalls()[1].BrowserProfileID)
+	assert.False(t, f.orbs.createCalls()[1].Untrusted)
 	row, err = f.st.Q.GetThread(f.ctx, th.ID)
 	require.NoError(t, err)
 	assert.False(t, row.Untrusted)
+}
+
+// M38 S3a：有项目的不可信线程把 Untrusted 交给 ClaimPool（orbs.ClaimPool 据此不认领），没认领到再建不可信的新 orb。
+func TestCreateUntrustedPassesFlagToPool(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.SetGitHub(&recordingAutomation{})
+	prj := ids.New("prj")
+	require.NoError(t, f.st.Q.CreateProject(f.ctx, db.CreateProjectParams{ID: prj, Name: "w", CreatedAt: 1, UpdatedAt: 1}))
+
+	_, err := f.s.Create(f.ctx, CreateParams{Prompt: "x", ProjectID: prj, Automation: true, Untrusted: true})
+	require.NoError(t, err)
+	f.orbs.mu.Lock()
+	defer f.orbs.mu.Unlock()
+	require.Len(t, f.orbs.claims, 1)
+	assert.True(t, f.orbs.claims[0].Untrusted)
+	require.Len(t, f.orbs.creates, 1)
+	assert.True(t, f.orbs.creates[0].Untrusted)
 }
 
 // M38 S3：没有接入 GitHub（s.gh == nil）时不可信线程失败关闭：github_agent_required，不建 orb、不建线程。
@@ -119,6 +138,7 @@ func TestCreateUntrustedInheritedByChild(t *testing.T) {
 	assert.Empty(t, calls[0].BrowserProfileID)
 	assert.True(t, calls[0].Automation)
 	assert.Equal(t, "agent", calls[0].GithubIdentity)
+	assert.True(t, calls[0].Untrusted)
 	assert.Equal(t, []bool{true}, gh.untrusted)
 	row, err := f.st.Q.GetThread(f.ctx, child.ID)
 	require.NoError(t, err)

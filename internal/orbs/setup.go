@@ -427,6 +427,22 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		}
 		p.GitIdentity = gitIdentity(row.GitName, row.GitEmail)
 	}
+	// 不可信 orb（M38 第 3a 节）：主人凭据只给项目白名单里列出的；没有项目时什么都不给。出站策略随之带上放行集合。
+	var allow []UntrustedCredential
+	if orb.Untrusted {
+		if prj != nil {
+			allow = ParseUntrustedCredentials(prj.UntrustedCredentials)
+		}
+		plan.Egress.Untrusted = true
+		var lookup func(string) (string, bool)
+		if d.Vault != nil {
+			lookup = func(name string) (string, bool) {
+				id, _, ok := d.Vault.Lookup(name)
+				return id, ok
+			}
+		}
+		plan.Egress.Allow = untrustedAllow(allow, lookup)
+	}
 	var resolver agentcfg.Resolver = emptyResolver{}
 	var hosts []string
 	if d.Vault != nil {
@@ -435,21 +451,15 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		if err != nil {
 			return plan, fmt.Errorf("读取 env 密钥: %w", err)
 		}
-		for k, v := range env {
-			p.Env[k] = v
-		}
 		hosts, err = d.Vault.GitHosts()
 		if err != nil {
 			return plan, fmt.Errorf("读取 git 主机: %w", err)
 		}
 		// 项目级条目（M24 阶段 ④）：只给本项目的 orb；env 条目覆盖同名的全局 env 密钥，项目 git 主机并入全局主机。
+		var penv map[string]string
 		if prj != nil {
-			penv, err := d.Vault.ProjectEnv(prj.ID)
-			if err != nil {
+			if penv, err = d.Vault.ProjectEnv(prj.ID); err != nil {
 				return plan, fmt.Errorf("读取项目环境变量: %w", err)
-			}
-			for k, v := range penv {
-				p.Env[k] = v
 			}
 			phosts, err := d.Vault.ProjectGitHosts(prj.ID)
 			if err != nil {
@@ -457,6 +467,12 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 			}
 			hosts = unionHosts(hosts, phosts)
 		}
+		if orb.Untrusted {
+			env, hosts = filterUntrusted(allow, UntrustedEnv, env, hosts)
+			penv, _ = filterUntrusted(allow, UntrustedProjectEnv, penv, nil)
+		}
+		maps.Copy(p.Env, env)
+		maps.Copy(p.Env, penv)
 	}
 	// GitHub（M15）：工作 orb 只要身份槽位可用就下发 gh 登录名（含 uploads.github.com）、/gh/ 路由与整个 github.com 主机的
 	// insteadOf，有没有项目、项目在哪个主机都一样；git 与 gh 都经出站代理注入 OAuth 令牌，不需要 PAT。runner（planRunner）
@@ -486,9 +502,17 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		plan.Egress.GitRepos[projectRepo.host] = []string{egress.NormalizeRepo(projectRepo.path)}
 	}
 	if d.Home != nil {
-		home, rendered, _, err := d.renderHome(resolver, agentcfg.RenderOptions{EnvConsent: d.envConsent(ctx)}, nil)
+		opts := agentcfg.RenderOptions{EnvConsent: d.envConsent(ctx)}
+		if orb.Untrusted {
+			// 不可信 orb 的模型访问只走出站代理（/llm/）：环境变量降级会把真实的模型密钥放进 orb，关掉
+			opts = agentcfg.RenderOptions{NoEnvFallback: true}
+		}
+		home, rendered, _, err := d.renderHome(resolver, opts, nil)
 		if err != nil {
 			return plan, err
+		}
+		if orb.Untrusted {
+			home = filterUntrustedMCP(home, allow)
 		}
 		p.OmpHome = home
 		plan.EnvFallback = slices.Sorted(slices.Values(rendered.EnvProviders))
@@ -506,6 +530,9 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		cfg, err := ProjectConfigOf(d.Projects, prj.ID)
 		if err != nil {
 			return plan, err
+		}
+		if orb.Untrusted {
+			cfg.Files = filterUntrustedMCP(cfg.Files, allow)
 		}
 		p.ProjectConfig = cfg
 	}

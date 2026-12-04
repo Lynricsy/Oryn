@@ -536,6 +536,23 @@ access_tokens:
 - `internal/api/threads.go` 的 `threadErrStatus` 增加 `github_agent_required → 409`。`*github.Error` 的映射留给 S5 的对外处理器（计划第 3 节最后一句）。
 - 测试 `internal/threads/untrusted_test.go`：拒绝显式 Profile、已有 orb、runner、非全自动；不走项目默认 Profile（记录桩按 `ResolveForNewOrb` 语义解析）且行上 `untrusted = 1`；`gh == nil` 失败关闭、不建 orb 也不建线程；父线程不可信时子线程继承（父 orb 本身不是全自动、身份是 user）；`TurnSettled` 在 orb 冻结、消息排队、状态仍是 `idle` 时为假。
 
+### S3a 不可信 orb 的凭据边界
+
+- 迁移 `0095_untrusted_credentials.sql`（计划写的 0094 已被 S1 用掉，按契约 1 顺延）：`orbs.untrusted`、`projects.untrusted_credentials`。查询：`CreateOrb` 增加 `untrusted`（narg，缺省 0），新增 `SetProjectUntrustedCredentials`。
+- `orbs.CreateParams.Untrusted` / `threads.OrbCreate.Untrusted`。`orbs.Create` 在 `SnapshotOf` 的来源 orb 不可信时一律置真（读来源出错且不是「不存在」时失败关闭），所以 fork copy、M37 热换、M39 恢复都沿用来源；`durable.go`（fork copy）与 `swap.go`（热换，契约 10）另外显式传 `src.Untrusted`。`Untrusted` 加 `Pool` / `Prebuild` 回 `ErrInvalidState`。契约 11：热换带 `SnapshotID`，`pickProjectSnapshot` 本就不选用项目快照，也不调 `ClaimPool`，确认无需改动；`TestSwapHappyPath` 加了「不可信来源热换后新 orb `untrusted=1`、镜像是本 orb 的快照」两条断言。
+- 可信磁盘：`ClaimPool` 对 `Untrusted` 返回未认领；`pickProjectSnapshot` 对 `Untrusted` 只算哈希（不选用、不退役、不触发 `PrebuildKick`）；`snapshotSource` 对 `orb.untrusted` 返回不参与，`mayPublish` 与 `afterSetupSnapshot` 随之为否。
+- 新文件 `internal/orbs/untrusted.go`：种类常量、`UntrustedCredential`、`EncodeUntrustedCredentials`（校验、git 主机转小写、`memory` 名字置空、去重排序、至多 200 条）、`ParseUntrustedCredentials`（解析失败按空白名单）、`filterUntrusted`、`untrustedAllow`、`filterUntrustedMCP`。与计划的出入：
+  - `filterUntrusted` 多一个 `envKind` 参数：全局 env（`env`）与项目环境变量（`project_env`）是两种种类，要分别过滤后再合并（项目覆盖全局的顺序不变）。
+  - 计划没提的两处凭据也一并关掉：不可信 orb 渲染 omp-home 时用 `NoEnvFallback`（环境变量降级会把真实模型密钥放进 orb；模型访问只走 `/llm/`）；omp-home 与项目层配置里的 `mcp.json` 只保留白名单里的 MCP 服务器（服务器的地址与请求头可能写着主人的凭据；解析不了整个不下发）。
+  - 工作 orb 的出站策略没有 `/mcp/` 路由（只有协调宿主有），`Allow.MCP` 恒为空；egress 的 `/mcp/` 判定作为纵深防御保留。
+- `planSetup`（`DefaultSetup.plan`）：`orb.Untrusted` 时 env、项目环境变量、Git 主机按白名单过滤，托管仓库条目照常；`plan.Egress.Untrusted = true`，`Allow` 由白名单生成（`proxy_secret` 名字经 `Vault.Lookup` 换成密钥 id，`git_host` 小写，`memory`）。可信 orb 的结果不受白名单影响（测试逐字段比较）。白名单不进项目配置哈希。
+- egress：`Policy.Untrusted` 与 `Policy.Allow egress.UntrustedAllow{SecretIDs, GitHosts, MCP, Memory}`，错误码 `egress.CodeUntrustedDenied = "untrusted_credential_denied"`。模型路由上 provider 自己的 apiKey 照常，host-bound 占位符不在 `SecretIDs` 里时不替换、回 403 JSON（不转发）；git 令牌只给 `GitHosts` 里的主机，github.com 在 GitHub 集成开放时（Agent 槽位）照常；`/mcp/` 在核对助手凭据之前判定；`/memory/` 要 `Memory`。`substitute` 多返回一个 `untrustedDenied`。
+- API：`Project.untrustedCredentials`（必填，恒为数组，只有名字）与 `ProjectPatch.untrustedCredentials`（整体替换，`[]` 清空，省略不改），schema `UntrustedCredential` / `UntrustedCredentialKind`。处理器：给了该字段时只接受完整网页会话或全局助手（新守卫 `requireUntrustedCredentialsEditor`，与 `requireTokenAdmin` 共用新抽出的 `ownerSession`），校验失败回 400；写入后与门禁一样 `InvalidateProjectPolicies`。`make gen` 后 `SecretMode` 的枚举常量因与新枚举的 `env` 同名被改名为 `SecretModeEnv` / `SecretModeProxy`，`cmd/oryn/secrets.go` 与其测试随之迁移。
+- 助手策略：`updateProject` 仍是 write，`ConfirmWhen` 扩到 `githubGates` 或 `untrustedCredentials` 出现时走确认卡（计划写 opConfirm；按操作定级不变，计数不变）。
+- 前端：项目设置「环境」末尾新增 `UntrustedCredentialsCard`（全局 env / proxy 密钥、Git 令牌主机、项目环境变量、MCP 服务器、记忆，逐项勾选，默认全不勾；已勾选但条目已删除的仍列出），中英 i18n `projectSettings.untrusted.*`；mock 的项目建出带 `untrustedCredentials: []`，PATCH 走通用合并；fixtures 补字段；`ProjectSettingsPage.test.tsx` 的环境表单保存改用 `saveEnvForm()`（页面上多了一个「保存」）。
+- 文档：`docs/features.md`（Webhook 不可信一节、公开的自动化入口）、`internal/coord/userdocs/guide/projects/secrets.md`。
+- 测试：`internal/orbs/setup_untrusted_test.go`（setup 过滤与放行集合、编码校验、mcp.json 过滤、池不认领、项目快照不选用不发布、不触发预构建、快照派生沿用）、`internal/egress/untrusted_test.go`（proxy 占位符、`/mcp/`、`/memory/`、git 主机）、`internal/threads/untrusted_test.go` 补 `Untrusted` 传给建 orb 与 `ClaimPool`、`orb_automation_test.go` 的 fork copy 沿用、`swap_test.go`、`internal/api/untrusted_credentials_test.go`、`web/.../UntrustedCredentialsCard.test.tsx`。
+
 ### S4 规格、生成与令牌管理接口
 
 - `schema/openapi.yaml`：安全方案 `accessTokenBearer`，tag `access-tokens` 与 `external`，八个操作及其 schema（`AccessTokenId`、`AccessTokenIdPath`、`AccessTokenScope`、`AccessToken*`、`External*`），`Error.code` 补上 M38 的错误码（含 S2 已经在返回的 `token_forbidden`、`insufficient_scope`、`token_limit`、`token_not_allowed`）。

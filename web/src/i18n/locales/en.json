@@ -6882,6 +6882,19 @@
 			"noneTitle": "Not a GitHub repository",
 			"noneBody": "Set the repository URL to https://github.com/<owner>/<repo> to configure event forwarding, triggers and push gates here.",
 			"editRepo": "Change repository URL"
+		},
+		"untrusted": {
+			"title": "Credentials for externally triggered threads",
+			"intro": "Threads created by access tokens and webhooks (and the child threads they start) are driven by outside input. By default they get none of your credentials: only models, GitHub through the Agent account and this project's hosted repository. Checked items are injected into those threads' orbs, and the thread content may be readable from outside, so check only what is needed. The egress proxy applies changes immediately; environment variables and Git hosts take effect at the orb's next setup or wake.",
+			"memory": "Owner memory",
+			"kinds": {
+				"env": "Global environment secrets",
+				"project_env": "This project's environment variables",
+				"git_host": "Git host tokens",
+				"proxy_secret": "Proxy-mode secrets",
+				"mcp": "MCP servers",
+				"memory": "Memory"
+			}
 		}
 	},
 	"projectSecrets": {
