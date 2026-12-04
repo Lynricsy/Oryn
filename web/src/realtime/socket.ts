@@ -1065,17 +1065,7 @@ export class RealtimeClient {
 				const { breakdown } = await this.cmd(threadId, {
 					type: "get_context_report",
 				});
-				if (!breakdown) return;
-				const { usedTokens: tokens, contextWindow } = breakdown;
-				this.enqueue(threadId, {
-					type: "context",
-					// 与 omp `getContextUsage` 同一口径（同一个 usedTokens 计算）
-					contextUsage: {
-						tokens,
-						contextWindow,
-						percent: contextWindow > 0 ? (tokens / contextWindow) * 100 : 0,
-					},
-				});
+				if (breakdown) this.enqueue(threadId, { type: "context", breakdown });
 			} else if (effect === "refresh_commands") {
 				const data = await this.cmd(threadId, {
 					type: "get_available_commands",

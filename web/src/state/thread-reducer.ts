@@ -15,6 +15,7 @@ import type {
 	WsEntries,
 	WsThreadSnapshot,
 } from "../api/client";
+import type { ContextBreakdown } from "../lib/context-segments";
 import {
 	filterUnmatchedOptimistic,
 	type OptimisticAttachmentMeta,
@@ -252,6 +253,11 @@ export interface ThreadViewState {
 	/** 已见 `agent_start` 且尚无终结的 `agent_end`。 */
 	running: boolean;
 	state: SessionState | null;
+	/**
+	 * 回合进行中按帧拉取的 `get_context_report` 分项（与同一次拉取写回的 `state.contextUsage` 成对）；
+	 * 其 `usedTokens` 不等于当前 `state.contextUsage.tokens` 时已过时，由信息面板自行重取。
+	 */
+	contextBreakdown: ContextBreakdown | null;
 	queue: QueueSnapshot | null;
 	/** 最近一次 `queue_update`（新版对象格式）或 `get_queue` 结果（带 id，可编辑 / 移动 / 删除）。 */
 	queueItems: RpcGetQueueResult | null;
@@ -316,6 +322,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		liveSuppressed: false,
 		running: false,
 		state: null,
+		contextBreakdown: null,
 		queue: null,
 		queueItems: null,
 		optimisticQueue: [],
@@ -1435,8 +1442,9 @@ export function btwHistoryFrames(
 
 /**
  * 某帧之后需要主动向 agent 拉取的数据（副作用由 store 执行）。`refresh_context`：omp 不推送上下文用量，
- * `get_state` 只在回合结束等时机重取；长回合里每轮（`turn_end`）改取轻量的 `get_context_report`，
- * 只更新 `state.contextUsage`，否则信息面板、输入坞显示的是回合开始时的旧值。
+ * `get_state` 只在回合结束等时机重取；回合进行中，助手消息落地（新的 provider 锚点，其后才执行工具）与
+ * 每轮结束（工具结果已进上下文）时改取轻量的 `get_context_report`，整份报告一并写回，
+ * 否则信息面板、输入坞显示的是回合开始时的旧值。
  */
 export type FrameEffect =
 	| "refresh_state"
@@ -1457,6 +1465,10 @@ export function effectsOf(frame: OmpFrame): FrameEffect[] {
 			return ["refresh_state"];
 		case "turn_end":
 			return ["refresh_context"];
+		case "message_end":
+			return isRecord(frame.message) && frame.message.role === "assistant"
+				? ["refresh_context"]
+				: [];
 		case "tool_execution_end":
 			return frame.toolName === "todo" ? ["refresh_state"] : [];
 		case "queue_update": {

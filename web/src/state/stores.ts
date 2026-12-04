@@ -15,7 +15,8 @@ import {
 	type WsThreadSnapshot,
 } from "../api/client";
 import type { OptimisticAttachmentMeta } from "../lib/queue-message";
-import type { ContextUsage, ImageContent, SessionState } from "../omp/types";
+import type { ContextBreakdown } from "../lib/context-segments";
+import type { ImageContent, SessionState } from "../omp/types";
 import {
 	applyAgentStatus,
 	applyEntries,
@@ -149,8 +150,8 @@ export type ThreadMessage =
 	| { type: "orb"; orb: Orb }
 	| { type: "thread"; thread: Thread }
 	| { type: "state"; state: SessionState }
-	/** 只更新 `state.contextUsage`（回合进行中的 `get_context_report`）；state 还没取到时忽略。 */
-	| { type: "context"; contextUsage: ContextUsage };
+	/** 回合进行中的 `get_context_report`：整份分项入库，并据其 `usedTokens` 改写 `state.contextUsage`（state 还没取到时只存分项）。 */
+	| { type: "context"; breakdown: ContextBreakdown };
 
 export interface ThreadStore extends ThreadViewState {
 	/** 最近一次 `thread.snapshot` 的 lastSeq（本次订阅的补发目标）：本地 `lastSeq` 追上它即补发完毕。 */
@@ -198,10 +199,22 @@ export function reduceThread(
 				state: m.state,
 				running: m.state.isStreaming || (s.running && !m.state.isSettled),
 			};
-		case "context":
-			return s.state
-				? { ...s, state: { ...s.state, contextUsage: m.contextUsage } }
-				: s;
+		case "context": {
+			const { usedTokens: tokens, contextWindow } = m.breakdown;
+			return {
+				...s,
+				contextBreakdown: m.breakdown,
+				// 与 omp `getContextUsage` 同一口径（同一个 usedTokens 计算）
+				state: s.state && {
+					...s.state,
+					contextUsage: {
+						tokens,
+						contextWindow,
+						percent: contextWindow > 0 ? (tokens / contextWindow) * 100 : 0,
+					},
+				},
+			};
+		}
 	}
 }
 

@@ -952,13 +952,17 @@ type ContextReport = ResponseData<"get_context_report">;
 const reportTokens = new WeakMap<ContextReport, number | undefined>();
 
 /**
- * 上下文报告（`get_context_report`，omp 本地计算，不调 LLM）：面板打开时请求一次；之后报告对应的 token 数
+ * 上下文报告（`get_context_report`，omp 本地计算，不调 LLM）。回合进行中 store 按帧拉取并整份写入
+ * `contextBreakdown`，同时改写 `contextUsage`：两者 tokens 相同就直接用它，标题读数与分段出自同一份报告。
+ * 否则（回合外、或其后 `get_state` 改了读数）用面板自己的查询：面板打开时请求一次；之后报告对应的 token 数
  * 与当前 `contextUsage.tokens` 不一致就节流重取（距上次取到 ≥15 秒，期间的变化合并成一次）——包括关面板期间
  * 上下文变了、重开时缓存报告仍在保鲜期内的情况。与报告对话框共用同一个查询 key（`Dialogs.tsx` 的 `useRpc`）。
  */
 function useContextBreakdown(threadId: string) {
 	const ready = useThread(threadId, agentQueryable);
 	const tokens = useThread(threadId, (s) => s.state?.contextUsage?.tokens);
+	const pushed = useThread(threadId, (s) => s.contextBreakdown);
+	const fresh = pushed !== null && pushed.usedTokens === tokens;
 	const report = useQuery({
 		queryKey: ["rpc", threadId, CONTEXT_FRAME],
 		enabled: ready,
@@ -981,7 +985,7 @@ function useContextBreakdown(threadId: string) {
 	const { data, dataUpdatedAt, errorUpdatedAt, isFetching, refetch } = report;
 	useEffect(() => {
 		// 请求在途时等它落地再比较，避免重复发
-		if (!ready || !data || isFetching) return;
+		if (!ready || !data || isFetching || fresh) return;
 		if (reportTokens.has(data) && reportTokens.get(data) === tokens) return;
 		// 节流从上次请求落地（成功或失败）算起，失败后不会立刻重发
 		const wait =
