@@ -48,9 +48,10 @@ bash: { direnv: "off" }
 	return overlay
 }
 
-// coordinatorSkills 是全局助手加载的内置技能（--skills 的逗号列表；与 coord.SkillName、coord.DocsSkillName 一致，
-// 文件由控制面经 omp-home 下发）：oryn 操作 Oryn，oryn-docs 是用户文档。
-const coordinatorSkills = "oryn,oryn-docs"
+// coordinatorSkills 是全局助手加载的技能（--skills 的逗号列表，Core 按 glob 匹配技能名；与 coord.SkillName、
+// coord.DocsSkillName、bots.SkillMarkdown 的命名一致，文件由控制面经 omp-home 下发）：oryn 操作 Oryn，oryn-docs 是用户
+// 文档，bot-* 是主 Bot 自己写的技能（M41）。
+const coordinatorSkills = "oryn,oryn-docs,bot-*"
 
 // 协调档 omp 开的内置工具（--tools）：Space 协调者只有 read / write（M13）；全局助手（web）另有 web_search 与 generate_image。
 const (
