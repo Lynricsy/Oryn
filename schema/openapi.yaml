@@ -17793,6 +17793,8 @@ components:
         runner 与协调宿主回 `not_supported`）、`computer.update`（orbd→orynd 通知，M19，参数 `LinkCtlComputerUpdateParams`，在途工具的流式输出）。
         `desktop.proxy`（orynd→orbd 请求，M36，参数 `LinkCtlDesktopProxyParams`，结果 `LinkCtlOkResult`，10s；只在 hello 含 `browser-proxy` 时发送，
         runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
+        `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
+        `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
       enum:
         - hello
         - entries.cursors
@@ -17849,6 +17851,8 @@ components:
         - todo.list
         - todo.add
         - desktop.proxy
+        - desktop.profile.list
+        - desktop.profile.use
       x-enum-varnames:
         - MethodHello
         - MethodEntriesCursors
@@ -17905,6 +17909,8 @@ components:
         - MethodTodoList
         - MethodTodoAdd
         - MethodDesktopProxy
+        - MethodDesktopProfileList
+        - MethodDesktopProfileUse
     LinkCtlRequest:
       type: object
       required: [id, method, params]
@@ -18322,6 +18328,83 @@ components:
       required: [todo]
       properties:
         todo: { $ref: '#/components/schemas/ProjectTodo' }
+    LinkCtlProfileListParams:
+      type: object
+      description: |
+        orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。
+        结果只含主人开了「允许 Agent 选用」的 Profile，加上本 orb 当前绑定的 Profile（即使它不允许选用）；不带任何持有方信息。
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlProfileListItem:
+      type: object
+      required: [name, current, inUse]
+      properties:
+        name: { type: string }
+        current:
+          type: boolean
+          description: 是否是本 orb 当前绑定的 Profile
+        mode:
+          allOf:
+            - $ref: '#/components/schemas/BrowserProfileAccess'
+          description: 本 orb 使用它的方式；只在 `current` 时给出
+        inUse:
+          type: boolean
+          description: 是否正被另一台 orb 独占持有（此时只能以 `readonly` 选用）
+        siteCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
+        proxyName:
+          type: string
+          description: 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略
+    LinkCtlProfileListResult:
+      type: object
+      required: [profiles]
+      properties:
+        profiles:
+          type: array
+          description: 按名字排序
+          items: { $ref: '#/components/schemas/LinkCtlProfileListItem' }
+    LinkCtlProfileUseParams:
+      type: object
+      description: |
+        orbd→orynd（M36）：orb 内 agent 换用浏览器 Profile（`oryn profile use <名称> [--readonly]`；`name` 为空串 = `oryn profile none`），
+        控制面切换绑定、启动浏览器并等到 DevTools 就绪才应答（orbd 的转发上限 4 分钟）。依次检查：
+        调用方线程须属于本 orb、`kind = work`、未归档 → 否则 `forbidden`；
+        桌面控制状态为 `user` / `ask` → `control_user`；
+        找不到该名字或它没开「允许 Agent 选用」→ `profile_not_allowed`（两种情况措辞相同）；
+        全自动入口建立的 orb 选非空的 `name` → `automation_orb`（只允许 `none`）；
+        不带 `readonly` 而它正被另一台 orb 独占持有 → `profile_in_use`（消息不带持有方，这条路径从不接管）。
+        浏览器没能进入 running → `browser_failed`。成功后记 Profile 事件 `profile.agent_selected`。
+      required: [threadId, name]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        name:
+          type: string
+          description: Profile 名字；空串表示不使用 Profile
+        readonly:
+          type: boolean
+          description: 以只读副本使用（改动不回写）
+    LinkCtlProfileUseProfile:
+      type: object
+      required: [name, mode]
+      properties:
+        name: { type: string }
+        mode: { $ref: '#/components/schemas/BrowserProfileAccess' }
+    LinkCtlProfileUseResult:
+      type: object
+      required: [browser]
+      properties:
+        profile:
+          allOf:
+            - $ref: '#/components/schemas/LinkCtlProfileUseProfile'
+          description: 切换后本 orb 使用的 Profile；`none` 时省略
+        browser: { $ref: '#/components/schemas/OrbBrowserStatus' }
+        proxy:
+          type: string
+          description: 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略
     LinkCtlBoxCallParams:
       type: object
       description: M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。

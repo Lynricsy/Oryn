@@ -22,6 +22,9 @@ const (
 	ctlForwardTimeout = 30 * time.Second
 	// threadPullTimeout 是 thread.pull 的上限：控制面要唤醒目标 orb、在那里快照与打包（各至多 5 分钟），再把 bundle 写过来。
 	threadPullTimeout = 15 * time.Minute
+	// profileUseTimeout 是 profile.use 的上限（M36）：控制面切换 Profile 的整体上限 hookTimeout（150s，含保存旧 Profile、
+	// 装载新 Profile），再启动浏览器等 DevTools 就绪（orbd 的 browserStartWait，30s），加余量。CLI 侧不设更短的上限。
+	profileUseTimeout = 4 * time.Minute
 )
 
 // sockToCtl 把 orbd.sock 的方法名映射到 ctl 方法、其参数类型的解码器与转发上限（0 = ctlForwardTimeout）。
@@ -42,6 +45,8 @@ var sockToCtl = map[string]struct {
 	orbsock.MethodFollowAdd:      {apigen.MethodFollowAdd, decodeAs[apigen.LinkCtlFollowAddParams], 0},
 	orbsock.MethodTodoList:       {apigen.MethodTodoList, decodeAs[apigen.LinkCtlTodoListParams], 0},
 	orbsock.MethodTodoAdd:        {apigen.MethodTodoAdd, decodeAs[apigen.LinkCtlTodoAddParams], 0},
+	orbsock.MethodProfileList:    {apigen.MethodDesktopProfileList, decodeAs[apigen.LinkCtlProfileListParams], 0},
+	orbsock.MethodProfileUse:     {apigen.MethodDesktopProfileUse, decodeAs[apigen.LinkCtlProfileUseParams], profileUseTimeout},
 }
 
 func decodeAs[T any](raw json.RawMessage) (any, error) {
@@ -52,7 +57,7 @@ func decodeAs[T any](raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
-// handleThreadSock 处理线程、定时、跟进登记与项目待办的十三个方法；ok=false 表示不是这类方法。
+// handleThreadSock 处理线程、定时、跟进登记、项目待办与浏览器 Profile 的十五个方法；ok=false 表示不是这类方法。
 func (r *Runtime) handleThreadSock(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
 	if method == orbsock.MethodThreadWait {
 		var p orbsock.ThreadWaitParams
