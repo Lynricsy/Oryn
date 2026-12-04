@@ -389,6 +389,7 @@ export class MockDesktop {
 				name,
 				revision: 0,
 				sizeBytes: 0,
+				agentSelectable: false,
 				createdAt: now,
 				updatedAt: now,
 			};

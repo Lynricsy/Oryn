@@ -389,6 +389,7 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "工作账号",
 		revision: 3,
 		sizeBytes: 18_874_368,
+		agentSelectable: false,
 		savedAt: NOW - 12 * MIN,
 		holder: {
 			orbId: MAIN_ORB,
@@ -414,6 +415,7 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "GitHub 测试号",
 		revision: 1,
 		sizeBytes: 4_718_592,
+		agentSelectable: false,
 		savedAt: NOW - 2 * 24 * HOUR,
 		holder: {
 			orbId: DOCKER_ORB,
@@ -430,6 +432,7 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "淘宝采购",
 		revision: 2,
 		sizeBytes: 271_581_184,
+		agentSelectable: false,
 		savedAt: NOW - 3 * 24 * HOUR,
 		saveError: "too_large",
 		createdAt: NOW - 20 * 24 * HOUR,

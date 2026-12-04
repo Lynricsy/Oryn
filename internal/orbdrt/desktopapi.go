@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"syscall"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -281,6 +282,7 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 				d.log.Warn("live cookie snapshot failed; exporting the on-disk cookie store only", "err", err)
 			} else {
 				cookies = c
+				d.recordCookieSites(c)
 			}
 		}
 		_ = syscall.Kill(-pid, syscall.SIGSTOP)
@@ -292,6 +294,11 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 	}
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("X-Oryn-Profile-Id", m.ProfileID)
+	d.mu.Lock()
+	if cur := d.marker; cur != nil && cur.Sites != nil {
+		w.Header().Set("X-Oryn-Profile-Sites", strconv.Itoa(*cur.Sites))
+	}
+	d.mu.Unlock()
 	w.WriteHeader(http.StatusOK)
 	if err := writeProfileArchive(w, d.profileDir(), cookies); err != nil {
 		d.log.Warn("browser profile export failed", "profile", m.ProfileID, "err", err)

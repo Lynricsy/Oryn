@@ -30,6 +30,7 @@ const WORK: Profile = {
 	name: "工作账号",
 	revision: 3,
 	sizeBytes: 18_874_368,
+	agentSelectable: false,
 	savedAt: Date.now() - 12 * 60_000,
 	holder: {
 		orbId: "orb-a",
@@ -48,6 +49,7 @@ const SHOP: Profile = {
 	name: "淘宝采购",
 	revision: 0,
 	sizeBytes: 0,
+	agentSelectable: false,
 	saveError: "too_large",
 	createdAt: 1,
 	updatedAt: 1,
@@ -77,6 +79,7 @@ beforeEach(() => {
 					name: body.name,
 					revision: 0,
 					sizeBytes: 0,
+					agentSelectable: false,
 					createdAt: 2,
 					updatedAt: 2,
 				};

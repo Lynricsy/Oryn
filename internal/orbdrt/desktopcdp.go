@@ -8,14 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 // 浏览器级 CDP 调用（orbd 自己用，不经前门）：优雅关闭浏览器、取 / 回灌 Cookie。
@@ -159,6 +164,89 @@ func liveCookies(ctx context.Context, port int) ([]byte, error) {
 		list[i] = e.raw
 	}
 	return json.Marshal(list)
+}
+
+// siteRefreshTimeout 是 refreshSites 取 Cookie 的上限（停浏览器前调用，不能拖慢关闭太久）。
+const siteRefreshTimeout = 5 * time.Second
+
+// siteCount 统计 Cookie 列表（CDP Network.Cookie 的 JSON 数组）覆盖的站点数，作为「已登录 N 个站点」的近似值：
+// 只算持久 Cookie，去掉带 partitionKey 的分区 Cookie；域名去掉开头的点、转小写后取 eTLD+1，取不到的
+// （IP 字面量、本身就是公共后缀、单标签主机名）按原样算一个；返回去重后的个数。
+func siteCount(cookies []byte) (int, error) {
+	var list []struct {
+		Domain       string          `json:"domain"`
+		Session      bool            `json:"session"`
+		PartitionKey json.RawMessage `json:"partitionKey"`
+	}
+	if err := json.Unmarshal(cookies, &list); err != nil {
+		return 0, fmt.Errorf("decode cookies: %w", err)
+	}
+	sites := map[string]struct{}{}
+	for _, c := range list {
+		if c.Session || partitioned(c.PartitionKey) {
+			continue
+		}
+		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
+		if d == "" {
+			continue
+		}
+		if net.ParseIP(strings.Trim(d, "[]")) == nil {
+			if s, err := publicsuffix.EffectiveTLDPlusOne(d); err == nil {
+				d = s
+			}
+		}
+		sites[d] = struct{}{}
+	}
+	return len(sites), nil
+}
+
+// partitioned 报告 CDP Cookie 的 partitionKey 是否有值（旧版是字符串，新版是对象；缺省或 null 表示不分区）。
+func partitioned(raw json.RawMessage) bool {
+	s := string(bytes.TrimSpace(raw))
+	return s != "" && s != "null" && s != `""`
+}
+
+// recordCookieSites 用一份 liveCookies 的结果算站点数并记进标记。调用方持有 opMu。
+func (d *desktop) recordCookieSites(cookies []byte) {
+	n, err := siteCount(cookies)
+	if err != nil {
+		d.log.Warn("count browser profile sites", "err", err)
+		return
+	}
+	d.mu.Lock()
+	m := d.marker
+	d.mu.Unlock()
+	if m == nil || m.ProfileID == "" || m.access() != apigen.BrowserProfileAccessExclusive || (m.Sites != nil && *m.Sites == n) {
+		return
+	}
+	nm := *m
+	nm.Sites = &n
+	if err := d.writeMarker(nm); err != nil {
+		d.log.Warn("persist browser profile site count", "err", err)
+		return
+	}
+	d.mu.Lock()
+	d.marker = &nm
+	d.mu.Unlock()
+}
+
+// refreshSites 在浏览器运行时经 CDP 取一次 Cookie、重算站点数写进标记（上限 siteRefreshTimeout，失败只记日志）。
+// 停浏览器之前调用：之后的关闭式导出、换 Profile、手动停浏览器都带着最新的计数。调用方持有 opMu。
+func (d *desktop) refreshSites(port int) {
+	d.mu.Lock()
+	m := d.marker
+	d.mu.Unlock()
+	if port == 0 || m == nil || m.ProfileID == "" || m.access() != apigen.BrowserProfileAccessExclusive {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), siteRefreshTimeout)
+	defer cancel()
+	c, err := liveCookies(ctx, port)
+	if err != nil {
+		d.log.Warn("refresh browser profile site count", "err", err)
+		return
+	}
+	d.recordCookieSites(c)
 }
 
 // restoreCookies 在浏览器刚启动、DevTools 就绪后执行：profile 里有 cookieSnapshotRel 时，先清空浏览器里的

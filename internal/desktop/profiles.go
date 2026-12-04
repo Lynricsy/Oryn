@@ -44,7 +44,11 @@ func getProfile(ctx context.Context, q *db.Queries, id string) (db.BrowserProfil
 func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, readers []db.ListBrowserProfileReadersRow) (apigen.BrowserProfile, error) {
 	v := apigen.BrowserProfile{
 		ID: p.ID, Name: p.Name, Revision: p.Revision, SizeBytes: p.SizeBytes, SavedAt: p.SavedAt,
-		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		SiteCount: p.SiteCount, AgentSelectable: p.AgentSelectable != 0, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+	}
+	if p.AvatarColor != nil {
+		c := apigen.BrowserProfileAvatarColor(*p.AvatarColor)
+		v.AvatarColor = &c
 	}
 	if p.SaveError != nil {
 		e := apigen.BrowserProfileSaveError(*p.SaveError)
@@ -104,11 +108,26 @@ func (s *Service) List(ctx context.Context) ([]apigen.BrowserProfile, error) {
 	return out, nil
 }
 
+// cleanColor 校验头像色：8 色之一；allowEmpty 时空串表示改回自动。
+func cleanColor(c string, allowEmpty bool) error {
+	if (allowEmpty && c == "") || apigen.BrowserProfileAvatarColor(c).Valid() {
+		return nil
+	}
+	return errf(http.StatusBadRequest, "invalid_request", "头像色须为 red、orange、yellow、green、teal、blue、purple、pink 之一")
+}
+
 // Create 新建空 Profile（修订 0）。
-func (s *Service) Create(ctx context.Context, name string) (apigen.BrowserProfile, error) {
-	n, err := cleanName(name)
+func (s *Service) Create(ctx context.Context, req apigen.BrowserProfileCreate) (apigen.BrowserProfile, error) {
+	n, err := cleanName(req.Name)
 	if err != nil {
 		return apigen.BrowserProfile{}, err
+	}
+	var color *string
+	if req.AvatarColor != nil {
+		if err := cleanColor(string(*req.AvatarColor), false); err != nil {
+			return apigen.BrowserProfile{}, err
+		}
+		color = (*string)(req.AvatarColor)
 	}
 	id := ids.BrowserProfile()
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
@@ -119,7 +138,7 @@ func (s *Service) Create(ctx context.Context, name string) (apigen.BrowserProfil
 		if cnt >= maxProfiles {
 			return errf(http.StatusConflict, "profile_limit", fmt.Sprintf("Profile 最多 %d 个", maxProfiles))
 		}
-		err = q.CreateBrowserProfile(ctx, db.CreateBrowserProfileParams{ID: id, Name: n, Now: s.nowMs()})
+		err = q.CreateBrowserProfile(ctx, db.CreateBrowserProfileParams{ID: id, Name: n, AvatarColor: color, Now: s.nowMs()})
 		if isUnique(err) {
 			return errf(http.StatusConflict, "profile_name_taken", "已有同名 Profile")
 		}
@@ -131,13 +150,32 @@ func (s *Service) Create(ctx context.Context, name string) (apigen.BrowserProfil
 	return s.get(ctx, id)
 }
 
-// Rename 改名。
-func (s *Service) Rename(ctx context.Context, id, name string) (apigen.BrowserProfile, error) {
-	n, err := cleanName(name)
-	if err != nil {
-		return apigen.BrowserProfile{}, err
+// Update 只改 patch 里出现的字段（名字、头像色、是否允许 orb 内 agent 选用）；一个字段都没有 → invalid_request。
+func (s *Service) Update(ctx context.Context, id string, patch apigen.BrowserProfilePatch) (apigen.BrowserProfile, error) {
+	if patch.Name == nil && patch.AvatarColor == nil && patch.AgentSelectable == nil {
+		return apigen.BrowserProfile{}, errf(http.StatusBadRequest, "invalid_request", "至少要修改一个字段")
 	}
-	rows, err := s.st.Q.RenameBrowserProfile(ctx, db.RenameBrowserProfileParams{Name: n, Now: s.nowMs(), ID: id})
+	arg := db.UpdateBrowserProfileMetaParams{AvatarColor: patch.AvatarColor, Now: s.nowMs(), ID: id}
+	if patch.Name != nil {
+		n, err := cleanName(*patch.Name)
+		if err != nil {
+			return apigen.BrowserProfile{}, err
+		}
+		arg.Name = &n
+	}
+	if patch.AvatarColor != nil {
+		if err := cleanColor(*patch.AvatarColor, true); err != nil {
+			return apigen.BrowserProfile{}, err
+		}
+	}
+	if patch.AgentSelectable != nil {
+		v := int64(0)
+		if *patch.AgentSelectable {
+			v = 1
+		}
+		arg.AgentSelectable = &v
+	}
+	rows, err := s.st.Q.UpdateBrowserProfileMeta(ctx, arg)
 	if isUnique(err) {
 		return apigen.BrowserProfile{}, errf(http.StatusConflict, "profile_name_taken", "已有同名 Profile")
 	}

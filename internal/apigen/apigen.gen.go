@@ -782,17 +782,56 @@ func (e BrowserProfileAccess) Valid() bool {
 	}
 }
 
+// Defines values for BrowserProfileAvatarColor.
+const (
+	BrowserProfileAvatarColorBlue   BrowserProfileAvatarColor = "blue"
+	BrowserProfileAvatarColorGreen  BrowserProfileAvatarColor = "green"
+	BrowserProfileAvatarColorOrange BrowserProfileAvatarColor = "orange"
+	BrowserProfileAvatarColorPink   BrowserProfileAvatarColor = "pink"
+	BrowserProfileAvatarColorPurple BrowserProfileAvatarColor = "purple"
+	BrowserProfileAvatarColorRed    BrowserProfileAvatarColor = "red"
+	BrowserProfileAvatarColorTeal   BrowserProfileAvatarColor = "teal"
+	BrowserProfileAvatarColorYellow BrowserProfileAvatarColor = "yellow"
+)
+
+// Valid indicates whether the value is a known member of the BrowserProfileAvatarColor enum.
+func (e BrowserProfileAvatarColor) Valid() bool {
+	switch e {
+	case BrowserProfileAvatarColorBlue:
+		return true
+	case BrowserProfileAvatarColorGreen:
+		return true
+	case BrowserProfileAvatarColorOrange:
+		return true
+	case BrowserProfileAvatarColorPink:
+		return true
+	case BrowserProfileAvatarColorPurple:
+		return true
+	case BrowserProfileAvatarColorRed:
+		return true
+	case BrowserProfileAvatarColorTeal:
+		return true
+	case BrowserProfileAvatarColorYellow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BrowserProfileEvent.
 const (
-	BrowserProfileEventSaveFailed BrowserProfileEvent = "profile.save_failed"
-	BrowserProfileEventSaveFenced BrowserProfileEvent = "profile.save_fenced"
-	BrowserProfileEventSaved      BrowserProfileEvent = "profile.saved"
-	BrowserProfileEventTakenOver  BrowserProfileEvent = "profile.taken_over"
+	BrowserProfileEventAgentSelected BrowserProfileEvent = "profile.agent_selected"
+	BrowserProfileEventSaveFailed    BrowserProfileEvent = "profile.save_failed"
+	BrowserProfileEventSaveFenced    BrowserProfileEvent = "profile.save_fenced"
+	BrowserProfileEventSaved         BrowserProfileEvent = "profile.saved"
+	BrowserProfileEventTakenOver     BrowserProfileEvent = "profile.taken_over"
 )
 
 // Valid indicates whether the value is a known member of the BrowserProfileEvent enum.
 func (e BrowserProfileEvent) Valid() bool {
 	switch e {
+	case BrowserProfileEventAgentSelected:
+		return true
 	case BrowserProfileEventSaveFailed:
 		return true
 	case BrowserProfileEventSaveFenced:
@@ -6422,6 +6461,12 @@ type BoxUsageDay struct {
 
 // BrowserProfile defines model for BrowserProfile.
 type BrowserProfile struct {
+	// AgentSelectable 是否允许 orb 内的 agent 用 `oryn profile use` 选用它
+	AgentSelectable bool `json:"agentSelectable"`
+
+	// AvatarColor 头像色；省略 = 自动（客户端按 `id` 取色）
+	AvatarColor *BrowserProfileAvatarColor `json:"avatarColor,omitempty"`
+
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
 
@@ -6445,6 +6490,10 @@ type BrowserProfile struct {
 	// SavedAt UTC 毫秒时间戳
 	SavedAt *TimestampMs `json:"savedAt,omitempty"`
 
+	// SiteCount 已登录站点数（近似值）：最近一次独占保存时，浏览器里持久 Cookie（不含分区 Cookie）的可注册域（eTLD+1）去重个数。
+	// 未知（从未在浏览器运行时保存过）时省略。
+	SiteCount *int64 `json:"siteCount,omitempty"`
+
 	// SizeBytes 当前修订归档的密文字节数
 	SizeBytes int64 `json:"sizeBytes"`
 
@@ -6455,15 +6504,22 @@ type BrowserProfile struct {
 // BrowserProfileAccess orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
 type BrowserProfileAccess string
 
+// BrowserProfileAvatarColor Profile 头像色（与线程色同一套 8 色）
+type BrowserProfileAvatarColor string
+
 // BrowserProfileCreate defines model for BrowserProfileCreate.
 type BrowserProfileCreate struct {
+	// AvatarColor 头像色；省略 = 自动
+	AvatarColor *BrowserProfileAvatarColor `json:"avatarColor,omitempty"`
+
 	// Name 1–40 个字符，trim 后非空，不含控制字符；全局唯一
 	Name string `json:"name"`
 }
 
 // BrowserProfileEvent Profile 审计事件名（表 `browser_profile_events.event`，同时作为 slog 的 `event` 字段；不推送给客户端）：
 // `profile.saved`（产生新修订）、`profile.save_failed`、
-// `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）。
+// `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）、
+// `profile.agent_selected`（M36：orb 内 agent 经 `oryn profile use|none` 换了 Profile；`detail` = `{threadId, mode}`，`none` 时记原 Profile）。
 type BrowserProfileEvent string
 
 // BrowserProfileHolder 正在使用 Profile 的 orb（独占持有者或只读使用者）
@@ -6505,10 +6561,16 @@ type BrowserProfileList struct {
 //     它要重新写回只能反过来再接管一次。
 type BrowserProfileMode string
 
-// BrowserProfilePatch defines model for BrowserProfilePatch.
+// BrowserProfilePatch 只修改出现的字段，至少一个
 type BrowserProfilePatch struct {
+	// AgentSelectable 是否允许 orb 内的 agent 选用（全局助手修改它需要主人确认）
+	AgentSelectable *bool `json:"agentSelectable,omitempty"`
+
+	// AvatarColor `BrowserProfileAvatarColor` 中的一种；空串 = 改回自动
+	AvatarColor *string `json:"avatarColor,omitempty"`
+
 	// Name 规则同 `BrowserProfileCreate.name`
-	Name string `json:"name"`
+	Name *string `json:"name,omitempty"`
 }
 
 // BrowserProfileReadonlyReason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
@@ -19304,7 +19366,7 @@ type ServerInterface interface {
 	// DeleteBrowserProfile 删除 Profile 及其全部归档（同时清除引用它的项目默认值）
 	// (DELETE /api/v1/browser-profiles/{id})
 	DeleteBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath)
-	// UpdateBrowserProfile 重命名 Profile
+	// UpdateBrowserProfile 修改 Profile 的名字、头像色或「允许 Agent 选用」
 	// (PATCH /api/v1/browser-profiles/{id})
 	UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath)
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
@@ -20963,7 +21025,7 @@ func (_ Unimplemented) DeleteBrowserProfile(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UpdateBrowserProfile 重命名 Profile
+// UpdateBrowserProfile 修改 Profile 的名字、头像色或「允许 Agent 选用」
 // (PATCH /api/v1/browser-profiles/{id})
 func (_ Unimplemented) UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)

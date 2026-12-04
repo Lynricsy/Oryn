@@ -49,6 +49,8 @@ type fakeOrbd struct {
 	notReady       bool
 	// exportFail 非空时导出以 413 + 该码失败（orbd 的条目数 / 解包大小预检）。
 	exportFail string
+	// exportSites 非空时导出带 X-Oryn-Profile-Sites（M36 站点数）。
+	exportSites string
 	// extra 非 nil 时先处理请求（M25 的应用 / 窗口 / 图标路由）；返回 nil 走下面的内置路由。持 o.mu 调用。
 	extra func(req *http.Request) *http.Response
 }
@@ -163,7 +165,11 @@ func (o *fakeOrbd) serve(req *http.Request) (*http.Response, error) {
 		if o.exportID != "" {
 			id = o.exportID
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"X-Oryn-Profile-Id": {id}, "Content-Type": {"application/gzip"}}, Body: io.NopCloser(r)}, nil
+		h := http.Header{"X-Oryn-Profile-Id": {id}, "Content-Type": {"application/gzip"}}
+		if o.exportSites != "" {
+			h.Set("X-Oryn-Profile-Sites", o.exportSites)
+		}
+		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(r)}, nil
 	case "POST /desktop/browser/start", "POST /desktop/browser/stop":
 		if o.notReady {
 			return errResp(409, "not_ready"), nil
@@ -414,7 +420,7 @@ func (e *env) orb(title string) string {
 
 func (e *env) profile(name string) string {
 	e.t.Helper()
-	p, err := e.svc.Create(e.ctx, name)
+	p, err := e.svc.Create(e.ctx, apigen.BrowserProfileCreate{Name: name})
 	require.NoError(e.t, err)
 	return p.ID
 }
@@ -932,34 +938,34 @@ func TestResolveForNewOrb(t *testing.T) {
 func TestProfileCRUD(t *testing.T) {
 	e := newEnv(t)
 	for _, bad := range []string{"", "   ", strings.Repeat("长", 41), "a\nb"} {
-		_, err := e.svc.Create(e.ctx, bad)
+		_, err := e.svc.Create(e.ctx, apigen.BrowserProfileCreate{Name: bad})
 		var de *Error
 		require.ErrorAs(t, err, &de, bad)
 		assert.Equal(t, "invalid_request", de.Code)
 	}
-	p, err := e.svc.Create(e.ctx, "  工作账号 ")
+	p, err := e.svc.Create(e.ctx, apigen.BrowserProfileCreate{Name: "  工作账号 "})
 	require.NoError(t, err)
 	assert.Equal(t, "工作账号", p.Name)
 	assert.EqualValues(t, 0, p.Revision)
-	_, err = e.svc.Create(e.ctx, "工作账号")
+	_, err = e.svc.Create(e.ctx, apigen.BrowserProfileCreate{Name: "工作账号"})
 	var de *Error
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_name_taken", de.Code)
-	q, err := e.svc.Create(e.ctx, "other")
+	q, err := e.svc.Create(e.ctx, apigen.BrowserProfileCreate{Name: "other"})
 	require.NoError(t, err)
-	_, err = e.svc.Rename(e.ctx, q.ID, "工作账号")
+	_, err = e.svc.Update(e.ctx, q.ID, apigen.BrowserProfilePatch{Name: new("工作账号")})
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_name_taken", de.Code)
-	r, err := e.svc.Rename(e.ctx, q.ID, "另一个")
+	r, err := e.svc.Update(e.ctx, q.ID, apigen.BrowserProfilePatch{Name: new("另一个")})
 	require.NoError(t, err)
 	assert.Equal(t, "另一个", r.Name)
-	_, err = e.svc.Rename(e.ctx, "bpf_01JCZ8M3W4X5Y6Z7A8B9C0D1E2", "x")
+	_, err = e.svc.Update(e.ctx, "bpf_01JCZ8M3W4X5Y6Z7A8B9C0D1E2", apigen.BrowserProfilePatch{Name: new("x")})
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_not_found", de.Code)
 
 	old := maxProfiles
 	maxProfiles = 2
-	_, err = e.svc.Create(e.ctx, "third")
+	_, err = e.svc.Create(e.ctx, apigen.BrowserProfileCreate{Name: "third"})
 	maxProfiles = old
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "profile_limit", de.Code)

@@ -2320,8 +2320,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 重命名 Profile
-         * @description 不存在 → 404 `profile_not_found`；名字非法 → 400 `invalid_request`；重名 → 409 `profile_name_taken`。
+         * 修改 Profile 的名字、头像色或「允许 Agent 选用」
+         * @description 只改出现的字段（至少一个）。不存在 → 404 `profile_not_found`；名字非法、颜色不在 8 色之内 → 400 `invalid_request`；
+         *     重名 → 409 `profile_name_taken`。全局助手的请求带 `agentSelectable` 时改走确认卡（它给 orb 内的 agent 授予选用权）。
          */
         patch: operations["updateBrowserProfile"];
         trace?: never;
@@ -10628,10 +10629,16 @@ export interface components {
         /**
          * @description Profile 审计事件名（表 `browser_profile_events.event`，同时作为 slog 的 `event` 字段；不推送给客户端）：
          *     `profile.saved`（产生新修订）、`profile.save_failed`、
-         *     `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）。
+         *     `profile.save_fenced`（迟到的保存因围栏代数不符被丢弃；不报错给用户）、`profile.taken_over`（`orb_id` = 被降级为只读的原持有者）、
+         *     `profile.agent_selected`（M36：orb 内 agent 经 `oryn profile use|none` 换了 Profile；`detail` = `{threadId, mode}`，`none` 时记原 Profile）。
          * @enum {string}
          */
-        BrowserProfileEvent: "profile.saved" | "profile.save_failed" | "profile.save_fenced" | "profile.taken_over";
+        BrowserProfileEvent: "profile.saved" | "profile.save_failed" | "profile.save_fenced" | "profile.taken_over" | "profile.agent_selected";
+        /**
+         * @description Profile 头像色（与线程色同一套 8 色）
+         * @enum {string}
+         */
+        BrowserProfileAvatarColor: "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink";
         /** @description 正在使用 Profile 的 orb（独占持有者或只读使用者） */
         BrowserProfileHolder: {
             orbId: components["schemas"]["OrbId"];
@@ -10659,6 +10666,16 @@ export interface components {
             sizeBytes: number;
             savedAt?: components["schemas"]["TimestampMs"];
             saveError?: components["schemas"]["BrowserProfileSaveError"];
+            /** @description 头像色；省略 = 自动（客户端按 `id` 取色） */
+            avatarColor?: components["schemas"]["BrowserProfileAvatarColor"];
+            /**
+             * Format: int64
+             * @description 已登录站点数（近似值）：最近一次独占保存时，浏览器里持久 Cookie（不含分区 Cookie）的可注册域（eTLD+1）去重个数。
+             *     未知（从未在浏览器运行时保存过）时省略。
+             */
+            siteCount?: number;
+            /** @description 是否允许 orb 内的 agent 用 `oryn profile use` 选用它 */
+            agentSelectable: boolean;
             /** @description 独占持有者（租约）；没人持有时省略 */
             holder?: components["schemas"]["BrowserProfileHolder"];
             /** @description 以只读副本使用它的 orb（不含已删除的）；为空时省略 */
@@ -10672,10 +10689,17 @@ export interface components {
         BrowserProfileCreate: {
             /** @description 1–40 个字符，trim 后非空，不含控制字符；全局唯一 */
             name: string;
+            /** @description 头像色；省略 = 自动 */
+            avatarColor?: components["schemas"]["BrowserProfileAvatarColor"];
         };
+        /** @description 只修改出现的字段，至少一个 */
         BrowserProfilePatch: {
             /** @description 规则同 `BrowserProfileCreate.name` */
-            name: string;
+            name?: string;
+            /** @description `BrowserProfileAvatarColor` 中的一种；空串 = 改回自动 */
+            avatarColor?: string;
+            /** @description 是否允许 orb 内的 agent 选用（全局助手修改它需要主人确认） */
+            agentSelectable?: boolean;
         };
         /**
          * @description Profile 被另一台运行中的 orb 独占持有时的 409 体（`createThread` / `setOrbDesktopProfile` 以 `exclusive` 选用，

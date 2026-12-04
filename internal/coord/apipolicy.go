@@ -179,7 +179,12 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// desktop
 	set("desktop", opRead, none, "listBrowserProfiles")
-	set("desktop", opWrite, none, "createBrowserProfile", "updateBrowserProfile")
+	set("desktop", opWrite, none, "createBrowserProfile")
+	set("desktop", opWrite, opPolicy{
+		// M36 D2：agentSelectable 给 orb 内的 agent 授予选用这个 Profile（主人的登录态）的权限
+		ConfirmWhen: func(body map[string]any, _ url.Values) bool { _, ok := body["agentSelectable"]; return ok },
+		ConfirmNote: "changing agentSelectable needs confirmation",
+	}, "updateBrowserProfile")
 	set("desktop", opWrite, orb, "setOrbDesktopProfile", "saveOrbDesktopProfile", "startOrbBrowser", "stopOrbBrowser",
 		"launchOrbDesktopApp", "operateOrbDesktopWindow")
 	set("desktop", opConfirm, none, "deleteBrowserProfile")

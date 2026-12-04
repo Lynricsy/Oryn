@@ -68,7 +68,7 @@ func (s *Server) CreateBrowserProfile(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p, err := svc.Create(r.Context(), req.Name)
+	p, err := svc.Create(r.Context(), req)
 	if err != nil {
 		writeDesktopErr(w, r, err)
 		return
@@ -86,7 +86,7 @@ func (s *Server) UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p, err := svc.Rename(r.Context(), id, req.Name)
+	p, err := svc.Update(r.Context(), id, req)
 	if err != nil {
 		writeDesktopErr(w, r, err)
 		return

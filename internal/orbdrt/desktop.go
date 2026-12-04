@@ -810,6 +810,8 @@ func (d *desktop) stopBrowserLocked(grace time.Duration) {
 		return
 	}
 	if grace > 0 {
+		// 浏览器还在运行：先刷新站点数，之后的导出（关闭式保存、换 Profile 前的保存）带上最新的计数
+		d.refreshSites(port)
 		ctx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
 		d.requestClose(ctx, p, port)

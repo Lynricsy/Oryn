@@ -619,3 +619,12 @@ browser_proxy:
   10. 本机没有 Playwright 自带的 Chromium。
 - 过程中修正的归属实现（已写回第 3 节）：最初每次查找都读 `/proc/net/tcp` 全表并扫描所有进程的 fd，并发 60 条时桌面连接 p99 为 18–36ms，且有 2 条因竞态判成 `unknown`；改用 sock_diag 精确查询 inode、只扫网络服务进程、共享 inode 索引后降到 1.02ms，`unknown` 消失。
 - 结论：第 1–8 项全部通过，第 4、5 项有阳性对照，可以进入 S3；D5 的前提（`/proc/<pid>/fd` 对 `user` 可读、p99 < 2ms）成立，按建议方案实现「只有桌面 Chromium 跟随所选出口」。
+
+### S2 Profile 元数据与站点数（2026-12-04）
+
+- 迁移 `0089_browser_profile_meta.sql`；sqlc：`CreateBrowserProfile` 带 `avatar_color`，`RenameBrowserProfile` 换成 `UpdateBrowserProfileMeta`（`avatar_color` 传空串清回 NULL），`SaveBrowserProfileRevision` 带 `site_count`，新增 `SetBrowserProfileSiteCount`。
+- orbd：`siteCount`、`recordCookieSites`、`refreshSites`（`desktopcdp.go`），标记 `sites`，导出头 `X-Oryn-Profile-Sites`；只对独占绑定计数。
+- 控制面：`desktop.Service.Create` 改收 `apigen.BrowserProfileCreate`，`Update` 取代 `Rename`；`checkinLocked` 读头入库。
+- openapi：新增枚举 `BrowserProfileAvatarColor`（`x-enum-varnames` 为 `BrowserProfileAvatarColorRed` 等，避免生成 `Red`、`Blue` 这类裸常量名）；`BrowserProfilePatch` 本步只加 `avatarColor`、`agentSelectable`，`proxyId` 与 `BrowserProfile.proxyId/proxyName` 留到 S4/S5 和代理一起加（没有处理逻辑的字段不提前暴露），`apipolicy` 的 `ConfirmWhen` 届时再加 `proxyId`。
+- 前端只补了生成类型要求的 `agentSelectable` 字段（mock 与测试数据），界面改动在 S7。
+- 验收：`go test ./internal/orbdrt/ -run 'TestSiteCount|TestProfileExportSites'`、`go test ./internal/desktop/`（含 `TestCheckinSiteCount|TestProfileUpdate`）、`go test ./internal/coord/`、`go test ./internal/api/ -run 'Profile|Desktop'`、`go test ./internal/store/`、`make lint-spec`、`make check-gen`、`cd web && bun run check` 通过。

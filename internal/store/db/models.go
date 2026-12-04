@@ -316,18 +316,21 @@ type BoxSecret struct {
 }
 
 type BrowserProfile struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Revision      int64   `json:"revision"`
-	SizeBytes     int64   `json:"sizeBytes"`
-	ContentSha256 *string `json:"contentSha256"`
-	HolderOrbID   *string `json:"holderOrbId"`
-	HeldAt        *int64  `json:"heldAt"`
-	Fence         int64   `json:"fence"`
-	SaveError     *string `json:"saveError"`
-	SavedAt       *int64  `json:"savedAt"`
-	CreatedAt     int64   `json:"createdAt"`
-	UpdatedAt     int64   `json:"updatedAt"`
+	ID              string  `json:"id"`
+	Name            string  `json:"name"`
+	Revision        int64   `json:"revision"`
+	SizeBytes       int64   `json:"sizeBytes"`
+	ContentSha256   *string `json:"contentSha256"`
+	HolderOrbID     *string `json:"holderOrbId"`
+	HeldAt          *int64  `json:"heldAt"`
+	Fence           int64   `json:"fence"`
+	SaveError       *string `json:"saveError"`
+	SavedAt         *int64  `json:"savedAt"`
+	CreatedAt       int64   `json:"createdAt"`
+	UpdatedAt       int64   `json:"updatedAt"`
+	AvatarColor     *string `json:"avatarColor"`
+	SiteCount       *int64  `json:"siteCount"`
+	AgentSelectable int64   `json:"agentSelectable"`
 }
 
 type BrowserProfileEvent struct {
