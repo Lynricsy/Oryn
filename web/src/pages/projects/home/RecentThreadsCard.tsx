@@ -22,6 +22,7 @@ export function RecentThreadsCard({
 	return (
 		<div data-testid="project-recent" className="min-w-0">
 			<Card
+				className="h-full"
 				title={t("projectHome.recentThreads")}
 				icon="chats"
 				action={
