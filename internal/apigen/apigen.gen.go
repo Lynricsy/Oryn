@@ -20514,9 +20514,6 @@ type ServerInterface interface {
 	// ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 	// (GET /api/v1/projects/{id}/github/refs)
 	ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams)
-	// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-	// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-	AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath)
 	// ListGitHubTriggers 项目的 GitHub 触发规则
 	// (GET /api/v1/projects/{id}/github/triggers)
 	ListGitHubTriggers(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -22617,12 +22614,6 @@ func (_ Unimplemented) ImportProjectAgentConfig(w http.ResponseWriter, r *http.R
 // ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 // (GET /api/v1/projects/{id}/github/refs)
 func (_ Unimplemented) ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-func (_ Unimplemented) AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -31399,41 +31390,6 @@ func (siw *ServerInterfaceWrapper) ListGitHubRefs(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// AttachGitHubRef operation middleware
-func (siw *ServerInterfaceWrapper) AttachGitHubRef(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ProjectIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "number" -------------
-	var number GitHubNumberPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AttachGitHubRef(w, r, id, number)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ListGitHubTriggers operation middleware
 func (siw *ServerInterfaceWrapper) ListGitHubTriggers(w http.ResponseWriter, r *http.Request) {
 
@@ -37631,9 +37587,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/github/refs", wrapper.ListGitHubRefs)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/projects/{id}/github/refs/{number}/attachment", wrapper.AttachGitHubRef)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.DeleteThreadPull)

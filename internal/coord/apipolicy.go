@@ -268,7 +268,6 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("github", opConfirm, none, "deleteGitHubTrigger", "deleteGitHubIdentity", "putGitHubSettings", "setGitHubOAuthApp", "deleteGitHubOAuthApp")
 	set("github", opConfirm, thread, "deleteThreadPull")
 	set("github", opDeny, deny(denyHuman), "authorizeGitHubIdentity")
-	set("github", opDeny, deny(denyClient), "attachGitHubRef")
 
 	// ssh
 	set("ssh", opRead, none, "listSshHosts", "getSshHost", "listSshKeys", "listSshAudit", "listThreadSshHosts")

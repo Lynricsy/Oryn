@@ -5917,26 +5917,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{id}/github/refs/{number}/attachment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectIdPath"];
-                number: components["parameters"]["GitHubNumberPath"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定） */
-        post: operations["attachGitHubRef"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/threads/{id}/github/pulls/{number}": {
         parameters: {
             query?: {
@@ -24125,30 +24105,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitHubRefList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    attachGitHubRef: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectIdPath"];
-                number: components["parameters"]["GitHubNumberPath"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 已保存的附件 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Attachment"];
                 };
             };
             default: components["responses"]["Error"];

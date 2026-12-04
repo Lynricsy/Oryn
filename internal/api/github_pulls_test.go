@@ -31,7 +31,7 @@ func TestThreadPullAPI(t *testing.T) {
 	orbs, err := threadstest.NewOrbs(st, fakeomp(t), filepath.Join(dir, "orbs"))
 	require.NoError(t, err)
 	svc := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, orbs)
-	gh := github.New(github.Config{PublicURL: h2PublicURL, APIURL: "http://127.0.0.1:1", WebURL: "http://127.0.0.1:1"}, st, svc, nil, nil)
+	gh := github.New(github.Config{PublicURL: h2PublicURL, APIURL: "http://127.0.0.1:1", WebURL: "http://127.0.0.1:1"}, st, svc, nil)
 	cfg := config.DefaultOrynd()
 	cfg.DataDir = filepath.Join(dir, "data")
 	s := &api.Server{Deps: api.Deps{Config: cfg, Store: st}}

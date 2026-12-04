@@ -7210,25 +7210,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GitHubRefList' }
         default: { $ref: '#/components/responses/Error' }
-  /api/v1/projects/{id}/github/refs/{number}/attachment:
-    parameters:
-      - { $ref: '#/components/parameters/ProjectIdPath' }
-      - { $ref: '#/components/parameters/GitHubNumberPath' }
-    post:
-      tags: [github]
-      operationId: attachGitHubRef
-      summary: 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-      security:
-        - cookieAuth: []
-          csrfHeader: []
-        - deviceBearer: []
-      responses:
-        '201':
-          description: 已保存的附件
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Attachment' }
-        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/github/pulls/{number}:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
