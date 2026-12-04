@@ -61,8 +61,11 @@ type Orbs struct {
 	subs     []func(threads.OrbEvent)
 	links    map[string]*serverLink
 	orbds    map[string]*Orbd
-	// Calls 记录 fake orbd 收到的 ctl 请求方法（按到达顺序）。
-	calls []string
+	// Calls 记录 fake orbd 收到的 ctl 请求方法（按到达顺序）；orbCalls 按 orb 分开记录同样的内容。
+	calls    []string
+	orbCalls map[string][]string
+	// wakes 记录 Wake 调用的 orb（按调用顺序）。
+	wakes []string
 	// Snapshots 记录 Snapshot 调用的源 orb；snapshotIDs 是同序的快照 id。
 	snapshots   []string
 	snapshotIDs []string
@@ -185,6 +188,24 @@ func (o *Orbs) Calls() []string {
 	defer o.mu.Unlock()
 	return append([]string(nil), o.calls...)
 }
+
+// CallsTo 返回 orbID 上的 fake orbd 收到的 ctl 请求方法（按到达顺序）。
+func (o *Orbs) CallsTo(orbID string) []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.orbCalls[orbID]...)
+}
+
+// Wakes 返回 Wake 调用过的 orb（按调用顺序）。
+func (o *Orbs) Wakes() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.wakes...)
+}
+
+// SetState 把 orb 行改成 state 并发出状态事件（同 provider 回调推进状态；测试用它模拟 orbs 服务的状态变化，
+// 例如回收删盘提交后的 deleting）。
+func (o *Orbs) SetState(orbID, state string) { o.setState(orbID, state) }
 
 // Snapshots 返回 Snapshot 调用过的源 orb。
 func (o *Orbs) Snapshots() []string {
@@ -508,6 +529,9 @@ func (o *Orbs) Wake(_ context.Context, orbID string) error {
 	if err != nil {
 		return err
 	}
+	o.mu.Lock()
+	o.wakes = append(o.wakes, orbID)
+	o.mu.Unlock()
 	if orb.State == "ready" {
 		return nil
 	}
@@ -993,6 +1017,10 @@ func (d *Orbd) onRequest(ctx context.Context, method string, params json.RawMess
 	defer d.requests.Done()
 	d.o.mu.Lock()
 	d.o.calls = append(d.o.calls, method)
+	if d.o.orbCalls == nil {
+		d.o.orbCalls = map[string][]string{}
+	}
+	d.o.orbCalls[d.orbID] = append(d.o.orbCalls[d.orbID], method)
 	g := d.o.gates[method]
 	d.o.mu.Unlock()
 	if g != nil {

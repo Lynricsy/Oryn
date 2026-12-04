@@ -605,3 +605,15 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - mock：第二个 provider `fc`；三个线程（即将释放、已保存、恢复失败）；`POST threads/{id}/workspace/restore`（同一归档的线程一起 `restoring` → `create_orb → import → probe → rebind` → 改绑新 orb）、保存态的消息类命令暂存并触发恢复、`wake` 触发恢复、`fork` 回 `workspace_saved`；`GET workspace-archives/usage`；热换跨 provider 走 `transfer`（`export` 后给出 `archiveId`）。
 - 对后端的依赖假设：恢复期间推送线程 `workspace.state = restoring` 与 `state = provisioning`，完成后推送 `orbId` 并去掉 `workspace`；消息类命令在恢复完成前不应答（或超时 / 断线时仍持有）；`Orb.reclaimAt` 随推送更新。
 - 验收：`web` 下 `bun run check`、`bun run test` 通过；新增 / 改动的测试：`lib/env-banner.test.ts`（三种提示的选择与优先级、`reclaim_notice = 0` 不出、orb 已删除仍出已保存、未知状态）、`components/thread/Workspace.test.tsx`（信息面板保存态 / 恢复失败 / reclaimAt、提示条三种与重试走恢复接口、排队条「恢复后发送」）、`SwapOrb.test.tsx`（分组、跨 provider 丢失清单与请求体、`transfer` / `restore` 文案、未知种类阶段）、`Composer.test.tsx`（保存态发送）、`ServerSettings.test.tsx`（用量行）、`ThreadsPane.test.tsx`（新夹具线程进「需要你」）。
+
+### 合入门槛：回收删盘窗口
+
+- 问题（S5 记下的窄窗口）：删盘事务（`commitCheck`，与 orb 进入 `deleting` 同一事务）提交后，线程已挂上 `ready` 归档，但内存 `t.orbID` 仍是旧 orb，要等 orb 的 `deleted` 事件才清。窗口里到达的消息：`AbortReclaim` 为假（回收已提交），搬迁闸门也不拦，于是排进旧 orb 的队列并唤醒旧 orb（`agent.start` 发到正在删除的 orb），`deleted` 事件到来时随 `resetLiveLocked` 丢失。
+- 与任务描述的出入：库里线程的 `orb_id` 在窗口里**并不**是 NULL——它只在 `handleOrbEvent` 处理 `deleted` 时与内存一起置空（`SetThreadOrb` 是唯一写 NULL 的地方），删盘事务只写 `workspace_archive_id`。所以判定用 `reclaimWindow(row, t.orbID)`：`workspace_archive_id` 非空，且库里 `orb_id` 为空或就是 `t.orbID`。`workspace_archive_id` 只由删盘事务写入、由恢复改绑与释放清掉，它非空而线程仍指着内存 orb 只可能是这个窗口。
+- 修法（照 M37 的 `rebindPendingLocked`）：
+  - `swapGateLocked` 对非只读命令先读一次线程行（原先没有活动搬迁时 `rebindPendingLocked` 本来就要读，`rebindPendingLocked` 改为接收这一行）；处在窗口时按「已保存」处理：消息类命令（`heldCommands`）暂持进 `startup_frames`，其余（含 `steer` / `abort`）回 `workspace_saved`，不下发、不唤醒。`command`、带附件的命令与 `Deliver` 都经这里。
+  - `handleOrbEvent` 的 `deleted` 分支照旧解绑，暂持帧（`t.swapHeld`）不动；全部线程解绑之后对窗口里暂持了消息的线程 `restoreHeldAfterDelete` → `beginRestoreLocked`，以 orb 为单位启动恢复，改绑后 `rebound` 放出暂持帧。窗口里还不能启动恢复：`ListThreadsByArchive` 与 `RebindArchivedThreadsCAS` 都要求 `orb_id IS NULL`。
+  - 控制面在窗口里重启：`get` 加载时线程行有 `workspace_archive_id` 的暂持帧继续暂持（原先没有活动搬迁就立即放出，会排进旧 orb）。
+- 测试 `TestRestoreReclaimDeleteWindow`（`threadstest` harness 新增 `CallsTo(orb)`、`Wakes()`、`SetState`）：按删盘事务写归档 `ready`、挂线程、orb 置 `deleting` 并发出 `deleting` 事件，扣住 `deleted` 事件；窗口内发 prompt → 暂持、`bash` 回 `workspace_saved`、旧 orb 没有任何 ctl（含 `agent.start`）、没被唤醒；随后 `Delete` 发出 `deleted` → 恢复完成，两个线程挂到同一台新 orb，消息只在新 orb 上下发一次。
+- 变异证据：去掉 `swapGateLocked` 里的窗口判定 → 测试失败（`bash` 没回 `workspace_saved`、消息未暂持、旧 orb 收到 ctl 且被唤醒两次、消息在旧 orb 上下发、恢复从未启动）；保留闸门、去掉 `deleted` 之后的 `restoreHeldAfterDelete` → 测试失败（恢复从未启动）。
+- 验收：`go test ./internal/threads/ -run 'TestSwap|TestRestore|TestReclaim' -count=1` 通过。

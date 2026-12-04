@@ -595,3 +595,56 @@ func TestRestoreSetupInputsNotice(t *testing.T) {
 	assert.True(t, w.sink.has(a, "oryn orb setup run"))
 	assert.NotContains(t, w.o.Calls(), string(apigen.MethodSetupRun))
 }
+
+// 回收的删盘窗口（M39 合入门槛）：删盘事务已提交（线程挂上 ready 归档、orb 进入 deleting），orb 的 deleted 事件还没到、
+// 线程的内存路由仍是旧 orb。窗口里发的消息按「已保存」暂持：旧 orb 收不到任何 ctl（含 agent.start）、不被唤醒；
+// 非消息命令回 workspace_saved。deleted 事件到来、线程解绑后启动恢复，消息只在新 orb 上下发一次，暂持帧不丢。
+func TestRestoreReclaimDeleteWindow(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	b := w.newThread(x)
+
+	// 回收：在线导出，然后停机（维护唤醒结束）；删盘提交与 orb 进入 deleting 同一事务（同 wsarchive commitCheck + DeleteIf）
+	arc, err := w.wa.Begin(w.ctx, x, wsarchive.PurposeReclaim)
+	require.NoError(t, err)
+	_, err = w.wa.Write(w.ctx, arc.ID, []string{a, b})
+	require.NoError(t, err)
+	require.NoError(t, w.o.Pause(w.ctx, x, orbs.PauseStop))
+	require.NoError(t, w.st.Tx(w.ctx, func(q *db.Queries) error {
+		if _, err := q.MarkWorkspaceArchiveReady(w.ctx, db.MarkWorkspaceArchiveReadyParams{Now: time.Now().UnixMilli(), ID: arc.ID}); err != nil {
+			return err
+		}
+		if _, err := q.AttachArchiveToOrbThreads(w.ctx, db.AttachArchiveToOrbThreadsParams{ArchiveID: arc.ID, OrbID: x}); err != nil {
+			return err
+		}
+		return q.SetOrbState(w.ctx, db.SetOrbStateParams{State: orbs.StateDeleting, StateChangedAt: time.Now().UnixMilli(), ID: x})
+	}))
+	// 钩子：deleting 事件照常发出，deleted 事件扣住（不调用 Delete），线程停在窗口里
+	w.o.SetState(x, orbs.StateDeleting)
+	require.Equal(t, x, w.orbOf(a), "窗口内库里仍指着旧 orb")
+	calls, starts := w.o.CallsTo(x), len(w.o.Starts(a))
+
+	w.prompt(a, "inside the delete window")
+	f, _ := json.Marshal(map[string]string{"type": "bash", "command": "ls"})
+	assert.Equal(t, threads.CodeWorkspaceSaved, errCodeOf(w.s.Command(w.ctx, a, f, nil)), "非消息命令回 workspace_saved")
+	assert.True(t, w.held(a), "消息暂持在 startup_frames")
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, calls, w.o.CallsTo(x), "旧 orb 没收到任何 ctl（没有 agent.start）")
+	assert.NotContains(t, w.o.Wakes(), x, "旧 orb 没被唤醒")
+	assert.Len(t, w.o.Starts(a), starts)
+	assert.Zero(t, w.userMessages(a, "inside the delete window"))
+
+	// deleted 事件到来：线程解绑，暂持帧保留并启动恢复（以 orb 为单位带上 b）
+	require.NoError(t, w.o.Delete(w.ctx, x))
+	op := w.restoreOp(arc.ID, func(op db.SwapOp) bool { return op.FinishedAt != nil })
+	require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+	y := *op.ToOrbID
+	assert.NotEqual(t, x, y)
+	assert.Equal(t, y, w.orbOf(a))
+	assert.Equal(t, y, w.orbOf(b), "同一 orb 的另一个线程一起恢复")
+	w.deliveredOnce(a, "inside the delete window")
+	assert.False(t, w.held(a))
+	assert.Equal(t, calls, w.o.CallsTo(x), "旧 orb 自始至终没收到 ctl")
+	assert.Contains(t, w.o.CallsTo(y), string(apigen.MethodAgentStart), "agent 在新 orb 上启动")
+}

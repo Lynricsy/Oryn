@@ -231,6 +231,22 @@ func (s *Service) beginRestoreLocked(ctx context.Context, t *thread, archiveID s
 	}
 }
 
+// restoreHeldAfterDelete 在回收删掉的 orb 的 deleted 事件之后（线程已与 orb 解绑）为删盘窗口里暂持了消息的线程启动
+// （或加入）恢复（见 reclaimWindow）。不持 t.mu 调用。
+func (s *Service) restoreHeldAfterDelete(ctx context.Context, ts []*thread) {
+	for _, t := range ts {
+		row, err := s.st.Q.GetThread(ctx, t.id)
+		if err != nil || row.OrbID != nil || row.WorkspaceArchiveID == nil {
+			continue
+		}
+		t.mu.Lock()
+		if t.orbID == "" && len(t.swapHeld) > 0 {
+			s.beginRestoreLocked(ctx, t, *row.WorkspaceArchiveID)
+		}
+		t.mu.Unlock()
+	}
+}
+
 // markRestoringLocked 把没有 orb 的线程标为恢复中（状态 provisioning，清掉上次恢复失败）。调用方持有 t.mu。
 func (s *Service) markRestoringLocked(ctx context.Context, t *thread) {
 	if t.orbID != "" || t.restoring {
