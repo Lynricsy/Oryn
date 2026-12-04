@@ -26,7 +26,7 @@ FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
 WHERE d.proxy_override = CAST(?1 AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
 `
 
-// Temporary overrides pointing at the proxy, excluding deleted orbs.
+// Temporary overrides pointing at the proxy (one per screen), excluding deleted orbs.
 func (q *Queries) CountOrbOverridesByProxy(ctx context.Context, proxyID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countOrbOverridesByProxy, proxyID)
 	var count int64
@@ -152,7 +152,7 @@ func (q *Queries) ListBrowserProxies(ctx context.Context) ([]BrowserProxy, error
 }
 
 const listOrbOverridesByProxy = `-- name: ListOrbOverridesByProxy :many
-SELECT d.orb_id
+SELECT DISTINCT d.orb_id
 FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
 WHERE d.proxy_override = CAST(?1 AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
 ORDER BY d.orb_id

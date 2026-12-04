@@ -285,7 +285,7 @@ func (s *Service) Begin(ctx context.Context, orbID, purpose string) (db.Workspac
 			return err
 		}
 		desk := DesktopState{}
-		d, err := q.GetOrbDesktop(ctx, orbID)
+		d, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 		switch {
 		case err == nil:
 			if d.ProfileID != nil && *d.ProfileID != "" {

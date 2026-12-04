@@ -416,7 +416,7 @@ func TestApply(t *testing.T) {
 
 	// setOrbDesktopProxy
 	override := func() *string {
-		d, err := e.st.Q.GetOrbDesktop(e.ctx, orb)
+		d, err := e.st.Q.GetOrbDesktop(e.ctx, db.GetOrbDesktopParams{OrbID: orb, Screen: "main"})
 		require.NoError(t, err)
 		return d.ProxyOverride
 	}

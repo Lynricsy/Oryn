@@ -282,12 +282,12 @@ func (e *env) profile(name, proxyID string) string {
 
 func (e *env) bind(orbID, profileID string) {
 	e.t.Helper()
-	require.NoError(e.t, e.st.Q.UpsertOrbDesktopProfile(e.ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbID, ProfileID: &profileID, ProfileMode: "exclusive", Now: 1}))
+	require.NoError(e.t, e.st.Q.UpsertOrbDesktopProfile(e.ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbID, ProfileID: &profileID, ProfileMode: "exclusive", Now: 1, Screen: "main"}))
 }
 
 func (e *env) override(orbID string, v *string) {
 	e.t.Helper()
-	require.NoError(e.t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: v, Now: 2}))
+	require.NoError(e.t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: v, Now: 2, Screen: "main"}))
 }
 
 // 被 Profile 绑定或被未删除 orb 临时覆盖时删除回 409 并列出引用方；已删除 orb 的覆盖不算；引用解除后可删。
@@ -365,13 +365,13 @@ func TestOrbDesktopProxyQueries(t *testing.T) {
 	assert.ElementsMatch(t, []string{viaProfile, directOverride}, bound)
 
 	state := `{"mode":"direct"}`
-	require.NoError(t, e.st.Q.SetOrbDesktopProxyState(e.ctx, db.SetOrbDesktopProxyStateParams{OrbID: viaProfile, ProxyState: &state, Now: 3}))
-	d, err := e.st.Q.GetOrbDesktop(e.ctx, viaProfile)
+	require.NoError(t, e.st.Q.SetOrbDesktopProxyState(e.ctx, db.SetOrbDesktopProxyStateParams{OrbID: viaProfile, ProxyState: &state, Now: 3, Screen: "main"}))
+	d, err := e.st.Q.GetOrbDesktop(e.ctx, db.GetOrbDesktopParams{OrbID: viaProfile, Screen: "main"})
 	require.NoError(t, err)
 	require.NotNil(t, d.ProxyState)
 	assert.Equal(t, state, *d.ProxyState)
 	require.NotNil(t, d.ProfileID, "写状态不动绑定")
-	d, err = e.st.Q.GetOrbDesktop(e.ctx, directOverride)
+	d, err = e.st.Q.GetOrbDesktop(e.ctx, db.GetOrbDesktopParams{OrbID: directOverride, Screen: "main"})
 	require.NoError(t, err)
 	require.NotNil(t, d.ProxyOverride)
 	assert.Empty(t, *d.ProxyOverride)

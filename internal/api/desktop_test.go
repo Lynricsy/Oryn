@@ -123,7 +123,7 @@ func TestBrowserProfilesAPI(t *testing.T) {
 
 	// 被独占持有：列表带 holder（代表线程标题），删除 409 ProfileInUseConflict
 	holder := e.orb(orbs.StateReady, "正在登录")
-	_, err := e.st.Q.AcquireBrowserProfile(e.ctx, db.AcquireBrowserProfileParams{OrbID: holder, Now: 42, ID: p.ID})
+	_, err := e.st.Q.AcquireBrowserProfile(e.ctx, db.AcquireBrowserProfileParams{OrbID: holder, Now: 42, ID: p.ID, Screen: "main"})
 	require.NoError(t, err)
 	code, raw = e.do("GET", "/api/v1/browser-profiles", nil)
 	require.Equal(t, 200, code)

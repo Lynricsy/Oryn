@@ -175,7 +175,7 @@ func TestDesktopAppsAPI(t *testing.T) {
 		DisplayReady: true, Browser: apigen.OrbBrowserStatusStopped, Apps: []apigen.OrbDesktopApp{{ID: app, Name: "VS Code", Running: true}}, Windows: wins,
 	}))
 	require.Eventually(t, func() bool {
-		d, err := e.st.Q.GetOrbDesktop(context.Background(), orb)
+		d, err := e.st.Q.GetOrbDesktop(context.Background(), db.GetOrbDesktopParams{OrbID: orb, Screen: "main"})
 		return err == nil && d.Windows != nil
 	}, 5*time.Second, 10*time.Millisecond)
 

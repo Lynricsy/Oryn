@@ -175,7 +175,7 @@ func TestSetOrbDesktopProxyAPI(t *testing.T) {
 	orbID := ids.Orb()
 	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: orbID, ProviderID: "prov_1", Type: "small", State: "ready", StateChangedAt: 1, TokenHash: ids.Hash(orbID), CreatedAt: 1}))
 	override := func() *string {
-		d, err := st.Q.GetOrbDesktop(ctx, orbID)
+		d, err := st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

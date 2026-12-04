@@ -430,7 +430,7 @@ func (e *env) profile(name string) string {
 func (e *env) bind(orbID, profileID string, mode apigen.BrowserProfileMode) {
 	e.t.Helper()
 	require.NoError(e.t, e.st.Q.UpsertOrbDesktopProfile(e.ctx, orbs.ProfileBinding(orbID, profileID, mode, 1)))
-	require.NoError(e.t, e.st.Q.UpsertOrbDesktopState(e.ctx, db.UpsertOrbDesktopStateParams{OrbID: orbID, DisplayReady: 1, Browser: "stopped", Now: 1}))
+	require.NoError(e.t, e.st.Q.UpsertOrbDesktopState(e.ctx, db.UpsertOrbDesktopStateParams{OrbID: orbID, DisplayReady: 1, Browser: "stopped", Now: 1, Screen: "main"}))
 }
 
 // dirty 模拟浏览器改了 Profile：orbd 目录内容变为 content，镜像 dirty=1。
@@ -440,7 +440,7 @@ func (e *env) dirty(orbID string, content string) {
 	o.mu.Lock()
 	o.content = []byte(content)
 	o.mu.Unlock()
-	require.NoError(e.t, e.st.Q.UpsertOrbDesktopState(e.ctx, db.UpsertOrbDesktopStateParams{OrbID: orbID, DisplayReady: 1, Browser: "running", Dirty: 1, Now: 2}))
+	require.NoError(e.t, e.st.Q.UpsertOrbDesktopState(e.ctx, db.UpsertOrbDesktopStateParams{OrbID: orbID, DisplayReady: 1, Browser: "running", Dirty: 1, Now: 2, Screen: "main"}))
 }
 
 func (e *env) get(id string) db.BrowserProfile {
@@ -452,7 +452,7 @@ func (e *env) get(id string) db.BrowserProfile {
 
 func (e *env) desk(orbID string) db.OrbDesktop {
 	e.t.Helper()
-	d, err := e.st.Q.GetOrbDesktop(e.ctx, orbID)
+	d, err := e.st.Q.GetOrbDesktop(e.ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 	require.NoError(e.t, err)
 	return d
 }

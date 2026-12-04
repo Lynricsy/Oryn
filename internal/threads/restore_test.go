@@ -128,7 +128,7 @@ func (d *deskHandOver) HandOver(ctx context.Context, from, to string, inTx func(
 	d.calls = append(d.calls, from+">"+to)
 	d.mu.Unlock()
 	return d.e.st.Tx(ctx, func(q *db.Queries) error {
-		dk, err := q.GetOrbDesktop(ctx, from)
+		dk, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: from, Screen: "main"})
 		if err == nil {
 			now := time.Now().UnixMilli()
 			if dk.ProfileID != nil {
@@ -144,7 +144,7 @@ func (d *deskHandOver) HandOver(ctx context.Context, from, to string, inTx func(
 				}
 			}
 			if dk.ProxyOverride != nil {
-				if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: to, ProxyOverride: dk.ProxyOverride, Now: now}); err != nil {
+				if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: to, ProxyOverride: dk.ProxyOverride, Now: now, Screen: "main"}); err != nil {
 					return err
 				}
 			}
@@ -313,7 +313,7 @@ func (w *wsEnv) held(id string) bool {
 
 func (w *wsEnv) desktop(orbID string) (db.OrbDesktop, bool) {
 	w.t.Helper()
-	d, err := w.st.Q.GetOrbDesktop(w.ctx, orbID)
+	d, err := w.st.Q.GetOrbDesktop(w.ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, false
 	}
@@ -335,7 +335,7 @@ func (w *wsEnv) addProxy(id string) {
 func (w *wsEnv) bindDesktop(orbID, profile string, mode apigen.BrowserProfileMode, override string) {
 	w.t.Helper()
 	require.NoError(w.t, w.st.Q.UpsertOrbDesktopProfile(w.ctx, orbs.ProfileBinding(orbID, profile, mode, 1)))
-	require.NoError(w.t, w.st.Q.SetOrbDesktopProxyOverride(w.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: &override, Now: 1}))
+	require.NoError(w.t, w.st.Q.SetOrbDesktopProxyOverride(w.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: &override, Now: 1, Screen: "main"}))
 }
 
 // markUntrusted 把 orb 改成不可信、全自动、Agent 身份（M38 令牌线程的 orb）。

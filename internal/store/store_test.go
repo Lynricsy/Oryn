@@ -591,47 +591,47 @@ func TestBrowserProfileLeaseQueries(t *testing.T) {
 	assert.EqualValues(t, 1, n)
 
 	// 取租约：新持有者 fence +1；同一持有者幂等（held_at 不变）；别人持有时 ErrNoRows。
-	fence, err := q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbA, Now: 10})
+	fence, err := q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbA, Now: 10, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, fence)
-	fence, err = q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbA, Now: 11})
+	fence, err = q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbA, Now: 11, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, fence)
-	p, err := q.GetBrowserProfileByHolder(ctx, orbA)
+	p, err := q.GetBrowserProfileByHolder(ctx, db.GetBrowserProfileByHolderParams{OrbID: orbA, Screen: "main"})
 	require.NoError(t, err)
 	assert.Equal(t, pid, p.ID)
 	assert.EqualValues(t, 10, *p.HeldAt)
-	_, err = q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbB, Now: 12})
+	_, err = q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbB, Now: 12, Screen: "main"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 
 	// 保存：只有带当前 fence 的持有者能写。
-	rev, err := q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbA, Fence: 1, SizeBytes: 100, ContentSha256: "aa", Now: 20})
+	rev, err := q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbA, Fence: 1, SizeBytes: 100, ContentSha256: "aa", Now: 20, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, rev)
-	_, err = q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbA, Fence: 0, SizeBytes: 1, ContentSha256: "bb", Now: 21})
+	_, err = q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbA, Fence: 0, SizeBytes: 1, ContentSha256: "bb", Now: 21, Screen: "main"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 
 	// 接管：按读到的 fence 做比较并交换；原持有者此后的保存被围栏挡下。
-	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbA, ProfileID: ptr(pid), ProfileMode: "exclusive", Now: 1}))
-	require.NoError(t, q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{OrbID: orbA, LocalRev: 1, Fence: 1, Now: 2}))
-	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbB, ProfileID: ptr(pid), ProfileMode: "exclusive", Takeover: 1, Now: 3}))
-	fence, err = q.StealBrowserProfile(ctx, db.StealBrowserProfileParams{ID: pid, OrbID: orbB, ExpectedFence: 1, Now: 30})
+	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbA, ProfileID: ptr(pid), ProfileMode: "exclusive", Now: 1, Screen: "main"}))
+	require.NoError(t, q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{OrbID: orbA, LocalRev: 1, Fence: 1, Now: 2, Screen: "main"}))
+	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbB, ProfileID: ptr(pid), ProfileMode: "exclusive", Takeover: 1, Now: 3, Screen: "main"}))
+	fence, err = q.StealBrowserProfile(ctx, db.StealBrowserProfileParams{ID: pid, OrbID: orbB, ExpectedFence: 1, Now: 30, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, fence)
-	_, err = q.StealBrowserProfile(ctx, db.StealBrowserProfileParams{ID: pid, OrbID: orbC, ExpectedFence: 1, Now: 31})
+	_, err = q.StealBrowserProfile(ctx, db.StealBrowserProfileParams{ID: pid, OrbID: orbC, ExpectedFence: 1, Now: 31, Screen: "main"})
 	assert.ErrorIs(t, err, sql.ErrNoRows, "fence 已变")
 	demoted, err := q.DemoteOrbDesktopReadonly(ctx, db.DemoteOrbDesktopReadonlyParams{
-		OrbID: orbA, ProfileID: pid, ReadonlyBy: ptr("接管方"), ReadonlyByThreadID: ptr("T-b"), Now: 30,
+		OrbID: orbA, Screen: "main", ProfileID: pid, ReadonlyBy: ptr("接管方"), ReadonlyByThreadID: ptr("T-b"), Now: 30,
 	})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, demoted)
-	_, err = q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbA, Fence: 1, SizeBytes: 1, ContentSha256: "cc", Now: 32})
+	_, err = q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbA, Fence: 1, SizeBytes: 1, ContentSha256: "cc", Now: 32, Screen: "main"})
 	assert.ErrorIs(t, err, sql.ErrNoRows, "被接管后迟到的保存")
-	rev, err = q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbB, Fence: 2, SizeBytes: 200, ContentSha256: "dd", Now: 33})
+	rev, err = q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{ID: pid, OrbID: orbB, Fence: 2, SizeBytes: 200, ContentSha256: "dd", Now: 33, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, rev)
 
-	da, err := q.GetOrbDesktop(ctx, orbA)
+	da, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbA, Screen: "main"})
 	require.NoError(t, err)
 	assert.Equal(t, "readonly", da.ProfileMode)
 	assert.Equal(t, "taken_over", *da.ReadonlyReason)
@@ -641,7 +641,7 @@ func TestBrowserProfileLeaseQueries(t *testing.T) {
 
 	// 只读使用者：A（被接管）与 C（选用时指定只读）；已删除的 orb 不列。
 	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{
-		OrbID: orbC, ProfileID: ptr(pid), ProfileMode: "readonly", ReadonlyReason: ptr("requested"), ReadonlyAt: ptr(int64(40)), Now: 40,
+		OrbID: orbC, Screen: "main", ProfileID: ptr(pid), ProfileMode: "readonly", ReadonlyReason: ptr("requested"), ReadonlyAt: ptr(int64(40)), Now: 40,
 	}))
 	readers, err := q.ListBrowserProfileReaders(ctx, ptr(pid))
 	require.NoError(t, err)
@@ -657,14 +657,14 @@ func TestBrowserProfileLeaseQueries(t *testing.T) {
 	require.Len(t, readers, 1)
 
 	// 桌面镜像只改上报字段；重新绑定清空本地状态与接管记录。
-	require.NoError(t, q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{OrbID: orbA, DisplayReady: 1, Browser: "running", Dirty: 1, Now: 60}))
-	da, err = q.GetOrbDesktop(ctx, orbA)
+	require.NoError(t, q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{OrbID: orbA, DisplayReady: 1, Browser: "running", Dirty: 1, Now: 60, Screen: "main"}))
+	da, err = q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbA, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, da.Reported)
 	assert.Equal(t, "running", da.Browser)
 	assert.Equal(t, "readonly", da.ProfileMode)
-	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbA, ProfileID: ptr(pid), ProfileMode: "exclusive", Now: 61}))
-	da, err = q.GetOrbDesktop(ctx, orbA)
+	require.NoError(t, q.UpsertOrbDesktopProfile(ctx, db.UpsertOrbDesktopProfileParams{OrbID: orbA, ProfileID: ptr(pid), ProfileMode: "exclusive", Now: 61, Screen: "main"}))
+	da, err = q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbA, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, -1, da.LocalRev)
 	assert.Nil(t, da.ReadonlyReason)
@@ -675,7 +675,7 @@ func TestBrowserProfileLeaseQueries(t *testing.T) {
 	released, err := q.ReleaseBrowserProfileByOrb(ctx, orbB)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, released)
-	fence, err = q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbA, Now: 70})
+	fence, err = q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{ID: pid, OrbID: orbA, Now: 70, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, fence)
 
@@ -702,7 +702,7 @@ func TestBrowserProfileLeaseQueries(t *testing.T) {
 	prj, err := q.GetProject(ctx, "prj_1")
 	require.NoError(t, err)
 	assert.Nil(t, prj.DefaultBrowserProfileID)
-	da, err = q.GetOrbDesktop(ctx, orbA)
+	da, err = q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbA, Screen: "main"})
 	require.NoError(t, err)
 	assert.Nil(t, da.ProfileID)
 	evs, err = q.ListBrowserProfileEvents(ctx, db.ListBrowserProfileEventsParams{ProfileID: pid, Lim: 10})
@@ -710,7 +710,7 @@ func TestBrowserProfileLeaseQueries(t *testing.T) {
 	assert.Empty(t, evs, "事件随 Profile 级联删除")
 
 	require.NoError(t, q.DeleteOrbDesktop(ctx, orbA))
-	_, err = q.GetOrbDesktop(ctx, orbA)
+	_, err = q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbA, Screen: "main"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 

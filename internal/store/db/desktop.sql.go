@@ -11,23 +11,33 @@ import (
 
 const acquireBrowserProfile = `-- name: AcquireBrowserProfile :one
 UPDATE browser_profiles
-SET fence         = CASE WHEN holder_orb_id = CAST(?1 AS TEXT) THEN fence ELSE fence + 1 END,
-    held_at       = CASE WHEN holder_orb_id = CAST(?1 AS TEXT) THEN held_at ELSE CAST(?2 AS INTEGER) END,
-    holder_orb_id = CAST(?1 AS TEXT)
-WHERE id = ?3 AND (holder_orb_id IS NULL OR holder_orb_id = CAST(?1 AS TEXT))
+SET fence         = CASE WHEN holder_orb_id = CAST(?1 AS TEXT) AND holder_screen = CAST(?2 AS TEXT)
+                         THEN fence ELSE fence + 1 END,
+    held_at       = CASE WHEN holder_orb_id = CAST(?1 AS TEXT) AND holder_screen = CAST(?2 AS TEXT)
+                         THEN held_at ELSE CAST(?3 AS INTEGER) END,
+    holder_orb_id = CAST(?1 AS TEXT),
+    holder_screen = CAST(?2 AS TEXT)
+WHERE id = ?4 AND (holder_orb_id IS NULL
+                    OR (holder_orb_id = CAST(?1 AS TEXT) AND holder_screen = CAST(?2 AS TEXT)))
 RETURNING fence
 `
 
 type AcquireBrowserProfileParams struct {
-	OrbID string `json:"orbId"`
-	Now   int64  `json:"now"`
-	ID    string `json:"id"`
+	OrbID  string `json:"orbId"`
+	Screen string `json:"screen"`
+	Now    int64  `json:"now"`
+	ID     string `json:"id"`
 }
 
 // Take the exclusive lease (idempotent for the current holder). Returns the fence the holder must
-// present when saving; sql.ErrNoRows = held by another orb. A new holder bumps the fence.
+// present when saving; sql.ErrNoRows = held by another screen (of this or another orb). A new holder bumps the fence.
 func (q *Queries) AcquireBrowserProfile(ctx context.Context, arg AcquireBrowserProfileParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, acquireBrowserProfile, arg.OrbID, arg.Now, arg.ID)
+	row := q.db.QueryRowContext(ctx, acquireBrowserProfile,
+		arg.OrbID,
+		arg.Screen,
+		arg.Now,
+		arg.ID,
+	)
 	var fence int64
 	err := row.Scan(&fence)
 	return fence, err
@@ -67,8 +77,10 @@ type CreateBrowserProfileParams struct {
 }
 
 // M8: browser profiles, per-orb desktop mirror and profile binding, profile audit events.
-// Lease = browser_profiles.holder_orb_id/held_at; fence is bumped every time the lease changes hands
-// (NULL -> orb, or takeover). Saves must present the fence obtained with the lease.
+// Lease = browser_profiles.holder_orb_id/holder_screen/held_at; fence is bumped every time the lease changes hands
+// (NULL -> screen, or takeover). Saves must present the fence obtained with the lease.
+// M45: the mirror and binding are per screen (orb_desktops keyed by (orb_id, screen)); the lease holder is a screen
+// of an orb. 'main' is the original :1 display.
 func (q *Queries) CreateBrowserProfile(ctx context.Context, arg CreateBrowserProfileParams) error {
 	_, err := q.db.ExecContext(ctx, createBrowserProfile,
 		arg.ID,
@@ -96,6 +108,7 @@ const deleteOrbDesktop = `-- name: DeleteOrbDesktop :exec
 DELETE FROM orb_desktops WHERE orb_id = ?1
 `
 
+// Every screen row of the orb.
 func (q *Queries) DeleteOrbDesktop(ctx context.Context, orbID string) error {
 	_, err := q.db.ExecContext(ctx, deleteOrbDesktop, orbID)
 	return err
@@ -106,7 +119,7 @@ UPDATE orb_desktops
 SET profile_mode = 'readonly', takeover = 0, fence = 0, readonly_reason = 'taken_over',
     readonly_by = ?1, readonly_by_thread_id = ?2,
     readonly_at = CAST(?3 AS INTEGER), updated_at = CAST(?3 AS INTEGER)
-WHERE orb_id = ?4 AND profile_id = CAST(?5 AS TEXT)
+WHERE orb_id = ?4 AND screen = ?5 AND profile_id = CAST(?6 AS TEXT)
 `
 
 type DemoteOrbDesktopReadonlyParams struct {
@@ -114,6 +127,7 @@ type DemoteOrbDesktopReadonlyParams struct {
 	ReadonlyByThreadID *string `json:"readonlyByThreadId"`
 	Now                int64   `json:"now"`
 	OrbID              string  `json:"orbId"`
+	Screen             string  `json:"screen"`
 	ProfileID          string  `json:"profileId"`
 }
 
@@ -124,6 +138,7 @@ func (q *Queries) DemoteOrbDesktopReadonly(ctx context.Context, arg DemoteOrbDes
 		arg.ReadonlyByThreadID,
 		arg.Now,
 		arg.OrbID,
+		arg.Screen,
 		arg.ProfileID,
 	)
 	if err != nil {
@@ -133,7 +148,7 @@ func (q *Queries) DemoteOrbDesktopReadonly(ctx context.Context, arg DemoteOrbDes
 }
 
 const getBrowserProfile = `-- name: GetBrowserProfile :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE id = ?1
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id, holder_screen FROM browser_profiles WHERE id = ?1
 `
 
 func (q *Queries) GetBrowserProfile(ctx context.Context, id string) (BrowserProfile, error) {
@@ -156,16 +171,22 @@ func (q *Queries) GetBrowserProfile(ctx context.Context, id string) (BrowserProf
 		&i.SiteCount,
 		&i.AgentSelectable,
 		&i.ProxyID,
+		&i.HolderScreen,
 	)
 	return i, err
 }
 
 const getBrowserProfileByHolder = `-- name: GetBrowserProfileByHolder :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE holder_orb_id = CAST(?1 AS TEXT)
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id, holder_screen FROM browser_profiles WHERE holder_orb_id = CAST(?1 AS TEXT) AND holder_screen = CAST(?2 AS TEXT)
 `
 
-func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, orbID string) (BrowserProfile, error) {
-	row := q.db.QueryRowContext(ctx, getBrowserProfileByHolder, orbID)
+type GetBrowserProfileByHolderParams struct {
+	OrbID  string `json:"orbId"`
+	Screen string `json:"screen"`
+}
+
+func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, arg GetBrowserProfileByHolderParams) (BrowserProfile, error) {
+	row := q.db.QueryRowContext(ctx, getBrowserProfileByHolder, arg.OrbID, arg.Screen)
 	var i BrowserProfile
 	err := row.Scan(
 		&i.ID,
@@ -184,12 +205,13 @@ func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, orbID string) (
 		&i.SiteCount,
 		&i.AgentSelectable,
 		&i.ProxyID,
+		&i.HolderScreen,
 	)
 	return i, err
 }
 
 const getBrowserProfileByName = `-- name: GetBrowserProfileByName :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE name = ?1
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id, holder_screen FROM browser_profiles WHERE name = ?1
 `
 
 func (q *Queries) GetBrowserProfileByName(ctx context.Context, name string) (BrowserProfile, error) {
@@ -212,19 +234,26 @@ func (q *Queries) GetBrowserProfileByName(ctx context.Context, name string) (Bro
 		&i.SiteCount,
 		&i.AgentSelectable,
 		&i.ProxyID,
+		&i.HolderScreen,
 	)
 	return i, err
 }
 
 const getOrbDesktop = `-- name: GetOrbDesktop :one
-SELECT orb_id, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows, proxy_override, proxy_state FROM orb_desktops WHERE orb_id = ?1
+SELECT orb_id, screen, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows, proxy_override, proxy_state, state, last_active_at FROM orb_desktops WHERE orb_id = ?1 AND screen = ?2
 `
 
-func (q *Queries) GetOrbDesktop(ctx context.Context, orbID string) (OrbDesktop, error) {
-	row := q.db.QueryRowContext(ctx, getOrbDesktop, orbID)
+type GetOrbDesktopParams struct {
+	OrbID  string `json:"orbId"`
+	Screen string `json:"screen"`
+}
+
+func (q *Queries) GetOrbDesktop(ctx context.Context, arg GetOrbDesktopParams) (OrbDesktop, error) {
+	row := q.db.QueryRowContext(ctx, getOrbDesktop, arg.OrbID, arg.Screen)
 	var i OrbDesktop
 	err := row.Scan(
 		&i.OrbID,
+		&i.Screen,
 		&i.ProfileID,
 		&i.ProfileMode,
 		&i.Takeover,
@@ -245,6 +274,8 @@ func (q *Queries) GetOrbDesktop(ctx context.Context, orbID string) (OrbDesktop, 
 		&i.Windows,
 		&i.ProxyOverride,
 		&i.ProxyState,
+		&i.State,
+		&i.LastActiveAt,
 	)
 	return i, err
 }
@@ -331,22 +362,23 @@ func (q *Queries) ListBrowserProfileEvents(ctx context.Context, arg ListBrowserP
 }
 
 const listBrowserProfileReaders = `-- name: ListBrowserProfileReaders :many
-SELECT d.orb_id, d.profile_id, d.readonly_reason, d.readonly_at
+SELECT d.orb_id, d.screen, d.profile_id, d.readonly_reason, d.readonly_at
 FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
 WHERE d.profile_mode = 'readonly' AND d.profile_id IS NOT NULL
   AND (CAST(?1 AS TEXT) IS NULL OR d.profile_id = CAST(?1 AS TEXT))
   AND o.state NOT IN ('deleting', 'deleted')
-ORDER BY d.profile_id, d.readonly_at, d.orb_id
+ORDER BY d.profile_id, d.readonly_at, d.orb_id, d.screen
 `
 
 type ListBrowserProfileReadersRow struct {
 	OrbID          string  `json:"orbId"`
+	Screen         string  `json:"screen"`
 	ProfileID      *string `json:"profileId"`
 	ReadonlyReason *string `json:"readonlyReason"`
 	ReadonlyAt     *int64  `json:"readonlyAt"`
 }
 
-// Read-only users of profiles (all profiles when profile_id is NULL), excluding deleted orbs.
+// Read-only users (screens) of profiles (all profiles when profile_id is NULL), excluding deleted orbs.
 func (q *Queries) ListBrowserProfileReaders(ctx context.Context, profileID *string) ([]ListBrowserProfileReadersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listBrowserProfileReaders, profileID)
 	if err != nil {
@@ -358,6 +390,7 @@ func (q *Queries) ListBrowserProfileReaders(ctx context.Context, profileID *stri
 		var i ListBrowserProfileReadersRow
 		if err := rows.Scan(
 			&i.OrbID,
+			&i.Screen,
 			&i.ProfileID,
 			&i.ReadonlyReason,
 			&i.ReadonlyAt,
@@ -376,7 +409,7 @@ func (q *Queries) ListBrowserProfileReaders(ctx context.Context, profileID *stri
 }
 
 const listBrowserProfiles = `-- name: ListBrowserProfiles :many
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles ORDER BY name, id
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id, holder_screen FROM browser_profiles ORDER BY name, id
 `
 
 func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, error) {
@@ -405,6 +438,98 @@ func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, er
 			&i.SiteCount,
 			&i.AgentSelectable,
 			&i.ProxyID,
+			&i.HolderScreen,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdleOrbScreens = `-- name: ListIdleOrbScreens :many
+SELECT d.orb_id, d.screen, d.last_active_at
+FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
+WHERE d.screen <> 'main' AND d.state = 'ready' AND d.last_active_at < CAST(?1 AS INTEGER) AND o.state = 'ready'
+ORDER BY d.last_active_at, d.orb_id, d.screen
+`
+
+type ListIdleOrbScreensRow struct {
+	OrbID        string `json:"orbId"`
+	Screen       string `json:"screen"`
+	LastActiveAt *int64 `json:"lastActiveAt"`
+}
+
+// M45: non-main screens that are up and idle since before `before` (ms), on ready orbs: candidates for the park
+// loop. Screens that never reported last_active_at are skipped.
+func (q *Queries) ListIdleOrbScreens(ctx context.Context, before int64) ([]ListIdleOrbScreensRow, error) {
+	rows, err := q.db.QueryContext(ctx, listIdleOrbScreens, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIdleOrbScreensRow{}
+	for rows.Next() {
+		var i ListIdleOrbScreensRow
+		if err := rows.Scan(&i.OrbID, &i.Screen, &i.LastActiveAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrbDesktops = `-- name: ListOrbDesktops :many
+SELECT orb_id, screen, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows, proxy_override, proxy_state, state, last_active_at FROM orb_desktops WHERE orb_id = ?1 ORDER BY screen <> 'main', screen
+`
+
+// M45: every screen row of an orb, main first.
+func (q *Queries) ListOrbDesktops(ctx context.Context, orbID string) ([]OrbDesktop, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbDesktops, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OrbDesktop{}
+	for rows.Next() {
+		var i OrbDesktop
+		if err := rows.Scan(
+			&i.OrbID,
+			&i.Screen,
+			&i.ProfileID,
+			&i.ProfileMode,
+			&i.Takeover,
+			&i.Fence,
+			&i.ReadonlyReason,
+			&i.ReadonlyBy,
+			&i.ReadonlyByThreadID,
+			&i.ReadonlyAt,
+			&i.LocalRev,
+			&i.ProfileError,
+			&i.Reported,
+			&i.DisplayReady,
+			&i.Browser,
+			&i.Dirty,
+			&i.UpdatedAt,
+			&i.Control,
+			&i.Apps,
+			&i.Windows,
+			&i.ProxyOverride,
+			&i.ProxyState,
+			&i.State,
+			&i.LastActiveAt,
 		); err != nil {
 			return nil, err
 		}
@@ -420,13 +545,13 @@ func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, er
 }
 
 const listOrbDesktopsByProfile = `-- name: ListOrbDesktopsByProfile :many
-SELECT d.orb_id
+SELECT DISTINCT d.orb_id
 FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
 WHERE d.profile_id = CAST(?1 AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
 ORDER BY d.orb_id
 `
 
-// M36: orbs bound to a profile (exclusive or read-only), excluding deleted orbs.
+// M36: orbs with a screen bound to a profile (exclusive or read-only), excluding deleted orbs.
 func (q *Queries) ListOrbDesktopsByProfile(ctx context.Context, profileID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listOrbDesktopsByProfile, profileID)
 	if err != nil {
@@ -451,7 +576,7 @@ func (q *Queries) ListOrbDesktopsByProfile(ctx context.Context, profileID string
 }
 
 const listOrbDesktopsUsingProxy = `-- name: ListOrbDesktopsUsingProxy :many
-SELECT d.orb_id
+SELECT DISTINCT d.orb_id
 FROM orb_desktops d
 JOIN orbs o ON o.id = d.orb_id
 LEFT JOIN browser_profiles p ON p.id = d.profile_id
@@ -462,7 +587,7 @@ ORDER BY d.orb_id
 `
 
 // M36: orbs whose effective egress is the proxy: an override naming it, or no override (follow the
-// profile) with a bound profile whose proxy_id is it. Excludes deleted orbs.
+// profile) with a bound profile whose proxy_id is it, on any screen. Excludes deleted orbs.
 func (q *Queries) ListOrbDesktopsUsingProxy(ctx context.Context, proxyID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listOrbDesktopsUsingProxy, proxyID)
 	if err != nil {
@@ -487,12 +612,32 @@ func (q *Queries) ListOrbDesktopsUsingProxy(ctx context.Context, proxyID string)
 }
 
 const releaseBrowserProfileByOrb = `-- name: ReleaseBrowserProfileByOrb :execrows
-UPDATE browser_profiles SET holder_orb_id = NULL, held_at = NULL WHERE holder_orb_id = CAST(?1 AS TEXT)
+UPDATE browser_profiles SET holder_orb_id = NULL, holder_screen = NULL, held_at = NULL
+WHERE holder_orb_id = CAST(?1 AS TEXT)
 `
 
-// Release whatever lease this orb holds (fence is kept; the next holder bumps it).
+// Release whatever leases any screen of this orb holds (fence is kept; the next holder bumps it).
 func (q *Queries) ReleaseBrowserProfileByOrb(ctx context.Context, orbID string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, releaseBrowserProfileByOrb, orbID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const releaseBrowserProfileByScreen = `-- name: ReleaseBrowserProfileByScreen :execrows
+UPDATE browser_profiles SET holder_orb_id = NULL, holder_screen = NULL, held_at = NULL
+WHERE holder_orb_id = CAST(?1 AS TEXT) AND holder_screen = CAST(?2 AS TEXT)
+`
+
+type ReleaseBrowserProfileByScreenParams struct {
+	OrbID  string `json:"orbId"`
+	Screen string `json:"screen"`
+}
+
+// M45: release the lease one screen of an orb holds (fence is kept).
+func (q *Queries) ReleaseBrowserProfileByScreen(ctx context.Context, arg ReleaseBrowserProfileByScreenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseBrowserProfileByScreen, arg.OrbID, arg.Screen)
 	if err != nil {
 		return 0, err
 	}
@@ -504,7 +649,7 @@ UPDATE browser_profiles
 SET revision = revision + 1, size_bytes = ?1, content_sha256 = CAST(?2 AS TEXT),
     saved_at = CAST(?3 AS INTEGER), save_error = NULL, updated_at = CAST(?3 AS INTEGER),
     site_count = COALESCE(?4, site_count)
-WHERE id = ?5 AND holder_orb_id = CAST(?6 AS TEXT) AND fence = ?7
+WHERE id = ?5 AND holder_orb_id = CAST(?6 AS TEXT) AND holder_screen = CAST(?7 AS TEXT) AND fence = ?8
 RETURNING revision
 `
 
@@ -515,6 +660,7 @@ type SaveBrowserProfileRevisionParams struct {
 	SiteCount     *int64 `json:"siteCount"`
 	ID            string `json:"id"`
 	OrbID         string `json:"orbId"`
+	Screen        string `json:"screen"`
 	Fence         int64  `json:"fence"`
 }
 
@@ -529,6 +675,7 @@ func (q *Queries) SaveBrowserProfileRevision(ctx context.Context, arg SaveBrowse
 		arg.SiteCount,
 		arg.ID,
 		arg.OrbID,
+		arg.Screen,
 		arg.Fence,
 	)
 	var revision int64
@@ -553,13 +700,14 @@ func (q *Queries) SetBrowserProfileSaveError(ctx context.Context, arg SetBrowser
 
 const setBrowserProfileSiteCount = `-- name: SetBrowserProfileSiteCount :execrows
 UPDATE browser_profiles SET site_count = ?1
-WHERE id = ?2 AND holder_orb_id = CAST(?3 AS TEXT) AND fence = ?4
+WHERE id = ?2 AND holder_orb_id = CAST(?3 AS TEXT) AND holder_screen = CAST(?4 AS TEXT) AND fence = ?5
 `
 
 type SetBrowserProfileSiteCountParams struct {
 	SiteCount *int64 `json:"siteCount"`
 	ID        string `json:"id"`
 	OrbID     string `json:"orbId"`
+	Screen    string `json:"screen"`
 	Fence     int64  `json:"fence"`
 }
 
@@ -570,7 +718,36 @@ func (q *Queries) SetBrowserProfileSiteCount(ctx context.Context, arg SetBrowser
 		arg.SiteCount,
 		arg.ID,
 		arg.OrbID,
+		arg.Screen,
 		arg.Fence,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setOrbDesktopActivity = `-- name: SetOrbDesktopActivity :execrows
+UPDATE orb_desktops
+SET state = ?1, last_active_at = COALESCE(?2, last_active_at)
+WHERE orb_id = ?3 AND screen = ?4
+`
+
+type SetOrbDesktopActivityParams struct {
+	State        string `json:"state"`
+	LastActiveAt *int64 `json:"lastActiveAt"`
+	OrbID        string `json:"orbId"`
+	Screen       string `json:"screen"`
+}
+
+// M45: per-screen state (starting | ready | parked | failed) and last activity (ms; NULL = keep) from desktop.state
+// screens[]; run after UpsertOrbDesktopState in the same transaction. Old orbd never reports them (main stays 'ready').
+func (q *Queries) SetOrbDesktopActivity(ctx context.Context, arg SetOrbDesktopActivityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setOrbDesktopActivity,
+		arg.State,
+		arg.LastActiveAt,
+		arg.OrbID,
+		arg.Screen,
 	)
 	if err != nil {
 		return 0, err
@@ -581,7 +758,7 @@ func (q *Queries) SetBrowserProfileSiteCount(ctx context.Context, arg SetBrowser
 const setOrbDesktopLocal = `-- name: SetOrbDesktopLocal :exec
 UPDATE orb_desktops
 SET local_rev = ?1, profile_error = ?2, fence = ?3, takeover = 0, updated_at = ?4
-WHERE orb_id = ?5
+WHERE orb_id = ?5 AND screen = ?6
 `
 
 type SetOrbDesktopLocalParams struct {
@@ -590,6 +767,7 @@ type SetOrbDesktopLocalParams struct {
 	Fence        int64   `json:"fence"`
 	Now          int64   `json:"now"`
 	OrbID        string  `json:"orbId"`
+	Screen       string  `json:"screen"`
 }
 
 // Result of a sync/checkin: local revision, load error, fence held (0 when not holding); clears takeover.
@@ -600,66 +778,81 @@ func (q *Queries) SetOrbDesktopLocal(ctx context.Context, arg SetOrbDesktopLocal
 		arg.Fence,
 		arg.Now,
 		arg.OrbID,
+		arg.Screen,
 	)
 	return err
 }
 
 const setOrbDesktopProxyOverride = `-- name: SetOrbDesktopProxyOverride :exec
-INSERT INTO orb_desktops (orb_id, proxy_override, updated_at)
-VALUES (?1, ?2, ?3)
-ON CONFLICT (orb_id) DO UPDATE SET proxy_override = excluded.proxy_override, updated_at = excluded.updated_at
+INSERT INTO orb_desktops (orb_id, screen, proxy_override, updated_at)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (orb_id, screen) DO UPDATE SET proxy_override = excluded.proxy_override, updated_at = excluded.updated_at
 `
 
 type SetOrbDesktopProxyOverrideParams struct {
 	OrbID         string  `json:"orbId"`
+	Screen        string  `json:"screen"`
 	ProxyOverride *string `json:"proxyOverride"`
 	Now           int64   `json:"now"`
 }
 
 // M36: temporary egress override; NULL = follow the profile, ” = direct, bpx_<id> = that proxy.
 func (q *Queries) SetOrbDesktopProxyOverride(ctx context.Context, arg SetOrbDesktopProxyOverrideParams) error {
-	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyOverride, arg.OrbID, arg.ProxyOverride, arg.Now)
+	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyOverride,
+		arg.OrbID,
+		arg.Screen,
+		arg.ProxyOverride,
+		arg.Now,
+	)
 	return err
 }
 
 const setOrbDesktopProxyState = `-- name: SetOrbDesktopProxyState :exec
-INSERT INTO orb_desktops (orb_id, proxy_state, updated_at)
-VALUES (?1, ?2, ?3)
-ON CONFLICT (orb_id) DO UPDATE SET proxy_state = excluded.proxy_state, updated_at = excluded.updated_at
+INSERT INTO orb_desktops (orb_id, screen, proxy_state, updated_at)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (orb_id, screen) DO UPDATE SET proxy_state = excluded.proxy_state, updated_at = excluded.updated_at
 `
 
 type SetOrbDesktopProxyStateParams struct {
 	OrbID      string  `json:"orbId"`
+	Screen     string  `json:"screen"`
 	ProxyState *string `json:"proxyState"`
 	Now        int64   `json:"now"`
 }
 
 // M36: forwarder state reported by orbd (OrbDesktopProxyState JSON); NULL = not reported.
 func (q *Queries) SetOrbDesktopProxyState(ctx context.Context, arg SetOrbDesktopProxyStateParams) error {
-	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyState, arg.OrbID, arg.ProxyState, arg.Now)
+	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyState,
+		arg.OrbID,
+		arg.Screen,
+		arg.ProxyState,
+		arg.Now,
+	)
 	return err
 }
 
 const stealBrowserProfile = `-- name: StealBrowserProfile :one
 UPDATE browser_profiles
-SET holder_orb_id = CAST(?1 AS TEXT), held_at = CAST(?2 AS INTEGER), fence = fence + 1,
-    updated_at = CAST(?2 AS INTEGER)
-WHERE id = ?3 AND fence = ?4
+SET holder_orb_id = CAST(?1 AS TEXT), holder_screen = CAST(?2 AS TEXT), held_at = CAST(?3 AS INTEGER),
+    fence = fence + 1, updated_at = CAST(?3 AS INTEGER)
+WHERE id = ?4 AND fence = ?5
 RETURNING fence
 `
 
 type StealBrowserProfileParams struct {
 	OrbID         string `json:"orbId"`
+	Screen        string `json:"screen"`
 	Now           int64  `json:"now"`
 	ID            string `json:"id"`
 	ExpectedFence int64  `json:"expectedFence"`
 }
 
-// Takeover: move the lease to orb_id unconditionally, compare-and-swap on the fence read before the
+// Takeover: move the lease to (orb_id, screen) unconditionally, compare-and-swap on the fence read before the
 // pre-takeover save. Returns the new fence; sql.ErrNoRows = the lease changed meanwhile (re-read and retry).
 func (q *Queries) StealBrowserProfile(ctx context.Context, arg StealBrowserProfileParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, stealBrowserProfile,
 		arg.OrbID,
+		arg.Screen,
 		arg.Now,
 		arg.ID,
 		arg.ExpectedFence,
@@ -710,9 +903,9 @@ func (q *Queries) UpdateBrowserProfileMeta(ctx context.Context, arg UpdateBrowse
 }
 
 const upsertOrbDesktopProfile = `-- name: UpsertOrbDesktopProfile :exec
-INSERT INTO orb_desktops (orb_id, profile_id, profile_mode, takeover, readonly_reason, readonly_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-ON CONFLICT (orb_id) DO UPDATE SET
+INSERT INTO orb_desktops (orb_id, screen, profile_id, profile_mode, takeover, readonly_reason, readonly_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+ON CONFLICT (orb_id, screen) DO UPDATE SET
     profile_id = excluded.profile_id, profile_mode = excluded.profile_mode, takeover = excluded.takeover,
     fence = 0, readonly_reason = excluded.readonly_reason, readonly_by = NULL, readonly_by_thread_id = NULL,
     readonly_at = excluded.readonly_at, local_rev = -1, profile_error = NULL, updated_at = excluded.updated_at
@@ -720,6 +913,7 @@ ON CONFLICT (orb_id) DO UPDATE SET
 
 type UpsertOrbDesktopProfileParams struct {
 	OrbID          string  `json:"orbId"`
+	Screen         string  `json:"screen"`
 	ProfileID      *string `json:"profileId"`
 	ProfileMode    string  `json:"profileMode"`
 	Takeover       int64   `json:"takeover"`
@@ -728,11 +922,12 @@ type UpsertOrbDesktopProfileParams struct {
 	Now            int64   `json:"now"`
 }
 
-// Bind a profile (or none) to an orb: resets local state, fence and any takeover record.
+// Bind a profile (or none) to a screen of an orb: resets local state, fence and any takeover record.
 // readonly_reason/readonly_at are set only for profile_mode = 'readonly' (reason 'requested').
 func (q *Queries) UpsertOrbDesktopProfile(ctx context.Context, arg UpsertOrbDesktopProfileParams) error {
 	_, err := q.db.ExecContext(ctx, upsertOrbDesktopProfile,
 		arg.OrbID,
+		arg.Screen,
 		arg.ProfileID,
 		arg.ProfileMode,
 		arg.Takeover,
@@ -744,15 +939,16 @@ func (q *Queries) UpsertOrbDesktopProfile(ctx context.Context, arg UpsertOrbDesk
 }
 
 const upsertOrbDesktopReply = `-- name: UpsertOrbDesktopReply :exec
-INSERT INTO orb_desktops (orb_id, reported, display_ready, browser, dirty, control, updated_at)
-VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6)
-ON CONFLICT (orb_id) DO UPDATE SET
+INSERT INTO orb_desktops (orb_id, screen, reported, display_ready, browser, dirty, control, updated_at)
+VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7)
+ON CONFLICT (orb_id, screen) DO UPDATE SET
     reported = 1, display_ready = excluded.display_ready, browser = excluded.browser,
     dirty = excluded.dirty, control = excluded.control, updated_at = excluded.updated_at
 `
 
 type UpsertOrbDesktopReplyParams struct {
 	OrbID        string  `json:"orbId"`
+	Screen       string  `json:"screen"`
 	DisplayReady int64   `json:"displayReady"`
 	Browser      string  `json:"browser"`
 	Dirty        int64   `json:"dirty"`
@@ -766,6 +962,7 @@ type UpsertOrbDesktopReplyParams struct {
 func (q *Queries) UpsertOrbDesktopReply(ctx context.Context, arg UpsertOrbDesktopReplyParams) error {
 	_, err := q.db.ExecContext(ctx, upsertOrbDesktopReply,
 		arg.OrbID,
+		arg.Screen,
 		arg.DisplayReady,
 		arg.Browser,
 		arg.Dirty,
@@ -776,9 +973,9 @@ func (q *Queries) UpsertOrbDesktopReply(ctx context.Context, arg UpsertOrbDeskto
 }
 
 const upsertOrbDesktopState = `-- name: UpsertOrbDesktopState :exec
-INSERT INTO orb_desktops (orb_id, reported, display_ready, browser, dirty, control, apps, windows, updated_at)
-VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-ON CONFLICT (orb_id) DO UPDATE SET
+INSERT INTO orb_desktops (orb_id, screen, reported, display_ready, browser, dirty, control, apps, windows, updated_at)
+VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+ON CONFLICT (orb_id, screen) DO UPDATE SET
     reported = 1, display_ready = excluded.display_ready, browser = excluded.browser,
     dirty = excluded.dirty, control = excluded.control, apps = excluded.apps, windows = excluded.windows,
     updated_at = excluded.updated_at
@@ -786,6 +983,7 @@ ON CONFLICT (orb_id) DO UPDATE SET
 
 type UpsertOrbDesktopStateParams struct {
 	OrbID        string  `json:"orbId"`
+	Screen       string  `json:"screen"`
 	DisplayReady int64   `json:"displayReady"`
 	Browser      string  `json:"browser"`
 	Dirty        int64   `json:"dirty"`
@@ -795,10 +993,12 @@ type UpsertOrbDesktopStateParams struct {
 	Now          int64   `json:"now"`
 }
 
-// Mirror of orbd's desktop.state (only the reported fields). control/apps/windows are JSON; NULL = not reported (old orbd).
+// Mirror of orbd's desktop.state for one screen (only the reported fields). control/apps/windows are JSON; NULL = not
+// reported (old orbd). A new row gets state 'ready'; state/last_active_at come from SetOrbDesktopActivity.
 func (q *Queries) UpsertOrbDesktopState(ctx context.Context, arg UpsertOrbDesktopStateParams) error {
 	_, err := q.db.ExecContext(ctx, upsertOrbDesktopState,
 		arg.OrbID,
+		arg.Screen,
 		arg.DisplayReady,
 		arg.Browser,
 		arg.Dirty,

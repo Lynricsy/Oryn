@@ -33,7 +33,7 @@ func TestHandOver(t *testing.T) {
 		e.svc.BeforeReady(e.ctx, from)
 		e.dirty(from, "logged-in")
 		override := "bpx_" + ids.New("x")
-		require.NoError(t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: from, ProxyOverride: &override, Now: 1}))
+		require.NoError(t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: from, ProxyOverride: &override, Now: 1, Screen: "main"}))
 		before := e.desk(from)
 
 		ran := false
@@ -72,7 +72,7 @@ func TestHandOver(t *testing.T) {
 		e.svc.BeforeReady(e.ctx, holder)
 		e.bind(from, p, apigen.BrowserProfileModeReadonly)
 		direct := ""
-		require.NoError(t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: from, ProxyOverride: &direct, Now: 1}))
+		require.NoError(t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: from, ProxyOverride: &direct, Now: 1, Screen: "main"}))
 		require.NoError(t, e.svc.HandOver(e.ctx, from, to, func(*db.Queries) error { return nil }))
 		after := e.desk(to)
 		require.NotNil(t, after.ProfileID)
@@ -90,7 +90,7 @@ func TestHandOver(t *testing.T) {
 		e.svc.BeforeReady(e.ctx, from)
 		e.dirty(from, "v1")
 		override := "bpx_keep"
-		require.NoError(t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: from, ProxyOverride: &override, Now: 1}))
+		require.NoError(t, e.st.Q.SetOrbDesktopProxyOverride(e.ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: from, ProxyOverride: &override, Now: 1, Screen: "main"}))
 		boom := errors.New("threads changed")
 		err := e.svc.HandOver(e.ctx, from, to, func(*db.Queries) error { return boom })
 		require.ErrorIs(t, err, boom)

@@ -103,13 +103,13 @@ func (s *Service) event(ctx context.Context, profileID, orbID string, ev apigen.
 
 func (s *Service) setLocal(ctx context.Context, orbID string, localRev int64, profileErr *string, fence int64) error {
 	return s.st.Q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{
-		LocalRev: localRev, ProfileError: profileErr, Fence: fence, Now: s.nowMs(), OrbID: orbID,
+		LocalRev: localRev, ProfileError: profileErr, Fence: fence, Now: s.nowMs(), OrbID: orbID, Screen: "main",
 	})
 }
 
 // getDesktop 读 orb 的桌面行；没有行返回 ok=false。
 func (s *Service) getDesktop(ctx context.Context, orbID string) (db.OrbDesktop, bool, error) {
-	d, err := s.st.Q.GetOrbDesktop(ctx, orbID)
+	d, err := s.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, false, nil
 	}
@@ -153,7 +153,7 @@ func (s *Service) syncLocked(ctx context.Context, orbID string) error {
 			slog.Warn("接管浏览器 Profile 失败", "orb", orbID, "profile", p.ID, "err", err)
 		}
 	}
-	fence, err := s.st.Q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: p.ID})
+	fence, err := s.st.Q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: p.ID, Screen: "main"})
 	if errors.Is(err, sql.ErrNoRows) {
 		// 被另一台 orb 独占持有：本地目录清空（视图 in_use）
 		return s.clearLocal(ctx, orbID, true, nil)
@@ -304,7 +304,7 @@ func (s *Service) takeover(ctx context.Context, orbID string, p db.BrowserProfil
 		var newFence int64
 		stolen := false
 		err := s.st.Tx(ctx, func(q *db.Queries) error {
-			f, err := q.StealBrowserProfile(ctx, db.StealBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: p.ID, ExpectedFence: fence})
+			f, err := q.StealBrowserProfile(ctx, db.StealBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: p.ID, ExpectedFence: fence, Screen: "main"})
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
@@ -312,7 +312,7 @@ func (s *Service) takeover(ctx context.Context, orbID string, p db.BrowserProfil
 				return err
 			}
 			if _, err := q.DemoteOrbDesktopReadonly(ctx, db.DemoteOrbDesktopReadonlyParams{
-				ReadonlyBy: by, ReadonlyByThreadID: byThread, Now: s.nowMs(), OrbID: holder, ProfileID: p.ID,
+				ReadonlyBy: by, ReadonlyByThreadID: byThread, Now: s.nowMs(), OrbID: holder, Screen: "main", ProfileID: p.ID,
 			}); err != nil {
 				return err
 			}
@@ -501,7 +501,7 @@ func (s *Service) checkinLocked(ctx context.Context, orbID, mode string) error {
 		if sites != nil && (cur.SiteCount == nil || *cur.SiteCount != *sites) {
 			// 内容没变但站点数变了（例如上次保存时浏览器没在运行、没算出计数）：按同样的持有者与围栏条件只写计数
 			if _, err := s.st.Q.SetBrowserProfileSiteCount(ctx, db.SetBrowserProfileSiteCountParams{
-				SiteCount: sites, ID: p.ID, OrbID: orbID, Fence: fence,
+				SiteCount: sites, ID: p.ID, OrbID: orbID, Screen: "main", Fence: fence,
 			}); err != nil {
 				slog.Warn("记录 Profile 站点数失败", "orb", orbID, "profile", p.ID, "err", err)
 			}
@@ -520,7 +520,7 @@ func (s *Service) checkinLocked(ctx context.Context, orbID, mode string) error {
 	committed = true
 	syncDir(dir)
 	rev, err := s.st.Q.SaveBrowserProfileRevision(ctx, db.SaveBrowserProfileRevisionParams{
-		SizeBytes: st.Size(), ContentSha256: sum, Now: s.nowMs(), SiteCount: sites, ID: p.ID, OrbID: orbID, Fence: fence,
+		SizeBytes: st.Size(), ContentSha256: sum, Now: s.nowMs(), SiteCount: sites, ID: p.ID, OrbID: orbID, Screen: "main", Fence: fence,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = os.Remove(final)
@@ -569,7 +569,7 @@ func (s *Service) confirmLease(ctx context.Context, orbID string, d db.OrbDeskto
 	}
 	var fence int64
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		cd, err := q.GetOrbDesktop(ctx, orbID)
+		cd, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -594,12 +594,12 @@ func (s *Service) confirmLease(ctx context.Context, orbID string, d db.OrbDeskto
 		case p.HolderOrbID != nil && *p.HolderOrbID == orbID:
 			fence = p.Fence
 		case p.HolderOrbID == nil:
-			f, err := q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: p.ID})
+			f, err := q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: p.ID, Screen: "main"})
 			if err != nil {
 				return err
 			}
 			if err := q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{
-				LocalRev: cd.LocalRev, ProfileError: cd.ProfileError, Fence: f, Now: s.nowMs(), OrbID: orbID,
+				LocalRev: cd.LocalRev, ProfileError: cd.ProfileError, Fence: f, Now: s.nowMs(), OrbID: orbID, Screen: "main",
 			}); err != nil {
 				return err
 			}
@@ -884,7 +884,7 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 			}
 		}
 		if exclusiveSwitch {
-			if _, err := q.AcquireBrowserProfile(cctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: profileID}); err != nil {
+			if _, err := q.AcquireBrowserProfile(cctx, db.AcquireBrowserProfileParams{OrbID: orbID, Now: s.nowMs(), ID: profileID, Screen: "main"}); err != nil {
 				if !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
@@ -968,7 +968,7 @@ func (s *Service) HandOver(ctx context.Context, from, to string, inTx func(q *db
 			if _, err := q.ReleaseBrowserProfileByOrb(cctx, from); err != nil {
 				return err
 			}
-			if _, err := q.AcquireBrowserProfile(cctx, db.AcquireBrowserProfileParams{OrbID: to, Now: now, ID: *d.ProfileID}); err != nil {
+			if _, err := q.AcquireBrowserProfile(cctx, db.AcquireBrowserProfileParams{OrbID: to, Now: now, ID: *d.ProfileID, Screen: "main"}); err != nil {
 				if !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
@@ -992,7 +992,7 @@ func (s *Service) HandOver(ctx context.Context, from, to string, inTx func(q *db
 			}
 		}
 		if override {
-			if err := q.SetOrbDesktopProxyOverride(cctx, db.SetOrbDesktopProxyOverrideParams{OrbID: to, ProxyOverride: d.ProxyOverride, Now: now}); err != nil {
+			if err := q.SetOrbDesktopProxyOverride(cctx, db.SetOrbDesktopProxyOverrideParams{OrbID: to, ProxyOverride: d.ProxyOverride, Now: now, Screen: "main"}); err != nil {
 				return err
 			}
 		}

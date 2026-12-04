@@ -45,14 +45,14 @@ SELECT COUNT(*) FROM browser_profiles WHERE proxy_id = CAST(@proxy_id AS TEXT);
 -- name: ListProfilesByProxy :many
 SELECT id, name FROM browser_profiles WHERE proxy_id = CAST(@proxy_id AS TEXT) ORDER BY name, id;
 
--- Temporary overrides pointing at the proxy, excluding deleted orbs.
+-- Temporary overrides pointing at the proxy (one per screen), excluding deleted orbs.
 -- name: CountOrbOverridesByProxy :one
 SELECT COUNT(*)
 FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
 WHERE d.proxy_override = CAST(@proxy_id AS TEXT) AND o.state NOT IN ('deleting', 'deleted');
 
 -- name: ListOrbOverridesByProxy :many
-SELECT d.orb_id
+SELECT DISTINCT d.orb_id
 FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
 WHERE d.proxy_override = CAST(@proxy_id AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
 ORDER BY d.orb_id;

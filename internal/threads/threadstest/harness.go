@@ -339,7 +339,7 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 			}
 		}
 		if p.EgressOverride != nil {
-			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: id, ProxyOverride: p.EgressOverride, Now: time.Now().UnixMilli()}); err != nil {
+			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: id, ProxyOverride: p.EgressOverride, Now: time.Now().UnixMilli(), Screen: "main"}); err != nil {
 				return err
 			}
 		}

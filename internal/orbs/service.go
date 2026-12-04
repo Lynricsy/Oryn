@@ -1064,7 +1064,7 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 			}
 		}
 		if p.EgressOverride != nil {
-			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: p.EgressOverride, Now: now}); err != nil {
+			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: p.EgressOverride, Now: now, Screen: "main"}); err != nil {
 				return err
 			}
 		}

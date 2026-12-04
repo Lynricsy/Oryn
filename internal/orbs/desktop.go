@@ -24,6 +24,9 @@ const (
 	FeatureDesktop = "desktop"
 	// FeatureDesktopApps 是 M25 orbd 的 hello 特性：desktop.state 带 apps / windows，有应用启动、窗口操作与图标本机路由。
 	FeatureDesktopApps = "desktop-apps"
+	// FeatureDesktopScreens 是 M45 orbd 的 hello 特性：一台 orb 上可有多块屏（`main` 之外按需拉起、可 park）；desk 流头、
+	// computer.call / computer.cancel、profile.mode 与 /desktop/* 本机 API 认识 screen，desktop.state 带 screens[]。
+	FeatureDesktopScreens = "desktop-screens"
 	// EventDesktop 表示桌面镜像或 Profile 绑定变化（From == To == 当前状态）。
 	EventDesktop = "desktop"
 )
@@ -133,7 +136,7 @@ func (s *Service) applyDesktop(ctx context.Context, orbID string, st apigen.Link
 			return errOrbDeletedTx
 		}
 		dirty := b2i(st.Dirty)
-		if d, err := q.GetOrbDesktop(ctx, orbID); err == nil && d.Dirty == 1 && dirty == 0 && reportsLateReadonly(st, d) {
+		if d, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"}); err == nil && d.Dirty == 1 && dirty == 0 && reportsLateReadonly(st, d) {
 			// orbd 把库里仍是独占的绑定报成了只读（迟到的 profile.mode 落地时 orbd 同时清了 dirty）：这份 dirty=false
 			// 不可信，保留镜像里的 dirty，否则纠正完成之前的冻结 / 停机保存会因「没东西可存」被跳过
 			dirty = 1
@@ -146,11 +149,11 @@ func (s *Service) applyDesktop(ctx context.Context, orbID string, st apigen.Link
 		now := s.nowMs()
 		if !lists {
 			return q.UpsertOrbDesktopReply(ctx, db.UpsertOrbDesktopReplyParams{
-				OrbID: orbID, DisplayReady: b2i(st.DisplayReady), Browser: string(st.Browser), Dirty: dirty, Control: control, Now: now,
+				OrbID: orbID, Screen: "main", DisplayReady: b2i(st.DisplayReady), Browser: string(st.Browser), Dirty: dirty, Control: control, Now: now,
 			})
 		}
 		if err := q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{
-			OrbID: orbID, DisplayReady: b2i(st.DisplayReady), Browser: string(st.Browser), Dirty: dirty, Control: control,
+			OrbID: orbID, Screen: "main", DisplayReady: b2i(st.DisplayReady), Browser: string(st.Browser), Dirty: dirty, Control: control,
 			Apps: desktopList(st.Apps, maxDesktopApps), Windows: desktopList(st.Windows, maxDesktopWindows), Now: now,
 		}); err != nil {
 			return err
@@ -162,7 +165,7 @@ func (s *Service) applyDesktop(ctx context.Context, orbID string, st apigen.Link
 			b, _ := json.Marshal(st.Proxy)
 			proxyState = new(string(b))
 		}
-		return q.SetOrbDesktopProxyState(ctx, db.SetOrbDesktopProxyStateParams{OrbID: orbID, ProxyState: proxyState, Now: now})
+		return q.SetOrbDesktopProxyState(ctx, db.SetOrbDesktopProxyStateParams{OrbID: orbID, ProxyState: proxyState, Now: now, Screen: "main"})
 	})
 	if errors.Is(err, errOrbDeletedTx) {
 		return
@@ -327,7 +330,7 @@ func HolderView(ctx context.Context, q *db.Queries, orbID string, since int64) (
 // profile.status：profile_error 非空 → error；只读绑定 → readonly；持有者是本 orb → attached；
 // 持有者是别的 orb → in_use（带 heldBy）；否则 released。revision = local_rev（未装载为 0）。
 func DesktopView(ctx context.Context, q *db.Queries, orbID string) (*apigen.OrbDesktop, error) {
-	d, err := q.GetOrbDesktop(ctx, orbID)
+	d, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orbID, Screen: "main"})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -398,7 +401,7 @@ func bindProfileIn(ctx context.Context, q *db.Queries, orbID, profileID, mode st
 // ProfileBinding 返回把 profileID（空 = 不用 Profile）以 mode 绑定到 orb 的参数：readonly → 只读副本（原因 requested）；
 // takeover → 独占并在下次同步时接管；其余 → 独占。
 func ProfileBinding(orbID, profileID string, mode apigen.BrowserProfileMode, now int64) db.UpsertOrbDesktopProfileParams {
-	p := db.UpsertOrbDesktopProfileParams{OrbID: orbID, ProfileMode: string(apigen.BrowserProfileAccessExclusive), Now: now}
+	p := db.UpsertOrbDesktopProfileParams{OrbID: orbID, ProfileMode: string(apigen.BrowserProfileAccessExclusive), Now: now, Screen: "main"}
 	if profileID == "" {
 		return p
 	}

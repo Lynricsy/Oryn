@@ -158,7 +158,7 @@ func TestDesktopProxyView(t *testing.T) {
 
 	// 临时覆盖为直连：orbd 还没确认前 applied=false。
 	direct := ""
-	require.NoError(t, q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orb.ID, ProxyOverride: &direct, Now: 2}))
+	require.NoError(t, q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orb.ID, ProxyOverride: &direct, Now: 2, Screen: "main"}))
 	v = view()
 	assert.Equal(t, apigen.OrbDesktopProxyChoiceDirect, v.Choice)
 	assert.Equal(t, apigen.LinkCtlDesktopProxyModeDirect, v.Effective.Mode)
@@ -171,7 +171,7 @@ func TestDesktopProxyView(t *testing.T) {
 
 	// 覆盖为指定代理
 	id := bpx
-	require.NoError(t, q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orb.ID, ProxyOverride: &id, Now: 3}))
+	require.NoError(t, q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orb.ID, ProxyOverride: &id, Now: 3, Screen: "main"}))
 	v = view()
 	assert.Equal(t, apigen.OrbDesktopProxyChoiceProxy, v.Choice)
 	assert.Equal(t, bpx, *v.ProxyID)
@@ -185,7 +185,7 @@ func TestDesktopProxyView(t *testing.T) {
 	h.svc.ApplyDesktopState(ctx, old.ID, apigen.LinkCtlDesktopStateParams{
 		DisplayReady: true, Browser: apigen.OrbBrowserStatusStopped, Proxy: &apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeUnconfigured},
 	})
-	d, err := q.GetOrbDesktop(ctx, old.ID)
+	d, err := q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: old.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.Nil(t, d.ProxyState)
 	dv, err := DesktopView(ctx, q, old.ID)

@@ -213,10 +213,10 @@ func TestDesktopStateMirror(t *testing.T) {
 	ro := apigen.BrowserProfileAccessReadonly
 	require.NoError(t, ctl.Notify("desktop.state", apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, Dirty: true, ProfileMode: &ro}))
 	require.Eventually(t, func() bool {
-		d, err := h.st.Q.GetOrbDesktop(ctx, orb.ID)
+		d, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 		return err == nil && d.Browser == "running"
 	}, 5*time.Second, 10*time.Millisecond)
-	d, err := h.st.Q.GetOrbDesktop(ctx, orb.ID)
+	d, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, d.Reported)
 	assert.EqualValues(t, 1, d.DisplayReady)
@@ -237,7 +237,7 @@ func TestDesktopStateMirror(t *testing.T) {
 	// 已删除：不写
 	require.NoError(t, h.st.Q.SetOrbState(ctx, db.SetOrbStateParams{State: StateDeleting, StateChangedAt: 1, ID: orb.ID}))
 	h.svc.ApplyDesktopState(ctx, orb.ID, apigen.LinkCtlDesktopStateParams{Browser: apigen.OrbBrowserStatusStopped})
-	d, err = h.st.Q.GetOrbDesktop(ctx, orb.ID)
+	d, err = h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.Equal(t, "running", d.Browser)
 	assert.Equal(t, before+1, h.countEvents(orb.ID, EventDesktop))
@@ -261,7 +261,7 @@ func TestCreateBindsBrowserProfile(t *testing.T) {
 	}{{"", "exclusive", 0, false}, {"readonly", "readonly", 0, true}, {"takeover", "exclusive", 1, false}} {
 		orb, err := h.svc.Create(ctx, CreateParams{BrowserProfileID: pid, ProfileMode: tc.mode})
 		require.NoError(t, err)
-		d, err := h.st.Q.GetOrbDesktop(ctx, orb.ID)
+		d, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 		require.NoError(t, err, tc.mode)
 		require.NotNil(t, d.ProfileID)
 		assert.Equal(t, pid, *d.ProfileID)
@@ -273,7 +273,7 @@ func TestCreateBindsBrowserProfile(t *testing.T) {
 	}
 	orb, err := h.svc.Create(ctx, CreateParams{})
 	require.NoError(t, err)
-	_, err = h.st.Q.GetOrbDesktop(ctx, orb.ID)
+	_, err = h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 	assert.Error(t, err, "不带 Profile 不建行")
 }
 
@@ -287,7 +287,7 @@ func TestDesktopViewStatuses(t *testing.T) {
 	mk := func(mode string) string {
 		o := b.orb(StateReady, 1)
 		require.NoError(t, q.UpsertOrbDesktopProfile(ctx, ProfileBinding(o.ID, pid, apigen.BrowserProfileMode(mode), 5)))
-		require.NoError(t, q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{OrbID: o.ID, DisplayReady: 1, Browser: "stopped", Now: 5}))
+		require.NoError(t, q.UpsertOrbDesktopState(ctx, db.UpsertOrbDesktopStateParams{OrbID: o.ID, DisplayReady: 1, Browser: "stopped", Now: 5, Screen: "main"}))
 		return o.ID
 	}
 	view := func(orbID string) *apigen.OrbDesktopProfile {
@@ -299,11 +299,11 @@ func TestDesktopViewStatuses(t *testing.T) {
 	}
 	holder, other, released, broken, reader := mk(""), mk(""), mk(""), mk(""), mk("readonly")
 	require.NoError(t, q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: "T-1", OrbID: &holder, Title: "持有者", TitleSource: "user", State: "idle", SessionDir: "/s", CreatedAt: 3, UpdatedAt: 3}))
-	_, err := q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{OrbID: holder, Now: 7, ID: pid})
+	_, err := q.AcquireBrowserProfile(ctx, db.AcquireBrowserProfileParams{OrbID: holder, Now: 7, ID: pid, Screen: "main"})
 	require.NoError(t, err)
-	require.NoError(t, q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{LocalRev: 2, OrbID: holder, Now: 8}))
+	require.NoError(t, q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{LocalRev: 2, OrbID: holder, Now: 8, Screen: "main"}))
 	code := "invalid_archive"
-	require.NoError(t, q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{LocalRev: -1, ProfileError: &code, OrbID: broken, Now: 8}))
+	require.NoError(t, q.SetOrbDesktopLocal(ctx, db.SetOrbDesktopLocalParams{LocalRev: -1, ProfileError: &code, OrbID: broken, Now: 8, Screen: "main"}))
 
 	p := view(holder)
 	assert.Equal(t, apigen.OrbDesktopProfileStatusAttached, p.Status)
@@ -330,7 +330,7 @@ func TestDesktopViewStatuses(t *testing.T) {
 
 	// 被接管降级
 	title, tid := "接管方", "T-2"
-	n, err := q.DemoteOrbDesktopReadonly(ctx, db.DemoteOrbDesktopReadonlyParams{ReadonlyBy: &title, ReadonlyByThreadID: &tid, Now: 9, OrbID: holder, ProfileID: pid})
+	n, err := q.DemoteOrbDesktopReadonly(ctx, db.DemoteOrbDesktopReadonlyParams{ReadonlyBy: &title, ReadonlyByThreadID: &tid, Now: 9, OrbID: holder, ProfileID: pid, Screen: "main"})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
 	p = view(holder)
@@ -434,7 +434,7 @@ func TestDesktopStateLateReadonlyKeepsDirty(t *testing.T) {
 	require.NoError(t, h.st.Q.UpsertOrbDesktopProfile(ctx, ProfileBinding(orb.ID, pid, "", 1)))
 	ro := apigen.BrowserProfileAccessReadonly
 	dirty := func() int64 {
-		d, err := h.st.Q.GetOrbDesktop(ctx, orb.ID)
+		d, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 		require.NoError(t, err)
 		return d.Dirty
 	}
@@ -477,7 +477,7 @@ func TestDesktopAppsMirror(t *testing.T) {
 
 	// 空列表照存（[]），视图里为空
 	h.svc.ApplyDesktopState(ctx, orb.ID, apigen.LinkCtlDesktopStateParams{Browser: apigen.OrbBrowserStatusStopped, Apps: apps, Windows: []apigen.OrbDesktopWindow{}})
-	row, err := h.st.Q.GetOrbDesktop(ctx, orb.ID)
+	row, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 	require.NoError(t, err)
 	require.NotNil(t, row.Windows)
 	assert.Equal(t, "[]", *row.Windows)
@@ -485,7 +485,7 @@ func TestDesktopAppsMirror(t *testing.T) {
 
 	// 旧 orbd 不发：NULL
 	h.svc.ApplyDesktopState(ctx, orb.ID, apigen.LinkCtlDesktopStateParams{Browser: apigen.OrbBrowserStatusStopped})
-	row, err = h.st.Q.GetOrbDesktop(ctx, orb.ID)
+	row, err = h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.Nil(t, row.Apps)
 	assert.Nil(t, row.Windows)
@@ -513,7 +513,7 @@ func TestDesktopAppsMirror(t *testing.T) {
 	assert.Nil(t, d.Control)
 	assert.Nil(t, d.Apps)
 	assert.Nil(t, d.Windows)
-	row, err = h.st.Q.GetOrbDesktop(ctx, orb.ID)
+	row, err = h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: orb.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.NotNil(t, row.Apps)
 	assert.NotNil(t, row.Windows)
@@ -545,7 +545,7 @@ func TestDesktopReplyKeepsWindows(t *testing.T) {
 	// 镜像还没有行时，回包照样建行（apps / windows 为 NULL）
 	other, _ := h.readyOrb(drv, "")
 	h.svc.ApplyDesktopReply(ctx, other.ID, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, Windows: fresh})
-	row, err := h.st.Q.GetOrbDesktop(ctx, other.ID)
+	row, err := h.st.Q.GetOrbDesktop(ctx, db.GetOrbDesktopParams{OrbID: other.ID, Screen: "main"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, row.Reported)
 	assert.Nil(t, row.Windows)

@@ -138,7 +138,7 @@ func (s *Service) SetOrbOverride(ctx context.Context, orbID string, req apigen.O
 				return err
 			}
 		}
-		return q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: override, Now: s.nowMs()})
+		return q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: override, Now: s.nowMs(), Screen: "main"})
 	})
 	if err != nil {
 		return err

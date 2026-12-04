@@ -403,6 +403,7 @@ type BrowserProfile struct {
 	SiteCount       *int64  `json:"siteCount"`
 	AgentSelectable int64   `json:"agentSelectable"`
 	ProxyID         *string `json:"proxyId"`
+	HolderScreen    *string `json:"holderScreen"`
 }
 
 type BrowserProfileEvent struct {
@@ -1018,6 +1019,7 @@ type Orb struct {
 
 type OrbDesktop struct {
 	OrbID              string  `json:"orbId"`
+	Screen             string  `json:"screen"`
 	ProfileID          *string `json:"profileId"`
 	ProfileMode        string  `json:"profileMode"`
 	Takeover           int64   `json:"takeover"`
@@ -1038,6 +1040,8 @@ type OrbDesktop struct {
 	Windows            *string `json:"windows"`
 	ProxyOverride      *string `json:"proxyOverride"`
 	ProxyState         *string `json:"proxyState"`
+	State              string  `json:"state"`
+	LastActiveAt       *int64  `json:"lastActiveAt"`
 }
 
 type OrbEvent struct {

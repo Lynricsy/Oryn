@@ -39,7 +39,7 @@ func (e *env) control(orbID string, state apigen.OrbDesktopControlState) {
 	b, err := json.Marshal(apigen.OrbDesktopControl{State: state, UserHeld: state == apigen.OrbDesktopControlStateUser})
 	require.NoError(e.t, err)
 	require.NoError(e.t, e.st.Q.UpsertOrbDesktopReply(e.ctx, db.UpsertOrbDesktopReplyParams{
-		OrbID: orbID, DisplayReady: 1, Browser: "stopped", Control: new(string(b)), Now: 3,
+		OrbID: orbID, Screen: "main", DisplayReady: 1, Browser: "stopped", Control: new(string(b)), Now: 3,
 	}))
 }
 
@@ -279,7 +279,7 @@ func TestProfileList(t *testing.T) {
 	e.bind(a, secret, "")
 	e.svc.BeforeReady(e.ctx, a)
 	n := int64(3)
-	rows, err := e.st.Q.SetBrowserProfileSiteCount(e.ctx, db.SetBrowserProfileSiteCountParams{SiteCount: &n, ID: work, OrbID: b, Fence: e.get(work).Fence})
+	rows, err := e.st.Q.SetBrowserProfileSiteCount(e.ctx, db.SetBrowserProfileSiteCountParams{SiteCount: &n, ID: work, OrbID: b, Fence: e.get(work).Fence, Screen: "main"})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, rows)
 
