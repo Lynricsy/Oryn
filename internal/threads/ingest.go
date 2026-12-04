@@ -35,10 +35,8 @@ type ParsedEntry struct {
 	// TurnTS 非 nil 时该条目是一条 role=user 的消息（回合）：消息时间，0 时回落条目时间。
 	// 是否主会话文件由调用方判断（子 agent 转录里的 user 消息不算回合）。
 	TurnTS *int64
-	// Title 非空时为标题槽（`title`）或改名条目（`title_change`）中的标题。
+	// Title 非空时为标题槽中的标题。
 	Title string
-	// TitleUser 为真表示该标题是用户在 omp 里改的名（`source: "user"`，如 `/rename`）；否则是 omp 的自动标题。
-	TitleUser bool
 	// OffBranch 为真时该条目写在活动分支之外（omp 的 `activeLeafId` 字段，如迟到的 model_usage）：
 	// 叶子应取 ActiveLeaf 而不是该条目本身；ActiveLeaf 为 nil 表示叶子被清空。
 	OffBranch  bool
@@ -171,8 +169,6 @@ type lineHead struct {
 	ParentID  *string         `json:"parentId"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	Title     string          `json:"title"`
-	// Source 是标题槽 / 改名条目的标题来源（auto / user）；其它条目同名字段的形状不定，按原始字节保存。
-	Source json.RawMessage `json:"source"`
 	// ActiveLeafID 存在（含 null）即表示该条目不在活动分支上。
 	ActiveLeafID json.RawMessage `json:"activeLeafId"`
 	// 以下为 model_usage 条目的顶层字段。
@@ -224,10 +220,8 @@ func ParseLine(line string) (ParsedEntry, error) {
 		p.EntryID = EntryIDSession
 		p.ParentID = nil
 	}
-	if h.Type == "title" || h.Type == "title_change" {
-		var src string
-		_ = json.Unmarshal(h.Source, &src)
-		p.Title, p.TitleUser = h.Title, src == "user"
+	if h.Type == "title" {
+		p.Title = h.Title
 	}
 	if len(h.ActiveLeafID) > 0 {
 		p.OffBranch = true

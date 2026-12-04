@@ -1140,24 +1140,6 @@ func (q *Queries) SetThreadUnread(ctx context.Context, arg SetThreadUnreadParams
 	return err
 }
 
-const setThreadUntitledAutoTitle = `-- name: SetThreadUntitledAutoTitle :execrows
-UPDATE threads SET title = ?1, updated_at = ?2 WHERE id = ?3 AND title_source = 'auto' AND title = ''
-`
-
-type SetThreadUntitledAutoTitleParams struct {
-	Title     string `json:"title"`
-	UpdatedAt int64  `json:"updatedAt"`
-	ID        string `json:"id"`
-}
-
-func (q *Queries) SetThreadUntitledAutoTitle(ctx context.Context, arg SetThreadUntitledAutoTitleParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setThreadUntitledAutoTitle, arg.Title, arg.UpdatedAt, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const touchThreadLastMessage = `-- name: TouchThreadLastMessage :exec
 UPDATE threads SET last_message_at = ?1, updated_at = ?1,
     last_prompt_at = COALESCE(?2, last_prompt_at)

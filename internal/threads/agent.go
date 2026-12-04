@@ -980,9 +980,8 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			cancelHostCallLocked(t, line)
 		}
 	case "session_info_update":
-		// 帧不带标题来源，按自动标题处理；用户在 omp 里的改名随会话文件的 title_change 条目（source=user）入库时覆盖。
 		if title := cleanTitle(derefStr(x.Title)); title != "" {
-			if n, err := setAgentTitle(ctx, s.st.Q, t.id, title, false, s.now()); err == nil && n > 0 {
+			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
 			}
