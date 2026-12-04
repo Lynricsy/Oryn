@@ -86,6 +86,12 @@ type extEnv struct {
 
 func newExternalEnv(t *testing.T, opts ...func(*config.Orynd)) *extEnv {
 	t.Helper()
+	return newExternalEnvOrbs(t, nil, opts...)
+}
+
+// newExternalEnvOrbs 同 newExternalEnv；wrap 非 nil 时线程服务用它包装后的 Orbs（记录建 orb 与认领预热池的参数）。
+func newExternalEnvOrbs(t *testing.T, wrap func(*store.Store, *threadstest.Orbs) threads.Orbs, opts ...func(*config.Orynd)) *extEnv {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := store.Open(ctx, filepath.Join(dir, "data"))
@@ -94,7 +100,11 @@ func newExternalEnv(t *testing.T, opts ...func(*config.Orynd)) *extEnv {
 	require.NoError(t, os.WriteFile(script, []byte(externalScript), 0o600))
 	o, err := threadstest.NewOrbs(st, fakeomp(t), filepath.Join(dir, "orbs"), "FAKEOMP_DELAY_MS=5", "FAKEOMP_SCRIPT="+script)
 	require.NoError(t, err)
-	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, o)
+	var to threads.Orbs = o
+	if wrap != nil {
+		to = wrap(st, o)
+	}
+	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, to)
 	gh := &agentSlot{}
 	th.SetGitHub(gh)
 	svc, err := auth.NewService(st, dir, h2PublicURL)

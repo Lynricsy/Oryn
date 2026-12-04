@@ -61,6 +61,14 @@ var publicPaths = map[string]bool{
 	"/api/v1/devices/pair/poll":           true,
 }
 
+// publicRequest 报告请求是否免鉴权（publicPaths、/provider/v1/ 与 /api/v1/public/ 前缀）。含编码字符（如 %2F）的路径
+// 一律按受保护处理：chi 按 RawPath 路由，解码后的 Path 与实际命中的路由可能不一致。NewRouter 与默认拒绝的路由遍历测试共用。
+func publicRequest(req *http.Request) bool {
+	return req.URL.RawPath == "" &&
+		(publicPaths[req.URL.Path] || strings.HasPrefix(req.URL.Path, "/provider/v1/") ||
+			strings.HasPrefix(req.URL.Path, "/api/v1/public/"))
+}
+
 // NewRouter 返回控制面根路由。
 func NewRouter(s *Server) http.Handler {
 	r := chi.NewRouter()
@@ -77,12 +85,7 @@ func NewRouter(s *Server) http.Handler {
 			r.Use(func(next http.Handler) http.Handler {
 				protected := authMW(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					// 含编码字符（如 %2F）的路径一律按受保护处理：chi 按 RawPath 路由，
-					// 解码后的 Path 与实际命中的路由可能不一致。
-					public := req.URL.RawPath == "" &&
-						(publicPaths[req.URL.Path] || strings.HasPrefix(req.URL.Path, "/provider/v1/") ||
-							strings.HasPrefix(req.URL.Path, "/api/v1/public/"))
-					if public {
+					if publicRequest(req) {
 						next.ServeHTTP(w, req)
 						return
 					}
