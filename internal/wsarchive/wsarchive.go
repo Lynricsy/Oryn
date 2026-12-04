@@ -14,6 +14,7 @@ package wsarchive
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -32,9 +33,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -69,8 +72,8 @@ const (
 	manifestName = "manifest.json"
 	// maxManifestBytes 同 orbd 导入时的上限（逐项清单在 50 万条目时约百 MB）。
 	maxManifestBytes = 256 << 20
-	// failureLimit 是 Usage 列出的最近失败数。
-	failureLimit = 5
+	// failureLimit 是 Usage 列出的最近失败数（openapi WorkspaceArchiveUsage.lastFailures：至多 10 条）。
+	failureLimit = 10
 	idPrefix     = "wsa_"
 	sealedExt    = ".oss"
 	tmpExt       = ".tmp"
@@ -111,6 +114,11 @@ type Config struct {
 	// MaxTotalBytes 返回备份总量上限（0 = 不限；nil = 不限）。服务器装配为
 	// opsconf.Conf.Current().Workspace.ArchiveMaxTotalBytes()，每次判定时读取，运维参数改动即时生效。
 	MaxTotalBytes func() int64
+	// Tick 是回收对账周期（缺省 60s）；WakeTimeout 是维护唤醒等 orb 可用的上限（缺省 10m）；RetryAfter 是回收失败的 orb
+	// 多久之后再试（缺省 24h）。
+	Tick        time.Duration
+	WakeTimeout time.Duration
+	RetryAfter  time.Duration
 }
 
 // DesktopState 是归档行 desktop_state 的 JSON：导出时来源 orb 的桌面状态，恢复时原样还原（绝不回落到项目默认）。
@@ -132,7 +140,9 @@ type Usage struct {
 	LimitBytes int64
 	// UnderQuota：上限允许再开始一次导出（不限，或 TotalBytes < LimitBytes），同 Service.UnderQuota。
 	UnderQuota bool
-	// LastFailures 是最近的失败归档，新的在前（至多 5 条）。
+	// Reclaimable 是已到回收时刻、等待回收的 orb 数（回收候选；reclaim_after = 0 时为 0）。
+	Reclaimable int
+	// LastFailures 是最近的失败归档与回收在写归档之前的跳过（没有 ArchiveID），新的在前（至多 10 条）。
 	LastFailures []Failure
 }
 
@@ -143,7 +153,7 @@ type Failure struct {
 	Purpose   string
 	Code      string
 	Error     string
-	// At 是这次归档开始的时刻（表里没有单独的失败时刻）。
+	// At 是这次归档开始的时刻（表里没有单独的失败时刻）；跳过时是跳过的时刻。
 	At int64
 }
 
@@ -155,6 +165,18 @@ type Service struct {
 
 	mu      sync.Mutex
 	writing map[string]bool // 正在 Write 的归档（同一归档只允许一个写者：临时文件名固定）
+
+	// 回收（reclaim.go）：ro / probes 由 EnableReclaim 设置；ws 是当前回收参数（SetWorkspace）；retention 是上次按它
+	// 重算到期时刻的保留期（-1 = 还没算过）。
+	ro        ReclaimOrbs
+	probes    Probes
+	ws        atomic.Pointer[config.Workspace]
+	retention atomic.Int64
+	// rmu 保护进行中的回收（jobs：orb → 任务）、失败后的重试时刻与写行之前的跳过记录。
+	rmu     sync.Mutex
+	jobs    map[string]*reclaimJob
+	retryAt map[string]time.Time
+	skips   []Failure
 }
 
 // New 创建归档服务并确保归档目录存在。启动时先调用 Recover，再接受导出。
@@ -165,10 +187,21 @@ func New(cfg Config, st *store.Store, o Orbs) (*Service, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Tick <= 0 {
+		cfg.Tick = defaultTick
+	}
+	if cfg.WakeTimeout <= 0 {
+		cfg.WakeTimeout = defaultWakeTimeout
+	}
+	if cfg.RetryAfter <= 0 {
+		cfg.RetryAfter = defaultRetryAfter
+	}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("wsarchive: %w", err)
 	}
-	return &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}}, nil
+	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}, retryAt: map[string]time.Time{}}
+	s.retention.Store(-1)
+	return s, nil
 }
 
 func (s *Service) nowMs() int64 { return s.cfg.Now().UnixMilli() }
@@ -730,7 +763,7 @@ func (s *Service) UnderQuota(ctx context.Context) (bool, error) {
 	return used < lim, err
 }
 
-// Usage 返回归档存储的用量、总量上限与最近的失败。
+// Usage 返回归档存储的用量、总量上限、等待回收的 orb 数与最近的失败（失败的归档与回收在写归档之前的跳过合并，新的在前）。
 func (s *Service) Usage(ctx context.Context) (Usage, error) {
 	u, err := s.st.Q.WorkspaceArchiveUsage(ctx)
 	if err != nil {
@@ -740,10 +773,14 @@ func (s *Service) Usage(ctx context.Context) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
+	reclaimable, err := s.Reclaimable(ctx)
+	if err != nil {
+		return Usage{}, err
+	}
 	lim := s.limit()
 	out := Usage{
-		Count: u.Count, TotalBytes: u.TotalBytes, LimitBytes: lim,
-		UnderQuota: lim == 0 || u.TotalBytes < lim, LastFailures: make([]Failure, 0, len(fails)),
+		Count: u.Count, TotalBytes: u.TotalBytes, LimitBytes: lim, Reclaimable: reclaimable,
+		UnderQuota: lim == 0 || u.TotalBytes < lim, LastFailures: s.recentSkips(),
 	}
 	for _, a := range fails {
 		f := Failure{ArchiveID: a.ID, OrbID: a.OrbID, Purpose: a.Purpose, At: a.StartedAt}
@@ -754,6 +791,10 @@ func (s *Service) Usage(ctx context.Context) (Usage, error) {
 			f.Error = *a.Error
 		}
 		out.LastFailures = append(out.LastFailures, f)
+	}
+	slices.SortStableFunc(out.LastFailures, func(a, b Failure) int { return cmp.Compare(b.At, a.At) })
+	if len(out.LastFailures) > failureLimit {
+		out.LastFailures = out.LastFailures[:failureLimit]
 	}
 	return out, nil
 }

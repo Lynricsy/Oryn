@@ -150,3 +150,28 @@ func TestProbeNotReady(t *testing.T) {
 	assert.Equal(t, stateDestroying, rows[0].State)
 	assert.Equal(t, PurposeRestoreCheck, rows[0].Purpose)
 }
+
+// TestProbeAvailable：M39 回收的预检。任一后端有在线、声明了沙箱能力的 provider 才可用；沙箱关闭时不可用。
+func TestProbeAvailable(t *testing.T) {
+	e := newEnv(t, nil)
+	ok, err := e.s.ProbeAvailable(e.ctx)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE providers SET lease_until = 1 WHERE name = ?`, provFC)
+	require.NoError(t, err)
+	ok, err = e.s.ProbeAvailable(e.ctx)
+	require.NoError(t, err)
+	assert.True(t, ok, "另一个后端仍可用")
+
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE providers SET lease_until = 1`)
+	require.NoError(t, err)
+	ok, err = e.s.ProbeAvailable(e.ctx)
+	require.NoError(t, err)
+	assert.False(t, ok, "没有在线的 provider")
+
+	e2 := newEnv(t, func(c *Config) { c.Sandbox.Enabled = false })
+	ok, err = e2.s.ProbeAvailable(e2.ctx)
+	require.NoError(t, err)
+	assert.False(t, ok, "沙箱关闭")
+}

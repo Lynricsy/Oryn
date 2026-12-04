@@ -80,7 +80,7 @@ func (s *Server) orbSwapStates(r *http.Request, ids ...string) (map[string]threa
 	return s.Threads.Service.SwapStates(r.Context(), ids...)
 }
 
-// orbView 是 orbs.View 加上活动 link 上报的特性（M11b：Orb.features）与 swaps 里的搬迁状态（M37）。
+// orbView 是 orbs.View 加上活动 link 上报的特性（M11b：Orb.features）、swaps 里的搬迁状态（M37）与预计回收时刻（M39）。
 func (s *Server) orbView(r *http.Request, o db.Orb, swaps map[string]threads.OrbSwapState) (apigen.Orb, error) {
 	v, err := orbs.View(r.Context(), s.Store.Q, o)
 	if err != nil {
@@ -92,6 +92,9 @@ func (s *Server) orbView(r *http.Request, o db.Orb, swaps map[string]threads.Orb
 		}
 	}
 	threads.ApplySwapState(&v, swaps[o.ID])
+	if a := s.wsArchives(); a != nil {
+		a.ApplyReclaim(r.Context(), &v)
+	}
 	return v, nil
 }
 

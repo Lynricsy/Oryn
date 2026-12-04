@@ -115,6 +115,9 @@ func (s *Service) orbAPI(ctx context.Context, o db.Orb) apigen.Orb {
 	} else {
 		ApplySwapState(&v, st[o.ID])
 	}
+	if s.reclaimer != nil {
+		s.reclaimer.ApplyReclaim(ctx, &v)
+	}
 	return v
 }
 

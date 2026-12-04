@@ -920,6 +920,8 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	}
 	var n int64
 	parent := "" // 删除提交后推送父线程计数；行里的父 id 须在删除前取出
+	// M39：线程挂着的工作区归档，删除提交后没人引用就释放
+	var archiveID *string
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		// 一个事务里：读线程行 → 把它当前的项目 / Space 写进三张事实表（删除后 thread_id 经外键置空，事实行冻结，
 		// 按项目 / Space 的历史不丢）→ inTx（它可能清 Space 引用，所以排在归属快照之后）→ 删线程行
@@ -941,6 +943,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 			if row.OrbID != nil {
 				orbID = *row.OrbID
 			}
+			archiveID = row.WorkspaceArchiveID
 		}
 		if inTx != nil {
 			if err := inTx(q); err != nil {
@@ -971,6 +974,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		}
 	}
 	s.releaseOrb(ctx, orbID)
+	s.releaseArchive(ctx, archiveID)
 	return nil
 }
 

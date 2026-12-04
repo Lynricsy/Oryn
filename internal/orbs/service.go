@@ -1287,7 +1287,27 @@ func (s *Service) DeleteUnused(ctx context.Context, orbID, except string) (bool,
 	})
 }
 
-// deleteIf 是 Delete 与 DeleteUnused 的共同实现：check 非 nil 时在状态变化的事务里求值，返回 false 则不删除。
+// DeleteIf 删除 orb，前提是 check 在 orb 进入 deleting 的同一事务里返回 true；返回是否删除。M39 回收的删盘提交用它：
+// 线程挂上归档、归档转为 ready 与 orb 进入 deleting 一起提交，check 里复核期间没有人用过这台 orb。
+// 正在搬迁的 orb（ErrSwapping）与有专属归属的 orb（runner、协调 orb、助手的电脑、box、沙箱）不删。
+func (s *Service) DeleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error) {
+	if check == nil {
+		return false, errors.New("orbs: DeleteIf needs a check")
+	}
+	orb, err := s.Get(ctx, orbID)
+	if err != nil {
+		return false, err
+	}
+	if IsRunner(orb) || orb.Coordinator || orb.Computer != 0 || orb.Box != 0 || IsSandbox(orb) {
+		return false, nil
+	}
+	if err := s.notSwapping(ctx, orbID); err != nil {
+		return false, err
+	}
+	return s.deleteIf(ctx, orbID, check)
+}
+
+// deleteIf 是 Delete、DeleteUnused 与 DeleteIf 的共同实现：check 非 nil 时在状态变化的事务里求值，返回 false 则不删除。
 func (s *Service) deleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error) {
 	for {
 		orb, err := s.Get(ctx, orbID)
@@ -1787,6 +1807,18 @@ func (s *Service) EvaluateIdle(ctx context.Context) {
 	swapping := make(map[string]bool, len(active))
 	for _, id := range active {
 		swapping[id] = true
+	}
+	// M39：有进行中（exporting / verifying）归档的 orb 在维护中（回收的维护唤醒、跨 provider 热换的导出）：不冻结、不停机，
+	// 由归档的编排方在结束时决定它的去留
+	for _, state := range []string{"exporting", "verifying"} {
+		rows, err := s.st.Q.ListArchivesByState(ctx, state)
+		if err != nil {
+			slog.Warn("空闲评估读取进行中的工作区归档失败", "err", err)
+			return
+		}
+		for _, a := range rows {
+			swapping[a.OrbID] = true
+		}
 	}
 	for _, state := range []string{StateReady, StateFrozen} {
 		orbs, err := s.st.Q.ListOrbsByState(ctx, state)

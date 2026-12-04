@@ -302,6 +302,21 @@ func (s *Service) DestroyProbe(ctx context.Context, id string) error {
 	return s.destroy(ctx, sb, ReasonProbeDone)
 }
 
+// ProbeAvailable 报告此刻能否建验收沙箱：沙箱已启用，且至少一个在线的 provider 提供沙箱能力（任一后端）。M39 回收的
+// 预检用它：建不出验收沙箱就不唤醒、不导出（no_sandbox）。配额不在这里看，满了由 CreateProbe 报错。
+func (s *Service) ProbeAvailable(ctx context.Context) (bool, error) {
+	if !s.cfg.Sandbox.Enabled {
+		return false, nil
+	}
+	for _, b := range []string{backendKVM, backendDocker} {
+		c, err := s.candidates(ctx, b)
+		if err != nil || len(c) > 0 {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
 // destroy 把在用的沙箱置为 destroying 并删除它的 orb；行在 orb 到达 deleted 时由事件或对账置为 destroyed。
 // 已在销毁或已结束时什么也不做。orb 删除失败只记日志，对账会重试。
 func (s *Service) destroy(ctx context.Context, sb db.Sandbox, reason string) error {

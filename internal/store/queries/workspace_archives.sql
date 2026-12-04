@@ -116,3 +116,10 @@ FROM workspace_archives WHERE state IN ('exporting', 'verifying', 'ready');
 -- The newest failed archives (Usage's lastFailures), newest first.
 -- name: ListRecentArchiveFailures :many
 SELECT * FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT @limit;
+
+-- The retention changed (opsconf): ready reclaim archives expire at ready_at + @retention_ms; 0 = NULL (follows the
+-- threads). Transfer archives are transient relays and never expire by time.
+-- name: SetReclaimArchiveExpiry :execrows
+UPDATE workspace_archives
+SET expires_at = CASE WHEN CAST(@retention_ms AS INTEGER) > 0 THEN ready_at + CAST(@retention_ms AS INTEGER) ELSE NULL END
+WHERE state = 'ready' AND purpose = 'reclaim' AND ready_at IS NOT NULL;

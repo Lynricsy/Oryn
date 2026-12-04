@@ -118,12 +118,14 @@ func startOrbd(t *testing.T, orbID, home string) *link.Session {
 	return sess
 }
 
-// fakeOrbs 实现 Orbs：请求经 link 的 fs 流发给真实 orbd。wrapExport 非 nil 时包住导出响应体（中断测试）。
+// fakeOrbs 实现 Orbs：请求经 link 的 fs 流发给真实 orbd。wrapExport 非 nil 时包住导出响应体（中断测试）；afterImport
+// 非 nil 时在导入成功之后调用（回收测试在验收沙箱里改坏恢复出的内容）。
 type fakeOrbs struct {
-	mu         sync.Mutex
-	sess       map[string]*link.Session
-	wrapExport func(io.ReadCloser) io.ReadCloser
-	exports    atomic.Int32
+	mu          sync.Mutex
+	sess        map[string]*link.Session
+	wrapExport  func(io.ReadCloser) io.ReadCloser
+	afterImport func(orbID string)
+	exports     atomic.Int32
 }
 
 func (f *fakeOrbs) do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error) {
@@ -175,7 +177,13 @@ func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, body io.Re
 		return res, err
 	}
 	defer resp.Body.Close()
-	return res, json.NewDecoder(resp.Body).Decode(&res)
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return res, err
+	}
+	if f.afterImport != nil {
+		f.afterImport(orbID)
+	}
+	return res, nil
 }
 
 func (f *fakeOrbs) WorkspaceInspect(ctx context.Context, orbID string, threads []string, entries bool) (apigen.WorkspaceInspect, error) {
@@ -293,13 +301,16 @@ func (e *env) newService() *Service {
 
 // waitIdle 等 orbd 上一次被中止的导出 / 导入结束（它在发现连接断开后才释放单飞锁，期间回 409 busy）：
 // 空的导入请求在锁空闲时是 400（不动目标），被占用时是 409。
-func (e *env) waitIdle(orbID string) {
+func (e *env) waitIdle(orbID string) { e.t.Helper(); e.waitIdleWithin(orbID, 10*time.Second) }
+
+// waitIdleWithin 同 waitIdle，限定等待时长。
+func (e *env) waitIdleWithin(orbID string, d time.Duration) {
 	e.t.Helper()
 	require.Eventually(e.t, func() bool {
 		_, err := e.o.WorkspaceImport(context.Background(), orbID, strings.NewReader(""))
 		var oe *orbs.OrbdError
 		return errors.As(err, &oe) && oe.Status != http.StatusConflict
-	}, 10*time.Second, 20*time.Millisecond)
+	}, d, 20*time.Millisecond)
 }
 
 // dirFiles 列出归档目录里的文件名。
@@ -510,14 +521,16 @@ func TestExportImportInterrupted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), u.Count)
 
-	// 失败的行不再是「维护中」：同一 orb 可以重新开始导出。（被中止的那次导出在 orbd 上要等写超时才释放单飞锁：
-	// link 流的 Close 只半关闭写方向，所以后面的导出换到另一台 orb。）
-	again, err := e.svc.Begin(context.Background(), srcOrb, PurposeReclaim)
-	require.NoError(t, err)
+	// 失败的行不再是「维护中」，且 orbd 立即看到控制面放弃（link.NewHTTPServerConn：对端关流后写立即失败），单飞锁随之释放：
+	// 同一 orb 马上可以重新导出，不会在写超时（60s）内一直回 409 busy。
+	e.o.wrapExport = nil
+	e.waitIdleWithin(srcOrb, 2*time.Second)
+	again, err := e.svc.Export(context.Background(), srcOrb, testThreads, PurposeReclaim)
+	require.NoError(t, err, "放弃后立即重试不应再得到 busy")
+	assert.Equal(t, StateVerifying, again.State)
 	require.NoError(t, e.svc.Release(context.Background(), again.ID))
 
 	// 写盘期间归档被别处结束（Fail）：写者提交时发现行已结束，删掉文件
-	e.o.wrapExport = nil
 	c, err := e.svc.Begin(context.Background(), dstOrb, PurposeTransfer)
 	require.NoError(t, err)
 	e.o.wrapExport = func(body io.ReadCloser) io.ReadCloser {
