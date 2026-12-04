@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -461,7 +463,6 @@ type probeOriginServer struct {
 	notify   chan string
 	direct   []string
 	inflight int
-	altSvc   string
 }
 
 func (o *probeOriginServer) handler() http.Handler {
@@ -473,15 +474,6 @@ func (o *probeOriginServer) handler() http.Handler {
 	mux.HandleFunc("/loop", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, probeLoopHTML)
-	})
-	mux.HandleFunc("/quic", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		w.Header().Set("Alt-Svc", o.altSvc)
-		_, _ = io.WriteString(w, probeQuicHTML)
-	})
-	mux.HandleFunc("/alt", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Alt-Svc", o.altSvc)
-		_, _ = io.WriteString(w, "alt")
 	})
 	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
@@ -572,6 +564,7 @@ function sock(u) {
   r.ws = await sock('ws://m36.test/ws');
   r.wss = await sock('wss://m36.test/ws');
   r.candidates = [];
+  r.ice = 'skipped';
   const stun = '__STUN__';
   if (stun) {
     try {
@@ -579,9 +572,10 @@ function sock(u) {
       pc.onicecandidate = e => { if (e.candidate) r.candidates.push(e.candidate.candidate); };
       pc.createDataChannel('probe');
       await pc.setLocalDescription(await pc.createOffer());
+      r.ice = 'started';
       await sleep(3000);
       pc.close();
-    } catch (e) { r.candidates.push('err ' + e); }
+    } catch (e) { r.ice = 'err ' + e; }
   }
   const polls = await Promise.all([...Array(60)].map((_, i) =>
     fetch('http://h' + i + '.m36.test/poll').then(x => x.text()).catch(e => 'err ' + e)));
@@ -595,17 +589,6 @@ const probeLoopHTML = `<!doctype html><script>
   for (let i = 0; ; i++) {
     try { await fetch('http://r' + (i % 50) + '.m36.test/echo', {cache: 'no-store'}); } catch (e) {}
   }
-})();
-</script>`
-
-const probeQuicHTML = `<!doctype html><script>
-(async () => {
-  const out = [];
-  for (let i = 0; i < 4; i++) {
-    try { out.push(await (await fetch('/alt?i=' + i, {cache: 'no-store'})).text()); } catch (e) { out.push('err ' + e); }
-    await new Promise(r => setTimeout(r, 500));
-  }
-  await fetch('/report?kind=quic', {method: 'POST', body: JSON.stringify(out)});
 })();
 </script>`
 
@@ -646,13 +629,14 @@ func probeStart(t *testing.T, bin, url string) (int, func()) {
 	return cmd.Process.Pid, stop
 }
 
-// probeDumpDOM 用设计预览同款参数跑一次 --dump-dom。
-func probeDumpDOM(t *testing.T, bin, url string) string {
+// probeDumpDOM 用设计预览同款参数跑一次 --dump-dom，extra 追加在 URL 之前。
+func probeDumpDOM(t *testing.T, bin, url string, extra ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, probeChromiumArgs(dir, "--virtual-time-budget=5000", "--dump-dom", url)...)
+	args := append(append([]string{"--virtual-time-budget=5000", "--dump-dom"}, extra...), url)
+	cmd := exec.CommandContext(ctx, bin, probeChromiumArgs(dir, args...)...)
 	cmd.Env = probeEnv(dir)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -715,6 +699,9 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	if os.Getenv("ORYN_M36_CHROMIUM") != "1" {
 		t.Skip("设置 ORYN_M36_CHROMIUM=1 并装好 images/orb/chromium-policy.json 后运行")
 	}
+	// 对照模式（ORYN_M36_CONTROL=1）：装的策略只把 QuicAllowed 改成 true、WebRtcIPHandling 改成 default，
+	// 其余键与正式策略相同；用来证明同一环境下解除这两项限制就会出现 UDP，正式模式的「0 个 UDP 包」才有意义。
+	control := os.Getenv("ORYN_M36_CONTROL") == "1"
 	wantPath := os.Getenv("ORYN_M36_POLICY")
 	if wantPath == "" {
 		wantPath = filepath.Join("..", "..", "images", "orb", "chromium-policy.json")
@@ -722,7 +709,18 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	want, err := os.ReadFile(wantPath)
 	require.NoError(t, err)
 	got, err := os.ReadFile(probePolicyPath)
-	if err != nil || !bytes.Equal(got, want) {
+	if err != nil {
+		t.Skipf("读不到 %s：%v", probePolicyPath, err)
+	}
+	if control {
+		var w, g map[string]any
+		require.NoError(t, json.Unmarshal(want, &w))
+		require.NoError(t, json.Unmarshal(got, &g))
+		w["QuicAllowed"], w["WebRtcIPHandling"] = true, "default"
+		if !reflect.DeepEqual(w, g) {
+			t.Skipf("对照模式要求 %s 只在 QuicAllowed / WebRtcIPHandling 两项上与 %s 不同", probePolicyPath, wantPath)
+		}
+	} else if !bytes.Equal(got, want) {
 		t.Skipf("%s 与 %s 不一致", probePolicyPath, wantPath)
 	}
 	// 包内测试把假的 chromium 放在 PATH 最前面（deskbin），这里必须用真实二进制。
@@ -761,22 +759,40 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	t.Cleanup(func() { ln.Close() })
 	go proxy.serve()
 
+	// 第 4、5 项（QUIC、WebRTC）：正式模式断言 0 个 UDP 包，对照模式断言有 UDP 包。
+	extIP := probeExternalIP()
+	require.NotEmpty(t, extIP, "WebRTC 检查需要一块非回环网卡")
+	stunConn, udpCount := probeUDP(t, extIP)
+	stun := stunConn.LocalAddr().String()
+	quicConn, quicCount := probeUDP(t, "127.0.0.1")
+	quicOrigin := "127.0.0.1:" + strconv.Itoa(quicConn.LocalAddr().(*net.UDPAddr).Port)
+	// 回环源站不经代理；--origin-to-force-quic-on 让 Chromium 不等 Alt-Svc 直接发 QUIC，QuicAllowed=false 应当压过它。
+	// 源站必须写 IP：localhost 会先解析到 ::1，发不到 127.0.0.1 上的监听，放开 QUIC 也收不到包。
+	probeDumpDOM(t, bin, "https://"+quicOrigin+"/", "--origin-to-force-quic-on="+quicOrigin)
+	t.Logf("QUIC 端口收到 UDP 包：%d", quicCount())
+	if control {
+		pgid, stop := probeStart(t, bin, "http://m36.test/page?stun="+stun)
+		browser.set(pgid)
+		report := origin.wait(t, "main", 90*time.Second)
+		stop()
+		t.Logf("对照：主页面报告 %s；STUN 端口收到 UDP 包 %d", report, udpCount())
+		assert.Contains(t, string(report), `"ice":"started"`, "对照：ICE 正常启动")
+		assert.NotContains(t, string(report), `"candidates":[]`, "对照：收集到 ICE 候选")
+		assert.Positive(t, udpCount(), "对照：解除 WebRtcIPHandling 限制后 STUN 端口收到 UDP 包")
+		assert.Positive(t, quicCount(), "对照：解除 QuicAllowed 限制后强制 QUIC 的端口收到 UDP 包")
+		return
+	}
+	assert.Zero(t, quicCount(), "4. QuicAllowed=false：强制 QUIC 的端口收到 0 个 UDP 包")
+
 	// 第 8 项：设计预览同款 headless 参数也走策略里的代理（m36.test 只有经代理才能解析）。
+	proxy.reset()
 	dom := probeDumpDOM(t, bin, "http://m36.test/echo")
 	_, _, _, _, abs, _ := proxy.counts()
 	assert.Contains(t, dom, "ok", "8. 设计预览参数的 Chromium 经代理取到 m36.test")
 	assert.Contains(t, abs, "http://m36.test/echo", "8. 请求以 absolute-form 到达代理")
 
-	// 主页面：1–5、7、9。
+	// 主页面：1–3、5、7、9。
 	proxy.reset()
-	extIP := probeExternalIP()
-	stun := ""
-	var udpCount func() int
-	if extIP != "" {
-		pc, cnt := probeUDP(t, extIP)
-		udpCount = cnt
-		stun = pc.LocalAddr().String()
-	}
 	pgid, stopMain := probeStart(t, bin, "http://m36.test/page?stun="+stun)
 	browser.set(pgid)
 	main := origin.wait(t, "main", 90*time.Second)
@@ -796,13 +812,10 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	assert.Contains(t, string(main), `"ws":"open"`, "3. ws 打开")
 	assert.Contains(t, string(main), `"wss":"open"`, "3. wss 打开")
 	assert.Contains(t, connects, "m36.test:80", "3. ws 走 CONNECT")
-	if extIP != "" {
-		assert.NotContains(t, string(main), "srflx", "5. 没有 srflx 候选")
-		assert.NotContains(t, string(main), extIP, "5. 没有带本机地址的 host 候选")
-		assert.Zero(t, udpCount(), "5. STUN 监听收到 0 个 UDP 包")
-	} else {
-		t.Log("5. 没有非回环网卡，跳过 WebRTC 检查")
-	}
+	assert.Contains(t, string(main), `"ice":"started"`, "5. ICE 正常启动（不是抛错后空跑）")
+	assert.NotContains(t, string(main), "srflx", "5. 没有 srflx 候选")
+	assert.NotContains(t, string(main), extIP, "5. 没有带本机地址的 host 候选")
+	assert.Zero(t, udpCount(), "5. STUN 监听收到 0 个 UDP 包")
 	assert.Contains(t, string(main), `"polls":60`, "7. 60 个长轮询全部完成")
 	assert.Greater(t, peak, 32, "7. MaxConnectionsPerProxy 生效，同时在线连接超过 32")
 	assert.Zero(t, final[originOther], "9. 桌面浏览器的连接没有一条被判成 other")
@@ -824,17 +837,6 @@ func TestBrowserProxyChromiumProbe(t *testing.T) {
 	assert.Contains(t, origin.direct, "127.0.0.1:"+port, "6. 源站直接收到 127.0.0.1 请求")
 	assert.Contains(t, origin.direct, "localhost:"+port, "6. 源站直接收到 localhost 请求")
 	origin.mu.Unlock()
-
-	// 第 4 项：Alt-Svc 宣告 h3 之后，UDP 端口收不到包。
-	udpQ, quicCount := probeUDP(t, "127.0.0.1")
-	origin.mu.Lock()
-	origin.altSvc = fmt.Sprintf(`h3=":%d"; ma=60`, udpQ.LocalAddr().(*net.UDPAddr).Port)
-	origin.mu.Unlock()
-	_, tlsPort, _ := net.SplitHostPort(tlsAddr)
-	_, stopQ := probeStart(t, bin, "https://localhost:"+tlsPort+"/quic")
-	t.Logf("QUIC 页面报告：%s", origin.wait(t, "quic", 60*time.Second))
-	stopQ()
-	assert.Zero(t, quicCount(), "4. QuicAllowed=false：h3 端口收到 0 个 UDP 包")
 
 	// 第 9 项 (c)：桌面以外的进程经代理 → other。
 	proxy.reset()

@@ -494,14 +494,15 @@ browser_proxy:
      1. `https://m36.test/` 让代理收到 `CONNECT m36.test:443`，收到的是主机名而不是 IP。`.test` 本身不可解析，页面能加载就说明 Chromium 没有在本地做 DNS 解析；net-log 里也没有针对 `m36.test` 的 `HOST_RESOLVER` 任务。
      2. `http://m36.test/` 走 absolute-form。
      3. `ws://` 与 `wss://` 走 CONNECT。
-     4. 服务端回 `Alt-Svc: h3` 之后，测试服务端的 UDP 端口收不到任何包（`QuicAllowed` 生效）。
-     5. 用 `RTCPeerConnection` 配一个指向测试 UDP 监听（orb 的 eth0 地址）的 STUN 服务器：收集到的候选里没有 `srflx`，也没有带 eth0 IP 的 `host` 候选，UDP 监听收到 0 个包。
+     4. 用 `--origin-to-force-quic-on=127.0.0.1:<udp>` 让 Chromium 直接对回环源站发 QUIC（源站写 IP，`localhost` 会解析到 `::1`），该 UDP 端口收不到任何包（`QuicAllowed` 生效）。
+     5. 用 `RTCPeerConnection` 配一个指向测试 UDP 监听（orb 的 eth0 地址）的 STUN 服务器：`createOffer` / `setLocalDescription` 正常完成（页面报告 `ice: started`，排除抛错后空跑），收集到的候选里没有 `srflx`，也没有带 eth0 IP 的 `host` 候选，UDP 监听收到 0 个包。
      6. `http://127.0.0.1:<p>/` 与 `http://localhost:<p>/` 不经过代理。
      7. 并发打开 60 条到不同主机的长轮询，代理上同时在线的连接数大于 32（`MaxConnectionsPerProxy` 生效）。
      8. 设计预览用的 headless Chromium 同样读取这份策略。
      9. D5 归属：在桌面浏览器进程组里找到持有代理对端 socket 的 pid，打印 `/proc/<pid>/fd` 是否可读和单次查找的 p99。另测两种情形并记录归属结果：(a) 浏览器重启：一边持续发请求一边 `kill` 桌面 Chromium 并立即重新拉起，重启窗口内所有连接的归属都是 `originDesktop` 或 `originUnknown`，没有一条是 `originOther`；(b) `/proc` 不可读：把 `ProcRoot` 指向一个权限 000 的目录，归属全部为 `originUnknown`。
      10. 如果 orb 里有 Playwright 自带的 Chromium，检查它是否读这份策略。
    - 验收：`sudo install -m0644 images/orb/chromium-policy.json /etc/chromium/policies/managed/oryn.json && ORYN_M36_CHROMIUM=1 go test ./internal/orbdrt/ -run TestBrowserProxyChromiumProbe -count=1 -v` 通过，验完恢复原策略文件。第 1–8 项必须全部通过，否则先调整策略再进 S3；第 9、10 项的结果用来定 D5。不带环境变量时 `go test ./internal/orbdrt/ -run TestBrowserProxyChromiumProbe` 显示 skip。
+   - 第 4、5 项的阳性对照：装一份只把 `QuicAllowed` 改成 `true`、`WebRtcIPHandling` 改成 `default` 的策略（`jq '.QuicAllowed=true | .WebRtcIPHandling="default"' images/orb/chromium-policy.json`），以 `ORYN_M36_CONTROL=1` 再跑一次，必须通过：ICE 正常启动且有候选、STUN 端口与 QUIC 端口都收到 UDP 包。测试在对照模式下校验系统策略与正式策略只差这两个键，否则 skip。没有对照通过，第 4、5 项的「0 个包」不算证据。
 2. **S2 Profile 元数据与站点数**
    - 迁移 `0089_browser_profile_meta.sql` 与对应 sqlc 查询。
    - orbd：`siteCount`、`refreshSites`、标记的 `Sites` 字段、`X-Oryn-Profile-Sites` 响应头。
@@ -602,16 +603,16 @@ browser_proxy:
 - 运行环境：本 orb（Chromium 158.0.8127.88，Arch），桌面 Chromium 当时处于停止状态；没有可用的沙箱 provider，所以在本机临时替换策略文件，跑完立即恢复（恢复后核对文件仍是 `ProxyMode: direct`）。
 - 运行方式（与原验收命令的出入）：包内测试的 TestMain 把假的 `chromium` 放在 `PATH` 最前面，探针改为固定用 `/usr/bin/chromium`（`ORYN_M36_CHROMIUM_BIN` 可覆盖）；先 `go test -c` 再在包目录下执行测试二进制：
   `sudo install -m0644 images/orb/chromium-policy.json /etc/chromium/policies/managed/oryn.json && (cd internal/orbdrt && ORYN_M36_CHROMIUM=1 /tmp/orbdrt.test -test.run TestBrowserProxyChromiumProbe -test.v)`，跑完 `sudo install` 回原文件。
-- 结果：`--- PASS: TestBrowserProxyChromiumProbe (12.79s)`。
+- 结果：正式模式 `--- PASS: TestBrowserProxyChromiumProbe (10.86s)`；第 4、5 项的阳性对照（`ORYN_M36_CONTROL=1`）`--- PASS (7.82s)`。
   1. https 经 `CONNECT m36.test:443` 取到响应，代理收到的是主机名（`.test` 本地不可解析，说明 DNS 由代理侧负责）。
   2. http 走 absolute-form。
   3. `ws://` 与 `wss://` 都打开，走 `CONNECT m36.test:80` / `:443`。
-  4. Alt-Svc 宣告 h3 后，h3 端口收到 0 个 UDP 包。
-  5. WebRTC 候选为空，STUN 监听（eth0 地址）收到 0 个 UDP 包。
+  4. 强制 QUIC 的回环源站：正式策略下收到 0 个 UDP 包；对照策略（仅 `QuicAllowed=true`）下收到 6 个。最初的版本用 Alt-Svc 宣告加 `localhost` 源站，对照策略下也是 0 个包（`localhost` 先解析到 `::1`），那一版的「0 个包」不构成证据，已改为现在的写法。
+  5. WebRTC：两种模式下 ICE 都正常启动（`ice: started`）。正式策略下候选为空，STUN 监听（eth0 地址）收到 0 个 UDP 包；对照策略（仅 `WebRtcIPHandling=default`）下有 1 个 `host` 候选（mDNS 名），STUN 端口收到 4 个 UDP 包。
   6. `127.0.0.1` 与 `localhost` 直连源站，没有经过代理。Chromium 自身的后台请求（`www.google.com`、`accounts.google.com`、`clients2.google.com` 时间同步）照常经代理，属预期。
   7. 60 个长轮询全部完成，代理上同时在线连接峰值 65（`MaxConnectionsPerProxy` 生效）。
   8. 设计预览同款 headless 参数的 Chromium 同样读取策略、经代理。
-  9. 归属：桌面连接 70 条全部判为 `desktop`，0 条 `other`、0 条 `unknown`；桌面连接单次查找 p99 **1.02ms**（< 2ms）；测试进程自己的连接判为 `other`；浏览器重启（杀掉后立即重新拉起）期间 114 条连接全部 `desktop`；`/proc` 不可读时判为 `unknown`。
+  9. 归属：桌面连接 70 条全部判为 `desktop`，0 条 `other`、0 条 `unknown`；桌面连接单次查找 p99 **1.02–1.48ms**（< 2ms，多次运行）；测试进程自己的连接判为 `other`；浏览器重启（杀掉后立即重新拉起）期间 114 条连接全部 `desktop`；`/proc` 不可读时判为 `unknown`。
   10. 本机没有 Playwright 自带的 Chromium。
 - 过程中修正的归属实现（已写回第 3 节）：最初每次查找都读 `/proc/net/tcp` 全表并扫描所有进程的 fd，并发 60 条时桌面连接 p99 为 18–36ms，且有 2 条因竞态判成 `unknown`；改用 sock_diag 精确查询 inode、只扫网络服务进程、共享 inode 索引后降到 1.02ms，`unknown` 消失。
-- 结论：第 1–8 项全部通过，可以进入 S3；D5 的前提（`/proc/<pid>/fd` 对 `user` 可读、p99 < 2ms）成立，按建议方案实现「只有桌面 Chromium 跟随所选出口」。
+- 结论：第 1–8 项全部通过，第 4、5 项有阳性对照，可以进入 S3；D5 的前提（`/proc/<pid>/fd` 对 `user` 可读、p99 < 2ms）成立，按建议方案实现「只有桌面 Chromium 跟随所选出口」。
