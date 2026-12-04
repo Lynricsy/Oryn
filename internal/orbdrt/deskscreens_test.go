@@ -112,12 +112,13 @@ func TestScreensDisplayAllocation(t *testing.T) {
 
 	args := procArgs(t, screenXvncPid(a))
 	assert.Equal(t, ":4", args[1])
-	sock := e.home(".oryn", "desktop", "screens", "a", "vnc.sock")
+	sock := a.sockPath()
+	assert.False(t, strings.HasPrefix(sock, e.home()), "非 main 屏的 socket 不放在 HOME 下")
 	assert.Contains(t, args, sock)
 	fi, err := os.Stat(sock)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
-	bus := e.home(".oryn", "desktop", "screens", "a", "run", "bus")
+	bus := a.busPath()
 	fi, err = os.Stat(bus)
 	require.NoError(t, err, "每块屏一个 session dbus")
 	assert.Equal(t, os.ModeSocket, fi.Mode().Type())
@@ -299,7 +300,7 @@ func TestScreensParkAndEnsure(t *testing.T) {
 	require.Eventually(t, func() bool { return !pidAlive(xpid) && !pidAlive(bpid) }, 10*time.Second, 20*time.Millisecond)
 	_, err := os.Stat(keep)
 	require.NoError(t, err, "park 保留 Profile 目录")
-	_, err = os.Stat(e.home(".oryn", "desktop", "screens", "a", "vnc.sock"))
+	_, err = os.Stat(e.rt.desk.set.get("a").sockPath())
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(e.home(".oryn", "desktop", "profile"))
 	assert.ErrorIs(t, err, os.ErrNotExist, "main 的 Profile 目录没被碰")
@@ -380,7 +381,7 @@ func TestScreensComputerCallPerScreen(t *testing.T) {
 	require.NoError(t, err)
 	a := e.rt.desk.set.get("a")
 	require.NotNil(t, a, "computer.call 拉起了不存在的屏")
-	assert.Equal(t, a.disp()+"|unix:path="+e.home(".oryn", "desktop", "screens", "a", "run", "bus")+"\n", out)
+	assert.Equal(t, a.disp()+"|unix:path="+a.busPath()+"\n", out)
 	assert.NotEqual(t, ":1", a.disp())
 
 	pm, pa := e.rt.comp.procOn(mainScreen), e.rt.comp.procOn("a")
@@ -478,4 +479,26 @@ func TestScreensEnsureSingleFlight(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(e.rt.desk.set.list(), func(s apigen.LinkDesktopScreen) bool { return s.ID == "t" }))
 
 	assert.True(t, errors.Is(e.rt.desk.set.park(mainScreen), errParkMain))
+}
+
+// 非 main 屏的 unix socket 不随 HOME 变长：HOME 很长（process provider）时路径仍在 107 字节上限内；目录本用户独占；
+// 不同 HOME 的 orbd 不共用目录。
+func TestScreenSockDirShort(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	long := "/" + strings.Repeat("h", 150)
+	d := &desktop{id: strings.Repeat("s", 16), r: &Runtime{home: long}}
+	for _, p := range []string{d.sockPath(), d.busPath()} {
+		assert.Less(t, len(p), 108, p)
+	}
+	require.NoError(t, d.ensureSockDir())
+	fi, err := os.Stat(d.sockDir())
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+	other := &desktop{id: d.id, r: &Runtime{home: long + "x"}}
+	assert.NotEqual(t, d.sockDir(), other.sockDir())
+
+	// 上一级被别人换成符号链接时拒绝
+	evil := &desktop{id: "e", r: &Runtime{home: "/evil"}}
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Dir(evil.sockDir())))
+	assert.Error(t, evil.ensureSockDir())
 }

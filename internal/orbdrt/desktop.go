@@ -2,6 +2,8 @@ package orbdrt
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -233,18 +235,56 @@ func (d *desktop) dir() string {
 	return filepath.Join(d.r.home, ".oryn", "desktop")
 }
 
-// sockPath 是 Xvnc 的 RFB socket：main 为 ~/.oryn/vnc.sock，其余在屏的目录里。
+// sockPath 是 Xvnc 的 RFB socket：main 为 ~/.oryn/vnc.sock，其余在屏的短路径目录里（见 sockDir）。
 func (d *desktop) sockPath() string {
 	if d.id != mainScreen {
-		return filepath.Join(d.dir(), "vnc.sock")
+		return filepath.Join(d.sockDir(), "vnc.sock")
 	}
 	return filepath.Join(d.r.home, ".oryn", "vnc.sock")
 }
 func (d *desktop) profileDir() string    { return filepath.Join(d.dir(), "profile") }
 func (d *desktop) profileNewDir() string { return filepath.Join(d.dir(), "profile.new") }
 func (d *desktop) markerPath() string    { return filepath.Join(d.dir(), "profile.json") }
-func (d *desktop) runtimeDir() string    { return filepath.Join(d.dir(), "run") }
-func (d *desktop) busPath() string       { return filepath.Join(d.runtimeDir(), "bus") }
+
+// runtimeDir 是这块屏的 XDG_RUNTIME_DIR（dbus socket 等）：main 在 ~/.oryn/desktop/run，其余在短路径目录里。
+func (d *desktop) runtimeDir() string {
+	if d.id != mainScreen {
+		return filepath.Join(d.sockDir(), "run")
+	}
+	return filepath.Join(d.dir(), "run")
+}
+func (d *desktop) busPath() string { return filepath.Join(d.runtimeDir(), "bus") }
+
+// sockDir 是非 main 屏放 unix socket 的目录：<TMPDIR>/oryn-scr-<HOME 摘要>/<屏>。unix socket 路径上限 107 字节，
+// 放在 HOME 下（process provider 的 HOME 可以很长）会让 Xvnc / dbus 绑不上；HOME 摘要区分同一宿主上的多个 orbd。
+func (d *desktop) sockDir() string {
+	sum := sha256.Sum256([]byte(d.r.home))
+	return filepath.Join(os.TempDir(), "oryn-scr-"+hex.EncodeToString(sum[:4]), d.id)
+}
+
+// ensureSockDir 建出 sockDir 并确认它与上一级都是本用户独占的真实目录（/tmp 里别人可以抢先建同名目录或放符号链接）。
+func (d *desktop) ensureSockDir() error {
+	dir := d.sockDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+			return fmt.Errorf("screen socket dir %s is not a directory owned by this user", p)
+		}
+		if fi.Mode().Perm() != 0o700 {
+			if err := os.Chmod(p, 0o700); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // rcPath 是 openbox 配置（各屏共用 main 目录里的那一份，由 writeAgentAssets 写出）。
 func (d *desktop) rcPath() string {

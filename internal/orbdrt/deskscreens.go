@@ -235,6 +235,9 @@ func newScreen(s *screenSet, id string) (*desktop, error) {
 	if err := os.MkdirAll(d.dir(), 0o700); err != nil {
 		return fail(err)
 	}
+	if err := d.ensureSockDir(); err != nil {
+		return fail(err)
+	}
 	if err := writeFileAtomic(d.overlayPath(), desktopOverlay(d.cdpAddr()), 0o644); err != nil {
 		return fail(err)
 	}
