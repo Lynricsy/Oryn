@@ -54,6 +54,20 @@
 
 默认值（`orynd.yaml`，见第 7 节）：旧 orb 保留 `24h`，等待静止上限 `2h`，探测超时 `5m`。
 
+### S1 验证记录（2026-12-04）
+
+- **未实跑**：开发 orb 没有 Docker 守护进程，也没有 KVM。`internal/providerrt/swap_real_test.go` 的 `TestSwapRealDocker`（V1）与 `TestSwapRealFirecracker`（V2）已写好，本机在门控缺失时整体跳过（`go vet ./internal/providerrt/`、`go test ./internal/providerrt/ -run TestSwapReal` 通过）。
+- **后续按「现方案」实施**：停机来源不唤醒；从快照建 orb 可换 CPU / 内存；对话框不展示磁盘；允许 runc ↔ sysbox 换类型。
+- **读代码复核**（四条结论都成立，没有改方案）：
+  - 停机来源能拍完整快照：Docker `commit` 对普通容器任何状态都直接 `docker commit`，sysbox 容器 `exited` 时同样直接 commit（停机时 sysbox 已把内层目录同步回可写层，`orb_disk.go` 的 `defaultSysboxDataRoot` 注释）；Firecracker `snapshot` 在进程不在时 `vmState` 为空串，直接 `CopySparse` 可写盘。
+  - 换 CPU / 内存：Docker `spawn` 新建容器时 `--cpus` / `--memory` / `--runtime` 全部取 `p.Type` 解析出的类型；Firecracker `create` 把 `vm.CPUs / vm.MemMB` 设为本次类型，`Boot` 的 `/machine-config` 用这两个值。两者对**已存在**的容器 / VM 不改规格，热换总是新建 orb，不受影响。注意：两个驱动对未知类型都静默回落到默认类型，受理时必须校验 `Type` 在 `orbTypes` 里（第 2 节已有）。
+  - 磁盘：Firecracker 从快照建盘是快照盘的稀疏复制（大小 = 来源盘），只有空盘才用 provider 级 `disk_gb`；Docker 类型没有磁盘属性。
+  - runc ↔ sysbox：快照是普通镜像，`spawn` 按目标类型决定 `--runtime`、`--cap-drop`、`ORYN_NESTED_DOCKER`，代码里没有绑定来源运行时的地方。sysbox → runc 时内层 Docker 的数据留在 `/var/lib/docker` 里但不再有 dockerd，属预期。
+- **待主人在部署宿主上执行（唯一事项）**：
+  - Docker 宿主（有 `oryn-orb:dev`，登记了 `sysbox-runc` 时同时覆盖 runc ↔ sysbox）：`ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run TestSwapRealDocker -v -count=1`
+  - Firecracker 宿主（root；`make fc-artifacts`；`deploy/firecracker/oryn-fc-net.sh up`）：`sudo ORYN_TEST_FIRECRACKER=1 go test ./internal/providerrt/ -run TestSwapRealFirecracker -v -count=1`
+  - 失败时按步骤 S1 的分支改写：停机快照不完整 → `quiesce` 前对 `stopped` 来源先 `Wake` 并计入超时；某驱动换不了规格 → 该 provider 受理返回 `swap_unsupported`、对话框不列；盘大小变了 → 重新评估磁盘展示；runc ↔ sysbox 失败 → 受理拒绝跨运行时的类型。
+
 ## 决策记录（2026-12-04 主人确认：以下各条全部按建议执行）
 
 - **D1 agent 能否自己请求换 orb**：建议本期**不支持**。agent 在回合中请求换 orb 时，静止闸门要等它自己的回合结束，换完后新 orb 上的 agent 是静止的，没人续做原任务；要做好需要「换完自动投递一条续作消息」和确认卡两件事。本期 agent 可在回复里建议主人换，主人或全局助手（确认卡）执行。以后要做：orb 内 ctl `orb.swap` → 控制面挂确认卡 → 完成后以自动化身份投递续作消息。
@@ -373,3 +387,11 @@ swap:
 - 工具调用边界的暂持（D2）、agent 自助换 orb（D1）。
 - runner、box、助手的电脑、协调 orb、沙箱、池 / 预构建 orb 的热换。
 - 保留运行中进程或内存状态（不做 VM 内存快照迁移）。
+
+## 实施记录
+
+### S1 技术验证
+
+- 新增 `internal/providerrt/swap_real_test.go`：`TestSwapRealDocker`（门控 `ORYN_TEST_DOCKER=1` + `oryn-orb:dev`，sysbox 未登记时只跑 runc ↔ runc）与 `TestSwapRealFirecracker`（门控同 `newFCReal`：`ORYN_TEST_FIRECRACKER=1`、root、产物齐全）。
+- 与计划的出入：Firecracker VM 的元数据文件实际是 `vms/<orb>/meta.json`（计划写的 `vm.json`），测试读它的 `cpus / memMB`；guest 内的 `nproc` / `MemTotal` 与文件摘要由 setup / resume 脚本写到串口，测试从 `console.log` 解析（`setup.run` 不回传脚本输出）；`newFCReal` 的 `limits.max_vms = 1`，所以快照后先删来源再起目标。
+- 本机无法执行，结论见「S1 验证记录」。
