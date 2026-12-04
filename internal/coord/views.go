@@ -184,7 +184,10 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 	if title = strings.TrimSpace(title); title == "" {
 		title = s.viewWaitingTitle(ctx)
 	}
-	return s.awaitView(ctx, c, title, spec)
+	// M36：挂起等作答的视图记意图（redo：重问一次无害）；orynd 在等待中重启时，恢复提示告诉助手主人的作答已丢失
+	return s.withIntent(ctx, c, c.Name, intentRedo, title, func(ctx context.Context) threads.HostToolResult {
+		return s.awaitView(ctx, c, title, spec)
+	})
 }
 
 // awaitView 挂起阻塞作答请求并等待：作答 → answered；主人改为打字（应答 cancelled）→ dismissed；10 分钟 → 撤回请求、

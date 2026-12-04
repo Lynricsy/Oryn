@@ -182,10 +182,12 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 		}
 		return threads.HostToolResult{Text: jsonText(v), Details: v}
 	}
-	res := s.execAPI(ctx, c.ThreadID, pol, req)
-	_, _, err = res.present()
-	s.audit(ctx, threads.KindAssistant, c.ThreadID, c.OwnerTurn, actionAPICall, auditThread, "", summary, err)
-	return apiToolResult(res)
+	return s.withIntent(ctx, c, ToolOryn+":"+op, apiIntentClass(req.method), summary, func(ctx context.Context) threads.HostToolResult {
+		res := s.execAPI(ctx, c.ThreadID, pol, req)
+		_, _, err := res.present()
+		s.audit(ctx, threads.KindAssistant, c.ThreadID, c.OwnerTurn, actionAPICall, auditThread, "", summary, err)
+		return apiToolResult(res)
+	})
 }
 
 func apiDenied(op string, pol opPolicy) error {

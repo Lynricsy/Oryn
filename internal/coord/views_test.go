@@ -167,12 +167,13 @@ func TestViewRenderedResults(t *testing.T) {
 	assert.Equal(t, viewToolTimeout, e.c.HostToolTimeout(ToolRenderHTML))
 }
 
-// viewAwaitCall 在后台以对话 conv 的身份调用视图工具（工具调用 id 为 tc-1），返回结果通道。
-func viewAwaitCall(ctx context.Context, e *env, conv apigen.Thread, name, args string) <-chan threads.HostToolResult {
+// viewAwaitCall 在后台以对话 conv 的身份调用视图工具（工具调用 id 为 toolCallID：同一 id 再来会被意图日志当成重复调用），
+// 返回结果通道。
+func viewAwaitCall(ctx context.Context, e *env, conv apigen.Thread, toolCallID, name, args string) <-chan threads.HostToolResult {
 	out := make(chan threads.HostToolResult, 1)
 	go func() {
 		out <- e.c.HostToolCall(ctx, threads.HostToolCall{ThreadID: conv.ID, Kind: threads.KindAssistant, CallID: "h-1",
-			ToolCallID: "tc-1", Name: name, Args: json.RawMessage(args), OwnerTurn: true})
+			ToolCallID: toolCallID, Name: name, Args: json.RawMessage(args), OwnerTurn: true})
 	}()
 	return out
 }
@@ -217,7 +218,7 @@ func TestViewAwait(t *testing.T) {
 	}
 
 	t.Run("answered", func(t *testing.T) {
-		ch := viewAwaitCall(e.ctx, e, asst, ToolRenderUI, form)
+		ch := viewAwaitCall(e.ctx, e, asst, "tc-1", ToolRenderUI, form)
 		f := waitViewRequest(t, e, asst)
 		id, _ := f["id"].(string)
 		assert.True(t, strings.HasPrefix(id, "vwa_"), id)
@@ -245,7 +246,7 @@ func TestViewAwait(t *testing.T) {
 	})
 
 	t.Run("plain text answer", func(t *testing.T) {
-		ch := viewAwaitCall(e.ctx, e, asst, ToolRenderHTML, `{"html":"<button>x</button>","libs":["tailwind"],"await":true}`)
+		ch := viewAwaitCall(e.ctx, e, asst, "tc-2", ToolRenderHTML, `{"html":"<button>x</button>","libs":["tailwind"],"await":true}`)
 		f := waitViewRequest(t, e, asst)
 		assert.Equal(t, viewWaitingTitleZh, f["title"], "没有 title 时按语言取缺省标题")
 		respond(f["id"].(string), map[string]any{"value": "typed in the dock"})
@@ -258,7 +259,7 @@ func TestViewAwait(t *testing.T) {
 	})
 
 	t.Run("dismissed", func(t *testing.T) {
-		ch := viewAwaitCall(e.ctx, e, asst, ToolRenderUI, form)
+		ch := viewAwaitCall(e.ctx, e, asst, "tc-3", ToolRenderUI, form)
 		f := waitViewRequest(t, e, asst)
 		respond(f["id"].(string), map[string]any{"cancelled": true})
 		res := viewResultOf(t, ch)
@@ -271,7 +272,7 @@ func TestViewAwait(t *testing.T) {
 		old := viewAwaitTimeout
 		viewAwaitTimeout = 200 * time.Millisecond
 		t.Cleanup(func() { viewAwaitTimeout = old })
-		ch := viewAwaitCall(e.ctx, e, asst, ToolRenderUI, form)
+		ch := viewAwaitCall(e.ctx, e, asst, "tc-4", ToolRenderUI, form)
 		f := waitViewRequest(t, e, asst)
 		res := viewResultOf(t, ch)
 		require.False(t, res.IsError)
@@ -283,7 +284,7 @@ func TestViewAwait(t *testing.T) {
 
 	t.Run("aborted", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(e.ctx)
-		ch := viewAwaitCall(ctx, e, asst, ToolRenderUI, form)
+		ch := viewAwaitCall(ctx, e, asst, "tc-5", ToolRenderUI, form)
 		waitViewRequest(t, e, asst)
 		cancel()
 		res := viewResultOf(t, ch)
@@ -297,7 +298,7 @@ func TestViewAwait(t *testing.T) {
 		require.NoError(t, e.st.Q.CreateOwner(e.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
 		_, err := e.st.Q.SetOwnerLanguage(e.ctx, string(apigen.En))
 		require.NoError(t, err)
-		ch := viewAwaitCall(e.ctx, e, asst, ToolRenderUI, `{"blocks":[{"type":"actions","buttons":[{"label":"A","prompt":"a"}]}],"await":true}`)
+		ch := viewAwaitCall(e.ctx, e, asst, "tc-6", ToolRenderUI, `{"blocks":[{"type":"actions","buttons":[{"label":"A","prompt":"a"}]}],"await":true}`)
 		f := waitViewRequest(t, e, asst)
 		assert.Equal(t, viewWaitingTitleEn, f["title"])
 		respond(f["id"].(string), map[string]any{"cancelled": true})

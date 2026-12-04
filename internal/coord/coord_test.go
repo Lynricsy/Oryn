@@ -169,10 +169,10 @@ func (e *env) row(id string) db.Thread {
 	return r
 }
 
-// call 以协调对话 conv 的身份调用宿主工具。
+// call 以协调对话 conv 的身份调用宿主工具（每次一个新的 toolCallId：同一 id 再来会被意图日志当成重复调用）。
 func (e *env) call(conv apigen.Thread, name, args string, owner bool) threads.HostToolResult {
 	e.t.Helper()
-	c := threads.HostToolCall{ThreadID: conv.ID, Kind: string(*conv.Kind), CallID: "h-1", ToolCallID: "tc-1", Name: name,
+	c := threads.HostToolCall{ThreadID: conv.ID, Kind: string(*conv.Kind), CallID: "h-1", ToolCallID: ids.New("tc"), Name: name,
 		Args: json.RawMessage(args), OwnerTurn: owner}
 	if conv.SpaceID != nil {
 		c.SpaceID = *conv.SpaceID

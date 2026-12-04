@@ -542,6 +542,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
 	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText, AIConsent: consent})
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
+	// M36：助手宿主工具意图日志的参数摘要同样先脱敏
+	s.Coord.SetRedact(s.Share.RedactText)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)

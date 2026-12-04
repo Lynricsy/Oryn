@@ -146,6 +146,12 @@ type Service struct {
 	// toolGroupLocks 是线程 id → *sync.Mutex：串行化同一对话的 load_tools（读、合并、存库与 set_host_tools 应答整条链路，
 	// toolgroups.go）。Core 的宿主工具可并发，同一回合两次 load_tools 各自从旧值算整张表会互相覆盖。
 	toolGroupLocks sync.Map
+	// bootID / bootedAt 标识本次 orynd 进程（M36）：意图日志按 bootID 区分上次运行留下的 pending；回报按 bootedAt
+	// 识别重启前已投出、没等到应答的登记。
+	bootID   string
+	bootedAt int64
+	// redact 是意图摘要的脱敏函数（SetRedact 设置；nil 时只截断）。
+	redact func(ctx context.Context, text string) (string, int)
 
 	ensureMu sync.Mutex
 	// spareMu 串行化备用助手对话的认领与补充（spare.go）；spareKick 让常驻检查在认领后立即补一个新的。
@@ -210,6 +216,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		cfg: cfg, st: st, th: th, orbs: o, host: host, sched: sched,
 		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
+		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(),
 	}
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)
@@ -239,7 +246,9 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.expireConfirmations(ctx)
 	s.restoreConfirmations(ctx)
+	s.interruptIntents(ctx)
 	s.trimActions(ctx)
+	s.trimIntents(ctx)
 	trim := time.NewTicker(24 * time.Hour)
 	defer trim.Stop()
 	sweep := time.NewTicker(confirmSweepEvery)
@@ -254,6 +263,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.wake:
 		case <-trim.C:
 			s.trimActions(ctx)
+			s.trimIntents(ctx)
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
 		case <-inbox.C:

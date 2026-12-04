@@ -60,6 +60,19 @@ func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) thre
 		}
 		tc.space = &sp
 	}
+	// M36：有副作用的工具先写意图再执行（intents.go）。oryn 本身不在表里：它的技能原生操作经 toolOryn 以操作名
+	// 回到这里，REST 写操作在 apiOp 里按 HTTP 方法记。
+	if class := toolIntentClass[c.Name]; class != "" {
+		return s.withIntent(ctx, tc, c.Name, class, string(c.Args), func(ctx context.Context) threads.HostToolResult {
+			return s.runHostTool(ctx, tc)
+		})
+	}
+	return s.runHostTool(ctx, tc)
+}
+
+// runHostTool 按工具名分派一次已过放行检查的宿主工具调用。
+func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolResult {
+	c := tc.HostToolCall
 	var (
 		v   any
 		err error
