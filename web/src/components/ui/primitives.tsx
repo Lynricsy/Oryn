@@ -1080,6 +1080,8 @@ const FRIENDLY_CODES = [
 	"swap_fork_pending",
 	"swap_not_cancellable",
 	"swap_no_rollback",
+	// 访问令牌（M38）
+	"token_limit",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];

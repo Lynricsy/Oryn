@@ -565,3 +565,21 @@ access_tokens:
 - 对外四个操作此步由 `apigen.Unimplemented` 返回 501。
 - 助手策略按当前基线增量：`createAccessToken` 与四个对外操作 deny（新常量 `denyExternal`），`listAccessTokens`、`listAccessTokenAudit` 为 read，`revokeAccessToken` 为 confirm。计数改为 `read 146 / write 92 / confirm 68 / deny 144`，`skill_test.go` 的可用操作数 303 → 306，`apispec_test.go` 的路由数 442 → 450。`apiDomains` 的 settings 描述补上 access tokens。
 - 测试 `internal/api/accesstokens_test.go`：计划列的六条（reauth、其它主体 403、明文只出现一次、第 51 个回 `token_limit`、吊销即时生效、D4 助手），另加请求校验、项目删光后的视图、审计分页。
+
+### S7 前端
+
+- `registry.ts`：`access-tokens` 插在 `account` 之后，`personal` 分组、`lock` 图标；`SettingsPage.tsx` 映射到新组件 `web/src/pages/settings/AccessTokensSettings.tsx`。
+- 组件：
+  - 令牌分组：行 = 名称 · `oat_…hint`、作用域、项目、创建日期、到期日期（已吊销的行改显示吊销日期）、最近使用（相对时间或「从未使用」）· 定宽状态列（有效 / 已过期 / 已吊销）；只有有效的令牌悬停出现「吊销」（`confirmAction`）。项目列按 `projectScoped` 区分：不限 →「全部项目」；限定且 `projectIds` 非空 →「限 <项目名>」；限定但 `projectIds` 为空 → 警示色「限定的项目都已删除，不能再用于任何项目」。
+  - 新建对话框：名称（≤64）、三个作用域复选框（缺省全选，至少一个）、项目（「全部项目 / 只限选定的项目」下拉，选后列出项目复选框，至少勾一个才能创建，避免发出空数组被 400）、有效期下拉（7 / 30 / 90 / 365，缺省 90）。成功后同一对话框原地换成一次性明文（警示 Callout + 复制钮，沿用 `ComputeSettings` 的 provider / runner 令牌做法），关掉后列表只剩 `hint`。
+  - 审计分组：`useInfiniteQuery` 倒序分页（每页 50，「加载更早的记录」带上一页的 `nextBefore`），按令牌筛选（含已吊销的令牌）；列 = 时间（短格式，悬停完整时间，有线程时链接到线程）、令牌名快照、事件、项目、结果（失败时状态码下方显示错误码）、IP、摘要。
+- 与计划的出入：
+  - 计划写「`Reveal` 一次性显示」：`Reveal` 实际是行尾悬停才出现的动作容器（本页用它放「吊销」），一次性明文改用上面的对话框做法。
+  - 重新验证：账户页的 `useEnsureVerified` / `VerifyDialog` / `useCeremony` 原是 `PasskeySettings.tsx` 的私有函数，抽到 `web/src/components/settings/reauth.tsx` 共用，`ensureVerified` 新增 `{force}`（不看缓存里的有效期）。创建与吊销先直接发请求，回 403 `reauth_required` 时 `force` 验证（只有 Passkey → 先确认再发起系统提示；启用了密码登录 → 密码 + 验证码对话框），验证成功重试一次，用户取消则不重试也不报错。
+  - 非完整网页会话（桌面壳的 App 会话、恢复会话）整页只显示「访问令牌只能在浏览器里管理」与「在浏览器中打开」链接，不请求列表与审计（这两个接口同样只认完整网页会话）。
+  - `errors.token_limit` 加进 `FRIENDLY_CODES` 与中英 i18n。
+- `web/src/api/queries.ts`：`qk.accessTokens`（审计键 `qk.accessTokenAudit(token)` 以它开头，创建与吊销后一并失效）、`useAccessTokens()`、`useAccessTokenAudit({token?})`、`ACCESS_TOKEN_AUDIT_PAGE`。
+- mock：`web/src/mock/access-tokens.ts`（`MockAccessTokens`，在 `server.ts` 接线），四个管理接口与服务端同形（校验名称、作用域、有效期、项目，`token_limit`，吊销幂等，审计 `limit+1` 求 `nextBefore`），创建返回 `oat_mock_…`。预置四个令牌（限定项目且在用、不限项目、已吊销、限定项目但项目已删且已过期）与 60 多条审计（足够翻页）。同 `passkeys.ts`，mock 不回 `reauth_required`。
+- i18n：`accessTokens` 命名空间、`settings["access-tokens"]` 与 `settings.keywords["access-tokens"]`（中英）。作用域本身含 `.` 与 `:`，i18n 键用 `write / metaRead / contentsRead`。
+- 测试 `AccessTokensSettings.test.tsx`：列表（hint、作用域、两种项目显示、项目全删）；`tokenStatus`；App 会话只给浏览器提示；创建后明文只出现一次、关闭后只剩 hint；限定项目时没勾项目不能创建、请求带 `projectIds` 与所选有效期；`reauth_required` → 密码验证 → 重试；取消验证不重试不报错；吊销先确认（取消不发请求）；吊销遇 `reauth_required` 时只有 Passkey 走确认 + 系统提示再重试；审计翻页带 `nextBefore`、按令牌筛选。`PasskeySettings.test.tsx` 原样通过。
+- 验收：`bun run check` 通过；`bun run test` 4284/4285，唯一失败的 `HtmlView.test.tsx`（与本步无关的 iframe 消息用例）单独重跑 9/9 通过，属负载下的偶发失败。`VITE_MOCK=1` 下走通新建（明文显示一次）→ 列表 → 吊销 → 审计翻页，截图 `/tmp/m38-s7-secret-light.png`、`/tmp/m38-s7-light.png`、`/tmp/m38-s7-dark.png`。

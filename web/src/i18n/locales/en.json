@@ -1576,7 +1576,8 @@
 		"swap_same_type": "The orb is already this size.",
 		"swap_fork_pending": "A fork with environment from this orb hasn't finished yet. Try again once it's done.",
 		"swap_not_cancellable": "The snapshot has started, so the swap can't be cancelled anymore.",
-		"swap_no_rollback": "There's no swap to roll back: the retention period ended or the old orb was reclaimed."
+		"swap_no_rollback": "There's no swap to roll back: the retention period ended or the old orb was reclaimed.",
+		"token_limit": "You've reached the limit of 50 active access tokens. Revoke unused ones before creating another."
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
@@ -1598,6 +1599,7 @@
 	},
 	"settings": {
 		"account": "Account & devices",
+		"access-tokens": "Access tokens",
 		"appearance": "Appearance",
 		"input": "Input & shortcuts",
 		"notifications": "Notifications & budget",
@@ -1627,6 +1629,7 @@
 		},
 		"keywords": {
 			"account": "avatar devices pairing qr code revoke log out change server account 头像 设备 passkey recovery codes",
+			"access-tokens": "access tokens api token pat personal access token scopes revoke external integration audit 访问令牌 外部集成",
 			"appearance": "theme dark light accent color wallpaper icon language layout sidebar 主题 语言",
 			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions 快捷键",
 			"notifications": "push channels telegram webhook ntfy bark budget spend alert limit 通知 预算",
@@ -1687,6 +1690,89 @@
 				"manualLabel": "Tool names (one per line)",
 				"tooMany": "At most {{max}} tools per server",
 				"tooLong": "Tool names can be at most {{max}} characters"
+			}
+		}
+	},
+	"accessTokens": {
+		"title": "Access tokens",
+		"new": "New",
+		"empty": "No access tokens yet",
+		"hint": "Access tokens are for external integrations (CI, scripts, third-party services): they can only create threads, read their status and messages, and post messages through the external thread API — nothing else. Threads created with a token always start on a new orb, without your browser sign-ins or project secrets, and use only the Agent GitHub account.",
+		"intro": "The token is shown only once after creation. It stops working as soon as it expires or is revoked; tokens can't be renewed or edited, so revoke and create a new one when needed.",
+		"createTitle": "New access token",
+		"done": "I've saved it",
+		"secretOnce": "Token {{name}} is shown only this once",
+		"copySecret": "Copy token",
+		"secretHint": "You can't retrieve it after closing this dialog. Put it in your integration's configuration and send it as Authorization: Bearer <token>.",
+		"name": "Name",
+		"namePlaceholder": "e.g. GitHub Actions",
+		"scopes": "Scopes",
+		"scope": {
+			"write": {
+				"label": "Create threads and post messages",
+				"short": "create threads"
+			},
+			"metaRead": {
+				"label": "Read thread status (title, state, whether it's done)",
+				"short": "read status"
+			},
+			"contentsRead": {
+				"label": "Read message contents (including the last reply)",
+				"short": "read messages"
+			}
+		},
+		"projects": {
+			"label": "Projects",
+			"aside": "When limited, threads can only be created and read in these projects",
+			"all": "All projects",
+			"some": "Only selected projects",
+			"pick": "Choose projects",
+			"none": "No projects yet",
+			"allDeleted": "All of its projects were deleted; it can't be used for any project",
+			"only": "Only {{names}}"
+		},
+		"listSep": ", ",
+		"expiry": "Expires after",
+		"expiryDays_one": "{{count}} day",
+		"expiryDays_other": "{{count}} days",
+		"created": "Created {{date}}",
+		"expiresOn": "Expires {{date}}",
+		"expiredOn": "Expired {{date}}",
+		"revokedOn": "Revoked {{date}}",
+		"lastUsed": "Last used {{when}}",
+		"neverUsed": "Never used",
+		"status": {
+			"active": "Active",
+			"expired": "Expired",
+			"revoked": "Revoked"
+		},
+		"revokeConfirm": "Revoke access token “{{name}}”?",
+		"revokeBody": "Revocation takes effect immediately: every later request from integrations using it is rejected. Threads it already created are not affected.",
+		"browserOnly": "Access tokens can only be managed in a browser",
+		"browserOnlyHint": "Creating and revoking access tokens requires a signed-in web session in a browser; they can't be managed from the desktop app or a recovery session.",
+		"openInBrowser": "Open in browser",
+		"audit": {
+			"title": "Audit",
+			"intro": "Issued and revoked tokens, created threads, posted messages and denied requests, kept for 90 days. Status and message reads aren't logged individually; summaries hold only lengths and hashes, never message text.",
+			"tokenFilter": "Filter by token",
+			"allTokens": "All tokens",
+			"empty": "No entries yet",
+			"more": "Load older entries",
+			"col": {
+				"time": "Time",
+				"token": "Token",
+				"action": "Event",
+				"project": "Project",
+				"result": "Result",
+				"ip": "IP",
+				"detail": "Summary"
+			},
+			"action": {
+				"token_created": "Issued",
+				"token_revoked": "Revoked",
+				"create_thread": "Create thread",
+				"send_message": "Post message",
+				"denied": "Denied"
 			}
 		}
 	},
