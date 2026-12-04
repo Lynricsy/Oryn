@@ -693,10 +693,11 @@ func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) err
 		return err
 	}
 	names, _ := s.channelNames(ctx)
-	avatar := s.resolveAvatar(ctx, p.ThreadID, p.Link, p.Title)
+	avatars := s.newAvatarResolver()
+	avatar := avatars.resolve(ctx, p.ThreadID, p.Link, p.Title)
 	s.out.Notification(notificationAPI(db.Notification{
 		ID: p.ID, ThreadID: p.ThreadID, Kind: p.Kind, Title: p.Title, Body: p.Body, Link: p.Link, RequestID: p.RequestID, Request: p.Request, CreatedAt: now,
-	}, dels, names, avatar))
+	}, dels, names, avatar, avatars.path(ctx, p.ThreadID, p.Link)))
 	if len(dels) > 0 {
 		signal(s.deliverWake)
 	}
@@ -888,7 +889,7 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 	out := apigen.NotificationList{Notifications: make([]apigen.Notification, 0, len(rows)), Unread: int(unread)}
 	for _, r := range rows {
 		av := avatars.resolve(ctx, r.ThreadID, r.Link, r.Title)
-		out.Notifications = append(out.Notifications, notificationAPI(r, byN[r.ID], names, av))
+		out.Notifications = append(out.Notifications, notificationAPI(r, byN[r.ID], names, av, avatars.path(ctx, r.ThreadID, r.Link)))
 	}
 	return out, nil
 }
@@ -943,14 +944,13 @@ func (s *Service) channelNames(ctx context.Context) (map[string]string, error) {
 	return m, nil
 }
 
-// notificationAPI 把通知行与其投递行转换成 API 形态。
-func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names map[string]string, avatar *apigen.NotificationAvatar) apigen.Notification {
+// notificationAPI 把通知行与其投递行转换成 API 形态；url 是站内落点（avatarResolver.path）。
+func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names map[string]string, avatar *apigen.NotificationAvatar, url string) apigen.Notification {
 	out := apigen.Notification{
 		ID: n.ID, Kind: apigen.NotificationKind(n.Kind), Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt,
 		ThreadID: n.ThreadID, ReadAt: n.ReadAt, ResolvedAt: n.ResolvedAt, Deliveries: make([]apigen.NotificationDelivery, 0, len(dels)),
-		QuickAnswer: quickAnswerAPI(n), Avatar: avatar,
+		QuickAnswer: quickAnswerAPI(n), Avatar: avatar, URL: url,
 	}
-	out.URL = notificationPath(n.ThreadID, n.Link)
 	for _, d := range dels {
 		at := d.CreatedAt
 		switch {
@@ -971,12 +971,9 @@ func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names ma
 	return out
 }
 
-// notificationPath 返回通知的站内路径：有线程为 "/t/<id>"，否则为该行的 link；两者皆空回落到 "/"。
-func notificationPath(threadID, link *string) string {
-	switch {
-	case threadID != nil:
-		return "/t/" + *threadID
-	case link != nil && *link != "":
+// linkPath 返回没有线程的通知的站内落点：该行的 link，空时回落到 "/"。线程通知见 threadPath。
+func linkPath(link *string) string {
+	if link != nil && *link != "" {
 		return *link
 	}
 	return "/"

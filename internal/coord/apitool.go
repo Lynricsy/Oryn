@@ -2,6 +2,7 @@ package coord
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -144,6 +146,12 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 	if s.api == nil {
 		return failResult(errf(CodeCoordinatorUnavailable, "Oryn operations are not configured"))
 	}
+	if pol.PinBot {
+		var err error
+		if args, err = s.pinBotArgs(ctx, c, rt.Method, args); err != nil {
+			return failResult(err)
+		}
+	}
 	req, err := buildAPIRequest(rt, pol, args)
 	if err != nil {
 		return failResult(err)
@@ -203,6 +211,41 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 		}
 		return apiToolResult(res)
 	})
+}
+
+// pinBotArgs 把请求体的 botId 固定为对话所属的 Bot（M44：助手设定的自动来料归它自己，模型不能指定别的 Bot）：
+// 给了别的 Bot 拒绝；POST（新建）没给时补上，其它方法没给时沿用现值。请求体不是对象时原样返回，由 buildAPIRequest 报错。
+// 改的是 args，守门人审查与确认后的重放看到的都是固定后的请求体。
+func (s *Service) pinBotArgs(ctx context.Context, c toolCtx, method string, args json.RawMessage) (json.RawMessage, error) {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(args, &top) != nil {
+		return args, nil
+	}
+	var body map[string]json.RawMessage
+	if raw, ok := top["body"]; !ok || json.Unmarshal(raw, &body) != nil || body == nil {
+		return args, nil
+	}
+	own := s.threadBotID(ctx, c.ThreadID)
+	if raw, ok := body["botId"]; ok && !isJSONNull(raw) {
+		var given string
+		if json.Unmarshal(raw, &given) != nil {
+			return nil, errf(CodeInvalid, "body.botId must be a string")
+		}
+		if cmp.Or(given, bots.PrimaryID) != own {
+			return nil, errf(CodeInvalid, "body.botId: you can only set up work for yourself (%s); omit botId", own)
+		}
+		return args, nil
+	}
+	if method != http.MethodPost {
+		return args, nil
+	}
+	body["botId"], _ = json.Marshal(own)
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	top["body"] = b
+	return json.Marshal(top)
 }
 
 func apiDenied(op string, pol opPolicy) error {

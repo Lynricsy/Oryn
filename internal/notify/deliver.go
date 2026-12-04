@@ -24,7 +24,10 @@ type Message struct {
 	NotificationID, DeliveryID, Kind, ThreadID string
 	// Link 是没有线程的通知的站内路径（如 /stats/usage、/settings/automations）；有线程时为空。
 	Link string
-	// URL = PublicURL + "/t/" + ThreadID；没有线程的通知为 PublicURL + Link（测试消息为 PublicURL）。
+	// Path 是点击的站内落点：线程通知见 threadPath（专职 Bot 的对话落到助手页），没有线程的为 Link（空时 "/"）。
+	// 空串（测试消息、单测直接构造的消息）时 pushTag 按 ThreadID / Link 回落。
+	Path string
+	// URL = PublicURL + Path（测试消息为 PublicURL）。
 	Title, Body, URL string
 	// Request 是 input 时的请求帧（extension_ui_request 或 plan_proposal）。
 	Request json.RawMessage
@@ -263,22 +266,21 @@ func (s *Service) settle(d db.NotificationDelivery, write func() error) (bool, e
 
 func (s *Service) message(ctx context.Context, n db.Notification, d db.NotificationDelivery) Message {
 	m := Message{NotificationID: n.ID, DeliveryID: d.ID, Kind: n.Kind, Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt, Resolved: n.ResolvedAt != nil}
+	avatars := s.newAvatarResolver()
 	if n.ThreadID != nil {
 		m.ThreadID = *n.ThreadID
-		m.URL = s.threadURL(m.ThreadID)
 	} else if n.Link != nil && *n.Link != "" {
 		m.Link = *n.Link
-		m.URL = strings.TrimRight(s.cfg.PublicURL, "/") + m.Link
+	}
+	if m.ThreadID != "" || m.Link != "" {
+		m.Path = avatars.path(ctx, n.ThreadID, n.Link)
+		m.URL = strings.TrimRight(s.cfg.PublicURL, "/") + m.Path
 	}
 	if n.Request != nil {
 		m.Request = json.RawMessage(*n.Request)
 	}
-	m.Avatar = s.resolveAvatar(ctx, n.ThreadID, n.Link, n.Title)
+	m.Avatar = avatars.resolve(ctx, n.ThreadID, n.Link, n.Title)
 	return m
-}
-
-func (s *Service) threadURL(threadID string) string {
-	return strings.TrimRight(s.cfg.PublicURL, "/") + "/t/" + threadID
 }
 
 // channelSender 解密渠道配置并构造发送方。

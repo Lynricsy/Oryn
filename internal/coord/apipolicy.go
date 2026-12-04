@@ -50,6 +50,7 @@ type opPolicy struct {
 	ConfirmNote string                                           // ConfirmWhen 的文字说明，进操作文档
 	Check       func(path map[string]string) error               // 额外的参数规则
 	BodyDigest  func(body any) any                               // 非 nil 时，请求体进确认卡正文与审计摘要前先经它改写（如文件内容换成字节数）
+	PinBot      bool                                             // 请求体的 botId 固定为对话所属 Bot（M44）：给了别的 Bot 拒绝，POST 没给时补上
 	Note        string                                           // 追加到确认卡正文与操作文档
 	Deny        string                                           // opDeny 的原因（英文一句，含替代做法）；空串 = 内部接口，不进文档
 	Timeout     time.Duration                                    // 0 = apiCallTimeout
@@ -314,7 +315,9 @@ func buildAPIPolicy() map[string]opPolicy {
 		"listGitHubPresets", "listGitHubTriggers", "listGitHubRefs")
 	set("github", opWrite, none, "cleanupGitHubTask")
 	// 分诊与重放把外部 issue / 投递交给触发规则开线程处理；触发规则决定以后对哪些外部事件动手
-	set("github", opWrite, review, "triageGitHubIssue", "replayGitHubDelivery", "createGitHubTrigger", "updateGitHubTrigger")
+	set("github", opWrite, review, "triageGitHubIssue", "replayGitHubDelivery")
+	// 触发规则归设定它的 Bot（M44）：助手建的规则交给助手时投给它自己的主线，不能指定别的 Bot
+	set("github", opWrite, opPolicy{Review: true, PinBot: true}, "createGitHubTrigger", "updateGitHubTrigger")
 	set("github", opWrite, thread, "putThreadPull")
 	set("github", opConfirm, none, "deleteGitHubTrigger", "deleteGitHubIdentity", "putGitHubSettings", "setGitHubOAuthApp", "deleteGitHubOAuthApp")
 	set("github", opConfirm, thread, "deleteThreadPull")

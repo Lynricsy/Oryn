@@ -72,6 +72,9 @@ const (
 	DefaultQuotaHourly             = 100
 	DefaultQuotaNewRecipientsDaily = 50
 	DefaultQuotaPerMessage         = 50
+	// 所有 Bot 合计的总上限（M44 D3）：每个 Bot 各自没超时兜底。
+	DefaultTotalQuotaHourly             = 300
+	DefaultTotalQuotaNewRecipientsDaily = 100
 )
 
 // Settings 是主人保存的守门人设置（gate_settings 一行）。
@@ -85,6 +88,9 @@ type Settings struct {
 	QuotaHourly             int `json:"quotaHourly,omitempty"`
 	QuotaNewRecipientsDaily int `json:"quotaNewRecipientsDaily,omitempty"`
 	QuotaPerMessage         int `json:"quotaPerMessage,omitempty"`
+	// 所有 Bot 合计的两项总上限（M44）；≤0 用缺省值。
+	TotalQuotaHourly             int `json:"totalQuotaHourly,omitempty"`
+	TotalQuotaNewRecipientsDaily int `json:"totalQuotaNewRecipientsDaily,omitempty"`
 	// BulkDeleteThreshold 是批量删除阈值 N（任一数组参数超过 N 个元素算批量）；≤0 用缺省值。
 	BulkDeleteThreshold int `json:"bulkDeleteThreshold,omitempty"`
 	// Identities 是「我的身份」：主人自己的邮箱、`@` 账号、电话与域名。
@@ -149,6 +155,9 @@ type Request struct {
 	SentLastHour int `json:"sentLastHour,omitempty"`
 	// NewRecipientsToday 是这个 Bot 当天已新增的收件人数。
 	NewRecipientsToday int `json:"newRecipientsToday,omitempty"`
+	// SentLastHourAll / NewRecipientsTodayAll 是所有 Bot 合计的同两项（M44 总上限）。
+	SentLastHourAll       int `json:"sentLastHourAll,omitempty"`
+	NewRecipientsTodayAll int `json:"newRecipientsTodayAll,omitempty"`
 	// CoolingDown：同一指纹被主人在卡上拒绝过，且其后主人还没有发新消息（第 4 步）。
 	CoolingDown bool `json:"coolingDown,omitempty"`
 	// RecentlyAllowed：同一对话 10 分钟内已放行过同一指纹（第 6 步末项）。
@@ -214,6 +223,9 @@ const (
 	QuotaHourly             QuotaKind = "hourly"
 	QuotaNewRecipientsDaily QuotaKind = "new_recipients_daily"
 	QuotaPerMessage         QuotaKind = "per_message"
+	// QuotaTotalHourly / QuotaTotalNewRecipientsDaily 是所有 Bot 合计的总上限（M44）。
+	QuotaTotalHourly             QuotaKind = "total_hourly"
+	QuotaTotalNewRecipientsDaily QuotaKind = "total_new_recipients_daily"
 )
 
 // Decision 是 Decide 的结论。
@@ -513,7 +525,8 @@ func skipStage1(r Request, a *analysis) bool {
 	return false
 }
 
-// quotaExceeded 是第 3 步：只对对外消息计；依次查单条收件人数、每小时条数、当天新收件人数。
+// quotaExceeded 是第 3 步：只对对外消息计；依次查单条收件人数、这个 Bot 的每小时条数与当天新收件人数，
+// 再查所有 Bot 合计的两项总上限（M44）。
 func quotaExceeded(st Settings, r Request, a *analysis) (QuotaKind, string) {
 	if !a.outbound {
 		return "", ""
@@ -521,6 +534,8 @@ func quotaExceeded(st Settings, r Request, a *analysis) (QuotaKind, string) {
 	perMsg := orDefault(st.QuotaPerMessage, DefaultQuotaPerMessage)
 	hourly := orDefault(st.QuotaHourly, DefaultQuotaHourly)
 	daily := orDefault(st.QuotaNewRecipientsDaily, DefaultQuotaNewRecipientsDaily)
+	totalHourly := orDefault(st.TotalQuotaHourly, DefaultTotalQuotaHourly)
+	totalDaily := orDefault(st.TotalQuotaNewRecipientsDaily, DefaultTotalQuotaNewRecipientsDaily)
 	switch {
 	case a.audience.Recipients > perMsg:
 		return QuotaPerMessage, fmt.Sprintf("This message has %d recipients, over the limit of %d per message.", a.audience.Recipients, perMsg)
@@ -529,6 +544,12 @@ func quotaExceeded(st Settings, r Request, a *analysis) (QuotaKind, string) {
 	case a.audience.New > 0 && r.NewRecipientsToday+a.audience.New > daily:
 		return QuotaNewRecipientsDaily, fmt.Sprintf("This message adds %d new recipients to the %d already added today; the daily limit is %d.",
 			a.audience.New, r.NewRecipientsToday, daily)
+	case r.SentLastHourAll >= totalHourly:
+		return QuotaTotalHourly, fmt.Sprintf("All bots together already sent %d outward messages in the last hour; the limit for all bots combined is %d.",
+			r.SentLastHourAll, totalHourly)
+	case a.audience.New > 0 && r.NewRecipientsTodayAll+a.audience.New > totalDaily:
+		return QuotaTotalNewRecipientsDaily, fmt.Sprintf("This message adds %d new recipients to the %d all bots together already added today; the daily limit for all bots combined is %d.",
+			a.audience.New, r.NewRecipientsTodayAll, totalDaily)
 	}
 	return "", ""
 }

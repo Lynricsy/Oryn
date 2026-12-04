@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -62,6 +63,26 @@ func isAssistantPath(link string) bool {
 		link == "/assistant" || strings.HasPrefix(link, "/assistant/")
 }
 
+// path 返回通知的站内落点（见 notificationPath），线程行与头像共用一份缓存。
+func (r *avatarResolver) path(ctx context.Context, threadID, link *string) string {
+	if threadID != nil && *threadID != "" {
+		return threadPath(r.thread(ctx, *threadID), *threadID)
+	}
+	return linkPath(link)
+}
+
+// threadPath 是线程通知的站内落点（M44）：专职 Bot 的主线为 /assistant/b/<botId>，它的其它助手对话为 /assistant/<id>；
+// 主 Bot 与其它线程保持 /t/<id>（Web 把助手对话重定向到助手页）。th 为 nil（读不到线程）按普通线程。
+func threadPath(th *db.Thread, id string) string {
+	if th != nil && th.Kind == "assistant" && th.BotID != nil && *th.BotID != bots.PrimaryID {
+		if th.Main == 1 {
+			return "/assistant/b/" + *th.BotID
+		}
+		return "/assistant/" + id
+	}
+	return "/t/" + id
+}
+
 func (r *avatarResolver) thread(ctx context.Context, id string) *db.Thread {
 	if th, ok := r.threads[id]; ok {
 		return th
@@ -110,9 +131,4 @@ func avatarDigest(kind, val string) string {
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(val))
 	return hex.EncodeToString(h.Sum(nil))[:8]
-}
-
-// resolveAvatar 解析单条通知的头像元数据。
-func (s *Service) resolveAvatar(ctx context.Context, threadID, link *string, title string) *apigen.NotificationAvatar {
-	return s.newAvatarResolver().resolve(ctx, threadID, link, title)
 }

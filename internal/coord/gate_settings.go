@@ -37,10 +37,11 @@ const (
 	gateEnvironmentRunes = 2000
 	// gateScheduleIDMax 是允许说明绑定的定时 id 的长度上限。
 	gateScheduleIDMax = 200
-	// 三项限额与批量删除阈值的上界。
+	// 三项限额、两项总上限与批量删除阈值的上界。
 	gateQuotaHourlyMax     = 10000
 	gateQuotaNewDailyMax   = 10000
 	gateQuotaPerMessageMax = 1000
+	gateQuotaTotalMax      = 10000
 	gateBulkThresholdMax   = 1000
 	// gateReviewArgsMax 是审查记录里参数摘要的上限。
 	gateReviewArgsMax = 4 << 10
@@ -64,13 +65,14 @@ func (s *Service) GateSettings(ctx context.Context) (apigen.AssistantGate, error
 		Defaults: apigen.AssistantGateDefaults{
 			QuotaHourly: gate.DefaultQuotaHourly, QuotaNewRecipientsDaily: gate.DefaultQuotaNewRecipientsDaily,
 			QuotaPerMessage: gate.DefaultQuotaPerMessage, BulkDeleteThreshold: gate.DefaultBulkDeleteThreshold,
+			TotalQuotaHourly: gate.DefaultTotalQuotaHourly, TotalQuotaNewRecipientsDaily: gate.DefaultTotalQuotaNewRecipientsDaily,
 		},
 		Models: s.gateModels(),
 	}, nil
 }
 
 // PutGateSettings 整体替换守门人设置（PUT assistant/gate）：先校验（不合法 → invalid_request，消息以字段路径开头），
-// 写入后通知其它客户端刷新，返回写入后的设置。
+// 写入后通知其它客户端刷新，返回写入后的设置。两项总上限（M44）省略时沿用库里的值。
 func (s *Service) PutGateSettings(ctx context.Context, in apigen.AssistantGateSettings) (apigen.AssistantGate, error) {
 	now := s.nowMs()
 	st, err := gateSettingsFromAPI(in, now)
@@ -83,6 +85,7 @@ func (s *Service) PutGateSettings(ctx context.Context, in apigen.AssistantGateSe
 		QuotaPerMessage: int64(st.QuotaPerMessage), BulkDeleteThreshold: int64(st.BulkDeleteThreshold),
 		Identities: jsonText(st.Identities), Environment: st.Environment,
 		AllowInstructions: jsonText(st.AllowInstructions), BlockInstructions: jsonText(st.BlockInstructions),
+		QuotaTotalHourly: positiveOrNil(st.TotalQuotaHourly), QuotaTotalNewRecipientsDaily: positiveOrNil(st.TotalQuotaNewRecipientsDaily),
 		UpdatedAt: now,
 	}); err != nil {
 		return apigen.AssistantGate{}, err
@@ -120,17 +123,19 @@ func (s *Service) resolveGateModels() ([]gate.ModelRef, error) {
 // gateSettingsAPI 把设置转成接口形状：列表不为 null，限额与阈值取生效值。
 func gateSettingsAPI(st gate.Settings) apigen.AssistantGateSettings {
 	out := apigen.AssistantGateSettings{
-		Mode:                    apigen.AssistantGateMode(st.Mode),
-		ToolRules:               make([]apigen.AssistantGateToolRule, 0, len(st.ToolRules)),
-		UntrustedServers:        orEmpty(st.UntrustedServers),
-		QuotaHourly:             positiveOr(st.QuotaHourly, gate.DefaultQuotaHourly),
-		QuotaNewRecipientsDaily: positiveOr(st.QuotaNewRecipientsDaily, gate.DefaultQuotaNewRecipientsDaily),
-		QuotaPerMessage:         positiveOr(st.QuotaPerMessage, gate.DefaultQuotaPerMessage),
-		BulkDeleteThreshold:     positiveOr(st.BulkDeleteThreshold, gate.DefaultBulkDeleteThreshold),
-		Identities:              orEmpty(st.Identities),
-		Environment:             st.Environment,
-		AllowInstructions:       make([]apigen.AssistantGateAllowInstruction, 0, len(st.AllowInstructions)),
-		BlockInstructions:       orEmpty(st.BlockInstructions),
+		Mode:                         apigen.AssistantGateMode(st.Mode),
+		ToolRules:                    make([]apigen.AssistantGateToolRule, 0, len(st.ToolRules)),
+		UntrustedServers:             orEmpty(st.UntrustedServers),
+		QuotaHourly:                  positiveOr(st.QuotaHourly, gate.DefaultQuotaHourly),
+		QuotaNewRecipientsDaily:      positiveOr(st.QuotaNewRecipientsDaily, gate.DefaultQuotaNewRecipientsDaily),
+		QuotaPerMessage:              positiveOr(st.QuotaPerMessage, gate.DefaultQuotaPerMessage),
+		TotalQuotaHourly:             new(positiveOr(st.TotalQuotaHourly, gate.DefaultTotalQuotaHourly)),
+		TotalQuotaNewRecipientsDaily: new(positiveOr(st.TotalQuotaNewRecipientsDaily, gate.DefaultTotalQuotaNewRecipientsDaily)),
+		BulkDeleteThreshold:          positiveOr(st.BulkDeleteThreshold, gate.DefaultBulkDeleteThreshold),
+		Identities:                   orEmpty(st.Identities),
+		Environment:                  st.Environment,
+		AllowInstructions:            make([]apigen.AssistantGateAllowInstruction, 0, len(st.AllowInstructions)),
+		BlockInstructions:            orEmpty(st.BlockInstructions),
 	}
 	for _, r := range st.ToolRules {
 		out.ToolRules = append(out.ToolRules, apigen.AssistantGateToolRule{
@@ -164,8 +169,16 @@ func positiveOr(v, def int) int {
 	return def
 }
 
+// positiveOrNil 把未给出（≤0）的总上限写成 NULL，让查询沿用库里的值。
+func positiveOrNil(v int) *int64 {
+	if v <= 0 {
+		return nil
+	}
+	return new(int64(v))
+}
+
 // gateSettingsFromAPI 校验并规范化写入的设置：字符串去首尾空白，重复的合并；不合法时返回 invalid_request，
-// 消息以字段路径开头。允许说明的 createdAt ≤0 记为 now。
+// 消息以字段路径开头。允许说明的 createdAt ≤0 记为 now。两项总上限省略时留 0（写库时沿用现值）。
 func gateSettingsFromAPI(in apigen.AssistantGateSettings, now int64) (gate.Settings, error) {
 	invalid := func(field, format string, args ...any) error {
 		return errf(CodeInvalid, "%s: %s", field, fmt.Sprintf(format, args...))
@@ -234,6 +247,22 @@ func gateSettingsFromAPI(in apigen.AssistantGateSettings, now int64) (gate.Setti
 			return st, invalid(q.field, "must be an integer from 1 to %d", q.max)
 		}
 		*q.dst = q.v
+	}
+	for _, q := range []struct {
+		field string
+		v     *int
+		dst   *int
+	}{
+		{"totalQuotaHourly", in.TotalQuotaHourly, &st.TotalQuotaHourly},
+		{"totalQuotaNewRecipientsDaily", in.TotalQuotaNewRecipientsDaily, &st.TotalQuotaNewRecipientsDaily},
+	} {
+		if q.v == nil {
+			continue
+		}
+		if *q.v < 1 || *q.v > gateQuotaTotalMax {
+			return st, invalid(q.field, "must be an integer from 1 to %d", gateQuotaTotalMax)
+		}
+		*q.dst = *q.v
 	}
 
 	if utf8.RuneCountInString(st.Environment) > gateEnvironmentRunes {

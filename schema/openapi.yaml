@@ -11391,7 +11391,7 @@ components:
       enum: [issue_opened, issue_reopened, issue_labeled, mention, pull_request_opened, workflow_run_completed]
     GitHubTrigger:
       type: object
-      required: [id, projectId, name, event, prompt, enabled, announce, handToAssistant, runCount, createdAt, updatedAt]
+      required: [id, projectId, name, event, prompt, enabled, announce, handToAssistant, botId, runCount, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -11408,6 +11408,9 @@ components:
         handToAssistant:
           type: boolean
           description: 交给助手：每次运行的结果合并进助手的主线，由助手决定是否告诉主人；该运行的完成通知不再单独推送
+        botId:
+          type: string
+          description: 归属 Bot（M44）：交给助手时投给它的主线；主 Bot 为 `bot_primary`
         runCount: { type: integer, format: int64 }
         lastRunAt: { $ref: '#/components/schemas/TimestampMs' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
@@ -11451,6 +11454,9 @@ components:
         enabled: { type: boolean }
         announce: { type: boolean }
         handToAssistant: { type: boolean }
+        botId:
+          type: string
+          description: 归属 Bot（M44）；省略 = 主 Bot。指向不存在或已归档的 Bot → 400 `invalid_request`。助手经 oryn 调用时固定为它自己
         drivers: { $ref: '#/components/schemas/GitHubTriggerDrivers' }
         maintainers:
           type: array
@@ -11492,6 +11498,9 @@ components:
         enabled: { type: boolean }
         announce: { type: boolean }
         handToAssistant: { type: boolean }
+        botId:
+          type: string
+          description: 归属 Bot（M44）；省略 = 沿用现值。指向不存在或已归档的 Bot → 400 `invalid_request`。助手经 oryn 调用时只能是它自己
         drivers: { $ref: '#/components/schemas/GitHubTriggerDrivers' }
         maintainers:
           type: array
@@ -14326,6 +14335,16 @@ components:
           items: { type: string, maxLength: 500 }
         quotaHourly: { type: integer, minimum: 1, maximum: 10000, description: 每个 Bot 每小时对外消息条数上限 }
         quotaNewRecipientsDaily: { type: integer, minimum: 1, maximum: 10000, description: 每个 Bot 每天新收件人数上限 }
+        totalQuotaHourly:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: 所有 Bot 合计每小时对外消息条数上限（M44，缺省 300）。读出时总带生效值；写入时省略 = 沿用现值
+        totalQuotaNewRecipientsDaily:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: 所有 Bot 合计每天新收件人数上限（M44，缺省 100）。读出时总带生效值；写入时省略 = 沿用现值
         quotaPerMessage: { type: integer, minimum: 1, maximum: 1000, description: 单条对外消息的收件人数上限 }
         bulkDeleteThreshold: { type: integer, minimum: 1, maximum: 1000, description: 批量删除阈值：任一数组参数超过这么多个元素算批量 }
         identities:
@@ -14345,12 +14364,14 @@ components:
           items: { type: string, maxLength: 500 }
     AssistantGateDefaults:
       type: object
-      required: [quotaHourly, quotaNewRecipientsDaily, quotaPerMessage, bulkDeleteThreshold]
+      required: [quotaHourly, quotaNewRecipientsDaily, quotaPerMessage, bulkDeleteThreshold, totalQuotaHourly, totalQuotaNewRecipientsDaily]
       properties:
         quotaHourly: { type: integer }
         quotaNewRecipientsDaily: { type: integer }
         quotaPerMessage: { type: integer }
         bulkDeleteThreshold: { type: integer }
+        totalQuotaHourly: { type: integer }
+        totalQuotaNewRecipientsDaily: { type: integer }
     AssistantGateModel:
       type: object
       required: [provider, id]
@@ -14478,7 +14499,7 @@ components:
         actionDescription: { type: string }
         effect: { type: string }
         floor: { type: string, description: 底线类别：financial / account_security / deletion / tool_rule }
-        quota: { type: string, description: 超出的限额：hourly / new_recipients_daily / per_message }
+        quota: { type: string, description: '超出的限额：hourly / new_recipients_daily / per_message（这个 Bot 的）；total_hourly / total_new_recipients_daily（所有 Bot 合计，M44）' }
         audience: { $ref: '#/components/schemas/AssistantGateAudience' }
         trigger: { $ref: '#/components/schemas/AssistantGateTrigger' }
     AssistantGateReviewPage:
@@ -16918,9 +16939,9 @@ components:
       x-enum-varnames: [ScheduleOverlapSkip, ScheduleOverlapAllow]
     SchedulePausedReason:
       type: string
-      description: '`user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`'
-      enum: [user, failures, archived, done]
-      x-enum-varnames: [SchedulePausedReasonUser, SchedulePausedReasonFailures, SchedulePausedReasonArchived, SchedulePausedReasonDone]
+      description: '`user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）'
+      enum: [user, failures, archived, done, bot_archived]
+      x-enum-varnames: [SchedulePausedReasonUser, SchedulePausedReasonFailures, SchedulePausedReasonArchived, SchedulePausedReasonDone, SchedulePausedReasonBotArchived]
     ScheduleCreatedBy:
       type: string
       enum: [user, agent]
@@ -17028,6 +17049,11 @@ components:
         handToAssistant:
           type: boolean
           description: 仅 `new_thread`：交给助手——每次运行的结果合并进助手的主线，该运行的完成通知不单独推送；`thread` 模式带 true 即 400 `invalid_schedule`；缺省 false
+        botId:
+          type: string
+          description: |
+            归属 Bot（M44）：交给助手时投给它的主线，Bot 归档时定时随之暂停。新建时省略 = 主 Bot，替换时省略 = 沿用现值；
+            指向不存在或已归档的 Bot → 400 `invalid_request`。主线上的提醒固定归该主线的 Bot（给出时须一致，否则 400 `invalid_schedule`）
         ifRev:
           type: integer
           format: int64
@@ -17042,7 +17068,7 @@ components:
     Schedule:
       type: object
       description: 定时（两种模式共用）。`thread` 模式下 `overlap` 恒为 `skip`、`keepLast` 恒为 5（无意义）
-      required: [id, mode, name, kind, timezone, prompt, enabled, handToAssistant, runCount, failures, createdBy, createdAt, updatedAt, overlap, keepLast, openRuns, rev]
+      required: [id, mode, name, kind, timezone, prompt, enabled, handToAssistant, botId, runCount, failures, createdBy, createdAt, updatedAt, overlap, keepLast, openRuns, rev]
       properties:
         id: { $ref: '#/components/schemas/ScheduleId' }
         mode: { $ref: '#/components/schemas/ScheduleMode' }
@@ -17080,6 +17106,9 @@ components:
         handToAssistant:
           type: boolean
           description: 交给助手（只对 `new_thread` 有意义）
+        botId:
+          type: string
+          description: 归属 Bot（M44）；主 Bot 为 `bot_primary`
         gate: { $ref: '#/components/schemas/ScheduleGate' }
         webhook:
           allOf:

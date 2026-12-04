@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/schedule"
@@ -68,7 +69,10 @@ func triggerAPI(t db.GithubTrigger) apigen.GitHubTrigger {
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, HandToAssistant: t.HandToAssistant != 0,
 		Drivers: new(apigen.GitHubTriggerDrivers(r.drivers)), Maintainers: r.maintainers, ReviewerBots: r.reviewerBots,
 		Models: modelsOf(t), Thinking: t.Thinking, ImplAuth: new(t.ImplAuth), CommentOnlyReviews: new(t.CommentOnlyReviews),
-		CompletionReminders: new(t.CompletionReminders), ReleasePrefix: t.ReleasePrefix,
+		CompletionReminders: new(t.CompletionReminders), ReleasePrefix: t.ReleasePrefix, BotID: bots.PrimaryID,
+	}
+	if t.BotID != nil && *t.BotID != "" {
+		out.BotID = *t.BotID
 	}
 	if t.AutocloseHours != nil {
 		out.AutocloseHours = new(int(*t.AutocloseHours))
@@ -268,14 +272,9 @@ func (s *Service) ListTriggers(ctx context.Context, projectID string) ([]apigen.
 	return out, nil
 }
 
-// CreateTrigger 给已绑定的项目新建一条触发规则（归主 Bot）。
+// CreateTrigger 给已绑定的项目新建一条触发规则。归属 Bot（M44：交给助手时投给它的主线）取 in.BotID：省略或主 Bot
+// 存 NULL；不存在或已归档的 Bot 回 invalid_request。
 func (s *Service) CreateTrigger(ctx context.Context, projectID string, in apigen.GitHubTriggerInput) (apigen.GitHubTrigger, error) {
-	return s.CreateTriggerForBot(ctx, projectID, in, nil)
-}
-
-// CreateTriggerForBot 同 CreateTrigger，另指定归属 Bot（M44：交给助手时投给它的主线）：nil 或 "" = 主 Bot；
-// 不存在或已归档的 Bot 回 invalid_request。REST 的 JSON 暴露 botId 之后由 CreateTrigger 直接读请求体。
-func (s *Service) CreateTriggerForBot(ctx context.Context, projectID string, in apigen.GitHubTriggerInput, botID *string) (apigen.GitHubTrigger, error) {
 	if _, err := s.triggerProject(ctx, projectID); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
@@ -299,7 +298,7 @@ func (s *Service) CreateTriggerForBot(ctx context.Context, projectID string, in 
 	if err := s.validateTrigger(ctx, &t); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
-	if err := s.setTriggerBot(ctx, &t, botID); err != nil {
+	if err := s.setTriggerBot(ctx, &t, in.BotID); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
@@ -328,14 +327,9 @@ func triggerOptionsParams(t db.GithubTrigger) db.SetGithubTriggerOptionsParams {
 	}
 }
 
-// UpdateTrigger 修改一条触发规则；修改后的结果须满足创建时的校验。归属 Bot 沿用现值。
+// UpdateTrigger 修改一条触发规则；修改后的结果须满足创建时的校验。归属 Bot 取 p.BotID：省略 = 沿用现值；
+// 不存在或已归档的 Bot 回 invalid_request（沿用的现值不复核：主人仍可停用或修改已归档 Bot 名下的规则）。
 func (s *Service) UpdateTrigger(ctx context.Context, id string, p apigen.GitHubTriggerPatch) (apigen.GitHubTrigger, error) {
-	return s.UpdateTriggerForBot(ctx, id, p, nil)
-}
-
-// UpdateTriggerForBot 同 UpdateTrigger，另可改归属 Bot（M44）：nil = 沿用现值，"" = 主 Bot；不存在或已归档的 Bot 回
-// invalid_request（沿用的现值不复核：主人仍可停用或修改已归档 Bot 名下的规则）。
-func (s *Service) UpdateTriggerForBot(ctx context.Context, id string, p apigen.GitHubTriggerPatch, botID *string) (apigen.GitHubTrigger, error) {
 	t, err := s.st.Q.GetGithubTrigger(ctx, id)
 	if err != nil {
 		if isNoRows(err) {
@@ -381,7 +375,7 @@ func (s *Service) UpdateTriggerForBot(ctx context.Context, id string, p apigen.G
 	if err := s.validateTrigger(ctx, &t); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
-	if err := s.setTriggerBot(ctx, &t, botID); err != nil {
+	if err := s.setTriggerBot(ctx, &t, p.BotID); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
 	t.UpdatedAt = s.nowMs()

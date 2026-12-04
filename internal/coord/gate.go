@@ -185,12 +185,14 @@ func ReadGateSettings(ctx context.Context, q *db.Queries) (gate.Settings, error)
 		return gate.Settings{}, err
 	}
 	st := gate.Settings{
-		Mode:                    gate.Mode(row.Mode),
-		QuotaHourly:             int(row.QuotaHourly),
-		QuotaNewRecipientsDaily: int(row.QuotaNewRecipientsDaily),
-		QuotaPerMessage:         int(row.QuotaPerMessage),
-		BulkDeleteThreshold:     int(row.BulkDeleteThreshold),
-		Environment:             row.Environment,
+		Mode:                         gate.Mode(row.Mode),
+		QuotaHourly:                  int(row.QuotaHourly),
+		QuotaNewRecipientsDaily:      int(row.QuotaNewRecipientsDaily),
+		QuotaPerMessage:              int(row.QuotaPerMessage),
+		TotalQuotaHourly:             int(row.QuotaTotalHourly),
+		TotalQuotaNewRecipientsDaily: int(row.QuotaTotalNewRecipientsDaily),
+		BulkDeleteThreshold:          int(row.BulkDeleteThreshold),
+		Environment:                  row.Environment,
 	}
 	if lang, err := q.GetOwnerLanguage(ctx); err == nil {
 		st.Language = lang
@@ -360,16 +362,26 @@ func (s *Service) gateFacts(ctx context.Context, r *gate.Request, fp string, gc 
 		}
 		r.SentAddresses = sent
 	}
-	n, err := q.CountOutboundSince(ctx, db.CountOutboundSinceParams{BotID: r.BotID, Since: now - time.Hour.Milliseconds()})
+	hourAgo, dayStart := now-time.Hour.Milliseconds(), s.gateDayStart(ctx)
+	n, err := q.CountOutboundSince(ctx, db.CountOutboundSinceParams{BotID: r.BotID, Since: hourAgo})
 	if err != nil {
 		return err
 	}
 	r.SentLastHour = int(n)
-	n, err = q.CountNewRecipientsSince(ctx, db.CountNewRecipientsSinceParams{BotID: r.BotID, Since: s.gateDayStart(ctx)})
+	n, err = q.CountNewRecipientsSince(ctx, db.CountNewRecipientsSinceParams{BotID: r.BotID, Since: dayStart})
 	if err != nil {
 		return err
 	}
 	r.NewRecipientsToday = int(n)
+	// 所有 Bot 合计（M44 总上限）
+	if n, err = q.CountOutboundSinceAll(ctx, hourAgo); err != nil {
+		return err
+	}
+	r.SentLastHourAll = int(n)
+	if n, err = q.CountNewRecipientsSinceAll(ctx, dayStart); err != nil {
+		return err
+	}
+	r.NewRecipientsTodayAll = int(n)
 
 	last := func(since int64, outcomes ...string) (db.GateReview, bool, error) {
 		rv, err := q.LastGateReviewByFingerprint(ctx, db.LastGateReviewByFingerprintParams{

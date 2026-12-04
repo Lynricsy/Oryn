@@ -8975,6 +8975,8 @@ export interface components {
             announce: boolean;
             /** @description 交给助手：每次运行的结果合并进助手的主线，由助手决定是否告诉主人；该运行的完成通知不再单独推送 */
             handToAssistant: boolean;
+            /** @description 归属 Bot（M44）：交给助手时投给它的主线；主 Bot 为 `bot_primary` */
+            botId: string;
             /** Format: int64 */
             runCount: number;
             lastRunAt?: components["schemas"]["TimestampMs"];
@@ -9004,6 +9006,8 @@ export interface components {
             enabled?: boolean;
             announce?: boolean;
             handToAssistant?: boolean;
+            /** @description 归属 Bot（M44）；省略 = 主 Bot。指向不存在或已归档的 Bot → 400 `invalid_request`。助手经 oryn 调用时固定为它自己 */
+            botId?: string;
             drivers?: components["schemas"]["GitHubTriggerDrivers"];
             maintainers?: string[];
             reviewerBots?: string[];
@@ -9027,6 +9031,8 @@ export interface components {
             enabled?: boolean;
             announce?: boolean;
             handToAssistant?: boolean;
+            /** @description 归属 Bot（M44）；省略 = 沿用现值。指向不存在或已归档的 Bot → 400 `invalid_request`。助手经 oryn 调用时只能是它自己 */
+            botId?: string;
             drivers?: components["schemas"]["GitHubTriggerDrivers"];
             maintainers?: string[];
             reviewerBots?: string[];
@@ -11037,6 +11043,10 @@ export interface components {
             quotaHourly: number;
             /** @description 每个 Bot 每天新收件人数上限 */
             quotaNewRecipientsDaily: number;
+            /** @description 所有 Bot 合计每小时对外消息条数上限（M44，缺省 300）。读出时总带生效值；写入时省略 = 沿用现值 */
+            totalQuotaHourly?: number;
+            /** @description 所有 Bot 合计每天新收件人数上限（M44，缺省 100）。读出时总带生效值；写入时省略 = 沿用现值 */
+            totalQuotaNewRecipientsDaily?: number;
             /** @description 单条对外消息的收件人数上限 */
             quotaPerMessage: number;
             /** @description 批量删除阈值：任一数组参数超过这么多个元素算批量 */
@@ -11054,6 +11064,8 @@ export interface components {
             quotaNewRecipientsDaily: number;
             quotaPerMessage: number;
             bulkDeleteThreshold: number;
+            totalQuotaHourly: number;
+            totalQuotaNewRecipientsDaily: number;
         };
         AssistantGateModel: {
             provider: string;
@@ -11166,7 +11178,7 @@ export interface components {
             effect?: string;
             /** @description 底线类别：financial / account_security / deletion / tool_rule */
             floor?: string;
-            /** @description 超出的限额：hourly / new_recipients_daily / per_message */
+            /** @description 超出的限额：hourly / new_recipients_daily / per_message（这个 Bot 的）；total_hourly / total_new_recipients_daily（所有 Bot 合计，M44） */
             quota?: string;
             audience?: components["schemas"]["AssistantGateAudience"];
             trigger?: components["schemas"]["AssistantGateTrigger"];
@@ -12909,10 +12921,10 @@ export interface components {
          */
         ScheduleOverlap: "skip" | "allow";
         /**
-         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`
+         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
          * @enum {string}
          */
-        SchedulePausedReason: "user" | "failures" | "archived" | "done";
+        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived";
         /** @enum {string} */
         ScheduleCreatedBy: "user" | "agent";
         /**
@@ -12987,6 +12999,11 @@ export interface components {
             /** @description 仅 `new_thread`：交给助手——每次运行的结果合并进助手的主线，该运行的完成通知不单独推送；`thread` 模式带 true 即 400 `invalid_schedule`；缺省 false */
             handToAssistant?: boolean;
             /**
+             * @description 归属 Bot（M44）：交给助手时投给它的主线，Bot 归档时定时随之暂停。新建时省略 = 主 Bot，替换时省略 = 沿用现值；
+             *     指向不存在或已归档的 Bot → 400 `invalid_request`。主线上的提醒固定归该主线的 Bot（给出时须一致，否则 400 `invalid_schedule`）
+             */
+            botId?: string;
+            /**
              * Format: int64
              * @description 仅 `PUT /schedules/{id}` 与 `PUT /threads/{id}/schedule` 使用（其它入口忽略）：给出时只在定时当前 `rev` 等于它时才替换，否则 409 `schedule_conflict`。
              *     线程内定时：`0` = 只在该线程没有定时时新建；线程没有定时而给了非 0 值同样 409。省略 = 不做版本检查。
@@ -13025,6 +13042,8 @@ export interface components {
             keepLast: number;
             /** @description 交给助手（只对 `new_thread` 有意义） */
             handToAssistant: boolean;
+            /** @description 归属 Bot（M44）；主 Bot 为 `bot_primary` */
+            botId: string;
             gate?: components["schemas"]["ScheduleGate"];
             /** @description 入站 Webhook；省略 = 没有 */
             webhook?: components["schemas"]["ScheduleWebhook"];

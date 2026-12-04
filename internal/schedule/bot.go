@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -51,7 +52,7 @@ func BotRef(ctx context.Context, q *db.Queries, botID string) (*string, error) {
 
 // resolveBotTx 算出定义写库时的 bot_id：in.BotID 为 nil = 沿用 keep（新建时 keep 为 nil，即主 Bot）。
 // 主线上的提醒归该主线的 Bot：给出的 Bot 须与主线的 threads.bot_id 一致，没给时自动取它。
-// Bot 不存在或已归档时回 invalid_schedule（新建与修改都拒绝；主人可以改指别的 Bot 或删除定时）。
+// Bot 不存在或已归档时回 invalid_request（新建与修改都拒绝；主人可以改指别的 Bot 或删除定时）。
 func resolveBotTx(ctx context.Context, q *db.Queries, in Input, keep *string) (*string, error) {
 	want := deref(keep)
 	if in.BotID != nil {
@@ -70,7 +71,7 @@ func resolveBotTx(ctx context.Context, q *db.Queries, in Input, keep *string) (*
 			if in.BotID != nil {
 				given, _, err := lookupBot(ctx, q, *in.BotID)
 				if errors.Is(err, ErrBotNotFound) {
-					return nil, invalid("bot not found")
+					return nil, errf(CodeInvalidRequest, "bot not found")
 				}
 				if err != nil {
 					return nil, err
@@ -85,11 +86,19 @@ func resolveBotTx(ctx context.Context, q *db.Queries, in Input, keep *string) (*
 	ref, err := BotRef(ctx, q, want)
 	switch {
 	case errors.Is(err, ErrBotNotFound):
-		return nil, invalid("bot not found")
+		return nil, errf(CodeInvalidRequest, "bot not found")
 	case errors.Is(err, ErrBotArchived):
-		return nil, invalid("bot is archived; unarchive it or pick another bot")
+		return nil, errf(CodeInvalidRequest, "bot is archived; unarchive it or pick another bot")
 	}
 	return ref, err
+}
+
+// botOrPrimary 是读出时的归属 Bot：库里 NULL（主 Bot）显式写成主 Bot 的 id。
+func botOrPrimary(botID *string) string {
+	if botID == nil || *botID == "" {
+		return bots.PrimaryID
+	}
+	return *botID
 }
 
 // BotOf 返回定时的归属 Bot（"" = 主 Bot）。

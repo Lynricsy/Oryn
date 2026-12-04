@@ -4315,16 +4315,19 @@ func (e ScheduleOverlap) Valid() bool {
 
 // Defines values for SchedulePausedReason.
 const (
-	SchedulePausedReasonArchived SchedulePausedReason = "archived"
-	SchedulePausedReasonDone     SchedulePausedReason = "done"
-	SchedulePausedReasonFailures SchedulePausedReason = "failures"
-	SchedulePausedReasonUser     SchedulePausedReason = "user"
+	SchedulePausedReasonArchived    SchedulePausedReason = "archived"
+	SchedulePausedReasonBotArchived SchedulePausedReason = "bot_archived"
+	SchedulePausedReasonDone        SchedulePausedReason = "done"
+	SchedulePausedReasonFailures    SchedulePausedReason = "failures"
+	SchedulePausedReasonUser        SchedulePausedReason = "user"
 )
 
 // Valid indicates whether the value is a known member of the SchedulePausedReason enum.
 func (e SchedulePausedReason) Valid() bool {
 	switch e {
 	case SchedulePausedReasonArchived:
+		return true
+	case SchedulePausedReasonBotArchived:
 		return true
 	case SchedulePausedReasonDone:
 		return true
@@ -7071,10 +7074,12 @@ type AssistantGateAudience struct {
 
 // AssistantGateDefaults defines model for AssistantGateDefaults.
 type AssistantGateDefaults struct {
-	BulkDeleteThreshold     int `json:"bulkDeleteThreshold"`
-	QuotaHourly             int `json:"quotaHourly"`
-	QuotaNewRecipientsDaily int `json:"quotaNewRecipientsDaily"`
-	QuotaPerMessage         int `json:"quotaPerMessage"`
+	BulkDeleteThreshold          int `json:"bulkDeleteThreshold"`
+	QuotaHourly                  int `json:"quotaHourly"`
+	QuotaNewRecipientsDaily      int `json:"quotaNewRecipientsDaily"`
+	QuotaPerMessage              int `json:"quotaPerMessage"`
+	TotalQuotaHourly             int `json:"totalQuotaHourly"`
+	TotalQuotaNewRecipientsDaily int `json:"totalQuotaNewRecipientsDaily"`
 }
 
 // AssistantGateMode 守门人的权限模式（M42）：`ask` 每个受审动作都出卡；`auto` 免审漏斗 + 两阶段审查（缺省）；`allow` 主人亲发的回合放行（自动回合按 `auto`）
@@ -7138,7 +7143,7 @@ type AssistantGateReview struct {
 	// Path 判定路径：allow_mode / tool_deny / floor / quota / cooldown / tool_ask / tool_allow / skipped / retry_allowed / insisted / stage1 / stage2 / ask_mode / review_failed
 	Path string `json:"path"`
 
-	// Quota 超出的限额：hourly / new_recipients_daily / per_message
+	// Quota 超出的限额：hourly / new_recipients_daily / per_message（这个 Bot 的）；total_hourly / total_new_recipients_daily（所有 Bot 合计，M44）
 	Quota  *string `json:"quota,omitempty"`
 	Reason string  `json:"reason"`
 
@@ -7217,6 +7222,12 @@ type AssistantGateSettings struct {
 	// QuotaPerMessage 单条对外消息的收件人数上限
 	QuotaPerMessage int                     `json:"quotaPerMessage"`
 	ToolRules       []AssistantGateToolRule `json:"toolRules"`
+
+	// TotalQuotaHourly 所有 Bot 合计每小时对外消息条数上限（M44，缺省 300）。读出时总带生效值；写入时省略 = 沿用现值
+	TotalQuotaHourly *int `json:"totalQuotaHourly,omitempty"`
+
+	// TotalQuotaNewRecipientsDaily 所有 Bot 合计每天新收件人数上限（M44，缺省 100）。读出时总带生效值；写入时省略 = 沿用现值
+	TotalQuotaNewRecipientsDaily *int `json:"totalQuotaNewRecipientsDaily,omitempty"`
 
 	// UntrustedServers 不信任其工具注解的 MCP 服务器名：声明只读与按名字判读类都不再免审
 	UntrustedServers []string `json:"untrustedServers"`
@@ -9113,10 +9124,13 @@ type GitHubTriageResult struct {
 // GitHubTrigger defines model for GitHubTrigger.
 type GitHubTrigger struct {
 	// Announce 在 issue 下回帖新线程的链接
-	Announce            bool  `json:"announce"`
-	AutocloseHours      *int  `json:"autocloseHours,omitempty"`
-	CommentOnlyReviews  *bool `json:"commentOnlyReviews,omitempty"`
-	CompletionReminders *bool `json:"completionReminders,omitempty"`
+	Announce       bool `json:"announce"`
+	AutocloseHours *int `json:"autocloseHours,omitempty"`
+
+	// BotID 归属 Bot（M44）：交给助手时投给它的主线；主 Bot 为 `bot_primary`
+	BotID               string `json:"botId"`
+	CommentOnlyReviews  *bool  `json:"commentOnlyReviews,omitempty"`
+	CompletionReminders *bool  `json:"completionReminders,omitempty"`
 
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
@@ -9165,10 +9179,13 @@ type GitHubTriggerEvent string
 
 // GitHubTriggerInput defines model for GitHubTriggerInput.
 type GitHubTriggerInput struct {
-	Announce            *bool `json:"announce,omitempty"`
-	AutocloseHours      *int  `json:"autocloseHours,omitempty"`
-	CommentOnlyReviews  *bool `json:"commentOnlyReviews,omitempty"`
-	CompletionReminders *bool `json:"completionReminders,omitempty"`
+	Announce       *bool `json:"announce,omitempty"`
+	AutocloseHours *int  `json:"autocloseHours,omitempty"`
+
+	// BotID 归属 Bot（M44）；省略 = 主 Bot。指向不存在或已归档的 Bot → 400 `invalid_request`。助手经 oryn 调用时固定为它自己
+	BotID               *string `json:"botId,omitempty"`
+	CommentOnlyReviews  *bool   `json:"commentOnlyReviews,omitempty"`
+	CompletionReminders *bool   `json:"completionReminders,omitempty"`
 
 	// Drivers 谁的发言能驱动 agent（M15）：`writers` 仅写权限者；`writers_and_author` 另加 issue / PR 作者；`anyone` 任何人（按人限流）
 	Drivers         *GitHubTriggerDrivers `json:"drivers,omitempty"`
@@ -9202,10 +9219,13 @@ type GitHubTriggerList struct {
 
 // GitHubTriggerPatch defines model for GitHubTriggerPatch.
 type GitHubTriggerPatch struct {
-	Announce            *bool `json:"announce,omitempty"`
-	AutocloseHours      *int  `json:"autocloseHours,omitempty"`
-	CommentOnlyReviews  *bool `json:"commentOnlyReviews,omitempty"`
-	CompletionReminders *bool `json:"completionReminders,omitempty"`
+	Announce       *bool `json:"announce,omitempty"`
+	AutocloseHours *int  `json:"autocloseHours,omitempty"`
+
+	// BotID 归属 Bot（M44）；省略 = 沿用现值。指向不存在或已归档的 Bot → 400 `invalid_request`。助手经 oryn 调用时只能是它自己
+	BotID               *string `json:"botId,omitempty"`
+	CommentOnlyReviews  *bool   `json:"commentOnlyReviews,omitempty"`
+	CompletionReminders *bool   `json:"completionReminders,omitempty"`
 
 	// Drivers 谁的发言能驱动 agent（M15）：`writers` 仅写权限者；`writers_and_author` 另加 issue / PR 作者；`anyone` 任何人（按人限流）
 	Drivers         *GitHubTriggerDrivers `json:"drivers,omitempty"`
@@ -14868,6 +14888,9 @@ type Schedule struct {
 	// At UTC 毫秒时间戳
 	At *TimestampMs `json:"at,omitempty"`
 
+	// BotID 归属 Bot（M44）；主 Bot 为 `bot_primary`
+	BotID string `json:"botId"`
+
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs       `json:"createdAt"`
 	CreatedBy ScheduleCreatedBy `json:"createdBy"`
@@ -14928,7 +14951,7 @@ type Schedule struct {
 	// 线程内定时恒为 `skip`（`needs_input` 同样算未结束）。
 	Overlap ScheduleOverlap `json:"overlap"`
 
-	// PausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`
+	// PausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
 	PausedReason *SchedulePausedReason `json:"pausedReason,omitempty"`
 
 	// ProjectID `new_thread` 模式的项目；省略 = 无项目
@@ -14998,8 +15021,12 @@ type ScheduleID = string
 // 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 type ScheduleInput struct {
 	// At UTC 毫秒时间戳
-	At   *TimestampMs `json:"at,omitempty"`
-	Cron *string      `json:"cron,omitempty"`
+	At *TimestampMs `json:"at,omitempty"`
+
+	// BotID 归属 Bot（M44）：交给助手时投给它的主线，Bot 归档时定时随之暂停。新建时省略 = 主 Bot，替换时省略 = 沿用现值；
+	// 指向不存在或已归档的 Bot → 400 `invalid_request`。主线上的提醒固定归该主线的 Bot（给出时须一致，否则 400 `invalid_schedule`）
+	BotID *string `json:"botId,omitempty"`
+	Cron  *string `json:"cron,omitempty"`
 
 	// Enabled 缺省 true；false 时保存为暂停（`pausedReason = user`）
 	Enabled *bool `json:"enabled,omitempty"`
@@ -15083,7 +15110,7 @@ type ScheduleMode string
 // 线程内定时恒为 `skip`（`needs_input` 同样算未结束）。
 type ScheduleOverlap string
 
-// SchedulePausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`
+// SchedulePausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
 type SchedulePausedReason string
 
 // SchedulePreview defines model for SchedulePreview.

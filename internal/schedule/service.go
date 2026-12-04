@@ -341,7 +341,7 @@ func InputFromAPI(in apigen.ScheduleInput) Input {
 		Prompt: in.Prompt, At: in.At, EndsAt: in.EndsAt, Enabled: in.Enabled, ThreadID: deref(in.ThreadID),
 		ProjectID: deref(in.ProjectID), SpaceID: deref(in.SpaceID), Role: deref(in.Role), ThinkingLevel: deref(in.ThinkingLevel),
 		Provider: deref(in.Provider), OrbType: deref(in.OrbType), Model: in.Model, KeepLast: in.KeepLast,
-		IfRev: in.IfRev, HandToAssistant: in.HandToAssistant, Gate: in.Gate,
+		IfRev: in.IfRev, HandToAssistant: in.HandToAssistant, Gate: in.Gate, BotID: in.BotID,
 	}
 	if in.Mode != nil {
 		out.Mode = string(*in.Mode)
@@ -1208,7 +1208,7 @@ func (s *Service) toAPI(ctx context.Context, r db.Schedule) (apigen.Schedule, er
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Overlap: apigen.ScheduleOverlap(r.Overlap), KeepLast: int(r.KeepLast),
 		OpenRuns: int(open), Rev: r.Rev, ThreadID: r.ThreadID, ProjectID: r.ProjectID, SpaceID: r.SpaceID,
 		Role: r.Role, ThinkingLevel: r.ThinkingLevel, Provider: r.Provider, OrbType: r.OrbType, Model: parseModel(r.Model),
-		HandToAssistant: r.HandToAssistant != 0, Gate: gateOf(r),
+		HandToAssistant: r.HandToAssistant != 0, Gate: gateOf(r), BotID: botOrPrimary(r.BotID),
 	}
 	switch hook, err := s.st.Q.GetScheduleWebhook(ctx, r.ID); {
 	case err == nil:

@@ -63,8 +63,10 @@ func TestAssistantGateSettings(t *testing.T) {
 		Mode: "auto", ToolRules: []apigen.AssistantGateToolRule{}, UntrustedServers: []string{}, QuotaHourly: 100,
 		QuotaNewRecipientsDaily: 50, QuotaPerMessage: 50, BulkDeleteThreshold: 10, Identities: []string{},
 		AllowInstructions: []apigen.AssistantGateAllowInstruction{}, BlockInstructions: []string{},
+		TotalQuotaHourly: new(300), TotalQuotaNewRecipientsDaily: new(100),
 	}, got.Settings)
-	assert.Equal(t, apigen.AssistantGateDefaults{QuotaHourly: 100, QuotaNewRecipientsDaily: 50, QuotaPerMessage: 50, BulkDeleteThreshold: 10}, got.Defaults)
+	assert.Equal(t, apigen.AssistantGateDefaults{QuotaHourly: 100, QuotaNewRecipientsDaily: 50, QuotaPerMessage: 50, BulkDeleteThreshold: 10,
+		TotalQuotaHourly: 300, TotalQuotaNewRecipientsDaily: 100}, got.Defaults)
 	assert.Empty(t, got.Models.Chain)
 	require.NotNil(t, got.Models.Error, "没有全局配置时给出原因")
 	assert.Contains(t, *got.Models.Error, "guard model cannot be resolved")

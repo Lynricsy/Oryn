@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/sha256"
@@ -99,20 +100,18 @@ func pushPayloadLimit(m Message, limit int) ([]byte, error) {
 }
 
 // pushTag 返回推送的本地通知 tag 与站内落点：有线程按线程合并（tag 取线程 id 末 12 位），
-// 没有线程的通知（预算告警 / 定时失败 / 自动暂停）按种类合并、落点取该行的 link。
+// 没有线程的通知（预算告警 / 定时失败 / 自动暂停）按种类合并。落点取 m.Path（专职 Bot 的对话为助手页，M44），
+// 没有时有线程为 /t/<id>，否则取该行的 link。
 func pushTag(m Message) (tag, path string) {
 	if m.ThreadID == "" {
-		path = m.Link
-		if path == "" {
-			path = "/"
-		}
+		path = cmp.Or(m.Path, m.Link, "/")
 		return "oryn-" + systemTag(m.Kind), path
 	}
 	tag = m.ThreadID
 	if len(tag) > 12 {
 		tag = tag[len(tag)-12:]
 	}
-	return "oryn-" + tag, "/t/" + m.ThreadID
+	return "oryn-" + tag, cmp.Or(m.Path, "/t/"+m.ThreadID)
 }
 
 func utf8Len(s string) int { return len([]rune(s)) }
