@@ -453,6 +453,47 @@ func (q *Queries) ListAllThreadLabels(ctx context.Context) ([]ThreadLabel, error
 	return items, nil
 }
 
+const listChildThreadsSince = `-- name: ListChildThreadsSince :many
+SELECT id, title, created_at FROM threads
+WHERE parent_thread_id = CAST(?1 AS TEXT) AND forked_from_entry_id IS NULL AND created_at >= ?2
+ORDER BY created_at, id
+`
+
+type ListChildThreadsSinceParams struct {
+	ParentThreadID string `json:"parentThreadId"`
+	Since          int64  `json:"since"`
+}
+
+type ListChildThreadsSinceRow struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+// Threads a conversation started (not forks) since a point in time, oldest first (M36 recovery: did create_thread take effect?).
+func (q *Queries) ListChildThreadsSince(ctx context.Context, arg ListChildThreadsSinceParams) ([]ListChildThreadsSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChildThreadsSince, arg.ParentThreadID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChildThreadsSinceRow{}
+	for rows.Next() {
+		var i ListChildThreadsSinceRow
+		if err := rows.Scan(&i.ID, &i.Title, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScheduleThreads = `-- name: ListScheduleThreads :many
 SELECT id, state, pinned, orb_id FROM threads
 WHERE schedule_id = CAST(?1 AS TEXT) AND archived_at IS NULL

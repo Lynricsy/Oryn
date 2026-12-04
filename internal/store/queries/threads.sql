@@ -146,6 +146,12 @@ WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND archived_at IS NULL
 SELECT COUNT(*) FROM threads
 WHERE parent_thread_id IS NOT NULL AND forked_from_entry_id IS NULL AND created_at >= @since;
 
+-- Threads a conversation started (not forks) since a point in time, oldest first (M36 recovery: did create_thread take effect?).
+-- name: ListChildThreadsSince :many
+SELECT id, title, created_at FROM threads
+WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND forked_from_entry_id IS NULL AND created_at >= @since
+ORDER BY created_at, id;
+
 -- Space progress chart input.
 -- name: ListSpaceThreadTimes :many
 SELECT created_at, archived_at, shipped_at FROM threads

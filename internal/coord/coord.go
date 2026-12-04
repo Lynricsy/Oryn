@@ -174,6 +174,8 @@ type Service struct {
 	// mainID / mainEp 是主线 id 与当前一段的计数和静止定时器（M19；Observer 回调据此识别主线，不读库）。
 	mainID string
 	mainEp mainEpisode
+	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M36 recovery.go，mu 保护）。
+	recoverWait map[string]bool
 	// inbox 是主线收件（交给助手的运行结果）的合并定时器（M19 步骤 3.3，mu 保护）；inboxMu 串行化投递。
 	inbox   inboxState
 	inboxMu sync.Mutex
@@ -195,8 +197,8 @@ type Service struct {
 	afterSend func()
 	// sentReport（仅测试）在一条回报投递成功之后调用（持 repMu）。
 	sentReport func(reportTo, text string)
-	// reportDeliver（仅测试）替换回报的投递入口（模拟 queue_full 与应答报错）；nil = threads.Service.Deliver。
-	reportDeliver func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error)
+	// autoDeliver（仅测试）替换回报与恢复提示的投递入口（模拟 queue_full 与应答）；nil = threads.Service.Deliver。
+	autoDeliver func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error)
 	// afterQuotaCheck（仅测试）在 thread.create 的三项计数之后、Create 之前调用（仍持 createMu）。
 	afterQuotaCheck func()
 	// xferMax（仅测试）覆盖整文件传输的单文件上限；0 = transferMaxBytes。
@@ -249,6 +251,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.expireConfirmations(ctx)
 	s.restoreConfirmations(ctx)
 	s.interruptIntents(ctx)
+	s.noticeRecovery(ctx)
 	s.trimActions(ctx)
 	s.trimIntents(ctx)
 	s.retryReports(ctx)

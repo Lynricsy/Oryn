@@ -67,6 +67,7 @@ func (s *Service) push(e repEvent) {
 // awaiting_input 的变化才可能产生回报。主线（M19）的分段计数与静止定时器也在这里维护（只动内存与定时器）。
 func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.mainStateChanged(ev)
+	s.recoveryOnWorking(ev)
 	switch {
 	case ev.State == threads.StateError:
 	case ev.Prev == threads.StateWorking && (ev.State == threads.StateIdle || ev.State == threads.StateAwaitingInput):
@@ -328,7 +329,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		// ack 在线程锁下调用：库操作放到别的 goroutine
 		ack = func(err error) { go s.reportAcked(context.WithoutCancel(ctx), r, err) }
 	}
-	if _, err := s.deliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text}, ack); err != nil {
+	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text}, ack); err != nil {
 		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
 		if final {
 			s.deferReport(ctx, r, err)
@@ -340,10 +341,10 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	}
 }
 
-// deliverFn 是回报的投递入口（测试可替换以模拟投递失败）。
-func (s *Service) deliverFn(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
-	if s.reportDeliver != nil {
-		return s.reportDeliver(ctx, threadID, m, ack)
+// autoDeliverFn 是回报与恢复提示的投递入口（测试可替换以模拟投递失败与应答）。
+func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
+	if s.autoDeliver != nil {
+		return s.autoDeliver(ctx, threadID, m, ack)
 	}
 	return s.th.Deliver(ctx, threadID, m, ack)
 }

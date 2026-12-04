@@ -63,7 +63,7 @@ func (e *env) armFinished(reply string) (string, string) {
 func TestReportRetriedUntilAcked(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail", "ack_fail", "ack"}}
-	e.c.reportDeliver = sc.deliver
+	e.c.autoDeliver = sc.deliver
 	id, gen := e.armFinished("all green")
 
 	r := e.report(id)
@@ -96,7 +96,7 @@ func TestReportRetriedUntilAcked(t *testing.T) {
 func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail"}}
-	e.c.reportDeliver = sc.deliver
+	e.c.autoDeliver = sc.deliver
 	id, _ := e.armFinished("done")
 	for i := 1; i < reportMaxAttempts; i++ {
 		require.True(t, e.hasReport(id), "第 %d 次失败后仍保留", i)
@@ -111,7 +111,7 @@ func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 func TestReportResentAfterRestart(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"hold"}}
-	e.c.reportDeliver = sc.deliver
+	e.c.autoDeliver = sc.deliver
 	id, _ := e.armFinished("shipped")
 	require.True(t, e.awaitingAck(id))
 
@@ -119,7 +119,7 @@ func TestReportResentAfterRestart(t *testing.T) {
 	e.clk.Add(time.Second)
 	c2 := New(Config{Now: e.clk.Now, PublicURL: "https://oryn.test/"}, e.st, e.th, nil, hostStub{}, e.sched)
 	sc2 := &reportScript{steps: []string{"ack"}}
-	c2.reportDeliver = sc2.deliver
+	c2.autoDeliver = sc2.deliver
 	c2.retryReports(e.ctx)
 	require.Eventually(t, func() bool { return !e.hasReport(id) }, 5*time.Second, 10*time.Millisecond)
 	require.Len(t, sc2.sentTexts(), 1)
@@ -127,7 +127,7 @@ func TestReportResentAfterRestart(t *testing.T) {
 
 	// 本进程投出、仍在等应答的不重投
 	sc3 := &reportScript{steps: []string{"hold"}}
-	e.c.reportDeliver = sc3.deliver
+	e.c.autoDeliver = sc3.deliver
 	id2, _ := e.armFinished("again")
 	e.c.retryReports(e.ctx)
 	assert.Len(t, sc3.sentTexts(), 1)
