@@ -18,6 +18,8 @@
  *   不带 thread 属性的包裹，里面是 `{"items":[{kind,name,threadId,title,outcome,reply,error}]}`
  *   [Oryn research findings · automatic] <n> finding(s).   后台研究的发现（M26，`internal/coord/main.go`），正文是
  *   不带 thread 属性的包裹，里面是 `{"findings":[{runId,pipeline,topicId,kind,title,question,baseline,summary,sources,threadId,threads}]}`
+ *   [Oryn auto-resume · automatic] The agent process crashed (exit code <n>) and was restarted; resuming the interrupted turn.
+ *   agent 回合中途崩溃、重启后 Core 自动续跑（issue #9，`internal/threads`）；退出码可能为负（-1 = 未知），正文是给模型的指示
  *   <untrusted-thread-content thread="<threadId>">
  *   {"title":"…","outcome":"completed|aborted|error|unknown|needs_input","reply":"…","error":"…","question":"…"}
  *   </untrusted-thread-content>
@@ -71,6 +73,8 @@ export type OrynHeader =
 	| { kind: "automation"; count: number }
 	/** 后台研究的发现，合并进主线的一条消息（M26） */
 	| { kind: "research"; count: number }
+	/** agent 崩溃重启后系统自动续跑被中断的一轮（issue #9）：`exitCode` 为 agent 进程的退出码（-1 = 未知） */
+	| { kind: "resume"; exitCode: number }
 	| { kind: "unknown" };
 
 /** 确认卡的结局。 */
@@ -155,6 +159,8 @@ const AUTOMATION_RE =
 	/^\[Oryn automation results · automatic\] (\d+) results?(?:\(s\))?\.$/;
 const RESEARCH_RE =
 	/^\[Oryn research findings · automatic\] (\d+) finding\(s\)\.$/;
+const RESUME_RE =
+	/^\[Oryn auto-resume · automatic\] The agent process crashed \(exit code (-?\d+)\) and was restarted; resuming the interrupted turn\.$/;
 
 /** 确认卡结果首行的结局段 → 结局。 */
 function confirmationOutcome(text: string): ConfirmationOutcome {
@@ -246,6 +252,8 @@ export function parseOrynHeader(line: string): OrynHeader {
 	if (au) return { kind: "automation", count: Number(au[1]) };
 	const rs = RESEARCH_RE.exec(line);
 	if (rs) return { kind: "research", count: Number(rs[1]) };
+	const re = RESUME_RE.exec(line);
+	if (re) return { kind: "resume", exitCode: Number(re[1]) };
 	return { kind: "unknown" };
 }
 
@@ -413,7 +421,8 @@ const CHANGES_REQUESTED_RE = /^@\S+ reviewed \(changes requested\)/m;
 
 /**
  * 只有需要主人留意的结果才上色：CI 失败、线程出错、确认执行失败、运行结果里有失败 → `err`；
- * 评审要求修改、线程等你处理、确认过期没人答 → `warn`；确认已批准并执行 → `ok`；其余（含正常的报告与定时）中性。
+ * 评审要求修改、线程等你处理、确认过期没人答、agent 崩溃后的自动续跑 → `warn`；确认已批准并执行 → `ok`；
+ * 其余（含正常的报告与定时）中性。
  */
 export function orynTone(msg: OrynMessage): OrynTone {
 	const h = msg.header;
@@ -435,6 +444,8 @@ export function orynTone(msg: OrynMessage): OrynTone {
 			)
 				? "err"
 				: "neutral";
+		case "resume":
+			return "warn";
 		default:
 			return "neutral";
 	}
@@ -500,6 +511,10 @@ export function describeOrynHeader(
 			return t("oryn.automation", { count: h.count });
 		case "research":
 			return t("oryn.research", { count: h.count });
+		case "resume":
+			return h.exitCode < 0
+				? t("oryn.resumeUnknown")
+				: t("oryn.resume", { code: h.exitCode });
 		default:
 			return msg.line;
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
@@ -248,13 +249,15 @@ func (p *Process) spawn(j Job, out io.Writer) (*apigen.JobResult, error) {
 	cmd.Env = append(cmd.Env, sandboxEnv...)
 	cmd.Stdout = logf
 	cmd.Stderr = logf
-	if err := cmd.Start(); err != nil {
+	// 仅测试用的驱动：测试二进制被 pkill / -timeout 杀掉、来不及走 Close 时，orbd（及带 Pdeathsig 的桌面栈、agent）随之退出。
+	waited, err := childproc.Start(cmd)
+	if err != nil {
 		_ = logf.Close()
 		return nil, fmt.Errorf("process: 启动 %s: %w", p.OrbdBin, err)
 	}
 	pr := &orbProc{cmd: cmd, done: make(chan struct{})}
 	go func() {
-		_ = cmd.Wait()
+		<-waited
 		_ = logf.Close()
 		close(pr.done)
 	}()

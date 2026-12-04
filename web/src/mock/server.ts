@@ -869,6 +869,10 @@ export class MockServer {
 	};
 	/** 生成式 UI 总开关（`owner.generative_ui`，M33）。 */
 	generativeUiSettings: Schemas["GenerativeUISettings"] = { enabled: true };
+	/** agent 崩溃后自动续跑（`owner.agent_auto_resume`，issue #9）。 */
+	agentAutoResumeSettings: Schemas["AgentAutoResumeSettings"] = {
+		enabled: true,
+	};
 	/** 控制面运维参数的覆盖：JSON 路径（分组.字段）→ 值与写入时间。 */
 	opsOverrides = new Map<string, { value: number | boolean; at: number }>();
 	/** 自定义选区快捷动作（`owner.selection_actions`，M22）。 */
@@ -1817,13 +1821,14 @@ export class MockServer {
 					},
 					400,
 				);
-			const { emptyRepo: _emptyRepo, ...rest } = b;
+			const { emptyRepo: _emptyRepo, agentAutoResume, ...rest } = b;
 			const id = `prj_mock${this.idSeq++}`;
 			const created: Project = {
-				// 新建时空串等同缺省
+				// 新建时空串等同缺省；agentAutoResume 为 null 时继承全局（省略）
 				...(Object.fromEntries(
 					Object.entries(rest).filter(([, v]) => v !== ""),
-				) as Schemas["ProjectCreate"]),
+				) as Omit<Schemas["ProjectCreate"], "agentAutoResume">),
+				...(typeof agentAutoResume === "boolean" ? { agentAutoResume } : {}),
 				id,
 				shallowClone: Boolean(b.shallowClone),
 				snapshots: b.snapshots ?? true,
@@ -2083,7 +2088,8 @@ export class MockServer {
 				const next: Project = { ...cur, updatedAt: Date.now() };
 				for (const [k, v] of Object.entries(b)) {
 					const key = k as keyof Project;
-					if (v === "") delete next[key];
+					// 空串清除；null（agentAutoResume）改回继承
+					if (v === "" || v === null) delete next[key];
 					else Object.assign(next, { [key]: v });
 				}
 				if (archived !== undefined)
@@ -2281,6 +2287,18 @@ export class MockServer {
 				this.generativeUiSettings = { enabled: b.enabled };
 			}
 			return json(this.generativeUiSettings);
+		}
+		if (p === "settings/agent-auto-resume") {
+			if (m === "PUT") {
+				const b = (await body()) as Schemas["AgentAutoResumeSettings"];
+				if (typeof b.enabled !== "boolean")
+					return json(
+						{ code: "invalid_request", message: "enabled 须为布尔值" },
+						400,
+					);
+				this.agentAutoResumeSettings = { enabled: b.enabled };
+			}
+			return json(this.agentAutoResumeSettings);
 		}
 		if (p === "server/ops-settings") {
 			if (m === "PATCH") {
@@ -2596,8 +2614,11 @@ export class MockServer {
 				const ts = Date.now() - (59 - i) * 30_000;
 				return {
 					ts,
-					cpuPct: 18 + 30 * Math.abs(Math.sin(i / 6)) + (i % 7) * 2,
+					// 单核 = 100：4 核里用掉约 0.4–1.3 核
+					cpuPct: 2 * (18 + 30 * Math.abs(Math.sin(i / 6)) + (i % 7) * 2),
+					cpuLimitCores: 4,
 					memUsedMB: 2100 + 400 * Math.sin(i / 11) + i * 6,
+					memCacheMB: 1800 + 300 * Math.cos(i / 9),
 					memLimitMB: 8192,
 					diskUsedMB: 5400,
 					netRxBytes: i * 120_000,

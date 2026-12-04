@@ -35,7 +35,7 @@ func m44Thread(ctx context.Context, q *db.Queries, id, kind string, main bool, b
 	return q.CreateThread(ctx, p)
 }
 
-// TestM44MigrationBackfillAndReplay 覆盖 0104：主线与助手对话回填主 Bot、备忘搬到主 Bot、short_id = primary；定时重建保留
+// TestM44MigrationBackfillAndReplay 覆盖 0106：主线与助手对话回填主 Bot、备忘搬到主 Bot、short_id = primary；定时重建保留
 // 运行记录与 Webhook；Down 对称还原（备忘写回、bot_archived 记为 user、旧的全库单主线索引）；再 Up 可重放；
 // 已有专职 Bot 的主线时 Down 失败。
 func TestM44MigrationBackfillAndReplay(t *testing.T) {
@@ -55,7 +55,7 @@ func TestM44MigrationBackfillAndReplay(t *testing.T) {
 		return queryInt(ctx, t, s, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, col)
 	}
 
-	downTo(ctx, t, p, 103)
+	downTo(ctx, t, p, 105)
 	for _, q := range []string{
 		`INSERT INTO assistant_settings (id, main_notes, main_notes_updated_at, updated_at) VALUES (1, '周五发版', 7, 7)`,
 		`INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind, main)
@@ -73,7 +73,7 @@ func TestM44MigrationBackfillAndReplay(t *testing.T) {
 		exec(q)
 	}
 
-	_, err = p.UpTo(ctx, 104)
+	_, err = p.UpTo(ctx, 106)
 	require.NoError(t, err)
 	assert.Equal(t, 2, count(`SELECT COUNT(*) FROM threads WHERE bot_id = 'bot_primary' AND id IN ('T-main', 'T-chat')`),
 		"主线与助手对话回填为主 Bot")
@@ -92,7 +92,7 @@ func TestM44MigrationBackfillAndReplay(t *testing.T) {
 	// Down：主 Bot 的备忘写回 assistant_settings，bot_archived 记为 user，结构全部退回
 	exec(`UPDATE bots SET main_notes = '改过', main_notes_updated_at = 9 WHERE is_primary = 1`)
 	exec(`UPDATE schedules SET enabled = 0, paused_reason = 'bot_archived' WHERE id = 'sch_r'`)
-	downTo(ctx, t, p, 103)
+	downTo(ctx, t, p, 105)
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM assistant_settings WHERE main_notes = '改过' AND main_notes_updated_at = 9`))
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedules WHERE id = 'sch_r' AND paused_reason = 'user'`))
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedule_runs WHERE id = 'run_1'`))
@@ -116,7 +116,7 @@ func TestM44MigrationBackfillAndReplay(t *testing.T) {
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM bots WHERE is_primary = 1 AND main_notes = '改过'`))
 	m44Bot(ctx, t, s.Q, "bot_b")
 	require.NoError(t, m44Thread(ctx, s.Q, "T-main-b", "assistant", true, "bot_b"))
-	_, err = p.DownTo(ctx, 103)
+	_, err = p.DownTo(ctx, 105)
 	assert.Error(t, err, "已有专职 Bot 的主线时 Down 失败")
 	assert.Equal(t, 1, cols("threads", "bot_id"), "失败的 Down 整体回滚")
 }

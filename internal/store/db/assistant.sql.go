@@ -363,7 +363,7 @@ const getThreadBotID = `-- name: GetThreadBotID :one
 SELECT bot_id FROM threads WHERE id = ?1
 `
 
-// The bot an assistant conversation belongs to; NULL for other kinds (and for rows from before 0104 without a primary bot).
+// The bot an assistant conversation belongs to; NULL for other kinds (and for rows from before 0106 without a primary bot).
 func (q *Queries) GetThreadBotID(ctx context.Context, id string) (*string, error) {
 	row := q.db.QueryRowContext(ctx, getThreadBotID, id)
 	var bot_id *string

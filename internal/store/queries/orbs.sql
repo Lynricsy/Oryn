@@ -105,8 +105,8 @@ ORDER BY orbs.created_at;
 SELECT * FROM orb_events WHERE ts >= @from_ts AND ts < @to_ts ORDER BY orb_id, ts, id;
 
 -- name: InsertOrbSample :exec
-INSERT OR IGNORE INTO orb_samples (orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes)
-VALUES (@orb_id, @ts, @cpu_pct, @mem_used_mb, @mem_limit_mb, @disk_used_mb, @net_rx_bytes, @net_tx_bytes);
+INSERT OR IGNORE INTO orb_samples (orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes, cpu_limit_cores, mem_cache_mb)
+VALUES (@orb_id, @ts, @cpu_pct, @mem_used_mb, @mem_limit_mb, @disk_used_mb, @net_rx_bytes, @net_tx_bytes, @cpu_limit_cores, @mem_cache_mb);
 
 -- name: ListOrbSamples :many
 SELECT * FROM orb_samples WHERE orb_id = @orb_id AND ts >= @from_ts AND ts < @to_ts ORDER BY ts;

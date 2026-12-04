@@ -157,7 +157,8 @@
 		"awaiting_input": "Awaiting input",
 		"working": "Working",
 		"error": "Error",
-		"idle": "Idle"
+		"idle": "Idle",
+		"agentCrashed": "Last turn ended abnormally"
 	},
 	"workState": {
 		"unpushed_one": "{{count}} commit not pushed",
@@ -498,6 +499,15 @@
 		},
 		"tanDispatch": {
 			"title": "Background tangent"
+		},
+		"agentCrash": {
+			"title": "The agent process exited unexpectedly (exit code {{code}}); this turn was interrupted",
+			"titleUnknown": "The agent process exited unexpectedly; this turn was interrupted",
+			"stderr": "stderr tail",
+			"tools": "Interrupted tools",
+			"continue": "Continue",
+			"continueHint": "Send a message asking the agent to pick up the interrupted work",
+			"continuePrompt": "Continue the work interrupted in the last turn. The step that was running when the agent process crashed may have partly completed: first check its actual state (background jobs, leftover processes, half-written files), then carry on."
 		},
 		"automated": "Automated",
 		"branchSummary": "Branch summary",
@@ -1549,6 +1559,8 @@
 		"capabilities": "Capabilities",
 		"cpu": "CPU",
 		"cores": "{{n}} cores",
+		"coresUsed": "{{used}} / {{n}} cores",
+		"memCache": "Plus {{size}} of reclaimable cache (file page cache the kernel frees under memory pressure; not counted as used)",
 		"cpuUnlimited": "Unlimited CPU",
 		"memoryUnlimited": "Unlimited memory",
 		"resourcesUnlimited": "Unlimited resources",
@@ -1755,7 +1767,7 @@
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
-			"agent-extensions": "extensions tools hooks plugins 扩展",
+			"agent-extensions": "extensions tools hooks plugins crash auto-resume recovery 扩展",
 			"mcp": "MCP OAuth authorize authorization token client Client ID Client Secret mcp.json 授权",
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
@@ -3116,6 +3128,11 @@
 				"label": "Answer with views",
 				"hint": "Lets agents answer with interactive views (forms, buttons, charts and more). Takes effect the next time an agent starts; existing views stay visible."
 			},
+			"autoResume": {
+				"title": "Crash recovery",
+				"label": "Auto-resume after an agent crash",
+				"hint": "When the agent process crashes mid-turn and is restarted, finish the interrupted turn automatically, at most once per turn. Turn this off if tools with side effects shouldn't be retried from an uncertain state. Projects can override it."
+			},
 			"notLoaded": "Won't load",
 			"open": "Edit source of {{name}}",
 			"restart": "Extensions, hooks and custom tools take effect after the session restarts.",
@@ -3564,6 +3581,8 @@
 		}
 	},
 	"toolRender": {
+		"interrupted": "Interrupted",
+		"interruptedHint": "The agent process exited unexpectedly; this call's result was lost and it may have partly run",
 		"sandbox": {
 			"auto": "auto",
 			"network": {
@@ -6830,6 +6849,8 @@
 		"automation_other": "{{count}} run results · handed to the assistant",
 		"research_one": "Background research · {{count}} finding",
 		"research_other": "Background research · {{count}} findings",
+		"resume": "Automatic resume · the agent crashed (exit code {{code}}) and restarted; continuing the interrupted turn",
+		"resumeUnknown": "Automatic resume · the agent crashed and restarted; continuing the interrupted turn",
 		"researchSources": "Sources",
 		"researchThread": "Open the related conversation",
 		"pipeline": {
@@ -7169,6 +7190,14 @@
 		"memory": {
 			"title": "Project memory",
 			"archived": "Archived projects aren't in memory's project list; unarchive to change this."
+		},
+		"autoResume": {
+			"title": "Auto-resume after an agent crash",
+			"hint": "When the agent process crashes mid-turn and is restarted, finish the interrupted turn automatically, at most once per turn. Turn this off if tools with side effects shouldn't be retried from an uncertain state.",
+			"inherit": "Use global setting",
+			"inheritWith": "Use global setting ({{value}})",
+			"on": "On",
+			"off": "Off"
 		},
 		"github": {
 			"noneTitle": "Not a GitHub repository",

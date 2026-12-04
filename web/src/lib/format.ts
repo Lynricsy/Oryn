@@ -102,6 +102,28 @@ export function formatCpus(n: number): string {
 	return Number.isInteger(n) ? String(n) : Number(n.toFixed(1)).toString();
 }
 
+/** orb CPU 读数（`OrbMetricSample` 或 `ProviderLiveMetrics`）：cpuPct 以单核为 100，cpuLimitCores 是可用核数。 */
+type CpuReading = { cpuPct: number; cpuLimitCores?: number };
+
+/**
+ * 占可用 CPU 的比例（0–100，与宿主机 CPU% 同义）：带核数时为 cpuPct / cpuLimitCores 并夹到 0..100；
+ * 旧 orbd 不报核数时原样返回 cpuPct（保持原读数）。
+ */
+export function cpuShare(s: CpuReading): number {
+	const cores = s.cpuLimitCores ?? 0;
+	return cores > 0 ? Math.min(Math.max(s.cpuPct / cores, 0), 100) : s.cpuPct;
+}
+
+/** 「3.4 / 16 核」：实际占用核数 / 可用核数；不知道可用核数时为 undefined。 */
+export function formatCoresUsed(s: CpuReading): string | undefined {
+	const cores = s.cpuLimitCores ?? 0;
+	if (cores <= 0) return undefined;
+	return i18n.t("panel.coresUsed", {
+		used: formatCpus(Math.max(s.cpuPct, 0) / 100),
+		n: formatCpus(cores),
+	});
+}
+
 /** orb 规格的核数：0 表示不限（不限资源的 docker 类型，或 runner / 协调 orb）。 */
 export function formatOrbCpus(cpus: number): string {
 	return cpus > 0

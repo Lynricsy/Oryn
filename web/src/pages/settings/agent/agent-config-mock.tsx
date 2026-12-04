@@ -38,6 +38,17 @@ export function resetGenerativeUi(): void {
 	generativeUi.fail = false;
 }
 
+/** agent 崩溃后自动续跑的全局开关（`/api/v1/settings/agent-auto-resume`，扩展与工具页首）。 */
+export const autoResume = {
+	enabled: true,
+	puts: [] as boolean[],
+};
+
+export function resetAutoResume(): void {
+	autoResume.enabled = true;
+	autoResume.puts = [];
+}
+
 const PREFIX = "/api/v1/agent-config/files/";
 
 function meta(path: string, body: string) {
@@ -70,6 +81,14 @@ export const agentFetch = vi.fn(
 				generativeUi.enabled = enabled;
 			}
 			return Response.json({ enabled: generativeUi.enabled });
+		}
+		if (url.pathname === "/api/v1/settings/agent-auto-resume") {
+			if (req.method === "PUT") {
+				const { enabled } = (await req.json()) as { enabled: boolean };
+				autoResume.puts.push(enabled);
+				autoResume.enabled = enabled;
+			}
+			return Response.json({ enabled: autoResume.enabled });
 		}
 		if (url.pathname === "/api/v1/agent-config/files")
 			return Response.json({

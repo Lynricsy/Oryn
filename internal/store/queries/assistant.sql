@@ -93,7 +93,7 @@ SELECT * FROM threads WHERE main = 1 AND bot_id = CAST(@bot_id AS TEXT);
 -- name: ListMainThreads :many
 SELECT * FROM threads WHERE main = 1 ORDER BY created_at, id;
 
--- The bot an assistant conversation belongs to; NULL for other kinds (and for rows from before 0104 without a primary bot).
+-- The bot an assistant conversation belongs to; NULL for other kinds (and for rows from before 0106 without a primary bot).
 -- name: GetThreadBotID :one
 SELECT bot_id FROM threads WHERE id = @id;
 

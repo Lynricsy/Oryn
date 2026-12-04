@@ -1050,14 +1050,16 @@ type OrbEvent struct {
 }
 
 type OrbSample struct {
-	OrbID      string  `json:"orbId"`
-	Ts         int64   `json:"ts"`
-	CpuPct     float64 `json:"cpuPct"`
-	MemUsedMb  int64   `json:"memUsedMb"`
-	MemLimitMb int64   `json:"memLimitMb"`
-	DiskUsedMb int64   `json:"diskUsedMb"`
-	NetRxBytes int64   `json:"netRxBytes"`
-	NetTxBytes int64   `json:"netTxBytes"`
+	OrbID         string  `json:"orbId"`
+	Ts            int64   `json:"ts"`
+	CpuPct        float64 `json:"cpuPct"`
+	MemUsedMb     int64   `json:"memUsedMb"`
+	MemLimitMb    int64   `json:"memLimitMb"`
+	DiskUsedMb    int64   `json:"diskUsedMb"`
+	NetRxBytes    int64   `json:"netRxBytes"`
+	NetTxBytes    int64   `json:"netTxBytes"`
+	CpuLimitCores float64 `json:"cpuLimitCores"`
+	MemCacheMb    float64 `json:"memCacheMb"`
 }
 
 type OrbService struct {
@@ -1113,6 +1115,7 @@ type Owner struct {
 	PasswordHash             *string `json:"passwordHash"`
 	TotpSecretEnc            []byte  `json:"totpSecretEnc"`
 	TotpLastStep             int64   `json:"totpLastStep"`
+	AgentAutoResume          int64   `json:"agentAutoResume"`
 }
 
 type OwnerMemoryChunk struct {
@@ -1245,6 +1248,7 @@ type Project struct {
 	Description             *string `json:"description"`
 	Hosted                  bool    `json:"hosted"`
 	UntrustedCredentials    string  `json:"untrustedCredentials"`
+	AgentAutoResume         *bool   `json:"agentAutoResume"`
 }
 
 type ProjectPrebuild struct {

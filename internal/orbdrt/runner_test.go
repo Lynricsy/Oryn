@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -630,7 +631,8 @@ func TestRunnerWorktreeAddCallerGaveUp(t *testing.T) {
 	}
 }
 
-// /proc 指标源：CPU 取 /proc/stat 首行的差分（单核 100%），内存取 MemTotal − MemAvailable。
+// /proc 指标源：CPU 取 /proc/stat 首行的差分（单核 100%），核数为 cpuN 行数；内存取 MemTotal − MemAvailable，
+// 可回收缓存取 MemAvailable − MemFree。
 func TestProcMetricsSource(t *testing.T) {
 	dir := t.TempDir()
 	stat := filepath.Join(dir, "stat")
@@ -638,7 +640,7 @@ func TestProcMetricsSource(t *testing.T) {
 	writeStat := func(user, system, irq, softirq, steal int) {
 		f := strconv.Itoa
 		line := strings.Join([]string{"cpu ", f(user), "0", f(system), "999999", "5000", f(irq), f(softirq), f(steal), "77", "0"}, " ")
-		require.NoError(t, os.WriteFile(stat, []byte(line+"\ncpu0 1 2 3 4\nintr 1\n"), 0o644))
+		require.NoError(t, os.WriteFile(stat, []byte(line+"\ncpu0 1 2 3 4\ncpu1 1 2 3 4\ncpu2 1 2 3 4\ncpu3 1 2 3 4\nintr 1\n"), 0o644))
 	}
 	require.NoError(t, os.WriteFile(mi, []byte("MemTotal:        8192000 kB\nMemFree:          100000 kB\nMemAvailable:    2048000 kB\n"), 0o644))
 	writeStat(100, 40, 5, 5, 0) // 150 节拍 = 1.5s
@@ -647,9 +649,12 @@ func TestProcMetricsSource(t *testing.T) {
 	usec, ok := src.cpuUsageUsec()
 	require.True(t, ok)
 	assert.Equal(t, uint64(1_500_000), usec)
-	used, limit := src.memory()
+	used, cache, limit := src.memory()
 	assert.Equal(t, uint64(6144000*1024), used)
+	assert.Equal(t, uint64((2048000-100000)*1024), cache)
 	assert.Equal(t, uint64(8192000*1024), limit)
+	assert.InDelta(t, 4.0, src.cpuLimitCores(), 0.001, "four cpuN lines")
+	assert.InDelta(t, float64(runtime.NumCPU()), procSource{stat: filepath.Join(dir, "missing")}.cpuLimitCores(), 0.001)
 
 	cg := filepath.Join(dir, "cgroup") // 没有 memory.current → /proc 源
 	require.NoError(t, os.MkdirAll(cg, 0o755))
@@ -663,6 +668,10 @@ func TestProcMetricsSource(t *testing.T) {
 	assert.InDelta(t, 6000.0, s.MemUsedMB, 0.01)
 	assert.InDelta(t, 8000.0, s.MemLimitMB, 0.01)
 	assert.Positive(t, s.DiskUsedMB)
+	require.NotNil(t, s.CPULimitCores)
+	assert.InDelta(t, 4.0, *s.CPULimitCores, 0.001)
+	require.NotNil(t, s.MemCacheMB)
+	assert.InDelta(t, 1948000.0/1024, *s.MemCacheMB, 0.01)
 
 	require.NoError(t, os.WriteFile(filepath.Join(cg, "memory.current"), []byte("1048576\n"), 0o644))
 	assert.IsType(t, cgroupSource{}, newMetricsReader(Config{CgroupDir: cg, ProcStat: stat, MemInfo: mi}).src)

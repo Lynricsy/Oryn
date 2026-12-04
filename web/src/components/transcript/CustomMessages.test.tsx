@@ -1,13 +1,22 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import type { Entry } from "../../api/client";
 import { SILENT_ABORT_MARKER } from "../../lib/custom-messages";
+import type * as Actions from "../../state/actions";
+import { sendGeneratedPrompt } from "../../state/actions";
 import type { JsonRecord } from "../../state/message-builder";
+import { getThreadStore } from "../../state/stores";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { CompactionCard, MessageView } from "./MessageView";
 import { layoutTurns } from "./Transcript";
+
+vi.mock("../../state/actions", async (importOriginal) => ({
+	...(await importOriginal<typeof Actions>()),
+	sendGeneratedPrompt: vi.fn(async () => undefined),
+}));
 
 function makeCtx(
 	overrides: Partial<TranscriptContextValue> = {},
@@ -312,5 +321,87 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 		const { starts, footers } = layoutTurns(items);
 		expect([...starts]).toEqual([0, 2]);
 		expect([...footers.keys()]).toEqual([0, 2]);
+	});
+});
+
+describe("AgentCrashCard：agent 回合中途崩溃（issue #9）", () => {
+	const crash: JsonRecord = {
+		role: "custom",
+		customType: "oryn-agent-crash",
+		display: true,
+		content: "The agent process exited unexpectedly…",
+		details: {
+			exitCode: 134,
+			stderrTail: "panic: thread spawn failed\nAborted",
+			interruptedTools: [{ toolCallId: "call_1", toolName: "wait" }],
+		},
+	};
+	const entry = (
+		seq: number,
+		entryId: string,
+		type: string,
+		payload: JsonRecord,
+	): Entry =>
+		({ seq, file: "s.jsonl", entryId, type, payload }) as unknown as Entry;
+	const crashEntry = entry(2, "crash1", "custom_message", {
+		type: "custom_message",
+		...crash,
+	});
+	const userEntry = entry(3, "u2", "message", {
+		type: "message",
+		message: { role: "user", content: "接着做" },
+	});
+
+	it("警示提示、被中断的工具名、可展开的 stderr 尾；分享页没有「继续」", () => {
+		renderInTranscript(
+			<MessageView message={crash} entryId="crash1" live={false} />,
+		);
+		const card = screen.getByTestId("agent-crash-card");
+		expect(card.textContent).toContain(
+			"agent 进程意外退出（退出码 134），本轮已中断",
+		);
+		expect(screen.getByTestId("agent-crash-tools").textContent).toContain(
+			"wait",
+		);
+		expect(screen.queryByTestId("agent-crash-stderr")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /stderr 尾部/ }));
+		expect(screen.getByTestId("agent-crash-stderr").textContent).toContain(
+			"panic: thread spawn failed",
+		);
+		expect(screen.queryByTestId("agent-crash-continue")).toBeNull();
+	});
+
+	it("在末尾且线程不在工作时给「继续」，经发送消息的通路发续跑提示；之后有新消息就不再给", async () => {
+		const threadId = "T-crash";
+		const store = getThreadStore(threadId);
+		store.setState({ entries: [crashEntry], running: false });
+		renderInTranscript(
+			<MessageView message={crash} entryId="crash1" live={false} />,
+			makeCtx({ threadId, readOnly: false }),
+		);
+		const button = screen.getByTestId("agent-crash-continue");
+		await act(async () => {
+			fireEvent.click(button);
+		});
+		expect(sendGeneratedPrompt).toHaveBeenCalledWith(
+			threadId,
+			expect.stringContaining("继续上一轮被中断的工作"),
+		);
+		expect(screen.queryByTestId("agent-crash-continue")).toBeNull();
+	});
+
+	it("之后已有用户消息或线程在工作时不给「继续」", () => {
+		const threadId = "T-crash-2";
+		const store = getThreadStore(threadId);
+		store.setState({ entries: [crashEntry, userEntry], running: false });
+		renderInTranscript(
+			<MessageView message={crash} entryId="crash1" live={false} />,
+			makeCtx({ threadId, readOnly: false }),
+		);
+		expect(screen.queryByTestId("agent-crash-continue")).toBeNull();
+		act(() => store.setState({ entries: [crashEntry], running: true }));
+		expect(screen.queryByTestId("agent-crash-continue")).toBeNull();
+		act(() => store.setState({ running: false }));
+		expect(screen.getByTestId("agent-crash-continue")).toBeTruthy();
 	});
 });

@@ -19,6 +19,8 @@ export interface TranscriptContextValue {
 	threadId: string;
 	toolResults: Map<string, JsonRecord>;
 	liveTools: Record<string, LiveTool>;
+	/** 被 agent 崩溃打断的工具调用（`TranscriptModel.interruptedTools`）：没有结果、也不在跑的卡片显示「已中断」。不给时不推断。 */
+	interruptedTools?: ReadonlySet<string>;
 	subagents: Record<string, SubagentLive>;
 	openSubagent(id: string): void;
 	forkFrom(entryId: string): void;

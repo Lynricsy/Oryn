@@ -7,10 +7,12 @@ import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	agentFetch,
+	autoResume,
 	generativeUi,
 	home,
 	lastDisabled,
 	renderPage,
+	resetAutoResume,
 	resetGenerativeUi,
 	resetHome,
 } from "./agent-config-mock";
@@ -62,6 +64,7 @@ const FILES: Record<string, string> = {
 beforeEach(() => {
 	resetHome(FILES);
 	resetGenerativeUi();
+	resetAutoResume();
 	vi.stubGlobal("fetch", agentFetch);
 });
 
@@ -126,6 +129,18 @@ describe("ExtensionsPage", () => {
 		await waitFor(() => expect(generativeUi.puts).toEqual([false]));
 		await waitFor(() => expect(toggle).toBeChecked());
 		expect(generativeUi.enabled).toBe(true);
+	});
+
+	it("崩溃后自动续跑开关：缺省开启，关掉后写入", async () => {
+		renderPage(<ExtensionsPage />);
+		const toggle = await screen.findByRole("switch", {
+			name: "agent 崩溃后自动续跑",
+		});
+		await waitFor(() => expect(toggle).toBeChecked());
+		fireEvent.click(toggle);
+		await waitFor(() => expect(autoResume.puts).toEqual([false]));
+		await waitFor(() => expect(autoResume.enabled).toBe(false));
+		expect(toggle).not.toBeChecked();
 	});
 
 	it("提示需重启；启停写扩展模块、hook、工具的键", async () => {

@@ -49,6 +49,11 @@
 	border-color: color-mix(in oklab, var(--tv-err) 35%, var(--tv-border));
 }
 
+/* 被 agent 崩溃打断（issue #9）：琥珀色描边，与普通失败的红色区分 */
+.tv-card--interrupted {
+	border-color: color-mix(in oklab, var(--tv-warn) 40%, var(--tv-border));
+}
+
 /* 运行中：卡片顶缘一道强调色光带来回扫过（收起时也看得出这一张还在跑） */
 .tv-card--running {
 	position: relative;
@@ -158,6 +163,10 @@
 
 .tv-status--pending {
 	color: var(--tv-ghost);
+}
+
+.tv-status--int {
+	color: var(--tv-warn);
 }
 
 /* 本次挂载里跑过的调用结束时：结果图标从运行指示的位置轻轻弹出（历史卡片不播放） */

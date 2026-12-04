@@ -1,15 +1,16 @@
 -- Projects.
 
--- snapshots / warm_orbs (M11a): NULL = column default (snapshots on, no warm orbs).
+-- snapshots / warm_orbs (M11a): NULL = column default (snapshots on, no warm orbs). agent_auto_resume: NULL = inherit.
 -- name: CreateProject :exec
 INSERT INTO projects (id, name, repo_url, base_branch, default_provider, default_orb_type,
                       setup_script, resume_script, shallow_clone, color, icon, git_author_name, git_author_email,
-                      default_browser_profile_id, created_at, updated_at, snapshots, warm_orbs, description, hosted)
+                      default_browser_profile_id, created_at, updated_at, snapshots, warm_orbs, description, hosted,
+                      agent_auto_resume)
 VALUES (@id, @name, @repo_url, @base_branch, @default_provider, @default_orb_type,
         @setup_script, @resume_script, @shallow_clone, @color, @icon, @git_author_name, @git_author_email,
         sqlc.narg(default_browser_profile_id), @created_at, @updated_at,
         COALESCE(CAST(sqlc.narg(snapshots) AS BOOLEAN), 1), COALESCE(CAST(sqlc.narg(warm_orbs) AS INTEGER), 0),
-        @description, @hosted);
+        @description, @hosted, sqlc.narg(agent_auto_resume));
 
 -- name: GetProject :one
 SELECT * FROM projects WHERE id = @id;

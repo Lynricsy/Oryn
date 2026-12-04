@@ -693,3 +693,57 @@ describe("IRC 提示去重", () => {
 		).toEqual(["n2"]);
 	});
 });
+
+describe("被 agent 崩溃打断的工具调用（issue #9）", () => {
+	const call = (id: string) => ({
+		message: {
+			role: "assistant",
+			content: [{ type: "toolCall", id, name: "wait", arguments: {} }],
+			timestamp: seq + 1,
+		},
+	});
+	const input = (entries: Entry[]) => ({
+		entries,
+		leafEntryId: undefined,
+		liveMessage: null,
+		liveTools: {},
+		liveToolOrder: [],
+		notices: [],
+	});
+
+	it("崩溃提示之前发起的调用与提示里列出的调用算被打断，之后的不算", () => {
+		const entries = chain("a.jsonl", [
+			["message", user("hi")],
+			["message", call("call_1")],
+			[
+				"custom_message",
+				{
+					customType: "oryn-agent-crash",
+					display: true,
+					content: "crashed",
+					details: {
+						exitCode: 134,
+						interruptedTools: [{ toolCallId: "call_x", toolName: "bash" }],
+					},
+				},
+			],
+			["message", user("继续")],
+			["message", call("call_2")],
+		]);
+		expect(
+			[...buildTranscript(input(entries)).interruptedTools].sort(),
+		).toEqual(["call_1", "call_x"]);
+	});
+
+	it("没有崩溃提示时为空，流式批次沿用历史段的同一个集合", () => {
+		const entries = chain("a.jsonl", [
+			["message", user("hi")],
+			["message", call("call_1")],
+		]);
+		const history = buildTranscriptHistory(input(entries));
+		expect(history.interruptedTools.size).toBe(0);
+		expect(buildTranscript(input(entries), history).interruptedTools).toBe(
+			history.interruptedTools,
+		);
+	});
+});

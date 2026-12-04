@@ -4741,13 +4741,16 @@ func (e ThreadErrorCause) Valid() bool {
 
 // Defines values for ThreadErrorKind.
 const (
-	AgentFailed ThreadErrorKind = "agent_failed"
-	OrbFailed   ThreadErrorKind = "orb_failed"
+	AgentCrashed ThreadErrorKind = "agent_crashed"
+	AgentFailed  ThreadErrorKind = "agent_failed"
+	OrbFailed    ThreadErrorKind = "orb_failed"
 )
 
 // Valid indicates whether the value is a known member of the ThreadErrorKind enum.
 func (e ThreadErrorKind) Valid() bool {
 	switch e {
+	case AgentCrashed:
+		return true
 	case AgentFailed:
 		return true
 	case OrbFailed:
@@ -6091,6 +6094,13 @@ type AccessTokenScope string
 type AddPasskeyBeginRequest struct {
 	// Name Passkey 显示名
 	Name *string `json:"name,omitempty"`
+}
+
+// AgentAutoResumeSettings defines model for AgentAutoResumeSettings.
+type AgentAutoResumeSettings struct {
+	// Enabled issue #9：回合中途 agent 进程崩溃、orbd 自动重启后，是否接着把被打断的一轮跑完（每轮至多一次；缺省开启）。
+	// 关闭时线程停在错误状态（`agent_crashed`），等主人决定
+	Enabled bool `json:"enabled"`
 }
 
 // AgentAvatar defines model for AgentAvatar.
@@ -9533,6 +9543,11 @@ type LinkCtlAgentStartResult struct {
 type LinkCtlAgentStatusParams struct {
 	ExitCode *int `json:"exitCode,omitempty"`
 
+	// Interrupted `exited` 且是崩溃（带 restartsLeft）时：进程退出时正处在回合中（收到过 agent_start、还没有终结的 agent_end）。
+	// orbd 已在会话文件末尾为悬挂的工具调用补了出错的 toolResult（details.orynInterrupted = true），并追加一条
+	// `customType: oryn-agent-crash` 的 custom_message（details: exitCode、stderrTail、interruptedTools）。
+	Interrupted *bool `json:"interrupted,omitempty"`
+
 	// RestartsLeft `exited` 时剩余自动重启次数；0 表示不再重启
 	RestartsLeft *int                           `json:"restartsLeft,omitempty"`
 	Status       LinkCtlAgentStatusParamsStatus `json:"status"`
@@ -12346,9 +12361,18 @@ type OrbList struct {
 
 // OrbMetricSample defines model for OrbMetricSample.
 type OrbMetricSample struct {
+	// CPULimitCores orb 可用的 CPU 核数（cgroup cpu.max 的 quota/period，不限时取 cpuset 核数；Firecracker guest 为在线 vCPU 数）。旧 orbd 不上报
+	CPULimitCores *float32 `json:"cpuLimitCores,omitempty"`
+
+	// CPUPct CPU 占用，单核 = 100（与 docker stats 一致，多核可超过 100；cpuPct / 100 即占用核数）。占可用 CPU 的比例为 cpuPct / cpuLimitCores
 	CPUPct     float32 `json:"cpuPct"`
 	DiskUsedMB float32 `json:"diskUsedMB"`
-	MemLimitMB float32 `json:"memLimitMB"`
+
+	// MemCacheMB 未计入 memUsedMB 的可回收页缓存（cgroup 为 memory.stat 的 inactive_file，/proc 为 MemAvailable − MemFree）。旧 orbd 不上报
+	MemCacheMB *float32 `json:"memCacheMB,omitempty"`
+	MemLimitMB float32  `json:"memLimitMB"`
+
+	// MemUsedMB 已用内存（working set，不含可回收的文件页缓存：cgroup 为 memory.current − inactive_file，/proc 为 MemTotal − MemAvailable）
 	MemUsedMB  float32 `json:"memUsedMB"`
 	NetRxBytes int64   `json:"netRxBytes"`
 	NetTxBytes int64   `json:"netTxBytes"`
@@ -13195,6 +13219,10 @@ type ProfileInUseConflictCode string
 
 // Project defines model for Project.
 type Project struct {
+	// AgentAutoResume agent 崩溃后自动续跑的项目覆盖（issue #9）：回合中途 agent 进程崩溃、重启后自动把被打断的一轮跑完（每轮至多一次）。
+	// 省略 = 继承全局设置（`/api/v1/settings/agent-auto-resume`）
+	AgentAutoResume *bool `json:"agentAutoResume,omitempty"`
+
 	// ArchivedAt UTC 毫秒时间戳
 	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
 	BaseBranch *string      `json:"baseBranch,omitempty"`
@@ -13259,8 +13287,10 @@ type Project struct {
 
 // ProjectCreate defines model for ProjectCreate.
 type ProjectCreate struct {
-	BaseBranch *string `json:"baseBranch,omitempty"`
-	Color      *string `json:"color,omitempty"`
+	// AgentAutoResume agent 崩溃后自动续跑的项目覆盖（issue
+	AgentAutoResume *bool   `json:"agentAutoResume,omitempty"`
+	BaseBranch      *string `json:"baseBranch,omitempty"`
+	Color           *string `json:"color,omitempty"`
 
 	// DefaultBrowserProfileID 默认浏览器 Profile（`bpf_…`）；空串等同省略。不存在 → 404 `profile_not_found`
 	DefaultBrowserProfileID *string `json:"defaultBrowserProfileId,omitempty"`
@@ -13325,9 +13355,11 @@ type ProjectList struct {
 
 // ProjectPatch 只修改出现的字段；可选字符串字段传空串表示清除
 type ProjectPatch struct {
-	Archived   *bool   `json:"archived,omitempty"`
-	BaseBranch *string `json:"baseBranch,omitempty"`
-	Color      *string `json:"color,omitempty"`
+	// AgentAutoResume agent 崩溃后自动续跑的项目覆盖（issue
+	AgentAutoResume *bool   `json:"agentAutoResume,omitempty"`
+	Archived        *bool   `json:"archived,omitempty"`
+	BaseBranch      *string `json:"baseBranch,omitempty"`
+	Color           *string `json:"color,omitempty"`
 
 	// DefaultBrowserProfileID 默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found`
 	DefaultBrowserProfileID *string `json:"defaultBrowserProfileId,omitempty"`
@@ -14080,6 +14112,10 @@ type ProviderList struct {
 
 // ProviderLiveMetrics orb 最新采样汇总（CPU / 内存仅汇总运行中 orb，网络收发汇总未删除 orb；不累加 orb 级 statfs 磁盘以免共享底盘重复计数）
 type ProviderLiveMetrics struct {
+	// CPULimitCores 运行中且样本带 cpuLimitCores 的 orb 的可用核数之和；没有任何 orb 上报时不输出。cpuPct / cpuLimitCores 即占可用 CPU 的比例（0–100）
+	CPULimitCores *float32 `json:"cpuLimitCores,omitempty"`
+
+	// CPUPct 运行中 orb 的 cpuPct 之和（单核 = 100，见 OrbMetricSample.cpuPct；cpuPct / 100 即占用核数）
 	CPUPct      float32 `json:"cpuPct"`
 	MemLimitMB  float32 `json:"memLimitMB"`
 	MemUsedMB   float32 `json:"memUsedMB"`
@@ -15123,7 +15159,7 @@ type ScheduleRun struct {
 	// DeliveredAt UTC 毫秒时间戳
 	DeliveredAt *TimestampMs `json:"deliveredAt,omitempty"`
 
-	// Error 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因
+	// Error 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因
 	Error *string `json:"error,omitempty"`
 
 	// FinishedAt UTC 毫秒时间戳
@@ -15850,6 +15886,9 @@ type Thread struct {
 	// - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
 	//   （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
 	//   工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
+	// - `agent_crashed`：agent 进程在回合中途意外退出，这一轮被中断且没有自动续跑（续跑已关、续跑后又崩溃或重启次数用完）；
+	//   reason 为 agent 的 stderr 尾部（可能为空串），detail 为退出码，没有 cause。主人发下一条消息开始新回合时清除；
+	//   只在控制面内存中维护。转录里另有 orbd 写入的 `oryn-agent-crash` 提示。
 	Error             *ThreadError `json:"error,omitempty"`
 	ForkedFromEntryID *string      `json:"forkedFromEntryId,omitempty"`
 
@@ -16023,6 +16062,9 @@ type ThreadEnvelope struct {
 //   - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
 //     （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
 //     工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
+//   - `agent_crashed`：agent 进程在回合中途意外退出，这一轮被中断且没有自动续跑（续跑已关、续跑后又崩溃或重启次数用完）；
+//     reason 为 agent 的 stderr 尾部（可能为空串），detail 为退出码，没有 cause。主人发下一条消息开始新回合时清除；
+//     只在控制面内存中维护。转录里另有 orbd 写入的 `oryn-agent-crash` 提示。
 type ThreadError struct {
 	// Cause 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
 	// `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
@@ -18994,6 +19036,9 @@ type PutSecretJSONRequestBody = SecretPut
 
 // PatchOpsSettingsJSONRequestBody defines body for PatchOpsSettings for application/json ContentType.
 type PatchOpsSettingsJSONRequestBody = OpsSettingsPatch
+
+// PutAgentAutoResumeSettingsJSONRequestBody defines body for PutAgentAutoResumeSettings for application/json ContentType.
+type PutAgentAutoResumeSettingsJSONRequestBody = AgentAutoResumeSettings
 
 // PutAgentAvatarJSONRequestBody defines body for PutAgentAvatar for application/json ContentType.
 type PutAgentAvatarJSONRequestBody = AgentAvatarInput
@@ -23005,6 +23050,12 @@ type ServerInterface interface {
 	// PatchOpsSettings 部分覆盖控制面运维参数
 	// (PATCH /api/v1/server/ops-settings)
 	PatchOpsSettings(w http.ResponseWriter, r *http.Request)
+	// GetAgentAutoResumeSettings agent 崩溃后自动续跑（全局）
+	// (GET /api/v1/settings/agent-auto-resume)
+	GetAgentAutoResumeSettings(w http.ResponseWriter, r *http.Request)
+	// PutAgentAutoResumeSettings 设置 agent 崩溃后自动续跑的全局开关（整体替换）
+	// (PUT /api/v1/settings/agent-auto-resume)
+	PutAgentAutoResumeSettings(w http.ResponseWriter, r *http.Request)
 	// ListAgentAvatars 子 agent 的头像（内置 agent + omp-home `agents/*.md` + 只剩头像的遗留项）
 	// (GET /api/v1/settings/agent-avatars)
 	ListAgentAvatars(w http.ResponseWriter, r *http.Request)
@@ -25567,6 +25618,18 @@ func (_ Unimplemented) GetOpsSettings(w http.ResponseWriter, r *http.Request) {
 // PatchOpsSettings 部分覆盖控制面运维参数
 // (PATCH /api/v1/server/ops-settings)
 func (_ Unimplemented) PatchOpsSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAgentAutoResumeSettings agent 崩溃后自动续跑（全局）
+// (GET /api/v1/settings/agent-auto-resume)
+func (_ Unimplemented) GetAgentAutoResumeSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutAgentAutoResumeSettings 设置 agent 崩溃后自动续跑的全局开关（整体替换）
+// (PUT /api/v1/settings/agent-auto-resume)
+func (_ Unimplemented) PutAgentAutoResumeSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37173,6 +37236,34 @@ func (siw *ServerInterfaceWrapper) PatchOpsSettings(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetAgentAutoResumeSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetAgentAutoResumeSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAgentAutoResumeSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAgentAutoResumeSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutAgentAutoResumeSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAgentAutoResumeSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListAgentAvatars operation middleware
 func (siw *ServerInterfaceWrapper) ListAgentAvatars(w http.ResponseWriter, r *http.Request) {
 
@@ -40921,6 +41012,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/generative-ui", wrapper.PutGenerativeUISettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/settings/agent-auto-resume", wrapper.GetAgentAutoResumeSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/settings/agent-auto-resume", wrapper.PutAgentAutoResumeSettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/server/ops-settings", wrapper.GetOpsSettings)

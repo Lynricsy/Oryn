@@ -15,6 +15,10 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	useAgentAutoResumeSettings,
+	useSetAgentAutoResume,
+} from "../../../api/agent-auto-resume-queries";
+import {
 	useAgentFiles,
 	useAgentTexts,
 	useOmpConfig,
@@ -370,6 +374,7 @@ export default function ExtensionsPage() {
 		<>
 			<AgentPageHead />
 			<GenerativeUiGroup />
+			<AgentAutoResumeGroup />
 			<Callout tone="warn" icon="restart">
 				{t("agentPages.code.restart")}
 			</Callout>
@@ -497,6 +502,40 @@ function GenerativeUiGroup(): ReactNode {
 								checked={settings.data.enabled}
 								onChange={(enabled) => set.mutate(enabled)}
 								label={t("agentPages.code.views.label")}
+							/>
+						)
+					}
+				>
+					{settings.error || set.error ? (
+						<ErrorText error={settings.error ?? set.error} />
+					) : undefined}
+				</GroupRow>
+			</GroupList>
+		</Group>
+	);
+}
+
+/** agent 崩溃后自动续跑（issue #9，全局；项目设置「Agent」可覆盖）。下一次崩溃时生效。 */
+function AgentAutoResumeGroup(): ReactNode {
+	const { t } = useTranslation();
+	const settings = useAgentAutoResumeSettings();
+	const set = useSetAgentAutoResume();
+	return (
+		<Group title={t("agentPages.code.autoResume.title")}>
+			<GroupList>
+				<GroupRow
+					icon="restart"
+					title={t("agentPages.code.autoResume.label")}
+					meta={t("agentPages.code.autoResume.hint")}
+					trailing={
+						settings.isPending ? (
+							<Spinner />
+						) : settings.isError ? undefined : (
+							<Toggle
+								hideLabel
+								checked={settings.data.enabled}
+								onChange={(enabled) => set.mutate(enabled)}
+								label={t("agentPages.code.autoResume.label")}
 							/>
 						)
 					}

@@ -30,7 +30,7 @@ func (s *Server) projectJSON(p db.Project, hook *db.GithubHook, wh *db.ProjectWe
 		SetupScript: p.SetupScript, ResumeScript: p.ResumeScript, ShallowClone: p.ShallowClone,
 		Color: p.Color, Icon: p.Icon, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt,
 		DefaultBrowserProfileID: p.DefaultBrowserProfileID, Snapshots: p.Snapshots, WarmOrbs: int(p.WarmOrbs),
-		UntrustedCredentials: untrustedCredentialsJSON(p.UntrustedCredentials),
+		UntrustedCredentials: untrustedCredentialsJSON(p.UntrustedCredentials), AgentAutoResume: p.AgentAutoResume,
 	}
 	if id := gitIdentityJSON(p.GitAuthorName, p.GitAuthorEmail); id != nil {
 		out.GitAuthorName, out.GitAuthorEmail = &id.Name, &id.Email
@@ -274,7 +274,7 @@ func (s *Server) createProject(ctx context.Context, req apigen.ProjectCreate) (d
 		SetupScript: optStr(req.SetupScript), ResumeScript: optStr(req.ResumeScript),
 		ShallowClone: req.ShallowClone != nil && *req.ShallowClone, Color: optStr(req.Color), Icon: icon,
 		GitAuthorName: gitName, GitAuthorEmail: gitEmail, CreatedAt: now, UpdatedAt: now, DefaultBrowserProfileID: profileID,
-		Snapshots: req.Snapshots, WarmOrbs: warm, Description: desc, Hosted: hosted,
+		Snapshots: req.Snapshots, WarmOrbs: warm, Description: desc, Hosted: hosted, AgentAutoResume: req.AgentAutoResume,
 	}
 	if err := s.Store.Q.CreateProject(ctx, p); isUniqueViolation(err) {
 		return db.Project{}, errConflict("已有同名项目")
@@ -319,11 +319,14 @@ func (s *Server) GetProject(w http.ResponseWriter, r *http.Request, id apigen.Pr
 
 // UpdateProject 只修改出现的字段；可选字符串传空串清除。githubGates 整体替换（null 同省略），规整后什么都没配置时存 NULL。
 // untrustedCredentials（M38）放宽不可信线程的凭据边界：只接受完整网页会话或全局助手（经确认卡，见 apipolicy）。
+// agentAutoResume（issue #9）：省略 = 不改，null = 改回继承全局。
 func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	var req struct {
 		apigen.ProjectPatch
 		// GithubGates 保留原始 JSON：契约要求 push / pr 必填，生成类型的布尔零值分不出「未给出」
 		GithubGates json.RawMessage `json:"githubGates"`
+		// AgentAutoResume 保留原始 JSON：生成类型分不出「省略」与 null
+		AgentAutoResume json.RawMessage `json:"agentAutoResume"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -331,7 +334,7 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen
 	if req.UntrustedCredentials != nil && !requireUntrustedCredentialsEditor(w, r) {
 		return
 	}
-	out, err := s.updateProject(r.Context(), id, req.ProjectPatch, req.GithubGates)
+	out, err := s.updateProject(r.Context(), id, req.ProjectPatch, req.GithubGates, req.AgentAutoResume)
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return
@@ -339,9 +342,10 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen
 	s.writeProject(w, r, http.StatusOK, out)
 }
 
-// updateProject 修改项目（req.GithubGates 不用，门禁取 gates 的原始 JSON；空或 null = 不改），随后处理仓库重新绑定、
-// hook 释放、出站策略作废与预热池对账；REST 与全局助手（ProjectOps）共用。
-func (s *Server) updateProject(ctx context.Context, id string, req apigen.ProjectPatch, gatesRaw json.RawMessage) (db.Project, error) {
+// updateProject 修改项目（req.GithubGates / req.AgentAutoResume 不用，取 gatesRaw / autoResumeRaw 的原始 JSON；
+// 门禁空或 null = 不改，自动续跑空 = 不改、null = 继承），随后处理仓库重新绑定、hook 释放、出站策略作废与预热池对账；
+// REST 与全局助手（ProjectOps）共用。
+func (s *Server) updateProject(ctx context.Context, id string, req apigen.ProjectPatch, gatesRaw, autoResumeRaw json.RawMessage) (db.Project, error) {
 	gatesSet := len(gatesRaw) > 0 && !bytes.Equal(gatesRaw, []byte("null"))
 	var gates *string
 	if gatesSet {
@@ -383,6 +387,10 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 			return db.Project{}, err
 		}
 		untrusted = &raw
+	}
+	autoResume, autoResumeSet, err := projectAutoResumePatch(autoResumeRaw)
+	if err != nil {
+		return db.Project{}, err
 	}
 	var out db.Project
 	var oldRepoID *int64 // 改仓库、归档后可能不再有项目绑定的 GitHub 仓库
@@ -453,6 +461,13 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 			return errConflict("已有同名项目")
 		} else if err != nil {
 			return err
+		}
+		if autoResumeSet {
+			if err := q.SetProjectAgentAutoResume(ctx, db.SetProjectAgentAutoResumeParams{
+				AgentAutoResume: autoResume, UpdatedAt: u.UpdatedAt, ID: id,
+			}); err != nil {
+				return err
+			}
 		}
 		repoChanged = !sameOptStr(p.RepoUrl, u.RepoUrl)
 		hostedBaseChanged = p.Hosted && !sameOptStr(p.BaseBranch, u.BaseBranch)

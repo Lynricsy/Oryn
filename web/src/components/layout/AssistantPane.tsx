@@ -155,7 +155,7 @@ function ConversationRow({
 				onClick={closeOnCompact}
 				className={NAV_ROW}
 			>
-				<ThreadStateIcon state={thread.state} size={14} />
+				<ThreadStateIcon state={thread.state} size={14} error={thread.error} />
 				{card.icon && <CardGlyph icon={card.icon} />}
 				<span
 					className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium" : ""}`}

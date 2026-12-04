@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/memory"
 )
@@ -370,9 +371,11 @@ func (e *m16Env) stepRunner(t *testing.T) {
 		"ORYN_AGENT_BIN="+filepath.Join(binDir, "fakeomp"))
 	var logs strings.Builder
 	cmd.Stdout, cmd.Stderr = &logs, &logs
-	require.NoError(t, cmd.Start())
+	// Pdeathsig：测试二进制被 pkill / -timeout 杀掉、来不及跑 Cleanup 时 orbd 也随之退出，不留孤儿。
+	waited, err := childproc.Start(cmd)
+	require.NoError(t, err)
 	// runner 进程要活到后面的步骤结束：挂在顶层用例上
-	e.stack.t.Cleanup(func() { cancel(); _ = cmd.Wait() })
+	e.stack.t.Cleanup(func() { cancel(); <-waited })
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("runner orbd 日志：\n%s", logs.String())

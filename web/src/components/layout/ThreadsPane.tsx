@@ -248,6 +248,8 @@ export function ThreadRow({
 						state={rollupState(thread, childMap, new Set(ancestors))}
 						size={14}
 						work={thread.workState}
+						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
+						error={thread.state === "error" ? thread.error : undefined}
 					/>
 					{card.icon && <CardGlyph icon={card.icon} />}
 					<span

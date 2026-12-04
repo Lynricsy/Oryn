@@ -33,7 +33,12 @@ function mockOrbSample(o: Orb, now: number): Schemas["OrbMetricSample"] {
 	return {
 		ts: now - 12_000,
 		cpuPct: Number(cpuPct.toFixed(1)),
+		// 不限 CPU 的 orb 按宿主 cpuset 的 16 核报
+		cpuLimitCores: o.cpus > 0 ? o.cpus : 16,
 		memUsedMB,
+		...(running && o.memoryMB > 0
+			? { memCacheMB: Math.round(o.memoryMB * 0.12) }
+			: {}),
 		memLimitMB: o.memoryMB,
 		diskUsedMB,
 		netRxBytes,
@@ -229,6 +234,8 @@ export function buildMockProvidersOverview(
 			if (o.state === "ready") {
 				live.sampledOrbs++;
 				live.cpuPct += sample.cpuPct;
+				if (sample.cpuLimitCores)
+					live.cpuLimitCores = (live.cpuLimitCores ?? 0) + sample.cpuLimitCores;
 				live.memUsedMB += sample.memUsedMB;
 				live.memLimitMB += sample.memLimitMB;
 			}
@@ -362,6 +369,9 @@ export function buildMockProvidersOverview(
 
 		summary.live.sampledOrbs += live.sampledOrbs;
 		summary.live.cpuPct += live.cpuPct;
+		if (live.cpuLimitCores)
+			summary.live.cpuLimitCores =
+				(summary.live.cpuLimitCores ?? 0) + live.cpuLimitCores;
 		summary.live.memUsedMB += live.memUsedMB;
 		summary.live.memLimitMB += live.memLimitMB;
 		summary.live.netRxBytes += live.netRxBytes;

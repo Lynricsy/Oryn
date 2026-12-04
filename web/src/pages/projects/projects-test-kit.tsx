@@ -359,6 +359,8 @@ export async function handle(req: Request): Promise<Response> {
 		const { archived, ...patch } = body ?? {};
 		const next: Project = { ...cur, ...patch, updatedAt: cur.updatedAt + 1 };
 		if (archived === true) next.archivedAt = next.updatedAt;
+		// agentAutoResume: null = 改回继承全局（视图里省略）
+		if (patch.agentAutoResume === null) delete next.agentAutoResume;
 		if (archived === false) delete next.archivedAt;
 		const swap = (xs: Project[]) => xs.map((p) => (p.id === id ? next : p));
 		const drop = (xs: Project[]) => xs.filter((p) => p.id !== id);
@@ -412,6 +414,8 @@ export async function handle(req: Request): Promise<Response> {
 		});
 	}
 	if (path === "/api/v1/stats/usage") return Response.json(kit.usage);
+	if (path === "/api/v1/settings/agent-auto-resume")
+		return Response.json({ enabled: true });
 	if (path === "/api/v1/memory/projects")
 		return Response.json({ items: kit.memoryProjects });
 	const mem = /^\/api\/v1\/memory\/projects\/([^/]+)$/.exec(path);

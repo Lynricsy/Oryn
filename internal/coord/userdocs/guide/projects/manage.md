@@ -75,7 +75,7 @@ oryn project create <项目名> --hosted
 |---|---|
 | 概览 | 名称、图标、描述、仓库地址与基线分支、git 作者；「仓库镜像」卡（外部仓库）或「托管仓库」卡（Oryn 托管或还没有仓库）；「危险操作」里的归档 / 取消归档与删除项目 |
 | 环境 | 默认模型供应商、环境类型、浏览器 Profile、浅克隆、setup 与 resume 脚本；最近一次环境 setup 的结果；「快照与预热」（项目快照开关与预热环境数），见[环境配置](skill://oryn-docs/guide/projects/environment.md) |
-| Agent | 项目级 Agent 配置与项目记忆开关，见[项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md) |
+| Agent | 项目级 Agent 配置、项目记忆开关与「agent 崩溃后自动续跑」的项目覆盖，见[项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md) |
 | GitHub | 仓库绑定、事件回流、触发规则与推送门禁；仓库不在 GitHub 上时只给出改仓库地址的入口，见 [GitHub](skill://oryn-docs/guide/automation/github.md) |
 | 定时任务 | 本项目的定时任务，见[定时任务](skill://oryn-docs/guide/automation/schedules.md) |
 | SSH 主机 | 限定到本项目的 SSH 主机，见 [SSH 主机](skill://oryn-docs/guide/automation/ssh-hosts.md) |

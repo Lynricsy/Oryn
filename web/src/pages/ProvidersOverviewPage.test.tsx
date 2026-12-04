@@ -474,6 +474,52 @@ describe("Provider 总览页", () => {
 		expect(await screen.findByTestId("orb-drawer")).toBeInTheDocument();
 	});
 
+	it("样本带可用核数时，CPU 主读数按占可用核数的比例显示（cpuPct 单核 = 100，÷ 核数），核数汇总不变", async () => {
+		const base = sampleOverview();
+		const prov = base.providers[0];
+		const firstOrb = prov?.orbItems[0];
+		if (!prov || !firstOrb?.latestSample)
+			throw new Error("missing fixture provider");
+		// 4 核的 orb 用满 2 核：cpuPct = 200，占可用 CPU 50%
+		overviewData = {
+			...base,
+			summary: {
+				...base.summary,
+				live: { ...base.summary.live, cpuPct: 200, cpuLimitCores: 4 },
+			},
+			providers: [
+				{
+					...prov,
+					live: { ...prov.live, cpuPct: 200, cpuLimitCores: 4 },
+					orbItems: [
+						{
+							...firstOrb,
+							latestSample: {
+								...firstOrb.latestSample,
+								cpuPct: 200,
+								cpuLimitCores: 4,
+							},
+						},
+						...prov.orbItems.slice(1),
+					],
+				},
+				...base.providers.slice(1),
+			],
+		};
+		mount();
+		const cpuKpi = await screen.findByTestId("kpi-providers-cpu");
+		expect(cpuKpi).toHaveTextContent("50%");
+		expect(cpuKpi).not.toHaveTextContent("200%");
+		const twoCores = i18n.t("panel.cores", { n: "2" });
+		expect(cpuKpi).toHaveTextContent(twoCores);
+		expect(screen.getAllByTestId("provider-node-card")[0]).toHaveTextContent(
+			`50% · ${twoCores}`,
+		);
+		const runRow = screen.getAllByTestId("provider-orb-row")[0];
+		expect(runRow).toHaveTextContent("50%");
+		expect(runRow).not.toHaveTextContent("200%");
+	});
+
 	it("无宿主机指标且多台 orb 共享同底盘样本时，存储主读数仅显示快照缓存而不重复累加 orb 磁盘", async () => {
 		const base = sampleOverview();
 		const prov = base.providers[0];

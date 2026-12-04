@@ -10,6 +10,8 @@ export const SKILL_PROMPT_MESSAGE_TYPE = "skill-prompt";
 export const LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE = "lsp-late-diagnostic";
 export const HANDOFF_MESSAGE_TYPE = "handoff";
 export const BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE = "background-tan-dispatch";
+/** orbd 在 agent 回合中途崩溃后追加的提示（issue #9，`internal/orbdrt/crashmark.go`）。 */
+export const AGENT_CRASH_MESSAGE_TYPE = "oryn-agent-crash";
 
 /** Core 在预期内部中止（如计划模式切执行压缩）上打的哨兵标记：渲染层静默跳过。 */
 export const SILENT_ABORT_MARKER = "__omp.silent_abort__";
@@ -438,6 +440,52 @@ export function parseTanDispatch(
 		jobId,
 		work,
 		sessionFile: nonEmptyStr(details?.sessionFile),
+	};
+}
+
+// ─── Agent Crash ──────────────────────────────────────────────────────────────
+
+/** 崩溃时悬挂、被 orbd 补了出错结果的一次工具调用。 */
+export interface InterruptedTool {
+	toolCallId: string;
+	toolName: string;
+}
+
+export interface ParsedAgentCrash {
+	/** agent 进程的退出码；缺失、非整数或负数（-1 = 未知）时省略，文案不写退出码。 */
+	exitCode?: number;
+	/** stderr 尾部（去掉首尾空行；可能为空串）。 */
+	stderrTail: string;
+	interruptedTools: InterruptedTool[];
+}
+
+/**
+ * 解析 `customType === "oryn-agent-crash"`：`details` 为 `{ exitCode, stderrTail, interruptedTools: [{ toolCallId, toolName }] }`。
+ * 字段残缺时照样认出（提示本身比细节重要），残缺的项丢弃。
+ */
+export function parseAgentCrash(message: JsonRecord): ParsedAgentCrash | null {
+	if (message.customType !== AGENT_CRASH_MESSAGE_TYPE) return null;
+	const details = isRecord(message.details) ? message.details : {};
+	const code = details.exitCode;
+	const tools: InterruptedTool[] = [];
+	if (Array.isArray(details.interruptedTools))
+		for (const it of details.interruptedTools) {
+			if (!isRecord(it) || typeof it.toolCallId !== "string" || !it.toolCallId)
+				continue;
+			tools.push({
+				toolCallId: it.toolCallId,
+				toolName: typeof it.toolName === "string" ? it.toolName : "",
+			});
+		}
+	return {
+		...(typeof code === "number" && Number.isInteger(code) && code >= 0
+			? { exitCode: code }
+			: {}),
+		stderrTail:
+			typeof details.stderrTail === "string"
+				? details.stderrTail.replace(/^(?:[ \t]*\n)+/, "").trimEnd()
+				: "",
+		interruptedTools: tools,
 	};
 }
 

@@ -654,3 +654,52 @@ describe("orynTone：事件卡的语气", () => {
 		expect(tone(text)).toBe(want);
 	});
 });
+
+describe("agent 崩溃后的自动续跑（issue #9）", () => {
+	const head = (code: number | string) =>
+		`[Oryn auto-resume · automatic] The agent process crashed (exit code ${code}) and was restarted; resuming the interrupted turn.`;
+	const body =
+		"The previous turn was interrupted when the agent process crashed.\nFirst check the actual state…";
+
+	it("首行带退出码（可为负）；正文进 body", () => {
+		expect(parseOrynHeader(head(134))).toEqual({
+			kind: "resume",
+			exitCode: 134,
+		});
+		expect(parseOrynHeader(head(-1))).toEqual({ kind: "resume", exitCode: -1 });
+		const m = parseOrynMessage(`${head(134)}\n\n${body}`);
+		expect(m?.header).toEqual({ kind: "resume", exitCode: 134 });
+		expect(m?.body).toBe(body);
+	});
+
+	it("首行改动（非整数退出码、尾句不同）→ unknown", () => {
+		expect(parseOrynHeader(head("abc"))).toEqual({ kind: "unknown" });
+		expect(
+			parseOrynHeader(
+				"[Oryn auto-resume · automatic] The agent process crashed (exit code 134).",
+			),
+		).toEqual({ kind: "unknown" });
+	});
+
+	it("语气为 warn；中英文标签标明是系统自动续跑", async () => {
+		const m = parseOrynMessage(`${head(134)}\n\n${body}`);
+		if (!m) throw new Error("不是自动消息");
+		expect(orynTone(m)).toBe("warn");
+		expect(describeOrynHeader(m, t, "zh-CN")).toBe(
+			"系统自动续跑 · agent 崩溃（退出码 134）后重启，继续被中断的一轮",
+		);
+		const unknown = parseOrynMessage(head(-1));
+		if (!unknown) throw new Error("不是自动消息");
+		expect(describeOrynHeader(unknown, t, "zh-CN")).toBe(
+			"系统自动续跑 · agent 崩溃后重启，继续被中断的一轮",
+		);
+		await i18n.changeLanguage("en");
+		try {
+			expect(describeOrynHeader(m, t, "en")).toBe(
+				"Automatic resume · the agent crashed (exit code 134) and restarted; continuing the interrupted turn",
+			);
+		} finally {
+			await i18n.changeLanguage("zh-CN");
+		}
+	});
+});

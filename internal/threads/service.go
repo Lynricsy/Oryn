@@ -159,6 +159,8 @@ type Service struct {
 	activity map[string]string
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
 	agentFail map[string]string
+	// agentCrash 是回合被 agent 崩溃打断、没有自动续跑的线程的 Thread.error（agent_crashed）；只在内存中，与 Live.crashed 同生同灭。
+	agentCrash map[string]*apigen.ThreadError
 	// swapRunning 是正在推进的搬迁（swap_ops.id；runSwap 单飞）。
 	swapRunning map[string]bool
 
@@ -243,6 +245,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		blobs:       map[string]*blobFetch{},
 		activity:    map[string]string{},
 		agentFail:   map[string]string{},
+		agentCrash:  map[string]*apigen.ThreadError{},
 		swapRunning: map[string]bool{},
 	}
 	s.blobBudget = newByteBudget(maxBlobInflightBytes)
@@ -435,6 +438,10 @@ type thread struct {
 	// msgOrder 是已受理、尚未入队的消息命令（prompt / steer / follow_up / abort_and_prompt），按受理顺序排列：
 	// 带附件的消息受理时即占位，投递完成后才可下发；其后的消息排在它后面，不得越过。非消息命令不经过这里。
 	msgOrder []*msgSlot
+	// crashResume 是回合中途崩溃后排定、等重启的 agent 就绪时投递的自动续跑（见 crashresume.go）；crashResumed 为真表示
+	// 这段活动里已经自动续跑过一次（每段至多一次，防崩溃循环）：session_settled 或主人发消息时清零。
+	crashResume  *crashResume
+	crashResumed bool
 	// spaceID 是线程所属 Space（空 = 无）；Space 聊天线程为其 Space。
 	spaceID string
 	// autoActive 为真表示当前这段活动里下发过自动化消息（宿主工具调用的 OwnerTurn = !autoActive，只用于审计）；
@@ -728,6 +735,7 @@ func (s *Service) forget(id string) {
 	delete(s.threads, id)
 	delete(s.activity, id)
 	delete(s.agentFail, id)
+	delete(s.agentCrash, id)
 	s.mu.Unlock()
 }
 
@@ -792,7 +800,8 @@ func (s *Service) status(t *thread) string {
 		return StateError
 	}
 	orbReady := orbState == orbStateReady && t.agentReady()
-	return t.live.Status(orbReady, t.deliveries > 0, t.hostUI)
+	// 排定了崩溃续跑：重启的间隙里回合仍算在跑（不在中途闪成 idle、也不发完成通知）
+	return t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
 }
 
 // cardsOnlyLocked 报告线程处于 awaiting_input 只因控制面确认卡（agent 不在回合里）。调用方持有 t.mu。

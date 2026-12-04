@@ -130,7 +130,7 @@ M41 把全局助手变成了主 Bot，但「只有一个 Bot、一条主线」�
 
 ## 方案
 
-### 1. 存储（`0104_bots_multi.sql`）
+### 1. 存储（`0106_bots_multi.sql`）
 
 - **`threads.bot_id`**：`TEXT REFERENCES bots (id)`，可空。
   - 迁移把现有主线与全部 `kind = assistant` 的对话回填为 `bot_primary`。
@@ -251,7 +251,7 @@ M41 把全局助手变成了主 Bot，但「只有一个 Bot、一条主线」�
 
 ## 步骤（每步单独提交，带测试）
 
-1. **S1 存储**：`0104_bots_multi.sql`、sqlc 查询、`make gen`、`store_test` 表清单与迁移重放测试。验收：`go test ./internal/store/ -count=1`；`make check-gen` 干净。
+1. **S1 存储**：`0106_bots_multi.sql`、sqlc 查询、`make gen`、`store_test` 表清单与迁移重放测试。验收：`go test ./internal/store/ -count=1`；`make check-gen` 干净。
 2. **S2 Bot 服务与 REST**：`bots` 包的新函数，REST `/bots*`，旧路径改为别名，WS `bots.changed` 与带 `botId` 的身份事件，`apiPolicy` 登记。验收：`go test ./internal/bots/ ./internal/api/ -count=1`；建、归档、取消归档、20 个上限提醒、旧路径等价。
 3. **S3 每 Bot 主线**：`EnsureMain(botID)`、coord 状态分片、`keepWarm`、`flushInbox` 按 Bot 分组、备忘、`tell_owner` 与兜底、承诺核查和恢复按线程取 Bot、搜索口径。验收：`go test ./internal/coord/ ./internal/threads/ ./internal/search/ -count=1`；两个 Bot 各自的主线分段计数互不影响；A 的收件不进 B；A 的受限投递不阻塞 B。
 4. **S4 提示词、技能与自管理**：按 Bot 的提示词、技能命名与白名单（协调宿主参数、orbd）、自管理工具改作用对象、`create_bot` / `archive_bot` 与确认卡。验收：`go test ./internal/coord/ ./internal/orbdrt/ ./internal/orbs/ ./internal/bots/ -count=1`；专职 Bot 对话的启动参数只含自己的技能前缀；自动回合建 Bot 出卡；不能归档别人建的 Bot。
@@ -293,7 +293,7 @@ M41 把全局助手变成了主 Bot，但「只有一个 Bot、一条主线」�
 
 ## 执行记录
 
-- **S1（2026-12-04，`6e343a24`）**：`0104_bots_multi.sql`：`threads.bot_id`、`bots.created_by` / `main_notes` / `computer_binding` / `short_id`，`assistant_inbox.bot_id`，`orbs.computer_bot_id`；唯一索引改为每个 Bot 一条主线。`go test ./internal/store/ -count=1` → `ok`。
+- **S1（2026-12-04，`6e343a24`）**：`0106_bots_multi.sql`：`threads.bot_id`、`bots.created_by` / `main_notes` / `computer_binding` / `short_id`，`assistant_inbox.bot_id`，`orbs.computer_bot_id`；唯一索引改为每个 Bot 一条主线。`go test ./internal/store/ -count=1` → `ok`。原编号 `0104`，合入上游时与上游的 `0104_orb_sample_limits.sql`、`0105_agent_auto_resume.sql` 撞号，改为 `0106`（M44 尚未发布，没有库跑过旧编号）。
 - **S2（2026-12-04，`2a6587e3`）**：`internal/bots` 多 Bot 服务与 `/api/v1/bots*`；旧单例路径为主 Bot 别名；WS `bots.changed`、身份事件带 `botId`。偏离：专职 Bot 的 `name` 必填；取消归档的拒绝理由不指向工具（没有对应工具）。
 - **S3+S4（2026-12-04，`18a40fd5`）**：`EnsureMain(botID)`、coord 状态按 Bot 分片、只有主 Bot 的主线常驻；`create_bot` / `archive_bot`；技能白名单经协调宿主 `--skills` 下发。`go test ./internal/orbdrt/` 有 3 个失败（`TestComputerStartReturnsDefs`、`TestSetupGhConfig`、`TestRunnerWhoamiRejected`），在 S3 之前的 HEAD 上同样失败，与本计划无关。
 - **S5（2026-12-04，`2986d71c`）**：定时与 GitHub 触发规则的 Go 侧 `BotID`，归档暂停（`bot_archived`）与恢复。REST 暴露留到 S8 一起做。

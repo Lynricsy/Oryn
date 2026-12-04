@@ -4,7 +4,8 @@
  * - `LateDiagnosticsCard`：迟到的 LSP 诊断（按文件展示等宽诊断列表，超出 5 行折叠）；
  * - `SkillPromptCard`：用户触发的 `/skill:<name>`（直接突出用户指令，把冗长技能提示词折叠收起）；
  * - `IrcMessageCard`：agent 间 IRC 协作消息（`irc:incoming` / `irc:autoreply` / `irc:relay` / `irc:workpool`）；
- * - `TanDispatchRow`：`/tan` 后台分支派发面包屑。
+ * - `TanDispatchRow`：`/tan` 后台分支派发面包屑；
+ * - `AgentCrashCard`：agent 进程在回合中途意外退出（issue #9，orbd 追加的 `oryn-agent-crash`），末尾时可一键「继续」。
  *
  * 所有组件只使用 `index.css` 语义令牌，不使用颜色字面量或入场动画，分享页（`readOnly`）不发设置请求。
  */
@@ -15,24 +16,30 @@ import { useAgentFace } from "../../api/identity-queries";
 import {
 	type AdvisorRank,
 	type ParsedAdvisorMessage,
+	type ParsedAgentCrash,
 	type ParsedIrcMessage,
 	type ParsedLateDiagnostics,
 	type ParsedSkillPrompt,
 	type ParsedTanDispatch,
 	parseAdvisorMessage,
+	parseAgentCrash,
 	parseIrcCustomMessage,
 	parseLateDiagnostics,
 	parseSkillPrompt,
 	parseTanDispatch,
 } from "../../lib/custom-messages";
 import { shareAgentFace } from "../../share/identity";
+import { isThreadBusy, sendGeneratedPrompt } from "../../state/actions";
 import type { JsonRecord } from "../../state/message-builder";
+import { type ThreadStore, useThread } from "../../state/stores";
+import { isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import { AvatarTile } from "../ui/AvatarTile";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon, type IconName } from "../ui/icons";
+import { Button, describeError } from "../ui/primitives";
 import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
@@ -653,16 +660,177 @@ export function TanDispatchRow({
 	);
 }
 
+// ─── AgentCrashCard ───────────────────────────────────────────────────────────
+
+/**
+ * 崩溃提示之后没有新的对话：分支末尾（从后往前找到它之前没遇到用户 / 助手消息），也没有在途消息。
+ * 只读条目序列的末尾一段，流式期间每批都算也不贵。
+ */
+export function crashIsTrailing(
+	s: Pick<ThreadStore, "entries" | "liveMessage" | "landing">,
+	entryId: string,
+): boolean {
+	if (s.liveMessage || s.landing.length > 0) return false;
+	for (let i = s.entries.length - 1; i >= 0; i--) {
+		const e = s.entries[i];
+		if (!e) continue;
+		if (e.entryId === entryId) return true;
+		const m = e.type === "message" && isRecord(e.payload) && e.payload.message;
+		if (isRecord(m) && (m.role === "user" || m.role === "assistant"))
+			return false;
+	}
+	return false;
+}
+
+/** 「继续」：经发送消息的通路（agent 忙时排队）发一条续跑提示；发出后不再显示。 */
+function CrashContinue({
+	threadId,
+	entryId,
+}: {
+	threadId: string;
+	entryId: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const trailing = useThread(threadId, (s) => crashIsTrailing(s, entryId));
+	const busy = useThread(threadId, isThreadBusy);
+	const [sending, setSending] = useState(false);
+	const [sent, setSent] = useState(false);
+	const [error, setError] = useState<unknown>(null);
+	if (!trailing || busy || sent) return null;
+	return (
+		<div className="mt-1.5 ml-[26px] flex min-w-0 flex-wrap items-center gap-2">
+			<Button
+				size="sm"
+				icon="play"
+				disabled={sending}
+				title={t("transcript.agentCrash.continueHint")}
+				data-testid="agent-crash-continue"
+				onClick={() => {
+					setSending(true);
+					setError(null);
+					sendGeneratedPrompt(
+						threadId,
+						t("transcript.agentCrash.continuePrompt"),
+					).then(
+						() => setSent(true),
+						(e: unknown) => {
+							setSending(false);
+							setError(e);
+						},
+					);
+				}}
+			>
+				{t("transcript.agentCrash.continue")}
+			</Button>
+			{error !== null && (
+				<span role="alert" className="min-w-0 truncate text-err text-xs">
+					{describeError(error, t)}
+				</span>
+			)}
+		</div>
+	);
+}
+
+/**
+ * agent 进程在回合中途意外退出：警示色的系统提示行（同 NoticeLine 的 warning），被中断的工具名、可展开的
+ * stderr 尾部；提示是分支末尾且线程不在工作时给「继续」（分享页没有）。
+ */
+export function AgentCrashCard({
+	parsed,
+	entryId,
+}: {
+	parsed: ParsedAgentCrash;
+	entryId?: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const ctx = useContext(TranscriptContext);
+	const [stderrOpen, setStderrOpen] = useState(false);
+	const title =
+		parsed.exitCode === undefined
+			? t("transcript.agentCrash.titleUnknown")
+			: t("transcript.agentCrash.title", { code: parsed.exitCode });
+	const tools = parsed.interruptedTools.filter((it) => it.toolName);
+	return (
+		<section
+			data-testid="agent-crash-card"
+			aria-label={title}
+			className="min-w-0 py-0.5"
+		>
+			<div className="flex min-h-6 min-w-0 items-start gap-2 text-xs">
+				<span
+					aria-hidden
+					className="mt-[3px] inline-grid size-[18px] shrink-0 place-items-center rounded bg-warn/15 text-warn-ink"
+				>
+					<Icon name="alert" size={11} weight="bold" />
+				</span>
+				<span className="min-w-0 flex-1 font-medium text-warn-ink leading-6">
+					{title}
+				</span>
+				{parsed.stderrTail && (
+					<button
+						type="button"
+						aria-expanded={stderrOpen}
+						onClick={() => setStderrOpen((v) => !v)}
+						className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
+					>
+						<span>{t("transcript.agentCrash.stderr")}</span>
+						<Icon
+							name="chevronRight"
+							size={11}
+							aria-hidden
+							className={`text-faint transition-transform duration-150 ${stderrOpen ? "rotate-90" : ""}`}
+						/>
+					</button>
+				)}
+			</div>
+			{tools.length > 0 && (
+				<div
+					data-testid="agent-crash-tools"
+					className="ml-[26px] flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted"
+				>
+					<span>{t("transcript.agentCrash.tools")}</span>
+					{tools.map((it) => (
+						<code
+							key={it.toolCallId}
+							className="rounded-sm bg-inset px-1.5 font-mono text-fg"
+						>
+							{it.toolName}
+						</code>
+					))}
+				</div>
+			)}
+			{stderrOpen && parsed.stderrTail && (
+				<Foldable
+					lines={parsed.stderrTail.split("\n").length}
+					testId="agent-crash-stderr"
+					className="focus-inset mt-1 ml-[26px] overflow-hidden rounded-md border border-warn/40 bg-inset"
+				>
+					<pre className="m-0 overflow-x-auto whitespace-pre px-3 py-2.5 font-mono text-fg text-xs leading-relaxed">
+						{parsed.stderrTail}
+					</pre>
+				</Foldable>
+			)}
+			{ctx && !ctx.readOnly && entryId && (
+				<CrashContinue threadId={ctx.threadId} entryId={entryId} />
+			)}
+		</section>
+	);
+}
+
 // ─── Unified Dispatcher ───────────────────────────────────────────────────────
 
 /**
  * 识别并渲染 Core 已知的专属 `custom` / `hookMessage`；不匹配时返回 null，
- * 由调用方继续走后台任务事件行或通用 `CustomMessage`。
+ * 由调用方继续走后台任务事件行或通用 `CustomMessage`。`entryId` 是消息所在条目（崩溃提示据此判断是否在末尾）。
  */
 export function renderKnownCustomMessage(
 	message: JsonRecord,
 	images?: ReactNode,
+	entryId?: string,
 ): ReactNode | null {
+	const crash = parseAgentCrash(message);
+	if (crash) return <AgentCrashCard parsed={crash} entryId={entryId} />;
+
 	const advisor = parseAdvisorMessage(message);
 	if (advisor) return <AdvisorCard parsed={advisor} />;
 

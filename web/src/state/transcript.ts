@@ -12,7 +12,11 @@
  */
 
 import type { Entry } from "../api/client";
-import { ircMessageKey, ircNoticeMessage } from "../lib/custom-messages";
+import {
+	ircMessageKey,
+	ircNoticeMessage,
+	parseAgentCrash,
+} from "../lib/custom-messages";
 import { openingText, splitReaction } from "../lib/reaction";
 import {
 	advanceTrail,
@@ -282,7 +286,11 @@ export interface TranscriptModel {
 	liveTools: Record<string, LiveTool>;
 	/** 视图（M33）已有的作答（C10）：来自主人消息里的回执与工具结果的 `details.view.answer`。 */
 	viewAnswers: ViewAnswers;
+	/** 被 agent 崩溃打断的工具调用（见 `TranscriptHistory.interruptedTools`）。 */
+	interruptedTools: ReadonlySet<string>;
 }
+
+const NO_IDS: ReadonlySet<string> = new Set();
 
 /** 用户消息的正文（文本块按段落拼接）。 */
 function userText(message: JsonRecord): string {
@@ -390,6 +398,11 @@ export interface TranscriptHistory {
 	calledIds: ReadonlySet<string>;
 	/** 视图（M33）作答：活动分支上主人消息里的回执与工具结果条目的 `details.view.answer`。 */
 	viewAnswers: ViewAnswers;
+	/**
+	 * 被 agent 崩溃打断的工具调用（issue #9）：活动分支上 `oryn-agent-crash` 提示之前发起的调用，以及提示里列出的调用。
+	 * 卡片只在没有结果、也不在跑时据此显示「已中断」（orbd 正常会补出错的结果，这里兜住结果没落盘的情况）。
+	 */
+	interruptedTools: ReadonlySet<string>;
 	/** 末条条目的序号。 */
 	lastSeq: number;
 	/** 分支末端的来源轨迹（在途助手消息沿用）。 */
@@ -468,8 +481,18 @@ export function buildTranscriptHistory(
 	});
 
 	const calledIds = new Set<string>();
+	let interruptedTools: Set<string> | undefined;
 	const seen: AnswerSeen = new Map();
 	for (const it of items) {
+		if (it.kind === "custom_message") {
+			const crash = parseAgentCrash(it.entry);
+			if (!crash) continue;
+			interruptedTools ??= new Set();
+			for (const id of calledIds) interruptedTools.add(id);
+			for (const tool of crash.interruptedTools)
+				interruptedTools.add(tool.toolCallId);
+			continue;
+		}
 		if (it.kind !== "message") continue;
 		toolCallIdsOf(it.message, calledIds);
 		addReceipt(seen, it);
@@ -545,6 +568,7 @@ export function buildTranscriptHistory(
 		toolResults,
 		calledIds,
 		viewAnswers,
+		interruptedTools: interruptedTools ?? NO_IDS,
 		lastSeq,
 		trail,
 		byTimestamp,
@@ -647,6 +671,7 @@ export function buildTranscript(
 			toolResults,
 			liveTools: s.liveTools,
 			viewAnswers: mergeAnswers(history.viewAnswers, extra),
+			interruptedTools: history.interruptedTools,
 		};
 	const head = history.items.slice(0, at);
 	const target = reacted ? head[reacted.at] : undefined;
@@ -657,6 +682,7 @@ export function buildTranscript(
 		toolResults,
 		liveTools: s.liveTools,
 		viewAnswers: mergeAnswers(history.viewAnswers, extra),
+		interruptedTools: history.interruptedTools,
 	};
 }
 

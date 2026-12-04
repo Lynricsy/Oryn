@@ -507,7 +507,7 @@ function MessageMenu({
 	);
 }
 
-/** 首行小签的图标：定时用时钟，线程报告用列表，GitHub 回流 / 触发用 GitHub 标志，确认卡结果用对勾圈，交给助手的运行结果用铃铛，后台研究的发现用放大镜，其余（agent 发来的消息）用机器人。 */
+/** 首行小签的图标：定时用时钟，线程报告用列表，GitHub 回流 / 触发用 GitHub 标志，确认卡结果用对勾圈，交给助手的运行结果用铃铛，后台研究的发现用放大镜，崩溃后的自动续跑用重启箭头，其余（agent 发来的消息）用机器人。 */
 const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	schedule: "clock",
 	report: "list",
@@ -516,6 +516,7 @@ const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	confirmation: "checkCircle",
 	automation: "bell",
 	research: "search",
+	resume: "restart",
 	unknown: "robot",
 };
 
@@ -572,7 +573,13 @@ function AutomationResults({ items }: { items: OrynAutomationItem[] }) {
 							to={`/t/${it.threadId}`}
 							className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 						>
-							{thread && <ThreadStateIcon state={thread.state} size={13} />}
+							{thread && (
+								<ThreadStateIcon
+									state={thread.state}
+									size={13}
+									error={thread.error}
+								/>
+							)}
 							<span className="min-w-0 truncate">{name}</span>
 						</Link>
 						{it.reply?.trim() && (
@@ -1302,6 +1309,9 @@ export function ToolCard({
 			? { ...result, isError: result.isError || live?.isError }
 			: undefined,
 		running,
+		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
+		interrupted:
+			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
 		defaultOpen: active || expand.expanded,
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
@@ -2005,6 +2015,7 @@ export function MessageView({
 			const known = renderKnownCustomMessage(
 				message,
 				<Images content={message.content} />,
+				entryId,
 			);
 			if (known) return known;
 			// 后台任务的交付 / 提醒 / 常驻进程退出：解析成事件行；认不出时退回通用卡片

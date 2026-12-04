@@ -37,7 +37,7 @@ export function ProjectThreadRow({
 				data-thread={thread.id}
 				className="flex min-h-10 items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors duration-150 hover:bg-hover"
 			>
-				<ThreadStateIcon state={thread.state} size={14} />
+				<ThreadStateIcon state={thread.state} size={14} error={thread.error} />
 				{card.icon && <TitleGlyph icon={card.icon} />}
 				<span className="min-w-0 flex-1 truncate">
 					{card.text || t("thread.untitled")}

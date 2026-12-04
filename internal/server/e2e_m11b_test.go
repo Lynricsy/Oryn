@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
@@ -56,10 +57,12 @@ func TestFullStackRunner(t *testing.T) {
 	)
 	var logs strings.Builder
 	cmd.Stdout, cmd.Stderr = &logs, &logs
-	require.NoError(t, cmd.Start())
+	// Pdeathsig：测试二进制被 pkill / -timeout 杀掉、来不及跑 Cleanup 时 orbd 也随之退出，不留孤儿。
+	waited, err := childproc.Start(cmd)
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		cancel()
-		_ = cmd.Wait()
+		<-waited
 		if t.Failed() {
 			t.Logf("orbd 日志：\n%s", logs.String())
 		}

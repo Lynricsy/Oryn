@@ -98,7 +98,7 @@ func (s *Service) mainIDOf(botID string) string {
 	return s.botMainLocked(botID).mainID
 }
 
-// loadMainIDs 在启动时读出全部主线 id。没有 bot_id 的主线（0104 之前、且当时没有主 Bot）按主 Bot。
+// loadMainIDs 在启动时读出全部主线 id。没有 bot_id 的主线（0106 之前、且当时没有主 Bot）按主 Bot。
 func (s *Service) loadMainIDs(ctx context.Context) {
 	rows, err := s.st.Q.ListMainThreads(ctx)
 	if err != nil {

@@ -59,6 +59,7 @@ import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
 import { orbFileSource } from "../lib/file-source";
 import {
+	cpuShare,
 	formatDateTime,
 	formatOrbCpus,
 	formatOrbMemory,
@@ -338,7 +339,7 @@ function ComputerOverview({
 						<div className="flex items-center gap-3">
 							<OrbEmblem
 								state={state ?? "requested"}
-								cpu={samples.map((s) => s.cpuPct)}
+								cpu={samples.map(cpuShare)}
 								fault={state === "failed"}
 								className="-my-0.5 -ml-0.5"
 							/>

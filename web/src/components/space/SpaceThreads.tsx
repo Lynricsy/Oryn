@@ -187,7 +187,7 @@ function AddThread({ spaceId }: { spaceId: string }): ReactNode {
 						patchThread(th.id, { spaceId }).then(() => setQ(""), setError);
 					}}
 				>
-					<ThreadStateIcon state={th.state} size={13} />
+					<ThreadStateIcon state={th.state} size={13} error={th.error} />
 					<span className="min-w-0 truncate">
 						{parseTitleCard(th.title).text || t("thread.untitled")}
 					</span>

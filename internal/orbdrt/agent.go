@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
@@ -1010,7 +1012,7 @@ func (s *supervisor) run(p *proc) {
 	attempt := 0
 	var spawnErr error
 	for {
-		code, tail := -1, ""
+		code, tail, midTurn := -1, "", false
 		var readyAt time.Time
 		if p != nil {
 			if err := s.initialize(p); err == nil {
@@ -1029,6 +1031,7 @@ func (s *supervisor) run(p *proc) {
 			}
 			<-p.exited
 			code, tail = p.exitCode, p.stderr.String()
+			midTurn = p.turnActive.Load()
 			if d := t.r.desk; d != nil {
 				d.agentExited(t.id)
 			}
@@ -1044,10 +1047,16 @@ func (s *supervisor) run(p *proc) {
 			attempt = 0
 		}
 		left := len(t.r.cfg.RestartDelays) - attempt
-		t.r.log.Warn("agent exited", "thread", t.id, "code", code, "restartsLeft", left)
-		t.setStatus(apigen.LinkCtlAgentStatusParams{
+		t.r.log.Warn("agent exited", "thread", t.id, "code", code, "restartsLeft", left, "midTurn", midTurn)
+		st := apigen.LinkCtlAgentStatusParams{
 			Status: apigen.LinkCtlAgentStatusParamsStatusExited, ExitCode: &code, StderrTail: &tail, RestartsLeft: &left,
-		})
+		}
+		if midTurn {
+			// 回合中途崩溃：重启前（没有进程在写会话）给会话收尾，再上报，控制面据此提示并决定是否续跑。
+			s.markInterrupted(code, tail)
+			st.Interrupted = &midTurn
+		}
+		t.setStatus(st)
 		if left <= 0 {
 			return
 		}
@@ -1067,6 +1076,24 @@ func (s *supervisor) run(p *proc) {
 			return
 		}
 	}
+}
+
+// markInterrupted 给回合中途崩溃的会话收尾（见 crashmark.go）；失败只记日志：提示与续跑由控制面照常处理。
+func (s *supervisor) markInterrupted(code int, tail string) {
+	t := s.t
+	path, err := latestSessionFile(openSessionDir(s.spec.initFrames, t.dir))
+	if err == nil && path == "" {
+		return // 还没落盘任何会话条目：没有可收尾的
+	}
+	var tools []interruptedTool
+	if err == nil {
+		tools, err = markInterrupted(path, code, tail, time.Now())
+	}
+	if err != nil {
+		t.r.log.Warn("mark interrupted session failed", "thread", t.id, "err", err)
+		return
+	}
+	t.r.log.Info("marked interrupted session", "thread", t.id, "file", filepath.Base(path), "interruptedTools", len(tools))
 }
 
 // reportStopped 在崩溃重启的退避中被停止时补报终态：此前的 exited 带着 restartsLeft > 0，控制面据此保留了线程的 SSH
@@ -1103,8 +1130,9 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Dir = s.spec.cwd
 	cmd.Env = s.spec.env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
+	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	err = cmd.Start()
+	waited, err := childproc.Start(cmd)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -1141,7 +1169,7 @@ func (s *supervisor) spawn() (*proc, error) {
 		p.stderr.consume(errR)
 	}()
 	go func() {
-		_ = cmd.Wait()
+		<-waited
 		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(p.stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
@@ -1260,6 +1288,9 @@ type proc struct {
 	stdoutDone chan struct{}
 	exitCode   int
 	stderr     *lineRing
+	// turnActive：收到过 agent_start、还没有终结的 agent_end（与控制面 threads/live.go 同一判定）。
+	// 进程崩溃时据此判断回合是否被打断（readStdout 读完全部输出后 exited 才关闭，读它时已是终值）。
+	turnActive atomic.Bool
 
 	mu      sync.Mutex
 	waiters map[string]chan omprpc.Envelope
@@ -1312,11 +1343,27 @@ func (p *proc) readStdout(t *thread, r io.Reader) {
 			continue
 		}
 		p.ui.observeOut(frame)
+		p.observeTurn(env.Type, frame)
 		if d := t.r.desk; d != nil {
 			d.observeAgentFrame(t.id, env.Type, frame)
 		}
 		t.out.push(outItem{epoch: p.epoch, data: frame, droppable: isTerminalOutput(frame)})
 		t.wake()
+	}
+}
+
+// observeTurn 按 agent_start / agent_end 维护 turnActive；isTerminal=false 的 agent_end（中间结束，回合会继续）不结束回合。
+func (p *proc) observeTurn(typ string, frame []byte) {
+	switch typ {
+	case "agent_start":
+		p.turnActive.Store(true)
+	case "agent_end":
+		var h struct {
+			IsTerminal *bool `json:"isTerminal"`
+		}
+		if json.Unmarshal(frame, &h) == nil && (h.IsTerminal == nil || *h.IsTerminal) {
+			p.turnActive.Store(false)
+		}
 	}
 }
 

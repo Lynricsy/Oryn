@@ -224,7 +224,8 @@ func (s *Service) reconcileGapUILocked(t *thread) {
 }
 
 // errorReason 返回 error 状态的原因：所在 orb 为 failed 时取导致失败的原因；否则线程 failed（agent 没能启动）时
-// 取 agent 失败原因（同 Thread.error 的 agent_failed）；其余为空。调用方持有 t.mu。
+// 取 agent 失败原因（同 Thread.error 的 agent_failed）；回合被 agent 崩溃打断（agent_crashed）时为退出码说明；其余为空。
+// 调用方持有 t.mu。
 func (s *Service) errorReason(ctx context.Context, t *thread) string {
 	if t.orbID != "" && s.orbState(t.orbID) == orbStateFailed {
 		reason, err := orbs.FailureReason(ctx, s.st.Q, t.orbID)
@@ -236,6 +237,9 @@ func (s *Service) errorReason(ctx context.Context, t *thread) string {
 	if t.failed {
 		reason, _ := s.agentFailReason(t.id)
 		return reason
+	}
+	if e := s.agentCrashError(t.id); e != nil && e.Detail != nil {
+		return "agent crashed mid-turn (exit code " + *e.Detail + ")"
 	}
 	return ""
 }
