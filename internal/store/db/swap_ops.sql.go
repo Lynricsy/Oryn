@@ -25,10 +25,10 @@ func (q *Queries) AddSwapOpThread(ctx context.Context, arg AddSwapOpThreadParams
 
 const createSwapOp = `-- name: CreateSwapOp :exec
 
-INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type,
+INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, snapshot_id, archive_id, target_provider, target_type,
                       requested_by, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
-        ?8, ?9, ?10, ?10)
+        ?8, ?9, ?10, ?11, ?11)
 `
 
 type CreateSwapOpParams struct {
@@ -38,6 +38,7 @@ type CreateSwapOpParams struct {
 	FromOrbID      *string `json:"fromOrbId"`
 	ToOrbID        *string `json:"toOrbId"`
 	SnapshotID     *string `json:"snapshotId"`
+	ArchiveID      *string `json:"archiveId"`
 	TargetProvider string  `json:"targetProvider"`
 	TargetType     string  `json:"targetType"`
 	RequestedBy    string  `json:"requestedBy"`
@@ -55,6 +56,7 @@ func (q *Queries) CreateSwapOp(ctx context.Context, arg CreateSwapOpParams) erro
 		arg.FromOrbID,
 		arg.ToOrbID,
 		arg.SnapshotID,
+		arg.ArchiveID,
 		arg.TargetProvider,
 		arg.TargetType,
 		arg.RequestedBy,
@@ -98,7 +100,7 @@ func (q *Queries) FinishSwapOp(ctx context.Context, arg FinishSwapOpParams) (int
 }
 
 const getActiveSwapOpByOrb = `-- name: GetActiveSwapOpByOrb :one
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE finished_at IS NULL AND (from_orb_id = CAST(?1 AS TEXT) OR to_orb_id = CAST(?1 AS TEXT))
 ORDER BY created_at LIMIT 1
 `
@@ -124,12 +126,13 @@ func (q *Queries) GetActiveSwapOpByOrb(ctx context.Context, orbID string) (SwapO
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.ArchiveID,
 	)
 	return i, err
 }
 
 const getRetainedSwapOpByTarget = `-- name: GetRetainedSwapOpByTarget :one
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE stage = 'done' AND to_orb_id = CAST(?1 AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL
 ORDER BY finished_at DESC LIMIT 1
 `
@@ -156,12 +159,13 @@ func (q *Queries) GetRetainedSwapOpByTarget(ctx context.Context, orbID string) (
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.ArchiveID,
 	)
 	return i, err
 }
 
 const getSwapOp = `-- name: GetSwapOp :one
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops WHERE id = ?1
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops WHERE id = ?1
 `
 
 func (q *Queries) GetSwapOp(ctx context.Context, id string) (SwapOp, error) {
@@ -184,6 +188,7 @@ func (q *Queries) GetSwapOp(ctx context.Context, id string) (SwapOp, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.ArchiveID,
 	)
 	return i, err
 }
@@ -201,7 +206,7 @@ func (q *Queries) IsSwapSnapshot(ctx context.Context, snapshotID string) (bool, 
 }
 
 const listExpiredRetainedOrbs = `-- name: ListExpiredRetainedOrbs :many
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL
   AND (retain_until IS NULL OR retain_until <= CAST(?1 AS INTEGER))
 ORDER BY finished_at
@@ -234,6 +239,7 @@ func (q *Queries) ListExpiredRetainedOrbs(ctx context.Context, now int64) ([]Swa
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.ArchiveID,
 		); err != nil {
 			return nil, err
 		}
@@ -249,7 +255,7 @@ func (q *Queries) ListExpiredRetainedOrbs(ctx context.Context, now int64) ([]Swa
 }
 
 const listRecentSwapOps = `-- name: ListRecentSwapOps :many
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE finished_at IS NULL OR finished_at >= CAST(?1 AS INTEGER) OR created_at >= CAST(?1 AS INTEGER)
 ORDER BY created_at, id
 `
@@ -282,6 +288,7 @@ func (q *Queries) ListRecentSwapOps(ctx context.Context, since int64) ([]SwapOp,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.ArchiveID,
 		); err != nil {
 			return nil, err
 		}
@@ -297,7 +304,7 @@ func (q *Queries) ListRecentSwapOps(ctx context.Context, since int64) ([]SwapOp,
 }
 
 const listRetainedSwapOps = `-- name: ListRetainedSwapOps :many
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL AND to_orb_id IS NOT NULL
 ORDER BY finished_at, id
 `
@@ -330,6 +337,7 @@ func (q *Queries) ListRetainedSwapOps(ctx context.Context) ([]SwapOp, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.ArchiveID,
 		); err != nil {
 			return nil, err
 		}
@@ -402,7 +410,7 @@ func (q *Queries) ListSwapOrbIDsActive(ctx context.Context) ([]string, error) {
 }
 
 const listUnfinishedSwapOps = `-- name: ListUnfinishedSwapOps :many
-SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at FROM swap_ops WHERE finished_at IS NULL ORDER BY created_at
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops WHERE finished_at IS NULL ORDER BY created_at
 `
 
 func (q *Queries) ListUnfinishedSwapOps(ctx context.Context) ([]SwapOp, error) {
@@ -431,6 +439,7 @@ func (q *Queries) ListUnfinishedSwapOps(ctx context.Context) ([]SwapOp, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.ArchiveID,
 		); err != nil {
 			return nil, err
 		}
@@ -478,6 +487,25 @@ type RebindThreadsCASParams struct {
 // listed in the same transaction.
 func (q *Queries) RebindThreadsCAS(ctx context.Context, arg RebindThreadsCASParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, rebindThreadsCAS, arg.ToOrb, arg.UpdatedAt, arg.FromOrb)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSwapOpArchive = `-- name: SetSwapOpArchive :execrows
+UPDATE swap_ops SET archive_id = CAST(?1 AS TEXT), updated_at = ?2 WHERE id = ?3 AND finished_at IS NULL
+`
+
+type SetSwapOpArchiveParams struct {
+	ArchiveID string `json:"archiveId"`
+	Now       int64  `json:"now"`
+	ID        string `json:"id"`
+}
+
+// Records the archive of a transfer (written once its export finished; restore sets it at creation).
+func (q *Queries) SetSwapOpArchive(ctx context.Context, arg SetSwapOpArchiveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSwapOpArchive, arg.ArchiveID, arg.Now, arg.ID)
 	if err != nil {
 		return 0, err
 	}

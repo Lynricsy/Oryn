@@ -1343,6 +1343,7 @@ type Sandbox struct {
 	Error           *string `json:"error"`
 	DestroyAttempts int64   `json:"destroyAttempts"`
 	DestroyRetryAt  *int64  `json:"destroyRetryAt"`
+	Purpose         string  `json:"purpose"`
 }
 
 type Schedule struct {
@@ -1530,6 +1531,7 @@ type SwapOp struct {
 	CreatedAt      int64   `json:"createdAt"`
 	UpdatedAt      int64   `json:"updatedAt"`
 	FinishedAt     *int64  `json:"finishedAt"`
+	ArchiveID      *string `json:"archiveId"`
 }
 
 type SwapOpThread struct {
@@ -1580,6 +1582,7 @@ type Thread struct {
 	ToolGroups         *string `json:"toolGroups"`
 	StartupAfter       int64   `json:"startupAfter"`
 	Untrusted          bool    `json:"untrusted"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 }
 
 type ThreadBrowserRelayBinding struct {
@@ -1778,4 +1781,27 @@ type WebSession struct {
 	VerifiedAt  *int64  `json:"verifiedAt"`
 	PasskeyID   []byte  `json:"passkeyId"`
 	ViaPassword int64   `json:"viaPassword"`
+}
+
+type WorkspaceArchive struct {
+	ID             string  `json:"id"`
+	OrbID          string  `json:"orbId"`
+	ProjectID      *string `json:"projectId"`
+	ProviderID     string  `json:"providerId"`
+	Type           string  `json:"type"`
+	GithubIdentity string  `json:"githubIdentity"`
+	Automation     bool    `json:"automation"`
+	Untrusted      bool    `json:"untrusted"`
+	DesktopState   []byte  `json:"desktopState"`
+	Purpose        string  `json:"purpose"`
+	State          string  `json:"state"`
+	SizeBytes      int64   `json:"sizeBytes"`
+	ContentSha256  *string `json:"contentSha256"`
+	Manifest       []byte  `json:"manifest"`
+	ErrorCode      *string `json:"errorCode"`
+	Error          *string `json:"error"`
+	StartedAt      int64   `json:"startedAt"`
+	ReadyAt        *int64  `json:"readyAt"`
+	ExpiresAt      *int64  `json:"expiresAt"`
+	DeletedAt      *int64  `json:"deletedAt"`
 }

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -150,6 +151,8 @@ func (s *Service) dispatch(ctx context.Context, orbID, threadID string, req requ
 		if err != nil {
 			return nil, err
 		}
+		// 控制面的验收沙箱不属于 owner orb 里的 agent
+		rows = slices.DeleteFunc(rows, func(sb db.Sandbox) bool { return sb.Purpose != PurposeAgent })
 		return map[string]any{"sandboxes": views(rows)}, nil
 	case "exec":
 		var p execParams
@@ -241,23 +244,40 @@ func (s *Service) create(ctx context.Context, owner db.Orb, threadID string, p c
 		return apigen.Sandbox{}, errf(CodeInvalid, "ttlMinutes must be 1–%d", maxTTLMinutes)
 	}
 
-	sb, err := s.start(ctx, owner, threadID, p, idle)
+	sb, err := s.start(ctx, owner, startSpec{
+		threadID: threadID, purpose: PurposeAgent, network: p.Network, backend: p.Backend, typ: p.Type,
+		idle: idle, ttlMinutes: p.TTLMinutes, lifetime: s.cfg.Sandbox.MaxLifetime.D(),
+	})
 	if err != nil {
 		return apigen.Sandbox{}, err
 	}
 	return s.awaitReady(context.WithoutCancel(ctx), sb)
 }
 
-// start 在 createMu 下核对配额、建 orb 并写行。
-func (s *Service) start(ctx context.Context, owner db.Orb, threadID string, p createParams, idle time.Duration) (db.Sandbox, error) {
+// startSpec 是 start 建一台沙箱的参数。
+type startSpec struct {
+	threadID   string // 归属线程；验收沙箱为空
+	purpose    string // PurposeAgent | PurposeRestoreCheck
+	network    string
+	backend    string
+	typ        string
+	idle       time.Duration
+	ttlMinutes *int
+	lifetime   time.Duration // 硬寿命
+}
+
+// start 在 createMu 下核对配额、建 orb 并写行。每台 orb 的配额只算 agent 自己的沙箱；总量配额全部都算。
+func (s *Service) start(ctx context.Context, owner db.Orb, p startSpec) (db.Sandbox, error) {
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
-	n, err := s.st.Q.CountLiveSandboxesByOwnerOrb(ctx, owner.ID)
-	if err != nil {
-		return db.Sandbox{}, err
-	}
-	if n >= int64(s.cfg.Sandbox.MaxPerOrb) {
-		return db.Sandbox{}, errf(CodeQuotaPerOrb, "this machine already has %d sandboxes (limit %d); destroy one first", n, s.cfg.Sandbox.MaxPerOrb)
+	if p.purpose == PurposeAgent {
+		n, err := s.st.Q.CountLiveSandboxesByOwnerOrb(ctx, owner.ID)
+		if err != nil {
+			return db.Sandbox{}, err
+		}
+		if n >= int64(s.cfg.Sandbox.MaxPerOrb) {
+			return db.Sandbox{}, errf(CodeQuotaPerOrb, "this machine already has %d sandboxes (limit %d); destroy one first", n, s.cfg.Sandbox.MaxPerOrb)
+		}
 	}
 	total, err := s.st.Q.CountLiveSandboxes(ctx)
 	if err != nil {
@@ -266,25 +286,25 @@ func (s *Service) start(ctx context.Context, owner db.Orb, threadID string, p cr
 	if total >= int64(s.cfg.Sandbox.MaxTotal) {
 		return db.Sandbox{}, errf(CodeQuotaTotal, "the server already runs %d sandboxes (limit %d)", total, s.cfg.Sandbox.MaxTotal)
 	}
-	prov, typ, backend, err := s.pick(ctx, owner, p.Backend, p.Type)
+	prov, typ, backend, err := s.pick(ctx, owner, p.backend, p.typ)
 	if err != nil {
 		return db.Sandbox{}, err
 	}
-	o, err := s.orbs.Create(ctx, orbs.CreateParams{Provider: prov.Name, Type: typ, SandboxNetwork: p.Network})
+	o, err := s.orbs.Create(ctx, orbs.CreateParams{Provider: prov.Name, Type: typ, SandboxNetwork: p.network})
 	if err != nil {
 		return db.Sandbox{}, errf(CodeCreateFailed, "%v", err)
 	}
 	now := s.now()
-	hard := now.Add(s.cfg.Sandbox.MaxLifetime.D()).UnixMilli()
+	hard := now.Add(p.lifetime).UnixMilli()
 	var ttl *int64
-	if p.TTLMinutes != nil {
-		ttl = new(min(now.Add(time.Duration(*p.TTLMinutes)*time.Minute).UnixMilli(), hard))
+	if p.ttlMinutes != nil {
+		ttl = new(min(now.Add(time.Duration(*p.ttlMinutes)*time.Minute).UnixMilli(), hard))
 	}
 	row := db.CreateSandboxParams{
-		ID: ids.New("sbx"), OrbID: o.ID, OwnerOrbID: owner.ID, OwnerThreadID: threadID, Backend: backend,
-		ProviderName: prov.Name, Type: typ, CreatedNetwork: p.Network, Network: p.Network,
-		IdleSec: int64(idle / time.Second), LastActiveAt: now.UnixMilli(), TtlDeadline: ttl, HardDeadline: hard,
-		CreatedAt: now.UnixMilli(),
+		ID: ids.New("sbx"), OrbID: o.ID, OwnerOrbID: owner.ID, OwnerThreadID: p.threadID, Backend: backend,
+		ProviderName: prov.Name, Type: typ, CreatedNetwork: p.network, Network: p.network,
+		IdleSec: int64(p.idle / time.Second), LastActiveAt: now.UnixMilli(), TtlDeadline: ttl, HardDeadline: hard,
+		CreatedAt: now.UnixMilli(), Purpose: &p.purpose,
 	}
 	if err := s.st.Q.CreateSandbox(ctx, row); err != nil {
 		if derr := s.orbs.Delete(context.WithoutCancel(ctx), o.ID); derr != nil {
@@ -292,8 +312,9 @@ func (s *Service) start(ctx context.Context, owner db.Orb, threadID string, p cr
 		}
 		return db.Sandbox{}, err
 	}
-	slog.Info("sandboxes: 创建沙箱", "sandbox", row.ID, "orb", o.ID, "owner", owner.ID, "provider", prov.Name, "type", typ, "network", p.Network)
-	s.changed(threadID)
+	slog.Info("sandboxes: 创建沙箱", "sandbox", row.ID, "orb", o.ID, "owner", owner.ID, "provider", prov.Name, "type", typ,
+		"network", p.network, "purpose", p.purpose)
+	s.changed(p.threadID)
 	return s.st.Q.GetSandbox(ctx, row.ID)
 }
 

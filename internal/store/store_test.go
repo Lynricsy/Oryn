@@ -36,7 +36,7 @@ import (
 // M26：research_topics、research_runs、research_mined、research_settings；
 // M27：thread_browser_relay_bindings；M29：artifact_designs；M30：sandboxes；M31：schedule_webhooks；设置页运维参数：config_overrides；
 // M32：artifact_office_sessions、artifact_office_holds；M36：browser_proxies；
-// M38：access_tokens、access_token_projects、access_token_threads、access_token_audit）。
+// M38：access_tokens、access_token_projects、access_token_threads、access_token_audit；M39：workspace_archives）。
 var m2Tables = []string{
 	"access_token_audit", "access_token_projects", "access_token_threads", "access_tokens",
 	"agent_avatars", "artifact_comment_threads", "artifact_comments", "artifact_consents", "artifact_data", "artifact_data_totals", "artifact_designs", "artifact_files", "artifact_office_holds", "artifact_office_sessions", "artifact_publications", "artifact_versions", "artifacts", "assistant_confirmations", "assistant_files", "assistant_inbox", "assistant_settings", "attachments", "blob_gc_state", "blob_refs", "blobs", "box_activity", "box_apps", "box_deploys", "box_releases", "box_secrets", "boxes", "browser_profile_events", "browser_profiles", "browser_proxies", "budget", "budget_alerts", "config_overrides", "coord_actions", "device_pairings",
@@ -51,6 +51,7 @@ var m2Tables = []string{
 	"search_docs", "search_fts", "search_fts_config", "search_fts_content", "search_fts_data", "search_fts_docsize", "search_fts_idx", "search_state",
 	"secrets", "spaces", "ssh_audit", "ssh_hosts", "ssh_keys", "stats_state", "swap_op_threads", "swap_ops", "thread_browser_relay_bindings", "thread_commits", "thread_drafts", "thread_issues", "thread_labels", "thread_pulls", "thread_reports", "thread_share_entries",
 	"thread_share_identities", "thread_shares", "thread_work_states", "threads", "tool_calls", "tool_q", "turn_q", "turns", "usage_q", "usage_records", "web_sessions",
+	"workspace_archives",
 }
 
 func openTemp(t *testing.T, dir string) *Store {

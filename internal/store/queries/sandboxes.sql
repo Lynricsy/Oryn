@@ -1,10 +1,14 @@
 -- M30: agent sandboxes. Live = creating / ready / destroying.
+-- M39: purpose restore_check = a control-plane probe that verifies a workspace archive before an orb's disk is deleted;
+-- it belongs to no thread (owner_thread_id = '') and is invisible to the owner orb's agent.
 
+-- purpose NULL = 'agent'.
 -- name: CreateSandbox :exec
 INSERT INTO sandboxes (id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type,
-                       created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at)
+                       created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, purpose)
 VALUES (@id, @orb_id, @owner_orb_id, @owner_thread_id, @backend, @provider_name, @type,
-        @created_network, @network, 'creating', @idle_sec, @last_active_at, sqlc.narg(ttl_deadline), @hard_deadline, @created_at);
+        @created_network, @network, 'creating', @idle_sec, @last_active_at, sqlc.narg(ttl_deadline), @hard_deadline, @created_at,
+        COALESCE(CAST(sqlc.narg(purpose) AS TEXT), 'agent'));
 
 -- name: GetSandbox :one
 SELECT * FROM sandboxes WHERE id = @id;
@@ -33,8 +37,9 @@ SELECT * FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying') ORDER
 -- name: CountLiveSandboxes :one
 SELECT COUNT(*) FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying');
 
+-- The per-orb quota counts only the agent's own sandboxes (restore_check probes count toward the total alone).
 -- name: CountLiveSandboxesByOwnerOrb :one
-SELECT COUNT(*) FROM sandboxes WHERE owner_orb_id = @owner_orb_id AND state IN ('creating', 'ready', 'destroying');
+SELECT COUNT(*) FROM sandboxes WHERE owner_orb_id = @owner_orb_id AND purpose = 'agent' AND state IN ('creating', 'ready', 'destroying');
 
 -- name: MarkSandboxReady :execrows
 UPDATE sandboxes SET state = 'ready', ready_at = @now, last_active_at = @now

@@ -429,3 +429,28 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 归档的列表管理页、手动下载归档。
 - runner、box、助手的电脑、协调 orb、沙箱、池 / 预构建 orb 的回收或转移。
 - 恢复时重跑 setup（D2 建议不做）。
+
+## 实施记录
+
+### S2 迁移、查询与验收沙箱入口
+
+- 迁移 `0096_workspace_archives.sql` 按第 3 节落地，出入：
+  - `automation`、`untrusted` 用 `BOOLEAN`（与 `orbs` 同列一致，生成 `bool`）；`github_identity` 为 `TEXT NOT NULL DEFAULT ''`（与 `orbs.github_identity` 一致，空串 = user）。
+  - `workspace_archives.purpose`、`state` 与 `sandboxes.purpose` 加了 `CHECK`（取值同计划）。
+- 查询 `queries/workspace_archives.sql`：计划里的通用 `SetWorkspaceArchiveState` 拆成按期望状态条件推进的几条：
+  - `SetWorkspaceArchiveExported`（`exporting` → `@state`，写大小、sha256、manifest；`@state = ready` 时同时写 `ready_at`，供 `transfer` 导出即就绪）；
+  - `MarkWorkspaceArchiveReady`（`verifying` → `ready`，写 `expires_at`）；
+  - `FailWorkspaceArchive`（`exporting / verifying` → `failed`）；
+  - `SetWorkspaceArchiveDeleted`（软删）。
+  另加 `GetActiveArchiveByOrb`（「维护中」标记，S5 的 `Reclaiming` 用）与 `ClearThreadsArchive`（`Release` 同事务清线程引用）。其余按计划：`CreateWorkspaceArchive`、`GetWorkspaceArchive`、`ListArchivesByState`、`SumArchiveBytes`、`CountThreadsByArchive`、`AttachArchiveToOrbThreads`、`ListExpiredArchives`、`ListReclaimCandidates`、`OrbReclaimAt`、`RebindArchivedThreadsCAS`。
+- `ListReclaimCandidates(before)` 返回 `(id, last_activity)`，按 `last_activity` 升序；`OrbReclaimAt(orb)` 返回的是 `last_activity`（调用方加 `reclaim_after`），不要求 `stopped`（提示条用），不符合排除集时无行。两者的排除集写在 SQL 里，逐个有测试。
+- `swap_ops`：`CreateSwapOp` 接受可选 `archive_id`（`restore` 建行即写），另加 `SetSwapOpArchive`（`transfer` 导出完成后写）。
+- `sandboxes`：`CreateSandbox` 的 `purpose` 可空，缺省 `agent`（既有调用方不改）；`CountLiveSandboxesByOwnerOrb` 只计 `agent`，`CountLiveSandboxes` 计全部。
+- `sandboxes.CreateProbe / DestroyProbe`：
+  - 与 agent 沙箱共用 `start`（改为接 `startSpec`）与 `awaitReady`；`orbs.Create` 只带 provider、类型与 `network = none`（零凭据）；`owner_thread_id = ''`。
+  - 硬寿命取 `min(sandbox.max_lifetime, 2h)`。就绪失败或 ctx 结束时就地销毁。
+  - 未知 owner orb 回 `invalid_request`。
+  - `DestroyProbe` 只认 `restore_check`，原因记 `restore_check_done`（新值；`Sandbox.destroyReason` 的 openapi 描述留给 S8 补上）。
+- 计划之外补的隔离：验收沙箱对 owner orb 里的 agent 不可见（`list` 过滤，`own` 一律回 `sandbox_not_found`，碰不到 exec / cp / extend / destroy）；没有归属线程时不调用 `Changed`。
+- 回收器（`reconcileOne`）对 `restore_check`：不看线程归档 / 删除；**也不按空闲回收**（导入大归档期间没有 exec / cp 记活动）；硬寿命、TTL、owner orb 离场（事件与对账两条路径）、创建超时与失联照旧。
+- 验收：`go test ./internal/store/... ./internal/sandboxes/ -count=1` 通过（`TestWorkspaceArchivesMigration` 做带数据的 up / down / up 往返；`TestProbeCreate`、`TestProbeQuota`、`TestProbeReap`、`TestProbeNotReady`）；`make check-gen` 干净；`go vet ./...` 通过。
