@@ -252,7 +252,11 @@ describe("新格式（M9 审查 M1 / M3 / C9）", () => {
 	});
 
 	it("报告首行带登记代号（M36）", () => {
-		expect(parseOrynHeader(`[Oryn thread report · automatic] ${ID} is now idle (rep_01KABCDEF).`)).toEqual({
+		expect(
+			parseOrynHeader(
+				`[Oryn thread report · automatic] ${ID} is now idle (rep_01KABCDEF).`,
+			),
+		).toEqual({
 			kind: "report",
 			threadId: ID,
 			title: "",
