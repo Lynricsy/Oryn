@@ -1167,6 +1167,12 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 	if orbID == "" {
 		return apigen.Thread{}, errf("no_orb", "source thread has no orb")
 	}
+	// 搬迁（M37）期间不 fork：share 会给来源 orb 多挂一个线程，copy 会以它为源拍快照（forkCopy 在事务里复核）
+	if swapping, err := s.orbSwapping(ctx, orbID); err != nil {
+		return apigen.Thread{}, err
+	} else if swapping {
+		return apigen.Thread{}, errf(CodeOrbSwapping, "this orb is being swapped; fork again once the swap finishes or is cancelled")
+	}
 	if entry == "" {
 		return apigen.Thread{}, errf("invalid", "source thread has no entries to fork from")
 	}
@@ -1331,6 +1337,10 @@ func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThre
 	}
 	// 后台阶段先落库再应答：重启后由 recoverForks 从快照阶段续作（CP5）
 	if err := s.insertThread(ctx, child, nil, nil, func(q *db.Queries) error {
+		// 与搬迁受理同一把写锁：受理看得到这条 fork_op（swap_fork_pending），这里看得到已受理的搬迁
+		if err := swapActiveTx(ctx, q, orbID); err != nil {
+			return err
+		}
 		return q.SetThreadForkOp(ctx, db.SetThreadForkOpParams{ForkOp: op.bytes(), ID: child.ID})
 	}); err != nil {
 		return apigen.Thread{}, err

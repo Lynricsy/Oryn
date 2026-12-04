@@ -62,7 +62,7 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 	case err == nil:
 		v.ProviderName = &p.Name
 		// 嵌套 Docker（M11a 4.1）：按 orb 的类型查 provider 上报的特性
-		for _, t := range providerTypes(p) {
+		for _, t := range ProviderTypes(p) {
 			if t.Name == o.Type && slices.Contains(t.Features, FeatureDocker) {
 				v.NestedDocker = new(true)
 			}

@@ -121,7 +121,8 @@ func checkDirFreeTx(ctx context.Context, q *db.Queries, orbID, cwd string) error
 }
 
 // checkOrbTx 在写线程行的事务里复核线程要挂的 orb：已删除或正在删除 → not_found（与「最后一个线程删除时回收 orb」
-// 串行，挂上去的线程不会落在被回收的 orb 上）；runner 另需 runners 关联仍在、provider 未停用。
+// 串行，挂上去的线程不会落在被回收的 orb 上）；正在搬迁（M37，来源或目标）→ orb_swapping（与受理同一把写锁，改绑的
+// 线程集合不会多出来）；runner 另需 runners 关联仍在、provider 未停用。
 func checkOrbTx(ctx context.Context, q *db.Queries, orbID string) error {
 	o, err := q.GetOrb(ctx, orbID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -136,7 +137,7 @@ func checkOrbTx(ctx context.Context, q *db.Queries, orbID string) error {
 		if deleted {
 			return errf("not_found", "orb not found")
 		}
-		return nil
+		return swapActiveTx(ctx, q, orbID)
 	}
 	gone := errf("not_found", "runner not found")
 	if deleted {

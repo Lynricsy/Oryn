@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -38,8 +39,12 @@ func (nopOrbs) ClaimPool(context.Context, OrbCreate) (db.Orb, bool)        { ret
 func (nopOrbs) RunnerOrb(context.Context, string) (orbs.Runner, error) {
 	return orbs.Runner{}, orbs.ErrNotFound
 }
-func (nopOrbs) Features(string) (string, []string)      { return orbs.KindOrb, nil }
-func (nopOrbs) BoxStopped(context.Context, string) bool { return false }
+func (nopOrbs) Features(string) (string, []string)          { return orbs.KindOrb, nil }
+func (nopOrbs) BoxStopped(context.Context, string) bool     { return false }
+func (nopOrbs) Pause(context.Context, string, string) error { return nil }
+func (nopOrbs) SwapProbe(context.Context, string, []apigen.LinkCtlSwapProbeThread, time.Duration) (apigen.LinkCtlSwapProbeResult, error) {
+	return apigen.LinkCtlSwapProbeResult{}, nil
+}
 
 // fork_from 在途时出现的新主会话文件（其产物）不得作为源线程的新会话入库，也不得移动源线程的叶子；
 // 同期出现的其它新文件在 fork 结束后补入库。

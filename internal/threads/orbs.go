@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -80,6 +81,8 @@ type OrbCreate struct {
 	Box bool
 	// SandboxNetwork 对应 orbs.CreateParams.SandboxNetwork（M30 agent 沙箱；本包从不置位）。
 	SandboxNetwork string
+	// SwapOp 对应 orbs.CreateParams.SwapOp（M37：新 orb 是该搬迁的目标，与 orb 同一事务写入 swap_ops.to_orb_id）。
+	SwapOp string
 }
 
 // CodeOrbIsPooled 是把线程挂到预热池 orb 上（executor.kind = orb 指向池 orb）的错误码（M11a，HTTP 409）。
@@ -93,6 +96,13 @@ type Profiles interface {
 	// ResolveForNewOrb：explicit == nil → 项目默认；空串 → 不用；否则须存在。以 exclusive 选用正被独占持有的 Profile
 	// 返回带 ProfileInUseConflict 的错误（Coded() = profile_in_use）。
 	ResolveForNewOrb(ctx context.Context, explicit *string, projectID string, mode apigen.BrowserProfileMode) (string, error)
+}
+
+// ProfileHandOver 是热换改绑时的桌面状态移交（M37，internal/desktop.Service 实现）。
+type ProfileHandOver interface {
+	// HandOver 把 from 的 Profile 绑定、独占租约与桌面出口临时覆盖移交给 to，并在同一事务里执行 inTx（改绑线程）；
+	// 事务失败时什么都不变。
+	HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error
 }
 
 // OrbEvent 是 orb 状态或 link 变化（对应 orbs.Event，字段须与之逐一相同）。
@@ -142,4 +152,8 @@ type Orbs interface {
 	Features(orbID string) (kind string, features []string)
 	// BoxStopped 报告 orbID 是不是一台被闸门挡住的 box（M23：主人或时段停下了它）；不是 box 时为 false。
 	BoxStopped(ctx context.Context, orbID string) bool
+	// Pause 手动冻结（orbs.PauseFreeze）或停机（M37：热换完成后冻结被换下的旧 orb）。
+	Pause(ctx context.Context, orbID, mode string) error
+	// SwapProbe 对 orb 发 ctl swap.probe（M37：改绑前验证线程的会话能在目标 orb 上续上；见 orbs.Service.SwapProbe）。
+	SwapProbe(ctx context.Context, orbID string, threads []apigen.LinkCtlSwapProbeThread, timeout time.Duration) (apigen.LinkCtlSwapProbeResult, error)
 }

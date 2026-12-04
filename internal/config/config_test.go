@@ -734,3 +734,35 @@ func TestValidateOps(t *testing.T) {
 		})
 	}
 }
+
+// M37：swap 的默认值（24h / 2h / 5m）、0 的含义与校验。
+func TestSwapConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, Swap{RetainOld: Duration(24 * time.Hour), QuiesceTimeout: Duration(2 * time.Hour), ProbeTimeout: Duration(5 * time.Minute)}, d.Swap)
+
+	base := DefaultOrynd()
+	base.PublicURL = "https://oryn.example.com"
+	require.NoError(t, base.Validate())
+	c := base
+	c.Swap.RetainOld, c.Swap.QuiesceTimeout = 0, 0
+	assert.NoError(t, c.Validate(), "0 = 不保留 / 不限")
+	for want, s := range map[string]Swap{
+		"swap.retain_old":      {RetainOld: Duration(-time.Second), ProbeTimeout: Duration(time.Minute)},
+		"swap.quiesce_timeout": {QuiesceTimeout: Duration(-time.Second), ProbeTimeout: Duration(time.Minute)},
+		"swap.probe_timeout":   {},
+	} {
+		c := base
+		c.Swap = s
+		assert.ErrorContains(t, c.Validate(), want)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nswap: {retain_old: 0s, probe_timeout: 90s}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Zero(t, got.Swap.RetainOld)
+	assert.Equal(t, 90*time.Second, got.Swap.ProbeTimeout.D())
+	assert.Equal(t, 2*time.Hour, got.Swap.QuiesceTimeout.D(), "未写的键保持默认")
+}

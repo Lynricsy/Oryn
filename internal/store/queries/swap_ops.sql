@@ -57,6 +57,13 @@ WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL
   AND (retain_until IS NULL OR retain_until <= CAST(@now AS INTEGER))
 ORDER BY finished_at;
 
+-- The latest completed move onto @orb_id whose old orb is still retained (not yet handed to DeleteUnused): the rollback
+-- candidate (threads.RollbackSwap, Orb.rollback). The caller checks retain_until against the clock.
+-- name: GetRetainedSwapOpByTarget :one
+SELECT * FROM swap_ops
+WHERE stage = 'done' AND to_orb_id = CAST(@orb_id AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL
+ORDER BY finished_at DESC LIMIT 1;
+
 -- name: MarkFromReleased :execrows
 UPDATE swap_ops SET from_released_at = CAST(@now AS INTEGER), updated_at = CAST(@now AS INTEGER)
 WHERE id = @id AND from_released_at IS NULL;

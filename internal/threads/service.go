@@ -80,6 +80,8 @@ type Config struct {
 	ThreadRetired func(threadID string, deleted bool)
 	// ProjectTodosChanged 在线程交付使关联的项目待办自动完成之后调用，参数是待办所属项目；nil = 不通知。
 	ProjectTodosChanged func(projectID string)
+	// Swap 是 orb 热换的安全边界（M37，orynd.yaml swap 段）。
+	Swap SwapConfig
 }
 
 // DeliveredAttachment 是已投递到 orb 的附件（Path 为 orb 内绝对路径）。
@@ -115,6 +117,8 @@ type Service struct {
 	attach Attachments
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
 	profiles Profiles
+	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
+	handOver ProfileHandOver
 	// lib 是全局助手文件库（M13，SetLibrary 在服务对外可用之前设置；nil = 助手对话不接受 orynFiles）。
 	lib LibraryFiles
 	// runnerAgent 是 runner 线程的 SSH 身份与项目层附加交付（M21，SetRunnerAgent 在服务对外可用之前设置；nil = 不支持）。
@@ -150,6 +154,8 @@ type Service struct {
 	activity map[string]string
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
 	agentFail map[string]string
+	// swapRunning 是正在推进的搬迁（swap_ops.id；runSwap 单飞）。
+	swapRunning map[string]bool
 
 	nextID atomic.Uint64
 
@@ -224,14 +230,15 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
-		threads:   map[string]*thread{},
-		focus:     map[string]string{},
-		orbStates: map[string]orbCache{},
-		touched:   map[string]time.Time{},
-		userTouch: map[string]time.Time{},
-		blobs:     map[string]*blobFetch{},
-		activity:  map[string]string{},
-		agentFail: map[string]string{},
+		threads:     map[string]*thread{},
+		focus:       map[string]string{},
+		orbStates:   map[string]orbCache{},
+		touched:     map[string]time.Time{},
+		userTouch:   map[string]time.Time{},
+		blobs:       map[string]*blobFetch{},
+		activity:    map[string]string{},
+		agentFail:   map[string]string{},
+		swapRunning: map[string]bool{},
 	}
 	s.blobBudget = newByteBudget(maxBlobInflightBytes)
 	s.sink.Store(&sinkBox{nopSink{}})
