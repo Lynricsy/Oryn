@@ -17,7 +17,7 @@
 
 ## 共享契约（各计划必须遵守）
 
-1. **迁移编号**：当前最新 `0088_project_todos.sql`。M36 用 `0089–0090`，M37 用 `0091–0092`，M38 用 `0093–0094`，M39 用 `0095–0096`。用不到可以少用，不能占别人的号。实施时若基线已有更新的迁移，整体顺延并在子计划「实施记录」写明。
+1. **迁移编号**：上游 main 已有 `0089_thread_work_states.sql`，四个计划整体顺延一位：M36 用 `0090–0091`，M37 用 `0092–0093`，M38 用 `0094–0095`，M39 用 `0096–0097`。用不到可以少用，不能占别人的号。实施时若基线已有更新的迁移，继续整体顺延并在子计划「实施记录」写明。
 2. **生成物**：改 `schema/openapi.yaml` 或 `internal/store/queries/*.sql` 的步骤，同一提交里带上 `make gen` 的产物（`internal/apigen`、`internal/store/db`、`web/src/api/schema.d.ts`）。
 3. **助手策略表**：每个新 operationId 在 `internal/coord/apipolicy.go` 分级，并在同一提交里更新 `internal/coord/apipolicy_test.go:87` 的计数（M36 开工前是 `opRead: 143, opWrite: 89, opConfirm: 65, opDeny: 136`）。四个里程碑串行，后做的计划写的是**相对开工时基线的增量**；子计划里写死的绝对值只在该计划单独落在当前基线上时成立，实施时按增量重算。凭据类操作（建代理、建令牌）一律 `opDeny`。
 4. **orbd 保留端口**：新端口（M36 的浏览器转发器）加进 `internal/orbdrt/runtime.go:1344` 的 `reservedPort`，并补 portal / box app 拒绝该端口的测试。

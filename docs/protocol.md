@@ -1117,8 +1117,8 @@ http 站点也经 CONNECT 隧道（目标端口 80）。不允许 CONNECT 到 44
 
 ### 存储
 
-- `0089_browser_profile_meta.sql`：`browser_profiles` 加 `avatar_color`（NULL = 自动）、`site_count`（NULL = 未知）、`agent_selectable`（缺省 0）。
-- `0090_browser_proxies.sql`：表 `browser_proxies(id bpx_…, name UNIQUE, scheme, host, port, auth_enc, last_test_at, last_test_ip, last_test_error, created_at, updated_at)`；`browser_profiles.proxy_id`（NULL = 直连）；`orb_desktops.proxy_override`（NULL = 跟随 Profile，空串 = 直连，`bpx_…` = 该代理）与 `orb_desktops.proxy_state`（orbd 上报的 `OrbDesktopProxyState` JSON，NULL = 未上报）。不建外键（同 0014 的约定），删除代理前由代码检查引用。
+- `0090_browser_profile_meta.sql`：`browser_profiles` 加 `avatar_color`（NULL = 自动）、`site_count`（NULL = 未知）、`agent_selectable`（缺省 0）。
+- `0091_browser_proxies.sql`：表 `browser_proxies(id bpx_…, name UNIQUE, scheme, host, port, auth_enc, last_test_at, last_test_ip, last_test_error, created_at, updated_at)`；`browser_profiles.proxy_id`（NULL = 直连）；`orb_desktops.proxy_override`（NULL = 跟随 Profile，空串 = 直连，`bpx_…` = 该代理）与 `orb_desktops.proxy_state`（orbd 上报的 `OrbDesktopProxyState` JSON，NULL = 未上报）。不建外键（同 0014 的约定），删除代理前由代码检查引用。
 - 查询见 `internal/store/queries/browser_proxies.sql` 与 `desktop.sql`（`ListOrbDesktopsByProfile`、`ListOrbDesktopsUsingProxy`、`SetOrbDesktopProxyOverride`、`SetOrbDesktopProxyState`）。代理的增、删、改、测试只写 slog，不另建审计表。
 
 ## M9：Space、助手、定时与协调宿主
