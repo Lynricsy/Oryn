@@ -1,0 +1,151 @@
+package threads
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// defaultProfiles 按 ResolveForNewOrb 的语义解析：explicit == nil → 项目默认 Profile；否则原样（空串 = 不用）。
+type defaultProfiles struct {
+	explicit []*string
+}
+
+func (p *defaultProfiles) ResolveForNewOrb(_ context.Context, explicit *string, _ string, _ apigen.BrowserProfileMode) (string, error) {
+	p.explicit = append(p.explicit, explicit)
+	if explicit == nil {
+		return "bpf_default", nil
+	}
+	return *explicit, nil
+}
+
+func threadErrCode(t *testing.T, err error) string {
+	t.Helper()
+	var te *Error
+	require.ErrorAs(t, err, &te)
+	return te.Code
+}
+
+// M38 S3：不可信线程只能全自动、新建 orb、不带 Profile；违反时回 invalid，且不建 orb。
+func TestCreateUntrustedRejectsOwnerResources(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.SetGitHub(&recordingAutomation{})
+	f.s.SetProfiles(&defaultProfiles{})
+	pid := "bpf_A"
+	orbID := f.orb("ready")
+	for name, p := range map[string]CreateParams{
+		"profile":       {Prompt: "x", Automation: true, Untrusted: true, BrowserProfileID: &pid},
+		"orb":           {Prompt: "x", Automation: true, Untrusted: true, OrbID: orbID},
+		"runner":        {Prompt: "x", Automation: true, Untrusted: true, RunnerID: "prov_x", Dir: "/w"},
+		"no automation": {Prompt: "x", Untrusted: true},
+	} {
+		_, err := f.s.Create(f.ctx, p)
+		assert.Equal(t, "invalid", threadErrCode(t, err), name)
+	}
+	assert.Empty(t, f.orbs.createCalls())
+}
+
+// M38 S3 / D6：不可信线程不走项目默认 Profile——ResolveForNewOrb 收到指向空串的指针；线程行 untrusted = 1。
+func TestCreateUntrustedNoDefaultProfile(t *testing.T) {
+	f := newFixture(t, Config{})
+	gh := &recordingAutomation{}
+	f.s.SetGitHub(gh)
+	prof := &defaultProfiles{}
+	f.s.SetProfiles(prof)
+
+	th, err := f.s.Create(f.ctx, CreateParams{Prompt: "x", Automation: true, Untrusted: true})
+	require.NoError(t, err)
+	require.Len(t, prof.explicit, 1)
+	require.NotNil(t, prof.explicit[0])
+	assert.Empty(t, *prof.explicit[0])
+	calls := f.orbs.createCalls()
+	require.Len(t, calls, 1)
+	assert.Empty(t, calls[0].BrowserProfileID)
+	assert.True(t, calls[0].Automation)
+	assert.Equal(t, "agent", calls[0].GithubIdentity)
+	assert.Equal(t, []bool{true}, gh.untrusted)
+	row, err := f.st.Q.GetThread(f.ctx, th.ID)
+	require.NoError(t, err)
+	assert.True(t, row.Untrusted)
+
+	// 可信线程照旧走项目默认，行上 untrusted = 0
+	th, err = f.s.Create(f.ctx, CreateParams{Prompt: "y"})
+	require.NoError(t, err)
+	require.Len(t, prof.explicit, 2)
+	assert.Nil(t, prof.explicit[1])
+	assert.Equal(t, "bpf_default", f.orbs.createCalls()[1].BrowserProfileID)
+	row, err = f.st.Q.GetThread(f.ctx, th.ID)
+	require.NoError(t, err)
+	assert.False(t, row.Untrusted)
+}
+
+// M38 S3：没有接入 GitHub（s.gh == nil）时不可信线程失败关闭：github_agent_required，不建 orb、不建线程。
+func TestCreateUntrustedWithoutGitHubFailsClosed(t *testing.T) {
+	f := newFixture(t, Config{})
+	_, err := f.s.Create(f.ctx, CreateParams{Prompt: "x", Automation: true, Untrusted: true})
+	assert.Equal(t, CodeGithubAgentRequired, threadErrCode(t, err))
+	assert.Empty(t, f.orbs.createCalls())
+	var n int
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT count(*) FROM threads`).Scan(&n))
+	assert.Zero(t, n)
+}
+
+// M38 S3：父线程 untrusted = 1 时子线程继承——不用 Profile、orb 全自动、身份只用 Agent 账号、行上 untrusted = 1；
+// 即使父 orb 本身没有全自动标记、身份是 user。
+func TestCreateUntrustedInheritedByChild(t *testing.T) {
+	f := newFixture(t, Config{})
+	gh := &recordingAutomation{}
+	f.s.SetGitHub(gh)
+	prof := &defaultProfiles{}
+	f.s.SetProfiles(prof)
+	parentOrb := f.orb("ready")
+	parentID := ids.Thread()
+	require.NoError(t, f.st.Q.CreateThread(f.ctx, db.CreateThreadParams{Kind: "work", ID: parentID, OrbID: &parentOrb, TitleSource: "auto",
+		State: StateIdle, SessionDir: sessionDirOf(parentID), CreatedAt: 1, UpdatedAt: 1, Untrusted: true}))
+
+	child, err := f.s.Create(f.ctx, CreateParams{Prompt: "child", ParentThreadID: parentID})
+	require.NoError(t, err)
+	require.Len(t, prof.explicit, 1)
+	require.NotNil(t, prof.explicit[0])
+	assert.Empty(t, *prof.explicit[0])
+	calls := f.orbs.createCalls()
+	require.Len(t, calls, 1)
+	assert.Empty(t, calls[0].BrowserProfileID)
+	assert.True(t, calls[0].Automation)
+	assert.Equal(t, "agent", calls[0].GithubIdentity)
+	assert.Equal(t, []bool{true}, gh.untrusted)
+	row, err := f.st.Q.GetThread(f.ctx, child.ID)
+	require.NoError(t, err)
+	assert.True(t, row.Untrusted)
+
+	// 继承后同样不能挂已有 orb 或显式 Profile
+	_, err = f.s.Create(f.ctx, CreateParams{Prompt: "child", ParentThreadID: parentID, OrbID: parentOrb})
+	assert.Equal(t, "invalid", threadErrCode(t, err))
+}
+
+// M38 S3：消息已排队、orb 冻结待唤醒、状态仍是 idle 时 TurnSettled 为假；不存在的线程回 not_found。
+func TestTurnSettledQueuedWhileFrozen(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("frozen"), StateIdle)
+	ok, err := f.s.TurnSettled(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, err = f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "hello"}, nil)
+	require.NoError(t, err)
+	got, err := f.s.Get(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ThreadState(StateIdle), got.State)
+	ok, err = f.s.TurnSettled(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	_, err = f.s.TurnSettled(f.ctx, ids.Thread())
+	assert.ErrorIs(t, err, ErrNotFound)
+}

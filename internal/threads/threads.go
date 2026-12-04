@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // CreateParams 是新建线程的参数（对应 `POST threads` 请求体）。
@@ -81,9 +82,13 @@ type CreateParams struct {
 // maxRoleLen 是新建线程时 role 名的长度上限（字节），与 role 头像接口的校验一致。
 const maxRoleLen = 128
 
-// githubIdentity 决定新 orb 的 GitHub 身份槽位（M14 / M15 R6）：orb 内派生的子线程沿用父线程 orb 的身份；全自动入口按
+// githubIdentity 决定新 orb 的 GitHub 身份槽位（M14 / M15 R6）：不可信线程只用 Agent 账号（含不可信父线程派生的子线程，
+// M38；Create 已确认 s.gh 非 nil）；其余 orb 内派生的子线程沿用父线程 orb 的身份；全自动入口按
 // GitHub.ResolveAutomationSlot；其余一律 user。note 非空时是要写进线程的回退提示。
 func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, note string, err error) {
+	if p.Untrusted {
+		return s.gh.ResolveAutomationSlot(ctx, true)
+	}
 	if p.ParentThreadID != "" {
 		parent, err := s.st.Q.GetThread(ctx, p.ParentThreadID)
 		if err == nil && parent.OrbID != nil {
@@ -94,9 +99,42 @@ func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, not
 		return "user", "", nil
 	}
 	if p.Automation && s.gh != nil {
-		return s.gh.ResolveAutomationSlot(ctx, p.Untrusted)
+		return s.gh.ResolveAutomationSlot(ctx, false)
 	}
 	return "user", "", nil
+}
+
+// CodeGithubAgentRequired 是不可信线程要求 Agent GitHub 账号、而它不可用时的错误码（M38，HTTP 409；与 github 包同名码一致）。
+const CodeGithubAgentRequired = "github_agent_required"
+
+// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程不可信时子线程继承（Untrusted 且
+// Automation）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
+// 未接入时失败关闭（不回落到我的账号）。
+func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error {
+	if p.ParentThreadID != "" && !p.Untrusted {
+		parent, err := s.st.Q.GetThread(ctx, p.ParentThreadID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && parent.Untrusted {
+			p.Untrusted, p.Automation = true, true
+		}
+	}
+	if !p.Untrusted {
+		return nil
+	}
+	switch {
+	case !p.Automation:
+		return errf("invalid", "untrusted threads must be automation threads")
+	case p.OrbID != "" || p.RunnerID != "" || p.Cwd != "":
+		return errf("invalid", "untrusted threads can only run on a new orb")
+	case p.BrowserProfileID != nil && *p.BrowserProfileID != "":
+		return errf("invalid", "untrusted threads cannot use a browser profile")
+	case s.gh == nil:
+		return errf(CodeGithubAgentRequired, "untrusted threads need the Agent GitHub account, and GitHub is not configured")
+	}
+	p.BrowserProfileID = new("")
+	return nil
 }
 
 // orbAutomation 决定新 orb 是否标为全自动（M18 D3）：orb 内派生的子线程沿用父线程 orb 的标记，其余取 p.Automation。
@@ -153,6 +191,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			}
 			return apigen.Thread{}, err
 		}
+	}
+	if err := s.restrictUntrusted(ctx, &p); err != nil {
+		return apigen.Thread{}, err
 	}
 	title := cleanTitle(p.Title)
 	explicitProfile := p.BrowserProfileID != nil && *p.BrowserProfileID != ""
@@ -250,7 +291,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	id := ids.Thread()
 	row := db.CreateThreadParams{
 		Kind: KindWork, ID: id, OrbID: &orb.ID, TitleSource: "auto", State: StateProvisioning, SessionDir: sessionDirOf(id),
-		Model: modelString(p.Model), ShortCode: shortCode(id),
+		Model: modelString(p.Model), ShortCode: shortCode(id), Untrusted: p.Untrusted,
 	}
 	if rt != nil {
 		// 项目只作归类，不触发 clone
@@ -1040,6 +1081,49 @@ func (s *Service) EntriesBefore(ctx context.Context, id string, before int64, li
 		page.Entries[len(rows)-1-i] = entryFromDB(e)
 	}
 	return page, nil
+}
+
+// activeBranchPage 是 ActiveBranch 逐页读条目的页大小。
+const activeBranchPage = 500
+
+// ActiveBranch 读出线程全部条目（按 seq 升序分页），返回当前叶子所在活动分支上的主会话条目（transcript.ActiveBranch）。
+// 线程不存在 → ErrNotFound。
+func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Entry, error) {
+	row, err := s.st.Q.GetThread(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var all []transcript.Entry
+	after := int64(0)
+	for {
+		rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: activeBranchPage})
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range rows {
+			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
+			after = e.Seq
+		}
+		if len(rows) < activeBranchPage {
+			break
+		}
+	}
+	return transcript.ActiveBranch(all, row.LeafEntryID), nil
+}
+
+// TurnSettled 报告线程的回合是否已静止，且没有已受理、尚未下发或尚未应答的消息（M38 对外状态）：补上「消息已排队、
+// orb 还在唤醒、状态仍是 idle」的窗口。线程不存在 → ErrNotFound。
+func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0 && len(t.pending) == 0, nil
 }
 
 // TailStart 返回最后 n 条条目里最小的 seq 减一（订阅窗口起点）；不足 n 条返回 0。

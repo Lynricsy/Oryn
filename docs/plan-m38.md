@@ -528,6 +528,14 @@ access_tokens:
 - portal：没有改 `deviceOwner` 的签名，而是新增 `accessTokenBearer`，在 `authorize`（代理入口，含 WebSocket）与步骤 E `login` 的最前面判定，回 403 `token_not_allowed`；`/portal/auth` 遇 `KindToken` 回 403。
 - 测试：`internal/auth/accesstokens_test.go`、`tokengate_test.go`、`internal/api/gitserve_test.go` 的 `TestGitServeAccessTokenForbidden`、`internal/portal/accesstoken_test.go`。
 
+### S3 线程层降权
+
+- `threads.Create` 在 Space 预检之后、解析 Profile 与建 orb 之前调 `restrictUntrusted`：父线程行 `untrusted = 1` 时置 `Untrusted`、`Automation`（读父线程出错且不是「不存在」时整个 Create 失败，不按可信放行）；`Untrusted` 时依次检查 `!Automation`、`OrbID / RunnerID / Cwd`、显式 Profile（都回 `invalid`），`s.gh == nil` 回 `github_agent_required`（新常量 `threads.CodeGithubAgentRequired`），最后把 nil 的 `BrowserProfileID` 改成指向空串。线程行写 `untrusted`。
+- `githubIdentity`：`Untrusted` 时一律 `ResolveAutomationSlot(ctx, true)`，排在「子线程沿用父 orb 身份」之前。计划只写了继承 `Untrusted`，没写身份怎么取；父 orb 读不到时原逻辑会落到 `user`，所以不可信子线程改为重新解析 Agent 槽位，Agent 不可用时照样失败。
+- `ActiveBranch(ctx, id)` 自己读线程行取 `leaf_entry_id`（不存在回 `ErrNotFound`），页大小 500；coord 的 `activeBranch` 只剩一行转调，删掉 `entryPage`。`TurnSettled(ctx, id)` 经 `s.get` 加载线程，持 `t.mu` 按计划的五个条件判定。
+- `internal/api/threads.go` 的 `threadErrStatus` 增加 `github_agent_required → 409`。`*github.Error` 的映射留给 S5 的对外处理器（计划第 3 节最后一句）。
+- 测试 `internal/threads/untrusted_test.go`：拒绝显式 Profile、已有 orb、runner、非全自动；不走项目默认 Profile（记录桩按 `ResolveForNewOrb` 语义解析）且行上 `untrusted = 1`；`gh == nil` 失败关闭、不建 orb 也不建线程；父线程不可信时子线程继承（父 orb 本身不是全自动、身份是 user）；`TurnSettled` 在 orb 冻结、消息排队、状态仍是 `idle` 时为假。
+
 ### S4 规格、生成与令牌管理接口
 
 - `schema/openapi.yaml`：安全方案 `accessTokenBearer`，tag `access-tokens` 与 `external`，八个操作及其 schema（`AccessTokenId`、`AccessTokenIdPath`、`AccessTokenScope`、`AccessToken*`、`External*`），`Error.code` 补上 M38 的错误码（含 S2 已经在返回的 `token_forbidden`、`insufficient_scope`、`token_limit`、`token_not_allowed`）。

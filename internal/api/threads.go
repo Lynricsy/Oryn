@@ -64,6 +64,8 @@ var threadErrStatus = map[string]int{
 	// 写作块改稿
 	"draft_not_found": http.StatusNotFound,
 	"entry_not_found": http.StatusNotFound,
+	// M38：不可信线程要求 Agent GitHub 账号
+	threads.CodeGithubAgentRequired: http.StatusConflict,
 }
 
 func writeThreadErr(w http.ResponseWriter, err error) {
