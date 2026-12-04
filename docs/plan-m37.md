@@ -115,30 +115,32 @@ CREATE TABLE main_messages (
     thread_id       TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
     bot_id          TEXT    NOT NULL,
     text            TEXT    NOT NULL,
-    source          TEXT    NOT NULL CHECK (source IN ('tool', 'fallback', 'legacy')),
+    source          TEXT    NOT NULL CHECK (source IN ('tool', 'fallback')),
     tool_call_id    TEXT,                               -- source = tool
-    anchor_entry_id TEXT,                               -- fallback / legacy：承载正文的 assistant 条目
+    anchor_entry_id TEXT,                               -- fallback：承载正文的 assistant 条目
     turn_key        TEXT,                               -- 开启回合链的 user 条目 id（尽力而为）
-    created_at      INTEGER NOT NULL,
-    UNIQUE (thread_id, tool_call_id)
+    created_at      INTEGER NOT NULL
 );
-CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at);
+CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at, id);
+-- 幂等：tool 按 (thread_id, tool_call_id)、fallback 按 (thread_id, turn_key) 的部分唯一索引
 ```
 
-- **历史回填**（一次性，启动时按 `search_state` 同样的进度键执行）：主线现有转录按现在 `mainBrief` 的口径（每回合最后一条有文本的 assistant，含 `stay_silent` 的回合跳过）写 `source = legacy`。
-- **切换时刻**：`assistant_settings.main_speech_since`（迁移写入）。Web 与服务端都以它区分新旧回合：之前的回合按旧规则显示，之后的回合按新规则。
+- **不回填历史**（实现时改定，S6）：切换之前的回合各读取方按旧规则读转录，结果与回填一样，少一次启动任务和一种来源。
+- **切换时刻**：`bots.speech_since`（迁移写入）。Web 与服务端都以它区分新旧回合：之前的回合按旧规则显示，之后的回合按新规则。
 
-### 5. 读取方改读 `main_messages`
+### 5. 读取方：同一发言口径
+
+口径 `transcript.Speech`（`bots.Speech` 按线程构造，非主线为 nil）：`speech_since` 及之后的 assistant 条目只取 `tell_owner` 调用的 `text`（多次以空行连接）与兜底锚点（`main_messages.anchor_entry_id`）的正文，其余是草稿；之前的条目与没有时间的条目按正文。
 
 | 读取方 | 改动 |
 |---|---|
-| 推送正文 `notify` | 主线读本段最后一条 `main_messages` |
-| 近况 `mainBrief` | 「你」一侧读 `main_messages`，主人消息仍读 entries，按时间合并取最近 12 条 |
-| 主人记忆 `ownermem` | 主线的助手侧取 `main_messages`（主人话仍读 entries） |
-| 全文搜索 | 新迁移改 `search_source`：主线 `created_at ≥ main_speech_since` 的 assistant 条目，正文只取 `tell_owner` 调用的 `arguments.text`（草稿不进索引）；兜底消息的正文本来就是 assistant 文本，按条目照常索引（例外：草稿型 assistant 条目若恰好是兜底锚点会被索引，其它草稿不会——实现上视图判断 `entry_id IN (SELECT anchor_entry_id FROM main_messages)`） |
-| `search_history` / `read_thread`（读主线） | 助手侧给 `main_messages`，草稿不返回 |
+| 推送正文 `notify` | `tell_owner` / 兜底写入时直接推送消息正文（S5） |
+| 近况 `mainBrief` | 切换之后每条已发送消息各算一条；之前的回合仍取最后一条、跳过 `stay_silent` 的回合 |
+| 主人记忆 `ownermem` | `ThreadMeta.Speech`：草稿丢弃，相邻的已发送消息合并（保留第一条的 seq，增量提取结果不变） |
+| 全文搜索 | 迁移 `0092` 改 `search_source`：主线切换之后的 assistant 条目正文只取 `tell_owner` 的 `arguments.text`，兜底锚点取 text 块；`main_messages` 插入兜底时触发器重建锚点条目的索引；迁移内重建已按旧口径入索引的主线新条目 |
+| `search_history` / `read_thread`（读主线） | 前者走索引；后者按口径取助手正文，草稿不返回 |
 | 承诺核查 | 见上 |
-| Web | 见下 |
+| Web | `GET /threads/{id}/main-messages`（从新到旧分页，带 `speechSince`）；渲染见下 |
 
 ### 6. Web
 
@@ -149,14 +151,14 @@ CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at);
 
 ## 步骤（每步单独提交，带测试）
 
-1. **S1 存储**：`0091_bots.sql`（`bots`、`main_messages`、`bot_skills`、`assistant_settings.main_speech_since`）、sqlc 查询、`make gen`、`store_test` 表清单。验收：`go test ./internal/store/...`，`make check-gen` 干净。
+1. **S1 存储**：`0091_bots.sql`（`bots`（含 `speech_since`）、`main_messages`、`bot_skills`）、sqlc 查询、`make gen`、`store_test` 表清单。验收：`go test ./internal/store/...`，`make check-gen` 干净。
 2. **S2 身份**：`internal/identity` 校验下沉；`EnsurePrimaryBot`；REST 身份读写主 Bot、新 schema 字段；`assistant.identity.changed`；推送标题与头像 hash 改读主 Bot；`putAssistantIdentity` 对助手关闭。验收：现有 `api` 身份测试改走主 Bot 后通过；迁移回填测试；WS 事件测试。
 3. **S3 提示词**：名字 / 头衔 / persona 注入。验收：`prompt_test.go` 新增用例；Space 锁定测试不变。
 4. **S4 自管理工具**：`update_profile`、`set_effort`、`write_skill`、信任分级、确认卡、意图分级、审计枚举、技能下发与 REST。验收：主人回合直接生效 / 自动回合出卡（批准后生效）/ 受限主线拒绝；`set_effort` 在线切档与 `default` 复位；技能写入后出现在下一次 `CoordinatorSetup` 清单、保留 20 版、删除墓碑；`TestIntentClassCoversEveryAssistantTool` 通过。
 5. **S5 `tell_owner` 与主线语义**：工具、`Seq` 串行、`MarkSpoke`、取消 `stay_silent`、受限主线、送达兜底、收尾提醒、承诺核查改读记录、推送。验收：多条 `tell_owner` 按序落库；沉默回合不置未读不推送；主人回合纯文本 → 兜底一次；自动回合纯文本 → 无消息；收尾提醒一次；`endTurn` 结果带 `orynEndTurn`；现有 `inbox / main_episode / restricted / research / quiet / handoff` 测试按新语义更新后通过；`e2e_m19_test.go` 主线用例改为 `tell_owner`。
-6. **S6 读取方与回填**：近况、主人记忆、搜索迁移、`search_history` / `read_thread`、历史回填。验收：近况与记忆只含已发送消息；草稿搜不到、`tell_owner` 正文搜得到；回填幂等。
+6. **S6 读取方**：发言口径 `transcript.Speech`；近况、主人记忆、搜索迁移 `0092`、`read_thread`；`GET /threads/{id}/main-messages`。验收：近况与记忆只含已发送消息；草稿搜不到、`tell_owner` 正文搜得到、兜底送达后补进索引；接口分页。
 7. **S7 Web**：主线渲染、在新对话中继续、身份与技能设置、WS 失效、i18n、mock fixtures。验收：`bun run check`、`mainline.test.tsx` 与 `Transcript.test.tsx` 新用例；在桌面浏览器里打开主线与设置页截图确认。
-8. **S8 文档**：`docs/features.md`（全局助手、主线）、`docs/protocol.md`（新章节「M37：主 Bot」：表、工具、WS、确认动作、`main_speech_since`）、README、研究报告第 6 节 B1 标为已落地。
+8. **S8 文档**：`docs/features.md`（全局助手、主线）、`docs/protocol.md`（新章节「M37：主 Bot」：表、工具、WS、确认动作、`speech_since`、`main-messages`）、README、研究报告第 6 节 B1 标为已落地。
 
 全部完成后跑 `go test ./internal/coord/ ./internal/threads/ ./internal/notify/ ./internal/ownermem/ ./internal/search/ ./internal/api/ ./internal/server/`、`go vet ./...` 与 Web `bun run check`。
 
@@ -166,7 +168,7 @@ CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at);
 - **`OwnerTurn` 是整段黏性的**：主人插话进自动回合时会被当作自动回合，Bot 自管理会多出确认卡（只降级不越权）。
 - **送达兜底与新消息竞争**：3 秒延迟内主人又发了消息，兜底消息会出现在新回合之后。按开启消息去重，只多不丢。
 - **模型不习惯显式发送**：第三方模型容易「忘了说」。兜底只覆盖主人回合；自动回合忘了说就是沉默（D1），值得说的事可能漏掉——上线后按日志看漏报率，必要时改 D1。
-- **Web 新旧回合两套规则**：以 `main_speech_since` 分界，旧回合永远按旧规则；测试覆盖跨界的一段。
+- **Web 新旧回合两套规则**：以 `speechSince` 分界，旧回合永远按旧规则；测试覆盖跨界的一段。
 
 ## Assumptions & contingencies
 

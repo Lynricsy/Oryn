@@ -17,7 +17,7 @@ import (
 // main_messages、置未读、没人在看时推送；其余 assistant 文本、思考与工具调用都是幕后。普通助手对话不受影响。
 
 // ToolTellOwner 是主线专属的发言工具。
-const ToolTellOwner = "tell_owner"
+const ToolTellOwner = transcript.ToolTellOwner
 
 // tellOwnerMax 是一条消息的字符上限；mainPushMax 是推送正文的字符上限。
 const (
@@ -29,7 +29,6 @@ const (
 const (
 	mainMsgTool     = "tool"
 	mainMsgFallback = "fallback"
-	mainMsgLegacy   = "legacy"
 )
 
 // closeOutText 是收尾提醒（D2）：主人回合里说过话，之后又干了活却没再汇报。

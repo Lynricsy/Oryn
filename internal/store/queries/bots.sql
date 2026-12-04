@@ -14,7 +14,7 @@ UPDATE bots SET effort = sqlc.narg(effort), updated_at = @updated_at WHERE id = 
 
 -- ---------- main messages ----------
 
--- Idempotent: the partial unique indexes (tool call, fallback turn, legacy anchor) turn a repeat into a no-op.
+-- Idempotent: the partial unique indexes (tool call, fallback turn) turn a repeat into a no-op.
 -- name: InsertMainMessage :execrows
 INSERT INTO main_messages (id, thread_id, bot_id, text, source, tool_call_id, anchor_entry_id, turn_key, created_at)
 VALUES (@id, @thread_id, @bot_id, @text, @source, sqlc.narg(tool_call_id), sqlc.narg(anchor_entry_id), sqlc.narg(turn_key), @created_at)
@@ -35,6 +35,11 @@ LIMIT @limit;
 -- Messages since a point in time, oldest first (one turn chain: promise check, push).
 -- name: ListMainMessagesSince :many
 SELECT * FROM main_messages WHERE thread_id = @thread_id AND created_at >= @since ORDER BY created_at, id;
+
+-- Entries whose text was delivered as a fallback message (the rest of the main conversation's assistant text is a draft).
+-- name: ListMainMessageAnchors :many
+SELECT CAST(anchor_entry_id AS TEXT) FROM main_messages
+WHERE thread_id = @thread_id AND source = 'fallback' AND anchor_entry_id IS NOT NULL;
 
 -- ---------- bot skills ----------
 

@@ -1612,6 +1612,31 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EntryPage' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/main-messages:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listMainMessages
+      summary: 主线发给主人的消息（M37，从新到旧）
+      description: |
+        主线（`main: true`）里经 `tell_owner` 发出、以及主人亲发的回合以纯文本结束时兜底送达的消息，按时间从新到旧分页；
+        客户端据此（与 `speechSince`）区分气泡与幕后。其它线程返回空列表。线程不存在 → 404 `not_found`。
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+        - name: cursor
+          in: query
+          description: 上一页的 `nextCursor`（不透明）
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: 消息页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MainMessagePage' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/fork:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -13781,6 +13806,41 @@ components:
           format: int64
           description: 该线程当前最大 seq
         hasMore: { type: boolean }
+    MainMessagePage:
+      type: object
+      required: [items, speechSince]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MainMessage' }
+        nextCursor:
+          type: string
+          description: 还有更早的消息时给出，原样传回 `cursor`
+        speechSince:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: |
+            主线改为「说话是工具调用」（M37）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+            之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+    MainMessage:
+      type: object
+      description: 主线里发给主人的一条消息（M37）
+      required: [id, text, source, createdAt]
+      properties:
+        id: { type: string, description: '`mmsg_` 前缀' }
+        text: { type: string }
+        source:
+          type: string
+          enum: [tool, fallback]
+          x-enum-varnames: [MainMessageSourceTool, MainMessageSourceFallback]
+          description: '`tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达'
+        toolCallId:
+          type: string
+          description: '`source = tool` 时是 `tell_owner` 的调用 id'
+        anchorEntryId:
+          type: string
+          description: '`source = fallback` 时是承载正文的 assistant 条目 id'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
 
     # ============================================================ orb
     Orb:

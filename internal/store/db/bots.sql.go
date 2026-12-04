@@ -134,7 +134,7 @@ type InsertMainMessageParams struct {
 }
 
 // ---------- main messages ----------
-// Idempotent: the partial unique indexes (tool call, fallback turn, legacy anchor) turn a repeat into a no-op.
+// Idempotent: the partial unique indexes (tool call, fallback turn) turn a repeat into a no-op.
 func (q *Queries) InsertMainMessage(ctx context.Context, arg InsertMainMessageParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertMainMessage,
 		arg.ID,
@@ -224,6 +224,35 @@ func (q *Queries) ListCurrentBotSkills(ctx context.Context, botID string) ([]Bot
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMainMessageAnchors = `-- name: ListMainMessageAnchors :many
+SELECT CAST(anchor_entry_id AS TEXT) FROM main_messages
+WHERE thread_id = ?1 AND source = 'fallback' AND anchor_entry_id IS NOT NULL
+`
+
+// Entries whose text was delivered as a fallback message (the rest of the main conversation's assistant text is a draft).
+func (q *Queries) ListMainMessageAnchors(ctx context.Context, threadID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMainMessageAnchors, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var anchor_entry_id string
+		if err := rows.Scan(&anchor_entry_id); err != nil {
+			return nil, err
+		}
+		items = append(items, anchor_entry_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

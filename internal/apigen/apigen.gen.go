@@ -2054,6 +2054,24 @@ func (e LinkStreamSSHT) Valid() bool {
 	}
 }
 
+// Defines values for MainMessageSource.
+const (
+	MainMessageSourceFallback MainMessageSource = "fallback"
+	MainMessageSourceTool     MainMessageSource = "tool"
+)
+
+// Valid indicates whether the value is a known member of the MainMessageSource enum.
+func (e MainMessageSource) Valid() bool {
+	switch e {
+	case MainMessageSourceFallback:
+		return true
+	case MainMessageSourceTool:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MeAuthKind.
 const (
 	MeAuthKindDevice   MeAuthKind = "device"
@@ -9119,6 +9137,40 @@ type LinkStreamSSH struct {
 // LinkStreamSSHT defines model for LinkStreamSSH.T.
 type LinkStreamSSHT string
 
+// MainMessage 主线里发给主人的一条消息（M37）
+type MainMessage struct {
+	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id
+	AnchorEntryID *string `json:"anchorEntryId,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ID `mmsg_` 前缀
+	ID string `json:"id"`
+
+	// Source `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+	Source MainMessageSource `json:"source"`
+	Text   string            `json:"text"`
+
+	// ToolCallID `source = tool` 时是 `tell_owner` 的调用 id
+	ToolCallID *string `json:"toolCallId,omitempty"`
+}
+
+// MainMessageSource `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+type MainMessageSource string
+
+// MainMessagePage defines model for MainMessagePage.
+type MainMessagePage struct {
+	Items []MainMessage `json:"items"`
+
+	// NextCursor 还有更早的消息时给出，原样传回 `cursor`
+	NextCursor *string `json:"nextCursor,omitempty"`
+
+	// SpeechSince 主线改为「说话是工具调用」（M37）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+	// 之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+	SpeechSince TimestampMs `json:"speechSince"`
+}
+
 // Me defines model for Me.
 type Me struct {
 	Auth struct {
@@ -16050,6 +16102,14 @@ type PutThreadPullParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// ListMainMessagesParams defines parameters for ListMainMessages.
+type ListMainMessagesParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`（不透明）
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ProviderReplyFsJSONBody defines parameters for ProviderReplyFs.
 type ProviderReplyFsJSONBody = interface{}
 
@@ -20369,6 +20429,9 @@ type ServerInterface interface {
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
+	// ListMainMessages 主线发给主人的消息（M37，从新到旧）
+	// (GET /api/v1/threads/{id}/main-messages)
+	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -22895,6 +22958,12 @@ func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, 
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
 func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMainMessages 主线发给主人的消息（M37，从新到旧）
+// (GET /api/v1/threads/{id}/main-messages)
+func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -35366,6 +35435,61 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListMainMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListMainMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMainMessagesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMainMessages(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -36110,6 +36234,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/entries", wrapper.ListThreadEntries)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/main-messages", wrapper.ListMainMessages)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/fork", wrapper.ForkThread)

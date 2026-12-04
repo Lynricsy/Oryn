@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
@@ -124,14 +125,24 @@ func (s *Service) toolUpdateNotes(ctx context.Context, c toolCtx) (any, error) {
 
 // ---- 近况 ----
 
-// mainBrief 生成「主线近况」：备忘全文与活动分支上最近的对话（主人的消息、每个回合说出口的最后一条助手消息；沉默的
-// 回合不取）。回退舍弃的旧分支不算：先只读主会话条目的链路求活动分支，再按 seq 取最近 mainBriefScan 条消息的正文。
+// mainBrief 生成「主线近况」：备忘全文与活动分支上最近的对话（主人的消息、助手发给主人的消息）。回退舍弃的旧分支
+// 不算：先只读主会话条目的链路求活动分支，再按 seq 取最近 mainBriefScan 条消息的正文。助手一侧按发言口径
+// （M37，transcript.Speech）：切换之后每条 tell_owner 与兜底消息各算一条，草稿不取；之前的回合取说出口的最后一条
+// 助手消息，沉默（stay_silent）的回合不取。
 func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error) {
 	notes, err := s.Notes(ctx)
 	if err != nil {
 		return "", err
 	}
-	rows, err := s.mainBriefMessages(ctx, threadID)
+	th, err := s.st.Q.GetThread(ctx, threadID)
+	if err != nil {
+		return "", err
+	}
+	sp, err := bots.Speech(ctx, s.st.Q, th)
+	if err != nil {
+		return "", err
+	}
+	rows, err := s.mainBriefMessages(ctx, th)
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +163,8 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 		turnText, turnTS, silent = "", 0, false
 	}
 	for _, r := range rows {
-		m, ok := transcript.ParseMessage(transcript.Entry{Type: "message", Payload: r.Payload})
+		e := transcript.Entry{Type: "message", EntryID: r.EntryID, TS: r.Ts, Payload: r.Payload}
+		m, ok := transcript.ParseMessage(e)
 		if !ok {
 			continue
 		}
@@ -160,13 +172,18 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 		if r.Ts != nil {
 			ts = *r.Ts
 		}
-		switch m.Role {
-		case "user":
+		switch {
+		case m.Role == "user":
 			flush()
 			if t := strings.TrimSpace(m.Text); t != "" && !transcript.IsAutomatedUserText(t) {
 				items = append(items, item{ts: ts, who: "主人", text: t})
 			}
-		case "assistant":
+		case m.Role == "assistant" && sp.After(e):
+			flush()
+			if t := strings.TrimSpace(sp.Spoken(e, m)); t != "" {
+				items = append(items, item{ts: ts, who: "你", text: t})
+			}
+		case m.Role == "assistant":
 			for _, tc := range m.ToolCalls {
 				if tc.Name == legacyStaySilent {
 					silent = true
@@ -217,11 +234,8 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 }
 
 // mainBriefMessages 返回主线活动分支上最近 mainBriefScan 条 message 条目（按分支顺序）。链路（不带正文）读全，正文只读选中的。
-func (s *Service) mainBriefMessages(ctx context.Context, threadID string) ([]db.Entry, error) {
-	th, err := s.st.Q.GetThread(ctx, threadID)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) mainBriefMessages(ctx context.Context, th db.Thread) ([]db.Entry, error) {
+	threadID := th.ID
 	links, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: math.MaxInt64})
 	if err != nil {
 		return nil, err

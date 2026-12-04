@@ -396,3 +396,41 @@ func TestSearchHistoryFilters(t *testing.T) {
 		assert.Equal(t, []string{"a1", "w1"}, run(q, Params{Kinds: []string{"assistant", "work"}, Before: 250}), q)
 	}
 }
+
+// TestMainSpeechIndex：M37 主线在 speech_since 之后只索引发给主人的话（tell_owner 的 text、兜底锚点的正文），草稿搜不到；
+// 之前的条目与其它线程口径不变；兜底消息晚于条目落库时补进索引。
+func TestMainSpeechIndex(t *testing.T) {
+	f := newFixture(t)
+	f.thread("main", 1)
+	f.thread("w", 2)
+	_, err := f.st.DB.Exec(`UPDATE threads SET kind = 'assistant', main = 1 WHERE id = 'main'`)
+	require.NoError(t, err)
+	_, err = f.st.DB.Exec(`UPDATE bots SET speech_since = 5000 WHERE is_primary = 1`)
+	require.NoError(t, err)
+
+	f.msg("main", "s.jsonl", "a0", "assistant", 1000, "legacy reply alpha")
+	f.msg("main", "s.jsonl", "u1", "user", 5500, "status bravo?")
+	f.msg("main", "s.jsonl", "a1", "assistant", 6000, []map[string]any{
+		{"type": "text", "text": "draft musing bravo"},
+		{"type": "toolCall", "id": "c1", "name": "tell_owner", "arguments": map[string]any{"text": "told charlie"}},
+		{"type": "toolCall", "id": "c2", "name": "bash", "arguments": map[string]any{"text": "bash echo"}},
+	})
+	f.msg("main", "s.jsonl", "a2", "assistant", 7000, "fallback delta")
+	f.msg("w", "s.jsonl", "w1", "assistant", 8000, "work musing")
+
+	assert.Equal(t, []string{"a0"}, entryIDs(f.search("alpha")), "切换之前按正文")
+	assert.Equal(t, []string{"u1"}, entryIDs(f.search("bravo")), "草稿不进索引")
+	assert.Equal(t, []string{"a1"}, entryIDs(f.search("charlie")), "tell_owner 的正文进索引")
+	assert.Empty(t, f.search("echo"), "别的工具参数不进索引")
+	assert.Empty(t, f.search("delta"), "还没兜底送达的正文是草稿")
+	assert.Equal(t, []string{"w1"}, entryIDs(f.search("musing")), "其它线程不受影响")
+
+	anchor, turn := "a2", "u1"
+	_, err = f.st.Q.InsertMainMessage(f.ctx, db.InsertMainMessageParams{
+		ID: "mmsg_1", ThreadID: "main", BotID: "bot_primary", Text: "fallback delta", Source: "fallback",
+		AnchorEntryID: &anchor, TurnKey: &turn, CreatedAt: 7100,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a2"}, entryIDs(f.search("delta")), "兜底送达后补进索引")
+	require.Equal(t, f.count("search_docs"), f.count("search_fts"))
+}

@@ -71,6 +71,8 @@ type ThreadMeta struct {
 	State                  string
 	Archived, Shipped      bool
 	Pulls                  []int64
+	// Speech 是主线的发言口径（M37，bots.Speech）：切换之后助手一侧只取发给主人的消息；nil = 不是主线。
+	Speech *transcript.Speech
 }
 
 // SourceKindOf 把 threads.kind 映射为来源种类：assistant / space → SourceConv，work → SourceThread，其余为空串。
@@ -121,7 +123,7 @@ func Build(meta ThreadMeta, branch []transcript.Entry, redact func(string) strin
 	if redact == nil {
 		redact = func(s string) string { return s }
 	}
-	c := rowCleaner{redact: redact, keepAuto: src == SourceThread}
+	c := rowCleaner{redact: redact, keepAuto: src == SourceThread, speech: meta.Speech}
 	for _, e := range branch {
 		c.add(e)
 	}
@@ -171,11 +173,13 @@ func headContext(meta ThreadMeta, redact func(string) string) string {
 }
 
 // rowCleaner 逐条把活动分支清洗成行：去标签块、脱敏、省略长代码块、截断；空文本丢弃；keepAuto 为假时丢弃自动消息。
-// 相邻的多条助手消息（中间只隔着被丢弃的工具结果、空文本或自动消息）只保留最后一条。逐条喂入，调用方读完一页条目
+// 相邻的多条助手消息（中间只隔着被丢弃的工具结果、空文本或自动消息）只保留最后一条；主线切换之后（speech）助手的
+// 草稿丢弃，相邻的已发送消息依次合并（保留第一条的 seq，从它起重新清洗得到同样的行）。逐条喂入，调用方读完一页条目
 // 即可丢掉原始载荷，内存只随清洗后的行增长。
 type rowCleaner struct {
 	redact   func(string) string
 	keepAuto bool
+	speech   *transcript.Speech
 	rows     []row
 	runes    int // rows 的正文字符总数（重建预算）
 }
@@ -201,7 +205,7 @@ func (c *rowCleaner) add(e transcript.Entry) {
 			r = row{role: roleOwner, text: cleanText(text, c.redact, ownerRunes)}
 		}
 	case "assistant":
-		r = row{role: roleAssistant, text: cleanText(stripTags(m.Text), c.redact, replyRunes)}
+		r = row{role: roleAssistant, text: cleanText(stripTags(c.speech.Spoken(e, m)), c.redact, replyRunes)}
 	default:
 		return
 	}
@@ -211,8 +215,13 @@ func (c *rowCleaner) add(e transcript.Entry) {
 	r.seq, r.ts = e.Seq, e.TS
 	n := utf8.RuneCountInString(r.text)
 	if r.role == roleAssistant && len(c.rows) > 0 && c.rows[len(c.rows)-1].role == roleAssistant {
-		c.runes += n - utf8.RuneCountInString(c.rows[len(c.rows)-1].text)
-		c.rows[len(c.rows)-1] = r
+		last := &c.rows[len(c.rows)-1]
+		if c.speech.After(e) {
+			r.seq, r.text = last.seq, truncRunes(last.text+"\n\n"+r.text, replyRunes)
+			n = utf8.RuneCountInString(r.text)
+		}
+		c.runes += n - utf8.RuneCountInString(last.text)
+		*last = r
 		return
 	}
 	c.rows = append(c.rows, r)

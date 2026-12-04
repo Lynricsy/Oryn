@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -56,19 +57,31 @@ func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) ([]tex
 
 // readMessages 返回活动分支上的 n 条 user / assistant 文本消息（时间正序）：默认最近的 n 条；给了 before 时是
 // seq 小于它的最近 n 条；给了 around 时是以它为中心的 n 条（之前约一半）。单条截到 4000 字符，合计不超过
-// 40000 字符（超出时丢弃离锚点远的一端：默认与 before 丢更早的，around 丢更晚的）。
+// 40000 字符（超出时丢弃离锚点远的一端：默认与 before 丢更早的，around 丢更晚的）。主线的 assistant 消息只取
+// 发给主人的正文（M37，transcript.Speech），草稿不返回。
 func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64) ([]textMessage, error) {
 	branch, err := s.activeBranch(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := bots.Speech(ctx, s.st.Q, t)
 	if err != nil {
 		return nil, err
 	}
 	var all []textMessage
 	for _, e := range branch {
 		m, ok := transcript.ParseMessage(e)
-		if !ok || (m.Role != "user" && m.Role != "assistant") || strings.TrimSpace(m.Text) == "" {
+		if !ok || (m.Role != "user" && m.Role != "assistant") {
 			continue
 		}
-		all = append(all, textMessage{Seq: e.Seq, Role: m.Role, Text: truncRunes(m.Text, maxMessageRunes)})
+		text := m.Text
+		if m.Role == "assistant" {
+			text = sp.Spoken(e, m)
+		}
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		all = append(all, textMessage{Seq: e.Seq, Role: m.Role, Text: truncRunes(text, maxMessageRunes)})
 	}
 	size := func(m textMessage) int { return len([]rune(m.Text)) }
 	if around != nil {

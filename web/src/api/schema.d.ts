@@ -1252,6 +1252,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/main-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 主线发给主人的消息（M37，从新到旧）
+         * @description 主线（`main: true`）里经 `tell_owner` 发出、以及主人亲发的回合以纯文本结束时兜底送达的消息，按时间从新到旧分页；
+         *     客户端据此（与 `speechSince`）区分气泡与幕后。其它线程返回空列表。线程不存在 → 404 `not_found`。
+         */
+        get: operations["listMainMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/fork": {
         parameters: {
             query?: never;
@@ -10520,6 +10543,32 @@ export interface components {
             lastSeq: number;
             hasMore: boolean;
         };
+        MainMessagePage: {
+            items: components["schemas"]["MainMessage"][];
+            /** @description 还有更早的消息时给出，原样传回 `cursor` */
+            nextCursor?: string;
+            /**
+             * @description 主线改为「说话是工具调用」（M37）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+             *     之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+             */
+            speechSince: components["schemas"]["TimestampMs"];
+        };
+        /** @description 主线里发给主人的一条消息（M37） */
+        MainMessage: {
+            /** @description `mmsg_` 前缀 */
+            id: string;
+            text: string;
+            /**
+             * @description `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+             * @enum {string}
+             */
+            source: "tool" | "fallback";
+            /** @description `source = tool` 时是 `tell_owner` 的调用 id */
+            toolCallId?: string;
+            /** @description `source = fallback` 时是承载正文的 assistant 条目 id */
+            anchorEntryId?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+        };
         Orb: {
             id: components["schemas"]["OrbId"];
             providerId: components["schemas"]["ProviderId"];
@@ -16388,6 +16437,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMainMessages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description 上一页的 `nextCursor`（不透明） */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 消息页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MainMessagePage"];
                 };
             };
             default: components["responses"]["Error"];

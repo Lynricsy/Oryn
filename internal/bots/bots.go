@@ -9,6 +9,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/identity"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // Config 是 Service 的可选参数。
@@ -65,4 +66,24 @@ func (s *Service) SetPrimaryIdentity(ctx context.Context, p identity.Profile) (i
 		s.cfg.IdentityChanged()
 	}
 	return p, nil
+}
+
+// Speech 返回线程的发言口径（transcript.Speech）：主线以主 Bot 的 speech_since 与兜底锚点构造，其它线程为 nil。
+func Speech(ctx context.Context, q *db.Queries, t db.Thread) (*transcript.Speech, error) {
+	if t.Main != 1 {
+		return nil, nil
+	}
+	b, err := q.GetPrimaryBot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	anchors, err := q.ListMainMessageAnchors(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	sp := &transcript.Speech{Since: b.SpeechSince, Anchors: make(map[string]bool, len(anchors))}
+	for _, a := range anchors {
+		sp.Anchors[a] = true
+	}
+	return sp, nil
 }

@@ -27,15 +27,15 @@ SELECT 'bot_primary', o.assistant_name, o.assistant_avatar_icon, o.assistant_ava
        CAST(strftime('%s', 'now') AS INTEGER) * 1000
 FROM (SELECT 1) LEFT JOIN owner o ON o.id = 1;
 
--- 主线里已发送给主人的消息：主线气泡、未读、推送、近况、主人记忆、搜索与「在新对话中继续」的唯一来源。
--- source：tool = tell_owner；fallback = 主人亲发的回合以纯文本结束时的兜底（anchor_entry_id 指向那条 assistant 条目）；
--- legacy = 切换之前的回合按旧规则回填。
+-- 主线（speech_since 之后）已发送给主人的消息：主线气泡、未读、推送与「在新对话中继续」的来源。
+-- source：tool = tell_owner；fallback = 主人亲发的回合以纯文本结束时的兜底（anchor_entry_id 指向那条 assistant 条目）。
+-- speech_since 之前的回合不回填：各读取方按旧规则（正文即回复）读转录。
 CREATE TABLE main_messages (
     id              TEXT    PRIMARY KEY,                 -- mmsg_<ULID>
     thread_id       TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
     bot_id          TEXT    NOT NULL REFERENCES bots (id),
     text            TEXT    NOT NULL,
-    source          TEXT    NOT NULL CHECK (source IN ('tool', 'fallback', 'legacy')),
+    source          TEXT    NOT NULL CHECK (source IN ('tool', 'fallback')),
     tool_call_id    TEXT,
     anchor_entry_id TEXT,
     turn_key        TEXT,                                -- 开启回合链的 user 条目 id（尽力而为）
@@ -44,7 +44,6 @@ CREATE TABLE main_messages (
 CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at, id);
 CREATE UNIQUE INDEX main_messages_tool ON main_messages (thread_id, tool_call_id) WHERE source = 'tool';
 CREATE UNIQUE INDEX main_messages_fallback ON main_messages (thread_id, turn_key) WHERE source = 'fallback';
-CREATE UNIQUE INDEX main_messages_anchor ON main_messages (thread_id, anchor_entry_id) WHERE source = 'legacy';
 
 -- Bot 自己写的技能，按版本保存：每个 (bot, name) 的最大 version 是现行版本，content 为空串表示已删除（墓碑）。
 CREATE TABLE bot_skills (
@@ -60,7 +59,6 @@ CREATE TABLE bot_skills (
 
 -- +goose Down
 DROP TABLE bot_skills;
-DROP INDEX main_messages_anchor;
 DROP INDEX main_messages_fallback;
 DROP INDEX main_messages_tool;
 DROP INDEX main_messages_thread;
