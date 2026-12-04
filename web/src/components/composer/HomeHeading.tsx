@@ -85,12 +85,14 @@ export function HomeHeading({
 		<h1 className={className}>
 			{before}
 			{who && (
+				// 姓名组不折行；超长名字截断，不撑出首页（横向 overflow-hidden 会把它裁掉）
 				<span
 					data-testid="home-heading-who"
-					className="mx-1 inline-flex items-center gap-1.5 whitespace-nowrap align-middle"
+					title={who.name}
+					className="mx-1 inline-flex max-w-[calc(100%-0.5rem)] items-center gap-1.5 whitespace-nowrap align-middle"
 				>
 					{who.face}
-					{who.name}
+					<span className="min-w-0 truncate">{who.name}</span>
 				</span>
 			)}
 			{after}
