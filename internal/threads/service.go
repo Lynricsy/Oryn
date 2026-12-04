@@ -469,6 +469,9 @@ type thread struct {
 	// oryn_select_model{role:"default"} + set_thinking_level），持久化在 threads.startup_frames 中，
 	// 在下次 onReadyLocked 优先于普通队列下发并在确认后清除（不进入 queue、不阻塞静止停机、不唤醒离线主线）。
 	pendingModelSync []json.RawMessage
+	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
+	// 不进 queue、不挡静止闸门，搬迁结束时经 releaseHeldLocked / returnHeldLocked 放出。
+	swapHeld []*heldCmd
 }
 
 // msgSlot 是消息顺序队列里的一个位置。ready 之前 frame 为 nil；ready 且 frame 为 nil 表示该消息已失败
@@ -512,14 +515,28 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		return nil, err
 	}
 	t = newThread(row)
-	if startup := s.pendingStartup(ctx, row); len(startup) > 0 {
+	if startup, released, held := s.pendingStartup(ctx, row); len(startup)+len(released)+len(held) > 0 {
 		// 线程尚未对外可见：在登记前排好已受理的首批命令，保证它们先于任何其它命令下发；
 		// 主线纯模型/档位复位帧挂到 pendingModelSync，在下次 onReadyLocked 优先下发而不唤醒离线主线。
+		// 其后是已放出的暂持帧；暂持中的帧在搬迁仍未结束时继续暂持，否则立即放出（搬迁在控制面停机期间已结束）。
 		t.mu.Lock()
 		if t.main && isModelSyncFrames(startup) {
 			t.pendingModelSync = startup
-		} else {
+		} else if len(startup) > 0 {
 			s.queueStartupLocked(t, startup)
+		}
+		for _, f := range released {
+			s.queueReleasedLocked(t, f, nil, false)
+		}
+		for _, f := range held {
+			t.swapHeld = append(t.swapHeld, &heldCmd{frame: f})
+		}
+		if len(held) > 0 {
+			if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
+				slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
+			} else if !active {
+				s.releaseHeldLocked(ctx, t)
+			}
 		}
 		t.mu.Unlock()
 	}

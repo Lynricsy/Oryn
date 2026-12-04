@@ -404,3 +404,15 @@ swap:
   - `SetSwapOpToOrb`、`MarkFromReleased` 也是 `:execrows`；`ListExpiredRetainedOrbs(now)` 返回整行（`retain_until IS NULL` 视为不保留、立即到期），只列 `from_orb_id` 非空的 `done` 行。
   - `ListSwapOpThreads` 只返回 `thread_id`；`ThreadSwappedAway` 返回 `bool`。
 - `internal/store/swap_ops_migration_test.go` 覆盖 up / down / up 往返（带数据）、两条部分唯一索引、阶段条件推进、改绑 CAS、豁免判定、保留期到期与级联删除；`store_test.go` 的表清单加两张表。
+
+### S3 暂持输入与 `startup_after`
+
+- 新文件 `internal/threads/swaphold.go`：`CodeOrbSwapping`（`orb_swapping`，API 映射留给 S7）、`swapGateLocked`（在 `t.mu` 内按 `GetActiveSwapOpByOrb` 判定，与 `TryQuiesce` 的提交互斥）、`holdLocked`、`advanceHeldLocked`，以及给 S6 的两个 helper：`releaseHeldLocked`（改绑后放出，调用方随后重算状态并 `scheduleStart`）与 `returnHeldLocked`（失败 / 取消时放回原 orb，必要时唤醒）。暂持的内存部分挂在 `t.swapHeld`（`heldCmd{frame, p}`），Deliver 的 `cancel` 能撤回暂持中的投递。
+- 命令分类：只读查询、`steer`、`abort` 放行；`prompt` / `follow_up` / `abort_and_prompt`（含带附件的，`commandWithAttachments` 同样过闸）与 `Deliver` 暂持；其余（含 `bash`、`SetModel` 的 `set_model`）返回 `orb_swapping`。
+- **与计划的出入**（共享契约的细化，S6 与 M39 照此使用）：
+  - 计划的规则「含 prompt 且消息数 > `startup_after` 即已送达」对**暂持中**的帧不成立：受理时线程可能仍在回合中，之后入库的消息会让控制面重启后误判暂持的输入已送达而丢掉。所以 `startup_frames` 里的暂持帧带 Oryn 扩展字段 `orynHeld`（`true` = 暂持中、从未下发；`false` = 已放出），下发前删除。`pendingStartup` 按标记分三类：无标记的首批命令规则不变（含 prompt 且已有消息 → 整批丢弃）；已放出的帧在消息数 > `startup_after` 时只丢弃**第一条**消息（及其前的帧）并把 `startup_after` 推进到当前值，其余照常下发；暂持中的帧一律保留，搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
+  - 放出（release / return）时把库里的标记改为 `false`，`startup_after` 记为当时的消息数；`holdLocked` 仍按计划在列为空时写 `startup_after`。
+  - 首批命令得到确认时原来整列清空，现在只移除无标记的帧（`clearStartupBatchLocked`），同列里的暂持帧保留。
+  - 已放出的消息若带附件：按受理顺序排在已受理消息之后投递，失败时仍发送并在消息末尾注明（同首条提示词），因此 `startDeliveryLocked` 多了 `front` 参数。
+  - 已知近似：已放出的多条消息在 agent 就绪时一并下发，若重启发生在第 1 条确认之后、它的消息入库之前，第 2 条可能被判为已送达（它此时已在 omp 的队列里，实际不会丢）。
+- 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留）与 `TestPendingStartup*`（暂持帧不受消息数影响、已放出帧的送达判定、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。

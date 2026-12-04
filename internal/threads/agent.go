@@ -1524,6 +1524,23 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		return nil, errf("no_orb", "thread has no orb")
 	}
 	orbID := t.orbID
+	if hold, err := s.swapGateLocked(ctx, t, cmdType); err != nil {
+		t.mu.Unlock()
+		return nil, err
+	} else if hold {
+		// 搬迁期间暂持（见 swaphold.go）：不下发、不唤醒，搬迁结束时按受理顺序放出
+		p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts}
+		if err := s.holdLocked(ctx, t, frame, nil, p); err != nil {
+			t.mu.Unlock()
+			return nil, err
+		}
+		if origin == originUser {
+			s.clearUnreadLocked(ctx, t)
+			s.observer().Seen(t.id)
+		}
+		t.mu.Unlock()
+		return p, nil
+	}
 	if passiveCommand(cmdType) {
 		err := s.passiveLocked(t, line, &pendingCmd{cmdType: cmdType, reply: reply})
 		t.mu.Unlock()
@@ -1730,7 +1747,19 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		t.mu.Unlock()
 		return err
 	}
-	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts}, false, s.cfg.CallTimeout); err != nil {
+	if hold, err := s.swapGateLocked(ctx, t, cmdType); err != nil {
+		t.mu.Unlock()
+		return err
+	} else if hold {
+		err := s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts})
+		if err == nil {
+			s.clearUnreadLocked(ctx, t)
+			s.observer().Seen(t.id)
+		}
+		t.mu.Unlock()
+		return err
+	}
+	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts}, false, false, s.cfg.CallTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
@@ -1778,11 +1807,11 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 	}
 }
 
-// startDeliveryLocked 在消息顺序队列里占位、登记一次在途投递并在后台执行。fallback 为真（新建线程的首条提示词，
-// 没有发起方可回复）时占最前的位置，投递失败仍发送命令，message 末尾注明失败原因。调用方持有 t.mu。
+// startDeliveryLocked 在消息顺序队列里占位（front 时占最前）、登记一次在途投递并在后台执行。fallback 为真（新建线程的
+// 首条提示词、放出的暂持消息，没有可以同步报错的发起方）时投递失败仍发送命令，message 末尾注明失败原因。调用方持有 t.mu。
 // 不在这里清 settled：在途投递由 deliveries 阻止静止，命令入队 / 下发时各自维护 settled。
-func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback bool, wait time.Duration) error {
-	sl, err := s.reserveMsgLocked(t, fallback)
+func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback, front bool, wait time.Duration) error {
+	sl, err := s.reserveMsgLocked(t, front)
 	if err != nil {
 		return err
 	}
