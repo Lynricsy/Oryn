@@ -117,6 +117,22 @@ export const providers: Provider[] = [
 		leaseUntil: NOW + 45_000,
 		createdAt: NOW - 30 * 24 * HOUR,
 	},
+	// 第二个 provider（M39）：更换 Orb 对话框里的跨 provider 分支
+	{
+		id: "prov_01JD39000000000000000FCVM",
+		name: "fc",
+		driver: "firecracker",
+		capabilities: { freeze: true, snapshot: true },
+		orbTypes: [
+			{ name: "fc-medium", cpus: 4, memoryMB: 8192 },
+			{ name: "fc-xlarge", cpus: 16, memoryMB: 32768 },
+		],
+		defaultType: "fc-medium",
+		online: true,
+		instanceId: "inst-mock-fc",
+		leaseUntil: NOW + 45_000,
+		createdAt: NOW - 10 * 24 * HOUR,
+	},
 ];
 
 export function makeOrb(
@@ -244,6 +260,19 @@ export const ENV_THREADS = {
 	slowSetup: "T-0193a1b2-0000-7000-8000-00000000a003",
 	missingConfig: "T-0193a1b2-0000-7000-8000-00000000a009",
 	orbFailed: "T-0193a1b2-0000-7000-8000-00000000a005",
+} as const;
+
+/**
+ * 工作区回收（M39）的线程：orb 即将被保存并释放（已停机，到期提示已到）、工作区已保存（orb 已删除，发消息即恢复）、
+ * 上一次恢复失败（备份仍在，可重试）。
+ */
+export const M39_IDS = {
+	reclaimSoon: "T-0193a1b2-0000-7000-8000-0000000039a1",
+	reclaimSoonOrb: "orb-01jd39m39000000000000soon",
+	saved: "T-0193a1b2-0000-7000-8000-0000000039a2",
+	restoreFailed: "T-0193a1b2-0000-7000-8000-0000000039a3",
+	savedArchive: "wsa_01JD39WSA00000000000000001",
+	failedArchive: "wsa_01JD39WSA00000000000000002",
 } as const;
 
 function setupRun(
@@ -733,6 +762,12 @@ export const orbEnv: Record<string, Partial<Orb>> = {
 		projectId: undefined,
 		coordinator: true,
 	},
+	[M39_IDS.reclaimSoonOrb]: {
+		state: "stopped",
+		stateChangedAt: NOW - 4 * 24 * HOUR,
+		reclaimAt: NOW + 2 * 24 * HOUR,
+		reclaimNoticeAt: NOW - 24 * HOUR,
+	},
 };
 
 // ---------------------------------------------------------------- 项目快照与预热池（M11a）
@@ -1182,6 +1217,49 @@ export const threads: Thread[] = [
 		projectId: projects[1]?.id,
 		orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1e9",
 		lastMessageAt: NOW - 20 * MIN,
+	}),
+	thread({
+		id: M39_IDS.reclaimSoon,
+		title: "🧹 LINT: 统一 biome 规则",
+		projectId: projects[0]?.id,
+		orbId: M39_IDS.reclaimSoonOrb,
+		lastMessageAt: NOW - 5 * 24 * HOUR,
+		updatedAt: NOW - 5 * 24 * HOUR,
+	}),
+	thread({
+		id: M39_IDS.saved,
+		title: "📦 DEPS: 升级 Vite 与插件",
+		projectId: projects[0]?.id,
+		lastMessageAt: NOW - 9 * 24 * HOUR,
+		updatedAt: NOW - 2 * 24 * HOUR,
+		workspace: {
+			state: "saved",
+			archiveId: M39_IDS.savedArchive,
+			savedAt: NOW - 2 * 24 * HOUR,
+			sizeBytes: 1_288_490_189,
+		},
+	}),
+	thread({
+		id: M39_IDS.restoreFailed,
+		title: "🗺️ MAP: 离线地图瓦片缓存",
+		projectId: projects[0]?.id,
+		lastMessageAt: NOW - 12 * 24 * HOUR,
+		updatedAt: NOW - 30 * MIN,
+		state: "error",
+		error: {
+			kind: "agent_failed",
+			reason: "restore_failed: import_failed: 导入时磁盘空间不足",
+		},
+		workspace: {
+			state: "restore_failed",
+			archiveId: M39_IDS.failedArchive,
+			savedAt: NOW - 5 * 24 * HOUR,
+			sizeBytes: 3_650_722_201,
+			expiresAt: NOW + 25 * 24 * HOUR,
+			errorCode: "import_failed",
+			error:
+				"write /home/user/workspace/repo/data/tiles.mbtiles: no space left on device",
+		},
 	}),
 	thread({
 		id: DESKTOP_THREADS.takenOver,

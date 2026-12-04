@@ -664,17 +664,28 @@ async function mutateSwap(
 	return swap;
 }
 
-/** 把 orb 换成同 provider 的另一种类型（202，进度见 `Orb.swap`）；`provider` 省略 = 来源的 provider。 */
+/**
+ * 把 orb 换成另一种类型（202，进度见 `Orb.swap`）。`provider` 省略 = 来源的 provider（M37 快照热换）；
+ * 给出且与来源不同 = 跨 provider 热换（M39 `transfer`：导出工作区、在目标 provider 建 orb 后导入）。
+ */
 export function useSwapOrb() {
 	return useMutation({
-		mutationFn: ({ orb, type }: { orb: Orb; type: string }) =>
+		mutationFn: ({
+			orb,
+			type,
+			provider,
+		}: {
+			orb: Orb;
+			type: string;
+			provider?: string;
+		}) =>
 			mutateSwap(
 				orb,
 				() =>
 					unwrap(
 						api.POST("/api/v1/orbs/{id}/swap", {
 							params: { path: { id: orb.id } },
-							body: { type },
+							body: provider ? { type, provider } : { type },
 						}),
 					),
 				(o, swap) => ({ ...o, swap }),

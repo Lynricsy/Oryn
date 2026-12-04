@@ -902,7 +902,9 @@
 			"swapping": "This orb is already changing size"
 		},
 		"title": "Change orb",
-		"intro": "Move the whole orb to another size from the same provider: Oryn snapshots it, creates an orb of the new size from the snapshot, and keeps the disk as it is.",
+		"intro": "Move the whole orb to another size. Within the same provider, Oryn snapshots it, creates an orb of the new size from the snapshot, and keeps the disk as it is. You can also move to another provider.",
+		"introCross": "Moving to another provider: Oryn exports the workspace, creates an orb on the target provider, imports it and verifies the sessions, then switches the threads over.",
+		"crossProvider": "Other provider",
 		"current": "Current size",
 		"target": "Change to",
 		"currentBadge": "Current",
@@ -919,27 +921,46 @@
 			"browser": "The desktop browser closes and reopens on the new orb (the profile is saved first).",
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
+		"lostTitle": "What doesn't move to another provider",
+		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, each thread's session, and ~/orb-backup/.",
+		"lost": {
+			"ignored": "Files ignored by .gitignore (dependency folders, build output); the new orb's setup or project snapshot provides them again.",
+			"home": "Home-directory files outside ~/workspace (except ~/orb-backup/).",
+			"packages": "System packages and globally installed tools.",
+			"services": "Running service processes and their in-memory state.",
+			"recordings": "Desktop recordings.",
+			"browser": "The browser keeps only its profile archive; open pages and running state are not kept."
+		},
 		"submit": "Change orb",
 		"stage": {
 			"quiesce": "Waiting for turns to finish",
 			"snapshot": "Taking a snapshot",
+			"export": "Exporting the workspace",
 			"create_orb": "Preparing the new orb",
+			"import": "Importing the workspace",
 			"probe": "Verifying",
 			"rebind": "Switching over",
 			"unknown": "In progress"
 		},
 		"progress": "Changing to {{type}} · {{stage}}",
 		"rollbackProgress": "Rolling back · {{stage}}",
+		"transferProgress": "Moving to {{type}} on another provider · {{stage}}",
+		"restoreProgress": "Restoring the workspace · {{stage}}",
 		"cancel": "Cancel",
 		"failed": "Change failed: {{reason}}",
 		"rollbackFailed": "Rollback failed: {{reason}}",
+		"restoreFailed": "Restore failed: {{reason}}",
 		"fail": {
 			"quiesce_timeout": "turns didn't finish in time",
 			"snapshot_failed": "the snapshot failed",
+			"export_failed": "exporting the workspace failed",
 			"create_failed": "the new orb couldn't be created",
+			"import_failed": "importing the workspace failed",
 			"probe_failed": "the sessions couldn't resume on the new orb",
 			"threads_changed": "a new thread joined the orb during the move",
 			"rebind_failed": "switching the threads failed",
+			"quota_exceeded": "workspace backups reached their total limit",
+			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
 			"unknown": "unknown reason"
 		},
 		"retry": "Try again…",
@@ -1572,12 +1593,14 @@
 		"passkey_cloned": "This passkey's signature counter went backwards, so it may have been copied. Verify with another passkey and consider deleting this one.",
 		"orb_swapping": "This orb is changing size. Try again once the swap finishes or is cancelled.",
 		"swap_unsupported": "This orb can't change size (runners, boxes, the assistant's computer, coordinator orbs, sandboxes, warm-pool orbs, or an orb without work threads).",
-		"swap_cross_provider": "You can only switch to a size from the same provider.",
+		"swap_cross_provider": "This server can't move orbs to another provider yet. Pick a size from the same provider.",
 		"swap_same_type": "The orb is already this size.",
 		"swap_fork_pending": "A fork with environment from this orb hasn't finished yet. Try again once it's done.",
 		"swap_not_cancellable": "The snapshot has started, so the swap can't be cancelled anymore.",
 		"swap_no_rollback": "There's no swap to roll back: the retention period ended or the old orb was reclaimed.",
-		"token_limit": "You've reached the limit of 50 active access tokens. Revoke unused ones before creating another."
+		"token_limit": "You've reached the limit of 50 active access tokens. Revoke unused ones before creating another.",
+		"workspace_saved": "The workspace is saved. Send a message to restore it.",
+		"workspace_restoring": "The workspace is being restored. Try again once it's done."
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
@@ -1896,6 +1919,14 @@
 			"hours": "h",
 			"days": "d",
 			"gb": "GB"
+		},
+		"usage": {
+			"title": "Backup usage",
+			"meta_one": "{{count}} backup · {{reclaimable}} environments waiting to be released",
+			"meta_other": "{{count}} backups · {{reclaimable}} environments waiting to be released",
+			"used": "{{used}} / {{limit}}",
+			"unlimited": "no limit",
+			"failure": "Recent failure: {{reason}}"
 		},
 		"on": "on",
 		"off": "off",
@@ -3302,6 +3333,50 @@
 			"exit": "{{script}} exited with code {{code}}",
 			"exitHint": "The error is usually at the end of the log.",
 			"unknownHint": "Check the log for the cause."
+		}
+	},
+	"envBanner": {
+		"reclaimSoon": "This environment will be saved and released from {{time}}; send a message to restore it afterwards",
+		"reclaimSoonHint": "Using this thread postpones the release. Files ignored by .gitignore, home-directory files outside the workspace, system packages and running services are not saved; put anything you need to keep in ~/orb-backup/.",
+		"saved": "Workspace saved — send a message to restore it",
+		"savedDetail": "The orb was idle, so it was saved and released ({{time}}, {{size}}). After restoring onto a new orb, setup reinstalls the ignored dependencies.",
+		"savedExpires": "The backup is kept until {{time}}.",
+		"restoreNow": "Restore now",
+		"restoring": "Restoring the workspace…",
+		"restoringHint": "Held messages are sent automatically once the new orb is ready and the workspace is imported.",
+		"restoreFailed": "Couldn't restore the workspace",
+		"restoreFailedHint": "The backup is still there. Retry, or send another message to retry."
+	},
+	"workspace": {
+		"state": {
+			"saved": "Saved",
+			"restoring": "Restoring",
+			"restore_failed": "Restore failed"
+		},
+		"subtitle": "Workspace backup",
+		"savedAt": "Saved {{time}}",
+		"expiresAt": "Kept until {{time}}",
+		"followsThread": "Kept as long as the thread",
+		"hint": "Send a message to restore onto a new orb. Files ignored by .gitignore and system packages aren't in the backup.",
+		"reclaimAt": "Saved and released at {{time}} if still idle",
+		"held": "Sends after restore",
+		"failedReason": "Reason: {{reason}}",
+		"restoreFail": {
+			"create_failed": "the new orb couldn't be created",
+			"import_failed": "importing the workspace failed",
+			"probe_failed": "the sessions couldn't resume on the new orb",
+			"rebind_failed": "switching the threads failed",
+			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
+			"unknown": "unknown reason"
+		},
+		"failure": {
+			"quota_exceeded": "backups reached their total limit; the orb was kept",
+			"no_sandbox": "no sandbox was available to verify the backup",
+			"export_failed": "exporting the workspace failed",
+			"export_interrupted": "the control plane restarted during the export",
+			"verify_failed": "the restored workspace didn't match the original",
+			"user_activity": "the thread was used while saving, so it was cancelled",
+			"unknown": "unknown reason"
 		}
 	},
 	"alerts": {

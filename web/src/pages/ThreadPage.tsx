@@ -285,9 +285,10 @@ export function ThreadScreen({
 		if (tail !== undefined && leafBefore)
 			loadEarlierUntilLeaf(threadId).catch(() => {});
 	}, [threadId, tail, leafBefore]);
+	// 没有 orb 的线程只读；工作区已保存（M39）的除外：发消息即触发恢复，消息恢复后下发
 	const orbGone = useThread(
 		threadId,
-		(s) => s.snapshotReceived && !s.thread?.orbId,
+		(s) => s.snapshotReceived && !s.thread?.orbId && !s.thread?.workspace,
 	);
 	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
 	const composerDisabled = disabled || (orbGone && !coordinator);

@@ -215,4 +215,28 @@ describe("设置 → 控制面", () => {
 		await waitFor(() => expect(el).toHaveValue(72));
 		expect(patches).toEqual([{ workspace: { reclaimNoticeMs: 604800000 } }]);
 	});
+
+	it("工作区回收下方的备份用量：已用 / 上限、份数、最近失败；上限改成 0 后显示不限", async () => {
+		mount();
+		const usage = await screen.findByTestId("archive-usage");
+		// mock：两份备份 1.2 GB + 3.4 GB，上限 200 GB
+		expect(usage).toHaveTextContent("4.6 GB / 200.0 GB");
+		expect(within(usage).getByRole("meter")).toBeInTheDocument();
+		const group = screen.getByRole("region", { name: "工作区回收" });
+		expect(group).toHaveTextContent("2 份备份 · 0 台环境等待释放");
+		const failures = within(group).getByTestId("archive-failures");
+		expect(failures).toHaveTextContent(
+			"最近失败：验收时恢复出的工作区与原来不一致",
+		);
+		expect(failures).toHaveTextContent("没有可用的沙箱做删盘前验收");
+		await commit("备份总量上限", "0");
+		await waitFor(() =>
+			expect(screen.getByTestId("archive-usage")).toHaveTextContent(
+				"4.6 GB / 不限",
+			),
+		);
+		expect(
+			within(screen.getByTestId("archive-usage")).queryByRole("meter"),
+		).toBeNull();
+	});
 });

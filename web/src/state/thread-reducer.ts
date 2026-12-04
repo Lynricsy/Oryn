@@ -194,11 +194,14 @@ export interface OptimisticQueuedMessage {
 	/** 命令已应答但尚未被权威帧消解时为真；后续权威帧、用户消息落盘或回合结束会清理它。 */
 	settled?: boolean;
 	/**
-	 * orb 搬迁（M37）期间发出、由服务端暂存的消息：显示「搬迁完成后发送」。不会出现在权威队列里，命令应答（放出并下发）
-	 * 后按普通乐观项清理；应答超时或断线时服务端仍持有它，标为 settled，等 user 条目落盘或回合结束清理。
+	 * 由服务端暂存的消息及其原因：`swap` = orb 搬迁（M37）期间发出，显示「搬迁完成后发送」；`restore` = 工作区已保存
+	 * （M39）时发出、随即触发恢复，显示「恢复后发送」。不会出现在权威队列里，命令应答（放出并下发）后按普通乐观项清理；
+	 * 应答超时或断线时服务端仍持有它，标为 settled，等 user 条目落盘或回合结束清理。
 	 */
-	held?: boolean;
+	held?: HeldReason;
 }
+
+export type HeldReason = "swap" | "restore";
 
 export interface CompactionStatus {
 	kind: "auto" | "manual";

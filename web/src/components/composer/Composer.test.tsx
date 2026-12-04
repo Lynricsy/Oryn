@@ -16,6 +16,7 @@ import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
 import type * as ImagesLib from "../../lib/images";
+import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import { ThreadPage } from "../../pages/ThreadPage";
 import { resetComposerDrafts } from "../../state/composer-drafts";
 import {
@@ -24,6 +25,7 @@ import {
 	resetThreadStores,
 } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
+import { QueueBar } from "../thread/QueueBar";
 import { TranscriptContext } from "../transcript/context";
 import { pendingPromptStore } from "../transcript/pending-prompt";
 import { Transcript } from "../transcript/Transcript";
@@ -159,6 +161,54 @@ describe("Composer", () => {
 			await promise;
 		});
 		expect(box().value).toBe("");
+	});
+
+	it("工作区已保存（M39）：消息立即进排队条标「恢复后发送」、输入区清空，命令按恢复的暂存时限等应答", async () => {
+		const { promise, resolve } = deferred<unknown>();
+		cmd.mockImplementation(() => promise);
+		getThreadStore(A)
+			.getState()
+			.patchLocal({
+				thread: {
+					id: A,
+					title: "t",
+					titleSource: "auto",
+					state: "idle",
+					stateChangedAt: 0,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 0,
+					updatedAt: 0,
+					workspace: {
+						state: "saved",
+						archiveId: "wsa_01JD39WSA00000000000000001",
+						savedAt: 0,
+						sizeBytes: 1,
+					},
+				},
+			});
+		wrap(
+			<>
+				<QueueBar threadId={A} />
+				<Composer threadId={A} />
+			</>,
+		);
+		type("升级完跑测试");
+		enter();
+		expect(framesOf("prompt")).toMatchObject([{ message: "升级完跑测试" }]);
+		const call = cmd.mock.calls.find((c) => framesOf("prompt").includes(c[1]));
+		expect(call?.[2]).toBe(RESTORE_HOLD_TIMEOUT_MS);
+		expect(box().value).toBe("");
+		const item = screen
+			.getByText("升级完跑测试")
+			.closest("[data-queue-held]") as HTMLElement;
+		expect(item).toHaveAttribute("data-queue-held", "restore");
+		expect(item).toHaveTextContent("恢复后发送");
+		await act(async () => {
+			resolve({});
+			await promise;
+		});
 	});
 
 	it("发消息前先撤销本线程挂起的视图请求（M33 C5），其余请求不动", async () => {

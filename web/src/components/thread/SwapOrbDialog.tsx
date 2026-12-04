@@ -1,10 +1,12 @@
 /**
- * 更换 orb 规格（M37 热换）：当前规格、同 provider 的可选类型（核数 / 内存；磁盘随快照原样带过去，不展示）、
- * 一起搬的线程（`Orb.threadIds`，含已归档的）与影响清单。提交后关闭，进度在信息面板的 orb 块里显示。
+ * 更换 orb 规格（M37 热换；M39 跨 provider）：当前规格、可选类型（核数 / 内存；同 provider 时磁盘随快照原样带过去，不展示）、
+ * 一起搬的线程（`Orb.threadIds`，含已归档的）与影响清单。类型按 provider 分组：当前 provider 在前，其它在线、未停用的
+ * provider 在后；选中其它 provider 的类型时追加「会丢的东西」清单，请求体带上 `provider`。
+ * 提交后关闭，进度在信息面板的 orb 块里显示。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Orb } from "../../api/client";
+import type { Orb, Provider } from "../../api/client";
 import {
 	useArchivedThreads,
 	useProviders,
@@ -26,6 +28,43 @@ const IMPACT = [
 	{ key: "browser", icon: "globe" },
 	{ key: "rollback", icon: "undo" },
 ] as const satisfies readonly { key: string; icon: IconName }[];
+
+/** 跨 provider 热换只搬工作区归档里的内容（计划第 8 节），这些不随迁。 */
+const LOST = [
+	{ key: "ignored", icon: "eye" },
+	{ key: "home", icon: "folder" },
+	{ key: "packages", icon: "package" },
+	{ key: "services", icon: "restart" },
+	{ key: "recordings", icon: "videoCamera" },
+	{ key: "browser", icon: "globe" },
+] as const satisfies readonly { key: string; icon: IconName }[];
+
+function ItemList({
+	items,
+	testId,
+}: {
+	items: readonly { key: string; icon: IconName; text: string }[];
+	testId?: string;
+}) {
+	return (
+		<ul data-testid={testId} className="flex flex-col gap-1.5">
+			{items.map((it) => (
+				<li
+					key={it.key}
+					className="flex items-start gap-2 text-muted text-xs leading-[18px]"
+				>
+					<Icon
+						name={it.icon}
+						size={13}
+						aria-hidden
+						className="mt-[2px] shrink-0 text-faint"
+					/>
+					{it.text}
+				</li>
+			))}
+		</ul>
+	);
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
 	return (
@@ -81,6 +120,64 @@ function SwapThreads({ orb, threadId }: { orb: Orb; threadId: string }) {
 	);
 }
 
+interface Target {
+	provider: string;
+	type: string;
+}
+
+/** 一个 provider 的可选类型；`current` 为来源 orb 的类型（同 provider 时不可选）。 */
+function TypeGroup({
+	provider,
+	current,
+	target,
+	disabled,
+	heading,
+	onPick,
+}: {
+	provider: Provider;
+	current: string | undefined;
+	target: Target | null;
+	disabled: boolean;
+	heading: ReactNode;
+	onPick: (t: Target) => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<div data-provider={provider.name} className="flex flex-col gap-1.5">
+			{heading}
+			{provider.orbTypes.map((ot) => {
+				const isCurrent = ot.name === current;
+				const checked =
+					target?.provider === provider.id && target.type === ot.name;
+				return (
+					// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
+					<label
+						key={ot.name}
+						className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors duration-150 ${isCurrent ? "cursor-default border-border bg-inset/60 opacity-60" : checked ? "cursor-pointer border-accent bg-accent-soft" : "cursor-pointer border-border bg-panel/60 hover:bg-hover"}`}
+					>
+						<Radio
+							name="orb-type"
+							value={ot.name}
+							checked={checked}
+							disabled={isCurrent || disabled}
+							onChange={() => onPick({ provider: provider.id, type: ot.name })}
+						/>
+						<span className="min-w-0 flex-1 truncate font-medium text-sm">
+							{ot.name}
+						</span>
+						<Badge>{formatOrbCpus(ot.cpus)}</Badge>
+						<Badge>{formatOrbMemory(ot.memoryMB)}</Badge>
+						{typeHasDocker(ot) && <DockerBadge />}
+						{isCurrent && (
+							<Badge tone="accent">{t("orbSwap.currentBadge")}</Badge>
+						)}
+					</label>
+				);
+			})}
+		</div>
+	);
+}
+
 export function SwapOrbDialog({
 	threadId,
 	onClose,
@@ -92,16 +189,36 @@ export function SwapOrbDialog({
 	const orb = useOrbOf(threadId);
 	const providers = useProviders();
 	const swap = useSwapOrb();
-	const [type, setType] = useState<string | null>(null);
+	const [target, setTarget] = useState<Target | null>(null);
 	const blocked = swapBlock(orb);
-	const provider = providers.data?.providers.find(
-		(p) => p.id === orb?.providerId,
+	const all = providers.data?.providers ?? [];
+	const own = all.find((p) => p.id === orb?.providerId);
+	const others = all.filter(
+		(p) =>
+			p.id !== orb?.providerId &&
+			p.online &&
+			p.disabledAt === undefined &&
+			p.orbTypes.length > 0,
 	);
-	const types = provider?.orbTypes ?? [];
+	const ownChoices = own?.orbTypes.some((ot) => ot.name !== orb?.type) ?? false;
+	const cross = target !== null && target.provider !== orb?.providerId;
 	const submit = () => {
-		if (!orb || !type) return;
-		swap.mutate({ orb, type }, { onSuccess: onClose });
+		if (!orb || !target) return;
+		swap.mutate(
+			cross
+				? { orb, type: target.type, provider: target.provider }
+				: { orb, type: target.type },
+			{ onSuccess: onClose },
+		);
 	};
+	const providerHeading = (p: Provider, other: boolean) =>
+		others.length > 0 && (
+			<div className="mt-1 flex items-center gap-1.5 text-faint text-xs first:mt-0">
+				<Icon name="hardDrives" size={12} aria-hidden />
+				<span className="font-medium">{p.name}</span>
+				{other && <Badge tone="warn">{t("orbSwap.crossProvider")}</Badge>}
+			</div>
+		);
 	return (
 		<Dialog
 			open
@@ -113,7 +230,7 @@ export function SwapOrbDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!type || blocked !== null || swap.isPending}
+						disabled={!target || blocked !== null || swap.isPending}
 						onClick={submit}
 					>
 						{swap.isPending ? <Spinner /> : t("orbSwap.submit")}
@@ -121,7 +238,9 @@ export function SwapOrbDialog({
 				</>
 			}
 		>
-			<p className="mb-4 text-muted text-sm">{t("orbSwap.intro")}</p>
+			<p className="mb-4 text-muted text-sm">
+				{t(cross ? "orbSwap.introCross" : "orbSwap.intro")}
+			</p>
 			{blocked && (
 				<div className="mb-4">
 					<Callout tone="warn" icon="alert">
@@ -144,62 +263,60 @@ export function SwapOrbDialog({
 					<Section title={t("orbSwap.target")}>
 						{providers.isPending ? (
 							<Spinner />
-						) : types.every((ot) => ot.name === orb.type) ? (
+						) : !ownChoices && others.length === 0 ? (
 							<p className="text-faint text-sm">{t("orbSwap.noTypes")}</p>
 						) : (
 							<div
 								role="radiogroup"
 								aria-label={t("orbSwap.target")}
-								className="flex flex-col gap-1.5"
+								className="flex flex-col gap-3"
 							>
-								{types.map((ot) => {
-									const current = ot.name === orb.type;
-									return (
-										// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
-										<label
-											key={ot.name}
-											className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors duration-150 ${current ? "cursor-default border-border bg-inset/60 opacity-60" : type === ot.name ? "cursor-pointer border-accent bg-accent-soft" : "cursor-pointer border-border bg-panel/60 hover:bg-hover"}`}
-										>
-											<Radio
-												name="orb-type"
-												value={ot.name}
-												checked={type === ot.name}
-												disabled={current || blocked !== null}
-												onChange={() => setType(ot.name)}
-											/>
-											<span className="min-w-0 flex-1 truncate font-medium text-sm">
-												{ot.name}
-											</span>
-											<Badge>{formatOrbCpus(ot.cpus)}</Badge>
-											<Badge>{formatOrbMemory(ot.memoryMB)}</Badge>
-											{typeHasDocker(ot) && <DockerBadge />}
-											{current && (
-												<Badge tone="accent">{t("orbSwap.currentBadge")}</Badge>
-											)}
-										</label>
-									);
-								})}
+								{own && (
+									<TypeGroup
+										provider={own}
+										current={orb.type}
+										target={target}
+										disabled={blocked !== null}
+										heading={providerHeading(own, false)}
+										onPick={setTarget}
+									/>
+								)}
+								{others.map((p) => (
+									<TypeGroup
+										key={p.id}
+										provider={p}
+										current={undefined}
+										target={target}
+										disabled={blocked !== null}
+										heading={providerHeading(p, true)}
+										onPick={setTarget}
+									/>
+								))}
 							</div>
 						)}
 					</Section>
+					{cross && (
+						<Section title={t("orbSwap.lostTitle")}>
+							<p className="mb-1.5 text-faint text-xs">
+								{t("orbSwap.lostHint")}
+							</p>
+							<ItemList
+								testId="swap-lost"
+								items={LOST.map((it) => ({
+									...it,
+									text: t(`orbSwap.lost.${it.key}`),
+								}))}
+							/>
+						</Section>
+					)}
 					<SwapThreads orb={orb} threadId={threadId} />
 					<Section title={t("orbSwap.impactTitle")}>
-						<ul className="flex flex-col gap-1.5">
-							{IMPACT.map((it) => (
-								<li
-									key={it.key}
-									className="flex items-start gap-2 text-muted text-xs leading-[18px]"
-								>
-									<Icon
-										name={it.icon}
-										size={13}
-										aria-hidden
-										className="mt-[2px] shrink-0 text-faint"
-									/>
-									{t(`orbSwap.impact.${it.key}`)}
-								</li>
-							))}
-						</ul>
+						<ItemList
+							items={IMPACT.map((it) => ({
+								...it,
+								text: t(`orbSwap.impact.${it.key}`),
+							}))}
+						/>
 					</Section>
 				</>
 			)}

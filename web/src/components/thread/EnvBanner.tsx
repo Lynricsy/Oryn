@@ -1,6 +1,7 @@
 /**
  * orb 环境（计划 I.7）：输入坞托盘里的提示条、setup / resume 日志对话框、信息面板「环境」入口行
  * （行右侧是最近 setup / resume 的结果标签，展开后是快照来源与运行记录）。
+ * M39：工作区即将释放、已保存（发消息即恢复）、恢复失败三种提示条。
  * 提示条的选择与提示词在 `lib/env-banner.ts`。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,21 +14,29 @@ import {
 	buildEnvPrompt,
 	dismissBanner,
 	type EnvBanner as EnvBannerData,
-	type FailureBanner,
 	isFailureBanner,
 	loadDismissed,
 	onDismissedChange,
+	type RunBanner,
 	type SetupRun,
 	selectEnvBanner,
 } from "../../lib/env-banner";
-import { formatDuration, formatRelative } from "../../lib/format";
+import {
+	formatBytes,
+	formatDateTime,
+	formatDuration,
+	formatRelative,
+	formatShortDateTime,
+} from "../../lib/format";
 import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
 } from "../../lib/setup-diagnosis";
+import { restoreFailKey } from "../../lib/workspace-archive";
 import {
 	createThread,
 	fetchSetupRunLog,
+	restoreThreadWorkspace,
 	wakeThread,
 } from "../../state/actions";
 import { useThread } from "../../state/stores";
@@ -48,7 +57,17 @@ import {
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
-type AgentBanner = Exclude<EnvBannerData, FailureBanner>;
+/** 到某一时刻重渲染一次（提示条的「即将释放」到点出现）；超过 setTimeout 上限的不排。 */
+function useRenderAt(at: number | undefined) {
+	const [, tick] = useState(0);
+	useEffect(() => {
+		if (at === undefined) return;
+		const delay = at - Date.now();
+		if (delay <= 0 || delay > 2 ** 31 - 1) return;
+		const id = setTimeout(() => tick((n) => n + 1), delay);
+		return () => clearTimeout(id);
+	}, [at]);
+}
 
 /** 线程所属项目：`id` 直接取线程 / orb 上的（总能拿到），`project` 要等项目列表加载。 */
 function useProjectOf(threadId: string) {
@@ -143,7 +162,7 @@ function useStartEnvThread(threadId: string) {
 	const navigate = useNavigate();
 	const orbId = useOrbOf(threadId)?.id;
 	const { id: projectId, project } = useProjectOf(threadId);
-	return async (banner: AgentBanner) => {
+	return async (banner: RunBanner) => {
 		let log = "";
 		if (banner.kind !== "missing_config" && orbId) {
 			const runId = banner.run.id;
@@ -182,35 +201,50 @@ function useStartEnvThread(threadId: string) {
 const TONE = {
 	err: "bg-err/5",
 	warn: "bg-warn/8",
+	info: "bg-accent/6",
+} as const;
+
+const ICON_TONE = {
+	err: "text-err",
+	warn: "text-warn",
+	info: "text-accent",
 } as const;
 
 /** 托盘里的一节：无边框无圆角，带色调底（作为托盘第一节时随托盘圆角）。 */
 function BannerShell({
 	tone,
+	icon,
 	title,
 	detail,
 	actions,
 	onDismiss,
+	kind,
 }: {
 	tone: keyof typeof TONE;
+	/** 换掉默认的警示图标（例如恢复中的转圈） */
+	icon?: ReactNode;
 	title: ReactNode;
 	detail?: ReactNode;
-	actions: ReactNode;
+	actions?: ReactNode;
 	onDismiss?: () => void;
+	kind: EnvBannerData["kind"];
 }) {
 	const { t } = useTranslation();
 	return (
 		<div
 			role={tone === "err" ? "alert" : "status"}
 			data-testid="env-banner"
+			data-kind={kind}
 			className={`flex gap-2.5 px-3.5 py-2.5 text-sm first:rounded-t-[calc(var(--r-xl)-1px)] ${TONE[tone]}`}
 		>
-			<Icon
-				name="alert"
-				size={16}
-				weight="fill"
-				className={`mt-0.5 shrink-0 ${tone === "err" ? "text-err" : "text-warn"}`}
-			/>
+			{icon ?? (
+				<Icon
+					name="alert"
+					size={16}
+					weight="fill"
+					className={`mt-0.5 shrink-0 ${ICON_TONE[tone]}`}
+				/>
+			)}
 			<div className="min-w-0 flex-1">
 				<div className="font-medium">{title}</div>
 				{/* 失败时是「原因 + 建议」两句，窄屏各占两行：留 4 行 */}
@@ -219,9 +253,11 @@ function BannerShell({
 						{detail}
 					</div>
 				)}
-				<div className="mt-2 flex flex-wrap items-center gap-1.5">
-					{actions}
-				</div>
+				{actions && (
+					<div className="mt-2 flex flex-wrap items-center gap-1.5">
+						{actions}
+					</div>
+				)}
 			</div>
 			{onDismiss && (
 				<IconButton
@@ -258,6 +294,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 	const failedRun = banner?.kind === "run_failed" ? banner.run : undefined;
 	const failedLog = useRunLog(orb?.id, failedRun);
 	const diag = useDiagnosisText(failedRun, failedLog.data);
+	useRenderAt(orb?.reclaimNoticeAt);
 	if (!banner) return null;
 
 	const act = async (key: string, fn: () => Promise<void>) => {
@@ -276,6 +313,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 		// agent 没能启动时同样走 wake：orb 就绪时它直接重新 agent.start（例如 runner 改了服务目录之后）
 		return (
 			<BannerShell
+				kind={banner.kind}
 				tone="err"
 				title={t(
 					banner.kind === "orb_failed" ? "env.orbFailed" : "env.agentFailed",
@@ -295,6 +333,112 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<ErrorText error={error} />
 					</>
 				}
+			/>
+		);
+	}
+
+	const restore = (label: string, variant?: "primary") => (
+		<>
+			<Button
+				size="sm"
+				variant={variant}
+				icon="restart"
+				disabled={pending !== null}
+				onClick={() =>
+					void act("restore", async () => {
+						await restoreThreadWorkspace(threadId);
+					})
+				}
+			>
+				{pending === "restore" ? <Spinner size={12} /> : null}
+				{label}
+			</Button>
+			<ErrorText error={error} />
+		</>
+	);
+
+	if (banner.kind === "restore_failed") {
+		const ws = banner.workspace;
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone="err"
+				title={t("envBanner.restoreFailed")}
+				detail={
+					<>
+						<div className="text-muted" title={ws.error}>
+							{t("workspace.failedReason", {
+								reason: t(
+									`workspace.restoreFail.${restoreFailKey(ws.errorCode)}`,
+								),
+							})}
+						</div>
+						<div className="text-faint">{t("envBanner.restoreFailedHint")}</div>
+					</>
+				}
+				actions={restore(t("env.retry"), "primary")}
+			/>
+		);
+	}
+
+	if (banner.kind === "workspace_saved") {
+		const ws = banner.workspace;
+		if (ws.state === "restoring")
+			return (
+				<BannerShell
+					kind={banner.kind}
+					tone="info"
+					icon={
+						<span className="mt-0.5 inline-flex w-4 shrink-0 justify-center text-accent">
+							<Spinner size={14} />
+						</span>
+					}
+					title={t("envBanner.restoring")}
+					detail={t("envBanner.restoringHint")}
+				/>
+			);
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone="info"
+				icon={
+					<Icon
+						name="archive"
+						size={16}
+						weight="fill"
+						className="mt-0.5 shrink-0 text-accent"
+					/>
+				}
+				title={t("envBanner.saved")}
+				detail={
+					<span title={formatDateTime(ws.savedAt)}>
+						{t("envBanner.savedDetail", {
+							time: formatRelative(ws.savedAt),
+							size: formatBytes(ws.sizeBytes),
+						})}
+						{ws.expiresAt !== undefined &&
+							` ${t("envBanner.savedExpires", { time: formatShortDateTime(ws.expiresAt) })}`}
+					</span>
+				}
+				actions={restore(t("envBanner.restoreNow"))}
+			/>
+		);
+	}
+
+	if (banner.kind === "reclaim_soon") {
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone="warn"
+				title={
+					<span title={formatDateTime(banner.reclaimAt)}>
+						{t("envBanner.reclaimSoon", {
+							time: formatShortDateTime(banner.reclaimAt),
+						})}
+					</span>
+				}
+				detail={t("envBanner.reclaimSoonHint")}
+				onDismiss={() => dismissBanner(threadId, banner.key)}
 			/>
 		);
 	}
@@ -329,6 +473,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				: t("env.missingHint");
 	return (
 		<BannerShell
+			kind={banner.kind}
 			tone={banner.kind === "run_failed" ? "err" : "warn"}
 			title={title}
 			detail={detail}

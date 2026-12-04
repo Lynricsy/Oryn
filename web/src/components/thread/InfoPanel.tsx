@@ -23,10 +23,12 @@ import {
 } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import {
+	formatBytes,
 	formatDateTime,
 	formatOrbCpus,
 	formatOrbMemory,
 	formatPercent,
+	formatRelative,
 	formatShortDateTime,
 	formatTokens,
 	formatUptime,
@@ -41,9 +43,10 @@ import {
 	swapStageKey,
 } from "../../lib/orb-swap";
 import { isCoordinatorThread } from "../../lib/thread-kind";
+import { restoreFailKey } from "../../lib/workspace-archive";
 import type { ResponseData, TodoItem, TodoPhase } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import { wakeThread } from "../../state/actions";
+import { restoreThreadWorkspace, wakeThread } from "../../state/actions";
 import {
 	agentQueryable,
 	getThreadStore,
@@ -479,6 +482,7 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 /**
  * orb 块里的热换（M37）提示行：搬迁进行中显示阶段（等待回合结束时可取消）；失败显示原因与「再试一次…」；
  * 这台 orb 是一次热换的目标、旧 orb 仍保留时显示回滚期限与「回滚…」。未知的种类 / 阶段按通用文案显示。
+ * M39：跨 provider（`transfer`）与从备份恢复（`restore`）各有进度文案；恢复失败的重试在线程的工作区提示里，这里不给入口。
  */
 export function SwapNotice({ orb }: { orb: Orb }) {
 	const { t } = useTranslation();
@@ -488,7 +492,21 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 		orb.rollback ? s.orbs[orb.rollback.fromOrbId]?.type : undefined,
 	);
 	const swap = orb.swap;
-	const isRollback = swap?.kind === "rollback";
+	const kind: string | undefined = swap?.kind;
+	const isRollback = kind === "rollback";
+	const isRestore = kind === "restore";
+	const progressKey = isRollback
+		? "orbSwap.rollbackProgress"
+		: isRestore
+			? "orbSwap.restoreProgress"
+			: kind === "transfer"
+				? "orbSwap.transferProgress"
+				: "orbSwap.progress";
+	const failedKey = isRollback
+		? "orbSwap.rollbackFailed"
+		: isRestore
+			? "orbSwap.restoreFailed"
+			: "orbSwap.failed";
 	const active = swapActive(swap);
 	const confirmRollback = async () => {
 		if (
@@ -507,13 +525,10 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 				<div data-testid="swap-progress" data-stage={swap.stage}>
 					<FaultLine
 						mark="pending"
-						message={t(
-							isRollback ? "orbSwap.rollbackProgress" : "orbSwap.progress",
-							{
-								type: swap.targetType,
-								stage: t(`orbSwap.stage.${swapStageKey(swap.stage)}`),
-							},
-						)}
+						message={t(progressKey, {
+							type: swap.targetType,
+							stage: t(`orbSwap.stage.${swapStageKey(swap.stage)}`),
+						})}
 					>
 						{swap.cancellable && (
 							<button
@@ -532,14 +547,11 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 				<div data-testid="swap-failed">
 					<FaultLine
 						title={swap.error}
-						message={t(
-							isRollback ? "orbSwap.rollbackFailed" : "orbSwap.failed",
-							{
-								reason: t(`orbSwap.fail.${swapFailKey(swap.errorCode)}`),
-							},
-						)}
+						message={t(failedKey, {
+							reason: t(`orbSwap.fail.${swapFailKey(swap.errorCode)}`),
+						})}
 					>
-						{!isRollback && (
+						{!isRollback && !isRestore && (
 							<button
 								type="button"
 								onClick={() => uiStore.getState().open({ kind: "swapOrb" })}
@@ -582,14 +594,127 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 	);
 }
 
+/** orb 因闲置被保存并释放（M39）后的工作区备份：状态、保存时间、大小、到期，以及立即恢复 / 重试。 */
+function WorkspaceSection({
+	threadId,
+	workspace,
+}: {
+	threadId: string;
+	workspace: NonNullable<Schemas["Thread"]["workspace"]>;
+}) {
+	const { t } = useTranslation();
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<unknown>(null);
+	const restoring = workspace.state === "restoring";
+	const failed = workspace.state === "restore_failed";
+	const restore = async () => {
+		setPending(true);
+		setError(null);
+		try {
+			await restoreThreadWorkspace(threadId);
+		} catch (e) {
+			setError(e);
+		} finally {
+			setPending(false);
+		}
+	};
+	return (
+		<InfoBlock className="pb-4">
+			<div
+				data-testid="workspace-saved"
+				data-state={workspace.state}
+				className="flex items-center gap-3"
+				title={workspace.archiveId}
+			>
+				<span
+					aria-hidden
+					className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${failed ? "bg-err/10 text-err" : "bg-accent/10 text-accent"}`}
+				>
+					{restoring ? (
+						<Spinner size={16} />
+					) : (
+						<Icon name="archive" size={20} />
+					)}
+				</span>
+				<div className="min-w-0 flex-1">
+					<div className="truncate font-semibold text-2xl leading-[30px] tracking-tight">
+						{t(
+							restoring
+								? "workspace.state.restoring"
+								: failed
+									? "workspace.state.restore_failed"
+									: "workspace.state.saved",
+						)}
+					</div>
+					<div className="truncate text-faint text-sm leading-[18px]">
+						{t("workspace.subtitle")}
+					</div>
+				</div>
+				{!restoring && (
+					<div className="ml-auto flex min-w-0 flex-col items-end gap-1 text-right">
+						<Button size="sm" disabled={pending} onClick={() => void restore()}>
+							{pending ? <Spinner size={12} /> : null}
+							{t(failed ? "env.retry" : "envBanner.restoreNow")}
+						</Button>
+					</div>
+				)}
+			</div>
+			{failed && (
+				<div data-testid="workspace-failed">
+					<FaultLine
+						title={workspace.error}
+						message={t("workspace.failedReason", {
+							reason: t(
+								`workspace.restoreFail.${restoreFailKey(workspace.errorCode)}`,
+							),
+						})}
+					/>
+				</div>
+			)}
+			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[18px]">
+				<Spec icon="clock">
+					<span title={formatDateTime(workspace.savedAt)}>
+						{t("workspace.savedAt", {
+							time: formatRelative(workspace.savedAt),
+						})}
+					</span>
+				</Spec>
+				<Spec icon="hardDrives">{formatBytes(workspace.sizeBytes)}</Spec>
+				<Spec icon="hourglass">
+					{workspace.expiresAt !== undefined ? (
+						<span title={formatDateTime(workspace.expiresAt)}>
+							{t("workspace.expiresAt", {
+								time: formatShortDateTime(workspace.expiresAt),
+							})}
+						</span>
+					) : (
+						t("workspace.followsThread")
+					)}
+				</Spec>
+			</div>
+			<p className="mt-2.5 text-faint text-xs leading-[18px]">
+				{t(restoring ? "envBanner.restoringHint" : "workspace.hint")}
+			</p>
+			{error !== null && (
+				<div className="mt-2">
+					<ErrorText error={error} />
+				</div>
+			)}
+		</InfoBlock>
+	);
+}
+
 function OrbSection({ threadId }: { threadId: string }) {
 	const { t, i18n } = useTranslation();
 	const orb = useOrbOf(threadId);
+	const workspace = useThread(threadId, (s) => s.thread?.workspace);
 	const working = useThread(threadId, (s) => s.thread?.state === "working");
 	const running = useThread(threadId, (s) => s.running);
 	const metrics = useOrbMetrics(orb?.state === "deleted" ? undefined : orb?.id);
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
 	if (!orb) {
+		if (workspace)
+			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
 		return (
 			<InfoBlock>
 				<EmptyLine icon="box">{t("panel.noOrb")}</EmptyLine>
@@ -668,6 +793,17 @@ function OrbSection({ threadId }: { threadId: string }) {
 					failedRun={failedRun}
 				/>
 				<SwapNotice orb={orb} />
+				{orb.reclaimAt !== undefined && (
+					<div data-testid="orb-reclaim">
+						<FaultLine
+							mark="info"
+							title={formatDateTime(orb.reclaimAt)}
+							message={t("workspace.reclaimAt", {
+								time: formatShortDateTime(orb.reclaimAt),
+							})}
+						/>
+					</div>
+				)}
 				<OrbSpecs threadId={threadId} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && <OrbMetricTiles samples={samples} />}
