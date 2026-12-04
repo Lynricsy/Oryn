@@ -1252,6 +1252,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/main-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 主线发给主人的消息（M41，从新到旧）
+         * @description 主线（`main: true`）里经 `tell_owner` 发出、以及主人亲发的回合以纯文本结束时兜底送达的消息，按时间从新到旧分页；
+         *     客户端据此（与 `speechSince`）区分气泡与幕后。其它线程返回空列表。线程不存在 → 404 `not_found`。
+         */
+        get: operations["listMainMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/fork": {
         parameters: {
             query?: never;
@@ -2677,14 +2700,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 全局助手身份（原始值）
-         * @description 返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
-         *     尚未初始化所有者 → `{}`。
+         * 全局助手（主 Bot）身份（原始值）
+         * @description M41：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
+         *     头衔与 persona 没有回落。
          */
         get: operations["getAssistantIdentity"];
         /**
-         * 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
-         * @description 校验同 `putAgentIdentity`（400 `invalid_request`、413 `too_large`、尚未初始化所有者 → 409 `conflict`）。
+         * 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
+         * @description 名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`persona` ≤30000 个字符（超过 → 413 `too_large`），
+         *     只允许换行与制表符这两种控制字符。其它非法值 → 400 `invalid_request`。写入后向全部私有连接广播 `assistant.identity.changed`。
          */
         put: operations["putAssistantIdentity"];
         post?: never;
@@ -3784,6 +3808,47 @@ export interface paths {
         put: operations["putAssistantNotes"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 主 Bot 自己写的现行技能（M41，按名字；已删除的不列） */
+        get: operations["listBotSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 技能的一版（缺省现行版本）与全部保留版本的列表
+         * @description `version` 省略 = 现行版本：技能已删除 → 404 `not_found`；给了 `version` 可读任一保留的版本（墓碑版 `deleted = true`、正文为空）。
+         *     每个技能保留最近 20 版。
+         */
+        get: operations["getBotSkill"];
+        put?: never;
+        post?: never;
+        /** 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`） */
+        delete: operations["deleteBotSkill"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8704,6 +8769,19 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
         };
+        /** @description M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置 */
+        AssistantIdentity: {
+            /** @description 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略 */
+            name?: string;
+            /** @description 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略 */
+            title?: string;
+            /** @description persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略 */
+            persona?: string;
+            /** @description 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略 */
+            avatarIcon?: string;
+            /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
+            avatarImage?: string;
+        };
         RoleIdentity: {
             /** @description omp 的 role id（原样，区分大小写） */
             role: string;
@@ -9914,6 +9992,31 @@ export interface components {
             text: string;
             readonly updatedAt?: components["schemas"]["TimestampMs"];
         };
+        /** @description M41：主 Bot 技能的一版（不含正文） */
+        BotSkillSummary: {
+            name: string;
+            /** Format: int64 */
+            version: number;
+            description: string;
+            /**
+             * @description `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+             * @enum {string}
+             */
+            createdBy: "bot" | "owner";
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 墓碑版（删除） */
+            deleted: boolean;
+        };
+        BotSkillList: {
+            skills: components["schemas"]["BotSkillSummary"][];
+        };
+        BotSkillDetail: {
+            skill: components["schemas"]["BotSkillSummary"];
+            /** @description Markdown 正文；墓碑版为空 */
+            content: string;
+            /** @description 全部保留的版本，新的在前 */
+            versions: components["schemas"]["BotSkillSummary"][];
+        };
         /** @description 助手的电脑（M19） */
         AssistantComputer: {
             /** @description 还没有电脑时省略 */
@@ -10576,6 +10679,32 @@ export interface components {
              */
             lastSeq: number;
             hasMore: boolean;
+        };
+        MainMessagePage: {
+            items: components["schemas"]["MainMessage"][];
+            /** @description 还有更早的消息时给出，原样传回 `cursor` */
+            nextCursor?: string;
+            /**
+             * @description 主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+             *     之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+             */
+            speechSince: components["schemas"]["TimestampMs"];
+        };
+        /** @description 主线里发给主人的一条消息（M41） */
+        MainMessage: {
+            /** @description `mmsg_` 前缀 */
+            id: string;
+            text: string;
+            /**
+             * @description `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+             * @enum {string}
+             */
+            source: "tool" | "fallback";
+            /** @description `source = tool` 时是 `tell_owner` 的调用 id */
+            toolCallId?: string;
+            /** @description `source = fallback` 时是承载正文的 assistant 条目 id */
+            anchorEntryId?: string;
+            createdAt: components["schemas"]["TimestampMs"];
         };
         Orb: {
             id: components["schemas"]["OrbId"];
@@ -11263,7 +11392,7 @@ export interface components {
          *     `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
          *     `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
          *     安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-         *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+         *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
          */
         ScheduleInput: {
             mode?: components["schemas"]["ScheduleMode"];
@@ -11480,10 +11609,10 @@ export interface components {
              */
             origin: "owner" | "auto";
             /**
-             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+             * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -12719,8 +12848,9 @@ export interface components {
              */
             transcriptRev?: number;
             /**
-             * @description 只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-             *     更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+             * @description 只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+             *     更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+             *     并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
              */
             tail?: number;
         };
@@ -12800,7 +12930,7 @@ export interface components {
             id: components["schemas"]["ArtifactId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -12896,7 +13026,8 @@ export interface components {
             leafEntryId?: string;
             /**
              * Format: int64
-             * @description 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+             * @description 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+             *     `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
              */
             lastSeq: number;
         };
@@ -12990,6 +13121,10 @@ export interface components {
              * @enum {string}
              */
             type: "error";
+            /**
+             * @description 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+             *     线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
+             */
             code: string;
             message: string;
             threadId?: components["schemas"]["ThreadId"];
@@ -13085,6 +13220,14 @@ export interface components {
              * @enum {string}
              */
             type: "ssh.changed";
+        };
+        /** @description M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
+        WsServerAssistantIdentityChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "assistant.identity.changed";
         };
         /** @description M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerBoxesChanged: {
@@ -16791,6 +16934,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMainMessages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description 上一页的 `nextCursor`（不透明） */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 消息页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MainMessagePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     forkThread: {
         parameters: {
             query?: never;
@@ -18797,7 +18967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentIdentity"];
+                    "application/json": components["schemas"]["AssistantIdentity"];
                 };
             };
             default: components["responses"]["Error"];
@@ -18812,7 +18982,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentIdentity"];
+                "application/json": components["schemas"]["AssistantIdentity"];
             };
         };
         responses: {
@@ -18822,7 +18992,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentIdentity"];
+                    "application/json": components["schemas"]["AssistantIdentity"];
                 };
             };
             default: components["responses"]["Error"];
@@ -20707,6 +20877,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AssistantNotes"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBotSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 技能列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSkillList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotSkill: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 技能 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSkillDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBotSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

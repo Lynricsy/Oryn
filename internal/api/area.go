@@ -1,6 +1,9 @@
 package api
 
-import "github.com/Lynricsy/Oryn/internal/portal"
+import (
+	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/portal"
+)
 
 // area 聚合各领域处理器的依赖。每个领域在自己的 server_<领域>.go 中定义 <领域>Deps，
 // 并在此处加一个指针字段（这是唯一需要多方编辑的位置，改动只加行）。
@@ -52,9 +55,16 @@ type area struct {
 	BrowserRelay *BrowserRelayDeps
 	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
 	Todos *TodosDeps
+	// Bots 是 M41 的 Bot（主 Bot 即全局助手）身份与技能；nil 时回 501。
+	Bots *BotsDeps
 }
 
 // PortalDeps 是 portal 限时公开接口（portals.go）的依赖。
 type PortalDeps struct {
 	Service *portal.Service
+}
+
+// BotsDeps 是 Bot 接口的依赖。
+type BotsDeps struct {
+	Service *bots.Service
 }

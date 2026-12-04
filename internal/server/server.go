@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts/sample"
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/browserproxy"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
@@ -158,6 +159,8 @@ type Server struct {
 	Sandboxes *sandboxes.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
+	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
+	Bots *bots.Service
 	// Memory 是 M16 的内置 Hindsight 记忆（连接设置、状态与 .env 生成）。
 	Memory *memory.Service
 	// OwnerMemory 是 M17 全局助手的主人记忆（bank `oryn-owner`，连接与 key 与 Memory 共用）。
@@ -249,7 +252,9 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL:                cfg.PublicURL,
 		// 全局助手的内置技能 oryn（只下发到协调宿主）
 		CoordinatorSkill: coord.SkillFiles,
-		AIConsent:        consent,
+		// M41：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
+		BotSkills: func(ctx context.Context) (map[string][]byte, error) { return s.Bots.SkillFiles(ctx) },
+		AIConsent: consent,
 	}
 	// 运维参数覆盖层须在第一个用到这些参数的服务（orbs）之前建立
 	if s.Ops, err = opsconf.New(ctx, s.Store, cfg); err != nil {
@@ -287,6 +292,22 @@ func (s *Server) init(ctx context.Context) error {
 			s.Hub.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
+	// M41：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
+	s.Bots = bots.New(bots.Config{
+		IdentityChanged: func() {
+			if s.Hub != nil {
+				s.Hub.AssistantIdentityChanged()
+			}
+			if s.Coord != nil {
+				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+		SkillsChanged: func() {
+			if s.Coord != nil {
+				s.Coord.OnBotChanged(context.Background())
+			}
+		},
+	}, s.Store)
 	// M23：box。须在 ctl 方法登记（box.call 与 ssh.call 同处）之前构造，并在 orb 服务接受 link 之前注册闸门；
 	// s.Hub 在后面才构造，回调晚绑定
 	s.Boxes = boxes.New(boxes.Config{
@@ -442,6 +463,13 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetMachines(coord.OrbMachines{Service: s.Orbs, Q: s.Store.Q})
 	s.Coord.SetBoxes(s.Boxes)
 	s.Coord.SetTodos(s.Todos)
+	s.Coord.SetBots(s.Bots)
+	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
+	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
+		if err := s.Notify.PostThread(ctx, threadID, notify.KindDone, text); err != nil {
+			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
+		}
+	})
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)
@@ -559,6 +587,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
 	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText, AIConsent: consent})
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
+	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
+	s.Coord.SetRedact(s.Share.RedactText)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
@@ -684,6 +714,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
+	s.API.Bots = &api.BotsDeps{Service: s.Bots}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}

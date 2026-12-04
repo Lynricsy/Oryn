@@ -21,6 +21,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -139,6 +140,10 @@ type Service struct {
 	topics   Topics
 	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 不可用。
 	todos Todos
+	// bots 是 M41 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
+	bots *bots.Service
+	// mainPush 推送一条主线消息（M41 D3，SetMainPush 设置）；nil = 不推送。
+	mainPush func(ctx context.Context, threadID, text string)
 	// restrict 是主线受限一段的状态（M26，mu 保护）。
 	restrict mainRestrict
 	// views 是全局助手视图的在途阻塞作答（M33，views.go）。
@@ -146,6 +151,12 @@ type Service struct {
 	// toolGroupLocks 是线程 id → *sync.Mutex：串行化同一对话的 load_tools（读、合并、存库与 set_host_tools 应答整条链路，
 	// toolgroups.go）。Core 的宿主工具可并发，同一回合两次 load_tools 各自从旧值算整张表会互相覆盖。
 	toolGroupLocks sync.Map
+	// bootID / bootedAt 标识本次 orynd 进程（M40）：意图日志按 bootID 区分上次运行留下的 pending；回报按 bootedAt
+	// 识别重启前已投出、没等到应答的登记。
+	bootID   string
+	bootedAt int64
+	// redact 是意图摘要的脱敏函数（SetRedact 设置；nil 时只截断）。
+	redact func(ctx context.Context, text string) (string, int)
 
 	ensureMu sync.Mutex
 	// spareMu 串行化备用助手对话的认领与补充（spare.go）；spareKick 让常驻检查在认领后立即补一个新的。
@@ -168,6 +179,12 @@ type Service struct {
 	// mainID / mainEp 是主线 id 与当前一段的计数和静止定时器（M19；Observer 回调据此识别主线，不读库）。
 	mainID string
 	mainEp mainEpisode
+	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
+	recoverWait map[string]bool
+	// promiseKey 是最近一次承诺追问针对的回合链（开启它的 user 消息条目 id；M40 promise.go，mu 保护）。
+	promiseKey string
+	// wdg 是看门狗的处置记录（M40 watchdog.go，mu 保护）。
+	wdg watchdogState
 	// inbox 是主线收件（交给助手的运行结果）的合并定时器（M19 步骤 3.3，mu 保护）；inboxMu 串行化投递。
 	inbox   inboxState
 	inboxMu sync.Mutex
@@ -189,6 +206,10 @@ type Service struct {
 	afterSend func()
 	// sentReport（仅测试）在一条回报投递成功之后调用（持 repMu）。
 	sentReport func(reportTo, text string)
+	// autoDeliver（仅测试）替换回报与恢复提示的投递入口（模拟 queue_full 与应答）；nil = threads.Service.Deliver。
+	autoDeliver func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error)
+	// progress（仅测试）替换看门狗读的回合进度；nil = threads.Service.Progress。
+	progress func(threadID string) (threads.Progress, bool)
 	// afterQuotaCheck（仅测试）在 thread.create 的三项计数之后、Create 之前调用（仍持 createMu）。
 	afterQuotaCheck func()
 	// xferMax（仅测试）覆盖整文件传输的单文件上限；0 = transferMaxBytes。
@@ -210,10 +231,14 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		cfg: cfg, st: st, th: th, orbs: o, host: host, sched: sched,
 		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
+		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(),
 	}
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)
 	s.onConfirm(actionAPICall, s.confirmAPICall)
+	// M41：自动回合里改自己的身份与技能
+	s.onConfirm(ToolUpdateProfile, s.confirmUpdateProfile)
+	s.onConfirm(ToolWriteSkill, s.confirmWriteSkill)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)
 		s.refreshPolicy = func(ctx context.Context, orbID string) error {
@@ -239,7 +264,11 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.expireConfirmations(ctx)
 	s.restoreConfirmations(ctx)
+	s.interruptIntents(ctx)
+	s.noticeRecovery(ctx)
 	s.trimActions(ctx)
+	s.trimIntents(ctx)
+	s.retryReports(ctx)
 	trim := time.NewTicker(24 * time.Hour)
 	defer trim.Stop()
 	sweep := time.NewTicker(confirmSweepEvery)
@@ -254,10 +283,13 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.wake:
 		case <-trim.C:
 			s.trimActions(ctx)
+			s.trimIntents(ctx)
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
 		case <-inbox.C:
 			s.retryInbox(ctx)
+			s.retryReports(ctx)
+			s.watchdog(ctx)
 		}
 	}
 }

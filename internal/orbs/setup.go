@@ -100,6 +100,8 @@ type DefaultSetup struct {
 	PublicURL string
 	// CoordinatorSkill 返回下发给协调宿主的内置技能文件（omp-home 相对路径 → 内容，coord.SkillFiles）；nil = 不下发。
 	CoordinatorSkill func() map[string][]byte
+	// BotSkills 返回主 Bot 自己写的现行技能文件（M41，同上的路径 → 内容，bots.Service.SkillFiles）；nil = 不下发。
+	BotSkills func(ctx context.Context) (map[string][]byte, error)
 	// AIConsent 是 AI 数据同意：环境变量降级的模型密钥只对主人已同意的 provider 下发到工作 orb（降级的密钥让 omp
 	// 直连上游，出站代理管不到）。nil = 一律不下发降级的密钥。
 	AIConsent aiconsent.Checker
@@ -136,8 +138,7 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 		plan.Egress.Web = &egress.WebPolicy{AllowHosts: d.CoordinatorWebAllow}
 	}
 	if d.Home == nil {
-		d.addCoordinatorSkill(&plan)
-		return plan, nil
+		return plan, d.addCoordinatorSkill(ctx, &plan)
 	}
 	files, err := d.Home.LoadAll()
 	if err != nil {
@@ -199,16 +200,22 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 	if err := d.coordinatorMCP(&plan, files[agentcfg.MCPFile], disabled, research); err != nil {
 		return plan, err
 	}
-	d.addCoordinatorSkill(&plan)
-	return plan, nil
+	return plan, d.addCoordinatorSkill(ctx, &plan)
 }
 
-// addCoordinatorSkill 把内置技能文件并入协调宿主的 omp-home（路径排序，权限 0644）。
-func (d *DefaultSetup) addCoordinatorSkill(plan *SetupPlan) {
-	if d.CoordinatorSkill == nil {
-		return
+// addCoordinatorSkill 把内置技能文件与主 Bot 的技能（M41）并入协调宿主的 omp-home（路径排序，权限 0644）。
+func (d *DefaultSetup) addCoordinatorSkill(ctx context.Context, plan *SetupPlan) error {
+	files := map[string][]byte{}
+	if d.CoordinatorSkill != nil {
+		maps.Copy(files, d.CoordinatorSkill())
 	}
-	files := d.CoordinatorSkill()
+	if d.BotSkills != nil {
+		bot, err := d.BotSkills(ctx)
+		if err != nil {
+			return fmt.Errorf("读取 Bot 技能: %w", err)
+		}
+		maps.Copy(files, bot)
+	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
@@ -219,6 +226,7 @@ func (d *DefaultSetup) addCoordinatorSkill(plan *SetupPlan) {
 			Path: p, Mode: 0o644, ContentB64: base64.StdEncoding.EncodeToString(files[p]),
 		})
 	}
+	return nil
 }
 
 // assistantSettings 读全局助手的联网开关与关掉的 MCP 服务器（M19）；没有设置行时按默认（联网开、无禁用项）。

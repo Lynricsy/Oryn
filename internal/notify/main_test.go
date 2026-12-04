@@ -33,8 +33,7 @@ func TestMainNotificationTitle(t *testing.T) {
 	f.done(main)
 	assert.Equal(t, "Lin", f.notifications()[0].Title, "助手名字未设置：跟随 agent 身份")
 
-	_, err = f.st.Q.SetOwnerAssistantIdentity(f.ctx, db.SetOwnerAssistantIdentityParams{AssistantName: new("小狐")})
-	require.NoError(t, err)
+	require.NoError(t, f.st.Q.UpdateBotIdentity(f.ctx, db.UpdateBotIdentityParams{ID: "bot_primary", Name: new("小狐")}))
 	f.clock.Advance(time.Second)
 	f.done(main)
 	assert.Equal(t, "小狐", f.notifications()[0].Title)

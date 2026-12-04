@@ -67,7 +67,8 @@ const assistantHowTo = `
 - To talk to a Space's coordinator, call send_message with space (the Space's name); you get a report when its turn ends. read_thread reads Space conversations too.
 - A new_thread schedule or a GitHub trigger rule with handToAssistant set hands the result of every run to your main conversation, where you decide whether to tell the owner (its runs send no completion notification of their own).
 - Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.
-- When the owner asks how Oryn works or how to do something in it (a screen, a setting, a CLI command, a configuration key, deployment), read Oryn's documentation in the oryn-docs skill (skill://oryn-docs) and answer from it rather than from memory.`
+- When the owner asks how Oryn works or how to do something in it (a screen, a setting, a CLI command, a configuration key, deployment), read Oryn's documentation in the oryn-docs skill (skill://oryn-docs) and answer from it rather than from memory.
+- Automatic messages can arrive twice after a restart; a thread report carrying the same (rep_…) id as an earlier one is a repeat: ignore it. A "[Oryn recovery · automatic]" message lists your tool calls that a restart cut off: follow its advice for each before repeating any of them.`
 
 const assistantScope = "You are the owner's global assistant. You can see and direct every thread."
 
@@ -197,11 +198,19 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 	}
 	if space == nil {
 		prof.MCPToken = s.cfg.MCPToken
+		// M41：主 Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
+		intro, persona := s.botIdentity(ctx)
+		if intro != "" {
+			prof.SystemPrompt = intro + " " + prof.SystemPrompt
+		}
 		if views {
 			prof.SystemPrompt += "\n\n" + viewTools().WritingGuide
 		}
 		if groupsPrompt != "" {
 			prof.SystemPrompt += "\n\n" + groupsPrompt
+		}
+		if persona != "" {
+			prof.SystemPrompt += "\n\n" + botPersonaHeader + persona
 		}
 		if customPrompt != "" {
 			prof.SystemPrompt += "\n\n" + assistantCustomPromptHeader + customPrompt
@@ -460,6 +469,8 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	}
 	// 其余能力（线程、项目、Space、box、orb、分享、设置…）都是 oryn 技能的操作
 	defs = append(defs, orynToolDef())
+	// M41：自管理工具（全局助手所有对话可用，作用于主 Bot）
+	defs = append(defs, botToolDefs()...)
 	defs = append(defs, computerToolDefs()...)
 	if o.Memory {
 		defs = append(defs, memoryToolDefs()...)

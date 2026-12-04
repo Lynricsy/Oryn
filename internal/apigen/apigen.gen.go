@@ -458,6 +458,7 @@ const (
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
 	ActionSetBoxSchedule      AutomationActionAction = "set_box_schedule"
+	ActionSetEffort           AutomationActionAction = "set_effort"
 	ActionSetSchedule         AutomationActionAction = "set_schedule"
 	ActionSetThreadModel      AutomationActionAction = "set_thread_model"
 	ActionSetTrigger          AutomationActionAction = "set_trigger"
@@ -467,12 +468,14 @@ const (
 	ActionStopBox             AutomationActionAction = "stop_box"
 	ActionUnpublishArtifact   AutomationActionAction = "unpublish_artifact"
 	ActionUnsharePortal       AutomationActionAction = "unshare_portal"
+	ActionUpdateProfile       AutomationActionAction = "update_profile"
 	ActionUpdateProject       AutomationActionAction = "update_project"
 	ActionUpdateSpace         AutomationActionAction = "update_space"
 	ActionUpdateThread        AutomationActionAction = "update_thread"
 	ActionWakeOrb             AutomationActionAction = "wake_orb"
 	ActionWakeThread          AutomationActionAction = "wake_thread"
 	ActionWriteProjectConfig  AutomationActionAction = "write_project_config"
+	ActionWriteSkill          AutomationActionAction = "write_skill"
 	ActionWriteThreadFile     AutomationActionAction = "write_thread_file"
 )
 
@@ -529,6 +532,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionSetBoxSchedule:
 		return true
+	case ActionSetEffort:
+		return true
 	case ActionSetSchedule:
 		return true
 	case ActionSetThreadModel:
@@ -547,6 +552,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionUnsharePortal:
 		return true
+	case ActionUpdateProfile:
+		return true
 	case ActionUpdateProject:
 		return true
 	case ActionUpdateSpace:
@@ -558,6 +565,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionWakeThread:
 		return true
 	case ActionWriteProjectConfig:
+		return true
+	case ActionWriteSkill:
 		return true
 	case ActionWriteThreadFile:
 		return true
@@ -599,6 +608,24 @@ func (e AutomationActionOrigin) Valid() bool {
 	case OriginAuto:
 		return true
 	case OriginOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotSkillSummaryCreatedBy.
+const (
+	BotSkillByBot   BotSkillSummaryCreatedBy = "bot"
+	BotSkillByOwner BotSkillSummaryCreatedBy = "owner"
+)
+
+// Valid indicates whether the value is a known member of the BotSkillSummaryCreatedBy enum.
+func (e BotSkillSummaryCreatedBy) Valid() bool {
+	switch e {
+	case BotSkillByBot:
+		return true
+	case BotSkillByOwner:
 		return true
 	default:
 		return false
@@ -2183,6 +2210,24 @@ const (
 func (e LinkStreamSSHT) Valid() bool {
 	switch e {
 	case SSH:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MainMessageSource.
+const (
+	MainMessageSourceFallback MainMessageSource = "fallback"
+	MainMessageSourceTool     MainMessageSource = "tool"
+)
+
+// Valid indicates whether the value is a known member of the MainMessageSource enum.
+func (e MainMessageSource) Valid() bool {
+	switch e {
+	case MainMessageSourceFallback:
+		return true
+	case MainMessageSourceTool:
 		return true
 	default:
 		return false
@@ -4844,6 +4889,21 @@ func (e WsServerArtifactsChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerAssistantIdentityChangedType.
+const (
+	WsServerAssistantIdentityChangedTypeAssistantIdentityChanged WsServerAssistantIdentityChangedType = "assistant.identity.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAssistantIdentityChangedType enum.
+func (e WsServerAssistantIdentityChangedType) Valid() bool {
+	switch e {
+	case WsServerAssistantIdentityChangedTypeAssistantIdentityChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerBoxesChangedType.
 const (
 	WsServerBoxesChangedTypeBoxesChanged WsServerBoxesChangedType = "boxes.changed"
@@ -6258,6 +6318,24 @@ type AssistantFilePatch struct {
 // AssistantFileScope `conversation` 只有所属助手对话可见；`shared` 所有助手对话可见
 type AssistantFileScope string
 
+// AssistantIdentity M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+type AssistantIdentity struct {
+	// AvatarIcon 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// AvatarImage `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略
+	AvatarImage *string `json:"avatarImage,omitempty"`
+
+	// Name 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略
+	Name *string `json:"name,omitempty"`
+
+	// Persona persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+	Persona *string `json:"persona,omitempty"`
+
+	// Title 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略
+	Title *string `json:"title,omitempty"`
+}
+
 // AssistantMcpServer defines model for AssistantMcpServer.
 type AssistantMcpServer struct {
 	// Enabled 不在助手设置的禁用表里
@@ -6408,7 +6486,7 @@ type AuthSetupFinishResponse struct {
 
 // AutomationAction 一条操作记录（协调者的宿主工具调用，或 orb 内 agent 经 `oryn` CLI 的调用；无论成败都记）
 type AutomationAction struct {
-	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+	// Action 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
 	Action    AutomationActionAction    `json:"action"`
 	ActorKind AutomationActionActorKind `json:"actorKind"`
 
@@ -6440,7 +6518,7 @@ type AutomationAction struct {
 	TS TimestampMs `json:"ts"`
 }
 
-// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+// AutomationActionAction 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
 type AutomationActionAction string
 
 // AutomationActionActorKind defines model for AutomationAction.ActorKind.
@@ -6473,6 +6551,41 @@ type BarkChannelConfig struct {
 	// Server 默认 `https://api.day.app`
 	Server *string `json:"server,omitempty"`
 }
+
+// BotSkillDetail defines model for BotSkillDetail.
+type BotSkillDetail struct {
+	// Content Markdown 正文；墓碑版为空
+	Content string `json:"content"`
+
+	// Skill M41：主 Bot 技能的一版（不含正文）
+	Skill BotSkillSummary `json:"skill"`
+
+	// Versions 全部保留的版本，新的在前
+	Versions []BotSkillSummary `json:"versions"`
+}
+
+// BotSkillList defines model for BotSkillList.
+type BotSkillList struct {
+	Skills []BotSkillSummary `json:"skills"`
+}
+
+// BotSkillSummary M41：主 Bot 技能的一版（不含正文）
+type BotSkillSummary struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// CreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+	CreatedBy BotSkillSummaryCreatedBy `json:"createdBy"`
+
+	// Deleted 墓碑版（删除）
+	Deleted     bool   `json:"deleted"`
+	Description string `json:"description"`
+	Name        string `json:"name"`
+	Version     int64  `json:"version"`
+}
+
+// BotSkillSummaryCreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
+type BotSkillSummaryCreatedBy string
 
 // Box defines model for Box.
 type Box struct {
@@ -8968,7 +9081,7 @@ type LinkCtlSchedulePutParams struct {
 	// `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
 	// `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
 	// 安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-	// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+	// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 	Input ScheduleInput `json:"input"`
 
 	// ThreadID 调用方线程
@@ -9617,6 +9730,40 @@ type LinkStreamSSH struct {
 
 // LinkStreamSSHT defines model for LinkStreamSSH.T.
 type LinkStreamSSHT string
+
+// MainMessage 主线里发给主人的一条消息（M41）
+type MainMessage struct {
+	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id
+	AnchorEntryID *string `json:"anchorEntryId,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ID `mmsg_` 前缀
+	ID string `json:"id"`
+
+	// Source `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+	Source MainMessageSource `json:"source"`
+	Text   string            `json:"text"`
+
+	// ToolCallID `source = tool` 时是 `tell_owner` 的调用 id
+	ToolCallID *string `json:"toolCallId,omitempty"`
+}
+
+// MainMessageSource `tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达
+type MainMessageSource string
+
+// MainMessagePage defines model for MainMessagePage.
+type MainMessagePage struct {
+	Items []MainMessage `json:"items"`
+
+	// NextCursor 还有更早的消息时给出，原样传回 `cursor`
+	NextCursor *string `json:"nextCursor,omitempty"`
+
+	// SpeechSince 主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+	// 之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+	SpeechSince TimestampMs `json:"speechSince"`
+}
 
 // Me defines model for Me.
 type Me struct {
@@ -13385,7 +13532,7 @@ type ScheduleID = string
 // `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
 // `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
 // 安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+// 该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
 type ScheduleInput struct {
 	// At UTC 毫秒时间戳
 	At   *TimestampMs `json:"at,omitempty"`
@@ -14899,8 +15046,9 @@ type WsClientSub struct {
 	// AfterSeq 客户端已有条目的可续传游标（最近一条 `entries` 消息的 `lastSeq`）；缺省 0 = 全量
 	AfterSeq *int64 `json:"afterSeq,omitempty"`
 
-	// Tail 只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-	// 更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+	// Tail 只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+	// 更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+	// 并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
 	Tail *int `json:"tail,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
@@ -15178,6 +15326,14 @@ type WsServerArtifactsChanged struct {
 // WsServerArtifactsChangedType defines model for WsServerArtifactsChanged.Type.
 type WsServerArtifactsChangedType string
 
+// WsServerAssistantIdentityChanged M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerAssistantIdentityChanged struct {
+	Type WsServerAssistantIdentityChangedType `json:"type"`
+}
+
+// WsServerAssistantIdentityChangedType defines model for WsServerAssistantIdentityChanged.Type.
+type WsServerAssistantIdentityChangedType string
+
 // WsServerBoxesChanged M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerBoxesChanged struct {
 	Type WsServerBoxesChangedType `json:"type"`
@@ -15208,7 +15364,8 @@ type WsServerBrowserRelayStateType string
 type WsServerEntries struct {
 	Entries []Entry `json:"entries"`
 
-	// LastSeq 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+	// LastSeq 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+	// `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
 	LastSeq int64 `json:"lastSeq"`
 
 	// LeafEntryID 同 `Thread.leafEntryId`（空串 = 空分支）
@@ -15226,6 +15383,8 @@ type WsServerEntriesType string
 
 // WsServerError defines model for WsServerError.
 type WsServerError struct {
+	// Code 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+	// 线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
 	Code string `json:"code"`
 
 	// ID 若由某条 `cmd` 引起，为其客户端 id
@@ -15921,6 +16080,11 @@ type ListResearchTopicsParams struct {
 
 // ListResearchTopicsParamsState defines parameters for ListResearchTopics.
 type ListResearchTopicsParamsState string
+
+// GetBotSkillParams defines parameters for GetBotSkill.
+type GetBotSkillParams struct {
+	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
+}
 
 // UploadAttachmentParams defines parameters for UploadAttachment.
 type UploadAttachmentParams struct {
@@ -16695,6 +16859,14 @@ type PutThreadPullParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// ListMainMessagesParams defines parameters for ListMainMessages.
+type ListMainMessagesParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`（不透明）
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ProviderReplyFsJSONBody defines parameters for ProviderReplyFs.
 type ProviderReplyFsJSONBody = interface{}
 
@@ -17029,7 +17201,7 @@ type PutArtifactPrefsJSONRequestBody = ArtifactPrefs
 type PutAssistantSettingsJSONRequestBody = AssistantSettings
 
 // PutAssistantIdentityJSONRequestBody defines body for PutAssistantIdentity for application/json ContentType.
-type PutAssistantIdentityJSONRequestBody = AgentIdentity
+type PutAssistantIdentityJSONRequestBody = AssistantIdentity
 
 // PutComposerPrefsJSONRequestBody defines body for PutComposerPrefs for application/json ContentType.
 type PutComposerPrefsJSONRequestBody = ComposerPrefs
@@ -19179,6 +19351,40 @@ func (t *WsServerMessage) MergeWsServerSSHChanged(v WsServerSSHChanged) error {
 	return err
 }
 
+// AsWsServerAssistantIdentityChanged returns the union data inside the WsServerMessage as a WsServerAssistantIdentityChanged
+func (t WsServerMessage) AsWsServerAssistantIdentityChanged() (WsServerAssistantIdentityChanged, error) {
+	var body WsServerAssistantIdentityChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAssistantIdentityChanged overwrites any union data inside the WsServerMessage as the provided WsServerAssistantIdentityChanged
+func (t *WsServerMessage) FromWsServerAssistantIdentityChanged(v WsServerAssistantIdentityChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.identity.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAssistantIdentityChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerAssistantIdentityChanged
+func (t *WsServerMessage) MergeWsServerAssistantIdentityChanged(v WsServerAssistantIdentityChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.identity.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerBoxesChanged returns the union data inside the WsServerMessage as a WsServerBoxesChanged
 func (t WsServerMessage) AsWsServerBoxesChanged() (WsServerBoxesChanged, error) {
 	var body WsServerBoxesChanged
@@ -19615,6 +19821,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerArtifactVersion()
 	case "artifacts.changed":
 		return t.AsWsServerArtifactsChanged()
+	case "assistant.identity.changed":
+		return t.AsWsServerAssistantIdentityChanged()
 	case "boxes.changed":
 		return t.AsWsServerBoxesChanged()
 	case "browser_relay.clients":
@@ -20006,6 +20214,15 @@ type ServerInterface interface {
 	// RunResearchTopic 立即检查一个活跃话题（M26；非 `active` → 400 `invalid_request`）
 	// (POST /api/v1/assistant/research/topics/{id}/run)
 	RunResearchTopic(w http.ResponseWriter, r *http.Request, id string)
+	// ListBotSkills 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
+	// (GET /api/v1/assistant/skills)
+	ListBotSkills(w http.ResponseWriter, r *http.Request)
+	// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+	// (DELETE /api/v1/assistant/skills/{name})
+	DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string)
+	// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
+	// (GET /api/v1/assistant/skills/{name})
+	GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams)
 	// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
 	// (POST /api/v1/attachments)
 	UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams)
@@ -20822,10 +21039,10 @@ type ServerInterface interface {
 	// PutAssistantSettings 设置全局助手（整体替换）
 	// (PUT /api/v1/settings/assistant)
 	PutAssistantSettings(w http.ResponseWriter, r *http.Request)
-	// GetAssistantIdentity 全局助手身份（原始值）
+	// GetAssistantIdentity 全局助手（主 Bot）身份（原始值）
 	// (GET /api/v1/settings/assistant-identity)
 	GetAssistantIdentity(w http.ResponseWriter, r *http.Request)
-	// PutAssistantIdentity 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
+	// PutAssistantIdentity 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
 	// (PUT /api/v1/settings/assistant-identity)
 	PutAssistantIdentity(w http.ResponseWriter, r *http.Request)
 	// GetComposerPrefs 新对话输入框的偏好（首屏默认对象）
@@ -21032,6 +21249,9 @@ type ServerInterface interface {
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
+	// ListMainMessages 主线发给主人的消息（M41，从新到旧）
+	// (GET /api/v1/threads/{id}/main-messages)
+	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -21524,6 +21744,24 @@ func (_ Unimplemented) UpdateResearchTopic(w http.ResponseWriter, r *http.Reques
 // RunResearchTopic 立即检查一个活跃话题（M26；非 `active` → 400 `invalid_request`）
 // (POST /api/v1/assistant/research/topics/{id}/run)
 func (_ Unimplemented) RunResearchTopic(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBotSkills 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
+// (GET /api/v1/assistant/skills)
+func (_ Unimplemented) ListBotSkills(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBotSkill 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+// (DELETE /api/v1/assistant/skills/{name})
+func (_ Unimplemented) DeleteBotSkill(w http.ResponseWriter, r *http.Request, name string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
+// (GET /api/v1/assistant/skills/{name})
+func (_ Unimplemented) GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -23159,13 +23397,13 @@ func (_ Unimplemented) PutAssistantSettings(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAssistantIdentity 全局助手身份（原始值）
+// GetAssistantIdentity 全局助手（主 Bot）身份（原始值）
 // (GET /api/v1/settings/assistant-identity)
 func (_ Unimplemented) GetAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutAssistantIdentity 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
+// PutAssistantIdentity 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
 // (PUT /api/v1/settings/assistant-identity)
 func (_ Unimplemented) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -23576,6 +23814,12 @@ func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, 
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
 func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMainMessages 主线发给主人的消息（M41，从新到旧）
+// (GET /api/v1/threads/{id}/main-messages)
+func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -25833,6 +26077,88 @@ func (siw *ServerInterfaceWrapper) RunResearchTopic(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RunResearchTopic(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBotSkills operation middleware
+func (siw *ServerInterfaceWrapper) ListBotSkills(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBotSkills(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBotSkill operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBotSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBotSkill(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotSkill operation middleware
+func (siw *ServerInterfaceWrapper) GetBotSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBotSkillParams
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotSkill(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -36095,6 +36421,61 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListMainMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListMainMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMainMessagesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMainMessages(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteThreadSchedule operation middleware
 func (siw *ServerInterfaceWrapper) DeleteThreadSchedule(w http.ResponseWriter, r *http.Request) {
 
@@ -36841,6 +37222,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/entries", wrapper.ListThreadEntries)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/main-messages", wrapper.ListMainMessages)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/fork", wrapper.ForkThread)
 	})
 	r.Group(func(r chi.Router) {
@@ -37286,6 +37670,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/assistant/main/notes", wrapper.PutAssistantNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/skills", wrapper.ListBotSkills)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.DeleteBotSkill)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/skills/{name}", wrapper.GetBotSkill)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

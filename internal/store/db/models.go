@@ -225,6 +225,31 @@ type BlobRef struct {
 	ThreadID string `json:"threadId"`
 }
 
+type Bot struct {
+	ID          string  `json:"id"`
+	Name        *string `json:"name"`
+	Title       *string `json:"title"`
+	Persona     string  `json:"persona"`
+	AvatarIcon  *string `json:"avatarIcon"`
+	AvatarImage *string `json:"avatarImage"`
+	Effort      *string `json:"effort"`
+	IsPrimary   int64   `json:"isPrimary"`
+	SpeechSince int64   `json:"speechSince"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+}
+
+type BotSkill struct {
+	BotID       string `json:"botId"`
+	Name        string `json:"name"`
+	Version     int64  `json:"version"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	CreatedBy   string `json:"createdBy"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
 type Box struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
@@ -647,6 +672,22 @@ type GithubWatch struct {
 	DoneAt             *int64  `json:"doneAt"`
 }
 
+type HostToolIntent struct {
+	ID         string  `json:"id"`
+	ThreadID   string  `json:"threadId"`
+	CallKey    string  `json:"callKey"`
+	ToolName   string  `json:"toolName"`
+	Class      string  `json:"class"`
+	Summary    string  `json:"summary"`
+	BootID     string  `json:"bootId"`
+	State      string  `json:"state"`
+	StartedAt  int64   `json:"startedAt"`
+	FinishedAt *int64  `json:"finishedAt"`
+	ResultHint *string `json:"resultHint"`
+	Result     *string `json:"result"`
+	NoticedAt  *int64  `json:"noticedAt"`
+}
+
 type Job struct {
 	ID         string  `json:"id"`
 	ProviderID string  `json:"providerId"`
@@ -663,6 +704,18 @@ type Job struct {
 	CreatedAt  int64   `json:"createdAt"`
 	ClaimGen   int64   `json:"claimGen"`
 	Result     *string `json:"result"`
+}
+
+type MainMessage struct {
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	BotID         string  `json:"botId"`
+	Text          string  `json:"text"`
+	Source        string  `json:"source"`
+	ToolCallID    *string `json:"toolCallId"`
+	AnchorEntryID *string `json:"anchorEntryId"`
+	TurnKey       *string `json:"turnKey"`
+	CreatedAt     int64   `json:"createdAt"`
 }
 
 type MemoryCandidate struct {
@@ -1582,6 +1635,9 @@ type ThreadReport struct {
 	ReportTo    string `json:"reportTo"`
 	RequestedAt int64  `json:"requestedAt"`
 	Gen         string `json:"gen"`
+	Attempts    int64  `json:"attempts"`
+	NextAt      *int64 `json:"nextAt"`
+	SentAt      *int64 `json:"sentAt"`
 }
 
 type ThreadShare struct {

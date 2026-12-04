@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -15,10 +16,11 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// 主线收件与沉默（M19 步骤 3.3）。
+// 主线收件与发言（M19 步骤 3.3、M41）。
 
 // inboxEnv 起测试环境（主线 agent 能起来：收件在 agent 接受后才算投递）并接管收件的合并定时器与投递钩子。
 func inboxEnv(t *testing.T) (*env, *fakeAfter, chan string) {
@@ -271,26 +273,54 @@ func hasTool(defs []apigen.OmpFrame, name string) bool {
 	return slices.Contains(toolNames(defs), name)
 }
 
-// stay_silent 只属于主线；主人的回合里调用得到“照常回答”的说明。
-func TestStaySilentTool(t *testing.T) {
+// M41：tell_owner 只属于主线：写一条 main_messages、置未读、没人看时推送；同一工具调用重放只记一条；endTurn 结果带
+// orynEndTurn；空文本与超长被拒。
+func TestTellOwnerTool(t *testing.T) {
 	e := newEnv(t, true)
 	main, err := e.c.EnsureMain(e.ctx)
 	require.NoError(t, err)
-	res := e.call(main, ToolStaySilent, `{"reason":"nothing new"}`, true)
-	require.False(t, res.IsError, res.Text)
-	assert.Contains(t, res.Text, `"ok":false`)
-	assert.Contains(t, res.Text, "answer the owner normally")
+	var pushed []string
+	e.c.SetMainPush(func(_ context.Context, threadID, text string) { pushed = append(pushed, threadID+":"+text) })
 
-	other := e.call(e.assistant(), ToolStaySilent, `{"reason":"x"}`, false)
-	assert.True(t, other.IsError)
-	assert.Contains(t, other.Text, "unknown_tool")
+	call := func(toolCallID, args string) threads.HostToolResult {
+		return e.c.HostToolCall(e.ctx, threads.HostToolCall{ThreadID: main.ID, Kind: threads.KindAssistant, CallID: "h", ToolCallID: toolCallID,
+			Name: ToolTellOwner, Args: json.RawMessage(args), OwnerTurn: true})
+	}
+	res := call("tc-1", `{"text":"  CI 修好了  "}`)
+	require.False(t, res.IsError, res.Text)
+	d := res.Details.(map[string]any)
+	id := d["messageId"].(string)
+	assert.True(t, strings.HasPrefix(id, "mmsg_"), id)
+	assert.NotContains(t, d, "orynEndTurn")
+	assert.Equal(t, []string{main.ID + ":CI 修好了"}, pushed)
+	row, err := e.st.Q.GetThread(e.ctx, main.ID)
+	require.NoError(t, err)
+	assert.True(t, row.Unread)
+
+	again := call("tc-1", `{"text":"CI 修好了"}`)
+	assert.Equal(t, id, again.Details.(map[string]any)["messageId"], "同一工具调用只记一条")
+	assert.Len(t, pushed, 1, "重放不再推送")
+
+	end := call("tc-2", `{"text":"第二条","endTurn":true}`)
+	assert.Equal(t, true, end.Details.(map[string]any)["orynEndTurn"])
+	msgs, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, []string{"CI 修好了", "第二条"}, []string{msgs[0].Text, msgs[1].Text})
+	assert.Equal(t, "tool", msgs[0].Source)
+
+	errText(t, call("tc-3", `{"text":"   "}`), CodeInvalid)
+	errText(t, call("tc-4", `{"text":"`+strings.Repeat("字", tellOwnerMax+1)+`"}`), CodeInvalid)
+	errText(t, e.call(e.assistant(), ToolTellOwner, `{"text":"x"}`, true), "unknown_tool")
+	assert.True(t, e.c.SerialHostTool(ToolTellOwner))
+	assert.False(t, e.c.SerialHostTool(ToolCreateThread))
 
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
-	assert.True(t, hasTool(prof.Tools, ToolStaySilent))
+	assert.True(t, hasTool(prof.Tools, ToolTellOwner))
 	plain, err := e.c.AgentProfile(e.ctx, e.assistant().ID)
 	require.NoError(t, err)
-	assert.False(t, hasTool(plain.Tools, ToolStaySilent))
+	assert.False(t, hasTool(plain.Tools, ToolTellOwner))
 }
 
 // set_schedule：助手可以给 new_thread 定时打开 handToAssistant；thread 模式带它被拒。

@@ -59,6 +59,7 @@ import {
 	MODEL_SOURCE_TYPE,
 	mainState,
 	makeOrb,
+	mockMainMessages,
 	mockSpeedCaps,
 	NOW,
 	orbEnv,
@@ -414,6 +415,45 @@ function avatarFields(
 	return { avatar: { avatarIcon, avatarImage } };
 }
 
+/** 主 Bot 的头衔与 persona（M41，同 orynd）：去首尾空白，空 = 未设置；头衔 ≤80 个字符、不含控制字符；
+ * persona ≤30000 个字符（超过 → 413），只允许换行与制表符这两种控制字符。 */
+function botProfile(
+	b: Schemas["AssistantIdentity"],
+): { profile: { title?: string; persona?: string } } | { error: Response } {
+	const title = typeof b.title === "string" ? b.title.trim() : "";
+	const persona = typeof b.persona === "string" ? b.persona.trim() : "";
+	if ([...title].length > 80 || CONTROL_CHARS.test(title))
+		return {
+			error: json(
+				{
+					code: "invalid_request",
+					message: "title 须不超过 80 个字符且不含控制字符",
+				},
+				400,
+			),
+		};
+	if ([...persona].length > 30000)
+		return {
+			error: json(
+				{ code: "too_large", message: "persona 超过 30000 个字符" },
+				413,
+			),
+		};
+	if (CONTROL_CHARS.test(persona.replace(/[\n\t]/g, "")))
+		return {
+			error: json(
+				{ code: "invalid_request", message: "persona 含控制字符" },
+				400,
+			),
+		};
+	return {
+		profile: {
+			...(title ? { title } : {}),
+			...(persona ? { persona } : {}),
+		},
+	};
+}
+
 interface MockTerm {
 	info: RpcTerminalInfo;
 	data: string;
@@ -708,8 +748,8 @@ export class MockServer {
 	};
 	/** 全局 agent 身份（名字 + 头像，内存态）；都缺省 = 默认品牌标、不显示名字。 */
 	agentIdentity: Schemas["AgentIdentity"] = {};
-	/** 全局助手身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）。 */
-	assistantIdentity: Schemas["AgentIdentity"] = {};
+	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔与 persona（M41）。 */
+	assistantIdentity: Schemas["AssistantIdentity"] = {};
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
@@ -1969,16 +2009,25 @@ export class MockServer {
 			p === "settings/agent-identity" ||
 			p === "settings/assistant-identity"
 		) {
-			const key =
-				p === "settings/agent-identity" ? "agentIdentity" : "assistantIdentity";
+			const assistant = p === "settings/assistant-identity";
+			const key = assistant ? "assistantIdentity" : "agentIdentity";
 			if (m === "PUT") {
-				const b = (await body()) as Schemas["AgentIdentity"];
+				const b = (await body()) as Schemas["AssistantIdentity"];
 				const name = identityName(b.name);
 				if (name.error)
 					return json({ code: "invalid_request", message: name.error }, 400);
+				// Agent 身份没有头衔与 persona：忽略这两个字段
+				const bot = assistant ? botProfile(b) : { profile: {} };
+				if ("error" in bot) return bot.error;
 				const av = avatarFields(b);
 				if ("error" in av) return av.error;
-				this[key] = { ...(name.name ? { name: name.name } : {}), ...av.avatar };
+				this[key] = {
+					...(name.name ? { name: name.name } : {}),
+					...bot.profile,
+					...av.avatar,
+				};
+				// 主 Bot 身份变了：推给全部连接（Bot 用 update_profile 自己改时同样会推）
+				if (assistant) this.broadcast({ type: "assistant.identity.changed" });
 			}
 			return json(this[key]);
 		}
@@ -2538,6 +2587,14 @@ export class MockServer {
 				lastSeq: last?.seq ?? 0,
 				leafEntryId: this.leafOf(entriesMatch[1] ?? "", list),
 			});
+		}
+		const mainMsgMatch = /^threads\/([^/]+)\/main-messages$/.exec(p);
+		if (mainMsgMatch && m === "GET") {
+			const tid = mainMsgMatch[1] ?? "";
+			const t = this.threads.get(tid);
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			const page = mockMainMessages(this.entries.get(tid) ?? []);
+			return json(t.main ? page : { items: [], speechSince: page.speechSince });
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);
 		if (draftsMatch && m === "GET") {
@@ -3792,10 +3849,21 @@ export class MockServer {
 				}
 				const list = this.entries.get(threadId) ?? [];
 				let after = typeof msg.afterSeq === "number" ? msg.afterSeq : 0;
-				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）
+				const tail =
+					typeof msg.tail === "number"
+						? Math.min(2000, Math.max(50, msg.tail))
+						: 0;
+				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）；续传缺口超过 tail 条时同样改为尾窗并置 fullReplay
+				let fullReplay = false;
+				if (tail > 0 && after > 0) {
+					const gap = list.filter((e) => e.seq > after).length;
+					if (gap > tail) {
+						fullReplay = true;
+						after = 0;
+					}
+				}
 				let windowStart = 0;
-				if (after === 0 && typeof msg.tail === "number") {
-					const tail = Math.min(2000, Math.max(50, msg.tail));
+				if (after === 0 && tail > 0) {
 					if (list.length >= tail)
 						windowStart = (list[list.length - tail]?.seq ?? 1) - 1;
 					after = windowStart;
@@ -3831,7 +3899,7 @@ export class MockServer {
 					leafEntryId,
 					lastSeq: last?.seq ?? 0,
 					transcriptRev: 0,
-					fullReplay: false,
+					fullReplay,
 					...(windowStart > 0 ? { windowStart } : {}),
 					...(windowTrail.length > 0 ? { windowTrail } : {}),
 				});

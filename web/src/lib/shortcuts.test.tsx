@@ -32,6 +32,7 @@ vi.mock("../realtime/socket", () => ({
 		onProjectRepoChanged: vi.fn(() => () => undefined),
 		onProjectTodosChanged: vi.fn(() => () => undefined),
 		onBoxesChanged: vi.fn(() => () => undefined),
+		onAssistantIdentityChanged: vi.fn(() => () => undefined),
 		onSandboxesChanged: vi.fn(() => () => undefined),
 		onArtifactsChanged: vi.fn(() => () => undefined),
 		onArtifactConsent: vi.fn(() => () => undefined),

@@ -1,20 +1,24 @@
 /**
- * 身份设置（M9.6 / M13）的查询与写入：默认 Agent 身份、全局助手身份、用户头像、role 头像、子 agent 头像、
- * 新对话输入框偏好。
+ * 身份设置（M9.6 / M13）的查询与写入：默认 Agent 身份、全局助手（主 Bot，M41 另有头衔与 persona）身份、用户头像、
+ * role 头像、子 agent 头像、新对话输入框偏好。
  *
  * 新鲜期 5 分钟：转录里每个回合头都挂头像，虚拟列表滚动时反复挂载，默认的 0 会让每次挂载都重新请求。
  * 写入方（设置页）成功后直接写回缓存，不靠重新拉取；写入前后都取消在途的读取，
  * 否则 PUT 之前发出的旧 GET 后到会把缓存还原成旧值。queryFn 故意不接 `signal`：
  * 接了之后最后一个观察者卸载（滚出视口）就会中止在途请求，下次挂载又重发。
+ * 主 Bot 的身份也会在别处变（Bot 用 `update_profile` 自己改、别的设备保存）：收到 WS `assistant.identity.changed`
+ * 与每次（重新）连上时失效，见 `useRealtimeAssistantIdentitySync`。
  */
 import {
 	type QueryClient,
 	type UseQueryResult,
 	useQuery,
+	useQueryClient,
 } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { agentDefaultGlyph } from "../lib/avatar-defaults";
 import { host } from "../lib/host";
+import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
 export type IdentityOwner = "agent" | "assistant" | "user";
 
@@ -29,7 +33,8 @@ export const identityKeys = {
 
 const SETTINGS_STALE_MS = 5 * 60_000;
 
-type AgentIdentity = Schemas["AgentIdentity"];
+/** 身份的读写形状：主 Bot 身份（名字、头衔、persona、头像）；Agent 身份没有头衔与 persona，用户身份只有头像。 */
+type Identity = Schemas["AssistantIdentity"];
 type AvatarIdentity = Schemas["AvatarIdentity"];
 type RoleIdentityList = Schemas["RoleIdentityList"];
 type AgentAvatarList = Schemas["AgentAvatarList"];
@@ -59,7 +64,8 @@ export function setCachedAssistantAvatar(v: AvatarIdentity | undefined): void {
 		});
 	}
 }
-async function fetchIdentity(who: IdentityOwner): Promise<AgentIdentity> {
+
+async function fetchIdentity(who: IdentityOwner): Promise<Identity> {
 	switch (who) {
 		case "agent":
 			return unwrap(api.GET("/api/v1/settings/agent-identity"));
@@ -73,10 +79,7 @@ async function fetchIdentity(who: IdentityOwner): Promise<AgentIdentity> {
 	}
 }
 
-function putIdentity(
-	who: IdentityOwner,
-	body: AgentIdentity,
-): Promise<AgentIdentity> {
+function putIdentity(who: IdentityOwner, body: Identity): Promise<Identity> {
 	switch (who) {
 		case "agent":
 			return unwrap(api.PUT("/api/v1/settings/agent-identity", { body }));
@@ -94,7 +97,7 @@ function putIdentity(
 export function useIdentity(
 	who: IdentityOwner,
 	enabled = true,
-): UseQueryResult<AgentIdentity> {
+): UseQueryResult<Identity> {
 	return useQuery({
 		queryKey: identityKeys[who],
 		queryFn: () => fetchIdentity(who),
@@ -103,11 +106,11 @@ export function useIdentity(
 	});
 }
 
-/** 整体替换；调用方传完整对象（名字 + 头像），`{}` = 全部清除。 */
+/** 整体替换；调用方传完整对象（名字、头衔、persona + 头像），`{}` = 全部清除。 */
 export async function saveIdentity(
 	qc: QueryClient,
 	who: IdentityOwner,
-	body: AgentIdentity,
+	body: Identity,
 ): Promise<void> {
 	const queryKey = identityKeys[who];
 	await qc.cancelQueries({ queryKey });
@@ -115,6 +118,27 @@ export async function saveIdentity(
 	if (who === "assistant") setCachedAssistantAvatar(saved);
 	await qc.cancelQueries({ queryKey });
 	qc.setQueryData(queryKey, saved);
+}
+
+/**
+ * 主 Bot 身份与服务端对账：收到 `assistant.identity.changed`、或 WS（重新）连上时让助手身份失效。
+ * 没有观察者时也重拉（`refetchType: "all"`）：重拉顺带刷新系统通知读的头像缓存（`getCachedAssistantAvatar`）。
+ * 在调 `realtime.connect()` 的应用壳里调用一次。
+ */
+export function useRealtimeAssistantIdentitySync(
+	client: Pick<RealtimeClient, "onAssistantIdentityChanged"> = realtime,
+): void {
+	const qc = useQueryClient();
+	useEffect(
+		() =>
+			client.onAssistantIdentityChanged(() => {
+				void qc.invalidateQueries({
+					queryKey: identityKeys.assistant,
+					refetchType: "all",
+				});
+			}),
+		[client, qc],
+	);
 }
 
 export function useRoleIdentities(
@@ -172,7 +196,7 @@ export interface EffectiveIdentity {
 
 /** 全局助手自己的身份（纯函数）：不回落到 Agent 身份；名字、头像留空时由显示处给「全局助手」与 sparkle 标记。 */
 export function effectiveAssistant(
-	assistant: AgentIdentity | undefined,
+	assistant: Identity | undefined,
 ): EffectiveIdentity {
 	const avatar = avatarOf(assistant);
 	const name = assistant?.name?.trim();

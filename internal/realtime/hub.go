@@ -507,7 +507,14 @@ func (c *conn) handle(m clientMsg) {
 			tail = min(max(*m.Tail, minTail), maxTail)
 		}
 		if err := c.h.subscribe(c, tid, after, m.TranscriptRev, tail); err != nil {
-			c.fail(err, m.ThreadID, "")
+			var te *threads.Error
+			if errors.As(err, &te) {
+				c.fail(err, m.ThreadID, "")
+				return
+			}
+			// 临时故障（查库失败等）：订阅没有登记或已在补发途中撤销，客户端收到 sub_failed 后按退避重新 sub
+			slog.Warn("realtime: 订阅失败", "conn", c.id, "thread", tid, "err", err)
+			c.sendError("sub_failed", err.Error(), m.ThreadID, "")
 		}
 	case "unsub":
 		if !needThread() {
@@ -560,7 +567,11 @@ func (c *conn) handle(m clientMsg) {
 // subscribe：快照（与订阅登记在线程锁内原子完成）→ 补发 (afterSeq, lastSeq] 的条目 → 放出缓冲的实时事件。
 // 客户端的转录版本与当前不同（或缺省但 afterSeq > 0 且线程已被重写过）时从头补发并置 fullReplay（CP11）。
 // tail > 0 且实际从 seq 0 补发时只补最近 tail 条，快照的 windowStart 给出窗口起点（M19）。
+// tail > 0 的续传缺口超过 tail 条时同样改为尾窗补发并置 fullReplay：客户端缓存停在很久之前时，逐批补齐整段缺口
+// 要很久才追到当前状态，期间页面一直停在旧状态；尾窗之前的条目照常经 REST 向前翻页。
 // 每批补发的 lastSeq 只到该批实际覆盖的 seq（CP2）：在两批之间断线的客户端以它续传，不会跳过后续条目。
+// 补发区间非空时总以一条 lastSeq = 快照 lastSeq 的 entries 收尾，区间里的条目都已删除（lastSeq 不回退）时也发一条空的：
+// 客户端据此结束「等补发」（Web 的 awaitingReplay），不会一直转圈或停在旧条目上。
 // 快照与补发批次不计入积压预算，改由这里流控：每次订阅（含无需补发的）先等此前的快照与批次大体写出，
 // 慢连接上反复 sub 也只积压约一个窗口加一份快照。等待在线程锁外，且 subscribe 跑在读循环里，只拖慢本连接。
 func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int64, tail int) error {
@@ -575,6 +586,18 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 	err := h.svc.Subscribe(c.ctx, threadID, func(s threads.Snapshot) {
 		if (clientRev != nil && *clientRev != s.TranscriptRev) || (clientRev == nil && afterSeq > 0 && s.TranscriptRev > 0) {
 			s.FullReplay, after = true, 0
+		}
+		if tail > 0 && after > 0 && s.LastSeq-after > int64(tail) {
+			// seq 递增但可能因删除留下空洞：跨度不超过 tail 时条目必不足 tail 条，不必查库；否则看最新第 tail+1 条
+			// 是否落在游标之后（其 seq = TailStart(tail+1)+1；不足 tail+1 条时 TailStart 为 0，必不触发）
+			start, err := h.svc.TailStart(c.ctx, threadID, tail+1)
+			if err != nil {
+				tailErr = err
+				return
+			}
+			if start >= after {
+				s.FullReplay, after = true, 0
+			}
 		}
 		if tail > 0 && after == 0 {
 			start, err := h.svc.TailStart(c.ctx, threadID, tail)
@@ -628,13 +651,10 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 			h.unsubscribe(c, threadID, mine)
 			return err
 		}
-		if len(es) == 0 {
-			break
-		}
-		covered := es[len(es)-1].Seq
-		if len(es) < entriesBatch {
-			// 不满一批：(after, snap.LastSeq] 已全部取完（其余 seq 已被删除或超出快照）
-			covered = snap.LastSeq
+		// 不满一批：(after, snap.LastSeq] 已全部取完（其余 seq 已被删除或超出快照），零条时同样发出作收尾
+		covered := snap.LastSeq
+		if len(es) == entriesBatch {
+			covered = es[len(es)-1].Seq
 		}
 		c.sendReplay(entriesMsg{Type: "entries", ThreadID: threadID, Entries: es, LeafEntryID: snap.LeafEntryID, LastSeq: covered})
 		after = covered

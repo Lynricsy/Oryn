@@ -346,7 +346,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !ev.Focused:
 		s.cancelLocked(ev.ThreadID, errk)
 		if ev.Quiet {
-			// 助手在主线的自动化回合里选择沉默（stay_silent）：不发完成通知
+			// 不算有话要说：工作线程的自动化回合以 [SILENT] 收尾，或主线（M41：它的每条消息在写入时单独推送）
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}
@@ -598,10 +598,10 @@ func (s *Service) threadTitle(ctx context.Context, th apigen.Thread) string {
 	return ""
 }
 
-// assistantName 是主线通知的标题：全局助手身份的名字；未设置时跟随 agent 身份（与客户端的回落一致），都没有则为 Assistant。
+// assistantName 是主线通知的标题：主 Bot（M41）的名字；未设置时跟随 agent 身份（与客户端的回落一致），都没有则为 Assistant。
 func (s *Service) assistantName(ctx context.Context) string {
-	if a, err := s.st.Q.GetOwnerAssistantIdentity(ctx); err == nil && a.AssistantName != nil && *a.AssistantName != "" {
-		return *a.AssistantName
+	if b, err := s.st.Q.GetPrimaryBot(ctx); err == nil && b.Name != nil && *b.Name != "" {
+		return *b.Name
 	}
 	if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil && *g.AgentName != "" {
 		return *g.AgentName

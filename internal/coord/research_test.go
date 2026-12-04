@@ -113,7 +113,7 @@ func TestResearcherToolGate(t *testing.T) {
 	}
 	fr.set(research.RolePrivate, research.PipelineInternal)
 	errText(t, call(privID, research.RolePrivate, ToolCreateThread), "unknown_tool")
-	errText(t, call(privID, research.RolePrivate, ToolStaySilent), "unknown_tool")
+	errText(t, call(privID, research.RolePrivate, ToolTellOwner), "unknown_tool")
 	assert.False(t, call(privID, research.RolePrivate, ToolListThreads).IsError)
 
 	fr.set(research.RolePrivate, research.PipelineMine)

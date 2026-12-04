@@ -1612,6 +1612,31 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EntryPage' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/main-messages:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listMainMessages
+      summary: 主线发给主人的消息（M41，从新到旧）
+      description: |
+        主线（`main: true`）里经 `tell_owner` 发出、以及主人亲发的回合以纯文本结束时兜底送达的消息，按时间从新到旧分页；
+        客户端据此（与 `speechSince`）区分气泡与幕后。其它线程返回空列表。线程不存在 → 404 `not_found`。
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+        - name: cursor
+          in: query
+          description: 上一页的 `nextCursor`（不透明）
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: 消息页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MainMessagePage' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/fork:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -3123,22 +3148,24 @@ paths:
     get:
       tags: [settings]
       operationId: getAssistantIdentity
-      summary: 全局助手身份（原始值）
+      summary: 全局助手（主 Bot）身份（原始值）
       description: |
-        返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
-        尚未初始化所有者 → `{}`。
+        M41：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
+        头衔与 persona 没有回落。
       responses:
         '200':
           description: 当前设置（都省略 = 完全跟随 agent 身份）
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AgentIdentity' }
+              schema: { $ref: '#/components/schemas/AssistantIdentity' }
         default: { $ref: '#/components/responses/Error' }
     put:
       tags: [settings]
       operationId: putAssistantIdentity
-      summary: 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
-      description: 校验同 `putAgentIdentity`（400 `invalid_request`、413 `too_large`、尚未初始化所有者 → 409 `conflict`）。
+      summary: 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
+      description: |
+        名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`persona` ≤30000 个字符（超过 → 413 `too_large`），
+        只允许换行与制表符这两种控制字符。其它非法值 → 400 `invalid_request`。写入后向全部私有连接广播 `assistant.identity.changed`。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -3147,13 +3174,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AgentIdentity' }
+            schema: { $ref: '#/components/schemas/AssistantIdentity' }
       responses:
         '200':
           description: 写入后的设置（原始值）
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AgentIdentity' }
+              schema: { $ref: '#/components/schemas/AssistantIdentity' }
         default: { $ref: '#/components/responses/Error' }
 
   /api/v1/settings/assistant:
@@ -4634,6 +4661,53 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/skills:
+    get:
+      tags: [spaces]
+      operationId: listBotSkills
+      summary: 主 Bot 自己写的现行技能（M41，按名字；已删除的不列）
+      responses:
+        '200':
+          description: 技能列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSkillList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/skills/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9-]{1,40}$' }
+    get:
+      tags: [spaces]
+      operationId: getBotSkill
+      summary: 技能的一版（缺省现行版本）与全部保留版本的列表
+      description: |
+        `version` 省略 = 现行版本：技能已删除 → 404 `not_found`；给了 `version` 可读任一保留的版本（墓碑版 `deleted = true`、正文为空）。
+        每个技能保留最近 20 版。
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 技能
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSkillDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [spaces]
+      operationId: deleteBotSkill
+      summary: 删除技能（写一个墓碑版，历史版本保留；已删除或不存在 → 404 `not_found`）
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/computer:
     get:
@@ -11298,6 +11372,30 @@ components:
           type: string
           maxLength: 131072
           description: '`data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略'
+    AssistantIdentity:
+      type: object
+      description: M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+      properties:
+        name:
+          type: string
+          maxLength: 40
+          description: 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略
+        title:
+          type: string
+          maxLength: 80
+          description: 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略
+        persona:
+          type: string
+          maxLength: 30000
+          description: persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+        avatarIcon:
+          type: string
+          maxLength: 64
+          description: 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略
+        avatarImage:
+          type: string
+          maxLength: 131072
+          description: '`data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略'
     RoleIdentity:
       type: object
       required: [role, inCycle]
@@ -12978,6 +13076,38 @@ components:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
           readOnly: true
+    BotSkillSummary:
+      type: object
+      description: M41：主 Bot 技能的一版（不含正文）
+      required: [name, version, description, createdBy, createdAt, deleted]
+      properties:
+        name: { type: string }
+        version: { type: integer, format: int64 }
+        description: { type: string }
+        createdBy:
+          type: string
+          enum: [bot, owner]
+          x-enum-varnames: [BotSkillByBot, BotSkillByOwner]
+          description: '`bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        deleted: { type: boolean, description: 墓碑版（删除） }
+    BotSkillList:
+      type: object
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/BotSkillSummary' }
+    BotSkillDetail:
+      type: object
+      required: [skill, content, versions]
+      properties:
+        skill: { $ref: '#/components/schemas/BotSkillSummary' }
+        content: { type: string, description: 'Markdown 正文；墓碑版为空' }
+        versions:
+          type: array
+          description: 全部保留的版本，新的在前
+          items: { $ref: '#/components/schemas/BotSkillSummary' }
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）
@@ -13861,6 +13991,41 @@ components:
           format: int64
           description: 该线程当前最大 seq
         hasMore: { type: boolean }
+    MainMessagePage:
+      type: object
+      required: [items, speechSince]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MainMessage' }
+        nextCursor:
+          type: string
+          description: 还有更早的消息时给出，原样传回 `cursor`
+        speechSince:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: |
+            主线改为「说话是工具调用」（M41）的时刻：条目时间早于它的回合按旧规则显示（assistant 正文即回复），
+            之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
+    MainMessage:
+      type: object
+      description: 主线里发给主人的一条消息（M41）
+      required: [id, text, source, createdAt]
+      properties:
+        id: { type: string, description: '`mmsg_` 前缀' }
+        text: { type: string }
+        source:
+          type: string
+          enum: [tool, fallback]
+          x-enum-varnames: [MainMessageSourceTool, MainMessageSourceFallback]
+          description: '`tool` = `tell_owner` 调用；`fallback` = 主人亲发的回合以纯文本结束时的兜底送达'
+        toolCallId:
+          type: string
+          description: '`source = tool` 时是 `tell_owner` 的调用 id'
+        anchorEntryId:
+          type: string
+          description: '`source = fallback` 时是承载正文的 assistant 条目 id'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
 
     # ============================================================ orb
     Orb:
@@ -14854,7 +15019,7 @@ components:
         `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
         `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
         安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-        该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+        该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
       required: [kind, prompt]
       properties:
         mode: { $ref: '#/components/schemas/ScheduleMode' }
@@ -15168,13 +15333,13 @@ components:
           x-enum-varnames: [OriginOwner, OriginAuto]
         action:
           type: string
-          description: 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头
+          description: 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是主 Bot 改自己（M41）
           enum: [create_thread, send_message, archive_thread, set_schedule, delete_schedule, update_thread, abort_thread,
             set_thread_model, fork_thread, wake_thread, delete_thread, create_project, update_project, delete_project,
             create_space, update_space, delete_space, set_trigger, delete_trigger, pause_orb, wake_orb, delete_orb,
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
-            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo]
+            set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -15182,7 +15347,7 @@ components:
             ActionPutThreadFile, ActionWriteProjectConfig, ActionDeleteProjectConfig, ActionShareThread, ActionRevokeShare,
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
-            ActionAddTodo]
+            ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -16914,8 +17079,9 @@ components:
           minimum: 50
           maximum: 2000
           description: |
-            只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-            更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+            只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+            更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+            并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
     WsClientUnsub:
       type: object
       required: [type, threadId]
@@ -17006,6 +17172,7 @@ components:
         - $ref: '#/components/schemas/WsServerSchedulesChanged'
         - $ref: '#/components/schemas/WsServerGitHubChanged'
         - $ref: '#/components/schemas/WsServerSshChanged'
+        - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerBoxesChanged'
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
@@ -17043,6 +17210,7 @@ components:
           schedules.changed: '#/components/schemas/WsServerSchedulesChanged'
           github.changed: '#/components/schemas/WsServerGitHubChanged'
           ssh.changed: '#/components/schemas/WsServerSshChanged'
+          assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           boxes.changed: '#/components/schemas/WsServerBoxesChanged'
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
@@ -17174,7 +17342,9 @@ components:
         lastSeq:
           type: integer
           format: int64
-          description: 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+          description: |
+            本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+            `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
     WsServerFrame:
       type: object
       description: 实时 omp 帧（`response` 以外的帧广播给该线程全部订阅者）
@@ -17245,7 +17415,11 @@ components:
       required: [type, code, message]
       properties:
         type: { type: string, enum: [error] }
-        code: { type: string }
+        code:
+          type: string
+          description: |
+            错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+            线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
         message: { type: string }
         threadId: { $ref: '#/components/schemas/ThreadId' }
         id:
@@ -17327,6 +17501,12 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [ssh.changed], x-enum-varnames: [WsServerSshChangedTypeSshChanged] }
+    WsServerAssistantIdentityChanged:
+      type: object
+      description: M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+      required: [type]
+      properties:
+        type: { type: string, enum: [assistant.identity.changed], x-enum-varnames: [WsServerAssistantIdentityChangedTypeAssistantIdentityChanged] }
     WsServerBoxesChanged:
       type: object
       description: M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次
