@@ -1433,9 +1433,14 @@ export function btwHistoryFrames(
 		.map((record) => ({ type: "btw_record", record }));
 }
 
-/** 某帧之后需要主动向 agent 拉取的数据（副作用由 store 执行）。 */
+/**
+ * 某帧之后需要主动向 agent 拉取的数据（副作用由 store 执行）。`refresh_context`：omp 不推送上下文用量，
+ * `get_state` 只在回合结束等时机重取；长回合里每轮（`turn_end`）改取轻量的 `get_context_report`，
+ * 只更新 `state.contextUsage`，否则信息面板、输入坞显示的是回合开始时的旧值。
+ */
 export type FrameEffect =
 	| "refresh_state"
+	| "refresh_context"
 	| "refresh_queue"
 	| "refresh_commands"
 	| "refresh_btw";
@@ -1450,6 +1455,8 @@ export function effectsOf(frame: OmpFrame): FrameEffect[] {
 		case "todo_auto_clear":
 		case "session_settled":
 			return ["refresh_state"];
+		case "turn_end":
+			return ["refresh_context"];
 		case "tool_execution_end":
 			return frame.toolName === "todo" ? ["refresh_state"] : [];
 		case "queue_update": {

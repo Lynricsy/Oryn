@@ -15,7 +15,7 @@ import {
 	type WsThreadSnapshot,
 } from "../api/client";
 import type { OptimisticAttachmentMeta } from "../lib/queue-message";
-import type { ImageContent, SessionState } from "../omp/types";
+import type { ContextUsage, ImageContent, SessionState } from "../omp/types";
 import {
 	applyAgentStatus,
 	applyEntries,
@@ -148,7 +148,9 @@ export type ThreadMessage =
 	| { type: "agent.status"; status: AgentStatus }
 	| { type: "orb"; orb: Orb }
 	| { type: "thread"; thread: Thread }
-	| { type: "state"; state: SessionState };
+	| { type: "state"; state: SessionState }
+	/** 只更新 `state.contextUsage`（回合进行中的 `get_context_report`）；state 还没取到时忽略。 */
+	| { type: "context"; contextUsage: ContextUsage };
 
 export interface ThreadStore extends ThreadViewState {
 	/** 最近一次 `thread.snapshot` 的 lastSeq（本次订阅的补发目标）：本地 `lastSeq` 追上它即补发完毕。 */
@@ -196,6 +198,10 @@ export function reduceThread(
 				state: m.state,
 				running: m.state.isStreaming || (s.running && !m.state.isSettled),
 			};
+		case "context":
+			return s.state
+				? { ...s, state: { ...s.state, contextUsage: m.contextUsage } }
+				: s;
 	}
 }
 
