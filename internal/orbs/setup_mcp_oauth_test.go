@@ -136,44 +136,46 @@ func TestCoordinatorMCPOAuthRouteKey(t *testing.T) {
 	require.NoError(t, err)
 	key := oauthRouteKey(t, "https://mcp.example.com/v1")
 	assert.False(t, plan.Egress.MCPOrbOpen)
+	lk := coordOAuthRouteKey(key, "linear")
 	assert.Equal(t, map[string]egress.MCPRoute{
-		"m0": {Name: "linear", URL: "https://mcp.example.com/v1", Headers: map[string]string{}, OAuthKey: key, Names: []string{"linear"}},
-		"m1": {Name: "search", URL: "https://search.example.com/v1", Headers: map[string]string{}},
+		lk:   {Name: "linear", URL: "https://mcp.example.com/v1", Headers: map[string]string{}, OAuthKey: key, Names: []string{"linear"}},
+		"m0": {Name: "search", URL: "https://search.example.com/v1", Headers: map[string]string{}},
 	}, plan.Egress.MCP)
 	var doc struct {
 		MCPServers map[string]map[string]any `json:"mcpServers"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(decodeOmpFiles(t, plan.Params.OmpHome)["mcp.json"]), &doc))
-	assert.Equal(t, "${ORYN_MCP_BASE}/mcp/m0", doc.MCPServers["linear"]["url"])
-	assert.Equal(t, "${ORYN_MCP_BASE}/mcp/m1", doc.MCPServers["search"]["url"])
+	assert.Equal(t, "${ORYN_MCP_BASE}/mcp/"+lk, doc.MCPServers["linear"]["url"])
+	assert.Equal(t, "${ORYN_MCP_BASE}/mcp/m0", doc.MCPServers["search"]["url"])
 }
 
 // M42 × M43：协调宿主上同一 OAuth 地址配了两个名字、请求头不同（如不同租户）时，每个名字一条路由，带各自的 Name 与
 // 请求头（守门人按 Name 取工具级覆盖，后一个名字的头不会覆盖前一个），只共享 OAuthKey；MCPRouteUsers 按 OAuthKey
-// 收集两个名字。
+// 收集两个名字。路由键与顺序无关：关掉第一个名字后，第二个名字的键不变，第一个名字的旧键不再存在（不会指到第二个）。
 func TestCoordinatorMCPOAuthAliases(t *testing.T) {
-	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-	mcp := `{"mcpServers": {
+	mcp := []byte(`{"mcpServers": {
 		"notion-a": {"url": "https://mcp.notion.example/v1", "oauth": {}, "headers": {"X-Workspace": "a"}},
 		"notion-b": {"url": "https://MCP.notion.example/v1/", "oauth": {}, "headers": {"X-Workspace": "b"}}
-	}}`
-	d := &DefaultSetup{
-		Store: st, Vault: coordVault{}, CoordinatorMCPToken: "tok",
-		Home: coordHome{"models.yml": []byte("providers: {}\n"), "mcp.json": []byte(mcp)},
-	}
-	plan, err := d.Plan(ctx, db.Orb{ID: "orb-c", Coordinator: true})
-	require.NoError(t, err)
+	}}`)
+	d := &DefaultSetup{Vault: coordVault{}}
 	key := oauthRouteKey(t, "https://mcp.notion.example/v1")
 	require.Equal(t, key, oauthRouteKey(t, "https://MCP.notion.example/v1/"), "两种写法是同一个服务器")
-	assert.Equal(t, map[string]egress.MCPRoute{
-		"m0": {Name: "notion-a", URL: "https://mcp.notion.example/v1", Headers: map[string]string{"X-Workspace": "a"}, OAuthKey: key, Names: []string{"notion-a"}},
-		"m1": {Name: "notion-b", URL: "https://MCP.notion.example/v1/", Headers: map[string]string{"X-Workspace": "b"}, OAuthKey: key, Names: []string{"notion-b"}},
-	}, plan.Egress.MCP)
+	ka, kb := coordOAuthRouteKey(key, "notion-a"), coordOAuthRouteKey(key, "notion-b")
+	require.NotEqual(t, ka, kb)
+	routeA := egress.MCPRoute{Name: "notion-a", URL: "https://mcp.notion.example/v1", Headers: map[string]string{"X-Workspace": "a"}, OAuthKey: key, Names: []string{"notion-a"}}
+	routeB := egress.MCPRoute{Name: "notion-b", URL: "https://MCP.notion.example/v1/", Headers: map[string]string{"X-Workspace": "b"}, OAuthKey: key, Names: []string{"notion-b"}}
 
+	var plan SetupPlan
+	require.NoError(t, d.coordinatorMCP(&plan, mcp, nil, nil))
+	assert.Equal(t, map[string]egress.MCPRoute{ka: routeA, kb: routeB}, plan.Egress.MCP)
 	s := &Service{policies: map[string]egress.Policy{"orb-c": plan.Egress, "orb-x": {}}}
 	assert.Equal(t, map[string][]string{"orb-c": {"notion-a", "notion-b"}}, s.MCPRouteUsers(key))
 	assert.Empty(t, s.MCPRouteUsers("other"))
+
+	// 运行中关掉 notion-a：出站策略立即换新，旧 agent 还拿着 ka；ka 不能落到 notion-b 上
+	var after SetupPlan
+	require.NoError(t, d.coordinatorMCP(&after, mcp, map[string]bool{"notion-a": true}, nil))
+	assert.Equal(t, map[string]egress.MCPRoute{kb: routeB}, after.Egress.MCP)
+	_, stale := after.Egress.MCP[ka]
+	assert.False(t, stale)
 }

@@ -2,8 +2,10 @@ package orbs
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -280,7 +282,8 @@ func (d *DefaultSetup) researchMCPTools(ctx context.Context) (map[string][]strin
 // 并生成协调宿主的 mcp.json（只有类型与 orynd 代理地址，不含任何头）。research 里名单非空的服务器在路由上带
 // ResearchTools（M26：研究凭据只能调这些工具），其余路由不开放给后台研究。没有可用服务器时不下发该文件；解析失败只记日志。
 // 每个配置名一条路由（M42：守门人按 Name 取工具级覆盖，各名字的请求头互不覆盖）；OAuth 服务器（M43）另带 OAuthKey，
-// 同一地址的几个名字共用一份令牌，MCPRouteUsers 按 OAuthKey 收集要重连的名字。
+// 同一地址的几个名字共用一份令牌，MCPRouteUsers 按 OAuthKey 收集要重连的名字。OAuth 路由的键由 OAuthKey 与配置名派生
+// （coordOAuthRouteKey），与列表顺序无关：运行中改了配置、出站策略已换而 agent 还没重启时，旧键不会指到另一个名字。
 func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled map[string]bool, research map[string][]string) error {
 	var env map[string]string
 	if d.Vault != nil {
@@ -303,12 +306,15 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		if plan.Egress.MCP == nil {
 			plan.Egress.MCP = map[string]egress.MCPRoute{}
 		}
-		key := fmt.Sprintf("m%d", n)
-		n++
 		route := egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers}
+		var key string
 		if srv.OAuth {
 			// M43：令牌由出站代理按规范 URL 的路由键现取注入（与普通 orb 同一条凭据）
+			key = coordOAuthRouteKey(srv.RouteKey, srv.Name)
 			route.OAuthKey, route.Names = srv.RouteKey, []string{srv.Name}
+		} else {
+			key = fmt.Sprintf("m%d", n)
+			n++
 		}
 		if tools := research[srv.Name]; len(tools) > 0 {
 			route.ResearchTools = append(slices.Clone(route.ResearchTools), tools...)
@@ -333,6 +339,13 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		Path: agentcfg.MCPFile, Mode: 0o600, ContentB64: base64.StdEncoding.EncodeToString(b),
 	})
 	return nil
+}
+
+// coordOAuthRouteKey 是协调宿主上 OAuth 服务器名字 name 的出站路由键：`a` + sha256(oauthKey NUL name) 的前 16 个十六进制
+// 字符。只由地址（经 oauthKey）与名字决定，与配置里的顺序、别的服务器是否被关掉无关。
+func coordOAuthRouteKey(oauthKey, name string) string {
+	sum := sha256.Sum256([]byte(oauthKey + "\x00" + name))
+	return "a" + hex.EncodeToString(sum[:])[:16]
 }
 
 // planStampRetries 是 Plan 读密钥值前后修改时间不一致时的重读次数上限。
