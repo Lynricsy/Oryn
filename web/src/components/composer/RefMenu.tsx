@@ -1,6 +1,7 @@
 /**
  * 输入框里的 `#` 引用（M14）：已绑定 GitHub 的项目里，光标前是 `#查询` 时弹出该仓库的 issue / PR 候选；
- * 选中后把 `#查询` 换成 omp 的内部地址 `issue://N` / `pr://N`（与 omp TUI 的 `#` 补全一致，agent 用 `read` 经 `gh` 读取），
+ * 选中后把 `#查询` 换成 omp 的完整内部地址 `issue://owner/repo/N` / `pr://owner/repo/N`（GitHub Enterprise 再带主机名），
+ * agent 用 `read` 经 `gh` 读取。仓库取自候选自带的 URL：草稿换了项目、或 agent 的工作目录不是这个仓库时，引用仍指向原仓库。
  * 文本留在输入框里，由 `RefHighlight` 画出底色。
  * `#` 须在行首、空白、开括号 / 引号 / `<` / `=` 之后，或紧跟非 ASCII 字符（中文里不用先敲空格）；
  * `foo#1`、`C#`、`owner/repo#1`、URL 片段不算。
@@ -27,8 +28,17 @@ type GitHubRef = Schemas["GitHubRef"];
 
 const TOKEN_RE = /(?:^|[^\x21-\x7e]|["'`(<=])#([^\s#]{0,50})$/;
 const DEBOUNCE_MS = 200;
-/** 输入框里要画底色的引用：整词的 `issue://N` / `pr://N` */
-const REF_URL_RE = /(?<![\w/:])(?:issue|pr):\/\/[1-9]\d*(?!\w)/g;
+/** 输入框里要画底色的引用：整词的 `issue://[host/][owner/repo/]N` / `pr://…` */
+const REF_URL_RE =
+	/(?<![\w/:])(?:issue|pr):\/\/(?:[\w.-]+\/){0,3}[1-9]\d*(?![\w/])/g;
+
+/** 候选的 omp 内部地址：仓库段取自它的网页 URL（`https://host/owner/repo/{issues|pull}/N`），github.com 不写主机。 */
+function refUrl(r: GitHubRef): string {
+	const u = new URL(r.url);
+	const [owner, repo] = u.pathname.split("/").filter(Boolean);
+	const host = u.hostname === "github.com" ? "" : `${u.hostname}/`;
+	return `${r.kind === "pull" ? "pr" : "issue"}://${host}${owner}/${repo}/${r.number}`;
+}
 
 /** 光标前的 `#查询` 片段（边界规则见文件头）；没有则返回 null。 */
 export function refToken(
@@ -84,7 +94,7 @@ export function useRefMenu(o: {
 	const pick = (r: GitHubRef) => {
 		if (!token) return;
 		const after = o.text.slice(o.caret);
-		const ref = `${r.kind === "pull" ? "pr" : "issue"}://${r.number}${/^\s/.test(after) ? "" : " "}`;
+		const ref = `${refUrl(r)}${/^\s/.test(after) ? "" : " "}`;
 		o.setText(
 			o.text.slice(0, token.start) + ref + after,
 			token.start + ref.length,

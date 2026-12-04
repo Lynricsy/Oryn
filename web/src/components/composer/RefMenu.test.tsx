@@ -1,6 +1,6 @@
 /**
  * 输入框 `#` 引用（M14）：`refToken` 的边界（中文后紧跟 `#` 也触发）；已绑定项目的线程输入框里键入 `#lo` 弹出候选，
- * Enter 选中后 `#lo` 换成 `pr://12` 留在输入框里并画出底色、不发 prompt、不生成附件；未绑定项目不弹；
+ * Enter 选中后 `#lo` 换成 `pr://acme/widgets/12` 留在输入框里并画出底色、不发 prompt、不生成附件；未绑定项目不弹；
  * Esc 只关菜单不清空输入；防抖期间回车不会插入上一次查询的候选。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -174,7 +174,7 @@ describe("refToken", () => {
 });
 
 describe("Composer 的 # 菜单", () => {
-	it("已绑定项目：#lo 选中后换成 pr://12 留在输入框并画底色，不发 prompt、不生成附件", async () => {
+	it("已绑定项目：#lo 选中后换成 pr://acme/widgets/12 留在输入框并画底色，不发 prompt、不生成附件", async () => {
 		mount(T_BOUND);
 		fireEvent.change(box(), { target: { value: "看看 #lo" } });
 		const option = await screen.findByRole("option", { name: /#12/ });
@@ -189,14 +189,14 @@ describe("Composer 的 # 菜单", () => {
 		await act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
 		});
-		expect(box().value).toBe("看看 pr://12 ");
+		expect(box().value).toBe("看看 pr://acme/widgets/12 ");
 		expect(screen.queryByTestId("ref-menu")).toBeNull();
 		expect(
 			screen
 				.getByTestId("ref-highlight")
 				.querySelector("mark")
 				?.getAttribute("data-ref-url"),
-		).toBe("pr://12");
+		).toBe("pr://acme/widgets/12");
 		expect(prompts()).toHaveLength(0);
 		expect(requests.some((r) => r.method === "POST")).toBe(false);
 		// 再回车把引用作为正文发出去
@@ -204,17 +204,17 @@ describe("Composer 的 # 菜单", () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
 		});
 		await waitFor(() => expect(prompts()).toHaveLength(1));
-		expect(JSON.stringify(prompts()[0])).toContain("pr://12");
+		expect(JSON.stringify(prompts()[0])).toContain("pr://acme/widgets/12");
 	});
 
-	it("issue 候选插入 issue://N；紧跟中文的 # 也弹出菜单", async () => {
+	it("issue 候选插入 issue://owner/repo/N；紧跟中文的 # 也弹出菜单", async () => {
 		mount(T_BOUND);
 		fireEvent.change(box(), { target: { value: "修复#" } });
 		await screen.findByRole("option", { name: /#128/ });
 		await act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
 		});
-		expect(box().value).toBe("修复issue://128 ");
+		expect(box().value).toBe("修复issue://acme/widgets/128 ");
 	});
 
 	it("防抖期间 #12 立即回车：不插入空查询候选里的 #128、也不发送；候选到齐后回车才插入", async () => {
@@ -231,7 +231,7 @@ describe("Composer 的 # 菜单", () => {
 		await act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
 		});
-		expect(box().value).toBe("看 pr://12 ");
+		expect(box().value).toBe("看 pr://acme/widgets/12 ");
 	});
 
 	it("未绑定项目：键入 # 不出现菜单", async () => {

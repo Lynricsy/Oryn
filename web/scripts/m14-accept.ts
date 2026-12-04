@@ -772,7 +772,7 @@ async function mockR16() {
 	await shot(p, "mock-r16-list");
 }
 
-/** R18：已绑定项目的线程输入框键入 `#关键字` 出现候选，回车换成 `pr://N` 留在输入框并画底色；未绑定项目不出现菜单。 */
+/** R18：已绑定项目的线程输入框键入 `#关键字` 出现候选，回车换成 `pr://owner/repo/N` 留在输入框并画底色；未绑定项目不出现菜单。 */
 async function mockR18() {
 	const p = await mockThread(MAIN_THREAD);
 	// 未绑定项目（或无项目）的线程，留到最后验「不出现菜单」
@@ -804,7 +804,7 @@ async function mockR18() {
 	);
 	await shot(p, "mock-r18-menu");
 	await box.press("Enter");
-	const ref = "pr://124";
+	const ref = "pr://oryn-demo/webapp/124";
 	const left = await box.inputValue();
 	expect(
 		left === `${ref} `,
@@ -2713,7 +2713,7 @@ async function realR16() {
 	);
 }
 
-/** R18（真机）：输入框键入 `#关键字` → 候选；回车 → `issue://N` 留在输入框；发送后转录里的消息含该引用。 */
+/** R18（真机）：输入框键入 `#关键字` → 候选；回车 → `issue://[host/]owner/repo/N` 留在输入框；发送后转录里的消息含该引用。 */
 async function realR18() {
 	const mt = await ensureMainThread();
 	const p = await realPage();
@@ -2751,11 +2751,12 @@ async function realR18() {
 	);
 	await shot(p, "real-r18-menu");
 	await box.press("Enter");
-	const ref = `issue://${ISSUE_NUMBER}`;
+	// 假 GitHub 不在 github.com：地址里带上它的主机名
 	const left = await box.inputValue();
+	const ref = left.trim();
 	expect(
-		left === `${ref} `,
-		`回车后输入框里是 ${ref}（${JSON.stringify(left)}）`,
+		new RegExp(`^issue://(?:[^/\\s]+/)?${REPO}/${ISSUE_NUMBER} $`).test(left),
+		`回车后输入框里是 issue://…/${REPO}/${ISSUE_NUMBER}（${JSON.stringify(left)}）`,
 	);
 	const n = await assistantCount(mt.id);
 	await box.pressSequentially("m14 R18：看看这个 issue");
