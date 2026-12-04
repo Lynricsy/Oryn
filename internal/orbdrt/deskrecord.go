@@ -103,7 +103,8 @@ func (rr *deskRecorder) active() bool {
 	return rr.cur != nil
 }
 
-// start 开始录制：已在录回 errAlreadyRecording，显示未就绪回 errDisplayNotReady，控制状态是 user / ask 回 errControlUser。
+// start 开始录制：已在录回 errAlreadyRecording，屏已置 parked（正在 park 或已 park）回 errScreenParked，显示未就绪回
+// errDisplayNotReady，控制状态是 user / ask 回 errControlUser。
 func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartResult, error) {
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
@@ -112,17 +113,20 @@ func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartRe
 	}
 	d := rr.d
 	d.mu.Lock()
-	ready, xpid := d.displayReady, d.xvncPid
+	parked, ready, xpid := d.parked, d.displayReady, d.xvncPid
 	st := d.controlLocked().State
 	userHas := st == apigen.OrbDesktopControlStateUser || st == apigen.OrbDesktopControlStateAsk
-	if ready && !userHas {
-		// 与检查控制状态在同一次 d.mu 里登记：此后会放开人工输入的控制变化都会先来停这次录制
-		// （stopForControl 要等 rr.mu，也就是等 start 返回）。
+	if !parked && ready && !userHas {
+		// 与检查控制状态、parked 在同一次 d.mu 里登记：此后会放开人工输入的控制变化都会先来停这次录制
+		// （stopForControl 要等 rr.mu，也就是等 start 返回）；park 的预留随之作废，已置 parked 的屏不在将被杀的显示上开录。
 		d.ctl.recording = true
-		d.lastActive = time.Now()
+		d.activeLocked(time.Now())
 		d.unlockAndEmit()
 	} else {
 		d.mu.Unlock()
+	}
+	if parked {
+		return orbsock.DesktopRecordStartResult{}, errScreenParked
 	}
 	if !ready {
 		return orbsock.DesktopRecordStartResult{}, errDisplayNotReady
@@ -201,7 +205,7 @@ func (rr *deskRecorder) stopForControl() {
 func (rr *deskRecorder) clearRecordingLocked() {
 	rr.d.mu.Lock()
 	rr.d.ctl.recording = false
-	rr.d.lastActive = time.Now()
+	rr.d.activeLocked(time.Now())
 	rr.d.unlockAndEmit()
 }
 
@@ -432,6 +436,8 @@ func recordAPIErr(err error) *apiError {
 		return errf(http.StatusConflict, "not_recording", "the desktop is not being recorded")
 	case errors.Is(err, errDisplayNotReady):
 		return errf(http.StatusConflict, "not_ready", "the desktop display is not ready yet")
+	case errors.Is(err, errScreenParked):
+		return errf(http.StatusConflict, "not_ready", "the screen is parked or being parked; ensure it (POST /desktop/screens/{id}/ensure) and retry")
 	case errors.Is(err, errControlUser):
 		return errf(http.StatusConflict, orbsock.CodeControlUser, "the user has taken over the desktop or is asked to operate it; recording cannot start until control returns to the agent")
 	}

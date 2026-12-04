@@ -226,12 +226,20 @@ func (d *desktop) agentControlsLocked() bool {
 
 var errControlAgent = errf(http.StatusConflict, "control_agent", "the agent is operating the desktop; take over first")
 
+// errScreenParkedAPI：屏已置 parked（正在 park 或已 park）时应用启动、窗口操作与 /desktop/browser/start 的错误。
+var errScreenParkedAPI = errf(http.StatusConflict, "not_ready", "the screen is parked or being parked")
+
 // launchApp 启动应用 id：chromium 走 startBrowser，其它按清单的 exec 在独立进程组里起一个新实例。
+// 启动算这块屏的一次活动（作废 park 预留），与「是否已置 parked」的检查在同一把 mu 里：已置 parked 的屏不在将被杀的
+// 显示上起任何进程。
 func (d *desktop) launchApp(ctx context.Context, id string) error {
 	d.mu.Lock()
 	a, ok := d.app(id)
-	agent, ready, wsDir := d.agentControlsLocked(), d.displayReady, d.wsDir
-	d.mu.Unlock()
+	agent, ready, wsDir, parked := d.agentControlsLocked(), d.displayReady, d.wsDir, d.parked
+	if ok && !agent && !parked {
+		d.activeLocked(time.Now())
+	}
+	d.unlockAndEmit()
 	if d.id != mainScreen {
 		// 工作区就绪只记在 main 上（各屏共用同一个工作区）。
 		m := d.set.main
@@ -244,6 +252,8 @@ func (d *desktop) launchApp(ctx context.Context, id string) error {
 		return errControlAgent
 	case !ok:
 		return errf(http.StatusNotFound, "app_not_found", "no desktop app %q", id)
+	case parked:
+		return errScreenParkedAPI
 	}
 	cancel := d.markLaunching(id)
 	if id == builtinBrowserApp {
@@ -299,12 +309,18 @@ func (d *desktop) windowAction(wid, action string) error {
 	}
 	id := uint32(n)
 	d.mu.Lock()
-	agent, wm := d.agentControlsLocked(), d.wm
+	agent, wm, parked := d.agentControlsLocked(), d.wm, d.parked
 	known := slices.ContainsFunc(d.wins, func(w winInfo) bool { return w.id == id })
-	d.mu.Unlock()
+	if !agent && known && wm != nil && !parked {
+		// 窗口操作算这块屏的一次活动（作废 park 预留）；已置 parked 的屏不再操作它将被杀的窗口。
+		d.activeLocked(time.Now())
+	}
+	d.unlockAndEmit()
 	switch {
 	case agent:
 		return errControlAgent
+	case parked:
+		return errScreenParkedAPI
 	case !known || wm == nil:
 		return errf(http.StatusNotFound, "window_not_found", "no window %d", id)
 	}

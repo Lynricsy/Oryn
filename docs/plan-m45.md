@@ -189,3 +189,12 @@ M45 要回答的是：**怎样在一台共享电脑上给每个 Bot 一块自己
 - **S6（2026-12-04，`d79be5ff`）**：按屏的远程桌面与屏幕切换器（tablist 语义）；所选屏写进 `?screen=`；非 main 屏未就绪只显示「正在启动这块屏」，4409 提示不支持分屏；Bot 详情页电脑卡的浏览器 Profile（409 时说明持有者并可改只读）。偏离：`BrowserProfileHolder` 没有屏字段，Profile 菜单的「使用中」只能按 orb 判断，同一电脑另一块屏的占用要等 PUT 回 409；顺手改了 M44 的电脑卡说明（原文说「同一时间只有一个 Bot 在用」）。
 - **S7（2026-12-04，`3200a58a`）**：`TestE2EM45` 七环全过（真实 orbd + fakedesk，真实空闲判定与 park 循环，测试钩子 `deskParkConfig` 拨快时钟）。发现并修复一个缺陷（`7816f433`）：非 main 屏的 `vnc.sock` 与 `run/bus` 放在 `HOME/.oryn/desktop/screens/<id>/` 下，process provider 的 HOME 较长时超过 unix socket 107 字节上限，Xvnc 绑不上、屏永远起不来；改放 `<TMPDIR>/oryn-scr-<HOME 摘要>/<id>/`，目录须为本用户独占（拒绝预建目录与符号链接），e2e 改回长根目录兼作回归。「缩短等待后 `screen_busy`」只在 coord 包测（等待时长是包内字段）。
 - **S8（2026-12-04，`63f87fb2`）**：`docs/protocol.md`「M45：每 Bot 一块屏幕」，M8 / M19 / M25 / M44 加指向；features、README、调研报告。复核时删掉了桌面服务里没有调用方的 `EnsureScreen`（屏幕由 orbd 在 `computer.call`、desk 流与录屏前的 ensure 时拉起），并修正 `OrbScreenQuery` 的说明（`95b9bd53`）。
+- **自动 park 的竞态（2026-12-04）**：原来控制面先 `GET /desktop/screens` 复核空闲，再关闭式写回，再 `POST …/park`。复核之后 orbd 仍可能登记新的 `computer.call`、观看者、CDP 连接、应用启动、录屏或接管，park 随后会把刚开始的工作一起杀掉。改法：
+  - orbd 新增 `POST /desktop/screens/{id}/reserve?idleMs=`。它在保护活动计数的 `desktop.mu` 里复核空闲，登记一个 5 分钟过期的随机令牌。
+  - 所有活动登记点统一经 `activeLocked` 作废令牌：执行器调用开始、观看者加入、CDP 前门新连接、应用启动与窗口操作、`browser/start`、显式 ensure、录屏开始、接管与交还；控制状态的任何变化也作废令牌。写回用的导出、`keep=1` 与 `profile.mode` 不经过这里。
+  - `park?token=` 在同一把锁里确认令牌有效、屏不在用，并在这一步置 `parked`，否则回 409 `screen_busy`、什么都不停。不带令牌仍是强停（归档）。
+  - 登记在途调用 / 观看者与检查 `parked` 合成一步（`beginCall`、`viewerJoin`、`touch`）。`computer.call`、desk 流与显式 ensure 撞上正在 park 的屏时，经 `ensureActive` 等 park 拆完重新拉起。desk 流改为在对接 Xvnc 之前登记观看者，没对接上用 `viewerUndo` 撤销。CDP 前门回 503，应用、窗口、`browser/start` 与录屏开始回 409 `not_ready`。
+  - 控制面 `park(idle)` 改为 reserve → 写回 → 带令牌 park；两处 409 都放弃、不报错，镜像不标 `parked`。删掉了旧的复核 `orbdScreen`。
+  - 偏离：空闲门槛改由 orbd 按自己的时钟复核，e2e 不能再靠拨快控制面时钟骗过复核。`TestE2EM45` 改为空闲门槛 1 秒，平时把桌面服务时钟拨慢 1 小时，第 6 步拨回真实时钟。
+  - 没有新增 hello 特性：reserve 与 M45 同批发布，不存在只认 `desktop-screens`、却没有 reserve 的 orbd。
+  - 测试：`TestScreenReserveBarrier` 覆盖调用、观看者、录屏、接管、CDP、写回不作废与过期；`TestScreenCallDuringPark` 覆盖 park 拆进程期间到达的调用；控制面的 `TestParkIdleScreen` 已重写。

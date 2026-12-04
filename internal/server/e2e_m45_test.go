@@ -35,13 +35,14 @@ import (
 //  6. 空闲 park（真实的空闲判定与 park 循环）后再次调用恢复，Profile 目录仍在；
 //  7. 归档专职 Bot → 它的屏 parked。
 //
-// park 循环：deskParkConfig 把周期调到 100ms，并给桌面服务换一个可拨快的时钟（m45Env.skew）；平时不拨，
-// 15 分钟的空闲门槛不会误伤前面的步骤，第 6 步拨快 16 分钟让镜像与 orbd 复核都判为空闲。
+// park 循环：deskParkConfig 把周期调到 100ms、空闲门槛调到 1 秒，并给桌面服务换一个可拨动的时钟（m45Env.skew）。
+// 平时拨慢 1 小时，镜像筛选（ListIdleOrbScreens）不会误伤前面的步骤；第 6 步拨回真实时钟，镜像与 orbd 的预留
+// （orbd 按自己的时钟复核最近活动早于 idleMs）都判为空闲。
 
 // m45Env 是一套 M45 栈。
 type m45Env struct {
 	*stack
-	// skew 是桌面服务时钟相对真实时钟拨快的量（纳秒）。
+	// skew 是桌面服务时钟相对真实时钟拨动的量（纳秒）。
 	skew *atomic.Int64
 	// marks 是放行等待中的 shell 的标记文件目录（助手电脑与测试进程在同一台宿主上）。
 	marks string
@@ -59,8 +60,10 @@ type m45Env struct {
 func TestE2EM45(t *testing.T) {
 	enableDesktop(t)
 	skew := &atomic.Int64{}
+	skew.Store(int64(-time.Hour))
 	deskParkConfig = func(c *desktop.Config) {
 		c.ParkInterval = 100 * time.Millisecond
+		c.ParkIdle = time.Second
 		c.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
 	}
 	t.Cleanup(func() { deskParkConfig = nil })
@@ -293,18 +296,18 @@ func (e *m45Env) stepProfile(t *testing.T) {
 	assert.Positive(t, e.browserProfile(e.profile.ID).SizeBytes)
 }
 
-// 6. 空闲 park：把桌面服务的时钟拨快 16 分钟，park 循环（真实的镜像筛选 + orbd 复核）把专职 Bot 的屏 park：
-// Orb.screens 里是 parked，浏览器停了，Profile 目录与绑定都在；main 不受影响。拨回时钟后专职 Bot 再调用 →
+// 6. 空闲 park：把桌面服务的时钟拨回真实时钟，park 循环（真实的镜像筛选 + orbd 预留与带令牌 park）把专职 Bot 的屏
+// park：Orb.screens 里是 parked，浏览器停了，Profile 目录与绑定都在；main 不受影响。再拨慢时钟后专职 Bot 再调用 →
 // 屏恢复 ready、DISPLAY 可用，Profile 目录里的标记仍在。
 func (e *m45Env) stepIdlePark(t *testing.T) {
 	ctx := context.Background()
 	rev := e.browserProfile(e.profile.ID).Revision
-	e.skew.Store(int64(16 * time.Minute))
+	e.skew.Store(0)
 	o := e.waitOrb(e.orbID, func(o apigen.Orb) bool {
 		b := m45Screen(o, e.short)
 		return b != nil && b.State == apigen.OrbScreenStateParked
 	}, "空闲的屏被 park")
-	e.skew.Store(0)
+	e.skew.Store(int64(-time.Hour))
 	assert.Equal(t, apigen.OrbScreenStateReady, m45Screen(o, "main").State, "main 从不 park")
 	assert.Equal(t, apigen.LinkDesktopScreenStateParked, e.orbdScreens(t)[e.short].State)
 	require.Eventually(t, func() bool { return e.screenBrowserPid() == 0 }, 10*time.Second, 50*time.Millisecond, "park 停掉这块屏的浏览器")

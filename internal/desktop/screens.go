@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -22,12 +24,14 @@ import (
 const (
 	defaultParkIdle     = 15 * time.Minute
 	defaultParkInterval = time.Minute
-	// screenTimeout 是一次 ensure / park / 列屏请求的上限（ensure 含拉起整套显示栈）。
+	// screenTimeout 是一次 reserve / park 请求的上限。
 	screenTimeout = 60 * time.Second
 	// codeScreenNotFound 是 orbd 对不存在的非 main 屏回的错误码。
 	codeScreenNotFound = "screen_not_found"
 	// codeScreenUnavailable 是 orbd 拉起屏幕失败的错误码。
 	codeScreenUnavailable = "screen_unavailable"
+	// codeScreenBusy 是 orbd 的 reserve / 带令牌 park 遇到屏在用或预留已作废时的错误码。
+	codeScreenBusy = "screen_busy"
 )
 
 var errParkMain = errf(http.StatusBadRequest, "invalid_request", "main 屏不会被 park")
@@ -87,7 +91,7 @@ func (s *Service) parkLoop() {
 }
 
 // parkIdle 是 park 循环的一轮：镜像里空闲满 ParkIdle 的非 main 屏（ListIdleOrbScreens：屏与 orb 都 ready）逐块 park；
-// 本控制面有观看者或镜像最近一次上报在用的跳过，其余在 park 前再向 orbd 复核（parkLocked）。
+// 本控制面有观看者或镜像最近一次上报在用的跳过，其余在 park 前向 orbd 预留（park 的 reserve 一步）。
 func (s *Service) parkIdle(ctx context.Context) {
 	before := s.cfg.Now().Add(-s.cfg.ParkIdle).UnixMilli()
 	rows, err := s.st.Q.ListIdleOrbScreens(ctx, before)
@@ -129,9 +133,14 @@ func (s *Service) ParkScreen(ctx context.Context, orbID, screen string) error {
 	return s.park(ctx, k, false)
 }
 
-// park 持这块屏的锁：idle 为真（park 循环）时先向 orbd 复核（GET /desktop/screens：仍是 ready、不在用、最近活动
-// 早于 ParkIdle），不满足就放弃；然后关闭式写回（失败只记录：Profile 目录随屏保留，下次拉起时登录态还在）→
-// POST /desktop/screens/{id}/park → 镜像标 parked 并推送。
+// park 持这块屏的锁。idle 为真（park 循环）时分三步，复核与 park 的原子性由 orbd 保证：
+//  1. POST /desktop/screens/{id}/reserve?idleMs=：orbd 在保护活动计数的锁里复核仍 ready、不在用、最近活动早于
+//     ParkIdle，登记一个预留令牌；409 screen_busy → 放弃（不写回、不 park）。
+//  2. 关闭式写回（失败只记录：Profile 目录随屏保留，下次拉起时登录态还在）。写回只走导出，orbd 不算活动。
+//  3. POST /desktop/screens/{id}/park?token=：预留之后有任何新活动（调用、观看者、CDP、应用、录屏、接管、ask）
+//     orbd 都回 409 screen_busy，什么都不停 → 放弃，镜像不标 parked。
+//
+// idle 为假（ParkScreen，Bot 归档）不预留、不带令牌，强停。park 成功后镜像标 parked 并推送。
 func (s *Service) park(ctx context.Context, k deskKey, idle bool) error {
 	cctx, cancel := context.WithTimeout(ctx, hookTimeout)
 	defer cancel()
@@ -140,40 +149,63 @@ func (s *Service) park(ctx context.Context, k deskKey, idle bool) error {
 		return err
 	}
 	defer unlock()
+	var q url.Values
 	if idle {
-		sc, ok, err := s.orbdScreen(cctx, k)
-		if err != nil {
+		if s.busyHere(k) {
+			return nil
+		}
+		tok, err := s.reserveScreen(cctx, k)
+		switch code := orbdCode(err); {
+		case code == codeScreenBusy:
+			return nil
+		case code == codeScreenNotFound:
+			return s.markParked(cctx, k)
+		case err != nil:
 			return err
 		}
-		if !ok {
-			return s.markParked(cctx, k)
-		}
-		s.noteActivity(k, sc)
-		if sc.State != apigen.LinkDesktopScreenStateReady {
-			if sc.State == apigen.LinkDesktopScreenStateParked {
-				return s.markParked(cctx, k)
-			}
-			return nil
-		}
-		if screenBusy(sc) || s.busyHere(k) || sc.LastActiveAt >= s.cfg.Now().Add(-s.cfg.ParkIdle).UnixMilli() {
-			return nil
-		}
+		q = url.Values{"token": {tok}}
 	}
 	if err := s.checkinLocked(cctx, k, exportClosed); err != nil {
 		slog.Warn("park 前写回 Profile 失败（继续 park，目录保留）", "screen", k.String(), "err", err)
 	}
 	tctx, tcancel := context.WithTimeout(cctx, screenTimeout)
 	defer tcancel()
-	resp, err := s.orbdCall(tctx, mainKey(k.OrbID), http.MethodPost, "/desktop/screens/"+k.Screen+"/park", nil, nil, 0)
+	resp, err := s.orbdCall(tctx, mainKey(k.OrbID), http.MethodPost, "/desktop/screens/"+k.Screen+"/park", q, nil, 0)
 	if err != nil {
-		if orbdCode(err) == codeScreenNotFound {
+		switch orbdCode(err) {
+		case codeScreenNotFound:
 			return s.markParked(cctx, k)
+		case codeScreenBusy:
+			slog.Info("预留之后这块屏有新活动，放弃 park", "screen", k.String())
+			return nil
 		}
 		return err
 	}
 	resp.Body.Close()
 	slog.Info("屏已 park", "screen", k.String(), "idle", idle)
 	return s.markParked(cctx, k)
+}
+
+// reserveScreen 向 orbd 为空闲 park 预留这块屏（POST /desktop/screens/{id}/reserve?idleMs=ParkIdle），返回令牌。
+func (s *Service) reserveScreen(ctx context.Context, k deskKey) (string, error) {
+	if !s.o.HasFeature(k.OrbID, orbs.FeatureDesktopScreens) {
+		return "", orbs.ErrOrbdOutdated
+	}
+	tctx, cancel := context.WithTimeout(ctx, screenTimeout)
+	defer cancel()
+	q := url.Values{"idleMs": {strconv.FormatInt(s.cfg.ParkIdle.Milliseconds(), 10)}}
+	resp, err := s.orbdCall(tctx, mainKey(k.OrbID), http.MethodPost, "/desktop/screens/"+k.Screen+"/reserve", q, nil, 0)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body); err != nil || body.Token == "" {
+		return "", fmt.Errorf("desktop: orbd 返回的 park 预留无效: %v", err)
+	}
+	return body.Token, nil
 }
 
 // markParked 把镜像里这块屏标为 parked 并推送（orbd 随后的 desktop.state 也会报 parked）。
@@ -188,31 +220,4 @@ func (s *Service) markParked(ctx context.Context, k deskKey) error {
 		s.refresh(context.WithoutCancel(ctx), k)
 	}
 	return nil
-}
-
-// orbdScreen 向 orbd 读一块屏的当前状态（GET /desktop/screens）；orbd 上没有这块屏时 ok=false。
-func (s *Service) orbdScreen(ctx context.Context, k deskKey) (apigen.LinkDesktopScreen, bool, error) {
-	var out apigen.LinkDesktopScreen
-	if !s.o.HasFeature(k.OrbID, orbs.FeatureDesktopScreens) {
-		return out, false, orbs.ErrOrbdOutdated
-	}
-	tctx, cancel := context.WithTimeout(ctx, screenTimeout)
-	defer cancel()
-	resp, err := s.orbdCall(tctx, mainKey(k.OrbID), http.MethodGet, "/desktop/screens", nil, nil, 0)
-	if err != nil {
-		return out, false, err
-	}
-	defer resp.Body.Close()
-	var body struct {
-		Screens []apigen.LinkDesktopScreen `json:"screens"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return out, false, fmt.Errorf("desktop: orbd 返回的屏幕列表无效: %w", err)
-	}
-	for _, sc := range body.Screens {
-		if sc.ID == k.Screen {
-			return sc, true, nil
-		}
-	}
-	return out, false, nil
 }

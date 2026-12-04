@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -24,12 +25,15 @@ import (
 //
 //   - ensure(id)：创建或从 park 恢复（同一块屏的并发 ensure 共用一次拉起），等显示就绪；
 //   - park(id)：停 Chromium → 执行器 → openbox → dbus → Xvnc，保留目录（Profile、标记）；main 不能 park；
+//   - reserve(id) + park(id, token)：空闲 park 的两步（见 reserve），复核空闲、置 parked 与登记活动在同一把 mu 里，
+//     预留之后的任何新活动都会让带令牌的 park 回 screen_busy；
 //   - 显示号从 :2 起取第一个空闲的（跳过 X 锁或 X socket 已存在的号与本进程里别的屏占着的号，判断用 DesktopTmpDir）；
 //   - 目录 ~/.oryn/desktop/screens/<id>/{vnc.sock,profile,profile.json,run/,omp-desktop.yml}，录屏 ~/recordings/<id>/；
 //   - CDP 前门监听 127.0.0.1:0，屏存在期间端口不变（park 后照常监听，但不再起浏览器），地址写进这块屏的执行器覆盖层。
 //
 // orbd 启动时把 screens/ 下已有的目录登记为已 park 的屏（不起进程），控制面经 desktop.state 的 screens[] 看到它们。
-// 何时 park 由控制面决定（空闲判定用 screens[] 里的 lastActiveAt、viewers、inflight、recording）。
+// 何时 park 由控制面决定（空闲判定用 screens[] 里的 lastActiveAt、viewers、inflight、recording），orbd 在 reserve 与
+// 带令牌的 park 里按自己的计数原子地复核。
 
 const (
 	// mainScreen 是原有那块屏（:1、~/.oryn/vnc.sock、~/.oryn/desktop/profile、CDP 7822、~/recordings/）。
@@ -40,6 +44,9 @@ const (
 	firstScreenDisplay = 2
 	maxScreenDisplay   = 999
 )
+
+// screenReserveTTL 是 park 预留的有效期（测试里缩短）。
+var screenReserveTTL = 5 * time.Minute
 
 var screenIDRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
@@ -61,6 +68,7 @@ var (
 	errScreenNotFound = errors.New("desktop: no such screen")
 	errParkMain       = errors.New("desktop: the main screen cannot be parked")
 	errScreenParked   = errors.New("desktop: the screen was parked")
+	errScreenBusy     = errors.New("desktop: the screen is in use")
 	errScreensClosed  = errors.New("desktop: orbd is shutting down")
 )
 
@@ -81,6 +89,9 @@ type screenSet struct {
 	// snapMu 保护 snaps：非 main 屏最近一次交出的 LinkDesktopScreen（main 的快照只读这里，不碰别的屏的 mu）。
 	snapMu sync.Mutex
 	snapsM map[string]apigen.LinkDesktopScreen
+
+	// parkedHook 只供测试：非 nil 时 park 置 parked 之后、拆进程之前调用。
+	parkedHook func(id string)
 }
 
 func newScreenSet(main *desktop) *screenSet {
@@ -281,6 +292,26 @@ func (s *screenSet) ensure(ctx context.Context, id string) (*desktop, error) {
 	return d, nil
 }
 
+// ensureActive 同 ensure，并用 reg 在这块屏的 mu 里登记一次活动（在途调用、观看者、显式 ensure）。reg 返回 false
+// 表示屏已置 parked（park 正在拆它的进程或已拆完）：活动不落到将被杀的进程上，而是重新 ensure——ensure 与 park 按屏
+// 串行（lifeMu），会等 park 拆完再重新拉起。拉起后、就绪前被 park（waitReady 回 errScreenParked）同样重来。
+// main 从不 park，reg 恒成功。
+func (s *screenSet) ensureActive(ctx context.Context, id string, reg func(*desktop) bool) (*desktop, error) {
+	for {
+		d, err := s.ensure(ctx, id)
+		if err == nil {
+			if reg(d) {
+				return d, nil
+			}
+			err = errScreenParked
+		}
+		if !errors.Is(err, errScreenParked) || ctx.Err() != nil {
+			return nil, err
+		}
+		s.main.log.Info("screen parked under an incoming activity; ensuring it again", "screen", id)
+	}
+}
+
 // launch 在这块屏没在运行时分配显示号并起显示栈；已在运行时什么都不做。lifeMu 让并发的 ensure 只起一次，
 // 也让 ensure 与 park 串行。
 func (d *desktop) launch() error {
@@ -304,7 +335,7 @@ func (d *desktop) launch() error {
 	d.mu.Lock()
 	d.display = ":" + strconv.Itoa(n)
 	d.parked, d.failing = false, false
-	d.lastActive = time.Now()
+	d.activeLocked(time.Now())
 	d.bumpLocked()
 	d.unlockAndEmit()
 	if !s.goroutine(func() {
@@ -347,7 +378,12 @@ func (d *desktop) waitReady(ctx context.Context) error {
 }
 
 // park 停掉屏 id 的全部进程（Chromium 优雅关闭 → 执行器 → openbox → dbus → Xvnc），保留目录；已 park 时什么都不做。
-func (s *screenSet) park(id string) error {
+// token 非空（控制面的空闲 park）时，在置 parked 的同一把 mu 里确认这是 reserve 给出的、仍有效的预留且屏仍不在用，
+// 否则回 errScreenBusy，什么都不停。token 为空 = 强停（Bot 归档），不看在用与否。
+//
+// 置 parked 之后到达的活动（computer.call、desk 流、显式 ensure）在登记时看到 parked，经 ensureActive 等这次 park
+// 拆完再重新拉起；CDP 前门、应用启动、窗口操作与录屏开始直接报错。
+func (s *screenSet) park(id, token string) error {
 	if id == "" || id == mainScreen {
 		return errParkMain
 	}
@@ -360,11 +396,19 @@ func (s *screenSet) park(id string) error {
 	if d.runDone == nil {
 		return nil
 	}
-	// 先置 parked：此后 CDP 前门与应用启动都不再起浏览器。
+	// 先置 parked：此后 CDP 前门与应用启动都不再起浏览器，新的活动登记都会被挡下。
 	d.mu.Lock()
+	if token != "" && (token != d.resvToken || !time.Now().Before(d.resvUntil) || d.busyLocked()) {
+		d.mu.Unlock()
+		return errScreenBusy
+	}
 	d.parked = true
+	d.resvToken = ""
 	d.bumpLocked()
 	d.unlockAndEmit()
+	if h := s.parkedHook; h != nil {
+		h(id)
+	}
 	d.rec.stopForControl()
 	d.stopBrowser(browserStopGrace)
 	if c := d.r.comp; c != nil {
@@ -379,11 +423,33 @@ func (s *screenSet) park(id string) error {
 	s.releaseDisplay(d.id)
 	d.mu.Lock()
 	d.display, d.failing = "", false
-	d.lastActive = time.Now()
+	d.activeLocked(time.Now())
 	d.bumpLocked()
 	d.unlockAndEmit()
-	d.log.Info("screen parked")
+	d.log.Info("screen parked", "reserved", token != "")
 	return nil
+}
+
+// reserve 为空闲 park 预留屏 id：在保护活动计数的 mu 里复核它在运行且显示就绪、没有在途调用 / 观看者 / 录屏 / 用户
+// 持有 / ask、最近活动早于 idle，满足就登记一个随机令牌（screenReserveTTL 后过期）并返回；否则 errScreenBusy。
+// 此后任何新活动都作废预留（activeLocked），带这个令牌的 park 随之回 errScreenBusy。
+func (s *screenSet) reserve(id string, idle time.Duration) (string, error) {
+	if id == "" || id == mainScreen {
+		return "", errParkMain
+	}
+	d := s.get(id)
+	if d == nil {
+		return "", errScreenNotFound
+	}
+	tok := rand.Text()
+	now := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stateLocked() != apigen.LinkDesktopScreenStateReady || d.busyLocked() || !d.lastActive.Before(now.Add(-idle)) {
+		return "", errScreenBusy
+	}
+	d.resvToken, d.resvUntil = tok, now.Add(screenReserveTTL)
+	return tok, nil
 }
 
 // allocDisplay 从 :2 起取第一个空闲的显示号登记给屏 id：跳过本进程里别的屏占着的号，以及 tmpDir 里已有
@@ -535,11 +601,50 @@ func (d *desktop) setFailing() {
 	d.unlockAndEmit()
 }
 
-// noteCall 记一次执行器调用的开始（delta=+1）或结束（-1）：在途数与最近活动随 screens[] 上报。
-func (d *desktop) noteCall(delta int) {
+// activeLocked 记一次活动：刷新 lastActive 并作废 park 预留。控制面写回用的导出、关闭式保存与 Profile 标记改写
+// 不经过这里，所以不会作废控制面自己刚取得的预留。调用方持有 mu。
+func (d *desktop) activeLocked(now time.Time) {
+	d.lastActive = now
+	d.resvToken = ""
+}
+
+// busyLocked 报告这块屏是否在用：有在途调用、观看者、录屏、用户持有控制或待答的 ask。调用方持有 mu。
+func (d *desktop) busyLocked() bool {
+	return d.inflight > 0 || d.ctl.viewers > 0 || d.ctl.recording || d.ctl.userHeld || len(d.ctl.asks) > 0
+}
+
+// touch 在 mu 里检查屏没有置 parked 并记一次活动；已置 parked（park 正在拆或已拆完）返回 false，什么都不记。
+// main 从不 park，恒为 true。
+func (d *desktop) touch() bool {
 	d.mu.Lock()
-	d.inflight += delta
-	d.lastActive = time.Now()
+	if d.parked {
+		d.mu.Unlock()
+		return false
+	}
+	d.activeLocked(time.Now())
+	d.unlockAndEmit()
+	return true
+}
+
+// beginCall 登记一次执行器调用的开始：与「是否已置 parked」的检查在同一把 mu 里，已置 parked 返回 false（调用方
+// 重新 ensure）。在途数与最近活动随 screens[] 上报。
+func (d *desktop) beginCall() bool {
+	d.mu.Lock()
+	if d.parked {
+		d.mu.Unlock()
+		return false
+	}
+	d.inflight++
+	d.activeLocked(time.Now())
+	d.unlockAndEmit()
+	return true
+}
+
+// endCall 登记一次执行器调用的结束。
+func (d *desktop) endCall() {
+	d.mu.Lock()
+	d.inflight--
+	d.activeLocked(time.Now())
 	d.unlockAndEmit()
 }
 
@@ -600,7 +705,10 @@ func (s *screenSet) screenOf(req *http.Request, create bool) (*desktop, error) {
 	return nil, errf(http.StatusNotFound, "screen_not_found", "no screen %q on this orb", id)
 }
 
-// screenRoutes 挂 GET /desktop/screens、POST /desktop/screens/{id}/ensure|park。
+// deskScreenBusy 是 reserve 与带令牌的 park 遇到屏在用（或预留已作废 / 过期 / 不符）时的错误码。
+const deskScreenBusy = "screen_busy"
+
+// screenRoutes 挂 GET /desktop/screens、POST /desktop/screens/{id}/ensure|reserve|park。
 func (r *Runtime) screenRoutes(route func(string, func(*desktop, http.ResponseWriter, *http.Request))) {
 	route("GET /desktop/screens", func(d *desktop, w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"screens": d.set.list()})
@@ -613,24 +721,51 @@ func (r *Runtime) screenRoutes(route func(string, func(*desktop, http.ResponseWr
 		}
 		ctx, cancel := context.WithTimeout(req.Context(), screenEnsureWait)
 		defer cancel()
-		s, err := d.set.ensure(ctx, id)
+		// 显式 ensure 预示马上要用（录屏前的 ensure）：记一次活动，作废可能的 park 预留。
+		s, err := d.set.ensureActive(ctx, id, (*desktop).touch)
 		if err != nil {
 			writeErr(w, errf(http.StatusServiceUnavailable, deskScreenUnavailable, "%v", err))
 			return
 		}
 		writeJSON(w, http.StatusOK, s.screen())
 	})
+	route("POST /desktop/screens/{id}/reserve", func(d *desktop, w http.ResponseWriter, req *http.Request) {
+		id := req.PathValue("id")
+		var idle time.Duration
+		if v := req.URL.Query().Get("idleMs"); v != "" {
+			ms, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || ms < 0 {
+				writeErr(w, badRequest("invalid idleMs=%q", v))
+				return
+			}
+			idle = time.Duration(ms) * time.Millisecond
+		}
+		tok, err := d.set.reserve(id, idle)
+		if err != nil {
+			writeErr(w, screenOpErr(id, "reserve", err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"token": tok})
+	})
 	route("POST /desktop/screens/{id}/park", func(d *desktop, w http.ResponseWriter, req *http.Request) {
 		id := req.PathValue("id")
-		switch err := d.set.park(id); {
-		case errors.Is(err, errParkMain):
-			writeErr(w, badRequest("the main screen cannot be parked"))
-		case errors.Is(err, errScreenNotFound):
-			writeErr(w, errf(http.StatusNotFound, "screen_not_found", "no screen %q on this orb", id))
-		case err != nil:
-			writeErr(w, errf(http.StatusInternalServerError, "failed", "park screen %s: %v", id, err))
-		default:
-			writeJSON(w, http.StatusOK, d.set.get(id).screen())
+		if err := d.set.park(id, req.URL.Query().Get("token")); err != nil {
+			writeErr(w, screenOpErr(id, "park", err))
+			return
 		}
+		writeJSON(w, http.StatusOK, d.set.get(id).screen())
 	})
+}
+
+// screenOpErr 把 reserve / park 的错误映射为本机 API 错误。
+func screenOpErr(id, op string, err error) *apiError {
+	switch {
+	case errors.Is(err, errParkMain):
+		return badRequest("the main screen cannot be parked")
+	case errors.Is(err, errScreenNotFound):
+		return errf(http.StatusNotFound, "screen_not_found", "no screen %q on this orb", id)
+	case errors.Is(err, errScreenBusy):
+		return errf(http.StatusConflict, deskScreenBusy, "screen %s is in use or has new activity since the reservation", id)
+	}
+	return errf(http.StatusInternalServerError, "failed", "%s screen %s: %v", op, id, err)
 }

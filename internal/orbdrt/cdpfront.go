@@ -41,6 +41,9 @@ const (
 
 const cdpHeldMessage = "Oryn: 用户已接管桌面，浏览器命令暂停执行。请稍后重试（用户交还后会收到通知），或先做与桌面无关的工作。"
 
+// cdpParkedMessage 是屏已置 parked（正在 park 或已 park）时 CDP 前门回的错误：这块屏的浏览器与执行器正被停掉。
+const cdpParkedMessage = "Oryn: 这块屏已休眠（park），浏览器不可用。请重新调用 computer 工具，屏会被重新拉起。"
+
 func (d *desktop) serveCDP(ctx context.Context) {
 	stop := context.AfterFunc(ctx, func() { _ = d.cdpLn.Close() })
 	defer stop()
@@ -74,13 +77,18 @@ func (d *desktop) serveCDPConn(ctx context.Context, c net.Conn) {
 		_ = c.Close()
 		return
 	}
+	// 新连接算这块屏的一次活动（作废 park 预留），与「是否已置 parked」的检查在同一把 mu 里：已置 parked 的屏
+	// 不起浏览器、不对接 DevTools，明确回 503 让调用方重试。
+	if !d.touch() {
+		d.log.Info("CDP connection refused: the screen is parked")
+		writeCDPError(c, cdpParkedMessage)
+		return
+	}
 	ws := headerHas(head, "Upgrade", "websocket")
 	if ws {
 		head = dropHeader(head, "Sec-WebSocket-Extensions")
 	} else if !d.waitUserRelease(ctx, d.ctlT.CDPHold) {
-		body, _ := json.Marshal(map[string]string{"error": cdpHeldMessage})
-		_, _ = fmt.Fprintf(c, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
-		_ = c.Close()
+		writeCDPError(c, cdpHeldMessage)
 		return
 	}
 	sctx, cancel := context.WithTimeout(ctx, browserStartWait)
@@ -130,6 +138,13 @@ func (d *desktop) serveCDPConn(ctx context.Context, c net.Conn) {
 		return
 	}
 	d.proxyCDPSocket(ctx, client, upstream)
+}
+
+// writeCDPError 回一个 503（JSON 体 {"error": msg}）并关闭连接。
+func writeCDPError(c net.Conn, msg string) {
+	body, _ := json.Marshal(map[string]string{"error": msg})
+	_, _ = fmt.Fprintf(c, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	_ = c.Close()
 }
 
 // bufConn 是读方向带缓冲的连接（HTTP 头之后已读入缓冲的字节不能丢）。

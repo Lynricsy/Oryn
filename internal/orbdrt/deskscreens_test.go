@@ -142,7 +142,7 @@ func TestScreensDisplayAllocation(t *testing.T) {
 	assert.True(t, st.DisplayReady)
 
 	// park a：:4 还回去，下一块新屏拿到它。
-	require.NoError(t, e.rt.desk.set.park("a"))
+	require.NoError(t, e.rt.desk.set.park("a", ""))
 	c := e.ensureScreen("c")
 	assert.Equal(t, ":4", c.disp())
 	a = e.ensureScreen("a")
@@ -261,7 +261,7 @@ func TestScreensDeskStream(t *testing.T) {
 	assert.Zero(t, e.rt.desk.screen().Viewers)
 
 	// park 着的屏：desk 流把它重新拉起，而不是对接 main。
-	require.NoError(t, e.rt.desk.set.park("a"))
+	require.NoError(t, e.rt.desk.set.park("a", ""))
 	st, rep = openDeskOn(t, e.cp, "a")
 	require.True(t, rep.Ok, "%+v", rep)
 	assert.Equal(t, apigen.LinkDesktopScreenStateReady, a.screen().State)
@@ -413,7 +413,7 @@ func TestScreensComputerCallPerScreen(t *testing.T) {
 	assert.Equal(t, "invalid_params", ctlCode(err), "%v", err)
 
 	// park：这块屏的执行器停掉，main 的照旧。
-	require.NoError(t, e.rt.desk.set.park("a"))
+	require.NoError(t, e.rt.desk.set.park("a", ""))
 	assert.False(t, e.rt.comp.runningOn("a"))
 	assert.True(t, e.rt.comp.running())
 	require.Eventually(t, func() bool { return !pidAlive(pa.pid) }, 10*time.Second, 20*time.Millisecond)
@@ -478,7 +478,7 @@ func TestScreensEnsureSingleFlight(t *testing.T) {
 	assert.True(t, e.rt.desk.isDisplayReady())
 	assert.True(t, slices.ContainsFunc(e.rt.desk.set.list(), func(s apigen.LinkDesktopScreen) bool { return s.ID == "t" }))
 
-	assert.True(t, errors.Is(e.rt.desk.set.park(mainScreen), errParkMain))
+	assert.True(t, errors.Is(e.rt.desk.set.park(mainScreen, ""), errParkMain))
 }
 
 // 非 main 屏的 unix socket 不随 HOME 变长：HOME 很长（process provider）时路径仍在 107 字节上限内；目录本用户独占；

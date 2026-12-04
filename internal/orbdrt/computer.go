@@ -153,8 +153,13 @@ type computerStartResult struct {
 }
 
 // begin / end 包住每个 computer.start / computer.call：在途期间不计空闲，最后一个结束时重新开始计时。
-// d 是调用所在的屏（桌面未启用时为 nil）：在途数与最近活动随 desktop.state 的 screens[] 上报。
-func (c *computer) begin(screen string, d *desktop) {
+// begin 先解析屏（screenFor：非 main 屏在这一步登记在途调用，与「是否已置 parked」的检查同在这块屏的 mu 里），
+// 再记执行器的在途数。d 是调用所在的屏（桌面未启用时为 nil）：在途数与最近活动随 desktop.state 的 screens[] 上报。
+func (c *computer) begin(ctx context.Context, id string) (string, *desktop, error) {
+	screen, d, err := c.screenFor(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
 	c.mu.Lock()
 	e := c.execLocked(screen)
 	e.inflight++
@@ -163,14 +168,12 @@ func (c *computer) begin(screen string, d *desktop) {
 		e.idleTm = nil
 	}
 	c.mu.Unlock()
-	if d != nil {
-		d.noteCall(1)
-	}
+	return screen, d, nil
 }
 
 func (c *computer) end(screen string, d *desktop) {
 	if d != nil {
-		d.noteCall(-1)
+		d.endCall()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -482,14 +485,17 @@ func lastLine(s string) string {
 // CodeScreenUnavailable：computer.call 的目标屏不合法或拉起失败（M45）。
 const CodeScreenUnavailable = "screen_unavailable"
 
-// screenFor 解析 computer.call 的 screen（空 = main）：返回规范化的屏幕 id 与那块屏（main 在桌面未启用时为 nil）。
-// 非 main 屏不存在或已 park 时先拉起（ensure，至多到 ctx 截止）。
+// screenFor 解析 computer.call 的 screen（空 = main）：返回规范化的屏幕 id 与那块屏（main 在桌面未启用时为 nil），
+// 并在那块屏上登记一次在途调用（d.beginCall）。非 main 屏不存在或已 park 时先拉起（ensure，至多到 ctx 截止）；
+// 登记时发现屏已置 parked（park 正在拆它的执行器与显示栈）就等 park 拆完重新拉起，绝不把调用发给将被杀的执行器。
 func (c *computer) screenFor(ctx context.Context, id string) (string, *desktop, error) {
 	if id == "" || id == mainScreen {
-		if c.r.desk == nil {
+		d := c.r.desk
+		if d == nil {
 			return mainScreen, nil, nil
 		}
-		return mainScreen, c.r.desk, nil
+		d.beginCall() // main 从不 park
+		return mainScreen, d, nil
 	}
 	if !validScreenID(id) {
 		return "", nil, ctlErr(link.CodeInvalidParams, "invalid screen %q", id)
@@ -497,7 +503,7 @@ func (c *computer) screenFor(ctx context.Context, id string) (string, *desktop, 
 	if c.r.desk == nil {
 		return "", nil, ctlErr(CodeNotSupported, "the desktop is not enabled on this orb; only the main screen exists")
 	}
-	d, err := c.r.desk.set.ensure(ctx, id)
+	d, err := c.r.desk.set.ensureActive(ctx, id, (*desktop).beginCall)
 	if err != nil {
 		return "", nil, ctlErr(CodeScreenUnavailable, "screen %s: %v", id, err)
 	}
@@ -506,8 +512,7 @@ func (c *computer) screenFor(ctx context.Context, id string) (string, *desktop, 
 
 // start 是 computer.start：确保 main 屏的执行器在跑，返回所列工具的定义与 omp 版本（工具定义与屏无关）。
 func (c *computer) start(ctx context.Context, p apigen.LinkCtlComputerStartParams) (computerStartResult, error) {
-	screen, d, _ := c.screenFor(ctx, mainScreen)
-	c.begin(screen, d)
+	screen, d, _ := c.begin(ctx, mainScreen)
 	defer c.end(screen, d)
 	proc, err := c.ensure(ctx, screen, d)
 	if err != nil {
@@ -551,11 +556,10 @@ func (c *computer) call(reqCtx context.Context, p apigen.LinkCtlComputerCallPara
 	}
 	ctx, cancel := context.WithTimeout(reqCtx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
-	screen, d, err := c.screenFor(ctx, screenArg(p.Screen))
+	screen, d, err := c.begin(ctx, screenArg(p.Screen))
 	if err != nil {
 		return computerCallResult{}, err
 	}
-	c.begin(screen, d)
 	defer c.end(screen, d)
 	proc, err := c.ensure(ctx, screen, d)
 	if err != nil {

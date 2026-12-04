@@ -202,18 +202,36 @@ func TestScreensOldOrbd(t *testing.T) {
 	require.NoError(t, e.svc.SetBrowser(e.ctx, o, "", true))
 }
 
-// screensOrbd 给 orb 的 main 假 orbd 装上 /desktop/screens* 路由：列屏回 screens()，ensure / park 记进 calls。
-func (e *env) screensOrbd(orbID string, screens func() []apigen.LinkDesktopScreen) *[]string {
+// screensOrbd 给 orb 的 main 假 orbd 装上 /desktop/screens* 路由：reserve 在 busy() 时回 409 screen_busy，否则发令牌
+// "tok-<id>"；带令牌的 park 在 raced() 时回 409 screen_busy（模拟预留之后到达的新活动），令牌不符同样 409；
+// GET /desktop/screens 记为 "list"。每个请求以「路径?查询」记进 calls。
+func (e *env) screensOrbd(orbID string, busy, raced func() bool) *[]string {
 	calls := &[]string{}
 	o := e.fo.orbd(orbID)
 	o.mu.Lock()
 	o.extra = func(req *http.Request) *http.Response {
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == "/desktop/screens":
-			return jsonResp(200, map[string]any{"screens": screens()})
+			*calls = append(*calls, "list")
+			return jsonResp(200, map[string]any{"screens": []apigen.LinkDesktopScreen{}})
 		case req.Method == http.MethodPost && strings.HasPrefix(req.URL.Path, "/desktop/screens/"):
-			*calls = append(*calls, req.URL.Path)
+			c := req.URL.Path
+			if req.URL.RawQuery != "" {
+				c += "?" + req.URL.RawQuery
+			}
+			*calls = append(*calls, c)
 			id := strings.Split(strings.TrimPrefix(req.URL.Path, "/desktop/screens/"), "/")[0]
+			switch {
+			case strings.HasSuffix(req.URL.Path, "/reserve"):
+				if busy() {
+					return errResp(409, "screen_busy")
+				}
+				return jsonResp(200, map[string]string{"token": "tok-" + id})
+			case strings.HasSuffix(req.URL.Path, "/park"):
+				if tok := req.URL.Query().Get("token"); tok != "" && (tok != "tok-"+id || raced()) {
+					return errResp(409, "screen_busy")
+				}
+			}
 			st := apigen.LinkDesktopScreenStateParked
 			if strings.HasSuffix(req.URL.Path, "/ensure") {
 				st = apigen.LinkDesktopScreenStateReady
@@ -227,8 +245,9 @@ func (e *env) screensOrbd(orbID string, screens func() []apigen.LinkDesktopScree
 	return calls
 }
 
-// park：空闲满 15 分钟的非 main 屏先关闭式写回、再 park、镜像标 parked，租约留在这块屏；有观看者 / 在途调用 / 控制面
-// 自己的观看者时不 park；orbd 复核时仍在用也不 park；main 不 park。
+// park：空闲满 15 分钟的非 main 屏先向 orbd 预留，再关闭式写回、带令牌 park、镜像标 parked，租约留在这块屏；镜像里
+// 在用或控制面自己有观看者时不问 orbd；预留被拒（orbd 看到在用）时不写回、不 park；预留之后有新活动（带令牌的 park
+// 回 409）时放弃、镜像不标 parked、不报错；main 不 park；归档强停不带令牌。
 func TestParkIdleScreen(t *testing.T) {
 	e := newEnv(t)
 	now := time.UnixMilli(10_000_000_000)
@@ -244,11 +263,8 @@ func TestParkIdleScreen(t *testing.T) {
 		_, err := e.st.Q.SetOrbDesktopActivity(e.ctx, db.SetOrbDesktopActivityParams{State: "ready", LastActiveAt: &idleAt, OrbID: o, Screen: sc})
 		require.NoError(t, err)
 	}
-	viewers := 1
-	calls := e.screensOrbd(o, func() []apigen.LinkDesktopScreen {
-		return []apigen.LinkDesktopScreen{{ID: bot1, Display: ":2", State: apigen.LinkDesktopScreenStateReady, DisplayReady: true,
-			Browser: apigen.OrbBrowserStatusRunning, Viewers: viewers, LastActiveAt: idleAt}}
-	})
+	busy, raced := true, false
+	calls := e.screensOrbd(o, func() bool { return busy }, func() bool { return raced })
 	exports := func() int {
 		n := 0
 		for _, r := range e.fo.orbd(fakeKey(o, bot1)).requests() {
@@ -258,6 +274,8 @@ func TestParkIdleScreen(t *testing.T) {
 		}
 		return n
 	}
+	reserve := "/desktop/screens/" + bot1 + "/reserve?idleMs=900000"
+	parkTok := "/desktop/screens/" + bot1 + "/park?token=tok-" + bot1
 
 	// 镜像里最近一次上报有在途调用：不问 orbd
 	e.svc.DesktopReported(o, orbs.MainScreen, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning,
@@ -278,34 +296,46 @@ func TestParkIdleScreen(t *testing.T) {
 	delete(e.svc.viewers, deskKey{o, bot1})
 	e.svc.wmu.Unlock()
 
-	// orbd 复核时有观看者：不 park、不写回
+	// orbd 预留时屏在用（409 screen_busy）：不写回、不 park
 	e.svc.parkIdle(e.ctx)
-	assert.Empty(t, *calls)
+	assert.Equal(t, []string{reserve}, *calls, "只预留，不 park；不再用旧的 GET 复核")
 	assert.Zero(t, exports())
-	assert.Contains(t, strings.Join(e.fo.orbd(o).requests(), "\n"), "GET /desktop/screens")
+	assert.Equal(t, "ready", e.deskOn(o, bot1).State)
 
-	// 真的空闲了（orbd 在观看者离开时上报 desktop.state）：先关闭式写回，再 park
-	viewers = 0
-	e.svc.DesktopReported(o, orbs.MainScreen, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning,
-		Screens: []apigen.LinkDesktopScreen{{ID: orbs.MainScreen, State: "ready", Browser: "running"}, {ID: bot1, State: "ready", Browser: "running"}}})
-	e.svc.parkIdle(e.ctx)
-	require.Equal(t, []string{"/desktop/screens/" + bot1 + "/park"}, *calls, "main 不 park")
-	assert.Equal(t, 1, exports())
+	// 预留之后、park 之前有新活动：写回照做，带令牌的 park 回 409 → 放弃，镜像不标 parked，不报错
+	busy, raced = false, true
+	*calls = nil
+	require.NoError(t, e.svc.park(e.ctx, deskKey{o, bot1}, true))
+	assert.Equal(t, []string{reserve, parkTok}, *calls)
+	assert.Equal(t, 1, exports(), "预留之后先关闭式写回")
 	assert.Equal(t, "GET /desktop/profile/export?mode=closed&screen="+bot1, last(e.fo.orbd(fakeKey(o, bot1)).requests()))
-	assert.EqualValues(t, 1, e.get(p).Revision, "park 前写回")
+	assert.EqualValues(t, 1, e.get(p).Revision)
+	assert.Equal(t, "ready", e.deskOn(o, bot1).State, "orbd 没停这块屏，镜像不标 parked")
+
+	// 真的空闲了：预留 → 写回 → 带令牌 park → 镜像标 parked
+	raced = false
+	*calls = nil
+	e.dirtyOn(o, bot1, "bot1-login-2")
+	e.svc.parkIdle(e.ctx)
+	require.Equal(t, []string{reserve, parkTok}, *calls, "main 不 park")
+	assert.Equal(t, 2, exports())
+	assert.Equal(t, "GET /desktop/profile/export?mode=closed&screen="+bot1, last(e.fo.orbd(fakeKey(o, bot1)).requests()))
+	assert.EqualValues(t, 2, e.get(p).Revision, "park 前写回")
 	assert.Equal(t, bot1, holderScreen(e.get(p)), "租约留在这块屏")
 	assert.Equal(t, "parked", e.deskOn(o, bot1).State)
 	assert.Equal(t, "ready", e.deskOn(o, orbs.MainScreen).State)
 	// 已 park 的屏不再是候选
 	e.svc.parkIdle(e.ctx)
-	assert.Len(t, *calls, 1)
+	assert.Len(t, *calls, 2)
 
-	// ParkScreen：main 拒绝；非 main 不看空闲直接 park
+	// ParkScreen：main 拒绝；非 main 不看空闲、不预留，不带令牌直接 park（强停）
 	var de *Error
 	require.ErrorAs(t, e.svc.ParkScreen(e.ctx, o, orbs.MainScreen), &de)
 	assert.Equal(t, "invalid_request", de.Code)
+	busy = true
 	require.NoError(t, e.svc.ParkScreen(e.ctx, o, "bot2"))
-	assert.Equal(t, "/desktop/screens/bot2/park", (*calls)[len(*calls)-1])
+	assert.Equal(t, "/desktop/screens/bot2/park", (*calls)[len(*calls)-1], "强停不带令牌")
+	assert.NotContains(t, strings.Join(*calls, "\n"), "bot2/reserve")
 	// orb 不在运行：什么都不做
 	e.fo.usable[o] = orbs.ErrOrbNotReady
 	n := len(*calls)

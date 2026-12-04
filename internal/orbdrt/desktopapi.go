@@ -80,6 +80,11 @@ func (r *Runtime) deskRoutes(mux *http.ServeMux) {
 }
 
 func (d *desktop) handleBrowserStart(w http.ResponseWriter, req *http.Request) {
+	// 显式启动浏览器算这块屏的一次活动（作废 park 预留）；已置 parked 的屏不起浏览器。
+	if !d.touch() {
+		writeErr(w, errScreenParkedAPI)
+		return
+	}
 	ctx, cancel := context.WithTimeout(req.Context(), browserStartWait)
 	defer cancel()
 	if err := d.startBrowser(ctx); err != nil {

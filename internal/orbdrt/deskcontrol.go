@@ -168,7 +168,7 @@ func (d *desktop) takeControl() {
 		d.bumpLocked()
 	}
 	c.renewed = now
-	d.lastActive = now
+	d.activeLocked(now)
 	d.armControlTimerLocked(now)
 	d.unlockAndEmit()
 	d.steer(steer, steerUserTook)
@@ -182,7 +182,7 @@ func (d *desktop) releaseControl(auto bool) {
 		return
 	}
 	steer := d.releaseLocked()
-	d.lastActive = time.Now()
+	d.activeLocked(time.Now())
 	d.unlockAndEmit()
 	msg := steerUserReleased
 	if auto {
@@ -254,13 +254,27 @@ func (d *desktop) controlTimerFired(gen int) {
 	d.steer(steer, steerAutoReleased)
 }
 
-// viewerJoined / viewerLeft 由 desk 流在对接 Xvnc 前后调用。观看者数只在 screens[] 里上报（单屏 orb 的快照不变）。
-func (d *desktop) viewerJoined() {
+// viewerJoin / viewerLeft 由 desk 流在对接 Xvnc 前后调用。观看者数只在 screens[] 里上报（单屏 orb 的快照不变）。
+// viewerJoin 与「是否已置 parked」的检查在同一把 mu 里：已置 parked 返回 false，什么都不记（desk 流重新 ensure）。
+func (d *desktop) viewerJoin() bool {
 	d.mu.Lock()
+	if d.parked {
+		d.mu.Unlock()
+		return false
+	}
 	now := time.Now()
 	d.ctl.viewers++
-	d.lastActive = now
+	d.activeLocked(now)
 	d.armControlTimerLocked(now)
+	d.unlockAndEmit()
+	return true
+}
+
+// viewerUndo 撤销一次没对接上的 viewerJoin：不算「观看者断开」（不动 noViewerSince）。
+func (d *desktop) viewerUndo() {
+	d.mu.Lock()
+	d.ctl.viewers--
+	d.armControlTimerLocked(time.Now())
 	d.unlockAndEmit()
 }
 
@@ -271,7 +285,7 @@ func (d *desktop) viewerLeft() {
 	if d.ctl.viewers == 0 {
 		d.ctl.noViewerSince = now
 	}
-	d.lastActive = now
+	d.activeLocked(now)
 	d.armControlTimerLocked(now)
 	d.unlockAndEmit()
 }
@@ -403,7 +417,8 @@ func (d *desktop) changeControl(apply func(c *deskControl)) {
 	d.finishObserveLocked(before)
 }
 
-// finishObserveLocked 在控制状态有变化时唤醒等待者并上报，否则只释放 mu。调用方持有 mu。
+// finishObserveLocked 在控制状态有变化时唤醒等待者并上报，否则只释放 mu。控制状态的变化（ask 登记、回合开始 / 结束）
+// 都作废 park 预留，但不刷新 lastActive。调用方持有 mu。
 func (d *desktop) finishObserveLocked(before apigen.OrbDesktopControl) {
 	after := d.controlLocked()
 	b1, _ := json.Marshal(before)
@@ -412,6 +427,7 @@ func (d *desktop) finishObserveLocked(before apigen.OrbDesktopControl) {
 		d.mu.Unlock()
 		return
 	}
+	d.resvToken = ""
 	d.bumpLocked()
 	d.unlockAndEmit()
 }

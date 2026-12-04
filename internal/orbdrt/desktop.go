@@ -114,8 +114,13 @@ type desktop struct {
 	parked   bool // 进程已停（非 main 屏从磁盘认出或 park 之后；main 从不）
 	failing  bool // 显示栈刚失败、正按退避重启；显示就绪时清除
 	inflight int  // 这块屏的执行器上进行中的调用数（computer.go）
-	// lastActive 是最近一次活动（拉起、观看者进出、接管 / 交还、录制开始 / 结束、执行器调用开始 / 结束）。
+	// lastActive 是最近一次活动（拉起、观看者进出、接管 / 交还、录制开始 / 结束、执行器调用开始 / 结束、CDP 前门新连接、
+	// 应用启动与窗口操作、显式 ensure），一律经 activeLocked 记。
 	lastActive time.Time
+	// resvToken / resvUntil：控制面为空闲 park 取得的预留（POST /desktop/screens/{id}/reserve 登记，park?token= 消费）。
+	// 任何新活动（activeLocked）或控制状态变化都清掉它；控制面写回用的导出 / 关闭式保存不算活动。空串 = 没有预留。
+	resvToken string
+	resvUntil time.Time
 	// runCancel / runDone：非 main 屏显示栈的运行（ensure 起、park 停）；只在 lifeMu 下读写，nil = 没在运行。
 	lifeMu    sync.Mutex
 	runCancel context.CancelFunc

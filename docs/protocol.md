@@ -4528,6 +4528,8 @@ access_tokens:
 - **显示号**：每次拉起时从 `:2` 到 `:999` 取第一个空闲号。跳过本进程里别的屏占着的号，以及 X 锁 `.X<n>-lock` 或 socket `.X11-unix/X<n>` 已存在的号（宿主上别的 X 服务、上一个 orbd 的残余都算占用；目录取 `ORYN_DESKTOP_X11_TMPDIR`，缺省 `/tmp`）。park 时归还。
 - **ensure(id)**：没有就新建（建目录、CDP 前门监听 `127.0.0.1:0`、写覆盖层；没有 Profile 标记时定为「不用 Profile」），再分配显示号、起显示栈，等显示就绪（desk 流、`computer.call` 与本机 API 至多等 30 秒）。同一块屏的并发 ensure 共用一次拉起。显示栈正在失败退避时立即回错误，不等下次重试。`main` 直接返回。
 - **park(id)**：先置 `parked`（此后 CDP 前门与应用启动都不再起浏览器，`/desktop/browser/start` 回 409 `not_ready`）→ 停录 → Chromium 优雅关闭（10 秒）→ 停这块屏的执行器（5 秒）→ 交还控制 → 依次 SIGKILL openbox、dbus、Xvnc 的进程组 → 清理 X 锁与 socket → 归还显示号。目录（Profile、标记）保留，下次 ensure 重新拉起。`main` 不能 park。ensure 与 park 按屏串行。
+- **预留与带令牌的 park**（空闲 park 用）：`reserve(id, idleMs)` 在保护活动计数的那把锁里复核这块屏 `ready`、没有在途调用、观看者、录屏、用户持有与 ask，且最近活动早于 `idleMs`（按 orbd 自己的时钟），满足就登记一个随机令牌（5 分钟过期）。之后任何新活动都在同一把锁里作废它：执行器调用开始、desk 流观看者加入、CDP 前门新连接、应用启动与窗口操作、`/desktop/browser/start`、显式 ensure、录屏开始、用户接管与交还，以及控制状态的任何变化（ask、回合开始与结束）。控制面写回用到的 `GET /desktop/profile/export`（含关闭式）、`PUT /desktop/profile?keep=1` 与 `profile.mode` 不算活动。`park(id, token)` 在同一把锁里确认令牌仍有效、屏仍不在用，并在这一步置 `parked`；不满足就什么都不停。不带令牌即强停，不看在用与否。
+- **置 `parked` 之后到达的活动**：登记活动与检查 `parked` 是同一把锁里的一步，所以活动不会落到正在被停的进程上。`computer.call`、desk 流与显式 ensure 看到 `parked` 时，等 park 拆完再重新拉起屏，然后在新的屏与执行器上执行（ensure 与 park 按屏串行）。CDP 前门回 503（JSON `{"error": …}`）。应用启动、窗口操作与 `/desktop/browser/start` 回 409 `not_ready`。录屏开始也回 409 `not_ready`，调用方先 ensure 再重试。
 - **CDP 前门**：每屏一个。非 `main` 监听 `127.0.0.1:0`，屏存在期间端口不变（park 后照常监听，只是不起浏览器），地址写进这块屏的执行器覆盖层（`browser.cdpUrl`）。用户接管时挂起命令至多 45 秒，按屏。所有屏的 CDP 前门与 Chromium DevTools 端口都是保留端口（`portal` 流回 `forbidden_port`）。
 - **启动时**：orbd 把 `screens/` 下已有的目录登记为已 park 的屏（不起进程），控制面经 `screens[]` 看到它们。
 - **人机控制**：控制状态、接管与交还、观看者计数与「全断开 60 秒自动交还」、接管前停录都按屏，接管 A 屏不影响 B 屏。
@@ -4558,7 +4560,7 @@ access_tokens:
 - `state`（`LinkDesktopScreenState`）：`starting` 显示栈启动中、`ready` 显示就绪、`parked` 进程已停目录保留、`failed` 显示栈刚失败正按退避重启。
 - `profileId` / `profileMode` / `readonlyReason` 取这块屏的本地标记；只读时 `dirty` 恒为 false。
 - `viewers` 是对接这块屏的 desk 流数，`inflight` 是这块屏执行器上进行中的 `computer.start` / `computer.call` 数。
-- `lastActiveAt`（毫秒）：拉起、park、观看者进出、接管与交还、录制开始与结束、执行器调用开始与结束时更新。
+- `lastActiveAt`（毫秒）在这些时刻更新：拉起、park、观看者进出、接管与交还、录制开始与结束、执行器调用开始与结束、CDP 前门新连接、应用启动与窗口操作、`/desktop/browser/start`，以及显式 ensure（`POST /desktop/screens/{id}/ensure`）。
 
 ### orbd 本机 API（`desktop-screens` 特性，`fs` 流上）
 
@@ -4568,7 +4570,8 @@ access_tokens:
 |---|---|
 |`GET /desktop/screens`|`{screens: LinkDesktopScreen[]}`，`main` 在前|
 |`POST /desktop/screens/{id}/ensure`|ensure 并等到显示就绪（30 秒）→ `LinkDesktopScreen`；id 不合法 → 400；拉起失败 → 503 `screen_unavailable`。`main` 直接返回其状态|
-|`POST /desktop/screens/{id}/park`|park → `LinkDesktopScreen`；已 park 时无操作。`main` → 400；不存在 → 404 `screen_not_found`；其它失败 → 500 `failed`|
+|`POST /desktop/screens/{id}/reserve?idleMs=<n>`|为空闲 park 预留，返回 `{token}`。`idleMs` 缺省 0，非负整数，否则 400。屏不在 `ready`、在用或最近活动不早于 `idleMs` → 409 `screen_busy`。`main` → 400；不存在 → 404 `screen_not_found`|
+|`POST /desktop/screens/{id}/park[?token=<t>]`|park → `LinkDesktopScreen`；已 park 时无操作。带 `token` 时，令牌已作废、过期或不符，或屏在用 → 409 `screen_busy`，什么都不停。不带 `token` 即强停（Bot 归档）。`main` → 400；不存在 → 404 `screen_not_found`；其它失败 → 500 `failed`|
 
 ### 存储（`0107_desktop_screens.sql`）
 
@@ -4588,10 +4591,10 @@ access_tokens:
 - **park 循环**（D1）：每分钟一轮。
   1. `ListIdleOrbScreens` 取空闲满 15 分钟的非 `main` 屏。
   2. 本控制面有这块屏的桌面 WS 观看者，或镜像最近一次上报显示在用（`viewers`、`inflight`、`recording` 非零，或控制状态为 `user` / `ask`），跳过。
-  3. 持这块屏的锁，向 orbd `GET /desktop/screens` 复核：仍 `ready`、不在用、`lastActiveAt` 早于 15 分钟；orbd 已报 `parked` 或没有这块屏时只把镜像标 `parked`。
-  4. 有租约时先关闭式写回。失败只记日志，继续 park（Profile 目录随屏保留，登录态还在）。
-  5. `POST /desktop/screens/{id}/park`，镜像标 `parked` 并推送。租约在 park 后仍留在这块屏上，下次拉起直接沿用本地目录。
-- `main` 从不 park。`ParkScreen(orb, screen)` 不看空闲与否（Bot 归档用）：orb 不在运行时什么也不做，orbd 上没有这块屏时视为成功。
+  3. 持这块屏的锁，向 orbd `POST /desktop/screens/{id}/reserve?idleMs=<ParkIdle>`：orbd 原子地复核并给出令牌；409 `screen_busy` → 放弃，不写回也不 park；404 → 只把镜像标 `parked`。
+  4. 有租约时先关闭式写回。失败只记日志，继续 park（Profile 目录随屏保留，登录态还在）。写回不作废预留。
+  5. `POST /desktop/screens/{id}/park?token=<t>`，成功后镜像标 `parked` 并推送。409 `screen_busy` 表示预留之后来了新活动（调用、观看者、CDP、应用、录屏、接管、ask）：记一条 info、镜像不标 `parked`、不算失败。租约在 park 后仍留在这块屏上，下次拉起直接沿用本地目录。
+- `main` 从不 park。`ParkScreen(orb, screen)` 不看空闲与否（Bot 归档用），不预留，发不带令牌的 park（强停）：orb 不在运行时什么也不做，orbd 上没有这块屏时视为成功。
 - **桌面 WS**：`GET /api/v1/orbs/{id}/desktop/ws?ticket=&screen=`。观看者上限改为每块屏 8 个。`screen` 格式不对 → 升级前 400；非 `main` 屏而 orbd 不支持 `desktop-screens` → 关闭码 `4409` `orbd_outdated`；目标屏拉起失败 → `4502`，reason `screen_unavailable`。已 park 的屏由 orbd 在对接前拉起，绝不退回别的屏。
 
 ### REST
@@ -4647,7 +4650,7 @@ access_tokens:
 
 |码|HTTP|含义|
 |---|---|---|
-|`screen_busy`|409 / 工具错误|这块屏正被同一 Bot 的另一个对话使用，排队 60 秒仍没轮到|
+|`screen_busy`|409 / 工具错误|这块屏正被同一 Bot 的另一个对话使用，排队 60 秒仍没轮到；orbd 本机 API：`reserve` 时屏在用，或带令牌的 `park` 时预留已作废、过期、不符|
 |`screen_unavailable`|503 / 工具错误 / desk 应答 / WS `4502` reason|orbd 拉起这块屏失败，或 desk 流头的屏幕 id 不合法|
 |`screen_not_found`|404|orbd 上没有这块屏（本机 API 与 `/orbs/{id}/desktop/*`）；`computer_record stop` 遇到时按 `not_recording` 回|
 |`orbd_outdated`|409 / WS `4409`|对不支持 `desktop-screens` 的 orbd 用非 `main` 屏；旧 orbd 上给专职 Bot 借 Profile|
