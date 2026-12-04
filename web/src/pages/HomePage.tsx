@@ -1035,7 +1035,9 @@ export function HomePage(): ReactNode {
 										title={t("newThread.start")}
 										aria-label={t("composer.send")}
 										disabled={
-											busy || att.uploading || (!prompt.trim() && !att.hasFiles)
+											busy ||
+											att.uploading ||
+											(!(planned ?? prompt.trim()) && !att.hasFiles)
 										}
 										onClick={() => void submit()}
 										// 与线程页发送钮相同：强调色实心圆角方块，空态只降不透明度
