@@ -2992,16 +2992,22 @@ func (e OrbState) Valid() bool {
 
 // Defines values for OrbSwapKind.
 const (
+	OrbSwapKindRestore  OrbSwapKind = "restore"
 	OrbSwapKindRollback OrbSwapKind = "rollback"
 	OrbSwapKindSnapshot OrbSwapKind = "snapshot"
+	OrbSwapKindTransfer OrbSwapKind = "transfer"
 )
 
 // Valid indicates whether the value is a known member of the OrbSwapKind enum.
 func (e OrbSwapKind) Valid() bool {
 	switch e {
+	case OrbSwapKindRestore:
+		return true
 	case OrbSwapKindRollback:
 		return true
 	case OrbSwapKindSnapshot:
+		return true
+	case OrbSwapKindTransfer:
 		return true
 	default:
 		return false
@@ -3013,7 +3019,9 @@ const (
 	OrbSwapStageCancelled OrbSwapStage = "cancelled"
 	OrbSwapStageCreateOrb OrbSwapStage = "create_orb"
 	OrbSwapStageDone      OrbSwapStage = "done"
+	OrbSwapStageExport    OrbSwapStage = "export"
 	OrbSwapStageFailed    OrbSwapStage = "failed"
+	OrbSwapStageImport    OrbSwapStage = "import"
 	OrbSwapStageProbe     OrbSwapStage = "probe"
 	OrbSwapStageQuiesce   OrbSwapStage = "quiesce"
 	OrbSwapStageRebind    OrbSwapStage = "rebind"
@@ -3029,7 +3037,11 @@ func (e OrbSwapStage) Valid() bool {
 		return true
 	case OrbSwapStageDone:
 		return true
+	case OrbSwapStageExport:
+		return true
 	case OrbSwapStageFailed:
+		return true
+	case OrbSwapStageImport:
 		return true
 	case OrbSwapStageProbe:
 		return true
@@ -4565,6 +4577,27 @@ func (e ThreadWorkStateState) Valid() bool {
 	}
 }
 
+// Defines values for ThreadWorkspaceState.
+const (
+	ThreadWorkspaceRestoreFailed ThreadWorkspaceState = "restore_failed"
+	ThreadWorkspaceRestoring     ThreadWorkspaceState = "restoring"
+	ThreadWorkspaceSaved         ThreadWorkspaceState = "saved"
+)
+
+// Valid indicates whether the value is a known member of the ThreadWorkspaceState enum.
+func (e ThreadWorkspaceState) Valid() bool {
+	switch e {
+	case ThreadWorkspaceRestoreFailed:
+		return true
+	case ThreadWorkspaceRestoring:
+		return true
+	case ThreadWorkspaceSaved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UntrustedCredentialKind.
 const (
 	UntrustedCredentialKindEnv         UntrustedCredentialKind = "env"
@@ -4649,6 +4682,24 @@ func (e WorkspaceArchiveMode) Valid() bool {
 	case WorkspaceArchiveGit:
 		return true
 	case WorkspaceArchivePlain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkspaceArchivePurpose.
+const (
+	WorkspaceArchivePurposeReclaim  WorkspaceArchivePurpose = "reclaim"
+	WorkspaceArchivePurposeTransfer WorkspaceArchivePurpose = "transfer"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceArchivePurpose enum.
+func (e WorkspaceArchivePurpose) Valid() bool {
+	switch e {
+	case WorkspaceArchivePurposeReclaim:
+		return true
+	case WorkspaceArchivePurposeTransfer:
 		return true
 	default:
 		return false
@@ -7604,6 +7655,8 @@ type Error struct {
 	// `project_not_allowed`（403，项目不在令牌的白名单里）、`project_required`（400，限定项目的令牌建线程时没给项目）、
 	// `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
 	// `rate_limited`（429）与 `github_agent_required`（409）同上。
+	// M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
+	// 不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
@@ -7692,7 +7745,7 @@ type ExternalThread struct {
 	Settled bool `json:"settled"`
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
-	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 	// `awaiting_input` 有待答 UI 或计划提案；
 	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -9674,7 +9727,7 @@ type LinkCtlThreadInfo struct {
 	Settled bool `json:"settled"`
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
-	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 	// `awaiting_input` 有待答 UI 或计划提案；
 	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -9697,7 +9750,7 @@ type LinkCtlThreadListItem struct {
 	Relation LinkCtlThreadListItemRelation `json:"relation"`
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
-	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 	// `awaiting_input` 有待答 UI 或计划提案；
 	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -10836,6 +10889,14 @@ type Orb struct {
 	ProviderID   ProviderID `json:"providerId"`
 	ProviderName *string    `json:"providerName,omitempty"`
 
+	// ReclaimAt M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
+	// orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
+	// （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪或正在搬迁时省略
+	ReclaimAt *TimestampMs `json:"reclaimAt,omitempty"`
+
+	// ReclaimNoticeAt M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略
+	ReclaimNoticeAt *TimestampMs `json:"reclaimNoticeAt,omitempty"`
+
 	// Rollback M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略
 	Rollback *OrbRollback `json:"rollback,omitempty"`
 
@@ -11553,7 +11614,10 @@ type OrbStats struct {
 
 // OrbSwap 一次 orb 搬迁（M37 热换 / 回滚；M39 增加跨 provider 与恢复）
 type OrbSwap struct {
-	// Cancellable 当前可以取消（`stage = quiesce`）
+	// ArchiveID M39：`transfer` 为本次导出的中转归档（`export` 阶段完成后给出），`restore` 为被恢复的备份；其它种类省略
+	ArchiveID *WorkspaceArchiveID `json:"archiveId,omitempty"`
+
+	// Cancellable 当前可以取消（`stage = quiesce`；`restore` 没有这个阶段，恒为 false）
 	Cancellable bool `json:"cancellable"`
 
 	// CreatedAt UTC 毫秒时间戳
@@ -11564,28 +11628,32 @@ type OrbSwap struct {
 
 	// ErrorCode `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
 	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
-	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）
+	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
+	// M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// FinishedAt UTC 毫秒时间戳
 	FinishedAt *TimestampMs `json:"finishedAt,omitempty"`
 
-	// FromOrbID 被换下的 orb（`rollback` 为被回滚掉的那台）
+	// FromOrbID 被换下的 orb（`rollback` 为被回滚掉的那台；`restore` 为备份的来源 orb，已删除）
 	FromOrbID OrbID `json:"fromOrbId"`
 
 	// ID `swp_<ulid>`（M37 orb 搬迁）
 	ID SwapOpID `json:"id"`
 
-	// Kind 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
-	// M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+	// Kind 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
+	// `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
 	Kind OrbSwapKind `json:"kind"`
 
 	// RetainUntil `stage = done` 时旧 orb 保留到此刻（供回滚）；不保留时省略
 	RetainUntil *TimestampMs `json:"retainUntil,omitempty"`
 
-	// Stage 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
-	// `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
-	// 终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+	// Stage 搬迁阶段：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）或 `export` 导出工作区
+	// （`transfer`）→ `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `import` 导入工作区（`transfer`、`restore`）→
+	// `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；终态 `done`、`failed`、`cancelled`。
+	// 各种类的阶段：`snapshot` 为 quiesce → snapshot → create_orb → probe → rebind；`rollback` 为 quiesce → create_orb → probe → rebind；
+	// `transfer` 为 quiesce → export → create_orb → import → probe → rebind；`restore` 为 create_orb → import → probe → rebind。客户端应容忍未知值。
 	Stage OrbSwapStage `json:"stage"`
 
 	// TargetProvider `prov_<ulid>`
@@ -11597,29 +11665,31 @@ type OrbSwap struct {
 	// ThreadIds 受理时这台 orb 上的线程（含已归档的），即一起搬迁的线程
 	ThreadIds []ThreadID `json:"threadIds"`
 
-	// ToOrbID 目标 orb；`snapshot` 在 `create_orb` 阶段建出之前省略
+	// ToOrbID 目标 orb；`snapshot`、`transfer`、`restore` 在 `create_orb` 阶段建出之前省略
 	ToOrbID *OrbID `json:"toOrbId,omitempty"`
 
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 }
 
-// OrbSwapKind 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
-// M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+// OrbSwapKind 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
+// `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
 type OrbSwapKind string
 
 // OrbSwapRequest defines model for OrbSwapRequest.
 type OrbSwapRequest struct {
-	// Provider 目标 provider；省略 = 来源的 provider。M37 只接受与来源相同的值（否则 400 `swap_cross_provider`）
+	// Provider 目标 provider；省略 = 来源的 provider。与来源不同时为跨 provider 热换（M39，`kind = transfer`）
 	Provider *ProviderID `json:"provider,omitempty"`
 
-	// Type 目标 orb 类型（来源 provider 的 `orbTypes` 之一，且不同于当前类型）
+	// Type 目标 orb 类型（目标 provider 的 `orbTypes` 之一；同一 provider 时须不同于当前类型）
 	Type string `json:"type"`
 }
 
-// OrbSwapStage 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
-// `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
-// 终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+// OrbSwapStage 搬迁阶段：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）或 `export` 导出工作区
+// （`transfer`）→ `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `import` 导入工作区（`transfer`、`restore`）→
+// `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；终态 `done`、`failed`、`cancelled`。
+// 各种类的阶段：`snapshot` 为 quiesce → snapshot → create_orb → probe → rebind；`rollback` 为 quiesce → create_orb → probe → rebind；
+// `transfer` 为 quiesce → export → create_orb → import → probe → rebind；`restore` 为 create_orb → import → probe → rebind。客户端应容忍未知值。
 type OrbSwapStage string
 
 // OrbSyncBundle defines model for OrbSyncBundle.
@@ -13713,7 +13783,7 @@ type Sandbox struct {
 	// CreatedNetwork `none` = 完全没有网卡；`egress` = 可访问公网
 	CreatedNetwork SandboxNetwork `json:"createdNetwork"`
 
-	// DestroyReason `agent` `owner` `idle` `ttl` `max_lifetime` `thread_archived` `thread_deleted` `owner_orb_gone` `lost` `create_failed` `create_timeout`
+	// DestroyReason `agent` `owner` `idle` `ttl` `max_lifetime` `thread_archived` `thread_deleted` `owner_orb_gone` `lost` `create_failed` `create_timeout` `restore_check_done`（M39：控制面的恢复验收沙箱用完销毁）
 	DestroyReason *string `json:"destroyReason,omitempty"`
 
 	// DestroyedAt UTC 毫秒时间戳
@@ -14707,6 +14777,7 @@ type Thread struct {
 	// - `orb_failed`：所在 orb 进入 `failed`，reason 为导致失败的原因；
 	// - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
 	//   （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
+	//   工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
 	Error             *ThreadError `json:"error,omitempty"`
 	ForkedFromEntryID *string      `json:"forkedFromEntryId,omitempty"`
 
@@ -14732,7 +14803,7 @@ type Thread struct {
 	Main  *bool     `json:"main,omitempty"`
 	Model *ModelRef `json:"model,omitempty"`
 
-	// OrbID 所在 orb；orb 被删除后省略（只读浏览）
+	// OrbID 所在 orb；orb 被删除后省略（只读浏览；有 `workspace` 时发消息即恢复工作区）
 	OrbID *OrbID `json:"orbId,omitempty"`
 
 	// ParentThreadID `T-<uuidv7>`
@@ -14773,7 +14844,7 @@ type Thread struct {
 	SpaceID *SpaceID `json:"spaceId,omitempty"`
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
-	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 	// `awaiting_input` 有待答 UI 或计划提案；
 	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -14792,6 +14863,9 @@ type Thread struct {
 
 	// WorkState 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送
 	WorkState *ThreadWorkState `json:"workState,omitempty"`
+
+	// Workspace M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送
+	Workspace *ThreadWorkspace `json:"workspace,omitempty"`
 
 	// Worktree Oryn 为该线程建的 worktree（M11b）；没有或已移除则省略
 	Worktree *ThreadWorktree `json:"worktree,omitempty"`
@@ -14872,6 +14946,7 @@ type ThreadEnvelope struct {
 //   - `orb_failed`：所在 orb 进入 `failed`，reason 为导致失败的原因；
 //   - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
 //     （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
+//     工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
 type ThreadError struct {
 	// Cause 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
 	// `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
@@ -15097,7 +15172,7 @@ type ThreadSSHHosts struct {
 }
 
 // ThreadState 线程状态（全端统一，自上而下取首个成立）：
-// `provisioning` orb 未到 ready 且 agent 从未 ready；
+// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 // `awaiting_input` 有待答 UI 或计划提案；
 // `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 // `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -15136,6 +15211,35 @@ type ThreadWorkState struct {
 // - `pending`：到达不了，但镜像上次同步早于这次采样，或外部仓库的镜像还没建好（已请求克隆 / 同步，完成后重新判断）；
 // - `unverified`：控制面没有可用的项目仓库（git 不可用、镜像不存在或从未同步成功），或 HEAD 未出生。
 type ThreadWorkStateState string
+
+// ThreadWorkspace M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
+// 同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+type ThreadWorkspace struct {
+	// ArchiveID `wsa_<ulid>`（M39 工作区归档）
+	ArchiveID WorkspaceArchiveID `json:"archiveId"`
+
+	// Error 失败详情
+	Error *string `json:"error,omitempty"`
+
+	// ErrorCode `state = restore_failed` 时的原因：`create_failed`（新 orb 建立失败）、`import_failed`（导入工作区失败）、
+	// `probe_failed`（会话在新 orb 上续不上）、`rebind_failed`、`untrusted_profile`（不可信备份记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+	ErrorCode *string `json:"errorCode,omitempty"`
+
+	// ExpiresAt `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删）
+	ExpiresAt *TimestampMs `json:"expiresAt,omitempty"`
+
+	// SavedAt 保存完成（原 orb 被释放）的时刻
+	SavedAt TimestampMs `json:"savedAt"`
+
+	// SizeBytes 备份占用的字节数（加密后，计入 `workspace.archive_max_total_gb`）
+	SizeBytes int64 `json:"sizeBytes"`
+
+	// State `saved` 已保存、等待恢复；`restoring` 正在恢复；`restore_failed` 上一次恢复失败（归档仍在，可重试）
+	State ThreadWorkspaceState `json:"state"`
+}
+
+// ThreadWorkspaceState `saved` 已保存、等待恢复；`restoring` 正在恢复；`restore_failed` 上一次恢复失败（归档仍在，可重试）
+type ThreadWorkspaceState string
 
 // ThreadWorktree Oryn 为 runner 线程建的 worktree（M11b）
 type ThreadWorktree struct {
@@ -15344,6 +15448,32 @@ type WebhookChannelConfig struct {
 	URL    string  `json:"url"`
 }
 
+// WorkspaceArchiveFailure 一次失败或被跳过的工作区保存（M39）
+type WorkspaceArchiveFailure struct {
+	// ArchiveID 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略
+	ArchiveID *WorkspaceArchiveID `json:"archiveId,omitempty"`
+
+	// At 失败或跳过的时刻
+	At TimestampMs `json:"at"`
+
+	// Error 失败详情
+	Error *string `json:"error,omitempty"`
+
+	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+	// `export_failed`、`export_interrupted`（导出时控制面重启）、`verify_failed`（验收沙箱里恢复出的工作区与源端不一致，
+	// `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）；客户端应容忍未知值
+	ErrorCode string `json:"errorCode"`
+
+	// OrbID 来源 orb
+	OrbID OrbID `json:"orbId"`
+
+	// Purpose `reclaim` = 闲置回收的离盘保存；`transfer` = 跨 provider 热换的中转
+	Purpose WorkspaceArchivePurpose `json:"purpose"`
+}
+
+// WorkspaceArchiveID `wsa_<ulid>`（M39 工作区归档）
+type WorkspaceArchiveID = string
+
 // WorkspaceArchiveManifest M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
 // 同一份（去掉 `treeEntries`）以 base64 JSON 放在 HTTP trailer `X-Oryn-Archive-Manifest`。
 // `inspect` 与打包同一遍计算，描述的正是归档内容。
@@ -15368,8 +15498,29 @@ type WorkspaceArchiveManifest struct {
 // WorkspaceArchiveMode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
 type WorkspaceArchiveMode string
 
+// WorkspaceArchivePurpose `reclaim` = 闲置回收的离盘保存；`transfer` = 跨 provider 热换的中转
+type WorkspaceArchivePurpose string
+
 // WorkspaceArchiveRoot 工作区根（相对 `$HOME`）
 type WorkspaceArchiveRoot string
+
+// WorkspaceArchiveUsage M39：工作区备份的用量（服务器设置页「工作区回收」一组下方显示）
+type WorkspaceArchiveUsage struct {
+	// Count 计入上限的归档数（导出中、验收中与已就绪的）
+	Count int `json:"count"`
+
+	// LastFailures 最近的失败与跳过，新的在前，至多 10 条
+	LastFailures []WorkspaceArchiveFailure `json:"lastFailures"`
+
+	// LimitBytes 总量上限（`workspace.archive_max_total_gb` 换算的字节数）；0 = 不限
+	LimitBytes int64 `json:"limitBytes"`
+
+	// Reclaimable 已到回收时刻、等待回收的 orb 数（已停机且符合回收条件）；`workspace.reclaim_after = 0` 时为 0
+	Reclaimable int `json:"reclaimable"`
+
+	// TotalBytes 这些归档加密后的字节数之和
+	TotalBytes int64 `json:"totalBytes"`
+}
 
 // WorkspaceImportResult M39：orbd `PUT /workspace/import` 的结果
 type WorkspaceImportResult struct {
@@ -15644,7 +15795,7 @@ type WsPublicSnapshot struct {
 	Live []OmpFrame `json:"live"`
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
-	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 	// `awaiting_input` 有待答 UI 或计划提案；
 	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -15664,7 +15815,7 @@ type WsPublicSnapshotType string
 // WsPublicState 线程状态或标题变化
 type WsPublicState struct {
 	// State 线程状态（全端统一，自上而下取首个成立）：
-	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
 	// `awaiting_input` 有待答 UI 或计划提案；
 	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -21153,7 +21304,7 @@ type ServerInterface interface {
 	// CancelOrbSwap 取消这台 orb 上未结束的搬迁（M37）
 	// (DELETE /api/v1/orbs/{id}/swap)
 	CancelOrbSwap(w http.ResponseWriter, r *http.Request, id OrbIDPath)
-	// SwapOrb 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+	// SwapOrb 热换 orb：把这台 orb 连同其上全部线程换成另一种类型（M37；M39 起可换到另一个 provider）
 	// (POST /api/v1/orbs/{id}/swap)
 	SwapOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// RollbackOrbSwap 回滚一次已完成的热换：线程搬回保留的旧 orb（M37）
@@ -21732,9 +21883,15 @@ type ServerInterface interface {
 	// WakeThread 唤醒线程所在 orb（异步）
 	// (POST /api/v1/threads/{id}/wake)
 	WakeThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// RestoreThreadWorkspace 恢复线程已保存的工作区（M39：立即恢复，或重试失败的恢复）
+	// (POST /api/v1/threads/{id}/workspace/restore)
+	RestoreThreadWorkspace(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// RemoveThreadWorktree 移除 Oryn 为该 runner 线程建的 worktree（M11b）
 	// (POST /api/v1/threads/{id}/worktree/remove)
 	RemoveThreadWorktree(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetWorkspaceArchiveUsage 工作区备份（闲置回收与跨 provider 热换的归档）的用量、上限与最近的失败（M39）
+	// (GET /api/v1/workspace-archives/usage)
+	GetWorkspaceArchiveUsage(w http.ResponseWriter, r *http.Request)
 	// CreateWsTicket 签发 WebSocket 票据（一次性，30 秒有效）
 	// (POST /api/v1/ws-ticket)
 	CreateWsTicket(w http.ResponseWriter, r *http.Request)
@@ -23211,7 +23368,7 @@ func (_ Unimplemented) CancelOrbSwap(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// SwapOrb 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+// SwapOrb 热换 orb：把这台 orb 连同其上全部线程换成另一种类型（M37；M39 起可换到另一个 provider）
 // (POST /api/v1/orbs/{id}/swap)
 func (_ Unimplemented) SwapOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -24369,9 +24526,21 @@ func (_ Unimplemented) WakeThread(w http.ResponseWriter, r *http.Request, id Thr
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// RestoreThreadWorkspace 恢复线程已保存的工作区（M39：立即恢复，或重试失败的恢复）
+// (POST /api/v1/threads/{id}/workspace/restore)
+func (_ Unimplemented) RestoreThreadWorkspace(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // RemoveThreadWorktree 移除 Oryn 为该 runner 线程建的 worktree（M11b）
 // (POST /api/v1/threads/{id}/worktree/remove)
 func (_ Unimplemented) RemoveThreadWorktree(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetWorkspaceArchiveUsage 工作区备份（闲置回收与跨 provider 热换的归档）的用量、上限与最近的失败（M39）
+// (GET /api/v1/workspace-archives/usage)
+func (_ Unimplemented) GetWorkspaceArchiveUsage(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37359,6 +37528,32 @@ func (siw *ServerInterfaceWrapper) WakeThread(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// RestoreThreadWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) RestoreThreadWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreThreadWorkspace(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RemoveThreadWorktree operation middleware
 func (siw *ServerInterfaceWrapper) RemoveThreadWorktree(w http.ResponseWriter, r *http.Request) {
 
@@ -37376,6 +37571,20 @@ func (siw *ServerInterfaceWrapper) RemoveThreadWorktree(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RemoveThreadWorktree(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWorkspaceArchiveUsage operation middleware
+func (siw *ServerInterfaceWrapper) GetWorkspaceArchiveUsage(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWorkspaceArchiveUsage(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -37927,6 +38136,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/wake", wrapper.WakeThread)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/workspace/restore", wrapper.RestoreThreadWorkspace)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/worktree/remove", wrapper.RemoveThreadWorktree)
 	})
 	r.Group(func(r chi.Router) {
@@ -37961,6 +38173,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/swap/rollback", wrapper.RollbackOrbSwap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/workspace-archives/usage", wrapper.GetWorkspaceArchiveUsage)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/metrics", wrapper.GetOrbMetrics)

@@ -15,6 +15,7 @@ description: "配置或修复 Oryn orb 环境：编写 .oryn/setup、.oryn/resum
 - 访问 git 主机与模型 API 都经 orb 内的代理注入凭据；项目连接了 GitHub 时 `gh` 也已登录（账号见 `~/.oryn/gh/identity.json`），此时 `gh` 一律用这个身份，自设的 `GH_TOKEN` 对它不生效。脚本里**不要**写令牌，也不要 `gh auth login`。
 - git 提交身份（`user.name` / `user.email`）由 Oryn 配置；git 报缺少身份时，请用户到 Oryn 设置（设置 → Git 身份，或项目设置）填写，不要自己编一个，也不要借用仓库历史里的作者。
 - 仓库里的 Git LFS 文件由 setup 用 `git lfs pull` 取下；取不下时 setup 记为失败，文件仍是指针，修好原因后在仓库根运行 `git lfs pull`。
+- orb 长期不用会被保存并释放，发消息时在新 orb 上恢复：只保存工作区的整个 `.git` 与未被 `.gitignore` 忽略的文件、线程会话和 `~/orb-backup/`，被忽略的依赖目录、构建产物与系统软件包不保存。新 orb 的依赖来自项目快照或按项目基线跑的 setup，导入工作区后不再重跑 setup（环境脚本与工作区里的不同时线程里会有提示，必要时运行 `oryn orb setup run`）。所以依赖必须能由 setup 重建，只靠手动装过、没写进 setup 的东西恢复后会消失；遇到这种情况把安装步骤补进 setup。
 
 ## 生命周期文件
 
