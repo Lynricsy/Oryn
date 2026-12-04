@@ -528,6 +528,11 @@ func (h *Hub) AssistantIdentityChanged() {
 	h.toAll(apigen.WsServerAssistantIdentityChanged{Type: apigen.WsServerAssistantIdentityChangedTypeAssistantIdentityChanged})
 }
 
+// AssistantGateChanged 实现 coord.Service.OnGateChanged：守门人设置变了，广播给全部私有连接（M42）。
+func (h *Hub) AssistantGateChanged() {
+	h.toAll(apigen.WsServerAssistantGateChanged{Type: apigen.WsServerAssistantGateChangedTypeAssistantGateChanged})
+}
+
 // ProjectRepoChanged 实现 repos.Config.Changed：项目仓库镜像状态变了，广播给全部私有连接（M24）。
 func (h *Hub) ProjectRepoChanged(projectID string) {
 	h.toAll(apigen.WsServerProjectRepoChanged{Type: apigen.WsServerProjectRepoChangedTypeProjectRepoChanged, ProjectID: projectID})

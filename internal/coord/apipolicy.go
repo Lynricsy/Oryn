@@ -175,6 +175,12 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative("share_file")), "patchAssistantFile")
 	set("assistant", opDeny, deny(denyBinary("read the file at its ~/library path (list_files shows it)")), "getAssistantFileContent")
 	set("assistant", opDeny, deny("only the owner inspects MCP servers"), "listAssistantMcpServerTools")
+	// M42：守门人的设置与审查记录只有主人能看、能改（Bot 改了就能给自己放行）
+	set("assistant", opDeny, deny("only the owner reads the action gate settings"), "getAssistantGate")
+	set("assistant", opDeny, deny("only the owner changes the action gate settings"), "putAssistantGate")
+	set("assistant", opDeny, deny("only the owner reviews the action gate's tool table"), "listAssistantGateTools")
+	set("assistant", opDeny, deny("only the owner reads the action gate's review log"), "listAssistantGateReviews")
+	set("assistant", opDeny, deny("only the owner reads the action gate's statistics"), "getAssistantGateStats")
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",

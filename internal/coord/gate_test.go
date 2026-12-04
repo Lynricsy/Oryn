@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -509,6 +510,8 @@ func TestGateScheduleRememberAndMerge(t *testing.T) {
 func TestGateRememberGlobalDedupeAndCap(t *testing.T) {
 	ge := newGateEnv(t)
 	conv := ge.assistant()
+	var changed atomic.Int32
+	ge.c.OnGateChanged(func() { changed.Add(1) })
 	insistAndRemember := func(body string) string {
 		t.Helper()
 		ge.model.set(gateBlockJSON)
@@ -523,6 +526,7 @@ func TestGateRememberGlobalDedupeAndCap(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, st.AllowInstructions, 1)
 	assert.Empty(t, st.AllowInstructions[0].ScheduleID)
+	assert.EqualValues(t, 1, changed.Load(), "保存了允许说明就通知设置页刷新")
 
 	assert.Contains(t, insistAndRemember("two"), "The owner already has this allow instruction.")
 	st, err = ReadGateSettings(ge.ctx, ge.st.Q)
@@ -541,6 +545,7 @@ func TestGateRememberGlobalDedupeAndCap(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, st.AllowInstructions, 50)
 	assert.Len(t, ge.executed(), 3, "满了仍批准这一次")
+	assert.EqualValues(t, 1, changed.Load(), "没有保存时不通知")
 }
 
 // 受限主线与研究员对话出不了卡：拒绝并说明原因，记录为 refused。

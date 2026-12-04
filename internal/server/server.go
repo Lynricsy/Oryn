@@ -515,6 +515,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.SetMCPGate(s.Coord)
 	s.Coord.SetMCPTools(s.Orbs.MCPTools())
 	s.Coord.OnGateExec(gate.SurfaceMCP, mcpGateExec(s.Orbs))
+	// M42 S6：守门人设置写入（设置页整体替换、卡上「批准并记住」）后通知其它客户端刷新
+	s.Coord.OnGateChanged(s.Hub.AssistantGateChanged)
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Upstream: memRoutes.Upstream, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{

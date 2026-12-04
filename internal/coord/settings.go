@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/mcpprobe"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -440,19 +441,9 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 	if i < 0 {
 		return nil, errf(CodeNotFound, "no MCP server named %q", name)
 	}
-	srv := servers[i]
-	if !srv.Usable {
-		return nil, errf(CodeInvalid, "MCP server %q is not usable by the assistant (%s)", name, srv.Reason)
-	}
-	if srv.Transport == "sse" {
-		return nil, errf(CodeUnsupportedTransport, "MCP server %q uses the SSE transport; only Streamable HTTP servers can be listed", name)
-	}
-	ctx, cancel := context.WithTimeout(ctx, mcpProbeTimeout)
-	defer cancel()
-	tools, err := s.mcpTools.Tools(ctx, egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers})
+	tools, err := s.mcpServerTools(ctx, servers[i])
 	if err != nil {
-		slog.Warn("coord: 列出 MCP 服务器的工具失败", "server", name, "err", err)
-		return nil, errf(CodeUpstreamFailed, "listing the tools of MCP server %q failed: %v", name, err)
+		return nil, err
 	}
 	out := make([]apigen.AssistantMcpTool, 0, len(tools))
 	for _, t := range tools {
@@ -464,4 +455,24 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// mcpServerTools 经与出站代理共用的工具缓存列出服务器 srv 的工具（MCPServerTools 与守门人的工具表共用）：不可用 →
+// invalid_request；SSE → unsupported_transport；上游失败 → upstream_failed（消息不含请求地址与任何请求头的值）。
+// 返回的切片与注解指针是缓存共享的，调用方不得修改。
+func (s *Service) mcpServerTools(ctx context.Context, srv agentcfg.MCPServer) ([]mcpprobe.Tool, error) {
+	if !srv.Usable {
+		return nil, errf(CodeInvalid, "MCP server %q is not usable by the assistant (%s)", srv.Name, srv.Reason)
+	}
+	if srv.Transport == "sse" {
+		return nil, errf(CodeUnsupportedTransport, "MCP server %q uses the SSE transport; only Streamable HTTP servers can be listed", srv.Name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, mcpProbeTimeout)
+	defer cancel()
+	tools, err := s.mcpTools.Tools(ctx, egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers})
+	if err != nil {
+		slog.Warn("coord: 列出 MCP 服务器的工具失败", "server", srv.Name, "err", err)
+		return nil, errf(CodeUpstreamFailed, "listing the tools of MCP server %q failed: %v", srv.Name, err)
+	}
+	return tools, nil
 }

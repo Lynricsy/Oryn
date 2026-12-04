@@ -89,6 +89,55 @@ func (q *Queries) GateReviewStats(ctx context.Context, since int64) ([]GateRevie
 	return items, nil
 }
 
+const gateReviewStatsBetween = `-- name: GateReviewStatsBetween :many
+SELECT path, outcome, stage, COUNT(*) AS n, CAST(COALESCE(SUM(latency_ms), 0) AS INTEGER) AS latency_ms
+FROM gate_reviews WHERE created_at >= ?1 AND created_at < ?2
+GROUP BY path, outcome, stage ORDER BY path, outcome, stage
+`
+
+type GateReviewStatsBetweenParams struct {
+	Since int64 `json:"since"`
+	Until int64 `json:"until"`
+}
+
+type GateReviewStatsBetweenRow struct {
+	Path      string `json:"path"`
+	Outcome   string `json:"outcome"`
+	Stage     int64  `json:"stage"`
+	N         int64  `json:"n"`
+	LatencyMs int64  `json:"latencyMs"`
+}
+
+// Counts per path, outcome and stage in [@since, @until), for the settings page's per-day buckets.
+func (q *Queries) GateReviewStatsBetween(ctx context.Context, arg GateReviewStatsBetweenParams) ([]GateReviewStatsBetweenRow, error) {
+	rows, err := q.db.QueryContext(ctx, gateReviewStatsBetween, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GateReviewStatsBetweenRow{}
+	for rows.Next() {
+		var i GateReviewStatsBetweenRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Outcome,
+			&i.Stage,
+			&i.N,
+			&i.LatencyMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getGateReview = `-- name: GetGateReview :one
 SELECT id, bot_id, thread_id, surface, target, fingerprint, request, verdict, path, stage, latency_ms, model, recipients, new_recipients, authorized_by, schedule_id, outcome, reason, card, confirmation_id, owner_turn, created_at, decided_at FROM gate_reviews WHERE id = ?1
 `

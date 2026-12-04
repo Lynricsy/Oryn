@@ -3655,6 +3655,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
+         * @description 只有主人能读写（对助手的 `oryn` 工具关闭）。`settings` 里的限额与批量删除阈值是生效值（没存过时为缺省值）；
+         *     `defaults` 是缺省值；`models` 是按全局 `config.yml` 解析出的守门人模型回落链（guard → smol → default），解析失败时
+         *     `chain` 为空、`error` 给出原因（此时每次审查都按「审查失败」出卡）。
+         */
+        get: operations["getAssistantGate"];
+        /**
+         * 整体替换守门人设置（M42）
+         * @description 写入前校验，不合法 → 400 `invalid_request`，`message` 以出错的字段路径开头（如 `toolRules[3].decision: …`）：
+         *     `identities`、`untrustedServers`、`blockInstructions`、`allowInstructions` 各 ≤50 条、每条 1–500 个字符（首尾空白去掉，
+         *     重复的合并）；`toolRules` ≤200 条，`surface` ∈ `mcp / oryn`、`decision` ∈ `allow / ask / deny / floor`，MCP 的 `target` 为
+         *     `<服务器名>/<工具名>`，oryn 的 `target` 为过守门人的 operationId，同一 `surface + target` 只能有一条；`quotaHourly` 1–10000、
+         *     `quotaNewRecipientsDaily` 1–10000、`quotaPerMessage` 1–1000、`bulkDeleteThreshold` 1–1000；`environment` ≤2000 个字符；
+         *     允许说明的 `createdAt` 省略或 ≤0 时记为现在，`expiresAt` 省略或为 0 = 不过期。写入后向全部私有连接广播 `assistant.gate.changed`。
+         */
+        put: operations["putAssistantGate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/gate/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 助手各 MCP 服务器的工具与守门人判定预览（M42）
+         * @description 全局 `mcp.json` 里的每个服务器一项。开着且助手可用的服务器经与出站代理共用的工具缓存列出工具（成功缓存 10 分钟），
+         *     取不到时 `error` 给出原因、`tools` 为空；关掉的服务器不探测；不可用的服务器 `error` 为不可用的原因。
+         *     `preview` 只看工具本身（工具级覆盖、注解、名字、研究可用清单、模式），与引擎的确定性部分一致；限额、被拒冷却、
+         *     坚持重提与判官认定的底线依赖每次调用，不进预览；`allow` 档按自动回合预览。
+         */
+        get: operations["listAssistantGateTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/gate/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 守门人审查记录（M42，从新到旧）
+         * @description 每条不含重放用的原始请求，改给截断到 4 KiB 的参数摘要 `args`；展示要用的字段从判官结论与卡面展开。
+         *     游标非法 → 400 `invalid_request`。
+         */
+        get: operations["listAssistantGateReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/gate/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 守门人近 7 天的统计（M42）
+         * @description 窗口是主人时区（统计与预算设置的时区，缺省 UTC）里含今天在内的 7 个自然日，`days` 按日期从旧到新。
+         *     口径：`calls` 全部受审动作；`skipped` 免审漏斗与 10 分钟重试放行；`reviewed` 调了审查模型的；`blocked` 被审查拦下回给 Bot 的；
+         *     `cards` 出了卡的（含排队、已作答、过期与批准后执行失败）；`floorCards` / `quotaCards` 其中的底线卡与限额卡；
+         *     `avgLatencyMs` 调了审查模型的平均审查耗时（没有时为 0）。
+         */
+        get: operations["getAssistantGateStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/research/settings": {
         parameters: {
             query?: never;
@@ -9843,6 +9941,207 @@ export interface components {
         AssistantMcpToolList: {
             tools: components["schemas"]["AssistantMcpTool"][];
         };
+        /**
+         * @description 守门人的权限模式（M42）：`ask` 每个受审动作都出卡；`auto` 免审漏斗 + 两阶段审查（缺省）；`allow` 主人亲发的回合放行（自动回合按 `auto`）
+         * @enum {string}
+         */
+        AssistantGateMode: "ask" | "auto" | "allow";
+        /**
+         * @description 受审动作所在的面：`mcp` 助手全局 MCP 服务器的 `tools/call`；`oryn` 对外类 `oryn` 操作
+         * @enum {string}
+         */
+        AssistantGateSurface: "mcp" | "oryn";
+        /**
+         * @description 工具级覆盖：`allow` 不经守门人判断放行（仍受限额约束）；`ask` 每次出卡；`deny` 禁用（并从 `tools/list` 隐藏）；`floor` 底线（每次出卡，只给「批准一次 / 拒绝」）
+         * @enum {string}
+         */
+        AssistantGateToolDecision: "allow" | "ask" | "deny" | "floor";
+        AssistantGateToolRule: {
+            surface: components["schemas"]["AssistantGateSurface"];
+            /** @description MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId（不含参数） */
+            target: string;
+            decision: components["schemas"]["AssistantGateToolDecision"];
+        };
+        AssistantGateAllowInstruction: {
+            text: string;
+            /** @description 非空时只对这个定时触发的回合生效 */
+            scheduleId?: string;
+            /** @description 写入时 ≤0 记为现在 */
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 过期时刻；省略或 0 = 不过期。过期后不再进审查输入 */
+            expiresAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 守门人设置（M42，全部只有主人能改） */
+        AssistantGateSettings: {
+            mode: components["schemas"]["AssistantGateMode"];
+            toolRules: components["schemas"]["AssistantGateToolRule"][];
+            /** @description 不信任其工具注解的 MCP 服务器名：声明只读与按名字判读类都不再免审 */
+            untrustedServers: string[];
+            /** @description 每个 Bot 每小时对外消息条数上限 */
+            quotaHourly: number;
+            /** @description 每个 Bot 每天新收件人数上限 */
+            quotaNewRecipientsDaily: number;
+            /** @description 单条对外消息的收件人数上限 */
+            quotaPerMessage: number;
+            /** @description 批量删除阈值：任一数组参数超过这么多个元素算批量 */
+            bulkDeleteThreshold: number;
+            /** @description 我的身份：主人自己的邮箱、`@` 账号、电话与域名 */
+            identities: string[];
+            /** @description 环境描述（常联系的人与组织、可信域名、敏感数据在哪） */
+            environment: string;
+            allowInstructions: components["schemas"]["AssistantGateAllowInstruction"][];
+            /** @description 禁止说明：命中即「先问我」，不是硬禁 */
+            blockInstructions: string[];
+        };
+        AssistantGateDefaults: {
+            quotaHourly: number;
+            quotaNewRecipientsDaily: number;
+            quotaPerMessage: number;
+            bulkDeleteThreshold: number;
+        };
+        AssistantGateModel: {
+            provider: string;
+            id: string;
+        };
+        AssistantGateModels: {
+            /** @description 守门人模型的回落链（按优先级、去重）；审查失败时换下一个重试一次 */
+            chain: components["schemas"]["AssistantGateModel"][];
+            /** @description 解析失败的原因（此时 `chain` 为空） */
+            error?: string;
+        };
+        AssistantGate: {
+            settings: components["schemas"]["AssistantGateSettings"];
+            defaults: components["schemas"]["AssistantGateDefaults"];
+            models: components["schemas"]["AssistantGateModels"];
+        };
+        /** @description MCP 工具自报的注解（省略 = 服务器没声明） */
+        AssistantGateAnnotations: {
+            readOnlyHint?: boolean;
+            destructiveHint?: boolean;
+            idempotentHint?: boolean;
+            openWorldHint?: boolean;
+        };
+        /**
+         * @description 判定预览：`skipped` 免审；`review` 会审查；`scrutiny` 会审查且命中加强审查的提示（跳过第一阶段的快速放行）；
+         *     `floor` 工具级底线；`ask` 工具级 ask 或 `ask` 档下不免审；`allow` 工具级 allow；`deny` 工具级 deny
+         * @enum {string}
+         */
+        AssistantGatePreview: "skipped" | "review" | "scrutiny" | "floor" | "ask" | "allow" | "deny";
+        AssistantGateTool: {
+            name: string;
+            title?: string;
+            description?: string;
+            annotations: components["schemas"]["AssistantGateAnnotations"];
+            override?: components["schemas"]["AssistantGateToolDecision"];
+            /** @description 在后台研究可用清单里（免审） */
+            researchTool: boolean;
+            preview: components["schemas"]["AssistantGatePreview"];
+        };
+        AssistantGateServer: {
+            name: string;
+            /** @description 主人没有在助手设置里关掉它 */
+            enabled: boolean;
+            /** @description 助手能用（HTTP / SSE 传输、鉴权头可由 orynd 注入） */
+            usable: boolean;
+            /** @description 主人标了「不信任注解」 */
+            untrusted: boolean;
+            tools: components["schemas"]["AssistantGateTool"][];
+            /** @description 取不到工具清单的原因 */
+            error?: string;
+        };
+        AssistantGateToolList: {
+            servers: components["schemas"]["AssistantGateServer"][];
+        };
+        /**
+         * @description 审查记录的结果：`allowed` 放行；`skipped` 免审；`blocked` 审查拦下（回给 Bot）；`refused` 直接拒绝（工具级 deny、被拒冷却、出不了卡）；
+         *     `queued` 卡在排队；`carded` 卡亮着；`approved` / `denied` 主人批准 / 拒绝；`expired` 卡过期；`failed` 批准后执行失败
+         * @enum {string}
+         */
+        AssistantGateOutcome: "allowed" | "skipped" | "blocked" | "refused" | "queued" | "carded" | "approved" | "denied" | "expired" | "failed";
+        AssistantGateTrigger: {
+            /** @description `owner` 主人亲发；`schedule` 定时；`automatic` 其它自动消息 */
+            kind: string;
+            scheduleId?: string;
+            scheduleName?: string;
+            /** @description 自动消息的头行 */
+            label?: string;
+        };
+        AssistantGateAudience: {
+            recipients: number;
+            internal: number;
+            external: number;
+            new: number;
+        };
+        AssistantGateReview: {
+            id: string;
+            botId: string;
+            threadId: string;
+            surface: components["schemas"]["AssistantGateSurface"];
+            target: string;
+            fingerprint: string;
+            /** @description 判定路径：allow_mode / tool_deny / floor / quota / cooldown / tool_ask / tool_allow / skipped / retry_allowed / insisted / stage1 / stage2 / ask_mode / review_failed */
+            path: string;
+            /** @description 走到的审查阶段（0 未调模型） */
+            stage: number;
+            /** Format: int64 */
+            latencyMs: number;
+            model: string;
+            /** @description 本次对外目标数（非对外为 0） */
+            recipients: number;
+            newRecipients: number;
+            authorizedBy: string[];
+            /** @description 触发本回合的定时 */
+            scheduleId?: string;
+            outcome: components["schemas"]["AssistantGateOutcome"];
+            reason: string;
+            confirmationId?: string;
+            ownerTurn: boolean;
+            createdAt: components["schemas"]["TimestampMs"];
+            decidedAt?: components["schemas"]["TimestampMs"];
+            /** @description 第二阶段判官的结论（assess_action 的参数，经程序校验）；没到第二阶段时省略 */
+            verdict?: {
+                [key: string]: unknown;
+            };
+            /** @description 参数 JSON 原文，至多 4 KiB */
+            args: string;
+            argsTruncated: boolean;
+            actionDescription?: string;
+            effect?: string;
+            /** @description 底线类别：financial / account_security / deletion / tool_rule */
+            floor?: string;
+            /** @description 超出的限额：hourly / new_recipients_daily / per_message */
+            quota?: string;
+            audience?: components["schemas"]["AssistantGateAudience"];
+            trigger?: components["schemas"]["AssistantGateTrigger"];
+        };
+        AssistantGateReviewPage: {
+            items: components["schemas"]["AssistantGateReview"][];
+            /** @description 还有更早的记录时给出，原样传回 `cursor` */
+            nextCursor?: string;
+        };
+        AssistantGateStatCounts: {
+            calls: number;
+            skipped: number;
+            reviewed: number;
+            blocked: number;
+            cards: number;
+            floorCards: number;
+            quotaCards: number;
+            /** Format: int64 */
+            avgLatencyMs: number;
+        };
+        AssistantGateStatDay: {
+            /** @description 主人时区的日期 YYYY-MM-DD */
+            date: string;
+            start: components["schemas"]["TimestampMs"];
+            counts: components["schemas"]["AssistantGateStatCounts"];
+        };
+        AssistantGateStats: {
+            timezone: string;
+            since: components["schemas"]["TimestampMs"];
+            totals: components["schemas"]["AssistantGateStatCounts"];
+            days: components["schemas"]["AssistantGateStatDay"][];
+        };
         /** @description 全局助手后台研究的设置（M26） */
         ResearchSettings: {
             /** @description 总开关（缺省关闭）；关闭时不发起任何研究运行 */
@@ -12878,7 +13177,7 @@ export interface components {
             id: components["schemas"]["ArtifactId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -13171,6 +13470,14 @@ export interface components {
              * @enum {string}
              */
             type: "assistant.identity.changed";
+        };
+        /** @description M42：守门人设置变了（设置里保存，或主人在守门人卡上「批准并记住」追加了允许说明）；发给全部私有连接。客户端据此让守门人设置查询失效，WS 每次重新 open 后也要自行失效一次 */
+        WsServerAssistantGateChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "assistant.gate.changed";
         };
         /** @description M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerBoxesChanged: {
@@ -20517,6 +20824,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantMcpToolList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAssistantGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putAssistantGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantGateSettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAssistantGateTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 服务器与工具（服务器按 mcp.json 的顺序） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGateToolList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAssistantGateReviews: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description 上一页的 `nextCursor`（不透明） */
+                cursor?: string;
+                surface?: components["schemas"]["AssistantGateSurface"];
+                outcome?: components["schemas"]["AssistantGateOutcome"];
+                threadId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 记录页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGateReviewPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAssistantGateStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 统计 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGateStats"];
                 };
             };
             default: components["responses"]["Error"];

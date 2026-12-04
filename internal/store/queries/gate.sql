@@ -117,3 +117,9 @@ WHERE (CAST(sqlc.narg(surface) AS TEXT) IS NULL OR surface = CAST(sqlc.narg(surf
        OR (created_at = CAST(sqlc.narg(before_at) AS INTEGER) AND id < CAST(sqlc.narg(before_id) AS TEXT)))
 ORDER BY created_at DESC, id DESC
 LIMIT @limit;
+
+-- Counts per path, outcome and stage in [@since, @until), for the settings page's per-day buckets.
+-- name: GateReviewStatsBetween :many
+SELECT path, outcome, stage, COUNT(*) AS n, CAST(COALESCE(SUM(latency_ms), 0) AS INTEGER) AS latency_ms
+FROM gate_reviews WHERE created_at >= @since AND created_at < @until
+GROUP BY path, outcome, stage ORDER BY path, outcome, stage;

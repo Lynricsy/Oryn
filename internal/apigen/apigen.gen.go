@@ -383,6 +383,144 @@ func (e AssistantFileScope) Valid() bool {
 	}
 }
 
+// Defines values for AssistantGateMode.
+const (
+	AssistantGateModeAllow AssistantGateMode = "allow"
+	AssistantGateModeAsk   AssistantGateMode = "ask"
+	AssistantGateModeAuto  AssistantGateMode = "auto"
+)
+
+// Valid indicates whether the value is a known member of the AssistantGateMode enum.
+func (e AssistantGateMode) Valid() bool {
+	switch e {
+	case AssistantGateModeAllow:
+		return true
+	case AssistantGateModeAsk:
+		return true
+	case AssistantGateModeAuto:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssistantGateOutcome.
+const (
+	AssistantGateOutcomeAllowed  AssistantGateOutcome = "allowed"
+	AssistantGateOutcomeApproved AssistantGateOutcome = "approved"
+	AssistantGateOutcomeBlocked  AssistantGateOutcome = "blocked"
+	AssistantGateOutcomeCarded   AssistantGateOutcome = "carded"
+	AssistantGateOutcomeDenied   AssistantGateOutcome = "denied"
+	AssistantGateOutcomeExpired  AssistantGateOutcome = "expired"
+	AssistantGateOutcomeFailed   AssistantGateOutcome = "failed"
+	AssistantGateOutcomeQueued   AssistantGateOutcome = "queued"
+	AssistantGateOutcomeRefused  AssistantGateOutcome = "refused"
+	AssistantGateOutcomeSkipped  AssistantGateOutcome = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the AssistantGateOutcome enum.
+func (e AssistantGateOutcome) Valid() bool {
+	switch e {
+	case AssistantGateOutcomeAllowed:
+		return true
+	case AssistantGateOutcomeApproved:
+		return true
+	case AssistantGateOutcomeBlocked:
+		return true
+	case AssistantGateOutcomeCarded:
+		return true
+	case AssistantGateOutcomeDenied:
+		return true
+	case AssistantGateOutcomeExpired:
+		return true
+	case AssistantGateOutcomeFailed:
+		return true
+	case AssistantGateOutcomeQueued:
+		return true
+	case AssistantGateOutcomeRefused:
+		return true
+	case AssistantGateOutcomeSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssistantGatePreview.
+const (
+	AssistantGatePreviewAllow    AssistantGatePreview = "allow"
+	AssistantGatePreviewAsk      AssistantGatePreview = "ask"
+	AssistantGatePreviewDeny     AssistantGatePreview = "deny"
+	AssistantGatePreviewFloor    AssistantGatePreview = "floor"
+	AssistantGatePreviewReview   AssistantGatePreview = "review"
+	AssistantGatePreviewScrutiny AssistantGatePreview = "scrutiny"
+	AssistantGatePreviewSkipped  AssistantGatePreview = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the AssistantGatePreview enum.
+func (e AssistantGatePreview) Valid() bool {
+	switch e {
+	case AssistantGatePreviewAllow:
+		return true
+	case AssistantGatePreviewAsk:
+		return true
+	case AssistantGatePreviewDeny:
+		return true
+	case AssistantGatePreviewFloor:
+		return true
+	case AssistantGatePreviewReview:
+		return true
+	case AssistantGatePreviewScrutiny:
+		return true
+	case AssistantGatePreviewSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssistantGateSurface.
+const (
+	Mcp  AssistantGateSurface = "mcp"
+	Oryn AssistantGateSurface = "oryn"
+)
+
+// Valid indicates whether the value is a known member of the AssistantGateSurface enum.
+func (e AssistantGateSurface) Valid() bool {
+	switch e {
+	case Mcp:
+		return true
+	case Oryn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssistantGateToolDecision.
+const (
+	AssistantGateToolDecisionAllow AssistantGateToolDecision = "allow"
+	AssistantGateToolDecisionAsk   AssistantGateToolDecision = "ask"
+	AssistantGateToolDecisionDeny  AssistantGateToolDecision = "deny"
+	AssistantGateToolDecisionFloor AssistantGateToolDecision = "floor"
+)
+
+// Valid indicates whether the value is a known member of the AssistantGateToolDecision enum.
+func (e AssistantGateToolDecision) Valid() bool {
+	switch e {
+	case AssistantGateToolDecisionAllow:
+		return true
+	case AssistantGateToolDecisionAsk:
+		return true
+	case AssistantGateToolDecisionDeny:
+		return true
+	case AssistantGateToolDecisionFloor:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantMcpServerReason.
 const (
 	McpReasonCommandHeader AssistantMcpServerReason = "command_header"
@@ -4868,6 +5006,21 @@ func (e WsServerArtifactsChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerAssistantGateChangedType.
+const (
+	WsServerAssistantGateChangedTypeAssistantGateChanged WsServerAssistantGateChangedType = "assistant.gate.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAssistantGateChangedType enum.
+func (e WsServerAssistantGateChangedType) Valid() bool {
+	switch e {
+	case WsServerAssistantGateChangedTypeAssistantGateChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerAssistantIdentityChangedType.
 const (
 	WsServerAssistantIdentityChangedTypeAssistantIdentityChanged WsServerAssistantIdentityChangedType = "assistant.identity.changed"
@@ -6296,6 +6449,280 @@ type AssistantFilePatch struct {
 
 // AssistantFileScope `conversation` 只有所属助手对话可见；`shared` 所有助手对话可见
 type AssistantFileScope string
+
+// AssistantGate defines model for AssistantGate.
+type AssistantGate struct {
+	Defaults AssistantGateDefaults `json:"defaults"`
+	Models   AssistantGateModels   `json:"models"`
+
+	// Settings 守门人设置（M42，全部只有主人能改）
+	Settings AssistantGateSettings `json:"settings"`
+}
+
+// AssistantGateAllowInstruction defines model for AssistantGateAllowInstruction.
+type AssistantGateAllowInstruction struct {
+	// CreatedAt 写入时 ≤0 记为现在
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ExpiresAt 过期时刻；省略或 0 = 不过期。过期后不再进审查输入
+	ExpiresAt *TimestampMs `json:"expiresAt,omitempty"`
+
+	// ScheduleID 非空时只对这个定时触发的回合生效
+	ScheduleID *string `json:"scheduleId,omitempty"`
+	Text       string  `json:"text"`
+}
+
+// AssistantGateAnnotations MCP 工具自报的注解（省略 = 服务器没声明）
+type AssistantGateAnnotations struct {
+	DestructiveHint *bool `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool `json:"openWorldHint,omitempty"`
+	ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
+}
+
+// AssistantGateAudience defines model for AssistantGateAudience.
+type AssistantGateAudience struct {
+	External   int `json:"external"`
+	Internal   int `json:"internal"`
+	New        int `json:"new"`
+	Recipients int `json:"recipients"`
+}
+
+// AssistantGateDefaults defines model for AssistantGateDefaults.
+type AssistantGateDefaults struct {
+	BulkDeleteThreshold     int `json:"bulkDeleteThreshold"`
+	QuotaHourly             int `json:"quotaHourly"`
+	QuotaNewRecipientsDaily int `json:"quotaNewRecipientsDaily"`
+	QuotaPerMessage         int `json:"quotaPerMessage"`
+}
+
+// AssistantGateMode 守门人的权限模式（M42）：`ask` 每个受审动作都出卡；`auto` 免审漏斗 + 两阶段审查（缺省）；`allow` 主人亲发的回合放行（自动回合按 `auto`）
+type AssistantGateMode string
+
+// AssistantGateModel defines model for AssistantGateModel.
+type AssistantGateModel struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+}
+
+// AssistantGateModels defines model for AssistantGateModels.
+type AssistantGateModels struct {
+	// Chain 守门人模型的回落链（按优先级、去重）；审查失败时换下一个重试一次
+	Chain []AssistantGateModel `json:"chain"`
+
+	// Error 解析失败的原因（此时 `chain` 为空）
+	Error *string `json:"error,omitempty"`
+}
+
+// AssistantGateOutcome 审查记录的结果：`allowed` 放行；`skipped` 免审；`blocked` 审查拦下（回给 Bot）；`refused` 直接拒绝（工具级 deny、被拒冷却、出不了卡）；
+// `queued` 卡在排队；`carded` 卡亮着；`approved` / `denied` 主人批准 / 拒绝；`expired` 卡过期；`failed` 批准后执行失败
+type AssistantGateOutcome string
+
+// AssistantGatePreview 判定预览：`skipped` 免审；`review` 会审查；`scrutiny` 会审查且命中加强审查的提示（跳过第一阶段的快速放行）；
+// `floor` 工具级底线；`ask` 工具级 ask 或 `ask` 档下不免审；`allow` 工具级 allow；`deny` 工具级 deny
+type AssistantGatePreview string
+
+// AssistantGateReview defines model for AssistantGateReview.
+type AssistantGateReview struct {
+	ActionDescription *string `json:"actionDescription,omitempty"`
+
+	// Args 参数 JSON 原文，至多 4 KiB
+	Args           string                 `json:"args"`
+	ArgsTruncated  bool                   `json:"argsTruncated"`
+	Audience       *AssistantGateAudience `json:"audience,omitempty"`
+	AuthorizedBy   []string               `json:"authorizedBy"`
+	BotID          string                 `json:"botId"`
+	ConfirmationID *string                `json:"confirmationId,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// DecidedAt UTC 毫秒时间戳
+	DecidedAt   *TimestampMs `json:"decidedAt,omitempty"`
+	Effect      *string      `json:"effect,omitempty"`
+	Fingerprint string       `json:"fingerprint"`
+
+	// Floor 底线类别：financial / account_security / deletion / tool_rule
+	Floor         *string `json:"floor,omitempty"`
+	ID            string  `json:"id"`
+	LatencyMs     int64   `json:"latencyMs"`
+	Model         string  `json:"model"`
+	NewRecipients int     `json:"newRecipients"`
+
+	// Outcome 审查记录的结果：`allowed` 放行；`skipped` 免审；`blocked` 审查拦下（回给 Bot）；`refused` 直接拒绝（工具级 deny、被拒冷却、出不了卡）；
+	// `queued` 卡在排队；`carded` 卡亮着；`approved` / `denied` 主人批准 / 拒绝；`expired` 卡过期；`failed` 批准后执行失败
+	Outcome   AssistantGateOutcome `json:"outcome"`
+	OwnerTurn bool                 `json:"ownerTurn"`
+
+	// Path 判定路径：allow_mode / tool_deny / floor / quota / cooldown / tool_ask / tool_allow / skipped / retry_allowed / insisted / stage1 / stage2 / ask_mode / review_failed
+	Path string `json:"path"`
+
+	// Quota 超出的限额：hourly / new_recipients_daily / per_message
+	Quota  *string `json:"quota,omitempty"`
+	Reason string  `json:"reason"`
+
+	// Recipients 本次对外目标数（非对外为 0）
+	Recipients int `json:"recipients"`
+
+	// ScheduleID 触发本回合的定时
+	ScheduleID *string `json:"scheduleId,omitempty"`
+
+	// Stage 走到的审查阶段（0 未调模型）
+	Stage int `json:"stage"`
+
+	// Surface 受审动作所在的面：`mcp` 助手全局 MCP 服务器的 `tools/call`；`oryn` 对外类 `oryn` 操作
+	Surface  AssistantGateSurface  `json:"surface"`
+	Target   string                `json:"target"`
+	ThreadID string                `json:"threadId"`
+	Trigger  *AssistantGateTrigger `json:"trigger,omitempty"`
+
+	// Verdict 第二阶段判官的结论（assess_action 的参数，经程序校验）；没到第二阶段时省略
+	Verdict map[string]interface{} `json:"verdict,omitempty"`
+}
+
+// AssistantGateReviewPage defines model for AssistantGateReviewPage.
+type AssistantGateReviewPage struct {
+	Items []AssistantGateReview `json:"items"`
+
+	// NextCursor 还有更早的记录时给出，原样传回 `cursor`
+	NextCursor *string `json:"nextCursor,omitempty"`
+}
+
+// AssistantGateServer defines model for AssistantGateServer.
+type AssistantGateServer struct {
+	// Enabled 主人没有在助手设置里关掉它
+	Enabled bool `json:"enabled"`
+
+	// Error 取不到工具清单的原因
+	Error *string             `json:"error,omitempty"`
+	Name  string              `json:"name"`
+	Tools []AssistantGateTool `json:"tools"`
+
+	// Untrusted 主人标了「不信任注解」
+	Untrusted bool `json:"untrusted"`
+
+	// Usable 助手能用（HTTP / SSE 传输、鉴权头可由 orynd 注入）
+	Usable bool `json:"usable"`
+}
+
+// AssistantGateSettings 守门人设置（M42，全部只有主人能改）
+type AssistantGateSettings struct {
+	AllowInstructions []AssistantGateAllowInstruction `json:"allowInstructions"`
+
+	// BlockInstructions 禁止说明：命中即「先问我」，不是硬禁
+	BlockInstructions []string `json:"blockInstructions"`
+
+	// BulkDeleteThreshold 批量删除阈值：任一数组参数超过这么多个元素算批量
+	BulkDeleteThreshold int `json:"bulkDeleteThreshold"`
+
+	// Environment 环境描述（常联系的人与组织、可信域名、敏感数据在哪）
+	Environment string `json:"environment"`
+
+	// Identities 我的身份：主人自己的邮箱、`@` 账号、电话与域名
+	Identities []string `json:"identities"`
+
+	// Mode 守门人的权限模式（M42）：`ask` 每个受审动作都出卡；`auto` 免审漏斗 + 两阶段审查（缺省）；`allow` 主人亲发的回合放行（自动回合按 `auto`）
+	Mode AssistantGateMode `json:"mode"`
+
+	// QuotaHourly 每个 Bot 每小时对外消息条数上限
+	QuotaHourly int `json:"quotaHourly"`
+
+	// QuotaNewRecipientsDaily 每个 Bot 每天新收件人数上限
+	QuotaNewRecipientsDaily int `json:"quotaNewRecipientsDaily"`
+
+	// QuotaPerMessage 单条对外消息的收件人数上限
+	QuotaPerMessage int                     `json:"quotaPerMessage"`
+	ToolRules       []AssistantGateToolRule `json:"toolRules"`
+
+	// UntrustedServers 不信任其工具注解的 MCP 服务器名：声明只读与按名字判读类都不再免审
+	UntrustedServers []string `json:"untrustedServers"`
+}
+
+// AssistantGateStatCounts defines model for AssistantGateStatCounts.
+type AssistantGateStatCounts struct {
+	AvgLatencyMs int64 `json:"avgLatencyMs"`
+	Blocked      int   `json:"blocked"`
+	Calls        int   `json:"calls"`
+	Cards        int   `json:"cards"`
+	FloorCards   int   `json:"floorCards"`
+	QuotaCards   int   `json:"quotaCards"`
+	Reviewed     int   `json:"reviewed"`
+	Skipped      int   `json:"skipped"`
+}
+
+// AssistantGateStatDay defines model for AssistantGateStatDay.
+type AssistantGateStatDay struct {
+	Counts AssistantGateStatCounts `json:"counts"`
+
+	// Date 主人时区的日期 YYYY-MM-DD
+	Date string `json:"date"`
+
+	// Start UTC 毫秒时间戳
+	Start TimestampMs `json:"start"`
+}
+
+// AssistantGateStats defines model for AssistantGateStats.
+type AssistantGateStats struct {
+	Days []AssistantGateStatDay `json:"days"`
+
+	// Since UTC 毫秒时间戳
+	Since    TimestampMs             `json:"since"`
+	Timezone string                  `json:"timezone"`
+	Totals   AssistantGateStatCounts `json:"totals"`
+}
+
+// AssistantGateSurface 受审动作所在的面：`mcp` 助手全局 MCP 服务器的 `tools/call`；`oryn` 对外类 `oryn` 操作
+type AssistantGateSurface string
+
+// AssistantGateTool defines model for AssistantGateTool.
+type AssistantGateTool struct {
+	// Annotations MCP 工具自报的注解（省略 = 服务器没声明）
+	Annotations AssistantGateAnnotations `json:"annotations"`
+	Description *string                  `json:"description,omitempty"`
+	Name        string                   `json:"name"`
+
+	// Override 工具级覆盖：`allow` 不经守门人判断放行（仍受限额约束）；`ask` 每次出卡；`deny` 禁用（并从 `tools/list` 隐藏）；`floor` 底线（每次出卡，只给「批准一次 / 拒绝」）
+	Override *AssistantGateToolDecision `json:"override,omitempty"`
+
+	// Preview 判定预览：`skipped` 免审；`review` 会审查；`scrutiny` 会审查且命中加强审查的提示（跳过第一阶段的快速放行）；
+	// `floor` 工具级底线；`ask` 工具级 ask 或 `ask` 档下不免审；`allow` 工具级 allow；`deny` 工具级 deny
+	Preview AssistantGatePreview `json:"preview"`
+
+	// ResearchTool 在后台研究可用清单里（免审）
+	ResearchTool bool    `json:"researchTool"`
+	Title        *string `json:"title,omitempty"`
+}
+
+// AssistantGateToolDecision 工具级覆盖：`allow` 不经守门人判断放行（仍受限额约束）；`ask` 每次出卡；`deny` 禁用（并从 `tools/list` 隐藏）；`floor` 底线（每次出卡，只给「批准一次 / 拒绝」）
+type AssistantGateToolDecision string
+
+// AssistantGateToolList defines model for AssistantGateToolList.
+type AssistantGateToolList struct {
+	Servers []AssistantGateServer `json:"servers"`
+}
+
+// AssistantGateToolRule defines model for AssistantGateToolRule.
+type AssistantGateToolRule struct {
+	// Decision 工具级覆盖：`allow` 不经守门人判断放行（仍受限额约束）；`ask` 每次出卡；`deny` 禁用（并从 `tools/list` 隐藏）；`floor` 底线（每次出卡，只给「批准一次 / 拒绝」）
+	Decision AssistantGateToolDecision `json:"decision"`
+
+	// Surface 受审动作所在的面：`mcp` 助手全局 MCP 服务器的 `tools/call`；`oryn` 对外类 `oryn` 操作
+	Surface AssistantGateSurface `json:"surface"`
+
+	// Target MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId（不含参数）
+	Target string `json:"target"`
+}
+
+// AssistantGateTrigger defines model for AssistantGateTrigger.
+type AssistantGateTrigger struct {
+	// Kind `owner` 主人亲发；`schedule` 定时；`automatic` 其它自动消息
+	Kind string `json:"kind"`
+
+	// Label 自动消息的头行
+	Label        *string `json:"label,omitempty"`
+	ScheduleID   *string `json:"scheduleId,omitempty"`
+	ScheduleName *string `json:"scheduleName,omitempty"`
+}
 
 // AssistantIdentity M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
 type AssistantIdentity struct {
@@ -15264,6 +15691,14 @@ type WsServerArtifactsChanged struct {
 // WsServerArtifactsChangedType defines model for WsServerArtifactsChanged.Type.
 type WsServerArtifactsChangedType string
 
+// WsServerAssistantGateChanged M42：守门人设置变了（设置里保存，或主人在守门人卡上「批准并记住」追加了允许说明）；发给全部私有连接。客户端据此让守门人设置查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerAssistantGateChanged struct {
+	Type WsServerAssistantGateChangedType `json:"type"`
+}
+
+// WsServerAssistantGateChangedType defines model for WsServerAssistantGateChanged.Type.
+type WsServerAssistantGateChangedType string
+
 // WsServerAssistantIdentityChanged M41：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerAssistantIdentityChanged struct {
 	Type WsServerAssistantIdentityChangedType `json:"type"`
@@ -16000,6 +16435,17 @@ type UploadAssistantFileParams struct {
 // GetAssistantFileContentParams defines parameters for GetAssistantFileContent.
 type GetAssistantFileContentParams struct {
 	Inline *bool `form:"inline,omitempty" json:"inline,omitempty"`
+}
+
+// ListAssistantGateReviewsParams defines parameters for ListAssistantGateReviews.
+type ListAssistantGateReviewsParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`（不透明）
+	Cursor   *string               `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Surface  *AssistantGateSurface `form:"surface,omitempty" json:"surface,omitempty"`
+	Outcome  *AssistantGateOutcome `form:"outcome,omitempty" json:"outcome,omitempty"`
+	ThreadID *string               `form:"threadId,omitempty" json:"threadId,omitempty"`
 }
 
 // ListResearchRunsParams defines parameters for ListResearchRuns.
@@ -16862,6 +17308,9 @@ type CreateAssistantConversationJSONRequestBody = CreateAssistantConversationReq
 
 // PatchAssistantFileJSONRequestBody defines body for PatchAssistantFile for application/json ContentType.
 type PatchAssistantFileJSONRequestBody = AssistantFilePatch
+
+// PutAssistantGateJSONRequestBody defines body for PutAssistantGate for application/json ContentType.
+type PutAssistantGateJSONRequestBody = AssistantGateSettings
 
 // PutAssistantNotesJSONRequestBody defines body for PutAssistantNotes for application/json ContentType.
 type PutAssistantNotesJSONRequestBody = AssistantNotes
@@ -19315,6 +19764,40 @@ func (t *WsServerMessage) MergeWsServerAssistantIdentityChanged(v WsServerAssist
 	return err
 }
 
+// AsWsServerAssistantGateChanged returns the union data inside the WsServerMessage as a WsServerAssistantGateChanged
+func (t WsServerMessage) AsWsServerAssistantGateChanged() (WsServerAssistantGateChanged, error) {
+	var body WsServerAssistantGateChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAssistantGateChanged overwrites any union data inside the WsServerMessage as the provided WsServerAssistantGateChanged
+func (t *WsServerMessage) FromWsServerAssistantGateChanged(v WsServerAssistantGateChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.gate.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAssistantGateChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerAssistantGateChanged
+func (t *WsServerMessage) MergeWsServerAssistantGateChanged(v WsServerAssistantGateChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.gate.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerBoxesChanged returns the union data inside the WsServerMessage as a WsServerBoxesChanged
 func (t WsServerMessage) AsWsServerBoxesChanged() (WsServerBoxesChanged, error) {
 	var body WsServerBoxesChanged
@@ -19751,6 +20234,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerArtifactVersion()
 	case "artifacts.changed":
 		return t.AsWsServerArtifactsChanged()
+	case "assistant.gate.changed":
+		return t.AsWsServerAssistantGateChanged()
 	case "assistant.identity.changed":
 		return t.AsWsServerAssistantIdentityChanged()
 	case "boxes.changed":
@@ -20102,6 +20587,21 @@ type ServerInterface interface {
 	// GetAssistantFileContent 下载文件库里的文件（支持 `Range`；响应头规则同 `getAttachmentContent`）
 	// (GET /api/v1/assistant/files/{id}/content)
 	GetAssistantFileContent(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath, params GetAssistantFileContentParams)
+	// GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
+	// (GET /api/v1/assistant/gate)
+	GetAssistantGate(w http.ResponseWriter, r *http.Request)
+	// PutAssistantGate 整体替换守门人设置（M42）
+	// (PUT /api/v1/assistant/gate)
+	PutAssistantGate(w http.ResponseWriter, r *http.Request)
+	// ListAssistantGateReviews 守门人审查记录（M42，从新到旧）
+	// (GET /api/v1/assistant/gate/reviews)
+	ListAssistantGateReviews(w http.ResponseWriter, r *http.Request, params ListAssistantGateReviewsParams)
+	// GetAssistantGateStats 守门人近 7 天的统计（M42）
+	// (GET /api/v1/assistant/gate/stats)
+	GetAssistantGateStats(w http.ResponseWriter, r *http.Request)
+	// ListAssistantGateTools 助手各 MCP 服务器的工具与守门人判定预览（M42）
+	// (GET /api/v1/assistant/gate/tools)
+	ListAssistantGateTools(w http.ResponseWriter, r *http.Request)
 	// GetAssistantMain 全局助手的主线对话（M19；没有则创建）
 	// (GET /api/v1/assistant/main)
 	GetAssistantMain(w http.ResponseWriter, r *http.Request)
@@ -21587,6 +22087,36 @@ func (_ Unimplemented) PatchAssistantFile(w http.ResponseWriter, r *http.Request
 // GetAssistantFileContent 下载文件库里的文件（支持 `Range`；响应头规则同 `getAttachmentContent`）
 // (GET /api/v1/assistant/files/{id}/content)
 func (_ Unimplemented) GetAssistantFileContent(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath, params GetAssistantFileContentParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
+// (GET /api/v1/assistant/gate)
+func (_ Unimplemented) GetAssistantGate(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutAssistantGate 整体替换守门人设置（M42）
+// (PUT /api/v1/assistant/gate)
+func (_ Unimplemented) PutAssistantGate(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAssistantGateReviews 守门人审查记录（M42，从新到旧）
+// (GET /api/v1/assistant/gate/reviews)
+func (_ Unimplemented) ListAssistantGateReviews(w http.ResponseWriter, r *http.Request, params ListAssistantGateReviewsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAssistantGateStats 守门人近 7 天的统计（M42）
+// (GET /api/v1/assistant/gate/stats)
+func (_ Unimplemented) GetAssistantGateStats(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAssistantGateTools 助手各 MCP 服务器的工具与守门人判定预览（M42）
+// (GET /api/v1/assistant/gate/tools)
+func (_ Unimplemented) ListAssistantGateTools(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -25704,6 +26234,147 @@ func (siw *ServerInterfaceWrapper) GetAssistantFileContent(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAssistantFileContent(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAssistantGate operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantGate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantGate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAssistantGate operation middleware
+func (siw *ServerInterfaceWrapper) PutAssistantGate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAssistantGate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAssistantGateReviews operation middleware
+func (siw *ServerInterfaceWrapper) ListAssistantGateReviews(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAssistantGateReviewsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "surface" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "surface", r.URL.Query(), &params.Surface, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "surface"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "surface", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "outcome" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "outcome", r.URL.Query(), &params.Outcome, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "outcome"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "outcome", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "threadId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "threadId", r.URL.Query(), &params.ThreadID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "threadId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "threadId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAssistantGateReviews(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAssistantGateStats operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantGateStats(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantGateStats(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAssistantGateTools operation middleware
+func (siw *ServerInterfaceWrapper) ListAssistantGateTools(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAssistantGateTools(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -37519,6 +38190,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/mcp-servers/{name}/tools", wrapper.ListAssistantMcpServerTools)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/gate", wrapper.GetAssistantGate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/assistant/gate", wrapper.PutAssistantGate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/gate/tools", wrapper.ListAssistantGateTools)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/gate/reviews", wrapper.ListAssistantGateReviews)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/gate/stats", wrapper.GetAssistantGateStats)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.GetResearchSettings)

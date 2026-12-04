@@ -126,6 +126,8 @@ type gateKeeper struct {
 	breakers map[string]*gateBreaker
 	// queueMu 串行化「是否已有亮着的卡 → 排队或亮卡」，保证每个 Bot 至多亮一张。
 	queueMu sync.Mutex
+	// changed 在守门人设置写入后调用（OnGateChanged 设置，广播 assistant.gate.changed）；nil = 不通知。
+	changed func()
 }
 
 // gateBreaker 是一个对话本回合的拦下计数：consecutive 遇放行清零，tripped 后本回合不再重复中止。
@@ -136,6 +138,15 @@ type gateBreaker struct {
 
 // SetGate 设置守门人的审查引擎；须在服务对外可用之前调用。
 func (s *Service) SetGate(svc *gate.Service) { s.keeper.svc = svc }
+
+// OnGateChanged 登记守门人设置写入后的通知（设置接口整体替换、「批准并记住」追加允许说明）；须在服务对外可用之前调用。
+func (s *Service) OnGateChanged(fn func()) { s.keeper.changed = fn }
+
+func (s *Service) gateChanged() {
+	if s.keeper.changed != nil {
+		s.keeper.changed()
+	}
+}
 
 // OnGateExec 登记 surface 上主人批准后的执行器（S4 MCP 重放、S5 oryn 操作）；须在服务对外可用之前调用。
 // 没有登记执行器的面，批准后按执行失败处理。
@@ -403,17 +414,20 @@ func (s *Service) gateFacts(ctx context.Context, r *gate.Request, fp string, gc 
 	return nil
 }
 
-// gateDayStart 是主人时区当天 0 点（毫秒）：时区取统计与预算设置的时区（budget.timezone，「每天」的口径与日预算一致），
-// 没有或加载不了时用 UTC。
+// gateDayStart 是主人时区当天 0 点（毫秒；时区见 gateLocation，「每天」的口径与日预算一致）。
 func (s *Service) gateDayStart(ctx context.Context) int64 {
-	loc := time.UTC
+	now := s.cfg.Now().In(s.gateLocation(ctx))
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+}
+
+// gateLocation 是守门人「每天」的时区：统计与预算设置的时区（budget.timezone），没有或加载不了时用 UTC。
+func (s *Service) gateLocation(ctx context.Context) *time.Location {
 	if b, err := s.st.Q.GetBudget(ctx); err == nil {
 		if l, err := time.LoadLocation(b.Timezone); err == nil {
-			loc = l
+			return l
 		}
 	}
-	now := s.cfg.Now().In(loc)
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).UnixMilli()
+	return time.UTC
 }
 
 // gateContextOf 从对话活动分支上最近 mainBriefScan 条消息取可信输入：主人亲发的消息（IsAutomatedUserText 为假的 user 消息，
@@ -1083,6 +1097,7 @@ func (s *Service) gateRemember(ctx context.Context, text, scheduleID string) str
 		slog.Warn("coord: 保存允许说明失败", "err", err)
 		return "The allow instruction could not be saved; this approval applies only once."
 	}
+	s.gateChanged()
 	if scheduleID != "" {
 		return "The owner saved an allow instruction for later runs of this schedule: " + text
 	}
