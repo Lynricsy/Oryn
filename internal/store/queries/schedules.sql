@@ -170,9 +170,10 @@ SELECT * FROM thread_reports WHERE thread_id = @thread_id;
 -- name: DeleteThreadReportGen :execrows
 DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;
 
--- A final report was handed to Deliver and waits for omp's ack (M36).
+-- A final report was handed to Deliver and waits for omp's ack (M36). Clears any backoff: only the ack (or its failure)
+-- decides what happens next, so the periodic retry must not pick it up again.
 -- name: MarkThreadReportSent :exec
-UPDATE thread_reports SET sent_at = @sent_at WHERE thread_id = @thread_id AND gen = @gen;
+UPDATE thread_reports SET sent_at = @sent_at, next_at = NULL WHERE thread_id = @thread_id AND gen = @gen;
 
 -- A final report could not be delivered: back off before the next attempt (M36).
 -- name: DeferThreadReport :exec

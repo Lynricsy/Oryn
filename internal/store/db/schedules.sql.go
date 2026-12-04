@@ -921,7 +921,7 @@ func (q *Queries) ListThreadReportsTo(ctx context.Context, reportTo string) ([]T
 }
 
 const markThreadReportSent = `-- name: MarkThreadReportSent :exec
-UPDATE thread_reports SET sent_at = ?1 WHERE thread_id = ?2 AND gen = ?3
+UPDATE thread_reports SET sent_at = ?1, next_at = NULL WHERE thread_id = ?2 AND gen = ?3
 `
 
 type MarkThreadReportSentParams struct {
@@ -930,7 +930,8 @@ type MarkThreadReportSentParams struct {
 	Gen      string `json:"gen"`
 }
 
-// A final report was handed to Deliver and waits for omp's ack (M36).
+// A final report was handed to Deliver and waits for omp's ack (M36). Clears any backoff: only the ack (or its failure)
+// decides what happens next, so the periodic retry must not pick it up again.
 func (q *Queries) MarkThreadReportSent(ctx context.Context, arg MarkThreadReportSentParams) error {
 	_, err := q.db.ExecContext(ctx, markThreadReportSent, arg.SentAt, arg.ThreadID, arg.Gen)
 	return err

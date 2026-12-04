@@ -92,6 +92,27 @@ func TestReportRetriedUntilAcked(t *testing.T) {
 	assert.Equal(t, texts[0], texts[2], "重投正文与首次一致")
 }
 
+// M36 S3 回归：同步失败 → 退避到期后重投被受理、应答还没回来 → 之后的扫描不再重投（投出时清掉退避）；应答接受后消费。
+func TestReportNotResentWhileAwaitingAck(t *testing.T) {
+	e := newEnv(t, true)
+	sc := &reportScript{steps: []string{"sync_fail", "hold"}}
+	e.c.autoDeliver = sc.deliver
+	id, _ := e.armFinished("all green")
+	require.NotNil(t, e.report(id).NextAt)
+
+	e.clk.Add(10 * time.Second)
+	e.c.retryReports(e.ctx)
+	require.Len(t, sc.sentTexts(), 2)
+	require.True(t, e.awaitingAck(id), "重投被受理：等应答，不再处于退避")
+
+	for range 3 {
+		e.clk.Add(reportBackoffMax)
+		e.c.retryReports(e.ctx)
+	}
+	assert.Len(t, sc.sentTexts(), 2, "等应答期间不重复投递")
+	assert.True(t, e.awaitingAck(id))
+}
+
 // M36 S3：连续 reportMaxAttempts 次失败后丢弃。
 func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 	e := newEnv(t, true)
