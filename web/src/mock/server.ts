@@ -3048,6 +3048,23 @@ export class MockServer {
 			...mainState(),
 			todoPhases: [],
 			planModeEnabled: b.startMode === "plan",
+			// goal 开场：同 Core 受理 set_goal{objective}，目标即首条任务
+			goal:
+				b.startMode === "goal" && prompt
+					? {
+							enabled: true,
+							mode: "active",
+							goal: {
+								id: `goal-${id}`,
+								objective: prompt,
+								status: "active",
+								tokensUsed: 0,
+								timeUsedSeconds: 0,
+								createdAt: Date.now(),
+								updatedAt: Date.now(),
+							},
+						}
+					: null,
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
 		const orb = makeOrb(orbId, [id], "spawning");
@@ -4250,8 +4267,26 @@ export class MockServer {
 			}
 			case "get_subagents":
 				return this.respond(socket, threadId, id, type, { subagents: [] });
-			case "get_goal":
-				return this.respond(socket, threadId, id, type, { enabled: false });
+			case "get_goal": {
+				const g = this.states.get(threadId)?.goal;
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					g
+						? {
+								enabled: g.enabled,
+								status: g.goal.status,
+								objective: g.goal.objective,
+								tokenBudget: g.goal.tokenBudget,
+								tokensUsed: g.goal.tokensUsed,
+								timeUsedSeconds: g.goal.timeUsedSeconds,
+								mode: g.mode,
+							}
+						: { enabled: false },
+				);
+			}
 			case "get_btw_history":
 				return this.respond(socket, threadId, id, type, {
 					records: [...(this.btwRecords.get(threadId) ?? [])].sort(
