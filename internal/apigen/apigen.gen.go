@@ -983,6 +983,27 @@ func (e CoordinatorSandboxNetwork) Valid() bool {
 	}
 }
 
+// Defines values for CreateThreadRequestStartMode.
+const (
+	Goal CreateThreadRequestStartMode = "goal"
+	Plan CreateThreadRequestStartMode = "plan"
+	Vibe CreateThreadRequestStartMode = "vibe"
+)
+
+// Valid indicates whether the value is a known member of the CreateThreadRequestStartMode enum.
+func (e CreateThreadRequestStartMode) Valid() bool {
+	switch e {
+	case Goal:
+		return true
+	case Plan:
+		return true
+	case Vibe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeviceKind.
 const (
 	BrowserExtension DeviceKind = "browser_extension"
@@ -7058,11 +7079,6 @@ type CreateThreadRequest struct {
 	Labels   []string       `json:"labels,omitempty"`
 	Model    *ModelRef      `json:"model,omitempty"`
 
-	// PlanMode 新线程以计划模式开场：首条提示词之前先发 `set_plan_mode{enabled:true}`（排在 `oryn_select_model` 之后，
-	// 该 role 成为退出计划模式时的基线）；Core 确认开启（`enabled: true`）后才发首条提示词，被拒绝时不发，
-	// 线程收到 `notice{code:"plan_mode_refused"}`。网页首页输入 `/plan <任务>` 时置真。
-	PlanMode *bool `json:"planMode,omitempty"`
-
 	// ProfileMode 选用方式，缺省 `exclusive`；没有解析出 Profile 时忽略
 	ProfileMode *BrowserProfileMode `json:"profileMode,omitempty"`
 
@@ -7076,14 +7092,28 @@ type CreateThreadRequest struct {
 	Role *string `json:"role,omitempty"`
 
 	// SpaceID 新线程加入该 Space（M9；不存在 → 404 `space_not_found`）；未给 `projectId` 时取 Space 的项目
-	SpaceID       *SpaceID `json:"spaceId,omitempty"`
-	ThinkingLevel *string  `json:"thinkingLevel,omitempty"`
-	Title         *string  `json:"title,omitempty"`
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+
+	// StartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+	// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+	// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交（须有非空
+	// `prompt`，不能带 `images` / `attachments`，否则 400 `invalid`）。被拒绝时首条任务不发，线程收到
+	// `notice{code:"start_mode_refused", mode}`。网页首页输入 `/plan|/vibe|/goal <任务>` 时设置。
+	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
+	ThinkingLevel *string                       `json:"thinkingLevel,omitempty"`
+	Title         *string                       `json:"title,omitempty"`
 
 	// TodoID 从项目待办派发：建线程的同一事务里把该待办的 `threadId` 设为新线程（之后线程标记已交付时自动勾选）。
 	// 须同时给 `projectId`，否则 400 `invalid_request`；待办不存在、不属于该项目或已完成 → 404 `not_found`。
 	TodoID *ProjectTodoID `json:"todoId,omitempty"`
 }
+
+// CreateThreadRequestStartMode 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+// `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+// 后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交（须有非空
+// `prompt`，不能带 `images` / `attachments`，否则 400 `invalid`）。被拒绝时首条任务不发，线程收到
+// `notice{code:"start_mode_refused", mode}`。网页首页输入 `/plan|/vibe|/goal <任务>` 时设置。
+type CreateThreadRequestStartMode string
 
 // CreateThreadShareRequest defines model for CreateThreadShareRequest.
 type CreateThreadShareRequest struct {

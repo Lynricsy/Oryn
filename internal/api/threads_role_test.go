@@ -66,9 +66,9 @@ func TestCreateThreadWithRole(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(row.StartupFrames), "oryn_select_model")
 
-	// planMode：set_plan_mode 排在 oryn_select_model 之后、prompt 之前
+	// startMode plan：set_plan_mode 排在 oryn_select_model 之后、prompt 之前
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{
-		"prompt": "plan hello", "executor": map[string]any{"kind": "new_orb"}, "role": "Cyrene", "planMode": true,
+		"prompt": "plan hello", "executor": map[string]any{"kind": "new_orb"}, "role": "Cyrene", "startMode": "plan",
 	})
 	require.Equal(t, http.StatusCreated, code, string(body))
 	require.NoError(t, json.Unmarshal(body, &env))
@@ -81,6 +81,31 @@ func TestCreateThreadWithRole(t *testing.T) {
 	require.GreaterOrEqual(t, plan, 0, frames)
 	assert.Less(t, sel, plan, "set_plan_mode 排在 oryn_select_model 之后")
 	assert.Less(t, plan, prompt, "set_plan_mode 排在 prompt 之前")
+
+	// startMode goal：不落 prompt，set_goal 带目标；带图片或未知模式 → 400
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": " 把测试补齐 ", "executor": map[string]any{"kind": "new_orb"}, "startMode": "goal",
+	})
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(row.StartupFrames), `{"objective":"把测试补齐","type":"set_goal"}`)
+	assert.NotContains(t, string(row.StartupFrames), `"prompt"`)
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{
+		"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "goal",
+		"images": []map[string]any{{"type": "image", "data": "AA==", "mimeType": "image/png"}},
+	})
+	assert.Equal(t, http.StatusBadRequest, code, string(body))
+	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop"})
+	assert.Equal(t, http.StatusBadRequest, code, string(body))
+
+	// 首条提示词是会换会话文件 / 改 SSH 目录的内置斜杠命令：与 Command 一样拦下，不建线程
+	for _, msg := range []string{"/move /tmp", "/wt feature", "/session delete", "/ssh add box user@h"} {
+		code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": msg, "executor": map[string]any{"kind": "new_orb"}})
+		assert.NotEqual(t, http.StatusCreated, code, msg)
+		assert.Contains(t, string(body), "managed_by_oryn", msg)
+	}
 
 	// 非法 role → 400
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "role": "a\nb"})

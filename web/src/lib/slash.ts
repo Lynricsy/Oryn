@@ -112,13 +112,20 @@ export function parseSlash(text: string): ParsedSlash | null {
 	return { name: m[1].toLowerCase(), args: (m[2] ?? "").trim() };
 }
 
+/** 新建线程能开场的模式（`CreateThreadRequest.startMode`）。 */
+export const START_MODES = ["plan", "vibe", "goal"] as const;
+export type StartMode = (typeof START_MODES)[number];
+
 /**
- * 新建线程输入框里的 `/plan <任务>`：返回去掉命令后的任务（可为空），新线程以计划模式开场（`CreateThreadRequest.planMode`）；
- * 不是 `/plan` 开头返回 null。
+ * 新建线程输入框里的 `/plan|/vibe|/goal <任务>`：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
+ * 不是这三条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`）。
  */
-export function planPrompt(text: string): string | null {
+export function startModePrompt(
+	text: string,
+): { mode: StartMode; prompt: string } | null {
 	const parsed = parseSlash(text);
-	return parsed?.name === "plan" ? parsed.args : null;
+	const mode = START_MODES.find((m) => m === parsed?.name);
+	return parsed && mode ? { mode, prompt: parsed.args } : null;
 }
 
 /** 显式的开 / 关参数；其它词返回 undefined。 */

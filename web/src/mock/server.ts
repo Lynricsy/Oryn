@@ -3018,7 +3018,7 @@ export class MockServer {
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],
-			planModeEnabled: b.planMode === true,
+			planModeEnabled: b.startMode === "plan",
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
 		const orb = makeOrb(orbId, [id], "spawning");

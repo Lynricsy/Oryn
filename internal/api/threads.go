@@ -148,7 +148,9 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	if req.Role != nil {
 		p.Role = *req.Role
 	}
-	p.PlanMode = req.PlanMode != nil && *req.PlanMode
+	if req.StartMode != nil {
+		p.StartMode = string(*req.StartMode)
+	}
 	if req.Title != nil {
 		p.Title = *req.Title
 	}

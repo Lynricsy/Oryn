@@ -8,13 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// planStart 建一条计划模式开场的线程并让 agent 就绪，返回 fixture、线程、agent 流、帧收集器与就绪后写出的帧（去掉 mark）。
-func planStart(t *testing.T) (*fixture, *thread, *agentConn, *termSink, []string) {
+// modeStart 建一条以 mode 开场的线程并让 agent 就绪，返回 fixture、线程、agent 流、帧收集器与就绪后写出的帧
+// （去掉 mark 与 get_state），并断言只写出了 oryn_select_model 与开启命令。
+func modeStart(t *testing.T, mode string) (*fixture, *thread, *agentConn, *termSink, []string) {
 	t.Helper()
 	f := newFixture(t, Config{})
 	k := &termSink{}
 	f.s.SetSink(k)
-	out, err := f.s.Create(f.ctx, CreateParams{Prompt: "plan hello", Role: "Cyrene", PlanMode: true, Title: "T"})
+	out, err := f.s.Create(f.ctx, CreateParams{Prompt: "mode hello", Role: "Cyrene", StartMode: mode, Title: "T"})
 	require.NoError(t, err)
 	th, err := f.s.get(f.ctx, out.ID)
 	require.NoError(t, err)
@@ -26,7 +27,7 @@ func planStart(t *testing.T) (*fixture, *thread, *agentConn, *termSink, []string
 	frames := withoutGetState(afterMark(t, sent(a)))
 	require.Len(t, frames, 2, frames)
 	assert.Contains(t, frames[0], `"oryn_select_model"`)
-	assert.Contains(t, frames[1], `"set_plan_mode"`)
+	assert.Contains(t, frames[1], `"`+startModeFrame[mode]+`"`)
 	return f, th, a, k, frames
 }
 
@@ -48,52 +49,73 @@ func assertNoPrompt(t *testing.T, frames []string) {
 	}
 }
 
-// 首条 prompt 等 Core 确认进入计划模式才下发：就绪时只写出 oryn_select_model → set_plan_mode；
-// 应答 enabled:true 之后才写出 prompt。
-func TestPlanStartGatesPromptOnConfirmation(t *testing.T) {
-	f, th, a, _, frames := planStart(t)
-	f.respond(th, frames[1], true, `{"enabled":true}`)
-	next := withoutGetState(sent(a))
-	require.NotEmpty(t, next)
-	assert.Contains(t, next[0], `"type":"prompt"`)
-	assert.Contains(t, next[0], `plan hello`)
-}
-
-// Core 拒绝开启（失败应答）或应答 enabled:false：一条 prompt 都不发，首批命令记录清除（重启不重发），
-// 线程收到 code 为 plan_mode_refused 的 error notice；标题照常设置。
-func TestPlanStartRefusedSendsNoPrompt(t *testing.T) {
-	for name, refuse := range map[string]func(f *fixture, th *thread, frame string){
-		"失败应答":          func(f *fixture, th *thread, frame string) { f.respondErr(th, frame, "Exit goal mode first") },
-		"enabled false": func(f *fixture, th *thread, frame string) { f.respond(th, frame, true, `{"enabled":false}`) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, th, a, k, frames := planStart(t)
-			refuse(f, th, frames[1])
+// plan / vibe：首条 prompt 等 Core 确认开启才下发；应答 enabled:true 之后才写出 prompt。
+func TestStartModeGatesPromptOnConfirmation(t *testing.T) {
+	for _, mode := range []string{StartModePlan, StartModeVibe} {
+		t.Run(mode, func(t *testing.T) {
+			f, th, a, _, frames := modeStart(t, mode)
+			assert.Contains(t, frames[1], `"enabled":true`)
+			f.respond(th, frames[1], true, `{"enabled":true}`)
 			next := withoutGetState(sent(a))
-			assertNoPrompt(t, next)
-			require.Len(t, next, 1, next)
-			assert.Contains(t, next[0], `"set_session_name"`)
-
-			row, err := f.st.Q.GetThread(f.ctx, th.id)
-			require.NoError(t, err)
-			assert.Empty(t, row.StartupFrames)
-
-			_, out, _, _ := k.snapshot()
-			var notice string
-			for _, fr := range out {
-				if strings.Contains(fr, `"plan_mode_refused"`) {
-					notice = fr
-				}
-			}
-			require.NotEmpty(t, notice, out)
-			assert.Contains(t, notice, `"level":"error"`)
+			require.NotEmpty(t, next)
+			assert.Contains(t, next[0], `"type":"prompt"`)
+			assert.Contains(t, next[0], `mode hello`)
 		})
 	}
 }
 
-// 「未送达」（进程在命令到达前退出）：set_plan_mode 留到下次就绪重发，prompt 仍在闸门之后。
-func TestPlanStartUndeliveredKeepsGate(t *testing.T) {
-	f, th, a, _, frames := planStart(t)
+// goal：首批命令里没有 prompt，set_goal 带目标；受理后清除记录（Core 自己把目标作为第一轮提交），只再写出标题。
+func TestGoalStartSetsObjectiveWithoutPrompt(t *testing.T) {
+	f, th, a, _, frames := modeStart(t, StartModeGoal)
+	assert.Contains(t, frames[1], `"objective":"mode hello"`)
+	f.respond(th, frames[1], true, `{"enabled":true,"status":"active","objective":"mode hello"}`)
+	next := withoutGetState(sent(a))
+	assertNoPrompt(t, next)
+	require.Len(t, next, 1, next)
+	assert.Contains(t, next[0], `"set_session_name"`)
+	row, err := f.st.Q.GetThread(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, row.StartupFrames, "set_goal 受理即清除，重启不再重设目标")
+}
+
+// Core 拒绝开启（失败应答）或应答 enabled:false：一条 prompt 都不发，首批命令记录清除（重启不重发），
+// 线程收到 code 为 start_mode_refused 的 error notice；标题照常设置。
+func TestStartModeRefusedSendsNoPrompt(t *testing.T) {
+	for _, mode := range []string{StartModePlan, StartModeVibe, StartModeGoal} {
+		for name, refuse := range map[string]func(f *fixture, th *thread, frame string){
+			"失败应答":          func(f *fixture, th *thread, frame string) { f.respondErr(th, frame, "Exit goal mode first") },
+			"enabled false": func(f *fixture, th *thread, frame string) { f.respond(th, frame, true, `{"enabled":false}`) },
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				f, th, a, k, frames := modeStart(t, mode)
+				refuse(f, th, frames[1])
+				next := withoutGetState(sent(a))
+				assertNoPrompt(t, next)
+				require.Len(t, next, 1, next)
+				assert.Contains(t, next[0], `"set_session_name"`)
+
+				row, err := f.st.Q.GetThread(f.ctx, th.id)
+				require.NoError(t, err)
+				assert.Empty(t, row.StartupFrames)
+
+				_, out, _, _ := k.snapshot()
+				var notice string
+				for _, fr := range out {
+					if strings.Contains(fr, `"start_mode_refused"`) {
+						notice = fr
+					}
+				}
+				require.NotEmpty(t, notice, out)
+				assert.Contains(t, notice, `"level":"error"`)
+				assert.Contains(t, notice, `"mode":"`+mode+`"`)
+			})
+		}
+	}
+}
+
+// 「未送达」（进程在命令到达前退出）：开启命令留到下次就绪重发，prompt 仍在闸门之后。
+func TestStartModeUndeliveredKeepsGate(t *testing.T) {
+	f, th, a, _, frames := modeStart(t, StartModePlan)
 	f.respondErr(th, frames[1], undeliveredError)
 	assertNoPrompt(t, sent(a))
 
@@ -111,7 +133,47 @@ func TestPlanStartUndeliveredKeepsGate(t *testing.T) {
 	require.NotEmpty(t, plan, again)
 
 	f.respond(th, plan, true, `{"enabled":true}`)
-	next := sent(a)
+	next := withoutGetState(sent(a))
 	require.NotEmpty(t, next)
-	assert.Contains(t, next[0], `plan hello`)
+	assert.Contains(t, next[0], `mode hello`)
+}
+
+// goal 开场：重启时若会话里已有消息（set_goal 已被受理、应答丢在重启里），不再重发 set_goal。
+func TestGoalStartNotResentAfterMessages(t *testing.T) {
+	f := newFixture(t, Config{})
+	out, err := f.s.Create(f.ctx, CreateParams{Prompt: "obj", StartMode: StartModeGoal})
+	require.NoError(t, err)
+	row, err := f.st.Q.GetThread(f.ctx, out.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, row.StartupFrames)
+	th, err := f.s.get(f.ctx, out.ID)
+	require.NoError(t, err)
+	f.appendLines(th, *row.OrbID, "main.jsonl", 0, msgLine("u1", "", "user", 1))
+	row, err = f.st.Q.GetThread(f.ctx, out.ID)
+	require.NoError(t, err)
+	assert.Empty(t, f.s.pendingStartup(f.ctx, row))
+}
+
+// 首条提示词是会换会话文件 / 改 SSH 目录的内置斜杠命令：Create 直接拒绝（不经 Command 也拦）。
+func TestCreateRejectsManagedSlashPrompt(t *testing.T) {
+	f := newFixture(t, Config{})
+	for _, msg := range []string{"/move /tmp", "/worktree x", "/session delete", "/ssh rm box"} {
+		_, err := f.s.Create(f.ctx, CreateParams{Prompt: msg})
+		require.Error(t, err, msg)
+		var e *Error
+		require.ErrorAs(t, err, &e, msg)
+		assert.Equal(t, RouteManaged, e.Code, msg)
+	}
+	// 只读的 /ssh list 与 /session 其它子命令照常
+	_, err := f.s.Create(f.ctx, CreateParams{Prompt: "/ssh list"})
+	assert.NoError(t, err)
+}
+
+// 助手对话的首条消息同样直接落库：拦下会换会话文件的内置斜杠命令。
+func TestCreateCoordinatorRejectsManagedSlashPrompt(t *testing.T) {
+	f := newFixture(t, Config{})
+	_, err := f.s.CreateCoordinator(f.ctx, CoordinatorParams{Kind: KindAssistant, OrbID: "orb-coord", Prompt: "/move /tmp"})
+	var e *Error
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, RouteManaged, e.Code)
 }

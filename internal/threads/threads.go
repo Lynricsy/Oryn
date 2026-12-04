@@ -59,10 +59,11 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
-	// PlanMode 为真时新线程以计划模式开场：首批命令在 prompt 之前发 set_plan_mode{enabled:true}，排在 Role 的
-	// oryn_select_model 之后（该 role 成为退出计划模式时的基线）。Core 确认开启后才下发首条 prompt，被拒绝时不发
-	// （见 queuePlanGateLocked）。只作用于首条提示词。
-	PlanMode bool
+	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal），排在 Role 的 oryn_select_model
+	// 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode / set_vibe_mode{enabled:true}，
+	// Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，由 Core 把目标作为第一轮提交。
+	// 被拒绝时首条任务不发（见 queueStartGateLocked）。只作用于首条提示词。
+	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
@@ -124,6 +125,20 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
 		return apigen.Thread{}, errf("invalid", "prompt, images or attachments required")
 	}
+	switch p.StartMode {
+	case "", StartModePlan, StartModeVibe:
+	case StartModeGoal:
+		// set_goal 只带目标文字：图片、附件无处可放；投递标签挂在 prompt 帧上，goal 开场没有 prompt
+		if strings.TrimSpace(p.Prompt) == "" || len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
+			return apigen.Thread{}, errf("invalid", "goal start mode needs an objective and takes no images or attachments")
+		}
+	default:
+		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe or goal")
+	}
+	// 首条提示词直接落库、不经 Command 的路由：同样拦下会换会话文件的内置斜杠命令；runner 线程的 SSH 判定要等解析出 orb
+	if err := checkStartupPrompt(p.Prompt, p.RunnerID == ""); err != nil {
+		return apigen.Thread{}, err
+	}
 	role := strings.TrimSpace(p.Role)
 	if len(role) > maxRoleLen || strings.ContainsFunc(role, unicode.IsControl) {
 		return apigen.Thread{}, errf("invalid", "invalid role")
@@ -182,6 +197,12 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, err
 		}
 		rt, orb = t, t.orb
+		if err := checkStartupPrompt(p.Prompt, !s.orbSSHSelfManaged(ctx, orb.ID)); err != nil {
+			if rt.worktree != nil {
+				s.dropWorktree(context.WithoutCancel(ctx), orb.ID, rt.worktree)
+			}
+			return apigen.Thread{}, err
+		}
 	case p.OrbID != "":
 		o, err := s.st.Q.GetOrb(ctx, p.OrbID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (o.DeletedAt != nil || o.State == orbStateDeleted || o.State == "deleting")) {
@@ -315,11 +336,16 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		f, _ := json.Marshal(sel)
 		frames = append(frames, f)
 	}
-	if p.PlanMode {
-		f, _ := json.Marshal(map[string]any{"type": "set_plan_mode", "enabled": true})
+	switch p.StartMode {
+	case StartModePlan, StartModeVibe:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
+		frames = append(frames, f, frame)
+	case StartModeGoal:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
 		frames = append(frames, f)
+	default:
+		frames = append(frames, frame)
 	}
-	frames = append(frames, frame)
 	if title != "" {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
 		frames = append(frames, f)

@@ -1429,6 +1429,11 @@ func (s *Service) sshSelfManaged(ctx context.Context, t *thread) bool {
 	t.mu.Lock()
 	orbID := t.orbID
 	t.mu.Unlock()
+	return s.orbSSHSelfManaged(ctx, orbID)
+}
+
+// orbSSHSelfManaged 报告该 orb 上的线程是否自己管理 SSH 主机目录：只有不支持 omp-home 下发的旧版 runner 是。
+func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 	if orbID == "" {
 		return false
 	}
@@ -1508,7 +1513,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	// M18：orb 线程的 SSH 主机由 Oryn 集中管理并下发，agent 自己改 ssh.json 会被下一次下发覆盖；
 	// 旧版 runner 的线程管理的是那台机器自己的 ssh.json，照常放行。
 	if t.kind == KindWork && sshManageCommand(cmdType, frame) && !s.sshSelfManaged(ctx, t) {
-		return nil, errf(RouteManaged, "SSH 主机由 Oryn 集中管理：请到 设置 → SSH 主机 里添加或修改")
+		return nil, errf(RouteManaged, sshManagedMessage)
 	}
 	if len(ids) > 0 {
 		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts)

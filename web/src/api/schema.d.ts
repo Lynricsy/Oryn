@@ -10262,11 +10262,14 @@ export interface components {
              */
             role?: string;
             /**
-             * @description 新线程以计划模式开场：首条提示词之前先发 `set_plan_mode{enabled:true}`（排在 `oryn_select_model` 之后，
-             *     该 role 成为退出计划模式时的基线）；Core 确认开启（`enabled: true`）后才发首条提示词，被拒绝时不发，
-             *     线程收到 `notice{code:"plan_mode_refused"}`。网页首页输入 `/plan <任务>` 时置真。
+             * @description 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+             *     `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+             *     后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交（须有非空
+             *     `prompt`，不能带 `images` / `attachments`，否则 400 `invalid`）。被拒绝时首条任务不发，线程收到
+             *     `notice{code:"start_mode_refused", mode}`。网页首页输入 `/plan|/vibe|/goal <任务>` 时设置。
+             * @enum {string}
              */
-            planMode?: boolean;
+            startMode?: "plan" | "vibe" | "goal";
             title?: string;
             labels?: string[];
             /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空 */

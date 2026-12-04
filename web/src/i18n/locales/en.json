@@ -267,7 +267,12 @@
 		},
 		"prompt": "Prompt",
 		"placeholder": "Describe the task… paste or drop images",
-		"planMode": "Starts in plan mode: the agent plans first and waits for your approval",
+		"startMode": {
+			"plan": "Starts in plan mode: the agent plans first and waits for your approval",
+			"vibe": "Starts in vibe mode: read-only tools that drive worker sessions",
+			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own"
+		},
+		"goalNoAttachments": "/goal takes a text objective only: remove the attachments, or start with a normal message.",
 		"start": "Start",
 		"newOrb": "New orb",
 		"newOrbDefault": "New orb (default)",

@@ -822,19 +822,19 @@ export const Transcript = memo(function Transcript({
 				pending.map((p) => p.id),
 			);
 	}, [pending, pendingPrompts, threadId]);
-	// 计划模式开场被 Core 拒绝（服务端 notice 的 code = plan_mode_refused）：首条任务没有发出，
+	// 开场模式被 Core 拒绝（服务端 notice 的 code = start_mode_refused）：首条任务没有发出，
 	// 收回「发送中」气泡（建线程时记下的那条，afterSeq 为 0），把任务放回输入框
-	const planRefused = useThread(threadId, (s) =>
+	const startRefused = useThread(threadId, (s) =>
 		s.notices.some(
 			(n) =>
 				typeof n.detail === "object" &&
 				n.detail !== null &&
 				"code" in n.detail &&
-				n.detail.code === "plan_mode_refused",
+				n.detail.code === "start_mode_refused",
 		),
 	);
 	useEffect(() => {
-		if (!planRefused || readOnly) return;
+		if (!startRefused || readOnly) return;
 		const first = pending.filter((p) => p.afterSeq === 0);
 		if (first.length === 0) return;
 		removePendingPrompts(
@@ -842,7 +842,7 @@ export const Transcript = memo(function Transcript({
 			first.map((p) => p.id),
 		);
 		setComposerText(threadId, first.map((p) => p.text).join("\n\n"));
-	}, [planRefused, readOnly, pending, threadId]);
+	}, [startRefused, readOnly, pending, threadId]);
 	// 显示行：主线把自动来料与沉默的回合折叠起来，其余转录原样
 	const rows = useMemo<MainlineRow[]>(
 		() => (mainline ? foldMainline(items) : items),

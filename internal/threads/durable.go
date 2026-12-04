@@ -81,9 +81,9 @@ func startupFrames(frames ...[]byte) []byte {
 	return b
 }
 
-// pendingStartup 返回线程行里仍未被 agent 确认的首批命令。含 prompt 且主会话已有消息条目时，说明 prompt
-// 在重启前已被 agent 接收（应答丢在了重启里），此时清除记录而不重发，免得同一提示词执行两遍；
-// 不含 prompt 的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
+// pendingStartup 返回线程行里仍未被 agent 确认的首批命令。含首条消息（prompt，或 goal 开场的 set_goal）且主会话已有
+// 消息条目时，说明它在重启前已被 agent 接收（应答丢在了重启里），此时清除记录而不重发，免得同一任务执行两遍；
+// 不含首条消息的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
 func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawMessage {
 	if len(row.StartupFrames) == 0 {
 		return nil
@@ -93,7 +93,7 @@ func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawM
 		slog.Warn("threads: 无法解析首批命令，丢弃", "thread", row.ID, "err", err)
 		frames = nil
 	}
-	if len(frames) > 0 && hasPromptFrame(frames) {
+	if len(frames) > 0 && (hasFrame(frames, "prompt") || hasFrame(frames, "set_goal")) {
 		if n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID); err == nil && n > 0 {
 			frames = nil
 		}
@@ -104,9 +104,9 @@ func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawM
 	return frames
 }
 
-func hasPromptFrame(frames []json.RawMessage) bool {
+func hasFrame(frames []json.RawMessage, typ string) bool {
 	for _, f := range frames {
-		if typ, _, ok := frameHeader(f); ok && typ == "prompt" {
+		if t, _, ok := frameHeader(f); ok && t == typ {
 			return true
 		}
 	}
@@ -136,17 +136,30 @@ func undelivered(env omprpc.Envelope) bool {
 	return !env.OK() && env.ErrorText() == undeliveredError
 }
 
+// 开场模式（CreateParams.StartMode）。
+const (
+	StartModePlan = "plan"
+	StartModeVibe = "vibe"
+	StartModeGoal = "goal"
+)
+
+// startModeFrame 是各开场模式在首批命令里的开启命令。
+var startModeFrame = map[string]string{StartModePlan: "set_plan_mode", StartModeVibe: "set_vibe_mode", StartModeGoal: "set_goal"}
+
+// startModeOf 是开启命令 → 开场模式。
+var startModeOf = map[string]string{"set_plan_mode": StartModePlan, "set_vibe_mode": StartModeVibe, "set_goal": StartModeGoal}
+
 // queueStartupLocked 排入首批命令；批里的 prompt（没有 prompt 时是最后一条，如认领备用对话时只改模型）收到 agent 的
 // 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。
-// 计划模式开场（Create 的 PlanMode）：set_plan_mode 之后的命令先不排，等 Core 确认进入计划模式再排（见 queuePlanGateLocked）。
+// 开场模式（Create 的 StartMode）：开启命令之后的命令先不排，等 Core 确认开启再排（见 queueStartGateLocked）。
 // 调用方持有 t.mu。
 func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 	for i, f := range frames {
-		if typ, _, ok := frameHeader(f); ok && typ == "set_plan_mode" && hasPromptFrame(frames[i+1:]) {
+		if typ, _, ok := frameHeader(f); ok && startModeOf[typ] != "" {
 			for _, g := range frames[:i] {
 				s.queueStartupFrameLocked(t, g, false, false)
 			}
-			s.queuePlanGateLocked(t, f, frames[i+1:], false)
+			s.queueStartGateLocked(t, f, frames[i+1:], false)
 			return
 		}
 	}
@@ -161,18 +174,20 @@ func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 	}
 }
 
-// planRefusedNotice 是计划模式开场被 Core 拒绝时广播的 notice 的 code：客户端据此收回「发送中」的首条任务、放回输入框。
-const planRefusedNotice = "plan_mode_refused"
+// startRefusedNotice 是开场模式被 Core 拒绝时广播的 notice 的 code：客户端据此收回「发送中」的首条任务、放回输入框。
+const startRefusedNotice = "start_mode_refused"
 
-// queuePlanGateLocked 排入计划模式开场的 set_plan_mode{enabled:true}；rest 是其后的首批命令（含首条 prompt）。
-// Core 应答成功且 enabled 为真才排 rest：首条任务一定在计划模式里执行，不会因开启失败落到普通模式直接动手。
+// queueStartGateLocked 排入开场模式的开启命令 f（set_plan_mode / set_vibe_mode{enabled:true}，或 set_goal{objective}）；
+// rest 是其后的首批命令（plan / vibe 含首条 prompt；goal 的首轮由 Core 用目标提交，rest 里没有 prompt）。
+// Core 应答成功且 enabled 为真才排 rest：首条任务一定在该模式里执行，不会因开启失败落到普通模式直接动手。
 // 被拒绝（应答失败或 enabled 为假）时不发 prompt：清除持久化记录、带标签的按 error 结算，并向线程广播 error notice；
 // rest 里不是 prompt 的命令（set_session_name）照常排。「未送达」时连同 rest 原样重排。调用方持有 t.mu。
-func (s *Service) queuePlanGateLocked(t *thread, f json.RawMessage, rest []json.RawMessage, hold bool) {
-	p := &pendingCmd{cmdType: "set_plan_mode"}
+func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json.RawMessage, hold bool) {
+	typ, _, _ := frameHeader(f)
+	p := &pendingCmd{cmdType: typ}
 	p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if undelivered(env) {
-			s.queuePlanGateLocked(t, f, rest, true)
+			s.queueStartGateLocked(t, f, rest, true)
 			return
 		}
 		reason := env.ErrorText()
@@ -181,23 +196,32 @@ func (s *Service) queuePlanGateLocked(t *thread, f json.RawMessage, rest []json.
 				Enabled bool `json:"enabled"`
 			}
 			if json.Unmarshal(data, &st) == nil && st.Enabled {
+				if !hasFrame(rest, "prompt") {
+					// goal 开场：set_goal 本身就是首条消息，它被受理即可清除记录
+					s.clearStartupLocked(t)
+				}
 				s.queueStartupLocked(t, rest)
 				return
 			}
-			reason = "plan mode stayed off"
+			reason = startModeOf[typ] + " mode stayed off"
 		}
-		s.refusePlanStartLocked(t, rest, reason)
+		s.refuseStartLocked(t, startModeOf[typ], rest, reason)
 	}
 	s.queueStartupCmdLocked(t, f, p, hold)
 }
 
-// refusePlanStartLocked 结束被拒绝的计划模式开场：首条 prompt 不发，其余首批命令照常排。调用方持有 t.mu。
-func (s *Service) refusePlanStartLocked(t *thread, rest []json.RawMessage, reason string) {
-	slog.Warn("threads: 计划模式开场被拒绝，首条提示词未发送", "thread", t.id, "reason", reason)
+// clearStartupLocked 清除线程的持久化首批命令。调用方持有 t.mu。
+func (s *Service) clearStartupLocked(t *thread) {
 	if err := s.st.Q.SetThreadStartupFrames(context.Background(), db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id}); err != nil {
 		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
 	}
-	msg := "Could not start in plan mode (" + reason + "), so the first prompt was not sent."
+}
+
+// refuseStartLocked 结束被拒绝的开场模式：首条任务不发，其余首批命令照常排。调用方持有 t.mu。
+func (s *Service) refuseStartLocked(t *thread, mode string, rest []json.RawMessage, reason string) {
+	slog.Warn("threads: 开场模式被拒绝，首条任务未发送", "thread", t.id, "mode", mode, "reason", reason)
+	s.clearStartupLocked(t)
+	msg := "Could not start in " + mode + " mode (" + reason + "), so the first task was not sent."
 	for _, g := range rest {
 		if typ, _, ok := frameHeader(g); ok && typ == "prompt" {
 			if tag, _ := takeTag(g); tag != "" {
@@ -207,7 +231,7 @@ func (s *Service) refusePlanStartLocked(t *thread, rest []json.RawMessage, reaso
 		}
 		s.queueStartupFrameLocked(t, g, false, false)
 	}
-	notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": msg, "source": "oryn", "code": planRefusedNotice})
+	notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": msg, "source": "oryn", "code": startRefusedNotice, "mode": mode})
 	s.out().Frame(t.id, notice)
 }
 

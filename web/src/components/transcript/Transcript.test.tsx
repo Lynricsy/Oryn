@@ -643,10 +643,10 @@ describe("首页建线程的「发送中」气泡", () => {
 		ts: 1,
 	});
 
-	it("收到 plan_mode_refused：收回建线程时的「发送中」气泡，任务放回输入框", () => {
+	it("收到 start_mode_refused：收回建线程时的「发送中」气泡，任务放回输入框", () => {
 		addPendingPrompt(T, "重构登录模块");
 		getThreadStore(T).setState({
-			notices: [notice({ type: "notice", code: "plan_mode_refused" })],
+			notices: [notice({ type: "notice", code: "start_mode_refused" })],
 		});
 		renderEmpty();
 		expect(pendingPromptStore.getState().prompts[T]).toBeUndefined();

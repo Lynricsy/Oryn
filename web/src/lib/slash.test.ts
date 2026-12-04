@@ -9,6 +9,7 @@ import {
 	parseSlash,
 	resolveSlash,
 	type SlashContext,
+	startModePrompt,
 	UNAVAILABLE_COMMANDS,
 } from "./slash";
 
@@ -498,6 +499,26 @@ describe("输入框参数灰字", () => {
 		expect(
 			inlineArgHint("add demo --scope user ", undefined, mcp),
 		).toBeUndefined();
+	});
+});
+
+describe("新建线程开场模式", () => {
+	it("/plan /vibe /goal 带任务时给出模式与去掉命令的任务", () => {
+		expect(startModePrompt("/plan 重构登录")).toEqual({
+			mode: "plan",
+			prompt: "重构登录",
+		});
+		expect(startModePrompt("/vibe\n多行\n任务")).toEqual({
+			mode: "vibe",
+			prompt: "多行\n任务",
+		});
+		expect(startModePrompt("/goal")).toEqual({ mode: "goal", prompt: "" });
+	});
+
+	it("其它命令或普通文字不算开场模式", () => {
+		expect(startModePrompt("/planner x")).toBeNull();
+		expect(startModePrompt("/skill:plan x")).toBeNull();
+		expect(startModePrompt("plan x")).toBeNull();
 	});
 });
 

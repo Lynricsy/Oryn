@@ -267,7 +267,12 @@
 		},
 		"prompt": "提示词",
 		"placeholder": "描述任务… 可粘贴或拖入图片",
-		"planMode": "计划模式开场：agent 先写计划、经你批准再动手",
+		"startMode": {
+			"plan": "计划模式开场：agent 先写计划、经你批准再动手",
+			"vibe": "vibe 模式开场：只读工具 + 直接驱动工作会话",
+			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进"
+		},
+		"goalNoAttachments": "/goal 只接收文字目标：去掉附件，或改用普通消息开场。",
 		"start": "开始",
 		"newOrb": "新 orb",
 		"newOrbDefault": "新 orb（默认）",

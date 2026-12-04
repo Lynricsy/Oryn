@@ -114,7 +114,8 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
-import { planPrompt } from "../lib/slash";
+import { startModePrompt } from "../lib/slash";
+import { commandIcon } from "../lib/slash-icons";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { createThread } from "../state/actions";
 import { shareIntakeStore, useShareIntake } from "../state/share-intake";
@@ -246,8 +247,8 @@ export function HomePage(): ReactNode {
 		seedTodo && projectId === seedTodo.projectId && !assistantTarget
 			? seedTodo
 			: null;
-	// `/plan <任务>`：新线程以计划模式开场，命令本身不发给模型（全局助手的协调对话没有计划模式，原样发送）
-	const planned = assistantTarget ? null : planPrompt(prompt);
+	// `/plan|/vibe|/goal <任务>`：新线程以该模式开场，命令本身不发给模型（全局助手的协调对话没有这些模式，原样发送）
+	const started = assistantTarget ? null : startModePrompt(prompt);
 	const assistantRef = useRef(assistantTarget);
 	assistantRef.current = assistantTarget;
 	// 用户切换过全局助手与普通对象之后，三个胶囊的收起 / 展开才播动画（偏好读到后的初始对象直接到位）
@@ -547,8 +548,13 @@ export function HomePage(): ReactNode {
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
 	const submit = () =>
 		exclusive(async () => {
-			const text = planned ?? prompt.trim();
+			const text = started ? started.prompt : prompt.trim();
 			if (!text && !att.hasFiles) return false;
+			// goal 开场把任务作为目标交给 set_goal：目标只是文字，带不走附件
+			if (started?.mode === "goal" && (att.hasFiles || !text)) {
+				setError(t("newThread.goalNoAttachments"));
+				return false;
+			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
 				return false;
@@ -596,7 +602,7 @@ export function HomePage(): ReactNode {
 					...(att.attachmentIds.length > 0
 						? { attachments: att.attachmentIds }
 						: {}),
-					...(planned !== null ? { planMode: true } : {}),
+					...(started ? { startMode: started.mode } : {}),
 					...(target.kind === "role"
 						? { role: target.role }
 						: {
@@ -874,19 +880,19 @@ export function HomePage(): ReactNode {
 							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
 								<AttachmentStrip items={att.items} onRemove={att.remove} />
-								{planned !== null && (
+								{started && (
 									<div
-										data-testid="home-plan-chip"
+										data-testid="home-start-mode-chip"
 										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
 									>
 										<Icon
-											name="map"
+											name={commandIcon(started.mode)}
 											size={14}
 											aria-hidden
 											className="shrink-0 text-faint"
 										/>
 										<span className="min-w-0 truncate">
-											{t("newThread.planMode")}
+											{t(`newThread.startMode.${started.mode}`)}
 										</span>
 									</div>
 								)}
@@ -1037,7 +1043,8 @@ export function HomePage(): ReactNode {
 										disabled={
 											busy ||
 											att.uploading ||
-											(!(planned ?? prompt.trim()) && !att.hasFiles)
+											(!(started ? started.prompt : prompt.trim()) &&
+												!att.hasFiles)
 										}
 										onClick={() => void submit()}
 										// 与线程页发送钮相同：强调色实心圆角方块，空态只降不透明度
