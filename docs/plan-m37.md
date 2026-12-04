@@ -56,7 +56,8 @@
 
 ### S1 验证记录（2026-12-04）
 
-- **未实跑**：开发 orb 没有 Docker 守护进程，也没有 KVM。`internal/providerrt/swap_real_test.go` 的 `TestSwapRealDocker`（V1）与 `TestSwapRealFirecracker`（V2）已写好，本机在门控缺失时整体跳过（`go vet ./internal/providerrt/`、`go test ./internal/providerrt/ -run TestSwapReal` 通过）。
+- **V1 runc ↔ runc 已实跑通过**（Oryn KVM 沙箱，Arch、内核 6.1、Docker 29.9.3、runc；镜像取 `ghcr.io/lynricsy/oryn-orb:0.1.2` 打标为 `oryn-orb:dev`，测试会把 orbd 换成占位脚本，只验证驱动）：`ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run 'TestSwapRealDocker|TestDockerRealSmoke' -v` 通过，`small`（1 核 1g）在 running / paused / stopped 三种状态下快照后都能以 `large`（2 核 2g）建出新容器，`NanoCpus` / `Memory` 与标记文件、会话文件字节核对一致。沙箱的根盘是 overlay，dockerd 的数据目录须放在 tmpfs 上才能解出镜像层的 whiteout。
+- **未实跑**：sysbox（沙箱内核不支持模块，`sysbox-mgr` 启动时读 `/proc/modules` 失败）与 Firecracker（沙箱没有 `/dev/kvm`）。`TestSwapRealDocker` 的 runc ↔ sysbox 子用例与 `TestSwapRealFirecracker`（V2）仍待部署宿主。
 - **后续按「现方案」实施**：停机来源不唤醒；从快照建 orb 可换 CPU / 内存；对话框不展示磁盘；允许 runc ↔ sysbox 换类型。
 - **读代码复核**（四条结论都成立，没有改方案）：
   - 停机来源能拍完整快照：Docker `commit` 对普通容器任何状态都直接 `docker commit`，sysbox 容器 `exited` 时同样直接 commit（停机时 sysbox 已把内层目录同步回可写层，`orb_disk.go` 的 `defaultSysboxDataRoot` 注释）；Firecracker `snapshot` 在进程不在时 `vmState` 为空串，直接 `CopySparse` 可写盘。
