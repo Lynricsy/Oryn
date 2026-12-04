@@ -34,9 +34,11 @@ func (c opClass) String() string {
 type opGuard uint8
 
 const (
-	guardNone   opGuard = iota
-	guardThread         // path 参数 id 必须是工作线程：resolveActTarget(ctx, c, id, false)
-	guardOrb            // path 参数 id 不能是协调宿主、助手的电脑、box、预热池 orb：orbTarget(ctx, id)
+	guardNone       opGuard = iota
+	guardThread             // path 参数 id 必须是工作线程：resolveActTarget(ctx, c, id, false)
+	guardOrb                // path 参数 id 不能是协调宿主、助手的电脑、box、预热池 orb：orbTarget(ctx, id)
+	guardOwnBot             // path 参数 id 必须是对话所属的 Bot（M44 D4：各 Bot 的技能互不可见）
+	guardPrimaryBot         // 主 Bot 的单例别名（/assistant/skills*）：只有主 Bot 的对话能读
 )
 
 // opPolicy 是一个 REST 操作对全局助手的策略。
@@ -179,7 +181,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opConfirm, none, "resetAssistantComputer", "deleteAssistantFile", "putAssistantSettings", "putResearchSettings")
 	set("assistant", opDeny, deny("only the owner starts assistant conversations"), "createAssistantConversation")
 	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putAssistantIdentity")
-	set("assistant", opRead, none, "listBotSkills", "getBotSkill")
+	set("assistant", opRead, opPolicy{Guard: guardPrimaryBot}, "listBotSkills", "getBotSkill")
 	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteBotSkill")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putAssistantNotes")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeAssistantComputer")
@@ -196,7 +198,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
 	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理
-	set("assistant", opRead, none, "listBots", "getBot", "getBotNotes", "getBotMain", "listSkillsOfBot", "getSkillOfBot")
+	set("assistant", opRead, none, "listBots", "getBot", "getBotNotes", "getBotMain")
+	set("assistant", opRead, opPolicy{Guard: guardOwnBot}, "listSkillsOfBot", "getSkillOfBot")
 	set("assistant", opDeny, deny(denyNative(ToolCreateBot)), "createBot")
 	set("assistant", opDeny, deny(denyNative(ToolArchiveBot)), "archiveBot")
 	set("assistant", opDeny, deny("only the owner unarchives bots, in Settings"), "unarchiveBot")

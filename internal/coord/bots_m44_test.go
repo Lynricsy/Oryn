@@ -310,3 +310,40 @@ func TestArchiveBotCardAndExpiresCards(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, confirmExpired, row.State)
 }
+
+// TestBotSkillsOrynIsolated：经 oryn 读技能时只能读自己的（D4 硬隔离）。专职 Bot 读别的 Bot、或走主 Bot 的
+// 单例别名 → forbidden 且不发请求；主 Bot 读别名与自己照常；主人的 REST 不经这里，不受影响。
+func TestBotSkillsOrynIsolated(t *testing.T) {
+	e := newEnv(t, true)
+	fake := &fakeAPI{}
+	e.c.SetAPI(fake)
+	ops, opsMain := e.specialBot("Ops", bots.CreatedByOwner)
+	primary := e.assistant()
+
+	denied := func(conv apigen.Thread, op string, args any) {
+		t.Helper()
+		n := fake.count()
+		res := e.call(conv, ToolOryn, orynArgs(op, args), true)
+		require.True(t, res.IsError, op)
+		assert.True(t, strings.HasPrefix(res.Text, CodeForbidden+":"), res.Text)
+		assert.Equal(t, n, fake.count(), "%s 被拒时不发请求", op)
+	}
+	allowed := func(conv apigen.Thread, op string, args any, target string) {
+		t.Helper()
+		res := e.call(conv, ToolOryn, orynArgs(op, args), true)
+		require.False(t, res.IsError, res.Text)
+		assert.Equal(t, target, fake.last(t).target)
+	}
+
+	// 专职 Bot：别的 Bot 与主 Bot 别名都拒绝，自己的放行
+	denied(opsMain, "listSkillsOfBot", map[string]any{"id": bots.PrimaryID})
+	denied(opsMain, "getSkillOfBot", map[string]any{"id": bots.PrimaryID, "name": "deploy"})
+	denied(opsMain, "listBotSkills", map[string]any{})
+	denied(opsMain, "getBotSkill", map[string]any{"name": "deploy"})
+	allowed(opsMain, "listSkillsOfBot", map[string]any{"id": ops.ID}, "/api/v1/bots/"+ops.ID+"/skills")
+
+	// 主 Bot：读专职 Bot 的技能同样拒绝；别名与自己的 id 放行
+	denied(primary, "listSkillsOfBot", map[string]any{"id": ops.ID})
+	allowed(primary, "listBotSkills", map[string]any{}, "/api/v1/assistant/skills")
+	allowed(primary, "getSkillOfBot", map[string]any{"id": bots.PrimaryID, "name": "deploy"}, "/api/v1/bots/"+bots.PrimaryID+"/skills/deploy")
+}

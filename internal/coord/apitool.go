@@ -270,6 +270,14 @@ func (s *Service) checkAPITarget(ctx context.Context, c toolCtx, pol opPolicy, r
 	case guardOrb:
 		_, err := s.orbTarget(ctx, req.pathVals["id"])
 		return err
+	case guardOwnBot:
+		if own := s.threadBotID(ctx, c.ThreadID); req.pathVals["id"] != own {
+			return errf(CodeForbidden, "you can only read your own skills (bot %s); other bots' skills are not visible to you", own)
+		}
+	case guardPrimaryBot:
+		if own := s.threadBotID(ctx, c.ThreadID); own != bots.PrimaryID {
+			return errf(CodeForbidden, "this alias reads the primary bot's skills; read your own with listSkillsOfBot {id: %q}", own)
+		}
 	}
 	return nil
 }

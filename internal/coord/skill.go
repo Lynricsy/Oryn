@@ -236,6 +236,10 @@ func restOpDoc(rt apiRoute, pol opPolicy) string {
 		b.WriteString("- Target: the thread must be a work thread (not an assistant or Space conversation)\n")
 	case guardOrb:
 		b.WriteString("- Target: the orb must not be the coordinator host, your computer, a box or a warm-pool orb\n")
+	case guardOwnBot:
+		b.WriteString("- Target: the bot must be you; other bots' skills are not visible\n")
+	case guardPrimaryBot:
+		b.WriteString("- Target: only the primary bot's conversations; dedicated bots use listSkillsOfBot with their own id\n")
 	}
 	if pol.Note != "" {
 		b.WriteString("- Note: " + pol.Note + "\n")

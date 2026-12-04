@@ -4366,14 +4366,14 @@ access_tokens:
 |`POST /api/v1/bots/{id}/unarchive`|`unarchiveBot`|deny（只有主人）|同上|
 |`GET /api/v1/bots/{id}/main`|`getBotMain`|read|`ThreadEnvelope`，没有就建（`EnsureMain`，按幂等的「确保」定为读）。已归档的 Bot 返回它已归档的主线，没有主线 → 400 `invalid_request`；需要新建而协调宿主不可用 → 409 `coordinator_unavailable`|
 |`GET \| PUT /api/v1/bots/{id}/notes`|`getBotNotes` / `putBotNotes`|read / deny（`update_main_notes`）|`AssistantNotes`，整体替换，≤1500 字，超出 → 400 `invalid_request`|
-|`GET /api/v1/bots/{id}/skills`、`GET \| DELETE /api/v1/bots/{id}/skills/{name}`|`listSkillsOfBot` / `getSkillOfBot` / `deleteSkillOfBot`|read / read / deny（`write_skill` 带 `delete`）|形状与规则同 M41 的 `/assistant/skills*`|
+|`GET /api/v1/bots/{id}/skills`、`GET \| DELETE /api/v1/bots/{id}/skills/{name}`|`listSkillsOfBot` / `getSkillOfBot` / `deleteSkillOfBot`|read（只能读自己）/ read（只能读自己）/ deny（`write_skill` 带 `delete`）|形状与规则同 M41 的 `/assistant/skills*`。助手经 `oryn` 读时 `{id}` 必须是对话所属的 Bot，否则 `forbidden`、不发请求（D4 硬隔离）；主人的 REST 不受限|
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
 - `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, archivedAt?, createdAt}`：身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
-- 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。
+- 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。
 - `apiPolicy`：`assistant` 域的说明加上「the owner's bots (read-only)」。助手对 Bot 只能读；写操作的拒绝理由指向它自己的工具，工具只作用于自己或自己建的 Bot。
 - WS：`assistant.identity.changed` 加 `botId?`（省略为主 Bot），客户端只让该 Bot 的身份查询失效；旧客户端忽略这个字段，照旧重拉主 Bot。新增 `bots.changed {}`：新建、归档、取消归档后发给全部私有连接，客户端让 Bot 列表失效；WS 每次重新 open 后也要自行失效一次。
 
