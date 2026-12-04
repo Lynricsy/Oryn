@@ -91,7 +91,7 @@
 
 - **前向兼容**：恢复循环只处理自己认识的 `kind` 与 `stage`，遇到未知值记一条 `slog.Warn` 后跳过该行、不改动它。M37 二进制因此不会误推进 M39 的行。
 - 改绑：`threads.Service.rebindTx(ctx, q, op swapOp) (int64, error)`，语义见第 3 节第 6 步；M39 的 `restore` 用同一函数，`from` 为空串时条件换成 `orb_id IS NULL AND workspace_archive_id = @archive`。
-- 暂持输入：`threads.startup_frames` + 新列 `threads.startup_after`（第 3 节第 1 步），M39 恢复期间的排队复用它。
+- 暂持输入：`threads.startup_frames` 里带暂持标记的帧（送达凭据逐帧持久化，见实施记录 S3）；M39 恢复期间的排队复用它。`threads.startup_after` 只记录暂持开始时的消息数，不参与送达判定。
 - 探测：orbd ctl `swap.probe`（第 4 节），M39 导入后同样调用。
 - 旧 orb 豁免：`ownThread` 查 `swap_op_threads`（第 4 节）。
 
@@ -411,12 +411,16 @@ swap:
 - 新文件 `internal/threads/swaphold.go`：`CodeOrbSwapping`（`orb_swapping`，API 映射留给 S7）、`swapGateLocked`（在 `t.mu` 内按 `GetActiveSwapOpByOrb` 判定，与 `TryQuiesce` 的提交互斥）、`holdLocked`、`advanceHeldLocked`，以及给 S6 的两个 helper：`releaseHeldLocked`（改绑后放出，调用方随后重算状态并 `scheduleStart`）与 `returnHeldLocked`（失败 / 取消时放回原 orb，必要时唤醒）。暂持的内存部分挂在 `t.swapHeld`（`heldCmd{frame, p}`），Deliver 的 `cancel` 能撤回暂持中的投递。
 - 命令分类：只读查询、`steer`、`abort` 放行；`prompt` / `follow_up` / `abort_and_prompt`（含带附件的，`commandWithAttachments` 同样过闸）与 `Deliver` 暂持；其余（含 `bash`、`SetModel` 的 `set_model`）返回 `orb_swapping`。
 - **与计划的出入**（共享契约的细化，S6 与 M39 照此使用）：
-  - 计划的规则「含 prompt 且消息数 > `startup_after` 即已送达」对**暂持中**的帧不成立：受理时线程可能仍在回合中，之后入库的消息会让控制面重启后误判暂持的输入已送达而丢掉。所以 `startup_frames` 里的暂持帧带 Oryn 扩展字段 `orynHeld`（`true` = 暂持中、从未下发；`false` = 已放出），下发前删除。`pendingStartup` 按标记分三类：无标记的首批命令规则不变（含 prompt 且已有消息 → 整批丢弃）；已放出的帧在消息数 > `startup_after` 时只丢弃**第一条**消息（及其前的帧）并把 `startup_after` 推进到当前值，其余照常下发；暂持中的帧一律保留，搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
-  - 放出（release / return）时把库里的标记改为 `false`，`startup_after` 记为当时的消息数；`holdLocked` 仍按计划在列为空时写 `startup_after`。
+  - 计划的规则「含 prompt 且消息数 > `startup_after` 即已送达」用全线程的消息数判断单条暂持消息，会丢消息：受理时回合可能仍在写消息；更常见的是 A 得到应答后它的条目才入库，重启时把排在后面、还在上传附件或排在 `t.queue` / 消息槽位里从未下发的 B 当成已送达丢掉。改为**只凭每一帧自己的持久化凭据**判断，`startup_after` 不再参与送达判定（`holdLocked` 仍在列为空时记下暂持开始时的消息数，仅作记录）。
+  - `startup_frames` 里的暂持帧带 Oryn 扩展字段（下发前全部删除）：`orynHeld`（`true` = 暂持中、从未下发；`false` = 已放出）、`orynHoldId`（`holdLocked` 分配的唯一 id，内容相同的两条也能区分）、`orynSent{seq, sha}`、`orynAcked`。
+  - **写到 agent 流之前**（`dispatchLocked` 调 `pendingCmd.beforeSend` → `markSentLocked`）先持久化 `orynSent`：`seq` 是当时的 `threads.last_seq`（条目锚点），`sha` 是实际下发的 message 文本（含附件块、改稿块）的 sha256。「未送达」后重排、再次下发时凭据重写。
+  - **得到应答**（`advanceHeldLocked`）只结算这一帧：有凭据的改记墓碑 `orynAcked`（不再下发，只参与内容对应），没有凭据的（排队失败）直接移除。墓碑在它的条目已入库、且没有仍待应答的带凭据帧的锚点早于该条目时移除（`pruneTombstones`），否则留着，防止后面内容相同的帧把它的条目认成自己的。
+  - **重启**（`pendingStartup`）：无标记的首批命令规则不变；已放出且没有 `orynSent` 的一律重发；有 `orynSent` 没应答的，只有 `matchSent` 找到属于它的条目才视为已送达——锚点之后的主会话 user 消息条目（非 stale），文本 sha 相同，且按 `startup_frames` 顺序与带凭据的帧（含墓碑）一一对应；找不到就去掉凭据重发（宁可重复，不丢）。对应上的墓碑移除，对应不上的保留。暂持中的帧一律保留，搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
+  - 重复只发生在「已写出、应答与条目都还没回来」时重启：omp 可能已在处理或排着它，重发后会执行两次；也包括 omp 改写了正文（如展开斜杠命令）导致文本对不上的情况。
+  - 放出（release / return）只把库里的 `orynHeld` 改为 `false`，不再改 `startup_after`。
   - 首批命令得到确认时原来整列清空，现在只移除无标记的帧（`clearStartupBatchLocked`），同列里的暂持帧保留。
   - 已放出的消息若带附件：按受理顺序排在已受理消息之后投递，失败时仍发送并在消息末尾注明（同首条提示词），因此 `startDeliveryLocked` 多了 `front` 参数。
-  - 已知近似：已放出的多条消息在 agent 就绪时一并下发，若重启发生在第 1 条确认之后、它的消息入库之前，第 2 条可能被判为已送达（它此时已在 omp 的队列里，实际不会丢）。
-- 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留）与 `TestPendingStartup*`（暂持帧不受消息数影响、已放出帧的送达判定、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。
+- 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留；回归：A 应答后条目迟到入库、B 仍在上传附件 / 仍排在 `t.queue` 时重启 B 恰好下发一次且 A 不重发，B 已写出且会话里有它的条目时不重发、没有时重发，两条内容相同时条目一一对应、第二条仍下发）与 `TestPendingStartup*`（暂持帧不受消息数影响、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。
 
 ### S4 归属豁免
 

@@ -129,6 +129,9 @@ type pendingCmd struct {
 	omfg *omfgChoice
 	// drafts 是这条消息附上的改稿送达标记；命令在入队前失败时据此回滚（见 failCmd）。
 	drafts []draftMark
+	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
+	// 投递凭据（markSentLocked）。
+	beforeSend func(t *thread, line []byte)
 }
 
 // responseHead 是应答中本包关心的字段。
@@ -1118,6 +1121,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
+	}
+	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
+		p.beforeSend(t, frame)
 	}
 	if !t.agent.send(frame) {
 		if p := t.pending[h.ID]; p != nil {

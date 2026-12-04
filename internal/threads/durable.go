@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -85,50 +86,67 @@ func startupFrames(frames ...[]byte) []byte {
 //   - startup：首批命令（无标记）。含 prompt 且主会话已有消息条目时，说明 prompt 在重启前已被 agent 接收（应答丢在了
 //     重启里），此时清除记录而不重发，免得同一提示词执行两遍；不含 prompt 的幂等模型/档位同步帧（主线离线恢复默认）
 //     即使已有消息也保留到下次就绪执行。
-//   - released：已放出的暂持帧。含消息帧且主会话消息数 > startup_after 时第一条消息已被接收：丢弃它（及之前的帧），
-//     startup_after 推进到当前消息数。
+//   - released：要重新下发的已放出暂持帧。只凭每帧自己的投递凭据判断：没有 orynSent 的一律重发；有 orynSent 且
+//     matchSent 找到属于它的条目的视为已送达、移除；找不到的去掉凭据重发。墓碑（已应答）从不下发：对应上的移除，
+//     对应不上的保留（条目还没入库，留着防止后面内容相同的帧把它误认成自己的）。
 //   - held：暂持中的帧，从未下发，原样返回。
 //
-// 有丢弃时写回库。
+// 缺 orynHoldId 的暂持帧补上 id。结果按原顺序写回库。
 func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, released, held []json.RawMessage) {
 	if len(row.StartupFrames) == 0 {
 		return nil, nil, nil
 	}
 	frames := decodeStartup(row.ID, row.StartupFrames)
+	for i, f := range frames {
+		if m := metaOf(f); m.hold != holdNone && m.id == "" {
+			frames[i] = mustSetKeys(f, map[string]any{orynHoldIDKey: newHoldID()})
+		}
+	}
+	var batch []json.RawMessage
 	for _, f := range frames {
-		switch holdOf(f) {
-		case holdPending:
+		if holdOf(f) == holdNone {
+			batch = append(batch, f)
+		}
+	}
+	dropBatch := false
+	if hasPromptFrame(batch) {
+		n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID)
+		if err != nil {
+			// 读不到消息数：按未送达处理（宁可重发，不丢已受理的输入）
+			slog.Warn("threads: 读取消息数失败", "thread", row.ID, "err", err)
+		}
+		dropBatch = err == nil && n > 0
+	}
+	matched := s.matchSent(ctx, row.ID, frames)
+	rest := make([]json.RawMessage, 0, len(frames))
+	for i, f := range frames {
+		m := metaOf(f)
+		switch {
+		case m.hold == holdNone:
+			if dropBatch {
+				continue
+			}
+			startup = append(startup, f)
+		case m.hold == holdPending:
 			held = append(held, f)
-		case holdReleased:
+		case m.acked:
+			// 墓碑：重发的帧在下面去掉了凭据，不再有待应答的带凭据帧，对应上的墓碑都可移除
+			if _, ok := matched[i]; ok || m.sent == nil {
+				continue
+			}
+		case m.sent != nil:
+			if _, ok := matched[i]; ok {
+				continue // 已写到 agent 流且会话里有它的条目：应答丢在了重启里
+			}
+			f = mustSetKeys(f, map[string]any{orynSentKey: nil})
 			released = append(released, f)
 		default:
-			startup = append(startup, f)
+			released = append(released, f)
 		}
+		rest = append(rest, f)
 	}
-	changed := len(frames) == 0
-	after := row.StartupAfter
-	count := int64(-1)
-	messages := func() int64 {
-		if count < 0 {
-			n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID)
-			if err != nil {
-				// 读不到消息数：按未送达处理（宁可重发，不丢已受理的输入）
-				slog.Warn("threads: 读取消息数失败", "thread", row.ID, "err", err)
-				n = 0
-			}
-			count = n
-		}
-		return count
-	}
-	if hasPromptFrame(startup) && messages() > 0 {
-		startup, changed = nil, true
-	}
-	if i := firstMessage(released); i >= 0 && messages() > after {
-		released, after, changed = released[i+1:], messages(), true
-	}
-	if changed {
-		rest := append(append(append([]json.RawMessage(nil), startup...), released...), held...)
-		_ = s.st.Q.SetThreadStartupHold(ctx, db.SetThreadStartupHoldParams{StartupFrames: encodeStartup(rest), StartupAfter: after, ID: row.ID})
+	if out := encodeStartup(rest); !bytes.Equal(out, row.StartupFrames) {
+		_ = s.st.Q.SetThreadStartupHold(ctx, db.SetThreadStartupHoldParams{StartupFrames: out, StartupAfter: row.StartupAfter, ID: row.ID})
 	}
 	return startup, released, held
 }
