@@ -1065,28 +1065,10 @@ func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf 
 	for _, r := range srcs {
 		payloads[r.Seq] = r.Payload
 	}
-	// 活动分支要按全部条目定（叶子在窗口里），再截到 until；各文件末条带上 payload，
-	// 写在活动分支之外的末条（迟到的 model_usage）按 activeLeafId 定叶子，同 Web 的 branchPath
-	links, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: id, UntilSeq: math.MaxInt64})
+	// 活动分支要按全部条目定（叶子在窗口里），再截到 until
+	heads, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
 	if err != nil {
 		return nil, err
-	}
-	heads := make([]transcript.Entry, len(links))
-	for i, l := range links {
-		heads[i] = transcript.Entry{Seq: l.Seq, File: l.File, EntryID: l.EntryID, ParentID: l.ParentID, Type: l.Type}
-	}
-	tails, err := s.st.Q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: id, Seqs: transcript.FileTailSeqs(heads)})
-	if err != nil {
-		return nil, err
-	}
-	tailPayloads := make(map[int64][]byte, len(tails))
-	for _, r := range tails {
-		tailPayloads[r.Seq] = r.Payload
-	}
-	for i := range heads {
-		if p, ok := tailPayloads[heads[i].Seq]; ok {
-			heads[i].Payload = p
-		}
 	}
 	var out []Entry
 	for _, e := range transcript.ActiveBranch(heads, leaf) {

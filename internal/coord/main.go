@@ -240,13 +240,9 @@ func (s *Service) mainBriefMessages(ctx context.Context, threadID string) ([]db.
 	if err != nil {
 		return nil, err
 	}
-	links, err := s.st.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: math.MaxInt64})
+	heads, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
 	if err != nil {
 		return nil, err
-	}
-	heads := make([]transcript.Entry, len(links))
-	for i, l := range links {
-		heads[i] = transcript.Entry{Seq: l.Seq, File: l.File, EntryID: l.EntryID, ParentID: l.ParentID, Type: l.Type}
 	}
 	var seqs []int64
 	for _, e := range transcript.ActiveBranch(heads, th.LeafEntryID) {

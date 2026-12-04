@@ -35,7 +35,7 @@ func isSynthetic(id string) bool { return strings.HasPrefix(id, "__") }
 // ActiveBranch 返回活动分支上的主会话条目：主会话文件按首次出现的 seq 拼接；
 // 含 leaf 的文件从 leaf 沿 parentId 回溯，其余文件从其最后一条（按输入顺序）回溯。最后一条带 `activeLeafId`
 // （写在活动分支之外的条目，如迟到的 model_usage）时改从它指向的条目回溯，指向 null 或本文件里没有的条目时该文件不贡献条目
-// （与 web/src/state/transcript.ts 的 branchPath 一致；只看得到 Payload 时生效，见 FileTailSeqs）。
+// （与 web/src/state/transcript.ts 的 branchPath 一致；只看得到 Payload 时生效，只取链路的调用方用 store.MainBranchLinks）。
 // leaf 为 nil 表示叶子未知（各文件都从最后一条回溯）；指向 "" 表示明确的空分支（回退到了会话的第一条消息之前）：
 // 当前会话文件（最晚开始的主会话文件）不贡献条目，更早的文件照常。
 // 合成 id 的条目与子 agent 文件不在结果里；遇到环或断链即停止回溯。
