@@ -100,7 +100,7 @@ oryn: 尚未登录：先运行 `oryn login --url <服务器地址>`
 | [`oryn github`](skill://oryn-docs/reference/cli/github.md) | GitHub 集成：分诊、重放投递、状态、清理、审计 | 你的电脑 |
 | [`oryn library`](skill://oryn-docs/reference/cli/library.md) | 全局助手文件库（orb 内） | 环境内 |
 | [`oryn login`](skill://oryn-docs/reference/cli/login.md) | 发起设备配对：打印网页批准地址与配对码，在已登录的浏览器里批准后自动取得设备令牌。 | 你的电脑 |
-| [`oryn orb`](skill://oryn-docs/reference/cli/orb.md) | 管理 orb（列表、详情、冻结 / 停机、唤醒、删除、资源采样） | 你的电脑；`desktop`、`service`、`setup` 只在环境内 |
+| [`oryn orb`](skill://oryn-docs/reference/cli/orb.md) | 管理 orb（列表、详情、冻结 / 停机、唤醒、删除、热换、资源采样） | 你的电脑；`desktop`、`service`、`setup` 只在环境内 |
 | [`oryn profile`](skill://oryn-docs/reference/cli/profile.md) | 桌面浏览器的 Profile（orb 内） | 环境内 |
 | [`oryn project`](skill://oryn-docs/reference/cli/project.md) | 项目管理 | 你的电脑 |
 | [`oryn provider`](skill://oryn-docs/reference/cli/provider.md) | orb provider 管理 | 你的电脑；`run`、`preflight` 在 Provider 主机 |

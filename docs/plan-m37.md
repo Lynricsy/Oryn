@@ -432,3 +432,16 @@ swap:
   - 复制用 `fs.copyTree` 的同一实现（`r.copies.do` → `copyTreeStaged`，按目标单飞、暂存后原子发布）；副本在 `~/.oryn/tmp/swap-probe/<线程>`，orbd 启动时整个 `~/.oryn/tmp` 被清空，异常退出也不会长期残留。
   - 探测中 omp 弹出的对话框一律以取消作答（同工具执行器）；同一时刻只受理一个 `swap.probe`，另一个回 `busy`；线程依次探测，到时后剩余线程 `reason=timeout`。
   - 测试：`internal/orbdrt/swapprobe_test.go`（`TestSwapProbe`、`TestSwapProbeEmptyAndInvalid`；omp 打开失败用没有会话头的会话文件触发 fakeomp 的 `open_session` 失败，未改 fakeomp）、`internal/orbs/swapprobe_test.go`（`TestSwapProbeCall`）；`localapi_test.go` 的特性表断言加 `swap-probe`。
+
+### S7 API、助手、CLI（契约部分）
+
+- openapi：`POST /api/v1/orbs/{id}/swap`（`swapOrb`，请求 `OrbSwapRequest{type, provider?}`，202 `OrbSwap`）、`DELETE …/swap`（`cancelOrbSwap`，200）、`POST …/swap/rollback`（`rollbackOrbSwap`，202），tag `orbs`、安全与响应引用同 `pauseOrb`；`make gen` 更新 `internal/apigen` 与 `web/src/api/schema.d.ts`。三个操作暂由 `apigen.Unimplemented` 回 501，处理器等 S6 合入后接线。
+- schema：`OrbSwap{id: SwapOpId, kind: OrbSwapKind, stage: OrbSwapStage, fromOrbId, toOrbId?, targetProvider, targetType, threadIds[], cancellable, errorCode?, error?, createdAt, updatedAt, finishedAt?, retainUntil?}`；`Orb.swap?: OrbSwap`、`Orb.rollback?: OrbRollback{fromOrbId, until}`；`OrbSnapshotKind` 加 `swap`；`Error.code` 描述加 M37 一行。
+- 与计划的出入：
+  - 新增 `SwapOpId`（`^swp_[0-9A-Z]{26}$`，同其它 `xxx_<ULID>` 大写）。`Orb.rollback` 做成命名类型 `OrbRollback`，Go 侧得到 `apigen.OrbRollback`。
+  - `OrbSwapKind` / `OrbSwapStage` 带 `x-enum-varnames`（`OrbSwapKindSnapshot`、`OrbSwapStageCreateOrb` 等）：值 `snapshot` 与 `JobOp` 的常量 `Snapshot` 重名，不显式命名时 oapi-codegen 会把 `JobOp` 的全部常量改成 `JobOpSpawn` 等，打断 `providerrt`。M39 追加值时同样要补 varnames。
+  - 错误语义（与 S6 对齐）：`type` 不在 provider 的 `orbTypes` 里 → 400 `invalid`（threads 通用码）；没有未结束的搬迁时取消也回 409 `swap_not_cancellable`。
+  - 错误码映射登记在 `internal/api/threads.go` 的 `threadErrStatus`：`orb_swapping` 用 S3 的 `threads.CodeOrbSwapping`，其余 6 个用字符串字面量（基线上还没有对应常量；S6 新增 `threads.CodeSwap*` 后接线时改用常量）。`orbs.Pause/Delete` 的 `orbs.ErrSwapping` → 409 `orb_swapping` 由 S6 在 `writeOrbErr` 里加。
+- 助手：`apipolicy.go` orbs 域 `cancelOrbSwap` → `opWrite`，`swapOrb`、`rollbackOrbSwap` → `opConfirm`，均 `guardOrb`；计数断言：`apipolicy_test.go` write 91 → 92、confirm 65 → 67，`skill_test.go` 开放操作 300 → 303，`apispec_test.go` 路由 439 → 442。`skilldocs/orbs.md` 加一条用法说明。
+- CLI：`oryn orb swap <orb-id> --type <类型> [--provider <id>]`、`oryn orb swap cancel <orb-id>`、`oryn orb swap rollback <orb-id>`（`newOrbSwapCmd(client)`，可注入假服务端），默认逐行打印 `id / kind / stage / from / to / type / provider / threads / cancellable`，有值时加 `retain until`、`error`；`--json` 原样输出响应；缺 `--type` 退出码 2。测试 `cmd/oryn/orb_swap_test.go`（`TestOrbSwap*`）。`userdocs/reference/cli/orb.md` 与 `index.md` 按 `--help` 输出补 swap 三节与输出说明（同 M36 S6 的手改先例，文档站下次导出时需同步）。
+- 处理器接线待办（S6 合入后）：实现 `Server.SwapOrb / CancelOrbSwap / RollbackOrbSwap`（解码 `OrbSwapRequest`，`RequestedBy` 按调用方取 owner / assistant，调 `threads.Service` 对应方法，threads 的 `OrbSwap` 转 `apigen.OrbSwap`：空串 `ToOrbID / ErrorCode / Error` 省略，错误走 `writeThreadErr`）；`getOrb` / `listOrbs` / orb 推送填 `Orb.swap`（`SwapOf`）与 `Orb.rollback`（`RollbackOf`）；映射表改用 `threads.CodeSwap*` 常量；补 `go test ./internal/api/ -run TestSwap`。

@@ -53,6 +53,14 @@ var threadErrStatus = map[string]int{
 	threads.CodeBoxStopped:     http.StatusConflict,
 	threads.CodeBoxUnsupported: http.StatusConflict,
 	threads.CodeOrbIsBox:       http.StatusConflict,
+	// M37：orb 热换（swapOrb / cancelOrbSwap / rollbackOrbSwap 与搬迁期间的互斥）
+	threads.CodeOrbSwapping: http.StatusConflict,
+	"swap_unsupported":      http.StatusBadRequest,
+	"swap_cross_provider":   http.StatusBadRequest,
+	"swap_same_type":        http.StatusBadRequest,
+	"swap_fork_pending":     http.StatusConflict,
+	"swap_not_cancellable":  http.StatusConflict,
+	"swap_no_rollback":      http.StatusConflict,
 	// 写作块改稿
 	"draft_not_found": http.StatusNotFound,
 	"entry_not_found": http.StatusNotFound,

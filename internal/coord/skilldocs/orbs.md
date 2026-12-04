@@ -1,3 +1,4 @@
 - `listOrbs` shows every orb with its state; a thread's orb is `orbId` in `getThread`.
 - `pauseOrb` takes `body.mode`: "freeze" keeps memory, "stop" shuts the machine down; `resumeOrb` wakes it.
+- `swapOrb` moves an orb and all its threads to another type of the same provider (`body.type`, one of the provider's `orbTypes`): it waits for every thread's current turn to end, snapshots, boots the new orb and rebinds the threads; services restart and the browser reopens. Follow it with `getOrb`: `swap.stage` shows progress, `cancelOrbSwap` works only while `swap.cancellable`. When `getOrb` shows `rollback`, `rollbackOrbSwap` on that (new) orb moves the threads back to the old orb until `rollback.until`, discarding disk changes made on the new orb.
 - Provider and runner tokens are created by the owner in Settings; you can list and delete them.
