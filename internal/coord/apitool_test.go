@@ -108,6 +108,7 @@ func TestOrynConditionalConfirm(t *testing.T) {
 	e := newEnv(t, true)
 	fake := &fakeAPI{}
 	e.c.SetAPI(fake)
+	gateMode(e, "allow") // 主人亲发回合不经守门人审查（审查见 gate_oryn_test.go）
 	conv := e.assistant()
 
 	res := e.call(conv, ToolOryn, `{"op":"publishArtifact","args":{"id":"a1","body":{"access":"private"}}}`, true)

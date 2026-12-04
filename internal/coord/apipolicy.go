@@ -45,6 +45,7 @@ type opPolicy struct {
 	Domain      string // 技能里的域；内部接口为空串
 	Guard       opGuard
 	Share       bool                                             // 对外公开类：另计 share 限速
+	Review      bool                                             // 对外类 write 操作（M42）：执行前先过守门人；ConfirmWhen 命中改走确认卡时不审查
 	ConfirmWhen func(body map[string]any, query url.Values) bool // 非 nil 且返回真时，opWrite 改走确认卡
 	ConfirmNote string                                           // ConfirmWhen 的文字说明，进操作文档
 	Check       func(path map[string]string) error               // 额外的参数规则
@@ -91,6 +92,9 @@ var apiDomains = []struct{ Name, Desc string }{
 //
 // 定级原则：GET → read；会销毁无法自动重建的数据、让未登录者能访问、涉及凭据或安全配置、改变助手自身约束的 → confirm；
 // 其余写操作 → write；需要主人本人到场、是「主人把关」的闸门、结果是一次性凭据、二进制 / 流式、或有语义更完整的原生操作的 → deny。
+// write 里作用到 Oryn 之外（公开分享、向外部渠道发消息、处理外部事件）的另标 Review，执行前过守门人（M42）；
+// 撤回分享、下架、换访问码只会收窄谁能看到，不标。
+// 守门人自己的设置与审查记录（/api/v1/assistant/gate*）只有主人能看能改 → deny。
 var apiPolicy = buildAPIPolicy()
 
 func buildAPIPolicy() map[string]opPolicy {
@@ -108,6 +112,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	thread := opPolicy{Guard: guardThread}
 	orb := opPolicy{Guard: guardOrb}
 	share := opPolicy{Share: true}
+	review := opPolicy{Review: true}
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
@@ -207,6 +212,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("boxes", opWrite, none, "createBox", "updateBox", "startBox", "stopBox", "restartBoxApp", "rollbackBoxApp", "cancelBoxDeploy")
 	set("boxes", opWrite, opPolicy{
 		Share:       true,
+		Review:      true,
 		ConfirmWhen: func(body map[string]any, _ url.Values) bool { return body["public"] == true },
 		ConfirmNote: "public: true needs confirmation",
 	}, "updateBoxApp")
@@ -217,7 +223,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("orbs", opRead, none, "listSandboxes")
 	set("orbs", opDeny, deny("sandboxes are destroyed by the thread that owns them or by the owner"), "deleteSandbox")
 
-	// shares（全部另计 share 限速）
+	// shares（全部另计 share 限速；撤回只收窄可见范围，不过守门人）
 	set("shares", opRead, share, "listThreadShares", "listShares")
 	set("shares", opWrite, share, "revokeShare", "revokePublishedFile")
 	set("shares", opWrite, opPolicy{Share: true, Guard: guardOrb}, "endOrbPortalShare")
@@ -232,7 +238,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("artifacts", opWrite, none, "patchArtifact", "undeleteArtifact", "revokeArtifactConsents", "putArtifactPrefs", "patchArtifactDesign")
 	set("artifacts", opWrite, share, "unpublishArtifact", "rotateArtifactPublicationCode")
 	set("artifacts", opWrite, opPolicy{
-		Share: true,
+		Share:  true,
+		Review: true,
 		ConfirmWhen: func(body map[string]any, _ url.Values) bool {
 			return body["access"] == "code" || body["access"] == "public"
 		},
@@ -266,7 +273,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	// github
 	set("github", opRead, none, "getGitHubStatus", "listGitHubRepos", "listGitHubHooks", "listGitHubAudit", "listGitHubTasks",
 		"listGitHubPresets", "listGitHubTriggers", "listGitHubRefs")
-	set("github", opWrite, none, "cleanupGitHubTask", "triageGitHubIssue", "replayGitHubDelivery", "createGitHubTrigger", "updateGitHubTrigger")
+	set("github", opWrite, none, "cleanupGitHubTask")
+	// 分诊与重放把外部 issue / 投递交给触发规则开线程处理；触发规则决定以后对哪些外部事件动手
+	set("github", opWrite, review, "triageGitHubIssue", "replayGitHubDelivery", "createGitHubTrigger", "updateGitHubTrigger")
 	set("github", opWrite, thread, "putThreadPull")
 	set("github", opConfirm, none, "deleteGitHubTrigger", "deleteGitHubIdentity", "putGitHubSettings", "setGitHubOAuthApp", "deleteGitHubOAuthApp")
 	set("github", opConfirm, thread, "deleteThreadPull")
@@ -301,7 +310,8 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// notifications
 	set("notifications", opRead, none, "listNotifications", "listNotificationChannels", "getVapidKey", "getPushGateway", "listPushSubscriptions")
-	set("notifications", opWrite, none, "markNotificationsRead", "testNotificationChannel")
+	set("notifications", opWrite, none, "markNotificationsRead")
+	set("notifications", opWrite, review, "testNotificationChannel") // 向外部渠道发一条消息
 	set("notifications", opConfirm, none, "createNotificationChannel", "updateNotificationChannel", "deleteNotificationChannel", "deletePushSubscription")
 	set("notifications", opDeny, deny(denyHuman), "answerNotification")       // 它能作答助手自己的确认卡
 	set("notifications", opDeny, deny(denyCredential), "linkTelegramChannel") // 绑定码泄露等于把确认卡交给别人

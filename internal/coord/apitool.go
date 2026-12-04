@@ -25,7 +25,8 @@ import (
 )
 
 // oryn 工具（全局助手）：一个顶层工具执行 oryn 技能里记载的全部操作。REST 操作在进程内走与网页相同的处理器，
-// 按 apiPolicy 定级（read 直接执行、write 计限速并审计、confirm 挂确认卡、deny 拒绝）；技能原生操作按名字转给现有实现。
+// 按 apiPolicy 定级（read 直接执行、write 计限速并审计、confirm 挂确认卡、deny 拒绝）；Review 标记的对外类 write 操作
+// 执行前先过守门人（gate_oryn.go）；技能原生操作按名字转给现有实现。
 const (
 	ToolOryn = "oryn"
 	// apiCallTimeout 是单个 REST 操作的缺省时限。
@@ -183,9 +184,23 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 		return threads.HostToolResult{Text: jsonText(v), Details: v}
 	}
 	return s.withIntent(ctx, c, ToolOryn+":"+op, apiIntentClass(req.method), summary, func(ctx context.Context) threads.HostToolResult {
+		// 对外类操作先过守门人（M42）：ConfirmWhen 命中的已在上面改走确认卡，不再审查
+		var done func(context.Context)
+		if pol.Review {
+			var (
+				held threads.HostToolResult
+				run  bool
+			)
+			if done, held, run = s.gateOryn(ctx, c, op, args); !run {
+				return held
+			}
+		}
 		res := s.execAPI(ctx, c.ThreadID, pol, req)
 		_, _, err := res.present()
 		s.audit(ctx, threads.KindAssistant, c.ThreadID, c.OwnerTurn, actionAPICall, auditThread, "", summary, err)
+		if done != nil && res.status < 400 {
+			done(ctx)
+		}
 		return apiToolResult(res)
 	})
 }
@@ -691,8 +706,14 @@ func (s *Service) apiObjectName(ctx context.Context, kind, id string) string {
 	return ""
 }
 
-// confirmAPICall 执行主人已批准的 api_call：重新查路由与策略、重跑参数规则与守卫后执行。
+// confirmAPICall 执行主人已批准的 api_call 确认卡。
 func (s *Service) confirmAPICall(ctx context.Context, row db.AssistantConfirmation, raw json.RawMessage) (string, error) {
+	return s.replayAPICall(ctx, row.ThreadID, raw)
+}
+
+// replayAPICall 以对话 threadID 的身份执行主人已批准的操作（raw 是 apiConfirmArgs）：重新查路由与策略、
+// 重跑参数规则与守卫后执行。确认卡与守门人卡（gate_oryn.go）批准后都走这里。
+func (s *Service) replayAPICall(ctx context.Context, threadID string, raw json.RawMessage) (string, error) {
 	var a apiConfirmArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", errf(CodeInvalid, "bad confirmation arguments")
@@ -709,11 +730,11 @@ func (s *Service) confirmAPICall(ctx context.Context, row db.AssistantConfirmati
 	if err != nil {
 		return "", err
 	}
-	c := toolCtx{HostToolCall: threads.HostToolCall{ThreadID: row.ThreadID, Kind: threads.KindAssistant}}
+	c := toolCtx{HostToolCall: threads.HostToolCall{ThreadID: threadID, Kind: threads.KindAssistant}}
 	if err := s.checkAPITarget(ctx, c, pol, req); err != nil {
 		return "", err
 	}
-	res := s.execAPI(ctx, row.ThreadID, pol, req)
+	res := s.execAPI(ctx, threadID, pol, req)
 	if res.status >= 400 {
 		return "", apiError(res)
 	}

@@ -565,6 +565,7 @@ func TestGateNoCardSurfacesRefuse(t *testing.T) {
 // 没有注入审查引擎：审查一律按失败出卡；批准后没有登记执行器的面按执行失败回到对话。
 func TestGateUnconfiguredAndMissingExecutor(t *testing.T) {
 	ce := newConfirmEnv(t)
+	ce.c.OnGateExec(gate.SurfaceOryn, nil) // New 已登记 oryn 面的执行器（gate_oryn.go）；这里模拟没有登记
 	conv := ce.assistant()
 	r := ce.c.GateReview(ce.ctx, GateCall{ThreadID: conv.ID, Surface: gate.SurfaceOryn, Target: "publishArtifact",
 		Args: json.RawMessage(`{"id":"art_1"}`), Request: json.RawMessage(`{"op":"publishArtifact"}`)})

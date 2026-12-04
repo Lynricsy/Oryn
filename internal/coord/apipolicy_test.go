@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // 规格里的每个操作都必须先分类：新增接口而没加策略时本测试失败。
@@ -26,6 +28,7 @@ func TestAPIPolicyComplete(t *testing.T) {
 	}
 
 	counts := map[opClass]int{}
+	var reviewed []string
 	domains := map[string]bool{}
 	for _, d := range apiDomains {
 		domains[d.Name] = true
@@ -33,6 +36,15 @@ func TestAPIPolicyComplete(t *testing.T) {
 	for op, p := range apiPolicy {
 		counts[p.Class]++
 		rt := routes[op]
+		if p.Review {
+			reviewed = append(reviewed, op)
+			if p.Class != opWrite {
+				t.Errorf("%s: Review 只用于 write（confirm 已出确认卡，不再审查）", op)
+			}
+		}
+		if strings.HasPrefix(rt.Path, "/api/v1/assistant/gate") && p.Class != opDeny {
+			t.Errorf("%s: 守门人的设置与审查记录只有主人能用，必须 deny", op)
+		}
 		if p.Class == opDeny {
 			if (p.Domain == "") != (p.Deny == "") {
 				t.Errorf("%s: 内部接口的 Domain 与 Deny 必须同时为空", op)
@@ -90,4 +102,8 @@ func TestAPIPolicyComplete(t *testing.T) {
 			t.Errorf("%s 数量 = %d, want %d", c, counts[c], n)
 		}
 	}
+	// M42：对外类 write 操作过守门人
+	slices.Sort(reviewed)
+	assert.Equal(t, []string{"createGitHubTrigger", "publishArtifact", "replayGitHubDelivery", "testNotificationChannel",
+		"triageGitHubIssue", "updateBoxApp", "updateGitHubTrigger"}, reviewed)
 }
