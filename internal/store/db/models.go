@@ -463,6 +463,42 @@ type EntryCursor struct {
 	ByteOffset int64  `json:"byteOffset"`
 }
 
+type GateGrant struct {
+	ID          string `json:"id"`
+	BotID       string `json:"botId"`
+	Surface     string `json:"surface"`
+	Fingerprint string `json:"fingerprint"`
+	Target      string `json:"target"`
+	Summary     string `json:"summary"`
+	CreatedAt   int64  `json:"createdAt"`
+	ExpiresAt   int64  `json:"expiresAt"`
+}
+
+type GateReview struct {
+	ID             string  `json:"id"`
+	BotID          string  `json:"botId"`
+	ThreadID       string  `json:"threadId"`
+	Surface        string  `json:"surface"`
+	Target         string  `json:"target"`
+	Fingerprint    string  `json:"fingerprint"`
+	Request        string  `json:"request"`
+	Verdict        *string `json:"verdict"`
+	Outcome        string  `json:"outcome"`
+	Reason         string  `json:"reason"`
+	ConfirmationID *string `json:"confirmationId"`
+	OwnerTurn      bool    `json:"ownerTurn"`
+	CreatedAt      int64   `json:"createdAt"`
+	DecidedAt      *int64  `json:"decidedAt"`
+}
+
+type GateSetting struct {
+	ID                int64  `json:"id"`
+	Mode              string `json:"mode"`
+	AllowInstructions string `json:"allowInstructions"`
+	BlockInstructions string `json:"blockInstructions"`
+	UpdatedAt         int64  `json:"updatedAt"`
+}
+
 type GithubAudit struct {
 	ID         int64   `json:"id"`
 	At         int64   `json:"at"`
