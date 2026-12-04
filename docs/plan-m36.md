@@ -698,6 +698,7 @@ browser_proxy:
   - `go test ./cmd/oryn/ -run 'TestDesktopStatusProxy' -count=1` 通过。
   - `go test ./internal/desktop/ ./internal/orbs/ ./internal/api/ ./internal/browserproxy/ ./internal/coord/ ./internal/server/ ./cmd/oryn/ ./internal/egress/ ./internal/link/ -count=1` 通过；`go test ./internal/orbdrt/ -count=1` 只有既有的 `TestSetupGhConfig`、`TestRunnerWhoamiRejected` 失败。
   - `go vet ./...`、`make lint-spec`（3 条既有警告）、`make check-gen`、`cd web && bun run check` 通过（新字段都是可选，前端 mock 不用补）。
+- 合入 S6 之后补接（S6 留下的两个可选字段）：`proxy` 行的格式抽成 `orbsock.ProxyLine`，CLI 与控制面共用；`OnProfileUse` 的结果 `proxy` 取 orbd 浏览器启动回包里转发器的实际状态（换绑定时 `BindingChanged` 已下发并等到确认），格式同 `proxy` 行去掉前缀，orbd 没有转发器时为 `unsupported`；`OnProfileList` 每项带所绑代理的 `proxyName`。S6 测试里「本步不填 proxy」的断言改成实际值。验收：`env -u ORYN_THREAD_ID go test ./internal/desktop/ ./cmd/oryn/ ./internal/orbsock/ -count=1` 通过。
 
 ### S6 orb 内 CLI 与 agent 可见性（2026-12-04）
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -95,31 +94,8 @@ func desktopStatus(ctx context.Context, asJSON bool, stdout, stderr io.Writer) i
 		profile = res.ProfileName
 	}
 	fmt.Fprintf(stdout, "display %s %s\nbrowser %s\ncdp %s\nprofile %s\ncontrol %s\nproxy %s\n", res.Display, ready, res.State.Browser, res.CDPURL, profile,
-		controlLine(res.State.Control), proxyLine(res.State.Proxy))
+		controlLine(res.State.Control), orbsock.ProxyLine(res.State.Proxy))
 	return exitDesktopOK
-}
-
-// proxyLine 是桌面 Chromium 出口的一行描述（M36）：`direct`、`<代理名> (via profile|override)`、`unconfigured`（还没收到
-// 控制面的下发，浏览器连不上网）、`unsupported`（orbd 没有出口转发器）；转发器记着最近一次出口失败时追加
-// ` error <code>: <message> (<RFC3339 时间>)`。
-func proxyLine(st *apigen.OrbDesktopProxyState) string {
-	if st == nil {
-		return "unsupported"
-	}
-	s := string(st.Mode)
-	if st.Mode == apigen.OrbDesktopProxyModeProxy {
-		s = "(deleted proxy)"
-		if st.ProxyName != nil && *st.ProxyName != "" {
-			s = *st.ProxyName
-		}
-		if st.Source != nil {
-			s += " (via " + string(*st.Source) + ")"
-		}
-	}
-	if e := st.Error; e != nil {
-		s += fmt.Sprintf(" error %s: %s (%s)", e.Code, e.Message, time.UnixMilli(e.At).UTC().Format(time.RFC3339))
-	}
-	return s
 }
 
 // controlLine 是桌面控制状态的一行描述：`idle` / `agent` / `user` / `ask <事项>: <原因>`；

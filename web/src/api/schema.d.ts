@@ -13897,7 +13897,7 @@ export interface components {
              * @description 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
              */
             siteCount?: number;
-            /** @description 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略 */
+            /** @description 该 Profile 绑定的出口代理名；不绑定时省略 */
             proxyName?: string;
         };
         LinkCtlProfileListResult: {
@@ -13929,7 +13929,7 @@ export interface components {
             /** @description 切换后本 orb 使用的 Profile；`none` 时省略 */
             profile?: components["schemas"]["LinkCtlProfileUseProfile"];
             browser: components["schemas"]["OrbBrowserStatus"];
-            /** @description 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略 */
+            /** @description 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给 */
             proxy?: string;
         };
         /** @description M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。 */

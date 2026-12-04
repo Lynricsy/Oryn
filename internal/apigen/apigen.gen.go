@@ -8655,7 +8655,7 @@ type LinkCtlProfileListItem struct {
 	Mode *BrowserProfileAccess `json:"mode,omitempty"`
 	Name string                `json:"name"`
 
-	// ProxyName 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略
+	// ProxyName 该 Profile 绑定的出口代理名；不绑定时省略
 	ProxyName *string `json:"proxyName,omitempty"`
 
 	// SiteCount 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
@@ -8740,7 +8740,7 @@ type LinkCtlProfileUseResult struct {
 	// Profile 切换后本 orb 使用的 Profile；`none` 时省略
 	Profile *LinkCtlProfileUseProfile `json:"profile,omitempty"`
 
-	// Proxy 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略
+	// Proxy 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给
 	Proxy *string `json:"proxy,omitempty"`
 }
 
