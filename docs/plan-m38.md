@@ -565,3 +565,17 @@ access_tokens:
 - 对外四个操作此步由 `apigen.Unimplemented` 返回 501。
 - 助手策略按当前基线增量：`createAccessToken` 与四个对外操作 deny（新常量 `denyExternal`），`listAccessTokens`、`listAccessTokenAudit` 为 read，`revokeAccessToken` 为 confirm。计数改为 `read 146 / write 92 / confirm 68 / deny 144`，`skill_test.go` 的可用操作数 303 → 306，`apispec_test.go` 的路由数 442 → 450。`apiDomains` 的 settings 描述补上 access tokens。
 - 测试 `internal/api/accesstokens_test.go`：计划列的六条（reauth、其它主体 403、明文只出现一次、第 51 个回 `token_limit`、吊销即时生效、D4 助手），另加请求校验、项目删光后的视图、审计分页。
+
+### S5 对外线程接口
+
+- `internal/api/external_threads.go`：四个处理器、`externalBlock`（D5 引导语原文照第 4.3 节）、`ExternalThread` 组装、游标、请求体校验（256 KiB 上限，超出回 413；未知字段回 400，所以 `executor`、`browserProfileId` 之类给不进来）。`api.Server` 新增 `extCreateMu`，「计数 + 建线程」持锁。
+- 公共入口 `externalBegin`：主体不是令牌回 403 `token_required`；之后扣每令牌请求桶（`RateLimitKey("tok:"+id, AccessTokenLimit(rate))`，四个接口共用；闸门拒绝的请求在中间件就返回，不占桶）。
+- 归属（D1）：`access_token_threads.token_id` 必须是本令牌，线程项目仍须在白名单里（`AccessTokenAllowsProject`），否则一律 404 `not_found`。
+- 审计：`create_thread`、`send_message` 成功失败都记，`detail = len=<字节> sha256=<前 12 位>`（请求体解不开时为空）。`denied` 记限流、每小时上限、`project_not_allowed` 与归属不符，`detail = METHOD 路径`，节流沿用 `AuditAccessToken`。`project_required` 与未知项目算建线程失败，记 `create_thread`（`ok = 0`）。
+- 错误映射：`*threads.Error` 走 `threadErrStatus`（`archived` / `no_orb` 409、`queue_full` 429、`not_found` 404），`*github.Error` 的 `github_agent_required` 回 409，其它错误 500、不外露细节。
+- 与计划的出入：
+  - 新增查询 `OldestAccessTokenThreadSince`（窗口里最早一条的 `created_at`），`thread_quota_exceeded` 的 `Retry-After` 按它算到窗口滑出为止，而不是固定 3600。
+  - **转录追赶**：`TurnSettled` 为真时，回合最后一条 assistant 条目可能还没入库（条目经 orbd 异步同步，比 `session_settled` 晚几十毫秒；测试里稳定复现）。这时客户端会在 `completed` 时读到上一回合的回复，或者读不到回复。`state` 为 `idle` / `error` 且已静止时，如果活动分支上最后一条消息不是 assistant，在 `state_changed_at` 之后 10 秒内仍报 `working`、`settled = false`。超过 10 秒（例如回复前就被中止）不再等。
+  - 消息列表跳过文本为空的消息（只有 thinking 的 assistant 等），游标只会指向返回过的消息。游标解不开（不是 base64url，或缺少分隔符）回 400 `invalid_request`；解得开但条目已不在活动分支上，回 409 `cursor_invalid`。本页没有消息时不给 `nextCursor`，客户端继续用原游标轮询。
+  - 消息全是空白时回 400；`model` 给了就必须同时有 `provider` 与 `id`。
+- 测试 `internal/api/external_threads_test.go`（真实鉴权中间件与 `auth.Service`，fakeomp 用脚本回合：默认回合遇到含 `ask` 的提示词会弹选择框，引导语里的 `task` 会触发它）：端到端（建 → `completed` → 读消息 → 追加 → `working` → `completed` → 游标续读）、不可信块（伪造结束标签被转义、头行满足 `IsAutomatedUserText`、引导语）、项目解析与白名单与请求校验、D1 归属（另一令牌、主人线程、项目移出白名单、不存在的 id，以及网页会话和设备令牌回 `token_required`）、作用域、游标（逐条翻页、rewind 后 `cursor_invalid`、格式错误）、每小时上限与请求桶（都带 `Retry-After`）、审计只有摘要。

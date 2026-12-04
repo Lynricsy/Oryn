@@ -345,6 +345,23 @@ func (q *Queries) MarkAccessTokenDenied(ctx context.Context, arg MarkAccessToken
 	return result.RowsAffected()
 }
 
+const oldestAccessTokenThreadSince = `-- name: OldestAccessTokenThreadSince :one
+SELECT CAST(COALESCE(MIN(created_at), 0) AS INTEGER) FROM access_token_threads WHERE token_id = ?1 AND created_at >= ?2
+`
+
+type OldestAccessTokenThreadSinceParams struct {
+	TokenID string `json:"tokenId"`
+	Since   int64  `json:"since"`
+}
+
+// Oldest thread in the hourly window (0 when none): Retry-After for thread_quota_exceeded.
+func (q *Queries) OldestAccessTokenThreadSince(ctx context.Context, arg OldestAccessTokenThreadSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, oldestAccessTokenThreadSince, arg.TokenID, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const revokeAccessToken = `-- name: RevokeAccessToken :execrows
 UPDATE access_tokens SET revoked_at = CAST(?1 AS INTEGER) WHERE id = ?2 AND revoked_at IS NULL
 `

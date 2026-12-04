@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -40,6 +41,8 @@ type Server struct {
 	apigen.Unimplemented
 	Deps
 	area
+	// extCreateMu 串行化对外建线程的「每小时上限计数 + 建线程」（external_threads.go），与 coord 的 createMu 同理。
+	extCreateMu sync.Mutex
 }
 
 // publicPaths 是 /api/v1 下免鉴权的路径；另外 /provider/v1/ 前缀由 provider 令牌自行鉴权，

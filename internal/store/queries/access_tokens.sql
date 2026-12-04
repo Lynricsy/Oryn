@@ -49,6 +49,10 @@ SELECT * FROM access_token_threads WHERE thread_id = @thread_id;
 -- name: CountAccessTokenThreadsSince :one
 SELECT COUNT(*) FROM access_token_threads WHERE token_id = @token_id AND created_at >= @since;
 
+-- Oldest thread in the hourly window (0 when none): Retry-After for thread_quota_exceeded.
+-- name: OldestAccessTokenThreadSince :one
+SELECT CAST(COALESCE(MIN(created_at), 0) AS INTEGER) FROM access_token_threads WHERE token_id = @token_id AND created_at >= @since;
+
 -- ---------- audit ----------
 
 -- name: InsertAccessTokenAudit :exec
