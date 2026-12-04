@@ -502,3 +502,41 @@ access_tokens:
 - 不改设备令牌 `odt_` 的权限模型。
 - 不在线程列表里标注「由访问令牌创建」；来源只体现在转录头行与审计里。
 - 不改 orbd，不新增端口。
+
+## 实施记录
+
+### S1 迁移、查询与配置
+
+- 迁移 `0093_access_tokens.sql` 与计划第 1 节逐字一致；`threads.untrusted` 经 `CreateThread` 的 `@untrusted` 写入（`db.CreateThreadParams.Untrusted bool`）。threads 包的调用方都是带字段名的结构体字面量，零值即 `false`，没有改动。
+- `access_tokens.sql` 里的时间参数一律 `CAST(@x AS INTEGER)`，生成的参数是 `int64` 而不是 `*int64`（`expires_at` 等列可空，sqlc 默认推成指针）；文件只用 ASCII（sqlc 的 sqlite 引擎按字节偏移改写命名参数，注释里的多字节字符会让改写错位）。
+- 迁移往返测试 `internal/store/access_tokens_migration_test.go`；`store_test.go` 的表清单补上四张新表。
+- `config.AccessTokens{Rate{Burst, PerMinute}, ThreadsPerHour}`，默认 `60 / 60 / 20`，校验进 `Validate`；`orynd-yaml.md` 新增 `access_tokens` 一节。`docs/deploy.md` 不在本步范围，未改。
+
+### S2 认证层
+
+- `internal/auth/tokengate.go`：`Scope` 位掩码、`ParseScopes` / `Strings`（按字符串排序，落库用空格连接）/ `Has`；白名单 `tokenRoutes` 四行与 `TokenRoutes()`（返回副本）、`TokenRoute`；`tokenGate` 由 `Middleware` 在令牌主体上调用。拒绝时 `detail` 取 `METHOD + URL.EscapedPath()` 截到 200 字节。
+- `internal/auth/accesstokens.go`：`CreateAccessToken`、`AccessTokenByToken`、`RevokeAccessToken`、`AuditAccessToken`，另加：
+  - `AccessTokenInput` 多一个 `IP` 字段（计划里的结构没有，`token_created` 审计要记来源 IP）；`Scoped` 与 `ProjectIDs` 不一致（限定却不给项目、不限却给项目）回 400；项目不存在或已归档回 400 `invalid_request`。
+  - `RevokeAccessToken` 的 `actor` 记进审计 `detail = "by=<actor>"`；不存在回 404，已吊销幂等（不重复审计），只要令牌存在就发布 `("token", id)`。
+  - 新增 `AccessTokenAllowsProject(ctx, st, tokenID, projectID)`（S5 的项目白名单判定与 D2；`projectID == ""` 表示无项目线程）。
+  - `expires_at` 为空按无效处理（失败关闭）；作用域串解析失败或为空同样无效。
+  - 常量：`AccessTokenPrefix`、`AccessTokenMinTTL / MaxTTL / DefaultTTL`、`MaxActiveAccessTokens`、`AccessTokenAuditRetention`、审计动作 `Audit*`。
+  - `AuditAccessToken` 对 `denied` 自动走 `MarkAccessTokenDenied` 节流；`TokenName` 为空时按 id 查名称快照；`ok = Code == "" && Status < 400`。
+- `ratelimit.go`：`RateLimit` 改为调用新的 `RateLimitKey`；新增 `AccessTokenLimit(burst, perMinute)` 构造每令牌的桶（名称 `access_token`）。
+- `revocations.go`：`PrincipalValid` 的 `KindToken`、`sweep` 裁剪 90 天前的审计。
+- `gitserve.go`：`oat_` 回 403（LFS 端点为 JSON 错误体），不带 `WWW-Authenticate` / `LFS-Authenticate`。
+- portal：没有改 `deviceOwner` 的签名，而是新增 `accessTokenBearer`，在 `authorize`（代理入口，含 WebSocket）与步骤 E `login` 的最前面判定，回 403 `token_not_allowed`；`/portal/auth` 遇 `KindToken` 回 403。
+- 测试：`internal/auth/accesstokens_test.go`、`tokengate_test.go`、`internal/api/gitserve_test.go` 的 `TestGitServeAccessTokenForbidden`、`internal/portal/accesstoken_test.go`。
+
+### S4 规格、生成与令牌管理接口
+
+- `schema/openapi.yaml`：安全方案 `accessTokenBearer`，tag `access-tokens` 与 `external`，八个操作及其 schema（`AccessTokenId`、`AccessTokenIdPath`、`AccessTokenScope`、`AccessToken*`、`External*`），`Error.code` 补上 M38 的错误码（含 S2 已经在返回的 `token_forbidden`、`insufficient_scope`、`token_limit`、`token_not_allowed`）。
+- 与计划的出入：
+  - `AccessToken` 多一个必填的 `projectScoped`。生成的 `projectIds` 带 `omitempty`，限定项目的令牌在项目全被删除后 `projectIds` 为空，不加这个标记就和「不限项目」分不清。`projectIds` 只在 `projectScoped` 为真时给出。
+  - 列表与审计的 GET 只列 `cookieAuth`，创建与吊销列 `cookieAuth + csrfHeader`。
+  - `ExternalMessageAccepted.queued` 只写成布尔加说明（恒为 true），不用 `enum: [true]`。
+  - 消息长度上限写在 `message` 的描述里，没写 `maxLength`：上限按字节算，`maxLength` 按字符算。
+- `internal/api/accesstokens.go`：四个管理接口。`requireTokenAdmin(w, r, allowAssistant)` 写在 `devices.go` 的 `requireWeb` 旁边。创建要求完整网页会话加 `RequireRecentAuth`；吊销对网页主体要求 reauth，对助手不要求（D4），`actor` 取主体的 Kind（`web` / `assistant`）；`auth.Service` 未装配时这两个接口回 501。`expiresInDays` 缺省 90，超出 1–365 回 400；给了 `projectIds`（含空数组）即视为限定项目，空数组由 auth 层回 400。审计分页同 `sshgw/audit.go`（`limit+1` 求 `nextBefore`）。
+- 对外四个操作此步由 `apigen.Unimplemented` 返回 501。
+- 助手策略按当前基线增量：`createAccessToken` 与四个对外操作 deny（新常量 `denyExternal`），`listAccessTokens`、`listAccessTokenAudit` 为 read，`revokeAccessToken` 为 confirm。计数改为 `read 146 / write 92 / confirm 68 / deny 144`，`skill_test.go` 的可用操作数 303 → 306，`apispec_test.go` 的路由数 442 → 450。`apiDomains` 的 settings 描述补上 access tokens。
+- 测试 `internal/api/accesstokens_test.go`：计划列的六条（reauth、其它主体 403、明文只出现一次、第 51 个回 `token_limit`、吊销即时生效、D4 助手），另加请求校验、项目删光后的视图、审计分页。

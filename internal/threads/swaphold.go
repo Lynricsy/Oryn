@@ -1,40 +1,65 @@
 package threads
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 搬迁期间的暂持输入（M37 热换；M39 恢复复用）。线程所在 orb 有未结束的搬迁（swap_ops）时：
 //   - 消息类命令（heldCommands，含带附件的同类）与自动化投递（Deliver）不下发到 agent，按受理顺序追加进
-//     threads.startup_frames（帧上带 orynHeld: true，连同 orynTag / orynAttachments），内存里挂在 t.swapHeld；
-//     它们不进 t.queue，不挡静止闸门；
+//     threads.startup_frames（帧上带 orynHeld: true、唯一的 orynHoldId，连同 orynTag / orynAttachments），内存里挂在
+//     t.swapHeld；它们不进 t.queue，不挡静止闸门；
 //   - steer、abort 与只读查询照常放行（steer 只作用于当前回合，abort 让静止来得更快）；
 //   - 其余改变 agent 状态的命令返回 orb_swapping。
 //
 // 搬迁结束时把暂持帧放出（releaseHeldLocked：改绑后由新 orb 上的 agent 接收；returnHeldLocked：失败或取消，回到原 orb）：
-// 库里的 orynHeld 改为 false（「已放出」），startup_after 记为当时的主会话消息数。已放出的帧每得到一次 agent 确认就从
-// startup_frames 移除它及之前的帧（advanceHeldLocked）。控制面重启后 pendingStartup 按标记分三类处理：
+// 库里的 orynHeld 改为 false（「已放出」）。送达只凭每一帧自己的持久化凭据判断，不看全线程的消息数：
+//   - 写到 agent 流之前（dispatchLocked → markSentLocked）先在库里给这一帧记 orynSent{seq, sha}：seq 是当时的
+//     threads.last_seq（条目锚点），sha 是实际下发的 message 文本的 sha256；
+//   - 得到 agent 应答（advanceHeldLocked）：有 orynSent 的改记 orynAcked（墓碑，不再下发，只留作内容对应），没有的直接移除；
+//     墓碑在它的条目入库、且不会被后面的帧误认时清掉（pruneTombstones）。
+//
+// 控制面重启后 pendingStartup 按标记处理：
 //   - 无标记：建线程 / 助手路径的首批命令，规则不变（含 prompt 且主会话已有消息 → 已送达，整批丢弃）；
-//   - 已放出：含消息帧且消息数 > startup_after → 第一条消息（及其前的帧）已送达，丢弃它并把 startup_after 推进到当前值；
-//     其余照常排队；
+//   - 已放出、没有 orynSent：从未写到 agent 流，一律重发；
+//   - 已放出、有 orynSent、没有应答：只有找到属于它的确凿证据才跳过——锚点之后主会话里有内容（sha）相同的 user 消息条目，
+//     且同一内容按 startup_frames 的顺序一一对应（matchSent，墓碑同样参与对应）；找不到就去掉凭据重发。宁可重复，不能丢；
 //   - 暂持中：从未下发过，一律保留；搬迁仍未结束时回到 t.swapHeld，否则立即放出。
-// 暂持中的帧不按消息数判断：搬迁受理时线程可能仍在回合中，之后入库的消息不说明暂持的输入已送达。
+// threads.startup_after 只在 holdLocked 记下暂持开始时的消息数，送达判定不再使用它。
 
 // CodeOrbSwapping 是线程所在 orb 正在搬迁时拒绝命令的错误码（HTTP 409）。
 const CodeOrbSwapping = "orb_swapping"
 
-// orynHeldKey 是暂持帧在 threads.startup_frames 里的 Oryn 扩展字段：true = 暂持中（从未下发），false = 已放出。
-// 下发前删除，omp 看不到它。
-const orynHeldKey = "orynHeld"
+// 暂持帧在 threads.startup_frames 里的 Oryn 扩展字段（下发前全部删除，omp 看不到）：
+//   - orynHeld：true = 暂持中（从未下发），false = 已放出；
+//   - orynHoldId：holdLocked 分配的唯一 id，用来在库里定位这一帧（内容相同的两条也能区分）；
+//   - orynSent：写到 agent 流之前记下的投递凭据（sentMark）；
+//   - orynAcked：true = 已得到 agent 应答（墓碑：不再下发，只参与内容对应）。
+const (
+	orynHeldKey   = "orynHeld"
+	orynHoldIDKey = "orynHoldId"
+	orynSentKey   = "orynSent"
+	orynAckedKey  = "orynAcked"
+)
+
+// sentMark 是一帧写到 agent 流之前持久化的投递凭据：Seq 是当时的 threads.last_seq（这一帧的条目只会出现在它之后），
+// Sha 是实际下发的 message 文本（含附件块、改稿块）的 sha256（十六进制）。
+type sentMark struct {
+	Seq int64  `json:"seq"`
+	Sha string `json:"sha"`
+}
 
 // heldCommands 是搬迁期间暂持的命令（消息命令中会开启或排入回合的那些）。
 var heldCommands = map[string]bool{"prompt": true, "follow_up": true, "abort_and_prompt": true}
@@ -58,18 +83,55 @@ const (
 	holdReleased                  // 已放出
 )
 
-func holdOf(f json.RawMessage) frameHold {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(f, &m) != nil {
-		return holdNone
+// heldMeta 是持久化帧上的暂持标记。
+type heldMeta struct {
+	hold  frameHold
+	id    string
+	sent  *sentMark
+	acked bool
+}
+
+func metaOf(f json.RawMessage) heldMeta {
+	var m struct {
+		Held  *bool     `json:"orynHeld"`
+		ID    string    `json:"orynHoldId"`
+		Sent  *sentMark `json:"orynSent"`
+		Acked bool      `json:"orynAcked"`
 	}
-	switch string(m[orynHeldKey]) {
-	case "true":
-		return holdPending
-	case "false":
-		return holdReleased
+	if json.Unmarshal(f, &m) != nil || m.Held == nil {
+		return heldMeta{}
 	}
-	return holdNone
+	h := heldMeta{hold: holdReleased, id: m.ID, sent: m.Sent, acked: m.Acked}
+	if *m.Held {
+		h.hold = holdPending
+	}
+	return h
+}
+
+func holdOf(f json.RawMessage) frameHold { return metaOf(f).hold }
+
+// heldIndex 返回 frames 里 orynHoldId 为 id 的暂持帧下标，没有时为 -1。
+func heldIndex(frames []json.RawMessage, id string) int {
+	if id == "" {
+		return -1
+	}
+	for i, f := range frames {
+		if m := metaOf(f); m.hold != holdNone && m.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// stripHeldKeys 删掉帧上的全部暂持扩展字段（下发前）。
+func stripHeldKeys(f json.RawMessage) (json.RawMessage, error) {
+	return setFrameKeys(f, map[string]any{orynHeldKey: nil, orynHoldIDKey: nil, orynSentKey: nil, orynAckedKey: nil})
+}
+
+// textSha 是 message 文本的 sha256（十六进制）。
+func textSha(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // setFrameKeys 在帧上写入（v 非 nil）或删除（v 为 nil）扩展字段。
@@ -101,13 +163,13 @@ func withHold(f json.RawMessage, pending bool) json.RawMessage {
 	return out
 }
 
-// sameFrame 按紧凑形式比较两帧（库里的帧经 json.Marshal 紧凑过）。
-func sameFrame(a, b json.RawMessage) bool {
-	var ca, cb bytes.Buffer
-	if json.Compact(&ca, a) != nil || json.Compact(&cb, b) != nil {
-		return bytes.Equal(a, b)
+// mustSetKeys 同 setFrameKeys，f 不是 JSON 对象时原样返回。
+func mustSetKeys(f json.RawMessage, kv map[string]any) json.RawMessage {
+	out, err := setFrameKeys(f, kv)
+	if err != nil {
+		return f
 	}
-	return bytes.Equal(ca.Bytes(), cb.Bytes())
+	return out
 }
 
 // decodeStartup 解析 threads.startup_frames；无法解析时记录并按空处理。
@@ -130,16 +192,6 @@ func encodeStartup(frames []json.RawMessage) []byte {
 	}
 	b, _ := json.Marshal(frames)
 	return b
-}
-
-// firstMessage 返回 frames 里第一条会开启或排入回合的消息帧的下标，没有时为 -1。
-func firstMessage(frames []json.RawMessage) int {
-	for i, f := range frames {
-		if typ, _, ok := frameHeader(f); ok && heldCommands[typ] {
-			return i
-		}
-	}
-	return -1
 }
 
 // orbSwapping 报告 orb 是否有未结束的搬迁（作为来源或目标）。
@@ -183,12 +235,13 @@ func (s *Service) writeStartupLocked(ctx context.Context, t *thread, frames []js
 }
 
 // holdLocked 暂持一条消息命令：frame 不带 id（已取下 orynTag / orynAttachments），ids 是它的附件。
-// 持久化形态追加进 startup_frames（该列为空时 startup_after 记为当前主会话消息数），p 挂在 t.swapHeld。调用方持有 t.mu。
+// 持久化形态（带唯一的 orynHoldId）追加进 startup_frames（该列为空时 startup_after 记为当前主会话消息数，只作记录），
+// p 挂在 t.swapHeld。调用方持有 t.mu。
 func (s *Service) holdLocked(ctx context.Context, t *thread, frame json.RawMessage, ids []string, p *pendingCmd) error {
 	if len(t.swapHeld) >= queueLimit {
 		return errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}
-	ext := map[string]any{orynHeldKey: true}
+	ext := map[string]any{orynHeldKey: true, orynHoldIDKey: newHoldID()}
 	if p.tag != "" {
 		ext[orynTagKey] = p.tag
 	}
@@ -217,6 +270,9 @@ func (s *Service) holdLocked(ctx context.Context, t *thread, frame json.RawMessa
 	return nil
 }
 
+// newHoldID 是暂持帧的唯一 id。
+func newHoldID() string { return ids.New("hld") }
+
 // dropHeldLocked 撤回一条暂持中的命令（Deliver 的 cancel）：从 t.swapHeld 与 startup_frames 里删掉。调用方持有 t.mu。
 func (s *Service) dropHeldLocked(t *thread, p *pendingCmd) bool {
 	for i, h := range t.swapHeld {
@@ -227,11 +283,8 @@ func (s *Service) dropHeldLocked(t *thread, p *pendingCmd) bool {
 		ctx := context.Background()
 		if row, err := s.st.Q.GetThread(ctx, t.id); err == nil {
 			frames := decodeStartup(t.id, row.StartupFrames)
-			for j, f := range frames {
-				if holdOf(f) == holdPending && sameFrame(f, h.frame) {
-					_ = s.writeStartupLocked(ctx, t, append(frames[:j:j], frames[j+1:]...), row.StartupAfter)
-					break
-				}
+			if j := heldIndex(frames, metaOf(h.frame).id); j >= 0 && holdOf(frames[j]) == holdPending {
+				_ = s.writeStartupLocked(ctx, t, append(frames[:j:j], frames[j+1:]...), row.StartupAfter)
 			}
 		}
 		return true
@@ -240,7 +293,7 @@ func (s *Service) dropHeldLocked(t *thread, p *pendingCmd) bool {
 }
 
 // releaseHeldLocked 放出全部暂持命令（改绑之后：线程已指向新 orb，由调用方随后重算状态并启动 agent；线程加载时搬迁已结束）：
-// 库里改标为已放出并把 startup_after 记为当前消息数，然后按受理顺序排队，发起方的应答回调保留。调用方持有 t.mu。
+// 库里改标为已放出，然后按受理顺序排队，发起方的应答回调保留。调用方持有 t.mu。
 func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 	if len(t.swapHeld) == 0 {
 		return
@@ -254,12 +307,7 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 				frames[i] = withHold(f, false)
 			}
 		}
-		n, err := s.st.Q.CountThreadMessageEntries(ctx, t.id)
-		if err != nil {
-			slog.Warn("threads: 读取消息数失败", "thread", t.id, "err", err)
-			n = row.StartupAfter
-		}
-		_ = s.writeStartupLocked(ctx, t, frames, n)
+		_ = s.writeStartupLocked(ctx, t, frames, row.StartupAfter)
 	}
 	held := t.swapHeld
 	t.swapHeld = nil
@@ -286,17 +334,19 @@ func (s *Service) returnHeldLocked(ctx context.Context, t *thread) {
 }
 
 // queueReleasedLocked 排入一条已放出的暂持帧 f（持久化形态，orynHeld: false）。base 是发起方的未决命令（重启后恢复的为 nil）。
-// agent 确认后 advanceHeldLocked 移除它；应答是「未送达」时（进程在命令到达前退出）应答回调随帧转给重排的命令，
-// 排到队首等重启后的进程就绪再发（requeue）。按受理顺序排在已受理的消息之后。调用方持有 t.mu。
+// 写到 agent 流之前 markSentLocked 先持久化投递凭据；agent 应答后 advanceHeldLocked 结算它；应答是「未送达」时
+// （进程在命令到达前退出）应答回调随帧转给重排的命令，排到队首等重启后的进程就绪再发（requeue，再次下发时凭据重写）。
+// 按受理顺序排在已受理的消息之后。调用方持有 t.mu。
 func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendingCmd, requeue bool) {
 	typ, _, ok := frameHeader(f)
 	if !ok {
 		return
 	}
-	stripped, err := setFrameKeys(f, map[string]any{orynHeldKey: nil})
+	stripped, err := stripHeldKeys(f)
 	if err != nil {
 		return
 	}
+	holdID := metaOf(f).id
 	tag, frame := takeTag(stripped)
 	p := base
 	if p == nil {
@@ -306,6 +356,7 @@ func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendin
 		}
 	}
 	p.cmdType, p.tag, p.sent = typ, tag, false
+	p.beforeSend = func(t *thread, line []byte) { s.markSentLocked(t, holdID, line) }
 	p.after = func(t *thread, env omprpc.Envelope, _ json.RawMessage) {
 		if undelivered(env) {
 			next := &pendingCmd{reply: p.reply, internal: p.internal, origin: p.origin, drafts: p.drafts}
@@ -313,7 +364,7 @@ func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendin
 			s.queueReleasedLocked(t, f, next, true)
 			return
 		}
-		s.advanceHeldLocked(t, f)
+		s.advanceHeldLocked(t, holdID)
 	}
 	if ids, rest, err := takeAttachments(typ, frame); err == nil && len(ids) > 0 {
 		// 暂持的消息没有可以同步报错的发起方：投递失败仍发送命令，message 末尾注明原因（同首条提示词）。
@@ -335,47 +386,181 @@ func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendin
 		sl, err := s.reserveMsgLocked(t, false)
 		if err != nil {
 			s.failCmd(t, p, err.Error())
-			s.advanceHeldLocked(t, f)
+			s.advanceHeldLocked(t, holdID)
 			return
 		}
 		s.readyMsgLocked(t, sl, line, p)
 	default:
 		if err := s.enqueueLocked(t, line, p); err != nil {
 			s.failCmd(t, p, err.Error())
-			s.advanceHeldLocked(t, f)
+			s.advanceHeldLocked(t, holdID)
 		}
 	}
 }
 
-// advanceHeldLocked 在已放出的帧 f 得到 agent 确认（或确定失败）后，把它及之前已送达的帧从 startup_frames 移除，
-// 并把 startup_after 推进到当前主会话消息数：重启后不会重复下发前面的，也不会丢后面的。调用方持有 t.mu。
-func (s *Service) advanceHeldLocked(t *thread, f json.RawMessage) {
+// markSentLocked 在已放出的帧写到 agent 流之前持久化它的投递凭据（sentMark）：line 是实际下发的帧。
+// 写库失败只记录：没有凭据的帧重启后一律重发（宁可重复）。调用方持有 t.mu。
+func (s *Service) markSentLocked(t *thread, holdID string, line []byte) {
+	var m struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(line, &m)
+	ctx := context.Background()
+	row, err := s.st.Q.GetThread(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 记录暂持消息的投递凭据失败", "thread", t.id, "err", err)
+		return
+	}
+	frames := decodeStartup(t.id, row.StartupFrames)
+	i := heldIndex(frames, holdID)
+	if i < 0 {
+		return
+	}
+	frames[i] = mustSetKeys(frames[i], map[string]any{orynSentKey: sentMark{Seq: row.LastSeq, Sha: textSha(m.Message)}, orynAckedKey: nil})
+	_ = s.writeStartupLocked(ctx, t, frames, row.StartupAfter)
+}
+
+// advanceHeldLocked 在已放出的帧得到 agent 应答（或确定失败）后结算它：写到过 agent 流的（有凭据）改记墓碑，留作后续帧的
+// 内容对应，从未写出的直接移除；只动这一帧，其余帧各凭自己的凭据结算。随后清掉已可安全移除的墓碑。调用方持有 t.mu。
+func (s *Service) advanceHeldLocked(t *thread, holdID string) {
 	ctx := context.Background()
 	row, err := s.st.Q.GetThread(ctx, t.id)
 	if err != nil {
 		return
 	}
 	frames := decodeStartup(t.id, row.StartupFrames)
-	at := -1
-	for i, g := range frames {
-		if holdOf(g) == holdReleased && sameFrame(g, f) {
-			at = i
+	i := heldIndex(frames, holdID)
+	if i < 0 {
+		return
+	}
+	if metaOf(frames[i]).sent != nil {
+		frames[i] = mustSetKeys(frames[i], map[string]any{orynAckedKey: true})
+	} else {
+		frames = append(frames[:i:i], frames[i+1:]...)
+	}
+	frames = pruneTombstones(frames, s.matchSent(ctx, t.id, frames))
+	_ = s.writeStartupLocked(ctx, t, frames, row.StartupAfter)
+}
+
+// matchSent 把带凭据的帧（含墓碑）与主会话里的 user 消息条目一一对应：按 frames 的顺序，每帧取锚点之后第一条尚未被
+// 占用、文本 sha 相同的条目。返回下标 → 条目 seq。读不到条目时返回空（一律按没有证据处理）。
+func (s *Service) matchSent(ctx context.Context, threadID string, frames []json.RawMessage) map[int]int64 {
+	type want struct {
+		i    int
+		mark sentMark
+	}
+	var wants []want
+	from := int64(-1)
+	for i, f := range frames {
+		if m := metaOf(f); m.hold == holdReleased && m.sent != nil {
+			wants = append(wants, want{i, *m.sent})
+			if from < 0 || m.sent.Seq < from {
+				from = m.sent.Seq
+			}
+		}
+	}
+	if len(wants) == 0 {
+		return nil
+	}
+	type cand struct {
+		seq  int64
+		shas []string
+	}
+	var cands []cand
+	const page = 500
+	for after := from; ; {
+		rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: threadID, AfterSeq: after, Limit: page})
+		if err != nil {
+			slog.Warn("threads: 读取条目以核对暂持消息失败，按未送达处理", "thread", threadID, "err", err)
+			return nil
+		}
+		for _, r := range rows {
+			if r.Type != "message" || r.Stale || strings.Contains(r.File, "/") {
+				continue
+			}
+			if shas := userTextShas(r.Payload); len(shas) > 0 {
+				cands = append(cands, cand{r.Seq, shas})
+			}
+		}
+		if len(rows) < page {
+			break
+		}
+		after = rows[len(rows)-1].Seq
+	}
+	used := make([]bool, len(cands))
+	out := map[int]int64{}
+	for _, w := range wants {
+		for k, c := range cands {
+			if used[k] || c.seq <= w.mark.Seq || !slices.Contains(c.shas, w.mark.Sha) {
+				continue
+			}
+			used[k], out[w.i] = true, c.seq
 			break
 		}
 	}
-	if at < 0 {
-		return
+	return out
+}
+
+// userTextShas 返回 user 消息条目文本的候选 sha：整段字符串 content，或各 text 块、text 块按 "\n" 与按 "" 连接。
+func userTextShas(payload []byte) []string {
+	var p struct {
+		Message *struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
 	}
-	rest := make([]json.RawMessage, 0, len(frames)-at-1)
-	for _, g := range frames[:at] {
-		if holdOf(g) == holdPending { // 防御：暂持中的帧从未下发，不能随前缀移除
-			rest = append(rest, g)
+	if json.Unmarshal(payload, &p) != nil || p.Message == nil || p.Message.Role != "user" {
+		return nil
+	}
+	var s string
+	if json.Unmarshal(p.Message.Content, &s) == nil {
+		return []string{textSha(s)}
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(p.Message.Content, &blocks) != nil {
+		return nil
+	}
+	var texts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			texts = append(texts, b.Text)
 		}
 	}
-	rest = append(rest, frames[at+1:]...)
-	n, err := s.st.Q.CountThreadMessageEntries(ctx, t.id)
-	if err != nil {
-		n = row.StartupAfter
+	if len(texts) == 0 {
+		return nil
 	}
-	_ = s.writeStartupLocked(ctx, t, rest, n)
+	out := []string{textSha(strings.Join(texts, "\n")), textSha(strings.Join(texts, ""))}
+	for _, t := range texts {
+		out = append(out, textSha(t))
+	}
+	return out
+}
+
+// pruneTombstones 移除已可安全丢掉的墓碑：它对应的条目已入库（matched），且没有仍待应答的带凭据帧的锚点早于该条目
+// （否则重启后那一帧可能把这条条目误认成自己的）。以后再下发的帧锚点不早于当前 last_seq，同样不会误认。
+// 没有凭据的墓碑（不应出现）直接移除；对应不上的墓碑保留，等条目入库。
+func pruneTombstones(frames []json.RawMessage, matched map[int]int64) []json.RawMessage {
+	minLive := int64(-1)
+	for _, f := range frames {
+		if m := metaOf(f); m.hold == holdReleased && m.sent != nil && !m.acked && (minLive < 0 || m.sent.Seq < minLive) {
+			minLive = m.sent.Seq
+		}
+	}
+	out := frames[:0:0]
+	for i, f := range frames {
+		m := metaOf(f)
+		if m.hold == holdReleased && m.acked {
+			if m.sent == nil {
+				continue
+			}
+			if seq, ok := matched[i]; ok && (minLive < 0 || minLive >= seq) {
+				continue
+			}
+		}
+		out = append(out, f)
+	}
+	return out
 }

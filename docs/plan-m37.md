@@ -56,7 +56,8 @@
 
 ### S1 验证记录（2026-12-04）
 
-- **未实跑**：开发 orb 没有 Docker 守护进程，也没有 KVM。`internal/providerrt/swap_real_test.go` 的 `TestSwapRealDocker`（V1）与 `TestSwapRealFirecracker`（V2）已写好，本机在门控缺失时整体跳过（`go vet ./internal/providerrt/`、`go test ./internal/providerrt/ -run TestSwapReal` 通过）。
+- **V1 runc ↔ runc 已实跑通过**（Oryn KVM 沙箱，Arch、内核 6.1、Docker 29.9.3、runc；镜像取 `ghcr.io/lynricsy/oryn-orb:0.1.2` 打标为 `oryn-orb:dev`，测试会把 orbd 换成占位脚本，只验证驱动）：`ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run 'TestSwapRealDocker|TestDockerRealSmoke' -v` 通过，`small`（1 核 1g）在 running / paused / stopped 三种状态下快照后都能以 `large`（2 核 2g）建出新容器，`NanoCpus` / `Memory` 与标记文件、会话文件字节核对一致。沙箱的根盘是 overlay，dockerd 的数据目录须放在 tmpfs 上才能解出镜像层的 whiteout。
+- **未实跑**：sysbox（沙箱内核不支持模块，`sysbox-mgr` 启动时读 `/proc/modules` 失败）与 Firecracker（沙箱没有 `/dev/kvm`）。`TestSwapRealDocker` 的 runc ↔ sysbox 子用例与 `TestSwapRealFirecracker`（V2）仍待部署宿主。
 - **后续按「现方案」实施**：停机来源不唤醒；从快照建 orb 可换 CPU / 内存；对话框不展示磁盘；允许 runc ↔ sysbox 换类型。
 - **读代码复核**（四条结论都成立，没有改方案）：
   - 停机来源能拍完整快照：Docker `commit` 对普通容器任何状态都直接 `docker commit`，sysbox 容器 `exited` 时同样直接 commit（停机时 sysbox 已把内层目录同步回可写层，`orb_disk.go` 的 `defaultSysboxDataRoot` 注释）；Firecracker `snapshot` 在进程不在时 `vmState` 为空串，直接 `CopySparse` 可写盘。
@@ -90,7 +91,7 @@
 
 - **前向兼容**：恢复循环只处理自己认识的 `kind` 与 `stage`，遇到未知值记一条 `slog.Warn` 后跳过该行、不改动它。M37 二进制因此不会误推进 M39 的行。
 - 改绑：`threads.Service.rebindTx(ctx, q, op swapOp) (int64, error)`，语义见第 3 节第 6 步；M39 的 `restore` 用同一函数，`from` 为空串时条件换成 `orb_id IS NULL AND workspace_archive_id = @archive`。
-- 暂持输入：`threads.startup_frames` + 新列 `threads.startup_after`（第 3 节第 1 步），M39 恢复期间的排队复用它。
+- 暂持输入：`threads.startup_frames` 里带暂持标记的帧（送达凭据逐帧持久化，见实施记录 S3）；M39 恢复期间的排队复用它。`threads.startup_after` 只记录暂持开始时的消息数，不参与送达判定。
 - 探测：orbd ctl `swap.probe`（第 4 节），M39 导入后同样调用。
 - 旧 orb 豁免：`ownThread` 查 `swap_op_threads`（第 4 节）。
 
@@ -410,12 +411,16 @@ swap:
 - 新文件 `internal/threads/swaphold.go`：`CodeOrbSwapping`（`orb_swapping`，API 映射留给 S7）、`swapGateLocked`（在 `t.mu` 内按 `GetActiveSwapOpByOrb` 判定，与 `TryQuiesce` 的提交互斥）、`holdLocked`、`advanceHeldLocked`，以及给 S6 的两个 helper：`releaseHeldLocked`（改绑后放出，调用方随后重算状态并 `scheduleStart`）与 `returnHeldLocked`（失败 / 取消时放回原 orb，必要时唤醒）。暂持的内存部分挂在 `t.swapHeld`（`heldCmd{frame, p}`），Deliver 的 `cancel` 能撤回暂持中的投递。
 - 命令分类：只读查询、`steer`、`abort` 放行；`prompt` / `follow_up` / `abort_and_prompt`（含带附件的，`commandWithAttachments` 同样过闸）与 `Deliver` 暂持；其余（含 `bash`、`SetModel` 的 `set_model`）返回 `orb_swapping`。
 - **与计划的出入**（共享契约的细化，S6 与 M39 照此使用）：
-  - 计划的规则「含 prompt 且消息数 > `startup_after` 即已送达」对**暂持中**的帧不成立：受理时线程可能仍在回合中，之后入库的消息会让控制面重启后误判暂持的输入已送达而丢掉。所以 `startup_frames` 里的暂持帧带 Oryn 扩展字段 `orynHeld`（`true` = 暂持中、从未下发；`false` = 已放出），下发前删除。`pendingStartup` 按标记分三类：无标记的首批命令规则不变（含 prompt 且已有消息 → 整批丢弃）；已放出的帧在消息数 > `startup_after` 时只丢弃**第一条**消息（及其前的帧）并把 `startup_after` 推进到当前值，其余照常下发；暂持中的帧一律保留，搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
-  - 放出（release / return）时把库里的标记改为 `false`，`startup_after` 记为当时的消息数；`holdLocked` 仍按计划在列为空时写 `startup_after`。
+  - 计划的规则「含 prompt 且消息数 > `startup_after` 即已送达」用全线程的消息数判断单条暂持消息，会丢消息：受理时回合可能仍在写消息；更常见的是 A 得到应答后它的条目才入库，重启时把排在后面、还在上传附件或排在 `t.queue` / 消息槽位里从未下发的 B 当成已送达丢掉。改为**只凭每一帧自己的持久化凭据**判断，`startup_after` 不再参与送达判定（`holdLocked` 仍在列为空时记下暂持开始时的消息数，仅作记录）。
+  - `startup_frames` 里的暂持帧带 Oryn 扩展字段（下发前全部删除）：`orynHeld`（`true` = 暂持中、从未下发；`false` = 已放出）、`orynHoldId`（`holdLocked` 分配的唯一 id，内容相同的两条也能区分）、`orynSent{seq, sha}`、`orynAcked`。
+  - **写到 agent 流之前**（`dispatchLocked` 调 `pendingCmd.beforeSend` → `markSentLocked`）先持久化 `orynSent`：`seq` 是当时的 `threads.last_seq`（条目锚点），`sha` 是实际下发的 message 文本（含附件块、改稿块）的 sha256。「未送达」后重排、再次下发时凭据重写。
+  - **得到应答**（`advanceHeldLocked`）只结算这一帧：有凭据的改记墓碑 `orynAcked`（不再下发，只参与内容对应），没有凭据的（排队失败）直接移除。墓碑在它的条目已入库、且没有仍待应答的带凭据帧的锚点早于该条目时移除（`pruneTombstones`），否则留着，防止后面内容相同的帧把它的条目认成自己的。
+  - **重启**（`pendingStartup`）：无标记的首批命令规则不变；已放出且没有 `orynSent` 的一律重发；有 `orynSent` 没应答的，只有 `matchSent` 找到属于它的条目才视为已送达——锚点之后的主会话 user 消息条目（非 stale），文本 sha 相同，且按 `startup_frames` 顺序与带凭据的帧（含墓碑）一一对应；找不到就去掉凭据重发（宁可重复，不丢）。对应上的墓碑移除，对应不上的保留。暂持中的帧一律保留，搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
+  - 重复只发生在「已写出、应答与条目都还没回来」时重启：omp 可能已在处理或排着它，重发后会执行两次；也包括 omp 改写了正文（如展开斜杠命令）导致文本对不上的情况。
+  - 放出（release / return）只把库里的 `orynHeld` 改为 `false`，不再改 `startup_after`。
   - 首批命令得到确认时原来整列清空，现在只移除无标记的帧（`clearStartupBatchLocked`），同列里的暂持帧保留。
   - 已放出的消息若带附件：按受理顺序排在已受理消息之后投递，失败时仍发送并在消息末尾注明（同首条提示词），因此 `startDeliveryLocked` 多了 `front` 参数。
-  - 已知近似：已放出的多条消息在 agent 就绪时一并下发，若重启发生在第 1 条确认之后、它的消息入库之前，第 2 条可能被判为已送达（它此时已在 omp 的队列里，实际不会丢）。
-- 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留）与 `TestPendingStartup*`（暂持帧不受消息数影响、已放出帧的送达判定、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。
+- 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留；回归：A 应答后条目迟到入库、B 仍在上传附件 / 仍排在 `t.queue` 时重启 B 恰好下发一次且 A 不重发，B 已写出且会话里有它的条目时不重发、没有时重发，两条内容相同时条目一一对应、第二条仍下发）与 `TestPendingStartup*`（暂持帧不受消息数影响、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。
 
 ### S4 归属豁免
 
@@ -454,3 +459,16 @@ swap:
   - `internal/threads/swap_test.go`（外部测试包，`threadstest` harness + 真实 fakeomp；`export_test.go` 把轮询间隔调到 20ms，并导出 `RetainSweepForTest` 与 `BlockQuiesceForTest`（借只挡冻结闸门的 `cfgSyncs` 计数让线程不静止））：`TestSwapHappyPath`（两线程含归档、CAS 2 行、沿用身份与全自动、只复制未过期分享、旧 orb 冻结、到期后 `DeleteUnused`、新 orb 上续会话、归档线程不启动）、`TestSwapFailures`（快照 / 建 orb / 目标 failed / 探测失败且暂持消息回旧 orb 下发 / 改绑时多出线程）、`TestSwapRestartResumes`（quiesce / snapshot / create_orb / probe / rebind 各阶段重启续作，只一台目标、快照 id 不变）、`TestSwapCancelAndQuiesceTimeout`、`TestSwapRollback`（成功、换后有新回合 → `probe_failed`、无可回滚）、`TestSwapValidationAndExclusion`（六类特殊 orb、requested、无线程、同类型、未知类型、跨 provider、fork 未完成、搬迁中再受理 / fork share / fork copy / 建线程）、`TestSwapRecoverSkipsUnknown`。
   - harness（`threadstest`）：`Create` 记下 `Type`、`GithubIdentity`、`Automation` 并在同一事务写 `SwapOp`；新增 `Pause`、`SwapProbe`（fake orbd 的 `swap.probe` 只核对游标文件存在且不短于游标）、`FailSnapshots`、`FailCreate`、`Fail`、`FailSwapProbe`、`Pauses`。
   - `internal/orbs/swap_test.go`（`TestSwapCreateRecordsTarget`、`TestSwapIdleSkipAndGates`）、`internal/desktop/handover_test.go`（`TestHandOver`：独占移交含契约 8 的 `proxy_override` 与模式断言、只读与临时直连、事务失败租约留在旧 orb 并重新装载、无桌面行；`TestHandOverSetOrbProfileBlockedWhileSwapping`）、`internal/config` 的 `TestSwapConfig`。
+
+### S7 API、助手、CLI（契约部分）
+
+- openapi：`POST /api/v1/orbs/{id}/swap`（`swapOrb`，请求 `OrbSwapRequest{type, provider?}`，202 `OrbSwap`）、`DELETE …/swap`（`cancelOrbSwap`，200）、`POST …/swap/rollback`（`rollbackOrbSwap`，202），tag `orbs`、安全与响应引用同 `pauseOrb`；`make gen` 更新 `internal/apigen` 与 `web/src/api/schema.d.ts`。三个操作暂由 `apigen.Unimplemented` 回 501，处理器等 S6 合入后接线。
+- schema：`OrbSwap{id: SwapOpId, kind: OrbSwapKind, stage: OrbSwapStage, fromOrbId, toOrbId?, targetProvider, targetType, threadIds[], cancellable, errorCode?, error?, createdAt, updatedAt, finishedAt?, retainUntil?}`；`Orb.swap?: OrbSwap`、`Orb.rollback?: OrbRollback{fromOrbId, until}`；`OrbSnapshotKind` 加 `swap`；`Error.code` 描述加 M37 一行。
+- 与计划的出入：
+  - 新增 `SwapOpId`（`^swp_[0-9A-Z]{26}$`，同其它 `xxx_<ULID>` 大写）。`Orb.rollback` 做成命名类型 `OrbRollback`，Go 侧得到 `apigen.OrbRollback`。
+  - `OrbSwapKind` / `OrbSwapStage` 带 `x-enum-varnames`（`OrbSwapKindSnapshot`、`OrbSwapStageCreateOrb` 等）：值 `snapshot` 与 `JobOp` 的常量 `Snapshot` 重名，不显式命名时 oapi-codegen 会把 `JobOp` 的全部常量改成 `JobOpSpawn` 等，打断 `providerrt`。M39 追加值时同样要补 varnames。
+  - 错误语义（与 S6 对齐）：`type` 不在 provider 的 `orbTypes` 里 → 400 `invalid`（threads 通用码）；没有未结束的搬迁时取消也回 409 `swap_not_cancellable`。
+  - 错误码映射登记在 `internal/api/threads.go` 的 `threadErrStatus`：`orb_swapping` 用 S3 的 `threads.CodeOrbSwapping`，其余 6 个用字符串字面量（基线上还没有对应常量；S6 新增 `threads.CodeSwap*` 后接线时改用常量）。`orbs.Pause/Delete` 的 `orbs.ErrSwapping` → 409 `orb_swapping` 由 S6 在 `writeOrbErr` 里加。
+- 助手：`apipolicy.go` orbs 域 `cancelOrbSwap` → `opWrite`，`swapOrb`、`rollbackOrbSwap` → `opConfirm`，均 `guardOrb`；计数断言：`apipolicy_test.go` write 91 → 92、confirm 65 → 67，`skill_test.go` 开放操作 300 → 303，`apispec_test.go` 路由 439 → 442。`skilldocs/orbs.md` 加一条用法说明。
+- CLI：`oryn orb swap <orb-id> --type <类型> [--provider <id>]`、`oryn orb swap cancel <orb-id>`、`oryn orb swap rollback <orb-id>`（`newOrbSwapCmd(client)`，可注入假服务端），默认逐行打印 `id / kind / stage / from / to / type / provider / threads / cancellable`，有值时加 `retain until`、`error`；`--json` 原样输出响应；缺 `--type` 退出码 2。测试 `cmd/oryn/orb_swap_test.go`（`TestOrbSwap*`）。`userdocs/reference/cli/orb.md` 与 `index.md` 按 `--help` 输出补 swap 三节与输出说明（同 M36 S6 的手改先例，文档站下次导出时需同步）。
+- 处理器接线待办（S6 合入后）：实现 `Server.SwapOrb / CancelOrbSwap / RollbackOrbSwap`（解码 `OrbSwapRequest`，`RequestedBy` 按调用方取 owner / assistant，调 `threads.Service` 对应方法，threads 的 `OrbSwap` 转 `apigen.OrbSwap`：空串 `ToOrbID / ErrorCode / Error` 省略，错误走 `writeThreadErr`）；`getOrb` / `listOrbs` / orb 推送填 `Orb.swap`（`SwapOf`）与 `Orb.rollback`（`RollbackOf`）；映射表改用 `threads.CodeSwap*` 常量；补 `go test ./internal/api/ -run TestSwap`。

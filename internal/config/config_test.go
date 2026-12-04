@@ -604,6 +604,44 @@ func TestBrowserProxyConfig(t *testing.T) {
 	assert.Equal(t, 128, got.BrowserProxy.MaxTunnelsPerOrb, "未写的键保持默认")
 }
 
+// M38：access_tokens 的默认值、越界报错、边界值与文件加载。
+func TestAccessTokensConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, AccessTokens{Rate: AccessTokenRate{Burst: 60, PerMinute: 60}, ThreadsPerHour: 20}, d.AccessTokens)
+
+	base := DefaultOrynd()
+	base.PublicURL = "https://oryn.example.com"
+	require.NoError(t, base.Validate())
+	for _, c := range []struct {
+		want string
+		mod  func(*AccessTokens)
+	}{
+		{"access_tokens.rate.burst", func(a *AccessTokens) { a.Rate.Burst = 0 }},
+		{"access_tokens.rate.burst", func(a *AccessTokens) { a.Rate.Burst = 1001 }},
+		{"access_tokens.rate.per_minute", func(a *AccessTokens) { a.Rate.PerMinute = 0 }},
+		{"access_tokens.rate.per_minute", func(a *AccessTokens) { a.Rate.PerMinute = 6001 }},
+		{"access_tokens.threads_per_hour", func(a *AccessTokens) { a.ThreadsPerHour = 0 }},
+		{"access_tokens.threads_per_hour", func(a *AccessTokens) { a.ThreadsPerHour = 501 }},
+	} {
+		cfg := base
+		c.mod(&cfg.AccessTokens)
+		assert.ErrorContains(t, cfg.Validate(), c.want, "%+v", cfg.AccessTokens)
+	}
+	c := base
+	c.AccessTokens = AccessTokens{Rate: AccessTokenRate{Burst: 1, PerMinute: 1}, ThreadsPerHour: 1}
+	assert.NoError(t, c.Validate(), "下边界合法")
+	c.AccessTokens = AccessTokens{Rate: AccessTokenRate{Burst: 1000, PerMinute: 6000}, ThreadsPerHour: 500}
+	assert.NoError(t, c.Validate(), "上边界合法")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\naccess_tokens: {rate: {burst: 10}, threads_per_hour: 5}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, AccessTokens{Rate: AccessTokenRate{Burst: 10, PerMinute: 60}, ThreadsPerHour: 5}, got.AccessTokens, "未写的键保持默认")
+}
+
 // M32：artifacts.office 的三个地址（缺省、去结尾斜杠与校验）。
 func TestArtifactsOfficeConfig(t *testing.T) {
 	base := DefaultOrynd()

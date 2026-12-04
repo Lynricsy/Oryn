@@ -560,6 +560,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 访问令牌列表（含已吊销与已过期）
+         * @description 只接受完整网页会话（App 会话、恢复会话、设备令牌、访问令牌 → 403 `forbidden`）；全局助手也可读。永远不含哈希与明文。
+         */
+        get: operations["listAccessTokens"];
+        put?: never;
+        /**
+         * 新建访问令牌（明文只返回这一次）
+         * @description 只接受完整网页会话，且要求 5 分钟内验证过身份（否则 403 `reauth_required`）。
+         *     名称去空白后 1–64 个字符、不含控制字符；至少一个作用域；`expiresInDays` 1–365（缺省 90，不提供永不过期）；
+         *     `projectIds` 缺省 = 不限项目，给出时项目必须存在且未归档。未吊销且未过期的令牌最多 50 个，超出 → 409 `token_limit`。
+         */
+        post: operations["createAccessToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access-tokens/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 访问令牌审计（按时间倒序，保留 90 天）
+         * @description 主体要求同 `listAccessTokens`。记录签发、吊销、建线程、追加消息（成功与失败）与被拒绝的请求（每令牌每分钟最多一条）；
+         *     读操作不逐条记录。`detail` 只有摘要（长度与哈希前缀、被拒的方法与路径），从不含消息正文。
+         */
+        get: operations["listAccessTokenAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AccessTokenIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 吊销访问令牌（即时生效，之后该令牌的请求返回 401）
+         * @description 网页主体要求完整网页会话且 5 分钟内验证过身份（否则 403 `reauth_required`）；全局助手经确认卡吊销，不要求重新验证。
+         *     不存在 → 404；已吊销时幂等。
+         */
+        delete: operations["revokeAccessToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用访问令牌新建线程（作用域 `threads:write`）
+         * @description 只接受访问令牌（其它主体 → 403 `token_required`），请求体上限 256 KiB。线程一律受限：新建 orb、不用浏览器 Profile、全自动、
+         *     不可信（GitHub 只用 Agent 账号，未连接 → 409 `github_agent_required`），`message` 包进不可信数据块后作为首条消息。
+         *     `project` 可给 id 或名称（未知或已归档 → 404 `not_found`）；限定项目的令牌不在白名单里 → 403 `project_not_allowed`，
+         *     不给 → 400 `project_required`。每令牌每小时建线程数受 `access_tokens.threads_per_hour` 限制，超出 → 429 `thread_quota_exceeded`（带 `Retry-After`）。
+         */
+        post: operations["externalCreateThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读本令牌所建线程的状态（作用域 `threads.meta:read`）
+         * @description 只能读同一令牌建的线程，其它线程一律 404 `not_found`（不区分不存在与无权）。令牌另有 `threads.contents:read` 时附 `lastAssistantText`。
+         */
+        get: operations["externalGetThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external/threads/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读本令牌所建线程的消息（作用域 `threads.contents:read`）
+         * @description 活动分支上的 user 与 assistant 消息，旧在前；工具结果不外露。读回的 user 消息是转录原文，含不可信数据块的包裹。
+         *     `cursor` 指向上一页最后一条；它已不在活动分支上时 → 409 `cursor_invalid`，从头读。本页有消息时总返回 `nextCursor`，便于轮询新消息。
+         */
+        get: operations["listExternalThreadMessages"];
+        put?: never;
+        /**
+         * 向本令牌所建线程追加消息（作用域 `threads:write`）
+         * @description 以自动化身份投递（同定时任务：不清未读、支持 `[SILENT]`），正文包进不可信数据块。线程已归档或没有 orb → 409，队列已满 → 429 `queue_full`。
+         */
+        post: operations["postExternalThreadMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -1442,6 +1584,61 @@ export interface paths {
          * @description runner 的 orb（M11b）→ 409 `runner_unsupported`（runner 由用户机器上的 `orbd run --runner` 主动接入）。
          */
         post: operations["resumeOrb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+         * @description 受理后后台执行：等全部线程当前回合结束（期间新消息暂持，搬迁结束后下发）→ 拍快照 → 以新类型从快照建 orb → 探测会话 → 改绑线程；
+         *     旧 orb 冻结并保留 `swap.retain_old` 供回滚。进度见 `Orb.swap`（来源与目标两台 orb 都会推送变化）。
+         *     错误：特殊 orb（runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程或有非 work 线程 → 400 `swap_unsupported`；
+         *     `provider` 与来源不同 → 400 `swap_cross_provider`；`type` 与当前相同 → 400 `swap_same_type`；`type` 不在 provider 的类型里 → 400 `invalid`；
+         *     有线程的 fork 尚未完成 → 409 `swap_fork_pending`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["swapOrb"];
+        /**
+         * 取消这台 orb 上未结束的搬迁（M37）
+         * @description 只在 `stage = quiesce`（`cancellable = true`）时接受；暂持的消息按原顺序回到原 orb 下发。
+         *     已过 `quiesce` 或没有未结束的搬迁 → 409 `swap_not_cancellable`。
+         */
+        delete: operations["cancelOrbSwap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/swap/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 回滚一次已完成的热换：线程搬回保留的旧 orb（M37）
+         * @description `id` 是热换的目标 orb（即 `Orb.rollback` 存在的那台）。新建一条 `kind = rollback` 的搬迁，阶段同热换但不拍快照、唤醒保留的旧 orb；
+         *     完成后被回滚掉的 orb 立即回收。新 orb 上的磁盘改动会丢失；换完后在新 orb 上有过新回合的，探测失败（`errorCode = probe_failed`）。
+         *     没有可回滚的热换（旧 orb 已回收或保留期已过）→ 409 `swap_no_rollback`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["rollbackOrbSwap"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7153,6 +7350,8 @@ export interface components {
         ProviderId: string;
         /** @description `dev_<ulid>` */
         DeviceId: string;
+        /** @description `tok_<ulid>` */
+        AccessTokenId: string;
         /** @description `job_<ulid>` */
         JobId: string;
         /**
@@ -7229,6 +7428,14 @@ export interface components {
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
              *     `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
+             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+             *     `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，目标 provider 与来源不同）、`swap_same_type`（400）、
+             *     `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
+             *     M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
+             *     `token_required`（403，对外线程接口只接受访问令牌）、`token_limit`（409，有效的访问令牌已达 50 个）、`token_not_allowed`（403，portal 主机上带了访问令牌）、
+             *     `project_not_allowed`（403，项目不在令牌的白名单里）、`project_required`（400，限定项目的令牌建线程时没给项目）、
+             *     `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
+             *     `rate_limited`（429）与 `github_agent_required`（409）同上。
              */
             code: string;
             message: string;
@@ -7466,6 +7673,129 @@ export interface components {
             /** @description `odt_…`，只返回这一次 */
             deviceToken: string;
             device: components["schemas"]["Device"];
+        };
+        /**
+         * @description `threads:write` 建线程与追加消息；`threads.meta:read` 读线程状态；`threads.contents:read` 读消息内容
+         * @enum {string}
+         */
+        AccessTokenScope: "threads:write" | "threads.meta:read" | "threads.contents:read";
+        AccessToken: {
+            id: components["schemas"]["AccessTokenId"];
+            name: string;
+            /** @description 明文末 4 位，显示为 `oat_…<hint>` */
+            hint: string;
+            scopes: components["schemas"]["AccessTokenScope"][];
+            /** @description 为真时只能用于 `projectIds` 里的项目；`projectIds` 为空（项目全被删除）时不能用于任何项目，也不能建无项目线程 */
+            projectScoped: boolean;
+            /** @description 限定的项目（项目被删除后从这里消失）；只在 `projectScoped` 为真时给出 */
+            projectIds?: components["schemas"]["ProjectId"][];
+            createdAt: components["schemas"]["TimestampMs"];
+            expiresAt: components["schemas"]["TimestampMs"];
+            lastUsedAt?: components["schemas"]["TimestampMs"];
+            revokedAt?: components["schemas"]["TimestampMs"];
+        };
+        AccessTokenList: {
+            tokens: components["schemas"]["AccessToken"][];
+        };
+        AccessTokenCreate: {
+            name: string;
+            scopes: components["schemas"]["AccessTokenScope"][];
+            /** @description 限定到这些项目；缺省 = 不限项目 */
+            projectIds?: components["schemas"]["ProjectId"][];
+            /** @default 90 */
+            expiresInDays: number;
+        };
+        AccessTokenCreated: {
+            token: components["schemas"]["AccessToken"];
+            /** @description `oat_…`，只返回这一次 */
+            secret: string;
+        };
+        AccessTokenAuditEntry: {
+            /** Format: int64 */
+            id: number;
+            at: components["schemas"]["TimestampMs"];
+            tokenId: string;
+            /** @description 记录时的令牌名称快照 */
+            tokenName: string;
+            /** @enum {string} */
+            action: "token_created" | "token_revoked" | "create_thread" | "send_message" | "denied";
+            threadId?: string;
+            projectId?: string;
+            ip: string;
+            /** @description HTTP 状态 */
+            status: number;
+            /** @description 错误码；成功时缺省 */
+            code?: string;
+            /** @description 摘要（如 `len=<字节> sha256=<前 12 位>`、被拒的方法与路径），从不含消息正文 */
+            detail: string;
+            ok: boolean;
+        };
+        AccessTokenAuditList: {
+            entries: components["schemas"]["AccessTokenAuditEntry"][];
+            /**
+             * Format: int64
+             * @description 还有更早的记录时给出，作为下一页的 `before`
+             */
+            nextBefore?: number;
+        };
+        ExternalCreateThreadRequest: {
+            /** @description 首条消息，1–65536 字节的合法 UTF-8；包进不可信数据块后发给 agent */
+            message: string;
+            /** @description 项目 id 或名称；缺省 = 无项目线程（限定项目的令牌必须给） */
+            project?: string;
+            title?: string;
+            labels?: string[];
+            model?: components["schemas"]["ModelRef"];
+        };
+        ExternalThread: {
+            id: components["schemas"]["ThreadId"];
+            /** @description 线程在网页上的地址 */
+            url: string;
+            title: string;
+            labels: string[];
+            projectId?: components["schemas"]["ProjectId"];
+            archived: boolean;
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            state: components["schemas"]["ThreadState"];
+            /**
+             * @description 面向调用方的状态：`starting` orb 准备中；`working` 在处理（含消息已排队、orb 唤醒中）；`waiting_for_owner` 在等主人回答；
+             *     `completed` 本轮已结束；`error` 出错。
+             * @enum {string}
+             */
+            status: "starting" | "working" | "waiting_for_owner" | "completed" | "error";
+            /** @description 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`） */
+            settled: boolean;
+            /** @description 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
+            lastAssistantText?: string;
+        };
+        ExternalMessage: {
+            /** @description 转录条目 id */
+            id: string;
+            /** @enum {string} */
+            role: "user" | "assistant";
+            /** @description 文本块原样，工具调用写成 `<tool 名 参数>`，图片写成 `<image>`；单条 ≤32000 字符 */
+            text: string;
+            createdAt?: components["schemas"]["TimestampMs"];
+            /** @description 为真表示 `text` 被截断 */
+            truncated?: boolean;
+        };
+        ExternalMessagePage: {
+            messages: components["schemas"]["ExternalMessage"][];
+            /** @description 下一页的 `cursor`；本页有消息时总给出 */
+            nextCursor?: string;
+            hasMore: boolean;
+        };
+        ExternalPostMessageRequest: {
+            /** @description 1–65536 字节的合法 UTF-8；包进不可信数据块后投递 */
+            message: string;
+            /** @description 为真且 agent 正在工作时作为插话投递 */
+            steer?: boolean;
+        };
+        ExternalMessageAccepted: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 恒为 true */
+            queued: boolean;
         };
         Project: {
             id: components["schemas"]["ProjectId"];
@@ -10555,7 +10885,7 @@ export interface components {
             coordinator?: boolean;
             /** @description 预热池状态（M11a）；不是池 orb 时省略 */
             pool?: components["schemas"]["OrbPoolState"];
-            /** @description `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照 */
+            /** @description `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照，`swap` = 热换（M37）的快照 */
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             /** @description 该 orb 的类型声明了 `docker` 特性（M11a，orb 内可用 Docker） */
             nestedDocker?: boolean;
@@ -10576,6 +10906,67 @@ export interface components {
             box?: boolean;
             /** @description M30：agent 沙箱（由创建它的线程管理）；为 false 时省略 */
             sandbox?: boolean;
+            /** @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时省略 */
+            swap?: components["schemas"]["OrbSwap"];
+            /** @description M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略 */
+            rollback?: components["schemas"]["OrbRollback"];
+        };
+        /** @description `swp_<ulid>`（M37 orb 搬迁） */
+        SwapOpId: string;
+        /**
+         * @description 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
+         *     M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+         * @enum {string}
+         */
+        OrbSwapKind: "snapshot" | "rollback";
+        /**
+         * @description 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
+         *     `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
+         *     终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+         * @enum {string}
+         */
+        OrbSwapStage: "quiesce" | "snapshot" | "create_orb" | "probe" | "rebind" | "done" | "failed" | "cancelled";
+        OrbSwapRequest: {
+            /** @description 目标 orb 类型（来源 provider 的 `orbTypes` 之一，且不同于当前类型） */
+            type: string;
+            /** @description 目标 provider；省略 = 来源的 provider。M37 只接受与来源相同的值（否则 400 `swap_cross_provider`） */
+            provider?: components["schemas"]["ProviderId"];
+        };
+        /** @description 一次 orb 搬迁（M37 热换 / 回滚；M39 增加跨 provider 与恢复） */
+        OrbSwap: {
+            id: components["schemas"]["SwapOpId"];
+            kind: components["schemas"]["OrbSwapKind"];
+            stage: components["schemas"]["OrbSwapStage"];
+            /** @description 被换下的 orb（`rollback` 为被回滚掉的那台） */
+            fromOrbId: components["schemas"]["OrbId"];
+            /** @description 目标 orb；`snapshot` 在 `create_orb` 阶段建出之前省略 */
+            toOrbId?: components["schemas"]["OrbId"];
+            targetProvider: components["schemas"]["ProviderId"];
+            /** @description 目标 orb 类型 */
+            targetType: string;
+            /** @description 受理时这台 orb 上的线程（含已归档的），即一起搬迁的线程 */
+            threadIds: components["schemas"]["ThreadId"][];
+            /** @description 当前可以取消（`stage = quiesce`） */
+            cancellable: boolean;
+            /**
+             * @description `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
+             *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）
+             */
+            errorCode?: string;
+            /** @description 失败详情 */
+            error?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            finishedAt?: components["schemas"]["TimestampMs"];
+            /** @description `stage = done` 时旧 orb 保留到此刻（供回滚）；不保留时省略 */
+            retainUntil?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 可回滚的已完成热换（M37） */
+        OrbRollback: {
+            /** @description 保留的旧 orb */
+            fromOrbId: components["schemas"]["OrbId"];
+            /** @description 保留期截止；之后旧 orb 被回收、不能再回滚 */
+            until: components["schemas"]["TimestampMs"];
         };
         /**
          * @description `orb` = provider 创建的 orb；`runner` = runner 的常驻 orb（M11b）
@@ -10622,8 +11013,11 @@ export interface components {
          * @enum {string}
          */
         OrbPoolState: "warming" | "idle" | "claimed" | "prebuild";
-        /** @enum {string} */
-        OrbSnapshotKind: "project" | "fork";
+        /**
+         * @description `project` = 项目快照；`fork` = 连环境 fork 的快照；`swap` = 热换（M37）的快照
+         * @enum {string}
+         */
+        OrbSnapshotKind: "project" | "fork" | "swap";
         OrbSetupRunList: {
             runs: components["schemas"]["OrbSetupRun"][];
         };
@@ -14647,6 +15041,7 @@ export interface components {
     };
     parameters: {
         DeviceIdPath: components["schemas"]["DeviceId"];
+        AccessTokenIdPath: components["schemas"]["AccessTokenId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
         ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
         ProviderIdPath: components["schemas"]["ProviderId"];
@@ -15505,6 +15900,202 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAccessTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按创建时间倒序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessTokenCreate"];
+            };
+        };
+        responses: {
+            /** @description 已创建；`secret` 只在这里出现一次 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAccessTokenAudit: {
+        parameters: {
+            query?: {
+                /** @description 只看这个令牌 */
+                token?: components["schemas"]["AccessTokenId"];
+                /** @description 只返回 id 小于该值的记录（分页游标） */
+                before?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 审计记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenAuditList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AccessTokenIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已吊销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    externalCreateThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalCreateThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalThread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    externalGetThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 线程状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalThread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listExternalThreadMessages: {
+        parameters: {
+            query?: {
+                /** @description 上一页的 `nextCursor`；缺省从头读 */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 一页消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalMessagePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postExternalThreadMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalPostMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description 已接受（排队或已投递） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalMessageAccepted"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -16991,6 +17582,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Orb"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    swapOrb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbSwapRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理（`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelOrbSwap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消（`stage = cancelled`） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rollbackOrbSwap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理（`kind = rollback`、`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
                 };
             };
             default: components["responses"]["Error"];

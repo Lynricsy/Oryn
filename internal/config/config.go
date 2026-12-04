@@ -448,6 +448,34 @@ func (s Swap) validate() []error {
 	return errs
 }
 
+// AccessTokens 是访问令牌（oat_…）与对外线程 API 的限流参数（M38）；不进 opsconf，改动要重启。
+type AccessTokens struct {
+	Rate AccessTokenRate `yaml:"rate"`
+	// ThreadsPerHour 是每个令牌每小时最多新建的线程数（以 access_token_threads 计，重启不清零）。
+	ThreadsPerHour int `yaml:"threads_per_hour"`
+}
+
+// AccessTokenRate 是每令牌的请求令牌桶：可连发 Burst 次，每分钟补充 PerMinute 次；四个对外接口共用。
+type AccessTokenRate struct {
+	Burst     int `yaml:"burst"`
+	PerMinute int `yaml:"per_minute"`
+}
+
+// validate 按 docs/plan-m38.md 第 9 节校验；错误前缀均为 access_tokens.。
+func (a AccessTokens) validate() []error {
+	var errs []error
+	if n := a.Rate.Burst; n < 1 || n > 1000 {
+		errs = append(errs, fmt.Errorf("access_tokens.rate.burst %d 必须在 1–1000 之间", n))
+	}
+	if n := a.Rate.PerMinute; n < 1 || n > 6000 {
+		errs = append(errs, fmt.Errorf("access_tokens.rate.per_minute %d 必须在 1–6000 之间", n))
+	}
+	if n := a.ThreadsPerHour; n < 1 || n > 500 {
+		errs = append(errs, fmt.Errorf("access_tokens.threads_per_hour %d 必须在 1–500 之间", n))
+	}
+	return errs
+}
+
 // Orynd 对应 /etc/oryn/orynd.yaml。
 type Orynd struct {
 	Listen       []string     `yaml:"listen"`
@@ -470,6 +498,7 @@ type Orynd struct {
 	Sandbox      Sandbox      `yaml:"sandbox"`
 	BrowserProxy BrowserProxy `yaml:"browser_proxy"`
 	Swap         Swap         `yaml:"swap"`
+	AccessTokens AccessTokens `yaml:"access_tokens"`
 }
 
 // CoordinatorDir 返回协调宿主目录（未配置时为 <data_dir>/coordinator）。
@@ -552,6 +581,7 @@ func DefaultOrynd() Orynd {
 			QuiesceTimeout: Duration(2 * time.Hour),
 			ProbeTimeout:   Duration(5 * time.Minute),
 		},
+		AccessTokens: AccessTokens{Rate: AccessTokenRate{Burst: 60, PerMinute: 60}, ThreadsPerHour: 20},
 	}
 }
 
@@ -678,6 +708,7 @@ func (c Orynd) Validate() error {
 	errs = append(errs, c.Swap.validate()...)
 	errs = append(errs, c.Sandbox.validate()...)
 	errs = append(errs, c.BrowserProxy.validate()...)
+	errs = append(errs, c.AccessTokens.validate()...)
 	return errors.Join(errs...)
 }
 
