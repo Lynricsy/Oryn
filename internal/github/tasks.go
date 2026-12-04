@@ -429,7 +429,7 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent) {
 	if err != nil || !ok || trig.HandToAssistant == 0 {
 		return
 	}
-	h := schedule.HandOff{Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID}
+	h := schedule.HandOff{Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID)}
 	switch ev.Status {
 	case threads.TurnCompleted:
 		h.Outcome = "completed"

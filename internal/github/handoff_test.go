@@ -9,6 +9,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -57,4 +58,51 @@ func TestTriggerHandOffOnTurn(t *testing.T) {
 	off.s.TurnObserver().TurnEnded(threads.TurnEvent{ThreadID: offThr, Tag: newTurnTag(), Status: threads.TurnCompleted})
 	off.drain()
 	assert.Empty(t, none)
+}
+
+// M44：触发规则的归属 Bot——存取（更新时省略沿用、主 Bot 规范为 NULL）、不存在或已归档的 Bot 被拒、交接带 BotID。
+func TestTriggerHandOffBot(t *testing.T) {
+	e := newTaskEnv(t, apigen.GitHubTriggerInput{HandToAssistant: new(true)})
+	bot := func(id string) {
+		require.NoError(t, e.st.Q.InsertBot(e.ctx, db.InsertBotParams{ID: id, Persona: "p", CreatedAt: 1, UpdatedAt: 1,
+			CreatedBy: "owner", ComputerBinding: "shared", ShortID: "s" + id}))
+	}
+	bot("bot_a")
+	bot("bot_old")
+	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE bots SET archived_at = 1 WHERE id = 'bot_old'`)
+	require.NoError(t, err)
+	botOf := func() *string {
+		tr, err := e.st.Q.GetGithubTrigger(e.ctx, e.rule.ID)
+		require.NoError(t, err)
+		return tr.BotID
+	}
+
+	_, err = e.s.UpdateTriggerForBot(e.ctx, e.rule.ID, apigen.GitHubTriggerPatch{}, new("bot_nope"))
+	assert.Equal(t, "invalid_request", codeOf(err))
+	_, err = e.s.UpdateTriggerForBot(e.ctx, e.rule.ID, apigen.GitHubTriggerPatch{}, new("bot_old"))
+	assert.Equal(t, "invalid_request", codeOf(err))
+	_, err = e.s.CreateTriggerForBot(e.ctx, e.prj, apigen.GitHubTriggerInput{Name: "x", Event: "issue_opened", Prompt: "p"}, new("bot_old"))
+	assert.Equal(t, "invalid_request", codeOf(err), "已归档的 Bot 不能新建")
+	_, err = e.s.UpdateTriggerForBot(e.ctx, e.rule.ID, apigen.GitHubTriggerPatch{}, new("bot_primary"))
+	require.NoError(t, err)
+	assert.Nil(t, botOf(), "主 Bot 存 NULL")
+
+	_, err = e.s.UpdateTriggerForBot(e.ctx, e.rule.ID, apigen.GitHubTriggerPatch{}, new("bot_a"))
+	require.NoError(t, err)
+	_, err = e.s.UpdateTrigger(e.ctx, e.rule.ID, apigen.GitHubTriggerPatch{Prompt: new("q")})
+	require.NoError(t, err)
+	assert.Equal(t, new("bot_a"), botOf(), "更新时省略 = 沿用")
+	nt, err := e.s.CreateTriggerForBot(e.ctx, e.prj, apigen.GitHubTriggerInput{Name: "y", Event: "issue_opened", Prompt: "p"}, new("bot_a"))
+	require.NoError(t, err)
+	row, err := e.st.Q.GetGithubTrigger(e.ctx, nt.ID)
+	require.NoError(t, err)
+	assert.Equal(t, new("bot_a"), row.BotID)
+
+	var got []schedule.HandOff
+	e.s.cfg.HandOff = func(_ context.Context, h schedule.HandOff) { got = append(got, h) }
+	thr := e.thread()
+	e.s.TurnObserver().TurnEnded(threads.TurnEvent{ThreadID: thr, Tag: newTurnTag(), Status: threads.TurnCompleted})
+	e.drain()
+	require.Len(t, got, 1)
+	assert.Equal(t, "bot_a", got[0].BotID)
 }

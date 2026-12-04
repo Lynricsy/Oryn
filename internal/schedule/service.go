@@ -64,6 +64,8 @@ type HandOff struct {
 	ThreadID, Outcome, Text, Error string
 	// Restricted 为真表示运行由不可信的外部输入驱动（入站 Webhook，M31）：结果只交给受限的主线一轮。
 	Restricted bool
+	// BotID 是结果交给哪个 Bot 的主线（M44：定时 / 触发规则的 bot_id；入站 Webhook 的运行跟随它所属的定时）；"" = 主 Bot。
+	BotID string
 }
 
 // Threads 是调度器需要的线程能力（*threads.Service 实现）。
@@ -107,6 +109,9 @@ type Input struct {
 	Gate *apigen.ScheduleGate
 	// IfRev 非 nil 时只在定时当前 rev 等于它时才替换（契约 C7.1，仅 REST 的两个 PUT 使用）；nil = 不做版本检查。
 	IfRev *int64
+	// BotID 是定时的归属 Bot（M44）：交给助手时投给它的主线，Bot 归档时随之暂停。nil = 未给出（新建取主 Bot，
+	// 更新沿用现值）；"" = 主 Bot。主线上的提醒固定归该主线的 Bot（给出时须一致，没给时自动取）。
+	BotID *string
 }
 
 // Filter 是 List 的过滤条件；空串 = 不限。NoProject 只列没有项目的 new_thread 定时。
@@ -467,6 +472,12 @@ func (s *Service) createLocked(ctx context.Context, in Input, createdBy string) 
 		if err := checkSpaceTx(ctx, q, norm.SpaceID); err != nil {
 			return err
 		}
+		// Bot 同样在事务里校验（不存在 / 已归档拒绝）；归档与本事务都在 loopMu 下，BotArchived 必在其前或其后
+		bot, err := resolveBotTx(ctx, q, norm, nil)
+		if err != nil {
+			return err
+		}
+		p.BotID = bot
 		if enabled {
 			if err := checkLimit(ctx, q, createdBy); err != nil {
 				return err
@@ -599,6 +610,12 @@ func (s *Service) updateLocked(ctx context.Context, id string, in Input, created
 		if err := checkSpaceTx(ctx, q, norm.SpaceID); err != nil {
 			return err
 		}
+		// UpdateScheduleDef 整行替换：未给 BotID 时沿用现值
+		bot, err := resolveBotTx(ctx, q, norm, cur.BotID)
+		if err != nil {
+			return err
+		}
+		p.BotID = bot
 		switch {
 		case enabled && !cur.Enabled:
 			if err := checkLimit(ctx, q, createdBy); err != nil {
@@ -1000,6 +1017,11 @@ func (s *Service) SetEnabled(ctx context.Context, id string, enabled bool) (apig
 			if t.ArchivedAt != nil {
 				return apigen.Schedule{}, errf(CodeThreadArchived, "archived threads cannot have schedules")
 			}
+		}
+		if _, archived, err := lookupBot(ctx, s.st.Q, deref(row.BotID)); err != nil {
+			return apigen.Schedule{}, err
+		} else if archived {
+			return apigen.Schedule{}, invalid("bot is archived; unarchive it or pick another bot")
 		}
 		next, ok := s.resumeNext(row, now)
 		if !ok {

@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -267,8 +268,14 @@ func (s *Service) ListTriggers(ctx context.Context, projectID string) ([]apigen.
 	return out, nil
 }
 
-// CreateTrigger 给已绑定的项目新建一条触发规则。
+// CreateTrigger 给已绑定的项目新建一条触发规则（归主 Bot）。
 func (s *Service) CreateTrigger(ctx context.Context, projectID string, in apigen.GitHubTriggerInput) (apigen.GitHubTrigger, error) {
+	return s.CreateTriggerForBot(ctx, projectID, in, nil)
+}
+
+// CreateTriggerForBot 同 CreateTrigger，另指定归属 Bot（M44：交给助手时投给它的主线）：nil 或 "" = 主 Bot；
+// 不存在或已归档的 Bot 回 invalid_request。REST 的 JSON 暴露 botId 之后由 CreateTrigger 直接读请求体。
+func (s *Service) CreateTriggerForBot(ctx context.Context, projectID string, in apigen.GitHubTriggerInput, botID *string) (apigen.GitHubTrigger, error) {
 	if _, err := s.triggerProject(ctx, projectID); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
@@ -292,11 +299,14 @@ func (s *Service) CreateTrigger(ctx context.Context, projectID string, in apigen
 	if err := s.validateTrigger(ctx, &t); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
+	if err := s.setTriggerBot(ctx, &t, botID); err != nil {
+		return apigen.GitHubTrigger{}, err
+	}
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.InsertGithubTrigger(ctx, db.InsertGithubTriggerParams{
 			ID: t.ID, ProjectID: t.ProjectID, Name: t.Name, Event: t.Event, Label: t.Label, Prompt: t.Prompt,
 			Enabled: t.Enabled, Announce: t.Announce, HandToAssistant: t.HandToAssistant, CreatedAt: t.CreatedAt,
-			UpdatedAt: t.UpdatedAt,
+			UpdatedAt: t.UpdatedAt, BotID: t.BotID,
 		}); err != nil {
 			return err
 		}
@@ -318,8 +328,14 @@ func triggerOptionsParams(t db.GithubTrigger) db.SetGithubTriggerOptionsParams {
 	}
 }
 
-// UpdateTrigger 修改一条触发规则；修改后的结果须满足创建时的校验。
+// UpdateTrigger 修改一条触发规则；修改后的结果须满足创建时的校验。归属 Bot 沿用现值。
 func (s *Service) UpdateTrigger(ctx context.Context, id string, p apigen.GitHubTriggerPatch) (apigen.GitHubTrigger, error) {
+	return s.UpdateTriggerForBot(ctx, id, p, nil)
+}
+
+// UpdateTriggerForBot 同 UpdateTrigger，另可改归属 Bot（M44）：nil = 沿用现值，"" = 主 Bot；不存在或已归档的 Bot 回
+// invalid_request（沿用的现值不复核：主人仍可停用或修改已归档 Bot 名下的规则）。
+func (s *Service) UpdateTriggerForBot(ctx context.Context, id string, p apigen.GitHubTriggerPatch, botID *string) (apigen.GitHubTrigger, error) {
 	t, err := s.st.Q.GetGithubTrigger(ctx, id)
 	if err != nil {
 		if isNoRows(err) {
@@ -365,11 +381,14 @@ func (s *Service) UpdateTrigger(ctx context.Context, id string, p apigen.GitHubT
 	if err := s.validateTrigger(ctx, &t); err != nil {
 		return apigen.GitHubTrigger{}, err
 	}
+	if err := s.setTriggerBot(ctx, &t, botID); err != nil {
+		return apigen.GitHubTrigger{}, err
+	}
 	t.UpdatedAt = s.nowMs()
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.UpdateGithubTrigger(ctx, db.UpdateGithubTriggerParams{
 			Name: t.Name, Event: t.Event, Label: t.Label, Prompt: t.Prompt, Enabled: t.Enabled, Announce: t.Announce,
-			HandToAssistant: t.HandToAssistant, UpdatedAt: t.UpdatedAt, ID: t.ID,
+			HandToAssistant: t.HandToAssistant, BotID: t.BotID, UpdatedAt: t.UpdatedAt, ID: t.ID,
 		}); err != nil {
 			return err
 		}
@@ -400,6 +419,25 @@ func (s *Service) DeleteTrigger(ctx context.Context, id string) error {
 	}
 	s.syncRepoWatchOf(ctx, t.ProjectID)
 	s.changed()
+	return nil
+}
+
+// setTriggerBot 校验并写入规则的归属 Bot：botID 为 nil 时不动（UpdateGithubTrigger 整行替换，t 里是库里的现值）；
+// 主 Bot 规范成 NULL。
+func (s *Service) setTriggerBot(ctx context.Context, t *db.GithubTrigger, botID *string) error {
+	if botID == nil {
+		return nil
+	}
+	ref, err := schedule.BotRef(ctx, s.st.Q, *botID)
+	switch {
+	case errors.Is(err, schedule.ErrBotNotFound):
+		return errf("invalid_request", "bot not found")
+	case errors.Is(err, schedule.ErrBotArchived):
+		return errf("invalid_request", "bot is archived; unarchive it or pick another bot")
+	case err != nil:
+		return err
+	}
+	t.BotID = ref
 	return nil
 }
 

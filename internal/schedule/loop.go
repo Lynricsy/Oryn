@@ -802,7 +802,7 @@ func (s *Service) handOff(ctx context.Context, run db.ScheduleRun, threadID, out
 	}
 	h := HandOff{
 		Kind: "schedule", SourceID: sc.ID, SourceName: sc.Name, ThreadID: threadID, Outcome: outcome, Error: errText,
-		Restricted: run.Trigger == triggerWebhook,
+		Restricted: run.Trigger == triggerWebhook, BotID: deref(sc.BotID),
 	}
 	if ev.HasText {
 		h.Text = ev.Text
