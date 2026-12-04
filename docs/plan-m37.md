@@ -1,6 +1,6 @@
 # M37 — 主 Bot（B1）：Bot 对象、自管理工具、信任分级、主线「说话是工具调用」：实施计划
 
-> 状态：待实施。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.1、4.2、4.5 节与第 6 节的 B1；E1、E2 已定（2026-12-04）。前置：M36（[`plan-m36.md`](plan-m36.md)）。
+> 状态：实施中。D1–D5 已定（2026-12-04，见「决策记录」）。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.1、4.2、4.5 节与第 6 节的 B1；E1、E2 已定（2026-12-04）。前置：M36（[`plan-m36.md`](plan-m36.md)）。
 > 调研底稿：`agent://BotIdentityCfg`（身份、设置、提示词、omp-home）、`agent://MainOutputPath`（主线输出的全部读取方）、`agent://TrustAndTurns`（回合来源、确认卡、回合钩子、宿主工具并发）。Core 行为核对自 `Lynricsy/oryn-core@oryn-v19.2.0-6`。
 > 行号只作提示，动手前按符号重读。本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。
 > B1 不改主人看到的数量：仍只有一个全局助手（主 Bot）。专职 Bot、私有记忆 bank、电脑绑定是 B3 的事。
@@ -37,9 +37,13 @@
 - 现有 REST 与 Web 读取身份的路径保持不变，内部改读写主 Bot；`owner.assistant_*` 三列迁移后不再读写（不删列，回滚安全）。
 - 助手经 `oryn` 改自己身份的旁路关闭：`putAssistantIdentity` 对助手 `denyNative("update_profile")`。
 
-## 待定决策（见文末，需主人拍板）
+## 决策记录（2026-12-04 主人确认）
 
-D1 自动回合以纯文本结束是否追问；D2 主人回合的「收尾提醒」；D3 推送时机；D4 Bot 技能的管理界面范围；D5 `set_effort` 与主人设置的关系。下文按推荐选项写。
+- **D1** 自动回合以纯文本结束、没调 `tell_owner`：当作沉默，不追问。
+- **D2** 主人回合发过消息、之后又干了活却没再汇报：追问一次。
+- **D3** 推送：**每条 `tell_owner`（与兜底消息）在没有客户端正在看主线时推送**（`threads.Service.Focused`），正文就是这条消息；主线回合结束不再另发完成通知（出错照常通知）。
+- **D4** Bot 技能在设置里管：列出、查看、看历史版本、删除。
+- **D5** `set_effort` 覆盖设置里的思考档位；主人改设置时清掉 Bot 的覆盖。
 
 ## 方案
 
@@ -97,11 +101,11 @@ SELECT 'bot_primary', assistant_name, assistant_avatar_icon, assistant_avatar_im
 **`tell_owner`**（主线专属，`essentialTool`）：`text`（必填，≤8000 字符）、`endTurn?`（默认 `false`）。
 
 - 执行：按 `HostToolCall.Seq` 在本线程内串行；写 `main_messages`（`source = tool`，`UNIQUE(thread_id, tool_call_id)` 幂等）→ `threads.MarkSpoke(threadID)`（置未读、`index.patch`，本段活动标记「已说话」）。`endTurn` 为真时结果带 `orynEndTurn`。结果是 `{"ok":true,"messageId":"mmsg_…"}`。
-- 取消 `stay_silent`：删工具、`toolStaySilent`、`MarkQuiet` 的调用方；`restrictedMainTools` 把 `stay_silent` 换成 `tell_owner`。threads 的「安静」改为主线专属规则：主线离开 working 时，本段没有 `MarkSpoke` 就不置未读、不推送（`StateEvent.Quiet` 仍是这个含义，`notify.go:348` 不改）。普通线程与普通助手对话不受影响。
-- **送达兜底**（主线回合结束后，与 M36 承诺核查同一钩子 `mainStateChanged → 3 秒后读活动分支`）：回合链由主人消息开启、链内没有 `tell_owner` 调用、最后一条 assistant 有文本 → 以它写一条 `main_messages`（`source = fallback`，`anchor_entry_id` = 该条目），置未读并推送。同一开启消息至多一次。自动回合以纯文本结束：不追问（D1），草稿留在幕后。
+- 取消 `stay_silent`：删工具、`toolStaySilent`、`MarkQuiet` 及其调用方；`restrictedMainTools` 把 `stay_silent` 换成 `tell_owner`。threads 对主线改为：离开 working 时不置未读、`StateEvent.Quiet` 恒为真（未读只由 `MarkSpoke` 置，推送只由消息触发，见 D3）。普通线程与普通助手对话不受影响。
+- **送达兜底**（主线回合结束后，与 M36 承诺核查同一钩子 `mainStateChanged → 3 秒后读活动分支`）：回合链由主人消息开启、链内没有 `tell_owner` 调用、最后一条 assistant 有文本 → 以它写一条 `main_messages`（`source = fallback`，`anchor_entry_id` = 该条目），置未读，按 D3 推送。同一开启消息至多一次。自动回合以纯文本结束：不追问（D1），草稿留在幕后。
 - **收尾提醒**（D2）：主人回合链里发过 `tell_owner`、其后又有工具调用、最后没再发 → 追问一次（`[Oryn self-check · automatic] You did more work after your last message but did not tell the owner the result…`，Tag `chk_`，不计分段回合数）。
 - **承诺核查**改读本回合链的 `main_messages`（不再读草稿）。
-- **推送**（D3）：主线回合结束且本段有 `main_messages` 时推一次，正文取本段最后一条消息（`notify` 对主线改读 `main_messages`）。
+- **推送**（D3）：`tell_owner` 与兜底消息写入后，`!Focused(主线)` 时立即 `PostThread(主线, done, 消息正文)`。主线离开 working 时 `StateEvent.Quiet` 恒为真（不排完成通知），错误通知照旧。
 
 **`main_messages` 表**（同一迁移）：
 
@@ -169,12 +173,4 @@ CREATE INDEX main_messages_thread ON main_messages (thread_id, created_at);
 - Core 对 `host_tool_call` 帧按同批调用的书写顺序发出（`host-tools.ts` 固定 `shared`，执行按记录顺序启动）。若发现乱序，改为在 Core 的宿主工具定义里支持 `concurrency: "exclusive"`（`agent-loop.ts:4014` 已有该机制），把 `tell_owner` 标为独占。
 - 宿主工具结果的 `orynEndTurn` 由 Core `isOrynEndTurnToolResult` 识别（`oryn-v19.2.0-6` 已有）。
 
-## 需要主人拍板的决策
-
-| # | 问题 | 选项 | 推荐 |
-|---|---|---|---|
-| D1 | 自动回合（定时、回报、研究）以纯文本结束、没调 `tell_owner` | A. 当作沉默，草稿留在幕后；B. 追问一次「要说就用 tell_owner，没人在等就结束」 | **A**：新语义下沉默就是「不调 tell_owner」，模型常以一句「无需处理」收尾，B 会让几乎每个沉默的自动回合多跑一轮 |
-| D2 | 主人回合发过消息、之后又干了活却没再汇报 | A. 追问一次；B. 不管 | **A**：只在主人亲发的回合，每回合链至多一次 |
-| D3 | 完成推送 | A. 回合结束时推一次，正文取最后一条消息；B. 每条 `tell_owner` 都推 | **A**：先应答 + 里程碑会有多条，逐条推太吵 |
-| D4 | Bot 自己写的技能，主人在哪管 | A. 设置里列出、查看、看历史版本、删除；B. 先不做界面，只能问助手 | **A** |
-| D5 | `set_effort` 与「设置 → 全局助手」里的思考档位 | A. Bot 设的覆盖设置值，主人改设置时清掉 Bot 的覆盖；B. 只有主人能改，不做 `set_effort` | **A** |
+（D1–D5 已定，见「决策记录」。）
