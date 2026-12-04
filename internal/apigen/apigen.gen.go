@@ -14,6 +14,54 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AccessTokenAuditEntryAction.
+const (
+	AccessTokenAuditCreateThread AccessTokenAuditEntryAction = "create_thread"
+	AccessTokenAuditDenied       AccessTokenAuditEntryAction = "denied"
+	AccessTokenAuditSendMessage  AccessTokenAuditEntryAction = "send_message"
+	AccessTokenAuditTokenCreated AccessTokenAuditEntryAction = "token_created"
+	AccessTokenAuditTokenRevoked AccessTokenAuditEntryAction = "token_revoked"
+)
+
+// Valid indicates whether the value is a known member of the AccessTokenAuditEntryAction enum.
+func (e AccessTokenAuditEntryAction) Valid() bool {
+	switch e {
+	case AccessTokenAuditCreateThread:
+		return true
+	case AccessTokenAuditDenied:
+		return true
+	case AccessTokenAuditSendMessage:
+		return true
+	case AccessTokenAuditTokenCreated:
+		return true
+	case AccessTokenAuditTokenRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AccessTokenScope.
+const (
+	AccessTokenScopeThreadsContentsRead AccessTokenScope = "threads.contents:read"
+	AccessTokenScopeThreadsMetaRead     AccessTokenScope = "threads.meta:read"
+	AccessTokenScopeThreadsWrite        AccessTokenScope = "threads:write"
+)
+
+// Valid indicates whether the value is a known member of the AccessTokenScope enum.
+func (e AccessTokenScope) Valid() bool {
+	switch e {
+	case AccessTokenScopeThreadsContentsRead:
+		return true
+	case AccessTokenScopeThreadsMetaRead:
+		return true
+	case AccessTokenScopeThreadsWrite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentAvatarSource.
 const (
 	AgentAvatarSourceBundled AgentAvatarSource = "bundled"
@@ -1037,6 +1085,51 @@ func (e DraftKind) Valid() bool {
 	case Email:
 		return true
 	case Message:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExternalMessageRole.
+const (
+	ExternalMessageAssistant ExternalMessageRole = "assistant"
+	ExternalMessageUser      ExternalMessageRole = "user"
+)
+
+// Valid indicates whether the value is a known member of the ExternalMessageRole enum.
+func (e ExternalMessageRole) Valid() bool {
+	switch e {
+	case ExternalMessageAssistant:
+		return true
+	case ExternalMessageUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExternalThreadStatus.
+const (
+	ExternalThreadCompleted       ExternalThreadStatus = "completed"
+	ExternalThreadError           ExternalThreadStatus = "error"
+	ExternalThreadStarting        ExternalThreadStatus = "starting"
+	ExternalThreadWaitingForOwner ExternalThreadStatus = "waiting_for_owner"
+	ExternalThreadWorking         ExternalThreadStatus = "working"
+)
+
+// Valid indicates whether the value is a known member of the ExternalThreadStatus enum.
+func (e ExternalThreadStatus) Valid() bool {
+	switch e {
+	case ExternalThreadCompleted:
+		return true
+	case ExternalThreadError:
+		return true
+	case ExternalThreadStarting:
+		return true
+	case ExternalThreadWaitingForOwner:
+		return true
+	case ExternalThreadWorking:
 		return true
 	default:
 		return false
@@ -5327,6 +5420,100 @@ func (e ListThreadsParamsKind) Valid() bool {
 	}
 }
 
+// AccessToken defines model for AccessToken.
+type AccessToken struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt TimestampMs `json:"expiresAt"`
+
+	// Hint 明文末 4 位，显示为 `oat_…<hint>`
+	Hint string `json:"hint"`
+
+	// ID `tok_<ulid>`
+	ID AccessTokenID `json:"id"`
+
+	// LastUsedAt UTC 毫秒时间戳
+	LastUsedAt *TimestampMs `json:"lastUsedAt,omitempty"`
+	Name       string       `json:"name"`
+
+	// ProjectIds 限定的项目（项目被删除后从这里消失）；只在 `projectScoped` 为真时给出
+	ProjectIds []ProjectID `json:"projectIds,omitempty"`
+
+	// ProjectScoped 为真时只能用于 `projectIds` 里的项目；`projectIds` 为空（项目全被删除）时不能用于任何项目，也不能建无项目线程
+	ProjectScoped bool `json:"projectScoped"`
+
+	// RevokedAt UTC 毫秒时间戳
+	RevokedAt *TimestampMs       `json:"revokedAt,omitempty"`
+	Scopes    []AccessTokenScope `json:"scopes"`
+}
+
+// AccessTokenAuditEntry defines model for AccessTokenAuditEntry.
+type AccessTokenAuditEntry struct {
+	Action AccessTokenAuditEntryAction `json:"action"`
+
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Code 错误码；成功时缺省
+	Code *string `json:"code,omitempty"`
+
+	// Detail 摘要（如 `len=<字节> sha256=<前 12 位>`、被拒的方法与路径），从不含消息正文
+	Detail    string  `json:"detail"`
+	ID        int64   `json:"id"`
+	IP        string  `json:"ip"`
+	Ok        bool    `json:"ok"`
+	ProjectID *string `json:"projectId,omitempty"`
+
+	// Status HTTP 状态
+	Status   int     `json:"status"`
+	ThreadID *string `json:"threadId,omitempty"`
+	TokenID  string  `json:"tokenId"`
+
+	// TokenName 记录时的令牌名称快照
+	TokenName string `json:"tokenName"`
+}
+
+// AccessTokenAuditEntryAction defines model for AccessTokenAuditEntry.Action.
+type AccessTokenAuditEntryAction string
+
+// AccessTokenAuditList defines model for AccessTokenAuditList.
+type AccessTokenAuditList struct {
+	Entries []AccessTokenAuditEntry `json:"entries"`
+
+	// NextBefore 还有更早的记录时给出，作为下一页的 `before`
+	NextBefore *int64 `json:"nextBefore,omitempty"`
+}
+
+// AccessTokenCreate defines model for AccessTokenCreate.
+type AccessTokenCreate struct {
+	ExpiresInDays *int   `json:"expiresInDays,omitempty"`
+	Name          string `json:"name"`
+
+	// ProjectIds 限定到这些项目；缺省 = 不限项目
+	ProjectIds []ProjectID        `json:"projectIds,omitempty"`
+	Scopes     []AccessTokenScope `json:"scopes"`
+}
+
+// AccessTokenCreated defines model for AccessTokenCreated.
+type AccessTokenCreated struct {
+	// Secret `oat_…`，只返回这一次
+	Secret string      `json:"secret"`
+	Token  AccessToken `json:"token"`
+}
+
+// AccessTokenID `tok_<ulid>`
+type AccessTokenID = string
+
+// AccessTokenList defines model for AccessTokenList.
+type AccessTokenList struct {
+	Tokens []AccessToken `json:"tokens"`
+}
+
+// AccessTokenScope `threads:write` 建线程与追加消息；`threads.meta:read` 读线程状态；`threads.contents:read` 读消息内容
+type AccessTokenScope string
+
 // AddPasskeyBeginRequest defines model for AddPasskeyBeginRequest.
 type AddPasskeyBeginRequest struct {
 	// Name Passkey 显示名
@@ -7304,9 +7491,121 @@ type Error struct {
 	// M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
 	// `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，目标 provider 与来源不同）、`swap_same_type`（400）、
 	// `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
+	// M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
+	// `token_required`（403，对外线程接口只接受访问令牌）、`token_limit`（409，有效的访问令牌已达 50 个）、`token_not_allowed`（403，portal 主机上带了访问令牌）、
+	// `project_not_allowed`（403，项目不在令牌的白名单里）、`project_required`（400，限定项目的令牌建线程时没给项目）、
+	// `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
+	// `rate_limited`（429）与 `github_agent_required`（409）同上。
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
+
+// ExternalCreateThreadRequest defines model for ExternalCreateThreadRequest.
+type ExternalCreateThreadRequest struct {
+	Labels []string `json:"labels,omitempty"`
+
+	// Message 首条消息，1–65536 字节的合法 UTF-8；包进不可信数据块后发给 agent
+	Message string    `json:"message"`
+	Model   *ModelRef `json:"model,omitempty"`
+
+	// Project 项目 id 或名称；缺省 = 无项目线程（限定项目的令牌必须给）
+	Project *string `json:"project,omitempty"`
+	Title   *string `json:"title,omitempty"`
+}
+
+// ExternalMessage defines model for ExternalMessage.
+type ExternalMessage struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt *TimestampMs `json:"createdAt,omitempty"`
+
+	// ID 转录条目 id
+	ID   string              `json:"id"`
+	Role ExternalMessageRole `json:"role"`
+
+	// Text 文本块原样，工具调用写成 `<tool 名 参数>`，图片写成 `<image>`；单条 ≤32000 字符
+	Text string `json:"text"`
+
+	// Truncated 为真表示 `text` 被截断
+	Truncated *bool `json:"truncated,omitempty"`
+}
+
+// ExternalMessageRole defines model for ExternalMessage.Role.
+type ExternalMessageRole string
+
+// ExternalMessageAccepted defines model for ExternalMessageAccepted.
+type ExternalMessageAccepted struct {
+	// Queued 恒为 true
+	Queued bool `json:"queued"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// ExternalMessagePage defines model for ExternalMessagePage.
+type ExternalMessagePage struct {
+	HasMore  bool              `json:"hasMore"`
+	Messages []ExternalMessage `json:"messages"`
+
+	// NextCursor 下一页的 `cursor`；本页有消息时总给出
+	NextCursor *string `json:"nextCursor,omitempty"`
+}
+
+// ExternalPostMessageRequest defines model for ExternalPostMessageRequest.
+type ExternalPostMessageRequest struct {
+	// Message 1–65536 字节的合法 UTF-8；包进不可信数据块后投递
+	Message string `json:"message"`
+
+	// Steer 为真且 agent 正在工作时作为插话投递
+	Steer *bool `json:"steer,omitempty"`
+}
+
+// ExternalThread defines model for ExternalThread.
+type ExternalThread struct {
+	Archived bool `json:"archived"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ID     ThreadID `json:"id"`
+	Labels []string `json:"labels"`
+
+	// LastAssistantText 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出
+	LastAssistantText *string `json:"lastAssistantText,omitempty"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID *ProjectID `json:"projectId,omitempty"`
+
+	// Settled 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`）
+	Settled bool `json:"settled"`
+
+	// State 线程状态（全端统一，自上而下取首个成立）：
+	// `provisioning` orb 未到 ready 且 agent 从未 ready；
+	// `awaiting_input` 有待答 UI 或计划提案；
+	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
+	// `idle` 其它。
+	State ThreadState `json:"state"`
+
+	// Status 面向调用方的状态：`starting` orb 准备中；`working` 在处理（含消息已排队、orb 唤醒中）；`waiting_for_owner` 在等主人回答；
+	// `completed` 本轮已结束；`error` 出错。
+	Status ExternalThreadStatus `json:"status"`
+	Title  string               `json:"title"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// URL 线程在网页上的地址
+	URL string `json:"url"`
+}
+
+// ExternalThreadStatus 面向调用方的状态：`starting` orb 准备中；`working` 在处理（含消息已排队、orb 唤醒中）；`waiting_for_owner` 在等主人回答；
+// `completed` 本轮已结束；`error` 出错。
+type ExternalThreadStatus string
 
 // ForkThreadRequest defines model for ForkThreadRequest.
 type ForkThreadRequest struct {
@@ -15557,6 +15856,9 @@ type WsTicket struct {
 	Ticket    string `json:"ticket"`
 }
 
+// AccessTokenIDPath `tok_<ulid>`
+type AccessTokenIDPath = AccessTokenID
+
 // AgentConfigIfMatch defines model for AgentConfigIfMatch.
 type AgentConfigIfMatch = string
 
@@ -15799,6 +16101,16 @@ type ThreadPullRepoQuery = string
 // ToQuery UTC 毫秒时间戳
 type ToQuery = TimestampMs
 
+// ListAccessTokenAuditParams defines parameters for ListAccessTokenAudit.
+type ListAccessTokenAuditParams struct {
+	// Token 只看这个令牌
+	Token *AccessTokenID `form:"token,omitempty" json:"token,omitempty"`
+
+	// Before 只返回 id 小于该值的记录（分页游标）
+	Before *int64 `form:"before,omitempty" json:"before,omitempty"`
+	Limit  *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // PutAgentConfigFileParams defines parameters for PutAgentConfigFile.
 type PutAgentConfigFileParams struct {
 	// Mode 文件权限（八进制整数，如 420 = 0644）；缺省 0644
@@ -15974,6 +16286,13 @@ type ListBoxActivityParams struct {
 // UndeployBoxAppParams defines parameters for UndeployBoxApp.
 type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
+}
+
+// ListExternalThreadMessagesParams defines parameters for ListExternalThreadMessages.
+type ListExternalThreadMessagesParams struct {
+	// Cursor 上一页的 `nextCursor`；缺省从头读
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListGitHubAuditParams defines parameters for ListGitHubAudit.
@@ -16717,6 +17036,9 @@ type ProviderReplyFsParams struct {
 	XOrynStatus int `json:"X-Oryn-Status"`
 }
 
+// CreateAccessTokenJSONRequestBody defines body for CreateAccessToken for application/json ContentType.
+type CreateAccessTokenJSONRequestBody = AccessTokenCreate
+
 // ApplyAgentConfigBatchJSONRequestBody defines body for ApplyAgentConfigBatch for application/json ContentType.
 type ApplyAgentConfigBatchJSONRequestBody = AgentConfigBatch
 
@@ -16863,6 +17185,12 @@ type DevicePairPollJSONRequestBody = DevicePairPollRequest
 
 // DevicePairStartJSONRequestBody defines body for DevicePairStart for application/json ContentType.
 type DevicePairStartJSONRequestBody = DevicePairStartRequest
+
+// ExternalCreateThreadJSONRequestBody defines body for ExternalCreateThread for application/json ContentType.
+type ExternalCreateThreadJSONRequestBody = ExternalCreateThreadRequest
+
+// PostExternalThreadMessageJSONRequestBody defines body for PostExternalThreadMessage for application/json ContentType.
+type PostExternalThreadMessageJSONRequestBody = ExternalPostMessageRequest
 
 // SetGitHubOAuthAppJSONRequestBody defines body for SetGitHubOAuthApp for application/json ContentType.
 type SetGitHubOAuthAppJSONRequestBody = GitHubOAuthAppInput
@@ -19803,6 +20131,18 @@ func (t *CreateThread409JSONResponseBody) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAccessTokens 访问令牌列表（含已吊销与已过期）
+	// (GET /api/v1/access-tokens)
+	ListAccessTokens(w http.ResponseWriter, r *http.Request)
+	// CreateAccessToken 新建访问令牌（明文只返回这一次）
+	// (POST /api/v1/access-tokens)
+	CreateAccessToken(w http.ResponseWriter, r *http.Request)
+	// ListAccessTokenAudit 访问令牌审计（按时间倒序，保留 90 天）
+	// (GET /api/v1/access-tokens/audit)
+	ListAccessTokenAudit(w http.ResponseWriter, r *http.Request, params ListAccessTokenAuditParams)
+	// RevokeAccessToken 吊销访问令牌（即时生效，之后该令牌的请求返回 401）
+	// (DELETE /api/v1/access-tokens/{id})
+	RevokeAccessToken(w http.ResponseWriter, r *http.Request, id AccessTokenIDPath)
 	// GetAgentConfigApplyStatus omp 配置在会话上的生效状态（M13）
 	// (GET /api/v1/agent-config/apply-status)
 	GetAgentConfigApplyStatus(w http.ResponseWriter, r *http.Request)
@@ -20220,6 +20560,18 @@ type ServerInterface interface {
 	// RevokeDevice 吊销设备（之后该令牌请求返回 401）
 	// (DELETE /api/v1/devices/{id})
 	RevokeDevice(w http.ResponseWriter, r *http.Request, id DeviceIDPath)
+	// ExternalCreateThread 用访问令牌新建线程（作用域 `threads:write`）
+	// (POST /api/v1/external/threads)
+	ExternalCreateThread(w http.ResponseWriter, r *http.Request)
+	// ExternalGetThread 读本令牌所建线程的状态（作用域 `threads.meta:read`）
+	// (GET /api/v1/external/threads/{id})
+	ExternalGetThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListExternalThreadMessages 读本令牌所建线程的消息（作用域 `threads.contents:read`）
+	// (GET /api/v1/external/threads/{id}/messages)
+	ListExternalThreadMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListExternalThreadMessagesParams)
+	// PostExternalThreadMessage 向本令牌所建线程追加消息（作用域 `threads:write`）
+	// (POST /api/v1/external/threads/{id}/messages)
+	PostExternalThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetGitHubStatus GitHub 集成状态（OAuth App、两个身份槽位、自动化身份、webhook 基址、最近投递）
 	// (GET /api/v1/github)
 	GetGitHubStatus(w http.ResponseWriter, r *http.Request)
@@ -21114,6 +21466,30 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
+// ListAccessTokens 访问令牌列表（含已吊销与已过期）
+// (GET /api/v1/access-tokens)
+func (_ Unimplemented) ListAccessTokens(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateAccessToken 新建访问令牌（明文只返回这一次）
+// (POST /api/v1/access-tokens)
+func (_ Unimplemented) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAccessTokenAudit 访问令牌审计（按时间倒序，保留 90 天）
+// (GET /api/v1/access-tokens/audit)
+func (_ Unimplemented) ListAccessTokenAudit(w http.ResponseWriter, r *http.Request, params ListAccessTokenAuditParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevokeAccessToken 吊销访问令牌（即时生效，之后该令牌的请求返回 401）
+// (DELETE /api/v1/access-tokens/{id})
+func (_ Unimplemented) RevokeAccessToken(w http.ResponseWriter, r *http.Request, id AccessTokenIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAgentConfigApplyStatus omp 配置在会话上的生效状态（M13）
 // (GET /api/v1/agent-config/apply-status)
 func (_ Unimplemented) GetAgentConfigApplyStatus(w http.ResponseWriter, r *http.Request) {
@@ -21945,6 +22321,30 @@ func (_ Unimplemented) GetDevicePairing(w http.ResponseWriter, r *http.Request, 
 // RevokeDevice 吊销设备（之后该令牌请求返回 401）
 // (DELETE /api/v1/devices/{id})
 func (_ Unimplemented) RevokeDevice(w http.ResponseWriter, r *http.Request, id DeviceIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExternalCreateThread 用访问令牌新建线程（作用域 `threads:write`）
+// (POST /api/v1/external/threads)
+func (_ Unimplemented) ExternalCreateThread(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExternalGetThread 读本令牌所建线程的状态（作用域 `threads.meta:read`）
+// (GET /api/v1/external/threads/{id})
+func (_ Unimplemented) ExternalGetThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListExternalThreadMessages 读本令牌所建线程的消息（作用域 `threads.contents:read`）
+// (GET /api/v1/external/threads/{id}/messages)
+func (_ Unimplemented) ListExternalThreadMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListExternalThreadMessagesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostExternalThreadMessage 向本令牌所建线程追加消息（作用域 `threads:write`）
+// (POST /api/v1/external/threads/{id}/messages)
+func (_ Unimplemented) PostExternalThreadMessage(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -23732,6 +24132,119 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListAccessTokens operation middleware
+func (siw *ServerInterfaceWrapper) ListAccessTokens(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAccessTokens(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAccessToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateAccessToken(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAccessToken(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAccessTokenAudit operation middleware
+func (siw *ServerInterfaceWrapper) ListAccessTokenAudit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAccessTokenAuditParams
+
+	// ------------- Optional query parameter "token" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "token", r.URL.Query(), &params.Token, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "token"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "token", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "before" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "before"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAccessTokenAudit(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeAccessToken operation middleware
+func (siw *ServerInterfaceWrapper) RevokeAccessToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AccessTokenIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeAccessToken(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetAgentConfigApplyStatus operation middleware
 func (siw *ServerInterfaceWrapper) GetAgentConfigApplyStatus(w http.ResponseWriter, r *http.Request) {
@@ -27390,6 +27903,127 @@ func (siw *ServerInterfaceWrapper) RevokeDevice(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeDevice(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExternalCreateThread operation middleware
+func (siw *ServerInterfaceWrapper) ExternalCreateThread(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExternalCreateThread(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExternalGetThread operation middleware
+func (siw *ServerInterfaceWrapper) ExternalGetThread(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExternalGetThread(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListExternalThreadMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListExternalThreadMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListExternalThreadMessagesParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListExternalThreadMessages(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostExternalThreadMessage operation middleware
+func (siw *ServerInterfaceWrapper) PostExternalThreadMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostExternalThreadMessage(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -36821,6 +37455,30 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/devices/{id}", wrapper.RevokeDevice)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/access-tokens", wrapper.ListAccessTokens)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/access-tokens", wrapper.CreateAccessToken)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/access-tokens/audit", wrapper.ListAccessTokenAudit)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/access-tokens/{id}", wrapper.RevokeAccessToken)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/external/threads", wrapper.ExternalCreateThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/external/threads/{id}", wrapper.ExternalGetThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/external/threads/{id}/messages", wrapper.ListExternalThreadMessages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/external/threads/{id}/messages", wrapper.PostExternalThreadMessage)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects", wrapper.ListProjects)

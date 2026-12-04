@@ -52,6 +52,20 @@ func requireWeb(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// requireTokenAdmin 是访问令牌管理接口（M38）的主体守卫：完整网页会话（不含 App 会话、恢复会话）放行，
+// allowAssistant 时另放行全局助手（D4）；设备令牌、访问令牌与其它主体一律 403。返回通过的主体。
+func requireTokenAdmin(w http.ResponseWriter, r *http.Request, allowAssistant bool) (auth.Principal, bool) {
+	p, ok := principal(w, r)
+	if !ok {
+		return auth.Principal{}, false
+	}
+	if p.Kind == auth.KindWeb && !p.Recovery && p.DeviceID == "" || allowAssistant && p.Kind == auth.KindAssistant {
+		return p, true
+	}
+	WriteError(w, http.StatusForbidden, "forbidden", "访问令牌只能在已登录的网页上管理")
+	return auth.Principal{}, false
+}
+
 // GetDevicePairing 返回待批准配对请求的发起方信息（只接受完整网页会话）。
 func (s *Server) GetDevicePairing(w http.ResponseWriter, r *http.Request, code string) {
 	if !requireWeb(w, r) {

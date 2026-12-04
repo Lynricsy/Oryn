@@ -60,6 +60,7 @@ const (
 	denyCredential = "its result is a credential that must not pass through a model; ask the owner to do it in Settings"
 	denyClient     = "belongs to one browser or app session"
 	denySSHFiles   = "work on SSH hosts through a thread: threads have the SSH tools and their approvals"
+	denyExternal   = "for external integrations holding an access token; use create_thread and the thread tools instead"
 )
 
 func denyNative(tool string) string { return "use " + tool + " instead" }
@@ -83,7 +84,7 @@ var apiDomains = []struct{ Name, Desc string }{
 	{"memory", "Engineering memory: settings, documents, search, mental models"},
 	{"owner-memory", "Your memory about the owner: topics, facts, sources, exclusions"},
 	{"notifications", "Notifications, notification channels and push subscriptions"},
-	{"settings", "Global language, identities and avatars, git identity, composer and selection actions, global agent configuration, secrets vault, devices, control-plane operating limits (read-only)"},
+	{"settings", "Global language, identities and avatars, git identity, composer and selection actions, global agent configuration, secrets vault, devices, access tokens, control-plane operating limits (read-only)"},
 	{"insights", "Search, usage and cost statistics, budget, the automation log, system status"},
 }
 
@@ -117,6 +118,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
+	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
+	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
 	set("threads", opDeny, deny(denyBinary("use read_thread_file on the copy in the thread's orb")), "getAttachmentContent")
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
@@ -333,6 +336,10 @@ func buildAPIPolicy() map[string]opPolicy {
 		"passwordReauth", "setPasswordBegin", "setPasswordFinish", "deletePassword")
 	// AI 数据共享同意（App Store 5.1.2(i)）只能由主人本人在界面上给出或撤回，助手只读
 	set("settings", opDeny, deny(denyHuman), "putAiDataConsent", "deleteAiDataConsent")
+	// M38 访问令牌：明文是凭据，只能由主人在设置页创建；助手可列出、看审计，吊销经确认卡（只会收紧权限，D4）
+	set("settings", opDeny, deny(denyCredential), "createAccessToken")
+	set("settings", opRead, none, "listAccessTokens", "listAccessTokenAudit")
+	set("settings", opConfirm, none, "revokeAccessToken")
 
 	// insights
 	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
