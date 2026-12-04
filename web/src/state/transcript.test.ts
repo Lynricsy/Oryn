@@ -1,10 +1,18 @@
 /** 转录项上的模型来源轨迹（M9.6 §7.3）与启动文件的跳过规则；流式批次只重算叠加层（WS1-03 / WT1-01）。 */
 import { describe, expect, it } from "vitest";
-import type { Entry } from "../api/client";
+import type { Entry, Thread, WsThreadSnapshot } from "../api/client";
 import { EMPTY_TRAIL } from "../lib/turn-role";
 import { buildViewReceipt, type ViewAnswer } from "../lib/view/answer";
 import type { JsonRecord, LiveMessage } from "./message-builder";
-import type { LiveTool, Notice } from "./thread-reducer";
+import {
+	applyEntries,
+	applySnapshot,
+	initialThreadState,
+	type LiveTool,
+	type Notice,
+	prependEntries,
+	type ThreadViewState,
+} from "./thread-reducer";
 import {
 	activeBranch,
 	buildTranscript,
@@ -163,6 +171,85 @@ describe("buildTranscript 的来源轨迹", () => {
 			["message", reply("一")],
 		]);
 		expect(messages(build(entries))[1]?.trail).toBe(EMPTY_TRAIL);
+	});
+});
+
+describe("尾部窗口的轨迹初值（M19 尾部订阅）", () => {
+	const TID = "T-window-trail";
+	/** 开头是 `head`，之后两问两答；只补发最后 4 条，窗口之前的来源轨迹条目随快照的 windowTrail 给出（同服务端）。 */
+	function windowed(head: [string, Record<string, unknown>][]) {
+		const all = chain("a.jsonl", [
+			...head,
+			["message", user("1")],
+			["message", reply("一")],
+			["message", user("2")],
+			["message", reply("二")],
+		]);
+		const cut = all.length - 4;
+		const before = all.slice(0, cut);
+		const snap: WsThreadSnapshot = {
+			type: "thread.snapshot",
+			threadId: TID,
+			thread: { id: TID } as Thread,
+			agent: { status: "none", pendingUi: [], subagents: [], live: [] },
+			lastSeq: all.at(-1)?.seq ?? 0,
+			transcriptRev: 0,
+			fullReplay: false,
+			windowStart: before.at(-1)?.seq ?? 0,
+			windowTrail: before.filter(
+				(e) => e.type === "model_change" || e.type === "custom",
+			),
+		};
+		let s = applySnapshot(initialThreadState(TID), snap);
+		s = applyEntries(s, { entries: all.slice(cut) });
+		return { s, before };
+	}
+	const replies = (s: ThreadViewState) =>
+		messages(buildTranscriptHistory(s).items).filter(
+			(m) => m.message.role === "assistant",
+		);
+
+	it("来源记录在窗口之前、窗口内只有普通消息：窗口内回合照样判出 role，翻到头后结果不变", () => {
+		const { s, before } = windowed([["custom", mare]]);
+		expect(replies(s).map((m) => m.trail?.record?.role)).toEqual([
+			"Mare",
+			"Mare",
+		]);
+		expect(buildTranscriptHistory(s).trail.record?.role).toBe("Mare");
+
+		const full = prependEntries(s, { entries: before, hasMore: false });
+		expect(full.startTrail).toBe(EMPTY_TRAIL);
+		expect(replies(full).map((m) => m.trail?.record?.role)).toEqual([
+			"Mare",
+			"Mare",
+		]);
+	});
+
+	it("窗口之前的记录已被未记录来源的 model_change 作废：仍回落", () => {
+		const { s } = windowed([
+			["custom", mare],
+			["model_change", { provider: "openai", modelId: "gpt-6.1-sol" }],
+		]);
+		expect(s.startTrail.tracked).toBe(true);
+		for (const m of replies(s)) expect(m.trail?.record).toBeUndefined();
+	});
+
+	it("向前翻页越过记录：初值按新起点重算，记录改由已加载的条目给出", () => {
+		const { s, before } = windowed([
+			["message", user("0")],
+			["custom", mare],
+		]);
+		// 只翻回记录本身（seq 2），起点前移到 1：初值里不再有记录
+		const paged = prependEntries(s, {
+			entries: before.slice(1),
+			hasMore: true,
+		});
+		expect(paged.windowStart).toBe(before[0]?.seq);
+		expect(paged.startTrail.record).toBeUndefined();
+		expect(replies(paged).map((m) => m.trail?.record?.role)).toEqual([
+			"Mare",
+			"Mare",
+		]);
 	});
 });
 

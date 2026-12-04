@@ -132,6 +132,25 @@ const fetchMock = vi.fn(
 				fetchedAt: 0,
 				stale: false,
 			});
+		// `#` 引用候选：每个项目只有一条 #7，网页 URL 指向各自的仓库
+		const refs = /^\/api\/v1\/projects\/([^/]+)\/github\/refs$/.exec(
+			url.pathname,
+		);
+		if (refs) {
+			const repo = refs[1] === "prj_a" ? "acme/widgets" : "acme/other";
+			return Response.json({
+				refs: [
+					{
+						number: 7,
+						kind: "issue",
+						title: "Login broken",
+						state: "open",
+						url: `https://github.com/${repo}/issues/7`,
+						updatedAt: 1,
+					},
+				],
+			});
+		}
 		return Response.json({ code: "not_found", message: "" }, { status: 404 });
 	},
 );
@@ -656,5 +675,46 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 		await waitFor(() =>
 			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(2),
 		);
+	});
+});
+
+describe("首页 # 引用", () => {
+	const bound = (id: string, name: string, repo: string) => ({
+		id,
+		name,
+		repoUrl: `https://github.com/${repo}`,
+		shallowClone: false,
+		createdAt: 1,
+		updatedAt: 1,
+		github: {
+			repoId: 1,
+			fullName: repo,
+			bound: true,
+			listen: { reviews: true, comments: true, ci: true },
+		},
+	});
+
+	it("选中的引用带上候选所在仓库：换到另一个项目再发送，仍指向原仓库", async () => {
+		projectList = [
+			bound("prj_a", "widgets", "acme/widgets"),
+			bound("prj_b", "other", "acme/other"),
+		];
+		renderHome();
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(await screen.findByRole("button", { name: /^widgets/ }));
+		fireEvent.change(prompt(), { target: { value: "看下#" } });
+		await screen.findByRole("option", { name: /#7/ });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		expect(prompt().value).toBe("看下issue://acme/widgets/7 ");
+		fireEvent.click(screen.getByRole("button", { name: /^widgets/ }));
+		fireEvent.click(await screen.findByRole("button", { name: /^other/ }));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1),
+		);
+		expect(posts[0]?.body).toMatchObject({
+			projectId: "prj_b",
+			prompt: expect.stringContaining("issue://acme/widgets/7"),
+		});
 	});
 });

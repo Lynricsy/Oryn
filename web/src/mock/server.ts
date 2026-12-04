@@ -682,19 +682,6 @@ export class MockServer {
 		threads: this.threads,
 		upsertThread: (t) => this.upsertThread(t),
 		projects: () => this.projects,
-		addAttachment: (name, mime, text) => {
-			const data = new Blob([text], { type: mime });
-			const meta: Schemas["Attachment"] = {
-				id: `att_${(this.idSeq++).toString(36).toUpperCase().padStart(26, "0")}`,
-				name,
-				mime,
-				size: data.size,
-				sha256: "0".repeat(64),
-				createdAt: Date.now(),
-			};
-			this.attachments.set(meta.id, { meta, data });
-			return meta;
-		},
 		startThread: (t, prompt) => {
 			this.addThread(t);
 			this.appendEntry(t.id, {
@@ -3756,6 +3743,18 @@ export class MockServer {
 						windowStart = (list[list.length - tail]?.seq ?? 1) - 1;
 					after = windowStart;
 				}
+				const leafEntryId = this.leafOf(threadId, list);
+				// 窗口之前活动分支上的来源轨迹条目（回合头 role 判定的轨迹初值）
+				const windowTrail =
+					windowStart > 0
+						? activeBranch(list, leafEntryId)
+								.flat()
+								.filter(
+									(e) =>
+										e.seq <= windowStart &&
+										(e.type === "model_change" || !!parseModelSource(e)),
+								)
+						: [];
 				const orb = t.orbId ? this.orbs.get(t.orbId) : undefined;
 				const last = list[list.length - 1];
 				socket.deliver({
@@ -3772,11 +3771,12 @@ export class MockServer {
 						live: this.liveFrames.get(threadId) ?? [],
 						composerPrediction: this.predictions.get(threadId),
 					},
-					leafEntryId: this.leafOf(threadId, list),
+					leafEntryId,
 					lastSeq: last?.seq ?? 0,
 					transcriptRev: 0,
 					fullReplay: false,
 					...(windowStart > 0 ? { windowStart } : {}),
+					...(windowTrail.length > 0 ? { windowTrail } : {}),
 				});
 				const rest = list.filter((e) => e.seq > after);
 				// 重放帧只在首次订阅时投递，续传（afterSeq>0）不重复

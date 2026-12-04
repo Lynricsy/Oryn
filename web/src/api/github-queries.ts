@@ -351,12 +351,3 @@ export function useGitHubRefs(projectId: string, q: string, enabled: boolean) {
 		staleTime: 15_000,
 	});
 }
-
-/** 把一个 issue / PR 渲染成 Markdown 附件（未绑定线程），供本条消息带上。 */
-export function attachGitHubRef(projectId: string, number: number) {
-	return unwrap(
-		api.POST("/api/v1/projects/{id}/github/refs/{number}/attachment", {
-			params: { path: { id: projectId, number } },
-		}),
-	);
-}

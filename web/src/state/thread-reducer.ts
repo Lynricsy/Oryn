@@ -20,6 +20,7 @@ import {
 	filterUnmatchedOptimistic,
 	type OptimisticAttachmentMeta,
 } from "../lib/queue-message";
+import { EMPTY_TRAIL, type SourceTrail, windowTrailAt } from "../lib/turn-role";
 import { viewAwaitCallId } from "../lib/view/answer";
 import type {
 	ExtensionUiRequest,
@@ -41,6 +42,8 @@ import {
 	type LiveMessage,
 	startLiveMessage,
 } from "./message-builder";
+
+const NO_ENTRIES: readonly Entry[] = Object.freeze([]);
 
 /** omp `RpcAgentEvent` 联合里的全部 33 种会话事件。 */
 export const SESSION_EVENT_TYPES = [
@@ -232,6 +235,13 @@ export interface ThreadViewState {
 	 * 经 REST `before` 向前翻页；0 = 没有开窗或已加载到最早一条。
 	 */
 	windowStart: number;
+	/**
+	 * 窗口之前活动分支上的来源轨迹条目（`thread.snapshot.windowTrail`）：向前翻页后按新的 `windowStart` 重新截取。
+	 * 没有开窗时为空。
+	 */
+	windowTrail: readonly Entry[];
+	/** 已加载条目之前的来源轨迹（`windowTrailAt(windowTrail, windowStart)`）：回合头 role 判定从它起步。 */
+	startTrail: SourceTrail;
 	leafEntryId?: string;
 	liveMessage: LiveMessage | null;
 	/**
@@ -313,7 +323,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		entries: [],
 		lastSeq: 0,
 		transcriptRev: null,
-		windowStart: 0,
+		...windowFields(0, NO_ENTRIES),
 		liveMessage: null,
 		landing: [],
 		rowKeys: {},
@@ -583,7 +593,21 @@ export function prependEntries(
 	let windowStart = 0;
 	if (page.hasMore && page.entries.length > 0)
 		windowStart = Math.min(...page.entries.map((e) => e.seq)) - 1;
-	return { ...next, windowStart };
+	return { ...next, ...windowFields(windowStart, s.windowTrail) };
+}
+
+/** 窗口三项：起点、窗口前的来源轨迹条目与由它们算出的轨迹初值；起点为 0 时一并清空。 */
+function windowFields(
+	windowStart: number,
+	windowTrail: readonly Entry[],
+): Pick<ThreadViewState, "windowStart" | "windowTrail" | "startTrail"> {
+	if (windowStart <= 0)
+		return { windowStart: 0, windowTrail: NO_ENTRIES, startTrail: EMPTY_TRAIL };
+	return {
+		windowStart,
+		windowTrail,
+		startTrail: windowTrailAt(windowTrail, windowStart),
+	};
 }
 
 /** `transcript.reset`：服务端重写了转录，丢弃本地条目，随后以 `afterSeq=0` 重新订阅。 */
@@ -596,7 +620,7 @@ export function applyTranscriptReset(
 		entries: [],
 		lastSeq: 0,
 		transcriptRev,
-		windowStart: 0,
+		...windowFields(0, NO_ENTRIES),
 		rowKeys: {},
 	};
 }
@@ -1329,7 +1353,15 @@ export function applySnapshot(
 		lastSeq: keepEntries ? s.lastSeq : 0,
 		transcriptRev: snap.transcriptRev,
 		// 服务端开窗时（只在从 seq 0 补发时）以它为准；续传沿用本地的窗口
-		windowStart: snap.windowStart || (keepEntries ? s.windowStart : 0),
+		...(snap.windowStart
+			? windowFields(snap.windowStart, snap.windowTrail ?? NO_ENTRIES)
+			: keepEntries
+				? {
+						windowStart: s.windowStart,
+						windowTrail: s.windowTrail,
+						startTrail: s.startTrail,
+					}
+				: windowFields(0, NO_ENTRIES)),
 		notices: s.notices,
 		noticeSeq: s.noticeSeq,
 		debug: s.debug,

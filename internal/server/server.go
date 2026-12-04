@@ -457,7 +457,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.GitHub = github.New(github.Config{
 		PublicURL: cfg.PublicURL, APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, Box: box, Changed: s.Hub.GitHubChanged,
 		HandOff: func(ctx context.Context, h schedule.HandOff) { s.Coord.PostToMain(ctx, h) },
-	}, s.Store, s.Threads, s.Notify, s.Attachments)
+	}, s.Store, s.Threads, s.Notify)
 	s.Threads.SetGitHub(s.GitHub)
 	// orb 的 setup 计划与出站代理：工作 orb 下发 gh 登录名、提交身份，出站代理注入身份槽位的 OAuth 令牌
 	setup.GitHub = s.GitHub

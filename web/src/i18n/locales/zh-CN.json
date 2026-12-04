@@ -322,7 +322,7 @@
 		"commands": "命令",
 		"refs": {
 			"label": "GitHub issue 与 PR",
-			"hint": "↑↓ 选择 · Enter 作为附件加入 · Esc 关闭",
+			"hint": "↑↓ 选择 · Enter 插入引用 · Esc 关闭",
 			"loading": "正在搜索…",
 			"empty": "没有匹配的 issue 或 PR",
 			"state": {

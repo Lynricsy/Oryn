@@ -5917,26 +5917,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{id}/github/refs/{number}/attachment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectIdPath"];
-                number: components["parameters"]["GitHubNumberPath"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定） */
-        post: operations["attachGitHubRef"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/threads/{id}/github/pulls/{number}": {
         parameters: {
             query?: {
@@ -12846,6 +12826,12 @@ export interface components {
              *     省略或 0 = 没有开窗
              */
             windowStart?: number;
+            /**
+             * @description 开窗时窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，不带 `ts`）：
+             *     客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为回合头 role 判定的轨迹初值（M9.6）；向前翻页后按新的
+             *     `windowStart` 重新截取。没有开窗或没有这类条目时省略
+             */
+            windowTrail?: components["schemas"]["Entry"][];
         };
         WsServerEntries: {
             /**
@@ -24127,30 +24113,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitHubRefList"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    attachGitHubRef: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectIdPath"];
-                number: components["parameters"]["GitHubNumberPath"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 已保存的附件 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Attachment"];
                 };
             };
             default: components["responses"]["Error"];

@@ -15428,6 +15428,11 @@ type WsServerThreadSnapshot struct {
 	// WindowStart 带 `tail` 订阅时补发窗口的起点（M19）：只补发 `seq > windowStart` 的条目，更早的经 REST `before` 翻页；
 	// 省略或 0 = 没有开窗
 	WindowStart *int64 `json:"windowStart,omitempty"`
+
+	// WindowTrail 开窗时窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，不带 `ts`）：
+	// 客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为回合头 role 判定的轨迹初值（M9.6）；向前翻页后按新的
+	// `windowStart` 重新截取。没有开窗或没有这类条目时省略
+	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
 // WsServerThreadSnapshotType defines model for WsServerThreadSnapshot.Type.
@@ -20517,9 +20522,6 @@ type ServerInterface interface {
 	// ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 	// (GET /api/v1/projects/{id}/github/refs)
 	ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams)
-	// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-	// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-	AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath)
 	// ListGitHubTriggers 项目的 GitHub 触发规则
 	// (GET /api/v1/projects/{id}/github/triggers)
 	ListGitHubTriggers(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -22620,12 +22622,6 @@ func (_ Unimplemented) ImportProjectAgentConfig(w http.ResponseWriter, r *http.R
 // ListGitHubRefs 输入框 `#` 引用的 issue / PR 候选（项目未绑定 → 409 `github_not_bound`）
 // (GET /api/v1/projects/{id}/github/refs)
 func (_ Unimplemented) ListGitHubRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListGitHubRefsParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// AttachGitHubRef 把 issue / PR（含评论）渲染成 Markdown 附件（未绑定线程，随消息绑定）
-// (POST /api/v1/projects/{id}/github/refs/{number}/attachment)
-func (_ Unimplemented) AttachGitHubRef(w http.ResponseWriter, r *http.Request, id ProjectIDPath, number GitHubNumberPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -31402,41 +31398,6 @@ func (siw *ServerInterfaceWrapper) ListGitHubRefs(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// AttachGitHubRef operation middleware
-func (siw *ServerInterfaceWrapper) AttachGitHubRef(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id ProjectIDPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "number" -------------
-	var number GitHubNumberPath
-
-	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AttachGitHubRef(w, r, id, number)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ListGitHubTriggers operation middleware
 func (siw *ServerInterfaceWrapper) ListGitHubTriggers(w http.ResponseWriter, r *http.Request) {
 
@@ -37634,9 +37595,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/github/refs", wrapper.ListGitHubRefs)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/projects/{id}/github/refs/{number}/attachment", wrapper.AttachGitHubRef)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.DeleteThreadPull)
