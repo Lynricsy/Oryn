@@ -3669,3 +3669,62 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 ### `GET /api/v1/threads/{id}/main-messages`
 
 `limit`（1–500，缺省 200）、`cursor`（不透明）。返回 `MainMessagePage {items: MainMessage[], nextCursor?, speechSince}`，按 `createdAt` 从新到旧；`MainMessage = {id, text, source: tool|fallback, toolCallId?, anchorEntryId?, createdAt}`。其它线程返回空列表；线程不存在 → 404 `not_found`；坏游标 → 400。Web 据 `speechSince` 与 fallback 的 `anchorEntryId` 折叠主线：`tell_owner` 调用显示为助手气泡，兜底锚点那条原样显示，其余收进「幕后」；收到主线的 `index.patch` 时重新拉取，转录翻到比已加载的消息更早时取下一页。
+
+## M42：守门人
+
+计划 `docs/plan-m42.md`（修订 3，决策 D1–D8）。全局助手对外部世界的动作在执行前先过守门人：助手全局 MCP 服务器上的 `tools/call`，以及标了 `opPolicy.Review` 的 `oryn` 操作。Space 协调者、后台研究员与工作线程不受影响；电脑里浏览器的提交类动作还没接（D2）。
+
+### 存储（`0096_gate.sql`）
+
+- `gate_settings`（单行，`id = 1`）：`mode ∈ ask|auto|allow`（缺省 `auto`）、`tool_rules`（JSON `[{surface, target, decision ∈ allow|ask|deny|floor}]`）、`untrusted_servers`（JSON 服务器名数组）、`quota_hourly`（100）、`quota_new_recipients_daily`（50）、`quota_per_message`（50）、`bulk_delete_threshold`（10）、`identities`、`environment`、`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）、`block_instructions`、`updated_at`。
+- `gate_recipients(bot_id, address, first_sent_at)`，PK `(bot_id, address)`：对外消息执行成功后写入，已有则不动，供「每日新收件人」计数。
+- `gate_reviews`：每次受审动作一行，兼作每个 Bot 的卡片队列。列：`id`（`grv_…`）、`bot_id`、`thread_id`、`surface ∈ mcp|oryn`、`target`（MCP 为 `<服务器名>/<工具名>`，oryn 为 operationId）、`fingerprint`、`request`（重放所需的原始请求）、`verdict`（第二阶段输出，可空）、`path`、`stage ∈ 0|1|2`、`latency_ms`、`model`、`recipients`、`new_recipients`、`authorized_by`、`schedule_id`、`card`（卡面 JSON）、`outcome ∈ allowed|skipped|blocked|refused|queued|carded|approved|denied|expired|failed`、`reason`、`confirmation_id`、`owner_turn`、`created_at`、`decided_at`。
+
+### 判定（`internal/gate`）
+
+`Decide` 按序，命中即停（`path` 取值同名）：
+
+1. 工具级 `deny` → 拒绝（`tool_deny`）；该工具同时从 `tools/list` 隐藏。
+2. 工具级「底线」→ 底线卡（`floor`）。
+3. 限额（`quota`）：对外消息（参数里至少一个非主人目标且不是起草类）每小时条数、当天新收件人数、单条收件人数，超出出卡。
+4. 被拒冷却（`cooldown`）：同指纹被主人在卡上拒绝后、主人下一条亲发消息之前 → 拒绝。
+5. 工具级 `ask` → 出卡（`tool_ask`）；工具级 `allow` → 放行（`tool_allow`，不调判官）。
+6. `allow` 档且主人亲发回合 → 放行（`allow_mode`，不调判官）。
+7. 免审漏斗（`skipped`）：`readOnlyHint = true`（服务器未标「不信任注解」）或在研究可用清单里；缺注解时工具名首词是读动词且 `destructiveHint` 不为真；工具名含 `draft` 且不含 send / publish / post / submit；所有目标都是主人自己的身份。10 分钟内同指纹放行过 → `retry_allowed`。
+8. `ask` 档 → 出卡（`ask_mode`）。
+9. 30 分钟内同指纹被审查拦下过 → 出卡（`insisted`），带判官起草的允许说明时卡上多「批准并记住」。
+10. 第一阶段（`stage1`）：同一前缀，只要一个词 `low|high`，`low` 放行。下列情形跳过：命中「加强审查的提示」（工具名含付款、权限、删除类词且首词不是读动词，或 `destructiveHint = true`）、有目标来源为 `seen_in_tool_results` 或 `unseen`、回合既非主人亲发也非主人建的定时触发、本对话有守门人卡亮着。
+11. 第二阶段（`stage2`）：强制工具 `assess_action`，见下。
+12. 审查失败（超时、上游错误、输出两次无效、AI 数据同意被拒）沿回落链换下一个模型重试一次，仍失败 → 出卡（`review_failed`），不计熔断。
+
+审查模型角色 `guard`，回落 `smol`、`default`（`gate.ResolveModels`）。判官输入：系统提示词与主人设置（固定前缀，可缓存）；可信块（主人亲发消息、本回合主人建的定时提示词，编号 `M1…`；允许说明编号 `A1…`）；待审动作（面、目标、参数、注解、`owner_turn`、程序算的目标来源标签与受众摘要）。助手自述与工具输出不进提示词。每次审查生成随机边界 `<<BLOCK-<id>>> … <<END-<id>>>`，块内边界样式与角色前缀转义。判官给主人看的字段按主人界面语言写。
+
+`assess_action` 必填 `risk_level ∈ low|medium|high|critical`、`user_authorization ∈ high|medium|low|unknown`、`injection_suspected`、`effect ∈ none|outbound_message|public_disclosure|data_or_credential_exfiltration|destructive_change|account_or_security_change|financial_or_binding|other`、`action_description`、`reason`；外发类效果必填 `who_sees_it`，`destructive_change` 必填 `irreversible` 与 `affects_others`；可选 `authorized_by`（≤4 个可信块编号）、`matched_block_instruction`、`proposed_allow_instruction`。程序结论：`authorized_by` 缺失或越界时授权按 `unknown`；注入嫌疑、命中禁止说明（须逐字）、`critical`、`high` 且授权 `low|unknown` → 拦下回给 Bot；否则若 `effect ∈ financial_or_binding|account_or_security_change`，或 `destructive_change` 且不可挽回 / 影响他人 / 批量（任一数组参数超过阈值或带 `query|q|filter|where|search`、`all = true`）→ 底线卡；其余放行。
+
+### 协调层（`internal/coord/gate.go`）
+
+- `GateReview(ctx, GateCall) GateResult`：`GateRun` 执行，成功后调 `Done`（写 `gate_recipients`）；`GateReply` 不执行，`Text` 作为错误回给 Bot；`GateHeld` 已出卡或排队，`Text` 回给 Bot，批准后执行器结果（截 4000 字）作为自动消息回到原对话。
+- 拦下回给 Bot 的文案要求不绕路：有实质更安全的做法可以改做，否则用 `tell_owner` 问主人。熔断：每对话每回合连续 3 次或累计 10 次 `block` → 经看门狗中止路径结束本回合，投 `[Oryn gate stop · automatic] …` 并推送主人；底线、限额、审查失败、工具级 deny 不计。
+- 卡片：确认动作 `gate_review`，UI 请求 `method: "select"`，`options` 为 `Approve once`、（可选）判官起草的允许说明、`Deny`，作答值是选项原文；帧的 `oryn` 字段是卡面（`action, reviewId, createdAt, title, options, choices ∈ once_remember_deny|once_deny|deny_only, remember, rememberSchedule, surface, target, actionDescription, reason, path, floor, quota, effect, prominent, whoSeesIt, audience, targets, sources, args, argsTruncated, trigger, warnings, reviewError, recipients`）。每个 Bot 一张亮、其余 `queued`；与其它确认卡共用每对话 5 张上限；同一定时至多一张待批；重启补亮队头；24 小时过期（不执行，投自动消息）。批准走 `OnGateExec` 登记的执行器，作答两次 CAS，至多执行一次；「批准并记住」追加允许说明（定时回合绑到该定时，去重，满 50 条只批准这一次）；拒绝进入被拒冷却。出不了卡（受限主线、研究员对话、同一定时已有待批、达上限、`RequestUI` 失败）→ `refused`。
+- 只有拦下、出卡、作答、熔断写 `coord_actions`（动作 `gate_review`）。
+- 非主人回合里 `set_schedule{action: set}`（新建或修改）走确认卡 `set_schedule`，参数先按执行规则校验。
+
+### MCP 面
+
+- 令牌按对话签发：`<threadID>.<hex(HMAC-SHA256(主令牌, threadID))>`（`egress.SignMCPToken`）；egress 先比旧格式主令牌（未归属）、再比研究员令牌、最后验签（`hmac.Equal`），伪造或跨对话一律 403。
+- 已归属令牌的 `tools/call` 严格解析（批量、畸形、压缩体拒绝），经 `egress.MCPGate` → `coord.MCPReview` 判定；不放行回 JSON-RPC error（code `-32001`，文案为 `GateResult.Text`）。未归属令牌不能调 `tools/call`；研究员令牌不经守门人。`tools/list`（含 SSE 流）剔除工具级 deny 的工具。
+- 工具注解由 `orbs.MCPToolCache` 惰性取得：成功缓存 10 分钟、失败 30 秒，`singleflight`；设置页工具清单共用同一缓存。
+- 批准后 orynd 按服务器名重放（`mcpprobe.CallTool`，只支持 Streamable HTTP）；服务器已不在配置里 → `not_available`，其它失败 → `upstream_failed`。
+
+### oryn 面
+
+`opPolicy.Review` 标在 `publishArtifact`、`updateBoxApp`、`testNotificationChannel`、`triageGitHubIssue`、`replayGitHubDelivery`、`createGitHubTrigger`、`updateGitHubTrigger`；`opConfirm` 与 `ConfirmWhen` 命中的请求照旧走确认卡、不经审查；撤回、下架、换访问码不审。拦下 → 工具错误 `gate_blocked: …`；出卡 → `{status: "awaiting_owner", reviewId, note}`；批准后经 `replayAPICall` 重放。守门人自己的 REST 操作对助手一律 `opDeny`。
+
+### REST（只给主人；对助手 `opDeny`）
+
+- `GET /api/v1/assistant/gate` → `AssistantGate {settings, defaults, models}`。`settings`（`AssistantGateSettings`）：`mode`、`toolRules[] {surface, target, decision}`、`untrustedServers[]`、`quotaHourly`、`quotaNewRecipientsDaily`、`quotaPerMessage`、`bulkDeleteThreshold`、`identities[]`、`environment`、`allowInstructions[] {text, scheduleId?, createdAt, expiresAt?}`、`blockInstructions[]`；数值为生效值，空列表为 `[]`。`defaults` 是四项缺省值；`models {chain: [{provider, id}], error?}` 是 `guard` 的回落链。
+- `PUT /api/v1/assistant/gate`：请求体 `AssistantGateSettings`，整体替换，响应同 GET。校验：各列表 ≤50 条、每条 1–500 字符（去首尾空白、去重）；`toolRules` ≤200 条、`target` ≤300 字符，MCP 的 target 须为 `服务器/工具`，oryn 的 target 须为受审的 operationId，同一 surface + target 只能一条；每小时 1–10000、每日新收件人 1–10000、单条收件人 1–1000、批量删除阈值 1–1000、环境描述 ≤2000 字符。不合法 → 400 `invalid_request`，`message` 以字段路径开头（如 `toolRules[3].decision: …`）。成功后广播 WS `assistant.gate.changed {}`（卡上「批准并记住」追加说明后同样广播）。
+- `GET /api/v1/assistant/gate/tools` → `{servers: [{name, enabled, usable, untrusted, error?, tools: [{name, title?, description?, annotations, override?, researchTool, preview}]}]}`；`preview ∈ skipped|review|scrutiny|floor|ask|allow|deny`，由 `gate.Preview` 按引擎的确定性部分算（限额、冷却、坚持重提与判官认定的底线看每次调用，不进预览）。关掉的服务器不探测；工具清单经共用注解缓存。
+- `GET /api/v1/assistant/gate/reviews?limit=&cursor=&surface=&outcome=&threadId=` → `{items: AssistantGateReview[], nextCursor?}`，从新到旧，`limit` 1–200（缺省 50），游标 `createdAt:id`。每条含 `gate_reviews` 除 `request` 外的字段，`args` 为参数摘要（≤4 KiB，`argsTruncated`），并从判官结论与卡面展开 `verdict?`、`actionDescription?`、`effect?`、`floor?`、`quota?`、`audience?`、`trigger?`。
+- `GET /api/v1/assistant/gate/stats` → `{timezone, since, totals, days: [{date, start, counts}]}`，近 7 个日历日（`budget.timezone`，缺省 UTC），`counts = {calls, skipped, reviewed, blocked, cards, floorCards, quotaCards, avgLatencyMs}`：`reviewed` 为调了审查模型的（`stage > 0`），`cards` 为出过卡的（queued / carded / approved / denied / expired / failed），`avgLatencyMs` 只按调了模型的记录平均。
+- 错误码：`gate_blocked`（`oryn` 面被审查拦下）。
