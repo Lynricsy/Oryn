@@ -769,8 +769,8 @@ orb 镜像带一块常驻的 X11 桌面（Xvnc `:1` + openbox），Chromium 由 
 |---|---|---|---|
 |`GET /api/v1/browser-profiles`|`listBrowserProfiles`|—|`BrowserProfileList`（按 `name`）|
 |`POST /api/v1/browser-profiles`|`createBrowserProfile`|`BrowserProfileCreate{name, avatarColor?}`|`201 BrowserProfile`|
-|`PATCH /api/v1/browser-profiles/{id}`|`updateBrowserProfile`|`BrowserProfilePatch{name?, avatarColor?, agentSelectable?, proxyId?}`（至少一个字段，各自独立更新；`avatarColor` 空串 = 改回自动，`proxyId` 空串 = 解除绑定）|`BrowserProfile`；颜色非法 → 400 `invalid_request`；`proxyId` 指向的代理不存在 → 404 `proxy_not_found`。`proxyId` 变化时对绑定该 Profile 的每台 orb 重新下发出口（「M36」）|
-|`DELETE /api/v1/browser-profiles/{id}`|`deleteBrowserProfile`|—|`204`；被独占持有 → `409 ProfileInUseConflict`；成功后清空引用它的项目默认值、删除归档目录；只读使用者的绑定被清空，它们的出口随之退回临时覆盖或直连|
+|`PATCH /api/v1/browser-profiles/{id}`|`updateBrowserProfile`|`BrowserProfilePatch{name?, avatarColor?, agentSelectable?, proxyId?}`（至少一个字段，各自独立更新；`avatarColor` 空串 = 改回自动，`proxyId` 空串 = 解除绑定）|`BrowserProfile`；颜色非法 → 400 `invalid_request`；`proxyId` 指向的代理不存在 → 404 `proxy_not_found`（在写事务里复核，与删除代理同一把写锁）。`proxyId` 真的变了才对绑定该 Profile 的每台 orb 重新下发出口（「M36」）|
+|`DELETE /api/v1/browser-profiles/{id}`|`deleteBrowserProfile`|—|`204`；被独占持有 → `409 ProfileInUseConflict`；成功后清空引用它的项目默认值、删除归档目录；删除前绑定它的其它 orb（只读使用者，以及没持有租约的独占绑定）的绑定被清空，逐台重新下发出口，出口随之退回临时覆盖或直连|
 |`PUT /api/v1/orbs/{id}/desktop/profile`|`setOrbDesktopProfile`|`OrbDesktopProfilePut{profileId, profileMode?}`（空串 = 解除）|`Orb`；`409 ProfileInUseConflict`|
 |`POST /api/v1/orbs/{id}/desktop/profile/save`|`saveOrbDesktopProfile`|—|`BrowserProfile`|
 |`POST /api/v1/orbs/{id}/desktop/browser/start`|`startOrbBrowser`|—|`Orb`|
@@ -978,12 +978,12 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
 
 ### 转发器（orbd）
 
-- **监听**：`127.0.0.1:7824`（`ORYN_BROWSER_PROXY_ADDR` 可改，测试用 `127.0.0.1:0`），只在普通 orb 上运行（协调宿主、runner、沙箱没有），不依赖桌面是否启用。监听失败只记警告、不上报 `browser-proxy`；这时策略指向一个没人监听的端口，读策略的 Chromium 都连不上网（失败关闭）。该端口是保留端口：`portal` 流回 `forbidden_port`，声明它的服务 `failed`。
+- **监听**：`127.0.0.1:7824`（`ORYN_BROWSER_PROXY_ADDR` 可改，测试用 `127.0.0.1:0`）。普通 orb、助手的电脑与 box 的 orbd 都运行它（协调宿主、runner、沙箱没有），不依赖桌面是否启用。监听失败只记警告、不上报 `browser-proxy`；这时策略指向一个没人监听的端口，读策略的 Chromium 都连不上网（失败关闭）。该端口是保留端口：`portal` 流回 `forbidden_port`，声明它的服务 `failed`。
 - **请求**：`CONNECT host:port` → 回 `200 Connection established` 后双向转发（先把已预读的字节写给上游）；`http://` absolute-form → 反向代理（`Proxy: nil`，去掉 `Proxy-Connection` 与逐跳头，不加 `X-Forwarded-*`）；origin-form 与 `https://` absolute-form → 400。读请求头上限 30s。https、`ws://`、`wss://` 都走 CONNECT，目标是主机名，Chromium 不在本地解析经代理的目标。
 - **模式**（`OrbDesktopProxyMode`）：
   - `unconfigured`：收到第一条 `desktop.proxy` 之前。桌面 Chromium 的连接一律 503，头 `X-Oryn-Proxy-Error: proxy_unconfigured`。
   - `direct`：`net.Dialer` 直拨目标（15s），DNS 由 orb 的解析器负责。拨号失败回 502 / 504，不带 `X-Oryn-Proxy-Error`。
-  - `proxy`：至多等 link 10s（否则 `link_down`），开一条 `browser_proxy` 流，读应答行至多 25s。失败回 502（超时 504，隧道额度不足 503），带 `X-Oryn-Proxy-Error: <code>`；**从不改走直连**。
+  - `proxy`：至多等 link 10s（否则 `link_down`），开一条 `browser_proxy` 流（至多 10s），读应答行至多 25s（超时 504 `proxy_unreachable`）。`ok=false` 时按应答行的 `code` 回：`tunnel_limit` 503，其余 502；都带 `X-Oryn-Proxy-Error: <code>`。**从不改走直连**。
 - **来源归属**（只代理桌面 Chromium）：接受连接时就开始判定（与读请求头并行），同一连接上的请求共用结果。用 `NETLINK_SOCK_DIAG` 按四元组查到客户端 socket 的 inode（不可用时退回读 `/proc/net/tcp{,6}`），再看持有它的进程：
   - 在桌面浏览器的进程组里（组号等于浏览器 pid；先查网络服务进程）→ `desktop`，按当前模式处理；
   - 找到持有者且确认不在该进程组 → `other`，一律直连，与所选出口无关，切换出口时也不断开；
@@ -991,24 +991,24 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
 
   归属只决定由谁出口，不是隔离边界：orb 里有 root 的进程能伪装来源。
 - **切换**：`desktop.proxy` 的 `(mode, proxyName)` 变化时代数加一、清掉 `error`，关闭按旧配置建立的、跟随出口的全部连接（隧道与 http 上游连接）；只换 `source` 时只上报、不断开。拨号期间换了出口的连接作废，回 502 `proxy_switched`。浏览器不重启：空闲的 keep-alive 与 HTTP/2 会话下次请求时经新出口重建，进行中的请求失败，WebSocket 断开由页面重连，下载中断（服务端支持 Range 时可续传）。
-- **错误上报**：代理模式下拨号失败时记 `error{code, message, at}`，下一条跟随出口的连接成功、或出口配置变化时清除。只在错误出现、消失或换码时触发一次 `desktop.state`。
+- **错误上报**：代理模式下拨号失败时记 `error{code, message, at}`，下一条跟随出口的连接成功、或出口配置变化时清除。`target_denied`、`invalid_target`、`proxy_off` 不记（只是单个目标被拒或配置过时，不是出口故障）。只在错误出现、消失或换码时触发一次 `desktop.state`。
 
 ### link
 
 |项|规格位置|语义|
 |---|---|---|
-|hello `browser-proxy`|`LinkCtlHelloParams.features`|转发器在监听、认识 `desktop.proxy`，且策略文件满足：`ProxyMode = fixed_servers`、`ProxyServer` 的端口等于实际监听端口、`QuicAllowed = false`、`WebRtcIPHandling = disable_non_proxied_udp`。只由普通 orbd 上报，不论是否启用桌面。旧镜像与 process provider 宿主机上的 orbd 不上报：桌面 Chromium 实际直连，`OrbDesktop.proxy.supported = false`|
-|`desktop.proxy`|`LinkCtlDesktopProxyParams{mode: direct\|proxy, proxyName?, source: override\|profile\|default}` → `LinkCtlOkResult`|orynd→orbd 请求（10s），只发给 hello 含 `browser-proxy` 的 orb（否则 `ErrOrbdOutdated`）。hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，所以 setup 脚本运行之前出口已经定好；有效配置算不出来时不下发，转发器停在 `unconfigured` 并记警告。之后有效配置变化时再下发。`proxyName` 只用于展示与判断是否切换，地址与凭据永不进 orb；代理已不存在时省略。不认识的 `mode` / `source` → `invalid_params`；runner `not_supported`，协调宿主与沙箱 `unknown_method`。只实现了直连的 orbd 收到 `mode=proxy` 时转为 `unconfigured` 并回 `invalid_params`|
-|`desktop.state.proxy`|`OrbDesktopProxyState{mode, proxyName?, source?, error?: OrbDesktopProxyError{code, message, at}, unknownConns?}`|随 `desktop.state` 上报（`mode`、`proxyName`、`source` 或错误码变化时立即发送；`unknownConns` 只随其它变化一起带出），也随 orb 内 `desktop.status` 带出。控制面存进 `orb_desktops.proxy_state`（JSON）。转发器没在运行时省略|
-|`browser_proxy` 流|`LinkStreamBrowserProxy{t: "browser_proxy", target}`|**由 orbd 打开**，代理模式下每条隧道或 http 上游连接一条；`target` 为 `host:port`，主机名原样交给上游代理解析。orynd 回一行 `{"ok":true}` 或 `{"ok":false,"code":…,"message":…}` + `\n`，`ok=true` 之后是与目标之间的原始字节，空闲 `browser_proxy.tunnel_idle` 后回收。拒绝码见下文「流的校验」|
-|`desktop.profile.list`|`LinkCtlProfileListParams{threadId}` → `LinkCtlProfileListResult{profiles: [{name, current, mode?, inUse, siteCount?, proxyName?}]}`|orbd→orynd 请求，由 `oryn profile ls` 经 `orbd.sock` 方法 `profile.list` 转来。只列开了 `agentSelectable` 的 Profile，加上本 orb 当前绑定的那个（即使没开）；`inUse` = 被另一台 orb 独占；不带任何持有方信息。按名字排序|
-|`desktop.profile.use`|`LinkCtlProfileUseParams{threadId, name, readonly?}` → `LinkCtlProfileUseResult{profile?: {name, mode}, browser, proxy?}`|orbd→orynd 请求，由 `oryn profile use <名称> [--readonly]` / `oryn profile none`（`name` 为空串）经 `orbd.sock` 方法 `profile.use` 转来，orbd 的转发上限 4 分钟。规则见下文「orb 内换用 Profile」。`proxy` 是当前出口的一行描述，同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `|
+|hello `browser-proxy`|`LinkCtlHelloParams.features`|转发器在监听、认识 `desktop.proxy`，且策略文件满足：`ProxyMode = fixed_servers`、`ProxyServer` 的端口等于实际监听端口、`QuicAllowed = false`、`WebRtcIPHandling = disable_non_proxied_udp`。普通 orb、助手的电脑与 box 的 orbd 上报，不论是否启用桌面。旧镜像与 process provider 宿主机上的 orbd 不上报：桌面 Chromium 实际直连，`OrbDesktop.proxy.supported = false`|
+|`desktop.proxy`|`LinkCtlDesktopProxyParams{mode: direct\|proxy, proxyName?, source: override\|profile\|default}` → `LinkCtlOkResult`|orynd→orbd 请求（10s），只发给 hello 含 `browser-proxy` 的 orb（runner、沙箱、协调宿主除外；否则 `ErrOrbdOutdated`）。hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，所以 setup 脚本运行之前出口已经定好：普通 orb 按有效出口，算不出来时不下发，转发器停在 `unconfigured` 并记警告；助手的电脑与 box 不能选出口，固定下发直连（`source = default`）。之后有效配置变化时再下发。`proxyName` 只用于展示与判断是否切换，地址与凭据永不进 orb；代理已不存在时省略。不认识的 `mode` / `source` → `invalid_params`；runner `not_supported`，协调宿主与沙箱 `unknown_method`。S3 阶段的 orbd（只实现了直连）收到 `mode=proxy` 时转为 `unconfigured` 并回 `invalid_params`|
+|`desktop.state.proxy`|`OrbDesktopProxyState{mode, proxyName?, source?, error?: OrbDesktopProxyError{code, message, at}, unknownConns?}`|随 `desktop.state` 上报（`mode`、`proxyName`、`source` 或错误码变化时立即发送；`unknownConns` 只随其它变化一起带出），也随 orb 内 `desktop.status` 带出。转发器没在运行时省略。控制面只在当前 link 的 hello 含 `browser-proxy` 时把它写进 `orb_desktops.proxy_state`（JSON），否则写 NULL；这一列非 NULL 即 `OrbDesktop.proxy.supported`（冻结后保留最后一次）。只由 `desktop.state` 通知写入，HTTP 回包不覆盖|
+|`browser_proxy` 流|`LinkStreamBrowserProxy{t: "browser_proxy", target}`|**由 orbd 打开**，代理模式下每条隧道或 http 上游连接一条；`target` 为 `host:port`（≤300 字节，IPv6 带方括号），主机名原样交给上游代理解析。orynd 回一行 `LinkBrowserProxyReply`：`{"ok":true}` 或 `{"ok":false,"code":…,"message":…}` + `\n`，`ok=true` 之后是与目标之间的原始字节，空闲 `browser_proxy.tunnel_idle` 后回收。拒绝码见下文「流的校验」|
+|`desktop.profile.list`|`LinkCtlProfileListParams{threadId}` → `LinkCtlProfileListResult{profiles: [{name, current, mode?, inUse, siteCount?, proxyName?}]}`|orbd→orynd 请求，由 `oryn profile ls` 经 `orbd.sock` 方法 `profile.list` 转来。只列开了 `agentSelectable` 的 Profile，加上本 orb 当前绑定的那个（即使没开）；`inUse` = 被另一台 orb 独占；`proxyName` = 该 Profile 绑定的代理名（不绑定时省略）；不带任何持有方信息。按名字排序|
+|`desktop.profile.use`|`LinkCtlProfileUseParams{threadId, name, readonly?}` → `LinkCtlProfileUseResult{profile?: {name, mode}, browser, proxy?}`|orbd→orynd 请求，由 `oryn profile use <名称> [--readonly]` / `oryn profile none`（`name` 为空串）经 `orbd.sock` 方法 `profile.use` 转来，orbd 的转发上限 4 分钟。规则见下文「orb 内换用 Profile」。`proxy` 取 orbd 浏览器启动回包里转发器的实际状态（换绑定时出口已重新下发并等到确认），格式由 `orbsock.ProxyLine` 统一，即 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `；orbd 没有转发器时为 `unsupported`|
 
 `desktop.profile.list` / `desktop.profile.use` 不在 runner 的放行表里，runner 的 link 回 `runner_unsupported`；`runner.sock` 也不提供 `profile.list` / `profile.use`。
 
 ### 有效出口（控制面）
 
-`internal/browserproxy` 的 `Effective(orbID)` 按优先级「线程临时覆盖 > Profile 绑定 > 直连」计算：
+有效出口由 `orbs.ResolveDesktopProxy` 计算（`OrbDesktop.proxy` 的视图与 `internal/browserproxy` 的 `Effective` 都用它，只有一处实现），优先级「线程临时覆盖 > Profile 绑定 > 直连」：
 
 1. `orb_desktops.proxy_override` 不为 NULL：空串 = 直连，`bpx_…` = 该代理；`source = override`。
 2. 否则看 `orb_desktops.profile_id` 所绑 Profile 的 `proxy_id`：有值就用它；`source = profile`。
@@ -1016,11 +1016,11 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
 
 临时覆盖按 orb 存（桌面与 Profile 绑定都按 orb，同一台 orb 上的线程共用）：只有主人改回「跟随 Profile」或 orb 删除时才清掉，切换 Profile 不清。覆盖或绑定指向的代理已不存在时（删除被 409 挡住，理论上不会发生）按 `proxy` 下发但不带代理名，orynd 对流回 `proxy_missing`，失败关闭。
 
-**下发**：`Apply(orbID)` 算出有效配置，发 `desktop.proxy`，同时关掉控制面这边该 orb 的全部隧道。orb 不在线时只记日志，下次 hello 时补上。触发时机：
+**下发**：`Apply(orbID)` 先关掉控制面这边该 orb 的全部隧道，再算出有效配置、发 `desktop.proxy`，随后刷新桌面镜像。orb 不在线或 orbd 不支持时只记日志，下次 hello 时补上；助手的电脑与 box 跳过（它们固定直连）。触发时机：
 
 - `setOrbDesktopProxy`；
 - `updateBrowserProfile` 改了 `proxyId`：对绑定该 Profile 的每台未删除 orb；
-- 绑定变化：`setOrbDesktopProfile`、`oryn profile use|none` 成功之后，以及 `deleteBrowserProfile` 清空了只读使用者的绑定之后；
+- 绑定变化：`setOrbDesktopProfile`、`oryn profile use|none` 写了新绑定之后（装载之前）；`deleteBrowserProfile` 对删除前绑定该 Profile 的全部 orb（只读使用者，以及没持有租约的独占绑定）；
 - `updateBrowserProxy`：对用到该代理的每台 orb（临时覆盖指向它，或没有覆盖而所绑 Profile 指向它）。
 
 **切换窗口**：从写库到 orbd 确认之间，新连接仍按旧出口。从代理切到直连时 orynd 立即对新流回 `proxy_off`（失败关闭）；从直连切到代理时，orbd 确认之前仍会直连，这是唯一会失败开放的窗口，所以 `setOrbDesktopProxy` 等 orbd 确认后才返回，界面在 `applied = false` 时显示「生效中」。
@@ -1029,12 +1029,12 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
 
 orynd 的 `ServeStream` 按顺序检查，失败时回 `ok=false` 的应答行：
 
-1. orb 不是普通 orb（runner、协调宿主、box），或 hello 不含 `browser-proxy` → `not_allowed`。
-2. 解析 `target`（`host:port`，端口 1–65535，主机名转小写）。
+1. 读不到 orb → `internal`；orb 不能选出口（runner、协调宿主、沙箱、助手的电脑、box），或当前 hello 不含 `browser-proxy` → `not_allowed`。
+2. 解析 `target`（`host:port`，端口 1–65535，主机名转小写）；不合法 → `invalid_target`。
 3. 有效出口是直连 → `proxy_off`（orbd 的配置已过时）；所选代理已不存在 → `proxy_missing`。
-4. 目标限制（不让 agent 借主人的代理访问代理所在的内网）→ `target_denied`：非公网的 IP 字面量（与出站代理的公网判定相同）、`localhost` 与 `*.localhost`、单标签主机名、后缀为 `.local`、`.internal`、`.lan`、`.home.arpa` 的主机名。解析发生在上游代理那里，公网域名解析到内网 IP 的情形挡不住。
+4. 目标限制（不让 agent 借主人的代理访问代理所在的内网）→ `target_denied`：非公网的 IP 字面量（`egress.PublicAddr`，与出站代理的公网判定相同）、`localhost` 与 `*.localhost`、单标签主机名、后缀为 `.local`、`.internal`、`.lan`、`.home.arpa` 的主机名，以及最后一段全是数字或以 `0x` 开头的主机名（挡住 `127.1`、`0x7f.1` 这类会被上游解析器当成 IP 的写法）。解析发生在上游代理那里，公网域名解析到内网 IP 的情形挡不住。
 5. 预留隧道额度：每台 orb `browser_proxy.max_tunnels_per_orb`，全部 orb 合计 `browser_proxy.max_tunnels` → 不足时 `tunnel_limit`。
-6. 拨上游（`browser_proxy.dial_timeout`），见下。
+6. 拨上游（`browser_proxy.dial_timeout`），失败时回下表的错误码；`proxy_unreachable` 的说明只提代理名（原始错误里有代理地址，地址不进 orb）。其它意外错误 → `internal`。
 
 **拨上游**（一律不读环境变量里的代理配置）：
 
@@ -1065,8 +1065,8 @@ http 站点也经 CONNECT 隧道（目标端口 80）。不允许 CONNECT 到 44
 - **`BrowserProxy`**：`{id, name, url, scheme: http|https|socks5h, hasCredentials, lastTest?{at, exitIp?, error?}, createdAt, updatedAt}`，没有任何返回凭据的字段。
 - **测试**：控制面经该代理连到 `browser_proxy.ip_echo_url` 的 `host:443`，TLS 加 GET，整体上限 20s。正文里有 `ip=` 行就取它，否则把去掉首尾空白的整个正文当 IP。错误码同拨上游，另有 `ip_echo_failed`（隧道已建好，但回显请求失败或正文里没有 IP）。结果同时记为 `lastTest`。
 - **删除**：还有 Profile 绑定它，或还有未删除的 orb 用它做临时覆盖 → 409 `ProxyInUseConflict{code: "proxy_in_use", message, proxyId, profiles: [{id, name}], orbs: [{id, threadId?, threadTitle?}]}`（orb 没有名字，用代表线程标识，取法同 `BrowserProfileHolder`）。不做级联改直连。
-- **`setOrbDesktopProxy`**：`follow` 清掉临时覆盖；`direct`、`proxy` 写临时覆盖（`proxy` 时 `proxyId` 必填，代理不存在 → 404 `proxy_not_found`）。先唤醒 orb 并至多等 25s，写库，再 `Apply` 并等 orbd 确认。orbd 不支持 → 409 `orbd_outdated`，库不改；下发失败 → 502 `orbd_unreachable`，新值已入库，orbd 下次 hello 时补上。
-- **`OrbDesktop.proxy`**：`OrbDesktopProxy{choice: follow|direct|proxy, proxyId?, effective{mode: direct|proxy, proxyId?, proxyName?, source}, applied, supported, error?{code, message, at}}`。`applied` = orbd 上报的 `(mode, proxyName)` 等于 `effective`；`supported` = hello 含 `browser-proxy`；`error` 取自 orbd 上报的 `proxy_state`。省略条件同 `desktop` 本身。
+- **`setOrbDesktopProxy`**：`follow` 清掉临时覆盖；`direct`、`proxy` 写临时覆盖。先唤醒 orb 并至多等 25s，写库（与删除代理在同一把写锁里复核代理存在），再 `Apply` 并等 orbd 确认，成功回 200 `Orb`。错误：`choice=proxy` 缺 `proxyId` 或 `choice` 非法 → 400 `invalid_request`；代理不存在 → 404 `proxy_not_found`；orb 不存在 → 404 `not_found`；助手的电脑与 box → 409 `not_supported`；orbd 不支持（hello 不含 `browser-proxy`）→ 409 `orbd_outdated`，库不改；唤醒失败 → 503 `orb_unavailable`；下发失败 → 502 `orbd_unreachable`，新值已入库，orbd 下次连上时补上。
+- **`OrbDesktop.proxy`**：`OrbDesktopProxy{choice: follow|direct|proxy, proxyId?, effective{mode: direct|proxy, proxyId?, proxyName?, source}, applied, supported, error?{code, message, at}}`。`applied` = `proxy_state` 的 `(mode, proxyName)` 等于 `effective`；`supported` = `orb_desktops.proxy_state` 非 NULL（见上文 `desktop.state.proxy`），助手的电脑与 box 恒为假；`error` 取自 `proxy_state`。省略条件同 `desktop` 本身。
 
 全局助手的 API 策略：`listBrowserProxies` 只读；`testBrowserProxy` 直接执行（只回出口 IP 与延迟）；`createBrowserProxy`、`updateBrowserProxy`、`deleteBrowserProxy` 禁止（涉及凭据）；`setOrbDesktopProxy` 直接执行，目标不能是协调宿主、助手的电脑、box 与预热池 orb；`updateBrowserProfile` 的请求体带 `proxyId` 或 `agentSelectable` 时改走确认卡（分别会改变主人登录态的出口、给 agent 授权）。
 
@@ -1105,11 +1105,14 @@ http 站点也经 CONNECT 隧道（目标端口 80）。不允许 CONNECT 到 44
 |`proxy_not_found`|404|代理不存在|
 |`proxy_name_taken` / `proxy_limit`|409|重名 / 已有 50 个|
 |`proxy_in_use`|409|删除时仍被 Profile 或临时覆盖引用；体为 `ProxyInUseConflict`|
-|`invalid_request`|400|名字或地址非法（含 `socks5`、缺端口、带路径），或 `url` 带 userinfo 又给 `clearCredentials`|
-|`orbd_outdated`|409|`setOrbDesktopProxy`：hello 不含 `browser-proxy`|
+|`invalid_request`|400|名字或地址非法（含 `socks5`、缺端口、带路径），`url` 带 userinfo 又给 `clearCredentials`；`setOrbDesktopProxy` 的 `choice=proxy` 缺 `proxyId`|
+|`not_found`|404|`setOrbDesktopProxy`：orb 不存在|
+|`not_supported`|409|`setOrbDesktopProxy`：助手的电脑与 box 不能选出口|
+|`orbd_outdated`|409|`setOrbDesktopProxy`：hello 不含 `browser-proxy`（不改库）|
+|`orb_unavailable`|503|`setOrbDesktopProxy`：唤醒失败|
 |`orbd_unreachable`|502|`setOrbDesktopProxy`：下发失败（新值已入库）|
 
-转发器与 `browser_proxy` 流上的码（`X-Oryn-Proxy-Error`、`OrbDesktopProxyError.code`、应答行的 `code`）：`proxy_unconfigured`、`proxy_switched`、`link_down`（orbd 本地）；`not_allowed`、`proxy_off`、`proxy_missing`、`target_denied`、`tunnel_limit`、`proxy_unreachable`、`proxy_auth_failed`、`proxy_refused`（orynd）。
+转发器与 `browser_proxy` 流上的码（`X-Oryn-Proxy-Error`、`OrbDesktopProxyError.code`、应答行的 `code`）：`proxy_unconfigured`、`proxy_switched`、`link_down`（orbd 本地）；`not_allowed`、`invalid_target`、`proxy_off`、`proxy_missing`、`target_denied`、`tunnel_limit`、`proxy_unreachable`、`proxy_auth_failed`、`proxy_refused`、`internal`（orynd）。其中 `target_denied`、`invalid_target`、`proxy_off` 不进 `OrbDesktopProxyError`。
 
 ### 存储
 

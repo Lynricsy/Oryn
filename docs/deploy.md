@@ -320,7 +320,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 
 主人可以登记上游代理，让桌面 Chromium 经它上网（行为见 [features.md「浏览器出口代理」](features.md#浏览器出口代理)，协议见 [protocol.md「M36」](protocol.md#m36桌面浏览器出口代理与-profile-管理)）。部署上要注意：
 
-- **镜像**：要用带 M36 策略的 orb 镜像（拉新的 GHCR 镜像，或重跑 `make image`），已存在的 orb 重建后才生效。旧镜像的 orb 与 process provider 的宿主机上，orbd 不上报 `browser-proxy`：桌面浏览器仍直连，界面显示不支持，`PUT /api/v1/orbs/{id}/desktop/proxy` 回 409 `orbd_outdated`，Profile 绑定的代理不生效。控制面没法替旧 orbd 失败关闭。
+- **镜像**：要用带 M36 策略的 orb 镜像（拉新的 GHCR 镜像，或重跑 `make image`），已存在的 orb 重建后才生效。旧镜像的 orb 与 process provider 的宿主机上，orbd 不上报 `browser-proxy`：桌面浏览器仍直连，界面显示不支持，`PUT /api/v1/orbs/{id}/desktop/proxy` 回 409 `orbd_outdated`，Profile 绑定的代理不生效。控制面没法替旧 orbd 失败关闭。助手的电脑与 box 的 orbd 也跑转发器，但控制面固定给它们下发直连，不能选出口（该接口回 409 `not_supported`）。
 - **上游代理必须能从控制面主机访问到**：拨上游的是 `orynd`，不是 orb。家里的代理要么和 orynd 在同一网络（或同一 VPN），要么给出 orynd 可达的地址。上游可以在内网，上文「网络隔离」的防火墙不用为它开口子：orb 只连自己的 `127.0.0.1:7824`，代理流量走已有的 link。
 - **流量经控制面绕一次**：桌面 Chromium → orbd 转发器 → link → orynd → 上游代理 → 目标。控制面机器的带宽、延迟与流量费都要算进去。直连时流量不经控制面。
 - **凭据**：代理的用户名密码由 orynd 用主密钥加密存在 `oryn.db`（附加数据 `browser-proxy/<id>`），不进 orb。备份 `oryn.db` 时必须连同 `master.key`，否则恢复后这些凭据解不开。
@@ -340,7 +340,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 
   校验失败时 orynd 拒绝启动，错误以 `browser_proxy.` 开头。
 - **残余风险**：
-  - 经代理时 orynd 拒绝非公网 IP、`localhost`、单标签主机名与 `.local` / `.internal` / `.lan` / `.home.arpa` 主机，但目标域名由上游代理解析，公网域名解析到代理所在内网的 IP 时挡不住。
+  - 经代理时 orynd 拒绝非公网 IP、`localhost`、单标签主机名、`.local` / `.internal` / `.lan` / `.home.arpa` 主机，以及最后一段全是数字或以 `0x` 开头的主机名，但目标域名由上游代理解析，公网域名解析到代理所在内网的 IP 时挡不住。
   - 转发器端口不是隔离边界：orb 里任何进程都能连 `127.0.0.1:7824`，按来源分流挡不住有 root 的 agent 伪装成桌面浏览器用上代理。只把你愿意让该 orb 上的 agent 使用的代理绑给它的 Profile 或临时覆盖。
   - 从直连切到代理时，orbd 确认之前新连接仍会直连（接口等 orbd 确认后才返回）。
   - 策略静态关掉了 QUIC，并禁止 WebRTC 走不经代理的 UDP；直连时同样如此，音视频通话只能走 TURN over TCP。

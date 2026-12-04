@@ -44,10 +44,11 @@ Runner 上的线程不设置 `ORYN_ORB`，`desktop`、`service`、`setup` 在 Ru
 - `proxy direct`：直连。
 - `proxy <代理名> (via profile)`：经当前 Profile 绑定的出口代理。
 - `proxy <代理名> (via override)`：经主人给这台环境临时选的出口代理。
-- `proxy unconfigured`：转发器还没收到出口配置，浏览器的连接一律被拒。
-- `proxy unsupported`：环境镜像不支持出口代理，浏览器直连。
+- 所选代理已被删除时，代理名写作 `(deleted proxy)`，浏览器的连接一律被拒。
+- `proxy unconfigured`：转发器还没收到控制面的出口配置，浏览器的连接一律被拒。
+- `proxy unsupported`：环境里的 `orbd` 没有出口转发器（镜像早于这项功能），浏览器直连。
 
-出口出错时，这一行末尾追加 `error <错误码>: <说明> (<RFC 3339 时间>)`，错误码为 `proxy_unreachable`（连不上代理）、`proxy_auth_failed`（代理拒绝了凭据）、`proxy_refused`（代理拒绝建立连接）、`tunnel_limit`（连接数用完）、`link_down`（环境与控制面断开）等；下一次连接成功后消失。出口出错时，请主人检查代理，不要尝试绕过。
+出口出错时，这一行末尾追加 `error <错误码>: <说明> (<RFC 3339 UTC 时间>)`，错误码为 `proxy_unreachable`（连不上代理；说明里只有代理名，没有地址）、`proxy_auth_failed`（代理拒绝了凭据）、`proxy_refused`（代理拒绝建立连接）、`proxy_missing`（所选代理已被删除）、`tunnel_limit`（连接数用完）、`link_down`（环境与控制面断开）等；单个目标被拒（`target_denied`，例如内网地址）不算出口出错，不出现在这里。下一次连接成功后消失。出口出错时，请主人检查代理，不要尝试绕过。
 
 `--json` 输出原始结果。
 
