@@ -260,23 +260,28 @@ func (d *desktop) handleProfileDelete(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleProfileExport 流式输出 Profile 归档。closed：先优雅关闭浏览器（Cookie 落盘），成功后 dirty=false；
+// stopped（M45 park 之后的写回）：同 closed，但绝不关浏览器——取得 opMu 时浏览器在运行（park 之后屏又被新活动拉起、
+// 浏览器已经起来）回 409 browser_running，什么都不做；否则从磁盘导出，成功后 dirty=false。整个导出持有 opMu，
+// 期间重新拉起的屏要起浏览器（launchBrowser 取 opMu）只能等导出结束，Chromium 不会写到正在归档的目录；
 // live：浏览器在运行时先经 CDP 取一份持久 Cookie 快照（磁盘上的 Cookie 库可能落后约 30 秒），再对其进程组
 // SIGSTOP，归档结束（无论成败）SIGCONT，dirty 不变。开始输出前按还原上限预估条目数与解包字节，超限回
 // 413 too_large；中途出错直接断开（分块编码没有终止块）。
 func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) {
-	closed := false
+	closed, stopped := false, false
 	switch v := req.URL.Query().Get("mode"); v {
 	case "live":
 	case "closed":
 		closed = true
+	case "stopped":
+		closed, stopped = true, true
 	default:
-		writeErr(w, badRequest("invalid mode=%q (want live or closed)", v))
+		writeErr(w, badRequest("invalid mode=%q (want live, closed or stopped)", v))
 		return
 	}
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	d.mu.Lock()
-	m := d.marker
+	m, running := d.marker, d.proc != nil
 	d.mu.Unlock()
 	switch {
 	case m == nil || m.ProfileID == "":
@@ -285,10 +290,13 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 	case m.access() == apigen.BrowserProfileAccessReadonly:
 		writeErr(w, errf(http.StatusConflict, "profile_readonly", "the browser profile is a read-only copy"))
 		return
+	case stopped && running:
+		writeErr(w, errf(http.StatusConflict, "browser_running", "the browser is running again; not exporting (mode=stopped never stops it)"))
+		return
 	}
 	var cookies []byte
 	if closed {
-		d.stopBrowserLocked(browserStopGrace)
+		d.stopBrowserLocked(browserStopGrace) // stopped：浏览器已停，空操作
 	} else if pid := d.browserPid(); pid != 0 {
 		if port := d.devtoolsPort(); port != 0 {
 			c, err := liveCookies(req.Context(), port)

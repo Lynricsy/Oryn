@@ -17,8 +17,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// M45：共享电脑上每个 Bot 一块屏。屏幕由 orbd 按需拉起（computer.call、desk 流与录屏前的 ensure），空闲满 ParkIdle 就 park：先按现有写回语义对这块屏
-// 做关闭式保存（有租约时），再让 orbd 停掉这块屏的进程（目录与 Profile 保留），镜像标 parked。main 屏从不 park。
+// M45：共享电脑上每个 Bot 一块屏。屏幕由 orbd 按需拉起（computer.call、desk 流与录屏前的 ensure），空闲满 ParkIdle 就 park：先让 orbd 停掉
+// 这块屏的进程（Chromium 优雅关闭、目录与 Profile 保留），再从磁盘按现有写回语义做关闭式保存（有租约时），镜像标 parked。main 屏从不 park。
 // 租约在 park 后仍留在这块屏上（绑定不变，下次拉起直接沿用本地目录）；整台 orb 冻结 / 停机时照旧统一释放。
 
 const (
@@ -115,8 +115,8 @@ func (s *Service) parkIdle(ctx context.Context) {
 	}
 }
 
-// ParkScreen 让 orb 上的 screen 这块屏 park（coord 在 Bot 归档时调用）：先关闭式写回它租用的 Profile，再让 orbd 停掉
-// 这块屏的进程（目录与 Profile 保留，下次使用时由 orbd 重新拉起），镜像标 parked。不看空闲与否。
+// ParkScreen 让 orb 上的 screen 这块屏 park（coord 在 Bot 归档时调用）：让 orbd 停掉这块屏的进程（目录与 Profile
+// 保留，下次使用时由 orbd 重新拉起），再从磁盘写回它租用的 Profile，镜像标 parked。不看空闲与否。
 // main → 400 invalid_request；orb 不在运行（冻结 / 停机：屏的进程本就不在、租约已随冻结释放）→ 不做任何事；
 // orbd 不支持多屏 → ErrOrbdOutdated；orbd 上没有这块屏 → nil（没有可停的）。
 func (s *Service) ParkScreen(ctx context.Context, orbID, screen string) error {
@@ -133,14 +133,17 @@ func (s *Service) ParkScreen(ctx context.Context, orbID, screen string) error {
 	return s.park(ctx, k, false)
 }
 
-// park 持这块屏的锁。idle 为真（park 循环）时分三步，复核与 park 的原子性由 orbd 保证：
-//  1. POST /desktop/screens/{id}/reserve?idleMs=：orbd 在保护活动计数的锁里复核仍 ready、不在用、最近活动早于
-//     ParkIdle，登记一个预留令牌；409 screen_busy → 放弃（不写回、不 park）。
-//  2. 关闭式写回（失败只记录：Profile 目录随屏保留，下次拉起时登录态还在）。写回只走导出，orbd 不算活动。
-//  3. POST /desktop/screens/{id}/park?token=：预留之后有任何新活动（调用、观看者、CDP、应用、录屏、接管、ask）
-//     orbd 都回 409 screen_busy，什么都不停 → 放弃，镜像不标 parked。
+// park 持这块屏的锁，复核与 park 的原子性由 orbd 保证：
+//  1. （只在 idle 为真，即 park 循环）POST /desktop/screens/{id}/reserve?idleMs=：orbd 在保护活动计数的锁里复核
+//     仍 ready、不在用、最近活动早于 ParkIdle，登记一个预留令牌；409 screen_busy → 放弃。
+//  2. POST /desktop/screens/{id}/park[?token=]：带令牌时 orbd 在同一把锁里确认预留之后没有新活动（调用、观看者、CDP、
+//     应用、录屏、接管、ask）并置 parked，再优雅关闭 Chromium（Cookie 落盘）、停执行器与显示栈；有新活动回 409
+//     screen_busy，什么都不停 → 放弃，不写回、不碰浏览器，镜像不标 parked。不带令牌（ParkScreen，Bot 归档）即强停。
+//  3. park 成功后从磁盘写回（GET /desktop/profile/export?mode=stopped）：浏览器已停，导出不再关浏览器；park 之后
+//     屏若已被新活动重新拉起、浏览器又在跑，orbd 回 browser_running，这次不写回（dirty 保留，之后的保存照常）。
+//     写回失败只记录：Profile 目录随屏保留，下次拉起时登录态还在。
 //
-// idle 为假（ParkScreen，Bot 归档）不预留、不带令牌，强停。park 成功后镜像标 parked 并推送。
+// 归档与空闲 park 共用这一个顺序（强停只少了预留与令牌）。park 成功后镜像标 parked 并推送。
 func (s *Service) park(ctx context.Context, k deskKey, idle bool) error {
 	cctx, cancel := context.WithTimeout(ctx, hookTimeout)
 	defer cancel()
@@ -165,9 +168,6 @@ func (s *Service) park(ctx context.Context, k deskKey, idle bool) error {
 		}
 		q = url.Values{"token": {tok}}
 	}
-	if err := s.checkinLocked(cctx, k, exportClosed); err != nil {
-		slog.Warn("park 前写回 Profile 失败（继续 park，目录保留）", "screen", k.String(), "err", err)
-	}
 	tctx, tcancel := context.WithTimeout(cctx, screenTimeout)
 	defer tcancel()
 	resp, err := s.orbdCall(tctx, mainKey(k.OrbID), http.MethodPost, "/desktop/screens/"+k.Screen+"/park", q, nil, 0)
@@ -183,6 +183,9 @@ func (s *Service) park(ctx context.Context, k deskKey, idle bool) error {
 	}
 	resp.Body.Close()
 	slog.Info("屏已 park", "screen", k.String(), "idle", idle)
+	if err := s.checkinLocked(cctx, k, exportStopped); err != nil {
+		slog.Warn("park 后写回 Profile 失败（目录保留）", "screen", k.String(), "err", err)
+	}
 	return s.markParked(cctx, k)
 }
 

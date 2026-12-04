@@ -794,7 +794,7 @@ orb 镜像带一块常驻的 X11 桌面（Xvnc `:1` + openbox），Chromium 由 
 |`POST /desktop/control/release`|交还（未接管时无操作）→ 状态|
 |`PUT /desktop/profile?id=<bpf_…>&name=<名字>&mode=exclusive\|readonly[&keep=1]`|`keep=1`：标记须为 `{本 orb, id}`，是 → 改写标记的 `mode` 后 204（不动浏览器与目录），否 → 409 `profile_mismatch`。否则：停浏览器，把请求体（tar.gz；`Content-Length: 0` = 空 Profile）还原进目录，写标记 `{orbId, profileId, name, mode}`，`dirty=false`，204。失败：原目录与标记不动，回 400 `invalid_archive` / 413 `too_large` / 507 `no_space`。`mode` 缺省 `exclusive`|
 |`DELETE /desktop/profile`|定为不用 Profile：标记已是 `{本 orb, ""}` → 204 不动浏览器与目录；否则停浏览器、删除 `profile/`、写标记 `{orbId, profileId:""}`、`dirty=false`，204|
-|`GET /desktop/profile/export?mode=live\|closed`|标记没有 `profileId` → 409 `no_profile`；标记为只读 → 409 `profile_readonly`。先按还原上限统计条目数与解包字节，超限 → 413 `too_large`（输出中途再守一次，超限断开）。`closed`：先停浏览器（同上，`Browser.close`），成功后 `dirty=false`；`live`：Chromium 的 Cookie 约 30s 才落盘，所以先经 CDP `Storage.getCookies` 取持久 Cookie 写成 `Default/oryn-cookies.json`（排序后稳定，Cookie 不变则字节不变），再对浏览器进程组 SIGSTOP，归档结束后 SIGCONT，`dirty` 不变；装载后浏览器首次 DevTools 就绪时清空 Cookie 并回灌该快照，然后删除文件。归档不收扩展相关目录（`Extensions`、`Local Extension Settings`、`Extension State/Rules/Scripts`、`Managed/Sync Extension Settings`、`Extension Cookies`），装载旧归档时跳过这些条目。`application/gzip`，头 `X-Oryn-Profile-Id`，流式输出；中途出错直接断开（分块编码没有终止块）。M36：头 `X-Oryn-Profile-Sites` 是站点数（持久、非分区 Cookie 的 eTLD+1 去重个数），取自标记的 `sites`：活体导出用这次取到的 Cookie 重算，停浏览器（含 `closed`）前在浏览器仍运行时先刷新一次（上限 5s，失败保留旧值）；标记里没有值时不带这个头，控制面保留库里的旧值|
+|`GET /desktop/profile/export?mode=live\|closed\|stopped`|标记没有 `profileId` → 409 `no_profile`；标记为只读 → 409 `profile_readonly`。先按还原上限统计条目数与解包字节，超限 → 413 `too_large`（输出中途再守一次，超限断开）。`closed`：先停浏览器（同上，`Browser.close`），成功后 `dirty=false`；`stopped`（M45 park 之后的写回）：同 `closed`，但绝不停浏览器，浏览器在运行时回 409 `browser_running`、什么都不做，见「M45」；`live`：Chromium 的 Cookie 约 30s 才落盘，所以先经 CDP `Storage.getCookies` 取持久 Cookie 写成 `Default/oryn-cookies.json`（排序后稳定，Cookie 不变则字节不变），再对浏览器进程组 SIGSTOP，归档结束后 SIGCONT，`dirty` 不变；装载后浏览器首次 DevTools 就绪时清空 Cookie 并回灌该快照，然后删除文件。归档不收扩展相关目录（`Extensions`、`Local Extension Settings`、`Extension State/Rules/Scripts`、`Managed/Sync Extension Settings`、`Extension Cookies`），装载旧归档时跳过这些条目。`application/gzip`，头 `X-Oryn-Profile-Id`，流式输出；中途出错直接断开（分块编码没有终止块）。M36：头 `X-Oryn-Profile-Sites` 是站点数（持久、非分区 Cookie 的 eTLD+1 去重个数），取自标记的 `sites`：活体导出用这次取到的 Cookie 重算，停浏览器（含 `closed`）前在浏览器仍运行时先刷新一次（上限 5s，失败保留旧值）；标记里没有值时不带这个头，控制面保留库里的旧值|
 
 orb 内：`orbd.sock` 方法 `desktop.status` / `desktop.browser.start` / `desktop.browser.stop`（未启用回 `not_supported`），CLI `oryn orb desktop status [--json]`、`oryn orb desktop browser start|stop`。CDP 前门端口与 Chromium 的 DevTools 端口是保留端口：`portal` 流回 `forbidden_port`，声明它们的服务 `failed`。M45 起上表的本机路由接受 `?screen=`、另有 `/desktop/screens*`，`orbd.sock` 方法仍只作用于 `main`，见「M45」。
 
@@ -4528,7 +4528,8 @@ access_tokens:
 - **显示号**：每次拉起时从 `:2` 到 `:999` 取第一个空闲号。跳过本进程里别的屏占着的号，以及 X 锁 `.X<n>-lock` 或 socket `.X11-unix/X<n>` 已存在的号（宿主上别的 X 服务、上一个 orbd 的残余都算占用；目录取 `ORYN_DESKTOP_X11_TMPDIR`，缺省 `/tmp`）。park 时归还。
 - **ensure(id)**：没有就新建（建目录、CDP 前门监听 `127.0.0.1:0`、写覆盖层；没有 Profile 标记时定为「不用 Profile」），再分配显示号、起显示栈，等显示就绪（desk 流、`computer.call` 与本机 API 至多等 30 秒）。同一块屏的并发 ensure 共用一次拉起。显示栈正在失败退避时立即回错误，不等下次重试。`main` 直接返回。
 - **park(id)**：先置 `parked`（此后 CDP 前门与应用启动都不再起浏览器，`/desktop/browser/start` 回 409 `not_ready`）→ 停录 → Chromium 优雅关闭（10 秒）→ 停这块屏的执行器（5 秒）→ 交还控制 → 依次 SIGKILL openbox、dbus、Xvnc 的进程组 → 清理 X 锁与 socket → 归还显示号。目录（Profile、标记）保留，下次 ensure 重新拉起。`main` 不能 park。ensure 与 park 按屏串行。
-- **预留与带令牌的 park**（空闲 park 用）：`reserve(id, idleMs)` 在保护活动计数的那把锁里复核这块屏 `ready`、没有在途调用、观看者、录屏、用户持有与 ask，且最近活动早于 `idleMs`（按 orbd 自己的时钟），满足就登记一个随机令牌（5 分钟过期）。之后任何新活动都在同一把锁里作废它：执行器调用开始、desk 流观看者加入、CDP 前门新连接、应用启动与窗口操作、`/desktop/browser/start`、显式 ensure、录屏开始、用户接管与交还，以及控制状态的任何变化（ask、回合开始与结束）。控制面写回用到的 `GET /desktop/profile/export`（含关闭式）、`PUT /desktop/profile?keep=1` 与 `profile.mode` 不算活动。`park(id, token)` 在同一把锁里确认令牌仍有效、屏仍不在用，并在这一步置 `parked`；不满足就什么都不停。不带令牌即强停，不看在用与否。
+- **预留与带令牌的 park**（空闲 park 用）：`reserve(id, idleMs)` 在保护活动计数的那把锁里复核这块屏 `ready`、没有在途调用、观看者、录屏、用户持有与 ask，且最近活动早于 `idleMs`（按 orbd 自己的时钟），满足就登记一个随机令牌（5 分钟过期）。之后任何新活动都在同一把锁里作废它：执行器调用开始、desk 流观看者加入、CDP 前门新连接、应用启动与窗口操作、`/desktop/browser/start`、显式 ensure、录屏开始、用户接管与交还，以及控制状态的任何变化（ask、回合开始与结束）。`park(id, token)` 在同一把锁里确认令牌仍有效、屏仍不在用，并在这一步置 `parked`，然后才优雅关闭 Chromium 并停其余进程；不满足就什么都不停，浏览器也不碰。不带令牌即强停，不看在用与否。
+- **park 之后的写回**（`GET /desktop/profile/export?mode=stopped`）：控制面只在 park 成功后从磁盘导出（Profile 目录与标记随屏保留，已 park 的屏照样可导出）。`stopped` 绝不停浏览器：park 之后屏若已被新活动重新拉起、浏览器又在运行，回 409 `browser_running`，什么都不做。导出全程持有这块屏的 `opMu`，而起浏览器（`launchBrowser`）同样要取 `opMu`，所以导出期间重新拉起的屏要等导出结束才起 Chromium，不会有 Chromium 写正在归档的目录。导出、`PUT /desktop/profile?keep=1` 与 `profile.mode` 都不算活动。
 - **置 `parked` 之后到达的活动**：登记活动与检查 `parked` 是同一把锁里的一步，所以活动不会落到正在被停的进程上。`computer.call`、desk 流与显式 ensure 看到 `parked` 时，等 park 拆完再重新拉起屏，然后在新的屏与执行器上执行（ensure 与 park 按屏串行）。CDP 前门回 503（JSON `{"error": …}`）。应用启动、窗口操作与 `/desktop/browser/start` 回 409 `not_ready`。录屏开始也回 409 `not_ready`，调用方先 ensure 再重试。
 - **CDP 前门**：每屏一个。非 `main` 监听 `127.0.0.1:0`，屏存在期间端口不变（park 后照常监听，只是不起浏览器），地址写进这块屏的执行器覆盖层（`browser.cdpUrl`）。用户接管时挂起命令至多 45 秒，按屏。所有屏的 CDP 前门与 Chromium DevTools 端口都是保留端口（`portal` 流回 `forbidden_port`）。
 - **启动时**：orbd 把 `screens/` 下已有的目录登记为已 park 的屏（不起进程），控制面经 `screens[]` 看到它们。
@@ -4592,9 +4593,9 @@ access_tokens:
   1. `ListIdleOrbScreens` 取空闲满 15 分钟的非 `main` 屏。
   2. 本控制面有这块屏的桌面 WS 观看者，或镜像最近一次上报显示在用（`viewers`、`inflight`、`recording` 非零，或控制状态为 `user` / `ask`），跳过。
   3. 持这块屏的锁，向 orbd `POST /desktop/screens/{id}/reserve?idleMs=<ParkIdle>`：orbd 原子地复核并给出令牌；409 `screen_busy` → 放弃，不写回也不 park；404 → 只把镜像标 `parked`。
-  4. 有租约时先关闭式写回。失败只记日志，继续 park（Profile 目录随屏保留，登录态还在）。写回不作废预留。
-  5. `POST /desktop/screens/{id}/park?token=<t>`，成功后镜像标 `parked` 并推送。409 `screen_busy` 表示预留之后来了新活动（调用、观看者、CDP、应用、录屏、接管、ask）：记一条 info、镜像不标 `parked`、不算失败。租约在 park 后仍留在这块屏上，下次拉起直接沿用本地目录。
-- `main` 从不 park。`ParkScreen(orb, screen)` 不看空闲与否（Bot 归档用），不预留，发不带令牌的 park（强停）：orb 不在运行时什么也不做，orbd 上没有这块屏时视为成功。
+  4. `POST /desktop/screens/{id}/park?token=<t>`。409 `screen_busy` 表示预留之后来了新活动（调用、观看者、CDP、应用、录屏、接管、ask）：记一条 info，不写回，镜像不标 `parked`，不算失败；orbd 什么都没停，浏览器照常运行。
+  5. park 成功后，有租约时从磁盘写回（`mode=stopped`；浏览器已由 park 优雅关闭，Cookie 已落盘），再把镜像标 `parked` 并推送。写回失败只记日志（Profile 目录随屏保留，登录态还在）；`browser_running`（屏已被重新拉起）时这次不写回，`dirty` 保留，之后的冻结、停机或手动保存照常写回。租约在 park 后仍留在这块屏上，下次拉起直接沿用本地目录。
+- `main` 从不 park。`ParkScreen(orb, screen)` 不看空闲与否（Bot 归档用），不预留，发不带令牌的 park（强停），之后的写回同第 5 步：orb 不在运行时什么也不做，orbd 上没有这块屏时视为成功。
 - **桌面 WS**：`GET /api/v1/orbs/{id}/desktop/ws?ticket=&screen=`。观看者上限改为每块屏 8 个。`screen` 格式不对 → 升级前 400；非 `main` 屏而 orbd 不支持 `desktop-screens` → 关闭码 `4409` `orbd_outdated`；目标屏拉起失败 → `4502`，reason `screen_unavailable`。已 park 的屏由 orbd 在对接前拉起，绝不退回别的屏。
 
 ### REST
@@ -4653,6 +4654,7 @@ access_tokens:
 |`screen_busy`|409 / 工具错误|这块屏正被同一 Bot 的另一个对话使用，排队 60 秒仍没轮到；orbd 本机 API：`reserve` 时屏在用，或带令牌的 `park` 时预留已作废、过期、不符|
 |`screen_unavailable`|503 / 工具错误 / desk 应答 / WS `4502` reason|orbd 拉起这块屏失败，或 desk 流头的屏幕 id 不合法|
 |`screen_not_found`|404|orbd 上没有这块屏（本机 API 与 `/orbs/{id}/desktop/*`）；`computer_record stop` 遇到时按 `not_recording` 回|
+|`browser_running`|409|orbd 本机 API：`GET /desktop/profile/export?mode=stopped` 时浏览器在运行（park 之后屏已被重新拉起）；什么都不做，控制面这次不写回|
 |`orbd_outdated`|409 / WS `4409`|对不支持 `desktop-screens` 的 orbd 用非 `main` 屏；旧 orbd 上给专职 Bot 借 Profile|
 |`computer_unavailable`|409 / 工具错误|新用途：专职 Bot 的 `short_id` 不能作屏幕 id|
 |`computer_busy`|工具错误|只在旧 orbd 的共享电脑上出现（M44 整机租约）|

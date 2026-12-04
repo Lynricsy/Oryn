@@ -302,31 +302,64 @@ func TestParkIdleScreen(t *testing.T) {
 	assert.Zero(t, exports())
 	assert.Equal(t, "ready", e.deskOn(o, bot1).State)
 
-	// 预留之后、park 之前有新活动：写回照做，带令牌的 park 回 409 → 放弃，镜像不标 parked，不报错
+	// 预留之后、park 之前有新活动：带令牌的 park 回 409 → 放弃。不写回（浏览器不能被关闭式导出关掉），镜像不标
+	// parked，不报错
 	busy, raced = false, true
 	*calls = nil
 	require.NoError(t, e.svc.park(e.ctx, deskKey{o, bot1}, true))
 	assert.Equal(t, []string{reserve, parkTok}, *calls)
-	assert.Equal(t, 1, exports(), "预留之后先关闭式写回")
-	assert.Equal(t, "GET /desktop/profile/export?mode=closed&screen="+bot1, last(e.fo.orbd(fakeKey(o, bot1)).requests()))
-	assert.EqualValues(t, 1, e.get(p).Revision)
+	assert.Zero(t, exports(), "park 被拒时不导出、不碰浏览器")
+	assert.EqualValues(t, 0, e.get(p).Revision)
+	assert.EqualValues(t, 1, e.deskOn(o, bot1).Dirty, "dirty 保留")
 	assert.Equal(t, "ready", e.deskOn(o, bot1).State, "orbd 没停这块屏，镜像不标 parked")
 
-	// 真的空闲了：预留 → 写回 → 带令牌 park → 镜像标 parked
+	// 真的空闲了：预留 → 带令牌 park → park 之后从磁盘写回（mode=stopped）→ 镜像标 parked
 	raced = false
 	*calls = nil
-	e.dirtyOn(o, bot1, "bot1-login-2")
 	e.svc.parkIdle(e.ctx)
 	require.Equal(t, []string{reserve, parkTok}, *calls, "main 不 park")
-	assert.Equal(t, 2, exports())
-	assert.Equal(t, "GET /desktop/profile/export?mode=closed&screen="+bot1, last(e.fo.orbd(fakeKey(o, bot1)).requests()))
-	assert.EqualValues(t, 2, e.get(p).Revision, "park 前写回")
+	assert.Equal(t, 1, exports())
+	assert.Equal(t, "GET /desktop/profile/export?mode=stopped&screen="+bot1, last(e.fo.orbd(fakeKey(o, bot1)).requests()))
+	iPark, iExport := -1, -1
+	for i, r := range e.fo.orderOf() {
+		if strings.Contains(r, parkTok) {
+			iPark = i
+		}
+		if strings.Contains(r, "/desktop/profile/export?mode=stopped") {
+			iExport = i
+		}
+	}
+	require.GreaterOrEqual(t, iPark, 0)
+	assert.Less(t, iPark, iExport, "先 park（orbd 优雅关闭浏览器），再写回")
+	assert.EqualValues(t, 1, e.get(p).Revision, "park 后写回")
 	assert.Equal(t, bot1, holderScreen(e.get(p)), "租约留在这块屏")
 	assert.Equal(t, "parked", e.deskOn(o, bot1).State)
 	assert.Equal(t, "ready", e.deskOn(o, orbs.MainScreen).State)
 	// 已 park 的屏不再是候选
 	e.svc.parkIdle(e.ctx)
 	assert.Len(t, *calls, 2)
+
+	// park 之后屏已被新活动重新拉起、浏览器又在跑（orbd 回 browser_running）：不写回、不报错，镜像照样标 parked
+	_, err := e.st.Q.SetOrbDesktopActivity(e.ctx, db.SetOrbDesktopActivityParams{State: "ready", LastActiveAt: &idleAt, OrbID: o, Screen: bot1})
+	require.NoError(t, err)
+	e.dirtyOn(o, bot1, "bot1-login-2")
+	so := e.fo.orbd(fakeKey(o, bot1))
+	so.mu.Lock()
+	so.extra = func(req *http.Request) *http.Response {
+		if req.URL.Path == "/desktop/profile/export" {
+			return errResp(409, "browser_running")
+		}
+		return nil
+	}
+	so.mu.Unlock()
+	*calls = nil
+	require.NoError(t, e.svc.park(e.ctx, deskKey{o, bot1}, true))
+	assert.Equal(t, []string{reserve, parkTok}, *calls)
+	assert.EqualValues(t, 1, e.get(p).Revision, "这次不写回")
+	assert.Equal(t, "parked", e.deskOn(o, bot1).State)
+	so.mu.Lock()
+	so.extra = nil
+	so.mu.Unlock()
 
 	// ParkScreen：main 拒绝；非 main 不看空闲、不预留，不带令牌直接 park（强停）
 	var de *Error

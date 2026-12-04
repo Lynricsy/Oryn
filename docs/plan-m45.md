@@ -191,10 +191,19 @@ M45 要回答的是：**怎样在一台共享电脑上给每个 Bot 一块自己
 - **S8（2026-12-04，`63f87fb2`）**：`docs/protocol.md`「M45：每 Bot 一块屏幕」，M8 / M19 / M25 / M44 加指向；features、README、调研报告。复核时删掉了桌面服务里没有调用方的 `EnsureScreen`（屏幕由 orbd 在 `computer.call`、desk 流与录屏前的 ensure 时拉起），并修正 `OrbScreenQuery` 的说明（`95b9bd53`）。
 - **自动 park 的竞态（2026-12-04）**：原来控制面先 `GET /desktop/screens` 复核空闲，再关闭式写回，再 `POST …/park`。复核之后 orbd 仍可能登记新的 `computer.call`、观看者、CDP 连接、应用启动、录屏或接管，park 随后会把刚开始的工作一起杀掉。改法：
   - orbd 新增 `POST /desktop/screens/{id}/reserve?idleMs=`。它在保护活动计数的 `desktop.mu` 里复核空闲，登记一个 5 分钟过期的随机令牌。
-  - 所有活动登记点统一经 `activeLocked` 作废令牌：执行器调用开始、观看者加入、CDP 前门新连接、应用启动与窗口操作、`browser/start`、显式 ensure、录屏开始、接管与交还；控制状态的任何变化也作废令牌。写回用的导出、`keep=1` 与 `profile.mode` 不经过这里。
+  - 所有活动登记点统一经 `activeLocked` 作废令牌：执行器调用开始、观看者加入、CDP 前门新连接、应用启动与窗口操作、`browser/start`、显式 ensure、录屏开始、接管与交还；控制状态的任何变化也作废令牌。导出、`keep=1` 与 `profile.mode` 不经过这里。
   - `park?token=` 在同一把锁里确认令牌有效、屏不在用，并在这一步置 `parked`，否则回 409 `screen_busy`、什么都不停。不带令牌仍是强停（归档）。
   - 登记在途调用 / 观看者与检查 `parked` 合成一步（`beginCall`、`viewerJoin`、`touch`）。`computer.call`、desk 流与显式 ensure 撞上正在 park 的屏时，经 `ensureActive` 等 park 拆完重新拉起。desk 流改为在对接 Xvnc 之前登记观看者，没对接上用 `viewerUndo` 撤销。CDP 前门回 503，应用、窗口、`browser/start` 与录屏开始回 409 `not_ready`。
-  - 控制面 `park(idle)` 改为 reserve → 写回 → 带令牌 park；两处 409 都放弃、不报错，镜像不标 `parked`。删掉了旧的复核 `orbdScreen`。
+  - 控制面 `park` 改为 reserve → 带令牌 park → park 成功后才写回；两处 409 都放弃、不报错，镜像不标 `parked`。删掉了旧的复核 `orbdScreen`。
+  - 复核时补了一个漏洞：最初的顺序是 reserve → 关闭式写回 → 带令牌 park，而 `mode=closed` 导出会无条件关浏览器。预留之后如果来了新活动，park 虽然回 409，Chromium 已经被关掉了。改为 park（优雅关 Chromium、Cookie 落盘）成功后，再从磁盘做 `GET /desktop/profile/export?mode=stopped`：
+    - `stopped` 同 `closed`（成功后 `dirty=false`），但绝不关浏览器。park 之后屏若已被新活动重新拉起、浏览器又在跑，回 409 `browser_running`；控制面这次不写回，`dirty` 保留，交给之后的冻结、停机或手动保存。
+    - 导出全程持 `opMu`，`launchBrowser` 也要取 `opMu`，所以导出期间重新拉起的屏要等导出结束才起 Chromium。
+    - 已 park 的屏照样能导出（标记与 `profile/` 都保留），租约与围栏语义不变。
+    - 归档强停也统一成这个顺序：一条代码路径，强停只少了预留与令牌。
   - 偏离：空闲门槛改由 orbd 按自己的时钟复核，e2e 不能再靠拨快控制面时钟骗过复核。`TestE2EM45` 改为空闲门槛 1 秒，平时把桌面服务时钟拨慢 1 小时，第 6 步拨回真实时钟。
   - 没有新增 hello 特性：reserve 与 M45 同批发布，不存在只认 `desktop-screens`、却没有 reserve 的 orbd。
-  - 测试：`TestScreenReserveBarrier` 覆盖调用、观看者、录屏、接管、CDP、写回不作废与过期；`TestScreenCallDuringPark` 覆盖 park 拆进程期间到达的调用；控制面的 `TestParkIdleScreen` 已重写。
+  - 测试：
+    - `TestScreenReserveBarrier`：覆盖调用、观看者、录屏、接管、CDP 与预留过期；
+    - `TestScreenCallDuringPark`：覆盖 park 拆进程期间到达的调用；
+    - `TestScreenIdleParkKeepsBrowser`：独占且 dirty 的 Profile、浏览器在跑、开着一条 CDP 连接，预留后插入 CDP 新连接或 `computer.call` 再走空闲 park → 原 Chromium 存活、CDP 连接还通、dirty 仍为 true、没有导出；正常路径归档有效、dirty 清掉；`stopped` 遇到运行中的浏览器回 `browser_running`；导出持 `opMu` 时重新拉起的屏起不了浏览器；
+    - 控制面的 `TestParkIdleScreen` 已重写，校验 park 被拒不导出、先 park 后导出，以及 `browser_running` 时跳过写回。

@@ -32,6 +32,8 @@ const (
 	accessReadonly  = string(apigen.BrowserProfileAccessReadonly)
 	exportLive      = "live"
 	exportClosed    = "closed"
+	// exportStopped 是 park 之后的写回（M45）：同 closed，但 orbd 绝不关浏览器，浏览器又在跑时回 browser_running。
+	exportStopped = "stopped"
 )
 
 // deskKey 是控制面里的一块屏（M45）：orb 加屏幕 id（main = 原有的 :1）。
@@ -516,6 +518,11 @@ func (s *Service) checkinLocked(ctx context.Context, k deskKey, mode string) err
 		switch orbdCode(err) {
 		case "no_profile", "profile_readonly":
 			slog.Info("orbd 没有可导出的 Profile，跳过保存", "screen", k.String(), "profile", p.ID, "code", orbdCode(err))
+			return nil
+		case "browser_running":
+			// mode=stopped：park 之后这块屏已被新活动重新拉起、浏览器又在跑。不打断它，这次不写回（dirty 保留，
+			// 之后的冻结 / 停机 / 手动保存照常写回）。
+			slog.Info("park 之后浏览器已重新运行，跳过这次写回", "screen", k.String(), "profile", p.ID)
 			return nil
 		case "too_large":
 			// orbd 在开始输出前按还原端的条目数 / 解包大小上限检查过：超限不交出无法还原的归档，旧修订保留
