@@ -517,3 +517,35 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 留给处理器接线（S5 / S6 / S7）：`RestoreThreadWorkspace`（`threadsSvc` → 恢复入口，`OrbSwap` 转换沿用 `orbswap.go`）、`GetWorkspaceArchiveUsage`（`wsarchive.Usage`）、`Orb.reclaimAt / reclaimNoticeAt`（`wsarchive.ReclaimAt` + opsconf 的 `reclaim_notice`）、`Thread.workspace`（线程 `workspace_archive_id` → 归档行 + 恢复状态）、`OrbSwap.archiveId`（`swap_ops.archive_id`）；`threads` 包的两个错误码常量；`coord/filetools.go`、`coord/orbmethods.go` 的 `workspace_saved`；`SwapOrb` 去掉 `swap_cross_provider`。
   - `GetWorkspaceArchiveUsage` 的映射：S3 的 `wsarchive.Usage` 返回包内类型 `Usage{Count, TotalBytes, LimitBytes, UnderQuota, LastFailures []Failure{ArchiveID, OrbID, Purpose, Code, Error, At}}`（口径同 `SumArchiveBytes`），处理器逐字段转成 `apigen.WorkspaceArchiveUsage`（`Code` → `errorCode`，空 `ArchiveID` / `Error` 省略）；`reclaimable` 不由 S3 提供，取 S5 的候选查询（`ListReclaimCandidates(now − reclaim_after)` 的行数，`reclaim_after = 0` 时为 0）。
 - 验收：`make lint-spec`、`make check-gen`、`go test ./internal/coord/ ./internal/api/ -count=1`、`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go test ./internal/orbdrt/ -run 'Prompt|Asset|Skill' -count=1`、`go vet ./...`、`web` 下 `bun run check` 通过。
+
+### S3 遗留：放弃导出后 `busy`
+
+- 根因：yamux v0.1.2 没有 RST 接口，控制面中途放弃（提前关响应体、ctx 取消）时 link 流的 `Close` 只发 FIN；orbd 的处理器照常写，要等流控窗口写满后的 60s 滚动写超时才失败，期间同一 orb 的 `/workspace/export|import` 回 409 `busy`。
+- 修法（link 层）：新增 `link.NewHTTPServerConn(st, writeTimeout)`，orbd 把 fs 流交给本机 `http.Server` 前包一层（取代 `orbdrt` 的 `rollingConn`）：滚动写超时照旧；**读到对端 FIN 即视为放弃**——写截止时间拨到过去，阻塞中的写立即失败，之后的写直接返回 `ErrPeerAbandoned`。控制面的 `http.Transport` 等应答时从不半关闭，所以处理器运行期间读到 EOF（`http.Server` 的后台读会读到）只可能是放弃；其它流（沙箱 `cp` 等依赖半关闭的）不受影响。
+- 测试：`internal/link` 的 `TestHTTPServerConnAbandon`（真实 `http.Server` / `Transport` 经 link，服务端写 32 MiB，客户端读 64 KiB 后放弃，服务端的写 5s 内失败）；`TestExportImportInterrupted` 改为放弃后 2s 内在**同一台** orb 上重新导出成功（原先换到另一台 orb 规避）。去掉 EOF 分支后两条都失败。
+
+### S5 回收
+
+- `internal/wsarchive/reclaim.go`：
+  - `EnableReclaim(ReclaimOrbs, Probes)`（`*orbs.Service`、`*sandboxes.Service`）、`SetWorkspace(config.Workspace)`（opsconf 订阅；从未设置 = 全 0、不回收）、`Run`（先 `interrupted` 收尾，再每 `Tick` 一轮：`applyRetention` → `expire` → `reclaimNext`）。`Config` 新增 `Tick`（60s）、`WakeTimeout`（10m）、`RetryAfter`（24h）。
+  - `reclaimNext`：候选（`ListReclaimCandidates(now − reclaim_after)`）里取第一台不在退避期的；预检总量（`UnderQuota`）与沙箱（`ProbeAvailable`，新加在 `internal/sandboxes`：沙箱启用且任一后端有在线、声明沙箱能力的 provider），不满足记一条**内存里**的跳过（`quota_exceeded` / `no_sandbox`，同 orb 同原因只留最新），不唤醒、不写行。
+  - `reclaim`：`Begin`（维护标记）与登记任务在同一把锁下 → 复核 orb 仍是 `stopped`（列候选与写标记之间被唤醒 → `Release` 标记，不算失败）→ `orbs.Wake` → 等 `ready` 且 link 声明 `workspace-archive` → `Write` → `verify`（`CreateProbe` → `Import` → `Check` → `DestroyProbe`，不一致 = `verify_failed` + `inspect_mismatch:<字段>[:<路径>]`；建不出沙箱 = `no_sandbox`）→ `orbs.DeleteIf(orb, commitCheck)`。
+  - `commitCheck`（orb 进入 `deleting` 的同一事务）：归档仍 `verifying`、线程集合与 manifest 相同、每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`；全部满足才 `MarkWorkspaceArchiveReady`（`expires_at` = 保留期 > 0 时 now + 保留期）+ `AttachArchiveToOrbThreads`，否则不写任何东西、归档 `failed(user_activity)`、orb 照常。`startedAt` 取归档行的 `started_at`（维护唤醒之前），比计划的「唤醒后记」更严。
+  - 失败（唤醒、导出、超额、验收、删盘提交出错）：归档 `failed`、`Pause(stop)`、这台 orb `RetryAfter` 内不再试（只在内存；导出后超额同样退避，否则每轮都会重导一遍）。唤醒失败用 `export_failed`（错误文本 `maintenance wake: …`），不另立错误码。
+  - `AbortReclaim`：只认本进程在跑的回收任务（内存查找，命令入口每次调用也不读库）；置 `failed(user_activity)` 并取消任务的 ctx，之后回收方不让 orb 停机。`transfer` 行不受影响。计划写的「`failed` 后再 `Release`」未照做：`Fail` 已删文件，`failed` 行留着给 `lastFailures` 看。
+  - `Reclaiming`：读库，不分用途（`transfer` 的导出也算维护中，与 S7 约定）。
+  - `interrupted`：上次进程留下的 `verifying` 回收归档 → `failed(export_interrupted)` + `Pause(stop)`；`exporting` 的仍由 `Recover` 处理（orb 不主动停机，维护标记撤掉后由空闲链路冻结、停机）。
+  - 到期：`ListExpiredArchives` → `Release`；保留期变化（含首次）时 `SetReclaimArchiveExpiry` 按 `ready_at + 新保留期` 重算全部 ready 回收归档（0 = NULL），调大调小都重算。
+  - `ReleaseIfUnused(archive)`：ready 回收归档没有线程引用时 `Release`。**出入**：不论保留期是否为 0 都释放（保留期 > 0 时取「到期」与「线程全删」先到者：没有线程的归档无从恢复）。
+  - `ReclaimAt` / `ApplyReclaim`（`Orb.reclaimAt` = `OrbReclaimAt` + `reclaim_after`；`reclaimNoticeAt` = 它 − `reclaim_notice`，0 不给）、`Reclaimable`；`Usage` 增 `Reclaimable`，`lastFailures` 合并失败行与内存跳过、按时刻倒序取 10 条（`failureLimit` 5 → 10，对齐 openapi）。
+- 新查询 `SetReclaimArchiveExpiry`（`make gen`）。
+- `internal/orbs`：`EvaluateIdle` 跳过有 `exporting / verifying` 归档的 orb（直接读库，不加钩子）；新 `DeleteIf(orb, check)`（有专属归属的 orb 不删、在途搬迁回 `ErrSwapping`，其余同 `deleteIf`）。
+- `internal/threads`（`reclaim.go` + 最小钩子；接口 `Reclaimer{Reclaiming, AbortReclaim, ReleaseIfUnused, ApplyReclaim}`，`SetReclaimer`）：
+  - `handleOrbEvent` 就绪分支在 `Reclaiming` 时直接返回（不 `scheduleStart`）；原循环抽成 `startOrbThreads`。
+  - `abortReclaim`：`command`（非只读查询）与 `commandWithAttachments` 在入队之前、`Wake` 在唤醒之前同步调用；`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、`Create` 挂已有 orb 等）。取消成功且 orb 已就绪时补 `startOrbThreads`。`Deliver` 经 `command`。
+  - `deleteThread` 在删行事务里取 `workspace_archive_id`，提交后 `ReleaseIfUnused`；`orbAPI` 经 `ApplyReclaim` 填回收时刻。
+- `internal/api`：`area.WorkspaceArchives *WorkspaceArchivesDeps{Service}`；`GetWorkspaceArchiveUsage`（未配置 501；空 `archiveId` / `error` 省略）；`orbView` 填 `reclaimAt / reclaimNoticeAt`。
+- `internal/server`：`Recover` 之后 `SetWorkspace(当前生效值)`、`EnableReclaim(s.Orbs, s.Sandboxes)`、`Threads.SetReclaimer`；opsconf 订阅里 `SetWorkspace`；`go WorkspaceArchives.Run`；API 依赖。
+- 已知的窄窗口：命令在 `abortReclaim` 之后、入队之前恰好赶上删盘提交时，内存队列里的消息落在已删的 orb 上（删盘事务只看库）。命令入口先取消再入队已把窗口缩到这一步之内；之后的处理由 S6 的恢复入口接手（线程无 orb 有归档 → 恢复）。
+- 验收：`go test ./internal/wsarchive/ -run TestReclaim`（`HappyPath`、`NotDue`、`Quota`、`NoSandbox`、`VerifyMismatch`、`UserActivity`、`Retention`、`FollowThreads`、`Exclusions`、`RestartInterrupted`、`TransferMaintenance`；真实 orbdrt 两台，验收沙箱即第二台）、`go test ./internal/threads/ -run TestReclaim`（`MaintenanceWake`、`WakeAborts`、`DeletedOrbKeepsArchive`、`OrbView`；threadstest harness + fakeomp）、`internal/orbs` 的 `TestReclaimIdleSkipsMaintenance`、`TestReclaimDeleteIf`，`internal/sandboxes` 的 `TestProbeAvailable`，`internal/api` 的 `TestWorkspaceArchiveUsageAPI`、`TestWorkspaceOrbReclaimAtAPI`。
+- 变异证据（逐条注入、跑一次、还原）：验收比对不一致仍删盘（`verify` 里忽略 `!m.OK()`）→ `TestReclaimVerifyMismatch` 失败；就绪事件不看 `Reclaiming` → `TestReclaimMaintenanceWake` 失败；删盘复核不看 `last_message_at` → `TestReclaimUserActivity` 失败；`AbortReclaim` 恒为否 → `TestReclaimUserActivity` 失败；命令入口与 `wake()` 两处都不取消 → `TestReclaimMaintenanceWake` 失败（只去掉命令入口那处会被 `wake()` 的兜底掩盖，测试仍过）；候选 SQL 去掉 `o.box = 0` → `TestReclaimExclusions` 失败。

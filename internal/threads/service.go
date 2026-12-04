@@ -119,6 +119,9 @@ type Service struct {
 	profiles Profiles
 	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
 	handOver ProfileHandOver
+	// reclaimer 是工作区回收的钩子（M39，SetReclaimer；nil = 不回收）：维护唤醒不起 agent、用户活动取消回收、线程删除后
+	// 释放没人引用的归档、Orb.reclaimAt。
+	reclaimer Reclaimer
 	// lib 是全局助手文件库（M13，SetLibrary 在服务对外可用之前设置；nil = 助手对话不接受 orynFiles）。
 	lib LibraryFiles
 	// runnerAgent 是 runner 线程的 SSH 身份与项目层附加交付（M21，SetRunnerAgent 在服务对外可用之前设置；nil = 不支持）。
@@ -1055,17 +1058,27 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		t.mu.Unlock()
 	}
 	if state == orbStateReady && (ev.Kind == OrbEventLinkUp || ev.To == orbStateReady) {
-		for _, r := range rows {
-			// 归档线程不主动启动 agent，除非重启前它正忙（否则其 unsynced 永远不会清除、orb 无法冻结）
-			if r.ArchivedAt != nil && r.State != StateWorking && r.State != StateAwaitingInput {
-				continue
-			}
-			// 协调对话按需启动（每个都是一个上百 MB 的 omp）：只启动重启前正忙、尚未启动过、或有排队命令的；
-			// 其余在收到命令（Command / Deliver）或被唤醒（Wake）时才起 agent。主线例外：它常驻，随时能立即回复。
-			if r.Kind != KindWork && r.Main == 0 && r.State != StateWorking && r.State != StateAwaitingInput && r.State != StateProvisioning && !s.hasQueued(ctx, r.ID) {
-				continue
-			}
-			s.scheduleStart(r.ID)
+		if s.reclaimer != nil && s.reclaimer.Reclaiming(ev.OrbID) {
+			// M39 维护唤醒（回收的在线备份、跨 provider 热换的导出）：不拉起任何 agent；维护期间有人用这台 orb 时由
+			// abortReclaim 补启动
+			return
 		}
+		s.startOrbThreads(ctx, rows)
+	}
+}
+
+// startOrbThreads 在 orb 就绪后启动它上面该启动的线程的 agent（rows 是该 orb 的全部线程）。
+func (s *Service) startOrbThreads(ctx context.Context, rows []db.Thread) {
+	for _, r := range rows {
+		// 归档线程不主动启动 agent，除非重启前它正忙（否则其 unsynced 永远不会清除、orb 无法冻结）
+		if r.ArchivedAt != nil && r.State != StateWorking && r.State != StateAwaitingInput {
+			continue
+		}
+		// 协调对话按需启动（每个都是一个上百 MB 的 omp）：只启动重启前正忙、尚未启动过、或有排队命令的；
+		// 其余在收到命令（Command / Deliver）或被唤醒（Wake）时才起 agent。主线例外：它常驻，随时能立即回复。
+		if r.Kind != KindWork && r.Main == 0 && r.State != StateWorking && r.State != StateAwaitingInput && r.State != StateProvisioning && !s.hasQueued(ctx, r.ID) {
+			continue
+		}
+		s.scheduleStart(r.ID)
 	}
 }

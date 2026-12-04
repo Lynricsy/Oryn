@@ -1517,6 +1517,10 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, errf(RouteInvalidFrame, err.Error())
 	}
+	if !passiveCommand(cmdType) {
+		// M39：维护期间的用户活动取消回收（先于入队）；只读查询不算用户交互
+		s.abortReclaim(ctx, s.threadOrb(t))
+	}
 	t.mu.Lock()
 	if t.orbID == "" {
 		t.mu.Unlock()
@@ -1736,6 +1740,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 	if s.attach == nil {
 		return errf("invalid", "attachments are not supported")
 	}
+	s.abortReclaim(ctx, s.threadOrb(t)) // M39：维护期间的用户活动取消回收（先于入队）
 	t.mu.Lock()
 	if t.orbID == "" {
 		t.mu.Unlock()
@@ -2048,6 +2053,7 @@ func (s *Service) MCPServers(ctx context.Context, threadID string) ([]MCPServerS
 // wake 唤醒线程所在 orb；orb 已就绪但 agent 未运行时直接启动 agent。调用方可能持有 t.mu，因此全部在后台进行。
 func (s *Service) wake(threadID, orbID string) {
 	s.go_(func(ctx context.Context) {
+		s.abortReclaim(ctx, orbID) // M39：维护期间的唤醒取消回收（命令入口已同步取消过一次，这里兜住其余入口）
 		if s.orbState(orbID) == orbStateReady {
 			s.startAgent(ctx, threadID)
 			return
@@ -2106,6 +2112,7 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 	if orbID == "" {
 		return errf("no_orb", "thread has no orb")
 	}
+	s.abortReclaim(ctx, orbID) // M39：打开线程的显式唤醒（Wake）算用户活动，取消正在进行的回收
 	s.touchUser(orbID)
 	if s.orbState(orbID) == orbStateReady {
 		s.scheduleStart(threadID)

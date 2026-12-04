@@ -444,6 +444,22 @@ func (q *Queries) RebindArchivedThreadsCAS(ctx context.Context, arg RebindArchiv
 	return result.RowsAffected()
 }
 
+const setReclaimArchiveExpiry = `-- name: SetReclaimArchiveExpiry :execrows
+UPDATE workspace_archives
+SET expires_at = CASE WHEN CAST(?1 AS INTEGER) > 0 THEN ready_at + CAST(?1 AS INTEGER) ELSE NULL END
+WHERE state = 'ready' AND purpose = 'reclaim' AND ready_at IS NOT NULL
+`
+
+// The retention changed (opsconf): ready reclaim archives expire at ready_at + @retention_ms; 0 = NULL (follows the
+// threads). Transfer archives are transient relays and never expire by time.
+func (q *Queries) SetReclaimArchiveExpiry(ctx context.Context, retentionMs int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setReclaimArchiveExpiry, retentionMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setWorkspaceArchiveDeleted = `-- name: SetWorkspaceArchiveDeleted :execrows
 UPDATE workspace_archives SET state = 'deleted', deleted_at = CAST(?1 AS INTEGER)
 WHERE id = ?2 AND state != 'deleted'

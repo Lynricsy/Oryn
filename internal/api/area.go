@@ -52,6 +52,9 @@ type area struct {
 	BrowserRelay *BrowserRelayDeps
 	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
 	Todos *TodosDeps
+	// WorkspaceArchives 是 M39 的工作区归档（备份用量、Orb.reclaimAt；workspace_archives.go）；nil 时用量接口回 501、
+	// Orb 不带回收时刻。
+	WorkspaceArchives *WorkspaceArchivesDeps
 }
 
 // PortalDeps 是 portal 限时公开接口（portals.go）的依赖。

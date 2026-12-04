@@ -157,7 +157,7 @@ type Server struct {
 	Boxes *boxes.Service
 	// Sandboxes 是 M30 的 agent 沙箱。
 	Sandboxes *sandboxes.Service
-	// WorkspaceArchives 是 M39 的工作区归档（导出加密落盘、导入、比对）；回收对账循环在 S5 接上。
+	// WorkspaceArchives 是 M39 的工作区归档（导出加密落盘、导入、比对）与闲置回收的对账循环。
 	WorkspaceArchives *wsarchive.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
@@ -330,6 +330,11 @@ func (s *Server) init(ctx context.Context) error {
 	if err := s.WorkspaceArchives.Recover(ctx); err != nil {
 		return err
 	}
+	// M39 S5：闲置回收。参数取运维参数的生效值（下面的订阅里热更新）；维护唤醒不拉起 agent、维护期内的用户活动取消回收、
+	// 线程删除后释放没人引用的归档、Orb.reclaimAt，都经线程服务的钩子
+	s.WorkspaceArchives.SetWorkspace(ops.Current().Workspace)
+	s.WorkspaceArchives.EnableReclaim(s.Orbs, s.Sandboxes)
+	s.Threads.SetReclaimer(s.WorkspaceArchives)
 	// M18：SSH 主机与网关。主机变化经 omp 下发链路推到 orb（ssh.json 摘要参与比较，线程据此 reload_plugins）；
 	// 回调在被调用时才取 s.Orbs / s.Hub（s.Hub 在后面才构造）
 	if s.SSH, err = sshgw.New(sshgw.Config{
@@ -532,12 +537,13 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Repos.Close)
 	s.Work.SetRepos(s.Repos)
-	// 设置页改了运维参数 → 推给四个服务（orbs / threads / stats / repos 都已建好）
+	// 设置页改了运维参数 → 推给五个服务（orbs / threads / stats / repos / 工作区归档都已建好）
 	s.Ops.Subscribe(func(c config.Orynd) {
 		s.Orbs.SetOps(c.Idle, c.Snapshots)
 		s.Threads.SetWakeOnFocus(c.Idle.WakeOnFocus)
 		s.Stats.SetRetention(c.Stats.Retention)
 		s.Repos.SetLimits(repoLimits(c.Repos))
+		s.WorkspaceArchives.SetWorkspace(c.Workspace)
 	})
 	// GitHub push 事件 → 绑定项目的镜像后台拉取（步骤 2.6）
 	s.GitHub.SetRepoSync(s.Repos)
@@ -604,6 +610,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.SSH.Run(runCtx)
 	go s.Boxes.Run(runCtx)
 	go s.Sandboxes.Run(runCtx)
+	go s.WorkspaceArchives.Run(runCtx)
 	go s.Repos.Run(runCtx)
 	// M16：重试删除失败的 Hindsight 记忆，并在记忆启用时保证 user-preferences 存在
 	go s.Memory.RunTombstones(runCtx)
@@ -721,6 +728,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}
+	s.API.WorkspaceArchives = &api.WorkspaceArchivesDeps{Service: s.WorkspaceArchives}
 	s.API.Repos = &api.ReposDeps{Service: s.Repos}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
 	if s.Portal != nil {

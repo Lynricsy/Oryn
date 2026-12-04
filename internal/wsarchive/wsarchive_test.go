@@ -118,12 +118,14 @@ func startOrbd(t *testing.T, orbID, home string) *link.Session {
 	return sess
 }
 
-// fakeOrbs 实现 Orbs：请求经 link 的 fs 流发给真实 orbd。wrapExport 非 nil 时包住导出响应体（中断测试）。
+// fakeOrbs 实现 Orbs：请求经 link 的 fs 流发给真实 orbd。wrapExport 非 nil 时包住导出响应体（中断测试）；afterImport
+// 非 nil 时在导入成功之后调用（回收测试在验收沙箱里改坏恢复出的内容）。
 type fakeOrbs struct {
-	mu         sync.Mutex
-	sess       map[string]*link.Session
-	wrapExport func(io.ReadCloser) io.ReadCloser
-	exports    atomic.Int32
+	mu          sync.Mutex
+	sess        map[string]*link.Session
+	wrapExport  func(io.ReadCloser) io.ReadCloser
+	afterImport func(orbID string)
+	exports     atomic.Int32
 }
 
 func (f *fakeOrbs) do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error) {
@@ -175,7 +177,13 @@ func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, body io.Re
 		return res, err
 	}
 	defer resp.Body.Close()
-	return res, json.NewDecoder(resp.Body).Decode(&res)
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return res, err
+	}
+	if f.afterImport != nil {
+		f.afterImport(orbID)
+	}
+	return res, nil
 }
 
 func (f *fakeOrbs) WorkspaceInspect(ctx context.Context, orbID string, threads []string, entries bool) (apigen.WorkspaceInspect, error) {
