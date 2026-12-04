@@ -1327,13 +1327,13 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 	 * 卡片四角与屏幕圆角同心：卡片贴满屏幕（间距 0），半径 = max(较大的圆角令牌 2xl, 视口角半径)；静止关闭时不显示（沉浸）。
 	 * 开合时卡片自身的样式只有 translate 在变（合成器动画），其它一律不动：
 	 * - 圆角、发丝线与投影不画在卡片上，画在常驻的 `.sink-edge` 合成层上（SinkLayout），开合只切它的 opacity。
-	 *   以前在卡片上切 border-radius + overflow: clip + box-shadow：起步那一帧整张卡片重新栅格化，圆角裁剪又让卡片
-	 *   （连同里面的 backdrop-filter）每帧走一遍离屏遮罩，Android WebView 上开合头几帧卡住、全程掉帧。
+	 *   以前在卡片上切 border-radius + overflow: clip + box-shadow：桌面 Chromium 追踪里，起步时整张卡片重新栅格化，
+	 *   开合的帧明显变少（Android WebView 上开合卡顿掉帧，转屏不卡）。
 	 *   圆角是「盖角」：`::before` 在四角画出圆弧外那一小块，颜色取底层的页面底色（卡片角后面露出的就是它）；
 	 *   `::after` 是同圆角的透明盒，只画外面的发丝线与投影，叠在盖角之上，角上的投影与真裁剪时一样。
 	 * - 内容的矩形裁剪（`.sink-content` 的 overflow: clip）常驻：矩形裁剪不影响页头纱的 mask，开合时也不用切。
-	 * - 卡片在动（JS 手势与过渡，`data-moving`）时卡片里的 backdrop-filter 全部撤掉：卡片一动，每层模糊每帧都要把底下
-	 *   读回来重做，移动端分块渲染的 GPU 上页头纱 6 层 + 玻璃钮 + 输入坞约十次整屏读回，是掉帧的大头；停稳立即恢复。
+	 * - 卡片在动（JS 手势与过渡，`data-moving`）时卡片里的 backdrop-filter 全部撤掉：卡片一动，每层模糊（页头纱 6 层、
+	 *   玻璃钮、输入坞，共约 10 层）每帧都要重算，桌面 Chromium 软件渲染下逐帧 GPU 绘制约 1ms → 0.1ms；停稳立即恢复。
 	 *   iOS 根滚动模式（WebKit，原生驱动）不设 `data-moving`，模糊照旧。
 	 */
 	.sink-root {

@@ -15,7 +15,7 @@
  * - 打开时卡片 `inert`（不可点、读屏忽略），侧栏获得焦点；关闭后焦点还原到打开前的元素。触屏上不还原到输入框
  *   （关闭那一下是用户手势，聚焦输入框会弹出软键盘；原生侧栏钮不夺网页焦点，打开前的焦点常是首页的输入框）。
  * - `prefers-reduced-motion`：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，卡片里的 backdrop-filter 暂时撤掉
- *   （移动中每帧重做模糊是 Android WebView 上开合掉帧的主因，见 index.css）。
+ *   （移动中每层模糊每帧都要重算，见 index.css）。
  * - iOS 根滚动模式（bridge 8，`lib/native-sink.ts`）：挂载即请求原生跟随根滚动；接管后 `<html data-sink-native>`，
  *   文档可横向滚动；拖动与减速由系统处理，原生给松手落点，不装上面的 JS 手势。根滚动停稳后提交到 `sidebarOpen`；
  *   `sidebarOpen` 由别处改变时请求原生滚到对应一端；非本页引起的横向位移立即拉回。
