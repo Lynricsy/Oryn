@@ -144,7 +144,9 @@
   - 域名去掉开头的点之后取 `publicsuffix.EffectiveTLDPlusOne`；取不到的（IP 字面量、本身就是公共后缀）按原样算一个。
   - 统计去重后的个数。NULL 表示未知。
 
-## 待定决策（附建议）
+## 决策记录（2026-12-04 主人确认：以下各条全部按建议执行）
+
+> D5 的前提由 S1 验证：若 S1 证实不了按进程归属，备选 A / B 需要主人重新拍板，不能自行选用。
 
 - **D1 所选代理不可达时怎么办。** 建议失败关闭：不退回直连，Chromium 显示连接失败。
   - 原因记在 orbd 的转发器状态里，经 `desktop.state` 上报：错误码（`proxy_unreachable` / `proxy_auth_failed` / `proxy_refused` / `tunnel_limit` / `link_down`）、说明、时间。
