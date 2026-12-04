@@ -45,9 +45,9 @@ var intentFreeTools = map[string]string{
 	computerToolPrefix + "find": "read", computerToolPrefix + "ast_grep": "read", computerToolPrefix + "lsp": "read",
 	computerToolPrefix + "wait": "read",
 	ToolTellOwner:               "idempotent per tool call (main_messages)", ToolLoadTools: "tool table only",
-	ToolOryn:     "native ops recorded by name, REST writes in apiOp",
+	ToolOryn:                    "native ops recorded by name, REST writes in apiOp",
 	ToolRequestMCPAuthorization: "confirmation card, at most once via assistant_confirmations CAS",
-	ToolRenderUI: "recorded in toolView only while awaiting an answer", ToolRenderHTML: "recorded in toolView only while awaiting an answer",
+	ToolRenderUI:                "recorded in toolView only while awaiting an answer", ToolRenderHTML: "recorded in toolView only while awaiting an answer",
 }
 
 func TestIntentClassCoversEveryAssistantTool(t *testing.T) {
