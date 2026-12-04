@@ -32,7 +32,12 @@ import { useNavigate } from "react-router";
 import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import { useComposerPrefs } from "../api/identity-queries";
-import { useBrowserProfiles, useProjects, useProviders } from "../api/queries";
+import {
+	useBrowserProfiles,
+	useProjects,
+	useProviders,
+	useSlashCommands,
+} from "../api/queries";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { type BoxPick, boxLabel } from "../components/boxes/box-model";
@@ -41,6 +46,11 @@ import {
 	AttachmentStrip,
 	useAttachments,
 } from "../components/composer/attachments";
+import {
+	CommandMenu,
+	type MenuEntry,
+	useCommandMenu,
+} from "../components/composer/CommandMenu";
 import { morphToThread } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { HomeHeading } from "../components/composer/HomeHeading";
@@ -114,9 +124,15 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
-import { startModePrompt } from "../lib/slash";
+import {
+	parseSlash,
+	resolveSlash,
+	type SlashContext,
+	startModePrompt,
+} from "../lib/slash";
 import { commandIcon } from "../lib/slash-icons";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
+import type { RpcAvailableSlashCommand } from "../omp/types";
 import { createThread } from "../state/actions";
 import { shareIntakeStore, useShareIntake } from "../state/share-intake";
 import {
@@ -168,6 +184,32 @@ function inEditable(target: EventTarget | null): boolean {
 		target instanceof HTMLElement &&
 		!!target.closest("input, textarea, select, [contenteditable]")
 	);
+}
+
+/** 首页解析斜杠命令的上下文：还没有会话，开关类状态一律为关；orb 线程的 SSH 主机由 Oryn 管理。 */
+const NEW_THREAD_SLASH_CONTEXT: SlashContext = {
+	planModeEnabled: false,
+	vibeEnabled: false,
+	loopEnabled: false,
+	agentsPaused: false,
+	fastModeEnabled: false,
+	slowModeEnabled: false,
+	commands: [],
+	sshManaged: true,
+};
+
+const COMMAND_SOURCES: Record<RpcAvailableSlashCommand["source"], true> = {
+	builtin: true,
+	skill: true,
+	extension: true,
+	custom: true,
+	mcp_prompt: true,
+	file: true,
+};
+
+/** `listSlashCommands` 的 `source` 是普通字符串：认得的来源才进菜单。 */
+function isCommandSource(s: string): s is RpcAvailableSlashCommand["source"] {
+	return Object.hasOwn(COMMAND_SOURCES, s);
 }
 
 /** 首次出场动效只在本次页面会话里第一次挂载首页时播放 */
@@ -293,6 +335,44 @@ export function HomePage(): ReactNode {
 			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
 		},
 	});
+	// `/` 命令菜单：开场模式 + 同项目最近线程上报的命令 + 控制面 omp 配置里的技能与文件命令（全局助手不列）
+	const slashCommands = useSlashCommands(
+		projectId ?? null,
+		!assistantTarget && prompt.startsWith("/"),
+	);
+	const menuCommands = useMemo(
+		() =>
+			slashCommands.data?.commands.flatMap((c): RpcAvailableSlashCommand[] =>
+				isCommandSource(c.source)
+					? [
+							{
+								name: c.name,
+								description: c.description,
+								source: c.source,
+								input: c.hint ? { hint: c.hint } : undefined,
+								allowArgs: true,
+							},
+						]
+					: [],
+			) ?? null,
+		[slashCommands.data],
+	);
+	const menu = useCommandMenu(
+		null,
+		assistantTarget ? "" : prompt,
+		menuCommands,
+		"new_thread",
+	);
+	const [menuActive, setMenuActive] = useState(0);
+	const [menuDismissed, setMenuDismissed] = useState(false);
+	const menuOpen = menu !== null && !menuDismissed;
+	const menuEntries = menu?.entries ?? [];
+	const pickCommand = (entry: MenuEntry) => {
+		setPrompt(entry.submit ? entry.insert.trim() : entry.insert);
+		setMenuDismissed(entry.submit);
+		setMenuActive(0);
+		ref.current?.focus();
+	};
 	// 首次出场：品牌标、标题、输入卡依次上移淡入（仅本次页面会话里第一次挂载）
 	const [intro] = useState(() => !introPlayed);
 	// 启动画面的大品牌标落到输入框上方的品牌标（lib/boot-splash.ts）；已交接过时无操作
@@ -557,6 +637,21 @@ export function HomePage(): ReactNode {
 			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
+				return false;
+			}
+			// 其余斜杠命令：Oryn 不让用的报原因；客户端接管的（/compact、/model…）都作用于已有会话，开线程之后再用；
+			// 交给 omp 的（技能、自定义 / 文件命令…）照原文作为首条提示词
+			const slash =
+				started || target.kind === "assistant" ? null : parseSlash(prompt);
+			const action = slash && resolveSlash(slash, NEW_THREAD_SLASH_CONTEXT);
+			if (action?.kind === "unavailable") {
+				setError(
+					t(`slash.unavailable.${action.reason}`, { name: action.name }),
+				);
+				return false;
+			}
+			if (slash && action && action.kind !== "prompt") {
+				setError(t("newThread.threadOnlyCommand", { name: slash.name }));
 				return false;
 			}
 			if (target.kind === "assistant") {
@@ -878,6 +973,14 @@ export function HomePage(): ReactNode {
 									onPick={refMenu.pick}
 								/>
 							)}
+							{menuOpen && (
+								<CommandMenu
+									entries={menuEntries}
+									usage={menu.usage}
+									active={menuActive}
+									onPick={pickCommand}
+								/>
+							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
 								<AttachmentStrip items={att.items} onRemove={att.remove} />
 								{started && (
@@ -936,6 +1039,8 @@ export function HomePage(): ReactNode {
 										className="relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
 										onChange={(e) => {
 											setPrompt(e.target.value);
+											setMenuActive(0);
+											setMenuDismissed(false);
 											setCaret(e.target.selectionStart);
 										}}
 										onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -953,6 +1058,36 @@ export function HomePage(): ReactNode {
 										onKeyDown={(e) => {
 											if (ime.shouldIgnoreKeyDown(e)) return;
 											if (refMenu.onKeyDown(e)) return;
+											if (menuOpen && menuEntries.length > 0) {
+												const entry = menuEntries[menuActive];
+												if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+													e.preventDefault();
+													const step = e.key === "ArrowDown" ? 1 : -1;
+													setMenuActive(
+														(a) =>
+															(a + step + menuEntries.length) %
+															menuEntries.length,
+													);
+													return;
+												}
+												// Tab 总是补全；Enter 在输入还不是这一项时补全，已是这一项时照常发送
+												if (
+													entry &&
+													(e.key === "Tab" ||
+														(e.key === "Enter" &&
+															!e.shiftKey &&
+															prompt.trim() !== entry.insert.trim()))
+												) {
+													e.preventDefault();
+													pickCommand(entry);
+													return;
+												}
+											}
+											if (menuOpen && e.key === "Escape") {
+												e.preventDefault();
+												setMenuDismissed(true);
+												return;
+											}
 											if (e.key === "Enter" && !e.shiftKey) {
 												e.preventDefault();
 												void submit();

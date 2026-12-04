@@ -3234,6 +3234,31 @@ paths:
               schema: { $ref: '#/components/schemas/RoleIdentity' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/slash-commands:
+    get:
+      tags: [threads]
+      operationId: listSlashCommands
+      summary: 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+      description: |
+        合并两处来源，同名只列一次、先到者优先：
+        1. 同一项目（省略 `projectId` = 无项目的线程）最近一个工作线程的 agent 上报的 `available_commands_update`
+           里的非内置命令（技能、扩展、自定义 / MCP prompt、文件命令），含项目仓库里的命令；该线程 id 见 `fromThreadId`。
+        2. 控制面的 omp 配置：项目级配置（给了 `projectId` 时）在前、全局在后，`skills/*/SKILL.md` → `/skill:<name>`、
+           `commands/*.md` → `/<文件名>`。
+        内置命令不列：首页只认开场模式（`/plan`、`/vibe`、`/goal`，客户端自带），其余内置命令都要在已开始的线程里用。
+        `projectId` 指向不存在的项目 → 404 `not_found`。
+      parameters:
+        - name: projectId
+          in: query
+          schema: { $ref: '#/components/schemas/ProjectId' }
+      responses:
+        '200':
+          description: 命令列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlashCommandList' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/settings/agent-avatars:
     get:
       tags: [settings]
@@ -11330,6 +11355,27 @@ components:
           description: frontmatter 的 `description`；内置 agent 省略
         avatarIcon: { type: string, maxLength: 64 }
         avatarImage: { type: string, maxLength: 131072 }
+    SlashCommandInfo:
+      type: object
+      required: [name, source]
+      properties:
+        name: { type: string, description: 命令名（不含 `/`），如 `skill:review`、`deploy` }
+        description: { type: string }
+        hint: { type: string, description: 参数提示（命令名后的灰字） }
+        source:
+          type: string
+          description: 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file`
+    SlashCommandList:
+      type: object
+      required: [commands]
+      properties:
+        commands:
+          type: array
+          items: { $ref: '#/components/schemas/SlashCommandInfo' }
+        fromThreadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 第一处来源取自的线程；没有记录时省略
     AgentAvatarList:
       type: object
       required: [agents]

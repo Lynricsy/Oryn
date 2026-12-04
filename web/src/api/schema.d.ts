@@ -2745,6 +2745,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/slash-commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+         * @description 合并两处来源，同名只列一次、先到者优先：
+         *     1. 同一项目（省略 `projectId` = 无项目的线程）最近一个工作线程的 agent 上报的 `available_commands_update`
+         *        里的非内置命令（技能、扩展、自定义 / MCP prompt、文件命令），含项目仓库里的命令；该线程 id 见 `fromThreadId`。
+         *     2. 控制面的 omp 配置：项目级配置（给了 `projectId` 时）在前、全局在后，`skills/*\/SKILL.md` → `/skill:<name>`、
+         *        `commands/*.md` → `/<文件名>`。
+         *     内置命令不列：首页只认开场模式（`/plan`、`/vibe`、`/goal`，客户端自带），其余内置命令都要在已开始的线程里用。
+         *     `projectId` 指向不存在的项目 → 404 `not_found`。
+         */
+        get: operations["listSlashCommands"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/agent-avatars": {
         parameters: {
             query?: never;
@@ -8715,6 +8741,20 @@ export interface components {
             description?: string;
             avatarIcon?: string;
             avatarImage?: string;
+        };
+        SlashCommandInfo: {
+            /** @description 命令名（不含 `/`），如 `skill:review`、`deploy` */
+            name: string;
+            description?: string;
+            /** @description 参数提示（命令名后的灰字） */
+            hint?: string;
+            /** @description 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file` */
+            source: string;
+        };
+        SlashCommandList: {
+            commands: components["schemas"]["SlashCommandInfo"][];
+            /** @description 第一处来源取自的线程；没有记录时省略 */
+            fromThreadId?: components["schemas"]["ThreadId"];
         };
         AgentAvatarList: {
             /** @description 先内置（固定顺序），再自定义（按名字），最后遗留项（按名字） */
@@ -18873,6 +18913,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoleIdentity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSlashCommands: {
+        parameters: {
+            query?: {
+                projectId?: components["schemas"]["ProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 命令列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlashCommandList"];
                 };
             };
             default: components["responses"]["Error"];

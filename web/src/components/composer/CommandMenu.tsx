@@ -14,6 +14,7 @@ import {
 	findCommand,
 	hiddenFromMenu,
 	inlineArgHint,
+	START_MODES,
 } from "../../lib/slash";
 import { commandIcon } from "../../lib/slash-icons";
 import { useDebounced } from "../../lib/use-debounced";
@@ -54,12 +55,18 @@ export interface CommandMenuModel {
 /** Oryn 客户端命令的来源名。 */
 const ORYN_SOURCE = "Oryn";
 
-/** 计算菜单内容；输入不是斜杠命令（或参数阶段的命令不认识）时返回 null。`coordinator`：协调对话只列它能执行的客户端命令。 */
+/**
+ * 菜单用在哪里：`thread` 线程输入坞；`coordinator` 协调对话，只列它能执行的客户端命令；
+ * `new_thread` 新建线程输入框，只列开场模式（`/plan`、`/vibe`、`/goal`），没有线程、不查动态参数候选。
+ */
+export type CommandMenuScope = "thread" | "coordinator" | "new_thread";
+
+/** 计算菜单内容；输入不是斜杠命令（或参数阶段的命令不认识）时返回 null。 */
 export function useCommandMenu(
-	threadId: string,
+	threadId: string | null,
 	text: string,
 	commands: readonly RpcAvailableSlashCommand[] | null,
-	coordinator = false,
+	scope: CommandMenuScope = "thread",
 ): CommandMenuModel | null {
 	const { t } = useTranslation();
 	const m = /^\/(\S*)(\s+([\s\S]*))?$/.exec(text);
@@ -78,11 +85,11 @@ export function useCommandMenu(
 			serverCmd?.name,
 			debouncedPrefix,
 		],
-		enabled: dynamic && Boolean(serverCmd),
+		enabled: dynamic && Boolean(serverCmd) && threadId !== null,
 		retry: false,
 		staleTime: 10_000,
 		queryFn: () =>
-			realtime.cmd(threadId, {
+			realtime.cmd(threadId ?? "", {
 				type: "get_command_arg_completions",
 				command: serverCmd?.name ?? name,
 				prefix: debouncedPrefix,
@@ -91,10 +98,13 @@ export function useCommandMenu(
 	if (!m) return null;
 	const clientShown = (c: string) =>
 		(CLIENT_COMMANDS as readonly string[]).includes(c) &&
-		(!coordinator ||
-			COORDINATOR_CLIENT_COMMANDS[
-				c as keyof typeof COORDINATOR_CLIENT_COMMANDS
-			]);
+		(scope === "thread" ||
+			(scope === "coordinator" &&
+				COORDINATOR_CLIENT_COMMANDS[
+					c as keyof typeof COORDINATOR_CLIENT_COMMANDS
+				]) ||
+			(scope === "new_thread" &&
+				(START_MODES as readonly string[]).includes(c)));
 
 	if (!inArgs) {
 		const seen = new Set<string>();

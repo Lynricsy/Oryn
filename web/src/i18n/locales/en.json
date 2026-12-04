@@ -273,6 +273,7 @@
 			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own"
 		},
 		"goalNoAttachments": "/goal takes a text objective only: remove the attachments, or start with a normal message.",
+		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
 		"start": "Start",
 		"newOrb": "New orb",
 		"newOrbDefault": "New orb (default)",

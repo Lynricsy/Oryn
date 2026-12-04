@@ -273,6 +273,7 @@
 			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进"
 		},
 		"goalNoAttachments": "/goal 只接收文字目标：去掉附件，或改用普通消息开场。",
+		"threadOnlyCommand": "/{{name}} 作用于已开始的会话：先发一条消息开线程，再在线程里用它。",
 		"start": "开始",
 		"newOrb": "新 orb",
 		"newOrbDefault": "新 orb（默认）",

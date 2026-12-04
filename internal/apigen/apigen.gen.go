@@ -13752,6 +13752,28 @@ type ShareScanConflictCode string
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
 type ShareSlug = string
 
+// SlashCommandInfo defines model for SlashCommandInfo.
+type SlashCommandInfo struct {
+	Description *string `json:"description,omitempty"`
+
+	// Hint 参数提示（命令名后的灰字）
+	Hint *string `json:"hint,omitempty"`
+
+	// Name 命令名（不含 `/`），如 `skill:review`、`deploy`
+	Name string `json:"name"`
+
+	// Source 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file`
+	Source string `json:"source"`
+}
+
+// SlashCommandList defines model for SlashCommandList.
+type SlashCommandList struct {
+	Commands []SlashCommandInfo `json:"commands"`
+
+	// FromThreadID 第一处来源取自的线程；没有记录时省略
+	FromThreadID *ThreadID `json:"fromThreadId,omitempty"`
+}
+
 // SnapshotID 快照 id，同时是 Docker 镜像名
 type SnapshotID = string
 
@@ -16405,6 +16427,11 @@ type SearchMessagesParams struct {
 
 	// Cursor 上一页的 `nextCursor`（不透明）
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListSlashCommandsParams defines parameters for ListSlashCommands.
+type ListSlashCommandsParams struct {
+	ProjectID *ProjectID `form:"projectId,omitempty" json:"projectId,omitempty"`
 }
 
 // ListSpacesParams defines parameters for ListSpaces.
@@ -20845,6 +20872,9 @@ type ServerInterface interface {
 	// RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 	// (DELETE /api/v1/shares/{id})
 	RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath)
+	// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+	// (GET /api/v1/slash-commands)
+	ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams)
 	// ListSpaces Space 列表（按名称）
 	// (GET /api/v1/spaces)
 	ListSpaces(w http.ResponseWriter, r *http.Request, params ListSpacesParams)
@@ -23233,6 +23263,12 @@ func (_ Unimplemented) ListShares(w http.ResponseWriter, r *http.Request) {
 // RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 // (DELETE /api/v1/shares/{id})
 func (_ Unimplemented) RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+// (GET /api/v1/slash-commands)
+func (_ Unimplemented) ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -33884,6 +33920,39 @@ func (siw *ServerInterfaceWrapper) RevokeShare(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListSlashCommands operation middleware
+func (siw *ServerInterfaceWrapper) ListSlashCommands(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSlashCommandsParams
+
+	// ------------- Optional query parameter "projectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectId", r.URL.Query(), &params.ProjectID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSlashCommands(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSpaces operation middleware
 func (siw *ServerInterfaceWrapper) ListSpaces(w http.ResponseWriter, r *http.Request) {
 
@@ -36994,6 +37063,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/role-identities", wrapper.PutRoleIdentity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/slash-commands", wrapper.ListSlashCommands)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/agent-avatars", wrapper.ListAgentAvatars)

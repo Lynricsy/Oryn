@@ -520,6 +520,19 @@ describe("新建线程开场模式", () => {
 		expect(startModePrompt("/skill:plan x")).toBeNull();
 		expect(startModePrompt("plan x")).toBeNull();
 	});
+
+	it("/goal set <目标> 同义；/goal 的其它子命令不算开场", () => {
+		expect(startModePrompt("/goal set 补齐测试")).toEqual({
+			mode: "goal",
+			prompt: "补齐测试",
+		});
+		expect(startModePrompt("/goal 让 CI 全绿")).toEqual({
+			mode: "goal",
+			prompt: "让 CI 全绿",
+		});
+		expect(startModePrompt("/goal pause")).toBeNull();
+		expect(startModePrompt("/goal budget 100")).toBeNull();
+	});
 });
 
 describe("模型选择器", () => {

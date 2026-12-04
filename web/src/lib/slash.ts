@@ -118,15 +118,31 @@ export type StartMode = (typeof START_MODES)[number];
 
 /**
  * 新建线程输入框里的 `/plan|/vibe|/goal <任务>`：返回开场模式与去掉命令后的任务（可为空），新线程以该模式开场；
- * 不是这三条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`）。
+ * 不是这三条命令开头返回 null。`/goal` 的任务即目标（`set_goal{objective}`），`/goal set <目标>` 同义；
+ * `/goal` 的其它子命令（show、pause、budget…）操作已有目标，不算开场，返回 null。
  */
 export function startModePrompt(
 	text: string,
 ): { mode: StartMode; prompt: string } | null {
 	const parsed = parseSlash(text);
 	const mode = START_MODES.find((m) => m === parsed?.name);
-	return parsed && mode ? { mode, prompt: parsed.args } : null;
+	if (!parsed || !mode) return null;
+	if (mode !== "goal") return { mode, prompt: parsed.args };
+	const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(parsed.args);
+	const sub = m?.[1]?.toLowerCase();
+	if (sub === "set") return { mode, prompt: (m?.[2] ?? "").trim() };
+	if (sub && GOAL_SUBCOMMANDS[sub]) return null;
+	return { mode, prompt: parsed.args };
 }
+
+/** `/goal` 操作已有目标的子命令（`resolveGoal`）。 */
+const GOAL_SUBCOMMANDS: Record<string, true> = {
+	show: true,
+	pause: true,
+	resume: true,
+	drop: true,
+	budget: true,
+};
 
 /** 显式的开 / 关参数；其它词返回 undefined。 */
 function switchArg(args: string): boolean | undefined {

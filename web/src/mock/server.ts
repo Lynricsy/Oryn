@@ -2050,6 +2050,35 @@ export class MockServer {
 			}
 			return json(this.agentAvatarList());
 		}
+		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
+		if (p === "slash-commands" && m === "GET")
+			return json({
+				commands: [
+					{
+						name: "skill:code-review",
+						description: "按团队规范审查当前分支的改动",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "skill:release-notes",
+						description: "根据最近的提交整理发布说明",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "deploy",
+						description: "构建并部署到指定环境",
+						hint: "<env>",
+						source: "file",
+					},
+					{
+						name: "github:triage",
+						description: "分拣新开的 issue",
+						source: "mcp_prompt",
+					},
+				],
+			} satisfies Schemas["SlashCommandList"]);
 		if (p === "settings/composer") {
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["ComposerPrefs"];

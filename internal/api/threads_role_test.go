@@ -107,6 +107,13 @@ func TestCreateThreadWithRole(t *testing.T) {
 		assert.Contains(t, string(body), "managed_by_oryn", msg)
 	}
 
+	// 新建线程的命令补全：没有项目的线程上报过的非内置命令；不存在的项目 → 404
+	code, body = e.do("GET", "/api/v1/slash-commands", nil)
+	require.Equal(t, http.StatusOK, code, string(body))
+	assert.JSONEq(t, `{"commands":[]}`, string(body))
+	code, body = e.do("GET", "/api/v1/slash-commands?projectId=prj_01JD2NOPE00000000000000000", nil)
+	assert.Equal(t, http.StatusNotFound, code, string(body))
+
 	// 非法 role → 400
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "role": "a\nb"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))

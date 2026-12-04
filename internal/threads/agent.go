@@ -986,6 +986,8 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			}
 			s.adoptProjectIcon(ctx, t.id, title)
 		}
+	case "available_commands_update":
+		s.cacheSlashCommandsLocked(ctx, t, line)
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
 	case "prompt_result":
