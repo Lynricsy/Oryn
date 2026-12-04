@@ -125,6 +125,7 @@ import {
 	useSlotFrame,
 } from "../lib/native-header";
 import {
+	loopHasCondition,
 	parseSlash,
 	resolveSlash,
 	type SlashContext,

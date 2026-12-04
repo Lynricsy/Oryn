@@ -5,6 +5,7 @@ import {
 	coordinatorAllows,
 	hiddenFromMenu,
 	inlineArgHint,
+	loopHasCondition,
 	matchModelSelector,
 	parseSlash,
 	resolveSlash,
