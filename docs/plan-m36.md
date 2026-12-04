@@ -337,9 +337,10 @@ ALTER TABLE orb_desktops     ADD COLUMN proxy_state TEXT;    -- orbd 上报的�
   - 浏览器不重启，Cookie 与标签页都不变。
   - 界面在切换后提示「进行中的连接已断开，必要时刷新页面」。
 - **来源归属**（D5 的建议方案）：`type connOrigin uint8`，取值 `originDesktop`、`originOther`、`originUnknown`；`attributeConn(remote *net.TCPAddr) connOrigin`。
-  - 在 `/proc/net/tcp` 和 `/proc/net/tcp6` 里按对端端口查到 inode，再找持有 `socket:[inode]` 的进程：持有者在桌面浏览器进程组里 → `originDesktop`；**找到持有者且确认它不在该进程组** → `originOther`。
+  - 用 `NETLINK_SOCK_DIAG`（`SOCK_DIAG_BY_FAMILY`，按 `127.0.0.1:<对端端口> → 127.0.0.1:7824` 四元组精确查询）拿到客户端 socket 的 inode；sock_diag 不可用时退回读 `/proc/net/tcp{,6}`（每次读全表，慢）。再找持有 `socket:[inode]` 的进程：持有者在桌面浏览器进程组里 → `originDesktop`；**找到持有者且确认它不在该进程组** → `originOther`。
   - 下面这些一律是 `originUnknown`，不能当成 `originOther`：读 `/proc/net/tcp*` 或 `/proc/<pid>/fd` 失败（权限、`ENOENT`、进程已退出）；inode 没找到；持有者没找到（连接建立与扫描之间的竞态）；桌面浏览器正在启动、重启或刚退出（`launchBrowser` 到 DevTools 就绪之间、以及退出后 5s 内）。
-  - 上次命中的 pid 先查；成员列表缓存 2s，未命中时刷新一次再判，仍未命中才落到 `originUnknown`。
+  - 桌面进程组持有的 socket inode 建成共享索引：先查索引；未命中时在互斥锁下重扫进程组成员的 fd 重建索引（并发查找排队等同一次重扫，扫完大多直接命中），仍未命中再刷新成员列表重建一次，还不中才全量扫描确认是不是别的进程，判不出落到 `originUnknown`。
+  - 成员列表只取网络服务进程（命令行含 `--utility-sub-type=network.mojom.NetworkService`，Chromium 的连接都由它发起），找不到时取全部成员；列表缓存 2s。
   - 每次 `originUnknown` 计数并随 `desktop.state.proxy` 上报（`unknownConns`），便于发现归属长期失效。
   - 测试用 `Config.ProcRoot`（默认 `/proc`）注入假的 procfs 目录。
 - **ctl**：`runtime.go` 增加 `case string(apigen.MethodDesktopProxy)`，解析 `LinkCtlDesktopProxyParams{mode: direct|proxy, proxyName?, source}`，应用后返回 `LinkCtlOkResult`。桌面未启用时同样接受：转发器不依赖桌面，归属规则对所有非桌面来源都是直连。
@@ -592,3 +593,25 @@ browser_proxy:
 - UDP 代理（SOCKS5 UDP ASSOCIATE），以及经代理的 QUIC / HTTP/3。
 - 修补 `reservedPort` 不含 SSH 网关端口 7823 的现有缺口。
 - 浏览器中继（Chrome 扩展）的任何改动。
+
+## 实施记录
+
+### S1 Chromium 行为验证（2026-12-04）
+
+- 产物：`images/orb/chromium-policy.json`（内容与「已定决策」细则一致，未改动）、`internal/orbdrt/browserproxy_probe_test.go`（`TestBrowserProxyChromiumProbe`）。
+- 运行环境：本 orb（Chromium 158.0.8127.88，Arch），桌面 Chromium 当时处于停止状态；没有可用的沙箱 provider，所以在本机临时替换策略文件，跑完立即恢复（恢复后核对文件仍是 `ProxyMode: direct`）。
+- 运行方式（与原验收命令的出入）：包内测试的 TestMain 把假的 `chromium` 放在 `PATH` 最前面，探针改为固定用 `/usr/bin/chromium`（`ORYN_M36_CHROMIUM_BIN` 可覆盖）；先 `go test -c` 再在包目录下执行测试二进制：
+  `sudo install -m0644 images/orb/chromium-policy.json /etc/chromium/policies/managed/oryn.json && (cd internal/orbdrt && ORYN_M36_CHROMIUM=1 /tmp/orbdrt.test -test.run TestBrowserProxyChromiumProbe -test.v)`，跑完 `sudo install` 回原文件。
+- 结果：`--- PASS: TestBrowserProxyChromiumProbe (12.79s)`。
+  1. https 经 `CONNECT m36.test:443` 取到响应，代理收到的是主机名（`.test` 本地不可解析，说明 DNS 由代理侧负责）。
+  2. http 走 absolute-form。
+  3. `ws://` 与 `wss://` 都打开，走 `CONNECT m36.test:80` / `:443`。
+  4. Alt-Svc 宣告 h3 后，h3 端口收到 0 个 UDP 包。
+  5. WebRTC 候选为空，STUN 监听（eth0 地址）收到 0 个 UDP 包。
+  6. `127.0.0.1` 与 `localhost` 直连源站，没有经过代理。Chromium 自身的后台请求（`www.google.com`、`accounts.google.com`、`clients2.google.com` 时间同步）照常经代理，属预期。
+  7. 60 个长轮询全部完成，代理上同时在线连接峰值 65（`MaxConnectionsPerProxy` 生效）。
+  8. 设计预览同款 headless 参数的 Chromium 同样读取策略、经代理。
+  9. 归属：桌面连接 70 条全部判为 `desktop`，0 条 `other`、0 条 `unknown`；桌面连接单次查找 p99 **1.02ms**（< 2ms）；测试进程自己的连接判为 `other`；浏览器重启（杀掉后立即重新拉起）期间 114 条连接全部 `desktop`；`/proc` 不可读时判为 `unknown`。
+  10. 本机没有 Playwright 自带的 Chromium。
+- 过程中修正的归属实现（已写回第 3 节）：最初每次查找都读 `/proc/net/tcp` 全表并扫描所有进程的 fd，并发 60 条时桌面连接 p99 为 18–36ms，且有 2 条因竞态判成 `unknown`；改用 sock_diag 精确查询 inode、只扫网络服务进程、共享 inode 索引后降到 1.02ms，`unknown` 消失。
+- 结论：第 1–8 项全部通过，可以进入 S3；D5 的前提（`/proc/<pid>/fd` 对 `user` 可读、p99 < 2ms）成立，按建议方案实现「只有桌面 Chromium 跟随所选出口」。
