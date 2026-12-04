@@ -265,6 +265,9 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 	if p.Automation {
 		row.Automation = new(true)
 	}
+	if p.Untrusted {
+		row.Untrusted = new(true)
+	}
 	if p.SnapshotID != "" {
 		row.Image = p.SnapshotID
 	}

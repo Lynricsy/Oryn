@@ -143,8 +143,13 @@ func buildAPIPolicy() map[string]opPolicy {
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos")
 	set("projects", opWrite, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyProjectAgentConfigBatch")
 	set("projects", opWrite, opPolicy{
-		ConfirmWhen: func(body map[string]any, _ url.Values) bool { _, ok := body["githubGates"]; return ok },
-		ConfirmNote: "changing githubGates needs confirmation",
+		// M38：untrustedCredentials 放宽不可信线程（访问令牌、webhook）的凭据边界，同门禁一样要主人在场
+		ConfirmWhen: func(body map[string]any, _ url.Values) bool {
+			_, gates := body["githubGates"]
+			_, untrusted := body["untrustedCredentials"]
+			return gates || untrusted
+		},
+		ConfirmNote: "changing githubGates or untrustedCredentials needs confirmation",
 	}, "updateProject")
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",

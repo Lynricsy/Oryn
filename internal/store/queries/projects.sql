@@ -34,6 +34,10 @@ UPDATE projects SET name = @name, repo_url = @repo_url, base_branch = @base_bran
     archived_at = @archived_at, description = @description, updated_at = @updated_at
 WHERE id = @id;
 
+-- M38: credentials an untrusted orb of this project may use (JSON array of {kind, name}; '[]' = none).
+-- name: SetProjectUntrustedCredentials :exec
+UPDATE projects SET untrusted_credentials = @untrusted_credentials, updated_at = @updated_at WHERE id = @id;
+
 -- Fill the icon only while the project has none (auto-adopted from a title card; never overrides a manual pick).
 -- name: AdoptProjectIcon :execrows
 UPDATE projects SET icon = @icon, updated_at = @updated_at

@@ -6882,6 +6882,19 @@
 			"noneTitle": "仓库不在 GitHub 上",
 			"noneBody": "把仓库地址改成 https://github.com/<owner>/<repo>，这里就能设置事件回流、触发规则与推送门禁。",
 			"editRepo": "改仓库地址"
+		},
+		"untrusted": {
+			"title": "外部触发线程可用的凭据",
+			"intro": "访问令牌与 Webhook 建的线程（以及它们派生的子线程）由外部输入驱动，默认拿不到你的任何凭据，只能用模型、Agent 账号的 GitHub 与本项目的托管仓库。勾选的条目会注入这些线程的 orb，线程内容可能被外部读到，请只勾必需的。出站代理立即按新设置执行，环境变量与 Git 主机在 orb 下次 setup / 唤醒时生效。",
+			"memory": "主人的记忆",
+			"kinds": {
+				"env": "全局环境变量密钥",
+				"project_env": "本项目的环境变量",
+				"git_host": "Git 主机令牌",
+				"proxy_secret": "代理模式密钥",
+				"mcp": "MCP 服务器",
+				"memory": "记忆"
+			}
 		}
 	},
 	"projectSecrets": {

@@ -7835,6 +7835,24 @@ export interface components {
             cloneUrl?: string;
             /** @description 推送后 Webhook（M24）；仅托管项目且已设置时出现；从不返回签名密钥 */
             webhook?: components["schemas"]["ProjectWebhook"];
+            /**
+             * @description 不可信线程（访问令牌、webhook 建的线程及其子线程，M38）在本项目里可用的主人凭据；空数组（缺省）= 什么都不给。
+             *     只列名字，从不含值
+             */
+            untrustedCredentials: components["schemas"]["UntrustedCredential"][];
+        };
+        /**
+         * @description `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
+         *     `git_host`：git 主机令牌（name = 主机，可带端口，全局与项目的都算）；`proxy_secret`：proxy 模式密钥（name = 全局密钥名）；
+         *     `mcp`：全局 mcp.json 里的 MCP 服务器（name = 服务器名）；`memory`：主人的记忆（name 为空串）
+         * @enum {string}
+         */
+        UntrustedCredentialKind: "env" | "project_env" | "git_host" | "proxy_secret" | "mcp" | "memory";
+        /** @description 项目允许不可信线程使用的一项主人凭据（M38） */
+        UntrustedCredential: {
+            kind: components["schemas"]["UntrustedCredentialKind"];
+            /** @description 见 UntrustedCredentialKind；`memory` 恒为空串，其余不能为空、不含控制字符 */
+            name: string;
         };
         /** @description 托管仓库的推送后 Webhook（M24 阶段 ③）：每次推送成功后异步 POST 一次 JSON，不重试 */
         ProjectWebhook: {
@@ -7915,6 +7933,12 @@ export interface components {
             githubListen?: components["schemas"]["GitHubListen"];
             /** @description 推送 / 开 PR 门禁（M15） */
             githubGates?: components["schemas"]["GitHubGates"];
+            /**
+             * @description 整体替换不可信线程可用的主人凭据（M38）；空数组 = 什么都不给。只接受完整网页会话（设备令牌、App 会话与恢复会话
+             *     → 403 `forbidden`）或全局助手的确认卡。种类不认识、名字为空或含控制字符 → 400 `invalid_request`。改动对已有的
+             *     不可信 orb 的出站代理立即生效；setup 下发的环境变量与 git 主机在下一次 setup / resume 时生效
+             */
+            untrustedCredentials?: components["schemas"]["UntrustedCredential"][];
         };
         /**
          * @description `building` 正在提交镜像；`ready` 可被新 orb 使用（同键至多一个）；`retired` 已退役、等待回收器删除镜像

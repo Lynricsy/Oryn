@@ -160,6 +160,9 @@ type CreateParams struct {
 	// SwapOp 非空时这台 orb 是该搬迁（M37 swap_ops.id）的目标：与 orb 同一事务写入 swap_ops.to_orb_id，崩溃不会留下
 	// 没人跟踪的目标 orb；搬迁已结束（0 行）时不建。
 	SwapOp string
+	// Untrusted 为真时新 orb 不可信（M38 第 3a 节）：setup 与出站代理只给项目显式允许的主人凭据；不认领预热池、不选用
+	// 也不发布项目快照，不能是池 orb 或构建 orb。SnapshotOf 的来源 orb 不可信时一律置真（快照派生沿用来源的标记）。
+	Untrusted bool
 }
 
 // agent 沙箱 orb 的网络模式（M30，与 orbs.sandbox_network 取值一致）。
@@ -864,10 +867,21 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (_ db.Orb, err err
 		return db.Orb{}, fmt.Errorf("%w: box 的 orb 不属于项目，不能来自快照或预热池", ErrInvalidState)
 	}
 	if p.SnapshotOf != "" {
-		if src, err := s.st.Q.GetOrb(ctx, p.SnapshotOf); err == nil && IsRunner(src) {
+		src, err := s.st.Q.GetOrb(ctx, p.SnapshotOf)
+		switch {
+		case err == nil && IsRunner(src):
 			// runner 的目录是用户机器上的，没有可拍的环境
 			return db.Orb{}, ErrRunnerUnsupported
+		case err == nil:
+			// M38：快照派生（fork copy、M37 热换、M39 恢复）沿用来源的不可信标记——来源磁盘可能带着不可信 setup 的产物
+			p.Untrusted = p.Untrusted || src.Untrusted
+		case !errors.Is(err, sql.ErrNoRows):
+			// 读不到来源就判断不了信任级：失败关闭，不按可信建出来
+			return db.Orb{}, fmt.Errorf("读取来源 orb: %w", err)
 		}
+	}
+	if p.Untrusted && (p.Pool || p.Prebuild) {
+		return db.Orb{}, fmt.Errorf("%w: 不可信 orb 不能进预热池或做预构建", ErrInvalidState)
 	}
 	if p.SnapshotID != "" && p.SnapshotOf != "" {
 		// 快照是专为这次创建拍的：创建失败时没有 orb 会用它，交给源 orb 的 provider 回收。
@@ -925,6 +939,9 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 	}
 	if p.Automation {
 		base.Automation = new(true)
+	}
+	if p.Untrusted {
+		base.Untrusted = new(true)
 	}
 	if p.Computer {
 		base.Computer = new(int64(1))

@@ -42,6 +42,10 @@ vi.mock("../../../components/editor/CodeEditor", () => ({
 const OVERVIEW = `/projects/${ORYN.id}/settings/overview`;
 const ENV = `/projects/${ORYN.id}/settings/environment`;
 
+/** 环境分组里「默认环境与脚本」表单的保存按钮：排在「外部触发线程可用的凭据」卡（M38）的保存之前。 */
+const saveEnvForm = () =>
+	screen.getAllByRole("button", { name: "保存" })[0] as HTMLElement;
+
 let width: number;
 beforeEach(() => {
 	resetKit();
@@ -247,7 +251,7 @@ describe("项目设置：环境", () => {
 		fireEvent.change(await screen.findByLabelText(/^setup 脚本/), {
 			target: { value: "make deps" },
 		});
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		fireEvent.click(saveEnvForm());
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(writesOnly()).toEqual([
 			[
@@ -275,7 +279,7 @@ describe("项目设置：环境", () => {
 			}),
 		);
 		fireEvent.click(await screen.findByRole("option", { name: "工作账号" }));
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		fireEvent.click(saveEnvForm());
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(kit.writes[0]?.body).toEqual(
 			expect.objectContaining({ defaultBrowserProfileId: "bpf_A" }),
@@ -326,7 +330,7 @@ describe("项目设置：环境", () => {
 		expect(toggle).toBeChecked();
 		fireEvent.click(toggle);
 		expect(toggle).not.toBeChecked();
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		fireEvent.click(saveEnvForm());
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(kit.writes[0]?.body).toEqual(
 			expect.objectContaining({ snapshots: false, warmOrbs: 0 }),
@@ -352,7 +356,7 @@ describe("项目设置：环境", () => {
 		const hint = screen.getByText(i18n.t("accel.warmHint"));
 		expect(hint).toHaveTextContent("pool.max_total");
 		expect(hint).toHaveTextContent("常驻占用内存");
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		fireEvent.click(saveEnvForm());
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(kit.writes[0]?.body).toEqual(
 			expect.objectContaining({ warmOrbs: 3 }),

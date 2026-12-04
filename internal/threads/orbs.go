@@ -83,6 +83,8 @@ type OrbCreate struct {
 	SandboxNetwork string
 	// SwapOp 对应 orbs.CreateParams.SwapOp（M37：新 orb 是该搬迁的目标，与 orb 同一事务写入 swap_ops.to_orb_id）。
 	SwapOp string
+	// Untrusted 对应 orbs.CreateParams.Untrusted（M38：不可信线程的新 orb；快照派生由 orbs 按来源 orb 再置一次）。
+	Untrusted bool
 }
 
 // CodeOrbIsPooled 是把线程挂到预热池 orb 上（executor.kind = orb 指向池 orb）的错误码（M11a，HTTP 409）。

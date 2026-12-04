@@ -33,8 +33,8 @@ func secretsFixtures(f *fakeAPI) {
 func TestSecretsProjectSet(t *testing.T) {
 	f := newFakeAPI(t)
 	secretsFixtures(f)
-	f.json("PUT /api/v1/projects/prj_A/secrets/FOO", 200, apigen.ProjectSecret{Name: "FOO", Mode: apigen.Env, Secret: false, Value: new("bar")})
-	f.json("PUT /api/v1/projects/prj_A/secrets/git/gitlab.com/token", 200, apigen.ProjectSecret{Name: "git/gitlab.com/token", Mode: apigen.Proxy, Secret: true})
+	f.json("PUT /api/v1/projects/prj_A/secrets/FOO", 200, apigen.ProjectSecret{Name: "FOO", Mode: apigen.SecretModeEnv, Secret: false, Value: new("bar")})
+	f.json("PUT /api/v1/projects/prj_A/secrets/git/gitlab.com/token", 200, apigen.ProjectSecret{Name: "git/gitlab.com/token", Mode: apigen.SecretModeProxy, Secret: true})
 
 	_, errOut, err := runSecrets(f, "", "set", "FOO", "bar", "--project", "demo", "--plain")
 	require.NoError(t, err)
@@ -76,10 +76,10 @@ func TestSecretsProjectLsRm(t *testing.T) {
 	f := newFakeAPI(t)
 	secretsFixtures(f)
 	f.json("GET /api/v1/projects/prj_A/secrets", 200, apigen.ProjectSecretList{Secrets: []apigen.ProjectSecret{
-		{Name: "FOO", Mode: apigen.Env, Secret: false, Value: new("bar")},
-		{Name: "MULTI", Mode: apigen.Env, Secret: false, Value: new("a\tb")},
-		{Name: "TOK", Mode: apigen.Env, Secret: true},
-		{Name: "git/gitlab.com/token", Mode: apigen.Proxy, Secret: true},
+		{Name: "FOO", Mode: apigen.SecretModeEnv, Secret: false, Value: new("bar")},
+		{Name: "MULTI", Mode: apigen.SecretModeEnv, Secret: false, Value: new("a\tb")},
+		{Name: "TOK", Mode: apigen.SecretModeEnv, Secret: true},
+		{Name: "git/gitlab.com/token", Mode: apigen.SecretModeProxy, Secret: true},
 	}})
 	f.json("DELETE /api/v1/projects/prj_A/secrets/FOO", 204, nil)
 
@@ -106,8 +106,8 @@ func TestSecretsProjectLsRm(t *testing.T) {
 
 func TestSecretsGlobalUnchanged(t *testing.T) {
 	f := newFakeAPI(t)
-	f.json("PUT /api/v1/secrets/git/github.com/token", 200, apigen.SecretMeta{Name: "git/github.com/token", Mode: apigen.Proxy})
-	f.json("GET /api/v1/secrets", 200, apigen.SecretList{Secrets: []apigen.SecretMeta{{Name: "X", Mode: apigen.Env, Hosts: []string{}}}})
+	f.json("PUT /api/v1/secrets/git/github.com/token", 200, apigen.SecretMeta{Name: "git/github.com/token", Mode: apigen.SecretModeProxy})
+	f.json("GET /api/v1/secrets", 200, apigen.SecretList{Secrets: []apigen.SecretMeta{{Name: "X", Mode: apigen.SecretModeEnv, Hosts: []string{}}}})
 	f.json("DELETE /api/v1/secrets/X", 204, nil)
 
 	_, errOut, err := runSecrets(f, "", "set", "git/github.com/token", "t", "--hosts", "github.com")

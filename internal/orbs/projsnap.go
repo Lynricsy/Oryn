@@ -139,6 +139,7 @@ func (s *Service) isProjectSnapshot(ctx context.Context, q *db.Queries, id strin
 // pickProjectSnapshot 计算新 orb 的配置哈希，并按 M11a 2.2 选用就绪的项目快照：哈希不等 → 退役（config_changed）；
 // 血统超过 max_age → 退役（expired）；否则命中（由 insertOrb 在同一事务里登记使用）。
 // M35：FromBase 的构建 orb 只算哈希、不选用也不退役；其它 orb 没命中时触发一次预构建对账。
+// M38：不可信 orb 同样只算哈希：项目快照在可信 setup 下构建，磁盘上可能带着主人凭据；也不为它触发预构建。
 func (s *Service) pickProjectSnapshot(ctx context.Context, p CreateParams, t target) snapPick {
 	if t.prj == nil || p.Coordinator || p.Computer {
 		return snapPick{}
@@ -149,7 +150,7 @@ func (s *Service) pickProjectSnapshot(ctx context.Context, p CreateParams, t tar
 		return snapPick{}
 	}
 	pick := snapPick{hash: hash}
-	if p.SnapshotID != "" || p.FromBase || !s.snapshotsOn(t.prj, t.prov) {
+	if p.SnapshotID != "" || p.FromBase || p.Untrusted || !s.snapshotsOn(t.prj, t.prov) {
 		return pick
 	}
 	defer func() {
@@ -272,9 +273,10 @@ func (s *Service) firstSpawn(ctx context.Context, orbID string) bool {
 
 // snapshotSource 读取 orb 参与项目快照所需的项目、provider 与来源快照。来源只看 orb.snapshot_of（S-P1-1：
 // 它只在 provider 确认实际用了快照时保留，见 onJobFinished），不看 orbd 自报的 prepared。ok=false 表示不参与：
-// 无项目、协调 orb、快照未开启，或 orb 来自连环境 fork 的快照（用过快照的 orb 永远不开新血统）。
+// 无项目、协调 orb、快照未开启，或 orb 来自连环境 fork 的快照（用过快照的 orb 永远不开新血统）。不可信 orb（M38）
+// 也不参与：不可信 setup 的产物不得流进可信线程，因此它永不发布项目快照，也不刷新或退役来源快照。
 func (s *Service) snapshotSource(ctx context.Context, orb db.Orb) (prj db.Project, prov db.Provider, src *db.ProjectSnapshot, ok bool) {
-	if orb.ProjectID == nil || orb.Coordinator || orb.Computer == 1 || !s.snapCfg().Enabled {
+	if orb.ProjectID == nil || orb.Coordinator || orb.Computer == 1 || orb.Untrusted || !s.snapCfg().Enabled {
 		return prj, prov, nil, false
 	}
 	var err error

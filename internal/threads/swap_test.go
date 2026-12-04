@@ -235,8 +235,8 @@ func errCodeOf(err error) string {
 	return ""
 }
 
-// 正常路径：两个线程（一个已归档）一起改绑到新类型的 orb，CAS 改绑 2 行；新 orb 沿用 GitHub 身份与全自动标记；
-// 未过期的公开分享复制过去；旧 orb 冻结保留，到期后被 DeleteUnused；改绑后在新 orb 上继续会话。
+// 正常路径：两个线程（一个已归档）一起改绑到新类型的 orb，CAS 改绑 2 行；新 orb 沿用 GitHub 身份、全自动与不可信标记
+// （跨计划契约 10）；未过期的公开分享复制过去；旧 orb 冻结保留，到期后被 DeleteUnused；改绑后在新 orb 上继续会话。
 func TestSwapHappyPath(t *testing.T) {
 	e := newSwapEnv(t, nil)
 	a := e.thread("")
@@ -244,7 +244,7 @@ func TestSwapHappyPath(t *testing.T) {
 	b := e.thread(x)
 	_, err := e.s.Patch(e.ctx, b, threadsPatchArchived())
 	require.NoError(t, err)
-	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE orbs SET automation = 1, github_identity = 'agent' WHERE id = ?`, x)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE orbs SET automation = 1, github_identity = 'agent', untrusted = 1 WHERE id = ?`, x)
 	require.NoError(t, err)
 	now := time.Now().UnixMilli()
 	require.NoError(t, e.st.Q.UpsertPortalShare(e.ctx, db.UpsertPortalShareParams{OrbID: x, Port: 3000, CreatedAt: now, ExpiresAt: now + time.Hour.Milliseconds()}))
@@ -297,6 +297,8 @@ func TestSwapHappyPath(t *testing.T) {
 	assert.Equal(t, "large", to.Type)
 	assert.True(t, to.Automation, "沿用来源的全自动标记")
 	assert.Equal(t, "agent", to.GithubIdentity, "沿用来源的 GitHub 身份")
+	assert.True(t, to.Untrusted, "不可信来源热换后新 orb 仍不可信（契约 10）")
+	assert.Equal(t, *op.SnapshotID, to.Image, "只用这台 orb 自己的快照（契约 11）")
 	shares, err := e.st.Q.ListPortalSharesByOrb(e.ctx, y)
 	require.NoError(t, err)
 	require.Len(t, shares, 1, "只复制未过期的公开分享")

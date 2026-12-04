@@ -4033,16 +4033,16 @@ func (e SearchHitRole) Valid() bool {
 
 // Defines values for SecretMode.
 const (
-	Env   SecretMode = "env"
-	Proxy SecretMode = "proxy"
+	SecretModeEnv   SecretMode = "env"
+	SecretModeProxy SecretMode = "proxy"
 )
 
 // Valid indicates whether the value is a known member of the SecretMode enum.
 func (e SecretMode) Valid() bool {
 	switch e {
-	case Env:
+	case SecretModeEnv:
 		return true
-	case Proxy:
+	case SecretModeProxy:
 		return true
 	default:
 		return false
@@ -4559,6 +4559,36 @@ func (e ThreadWorkStateState) Valid() bool {
 	case ThreadWorkStateStateUnpushed:
 		return true
 	case ThreadWorkStateStateUnverified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UntrustedCredentialKind.
+const (
+	UntrustedCredentialKindEnv         UntrustedCredentialKind = "env"
+	UntrustedCredentialKindGitHost     UntrustedCredentialKind = "git_host"
+	UntrustedCredentialKindMcp         UntrustedCredentialKind = "mcp"
+	UntrustedCredentialKindMemory      UntrustedCredentialKind = "memory"
+	UntrustedCredentialKindProjectEnv  UntrustedCredentialKind = "project_env"
+	UntrustedCredentialKindProxySecret UntrustedCredentialKind = "proxy_secret"
+)
+
+// Valid indicates whether the value is a known member of the UntrustedCredentialKind enum.
+func (e UntrustedCredentialKind) Valid() bool {
+	switch e {
+	case UntrustedCredentialKindEnv:
+		return true
+	case UntrustedCredentialKindGitHost:
+		return true
+	case UntrustedCredentialKindMcp:
+		return true
+	case UntrustedCredentialKindMemory:
+		return true
+	case UntrustedCredentialKindProjectEnv:
+		return true
+	case UntrustedCredentialKindProxySecret:
 		return true
 	default:
 		return false
@@ -12028,6 +12058,10 @@ type Project struct {
 	// Snapshots 是否为本项目建立并使用项目快照（M11a；缺省 true）
 	Snapshots bool `json:"snapshots"`
 
+	// UntrustedCredentials 不可信线程（访问令牌、webhook 建的线程及其子线程，M38）在本项目里可用的主人凭据；空数组（缺省）= 什么都不给。
+	// 只列名字，从不含值
+	UntrustedCredentials []UntrustedCredential `json:"untrustedCredentials"`
+
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 
@@ -12138,6 +12172,11 @@ type ProjectPatch struct {
 
 	// Snapshots 项目快照开关（M11a）
 	Snapshots *bool `json:"snapshots,omitempty"`
+
+	// UntrustedCredentials 整体替换不可信线程可用的主人凭据（M38）；空数组 = 什么都不给。只接受完整网页会话（设备令牌、App 会话与恢复会话
+	// → 403 `forbidden`）或全局助手的确认卡。种类不认识、名字为空或含控制字符 → 400 `invalid_request`。改动对已有的
+	// 不可信 orb 的出站代理立即生效；setup 下发的环境变量与 git 主机在下一次 setup / resume 时生效
+	UntrustedCredentials []UntrustedCredential `json:"untrustedCredentials,omitempty"`
 
 	// WarmOrbs 预热 orb 数（M11a）；越界 → 400 `invalid_request`
 	WarmOrbs *int `json:"warmOrbs,omitempty"`
@@ -15080,6 +15119,22 @@ type TotpEnrollment struct {
 	// Secret TOTP 密钥（无填充 Base32），供无法扫码时手动输入
 	Secret string `json:"secret"`
 }
+
+// UntrustedCredential 项目允许不可信线程使用的一项主人凭据（M38）
+type UntrustedCredential struct {
+	// Kind `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
+	// `git_host`：git 主机令牌（name = 主机，可带端口，全局与项目的都算）；`proxy_secret`：proxy 模式密钥（name = 全局密钥名）；
+	// `mcp`：全局 mcp.json 里的 MCP 服务器（name = 服务器名）；`memory`：主人的记忆（name 为空串）
+	Kind UntrustedCredentialKind `json:"kind"`
+
+	// Name 见 UntrustedCredentialKind；`memory` 恒为空串，其余不能为空、不含控制字符
+	Name string `json:"name"`
+}
+
+// UntrustedCredentialKind `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
+// `git_host`：git 主机令牌（name = 主机，可带端口，全局与项目的都算）；`proxy_secret`：proxy 模式密钥（name = 全局密钥名）；
+// `mcp`：全局 mcp.json 里的 MCP 服务器（name = 服务器名）；`memory`：主人的记忆（name 为空串）
+type UntrustedCredentialKind string
 
 // UpdateBoxAppRequest defines model for UpdateBoxAppRequest.
 type UpdateBoxAppRequest struct {
