@@ -55,19 +55,20 @@ Runner 上的线程不设置 `ORYN_ORB`，`desktop`、`service`、`setup` 在 Ru
 
 ### `oryn orb swap` 的输出
 
-`oryn orb swap <orb-id> --type <类型>` 把这台环境连同其上全部线程换成同一 provider 的另一种类型；`oryn orb swap cancel <orb-id>` 取消，`oryn orb swap rollback <新 orb-id>` 把线程搬回保留的旧环境。三者都在受理后立即返回，每项一行输出这次搬迁：
+`oryn orb swap <orb-id> --type <类型>` 把这台环境连同其上全部线程换成另一种类型；加 `--provider <provider-id>` 且与来源不同时换到另一个 provider（跨 provider 热换：不拍快照，而是导出、导入工作区，被 `.gitignore` 忽略的文件、`~/workspace` 之外的家目录文件、系统软件包与运行中的进程不随迁）。`oryn orb swap cancel <orb-id>` 取消，`oryn orb swap rollback <新 orb-id>` 把线程搬回保留的旧环境。三者都在受理后立即返回，每项一行输出这次搬迁（[`oryn thread restore`](skill://oryn-docs/reference/cli/thread.md) 的输出格式相同）：
 
 | 行 | 内容 |
 |---|---|
 | `id` | 搬迁 id（`swp_…`） |
-| `kind` | `snapshot`（热换）或 `rollback`（回滚） |
-| `stage` | `quiesce`（等全部线程当前回合结束）、`snapshot`、`create_orb`、`probe`、`rebind`；终态 `done`、`failed`、`cancelled` |
+| `kind` | `snapshot`（热换）、`rollback`（回滚）、`transfer`（跨 provider 热换）或 `restore`（恢复已保存的工作区） |
+| `stage` | `quiesce`（等全部线程当前回合结束）、`snapshot`、`export`（导出工作区）、`create_orb`、`import`（导入工作区）、`probe`、`rebind`；终态 `done`、`failed`、`cancelled` |
 | `from` / `to` | 被换下的环境与目标环境；目标还没建出来时为 `-` |
 | `type` / `provider` | 目标类型与 provider |
 | `threads` | 一起搬迁的线程数（含已归档的） |
+| `archive` | `transfer` 的中转归档或 `restore` 恢复的备份（`wsa_…`）；没有时没有这一行 |
 | `cancellable` | 现在能否取消（只在 `quiesce` 阶段为 `true`） |
 | `retain until` | 完成后旧环境保留到此刻（本地时间），之前可以回滚；不保留时没有这一行 |
-| `error` | 失败时为 `<错误码>: <说明>`，错误码为 `quiesce_timeout`、`snapshot_failed`、`create_failed`、`probe_failed`、`threads_changed`、`rebind_failed` |
+| `error` | 失败时为 `<错误码>: <说明>`，错误码为 `quiesce_timeout`、`snapshot_failed`、`create_failed`、`probe_failed`、`threads_changed`、`rebind_failed`，以及跨 provider 热换与恢复的 `export_failed`、`import_failed`、`quota_exceeded`、`untrusted_profile` |
 
 之后的进度用 `oryn orb show <orb-id>` 查看其 `swap` 字段；完成后在新环境上出现 `rollback` 字段（旧环境与保留截止时间）。`--json` 输出原始结果。
 
@@ -98,7 +99,7 @@ Available Commands:
   service     orb 内：启动 / 停止 / 查看受管服务（.oryn/services.yaml 与临时服务）
   setup       orb 内：重跑与查看环境 setup / resume、读写项目脚本
   show        显示 orb 详情（JSON）
-  swap        热换 orb：连同其上全部线程换成同一 provider 的另一种类型
+  swap        热换 orb：连同其上全部线程换成另一种类型（可换到另一个 provider）
 
 Flags:
   -h, --help   help for orb
@@ -248,10 +249,12 @@ Flags:
 
 ```text
 热换 orb：等全部线程当前回合结束（期间新消息暂持）→ 拍快照 → 以新类型建 orb → 验证会话 → 改绑线程。
+--provider 与来源不同时为跨 provider 热换：快照换成导出、导入工作区（仓库的整个 .git 与未被忽略的文件、线程会话、~/orb-backup/）；
+被 .gitignore 忽略的文件（依赖、构建产物）、~/workspace 之外的家目录文件、系统软件包与运行中的进程不随迁。
 受理后立即返回；进度用 `oryn orb show <orb-id>` 的 swap 字段查看。旧 orb 保留一段时间，可用 `oryn orb swap rollback <新 orb-id>` 回滚。
 
 Usage:
-  oryn orb swap <orb-id> --type <类型> [flags]
+  oryn orb swap <orb-id> --type <类型> [--provider <provider-id>] [flags]
   oryn orb swap [command]
 
 Available Commands:
@@ -261,7 +264,7 @@ Available Commands:
 Flags:
   -h, --help              help for swap
       --json              输出原始 JSON
-      --provider string   目标 provider id；省略 = 来源的 provider（目前只支持同一 provider）
+      --provider string   目标 provider id；省略 = 来源的 provider，不同时为跨 provider 热换（导出、导入工作区）
       --type string       目标 orb 类型（必填）
 
 Use "oryn orb swap [command] --help" for more information about a command.

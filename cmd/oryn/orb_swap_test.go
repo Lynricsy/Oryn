@@ -84,6 +84,28 @@ func TestOrbSwapErrors(t *testing.T) {
 	assert.Equal(t, "orb_swapping", ae.Code)
 }
 
+// M39：--provider 与来源不同（跨 provider 热换）照常带上；返回的 transfer 搬迁带中转归档时多出 archive 一行。
+func TestOrbSwapTransfer(t *testing.T) {
+	f := newFakeAPI(t)
+	const otherProv = "prov_01JCZ8M3W4X5Y6Z7A8B9C0D1E9"
+	s := sampleOrbSwap()
+	s.Kind, s.Stage, s.Cancellable, s.TargetProvider = apigen.OrbSwapKindTransfer, apigen.OrbSwapStageImport, false, otherProv
+	archive := "wsa_01JCZ8M3W4X5Y6Z7A8B9C0D1E2"
+	s.ArchiveID = &archive
+	f.json("POST /api/v1/orbs/"+swapTestFrom+"/swap", http.StatusAccepted, s)
+
+	out, err := runOrbSwap(f, swapTestFrom, "--type", "large", "--provider", otherProv)
+	require.NoError(t, err)
+	fields := swapFields(out)
+	assert.Equal(t, "transfer", fields["kind"])
+	assert.Equal(t, "import", fields["stage"])
+	assert.Equal(t, otherProv, fields["provider"])
+	assert.Equal(t, archive, fields["archive"])
+	reqs := f.requests()
+	require.Len(t, reqs, 1)
+	assert.JSONEq(t, `{"type":"large","provider":"`+otherProv+`"}`, string(reqs[0].Body))
+}
+
 func TestOrbSwapCancel(t *testing.T) {
 	f := newFakeAPI(t)
 	s := sampleOrbSwap()

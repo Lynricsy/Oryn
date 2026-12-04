@@ -16,7 +16,7 @@
 | `show` | 可用 | 可用；不支持 `--entries` |
 | `send` | 可用 | 可用 |
 | `wait` | 不可用，改用 `oryn thread attach --exit-on-idle` | 可用 |
-| `list`、`archive`、`rpc`、`abort`、`fork`、`attach` | 可用 | 不可用 |
+| `list`、`archive`、`rpc`、`abort`、`fork`、`restore`、`attach` | 可用 | 不可用 |
 
 ### 访问令牌
 
@@ -29,6 +29,10 @@
 | `send` | 只接受 `--steer`；服务端受理即返回，不等 Agent 应答 |
 
 不支持的参数（包括 `new --model`、`send --timeout`）是调用错误，退出码 2，不发请求。只能读写这个令牌自己建的线程。
+
+### `oryn thread restore`
+
+线程所在的环境长期不用会被保存并释放（见[环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md)）。`oryn thread restore <id>` 立即把它恢复到一台新环境，同一环境上的其它线程（含已归档的）一起改绑过去；上一次恢复失败时用它重试。直接向线程发消息同样会触发恢复，消息在恢复完成后送达。命令受理后立即返回，已有未结束的恢复时打印那一次；输出格式同 [`oryn orb swap`](skill://oryn-docs/reference/cli/orb.md)（`kind` 为 `restore`，另有 `archive` 一行），`--json` 输出原始结果。进度看 `oryn thread show <id> --json` 的 `workspace` 字段。线程还有环境时报 `conflict`，备份已过期或被删除时报 `no_orb`，退出码都是 1。
 
 ### 退出码
 
@@ -62,6 +66,7 @@ Available Commands:
   fork        分叉线程（默认从当前叶子、共用当前 orb；--env copy 连环境快照出副本 orb），打印新线程 id
   list        列出线程（默认未归档）
   new         新建线程（默认新建 orb；--orb 挂到已有 orb；--runner --dir 在 runner 的目录里）；orb 内在本项目开一个子线程
+  restore     恢复线程已保存的工作区（orb 长期不用被释放后；也用于重试失败的恢复），打印这次恢复
   rpc         向线程的 agent 下发任意 omp RPC 命令并打印应答（如 get_state、set_thinking_level、compact）
   send        向线程发送消息（agent 忙时排在当前回合之后；--steer 插入当前回合）
   show        显示线程（--entries 按活动分支逐条打印角色与文本）
@@ -180,6 +185,21 @@ Flags:
       --title string             线程标题
       --type string              orb 类型
       --worktree string          先在 --dir（git 仓库）旁新建该名字的 worktree 与分支，线程在其中工作
+```
+
+## oryn thread restore
+
+```text
+线程所在 orb 长期不用会被保存并释放；本命令新建一台 orb（优先沿用原来的 provider 与类型）、导入保存的工作区，
+再把原 orb 上的全部线程一起改绑过去。受理后立即返回；已有未结束的恢复时打印那一次。直接向线程发消息同样会触发恢复。
+进度用 `oryn thread show <id> --json` 的 workspace 字段查看（恢复中线程为 provisioning）。
+
+Usage:
+  oryn thread restore <id> [flags]
+
+Flags:
+  -h, --help   help for restore
+      --json   输出原始 JSON
 ```
 
 ## oryn thread rpc

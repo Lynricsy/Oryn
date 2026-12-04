@@ -68,12 +68,12 @@ func denyBinary(alt string) string  { return "binary or streamed content; " + al
 
 // apiDomains 是技能的域（顺序即索引表顺序）及其说明。
 var apiDomains = []struct{ Name, Desc string }{
-	{"threads", "Rename, label, pin, snooze, move, archive, fork, wake and delete threads; stop a turn; switch model; attachments"},
+	{"threads", "Rename, label, pin, snooze, move, archive, fork, wake and delete threads; restore a saved workspace; stop a turn; switch model; attachments"},
 	{"thread-files", "Files and git state in a thread's orb or runner directory"},
 	{"projects", "Projects and their settings, repository mirror, hosted repositories and webhooks, snapshots, agent configuration files, project secrets, project todos"},
 	{"spaces", "Spaces and their progress"},
 	{"assistant", "Your own settings, identity, computer, main-conversation notes and library files"},
-	{"orbs", "Orbs (pause, resume, delete, metrics, setup runs, services), providers and runners"},
+	{"orbs", "Orbs (pause, resume, delete, swap, metrics, setup runs, services), providers and runners, workspace backup usage"},
 	{"desktop", "Browser profiles and the desktop of an orb"},
 	{"boxes", "Boxes and their apps, releases, schedules and secrets"},
 	{"shares", "Public share links, published files and public Portal previews"},
@@ -113,7 +113,8 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// threads
 	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listThreadAttachments", "listThreadDrafts")
-	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree")
+	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
+	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
@@ -178,14 +179,16 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
-		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners")
+		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners", "getWorkspaceArchiveUsage")
 	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService", "cancelOrbSwap")
 	set("orbs", opWrite, opPolicy{Guard: guardOrb, Timeout: 90 * time.Second}, "startOrbService", "restartOrbService")
 	set("orbs", opConfirm, orb, "deleteOrb")
 	// M37 热换 / 回滚会重启服务、重开浏览器，回滚还会丢掉新 orb 上的改动：确认卡正文写明后果
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves every thread on this orb (archived ones included) to a new orb of the requested type " +
 		"once their current turns end: services restart, in-memory process state is lost and the browser reopens. " +
-		"The previous orb is kept for a while so the swap can be rolled back."}, "swapOrb")
+		"The previous orb is kept for a while so the swap can be rolled back. " +
+		"With a different provider the workspace is exported and imported instead of snapshotted: files ignored by .gitignore " +
+		"(dependencies, build output), files outside ~/workspace other than ~/orb-backup, and system packages are not carried over."}, "swapOrb")
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
 		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")

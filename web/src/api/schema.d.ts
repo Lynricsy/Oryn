@@ -1435,6 +1435,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/workspace/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复线程已保存的工作区（M39：立即恢复，或重试失败的恢复）
+         * @description 线程所在 orb 因闲置被保存并释放后（`Thread.workspace` 存在），新建一台 orb（优先沿用归档来源的 provider 与类型）、导入工作区、
+         *     探测会话，再把来源 orb 上的全部线程（含已归档的）改绑过去。受理后后台执行，进度见返回的搬迁（`kind = restore`）与
+         *     `Thread.workspace.state`；恢复期间线程报 `provisioning`。发消息、唤醒线程同样会触发恢复，这个接口用于失败后的重试或提前恢复。
+         *     同一归档已有未结束的恢复时返回那一条，不重复发起。
+         *     线程有 orb → 409 `conflict`；没有 orb 也没有可恢复的工作区（备份已过期或被删除）→ 409 `no_orb`。
+         */
+        post: operations["restoreThreadWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/worktree/remove": {
         parameters: {
             query?: never;
@@ -1602,12 +1628,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+         * 热换 orb：把这台 orb 连同其上全部线程换成另一种类型（M37；M39 起可换到另一个 provider）
          * @description 受理后后台执行：等全部线程当前回合结束（期间新消息暂持，搬迁结束后下发）→ 拍快照 → 以新类型从快照建 orb → 探测会话 → 改绑线程；
          *     旧 orb 冻结并保留 `swap.retain_old` 供回滚。进度见 `Orb.swap`（来源与目标两台 orb 都会推送变化）。
+         *     `provider` 与来源不同时为跨 provider 热换（M39，`kind = transfer`）：快照换成导出工作区（工作区根的整个 `.git` 与未被 `.gitignore`
+         *     忽略的文件、各线程会话、`~/orb-backup/`）→ 在目标 provider 建 orb → 导入 → 探测 → 改绑。被忽略的文件（依赖、构建产物）、
+         *     `~/workspace` 之外的家目录文件、系统软件包、运行中的进程不随迁；来源已停机时先维护唤醒（不拉起 agent）；工作区备份总量达到
+         *     `workspace.archive_max_total_gb` 时搬迁失败（`errorCode = quota_exceeded`）。
          *     错误：特殊 orb（runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程或有非 work 线程 → 400 `swap_unsupported`；
-         *     `provider` 与来源不同 → 400 `swap_cross_provider`；`type` 与当前相同 → 400 `swap_same_type`；`type` 不在 provider 的类型里 → 400 `invalid`；
-         *     有线程的 fork 尚未完成 → 409 `swap_fork_pending`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         *     控制面尚不支持跨 provider 热换时 `provider` 与来源不同 → 400 `swap_cross_provider`；同一 provider 且 `type` 与当前相同 → 400 `swap_same_type`；
+         *     `type` 不在目标 provider 的类型里 → 400 `invalid`；有线程的 fork 尚未完成 → 409 `swap_fork_pending`；这台 orb 已在搬迁 → 409 `orb_swapping`。
          */
         post: operations["swapOrb"];
         /**
@@ -1639,6 +1669,23 @@ export interface paths {
          *     没有可回滚的热换（旧 orb 已回收或保留期已过）→ 409 `swap_no_rollback`；这台 orb 已在搬迁 → 409 `orb_swapping`。
          */
         post: operations["rollbackOrbSwap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace-archives/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 工作区备份（闲置回收与跨 provider 热换的归档）的用量、上限与最近的失败（M39） */
+        get: operations["getWorkspaceArchiveUsage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7436,6 +7483,8 @@ export interface components {
              *     `project_not_allowed`（403，项目不在令牌的白名单里）、`project_required`（400，限定项目的令牌建线程时没给项目）、
              *     `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
              *     `rate_limited`（429）与 `github_agent_required`（409）同上。
+             *     M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
+             *     不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
              */
             code: string;
             message: string;
@@ -7446,7 +7495,7 @@ export interface components {
         };
         /**
          * @description 线程状态（全端统一，自上而下取首个成立）：
-         *     `provisioning` orb 未到 ready 且 agent 从未 ready；
+         *     `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
          *     `awaiting_input` 有待答 UI 或计划提案；
          *     `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
          *     `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
@@ -8494,7 +8543,7 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             readyAt?: components["schemas"]["TimestampMs"];
             destroyedAt?: components["schemas"]["TimestampMs"];
-            /** @description `agent` `owner` `idle` `ttl` `max_lifetime` `thread_archived` `thread_deleted` `owner_orb_gone` `lost` `create_failed` `create_timeout` */
+            /** @description `agent` `owner` `idle` `ttl` `max_lifetime` `thread_archived` `thread_deleted` `owner_orb_gone` `lost` `create_failed` `create_timeout` `restore_check_done`（M39：控制面的恢复验收沙箱用完销毁） */
             destroyReason?: string;
             /** @description 创建失败的原因 */
             error?: string;
@@ -8841,6 +8890,79 @@ export interface components {
             bytes: number;
             /** @description 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice） */
             setupInputsChanged: boolean;
+        };
+        /** @description `wsa_<ulid>`（M39 工作区归档） */
+        WorkspaceArchiveId: string;
+        /**
+         * @description `reclaim` = 闲置回收的离盘保存；`transfer` = 跨 provider 热换的中转
+         * @enum {string}
+         */
+        WorkspaceArchivePurpose: "reclaim" | "transfer";
+        /**
+         * @description `saved` 已保存、等待恢复；`restoring` 正在恢复；`restore_failed` 上一次恢复失败（归档仍在，可重试）
+         * @enum {string}
+         */
+        ThreadWorkspaceState: "saved" | "restoring" | "restore_failed";
+        /**
+         * @description M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
+         *     同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+         */
+        ThreadWorkspace: {
+            state: components["schemas"]["ThreadWorkspaceState"];
+            archiveId: components["schemas"]["WorkspaceArchiveId"];
+            /** @description 保存完成（原 orb 被释放）的时刻 */
+            savedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: int64
+             * @description 备份占用的字节数（加密后，计入 `workspace.archive_max_total_gb`）
+             */
+            sizeBytes: number;
+            /** @description `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删） */
+            expiresAt?: components["schemas"]["TimestampMs"];
+            /**
+             * @description `state = restore_failed` 时的原因：`create_failed`（新 orb 建立失败）、`import_failed`（导入工作区失败）、
+             *     `probe_failed`（会话在新 orb 上续不上）、`rebind_failed`、`untrusted_profile`（不可信备份记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+             */
+            errorCode?: string;
+            /** @description 失败详情 */
+            error?: string;
+        };
+        /** @description 一次失败或被跳过的工作区保存（M39） */
+        WorkspaceArchiveFailure: {
+            /** @description 来源 orb */
+            orbId: components["schemas"]["OrbId"];
+            /** @description 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略 */
+            archiveId?: components["schemas"]["WorkspaceArchiveId"];
+            purpose: components["schemas"]["WorkspaceArchivePurpose"];
+            /**
+             * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+             *     `export_failed`、`export_interrupted`（导出时控制面重启）、`verify_failed`（验收沙箱里恢复出的工作区与源端不一致，
+             *     `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）；客户端应容忍未知值
+             */
+            errorCode: string;
+            /** @description 失败详情 */
+            error?: string;
+            /** @description 失败或跳过的时刻 */
+            at: components["schemas"]["TimestampMs"];
+        };
+        /** @description M39：工作区备份的用量（服务器设置页「工作区回收」一组下方显示） */
+        WorkspaceArchiveUsage: {
+            /** @description 计入上限的归档数（导出中、验收中与已就绪的） */
+            count: number;
+            /**
+             * Format: int64
+             * @description 这些归档加密后的字节数之和
+             */
+            totalBytes: number;
+            /**
+             * Format: int64
+             * @description 总量上限（`workspace.archive_max_total_gb` 换算的字节数）；0 = 不限
+             */
+            limitBytes: number;
+            /** @description 已到回收时刻、等待回收的 orb 数（已停机且符合回收条件）；`workspace.reclaim_after = 0` 时为 0 */
+            reclaimable: number;
+            /** @description 最近的失败与跳过，新的在前，至多 10 条 */
+            lastFailures: components["schemas"]["WorkspaceArchiveFailure"][];
         };
         OrbBoxAppState: {
             name: string;
@@ -10784,7 +10906,7 @@ export interface components {
         Thread: {
             id: components["schemas"]["ThreadId"];
             projectId?: components["schemas"]["ProjectId"];
-            /** @description 所在 orb；orb 被删除后省略（只读浏览） */
+            /** @description 所在 orb；orb 被删除后省略（只读浏览；有 `workspace` 时发消息即恢复工作区） */
             orbId?: components["schemas"]["OrbId"];
             title: string;
             /** @enum {string} */
@@ -10846,6 +10968,8 @@ export interface components {
             main?: boolean;
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
+            /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
+            readonly workspace?: components["schemas"]["ThreadWorkspace"];
         };
         /**
          * @description 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
@@ -10877,6 +11001,7 @@ export interface components {
          *     - `orb_failed`：所在 orb 进入 `failed`，reason 为导致失败的原因；
          *     - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
          *       （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
+         *       工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
          */
         ThreadError: {
             /** @enum {string} */
@@ -11056,26 +11181,36 @@ export interface components {
             swap?: components["schemas"]["OrbSwap"];
             /** @description M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略 */
             rollback?: components["schemas"]["OrbRollback"];
+            /**
+             * @description M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
+             *     orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
+             *     （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪或正在搬迁时省略
+             */
+            reclaimAt?: components["schemas"]["TimestampMs"];
+            /** @description M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略 */
+            reclaimNoticeAt?: components["schemas"]["TimestampMs"];
         };
         /** @description `swp_<ulid>`（M37 orb 搬迁） */
         SwapOpId: string;
         /**
-         * @description 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
-         *     M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+         * @description 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
+         *     `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
          * @enum {string}
          */
-        OrbSwapKind: "snapshot" | "rollback";
+        OrbSwapKind: "snapshot" | "rollback" | "transfer" | "restore";
         /**
-         * @description 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
-         *     `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
-         *     终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+         * @description 搬迁阶段：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）或 `export` 导出工作区
+         *     （`transfer`）→ `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `import` 导入工作区（`transfer`、`restore`）→
+         *     `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；终态 `done`、`failed`、`cancelled`。
+         *     各种类的阶段：`snapshot` 为 quiesce → snapshot → create_orb → probe → rebind；`rollback` 为 quiesce → create_orb → probe → rebind；
+         *     `transfer` 为 quiesce → export → create_orb → import → probe → rebind；`restore` 为 create_orb → import → probe → rebind。客户端应容忍未知值。
          * @enum {string}
          */
-        OrbSwapStage: "quiesce" | "snapshot" | "create_orb" | "probe" | "rebind" | "done" | "failed" | "cancelled";
+        OrbSwapStage: "quiesce" | "snapshot" | "export" | "create_orb" | "import" | "probe" | "rebind" | "done" | "failed" | "cancelled";
         OrbSwapRequest: {
-            /** @description 目标 orb 类型（来源 provider 的 `orbTypes` 之一，且不同于当前类型） */
+            /** @description 目标 orb 类型（目标 provider 的 `orbTypes` 之一；同一 provider 时须不同于当前类型） */
             type: string;
-            /** @description 目标 provider；省略 = 来源的 provider。M37 只接受与来源相同的值（否则 400 `swap_cross_provider`） */
+            /** @description 目标 provider；省略 = 来源的 provider。与来源不同时为跨 provider 热换（M39，`kind = transfer`） */
             provider?: components["schemas"]["ProviderId"];
         };
         /** @description 一次 orb 搬迁（M37 热换 / 回滚；M39 增加跨 provider 与恢复） */
@@ -11083,21 +11218,25 @@ export interface components {
             id: components["schemas"]["SwapOpId"];
             kind: components["schemas"]["OrbSwapKind"];
             stage: components["schemas"]["OrbSwapStage"];
-            /** @description 被换下的 orb（`rollback` 为被回滚掉的那台） */
+            /** @description 被换下的 orb（`rollback` 为被回滚掉的那台；`restore` 为备份的来源 orb，已删除） */
             fromOrbId: components["schemas"]["OrbId"];
-            /** @description 目标 orb；`snapshot` 在 `create_orb` 阶段建出之前省略 */
+            /** @description 目标 orb；`snapshot`、`transfer`、`restore` 在 `create_orb` 阶段建出之前省略 */
             toOrbId?: components["schemas"]["OrbId"];
             targetProvider: components["schemas"]["ProviderId"];
             /** @description 目标 orb 类型 */
             targetType: string;
             /** @description 受理时这台 orb 上的线程（含已归档的），即一起搬迁的线程 */
             threadIds: components["schemas"]["ThreadId"][];
-            /** @description 当前可以取消（`stage = quiesce`） */
+            /** @description 当前可以取消（`stage = quiesce`；`restore` 没有这个阶段，恒为 false） */
             cancellable: boolean;
+            /** @description M39：`transfer` 为本次导出的中转归档（`export` 阶段完成后给出），`restore` 为被恢复的备份；其它种类省略 */
+            archiveId?: components["schemas"]["WorkspaceArchiveId"];
             /**
              * @description `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
              *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
-             *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）
+             *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
+             *     M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+             *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
              */
             errorCode?: string;
             /** @description 失败详情 */
@@ -17540,6 +17679,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    restoreThreadWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理（`kind = restore`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     removeThreadWorktree: {
         parameters: {
             query?: never;
@@ -17831,6 +17993,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkspaceArchiveUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceArchiveUsage"];
                 };
             };
             default: components["responses"]["Error"];

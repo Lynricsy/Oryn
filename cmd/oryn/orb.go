@@ -149,14 +149,16 @@ func orbRequest(cmd *cobra.Command, method, path string, body any) error {
 	return printJSON(o)
 }
 
-// newOrbSwapCmd 构造 `oryn orb swap` 命令树（M37 热换、取消、回滚）；client 在测试时替换为假服务端。
+// newOrbSwapCmd 构造 `oryn orb swap` 命令树（M37 热换、取消、回滚；M39 跨 provider）；client 在测试时替换为假服务端。
 func newOrbSwapCmd(client func() (*apiClient, error)) *cobra.Command {
 	var typ, provider string
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "swap <orb-id> --type <类型>",
-		Short: "热换 orb：连同其上全部线程换成同一 provider 的另一种类型",
+		Use:   "swap <orb-id> --type <类型> [--provider <provider-id>]",
+		Short: "热换 orb：连同其上全部线程换成另一种类型（可换到另一个 provider）",
 		Long: "热换 orb：等全部线程当前回合结束（期间新消息暂持）→ 拍快照 → 以新类型建 orb → 验证会话 → 改绑线程。\n" +
+			"--provider 与来源不同时为跨 provider 热换：快照换成导出、导入工作区（仓库的整个 .git 与未被忽略的文件、线程会话、~/orb-backup/）；\n" +
+			"被 .gitignore 忽略的文件（依赖、构建产物）、~/workspace 之外的家目录文件、系统软件包与运行中的进程不随迁。\n" +
 			"受理后立即返回；进度用 `oryn orb show <orb-id>` 的 swap 字段查看。旧 orb 保留一段时间，可用 `oryn orb swap rollback <新 orb-id>` 回滚。",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -171,7 +173,7 @@ func newOrbSwapCmd(client func() (*apiClient, error)) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&typ, "type", "", "目标 orb 类型（必填）")
-	cmd.Flags().StringVar(&provider, "provider", "", "目标 provider id；省略 = 来源的 provider（目前只支持同一 provider）")
+	cmd.Flags().StringVar(&provider, "provider", "", "目标 provider id；省略 = 来源的 provider，不同时为跨 provider 热换（导出、导入工作区）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "输出原始 JSON")
 
 	sub := func(use, short, method, suffix string) *cobra.Command {
@@ -226,6 +228,9 @@ func printOrbSwap(w io.Writer, s apigen.OrbSwap) error {
 	row("type", s.TargetType)
 	row("provider", s.TargetProvider)
 	row("threads", strconv.Itoa(len(s.ThreadIds)))
+	if s.ArchiveID != nil {
+		row("archive", *s.ArchiveID)
+	}
 	row("cancellable", strconv.FormatBool(s.Cancellable))
 	if s.RetainUntil != nil {
 		row("retain until", time.UnixMilli(*s.RetainUntil).Local().Format(time.DateTime))

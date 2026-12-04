@@ -684,6 +684,27 @@ func threadFork(ctx context.Context, c *apiClient, id, entry, env string) (apige
 	return out.Thread, nil
 }
 
+// newThreadRestoreCmd 构造 `oryn thread restore`（M39：恢复闲置回收时保存的工作区）；client 在测试时替换为假服务端。
+func newThreadRestoreCmd(client func() (*apiClient, error)) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "restore <id>",
+		Short: "恢复线程已保存的工作区（orb 长期不用被释放后；也用于重试失败的恢复），打印这次恢复",
+		Long: "线程所在 orb 长期不用会被保存并释放；本命令新建一台 orb（优先沿用原来的 provider 与类型）、导入保存的工作区，\n" +
+			"再把原 orb 上的全部线程一起改绑过去。受理后立即返回；已有未结束的恢复时打印那一次。直接向线程发消息同样会触发恢复。\n" +
+			"进度用 `oryn thread show <id> --json` 的 workspace 字段查看（恢复中线程为 provisioning）。",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if inOrb() {
+				return errUnavailableInOrb("thread restore")
+			}
+			return orbSwapRequest(cmd, client, http.MethodPost, "/api/v1/threads/"+url.PathEscape(args[0])+"/workspace/restore", nil, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "输出原始 JSON")
+	return cmd
+}
+
 // orbThreadNewRejected 是 orb 内 `thread new` 不接受的参数（只接受 --title、--type、--json）。
 var orbThreadNewRejected = []string{"project", "no-project", "provider", "orb", "label", "browser-profile", "readonly", "takeover", "space", "runner", "dir", "worktree", "share-dir"}
 
@@ -789,6 +810,6 @@ func init() {
 	threadWaitCmd.Flags().BoolVar(&threadWaitOpts.json, "json", false, "以 JSON 输出线程信息")
 	threadPullCmd.Flags().BoolVar(&threadPullOpts.json, "json", false, "以 JSON 输出对方仓库的状态")
 	threadCmd.AddCommand(threadNewCmd, threadListCmd, threadShowCmd, threadSendCmd, threadArchiveCmd, threadWaitCmd, threadPullCmd,
-		threadRPCCmd, threadAbortCmd, threadForkCmd)
+		threadRPCCmd, threadAbortCmd, threadForkCmd, newThreadRestoreCmd(newClient))
 	root.AddCommand(threadCmd)
 }
