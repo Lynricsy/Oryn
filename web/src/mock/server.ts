@@ -36,6 +36,7 @@ import type {
 	SessionState,
 } from "../omp/types";
 import { activeBranch, isMainFile } from "../state/transcript";
+import { MockAccessTokens } from "./access-tokens";
 import { MockArtifacts } from "./artifacts";
 import { MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAutomation } from "./automation";
@@ -618,6 +619,10 @@ export class MockServer {
 	);
 	/** Passkey 管理与恢复码。 */
 	readonly passkeys = new MockPasskeys();
+	/** 访问令牌管理与审计（M38）。 */
+	readonly accessTokens = new MockAccessTokens({
+		projects: () => this.projects,
+	});
 	/** 浏览器 Profile 与 orb 桌面（M8）。 */
 	readonly desktop = new MockDesktop({
 		orbs: this.orbs,
@@ -1654,6 +1659,8 @@ export class MockServer {
 		if (deskRes) return deskRes;
 		const passkeyRes = await this.passkeys.handle(req, p, m);
 		if (passkeyRes) return passkeyRes;
+		const tokenRes = await this.accessTokens.handle(req, p, m, url);
+		if (tokenRes) return tokenRes;
 		const statsRes = await handleStatsFetch(req, p, m, url, {
 			threads: () => [...this.threads.values()],
 			projects: () => this.projects,

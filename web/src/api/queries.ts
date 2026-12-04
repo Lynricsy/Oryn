@@ -1,6 +1,7 @@
 /** TanStack Query 封装的 REST 读写（键统一在 `qk` 下，便于失效）。 */
 import {
 	type QueryClient,
+	useInfiniteQuery,
 	useMutation,
 	useMutationState,
 	useQuery,
@@ -20,6 +21,10 @@ export const qk = {
 	health: ["healthz"] as const,
 	me: ["me"] as const,
 	devices: ["devices"] as const,
+	/** 访问令牌（M38）；审计以它开头，失效 `qk.accessTokens` 时连带失效 */
+	accessTokens: ["access-tokens"] as const,
+	accessTokenAudit: (token: string) =>
+		["access-tokens", "audit", token] as const,
 	projects: ["projects"] as const,
 	/** 单个项目（按 id 取，含已归档）；以 `projects` 开头，失效 `qk.projects` 时连带失效 */
 	project: (id: string) => ["projects", id] as const,
@@ -67,6 +72,44 @@ export function useDevices() {
 	return useQuery({
 		queryKey: qk.devices,
 		queryFn: () => unwrap(api.GET("/api/v1/devices")),
+	});
+}
+
+/** 访问令牌列表（含已吊销与已过期，按创建时间倒序）；只接受完整网页会话。 */
+export function useAccessTokens(enabled = true) {
+	return useQuery({
+		queryKey: qk.accessTokens,
+		enabled,
+		queryFn: () => unwrap(api.GET("/api/v1/access-tokens")),
+	});
+}
+
+/** 每页的访问令牌审计条数（服务端上限 200）。 */
+export const ACCESS_TOKEN_AUDIT_PAGE = 50;
+
+/** 访问令牌审计（按时间倒序，可按令牌筛选）；下一页用上一页的 `nextBefore` 作 `before`。 */
+export function useAccessTokenAudit(
+	params: { token?: string },
+	enabled = true,
+) {
+	return useInfiniteQuery({
+		queryKey: qk.accessTokenAudit(params.token ?? ""),
+		enabled,
+		initialPageParam: undefined as number | undefined,
+		queryFn: ({ pageParam }) =>
+			unwrap(
+				api.GET("/api/v1/access-tokens/audit", {
+					params: {
+						query: {
+							limit: ACCESS_TOKEN_AUDIT_PAGE,
+							...(params.token ? { token: params.token } : {}),
+							...(pageParam !== undefined ? { before: pageParam } : {}),
+						},
+					},
+				}),
+			),
+		getNextPageParam: (last) => last.nextBefore,
+		staleTime: 30_000,
 	});
 }
 

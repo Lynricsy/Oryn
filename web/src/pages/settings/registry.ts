@@ -15,6 +15,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
 
 export const SETTINGS_SECTIONS = [
 	"account",
+	"access-tokens",
 	"appearance",
 	"input",
 	"notifications",
@@ -50,6 +51,7 @@ export interface SettingsEntry {
 
 const GROUP_OF: Record<SettingsSection, SettingsGroup> = {
 	account: "personal",
+	"access-tokens": "personal",
 	appearance: "personal",
 	input: "personal",
 	notifications: "personal",
@@ -75,6 +77,7 @@ const GROUP_OF: Record<SettingsSection, SettingsGroup> = {
 
 const ICON_OF: Record<SettingsSection, IconName> = {
 	account: "user",
+	"access-tokens": "lock",
 	appearance: "palette",
 	input: "keyboard",
 	notifications: "bell",

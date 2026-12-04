@@ -565,3 +565,35 @@ access_tokens:
 - 对外四个操作此步由 `apigen.Unimplemented` 返回 501。
 - 助手策略按当前基线增量：`createAccessToken` 与四个对外操作 deny（新常量 `denyExternal`），`listAccessTokens`、`listAccessTokenAudit` 为 read，`revokeAccessToken` 为 confirm。计数改为 `read 146 / write 92 / confirm 68 / deny 144`，`skill_test.go` 的可用操作数 303 → 306，`apispec_test.go` 的路由数 442 → 450。`apiDomains` 的 settings 描述补上 access tokens。
 - 测试 `internal/api/accesstokens_test.go`：计划列的六条（reauth、其它主体 403、明文只出现一次、第 51 个回 `token_limit`、吊销即时生效、D4 助手），另加请求校验、项目删光后的视图、审计分页。
+
+### S7 前端
+
+- `registry.ts`：`access-tokens` 插在 `account` 之后，`personal` 分组、`lock` 图标；`SettingsPage.tsx` 映射到新组件 `web/src/pages/settings/AccessTokensSettings.tsx`。
+- 组件：
+  - 令牌分组：行 = 名称 · `oat_…hint`、作用域、项目、创建日期、到期日期（已吊销的行改显示吊销日期）、最近使用（相对时间或「从未使用」）· 定宽状态列（有效 / 已过期 / 已吊销）；只有有效的令牌悬停出现「吊销」（`confirmAction`）。项目列按 `projectScoped` 区分：不限 →「全部项目」；限定且 `projectIds` 非空 →「限 <项目名>」；限定但 `projectIds` 为空 → 警示色「限定的项目都已删除，不能再用于任何项目」。
+  - 新建对话框：名称（≤64）、三个作用域复选框（缺省全选，至少一个）、项目（「全部项目 / 只限选定的项目」下拉，选后列出项目复选框，至少勾一个才能创建，避免发出空数组被 400）、有效期下拉（7 / 30 / 90 / 365，缺省 90）。成功后同一对话框原地换成一次性明文（警示 Callout + 复制钮，沿用 `ComputeSettings` 的 provider / runner 令牌做法），关掉后列表只剩 `hint`。
+  - 审计分组：`useInfiniteQuery` 倒序分页（每页 50，「加载更早的记录」带上一页的 `nextBefore`），按令牌筛选（含已吊销的令牌）；列 = 时间（短格式，悬停完整时间，有线程时链接到线程）、令牌名快照、事件、项目、结果（失败时状态码下方显示错误码）、IP、摘要。
+- 与计划的出入：
+  - 计划写「`Reveal` 一次性显示」：`Reveal` 实际是行尾悬停才出现的动作容器（本页用它放「吊销」），一次性明文改用上面的对话框做法。
+  - 重新验证：账户页的 `useEnsureVerified` / `VerifyDialog` / `useCeremony` 原是 `PasskeySettings.tsx` 的私有函数，抽到 `web/src/components/settings/reauth.tsx` 共用，`ensureVerified` 新增 `{force}`（不看缓存里的有效期）。创建与吊销先直接发请求，回 403 `reauth_required` 时 `force` 验证（只有 Passkey → 先确认再发起系统提示；启用了密码登录 → 密码 + 验证码对话框），验证成功重试一次，用户取消则不重试也不报错。
+  - 非完整网页会话（桌面壳的 App 会话、恢复会话）整页只显示「访问令牌只能在浏览器里管理」与「在浏览器中打开」链接，不请求列表与审计（这两个接口同样只认完整网页会话）。
+  - `errors.token_limit` 加进 `FRIENDLY_CODES` 与中英 i18n。
+- `web/src/api/queries.ts`：`qk.accessTokens`（审计键 `qk.accessTokenAudit(token)` 以它开头，创建与吊销后一并失效）、`useAccessTokens()`、`useAccessTokenAudit({token?})`、`ACCESS_TOKEN_AUDIT_PAGE`。
+- mock：`web/src/mock/access-tokens.ts`（`MockAccessTokens`，在 `server.ts` 接线），四个管理接口与服务端同形（校验名称、作用域、有效期、项目，`token_limit`，吊销幂等，审计 `limit+1` 求 `nextBefore`），创建返回 `oat_mock_…`。预置四个令牌（限定项目且在用、不限项目、已吊销、限定项目但项目已删且已过期）与 60 多条审计（足够翻页）。同 `passkeys.ts`，mock 不回 `reauth_required`。
+- i18n：`accessTokens` 命名空间、`settings["access-tokens"]` 与 `settings.keywords["access-tokens"]`（中英）。作用域本身含 `.` 与 `:`，i18n 键用 `write / metaRead / contentsRead`。
+- 测试 `AccessTokensSettings.test.tsx`：列表（hint、作用域、两种项目显示、项目全删）；`tokenStatus`；App 会话只给浏览器提示；创建后明文只出现一次、关闭后只剩 hint；限定项目时没勾项目不能创建、请求带 `projectIds` 与所选有效期；`reauth_required` → 密码验证 → 重试；取消验证不重试不报错；吊销先确认（取消不发请求）；吊销遇 `reauth_required` 时只有 Passkey 走确认 + 系统提示再重试；审计翻页带 `nextBefore`、按令牌筛选。`PasskeySettings.test.tsx` 原样通过。
+- 验收：`bun run check` 通过；`bun run test` 4284/4285，唯一失败的 `HtmlView.test.tsx`（与本步无关的 iframe 消息用例）单独重跑 9/9 通过，属负载下的偶发失败。`VITE_MOCK=1` 下走通新建（明文显示一次）→ 列表 → 吊销 → 审计翻页，截图 `/tmp/m38-s7-secret-light.png`、`/tmp/m38-s7-light.png`、`/tmp/m38-s7-dark.png`。
+
+### S8 CLI
+
+- `cmd/oryn/client.go`：`accessTokenMode()`，沿用 `loadCredentials`（`ORYN_API_URL + ORYN_API_TOKEN` 同时设置才优先于 `credentials.json`），令牌以 `oat_` 开头即为访问令牌模式。`inOrb()` 不改；`inOrb()` 为真时 `accessTokenMode()` 返回假：orb 内经 `orbd.sock` 调用，根本不用这份凭据，不能因为 `credentials.json` 里恰好存着 `oat_` 就拦掉 orb 内的命令。orb 里把访问令牌设进 `ORYN_API_TOKEN` 时 `inOrb()` 为假，照常走 REST。
+- 新文件 `cmd/oryn/thread_pat.go`：
+  - 统一拒绝：根命令的 `PersistentPreRunE = accessTokenGate`，放行之外的命令报 `访问令牌只能用于 oryn thread new / show / send`（退出码 2），不发请求。`stats` 有自己的 `PersistentPreRunE`，cobra 默认会盖掉根上的钩子，所以打开 `cobra.EnableTraverseRunHooks`（逐级执行，目前只有这两处持久钩子）。
+  - 放行：`thread new / show / send`；`login`（本身就是换凭据）、`provider run`（用自己配置里的令牌文件）、`help`、`completion` 与 shell 补全（不发请求）。`git-credential` 拒绝，否则会把 `oat_` 交给 git。CLI 没有 `logout` 命令。
+  - `thread new`：只接受 `--project`（原样作 `project`，不调 `GET /api/v1/projects`）、`--title`、`--label`、`--json`，其余参数用法错误（退出码 2，不发请求）；调 `POST /api/v1/external/threads`，stdout 打线程 id、stderr 打网页地址，`--json` 输出 `ExternalThread`。不支持 `--model`：契约有 `model` 字段，但现有 `thread new` 没有对应参数。
+  - `thread show`：调 `GET /external/threads/{id}`，打印 ID、标题、state、status、settled、项目、标签、归档、URL、更新时间与 `lastAssistantText`；`--entries` 时每页 `limit=200` 跟随 `nextCursor` 读到 `hasMore = false`，逐条打印 `[role] text`（服务端说还有下一页却没给新游标时报错，不死循环）；`--json` 原样输出。
+  - `thread send`：调 `POST /external/threads/{id}/messages`，`--steer` 映射为 `steer: true`，不换 WS 票据；`--timeout` 只对等待 WS 应答有意义，访问令牌下回退出码 2。
+  - 服务端 `Error{code,message}` 沿用现有 `apiError` 的显示（退出码 1）；打印到终端的标题、标签、URL 与消息正文都经现有的终端清洗（控制字符换成空格，消息里的换行保留）。
+- `thread.go`：`new / show / send` 在 `newClient()` 之后按令牌前缀转到 `pat*` 分支；orb 路径与设备令牌路径不变。
+- 测试 `cmd/oryn/thread_pat_test.go`（httptest 假服务端，记录全部请求路径）：三条命令只打对外接口、不调 `/api/v1/projects` 与 `/ws-ticket`；服务端错误显示；`thread new` 逐个不支持的参数与 `thread send --timeout` 退出码 2 且零请求；`--entries` 分页与游标卡住；`--steer` 映射；其余命令（thread list / archive / wait / rpc / abort / fork、project ls、stats、clone、git-identity get、git-credential get、provider ls）退出码 2 且零请求；本地命令放行；`accessTokenMode` 的凭据来源与 orb 内判定；`ORYN_ORB=1` 加访问令牌时 new / show / send 走 REST、假 orbd 收到 0 个请求；设备令牌回归（`thread show` 读 `/api/v1/threads/{id}`、`thread new --project` 仍先调 `/api/v1/projects`）。
+- 验收：`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go vet ./cmd/oryn/` 通过。对外四个接口在 S5 落地前于 main 上回 501，CLI 按 openapi 契约编写。
