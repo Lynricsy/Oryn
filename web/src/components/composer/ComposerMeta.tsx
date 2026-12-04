@@ -1,6 +1,6 @@
 /**
- * 输入坞的会话读数：模型与思考级别（ModelChip，在工具行）、提示缓存（PromptCacheReadout）、上下文圆环（ContextRing）与会话成本、
- * 速度档位与输出速度（SessionReadout），后几者在页脚行右侧同一组。原线程底部状态栏的内容拆到这里。
+ * 输入坞的会话读数：模型与思考级别（ModelChip，在工具行）；页脚行左侧是上下文状态（ContextReadout：提示缓存 PromptCacheReadout、
+ * 上下文圆环 ContextRing），右侧是会话累计成本与速度档位、输出速度（SessionReadout）。原线程底部状态栏的内容拆到这里。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -240,8 +240,18 @@ function SpeedControl({
 	);
 }
 
+/** 页脚左侧读数：提示缓存与上下文占用，两者都描述「下一条消息带着的上下文」。 */
+export function ContextReadout({ threadId }: { threadId: string }): ReactNode {
+	return (
+		<span className="inline-flex shrink-0 items-center gap-3 font-medium text-muted">
+			<PromptCacheReadout threadId={threadId} />
+			<ContextRing threadId={threadId} />
+		</span>
+	);
+}
+
 /**
- * 页脚右侧读数：提示缓存、上下文占用、会话累计成本、速度档位与最近的输出速度。
+ * 页脚右侧读数：会话累计成本、速度档位与最近的输出速度。
  * 成本取统计接口的 `costUsd`（已含子 agent，与统计页同一口径；接口不可用时退回转录累计），点它进统计页并按本线程筛选。
  */
 export function SessionReadout({ threadId }: { threadId: string }): ReactNode {
@@ -249,8 +259,6 @@ export function SessionReadout({ threadId }: { threadId: string }): ReactNode {
 	const { cost, tps } = useSessionCost(threadId);
 	return (
 		<span className="inline-flex shrink-0 items-center gap-3 font-medium text-muted">
-			<PromptCacheReadout threadId={threadId} />
-			<ContextRing threadId={threadId} />
 			{/* 成本不配图标：formatCost 自带 $，本身就是读数的记号，再加货币图标会读成「$ $0.24」 */}
 			<Link
 				to={`/stats/usage?thread=${encodeURIComponent(threadId)}&range=all`}
