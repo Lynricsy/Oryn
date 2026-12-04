@@ -383,11 +383,28 @@ func (e AssistantFileScope) Valid() bool {
 	}
 }
 
+// Defines values for AssistantMcpServerAuth.
+const (
+	McpAuthNone  AssistantMcpServerAuth = "none"
+	McpAuthOauth AssistantMcpServerAuth = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the AssistantMcpServerAuth enum.
+func (e AssistantMcpServerAuth) Valid() bool {
+	switch e {
+	case McpAuthNone:
+		return true
+	case McpAuthOauth:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssistantMcpServerReason.
 const (
 	McpReasonCommandHeader AssistantMcpServerReason = "command_header"
 	McpReasonInvalidURL    AssistantMcpServerReason = "invalid_url"
-	McpReasonOauth         AssistantMcpServerReason = "oauth"
 	McpReasonStdio         AssistantMcpServerReason = "stdio"
 	McpReasonUnresolvedEnv AssistantMcpServerReason = "unresolved_env"
 )
@@ -398,8 +415,6 @@ func (e AssistantMcpServerReason) Valid() bool {
 	case McpReasonCommandHeader:
 		return true
 	case McpReasonInvalidURL:
-		return true
-	case McpReasonOauth:
 		return true
 	case McpReasonStdio:
 		return true
@@ -2204,6 +2219,120 @@ func (e MainMessageSource) Valid() bool {
 	case MainMessageSourceFallback:
 		return true
 	case MainMessageSourceTool:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpOAuthClientSource.
+const (
+	McpClientConfig McpOAuthClientSource = "config"
+	McpClientDcr    McpOAuthClientSource = "dcr"
+	McpClientOwner  McpOAuthClientSource = "owner"
+)
+
+// Valid indicates whether the value is a known member of the McpOAuthClientSource enum.
+func (e McpOAuthClientSource) Valid() bool {
+	switch e {
+	case McpClientConfig:
+		return true
+	case McpClientDcr:
+		return true
+	case McpClientOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpOAuthStatus.
+const (
+	McpOAuthOk           McpOAuthStatus = "ok"
+	McpOAuthReauth       McpOAuthStatus = "reauth"
+	McpOAuthUnauthorized McpOAuthStatus = "unauthorized"
+)
+
+// Valid indicates whether the value is a known member of the McpOAuthStatus enum.
+func (e McpOAuthStatus) Valid() bool {
+	switch e {
+	case McpOAuthOk:
+		return true
+	case McpOAuthReauth:
+		return true
+	case McpOAuthUnauthorized:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerInputLayer.
+const (
+	McpServerInputLayerGlobal  McpServerInputLayer = "global"
+	McpServerInputLayerProject McpServerInputLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the McpServerInputLayer enum.
+func (e McpServerInputLayer) Valid() bool {
+	switch e {
+	case McpServerInputLayerGlobal:
+		return true
+	case McpServerInputLayerProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerInputTransport.
+const (
+	McpServerInputHTTP McpServerInputTransport = "http"
+	McpServerInputSse  McpServerInputTransport = "sse"
+)
+
+// Valid indicates whether the value is a known member of the McpServerInputTransport enum.
+func (e McpServerInputTransport) Valid() bool {
+	switch e {
+	case McpServerInputHTTP:
+		return true
+	case McpServerInputSse:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerRefLayer.
+const (
+	McpLayerGlobal  McpServerRefLayer = "global"
+	McpLayerProject McpServerRefLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the McpServerRefLayer enum.
+func (e McpServerRefLayer) Valid() bool {
+	switch e {
+	case McpLayerGlobal:
+		return true
+	case McpLayerProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerWriteResultLayer.
+const (
+	McpWriteLayerGlobal  McpServerWriteResultLayer = "global"
+	McpWriteLayerProject McpServerWriteResultLayer = "project"
+)
+
+// Valid indicates whether the value is a known member of the McpServerWriteResultLayer enum.
+func (e McpServerWriteResultLayer) Valid() bool {
+	switch e {
+	case McpWriteLayerGlobal:
+		return true
+	case McpWriteLayerProject:
 		return true
 	default:
 		return false
@@ -6314,6 +6443,12 @@ type AssistantIdentity struct {
 
 // AssistantMcpServer defines model for AssistantMcpServer.
 type AssistantMcpServer struct {
+	// Auth 鉴权方式（M42）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+	Auth *AssistantMcpServerAuth `json:"auth,omitempty"`
+
+	// AuthStatus 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+	AuthStatus *McpOAuthStatus `json:"authStatus,omitempty"`
+
 	// Enabled 不在助手设置的禁用表里
 	Enabled bool `json:"enabled"`
 
@@ -6321,7 +6456,10 @@ type AssistantMcpServer struct {
 	Host *string `json:"host,omitempty"`
 	Name string  `json:"name"`
 
-	// Reason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+	// OauthKey `auth: oauth` 时的路由键（`listMcpOAuthServers` 的 `key`）
+	OauthKey *string `json:"oauthKey,omitempty"`
+
+	// Reason `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
 	Reason    *AssistantMcpServerReason   `json:"reason,omitempty"`
 	Transport AssistantMcpServerTransport `json:"transport"`
 
@@ -6329,7 +6467,10 @@ type AssistantMcpServer struct {
 	Usable bool `json:"usable"`
 }
 
-// AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+// AssistantMcpServerAuth 鉴权方式（M42）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+type AssistantMcpServerAuth string
+
+// AssistantMcpServerReason `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
 type AssistantMcpServerReason string
 
 // AssistantMcpServerTransport defines model for AssistantMcpServer.Transport.
@@ -9722,6 +9863,117 @@ type MainMessagePage struct {
 	// 之后的回合只有 `tell_owner` 与兜底消息是发给主人的，其余是幕后
 	SpeechSince TimestampMs `json:"speechSince"`
 }
+
+// McpOAuthAuthorizeResult defines model for McpOAuthAuthorizeResult.
+type McpOAuthAuthorizeResult struct {
+	// AuthorizeURL 授权服务器的授权地址（在浏览器里打开）
+	AuthorizeURL string `json:"authorizeUrl"`
+}
+
+// McpOAuthClient 授权用的 OAuth 客户端（不回传 secret）
+type McpOAuthClient struct {
+	ClientID  string `json:"clientId"`
+	HasSecret bool   `json:"hasSecret"`
+
+	// Source `owner` 主人在设置页登记；`config` 来自 `mcp.json` 的 `oauth.clientId`；`dcr` 动态注册
+	Source McpOAuthClientSource `json:"source"`
+}
+
+// McpOAuthClientSource `owner` 主人在设置页登记；`config` 来自 `mcp.json` 的 `oauth.clientId`；`dcr` 动态注册
+type McpOAuthClientSource string
+
+// McpOAuthClientInput defines model for McpOAuthClientInput.
+type McpOAuthClientInput struct {
+	// ClientID 空串 = 清除主人登记的客户端
+	ClientID string `json:"clientId"`
+
+	// ClientSecret 省略且 `clientId` 未变 = 保留原值
+	ClientSecret *string `json:"clientSecret,omitempty"`
+}
+
+// McpOAuthServer 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M42）
+type McpOAuthServer struct {
+	// Client 授权用的 OAuth 客户端（不回传 secret）
+	Client *McpOAuthClient `json:"client,omitempty"`
+
+	// ClientSecretIgnored 某个引用条目在 `mcp.json` 里写了 `oauth.clientSecret`（不会生效，须经 `putMcpOAuthClient` 登记）
+	ClientSecretIgnored bool   `json:"clientSecretIgnored"`
+	ConnectedAt         *int64 `json:"connectedAt,omitempty"`
+
+	// ExpiresAt access token 的过期时间（毫秒）
+	ExpiresAt *int64  `json:"expiresAt,omitempty"`
+	Issuer    *string `json:"issuer,omitempty"`
+
+	// Key 路由键（`o` + 规范 URL 的 sha256 前 16 位十六进制）
+	Key       string         `json:"key"`
+	LastError *string        `json:"lastError,omitempty"`
+	Refs      []McpServerRef `json:"refs"`
+
+	// Scope 实际授予的 scope（空格分隔）
+	Scope *string `json:"scope,omitempty"`
+
+	// ServerURL 规范化后的服务器 URL
+	ServerURL string `json:"serverUrl"`
+
+	// Status 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+	Status McpOAuthStatus `json:"status"`
+}
+
+// McpOAuthServerList defines model for McpOAuthServerList.
+type McpOAuthServerList struct {
+	Servers []McpOAuthServer `json:"servers"`
+}
+
+// McpOAuthStatus 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+type McpOAuthStatus string
+
+// McpServerInput defines model for McpServerInput.
+type McpServerInput struct {
+	// ClientID 写进 `oauth.clientId`（只在 `oauth: true` 时允许）
+	ClientID *string             `json:"clientId,omitempty"`
+	Layer    McpServerInputLayer `json:"layer"`
+
+	// Oauth 标记为由控制面统一做 OAuth
+	Oauth *bool `json:"oauth,omitempty"`
+
+	// ProjectID `layer: project` 时必填
+	ProjectID *string `json:"projectId,omitempty"`
+
+	// Scope 写进 `oauth.scope`（只在 `oauth: true` 时允许）
+	Scope *string `json:"scope,omitempty"`
+
+	// Transport 缺省 `http`
+	Transport *McpServerInputTransport `json:"transport,omitempty"`
+	URL       string                   `json:"url"`
+}
+
+// McpServerInputLayer defines model for McpServerInput.Layer.
+type McpServerInputLayer string
+
+// McpServerInputTransport 缺省 `http`
+type McpServerInputTransport string
+
+// McpServerRef 引用某个 OAuth 服务器的 `mcp.json` 条目
+type McpServerRef struct {
+	Layer     McpServerRefLayer `json:"layer"`
+	Name      string            `json:"name"`
+	ProjectID *string           `json:"projectId,omitempty"`
+}
+
+// McpServerRefLayer defines model for McpServerRef.Layer.
+type McpServerRefLayer string
+
+// McpServerWriteResult defines model for McpServerWriteResult.
+type McpServerWriteResult struct {
+	// Key `oauth: true` 时的路由键
+	Key       *string                   `json:"key,omitempty"`
+	Layer     McpServerWriteResultLayer `json:"layer"`
+	Name      string                    `json:"name"`
+	ProjectID *string                   `json:"projectId,omitempty"`
+}
+
+// McpServerWriteResultLayer defines model for McpServerWriteResult.Layer.
+type McpServerWriteResultLayer string
 
 // Me defines model for Me.
 type Me struct {
@@ -16489,6 +16741,13 @@ type FinishGitHubOAuthParams struct {
 // ReceiveGitHubWebhookJSONBody defines parameters for ReceiveGitHubWebhook.
 type ReceiveGitHubWebhookJSONBody map[string]interface{}
 
+// FinishMcpOAuthParams defines parameters for FinishMcpOAuth.
+type FinishMcpOAuthParams struct {
+	Code  *string `form:"code,omitempty" json:"code,omitempty"`
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+	Error *string `form:"error,omitempty" json:"error,omitempty"`
+}
+
 // ListPublicShareEntriesParams defines parameters for ListPublicShareEntries.
 type ListPublicShareEntriesParams struct {
 	// After 只返回 `seq > after` 的条目
@@ -16964,6 +17223,12 @@ type TriageGitHubIssueJSONRequestBody = GitHubTriageRequest
 
 // UpdateGitHubTriggerJSONRequestBody defines body for UpdateGitHubTrigger for application/json ContentType.
 type UpdateGitHubTriggerJSONRequestBody = GitHubTriggerPatch
+
+// PutMcpOAuthClientJSONRequestBody defines body for PutMcpOAuthClient for application/json ContentType.
+type PutMcpOAuthClientJSONRequestBody = McpOAuthClientInput
+
+// PutMcpServerJSONRequestBody defines body for PutMcpServer for application/json ContentType.
+type PutMcpServerJSONRequestBody = McpServerInput
 
 // ApproveMemoryCandidateJSONRequestBody defines body for ApproveMemoryCandidate for application/json ContentType.
 type ApproveMemoryCandidateJSONRequestBody = MemoryCandidateApprove
@@ -20396,6 +20661,21 @@ type ServerInterface interface {
 	// UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 	// (PATCH /api/v1/github/triggers/{id})
 	UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath)
+	// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M42）
+	// (GET /api/v1/mcp/oauth)
+	ListMcpOAuthServers(w http.ResponseWriter, r *http.Request)
+	// DisconnectMcpOAuthServer 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销）
+	// (DELETE /api/v1/mcp/oauth/{key})
+	DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string)
+	// AuthorizeMcpOAuthServer 开始授权：发现授权服务器、准备客户端，返回授权地址
+	// (POST /api/v1/mcp/oauth/{key}/authorize)
+	AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string)
+	// PutMcpOAuthClient 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
+	// (PUT /api/v1/mcp/oauth/{key}/client)
+	PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key string)
+	// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M42）
+	// (PUT /api/v1/mcp/servers/{name})
+	PutMcpServer(w http.ResponseWriter, r *http.Request, name string)
 	// GetMe 当前身份
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
@@ -20831,6 +21111,9 @@ type ServerInterface interface {
 	// ReceiveScheduleWebhook 定时的入站 Webhook（M31）：触发一次运行（`trigger = webhook`）
 	// (POST /api/v1/public/hooks/{key})
 	ReceiveScheduleWebhook(w http.ResponseWriter, r *http.Request, key string)
+	// FinishMcpOAuth MCP 服务器授权回调（M42；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+	// (GET /api/v1/public/mcp/oauth/callback)
+	FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params FinishMcpOAuthParams)
 	// GetPublicShare 公开分享的元数据（不含线程 id、orb、项目、标签、模型配置）
 	// (GET /api/v1/public/shares/{slug})
 	GetPublicShare(w http.ResponseWriter, r *http.Request, slug ShareSlugPath)
@@ -22181,6 +22464,36 @@ func (_ Unimplemented) UpdateGitHubTrigger(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListMcpOAuthServers 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M42）
+// (GET /api/v1/mcp/oauth)
+func (_ Unimplemented) ListMcpOAuthServers(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DisconnectMcpOAuthServer 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销）
+// (DELETE /api/v1/mcp/oauth/{key})
+func (_ Unimplemented) DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AuthorizeMcpOAuthServer 开始授权：发现授权服务器、准备客户端，返回授权地址
+// (POST /api/v1/mcp/oauth/{key}/authorize)
+func (_ Unimplemented) AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutMcpOAuthClient 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
+// (PUT /api/v1/mcp/oauth/{key}/client)
+func (_ Unimplemented) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutMcpServer 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M42）
+// (PUT /api/v1/mcp/servers/{name})
+func (_ Unimplemented) PutMcpServer(w http.ResponseWriter, r *http.Request, name string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetMe 当前身份
 // (GET /api/v1/me)
 func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
@@ -23048,6 +23361,12 @@ func (_ Unimplemented) ReceiveGitHubWebhook(w http.ResponseWriter, r *http.Reque
 // ReceiveScheduleWebhook 定时的入站 Webhook（M31）：触发一次运行（`trigger = webhook`）
 // (POST /api/v1/public/hooks/{key})
 func (_ Unimplemented) ReceiveScheduleWebhook(w http.ResponseWriter, r *http.Request, key string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FinishMcpOAuth MCP 服务器授权回调（M42；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`）
+// (GET /api/v1/public/mcp/oauth/callback)
+func (_ Unimplemented) FinishMcpOAuth(w http.ResponseWriter, r *http.Request, params FinishMcpOAuthParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -27961,6 +28280,124 @@ func (siw *ServerInterfaceWrapper) UpdateGitHubTrigger(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// ListMcpOAuthServers operation middleware
+func (siw *ServerInterfaceWrapper) ListMcpOAuthServers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMcpOAuthServers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DisconnectMcpOAuthServer operation middleware
+func (siw *ServerInterfaceWrapper) DisconnectMcpOAuthServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DisconnectMcpOAuthServer(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AuthorizeMcpOAuthServer operation middleware
+func (siw *ServerInterfaceWrapper) AuthorizeMcpOAuthServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AuthorizeMcpOAuthServer(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMcpOAuthClient operation middleware
+func (siw *ServerInterfaceWrapper) PutMcpOAuthClient(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMcpOAuthClient(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMcpServer operation middleware
+func (siw *ServerInterfaceWrapper) PutMcpServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMcpServer(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -32847,6 +33284,65 @@ func (siw *ServerInterfaceWrapper) ReceiveScheduleWebhook(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// FinishMcpOAuth operation middleware
+func (siw *ServerInterfaceWrapper) FinishMcpOAuth(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishMcpOAuthParams
+
+	// ------------- Optional query parameter "code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "code", r.URL.Query(), &params.Code, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "code"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "error" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error", r.URL.Query(), &params.Error, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "error"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "error", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishMcpOAuth(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetPublicShare operation middleware
 func (siw *ServerInterfaceWrapper) GetPublicShare(w http.ResponseWriter, r *http.Request) {
 
@@ -37518,6 +38014,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/assistant/mcp-servers/{name}/tools", wrapper.ListAssistantMcpServerTools)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/mcp/oauth", wrapper.ListMcpOAuthServers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/mcp/oauth/{key}", wrapper.DisconnectMcpOAuthServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/mcp/oauth/{key}/authorize", wrapper.AuthorizeMcpOAuthServer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/mcp/oauth/{key}/client", wrapper.PutMcpOAuthClient)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/mcp/servers/{name}", wrapper.PutMcpServer)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.GetResearchSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -37999,6 +38510,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/public/github/oauth/callback", wrapper.FinishGitHubOAuth)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/public/mcp/oauth/callback", wrapper.FinishMcpOAuth)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/boxes", wrapper.ListBoxes)

@@ -3655,6 +3655,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mcp/oauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M42）
+         * @description 解析全局与全部项目的 `mcp.json`，取标了 OAuth 的 HTTP / SSE 服务器（`"oauth": {…}` 或 `"auth": {"type": "oauth"}`），
+         *     按规范 URL 合并成一项，并附上控制面里的凭据状态。任何字段都不含令牌或 client secret。
+         */
+        get: operations["listMcpOAuthServers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销） */
+        delete: operations["disconnectMcpOAuthServer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始授权：发现授权服务器、准备客户端，返回授权地址
+         * @description 回调地址固定为 `<public_url>/api/v1/public/mcp/oauth/callback`。找不到 → 404；没配 `public_url` → 409 `public_url_required`；
+         *     没有可用的客户端（没有登记、`mcp.json` 没写 `oauth.clientId`、授权服务器也不支持动态注册）→ 409 `oauth_client_required`；
+         *     发现失败 → 502 `discovery_failed`。
+         */
+        post: operations["authorizeMcpOAuthServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}/client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
+         * @description `clientId` 为空串时清除登记，回落到 `mcp.json` 的 `oauth.clientId` 或动态注册；`clientSecret` 省略且 `clientId` 未变时保留原值；
+         *     `clientId` 变化时清空已有令牌，需要重新授权。
+         */
+        put: operations["putMcpOAuthClient"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/servers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 服务器名（1–64 个字母、数字、`_`、`-`） */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M42）
+         * @description 只新增，不覆盖：该层已有同名条目 → 409 `already_exists`。不接受请求头（静态鉴权头由主人在配置文件里写）。写入后与编辑配置文件一样热下发。
+         *     项目不存在 → 404；`layer: project` 缺 `projectId`、地址无效或 `clientId` / `scope` 出现在非 OAuth 条目上 → 400 `invalid_request`。
+         */
+        put: operations["putMcpServer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/research/settings": {
         parameters: {
             query?: never;
@@ -6068,6 +6179,23 @@ export interface paths {
         };
         /** 身份授权回调（302 回设置页，`?connected=<slot>` 或 `?error=<code>`） */
         get: operations["finishGitHubOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/mcp/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MCP 服务器授权回调（M42；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`） */
+        get: operations["finishMcpOAuth"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9824,12 +9952,20 @@ export interface components {
             /** @description 助手能否使用（传输与鉴权方式受支持） */
             usable: boolean;
             /**
-             * @description `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+             * @description `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
              * @enum {string}
              */
-            reason?: "stdio" | "oauth" | "command_header" | "unresolved_env" | "invalid_url";
+            reason?: "stdio" | "command_header" | "unresolved_env" | "invalid_url";
             /** @description 不在助手设置的禁用表里 */
             enabled: boolean;
+            /**
+             * @description 鉴权方式（M42）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+             * @enum {string}
+             */
+            auth?: "none" | "oauth";
+            authStatus?: components["schemas"]["McpOAuthStatus"];
+            /** @description `auth: oauth` 时的路由键（`listMcpOAuthServers` 的 `key`） */
+            oauthKey?: string;
         };
         AssistantMcpServerList: {
             servers: components["schemas"]["AssistantMcpServer"][];
@@ -9842,6 +9978,90 @@ export interface components {
         };
         AssistantMcpToolList: {
             tools: components["schemas"]["AssistantMcpTool"][];
+        };
+        /**
+         * @description 控制面里的 OAuth 凭据状态（M42）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+         * @enum {string}
+         */
+        McpOAuthStatus: "unauthorized" | "ok" | "reauth";
+        /** @description 引用某个 OAuth 服务器的 `mcp.json` 条目 */
+        McpServerRef: {
+            /** @enum {string} */
+            layer: "global" | "project";
+            projectId?: string;
+            name: string;
+        };
+        /** @description 授权用的 OAuth 客户端（不回传 secret） */
+        McpOAuthClient: {
+            /**
+             * @description `owner` 主人在设置页登记；`config` 来自 `mcp.json` 的 `oauth.clientId`；`dcr` 动态注册
+             * @enum {string}
+             */
+            source: "owner" | "config" | "dcr";
+            clientId: string;
+            hasSecret: boolean;
+        };
+        /** @description 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M42） */
+        McpOAuthServer: {
+            /** @description 路由键（`o` + 规范 URL 的 sha256 前 16 位十六进制） */
+            key: string;
+            /** @description 规范化后的服务器 URL */
+            serverUrl: string;
+            refs: components["schemas"]["McpServerRef"][];
+            status: components["schemas"]["McpOAuthStatus"];
+            /** @description 实际授予的 scope（空格分隔） */
+            scope?: string;
+            /**
+             * Format: int64
+             * @description access token 的过期时间（毫秒）
+             */
+            expiresAt?: number;
+            issuer?: string;
+            /** Format: int64 */
+            connectedAt?: number;
+            lastError?: string;
+            client?: components["schemas"]["McpOAuthClient"];
+            /** @description 某个引用条目在 `mcp.json` 里写了 `oauth.clientSecret`（不会生效，须经 `putMcpOAuthClient` 登记） */
+            clientSecretIgnored: boolean;
+        };
+        McpOAuthServerList: {
+            servers: components["schemas"]["McpOAuthServer"][];
+        };
+        McpOAuthAuthorizeResult: {
+            /** @description 授权服务器的授权地址（在浏览器里打开） */
+            authorizeUrl: string;
+        };
+        McpOAuthClientInput: {
+            /** @description 空串 = 清除主人登记的客户端 */
+            clientId: string;
+            /** @description 省略且 `clientId` 未变 = 保留原值 */
+            clientSecret?: string;
+        };
+        McpServerInput: {
+            /** @enum {string} */
+            layer: "global" | "project";
+            /** @description `layer: project` 时必填 */
+            projectId?: string;
+            url: string;
+            /**
+             * @description 缺省 `http`
+             * @enum {string}
+             */
+            transport?: "http" | "sse";
+            /** @description 标记为由控制面统一做 OAuth */
+            oauth?: boolean;
+            /** @description 写进 `oauth.clientId`（只在 `oauth: true` 时允许） */
+            clientId?: string;
+            /** @description 写进 `oauth.scope`（只在 `oauth: true` 时允许） */
+            scope?: string;
+        };
+        McpServerWriteResult: {
+            /** @enum {string} */
+            layer: "global" | "project";
+            projectId?: string;
+            name: string;
+            /** @description `oauth: true` 时的路由键 */
+            key?: string;
         };
         /** @description 全局助手后台研究的设置（M26） */
         ResearchSettings: {
@@ -20522,6 +20742,126 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listMcpOAuthServers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 serverUrl 排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthServerList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    disconnectMcpOAuthServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已断开 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    authorizeMcpOAuthServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 授权地址 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthAuthorizeResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMcpOAuthClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpOAuthClientInput"];
+            };
+        };
+        responses: {
+            /** @description 更新后的服务器 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMcpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 服务器名（1–64 个字母、数字、`_`、`-`） */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerInput"];
+            };
+        };
+        responses: {
+            /** @description 已写入 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerWriteResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getResearchSettings: {
         parameters: {
             query?: never;
@@ -24461,6 +24801,30 @@ export interface operations {
         };
     };
     finishGitHubOAuth: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 回到设置页 */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishMcpOAuth: {
         parameters: {
             query?: {
                 code?: string;

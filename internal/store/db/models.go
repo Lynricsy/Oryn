@@ -718,6 +718,40 @@ type MainMessage struct {
 	CreatedAt     int64   `json:"createdAt"`
 }
 
+type McpOauthCredential struct {
+	ID                    string  `json:"id"`
+	ServerUrl             string  `json:"serverUrl"`
+	RouteKey              string  `json:"routeKey"`
+	Resource              *string `json:"resource"`
+	Issuer                *string `json:"issuer"`
+	AuthorizationEndpoint *string `json:"authorizationEndpoint"`
+	TokenEndpoint         *string `json:"tokenEndpoint"`
+	RevocationEndpoint    *string `json:"revocationEndpoint"`
+	TokenAuthMethod       *string `json:"tokenAuthMethod"`
+	ClientID              *string `json:"clientId"`
+	ClientSecretEnc       []byte  `json:"clientSecretEnc"`
+	ClientSource          *string `json:"clientSource"`
+	RedirectUri           *string `json:"redirectUri"`
+	Scope                 string  `json:"scope"`
+	AccessEnc             []byte  `json:"accessEnc"`
+	RefreshEnc            []byte  `json:"refreshEnc"`
+	ExpiresAt             *int64  `json:"expiresAt"`
+	Status                string  `json:"status"`
+	ConnectedAt           *int64  `json:"connectedAt"`
+	LastError             *string `json:"lastError"`
+	CreatedAt             int64   `json:"createdAt"`
+	UpdatedAt             int64   `json:"updatedAt"`
+}
+
+type McpOauthState struct {
+	StateHash    string `json:"stateHash"`
+	CredentialID string `json:"credentialId"`
+	VerifierEnc  []byte `json:"verifierEnc"`
+	ClientID     string `json:"clientId"`
+	RedirectUri  string `json:"redirectUri"`
+	ExpiresAt    int64  `json:"expiresAt"`
+}
+
 type MemoryCandidate struct {
 	ID              string  `json:"id"`
 	Content         string  `json:"content"`
