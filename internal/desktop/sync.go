@@ -901,6 +901,10 @@ func (s *Service) SetOrbProfile(ctx context.Context, orbID, profileID string, mo
 		}
 		return err
 	}
+	if rebind {
+		// 有效出口可能跟着 Profile 的代理变了：在装载（浏览器重启）之前下发
+		s.bindingChanged(cctx, orbID)
+	}
 	return s.syncLocked(cctx, orbID)
 }
 

@@ -2085,6 +2085,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/desktop/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
+         * @description `follow` 清掉临时覆盖、跟随所绑 Profile 的代理；`direct`、`proxy` 写临时覆盖（存在 orb 上，同一台 orb 上的线程共用，
+         *     切换 Profile 不清）。先唤醒 orb 并至多等 25s，写库，再下发 orbd 并等它确认后返回；进行中的连接会断开，浏览器不重启。
+         *     `choice=proxy` 而代理不存在 → 404 `proxy_not_found`；orbd 不支持出口代理（hello 不含 `browser-proxy`）→ 409 `orbd_outdated`，不改库；
+         *     下发失败 → 502 `orbd_unreachable`，新值已入库，orbd 下次连上时补上。
+         */
+        put: operations["setOrbDesktopProxy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/desktop/profile/save": {
         parameters: {
             query?: never;
@@ -10754,6 +10779,10 @@ export interface components {
             siteCount?: number;
             /** @description 是否允许 orb 内的 agent 用 `oryn profile use` 选用它 */
             agentSelectable: boolean;
+            /** @description 绑定的出口代理；省略 = 直连 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+            /** @description 绑定的出口代理的名称 */
+            proxyName?: string;
             /** @description 独占持有者（租约）；没人持有时省略 */
             holder?: components["schemas"]["BrowserProfileHolder"];
             /** @description 以只读副本使用它的 orb（不含已删除的）；为空时省略 */
@@ -10778,6 +10807,8 @@ export interface components {
             avatarColor?: string;
             /** @description 是否允许 orb 内的 agent 选用（全局助手修改它需要主人确认） */
             agentSelectable?: boolean;
+            /** @description 绑定的出口代理（`bpx_…`）；空串 = 解除绑定（直连）。代理不存在 → 404 `proxy_not_found`。全局助手修改它需要主人确认 */
+            proxyId?: string;
         };
         /**
          * @description Profile 被另一台运行中的 orb 独占持有时的 409 体（`createThread` / `setOrbDesktopProfile` 以 `exclusive` 选用，
@@ -10928,6 +10959,8 @@ export interface components {
             apps?: components["schemas"]["OrbDesktopApp"][];
             /** @description 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；省略条件同 `apps` */
             windows?: components["schemas"]["OrbDesktopWindow"][];
+            /** @description 桌面 Chromium 的出口（M36）；省略条件同 `desktop` 本身 */
+            proxy?: components["schemas"]["OrbDesktopProxy"];
         };
         /**
          * @description 桌面控制状态（优先级从高到低）：`ask` 有待答的 `desktop_ask_user` 请求（界面放开输入并显示横幅）；
@@ -10998,6 +11031,38 @@ export interface components {
             profileId: string;
             /** @description 选用方式，缺省 `exclusive`；`profileId` 为空串时忽略 */
             profileMode?: components["schemas"]["BrowserProfileMode"];
+        };
+        /**
+         * @description 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+         * @enum {string}
+         */
+        OrbDesktopProxyChoice: "follow" | "direct" | "proxy";
+        OrbDesktopProxyPut: {
+            choice: components["schemas"]["OrbDesktopProxyChoice"];
+            /** @description `choice=proxy` 时必填；其余时忽略 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+        };
+        /** @description 控制面按「临时覆盖 > Profile 绑定 > 直连」算出的有效出口 */
+        OrbDesktopProxyEffective: {
+            mode: components["schemas"]["LinkCtlDesktopProxyMode"];
+            /** @description `mode=proxy` 时所选代理 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+            /** @description `mode=proxy` 时所选代理的名称；代理已不存在时省略（此时 orynd 拒绝隧道，失败关闭） */
+            proxyName?: string;
+            source: components["schemas"]["OrbDesktopProxySource"];
+        };
+        /** @description 桌面 Chromium 的出口（M36） */
+        OrbDesktopProxy: {
+            choice: components["schemas"]["OrbDesktopProxyChoice"];
+            /** @description `choice=proxy` 时临时覆盖指定的代理 */
+            proxyId?: components["schemas"]["BrowserProxyId"];
+            effective: components["schemas"]["OrbDesktopProxyEffective"];
+            /** @description orbd 最近上报的转发器 `(mode, proxyName)` 等于 `effective`；为假时界面显示「生效中」 */
+            applied: boolean;
+            /** @description orbd 跑着出口转发器且镜像策略指向它（hello 含 `browser-proxy`）；为假时桌面 Chromium 实际直连，出口选择不生效 */
+            supported: boolean;
+            /** @description 转发器最近一次出口失败（orbd 上报）；下一条隧道成功或出口变化后清除 */
+            error?: components["schemas"]["OrbDesktopProxyError"];
         };
         OrbList: {
             orbs: components["schemas"]["Orb"][];
@@ -13333,7 +13398,7 @@ export interface components {
             snapshotUsed?: boolean;
         };
         /** @description yamux 流的第一行（JSON + `\n`）。 */
-        LinkStreamHeader: components["schemas"]["LinkStreamCtl"] | components["schemas"]["LinkStreamAgent"] | components["schemas"]["LinkStreamEgress"] | components["schemas"]["LinkStreamBlob"] | components["schemas"]["LinkStreamFs"] | components["schemas"]["LinkStreamPortal"] | components["schemas"]["LinkStreamDesk"] | components["schemas"]["LinkStreamLibrary"] | components["schemas"]["LinkStreamSandbox"] | components["schemas"]["LinkStreamSsh"] | components["schemas"]["LinkStreamBrowserRelay"];
+        LinkStreamHeader: components["schemas"]["LinkStreamCtl"] | components["schemas"]["LinkStreamAgent"] | components["schemas"]["LinkStreamEgress"] | components["schemas"]["LinkStreamBlob"] | components["schemas"]["LinkStreamFs"] | components["schemas"]["LinkStreamPortal"] | components["schemas"]["LinkStreamDesk"] | components["schemas"]["LinkStreamLibrary"] | components["schemas"]["LinkStreamSandbox"] | components["schemas"]["LinkStreamSsh"] | components["schemas"]["LinkStreamBrowserRelay"] | components["schemas"]["LinkStreamBrowserProxy"];
         /** @description orbd 建连后开的第一条且唯一的控制流 */
         LinkStreamCtl: {
             /**
@@ -13832,7 +13897,7 @@ export interface components {
              * @description 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
              */
             siteCount?: number;
-            /** @description 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略 */
+            /** @description 该 Profile 绑定的出口代理名；不绑定时省略 */
             proxyName?: string;
         };
         LinkCtlProfileListResult: {
@@ -13864,7 +13929,7 @@ export interface components {
             /** @description 切换后本 orb 使用的 Profile；`none` 时省略 */
             profile?: components["schemas"]["LinkCtlProfileUseProfile"];
             browser: components["schemas"]["OrbBrowserStatus"];
-            /** @description 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略 */
+            /** @description 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给 */
             proxy?: string;
         };
         /** @description M23（orbd→orynd）：orb 内 `oryn boxes …` 的调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档，且 orb 不是全自动入口建立的。 */
@@ -14262,7 +14327,8 @@ export interface components {
          *     hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
          *     桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
          *     浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
-         *     orbd 不认识的 `mode`、`source` → `invalid_params`。尚不支持代理模式的 orbd 收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
+         *     orbd 不认识的 `mode`、`source` → `invalid_params`。`mode=proxy` 时 orbd 经 link 的 `browser_proxy` 流把每条连接交给 orynd；
+         *     S3 版 orbd（尚不支持代理模式）收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
          */
         LinkCtlDesktopProxyParams: {
             mode: components["schemas"]["LinkCtlDesktopProxyMode"];
@@ -14489,6 +14555,33 @@ export interface components {
              */
             t: "browser_relay";
             threadId: components["schemas"]["ThreadId"];
+        };
+        /**
+         * @description orbd→orynd（M36）：桌面 Chromium 经出口转发器发往 `target` 的一条连接（代理模式下每条隧道或 http 上游连接一条）。
+         *     orynd 按有效出口经所选上游代理拨通后回一行 `LinkBrowserProxyReply` + `\n`；`ok=true` 之后流上是与目标之间的原始字节。
+         *     只接受 hello `features` 含 `browser-proxy` 的普通 orb（runner、协调宿主、box、沙箱、助手的电脑回 `not_allowed`）。
+         *     orbd 打开流前至多等 link 10s（否则本地记 `link_down`），读应答行至多 25s；从不因为失败改走直连。
+         */
+        LinkStreamBrowserProxy: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            t: "browser_proxy";
+            /** @description `host:port`（IPv6 带方括号）；主机名原样交给上游代理解析 */
+            target: string;
+        };
+        /** @description orynd 对 `browser_proxy` 流的应答行 */
+        LinkBrowserProxyReply: {
+            ok: boolean;
+            /**
+             * @description `ok=false` 时：`not_allowed`（orb 种类不支持）、`invalid_target`、`proxy_off`（有效出口是直连，orbd 的配置已过时）、
+             *     `proxy_missing`（所选代理已不存在）、`target_denied`（非公网 IP 字面量、`localhost` / `*.localhost`、单标签主机名、
+             *     `.local` / `.internal` / `.lan` / `.home.arpa`）、`tunnel_limit`（隧道额度不足）、`proxy_unreachable`、`proxy_auth_failed`、
+             *     `proxy_refused`、`internal`
+             */
+            code?: string;
+            message?: string;
         };
     };
     responses: {
@@ -17739,6 +17832,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileInUseConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setOrbDesktopProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbDesktopProxyPut"];
+            };
+        };
+        responses: {
+            /** @description orb（`desktop.proxy` 为新的出口） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Orb"];
                 };
             };
             default: components["responses"]["Error"];

@@ -456,7 +456,7 @@ func (s *Service) onHello(l *orbLink) {
 		s.portalConfigure(ctx, l)
 	}
 	if err == nil && orbLinkAcceptable(orb) && desktopProxyEligible(orb, l) {
-		s.desktopProxyOnHello(ctx, l)
+		s.desktopProxyOnHello(ctx, orb, l)
 	}
 	close(l.prepared)
 	if err != nil {

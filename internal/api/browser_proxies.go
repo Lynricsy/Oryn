@@ -23,7 +23,7 @@ func (s *Server) browserProxySvc(w http.ResponseWriter) (*browserproxy.Service, 
 }
 
 // writeBrowserProxyErr 把出口代理服务的错误映射为响应：*browserproxy.Error 按其状态与码（proxy_in_use 的体为
-// ProxyInUseConflict），其它按通用映射。
+// ProxyInUseConflict），orb 通道的错误（唤醒、orbd 不支持等）经 writeOrbHTTPErr，其它按通用映射。
 func writeBrowserProxyErr(w http.ResponseWriter, r *http.Request, err error) {
 	var be *browserproxy.Error
 	if errors.As(err, &be) {
@@ -32,6 +32,10 @@ func writeBrowserProxyErr(w http.ResponseWriter, r *http.Request, err error) {
 			return
 		}
 		WriteError(w, be.Status, be.Code, be.Message)
+		return
+	}
+	if isOrbChannelErr(err) {
+		writeOrbHTTPErr(w, err, false)
 		return
 	}
 	writeErr(w, r, err)
@@ -112,4 +116,21 @@ func (s *Server) TestBrowserProxy(w http.ResponseWriter, r *http.Request, id api
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
+}
+
+// SetOrbDesktopProxy 实现 PUT /api/v1/orbs/{id}/desktop/proxy（M36）。
+func (s *Server) SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
+	svc, ok := s.browserProxySvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.OrbDesktopProxyPut
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := svc.SetOrbOverride(r.Context(), id, req); err != nil {
+		writeBrowserProxyErr(w, r, err)
+		return
+	}
+	s.writeOrb(w, r, id, http.StatusOK)
 }

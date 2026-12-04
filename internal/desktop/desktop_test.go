@@ -51,6 +51,8 @@ type fakeOrbd struct {
 	exportFail string
 	// exportSites 非空时导出带 X-Oryn-Profile-Sites（M36 站点数）。
 	exportSites string
+	// proxy 是浏览器启停回包里的出口转发器状态（M36）；nil = orbd 没有转发器。
+	proxy *apigen.OrbDesktopProxyState
 	// extra 非 nil 时先处理请求（M25 的应用 / 窗口 / 图标路由）；返回 nil 走下面的内置路由。持 o.mu 调用。
 	extra func(req *http.Request) *http.Response
 }
@@ -178,7 +180,7 @@ func (o *fakeOrbd) serve(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "start") {
 			st = apigen.OrbBrowserStatusRunning
 		}
-		return jsonResp(200, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: st, Dirty: true}), nil
+		return jsonResp(200, apigen.LinkCtlDesktopStateParams{DisplayReady: true, Browser: st, Dirty: true, Proxy: o.proxy}), nil
 	}
 	return errResp(404, "not_found"), nil
 }

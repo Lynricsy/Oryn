@@ -228,7 +228,11 @@ func TestDesktopStateMirror(t *testing.T) {
 	v, err = View(ctx, h.st.Q, cur)
 	require.NoError(t, err)
 	require.NotNil(t, v.Desktop)
-	assert.Equal(t, apigen.OrbDesktop{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning}, *v.Desktop)
+	// 出口（M36）：没有覆盖与绑定 → 跟随、直连；这个 orbd 没上报 browser-proxy → 不支持
+	assert.Equal(t, apigen.OrbDesktop{DisplayReady: true, Browser: apigen.OrbBrowserStatusRunning, Proxy: &apigen.OrbDesktopProxy{
+		Choice:    apigen.OrbDesktopProxyChoiceFollow,
+		Effective: apigen.OrbDesktopProxyEffective{Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault},
+	}}, *v.Desktop)
 
 	// 已删除：不写
 	require.NoError(t, h.st.Q.SetOrbState(ctx, db.SetOrbStateParams{State: StateDeleting, StateChangedAt: 1, ID: orb.ID}))

@@ -287,6 +287,30 @@ type DesktopResult struct {
 	ProfileName string                           `json:"profileName,omitempty"`
 }
 
+// ProxyLine 是桌面 Chromium 出口的一行描述（M36；`oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，
+// 也是 desktop.profile.use 结果的 proxy）：`direct`、`<代理名> (via profile|override)`、`unconfigured`（还没收到控制面的
+// 下发，浏览器连不上网）、`unsupported`（orbd 没有出口转发器）；转发器记着最近一次出口失败时追加
+// ` error <code>: <message> (<RFC3339 UTC 时间>)`。代理已删除（没有名字）时名字写作 `(deleted proxy)`。
+func ProxyLine(st *apigen.OrbDesktopProxyState) string {
+	if st == nil {
+		return "unsupported"
+	}
+	s := string(st.Mode)
+	if st.Mode == apigen.OrbDesktopProxyModeProxy {
+		s = "(deleted proxy)"
+		if st.ProxyName != nil && *st.ProxyName != "" {
+			s = *st.ProxyName
+		}
+		if st.Source != nil {
+			s += " (via " + string(*st.Source) + ")"
+		}
+	}
+	if e := st.Error; e != nil {
+		s += fmt.Sprintf(" error %s: %s (%s)", e.Code, e.Message, time.UnixMilli(e.At).UTC().Format(time.RFC3339))
+	}
+	return s
+}
+
 // DesktopRecordStartResult 是 desktop.record.start（以及本机路由 POST /desktop/record/start）的结果：
 // Path 是录制文件在 orb 内的绝对路径（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`）。
 type DesktopRecordStartResult struct {

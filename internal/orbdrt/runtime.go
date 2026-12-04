@@ -599,6 +599,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		// 不依赖桌面：桌面未启用时同样监听，别的进程的连接照常直连。
 		if bln := r.listenBrowserProxy(); bln != nil {
 			r.browserProxy = newBrowserProxy(bln, cfg.ProcRoot, r.desktopBrowser, r.log, r.browserProxyChanged)
+			r.browserProxy.openProxy = r.openProxyStream
 			if !browserPolicyOK(cfg.BrowserPolicyPath, r.browserProxy.port()) {
 				r.log.Info("chromium policy does not point at the browser proxy; browser-proxy is not reported", "policy", cfg.BrowserPolicyPath)
 			}

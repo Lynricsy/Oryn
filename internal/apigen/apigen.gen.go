@@ -1979,6 +1979,21 @@ func (e LinkStreamBlobT) Valid() bool {
 	}
 }
 
+// Defines values for LinkStreamBrowserProxyT.
+const (
+	LinkStreamBrowserProxyTBrowserProxy LinkStreamBrowserProxyT = "browser_proxy"
+)
+
+// Valid indicates whether the value is a known member of the LinkStreamBrowserProxyT enum.
+func (e LinkStreamBrowserProxyT) Valid() bool {
+	switch e {
+	case LinkStreamBrowserProxyTBrowserProxy:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LinkStreamBrowserRelayT.
 const (
 	BrowserRelay LinkStreamBrowserRelayT = "browser_relay"
@@ -2540,6 +2555,27 @@ func (e OrbDesktopProfileStatus) Valid() bool {
 	case OrbDesktopProfileStatusReadonly:
 		return true
 	case OrbDesktopProfileStatusReleased:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopProxyChoice.
+const (
+	OrbDesktopProxyChoiceDirect OrbDesktopProxyChoice = "direct"
+	OrbDesktopProxyChoiceFollow OrbDesktopProxyChoice = "follow"
+	OrbDesktopProxyChoiceProxy  OrbDesktopProxyChoice = "proxy"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopProxyChoice enum.
+func (e OrbDesktopProxyChoice) Valid() bool {
+	switch e {
+	case OrbDesktopProxyChoiceDirect:
+		return true
+	case OrbDesktopProxyChoiceFollow:
+		return true
+	case OrbDesktopProxyChoiceProxy:
 		return true
 	default:
 		return false
@@ -6582,6 +6618,12 @@ type BrowserProfile struct {
 	ID   BrowserProfileID `json:"id"`
 	Name string           `json:"name"`
 
+	// ProxyID 绑定的出口代理；省略 = 直连
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+
+	// ProxyName 绑定的出口代理的名称
+	ProxyName *string `json:"proxyName,omitempty"`
+
 	// Readers 以只读副本使用它的 orb（不含已删除的）；为空时省略
 	Readers []BrowserProfileHolder `json:"readers,omitempty"`
 
@@ -6676,6 +6718,9 @@ type BrowserProfilePatch struct {
 
 	// Name 规则同 `BrowserProfileCreate.name`
 	Name *string `json:"name,omitempty"`
+
+	// ProxyID 绑定的出口代理（`bpx_…`）；空串 = 解除绑定（直连）。代理不存在 → 404 `proxy_not_found`。全局助手修改它需要主人确认
+	ProxyID *string `json:"proxyId,omitempty"`
 }
 
 // BrowserProfileReadonlyReason 只读的原因：`requested`（选用时指定 `readonly`）/ `taken_over`（原本独占持有，被另一台 orb 接管）
@@ -7924,6 +7969,17 @@ type LanguageSettings struct {
 	Language LanguageCode `json:"language"`
 }
 
+// LinkBrowserProxyReply orynd 对 `browser_proxy` 流的应答行
+type LinkBrowserProxyReply struct {
+	// Code `ok=false` 时：`not_allowed`（orb 种类不支持）、`invalid_target`、`proxy_off`（有效出口是直连，orbd 的配置已过时）、
+	// `proxy_missing`（所选代理已不存在）、`target_denied`（非公网 IP 字面量、`localhost` / `*.localhost`、单标签主机名、
+	// `.local` / `.internal` / `.lan` / `.home.arpa`）、`tunnel_limit`（隧道额度不足）、`proxy_unreachable`、`proxy_auth_failed`、
+	// `proxy_refused`、`internal`
+	Code    *string `json:"code,omitempty"`
+	Message *string `json:"message,omitempty"`
+	Ok      bool    `json:"ok"`
+}
+
 // LinkCtlAgentGapParams 断连期间帧缓冲溢出，实时状态不连续
 type LinkCtlAgentGapParams struct {
 	// ThreadID `T-<uuidv7>`
@@ -8171,7 +8227,8 @@ type LinkCtlDesktopProxyMode string
 // hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
 // 桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
 // 浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
-// orbd 不认识的 `mode`、`source` → `invalid_params`。尚不支持代理模式的 orbd 收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
+// orbd 不认识的 `mode`、`source` → `invalid_params`。`mode=proxy` 时 orbd 经 link 的 `browser_proxy` 流把每条连接交给 orynd；
+// S3 版 orbd（尚不支持代理模式）收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
 type LinkCtlDesktopProxyParams struct {
 	// Mode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
 	Mode LinkCtlDesktopProxyMode `json:"mode"`
@@ -8598,7 +8655,7 @@ type LinkCtlProfileListItem struct {
 	Mode *BrowserProfileAccess `json:"mode,omitempty"`
 	Name string                `json:"name"`
 
-	// ProxyName 该 Profile 绑定的出口代理名；不绑定或尚未接入出口代理时省略
+	// ProxyName 该 Profile 绑定的出口代理名；不绑定时省略
 	ProxyName *string `json:"proxyName,omitempty"`
 
 	// SiteCount 已登录站点数（近似值，同 `BrowserProfile.siteCount`）；未知时省略
@@ -8683,7 +8740,7 @@ type LinkCtlProfileUseResult struct {
 	// Profile 切换后本 orb 使用的 Profile；`none` 时省略
 	Profile *LinkCtlProfileUseProfile `json:"profile,omitempty"`
 
-	// Proxy 当前出口的一行描述（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `）；尚未接入出口代理时省略
+	// Proxy 换用之后转发器的实际出口（同 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `，如 `direct`、`家里 (via profile)`、`unsupported`）；旧版控制面不给
 	Proxy *string `json:"proxy,omitempty"`
 }
 
@@ -9260,6 +9317,20 @@ type LinkStreamBlob struct {
 
 // LinkStreamBlobT defines model for LinkStreamBlob.T.
 type LinkStreamBlobT string
+
+// LinkStreamBrowserProxy orbd→orynd（M36）：桌面 Chromium 经出口转发器发往 `target` 的一条连接（代理模式下每条隧道或 http 上游连接一条）。
+// orynd 按有效出口经所选上游代理拨通后回一行 `LinkBrowserProxyReply` + `\n`；`ok=true` 之后流上是与目标之间的原始字节。
+// 只接受 hello `features` 含 `browser-proxy` 的普通 orb（runner、协调宿主、box、沙箱、助手的电脑回 `not_allowed`）。
+// orbd 打开流前至多等 link 10s（否则本地记 `link_down`），读应答行至多 25s；从不因为失败改走直连。
+type LinkStreamBrowserProxy struct {
+	T LinkStreamBrowserProxyT `json:"t"`
+
+	// Target `host:port`（IPv6 带方括号）；主机名原样交给上游代理解析
+	Target string `json:"target"`
+}
+
+// LinkStreamBrowserProxyT defines model for LinkStreamBrowserProxy.T.
+type LinkStreamBrowserProxyT string
 
 // LinkStreamBrowserRelay 由 orynd 打开（M27），对应一个已绑定在线浏览器扩展的线程。
 // 流头之后为换行分隔 JSON（NDJSON）：orynd→orbd 传扩展的 ExtToRelayMessage，
@@ -10303,6 +10374,9 @@ type OrbDesktop struct {
 	// Profile 选用的 Profile；不用 Profile 时省略
 	Profile *OrbDesktopProfile `json:"profile,omitempty"`
 
+	// Proxy 桌面 Chromium 的出口（M36）；省略条件同 `desktop` 本身
+	Proxy *OrbDesktopProxy `json:"proxy,omitempty"`
+
 	// Windows 顶层窗口（M25，按 `_NET_CLIENT_LIST` 顺序）；省略条件同 `apps`
 	Windows []OrbDesktopWindow `json:"windows,omitempty"`
 }
@@ -10417,6 +10491,45 @@ type OrbDesktopProfilePut struct {
 // `error`（装载失败，见 `error`）。
 type OrbDesktopProfileStatus string
 
+// OrbDesktopProxy 桌面 Chromium 的出口（M36）
+type OrbDesktopProxy struct {
+	// Applied orbd 最近上报的转发器 `(mode, proxyName)` 等于 `effective`；为假时界面显示「生效中」
+	Applied bool `json:"applied"`
+
+	// Choice 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+	Choice OrbDesktopProxyChoice `json:"choice"`
+
+	// Effective 控制面按「临时覆盖 > Profile 绑定 > 直连」算出的有效出口
+	Effective OrbDesktopProxyEffective `json:"effective"`
+
+	// Error 转发器最近一次出口失败（orbd 上报）；下一条隧道成功或出口变化后清除
+	Error *OrbDesktopProxyError `json:"error,omitempty"`
+
+	// ProxyID `choice=proxy` 时临时覆盖指定的代理
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+
+	// Supported orbd 跑着出口转发器且镜像策略指向它（hello 含 `browser-proxy`）；为假时桌面 Chromium 实际直连，出口选择不生效
+	Supported bool `json:"supported"`
+}
+
+// OrbDesktopProxyChoice 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+type OrbDesktopProxyChoice string
+
+// OrbDesktopProxyEffective 控制面按「临时覆盖 > Profile 绑定 > 直连」算出的有效出口
+type OrbDesktopProxyEffective struct {
+	// Mode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
+	Mode LinkCtlDesktopProxyMode `json:"mode"`
+
+	// ProxyID `mode=proxy` 时所选代理
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+
+	// ProxyName `mode=proxy` 时所选代理的名称；代理已不存在时省略（此时 orynd 拒绝隧道，失败关闭）
+	ProxyName *string `json:"proxyName,omitempty"`
+
+	// Source 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
+	Source OrbDesktopProxySource `json:"source"`
+}
+
 // OrbDesktopProxyError 转发器最近一次出口失败（代理模式下拨上游失败等）；下一条隧道成功或出口配置变化后清除
 type OrbDesktopProxyError struct {
 	// At UTC 毫秒时间戳
@@ -10429,6 +10542,15 @@ type OrbDesktopProxyError struct {
 
 // OrbDesktopProxyMode 转发器当前的出口模式：`unconfigured` 还没收到 `desktop.proxy`（桌面 Chromium 的连接回 503）；`direct` 直连；`proxy` 经控制面走上游代理
 type OrbDesktopProxyMode string
+
+// OrbDesktopProxyPut defines model for OrbDesktopProxyPut.
+type OrbDesktopProxyPut struct {
+	// Choice 线程桌面菜单的出口选择：`follow` 跟随所绑 Profile 的代理；`direct` 临时覆盖为直连；`proxy` 临时覆盖为 `proxyId` 指定的代理
+	Choice OrbDesktopProxyChoice `json:"choice"`
+
+	// ProxyID `choice=proxy` 时必填；其余时忽略
+	ProxyID *BrowserProxyID `json:"proxyId,omitempty"`
+}
 
 // OrbDesktopProxySource 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
 type OrbDesktopProxySource string
@@ -16533,6 +16655,9 @@ type SetOrbDesktopControlJSONRequestBody = OrbDesktopControlRequest
 // SetOrbDesktopProfileJSONRequestBody defines body for SetOrbDesktopProfile for application/json ContentType.
 type SetOrbDesktopProfileJSONRequestBody = OrbDesktopProfilePut
 
+// SetOrbDesktopProxyJSONRequestBody defines body for SetOrbDesktopProxy for application/json ContentType.
+type SetOrbDesktopProxyJSONRequestBody = OrbDesktopProxyPut
+
 // DeleteOrbFsJSONRequestBody defines body for DeleteOrbFs for application/json ContentType.
 type DeleteOrbFsJSONRequestBody = FsPathRequest
 
@@ -17126,6 +17251,40 @@ func (t *LinkStreamHeader) MergeLinkStreamBrowserRelay(v LinkStreamBrowserRelay)
 	return err
 }
 
+// AsLinkStreamBrowserProxy returns the union data inside the LinkStreamHeader as a LinkStreamBrowserProxy
+func (t LinkStreamHeader) AsLinkStreamBrowserProxy() (LinkStreamBrowserProxy, error) {
+	var body LinkStreamBrowserProxy
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromLinkStreamBrowserProxy overwrites any union data inside the LinkStreamHeader as the provided LinkStreamBrowserProxy
+func (t *LinkStreamHeader) FromLinkStreamBrowserProxy(v LinkStreamBrowserProxy) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"t":"browser_proxy"}`))
+	t.union = b
+	return err
+}
+
+// MergeLinkStreamBrowserProxy performs a merge with any union data inside the LinkStreamHeader, using the provided LinkStreamBrowserProxy
+func (t *LinkStreamHeader) MergeLinkStreamBrowserProxy(v LinkStreamBrowserProxy) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"t":"browser_proxy"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t LinkStreamHeader) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"t"`
@@ -17144,6 +17303,8 @@ func (t LinkStreamHeader) ValueByDiscriminator() (interface{}, error) {
 		return t.AsLinkStreamAgent()
 	case "blob":
 		return t.AsLinkStreamBlob()
+	case "browser_proxy":
+		return t.AsLinkStreamBrowserProxy()
 	case "browser_relay":
 		return t.AsLinkStreamBrowserRelay()
 	case "ctl":
@@ -19988,6 +20149,9 @@ type ServerInterface interface {
 	// SaveOrbDesktopProfile 立即保存本 orb 持有的 Profile（活体保存，浏览器不关闭）
 	// (POST /api/v1/orbs/{id}/desktop/profile/save)
 	SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	// SetOrbDesktopProxy 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
+	// (PUT /api/v1/orbs/{id}/desktop/proxy)
+	SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// OperateOrbDesktopWindow 激活、最小化或关闭桌面上的一个窗口（M25）
 	// (POST /api/v1/orbs/{id}/desktop/windows/{window}/{action})
 	OperateOrbDesktopWindow(w http.ResponseWriter, r *http.Request, id OrbIDPath, window OrbDesktopWindowIDPath, action OrbDesktopWindowActionPath)
@@ -21896,6 +22060,12 @@ func (_ Unimplemented) SetOrbDesktopProfile(w http.ResponseWriter, r *http.Reque
 // SaveOrbDesktopProfile 立即保存本 orb 持有的 Profile（活体保存，浏览器不关闭）
 // (POST /api/v1/orbs/{id}/desktop/profile/save)
 func (_ Unimplemented) SaveOrbDesktopProfile(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetOrbDesktopProxy 设置 orb 桌面 Chromium 的出口（跟随 Profile / 临时直连 / 临时指定代理）
+// (PUT /api/v1/orbs/{id}/desktop/proxy)
+func (_ Unimplemented) SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -28497,6 +28667,32 @@ func (siw *ServerInterfaceWrapper) SaveOrbDesktopProfile(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SaveOrbDesktopProfile(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetOrbDesktopProxy operation middleware
+func (siw *ServerInterfaceWrapper) SetOrbDesktopProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetOrbDesktopProxy(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -36509,6 +36705,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/orbs/{id}/desktop/profile", wrapper.SetOrbDesktopProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/orbs/{id}/desktop/proxy", wrapper.SetOrbDesktopProxy)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/desktop/profile/save", wrapper.SaveOrbDesktopProfile)

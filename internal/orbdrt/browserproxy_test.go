@@ -151,7 +151,7 @@ func TestBrowserProxyDirect(t *testing.T) {
 }
 
 // 切换出口：(mode, name) 变化时按旧出口建立的隧道与 http 上游连接 1s 内关闭；只有 source 变化时不断开。
-// 本版本不支持 mode=proxy：回 invalid_params 并转为 unconfigured（失败关闭）。
+// 切到代理模式后的新连接经 link 交 orynd（这里 orynd 拒绝，失败关闭、不直连）。
 func TestBrowserProxySwitchClosesConns(t *testing.T) {
 	cp := newFakeCP(t)
 	rt := startRuntime(t, cp, emptyProcRoot)
@@ -194,11 +194,12 @@ func TestBrowserProxySwitchClosesConns(t *testing.T) {
 	default:
 	}
 
+	orynd := serveBrowserProxyStreams(t, cp)
+	orynd.set(proxyRefuse("proxy_unreachable", "unreachable"))
 	err = setDesktopProxy(t, cp, apigen.LinkCtlDesktopProxyModeProxy, apigen.OrbDesktopProxySourceProfile)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.OrbDesktopProxyModeProxy, rt.browserProxy.state().Mode)
 	var ce *link.CtlError
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, link.CodeInvalidParams, ce.Code)
-	assert.Equal(t, apigen.OrbDesktopProxyModeUnconfigured, rt.browserProxy.state().Mode, "不能照办的代理模式失败关闭")
 
 	start := time.Now()
 	_ = tun.SetReadDeadline(time.Now().Add(time.Second))
@@ -212,7 +213,8 @@ func TestBrowserProxySwitchClosesConns(t *testing.T) {
 	}
 
 	_, _, resp = proxyConnect(t, addr, "127.0.0.1:"+strconv.Itoa(echo), "")
-	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "之后的新连接失败关闭")
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode, "之后的新连接按新出口（经 link），失败关闭")
+	assert.Equal(t, "proxy_unreachable", resp.Header.Get(proxyErrorHeader))
 
 	// 未知的 mode / source。
 	for _, p := range []apigen.LinkCtlDesktopProxyParams{{Mode: "socks", Source: apigen.OrbDesktopProxySourceDefault}, {Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: "x"}} {
@@ -233,7 +235,7 @@ func TestBrowserProxyOtherDirect(t *testing.T) {
 	tun, tunR, resp := proxyConnect(t, addr, "127.0.0.1:"+strconv.Itoa(echo), "x")
 	require.Equal(t, http.StatusOK, resp.StatusCode, "unconfigured 时别的进程照常直连")
 	require.NoError(t, setDesktopProxy(t, cp, apigen.LinkCtlDesktopProxyModeDirect, apigen.OrbDesktopProxySourceDefault))
-	require.Error(t, setDesktopProxy(t, cp, apigen.LinkCtlDesktopProxyModeProxy, apigen.OrbDesktopProxySourceDefault))
+	require.NoError(t, setDesktopProxy(t, cp, apigen.LinkCtlDesktopProxyModeProxy, apigen.OrbDesktopProxySourceDefault))
 	_, err := io.WriteString(tun, "y")
 	require.NoError(t, err)
 	got := make([]byte, 2)

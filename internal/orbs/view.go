@@ -132,6 +132,10 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 		if v.Desktop != nil && o.State != StateReady {
 			v.Desktop.Control, v.Desktop.Apps, v.Desktop.Windows = nil, nil, nil
 		}
+		// 助手的电脑与 box 的转发器固定直连，出口不可选
+		if v.Desktop != nil && v.Desktop.Proxy != nil && !DesktopProxyKind(o) {
+			v.Desktop.Proxy.Supported = false
+		}
 	}
 	return v, nil
 }

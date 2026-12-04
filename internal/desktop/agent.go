@@ -9,6 +9,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/orbsock"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -95,6 +96,14 @@ func (s *Service) OnProfileList(ctx context.Context, orbID string, params json.R
 	if err != nil {
 		return nil, err
 	}
+	proxies, err := s.st.Q.ListBrowserProxies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	proxyNames := make(map[string]string, len(proxies))
+	for _, bp := range proxies {
+		proxyNames[bp.ID] = bp.Name
+	}
 	out := apigen.LinkCtlProfileListResult{Profiles: []apigen.LinkCtlProfileListItem{}}
 	for _, r := range rows {
 		current := r.ID == cur
@@ -107,6 +116,11 @@ func (s *Service) OnProfileList(ctx context.Context, orbID string, params json.R
 		}
 		if current {
 			it.Mode = new(apigen.BrowserProfileAccess(d.ProfileMode))
+		}
+		if r.ProxyID != nil {
+			if name, ok := proxyNames[*r.ProxyID]; ok {
+				it.ProxyName = &name
+			}
 		}
 		out.Profiles = append(out.Profiles, it)
 	}
@@ -178,7 +192,8 @@ func (s *Service) OnProfileUse(ctx context.Context, orbID string, params json.Ra
 	if eventProfile != "" {
 		s.event(ctx, eventProfile, orbID, apigen.BrowserProfileEventAgentSelected, map[string]any{"threadId": p.ThreadID, "mode": eventMode})
 	}
-	res := apigen.LinkCtlProfileUseResult{Browser: st.Browser}
+	// 出口：换绑定时已经下发并等 orbd 确认（BindingChanged），这里取 orbd 回包里转发器的实际状态
+	res := apigen.LinkCtlProfileUseResult{Browser: st.Browser, Proxy: new(orbsock.ProxyLine(st.Proxy))}
 	if p.Name != "" {
 		// SetOrbProfile 成功即绑定与所请求的一致
 		access := apigen.BrowserProfileAccessExclusive

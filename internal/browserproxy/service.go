@@ -1,5 +1,6 @@
 // Package browserproxy 是 orb 桌面浏览器的出口代理（M36）：代理的增删改、凭据加密保存、拨上游代理与测试连通，
-// 以及按 orb 的隧道额度。凭据只在控制面：用主密钥加密入库，响应、日志与错误里都只出现去掉凭据的地址。
+// 按 orb 的隧道额度，以及代理模式：有效出口的计算与下发（apply.go）、承接 orbd 的 browser_proxy 流（stream.go）。
+// 凭据只在控制面：用主密钥加密入库，响应、日志、错误与发给 orb 的应答里都只出现去掉凭据的地址或代理名。
 //
 // 只依赖 store、secrets、orbs，由 server 装配；desktop 经回调通知它，不直接 import 它。
 package browserproxy
@@ -24,7 +25,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/nettunnel"
-	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -45,11 +45,21 @@ type Config struct {
 	RootCAs *x509.CertPool
 }
 
+// Orbs 是本包用到的 orb 服务（*orbs.Service；测试替身）。
+type Orbs interface {
+	Get(ctx context.Context, orbID string) (db.Orb, error)
+	// LiveFeatures 返回 orb 当前已 hello 的 link 的特性；没有时 ok 为假。
+	LiveFeatures(orbID string) (features []string, ok bool)
+	EnsureUsable(ctx context.Context, orbID, feature string, wake bool, wait time.Duration) error
+	SendDesktopProxy(ctx context.Context, orbID string, p apigen.LinkCtlDesktopProxyParams) error
+	RefreshDesktop(ctx context.Context, orbID string)
+}
+
 // Service 是出口代理服务。
 type Service struct {
 	cfg  Config
 	st   *store.Store
-	orbs *orbs.Service
+	orbs Orbs
 	echo *url.URL
 	now  func() time.Time
 
@@ -59,8 +69,8 @@ type Service struct {
 	sets   map[string]*nettunnel.Set
 }
 
-// New 构造服务。
-func New(cfg Config, st *store.Store, o *orbs.Service) (*Service, error) {
+// New 构造服务。o 为 nil 时只有代理的增删改与测试连通可用（测试）。
+func New(cfg Config, st *store.Store, o Orbs) (*Service, error) {
 	if cfg.Box == nil {
 		return nil, errors.New("browserproxy: 缺少主密钥")
 	}
@@ -227,9 +237,8 @@ func (s *Service) Create(ctx context.Context, req apigen.BrowserProxyCreate) (ap
 }
 
 // Update 只改 patch 里出现的字段（至少一个）：url 带 userinfo → 替换凭据；不带 → 保留原凭据，除非 clearCredentials。
-// 地址或凭据变了时清空上次测试结果。
-//
-// 引用它的 orb 的重新下发（对 ListOrbDesktopsUsingProxy 列出的 orb 执行 Apply）随代理模式在 M36 S5 接入，接在本函数成功返回之前。
+// 地址或凭据变了时清空上次测试结果。成功后对有效出口用到它的 orb（ListOrbDesktopsUsingProxy）重新下发并关掉旧隧道：
+// 新地址或凭据只对之后的隧道生效，改名会让 orbd 断开按旧名建立的连接。
 func (s *Service) Update(ctx context.Context, id string, patch apigen.BrowserProxyPatch) (apigen.BrowserProxy, error) {
 	if patch.Name == nil && patch.URL == nil && patch.ClearCredentials == nil {
 		return apigen.BrowserProxy{}, badRequest("至少要修改一个字段")
@@ -304,6 +313,7 @@ func (s *Service) Update(ctx context.Context, id string, patch apigen.BrowserPro
 	}
 	slog.Info("修改浏览器出口代理", "proxy", id, "name", p.Name, "scheme", p.Scheme, "host", p.Host, "port", p.Port,
 		"credentials", len(p.AuthEnc) > 0, "addressChanged", changed)
+	s.applyProxyUsers(ctx, id)
 	return view(p), nil
 }
 

@@ -355,8 +355,19 @@ func (s *Server) init(ctx context.Context) error {
 	// 同步器在 orb 服务接受 link 之前注册 library 流的处理器
 	s.LibrarySync = library.NewSyncer(s.Library, s.Orbs)
 	s.Threads.SetLibrary(library.ThreadFiles{S: s.Library, Sync: s.LibrarySync})
+	// M36：浏览器出口代理（凭据用主密钥加密，只在控制面）。在 orb 服务接受 link 之前注册 browser_proxy 流与 hello 时
+	// 下发用的有效出口计算；Profile 绑定或 Profile 的代理变了时经 desktop 的回调重新下发
+	if s.BrowserProxies, err = browserproxy.New(browserproxy.Config{Box: box, Settings: cfg.BrowserProxy}, s.Store, s.Orbs); err != nil {
+		return err
+	}
+	s.Orbs.HandleStream(link.StreamBrowserProxy, s.BrowserProxies.ServeStream)
+	s.Orbs.SetDesktopProxyResolver(s.BrowserProxies.Resolver)
 	// 浏览器 Profile（M8）：在 orb 服务接受 link 之前注册生命周期钩子
-	if s.Desktop, err = desktop.New(desktop.Config{DataDir: cfg.DataDir, Box: box, Valid: s.Auth}, s.Store, s.Orbs, s.Tickets); err != nil {
+	if s.Desktop, err = desktop.New(desktop.Config{
+		DataDir: cfg.DataDir, Box: box, Valid: s.Auth,
+		BindingChanged:      func(ctx context.Context, orbID string) { _ = s.BrowserProxies.Apply(ctx, orbID) },
+		ProfileProxyChanged: s.BrowserProxies.ApplyProfile,
+	}, s.Store, s.Orbs, s.Tickets); err != nil {
 		return err
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
@@ -368,10 +379,6 @@ func (s *Server) init(ctx context.Context) error {
 	s.Auth.Subscribe(s.SSH.Revoke)
 	// 吊销时同时作废该主体未兑换的 WS 票据，连接登记后再向库复核一次主体（H3）
 	s.Auth.Subscribe(s.Tickets.Revoke)
-	// M36：浏览器出口代理（凭据用主密钥加密，只在控制面）
-	if s.BrowserProxies, err = browserproxy.New(browserproxy.Config{Box: box, Settings: cfg.BrowserProxy}, s.Store, s.Orbs); err != nil {
-		return err
-	}
 	s.Hub = realtime.New(s.Threads, s.Tickets, revocations{s.Auth}, s.Auth)
 	// M27：客户端浏览器中继（须在 orb link / 鉴权订阅之前挂钩）
 	s.BrowserRelay = browserrelay.New(browserrelay.Config{Valid: s.Auth, Hub: s.Hub, Deliver: s.Threads}, s.Store, s.Orbs, s.Tickets)

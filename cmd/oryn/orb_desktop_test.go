@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,14 +45,14 @@ func TestOrbDesktopStatus(t *testing.T) {
 	set(running)
 	var out, errb bytes.Buffer
 	assert.Equal(t, exitDesktopOK, desktopStatus(context.Background(), false, &out, &errb))
-	assert.Equal(t, "display :1 ready\nbrowser running\ncdp http://127.0.0.1:7822\nprofile 工作账号\ncontrol ask sign_in: 登录 GitHub (user holds control)\n", out.String())
+	assert.Equal(t, "display :1 ready\nbrowser running\ncdp http://127.0.0.1:7822\nprofile 工作账号\ncontrol ask sign_in: 登录 GitHub (user holds control)\nproxy unsupported\n", out.String())
 	assert.Empty(t, errb.String())
 
 	stopped := deskResult(apigen.OrbBrowserStatusStopped, false, "")
 	set(stopped)
 	out.Reset()
 	assert.Equal(t, exitDesktopOK, desktopStatus(context.Background(), false, &out, &errb))
-	assert.Equal(t, "display :1 not ready\nbrowser stopped\ncdp http://127.0.0.1:7822\nprofile none\ncontrol idle\n", out.String())
+	assert.Equal(t, "display :1 not ready\nbrowser stopped\ncdp http://127.0.0.1:7822\nprofile none\ncontrol idle\nproxy unsupported\n", out.String())
 
 	out.Reset()
 	assert.Equal(t, exitDesktopOK, desktopStatus(context.Background(), true, &out, &errb))
@@ -62,6 +64,44 @@ func TestOrbDesktopStatus(t *testing.T) {
 	defer f.mu.Unlock()
 	require.Len(t, f.reqs, 3)
 	assert.Empty(t, f.reqs[0].Params)
+}
+
+// M36：`proxy` 行——直连、经 Profile / 临时覆盖的代理、未配置、不支持，以及带出转发器最近一次出口失败。
+func TestDesktopStatusProxy(t *testing.T) {
+	var mu sync.Mutex
+	var reply orbsock.DesktopResult
+	startFakeOrbd(t, func(context.Context, string, json.RawMessage, *orbsock.Responder) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return reply, nil
+	})
+	at := time.Date(2026, 12, 4, 8, 30, 0, 0, time.UTC).UnixMilli()
+	src := func(s apigen.OrbDesktopProxySource) *apigen.OrbDesktopProxySource { return &s }
+	for _, c := range []struct {
+		st   *apigen.OrbDesktopProxyState
+		want string
+	}{
+		{nil, "proxy unsupported"},
+		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeUnconfigured}, "proxy unconfigured"},
+		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeDirect, Source: src(apigen.OrbDesktopProxySourceDefault)}, "proxy direct"},
+		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeDirect, Source: src(apigen.OrbDesktopProxySourceOverride)}, "proxy direct"},
+		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeProxy, ProxyName: new("家里"), Source: src(apigen.OrbDesktopProxySourceProfile)}, "proxy 家里 (via profile)"},
+		{&apigen.OrbDesktopProxyState{
+			Mode: apigen.OrbDesktopProxyModeProxy, ProxyName: new("office"), Source: src(apigen.OrbDesktopProxySourceOverride),
+			Error: &apigen.OrbDesktopProxyError{Code: "proxy_auth_failed", Message: `upstream proxy "office" rejected the credentials`, At: at},
+		}, `proxy office (via override) error proxy_auth_failed: upstream proxy "office" rejected the credentials (2026-12-04T08:30:00Z)`},
+	} {
+		r := deskResult(apigen.OrbBrowserStatusRunning, true, "")
+		r.State.Proxy = c.st
+		mu.Lock()
+		reply = r
+		mu.Unlock()
+		var out, errb bytes.Buffer
+		require.Equal(t, exitDesktopOK, desktopStatus(context.Background(), false, &out, &errb))
+		lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		require.Len(t, lines, 6)
+		assert.Equal(t, c.want, lines[5])
+	}
 }
 
 func TestOrbDesktopBrowser(t *testing.T) {

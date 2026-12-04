@@ -181,12 +181,16 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("desktop", opRead, none, "listBrowserProfiles")
 	set("desktop", opWrite, none, "createBrowserProfile")
 	set("desktop", opWrite, opPolicy{
-		// M36 D2：agentSelectable 给 orb 内的 agent 授予选用这个 Profile（主人的登录态）的权限
-		ConfirmWhen: func(body map[string]any, _ url.Values) bool { _, ok := body["agentSelectable"]; return ok },
-		ConfirmNote: "changing agentSelectable needs confirmation",
+		// M36 D2：agentSelectable 给 orb 内的 agent 授予选用这个 Profile（主人的登录态）的权限；proxyId 改变主人登录态的出口
+		ConfirmWhen: func(body map[string]any, _ url.Values) bool {
+			_, sel := body["agentSelectable"]
+			_, proxy := body["proxyId"]
+			return sel || proxy
+		},
+		ConfirmNote: "changing agentSelectable or proxyId needs confirmation",
 	}, "updateBrowserProfile")
 	set("desktop", opWrite, orb, "setOrbDesktopProfile", "saveOrbDesktopProfile", "startOrbBrowser", "stopOrbBrowser",
-		"launchOrbDesktopApp", "operateOrbDesktopWindow")
+		"launchOrbDesktopApp", "operateOrbDesktopWindow", "setOrbDesktopProxy")
 	set("desktop", opConfirm, none, "deleteBrowserProfile")
 	set("desktop", opDeny, deny(denyHuman), "setOrbDesktopControl")
 	set("desktop", opDeny, deny(denyBinary("an image")), "getOrbDesktopAppIcon")

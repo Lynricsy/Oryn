@@ -194,13 +194,18 @@ func TestProfileUseSwitchAndNone(t *testing.T) {
 	a := e.orb("A")
 	e.bind(a, "", "")
 	tid := e.threadOf(a)
+	name, src := "家里", apigen.OrbDesktopProxySourceProfile
+	o := e.fo.orbd(a)
+	o.mu.Lock()
+	o.proxy = &apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeProxy, ProxyName: &name, Source: &src}
+	o.mu.Unlock()
 
 	res, err := e.use(a, tid, "work", false)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.LinkCtlProfileUseResult{
 		Profile: &apigen.LinkCtlProfileUseProfile{Name: "work", Mode: apigen.BrowserProfileAccessExclusive},
-		Browser: apigen.OrbBrowserStatusRunning,
-	}, res, "本步不填 proxy")
+		Browser: apigen.OrbBrowserStatusRunning, Proxy: new("家里 (via profile)"),
+	}, res, "proxy 取 orbd 回包里转发器的状态，格式同 desktop status 的 proxy 行")
 	assert.Equal(t, a, *e.get(work).HolderOrbID)
 	assert.Equal(t, work, *e.desk(a).ProfileID)
 	reqs := e.fo.orbd(a).requests()
@@ -212,9 +217,12 @@ func TestProfileUseSwitchAndNone(t *testing.T) {
 	require.NotNil(t, evs[0].OrbID)
 	assert.Equal(t, a, *evs[0].OrbID)
 
+	o.mu.Lock()
+	o.proxy = nil
+	o.mu.Unlock()
 	res, err = e.use(a, tid, "", false)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.LinkCtlProfileUseResult{Browser: apigen.OrbBrowserStatusRunning}, res)
+	assert.Equal(t, apigen.LinkCtlProfileUseResult{Browser: apigen.OrbBrowserStatusRunning, Proxy: new("unsupported")}, res)
 	assert.Nil(t, e.desk(a).ProfileID)
 	assert.Nil(t, e.get(work).HolderOrbID)
 	assert.Equal(t, 2, browserStarts(e.fo.orbd(a).requests()))
@@ -223,7 +231,6 @@ func TestProfileUseSwitchAndNone(t *testing.T) {
 	assert.JSONEq(t, `{"threadId":"`+tid+`","mode":"none"}`, evs[1].Detail)
 
 	// 浏览器没能启动 → browser_failed
-	o := e.fo.orbd(a)
 	o.mu.Lock()
 	o.notReady = true
 	o.mu.Unlock()
@@ -259,7 +266,10 @@ func TestProfileUseCaller(t *testing.T) {
 func TestProfileList(t *testing.T) {
 	e := newEnv(t)
 	work := e.selectable("work")
-	e.selectable("home")
+	home := e.selectable("home")
+	bpx := e.proxy("家里")
+	_, err := e.svc.Update(e.ctx, home, apigen.BrowserProfilePatch{ProxyID: &bpx})
+	require.NoError(t, err)
 	secret := e.profile("secret")
 	e.profile("hidden")
 	b := e.orb("机密的项目线程")
@@ -277,7 +287,7 @@ func TestProfileList(t *testing.T) {
 	require.NoError(t, err)
 	res := raw.(apigen.LinkCtlProfileListResult)
 	assert.Equal(t, []apigen.LinkCtlProfileListItem{
-		{Name: "home"},
+		{Name: "home", ProxyName: new("家里")},
 		{Name: "secret", Current: true, Mode: new(apigen.BrowserProfileAccessExclusive)},
 		{Name: "work", InUse: true, SiteCount: &n},
 	}, res.Profiles, "允许的加上当前的；不允许又不是当前的不列")
