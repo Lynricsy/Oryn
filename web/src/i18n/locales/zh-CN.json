@@ -159,6 +159,18 @@
 		"error": "出错",
 		"idle": "空闲"
 	},
+	"workState": {
+		"unpushed_one": "{{count}} 个提交未推送",
+		"unpushed_other": "{{count}} 个提交未推送",
+		"unpushedSome": "有未推送的提交",
+		"uncommitted_one": "{{count}} 个文件未提交",
+		"uncommitted_other": "{{count}} 个文件未提交",
+		"uncommittedMore_one": "{{count}}+ 个文件未提交",
+		"uncommittedMore_other": "{{count}}+ 个文件未提交",
+		"pending": "正在与远端核对",
+		"checking": "正在核对推送状态",
+		"sampledAt": "采样于 {{when}}"
+	},
 	"orbState": {
 		"requested": "已请求",
 		"spawning": "创建中",

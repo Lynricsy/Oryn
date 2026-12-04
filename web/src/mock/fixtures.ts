@@ -910,6 +910,14 @@ function m9Threads(): Thread[] {
 			spaceId: M9_IDS.space,
 			orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1f4",
 			lastMessageAt: NOW - 25 * MIN,
+			// 推送提醒：3 个提交还只在 orb 里，另有 2 个文件未提交
+			workState: {
+				state: "unpushed",
+				unpushed: 3,
+				uncommitted: 2,
+				sampledAt: NOW - 24 * MIN,
+				checkedAt: NOW - 23 * MIN,
+			},
 		}),
 		thread({
 			id: M9_IDS.assistant,
@@ -934,6 +942,12 @@ function m9Threads(): Thread[] {
 			orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1f5",
 			schedule: { enabled: true, nextRunAt: NOW + 14 * HOUR },
 			lastMessageAt: NOW - 50 * MIN,
+			// 推送提醒：镜像较旧，正在与远端核对
+			workState: {
+				state: "pending",
+				uncommitted: 0,
+				sampledAt: NOW - 49 * MIN,
+			},
 		}),
 		thread({
 			id: M9_IDS.run1,

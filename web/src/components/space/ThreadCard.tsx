@@ -10,6 +10,11 @@ import type { Thread } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { formatRelative } from "../../lib/format";
 import { parseTitleCard } from "../../lib/title";
+import {
+	workAlert,
+	workStateDetails,
+	workStateSummary,
+} from "../../lib/work-state";
 import { useIndex } from "../../state/stores";
 import { ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -42,6 +47,7 @@ export function ThreadCard({
 		? projects.data?.projects?.find((p) => p.id === thread.projectId)
 		: undefined;
 	const awaiting = thread.state === "awaiting_input";
+	const alert = workAlert(thread.state, thread.workState);
 	const line =
 		thread.state === "working" && thread.activity
 			? thread.activity
@@ -83,6 +89,19 @@ export function ThreadCard({
 						/>
 					)}
 					<span className="min-w-0 truncate">{line}</span>
+					{alert && thread.workState && (
+						// 工作还没推送（或正在核对）：一句摘要，全文在 title
+						<span
+							data-work={alert}
+							title={workStateDetails(t, thread.workState).join(" · ")}
+							className={`inline-flex min-w-0 items-center gap-1 ${alert === "push" ? "text-warn" : ""}`}
+						>
+							<Icon name="upload" size={11} aria-hidden className="shrink-0" />
+							<span className="min-w-0 truncate">
+								{workStateSummary(t, thread.workState, alert)}
+							</span>
+						</span>
+					)}
 				</span>
 			</span>
 			{thread.unread && (
