@@ -1,6 +1,6 @@
 # M37 — 主 Bot（B1）：Bot 对象、自管理工具、信任分级、主线「说话是工具调用」：实施计划
 
-> 状态：实施中。D1–D5 已定（2026-12-04，见「决策记录」）。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.1、4.2、4.5 节与第 6 节的 B1；E1、E2 已定（2026-12-04）。前置：M36（[`plan-m36.md`](plan-m36.md)）。
+> 状态：已完成（2026-12-04，S1–S8）。D1–D5 已定（2026-12-04，见「决策记录」）。来源：[`docs/research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 第 4.1、4.2、4.5 节与第 6 节的 B1；E1、E2 已定（2026-12-04）。前置：M36（[`plan-m36.md`](plan-m36.md)）。
 > 调研底稿：`agent://BotIdentityCfg`（身份、设置、提示词、omp-home）、`agent://MainOutputPath`（主线输出的全部读取方）、`agent://TrustAndTurns`（回合来源、确认卡、回合钩子、宿主工具并发）。Core 行为核对自 `Lynricsy/oryn-core@oryn-v19.2.0-6`。
 > 行号只作提示，动手前按符号重读。本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。
 > B1 不改主人看到的数量：仍只有一个全局助手（主 Bot）。专职 Bot、私有记忆 bank、电脑绑定是 B3 的事。

@@ -46,7 +46,7 @@ const (
 	intentRetention  = 7 * 24 * time.Hour
 )
 
-// toolIntentClass 是直接宿主工具（含 oryn 的技能原生操作）的分级；表里没有的工具不记意图：只读工具、stay_silent、
+// toolIntentClass 是直接宿主工具（含 oryn 的技能原生操作）的分级；表里没有的工具不记意图：只读工具、tell_owner（按调用 id 幂等）、
 // load_tools、computer_status、电脑上的只读工具等。走确认卡的操作（confirm.go）由 assistant_confirmations 的 CAS
 // 保证至多执行一次且可恢复；视图只在真正挂起等作答时记（toolView）。
 var toolIntentClass = map[string]string{
