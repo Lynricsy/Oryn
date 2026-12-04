@@ -18173,57 +18173,57 @@ type ListOrbsParams struct {
 
 // GetOrbDesktopAppIconParams defines parameters for GetOrbDesktopAppIcon.
 type GetOrbDesktopAppIconParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // LaunchOrbDesktopAppParams defines parameters for LaunchOrbDesktopApp.
 type LaunchOrbDesktopAppParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // StartOrbBrowserParams defines parameters for StartOrbBrowser.
 type StartOrbBrowserParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // StopOrbBrowserParams defines parameters for StopOrbBrowser.
 type StopOrbBrowserParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // SetOrbDesktopControlParams defines parameters for SetOrbDesktopControl.
 type SetOrbDesktopControlParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // SetOrbDesktopProfileParams defines parameters for SetOrbDesktopProfile.
 type SetOrbDesktopProfileParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // SaveOrbDesktopProfileParams defines parameters for SaveOrbDesktopProfile.
 type SaveOrbDesktopProfileParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 
 // OperateOrbDesktopWindowParams defines parameters for OperateOrbDesktopWindow.
 type OperateOrbDesktopWindowParams struct {
-	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。只有 orbd 声明了 `desktop-screens` 的 orb（共享的助手电脑）有非 `main` 屏；
-	// 对其它 orb 给非 `main` 屏 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
+	// Screen M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
+	// 控制面只在共享的助手电脑上为专职 Bot 用非 `main` 屏），否则 → 409 `orbd_outdated`；格式不对 → 400 `invalid_request`。
 	Screen *OrbScreenQuery `form:"screen,omitempty" json:"screen,omitempty"`
 }
 

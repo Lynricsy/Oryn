@@ -15,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// M45：共享电脑上每个 Bot 一块屏。屏幕按需拉起（EnsureScreen），空闲满 ParkIdle 就 park：先按现有写回语义对这块屏
+// M45：共享电脑上每个 Bot 一块屏。屏幕由 orbd 按需拉起（computer.call、desk 流与录屏前的 ensure），空闲满 ParkIdle 就 park：先按现有写回语义对这块屏
 // 做关闭式保存（有租约时），再让 orbd 停掉这块屏的进程（目录与 Profile 保留），镜像标 parked。main 屏从不 park。
 // 租约在 park 后仍留在这块屏上（绑定不变，下次拉起直接沿用本地目录）；整台 orb 冻结 / 停机时照旧统一释放。
 
@@ -112,7 +112,7 @@ func (s *Service) parkIdle(ctx context.Context) {
 }
 
 // ParkScreen 让 orb 上的 screen 这块屏 park（coord 在 Bot 归档时调用）：先关闭式写回它租用的 Profile，再让 orbd 停掉
-// 这块屏的进程（目录与 Profile 保留，下次 EnsureScreen 或使用时重新拉起），镜像标 parked。不看空闲与否。
+// 这块屏的进程（目录与 Profile 保留，下次使用时由 orbd 重新拉起），镜像标 parked。不看空闲与否。
 // main → 400 invalid_request；orb 不在运行（冻结 / 停机：屏的进程本就不在、租约已随冻结释放）→ 不做任何事；
 // orbd 不支持多屏 → ErrOrbdOutdated；orbd 上没有这块屏 → nil（没有可停的）。
 func (s *Service) ParkScreen(ctx context.Context, orbID, screen string) error {
@@ -215,46 +215,4 @@ func (s *Service) orbdScreen(ctx context.Context, k deskKey) (apigen.LinkDesktop
 		}
 	}
 	return out, false, nil
-}
-
-// EnsureScreen 确保 orb 上的 screen 这块屏已拉起（coord 在助手第一次用这块屏、或它已 park 时调用）：先唤醒 orb
-// （至多 wakeWait），main 只确认桌面可用；其余 POST /desktop/screens/{id}/ensure（orbd 单飞，等到显示就绪才应答），
-// 把应答写进这块屏的镜像（state / lastActiveAt 一并写）。orbd 不支持多屏 → ErrOrbdOutdated；拉起失败 → 503 screen_unavailable。
-func (s *Service) EnsureScreen(ctx context.Context, orbID, screen string) error {
-	k := keyOf(orbID, screen)
-	if !k.main() && !orbs.ValidScreenID(k.Screen) {
-		return errf(http.StatusBadRequest, "invalid_request", "屏幕 id 无效")
-	}
-	if err := s.usable(ctx, k, orbs.FeatureDesktop, true, wakeWait); err != nil {
-		return err
-	}
-	if k.main() {
-		return nil
-	}
-	tctx, cancel := context.WithTimeout(ctx, screenTimeout)
-	defer cancel()
-	resp, err := s.orbdCall(tctx, mainKey(orbID), http.MethodPost, "/desktop/screens/"+k.Screen+"/ensure", nil, nil, 0)
-	if err != nil {
-		return screenErr(err)
-	}
-	defer resp.Body.Close()
-	var sc apigen.LinkDesktopScreen
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&sc); err != nil {
-		return fmt.Errorf("desktop: orbd 返回的屏幕状态无效: %w", err)
-	}
-	s.noteActivity(k, sc)
-	s.o.ApplyDesktopReply(ctx, orbID, k.Screen, orbs.ScreenState(sc))
-	if sc.State.Valid() {
-		var last *int64
-		if sc.LastActiveAt > 0 {
-			last = new(sc.LastActiveAt)
-		}
-		if _, err := s.st.Q.SetOrbDesktopActivity(ctx, db.SetOrbDesktopActivityParams{
-			State: string(sc.State), LastActiveAt: last, OrbID: orbID, Screen: k.Screen,
-		}); err != nil {
-			return err
-		}
-		s.refresh(ctx, k)
-	}
-	return nil
 }

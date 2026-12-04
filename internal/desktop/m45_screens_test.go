@@ -197,7 +197,6 @@ func TestScreensOldOrbd(t *testing.T) {
 	assert.ErrorIs(t, e.svc.SetBrowser(e.ctx, o, bot1, true), orbs.ErrOrbdOutdated)
 	assert.ErrorIs(t, e.svc.SetControl(e.ctx, o, bot1, true), orbs.ErrOrbdOutdated)
 	assert.ErrorIs(t, e.svc.SetOrbProfile(e.ctx, o, bot1, p2, ""), orbs.ErrOrbdOutdated)
-	assert.ErrorIs(t, e.svc.EnsureScreen(e.ctx, o, bot1), orbs.ErrOrbdOutdated)
 	assert.Empty(t, e.fo.orbd(fakeKey(o, bot1)).requests())
 	// main 不受影响
 	require.NoError(t, e.svc.SetBrowser(e.ctx, o, "", true))
@@ -312,25 +311,6 @@ func TestParkIdleScreen(t *testing.T) {
 	n := len(*calls)
 	require.NoError(t, e.svc.ParkScreen(e.ctx, o, bot1))
 	assert.Len(t, *calls, n)
-}
-
-// EnsureScreen：非 main 屏经 orbd 拉起，应答写进这块屏的镜像；main 只确认可用。
-func TestEnsureScreen(t *testing.T) {
-	e := newEnv(t)
-	o := e.orb("共享电脑")
-	calls := e.screensOrbd(o, func() []apigen.LinkDesktopScreen { return nil })
-	require.NoError(t, e.svc.EnsureScreen(e.ctx, o, orbs.MainScreen))
-	assert.Empty(t, *calls)
-	require.NoError(t, e.svc.EnsureScreen(e.ctx, o, bot1))
-	assert.Equal(t, []string{"/desktop/screens/" + bot1 + "/ensure"}, *calls)
-	e.fo.mu.Lock()
-	st, ok := e.fo.applied[fakeKey(o, bot1)]
-	e.fo.mu.Unlock()
-	require.True(t, ok)
-	assert.True(t, st.DisplayReady)
-	var de *Error
-	require.ErrorAs(t, e.svc.EnsureScreen(e.ctx, o, "Bad!"), &de)
-	assert.Equal(t, http.StatusBadRequest, de.Status)
 }
 
 // 桌面 WS 按屏：?screen= 对接那块屏；观看者上限按屏（bot1 满 8 个时 main 仍可连）；格式不对 → 400；
