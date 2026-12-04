@@ -504,9 +504,12 @@ func failReason(err error) string {
 // sessionDirOf 是线程在 orb 内的会话目录（契约 §3：控制面只发 `~/…`）。
 func sessionDirOf(threadID string) string { return "~/.oryn/threads/" + threadID }
 
-// ownThread 校验 threadId 属于发起 link 的 orb。确属别的 orb 时关闭 link；快照副本 orb 继承的源线程、
-// 以及已被删除的线程（orb 磁盘上还留着它的会话目录，下次 hello 仍会报上来）只回 foreign_thread，
-// orbd 据此把它移出登记表，不再续传——否则每次重连都会被踢，orb 永远到不了 ready。
+// ownThread 校验 threadId 属于发起 link 的 orb。确属别的 orb 时关闭 link；以下两种只回 foreign_thread，orbd 据此把线程
+// 移出登记表（不删会话目录），不再续传——否则每次重连都会被踢，orb 永远到不了 ready：
+//   - 已被删除的线程（orb 磁盘上还留着它的会话目录，下次 hello 仍会报上来）；
+//   - 已完成的搬迁从这台 orb 换走的线程（ThreadSwappedAway：被换下的旧 orb 登记表里仍有它们，重连时会报上来）。
+//
+// 快照派生的新 orb 不会报上源 orb 的线程：orbd 登记表带 orbId，不符即整体忽略（orbdrt/registry.go），不需要这里豁免。
 func (s *Service) ownThread(ctx context.Context, orbID, threadID string) (*thread, error) {
 	t, err := s.get(ctx, threadID)
 	switch {
@@ -522,27 +525,17 @@ func (s *Service) ownThread(ctx context.Context, orbID, threadID string) (*threa
 	if owner == orbID {
 		return t, nil
 	}
-	if owner != "" && s.snapshotOf(ctx, orbID, owner) {
-		return nil, &link.CtlError{Code: "foreign_thread", Message: "thread belongs to the snapshot source orb"}
+	swapped, err := s.st.Q.ThreadSwappedAway(ctx, db.ThreadSwappedAwayParams{OrbID: orbID, ThreadID: threadID})
+	if err != nil {
+		return nil, &link.CtlError{Code: "internal", Message: "thread lookup failed"}
+	}
+	if swapped {
+		slog.Info("threads: 被换下的 orb 报上了已搬走的线程，令其放弃", "orb", orbID, "thread", threadID, "owner", owner)
+		return nil, &link.CtlError{Code: "foreign_thread", Message: "thread has moved to another orb"}
 	}
 	slog.Warn("threads: orb 访问不属于它的线程，关闭 link", "orb", orbID, "thread", threadID)
 	s.orbs.Kick(orbID, "thread "+threadID+" does not belong to this orb")
 	return nil, &link.CtlError{Code: "forbidden", Message: "thread does not belong to this orb"}
-}
-
-// snapshotOf 报告 orbID 是否（经若干代）由 source 的快照创建。
-func (s *Service) snapshotOf(ctx context.Context, orbID, source string) bool {
-	for i := 0; i < 16 && orbID != ""; i++ {
-		o, err := s.st.Q.GetOrb(ctx, orbID)
-		if err != nil || o.SnapshotOf == nil {
-			return false
-		}
-		if *o.SnapshotOf == source {
-			return true
-		}
-		orbID = *o.SnapshotOf
-	}
-	return false
 }
 
 // ---- agent.status / agent.gap ----

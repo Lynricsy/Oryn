@@ -65,3 +65,53 @@ func TestOwnThreadDeletedIsDroppedNotKicked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, other, got.id)
 }
+
+// M37 搬迁豁免：已完成搬迁的来源 orb 重连报上搬走的线程 → foreign_thread、不关闭 link；搬迁未完成时、或无关的 orb
+// 报上 → forbidden 并关闭 link；线程删除后来源 orb 再报 → foreign_thread（原行为）。
+func TestOwnThreadSwappedAwayIsDroppedNotKicked(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	orbs := &kickOrbs{}
+	s := New(Config{DataDir: t.TempDir()}, st, orbs)
+	t.Cleanup(s.Close)
+	from, to, other := mkOrbRow(ctx, st, "frozen"), mkOrbRow(ctx, st, "ready"), mkOrbRow(ctx, st, "ready")
+	const th = "T-moved"
+	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: th, OrbID: &to, TitleSource: "auto", State: StateIdle, SessionDir: sessionDirOf(th)}))
+	require.NoError(t, st.Q.CreateSwapOp(ctx, db.CreateSwapOpParams{ID: "swp_1", Kind: "snapshot", Stage: "rebind", FromOrbID: &from, ToOrbID: &to,
+		TargetProvider: "p", TargetType: "large", RequestedBy: "owner", Now: 1}))
+	require.NoError(t, st.Q.AddSwapOpThread(ctx, db.AddSwapOpThreadParams{OpID: "swp_1", ThreadID: th}))
+	var ce *link.CtlError
+
+	_, err = s.ownThread(ctx, from, th)
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, "forbidden", ce.Code, "搬迁未完成：不豁免")
+	assert.Equal(t, []string{from}, orbs.list())
+
+	n, err := st.Q.FinishSwapOp(ctx, db.FinishSwapOpParams{ID: "swp_1", FromStage: "rebind", Stage: "done", Now: 2})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	_, err = s.ownThread(ctx, from, th)
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, "foreign_thread", ce.Code, "已完成搬迁的来源 orb")
+	assert.Equal(t, []string{from}, orbs.list(), "不再关闭 link")
+
+	_, err = s.ownThread(ctx, other, th)
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, "forbidden", ce.Code, "无关的 orb")
+	assert.Equal(t, []string{from, other}, orbs.list())
+
+	got, err := s.ownThread(ctx, to, th)
+	require.NoError(t, err)
+	assert.Equal(t, th, got.id)
+
+	_, err = st.Q.DeleteThread(ctx, th)
+	require.NoError(t, err)
+	s2 := New(Config{DataDir: t.TempDir()}, st, orbs)
+	t.Cleanup(s2.Close)
+	_, err = s2.ownThread(ctx, from, th)
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, "foreign_thread", ce.Code, "线程已删除")
+	assert.Equal(t, []string{from, other}, orbs.list())
+}

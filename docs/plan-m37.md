@@ -416,3 +416,8 @@ swap:
   - 已放出的消息若带附件：按受理顺序排在已受理消息之后投递，失败时仍发送并在消息末尾注明（同首条提示词），因此 `startDeliveryLocked` 多了 `front` 参数。
   - 已知近似：已放出的多条消息在 agent 就绪时一并下发，若重启发生在第 1 条确认之后、它的消息入库之前，第 2 条可能被判为已送达（它此时已在 omp 的队列里，实际不会丢）。
 - 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留）与 `TestPendingStartup*`（暂持帧不受消息数影响、已放出帧的送达判定、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。
+
+### S4 归属豁免
+
+- `ownThread` 在 `owner != orbID` 时查 `ThreadSwappedAway(orbID, threadID)`，命中回 `foreign_thread`（orbd `dropThread`），不 `Kick`；查询出错回 `internal`。删除了不生效的 `snapshotOf` 及其调用，注释改为搬迁豁免，并写明快照派生的新 orb 靠登记表 `orbId` 不符被忽略、不依赖这里。
+- `own_test.go` 新增 `TestOwnThreadSwappedAwayIsDroppedNotKicked`：搬迁未完成时来源 orb 仍 `forbidden` 并 `Kick`；完成后来源 orb 报上 → `foreign_thread`、不 `Kick`；无关 orb → `forbidden` 并 `Kick`；线程删除后 → `foreign_thread`。与计划一致。
