@@ -1445,15 +1445,15 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 ### 模型
 
 - `Project` 增加 `snapshots: boolean`（必有，缺省 true）与 `warmOrbs: integer`（必有，0–3，缺省 0）；`ProjectCreate` / `ProjectPatch` 增加同名可选字段（`warmOrbs` 越界 → 400 `invalid_request`）。
-- `ProjectSnapshotState`：`building | ready | retired`。`ProjectSnapshot{id: SnapshotId, providerId, providerName?, type, state, configHash, baseCommit?, depth, lineageAt, createdAt, readyAt?, lastUsedAt?, useCount, sizeBytes?, retireReason?}`；`ProjectSnapshotList{snapshots}`。`retireReason`：`config_changed`、`expired`、`image_missing`、`refresh_failed`、`depth`、`superseded`、`quota`、`manual`、`project_deleted`、`provider_removed`。
-- `Orb` 增加 `pool?: OrbPoolState`（`warming | idle | claimed`；不是池 orb 时省略）、`snapshotKind?: OrbSnapshotKind`（`project | fork`，`snapshotOf` 非空时给出）、`nestedDocker?: boolean`。
+- `ProjectSnapshotState`：`building | ready | retired`。`ProjectSnapshot{id: SnapshotId, providerId, providerName?, type, state, configHash, baseCommit?, depth, lineageAt, createdAt, readyAt?, lastUsedAt?, useCount, sizeBytes?, retireReason?}`；`ProjectSnapshotList{snapshots, prebuilds}`（`prebuilds` 自 M35，见下文「M35：后台预构建」）。`retireReason`：`config_changed`、`expired`、`image_missing`、`refresh_failed`、`depth`、`superseded`、`quota`、`manual`、`project_deleted`、`provider_removed`。
+- `Orb` 增加 `pool?: OrbPoolState`（`warming | idle | claimed | prebuild`，`prebuild` 自 M35；不是池 orb 时省略）、`snapshotKind?: OrbSnapshotKind`（`project | fork`，`snapshotOf` 非空时给出）、`nestedDocker?: boolean`。
 - `OrbSetupRun` 增加 `prepared?`、`baseCommit?`。
 
 ### REST
 
 |方法与路径|operationId|说明|
 |---|---|---|
-|`GET /api/v1/projects/{id}/snapshots`|`listProjectSnapshots`|`ProjectSnapshotList`，按 `createdAt` 倒序，含 `building / ready / retired`；项目不存在 → 404|
+|`GET /api/v1/projects/{id}/snapshots`|`listProjectSnapshots`|`ProjectSnapshotList`，`snapshots` 按 `createdAt` 倒序，含 `building / ready / retired`；`prebuilds`（M35）按 provider、类型排序；项目不存在 → 404|
 |`DELETE /api/v1/projects/{id}/snapshots`|`deleteProjectSnapshots`|查询参数可选 `type`；把匹配的 `ready` 快照退役（原因 `manual`），204；镜像由回收器异步删除|
 
 错误码：`orb_is_pooled`（409，新建线程的 `executor.kind = orb` 指向预热池里的 orb）。
@@ -1476,7 +1476,7 @@ pool:      { max_total: 2, max_age: "12h", active_window: "72h" }
 `0021_snapshots_pool.sql`：
 
 - `project_snapshots(id PK = 镜像名, project_id → projects ON DELETE SET NULL, provider_id → providers, type, state ∈ building|ready|retired, config_hash, base_commit DEFAULT '', depth, lineage_at, source_orb_id, size_bytes, use_count, last_used_at, created_at, ready_at, retired_at, retire_reason, gc_job_id, gc_attempt_at)`；部分唯一索引 `project_snapshots_building` / `project_snapshots_ready`（同一 `(project_id, provider_id, type)` 至多一行 building、一行 ready），索引 `project_snapshots_state`。
-- `projects` 加 `snapshots`（DEFAULT 1）、`warm_orbs`（DEFAULT 0）；`orbs` 加 `pool_state`（NULL | `warming` | `idle` | `claimed` | `retiring`，`retiring` 只在库内）、`config_hash`、`claimed_at`，部分索引 `orbs_pool`；`providers` 加 `base_image_id`（DEFAULT `''`）；`jobs` 加 `result`；`orb_setup_runs` 加 `prepared`（DEFAULT 0）、`base_commit`。
+- `projects` 加 `snapshots`（DEFAULT 1）、`warm_orbs`（DEFAULT 0）；`orbs` 加 `pool_state`（NULL | `warming` | `idle` | `claimed` | `retiring` | `prebuild`，`retiring` 只在库内，`prebuild` 自 M35）、`config_hash`、`claimed_at`，部分索引 `orbs_pool`；`providers` 加 `base_image_id`（DEFAULT `''`）；`jobs` 加 `result`；`orb_setup_runs` 加 `prepared`（DEFAULT 0）、`base_commit`。
 - Down：逆序删列与索引，最后删表。
 
 查询（`queries/snapshots.sql` 与原文件，ASCII 注释）：
@@ -1517,6 +1517,41 @@ docker:    { pids_limit: 4096 }
 - `snapshots.max_snapshot_gb`：单个快照相对基础镜像的大小上限，缺省取 10 与 `max_total_gb` 中较小的一个；显式值需满足 1 ≤ 值 ≤ `max_total_gb`。超出时快照直接退役删除（原因 `quota`），不会挤掉别的快照。
 - `docker.pids_limit`：所有类型 orb 的 `docker run --pids-limit`，缺省 4096，0 表示不限，负数加载报错。
 - `ProjectSnapshot.retireReason` 新增 `setup_changed`；`quota` 也用于单个快照超出 `max_snapshot_gb`。
+
+### M35：后台预构建
+
+项目快照改由不绑定线程的构建 orb 跟着基线制作（设计见 `docs/plan-m35.md`）。不新增 REST 端点、WS 消息、错误码与 link 方法，只加字段、配置键与一张表。
+
+行为：
+
+- **发布权**：`snapshots.prebuild.enabled` 为真时，只有 `pool_state ∈ {prebuild, warming}` 的 orb 能发布项目快照（同时决定 `deferResume` 是否置位）；用户线程的 orb 不再 `snapshot.prepare`、提交快照、轮换令牌，从快照起而 HEAD 变了时仍带 `repo.update` 增量重跑 setup，但不发布。`refresh_failed`、`setup_changed` 的退役规则照旧。为假时与 M11a 完全一致。
+- **构建 orb**：`pool_state = prebuild`，不可认领（认领只从 `idle` / `warming` 里挑），不计入 `pool.max_total`，只受 `snapshots.prebuild.max_concurrent` / `max_total` 约束。进 ready 即构建结束：项目预热台数未满且与预热目标同 provider、类型、配置哈希时转为 `idle` 池 orb，否则回收；setup 失败或超时未 ready 时回收，并对开建时的目标提交记退避。
+- **基线**：只认控制面读到的 `refs/heads/<base_branch>`。托管仓库直读，外部仓库读镜像（读取时间取最近一次成功同步）。触发：镜像同步完成（GitHub webhook、orb 推送、懒同步都经它）、托管仓库基线更新后立即对账；另有 30 秒周期对账，每 `poll_interval` 对活跃项目兜底同步镜像。改 `base_branch` 与托管仓库 HEAD 由周期对账发现。
+- **决策**（按键 `(项目, 默认 provider, 默认类型)`，只处理开启快照、有仓库、`pool.active_window` 内有新线程、provider 在线的项目）：没有 ready 快照 → 从基础镜像建；ready 的配置哈希不同 → 立即退役 `config_changed` 再从基础镜像建；读不到基线、读数不晚于快照 `readyAt` 或基线未变 → 只在血统到 `max_age − renew_before` 或 `depth ≥ max_depth` 时从基础镜像续期（不退役旧快照），读数过旧时踢一次同步；基线前进且兼容（快进，且 `.oryn/setup`、`.agents/setup`、`.oryn/services.yaml`、`.amp/services.yaml` 无变化）→ 在旧快照上增量建（`depth + 1`；到续期阈值则改为从基础镜像续期）；不兼容（非快进、远端回滚、setup 输入变化或判断不了）→ 立即退役 `setup_changed` 再从基础镜像建。续期的新快照发布时旧快照才变成 `superseded`（先建后拆）。
+- **闸门**：同键没有进行中的构建；目标提交首次被观察到之后过了 `debounce`；距上次开建过了 `min_interval`；目标提交不在失败退避期内；全局与该 provider 的进行中构建数未到上限。从基础镜像构建时 setup 短于 `snapshots.min_setup` 而没有发布的，记下配置哈希与基线，二者都不变就不再开建。
+
+模型：
+
+- `ProjectPrebuildState`：`idle | waiting | building | backoff`（`waiting` = 没有快照或基线已前进、等 `debounce` / `min_interval`；`backoff` = 目标提交构建失败后退避中）。
+- `ProjectPrebuild{providerId, providerName?, type, state, targetCommit?, orbId?, startedAt?, nextAt?, lastError?}`：`targetCommit` 是最近读到的基线；`orbId` 是 `building` 时的构建 orb；`nextAt` 是 `waiting` / `backoff` 时最早可开建的时间；`lastError` 成功后清空。
+- `ProjectSnapshotList.prebuilds: ProjectPrebuild[]`（必有）：没有记录的键不列出。
+- `OrbPoolState` 新增 `prebuild`。CLI `oryn project snapshots ls` 有记录时追加一张表 `TYPE PROVIDER PREBUILD TARGET NEXT ERROR`。
+
+配置：
+
+```yaml
+# orynd.yaml（以下为默认值）
+snapshots:
+  prebuild: { enabled: true, debounce: "60s", min_interval: "15m", max_concurrent: 1, max_total: 4,
+              renew_before: "12h", poll_interval: "10m", failure_backoff: "1h" }
+```
+
+校验：`debounce` 为正且 `min_interval ≥ debounce`；`max_concurrent` 1–8；`max_total` 1–32；`renew_before` 为正且小于 `snapshots.max_age`；`poll_interval` ≥ 1m；`failure_backoff` 为正。
+
+存储：`0087_project_prebuilds.sql`：
+
+- `project_prebuilds(project_id → projects ON DELETE CASCADE, provider_id → providers ON DELETE CASCADE, type, target_sha DEFAULT '', seen_at, started_at, started_sha, orb_id, failed_sha, backoff_until, last_error, fast_hash, fast_sha, PK (project_id, provider_id, type))`，部分索引 `project_prebuilds_orb`（`orb_id IS NOT NULL`）。持久化是为了重启后 `min_interval` 与失败退避不清零。
+- 查询（`queries/prebuilds.sql`）：`GetProjectPrebuild`、`ListProjectPrebuildsByProject`（带 provider 名）、`ListRunningProjectPrebuilds`、`ObserveProjectPrebuildTarget`（目标变了才更新 `seen_at`）、`StartProjectPrebuild`、`EndProjectPrebuild`（`:execrows`，失败时把 `started_sha` 记为 `failed_sha`）、`MarkProjectPrebuildFast`；`queries/snapshots.sql` 加 `HasBuildingProjectSnapshot`。
 
 ## M11b：runner 与 Firecracker
 
@@ -3321,7 +3356,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ## 项目待办
 
-每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0087_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`。服务 `internal/todos`。
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`。服务 `internal/todos`。
 
 ### 模型
 

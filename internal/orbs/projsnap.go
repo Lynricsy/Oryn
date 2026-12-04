@@ -138,6 +138,7 @@ func (s *Service) isProjectSnapshot(ctx context.Context, q *db.Queries, id strin
 
 // pickProjectSnapshot 计算新 orb 的配置哈希，并按 M11a 2.2 选用就绪的项目快照：哈希不等 → 退役（config_changed）；
 // 血统超过 max_age → 退役（expired）；否则命中（由 insertOrb 在同一事务里登记使用）。
+// M35：FromBase 的构建 orb 只算哈希、不选用也不退役；其它 orb 没命中时触发一次预构建对账。
 func (s *Service) pickProjectSnapshot(ctx context.Context, p CreateParams, t target) snapPick {
 	if t.prj == nil || p.Coordinator || p.Computer {
 		return snapPick{}
@@ -148,9 +149,14 @@ func (s *Service) pickProjectSnapshot(ctx context.Context, p CreateParams, t tar
 		return snapPick{}
 	}
 	pick := snapPick{hash: hash}
-	if p.SnapshotID != "" || !s.snapshotsOn(t.prj, t.prov) {
+	if p.SnapshotID != "" || p.FromBase || !s.snapshotsOn(t.prj, t.prov) {
 		return pick
 	}
+	defer func() {
+		if pick.snapID == "" && !p.Prebuild && s.snapCfg().Prebuild.Enabled {
+			s.PrebuildKick()
+		}
+	}()
 	snap, err := s.st.Q.GetReadyProjectSnapshot(ctx, db.GetReadyProjectSnapshotParams{ProjectID: t.prj.ID, ProviderID: t.prov.ID, Type: t.typ})
 	if errors.Is(err, sql.ErrNoRows) {
 		return pick
@@ -293,11 +299,21 @@ func (s *Service) snapshotSource(ctx context.Context, orb db.Orb) (prj db.Projec
 
 // mayPublish 报告 setting_up 的这台 orb 这次 setup.run 之后可能发布项目快照（S-P1-2：据此让支持的 orbd 推迟 resume）。
 func (s *Service) mayPublish(ctx context.Context, orb db.Orb, hash string) bool {
-	if hash == "" {
+	if hash == "" || !s.publisher(orb) {
 		return false
 	}
 	_, _, _, ok := s.snapshotSource(ctx, orb)
 	return ok
+}
+
+// publisher 报告 orb 是否有权发布项目快照。M35：开启预构建时只有不绑定线程的构建 orb 与预热池 orb（warming）能发布，
+// 用户线程的 orb 不在关键路径上拍快照；关闭时沿用 M11a，任何 pristine 的项目 orb 都能发布。
+func (s *Service) publisher(orb db.Orb) bool {
+	if !s.snapCfg().Prebuild.Enabled {
+		return true
+	}
+	ps := derefStr(orb.PoolState)
+	return ps == PoolPrebuild || ps == PoolWarming
 }
 
 // afterSetupSnapshot 在 setup.run 成功应答之后、resume 与 BeforeReady 之前按 M11a 2.5 处理项目快照。
@@ -330,10 +346,17 @@ func (s *Service) afterSetupSnapshot(ctx context.Context, l *orbLink, orb db.Orb
 	if !res.SetupRan || !pristine || hash == "" {
 		return false // 命中（HEAD 未变）、没有可保存的东西，或认领的池 orb
 	}
+	// M35：发布权按 orb 的当前状态判断（setup 期间被线程认领的 warming orb 已离开池，不再发布）
+	if cur, err := s.Get(ctx, orb.ID); err != nil || !s.publisher(cur) {
+		return false
+	}
 	now := s.nowMs()
 	depth, lineage := int64(0), now
 	if src == nil {
 		if time.Duration(res.DurationMs)*time.Millisecond < s.snapCfg().MinSetup.D() {
+			if derefStr(orb.PoolState) == PoolPrebuild {
+				s.markPrebuildFast(ctx, orb.ID, hash, validCommit(res.BaseCommit))
+			}
 			return false
 		}
 		if s.snapshotUsageUnknown(ctx, orb.ID) {

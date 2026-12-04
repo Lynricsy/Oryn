@@ -6974,14 +6974,14 @@
 	"accel": {
 		"cardTitle": "快照与预热",
 		"snapshotsToggle": "项目快照",
-		"snapshotsHint": "setup 成功后把 orb 存成快照，之后的新 orb 直接从快照启动、跳过 setup（仍会跑 resume 并更新到基线最新提交）。同一血统最长复用 72 小时。",
+		"snapshotsHint": "把跑完 setup 的 orb 存成快照，之后的新 orb 直接从快照启动、跳过 setup（仍会跑 resume 并更新到基线最新提交）。快照由后台构建 orb 跟着基线提前做好；控制面关闭了预构建时，改由本项目 orb 第一次 setup 成功后建立。同一血统最长复用 72 小时。",
 		"warmOrbs": "预热 orb",
 		"warmHint": "提前开好、跑完 setup 的 orb，新线程直接认领，省去启动等待。全局最多同时预热的台数由控制面的 pool.max_total 决定（默认 2 台），超出时排队补位。每台预热 orb 都会常驻占用内存。",
 		"warmDec": "减少预热 orb",
 		"warmInc": "增加预热 orb",
 		"snapshots": "项目快照",
 		"snapshotsOff": "这个项目已关闭项目快照：新 orb 每次都从基础镜像跑 setup。",
-		"snapshotsEmpty": "还没有快照。本项目的 orb 第一次 setup 成功后会自动建立。",
+		"snapshotsEmpty": "还没有快照。项目近期有新线程时，后台会在基线上自动建立（控制面关闭了预构建时，由本项目 orb 第一次 setup 成功后建立）。",
 		"col": {
 			"type": "类型",
 			"state": "状态",
@@ -6999,6 +6999,7 @@
 		},
 		"reason": {
 			"config_changed": "项目配置已变",
+			"setup_changed": "setup 文件已变或基线回退",
 			"expired": "超过 72 小时",
 			"image_missing": "镜像丢失",
 			"refresh_failed": "刷新失败",
@@ -7018,7 +7019,32 @@
 			"pending": "还没有预热 orb：可能正在补位，或暂不满足预热条件（72 小时内没有新线程、provider 离线、全局已满、上次 setup 失败后 1 小时内）。",
 			"warming": "预热中：正在启动并跑 setup",
 			"idle": "待认领：新线程会直接用它",
-			"claimed": "已被线程认领，正在刷新"
+			"claimed": "已被线程认领，正在刷新",
+			"prebuild": "预构建：后台构建 orb，正在为项目快照跑 setup，不能被线程认领"
+		},
+		"prebuild": {
+			"title": "预构建",
+			"hint": "项目基线前进后，控制面用不绑定线程的构建 orb 在后台提前做好快照：兼容的新提交在旧快照上增量构建，setup 相关文件变了则从基础镜像重建。",
+			"badge": "预构建",
+			"state": {
+				"idle": "空闲",
+				"waiting": "等待中",
+				"building": "构建中",
+				"backoff": "失败退避"
+			},
+			"stateHint": {
+				"idle": "没有要做的事",
+				"waiting": "基线已前进或还没有快照：等连续推送合并完、且距上次开建满最短间隔后开建",
+				"building": "构建 orb 正在制作新快照",
+				"backoff": "这个提交上次构建失败，退避结束或基线再前进后重试"
+			},
+			"col": {
+				"target": "目标提交",
+				"next": "下次开建",
+				"error": "最近错误"
+			},
+			"soon": "即将",
+			"nextAt": "{{when}}开建"
 		},
 		"warm": "预热",
 		"docker": "Docker",

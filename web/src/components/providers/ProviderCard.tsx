@@ -23,7 +23,7 @@ import {
 } from "../../lib/format";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-import { DockerBadge, typeHasDocker, WarmBadge } from "../ui/OrbBadges";
+import { DockerBadge, PoolBadge, typeHasDocker } from "../ui/OrbBadges";
 import { ErrorText, IconButton } from "../ui/primitives";
 
 type OrbFilter = "all" | "running" | "frozen" | "stopped" | "failed";
@@ -401,7 +401,7 @@ function OrbRow({
 							{primaryTitle}
 						</span>
 						<Badge tone={orbStateTone(orb.state)}>{stateLabel}</Badge>
-						{orb.pool && <WarmBadge pool={orb.pool} />}
+						{orb.pool && <PoolBadge pool={orb.pool} />}
 						{orb.box && (
 							<Badge icon="hardDrives">
 								{t("providers.overview.orbs.boxBadge")}

@@ -118,6 +118,26 @@ func (q *Queries) GetReadyProjectSnapshot(ctx context.Context, arg GetReadyProje
 	return i, err
 }
 
+const hasBuildingProjectSnapshot = `-- name: HasBuildingProjectSnapshot :one
+SELECT EXISTS (SELECT 1 FROM project_snapshots
+               WHERE project_id = CAST(?1 AS TEXT) AND provider_id = ?2 AND type = ?3
+                 AND state = 'building')
+`
+
+type HasBuildingProjectSnapshotParams struct {
+	ProjectID  string `json:"projectId"`
+	ProviderID string `json:"providerId"`
+	Type       string `json:"type"`
+}
+
+// M35: whether a build holds the key (the building partial unique index).
+func (q *Queries) HasBuildingProjectSnapshot(ctx context.Context, arg HasBuildingProjectSnapshotParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasBuildingProjectSnapshot, arg.ProjectID, arg.ProviderID, arg.Type)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertBuildingProjectSnapshot = `-- name: InsertBuildingProjectSnapshot :execrows
 INSERT INTO project_snapshots (id, project_id, provider_id, type, state, config_hash, depth, lineage_at,
                                source_orb_id, created_at)
@@ -432,6 +452,18 @@ type RetireProjectSnapshotsByProviderParams struct {
 func (q *Queries) RetireProjectSnapshotsByProvider(ctx context.Context, arg RetireProjectSnapshotsByProviderParams) error {
 	_, err := q.db.ExecContext(ctx, retireProjectSnapshotsByProvider, arg.RetiredAt, arg.RetireReason, arg.ProviderID)
 	return err
+}
+
+const snapshotPublishedFromOrb = `-- name: SnapshotPublishedFromOrb :one
+SELECT EXISTS (SELECT 1 FROM project_snapshots WHERE source_orb_id = ?1 AND ready_at IS NOT NULL)
+`
+
+// M35: whether a snapshot built on @source_orb_id was ever published (ready, possibly superseded since).
+func (q *Queries) SnapshotPublishedFromOrb(ctx context.Context, sourceOrbID *string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, snapshotPublishedFromOrb, sourceOrbID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const sumProjectSnapshotBytes = `-- name: SumProjectSnapshotBytes :one

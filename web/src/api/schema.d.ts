@@ -7519,13 +7519,39 @@ export interface components {
             /**
              * @description `state=retired` 时的原因：`config_changed`（项目配置哈希变化）、`expired`（血统超过 `max_age`）、`image_missing`（provider 上镜像不存在，已退回基础镜像）、
              *     `refresh_failed`（刷新时 setup 失败）、`depth`（刷新次数超过 `max_depth`）、`superseded`（被同键的新快照取代）、`quota`（超出 `max_total_gb`，或单个快照超出 `max_snapshot_gb`）、
-             *     `setup_changed`（`repo.update` 改动了 setup 相关文件或基线不是快进，不再以它为父发布）、
+             *     `setup_changed`（`repo.update` 或预构建对账发现 setup 相关文件变了、基线不是快进或远端回滚，不再以它为父发布）、
              *     `manual`（用户清除）、`project_deleted`（项目被删除）、`provider_removed`（provider 被删除 / 停用）
              */
             retireReason?: string;
         };
         ProjectSnapshotList: {
             snapshots: components["schemas"]["ProjectSnapshot"][];
+            /** @description M35：各键（provider、类型）的后台预构建状态；没有记录的键不列出 */
+            prebuilds: components["schemas"]["ProjectPrebuild"][];
+        };
+        /**
+         * @description M35 预构建状态：`idle` 没有要做的事；`waiting` 基线已前进或还没有快照，正在等 debounce / min_interval；
+         *     `building` 构建 orb 正在制作快照；`backoff` 目标提交构建失败，退避中
+         * @enum {string}
+         */
+        ProjectPrebuildState: "idle" | "waiting" | "building" | "backoff";
+        /** @description 项目快照后台预构建（M35）在某个键（provider、orb 类型）上的状态 */
+        ProjectPrebuild: {
+            providerId: components["schemas"]["ProviderId"];
+            providerName?: string;
+            /** @description orb 类型名 */
+            type: string;
+            state: components["schemas"]["ProjectPrebuildState"];
+            /** @description 控制面最近一次读到的基线提交；读不到基线时省略 */
+            targetCommit?: string;
+            /** @description `state=building` 时的构建 orb */
+            orbId?: components["schemas"]["OrbId"];
+            /** @description 最近一次开建的时间 */
+            startedAt?: components["schemas"]["TimestampMs"];
+            /** @description `state=waiting` 或 `backoff` 时最早可以开建的时间 */
+            nextAt?: components["schemas"]["TimestampMs"];
+            /** @description 最近一次失败的原因；成功后清空 */
+            lastError?: string;
         };
         /** @description M24：项目仓库在控制面的裸镜像 */
         ProjectRepoStatus: {
@@ -10488,10 +10514,10 @@ export interface components {
          */
         SetupTrigger: "auto" | "manual";
         /**
-         * @description 预热池状态（M11a）：`warming` 已创建、尚未就绪；`idle` 就绪或冻结、可认领；`claimed` 已被线程认领、正在刷新
+         * @description 预热池状态（M11a）：`warming` 已创建、尚未就绪；`idle` 就绪或冻结、可认领；`claimed` 已被线程认领、正在刷新；`prebuild` 后台预构建的构建 orb（M35，不可认领）
          * @enum {string}
          */
-        OrbPoolState: "warming" | "idle" | "claimed";
+        OrbPoolState: "warming" | "idle" | "claimed" | "prebuild";
         /** @enum {string} */
         OrbSnapshotKind: "project" | "fork";
         OrbSetupRunList: {

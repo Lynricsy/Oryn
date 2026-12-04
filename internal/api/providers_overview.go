@@ -211,6 +211,8 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 				case orbs.PoolWarming, orbs.PoolIdle, orbs.PoolClaimed:
 					item.Orbs.WarmPool++
 					pool = new(apigen.OrbPoolState(*o.PoolState))
+				case orbs.PoolPrebuild:
+					pool = new(apigen.OrbPoolState(*o.PoolState))
 				}
 			}
 			if o.Box == 1 {

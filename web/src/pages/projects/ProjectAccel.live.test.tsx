@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Project, Schemas } from "../../api/client";
 import { SNAPSHOT_POLL_MS } from "../../api/queries";
 import i18n from "../../i18n";
+import { formatRelative } from "../../lib/format";
 import { acceptOrbPush, indexStore } from "../../state/stores";
 import { AccelCard, PUSH_REFRESH_WINDOW_MS } from "./ProjectAccel";
 
@@ -54,6 +55,7 @@ const snap = (
 });
 
 let snapshots: Schemas["ProjectSnapshot"][];
+let prebuilds: Schemas["ProjectPrebuild"][];
 let orbs: Orb[];
 let gets: string[];
 
@@ -99,6 +101,7 @@ function mount() {
 beforeEach(() => {
 	vi.useFakeTimers();
 	snapshots = [snap("building")];
+	prebuilds = [];
 	orbs = [POOL_ORB];
 	gets = [];
 	indexStore.setState({ orbs: {} });
@@ -107,7 +110,7 @@ beforeEach(() => {
 		const path = new URL(req.url, "http://x").pathname;
 		gets.push(path);
 		if (path === `/api/v1/projects/${PROJECT.id}/snapshots`)
-			return Response.json({ snapshots });
+			return Response.json({ snapshots, prebuilds });
 		if (path === "/api/v1/orbs") return Response.json({ orbs });
 		return Response.json({ code: "not_found" }, { status: 404 });
 	});
@@ -195,5 +198,109 @@ describe("AccelCard 实时更新", () => {
 		push({ state: "ready", stateChangedAt: 300 });
 		await tick(SNAPSHOT_POLL_MS * 3);
 		expect(snapGets()).toBe(4);
+	});
+});
+
+describe("AccelCard 预构建（M35）", () => {
+	const MIN = 60_000;
+	const pb = (
+		type: string,
+		state: Schemas["ProjectPrebuildState"],
+		over: Partial<Schemas["ProjectPrebuild"]> = {},
+	): Schemas["ProjectPrebuild"] => ({
+		providerId: "prov_1",
+		providerName: "local",
+		type,
+		state,
+		...over,
+	});
+	const prebuildRow = (type: string) =>
+		card().querySelector(`[data-prebuild="prov_1/${type}"]`) as HTMLElement;
+
+	it("各状态显示对应文案、目标提交、下次开建与最近错误；构建 orb 不列在预热 orb 里", async () => {
+		snapshots = [snap("ready")];
+		const now = Date.now();
+		prebuilds = [
+			pb("small", "idle", { targetCommit: "1111111aaaaaaa" }),
+			pb("medium", "waiting", {
+				targetCommit: "2222222bbbbbbb",
+				nextAt: now + 10 * MIN,
+			}),
+			pb("large", "building", {
+				targetCommit: "3333333ccccccc",
+				orbId: "orb-build",
+				startedAt: now - MIN,
+			}),
+			pb("dind", "backoff", {
+				targetCommit: "4444444ddddddd",
+				nextAt: now + 30 * MIN,
+				lastError: "setup exited with status 1",
+			}),
+		];
+		const buildOrb: Orb = {
+			...POOL_ORB,
+			id: "orb-build",
+			type: "large",
+			pool: "prebuild",
+		};
+		orbs = [POOL_ORB, buildOrb];
+		mount();
+		await tick();
+
+		for (const [type, state, commit] of [
+			["small", "idle", "1111111"],
+			["medium", "waiting", "2222222"],
+			["large", "building", "3333333"],
+			["dind", "backoff", "4444444"],
+		] as const) {
+			const row = prebuildRow(type);
+			expect(row).toHaveTextContent(i18n.t(`accel.prebuild.state.${state}`));
+			expect(row).toHaveTextContent(commit);
+			expect(row).not.toHaveTextContent(`${commit}a`);
+		}
+		expect(prebuildRow("medium")).toHaveTextContent(
+			formatRelative(now + 10 * MIN, now),
+		);
+		expect(prebuildRow("dind")).toHaveTextContent("setup exited with status 1");
+
+		expect(poolRow()).not.toBeNull();
+		expect(card().querySelector(`[data-pool-orb="${buildOrb.id}"]`)).toBeNull();
+	});
+
+	it("没有预构建记录时不显示该小节；只剩构建 orb 时预热列表为空", async () => {
+		snapshots = [];
+		orbs = [{ ...POOL_ORB, pool: "prebuild" }];
+		mount();
+		await tick();
+		expect(screen.queryByTestId("prebuild-list")).toBeNull();
+		expect(poolRow()).toBeNull();
+		expect(screen.getByTestId("pool-empty")).toHaveTextContent(
+			i18n.t("accel.pool.pending"),
+		);
+	});
+
+	it("预构建在等或在建时兜底刷新，回到 idle 即停", async () => {
+		snapshots = [snap("ready")];
+		prebuilds = [
+			pb("large", "waiting", { nextAt: Date.now() + 2 * SNAPSHOT_POLL_MS }),
+		];
+		orbs = [];
+		mount();
+		await tick();
+		expect(snapGets()).toBe(1);
+		prebuilds = [pb("large", "building", { orbId: "orb-build" })];
+		await tick(SNAPSHOT_POLL_MS);
+		expect(snapGets()).toBe(2);
+		expect(prebuildRow("large")).toHaveTextContent(
+			i18n.t("accel.prebuild.state.building"),
+		);
+		prebuilds = [pb("large", "idle")];
+		await tick(SNAPSHOT_POLL_MS);
+		expect(snapGets()).toBe(3);
+		expect(prebuildRow("large")).toHaveTextContent(
+			i18n.t("accel.prebuild.state.idle"),
+		);
+		await tick(SNAPSHOT_POLL_MS * 3);
+		expect(snapGets()).toBe(3);
 	});
 });

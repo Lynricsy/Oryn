@@ -8,6 +8,16 @@ SELECT * FROM project_snapshots WHERE id = @id;
 SELECT * FROM project_snapshots
 WHERE project_id = CAST(@project_id AS TEXT) AND provider_id = @provider_id AND type = @type AND state = 'ready';
 
+-- M35: whether a build holds the key (the building partial unique index).
+-- name: HasBuildingProjectSnapshot :one
+SELECT EXISTS (SELECT 1 FROM project_snapshots
+               WHERE project_id = CAST(@project_id AS TEXT) AND provider_id = @provider_id AND type = @type
+                 AND state = 'building');
+
+-- M35: whether a snapshot built on @source_orb_id was ever published (ready, possibly superseded since).
+-- name: SnapshotPublishedFromOrb :one
+SELECT EXISTS (SELECT 1 FROM project_snapshots WHERE source_orb_id = @source_orb_id AND ready_at IS NOT NULL);
+
 -- 0 rows = another builder already holds this key (the building partial unique index); that is the dedupe.
 -- name: InsertBuildingProjectSnapshot :execrows
 INSERT INTO project_snapshots (id, project_id, provider_id, type, state, config_hash, depth, lineage_at,

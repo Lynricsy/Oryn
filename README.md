@@ -160,7 +160,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 | 本机 Runner | 你自己机器上的普通用户进程，跑 Oryn Core，配置不含密钥 | 本地目录、本地硬件 |
 
 - **环境跟着线程走**：新线程总有一台新环境，删掉最后一个线程环境即回收，全部归档即冻结，不用手动管理。
-- **快照与预热池**：项目首次 `.oryn/setup` 后自动快照，之后的新线程跳过构建；高频项目可留常驻预热池。
+- **快照与预热池**：后台构建环境跟着基线跑 `.oryn/setup` 并发布项目快照（合并连续推送、限速），新线程从快照启动、跳过构建；高频项目可留常驻预热池，预热环境同样停在最新基线上。
 - **冻结与唤醒**：空闲自动冻结，打开线程或访问受管服务时自动唤醒。空闲回收、数据保留与磁盘上限可以在「设置 → 控制面」里覆盖配置文件。
 - **开发镜像**：Arch Linux（x64 / ARM64），预装主流语言、语言服务器、文档与媒体工具链和图形桌面；已启用 BlackArch 源，安全工具按需用 pacman 安装。
 
@@ -329,7 +329,7 @@ flowchart LR
 **前置依赖**：Go `1.27+`、Bun `1.4+`、Docker；改 SQL 时还需要 `sqlc`（`go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`）。
 
 > [!TIP]
-> 在 Oryn orb 里开发本仓库时，[`.oryn/setup`](.oryn/setup) 会在新 orb 首次就绪时自动下载 Go 模块、安装 `sqlc v1.31.1` 并在 `web/` 里执行 `bun install --frozen-lockfile`，之后可直接 `make web && make build`。手动重跑：`oryn orb setup run`。
+> 在 Oryn orb 里开发本仓库时，[`.oryn/setup`](.oryn/setup) 会在新 orb 首次就绪时自动下载 Go 模块、安装 `sqlc v1.31.1`、在 `web/` 里执行 `bun install --frozen-lockfile`，并编译全部 Go 包与测试二进制以预热编译缓存（随项目快照分发，首次 `go test` 不再冷编译），之后可直接 `make web && make build`。手动重跑：`oryn orb setup run`。
 
 **1. 构建**
 

@@ -207,6 +207,52 @@ type Snapshots struct {
 	// MaxSnapshotGB 是单个快照（相对基础镜像）的大小上限；超出即退役删除，不挤占其它快照。
 	// 0 = 未设置：取 min(DefaultMaxSnapshotGB, MaxTotalGB)，见 MaxSnapshotBytes。
 	MaxSnapshotGB int `yaml:"max_snapshot_gb"`
+	// Prebuild 是后台预构建（M35）：由不绑定线程的构建 orb 跟着基线制作项目快照，用户线程不再发布快照。
+	Prebuild Prebuild `yaml:"prebuild"`
+}
+
+// Prebuild 是项目快照后台预构建的配置（M35）。
+type Prebuild struct {
+	// Enabled 是全局开关；关闭后用户线程的 orb 照旧自己发布快照（M11a 行为）。
+	Enabled bool `yaml:"enabled"`
+	// Debounce 是基线新提交首次被观察到之后等多久才开建：合并连续推送。
+	Debounce Duration `yaml:"debounce"`
+	// MinInterval 是同一个键（项目、provider、类型）两次开建之间的最小间隔。
+	MinInterval Duration `yaml:"min_interval"`
+	// MaxConcurrent 是每个 provider 上同时进行的预构建上限。
+	MaxConcurrent int `yaml:"max_concurrent"`
+	// MaxTotal 是全局同时进行的预构建上限。
+	MaxTotal int `yaml:"max_total"`
+	// RenewBefore 是血统到 snapshots.max_age 之前多久从基础镜像提前重建（旧快照在新快照发布之前照常使用）。
+	RenewBefore Duration `yaml:"renew_before"`
+	// PollInterval 是兜底同步镜像的周期（没有 webhook 的项目靠它发现基线前进）。
+	PollInterval Duration `yaml:"poll_interval"`
+	// FailureBackoff 是同一个目标提交构建失败后的退避时长。
+	FailureBackoff Duration `yaml:"failure_backoff"`
+}
+
+// validate 校验预构建配置；maxAge 是 snapshots.max_age。
+func (p Prebuild) validate(maxAge Duration) []error {
+	var errs []error
+	if p.Debounce <= 0 || p.MinInterval < p.Debounce {
+		errs = append(errs, errors.New("snapshots.prebuild.debounce 必须为正，min_interval 不能小于 debounce"))
+	}
+	if n := p.MaxConcurrent; n < 1 || n > 8 {
+		errs = append(errs, fmt.Errorf("snapshots.prebuild.max_concurrent %d 必须在 1–8 之间", n))
+	}
+	if n := p.MaxTotal; n < 1 || n > 32 {
+		errs = append(errs, fmt.Errorf("snapshots.prebuild.max_total %d 必须在 1–32 之间", n))
+	}
+	if p.RenewBefore <= 0 || p.RenewBefore >= maxAge {
+		errs = append(errs, errors.New("snapshots.prebuild.renew_before 必须为正且小于 snapshots.max_age"))
+	}
+	if p.PollInterval.D() < time.Minute {
+		errs = append(errs, errors.New("snapshots.prebuild.poll_interval 至少为 1m"))
+	}
+	if p.FailureBackoff <= 0 {
+		errs = append(errs, errors.New("snapshots.prebuild.failure_backoff 必须为正"))
+	}
+	return errs
 }
 
 // MaxTotalBytes 返回 max_total_gb 换算的字节数。
@@ -406,6 +452,16 @@ func DefaultOrynd() Orynd {
 			MaxDepth:   16,
 			MinSetup:   Duration(10 * time.Second),
 			MaxTotalGB: 40,
+			Prebuild: Prebuild{
+				Enabled:        true,
+				Debounce:       Duration(time.Minute),
+				MinInterval:    Duration(15 * time.Minute),
+				MaxConcurrent:  1,
+				MaxTotal:       4,
+				RenewBefore:    Duration(12 * time.Hour),
+				PollInterval:   Duration(10 * time.Minute),
+				FailureBackoff: Duration(time.Hour),
+			},
 		},
 		Pool:   Pool{MaxTotal: 2, MaxAge: Duration(12 * time.Hour), ActiveWindow: Duration(72 * time.Hour)},
 		GitHub: GitHub{APIURL: "https://api.github.com", WebURL: "https://github.com"},
@@ -523,6 +579,9 @@ func (c Orynd) Validate() error {
 	}
 	if d := c.Snapshots.MaxDepth; d < 1 || d > 64 {
 		errs = append(errs, fmt.Errorf("snapshots.max_depth %d 必须在 1–64 之间", d))
+	}
+	if c.Snapshots.MaxAge > 0 {
+		errs = append(errs, c.Snapshots.Prebuild.validate(c.Snapshots.MaxAge)...)
 	}
 	if n := c.Pool.MaxTotal; n < 0 || n > 16 {
 		errs = append(errs, fmt.Errorf("pool.max_total %d 必须在 0–16 之间（0 = 关闭预热池）", n))

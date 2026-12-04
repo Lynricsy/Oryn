@@ -294,7 +294,7 @@ export async function handle(req: Request): Promise<Response> {
 	const snaps = /^\/api\/v1\/projects\/([^/]+)\/snapshots$/.exec(path);
 	if (snaps) {
 		if (req.method !== "DELETE")
-			return Response.json({ snapshots: kit.snapshots });
+			return Response.json({ snapshots: kit.snapshots, prebuilds: [] });
 		kit.snapshots = kit.snapshots.map((s) =>
 			s.state === "ready"
 				? { ...s, state: "retired", retireReason: "manual" }

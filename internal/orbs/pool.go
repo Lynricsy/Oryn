@@ -17,12 +17,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// orbs.pool_state 取值。retiring 不对外暴露（View 只给出 warming / idle / claimed）。
+// orbs.pool_state 取值。retiring 不对外暴露（View 只给出 warming / idle / claimed / prebuild）。
+// prebuild 是后台预构建的构建 orb（M35，见 prebuild.go）：不可认领、不计入池容量，构建结束后转 idle 或回收。
 const (
 	PoolWarming  = "warming"
 	PoolIdle     = "idle"
 	PoolClaimed  = "claimed"
 	PoolRetiring = "retiring"
+	PoolPrebuild = "prebuild"
 )
 
 const (
@@ -69,7 +71,7 @@ func poolDead(state string) bool {
 // 认领时把 orb 的 GitHub 身份改为 p.GithubIdentity（M14）、全自动标记改为 p.Automation（M18）；warming 的 orb 认领后
 // 不再重跑 setup，只认领身份与全自动标记都相同的。
 func (s *Service) ClaimPool(ctx context.Context, p CreateParams) (db.Orb, bool) {
-	if s.cfg.Pool.MaxTotal <= 0 || p.ProjectID == "" || p.SnapshotID != "" || p.BrowserProfileID != "" || p.Coordinator || p.Pool || p.Computer {
+	if s.cfg.Pool.MaxTotal <= 0 || p.ProjectID == "" || p.SnapshotID != "" || p.BrowserProfileID != "" || p.Coordinator || p.Pool || p.Prebuild || p.Computer {
 		return db.Orb{}, false
 	}
 	ident := p.GithubIdentity

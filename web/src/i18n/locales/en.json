@@ -6974,14 +6974,14 @@
 	"accel": {
 		"cardTitle": "Snapshots & warm orbs",
 		"snapshotsToggle": "Project snapshots",
-		"snapshotsHint": "After a successful setup the orb is saved as a snapshot; later orbs boot from it and skip setup (resume still runs and the repo moves to the latest base commit). One lineage is reused for at most 72 hours.",
+		"snapshotsHint": "An orb with setup done is saved as a snapshot; later orbs boot from it and skip setup (resume still runs and the repo moves to the latest base commit). A background build orb keeps the snapshot in step with the base branch; if the control plane has prebuilds turned off, this project's orbs create it after their first successful setup instead. One lineage is reused for at most 72 hours.",
 		"warmOrbs": "Warm orbs",
 		"warmHint": "Orbs started ahead of time with setup already done; new threads claim one and skip the boot wait. How many orbs can be warm at once across all projects is set by the control plane's pool.max_total (2 by default); extra requests wait their turn. Every warm orb stays resident and uses memory.",
 		"warmDec": "Fewer warm orbs",
 		"warmInc": "More warm orbs",
 		"snapshots": "Project snapshots",
 		"snapshotsOff": "Project snapshots are off for this project: every new orb runs setup from the base image.",
-		"snapshotsEmpty": "No snapshots yet. One is created after this project's first successful orb setup.",
+		"snapshotsEmpty": "No snapshots yet. While the project gets new threads, one is built in the background on the base branch (with prebuilds turned off on the control plane, this project's first successful orb setup creates it).",
 		"col": {
 			"type": "Type",
 			"state": "State",
@@ -6999,6 +6999,7 @@
 		},
 		"reason": {
 			"config_changed": "Project config changed",
+			"setup_changed": "Setup files changed or base rewound",
 			"expired": "Older than 72 hours",
 			"image_missing": "Image missing",
 			"refresh_failed": "Refresh failed",
@@ -7018,7 +7019,32 @@
 			"pending": "No warm orb yet: one may be starting, or the project doesn't qualify right now (no new thread in 72 hours, provider offline, global limit reached, or within 1 hour of a failed setup).",
 			"warming": "Warming: booting and running setup",
 			"idle": "Ready to claim: the next new thread uses it",
-			"claimed": "Claimed by a thread, refreshing"
+			"claimed": "Claimed by a thread, refreshing",
+			"prebuild": "Prebuild: a background build orb running setup for the project snapshot; threads can't claim it"
+		},
+		"prebuild": {
+			"title": "Prebuilds",
+			"hint": "When the base branch moves, the control plane builds the snapshot ahead of time on a build orb not tied to any thread: compatible commits build incrementally on the old snapshot, and setup-related changes rebuild from the base image.",
+			"badge": "Prebuild",
+			"state": {
+				"idle": "Idle",
+				"waiting": "Waiting",
+				"building": "Building",
+				"backoff": "Backing off"
+			},
+			"stateHint": {
+				"idle": "Nothing to do",
+				"waiting": "The base moved or there is no snapshot yet; the build starts once pushes settle and the minimum interval since the last build has passed",
+				"building": "A build orb is making the new snapshot",
+				"backoff": "The last build of this commit failed; retries after the backoff or once the base moves again"
+			},
+			"col": {
+				"target": "Target commit",
+				"next": "Next build",
+				"error": "Last error"
+			},
+			"soon": "soon",
+			"nextAt": "next build {{when}}"
 		},
 		"warm": "Warm",
 		"docker": "Docker",

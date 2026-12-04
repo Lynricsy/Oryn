@@ -648,6 +648,11 @@ func (s *Service) runPhase(l *orbLink) {
 			// 没有线程在等的池 orb：setup 失败就回收（项目退避 1 小时），不进 ready
 			return
 		}
+		if derefStr(orb.PoolState) == PoolPrebuild {
+			// 构建 orb（M35）：setup 失败就回收，目标提交进入失败退避，不进 ready
+			s.failPrebuild(ctx, orb.ID, fmt.Sprint(detail["setupError"]))
+			return
+		}
 	}
 	if s.afterSetupSnapshot(ctx, l, orb, res, pristine, claimed, hash) && l.ctl.Err() != nil {
 		// 提交快照期间容器被暂停或停机、link 断开：由新 link 重跑本阶段（完成标记已在，不会再次发布）。
@@ -708,6 +713,9 @@ func (s *Service) runPhase(l *orbLink) {
 			return
 		}
 	}
+	// M35：构建 orb 进 ready 即构建结束，按项目预热台数转为 idle 池 orb（D2），否则随后回收
+	prebuild := derefStr(orb.PoolState) == PoolPrebuild
+	keep := prebuild && s.prebuildKeep(ctx, orb)
 	_, ready, _ := s.transitionThen(ctx, l.orbID, phase, StateReady, detail, func(t *txn) error {
 		var err error
 		switch derefStr(t.orb.PoolState) {
@@ -715,9 +723,19 @@ func (s *Service) runPhase(l *orbLink) {
 			_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: new(PoolIdle), ID: t.orb.ID, Seen: PoolWarming})
 		case PoolClaimed:
 			_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: nil, ID: t.orb.ID, Seen: PoolClaimed})
+		case PoolPrebuild:
+			if keep {
+				_, err = t.q.SetOrbPoolState(t.ctx, db.SetOrbPoolStateParams{PoolState: new(PoolIdle), ID: t.orb.ID, Seen: PoolPrebuild})
+			}
 		}
 		return err
 	})
+	if ready && prebuild {
+		s.endPrebuild(ctx, l.orbID, "构建结束但没有发布快照（原因见 orb 事件）")
+		if !keep {
+			s.retirePoolOrb(ctx, l.orbID, PoolPrebuild, "prebuild_done")
+		}
+	}
 	if ready && tracked {
 		// 复查到进 ready 之间同意又被撤回：WithdrawEnvKeys 那时看到的不是 ready，不会动它；这里按最新的同意再查一次
 		if cur, err := s.Get(ctx, l.orbID); err == nil && cur.State == StateReady {

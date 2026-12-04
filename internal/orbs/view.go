@@ -70,9 +70,9 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 	case !errors.Is(err, sql.ErrNoRows):
 		return apigen.Orb{}, err
 	}
-	// 预热池状态：retiring 不对外暴露（只给出 warming / idle / claimed）
+	// 预热池状态：retiring 不对外暴露（只给出 warming / idle / claimed / prebuild）
 	switch ps := derefStr(o.PoolState); ps {
-	case PoolWarming, PoolIdle, PoolClaimed:
+	case PoolWarming, PoolIdle, PoolClaimed, PoolPrebuild:
 		v.Pool = new(apigen.OrbPoolState(ps))
 	}
 	// GitHub 账号（M15）：orb 的身份槽位已连接且可用时给出，与有没有项目、项目是否绑定无关（同 OrbSetup 下发凭据的条件）；

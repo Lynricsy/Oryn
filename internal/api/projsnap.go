@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -39,7 +40,8 @@ func (s *Server) projectExists(w http.ResponseWriter, r *http.Request, id string
 	return true
 }
 
-// ListProjectSnapshots 实现 GET /api/v1/projects/{id}/snapshots：按 createdAt 倒序，含 building / ready / retired。
+// ListProjectSnapshots 实现 GET /api/v1/projects/{id}/snapshots：按 createdAt 倒序，含 building / ready / retired；
+// 另附各键的后台预构建状态（M35）。
 func (s *Server) ListProjectSnapshots(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	if !s.projectExists(w, r, id) {
 		return
@@ -49,9 +51,31 @@ func (s *Server) ListProjectSnapshots(w http.ResponseWriter, r *http.Request, id
 		writeErr(w, r, err)
 		return
 	}
-	out := apigen.ProjectSnapshotList{Snapshots: make([]apigen.ProjectSnapshot, 0, len(rows))}
+	pbs, err := s.Store.Q.ListProjectPrebuildsByProject(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	out := apigen.ProjectSnapshotList{
+		Snapshots: make([]apigen.ProjectSnapshot, 0, len(rows)),
+		Prebuilds: make([]apigen.ProjectPrebuild, 0, len(pbs)),
+	}
+	readyCommit := map[[2]string]string{} // (provider, 类型) → 就绪快照的提交
 	for _, row := range rows {
 		out.Snapshots = append(out.Snapshots, projectSnapshotJSON(row.ProjectSnapshot, row.ProviderName))
+		if row.ProjectSnapshot.State == orbs.SnapshotReady {
+			readyCommit[[2]string{row.ProjectSnapshot.ProviderID, row.ProjectSnapshot.Type}] = row.ProjectSnapshot.BaseCommit
+		}
+	}
+	var cfg config.Prebuild
+	if s.Orbs != nil && s.Orbs.Service != nil {
+		cfg = s.Orbs.Service.SnapshotConfig().Prebuild
+	}
+	now := time.Now().UnixMilli()
+	for _, pb := range pbs {
+		v := orbs.PrebuildStatus(pb.ProjectPrebuild, readyCommit[[2]string{pb.ProjectPrebuild.ProviderID, pb.ProjectPrebuild.Type}], cfg, now)
+		v.ProviderName = &pb.ProviderName
+		out.Prebuilds = append(out.Prebuilds, v)
 	}
 	WriteJSON(w, http.StatusOK, out)
 }

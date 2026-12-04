@@ -10,7 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestProjectTodosMigration 覆盖 0087：Down 删表、Up 重建；origin 的 CHECK；删项目级联删待办、删线程只把 thread_id 置空；
+// TestProjectTodosMigration 覆盖 0088：Down 删表、Up 重建；origin 的 CHECK；删项目级联删待办、删线程只把 thread_id 置空；
 // ListProjectTodos 的顺序（未完成按 position 在前，已完成按 done_at 倒序在后）。
 func TestProjectTodosMigration(t *testing.T) {
 	ctx := context.Background()
@@ -22,7 +22,7 @@ func TestProjectTodosMigration(t *testing.T) {
 	}
 	tableCount := `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'project_todos'`
 
-	downTo(ctx, t, p, 86)
+	downTo(ctx, t, p, 87)
 	assert.Zero(t, queryInt(ctx, t, s, tableCount), "Down 删掉表")
 	_, err := p.Up(ctx)
 	require.NoError(t, err)

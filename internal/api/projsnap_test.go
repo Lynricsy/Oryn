@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,22 @@ func TestProjectSnapshotsAPI(t *testing.T) {
 	small := mk("small", true, 10)
 	large := mk("large", true, 20)
 	building := mk("small", false, 30)
+	// 预构建状态（M35）：small 的基线就是就绪快照的提交 → idle；large 基线已前进、刚观察到 → waiting；
+	// xlarge 的目标提交构建失败、在退避中 → backoff
+	now := time.Now().UnixMilli()
+	observe := func(typ, sha string) {
+		require.NoError(t, e.st.Q.ObserveProjectPrebuildTarget(ctx, db.ObserveProjectPrebuildTargetParams{
+			ProjectID: p.ID, ProviderID: provID, Type: typ, TargetSha: sha, SeenAt: now,
+		}))
+	}
+	observe("small", "abc1234def")
+	observe("large", "fedcba9876")
+	observe("xlarge", "0123456789")
+	require.NoError(t, e.st.Q.StartProjectPrebuild(ctx, db.StartProjectPrebuildParams{
+		ProjectID: p.ID, ProviderID: provID, Type: "xlarge", StartedAt: now, StartedSha: new("0123456789"), OrbID: new("orb_x"),
+	}))
+	_, err := e.st.Q.EndProjectPrebuild(ctx, db.EndProjectPrebuildParams{Failed: true, BackoffUntil: new(now + 3_600_000), LastError: new("setup 失败"), OrbID: new("orb_x")})
+	require.NoError(t, err)
 
 	assert.Equal(t, 404, e.do("GET", "/api/v1/projects/prj_nope/snapshots", c, nil).status)
 	assert.Equal(t, 404, e.do("DELETE", "/api/v1/projects/prj_nope/snapshots", c, nil).status)
@@ -79,6 +96,18 @@ func TestProjectSnapshotsAPI(t *testing.T) {
 	assert.Equal(t, "local", *list.Snapshots[2].ProviderName)
 	assert.Equal(t, "abc1234def", *list.Snapshots[2].BaseCommit)
 	assert.EqualValues(t, 42, *list.Snapshots[2].SizeBytes)
+	require.Len(t, list.Prebuilds, 3)
+	pb := map[string]apigen.ProjectPrebuild{}
+	for _, v := range list.Prebuilds {
+		pb[v.Type] = v
+	}
+	assert.Equal(t, apigen.ProjectPrebuildStateIdle, pb["small"].State)
+	assert.Equal(t, "local", *pb["small"].ProviderName)
+	assert.Equal(t, apigen.ProjectPrebuildStateWaiting, pb["large"].State)
+	assert.Equal(t, "fedcba9876", *pb["large"].TargetCommit)
+	assert.Equal(t, apigen.ProjectPrebuildStateBackoff, pb["xlarge"].State)
+	assert.EqualValues(t, now+3_600_000, *pb["xlarge"].NextAt)
+	assert.Equal(t, "setup 失败", *pb["xlarge"].LastError)
 
 	// 按类型清除：退役该类型的 ready，并作废同类型在建的（manual，S-P2-2）
 	require.Equal(t, 204, e.do("DELETE", "/api/v1/projects/"+p.ID+"/snapshots?type=small", c, nil).status)

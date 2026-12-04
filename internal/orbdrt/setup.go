@@ -25,6 +25,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitident"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/setupinputs"
 )
 
 const (
@@ -427,15 +428,13 @@ func hasCheckout(dir string) bool {
 	return err == nil
 }
 
-// setupInputFiles 是决定 setup 产物的仓库内文件（S-P2-1）：它们在 repo.update 前后有任何变化，
-// 旧快照上的增量刷新就不可信，控制面改从基础镜像开新血统。
-var setupInputFiles = []string{".oryn/setup", ".agents/setup", ".oryn/services.yaml", ".amp/services.yaml"}
-
-// setupInputsDigest 摘要工作区里 setupInputFiles 的现状（类型、可执行位、内容或链接目标；缺失也算一种状态）。
+// setupInputsDigest 摘要工作区里 setupinputs.Files（决定 setup 产物的仓库内文件，S-P2-1）的现状（类型、可执行位、
+// 内容或链接目标；缺失也算一种状态）：它们在 repo.update 前后有任何变化，旧快照上的增量刷新就不可信，控制面改从
+// 基础镜像开新血统。
 // 看磁盘而不是提交：未提交的改动同样影响上一次 setup 跑的是什么。
 func setupInputsDigest(workdir string) [sha256.Size]byte {
 	h := sha256.New()
-	for _, rel := range setupInputFiles {
+	for _, rel := range setupinputs.Files {
 		p := filepath.Join(workdir, rel)
 		fmt.Fprintf(h, "%s\x00", rel)
 		st, err := os.Lstat(p)
@@ -530,7 +529,7 @@ func (r *Runtime) lfsPull(ctx context.Context, lg *setupLogger, workdir string, 
 // updateRepo 实现 repo.update（M11a 2.3）：fetch 基线（分支名，缺省远端 HEAD）；HEAD 不等于 fetch 到的提交时，
 // 快进（完整克隆且原 HEAD 是其祖先）用 merge --ff-only，否则 reset --hard，之后以实际 HEAD 核对（OW-2：merge
 // 退出码为 0 也可能没动，例如 HEAD 领先于基线），仍不等就 reset --hard；移动成功后删掉 setup 完成标记。
-// updated 报告 HEAD 是否真的移到了基线；setupChanged（S-P2-1）在基线不是原 HEAD 的快进、或 setupInputFiles
+// updated 报告 HEAD 是否真的移到了基线；setupChanged（S-P2-1）在基线不是原 HEAD 的快进、或 setupinputs.Files
 // 有变化时为真。fetch 或移动失败只记日志：沿用当前检出（快照里的提交），不让 orb 失败。
 func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir string, env []string, repo *apigen.LinkCtlSetupRepo) (updated, setupChanged bool) {
 	ref := "HEAD"
