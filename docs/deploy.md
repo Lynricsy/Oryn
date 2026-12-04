@@ -739,6 +739,38 @@ agent 在 orb 里有免密 sudo，所以**不支持 `--privileged`**（那等于
 
 **sysbox orb 的快照会让它重启一次。** sysbox 自己挂着容器的 overlay，Docker 在容器运行或暂停时 commit 不到上层内容（`docker info` 里 `Native Overlay Diff: false` 的宿主都是这样），所以 provider 对 sysbox 容器拍快照时，先停机，再 commit，然后重新启动。项目快照发生在 setup 之后、进入 ready 之前，用户感知不到；对 sysbox orb 做「连环境 fork」时，源 orb 会重启一次，里面运行中的进程和内层容器会被中断。
 
+### orb 热换（M37）
+
+主人或全局助手可以把一台 orb 连同其上全部线程换成同一 provider 的另一种类型（行为见 [features.md「orb 跟随线程」](features.md#orb-跟随线程)，协议见 [protocol.md「M37」](protocol.md#m37orb-热换同-provider-快照热换)）。做法是拍快照、以新类型从快照建出新 orb，所以依赖上文「项目快照」同一套驱动能力。
+
+```yaml
+# orynd.yaml（以下为默认值）
+swap: { retain_old: "24h", quiesce_timeout: "2h", probe_timeout: "5m" }
+```
+
+| 键 | 默认 | 校验 | 含义 |
+|---|---|---|---|
+| `retain_old` | `24h` | ≥ 0 | 换完之后旧 orb 冻结保留多久，期间可以回滚；到期后按无引用规则回收。`0` = 换完立即回收，此时没有回滚 |
+| `quiesce_timeout` | `2h` | ≥ 0 | 等这台 orb 上全部线程的当前回合结束的上限，超时放弃、线程留在原 orb。`0` = 不限（主人随时可以取消） |
+| `probe_timeout` | `5m` | > 0 | 新 orb 就绪后验证每个线程的会话都能续上的总时限，超时视为验证失败 |
+
+校验失败时 orynd 拒绝启动，错误以 `swap.` 开头。这一段不进「设置 → 控制面」的覆盖层，改动后重启 orynd。
+
+- **磁盘**：保留期内新旧两台 orb 各占一份完整磁盘，热换用的快照随新 orb 存活到它删除（Firecracker 的快照盘同样如此）。按每台 orb 的盘大小乘以「同时在保留期内的热换数」预留空间；空间紧时把 `retain_old` 调短或设为 `0`（放弃回滚）。
+- **规格**：新 orb 的 CPU 与内存取目标类型；磁盘大小不是类型属性，热换不扩缩盘（Firecracker 从快照建盘是快照盘的稀疏复制，大小等于来源盘）。runc 与 sysbox 类型之间可以互换；sysbox 换成 runc 后内层 Docker 的数据留在 `/var/lib/docker` 里，但不再有 dockerd。
+- **来源会被打扰一次**：sysbox 类型拍快照时会先停机再启动，Firecracker 运行中拍快照会短暂 fsfreeze。热换失败时线程留在旧 orb，但旧 orb 已经历过这一次。
+- **已实跑的范围**：Docker runc ↔ runc 在 running / paused / stopped 三种状态下快照、以另一种类型重建都已实跑通过。sysbox 与 Firecracker 的真机测试需要部署宿主（内核模块、`/dev/kvm`），尚未执行。启用这两类 provider 的热换之前，请在对应宿主上跑：
+
+  ```bash
+  # Docker 宿主：需要镜像 oryn-orb:dev；登记了 sysbox-runc 时同时覆盖 runc ↔ sysbox
+  ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run TestSwapRealDocker -v -count=1
+
+  # Firecracker 宿主：root；先 make fc-artifacts 与 deploy/firecracker/oryn-fc-net.sh up
+  sudo ORYN_TEST_FIRECRACKER=1 go test ./internal/providerrt/ -run TestSwapRealFirecracker -v -count=1
+  ```
+
+  测试失败时把结果反馈给开发方：停机来源的快照不完整、某驱动换不了规格、盘大小变了、runc ↔ sysbox 失败，各自对应 `docs/plan-m37.md` 步骤 S1 里的处理。
+
 ### orb link 的 TLS
 
 orb 与控制面之间的 link 默认是明文 HTTP，跑在宿主网桥上。开启 TLS 后，orynd 会在数据目录 `orb-tls/` 下生成一张自签 CA 和服务端证书，并另开一个 TLS 监听。新建的 orb 在 spawn 时随环境变量 `ORYN_ORB_CA_PEM` 拿到这张 CA，orbd 只信任它，不信任系统根证书。

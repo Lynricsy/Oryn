@@ -1,6 +1,6 @@
 # M37 — orb 热换（第一期：同 provider 快照热换）：实施计划
 
-> 状态：待实施。
+> 状态：已完成（S1–S8 合入，2026-12-04；S1 的 sysbox 与 Firecracker 实跑待部署宿主）。
 > 调研底稿：`agent://OrbSwapScout`（热换与闲置回收）、`agent://ThreadApiScout`（API、助手分级、前端设置页）、`agent://BrowserProfileScout`（Profile 租约）。
 > 本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。行号只作提示，动手前按符号重读；标「[待核]」的引用未逐行复核。
 > 后续：`docs/plan-m39.md`（跨 provider 热换、闲置回收与恢复）沿用本文的状态机、表结构与改绑契约，见「共享契约」一节。
@@ -499,3 +499,14 @@ swap:
 - mock：三个接口（校验同 orynd：特殊 orb / 无线程 → `swap_unsupported`、未结束 → `orb_swapping`、跨 provider、同类型、未知类型 `invalid`；取消只在 `quiesce`；回滚要求 `Orb.rollback` 未过期）；阶段按 `localStorage["oryn.mock.swap-delay"]`（默认 1500ms，`quiesce` 两倍）推进 `quiesce → snapshot → create_orb → probe → rebind`，`create_orb` 建出目标 orb（`snapshotKind = swap`），完成后线程改绑、旧 orb 冻结、新 orb 带 `rollback{until = +24h}`；回滚唤醒旧 orb、改绑回去、回收被回滚的 orb。搬迁未结束时 `prompt / follow_up / abort_and_prompt` 命令暂不应答，搬完再处理（同 S3 暂持）。夹具：主 orb 上加一个已归档线程；Docker orb 带一条 `probe_failed` 的失败搬迁（演示失败态）。
 - 对后端的依赖：`Orb.swap` 在没有未结束搬迁时带最近一次 1 小时内的失败搬迁（主线程已定，处理器接线时实现），否则前端失败态不会出现；阶段变化经 orb 推送到达（来源与目标两台，且目标 orb 的推送带 `threadIds` 才会进线程 store）；暂存的 prompt 在放出、agent 接下后才应答。
 - 测试：`components/thread/SwapOrb.test.tsx`（菜单在 runner / box / 搬迁中 / 未知阶段 / 无 orb 时置灰、失败后可用；对话框列出含已归档的全部线程、只列同 provider 类型且当前类型不可选、提交发 `POST …/swap {type:"large"}` 并关闭、应答并进索引；`SwapNotice` 各阶段的取消按钮只在 `quiesce`、未知种类 / 阶段不崩、失败文案与「再试一次…」、未知失败码、回滚入口只在 `Orb.rollback` 存在且无进行中搬迁时出现；排队条暂存态）。`bun run check`、`bun run test` 通过。
+
+### S8（文档）
+
+- 依据：实施记录 S1–S8 与代码（`internal/threads/swap.go`、`swaphold.go`、`internal/orbdrt/swapprobe.go`、`schema/openapi.yaml`、`internal/config` 的 `Swap`、`web/src/i18n/locales/zh-CN.json` 的 `orbSwap.*`），与计划原文不同处以实现为准。
+- `docs/features.md`「orb 跟随线程」：新增「更换 Orb（热换）」一段（以 orb 为单位、过程与验证、Profile / 出口覆盖 / 身份 / 公开分享的移交、搬迁期间消息暂存与命令分类、取消、失败、保留与回滚及被拒情形、影响清单、助手与 agent 的权限）。
+- `docs/protocol.md`：在 M11a 之后新增「M37：orb 热换」节：三个接口与受理校验、`OrbSwap` / `Orb.swap`（含 1 小时内的失败态）/ `Orb.rollback` / `OrbSnapshotKind = swap`、状态机各阶段（`CreateParams.SwapOp` 同事务写 `to_orb_id`、`HandOver` 移交 Profile 与 `proxy_override`、`rebind_failed`）、`StartSwaps` 与 `SetHandOver` 的装配顺序、互斥落点、暂持输入（命令分类、改绑窗口闸门、`orynHeld` / `orynHoldId` / `orynSent{seq,sha}` / `orynAcked` 的持久化格式与重启恢复规则，`startup_after` 只作记录）、ctl `swap.probe`（参数含 `timeoutSeconds`、`cwd`，结果含 `detail`，原因枚举）与特性位 `swap-probe`、`foreign_thread` 的搬迁豁免（替代快照链）、`0092_swap_ops.sql` 两张表与查询、错误码、配置。
+- `docs/deploy.md` 第 10 节：新增「orb 热换（M37）」：`swap` 配置段与 0 的含义、双份磁盘的容量提示、规格与运行时、来源被打扰一次、已实跑范围与部署宿主上待执行的两条命令。
+- 用户文档：`guide/environments/lifecycle.md` 新增「更换环境规格」（发起、搬迁过程与期间的限制、换完后的影响、取消与失败原因、回滚及被拒情形、全局助手）；`reference/cli/orb.md` 的 `error` 行补 `rebind_failed`，其余与 S7 一致；`reference/config/orynd-yaml.md` 的 swap 段与 `config.Swap` 一致，未改。
+- `README.md`：执行环境列表加「更换规格」一条。
+- 与实施记录的出入：S2 小节写的 `0091_swap_ops.sql` 实为 `0092_swap_ops.sql`（第 1 节已写明顺延），文档按 0092 写。
+- 验收：`go test ./internal/coord/ -count=1` 通过；`make check-gen` 无改动。
