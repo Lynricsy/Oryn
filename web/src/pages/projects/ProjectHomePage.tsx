@@ -1,8 +1,9 @@
 /**
- * 项目主页（M24，`/projects/<id>`）：描述与仓库行、状态条、最近线程与「提交到 <基线>」（列容器，宽时并排）、
- * 文件、README、服务。镜像不能读（没有仓库、控制面没有 git、克隆失败或进行中、空仓库）时，提交 / 文件 / README
- * 三块换成一条说明，其余照常。页头是复制链接 / 复制 clone 命令 / 项目设置三个图标钮与「新建线程」。
- * 设置在 `…/settings/<分组>`。
+ * 项目主页（M24，`/projects/<id>`）：描述与仓库行、状态条，其下仿 GitHub 仓库首页分两栏：主栏是文件与 README，
+ * 右侧栏依次是项目待办、最近线程、「提交到 <基线>」与服务。正文容器够宽（≥ 56rem）时两栏并排；窄时单栏堆叠，
+ * 顺序是待办与线程（要处理的事）、文件与 README、提交与服务。镜像不能读（没有仓库、控制面没有 git、克隆失败或
+ * 进行中、空仓库）时，主栏换成一条说明，侧栏不放提交卡，其余照常。页头是复制链接 / 复制 clone 命令 / 项目设置
+ * 三个图标钮与「新建线程」。设置在 `…/settings/<分组>`。
  */
 import type { ReactNode } from "react";
 import type { Project } from "../../api/client";
@@ -48,31 +49,44 @@ function ProjectHome({ project }: { project: Project }): ReactNode {
 				</>
 			}
 		>
-			<div data-testid="project-home" className="flex flex-col gap-3">
+			<div
+				data-testid="project-home"
+				className="@container flex flex-col gap-3"
+			>
 				<ProjectIntro project={project} />
 				<StatusStrip project={project} />
-				{/* auto-fit 折叠空轨道：只有一个子元素时占满整行，够宽时并排两列 */}
+				{/* 宽时两列：右列第一行是待办与线程，第二行（1fr 吃掉主栏多出的高度，不在两组之间留缝）是提交与服务，
+				    主栏跨两行；窄时按 DOM 顺序单栏堆叠 */}
 				<div
-					data-testid="project-home-columns"
-					className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] items-start gap-3"
+					data-testid="project-home-layout"
+					className="grid items-start gap-3 @4xl:grid-cols-[minmax(0,1fr)_20rem] @4xl:grid-rows-[auto_1fr]"
 				>
-					<TodosCard project={project} />
-					<RecentThreadsCard project={project} />
-					{readable && (
-						<RecentCommitsCard projectId={project.id} branch={branch} />
-					)}
+					<div className="flex min-w-0 flex-col gap-3 @4xl:col-start-2">
+						<TodosCard project={project} />
+						<RecentThreadsCard project={project} />
+					</div>
+					<div
+						data-testid="project-home-main"
+						className="flex min-w-0 flex-col gap-3 @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1"
+					>
+						{readable && (
+							<>
+								<FilesSection projectId={project.id} refName={branch} />
+								<ReadmeCard projectId={project.id} refName={branch} />
+							</>
+						)}
+						{status && !readable && (
+							<RepoUnavailable project={project} status={status} />
+						)}
+						{!status && <ErrorText error={repo.error} />}
+					</div>
+					<div className="flex min-w-0 flex-col gap-3 empty:hidden @4xl:col-start-2">
+						{readable && (
+							<RecentCommitsCard projectId={project.id} branch={branch} />
+						)}
+						<ServicesCard project={project} />
+					</div>
 				</div>
-				{readable && (
-					<>
-						<FilesSection projectId={project.id} refName={branch} />
-						<ReadmeCard projectId={project.id} refName={branch} />
-					</>
-				)}
-				{status && !readable && (
-					<RepoUnavailable project={project} status={status} />
-				)}
-				{!status && <ErrorText error={repo.error} />}
-				<ServicesCard project={project} />
 			</div>
 		</ProjectShell>
 	);
