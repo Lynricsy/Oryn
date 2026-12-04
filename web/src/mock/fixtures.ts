@@ -389,7 +389,9 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "工作账号",
 		revision: 3,
 		sizeBytes: 18_874_368,
-		agentSelectable: false,
+		avatarColor: "blue",
+		siteCount: 14,
+		agentSelectable: true,
 		savedAt: NOW - 12 * MIN,
 		holder: {
 			orbId: MAIN_ORB,
@@ -415,6 +417,7 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "GitHub 测试号",
 		revision: 1,
 		sizeBytes: 4_718_592,
+		siteCount: 0,
 		agentSelectable: false,
 		savedAt: NOW - 2 * 24 * HOUR,
 		holder: {
@@ -432,6 +435,7 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		name: "淘宝采购",
 		revision: 2,
 		sizeBytes: 271_581_184,
+		avatarColor: "orange",
 		agentSelectable: false,
 		savedAt: NOW - 3 * 24 * HOUR,
 		saveError: "too_large",
@@ -439,6 +443,48 @@ export const browserProfiles: Schemas["BrowserProfile"][] = [
 		updatedAt: NOW - 3 * HOUR,
 	},
 ];
+
+// ---------------------------------------------------------------- 浏览器出口代理（M36）
+
+export const BROWSER_PROXY_IDS = {
+	home: "bpx_01JD36M36000000000000HOME",
+	corp: "bpx_01JD36M36000000000000CORP",
+} as const;
+
+/** 出口代理（与 `BrowserProxy` 同形，不含凭据）：家里宽带带凭据且上次测试成功；公司出口上次测试认证失败。 */
+export const browserProxies: Schemas["BrowserProxy"][] = [
+	{
+		id: BROWSER_PROXY_IDS.home,
+		name: "家里宽带",
+		url: "socks5h://home.example.net:1080",
+		scheme: "socks5h",
+		hasCredentials: true,
+		lastTest: { at: NOW - 35 * MIN, exitIp: "203.0.113.24" },
+		createdAt: NOW - 5 * 24 * HOUR,
+		updatedAt: NOW - 35 * MIN,
+	},
+	{
+		id: BROWSER_PROXY_IDS.corp,
+		name: "公司出口",
+		url: "http://proxy.corp.example:3128",
+		scheme: "http",
+		hasCredentials: false,
+		lastTest: { at: NOW - 2 * HOUR, error: "proxy_auth_failed" },
+		createdAt: NOW - 2 * 24 * HOUR,
+		updatedAt: NOW - 2 * HOUR,
+	},
+];
+
+/**
+ * 出口代理的引用（mock 内部，Profile 上的 `proxyId` 与 orb 的临时覆盖还没进 API）：
+ * 「工作账号」绑定家里宽带，Docker 线程的 orb 也临时改用它，所以删除家里宽带回 409 并列出这两处引用方。
+ */
+export const browserProxyBindings: Record<string, string> = {
+	[BROWSER_PROFILE_IDS.work]: BROWSER_PROXY_IDS.home,
+};
+export const browserProxyOverrides: Record<string, string> = {
+	[DOCKER_ORB]: BROWSER_PROXY_IDS.home,
+};
 
 // ---------------------------------------------------------------- runner（M11b）
 
