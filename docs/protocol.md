@@ -1472,7 +1472,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - agent 列表：内置 agent（`agentcfg.BundledAgents` 的顺序：task / sonic / scout / reviewer / security-reviewer / advisor）→ omp-home `agents/*.md` frontmatter 的 `name`（按名字；与内置同名的文件在 omp 里覆盖内置定义，只列一次，`source=user`）→ `agent_avatars` 里不在前两类的遗留项（按名字）。frontmatter 解析失败或缺 `name` 的文件跳过，列入 `warnings`（`kind = invalid_agent`）。**设置**头像只允许内置 agent 或当前 `agents/*.md` 里的名字（否则 400 `invalid_request`），清除总是允许（幂等）；头像校验同 `putAgentIdentity`。
 - 模型目录：控制面用 `coordinator.omp_path` 运行 `omp models --json --kind all`（`internal/modelcat`），缓存键 = 渲染后的 `models.yml` 与 `config.yml` 加 Core 版本，每次请求都重算，所以写配置的接口不通知目录；`refresh=true` 强制重跑。运行失败时返回上一份结果（`stale: true`，失败原因进 `warnings`）；从未成功过或没有配置 omp → 503 `catalog_unavailable`。
 - `CreateThreadRequest.role?`：非空时首批命令在 prompt 之前先发 `oryn_select_model{role, startup:true}`（给了 `thinkingLevel` 时放在同一帧，不单独发 `set_thinking_level`；会话已被 `plan.defaultOnStartup` 带进计划模式时 Core 只把 role 记作进入前基线，退出计划模式时切到它）；去首尾空白后超 128 字节或含控制字符 → 400。
-- `CreateThreadRequest.planMode?`：为真时首批命令在 prompt 之前发 `set_plan_mode{enabled:true}`（排在 `oryn_select_model` 之后，该 role 成为退出计划模式时的基线），首条提示词即第一个计划轮。网页首页输入框把 `/plan <任务>` 解析成 `planMode: true` 加去掉命令的提示词（选全局助手时不解析）。
+- `CreateThreadRequest.planMode?`：为真时首批命令在 prompt 之前发 `set_plan_mode{enabled:true}`（排在 `oryn_select_model` 之后，该 role 成为退出计划模式时的基线）。首条 prompt 等 Core 应答成功且 `enabled: true` 才下发，首条任务一定是计划轮；被拒绝（失败应答或 `enabled: false`）时不发 prompt、清除首批命令记录（带投递标签的按 error 结算），并向线程广播 `notice{level:"error", source:"oryn", code:"plan_mode_refused"}`，网页据此收回「发送中」气泡、把任务放回输入框。「未送达」时 `set_plan_mode` 连同其后的命令留到下次就绪重发。网页首页输入框把 `/plan <任务>` 解析成 `planMode: true` 加去掉命令的提示词（选全局助手时不解析）。
 
 ## M10：统计分析
 

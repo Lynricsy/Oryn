@@ -605,6 +605,64 @@ describe("pending prompt", () => {
 	});
 });
 
+describe("计划模式开场被拒绝", () => {
+	const T = "T-plan-refused";
+	afterEach(() => {
+		vi.restoreAllMocks();
+		pendingPromptStore.setState({ prompts: {} });
+	});
+
+	function renderEmpty() {
+		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+			4000,
+		);
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		client.setQueryData(qk.agentIdentity, {});
+		client.setQueryData(qk.userIdentity, {});
+		client.setQueryData(qk.gitIdentity, {});
+		render(
+			<QueryClientProvider client={client}>
+				<TranscriptContext.Provider value={{ ...ctx, threadId: T }}>
+					<Transcript items={[]} />
+				</TranscriptContext.Provider>
+			</QueryClientProvider>,
+		);
+	}
+
+	const notice = (detail: JsonRecord) => ({
+		key: "n1",
+		afterSeq: 0,
+		kind: "notice" as const,
+		level: "error" as const,
+		text: "Could not start in plan mode",
+		detail,
+		ts: 1,
+	});
+
+	it("收到 plan_mode_refused：收回建线程时的「发送中」气泡，任务放回输入框", () => {
+		addPendingPrompt(T, "重构登录模块");
+		getThreadStore(T).setState({
+			notices: [notice({ type: "notice", code: "plan_mode_refused" })],
+		});
+		renderEmpty();
+		expect(pendingPromptStore.getState().prompts[T]).toBeUndefined();
+		expect(getThreadStore(T).getState().editorText?.text).toBe("重构登录模块");
+	});
+
+	it("其它 error notice 不动气泡", () => {
+		addPendingPrompt(T, "重构登录模块");
+		getThreadStore(T).setState({
+			notices: [notice({ type: "notice", code: "other" })],
+		});
+		renderEmpty();
+		expect(pendingPromptStore.getState().prompts[T]).toHaveLength(1);
+	});
+});
+
 describe("助手头像闪烁", () => {
 	const items: TranscriptItem[] = [
 		user(1),

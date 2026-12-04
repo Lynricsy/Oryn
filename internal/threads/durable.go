@@ -137,8 +137,19 @@ func undelivered(env omprpc.Envelope) bool {
 }
 
 // queueStartupLocked 排入首批命令；批里的 prompt（没有 prompt 时是最后一条，如认领备用对话时只改模型）收到 agent 的
-// 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。调用方持有 t.mu。
+// 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。
+// 计划模式开场（Create 的 PlanMode）：set_plan_mode 之后的命令先不排，等 Core 确认进入计划模式再排（见 queuePlanGateLocked）。
+// 调用方持有 t.mu。
 func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
+	for i, f := range frames {
+		if typ, _, ok := frameHeader(f); ok && typ == "set_plan_mode" && hasPromptFrame(frames[i+1:]) {
+			for _, g := range frames[:i] {
+				s.queueStartupFrameLocked(t, g, false, false)
+			}
+			s.queuePlanGateLocked(t, f, frames[i+1:], false)
+			return
+		}
+	}
 	last := len(frames) - 1
 	for i, f := range frames {
 		if typ, _, ok := frameHeader(f); ok && typ == "prompt" {
@@ -148,6 +159,56 @@ func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 	for i, f := range frames {
 		s.queueStartupFrameLocked(t, f, false, i == last)
 	}
+}
+
+// planRefusedNotice 是计划模式开场被 Core 拒绝时广播的 notice 的 code：客户端据此收回「发送中」的首条任务、放回输入框。
+const planRefusedNotice = "plan_mode_refused"
+
+// queuePlanGateLocked 排入计划模式开场的 set_plan_mode{enabled:true}；rest 是其后的首批命令（含首条 prompt）。
+// Core 应答成功且 enabled 为真才排 rest：首条任务一定在计划模式里执行，不会因开启失败落到普通模式直接动手。
+// 被拒绝（应答失败或 enabled 为假）时不发 prompt：清除持久化记录、带标签的按 error 结算，并向线程广播 error notice；
+// rest 里不是 prompt 的命令（set_session_name）照常排。「未送达」时连同 rest 原样重排。调用方持有 t.mu。
+func (s *Service) queuePlanGateLocked(t *thread, f json.RawMessage, rest []json.RawMessage, hold bool) {
+	p := &pendingCmd{cmdType: "set_plan_mode"}
+	p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+		if undelivered(env) {
+			s.queuePlanGateLocked(t, f, rest, true)
+			return
+		}
+		reason := env.ErrorText()
+		if env.OK() {
+			var st struct {
+				Enabled bool `json:"enabled"`
+			}
+			if json.Unmarshal(data, &st) == nil && st.Enabled {
+				s.queueStartupLocked(t, rest)
+				return
+			}
+			reason = "plan mode stayed off"
+		}
+		s.refusePlanStartLocked(t, rest, reason)
+	}
+	s.queueStartupCmdLocked(t, f, p, hold)
+}
+
+// refusePlanStartLocked 结束被拒绝的计划模式开场：首条 prompt 不发，其余首批命令照常排。调用方持有 t.mu。
+func (s *Service) refusePlanStartLocked(t *thread, rest []json.RawMessage, reason string) {
+	slog.Warn("threads: 计划模式开场被拒绝，首条提示词未发送", "thread", t.id, "reason", reason)
+	if err := s.st.Q.SetThreadStartupFrames(context.Background(), db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id}); err != nil {
+		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
+	}
+	msg := "Could not start in plan mode (" + reason + "), so the first prompt was not sent."
+	for _, g := range rest {
+		if typ, _, ok := frameHeader(g); ok && typ == "prompt" {
+			if tag, _ := takeTag(g); tag != "" {
+				s.failTagged(t.id, &pendingCmd{cmdType: typ, tag: tag}, msg)
+			}
+			continue
+		}
+		s.queueStartupFrameLocked(t, g, false, false)
+	}
+	notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": msg, "source": "oryn", "code": planRefusedNotice})
+	s.out().Frame(t.id, notice)
 }
 
 // queueStartupFrameLocked 排入一条首批命令；hold 为真时只进队列、不立即写流（「未送达」后的重排：
@@ -189,6 +250,11 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 		}
 		return
 	}
+	s.queueStartupCmdLocked(t, frame, p, hold)
+}
+
+// queueStartupCmdLocked 登记首批命令的未决记录并下发或排队；hold 见 queueStartupFrameLocked。调用方持有 t.mu。
+func (s *Service) queueStartupCmdLocked(t *thread, frame json.RawMessage, p *pendingCmd, hold bool) {
 	// 每次排队用新 id：frame 本身不带 id（SetID 只作用于副本）
 	if hold {
 		line, err := omprpc.SetID(append([]byte(nil), frame...), s.newCmdID())
