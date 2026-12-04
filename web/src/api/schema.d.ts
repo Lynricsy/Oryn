@@ -1448,6 +1448,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+         * @description 受理后后台执行：等全部线程当前回合结束（期间新消息暂持，搬迁结束后下发）→ 拍快照 → 以新类型从快照建 orb → 探测会话 → 改绑线程；
+         *     旧 orb 冻结并保留 `swap.retain_old` 供回滚。进度见 `Orb.swap`（来源与目标两台 orb 都会推送变化）。
+         *     错误：特殊 orb（runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程或有非 work 线程 → 400 `swap_unsupported`；
+         *     `provider` 与来源不同 → 400 `swap_cross_provider`；`type` 与当前相同 → 400 `swap_same_type`；`type` 不在 provider 的类型里 → 400 `invalid`；
+         *     有线程的 fork 尚未完成 → 409 `swap_fork_pending`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["swapOrb"];
+        /**
+         * 取消这台 orb 上未结束的搬迁（M37）
+         * @description 只在 `stage = quiesce`（`cancellable = true`）时接受；暂持的消息按原顺序回到原 orb 下发。
+         *     已过 `quiesce` 或没有未结束的搬迁 → 409 `swap_not_cancellable`。
+         */
+        delete: operations["cancelOrbSwap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/swap/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 回滚一次已完成的热换：线程搬回保留的旧 orb（M37）
+         * @description `id` 是热换的目标 orb（即 `Orb.rollback` 存在的那台）。新建一条 `kind = rollback` 的搬迁，阶段同热换但不拍快照、唤醒保留的旧 orb；
+         *     完成后被回滚掉的 orb 立即回收。新 orb 上的磁盘改动会丢失；换完后在新 orb 上有过新回合的，探测失败（`errorCode = probe_failed`）。
+         *     没有可回滚的热换（旧 orb 已回收或保留期已过）→ 409 `swap_no_rollback`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["rollbackOrbSwap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/metrics": {
         parameters: {
             query?: never;
@@ -7229,6 +7284,9 @@ export interface components {
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
              *     `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
+             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+             *     `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，目标 provider 与来源不同）、`swap_same_type`（400）、
+             *     `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
              */
             code: string;
             message: string;
@@ -10555,7 +10613,7 @@ export interface components {
             coordinator?: boolean;
             /** @description 预热池状态（M11a）；不是池 orb 时省略 */
             pool?: components["schemas"]["OrbPoolState"];
-            /** @description `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照 */
+            /** @description `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照，`swap` = 热换（M37）的快照 */
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             /** @description 该 orb 的类型声明了 `docker` 特性（M11a，orb 内可用 Docker） */
             nestedDocker?: boolean;
@@ -10576,6 +10634,67 @@ export interface components {
             box?: boolean;
             /** @description M30：agent 沙箱（由创建它的线程管理）；为 false 时省略 */
             sandbox?: boolean;
+            /** @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时省略 */
+            swap?: components["schemas"]["OrbSwap"];
+            /** @description M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略 */
+            rollback?: components["schemas"]["OrbRollback"];
+        };
+        /** @description `swp_<ulid>`（M37 orb 搬迁） */
+        SwapOpId: string;
+        /**
+         * @description 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
+         *     M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+         * @enum {string}
+         */
+        OrbSwapKind: "snapshot" | "rollback";
+        /**
+         * @description 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
+         *     `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
+         *     终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+         * @enum {string}
+         */
+        OrbSwapStage: "quiesce" | "snapshot" | "create_orb" | "probe" | "rebind" | "done" | "failed" | "cancelled";
+        OrbSwapRequest: {
+            /** @description 目标 orb 类型（来源 provider 的 `orbTypes` 之一，且不同于当前类型） */
+            type: string;
+            /** @description 目标 provider；省略 = 来源的 provider。M37 只接受与来源相同的值（否则 400 `swap_cross_provider`） */
+            provider?: components["schemas"]["ProviderId"];
+        };
+        /** @description 一次 orb 搬迁（M37 热换 / 回滚；M39 增加跨 provider 与恢复） */
+        OrbSwap: {
+            id: components["schemas"]["SwapOpId"];
+            kind: components["schemas"]["OrbSwapKind"];
+            stage: components["schemas"]["OrbSwapStage"];
+            /** @description 被换下的 orb（`rollback` 为被回滚掉的那台） */
+            fromOrbId: components["schemas"]["OrbId"];
+            /** @description 目标 orb；`snapshot` 在 `create_orb` 阶段建出之前省略 */
+            toOrbId?: components["schemas"]["OrbId"];
+            targetProvider: components["schemas"]["ProviderId"];
+            /** @description 目标 orb 类型 */
+            targetType: string;
+            /** @description 受理时这台 orb 上的线程（含已归档的），即一起搬迁的线程 */
+            threadIds: components["schemas"]["ThreadId"][];
+            /** @description 当前可以取消（`stage = quiesce`） */
+            cancellable: boolean;
+            /**
+             * @description `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
+             *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）
+             */
+            errorCode?: string;
+            /** @description 失败详情 */
+            error?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            finishedAt?: components["schemas"]["TimestampMs"];
+            /** @description `stage = done` 时旧 orb 保留到此刻（供回滚）；不保留时省略 */
+            retainUntil?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 可回滚的已完成热换（M37） */
+        OrbRollback: {
+            /** @description 保留的旧 orb */
+            fromOrbId: components["schemas"]["OrbId"];
+            /** @description 保留期截止；之后旧 orb 被回收、不能再回滚 */
+            until: components["schemas"]["TimestampMs"];
         };
         /**
          * @description `orb` = provider 创建的 orb；`runner` = runner 的常驻 orb（M11b）
@@ -10622,8 +10741,11 @@ export interface components {
          * @enum {string}
          */
         OrbPoolState: "warming" | "idle" | "claimed" | "prebuild";
-        /** @enum {string} */
-        OrbSnapshotKind: "project" | "fork";
+        /**
+         * @description `project` = 项目快照；`fork` = 连环境 fork 的快照；`swap` = 热换（M37）的快照
+         * @enum {string}
+         */
+        OrbSnapshotKind: "project" | "fork" | "swap";
         OrbSetupRunList: {
             runs: components["schemas"]["OrbSetupRun"][];
         };
@@ -16991,6 +17113,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Orb"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    swapOrb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbSwapRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理（`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelOrbSwap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消（`stage = cancelled`） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rollbackOrbSwap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理（`kind = rollback`、`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
                 };
             };
             default: components["responses"]["Error"];

@@ -171,9 +171,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
 		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners")
-	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService")
+	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService", "cancelOrbSwap")
 	set("orbs", opWrite, opPolicy{Guard: guardOrb, Timeout: 90 * time.Second}, "startOrbService", "restartOrbService")
-	set("orbs", opConfirm, orb, "deleteOrb")
+	// M37 热换 / 回滚会重启服务、重开浏览器，回滚还会丢掉新 orb 上的改动
+	set("orbs", opConfirm, orb, "deleteOrb", "swapOrb", "rollbackOrbSwap")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")
 	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner")
 

@@ -2826,6 +2826,7 @@ func (e OrbServiceStatus) Valid() bool {
 const (
 	OrbSnapshotKindFork    OrbSnapshotKind = "fork"
 	OrbSnapshotKindProject OrbSnapshotKind = "project"
+	OrbSnapshotKindSwap    OrbSnapshotKind = "swap"
 )
 
 // Valid indicates whether the value is a known member of the OrbSnapshotKind enum.
@@ -2834,6 +2835,8 @@ func (e OrbSnapshotKind) Valid() bool {
 	case OrbSnapshotKindFork:
 		return true
 	case OrbSnapshotKindProject:
+		return true
+	case OrbSnapshotKindSwap:
 		return true
 	default:
 		return false
@@ -2888,6 +2891,60 @@ func (e OrbState) Valid() bool {
 	case OrbStateStopping:
 		return true
 	case OrbStateWaking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbSwapKind.
+const (
+	OrbSwapKindRollback OrbSwapKind = "rollback"
+	OrbSwapKindSnapshot OrbSwapKind = "snapshot"
+)
+
+// Valid indicates whether the value is a known member of the OrbSwapKind enum.
+func (e OrbSwapKind) Valid() bool {
+	switch e {
+	case OrbSwapKindRollback:
+		return true
+	case OrbSwapKindSnapshot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbSwapStage.
+const (
+	OrbSwapStageCancelled OrbSwapStage = "cancelled"
+	OrbSwapStageCreateOrb OrbSwapStage = "create_orb"
+	OrbSwapStageDone      OrbSwapStage = "done"
+	OrbSwapStageFailed    OrbSwapStage = "failed"
+	OrbSwapStageProbe     OrbSwapStage = "probe"
+	OrbSwapStageQuiesce   OrbSwapStage = "quiesce"
+	OrbSwapStageRebind    OrbSwapStage = "rebind"
+	OrbSwapStageSnapshot  OrbSwapStage = "snapshot"
+)
+
+// Valid indicates whether the value is a known member of the OrbSwapStage enum.
+func (e OrbSwapStage) Valid() bool {
+	switch e {
+	case OrbSwapStageCancelled:
+		return true
+	case OrbSwapStageCreateOrb:
+		return true
+	case OrbSwapStageDone:
+		return true
+	case OrbSwapStageFailed:
+		return true
+	case OrbSwapStageProbe:
+		return true
+	case OrbSwapStageQuiesce:
+		return true
+	case OrbSwapStageRebind:
+		return true
+	case OrbSwapStageSnapshot:
 		return true
 	default:
 		return false
@@ -7244,6 +7301,9 @@ type Error struct {
 	// Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
 	// M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
 	// `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
+	// M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+	// `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，目标 provider 与来源不同）、`swap_same_type`（400）、
+	// `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
@@ -10348,13 +10408,16 @@ type Orb struct {
 	ProviderID   ProviderID `json:"providerId"`
 	ProviderName *string    `json:"providerName,omitempty"`
 
+	// Rollback M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略
+	Rollback *OrbRollback `json:"rollback,omitempty"`
+
 	// Sandbox M30：agent 沙箱（由创建它的线程管理）；为 false 时省略
 	Sandbox *bool `json:"sandbox,omitempty"`
 
 	// Services orbd 上报的受管服务（控制面镜像，M4）；orb 已删除时省略
 	Services []OrbService `json:"services,omitempty"`
 
-	// SnapshotKind `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照
+	// SnapshotKind `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照，`swap` = 热换（M37）的快照
 	SnapshotKind *OrbSnapshotKind `json:"snapshotKind,omitempty"`
 
 	// SnapshotOf 由哪个快照创建
@@ -10365,8 +10428,11 @@ type Orb struct {
 
 	// StateChangedAt UTC 毫秒时间戳
 	StateChangedAt TimestampMs `json:"stateChangedAt"`
-	ThreadIds      []ThreadID  `json:"threadIds"`
-	Type           string      `json:"type"`
+
+	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时省略
+	Swap      *OrbSwap   `json:"swap,omitempty"`
+	ThreadIds []ThreadID `json:"threadIds"`
+	Type      string     `json:"type"`
 }
 
 // OrbAttachmentEnsureRequest 仅 orbd 本机 API 使用（`POST /attachments/ensure`，经 `fs` 流），不经 REST 暴露
@@ -10809,6 +10875,15 @@ type OrbPortalPublic struct {
 	ExpiresAt TimestampMs `json:"expiresAt"`
 }
 
+// OrbRollback 可回滚的已完成热换（M37）
+type OrbRollback struct {
+	// FromOrbID 保留的旧 orb
+	FromOrbID OrbID `json:"fromOrbId"`
+
+	// Until 保留期截止；之后旧 orb 被回收、不能再回滚
+	Until TimestampMs `json:"until"`
+}
+
 // OrbSandboxExecRequest M30：沙箱 orbd 本机路由 `POST /sandbox/exec` 的请求体（只在精简模式注册）
 type OrbSandboxExecRequest struct {
 	Command string `json:"command"`
@@ -10985,7 +11060,7 @@ type OrbSetupStats struct {
 	SlowRuns int `json:"slowRuns"`
 }
 
-// OrbSnapshotKind defines model for OrbSnapshotKind.
+// OrbSnapshotKind `project` = 项目快照；`fork` = 连环境 fork 的快照；`swap` = 热换（M37）的快照
 type OrbSnapshotKind string
 
 // OrbStat defines model for OrbStat.
@@ -11046,6 +11121,76 @@ type OrbStats struct {
 	Total OrbStat     `json:"total"`
 	Tz    string      `json:"tz"`
 }
+
+// OrbSwap 一次 orb 搬迁（M37 热换 / 回滚；M39 增加跨 provider 与恢复）
+type OrbSwap struct {
+	// Cancellable 当前可以取消（`stage = quiesce`）
+	Cancellable bool `json:"cancellable"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// Error 失败详情
+	Error *string `json:"error,omitempty"`
+
+	// ErrorCode `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
+	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）
+	ErrorCode *string `json:"errorCode,omitempty"`
+
+	// FinishedAt UTC 毫秒时间戳
+	FinishedAt *TimestampMs `json:"finishedAt,omitempty"`
+
+	// FromOrbID 被换下的 orb（`rollback` 为被回滚掉的那台）
+	FromOrbID OrbID `json:"fromOrbId"`
+
+	// ID `swp_<ulid>`（M37 orb 搬迁）
+	ID SwapOpID `json:"id"`
+
+	// Kind 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
+	// M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+	Kind OrbSwapKind `json:"kind"`
+
+	// RetainUntil `stage = done` 时旧 orb 保留到此刻（供回滚）；不保留时省略
+	RetainUntil *TimestampMs `json:"retainUntil,omitempty"`
+
+	// Stage 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
+	// `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
+	// 终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+	Stage OrbSwapStage `json:"stage"`
+
+	// TargetProvider `prov_<ulid>`
+	TargetProvider ProviderID `json:"targetProvider"`
+
+	// TargetType 目标 orb 类型
+	TargetType string `json:"targetType"`
+
+	// ThreadIds 受理时这台 orb 上的线程（含已归档的），即一起搬迁的线程
+	ThreadIds []ThreadID `json:"threadIds"`
+
+	// ToOrbID 目标 orb；`snapshot` 在 `create_orb` 阶段建出之前省略
+	ToOrbID *OrbID `json:"toOrbId,omitempty"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+}
+
+// OrbSwapKind 搬迁种类（M37）：`snapshot` = 同 provider 快照热换；`rollback` = 回滚到保留的旧 orb。
+// M39 会追加 `transfer`（跨 provider 导出导入）与 `restore`（从归档恢复）；客户端应容忍未知值。
+type OrbSwapKind string
+
+// OrbSwapRequest defines model for OrbSwapRequest.
+type OrbSwapRequest struct {
+	// Provider 目标 provider；省略 = 来源的 provider。M37 只接受与来源相同的值（否则 400 `swap_cross_provider`）
+	Provider *ProviderID `json:"provider,omitempty"`
+
+	// Type 目标 orb 类型（来源 provider 的 `orbTypes` 之一，且不同于当前类型）
+	Type string `json:"type"`
+}
+
+// OrbSwapStage 搬迁阶段（M37）：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）→
+// `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；
+// 终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`；客户端应容忍未知值。
+type OrbSwapStage string
 
 // OrbSyncBundle defines model for OrbSyncBundle.
 type OrbSyncBundle struct {
@@ -12466,7 +12611,9 @@ type ProviderOrbSummary struct {
 	ProjectName *string    `json:"projectName,omitempty"`
 
 	// Sandbox M30：agent 沙箱
-	Sandbox      *bool            `json:"sandbox,omitempty"`
+	Sandbox *bool `json:"sandbox,omitempty"`
+
+	// SnapshotKind `project` = 项目快照；`fork` = 连环境 fork 的快照；`swap` = 热换（M37）的快照
 	SnapshotKind *OrbSnapshotKind `json:"snapshotKind,omitempty"`
 
 	// State orb 状态机（计划 E 节）
@@ -14065,6 +14212,9 @@ type StatsRetention struct {
 	// UsageMs 用量 / 工具调用 / 回合事实行
 	UsageMs int64 `json:"usageMs"`
 }
+
+// SwapOpID `swp_<ulid>`（M37 orb 搬迁）
+type SwapOpID = string
 
 // TelegramChannelConfig defines model for TelegramChannelConfig.
 type TelegramChannelConfig struct {
@@ -16794,6 +16944,9 @@ type PauseOrbJSONRequestBody = OrbPauseRequest
 
 // SetOrbPortalShareJSONRequestBody defines body for SetOrbPortalShare for application/json ContentType.
 type SetOrbPortalShareJSONRequestBody = PortalShareRequest
+
+// SwapOrbJSONRequestBody defines body for SwapOrb for application/json ContentType.
+type SwapOrbJSONRequestBody = OrbSwapRequest
 
 // PrepareOrbSyncJSONRequestBody defines body for PrepareOrbSync for application/json ContentType.
 type PrepareOrbSyncJSONRequestBody = OrbSyncPrepareRequest
@@ -20346,6 +20499,15 @@ type ServerInterface interface {
 	// GetOrbSetupRunLog 一次 setup / resume 运行的输出（末尾至多 256KiB）
 	// (GET /api/v1/orbs/{id}/setup-runs/{runId}/log)
 	GetOrbSetupRunLog(w http.ResponseWriter, r *http.Request, id OrbIDPath, runID SetupRunID)
+	// CancelOrbSwap 取消这台 orb 上未结束的搬迁（M37）
+	// (DELETE /api/v1/orbs/{id}/swap)
+	CancelOrbSwap(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	// SwapOrb 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+	// (POST /api/v1/orbs/{id}/swap)
+	SwapOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
+	// RollbackOrbSwap 回滚一次已完成的热换：线程搬回保留的旧 orb（M37）
+	// (POST /api/v1/orbs/{id}/swap/rollback)
+	RollbackOrbSwap(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// GetOrbSyncBundle 下载 `prepareOrbSync` 打出的 bundle（保留 10 分钟；过期 404 `sync_bundle_gone`）
 	// (GET /api/v1/orbs/{id}/sync/bundle)
 	GetOrbSyncBundle(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbSyncBundleParams)
@@ -22341,6 +22503,24 @@ func (_ Unimplemented) ListOrbSetupRuns(w http.ResponseWriter, r *http.Request, 
 // GetOrbSetupRunLog 一次 setup / resume 运行的输出（末尾至多 256KiB）
 // (GET /api/v1/orbs/{id}/setup-runs/{runId}/log)
 func (_ Unimplemented) GetOrbSetupRunLog(w http.ResponseWriter, r *http.Request, id OrbIDPath, runID SetupRunID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelOrbSwap 取消这台 orb 上未结束的搬迁（M37）
+// (DELETE /api/v1/orbs/{id}/swap)
+func (_ Unimplemented) CancelOrbSwap(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SwapOrb 热换 orb：把这台 orb 连同其上全部线程换成同一 provider 的另一种类型（M37）
+// (POST /api/v1/orbs/{id}/swap)
+func (_ Unimplemented) SwapOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RollbackOrbSwap 回滚一次已完成的热换：线程搬回保留的旧 orb（M37）
+// (POST /api/v1/orbs/{id}/swap/rollback)
+func (_ Unimplemented) RollbackOrbSwap(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -30296,6 +30476,84 @@ func (siw *ServerInterfaceWrapper) GetOrbSetupRunLog(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// CancelOrbSwap operation middleware
+func (siw *ServerInterfaceWrapper) CancelOrbSwap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelOrbSwap(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SwapOrb operation middleware
+func (siw *ServerInterfaceWrapper) SwapOrb(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SwapOrb(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RollbackOrbSwap operation middleware
+func (siw *ServerInterfaceWrapper) RollbackOrbSwap(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RollbackOrbSwap(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOrbSyncBundle operation middleware
 func (siw *ServerInterfaceWrapper) GetOrbSyncBundle(w http.ResponseWriter, r *http.Request) {
 
@@ -36737,6 +36995,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/resume", wrapper.ResumeOrb)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/orbs/{id}/swap", wrapper.CancelOrbSwap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/swap", wrapper.SwapOrb)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/swap/rollback", wrapper.RollbackOrbSwap)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orbs/{id}/metrics", wrapper.GetOrbMetrics)

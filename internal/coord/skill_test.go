@@ -14,7 +14,7 @@ func TestSkillFiles(t *testing.T) {
 	files := buildSkillFiles()
 	allowed := AllowedAPIOps()
 	require.Len(t, files, 1+len(apiDomains)+len(allowed)+len(skillNativeDomain))
-	assert.Len(t, allowed, 300)
+	assert.Len(t, allowed, 303)
 	assert.Len(t, skillNativeDomain, 23)
 
 	skill := string(files[skillDir+"SKILL.md"])
