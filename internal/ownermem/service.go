@@ -44,6 +44,9 @@ type Service struct {
 	gates   map[string]*sourceGate
 	// afterDueCheck（仅测试）在写入通过最后一次资格检查之后调用
 	afterDueCheck func(threadID string)
+	// botMu 保护 botBanks：同一进程里已创建并配置过的专职 Bot 私有 bank（见 ensureBotBank）
+	botMu    sync.Mutex
+	botBanks map[string]bool
 }
 
 // New 构造服务。

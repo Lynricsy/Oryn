@@ -50,6 +50,8 @@ type fakeHS struct {
 	factPatches []map[string]any
 	recallHits  []map[string]any  // 非空时 recall 直接返回它们
 	contents    map[string]string // 主题 id -> 内容（默认「内容:<名称>」）
+	// bots：专职 Bot 私有 bank（`oryn-bot-*`）的请求，按 bank id 分开记录（见 bot_test.go）
+	bots map[string]*fakeBotBank
 }
 
 // retainedDocs 返回第 i 次 retain 请求涉及的 document id（去重，保持顺序）。
@@ -90,6 +92,10 @@ func (f *fakeHS) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	w.Header().Set("Content-Type", "application/json")
+	if bank, ok := strings.CutPrefix(r.URL.Path, "/v1/default/banks/"+ownermem.BotBankPrefix); ok {
+		f.serveBot(w, r, ownermem.BotBankPrefix+strings.SplitN(bank, "/", 2)[0], body)
+		return
+	}
 	switch {
 	case r.Method == http.MethodPut && r.URL.Path == root:
 		f.puts++
