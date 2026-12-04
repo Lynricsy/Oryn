@@ -204,18 +204,21 @@ func (s *Service) reconcileOne(ctx context.Context, sb db.Sandbox, now time.Time
 		return false
 	}
 
-	// 级联：归属线程与 owner orb
-	t, err := s.st.Q.GetThread(ctx, sb.OwnerThreadID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		destroy(ReasonThreadDeleted)
-		return false
-	case err != nil:
-		slog.Warn("sandboxes: 读取归属线程失败", "sandbox", sb.ID, "err", err)
-		return false
-	case t.ArchivedAt != nil:
-		destroy(ReasonThreadArchived)
-		return false
+	// 级联：归属线程与 owner orb。验收沙箱不属于任何线程，只随 owner orb 离场。
+	probe := sb.Purpose == PurposeRestoreCheck
+	if !probe {
+		t, err := s.st.Q.GetThread(ctx, sb.OwnerThreadID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			destroy(ReasonThreadDeleted)
+			return false
+		case err != nil:
+			slog.Warn("sandboxes: 读取归属线程失败", "sandbox", sb.ID, "err", err)
+			return false
+		case t.ArchivedAt != nil:
+			destroy(ReasonThreadArchived)
+			return false
+		}
 	}
 	owner, err := s.st.Q.GetOrb(ctx, sb.OwnerOrbID)
 	switch {
@@ -252,7 +255,8 @@ func (s *Service) reconcileOne(ctx context.Context, sb db.Sandbox, now time.Time
 		destroy(ReasonLost)
 		return false
 	}
-	return !s.isBusy(sb.ID) && nowMs-sb.LastActiveAt >= sb.IdleSec*1000
+	// 验收沙箱不按空闲回收：导入大归档时它没有 exec / cp 记活动，期限只看硬寿命与 TTL。
+	return !probe && !s.isBusy(sb.ID) && nowMs-sb.LastActiveAt >= sb.IdleSec*1000
 }
 
 // probeIdle 对空闲到期的沙箱并发探测（至多 probeConcurrency 台在途），整个阶段共用 Config.ProbeTimeout 期限；到期未应答的

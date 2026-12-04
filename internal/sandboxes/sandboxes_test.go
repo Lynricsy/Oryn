@@ -40,6 +40,8 @@ type fakeOrbs struct {
 	// onCreate 在建出沙箱 orb 之后调用（默认：立即 ready、在线、带 sandbox 与 fs-tar 特性）。
 	onCreate func(orbID string)
 	netErr   error
+	// created 是每次 Create 收到的参数（核对验收沙箱零凭据）。
+	created []orbs.CreateParams
 }
 
 func (f *fakeOrbs) rec(s string) {
@@ -71,6 +73,7 @@ func (f *fakeOrbs) Create(ctx context.Context, p orbs.CreateParams) (db.Orb, err
 	}
 	f.rec("create:" + p.Provider + "/" + p.Type + "/" + p.SandboxNetwork)
 	f.mu.Lock()
+	f.created = append(f.created, p)
 	hook := f.onCreate
 	f.mu.Unlock()
 	if hook != nil {

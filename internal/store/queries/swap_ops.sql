@@ -3,10 +3,10 @@
 -- recovery loop or an unknown future stage never gets overwritten.
 
 -- name: CreateSwapOp :exec
-INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type,
+INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, snapshot_id, archive_id, target_provider, target_type,
                       requested_by, created_at, updated_at)
-VALUES (@id, @kind, @stage, sqlc.narg(from_orb_id), sqlc.narg(to_orb_id), sqlc.narg(snapshot_id), @target_provider,
-        @target_type, @requested_by, @now, @now);
+VALUES (@id, @kind, @stage, sqlc.narg(from_orb_id), sqlc.narg(to_orb_id), sqlc.narg(snapshot_id), sqlc.narg(archive_id),
+        @target_provider, @target_type, @requested_by, @now, @now);
 
 -- name: AddSwapOpThread :exec
 INSERT INTO swap_op_threads (op_id, thread_id) VALUES (@op_id, @thread_id) ON CONFLICT DO NOTHING;
@@ -31,6 +31,10 @@ WHERE id = @id AND stage = @from_stage AND finished_at IS NULL;
 -- Records the target orb (written in the orb's own insert transaction, orbs.CreateParams.SwapOp).
 -- name: SetSwapOpToOrb :execrows
 UPDATE swap_ops SET to_orb_id = CAST(@to_orb_id AS TEXT), updated_at = @now WHERE id = @id AND finished_at IS NULL;
+
+-- Records the archive of a transfer (written once its export finished; restore sets it at creation).
+-- name: SetSwapOpArchive :execrows
+UPDATE swap_ops SET archive_id = CAST(@archive_id AS TEXT), updated_at = @now WHERE id = @id AND finished_at IS NULL;
 
 -- Ends a move in a terminal stage (done | failed | cancelled) from @from_stage; cancel passes 'quiesce'.
 -- name: FinishSwapOp :execrows

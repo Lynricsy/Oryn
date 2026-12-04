@@ -3,6 +3,9 @@
 // 沙箱是一台 orbs.sandbox_network 非空的特殊 orb（精简模式 orbd，link 经 provider 中继），sandboxes 行记归属、
 // 回收期限与当前网络模式。权限主体是 link 认证的 owner orb：别的 orb 看不到也碰不到它的沙箱；owner_thread_id 只做
 // 归因与级联（线程归档 / 删除即销毁）。owner orb 内的调用经 `sandbox` 流到达 OnStream，一条流一次调用。
+//
+// M39 另有控制面直接建的验收沙箱（purpose = restore_check，CreateProbe / DestroyProbe）：删盘前在里面恢复工作区归档
+// 并比对。它不属于任何线程，owner orb 里的 agent 看不到也碰不到；回收只看硬寿命、TTL 与 owner orb 离场。
 package sandboxes
 
 import (
@@ -61,6 +64,14 @@ const (
 	ReasonLost           = "lost"
 	ReasonCreateFailed   = "create_failed"
 	ReasonCreateTimeout  = "create_timeout"
+	// ReasonProbeDone 是验收沙箱用完后由控制面销毁（DestroyProbe）。
+	ReasonProbeDone = "restore_check_done"
+)
+
+// 用途（sandboxes.purpose）。
+const (
+	PurposeAgent        = "agent"
+	PurposeRestoreCheck = "restore_check"
 )
 
 // 行状态。
@@ -91,6 +102,8 @@ const (
 	createPoll = 500 * time.Millisecond
 	// eventBuffer 是 orb 事件队列的容量；满了就丢（对账兜底）。
 	eventBuffer = 256
+	// probeMaxLifetime 是验收沙箱的硬寿命（不超过 sandbox.max_lifetime）；比对异常卡住时由回收器兜底。
+	probeMaxLifetime = 2 * time.Hour
 )
 
 // Error 是带错误码的业务错误。
@@ -188,8 +201,9 @@ func New(cfg Config, st *store.Store, o Orbs) *Service {
 
 func (s *Service) now() time.Time { return s.cfg.Now() }
 
+// changed 通知线程名下的沙箱有变化；验收沙箱没有归属线程，不通知。
 func (s *Service) changed(threadID string) {
-	if s.cfg.Changed != nil {
+	if s.cfg.Changed != nil && threadID != "" {
 		s.cfg.Changed(threadID)
 	}
 }
@@ -235,6 +249,57 @@ func (s *Service) Destroy(ctx context.Context, id string) error {
 		return err
 	}
 	return s.destroy(ctx, sb, ReasonOwner)
+}
+
+// ProbeParams 是验收沙箱的参数。
+type ProbeParams struct {
+	OwnerOrbID string // 被回收的 orb；只用于归属、选 provider 与 owner_orb_gone 级联
+	Backend    string // 空 = 默认（sandbox.default_backend，再退到另一个）
+}
+
+// CreateProbe 由控制面建一台删盘前验收用的沙箱（purpose = restore_check）并等它就绪：network = none、零凭据
+// （与 agent 沙箱同一条 orbs.Create 路径，不带项目、GitHub 身份与自动化标记）、不属于任何线程。计入 max_total，
+// 不计 max_per_orb；硬寿命取 probeMaxLifetime。ctx 结束或就绪失败时已建出的沙箱随即销毁。
+func (s *Service) CreateProbe(ctx context.Context, p ProbeParams) (db.Sandbox, error) {
+	if !s.cfg.Sandbox.Enabled {
+		return db.Sandbox{}, errf(CodeDisabled, "sandboxes are disabled on this Oryn server")
+	}
+	if p.Backend != "" && p.Backend != backendDocker && p.Backend != backendKVM {
+		return db.Sandbox{}, errf(CodeInvalid, "backend must be docker or kvm")
+	}
+	owner, err := s.st.Q.GetOrb(ctx, p.OwnerOrbID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Sandbox{}, errf(CodeInvalid, "orb %s not found", p.OwnerOrbID)
+	}
+	if err != nil {
+		return db.Sandbox{}, err
+	}
+	lifetime := min(s.cfg.Sandbox.MaxLifetime.D(), probeMaxLifetime)
+	sb, err := s.start(ctx, owner, startSpec{
+		purpose: PurposeRestoreCheck, network: orbs.SandboxNetNone, backend: p.Backend, idle: lifetime, lifetime: lifetime,
+	})
+	if err != nil {
+		return db.Sandbox{}, err
+	}
+	if _, err := s.awaitReady(ctx, sb); err != nil {
+		if derr := s.destroy(context.WithoutCancel(ctx), sb, ReasonProbeDone); derr != nil {
+			slog.Warn("sandboxes: 销毁未就绪的验收沙箱失败，对账兜底", "sandbox", sb.ID, "err", derr)
+		}
+		return db.Sandbox{}, err
+	}
+	return s.st.Q.GetSandbox(ctx, sb.ID)
+}
+
+// DestroyProbe 销毁 CreateProbe 建的验收沙箱；已结束的直接成功，agent 沙箱一律报不存在。
+func (s *Service) DestroyProbe(ctx context.Context, id string) error {
+	sb, err := s.st.Q.GetSandbox(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && sb.Purpose != PurposeRestoreCheck) {
+		return errf(CodeNotFound, "restore-check sandbox %s not found", id)
+	}
+	if err != nil {
+		return err
+	}
+	return s.destroy(ctx, sb, ReasonProbeDone)
 }
 
 // destroy 把在用的沙箱置为 destroying 并删除它的 orb；行在 orb 到达 deleted 时由事件或对账置为 destroyed。
@@ -309,10 +374,11 @@ func (s *Service) caller(ctx context.Context, linkOrbID, threadID string) (db.Or
 	return o, nil
 }
 
-// own 定位 owner orb 自己的沙箱；别的 orb 的沙箱一律报不存在（不暴露是否存在）。needReady 时还要求 ready 且 link 在线。
+// own 定位 owner orb 自己的沙箱；别的 orb 的沙箱与控制面的验收沙箱一律报不存在（不暴露是否存在）。needReady 时还要求
+// ready 且 link 在线。
 func (s *Service) own(ctx context.Context, linkOrbID, id string, needReady bool) (db.Sandbox, error) {
 	sb, err := s.st.Q.GetSandbox(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && sb.OwnerOrbID != linkOrbID) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (sb.OwnerOrbID != linkOrbID || sb.Purpose != PurposeAgent)) {
 		return db.Sandbox{}, errf(CodeNotFound, "sandbox %s not found", id)
 	}
 	if err != nil {
