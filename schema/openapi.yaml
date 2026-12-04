@@ -2989,22 +2989,24 @@ paths:
     get:
       tags: [settings]
       operationId: getAssistantIdentity
-      summary: 全局助手身份（原始值）
+      summary: 全局助手（主 Bot）身份（原始值）
       description: |
-        返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
-        尚未初始化所有者 → `{}`。
+        M37：读主 Bot。返回的是原始值：名字、头像各自省略 = 跟随全局 agent 身份，回落由客户端做（名字与头像分别回落）。
+        头衔与 persona 没有回落。
       responses:
         '200':
           description: 当前设置（都省略 = 完全跟随 agent 身份）
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AgentIdentity' }
+              schema: { $ref: '#/components/schemas/AssistantIdentity' }
         default: { $ref: '#/components/responses/Error' }
     put:
       tags: [settings]
       operationId: putAssistantIdentity
-      summary: 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
-      description: 校验同 `putAgentIdentity`（400 `invalid_request`、413 `too_large`、尚未初始化所有者 → 409 `conflict`）。
+      summary: 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
+      description: |
+        名字与头像校验同 `putAgentIdentity`；`title` ≤80 个字符、不含控制字符；`persona` ≤30000 个字符（超过 → 413 `too_large`），
+        只允许换行与制表符这两种控制字符。其它非法值 → 400 `invalid_request`。写入后向全部私有连接广播 `assistant.identity.changed`。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -3013,13 +3015,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AgentIdentity' }
+            schema: { $ref: '#/components/schemas/AssistantIdentity' }
       responses:
         '200':
           description: 写入后的设置（原始值）
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AgentIdentity' }
+              schema: { $ref: '#/components/schemas/AssistantIdentity' }
         default: { $ref: '#/components/responses/Error' }
 
   /api/v1/settings/assistant:
@@ -11149,6 +11151,30 @@ components:
           type: string
           maxLength: 131072
           description: '`data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略'
+    AssistantIdentity:
+      type: object
+      description: M37：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+      properties:
+        name:
+          type: string
+          maxLength: 40
+          description: 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略
+        title:
+          type: string
+          maxLength: 80
+          description: 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略
+        persona:
+          type: string
+          maxLength: 30000
+          description: persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+        avatarIcon:
+          type: string
+          maxLength: 64
+          description: 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略
+        avatarImage:
+          type: string
+          maxLength: 131072
+          description: '`data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略'
     RoleIdentity:
       type: object
       required: [role, inCycle]
@@ -16593,6 +16619,7 @@ components:
         - $ref: '#/components/schemas/WsServerSchedulesChanged'
         - $ref: '#/components/schemas/WsServerGitHubChanged'
         - $ref: '#/components/schemas/WsServerSshChanged'
+        - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerBoxesChanged'
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
@@ -16630,6 +16657,7 @@ components:
           schedules.changed: '#/components/schemas/WsServerSchedulesChanged'
           github.changed: '#/components/schemas/WsServerGitHubChanged'
           ssh.changed: '#/components/schemas/WsServerSshChanged'
+          assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           boxes.changed: '#/components/schemas/WsServerBoxesChanged'
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
@@ -16907,6 +16935,12 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [ssh.changed], x-enum-varnames: [WsServerSshChangedTypeSshChanged] }
+    WsServerAssistantIdentityChanged:
+      type: object
+      description: M37：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+      required: [type]
+      properties:
+        type: { type: string, enum: [assistant.identity.changed], x-enum-varnames: [WsServerAssistantIdentityChangedTypeAssistantIdentityChanged] }
     WsServerBoxesChanged:
       type: object
       description: M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次

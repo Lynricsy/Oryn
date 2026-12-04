@@ -3,31 +3,17 @@ package api
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"net/http"
-	"regexp"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/glyph"
+	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/identity"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// owner 表上有三组身份列：全局 agent（名字 + 头像）、全局助手（名字 + 头像，原始值，回落由客户端做）、
-// 用户（只有头像）。三组的校验与 handler 流程相同，各自只提供读写那组列的查询。
-
-const (
-	// maxAvatarIconBytes / maxAvatarImageBytes 是头像两个字段的上限（图片按整个 data URL 计）。
-	maxAvatarIconBytes  = 64
-	maxAvatarImageBytes = 128 << 10
-	// maxIdentityNameRunes 是身份显示名去首尾空白后的字符上限。
-	maxIdentityNameRunes = 40
-)
-
-var avatarDataURL = regexp.MustCompile(`^data:image/(png|webp|jpeg);base64,`)
+// 身份有三组：owner 表上的全局 agent（名字 + 头像）与用户（只有头像），以及主 Bot（M37：全局助手的名字、头衔、
+// persona、头像，原始值，回落由客户端做）。校验都在 internal/identity。
 
 // saveAvatar 把规范化后的头像写入某一组列，返回受影响行数（0 = 尚无所有者）。
 type saveAvatar func(ctx context.Context, icon, image *string) (int64, error)
@@ -50,19 +36,48 @@ func (s *Server) PutAgentIdentity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GetAssistantIdentity 返回全局助手身份的原始值（省略的字段 = 跟随 agent 身份，由客户端回落）。
+// GetAssistantIdentity 返回全局助手（主 Bot，M37）身份的原始值（名字、头像省略 = 跟随 agent 身份，由客户端回落）。
 func (s *Server) GetAssistantIdentity(w http.ResponseWriter, r *http.Request) {
-	row, err := s.Store.Q.GetOwnerAssistantIdentity(r.Context())
-	writeIdentity(w, r, row.AssistantName, row.AssistantAvatarIcon, row.AssistantAvatarImage, err)
+	if s.Bots == nil {
+		WriteError(w, http.StatusNotImplemented, "not_implemented", "Bot 服务未启用")
+		return
+	}
+	b, err := s.Bots.Service.Primary(r.Context())
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, assistantIdentityJSON(bots.Profile(b)))
 }
 
-// PutAssistantIdentity 整体替换全局助手身份，规则同 PutAgentIdentity（清除 = 改为跟随 agent 身份）。
+// PutAssistantIdentity 整体替换主 Bot 的身份（省略的字段即清除）；写入后广播 assistant.identity.changed。
 func (s *Server) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
-	putIdentity(w, r, func(ctx context.Context, name, icon, image *string) (int64, error) {
-		return s.Store.Q.SetOwnerAssistantIdentity(ctx, db.SetOwnerAssistantIdentityParams{
-			AssistantName: name, AssistantAvatarIcon: icon, AssistantAvatarImage: image,
-		})
-	})
+	if s.Bots == nil {
+		WriteError(w, http.StatusNotImplemented, "not_implemented", "Bot 服务未启用")
+		return
+	}
+	var req apigen.AssistantIdentity
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage}
+	if req.Persona != nil {
+		p.Persona = *req.Persona
+	}
+	out, err := s.Bots.Service.SetPrimaryIdentity(r.Context(), p)
+	if err != nil {
+		writeErr(w, r, identityErr(err))
+		return
+	}
+	WriteJSON(w, http.StatusOK, assistantIdentityJSON(out))
+}
+
+func assistantIdentityJSON(p identity.Profile) apigen.AssistantIdentity {
+	out := apigen.AssistantIdentity{Name: nonEmpty(p.Name), Title: nonEmpty(p.Title), AvatarIcon: nonEmpty(p.AvatarIcon), AvatarImage: nonEmpty(p.AvatarImage)}
+	if p.Persona != "" {
+		out.Persona = &p.Persona
+	}
+	return out
 }
 
 // GetUserIdentity 返回用户头像；尚未初始化所有者时视为默认。
@@ -164,45 +179,26 @@ func savedOwner(w http.ResponseWriter, r *http.Request, n int64, err error) bool
 	return true
 }
 
-// validIdentityName 去首尾空白；空 → nil；含控制字符或超过 40 个字符 → invalid_request。
-func validIdentityName(p *string) (*string, error) {
-	if p == nil {
-		return nil, nil
+// identityErr 把 identity 的校验错误映射为 HTTP 错误（too_large → 413，其余 400）。
+func identityErr(err error) error {
+	var ie *identity.Error
+	if !errors.As(err, &ie) {
+		return err
 	}
-	v := strings.TrimSpace(*p)
-	if v == "" {
-		return nil, nil
+	if ie.Code == identity.CodeTooLarge {
+		return &statusError{http.StatusRequestEntityTooLarge, ie.Code, ie.Message}
 	}
-	if utf8.RuneCountInString(v) > maxIdentityNameRunes || strings.IndexFunc(v, unicode.IsControl) >= 0 {
-		return nil, errInvalid("name 须是 1–40 个字符且不含控制字符")
-	}
-	return &v, nil
+	return errInvalid(ie.Message)
 }
 
-// validAvatar 校验并规范化头像两个字段：空串视为省略；两者互斥；图标须是单个字形；
-// 图片须是 png / webp / jpeg 的 base64 data URL 且整串不超过 128KiB。
+// validIdentityName 见 identity.Name。
+func validIdentityName(p *string) (*string, error) {
+	v, err := identity.Name(p)
+	return v, identityErr(err)
+}
+
+// validAvatar 见 identity.Avatar。
 func validAvatar(iconIn, imageIn *string) (icon, image *string, err error) {
-	if iconIn != nil {
-		if v := strings.TrimSpace(*iconIn); v != "" {
-			icon = &v
-		}
-	}
-	image = nonEmpty(imageIn)
-	switch {
-	case icon != nil && image != nil:
-		return nil, nil, errInvalid("avatarIcon 与 avatarImage 至多给一个")
-	case icon != nil && !glyph.Single(*icon, maxAvatarIconBytes):
-		return nil, nil, errInvalid("avatarIcon 须是单个字形（≤64 字节）")
-	case image != nil && len(*image) > maxAvatarImageBytes:
-		return nil, nil, &statusError{http.StatusRequestEntityTooLarge, "too_large", "avatarImage 超过 128KiB"}
-	case image != nil:
-		prefix := avatarDataURL.FindString(*image)
-		if prefix == "" {
-			return nil, nil, errInvalid("avatarImage 须是 data:image/(png|webp|jpeg);base64, 开头的 data URL")
-		}
-		if _, err := base64.StdEncoding.DecodeString((*image)[len(prefix):]); err != nil {
-			return nil, nil, errInvalid("avatarImage 的 base64 无效")
-		}
-	}
-	return icon, image, nil
+	icon, image, err = identity.Avatar(iconIn, imageIn)
+	return icon, image, identityErr(err)
 }

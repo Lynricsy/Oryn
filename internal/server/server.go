@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts/sample"
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
@@ -155,6 +156,8 @@ type Server struct {
 	Sandboxes *sandboxes.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
+	// Bots 是 M37 的 Bot（主 Bot 即全局助手）
+	Bots *bots.Service
 	// Memory 是 M16 的内置 Hindsight 记忆（连接设置、状态与 .env 生成）。
 	Memory *memory.Service
 	// OwnerMemory 是 M17 全局助手的主人记忆（bank `oryn-owner`，连接与 key 与 Memory 共用）。
@@ -282,6 +285,12 @@ func (s *Server) init(ctx context.Context) error {
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
 		if s.Hub != nil {
 			s.Hub.ProjectTodosChanged(id)
+		}
+	}}, s.Store)
+	// M37：主 Bot 的身份；s.Hub 在后面才构造，回调晚绑定
+	s.Bots = bots.New(bots.Config{IdentityChanged: func() {
+		if s.Hub != nil {
+			s.Hub.AssistantIdentityChanged()
 		}
 	}}, s.Store)
 	// M23：box。须在 ctl 方法登记（box.call 与 ssh.call 同处）之前构造，并在 orb 服务接受 link 之前注册闸门；
@@ -669,6 +678,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
+	s.API.Bots = &api.BotsDeps{Service: s.Bots}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}

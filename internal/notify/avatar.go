@@ -70,20 +70,20 @@ func (r *avatarResolver) thread(ctx context.Context, id string) *db.Thread {
 	return &row
 }
 
-// assistantAvatar 读取全局助手自己的头像设置（不跟随默认 Agent 身份，与客户端 AssistantMark 一致）：
+// assistantAvatar 读取全局助手（主 Bot，M37）自己的头像设置（不跟随默认 Agent 身份，与客户端 AssistantMark 一致）：
 // 自定义图片只下发 8 位摘要 hash，由移动端按需拉取并缓存；自定义字形直接随载荷下发并附 hash；
 // 均未设置时 icon 与 hash 皆空，客户端显示默认 sparkle 标记。
 func (r *avatarResolver) assistantAvatar(ctx context.Context) *apigen.NotificationAvatar {
 	if !r.assistantOK {
 		r.assistantOK = true
 		av := &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
-		if row, err := r.s.st.Q.GetOwnerAssistantIdentity(ctx); err == nil {
+		if b, err := r.s.st.Q.GetPrimaryBot(ctx); err == nil {
 			switch {
-			case row.AssistantAvatarImage != nil && *row.AssistantAvatarImage != "":
-				av.Hash = new(avatarDigest("image", *row.AssistantAvatarImage))
-			case row.AssistantAvatarIcon != nil && *row.AssistantAvatarIcon != "":
-				av.Icon = new(*row.AssistantAvatarIcon)
-				av.Hash = new(avatarDigest("icon", *row.AssistantAvatarIcon))
+			case b.AvatarImage != nil && *b.AvatarImage != "":
+				av.Hash = new(avatarDigest("image", *b.AvatarImage))
+			case b.AvatarIcon != nil && *b.AvatarIcon != "":
+				av.Icon = new(*b.AvatarIcon)
+				av.Hash = new(avatarDigest("icon", *b.AvatarIcon))
 			}
 		}
 		r.assistant = av

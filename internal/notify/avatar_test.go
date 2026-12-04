@@ -107,11 +107,7 @@ func TestNotificationAvatarResolution(t *testing.T) {
 	assert.Equal(t, apigen.NotificationAvatarKindAssistant, byURL["/settings/assistant"].Avatar.Kind)
 
 	// 全局助手设置字形头像 → icon + hash 随通知与推送下发
-	_, err = f.st.Q.SetOwnerAssistantIdentity(f.ctx, db.SetOwnerAssistantIdentityParams{
-		AssistantName:       new("酒狐"),
-		AssistantAvatarIcon: new("🦊"),
-	})
-	require.NoError(t, err)
+	require.NoError(t, f.st.Q.UpdateBotIdentity(f.ctx, db.UpdateBotIdentityParams{ID: "bot_primary", Name: new("酒狐"), AvatarIcon: new("🦊")}))
 	f.clock.Advance(time.Second)
 	f.done(assistantMain)
 	notes := f.out.Notes()
@@ -126,11 +122,7 @@ func TestNotificationAvatarResolution(t *testing.T) {
 
 	// 全局助手改为图片头像 → icon 为空、hash 变化且推送载荷不内联大图
 	imgDataURL := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-	_, err = f.st.Q.SetOwnerAssistantIdentity(f.ctx, db.SetOwnerAssistantIdentityParams{
-		AssistantName:        new("酒狐"),
-		AssistantAvatarImage: &imgDataURL,
-	})
-	require.NoError(t, err)
+	require.NoError(t, f.st.Q.UpdateBotIdentity(f.ctx, db.UpdateBotIdentityParams{ID: "bot_primary", Name: new("酒狐"), AvatarImage: &imgDataURL}))
 	f.clock.Advance(time.Second)
 	f.done(assistantChat)
 	rawRows := f.notifications()

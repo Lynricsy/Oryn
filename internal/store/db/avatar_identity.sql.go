@@ -55,31 +55,12 @@ type GetOwnerAgentIdentityRow struct {
 	AgentAvatarImage *string `json:"agentAvatarImage"`
 }
 
-// Identities (owner-level): agent name + avatar on assistant turns, assistant identity, user avatar on user turns,
-// and per-role avatars for omp roles.
+// Identities (owner-level): agent name + avatar on assistant turns, user avatar on user turns,
+// and per-role avatars for omp roles. The global assistant identity lives on the primary bot (M37, bots.sql).
 func (q *Queries) GetOwnerAgentIdentity(ctx context.Context) (GetOwnerAgentIdentityRow, error) {
 	row := q.db.QueryRowContext(ctx, getOwnerAgentIdentity)
 	var i GetOwnerAgentIdentityRow
 	err := row.Scan(&i.AgentName, &i.AgentAvatarIcon, &i.AgentAvatarImage)
-	return i, err
-}
-
-const getOwnerAssistantIdentity = `-- name: GetOwnerAssistantIdentity :one
-
-SELECT assistant_name, assistant_avatar_icon, assistant_avatar_image FROM owner WHERE id = 1
-`
-
-type GetOwnerAssistantIdentityRow struct {
-	AssistantName        *string `json:"assistantName"`
-	AssistantAvatarIcon  *string `json:"assistantAvatarIcon"`
-	AssistantAvatarImage *string `json:"assistantAvatarImage"`
-}
-
-// Global assistant identity: raw values; NULL name / avatar = follow the agent identity (resolved by clients).
-func (q *Queries) GetOwnerAssistantIdentity(ctx context.Context) (GetOwnerAssistantIdentityRow, error) {
-	row := q.db.QueryRowContext(ctx, getOwnerAssistantIdentity)
-	var i GetOwnerAssistantIdentityRow
-	err := row.Scan(&i.AssistantName, &i.AssistantAvatarIcon, &i.AssistantAvatarImage)
 	return i, err
 }
 
@@ -240,26 +221,6 @@ type SetOwnerAgentIdentityParams struct {
 
 func (q *Queries) SetOwnerAgentIdentity(ctx context.Context, arg SetOwnerAgentIdentityParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setOwnerAgentIdentity, arg.AgentName, arg.AgentAvatarIcon, arg.AgentAvatarImage)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const setOwnerAssistantIdentity = `-- name: SetOwnerAssistantIdentity :execrows
-UPDATE owner SET assistant_name = ?1, assistant_avatar_icon = ?2,
-    assistant_avatar_image = ?3
-WHERE id = 1
-`
-
-type SetOwnerAssistantIdentityParams struct {
-	AssistantName        *string `json:"assistantName"`
-	AssistantAvatarIcon  *string `json:"assistantAvatarIcon"`
-	AssistantAvatarImage *string `json:"assistantAvatarImage"`
-}
-
-func (q *Queries) SetOwnerAssistantIdentity(ctx context.Context, arg SetOwnerAssistantIdentityParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setOwnerAssistantIdentity, arg.AssistantName, arg.AssistantAvatarIcon, arg.AssistantAvatarImage)
 	if err != nil {
 		return 0, err
 	}

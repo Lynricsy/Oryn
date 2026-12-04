@@ -598,10 +598,10 @@ func (s *Service) threadTitle(ctx context.Context, th apigen.Thread) string {
 	return ""
 }
 
-// assistantName 是主线通知的标题：全局助手身份的名字；未设置时跟随 agent 身份（与客户端的回落一致），都没有则为 Assistant。
+// assistantName 是主线通知的标题：主 Bot（M37）的名字；未设置时跟随 agent 身份（与客户端的回落一致），都没有则为 Assistant。
 func (s *Service) assistantName(ctx context.Context) string {
-	if a, err := s.st.Q.GetOwnerAssistantIdentity(ctx); err == nil && a.AssistantName != nil && *a.AssistantName != "" {
-		return *a.AssistantName
+	if b, err := s.st.Q.GetPrimaryBot(ctx); err == nil && b.Name != nil && *b.Name != "" {
+		return *b.Name
 	}
 	if g, err := s.st.Q.GetOwnerAgentIdentity(ctx); err == nil && g.AgentName != nil && *g.AgentName != "" {
 		return *g.AgentName

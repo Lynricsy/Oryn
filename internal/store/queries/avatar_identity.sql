@@ -1,21 +1,11 @@
--- Identities (owner-level): agent name + avatar on assistant turns, assistant identity, user avatar on user turns,
--- and per-role avatars for omp roles.
+-- Identities (owner-level): agent name + avatar on assistant turns, user avatar on user turns,
+-- and per-role avatars for omp roles. The global assistant identity lives on the primary bot (M37, bots.sql).
 
 -- name: GetOwnerAgentIdentity :one
 SELECT agent_name, agent_avatar_icon, agent_avatar_image FROM owner WHERE id = 1;
 
 -- name: SetOwnerAgentIdentity :execrows
 UPDATE owner SET agent_name = @agent_name, agent_avatar_icon = @agent_avatar_icon, agent_avatar_image = @agent_avatar_image
-WHERE id = 1;
-
--- Global assistant identity: raw values; NULL name / avatar = follow the agent identity (resolved by clients).
-
--- name: GetOwnerAssistantIdentity :one
-SELECT assistant_name, assistant_avatar_icon, assistant_avatar_image FROM owner WHERE id = 1;
-
--- name: SetOwnerAssistantIdentity :execrows
-UPDATE owner SET assistant_name = @assistant_name, assistant_avatar_icon = @assistant_avatar_icon,
-    assistant_avatar_image = @assistant_avatar_image
 WHERE id = 1;
 
 -- User identity (owner-level avatar shown on user turns).

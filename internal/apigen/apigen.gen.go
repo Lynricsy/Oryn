@@ -4604,6 +4604,21 @@ func (e WsServerArtifactsChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerAssistantIdentityChangedType.
+const (
+	WsServerAssistantIdentityChangedTypeAssistantIdentityChanged WsServerAssistantIdentityChangedType = "assistant.identity.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAssistantIdentityChangedType enum.
+func (e WsServerAssistantIdentityChangedType) Valid() bool {
+	switch e {
+	case WsServerAssistantIdentityChangedTypeAssistantIdentityChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerBoxesChangedType.
 const (
 	WsServerBoxesChangedTypeBoxesChanged WsServerBoxesChangedType = "boxes.changed"
@@ -6017,6 +6032,24 @@ type AssistantFilePatch struct {
 
 // AssistantFileScope `conversation` 只有所属助手对话可见；`shared` 所有助手对话可见
 type AssistantFileScope string
+
+// AssistantIdentity M37：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+type AssistantIdentity struct {
+	// AvatarIcon 内置图标字形（Nerd Font 私有区字符或 emoji）；空串等同省略
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// AvatarImage `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略
+	AvatarImage *string `json:"avatarImage,omitempty"`
+
+	// Name 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略
+	Name *string `json:"name,omitempty"`
+
+	// Persona persona（主人或 Bot 自己写的，进全局助手系统提示词；不能放宽规则）；去首尾空白后 ≤30000 个字符；空串等同省略
+	Persona *string `json:"persona,omitempty"`
+
+	// Title 头衔（去首尾空白后 ≤80 个字符，不含控制字符）；空串等同省略
+	Title *string `json:"title,omitempty"`
+}
 
 // AssistantMcpServer defines model for AssistantMcpServer.
 type AssistantMcpServer struct {
@@ -14438,6 +14471,14 @@ type WsServerArtifactsChanged struct {
 // WsServerArtifactsChangedType defines model for WsServerArtifactsChanged.Type.
 type WsServerArtifactsChangedType string
 
+// WsServerAssistantIdentityChanged M37：全局助手（主 Bot）的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerAssistantIdentityChanged struct {
+	Type WsServerAssistantIdentityChangedType `json:"type"`
+}
+
+// WsServerAssistantIdentityChangedType defines model for WsServerAssistantIdentityChanged.Type.
+type WsServerAssistantIdentityChangedType string
+
 // WsServerBoxesChanged M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerBoxesChanged struct {
 	Type WsServerBoxesChangedType `json:"type"`
@@ -16267,7 +16308,7 @@ type PutArtifactPrefsJSONRequestBody = ArtifactPrefs
 type PutAssistantSettingsJSONRequestBody = AssistantSettings
 
 // PutAssistantIdentityJSONRequestBody defines body for PutAssistantIdentity for application/json ContentType.
-type PutAssistantIdentityJSONRequestBody = AgentIdentity
+type PutAssistantIdentityJSONRequestBody = AssistantIdentity
 
 // PutComposerPrefsJSONRequestBody defines body for PutComposerPrefs for application/json ContentType.
 type PutComposerPrefsJSONRequestBody = ComposerPrefs
@@ -18381,6 +18422,40 @@ func (t *WsServerMessage) MergeWsServerSSHChanged(v WsServerSSHChanged) error {
 	return err
 }
 
+// AsWsServerAssistantIdentityChanged returns the union data inside the WsServerMessage as a WsServerAssistantIdentityChanged
+func (t WsServerMessage) AsWsServerAssistantIdentityChanged() (WsServerAssistantIdentityChanged, error) {
+	var body WsServerAssistantIdentityChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAssistantIdentityChanged overwrites any union data inside the WsServerMessage as the provided WsServerAssistantIdentityChanged
+func (t *WsServerMessage) FromWsServerAssistantIdentityChanged(v WsServerAssistantIdentityChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.identity.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAssistantIdentityChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerAssistantIdentityChanged
+func (t *WsServerMessage) MergeWsServerAssistantIdentityChanged(v WsServerAssistantIdentityChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"assistant.identity.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerBoxesChanged returns the union data inside the WsServerMessage as a WsServerBoxesChanged
 func (t WsServerMessage) AsWsServerBoxesChanged() (WsServerBoxesChanged, error) {
 	var body WsServerBoxesChanged
@@ -18817,6 +18892,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerArtifactVersion()
 	case "artifacts.changed":
 		return t.AsWsServerArtifactsChanged()
+	case "assistant.identity.changed":
+		return t.AsWsServerAssistantIdentityChanged()
 	case "boxes.changed":
 		return t.AsWsServerBoxesChanged()
 	case "browser_relay.clients":
@@ -20009,10 +20086,10 @@ type ServerInterface interface {
 	// PutAssistantSettings 设置全局助手（整体替换）
 	// (PUT /api/v1/settings/assistant)
 	PutAssistantSettings(w http.ResponseWriter, r *http.Request)
-	// GetAssistantIdentity 全局助手身份（原始值）
+	// GetAssistantIdentity 全局助手（主 Bot）身份（原始值）
 	// (GET /api/v1/settings/assistant-identity)
 	GetAssistantIdentity(w http.ResponseWriter, r *http.Request)
-	// PutAssistantIdentity 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
+	// PutAssistantIdentity 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
 	// (PUT /api/v1/settings/assistant-identity)
 	PutAssistantIdentity(w http.ResponseWriter, r *http.Request)
 	// GetComposerPrefs 新对话输入框的偏好（首屏默认对象）
@@ -22313,13 +22390,13 @@ func (_ Unimplemented) PutAssistantSettings(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAssistantIdentity 全局助手身份（原始值）
+// GetAssistantIdentity 全局助手（主 Bot）身份（原始值）
 // (GET /api/v1/settings/assistant-identity)
 func (_ Unimplemented) GetAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutAssistantIdentity 设置全局助手身份（整体替换：省略的字段即清除，即改为跟随 agent 身份）
+// PutAssistantIdentity 设置全局助手（主 Bot）身份（整体替换：省略的字段即清除，名字与头像即改为跟随 agent 身份）
 // (PUT /api/v1/settings/assistant-identity)
 func (_ Unimplemented) PutAssistantIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

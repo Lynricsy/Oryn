@@ -80,7 +80,9 @@ func testAvatarIdentityAPI(t *testing.T, path string) {
 	r := e.do("GET", path, c, nil)
 	require.Equal(t, 200, r.status, string(r.body))
 	assert.JSONEq(t, `{}`, string(r.body))
-	assert.Equal(t, 409, e.do("PUT", path, c, map[string]any{"avatarIcon": "🤖"}).status, "尚未初始化所有者")
+	if path != assistantIdentityPath { // 助手身份在主 Bot 上，不依赖所有者行
+		assert.Equal(t, 409, e.do("PUT", path, c, map[string]any{"avatarIcon": "🤖"}).status, "尚未初始化所有者")
+	}
 
 	require.NoError(t, e.st.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
 
@@ -160,9 +162,12 @@ func testIdentityNameAPI(t *testing.T, path string) {
 
 	assert.Equal(t, 401, e.do("PUT", path, h2Cred{}, map[string]any{"name": "Ling"}).status)
 	assert.Equal(t, 403, e.do("PUT", path, h2Cred{cookie: e.webSession()}, map[string]any{"name": "Ling"}).status)
-	r := e.do("PUT", path, c, map[string]any{"name": "Ling"})
-	assert.Equal(t, 409, r.status, "尚未初始化所有者")
-	assert.Equal(t, "conflict", r.code(t))
+	var r h2Resp
+	if path != assistantIdentityPath {
+		r = e.do("PUT", path, c, map[string]any{"name": "Ling"})
+		assert.Equal(t, 409, r.status, "尚未初始化所有者")
+		assert.Equal(t, "conflict", r.code(t))
+	}
 
 	require.NoError(t, e.st.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
 
@@ -225,9 +230,43 @@ func TestAgentAssistantIdentityIndependent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, row.AgentName)
 	assert.Equal(t, "Agent", *row.AgentName)
-	arow, err := e.st.Q.GetOwnerAssistantIdentity(ctx)
+	b, err := e.st.Q.GetPrimaryBot(ctx)
 	require.NoError(t, err)
-	require.NotNil(t, arow.AssistantName)
-	assert.Equal(t, "Helper", *arow.AssistantName)
-	assert.Nil(t, arow.AssistantAvatarIcon)
+	require.NotNil(t, b.Name)
+	assert.Equal(t, "Helper", *b.Name)
+	assert.Nil(t, b.AvatarIcon)
+}
+
+const assistantIdentityPath = "/api/v1/settings/assistant-identity"
+
+// 助手身份（主 Bot）多了头衔与 persona：往返、整体替换、上限与控制字符。
+func TestAssistantIdentityTitlePersona(t *testing.T) {
+	e := newH2Env(t)
+	c := h2DeviceToken(t, e)
+
+	r := e.do("PUT", assistantIdentityPath, c, map[string]any{"name": "酒狐", "title": " 工程搭档 ", "persona": "\n说话简短。\n\t先给结论。\n"})
+	require.Equal(t, 200, r.status, string(r.body))
+	want := `{"name":"酒狐","title":"工程搭档","persona":"说话简短。\n\t先给结论。"}`
+	assert.JSONEq(t, want, string(r.body))
+	assert.JSONEq(t, want, string(e.do("GET", assistantIdentityPath, c, nil).body))
+
+	for _, bad := range []map[string]any{
+		{"title": strings.Repeat("头", 81)},
+		{"title": "a\nb"},
+		{"persona": "a\u0000b"},
+	} {
+		r := e.do("PUT", assistantIdentityPath, c, bad)
+		assert.Equal(t, 400, r.status, "%v: %s", bad, r.body)
+		assert.Equal(t, "invalid_request", r.code(t))
+	}
+	r = e.do("PUT", assistantIdentityPath, c, map[string]any{"persona": strings.Repeat("字", 30001)})
+	assert.Equal(t, 413, r.status)
+	assert.Equal(t, "too_large", r.code(t))
+	assert.JSONEq(t, want, string(e.do("GET", assistantIdentityPath, c, nil).body), "被拒的请求不改动已存的值")
+
+	r = e.do("PUT", assistantIdentityPath, c, map[string]any{"persona": strings.Repeat("字", 30000)})
+	require.Equal(t, 200, r.status, "30000 个字符可以")
+	r = e.do("PUT", assistantIdentityPath, c, map[string]any{"name": "酒狐"})
+	require.Equal(t, 200, r.status)
+	assert.JSONEq(t, `{"name":"酒狐"}`, string(e.do("GET", assistantIdentityPath, c, nil).body), "整体替换：省略的头衔与 persona 被清除")
 }
