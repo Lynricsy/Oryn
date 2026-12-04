@@ -3,6 +3,9 @@
 -- name: GetMcpOAuthCredentialByKey :one
 SELECT * FROM mcp_oauth_credentials WHERE route_key = @route_key;
 
+-- name: GetMcpOAuthCredentialByID :one
+SELECT * FROM mcp_oauth_credentials WHERE id = @id;
+
 -- name: GetMcpOAuthCredentialByURL :one
 SELECT * FROM mcp_oauth_credentials WHERE server_url = @server_url;
 

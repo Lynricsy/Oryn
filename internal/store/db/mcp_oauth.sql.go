@@ -53,6 +53,40 @@ func (q *Queries) DeleteExpiredMcpOAuthStates(ctx context.Context, now int64) er
 	return err
 }
 
+const getMcpOAuthCredentialByID = `-- name: GetMcpOAuthCredentialByID :one
+SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials WHERE id = ?1
+`
+
+func (q *Queries) GetMcpOAuthCredentialByID(ctx context.Context, id string) (McpOauthCredential, error) {
+	row := q.db.QueryRowContext(ctx, getMcpOAuthCredentialByID, id)
+	var i McpOauthCredential
+	err := row.Scan(
+		&i.ID,
+		&i.ServerUrl,
+		&i.RouteKey,
+		&i.Resource,
+		&i.Issuer,
+		&i.AuthorizationEndpoint,
+		&i.TokenEndpoint,
+		&i.RevocationEndpoint,
+		&i.TokenAuthMethod,
+		&i.ClientID,
+		&i.ClientSecretEnc,
+		&i.ClientSource,
+		&i.RedirectUri,
+		&i.Scope,
+		&i.AccessEnc,
+		&i.RefreshEnc,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.ConnectedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getMcpOAuthCredentialByKey = `-- name: GetMcpOAuthCredentialByKey :one
 
 SELECT id, server_url, route_key, resource, issuer, authorization_endpoint, token_endpoint, revocation_endpoint, token_auth_method, client_id, client_secret_enc, client_source, redirect_uri, scope, access_enc, refresh_enc, expires_at, status, connected_at, last_error, created_at, updated_at FROM mcp_oauth_credentials WHERE route_key = ?1
