@@ -132,6 +132,8 @@ CREATE TABLE workspace_archives (
     type            TEXT    NOT NULL,
     github_identity TEXT,
     automation      INTEGER NOT NULL DEFAULT 0,
+    untrusted       INTEGER NOT NULL DEFAULT 0,        -- 来源 orb 的不可信标记（M38），恢复原样沿用
+    desktop_state   BLOB    NOT NULL DEFAULT '{}',     -- JSON：{profileId: "bpf_…" | "" (显式无), profileMode, egressOverride}，导出时从来源 orb 读取；"" 与缺省都表示无 Profile，恢复绝不回落到项目默认
     purpose         TEXT    NOT NULL,                  -- reclaim | transfer
     state           TEXT    NOT NULL,                  -- exporting | verifying | ready | failed | deleted
     size_bytes      INTEGER NOT NULL DEFAULT 0,        -- 密文字节数（总量上限按它算）
@@ -278,7 +280,9 @@ func (s *Service) DestroyProbe(ctx context.Context, id string) error
 - 同一归档上已有未结束的 `restore` 行（`swap_ops_active_from` 的来源是归档的 orb）→ 直接加入。
 
 阶段：
-1. `create_orb`：目标规格优先沿用归档的 `provider_id` / `type`；provider 已停用或类型已不存在 → 项目默认（`resolveTarget` 原有顺序）。`orbs.Create{ProjectID, Provider, Type, GithubIdentity, Automation, SwapOp}`；Profile 按项目默认重新解析（`ResolveForNewOrb(ctx, "", projectID, "")`，旧 orb 的绑定已随删除清掉）；没有 Profile 时可以 `ClaimPool`（认领后与搬迁行同事务关联）。等 ready（正常 setup / 项目快照路径）。
+1. `create_orb`：目标规格优先沿用归档的 `provider_id` / `type`；provider 已停用或类型已不存在 → 项目默认（`resolveTarget` 原有顺序）。`orbs.Create{ProjectID, Provider, Type, GithubIdentity, Automation, Untrusted, SwapOp}`，`GithubIdentity`、`Automation`、`Untrusted` 一律取归档行（共享契约 10）。
+   **桌面状态原样还原，绝不重新继承**（共享契约 8）：Profile、模式与出口覆盖取归档的 `desktop_state`，按「显式指定」传入（`BrowserProfileID` 指向归档里的值，空串即显式无 Profile），**不调用** `ResolveForNewOrb` 的项目默认分支。归档记的 Profile 已被删除 → 以无 Profile 恢复，并给线程推一条 notice。`untrusted = 1` 的归档：`desktop_state.profileId` 非空 → 恢复直接失败 `restore_failed: untrusted_profile`（硬拒绝，正常情况下 M38 已保证它为空，这里是纵深防御）；出口覆盖照常还原。
+   预热池与项目快照：可信且无 Profile 时可以 `ClaimPool`（认领后与搬迁行同事务关联）或走项目快照；`untrusted = 1` 时两者都不用，从基础镜像起（共享契约 11）。等 ready。
 2. `import`：`wsarchive.Import(archive, to)`；`setupInputsChanged` 为真时按 D2 推 notice。
 3. `probe`：M37 的 `swap.probe`。
 4. `rebind`：`desktop.HandOver` 不需要（来源已删）；直接 `rebindTx` 的 `restore` 分支，提交后 `wsarchive.Release(archive)`、线程内存状态切换、`queueStartupLocked` 暂持的消息、`scheduleStart`。
@@ -289,7 +293,7 @@ func (s *Service) DestroyProbe(ctx context.Context, id string) error
 `SwapOrb` 去掉 `swap_cross_provider` 拒绝：`provider` 与来源不同 → `kind = transfer`。
 1. `quiesce`：同 M37。来源已停机 → 先 `Wake`（维护唤醒同一机制：不拉起 agent）。
 2. `export`：`wsarchive.Export(from, threads, "transfer")`，`swap_ops.archive_id` 写入。总量上限对 `transfer` 同样生效（超限 → `failed(quota_exceeded)`）。
-3. `create_orb`：目标 provider / type；允许项目快照与预热池（无 Profile 时）。
+3. `create_orb`：目标 provider / type；`GithubIdentity`、`Automation`、`Untrusted` 沿用来源 orb；Profile 不在此处解析，由第 4 步 `desktop.HandOver` 从旧 orb 原样交接（含显式无 Profile 与出口覆盖）。可信且无 Profile 时允许项目快照与预热池；`untrusted = 1` 时两者都不用。
 4. `import` → `probe` → `rebind`（`desktop.HandOver(from, to, inTx)`，与 M37 相同）→ `done`，`Release(archive)`。
 5. 旧 orb 冻结保留 `swap.retain_old`，回滚沿用 M37 的 `rollback`（同 provider 判定不适用：回滚目标就是保留的旧 orb，不建新 orb）。
 6. 失败：删目标 orb、`Release(archive)`、线程留在旧 orb（M37 的 `failSwap`）。
