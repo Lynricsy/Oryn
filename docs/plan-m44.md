@@ -293,4 +293,10 @@ M41 把全局助手变成了主 Bot，但「只有一个 Bot、一条主线」�
 
 ## 执行记录
 
-（实施时逐步追加。）
+- **S1（2026-12-04，`6e343a24`）**：`0104_bots_multi.sql`：`threads.bot_id`、`bots.created_by` / `main_notes` / `computer_binding` / `short_id`，`assistant_inbox.bot_id`，`orbs.computer_bot_id`；唯一索引改为每个 Bot 一条主线。`go test ./internal/store/ -count=1` → `ok`。
+- **S2（2026-12-04，`2a6587e3`）**：`internal/bots` 多 Bot 服务与 `/api/v1/bots*`；旧单例路径为主 Bot 别名；WS `bots.changed`、身份事件带 `botId`。偏离：专职 Bot 的 `name` 必填；取消归档的拒绝理由不指向工具（没有对应工具）。
+- **S3+S4（2026-12-04，`18a40fd5`）**：`EnsureMain(botID)`、coord 状态按 Bot 分片、只有主 Bot 的主线常驻；`create_bot` / `archive_bot`；技能白名单经协调宿主 `--skills` 下发。`go test ./internal/orbdrt/` 有 3 个失败（`TestComputerStartReturnsDefs`、`TestSetupGhConfig`、`TestRunnerWhoamiRejected`），在 S3 之前的 HEAD 上同样失败，与本计划无关。
+- **S5（2026-12-04，`2986d71c`）**：定时与 GitHub 触发规则的 Go 侧 `BotID`，归档暂停（`bot_archived`）与恢复。REST 暴露留到 S8 一起做。
+- **S6（2026-12-04，`8c4a4629` + `733e0e7a`）**：私有 bank `oryn-bot-<短 id>`；`remember scope=self`；`recall_memory` 分组。偏离：主人记忆那一半没有预算参数，只给私有检索设了预算。
+- **S7（2026-12-04，`50fdf226` + `733e0e7a`）**：`CreateComputerForBot` / `ComputerOf`；绑定解析与 `computer_unavailable`；共享电脑租约（60 秒等待、2 分钟空闲、回合结束释放）。偏离：REST 拆成 `/wake`、`/pause`、`/reset` 三条以便 apiPolicy 分别定级；独立电脑的 reset 是删后立即新建并改绑；录屏只在开始时取租约。
+- **S9 第一部分（2026-12-04，`5ab0ef9a`）**：`/assistant/b/:botId`、侧栏 Bot 选择条、`useBots` / `useBot`、设置 → Bots。偏离：`/assistant` 现在落到主 Bot 的主线，取代 M19「不落主线」的规则。390 宽侧栏与切换已在 mock 下截图核对。
