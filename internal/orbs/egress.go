@@ -104,6 +104,8 @@ func (es *egressServer) rejectEgress(orbID string, st net.Conn) {
 
 // egressResolver 组合该 orb 的路由缓存与密钥库。
 type egressResolver struct {
+	// MCP OAuth 路由的令牌（M42）在接上 mcpauth 之前一律不可用。
+	egress.NoMCPAuth
 	s     *Service
 	orbID string
 }

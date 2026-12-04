@@ -19,7 +19,8 @@
 //     在连接建立时按实际连接的 IP 只放行公网地址（AllowHosts 例外）；没有 Web 时一律 403；
 //   - MCP 路由（/mcp/<key>/…，M19）转发到主人配置的 MCP 服务器：丢掉入站的 Authorization 后注入路由的请求头，
 //     凭据类请求头的值从响应里抹掉；持后台研究凭据（M26）的请求只能到达开放给研究的路由，且 JSON-RPC 请求逐个
-//     经工具白名单过滤（web.go 的 mcpResearchFilter）；
+//     经工具白名单过滤（web.go 的 mcpResearchFilter）；OAuth 路由（M42）的访问令牌每次现取后以 Bearer 注入并从响应里
+//     抹掉，上游回 401 时刷新重放一次，仍失败回不带 WWW-Authenticate 的 401（web.go 的 mcpOAuthRetry）；
 //   - AI 数据同意（App Store 5.1.2(i)，internal/aiconsent）：模型路由的上游与正向代理的公网目标是第三方 AI 接收方，
 //     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，一个字节也不发往上游；
 //     上游在本机或内网（aiconsent.IsLocalHost）的不需要同意。
@@ -84,6 +85,9 @@ type Policy struct {
 	// MCPResearchToken 是后台研究（M26）的 /mcp/ 凭据（同一个请求头）：只经 agent.start 交给 MCP 运行里的私有研究员；
 	// 只能访问 ResearchTools 非 nil 的路由，tools/call 只放行其中列出的工具。为空时研究凭据不存在。
 	MCPResearchToken string
+	// MCPOrbOpen 为真时 /mcp/ 不要求 MCPTokenHeader（M42）：只给可信的普通 orb（其 mcp.json 里的 OAuth 服务器改写成经
+	// 代理访问），等同助手凭据，不受研究白名单限制。协调宿主为假。
+	MCPOrbOpen bool
 	// HostedGit 非 nil 时是 orb 所属项目的 Oryn 托管仓库（M24 阶段 ③）：该主机上的 git 请求只放行这个仓库，
 	// 交给 Resolver.HostedGit 在本地服务，不转发、不注入令牌。
 	HostedGit *HostedGitRoute
@@ -160,6 +164,8 @@ type Resolver interface {
 	HostedGitLookup
 	// ConsentLookup 是 AI 数据同意（App Store 5.1.2(i)）。
 	ConsentLookup
+	// MCPAuthLookup 是 MCP OAuth 路由的令牌来源（M42）。
+	MCPAuthLookup
 }
 
 // ConsentLookup 判定主人是否已同意把数据发给第三方 AI 接收方。
@@ -254,6 +260,9 @@ type target struct {
 	// mcpAllow 非 nil 时请求持的是后台研究凭据（M26）：转发前经 mcpResearchFilter 过滤，tools/call 只放行其中的工具
 	// （空切片 = 一个也不放行）。
 	mcpAllow []string
+	// mcpOAuth 非空时是 OAuth 路由的凭据键（M42）：auth 已是现取的 Bearer 令牌，mcpTok 是其中的令牌；上游 401 经
+	// mcpOAuthRetry 刷新重放。
+	mcpOAuth, mcpTok string
 	// deny 非空时是 resolve 拒绝（非 200）的原因，代替按状态码给出的通用文案。
 	deny string
 	// push 为真时是 git-receive-pack 端点（任意主机），gitHost 是 git 主机（小写）；上游以 200 应答推送后交给 PushRecorder（M24）。
@@ -335,8 +344,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, v := range t.redact {
 		secretsUsed = append(secretsUsed, [2]string{v, "oryn-redacted"})
 	}
+	transport := h.transport
+	var oa *mcpOAuthRetry
+	if t.mcpOAuth != "" {
+		base := h.transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		oa = &mcpOAuthRetry{base: base, auth: h.R, key: t.mcpOAuth, tok: t.mcpTok}
+		if !oa.buffer(w, r) {
+			return
+		}
+		transport = oa
+	}
 	p := &httputil.ReverseProxy{
-		Transport:     h.transport,
+		Transport:     transport,
 		FlushInterval: -1, // SSE 逐块立即 flush
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = t.url.Scheme
@@ -346,14 +368,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Host = t.url.Host
 			pr.Out.Header.Del("X-Forwarded-For")
 			pr.Out.Header.Del(MCPTokenHeader)
-			if t.auth != "" {
-				pr.Out.Header.Set("Authorization", t.auth)
-			}
 			if t.headers != nil {
 				pr.Out.Header.Del("Authorization")
 				for k, v := range t.headers {
 					pr.Out.Header.Set(k, v)
 				}
+			}
+			// 在路由请求头之后设置：OAuth 路由（M42）以现取的令牌为准
+			if t.auth != "" {
+				pr.Out.Header.Set("Authorization", t.auth)
 			}
 			if t.query != "" {
 				q := t.query
@@ -367,6 +390,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			pairs := secretsUsed
+			if oa != nil {
+				for _, v := range oa.fresh {
+					pairs = append(pairs, [2]string{v, "oryn-redacted"})
+				}
+				if resp.StatusCode == http.StatusUnauthorized {
+					mcpUnauthorized(resp, h.R, t.mcpOAuth)
+				}
+			}
 			if t.model && resp.StatusCode/100 == 3 {
 				blockRedirect(resp, t.url.Host)
 			}
@@ -390,12 +422,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					lfsBadGateway(resp, lfsRespNot200)
 				}
 			}
-			if len(secretsUsed) == 0 {
+			if len(pairs) == 0 {
 				return nil
 			}
 			for k, vs := range resp.Header {
 				for i, v := range vs {
-					resp.Header[k][i] = redact(v, secretsUsed)
+					resp.Header[k][i] = redact(v, pairs)
 				}
 			}
 			// 101：ReverseProxy 需要原样的双向 body（io.ReadWriteCloser）来桥接升级后的连接；
@@ -403,7 +435,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if resp.StatusCode == http.StatusSwitchingProtocols {
 				return nil
 			}
-			resp.Body = newRedactReader(resp.Body, secretsUsed)
+			resp.Body = newRedactReader(resp.Body, pairs)
 			resp.ContentLength = -1
 			resp.Header.Del("Content-Length")
 			return nil
@@ -551,13 +583,15 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 	case "mcp":
 		// MCP（M19）：主人配置的地址可以是内网，按普通方式拨号；请求路径在 /mcp/<key> 之后的部分追加到上游路径之后。
 		// 先核对凭据（D10）：任何方法、任何子路径（含 SSE 的 GET）都要带对，否则 403，不暴露路由是否存在。
-		// 助手凭据不受限制；后台研究凭据（M26）只能访问开放给研究的路由，请求经工具白名单过滤。
+		// 助手凭据不受限制；后台研究凭据（M26）只能访问开放给研究的路由，请求经工具白名单过滤；MCPOrbOpen（M42）的
+		// 普通 orb 不要求凭据，等同助手。
 		got := []byte(r.Header.Get(MCPTokenHeader))
 		research := false
 		switch {
 		case pol.MCPToken != "" && subtle.ConstantTimeCompare(got, []byte(pol.MCPToken)) == 1:
 		case pol.MCPResearchToken != "" && subtle.ConstantTimeCompare(got, []byte(pol.MCPResearchToken)) == 1:
 			research = true
+		case pol.MCPOrbOpen:
 		default:
 			return target{deny: "MCP 只对全局助手开放"}, http.StatusForbidden
 		}
@@ -585,9 +619,28 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		if hdr == nil {
 			hdr = map[string]string{}
 		}
-		return target{
-			url: u, headers: hdr, query: u.RawQuery, redact: mcpRedact(rt.Headers), mcpKey: parts[1], mcpBase: &base, mcpAllow: allow,
-		}, http.StatusOK
+		t := target{url: u, headers: hdr, query: u.RawQuery, mcpKey: parts[1], mcpBase: &base, mcpAllow: allow}
+		if rt.OAuthKey == "" {
+			t.redact = mcpRedact(rt.Headers)
+			return t, http.StatusOK
+		}
+		// OAuth 路由（M42）：令牌现取，取不到就不转发；路由请求头里的 Authorization 以 OAuth 为准，不再注入
+		tok, ok, reason := h.R.MCPAccessToken(rt.OAuthKey)
+		if !ok {
+			return target{deny: cmp.Or(reason, mcpReauthMsg)}, http.StatusUnauthorized
+		}
+		hdr = make(map[string]string, len(rt.Headers))
+		for k, v := range rt.Headers {
+			if !strings.EqualFold(k, "Authorization") {
+				hdr[k] = v
+			}
+		}
+		t.headers, t.redact = hdr, mcpRedact(hdr)
+		if len(tok) >= mcpRedactMin {
+			t.redact = append(t.redact, tok)
+		}
+		t.auth, t.mcpOAuth, t.mcpTok = "Bearer "+tok, rt.OAuthKey, tok
+		return t, http.StatusOK
 	}
 	return target{}, http.StatusNotFound
 }

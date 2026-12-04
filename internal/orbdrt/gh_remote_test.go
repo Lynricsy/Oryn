@@ -32,6 +32,7 @@ const (
 type ghRemoteResolver struct {
 	egress.NoGateLookup
 	egress.NoMemory
+	egress.NoMCPAuth
 	egress.NoHostedGit
 	pol egress.Policy
 
