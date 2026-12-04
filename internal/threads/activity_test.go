@@ -152,20 +152,46 @@ func TestAutoTitleAdoptsProjectIcon(t *testing.T) {
 	}
 
 	empty := mkProject(nil)
-	th := mkThread(empty)
-	title(th, "普通标题")
+	title(mkThread(empty), "普通标题")
 	assert.Nil(t, icon(empty), "不是卡片格式：不采用")
+	th := mkThread(empty)
 	title(th, "🧪 FLAKY: 修复不稳定的重连测试")
 	require.NotNil(t, icon(empty))
 	assert.Equal(t, "🧪", *icon(empty))
 	row, err := f.st.Q.GetThread(f.ctx, th.id)
 	require.NoError(t, err)
 	assert.Equal(t, "🧪 FLAKY: 修复不稳定的重连测试", row.Title, "标题照原样保存")
-	title(th, "\U000F0668 WS: 重构重连")
+	title(mkThread(empty), "\U000F0668 WS: 重构重连")
 	assert.Equal(t, "🧪", *icon(empty), "只填一次")
 
 	manual := "\uf121"
 	picked := mkProject(&manual)
 	title(mkThread(picked), "🧪 FLAKY: 另一个")
 	assert.Equal(t, manual, *icon(picked), "不覆盖手选")
+}
+
+// 线程换了会话文件（计划批准的 execute 开新会话、omp 用计划 slug 播种 "Project todos"）后，新会话的自动标题
+// 不覆盖线程已有的标题；用户在 omp 里的改名（title_change source=user）照常覆盖。
+func TestLaterSessionAutoTitleKeepsThreadTitle(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	rowTitle := func() string {
+		t.Helper()
+		r, err := f.st.Q.GetThread(f.ctx, th.id)
+		require.NoError(t, err)
+		return r.Title
+	}
+	const first = "🧪 FLAKY: 修复不稳定的重连测试"
+	f.s.onFrame(f.ctx, th, orb, []byte(`{"type":"session_info_update","title":"`+first+`"}`))
+	require.Equal(t, first, rowTitle())
+
+	f.s.onFrame(f.ctx, th, orb, []byte(`{"type":"session_info_update","title":"Project todos"}`))
+	_, end := f.appendLines(th, orb, "plan.jsonl", 0,
+		`{"type":"title","v":1,"title":"Project todos","source":"auto","updatedAt":"x","pad":""}`,
+		`{"type":"title_change","id":"t1","parentId":null,"title":"Project todos","source":"auto"}`)
+	assert.Equal(t, first, rowTitle(), "新会话的自动标题不覆盖线程标题")
+
+	f.appendLines(th, orb, "plan.jsonl", end, `{"type":"title_change","id":"t2","parentId":"t1","title":"改个名字","source":"user"}`)
+	assert.Equal(t, "改个名字", rowTitle(), "omp 里的用户改名照常生效")
 }

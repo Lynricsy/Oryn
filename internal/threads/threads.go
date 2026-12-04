@@ -971,6 +971,17 @@ func cleanTitle(s string) string {
 	return truncText(strings.Join(strings.Fields(s), " "), maxTitleRunes)
 }
 
+// setAgentTitle 写入 agent 报告的会话标题，返回改动的行数；只改 title_source=auto 的线程（用户在 Oryn 改过名的不动）。
+// 线程标题属于整条线程，而线程里的 omp 会话文件会换（计划批准的 execute / save、循环模式的 reset 轮次各开一个新会话）：
+// 新会话尚未命名时 omp 会再起一个自动名（计划批准直接用计划 slug 播种，如 "Project todos"），它不能盖掉线程首个会话
+// 已生成的标题。因此自动标题只在线程还没有标题时采用；user 为真（用户在 omp 里 `/rename`）时照常覆盖。
+func setAgentTitle(ctx context.Context, q *db.Queries, id, title string, user bool, now int64) (int64, error) {
+	if user {
+		return q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: now, ID: id})
+	}
+	return q.SetThreadUntitledAutoTitle(ctx, db.SetThreadUntitledAutoTitleParams{Title: title, UpdatedAt: now, ID: id})
+}
+
 func derefStr(p *string) string {
 	if p == nil {
 		return ""

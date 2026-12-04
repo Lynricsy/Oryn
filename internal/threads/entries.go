@@ -188,7 +188,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				continue
 			}
 			if title := cleanTitle(pe.Title); title != "" {
-				n, err := q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: now, ID: t.id})
+				n, err := setAgentTitle(ctx, q, t.id, title, pe.TitleUser, now)
 				if err != nil {
 					return err
 				}
