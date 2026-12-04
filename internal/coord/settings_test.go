@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -132,10 +133,11 @@ func TestAssistantMCPServers(t *testing.T) {
 func TestAgentProfileWebAndMCPTokenOnlyForAssistant(t *testing.T) {
 	e := newEnv(t, true)
 	e.c.cfg.MCPToken = "mcp-secret-token"
-	asst, err := e.c.AgentProfile(e.ctx, e.assistant().ID)
+	a := e.assistant()
+	asst, err := e.c.AgentProfile(e.ctx, a.ID)
 	require.NoError(t, err)
 	assert.True(t, asst.Web)
-	assert.Equal(t, "mcp-secret-token", asst.MCPToken)
+	assert.Equal(t, egress.SignMCPToken("mcp-secret-token", a.ID), asst.MCPToken, "M42：按对话签发")
 	assert.NotContains(t, asst.SystemPrompt, "mcp-secret-token", "凭据不进系统提示词")
 
 	chat := e.spaceChat(e.space("Alpha", ""))

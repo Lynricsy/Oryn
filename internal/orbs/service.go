@@ -206,7 +206,9 @@ type Service struct {
 	hostedGit egress.HostedGitServer
 	// aiConsent 是 AI 数据同意（SetAIConsent 在服务对外可用之前设置；nil = 出站代理一律拒绝第三方 AI 上游）。
 	aiConsent aiconsent.Checker
-	now       func() time.Time
+	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
+	mcpTools *MCPToolCache
+	now      func() time.Time
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
 	idle  atomic.Pointer[config.Idle]
@@ -316,7 +318,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		cfg.TokenKey = []byte(ids.Token("key"))
 	}
 	s := &Service{
-		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now,
+		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
 		links: map[string]*orbLink{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
 		wakeAfter: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},
@@ -337,6 +339,9 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 
 // Jobs 返回任务队列（REST 层转发 /provider/v1/* 用）。
 func (s *Service) Jobs() *jobs.Queue { return s.jobs }
+
+// MCPTools 返回 MCP 服务器的工具清单与注解缓存（M42：出站代理的守门人挂钩与设置页的工具列表共用）。
+func (s *Service) MCPTools() *MCPToolCache { return s.mcpTools }
 
 // Config 返回生效的配置。
 func (s *Service) Config() Config { return s.cfg }

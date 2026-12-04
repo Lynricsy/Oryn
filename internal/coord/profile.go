@@ -10,6 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -197,7 +198,8 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		Web:          space == nil,
 	}
 	if space == nil {
-		prof.MCPToken = s.cfg.MCPToken
+		// M42：按对话签发，出站代理验签后取回对话 id（守门人据此找回合）
+		prof.MCPToken = egress.SignMCPToken(s.cfg.MCPToken, threadID)
 		// M41：主 Bot 的名字与头衔放在最前，persona 在规则（含视图指引与工具目录）之后、主人自定义指令之前
 		intro, persona := s.botIdentity(ctx)
 		if intro != "" {

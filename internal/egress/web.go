@@ -44,7 +44,8 @@ type MCPRoute struct {
 	ResearchTools []string
 }
 
-// MCPTokenHeader 是 /mcp/ 路由的凭据请求头（M19 D10）：值须等于 Policy.MCPToken，只有全局助手的 agent 持有。
+// MCPTokenHeader 是 /mcp/ 路由的凭据请求头（M19 D10）：值须是按对话签发的凭据（SignMCPToken，M42）、旧格式的
+// Policy.MCPToken 或后台研究凭据，见 verifyMCPToken。
 const MCPTokenHeader = "X-Oryn-MCP-Token"
 
 // mcpFilterBodyMax 是持后台研究凭据的 /mcp/ 请求体上限（M26）：过滤要读完整个 JSON-RPC 对象才能判断。

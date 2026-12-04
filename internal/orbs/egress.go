@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/mcpprobe"
 	"github.com/Lynricsy/Oryn/internal/memory"
 )
 
@@ -230,6 +231,16 @@ func (r egressResolver) Memory() http.Handler {
 		return nil
 	}
 	return r.s.memory
+}
+
+// MCPAnnotations 返回本 orb 出站策略里 MCP 路由 key（`/mcp/<key>/…`）上工具 tool 自报的注解（M42 守门人）；路由不存在、
+// 清单取不到或没有这个工具时 ok 为假（按缺注解处理）。经 Service.MCPTools 的缓存。
+func (r egressResolver) MCPAnnotations(ctx context.Context, key, tool string) (*mcpprobe.Annotations, bool) {
+	rt, ok := r.s.policyFor(r.orbID).MCP[key]
+	if !ok || r.s.mcpTools == nil {
+		return nil, false
+	}
+	return r.s.mcpTools.Annotations(ctx, rt, tool)
 }
 
 // errForeignThread 表示记忆请求路径里的线程不属于发出请求的 orb（R14）。

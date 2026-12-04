@@ -28,7 +28,6 @@ package egress
 import (
 	"bytes"
 	"cmp"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -78,8 +77,9 @@ type Policy struct {
 	Web *WebPolicy
 	// MCP 是 MCP 路由键 → 路由（`/mcp/<key>/…`，M19）。
 	MCP map[string]MCPRoute
-	// MCPToken 是 /mcp/ 路由要求的凭据（请求头 MCPTokenHeader，M19 D10）：只有全局助手的 agent 持有，Space 协调者
-	// 没有；为空时 /mcp/ 一律 403。转发前去掉该头。
+	// MCPToken 是 /mcp/ 路由的主凭据（请求头 MCPTokenHeader，M19 D10）：全局助手的 agent 持有按对话签发的凭据
+	// （SignMCPToken，M42），旧格式（等于它本身）在一个版本内仍接受、记为未归属；Space 协调者没有；为空时 /mcp/ 一律 403。
+	// 转发前去掉该头。
 	MCPToken string
 	// MCPResearchToken 是后台研究（M26）的 /mcp/ 凭据（同一个请求头）：只经 agent.start 交给 MCP 运行里的私有研究员；
 	// 只能访问 ResearchTools 非 nil 的路由，tools/call 只放行其中列出的工具。为空时研究凭据不存在。
@@ -254,6 +254,8 @@ type target struct {
 	// mcpAllow 非 nil 时请求持的是后台研究凭据（M26）：转发前经 mcpResearchFilter 过滤，tools/call 只放行其中的工具
 	// （空切片 = 一个也不放行）。
 	mcpAllow []string
+	// mcpCaller 是 MCP 路由通过凭据核对后的调用方（M42）：对话 id 与是否已归属，供 MCP 守门人挂钩使用。
+	mcpCaller MCPCaller
 	// deny 非空时是 resolve 拒绝（非 200）的原因，代替按状态码给出的通用文案。
 	deny string
 	// push 为真时是 git-receive-pack 端点（任意主机），gitHost 是 git 主机（小写）；上游以 200 应答推送后交给 PushRecorder（M24）。
@@ -551,16 +553,12 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 	case "mcp":
 		// MCP（M19）：主人配置的地址可以是内网，按普通方式拨号；请求路径在 /mcp/<key> 之后的部分追加到上游路径之后。
 		// 先核对凭据（D10）：任何方法、任何子路径（含 SSE 的 GET）都要带对，否则 403，不暴露路由是否存在。
-		// 助手凭据不受限制；后台研究凭据（M26）只能访问开放给研究的路由，请求经工具白名单过滤。
-		got := []byte(r.Header.Get(MCPTokenHeader))
-		research := false
-		switch {
-		case pol.MCPToken != "" && subtle.ConstantTimeCompare(got, []byte(pol.MCPToken)) == 1:
-		case pol.MCPResearchToken != "" && subtle.ConstantTimeCompare(got, []byte(pol.MCPResearchToken)) == 1:
-			research = true
-		default:
+		// 助手凭据不受限制（按对话签发的取回对话 id，M42）；后台研究凭据（M26）只能访问开放给研究的路由，请求经工具白名单过滤。
+		caller, ok := verifyMCPToken(pol, r.Header.Get(MCPTokenHeader))
+		if !ok {
 			return target{deny: "MCP 只对全局助手开放"}, http.StatusForbidden
 		}
+		research := caller.Research
 		rt, ok := pol.MCP[parts[1]]
 		if !ok {
 			return target{}, http.StatusNotFound
@@ -587,6 +585,7 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		}
 		return target{
 			url: u, headers: hdr, query: u.RawQuery, redact: mcpRedact(rt.Headers), mcpKey: parts[1], mcpBase: &base, mcpAllow: allow,
+			mcpCaller: caller,
 		}, http.StatusOK
 	}
 	return target{}, http.StatusNotFound
