@@ -458,7 +458,9 @@
 				"workpool": "Workpool"
 			},
 			"progress": "Progress",
-			"broadcast": "Broadcast"
+			"broadcast": "Broadcast",
+			"replyTo": "Reply to message {{id}}",
+			"copy": "Copy IRC message"
 		},
 		"lateDiagnostics": {
 			"title": "Late diagnostics",

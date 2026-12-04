@@ -1015,6 +1015,8 @@ export function applyFrame(
 			return s.state ? { ...s, state: { ...s.state, todoPhases: [] } } : s;
 		case "irc_message": {
 			const m = isRecord(f.message) ? f.message : {};
+			// 与 omp 一致：`display: false` 的记录（父 agent 的 steer，随后以用户消息卡片出现）不画
+			if (m.display === false) return s;
 			const content = m.content;
 			const text =
 				typeof content === "string"

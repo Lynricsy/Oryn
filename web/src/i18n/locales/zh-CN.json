@@ -458,7 +458,9 @@
 				"workpool": "工作池"
 			},
 			"progress": "进度",
-			"broadcast": "广播"
+			"broadcast": "广播",
+			"replyTo": "回复消息 {{id}}",
+			"copy": "复制 IRC 消息"
 		},
 		"lateDiagnostics": {
 			"title": "迟到诊断",

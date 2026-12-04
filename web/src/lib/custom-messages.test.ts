@@ -213,6 +213,37 @@ describe("parseIrcCustomMessage & parseTanDispatch", () => {
 		expect(xmlOnly?.body).toBe("Incoming message body");
 	});
 
+	it("irc:relay 缺 details 时从「[IRC `a` → `b`]」抬头取收发双方，并去掉正文开头重复的署名", () => {
+		const parsed = parseIrcCustomMessage({
+			customType: "irc:relay",
+			content:
+				"[IRC `M37SwapS6` → `M37ApiS7`]\n\nM37SwapS6：ErrSwapping → 409 已加，你那条可以删掉。",
+		});
+		expect(parsed).toMatchObject({
+			kind: "relay",
+			from: "M37SwapS6",
+			to: "M37ApiS7",
+			body: "ErrSwapping → 409 已加，你那条可以删掉。",
+		});
+	});
+
+	it("只去掉与发送方完全一致的署名，不误伤正文", () => {
+		const body = (text: string) =>
+			parseIrcCustomMessage({
+				customType: "irc:relay",
+				details: {
+					from: "worker-1",
+					fromLabel: "Scout",
+					to: "Main",
+					body: text,
+				},
+			})?.body;
+		expect(body("worker-1: done")).toBe("done");
+		expect(body("Scout：done")).toBe("done");
+		expect(body("worker-10: done")).toBe("worker-10: done");
+		expect(body("worker-1:")).toBe("worker-1:");
+	});
+
 	it("解析 background-tan-dispatch", () => {
 		expect(
 			parseTanDispatch({

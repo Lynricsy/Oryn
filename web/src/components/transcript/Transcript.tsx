@@ -30,7 +30,11 @@ import {
 	useContextTarget,
 } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
-import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
+import {
+	ircNoticeMessage,
+	isSkillPromptCustomMessage,
+	parseIrcCustomMessage,
+} from "../../lib/custom-messages";
 import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { motionAllowed } from "../../lib/motion";
 import { describeOrynHeader, parseOrynMessage } from "../../lib/oryn-message";
@@ -60,6 +64,7 @@ import {
 	activeToolCallIds,
 	NO_ACTIVE_TOOL_CALLS,
 } from "./active-tools";
+import { IrcMessageCard } from "./CustomMessages";
 import {
 	AwaitingReplyContext,
 	type TurnIdentities,
@@ -243,8 +248,19 @@ function ItemView({
 			);
 		case "meta":
 			return <MetaLine entry={item.entry} prevMode={item.prevMode} />;
-		case "notice":
-			return <NoticeLine notice={item.notice} />;
+		case "notice": {
+			// omp 的 IRC 实时提示带着整条记录：解析出收发双方与正文，与落盘的 IRC 消息同一张卡片
+			const irc =
+				item.notice.kind === "irc_message"
+					? ircNoticeMessage(item.notice.detail)
+					: null;
+			const parsed = irc && parseIrcCustomMessage(irc);
+			return parsed ? (
+				<IrcMessageCard parsed={parsed} />
+			) : (
+				<NoticeLine notice={item.notice} />
+			);
+		}
 	}
 }
 
