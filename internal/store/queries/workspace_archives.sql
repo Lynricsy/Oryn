@@ -107,3 +107,12 @@ WHERE o.id = @orb_id AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at
 -- name: RebindArchivedThreadsCAS :execrows
 UPDATE threads SET orb_id = CAST(@to_orb AS TEXT), workspace_archive_id = NULL, updated_at = @updated_at
 WHERE orb_id IS NULL AND workspace_archive_id = CAST(@archive_id AS TEXT);
+
+-- The archive store's usage (Usage / the total cap): live archives and their bytes.
+-- name: WorkspaceArchiveUsage :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count, CAST(COALESCE(SUM(size_bytes), 0) AS INTEGER) AS total_bytes
+FROM workspace_archives WHERE state IN ('exporting', 'verifying', 'ready');
+
+-- The newest failed archives (Usage's lastFailures), newest first.
+-- name: ListRecentArchiveFailures :many
+SELECT * FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT @limit;

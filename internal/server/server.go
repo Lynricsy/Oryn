@@ -63,6 +63,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/todos"
 	"github.com/Lynricsy/Oryn/internal/webui"
 	"github.com/Lynricsy/Oryn/internal/workstate"
+	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
 // evalInterval 是 orb 空闲评估周期；0 = orbs 默认（30s）。测试可调小。
@@ -156,6 +157,8 @@ type Server struct {
 	Boxes *boxes.Service
 	// Sandboxes 是 M30 的 agent 沙箱。
 	Sandboxes *sandboxes.Service
+	// WorkspaceArchives 是 M39 的工作区归档（导出加密落盘、导入、比对）；回收对账循环在 S5 接上。
+	WorkspaceArchives *wsarchive.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
 	// Memory 是 M16 的内置 Hindsight 记忆（连接设置、状态与 .env 生成）。
@@ -316,6 +319,17 @@ func (s *Server) init(ctx context.Context) error {
 		Tick: sandboxesTick, Now: sandboxesNow,
 	}, s.Store, s.Orbs)
 	s.Orbs.HandleStream(link.StreamSandbox, s.Sandboxes.OnStream)
+	// M39：工作区归档。总量上限每次判定时读运维参数的生效值；启动时先把中断的导出置 failed 并清掉残留文件
+	ops := s.Ops
+	if s.WorkspaceArchives, err = wsarchive.New(wsarchive.Config{
+		Dir: filepath.Join(cfg.DataDir, wsarchive.DirName), Box: box,
+		MaxTotalBytes: func() int64 { return ops.Current().Workspace.ArchiveMaxTotalBytes() },
+	}, s.Store, s.Orbs); err != nil {
+		return err
+	}
+	if err := s.WorkspaceArchives.Recover(ctx); err != nil {
+		return err
+	}
 	// M18：SSH 主机与网关。主机变化经 omp 下发链路推到 orb（ssh.json 摘要参与比较，线程据此 reload_plugins）；
 	// 回调在被调用时才取 s.Orbs / s.Hub（s.Hub 在后面才构造）
 	if s.SSH, err = sshgw.New(sshgw.Config{
