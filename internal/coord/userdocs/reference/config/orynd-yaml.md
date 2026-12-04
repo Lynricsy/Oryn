@@ -179,3 +179,13 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 | `browser_proxy.max_tunnels_per_orb` | 整数 | `128` | 每台 orb 同时经代理的隧道上限。 约束：`99`–`512`（不小于浏览器策略的 `MaxConnectionsPerProxy` 99）。 |
 | `browser_proxy.max_tunnels` | 整数 | `1024` | 全部 orb 合计同时经代理的隧道上限。 约束：不小于 `max_tunnels_per_orb`，不超过 `8192`。 |
 | `browser_proxy.tunnel_idle` | 时长 | `10m` | 隧道两个方向都没有数据多久后回收；还在传数据的长连接不受影响。 约束：至少 `1m`。 |
+
+## access_tokens
+
+访问令牌（`oat_…`，「设置 → 访问令牌」）调用对外线程 API（`/api/v1/external/threads`）时的限流。只能在本文件里改，改完要重启 orynd，不能在 设置 → 控制面 覆盖。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `access_tokens.rate.burst` | 整数 | `60` | 每个令牌可连发的请求数（四个对外接口共用一个桶）；超出回 429 `rate_limited` 并带 `Retry-After`。被拒绝的越权请求不占这个桶。 约束：`1`–`1000`。 |
+| `access_tokens.rate.per_minute` | 整数 | `60` | 每个令牌每分钟补充的请求数。 约束：`1`–`6000`。 |
+| `access_tokens.threads_per_hour` | 整数 | `20` | 每个令牌每小时最多新建的线程数，按最近一小时内该令牌建成的线程计（重启不清零，失败的创建不计）；超出回 429 `thread_quota_exceeded`。 约束：`1`–`500`。 |

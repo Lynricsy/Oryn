@@ -263,6 +263,11 @@ func anonKey(orbID string, port int) string { return "share/" + orbID + "/" + st
 // authorize 判定访问者身份（先所有者，后公开）；未授权时写出响应并返回 ok=false。
 func (s *Service) authorize(w http.ResponseWriter, r *http.Request, p *portalReq) (identity, bool) {
 	ctx := r.Context()
+	if accessTokenBearer(r) {
+		noStore(w)
+		s.fail(w, p.nav, http.StatusForbidden, "token_not_allowed", "访问令牌不能访问 portal")
+		return identity{}, false
+	}
 	if pr, isDevice, valid := s.deviceOwner(r); isDevice {
 		if !valid {
 			noStore(w)
@@ -311,7 +316,7 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request, p *portalReq
 }
 
 // deviceOwner：`Authorization: Bearer odt_…` 时 isDevice=true，valid 表示令牌有效（未吊销）。
-// 其它形态的 Authorization 属于应用，不参与判定。
+// 其它形态的 Authorization 属于应用，不参与判定；`Bearer oat_…` 在此之前已由 accessTokenBearer 拒绝。
 func (s *Service) deviceOwner(r *http.Request) (key string, isDevice, valid bool) {
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || ids.TokenPrefix(tok) != "odt" {
@@ -322,6 +327,13 @@ func (s *Service) deviceOwner(r *http.Request) (key string, isDevice, valid bool
 		return "", true, false
 	}
 	return pr.Kind + "/" + pr.ID, true, true
+}
+
+// accessTokenBearer 报告请求是否带 `Authorization: Bearer oat_…`（M38 访问令牌）。访问令牌不能访问 portal：
+// 调用方回 403 token_not_allowed，不把它当作应用自己的 Authorization 透传给 orb 里的应用。
+func accessTokenBearer(r *http.Request) bool {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return ok && ids.TokenPrefix(tok) == auth.AccessTokenPrefix
 }
 
 // cookieOwner 校验 portal Cookie：会话有效、所属网页会话有效且为完整会话、标签等于本主机。
