@@ -1727,6 +1727,156 @@ snapshots:
 - `project_prebuilds(project_id → projects ON DELETE CASCADE, provider_id → providers ON DELETE CASCADE, type, target_sha DEFAULT '', seen_at, started_at, started_sha, orb_id, failed_sha, backoff_until, last_error, fast_hash, fast_sha, PK (project_id, provider_id, type))`，部分索引 `project_prebuilds_orb`（`orb_id IS NOT NULL`）。持久化是为了重启后 `min_interval` 与失败退避不清零。
 - 查询（`queries/prebuilds.sql`）：`GetProjectPrebuild`、`ListProjectPrebuildsByProject`（带 provider 名）、`ListRunningProjectPrebuilds`、`ObserveProjectPrebuildTarget`（目标变了才更新 `seen_at`）、`StartProjectPrebuild`、`EndProjectPrebuild`（`:execrows`，失败时把 `started_sha` 记为 `failed_sha`）、`MarkProjectPrebuildFast`；`queries/snapshots.sql` 加 `HasBuildingProjectSnapshot`。
 
+## M37：orb 热换（同 provider 快照热换）
+
+把一台 orb 连同其上全部线程换成同一 provider 的另一种类型：给来源拍快照，以新类型从快照建出目标 orb，在目标上探测会话能续上，再以 CAS 改绑线程；来源冻结保留一段时间供回滚。任何一步失败都删掉目标、线程留在来源，来源在改绑提交之前从不删除。实现在 `internal/threads/swap.go`（状态机）、`swaphold.go`（暂持输入）、`internal/orbdrt/swapprobe.go`（探测）、`internal/desktop` 的 `HandOver`（Profile 移交）。计划与实施记录见 `docs/plan-m37.md`；M39（跨 provider、闲置回收与恢复）沿用这里的表、阶段与改绑契约。
+
+### REST（tag `orbs`）
+
+鉴权同 C3。三个操作都在受理后立即返回，进度经 `Orb.swap` 推送。
+
+|方法与路径|operationId|请求体|响应|
+|---|---|---|---|
+|`POST /api/v1/orbs/{id}/swap`|`swapOrb`|`OrbSwapRequest{type, provider?}`|202 `OrbSwap`（`stage = quiesce`）|
+|`DELETE /api/v1/orbs/{id}/swap`|`cancelOrbSwap`|—|200 `OrbSwap`（`stage = cancelled`）|
+|`POST /api/v1/orbs/{id}/swap/rollback`|`rollbackOrbSwap`|—|202 `OrbSwap`（`kind = rollback`、`stage = quiesce`）|
+
+- **受理校验**（`swapOrb`）：
+  - 来源必须是普通 orb：runner、box、助手的电脑、协调宿主、沙箱、预热池 / 预构建 orb，以及 `requested`、`deleting`、`deleted` 状态 → 400 `swap_unsupported`；没有线程或有非 `work` 线程同样 400 `swap_unsupported`。
+  - `provider` 省略 = 来源的 provider；给了别的（按名字或 id 比较）→ 400 `swap_cross_provider`（M39 移除）。
+  - `type` 为空或不在该 provider 的类型表里 → 400 `invalid`；等于当前类型 → 400 `swap_same_type`。
+  - 线程的 fork 尚未完成，或有 fork copy 正以这台 orb 为源、停在 snapshot / create_orb → 409 `swap_fork_pending`。
+  - 这台 orb 已在搬迁（作为来源或目标）→ 409 `orb_swapping`；orb 不存在 → 404 `not_found`。
+  - 校验通过后在一个事务里写 `swap_ops`（`stage = quiesce`，`snapshot_id` 预先生成）与 `swap_op_threads`（受理时这台 orb 上的全部线程，含已归档），复核来源没在删除，然后后台推进。
+- **取消**：只在 `stage = quiesce` 时接受（按阶段条件更新）；已过 `quiesce` 或没有未结束的搬迁 → 409 `swap_not_cancellable`。暂持的输入按原顺序回到来源下发。
+- **回滚**：`id` 是一次热换的**目标**，且存在 `kind = snapshot`、`stage = done`、`to_orb_id = id`、`from_released_at IS NULL`、`retain_until > now`、旧 orb 未删除的行；否则 409 `swap_no_rollback`。新建一条 `kind = rollback`：`from` = 当前 orb，`to` = 保留的旧 orb，`target_provider / target_type` 取旧 orb 的，不拍快照。在途搬迁 → 409 `orb_swapping`。
+- `requestedBy`：经 `api.Internal` 由全局助手调用记 `assistant`，其余 `owner`；只入库，不出现在响应里。
+- 全局助手的 API 策略（orbs 域，均 `guardOrb`）：`swapOrb`、`rollbackOrbSwap` 要确认卡（卡片正文写明后果：全部线程含归档一起搬、服务重启、进程状态丢失、浏览器重开、旧 orb 保留供回滚；回滚丢掉新 orb 上的改动、有过新回合时被拒绝）；`cancelOrbSwap` 直接执行。
+
+### 模型
+
+- `OrbSwap{id: swp_<ULID>, kind, stage, fromOrbId, toOrbId?, targetProvider, targetType, threadIds[], cancellable, errorCode?, error?, createdAt, updatedAt, finishedAt?, retainUntil?}`：
+  - `kind`（`OrbSwapKind`）：`snapshot`（快照热换）、`rollback`（回滚到保留的旧 orb）。M39 会追加 `transfer`、`restore`，客户端须容忍未知值。
+  - `stage`（`OrbSwapStage`）：`quiesce`、`snapshot`、`create_orb`、`probe`、`rebind`，终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`，客户端把未知阶段当作进行中。
+  - `fromOrbId`：被换下的 orb（回滚为被回滚掉的那台）；`toOrbId`：目标，快照热换在 `create_orb` 建出之前省略。
+  - `threadIds`：受理时一起搬迁的线程；`cancellable` = `stage = quiesce`。
+  - `errorCode`（`stage = failed`）：`quiesce_timeout`、`snapshot_failed`、`create_failed`（建 orb 失败、目标 failed / 被删、回滚唤醒旧 orb 失败）、`probe_failed`（`error` 写明线程与原因）、`threads_changed`（改绑时来源上多出受理时没有的线程）、`rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）。
+  - `retainUntil`：`stage = done` 时旧 orb 保留到此刻；不保留时省略。
+- `Orb.swap?: OrbSwap`：该 orb 作为来源或目标的未结束搬迁；没有时，若该 orb 参与的最近一次搬迁以它为来源、`stage = failed` 且 `finishedAt` 在 1 小时内，也给出（让发起方看到失败原因；之后有更新的搬迁或超过 1 小时即省略）。
+- `Orb.rollback?: OrbRollback{fromOrbId, until}`：该 orb 是一次可回滚热换的目标（条件同上文「回滚」），`until` 是保留期截止。
+- `OrbSnapshotKind` 增加 `swap`：orb 的来源快照是某条 `swap_ops.snapshot_id` 时（`IsSwapSnapshot`）。
+- 数据源 `threads.Service.SwapStates(orbIDs...)`：两次小集合查询（`ListRecentSwapOps(since)`、`ListRetainedSwapOps`）后在内存里按 orb 挑选，列表接口不逐台查询。`getOrb`（含 pause / resume / delete 的响应）、`listOrbs` 与实时 `orb` 推送都填这两个字段；助手的电脑不填。
+- 推送：受理、每次阶段推进、建出目标、取消、失败、改绑完成、保留期回收时推送来源与目标两台 orb；改绑完成的推送在内存状态切换之后，目标的 `threadIds` 已是改绑后的线程。
+
+### 状态机
+
+一行 `swap_ops` = 一次搬迁。每推进一步先按「期望的当前阶段」条件写 `stage`，再做下一步；同一搬迁同时只有一个推进者。阶段序列（共享契约，M39 追加的种类用各自的序列）：
+
+|kind|阶段|
+|---|---|
+|`snapshot`|`quiesce → snapshot → create_orb → probe → rebind → done`|
+|`rollback`|`quiesce → create_orb`（唤醒保留的旧 orb，不新建）`→ probe → rebind → done`|
+
+1. **`quiesce`**：暂持输入立即生效（见「暂持输入」）。每 2s 调一次 `TryQuiesce(from)`（与冻结、停机同一判定：全部线程 settled、无排队、无在途命令与投递），静止时在闸门内把阶段推进到下一步。来源已冻结 / 停机时直接推进、不唤醒。超过 `swap.quiesce_timeout`（0 = 不限）→ `quiesce_timeout`。只在回合边界等待：控制面拦不住 orb 内 omp 的单次工具调用。
+2. **`snapshot`**：`orbs.Snapshot(from, snapshot_id)`，按 `(orb, id)` 幂等，重启后加入原任务。Docker sysbox 的运行中容器会被停机、提交、再启动；Firecracker 运行中先 fsfreeze。快照后照常轮换令牌。
+3. **`create_orb`**：`orbs.Create{SnapshotOf: from, SnapshotID, Type: target_type, 来源的项目、GitHub 身份与全自动标记, SwapOp: op.id}`，不带 Profile。`insertOrb` 在建 orb 的同一事务里写 `swap_ops.to_orb_id`（0 行即不建 orb），重启后沿用它，不建第二台；`FindUnboundSnapshotOrb` 只是没有 `to_orb_id` 的旧行的回退。等目标 `ready` 且 link 接入；目标盘上有 `setup.done`，只跑 resume；登记表的 `orbId` 不符，目标不会报上任何线程。回滚在这一步唤醒保留的旧 orb。
+4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后在新 orb 上有过新回合的，旧盘会话短于游标，探测失败。
+5. **`rebind`**：先对来源上每个线程（有 link 时）发 `agent.stop`。然后经 `ProfileHandOver`（`desktop.Service.HandOver`）在一个事务里：
+   - 来源当前确实持有某 Profile 的独占租约时，先关闭式保存，再释放、由目标取得；租约已被别的 orb 接管或无人持有时只复制绑定。目标以原模式（独占 / 只读）写绑定，来源的绑定清为「不用」；`orb_desktops.proxy_override`（含临时直连 `''`）原样复制到目标。
+   - `ListThreadsByOrb(from)` 必须是 `swap_op_threads` 的子集，否则回滚事务、`threads_changed`；`RebindThreadsCAS(from, to)`（`UPDATE threads SET orb_id = to WHERE orb_id = from`）的行数必须相等。
+   - 未过期的 `portal_shares` 行复制到目标（同端口、同 `expires_at`）。
+   - `stage = done`、`finished_at = now`、`retain_until = now + swap.retain_old`（0 = 立即可回收；回滚的 `retain_until = now`，并对被回滚的那条热换 `MarkFromReleased`，它不能再回滚、也不再被回收）。
+   
+   提交后：Profile 在目标上 `BindingChanged` 再装载（失败只记录）；每个线程 `t.orbID = to`、重置 agent 与实时状态、放出暂持输入、按就绪规则在新 orb 上启动 agent（归档线程只在有待下发输入时启动）。提交之后才从库加载的线程已经指向目标，不再重置。
+6. **旧 orb**：`Pause(from, freeze)`。`retainSweep`（30s 周期）把 `retain_until` 已过的旧 orb 交给 `DeleteUnused`（仍有线程引用的不删）并记 `from_released_at`；正参与另一次搬迁（例如被回滚唤醒）的跳过。冻结超过 `stop_after_frozen` 照常停机。
+
+**失败**（`failSwap`）：先重读行；快照热换删掉目标（`DeleteUnused`，快照随它释放；阶段中途刚建出的目标同样删除），回滚把唤醒的旧 orb 重新冻结、不删。`stage = failed`，写 `error_code / error / finished_at`。线程不进 error，仍在来源上可用；暂持输入放回来源（来源已冻结 / 停机且有待下发输入时唤醒），并对每个线程推一条 notice。来源 orb 任何时候都不删。
+
+**恢复**：`threads.Service.StartSwaps()` 续作 `ListUnfinishedSwapOps` 并启动 `retainSweep`。server 必须先 `SetHandOver(desktop)` 再 `StartSwaps()`：续作可能直接走到改绑，改绑要用到 Profile 移交。没有配置桌面时改绑直接在 `st.Tx` 里执行。不认识的 `kind` / `stage`（更新的版本写的）只记 `slog.Warn`、跳过且不改动该行。
+
+**互斥**（搬迁未结束时，来源与目标都算）：建线程挂这台 orb（`checkOrbTx`）、fork share 与 fork copy（入口预检与 `forkCopy` 事务复核）、`setOrbDesktopProfile`（锁内与事务内）、`setOrbDesktopProxy`（事务内）→ 409 `orb_swapping`；`pauseOrb` / `deleteOrb` 的 REST 入口 → 409 `orb_swapping`（`orbs.ErrSwapping`）。删除线程不拦（CAS 能处理）。`EvaluateIdle` 跳过在途搬迁的来源与目标（`ListSwapOrbIDsActive`）。搬迁自己删目标走 `DeleteUnused`、冻结来源在 `done` 之后，不受闸门影响。
+
+### 暂持输入
+
+闸门 `swapGateLocked` 在线程锁内判定，与 `TryQuiesce` 的提交互斥。线程所在 orb 有未结束的搬迁时：
+
+- 只读查询、`steer`、`abort` 照常直达 agent（`steer` 只作用于当前回合，`abort` 让静止来得更快）。
+- `prompt`、`follow_up`、`abort_and_prompt`（含带附件的）与自动化投递 `Deliver` 暂持：帧追加进 `threads.startup_frames`，内存里的应答回调、投递标签挂在 `t.swapHeld`；`Deliver` 的取消能撤回暂持中的投递。
+- 其余改变 agent 状态的命令（`bash`、`set_model` 等）→ 409 `orb_swapping`。
+
+**改绑窗口**：改绑事务提交（搬迁已 `done`）到内存里 `t.orbID` 改成目标之间，Profile 还在目标上装载，库里已查不到活动搬迁。闸门在没有活动搬迁时再判定：库里该线程的 `orb_id` 与内存 `t.orbID` 不同，**且** `ThreadSwappedAway(t.orbID, t.id)` 为真，就按搬迁中处理（暂持 / `orb_swapping`），命令不会路由到旧 orb。两个条件缺一不可：回滚完成后线程回到旧 orb，`ThreadSwappedAway` 仍为真。
+
+**持久化格式**：`startup_frames` 里的暂持帧带 Oryn 扩展字段，下发前全部删除：
+
+|字段|含义|
+|---|---|
+|`orynHeld`|`true` = 暂持中、从未下发；`false` = 已放出|
+|`orynHoldId`|暂持时分配的唯一 id，内容相同的两条也能区分|
+|`orynSent{seq, sha}`|**写到 agent 流之前**先持久化的投递凭据：`seq` 是当时的 `threads.last_seq`（条目锚点），`sha` 是实际下发的 message 文本（含附件块、改稿块）的 SHA-256。重排后再次下发时重写|
+|`orynAcked`|墓碑：已得到应答，不再下发，只参与内容对应|
+
+- 放出（改绑后在新 orb、失败或取消后在来源）只把 `orynHeld` 改为 `false`，按原顺序进队列并保留应答回调。
+- 得到应答时只结算这一帧：有凭据的改记墓碑，没有凭据的（排队失败）直接移除。墓碑在它的条目已入库、且没有仍待应答的带凭据帧的锚点早于该条目时移除。
+- 首批命令（建线程时写入、不带标记的帧）得到确认时只移除无标记的帧，同列里的暂持帧保留。
+- `threads.startup_after` 只在暂持开始、列为空时记下当时的主会话消息数，**不参与送达判定**。
+
+**重启后的恢复**（`pendingStartup`）：
+
+- 无标记的首批命令规则不变（含 prompt 且主会话已有消息条目时整批视为已送达）。
+- 暂持中的帧一律保留：搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
+- 已放出、没有 `orynSent` 的帧一律重发。
+- 有 `orynSent`、没应答的帧，只有找到属于它的条目才视为已送达：锚点之后的主会话 user 消息条目（非 stale），文本 SHA-256 相同，且按 `startup_frames` 顺序与带凭据的帧（含墓碑）一一对应。找不到就去掉凭据重发。对应上的墓碑移除，对应不上的保留。
+- 宁可重复、不丢：只在「已写出、应答与条目都还没回来」时重启会重复执行一次（omp 可能已在处理），omp 改写了正文（例如展开斜杠命令）导致对不上时同样重发。
+
+### link
+
+|项|规格位置|语义|
+|---|---|---|
+|hello `swap-probe`|`LinkCtlHelloParams.features`|orbd 认识 `swap.probe`；只由普通 orbd 上报|
+|`swap.probe`|`LinkCtlSwapProbeParams{threads: [{threadId, sessionDir, cwd?, cursors: [{file, offset}]}], timeoutSeconds?}` → `LinkCtlSwapProbeResult{threads: [{threadId, ok, reason?, detail?, sessionFile?}]}`|orynd→orbd 请求，只在 hello 含 `swap-probe` 时发送；runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`。控制面封装 `orbs.Service.SwapProbe` 只做 link / 特性检查、把时限向上取整到秒下发（请求本身多等 30s 让 orbd 收尾），并核对结果与参数一一对应、顺序相同|
+
+orbd 对每个线程依次：
+
+1. 每个游标文件存在、大小 ≥ `offset`，`offset > 0` 时第 `offset-1` 字节是 `\n`（游标落在整行边界）。
+2. 把会话目录（不存在时为空目录；本身是符号链接时取其指向）复制到 `~/.oryn/tmp/swap-probe/<threadId>`（`fs.copyTree` 的同一实现）。用与 `agent.start` 相同的环境与 omp 参数（`agentEnv`、`orbAgentArgs`；不带 `memory`、`tools`、`appendSystemPrompt`、`env` 与浏览器转发前门）在副本上拉起一个不登记线程、不转发帧的 omp，发 `negotiate_protocol`、`open_session{sessionDir: 副本}` 与 `get_state`，要求都成功且 `basename(sessionFile)` 等于游标里最新的主会话文件（顶层 `*.jsonl` 按名称最大者；没有主会话游标时不比较）。omp 弹出的对话框一律以取消作答。随后杀掉进程、删除副本。
+
+探测不写真实会话目录、不改登记表与线程表；orbd 启动时清空整个 `~/.oryn/tmp`。总时限 `timeoutSeconds`（缺省 300），到时尚未探测完的线程 `reason = timeout`。同一时刻只受理一个 `swap.probe`，另一个回 `busy`。`threadId` 不合法、`sessionDir` 不在 `$HOME` 之下、游标 `file` 不是会话目录内的相对路径 → `invalid_params`。
+
+`reason`（`LinkCtlSwapProbeReason`）：`cursor_file_missing`、`cursor_beyond_eof`、`cursor_mid_line`、`copy_failed`、`open_failed`（omp 没能启动，或 `open_session` / `get_state` 失败）、`session_mismatch`、`timeout`。
+
+### 旧 orb 重连：`foreign_thread` 的搬迁豁免
+
+被换下的旧 orb 登记表里仍有这些线程（`agent.stop` 只停进程）。`ownThread` 在线程的所属 orb 不是报上来的 orb 时，先查 `ThreadSwappedAway(orb, thread)`（该线程属于一条 `stage = done`、`from_orb_id = orb` 的搬迁）：命中 → 回 `foreign_thread`，orbd `dropThread`（移出登记表、停 agent、不删会话目录），**不** `Kick`；查询出错回 `internal`；不命中仍 `forbidden` 并 `Kick`；线程已删除照旧 `foreign_thread`。
+
+这条豁免替换了原来按 `orbs.snapshot_of` 逐代追溯「快照后代」的分支：那一列存的是快照 id 而不是源 orb id，链永远对不上，已删除。快照派生的新 orb 不会报上源 orb 的线程，靠的是 orbd 登记表带 `orbId`、不符即整体忽略。回滚时被换回的旧 orb 已 `dropThread` 过这些线程，改绑后 `agent.start` 重新登记，会话目录仍在原处。
+
+### 存储
+
+`0092_swap_ops.sql`：
+
+- `swap_ops(id swp_…, kind, stage, from_orb_id → orbs, to_orb_id → orbs, snapshot_id, target_provider, target_type, requested_by owner|assistant, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at)`。`kind` / `stage` 不加 CHECK（前向兼容）。部分唯一索引 `swap_ops_active_from(from_orb_id)`、`swap_ops_active_to(to_orb_id)`（都只含 `finished_at IS NULL`），同一台 orb 同时至多一个未结束的搬迁；`swap_ops_retain(retain_until)`（`stage = 'done' AND from_released_at IS NULL`）。完成后的行保留：回滚窗口与旧 orb 重连豁免都靠它。
+- `swap_op_threads(op_id → swap_ops ON DELETE CASCADE, thread_id, PK (op_id, thread_id))`，索引 `(thread_id)`。`thread_id` 不加外键：线程删除后行保留，豁免照样成立。
+- `threads.startup_after INTEGER NOT NULL DEFAULT 0`：见「暂持输入」，只作记录。
+- 查询见 `internal/store/queries/swap_ops.sql`：`SetSwapOpStage(id, from_stage, stage)` 与 `FinishSwapOp(id, from_stage, stage, …)` 带期望的当前阶段并返回行数，只改 `finished_at IS NULL` 的行，取消、恢复循环与并发推进不会互相覆盖；`RebindThreadsCAS`、`ThreadSwappedAway`、`ListExpiredRetainedOrbs`、`MarkFromReleased`、`ListSwapOrbIDsActive`、`GetRetainedSwapOpByTarget`、`ListRecentSwapOps`、`ListRetainedSwapOps`、`IsSwapSnapshot`。`SetThreadStartupHold` 在 `thread_durability.sql`。
+
+### 错误码
+
+|code|HTTP|含义|
+|---|---|---|
+|`invalid`|400|`type` 为空或不在 provider 的类型表里；`requestedBy` 非法|
+|`swap_unsupported`|400|特殊 orb、状态不对、没有线程或有非 work 线程|
+|`swap_cross_provider`|400|`provider` 与来源不同（M39 移除）|
+|`swap_same_type`|400|目标类型就是当前类型|
+|`not_found`|404|orb 不存在|
+|`orb_swapping`|409|这台 orb 正在搬迁（受理、回滚、建线程挂它、fork、换 Profile、改出口、冻结 / 删除 orb）；搬迁期间线程上不能暂持的命令|
+|`swap_fork_pending`|409|有未完成的 fork|
+|`swap_not_cancellable`|409|没有未结束的搬迁，或已过 `quiesce`|
+|`swap_no_rollback`|409|这台 orb 不是保留期内一次热换的目标，或旧 orb 已不在|
+
+### 配置
+
+`orynd.yaml` 的 `swap` 段：`retain_old`（缺省 `24h`，0 = 完成即回收、没有回滚）、`quiesce_timeout`（缺省 `2h`，0 = 不限）、`probe_timeout`（缺省 `5m`，须为正）。前两项不能为负。不进「设置 → 控制面」的覆盖层。部署说明见 deploy.md「orb 热换（M37）」。
+
 ## M11b：runner 与 Firecracker
 
 两件事：**runner**（用户自己的机器以 `orbd run --runner --dir <目录> …` 主动接入，作为一台常驻的执行位置；M21 起 `orbd` 下载并运行钉住版本的 Oryn Core，以独立的 `~/.oryn/omp` 接收控制面下发的无密钥配置，经本机常驻出站通道与 SSH 端口使用模型中转、记忆与 SSH 网关，控制面的密钥不下发，git 仍用本机凭据）与 **Firecracker provider**（`driver: firecracker`，每个 orb 一台 microVM；对控制面而言只是一种新的 provider 驱动，任务协议不变）。

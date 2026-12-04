@@ -67,7 +67,7 @@ Runner 上的线程不设置 `ORYN_ORB`，`desktop`、`service`、`setup` 在 Ru
 | `threads` | 一起搬迁的线程数（含已归档的） |
 | `cancellable` | 现在能否取消（只在 `quiesce` 阶段为 `true`） |
 | `retain until` | 完成后旧环境保留到此刻（本地时间），之前可以回滚；不保留时没有这一行 |
-| `error` | 失败时为 `<错误码>: <说明>`，错误码如 `quiesce_timeout`、`snapshot_failed`、`create_failed`、`probe_failed`、`threads_changed` |
+| `error` | 失败时为 `<错误码>: <说明>`，错误码为 `quiesce_timeout`、`snapshot_failed`、`create_failed`、`probe_failed`、`threads_changed`、`rebind_failed` |
 
 之后的进度用 `oryn orb show <orb-id>` 查看其 `swap` 字段；完成后在新环境上出现 `rollback` 字段（旧环境与保留截止时间）。`--json` 输出原始结果。
 
