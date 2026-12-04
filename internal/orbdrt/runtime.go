@@ -953,7 +953,7 @@ func (r *Runtime) acceptLoop(sess *link.Session) {
 		}
 		switch st.Header.T {
 		case link.StreamFS:
-			r.local.Push(rollingConn{Conn: st, d: localWriteTimeout})
+			r.local.Push(newRollingConn(st, localWriteTimeout))
 		case link.StreamPortal:
 			if r.runner != nil {
 				// runner 没有 portal（也没有受管服务）。

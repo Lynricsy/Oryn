@@ -27,20 +27,54 @@ const (
 	MaxFileBytes = 512 << 20
 	// MaxAttachmentBytes 是 PUT /attachments/file 的单文件上限。
 	MaxAttachmentBytes = 100 << 20
-	// localWriteTimeout 是 fs 流写方向的滚动截止时间：控制面中止下载后，写方向最多挂这么久。
+	// localWriteTimeout 是 fs 流写方向的滚动截止时间：控制面不读也不关（例如卡住）时，写方向最多挂这么久。
 	localWriteTimeout = 60 * time.Second
 	// maxJSONBody 是 JSON 请求体上限。
 	maxJSONBody = 1 << 20
 )
 
-// rollingConn 在每次写之前把写截止时间推到 now+d。
+// errPeerClosed 是 fs 流的对端（控制面）已关闭后的写错误。
+var errPeerClosed = errors.New("orbd: control plane closed the stream")
+
+// rollingConn 是 fs 流上 HTTP 服务端的连接：每次写之前把写截止时间推到 now+d；读到对端关闭（EOF 或其它非超时错误）后
+// 立即让在途与之后的写失败。
+//
+// 控制面的 HTTP 客户端只在不再需要应答时才关流（Close 发 FIN，半关闭写方向）：中途放弃下载（例如中止工作区导出）时，
+// 控制面不再读，yamux 流控窗口写满后这里的写会一直阻塞到滚动截止时间，处理器（及其单飞锁，/workspace/* 的 409 busy）
+// 要等满 d 才退出。http.Server 的后台读在处理器运行期间读到 EOF：这里随即把写截止时间设为现在，阻塞的写立即返回，
+// 处理器在下一次写或 ctx 检查时结束。超时错误不算对端关闭（http.Server 用过去的读截止时间中止后台读）。
 type rollingConn struct {
 	net.Conn
 	d time.Duration
+
+	mu     sync.Mutex
+	closed bool // 读到了对端关闭
 }
 
-func (c rollingConn) Write(b []byte) (int, error) {
+func newRollingConn(c net.Conn, d time.Duration) *rollingConn { return &rollingConn{Conn: c, d: d} }
+
+func (c *rollingConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil {
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			c.mu.Lock()
+			c.closed = true
+			_ = c.Conn.SetWriteDeadline(time.Now())
+			c.mu.Unlock()
+		}
+	}
+	return n, err
+}
+
+func (c *rollingConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return 0, errPeerClosed
+	}
 	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.d))
+	c.mu.Unlock()
 	return c.Conn.Write(b)
 }
 

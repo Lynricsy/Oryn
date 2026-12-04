@@ -494,6 +494,8 @@ func (c *cancelBody) Read(p []byte) (int, error) {
 // 中断（ctx 取消）后只剩 failed 行、没有临时文件或归档文件；orb 可以再次导出。
 func TestExportImportInterrupted(t *testing.T) {
 	e := newEnv(t)
+	// 一个远大于 yamux 流控窗口（256 KiB）的未跟踪文件：控制面中途放弃时 orbd 的写一定卡在流控上
+	writeFile(t, filepath.Join(e.homes[srcOrb], "workspace", "repo", "big.bin"), string(bytes.Repeat([]byte("x"), 8<<20)), 0o644)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.o.wrapExport = func(b io.ReadCloser) io.ReadCloser { return &cancelBody{ReadCloser: b, ctx: ctx, cancel: cancel} }
@@ -510,10 +512,24 @@ func TestExportImportInterrupted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), u.Count)
 
-	// 失败的行不再是「维护中」：同一 orb 可以重新开始导出。（被中止的那次导出在 orbd 上要等写超时才释放单飞锁：
-	// link 流的 Close 只半关闭写方向，所以后面的导出换到另一台 orb。）
-	again, err := e.svc.Begin(context.Background(), srcOrb, PurposeReclaim)
-	require.NoError(t, err)
+	// 放弃后立即重试同一台 orb：orbd 读到对端关闭（控制面关流）即让阻塞的写失败、释放单飞锁，不再要等写方向的滚动
+	// 截止时间（60s）才不回 409 busy。重试只给 2s（中止在途写、处理器退出的时间），busy 以外的错误立即失败。
+	e.o.wrapExport = nil
+	var again db.WorkspaceArchive
+	var againErr error
+	busy := 0
+	require.Eventually(t, func() bool {
+		again, againErr = e.svc.Export(context.Background(), srcOrb, testThreads, PurposeReclaim)
+		var oe *orbs.OrbdError
+		if errors.As(againErr, &oe) && oe.Status == http.StatusConflict {
+			busy++
+			return false
+		}
+		return true
+	}, 2*time.Second, 5*time.Millisecond, "放弃导出后同一台 orb 一直 409 busy")
+	require.NoError(t, againErr)
+	t.Logf("放弃后重试遇到 busy %d 次", busy)
+	assert.Equal(t, StateVerifying, again.State)
 	require.NoError(t, e.svc.Release(context.Background(), again.ID))
 
 	// 写盘期间归档被别处结束（Fail）：写者提交时发现行已结束，删掉文件
