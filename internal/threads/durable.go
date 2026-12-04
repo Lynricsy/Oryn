@@ -81,27 +81,77 @@ func startupFrames(frames ...[]byte) []byte {
 	return b
 }
 
-// pendingStartup 返回线程行里仍未被 agent 确认的首批命令。含 prompt 且主会话已有消息条目时，说明 prompt
-// 在重启前已被 agent 接收（应答丢在了重启里），此时清除记录而不重发，免得同一提示词执行两遍；
-// 不含 prompt 的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
-func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawMessage {
+// pendingStartup 返回线程行里仍未被 agent 确认的持久化输入，按暂持标记分成三类（见 swaphold.go）：
+//   - startup：首批命令（无标记）。含 prompt 且主会话已有消息条目时，说明 prompt 在重启前已被 agent 接收（应答丢在了
+//     重启里），此时清除记录而不重发，免得同一提示词执行两遍；不含 prompt 的幂等模型/档位同步帧（主线离线恢复默认）
+//     即使已有消息也保留到下次就绪执行。
+//   - released：已放出的暂持帧。含消息帧且主会话消息数 > startup_after 时第一条消息已被接收：丢弃它（及之前的帧），
+//     startup_after 推进到当前消息数。
+//   - held：暂持中的帧，从未下发，原样返回。
+//
+// 有丢弃时写回库。
+func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, released, held []json.RawMessage) {
 	if len(row.StartupFrames) == 0 {
-		return nil
+		return nil, nil, nil
 	}
-	var frames []json.RawMessage
-	if err := json.Unmarshal(row.StartupFrames, &frames); err != nil {
-		slog.Warn("threads: 无法解析首批命令，丢弃", "thread", row.ID, "err", err)
-		frames = nil
-	}
-	if len(frames) > 0 && hasPromptFrame(frames) {
-		if n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID); err == nil && n > 0 {
-			frames = nil
+	frames := decodeStartup(row.ID, row.StartupFrames)
+	for _, f := range frames {
+		switch holdOf(f) {
+		case holdPending:
+			held = append(held, f)
+		case holdReleased:
+			released = append(released, f)
+		default:
+			startup = append(startup, f)
 		}
 	}
-	if len(frames) == 0 {
-		_ = s.st.Q.SetThreadStartupFrames(ctx, db.SetThreadStartupFramesParams{StartupFrames: nil, ID: row.ID})
+	changed := len(frames) == 0
+	after := row.StartupAfter
+	count := int64(-1)
+	messages := func() int64 {
+		if count < 0 {
+			n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID)
+			if err != nil {
+				// 读不到消息数：按未送达处理（宁可重发，不丢已受理的输入）
+				slog.Warn("threads: 读取消息数失败", "thread", row.ID, "err", err)
+				n = 0
+			}
+			count = n
+		}
+		return count
 	}
-	return frames
+	if hasPromptFrame(startup) && messages() > 0 {
+		startup, changed = nil, true
+	}
+	if i := firstMessage(released); i >= 0 && messages() > after {
+		released, after, changed = released[i+1:], messages(), true
+	}
+	if changed {
+		rest := append(append(append([]json.RawMessage(nil), startup...), released...), held...)
+		_ = s.st.Q.SetThreadStartupHold(ctx, db.SetThreadStartupHoldParams{StartupFrames: encodeStartup(rest), StartupAfter: after, ID: row.ID})
+	}
+	return startup, released, held
+}
+
+// clearStartupBatchLocked 在首批命令得到 agent 确认后从 startup_frames 移除它们（无标记的帧），暂持帧保留。调用方持有 t.mu。
+func (s *Service) clearStartupBatchLocked(t *thread) {
+	ctx := context.Background()
+	row, err := s.st.Q.GetThread(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
+		return
+	}
+	frames := decodeStartup(t.id, row.StartupFrames)
+	keep := make([]json.RawMessage, 0, len(frames))
+	for _, f := range frames {
+		if holdOf(f) != holdNone {
+			keep = append(keep, f)
+		}
+	}
+	if len(frames) > 0 && len(keep) == len(frames) {
+		return
+	}
+	_ = s.writeStartupLocked(ctx, t, keep, row.StartupAfter)
 }
 
 func hasPromptFrame(frames []json.RawMessage) bool {
@@ -176,15 +226,13 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 		if !clears {
 			return
 		}
-		if err := s.st.Q.SetThreadStartupFrames(context.Background(), db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id}); err != nil {
-			slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
-		}
+		s.clearStartupBatchLocked(t)
 	}
 	// 带附件的首条提示词（Create 持久化时保留了 orynAttachments）：等 orb 与 agent 就绪、投递后再入队；
 	// 「未送达」重排时回到这里重新投递（orbd 侧幂等，已在的附件不重传）。
 	if ids, rest, err := takeAttachments(typ, frame); err == nil && len(ids) > 0 {
 		// 首条提示词在队首占位、不受队列上限约束，这里不会失败；保险起见仍记录。
-		if err := s.startDeliveryLocked(t, rest, ids, p, true, s.cfg.ProvisionTimeout); err != nil {
+		if err := s.startDeliveryLocked(t, rest, ids, p, true, true, s.cfg.ProvisionTimeout); err != nil {
 			slog.Warn("threads: 首条提示词附件投递未能开始", "thread", t.id, "err", err)
 		}
 		return

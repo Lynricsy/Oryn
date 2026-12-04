@@ -675,7 +675,7 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	return func() bool { return s.cancelQueued(t, p) }, nil
 }
 
-// cancelQueued 撤回仍在控制面排队（尚未写到 agent 流）的命令。
+// cancelQueued 撤回仍在控制面排队（尚未写到 agent 流，含搬迁期间暂持）的命令。
 func (s *Service) cancelQueued(t *thread, p *pendingCmd) bool {
 	if p == nil {
 		return false
@@ -684,6 +684,9 @@ func (s *Service) cancelQueued(t *thread, p *pendingCmd) bool {
 	defer t.mu.Unlock()
 	if p.sent {
 		return false
+	}
+	if s.dropHeldLocked(t, p) {
+		return true
 	}
 	for _, sl := range t.msgOrder {
 		if sl.p == p && sl.frame != nil {

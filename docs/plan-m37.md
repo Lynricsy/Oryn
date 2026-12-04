@@ -54,6 +54,20 @@
 
 默认值（`orynd.yaml`，见第 7 节）：旧 orb 保留 `24h`，等待静止上限 `2h`，探测超时 `5m`。
 
+### S1 验证记录（2026-12-04）
+
+- **未实跑**：开发 orb 没有 Docker 守护进程，也没有 KVM。`internal/providerrt/swap_real_test.go` 的 `TestSwapRealDocker`（V1）与 `TestSwapRealFirecracker`（V2）已写好，本机在门控缺失时整体跳过（`go vet ./internal/providerrt/`、`go test ./internal/providerrt/ -run TestSwapReal` 通过）。
+- **后续按「现方案」实施**：停机来源不唤醒；从快照建 orb 可换 CPU / 内存；对话框不展示磁盘；允许 runc ↔ sysbox 换类型。
+- **读代码复核**（四条结论都成立，没有改方案）：
+  - 停机来源能拍完整快照：Docker `commit` 对普通容器任何状态都直接 `docker commit`，sysbox 容器 `exited` 时同样直接 commit（停机时 sysbox 已把内层目录同步回可写层，`orb_disk.go` 的 `defaultSysboxDataRoot` 注释）；Firecracker `snapshot` 在进程不在时 `vmState` 为空串，直接 `CopySparse` 可写盘。
+  - 换 CPU / 内存：Docker `spawn` 新建容器时 `--cpus` / `--memory` / `--runtime` 全部取 `p.Type` 解析出的类型；Firecracker `create` 把 `vm.CPUs / vm.MemMB` 设为本次类型，`Boot` 的 `/machine-config` 用这两个值。两者对**已存在**的容器 / VM 不改规格，热换总是新建 orb，不受影响。注意：两个驱动对未知类型都静默回落到默认类型，受理时必须校验 `Type` 在 `orbTypes` 里（第 2 节已有）。
+  - 磁盘：Firecracker 从快照建盘是快照盘的稀疏复制（大小 = 来源盘），只有空盘才用 provider 级 `disk_gb`；Docker 类型没有磁盘属性。
+  - runc ↔ sysbox：快照是普通镜像，`spawn` 按目标类型决定 `--runtime`、`--cap-drop`、`ORYN_NESTED_DOCKER`，代码里没有绑定来源运行时的地方。sysbox → runc 时内层 Docker 的数据留在 `/var/lib/docker` 里但不再有 dockerd，属预期。
+- **待主人在部署宿主上执行（唯一事项）**：
+  - Docker 宿主（有 `oryn-orb:dev`，登记了 `sysbox-runc` 时同时覆盖 runc ↔ sysbox）：`ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run TestSwapRealDocker -v -count=1`
+  - Firecracker 宿主（root；`make fc-artifacts`；`deploy/firecracker/oryn-fc-net.sh up`）：`sudo ORYN_TEST_FIRECRACKER=1 go test ./internal/providerrt/ -run TestSwapRealFirecracker -v -count=1`
+  - 失败时按步骤 S1 的分支改写：停机快照不完整 → `quiesce` 前对 `stopped` 来源先 `Wake` 并计入超时；某驱动换不了规格 → 该 provider 受理返回 `swap_unsupported`、对话框不列；盘大小变了 → 重新评估磁盘展示；runc ↔ sysbox 失败 → 受理拒绝跨运行时的类型。
+
 ## 决策记录（2026-12-04 主人确认：以下各条全部按建议执行）
 
 - **D1 agent 能否自己请求换 orb**：建议本期**不支持**。agent 在回合中请求换 orb 时，静止闸门要等它自己的回合结束，换完后新 orb 上的 agent 是静止的，没人续做原任务；要做好需要「换完自动投递一条续作消息」和确认卡两件事。本期 agent 可在回复里建议主人换，主人或全局助手（确认卡）执行。以后要做：orb 内 ctl `orb.swap` → 控制面挂确认卡 → 完成后以自动化身份投递续作消息。
@@ -375,6 +389,38 @@ swap:
 - 保留运行中进程或内存状态（不做 VM 内存快照迁移）。
 
 ## 实施记录
+
+### S1 技术验证
+
+- 新增 `internal/providerrt/swap_real_test.go`：`TestSwapRealDocker`（门控 `ORYN_TEST_DOCKER=1` + `oryn-orb:dev`，sysbox 未登记时只跑 runc ↔ runc）与 `TestSwapRealFirecracker`（门控同 `newFCReal`：`ORYN_TEST_FIRECRACKER=1`、root、产物齐全）。
+- 与计划的出入：Firecracker VM 的元数据文件实际是 `vms/<orb>/meta.json`（计划写的 `vm.json`），测试读它的 `cpus / memMB`；guest 内的 `nproc` / `MemTotal` 与文件摘要由 setup / resume 脚本写到串口，测试从 `console.log` 解析（`setup.run` 不回传脚本输出）；`newFCReal` 的 `limits.max_vms = 1`，所以快照后先删来源再起目标。
+- 本机无法执行，结论见「S1 验证记录」。
+
+### S2 迁移与查询
+
+- `0091_swap_ops.sql` 与计划第 1 节一致；`queries/swap_ops.sql` 含计划列出的全部查询，`SetThreadStartupHold` 放在 `thread_durability.sql`（与 `SetThreadStartupFrames` 并列）。
+- 与计划的出入（S6 照此调用）：
+  - `SetSwapOpStage(id, from_stage, stage)` 与 `FinishSwapOp(id, from_stage, stage, error_code?, error?, retain_until?)` 都带「期望的当前阶段」并返回行数（`:execrows`），只改 `finished_at IS NULL` 的行：取消即 `FinishSwapOp(from_stage = 'quiesce', stage = 'cancelled')`，0 行 → `swap_not_cancellable`；恢复循环与并发取消不会互相覆盖，也不会改动未知阶段的行。
+  - `SetSwapOpToOrb`、`MarkFromReleased` 也是 `:execrows`；`ListExpiredRetainedOrbs(now)` 返回整行（`retain_until IS NULL` 视为不保留、立即到期），只列 `from_orb_id` 非空的 `done` 行。
+  - `ListSwapOpThreads` 只返回 `thread_id`；`ThreadSwappedAway` 返回 `bool`。
+- `internal/store/swap_ops_migration_test.go` 覆盖 up / down / up 往返（带数据）、两条部分唯一索引、阶段条件推进、改绑 CAS、豁免判定、保留期到期与级联删除；`store_test.go` 的表清单加两张表。
+
+### S3 暂持输入与 `startup_after`
+
+- 新文件 `internal/threads/swaphold.go`：`CodeOrbSwapping`（`orb_swapping`，API 映射留给 S7）、`swapGateLocked`（在 `t.mu` 内按 `GetActiveSwapOpByOrb` 判定，与 `TryQuiesce` 的提交互斥）、`holdLocked`、`advanceHeldLocked`，以及给 S6 的两个 helper：`releaseHeldLocked`（改绑后放出，调用方随后重算状态并 `scheduleStart`）与 `returnHeldLocked`（失败 / 取消时放回原 orb，必要时唤醒）。暂持的内存部分挂在 `t.swapHeld`（`heldCmd{frame, p}`），Deliver 的 `cancel` 能撤回暂持中的投递。
+- 命令分类：只读查询、`steer`、`abort` 放行；`prompt` / `follow_up` / `abort_and_prompt`（含带附件的，`commandWithAttachments` 同样过闸）与 `Deliver` 暂持；其余（含 `bash`、`SetModel` 的 `set_model`）返回 `orb_swapping`。
+- **与计划的出入**（共享契约的细化，S6 与 M39 照此使用）：
+  - 计划的规则「含 prompt 且消息数 > `startup_after` 即已送达」对**暂持中**的帧不成立：受理时线程可能仍在回合中，之后入库的消息会让控制面重启后误判暂持的输入已送达而丢掉。所以 `startup_frames` 里的暂持帧带 Oryn 扩展字段 `orynHeld`（`true` = 暂持中、从未下发；`false` = 已放出），下发前删除。`pendingStartup` 按标记分三类：无标记的首批命令规则不变（含 prompt 且已有消息 → 整批丢弃）；已放出的帧在消息数 > `startup_after` 时只丢弃**第一条**消息（及其前的帧）并把 `startup_after` 推进到当前值，其余照常下发；暂持中的帧一律保留，搬迁未结束时回到 `t.swapHeld`，否则加载时立即放出。
+  - 放出（release / return）时把库里的标记改为 `false`，`startup_after` 记为当时的消息数；`holdLocked` 仍按计划在列为空时写 `startup_after`。
+  - 首批命令得到确认时原来整列清空，现在只移除无标记的帧（`clearStartupBatchLocked`），同列里的暂持帧保留。
+  - 已放出的消息若带附件：按受理顺序排在已受理消息之后投递，失败时仍发送并在消息末尾注明（同首条提示词），因此 `startDeliveryLocked` 多了 `front` 参数。
+  - 已知近似：已放出的多条消息在 agent 就绪时一并下发，若重启发生在第 1 条确认之后、它的消息入库之前，第 2 条可能被判为已送达（它此时已在 omp 的队列里，实际不会丢）。
+- 测试 `internal/threads/swaphold_test.go`：`TestSwapHold*`（重启后 3 条按序下发一次、第 1 条已应答后只下发后 2 条、命令分类与撤回、附件、应答回调保留）与 `TestPendingStartup*`（暂持帧不受消息数影响、已放出帧的送达判定、首批命令确认不清暂持帧）；`fixes_test.go` 的首批命令测试原样通过。
+
+### S4 归属豁免
+
+- `ownThread` 在 `owner != orbID` 时查 `ThreadSwappedAway(orbID, threadID)`，命中回 `foreign_thread`（orbd `dropThread`），不 `Kick`；查询出错回 `internal`。删除了不生效的 `snapshotOf` 及其调用，注释改为搬迁豁免，并写明快照派生的新 orb 靠登记表 `orbId` 不符被忽略、不依赖这里。
+- `own_test.go` 新增 `TestOwnThreadSwappedAwayIsDroppedNotKicked`：搬迁未完成时来源 orb 仍 `forbidden` 并 `Kick`；完成后来源 orb 报上 → `foreign_thread`、不 `Kick`；无关 orb → `forbidden` 并 `Kick`；线程删除后 → `foreign_thread`。与计划一致。
 
 ### S5 orbd `swap.probe`
 
