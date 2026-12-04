@@ -254,7 +254,17 @@
 		}
 	},
 	"newThread": {
-		"heading": "What should we work on?",
+		"heading": "{{greeting}} — what should we work on?",
+		"headingIn": "{{greeting}} — what should we work on in {{project}}?",
+		"headingWho": "{{greeting}} — what should{{who}}work on?",
+		"headingWhoIn": "{{greeting}} — what should{{who}}work on in {{project}}?",
+		"greeting": {
+			"morning": "Good morning",
+			"noon": "Hello",
+			"afternoon": "Good afternoon",
+			"evening": "Good evening",
+			"night": "Working late"
+		},
 		"prompt": "Prompt",
 		"placeholder": "Describe the task… paste or drop images",
 		"start": "Start",

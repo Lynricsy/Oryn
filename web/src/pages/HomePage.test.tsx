@@ -299,6 +299,27 @@ describe("首屏对象与全局助手（M13 5.4）", () => {
 		expect(capsule()).toHaveAccessibleName("对象：全局助手");
 	});
 
+	it("标题点名对象：全局助手与 role 带圆形头像；default role 不是别名时不点名", async () => {
+		defaultTarget = "assistant";
+		renderHome();
+		const heading = () => screen.getByRole("heading", { level: 1 });
+		const who = () => screen.queryByTestId("home-heading-who");
+		await waitFor(() => expect(who()).toHaveTextContent("全局助手"));
+		expect(who()?.querySelector("[data-avatar-shape=circle]")).not.toBeNull();
+		expect(heading()).toHaveTextContent(/，想让\s*全局助手\s*做点什么？$/);
+
+		fireEvent.click(capsule());
+		fireEvent.click(screen.getByRole("button", { name: /^快速/ }));
+		expect(who()).toHaveTextContent("快速");
+		// 内置 role 的默认头像是 Nerd Font 字形，也算进文本
+		expect(heading()).toHaveTextContent(/，想让.?快速\s*做点什么？$/u);
+
+		fireEvent.click(capsule());
+		fireEvent.click(screen.getByRole("button", { name: /^默认/ }));
+		expect(who()).toBeNull();
+		expect(heading()).toHaveTextContent(/，要做点什么？$/);
+	});
+
 	it("切到 role 后三胶囊出现，data-target 随选择变化；切回助手后收起", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
