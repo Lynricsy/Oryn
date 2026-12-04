@@ -2,6 +2,7 @@
 import {
 	type QueryClient,
 	useMutation,
+	useMutationState,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
@@ -35,6 +36,9 @@ export const qk = {
 	threads: (archived: boolean) => ["threads", { archived }] as const,
 	threadUsage: (id: string) => ["stats", "usage", "thread", id] as const,
 	browserProfiles: ["browser-profiles"] as const,
+	browserProxies: ["browser-proxies"] as const,
+	/** 测试连通的 mutation 键（变量是代理 id）：行内按 id 读最近一次结果，见 `useBrowserProxyTestState` */
+	browserProxyTest: ["browser-proxies", "test"] as const,
 	runners: ["runners"] as const,
 };
 
@@ -444,20 +448,27 @@ function useProfilesInvalidate() {
 export function useCreateBrowserProfile() {
 	const invalidate = useProfilesInvalidate();
 	return useMutation({
-		mutationFn: (name: string) =>
-			unwrap(api.POST("/api/v1/browser-profiles", { body: { name } })),
+		mutationFn: (body: Schemas["BrowserProfileCreate"]) =>
+			unwrap(api.POST("/api/v1/browser-profiles", { body })),
 		onSuccess: invalidate,
 	});
 }
 
-export function useRenameBrowserProfile() {
+/** 修改 Profile：只发出现的字段（名字、头像色（空串 = 自动）、是否允许 Agent 选用）。 */
+export function useUpdateBrowserProfile() {
 	const invalidate = useProfilesInvalidate();
 	return useMutation({
-		mutationFn: ({ id, name }: { id: string; name: string }) =>
+		mutationFn: ({
+			id,
+			patch,
+		}: {
+			id: string;
+			patch: Schemas["BrowserProfilePatch"];
+		}) =>
 			unwrap(
 				api.PATCH("/api/v1/browser-profiles/{id}", {
 					params: { path: { id } },
-					body: { name },
+					body: patch,
 				}),
 			),
 		onSuccess: invalidate,
@@ -481,6 +492,100 @@ export function useDeleteBrowserProfile() {
 				qc.invalidateQueries({ queryKey: qk.projects }),
 			]),
 	});
+}
+
+// ---------------------------------------------------------------- 浏览器出口代理（M36）
+// 响应里从不带凭据：`url` 已去掉 userinfo，另给 `hasCredentials`。
+
+export function useBrowserProxies() {
+	return useQuery({
+		queryKey: qk.browserProxies,
+		queryFn: () => unwrap(api.GET("/api/v1/browser-proxies")),
+		staleTime: 10_000,
+	});
+}
+
+function useProxiesInvalidate() {
+	const qc = useQueryClient();
+	return () => qc.invalidateQueries({ queryKey: qk.browserProxies });
+}
+
+export function useCreateBrowserProxy() {
+	const invalidate = useProxiesInvalidate();
+	return useMutation({
+		mutationFn: (body: Schemas["BrowserProxyCreate"]) =>
+			unwrap(api.POST("/api/v1/browser-proxies", { body })),
+		onSuccess: invalidate,
+	});
+}
+
+/** 修改代理：`url` 不带 userinfo 时服务端保留原凭据，`clearCredentials` 才清除。 */
+export function useUpdateBrowserProxy() {
+	const invalidate = useProxiesInvalidate();
+	return useMutation({
+		mutationFn: ({
+			id,
+			patch,
+		}: {
+			id: string;
+			patch: Schemas["BrowserProxyPatch"];
+		}) =>
+			unwrap(
+				api.PATCH("/api/v1/browser-proxies/{id}", {
+					params: { path: { id } },
+					body: patch,
+				}),
+			),
+		onSuccess: invalidate,
+	});
+}
+
+/** 删除代理；仍被引用时抛 409 `proxy_in_use`（错误体是 `ProxyInUseConflict`）。 */
+export function useDeleteBrowserProxy() {
+	const invalidate = useProxiesInvalidate();
+	return useMutation({
+		mutationFn: async (id: string) => {
+			await unwrap(
+				api.DELETE("/api/v1/browser-proxies/{id}", {
+					params: { path: { id } },
+				}),
+			);
+		},
+		onSuccess: invalidate,
+	});
+}
+
+/** 测试连通（变量是代理 id）；连不通也是 200，结果在 `ok` / `error`。服务端同时记下 `lastTest`，所以结束后刷新列表。 */
+export function useTestBrowserProxy() {
+	const invalidate = useProxiesInvalidate();
+	return useMutation({
+		mutationKey: qk.browserProxyTest,
+		mutationFn: (id: string) =>
+			unwrap(
+				api.POST("/api/v1/browser-proxies/{id}/test", {
+					params: { path: { id } },
+				}),
+			),
+		onSettled: invalidate,
+	});
+}
+
+/** 某个代理最近一次测试连通的 mutation 状态（不论从哪里发起：行内「测试」或保存后的自动测试）；没有时返回 undefined。 */
+export function useBrowserProxyTestState(id: string) {
+	const states = useMutationState({
+		filters: {
+			mutationKey: qk.browserProxyTest,
+			predicate: (m) => m.state.variables === id,
+		},
+		select: (m) => m.state,
+	});
+	return states.at(-1) as
+		| {
+				status: "idle" | "pending" | "success" | "error";
+				data: Schemas["BrowserProxyTestResult"] | undefined;
+				error: unknown;
+		  }
+		| undefined;
 }
 
 /** 发 orb 变更：应答里的 orb 只在请求在途期间没有新的 WS 推送时写入索引（见 `acceptOrbReply`）。 */

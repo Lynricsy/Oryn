@@ -372,6 +372,9 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
 	s.Threads.SetProfiles(s.Desktop)
+	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
+	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)
+	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileUse), s.Desktop.OnProfileUse)
 	s.Auth.Subscribe(s.Desktop.Revoke)
 	s.Auth.Subscribe(s.SSH.Revoke)
 	// 吊销时同时作废该主体未兑换的 WS 票据，连接登记后再向库复核一次主体（H3）

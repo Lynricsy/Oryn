@@ -1,0 +1,179 @@
+/**
+ * 管理浏览器 Profile（M36）：改名、头像色（8 色加「自动」）、「允许 Agent 选用」开关、删除。
+ * 桌面 Profile 菜单头部的「管理」与设置页每行的「管理」共用这一个弹层。
+ * 保存只发改动过的字段；删除先经应用内确认，被别的 orb 独占持有时禁用并说明，列表过期撞上 409 时显示持有方。
+ */
+import { type ReactNode, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { Schemas } from "../../api/client";
+import {
+	useDeleteBrowserProfile,
+	useUpdateBrowserProfile,
+} from "../../api/queries";
+import { confirmAction } from "../../lib/confirm";
+import {
+	Button,
+	Dialog,
+	ErrorText,
+	Spinner,
+	TextInput,
+	Toggle,
+} from "../ui/primitives";
+import { FormField } from "../ui/workbench";
+import {
+	ProfileAvatar,
+	type ProfileAvatarColor,
+	ProfileColorPicker,
+} from "./ProfileAvatar";
+import { validProfileName } from "./ProfileCreateDialog";
+import { holderTitle, profileConflictOf } from "./profile-status";
+
+type Profile = Schemas["BrowserProfile"];
+
+export function ProfileManageDialog({
+	profile,
+	onClose,
+}: {
+	profile: Profile;
+	onClose: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const formId = useId();
+	const update = useUpdateBrowserProfile();
+	const del = useDeleteBrowserProfile();
+	const [name, setName] = useState(profile.name);
+	const [color, setColor] = useState<ProfileAvatarColor | "">(
+		profile.avatarColor ?? "",
+	);
+	const [agent, setAgent] = useState(profile.agentSelectable);
+	const valid = validProfileName(name);
+	const busy = update.isPending || del.isPending;
+	const held = profile.holder;
+	// 列表过期（持有者是刚出现的）时删除回 409：给出持有方
+	const heldNow = profileConflictOf(del.error)?.holder;
+
+	const submit = () => {
+		if (!valid || busy) return;
+		const patch: Schemas["BrowserProfilePatch"] = {};
+		const next = name.trim();
+		if (next !== profile.name) patch.name = next;
+		if (color !== (profile.avatarColor ?? "")) patch.avatarColor = color;
+		if (agent !== profile.agentSelectable) patch.agentSelectable = agent;
+		if (Object.keys(patch).length === 0) {
+			onClose();
+			return;
+		}
+		update.mutate({ id: profile.id, patch }, { onSuccess: onClose });
+	};
+
+	const remove = async () => {
+		if (
+			!(await confirmAction({
+				title: t("browserProfiles.deleteConfirm", { name: profile.name }),
+				body: t("browserProfiles.deleteConfirmBody"),
+				action: t("common.delete"),
+				danger: true,
+			}))
+		)
+			return;
+		del.mutate(profile.id, { onSuccess: onClose });
+	};
+
+	return (
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("browserProfiles.manageTitle")}
+			footer={
+				<>
+					<Button
+						variant="danger"
+						icon="trash"
+						className="mr-auto"
+						disabled={!!held || busy}
+						title={held ? t("browserProfiles.deleteHeld") : undefined}
+						onClick={() => void remove()}
+					>
+						{t("common.delete")}
+					</Button>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						type="submit"
+						form={formId}
+						variant="primary"
+						disabled={!valid || busy}
+					>
+						{update.isPending && <Spinner size={13} />}
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
+			<form
+				id={formId}
+				data-testid="profile-manage"
+				className="flex flex-col gap-4"
+				onSubmit={(e) => {
+					e.preventDefault();
+					submit();
+				}}
+			>
+				<FormField label={t("browserProfiles.name")}>
+					{(p) => (
+						<div className="flex items-center gap-3">
+							<ProfileAvatar
+								profile={{
+									id: profile.id,
+									name: name || profile.name,
+									...(color ? { avatarColor: color } : {}),
+								}}
+								size={34}
+							/>
+							<TextInput
+								{...p}
+								maxLength={40}
+								value={name}
+								onChange={(e) => setName(e.target.value)}
+							/>
+						</div>
+					)}
+				</FormField>
+				<ProfileColorPicker
+					value={color}
+					onChange={setColor}
+					autoOf={profile.id}
+				/>
+				{/* 第二部分：绑定出口代理的下拉（直连 + 各代理，`BrowserProfilePatch.proxyId`）放在这里 */}
+				<div className="flex flex-col gap-1.5 rounded-[14px] bg-inset px-3.5 py-3">
+					<Toggle
+						checked={agent}
+						onChange={setAgent}
+						label={t("browserProfiles.agentSelectable")}
+					/>
+					<p className="text-faint text-xs leading-normal">
+						{t("browserProfiles.agentSelectableHint")}
+					</p>
+				</div>
+				{held && (
+					<p className="text-muted text-xs">
+						{t("browserProfiles.deleteHeldBy", {
+							thread: holderTitle(held, t),
+						})}
+					</p>
+				)}
+				{heldNow ? (
+					<p role="alert" className="text-err text-sm">
+						{t("browserProfiles.deleteHeldBy", {
+							thread: holderTitle(heldNow, t),
+						})}
+					</p>
+				) : (
+					<ErrorText error={del.error} />
+				)}
+				<ErrorText error={update.error} />
+			</form>
+		</Dialog>
+	);
+}

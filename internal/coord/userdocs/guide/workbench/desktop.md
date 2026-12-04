@@ -65,6 +65,12 @@ Agent 可以直接读取这些应用的无障碍树，不只靠截图加坐标�
 
 剪贴板不会自动同步。焦点在桌面上时按 <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd>，会把本机剪贴板粘贴进去；桌面里复制的文字，在桌面工具条的「剪贴板」里点「复制到本机」才会写入本机剪贴板。
 
+## 浏览器的登录态与出口
+
+「桌面」页工具条左侧的 Profile 菜单决定桌面浏览器装载哪份登录态，以及经哪个出口上网。在菜单的「出口」里可以把这台环境临时改成直连或某个出口代理，或「跟随 Profile」；切换不重启浏览器，但正在进行的连接会断开。用法见[浏览器 Profile：复用登录态](skill://oryn-docs/guide/workbench/browser-profiles.md)。
+
+在环境里运行 `oryn orb desktop status`，`profile` 一行是当前 Profile，`proxy` 一行是当前出口及出错原因，见 [`oryn orb`](skill://oryn-docs/reference/cli/orb.md)。
+
 ## 观看 Agent 的录屏
 
 Agent 可以用 `desktop_record` 把桌面操作录成视频：按 15 fps H.264 写入环境内的 `$HOME/recordings/*.mp4`。录制停止后，对话里出现可以直接播放的视频卡片；点击播放时才请求文件，打开对话不会唤醒冻结的环境。视频保存在线程的环境里，环境删除后随之删除。

@@ -170,6 +170,7 @@
 - [oryn library](skill://oryn-docs/reference/cli/library.md)
 - [oryn login](skill://oryn-docs/reference/cli/login.md)
 - [oryn orb](skill://oryn-docs/reference/cli/orb.md)
+- [oryn profile](skill://oryn-docs/reference/cli/profile.md)
 - [oryn project](skill://oryn-docs/reference/cli/project.md)
 - [oryn provider](skill://oryn-docs/reference/cli/provider.md)
 - [oryn runner](skill://oryn-docs/reference/cli/runner.md)

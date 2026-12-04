@@ -698,3 +698,51 @@ browser_proxy:
   - `go test ./cmd/oryn/ -run 'TestDesktopStatusProxy' -count=1` 通过。
   - `go test ./internal/desktop/ ./internal/orbs/ ./internal/api/ ./internal/browserproxy/ ./internal/coord/ ./internal/server/ ./cmd/oryn/ ./internal/egress/ ./internal/link/ -count=1` 通过；`go test ./internal/orbdrt/ -count=1` 只有既有的 `TestSetupGhConfig`、`TestRunnerWhoamiRejected` 失败。
   - `go vet ./...`、`make lint-spec`（3 条既有警告）、`make check-gen`、`cd web && bun run check` 通过（新字段都是可选，前端 mock 不用补）。
+
+### S6 orb 内 CLI 与 agent 可见性（2026-12-04）
+
+- openapi：ctl 方法 `desktop.profile.list` / `desktop.profile.use`（`MethodDesktopProfileList` / `MethodDesktopProfileUse`，orbd→orynd 请求；不在 `orbs.runnerRequests` 里，runner 的 link 回 `runner_unsupported`），结构 `LinkCtlProfileListParams{threadId}`、`LinkCtlProfileListItem{name, current, mode?, inUse, siteCount?, proxyName?}`、`LinkCtlProfileListResult{profiles}`、`LinkCtlProfileUseParams{threadId, name, readonly?}`、`LinkCtlProfileUseProfile{name, mode}`、`LinkCtlProfileUseResult{profile?, browser, proxy?}`。
+- orbd：`orbsock.MethodProfileList` / `MethodProfileUse`；`threadsock.go` 的 `sockToCtl` 加两项，`profileUseTimeout = 4 * time.Minute`。CLI 侧用 `cmd.Context()`，`orbsock.Call` 与控制口服务端都不设上限，不会先于它超时。`orbsock` 另加拒绝码常量（`profile_not_allowed`、`profile_in_use`、`automation_orb`、`browser_failed`、`forbidden`）。runner.sock 不提供这两个方法。
+- 控制面：新文件 `internal/desktop/agent.go`，`OnProfileList` / `OnProfileUse` 在 `server.go` 用 `HandleRequest` 注册。`SetBrowser` 拆出返回桌面状态的 `browser`，`OnProfileUse` 用它确认浏览器进入 `running`。
+  - 规则按第 2 节 1–8 条的顺序：调用方线程（`forbidden`）→ 控制面桌面镜像里的控制状态 `user` / `ask`（`control_user`）→ 按名字找、`agent_selectable`（`profile_not_allowed`，两种情况是同一个错误值）→ `orbs.automation`（`automation_orb`，`none` 不受限）→ 不带 `readonly` 且被别的 orb 独占（`profile_in_use`）→ `SetOrbProfile(exclusive|readonly)`（从不传 `takeover`）→ 启动浏览器 → 事件 `profile.agent_selected`（detail `{threadId, mode}`，`mode` 为 `exclusive|readonly|none`；`none` 记原 Profile，原本就没有 Profile 时不记）。
+  - 切换期间被别的 orb 抢先取得时，`SetOrbProfile` 的 `profile_in_use`（消息带持有线程标题）换成同一条不带持有方的消息。
+- CLI：`cmd/oryn/profile.go`（`oryn profile ls [--json]`、`use <名称> [--readonly]`、`none`）。`ls` 的表格列为 `NAME`、`CURRENT`、`IN USE`、`SITES`、`PROXY`；`use` / `none` 打印 `profile <名> <mode>`（`none` 为 `profile none`）、`browser <状态>`，结果带 `proxy` 时再打印 `proxy <…>`。`profile_in_use` 的提示文字与第 6 节一致，由 CLI 拼出（名字含空白或 shell 元字符时，提示里的命令给名字加单引号）。
+- `oryn-orb.ts` 的桌面段加一条 `oryn profile ls|use|none` 的用途与限制。用户文档新增 `reference/cli/profile.md`，`index.md` 的退出码表与命令索引、`toc.md` 各加一行。
+- 与计划的出入：
+  - `LinkCtlProfileUseResult.proxy` 定为可选字符串（`oryn orb desktop status` 的 `proxy` 行去掉前缀），列表项 `proxyName` 可选；本步控制面都不填，CLI 只在有 `proxy` 时打印。由 S5 在有效配置就绪后填写。
+  - `orb_desktop.go` 的 `proxy` 行、`oryn-orb.ts` 里关于 `proxy` 行的说明、`TestDesktopStatusProxy` 留给 S5。
+  - 计划没写的错误码：浏览器没能进入 `running` 回 `browser_failed`；调用方线程不对回 `forbidden`；`EnsureUsable` 的 `ErrOrbdOutdated` / `ErrOrbNotReady` 回 `not_supported` / `orb_unavailable`。CLI 把 `forbidden`、`invalid_params`、`method_not_found` 与本地错误（控制口不存在等）算调用错误（2），其余控制面错误算拒绝（1）。
+  - `OnProfileList` 对全自动 orb 不设限（计划没有要求；能看到的只是允许选用的 Profile 名字）。
+- 验收：`go test ./internal/desktop/ -count=1`（含 `TestProfileUse*`、`TestProfileList`）、`go test ./cmd/oryn/ -count=1`（含 `TestProfileCmd*`）、`go test ./internal/orbdrt/ -run 'Sock|Ctl|Thread' -count=1`（含 `TestSockProfileForward`、`TestSockProfileUseTimeout`）、`go test ./internal/server/ ./internal/orbsock/ ./internal/coord/ ./internal/orbs/ ./internal/link/ ./internal/api/ -count=1`、`go vet ./...`、`make lint-spec`（3 条警告与 main 相同）、`make check-gen` 通过。
+  - `cmd/oryn` 的 `TestOrbServiceStartOutcomes` 在设置了 `ORYN_THREAD_ID` 的 orb 里会失败（期望的请求参数里没有 `threadId`，与本步无关）；`cmd/oryn` 整包在 `env -u ORYN_THREAD_ID` 下通过。
+
+### S8 文档（2026-12-04）
+
+- `docs/protocol.md`：
+  - M8 节就地更新：`desktop.state` 加 `proxy?`；`OrbDesktop.proxy`；`BrowserProfile` 的 `avatarColor`、`siteCount`（口径）、`agentSelectable`、`proxyId`、`proxyName`；事件 `profile.agent_selected`；REST 表的 `BrowserProfileCreate` / `BrowserProfilePatch` 与删除时只读使用者的出口；限额表加「桌面 Chromium 出口转发器 `127.0.0.1:7824`」一行（协议里没有独立的端口表，CDP 前门也在这张表里）。
+  - 新增「M36：桌面浏览器出口代理与 Profile 管理」节，放在 M25 之后（与 M8、M25 同属桌面）：镜像策略、转发器（模式、来源归属、切换、错误上报）、link（hello `browser-proxy`、`desktop.proxy`、`desktop.state.proxy`、`browser_proxy` 流、`desktop.profile.list` / `use`）、有效出口与下发、流的校验与拨上游、REST（6 个操作）、全局助手策略、orb 内换用 Profile、限额（代理 50 条、每台 orb 的隧道数等）、错误码、存储。
+- `docs/features.md`：原来没有「浏览器 Profile」一节，在「工作台」的「远程桌面与人机控制」之后新增「浏览器 Profile」与「浏览器出口代理」两节；工程面板表的「桌面」行、本机浏览器中继（加与出口代理的对比）、「出站代理凭据隔离」（加代理凭据）、「公开的自动化入口」（全自动线程的 Agent 不能换 Profile）各补一句。目录只列二级标题，不用改。
+- `docs/deploy.md` 第 7 节：「桌面浏览器沙箱（M8）」的 F2 一条改为新形态；新增「桌面浏览器出口代理（M36）」（镜像、上游须从控制面可达、流量绕行、凭据与 `master.key` 备份、`browser_proxy` 配置段、残余风险）。
+- 用户文档：`guide/workbench/browser-profiles.md`（管理弹层、站点数、菜单、「让 Agent 自己换 Profile」、「让浏览器经代理上网」、限制与相关链接）、`desktop.md`（「浏览器的登录态与出口」）、`reference/cli/orb.md`（`oryn orb desktop status` 的逐行输出与 `proxy` 行）、`security/credentials.md`（出口代理凭据）。核对 `reference/cli/profile.md`：补 `use` 结果带出口时的 `proxy` 行；`reference/config/orynd-yaml.md`：设置入口改为「出口代理」分组（S7 的分组名），键与约束与代码一致。
+  - `internal/coord/docskill.go` 注明 `userdocs/` 由文档站仓库 OrynDocSite 导出生成；这里的改动要同步回文档站，否则下次导出会被覆盖。
+- `README.md`：工作台的桌面段落补一句出口代理。
+- S5、S7 未合入，相关内容按计划写（接口名取第 4 节，界面文案取第 5 节，已有的 S7 中文文案取其工作区）：`setOrbDesktopProxy` 及其错误码、`OrbDesktopProxy`、`browser_proxy` 流与拒绝码、`Effective` / `Apply` 的触发时机、D4、`proxy` 行的格式、「出口」子菜单与红点 / 置灰、Manage 弹层、`updateBrowserProfile` 带 `proxyId` 时的确认卡。S5、S7 合入后逐条核对。
+- 验收：`go test ./internal/coord/ -count=1` 通过；`make check-gen` 无改动。
+### S7（第一部分）Profile 菜单、管理弹层与代理设置（2026-12-04）
+
+- `Menu` 增加 `header`（只在顶层、渲染在菜单项之上）：其中的按钮或链接被点击时先执行它自己的 onClick，再关菜单、把焦点还给触发钮（同选中菜单项；否则随后打开的对话框记不到打开者，且菜单在捕获阶段拦 Escape 会吞掉对话框的 Esc）。
+- 新组件（`web/src/components/desktop/`）：
+  - `ProfileAvatar`：`firstGrapheme`（`Intl.Segmenter` 字素、转大写）+ `.avatar` + `hueVar(threadHue(c))`，圆形；`profileColor` 在没有 `avatarColor` 时用 `id` 的 FNV-1a 哈希在 `THREAD_COLORS` 里选。新建对话框里还没有 id 又选「自动」时用中性底色。同文件的 `ProfileColorPicker`：原生 radio 组，「自动」加 8 色（色点用 `.thread-mark`，「自动」显示按 id 实际会取到的颜色）。
+  - `ProfileCreateDialog`：从设置页的旧 `NameDialog` 抽出，加颜色；`validProfileName` 随之移到这里（出口代理的名字同一规则）。颜色为「自动」时请求体不带 `avatarColor`。
+  - `ProfileManageDialog`：改名、颜色、「允许 Agent 选用」开关与风险说明、删除；保存只发改动过的字段（颜色改回自动发空串），什么都没改直接关闭。删除：被独占持有时禁用并写明持有方；列表过期撞上 409 `profile_in_use` 时用 `profileConflictOf` 显示持有方。
+- `ProfileMenu`：触发钮换成头像（没有 Profile 时仍是浏览器图标）；头部卡片（`ProfileCard`，`data-testid=profile-card`）；菜单项为各 Profile（`leading` 小头像）、不使用、新建 Profile…、立即保存、管理 Profile…。新建成功后经 `switchTo`（浏览器在跑或已有 Profile 时先确认）再 `choice.apply(newId)`。
+- 设置页：旧的「⋯ → 重命名 / 删除」整体换成行尾「管理」按钮（删除进了管理弹层，行内不再有 ⋯）；行首用头像（`GroupRow` 新增 `leading`，与 `icon` 二选一），标题旁「Agent 可选」徽标，meta 加站点数。同页新增 `BrowserProxiesGroup` 与 `ProxyEditDialog`（`web/src/pages/settings/`）：
+  - URL 输入框的密码掩码：显示串里密码段逐个 UTF-16 单元换成「•」，长度不变；`applyMaskedEdit` 以编辑后的光标为界把对显示串的改动映射回实际值（一串相同的掩码只比前后缀分不清删的是哪一个），光标在重新掩码后恢复。密码在输入 `@` 之前还认不出是密码，这一段会明文显示（粘贴整条 URL 时不出现）。
+  - 编辑：URL 没改不发 `url`；「清除凭据」在 URL 带 userinfo 时禁用（服务端对两者同时出现回 400）。
+  - 测试连通：`useTestBrowserProxy` 带 `mutationKey`，行内用 `useBrowserProxyTestState(id)`（`useMutationState`）按代理 id 读最近一次结果，所以保存后由分组发起的自动测试与行内「测试」显示在同一处；本次结果带延迟，否则显示服务端的 `lastTest`。错误码 `proxy_unreachable|proxy_auth_failed|proxy_refused|ip_echo_failed` 有文案，其余退回服务端消息。
+  - 删除 409 `proxy_in_use`：行下列出绑定它的 Profile 与临时覆盖它的 orb（代表线程标题，有线程时链接过去）。
+- queries：`useCreateBrowserProfile` 改收 `BrowserProfileCreate`；`useRenameBrowserProfile` 泛化为 `useUpdateBrowserProfile({id, patch})`；新增 `useBrowserProxies`、`useCreateBrowserProxy`、`useUpdateBrowserProxy`、`useDeleteBrowserProxy`、`useTestBrowserProxy`、`useBrowserProxyTestState`。`describeError` 的友好错误码加 `proxy_not_found|proxy_name_taken|proxy_limit|proxy_in_use`。
+- mock：Profile POST / PATCH 接受新字段（PATCH 各字段独立、可只发一项）；`browser-proxies` 增删改、测试（约 0.8s，主机名含 `unreachable` / `badauth` / `refused` / `noecho` 时回对应错误码）与 409。Profile 上还没有 `proxyId`，引用关系暂存在 mock 内部（fixtures 的 `browserProxyBindings`、`browserProxyOverrides`：「工作账号」绑定、Docker 线程的 orb 覆盖「家里宽带」）。fixtures 里「工作账号」蓝色、14 个站点、允许 Agent 选用；「GitHub 测试号」0 个站点；「淘宝采购」橙色、站点数未知。
+- i18n：`deskPanel.menu.new`、`deskPanel.card.*`（站点数用 `_one/_other`）、`browserProfiles.*`（管理、颜色、Agent 选用、`proxy.*`）；删掉不再使用的 `browserProfiles.rename/renameTitle`；设置搜索关键词加「代理 出口 proxy egress」。
+- 留给第二部分的挂载点（代码里有注释标明）：`ProfileMenu` 菜单项「新建 Profile…」之后插「出口」子菜单；`ProfileManageDialog` 颜色之后插绑定代理下拉（`BrowserProfilePatch.proxyId`）；设置页 Profile 行标题里 Agent 徽标之前放代理名（`proxyName`）。届时 mock 的 `browserProxyBindings` 换成 Profile 上的 `proxyId`。
+- 验收：`cd web && bun run check` 通过；`bun run test` 410 个文件、4219 个用例全部通过（新增 `ProfileMenu.test.tsx` 5 个，`BrowserProfilesSettings.test.tsx` 扩到 16 个）。mock 模式实际界面（亮 / 暗）截图：设置页的 Profile 行与代理分组、新增代理（密码掩码）、新增后自动测试、删除 409 引用方、管理弹层、桌面 Profile 菜单头部卡片与从菜单打开的管理弹层。

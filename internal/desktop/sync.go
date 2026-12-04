@@ -945,8 +945,15 @@ func (s *Service) Save(ctx context.Context, orbID string) (apigen.BrowserProfile
 
 // SetBrowser 启动或停止 orb 桌面上的浏览器，把 orbd 返回的状态写进镜像。
 func (s *Service) SetBrowser(ctx context.Context, orbID string, run bool) error {
+	_, err := s.browser(ctx, orbID, run)
+	return err
+}
+
+// browser 同 SetBrowser，另返回 orbd 回的桌面状态（start 时 orbd 等到 DevTools 就绪才应答）。
+func (s *Service) browser(ctx context.Context, orbID string, run bool) (apigen.LinkCtlDesktopStateParams, error) {
+	var st apigen.LinkCtlDesktopStateParams
 	if err := s.o.EnsureUsable(ctx, orbID, orbs.FeatureDesktop, true, wakeWait); err != nil {
-		return err
+		return st, err
 	}
 	path := "/desktop/browser/stop"
 	if run {
@@ -957,17 +964,16 @@ func (s *Service) SetBrowser(ctx context.Context, orbID string, run bool) error 
 	resp, err := s.orbdCall(cctx, orbID, http.MethodPost, path, nil, nil, 0)
 	if err != nil {
 		if orbdCode(err) == "not_ready" {
-			return errf(http.StatusServiceUnavailable, "orb_unavailable", "桌面或 Profile 尚未就绪")
+			return st, errf(http.StatusServiceUnavailable, "orb_unavailable", "桌面或 Profile 尚未就绪")
 		}
-		return err
+		return st, err
 	}
 	defer resp.Body.Close()
-	var st apigen.LinkCtlDesktopStateParams
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&st); err != nil {
-		return fmt.Errorf("desktop: orbd 返回的桌面状态无效: %w", err)
+		return st, fmt.Errorf("desktop: orbd 返回的桌面状态无效: %w", err)
 	}
 	s.o.ApplyDesktopReply(ctx, orbID, st)
-	return nil
+	return st, nil
 }
 
 // SetControl 接管（take）或交还（release）orb 的桌面控制，把 orbd 返回的状态写进镜像。take 先唤醒 orb；
