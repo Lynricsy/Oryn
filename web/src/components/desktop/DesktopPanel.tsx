@@ -779,6 +779,7 @@ function DesktopView({
 				<ProfileMenu
 					orbId={orb.id}
 					current={profile}
+					proxy={desktop.proxy}
 					browserRunning={running}
 					choice={choice}
 					onSave={() => void runSave()}

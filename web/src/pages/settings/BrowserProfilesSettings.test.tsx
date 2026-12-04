@@ -1,6 +1,6 @@
 /**
- * 设置 → 浏览器 Profile：空态说明、「新建」对话框（名字校验，默认颜色不发 avatarColor）、列表（头像、站点数、Agent 可选、大小、保存时间、
- * 空闲 / 使用中 · 线程链接 / 只读副本 / 保存失败原因）、「管理」弹层（取代原来的行内重命名：改名 / 颜色 / Agent 开关只发改动的字段；
+ * 设置 → 浏览器 Profile：空态说明、「新建」对话框（名字校验，默认颜色不发 avatarColor）、列表（头像、绑定的代理名、站点数、Agent 可选、大小、
+ * 保存时间、空闲 / 使用中 · 线程链接 / 只读副本 / 保存失败原因）、「管理」弹层（取代原来的行内重命名：改名 / 颜色 / 出口代理 / Agent 开关只发改动的字段；
  * 删除经确认，被持有时禁用并说明持有方）；出口代理分组（新增后自动测试、编辑时留空保留凭据、清除凭据、测试成功与失败、
  * 删除时 409 列出引用方）；代理 URL 输入框的密码掩码与编辑映射。
  */
@@ -19,6 +19,7 @@ import type { Schemas } from "../../api/client";
 import { validProfileName } from "../../components/desktop/ProfileCreateDialog";
 import i18n from "../../i18n";
 import { answerConfirm } from "../../test/confirm";
+import { pickOption } from "../../test/select";
 import BrowserProfilesSettings from "./BrowserProfilesSettings";
 import {
 	applyMaskedEdit,
@@ -44,6 +45,8 @@ const WORK: Profile = {
 	avatarColor: "blue",
 	siteCount: 14,
 	agentSelectable: true,
+	proxyId: "bpx_01JD36M36000000000000HOME",
+	proxyName: "家里宽带",
 	savedAt: Date.now() - 12 * 60_000,
 	holder: {
 		orbId: "orb-a",
@@ -320,6 +323,7 @@ describe("BrowserProfilesSettings", () => {
 			"blue",
 		);
 		expect(work).toHaveTextContent(i18n.t("browserProfiles.agentBadge"));
+		expect(work).toHaveTextContent("家里宽带");
 		expect(work).toHaveTextContent(
 			i18n.t("deskPanel.card.sites", { count: 14 }),
 		);
@@ -452,6 +456,44 @@ describe("BrowserProfilesSettings", () => {
 		expect(await rowOf("采购")).toHaveTextContent(
 			i18n.t("browserProfiles.agentBadge"),
 		);
+	});
+
+	it("管理：出口代理下拉列出直连与各代理；改绑定只发 proxyId，解除绑定发空串", async () => {
+		mount();
+		let dialog = await openManage("淘宝采购");
+		const select = () =>
+			within(dialog).getByRole("combobox", {
+				name: i18n.t("browserProfiles.proxyBinding"),
+			});
+		expect(select()).toHaveTextContent(i18n.t("browserProfiles.proxyNone"));
+		// 代理列表（与同页的代理分组共用一份缓存）到达后才有各代理的选项
+		await screen.findAllByTestId("browser-proxy-row");
+		pickOption(select(), "公司出口");
+		await act(async () => {
+			fireEvent.click(
+				within(dialog).getByRole("button", { name: i18n.t("common.save") }),
+			);
+		});
+		expect(requests).toContainEqual({
+			method: "PATCH",
+			path: `/api/v1/browser-profiles/${SHOP.id}`,
+			body: { proxyId: CORP.id },
+		});
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		dialog = await openManage("工作账号");
+		expect(select()).toHaveTextContent("家里宽带");
+		pickOption(select(), i18n.t("browserProfiles.proxyNone"));
+		await act(async () => {
+			fireEvent.click(
+				within(dialog).getByRole("button", { name: i18n.t("common.save") }),
+			);
+		});
+		expect(requests).toContainEqual({
+			method: "PATCH",
+			path: `/api/v1/browser-profiles/${WORK.id}`,
+			body: { proxyId: "" },
+		});
 	});
 
 	it("管理：颜色改回「自动」发空串、关掉 Agent 选用；什么都没改时不发请求", async () => {

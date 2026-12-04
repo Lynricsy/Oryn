@@ -6,16 +6,18 @@
  * 任务栏（M25）：有桌面的 orb 都带镜像清单里的 6 个应用（`seed` 给夹具 orb 摆好初始窗口），启动 300ms 后出现新窗口，
  * 窗口操作立即生效；agent 操作中两者都回 409 `control_agent`。图标是中性的占位 SVG（`iconDataUrl` 供 `<img>` 拦截用）。
  * 出口代理（M36）：增删改（凭据只记有无，响应不含 userinfo）、测试连通（约 0.8s；主机名含 `unreachable` / `badauth` /
- * `refused` / `noecho` 时回对应错误码）、仍被引用时删除回 409 `ProxyInUseConflict`（引用来自夹具里的绑定与临时覆盖）。
+ * `refused` / `noecho` 时回对应错误码）、仍被引用时删除回 409 `ProxyInUseConflict`（引用方是 `proxyId` 指向它的 Profile
+ * 与临时覆盖它的 orb）。Profile 的 `proxyName` 按当前代理名给出。桌面出口 `OrbDesktop.proxy` 按「临时覆盖 > Profile 绑定 > 直连」
+ * 算出，`PUT …/desktop/proxy` 改临时覆盖（不上报任务栏的旧 orbd 视为不支持出口代理 → 409 `orbd_outdated`），夹具里的出错由下一次切换清除。
  * 改动经 `setOrb` 写回内存并广播 `orb`。
  */
 import type { Orb, Project, Schemas } from "../api/client";
 import {
 	browserProfiles,
 	browserProxies,
-	browserProxyBindings,
 	browserProxyOverrides,
 	DESKTOP_THREADS,
+	desktopProxyErrors,
 } from "./fixtures";
 
 type Json = Record<string, unknown>;
@@ -137,13 +139,11 @@ const err = (code: string, message: string, status: number) =>
 export class MockDesktop {
 	readonly profiles: Profile[] = structuredClone(browserProfiles);
 	readonly proxies: Proxy[] = structuredClone(browserProxies);
-	/** 代理的引用：Profile → 代理、orb 临时覆盖 → 代理（mock 内部，见 fixtures） */
-	private readonly proxyBindings = new Map(
-		Object.entries(browserProxyBindings),
-	);
+	/** orb 的出口临时覆盖（`""` = 直连，`bpx_…` = 该代理；没有 = 跟随 Profile）与转发器最近的出错 */
 	private readonly proxyOverrides = new Map(
 		Object.entries(browserProxyOverrides),
 	);
+	private readonly proxyErrors = new Map(Object.entries(desktopProxyErrors));
 	private seq = 0;
 	/** 桌面控制：用户接管时间、回合中的 orb、待答的桌面请求（按 orb）。 */
 	private readonly held = new Map<string, number>();
@@ -214,8 +214,14 @@ export class MockDesktop {
 	 */
 	seed() {
 		for (const orb of this.deps.orbs.values()) {
-			if (!orb.desktop || orb.threadIds.includes(DESKTOP_THREADS.inUse))
+			if (!orb.desktop) continue;
+			if (orb.threadIds.includes(DESKTOP_THREADS.inUse)) {
+				this.deps.orbs.set(orb.id, {
+					...orb,
+					desktop: this.withEgress(orb.id, orb.desktop),
+				});
 				continue;
+			}
 			const windows: Win[] = [];
 			if (orb.desktop.browser === "running")
 				windows.push(
@@ -232,9 +238,67 @@ export class MockDesktop {
 				);
 			this.deps.orbs.set(orb.id, {
 				...orb,
-				desktop: this.withApps(orb.id, orb.desktop, windows),
+				desktop: this.withEgress(
+					orb.id,
+					this.withApps(orb.id, orb.desktop, windows),
+				),
 			});
 		}
+	}
+
+	/**
+	 * 桌面出口：临时覆盖 > 所绑 Profile 的代理 > 直连。mock 里 orbd 总是立即确认（`applied`）；
+	 * 不上报任务栏的旧 orbd（Profile 被占用场景）视为不支持出口代理。
+	 */
+	private withEgress(orbId: string, desktop: Desktop): Desktop {
+		const override = this.proxyOverrides.get(orbId);
+		const bound = desktop.profile
+			? this.profiles.find((p) => p.id === desktop.profile?.id)?.proxyId
+			: undefined;
+		const pick = override ?? bound ?? "";
+		const name = this.proxies.find((x) => x.id === pick)?.name;
+		const error = this.proxyErrors.get(orbId);
+		return {
+			...desktop,
+			proxy: {
+				choice:
+					override === undefined
+						? "follow"
+						: override === ""
+							? "direct"
+							: "proxy",
+				...(override ? { proxyId: override } : {}),
+				effective: {
+					mode: pick ? "proxy" : "direct",
+					...(pick ? { proxyId: pick } : {}),
+					...(name ? { proxyName: name } : {}),
+					source:
+						override !== undefined ? "override" : bound ? "profile" : "default",
+				},
+				applied: true,
+				supported: desktop.apps !== undefined,
+				...(error ? { error } : {}),
+			},
+		};
+	}
+
+	/** 代理绑定或代理名变了：重算所有带出口的 orb 并推送。 */
+	private refreshEgress() {
+		for (const orb of [...this.deps.orbs.values()])
+			if (orb.desktop?.proxy)
+				this.deps.setOrb({
+					...orb,
+					desktop: this.withEgress(orb.id, orb.desktop),
+				});
+	}
+
+	/** 对外的 Profile：`proxyName` 取所绑代理的当前名字（代理已不存在时省略）。 */
+	private profileView(p: Profile): Profile {
+		const { proxyName: _, ...rest } = p;
+		const name = p.proxyId
+			? this.proxies.find((x) => x.id === p.proxyId)?.name
+			: undefined;
+		return name ? { ...rest, proxyName: name } : rest;
 	}
 
 	/** `<img>` 的图标地址 → 占位 SVG 的 data: 地址；不是图标地址或应用不在清单里时返回 undefined。 */
@@ -318,7 +382,9 @@ export class MockDesktop {
 	}
 
 	private sorted(): Profile[] {
-		return [...this.profiles].sort((a, b) => a.name.localeCompare(b.name));
+		return this.profiles
+			.map((p) => this.profileView(p))
+			.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
 	/** 释放本 orb 的租约与只读登记。 */
@@ -415,11 +481,12 @@ export class MockDesktop {
 			{ displayReady: true, browser: "stopped" },
 			[],
 		);
-		if (!id) return () => base;
+		if (!id) return (orb) => this.withEgress(orb.id, base);
 		const p = this.profiles.find((x) => x.id === id);
 		if (!p) return err("profile_not_found", id, 404);
 		if (mode === "exclusive" && p.holder) return this.conflict(p);
-		return (orb) => ({ ...base, profile: this.bind(orb, p, mode) });
+		return (orb) =>
+			this.withEgress(orb.id, { ...base, profile: this.bind(orb, p, mode) });
 	}
 
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {
@@ -485,13 +552,19 @@ export class MockDesktop {
 					cur.avatarColor = b.avatarColor as Profile["avatarColor"];
 				if (b.agentSelectable !== undefined)
 					cur.agentSelectable = b.agentSelectable;
+				if (b.proxyId !== undefined && b.proxyId !== (cur.proxyId ?? "")) {
+					if (b.proxyId && !this.proxies.some((x) => x.id === b.proxyId))
+						return err("proxy_not_found", b.proxyId, 404);
+					if (b.proxyId) cur.proxyId = b.proxyId;
+					else delete cur.proxyId;
+					this.refreshEgress();
+				}
 				cur.updatedAt = Date.now();
-				return json(cur);
+				return json(this.profileView(cur));
 			}
 			if (m === "DELETE") {
 				if (cur.holder) return this.conflict(cur);
 				this.profiles.splice(i, 1);
-				this.proxyBindings.delete(cur.id);
 				for (const proj of this.deps.projects())
 					if (proj.defaultBrowserProfileId === cur.id)
 						delete proj.defaultBrowserProfileId;
@@ -510,7 +583,7 @@ export class MockDesktop {
 			);
 		if (appOp || winOp) return this.dock(m, appOp, winOp);
 		const desk =
-			/^orbs\/([^/]+)\/desktop\/(profile|profile\/save|browser\/start|browser\/stop|control)$/.exec(
+			/^orbs\/([^/]+)\/desktop\/(profile|profile\/save|proxy|browser\/start|browser\/stop|control)$/.exec(
 				p,
 			);
 		if (!desk) return null;
@@ -526,7 +599,10 @@ export class MockDesktop {
 				const { profile: _, ...rest } = desktop;
 				const next = {
 					...orb,
-					desktop: this.withBrowser(orb.id, rest, "stopped"),
+					desktop: this.withEgress(
+						orb.id,
+						this.withBrowser(orb.id, rest, "stopped"),
+					),
 				};
 				this.deps.setOrb(next);
 				return json(next);
@@ -538,11 +614,28 @@ export class MockDesktop {
 				return this.conflict(prof);
 			const next: Orb = {
 				...orb,
-				desktop: {
+				desktop: this.withEgress(orb.id, {
 					...this.withBrowser(orb.id, desktop, "stopped"),
 					profile: this.bind(orb, prof, mode),
-				},
+				}),
 			};
+			this.deps.setOrb(next);
+			return json(next);
+		}
+		if (op === "proxy" && m === "PUT") {
+			const b = (await body()) as Schemas["OrbDesktopProxyPut"];
+			if (!desktop.apps)
+				return err("orbd_outdated", "orbd has no browser-proxy", 409);
+			if (b.choice === "proxy") {
+				if (!b.proxyId || !this.proxies.some((x) => x.id === b.proxyId))
+					return err("proxy_not_found", b.proxyId ?? "", 404);
+				this.proxyOverrides.set(orb.id, b.proxyId);
+			} else if (b.choice === "direct") this.proxyOverrides.set(orb.id, "");
+			else if (b.choice === "follow") this.proxyOverrides.delete(orb.id);
+			else return err("invalid_request", "choice", 400);
+			// 出口变了：转发器的错误随之清除
+			this.proxyErrors.delete(orb.id);
+			const next: Orb = { ...orb, desktop: this.withEgress(orb.id, desktop) };
 			this.deps.setOrb(next);
 			return json(next);
 		}
@@ -561,7 +654,7 @@ export class MockDesktop {
 				...orb,
 				desktop: { ...desktop, profile: { ...cur, revision: prof.revision } },
 			});
-			return json(prof);
+			return json(this.profileView(prof));
 		}
 		if (op?.startsWith("browser/") && m === "POST") {
 			const next: Orb = {
@@ -588,12 +681,9 @@ export class MockDesktop {
 
 	/** 409 `proxy_in_use` 的引用方：绑定它的 Profile 与临时覆盖它的 orb（用代表线程标识）。 */
 	private proxyRefs(id: string): Schemas["ProxyInUseConflict"] | null {
-		const profiles = [...this.proxyBindings]
-			.filter(([, px]) => px === id)
-			.flatMap(([pid]) => {
-				const p = this.profiles.find((x) => x.id === pid);
-				return p ? [{ id: p.id, name: p.name }] : [];
-			});
+		const profiles = this.profiles
+			.filter((p) => p.proxyId === id)
+			.map((p) => ({ id: p.id, name: p.name }));
 		const orbs = [...this.proxyOverrides]
 			.filter(([, px]) => px === id)
 			.map(([orbId]): Schemas["ProxyInUseOrb"] => {
@@ -723,6 +813,8 @@ export class MockDesktop {
 				changed = true;
 			}
 			if (changed) delete cur.lastTest;
+			// 代理名出现在 Profile 与各 orb 的出口里
+			if (name !== undefined) this.refreshEgress();
 			cur.updatedAt = Date.now();
 			return json(cur);
 		}

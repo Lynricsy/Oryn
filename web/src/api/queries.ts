@@ -616,6 +616,24 @@ export function useSetOrbDesktopProfile(orbId: string) {
 	});
 }
 
+/**
+ * 设置 orb 桌面 Chromium 的出口（M36）：`follow` 跟随所绑 Profile、`direct` 临时直连、`proxy` 临时指定代理。
+ * 等 orbd 确认后才返回，进行中的连接随之断开；不支持出口代理的 orb 回 409 `orbd_outdated`，下发失败回 502 `orbd_unreachable`（已入库）。
+ */
+export function useSetOrbDesktopProxy(orbId: string) {
+	return useMutation({
+		mutationFn: (body: Schemas["OrbDesktopProxyPut"]) =>
+			mutateOrb(orbId, () =>
+				unwrap(
+					api.PUT("/api/v1/orbs/{id}/desktop/proxy", {
+						params: { path: { id: orbId } },
+						body,
+					}),
+				),
+			),
+	});
+}
+
 /** 立即保存（活体保存，浏览器不关闭）。 */
 export function useSaveOrbDesktopProfile(orbId: string) {
 	const invalidate = useProfilesInvalidate();

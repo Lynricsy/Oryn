@@ -5908,6 +5908,33 @@
 			"sitesHint": "Estimated from the browser’s persistent cookies at the last save",
 			"noneHint": "Sign-ins stay on this orb only. They aren’t saved to a profile or reused by other threads."
 		},
+		"egress": {
+			"title": "Egress",
+			"direct": "Direct",
+			"missing": "Proxy no longer exists",
+			"follow": "Follow profile (now: {{name}})",
+			"manage": "Manage proxies…",
+			"current": {
+				"override": "Egress: {{name}} (set for this thread)",
+				"profile": "Egress: {{name}} (from profile)",
+				"default": "Egress: {{name}}"
+			},
+			"applying": "· applying",
+			"unsupported": "This orb’s image doesn’t support egress proxies; the browser connects directly",
+			"unsupportedShort": "Unsupported",
+			"failed": "Egress error: {{reason}}",
+			"errors": {
+				"proxy_unreachable": "can’t reach the proxy",
+				"proxy_auth_failed": "the proxy rejected the username or password",
+				"proxy_refused": "the proxy refused the connection",
+				"proxy_missing": "the selected proxy no longer exists",
+				"tunnel_limit": "too many open connections",
+				"link_down": "the orb lost its connection to the control plane"
+			},
+			"switched": "Egress switched; open connections were closed",
+			"savedPending": "Egress saved but not delivered to the orb yet; it applies when the orb reconnects",
+			"switchFailed": "Couldn’t switch egress: {{reason}}"
+		},
 		"profile": {
 			"title": "Browser profile",
 			"attached": "In use here",
@@ -5981,6 +6008,9 @@
 		"agentSelectable": "Let agents use it",
 		"agentSelectableHint": "When on, agents in an orb can run the oryn profile use command to browse with this profile’s sign-ins.",
 		"agentBadge": "Agent-selectable",
+		"proxyBinding": "Egress proxy",
+		"proxyBindingHint": "A thread’s own egress choice takes precedence",
+		"proxyNone": "Direct",
 		"proxy": {
 			"title": "Egress proxies",
 			"add": "Add",
