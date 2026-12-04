@@ -178,7 +178,7 @@ func (q *Queries) DeleteThreadReportGen(ctx context.Context, arg DeleteThreadRep
 }
 
 const getSchedule = `-- name: GetSchedule :one
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout FROM schedules WHERE id = ?1
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id FROM schedules WHERE id = ?1
 `
 
 func (q *Queries) GetSchedule(ctx context.Context, id string) (Schedule, error) {
@@ -218,12 +218,13 @@ func (q *Queries) GetSchedule(ctx context.Context, id string) (Schedule, error) 
 		&i.GateHost,
 		&i.GateCommand,
 		&i.GateTimeout,
+		&i.BotID,
 	)
 	return i, err
 }
 
 const getScheduleByProjectName = `-- name: GetScheduleByProjectName :one
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id FROM schedules
 WHERE mode = 'new_thread' AND name = ?1
   AND ((project_id IS NULL AND CAST(?2 AS TEXT) IS NULL)
        OR project_id = CAST(?2 AS TEXT))
@@ -273,12 +274,13 @@ func (q *Queries) GetScheduleByProjectName(ctx context.Context, arg GetScheduleB
 		&i.GateHost,
 		&i.GateCommand,
 		&i.GateTimeout,
+		&i.BotID,
 	)
 	return i, err
 }
 
 const getScheduleByThread = `-- name: GetScheduleByThread :one
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout FROM schedules WHERE thread_id = CAST(?1 AS TEXT)
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id FROM schedules WHERE thread_id = CAST(?1 AS TEXT)
 `
 
 // The thread-mode schedule of a thread.
@@ -319,6 +321,7 @@ func (q *Queries) GetScheduleByThread(ctx context.Context, threadID string) (Sch
 		&i.GateHost,
 		&i.GateCommand,
 		&i.GateTimeout,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -426,10 +429,12 @@ const insertSchedule = `-- name: InsertSchedule :exec
 
 INSERT INTO schedules (id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt,
                        enabled, paused_reason, next_run_at, created_by, created_at, updated_at, model, thinking_level,
-                       provider, orb_type, overlap, keep_last, hand_to_assistant, role, gate_host, gate_command, gate_timeout)
+                       provider, orb_type, overlap, keep_last, hand_to_assistant, role, gate_host, gate_command, gate_timeout,
+                       bot_id)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
         ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-        ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
+        ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
+        ?30)
 `
 
 type InsertScheduleParams struct {
@@ -462,6 +467,7 @@ type InsertScheduleParams struct {
 	GateHost        *string `json:"gateHost"`
 	GateCommand     *string `json:"gateCommand"`
 	GateTimeout     *int64  `json:"gateTimeout"`
+	BotID           *string `json:"botId"`
 }
 
 // Schedules (M9): one table, two delivery modes.
@@ -470,6 +476,7 @@ type InsertScheduleParams struct {
 //	new_thread: start a new thread in project_id (NULL = no project) on every run.
 //
 // last_run_at, run_count and failures start at their defaults.
+// bot_id (M44): the bot the schedule belongs to (hand-off target, paused with it on archive); NULL = the primary bot.
 func (q *Queries) InsertSchedule(ctx context.Context, arg InsertScheduleParams) error {
 	_, err := q.db.ExecContext(ctx, insertSchedule,
 		arg.ID,
@@ -501,6 +508,7 @@ func (q *Queries) InsertSchedule(ctx context.Context, arg InsertScheduleParams) 
 		arg.GateHost,
 		arg.GateCommand,
 		arg.GateTimeout,
+		arg.BotID,
 	)
 	return err
 }
@@ -549,7 +557,7 @@ func (q *Queries) InsertScheduleRun(ctx context.Context, arg InsertScheduleRunPa
 }
 
 const listDueSchedules = `-- name: ListDueSchedules :many
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id FROM schedules
 WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= CAST(?1 AS INTEGER)
   AND (next_run_at > CAST(?2 AS INTEGER) OR (next_run_at = CAST(?2 AS INTEGER) AND id > CAST(?3 AS TEXT)))
 ORDER BY next_run_at, id
@@ -613,6 +621,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 			&i.GateHost,
 			&i.GateCommand,
 			&i.GateTimeout,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -842,7 +851,7 @@ func (q *Queries) ListScheduleSummaries(ctx context.Context) ([]ListScheduleSumm
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout FROM schedules
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id FROM schedules
 WHERE (CAST(?1 AS TEXT) IS NULL OR mode = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) IS NULL OR project_id = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) IS NULL
@@ -914,6 +923,80 @@ func (q *Queries) ListSchedules(ctx context.Context, arg ListSchedulesParams) ([
 			&i.GateHost,
 			&i.GateCommand,
 			&i.GateTimeout,
+			&i.BotID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSchedulesPausedForBot = `-- name: ListSchedulesPausedForBot :many
+SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id FROM schedules
+WHERE enabled = 0 AND paused_reason = 'bot_archived'
+  AND (bot_id = CAST(?1 AS TEXT) OR thread_id = CAST(?2 AS TEXT))
+ORDER BY created_at, id
+`
+
+type ListSchedulesPausedForBotParams struct {
+	BotID        string `json:"botId"`
+	MainThreadID string `json:"mainThreadId"`
+}
+
+// M44: the schedules a bot's archive paused (only paused_reason = bot_archived; the owner's own pauses stay), for
+// unarchiving. The caller recomputes next_run_at per row (like ProjectUnarchived) and resumes each with
+// ResumeBotArchivedSchedule.
+func (q *Queries) ListSchedulesPausedForBot(ctx context.Context, arg ListSchedulesPausedForBotParams) ([]Schedule, error) {
+	rows, err := q.db.QueryContext(ctx, listSchedulesPausedForBot, arg.BotID, arg.MainThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Schedule{}
+	for rows.Next() {
+		var i Schedule
+		if err := rows.Scan(
+			&i.ID,
+			&i.Mode,
+			&i.ThreadID,
+			&i.ProjectID,
+			&i.SpaceID,
+			&i.Name,
+			&i.Kind,
+			&i.Spec,
+			&i.Timezone,
+			&i.RunAt,
+			&i.EndsAt,
+			&i.Prompt,
+			&i.Enabled,
+			&i.PausedReason,
+			&i.NextRunAt,
+			&i.LastRunAt,
+			&i.RunCount,
+			&i.Failures,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Provider,
+			&i.OrbType,
+			&i.Overlap,
+			&i.KeepLast,
+			&i.Rev,
+			&i.HandToAssistant,
+			&i.Role,
+			&i.GateHost,
+			&i.GateCommand,
+			&i.GateTimeout,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -1004,6 +1087,65 @@ func (q *Queries) MinNextRunAfter(ctx context.Context, after int64) (int64, erro
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const pauseSchedulesForBot = `-- name: PauseSchedulesForBot :many
+UPDATE schedules SET enabled = 0, paused_reason = 'bot_archived', next_run_at = NULL, updated_at = ?1, rev = rev + 1
+WHERE enabled = 1 AND (bot_id = CAST(?2 AS TEXT) OR thread_id = CAST(?3 AS TEXT))
+RETURNING id
+`
+
+type PauseSchedulesForBotParams struct {
+	Now          int64  `json:"now"`
+	BotID        string `json:"botId"`
+	MainThreadID string `json:"mainThreadId"`
+}
+
+// M44: a bot was archived. Pauses its enabled schedules (bot_id) and the reminders on its main conversation
+// (@main_thread_id; ” = none) with paused_reason = bot_archived. Schedules already paused keep their reason.
+// Returns the paused ids. Bumps rev.
+func (q *Queries) PauseSchedulesForBot(ctx context.Context, arg PauseSchedulesForBotParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, pauseSchedulesForBot, arg.Now, arg.BotID, arg.MainThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resumeBotArchivedSchedule = `-- name: ResumeBotArchivedSchedule :execrows
+UPDATE schedules SET enabled = 1, paused_reason = NULL, next_run_at = ?1, updated_at = ?2,
+    rev = rev + 1
+WHERE id = ?3 AND enabled = 0 AND paused_reason = 'bot_archived'
+`
+
+type ResumeBotArchivedScheduleParams struct {
+	NextRunAt *int64 `json:"nextRunAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	ID        string `json:"id"`
+}
+
+// Compare-and-set from bot_archived: 0 rows = someone changed it meanwhile. Keeps failures (as ProjectUnarchived does).
+func (q *Queries) ResumeBotArchivedSchedule(ctx context.Context, arg ResumeBotArchivedScheduleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resumeBotArchivedSchedule, arg.NextRunAt, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setScheduleEnabled = `-- name: SetScheduleEnabled :exec
@@ -1130,9 +1272,9 @@ UPDATE schedules SET name = ?1, kind = ?2, spec = ?3, timezone = ?4, run_at = ?5
     next_run_at = ?10, failures = 0, space_id = ?11, role = ?12, model = ?13,
     thinking_level = ?14, provider = ?15, orb_type = ?16, overlap = ?17,
     keep_last = ?18, hand_to_assistant = ?19, gate_host = ?20, gate_command = ?21,
-    gate_timeout = ?22, created_by = ?23, updated_at = ?24,
+    gate_timeout = ?22, created_by = ?23, bot_id = ?24, updated_at = ?25,
     rev = rev + 1
-WHERE id = ?25
+WHERE id = ?26
 `
 
 type UpdateScheduleDefParams struct {
@@ -1159,6 +1301,7 @@ type UpdateScheduleDefParams struct {
 	GateCommand     *string `json:"gateCommand"`
 	GateTimeout     *int64  `json:"gateTimeout"`
 	CreatedBy       string  `json:"createdBy"`
+	BotID           *string `json:"botId"`
 	UpdatedAt       int64   `json:"updatedAt"`
 	ID              string  `json:"id"`
 }
@@ -1191,6 +1334,7 @@ func (q *Queries) UpdateScheduleDef(ctx context.Context, arg UpdateScheduleDefPa
 		arg.GateCommand,
 		arg.GateTimeout,
 		arg.CreatedBy,
+		arg.BotID,
 		arg.UpdatedAt,
 		arg.ID,
 	)

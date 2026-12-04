@@ -3,13 +3,16 @@
 --   new_thread: start a new thread in project_id (NULL = no project) on every run.
 
 -- last_run_at, run_count and failures start at their defaults.
+-- bot_id (M44): the bot the schedule belongs to (hand-off target, paused with it on archive); NULL = the primary bot.
 -- name: InsertSchedule :exec
 INSERT INTO schedules (id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt,
                        enabled, paused_reason, next_run_at, created_by, created_at, updated_at, model, thinking_level,
-                       provider, orb_type, overlap, keep_last, hand_to_assistant, role, gate_host, gate_command, gate_timeout)
+                       provider, orb_type, overlap, keep_last, hand_to_assistant, role, gate_host, gate_command, gate_timeout,
+                       bot_id)
 VALUES (@id, @mode, @thread_id, @project_id, @space_id, @name, @kind, @spec, @timezone, @run_at, @ends_at, @prompt,
         @enabled, @paused_reason, @next_run_at, @created_by, @created_at, @updated_at, @model, @thinking_level,
-        @provider, @orb_type, @overlap, @keep_last, @hand_to_assistant, @role, @gate_host, @gate_command, @gate_timeout);
+        @provider, @orb_type, @overlap, @keep_last, @hand_to_assistant, @role, @gate_host, @gate_command, @gate_timeout,
+        sqlc.narg(bot_id));
 
 -- Replaces the definition; the target (mode, thread_id, project_id), id, run_count and last_run_at stay.
 -- Clears failures; paused_reason is whatever the caller passes (NULL, or 'user' when saved disabled).
@@ -20,9 +23,32 @@ UPDATE schedules SET name = @name, kind = @kind, spec = @spec, timezone = @timez
     next_run_at = @next_run_at, failures = 0, space_id = @space_id, role = @role, model = @model,
     thinking_level = @thinking_level, provider = @provider, orb_type = @orb_type, overlap = @overlap,
     keep_last = @keep_last, hand_to_assistant = @hand_to_assistant, gate_host = @gate_host, gate_command = @gate_command,
-    gate_timeout = @gate_timeout, created_by = @created_by, updated_at = @updated_at,
+    gate_timeout = @gate_timeout, created_by = @created_by, bot_id = sqlc.narg(bot_id), updated_at = @updated_at,
     rev = rev + 1
 WHERE id = @id;
+
+-- M44: a bot was archived. Pauses its enabled schedules (bot_id) and the reminders on its main conversation
+-- (@main_thread_id; '' = none) with paused_reason = bot_archived. Schedules already paused keep their reason.
+-- Returns the paused ids. Bumps rev.
+-- name: PauseSchedulesForBot :many
+UPDATE schedules SET enabled = 0, paused_reason = 'bot_archived', next_run_at = NULL, updated_at = @now, rev = rev + 1
+WHERE enabled = 1 AND (bot_id = CAST(@bot_id AS TEXT) OR thread_id = CAST(@main_thread_id AS TEXT))
+RETURNING id;
+
+-- M44: the schedules a bot's archive paused (only paused_reason = bot_archived; the owner's own pauses stay), for
+-- unarchiving. The caller recomputes next_run_at per row (like ProjectUnarchived) and resumes each with
+-- ResumeBotArchivedSchedule.
+-- name: ListSchedulesPausedForBot :many
+SELECT * FROM schedules
+WHERE enabled = 0 AND paused_reason = 'bot_archived'
+  AND (bot_id = CAST(@bot_id AS TEXT) OR thread_id = CAST(@main_thread_id AS TEXT))
+ORDER BY created_at, id;
+
+-- Compare-and-set from bot_archived: 0 rows = someone changed it meanwhile. Keeps failures (as ProjectUnarchived does).
+-- name: ResumeBotArchivedSchedule :execrows
+UPDATE schedules SET enabled = 1, paused_reason = NULL, next_run_at = sqlc.narg(next_run_at), updated_at = @updated_at,
+    rev = rev + 1
+WHERE id = @id AND enabled = 0 AND paused_reason = 'bot_archived';
 
 -- name: GetSchedule :one
 SELECT * FROM schedules WHERE id = @id;

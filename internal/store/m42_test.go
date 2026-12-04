@@ -49,6 +49,7 @@ func TestGateSettingsDefaults(t *testing.T) {
 	assert.Equal(t, db.GateSetting{
 		ID: 1, Mode: "auto", ToolRules: "[]", UntrustedServers: "[]", QuotaHourly: 100, QuotaNewRecipientsDaily: 50,
 		QuotaPerMessage: 50, BulkDeleteThreshold: 10, Identities: "[]", AllowInstructions: "[]", BlockInstructions: "[]",
+		QuotaTotalHourly: 300, QuotaTotalNewRecipientsDaily: 100,
 	}, got)
 
 	_, err = s.DB.ExecContext(ctx, `INSERT INTO gate_settings (id, updated_at) VALUES (2, 1)`)
@@ -72,6 +73,7 @@ func TestGateSettingsDefaults(t *testing.T) {
 		ID: 1, Mode: put.Mode, ToolRules: put.ToolRules, UntrustedServers: put.UntrustedServers, QuotaHourly: 10,
 		QuotaNewRecipientsDaily: 5, QuotaPerMessage: 3, BulkDeleteThreshold: 4, Identities: put.Identities, Environment: put.Environment,
 		AllowInstructions: put.AllowInstructions, BlockInstructions: put.BlockInstructions, UpdatedAt: 3,
+		QuotaTotalHourly: 300, QuotaTotalNewRecipientsDaily: 100,
 	}, got)
 
 	require.NoError(t, q.SetGateAllowInstructions(ctx, db.SetGateAllowInstructionsParams{AllowInstructions: `[]`, UpdatedAt: 4}))

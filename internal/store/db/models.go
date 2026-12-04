@@ -217,6 +217,7 @@ type AssistantInbox struct {
 	CreatedAt   int64   `json:"createdAt"`
 	DeliveredAt *int64  `json:"deliveredAt"`
 	Restricted  int64   `json:"restricted"`
+	BotID       *string `json:"botId"`
 }
 
 type AssistantSetting struct {
@@ -266,18 +267,23 @@ type BlobRef struct {
 }
 
 type Bot struct {
-	ID          string  `json:"id"`
-	Name        *string `json:"name"`
-	Title       *string `json:"title"`
-	Persona     string  `json:"persona"`
-	AvatarIcon  *string `json:"avatarIcon"`
-	AvatarImage *string `json:"avatarImage"`
-	Effort      *string `json:"effort"`
-	IsPrimary   int64   `json:"isPrimary"`
-	SpeechSince int64   `json:"speechSince"`
-	CreatedAt   int64   `json:"createdAt"`
-	UpdatedAt   int64   `json:"updatedAt"`
-	ArchivedAt  *int64  `json:"archivedAt"`
+	ID                 string  `json:"id"`
+	Name               *string `json:"name"`
+	Title              *string `json:"title"`
+	Persona            string  `json:"persona"`
+	AvatarIcon         *string `json:"avatarIcon"`
+	AvatarImage        *string `json:"avatarImage"`
+	Effort             *string `json:"effort"`
+	IsPrimary          int64   `json:"isPrimary"`
+	SpeechSince        int64   `json:"speechSince"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	ArchivedAt         *int64  `json:"archivedAt"`
+	CreatedBy          string  `json:"createdBy"`
+	MainNotes          string  `json:"mainNotes"`
+	MainNotesUpdatedAt *int64  `json:"mainNotesUpdatedAt"`
+	ComputerBinding    string  `json:"computerBinding"`
+	ShortID            *string `json:"shortId"`
 }
 
 type BotSkill struct {
@@ -536,19 +542,21 @@ type GateReview struct {
 }
 
 type GateSetting struct {
-	ID                      int64  `json:"id"`
-	Mode                    string `json:"mode"`
-	ToolRules               string `json:"toolRules"`
-	UntrustedServers        string `json:"untrustedServers"`
-	QuotaHourly             int64  `json:"quotaHourly"`
-	QuotaNewRecipientsDaily int64  `json:"quotaNewRecipientsDaily"`
-	QuotaPerMessage         int64  `json:"quotaPerMessage"`
-	BulkDeleteThreshold     int64  `json:"bulkDeleteThreshold"`
-	Identities              string `json:"identities"`
-	Environment             string `json:"environment"`
-	AllowInstructions       string `json:"allowInstructions"`
-	BlockInstructions       string `json:"blockInstructions"`
-	UpdatedAt               int64  `json:"updatedAt"`
+	ID                           int64  `json:"id"`
+	Mode                         string `json:"mode"`
+	ToolRules                    string `json:"toolRules"`
+	UntrustedServers             string `json:"untrustedServers"`
+	QuotaHourly                  int64  `json:"quotaHourly"`
+	QuotaNewRecipientsDaily      int64  `json:"quotaNewRecipientsDaily"`
+	QuotaPerMessage              int64  `json:"quotaPerMessage"`
+	BulkDeleteThreshold          int64  `json:"bulkDeleteThreshold"`
+	Identities                   string `json:"identities"`
+	Environment                  string `json:"environment"`
+	AllowInstructions            string `json:"allowInstructions"`
+	BlockInstructions            string `json:"blockInstructions"`
+	UpdatedAt                    int64  `json:"updatedAt"`
+	QuotaTotalHourly             int64  `json:"quotaTotalHourly"`
+	QuotaTotalNewRecipientsDaily int64  `json:"quotaTotalNewRecipientsDaily"`
 }
 
 type GithubAudit struct {
@@ -742,6 +750,7 @@ type GithubTrigger struct {
 	CompletionReminders bool    `json:"completionReminders"`
 	ReleasePrefix       *string `json:"releasePrefix"`
 	HandToAssistant     int64   `json:"handToAssistant"`
+	BotID               *string `json:"botId"`
 }
 
 type GithubWatch struct {
@@ -1004,6 +1013,7 @@ type Orb struct {
 	EnvFallback                 *string `json:"envFallback"`
 	Untrusted                   bool    `json:"untrusted"`
 	WorkspaceArchiveUnsupported bool    `json:"workspaceArchiveUnsupported"`
+	ComputerBotID               *string `json:"computerBotId"`
 }
 
 type OrbDesktop struct {
@@ -1516,6 +1526,7 @@ type Schedule struct {
 	GateHost        *string `json:"gateHost"`
 	GateCommand     *string `json:"gateCommand"`
 	GateTimeout     *int64  `json:"gateTimeout"`
+	BotID           *string `json:"botId"`
 }
 
 type ScheduleRun struct {
@@ -1727,6 +1738,7 @@ type Thread struct {
 	StartupAfter       int64   `json:"startupAfter"`
 	Untrusted          bool    `json:"untrusted"`
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
+	BotID              *string `json:"botId"`
 }
 
 type ThreadBrowserRelayBinding struct {

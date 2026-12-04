@@ -5,20 +5,28 @@
 -- name: GetGateSettings :one
 SELECT * FROM gate_settings WHERE id = 1;
 
--- Replaces the settings as a whole.
+-- Replaces the settings as a whole. The account-wide caps (M44) are optional: NULL keeps the stored value (the column
+-- default when there is none), so callers that predate them leave them alone.
 -- name: PutGateSettings :exec
 INSERT INTO gate_settings (id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily,
                            quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions,
-                           block_instructions, updated_at)
+                           block_instructions, quota_total_hourly, quota_total_new_recipients_daily, updated_at)
 VALUES (1, @mode, @tool_rules, @untrusted_servers, @quota_hourly, @quota_new_recipients_daily,
         @quota_per_message, @bulk_delete_threshold, @identities, @environment, @allow_instructions,
-        @block_instructions, @updated_at)
+        @block_instructions,
+        COALESCE(CAST(sqlc.narg(quota_total_hourly) AS INTEGER),
+                 (SELECT g.quota_total_hourly FROM gate_settings g WHERE g.id = 1), 300),
+        COALESCE(CAST(sqlc.narg(quota_total_new_recipients_daily) AS INTEGER),
+                 (SELECT g.quota_total_new_recipients_daily FROM gate_settings g WHERE g.id = 1), 100),
+        @updated_at)
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, tool_rules = excluded.tool_rules,
     untrusted_servers = excluded.untrusted_servers, quota_hourly = excluded.quota_hourly,
     quota_new_recipients_daily = excluded.quota_new_recipients_daily, quota_per_message = excluded.quota_per_message,
     bulk_delete_threshold = excluded.bulk_delete_threshold,
     identities = excluded.identities, environment = excluded.environment,
     allow_instructions = excluded.allow_instructions, block_instructions = excluded.block_instructions,
+    quota_total_hourly = excluded.quota_total_hourly,
+    quota_total_new_recipients_daily = excluded.quota_total_new_recipients_daily,
     updated_at = excluded.updated_at;
 
 -- Only the allow instructions ("approve and remember" appends without touching the rest).
@@ -38,6 +46,10 @@ SELECT address FROM gate_recipients WHERE bot_id = @bot_id AND address IN (sqlc.
 
 -- name: CountNewRecipientsSince :one
 SELECT COUNT(*) FROM gate_recipients WHERE bot_id = @bot_id AND first_sent_at >= @since;
+
+-- All bots together, for the account-wide daily cap (M44). A recipient new to two bots counts for each.
+-- name: CountNewRecipientsSinceAll :one
+SELECT COUNT(*) FROM gate_recipients WHERE first_sent_at >= @since;
 
 -- ---------- reviews ----------
 
@@ -99,6 +111,12 @@ ORDER BY created_at DESC, id DESC LIMIT 1;
 -- name: CountOutboundSince :one
 SELECT COUNT(*) FROM gate_reviews
 WHERE bot_id = @bot_id AND recipients > 0 AND created_at >= @since
+  AND outcome IN ('allowed', 'skipped', 'queued', 'carded', 'approved');
+
+-- All bots together, for the account-wide hourly cap (M44).
+-- name: CountOutboundSinceAll :one
+SELECT COUNT(*) FROM gate_reviews
+WHERE recipients > 0 AND created_at >= @since
   AND outcome IN ('allowed', 'skipped', 'queued', 'carded', 'approved');
 
 -- Counts per path and outcome since @since, for the settings page's 7-day summary.

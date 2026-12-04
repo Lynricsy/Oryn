@@ -744,7 +744,7 @@ func (q *Queries) GetGithubState(ctx context.Context, stateHash string) (GithubO
 }
 
 const getGithubTrigger = `-- name: GetGithubTrigger :one
-SELECT id, project_id, name, event, label, prompt, enabled, announce, run_count, last_run_at, created_at, updated_at, drivers, maintainers, reviewer_bots, models, thinking, impl_auth, comment_only_reviews, autoclose_hours, max_duration_sec, completion_reminders, release_prefix, hand_to_assistant FROM github_triggers WHERE id = ?1
+SELECT id, project_id, name, event, label, prompt, enabled, announce, run_count, last_run_at, created_at, updated_at, drivers, maintainers, reviewer_bots, models, thinking, impl_auth, comment_only_reviews, autoclose_hours, max_duration_sec, completion_reminders, release_prefix, hand_to_assistant, bot_id FROM github_triggers WHERE id = ?1
 `
 
 func (q *Queries) GetGithubTrigger(ctx context.Context, id string) (GithubTrigger, error) {
@@ -775,6 +775,7 @@ func (q *Queries) GetGithubTrigger(ctx context.Context, id string) (GithubTrigge
 		&i.CompletionReminders,
 		&i.ReleasePrefix,
 		&i.HandToAssistant,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -1196,9 +1197,9 @@ func (q *Queries) InsertGithubState(ctx context.Context, arg InsertGithubStatePa
 
 const insertGithubTrigger = `-- name: InsertGithubTrigger :exec
 INSERT INTO github_triggers (id, project_id, name, event, label, prompt, enabled, announce, hand_to_assistant,
-                             created_at, updated_at)
+                             created_at, updated_at, bot_id)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-        ?10, ?11)
+        ?10, ?11, ?12)
 `
 
 type InsertGithubTriggerParams struct {
@@ -1213,8 +1214,10 @@ type InsertGithubTriggerParams struct {
 	HandToAssistant int64   `json:"handToAssistant"`
 	CreatedAt       int64   `json:"createdAt"`
 	UpdatedAt       int64   `json:"updatedAt"`
+	BotID           *string `json:"botId"`
 }
 
+// bot_id (M44): with hand_to_assistant, whose main conversation gets the results; NULL = the primary bot.
 func (q *Queries) InsertGithubTrigger(ctx context.Context, arg InsertGithubTriggerParams) error {
 	_, err := q.db.ExecContext(ctx, insertGithubTrigger,
 		arg.ID,
@@ -1228,6 +1231,7 @@ func (q *Queries) InsertGithubTrigger(ctx context.Context, arg InsertGithubTrigg
 		arg.HandToAssistant,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.BotID,
 	)
 	return err
 }
@@ -1412,7 +1416,7 @@ func (q *Queries) ListDueThreadIssueDeadlines(ctx context.Context, now *int64) (
 }
 
 const listEnabledGithubTriggersByRepo = `-- name: ListEnabledGithubTriggersByRepo :many
-SELECT gt.id, gt.project_id, gt.name, gt.event, gt.label, gt.prompt, gt.enabled, gt.announce, gt.run_count, gt.last_run_at, gt.created_at, gt.updated_at, gt.drivers, gt.maintainers, gt.reviewer_bots, gt.models, gt.thinking, gt.impl_auth, gt.comment_only_reviews, gt.autoclose_hours, gt.max_duration_sec, gt.completion_reminders, gt.release_prefix, gt.hand_to_assistant FROM github_triggers gt JOIN projects p ON p.id = gt.project_id
+SELECT gt.id, gt.project_id, gt.name, gt.event, gt.label, gt.prompt, gt.enabled, gt.announce, gt.run_count, gt.last_run_at, gt.created_at, gt.updated_at, gt.drivers, gt.maintainers, gt.reviewer_bots, gt.models, gt.thinking, gt.impl_auth, gt.comment_only_reviews, gt.autoclose_hours, gt.max_duration_sec, gt.completion_reminders, gt.release_prefix, gt.hand_to_assistant, gt.bot_id FROM github_triggers gt JOIN projects p ON p.id = gt.project_id
 WHERE p.github_repo_id = ?1 AND p.archived_at IS NULL
   AND gt.enabled = 1 AND gt.event = ?2
 ORDER BY gt.created_at, gt.id
@@ -1457,6 +1461,7 @@ func (q *Queries) ListEnabledGithubTriggersByRepo(ctx context.Context, arg ListE
 			&i.CompletionReminders,
 			&i.ReleasePrefix,
 			&i.HandToAssistant,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -1958,7 +1963,7 @@ func (q *Queries) ListGithubSelfWrites(ctx context.Context, arg ListGithubSelfWr
 
 const listGithubTriggers = `-- name: ListGithubTriggers :many
 
-SELECT id, project_id, name, event, label, prompt, enabled, announce, run_count, last_run_at, created_at, updated_at, drivers, maintainers, reviewer_bots, models, thinking, impl_auth, comment_only_reviews, autoclose_hours, max_duration_sec, completion_reminders, release_prefix, hand_to_assistant FROM github_triggers WHERE project_id = ?1 ORDER BY created_at, id
+SELECT id, project_id, name, event, label, prompt, enabled, announce, run_count, last_run_at, created_at, updated_at, drivers, maintainers, reviewer_bots, models, thinking, impl_auth, comment_only_reviews, autoclose_hours, max_duration_sec, completion_reminders, release_prefix, hand_to_assistant, bot_id FROM github_triggers WHERE project_id = ?1 ORDER BY created_at, id
 `
 
 // ---------- triggers ----------
@@ -1996,6 +2001,7 @@ func (q *Queries) ListGithubTriggers(ctx context.Context, projectID string) ([]G
 			&i.CompletionReminders,
 			&i.ReleasePrefix,
 			&i.HandToAssistant,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -3584,8 +3590,8 @@ func (q *Queries) UpdateGithubIdentityTokens(ctx context.Context, arg UpdateGith
 const updateGithubTrigger = `-- name: UpdateGithubTrigger :exec
 UPDATE github_triggers
 SET name = ?1, event = ?2, label = ?3, prompt = ?4, enabled = ?5, announce = ?6,
-    hand_to_assistant = ?7, updated_at = ?8
-WHERE id = ?9
+    hand_to_assistant = ?7, bot_id = ?8, updated_at = ?9
+WHERE id = ?10
 `
 
 type UpdateGithubTriggerParams struct {
@@ -3596,6 +3602,7 @@ type UpdateGithubTriggerParams struct {
 	Enabled         bool    `json:"enabled"`
 	Announce        bool    `json:"announce"`
 	HandToAssistant int64   `json:"handToAssistant"`
+	BotID           *string `json:"botId"`
 	UpdatedAt       int64   `json:"updatedAt"`
 	ID              string  `json:"id"`
 }
@@ -3609,6 +3616,7 @@ func (q *Queries) UpdateGithubTrigger(ctx context.Context, arg UpdateGithubTrigg
 		arg.Enabled,
 		arg.Announce,
 		arg.HandToAssistant,
+		arg.BotID,
 		arg.UpdatedAt,
 		arg.ID,
 	)

@@ -59,7 +59,7 @@ func (q *Queries) DeleteDeliveredAssistantInbox(ctx context.Context, before *int
 }
 
 const deleteStaleAssistantInbox = `-- name: DeleteStaleAssistantInbox :many
-DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < ?1 RETURNING id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted
+DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < ?1 RETURNING id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id
 `
 
 func (q *Queries) DeleteStaleAssistantInbox(ctx context.Context, before int64) ([]AssistantInbox, error) {
@@ -83,6 +83,7 @@ func (q *Queries) DeleteStaleAssistantInbox(ctx context.Context, before int64) (
 			&i.CreatedAt,
 			&i.DeliveredAt,
 			&i.Restricted,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -149,9 +150,10 @@ func (q *Queries) GetAssistantSettings(ctx context.Context) (AssistantSetting, e
 }
 
 const getComputerOrb = `-- name: GetComputerOrb :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs WHERE computer = 1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id FROM orbs WHERE computer = 1 AND computer_bot_id IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
 `
 
+// The shared assistant computer (computer_bot_id IS NULL), used by bots bound to "shared".
 func (q *Queries) GetComputerOrb(ctx context.Context) (Orb, error) {
 	row := q.db.QueryRowContext(ctx, getComputerOrb)
 	var i Orb
@@ -188,13 +190,61 @@ func (q *Queries) GetComputerOrb(ctx context.Context) (Orb, error) {
 		&i.EnvFallback,
 		&i.Untrusted,
 		&i.WorkspaceArchiveUnsupported,
+		&i.ComputerBotID,
+	)
+	return i, err
+}
+
+const getComputerOrbForBot = `-- name: GetComputerOrbForBot :one
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id FROM orbs
+WHERE computer = 1 AND computer_bot_id = CAST(?1 AS TEXT) AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
+`
+
+// A bot's own computer (M44: computer_binding names an orb of its own).
+func (q *Queries) GetComputerOrbForBot(ctx context.Context, botID string) (Orb, error) {
+	row := q.db.QueryRowContext(ctx, getComputerOrbForBot, botID)
+	var i Orb
+	err := row.Scan(
+		&i.ID,
+		&i.ProviderID,
+		&i.Type,
+		&i.Cpus,
+		&i.MemoryMb,
+		&i.Image,
+		&i.ProjectID,
+		&i.State,
+		&i.StateChangedAt,
+		&i.TokenHash,
+		&i.SnapshotOf,
+		&i.LastAgentActivityAt,
+		&i.LastUserInteractionAt,
+		&i.OrbdVersion,
+		&i.AgentVersion,
+		&i.CreatedAt,
+		&i.DeletedAt,
+		&i.TokenGen,
+		&i.Coordinator,
+		&i.PoolState,
+		&i.ConfigHash,
+		&i.ClaimedAt,
+		&i.BaseImageID,
+		&i.Kind,
+		&i.GithubIdentity,
+		&i.Computer,
+		&i.Automation,
+		&i.Box,
+		&i.SandboxNetwork,
+		&i.EnvFallback,
+		&i.Untrusted,
+		&i.WorkspaceArchiveUnsupported,
+		&i.ComputerBotID,
 	)
 	return i, err
 }
 
 const getMainThread = `-- name: GetMainThread :one
 
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id FROM threads WHERE main = 1
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id FROM threads WHERE main = 1
 `
 
 // ---------- singletons ----------
@@ -246,8 +296,79 @@ func (q *Queries) GetMainThread(ctx context.Context) (Thread, error) {
 		&i.StartupAfter,
 		&i.Untrusted,
 		&i.WorkspaceArchiveID,
+		&i.BotID,
 	)
 	return i, err
+}
+
+const getMainThreadByBot = `-- name: GetMainThreadByBot :one
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id FROM threads WHERE main = 1 AND bot_id = CAST(?1 AS TEXT)
+`
+
+// The main conversation of one bot (M44: at most one per bot, threads_main).
+func (q *Queries) GetMainThreadByBot(ctx context.Context, botID string) (Thread, error) {
+	row := q.db.QueryRowContext(ctx, getMainThreadByBot, botID)
+	var i Thread
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.OrbID,
+		&i.Title,
+		&i.TitleSource,
+		&i.State,
+		&i.StateChangedAt,
+		&i.ParentThreadID,
+		&i.ForkedFromEntryID,
+		&i.SessionDir,
+		&i.LeafEntryID,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.Color,
+		&i.Pinned,
+		&i.SnoozedUntil,
+		&i.ArchivedAt,
+		&i.Unread,
+		&i.LastSeq,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LastMessageAt,
+		&i.StartupFrames,
+		&i.ForkOp,
+		&i.TranscriptRev,
+		&i.ShortCode,
+		&i.Kind,
+		&i.SpaceID,
+		&i.ShippedAt,
+		&i.ScheduleID,
+		&i.ScheduleRun,
+		&i.Cwd,
+		&i.Worktree,
+		&i.Main,
+		&i.Hidden,
+		&i.Research,
+		&i.AgentRole,
+		&i.AppendSystemPrompt,
+		&i.AllowedTools,
+		&i.ToolGroups,
+		&i.LastPromptAt,
+		&i.StartupAfter,
+		&i.Untrusted,
+		&i.WorkspaceArchiveID,
+		&i.BotID,
+	)
+	return i, err
+}
+
+const getThreadBotID = `-- name: GetThreadBotID :one
+SELECT bot_id FROM threads WHERE id = ?1
+`
+
+// The bot an assistant conversation belongs to; NULL for other kinds (and for rows from before 0104 without a primary bot).
+func (q *Queries) GetThreadBotID(ctx context.Context, id string) (*string, error) {
+	row := q.db.QueryRowContext(ctx, getThreadBotID, id)
+	var bot_id *string
+	err := row.Scan(&bot_id)
+	return bot_id, err
 }
 
 const insertAssistantConfirmation = `-- name: InsertAssistantConfirmation :exec
@@ -282,8 +403,9 @@ func (q *Queries) InsertAssistantConfirmation(ctx context.Context, arg InsertAss
 
 const insertAssistantInbox = `-- name: InsertAssistantInbox :exec
 
-INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted, bot_id)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+        ?11)
 `
 
 type InsertAssistantInboxParams struct {
@@ -297,10 +419,12 @@ type InsertAssistantInboxParams struct {
 	Error      *string `json:"error"`
 	CreatedAt  int64   `json:"createdAt"`
 	Restricted int64   `json:"restricted"`
+	BotID      *string `json:"botId"`
 }
 
 // ---------- inbox ----------
 // restricted = 1: the finding came from outside content and only goes to the restricted main agent (M26).
+// bot_id (M44): whose main conversation gets it; NULL = the primary bot.
 func (q *Queries) InsertAssistantInbox(ctx context.Context, arg InsertAssistantInboxParams) error {
 	_, err := q.db.ExecContext(ctx, insertAssistantInbox,
 		arg.ID,
@@ -313,6 +437,7 @@ func (q *Queries) InsertAssistantInbox(ctx context.Context, arg InsertAssistantI
 		arg.Error,
 		arg.CreatedAt,
 		arg.Restricted,
+		arg.BotID,
 	)
 	return err
 }
@@ -373,6 +498,80 @@ func (q *Queries) ListExpiredAssistantConfirmations(ctx context.Context, before 
 	return items, nil
 }
 
+const listMainThreads = `-- name: ListMainThreads :many
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id FROM threads WHERE main = 1 ORDER BY created_at, id
+`
+
+// Every main conversation (one per bot), oldest first.
+func (q *Queries) ListMainThreads(ctx context.Context) ([]Thread, error) {
+	rows, err := q.db.QueryContext(ctx, listMainThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Thread{}
+	for rows.Next() {
+		var i Thread
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.OrbID,
+			&i.Title,
+			&i.TitleSource,
+			&i.State,
+			&i.StateChangedAt,
+			&i.ParentThreadID,
+			&i.ForkedFromEntryID,
+			&i.SessionDir,
+			&i.LeafEntryID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Color,
+			&i.Pinned,
+			&i.SnoozedUntil,
+			&i.ArchivedAt,
+			&i.Unread,
+			&i.LastSeq,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastMessageAt,
+			&i.StartupFrames,
+			&i.ForkOp,
+			&i.TranscriptRev,
+			&i.ShortCode,
+			&i.Kind,
+			&i.SpaceID,
+			&i.ShippedAt,
+			&i.ScheduleID,
+			&i.ScheduleRun,
+			&i.Cwd,
+			&i.Worktree,
+			&i.Main,
+			&i.Hidden,
+			&i.Research,
+			&i.AgentRole,
+			&i.AppendSystemPrompt,
+			&i.AllowedTools,
+			&i.ToolGroups,
+			&i.LastPromptAt,
+			&i.StartupAfter,
+			&i.Untrusted,
+			&i.WorkspaceArchiveID,
+			&i.BotID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingAssistantConfirmations = `-- name: ListPendingAssistantConfirmations :many
 SELECT id, thread_id, "action", target, summary, params, state, error, created_at, decided_at FROM assistant_confirmations WHERE state = 'pending' ORDER BY created_at, id
 `
@@ -412,7 +611,7 @@ func (q *Queries) ListPendingAssistantConfirmations(ctx context.Context) ([]Assi
 }
 
 const listPendingAssistantInbox = `-- name: ListPendingAssistantInbox :many
-SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT ?1
+SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT ?1
 `
 
 func (q *Queries) ListPendingAssistantInbox(ctx context.Context, lim int64) ([]AssistantInbox, error) {
@@ -436,6 +635,7 @@ func (q *Queries) ListPendingAssistantInbox(ctx context.Context, lim int64) ([]A
 			&i.CreatedAt,
 			&i.DeliveredAt,
 			&i.Restricted,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -495,23 +695,6 @@ type SetAssistantConfirmationResultParams struct {
 // Records the outcome after an approved action ran (approved -> failed keeps decided_at).
 func (q *Queries) SetAssistantConfirmationResult(ctx context.Context, arg SetAssistantConfirmationResultParams) error {
 	_, err := q.db.ExecContext(ctx, setAssistantConfirmationResult, arg.State, arg.Error, arg.ID)
-	return err
-}
-
-const setAssistantMainNotes = `-- name: SetAssistantMainNotes :exec
-INSERT INTO assistant_settings (id, main_notes, main_notes_updated_at, updated_at)
-VALUES (1, ?1, ?2, ?2)
-ON CONFLICT (id) DO UPDATE SET
-    main_notes = excluded.main_notes, main_notes_updated_at = excluded.main_notes_updated_at
-`
-
-type SetAssistantMainNotesParams struct {
-	MainNotes          string `json:"mainNotes"`
-	MainNotesUpdatedAt *int64 `json:"mainNotesUpdatedAt"`
-}
-
-func (q *Queries) SetAssistantMainNotes(ctx context.Context, arg SetAssistantMainNotesParams) error {
-	_, err := q.db.ExecContext(ctx, setAssistantMainNotes, arg.MainNotes, arg.MainNotesUpdatedAt)
 	return err
 }
 

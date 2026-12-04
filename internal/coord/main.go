@@ -78,16 +78,16 @@ func (s *Service) isMain(ctx context.Context, threadID string) bool {
 
 // ---- 备忘 ----
 
-// Notes 返回主线备忘。
+// Notes 返回主线备忘（M44 起存在主 Bot 的 bots.main_notes）。
 func (s *Service) Notes(ctx context.Context) (apigen.AssistantNotes, error) {
-	row, err := s.st.Q.GetAssistantSettings(ctx)
+	b, err := s.st.Q.GetPrimaryBot(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return apigen.AssistantNotes{Text: ""}, nil
 	}
 	if err != nil {
 		return apigen.AssistantNotes{}, err
 	}
-	return apigen.AssistantNotes{Text: row.MainNotes, UpdatedAt: row.MainNotesUpdatedAt}, nil
+	return apigen.AssistantNotes{Text: b.MainNotes, UpdatedAt: b.MainNotesUpdatedAt}, nil
 }
 
 // PutNotes 整体改写主线备忘（上限 mainNotesMax 字）。
@@ -95,8 +95,12 @@ func (s *Service) PutNotes(ctx context.Context, text string) (apigen.AssistantNo
 	if n := utf8.RuneCountInString(text); n > mainNotesMax {
 		return apigen.AssistantNotes{}, errf(CodeInvalid, "the notes have %d characters; the limit is %d — compress them", n, mainNotesMax)
 	}
+	b, err := s.st.Q.GetPrimaryBot(ctx)
+	if err != nil {
+		return apigen.AssistantNotes{}, err
+	}
 	now := s.nowMs()
-	if err := s.st.Q.SetAssistantMainNotes(ctx, db.SetAssistantMainNotesParams{MainNotes: text, MainNotesUpdatedAt: &now}); err != nil {
+	if _, err := s.st.Q.SetBotNotes(ctx, db.SetBotNotesParams{ID: b.ID, MainNotes: text, MainNotesUpdatedAt: now}); err != nil {
 		return apigen.AssistantNotes{}, err
 	}
 	return apigen.AssistantNotes{Text: text, UpdatedAt: &now}, nil

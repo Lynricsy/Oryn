@@ -14,11 +14,6 @@ ON CONFLICT (id) DO UPDATE SET
     model = excluded.model, thinking_level = excluded.thinking_level,
     system_prompt = excluded.system_prompt,
     updated_at = excluded.updated_at;
--- name: SetAssistantMainNotes :exec
-INSERT INTO assistant_settings (id, main_notes, main_notes_updated_at, updated_at)
-VALUES (1, @main_notes, @main_notes_updated_at, @main_notes_updated_at)
-ON CONFLICT (id) DO UPDATE SET
-    main_notes = excluded.main_notes, main_notes_updated_at = excluded.main_notes_updated_at;
 
 -- name: SetAssistantComputerTools :exec
 INSERT INTO assistant_settings (id, computer_tools, computer_tools_version, updated_at)
@@ -56,9 +51,11 @@ UPDATE assistant_confirmations SET state = @state, error = sqlc.narg(error) WHER
 -- ---------- inbox ----------
 
 -- restricted = 1: the finding came from outside content and only goes to the restricted main agent (M26).
+-- bot_id (M44): whose main conversation gets it; NULL = the primary bot.
 -- name: InsertAssistantInbox :exec
-INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted)
-VALUES (@id, @kind, @source_id, @source_name, @thread_id, @outcome, @body, sqlc.narg(error), @created_at, @restricted);
+INSERT INTO assistant_inbox (id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, restricted, bot_id)
+VALUES (@id, @kind, @source_id, @source_name, @thread_id, @outcome, @body, sqlc.narg(error), @created_at, @restricted,
+        sqlc.narg(bot_id));
 
 -- name: ListPendingAssistantInbox :many
 SELECT * FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT @lim;
@@ -77,8 +74,26 @@ DELETE FROM assistant_inbox WHERE delivered_at IS NOT NULL AND delivered_at < @b
 -- name: GetMainThread :one
 SELECT * FROM threads WHERE main = 1;
 
+-- The main conversation of one bot (M44: at most one per bot, threads_main).
+-- name: GetMainThreadByBot :one
+SELECT * FROM threads WHERE main = 1 AND bot_id = CAST(@bot_id AS TEXT);
+
+-- Every main conversation (one per bot), oldest first.
+-- name: ListMainThreads :many
+SELECT * FROM threads WHERE main = 1 ORDER BY created_at, id;
+
+-- The bot an assistant conversation belongs to; NULL for other kinds (and for rows from before 0104 without a primary bot).
+-- name: GetThreadBotID :one
+SELECT bot_id FROM threads WHERE id = @id;
+
+-- The shared assistant computer (computer_bot_id IS NULL), used by bots bound to "shared".
 -- name: GetComputerOrb :one
-SELECT * FROM orbs WHERE computer = 1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1;
+SELECT * FROM orbs WHERE computer = 1 AND computer_bot_id IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1;
+
+-- A bot's own computer (M44: computer_binding names an orb of its own).
+-- name: GetComputerOrbForBot :one
+SELECT * FROM orbs
+WHERE computer = 1 AND computer_bot_id = CAST(@bot_id AS TEXT) AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1;
 
 -- True when the run thread was created by a schedule or GitHub trigger that hands its results to the assistant.
 -- name: IsThreadHandedToAssistant :one

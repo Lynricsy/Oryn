@@ -561,16 +561,17 @@ ORDER BY gt.created_at, gt.id;
 -- name: GetGithubTrigger :one
 SELECT * FROM github_triggers WHERE id = @id;
 
+-- bot_id (M44): with hand_to_assistant, whose main conversation gets the results; NULL = the primary bot.
 -- name: InsertGithubTrigger :exec
 INSERT INTO github_triggers (id, project_id, name, event, label, prompt, enabled, announce, hand_to_assistant,
-                             created_at, updated_at)
+                             created_at, updated_at, bot_id)
 VALUES (@id, @project_id, @name, @event, sqlc.narg(label), @prompt, @enabled, @announce, @hand_to_assistant,
-        @created_at, @updated_at);
+        @created_at, @updated_at, sqlc.narg(bot_id));
 
 -- name: UpdateGithubTrigger :exec
 UPDATE github_triggers
 SET name = @name, event = @event, label = sqlc.narg(label), prompt = @prompt, enabled = @enabled, announce = @announce,
-    hand_to_assistant = @hand_to_assistant, updated_at = @updated_at
+    hand_to_assistant = @hand_to_assistant, bot_id = sqlc.narg(bot_id), updated_at = @updated_at
 WHERE id = @id;
 
 -- name: DeleteGithubTrigger :execrows

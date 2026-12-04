@@ -26,6 +26,18 @@ func (q *Queries) CountNewRecipientsSince(ctx context.Context, arg CountNewRecip
 	return count, err
 }
 
+const countNewRecipientsSinceAll = `-- name: CountNewRecipientsSinceAll :one
+SELECT COUNT(*) FROM gate_recipients WHERE first_sent_at >= ?1
+`
+
+// All bots together, for the account-wide daily cap (M44). A recipient new to two bots counts for each.
+func (q *Queries) CountNewRecipientsSinceAll(ctx context.Context, since int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNewRecipientsSinceAll, since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOutboundSince = `-- name: CountOutboundSince :one
 SELECT COUNT(*) FROM gate_reviews
 WHERE bot_id = ?1 AND recipients > 0 AND created_at >= ?2
@@ -40,6 +52,20 @@ type CountOutboundSinceParams struct {
 // Outward messages the bot has let through (or that wait on a card) since @since, for the hourly quota.
 func (q *Queries) CountOutboundSince(ctx context.Context, arg CountOutboundSinceParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countOutboundSince, arg.BotID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOutboundSinceAll = `-- name: CountOutboundSinceAll :one
+SELECT COUNT(*) FROM gate_reviews
+WHERE recipients > 0 AND created_at >= ?1
+  AND outcome IN ('allowed', 'skipped', 'queued', 'carded', 'approved')
+`
+
+// All bots together, for the account-wide hourly cap (M44).
+func (q *Queries) CountOutboundSinceAll(ctx context.Context, since int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOutboundSinceAll, since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -211,7 +237,7 @@ func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationI
 const getGateSettings = `-- name: GetGateSettings :one
 
 
-SELECT id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily, quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions, block_instructions, updated_at FROM gate_settings WHERE id = 1
+SELECT id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily, quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions, block_instructions, updated_at, quota_total_hourly, quota_total_new_recipients_daily FROM gate_settings WHERE id = 1
 `
 
 // Gate (M42): reviews of a bot's outward actions (MCP tools/call, outward oryn operations) before they run.
@@ -233,6 +259,8 @@ func (q *Queries) GetGateSettings(ctx context.Context) (GateSetting, error) {
 		&i.AllowInstructions,
 		&i.BlockInstructions,
 		&i.UpdatedAt,
+		&i.QuotaTotalHourly,
+		&i.QuotaTotalNewRecipientsDaily,
 	)
 	return i, err
 }
@@ -629,35 +657,45 @@ func (q *Queries) PendingGateReviewForSchedule(ctx context.Context, scheduleID s
 const putGateSettings = `-- name: PutGateSettings :exec
 INSERT INTO gate_settings (id, mode, tool_rules, untrusted_servers, quota_hourly, quota_new_recipients_daily,
                            quota_per_message, bulk_delete_threshold, identities, environment, allow_instructions,
-                           block_instructions, updated_at)
+                           block_instructions, quota_total_hourly, quota_total_new_recipients_daily, updated_at)
 VALUES (1, ?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9, ?10,
-        ?11, ?12)
+        ?11,
+        COALESCE(CAST(?12 AS INTEGER),
+                 (SELECT g.quota_total_hourly FROM gate_settings g WHERE g.id = 1), 300),
+        COALESCE(CAST(?13 AS INTEGER),
+                 (SELECT g.quota_total_new_recipients_daily FROM gate_settings g WHERE g.id = 1), 100),
+        ?14)
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, tool_rules = excluded.tool_rules,
     untrusted_servers = excluded.untrusted_servers, quota_hourly = excluded.quota_hourly,
     quota_new_recipients_daily = excluded.quota_new_recipients_daily, quota_per_message = excluded.quota_per_message,
     bulk_delete_threshold = excluded.bulk_delete_threshold,
     identities = excluded.identities, environment = excluded.environment,
     allow_instructions = excluded.allow_instructions, block_instructions = excluded.block_instructions,
+    quota_total_hourly = excluded.quota_total_hourly,
+    quota_total_new_recipients_daily = excluded.quota_total_new_recipients_daily,
     updated_at = excluded.updated_at
 `
 
 type PutGateSettingsParams struct {
-	Mode                    string `json:"mode"`
-	ToolRules               string `json:"toolRules"`
-	UntrustedServers        string `json:"untrustedServers"`
-	QuotaHourly             int64  `json:"quotaHourly"`
-	QuotaNewRecipientsDaily int64  `json:"quotaNewRecipientsDaily"`
-	QuotaPerMessage         int64  `json:"quotaPerMessage"`
-	BulkDeleteThreshold     int64  `json:"bulkDeleteThreshold"`
-	Identities              string `json:"identities"`
-	Environment             string `json:"environment"`
-	AllowInstructions       string `json:"allowInstructions"`
-	BlockInstructions       string `json:"blockInstructions"`
-	UpdatedAt               int64  `json:"updatedAt"`
+	Mode                         string `json:"mode"`
+	ToolRules                    string `json:"toolRules"`
+	UntrustedServers             string `json:"untrustedServers"`
+	QuotaHourly                  int64  `json:"quotaHourly"`
+	QuotaNewRecipientsDaily      int64  `json:"quotaNewRecipientsDaily"`
+	QuotaPerMessage              int64  `json:"quotaPerMessage"`
+	BulkDeleteThreshold          int64  `json:"bulkDeleteThreshold"`
+	Identities                   string `json:"identities"`
+	Environment                  string `json:"environment"`
+	AllowInstructions            string `json:"allowInstructions"`
+	BlockInstructions            string `json:"blockInstructions"`
+	QuotaTotalHourly             *int64 `json:"quotaTotalHourly"`
+	QuotaTotalNewRecipientsDaily *int64 `json:"quotaTotalNewRecipientsDaily"`
+	UpdatedAt                    int64  `json:"updatedAt"`
 }
 
-// Replaces the settings as a whole.
+// Replaces the settings as a whole. The account-wide caps (M44) are optional: NULL keeps the stored value (the column
+// default when there is none), so callers that predate them leave them alone.
 func (q *Queries) PutGateSettings(ctx context.Context, arg PutGateSettingsParams) error {
 	_, err := q.db.ExecContext(ctx, putGateSettings,
 		arg.Mode,
@@ -671,6 +709,8 @@ func (q *Queries) PutGateSettings(ctx context.Context, arg PutGateSettingsParams
 		arg.Environment,
 		arg.AllowInstructions,
 		arg.BlockInstructions,
+		arg.QuotaTotalHourly,
+		arg.QuotaTotalNewRecipientsDaily,
 		arg.UpdatedAt,
 	)
 	return err

@@ -441,7 +441,7 @@ func (q *Queries) ListSwapOrbIDsActive(ctx context.Context) ([]string, error) {
 }
 
 const listThreadsByArchive = `-- name: ListThreadsByArchive :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id FROM threads WHERE workspace_archive_id = CAST(?1 AS TEXT) AND orb_id IS NULL ORDER BY id
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id FROM threads WHERE workspace_archive_id = CAST(?1 AS TEXT) AND orb_id IS NULL ORDER BY id
 `
 
 // M39 restore: the threads still parked on a workspace archive (orb_id NULL; archived ones included). They all move to
@@ -500,6 +500,7 @@ func (q *Queries) ListThreadsByArchive(ctx context.Context, archiveID string) ([
 			&i.StartupAfter,
 			&i.Untrusted,
 			&i.WorkspaceArchiveID,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}

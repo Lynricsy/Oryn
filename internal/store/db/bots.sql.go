@@ -9,6 +9,113 @@ import (
 	"context"
 )
 
+const archiveBot = `-- name: ArchiveBot :execrows
+UPDATE bots SET archived_at = CAST(?1 AS INTEGER), updated_at = CAST(?1 AS INTEGER)
+WHERE id = ?2 AND is_primary = 0 AND archived_at IS NULL
+`
+
+type ArchiveBotParams struct {
+	ArchivedAt int64  `json:"archivedAt"`
+	ID         string `json:"id"`
+}
+
+// The primary bot cannot be archived; 0 rows = not found, primary, or already archived.
+func (q *Queries) ArchiveBot(ctx context.Context, arg ArchiveBotParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, archiveBot, arg.ArchivedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const countActiveSpecialBots = `-- name: CountActiveSpecialBots :one
+SELECT COUNT(*) FROM bots WHERE is_primary = 0 AND archived_at IS NULL
+`
+
+func (q *Queries) CountActiveSpecialBots(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countActiveSpecialBots)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const getBot = `-- name: GetBot :one
+
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id FROM bots WHERE id = ?1
+`
+
+// ---------- bots (M44: the primary bot plus special bots) ----------
+func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
+	row := q.db.QueryRowContext(ctx, getBot, id)
+	var i Bot
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Title,
+		&i.Persona,
+		&i.AvatarIcon,
+		&i.AvatarImage,
+		&i.Effort,
+		&i.IsPrimary,
+		&i.SpeechSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ArchivedAt,
+		&i.CreatedBy,
+		&i.MainNotes,
+		&i.MainNotesUpdatedAt,
+		&i.ComputerBinding,
+		&i.ShortID,
+	)
+	return i, err
+}
+
+const getBotByShortID = `-- name: GetBotByShortID :one
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id FROM bots WHERE short_id = CAST(?1 AS TEXT)
+`
+
+func (q *Queries) GetBotByShortID(ctx context.Context, shortID string) (Bot, error) {
+	row := q.db.QueryRowContext(ctx, getBotByShortID, shortID)
+	var i Bot
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Title,
+		&i.Persona,
+		&i.AvatarIcon,
+		&i.AvatarImage,
+		&i.Effort,
+		&i.IsPrimary,
+		&i.SpeechSince,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ArchivedAt,
+		&i.CreatedBy,
+		&i.MainNotes,
+		&i.MainNotesUpdatedAt,
+		&i.ComputerBinding,
+		&i.ShortID,
+	)
+	return i, err
+}
+
+const getBotNotes = `-- name: GetBotNotes :one
+SELECT main_notes, main_notes_updated_at FROM bots WHERE id = ?1
+`
+
+type GetBotNotesRow struct {
+	MainNotes          string `json:"mainNotes"`
+	MainNotesUpdatedAt *int64 `json:"mainNotesUpdatedAt"`
+}
+
+// The bot's main conversation notes.
+func (q *Queries) GetBotNotes(ctx context.Context, id string) (GetBotNotesRow, error) {
+	row := q.db.QueryRowContext(ctx, getBotNotes, id)
+	var i GetBotNotesRow
+	err := row.Scan(&i.MainNotes, &i.MainNotesUpdatedAt)
+	return i, err
+}
+
 const getBotSkillVersion = `-- name: GetBotSkillVersion :one
 SELECT bot_id, name, version, description, content, created_by, created_at FROM bot_skills WHERE bot_id = ?1 AND name = ?2 AND version = ?3
 `
@@ -62,7 +169,7 @@ func (q *Queries) GetMainMessageByToolCall(ctx context.Context, arg GetMainMessa
 
 const getPrimaryBot = `-- name: GetPrimaryBot :one
 
-SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at FROM bots WHERE is_primary = 1
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id FROM bots WHERE is_primary = 1
 `
 
 // Bots (M41): the global assistant is the primary bot; its main conversation speaks only through tell_owner.
@@ -82,8 +189,56 @@ func (q *Queries) GetPrimaryBot(ctx context.Context) (Bot, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.CreatedBy,
+		&i.MainNotes,
+		&i.MainNotesUpdatedAt,
+		&i.ComputerBinding,
+		&i.ShortID,
 	)
 	return i, err
+}
+
+const insertBot = `-- name: InsertBot :exec
+INSERT INTO bots (id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
+                  updated_at, created_by, computer_binding, short_id)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+        0, ?8, ?9, ?10, ?11, ?12, CAST(?13 AS TEXT))
+`
+
+type InsertBotParams struct {
+	ID              string  `json:"id"`
+	Name            *string `json:"name"`
+	Title           *string `json:"title"`
+	Persona         string  `json:"persona"`
+	AvatarIcon      *string `json:"avatarIcon"`
+	AvatarImage     *string `json:"avatarImage"`
+	Effort          *string `json:"effort"`
+	SpeechSince     int64   `json:"speechSince"`
+	CreatedAt       int64   `json:"createdAt"`
+	UpdatedAt       int64   `json:"updatedAt"`
+	CreatedBy       string  `json:"createdBy"`
+	ComputerBinding string  `json:"computerBinding"`
+	ShortID         string  `json:"shortId"`
+}
+
+// A special bot (is_primary = 0). created_by: owner | bot:<id>; computer_binding: shared | none | <orb id>.
+func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
+	_, err := q.db.ExecContext(ctx, insertBot,
+		arg.ID,
+		arg.Name,
+		arg.Title,
+		arg.Persona,
+		arg.AvatarIcon,
+		arg.AvatarImage,
+		arg.Effort,
+		arg.SpeechSince,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+		arg.CreatedBy,
+		arg.ComputerBinding,
+		arg.ShortID,
+	)
+	return err
 }
 
 const insertBotSkillVersion = `-- name: InsertBotSkillVersion :exec
@@ -180,6 +335,54 @@ func (q *Queries) ListBotSkillVersions(ctx context.Context, arg ListBotSkillVers
 			&i.Content,
 			&i.CreatedBy,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBots = `-- name: ListBots :many
+SELECT id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at, updated_at, archived_at, created_by, main_notes, main_notes_updated_at, computer_binding, short_id FROM bots
+WHERE CAST(?1 AS BOOLEAN) OR archived_at IS NULL
+ORDER BY is_primary DESC, created_at, id
+`
+
+// The primary bot first, then special bots by creation; archived ones only when asked.
+func (q *Queries) ListBots(ctx context.Context, includeArchived bool) ([]Bot, error) {
+	rows, err := q.db.QueryContext(ctx, listBots, includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Bot{}
+	for rows.Next() {
+		var i Bot
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Title,
+			&i.Persona,
+			&i.AvatarIcon,
+			&i.AvatarImage,
+			&i.Effort,
+			&i.IsPrimary,
+			&i.SpeechSince,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ArchivedAt,
+			&i.CreatedBy,
+			&i.MainNotes,
+			&i.MainNotesUpdatedAt,
+			&i.ComputerBinding,
+			&i.ShortID,
 		); err != nil {
 			return nil, err
 		}
@@ -391,6 +594,24 @@ func (q *Queries) MaxBotSkillVersion(ctx context.Context, arg MaxBotSkillVersion
 	return column_1, err
 }
 
+const setBotComputerBinding = `-- name: SetBotComputerBinding :execrows
+UPDATE bots SET computer_binding = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetBotComputerBindingParams struct {
+	ComputerBinding string `json:"computerBinding"`
+	UpdatedAt       int64  `json:"updatedAt"`
+	ID              string `json:"id"`
+}
+
+func (q *Queries) SetBotComputerBinding(ctx context.Context, arg SetBotComputerBindingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBotComputerBinding, arg.ComputerBinding, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setBotEffort = `-- name: SetBotEffort :exec
 UPDATE bots SET effort = ?1, updated_at = ?2 WHERE id = ?3
 `
@@ -404,6 +625,24 @@ type SetBotEffortParams struct {
 func (q *Queries) SetBotEffort(ctx context.Context, arg SetBotEffortParams) error {
 	_, err := q.db.ExecContext(ctx, setBotEffort, arg.Effort, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const setBotNotes = `-- name: SetBotNotes :execrows
+UPDATE bots SET main_notes = ?1, main_notes_updated_at = CAST(?2 AS INTEGER) WHERE id = ?3
+`
+
+type SetBotNotesParams struct {
+	MainNotes          string `json:"mainNotes"`
+	MainNotesUpdatedAt int64  `json:"mainNotesUpdatedAt"`
+	ID                 string `json:"id"`
+}
+
+func (q *Queries) SetBotNotes(ctx context.Context, arg SetBotNotesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBotNotes, arg.MainNotes, arg.MainNotesUpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const trimBotSkillVersions = `-- name: TrimBotSkillVersions :exec
@@ -420,6 +659,24 @@ type TrimBotSkillVersionsParams struct {
 func (q *Queries) TrimBotSkillVersions(ctx context.Context, arg TrimBotSkillVersionsParams) error {
 	_, err := q.db.ExecContext(ctx, trimBotSkillVersions, arg.BotID, arg.Name, arg.Floor)
 	return err
+}
+
+const unarchiveBot = `-- name: UnarchiveBot :execrows
+UPDATE bots SET archived_at = NULL, updated_at = ?1
+WHERE id = ?2 AND is_primary = 0 AND archived_at IS NOT NULL
+`
+
+type UnarchiveBotParams struct {
+	UpdatedAt int64  `json:"updatedAt"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) UnarchiveBot(ctx context.Context, arg UnarchiveBotParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, unarchiveBot, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateBotIdentity = `-- name: UpdateBotIdentity :exec

@@ -12,6 +12,49 @@ WHERE id = @id;
 -- name: SetBotEffort :exec
 UPDATE bots SET effort = sqlc.narg(effort), updated_at = @updated_at WHERE id = @id;
 
+-- ---------- bots (M44: the primary bot plus special bots) ----------
+
+-- name: GetBot :one
+SELECT * FROM bots WHERE id = @id;
+
+-- name: GetBotByShortID :one
+SELECT * FROM bots WHERE short_id = CAST(@short_id AS TEXT);
+
+-- The primary bot first, then special bots by creation; archived ones only when asked.
+-- name: ListBots :many
+SELECT * FROM bots
+WHERE CAST(@include_archived AS BOOLEAN) OR archived_at IS NULL
+ORDER BY is_primary DESC, created_at, id;
+
+-- name: CountActiveSpecialBots :one
+SELECT COUNT(*) FROM bots WHERE is_primary = 0 AND archived_at IS NULL;
+
+-- A special bot (is_primary = 0). created_by: owner | bot:<id>; computer_binding: shared | none | <orb id>.
+-- name: InsertBot :exec
+INSERT INTO bots (id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
+                  updated_at, created_by, computer_binding, short_id)
+VALUES (@id, sqlc.narg(name), sqlc.narg(title), @persona, sqlc.narg(avatar_icon), sqlc.narg(avatar_image), sqlc.narg(effort),
+        0, @speech_since, @created_at, @updated_at, @created_by, @computer_binding, CAST(@short_id AS TEXT));
+
+-- The primary bot cannot be archived; 0 rows = not found, primary, or already archived.
+-- name: ArchiveBot :execrows
+UPDATE bots SET archived_at = CAST(@archived_at AS INTEGER), updated_at = CAST(@archived_at AS INTEGER)
+WHERE id = @id AND is_primary = 0 AND archived_at IS NULL;
+
+-- name: UnarchiveBot :execrows
+UPDATE bots SET archived_at = NULL, updated_at = @updated_at
+WHERE id = @id AND is_primary = 0 AND archived_at IS NOT NULL;
+
+-- The bot's main conversation notes.
+-- name: GetBotNotes :one
+SELECT main_notes, main_notes_updated_at FROM bots WHERE id = @id;
+
+-- name: SetBotNotes :execrows
+UPDATE bots SET main_notes = @main_notes, main_notes_updated_at = CAST(@main_notes_updated_at AS INTEGER) WHERE id = @id;
+
+-- name: SetBotComputerBinding :execrows
+UPDATE bots SET computer_binding = @computer_binding, updated_at = @updated_at WHERE id = @id;
+
 -- ---------- main messages ----------
 
 -- Idempotent: the partial unique indexes (tool call, fallback turn) turn a repeat into a no-op.
