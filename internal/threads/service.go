@@ -437,6 +437,8 @@ type thread struct {
 	quiet    bool
 	// hostCalls 是在途的宿主工具调用：omp 的调用 id → 取消函数（协调线程）。
 	hostCalls map[string]context.CancelFunc
+	// lastFrameAt 是本进程收到的最后一个 agent 帧的时间（毫秒；0 = 还没有）；看门狗读（M36，原子读写，不取线程锁）。
+	lastFrameAt atomic.Int64
 	// hostUI 是控制面发起的待答请求（RequestUI，M19 确认卡）：请求 id → extension_ui_request 帧。它们不来自 agent，
 	// 主人的应答不写 agent 流而交给 Coordinator.UIAnswered；实时缓冲重置后重新放回；不挡冻结闸门。
 	hostUI map[string]json.RawMessage
@@ -530,6 +532,33 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 	}
 	s.threads[id] = t
 	return t, nil
+}
+
+// Progress 是助手看门狗（M36）读的回合进度。
+type Progress struct {
+	// Working：线程状态是 working。
+	Working bool
+	// HostCalls：在途的宿主工具调用数。
+	HostCalls int
+	// PendingAsync：Core 报告有未完成的异步工作（后台任务）。
+	PendingAsync bool
+	// LastFrameAt：本进程收到的最后一个 agent 帧（毫秒；0 = 还没有）。
+	LastFrameAt int64
+}
+
+// Progress 返回线程的回合进度；线程不在内存里（本进程没碰过它）时 ok 为假。
+func (s *Service) Progress(threadID string) (p Progress, ok bool) {
+	s.mu.Lock()
+	t := s.threads[threadID]
+	s.mu.Unlock()
+	if t == nil {
+		return Progress{}, false
+	}
+	t.mu.Lock()
+	p = Progress{Working: t.state == StateWorking, HostCalls: len(t.hostCalls), PendingAsync: t.live.pendingAsync}
+	t.mu.Unlock()
+	p.LastFrameAt = t.lastFrameAt.Load()
+	return p, true
 }
 
 func newThread(row db.Thread) *thread {

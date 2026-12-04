@@ -903,6 +903,41 @@ func (q *Queries) ListThreadsByOrbSince(ctx context.Context, arg ListThreadsByOr
 	return items, nil
 }
 
+const listWorkingAssistantThreads = `-- name: ListWorkingAssistantThreads :many
+SELECT id, state_changed_at FROM threads
+WHERE kind = 'assistant' AND state = 'working' AND archived_at IS NULL
+ORDER BY id
+`
+
+type ListWorkingAssistantThreadsRow struct {
+	ID             string `json:"id"`
+	StateChangedAt int64  `json:"stateChangedAt"`
+}
+
+// Assistant conversations in a turn (M36 watchdog).
+func (q *Queries) ListWorkingAssistantThreads(ctx context.Context) ([]ListWorkingAssistantThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkingAssistantThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkingAssistantThreadsRow{}
+	for rows.Next() {
+		var i ListWorkingAssistantThreadsRow
+		if err := rows.Scan(&i.ID, &i.StateChangedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const maxThreadCreatedAtByProject = `-- name: MaxThreadCreatedAtByProject :one
 SELECT CAST(COALESCE(MAX(created_at), 0) AS INTEGER) FROM threads
 WHERE project_id = CAST(?1 AS TEXT) AND kind = 'work'

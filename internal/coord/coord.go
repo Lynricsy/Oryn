@@ -178,6 +178,8 @@ type Service struct {
 	recoverWait map[string]bool
 	// promiseKey 是最近一次承诺追问针对的回合链（开启它的 user 消息条目 id；M36 promise.go，mu 保护）。
 	promiseKey string
+	// wdg 是看门狗的处置记录（M36 watchdog.go，mu 保护）。
+	wdg watchdogState
 	// inbox 是主线收件（交给助手的运行结果）的合并定时器（M19 步骤 3.3，mu 保护）；inboxMu 串行化投递。
 	inbox   inboxState
 	inboxMu sync.Mutex
@@ -201,6 +203,8 @@ type Service struct {
 	sentReport func(reportTo, text string)
 	// autoDeliver（仅测试）替换回报与恢复提示的投递入口（模拟 queue_full 与应答）；nil = threads.Service.Deliver。
 	autoDeliver func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error)
+	// progress（仅测试）替换看门狗读的回合进度；nil = threads.Service.Progress。
+	progress func(threadID string) (threads.Progress, bool)
 	// afterQuotaCheck（仅测试）在 thread.create 的三项计数之后、Create 之前调用（仍持 createMu）。
 	afterQuotaCheck func()
 	// xferMax（仅测试）覆盖整文件传输的单文件上限；0 = transferMaxBytes。
@@ -277,6 +281,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-inbox.C:
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.watchdog(ctx)
 		}
 	}
 }

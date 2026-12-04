@@ -152,6 +152,12 @@ SELECT id, title, created_at FROM threads
 WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND forked_from_entry_id IS NULL AND created_at >= @since
 ORDER BY created_at, id;
 
+-- Assistant conversations in a turn (M36 watchdog).
+-- name: ListWorkingAssistantThreads :many
+SELECT id, state_changed_at FROM threads
+WHERE kind = 'assistant' AND state = 'working' AND archived_at IS NULL
+ORDER BY id;
+
 -- Space progress chart input.
 -- name: ListSpaceThreadTimes :many
 SELECT created_at, archived_at, shipped_at FROM threads

@@ -945,6 +945,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		return
 	}
 	frame := json.RawMessage(line)
+	t.lastFrameAt.Store(s.now())
 	// 终端输出走热路径：不进实时缓冲、不算 agent 活动（开着 dev server 的 orb 仍能冻结）、不重算状态，
 	// 也不取线程锁——它是可丢弃、可经 terminal_snapshot 重同步的流。
 	if env.Type == "terminal_output" {
