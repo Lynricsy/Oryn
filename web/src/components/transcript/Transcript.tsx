@@ -20,12 +20,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
-	useAssistantIdentity,
+	useBotIdentity,
 	useIdentity,
 	useRoleIdentities,
 } from "../../api/identity-queries";
 import { useMainSpeech } from "../../api/main-messages-queries";
 import { createAssistantConversation } from "../../api/space-queries";
+import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import {
 	resolveAskThread,
 	useContextTarget,
@@ -351,10 +352,15 @@ function turnFinalText(turn: TurnUsage): string {
 	return "";
 }
 
-/** 主线助手回合下的「在新对话中继续」：新建助手对话，把这段话作为引用带进它的输入区，再跳过去。 */
+/** 主线助手回合下的「在新对话中继续」：在主线所属的 Bot 下新建助手对话，把这段话作为引用带进它的输入区，再跳过去。 */
 function ContinueInNew({ text }: { text: string }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const { threadId } = useTranscriptContext();
+	const botId = useIndex((s) => {
+		const th = s.threads[threadId];
+		return th ? threadBotId(th) : PRIMARY_BOT_ID;
+	});
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	return (
@@ -366,7 +372,7 @@ function ContinueInNew({ text }: { text: string }): ReactNode {
 				onClick={() => {
 					setBusy(true);
 					setError(null);
-					createAssistantConversation().then(
+					createAssistantConversation({ botId }).then(
 						(th) => {
 							patchComposerDraft(th.id, { quote: { text } });
 							navigate(`/assistant/${th.id}`);
@@ -656,8 +662,13 @@ function useTurnIdentities(): TurnIdentities {
 	const own = !identities && !readOnly;
 	const assistantKind =
 		useIndex((s) => s.threads[threadId]?.kind) === "assistant";
+	// 助手对话按所属 Bot 取身份（M44；没有 botId 的旧对话归主 Bot）
+	const botId = useIndex((s) => {
+		const t = s.threads[threadId];
+		return t ? threadBotId(t) : PRIMARY_BOT_ID;
+	});
 	const roles = useRoleIdentities(own && !assistantKind).data?.roles;
-	const assistant = useAssistantIdentity(own && assistantKind);
+	const assistant = useBotIdentity(botId, own && assistantKind);
 	const agent = useIdentity("agent", own && !assistantKind).data;
 	const assistantName = t("tabBar.assistant");
 	const mine = useMemo<TurnIdentities>(() => {

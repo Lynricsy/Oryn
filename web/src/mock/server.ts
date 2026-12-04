@@ -40,6 +40,7 @@ import { MockAccessTokens } from "./access-tokens";
 import { MockArtifacts } from "./artifacts";
 import { MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAutomation } from "./automation";
+import { MockBots } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockDesktop } from "./desktop";
 import {
@@ -459,6 +460,28 @@ function botProfile(
 	};
 }
 
+/** 整份 Bot 身份的校验与清洗（名字、头衔、persona、头像；同 orynd，`settings/assistant-identity` 与 `bots/*` 共用）。 */
+function botIdentity(
+	b: Schemas["AssistantIdentity"],
+): { identity: Schemas["AssistantIdentity"] } | { error: Response } {
+	const name = identityName(b.name);
+	if (name.error)
+		return {
+			error: json({ code: "invalid_request", message: name.error }, 400),
+		};
+	const bot = botProfile(b);
+	if ("error" in bot) return bot;
+	const av = avatarFields(b);
+	if ("error" in av) return av;
+	return {
+		identity: {
+			...(name.name ? { name: name.name } : {}),
+			...bot.profile,
+			...av.avatar,
+		},
+	};
+}
+
 interface MockTerm {
 	info: RpcTerminalInfo;
 	data: string;
@@ -726,6 +749,26 @@ export class MockServer {
 		},
 		schedulesChanged: (scheduleId) =>
 			this.broadcast({ type: "schedules.changed", scheduleId }),
+		botState: (id) => this.bots.state(id),
+	});
+	/** 多 Bot（M44）：主 Bot 的身份、备忘与技能就是全局助手那一份。 */
+	readonly bots = new MockBots({
+		threads: this.threads,
+		addThread: (t) => this.addThread(t),
+		upsertThread: (t) => this.upsertThread(t),
+		broadcast: (msg) => this.broadcast(msg),
+		primaryIdentity: () => this.assistantIdentity,
+		setPrimaryIdentity: (v) => {
+			this.assistantIdentity = v;
+		},
+		validIdentity: botIdentity,
+		primaryNotes: () => this.assistant.notes,
+		setPrimaryNotes: (v) => {
+			this.assistant.notes = v;
+		},
+		handleSkills: (req, name, m, versions) =>
+			this.assistant.handleSkills(req, name, m, versions),
+		primarySkills: () => this.assistant.skills,
 	});
 	/** SSH 主机与网关（M18）。 */
 	readonly ssh = new MockSsh({
@@ -1734,6 +1777,8 @@ export class MockServer {
 		if (searchRes) return searchRes;
 		const asstRes = await this.assistant.handle(req, p, m);
 		if (asstRes) return asstRes;
+		const botsRes = await this.bots.handle(req, p, m);
+		if (botsRes) return botsRes;
 		const gateRes = await this.gate.handle(req, p, m);
 		if (gateRes) return gateRes;
 		const mcpRes = await this.mcpOAuth.handle(req, p, m);
@@ -2066,21 +2111,22 @@ export class MockServer {
 			const key = assistant ? "assistantIdentity" : "agentIdentity";
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["AssistantIdentity"];
-				const name = identityName(b.name);
-				if (name.error)
-					return json({ code: "invalid_request", message: name.error }, 400);
-				// Agent 身份没有头衔与 persona：忽略这两个字段
-				const bot = assistant ? botProfile(b) : { profile: {} };
-				if ("error" in bot) return bot.error;
-				const av = avatarFields(b);
-				if ("error" in av) return av.error;
-				this[key] = {
-					...(name.name ? { name: name.name } : {}),
-					...bot.profile,
-					...av.avatar,
-				};
+				// Agent 身份没有头衔与 persona：只取名字与头像
+				const v = assistant
+					? botIdentity(b)
+					: botIdentity({
+							name: b.name,
+							avatarIcon: b.avatarIcon,
+							avatarImage: b.avatarImage,
+						});
+				if ("error" in v) return v.error;
+				this[key] = v.identity;
 				// 主 Bot 身份变了：推给全部连接（Bot 用 update_profile 自己改时同样会推）
-				if (assistant) this.broadcast({ type: "assistant.identity.changed" });
+				if (assistant)
+					this.broadcast({
+						type: "assistant.identity.changed",
+						botId: "bot_primary",
+					});
 			}
 			return json(this[key]);
 		}

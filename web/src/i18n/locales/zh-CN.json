@@ -1715,6 +1715,7 @@
 		"notifications": "通知与预算",
 		"desktop": "桌面应用",
 		"assistant": "全局助手",
+		"bots": "Bots",
 		"assistant-gate": "守门人",
 		"agent-models": "模型与角色",
 		"agent-subagents": "子 agent",
@@ -1747,6 +1748,7 @@
 			"notifications": "推送 渠道 Telegram Webhook ntfy Bark 预算 花费 告警 上限 push budget",
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
 			"assistant": "助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant",
+			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 persona 头像 技能 备忘 主线 bots",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
@@ -6421,7 +6423,9 @@
 			"update_profile": "允许助手修改自己的身份（{{targetLabel}}）？",
 			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？",
 			"set_schedule": "允许助手设置定时「{{targetLabel}}」？（这一轮不是你发起的）",
-			"request_mcp_authorization": "授权 MCP 服务器「{{targetLabel}}」"
+			"request_mcp_authorization": "授权 MCP 服务器「{{targetLabel}}」",
+			"create_bot": "允许助手新建专职 Bot「{{targetLabel}}」？",
+			"archive_bot": "允许助手归档专职 Bot「{{targetLabel}}」？（它的主线归档、定时暂停）"
 		}
 	},
 	"library": {
@@ -6549,7 +6553,9 @@
 			"update_profile": "修改自己的身份",
 			"set_effort": "调整自己的思考强度",
 			"write_skill": "修改自己的技能",
-			"gate_review": "守门人审查"
+			"gate_review": "守门人审查",
+			"create_bot": "新建专职 Bot",
+			"archive_bot": "归档专职 Bot"
 		}
 	},
 	"schedule": {
@@ -7279,6 +7285,44 @@
 		"personaHint": "persona 是 Bot 的人格与说话方式，会写进全局助手的系统提示词（不能放宽内置规则）。Bot 自己也可以用 update_profile 修改它。改动只在下一段对话生效。",
 		"personaTooLong": "已超过 {{limit}} 字上限，请精简后再保存。",
 		"personaRevert": "还原"
+	},
+	"bots": {
+		"unnamed": "未命名 Bot",
+		"switcher": "切换 Bot",
+		"mainFailed": "打不开这个 Bot 的主线",
+		"identityTitle": "身份",
+		"identityHint": "显示在这个 Bot 的主线、对话回合头和侧栏的 Bot 选择条上。persona 写明它的职责与风格。",
+		"namePlaceholder": "例如：研究员",
+		"primary": "主",
+		"archivedAt": "{{when}}归档",
+		"archive": "归档",
+		"archiveNamed": "归档「{{name}}」",
+		"unarchive": "取消归档",
+		"archiveConfirm": "归档 Bot「{{name}}」？",
+		"archiveConfirmBody": "归档后它的主线随之归档、它的定时暂停；取消归档即恢复。它的手动对话不受影响。",
+		"open": "详情",
+		"openNamed": "「{{name}}」的详情",
+		"openMain": "打开主线",
+		"new": "新建 Bot",
+		"create": "新建",
+		"createTitle": "新建 Bot",
+		"createHint": "每个 Bot 有自己的主线、身份、技能与备忘；主人的记忆所有 Bot 共享。",
+		"optional": "可选",
+		"personaPlaceholder": "它负责什么、怎么做事，例如：每天整理 GitHub 通知并标出要我处理的。",
+		"listTitle": "Bot",
+		"manyTitle": "Bot 有点多了",
+		"hint": "主 Bot 就是全局助手，不能归档。专职 Bot 各有一条主线，在助手分区顶部的选择条里切换。",
+		"archivedTitle": "已归档（{{n}}）",
+		"showArchived": "展开",
+		"hideArchived": "收起",
+		"backToList": "全部 Bot",
+		"archivedBadge": "已归档",
+		"archiveTitle": "归档",
+		"activeState": "使用中",
+		"archivedState": "已归档",
+		"entryTitle": "身份、技能与备忘",
+		"entryHint": "名字、头衔、头像、persona、技能与主线备忘都在「Bots」里编辑。",
+		"entryOpen": "在 Bots 中编辑"
 	},
 	"botSkills": {
 		"title": "Bot 技能",

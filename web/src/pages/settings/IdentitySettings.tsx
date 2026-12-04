@@ -1,20 +1,23 @@
 /**
- * 身份分组（M9.6 / M13 / M41），分别挂在各自的设置分区，都是工作台原生（D）的 `Group`：
+ * 身份分组（M9.6 / M13 / M41 / M44），分别挂在各自的设置分区，都是工作台原生（D）的 `Group`：
  * - 默认 Agent 身份（名字 + 头像）→「模型与角色」；
- * - 全局助手（主 Bot：名字、头衔、头像、persona；名字与头像留空显示「全局助手」与 sparkle，带底栏预览）→「全局助手」；
+ * - Bot 的身份（名字、头衔、头像、persona；主 Bot 的名字与头像留空显示「全局助手」与 sparkle，带底栏预览）→「Bots」里该 Bot 的详情；
  * - 新对话默认对象 →「输入与快捷键」；我的头像 →「账户与设备」。
  * 身份接口是整体替换：每次保存都发完整对象——只改一个字段时其余字段按缓存里的当前值原样带回（见 `useIdentityWriter`），
  * 否则 Bot 自己写的 persona 会被改名字的保存清空。
  */
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
+	botIdentityKey,
 	identityKeys,
+	saveBotIdentity,
 	saveComposerPrefs,
 	saveIdentity,
-	useAssistantIdentity,
+	useBotIdentity,
+	useBotIdentityRaw,
 	useComposerPrefs,
 	useIdentity,
 } from "../../api/identity-queries";
@@ -40,15 +43,16 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { PRIMARY_BOT_ID } from "../../lib/bots";
 
 /** 身份的读写形状；Agent 身份没有头衔与 persona（缓存里没有，PUT 体里也就不会带）。 */
 type Identity = Schemas["AssistantIdentity"];
 type AvatarIdentity = Schemas["AvatarIdentity"];
 type NewThreadTarget = Schemas["ComposerPrefs"]["defaultTarget"];
 
-/** 主 Bot 头衔与 persona 的长度上限（Unicode 字符，同服务端）。 */
+/** Bot 头衔与 persona 的长度上限（Unicode 字符，同服务端）。 */
 const TITLE_LIMIT = 80;
-const PERSONA_LIMIT = 30000;
+export const PERSONA_LIMIT = 30000;
 
 /** 一次身份编辑只是局部意图：改名字、头衔、persona 或头像之一。 */
 type IdentityPatch =
@@ -79,20 +83,38 @@ function identityBody(
 	return out;
 }
 
+/** 身份写到哪里：缓存里的当前值在 `key`，`save` 整体替换并写回缓存。 */
+interface IdentityTarget {
+	key: readonly unknown[];
+	save: (qc: QueryClient, body: Identity) => Promise<void>;
+}
+
+const AGENT_TARGET: IdentityTarget = {
+	key: identityKeys.agent,
+	save: (qc, body) => saveIdentity(qc, "agent", body),
+};
+
+function botTarget(botId: string): IdentityTarget {
+	return {
+		key: botIdentityKey(botId),
+		save: (qc, body) => saveBotIdentity(qc, botId, body),
+	};
+}
+
 /**
- * Agent / 助手身份的写入。写入串行排队，轮到时才取缓存里的最新身份（前一次成功后已写回缓存）合并本次改动再发，
+ * Agent / Bot 身份的写入。写入串行排队，轮到时才取缓存里的最新身份（前一次成功后已写回缓存）合并本次改动再发，
  * 不复用事件闭包里的旧对象——否则头像 PUT 未完成时提交名字，会把旧头像随整体替换带回去。
  * 排队而不锁输入：等待期间各字段的改动都不丢。
  */
-function useIdentityWriter(who: "agent" | "assistant") {
+function useIdentityWriter(target: IdentityTarget) {
 	const qc = useQueryClient();
 	const save = useAsync();
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const write = (patch: IdentityPatch): Promise<boolean> => {
 		const next = queue.current.then(() =>
 			save.run(() => {
-				const cur = qc.getQueryData<Identity>(identityKeys[who]);
-				return saveIdentity(qc, who, identityBody(cur, patch));
+				const cur = qc.getQueryData<Identity>(target.key);
+				return target.save(qc, identityBody(cur, patch));
 			}),
 		);
 		queue.current = next;
@@ -283,7 +305,7 @@ function AvatarHead({
 export function AgentIdentityCard(): ReactNode {
 	const { t } = useTranslation();
 	const q = useIdentity("agent");
-	const save = useIdentityWriter("agent");
+	const save = useIdentityWriter(AGENT_TARGET);
 	const cur = q.data;
 	return (
 		<Group
@@ -324,46 +346,54 @@ export function AgentIdentityCard(): ReactNode {
 	);
 }
 
-export function AssistantIdentityCard(): ReactNode {
+/** 某个 Bot 的身份（M44：设置 → Bots 里该 Bot 的详情）；主 Bot 另带底栏预览。 */
+export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
-	const own = useIdentity("assistant");
-	const effective = useAssistantIdentity();
-	const save = useIdentityWriter("assistant");
+	const primary = botId === PRIMARY_BOT_ID;
+	const own = useBotIdentityRaw(botId);
+	const effective = useBotIdentity(botId);
+	const save = useIdentityWriter(botTarget(botId));
 	const cur = own.data;
 	return (
 		<Group
-			title={t("identity.assistantTitle")}
+			title={t("bots.identityTitle")}
 			action={(save.busy || own.isPending) && <Spinner />}
 		>
 			<GroupPanel>
 				<div data-testid="identity-assistant" className="flex flex-col gap-4">
 					<AvatarHead
-						avatar={<AssistantAvatar size={40} />}
+						avatar={<AssistantAvatar size={40} botId={botId} />}
 						kind={
 							<AvatarKind value={cur} unset={t("identity.assistantDefault")} />
 						}
-						hint={t("identity.assistantHint")}
+						hint={
+							primary ? t("identity.assistantHint") : t("bots.identityHint")
+						}
 						aside={
-							<figure className="m-0 flex flex-col items-center gap-1">
-								<div
-									data-testid="assistant-tab-preview"
-									className="flex w-24 flex-col items-center gap-0.5 rounded-[10px] bg-inset px-2 py-1.5"
-								>
-									<AssistantAvatar size={20} shape="circle" />
-									<span className="max-w-full truncate text-2xs text-fg">
-										{effective.name || t("tabBar.assistant")}
-									</span>
-								</div>
-								<figcaption className="text-2xs text-faint">
-									{t("identity.tabPreview")}
-								</figcaption>
-							</figure>
+							primary && (
+								<figure className="m-0 flex flex-col items-center gap-1">
+									<div
+										data-testid="assistant-tab-preview"
+										className="flex w-24 flex-col items-center gap-0.5 rounded-[10px] bg-inset px-2 py-1.5"
+									>
+										<AssistantAvatar size={20} shape="circle" />
+										<span className="max-w-full truncate text-2xs text-fg">
+											{effective.name || t("tabBar.assistant")}
+										</span>
+									</div>
+									<figcaption className="text-2xs text-faint">
+										{t("identity.tabPreview")}
+									</figcaption>
+								</figure>
+							)
 						}
 					/>
 					<LineField
 						label={t("identity.name")}
 						value={cur?.name}
-						placeholder={t("tabBar.assistant")}
+						placeholder={
+							primary ? t("tabBar.assistant") : t("bots.namePlaceholder")
+						}
 						maxLength={40}
 						className="max-w-72"
 						disabled={own.isPending}

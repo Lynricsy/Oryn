@@ -20,7 +20,7 @@ import { loadAvatarSource, renderAvatar } from "../../lib/avatar-image";
 import { pickAvatarGlyph } from "../../test/glyph-picker";
 import {
 	AgentIdentityCard,
-	AssistantIdentityCard,
+	BotIdentityCard,
 	NewThreadTargetCard,
 	UserAvatarCard,
 } from "./IdentitySettings";
@@ -59,9 +59,11 @@ async function handle(req: Request): Promise<Response> {
 		holdNextPut = null;
 		await gate;
 	}
-	const ident = /^\/api\/v1\/settings\/(agent|assistant|user)-identity$/.exec(
-		path,
-	);
+	// 主 Bot 的身份写入走 `PUT bots/bot_primary/identity`（M44），读仍是 `settings/assistant-identity`
+	const botPut = path === "/api/v1/bots/bot_primary/identity";
+	const ident = botPut
+		? [path, "assistant"]
+		: /^\/api\/v1\/settings\/(agent|assistant|user)-identity$/.exec(path);
 	if (ident) {
 		const who = ident[1];
 		if (req.method === "PUT") {
@@ -79,6 +81,16 @@ async function handle(req: Request): Promise<Response> {
 			else if (who === "assistant") assistant = body;
 			else user = body;
 		}
+		if (botPut)
+			return Response.json({
+				id: "bot_primary",
+				shortId: "primary",
+				isPrimary: true,
+				createdBy: "owner",
+				computerBinding: "shared",
+				createdAt: 1,
+				...assistant,
+			});
 		return Response.json(
 			who === "agent" ? agent : who === "assistant" ? assistant : user,
 		);
@@ -99,7 +111,7 @@ function mount() {
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
 				<AgentIdentityCard />
-				<AssistantIdentityCard />
+				<BotIdentityCard botId="bot_primary" />
 				<NewThreadTargetCard />
 				<UserAvatarCard />
 			</MemoryRouter>
@@ -291,7 +303,7 @@ describe("全局助手", () => {
 		expect(big).toHaveTextContent("🐱");
 		expect(tab).toHaveTextContent("全局助手");
 		expect(puts().map((w) => [w.path, w.body])).toEqual([
-			["/api/v1/settings/assistant-identity", { avatarIcon: "🐱" }],
+			["/api/v1/bots/bot_primary/identity", { avatarIcon: "🐱" }],
 		]);
 	});
 
@@ -327,7 +339,7 @@ describe("全局助手", () => {
 		await waitFor(() => expect(puts()).toHaveLength(1));
 		expect(puts()[0]).toEqual({
 			method: "PUT",
-			path: "/api/v1/settings/assistant-identity",
+			path: "/api/v1/bots/bot_primary/identity",
 			body: {
 				name: "小助",
 				title: "私人助理",
@@ -482,7 +494,7 @@ describe("上传入口都先经裁剪对话框", () => {
 			[
 				"全局助手",
 				() => card("assistant"),
-				"/api/v1/settings/assistant-identity",
+				"/api/v1/bots/bot_primary/identity",
 				{ avatarImage: CROPPED },
 			],
 			[

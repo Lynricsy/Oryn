@@ -30,6 +30,7 @@ import MemoryPage from "./settings/agent/MemoryPage";
 import RolesPage from "./settings/agent/RolesPage";
 import SshPage from "./settings/agent/SshPage";
 import SubagentsPage from "./settings/agent/SubagentsPage";
+import BotsSettings from "./settings/BotsSettings";
 import BrowserProfilesSettings from "./settings/BrowserProfilesSettings";
 import ComputeSettings from "./settings/ComputeSettings";
 import DesktopSettings from "./settings/DesktopSettings";
@@ -54,6 +55,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	notifications: () => <NotificationsSettings />,
 	desktop: () => <DesktopSettings />,
 	assistant: () => <AssistantSettings />,
+	bots: () => <BotsSettings />,
 	"assistant-gate": () => <GateSettings />,
 	"agent-models": () => <RolesPage />,
 	"agent-subagents": () => <SubagentsPage />,

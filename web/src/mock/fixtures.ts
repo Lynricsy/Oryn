@@ -223,6 +223,18 @@ export const M9_IDS = {
 } as const;
 
 /**
+ * M44 夹具（多 Bot）：主 Bot（`bot_primary`，即全局助手）之外的一个专职 Bot「研究员」，有自己的主线（有未读）与一个对话；
+ * 主 Bot 的主线与对话就是 M9 的那两条。
+ */
+export const M44_IDS = {
+	primary: "bot_primary",
+	researcher: "bot_01JDBOTRESEARCHER00000000",
+	researcherShort: "r7k2m9qa",
+	researcherMain: "T-0193a1b2-0000-7000-8000-00000000b041",
+	researcherChat: "T-0193a1b2-0000-7000-8000-00000000b042",
+} as const;
+
+/**
  * M9.6 夹具（回合头身份）：`roleThread` 的七个回合覆盖 §7.5 的判定表（启动记录带别名、点 role、手动选同一模型、
  * 未记录来源的切换、重试回退期间与切回、没头像的 role）；`legacyThread` 在旧 Core 的 orb 上（不认识 `oryn_*` 命令、没有来源记录）。
  */
@@ -1038,6 +1050,7 @@ function m9Threads(): Thread[] {
 			id: M9_IDS.assistant,
 			title: "今天有哪些线程在等我",
 			kind: "assistant",
+			botId: M44_IDS.primary,
 			orbId: M9_IDS.coordOrb,
 			lastMessageAt: NOW - 12 * MIN,
 		}),
@@ -1046,9 +1059,29 @@ function m9Threads(): Thread[] {
 			title: "Main",
 			titleSource: "user",
 			kind: "assistant",
+			botId: M44_IDS.primary,
 			main: true,
 			orbId: M9_IDS.coordOrb,
 			lastMessageAt: NOW - 40 * MIN,
+		}),
+		thread({
+			id: M44_IDS.researcherMain,
+			title: "Main",
+			titleSource: "user",
+			kind: "assistant",
+			botId: M44_IDS.researcher,
+			main: true,
+			unread: true,
+			orbId: M9_IDS.coordOrb,
+			lastMessageAt: NOW - 6 * MIN,
+		}),
+		thread({
+			id: M44_IDS.researcherChat,
+			title: "对比三家向量数据库的定价",
+			kind: "assistant",
+			botId: M44_IDS.researcher,
+			orbId: M9_IDS.coordOrb,
+			lastMessageAt: NOW - 3 * HOUR,
 		}),
 		thread({
 			id: M9_IDS.scheduledThread,
@@ -6005,11 +6038,49 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		{ user: "好，补上吧" },
 		{ assistant: "好的，已经让写作线程去补 changelog 了。" },
 	]);
+	// 专职 Bot「研究员」（M44）：主线上是它自己的工作汇报，另有一个主人开的对话
+	const researcherMain = scriptTranscript("rm", NOW - 5 * HOUR, [
+		{
+			user: "以后每天早上帮我扫一遍 arXiv 上检索增强相关的新论文，挑值得读的给我。",
+		},
+		{
+			assistant: "好，每天早上 8 点扫一遍，只挑和你在做的 RAG 评测相关的。",
+			calls: [
+				{
+					name: "set_schedule",
+					args: {
+						action: "set",
+						name: "arXiv 早报",
+						kind: "cron",
+						cron: "0 8 * * *",
+						prompt: "检索 arXiv 上检索增强相关的新论文，挑出值得主人读的。",
+					},
+					text: toolJson({ ok: true }),
+					details: { ok: true },
+				},
+			],
+		},
+		{ user: "顺便记一下：我更关心评测方法，不太关心新架构。" },
+		{ assistant: "记下了，之后只挑评测方法相关的。" },
+		{
+			assistant:
+				"今天的早报：3 篇新论文里有 1 篇值得读——**RAGBench-2** 提出按引用粒度打分的评测，和你上周说的「答案对但出处错」正好对上。另外两篇是新检索架构，按你的偏好略过了。",
+		},
+	]);
+	const researcherChat = scriptTranscript("rc", NOW - 4 * HOUR, [
+		{ user: "对比一下三家向量数据库的定价，按 1000 万条 768 维估算。" },
+		{
+			assistant:
+				"按 1000 万条、768 维估算，月费大致是：托管版 A 约 $280，B 约 $410，C 自建在一台 64 GB 机器上约 $190（不含运维）。差别主要在存储单价和读请求计费。",
+		},
+	]);
 	return {
 		[M9_IDS.spaceChat]: space,
 		[M9_IDS.assistant]: helper,
 		[M9_IDS.main]: main,
 		[M9_IDS.scheduledThread]: scheduled,
+		[M44_IDS.researcherMain]: researcherMain,
+		[M44_IDS.researcherChat]: researcherChat,
 	};
 }
 

@@ -7,6 +7,7 @@ import {
 	useAssistantConversations,
 	useAssistantMain,
 } from "./assistant-conversations";
+import { PRIMARY_BOT_ID } from "./bots";
 
 const base = fixtureThreads[0] as Thread;
 
@@ -47,13 +48,17 @@ describe("useAssistantConversations", () => {
 			],
 			1,
 		);
-		const { result } = renderHook(() => useAssistantConversations());
+		const { result } = renderHook(() =>
+			useAssistantConversations(PRIMARY_BOT_ID),
+		);
 		expect(result.current.map((t) => t.id)).toEqual(["T-a2", "T-a3", "T-a1"]);
 	});
 
 	it("索引变化后重新计算；索引没变时返回同一个数组", () => {
 		indexStore.getState().setAll([thread("T-a1", "assistant", 10)], 1);
-		const { result, rerender } = renderHook(() => useAssistantConversations());
+		const { result, rerender } = renderHook(() =>
+			useAssistantConversations(PRIMARY_BOT_ID),
+		);
 		const first = result.current;
 		rerender();
 		expect(result.current).toBe(first);
@@ -61,6 +66,23 @@ describe("useAssistantConversations", () => {
 			indexStore.getState().upsertThread(thread("T-a2", "assistant", 20));
 		});
 		expect(result.current.map((t) => t.id)).toEqual(["T-a2", "T-a1"]);
+	});
+
+	it("按 Bot 过滤（M44）：没有 botId 的旧对话归主 Bot，专职 Bot 只列自己的", () => {
+		indexStore
+			.getState()
+			.setAll(
+				[
+					thread("T-old", "assistant", 10),
+					thread("T-p", "assistant", 20, { botId: PRIMARY_BOT_ID }),
+					thread("T-s", "assistant", 30, { botId: "bot_s" }),
+				],
+				1,
+			);
+		const primary = renderHook(() => useAssistantConversations(PRIMARY_BOT_ID));
+		expect(primary.result.current.map((t) => t.id)).toEqual(["T-p", "T-old"]);
+		const other = renderHook(() => useAssistantConversations("bot_s"));
+		expect(other.result.current.map((t) => t.id)).toEqual(["T-s"]);
 	});
 });
 
@@ -75,13 +97,15 @@ describe("主线对话（M19）", () => {
 				],
 				1,
 			);
-		const { result } = renderHook(() => useAssistantConversations());
+		const { result } = renderHook(() =>
+			useAssistantConversations(PRIMARY_BOT_ID),
+		);
 		expect(result.current.map((t) => t.id)).toEqual(["T-a1"]);
 	});
 
 	it("useAssistantMain 从索引取主线；没有时为 undefined", () => {
 		indexStore.getState().setAll([thread("T-a1", "assistant", 10)], 1);
-		const { result } = renderHook(() => useAssistantMain());
+		const { result } = renderHook(() => useAssistantMain(PRIMARY_BOT_ID));
 		expect(result.current).toBeUndefined();
 		act(() => {
 			indexStore
@@ -89,5 +113,26 @@ describe("主线对话（M19）", () => {
 				.upsertThread(thread("T-main", "assistant", 20, { main: true }));
 		});
 		expect(result.current?.id).toBe("T-main");
+	});
+
+	it("每个 Bot 一条主线：按 Bot 取各自的（M44）", () => {
+		indexStore
+			.getState()
+			.setAll(
+				[
+					thread("T-main", "assistant", 20, { main: true }),
+					thread("T-smain", "assistant", 30, { main: true, botId: "bot_s" }),
+				],
+				1,
+			);
+		expect(
+			renderHook(() => useAssistantMain(PRIMARY_BOT_ID)).result.current?.id,
+		).toBe("T-main");
+		expect(renderHook(() => useAssistantMain("bot_s")).result.current?.id).toBe(
+			"T-smain",
+		);
+		expect(
+			renderHook(() => useAssistantMain("bot_none")).result.current,
+		).toBeUndefined();
 	});
 });

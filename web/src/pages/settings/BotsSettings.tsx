@@ -1,0 +1,518 @@
+/**
+ * 设置 → Bots（M44，「助手与 Agent」组）：主 Bot（即全局助手）与专职 Bot。
+ * - 列表（`/settings/bots`）：未归档的 Bot（主 Bot 在前、标「主」），名字、头衔，行尾是详情与归档；已归档的折叠在下面，展开可取消归档。
+ *   「新建 Bot」打开对话框（名字必填，头衔、persona、头像可选）；未归档的专职 Bot 超过 20 个时服务端照样新建，
+ *   响应里的 `warning` 显示在列表上方。归档前先确认，说明后果（主线归档、定时暂停；取消归档恢复）；主 Bot 不能归档。
+ * - 详情（`/settings/bots/<id>`）：身份（`BotIdentityCard`，`PUT bots/{id}/identity`）、技能（`BotSkillsCard`）、
+ *   主线备忘（`PUT bots/{id}/notes`，上限 {@link NOTES_LIMIT} 字）与归档状态。
+ * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，「全局助手」页只放指向主 Bot 详情的入口（`BotsEntryCard`）。
+ */
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useParams } from "react-router";
+import {
+	type Bot,
+	NOTES_LIMIT,
+	useBot,
+	useBotNotes,
+	useBots,
+	useCreateBot,
+	usePutBotNotes,
+	useSetBotArchived,
+} from "../../api/bot-queries";
+import type { Schemas } from "../../api/client";
+import { useBotName } from "../../components/assistant/bot-name";
+import { AvatarEditor } from "../../components/settings/AvatarEditor";
+import { GroupNote } from "../../components/settings/agent-config-ui";
+import { Badge, Callout } from "../../components/ui/data";
+import { AssistantAvatar } from "../../components/ui/IdentityAvatar";
+import { Icon } from "../../components/ui/icons";
+import {
+	Button,
+	Dialog,
+	ErrorText,
+	IconButton,
+	Spinner,
+	TextArea,
+	TextInput,
+} from "../../components/ui/primitives";
+import {
+	FormField,
+	Group,
+	GroupList,
+	GroupPanel,
+	GroupRow,
+} from "../../components/ui/workbench";
+import { botPath, PRIMARY_BOT_ID } from "../../lib/bots";
+import { confirmAction } from "../../lib/confirm";
+import { formatRelative } from "../../lib/format";
+import { BotSkillsCard } from "./BotSkillsCard";
+import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
+
+/** 某个 Bot 的设置详情地址。 */
+export function botSettingsPath(botId: string): string {
+	return `/settings/bots/${encodeURIComponent(botId)}`;
+}
+
+/** 行尾的「打开」：链接，外观同幽灵小按钮。 */
+const LINK_BUTTON =
+	"inline-flex h-7 select-none items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 font-medium text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg";
+
+/** 归档 / 取消归档：归档前确认并说明后果。返回是否已提交。 */
+function useArchiveToggle() {
+	const { t } = useTranslation();
+	const set = useSetBotArchived();
+	const toggle = async (bot: Bot, name: string): Promise<void> => {
+		const archived = !bot.archivedAt;
+		if (
+			archived &&
+			!(await confirmAction({
+				title: t("bots.archiveConfirm", { name }),
+				body: t("bots.archiveConfirmBody"),
+				action: t("bots.archive"),
+			}))
+		)
+			return;
+		set.mutate({ id: bot.id, archived });
+	};
+	return { toggle, pending: set.isPending, error: set.error };
+}
+
+/** 列表里的一行：头像、名字（主 Bot 标「主」）、头衔；行尾是归档（专职 Bot）与详情。 */
+function BotRow({
+	bot,
+	onToggleArchive,
+	busy,
+}: {
+	bot: Bot;
+	onToggleArchive: (bot: Bot, name: string) => void;
+	busy: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const name = useBotName(bot.id);
+	const archived = Boolean(bot.archivedAt);
+	return (
+		<GroupRow
+			leading={<AssistantAvatar botId={bot.id} size={28} shape="circle" />}
+			title={
+				<>
+					<span data-bot-row={bot.id} className="truncate">
+						{name}
+					</span>
+					{bot.isPrimary && <Badge>{t("bots.primary")}</Badge>}
+				</>
+			}
+			meta={
+				archived && bot.archivedAt ? (
+					<span>
+						{t("bots.archivedAt", { when: formatRelative(bot.archivedAt) })}
+					</span>
+				) : bot.title ? (
+					<span className="truncate">{bot.title}</span>
+				) : undefined
+			}
+			trailing={
+				<>
+					{archived ? (
+						<Button
+							size="sm"
+							variant="ghost"
+							disabled={busy}
+							onClick={() => onToggleArchive(bot, name)}
+						>
+							{t("bots.unarchive")}
+						</Button>
+					) : (
+						!bot.isPrimary && (
+							<IconButton
+								icon="archive"
+								box="sm"
+								size={14}
+								label={t("bots.archiveNamed", { name })}
+								disabled={busy}
+								onClick={() => onToggleArchive(bot, name)}
+							/>
+						)
+					)}
+					<Link
+						to={botSettingsPath(bot.id)}
+						aria-label={t("bots.openNamed", { name })}
+						className={LINK_BUTTON}
+					>
+						{t("bots.open")}
+						<Icon name="chevronRight" size={13} aria-hidden />
+					</Link>
+				</>
+			}
+		/>
+	);
+}
+
+/** 新建专职 Bot：名字必填；头衔、persona、头像可选。成功后关闭并交回响应（可能带 `warning`）。 */
+function CreateBotDialog({
+	onClose,
+	onCreated,
+}: {
+	onClose: () => void;
+	onCreated: (res: Schemas["BotCreated"]) => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const create = useCreateBot();
+	const [name, setName] = useState("");
+	const [title, setTitle] = useState("");
+	const [persona, setPersona] = useState("");
+	const [avatar, setAvatar] = useState<Schemas["AvatarIdentity"]>({});
+	const tooLong = [...persona].length > PERSONA_LIMIT;
+	const ready = name.trim() !== "" && !tooLong && !create.isPending;
+	const submit = () => {
+		if (!ready) return;
+		const body: Schemas["BotCreate"] = { name: name.trim() };
+		if (title.trim()) body.title = title.trim();
+		if (persona.trim()) body.persona = persona.trim();
+		if (avatar.avatarImage) body.avatarImage = avatar.avatarImage;
+		else if (avatar.avatarIcon) body.avatarIcon = avatar.avatarIcon;
+		create.mutate(body, {
+			onSuccess: (res) => {
+				onCreated(res);
+				onClose();
+			},
+		});
+	};
+	return (
+		<Dialog
+			open
+			wide
+			onClose={onClose}
+			title={t("bots.createTitle")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button variant="primary" disabled={!ready} onClick={submit}>
+						{create.isPending && <Spinner size={12} />}
+						{t("bots.create")}
+					</Button>
+				</>
+			}
+		>
+			<form
+				data-testid="bot-create"
+				className="flex flex-col gap-4"
+				onSubmit={(e) => {
+					e.preventDefault();
+					submit();
+				}}
+			>
+				<p className="text-muted text-xs">{t("bots.createHint")}</p>
+				<FormField label={t("identity.name")}>
+					{(p) => (
+						<TextInput
+							{...p}
+							required
+							maxLength={40}
+							className="max-w-72"
+							placeholder={t("bots.namePlaceholder")}
+							value={name}
+							onChange={(e) => setName(e.target.value)}
+						/>
+					)}
+				</FormField>
+				<FormField label={t("identity.title")} optional={t("bots.optional")}>
+					{(p) => (
+						<TextInput
+							{...p}
+							maxLength={80}
+							className="max-w-md"
+							placeholder={t("identity.titlePlaceholder")}
+							value={title}
+							onChange={(e) => setTitle(e.target.value)}
+						/>
+					)}
+				</FormField>
+				<FormField label={t("identity.persona")} optional={t("bots.optional")}>
+					{(p) => (
+						<TextArea
+							{...p}
+							mono={false}
+							rows={5}
+							aria-invalid={tooLong || undefined}
+							placeholder={t("bots.personaPlaceholder")}
+							value={persona}
+							onChange={(e) => setPersona(e.target.value)}
+						/>
+					)}
+				</FormField>
+				<AvatarEditor
+					value={avatar}
+					busy={create.isPending}
+					resetLabel={t("appearance.avatarReset")}
+					onChange={(next) => {
+						setAvatar(next);
+						return Promise.resolve(true);
+					}}
+				/>
+				<ErrorText error={create.error} />
+			</form>
+		</Dialog>
+	);
+}
+
+/** `/settings/bots`：Bot 列表、新建与归档。 */
+function BotList(): ReactNode {
+	const { t } = useTranslation();
+	const q = useBots(true);
+	const archive = useArchiveToggle();
+	const [creating, setCreating] = useState(false);
+	const [warning, setWarning] = useState<string | null>(null);
+	const [showArchived, setShowArchived] = useState(false);
+	const bots = q.data?.bots ?? [];
+	const active = bots.filter((b) => !b.archivedAt);
+	const archived = bots.filter((b) => b.archivedAt);
+	const toggle = (bot: Bot, name: string) =>
+		void archive.toggle(bot, name).catch(() => undefined);
+	return (
+		<>
+			<Group
+				title={t("bots.listTitle")}
+				action={
+					<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
+						{t("bots.new")}
+					</Button>
+				}
+			>
+				{warning && (
+					<Callout tone="warn" role="status" title={t("bots.manyTitle")}>
+						{warning}
+					</Callout>
+				)}
+				<div data-testid="bot-list" className="contents">
+					{q.isError ? (
+						<ErrorText error={q.error} />
+					) : q.isPending ? (
+						<Spinner />
+					) : (
+						<GroupList>
+							{active.map((b) => (
+								<BotRow
+									key={b.id}
+									bot={b}
+									busy={archive.pending}
+									onToggleArchive={toggle}
+								/>
+							))}
+						</GroupList>
+					)}
+				</div>
+				<ErrorText error={archive.error} />
+				<GroupNote>{t("bots.hint")}</GroupNote>
+			</Group>
+			{archived.length > 0 && (
+				<Group
+					title={t("bots.archivedTitle", { n: archived.length })}
+					action={
+						<Button
+							size="sm"
+							variant="ghost"
+							aria-expanded={showArchived}
+							onClick={() => setShowArchived((v) => !v)}
+						>
+							{showArchived ? t("bots.hideArchived") : t("bots.showArchived")}
+						</Button>
+					}
+				>
+					{showArchived && (
+						<div data-testid="bot-archived" className="contents">
+							<GroupList>
+								{archived.map((b) => (
+									<BotRow
+										key={b.id}
+										bot={b}
+										busy={archive.pending}
+										onToggleArchive={toggle}
+									/>
+								))}
+							</GroupList>
+						</div>
+					)}
+				</Group>
+			)}
+			{creating && (
+				<CreateBotDialog
+					onClose={() => setCreating(false)}
+					onCreated={(res) => setWarning(res.warning ?? null)}
+				/>
+			)}
+		</>
+	);
+}
+
+/** 某个 Bot 的主线备忘：整段改写，带字数（上限同服务端）；超长时提示压缩、不能保存。 */
+function BotNotesCard({ botId }: { botId: string }): ReactNode {
+	const { t } = useTranslation();
+	const notes = useBotNotes(botId);
+	const put = usePutBotNotes(botId);
+	// null = 还没改动，显示服务端的版本
+	const [draft, setDraft] = useState<string | null>(null);
+	const saved = notes.data?.text ?? "";
+	const text = draft ?? saved;
+	const count = [...text].length;
+	const over = count > NOTES_LIMIT;
+	const dirty = draft !== null && draft !== saved;
+	return (
+		<Group
+			title={t("mainline.notes.title")}
+			action={(notes.isFetching || put.isPending) && <Spinner />}
+		>
+			<GroupPanel>
+				<div data-testid="bot-notes" className="flex flex-col gap-2">
+					<p className="text-[12.5px] text-muted leading-normal">
+						{t("mainline.notes.hint")}
+					</p>
+					{notes.isPending ? (
+						<Spinner />
+					) : notes.isError ? null : (
+						<TextArea
+							mono={false}
+							rows={6}
+							aria-label={t("mainline.notes.title")}
+							aria-invalid={over || undefined}
+							value={text}
+							onChange={(e) => setDraft(e.target.value)}
+						/>
+					)}
+					<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+						<span role={over ? "alert" : undefined} className="text-err">
+							{over ? t("mainline.notes.tooLong", { limit: NOTES_LIMIT }) : ""}
+						</span>
+						<span className="ml-auto flex shrink-0 items-center gap-2">
+							<span
+								className={`tabular-nums ${over ? "text-err" : "text-faint"}`}
+							>
+								{count} / {NOTES_LIMIT}
+							</span>
+							<Button
+								size="sm"
+								variant="primary"
+								disabled={!dirty || over || put.isPending}
+								onClick={() =>
+									put.mutate(text, { onSuccess: () => setDraft(null) })
+								}
+							>
+								{t("common.save")}
+							</Button>
+						</span>
+					</div>
+					<ErrorText error={notes.error ?? put.error} />
+				</div>
+			</GroupPanel>
+		</Group>
+	);
+}
+
+/** `/settings/bots/<id>`：一个 Bot 的身份、技能、备忘与归档。 */
+function BotDetail({ botId }: { botId: string }): ReactNode {
+	const { t } = useTranslation();
+	const q = useBot(botId);
+	const name = useBotName(botId);
+	const archive = useArchiveToggle();
+	const bot = q.data;
+	const archived = Boolean(bot?.archivedAt);
+	return (
+		<>
+			<div className="flex flex-col gap-3">
+				<Link
+					to="/settings/bots"
+					className="inline-flex w-fit items-center gap-1 text-muted text-sm hover:text-fg"
+				>
+					<Icon name="back" size={14} aria-hidden />
+					{t("bots.backToList")}
+				</Link>
+				<div className="flex flex-wrap items-center gap-3">
+					<AssistantAvatar botId={botId} size={40} shape="circle" />
+					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<h2 className="flex min-w-0 items-center gap-2 font-semibold text-base text-fg">
+							<span className="truncate">{name}</span>
+							{bot?.isPrimary && <Badge>{t("bots.primary")}</Badge>}
+							{archived && <Badge tone="warn">{t("bots.archivedBadge")}</Badge>}
+						</h2>
+						{bot?.title && (
+							<p className="truncate text-muted text-sm">{bot.title}</p>
+						)}
+					</div>
+					{!archived && (
+						<Link to={botPath(botId)} className={LINK_BUTTON}>
+							<Icon name="chats" size={13} aria-hidden />
+							{t("bots.openMain")}
+						</Link>
+					)}
+				</div>
+				<ErrorText error={q.error} />
+			</div>
+			{!q.isError && (
+				<>
+					<BotIdentityCard botId={botId} />
+					<BotSkillsCard botId={botId} />
+					<BotNotesCard key={botId} botId={botId} />
+				</>
+			)}
+			{bot && !bot.isPrimary && (
+				<Group title={t("bots.archiveTitle")}>
+					<GroupList>
+						<GroupRow
+							icon="archive"
+							title={archived ? t("bots.archivedState") : t("bots.activeState")}
+							meta={<span>{t("bots.archiveConfirmBody")}</span>}
+							trailing={
+								<Button
+									size="sm"
+									variant={archived ? "secondary" : "ghost"}
+									disabled={archive.pending}
+									onClick={() =>
+										void archive.toggle(bot, name).catch(() => undefined)
+									}
+								>
+									{archived ? t("bots.unarchive") : t("bots.archive")}
+								</Button>
+							}
+						/>
+					</GroupList>
+					<ErrorText error={archive.error} />
+				</Group>
+			)}
+		</>
+	);
+}
+
+/** 设置 → Bots：没有 `:botId` 是列表，有则是该 Bot 的详情。 */
+export default function BotsSettings(): ReactNode {
+	const { botId } = useParams();
+	return botId ? <BotDetail botId={botId} /> : <BotList />;
+}
+
+/** 「全局助手」页里的入口：主 Bot 的身份、技能与备忘都在 Bots 里编辑（一个设置只有一个家）。 */
+export function BotsEntryCard(): ReactNode {
+	const { t } = useTranslation();
+	const name = useBotName(PRIMARY_BOT_ID);
+	return (
+		<Group title={t("bots.entryTitle")}>
+			<GroupList>
+				<GroupRow
+					leading={<AssistantAvatar size={28} shape="circle" />}
+					title={<span className="truncate">{name}</span>}
+					meta={<span>{t("bots.entryHint")}</span>}
+					trailing={
+						<Link
+							to={botSettingsPath(PRIMARY_BOT_ID)}
+							data-testid="bots-entry"
+							className={LINK_BUTTON}
+						>
+							{t("bots.entryOpen")}
+							<Icon name="chevronRight" size={13} aria-hidden />
+						</Link>
+					}
+				/>
+			</GroupList>
+		</Group>
+	);
+}

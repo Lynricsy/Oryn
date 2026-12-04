@@ -1715,6 +1715,7 @@
 		"notifications": "Notifications & budget",
 		"desktop": "Desktop app",
 		"assistant": "Assistant",
+		"bots": "Bots",
 		"assistant-gate": "Gate",
 		"agent-models": "Models & roles",
 		"agent-subagents": "Subagents",
@@ -1747,6 +1748,7 @@
 			"notifications": "push channels telegram webhook ntfy bark budget spend alert limit 通知 预算",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"assistant": "assistant identity avatar model thinking system prompt web mcp research computer memory 助手",
+			"bots": "bots dedicated primary bot new archive identity title persona avatar skills notes main conversation 专职",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
 			"agent-subagents": "subagents task model override 子 agent",
@@ -6421,7 +6423,9 @@
 			"update_profile": "Let the assistant change its identity ({{targetLabel}})?",
 			"write_skill": "Let the assistant change its skill “{{targetLabel}}”?",
 			"set_schedule": "Let the assistant set the schedule “{{targetLabel}}”? (You didn't start this turn.)",
-			"request_mcp_authorization": "Authorize MCP server “{{targetLabel}}”"
+			"request_mcp_authorization": "Authorize MCP server “{{targetLabel}}”",
+			"create_bot": "Let the assistant create the dedicated bot “{{targetLabel}}”?",
+			"archive_bot": "Let the assistant archive the dedicated bot “{{targetLabel}}”? (Its main conversation is archived and its schedules are paused.)"
 		}
 	},
 	"library": {
@@ -6549,7 +6553,9 @@
 			"update_profile": "Changed its own identity",
 			"set_effort": "Changed its own thinking level",
 			"write_skill": "Changed one of its skills",
-			"gate_review": "Gate review"
+			"gate_review": "Gate review",
+			"create_bot": "Created a dedicated bot",
+			"archive_bot": "Archived a dedicated bot"
 		}
 	},
 	"schedule": {
@@ -7279,6 +7285,44 @@
 		"personaHint": "The persona is the bot's personality and way of speaking. It goes into the global assistant's system prompt (it can't loosen the built-in rules). The bot can also change it itself with update_profile. Changes take effect from the next conversation.",
 		"personaTooLong": "Over the {{limit}}-character limit. Shorten it before saving.",
 		"personaRevert": "Revert"
+	},
+	"bots": {
+		"unnamed": "Unnamed bot",
+		"switcher": "Switch bot",
+		"mainFailed": "Couldn't open this bot's main conversation",
+		"identityTitle": "Identity",
+		"identityHint": "Shown on this bot's main conversation, on its turns and in the bot switcher in the sidebar. Use the persona to describe its job and style.",
+		"namePlaceholder": "e.g. Researcher",
+		"primary": "Primary",
+		"archivedAt": "Archived {{when}}",
+		"archive": "Archive",
+		"archiveNamed": "Archive “{{name}}”",
+		"unarchive": "Unarchive",
+		"archiveConfirm": "Archive bot “{{name}}”?",
+		"archiveConfirmBody": "Its main conversation is archived and its schedules are paused; unarchiving restores both. Its other conversations are left as they are.",
+		"open": "Details",
+		"openNamed": "Details for “{{name}}”",
+		"openMain": "Open main conversation",
+		"new": "New bot",
+		"create": "Create",
+		"createTitle": "New bot",
+		"createHint": "Each bot has its own main conversation, identity, skills and notes; your owner memory is shared by all bots.",
+		"optional": "Optional",
+		"personaPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
+		"listTitle": "Bots",
+		"manyTitle": "That's a lot of bots",
+		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them at the top of the Assistant section.",
+		"archivedTitle": "Archived ({{n}})",
+		"showArchived": "Show",
+		"hideArchived": "Hide",
+		"backToList": "All bots",
+		"archivedBadge": "Archived",
+		"archiveTitle": "Archive",
+		"activeState": "Active",
+		"archivedState": "Archived",
+		"entryTitle": "Identity, skills & notes",
+		"entryHint": "Name, title, avatar, persona, skills and main-conversation notes are edited under Bots.",
+		"entryOpen": "Edit in Bots"
 	},
 	"botSkills": {
 		"title": "Bot skills",

@@ -218,7 +218,7 @@ describe("AssistantPane", () => {
 		mount();
 		await waitFor(() => expect(mainRow()).toHaveTextContent("小管家"));
 		expect(mainRequests()).toHaveLength(1);
-		expect(mainRow()).toHaveAttribute("href", "/assistant/M-main");
+		expect(mainRow()).toHaveAttribute("href", "/assistant/b/bot_primary");
 		expect(within(mainRow()).getByRole("img", { name: "未读" })).toBeTruthy();
 		expect(convLinks().map((a) => a.getAttribute("href"))).not.toContain(
 			"/assistant/M-main",
@@ -268,7 +268,7 @@ describe("AssistantPane", () => {
 		expect(screen.getByText("缺 omp")).toBeVisible();
 	});
 
-	it("归档当前对话后回到 /assistant；归档别的对话不跳转", async () => {
+	it("归档当前对话后回到它所属 Bot 的落地页；归档别的对话不跳转", async () => {
 		mount("/assistant/A-old");
 		fireEvent.click(screen.getByRole("button", { name: "归档「新的对话」" }));
 		await waitFor(() =>
@@ -278,7 +278,7 @@ describe("AssistantPane", () => {
 		);
 		expect(where()).toBe("/assistant/A-old");
 		fireEvent.click(screen.getByRole("button", { name: "归档「旧的对话」" }));
-		await waitFor(() => expect(where()).toBe("/assistant"));
+		await waitFor(() => expect(where()).toBe("/assistant/b/bot_primary"));
 		expect(
 			requests
 				.filter((r) => r.method === "PATCH")
@@ -380,7 +380,7 @@ describe("AssistantPane", () => {
 				expect(menuItems()).toContain(name);
 			fireEvent.click(screen.getByRole("menuitem", { name: "归档" }));
 			// 归档当前对话：与行尾按钮一样回 landing
-			await waitFor(() => expect(where()).toBe("/assistant"));
+			await waitFor(() => expect(where()).toBe("/assistant/b/bot_primary"));
 			expect(
 				requests
 					.filter((r) => r.method === "PATCH")
@@ -390,5 +390,100 @@ describe("AssistantPane", () => {
 			off();
 			act(() => closeContextMenu());
 		}
+	});
+});
+
+describe("AssistantPane：多 Bot（M44）", () => {
+	const bot = (id: string, name: string, isPrimary = false) => ({
+		id,
+		shortId: isPrimary ? "primary" : "abcdefgh",
+		isPrimary,
+		createdBy: "owner",
+		computerBinding: "shared",
+		createdAt: 1,
+		name,
+	});
+	const stubBots = () => {
+		const inner = globalThis.fetch;
+		vi.stubGlobal(
+			"fetch",
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const req = input instanceof Request ? input : new Request(input, init);
+				const path = new URL(req.url, "http://x").pathname;
+				if (path === "/api/v1/bots")
+					return Response.json({
+						// 主 Bot 的名字以助手身份为准（这里没设 → 「全局助手」），列表里的不用
+						bots: [bot("bot_primary", "管家", true), bot("bot_r", "研究员")],
+					});
+				if (path === "/api/v1/bots/bot_r/main")
+					return Response.json({
+						thread: th("R-main", {
+							title: "Main",
+							main: true,
+							botId: "bot_r",
+							unread: true,
+						}),
+					});
+				return inner(req);
+			},
+		);
+	};
+	const strip = () => screen.queryByTestId("bot-strip");
+
+	it("只有主 Bot 时不显示选择条", async () => {
+		mount();
+		await waitFor(() => expect(newButton()).toBeEnabled());
+		expect(strip()).toBeNull();
+	});
+
+	it("选择条主 Bot 在前、当前 Bot 选中；主线有未读的 Bot 带未读点；切换后列表与主线换成该 Bot 的", async () => {
+		stubBots();
+		indexStore.getState().upsertThread(
+			th("R-chat", {
+				title: "研究员的对话",
+				botId: "bot_r",
+				lastMessageAt: 70,
+			}),
+		);
+		mount("/assistant/A-old");
+		await waitFor(() => expect(strip()).not.toBeNull());
+		const chips = within(strip() as HTMLElement).getAllByRole("link");
+		expect(chips.map((a) => a.textContent)).toEqual(["全局助手", "研究员"]);
+		expect(chips[0]).toHaveAttribute("aria-current", "true");
+		expect(convLinks().map((a) => a.getAttribute("href"))).not.toContain(
+			"/assistant/R-chat",
+		);
+		fireEvent.click(chips[1] as HTMLElement);
+		await waitFor(() => expect(where()).toBe("/assistant/b/bot_r"));
+		await waitFor(() =>
+			expect(mainRow()).toHaveAttribute("href", "/assistant/b/bot_r"),
+		);
+		expect(mainRow()).toHaveTextContent("研究员");
+		expect(
+			convLinks()
+				.map((a) => a.getAttribute("href"))
+				.filter((h) => !h?.startsWith("/assistant/b/")),
+		).toEqual(["/assistant/R-chat"]);
+		// 研究员的主线有未读：选择条上它带未读点
+		const r = within(strip() as HTMLElement).getAllByRole("link")[1];
+		expect(
+			within(r as HTMLElement).getByRole("img", { name: "未读" }),
+		).toBeTruthy();
+		// 助手的电脑只属于主 Bot
+		expect(screen.queryByTestId("assistant-computer-row")).toBeNull();
+	});
+
+	it("新建对话带当前 Bot 的 botId", async () => {
+		stubBots();
+		mount("/assistant/b/bot_r");
+		await waitFor(() => expect(newButton()).toBeEnabled());
+		fireEvent.click(newButton());
+		await waitFor(() => expect(where()).toBe("/assistant/A-created"));
+		const post = requests.find(
+			(r) =>
+				r.method === "POST" &&
+				r.url.pathname === "/api/v1/assistant/conversations",
+		);
+		expect(post?.body).toEqual({ botId: "bot_r" });
 	});
 });

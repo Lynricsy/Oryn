@@ -10,6 +10,7 @@ import type { NavigateFunction } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Thread } from "../../api/client";
+import { botPath, threadBotId } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
@@ -235,7 +236,9 @@ export function assistantRowGroups(
 ): MenuGroup[] {
 	const { t } = o;
 	const id = thread.id;
-	const to = `/assistant/${id}`;
+	// 主线的地址是它所属 Bot 的落地页（M44）
+	const landing = botPath(threadBotId(thread));
+	const to = thread.main ? landing : `/assistant/${id}`;
 	const run = runner(t);
 	const readItem: MenuItem = {
 		key: "unread",
@@ -307,7 +310,7 @@ export function assistantRowGroups(
 							await deleteThread(id);
 							o.refreshArchived();
 							if (location.pathname === to)
-								o.navigate("/assistant", { replace: true });
+								o.navigate(landing, { replace: true });
 						})();
 					},
 				},

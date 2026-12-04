@@ -214,31 +214,40 @@ export class MockAssistant {
 	skills: BotSkillVersion[] = botSkillFixtures();
 
 	/** 某个技能的全部版本，新的在前 */
-	private skillVersions(name: string): BotSkillVersion[] {
-		return this.skills
+	private skillVersions(
+		all: BotSkillVersion[],
+		name: string,
+	): BotSkillVersion[] {
+		return all
 			.filter((s) => s.summary.name === name)
 			.sort((a, b) => b.summary.version - a.summary.version);
 	}
 
-	private handleSkills(req: Request, name: string, m: string): Response | null {
+	/** 技能接口，作用在给定 Bot 的版本表上（主 Bot 是 `this.skills`；专职 Bot 由 `MockBots` 传入，M44）。 */
+	handleSkills(
+		req: Request,
+		name: string,
+		m: string,
+		all: BotSkillVersion[] = this.skills,
+	): Response | null {
 		const notFound = json(
 			{ code: "not_found", message: `no skill named "${name}"` },
 			404,
 		);
 		if (!name) {
 			if (m !== "GET") return null;
-			const names = [...new Set(this.skills.map((s) => s.summary.name))];
+			const names = [...new Set(all.map((s) => s.summary.name))];
 			const skills = names
-				.map((n) => this.skillVersions(n)[0]?.summary)
+				.map((n) => this.skillVersions(all, n)[0]?.summary)
 				.filter((s): s is Schemas["BotSkillSummary"] => !!s && !s.deleted)
 				.sort((a, b) => a.name.localeCompare(b.name));
 			return json({ skills } satisfies Schemas["BotSkillList"]);
 		}
-		const versions = this.skillVersions(name);
+		const versions = this.skillVersions(all, name);
 		const current = versions[0];
 		if (m === "DELETE") {
 			if (!current || current.summary.deleted) return notFound;
-			this.skills.push({
+			all.push({
 				summary: {
 					...current.summary,
 					version: current.summary.version + 1,

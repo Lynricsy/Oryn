@@ -221,19 +221,41 @@ export class RealtimeClient {
 		for (const cb of [...this.boxesListeners]) cb();
 	}
 
-	/** 主 Bot 身份变更的监听者（M41）：收到 `assistant.identity.changed` 与每次连接建立时调用。 */
-	private readonly assistantIdentityListeners = new Set<() => void>();
+	/**
+	 * Bot 身份变更的监听者（M41 / M44）：收到 `assistant.identity.changed` 时带消息里的 `botId`（省略 = 主 Bot，旧服务端），
+	 * 每次连接建立时带 null（所有 Bot 都要重拉）。
+	 */
+	private readonly assistantIdentityListeners = new Set<
+		(botId: string | undefined | null) => void
+	>();
 
-	/** 订阅「全局助手（主 Bot）的身份可能变了」；连接（重新）建立时也通知。返回取消订阅。 */
-	onAssistantIdentityChanged(cb: () => void): () => void {
+	/** 订阅「某个 Bot 的身份可能变了」；`null` = 连接（重新）建立，全部重拉。返回取消订阅。 */
+	onAssistantIdentityChanged(
+		cb: (botId: string | undefined | null) => void,
+	): () => void {
 		this.assistantIdentityListeners.add(cb);
 		return () => {
 			this.assistantIdentityListeners.delete(cb);
 		};
 	}
 
-	private emitAssistantIdentityChanged() {
-		for (const cb of [...this.assistantIdentityListeners]) cb();
+	private emitAssistantIdentityChanged(botId: string | undefined | null) {
+		for (const cb of [...this.assistantIdentityListeners]) cb(botId);
+	}
+
+	/** Bot 列表变更的监听者（M44）：收到 `bots.changed` 与每次连接建立时调用。 */
+	private readonly botsListeners = new Set<() => void>();
+
+	/** 订阅「Bot 列表或归档状态可能变了」（新建、归档、取消归档）；连接（重新）建立时也通知。返回取消订阅。 */
+	onBotsChanged(cb: () => void): () => void {
+		this.botsListeners.add(cb);
+		return () => {
+			this.botsListeners.delete(cb);
+		};
+	}
+
+	private emitBotsChanged() {
+		for (const cb of [...this.botsListeners]) cb();
 	}
 
 	/** 守门人设置变更的监听者（M42）：收到 `assistant.gate.changed` 与每次连接建立时调用。 */
@@ -663,7 +685,8 @@ export class RealtimeClient {
 			this.emitProjectRepoChanged(null);
 			this.emitProjectTodosChanged(null);
 			this.emitBoxesChanged();
-			this.emitAssistantIdentityChanged();
+			this.emitAssistantIdentityChanged(null);
+			this.emitBotsChanged();
 			this.emitAssistantGateChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
@@ -1018,7 +1041,10 @@ export class RealtimeClient {
 				this.emitBoxesChanged();
 				return;
 			case "assistant.identity.changed":
-				this.emitAssistantIdentityChanged();
+				this.emitAssistantIdentityChanged(msg.botId);
+				return;
+			case "bots.changed":
+				this.emitBotsChanged();
 				return;
 			case "assistant.gate.changed":
 				this.emitAssistantGateChanged();

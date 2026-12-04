@@ -1,33 +1,43 @@
 /**
  * 「助手」分区侧栏：全局助手的会话列表。不设分区标题行（底栏选中态已表明分区）。
- * 最上面是主线（M19）的置顶行：助手的头像与名字（没设名字用「全局助手」）+ 未读点或相对时间；索引加载完、协调宿主可用
- * 而索引里还没有主线时，调一次 `GET assistant/main` 让服务端建出来。其下是「新对话」（协调宿主不可用时禁用，下面一条警告）；
+ * 多 Bot（M44）：最上面是 Bot 选择条（头像 + 名字 + 主线有未读时的未读点，主 Bot 在前；只有主 Bot 时不显示），
+ * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
+ * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
+ * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主 Bot 的主线行下面是「助手的电脑」
+ * （M19，`/assistant/computer`）。其下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
- * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。主线行下面是「助手的电脑」（M19，`/assistant/computer`）。
+ * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
  * 主线行与各对话行（含已归档）都有右键菜单（`assistantRowGroups`）；归档一律走侧栏宿主的 `archive`，行归档后即卸载，不能用行自己的。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
+import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import { api, type Thread, unwrap } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
-import { useAssistantIdentity } from "../../api/identity-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
 	archivedAssistantKey,
-	ensureAssistantMain,
 	useArchiveAssistantConversation,
 	useAssistantConversations,
 	useAssistantMain,
 } from "../../lib/assistant-conversations";
+import {
+	botPath,
+	PRIMARY_BOT_ID,
+	threadBotId,
+	useCurrentBotId,
+} from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
+import { useBotName } from "../assistant/bot-name";
 import { assistantRowGroups } from "../thread/thread-row-menu";
 import { Callout } from "../ui/data";
+import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
 import {
@@ -43,7 +53,6 @@ import {
 } from "./pane-parts";
 
 type Archive = (threadId: string) => Promise<void>;
-
 /** 对话行（含主线）的右键菜单登记，挂在行链接上。 */
 function useRowMenu(thread: Thread, archive: Archive) {
 	const { t } = useTranslation();
@@ -59,6 +68,63 @@ function useRowMenu(thread: Thread, archive: Archive) {
 					void qc.invalidateQueries({ queryKey: archivedAssistantKey }),
 			}),
 	});
+}
+
+/** Bot 选择条里的一项：头像 + 名字 + 主线有未读时的未读点；当前 Bot 是选中态（`aria-current`）。 */
+function BotChip({
+	bot,
+	current,
+	unread,
+}: {
+	bot: Bot;
+	current: boolean;
+	unread: boolean;
+}): ReactNode {
+	const name = useBotName(bot.id);
+	return (
+		<Link
+			to={botPath(bot.id)}
+			onClick={closeOnCompact}
+			aria-current={current ? "true" : undefined}
+			data-bot={bot.id}
+			className={`flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full pr-2.5 pl-1 text-sm transition-colors duration-150 ${current ? "bg-[var(--sb-sel)] font-medium text-fg" : "text-muted hover:bg-[var(--sb-hover)] hover:text-fg"}`}
+		>
+			<AssistantAvatar botId={bot.id} size={22} shape="circle" />
+			<span className="min-w-0 max-w-28 truncate">{name}</span>
+			{unread && <UnreadDot />}
+		</Link>
+	);
+}
+
+/** Bot 选择条：未归档的 Bot，主 Bot 在前（服务端顺序）；只有主 Bot（或列表还没到）时不显示。 */
+function BotStrip({ current }: { current: string }): ReactNode {
+	const { t } = useTranslation();
+	const bots = useBots().data?.bots;
+	const threads = useIndex((s) => s.threads);
+	// 各 Bot 的主线是否有未读
+	const unread = useMemo(() => {
+		const out = new Set<string>();
+		for (const th of Object.values(threads))
+			if (th.main && th.unread) out.add(threadBotId(th));
+		return out;
+	}, [threads]);
+	if (!bots || bots.length <= 1) return null;
+	return (
+		<nav
+			aria-label={t("bots.switcher")}
+			data-testid="bot-strip"
+			className="mb-1.5 flex flex-wrap gap-1 border-border border-b pb-2"
+		>
+			{bots.map((b) => (
+				<BotChip
+					key={b.id}
+					bot={b}
+					current={b.id === current}
+					unread={unread.has(b.id)}
+				/>
+			))}
+		</nav>
+	);
 }
 
 function ConversationRow({
@@ -118,36 +184,44 @@ function ConversationRow({
 	);
 }
 
-/** 主线的置顶行：助手的头像与名字，未读时是未读点，否则是最近活动的相对时间。 */
+/**
+ * 主线的置顶行：Bot 的头像与名字，未读时是未读点，否则是最近活动的相对时间。
+ * 链到该 Bot 的落地页；停在主线的旧地址（`/assistant/<主线 id>`）时同样是选中态。
+ */
 function MainRow({
+	botId,
 	thread,
 	now,
 	archive,
 }: {
+	botId: string;
 	thread: Thread;
 	now: number;
 	archive: Archive;
 }): ReactNode {
-	const { t } = useTranslation();
-	const { name } = useAssistantIdentity();
+	const name = useBotName(botId);
+	const { pathname } = useLocation();
 	const ctxRef = useRowMenu(thread, archive);
 	const stamp = formatRelative(thread.lastMessageAt ?? thread.updatedAt, now);
+	const to = botPath(botId);
+	const active = pathname === to || pathname === `/assistant/${thread.id}`;
 	return (
-		<NavLink
+		<Link
 			ref={ctxRef}
 			data-ctx-touch=""
-			to={`/assistant/${thread.id}`}
+			to={to}
 			onClick={closeOnCompact}
+			aria-current={active ? "page" : undefined}
 			data-testid="assistant-main-row"
-			className={NAV_ROW}
+			className={NAV_ROW({ isActive: active })}
 		>
 			<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
-				<AssistantMark size={20} />
+				<AssistantMark size={20} botId={botId} />
 			</span>
 			<span
 				className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium" : ""}`}
 			>
-				{name || t("tabBar.assistant")}
+				{name}
 			</span>
 			{thread.unread ? (
 				<UnreadDot />
@@ -158,15 +232,17 @@ function MainRow({
 					className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
 				/>
 			)}
-		</NavLink>
+		</Link>
 	);
 }
 
-/** 已归档的助手对话：`GET threads` 缺省只列工作线程，这里显式带 `kind=assistant`。 */
+/** 已归档的助手对话：`GET threads` 缺省只列工作线程，这里显式带 `kind=assistant`，再按当前 Bot 过滤。 */
 function ArchivedConversations({
+	botId,
 	now,
 	archive,
 }: {
+	botId: string;
 	now: number;
 	archive: Archive;
 }): ReactNode {
@@ -182,7 +258,9 @@ function ArchivedConversations({
 				}),
 			),
 	});
-	const list = archived.data?.threads.filter((th) => th.kind === "assistant");
+	const list = archived.data?.threads.filter(
+		(th) => th.kind === "assistant" && threadBotId(th) === botId,
+	);
 	return (
 		<Group
 			fold
@@ -204,8 +282,9 @@ function ArchivedConversations({
 export function AssistantPane(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const conversations = useAssistantConversations();
-	const main = useAssistantMain();
+	const botId = useCurrentBotId();
+	const conversations = useAssistantConversations(botId);
+	const main = useAssistantMain(botId);
 	const loaded = useIndex((s) => s.loaded);
 	// 宿主是常驻的侧栏 pane（行归档后即卸载）：完成时按最新路由判断是否回 landing
 	const archive = useArchiveAssistantConversation();
@@ -215,17 +294,17 @@ export function AssistantPane(): ReactNode {
 	const [creating, setCreating] = useState(false);
 	const unavailable = status.data?.available === false;
 	const available = status.data?.available === true;
-	// 还没有主线时让服务端建一条（只试一次；失败时侧栏照常，只是没有主线行）
-	const ensured = useRef(false);
+	// 还没有该 Bot 的主线时让服务端建一条（每个 Bot 只试一次；失败时侧栏照常，只是没有主线行）
+	const ensured = useRef(new Set<string>());
 	useEffect(() => {
-		if (!loaded || main || !available || ensured.current) return;
-		ensured.current = true;
-		ensureAssistantMain().catch(() => undefined);
-	}, [loaded, main, available]);
+		if (!loaded || main || !available || ensured.current.has(botId)) return;
+		ensured.current.add(botId);
+		ensureBotMain(botId).catch(() => undefined);
+	}, [loaded, main, available, botId]);
 	const create = () => {
 		setCreating(true);
 		setError(null);
-		createAssistantConversation().then(
+		createAssistantConversation({ botId }).then(
 			(th) => {
 				setCreating(false);
 				navigate(`/assistant/${th.id}`);
@@ -239,20 +318,25 @@ export function AssistantPane(): ReactNode {
 	};
 	return (
 		<div data-testid="sidebar-assistant" className={PANE_SCROLL}>
-			{main && <MainRow thread={main} now={now} archive={archive} />}
-			<NavLink
-				to="/assistant/computer"
-				onClick={closeOnCompact}
-				data-testid="assistant-computer-row"
-				className={NAV_ROW}
-			>
-				<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
-					<Icon name="laptop" size={16} aria-hidden className="text-muted" />
-				</span>
-				<span className="min-w-0 flex-1 truncate">
-					{t("assistantPane.computer")}
-				</span>
-			</NavLink>
+			<BotStrip current={botId} />
+			{main && (
+				<MainRow botId={botId} thread={main} now={now} archive={archive} />
+			)}
+			{botId === PRIMARY_BOT_ID && (
+				<NavLink
+					to="/assistant/computer"
+					onClick={closeOnCompact}
+					data-testid="assistant-computer-row"
+					className={NAV_ROW}
+				>
+					<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
+						<Icon name="laptop" size={16} aria-hidden className="text-muted" />
+					</span>
+					<span className="min-w-0 flex-1 truncate">
+						{t("assistantPane.computer")}
+					</span>
+				</NavLink>
+			)}
 			<button
 				type="button"
 				className={`${LIST_ROW} disabled:opacity-50 disabled:hover:bg-transparent`}
@@ -291,7 +375,7 @@ export function AssistantPane(): ReactNode {
 					</p>
 				)}
 			</div>
-			<ArchivedConversations now={now} archive={archive} />
+			<ArchivedConversations botId={botId} now={now} archive={archive} />
 		</div>
 	);
 }

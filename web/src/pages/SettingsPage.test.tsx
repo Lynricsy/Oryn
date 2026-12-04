@@ -452,7 +452,7 @@ describe("设置页外框与导航", () => {
 		).toBeInTheDocument();
 	});
 
-	it("身份卡分到各自的分区：账户有我的头像，输入有新对话默认对象，助手有全局助手，模型与角色有默认 Agent 身份", () => {
+	it("身份卡分到各自的分区：账户有我的头像，输入有新对话默认对象，助手页是指向 Bots 的入口，Bots 列出 Bot，模型与角色有默认 Agent 身份", () => {
 		const firstCard = (section: SettingsSection) => {
 			const view = setup(section);
 			const title = screen.getAllByRole("heading", { level: 3 })[0]
@@ -462,7 +462,8 @@ describe("设置页外框与导航", () => {
 		};
 		expect(firstCard("account")).toBe("我的头像");
 		expect(firstCard("input")).toBe("新对话默认对象");
-		expect(firstCard("assistant")).toBe("全局助手");
+		expect(firstCard("assistant")).toBe("身份、技能与备忘");
+		expect(firstCard("bots")).toBe("Bot");
 		expect(firstCard("agent-models")).toBe("默认 Agent 身份");
 	});
 });

@@ -1,0 +1,206 @@
+/**
+ * 设置 → Bots（M44）：列表（主 Bot 标「主」）、新建（名字必填）、超过 20 个时显示响应里的提醒、归档前确认并说明后果、
+ * 已归档的折叠组里取消归档、详情里改身份走 `PUT bots/{id}/identity`。走 mock 后端（`MockBots`）。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfirmHost } from "../../components/ui/ConfirmHost";
+import { M44_IDS } from "../../mock/fixtures";
+import { MockServer } from "../../mock/server";
+import BotsSettings from "./BotsSettings";
+
+let server: MockServer;
+let calls: { method: string; path: string; body?: unknown }[];
+
+beforeEach(() => {
+	server = new MockServer();
+	calls = [];
+	vi.stubGlobal(
+		"fetch",
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : new Request(input, init);
+			const u = new URL(req.url);
+			const text = req.method === "GET" ? "" : await req.clone().text();
+			calls.push({
+				method: req.method,
+				path: u.pathname,
+				body: text ? JSON.parse(text) : undefined,
+			});
+			return (
+				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
+			);
+		},
+	);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+function mount(path = "/settings/bots") {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(
+		<QueryClientProvider client={qc}>
+			<MemoryRouter initialEntries={[path]}>
+				<Routes>
+					<Route path="/settings/bots" element={<BotsSettings />} />
+					<Route path="/settings/bots/:botId" element={<BotsSettings />} />
+				</Routes>
+			</MemoryRouter>
+			<ConfirmHost />
+		</QueryClientProvider>,
+	);
+}
+
+const row = (id: string) =>
+	document.querySelector(`[data-bot-row="${id}"]`)?.closest("li") ?? null;
+
+describe("设置 → Bots", () => {
+	it("列出未归档的 Bot：主 Bot 在前并标「主」、不能归档；专职 Bot 带头衔与归档按钮", async () => {
+		mount();
+		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
+		const primary = row(M44_IDS.primary) as HTMLElement;
+		expect(primary).toHaveTextContent("全局助手");
+		expect(primary).toHaveTextContent("主");
+		expect(within(primary).queryByRole("button", { name: /归档/ })).toBeNull();
+		const r = row(M44_IDS.researcher) as HTMLElement;
+		expect(r).toHaveTextContent("研究员");
+		expect(r).toHaveTextContent("论文与资料调研");
+		expect(
+			within(r).getByRole("button", { name: "归档「研究员」" }),
+		).toBeInTheDocument();
+	});
+
+	it("新建：名字必填；建好后出现在列表里", async () => {
+		mount();
+		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
+		fireEvent.click(screen.getByRole("button", { name: "新建 Bot" }));
+		const dialog = await screen.findByRole("dialog", { name: "新建 Bot" });
+		const create = within(dialog).getByRole("button", { name: "新建" });
+		expect(create).toBeDisabled();
+		fireEvent.change(within(dialog).getByLabelText("名字"), {
+			target: { value: " 周报员 " },
+		});
+		fireEvent.change(within(dialog).getByLabelText("头衔"), {
+			target: { value: "每周汇总" },
+		});
+		fireEvent.click(create);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(calls.find((c) => c.method === "POST")).toEqual({
+			method: "POST",
+			path: "/api/v1/bots",
+			body: { name: "周报员", title: "每周汇总" },
+		});
+		await waitFor(() =>
+			expect(screen.getByTestId("bot-list")).toHaveTextContent("周报员"),
+		);
+		expect(screen.queryByText("Bot 有点多了")).toBeNull();
+	});
+
+	it("超过 20 个专职 Bot：照样新建，列表上方显示响应里的提醒", async () => {
+		for (let i = 0; i < 20; i++)
+			await server.handleFetch(
+				new Request("http://x/api/v1/bots", {
+					method: "POST",
+					body: JSON.stringify({ name: `Bot ${i}` }),
+				}),
+			);
+		mount();
+		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
+		fireEvent.click(screen.getByRole("button", { name: "新建 Bot" }));
+		const dialog = await screen.findByRole("dialog", { name: "新建 Bot" });
+		fireEvent.change(within(dialog).getByLabelText("名字"), {
+			target: { value: "第 22 个" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "新建" }));
+		const warn = await screen.findByRole("status");
+		expect(warn).toHaveTextContent("Bot 有点多了");
+		expect(warn).toHaveTextContent("已有 22 个专职 Bot");
+	});
+
+	it("归档先确认并说明后果；取消不发请求，确认后移到「已归档」，展开可取消归档", async () => {
+		mount();
+		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
+		const archive = () =>
+			within(row(M44_IDS.researcher) as HTMLElement).getByRole("button", {
+				name: "归档「研究员」",
+			});
+		fireEvent.click(archive());
+		let confirm = await screen.findByRole("dialog", {
+			name: "归档 Bot「研究员」？",
+		});
+		expect(confirm).toHaveTextContent(
+			"主线随之归档、它的定时暂停；取消归档即恢复",
+		);
+		fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(calls.some((c) => c.path.endsWith("/archive"))).toBe(false);
+
+		fireEvent.click(archive());
+		confirm = await screen.findByRole("dialog", {
+			name: "归档 Bot「研究员」？",
+		});
+		fireEvent.click(within(confirm).getByRole("button", { name: "归档" }));
+		await waitFor(() =>
+			expect(
+				calls.some(
+					(c) =>
+						c.method === "POST" &&
+						c.path === `/api/v1/bots/${M44_IDS.researcher}/archive`,
+				),
+			).toBe(true),
+		);
+		const show = await screen.findByRole("button", { name: "展开" });
+		expect(screen.getByText("已归档（1）")).toBeInTheDocument();
+		fireEvent.click(show);
+		const archived = screen.getByTestId("bot-archived");
+		fireEvent.click(within(archived).getByRole("button", { name: "取消归档" }));
+		await waitFor(() =>
+			expect(
+				calls.some(
+					(c) => c.path === `/api/v1/bots/${M44_IDS.researcher}/unarchive`,
+				),
+			).toBe(true),
+		);
+		await waitFor(() => expect(screen.queryByText("已归档（1）")).toBeNull());
+	});
+
+	it("详情：改名字走 PUT bots/{id}/identity，带回头衔、persona 与头像", async () => {
+		mount(`/settings/bots/${M44_IDS.researcher}`);
+		const scope = await screen.findByTestId("identity-assistant");
+		const name = within(scope).getByLabelText("名字");
+		await waitFor(() => expect(name).toHaveValue("研究员"));
+		fireEvent.change(name, { target: { value: "论文研究员" } });
+		fireEvent.blur(name);
+		await waitFor(() =>
+			expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1),
+		);
+		const put = calls.find((c) => c.method === "PUT");
+		expect(put?.path).toBe(`/api/v1/bots/${M44_IDS.researcher}/identity`);
+		expect(put?.body).toMatchObject({
+			name: "论文研究员",
+			title: "论文与资料调研",
+			avatarIcon: "🔬",
+		});
+		await waitFor(() =>
+			expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+				"论文研究员",
+			),
+		);
+		// 技能与备忘都按这个 Bot 取
+		expect(
+			await screen.findByText(`b${M44_IDS.researcherShort}-arxiv-digest`),
+		).toBeInTheDocument();
+		expect(
+			await screen.findByDisplayValue(/主人更关心评测方法/),
+		).toBeInTheDocument();
+	});
+});

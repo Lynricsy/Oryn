@@ -556,6 +556,23 @@ describe("RealtimeClient", () => {
 		expect(seen).toHaveBeenCalledTimes(3);
 	});
 
+	it("身份变更带消息里的 botId（省略 = 主 Bot），连接建立时带 null；bots.changed 与连接建立通知 Bot 列表监听者（M44）", async () => {
+		const identity = vi.fn();
+		const bots = vi.fn();
+		client.onAssistantIdentityChanged(identity);
+		client.onBotsChanged(bots);
+		const ws = await connected(client);
+		expect(identity).toHaveBeenLastCalledWith(null);
+		expect(bots).toHaveBeenCalledTimes(1);
+		ws.recv({ type: "assistant.identity.changed", botId: "bot_a" });
+		expect(identity).toHaveBeenLastCalledWith("bot_a");
+		ws.recv({ type: "assistant.identity.changed" });
+		expect(identity).toHaveBeenLastCalledWith(undefined);
+		ws.recv({ type: "bots.changed" });
+		expect(bots).toHaveBeenCalledTimes(2);
+		expect(identity).toHaveBeenCalledTimes(3);
+	});
+
 	it("artifacts.changed 与连接建立通知列表监听者；artifact.version 按 id 分发；watch 引用计数并在重连后重发（M14）", async () => {
 		const changed = vi.fn();
 		client.onArtifactsChanged(changed);

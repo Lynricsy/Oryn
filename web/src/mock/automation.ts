@@ -35,7 +35,12 @@ export interface AutomationDeps {
 	removeThread(id: string): void;
 	/** 某个定时的定义或运行记录变了：推送 `schedules.changed` */
 	schedulesChanged(scheduleId: string): void;
+	/** 多 Bot（M44）：某个 Bot 的状态（`ok` / `archived`；不存在 → undefined）。缺省只有主 Bot。 */
+	botState?(id: string): "ok" | "archived" | undefined;
 }
+
+/** 主 Bot 的 id（同 orynd `bots.PrimaryID`）；助手对话与主线都带 `botId`。 */
+const PRIMARY_BOT = "bot_primary";
 
 /**
  * `ifRev` 条件（与 `internal/schedule` 的 `PutForThread` / `updateLocked` 相同）：没给不检查；
@@ -533,15 +538,31 @@ export class MockAutomation {
 			const c = this.coordinator();
 			if (!c.available)
 				return error(409, "coordinator_unavailable", c.reason ?? "unavailable");
+			const b = await body();
+			const botId =
+				typeof b.botId === "string" && b.botId ? b.botId : PRIMARY_BOT;
+			const state = botId === PRIMARY_BOT ? "ok" : this.deps.botState?.(botId);
+			if (!state) return error(404, "not_found", `no bot ${botId}`);
+			if (state === "archived")
+				return error(400, "invalid_request", `bot ${botId} is archived`);
 			return json(
-				{ thread: this.coordinatorThread("assistant", "新对话") },
+				{
+					thread: this.coordinatorThread("assistant", "新对话", { botId }),
+				},
 				201,
 			);
 		}
-		if (p === "assistant/main" && m === "GET") {
-			// 同 orynd 的 EnsureMain：有则返回，没有则在协调宿主可用时新建（主线由夹具预置）
+		const botMain = /^bots\/([^/]+)\/main$/.exec(p);
+		if ((p === "assistant/main" || botMain) && m === "GET") {
+			// 同 orynd 的 EnsureMain：每个 Bot 一条，有则返回，没有则在协调宿主可用时新建（主线由夹具预置）
+			const botId = botMain
+				? decodeURIComponent(botMain[1] ?? "")
+				: PRIMARY_BOT;
+			if (botId !== PRIMARY_BOT && !this.deps.botState?.(botId))
+				return error(404, "not_found", `no bot ${botId}`);
 			for (const t of this.deps.threads.values())
-				if (t.main) return json({ thread: t });
+				if (t.main && (t.botId ?? PRIMARY_BOT) === botId)
+					return json({ thread: t });
 			const c = this.coordinator();
 			if (!c.available)
 				return error(409, "coordinator_unavailable", c.reason ?? "unavailable");
@@ -549,6 +570,7 @@ export class MockAutomation {
 				thread: this.coordinatorThread("assistant", "Main", {
 					main: true,
 					titleSource: "user",
+					botId,
 				}),
 			});
 		}

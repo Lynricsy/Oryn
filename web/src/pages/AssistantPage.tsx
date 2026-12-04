@@ -1,23 +1,25 @@
 /**
- * 全局助手页（M9，`Ctrl/Cmd+/`）：`/assistant` 跳到最近一个未归档的助手对话（不含主线），没有就新建一个；
- * `/assistant/<id>` 是该对话（`ThreadScreen variant="coordinator"`）。页头是助手的圆形小头像 + 标题卡图标 + 对话标题 + 标题卡代码徽标 +
- * 文件库按钮（M13，对话框里是 `LibraryPanel`）+ 动作菜单（新对话、归档此对话；助手记忆可用时还有「不进助手记忆」切换，M17）；切换对话在侧栏的助手分区里做（M9.6）。协调宿主不可用（`GET coordinator` 的
- * `available === false`）时不创建对话：页面主体是「全局助手暂不可用」+ 原因 + 指向设置 → 关于；
- * 已有对话仍可只读浏览（输入区禁用，托盘里同样提示）。
- * 主线（M19）：页头标题是助手的名字，菜单只有「新对话」，另有「备忘」（1500 字，助手每段开头都会读到）、「提醒」
- * （主线上的多条线程内定时）与「跟进」（M26，后台研究的话题，`FollowUpsDialog`）三个按钮；订阅只收最近
- * {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，转录用主线模式。
+ * 全局助手页（M9，`Ctrl/Cmd+/`）。多 Bot（M44）：`/assistant/b/<botId>` 是该 Bot 的落地页，即它的主线
+ * （索引里还没有时确保一次 `ensureBotMain`；`/assistant` 由路由重定向到主 Bot）；`/assistant/<id>` 是某个对话
+ * （`ThreadScreen variant="coordinator"`），所属 Bot 由线程的 `botId` 确定（旧的主线链接照样可用）。
+ * 页头是 Bot 的圆形小头像 + 标题卡图标 + 对话标题 + 标题卡代码徽标 + 文件库按钮（M13，对话框里是 `LibraryPanel`）+
+ * 动作菜单（新对话（属于同一个 Bot）、归档此对话；助手记忆可用时还有「不进助手记忆」切换，M17）；
+ * 切换对话与 Bot 在侧栏的助手分区里做（M9.6）。协调宿主不可用（`GET coordinator` 的 `available === false`）时不建主线：
+ * 页面主体是「全局助手暂不可用」+ 原因 + 指向设置 → 关于；已有对话仍可只读浏览（输入区禁用，托盘里同样提示）。
+ * 主线（M19）：页头标题是 Bot 的名字，菜单只有「新对话」，另有「备忘」（该 Bot 的，1500 字，Bot 每段开头都会读到）、
+ * 「提醒」（主线上的多条线程内定时）与「跟进」（M26，后台研究的话题，`FollowUpsDialog`；研究只交给主 Bot，只在主 Bot 的主线上有）；
+ * 订阅只收最近 {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，转录用主线模式。
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import {
+	ensureBotMain,
 	NOTES_LIMIT,
-	useAssistantNotes,
-	usePutAssistantNotes,
-} from "../api/assistant-queries";
+	useBotNotes,
+	usePutBotNotes,
+} from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
-import { useAssistantIdentity } from "../api/identity-queries";
 import {
 	useDeleteOwnerMemoryExclusion,
 	useOwnerMemoryExclusions,
@@ -27,6 +29,7 @@ import {
 import { type Schedule, useSchedules } from "../api/schedule-queries";
 import { createAssistantConversation } from "../api/space-queries";
 import { AssistantMark } from "../components/assistant/AssistantMark";
+import { useBotName } from "../components/assistant/bot-name";
 import { FollowUpsDialog } from "../components/assistant/FollowUpsDialog";
 import { LibraryPanel } from "../components/assistant/LibraryPanel";
 import { ScheduleDialog } from "../components/schedule/ScheduleDialog";
@@ -47,8 +50,9 @@ import {
 import { GroupList } from "../components/ui/workbench";
 import {
 	useArchiveAssistantConversation,
-	useAssistantConversations,
+	useAssistantMain,
 } from "../lib/assistant-conversations";
+import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
 import { TAIL_ENTRIES, useIndex } from "../state/stores";
@@ -74,11 +78,17 @@ function Unavailable({ reason }: { reason?: string }): ReactNode {
 	);
 }
 
-/** 主线的备忘：整段改写，带字数（上限同服务端）；超长时提示压缩、不能保存。 */
-function NotesDialog({ onClose }: { onClose: () => void }): ReactNode {
+/** 某个 Bot 主线的备忘：整段改写，带字数（上限同服务端）；超长时提示压缩、不能保存。 */
+function NotesDialog({
+	botId,
+	onClose,
+}: {
+	botId: string;
+	onClose: () => void;
+}): ReactNode {
 	const { t } = useTranslation();
-	const notes = useAssistantNotes();
-	const put = usePutAssistantNotes();
+	const notes = useBotNotes(botId);
+	const put = usePutBotNotes(botId);
 	// null = 还没改动，显示服务端的版本
 	const [draft, setDraft] = useState<string | null>(null);
 	const text = draft ?? notes.data?.text ?? "";
@@ -199,28 +209,31 @@ function RemindersDialog({
 	);
 }
 
-/** `/assistant`：选最近的对话，或在可用时新建一个。 */
-function AssistantLanding(): ReactNode {
+/** `/assistant/b/<botId>`：该 Bot 的主线；索引里还没有时在协调宿主可用时确保一次，其间是落地页。 */
+function BotLanding({ botId }: { botId: string }): ReactNode {
+	const main = useAssistantMain(botId);
+	if (main) return <AssistantThread threadId={main.id} />;
+	return <BotLandingShell botId={botId} />;
+}
+
+function BotLandingShell({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
 	const loaded = useIndex((s) => s.loaded);
-	const latest = useAssistantConversations()[0];
-	const { name } = useAssistantIdentity();
+	const name = useBotName(botId);
 	const status = useCoordinatorStatus();
-	const [error, setError] = useState<unknown>(null);
-	const started = useRef(false);
+	const [error, setError] = useState<{ botId: string; error: unknown } | null>(
+		null,
+	);
+	const started = useRef(new Set<string>());
 	const available = status.data?.available;
 	useEffect(() => {
-		if (!loaded || latest || available !== true || started.current) return;
-		started.current = true;
-		createAssistantConversation().then(
-			(th) => navigate(`/assistant/${th.id}`, { replace: true }),
-			setError,
-		);
-	}, [loaded, latest, available, navigate]);
-	if (latest) return <Navigate to={`/assistant/${latest.id}`} replace />;
+		if (!loaded || available !== true || started.current.has(botId)) return;
+		started.current.add(botId);
+		ensureBotMain(botId).catch((e: unknown) => setError({ botId, error: e }));
+	}, [loaded, available, botId]);
+	const failed = error?.botId === botId ? error.error : null;
 	return (
 		<Sheet
 			inset={bp === "expanded"}
@@ -235,22 +248,16 @@ function AssistantLanding(): ReactNode {
 						onClick={() => uiStore.getState().toggleSidebar()}
 					/>
 				)}
-				<AssistantMark size={18} />
-				<h1 className="min-w-0 truncate font-semibold text-sm">
-					{name || t("assistant.title")}
-				</h1>
+				<AssistantMark size={18} botId={botId} />
+				<h1 className="min-w-0 truncate font-semibold text-sm">{name}</h1>
 			</header>
 			<div className="flex flex-1 items-start justify-center overflow-y-auto p-4 sm:items-center">
 				<div className="w-full max-w-md" data-testid="assistant-landing">
 					{available === false ? (
 						<Unavailable reason={status.data?.reason} />
-					) : error ? (
-						<Callout
-							tone="err"
-							role="alert"
-							title={t("assistant.createFailed")}
-						>
-							{describeError(error, t)}
+					) : failed ? (
+						<Callout tone="err" role="alert" title={t("bots.mainFailed")}>
+							{describeError(failed, t)}
 						</Callout>
 					) : status.isError ? (
 						<Callout tone="err" role="alert">
@@ -280,7 +287,8 @@ function AssistantHeader({
 	const navigate = useNavigate();
 	const current = useIndex((s) => s.threads[threadId]);
 	const main = current?.main === true;
-	const { name } = useAssistantIdentity();
+	const botId = current ? threadBotId(current) : PRIMARY_BOT_ID;
+	const name = useBotName(botId);
 	const archive = useArchiveAssistantConversation();
 	const [error, setError] = useState<unknown>(null);
 	// 记下是在哪个对话里打开的：从面板里跳到别的对话后自动收起
@@ -288,10 +296,10 @@ function AssistantHeader({
 	const [notesFor, setNotesFor] = useState<string | null>(null);
 	const [remindersFor, setRemindersFor] = useState<string | null>(null);
 	const [followUpsFor, setFollowUpsFor] = useState<string | null>(null);
-	// 主线标题是助手的名字；其它对话的 omp 标题卡拆成 图标 + 标题 + 代码徽标（同线程页头）
+	// 主线标题是 Bot 的名字；其它对话的 omp 标题卡拆成 图标 + 标题 + 代码徽标（同线程页头）
 	const card = !main && current ? parseTitleCard(current.title) : undefined;
 	const title = main
-		? name || t("tabBar.assistant")
+		? name
 		: card
 			? card.text || t("assistant.untitled")
 			: t("assistant.title");
@@ -311,7 +319,7 @@ function AssistantHeader({
 		disabled: !available,
 		onSelect: () => {
 			setError(null);
-			createAssistantConversation().then(
+			createAssistantConversation({ botId }).then(
 				(th) => navigate(`/assistant/${th.id}`),
 				setError,
 			);
@@ -358,7 +366,7 @@ function AssistantHeader({
 			layout={layout}
 			title={
 				<>
-					<AssistantMark size={18} />
+					<AssistantMark size={18} botId={botId} />
 					{card?.icon && <TitleGlyph icon={card.icon} size={18} />}
 					<h1 className="min-w-0 truncate font-semibold text-sm tracking-tight">
 						{title}
@@ -392,11 +400,13 @@ function AssistantHeader({
 								label={t("mainline.reminders.title")}
 								onClick={() => setRemindersFor(threadId)}
 							/>
-							<IconButton
-								icon="search"
-								label={t("mainline.followUps.title")}
-								onClick={() => setFollowUpsFor(threadId)}
-							/>
+							{botId === PRIMARY_BOT_ID && (
+								<IconButton
+									icon="search"
+									label={t("mainline.followUps.title")}
+									onClick={() => setFollowUpsFor(threadId)}
+								/>
+							)}
 						</>
 					)}
 					<IconButton
@@ -420,7 +430,7 @@ function AssistantHeader({
 						<LibraryPanel threadId={threadId} />
 					</Dialog>
 					{main && notesFor === threadId && (
-						<NotesDialog onClose={() => setNotesFor(null)} />
+						<NotesDialog botId={botId} onClose={() => setNotesFor(null)} />
 					)}
 					{main && remindersFor === threadId && (
 						<RemindersDialog
@@ -437,18 +447,13 @@ function AssistantHeader({
 	);
 }
 
-export function AssistantPage(): ReactNode {
-	const { threadId } = useParams();
+/** 一个助手对话（含主线）。 */
+function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 	const status = useCoordinatorStatus();
-	const main = useIndex((s) =>
-		threadId ? s.threads[threadId]?.main === true : false,
-	);
+	const main = useIndex((s) => s.threads[threadId]?.main === true);
 	// 是否主线只看索引：冷直达时索引还没到，先不订阅，免得首条订阅不带 tail 而整条回放主线（M19）
-	const identified = useIndex(
-		(s) => s.loaded || (threadId !== undefined && threadId in s.threads),
-	);
+	const identified = useIndex((s) => s.loaded || threadId in s.threads);
 	const unavailable = status.data?.available === false;
-	if (!threadId) return <AssistantLanding />;
 	return (
 		<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
 			<ThreadScreen
@@ -475,4 +480,11 @@ export function AssistantPage(): ReactNode {
 			/>
 		</div>
 	);
+}
+
+/** 路由：`assistant/b/:botId`（Bot 的主线）与 `assistant/:threadId`（某个对话）。 */
+export function AssistantPage(): ReactNode {
+	const { threadId, botId } = useParams();
+	if (botId) return <BotLanding botId={botId} />;
+	return threadId ? <AssistantThread threadId={threadId} /> : null;
 }

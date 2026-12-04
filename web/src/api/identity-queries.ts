@@ -8,6 +8,8 @@
  * 接了之后最后一个观察者卸载（滚出视口）就会中止在途请求，下次挂载又重发。
  * 主 Bot 的身份也会在别处变（Bot 用 `update_profile` 自己改、别的设备保存）：收到 WS `assistant.identity.changed`
  * 与每次（重新）连上时失效，见 `useRealtimeAssistantIdentitySync`。
+ * 多 Bot（M44）：主 Bot 的身份仍读 `settings/assistant-identity`（`identityKeys.assistant`，系统通知的头像缓存跟着它），
+ * 专职 Bot 的身份就是 `GET bots/{id}` 的 Bot（`identityKeys.bot(id)`，Bot 列表拉到时顺带写入）；写入一律 `PUT bots/{id}/identity`。
  */
 import {
 	type QueryClient,
@@ -17,6 +19,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { agentDefaultGlyph } from "../lib/avatar-defaults";
+import { PRIMARY_BOT_ID } from "../lib/bots";
 import { host } from "../lib/host";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
@@ -29,6 +32,8 @@ export const identityKeys = {
 	roles: ["settings", "role-identities"],
 	agents: ["settings", "agent-avatars"],
 	composer: ["settings", "composer"],
+	/** 一个 Bot（`GET bots/{id}`）：专职 Bot 的身份从这里读 */
+	bot: (id: string) => ["bots", "bot", id] as const,
 } as const;
 
 const SETTINGS_STALE_MS = 5 * 60_000;
@@ -120,9 +125,77 @@ export async function saveIdentity(
 	qc.setQueryData(queryKey, saved);
 }
 
+/** `GET bots/{id}`（`useBot` 与专职 Bot 的身份共用这一个查询）。 */
+export function fetchBot(id: string): Promise<Schemas["Bot"]> {
+	return unwrap(api.GET("/api/v1/bots/{id}", { params: { path: { id } } }));
+}
+
+/** 一个 Bot 身份（原始值）所在的查询键：主 Bot 是助手身份，专职 Bot 是该 Bot。 */
+export function botIdentityKey(botId: string): readonly unknown[] {
+	return botId === PRIMARY_BOT_ID
+		? identityKeys.assistant
+		: identityKeys.bot(botId);
+}
+
+/** 某个 Bot 的身份（原始值；主 Bot 读 `settings/assistant-identity`，专职 Bot 读 `bots/{id}`）。 */
+export function useBotIdentityRaw(
+	botId: string,
+	enabled = true,
+): UseQueryResult<Identity> {
+	const primary = botId === PRIMARY_BOT_ID;
+	return useQuery<Identity>({
+		queryKey: botIdentityKey(botId),
+		queryFn: () => (primary ? fetchIdentity("assistant") : fetchBot(botId)),
+		staleTime: SETTINGS_STALE_MS,
+		enabled,
+	});
+}
+
+/** Bot 里的身份字段（写进主 Bot 的助手身份缓存用）。 */
+function identityOf(bot: Schemas["Bot"]): Identity {
+	const out: Identity = {};
+	for (const k of [
+		"name",
+		"title",
+		"persona",
+		"avatarIcon",
+		"avatarImage",
+	] as const) {
+		const v = bot[k];
+		if (v) out[k] = v;
+	}
+	return out;
+}
+
+/** 整体替换某个 Bot 的身份（`PUT bots/{id}/identity`）；成功后写回该 Bot 的缓存，主 Bot 另写回助手身份与通知头像缓存。 */
+export async function saveBotIdentity(
+	qc: QueryClient,
+	botId: string,
+	body: Identity,
+): Promise<void> {
+	const keys = [identityKeys.bot(botId), botIdentityKey(botId)];
+	const cancel = () =>
+		Promise.all(keys.map((queryKey) => qc.cancelQueries({ queryKey })));
+	await cancel();
+	const saved = await unwrap(
+		api.PUT("/api/v1/bots/{id}/identity", {
+			params: { path: { id: botId } },
+			body,
+		}),
+	);
+	await cancel();
+	qc.setQueryData(identityKeys.bot(botId), saved);
+	if (saved.isPrimary) {
+		const own = identityOf(saved);
+		setCachedAssistantAvatar(own);
+		qc.setQueryData(identityKeys.assistant, own);
+	}
+}
+
 /**
- * 主 Bot 身份与服务端对账：收到 `assistant.identity.changed`、或 WS（重新）连上时让助手身份失效。
- * 没有观察者时也重拉（`refetchType: "all"`）：重拉顺带刷新系统通知读的头像缓存（`getCachedAssistantAvatar`）。
+ * Bot 身份与服务端对账（M41 / M44）：`assistant.identity.changed` 带 `botId` 时只让该 Bot 的身份失效，不带（旧服务端）
+ * 按主 Bot；WS（重新）连上时全部失效（断线期间错过的推送无从补发）。
+ * 主 Bot 的身份没有观察者时也重拉（`refetchType: "all"`）：重拉顺带刷新系统通知读的头像缓存（`getCachedAssistantAvatar`）。
  * 在调 `realtime.connect()` 的应用壳里调用一次。
  */
 export function useRealtimeAssistantIdentitySync(
@@ -131,10 +204,18 @@ export function useRealtimeAssistantIdentitySync(
 	const qc = useQueryClient();
 	useEffect(
 		() =>
-			client.onAssistantIdentityChanged(() => {
+			client.onAssistantIdentityChanged((botId) => {
+				const primary = botId === undefined || botId === PRIMARY_BOT_ID;
+				if (botId === null || primary)
+					void qc.invalidateQueries({
+						queryKey: identityKeys.assistant,
+						refetchType: "all",
+					});
 				void qc.invalidateQueries({
-					queryKey: identityKeys.assistant,
-					refetchType: "all",
+					queryKey:
+						botId === null
+							? ["bots", "bot"]
+							: identityKeys.bot(botId ?? PRIMARY_BOT_ID),
 				});
 			}),
 		[client, qc],
@@ -203,10 +284,18 @@ export function effectiveAssistant(
 	return name ? { name, avatar } : { avatar };
 }
 
-/** 全局助手的生效身份（只看助手自己的设置；都没有则 `{avatar: {}}`）。 */
+/** 全局助手（主 Bot）的生效身份（只看助手自己的设置；都没有则 `{avatar: {}}`）。 */
 export function useAssistantIdentity(enabled = true): EffectiveIdentity {
-	const assistant = useIdentity("assistant", enabled).data;
-	return useMemo(() => effectiveAssistant(assistant), [assistant]);
+	return useBotIdentity(PRIMARY_BOT_ID, enabled);
+}
+
+/** 某个 Bot 的生效身份（同 `effectiveAssistant`：名字、头像留空时由显示处给「全局助手」与 sparkle）。 */
+export function useBotIdentity(
+	botId: string,
+	enabled = true,
+): EffectiveIdentity {
+	const raw = useBotIdentityRaw(botId, enabled).data;
+	return useMemo(() => effectiveAssistant(raw), [raw]);
 }
 
 /** 子 agent 头像列表（内置 + `agents/*.md` + 遗留项）。 */

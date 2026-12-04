@@ -1,9 +1,9 @@
 /**
- * 全局助手页（M9）：`/assistant` 跳到最近的对话、没有就新建；页头动作菜单（新对话 / 归档此对话，M9.6 起切换对话只在侧栏；
- * M17 起助手记忆可用时多一个「不进助手记忆」切换）；
- * 页头小头像跟随助手的生效头像（圆形）；协调宿主不可用时不创建对话、显示原因与指向设置 → 关于，已有对话只读。
- * M19 主线：落点不选主线；页头标题是助手的名字、菜单只有「新对话」，有「备忘」（字数与超长提示）与「提醒」；
- * 订阅带 tail、转录用主线模式。M26 主线页头多一个「跟进」：列出后台研究的话题，删除先确认再 DELETE。
+ * 全局助手页（M9 / M44）：`/assistant` 落到主 Bot，`/assistant/b/<botId>` 是该 Bot 的主线（索引里没有时确保一次）；
+ * 页头动作菜单（新对话（同一个 Bot）/ 归档此对话，M9.6 起切换对话只在侧栏；M17 起助手记忆可用时多一个「不进助手记忆」切换）；
+ * 页头小头像跟随 Bot 的生效头像（圆形）；协调宿主不可用时不建主线、显示原因与指向设置 → 关于，已有对话只读。
+ * M19 主线：页头标题是 Bot 的名字、菜单只有「新对话」，有「备忘」（字数与超长提示）与「提醒」；
+ * 订阅带 tail、转录用主线模式。M26 主 Bot 的主线页头多一个「跟进」：列出后台研究的话题，删除先确认再 DELETE。
  * `ThreadScreen` 换成桩。数据走 mock 后端，身份接口由本文件的桩应答。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,6 +18,7 @@ import {
 import type { ReactNode } from "react";
 import {
 	MemoryRouter,
+	Navigate,
 	type NavigateFunction,
 	Route,
 	Routes,
@@ -26,7 +27,7 @@ import {
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
-import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
+import { threads as fixtureThreads, M9_IDS, M44_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { indexStore } from "../state/stores";
 import { AssistantPage } from "./AssistantPage";
@@ -131,7 +132,11 @@ function mount(path: string) {
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={[path]}>
 				<Routes>
-					<Route path="/assistant" element={<AssistantPage />} />
+					<Route
+						path="/assistant"
+						element={<Navigate to="/assistant/b/bot_primary" replace />}
+					/>
+					<Route path="/assistant/b/:botId" element={<AssistantPage />} />
 					<Route path="/assistant/:threadId" element={<AssistantPage />} />
 				</Routes>
 				<Where />
@@ -150,33 +155,32 @@ function withoutConversations() {
 }
 
 describe("AssistantPage", () => {
-	it("/assistant 跳到最近一个未归档的助手对话", async () => {
+	it("/assistant 落到主 Bot 的主线（M44）", async () => {
 		mount("/assistant");
 		await waitFor(() =>
 			expect(screen.getByTestId("where")).toHaveTextContent(
-				`/assistant/${M9_IDS.assistant}`,
+				"/assistant/b/bot_primary",
 			),
 		);
 		const s = screen.getByTestId("screen");
+		expect(s).toHaveAttribute("data-thread", M9_IDS.main);
 		expect(s).toHaveAttribute("data-variant", "coordinator");
+		expect(s).toHaveAttribute("data-mainline", "true");
 		expect(s).toHaveAttribute("data-disabled", "false");
-		expect(
-			within(s).getByRole("heading", { name: "今天有哪些线程在等我" }),
-		).toBeVisible();
 	});
 
-	it("没有对话时新建一个并进入", async () => {
+	it("专职 Bot 的落地页：索引里还没有它的主线时 GET bots/{id}/main 确保一条并进入（M44）", async () => {
 		withoutConversations();
-		mount("/assistant");
-		await waitFor(() =>
-			expect(screen.getByTestId("where").textContent).toMatch(
-				/^\/assistant\/T-mock-coord-/,
-			),
-		);
-		const created = Object.values(indexStore.getState().threads).find(
-			(t) => t.kind === "assistant",
-		);
-		expect(created?.orbId).toBe(M9_IDS.coordOrb);
+		mount(`/assistant/b/${M44_IDS.researcher}`);
+		const s = await screen.findByTestId("screen");
+		// 服务端已有它的主线（夹具）：确保后取回的就是它
+		expect(s).toHaveAttribute("data-thread", M44_IDS.researcherMain);
+		expect(s).toHaveAttribute("data-mainline", "true");
+		expect(requests).toContain(`GET /api/v1/bots/${M44_IDS.researcher}/main`);
+		const created = indexStore.getState().threads[s.dataset.thread ?? ""];
+		expect(created?.botId).toBe(M44_IDS.researcher);
+		// 研究不按 Bot 分：专职 Bot 的主线没有「跟进」
+		expect(screen.queryByRole("button", { name: "跟进" })).toBeNull();
 	});
 
 	it("页头没有「对话」列表；动作菜单是新对话、归档此对话与「不进助手记忆」切换", async () => {
@@ -205,10 +209,10 @@ describe("AssistantPage", () => {
 		await waitFor(() =>
 			expect(server.threads.get(fresh ?? "")?.archivedAt).toBeDefined(),
 		);
-		// 归档后回到 /assistant，再落到剩下的那个对话
+		// 归档后回到它所属 Bot 的落地页（主线）
 		await waitFor(() =>
 			expect(screen.getByTestId("where")).toHaveTextContent(
-				`/assistant/${M9_IDS.assistant}`,
+				"/assistant/b/bot_primary",
 			),
 		);
 	});
@@ -328,7 +332,9 @@ describe("AssistantPage", () => {
 			"href",
 			"/settings/about",
 		);
-		expect(screen.getByTestId("where")).toHaveTextContent(/^\/assistant$/);
+		expect(screen.getByTestId("where")).toHaveTextContent(
+			/^\/assistant\/b\/bot_primary$/,
+		);
 		expect(
 			Object.values(indexStore.getState().threads).some(
 				(t) => t.kind === "assistant",
@@ -362,33 +368,18 @@ describe("AssistantPage", () => {
 });
 
 describe("AssistantPage：主线（M19）", () => {
-	it("/assistant 不落到主线：主线最近有动静也落到普通对话", async () => {
-		const main = indexStore.getState().threads[M9_IDS.main];
-		if (main)
-			indexStore
-				.getState()
-				.upsertThread({ ...main, lastMessageAt: Date.now() + 60_000 });
-		mount("/assistant");
-		await waitFor(() =>
-			expect(screen.getByTestId("where")).toHaveTextContent(
-				`/assistant/${M9_IDS.assistant}`,
-			),
-		);
-	});
-
-	it("只有主线时：新建一个普通对话，而不是进主线", async () => {
-		indexStore.getState().setAll(
-			fixtureThreads.filter(
-				(t) => !t.archivedAt && (t.kind !== "assistant" || t.main),
-			),
-			1,
-		);
-		mount("/assistant");
+	it("专职 Bot 的对话里新建对话：带同一个 botId（M44）", async () => {
+		mount(`/assistant/${M44_IDS.researcherChat}`);
+		await screen.findByTestId("screen");
+		fireEvent.click(screen.getByRole("button", { name: "对话操作" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "新对话" }));
 		await waitFor(() =>
 			expect(screen.getByTestId("where").textContent).toMatch(
 				/^\/assistant\/T-mock-coord-/,
 			),
 		);
+		const fresh = screen.getByTestId("where").textContent?.split("/").pop();
+		expect(server.threads.get(fresh ?? "")?.botId).toBe(M44_IDS.researcher);
 	});
 
 	it("页头：标题是助手的名字，菜单只有「新对话」；订阅带 tail、转录用主线模式", async () => {

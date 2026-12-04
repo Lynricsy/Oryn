@@ -23,6 +23,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useRealtimeArtifactSync } from "../../api/artifact-queries";
+import { useRealtimeBotsSync } from "../../api/bot-queries";
 import { useRealtimeBoxSync } from "../../api/box-queries";
 import { ApiError, UNAUTHORIZED_EVENT } from "../../api/client";
 import { useRealtimeGitHubSync } from "../../api/github-queries";
@@ -235,8 +236,10 @@ export function AppShell(): ReactNode {
 	useRealtimeProjectTodosSync();
 	// Boxes（M23）同理
 	useRealtimeBoxSync();
-	// 主 Bot 身份（M41）：设置保存或 Bot 用 update_profile 自己改时推送 `assistant.identity.changed`，重连时也失效
+	// Bot 身份（M41 / M44）：设置保存或 Bot 用 update_profile 自己改时推送带 botId 的 `assistant.identity.changed`，重连时全部失效
 	useRealtimeAssistantIdentitySync();
+	// Bot 列表（M44）：新建、归档、取消归档时推送 `bots.changed`，重连时也失效
+	useRealtimeBotsSync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效
 	useRealtimeSandboxSync();
 	// Artifacts 列表（M14）同理

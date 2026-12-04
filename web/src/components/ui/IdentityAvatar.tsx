@@ -1,7 +1,8 @@
 /** agent 侧身份（默认 Agent 身份、全局助手、role）的头像，以及全局助手的头像。 */
 import type { ReactNode } from "react";
 import type { Schemas } from "../../api/client";
-import { useAssistantIdentity } from "../../api/identity-queries";
+import { useBotIdentity } from "../../api/identity-queries";
+import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { type AvatarShape, AvatarTile } from "./AvatarTile";
 import { BrandMark } from "./data";
 import { Icon } from "./icons";
@@ -46,15 +47,17 @@ export function IdentityAvatar({
 	);
 }
 
-/** 全局助手的头像（自己设的 → sparkle 标记；不跟随默认 Agent 身份）。 */
+/** 全局助手（某个 Bot，缺省主 Bot）的头像（自己设的 → sparkle 标记；不跟随默认 Agent 身份）。 */
 export function AssistantAvatar({
 	size = 20,
 	shape,
+	botId = PRIMARY_BOT_ID,
 }: {
 	size?: number;
 	shape?: AvatarShape;
+	botId?: string;
 }): ReactNode {
-	const { avatar } = useAssistantIdentity();
+	const { avatar } = useBotIdentity(botId);
 	return (
 		<IdentityAvatar
 			identity={avatar}

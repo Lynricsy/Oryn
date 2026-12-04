@@ -20,6 +20,7 @@ import {
 	saveRoleAvatar,
 	useAgentFace,
 	useAssistantIdentity,
+	useBotIdentity,
 	useComposerPrefs,
 	useIdentity,
 	useRealtimeAssistantIdentitySync,
@@ -268,6 +269,53 @@ describe("useRealtimeAssistantIdentitySync", () => {
 		expect(getCachedAssistantAvatar()).toEqual({ avatarIcon: "🦉" });
 		unmount();
 		expect(off).toHaveBeenCalledTimes(1);
+	});
+
+	it("带 botId 时只让该 Bot 的身份失效；不带按主 Bot；重连时全部失效（M44）", async () => {
+		gets["/api/v1/settings/assistant-identity"] = { name: "小助" };
+		gets["/api/v1/bots/bot_a"] = { id: "bot_a", name: "甲" };
+		gets["/api/v1/bots/bot_b"] = { id: "bot_b", name: "乙" };
+		let notify: (botId: string | undefined | null) => void = () => {};
+		const client = {
+			onAssistantIdentityChanged: vi.fn(
+				(cb: (botId: string | undefined | null) => void) => {
+					notify = cb;
+					return () => {};
+				},
+			),
+		};
+		const { result } = renderHook(
+			() => {
+				useRealtimeAssistantIdentitySync(client);
+				return {
+					primary: useAssistantIdentity().name,
+					a: useBotIdentity("bot_a").name,
+					b: useBotIdentity("bot_b").name,
+				};
+			},
+			{ wrapper: wrapper(newClient()) },
+		);
+		await waitFor(() =>
+			expect(result.current).toEqual({ primary: "小助", a: "甲", b: "乙" }),
+		);
+		const gotten = (path: string) =>
+			calls.filter((c) => c.method === "GET" && c.path === path).length;
+		gets["/api/v1/bots/bot_a"] = { id: "bot_a", name: "甲二" };
+		gets["/api/v1/bots/bot_b"] = { id: "bot_b", name: "乙二" };
+		gets["/api/v1/settings/assistant-identity"] = { name: "小助二" };
+		notify("bot_a");
+		await waitFor(() => expect(result.current.a).toBe("甲二"));
+		expect(result.current.b).toBe("乙");
+		expect(result.current.primary).toBe("小助");
+		expect(gotten("/api/v1/bots/bot_b")).toBe(1);
+		expect(gotten("/api/v1/settings/assistant-identity")).toBe(1);
+		// 旧服务端不带 botId：按主 Bot
+		notify(undefined);
+		await waitFor(() => expect(result.current.primary).toBe("小助二"));
+		expect(result.current.b).toBe("乙");
+		// 重连：全部重拉
+		notify(null);
+		await waitFor(() => expect(result.current.b).toBe("乙二"));
 	});
 });
 

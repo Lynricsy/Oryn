@@ -99,7 +99,7 @@ export function useDeleteSpace() {
 
 /**
  * 新建一个全局助手对话并写入索引（不等推送，页面随即跳过去）。给了 `body`（首屏发送，M13）时，
- * 新对话以其中的提示词、库文件与图片作为第一条用户消息，并用所选模型与思考档位。
+ * 新对话以其中的提示词、库文件与图片作为第一条用户消息，并用所选模型与思考档位；`botId` 指定它属于哪个 Bot（M44，缺省主 Bot）。
  */
 export async function createAssistantConversation(
 	body?: Schemas["CreateAssistantConversationRequest"],

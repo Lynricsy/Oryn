@@ -1,5 +1,5 @@
 /**
- * 设置 → 全局助手 › Bot 技能（M41 D4）：主 Bot 在对话里用 `write_skill` 自己写、按版本保存的技能。
+ * 设置 → Bots › 某个 Bot 的技能（M41 D4 / M44）：Bot 在对话里用 `write_skill` 自己写、按版本保存的技能，各 Bot 互不可见。
  * - 列表只列现行技能（名字、描述、作者 Bot / 主人、版本号、更新时间）；没有技能时说明它们从哪来。
  * - 「查看」打开对话框：缺省现行版本，版本选择器可切到任一保留的历史版本（墓碑版标「已删除」，没有正文）。
  *   正文是 Bot 写的 Markdown：按第三方正文渲染（不加载外部图片，尖括号原样显示）。
@@ -13,7 +13,7 @@ import {
 	useBotSkill,
 	useBotSkills,
 	useDeleteBotSkill,
-} from "../../api/assistant-queries";
+} from "../../api/bot-queries";
 import { Markdown } from "../../components/markdown/Markdown";
 import {
 	EmptyPanel,
@@ -56,9 +56,9 @@ function SkillFacts({ skill }: { skill: BotSkillSummary }): ReactNode {
 	);
 }
 
-export function BotSkillsCard(): ReactNode {
+export function BotSkillsCard({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
-	const q = useBotSkills();
+	const q = useBotSkills(botId);
 	const [viewing, setViewing] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<string | null>(null);
 	const skills = q.data?.skills ?? [];
@@ -116,10 +116,18 @@ export function BotSkillsCard(): ReactNode {
 			</div>
 			<GroupNote>{t("botSkills.hint")}</GroupNote>
 			{viewing && (
-				<SkillDialog name={viewing} onClose={() => setViewing(null)} />
+				<SkillDialog
+					botId={botId}
+					name={viewing}
+					onClose={() => setViewing(null)}
+				/>
 			)}
 			{deleting && (
-				<DeleteSkillDialog name={deleting} onClose={() => setDeleting(null)} />
+				<DeleteSkillDialog
+					botId={botId}
+					name={deleting}
+					onClose={() => setDeleting(null)}
+				/>
 			)}
 		</Group>
 	);
@@ -127,16 +135,18 @@ export function BotSkillsCard(): ReactNode {
 
 /** 查看一个技能：缺省现行版本，可切到任一保留的版本。 */
 function SkillDialog({
+	botId,
 	name,
 	onClose,
 }: {
+	botId: string;
 	name: string;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	// undefined = 现行版本
 	const [version, setVersion] = useState<number | undefined>(undefined);
-	const q = useBotSkill(name, version);
+	const q = useBotSkill(botId, name, version);
 	const d = q.data;
 	return (
 		<Dialog
@@ -191,14 +201,16 @@ function SkillDialog({
 
 /** 删除确认：成功后关闭（列表已失效重拉）。 */
 function DeleteSkillDialog({
+	botId,
 	name,
 	onClose,
 }: {
+	botId: string;
 	name: string;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const del = useDeleteBotSkill();
+	const del = useDeleteBotSkill(botId);
 	return (
 		<Dialog
 			open

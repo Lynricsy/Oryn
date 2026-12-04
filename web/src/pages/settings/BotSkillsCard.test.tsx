@@ -43,7 +43,7 @@ function mount() {
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter>
-				<BotSkillsCard />
+				<BotSkillsCard botId="bot_primary" />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -92,7 +92,7 @@ describe("Bot 技能", () => {
 		).toBeInTheDocument();
 		expect(within(dialog).queryByText(/周五 17 点前/)).toBeNull();
 		expect(calls).toContain(
-			"GET /api/v1/assistant/skills/weekly-report?version=1",
+			"GET /api/v1/bots/bot_primary/skills/weekly-report?version=1",
 		);
 		fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
@@ -129,7 +129,7 @@ describe("Bot 技能", () => {
 	it("删除：先确认，DELETE 成功后列表重拉、该行消失", async () => {
 		mount();
 		await waitFor(() => expect(row("travel-booking")).not.toBeNull());
-		const LIST = "GET /api/v1/assistant/skills";
+		const LIST = "GET /api/v1/bots/bot_primary/skills";
 		expect(calls.filter((c) => c === LIST)).toHaveLength(1);
 		fireEvent.click(
 			screen.getByRole("button", { name: "删除技能 travel-booking" }),
@@ -140,7 +140,9 @@ describe("Bot 技能", () => {
 		expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
 		fireEvent.click(within(confirm).getByRole("button", { name: "删除" }));
 		await waitFor(() => expect(row("travel-booking")).toBeNull());
-		expect(calls).toContain("DELETE /api/v1/assistant/skills/travel-booking");
+		expect(calls).toContain(
+			"DELETE /api/v1/bots/bot_primary/skills/travel-booking",
+		);
 		expect(calls.filter((c) => c === LIST)).toHaveLength(2);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(row("weekly-report")).not.toBeNull();

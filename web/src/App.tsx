@@ -5,6 +5,7 @@ import { AppShell } from "./components/layout/AppShell";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { Spinner } from "./components/ui/primitives";
+import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { HomePage } from "./pages/HomePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
 import { ThreadPage } from "./pages/ThreadPage";
@@ -153,7 +154,12 @@ export function App(): ReactNode {
 						<Route index element={<HomePage />} />
 						<Route path="t/:threadId" element={<ThreadPage />} />
 						<Route path="space/:spaceId" element={<SpacePage />} />
-						<Route path="assistant" element={<AssistantPage />} />
+						{/* 多 Bot（M44）：`/assistant` 落到主 Bot；`/assistant/b/<botId>` 是该 Bot 的主线 */}
+						<Route
+							path="assistant"
+							element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
+						/>
+						<Route path="assistant/b/:botId" element={<AssistantPage />} />
 						<Route
 							path="assistant/computer"
 							element={<AssistantComputerPage />}
@@ -214,6 +220,11 @@ export function App(): ReactNode {
 								element={<SettingsPage section={s} />}
 							/>
 						))}
+						{/* 设置 → Bots 里某个 Bot 的详情（M44） */}
+						<Route
+							path="settings/bots/:botId"
+							element={<SettingsPage section="bots" />}
+						/>
 						{/* 重排前的分区地址（推送、文档、书签里的旧链接） */}
 						{Object.entries(LEGACY_SECTIONS).map(([from, to]) => (
 							<Route
