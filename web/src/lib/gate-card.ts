@@ -30,6 +30,9 @@ export const GATE_QUOTAS = [
 	"hourly",
 	"new_recipients_daily",
 	"per_message",
+	// M44：所有 Bot 合计的总上限
+	"total_hourly",
+	"total_new_recipients_daily",
 ] as const;
 export type GateQuota = (typeof GATE_QUOTAS)[number];
 

@@ -296,6 +296,24 @@ export class MockAutomation {
 			);
 		if (mode === "thread" && b.kind === "manual")
 			return error(400, "invalid_schedule", "manual 只用于 new_thread 模式");
+		// 所属 Bot（M44）：thread 模式取目标线程所属的 Bot；new_thread 省略时新建归主 Bot、编辑沿用原值，
+		// 指向不存在或已归档的 Bot → 400 invalid_request（同服务端）
+		let botId = existing?.botId ?? PRIMARY_BOT;
+		if (mode === "thread") {
+			const th = threadId ? this.deps.threads.get(threadId) : undefined;
+			botId =
+				th?.kind === "assistant" ? (th.botId ?? PRIMARY_BOT) : PRIMARY_BOT;
+		} else if (b.botId !== undefined) {
+			const state =
+				b.botId === PRIMARY_BOT ? "ok" : this.deps.botState?.(b.botId);
+			if (state !== "ok")
+				return error(
+					400,
+					"invalid_request",
+					state ? `bot ${b.botId} is archived` : `no bot ${b.botId}`,
+				);
+			botId = b.botId;
+		}
 		if (mode === "new_thread" && b.role?.trim() && b.model)
 			return error(400, "invalid_schedule", "role 与 model 只能给一个");
 		if (!b.prompt?.trim())
@@ -384,6 +402,7 @@ export class MockAutomation {
 				mode === "new_thread"
 					? (b.handToAssistant ?? existing?.handToAssistant ?? false)
 					: false,
+			botId,
 			// 整份替换：请求里没有 gate 即去掉
 			...(b.gate ? { gate: { ...b.gate } } : {}),
 			...(enabled ? {} : { pausedReason: "user" as const }),

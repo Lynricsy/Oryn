@@ -117,8 +117,14 @@ describe("设置 → 守门人", () => {
 		expect(el('[data-gate-oryn="publishArtifact"]')).toHaveTextContent(
 			"发布 Artifact",
 		);
-		// 限额：缺省值提示
-		expect(screen.getByText("缺省 100")).toBeVisible();
+		// 限额：缺省值提示；所有 Bot 合计的两项（M44）缺省 300 / 100
+		expect(screen.getAllByText("缺省 100")).toHaveLength(2);
+		expect(screen.getByText("缺省 300")).toBeVisible();
+		expect(screen.getByText("所有 Bot 合计每小时对外消息")).toBeVisible();
+		expect(el('[data-gate-limit="totalQuotaHourly"]')).toHaveValue(300);
+		expect(el('[data-gate-limit="totalQuotaNewRecipientsDaily"]')).toHaveValue(
+			100,
+		);
 		expect(el('[data-gate-limit="bulkDeleteThreshold"]')).toHaveValue(10);
 		// 身份与环境
 		expect(el('[data-gate-field="identities"]')).toHaveValue(
@@ -245,6 +251,8 @@ describe("设置 → 守门人", () => {
 		fireEvent.click(el('[data-gate-save="limits"]'));
 		await waitFor(() => expect(puts).toHaveLength(1));
 		expect(puts[0]?.quotaHourly).toBe(200);
+		// 总上限随整份设置一起写回
+		expect(puts[0]?.totalQuotaHourly).toBe(300);
 		const msg = await within(hourly.parentElement as HTMLElement).findByRole(
 			"alert",
 		);

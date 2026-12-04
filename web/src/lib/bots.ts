@@ -1,8 +1,9 @@
 /**
  * 多 Bot（M44）的路由与归属：主 Bot 的 id、助手对话属于哪个 Bot、当前路由下的「当前 Bot」。
  * - `/assistant/b/<botId>` 是该 Bot 的落地页，即它的主线；`/assistant` 重定向到主 Bot。
+ * - `/assistant/b/<botId>/computer` 是该 Bot 的电脑页；旧的 `/assistant/computer` 是主 Bot 的电脑页。
  * - `/assistant/<threadId>`（旧链接、普通对话）按线程的 `botId` 确定当前 Bot；没有 `botId` 的旧助手对话归主 Bot。
- * - 其它助手路由（`/assistant/computer`：助手的电脑属于主 Bot）与线程还不在索引里时为主 Bot。
+ * - 其它助手路由与线程还不在索引里时为主 Bot。
  */
 import { useLocation } from "react-router";
 import type { Thread } from "../api/client";
@@ -21,11 +22,36 @@ export function botPath(botId: string): string {
 	return `/assistant/b/${encodeURIComponent(botId)}`;
 }
 
-/** 助手路由里能直接读出的部分：`/assistant/b/<botId>` → Bot；`/assistant/<threadId>` → 线程；其余 → null。 */
+/** 该 Bot 的电脑页：主 Bot 保持旧地址 `/assistant/computer`。 */
+export function botComputerPath(botId: string): string {
+	return botId === PRIMARY_BOT_ID
+		? "/assistant/computer"
+		: `${botPath(botId)}/computer`;
+}
+
+/** 某个 Bot 的设置详情地址。 */
+export function botSettingsPath(botId: string): string {
+	return `/settings/bots/${encodeURIComponent(botId)}`;
+}
+
+/**
+ * 助手对话的站内地址：专职 Bot 的主线是该 Bot 的落地页 `/assistant/b/<botId>`；
+ * 其余（主 Bot 的主线、普通对话）是 `/assistant/<threadId>`（主 Bot 保持原样）。
+ */
+export function assistantThreadPath(thread: Thread): string {
+	const botId = threadBotId(thread);
+	return thread.main && botId !== PRIMARY_BOT_ID
+		? botPath(botId)
+		: `/assistant/${encodeURIComponent(thread.id)}`;
+}
+
+/**
+ * 助手路由里能直接读出的部分：`/assistant/b/<botId>`（含其 `/computer`）→ Bot；`/assistant/<threadId>` → 线程；其余 → null。
+ */
 export function assistantRoute(
 	pathname: string,
 ): { botId: string } | { threadId: string } | null {
-	const bot = /^\/assistant\/b\/([^/]+)\/?$/.exec(pathname);
+	const bot = /^\/assistant\/b\/([^/]+)(?:\/computer)?\/?$/.exec(pathname);
 	if (bot?.[1]) return { botId: decodeURIComponent(bot[1]) };
 	const th = /^\/assistant\/([^/]+)\/?$/.exec(pathname);
 	if (th?.[1] && th[1] !== "computer" && th[1] !== "b")

@@ -394,16 +394,22 @@ describe("AssistantPane", () => {
 });
 
 describe("AssistantPane：多 Bot（M44）", () => {
-	const bot = (id: string, name: string, isPrimary = false) => ({
+	const bot = (
+		id: string,
+		name: string,
+		isPrimary = false,
+		computerBinding = "shared",
+	) => ({
 		id,
 		shortId: isPrimary ? "primary" : "abcdefgh",
 		isPrimary,
 		createdBy: "owner",
-		computerBinding: "shared",
+		computerBinding,
 		createdAt: 1,
 		name,
 	});
-	const stubBots = () => {
+	/** `binding`：研究员的电脑绑定 */
+	const stubBots = (binding = "shared") => {
 		const inner = globalThis.fetch;
 		vi.stubGlobal(
 			"fetch",
@@ -413,7 +419,10 @@ describe("AssistantPane：多 Bot（M44）", () => {
 				if (path === "/api/v1/bots")
 					return Response.json({
 						// 主 Bot 的名字以助手身份为准（这里没设 → 「全局助手」），列表里的不用
-						bots: [bot("bot_primary", "管家", true), bot("bot_r", "研究员")],
+						bots: [
+							bot("bot_primary", "管家", true),
+							bot("bot_r", "研究员", false, binding),
+						],
 					});
 				if (path === "/api/v1/bots/bot_r/main")
 					return Response.json({
@@ -469,7 +478,21 @@ describe("AssistantPane：多 Bot（M44）", () => {
 		expect(
 			within(r as HTMLElement).getByRole("img", { name: "未读" }),
 		).toBeTruthy();
-		// 助手的电脑只属于主 Bot
+		// 专职 Bot 绑定不是 none：电脑入口指向它自己的电脑页
+		expect(screen.getByTestId("assistant-computer-row")).toHaveAttribute(
+			"href",
+			"/assistant/b/bot_r/computer",
+		);
+	});
+
+	it("专职 Bot 绑定 none 时不显示电脑入口；停在它的电脑页时当前 Bot 仍是它", async () => {
+		stubBots("none");
+		mount("/assistant/b/bot_r/computer");
+		await waitFor(() =>
+			expect(mainRow()).toHaveAttribute("href", "/assistant/b/bot_r"),
+		);
+		// 列表（含绑定）已到
+		await waitFor(() => expect(strip()).not.toBeNull());
 		expect(screen.queryByTestId("assistant-computer-row")).toBeNull();
 	});
 

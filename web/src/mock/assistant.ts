@@ -3,7 +3,8 @@
  * 全局 `mcp.json` 用内置的四台服务器代替：三台可用（HTTP / SSE，其中 notion 由控制面统一做 OAuth，授权状态经
  * `deps.mcpOAuthStatus` 取自 `MockMcpOAuth`），一台 stdio；`enabled` 随禁用表变化。PUT 的校验与去重同服务端。
  * 主线备忘 `GET / PUT /assistant/main/notes` 也在这里（上限同服务端）。
- * 助手的电脑（M19 步骤 4.3）：`GET /assistant/computer` 与 `POST …/wake | pause | reset`。唤醒时没有则按设置里的
+ * 电脑（M19 步骤 4.3；M44 起按 Bot，接口在 `MockBots`，`/assistant/computer*` 是主 Bot 的别名）：这里只管一台电脑的
+ * 存储位 `ComputerSlot`——共享电脑那一位在这里（`sharedComputer`），独立电脑的由 `MockBots` 按 Bot 记。唤醒时没有则按设置里的
  * provider 与类型建一台带桌面、不属于任何线程的 orb（`computer: true`），直接到 ready；暂停是冻结（没有 → 404）；
  * 重置删除它（没有时无操作）。orb 经 `deps.setOrb` 写进 server 的 orb 表并推送，文件与桌面接口照常可用。
  * 后台研究（M26）：`GET / PUT /assistant/research/settings`（总开关缺省关闭，今天已花固定为一个演示值）、
@@ -27,6 +28,12 @@ type ResearchSettings = Schemas["ResearchSettings"];
 type ResearchTopic = Schemas["ResearchTopic"];
 type McpServer = Schemas["AssistantMcpServer"];
 type Computer = Schemas["AssistantComputer"];
+
+/** 一台电脑的存储位：orb id（没有时为空）与工具定义是否已缓存（第一次唤醒后为真，重置不清）。 */
+export interface ComputerSlot {
+	orbId?: string;
+	toolsReady: boolean;
+}
 
 /** server 的 orb 表（电脑是其中的一台）。 */
 export interface AssistantDeps {
@@ -179,9 +186,8 @@ export class MockAssistant {
 		disabledMcpServers: [],
 		computer: {},
 	};
-	/** 助手的电脑：orb id（没有时为空）；工具定义第一次唤醒后即视为已缓存，重置不清。 */
-	private computerId: string | undefined;
-	private toolsReady = false;
+	/** 共享电脑（M19 的「助手的电脑」）：orb id（没有时为空）；工具定义第一次唤醒后即视为已缓存，重置不清。 */
+	readonly sharedComputer: ComputerSlot = { toolsReady: false };
 	private seq = 0;
 	private readonly deps: AssistantDeps | undefined;
 	/** 主线备忘（M19）：`GET / PUT /assistant/main/notes`，上限 1500 个 Unicode 字符。 */
@@ -325,10 +331,6 @@ export class MockAssistant {
 			this.notes = { text, updatedAt: Date.now() };
 			return json(this.notes);
 		}
-		if (p === "assistant/computer" && m === "GET")
-			return json(this.computerView());
-		const action = /^assistant\/computer\/(wake|pause|reset)$/.exec(p);
-		if (action && m === "POST") return this.computerAction(action[1] ?? "");
 		if (p === "assistant/skills") return this.handleSkills(req, "", m);
 		const skill = /^assistant\/skills\/([^/]+)$/.exec(p);
 		if (skill)
@@ -492,17 +494,18 @@ export class MockAssistant {
 		return json(topic, 201);
 	}
 
-	private computerOrb(): Orb | undefined {
-		const orb = this.computerId
-			? this.deps?.orbs.get(this.computerId)
-			: undefined;
+	/** 存储位里还在的那台 orb（已删除的不算）。 */
+	computerOrb(slot: ComputerSlot | undefined): Orb | undefined {
+		const orb = slot?.orbId ? this.deps?.orbs.get(slot.orbId) : undefined;
 		return orb && orb.state !== "deleted" ? orb : undefined;
 	}
 
-	private computerView(): Computer {
-		const orb = this.computerOrb();
+	/** `AssistantComputer` 视图；`binding` 是 Bot 的电脑绑定（`shared` / `none` / orb id）。 */
+	computerView(slot: ComputerSlot | undefined, binding: string): Computer {
+		const orb = this.computerOrb(slot);
 		return {
-			toolsReady: this.toolsReady,
+			toolsReady: slot?.toolsReady ?? false,
+			binding,
 			...(orb
 				? {
 						orbId: orb.id,
@@ -514,47 +517,69 @@ export class MockAssistant {
 		};
 	}
 
-	private computerAction(action: string): Response {
+	/** 按设置里的 provider 与类型建一台电脑放进存储位（直接到 ready）；没有 deps 时什么也不做。 */
+	createComputer(slot: ComputerSlot): void {
+		if (!this.deps) return;
+		const now = Date.now();
+		const id = `orb-computer${(this.seq++).toString(16).padStart(14, "0")}`;
+		slot.orbId = id;
+		this.deps.setOrb({
+			...makeOrb(id, []),
+			projectId: undefined,
+			providerName: this.settings.computer.provider ?? "local",
+			type: this.settings.computer.orbType ?? "medium",
+			computer: true,
+			createdAt: now,
+			stateChangedAt: now,
+			desktop: this.deps.desktop(),
+		});
+	}
+
+	/** 删除存储位里的电脑（没有时无操作）。 */
+	deleteComputer(slot: ComputerSlot): void {
+		const orb = this.computerOrb(slot);
+		if (orb && this.deps) {
+			this.deps.setOrb({
+				...orb,
+				state: "deleted",
+				stateChangedAt: Date.now(),
+			});
+			this.deps.orbs.delete(orb.id);
+		}
+		slot.orbId = undefined;
+	}
+
+	/**
+	 * 唤醒（没有则创建）、暂停（冻结；没有 → 404）、重置（删除）。`binding` 只用于回显；
+	 * 独立电脑「不在了不重建」与重置后立即新建由 `MockBots` 处理。
+	 */
+	computerAction(
+		slot: ComputerSlot,
+		action: string,
+		binding: string,
+	): Response {
 		if (!this.deps)
 			return json({ code: "coordinator_unavailable", message: "mock" }, 503);
-		const orb = this.computerOrb();
+		const orb = this.computerOrb(slot);
 		const now = Date.now();
 		if (action === "wake") {
-			if (orb) {
-				if (orb.state !== "ready")
-					this.deps.setOrb({ ...orb, state: "ready", stateChangedAt: now });
-			} else {
-				const id = `orb-computer${(this.seq++).toString(16).padStart(14, "0")}`;
-				this.computerId = id;
-				this.deps.setOrb({
-					...makeOrb(id, []),
-					projectId: undefined,
-					providerName: this.settings.computer.provider ?? "local",
-					type: this.settings.computer.orbType ?? "medium",
-					computer: true,
-					createdAt: now,
-					stateChangedAt: now,
-					desktop: this.deps.desktop(),
-				});
-			}
-			this.toolsReady = true;
-			return json(this.computerView());
+			if (!orb) this.createComputer(slot);
+			else if (orb.state !== "ready")
+				this.deps.setOrb({ ...orb, state: "ready", stateChangedAt: now });
+			slot.toolsReady = true;
+			return json(this.computerView(slot, binding));
 		}
 		if (action === "pause") {
 			if (!orb)
 				return json(
-					{ code: "not_found", message: "the assistant has no computer yet" },
+					{ code: "not_found", message: "the bot has no computer yet" },
 					404,
 				);
 			this.deps.setOrb({ ...orb, state: "frozen", stateChangedAt: now });
-			return json(this.computerView());
+			return json(this.computerView(slot, binding));
 		}
-		if (orb) {
-			this.deps.setOrb({ ...orb, state: "deleted", stateChangedAt: now });
-			this.deps.orbs.delete(orb.id);
-		}
-		this.computerId = undefined;
-		return json(this.computerView());
+		this.deleteComputer(slot);
+		return json(this.computerView(slot, binding));
 	}
 
 	private put(b: Settings): Response {

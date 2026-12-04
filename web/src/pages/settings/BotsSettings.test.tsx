@@ -1,6 +1,7 @@
 /**
  * 设置 → Bots（M44）：列表（主 Bot 标「主」）、新建（名字必填）、超过 20 个时显示响应里的提醒、归档前确认并说明后果、
- * 已归档的折叠组里取消归档、详情里改身份走 `PUT bots/{id}/identity`。走 mock 后端（`MockBots`）。
+ * 已归档的折叠组里取消归档、详情里改身份走 `PUT bots/{id}/identity`、电脑卡改绑定走 `PUT bots/{id}/computer/binding`。
+ * 走 mock 后端（`MockBots`）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -202,5 +203,57 @@ describe("设置 → Bots", () => {
 		expect(
 			await screen.findByDisplayValue(/主人更关心评测方法/),
 		).toBeInTheDocument();
+	});
+
+	it("详情的电脑卡：显示绑定与状态；改成「它自己的电脑」先确认并新建一台，改回共享时显示 note，改成不用电脑后链接消失", async () => {
+		mount(`/settings/bots/${M44_IDS.researcher}`);
+		const card = await screen.findByTestId("bot-computer");
+		const choice = (c: string) =>
+			card.querySelector<HTMLInputElement>(
+				`[data-computer-choice="${c}"] input`,
+			) as HTMLInputElement;
+		await waitFor(() => expect(choice("shared")).toBeChecked());
+		expect(await screen.findByText("还没有启动")).toBeInTheDocument();
+
+		// 自己的电脑：先确认，取消不发请求
+		fireEvent.click(choice("own"));
+		let confirm = await screen.findByRole("dialog", {
+			name: "给它一台自己的电脑？",
+		});
+		fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		const binds = () =>
+			calls.filter(
+				(c) =>
+					c.method === "PUT" &&
+					c.path === `/api/v1/bots/${M44_IDS.researcher}/computer/binding`,
+			);
+		expect(binds()).toHaveLength(0);
+		fireEvent.click(choice("own"));
+		confirm = await screen.findByRole("dialog", {
+			name: "给它一台自己的电脑？",
+		});
+		fireEvent.click(within(confirm).getByRole("button", { name: "给它一台" }));
+		await waitFor(() => expect(binds()).toHaveLength(1));
+		expect(binds()[0]?.body).toEqual({ binding: "own" });
+		await waitFor(() => expect(choice("own")).toBeChecked());
+		expect(await screen.findByText("就绪")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "打开" })).toHaveAttribute(
+			"href",
+			`/assistant/b/${M44_IDS.researcher}/computer`,
+		);
+
+		// 改回共享：原来的独立电脑没删，显示 note
+		fireEvent.click(choice("shared"));
+		await waitFor(() => expect(binds()).toHaveLength(2));
+		expect(
+			await screen.findByText(/原来的独立电脑没有删除/),
+		).toBeInTheDocument();
+
+		// 不用电脑：不再链到电脑页
+		fireEvent.click(choice("none"));
+		await waitFor(() => expect(binds()).toHaveLength(3));
+		expect(await screen.findByText("这个 Bot 不用电脑")).toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "打开" })).toBeNull();
 	});
 });

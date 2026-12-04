@@ -34,10 +34,12 @@ export const GATE_LIST_MAX = 50;
 export const GATE_ITEM_MAX = 500;
 /** 环境描述的字数上限，同服务端。 */
 export const GATE_ENVIRONMENT_MAX = 2000;
-/** 限额与批量删除阈值的取值上限（下限都是 1），同服务端。 */
+/** 限额与批量删除阈值的取值上限（下限都是 1），同服务端；`total*` 是所有 Bot 合计的总上限（M44）。 */
 export const GATE_LIMIT_MAX = {
 	quotaHourly: 10_000,
 	quotaNewRecipientsDaily: 10_000,
+	totalQuotaHourly: 10_000,
+	totalQuotaNewRecipientsDaily: 10_000,
 	quotaPerMessage: 1000,
 	bulkDeleteThreshold: 1000,
 } as const satisfies Record<keyof GateDefaults, number>;

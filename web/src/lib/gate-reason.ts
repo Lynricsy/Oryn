@@ -108,6 +108,30 @@ function quotaReason(
 				});
 			break;
 		}
+		// M44：所有 Bot 合计的总上限（`gate.go` 的 total 分支）
+		case "total_hourly": {
+			const m = n(
+				/already sent (\d+) outward messages .*the limit for all bots combined is (\d+)/,
+			);
+			if (m)
+				return t("gateReason.quota.total_hourly", {
+					count: m[0],
+					limit: m[1],
+				});
+			break;
+		}
+		case "total_new_recipients_daily": {
+			const m = n(
+				/adds (\d+) new recipients to the (\d+) all bots together already added today; the daily limit for all bots combined is (\d+)/,
+			);
+			if (m)
+				return t("gateReason.quota.total_new_recipients_daily", {
+					count: m[0],
+					today: m[1],
+					limit: m[2],
+				});
+			break;
+		}
 	}
 	return t("gateReason.quota.generic", {
 		quota: quota ? t(`ui.gate.quota.${quota as "hourly"}`) : "",

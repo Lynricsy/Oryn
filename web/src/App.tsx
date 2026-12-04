@@ -161,6 +161,10 @@ export function App(): ReactNode {
 						/>
 						<Route path="assistant/b/:botId" element={<AssistantPage />} />
 						<Route
+							path="assistant/b/:botId/computer"
+							element={<AssistantComputerPage />}
+						/>
+						<Route
 							path="assistant/computer"
 							element={<AssistantComputerPage />}
 						/>

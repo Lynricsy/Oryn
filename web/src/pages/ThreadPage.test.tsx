@@ -473,6 +473,14 @@ describe("ThreadPage：协调对话经 /t/<id> 打开时重定向（M9）", () =
 		expect(screen.getByTestId("where")).toHaveTextContent("/assistant/T-c");
 	});
 
+	it("专职 Bot 的主线（通知点击的 /t/<id>）→ /assistant/b/<botId>；主 Bot 的主线保持 /assistant/<id>（M44）", () => {
+		const view = open({ kind: "assistant", main: true, botId: "bot_r" });
+		expect(screen.getByTestId("where")).toHaveTextContent("/assistant/b/bot_r");
+		view.unmount();
+		open({ kind: "assistant", main: true, botId: "bot_primary" });
+		expect(screen.getByTestId("where")).toHaveTextContent("/assistant/T-c");
+	});
+
 	it("Space 聊天 → /space/<spaceId>（取线程的 spaceId）", () => {
 		open({ kind: "space", spaceId: "spc_X" });
 		expect(screen.getByTestId("where")).toHaveTextContent("/space/spc_X");

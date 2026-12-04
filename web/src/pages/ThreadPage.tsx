@@ -74,6 +74,7 @@ import { Transcript } from "../components/transcript/Transcript";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Spinner } from "../components/ui/primitives";
+import { assistantThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
@@ -185,8 +186,12 @@ export interface ScreenHeaderLayout {
 export function ThreadPage(): ReactNode {
 	const { threadId = "" } = useParams();
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
-	if (kind === "assistant")
-		return <Navigate to={`/assistant/${threadId}`} replace />;
+	// 助手对话（通知里的 `/t/<id>` 也走这里）：专职 Bot 的主线落到 `/assistant/b/<botId>`
+	const assistantPath = useIndex((s) => {
+		const th = s.threads[threadId];
+		return th?.kind === "assistant" ? assistantThreadPath(th) : undefined;
+	});
+	if (assistantPath) return <Navigate to={assistantPath} replace />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	return (
 		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />

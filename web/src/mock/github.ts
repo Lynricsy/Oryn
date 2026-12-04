@@ -37,6 +37,8 @@ export interface GitHubDeps {
 	projects(): readonly Schemas["Project"][];
 	/** 新建线程并写入首条用户消息，推送 `index.patch` */
 	startThread(t: Thread, prompt: string): void;
+	/** 某个 Bot 的状态（M44，`MockBots.state`）：触发规则的 `botId` 校验用；省略时只认主 Bot */
+	botState?(id: string): "ok" | "archived" | undefined;
 }
 
 type Trigger = Schemas["GitHubTrigger"];
@@ -422,6 +424,7 @@ export class MockGitHub {
 					enabled: true,
 					announce: true,
 					handToAssistant: false,
+					botId: "bot_primary",
 					drivers: "writers_and_author",
 					maintainers: ["oryn-owner"],
 					models: [{ provider: "anthropic", id: "claude-sonnet-4-5" }],
@@ -451,6 +454,18 @@ export class MockGitHub {
 		this.triggers.set(
 			next.projectId,
 			list.map((x) => (x.id === next.id ? next : x)),
+		);
+	}
+
+	/** 请求里给了 `botId`（M44）时校验：不存在或已归档 → 400 `invalid_request`（同 orynd）；通过返回 null。 */
+	private badBot(botId: string | undefined): Response | null {
+		if (botId === undefined || botId === "bot_primary") return null;
+		const state = this.deps.botState?.(botId);
+		if (state === "ok") return null;
+		return error(
+			400,
+			"invalid_request",
+			state ? `bot ${botId} is archived` : `no bot ${botId}`,
 		);
 	}
 
@@ -913,6 +928,8 @@ export class MockGitHub {
 				enabled: b.enabled ?? true,
 				announce: b.announce ?? true,
 				handToAssistant: b.handToAssistant ?? false,
+				// 省略 = 主 Bot
+				botId: b.botId ?? "bot_primary",
 				drivers: "writers_and_author",
 				autocloseHours: 4,
 				...m15Fields(b),
@@ -920,7 +937,7 @@ export class MockGitHub {
 				createdAt: now,
 				updatedAt: now,
 			};
-			const bad = this.badTrigger(tr);
+			const bad = this.badBot(b.botId) ?? this.badTrigger(tr);
 			if (bad) return bad;
 			this.triggers.set(projectId, [
 				...(this.triggers.get(projectId) ?? []),
@@ -957,10 +974,12 @@ export class MockGitHub {
 				...(b.handToAssistant !== undefined
 					? { handToAssistant: b.handToAssistant }
 					: {}),
+				// 省略 = 沿用原值
+				...(b.botId !== undefined ? { botId: b.botId } : {}),
 				...m15Fields(b),
 				updatedAt: Date.now(),
 			};
-			const bad = this.badTrigger(next);
+			const bad = this.badBot(b.botId) ?? this.badTrigger(next);
 			if (bad) return bad;
 			this.replaceTrigger(next);
 			this.deps.changed();

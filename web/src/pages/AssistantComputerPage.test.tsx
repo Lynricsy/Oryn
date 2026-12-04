@@ -1,20 +1,24 @@
 /**
- * 助手的电脑页（M19 步骤 4.4）：三种状态（还没有电脑 / 运行中 / 已冻结）与三个动作（唤醒、暂停、重置），
+ * Bot 的电脑页（M19 步骤 4.4；M44 起按 Bot）：三种状态（还没有电脑 / 运行中 / 已冻结）与三个动作（唤醒、暂停、重置），
  * 页头的电源钮随状态在「暂停」与「唤醒」之间切换，重置在更多菜单里；概览列出 provider 与类型，
- * 文件页签走 orb 的文件接口（不带 thread），桌面页签的遮罩唤醒走 `assistant/computer/wake`。所选页签记在 localStorage。走 mock 后端。
+ * 文件页签走 orb 的文件接口（不带 thread），桌面页签的遮罩唤醒走 `bots/{id}/computer/wake`。所选页签记在 localStorage。
+ * 专职 Bot（`/assistant/b/<id>/computer`）：绑定 `none` 时只有「这个 Bot 不用电脑」，独立电脑不在了时不能启动，
+ * 独立电脑重置后改绑到新的那台。走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb } from "../api/client";
+import { M44_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { acceptOrbPush, indexStore } from "../state/stores";
 import { AssistantComputerPage } from "./AssistantComputerPage";
@@ -59,33 +63,51 @@ afterEach(() => {
 	localStorage.clear();
 });
 
-/** 直接在 mock 上执行电脑动作（准备初始状态，不经页面）。 */
-async function prepare(action: "wake" | "pause") {
-	await server.assistant.handle(
-		new Request(`http://localhost/api/v1/assistant/computer/${action}`, {
-			method: "POST",
+/** 直接在 mock 上调接口（准备初始状态，不经页面）。 */
+async function call(method: string, path: string, body?: unknown) {
+	return server.handleFetch(
+		new Request(`http://localhost/api/v1/${path}`, {
+			method,
+			...(body === undefined
+				? {}
+				: {
+						body: JSON.stringify(body),
+						headers: { "content-type": "application/json" },
+					}),
 		}),
-		`assistant/computer/${action}`,
-		"POST",
 	);
 }
 
-function mount() {
+/** 主 Bot 的电脑动作，走旧的单例路径（`assistant/computer*` 是它的别名）。 */
+async function prepare(action: "wake" | "pause") {
+	await call("POST", `assistant/computer/${action}`);
+}
+
+function mount(path = "/assistant/computer") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter initialEntries={["/assistant/computer"]}>
-				<AssistantComputerPage />
+			<MemoryRouter initialEntries={[path]}>
+				<Routes>
+					<Route
+						path="/assistant/computer"
+						element={<AssistantComputerPage />}
+					/>
+					<Route
+						path="/assistant/b/:botId/computer"
+						element={<AssistantComputerPage />}
+					/>
+				</Routes>
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
 
-const posts = (action: string) =>
+const posts = (action: string, botId: string = M44_IDS.primary) =>
 	requests.filter(
 		(r) =>
 			r.method === "POST" &&
-			r.url.pathname === `/api/v1/assistant/computer/${action}`,
+			r.url.pathname === `/api/v1/bots/${botId}/computer/${action}`,
 	);
 const stateText = () => screen.getByTestId("computer-state");
 const controls = () => screen.getByTestId("computer-status");
@@ -155,7 +177,7 @@ describe("助手的电脑页", () => {
 		);
 	});
 
-	it("已冻结：桌面页签显示休眠遮罩，遮罩上的唤醒调 assistant/computer/wake", async () => {
+	it("已冻结：桌面页签显示休眠遮罩，遮罩上的唤醒调 bots/{id}/computer/wake", async () => {
 		await prepare("wake");
 		await prepare("pause");
 		mount();
@@ -225,5 +247,76 @@ describe("助手的电脑页", () => {
 			within(screen.getByRole("tree")).getByRole("treeitem", { name: "src" }),
 		).toHaveAttribute("aria-expanded", "true");
 		expect(screen.queryByLabelText(editorLabel)).toBe(editor);
+	});
+});
+
+describe("专职 Bot 的电脑页（M44）", () => {
+	const bot = M44_IDS.researcher;
+	const path = `/assistant/b/${bot}/computer`;
+
+	it("共享电脑：页头是该 Bot 的名字，启动走 bots/{id}/computer/wake，起的是共享的那台", async () => {
+		mount(path);
+		expect(
+			await screen.findByRole("heading", { name: "研究员的电脑" }),
+		).toBeInTheDocument();
+		const empty = await screen.findByTestId("computer-empty");
+		expect(empty).toHaveTextContent("这个 Bot 用共享电脑");
+		fireEvent.click(within(empty).getByRole("button", { name: "启动" }));
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		expect(posts("wake", bot)).toHaveLength(1);
+		expect(screen.getByTestId("computer-overview")).toHaveTextContent(
+			"共享电脑",
+		);
+		// 主 Bot 看到的是同一台
+		const primary = (await (
+			await call("GET", "assistant/computer")
+		)?.json()) as { orbId?: string };
+		expect(primary.orbId).toBe(server.assistant.sharedComputer.orbId);
+	});
+
+	it("不用电脑：只有「这个 Bot 不用电脑」与 Bot 设置入口，没有启动钮", async () => {
+		await call("PUT", `bots/${bot}/computer/binding`, { binding: "none" });
+		mount(path);
+		const unused = await screen.findByTestId("computer-unused");
+		expect(unused).toHaveTextContent("这个 Bot 不用电脑");
+		expect(
+			within(unused).getByRole("link", { name: "Bot 设置" }),
+		).toHaveAttribute("href", `/settings/bots/${bot}`);
+		expect(within(unused).queryByRole("button", { name: "启动" })).toBeNull();
+		expect(screen.queryByTestId("computer-state")).toBeNull();
+	});
+
+	it("自己的电脑：重置后改绑到新建的那台；那台不在了时不能启动，只指向设置", async () => {
+		await call("PUT", `bots/${bot}/computer/binding`, { binding: "own" });
+		const first = (await (await call("GET", `bots/${bot}`))?.json()) as {
+			computerBinding: string;
+		};
+		mount(path);
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		expect(screen.getByTestId("computer-overview")).toHaveTextContent(
+			"它自己的电脑",
+		);
+		await openReset();
+		expect(await screen.findByRole("dialog")).toHaveTextContent(
+			"马上新建一台空白的电脑",
+		);
+		fireEvent.click(screen.getByTestId("computer-reset-confirm"));
+		await waitFor(() => expect(posts("reset", bot)).toHaveLength(1));
+		const after = (await (await call("GET", `bots/${bot}`))?.json()) as {
+			computerBinding: string;
+		};
+		expect(after.computerBinding).not.toBe(first.computerBinding);
+		expect(server.orbs.has(first.computerBinding)).toBe(false);
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+
+		// 绑定的那台被删（例如在 orb 列表里删了）：不重建，只指向设置
+		server.orbs.delete(after.computerBinding);
+		cleanup();
+		mount(path);
+		const gone = await screen.findByTestId("computer-gone");
+		expect(gone).toHaveTextContent("绑定的电脑已不在");
+		expect(within(gone).queryByRole("button", { name: "启动" })).toBeNull();
+		const wake = await call("POST", `bots/${bot}/computer/wake`);
+		expect(wake?.status).toBe(409);
 	});
 });

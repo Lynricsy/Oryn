@@ -29,12 +29,16 @@ export interface GateDeps {
 const DEFAULTS: Schemas["AssistantGateDefaults"] = {
 	quotaHourly: 100,
 	quotaNewRecipientsDaily: 50,
+	totalQuotaHourly: 300,
+	totalQuotaNewRecipientsDaily: 100,
 	quotaPerMessage: 50,
 	bulkDeleteThreshold: 10,
 };
 const LIMIT_MAX = {
 	quotaHourly: 10_000,
 	quotaNewRecipientsDaily: 10_000,
+	totalQuotaHourly: 10_000,
+	totalQuotaNewRecipientsDaily: 10_000,
 	quotaPerMessage: 1000,
 	bulkDeleteThreshold: 1000,
 } as const;
@@ -512,7 +516,16 @@ export class MockGate {
 	}
 
 	/** 校验并规范化写入的设置，同 `gateSettingsFromAPI`；不合法时返回错误消息。 */
-	private normalize(b: Settings): Settings | string {
+	private normalize(input: Settings): Settings | string {
+		// 所有 Bot 合计的总上限（M44）在请求里可选：省略 = 沿用现值（同服务端，兼容旧客户端）
+		const b: Settings = {
+			...input,
+			totalQuotaHourly:
+				input.totalQuotaHourly ?? this.settings.totalQuotaHourly,
+			totalQuotaNewRecipientsDaily:
+				input.totalQuotaNewRecipientsDaily ??
+				this.settings.totalQuotaNewRecipientsDaily,
+		};
 		if (!["ask", "auto", "allow"].includes(b.mode))
 			return "mode: must be one of ask, auto, allow";
 		const strings = (field: string, v: unknown): string[] | string => {
@@ -536,7 +549,7 @@ export class MockGate {
 		if (typeof blockInstructions === "string") return blockInstructions;
 		for (const k of Object.keys(LIMIT_MAX) as (keyof typeof LIMIT_MAX)[]) {
 			const v = b[k];
-			if (!Number.isInteger(v) || v < 1 || v > LIMIT_MAX[k])
+			if (v === undefined || !Number.isInteger(v) || v < 1 || v > LIMIT_MAX[k])
 				return `${k}: must be an integer from 1 to ${LIMIT_MAX[k]}`;
 		}
 		const environment = (b.environment ?? "").trim();
@@ -592,6 +605,8 @@ export class MockGate {
 			untrustedServers,
 			quotaHourly: b.quotaHourly,
 			quotaNewRecipientsDaily: b.quotaNewRecipientsDaily,
+			totalQuotaHourly: b.totalQuotaHourly,
+			totalQuotaNewRecipientsDaily: b.totalQuotaNewRecipientsDaily,
 			quotaPerMessage: b.quotaPerMessage,
 			bulkDeleteThreshold: b.bulkDeleteThreshold,
 			identities,

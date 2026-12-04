@@ -1,8 +1,8 @@
 /**
  * 定时列表的一行（设置 → 自动化、项目设置里的「定时任务」、Space 页的「定时」小节共用），D 的 `GroupRow`，放在 `GroupList` 里：
  * 标题 = 名称或线程标题（点击 = 编辑，对话框由调用方渲染）与 `由 agent 创建` 徽标；
- * 说明 = 可选的目标（项目徽标 / 线程链接）、表达式摘要、下次运行（「手动 / Webhook」启用时不显示）、入站 Webhook 标记、
- * 运行前闸门摘要（主机 + 命令首行）；
+ * 说明 = 可选的目标（项目徽标 / 线程链接）、所属的专职 Bot（M44，主 Bot 不显示）、表达式摘要、下次运行（「手动 / Webhook」启用时
+ * 不显示）、入站 Webhook 标记、运行前闸门摘要（主机 + 命令首行）；
  * 行尾 = 最近一次状态（定宽状态列）· ⋯（编辑 / 立即运行 / 运行记录 / 删除）· 启停开关。出错原文在行下方。
  */
 import type { ReactNode } from "react";
@@ -21,6 +21,7 @@ import { formatRelative } from "../../lib/format";
 import { describeSchedule, gateCommandSummary } from "../../lib/schedule";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
+import { BotTag } from "../assistant/bot-options";
 import { Badge, ProjectBadge, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { ErrorText, IconButton, Menu, Toggle } from "../ui/primitives";
@@ -115,6 +116,7 @@ export function ScheduleRow({
 								</Link>
 							)
 						))}
+					<BotTag botId={s.botId} />
 					<span>{describeSchedule(s, t)}</span>
 					{/* 「手动 / Webhook」没有下次运行：启用时摘要已说明，不再显示「已暂停」 */}
 					{!(s.kind === "manual" && s.enabled) && (

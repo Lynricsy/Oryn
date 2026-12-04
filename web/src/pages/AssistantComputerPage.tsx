@@ -1,27 +1,32 @@
 /**
- * 助手的电脑 `/assistant/computer`（M19 步骤 4.4）：全局助手长期使用的一台 orb，主线与所有对话共用。
+ * Bot 的电脑（M19 步骤 4.4；M44 起按 Bot）：主 Bot 是 `/assistant/computer`，专职 Bot 是 `/assistant/b/<botId>/computer`。
+ * 状态与动作都走 `bots/{id}/computer*`。绑定 `shared` 是所有用共享电脑的 Bot 共用的那台，`own` 是这个 Bot 自己的一台，
+ * `none` 时整页只有「这个 Bot 不用电脑」与指向 Bot 设置的入口。
  *
- * 还没有电脑时：说明 + 「启动」（`POST assistant/computer/wake`，没有则创建并等到就绪）。
+ * 还没有电脑时：说明 + 「启动」（`POST …/wake`，共享电脑没有则创建并等到就绪）；独立电脑不在了时不能启动，只指向设置。
  * 有电脑时，页头一行装下全部控制：标题旁的状态（珠 + 文字）、居中的页签、右侧的电源钮（就绪时「暂停」，
  * 冻结 / 停机 / 失败时「唤醒」）与更多菜单（复制 orb ID、重置；重置先弹确认）；compact 下页签另起一行。
  * 页签内容铺满页头以下的全部空间，所选页签记在 localStorage：
  * 「概览」= orb 徽记与规格、CPU / 内存曲线（`orbs/{id}/metrics`）、最近 24 小时的状态时间线（`orbs/{id}/timeline`）
- *   与详情（工具是否就绪、最近使用、镜像、版本）；
- * 「桌面」= 与线程右面板同一个桌面内核 `OrbDesktop`，遮罩上的「唤醒」同样走 `POST assistant/computer/wake`
+ *   与详情（绑定、工具是否就绪、最近使用、镜像、版本）；
+ * 「桌面」= 与线程右面板同一个桌面内核 `OrbDesktop`，遮罩上的「唤醒」同样走 `POST …/wake`
  *   （经同一个 mutation，状态随之刷新）；
  * 「文件」= `FileBrowser` + `orbFileSource(orbId)`（电脑不属于任何线程，请求不带 `thread`；没在运行时不浏览，免得把它唤醒）。
- * 状态取 `GET assistant/computer`；orb 本体（桌面、实时状态）取 REST 列表叠加 WS 推送的实时 orb。
+ * 状态取 `GET bots/{id}/computer`；orb 本体（桌面、实时状态）取 REST 列表叠加 WS 推送的实时 orb。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useParams } from "react-router";
 import {
-	type AssistantComputer,
-	useAssistantComputer,
-	useAssistantComputerAction,
-} from "../api/assistant-queries";
+	type BotComputer,
+	bindingChoice,
+	useBotComputer,
+	useBotComputerAction,
+} from "../api/bot-queries";
 import type { Orb, OrbState } from "../api/client";
 import { useLiveOrbs, useOrbMetrics } from "../api/queries";
 import { useOrbTimeline } from "../api/stats-queries";
+import { useBotName } from "../components/assistant/bot-name";
 import { TimelineStrip } from "../components/charts/TimelineStrip";
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { FileBrowser } from "../components/files/FileBrowser";
@@ -50,6 +55,7 @@ import {
 	Spinner,
 	tabClass,
 } from "../components/ui/primitives";
+import { botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
 import { orbFileSource } from "../lib/file-source";
 import {
@@ -94,10 +100,13 @@ function saveTab(tab: Tab) {
 const DAY = 24 * 3600_000;
 
 function ResetDialog({
+	own,
 	busy,
 	onClose,
 	onConfirm,
 }: {
+	/** 独立电脑：重置后马上新建一台；共享电脑：下次用到时重建，用共享电脑的 Bot 都受影响 */
+	own: boolean;
 	busy: boolean;
 	onClose: () => void;
 	onConfirm: () => void;
@@ -125,7 +134,11 @@ function ResetDialog({
 				</>
 			}
 		>
-			<p className="text-muted text-sm">{t("assistantComputer.resetBody")}</p>
+			<p className="text-muted text-sm">
+				{own
+					? t("assistantComputer.resetBodyOwn")
+					: t("assistantComputer.resetBody")}
+			</p>
 		</Dialog>
 	);
 }
@@ -219,7 +232,7 @@ function ComputerOverview({
 	state,
 }: {
 	orbId: string;
-	computer: AssistantComputer;
+	computer: BotComputer;
 	orb: Orb | undefined;
 	state: OrbState | undefined;
 }): ReactNode {
@@ -247,6 +260,15 @@ function ComputerOverview({
 		orb?.agentVersion && `agent ${orb.agentVersion}`,
 	].filter(Boolean);
 	const rows = [
+		...(computer.binding && computer.binding !== "none"
+			? [
+					{
+						key: "binding",
+						label: t("assistantComputer.binding"),
+						value: t(`botComputer.choice.${bindingChoice(computer.binding)}`),
+					},
+				]
+			: []),
 		{
 			key: "tools",
 			label: t("assistantComputer.tools"),
@@ -383,13 +405,34 @@ function ComputerOverview({
 	);
 }
 
+/** 链到 Bot 设置里的电脑卡（改绑定）。 */
+function SettingsLink({ botId }: { botId: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<Link
+			to={botSettingsPath(botId)}
+			className="mt-3 inline-flex items-center gap-1 text-accent-ink text-sm hover:underline"
+		>
+			<Icon name="settings" size={14} aria-hidden />
+			{t("assistantComputer.openSettings")}
+		</Link>
+	);
+}
+
+/** 路由：`assistant/computer`（主 Bot）与 `assistant/b/:botId/computer`。 */
 export function AssistantComputerPage(): ReactNode {
+	const { botId = PRIMARY_BOT_ID } = useParams();
+	return <BotComputerPage key={botId} botId={botId} />;
+}
+
+function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
 	const chromeLeft = !useSidebarShown();
-	const status = useAssistantComputer();
-	const action = useAssistantComputerAction();
+	const name = useBotName(botId);
+	const status = useBotComputer(botId);
+	const action = useBotComputerAction(botId);
 	const orbs = useLiveOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
 	const [confirmReset, setConfirmReset] = useState(false);
@@ -398,6 +441,9 @@ export function AssistantComputerPage(): ReactNode {
 	const orb: Orb | undefined = orbId
 		? orbs.find((o) => o.id === orbId)
 		: undefined;
+	const binding = computer?.binding
+		? bindingChoice(computer.binding)
+		: "shared";
 	// 实时 orb 的状态更新（WS 推送）先于状态接口的轮询
 	const state = orb?.state ?? computer?.state;
 	const pending = action.isPending ? action.variables : undefined;
@@ -429,6 +475,30 @@ export function AssistantComputerPage(): ReactNode {
 				<ErrorText error={status.error} />
 			</div>
 		);
+	else if (binding === "none")
+		body = (
+			<div
+				data-testid="computer-unused"
+				className="min-h-0 flex-1 overflow-y-auto px-3 pt-[12vh] pb-safe"
+			>
+				<EmptyState icon="laptop" title={t("assistantComputer.unusedTitle")}>
+					<p className="max-w-md">{t("assistantComputer.unusedHint")}</p>
+					<SettingsLink botId={botId} />
+				</EmptyState>
+			</div>
+		);
+	else if (!orbId && binding === "own")
+		body = (
+			<div
+				data-testid="computer-gone"
+				className="min-h-0 flex-1 overflow-y-auto px-3 pt-[12vh] pb-safe"
+			>
+				<EmptyState icon="laptop" title={t("assistantComputer.goneTitle")}>
+					<p className="max-w-md">{t("assistantComputer.goneHint")}</p>
+					<SettingsLink botId={botId} />
+				</EmptyState>
+			</div>
+		);
 	else if (!orbId)
 		body = (
 			<div
@@ -436,7 +506,11 @@ export function AssistantComputerPage(): ReactNode {
 				className="min-h-0 flex-1 overflow-y-auto px-3 pt-[12vh] pb-safe"
 			>
 				<EmptyState icon="laptop" title={t("assistantComputer.noneTitle")}>
-					<p className="max-w-md">{t("assistantComputer.noneHint")}</p>
+					<p className="max-w-md">
+						{botId === PRIMARY_BOT_ID
+							? t("assistantComputer.noneHint")
+							: t("assistantComputer.noneHintShared")}
+					</p>
 					<Button
 						variant="accent"
 						icon="play"
@@ -499,7 +573,9 @@ export function AssistantComputerPage(): ReactNode {
 				)}
 				<Icon name="laptop" size={16} className="shrink-0 text-faint" />
 				<h1 className="min-w-0 shrink truncate font-semibold text-sm">
-					{t("assistantComputer.title")}
+					{botId === PRIMARY_BOT_ID
+						? t("assistantComputer.title")
+						: t("assistantComputer.botTitle", { name })}
 				</h1>
 				{orbId && (
 					<span
@@ -588,6 +664,7 @@ export function AssistantComputerPage(): ReactNode {
 			<div className="flex min-h-0 flex-1 flex-col">{body}</div>
 			{confirmReset && (
 				<ResetDialog
+					own={binding === "own"}
 					busy={pending === "reset"}
 					onClose={() => setConfirmReset(false)}
 					onConfirm={() =>

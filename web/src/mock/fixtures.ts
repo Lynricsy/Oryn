@@ -1541,6 +1541,7 @@ function schedule(
 		overlap: "skip",
 		keepLast: 5,
 		handToAssistant: false,
+		botId: M44_IDS.primary,
 		runCount: runs.length,
 		failures: 0,
 		createdBy: "user",
@@ -1628,6 +1629,8 @@ export const schedules: Schemas["Schedule"][] = [
 		prompt:
 			"按收到的事件分诊：判断类别与优先级，需要澄清时在 issue 下提问，不要改代码。",
 		handToAssistant: true,
+		// 交给专职 Bot「研究员」（M44）：列表行标出所属 Bot
+		botId: M44_IDS.researcher,
 		failures: 2,
 		webhook: {
 			hasSecret: true,

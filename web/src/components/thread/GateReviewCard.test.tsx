@@ -343,6 +343,25 @@ describe("守门人卡：理由本地化", () => {
 					"This message adds 3 new recipients to the 49 already added today; the daily limit is 50.",
 			}),
 		).toBe("这条消息要新加 3 个收件人，今天已经新加了 49 个，每天上限 50 个。");
+		// M44：所有 Bot 合计的总上限
+		expect(
+			reasonOf({
+				path: "quota",
+				quota: "total_hourly",
+				reason:
+					"All bots together already sent 300 outward messages in the last hour; the limit for all bots combined is 300.",
+			}),
+		).toBe("所有 Bot 合计过去一小时已发出 300 条对外消息，合计上限是 300 条。");
+		expect(
+			reasonOf({
+				path: "quota",
+				quota: "total_new_recipients_daily",
+				reason:
+					"This message adds 2 new recipients to the 99 all bots together already added today; the daily limit for all bots combined is 100.",
+			}),
+		).toBe(
+			"这条消息要新加 2 个收件人，所有 Bot 今天合计已新加 99 个，合计每天上限 100 个。",
+		);
 		expect(
 			reasonOf({
 				path: "tool_ask",

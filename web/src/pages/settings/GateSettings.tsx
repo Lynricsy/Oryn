@@ -59,9 +59,12 @@ import { GateToolsGroup } from "./gate/GateToolsGroup";
 import { FieldMessage, type GateArea, type GateEditor } from "./gate/gate-ui";
 
 const MODES: readonly GateMode[] = ["auto", "ask", "allow"];
+/** 网格两列：每个 Bot 的两项、所有 Bot 合计的两项（M44）、单条收件人与批量删除阈值。 */
 const LIMITS = [
 	"quotaHourly",
 	"quotaNewRecipientsDaily",
+	"totalQuotaHourly",
+	"totalQuotaNewRecipientsDaily",
 	"quotaPerMessage",
 	"bulkDeleteThreshold",
 ] as const satisfies readonly (keyof GateDefaults)[];
@@ -243,15 +246,17 @@ function limitValid(raw: string, max: number): boolean {
 function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const { t } = useTranslation();
 	const { current, defaults, busy, save, fieldError } = editor;
+	// 总上限是 M44 加的可选字段：旧服务端没有时按缺省值显示
+	const saved = (k: LimitKey) => current[k] ?? defaults[k];
 	// 未保存的编辑（null = 没在编辑，显示服务端值）
 	const [draft, setDraft] = useState<Partial<Record<LimitKey, string>> | null>(
 		null,
 	);
-	const value = (k: LimitKey) => draft?.[k] ?? String(current[k]);
+	const value = (k: LimitKey) => draft?.[k] ?? String(saved(k));
 	const invalid = LIMITS.filter(
 		(k) => !limitValid(value(k), GATE_LIMIT_MAX[k]),
 	);
-	const dirty = LIMITS.some((k) => Number(value(k)) !== current[k]);
+	const dirty = LIMITS.some((k) => Number(value(k)) !== saved(k));
 	return (
 		<Group title={t("gateSettings.limits.title")}>
 			<GroupPanel>
@@ -306,7 +311,7 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={busy || LIMITS.every((k) => current[k] === defaults[k])}
+						disabled={busy || LIMITS.every((k) => saved(k) === defaults[k])}
 						onClick={() =>
 							save(
 								"limits",

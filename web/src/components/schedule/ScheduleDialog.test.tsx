@@ -22,6 +22,7 @@ import { confirmStore, settleConfirm } from "../../lib/confirm";
 import {
 	threads as fixtureThreads,
 	M9_IDS,
+	M44_IDS,
 	projects,
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
@@ -679,6 +680,81 @@ describe("ScheduleDialog：交给助手与主线的提醒（M19）", () => {
 				ifRev: 1,
 			},
 		});
+	});
+});
+
+describe("ScheduleDialog：交给哪个 Bot（M44）", () => {
+	const botPicker = () =>
+		within(dialog()).queryByRole("combobox", { name: "交给哪个 Bot" });
+
+	it("有专职 Bot：勾选「交给助手」后才出现选择；选研究员，POST 带 botId", async () => {
+		const onClose = mount({ mode: "new_thread", projectId: null });
+		await ready();
+		expect(botPicker()).toBeNull();
+		fireEvent.change(field("名称"), { target: { value: "papers" } });
+		fireEvent.change(field("提示词"), { target: { value: "扫一遍新论文" } });
+		fireEvent.click(
+			within(dialog()).getByRole("checkbox", { name: "交给助手" }),
+		);
+		const picker = await waitFor(() => {
+			const p = botPicker();
+			expect(p).not.toBeNull();
+			return p as HTMLElement;
+		});
+		expect(picker).toHaveTextContent("全局助手");
+		pickOption(picker, /^研究员/);
+		fireEvent.click(save());
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		expect(writes()[0]?.body).toMatchObject({
+			handToAssistant: true,
+			botId: M44_IDS.researcher,
+		});
+		expect(
+			server.automation.schedules.find((s) => s.name === "papers")?.botId,
+		).toBe(M44_IDS.researcher);
+	});
+
+	it("选主 Bot（缺省）时不带 botId", async () => {
+		const onClose = mount({ mode: "new_thread", projectId: null });
+		await ready();
+		fireEvent.change(field("名称"), { target: { value: "inbox" } });
+		fireEvent.change(field("提示词"), { target: { value: "读邮件" } });
+		fireEvent.click(
+			within(dialog()).getByRole("checkbox", { name: "交给助手" }),
+		);
+		fireEvent.click(save());
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		expect(writes()[0]?.body).not.toHaveProperty("botId");
+	});
+
+	it("编辑交给研究员的定时：带出所选 Bot；只改提示词时不带 botId（沿用原值）", async () => {
+		const onClose = mount({ mode: "new_thread" }, M9_IDS.webhookSchedule);
+		await ready();
+		await waitFor(() => expect(botPicker()).toHaveTextContent("研究员"));
+		fireEvent.change(field("提示词"), { target: { value: "只分诊不回帖" } });
+		fireEvent.click(save());
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		expect(writes()[0]?.body).not.toHaveProperty("botId");
+		expect(stored(M9_IDS.webhookSchedule).botId).toBe(M44_IDS.researcher);
+	});
+
+	it("专职 Bot 都归档了：只剩主 Bot，不显示选择", async () => {
+		await server.handleFetch(
+			new Request(
+				`http://localhost/api/v1/bots/${M44_IDS.researcher}/archive`,
+				{ method: "POST" },
+			),
+		);
+		mount({ mode: "new_thread", projectId: null });
+		await ready();
+		fireEvent.click(
+			within(dialog()).getByRole("checkbox", { name: "交给助手" }),
+		);
+		// 列表到了（主 Bot 在内）也不出选择
+		await waitFor(() =>
+			expect(qc.getQueryData(["bots", "list", true])).toBeDefined(),
+		);
+		expect(botPicker()).toBeNull();
 	});
 });
 

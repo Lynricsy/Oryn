@@ -4,7 +4,8 @@
  *   「新建 Bot」打开对话框（名字必填，头衔、persona、头像可选）；未归档的专职 Bot 超过 20 个时服务端照样新建，
  *   响应里的 `warning` 显示在列表上方。归档前先确认，说明后果（主线归档、定时暂停；取消归档恢复）；主 Bot 不能归档。
  * - 详情（`/settings/bots/<id>`）：身份（`BotIdentityCard`，`PUT bots/{id}/identity`）、技能（`BotSkillsCard`）、
- *   主线备忘（`PUT bots/{id}/notes`，上限 {@link NOTES_LIMIT} 字）与归档状态。
+ *   主线备忘（`PUT bots/{id}/notes`，上限 {@link NOTES_LIMIT} 字）、电脑（`BotComputerCard`：绑定共享 / 自己的 / 不用，
+ *   `PUT bots/{id}/computer/binding`，改成「自己的电脑」先确认——没有时会新建一台；下面是电脑的状态与改绑附注 `note`）与归档状态。
  * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，「全局助手」页只放指向主 Bot 详情的入口（`BotsEntryCard`）。
  */
 import { type ReactNode, useState } from "react";
@@ -12,26 +13,33 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import {
 	type Bot,
+	bindingChoice,
+	type ComputerBindingChoice,
 	NOTES_LIMIT,
 	useBot,
+	useBotComputer,
 	useBotNotes,
 	useBots,
 	useCreateBot,
+	usePutBotComputerBinding,
 	usePutBotNotes,
 	useSetBotArchived,
 } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
+import { useLiveOrbs } from "../../api/queries";
 import { useBotName } from "../../components/assistant/bot-name";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../components/ui/data";
 import { AssistantAvatar } from "../../components/ui/IdentityAvatar";
 import { Icon } from "../../components/ui/icons";
+import { OrbBead } from "../../components/ui/OrbBead";
 import {
 	Button,
 	Dialog,
 	ErrorText,
 	IconButton,
+	Radio,
 	Spinner,
 	TextArea,
 	TextInput,
@@ -43,16 +51,16 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
-import { botPath, PRIMARY_BOT_ID } from "../../lib/bots";
+import {
+	botComputerPath,
+	botPath,
+	botSettingsPath,
+	PRIMARY_BOT_ID,
+} from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
-
-/** 某个 Bot 的设置详情地址。 */
-export function botSettingsPath(botId: string): string {
-	return `/settings/bots/${encodeURIComponent(botId)}`;
-}
 
 /** 行尾的「打开」：链接，外观同幽灵小按钮。 */
 const LINK_BUTTON =
@@ -410,6 +418,145 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 	);
 }
 
+const COMPUTER_CHOICES: readonly ComputerBindingChoice[] = [
+	"shared",
+	"own",
+	"none",
+];
+
+/**
+ * 某个 Bot 的电脑：三选一的绑定（选中即保存；改成「自己的电脑」先确认），下面一行是电脑的状态（链到电脑页），
+ * 改绑的附注（原来的独立电脑没删）显示在下面。
+ */
+function BotComputerCard({ botId }: { botId: string }): ReactNode {
+	const { t } = useTranslation();
+	const computer = useBotComputer(botId);
+	const put = usePutBotComputerBinding(botId);
+	const orbs = useLiveOrbs();
+	const data = computer.data;
+	const current = data?.binding ? bindingChoice(data.binding) : undefined;
+	// 保存中先显示所选的那项
+	const shown = put.isPending ? put.variables : current;
+	const orb = data?.orbId ? orbs.find((o) => o.id === data.orbId) : undefined;
+	const state = orb?.state ?? data?.state;
+	const choose = async (c: ComputerBindingChoice) => {
+		if (c === current) return;
+		if (
+			c === "own" &&
+			!(await confirmAction({
+				title: t("botComputer.ownConfirm"),
+				body: t("botComputer.ownConfirmBody"),
+				action: t("botComputer.ownConfirmAction"),
+			}))
+		)
+			return;
+		put.mutate(c);
+	};
+	let status: { title: ReactNode; meta: ReactNode } | null = null;
+	if (data && current === "none")
+		status = {
+			title: t("botComputer.status.none"),
+			meta: t("botComputer.status.noneHint"),
+		};
+	else if (data && !data.orbId)
+		status =
+			current === "own"
+				? {
+						title: (
+							<span className="text-warn">{t("botComputer.status.gone")}</span>
+						),
+						meta: t("botComputer.status.goneHint"),
+					}
+				: {
+						title: t("botComputer.status.notYet"),
+						meta: t("botComputer.status.notYetHint"),
+					};
+	else if (data)
+		status = {
+			title: (
+				<span className="inline-flex items-center gap-1.5">
+					{state && <OrbBead state={state} size={10} />}
+					{state ? t(`orbState.${state}`) : "—"}
+				</span>
+			),
+			meta: (
+				<>
+					{data.providerName && <span>{data.providerName}</span>}
+					{data.type && <span>· {data.type}</span>}
+					{current === "shared" && (
+						<span>· {t("botComputer.status.sharedWith")}</span>
+					)}
+				</>
+			),
+		};
+	return (
+		<Group
+			title={t("botComputer.title")}
+			action={(computer.isFetching || put.isPending) && <Spinner />}
+		>
+			{computer.isPending ? (
+				<Spinner />
+			) : (
+				<fieldset
+					disabled={put.isPending || !data}
+					className="contents"
+					aria-label={t("botComputer.title")}
+				>
+					<ul
+						data-testid="bot-computer"
+						className="glass divide-y divide-border overflow-hidden rounded-[22px]"
+					>
+						{COMPUTER_CHOICES.map((c) => (
+							<li key={c}>
+								{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input） */}
+								<label
+									data-computer-choice={c}
+									className="flex min-h-14 cursor-pointer items-start gap-3 py-3 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
+								>
+									<Radio
+										name={`bot-computer-${botId}`}
+										className="mt-0.5"
+										checked={shown === c}
+										onChange={() => void choose(c)}
+									/>
+									<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+										<span className="font-[550] text-fg text-sm">
+											{t(`botComputer.choice.${c}`)}
+										</span>
+										<span className="text-[12.5px] text-muted leading-normal">
+											{t(`botComputer.choiceHint.${c}`)}
+										</span>
+									</span>
+								</label>
+							</li>
+						))}
+					</ul>
+				</fieldset>
+			)}
+			{status && (
+				<GroupList>
+					<GroupRow
+						icon="laptop"
+						title={status.title}
+						meta={status.meta}
+						trailing={
+							current !== "none" && (
+								<Link to={botComputerPath(botId)} className={LINK_BUTTON}>
+									{t("botComputer.open")}
+									<Icon name="chevronRight" size={13} aria-hidden />
+								</Link>
+							)
+						}
+					/>
+				</GroupList>
+			)}
+			{data?.note && <Callout tone="neutral">{data.note}</Callout>}
+			<ErrorText error={computer.error ?? put.error} />
+			<GroupNote>{t("botComputer.hint")}</GroupNote>
+		</Group>
+	);
+}
+
 /** `/settings/bots/<id>`：一个 Bot 的身份、技能、备忘与归档。 */
 function BotDetail({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
@@ -454,6 +601,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotIdentityCard botId={botId} />
 					<BotSkillsCard botId={botId} />
 					<BotNotesCard key={botId} botId={botId} />
+					<BotComputerCard key={`computer-${botId}`} botId={botId} />
 				</>
 			)}
 			{bot && !bot.isPrimary && (

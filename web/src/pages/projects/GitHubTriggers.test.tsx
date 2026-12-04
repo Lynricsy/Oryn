@@ -64,6 +64,7 @@ const TRIGGER: GitHubTrigger = {
 	createdAt: 1,
 	updatedAt: 1,
 	handToAssistant: false,
+	botId: "bot_primary",
 };
 
 const PRESETS: GitHubPreset[] = [
@@ -92,6 +93,25 @@ const PRESETS: GitHubPreset[] = [
 		},
 	},
 ];
+
+/** Bot 列表（M44）：主 Bot 与一位专职 Bot。 */
+const PRIMARY = {
+	id: "bot_primary",
+	shortId: "primary",
+	isPrimary: true,
+	createdBy: "owner",
+	computerBinding: "shared",
+	createdAt: 1,
+};
+const RESEARCHER = {
+	id: "bot_r",
+	shortId: "abcdefgh",
+	isPrimary: false,
+	createdBy: "owner",
+	computerBinding: "shared",
+	createdAt: 1,
+	name: "研究员",
+};
 
 /** 新建规则不改任何 M15 字段时的请求体默认部分。 */
 const DEFAULTS = {
@@ -132,6 +152,10 @@ function renderList(triggers: GitHubTrigger[], status = STATUS) {
 				return Response.json({ presets: PRESETS });
 			if (u.pathname === `/api/v1/projects/${PROJECT.id}/github/triggers`)
 				return Response.json({ triggers });
+			if (u.pathname === "/api/v1/bots")
+				return Response.json({ bots: [PRIMARY, RESEARCHER] });
+			if (u.pathname === `/api/v1/bots/${RESEARCHER.id}`)
+				return Response.json(RESEARCHER);
 			return Response.json({});
 		}),
 	);
@@ -425,6 +449,44 @@ describe("GitHubTriggers", () => {
 			autocloseHours: 6,
 			maxDurationSec: 5400,
 			releasePrefix: "release: v",
+		});
+	});
+
+	it("交给助手（M44）：列表标出非主 Bot；有专职 Bot 时打开开关才出现选择，选研究员后 POST 带 botId", async () => {
+		renderList([{ ...TRIGGER, botId: RESEARCHER.id, handToAssistant: true }]);
+		const row = await screen.findByTestId("github-trigger-row");
+		await waitFor(() =>
+			expect(within(row).getByTestId("bot-tag")).toHaveTextContent("研究员"),
+		);
+		await openNew();
+		fireEvent.change(
+			screen.getByRole("textbox", { name: T("github.triggers.name") }),
+			{ target: { value: "交给研究员" } },
+		);
+		fireEvent.change(
+			screen.getByRole("textbox", { name: T("github.triggers.label") }),
+			{ target: { value: "paper" } },
+		);
+		fireEvent.change(
+			screen.getByRole("textbox", {
+				name: new RegExp(T("github.triggers.prompt")),
+			}),
+			{ target: { value: "Read it" } },
+		);
+		const botPicker = () =>
+			screen.queryByRole("combobox", { name: T("schedule.handToBot") });
+		expect(botPicker()).toBeNull();
+		fireEvent.click(
+			screen.getByRole("switch", {
+				name: T("github.triggers.handToAssistant"),
+			}),
+		);
+		pickOption(botPicker() as HTMLElement, /^研究员/);
+		fireEvent.click(saveButton());
+		await waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]?.body).toMatchObject({
+			handToAssistant: true,
+			botId: RESEARCHER.id,
 		});
 	});
 

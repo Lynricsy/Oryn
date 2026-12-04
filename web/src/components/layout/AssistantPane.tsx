@@ -3,8 +3,9 @@
  * 多 Bot（M44）：最上面是 Bot 选择条（头像 + 名字 + 主线有未读时的未读点，主 Bot 在前；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
- * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主 Bot 的主线行下面是「助手的电脑」
- * （M19，`/assistant/computer`）。其下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
+ * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面是「助手的电脑」
+ * （M19；M44 起按 Bot：主 Bot 是 `/assistant/computer`，专职 Bot 是 `/assistant/b/<id>/computer`），电脑绑定为 `none` 时不显示
+ * （绑定还没读到时只给主 Bot 显示）。其下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
  * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
  * 主线行与各对话行（含已归档）都有右键菜单（`assistantRowGroups`）；归档一律走侧栏宿主的 `archive`，行归档后即卸载，不能用行自己的。
@@ -24,6 +25,7 @@ import {
 	useAssistantMain,
 } from "../../lib/assistant-conversations";
 import {
+	botComputerPath,
 	botPath,
 	PRIMARY_BOT_ID,
 	threadBotId,
@@ -294,6 +296,11 @@ export function AssistantPane(): ReactNode {
 	const [creating, setCreating] = useState(false);
 	const unavailable = status.data?.available === false;
 	const available = status.data?.available === true;
+	// 电脑绑定（取自选择条同一份 Bot 列表，不另发请求）：`none` 不显示电脑入口；还没读到时只给主 Bot 显示（同 M44 之前）
+	const binding = useBots().data?.bots.find(
+		(b) => b.id === botId,
+	)?.computerBinding;
+	const hasComputer = binding ? binding !== "none" : botId === PRIMARY_BOT_ID;
 	// 还没有该 Bot 的主线时让服务端建一条（每个 Bot 只试一次；失败时侧栏照常，只是没有主线行）
 	const ensured = useRef(new Set<string>());
 	useEffect(() => {
@@ -322,9 +329,9 @@ export function AssistantPane(): ReactNode {
 			{main && (
 				<MainRow botId={botId} thread={main} now={now} archive={archive} />
 			)}
-			{botId === PRIMARY_BOT_ID && (
+			{hasComputer && (
 				<NavLink
-					to="/assistant/computer"
+					to={botComputerPath(botId)}
 					onClick={closeOnCompact}
 					data-testid="assistant-computer-row"
 					className={NAV_ROW}

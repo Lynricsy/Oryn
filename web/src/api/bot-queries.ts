@@ -1,9 +1,11 @@
 /**
- * 多 Bot（M44）的查询与写入：Bot 列表与单个 Bot、新建、归档 / 取消归档、各 Bot 的主线备忘与技能、各 Bot 的主线。
+ * 多 Bot（M44）的查询与写入：Bot 列表与单个 Bot、新建、归档 / 取消归档、各 Bot 的主线备忘与技能、各 Bot 的主线与电脑。
  * - Bot 列表（`GET bots`）拉到时顺带把每个 Bot 写进 `identityKeys.bot(id)`：侧栏与设置页逐个读身份时不再各发一次请求。
  * - `bots.changed` 与每次（重新）连上时让列表失效（`useRealtimeBotsSync`）；身份变更另走 `assistant.identity.changed`。
  * - 备忘与技能都按 Bot 走 `bots/{id}/notes`、`bots/{id}/skills*`（主 Bot 也一样，旧的单例路径只是它的别名）。
  *   技能没有 WS 推送：删除成功后让该 Bot 的技能查询全部失效。
+ * - 电脑同样按 Bot 走 `bots/{id}/computer*`（`/assistant/computer*` 只是主 Bot 的别名）：动作与改绑的响应体就是新的状态，
+ *   直接写回缓存；改绑另让该 Bot 与列表失效（`Bot.computerBinding` 随之变）。
  */
 import {
 	keepPreviousData,
@@ -18,9 +20,16 @@ import { type RealtimeClient, realtime } from "../realtime/socket";
 import { indexStore } from "../state/stores";
 import { api, type Schemas, type Thread, unwrap } from "./client";
 import { fetchBot, identityKeys } from "./identity-queries";
+import { qk } from "./queries";
 
 export type Bot = Schemas["Bot"];
 export type BotSkillSummary = Schemas["BotSkillSummary"];
+/** 某个 Bot 的电脑（形状同旧的助手电脑）。 */
+export type BotComputer = Schemas["AssistantComputer"];
+/** 电脑绑定的三种选择（`own` 写回时是独立电脑的 orb id）。 */
+export type ComputerBindingChoice =
+	Schemas["BotComputerBindingInput"]["binding"];
+export type ComputerAction = "wake" | "pause" | "reset";
 
 /** 主线备忘的长度上限（Unicode 字符，同服务端）。 */
 export const NOTES_LIMIT = 1500;
@@ -35,6 +44,9 @@ export const botKeys = {
 	/** `version` 省略 = 现行版本 */
 	skill: (botId: string, name: string, version?: number) =>
 		["bots", "skills", botId, name, version ?? "current"] as const,
+	/** 前缀：全部 Bot 的电脑（共享电脑的状态由几个 Bot 共用） */
+	computers: ["bots", "computer"] as const,
+	computer: (botId: string) => ["bots", "computer", botId] as const,
 };
 
 /** 把列表里的每个 Bot 写进它自己的缓存（身份从那里读）。 */
@@ -209,5 +221,87 @@ export function useDeleteBotSkill(botId: string) {
 			);
 		},
 		onSuccess: () => qc.invalidateQueries({ queryKey: botKeys.skills(botId) }),
+	});
+}
+
+/** `Bot.computerBinding`（`shared` / `none` / orb id）→ 绑定的种类。 */
+export function bindingChoice(binding: string): ComputerBindingChoice {
+	return binding === "shared" || binding === "none" ? binding : "own";
+}
+
+/** 某个 Bot 的电脑状态；有过渡态（唤醒、冻结中）时每 2 秒轮询一次，稳定后停。 */
+export function useBotComputer(botId: string, enabled = true) {
+	return useQuery({
+		queryKey: botKeys.computer(botId),
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/bots/{id}/computer", {
+					params: { path: { id: botId } },
+				}),
+			),
+		refetchInterval: (q) => {
+			const s = q.state.data?.state;
+			return s && s !== "ready" && s !== "frozen" && s !== "stopped"
+				? 2000
+				: false;
+		},
+	});
+}
+
+/** 唤醒（共享电脑没有则创建，等到就绪）、暂停（冻结）、重置（共享电脑删除、下次用到时重建；独立电脑删除并立即新建一台）。 */
+export function useBotComputerAction(botId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (action: ComputerAction) => {
+			const params = { params: { path: { id: botId } } };
+			switch (action) {
+				case "wake":
+					return unwrap(api.POST("/api/v1/bots/{id}/computer/wake", params));
+				case "pause":
+					return unwrap(api.POST("/api/v1/bots/{id}/computer/pause", params));
+				case "reset":
+					return unwrap(api.POST("/api/v1/bots/{id}/computer/reset", params));
+			}
+		},
+		onSuccess: (saved) => qc.setQueryData(botKeys.computer(botId), saved),
+		// orb 列表也要刷新：电脑可能刚建出来或已删除（推送之外的兜底）；独立电脑重置后绑定换成新的 orb id。
+		// 共享电脑是几个 Bot 共用的一台：全部 Bot 的电脑状态一起失效
+		onSettled: () => {
+			void qc.invalidateQueries({ queryKey: botKeys.computers });
+			void qc.invalidateQueries({ queryKey: qk.orbs });
+			void qc.invalidateQueries({ queryKey: identityKeys.bot(botId) });
+		},
+	});
+}
+
+/**
+ * 改电脑绑定（`PUT bots/{id}/computer/binding`）：`own` 有未删除的独立电脑就用它，没有就新建一台。
+ * 成功后写回该 Bot 的电脑与 `computerBinding`，再让该 Bot、列表与 orb 列表失效。
+ */
+export function usePutBotComputerBinding(botId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (binding: ComputerBindingChoice) =>
+			unwrap(
+				api.PUT("/api/v1/bots/{id}/computer/binding", {
+					params: { path: { id: botId } },
+					body: { binding },
+				}),
+			),
+		onSuccess: (saved) => {
+			qc.setQueryData(botKeys.computer(botId), saved);
+			const bot = qc.getQueryData<Bot>(identityKeys.bot(botId));
+			if (bot && saved.binding)
+				qc.setQueryData(identityKeys.bot(botId), {
+					...bot,
+					computerBinding: saved.binding,
+				});
+		},
+		onSettled: () => {
+			void qc.invalidateQueries({ queryKey: identityKeys.bot(botId) });
+			void qc.invalidateQueries({ queryKey: botKeys.lists });
+			void qc.invalidateQueries({ queryKey: qk.orbs });
+		},
 	});
 }

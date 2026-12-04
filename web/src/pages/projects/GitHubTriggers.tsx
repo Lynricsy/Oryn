@@ -6,7 +6,8 @@
  *    标签（仅「打标签」）、回帖线程链接、提示词（可套用本地提示词预设）；
  * 2. 谁能驱动：驱动者档位（R13）、维护者与评审机器人登录名；
  * 3. 模型：模型池（随机取一个，空 = 项目 / 全局默认）与思考级别；
- * 4. 任务：实现需授权、只发 COMMENT（仅外部 PR）、自动关闭等待时长、任务时限（分钟，存秒）、完成提醒、发布前缀（仅发布哨兵）。
+ * 4. 任务：实现需授权、只发 COMMENT（仅外部 PR）、自动关闭等待时长、任务时限（分钟，存秒）、完成提醒、发布前缀（仅发布哨兵）、
+ *    交给助手（M44：有专职 Bot 时勾选后选交给哪个 Bot，只在与现值不同时带 `botId`；列表行标出非主 Bot）。
  * 「@Agent 账号」要求 Agent 账号已连接：未连接时对话框里给出警告并禁用保存（服务端同样 409 `github_agent_required`）。
  */
 import { type ReactNode, useId, useState } from "react";
@@ -24,6 +25,7 @@ import {
 	useSetProjectGates,
 	useUpdateGitHubTrigger,
 } from "../../api/github-queries";
+import { BotTag, useBotOptions } from "../../components/assistant/bot-options";
 import { pickedModel } from "../../components/model-picker/ModelField";
 import { ModelPicker } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
@@ -43,6 +45,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { TRIGGER_PRESETS } from "../../lib/trigger-presets";
@@ -107,6 +110,8 @@ interface TriggerForm {
 	releasePrefix: string;
 	/** 运行结果交给助手（M19）：进主线，完成时不单独通知 */
 	handToAssistant: boolean;
+	/** 交给哪个 Bot 的主线（M44） */
+	botId: string;
 }
 
 /** 已有规则或预设 → 表单；都没有时是新建规则的默认值。 */
@@ -129,11 +134,15 @@ function formOf(src?: GitHubTriggerInput): TriggerForm {
 		completionReminders: src?.completionReminders ?? false,
 		releasePrefix: src?.releasePrefix ?? DEFAULT_RELEASE_PREFIX,
 		handToAssistant: src?.handToAssistant ?? false,
+		botId: src?.botId ?? PRIMARY_BOT_ID,
 	};
 }
 
-/** 表单 → 请求体（新建与编辑共用）。任务时限留空 = 0（不限时）。 */
-function bodyOf(f: TriggerForm): GitHubTriggerInput {
+/**
+ * 表单 → 请求体（新建与编辑共用）。任务时限留空 = 0（不限时）。
+ * `botId` 只在交给助手且与现值（`current`，新建时为主 Bot）不同时带：省略 = 新建归主 Bot、编辑沿用原值。
+ */
+function bodyOf(f: TriggerForm, current = PRIMARY_BOT_ID): GitHubTriggerInput {
 	const minutes = Number(f.maxDurationMin);
 	return {
 		name: f.name.trim(),
@@ -152,6 +161,7 @@ function bodyOf(f: TriggerForm): GitHubTriggerInput {
 		maxDurationSec: f.maxDurationMin.trim() ? Math.round(minutes * 60) : 0,
 		completionReminders: f.completionReminders,
 		handToAssistant: f.handToAssistant,
+		...(f.handToAssistant && f.botId !== current ? { botId: f.botId } : {}),
 		...(f.event === "workflow_run_completed"
 			? { releasePrefix: f.releasePrefix }
 			: {}),
@@ -225,6 +235,7 @@ function TriggerRow({
 						<span>
 							<EventText trigger={trigger} />
 						</span>
+						<BotTag botId={trigger.botId} />
 						<span>
 							{t("github.triggers.runCount", { n: trigger.runCount })}
 						</span>
@@ -467,10 +478,12 @@ export function TriggerDialog({
 	const set = <K extends keyof TriggerForm>(k: K, v: TriggerForm[K]) =>
 		setF((prev) => ({ ...prev, [k]: v }));
 	const agentMissing = f.event === "mention" && !status.data?.identities?.agent;
+	// 可交给的 Bot（只有主 Bot 时为 null，不显示选择）
+	const botOptions = useBotOptions(f.botId);
 	const valid = formValid(f);
 	const pending = create.isPending || update.isPending;
 	const save = () => {
-		const body = bodyOf(f);
+		const body = bodyOf(f, trigger?.botId);
 		const done = { onSuccess: onClose };
 		if (trigger) update.mutate({ id: trigger.id, patch: body }, done);
 		else create.mutate(body, done);
@@ -684,6 +697,16 @@ export function TriggerDialog({
 				<p className="-mt-2 text-faint text-xs">
 					{t("github.triggers.handToAssistantHint")}
 				</p>
+				{f.handToAssistant && botOptions && (
+					<div className="sm:max-w-[50%]">
+						<Select
+							value={f.botId}
+							options={botOptions}
+							onChange={(v) => set("botId", v)}
+							aria-label={t("schedule.handToBot")}
+						/>
+					</div>
+				)}
 				<div className="grid gap-3 sm:grid-cols-2">
 					<Field
 						label={t("github.triggers.autocloseHours")}

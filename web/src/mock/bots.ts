@@ -6,8 +6,13 @@
  * - 新建的专职 Bot 同步建出主线；未归档的专职 Bot 超过 20 个时照样新建，响应带 `warning`。
  * - 归档：主线随之归档，取消归档时恢复；主 Bot 不能归档（400）。新建、归档、取消归档推 `bots.changed`，
  *   改身份推带 `botId` 的 `assistant.identity.changed`。
+ * - 电脑（M44）：`GET bots/{id}/computer`、`POST …/wake | pause | reset`、`PUT …/binding`；`assistant/computer*` 是主 Bot 的别名。
+ *   `shared` 用 `MockAssistant` 的共享电脑；`own` 是该 Bot 自己的一台（不在了时唤醒 → 409 `computer_unavailable`，不重建；
+ *   重置删掉并立即新建、改绑到新的那台）；`none` 不用电脑（唤醒 409、暂停 404、重置 400）。
+ *   改绑 `own` 时已有未删除的独立电脑就用它，没有就新建；从独立电脑改成别的不删那台，结果带 `note`；绑定变了推 `bots.changed`。
  */
 import type { Schemas, Thread } from "../api/client";
+import type { ComputerSlot, MockAssistant } from "./assistant";
 import { type BotSkillVersion, M9_IDS, M44_IDS } from "./fixtures";
 
 type Bot = Schemas["Bot"];
@@ -41,6 +46,16 @@ export interface BotsDeps {
 	): Response | null;
 	/** 主 Bot 的技能版本表 */
 	primarySkills(): BotSkillVersion[];
+	/** 电脑的存储位与动作（`MockAssistant`；共享电脑在它那里） */
+	computers: Pick<
+		MockAssistant,
+		| "sharedComputer"
+		| "computerOrb"
+		| "computerView"
+		| "computerAction"
+		| "createComputer"
+		| "deleteComputer"
+	>;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -109,6 +124,10 @@ export class MockBots {
 	private readonly deps: BotsDeps;
 	/** 专职 Bot（按创建先后） */
 	private readonly records: BotRecord[];
+	/** 主 Bot 的电脑绑定（专职 Bot 的在 `bot.computerBinding`） */
+	private primaryBinding = "shared";
+	/** 各 Bot 的独立电脑（改回共享或不用时保留，再选「自己的电脑」时沿用） */
+	private readonly ownSlots = new Map<string, ComputerSlot>();
 
 	constructor(deps: BotsDeps, now = Date.now()) {
 		this.deps = deps;
@@ -122,7 +141,7 @@ export class MockBots {
 			shortId: "primary",
 			isPrimary: true,
 			createdBy: "owner",
-			computerBinding: "shared",
+			computerBinding: this.primaryBinding,
 			createdAt: Date.now() - 90 * 86_400_000,
 			...this.deps.primaryIdentity(),
 		};
@@ -189,7 +208,104 @@ export class MockBots {
 		return r.bot;
 	}
 
+	/** 某个 Bot 的电脑绑定：`shared`、`none` 或独立电脑的 orb id。 */
+	private bindingOf(id: string): string {
+		return id === M44_IDS.primary
+			? this.primaryBinding
+			: (this.record(id)?.bot.computerBinding ?? "shared");
+	}
+
+	private setBinding(id: string, binding: string): void {
+		const r = this.record(id);
+		if (r) r.bot = { ...r.bot, computerBinding: binding };
+		else this.primaryBinding = binding;
+	}
+
+	/** 某个 Bot 的独立电脑存储位（没有则建一个空的）。 */
+	private ownSlot(id: string): ComputerSlot {
+		let slot = this.ownSlots.get(id);
+		if (!slot) {
+			slot = { toolsReady: false };
+			this.ownSlots.set(id, slot);
+		}
+		return slot;
+	}
+
+	/** `rest` 是 `computer`、`computer/<动作>` 或 `computer/binding`。 */
+	private async handleComputer(
+		req: Request,
+		id: string,
+		rest: string,
+		m: string,
+	): Promise<Response | null> {
+		const c = this.deps.computers;
+		const binding = this.bindingOf(id);
+		const choice = binding === "shared" || binding === "none" ? binding : "own";
+		const slot =
+			choice === "shared"
+				? c.sharedComputer
+				: choice === "own"
+					? this.ownSlot(id)
+					: undefined;
+		if (rest === "computer" && m === "GET")
+			return json(c.computerView(slot, binding));
+		const action = /^computer\/(wake|pause|reset)$/.exec(rest)?.[1];
+		if (action && m === "POST") {
+			if (!slot) {
+				const msg = "this bot does not use a computer";
+				if (action === "wake") return fail(409, "computer_unavailable", msg);
+				if (action === "pause") return fail(404, "not_found", msg);
+				return fail(400, "invalid_request", msg);
+			}
+			if (choice === "own" && action === "reset") {
+				c.deleteComputer(slot);
+				c.createComputer(slot);
+				const next = slot.orbId ?? binding;
+				this.setBinding(id, next);
+				this.deps.broadcast({ type: "bots.changed" });
+				return json(c.computerView(slot, next));
+			}
+			if (choice === "own" && action === "wake" && !c.computerOrb(slot))
+				return fail(
+					409,
+					"computer_unavailable",
+					"这个 Bot 绑定的电脑不可用，请主人在设置里处理",
+				);
+			return c.computerAction(slot, action, binding);
+		}
+		if (rest !== "computer/binding" || m !== "PUT") return null;
+		const b = (await req.json()) as Schemas["BotComputerBindingInput"];
+		if (!["shared", "none", "own"].includes(b.binding))
+			return fail(
+				400,
+				"invalid_request",
+				"binding: must be shared, none or own",
+			);
+		let next: string = b.binding;
+		let nextSlot: ComputerSlot | undefined =
+			b.binding === "shared" ? c.sharedComputer : undefined;
+		if (b.binding === "own") {
+			nextSlot = this.ownSlot(id);
+			if (!c.computerOrb(nextSlot)) c.createComputer(nextSlot);
+			next = nextSlot.orbId ?? binding;
+		}
+		this.setBinding(id, next);
+		if (next !== binding) this.deps.broadcast({ type: "bots.changed" });
+		const view = c.computerView(nextSlot, next);
+		if (choice === "own" && b.binding !== "own" && c.computerOrb(slot))
+			view.note = "原来的独立电脑没有删除，可以在 orb 列表删除。";
+		return json(view);
+	}
+
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {
+		// 旧的单例路径：主 Bot 的电脑
+		if (p === "assistant/computer" || p.startsWith("assistant/computer/"))
+			return this.handleComputer(
+				req,
+				M44_IDS.primary,
+				p.slice("assistant/".length),
+				m,
+			);
 		if (p === "bots") {
 			if (m === "GET") {
 				const all = new URL(req.url, "http://x").searchParams.get("archived");
@@ -238,6 +354,8 @@ export class MockBots {
 		const bot = this.get(id);
 		if (!bot) return fail(404, "not_found", `no bot ${id}`);
 		const r = this.record(id);
+		if (rest === "computer" || rest.startsWith("computer/"))
+			return this.handleComputer(req, id, rest, m);
 		if (rest === "" && m === "GET") return json(bot);
 		if (rest === "identity" && m === "PUT") {
 			const v = this.deps.validIdentity((await req.json()) as Identity);

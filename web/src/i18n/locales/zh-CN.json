@@ -827,7 +827,9 @@
 			"quota": {
 				"hourly": "每小时对外调用数",
 				"new_recipients_daily": "每天新收件人数",
-				"per_message": "单条消息收件人数"
+				"per_message": "单条消息收件人数",
+				"total_hourly": "所有 Bot 合计每小时对外消息数",
+				"total_new_recipients_daily": "所有 Bot 合计每天新收件人数"
 			},
 			"reviewError": "守门人的审查没完成（{{error}}）。这不代表动作有问题，请你自己判断。",
 			"surface": {
@@ -6618,7 +6620,8 @@
 		"nameOptionalHint": "留空时用线程标题",
 		"mainNameHint": "主线可以有多条提醒，用名字区分",
 		"handToAssistant": "交给助手",
-		"handToAssistantHint": "每次运行的结果交给全局助手，由它在主线里决定要不要告诉你；运行完成时不再单独通知。",
+		"handToAssistantHint": "每次运行的结果交给助手，由它在自己的主线里决定要不要告诉你；运行完成时不再单独通知。",
+		"handToBot": "交给哪个 Bot",
 		"silentHint": "自动化运行里，agent 最后回复 [SILENT] 即安静结束：不置未读、不发完成通知、不交给助手。",
 		"manualHint": "没有时间触发：只在你点「立即运行」或入站 Webhook 被调用时运行。",
 		"webhook": {
@@ -6705,13 +6708,15 @@
 		},
 		"paused": "已暂停",
 		"pausedArchived": "线程已归档，这个定时随之暂停。",
+		"pausedBotArchived": "所属的 Bot 已归档，这个定时随之暂停；取消归档 Bot 后自动恢复。",
 		"autoPaused": "连续失败，已自动暂停",
 		"autoPausedHint": "连续 {{n}} 次失败。检查最近运行的错误，修好后重新启用。",
 		"pausedReason": {
 			"user": "已暂停",
 			"failures": "连续失败已暂停",
 			"archived": "线程已归档",
-			"done": "已结束"
+			"done": "已结束",
+			"bot_archived": "Bot 已归档"
 		},
 		"runStatus": {
 			"pending": "排队中",
@@ -7322,7 +7327,35 @@
 		"archivedState": "已归档",
 		"entryTitle": "身份、技能与备忘",
 		"entryHint": "名字、头衔、头像、persona、技能与主线备忘都在「Bots」里编辑。",
-		"entryOpen": "在 Bots 中编辑"
+		"entryOpen": "在 Bots 中编辑",
+		"handedTo": "交给「{{name}}」"
+	},
+	"botComputer": {
+		"title": "电脑",
+		"hint": "共享电脑是所有选了「共享」的 Bot 共用的一台，同一时间只有一个 Bot 在用，其它排队。改了绑定，这个 Bot 的对话会在静止后重启。",
+		"choice": {
+			"shared": "共享电脑",
+			"own": "它自己的电脑",
+			"none": "不用电脑"
+		},
+		"choiceHint": {
+			"shared": "和其它 Bot 共用助手的那台电脑。",
+			"own": "单独一台 orb，不和别的 Bot 排队；provider 与类型沿用助手设置。",
+			"none": "它的对话里没有电脑工具。"
+		},
+		"ownConfirm": "给它一台自己的电脑？",
+		"ownConfirmBody": "已有它自己的电脑就接着用；没有就按助手设置的 provider 与类型新建一台 orb，会占用资源。",
+		"ownConfirmAction": "给它一台",
+		"open": "打开",
+		"status": {
+			"none": "这个 Bot 不用电脑",
+			"noneHint": "需要时改成共享或它自己的电脑。",
+			"gone": "绑定的电脑已不在",
+			"goneHint": "再选一次「它自己的电脑」会新建一台，或改成共享。",
+			"notYet": "还没有启动",
+			"notYetHint": "第一次用到时自动创建，也可以在电脑页启动。",
+			"sharedWith": "与其它 Bot 共用"
+		}
 	},
 	"botSkills": {
 		"title": "Bot 技能",
@@ -7768,7 +7801,7 @@
 			"completionReminders": "完成提醒",
 			"completionRemindersHint": "回合结束时任务还没推进到下一阶段，就提醒 agent 继续（最多 2 次）。",
 			"handToAssistant": "交给助手",
-			"handToAssistantHint": "任务的结果交给全局助手，由它在主线里决定要不要告诉你；完成时不再单独通知。",
+			"handToAssistantHint": "任务的结果交给助手，由它在自己的主线里决定要不要告诉你；完成时不再单独通知。",
 			"autocloseHours": "自动关闭等待（小时）",
 			"autocloseHoursHint": "agent 发起自动关闭后，等这么久没有作者的 👎 就关闭 issue。",
 			"maxDuration": "任务时限（分钟）",
@@ -7907,6 +7940,8 @@
 			"per_message": "这条消息有 {{count}} 个收件人，超过了单条 {{limit}} 个的上限。",
 			"hourly": "助手过去一小时已发出 {{count}} 条对外消息，上限是 {{limit}} 条。",
 			"new_recipients_daily": "这条消息要新加 {{count}} 个收件人，今天已经新加了 {{today}} 个，每天上限 {{limit}} 个。",
+			"total_hourly": "所有 Bot 合计过去一小时已发出 {{count}} 条对外消息，合计上限是 {{limit}} 条。",
+			"total_new_recipients_daily": "这条消息要新加 {{count}} 个收件人，所有 Bot 今天合计已新加 {{today}} 个，合计每天上限 {{limit}} 个。",
 			"generic": "超出限额：{{quota}}。"
 		},
 		"argsTooLong": "参数有 {{bytes}} 字节，卡上显示不全，只能拒绝。",
@@ -8012,9 +8047,11 @@
 		},
 		"limits": {
 			"title": "限额",
-			"hint": "按每个 Bot 计，三种模式都生效；超出就出卡，只给「批准一次 / 拒绝」。批量删除阈值：任一列表参数超过这么多项就算批量删除，会出底线卡。",
-			"quotaHourly": "每小时对外消息",
-			"quotaNewRecipientsDaily": "每天新收件人",
+			"hint": "前两项按每个 Bot 计，「所有 Bot 合计」两项是全部 Bot 加起来的上限；三种模式都生效，超出就出卡，只给「批准一次 / 拒绝」。批量删除阈值：任一列表参数超过这么多项就算批量删除，会出底线卡。",
+			"quotaHourly": "每个 Bot 每小时对外消息",
+			"quotaNewRecipientsDaily": "每个 Bot 每天新收件人",
+			"totalQuotaHourly": "所有 Bot 合计每小时对外消息",
+			"totalQuotaNewRecipientsDaily": "所有 Bot 合计每天新收件人",
 			"quotaPerMessage": "单条消息收件人",
 			"bulkDeleteThreshold": "批量删除阈值",
 			"default": "缺省 {{n}}",
@@ -8218,6 +8255,14 @@
 	},
 	"assistantComputer": {
 		"title": "助手的电脑",
+		"botTitle": "{{name}}的电脑",
+		"noneHintShared": "这个 Bot 用共享电脑：和其它选了共享的 Bot 共用一台 orb。第一次用到时会自动创建，也可以现在启动。",
+		"unusedTitle": "这个 Bot 不用电脑",
+		"unusedHint": "它的对话里没有电脑工具。要让它用电脑，到 Bot 设置里改成共享或它自己的电脑。",
+		"goneTitle": "绑定的电脑已不在",
+		"goneHint": "这个 Bot 绑定的独立电脑已经删除，不会自动重建。到 Bot 设置里重新给它一台，或改成共享。",
+		"openSettings": "Bot 设置",
+		"binding": "绑定",
 		"noneTitle": "助手还没有电脑",
 		"noneHint": "这是一台属于全局助手的 orb，主线与所有对话共用。助手在里面跑命令、处理文件、用浏览器；空闲时自动冻结，用到时唤醒。助手第一次用到时会自动创建，也可以现在启动。",
 		"start": "启动",
@@ -8242,7 +8287,8 @@
 		"pause": "暂停",
 		"reset": "重置",
 		"resetTitle": "重置助手的电脑？",
-		"resetBody": "这会删除这台 orb 和里面的全部文件。下次助手用到时会重新创建一台空白的电脑。",
+		"resetBody": "这会删除这台 orb 和里面的全部文件，用共享电脑的 Bot 都会受影响。下次用到时会重新创建一台空白的电脑。",
+		"resetBodyOwn": "这会删除这台 orb 和里面的全部文件，并马上新建一台空白的电脑给这个 Bot。",
 		"filesAsleep": "电脑没在运行，唤醒后可以浏览文件",
 		"tabs": {
 			"overview": "概览",

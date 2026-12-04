@@ -4,7 +4,8 @@
  *   启用开关、「立即运行」、「删除」、最近 20 次运行（`new_thread` 的每行带所建线程的链接；失败行显示 `error`）。
  * - `new_thread` 专有：名称（必填）、项目（含「无项目」；`lockProject` 或编辑时只读——目标不可改）、对话对象（与首页同一个
  *   role 胶囊：cycleOrder 里的 role 或指定模型，以及思考级别）、orb 类型（不含 `@host`）、重叠策略、保留数（1–50）、
- *   「交给助手」（M19：运行结果进主线，完成时不单独通知）。
+ *   「交给助手」（M19：运行结果进主线，完成时不单独通知；M44：有专职 Bot 时勾选后选交给哪个 Bot 的主线，只列未归档的，
+ *   保存只在所选 Bot 与现值不同时带 `botId`——缺省时新建归主 Bot、编辑沿用原值，已归档的原值原样保留）。
  * - M31：`new_thread` 多一种触发方式「手动 / Webhook」（`kind = manual`：没有时间字段、不预览）；已保存的 `new_thread`
  *   定时带入站 Webhook 小节（`ScheduleWebhook.tsx`，修改立即生效）；运行记录里 Webhook 运行可展开查看收到的请求。
  * - 运行前闸门（两种模式共用）：每次运行前执行一条命令，最后一行输出 `{"wakeAgent": false}` 时跳过本次运行。
@@ -54,6 +55,7 @@ import {
 } from "../../api/schedule-queries";
 import { useSpaces } from "../../api/space-queries";
 import { useSshHosts } from "../../api/ssh-queries";
+import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
 import { modelSelector } from "../../lib/model-picker";
@@ -70,6 +72,7 @@ import {
 import { parseTitleCard } from "../../lib/title";
 import { useModelCaps } from "../../state/model-caps";
 import { useIndex } from "../../state/stores";
+import { useBotOptions } from "../assistant/bot-options";
 import {
 	RoleCapsule,
 	type Target,
@@ -167,6 +170,8 @@ interface FormState {
 	keepLast: number;
 	/** 运行结果交给助手（只用于 `new_thread`） */
 	handToAssistant: boolean;
+	/** 定时所属的 Bot（M44）：交给助手时投给它的主线 */
+	botId: string;
 	/** 运行前闸门开着；关掉时保存不带 `gate`（整份替换即去掉），下面几个字段保留，重新打开时还在 */
 	gateOn: boolean;
 	/** 执行位置：`local` 控制面本机的沙箱（不带 host），`ssh` 经 SSH 网关在 `gateHost` 上执行 */
@@ -209,6 +214,7 @@ function initialState(
 		overlap: existing?.overlap ?? "skip",
 		keepLast: existing?.keepLast ?? 5,
 		handToAssistant: existing?.handToAssistant ?? false,
+		botId: existing?.botId ?? PRIMARY_BOT_ID,
 		gateOn: existing?.gate !== undefined,
 		gateWhere: existing?.gate?.host ? "ssh" : "local",
 		gateHost: existing?.gate?.host ?? "",
@@ -315,6 +321,10 @@ export function scheduleBody(
 		overlap: s.overlap,
 		keepLast: Math.min(50, Math.max(1, Math.round(s.keepLast))),
 		handToAssistant: s.handToAssistant,
+		// 只在改了 Bot 时带：省略 = 新建归主 Bot、编辑沿用原值（原值可能已归档，原样带回会被拒）
+		...(s.handToAssistant && s.botId !== (existing?.botId ?? PRIMARY_BOT_ID)
+			? { botId: s.botId }
+			: {}),
 	};
 }
 
@@ -623,6 +633,8 @@ function ScheduleForm({
 		[],
 	);
 	const handId = useId();
+	// 可交给的 Bot（只有主 Bot 时为 null，不显示选择）
+	const botOptions = useBotOptions(s.botId);
 	const gateId = useId();
 	// 线程内定时的闸门主机按目标线程的项目解析
 	const threadProject = useIndex((st) =>
@@ -870,6 +882,9 @@ function ScheduleForm({
 				)}
 				{existing?.pausedReason === "archived" && (
 					<Callout tone="neutral">{t("schedule.pausedArchived")}</Callout>
+				)}
+				{existing?.pausedReason === "bot_archived" && (
+					<Callout tone="neutral">{t("schedule.pausedBotArchived")}</Callout>
 				)}
 				{/* 新建线程模式：目标（项目、Space）与名称同一行（宽屏两列），放在时间字段之前 */}
 				<div
@@ -1250,6 +1265,16 @@ function ScheduleForm({
 								</p>
 							</div>
 						</div>
+						{s.handToAssistant && botOptions && (
+							<div className="pl-[26px] sm:max-w-[50%]">
+								<Select
+									value={s.botId}
+									options={botOptions}
+									onChange={(v) => set("botId", v)}
+									aria-label={t("schedule.handToBot")}
+								/>
+							</div>
+						)}
 					</>
 				)}
 				{newThread &&

@@ -769,6 +769,7 @@ export class MockServer {
 		handleSkills: (req, name, m, versions) =>
 			this.assistant.handleSkills(req, name, m, versions),
 		primarySkills: () => this.assistant.skills,
+		computers: this.assistant,
 	});
 	/** SSH 主机与网关（M18）。 */
 	readonly ssh = new MockSsh({
@@ -817,6 +818,7 @@ export class MockServer {
 				timestamp: Date.now(),
 			});
 		},
+		botState: (id) => this.bots.state(id),
 	});
 	/** 内置 Hindsight 记忆（M16）。 */
 	readonly memory = new MockMemory({

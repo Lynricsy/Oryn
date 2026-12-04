@@ -827,7 +827,9 @@
 			"quota": {
 				"hourly": "outside calls per hour",
 				"new_recipients_daily": "new recipients per day",
-				"per_message": "recipients per message"
+				"per_message": "recipients per message",
+				"total_hourly": "outward messages per hour, all bots",
+				"total_new_recipients_daily": "new recipients per day, all bots"
 			},
 			"reviewError": "The gate couldn't finish its review ({{error}}). That doesn't mean the action is a problem; use your own judgment.",
 			"surface": {
@@ -6618,7 +6620,8 @@
 		"nameOptionalHint": "Defaults to the thread title",
 		"mainNameHint": "The main conversation can have several reminders; names tell them apart",
 		"handToAssistant": "Hand to the assistant",
-		"handToAssistantHint": "Each run's result goes to the global assistant, which decides in the main conversation whether to tell you; no separate notification when a run completes.",
+		"handToAssistantHint": "Each run's result goes to the assistant, which decides in its main conversation whether to tell you; no separate notification when a run completes.",
+		"handToBot": "Which bot",
 		"silentHint": "In automated runs, an agent whose last reply is [SILENT] ends quietly: no unread mark, no completion notification, nothing handed to the assistant.",
 		"manualHint": "No time trigger: runs only when you click Run now or the incoming webhook is called.",
 		"webhook": {
@@ -6705,13 +6708,15 @@
 		},
 		"paused": "Paused",
 		"pausedArchived": "The thread is archived, so this schedule is paused.",
+		"pausedBotArchived": "Its bot is archived, so this schedule is paused; it resumes when the bot is unarchived.",
 		"autoPaused": "Paused after repeated failures",
 		"autoPausedHint": "{{n}} failures in a row. Check the errors in recent runs, then turn it back on.",
 		"pausedReason": {
 			"user": "Paused",
 			"failures": "Paused after failures",
 			"archived": "Thread archived",
-			"done": "Finished"
+			"done": "Finished",
+			"bot_archived": "Bot archived"
 		},
 		"runStatus": {
 			"pending": "Queued",
@@ -7322,7 +7327,35 @@
 		"archivedState": "Archived",
 		"entryTitle": "Identity, skills & notes",
 		"entryHint": "Name, title, avatar, persona, skills and main-conversation notes are edited under Bots.",
-		"entryOpen": "Edit in Bots"
+		"entryOpen": "Edit in Bots",
+		"handedTo": "Handed to “{{name}}”"
+	},
+	"botComputer": {
+		"title": "Computer",
+		"hint": "The shared computer is one orb used by every bot set to Shared; only one bot uses it at a time and the others wait. After a binding change, this bot's conversations restart once they're idle.",
+		"choice": {
+			"shared": "Shared computer",
+			"own": "Its own computer",
+			"none": "No computer"
+		},
+		"choiceHint": {
+			"shared": "Shares the assistant's computer with other bots.",
+			"own": "A separate orb that never waits for other bots; provider and type follow the assistant settings.",
+			"none": "Its conversations have no computer tools."
+		},
+		"ownConfirm": "Give it its own computer?",
+		"ownConfirmBody": "If it already has its own computer, that one is used; otherwise a new orb is created with the assistant's provider and type, which uses resources.",
+		"ownConfirmAction": "Give it one",
+		"open": "Open",
+		"status": {
+			"none": "This bot doesn't use a computer",
+			"noneHint": "Switch to Shared or Its own computer when it needs one.",
+			"gone": "Its computer is gone",
+			"goneHint": "Choose Its own computer again to create a new one, or switch to Shared.",
+			"notYet": "Not started yet",
+			"notYetHint": "Created the first time it's needed, or start it from the computer page.",
+			"sharedWith": "shared with other bots"
+		}
 	},
 	"botSkills": {
 		"title": "Bot skills",
@@ -7768,7 +7801,7 @@
 			"completionReminders": "Completion reminders",
 			"completionRemindersHint": "If the task hasn't moved on when a turn ends, remind the agent to continue (at most twice).",
 			"handToAssistant": "Hand to the assistant",
-			"handToAssistantHint": "The task's result goes to the global assistant, which decides in the main conversation whether to tell you; no separate notification on completion.",
+			"handToAssistantHint": "The task's result goes to the assistant, which decides in its main conversation whether to tell you; no separate notification on completion.",
 			"autocloseHours": "Auto-close wait (hours)",
 			"autocloseHoursHint": "After the agent schedules an auto-close, the issue closes if its author hasn't reacted 👎 by then.",
 			"maxDuration": "Time limit (minutes)",
@@ -7907,6 +7940,8 @@
 			"per_message": "This message has {{count}} recipients, over the limit of {{limit}} per message.",
 			"hourly": "The assistant already sent {{count}} outward messages in the last hour; the limit is {{limit}}.",
 			"new_recipients_daily": "This message adds {{count}} new recipients to the {{today}} already added today; the daily limit is {{limit}}.",
+			"total_hourly": "All bots together already sent {{count}} outward messages in the last hour; the limit for all bots combined is {{limit}}.",
+			"total_new_recipients_daily": "This message adds {{count}} new recipients to the {{today}} all bots together already added today; the daily limit for all bots combined is {{limit}}.",
 			"generic": "Over limit: {{quota}}."
 		},
 		"argsTooLong": "The arguments are {{bytes}} bytes, too long to show in full on the card, so it can only be denied.",
@@ -8012,9 +8047,11 @@
 		},
 		"limits": {
 			"title": "Limits",
-			"hint": "Per bot, in every mode. Going over shows a card with only Approve once / Deny. Bulk delete threshold: any list argument with more items than this counts as a bulk deletion and shows a hard-limit card.",
-			"quotaHourly": "Outward messages per hour",
-			"quotaNewRecipientsDaily": "New recipients per day",
+			"hint": "The first two are per bot; the two “all bots” limits cap every bot combined. They apply in every mode. Going over shows a card with only Approve once / Deny. Bulk delete threshold: any list argument with more items than this counts as a bulk deletion and shows a hard-limit card.",
+			"quotaHourly": "Outward messages per hour, per bot",
+			"quotaNewRecipientsDaily": "New recipients per day, per bot",
+			"totalQuotaHourly": "Outward messages per hour, all bots",
+			"totalQuotaNewRecipientsDaily": "New recipients per day, all bots",
 			"quotaPerMessage": "Recipients per message",
 			"bulkDeleteThreshold": "Bulk delete threshold",
 			"default": "Default {{n}}",
@@ -8218,6 +8255,14 @@
 	},
 	"assistantComputer": {
 		"title": "Assistant's computer",
+		"botTitle": "{{name}}'s computer",
+		"noneHintShared": "This bot uses the shared computer: one orb shared with the other bots set to Shared. It is created the first time it's needed, or you can start it now.",
+		"unusedTitle": "This bot doesn't use a computer",
+		"unusedHint": "Its conversations have no computer tools. To give it one, switch it to Shared or Its own computer in the bot's settings.",
+		"goneTitle": "Its computer is gone",
+		"goneHint": "The computer this bot was bound to has been deleted and won't be recreated automatically. Give it a new one in the bot's settings, or switch to Shared.",
+		"openSettings": "Bot settings",
+		"binding": "Binding",
 		"noneTitle": "The assistant has no computer yet",
 		"noneHint": "An orb that belongs to the global assistant, shared by the main conversation and every conversation. The assistant runs commands, works with files and uses a browser in it; it freezes when idle and wakes when needed. It is created the first time the assistant needs it, or you can start it now.",
 		"start": "Start",
@@ -8242,7 +8287,8 @@
 		"pause": "Pause",
 		"reset": "Reset",
 		"resetTitle": "Reset the assistant's computer?",
-		"resetBody": "This deletes the orb and every file in it. The next time the assistant needs it, a fresh computer is created.",
+		"resetBody": "This deletes the orb and every file in it, for every bot using the shared computer. A fresh computer is created the next time it's needed.",
+		"resetBodyOwn": "This deletes the orb and every file in it, then creates a fresh computer for this bot right away.",
 		"filesAsleep": "The computer is not running; wake it to browse files",
 		"tabs": {
 			"overview": "Overview",

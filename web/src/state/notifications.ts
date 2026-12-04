@@ -1,8 +1,8 @@
 /**
  * 应用内通知（M5 计划 6.2）：最近通知、未读数与 toast。
  * - `load()`：`GET notifications?limit=50`（连接建立 / 重连后各一次，见 AppShell）。
- * - WS `notification` → `onNotification`：页面在前台（`host.isForeground()`）→ toast（6s 自动消失；正停在该线程页或
- *   该助手对话页 `/assistant/<id>` 时不弹）；
+ * - WS `notification` → `onNotification`：页面在前台（`host.isForeground()`）→ toast（6s 自动消失；正停在该线程页、
+ *   该助手对话页 `/assistant/<id>`，或专职 Bot 主线的落地页 `/assistant/b/<botId>`（M44）时不弹）；
  *   浏览器里不在前台 → 有通知权限且本浏览器没有推送订阅时弹系统通知（有订阅时交给 service worker，页面不重复弹）；
  *   没有权限时什么都不弹，回到页面后在铃铛里看到。
  *   桌面壳（M6）里不在前台 → `host.notify` 交给壳弹系统通知（点击直达线程），不碰 `Notification` 与推送订阅。
@@ -16,12 +16,28 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { api, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
+import { assistantThreadPath } from "../lib/bots";
 import { host } from "../lib/host";
 import {
 	prepareNotificationAvatar,
 	resolveNotificationAvatar,
 } from "../lib/notification-avatar";
 import { withoutNerdIcon } from "../lib/title";
+import { indexStore } from "./stores";
+
+/** 正停在这条通知的线程上：线程页、助手对话页，或该线程在助手分区的地址（专职 Bot 的主线是它的落地页）。 */
+function viewingThreadOf(n: AppNotification): boolean {
+	if (!n.threadId) return false;
+	const p = location.pathname;
+	if (
+		p === `/t/${n.threadId}` ||
+		p === `/assistant/${n.threadId}` ||
+		p === n.url
+	)
+		return true;
+	const th = indexStore.getState().threads[n.threadId];
+	return th?.kind === "assistant" && p === assistantThreadPath(th);
+}
 
 export type AppNotification = Schemas["Notification"];
 
@@ -184,12 +200,7 @@ export const notificationsStore = createStore<NotificationsState>(
 					unread: n.readAt ? s.unread : s.unread + 1,
 				});
 				if (host.isForeground()) {
-					if (
-						n.threadId &&
-						(location.pathname === `/t/${n.threadId}` ||
-							location.pathname === `/assistant/${n.threadId}`)
-					)
-						return;
+					if (viewingThreadOf(n)) return;
 					set({ toasts: [...get().toasts, n].slice(-MAX_TOASTS) });
 					toastTimers.set(
 						n.id,

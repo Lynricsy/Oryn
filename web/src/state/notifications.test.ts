@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../api/client";
 import i18n from "../i18n";
 import { host } from "../lib/host";
 import {
@@ -10,6 +11,7 @@ import {
 	setNotificationNavigator,
 	TOAST_MS,
 } from "./notifications";
+import { indexStore } from "./stores";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000n1";
 
@@ -105,6 +107,36 @@ describe("通知 store", () => {
 		s().onNotification(note({ id: "b" }));
 		expect(s().toasts.map((n) => n.id)).toEqual(["b"]);
 		expect(s().unread).toBe(2);
+	});
+
+	it("正停在专职 Bot 主线的落地页 /assistant/b/<botId> 时不弹该主线的 toast；别的 Bot 的照弹（M44）", () => {
+		indexStore.getState().setAll(
+			[
+				{
+					id: TID,
+					title: "Main",
+					kind: "assistant",
+					main: true,
+					botId: "bot_r",
+				} as Thread,
+			],
+			1,
+		);
+		try {
+			history.replaceState(null, "", "/assistant/b/bot_r");
+			s().onNotification(note());
+			expect(s().toasts).toEqual([]);
+			// 服务端直接给落地页地址时同样认得
+			s().onNotification(
+				note({ id: "b", threadId: "T-x", url: "/assistant/b/bot_r" }),
+			);
+			expect(s().toasts).toEqual([]);
+			history.replaceState(null, "", "/assistant/b/bot_other");
+			s().onNotification(note({ id: "c" }));
+			expect(s().toasts.map((n) => n.id)).toEqual(["c"]);
+		} finally {
+			indexStore.getState().setAll([], 0);
+		}
 	});
 
 	it("同一条通知重复到达只算一次", () => {
