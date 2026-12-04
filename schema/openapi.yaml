@@ -11546,8 +11546,10 @@ components:
         errorCode:
           type: string
           description: |
-            `state = restore_failed` 时的原因：`create_failed`（新 orb 建立失败）、`import_failed`（导入工作区失败）、
-            `probe_failed`（会话在新 orb 上续不上）、`rebind_failed`、`untrusted_profile`（不可信备份记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+            `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
+            `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
+            线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
+            记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
         error:
           type: string
           description: 失败详情

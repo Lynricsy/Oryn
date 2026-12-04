@@ -3365,6 +3365,7 @@
 			"create_failed": "the new orb couldn't be created",
 			"import_failed": "importing the workspace failed",
 			"probe_failed": "the sessions couldn't resume on the new orb",
+			"threads_changed": "the backup's threads changed during the restore",
 			"rebind_failed": "switching the threads failed",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
 			"unknown": "unknown reason"

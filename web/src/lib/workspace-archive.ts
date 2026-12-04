@@ -3,23 +3,37 @@
  * `ThreadWorkspace.state` 与 `errorCode` 是会追加值的枚举，按字符串处理：不认识的状态按「已保存」，不认识的失败码退到通用文案。
  */
 import type { Schemas } from "../api/client";
+import { type SwapFailKey, swapFailKey } from "./orb-swap";
 
 export type ThreadWorkspace = Schemas["ThreadWorkspace"];
 
-/** 有文案的恢复失败原因（`ThreadWorkspace.errorCode`）；其它退到通用文案。 */
+/** 恢复可能产生的失败原因（`ThreadWorkspace.errorCode`），措辞按恢复写，文案在 `workspace.restoreFail`。 */
 export const RESTORE_FAIL_CODES = [
 	"create_failed",
 	"import_failed",
 	"probe_failed",
+	"threads_changed",
 	"rebind_failed",
 	"untrusted_profile",
 ] as const;
 export type RestoreFailKey = (typeof RESTORE_FAIL_CODES)[number] | "unknown";
 
-export function restoreFailKey(code: string | undefined): RestoreFailKey {
-	return code && (RESTORE_FAIL_CODES as readonly string[]).includes(code)
-		? (code as RestoreFailKey)
-		: "unknown";
+/**
+ * 恢复失败原因的文案键。恢复与热换共用一套失败码（服务端 `threads.SwapFail*`）：恢复的码取 `workspace.restoreFail`，
+ * 其它热换认识的码退到 `orbSwap.fail`，都不认识才是通用文案。
+ */
+export function restoreFailLabel(
+	code: string | undefined,
+):
+	| `workspace.restoreFail.${RestoreFailKey}`
+	| `orbSwap.fail.${Exclude<SwapFailKey, "unknown">}` {
+	if (code && (RESTORE_FAIL_CODES as readonly string[]).includes(code)) {
+		return `workspace.restoreFail.${code as RestoreFailKey}`;
+	}
+	const swap = swapFailKey(code);
+	return swap === "unknown"
+		? "workspace.restoreFail.unknown"
+		: `orbSwap.fail.${swap}`;
 }
 
 /**
