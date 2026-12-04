@@ -85,6 +85,8 @@ type OrbCreate struct {
 	SwapOp string
 	// Untrusted 对应 orbs.CreateParams.Untrusted（M38：不可信线程的新 orb；快照派生由 orbs 按来源 orb 再置一次）。
 	Untrusted bool
+	// EgressOverride 对应 orbs.CreateParams.EgressOverride（M39 恢复：原样还原来源 orb 的桌面出口覆盖）。
+	EgressOverride *string
 }
 
 // CodeOrbIsPooled 是把线程挂到预热池 orb 上（executor.kind = orb 指向池 orb）的错误码（M11a，HTTP 409）。
@@ -105,6 +107,17 @@ type ProfileHandOver interface {
 	// HandOver 把 from 的 Profile 绑定、独占租约与桌面出口临时覆盖移交给 to，并在同一事务里执行 inTx（改绑线程）；
 	// 事务失败时什么都不变。
 	HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error
+}
+
+// WorkspaceArchives 是恢复工作区用到的归档服务（M39，internal/wsarchive.Service 实现；见 workspace.go）。
+// 本包不引用 wsarchive：桌面状态从归档行 desktop_state 的 JSON 解。
+type WorkspaceArchives interface {
+	// Get 读归档行；不存在时返回错误。
+	Get(ctx context.Context, id string) (db.WorkspaceArchive, error)
+	// Import 把 verifying / ready 的归档流给 orb。
+	Import(ctx context.Context, archiveID, orbID string) (apigen.WorkspaceImportResult, error)
+	// Release 软删归档（同事务清线程引用）并删文件；重复释放无操作（仍删文件）。
+	Release(ctx context.Context, archiveID string) error
 }
 
 // OrbEvent 是 orb 状态或 link 变化（对应 orbs.Event，字段须与之逐一相同）。

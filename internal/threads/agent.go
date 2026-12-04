@@ -1518,16 +1518,25 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		return nil, errf(RouteInvalidFrame, err.Error())
 	}
 	t.mu.Lock()
+	var hold bool
+	var restore string
 	if t.orbID == "" {
+		// 没有 orb：挂在已保存的工作区上时消息暂持并启动恢复（M39，workspace.go），其余命令按恢复状态报错
+		a, gerr := s.restoreGateLocked(ctx, t, cmdType)
+		if gerr != nil {
+			t.mu.Unlock()
+			return nil, gerr
+		}
+		hold, restore = true, a
+	} else if h, gerr := s.swapGateLocked(ctx, t, cmdType); gerr != nil {
 		t.mu.Unlock()
-		return nil, errf("no_orb", "thread has no orb")
+		return nil, gerr
+	} else {
+		hold = h
 	}
 	orbID := t.orbID
-	if hold, err := s.swapGateLocked(ctx, t, cmdType); err != nil {
-		t.mu.Unlock()
-		return nil, err
-	} else if hold {
-		// 搬迁期间暂持（见 swaphold.go）：不下发、不唤醒，搬迁结束时按受理顺序放出
+	if hold {
+		// 搬迁 / 恢复期间暂持（见 swaphold.go）：不下发、不唤醒，搬迁结束时按受理顺序放出
 		p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts}
 		if err := s.holdLocked(ctx, t, frame, nil, p); err != nil {
 			t.mu.Unlock()
@@ -1537,6 +1546,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			s.clearUnreadLocked(ctx, t)
 			s.observer().Seen(t.id)
 		}
+		s.beginRestoreLocked(ctx, t, restore)
 		t.mu.Unlock()
 		return p, nil
 	}
@@ -1738,8 +1748,18 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 	}
 	t.mu.Lock()
 	if t.orbID == "" {
+		// 没有 orb：同 command，挂在已保存的工作区上时暂持（附件随帧持久化，恢复后再投递）并启动恢复（M39）
+		a, err := s.restoreGateLocked(ctx, t, cmdType)
+		if err == nil {
+			err = s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts})
+		}
+		if err == nil {
+			s.clearUnreadLocked(ctx, t)
+			s.observer().Seen(t.id)
+			s.beginRestoreLocked(ctx, t, a)
+		}
 		t.mu.Unlock()
-		return errf("no_orb", "thread has no orb")
+		return err
 	}
 	orbID := t.orbID
 	if err := s.boxStoppedLocked(ctx, orbID); err != nil {
@@ -1917,7 +1937,10 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 		t.mu.Lock()
 		st := s.orbState(t.orbID)
 		switch {
-		case t.orbID == "" || st == orbStateDeleted || st == "deleting":
+		case t.orbID == "":
+			t.mu.Unlock()
+			return s.noOrbErr(ctx, t.id)
+		case st == orbStateDeleted || st == "deleting":
 			t.mu.Unlock()
 			return errors.New("thread has no orb")
 		case st == orbStateFailed:
@@ -1951,7 +1974,7 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 	orbID := t.orbID
 	if orbID == "" {
 		t.mu.Unlock()
-		return omprpc.Envelope{}, nil, errf("no_orb", "thread has no orb")
+		return omprpc.Envelope{}, nil, s.noOrbErr(ctx, t.id)
 	}
 	var typ struct {
 		Type string `json:"type"`
@@ -2104,7 +2127,8 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 	orbID := t.orbID
 	t.mu.Unlock()
 	if orbID == "" {
-		return errf("no_orb", "thread has no orb")
+		// 没有 orb：挂在已保存的工作区上时启动（或加入）恢复（M39）
+		return s.wakeRestore(ctx, t)
 	}
 	s.touchUser(orbID)
 	if s.orbState(orbID) == orbStateReady {
@@ -2156,7 +2180,7 @@ func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.Ra
 	orbID := t.orbID
 	if orbID == "" {
 		t.mu.Unlock()
-		return errf("no_orb", "thread has no orb")
+		return s.noOrbErr(ctx, t.id)
 	}
 	orbState := s.orbState(orbID)
 	needWake := false

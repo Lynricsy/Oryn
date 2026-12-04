@@ -131,6 +131,37 @@ func (q *Queries) GetActiveSwapOpByOrb(ctx context.Context, orbID string) (SwapO
 	return i, err
 }
 
+const getLatestSwapOpByArchive = `-- name: GetLatestSwapOpByArchive :one
+SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops WHERE archive_id = CAST(?1 AS TEXT) ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+// The newest move tied to a workspace archive (restore: the archive restored; transfer: its relay archive). Thread.workspace
+// reads it to tell saved / restoring / restore_failed apart.
+func (q *Queries) GetLatestSwapOpByArchive(ctx context.Context, archiveID string) (SwapOp, error) {
+	row := q.db.QueryRowContext(ctx, getLatestSwapOpByArchive, archiveID)
+	var i SwapOp
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Stage,
+		&i.FromOrbID,
+		&i.ToOrbID,
+		&i.SnapshotID,
+		&i.TargetProvider,
+		&i.TargetType,
+		&i.RequestedBy,
+		&i.ErrorCode,
+		&i.Error,
+		&i.RetainUntil,
+		&i.FromReleasedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.ArchiveID,
+	)
+	return i, err
+}
+
 const getRetainedSwapOpByTarget = `-- name: GetRetainedSwapOpByTarget :one
 SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE stage = 'done' AND to_orb_id = CAST(?1 AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL
@@ -399,6 +430,79 @@ func (q *Queries) ListSwapOrbIDsActive(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, orb_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadsByArchive = `-- name: ListThreadsByArchive :many
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, startup_after, untrusted, workspace_archive_id FROM threads WHERE workspace_archive_id = CAST(?1 AS TEXT) AND orb_id IS NULL ORDER BY id
+`
+
+// M39 restore: the threads still parked on a workspace archive (orb_id NULL; archived ones included). They all move to
+// the restored orb together.
+func (q *Queries) ListThreadsByArchive(ctx context.Context, archiveID string) ([]Thread, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadsByArchive, archiveID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Thread{}
+	for rows.Next() {
+		var i Thread
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.OrbID,
+			&i.Title,
+			&i.TitleSource,
+			&i.State,
+			&i.StateChangedAt,
+			&i.ParentThreadID,
+			&i.ForkedFromEntryID,
+			&i.SessionDir,
+			&i.LeafEntryID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.Color,
+			&i.Pinned,
+			&i.SnoozedUntil,
+			&i.ArchivedAt,
+			&i.Unread,
+			&i.LastSeq,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastMessageAt,
+			&i.StartupFrames,
+			&i.ForkOp,
+			&i.TranscriptRev,
+			&i.ShortCode,
+			&i.Kind,
+			&i.SpaceID,
+			&i.ShippedAt,
+			&i.ScheduleID,
+			&i.ScheduleRun,
+			&i.Cwd,
+			&i.Worktree,
+			&i.Main,
+			&i.Hidden,
+			&i.Research,
+			&i.AgentRole,
+			&i.AppendSystemPrompt,
+			&i.AllowedTools,
+			&i.ToolGroups,
+			&i.StartupAfter,
+			&i.Untrusted,
+			&i.WorkspaceArchiveID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

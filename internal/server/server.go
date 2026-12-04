@@ -389,8 +389,10 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
 	s.Threads.SetProfiles(s.Desktop)
-	// M37：热换改绑时移交 Profile 租约与桌面出口覆盖；之后才续作重启前未结束的搬迁
+	// M37：热换改绑时移交 Profile 租约与桌面出口覆盖；M39：恢复工作区时读归档、导入。之后才续作重启前
+	// 未结束的搬迁（归档服务已在上面 Recover：中断的导出已置 failed）
 	s.Threads.SetHandOver(s.Desktop)
+	s.Threads.SetWorkspaceArchives(s.WorkspaceArchives)
 	s.Threads.StartSwaps()
 	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)

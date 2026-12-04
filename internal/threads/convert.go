@@ -182,6 +182,7 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	out := ThreadToAPI(t, labels)
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t, map[string]*apigen.ThreadError{})
+	out.Workspace = s.workspaceView(ctx, t)
 	children, err := s.childCounts(ctx)
 	if err != nil {
 		return apigen.Thread{}, err
