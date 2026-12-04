@@ -6,6 +6,7 @@
 //     `__Host-` 前缀让浏览器拒绝任何带 Domain 的同名 Cookie，portal 子域无法从父域写入覆盖它；
 //     变更类请求必须带头 `X-Oryn-CSRF: 1`。kind=recovery 的会话只能调用 `auth/setup/*`、`auth/password/setup/*`、`me`、`auth/logout`。
 //   - 设备令牌：`Authorization: Bearer odt_…`，可逐台吊销。
+//   - 访问令牌（M38）：`Authorization: Bearer oat_…`，带作用域、可限定项目、必有到期时间；令牌闸门只放行对外线程接口。
 //
 // 库中只保存令牌与会话 id 的 SHA-256。
 package auth
@@ -53,13 +54,15 @@ const (
 	KindDevice = "device"
 	// KindAssistant 是全局助手经 oryn 工具在进程内调用 REST 处理器（ID 为助手对话的线程 id）；鉴权中间件永远不产生它。
 	KindAssistant = "assistant"
+	// KindToken 是访问令牌（`oat_…`，ID 为 tok_…）；Middleware 对它默认拒绝，只放行 TokenRoutes 列出的操作。
+	KindToken = "token"
 )
 
 // Principal 是通过鉴权的请求主体。
 type Principal struct {
-	// Kind 为 "web"、"device" 或 "assistant"。
+	// Kind 为 "web"、"device"、"assistant" 或 "token"。
 	Kind string
-	// ID：网页会话为会话 id 的哈希；设备为 dev_…；助手为对话的线程 id。
+	// ID：网页会话为会话 id 的哈希；设备为 dev_…；助手为对话的线程 id；访问令牌为 tok_…。
 	ID string
 	// Recovery 为真表示恢复码换来的一次性会话（只能重新注册 Passkey）。
 	Recovery bool
@@ -70,6 +73,8 @@ type Principal struct {
 	// PasskeyID 是登录所用 Passkey 的 credential id（无填充 base64url）；空 = 不是 Passkey 登录。
 	// 用 string 而不是 []byte，保持 Principal 可比较。
 	PasskeyID string
+	// Scopes 是访问令牌的作用域（Kind == KindToken 时非零，其余为 0）。
+	Scopes Scope
 }
 
 type ctxKey struct{}
@@ -112,7 +117,8 @@ var recoveryAllowed = map[string]bool{
 	"/api/v1/auth/logout": true,
 }
 
-// Middleware 校验 Cookie 会话或设备 Bearer 令牌；失败返回 401 {code:"unauthorized"}。
+// Middleware 校验 Cookie 会话、设备或访问令牌的 Bearer 凭据；失败返回 401 {code:"unauthorized"}。
+// 访问令牌主体再过令牌闸门：白名单外 403 token_forbidden，作用域不够 403 insufficient_scope。
 func Middleware(st *store.Store) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,13 +131,19 @@ func Middleware(st *store.Store) func(http.Handler) http.Handler {
 				writeErr(w, errRecoveryOnly)
 				return
 			}
+			if p.Kind == KindToken {
+				if err := tokenGate(r.Context(), st, p, r); err != nil {
+					writeErr(w, err)
+					return
+				}
+			}
 			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
 		})
 	}
 }
 
-// Authenticate 解析请求凭据。有 Authorization 头时只认设备令牌；否则读 Cookie 会话
-// （变更类方法要求 CSRF 头，必要时滑动续期并重发 Cookie）。
+// Authenticate 解析请求凭据。有 Authorization 头时只认 Bearer 设备令牌（odt）与访问令牌（oat），其它前缀一律 401；
+// 否则读 Cookie 会话（变更类方法要求 CSRF 头，必要时滑动续期并重发 Cookie）。
 func Authenticate(w http.ResponseWriter, r *http.Request, st *store.Store) (Principal, error) {
 	ctx := r.Context()
 	if h := r.Header.Get("Authorization"); h != "" {
@@ -139,7 +151,15 @@ func Authenticate(w http.ResponseWriter, r *http.Request, st *store.Store) (Prin
 		if !ok {
 			return Principal{}, errUnauthorized
 		}
-		p, ok := DeviceByToken(ctx, st, tok)
+		var p Principal
+		switch ids.TokenPrefix(tok) {
+		case "odt":
+			p, ok = DeviceByToken(ctx, st, tok)
+		case AccessTokenPrefix:
+			p, ok = AccessTokenByToken(ctx, st, tok)
+		default:
+			ok = false
+		}
 		if !ok {
 			return Principal{}, errUnauthorized
 		}

@@ -511,3 +511,19 @@ access_tokens:
 - `access_tokens.sql` 里的时间参数一律 `CAST(@x AS INTEGER)`，生成的参数是 `int64` 而不是 `*int64`（`expires_at` 等列可空，sqlc 默认推成指针）；文件只用 ASCII（sqlc 的 sqlite 引擎按字节偏移改写命名参数，注释里的多字节字符会让改写错位）。
 - 迁移往返测试 `internal/store/access_tokens_migration_test.go`；`store_test.go` 的表清单补上四张新表。
 - `config.AccessTokens{Rate{Burst, PerMinute}, ThreadsPerHour}`，默认 `60 / 60 / 20`，校验进 `Validate`；`orynd-yaml.md` 新增 `access_tokens` 一节。`docs/deploy.md` 不在本步范围，未改。
+
+### S2 认证层
+
+- `internal/auth/tokengate.go`：`Scope` 位掩码、`ParseScopes` / `Strings`（按字符串排序，落库用空格连接）/ `Has`；白名单 `tokenRoutes` 四行与 `TokenRoutes()`（返回副本）、`TokenRoute`；`tokenGate` 由 `Middleware` 在令牌主体上调用。拒绝时 `detail` 取 `METHOD + URL.EscapedPath()` 截到 200 字节。
+- `internal/auth/accesstokens.go`：`CreateAccessToken`、`AccessTokenByToken`、`RevokeAccessToken`、`AuditAccessToken`，另加：
+  - `AccessTokenInput` 多一个 `IP` 字段（计划里的结构没有，`token_created` 审计要记来源 IP）；`Scoped` 与 `ProjectIDs` 不一致（限定却不给项目、不限却给项目）回 400；项目不存在或已归档回 400 `invalid_request`。
+  - `RevokeAccessToken` 的 `actor` 记进审计 `detail = "by=<actor>"`；不存在回 404，已吊销幂等（不重复审计），只要令牌存在就发布 `("token", id)`。
+  - 新增 `AccessTokenAllowsProject(ctx, st, tokenID, projectID)`（S5 的项目白名单判定与 D2；`projectID == ""` 表示无项目线程）。
+  - `expires_at` 为空按无效处理（失败关闭）；作用域串解析失败或为空同样无效。
+  - 常量：`AccessTokenPrefix`、`AccessTokenMinTTL / MaxTTL / DefaultTTL`、`MaxActiveAccessTokens`、`AccessTokenAuditRetention`、审计动作 `Audit*`。
+  - `AuditAccessToken` 对 `denied` 自动走 `MarkAccessTokenDenied` 节流；`TokenName` 为空时按 id 查名称快照；`ok = Code == "" && Status < 400`。
+- `ratelimit.go`：`RateLimit` 改为调用新的 `RateLimitKey`；新增 `AccessTokenLimit(burst, perMinute)` 构造每令牌的桶（名称 `access_token`）。
+- `revocations.go`：`PrincipalValid` 的 `KindToken`、`sweep` 裁剪 90 天前的审计。
+- `gitserve.go`：`oat_` 回 403（LFS 端点为 JSON 错误体），不带 `WWW-Authenticate` / `LFS-Authenticate`。
+- portal：没有改 `deviceOwner` 的签名，而是新增 `accessTokenBearer`，在 `authorize`（代理入口，含 WebSocket）与步骤 E `login` 的最前面判定，回 403 `token_not_allowed`；`/portal/auth` 遇 `KindToken` 回 403。
+- 测试：`internal/auth/accesstokens_test.go`、`tokengate_test.go`、`internal/api/gitserve_test.go` 的 `TestGitServeAccessTokenForbidden`、`internal/portal/accesstoken_test.go`。
