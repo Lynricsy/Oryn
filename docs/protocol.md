@@ -2486,6 +2486,7 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 - Web：`realtime.subscribe(threadId, {tail})`；线程状态 `windowStart`、`windowTrail` 来自快照，`startTrail = windowTrailAt(windowTrail, windowStart)` 是转录历史段、待回复回合头与输入区角色轨道的轨迹初值。`loadEarlierEntries` 以 `before = windowStart + 1` 每次取 500 条，并入后把 `windowStart` 前移到页内最小 seq 减一、按新起点重算 `startTrail`，翻到头时置 0 并回到空轨迹。续传游标 `lastSeq` 不受翻页影响。线程页（`/t/<id>`）与助手主线都带 `tail: 600`；转录往上翻到离顶部不到一屏时自动取下一页，定位到窗口之前的条目时先逐页补齐。
 - 订阅补发区间 `(after, snapshot.lastSeq]` 非空时，服务端总以一条 `lastSeq` 等于快照 `lastSeq` 的 `entries` 收尾；区间里的条目都已删除（`threads.last_seq` 不回退）时这条的 `entries` 为空数组。
 - Web：要整段换掉转录的快照（`fullReplay`，或本地本就没有条目）而补发区间非空时，线程状态置 `awaitingReplay`：首条补发的 `entries`（可能是零条的收尾消息）或向前翻页落地前 `entries` 暂留换掉之前的旧条目，没有旧条目时线程页显示加载中，不先画一个空线程；暂留的旧条目不作续传基础（`lastSeq` 为 0）。
+- 订阅临时失败（查库出错等）时服务端回 `error{code:"sub_failed", threadId}`：这次订阅没有登记，或在补发途中撤销。Web 不弹错误，按与重连相同的退避（0.5s 起翻倍、上限 15s）以本地游标重新 `sub`，补发追平快照后清零计数；退订或断线时取消。线程不存在等确定的错误仍用各自的码，不重试。
 
 ### 模型
 

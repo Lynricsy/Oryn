@@ -680,6 +680,59 @@ describe("RealtimeClient", () => {
 		expect(connectionStore.getState().errors).toEqual([]);
 	});
 
+	it("sub_failed：不弹错误，按退避重订阅并以本地游标续传；补发追平后清零，退订后不再重试", async () => {
+		const ws = await connected(client);
+		const off = client.subscribe(TID);
+		ws.recv(snapshot({ lastSeq: 3 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(1)],
+			lastSeq: 1,
+		});
+		client.flush();
+		const fail = () =>
+			ws.recv({
+				type: "error",
+				code: "sub_failed",
+				message: "db",
+				threadId: TID,
+			});
+		fail();
+		expect(connectionStore.getState().errors).toEqual([]);
+		const before = ws.subs().length;
+		await vi.advanceTimersByTimeAsync(499);
+		expect(ws.subs()).toHaveLength(before);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ws.subs()).toHaveLength(before + 1);
+		expect(ws.subs().at(-1)).toMatchObject({ threadId: TID, afterSeq: 1 });
+
+		// 连续失败退避增长
+		fail();
+		await vi.advanceTimersByTimeAsync(999);
+		expect(ws.subs()).toHaveLength(before + 1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(ws.subs()).toHaveLength(before + 2);
+
+		// 补发追平快照：计数清零，下次失败又从 500ms 起
+		ws.recv(snapshot({ lastSeq: 3 }));
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(2), entry(3)],
+			lastSeq: 3,
+		});
+		client.flush();
+		fail();
+		await vi.advanceTimersByTimeAsync(500);
+		expect(ws.subs()).toHaveLength(before + 3);
+
+		fail();
+		off();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(ws.subs()).toHaveLength(before + 3);
+	});
+
 	it("终端：四种终端帧交给 terminalHub 不进 reducer；term.watch 未订阅时只记下，重连后在 sub 之后重发", async () => {
 		const onFrame = vi
 			.spyOn(terminalHub, "onFrame")

@@ -102,6 +102,28 @@ func TestSubscribeReplayEmptyTerminator(t *testing.T) {
 	assert.EqualValues(t, 10, end.LastSeq)
 }
 
+// 补发途中查库失败：撤销订阅并回 sub_failed（客户端据此退避重订阅）；故障消失后重订阅照常补发。
+func TestSubscribeReplayFailure(t *testing.T) {
+	e := newEnv(t)
+	const id = "T-sub-failed"
+	e.seedThread(id, 9) // seq 1–10
+	_, err := e.st.DB.Exec(`ALTER TABLE entries RENAME TO entries_gone`)
+	require.NoError(t, err)
+
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	fail := a.next(func(m msg) bool { return m.Type == "error" })
+	assert.Equal(t, "sub_failed", fail.Code)
+	assert.Equal(t, id, fail.ThreadID)
+
+	_, err = e.st.DB.Exec(`ALTER TABLE entries_gone RENAME TO entries`)
+	require.NoError(t, err)
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.EqualValues(t, 1, a.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+}
+
 // 开窗时快照带上窗口之前活动分支上的来源轨迹条目：废弃分支上的记录、非来源的 custom 条目与窗口内的条目都不在其中。
 func TestSubscribeTailWindowTrail(t *testing.T) {
 	e := newEnv(t)

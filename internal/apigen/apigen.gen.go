@@ -15319,6 +15319,8 @@ type WsServerEntriesType string
 
 // WsServerError defines model for WsServerError.
 type WsServerError struct {
+	// Code 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+	// 线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
 	Code string `json:"code"`
 
 	// ID 若由某条 `cmd` 引起，为其客户端 id

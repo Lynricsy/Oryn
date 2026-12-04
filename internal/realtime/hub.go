@@ -507,7 +507,14 @@ func (c *conn) handle(m clientMsg) {
 			tail = min(max(*m.Tail, minTail), maxTail)
 		}
 		if err := c.h.subscribe(c, tid, after, m.TranscriptRev, tail); err != nil {
-			c.fail(err, m.ThreadID, "")
+			var te *threads.Error
+			if errors.As(err, &te) {
+				c.fail(err, m.ThreadID, "")
+				return
+			}
+			// 临时故障（查库失败等）：订阅没有登记或已在补发途中撤销，客户端收到 sub_failed 后按退避重新 sub
+			slog.Warn("realtime: 订阅失败", "conn", c.id, "thread", tid, "err", err)
+			c.sendError("sub_failed", err.Error(), m.ThreadID, "")
 		}
 	case "unsub":
 		if !needThread() {
