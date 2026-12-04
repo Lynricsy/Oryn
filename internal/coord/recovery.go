@@ -88,6 +88,9 @@ func (s *Service) sendRecovery(ctx context.Context, threadID string, steer bool)
 			go s.markNoticed(context.WithoutCancel(ctx), rows)
 		}
 	}
+	if !steer {
+		s.markMainAutoTurn(threadID) // 投给主线（只有主线不带 steer）：它开启的回合不计数、不核查承诺
+	}
 	_, err = s.autoDeliverFn(ctx, threadID, threads.AutoMessage{Text: text, Steer: steer, Tag: ids.New("rcv")}, ack)
 	if err == nil {
 		return

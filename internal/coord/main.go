@@ -286,6 +286,8 @@ type mainEpisode struct {
 	turns int
 	stop  func()
 	gen   uint64
+	// autoTurn 为真时，下一次 working→idle 结束的是系统通知（追问、恢复、看门狗）开启的回合：不计数、不做承诺核查（M36）。
+	autoTurn bool
 }
 
 // cancelTimer 取消静止定时器并让已排的回调失效。调用方持 s.mu。
@@ -328,9 +330,14 @@ func (s *Service) mainStateChanged(ev threads.StateEvent) {
 	case ev.State == threads.StateWorking:
 		ep.cancelTimer()
 	case ev.Prev == threads.StateWorking && ev.State == threads.StateIdle:
-		ep.turns++
 		ep.cancelTimer()
 		id := ev.ThreadID
+		if ep.autoTurn {
+			ep.autoTurn = false
+		} else {
+			ep.turns++
+			s.schedulePromiseCheck(id)
+		}
 		if ep.turns >= mainEpisodeTurns {
 			ep.turns = 0
 			go s.endMainEpisode(id, "turns")

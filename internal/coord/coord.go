@@ -176,6 +176,8 @@ type Service struct {
 	mainEp mainEpisode
 	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M36 recovery.go，mu 保护）。
 	recoverWait map[string]bool
+	// promiseKey 是最近一次承诺追问针对的回合链（开启它的 user 消息条目 id；M36 promise.go，mu 保护）。
+	promiseKey string
 	// inbox 是主线收件（交给助手的运行结果）的合并定时器（M19 步骤 3.3，mu 保护）；inboxMu 串行化投递。
 	inbox   inboxState
 	inboxMu sync.Mutex
