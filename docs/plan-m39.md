@@ -671,7 +671,6 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
   - 恢复与跨 provider 热换都从不认领预热池（计划允许可信且无 Profile 时认领）。
   - 恢复失败的线程错误是 `ThreadError.code = agent_failed`、`reason` 以 `restore_failed:` 开头；`restore_failed` 不是独立的错误码。
 - 发现的代码 / 契约不一致（未改代码，文档按实际行为写）：
-  - `GET /api/v1/sandboxes`（省略 `thread`）的全部在用列表包含 `restore_check` 验收沙箱，其 `ownerThreadId` 为空串，不符合 `Sandbox.ownerThreadId` 引用的 `ThreadId` 模式。
   - 用 M39 之前镜像建的 orb 没有 `workspace-archive` 特性：回收每 24 小时维护唤醒它一次、等满 10 分钟后记 `export_failed`，不会自行停止（deploy.md 已写明，要彻底避免需重建这些 orb 或把 `reclaim_after` 设为 0）。
 - 验收：`go test ./internal/coord/ -count=1`（userdocs 嵌入与 `skill://` 链接检查）通过；`make check-gen` 干净。
 
@@ -699,3 +698,14 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 测试：`Workspace.test.tsx` 新增 `threads_changed` 显示恢复专用文案、`quota_exceeded` 退到热换文案两例。
 - 变异证据：`RESTORE_FAIL_CODES` 去掉 `threads_changed` → 保障测试与 `threads_changed` 一例失败；`SWAP_FAIL_CODES` 去掉 `rebind_failed` → 保障测试失败。
 - 验收：`make gen` 后 `make check-gen` 干净、`make lint-spec` 通过；`cd web && bun run check && bun run test` 通过。
+
+### 契约修正：验收沙箱不对外暴露
+
+- 问题（S9 文档核对发现）：`GET /api/v1/sandboxes` 省略 `thread` 时走 `ListLiveSandboxes`，会列出 `purpose = restore_check` 的验收沙箱，它的 `ownerThreadId` 为空串，不符合 `Sandbox.ownerThreadId` 引用的 `ThreadId` 模式；`DELETE /api/v1/sandboxes/{id}`（`Service.Destroy`）也不看 `purpose`，主人（`oryn sandbox rm`）能把正在验收的沙箱销毁掉，回收那一轮以验收失败告终。
+- 逐一核对读沙箱的入口：
+  - 对外：`Service.List`（REST `listSandboxes`；全局助手的 `listSandboxes` 走同一 REST 处理器，`deleteSandbox` 在 `apipolicy` 里拒绝；`oryn sandbox ls` / `rm` 在 orb 外调这两个接口）与 `Service.Destroy`。orb 内的流（`list` 已用 `DeleteFunc` 过滤，`own` 要求 `purpose = agent`）在 S2 已处理。`internal/coord` 没有直接读沙箱表的入口；沙箱的 orb 在 `api/orbs.go` 的 `rejectManagedOrb` 与 `coord/apitool.go` 里按 `orbs.IsSandbox` 一律拒绝操作，验收沙箱的 orb 同样受保护。
+  - 内部（不变）：回收器 / 对账的 `ListLiveSandboxes`、`ListSandboxesByOwnerOrb`（owner orb 离场级联）、`GetSandboxByOrb`（orb 事件）、`GetSandbox`（`DestroyProbe`、空闲探测、`awaitReady`），配额的 `CountLiveSandboxes`（`max_total`）。
+- 修法：新查询 `ListLiveAgentSandboxes`（`purpose = 'agent'`），`List` 省略线程时用它；`ListSandboxesByThread` 加 `purpose = 'agent'`（验收沙箱的 `owner_thread_id = ''`，本来就匹配不到真实线程，加上后不再依赖这一点；它的另一个调用方 `ThreadRetired` 本来也只针对 agent 沙箱）；`Destroy` 对非 agent 沙箱回 `sandbox_not_found`（与 orb 内 `own` 同一口径，不暴露是否存在）。openapi 的 `listSandboxes` / `deleteSandbox` 描述、protocol、deploy 与用户文档同步（验收沙箱不列出但计入 `max_total`）。
+- 测试 `internal/api/sandboxes_test.go` 的 `TestSandboxesHideRestoreCheck`：真实 `sandboxes.Service` + REST 路由，库里放一台 agent 沙箱与一台验收沙箱（同一 owner orb）。两种列表（省略 / 给出 `thread`）都只返回 agent 沙箱，响应用 kin-openapi 按内嵌规格的 `SandboxList` 校验（新增测试辅助 `validateSchema`，kin-openapi 由间接依赖转为直接依赖）；`DELETE` 验收沙箱回 404 `sandbox_not_found`，行仍是 `ready`；`CountLiveSandboxes` 仍计入它。
+- 变异证据：`List` 换回 `ListLiveSandboxes` → 失败于 `Error at "/sandboxes/1/ownerThreadId": string doesn't match the regular expression`；去掉 `Destroy` 的 `purpose` 判断 → 失败于 `expected: 404, actual: 204`。
+- 验收：`make gen` 后 `make check-gen` 干净、`make lint-spec` 通过；`go test ./internal/sandboxes/ ./internal/api/ ./internal/coord/ ./internal/store/... -count=1`、`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go vet ./...` 通过。

@@ -6307,6 +6307,7 @@ export interface paths {
         /**
          * agent 沙箱列表
          * @description 给了 `thread` 时返回该线程名下在用的沙箱加最近 60 分钟内结束的；省略时返回全部在用的沙箱。
+         *     只有 agent 沙箱：控制面为闲置回收建的删盘前验收沙箱（M39）不列出，但计入 `sandbox.max_total`。
          */
         get: operations["listSandboxes"];
         put?: never;
@@ -6332,7 +6333,7 @@ export interface paths {
         post?: never;
         /**
          * 销毁沙箱（原因记为 `owner`）
-         * @description 不存在 → 404 `sandbox_not_found`；已结束的沙箱直接成功。
+         * @description 不存在或是控制面的删盘前验收沙箱（M39）→ 404 `sandbox_not_found`；已结束的沙箱直接成功。
          */
         delete: operations["deleteSandbox"];
         options?: never;
