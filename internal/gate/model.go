@@ -1,0 +1,323 @@
+// Package gate 是 M42 守门人：对外部世界的动作（MCP `tools/call`、对外类 `oryn` 操作）在执行前由审查模型判定，
+// 按权限模式、规则与「始终允许」决定放行还是请主人确认。
+//
+// 审查模型由控制面直连（决策 D3）：经 relayroute 解析出的上游转发原生协议请求，凭据注入与回显脱敏沿用 egress 的规则。
+package gate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
+)
+
+// Upstream 解析中央模型目录里一个模型的协议族与转发器；relayroute.Router 满足它。
+type Upstream interface {
+	Upstream(ctx context.Context, providerKey, modelID string) (memory.ModelUpstream, error)
+}
+
+// ToolSpec 是要求模型强制调用的工具。Parameters 是 JSON Schema 对象；Gemini 只认其中的 OpenAPI 子集
+// （type、properties、required、enum、description、items），不要写 additionalProperties、$ref 等。
+type ToolSpec struct {
+	Name        string
+	Description string
+	Parameters  map[string]any
+}
+
+// Protocol 是审查请求所用的原生协议。
+type Protocol string
+
+const (
+	// ProtocolChat 是 OpenAI 兼容的 `POST /chat/completions`。
+	ProtocolChat Protocol = "chat"
+	// ProtocolResponses 是 OpenAI 的 `POST /responses`。
+	ProtocolResponses Protocol = "responses"
+	// ProtocolAnthropic 是 Anthropic 的 `POST /v1/messages`。
+	ProtocolAnthropic Protocol = "anthropic"
+	// ProtocolGemini 是 Gemini 的 `POST /v1beta/models/<模型>:generateContent`。
+	ProtocolGemini Protocol = "gemini"
+)
+
+// ProtocolOf 给出协议族发审查请求所用的协议。openai 族（models.yml 的 `openai-completions` 与 `openai-responses`）
+// 一律用 chat completions：relayroute 不区分两者，记忆中转对这些 provider 同样只发 chat completions。
+func ProtocolOf(f apigen.MemoryFamily) (Protocol, error) {
+	switch f {
+	case apigen.MemoryFamilyOpenai:
+		return ProtocolChat, nil
+	case apigen.MemoryFamilyAnthropic:
+		return ProtocolAnthropic, nil
+	case apigen.MemoryFamilyGemini:
+		return ProtocolGemini, nil
+	}
+	return "", fmt.Errorf("gate: 不支持的模型协议族 %q", f)
+}
+
+// ErrNoToolCall 表示模型没有按要求调用工具：没有工具调用、调用了别的工具，或参数不是 JSON 对象。
+var ErrNoToolCall = errors.New("gate: 审查模型没有调用指定的工具")
+
+const (
+	// respMax 是审查响应体的上限；工具参数只有几百字节，超出说明上游返回的不是预期的响应。
+	respMax = 1 << 20
+	// anthropicMaxTokens 是 Anthropic 必填的 max_tokens，足够一次工具调用的参数。
+	anthropicMaxTokens = 2048
+	// anthropicVersion 是 Anthropic 的 API 版本头；relayroute 只注入凭据，不补这个头。
+	anthropicVersion = "2023-06-01"
+)
+
+// CallTool 让模型在一轮对话里强制调用 tool，返回工具参数（JSON 对象）。system 为空时不发系统提示；
+// 请求带 temperature 0，单次超时 timeout。非 2xx 的错误不带上游正文（可能回显请求内容）。
+func CallTool(ctx context.Context, up memory.ModelUpstream, model, system, user string, tool ToolSpec,
+	timeout time.Duration) (json.RawMessage, error) {
+	p, err := ProtocolOf(up.Family)
+	if err != nil {
+		return nil, err
+	}
+	return CallToolVia(ctx, up.Forward, p, model, system, user, tool, timeout)
+}
+
+// CallToolVia 同 CallTool，但显式指定协议（用于能区分 `openai-responses` 的上游）。
+func CallToolVia(ctx context.Context, fwd http.Handler, p Protocol, model, system, user string, tool ToolSpec,
+	timeout time.Duration) (json.RawMessage, error) {
+	path, body, err := buildRequest(p, model, system, user, tool)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// origin-form（只有路径）：egress 只把 origin-form 当模型路由解析
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if p == ProtocolAnthropic {
+		req.Header.Set("Anthropic-Version", anthropicVersion)
+	}
+	rec := &recorder{header: http.Header{}}
+	fwd.ServeHTTP(rec, req)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("gate: 审查模型调用未完成：%w", err)
+	}
+	// 什么都没写时与 net/http 一样当 200（随后因空响应体报解析错误）
+	if s := rec.status; s != 0 && (s < 200 || s > 299) {
+		return nil, fmt.Errorf("gate: 审查模型返回 HTTP %d", rec.status)
+	}
+	if rec.truncated {
+		return nil, fmt.Errorf("gate: 审查模型响应超过 %d 字节", respMax)
+	}
+	args, err := parseResponse(p, rec.buf.Bytes(), tool.Name)
+	if err != nil {
+		return nil, err
+	}
+	if !isObject(args) {
+		return nil, fmt.Errorf("%w：参数不是 JSON 对象", ErrNoToolCall)
+	}
+	return args, nil
+}
+
+// buildRequest 按协议构造强制调用 tool 的最小请求，返回原生路径与请求体。
+func buildRequest(p Protocol, model, system, user string, tool ToolSpec) (string, []byte, error) {
+	var path string
+	var body map[string]any
+	switch p {
+	case ProtocolChat:
+		msgs := make([]map[string]any, 0, 2)
+		if system != "" {
+			msgs = append(msgs, map[string]any{"role": "system", "content": system})
+		}
+		msgs = append(msgs, map[string]any{"role": "user", "content": user})
+		path = "/chat/completions"
+		body = map[string]any{
+			"model":    model,
+			"messages": msgs,
+			"tools": []any{map[string]any{"type": "function", "function": map[string]any{
+				"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters,
+			}}},
+			"tool_choice": map[string]any{"type": "function", "function": map[string]any{"name": tool.Name}},
+			"temperature": 0,
+			"stream":      false,
+		}
+	case ProtocolResponses:
+		path = "/responses"
+		body = map[string]any{
+			"model": model,
+			"input": []any{map[string]any{"role": "user", "content": user}},
+			"tools": []any{map[string]any{
+				"type": "function", "name": tool.Name, "description": tool.Description, "parameters": tool.Parameters,
+				"strict": false,
+			}},
+			"tool_choice": map[string]any{"type": "function", "name": tool.Name},
+			"temperature": 0,
+			"store":       false,
+			"stream":      false,
+		}
+		if system != "" {
+			body["instructions"] = system
+		}
+	case ProtocolAnthropic:
+		path = "/v1/messages"
+		body = map[string]any{
+			"model":      model,
+			"max_tokens": anthropicMaxTokens,
+			"messages":   []any{map[string]any{"role": "user", "content": user}},
+			"tools": []any{map[string]any{
+				"name": tool.Name, "description": tool.Description, "input_schema": tool.Parameters,
+			}},
+			"tool_choice": map[string]any{"type": "tool", "name": tool.Name},
+			"temperature": 0,
+		}
+		if system != "" {
+			body["system"] = system
+		}
+	case ProtocolGemini:
+		path = "/v1beta/models/" + model + ":generateContent"
+		body = map[string]any{
+			"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": user}}}},
+			"tools": []any{map[string]any{"functionDeclarations": []any{map[string]any{
+				"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters,
+			}}}},
+			"toolConfig": map[string]any{"functionCallingConfig": map[string]any{
+				"mode": "ANY", "allowedFunctionNames": []string{tool.Name},
+			}},
+			"generationConfig": map[string]any{"temperature": 0},
+		}
+		if system != "" {
+			body["systemInstruction"] = map[string]any{"parts": []any{map[string]any{"text": system}}}
+		}
+	default:
+		return "", nil, fmt.Errorf("gate: 不支持的协议 %q", p)
+	}
+	b, err := json.Marshal(body)
+	return path, b, err
+}
+
+// parseResponse 从各协议的非流式响应里取出名为 name 的第一个工具调用的参数。
+func parseResponse(p Protocol, body []byte, name string) (json.RawMessage, error) {
+	bad := func(err error) (json.RawMessage, error) {
+		return nil, fmt.Errorf("gate: 解析审查模型响应：%w", err)
+	}
+	switch p {
+	case ProtocolChat:
+		var r struct {
+			Choices []struct {
+				Message struct {
+					ToolCalls []struct {
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(body, &r); err != nil {
+			return bad(err)
+		}
+		if len(r.Choices) > 0 {
+			for _, c := range r.Choices[0].Message.ToolCalls {
+				if c.Function.Name == name {
+					return json.RawMessage(c.Function.Arguments), nil
+				}
+			}
+		}
+	case ProtocolResponses:
+		var r struct {
+			Output []struct {
+				Type      string `json:"type"`
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"output"`
+		}
+		if err := json.Unmarshal(body, &r); err != nil {
+			return bad(err)
+		}
+		for _, o := range r.Output {
+			if o.Type == "function_call" && o.Name == name {
+				return json.RawMessage(o.Arguments), nil
+			}
+		}
+	case ProtocolAnthropic:
+		var r struct {
+			Content []struct {
+				Type  string          `json:"type"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+		}
+		if err := json.Unmarshal(body, &r); err != nil {
+			return bad(err)
+		}
+		for _, c := range r.Content {
+			if c.Type == "tool_use" && c.Name == name {
+				return c.Input, nil
+			}
+		}
+	case ProtocolGemini:
+		var r struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						FunctionCall *struct {
+							Name string          `json:"name"`
+							Args json.RawMessage `json:"args"`
+						} `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(body, &r); err != nil {
+			return bad(err)
+		}
+		if len(r.Candidates) > 0 {
+			for _, part := range r.Candidates[0].Content.Parts {
+				if part.FunctionCall != nil && part.FunctionCall.Name == name {
+					return part.FunctionCall.Args, nil
+				}
+			}
+		}
+	}
+	return nil, ErrNoToolCall
+}
+
+// isObject 报告 b 是一个 JSON 对象。
+func isObject(b json.RawMessage) bool {
+	b = bytes.TrimSpace(b)
+	return len(b) > 0 && b[0] == '{' && json.Valid(b)
+}
+
+// recorder 捕获 Forward 写出的响应：状态码与至多 respMax 字节的响应体。
+type recorder struct {
+	header    http.Header
+	status    int
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (r *recorder) Header() http.Header { return r.header }
+
+func (r *recorder) WriteHeader(code int) {
+	if r.status == 0 {
+		r.status = code
+	}
+}
+
+func (r *recorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	if r.truncated || r.buf.Len()+len(p) > respMax {
+		r.truncated = true
+		r.buf.Reset()
+		return len(p), nil
+	}
+	return r.buf.Write(p)
+}
+
+// Flush 让 egress 的流式透传（http.ResponseController）在这里无害地生效。
+func (r *recorder) Flush() {}
