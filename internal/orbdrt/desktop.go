@@ -19,6 +19,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/childproc"
 )
 
 // 桌面（M8 计划 2.1–2.3、2.8）：常驻的显示栈（Xvnc + openbox）、按需启动且只此一个的 Chromium，
@@ -370,7 +371,8 @@ func (d *desktop) spawn(logName, bin string, args []string, env map[string]strin
 	return d.spawnIn(d.r.home, logName, bin, args, env)
 }
 
-// spawnIn 同 spawn，工作目录为 dir。
+// spawnIn 同 spawn，工作目录为 dir。子进程带 Pdeathsig：orbd 被 SIGKILL 或崩溃、来不及走停止流程时，
+// 桌面进程随之被杀，不会成为孤儿占着进程数与显示号（新 orbd 的显示栈也就不会与旧 Xvnc 冲突）。
 func (d *desktop) spawnIn(dir, logName, bin string, args []string, env map[string]string) (int, <-chan struct{}, error) {
 	lg := d.logFor(logName)
 	_, _ = fmt.Fprintf(lg, "[orbd] starting %s %s\n", bin, strings.Join(args, " "))
@@ -380,13 +382,14 @@ func (d *desktop) spawnIn(dir, logName, bin string, args []string, env map[strin
 	cmd.Stdout, cmd.Stderr = lg, lg
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	waited, err := childproc.Start(cmd)
+	if err != nil {
 		_, _ = fmt.Fprintf(lg, "[orbd] start failed: %v\n", err)
 		return 0, nil, err
 	}
 	done := make(chan struct{})
 	go func() {
-		err := cmd.Wait()
+		err := <-waited
 		_, _ = fmt.Fprintf(lg, "[orbd] %s exited: %v\n", bin, err)
 		close(done)
 	}()

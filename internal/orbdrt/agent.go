@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
@@ -1103,8 +1104,9 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Dir = s.spec.cwd
 	cmd.Env = s.spec.env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
+	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	err = cmd.Start()
+	waited, err := childproc.Start(cmd)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -1141,7 +1143,7 @@ func (s *supervisor) spawn() (*proc, error) {
 		p.stderr.consume(errR)
 	}()
 	go func() {
-		_ = cmd.Wait()
+		<-waited
 		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(p.stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
