@@ -40,6 +40,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/localgate"
+	"github.com/Lynricsy/Oryn/internal/mcpauth"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/memory/relayroute"
 	"github.com/Lynricsy/Oryn/internal/modelcat"
@@ -65,6 +66,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/todos"
 	"github.com/Lynricsy/Oryn/internal/webui"
 	"github.com/Lynricsy/Oryn/internal/workstate"
+	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
 // evalInterval 是 orb 空闲评估周期；0 = orbs 默认（30s）。测试可调小。
@@ -150,6 +152,8 @@ type Server struct {
 	Ops *opsconf.Conf
 	// GitHub 是 M14 的 GitHub 集成。
 	GitHub *github.Service
+	// MCPAuth 是 M43 控制面统一的 MCP OAuth（令牌只在控制面，经出站代理注入）。
+	MCPAuth *mcpauth.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
 	// Repos 是 M24 的项目仓库裸镜像（克隆、拉取与仓库浏览）。
@@ -158,6 +162,8 @@ type Server struct {
 	Boxes *boxes.Service
 	// Sandboxes 是 M30 的 agent 沙箱。
 	Sandboxes *sandboxes.Service
+	// WorkspaceArchives 是 M39 的工作区归档（导出加密落盘、导入、比对）与闲置回收的对账循环。
+	WorkspaceArchives *wsarchive.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
@@ -286,6 +292,7 @@ func (s *Server) init(ctx context.Context) error {
 				s.Hub.ProjectTodosChanged(id)
 			}
 		},
+		Swap: threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
@@ -337,6 +344,22 @@ func (s *Server) init(ctx context.Context) error {
 		Tick: sandboxesTick, Now: sandboxesNow,
 	}, s.Store, s.Orbs)
 	s.Orbs.HandleStream(link.StreamSandbox, s.Sandboxes.OnStream)
+	// M39：工作区归档。总量上限每次判定时读运维参数的生效值；启动时先把中断的导出置 failed 并清掉残留文件
+	ops := s.Ops
+	if s.WorkspaceArchives, err = wsarchive.New(wsarchive.Config{
+		Dir: filepath.Join(cfg.DataDir, wsarchive.DirName), Box: box,
+		MaxTotalBytes: func() int64 { return ops.Current().Workspace.ArchiveMaxTotalBytes() },
+	}, s.Store, s.Orbs); err != nil {
+		return err
+	}
+	if err := s.WorkspaceArchives.Recover(ctx); err != nil {
+		return err
+	}
+	// M39 S5：闲置回收。参数取运维参数的生效值（下面的订阅里热更新）；维护唤醒不拉起 agent、维护期内的用户活动取消回收、
+	// 线程删除后释放没人引用的归档、Orb.reclaimAt，都经线程服务的钩子
+	s.WorkspaceArchives.SetWorkspace(ops.Current().Workspace)
+	s.WorkspaceArchives.EnableReclaim(s.Orbs, s.Sandboxes)
+	s.Threads.SetReclaimer(s.WorkspaceArchives)
 	// M18：SSH 主机与网关。主机变化经 omp 下发链路推到 orb（ssh.json 摘要参与比较，线程据此 reload_plugins）；
 	// 回调在被调用时才取 s.Orbs / s.Hub（s.Hub 在后面才构造）
 	if s.SSH, err = sshgw.New(sshgw.Config{
@@ -396,6 +419,11 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
 	s.Threads.SetProfiles(s.Desktop)
+	// M37：热换改绑时移交 Profile 租约与桌面出口覆盖；M39：恢复工作区时读归档、导入。之后才续作重启前
+	// 未结束的搬迁（归档服务已在上面 Recover：中断的导出已置 failed）
+	s.Threads.SetHandOver(s.Desktop)
+	s.Threads.SetWorkspaceArchives(s.WorkspaceArchives)
+	s.Threads.StartSwaps()
 	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileUse), s.Desktop.OnProfileUse)
@@ -494,6 +522,16 @@ func (s *Server) init(ctx context.Context) error {
 	// M15 4.3：issue 任务进入终态时冻结 orb；GitHub 投递的回合结束时检查完成提醒
 	s.GitHub.SetOrbs(githubOrbs{s.Orbs})
 	s.Threads.AddObserver(s.GitHub.TurnObserver())
+	// M43：控制面统一的 MCP OAuth。授权完成后撤回等它的授权卡片，并让引用该服务器的会话重连
+	s.MCPAuth = mcpauth.New(mcpauth.Config{Store: s.Store, Box: box, PublicURL: cfg.PublicURL})
+	s.Orbs.SetMCPAuth(s.MCPAuth)
+	s.Coord.SetMCPAuth(s.MCPAuth, s.ProjectHomes)
+	s.MCPAuth.OnAuthorized(func(key string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.Coord.MCPAuthorized(ctx, key)
+		s.Threads.ReconnectMCP(s.Orbs.MCPRouteUsers(key))
+	})
 	// M16：内置 Hindsight 记忆。Hindsight 的 key 用 Box 加密存库；没有总超时（网关转发的 reflect 可能很慢），
 	// 探测与转发各自用 context 限时
 	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）
@@ -562,12 +600,13 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.closers = append(s.closers, s.Repos.Close)
 	s.Work.SetRepos(s.Repos)
-	// 设置页改了运维参数 → 推给四个服务（orbs / threads / stats / repos 都已建好）
+	// 设置页改了运维参数 → 推给五个服务（orbs / threads / stats / repos / 工作区归档都已建好）
 	s.Ops.Subscribe(func(c config.Orynd) {
 		s.Orbs.SetOps(c.Idle, c.Snapshots)
 		s.Threads.SetWakeOnFocus(c.Idle.WakeOnFocus)
 		s.Stats.SetRetention(c.Stats.Retention)
 		s.Repos.SetLimits(repoLimits(c.Repos))
+		s.WorkspaceArchives.SetWorkspace(c.Workspace)
 	})
 	// GitHub push 事件 → 绑定项目的镜像后台拉取（步骤 2.6）
 	s.GitHub.SetRepoSync(s.Repos)
@@ -633,9 +672,11 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)
 	go s.GitHub.Run(runCtx)
+	go s.MCPAuth.Run(runCtx)
 	go s.SSH.Run(runCtx)
 	go s.Boxes.Run(runCtx)
 	go s.Sandboxes.Run(runCtx)
+	go s.WorkspaceArchives.Run(runCtx)
 	go s.Repos.Run(runCtx)
 	// M16：重试删除失败的 Hindsight 记忆，并在记忆启用时保证 user-preferences 存在
 	go s.Memory.RunTombstones(runCtx)
@@ -754,7 +795,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}
+	s.API.WorkspaceArchives = &api.WorkspaceArchivesDeps{Service: s.WorkspaceArchives}
 	s.API.Repos = &api.ReposDeps{Service: s.Repos}
+	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
 	if s.Portal != nil {
 		s.API.PortalShares = &api.PortalDeps{Service: s.Portal}

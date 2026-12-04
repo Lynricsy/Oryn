@@ -47,8 +47,8 @@ func (r *revocations) publish(kind, id string) {
 	}
 }
 
-// Subscribe 注册吊销回调：kind 为 "web"（id = 会话 id 哈希，与 Principal.ID 一致）或
-// "device"（id = dev_…）。回调在发布者的 goroutine 中同步执行，不得阻塞。返回取消订阅函数。
+// Subscribe 注册吊销回调：kind 为 "web"（id = 会话 id 哈希，与 Principal.ID 一致）、
+// "device"（id = dev_…）或 "token"（id = tok_…）。回调在发布者的 goroutine 中同步执行，不得阻塞。返回取消订阅函数。
 func (s *Service) Subscribe(fn func(principalKind, principalID string)) (cancel func()) {
 	return s.revocations.subscribe(fn)
 }
@@ -87,7 +87,7 @@ func (s *Service) RevokeDevice(ctx context.Context, id string) error {
 }
 
 // PrincipalValid 复核主体当前是否仍有效：设备未吊销；网页会话仍存在且未过期
-// （App 会话另要求其设备未吊销，由 GetWebSession 查询本身保证）。
+// （App 会话另要求其设备未吊销，由 GetWebSession 查询本身保证）；访问令牌存在、未吊销且未过期。
 // 供长连接（WebSocket）在登记之后复核票据签发时的主体。
 func (s *Service) PrincipalValid(ctx context.Context, p Principal) (bool, error) {
 	switch p.Kind {
@@ -109,6 +109,15 @@ func (s *Service) PrincipalValid(ctx context.Context, p Principal) (bool, error)
 			return false, err
 		}
 		return ws.ExpiresAt > time.Now().UnixMilli(), nil
+	case KindToken:
+		row, err := s.st.Q.GetAccessToken(ctx, p.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return accessTokenLive(row, time.Now()), nil
 	}
 	return false, nil
 }
@@ -142,6 +151,8 @@ func (s *Service) sweep(ctx context.Context, now time.Time) error {
 	for _, h := range expired {
 		s.revocations.publish(KindWeb, h)
 	}
-	_, err = s.st.Q.DeleteExpiredDevicePairings(ctx, ms)
-	return err
+	if _, err := s.st.Q.DeleteExpiredDevicePairings(ctx, ms); err != nil {
+		return err
+	}
+	return s.st.Q.DeleteAccessTokenAuditBefore(ctx, now.Add(-AccessTokenAuditRetention).UnixMilli())
 }

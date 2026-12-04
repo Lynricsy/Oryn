@@ -560,6 +560,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 访问令牌列表（含已吊销与已过期）
+         * @description 只接受完整网页会话（App 会话、恢复会话、设备令牌、访问令牌 → 403 `forbidden`）；全局助手也可读。永远不含哈希与明文。
+         */
+        get: operations["listAccessTokens"];
+        put?: never;
+        /**
+         * 新建访问令牌（明文只返回这一次）
+         * @description 只接受完整网页会话，且要求 5 分钟内验证过身份（否则 403 `reauth_required`）。
+         *     名称去空白后 1–64 个字符、不含控制字符；至少一个作用域；`expiresInDays` 1–365（缺省 90，不提供永不过期）；
+         *     `projectIds` 缺省 = 不限项目，给出时项目必须存在且未归档。未吊销且未过期的令牌最多 50 个，超出 → 409 `token_limit`。
+         */
+        post: operations["createAccessToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access-tokens/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 访问令牌审计（按时间倒序，保留 90 天）
+         * @description 主体要求同 `listAccessTokens`。记录签发、吊销、建线程、追加消息（成功与失败）与被拒绝的请求（每令牌每分钟最多一条）；
+         *     读操作不逐条记录。`detail` 只有摘要（长度与哈希前缀、被拒的方法与路径），从不含消息正文。
+         */
+        get: operations["listAccessTokenAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AccessTokenIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 吊销访问令牌（即时生效，之后该令牌的请求返回 401）
+         * @description 网页主体要求完整网页会话且 5 分钟内验证过身份（否则 403 `reauth_required`）；全局助手经确认卡吊销，不要求重新验证。
+         *     不存在 → 404；已吊销时幂等。
+         */
+        delete: operations["revokeAccessToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用访问令牌新建线程（作用域 `threads:write`）
+         * @description 只接受访问令牌（其它主体 → 403 `token_required`），请求体上限 256 KiB。线程一律受限：新建 orb、不用浏览器 Profile、全自动、
+         *     不可信（GitHub 只用 Agent 账号，未连接 → 409 `github_agent_required`），`message` 包进不可信数据块后作为首条消息。
+         *     `project` 可给 id 或名称（未知或已归档 → 404 `not_found`）；限定项目的令牌不在白名单里 → 403 `project_not_allowed`，
+         *     不给 → 400 `project_required`。每令牌每小时建线程数受 `access_tokens.threads_per_hour` 限制，超出 → 429 `thread_quota_exceeded`（带 `Retry-After`）。
+         */
+        post: operations["externalCreateThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读本令牌所建线程的状态（作用域 `threads.meta:read`）
+         * @description 只能读同一令牌建的线程，其它线程一律 404 `not_found`（不区分不存在与无权）。令牌另有 `threads.contents:read` 时附 `lastAssistantText`。
+         */
+        get: operations["externalGetThread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external/threads/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读本令牌所建线程的消息（作用域 `threads.contents:read`）
+         * @description 活动分支上的 user 与 assistant 消息，旧在前；工具结果不外露。读回的 user 消息是转录原文，含不可信数据块的包裹。
+         *     `cursor` 指向上一页最后一条；它已不在活动分支上时 → 409 `cursor_invalid`，从头读。本页有消息时总返回 `nextCursor`，便于轮询新消息。
+         */
+        get: operations["listExternalThreadMessages"];
+        put?: never;
+        /**
+         * 向本令牌所建线程追加消息（作用域 `threads:write`）
+         * @description 以自动化身份投递（同定时任务：不清未读、支持 `[SILENT]`），正文包进不可信数据块。线程已归档或没有 orb → 409，队列已满 → 429 `queue_full`。
+         */
+        post: operations["postExternalThreadMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -1316,6 +1458,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/workspace/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复线程已保存的工作区（M39：立即恢复，或重试失败的恢复）
+         * @description 线程所在 orb 因闲置被保存并释放后（`Thread.workspace` 存在），新建一台 orb（优先沿用归档来源的 provider 与类型）、导入工作区、
+         *     探测会话，再把来源 orb 上的全部线程（含已归档的）改绑过去。受理后后台执行，进度见返回的搬迁（`kind = restore`）与
+         *     `Thread.workspace.state`；恢复期间线程报 `provisioning`。发消息、唤醒线程同样会触发恢复，这个接口用于失败后的重试或提前恢复。
+         *     同一归档已有未结束的恢复时返回那一条，不重复发起。
+         *     线程有 orb → 409 `conflict`；没有 orb 也没有可恢复的工作区（备份已过期或被删除）→ 409 `no_orb`。
+         */
+        post: operations["restoreThreadWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/worktree/remove": {
         parameters: {
             query?: never;
@@ -1465,6 +1633,82 @@ export interface paths {
          * @description runner 的 orb（M11b）→ 409 `runner_unsupported`（runner 由用户机器上的 `orbd run --runner` 主动接入）。
          */
         post: operations["resumeOrb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 热换 orb：把这台 orb 连同其上全部线程换成另一种类型（M37；M39 起可换到另一个 provider）
+         * @description 受理后后台执行：等全部线程当前回合结束（期间新消息暂持，搬迁结束后下发）→ 拍快照 → 以新类型从快照建 orb → 探测会话 → 改绑线程；
+         *     旧 orb 冻结并保留 `swap.retain_old` 供回滚。进度见 `Orb.swap`（来源与目标两台 orb 都会推送变化）。
+         *     `provider` 与来源不同时为跨 provider 热换（M39，`kind = transfer`）：快照换成导出工作区（工作区根的整个 `.git` 与未被 `.gitignore`
+         *     忽略的文件、各线程会话、`~/orb-backup/`）→ 在目标 provider 建 orb → 导入 → 探测 → 改绑。被忽略的文件（依赖、构建产物）、
+         *     `~/workspace` 之外的家目录文件、系统软件包、运行中的进程不随迁；来源已停机时先维护唤醒（不拉起 agent）；工作区备份总量达到
+         *     `workspace.archive_max_total_gb` 时搬迁失败（`errorCode = quota_exceeded`）。
+         *     错误：特殊 orb（runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程或有非 work 线程 → 400 `swap_unsupported`；
+         *     控制面尚不支持跨 provider 热换时 `provider` 与来源不同 → 400 `swap_cross_provider`；同一 provider 且 `type` 与当前相同 → 400 `swap_same_type`；
+         *     `type` 不在目标 provider 的类型里 → 400 `invalid`；有线程的 fork 尚未完成 → 409 `swap_fork_pending`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["swapOrb"];
+        /**
+         * 取消这台 orb 上未结束的搬迁（M37）
+         * @description 只在 `stage = quiesce`（`cancellable = true`）时接受；暂持的消息按原顺序回到原 orb 下发。
+         *     已过 `quiesce` 或没有未结束的搬迁 → 409 `swap_not_cancellable`。
+         */
+        delete: operations["cancelOrbSwap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/swap/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 回滚一次已完成的热换：线程搬回保留的旧 orb（M37）
+         * @description `id` 是热换的目标 orb（即 `Orb.rollback` 存在的那台）。新建一条 `kind = rollback` 的搬迁，阶段同热换但不拍快照、唤醒保留的旧 orb；
+         *     完成后被回滚掉的 orb 立即回收。新 orb 上的磁盘改动会丢失；换完后在新 orb 上有过新回合的，探测失败（`errorCode = probe_failed`）。
+         *     没有可回滚的热换（旧 orb 已回收或保留期已过）→ 409 `swap_no_rollback`；这台 orb 已在搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["rollbackOrbSwap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace-archives/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 工作区备份（闲置回收与跨 provider 热换的归档）的用量、上限与最近的失败（M39） */
+        get: operations["getWorkspaceArchiveUsage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2769,6 +3013,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/slash-commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
+         * @description 合并两处来源，同名只列一次、先到者优先：
+         *     1. 同一项目（省略 `projectId` = 无项目的线程）最近一个工作线程的 agent 上报的 `available_commands_update`
+         *        里的非内置命令（技能、扩展、自定义 / MCP prompt、文件命令），含项目仓库里的命令；该线程 id 见 `fromThreadId`。
+         *     2. 控制面的 omp 配置：项目级配置（给了 `projectId` 时）在前、全局在后，`skills/*\/SKILL.md` → `/skill:<name>`、
+         *        `commands/*.md` → `/<文件名>`。
+         *     内置命令不列：首页只认开场模式（`/plan`、`/vibe`、`/goal`，客户端自带），其余内置命令都要在已开始的线程里用。
+         *     `projectId` 指向不存在的项目 → 404 `not_found`。
+         */
+        get: operations["listSlashCommands"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/agent-avatars": {
         parameters: {
             query?: never;
@@ -3648,6 +3918,117 @@ export interface paths {
          */
         get: operations["listAssistantMcpServerTools"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 由控制面统一做 OAuth 的 MCP 服务器及其授权状态（M43）
+         * @description 解析全局与全部项目的 `mcp.json`，取标了 OAuth 的 HTTP / SSE 服务器（`"oauth": {…}` 或 `"auth": {"type": "oauth"}`），
+         *     按规范 URL 合并成一项，并附上控制面里的凭据状态。任何字段都不含令牌或 client secret。
+         */
+        get: operations["listMcpOAuthServers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 断开一个 MCP 服务器的授权（删除令牌；授权服务器声明了吊销端点时先尽力吊销） */
+        delete: operations["disconnectMcpOAuthServer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始授权：发现授权服务器、准备客户端，返回授权地址
+         * @description 回调地址固定为 `<public_url>/api/v1/public/mcp/oauth/callback`。找不到 → 404；没配 `public_url` → 409 `public_url_required`；
+         *     没有可用的客户端（没有登记、`mcp.json` 没写 `oauth.clientId`、授权服务器也不支持动态注册）→ 409 `oauth_client_required`；
+         *     发现失败 → 502 `discovery_failed`。
+         */
+        post: operations["authorizeMcpOAuthServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/oauth/{key}/client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 登记授权用的 OAuth 客户端（只接受主人的网页会话或设备；secret 只存在控制面，不进密钥库与环境变量）
+         * @description `clientId` 为空串时清除登记，回落到 `mcp.json` 的 `oauth.clientId` 或动态注册；`clientSecret` 省略且 `clientId` 未变时保留原值；
+         *     `clientId` 变化时清空已有令牌，需要重新授权。
+         */
+        put: operations["putMcpOAuthClient"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/servers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 服务器名（1–64 个字母、数字、`_`、`-`） */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 在全局或某个项目的 `mcp.json` 里新增一个 HTTP / SSE 服务器（M43）
+         * @description 只新增，不覆盖：该层已有同名条目 → 409 `already_exists`。不接受请求头（静态鉴权头由主人在配置文件里写）。写入后与编辑配置文件一样热下发。
+         *     项目不存在 → 404；`layer: project` 缺 `projectId`、地址无效或 `clientId` / `scope` 出现在非 OAuth 条目上 → 400 `invalid_request`。
+         */
+        put: operations["putMcpServer"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6174,6 +6555,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/mcp/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MCP 服务器授权回调（M43；302 回 `/settings/mcp?authorized=<key>` 或 `?error=<code>`） */
+        get: operations["finishMcpOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/boxes": {
         parameters: {
             query?: never;
@@ -6206,6 +6604,7 @@ export interface paths {
         /**
          * agent 沙箱列表
          * @description 给了 `thread` 时返回该线程名下在用的沙箱加最近 60 分钟内结束的；省略时返回全部在用的沙箱。
+         *     只有 agent 沙箱：控制面为闲置回收建的删盘前验收沙箱（M39）不列出，但计入 `sandbox.max_total`。
          */
         get: operations["listSandboxes"];
         put?: never;
@@ -6231,7 +6630,7 @@ export interface paths {
         post?: never;
         /**
          * 销毁沙箱（原因记为 `owner`）
-         * @description 不存在 → 404 `sandbox_not_found`；已结束的沙箱直接成功。
+         * @description 不存在或是控制面的删盘前验收沙箱（M39）→ 404 `sandbox_not_found`；已结束的沙箱直接成功。
          */
         delete: operations["deleteSandbox"];
         options?: never;
@@ -7296,6 +7695,8 @@ export interface components {
         ProviderId: string;
         /** @description `dev_<ulid>` */
         DeviceId: string;
+        /** @description `tok_<ulid>` */
+        AccessTokenId: string;
         /** @description `job_<ulid>` */
         JobId: string;
         /**
@@ -7372,6 +7773,16 @@ export interface components {
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
              *     `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
+             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+             *     `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，控制面尚不支持跨 provider 热换时目标 provider 与来源不同）、`swap_same_type`（400）、
+             *     `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
+             *     M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
+             *     `token_required`（403，对外线程接口只接受访问令牌）、`token_limit`（409，有效的访问令牌已达 50 个）、`token_not_allowed`（403，portal 主机上带了访问令牌）、
+             *     `project_not_allowed`（403，项目不在令牌的白名单里）、`project_required`（400，限定项目的令牌建线程时没给项目）、
+             *     `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
+             *     `rate_limited`（429）与 `github_agent_required`（409）同上。
+             *     M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
+             *     不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
              */
             code: string;
             message: string;
@@ -7382,7 +7793,7 @@ export interface components {
         };
         /**
          * @description 线程状态（全端统一，自上而下取首个成立）：
-         *     `provisioning` orb 未到 ready 且 agent 从未 ready；
+         *     `provisioning` orb 未到 ready 且 agent 从未 ready，或线程的工作区正在恢复（M39，`Thread.workspace.state = restoring`）；
          *     `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
          *     `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
          *     `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
@@ -7611,6 +8022,129 @@ export interface components {
             deviceToken: string;
             device: components["schemas"]["Device"];
         };
+        /**
+         * @description `threads:write` 建线程与追加消息；`threads.meta:read` 读线程状态；`threads.contents:read` 读消息内容
+         * @enum {string}
+         */
+        AccessTokenScope: "threads:write" | "threads.meta:read" | "threads.contents:read";
+        AccessToken: {
+            id: components["schemas"]["AccessTokenId"];
+            name: string;
+            /** @description 明文末 4 位，显示为 `oat_…<hint>` */
+            hint: string;
+            scopes: components["schemas"]["AccessTokenScope"][];
+            /** @description 为真时只能用于 `projectIds` 里的项目；`projectIds` 为空（项目全被删除）时不能用于任何项目，也不能建无项目线程 */
+            projectScoped: boolean;
+            /** @description 限定的项目（项目被删除后从这里消失）；只在 `projectScoped` 为真时给出 */
+            projectIds?: components["schemas"]["ProjectId"][];
+            createdAt: components["schemas"]["TimestampMs"];
+            expiresAt: components["schemas"]["TimestampMs"];
+            lastUsedAt?: components["schemas"]["TimestampMs"];
+            revokedAt?: components["schemas"]["TimestampMs"];
+        };
+        AccessTokenList: {
+            tokens: components["schemas"]["AccessToken"][];
+        };
+        AccessTokenCreate: {
+            name: string;
+            scopes: components["schemas"]["AccessTokenScope"][];
+            /** @description 限定到这些项目；缺省 = 不限项目 */
+            projectIds?: components["schemas"]["ProjectId"][];
+            /** @default 90 */
+            expiresInDays: number;
+        };
+        AccessTokenCreated: {
+            token: components["schemas"]["AccessToken"];
+            /** @description `oat_…`，只返回这一次 */
+            secret: string;
+        };
+        AccessTokenAuditEntry: {
+            /** Format: int64 */
+            id: number;
+            at: components["schemas"]["TimestampMs"];
+            tokenId: string;
+            /** @description 记录时的令牌名称快照 */
+            tokenName: string;
+            /** @enum {string} */
+            action: "token_created" | "token_revoked" | "create_thread" | "send_message" | "denied";
+            threadId?: string;
+            projectId?: string;
+            ip: string;
+            /** @description HTTP 状态 */
+            status: number;
+            /** @description 错误码；成功时缺省 */
+            code?: string;
+            /** @description 摘要（如 `len=<字节> sha256=<前 12 位>`、被拒的方法与路径），从不含消息正文 */
+            detail: string;
+            ok: boolean;
+        };
+        AccessTokenAuditList: {
+            entries: components["schemas"]["AccessTokenAuditEntry"][];
+            /**
+             * Format: int64
+             * @description 还有更早的记录时给出，作为下一页的 `before`
+             */
+            nextBefore?: number;
+        };
+        ExternalCreateThreadRequest: {
+            /** @description 首条消息，1–65536 字节的合法 UTF-8；包进不可信数据块后发给 agent */
+            message: string;
+            /** @description 项目 id 或名称；缺省 = 无项目线程（限定项目的令牌必须给） */
+            project?: string;
+            title?: string;
+            labels?: string[];
+            model?: components["schemas"]["ModelRef"];
+        };
+        ExternalThread: {
+            id: components["schemas"]["ThreadId"];
+            /** @description 线程在网页上的地址 */
+            url: string;
+            title: string;
+            labels: string[];
+            projectId?: components["schemas"]["ProjectId"];
+            archived: boolean;
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            state: components["schemas"]["ThreadState"];
+            /**
+             * @description 面向调用方的状态：`starting` orb 准备中；`working` 在处理（含消息已排队、orb 唤醒中）；`waiting_for_owner` 在等主人回答；
+             *     `completed` 本轮已结束；`error` 出错。
+             * @enum {string}
+             */
+            status: "starting" | "working" | "waiting_for_owner" | "completed" | "error";
+            /** @description 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`） */
+            settled: boolean;
+            /** @description 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
+            lastAssistantText?: string;
+        };
+        ExternalMessage: {
+            /** @description 转录条目 id */
+            id: string;
+            /** @enum {string} */
+            role: "user" | "assistant";
+            /** @description 文本块原样，工具调用写成 `<tool 名 参数>`，图片写成 `<image>`；单条 ≤32000 字符 */
+            text: string;
+            createdAt?: components["schemas"]["TimestampMs"];
+            /** @description 为真表示 `text` 被截断 */
+            truncated?: boolean;
+        };
+        ExternalMessagePage: {
+            messages: components["schemas"]["ExternalMessage"][];
+            /** @description 下一页的 `cursor`；本页有消息时总给出 */
+            nextCursor?: string;
+            hasMore: boolean;
+        };
+        ExternalPostMessageRequest: {
+            /** @description 1–65536 字节的合法 UTF-8；包进不可信数据块后投递 */
+            message: string;
+            /** @description 为真且 agent 正在工作时作为插话投递 */
+            steer?: boolean;
+        };
+        ExternalMessageAccepted: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 恒为 true */
+            queued: boolean;
+        };
         Project: {
             id: components["schemas"]["ProjectId"];
             name: string;
@@ -7649,6 +8183,24 @@ export interface components {
             cloneUrl?: string;
             /** @description 推送后 Webhook（M24）；仅托管项目且已设置时出现；从不返回签名密钥 */
             webhook?: components["schemas"]["ProjectWebhook"];
+            /**
+             * @description 不可信线程（访问令牌、webhook 建的线程及其子线程，M38）在本项目里可用的主人凭据；空数组（缺省）= 什么都不给。
+             *     只列名字，从不含值
+             */
+            untrustedCredentials: components["schemas"]["UntrustedCredential"][];
+        };
+        /**
+         * @description `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
+         *     `git_host`：git 主机令牌（name = 主机，可带端口，全局与项目的都算）；`proxy_secret`：proxy 模式密钥（name = 全局密钥名）；
+         *     `mcp`：全局 mcp.json 里的 MCP 服务器（name = 服务器名）；`memory`：主人的记忆（name 为空串）
+         * @enum {string}
+         */
+        UntrustedCredentialKind: "env" | "project_env" | "git_host" | "proxy_secret" | "mcp" | "memory";
+        /** @description 项目允许不可信线程使用的一项主人凭据（M38） */
+        UntrustedCredential: {
+            kind: components["schemas"]["UntrustedCredentialKind"];
+            /** @description 见 UntrustedCredentialKind；`memory` 恒为空串，其余不能为空、不含控制字符 */
+            name: string;
         };
         /** @description 托管仓库的推送后 Webhook（M24 阶段 ③）：每次推送成功后异步 POST 一次 JSON，不重试 */
         ProjectWebhook: {
@@ -7729,6 +8281,12 @@ export interface components {
             githubListen?: components["schemas"]["GitHubListen"];
             /** @description 推送 / 开 PR 门禁（M15） */
             githubGates?: components["schemas"]["GitHubGates"];
+            /**
+             * @description 整体替换不可信线程可用的主人凭据（M38）；空数组 = 什么都不给。只接受完整网页会话（设备令牌、App 会话与恢复会话
+             *     → 403 `forbidden`）或全局助手的确认卡。种类不认识、名字为空或含控制字符 → 400 `invalid_request`。改动对已有的
+             *     不可信 orb 的出站代理立即生效；setup 下发的环境变量与 git 主机在下一次 setup / resume 时生效
+             */
+            untrustedCredentials?: components["schemas"]["UntrustedCredential"][];
         };
         /**
          * @description `building` 正在提交镜像；`ready` 可被新 orb 使用（同键至多一个）；`retired` 已退役、等待回收器删除镜像
@@ -8284,7 +8842,7 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             readyAt?: components["schemas"]["TimestampMs"];
             destroyedAt?: components["schemas"]["TimestampMs"];
-            /** @description `agent` `owner` `idle` `ttl` `max_lifetime` `thread_archived` `thread_deleted` `owner_orb_gone` `lost` `create_failed` `create_timeout` */
+            /** @description `agent` `owner` `idle` `ttl` `max_lifetime` `thread_archived` `thread_deleted` `owner_orb_gone` `lost` `create_failed` `create_timeout` `restore_check_done`（M39：控制面的恢复验收沙箱用完销毁） */
             destroyReason?: string;
             /** @description 创建失败的原因 */
             error?: string;
@@ -8539,6 +9097,174 @@ export interface components {
             bytes: number;
             /** @description 跳过的条目数（指向目标根之外的符号链接、硬链接与其他类型） */
             skipped: number;
+        };
+        /**
+         * @description `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
+         * @enum {string}
+         */
+        WorkspaceArchiveMode: "git" | "plain";
+        /**
+         * @description 工作区根（相对 `$HOME`）
+         * @enum {string}
+         */
+        WorkspaceArchiveRoot: "workspace/repo" | "workspace";
+        /** @description `git for-each-ref --format='%(refname) %(objectname)'` 的一行 */
+        WorkspaceRef: {
+            name: string;
+            oid: string;
+        };
+        /** @enum {string} */
+        WorkspaceTreeEntryType: "file" | "symlink";
+        /** @description 字节级清单的一项（M39 已定决策 6 补充）；目录不计 */
+        WorkspaceTreeEntry: {
+            /** @description 相对工作区根的路径（`/` 分隔） */
+            path: string;
+            type: components["schemas"]["WorkspaceTreeEntryType"];
+            /** @description 权限位（`file` 为 `0..0777`，`symlink` 恒为 0） */
+            mode: number;
+            /**
+             * Format: int64
+             * @description `file` 的字节数；`symlink` 为链接目标的字节数
+             */
+            size: number;
+            /** @description `file` 内容的 sha256（hex） */
+            sha256?: string;
+            /** @description `symlink` 的链接目标（原样） */
+            target?: string;
+        };
+        /**
+         * @description M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
+         *     git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
+         *     `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
+         *     清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
+         */
+        WorkspaceInspect: {
+            mode: components["schemas"]["WorkspaceArchiveMode"];
+            root: components["schemas"]["WorkspaceArchiveRoot"];
+            /** @description `symbolic-ref -q HEAD` 有值记 `ref:<名>`，否则 `sha:<rev-parse HEAD>`；`plain` 为空串 */
+            head: string;
+            /** @description `for-each-ref` 的全部引用（含 `refs/stash`、tag、远端跟踪分支），按引用名排序；`plain` 为空 */
+            refs: components["schemas"]["WorkspaceRef"][];
+            /** @description 暂存区树：在索引副本上 `write-tree --missing-ok`（新对象写进临时对象目录，源仓库不变）；`plain` 为空串 */
+            indexTree: string;
+            /** @description `status --porcelain=v2 -z --branch --untracked-files=all` 输出的 sha256；`plain` 为空串 */
+            status: string;
+            /** @description `.git/shallow` 内容的 sha256；不存在或 `plain` 为空串 */
+            shallow: string;
+            /** @description 线程 id → 会话目录（`~/.oryn/threads/<id>`，含子 agent 产物子目录）的清单摘要 */
+            threads: {
+                [key: string]: string;
+            };
+            /** @description `~/orb-backup/` 的清单摘要；目录不存在为空串 */
+            backup: string;
+            /**
+             * @description 工作区根的清单摘要。`git`：`.git/` 下全部文件与 `ls-files --cached --others --exclude-standard` 列出且存在的文件
+             *     （检出的子模块与嵌套仓库递归同一规则，含它们的 `.git`）；`plain`：`~/workspace` 下全部普通文件与符号链接。目录不计。
+             */
+            tree: string;
+            /** @description `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径 */
+            treeEntries?: components["schemas"]["WorkspaceTreeEntry"][];
+        };
+        /**
+         * @description M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
+         *     同一份（去掉 `treeEntries`）以 base64 JSON 放在 HTTP trailer `X-Oryn-Archive-Manifest`。
+         *     `inspect` 与打包同一遍计算，描述的正是归档内容。
+         */
+        WorkspaceArchiveManifest: {
+            /** @description 格式版本，当前为 1 */
+            version: number;
+            root: components["schemas"]["WorkspaceArchiveRoot"];
+            mode: components["schemas"]["WorkspaceArchiveMode"];
+            threads: components["schemas"]["ThreadId"][];
+            inspect: components["schemas"]["WorkspaceInspect"];
+        };
+        /** @description M39：orbd `PUT /workspace/import` 的结果 */
+        WorkspaceImportResult: {
+            /** @description 写入的普通文件数 */
+            files: number;
+            /**
+             * Format: int64
+             * @description 写入的普通文件字节数
+             */
+            bytes: number;
+            /** @description 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice） */
+            setupInputsChanged: boolean;
+        };
+        /** @description `wsa_<ulid>`（M39 工作区归档） */
+        WorkspaceArchiveId: string;
+        /**
+         * @description `reclaim` = 闲置回收的离盘保存；`transfer` = 跨 provider 热换的中转
+         * @enum {string}
+         */
+        WorkspaceArchivePurpose: "reclaim" | "transfer";
+        /**
+         * @description `saved` 已保存、等待恢复；`restoring` 正在恢复；`restore_failed` 上一次恢复失败（归档仍在，可重试）
+         * @enum {string}
+         */
+        ThreadWorkspaceState: "saved" | "restoring" | "restore_failed";
+        /**
+         * @description M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
+         *     同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+         */
+        ThreadWorkspace: {
+            state: components["schemas"]["ThreadWorkspaceState"];
+            archiveId: components["schemas"]["WorkspaceArchiveId"];
+            /** @description 保存完成（原 orb 被释放）的时刻 */
+            savedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: int64
+             * @description 备份占用的字节数（加密后，计入 `workspace.archive_max_total_gb`）
+             */
+            sizeBytes: number;
+            /** @description `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删） */
+            expiresAt?: components["schemas"]["TimestampMs"];
+            /**
+             * @description `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
+             *     `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
+             *     线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
+             *     记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+             */
+            errorCode?: string;
+            /** @description 失败详情 */
+            error?: string;
+        };
+        /** @description 一次失败或被跳过的工作区保存（M39） */
+        WorkspaceArchiveFailure: {
+            /** @description 来源 orb */
+            orbId: components["schemas"]["OrbId"];
+            /** @description 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略 */
+            archiveId?: components["schemas"]["WorkspaceArchiveId"];
+            purpose: components["schemas"]["WorkspaceArchivePurpose"];
+            /**
+             * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+             *     `export_failed`、`export_interrupted`（导出时控制面重启）、`verify_failed`（验收沙箱里恢复出的工作区与源端不一致，
+             *     `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）、
+             *     `orbd_outdated`（维护唤醒后发现这台 orb 的 orbd 太旧、不支持工作区归档；之后不再回收它，直到它的 orbd 换成新版）；客户端应容忍未知值
+             */
+            errorCode: string;
+            /** @description 失败详情 */
+            error?: string;
+            /** @description 失败或跳过的时刻 */
+            at: components["schemas"]["TimestampMs"];
+        };
+        /** @description M39：工作区备份的用量（服务器设置页「工作区回收」一组下方显示） */
+        WorkspaceArchiveUsage: {
+            /** @description 计入上限的归档数（导出中、验收中与已就绪的） */
+            count: number;
+            /**
+             * Format: int64
+             * @description 这些归档加密后的字节数之和
+             */
+            totalBytes: number;
+            /**
+             * Format: int64
+             * @description 总量上限（`workspace.archive_max_total_gb` 换算的字节数）；0 = 不限
+             */
+            limitBytes: number;
+            /** @description 已到回收时刻、等待回收的 orb 数（已停机且符合回收条件，不含 orbd 不支持工作区归档的）；`workspace.reclaim_after = 0` 时为 0 */
+            reclaimable: number;
+            /** @description 最近的失败与跳过，新的在前，至多 10 条 */
+            lastFailures: components["schemas"]["WorkspaceArchiveFailure"][];
         };
         OrbBoxAppState: {
             name: string;
@@ -8892,6 +9618,20 @@ export interface components {
             description?: string;
             avatarIcon?: string;
             avatarImage?: string;
+        };
+        SlashCommandInfo: {
+            /** @description 命令名（不含 `/`），如 `skill:review`、`deploy` */
+            name: string;
+            description?: string;
+            /** @description 参数提示（命令名后的灰字） */
+            hint?: string;
+            /** @description 同 omp 的 `AvailableSlashCommandSource`：`skill` / `extension` / `custom` / `mcp_prompt` / `file` */
+            source: string;
+        };
+        SlashCommandList: {
+            commands: components["schemas"]["SlashCommandInfo"][];
+            /** @description 第一处来源取自的线程；没有记录时省略 */
+            fromThreadId?: components["schemas"]["ThreadId"];
         };
         AgentAvatarList: {
             /** @description 先内置（固定顺序），再自定义（按名字），最后遗留项（按名字） */
@@ -9915,10 +10655,10 @@ export interface components {
             orbType?: string;
         };
         /**
-         * @description `usable: false` 的原因：`stdio` 本地进程型；`oauth` 需要 OAuth；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
+         * @description `usable: false` 的原因：`stdio` 本地进程型；`command_header` 头由命令生成；`unresolved_env` 头引用了不存在的环境变量；`invalid_url` 地址无效
          * @enum {string}
          */
-        AssistantMcpServerReason: "stdio" | "oauth" | "command_header" | "unresolved_env" | "invalid_url";
+        AssistantMcpServerReason: "stdio" | "command_header" | "unresolved_env" | "invalid_url";
         AssistantMcpServer: {
             name: string;
             /** @enum {string} */
@@ -9930,6 +10670,14 @@ export interface components {
             reason?: components["schemas"]["AssistantMcpServerReason"];
             /** @description 不在助手设置的禁用表里 */
             enabled: boolean;
+            /**
+             * @description 鉴权方式（M43）：`none` 静态头或无鉴权；`oauth` 由控制面统一做 OAuth（令牌由出站代理注入）
+             * @enum {string}
+             */
+            auth?: "none" | "oauth";
+            authStatus?: components["schemas"]["McpOAuthStatus"];
+            /** @description `auth: oauth` 时的路由键（`listMcpOAuthServers` 的 `key`） */
+            oauthKey?: string;
         };
         AssistantMcpServerList: {
             servers: components["schemas"]["AssistantMcpServer"][];
@@ -10144,6 +10892,90 @@ export interface components {
             since: components["schemas"]["TimestampMs"];
             totals: components["schemas"]["AssistantGateStatCounts"];
             days: components["schemas"]["AssistantGateStatDay"][];
+        };
+        /**
+         * @description 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
+         * @enum {string}
+         */
+        McpOAuthStatus: "unauthorized" | "ok" | "reauth";
+        /** @description 引用某个 OAuth 服务器的 `mcp.json` 条目 */
+        McpServerRef: {
+            /** @enum {string} */
+            layer: "global" | "project";
+            projectId?: string;
+            name: string;
+        };
+        /** @description 授权用的 OAuth 客户端（不回传 secret） */
+        McpOAuthClient: {
+            /**
+             * @description `owner` 主人在设置页登记；`config` 来自 `mcp.json` 的 `oauth.clientId`；`dcr` 动态注册
+             * @enum {string}
+             */
+            source: "owner" | "config" | "dcr";
+            clientId: string;
+            hasSecret: boolean;
+        };
+        /** @description 一个由控制面统一做 OAuth 的 MCP 服务器（按规范 URL 合并全局与各项目的引用，M43） */
+        McpOAuthServer: {
+            /** @description 路由键（`o` + 规范 URL 的 sha256 前 16 位十六进制） */
+            key: string;
+            /** @description 规范化后的服务器 URL */
+            serverUrl: string;
+            refs: components["schemas"]["McpServerRef"][];
+            status: components["schemas"]["McpOAuthStatus"];
+            /** @description 实际授予的 scope（空格分隔） */
+            scope?: string;
+            /**
+             * Format: int64
+             * @description access token 的过期时间（毫秒）
+             */
+            expiresAt?: number;
+            issuer?: string;
+            /** Format: int64 */
+            connectedAt?: number;
+            lastError?: string;
+            client?: components["schemas"]["McpOAuthClient"];
+            /** @description 某个引用条目在 `mcp.json` 里写了 `oauth.clientSecret`（不会生效，须经 `putMcpOAuthClient` 登记） */
+            clientSecretIgnored: boolean;
+        };
+        McpOAuthServerList: {
+            servers: components["schemas"]["McpOAuthServer"][];
+        };
+        McpOAuthAuthorizeResult: {
+            /** @description 授权服务器的授权地址（在浏览器里打开） */
+            authorizeUrl: string;
+        };
+        McpOAuthClientInput: {
+            /** @description 空串 = 清除主人登记的客户端 */
+            clientId: string;
+            /** @description 省略且 `clientId` 未变 = 保留原值 */
+            clientSecret?: string;
+        };
+        McpServerInput: {
+            /** @enum {string} */
+            layer: "global" | "project";
+            /** @description `layer: project` 时必填 */
+            projectId?: string;
+            url: string;
+            /**
+             * @description 缺省 `http`
+             * @enum {string}
+             */
+            transport?: "http" | "sse";
+            /** @description 标记为由控制面统一做 OAuth */
+            oauth?: boolean;
+            /** @description 写进 `oauth.clientId`（只在 `oauth: true` 时允许） */
+            clientId?: string;
+            /** @description 写进 `oauth.scope`（只在 `oauth: true` 时允许） */
+            scope?: string;
+        };
+        McpServerWriteResult: {
+            /** @enum {string} */
+            layer: "global" | "project";
+            projectId?: string;
+            name: string;
+            /** @description `oauth: true` 时的路由键 */
+            key?: string;
         };
         /** @description 全局助手后台研究的设置（M26） */
         ResearchSettings: {
@@ -10666,6 +11498,17 @@ export interface components {
              *     退出计划模式时切到它。与 `model` 同时给出时以 role 为准（`model` 只决定 agent 启动时的初始模型）。
              */
             role?: string;
+            /**
+             * @description 新线程以该模式开场（排在 `oryn_select_model` 之后，该 role 成为退出模式时的基线）：
+             *     `plan` / `vibe` 在首条提示词之前先发 `set_plan_mode` / `set_vibe_mode{enabled:true}`，Core 确认开启（`enabled: true`）
+             *     后才发首条提示词；`goal` 不发 prompt，发 `set_goal{objective: prompt}`，由 Core 把目标作为第一轮提交；`loop` 不发
+             *     prompt，发 `set_loop_mode{enabled:true, args: prompt}`（`prompt` 是 `/loop` 的参数原文：次数 / 时长、任务；Core 的 RPC 循环
+             *     不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`），由 Core 解析并把任务作为第一轮提交。`goal` / `loop` 须有非空 `prompt`，不能带 `images` /
+             *     `attachments`，否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
+             *     网页首页输入 `/plan|/vibe|/goal|/loop <任务>` 时设置。
+             * @enum {string}
+             */
+            startMode?: "plan" | "vibe" | "goal" | "loop";
             title?: string;
             labels?: string[];
             /** @description 已上传附件的 id（`POST attachments`）；建线程时绑定到新线程并投递到 orb（`$HOME/.oryn/attachments/<threadId>/<id>/<name>`）。`prompt`、`images`、`attachments` 至少其一非空 */
@@ -10723,7 +11566,7 @@ export interface components {
         Thread: {
             id: components["schemas"]["ThreadId"];
             projectId?: components["schemas"]["ProjectId"];
-            /** @description 所在 orb；orb 被删除后省略（只读浏览） */
+            /** @description 所在 orb；orb 被删除后省略（只读浏览；有 `workspace` 时发消息即恢复工作区） */
             orbId?: components["schemas"]["OrbId"];
             title: string;
             /** @enum {string} */
@@ -10787,6 +11630,8 @@ export interface components {
             main?: boolean;
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
+            /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
+            readonly workspace?: components["schemas"]["ThreadWorkspace"];
         };
         /**
          * @description 线程工作是否只存在于它的 orb 里。orb 只上报本地事实（HEAD、未提交文件、相对基线的提交），是否已推送由控制面
@@ -10818,6 +11663,7 @@ export interface components {
          *     - `orb_failed`：所在 orb 进入 `failed`，reason 为导致失败的原因；
          *     - `agent_failed`：orb 未失败，但 agent 在 orb 里没能启动，reason 为 orbd 返回的 ctl 错误 `code: message`
          *       （例如 runner 拒绝不在其服务目录内的 cwd：`dir_not_served: …`）；只在控制面内存中维护。
+         *       工作区恢复（M39）失败时也是 `agent_failed`，reason 以 `restore_failed:` 开头（详情另见 `Thread.workspace`）。
          */
         ThreadError: {
             /** @enum {string} */
@@ -10995,7 +11841,7 @@ export interface components {
             coordinator?: boolean;
             /** @description 预热池状态（M11a）；不是池 orb 时省略 */
             pool?: components["schemas"]["OrbPoolState"];
-            /** @description `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照 */
+            /** @description `snapshotOf` 非空时给出：`project` = 项目快照，`fork` = 连环境 fork 的快照，`swap` = 热换（M37）的快照 */
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             /** @description 该 orb 的类型声明了 `docker` 特性（M11a，orb 内可用 Docker） */
             nestedDocker?: boolean;
@@ -11016,6 +11862,86 @@ export interface components {
             box?: boolean;
             /** @description M30：agent 沙箱（由创建它的线程管理）；为 false 时省略 */
             sandbox?: boolean;
+            /**
+             * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
+             *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
+             */
+            swap?: components["schemas"]["OrbSwap"];
+            /** @description M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略 */
+            rollback?: components["schemas"]["OrbRollback"];
+            /**
+             * @description M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
+             *     orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
+             *     （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪、正在搬迁，
+             *     或最近一次连上时 orbd 不支持工作区归档（旧镜像建的 orb）时省略
+             */
+            reclaimAt?: components["schemas"]["TimestampMs"];
+            /** @description M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略 */
+            reclaimNoticeAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description `swp_<ulid>`（M37 orb 搬迁） */
+        SwapOpId: string;
+        /**
+         * @description 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
+         *     `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
+         * @enum {string}
+         */
+        OrbSwapKind: "snapshot" | "rollback" | "transfer" | "restore";
+        /**
+         * @description 搬迁阶段：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）或 `export` 导出工作区
+         *     （`transfer`）→ `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `import` 导入工作区（`transfer`、`restore`）→
+         *     `probe` 在目标 orb 上验证会话 → `rebind` 改绑线程；终态 `done`、`failed`、`cancelled`。
+         *     各种类的阶段：`snapshot` 为 quiesce → snapshot → create_orb → probe → rebind；`rollback` 为 quiesce → create_orb → probe → rebind；
+         *     `transfer` 为 quiesce → export → create_orb → import → probe → rebind；`restore` 为 create_orb → import → probe → rebind。客户端应容忍未知值。
+         * @enum {string}
+         */
+        OrbSwapStage: "quiesce" | "snapshot" | "export" | "create_orb" | "import" | "probe" | "rebind" | "done" | "failed" | "cancelled";
+        OrbSwapRequest: {
+            /** @description 目标 orb 类型（目标 provider 的 `orbTypes` 之一；同一 provider 时须不同于当前类型） */
+            type: string;
+            /** @description 目标 provider；省略 = 来源的 provider。与来源不同时为跨 provider 热换（M39，`kind = transfer`） */
+            provider?: components["schemas"]["ProviderId"];
+        };
+        /** @description 一次 orb 搬迁（M37 热换 / 回滚；M39 增加跨 provider 与恢复） */
+        OrbSwap: {
+            id: components["schemas"]["SwapOpId"];
+            kind: components["schemas"]["OrbSwapKind"];
+            stage: components["schemas"]["OrbSwapStage"];
+            /** @description 被换下的 orb（`rollback` 为被回滚掉的那台；`restore` 为备份的来源 orb，已删除） */
+            fromOrbId: components["schemas"]["OrbId"];
+            /** @description 目标 orb；`snapshot`、`transfer`、`restore` 在 `create_orb` 阶段建出之前省略 */
+            toOrbId?: components["schemas"]["OrbId"];
+            targetProvider: components["schemas"]["ProviderId"];
+            /** @description 目标 orb 类型 */
+            targetType: string;
+            /** @description 受理时这台 orb 上的线程（含已归档的），即一起搬迁的线程 */
+            threadIds: components["schemas"]["ThreadId"][];
+            /** @description 当前可以取消（`stage = quiesce`；`restore` 没有这个阶段，恒为 false） */
+            cancellable: boolean;
+            /** @description M39：`transfer` 为本次导出的中转归档（`export` 阶段完成后给出），`restore` 为被恢复的备份；其它种类省略 */
+            archiveId?: components["schemas"]["WorkspaceArchiveId"];
+            /**
+             * @description `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
+             *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
+             *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
+             *     M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+             *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
+             */
+            errorCode?: string;
+            /** @description 失败详情 */
+            error?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            finishedAt?: components["schemas"]["TimestampMs"];
+            /** @description `stage = done` 时旧 orb 保留到此刻（供回滚）；不保留时省略 */
+            retainUntil?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 可回滚的已完成热换（M37） */
+        OrbRollback: {
+            /** @description 保留的旧 orb */
+            fromOrbId: components["schemas"]["OrbId"];
+            /** @description 保留期截止；之后旧 orb 被回收、不能再回滚 */
+            until: components["schemas"]["TimestampMs"];
         };
         /**
          * @description `orb` = provider 创建的 orb；`runner` = runner 的常驻 orb（M11b）
@@ -11062,8 +11988,11 @@ export interface components {
          * @enum {string}
          */
         OrbPoolState: "warming" | "idle" | "claimed" | "prebuild";
-        /** @enum {string} */
-        OrbSnapshotKind: "project" | "fork";
+        /**
+         * @description `project` = 项目快照；`fork` = 连环境 fork 的快照；`swap` = 热换（M37）的快照
+         * @enum {string}
+         */
+        OrbSnapshotKind: "project" | "fork" | "swap";
         OrbSetupRunList: {
             runs: components["schemas"]["OrbSetupRun"][];
         };
@@ -12346,6 +13275,26 @@ export interface components {
                 /** @description 单个快照上限；0 = min(10, maxTotalGb) */
                 maxSnapshotGb: number;
             };
+            /** @description 工作区回收与备份归档（M39） */
+            workspace: {
+                /**
+                 * Format: int64
+                 * @description orb 无活动多久后保存工作区并释放；0 = 永不回收
+                 */
+                reclaimAfterMs: number;
+                /**
+                 * Format: int64
+                 * @description 到期前多久在线程里提示；0 = 不提示；reclaimAfterMs 非 0 时须小于它
+                 */
+                reclaimNoticeMs: number;
+                /**
+                 * Format: int64
+                 * @description 释放后备份保留多久；0 = 跟随线程（引用它的线程全部删除后才删）
+                 */
+                archiveRetentionMs: number;
+                /** @description 备份总量上限；0 = 不限；达到上限时不回收、保留原 orb */
+                archiveMaxTotalGb: number;
+            };
         };
         /** @description 与 OpsSettings 同形；字段全部可选，null = 删除覆盖 */
         OpsSettingsPatch: {
@@ -12374,6 +13323,15 @@ export interface components {
             snapshots?: {
                 maxTotalGb?: number | null;
                 maxSnapshotGb?: number | null;
+            };
+            workspace?: {
+                /** Format: int64 */
+                reclaimAfterMs?: number | null;
+                /** Format: int64 */
+                reclaimNoticeMs?: number | null;
+                /** Format: int64 */
+                archiveRetentionMs?: number | null;
+                archiveMaxTotalGb?: number | null;
             };
         };
         OpsSettingsState: {
@@ -13099,8 +14057,9 @@ export interface components {
              */
             transcriptRev?: number;
             /**
-             * @description 只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-             *     更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+             * @description 只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+             *     更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+             *     并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
              */
             tail?: number;
         };
@@ -13276,7 +14235,8 @@ export interface components {
             leafEntryId?: string;
             /**
              * Format: int64
-             * @description 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写
+             * @description 本条消息覆盖到的最大 seq（可续传游标：≤ 它的条目都已送达）；分批时每批各自填写。订阅补发区间非空时总以一条
+             *     `lastSeq` 等于快照 `lastSeq` 的消息收尾，区间里的条目都已删除时这条的 `entries` 为空数组
              */
             lastSeq: number;
         };
@@ -13370,6 +14330,10 @@ export interface components {
              * @enum {string}
              */
             type: "error";
+            /**
+             * @description 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
+             *     线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
+             */
             code: string;
             message: string;
             threadId?: components["schemas"]["ThreadId"];
@@ -15109,6 +16073,7 @@ export interface components {
     };
     parameters: {
         DeviceIdPath: components["schemas"]["DeviceId"];
+        AccessTokenIdPath: components["schemas"]["AccessTokenId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
         ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
         ProviderIdPath: components["schemas"]["ProviderId"];
@@ -15967,6 +16932,202 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAccessTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按创建时间倒序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessTokenCreate"];
+            };
+        };
+        responses: {
+            /** @description 已创建；`secret` 只在这里出现一次 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAccessTokenAudit: {
+        parameters: {
+            query?: {
+                /** @description 只看这个令牌 */
+                token?: components["schemas"]["AccessTokenId"];
+                /** @description 只返回 id 小于该值的记录（分页游标） */
+                before?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 审计记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenAuditList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AccessTokenIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已吊销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    externalCreateThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalCreateThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalThread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    externalGetThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 线程状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalThread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listExternalThreadMessages: {
+        parameters: {
+            query?: {
+                /** @description 上一页的 `nextCursor`；缺省从头读 */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 一页消息 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalMessagePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postExternalThreadMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalPostMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description 已接受（排队或已投递） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalMessageAccepted"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -17262,6 +18423,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    restoreThreadWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理（`kind = restore`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     removeThreadWorktree: {
         parameters: {
             query?: never;
@@ -17480,6 +18664,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Orb"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    swapOrb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbSwapRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理（`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelOrbSwap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消（`stage = cancelled`） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rollbackOrbSwap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理（`kind = rollback`、`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkspaceArchiveUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceArchiveUsage"];
                 };
             };
             default: components["responses"]["Error"];
@@ -19343,6 +20621,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listSlashCommands: {
+        parameters: {
+            query?: {
+                projectId?: components["schemas"]["ProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 命令列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlashCommandList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listAgentAvatars: {
         parameters: {
             query?: never;
@@ -20827,6 +22128,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantMcpToolList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMcpOAuthServers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按 serverUrl 排序 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthServerList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    disconnectMcpOAuthServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已断开 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    authorizeMcpOAuthServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 授权地址 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthAuthorizeResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMcpOAuthClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpOAuthClientInput"];
+            };
+        };
+        responses: {
+            /** @description 更新后的服务器 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMcpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 服务器名（1–64 个字母、数字、`_`、`-`） */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpServerInput"];
+            };
+        };
+        responses: {
+            /** @description 已写入 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerWriteResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -24887,6 +26308,30 @@ export interface operations {
         };
     };
     finishGitHubOAuth: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 回到设置页 */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishMcpOAuth: {
         parameters: {
             query?: {
                 code?: string;

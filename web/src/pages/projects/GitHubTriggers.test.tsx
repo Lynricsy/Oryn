@@ -31,6 +31,7 @@ const PROJECT: Project = {
 	shallowClone: false,
 	snapshots: true,
 	warmOrbs: 0,
+	untrustedCredentials: [],
 	createdAt: 1,
 	updatedAt: 1,
 	github: {

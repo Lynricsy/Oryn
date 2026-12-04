@@ -10,12 +10,15 @@
 
 | 术语 | 定义 | 详见 |
 |---|---|---|
+| 不可信线程 | 由外部输入驱动的全自动线程（访问令牌建的线程、入站 Webhook 运行、GitHub「任何人」档与外部 PR 评审）及其子线程：只新建环境、不用浏览器 Profile、GitHub 只用 Agent 账号，环境默认拿不到你的任何凭据 | [协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md) |
 | 出站代理 | 控制面上的代理：环境里的模型与 Git 请求经它发出，由它按上游主机注入真实的 API Key 与令牌，并把响应里回显的凭据脱敏回占位符 | [凭据隔离与出站代理](skill://oryn-docs/security/credentials.md) |
 | 触发规则 | 按 GitHub 事件启动线程的规则，有分诊、PR 评审、发布哨兵三个预设 | [GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
 | 定时任务 | 按 Cron 或固定间隔运行的任务：线程内定时在已有线程里触发，项目级定时每次拉起全新线程 | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
 | 冻结 | Agent 与用户空闲达到阈值后，环境自动暂停（暂停容器或 vCPU）；打开线程或访问受管服务时自动唤醒 | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | 发布哨兵 | 触发规则预设之一：发布提交的 CI 被阻塞时开线程修复，至多 5 轮 | [GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
+| 访问令牌 | 给外部集成用的 API 凭据，前缀 `oat_`，在「设置 → 访问令牌」创建；只能调对外线程 API（建线程、读状态与消息、追加消息） | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | 分叉 | 从线程的某个条目分出一个新线程，新线程共用原环境（`share`）或从环境快照复制出一台副本（`copy`） | [回退、分叉与会话树](skill://oryn-docs/guide/threads/rewind-fork.md) |
+| 工作区备份 | 环境被闲置回收或跨 Provider 更换时导出的加密备份：仓库的整个 `.git`、未被忽略的文件、各线程的会话与 `~/orb-backup/`，存在控制面的 `data_dir/workspace-archives/` | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | 工作线程 | 在执行环境或 Runner 上运行 Agent、实际干活的线程；Space 协调者与全局助手派出的也是工作线程 | [Space](skill://oryn-docs/guide/automation/spaces.md) |
 | 规则 | Agent 配置里的一类条目，可放在全局或项目层；`/omfg` 能把你对错误做法的吐槽生成一条规则 | [技能、规则与指令](skill://oryn-docs/guide/agent/instructions.md) |
 | 后台研究 | 全局助手在你没问时自己查看新信息、值得说才在主线里说的功能，缺省关闭 | [后台研究与跟进](skill://oryn-docs/guide/assistant/research.md) |
@@ -34,6 +37,7 @@
 | 全局助手 | 运行在协调沙箱里的助手：能联网、能派线程、有自己的电脑；删除、公开分享与密钥类操作要你点确认卡 | [认识全局助手](skill://oryn-docs/guide/assistant/overview.md) |
 | 全自动线程 | 由触发规则、项目级定时或发布哨兵建立的线程；GitHub 只用 Agent 账号，SSH 只能用明确放行的主机 | [协调沙箱与不可信输入](skill://oryn-docs/security/sandbox-untrusted.md) |
 | 确认卡 | 全局助手要执行删除、公开分享或密钥类操作时在对话里出现的卡片；你确认后才执行，24 小时没人答就过期 | [认识全局助手](skill://oryn-docs/guide/assistant/overview.md) |
+| 热换 | 把环境连同其上全部线程换成另一种规格（同一 Provider 内拍快照）或换到另一个 Provider（导出、导入工作区）；界面叫「更换 Orb」，命令是 `oryn orb swap` | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | 入站 Webhook | 项目级定时任务的一个地址，外部系统 POST 一次就运行一次 | [入站 Webhook](skill://oryn-docs/guide/automation/webhooks.md) |
 | 设备令牌 | 一台已配对设备的 API 凭据，前缀 `odt_`，以 `Authorization: Bearer` 发送 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | 视图 | Agent 在对话里给出的可交互界面（表单、按钮、表格、图表、HTML 小工具等），你的操作回到 Agent | [视图](skill://oryn-docs/guide/artifacts/views.md) |
@@ -45,6 +49,7 @@
 | 文件库 | 全局助手的文件存放处：助手对话的附件、导出物、从环境或助手的电脑取回的文件都进这里 | [文件库](skill://oryn-docs/guide/assistant/library.md) |
 | 线程 | 一段与 Agent 的对话；每个线程运行在自己的执行环境里 | [新建线程与选择执行位置](skill://oryn-docs/guide/threads/new-thread.md) |
 | 项目 | 一个代码库及其设置（仓库、环境、Agent 配置、定时任务、SSH 主机、密钥与环境变量），线程可以属于项目 | [创建与管理项目](skill://oryn-docs/guide/projects/manage.md) |
+| 闲置回收 | 停机的环境长期没有活动时，把工作区存成备份、验收无误后删除环境磁盘；线程再被使用时恢复到一台新环境 | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | 协调宿主 | 控制面内置的 `@host`，在严格沙箱中按需拉起全局助手与 Space 协调者的进程 | [协调宿主](skill://oryn-docs/admin/components/coordinator.md) |
 | 引导 | 回合进行中发出的消息直接交给正在工作的 Agent（steer） | [输入框](skill://oryn-docs/guide/threads/composer.md) |
 | 应用 | 运行在 box 上的程序（app），各有自己的地址、密钥与数据目录；一台 box 至多 16 个 | [认识 Boxes](skill://oryn-docs/guide/boxes/overview.md) |
@@ -78,10 +83,14 @@
 |---|---|---|
 | `ost_` | 初始化令牌：控制面首次启动、还没有所有者时打印在 setup 链接里，用来注册第一个 Passkey | [启动与初始化](skill://oryn-docs/admin/install/first-start.md) |
 | `odt_` | 设备令牌，以 `Authorization: Bearer odt_…` 访问 REST API | [API 使用约定](skill://oryn-docs/reference/api-guide.md) |
+| `oat_` | 访问令牌，以 `Authorization: Bearer oat_…` 调用对外线程 API `/api/v1/external/threads`；其余接口、`/git/` 与 Portal 一律拒绝 | [API 使用约定](skill://oryn-docs/reference/api-guide.md) |
+| `tok_` | 访问令牌的 id（不是凭据），出现在令牌列表、审计与转录头行里 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | `opv_` | Provider 令牌，用于 Provider 协议 | [接入 Docker Provider](skill://oryn-docs/admin/install/docker-provider.md) |
 | `oot_` | 环境令牌（orb 令牌）；每次创建、唤醒及拍摄快照后轮换 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | `ort_` | Runner 令牌，只用于 `/orb/v1/link` 与 `/orb/v1/whoami` | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | `owh_` | 入站 Webhook 地址里的密钥；控制面只存它的 SHA-256 | [入站 Webhook](skill://oryn-docs/guide/automation/webhooks.md) |
 | `sch_` | 定时任务的 id | [定时任务](skill://oryn-docs/guide/automation/schedules.md) |
 | `ght_` | GitHub 触发规则的 id | [GitHub 自动化](skill://oryn-docs/guide/automation/github-automation.md) |
+| `swp_` | 一次环境搬迁的 id：热换、回滚、跨 Provider 更换与工作区恢复 | [`oryn orb`](skill://oryn-docs/reference/cli/orb.md) |
+| `wsa_` | 工作区备份的 id | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
 | `oryn-ph-` | 下发到环境的密钥占位符 | [凭据隔离与出站代理](skill://oryn-docs/security/credentials.md) |

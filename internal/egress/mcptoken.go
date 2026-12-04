@@ -13,10 +13,12 @@ import (
 // 全局助手的凭据按对话签发（SignMCPToken）：验签通过时 ThreadID 是签发时的对话，Attributed 为真。旧格式凭据（等于
 // Policy.MCPToken 本身，M42 之前启动的 agent 仍持有）在一个版本内照常接受，Attributed 为假、ThreadID 为空：调用方
 // 按「未归属」处理（守门人按自动回合审查）。Research 为真时请求持的是后台研究凭据（M26），不按对话签发，也不归属。
+// Orb 为真时是 M43 免凭据的普通 orb（Policy.MCPOrbOpen）：不是全局助手，不经守门人。
 type MCPCaller struct {
 	ThreadID   string
 	Attributed bool
 	Research   bool
+	Orb        bool
 }
 
 // mcpSigLen 是按对话签发的凭据里签名部分的长度（HMAC-SHA256 的十六进制）。

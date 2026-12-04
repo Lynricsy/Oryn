@@ -2,12 +2,14 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // ListOrbs 实现 GET /api/v1/orbs。
@@ -18,12 +20,21 @@ func (s *Server) ListOrbs(w http.ResponseWriter, r *http.Request, params apigen.
 		writeOrbErr(w, err)
 		return
 	}
+	if params.State != nil {
+		rows = slices.DeleteFunc(rows, func(o db.Orb) bool { return o.State != string(*params.State) })
+	}
+	ids := make([]string, len(rows))
+	for i, o := range rows {
+		ids[i] = o.ID
+	}
+	swaps, err := s.orbSwapStates(r, ids...)
+	if err != nil {
+		writeOrbErr(w, err)
+		return
+	}
 	out := apigen.OrbList{Orbs: make([]apigen.Orb, 0, len(rows))}
 	for _, o := range rows {
-		if params.State != nil && o.State != string(*params.State) {
-			continue
-		}
-		v, err := s.orbView(r, o)
+		v, err := s.orbView(r, o, swaps)
 		if err != nil {
 			writeOrbErr(w, err)
 			return
@@ -48,7 +59,12 @@ func (s *Server) writeOrb(w http.ResponseWriter, r *http.Request, id string, sta
 		writeOrbErr(w, err)
 		return
 	}
-	v, err := s.orbView(r, o)
+	swaps, err := s.orbSwapStates(r, o.ID)
+	if err != nil {
+		writeOrbErr(w, err)
+		return
+	}
+	v, err := s.orbView(r, o, swaps)
 	if err != nil {
 		writeOrbErr(w, err)
 		return
@@ -56,8 +72,16 @@ func (s *Server) writeOrb(w http.ResponseWriter, r *http.Request, id string, sta
 	WriteJSON(w, status, v)
 }
 
-// orbView 是 orbs.View 加上活动 link 上报的特性（M11b：Orb.features）。
-func (s *Server) orbView(r *http.Request, o db.Orb) (apigen.Orb, error) {
+// orbSwapStates 批量读取 orb 的 M37 搬迁状态（Orb.swap / Orb.rollback）；未配置线程服务时为空。
+func (s *Server) orbSwapStates(r *http.Request, ids ...string) (map[string]threads.OrbSwapState, error) {
+	if s.Threads == nil || s.Threads.Service == nil {
+		return nil, nil
+	}
+	return s.Threads.Service.SwapStates(r.Context(), ids...)
+}
+
+// orbView 是 orbs.View 加上活动 link 上报的特性（M11b：Orb.features）、swaps 里的搬迁状态（M37）与预计回收时刻（M39）。
+func (s *Server) orbView(r *http.Request, o db.Orb, swaps map[string]threads.OrbSwapState) (apigen.Orb, error) {
 	v, err := orbs.View(r.Context(), s.Store.Q, o)
 	if err != nil {
 		return v, err
@@ -66,6 +90,10 @@ func (s *Server) orbView(r *http.Request, o db.Orb) (apigen.Orb, error) {
 		if f, ok := s.Orbs.Service.LiveFeatures(o.ID); ok {
 			v.Features = f
 		}
+	}
+	threads.ApplySwapState(&v, swaps[o.ID])
+	if a := s.wsArchives(); a != nil {
+		a.ApplyReclaim(r.Context(), &v)
 	}
 	return v, nil
 }

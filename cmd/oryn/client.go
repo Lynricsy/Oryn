@@ -55,6 +55,16 @@ func loadCredentials() (credentials, error) {
 	return c, nil
 }
 
+// accessTokenMode 报告 CLI 是否以访问令牌（`oat_`）调控制面：凭据（ORYN_API_URL + ORYN_API_TOKEN 优先，
+// 否则 credentials.json）里的令牌是访问令牌。orb 内经 orbd.sock 时不用这份凭据，不算。
+func accessTokenMode() bool {
+	if inOrb() {
+		return false
+	}
+	c, err := loadCredentials()
+	return err == nil && isAccessToken(c.Token)
+}
+
 func saveCredentials(c credentials) error {
 	p, err := credentialsPath()
 	if err != nil {

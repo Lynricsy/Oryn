@@ -605,6 +605,91 @@ describe("pending prompt", () => {
 	});
 });
 
+describe("首页建线程的「发送中」气泡", () => {
+	const T = "T-plan-refused";
+	afterEach(() => {
+		vi.restoreAllMocks();
+		pendingPromptStore.setState({ prompts: {} });
+	});
+
+	function renderEmpty(threadId = T, items: TranscriptItem[] = []) {
+		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+			4000,
+		);
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		client.setQueryData(qk.agentIdentity, {});
+		client.setQueryData(qk.userIdentity, {});
+		client.setQueryData(qk.gitIdentity, {});
+		render(
+			<QueryClientProvider client={client}>
+				<TranscriptContext.Provider value={{ ...ctx, threadId }}>
+					<Transcript items={items} />
+				</TranscriptContext.Provider>
+			</QueryClientProvider>,
+		);
+	}
+
+	const notice = (detail: JsonRecord) => ({
+		key: "n1",
+		afterSeq: 0,
+		kind: "notice" as const,
+		level: "error" as const,
+		text: "Could not start in plan mode",
+		detail,
+		ts: 1,
+	});
+
+	it("收到 start_mode_refused：收回建线程时的「发送中」气泡，任务放回输入框", () => {
+		addPendingPrompt(T, "重构登录模块");
+		getThreadStore(T).setState({
+			notices: [notice({ type: "notice", code: "start_mode_refused" })],
+		});
+		renderEmpty();
+		expect(pendingPromptStore.getState().prompts[T]).toBeUndefined();
+		expect(getThreadStore(T).getState().editorText?.text).toBe("重构登录模块");
+	});
+
+	it("其它 error notice 不动气泡", () => {
+		addPendingPrompt(T, "重构登录模块");
+		getThreadStore(T).setState({
+			notices: [notice({ type: "notice", code: "other" })],
+		});
+		renderEmpty();
+		expect(pendingPromptStore.getState().prompts[T]).toHaveLength(1);
+	});
+
+	const skillRow = (attribution: string): TranscriptItem => ({
+		kind: "custom_message",
+		key: "e1",
+		seq: 1,
+		entryId: "E1",
+		entry: {
+			customType: "skill-prompt",
+			content: "技能正文",
+			display: true,
+			attribution,
+		},
+	});
+
+	it("`/skill:<name>` 写成的 custom_message（attribution user）认领气泡", () => {
+		const S = "T-skill-start";
+		addPendingPrompt(S, "/skill:refactor 登录模块");
+		renderEmpty(S, [skillRow("user")]);
+		expect(pendingPromptStore.getState().prompts[S]).toBeUndefined();
+	});
+
+	it("agent 发起的 custom_message 不认领气泡", () => {
+		const S = "T-skill-agent";
+		addPendingPrompt(S, "/skill:refactor 登录模块");
+		renderEmpty(S, [skillRow("agent")]);
+		expect(pendingPromptStore.getState().prompts[S]).toHaveLength(1);
+	});
+});
+
 describe("助手头像闪烁", () => {
 	const items: TranscriptItem[] = [
 		user(1),

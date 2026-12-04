@@ -129,6 +129,9 @@ type pendingCmd struct {
 	omfg *omfgChoice
 	// drafts 是这条消息附上的改稿送达标记；命令在入队前失败时据此回滚（见 failCmd）。
 	drafts []draftMark
+	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
+	// 投递凭据（markSentLocked）。
+	beforeSend func(t *thread, line []byte)
 }
 
 // responseHead 是应答中本包关心的字段。
@@ -504,9 +507,12 @@ func failReason(err error) string {
 // sessionDirOf 是线程在 orb 内的会话目录（契约 §3：控制面只发 `~/…`）。
 func sessionDirOf(threadID string) string { return "~/.oryn/threads/" + threadID }
 
-// ownThread 校验 threadId 属于发起 link 的 orb。确属别的 orb 时关闭 link；快照副本 orb 继承的源线程、
-// 以及已被删除的线程（orb 磁盘上还留着它的会话目录，下次 hello 仍会报上来）只回 foreign_thread，
-// orbd 据此把它移出登记表，不再续传——否则每次重连都会被踢，orb 永远到不了 ready。
+// ownThread 校验 threadId 属于发起 link 的 orb。确属别的 orb 时关闭 link；以下两种只回 foreign_thread，orbd 据此把线程
+// 移出登记表（不删会话目录），不再续传——否则每次重连都会被踢，orb 永远到不了 ready：
+//   - 已被删除的线程（orb 磁盘上还留着它的会话目录，下次 hello 仍会报上来）；
+//   - 已完成的搬迁从这台 orb 换走的线程（ThreadSwappedAway：被换下的旧 orb 登记表里仍有它们，重连时会报上来）。
+//
+// 快照派生的新 orb 不会报上源 orb 的线程：orbd 登记表带 orbId，不符即整体忽略（orbdrt/registry.go），不需要这里豁免。
 func (s *Service) ownThread(ctx context.Context, orbID, threadID string) (*thread, error) {
 	t, err := s.get(ctx, threadID)
 	switch {
@@ -522,27 +528,17 @@ func (s *Service) ownThread(ctx context.Context, orbID, threadID string) (*threa
 	if owner == orbID {
 		return t, nil
 	}
-	if owner != "" && s.snapshotOf(ctx, orbID, owner) {
-		return nil, &link.CtlError{Code: "foreign_thread", Message: "thread belongs to the snapshot source orb"}
+	swapped, err := s.st.Q.ThreadSwappedAway(ctx, db.ThreadSwappedAwayParams{OrbID: orbID, ThreadID: threadID})
+	if err != nil {
+		return nil, &link.CtlError{Code: "internal", Message: "thread lookup failed"}
+	}
+	if swapped {
+		slog.Info("threads: 被换下的 orb 报上了已搬走的线程，令其放弃", "orb", orbID, "thread", threadID, "owner", owner)
+		return nil, &link.CtlError{Code: "foreign_thread", Message: "thread has moved to another orb"}
 	}
 	slog.Warn("threads: orb 访问不属于它的线程，关闭 link", "orb", orbID, "thread", threadID)
 	s.orbs.Kick(orbID, "thread "+threadID+" does not belong to this orb")
 	return nil, &link.CtlError{Code: "forbidden", Message: "thread does not belong to this orb"}
-}
-
-// snapshotOf 报告 orbID 是否（经若干代）由 source 的快照创建。
-func (s *Service) snapshotOf(ctx context.Context, orbID, source string) bool {
-	for i := 0; i < 16 && orbID != ""; i++ {
-		o, err := s.st.Q.GetOrb(ctx, orbID)
-		if err != nil || o.SnapshotOf == nil {
-			return false
-		}
-		if *o.SnapshotOf == source {
-			return true
-		}
-		orbID = *o.SnapshotOf
-	}
-	return false
 }
 
 // ---- agent.status / agent.gap ----
@@ -987,6 +983,8 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			}
 			s.adoptProjectIcon(ctx, t.id, title)
 		}
+	case "available_commands_update":
+		s.cacheSlashCommandsLocked(ctx, t, line)
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
 	case "prompt_result":
@@ -1126,6 +1124,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
+	}
+	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
+		p.beforeSend(t, frame)
 	}
 	if !t.agent.send(frame) {
 		if p := t.pending[h.ID]; p != nil {
@@ -1430,6 +1431,11 @@ func (s *Service) sshSelfManaged(ctx context.Context, t *thread) bool {
 	t.mu.Lock()
 	orbID := t.orbID
 	t.mu.Unlock()
+	return s.orbSSHSelfManaged(ctx, orbID)
+}
+
+// orbSSHSelfManaged 报告该 orb 上的线程是否自己管理 SSH 主机目录：只有不支持 omp-home 下发的旧版 runner 是。
+func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 	if orbID == "" {
 		return false
 	}
@@ -1509,7 +1515,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	// M18：orb 线程的 SSH 主机由 Oryn 集中管理并下发，agent 自己改 ssh.json 会被下一次下发覆盖；
 	// 旧版 runner 的线程管理的是那台机器自己的 ssh.json，照常放行。
 	if t.kind == KindWork && sshManageCommand(cmdType, frame) && !s.sshSelfManaged(ctx, t) {
-		return nil, errf(RouteManaged, "SSH 主机由 Oryn 集中管理：请到 设置 → SSH 主机 里添加或修改")
+		return nil, errf(RouteManaged, sshManagedMessage)
 	}
 	if len(ids) > 0 {
 		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts)
@@ -1519,12 +1525,43 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, errf(RouteInvalidFrame, err.Error())
 	}
+	if !passiveCommand(cmdType) {
+		// M39：维护期间的用户活动取消回收（先于入队）；只读查询不算用户交互
+		s.abortReclaim(ctx, s.threadOrb(t))
+	}
 	t.mu.Lock()
+	var hold bool
+	var restore string
 	if t.orbID == "" {
+		// 没有 orb：挂在已保存的工作区上时消息暂持并启动恢复（M39，workspace.go），其余命令按恢复状态报错
+		a, gerr := s.restoreGateLocked(ctx, t, cmdType)
+		if gerr != nil {
+			t.mu.Unlock()
+			return nil, gerr
+		}
+		hold, restore = true, a
+	} else if h, gerr := s.swapGateLocked(ctx, t, cmdType); gerr != nil {
 		t.mu.Unlock()
-		return nil, errf("no_orb", "thread has no orb")
+		return nil, gerr
+	} else {
+		hold = h
 	}
 	orbID := t.orbID
+	if hold {
+		// 搬迁 / 恢复期间暂持（见 swaphold.go）：不下发、不唤醒，搬迁结束时按受理顺序放出
+		p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts}
+		if err := s.holdLocked(ctx, t, frame, nil, p); err != nil {
+			t.mu.Unlock()
+			return nil, err
+		}
+		if origin == originUser {
+			s.clearUnreadLocked(ctx, t)
+			s.observer().Seen(t.id)
+		}
+		s.beginRestoreLocked(ctx, t, restore)
+		t.mu.Unlock()
+		return p, nil
+	}
 	if passiveCommand(cmdType) {
 		err := s.passiveLocked(t, line, &pendingCmd{cmdType: cmdType, reply: reply})
 		t.mu.Unlock()
@@ -1721,17 +1758,40 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 	if s.attach == nil {
 		return errf("invalid", "attachments are not supported")
 	}
+	s.abortReclaim(ctx, s.threadOrb(t)) // M39：维护期间的用户活动取消回收（先于入队）
 	t.mu.Lock()
 	if t.orbID == "" {
+		// 没有 orb：同 command，挂在已保存的工作区上时暂持（附件随帧持久化，恢复后再投递）并启动恢复（M39）
+		a, err := s.restoreGateLocked(ctx, t, cmdType)
+		if err == nil {
+			err = s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts})
+		}
+		if err == nil {
+			s.clearUnreadLocked(ctx, t)
+			s.observer().Seen(t.id)
+			s.beginRestoreLocked(ctx, t, a)
+		}
 		t.mu.Unlock()
-		return errf("no_orb", "thread has no orb")
+		return err
 	}
 	orbID := t.orbID
 	if err := s.boxStoppedLocked(ctx, orbID); err != nil {
 		t.mu.Unlock()
 		return err
 	}
-	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts}, false, s.cfg.CallTimeout); err != nil {
+	if hold, err := s.swapGateLocked(ctx, t, cmdType); err != nil {
+		t.mu.Unlock()
+		return err
+	} else if hold {
+		err := s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts})
+		if err == nil {
+			s.clearUnreadLocked(ctx, t)
+			s.observer().Seen(t.id)
+		}
+		t.mu.Unlock()
+		return err
+	}
+	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts}, false, false, s.cfg.CallTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
@@ -1779,11 +1839,11 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 	}
 }
 
-// startDeliveryLocked 在消息顺序队列里占位、登记一次在途投递并在后台执行。fallback 为真（新建线程的首条提示词，
-// 没有发起方可回复）时占最前的位置，投递失败仍发送命令，message 末尾注明失败原因。调用方持有 t.mu。
+// startDeliveryLocked 在消息顺序队列里占位（front 时占最前）、登记一次在途投递并在后台执行。fallback 为真（新建线程的
+// 首条提示词、放出的暂持消息，没有可以同步报错的发起方）时投递失败仍发送命令，message 末尾注明失败原因。调用方持有 t.mu。
 // 不在这里清 settled：在途投递由 deliveries 阻止静止，命令入队 / 下发时各自维护 settled。
-func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback bool, wait time.Duration) error {
-	sl, err := s.reserveMsgLocked(t, fallback)
+func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback, front bool, wait time.Duration) error {
+	sl, err := s.reserveMsgLocked(t, front)
 	if err != nil {
 		return err
 	}
@@ -1890,7 +1950,10 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 		t.mu.Lock()
 		st := s.orbState(t.orbID)
 		switch {
-		case t.orbID == "" || st == orbStateDeleted || st == "deleting":
+		case t.orbID == "":
+			t.mu.Unlock()
+			return s.noOrbErr(ctx, t.id)
+		case st == orbStateDeleted || st == "deleting":
 			t.mu.Unlock()
 			return errors.New("thread has no orb")
 		case st == orbStateFailed:
@@ -1924,7 +1987,7 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 	orbID := t.orbID
 	if orbID == "" {
 		t.mu.Unlock()
-		return omprpc.Envelope{}, nil, errf("no_orb", "thread has no orb")
+		return omprpc.Envelope{}, nil, s.noOrbErr(ctx, t.id)
 	}
 	var typ struct {
 		Type string `json:"type"`
@@ -2018,9 +2081,39 @@ func (s *Service) MCPServers(ctx context.Context, threadID string) ([]MCPServerS
 	return r.Servers, nil
 }
 
+// ReconnectMCP 让 agent 正在运行、且 orb 在 users（orbID → mcp.json 服务器名，orbs.MCPRouteUsers 的结果）里的线程逐个
+// 服务器重连（M43：控制面完成 OAuth 授权后，之前因 401 断开的 MCP 连接不必等会话重启）。不唤醒 orb、不启动 agent；
+// 命令在后台发出，失败只记日志。
+func (s *Service) ReconnectMCP(users map[string][]string) {
+	if len(users) == 0 {
+		return
+	}
+	for _, t := range s.loadedThreads() {
+		t.mu.Lock()
+		names, ok := users[t.orbID]
+		live := ok && t.agentReady() && s.orbState(t.orbID) == orbStateReady
+		t.mu.Unlock()
+		if !live {
+			continue
+		}
+		s.go_(func(ctx context.Context) {
+			for _, name := range names {
+				frame, err := json.Marshal(map[string]string{"type": "mcp_action", "name": name, "action": "reconnect"})
+				if err != nil {
+					continue
+				}
+				if _, _, err := s.call(ctx, t, frame); err != nil {
+					slog.Warn("threads: MCP 重连失败", "thread", t.id, "server", name, "err", err)
+				}
+			}
+		})
+	}
+}
+
 // wake 唤醒线程所在 orb；orb 已就绪但 agent 未运行时直接启动 agent。调用方可能持有 t.mu，因此全部在后台进行。
 func (s *Service) wake(threadID, orbID string) {
 	s.go_(func(ctx context.Context) {
+		s.abortReclaim(ctx, orbID) // M39：维护期间的唤醒取消回收（命令入口已同步取消过一次，这里兜住其余入口）
 		if s.orbState(orbID) == orbStateReady {
 			s.startAgent(ctx, threadID)
 			return
@@ -2077,8 +2170,10 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 	orbID := t.orbID
 	t.mu.Unlock()
 	if orbID == "" {
-		return errf("no_orb", "thread has no orb")
+		// 没有 orb：挂在已保存的工作区上时启动（或加入）恢复（M39）
+		return s.wakeRestore(ctx, t)
 	}
+	s.abortReclaim(ctx, orbID) // M39：打开线程的显式唤醒（Wake）算用户活动，取消正在进行的回收
 	s.touchUser(orbID)
 	if s.orbState(orbID) == orbStateReady {
 		s.scheduleStart(threadID)
@@ -2129,7 +2224,7 @@ func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.Ra
 	orbID := t.orbID
 	if orbID == "" {
 		t.mu.Unlock()
-		return errf("no_orb", "thread has no orb")
+		return s.noOrbErr(ctx, t.id)
 	}
 	orbState := s.orbState(orbID)
 	needWake := false

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,25 +26,15 @@ const (
 	MaxFileBytes = 512 << 20
 	// MaxAttachmentBytes 是 PUT /attachments/file 的单文件上限。
 	MaxAttachmentBytes = 100 << 20
-	// localWriteTimeout 是 fs 流写方向的滚动截止时间：控制面中止下载后，写方向最多挂这么久。
+	// localWriteTimeout 是 fs 流写方向的滚动截止时间：控制面停读（但未关流）时，写方向最多挂这么久。控制面关流放弃请求时
+	// 写立即失败（link.NewHTTPServerConn）。
 	localWriteTimeout = 60 * time.Second
 	// maxJSONBody 是 JSON 请求体上限。
 	maxJSONBody = 1 << 20
 )
 
-// rollingConn 在每次写之前把写截止时间推到 now+d。
-type rollingConn struct {
-	net.Conn
-	d time.Duration
-}
-
-func (c rollingConn) Write(b []byte) (int, error) {
-	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.d))
-	return c.Conn.Write(b)
-}
-
-// localHandler 返回本机 API 的路由：文件（fs）、改动（git）、附件（attachments）、受管服务（services）、sync 与桌面（desktop）；
-// 沙箱（M30 精简模式）只有 /fs/* 与 /sandbox/*。
+// localHandler 返回本机 API 的路由：文件（fs）、改动（git）、附件（attachments）、受管服务（services）、sync、桌面（desktop）与
+// 工作区归档（workspace，M39）；沙箱（M30 精简模式）只有 /fs/*、/sandbox/* 与 /workspace/import、/workspace/inspect。
 func (r *Runtime) localHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /fs/roots", r.handleFsRoots)
@@ -74,6 +63,7 @@ func (r *Runtime) localHandler() http.Handler {
 	mux.HandleFunc("GET /sync/bundle", r.handleSyncBundle)
 	r.deskRoutes(mux)
 	r.boxRoutes(mux)
+	r.wsArchiveRoutes(mux)
 	if r.cfg.Sandbox {
 		r.sandboxRoutes(mux)
 	}
@@ -84,12 +74,12 @@ func (r *Runtime) localHandler() http.Handler {
 		if h := r.cfg.OnLocalRequest; h != nil {
 			h(req)
 		}
-		if r.cfg.Sandbox && !strings.HasPrefix(req.URL.Path, "/fs/") && !strings.HasPrefix(req.URL.Path, "/sandbox/") {
+		if r.cfg.Sandbox && !strings.HasPrefix(req.URL.Path, "/fs/") && !strings.HasPrefix(req.URL.Path, "/sandbox/") && !wsSandboxRoute(req.URL.Path) {
 			writeErr(w, &apiError{status: http.StatusNotFound, code: "not_found", msg: "not available in a sandbox"})
 			return
 		}
-		// runner 没有 oryn sync、受管服务、box app 与目录传输。
-		if r.runner != nil && (strings.HasPrefix(req.URL.Path, "/sync/") || strings.HasPrefix(req.URL.Path, "/services/") || strings.HasPrefix(req.URL.Path, "/box/") || strings.HasPrefix(req.URL.Path, "/fs/tar")) {
+		// runner 没有 oryn sync、受管服务、box app、目录传输与工作区归档。
+		if r.runner != nil && (strings.HasPrefix(req.URL.Path, "/sync/") || strings.HasPrefix(req.URL.Path, "/services/") || strings.HasPrefix(req.URL.Path, "/box/") || strings.HasPrefix(req.URL.Path, "/fs/tar") || strings.HasPrefix(req.URL.Path, "/workspace/")) {
 			writeErr(w, &apiError{status: http.StatusNotFound, code: "not_found", msg: "not available on a runner"})
 			return
 		}

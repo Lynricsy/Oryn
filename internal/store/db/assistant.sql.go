@@ -149,7 +149,7 @@ func (q *Queries) GetAssistantSettings(ctx context.Context) (AssistantSetting, e
 }
 
 const getComputerOrb = `-- name: GetComputerOrb :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs WHERE computer = 1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs WHERE computer = 1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
 `
 
 func (q *Queries) GetComputerOrb(ctx context.Context) (Orb, error) {
@@ -186,13 +186,15 @@ func (q *Queries) GetComputerOrb(ctx context.Context) (Orb, error) {
 		&i.Box,
 		&i.SandboxNetwork,
 		&i.EnvFallback,
+		&i.Untrusted,
+		&i.WorkspaceArchiveUnsupported,
 	)
 	return i, err
 }
 
 const getMainThread = `-- name: GetMainThread :one
 
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at FROM threads WHERE main = 1
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id FROM threads WHERE main = 1
 `
 
 // ---------- singletons ----------
@@ -241,6 +243,9 @@ func (q *Queries) GetMainThread(ctx context.Context) (Thread, error) {
 		&i.AllowedTools,
 		&i.ToolGroups,
 		&i.LastPromptAt,
+		&i.StartupAfter,
+		&i.Untrusted,
+		&i.WorkspaceArchiveID,
 	)
 	return i, err
 }

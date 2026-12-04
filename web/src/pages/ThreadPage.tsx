@@ -272,6 +272,8 @@ export function ThreadScreen({
 	const pendingUi = useThread(threadId, dockPendingUi);
 	const plan = useThread(threadId, (s) => s.planProposal);
 	const snapshotReceived = useThread(threadId, (s) => s.snapshotReceived);
+	// 快照已到、补发的条目还没到：转录为空时同样显示加载中，不先画一个空线程
+	const awaitingReplay = useThread(threadId, (s) => s.awaitingReplay);
 	const running = useThread(threadId, (s) => s.running);
 	const windowStart = useThread(threadId, (s) => s.windowStart);
 	const startTrail = useThread(threadId, (s) => s.startTrail);
@@ -286,9 +288,10 @@ export function ThreadScreen({
 		if (tail !== undefined && leafBefore)
 			loadEarlierUntilLeaf(threadId).catch(() => {});
 	}, [threadId, tail, leafBefore]);
+	// 没有 orb 的线程只读；工作区已保存（M39）的除外：发消息即触发恢复，消息恢复后下发
 	const orbGone = useThread(
 		threadId,
-		(s) => s.snapshotReceived && !s.thread?.orbId,
+		(s) => s.snapshotReceived && !s.thread?.orbId && !s.thread?.workspace,
 	);
 	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
 	const composerDisabled = disabled || (orbGone && !coordinator);
@@ -691,7 +694,8 @@ export function ThreadScreen({
 							<div
 								className={`morph-late flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""} ${expanded && !showPanelColumn && edgeRight ? "dc-tr dc-br [--dc-r:calc(var(--sheet-r)_-_1px)] [--dc-gap:calc(0.5rem_+_1px)]" : ""}`}
 							>
-								{!snapshotReceived && entries.length === 0 ? (
+								{(!snapshotReceived || awaitingReplay) &&
+								entries.length === 0 ? (
 									<div className="flex flex-1 items-center justify-center text-muted">
 										{known || conn !== "open" ? (
 											<Spinner size={18} />

@@ -99,7 +99,7 @@ func TestAssistantSettings(t *testing.T) {
 	require.Eventually(t, func() bool { return stops() > before }, 10*time.Second, 20*time.Millisecond, "静止的助手对话停掉 agent")
 }
 
-// M19 1.2：MCP 列表带可用性、原因、主机与是否开启；没有 mcp.json 时为空。
+// M19 1.2：MCP 列表带可用性、原因、主机与是否开启；没有 mcp.json 时为空。M43：OAuth 服务器可用，带授权状态与路由键。
 func TestAssistantMCPServers(t *testing.T) {
 	e := newEnv(t, true)
 	got, err := e.c.MCPServers(e.ctx)
@@ -109,7 +109,8 @@ func TestAssistantMCPServers(t *testing.T) {
 	e.c.SetAgentConfig(fakeHome{"mcp.json": []byte(`{"mcpServers": {
 		"web": {"type": "http", "url": "https://mcp.example.com:8443/x", "headers": {"Authorization": "Bearer ${TOKEN}"}},
 		"local": {"command": "npx"},
-		"bad": {"type": "http", "url": "https://b.example.com", "headers": {"X": "${NOPE}"}}
+		"bad": {"type": "http", "url": "https://b.example.com", "headers": {"X": "${NOPE}"}},
+		"lin": {"url": "https://Linear.example.com/mcp/", "oauth": {}}
 	}}`)}, fakeEnv{"TOKEN": "t"})
 	_, err = e.c.PutSettings(e.ctx, apigen.AssistantSettings{WebAccess: true, DisabledMcpServers: []string{"web"}})
 	require.NoError(t, err)
@@ -117,10 +118,16 @@ func TestAssistantMCPServers(t *testing.T) {
 	require.NoError(t, err)
 	host := func(s string) *string { return &s }
 	reason := func(r apigen.AssistantMcpServerReason) *apigen.AssistantMcpServerReason { return &r }
+	none, oauth := apigen.McpAuthNone, apigen.McpAuthOauth
+	unauthorized := apigen.McpOAuthUnauthorized
+	canon, err := agentcfg.MCPCanonical("https://linear.example.com/mcp")
+	require.NoError(t, err)
+	key := agentcfg.MCPRouteKey(canon)
 	assert.Equal(t, []apigen.AssistantMcpServer{
-		{Name: "bad", Transport: "http", Host: host("b.example.com"), Usable: false, Reason: reason("unresolved_env"), Enabled: true},
-		{Name: "local", Transport: "stdio", Usable: false, Reason: reason("stdio"), Enabled: true},
-		{Name: "web", Transport: "http", Host: host("mcp.example.com"), Usable: true, Enabled: false},
+		{Name: "bad", Transport: "http", Host: host("b.example.com"), Usable: false, Reason: reason("unresolved_env"), Enabled: true, Auth: &none},
+		{Name: "lin", Transport: "http", Host: host("Linear.example.com"), Usable: true, Enabled: true, Auth: &oauth, AuthStatus: &unauthorized, OauthKey: &key},
+		{Name: "local", Transport: "stdio", Usable: false, Reason: reason("stdio"), Enabled: true, Auth: &none},
+		{Name: "web", Transport: "http", Host: host("mcp.example.com"), Usable: true, Enabled: false, Auth: &none},
 	}, got)
 
 	e.c.SetAgentConfig(fakeHome{"mcp.json": []byte(`{`)}, nil)

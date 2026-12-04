@@ -30,6 +30,7 @@ func (s *Server) projectJSON(p db.Project, hook *db.GithubHook, wh *db.ProjectWe
 		SetupScript: p.SetupScript, ResumeScript: p.ResumeScript, ShallowClone: p.ShallowClone,
 		Color: p.Color, Icon: p.Icon, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt,
 		DefaultBrowserProfileID: p.DefaultBrowserProfileID, Snapshots: p.Snapshots, WarmOrbs: int(p.WarmOrbs),
+		UntrustedCredentials: untrustedCredentialsJSON(p.UntrustedCredentials),
 	}
 	if id := gitIdentityJSON(p.GitAuthorName, p.GitAuthorEmail); id != nil {
 		out.GitAuthorName, out.GitAuthorEmail = &id.Name, &id.Email
@@ -44,6 +45,29 @@ func (s *Server) projectJSON(p db.Project, hook *db.GithubHook, wh *db.ProjectWe
 		}
 	}
 	return out
+}
+
+// untrustedCredentialsJSON 把 projects.untrusted_credentials 转成 API 视图（解析失败按空白名单，同 setup）；恒为非 nil。
+func untrustedCredentialsJSON(raw string) []apigen.UntrustedCredential {
+	list := orbs.ParseUntrustedCredentials(raw)
+	out := make([]apigen.UntrustedCredential, 0, len(list))
+	for _, c := range list {
+		out = append(out, apigen.UntrustedCredential{Kind: apigen.UntrustedCredentialKind(c.Kind), Name: c.Name})
+	}
+	return out
+}
+
+// encodeUntrustedCredentials 校验并规整 ProjectPatch.untrustedCredentials（M38），返回要存的 JSON。
+func encodeUntrustedCredentials(in []apigen.UntrustedCredential) (string, error) {
+	list := make([]orbs.UntrustedCredential, 0, len(in))
+	for _, c := range in {
+		list = append(list, orbs.UntrustedCredential{Kind: string(c.Kind), Name: c.Name})
+	}
+	raw, err := orbs.EncodeUntrustedCredentials(list)
+	if err != nil {
+		return "", errInvalid(err.Error())
+	}
+	return raw, nil
 }
 
 // writeProject 以 status 写出单个项目的 API 视图。
@@ -294,6 +318,7 @@ func (s *Server) GetProject(w http.ResponseWriter, r *http.Request, id apigen.Pr
 }
 
 // UpdateProject 只修改出现的字段；可选字符串传空串清除。githubGates 整体替换（null 同省略），规整后什么都没配置时存 NULL。
+// untrustedCredentials（M38）放宽不可信线程的凭据边界：只接受完整网页会话或全局助手（经确认卡，见 apipolicy）。
 func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	var req struct {
 		apigen.ProjectPatch
@@ -301,6 +326,9 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen
 		GithubGates json.RawMessage `json:"githubGates"`
 	}
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.UntrustedCredentials != nil && !requireUntrustedCredentialsEditor(w, r) {
 		return
 	}
 	out, err := s.updateProject(r.Context(), id, req.ProjectPatch, req.GithubGates)
@@ -346,6 +374,15 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 	warm, err := checkWarmOrbs(req.WarmOrbs)
 	if err != nil {
 		return db.Project{}, err
+	}
+	// untrustedCredentials：nil = 未给出；空数组 = 清空白名单
+	var untrusted *string
+	if req.UntrustedCredentials != nil {
+		raw, err := encodeUntrustedCredentials(req.UntrustedCredentials)
+		if err != nil {
+			return db.Project{}, err
+		}
+		untrusted = &raw
 	}
 	var out db.Project
 	var oldRepoID *int64 // 改仓库、归档后可能不再有项目绑定的 GitHub 仓库
@@ -443,6 +480,11 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 				return err
 			}
 		}
+		if untrusted != nil {
+			if err := q.SetProjectUntrustedCredentials(ctx, db.SetProjectUntrustedCredentialsParams{UntrustedCredentials: *untrusted, UpdatedAt: u.UpdatedAt, ID: id}); err != nil {
+				return err
+			}
+		}
 		if req.Snapshots != nil && !*req.Snapshots && p.Snapshots {
 			// 关闭项目快照（S-P2-2）：就绪的退役，在建的同时作废（构建者发布时看到作废会自行清理镜像）
 			if err := q.RetireProjectSnapshotsByProject(ctx, db.RetireProjectSnapshotsByProjectParams{
@@ -477,8 +519,8 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 			slog.Warn("删除 GitHub 仓库 hook 失败", "project", id, "err", err)
 		}
 	}
-	// 门禁是出站代理强制的安全边界：作废该项目各 orb 缓存的出站策略，下一个出站请求按新门禁重建
-	if gatesSet && s.Orbs != nil && s.Orbs.Service != nil {
+	// 门禁与不可信凭据白名单（M38）都是出站代理强制的安全边界：作废该项目各 orb 缓存的出站策略，下一个出站请求按新配置重建
+	if (gatesSet || untrusted != nil) && s.Orbs != nil && s.Orbs.Service != nil {
 		s.Orbs.Service.InvalidateProjectPolicies(ctx, id)
 	}
 	if unarchived && s.Schedules != nil && s.Schedules.Service != nil {

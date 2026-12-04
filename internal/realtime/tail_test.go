@@ -35,12 +35,21 @@ func TestSubscribeTail(t *testing.T) {
 	})
 	assert.EqualValues(t, 1001, next, "只收到最后 100 条")
 
-	// 已有条目的续传（afterSeq > 0）不受 tail 影响
+	// 缺口不超过 tail 条的续传（afterSeq > 0）不受 tail 影响
 	c := e.dial("dev_c")
-	c.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 990, "tail": 100})
+	c.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 900, "tail": 100})
 	cSnap := c.next(func(m msg) bool { return m.Type == "thread.snapshot" })
 	assert.Zero(t, cSnap.WindowStart)
-	assert.EqualValues(t, 991, c.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+	assert.False(t, cSnap.FullReplay)
+	assert.EqualValues(t, 901, c.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+
+	// 缺口超过 tail 条的续传改为尾窗补发：置 fullReplay（客户端丢弃缓存条目），只补最后 tail 条
+	d := e.dial("dev_d")
+	d.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 500, "tail": 100})
+	dSnap := d.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.True(t, dSnap.FullReplay)
+	assert.EqualValues(t, 900, dSnap.WindowStart)
+	assert.EqualValues(t, 901, d.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
 
 	// 不带 tail：没有窗口，从 seq 1 补发
 	b := e.dial("dev_b")
@@ -49,6 +58,70 @@ func TestSubscribeTail(t *testing.T) {
 	assert.Zero(t, bSnap.WindowStart)
 	assert.NotContains(t, string(bSnap.raw), "windowStart")
 	assert.EqualValues(t, 1, b.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+}
+
+// 续传缺口按条数而不是 seq 跨度判定：seq 有删除留下的空洞时，跨度超过 tail 但条数不超过的续传照常增量补发。
+func TestSubscribeTailSparseResume(t *testing.T) {
+	e := newEnv(t)
+	const id = "T-tail-sparse"
+	e.seedThread(id, 999) // seq 1–1000
+	_, err := e.st.DB.Exec(`DELETE FROM entries WHERE thread_id = ? AND seq = 900`, id)
+	require.NoError(t, err)
+
+	// 899 之后是 901–1000，恰好 100 条：增量续传
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 899, "tail": 100})
+	aSnap := a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.False(t, aSnap.FullReplay)
+	assert.Zero(t, aSnap.WindowStart)
+	assert.EqualValues(t, 901, a.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+
+	// 898 之后是 899、901–1000，共 101 条：改为尾窗补发
+	b := e.dial("dev_b")
+	b.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 898, "tail": 100})
+	bSnap := b.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.True(t, bSnap.FullReplay)
+	assert.EqualValues(t, 900, bSnap.WindowStart)
+	assert.EqualValues(t, 901, b.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+}
+
+// 补发区间里的条目都已删除（threads.last_seq 不回退）：仍以一条零条、lastSeq = 快照 lastSeq 的 entries 收尾。
+func TestSubscribeReplayEmptyTerminator(t *testing.T) {
+	e := newEnv(t)
+	const id = "T-tail-empty"
+	e.seedThread(id, 9) // seq 1–10
+	_, err := e.st.DB.Exec(`DELETE FROM entries WHERE thread_id = ?`, id)
+	require.NoError(t, err)
+
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0, "tail": 100})
+	snap := a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	require.EqualValues(t, 10, snap.LastSeq)
+	end := a.next(func(m msg) bool { return m.Type == "entries" })
+	assert.Empty(t, end.Entries)
+	assert.EqualValues(t, 10, end.LastSeq)
+}
+
+// 补发途中查库失败：撤销订阅并回 sub_failed（客户端据此退避重订阅）；故障消失后重订阅照常补发。
+func TestSubscribeReplayFailure(t *testing.T) {
+	e := newEnv(t)
+	const id = "T-sub-failed"
+	e.seedThread(id, 9) // seq 1–10
+	_, err := e.st.DB.Exec(`ALTER TABLE entries RENAME TO entries_gone`)
+	require.NoError(t, err)
+
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	fail := a.next(func(m msg) bool { return m.Type == "error" })
+	assert.Equal(t, "sub_failed", fail.Code)
+	assert.Equal(t, id, fail.ThreadID)
+
+	_, err = e.st.DB.Exec(`ALTER TABLE entries_gone RENAME TO entries`)
+	require.NoError(t, err)
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.EqualValues(t, 1, a.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
 }
 
 // 开窗时快照带上窗口之前活动分支上的来源轨迹条目：废弃分支上的记录、非来源的 custom 条目与窗口内的条目都不在其中。

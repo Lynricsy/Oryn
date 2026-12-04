@@ -59,6 +59,14 @@ type CreateParams struct {
 	// 自带的档位。会话已被 plan.defaultOnStartup 带进计划模式时 Core 把它记作进入前基线，退出计划模式时切到它。
 	// 只作用于首条提示词：之后 agent 重启时不再重选（会话里已有模型来源记录）。
 	Role string
+	// StartMode 非空时新线程以该模式开场（StartModePlan / StartModeVibe / StartModeGoal / StartModeLoop），排在 Role 的
+	// oryn_select_model 之后（该 role 成为退出模式时的基线）。plan / vibe：首批命令在 prompt 之前发 set_plan_mode /
+	// set_vibe_mode{enabled:true}，Core 确认开启后才下发首条 prompt；goal：不发 prompt，发 set_goal{objective: Prompt}，
+	// 由 Core 把目标作为第一轮提交；loop：不发 prompt，发 set_loop_mode{enabled:true, args: Prompt}，Prompt 是 `/loop` 的
+	// 参数原文（次数 / 时长、任务），由 Core 解析并把任务作为第一轮提交（没写任务时循环开着、等下一条消息）；
+	// 带 --while / --until 条件的拒绝（见 loopHasCondition）。
+	// 被拒绝时首条任务不发（见 queueStartGateLocked）。只作用于首条提示词。
+	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
@@ -83,9 +91,13 @@ type CreateParams struct {
 // maxRoleLen 是新建线程时 role 名的长度上限（字节），与 role 头像接口的校验一致。
 const maxRoleLen = 128
 
-// githubIdentity 决定新 orb 的 GitHub 身份槽位（M14 / M15 R6）：orb 内派生的子线程沿用父线程 orb 的身份；全自动入口按
+// githubIdentity 决定新 orb 的 GitHub 身份槽位（M14 / M15 R6）：不可信线程只用 Agent 账号（含不可信父线程派生的子线程，
+// M38；Create 已确认 s.gh 非 nil）；其余 orb 内派生的子线程沿用父线程 orb 的身份；全自动入口按
 // GitHub.ResolveAutomationSlot；其余一律 user。note 非空时是要写进线程的回退提示。
 func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, note string, err error) {
+	if p.Untrusted {
+		return s.gh.ResolveAutomationSlot(ctx, true)
+	}
 	if p.ParentThreadID != "" {
 		parent, err := s.st.Q.GetThread(ctx, p.ParentThreadID)
 		if err == nil && parent.OrbID != nil {
@@ -96,9 +108,42 @@ func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, not
 		return "user", "", nil
 	}
 	if p.Automation && s.gh != nil {
-		return s.gh.ResolveAutomationSlot(ctx, p.Untrusted)
+		return s.gh.ResolveAutomationSlot(ctx, false)
 	}
 	return "user", "", nil
+}
+
+// CodeGithubAgentRequired 是不可信线程要求 Agent GitHub 账号、而它不可用时的错误码（M38，HTTP 409；与 github 包同名码一致）。
+const CodeGithubAgentRequired = "github_agent_required"
+
+// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程不可信时子线程继承（Untrusted 且
+// Automation）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
+// 未接入时失败关闭（不回落到我的账号）。
+func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error {
+	if p.ParentThreadID != "" && !p.Untrusted {
+		parent, err := s.st.Q.GetThread(ctx, p.ParentThreadID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && parent.Untrusted {
+			p.Untrusted, p.Automation = true, true
+		}
+	}
+	if !p.Untrusted {
+		return nil
+	}
+	switch {
+	case !p.Automation:
+		return errf("invalid", "untrusted threads must be automation threads")
+	case p.OrbID != "" || p.RunnerID != "" || p.Cwd != "":
+		return errf("invalid", "untrusted threads can only run on a new orb")
+	case p.BrowserProfileID != nil && *p.BrowserProfileID != "":
+		return errf("invalid", "untrusted threads cannot use a browser profile")
+	case s.gh == nil:
+		return errf(CodeGithubAgentRequired, "untrusted threads need the Agent GitHub account, and GitHub is not configured")
+	}
+	p.BrowserProfileID = new("")
+	return nil
 }
 
 // orbAutomation 决定新 orb 是否标为全自动（M18 D3）：orb 内派生的子线程沿用父线程 orb 的标记，其余取 p.Automation。
@@ -115,10 +160,46 @@ func (s *Service) orbAutomation(ctx context.Context, p CreateParams) bool {
 	return p.Automation
 }
 
+// loopHasCondition 报告 `/loop` 参数里有没有 --while / --until 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、
+// 从不执行条件命令，带条件的循环会无条件跑下去。条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，这里保守地看
+// 前三个词：任务里的同名词偶尔会被误拦，但不会放过真的条件。与网页 `loopHasCondition`（lib/slash.ts）同一规则。
+func loopHasCondition(args string) bool {
+	words := strings.Fields(args)
+	for i, w := range words {
+		if i == 3 {
+			break
+		}
+		w = strings.ToLower(w)
+		for _, flag := range []string{"--while", "--until"} {
+			if w == flag || strings.HasPrefix(w, flag+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
 func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, error) {
 	if strings.TrimSpace(p.Prompt) == "" && len(p.Images) == 0 && len(p.Attachments) == 0 {
 		return apigen.Thread{}, errf("invalid", "prompt, images or attachments required")
+	}
+	switch p.StartMode {
+	case "", StartModePlan, StartModeVibe:
+	case StartModeGoal, StartModeLoop:
+		// set_goal / set_loop_mode 只带文字：图片、附件无处可放；投递标签挂在 prompt 帧上，这两种开场没有 prompt
+		if strings.TrimSpace(p.Prompt) == "" || len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
+			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode needs text and takes no images or attachments")
+		}
+		if p.StartMode == StartModeLoop && loopHasCondition(p.Prompt) {
+			return apigen.Thread{}, errf("invalid", "loop start mode does not support --while / --until: Core's RPC loop never runs the condition; bound it by count or duration")
+		}
+	default:
+		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, goal or loop")
+	}
+	// 首条提示词直接落库、不经 Command 的路由：同样拦下会换会话文件的内置斜杠命令；runner 线程的 SSH 判定要等解析出 orb
+	if err := checkStartupPrompt(p.Prompt, p.RunnerID == ""); err != nil {
+		return apigen.Thread{}, err
 	}
 	role := strings.TrimSpace(p.Role)
 	if len(role) > maxRoleLen || strings.ContainsFunc(role, unicode.IsControl) {
@@ -156,6 +237,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, err
 		}
 	}
+	if err := s.restrictUntrusted(ctx, &p); err != nil {
+		return apigen.Thread{}, err
+	}
 	title := cleanTitle(p.Title)
 	explicitProfile := p.BrowserProfileID != nil && *p.BrowserProfileID != ""
 	if p.OrbID != "" && explicitProfile {
@@ -178,6 +262,12 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, err
 		}
 		rt, orb = t, t.orb
+		if err := checkStartupPrompt(p.Prompt, !s.orbSSHSelfManaged(ctx, orb.ID)); err != nil {
+			if rt.worktree != nil {
+				s.dropWorktree(context.WithoutCancel(ctx), orb.ID, rt.worktree)
+			}
+			return apigen.Thread{}, err
+		}
 	case p.OrbID != "":
 		o, err := s.st.Q.GetOrb(ctx, p.OrbID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (o.DeletedAt != nil || o.State == orbStateDeleted || o.State == "deleting")) {
@@ -232,9 +322,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		}
 		req := OrbCreate{
 			Provider: p.Provider, Type: p.Type, ProjectID: p.ProjectID, BrowserProfileID: profileID, ProfileMode: string(p.ProfileMode),
-			GithubIdentity: slot, Automation: s.orbAutomation(ctx, p),
+			GithubIdentity: slot, Automation: s.orbAutomation(ctx, p), Untrusted: p.Untrusted,
 		}
-		// 预热池（M11a）：只给有项目、不选浏览器 Profile 的线程认领（Profile 须在 ready 之前装载，池 orb 早已过了那一步）
+		// 预热池（M11a）：只给有项目、不选浏览器 Profile 的线程认领（Profile 须在 ready 之前装载，池 orb 早已过了那一步）；
+		// 不可信线程不认领（orbs.ClaimPool 对 Untrusted 恒返回 false，M38）
 		var claimed bool
 		if profileID == "" && p.ProjectID != "" {
 			orb, claimed = s.orbs.ClaimPool(ctx, req)
@@ -252,7 +343,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	id := ids.Thread()
 	row := db.CreateThreadParams{
 		Kind: KindWork, ID: id, OrbID: &orb.ID, TitleSource: "auto", State: StateProvisioning, SessionDir: sessionDirOf(id),
-		Model: modelString(p.Model), ShortCode: shortCode(id),
+		Model: modelString(p.Model), ShortCode: shortCode(id), Untrusted: p.Untrusted,
 	}
 	if rt != nil {
 		// 项目只作归类，不触发 clone
@@ -311,7 +402,19 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		f, _ := json.Marshal(sel)
 		frames = append(frames, f)
 	}
-	frames = append(frames, frame)
+	switch p.StartMode {
+	case StartModePlan, StartModeVibe:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
+		frames = append(frames, f, frame)
+	case StartModeGoal:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	case StartModeLoop:
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt)})
+		frames = append(frames, f)
+	default:
+		frames = append(frames, frame)
+	}
 	if title != "" {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
 		frames = append(frames, f)
@@ -570,6 +673,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		api := ThreadToAPI(t, labels[t.ID])
 		api.PortalURLTemplate = s.portalTemplate(t.ID)
 		api.Error = s.threadError(ctx, t, reasons)
+		api.Workspace = s.workspaceView(ctx, t)
 		if c, ok := children[t.ID]; ok {
 			api.ChildCount, api.ChildDoneCount = &c[0], &c[1]
 		}
@@ -880,6 +984,8 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	}
 	var n int64
 	parent := "" // 删除提交后推送父线程计数；行里的父 id 须在删除前取出
+	// M39：线程挂着的工作区归档，删除提交后没人引用就释放
+	var archiveID *string
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		// 一个事务里：读线程行 → 把它当前的项目 / Space 写进三张事实表（删除后 thread_id 经外键置空，事实行冻结，
 		// 按项目 / Space 的历史不丢）→ inTx（它可能清 Space 引用，所以排在归属快照之后）→ 删线程行
@@ -901,6 +1007,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 			if row.OrbID != nil {
 				orbID = *row.OrbID
 			}
+			archiveID = row.WorkspaceArchiveID
 		}
 		if inTx != nil {
 			if err := inTx(q); err != nil {
@@ -931,6 +1038,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		}
 	}
 	s.releaseOrb(ctx, orbID)
+	s.releaseArchive(ctx, archiveID)
 	return nil
 }
 
@@ -1042,6 +1150,49 @@ func (s *Service) EntriesBefore(ctx context.Context, id string, before int64, li
 		page.Entries[len(rows)-1-i] = entryFromDB(e)
 	}
 	return page, nil
+}
+
+// activeBranchPage 是 ActiveBranch 逐页读条目的页大小。
+const activeBranchPage = 500
+
+// ActiveBranch 读出线程全部条目（按 seq 升序分页），返回当前叶子所在活动分支上的主会话条目（transcript.ActiveBranch）。
+// 线程不存在 → ErrNotFound。
+func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Entry, error) {
+	row, err := s.st.Q.GetThread(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var all []transcript.Entry
+	after := int64(0)
+	for {
+		rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: activeBranchPage})
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range rows {
+			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
+			after = e.Seq
+		}
+		if len(rows) < activeBranchPage {
+			break
+		}
+	}
+	return transcript.ActiveBranch(all, row.LeafEntryID), nil
+}
+
+// TurnSettled 报告线程的回合是否已静止，且没有已受理、尚未下发或尚未应答的消息（M38 对外状态）：补上「消息已排队、
+// orb 还在唤醒、状态仍是 idle」的窗口。线程不存在 → ErrNotFound。
+func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0 && len(t.pending) == 0, nil
 }
 
 // TailStart 返回最后 n 条条目里最小的 seq 减一（订阅窗口起点）；不足 n 条返回 0。
@@ -1206,7 +1357,13 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 	}
 	src.mu.Unlock()
 	if orbID == "" {
-		return apigen.Thread{}, errf("no_orb", "source thread has no orb")
+		return apigen.Thread{}, s.noOrbErr(ctx, src.id)
+	}
+	// 搬迁（M37）期间不 fork：share 会给来源 orb 多挂一个线程，copy 会以它为源拍快照（forkCopy 在事务里复核）
+	if swapping, err := s.orbSwapping(ctx, orbID); err != nil {
+		return apigen.Thread{}, err
+	} else if swapping {
+		return apigen.Thread{}, errf(CodeOrbSwapping, "this orb is being swapped; fork again once the swap finishes or is cancelled")
 	}
 	if entry == "" {
 		return apigen.Thread{}, errf("invalid", "source thread has no entries to fork from")
@@ -1372,6 +1529,10 @@ func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThre
 	}
 	// 后台阶段先落库再应答：重启后由 recoverForks 从快照阶段续作（CP5）
 	if err := s.insertThread(ctx, child, nil, nil, func(q *db.Queries) error {
+		// 与搬迁受理同一把写锁：受理看得到这条 fork_op（swap_fork_pending），这里看得到已受理的搬迁
+		if err := swapActiveTx(ctx, q, orbID); err != nil {
+			return err
+		}
 		return q.SetThreadForkOp(ctx, db.SetThreadForkOpParams{ForkOp: op.bytes(), ID: child.ID})
 	}); err != nil {
 		return apigen.Thread{}, err

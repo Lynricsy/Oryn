@@ -74,9 +74,21 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 三个数值写 0 都按缺省值处理，负数启动时报错。
 
-`idle` 的四项、`repos` 的三个上限，以及 `stats.retention.*`、`snapshots.max_total_gb` / `max_snapshot_gb`，都可以在「设置 → 控制面」里覆盖，覆盖优先于本文件；在那里点「恢复」删除覆盖后回落到本文件的值。覆盖存在 `oryn.db` 里，改完不用重启。
+`idle` 的四项、`repos` 的三个上限，以及 `stats.retention.*`、`snapshots.max_total_gb` / `max_snapshot_gb`、`workspace` 的四项（工作区回收，取 `0` 表示不做对应的回收或限制），都可以在「设置 → 控制面」里覆盖，覆盖优先于本文件；在那里点「恢复」删除覆盖后回落到本文件的值。覆盖存在 `oryn.db` 里，改完不用重启。
 
 `data_dir` 里的 `repos/` 不全是可再生的缓存：Oryn 托管仓库（[features.md「托管仓库」](features.md#托管仓库)）的正本也在这里（`<data_dir>/repos/<项目 id>.git`，目录里有标记文件 `oryn-hosted`），没有别的副本，**备份 `data_dir` 时必须包含 `repos/`**，并与 `oryn.db` 一起备份、一起恢复。把库恢复到旧备份后，找不到项目行的托管仓库在 orynd 启动时会被移到 `<data_dir>/repos/orphaned/<项目 id>.git-<Unix 秒>` 而不是删除（日志记一条错误），镜像的任何清理逻辑都不会删带标记的目录。
+
+`data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
+
+访问令牌（M38，外部集成调用对外线程 API 的凭据，「设置 → 访问令牌」）的限流在 `access_tokens` 段，缺省值如下，只能在本文件里改、改完重启（不能在「设置 → 控制面」覆盖）：
+
+```yaml
+access_tokens:
+  rate: { burst: 60, per_minute: 60 }   # 每令牌请求桶，四个对外接口共用；burst 1–1000，per_minute 1–6000
+  threads_per_hour: 20                  # 每令牌每小时最多新建线程（1–500），按最近一小时建成的线程计，重启不清零
+```
+
+令牌建的线程要求 GitHub 集成的 Agent 账号已连接（见第 13 节），否则建线程回 409 `github_agent_required`。这类线程是不可信线程：orb 默认拿不到主人的任何凭据，不认领预热池、不用项目快照，每次从基础镜像全量 setup。见 [features.md「访问令牌与对外线程 API」](features.md#访问令牌与对外线程-api)。
 
 ### 移动 App 推送
 
@@ -413,7 +425,7 @@ git 的执行方式：
 
 Oryn 托管仓库（M24）经 `<public_url>/git/<项目 id>.git/…` 提供 smart-HTTP 与 Git LFS。orynd 直接执行 `git upload-pack` / `git receive-pack --stateless-rpc`（不需要 `git http-backend`），用与镜像相同的受控 argv 与空白环境。
 
-- **只认设备令牌**：`Authorization: Basic <任意用户名>:<odt_…>`（git 凭据助手 `oryn git-credential` 给的就是这个）或 `Bearer odt_…`，令牌须存在且未吊销；从不读 Cookie，浏览器的登录会话访问不了。这条路径挂在 `/api/v1` 的鉴权组之外，先鉴权再查项目，项目是否存在不向匿名者泄露。鉴权失败回 401 加 `WWW-Authenticate: Basic realm="Oryn"`（LFS 端点另加 `LFS-Authenticate`）；带 `Sec-Fetch-Site` 的浏览器请求不回这两个头，免得弹出原生口令框。路径只接受固定的几种端点（正则匹配，不含转义字符），`..`、多余的段一律 404。吊销设备即撤销它对全部托管仓库的访问。
+- **只认设备令牌**：`Authorization: Basic <任意用户名>:<odt_…>`（git 凭据助手 `oryn git-credential` 给的就是这个）或 `Bearer odt_…`，令牌须存在且未吊销；从不读 Cookie，浏览器的登录会话访问不了。这条路径挂在 `/api/v1` 的鉴权组之外，先鉴权再查项目，项目是否存在不向匿名者泄露。鉴权失败回 401 加 `WWW-Authenticate: Basic realm="Oryn"`（LFS 端点另加 `LFS-Authenticate`）；带 `Sec-Fetch-Site` 的浏览器请求不回这两个头，免得弹出原生口令框。访问令牌 `oat_…`（M38）一律 403「访问令牌不能访问托管仓库」，不带这两个头。路径只接受固定的几种端点（正则匹配，不含转义字符），`..`、多余的段一律 404。吊销设备即撤销它对全部托管仓库的访问。
 - **只读与写**：已归档项目的仓库只读（推送与 LFS 上传 403「项目已归档，仓库只读」）。每个项目同一时刻只处理一个推送，等锁超过 60 秒回 503「仓库正忙」。客户端断开时 `receive-pack` 不会被强杀（它读到 EOF 后自己退出并清理锁文件），请求体 120 秒没有新数据就关闭它的输入。
 - **orb 只能访问本项目的仓库**：托管项目的 orb 经出站代理访问克隆地址，请求在控制面本地服务，入站的 `Authorization` 被丢掉、不注入任何令牌；同一 Oryn 地址上别的托管仓库回 403「这个 orb 只能访问本项目的托管仓库」；只读评审线程的推送、LFS 上传 403。orb 推上来的对象先过 `receive.fsckObjects`：带 `.git` 路径项或恶意 `.gitmodules` 的树进不来，主人之后在本机克隆不会中招（主人本机的推送不开 fsck，免得历史仓库因旧瑕疵被拒）。
 - **隐藏 ref**：被删除或被强推覆盖的分支旧值留存在 `refs/oryn/saved/` 下 30 天；两个服务都带 `transfer.hideRefs=refs/oryn`，客户端看不见、也改不了这些 ref。
@@ -575,13 +587,26 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 **MCP 路由**：助手用的 MCP 服务器来自全局 omp 配置里的 `mcp.json`（「设置 → Agent」或 `oryn config push`），orynd 解析它：
 
 - 可用：传输是 HTTP 或 SSE、请求头能由 orynd 注入的服务器。头里的 `${VAR}` 与 `${VAR:-默认}` 按 env 模式的密钥展开。
-- 不可用，并在设置页标出原因：stdio（本地进程型）、需要 OAuth（`auth` / `oauth` 字段）、头的值由命令生成（以 `!` 开头）、头引用了不存在的变量、地址无效。
+- 需要 OAuth 的服务器（条目里有 `"oauth": {…}`，或 `"auth": {"type": "oauth"}`）同样可用，令牌由控制面统一管理（M43，见下文「MCP OAuth」）。
+- 不可用，并在设置页标出原因：stdio（本地进程型）、头的值由命令生成（以 `!` 开头）、头引用了不存在的变量、地址无效。
 
-可用且没被关掉的服务器按名字排序后依次得到路由键 `m0`、`m1`……。下发到沙箱的 `mcp.json` 每项只有 `{"type": "http" | "sse", "url": "${ORYN_MCP_BASE}/mcp/m<i>", "headers": {"X-Oryn-MCP-Token": "${ORYN_MCP_TOKEN}"}}`，不含上游的任何头；omp 展开地址与头里的环境变量。
+可用且没被关掉的非 OAuth 服务器按名字排序后依次得到路由键 `m0`、`m1`……；OAuth 服务器的路由键由规范化后的服务器地址算出（`o` + sha256 的前 16 位十六进制），与普通 orb 用同一个键、同一份凭据。下发到沙箱的 `mcp.json` 每项只有 `{"type": "http" | "sse", "url": "${ORYN_MCP_BASE}/mcp/<路由键>", "headers": {"X-Oryn-MCP-Token": "${ORYN_MCP_TOKEN}"}}`，不含上游的任何头；omp 展开地址与头里的环境变量。
 
 **MCP 路由凭据**：orynd 每次启动随机生成一个凭据，放进协调宿主的出站策略，并只经 `agent.start` 的 `mcpToken` 交给全局助手的 agent（orbd 以 `ORYN_MCP_TOKEN` 注入）。出站代理对 `/mcp/` 下的每个请求（任何方法、任何子路径，含 SSE 的 GET）先核对请求头 `X-Oryn-MCP-Token`（常量时间比较）：头缺失、值不对，或策略里没有凭据，一律 403，并且这一步在路由查找之前，不暴露某个路由键是否存在。核对通过后去掉该头再转发。上游回重定向时，同源且在该服务器地址路径之下的改写回 `/mcp/m<i>/…` 继续走代理，跳到别的主机或路径之外的一律回 502：客户端跟随重定向会保留自定义请求头，不拦就会把凭据带到别的服务器。所以 Space 协调者既不会自动连上 MCP（没有 `ORYN_MCP_BASE`），直接请求 `/mcp/m<i>` 也会被拒（没有凭据）。协调宿主随 orynd 一起重启，凭据随之更换。
 
 出站代理把请求转发到原地址：先丢掉入站的 `Authorization`，再注入配置的头；名字含 auth、token、key、secret、cookie 的头，其值若出现在响应里会被抹掉。MCP 路由不做公网判定（主人配置的地址可以在内网），也不受联网总开关约束。全局 `mcp.json` 变化后，助手对话在静止后重启并重新下发。
+
+### MCP OAuth（M43）
+
+需要 OAuth 的 HTTP / SSE MCP 服务器（全局 `mcp.json` 与项目 Agent 配置里的 `mcp.json` 都算）由控制面统一授权：每个规范化后的服务器地址在控制面只有一份凭据，所有线程、全局助手共用。访问令牌与刷新令牌用 orynd 的 Box 加密存库，不进任何 orb、不进 `secrets` 表，也不经 env 下发。
+
+- **授权**：「设置 → MCP 授权」列出所有标了 OAuth 的服务器、引用它们的配置（全局或项目 · 服务器名）与授权状态。点「授权」后 orynd 按 MCP 规范发现授权服务器（RFC 9728 受保护资源元数据、RFC 8414 / OIDC 元数据），按「设置页登记的客户端 → `mcp.json` 里的 `oauth.clientId` → 动态客户端注册（RFC 7591）」的顺序选客户端，生成带 PKCE（S256）与 `resource`（RFC 8707）的授权地址，主人在自己的浏览器里登录。授权服务器回调 `<public_url>/api/v1/public/mcp/oauth/callback`，orynd 换取令牌后 302 回设置页。没有 `public_url` 时无法授权。全局助手也可以在对话里挂一张「授权」卡片请主人去授权，卡片在授权完成后自动收起。
+- **client secret**：`mcp.json` 里的 `oauth.clientSecret` / `auth.clientSecret` 一律不生效（下发时被删掉，设置页会提示）。需要 secret 的客户端在「设置 → MCP 授权 → 登记客户端」里填写，只存在凭据表的专属密文列；不要放进 env 密钥：env 密钥会以环境变量下发到每台普通 orb。
+- **下发与注入**：普通 orb 拿到的 `mcp.json` 里，OAuth 条目被改写成 `{"type": "http" | "sse", "url": "http://127.0.0.1:7811/mcp/<路由键>"}`（保留 `enabled`、`timeout`、`instructions`、`requestIdFormat`，删掉 `auth`、`oauth`、`headers`），其余条目逐字节不变。orb 内的出站代理不要求 `X-Oryn-MCP-Token`（只对有 OAuth 路由的普通 orb 开放；协调宿主仍要凭据），orynd 每次转发前现取令牌（快过期时先刷新，同一凭据并发只刷新一次）并注入 `Authorization: Bearer`，响应里回显的令牌会被抹掉。条目里其它请求头按 env 密钥与项目环境变量展开后由代理注入。
+- **失效**：上游回 401 时 orynd 强制刷新一次并重放；刷新被拒（`invalid_grant` / `invalid_client`）或没有刷新令牌时凭据转为「需要重新授权」。重放后仍是 401、或凭据不可用时，代理回 401，正文说明到 `<public_url>/settings/mcp` 授权，并去掉上游的 `WWW-Authenticate`，Core 不会在 orb 里自己发起 OAuth。授权完成后，orynd 让引用该服务器、agent 正在运行的会话重连这个 MCP 服务器，不必重启会话。
+- **runner**：runner（M21）下发的 `mcp.json` 不改写，OAuth 服务器仍由那台机器上的 Core 自己授权。
+- **授权服务器的地址**：令牌、注册与吊销端点若不在 MCP 服务器同一主机，必须是 https，且只连公网地址；MCP 服务器本身所在主机可以在内网。
+- **升级说明**：之前在普通 orb 里由 Core 本地完成授权的 OAuth 服务器（令牌在 orb 的 `agent.db`），升级后要在「设置 → MCP 授权」里授权一次；orb 里的旧令牌不再使用。
 
 ### 后台研究（M26）
 
@@ -738,6 +763,65 @@ agent 在 orb 里有免密 sudo，所以**不支持 `--privileged`**（那等于
 这种类型的 orb 里，dockerd 由 orbd 托管（日志在 `~/.cache/oryn/logs/dockerd.log`），setup 会等它能接受请求后再开始。setup 里拉取的镜像会随项目快照保存（拍快照前，orbd 会停掉内层正在运行的容器）。普通类型的 orb 里也有 `docker` 命令，但连不上守护进程。
 
 **sysbox orb 的快照会让它重启一次。** sysbox 自己挂着容器的 overlay，Docker 在容器运行或暂停时 commit 不到上层内容（`docker info` 里 `Native Overlay Diff: false` 的宿主都是这样），所以 provider 对 sysbox 容器拍快照时，先停机，再 commit，然后重新启动。项目快照发生在 setup 之后、进入 ready 之前，用户感知不到；对 sysbox orb 做「连环境 fork」时，源 orb 会重启一次，里面运行中的进程和内层容器会被中断。
+
+### orb 热换（M37）
+
+主人或全局助手可以把一台 orb 连同其上全部线程换成同一 provider 的另一种类型（行为见 [features.md「orb 跟随线程」](features.md#orb-跟随线程)，协议见 [protocol.md「M37」](protocol.md#m37orb-热换同-provider-快照热换)）。做法是拍快照、以新类型从快照建出新 orb，所以依赖上文「项目快照」同一套驱动能力。换到另一个 provider（M39 跨 provider 热换）不拍快照，改走工作区导出 / 导入，前提与容量见下一节；下面的 `swap` 段对两种热换都生效。
+
+```yaml
+# orynd.yaml（以下为默认值）
+swap: { retain_old: "24h", quiesce_timeout: "2h", probe_timeout: "5m" }
+```
+
+| 键 | 默认 | 校验 | 含义 |
+|---|---|---|---|
+| `retain_old` | `24h` | ≥ 0 | 换完之后旧 orb 冻结保留多久，期间可以回滚；到期后按无引用规则回收。`0` = 换完立即回收，此时没有回滚 |
+| `quiesce_timeout` | `2h` | ≥ 0 | 等这台 orb 上全部线程的当前回合结束的上限，超时放弃、线程留在原 orb。`0` = 不限（主人随时可以取消） |
+| `probe_timeout` | `5m` | > 0 | 新 orb 就绪后验证每个线程的会话都能续上的总时限，超时视为验证失败 |
+
+校验失败时 orynd 拒绝启动，错误以 `swap.` 开头。这一段不进「设置 → 控制面」的覆盖层，改动后重启 orynd。
+
+- **磁盘**：保留期内新旧两台 orb 各占一份完整磁盘，热换用的快照随新 orb 存活到它删除（Firecracker 的快照盘同样如此）。按每台 orb 的盘大小乘以「同时在保留期内的热换数」预留空间；空间紧时把 `retain_old` 调短或设为 `0`（放弃回滚）。
+- **规格**：新 orb 的 CPU 与内存取目标类型；磁盘大小不是类型属性，热换不扩缩盘（Firecracker 从快照建盘是快照盘的稀疏复制，大小等于来源盘）。runc 与 sysbox 类型之间可以互换；sysbox 换成 runc 后内层 Docker 的数据留在 `/var/lib/docker` 里，但不再有 dockerd。
+- **来源会被打扰一次**：sysbox 类型拍快照时会先停机再启动，Firecracker 运行中拍快照会短暂 fsfreeze。热换失败时线程留在旧 orb，但旧 orb 已经历过这一次。
+- **已实跑的范围**：Docker runc ↔ runc 在 running / paused / stopped 三种状态下快照、以另一种类型重建都已实跑通过。sysbox 与 Firecracker 的真机测试需要部署宿主（内核模块、`/dev/kvm`），尚未执行。启用这两类 provider 的热换之前，请在对应宿主上跑：
+
+  ```bash
+  # Docker 宿主：需要镜像 oryn-orb:dev；登记了 sysbox-runc 时同时覆盖 runc ↔ sysbox
+  ORYN_TEST_DOCKER=1 go test ./internal/providerrt/ -run TestSwapRealDocker -v -count=1
+
+  # Firecracker 宿主：root；先 make fc-artifacts 与 deploy/firecracker/oryn-fc-net.sh up
+  sudo ORYN_TEST_FIRECRACKER=1 go test ./internal/providerrt/ -run TestSwapRealFirecracker -v -count=1
+  ```
+
+  测试失败时把结果反馈给开发方：停机来源的快照不完整、某驱动换不了规格、盘大小变了、runc ↔ sysbox 失败，各自对应 `docs/plan-m37.md` 步骤 S1 里的处理。
+
+### 工作区回收（M39）
+
+停机很久的 orb 会被存成一份加密的工作区备份后删盘，线程再被使用时在新 orb 上恢复；跨 provider 热换用同一条导出 / 导入通道中转（行为见 [features.md「orb 跟随线程」](features.md#orb-跟随线程)，协议见 [protocol.md「M39」](protocol.md#m39工作区导出导入闲置回收与恢复)）。
+
+```yaml
+# orynd.yaml（以下为默认值）
+workspace: { reclaim_after: "168h", reclaim_notice: "72h", archive_retention: "0s", archive_max_total_gb: 200 }
+```
+
+| 键 | 默认 | 校验 | 含义 |
+|---|---|---|---|
+| `reclaim_after` | `168h` | ≥ 0 | orb 最后活动（全部线程的最后一条消息、orb 上最后一次 agent 活动与创建时刻中最晚的一个；打开、唤醒线程不算）之后多久回收，且只回收已停机的 orb。`0` = 永不回收 |
+| `reclaim_notice` | `72h` | ≥ 0；`reclaim_after` 不为 0 时须小于它 | 到期前多久在线程里显示提示条（API 的 `Orb.reclaimNoticeAt`）。`0` = 不提示 |
+| `archive_retention` | `0s` | ≥ 0 | 删盘后备份保留多久，到期删除，对应线程只读、不能再恢复。`0` = 跟随线程：引用它的线程全部删除后才删。改动后已有备份按「释放时刻 + 新保留期」重算 |
+| `archive_max_total_gb` | `200` | 整数，≥ 0 | 全部备份（导出中、验收中、已就绪）加密后的合计上限，按 2³⁰ 字节为 1 GB。达到上限时不回收、保留原 orb；跨 provider 热换的导出同样受限（`quota_exceeded`）。`0` = 不限 |
+
+校验失败时 orynd 拒绝启动，错误以 `workspace.` 开头。四项都可以在「设置 → 控制面」覆盖，不用重启，下一轮对账（每 60 秒）生效；同一组下方的「备份用量」行（`GET /api/v1/workspace-archives/usage`）显示已用 / 上限、份数、等待回收的 orb 数与最近至多 10 条失败。
+
+- **回收怎么走**：每 60 秒一轮，全局一次只处理一台（最久没活动的在前）。先预检总量上限与验收沙箱，不满足就跳过、不唤醒（用量行记 `quota_exceeded` / `no_sandbox`）；再维护唤醒这台 orb（不拉起 agent，等它就绪至多 10 分钟）→ 导出并加密落盘 → 删盘前验收 → 在一个事务里复核期间没人用过并删盘。任何一步失败都保留 orb、让它重新停机，这台 orb 24 小时内不再试（只记在内存里，重启后会再试一次）。
+- **resume 会被执行**：维护唤醒与普通唤醒一样运行项目的 `.oryn/resume`（不跑 setup）。resume 按约定必须快速、幂等、没有对外副作用；如果它会推送、发通知或改外部状态，每次回收都会触发一次。
+- **删盘前验收需要沙箱后端**：验收在一台 `purpose = restore_check` 的沙箱里导入备份并逐项比对，全部一致才删盘。所以必须 `sandbox.enabled: true`（默认），且至少一个在线 provider 在 `provider.yaml` 里开启了沙箱（docker 见第 5 节、Firecracker 见第 12 节的「Agent 沙箱（M30）」）；provider 默认不提供沙箱，**不配置就永远不回收**，用量行一直显示「没有可用的沙箱做删盘前验收」。验收沙箱零凭据、`network = none`，计入 `sandbox.max_total`、不计 `max_per_orb`，硬寿命取 `min(sandbox.max_lifetime, 2h)`，用完即销毁（`destroy_reason = restore_check_done`）；它是控制面内部资源，orb 里的 agent 与主人都看不到（`oryn sandbox ls` 不列出，`oryn sandbox rm` 回「不存在」），所以回收进行时全局在用的沙箱数可能比列表多一台，`max_total` 设得太紧会让 agent 建沙箱偶尔撞上 `quota_total`。
+- **验收沙箱的磁盘**：备份要在沙箱里完整导入一次。Firecracker 沙箱盘就是 provider 级的 `disk_gb`（默认 40），工作区比它大时验收失败（`verify_failed`），表现为这台 orb 永不回收，而不是丢数据。
+- **镜像要新**：导出、导入与比对是 orbd 的 `workspace-archive` 特性。升级到 M39 后重建 provider 镜像（`make image` 或拉新的 GHCR 镜像；Firecracker 重装根盘），否则验收沙箱里的 orbd 不认识导入（`verify_failed`）。跨 provider 热换要求来源与目标的 orbd 都是新版。
+- **旧镜像建的 orb 不回收**：Docker 与 Firecracker 的 orb 一直用建它时的镜像（根盘），里面的 orbd 不支持保存工作区（同 provider 热换从快照建新 orb，orbd 仍是旧的；跨 provider 热换要求来源 orbd 是新版）。控制面在 orb 每次连上时记下它的 orbd 支不支持；不支持的 orb 不进回收、不显示到期提示、不计入「等待回收」，所以升级后连上过的旧 orb 不会再被维护唤醒。升级前就已停机、之后再没连上过的旧 orb 会被维护唤醒一次：就绪后立即失败（用量行记 `orbd_outdated`，不再等 10 分钟）、重新停机，之后同样不再回收。这些 orb 照常可用，只是一直占着磁盘，要回收只能在新镜像上新建线程（新 orb）后删掉旧的。orbd 一旦换成新版（例如 process 驱动换了宿主机上的 `orbd`），下次连上即恢复回收，不用手动清除。
+- **容量规划**：备份文件在 `<data_dir>/workspace-archives/`（`0700`），每份一个 `wsa_<ULID>.oss`（写盘时先写 `.tmp`，`0600`）。tar 不压缩，大小约等于工作区根的 `.git` + 未被忽略的文件 + 各线程会话目录 + `~/orb-backup/`。它与 `oryn.db`、`repos/`、`browser-profiles/` 共用数据盘，没有别的配额，`archive_max_total_gb` 是唯一闸门：按「预计被回收的 orb 数 × 典型工作区大小」设定，并给数据盘留出余量（数据盘写满会让整个控制面停摆）。跨 provider 热换的中转归档也临时计入，完成或失败后即删。导出与导入都经控制面流式中转，耗时与工作区体积成正比。
+- **备份与主密钥**：每份备份用 `master.key` 派生的密钥流式加密（AES-256-GCM，关联数据 `workspace-archive/<id>`）。**丢了 `master.key`，全部工作区备份不可恢复**（同浏览器 Profile 归档）。备份 `data_dir` 时，`workspace-archives/` 必须与 `oryn.db`、`master.key` 取自同一时间点：库里的行记着文件的 sha256，文件缺失或对不上时恢复失败（`import_failed`）、线程停在「工作区恢复失败」；orynd 启动时会删掉库里没有 `verifying` / `ready` 行对应的 `.oss` 文件与全部 `.tmp`，所以把旧库配新目录恢复，较新的备份文件会被清掉。
 
 ### orb link 的 TLS
 
@@ -1374,7 +1458,7 @@ Hindsight API 的健康检查直接访问容器内 `/health/ready`，`dc up --wa
 
 ### 备份与撤销边界
 
-务必异机备份 `data/master.key`；失去主密钥后无法解密控制面保存的模型、GitHub 和 SSH 凭据。控制面数据库应使用 SQLite 在线备份或停机一致性备份，记忆库使用 `pg_dump` 或第 14 节的 Hindsight 备份流程。
+务必异机备份 `data/master.key`；失去主密钥后无法解密控制面保存的模型、GitHub 和 SSH 凭据，浏览器 Profile 归档与闲置回收留下的工作区备份（`data/workspace-archives/`）也全部无法恢复。控制面数据库应使用 SQLite 在线备份或停机一致性备份，`workspace-archives/` 与它取自同一时间点；记忆库使用 `pg_dump` 或第 14 节的 Hindsight 备份流程。
 
 全部新增业务 bind mount 的源目录均位于 `/root/Oryn`。Docker 的镜像、Orb 可写层与项目快照仍由现有 Docker data-root 管理，**不包含在 `/root/Oryn` 的普通目录备份里**，也不能用 `docker prune` 清理。宿主服务链接、系统账号，以及复用的 1Panel 站点、证书和面板数据库仍在各自系统目录；本次未为它们新增容器挂载。
 

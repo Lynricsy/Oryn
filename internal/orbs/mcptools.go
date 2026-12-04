@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,17 +28,50 @@ const (
 )
 
 // MCPToolCache 按 MCP 服务器缓存它自报的工具清单与注解（M42）：第一次用到时以 mcpprobe.ListTools 列出，成功结果缓存
-// mcpToolsTTL，失败缓存 mcpToolsFailTTL；同一服务器的并发请求经 singleflight 合并成一次探测。服务器按地址与注入的
-// 请求头识别（不按路由键：mcp.json 改动后同一个 m<i> 可能换了服务器或凭据），出站代理的路由与设置页按名字取到的
-// 服务器指向同一份缓存。并发安全。
+// mcpToolsTTL，失败缓存 mcpToolsFailTTL；同一服务器的并发请求经 singleflight 合并成一次探测。服务器按地址、注入的
+// 请求头与 OAuth 路由键识别（不按路由键 m<i>：mcp.json 改动后同一个 m<i> 可能换了服务器或凭据；OAuth 令牌会轮换，
+// 不进键），出站代理的路由与设置页按名字取到的服务器指向同一份缓存。并发安全。
 type MCPToolCache struct {
 	// now 与 list 只有测试替换。
 	now  func() time.Time
 	list func(ctx context.Context, url string, headers map[string]string) ([]mcpprobe.Tool, error)
+	// auth 取 OAuth 路由（M43）的当前访问令牌；nil 时 OAuth 路由按未授权处理。SetAuth 在缓存被使用之前设置。
+	auth func(ctx context.Context, key string) (string, error)
 
 	sf      singleflight.Group
 	mu      sync.Mutex
 	entries map[string]mcpToolsEntry
+}
+
+// SetAuth 设置 OAuth 路由的令牌来源（M43）；须在缓存被使用之前调用。
+func (c *MCPToolCache) SetAuth(auth func(ctx context.Context, key string) (string, error)) {
+	c.auth = auth
+}
+
+// ErrMCPNotAuthorized 表示 OAuth 路由（M43）取不到访问令牌：主人还没授权，或授权已失效。
+var ErrMCPNotAuthorized = errors.New("the MCP server needs OAuth authorization, which is missing or expired")
+
+// mcpAuthHeaders 返回请求服务器 rt 时要带的请求头：普通路由原样返回 rt.Headers；OAuth 路由现取令牌，以 Bearer 覆盖
+// 配置里的 Authorization（返回新 map，不改 rt）。取不到令牌时返回 ErrMCPNotAuthorized（不带底层原因，免得漏出凭据）。
+func mcpAuthHeaders(ctx context.Context, rt egress.MCPRoute, auth func(context.Context, string) (string, error)) (map[string]string, error) {
+	if rt.OAuthKey == "" {
+		return rt.Headers, nil
+	}
+	if auth == nil {
+		return nil, ErrMCPNotAuthorized
+	}
+	tok, err := auth(ctx, rt.OAuthKey)
+	if err != nil || tok == "" {
+		return nil, ErrMCPNotAuthorized
+	}
+	h := make(map[string]string, len(rt.Headers)+1)
+	for k, v := range rt.Headers {
+		if !strings.EqualFold(k, "Authorization") {
+			h[k] = v
+		}
+	}
+	h["Authorization"] = "Bearer " + tok
+	return h, nil
 }
 
 type mcpToolsEntry struct {
@@ -70,7 +105,11 @@ func (c *MCPToolCache) Tools(ctx context.Context, rt egress.MCPRoute) ([]mcpprob
 		}
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpToolsProbeTimeout)
 		defer cancel()
-		tools, err := c.list(pctx, rt.URL, rt.Headers)
+		var tools []mcpprobe.Tool
+		headers, err := mcpAuthHeaders(pctx, rt, c.auth)
+		if err == nil {
+			tools, err = c.list(pctx, rt.URL, headers)
+		}
 		ttl := mcpToolsTTL
 		if err != nil {
 			tools, ttl = nil, mcpToolsFailTTL
@@ -129,7 +168,8 @@ func mcpServerKey(rt egress.MCPRoute) string {
 	b, _ := json.Marshal(struct {
 		URL     string            `json:"u"`
 		Headers map[string]string `json:"h"`
-	}{rt.URL, rt.Headers})
+		OAuth   string            `json:"o,omitempty"`
+	}{rt.URL, rt.Headers, rt.OAuthKey})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

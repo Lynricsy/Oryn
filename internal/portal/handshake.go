@@ -79,6 +79,10 @@ func (s *Service) AuthHandler() http.Handler {
 			textError(w, http.StatusBadRequest, "device tokens authenticate directly on the portal host with an Authorization header")
 			return
 		}
+		if err == nil && pr.Kind == auth.KindToken {
+			textError(w, http.StatusForbidden, "access tokens cannot open portals")
+			return
+		}
 		if err != nil || pr.Kind != auth.KindWeb || pr.Recovery {
 			redirect(w, "/login?next="+url.QueryEscape(r.URL.RequestURI()))
 			return
@@ -188,6 +192,11 @@ func (s *Service) check(w http.ResponseWriter, r *http.Request, p *portalReq) {
 // login 是步骤 E：已是所有者直接去 next，否则走 A。供主站 iframe 与「新窗口」使用：公开中的 portal 也先认出所有者。
 func (s *Service) login(w http.ResponseWriter, r *http.Request, p *portalReq) {
 	next := sanitizeNext(r.URL.Query().Get("next"))
+	if accessTokenBearer(r) {
+		noStore(w)
+		s.fail(w, p.nav, http.StatusForbidden, "token_not_allowed", "访问令牌不能访问 portal")
+		return
+	}
 	if _, isDevice, valid := s.deviceOwner(r); isDevice && valid {
 		redirect(w, next)
 		return

@@ -54,6 +54,7 @@ import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { activeBranch, type TranscriptItem } from "../../state/transcript";
 import type { RewindTranscriptState } from "../thread/RewindMode";
+import { setComposerText } from "../thread/rewind";
 import { Badge } from "../ui/data";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
@@ -398,6 +399,20 @@ function isAgentRow(item: MainlineRow | undefined): boolean {
 
 function isUserRow(item: MainlineRow): boolean {
 	return item.kind === "message" && item.message.role === "user";
+}
+
+/**
+ * 能认领「发送中」气泡的行：user 消息，以及主人发起的自定义消息（`attribution: "user"`）——
+ * `/skill:<name>` 在 Core 里写成 `custom_message{customType:"skill-prompt", attribution:"user"}`（在途时是 role=custom 的消息），
+ * 不产生 user 行；不算它的话，从首页用技能开线程时气泡永远停在「发送中」。
+ */
+function claimsPendingPrompt(item: MainlineRow): boolean {
+	if (item.kind === "custom_message") return item.entry.attribution === "user";
+	if (item.kind !== "message") return false;
+	return (
+		item.message.role === "user" ||
+		(item.message.role === "custom" && item.message.attribution === "user")
+	);
 }
 
 /** 虚拟列表与入场记录的行键：接替在途消息的条目沿用在途时的行键，原地交接、不按估高重挂载。 */
@@ -804,7 +819,7 @@ export const Transcript = memo(function Transcript({
 				? pending
 				: waitingPendingPrompts(
 						pending,
-						items.filter(isUserRow).map((it) => it.seq),
+						items.filter(claimsPendingPrompt).map((it) => it.seq),
 					),
 		[pending, items],
 	);
@@ -816,6 +831,27 @@ export const Transcript = memo(function Transcript({
 				pending.map((p) => p.id),
 			);
 	}, [pending, pendingPrompts, threadId]);
+	// 开场模式被 Core 拒绝（服务端 notice 的 code = start_mode_refused）：首条任务没有发出，
+	// 收回「发送中」气泡（建线程时记下的那条，afterSeq 为 0），把任务放回输入框
+	const startRefused = useThread(threadId, (s) =>
+		s.notices.some(
+			(n) =>
+				typeof n.detail === "object" &&
+				n.detail !== null &&
+				"code" in n.detail &&
+				n.detail.code === "start_mode_refused",
+		),
+	);
+	useEffect(() => {
+		if (!startRefused || readOnly) return;
+		const first = pending.filter((p) => p.afterSeq === 0);
+		if (first.length === 0) return;
+		removePendingPrompts(
+			threadId,
+			first.map((p) => p.id),
+		);
+		setComposerText(threadId, first.map((p) => p.text).join("\n\n"));
+	}, [startRefused, readOnly, pending, threadId]);
 	// 显示行：主线把幕后过程与沉默的回合折叠起来（M41 之后只有发给主人的话是气泡），其余转录原样
 	const oldestTs = useMemo(() => {
 		for (const it of items)
@@ -1387,7 +1423,7 @@ export const Transcript = memo(function Transcript({
 		armed,
 		(row) =>
 			!(row.kind === "message" && row.message.role === "assistant") &&
-			!(isUserRow(row) && hadPending.current),
+			!(claimsPendingPrompt(row) && hadPending.current),
 		performance.now(),
 	);
 	useEffect(() => {

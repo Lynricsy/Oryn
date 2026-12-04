@@ -23,6 +23,7 @@ import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import type {
+	HeldReason,
 	OptimisticQueuedMessage,
 	QueueLane,
 } from "../../state/thread-reducer";
@@ -34,6 +35,8 @@ import { Button, IconButton, TextArea } from "../ui/primitives";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
+	/** 由服务端暂存及其原因：orb 搬迁（M37）搬完才下发，工作区恢复（M39）恢复后才下发 */
+	held?: HeldReason;
 	optimisticAttachments?: OptimisticAttachmentMeta[];
 };
 
@@ -85,6 +88,7 @@ function mergeLane(
 		editable: false,
 		timestamp: o.timestamp,
 		pending: true,
+		...(o.held ? { held: o.held } : {}),
 	}));
 	return [...base, ...extra];
 }
@@ -280,6 +284,7 @@ function Item({
 			draggable={item.editable}
 			data-queue-lane={lane}
 			data-queue-pending={item.pending ? "true" : undefined}
+			data-queue-held={item.held}
 			onDragStart={(e) =>
 				e.dataTransfer.setData(
 					"text/x-oryn-queue",
@@ -505,7 +510,11 @@ function Item({
 			)}
 			{item.pending && (
 				<span className="mt-0.5 shrink-0 pr-1 text-2xs text-faint">
-					{t("queue.sending")}
+					{item.held === "restore"
+						? t("workspace.held")
+						: item.held
+							? t("orbSwap.held")
+							: t("queue.sending")}
 				</span>
 			)}
 			{item.editable && editing === null && (

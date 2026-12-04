@@ -604,6 +604,44 @@ func TestBrowserProxyConfig(t *testing.T) {
 	assert.Equal(t, 128, got.BrowserProxy.MaxTunnelsPerOrb, "未写的键保持默认")
 }
 
+// M38：access_tokens 的默认值、越界报错、边界值与文件加载。
+func TestAccessTokensConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, AccessTokens{Rate: AccessTokenRate{Burst: 60, PerMinute: 60}, ThreadsPerHour: 20}, d.AccessTokens)
+
+	base := DefaultOrynd()
+	base.PublicURL = "https://oryn.example.com"
+	require.NoError(t, base.Validate())
+	for _, c := range []struct {
+		want string
+		mod  func(*AccessTokens)
+	}{
+		{"access_tokens.rate.burst", func(a *AccessTokens) { a.Rate.Burst = 0 }},
+		{"access_tokens.rate.burst", func(a *AccessTokens) { a.Rate.Burst = 1001 }},
+		{"access_tokens.rate.per_minute", func(a *AccessTokens) { a.Rate.PerMinute = 0 }},
+		{"access_tokens.rate.per_minute", func(a *AccessTokens) { a.Rate.PerMinute = 6001 }},
+		{"access_tokens.threads_per_hour", func(a *AccessTokens) { a.ThreadsPerHour = 0 }},
+		{"access_tokens.threads_per_hour", func(a *AccessTokens) { a.ThreadsPerHour = 501 }},
+	} {
+		cfg := base
+		c.mod(&cfg.AccessTokens)
+		assert.ErrorContains(t, cfg.Validate(), c.want, "%+v", cfg.AccessTokens)
+	}
+	c := base
+	c.AccessTokens = AccessTokens{Rate: AccessTokenRate{Burst: 1, PerMinute: 1}, ThreadsPerHour: 1}
+	assert.NoError(t, c.Validate(), "下边界合法")
+	c.AccessTokens = AccessTokens{Rate: AccessTokenRate{Burst: 1000, PerMinute: 6000}, ThreadsPerHour: 500}
+	assert.NoError(t, c.Validate(), "上边界合法")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\naccess_tokens: {rate: {burst: 10}, threads_per_hour: 5}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, AccessTokens{Rate: AccessTokenRate{Burst: 10, PerMinute: 60}, ThreadsPerHour: 5}, got.AccessTokens, "未写的键保持默认")
+}
+
 // M32：artifacts.office 的三个地址（缺省、去结尾斜杠与校验）。
 func TestArtifactsOfficeConfig(t *testing.T) {
 	base := DefaultOrynd()
@@ -681,12 +719,17 @@ func TestValidateOps(t *testing.T) {
 	require.Error(t, base.Validate())
 
 	cases := map[string]func(c *Orynd){
-		"idle 为 0":            func(c *Orynd) { c.Idle.AgentIdle = 0 },
-		"保留期 1h":              func(c *Orynd) { c.Stats.Retention.Samples = Duration(time.Hour) },
-		"单个快照大于总量":            func(c *Orynd) { c.Snapshots.MaxSnapshotGB = c.Snapshots.MaxTotalGB + 1 },
-		"repos.max_mirror 为负": func(c *Orynd) { c.Repos.MaxMirrorGB = -1 },
-		"repos.min_free 为负":   func(c *Orynd) { c.Repos.MinFreeGB = -1 },
-		"repos.max_lfs 为负":    func(c *Orynd) { c.Repos.MaxLFSCacheGB = -1 },
+		"idle 为 0":             func(c *Orynd) { c.Idle.AgentIdle = 0 },
+		"保留期 1h":               func(c *Orynd) { c.Stats.Retention.Samples = Duration(time.Hour) },
+		"单个快照大于总量":             func(c *Orynd) { c.Snapshots.MaxSnapshotGB = c.Snapshots.MaxTotalGB + 1 },
+		"repos.max_mirror 为负":  func(c *Orynd) { c.Repos.MaxMirrorGB = -1 },
+		"repos.min_free 为负":    func(c *Orynd) { c.Repos.MinFreeGB = -1 },
+		"repos.max_lfs 为负":     func(c *Orynd) { c.Repos.MaxLFSCacheGB = -1 },
+		"reclaim_after 为负":     func(c *Orynd) { c.Workspace.ReclaimAfter = -1 },
+		"reclaim_notice 为负":    func(c *Orynd) { c.Workspace.ReclaimNotice = -1 },
+		"archive_retention 为负": func(c *Orynd) { c.Workspace.ArchiveRetention = -1 },
+		"archive_max 为负":       func(c *Orynd) { c.Workspace.ArchiveMaxTotalGB = -1 },
+		"notice 等于 reclaim":    func(c *Orynd) { c.Workspace.ReclaimNotice = c.Workspace.ReclaimAfter },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -695,4 +738,66 @@ func TestValidateOps(t *testing.T) {
 			assert.Error(t, c.ValidateOps())
 		})
 	}
+}
+
+// M39：workspace 段的默认值、0 的含义与 reclaim_notice < reclaim_after 的校验。
+func TestWorkspaceConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, Workspace{ReclaimAfter: Duration(168 * time.Hour), ReclaimNotice: Duration(72 * time.Hour), ArchiveMaxTotalGB: 200}, d.Workspace)
+	assert.Equal(t, int64(200)<<30, d.Workspace.ArchiveMaxTotalBytes())
+
+	c := DefaultOrynd()
+	c.Workspace = Workspace{}
+	assert.NoError(t, c.ValidateOps(), "0 = 永不回收 / 不提示 / 跟随线程 / 不限")
+	c.Workspace.ReclaimNotice = Duration(1000 * time.Hour)
+	assert.NoError(t, c.ValidateOps(), "reclaim_after 为 0 时不校验 reclaim_notice")
+	c.Workspace.ReclaimAfter = Duration(1000 * time.Hour)
+	assert.ErrorContains(t, c.ValidateOps(), "workspace.reclaim_notice 1000h0m0s 必须小于 workspace.reclaim_after")
+	c.Workspace.ReclaimAfter = Duration(1001 * time.Hour)
+	assert.NoError(t, c.ValidateOps())
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nworkspace: {reclaim_after: \"0\", archive_retention: 720h, archive_max_total_gb: 0}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, Workspace{ReclaimNotice: Duration(72 * time.Hour), ArchiveRetention: Duration(720 * time.Hour)}, got.Workspace, "未写的键保持默认")
+
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nworkspace: {reclaim_after: 48h, reclaim_notice: 48h}\n"), 0o600))
+	_, err = LoadOrynd(path)
+	assert.ErrorContains(t, err, "workspace.reclaim_notice")
+}
+
+// M37：swap 的默认值（24h / 2h / 5m）、0 的含义与校验。
+func TestSwapConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, Swap{RetainOld: Duration(24 * time.Hour), QuiesceTimeout: Duration(2 * time.Hour), ProbeTimeout: Duration(5 * time.Minute)}, d.Swap)
+
+	base := DefaultOrynd()
+	base.PublicURL = "https://oryn.example.com"
+	require.NoError(t, base.Validate())
+	c := base
+	c.Swap.RetainOld, c.Swap.QuiesceTimeout = 0, 0
+	assert.NoError(t, c.Validate(), "0 = 不保留 / 不限")
+	for want, s := range map[string]Swap{
+		"swap.retain_old":      {RetainOld: Duration(-time.Second), ProbeTimeout: Duration(time.Minute)},
+		"swap.quiesce_timeout": {QuiesceTimeout: Duration(-time.Second), ProbeTimeout: Duration(time.Minute)},
+		"swap.probe_timeout":   {},
+	} {
+		c := base
+		c.Swap = s
+		assert.ErrorContains(t, c.Validate(), want)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nswap: {retain_old: 0s, probe_timeout: 90s}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Zero(t, got.Swap.RetainOld)
+	assert.Equal(t, 90*time.Second, got.Swap.ProbeTimeout.D())
+	assert.Equal(t, 2*time.Hour, got.Swap.QuiesceTimeout.D(), "未写的键保持默认")
 }

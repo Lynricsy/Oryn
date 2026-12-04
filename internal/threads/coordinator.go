@@ -158,6 +158,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 	if p.Research != "" && (p.Kind != KindAssistant || !p.Hidden || p.Main || (p.Research != "web" && p.Research != "private")) {
 		return apigen.Thread{}, errf("invalid", "researcher conversations must be hidden assistant conversations")
 	}
+	if err := checkStartupPrompt(p.Prompt, false); err != nil {
+		return apigen.Thread{}, err
+	}
 	first := strings.TrimSpace(p.Prompt) != "" || len(p.Images) > 0 || len(p.Files) > 0
 	if first && (p.Kind != KindAssistant || p.Hidden) {
 		return apigen.Thread{}, errf("invalid", "only visible assistant conversations accept a first message")
@@ -281,6 +284,9 @@ func spareReadyLocked(t *thread) bool {
 // 备用对话保持隐藏、原样可用。备用对话不在可认领状态或已被认领时返回 ErrSpareUnavailable，调用方改走 CreateCoordinator。
 func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams) (apigen.Thread, error) {
 	if err := checkIDList("files", p.Files); err != nil {
+		return apigen.Thread{}, err
+	}
+	if err := checkStartupPrompt(p.Prompt, false); err != nil {
 		return apigen.Thread{}, err
 	}
 	if len(p.Files) > 0 && s.lib == nil {
@@ -679,7 +685,7 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	return func() bool { return s.cancelQueued(t, p) }, nil
 }
 
-// cancelQueued 撤回仍在控制面排队（尚未写到 agent 流）的命令。
+// cancelQueued 撤回仍在控制面排队（尚未写到 agent 流，含搬迁期间暂持）的命令。
 func (s *Service) cancelQueued(t *thread, p *pendingCmd) bool {
 	if p == nil {
 		return false
@@ -688,6 +694,9 @@ func (s *Service) cancelQueued(t *thread, p *pendingCmd) bool {
 	defer t.mu.Unlock()
 	if p.sent {
 		return false
+	}
+	if s.dropHeldLocked(t, p) {
+		return true
 	}
 	for _, sl := range t.msgOrder {
 		if sl.p == p && sl.frame != nil {

@@ -18,7 +18,7 @@ func ClientIP(r *http.Request) string {
 	return host
 }
 
-// Limit 是一类免鉴权端点的限流桶参数。
+// Limit 是一类端点的限流桶参数（按客户端 IP 或调用方给的键计）。
 type Limit struct {
 	Name  string
 	Burst float64
@@ -90,10 +90,20 @@ func (l *limiter) prune(now time.Time) {
 
 // RateLimit 按客户端 IP 限流；超限返回 429 错误（Message 含重试秒数）。
 func (s *Service) RateLimit(r *http.Request, lim Limit) error {
-	ok, wait := s.limiter.allow(lim, ClientIP(r), time.Now())
+	return s.RateLimitKey(ClientIP(r), lim)
+}
+
+// RateLimitKey 按调用方给的键限流（如访问令牌的 "tok:" + id），与 RateLimit 共用同一张限流表；超限返回 429 rate_limited 并带 RetryAfter。
+func (s *Service) RateLimitKey(key string, lim Limit) error {
+	ok, wait := s.limiter.allow(lim, key, time.Now())
 	if ok {
 		return nil
 	}
 	secs := int(wait/time.Second) + 1
 	return &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "请求过于频繁，请稍后再试", RetryAfter: secs}
+}
+
+// AccessTokenLimit 是每个访问令牌的请求桶（orynd.yaml 的 access_tokens.rate）：可连发 burst 次，每分钟补充 perMinute 次。
+func AccessTokenLimit(burst, perMinute int) Limit {
+	return Limit{Name: "access_token", Burst: float64(burst), Every: time.Minute / time.Duration(perMinute)}
 }

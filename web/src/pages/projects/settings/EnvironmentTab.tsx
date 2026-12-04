@@ -1,5 +1,6 @@
 /**
- * 项目设置「环境」（M24）：默认环境与脚本表单、最近一次 setup 的结果（环境配置卡）、快照与预热。
+ * 项目设置「环境」（M24）：默认环境与脚本表单、最近一次 setup 的结果（环境配置卡）、快照与预热、外部触发线程可用的
+ * 凭据（M38）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +13,7 @@ import { formatDuration, formatRelative } from "../../../lib/format";
 import { AccelCard } from "../ProjectAccel";
 import { formOf, ProjectEditor, RepoScriptText } from "../ProjectEditor";
 import { latestSetupOrb, type SetupOrb } from "../project-orbs";
+import { UntrustedCredentialsCard } from "./UntrustedCredentialsCard";
 
 /** 最近一次 setup：结果、耗时、触发方式、完成时间、错误、仓库内脚本与所在线程。 */
 function EnvironmentCard({ orb }: { orb: SetupOrb | undefined }): ReactNode {
@@ -98,6 +100,7 @@ export function EnvironmentTab({ project }: { project: Project }): ReactNode {
 			</Card>
 			<EnvironmentCard orb={setupOrb} />
 			<AccelCard project={project} />
+			<UntrustedCredentialsCard project={project} />
 		</>
 	);
 }

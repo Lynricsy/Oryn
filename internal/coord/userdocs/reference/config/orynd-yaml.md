@@ -19,7 +19,7 @@ orynd --config /etc/oryn/orynd.yaml
 - **启动时校验。** 取值不合法时 orynd 拒绝启动，并一次列出全部错误，错误信息里带出对应的键（如 `sandbox.idle`）。
 - **时长**写成 Go 时长字符串，如 `10s`、`5m`、`720h`；`0s` 表示零。
 - **相对路径**（`data_dir`、`coordinator.dir`、`artifacts.render.dir` 等）按 orynd 启动时的工作目录转成绝对路径。`artifacts.render.chromium` 与 `repos.git` 写不带斜杠的名字时按 `PATH` 查找。
-- **运行时覆盖。** 说明里注明「可在 设置 → 控制面 覆盖」的 12 个键，覆盖值存在 `oryn.db` 里，优先于本文件，改完不用重启；在那里点「恢复」删除覆盖后回落到本文件的值。其余键改动后要重启 orynd。
+- **运行时覆盖。** 说明里注明「可在 设置 → 控制面 覆盖」的 16 个键，覆盖值存在 `oryn.db` 里，优先于本文件，改完不用重启；在那里点「恢复」删除覆盖后回落到本文件的值。其余键改动后要重启 orynd。
 
 ## 最小示例
 
@@ -163,7 +163,7 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 |---|---|---|---|
 | `sandbox.enabled` | 布尔 | `true` | 控制面是否提供 Agent 沙箱。关掉后新建沙箱返回 `sandbox_disabled`，Agent 的系统提示里也不再有沙箱指引。Provider 默认不提供沙箱，须在 `provider.yaml` 里另行开启。 |
 | `sandbox.max_per_orb` | 整数 | `2` | `max_per_orb` 是每台 owner orb 同时在用的沙箱上限；`max_total` 是全局上限。 约束：至少为 1。 |
-| `sandbox.max_total` | 整数 | `8` | 全局同时在用（创建中与就绪）的沙箱上限。 约束：不小于 `max_per_orb`。 |
+| `sandbox.max_total` | 整数 | `8` | 全局同时在用（创建中与就绪）的沙箱上限；工作区回收的删盘前验收沙箱也计入（不计入 `max_per_orb`）。 约束：不小于 `max_per_orb`。 |
 | `sandbox.idle` | 时长 | `30m` | `idle` 是缺省空闲超时（创建时可设 5–240 分钟覆盖）；`max_lifetime` 是最长寿命硬上限。 约束：`5m`–`4h`。 |
 | `sandbox.max_lifetime` | 时长 | `12h` | 沙箱最长寿命的硬上限，绝对 TTL 与续期都不能越过它。 约束：不小于 `idle`，不超过 `72h`。 |
 | `sandbox.default_backend` | 字符串 | `kvm` | `default_backend` 是 backend 省略时优先选的后端：kvm 或 docker。 约束：`kvm` 或 `docker`。 |
@@ -179,3 +179,34 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 | `browser_proxy.max_tunnels_per_orb` | 整数 | `128` | 每台 orb 同时经代理的隧道上限。 约束：`99`–`512`（不小于浏览器策略的 `MaxConnectionsPerProxy` 99）。 |
 | `browser_proxy.max_tunnels` | 整数 | `1024` | 全部 orb 合计同时经代理的隧道上限。 约束：不小于 `max_tunnels_per_orb`，不超过 `8192`。 |
 | `browser_proxy.tunnel_idle` | 时长 | `10m` | 隧道两个方向都没有数据多久后回收；还在传数据的长连接不受影响。 约束：至少 `1m`。 |
+
+## swap
+
+更换 Orb（热换：同一 provider 内换一种规格，或换到另一个 provider；线程、会话与工作区一起搬到新 orb）的安全边界，两种热换都适用。不在「设置 → 控制面」里覆盖，改了要重启。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `swap.retain_old` | 时长 | `24h` | 换完之后旧 orb 冻结保留多久，期间可以回滚到它；到期后旧 orb 被回收。`0s` = 换完立即回收旧 orb，此时没有回滚。 约束：不能为负。 |
+| `swap.quiesce_timeout` | 时长 | `2h` | 等这台 orb 上全部线程的当前回合结束的上限，超时后放弃更换、线程留在原 orb。`0s` = 不限（随时可以取消）。 约束：不能为负。 |
+| `swap.probe_timeout` | 时长 | `5m` | 新 orb 就绪后验证每个线程的会话都能续上的总时限，超时视为验证失败、线程留在原 orb。 约束：须为正。 |
+
+## access_tokens
+
+访问令牌（`oat_…`，「设置 → 访问令牌」）调用对外线程 API（`/api/v1/external/threads`）时的限流。只能在本文件里改，改完要重启 orynd，不能在 设置 → 控制面 覆盖。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `access_tokens.rate.burst` | 整数 | `60` | 每个令牌可连发的请求数（四个对外接口共用一个桶）；超出回 429 `rate_limited` 并带 `Retry-After`。被拒绝的越权请求不占这个桶。 约束：`1`–`1000`。 |
+| `access_tokens.rate.per_minute` | 整数 | `60` | 每个令牌每分钟补充的请求数。 约束：`1`–`6000`。 |
+| `access_tokens.threads_per_hour` | 整数 | `20` | 每个令牌每小时最多新建的线程数，按最近一小时内该令牌建成的线程计（重启不清零，失败的创建不计）；超出回 429 `thread_quota_exceeded`。 约束：`1`–`500`。 |
+
+## workspace
+
+工作区回收：停机的环境长时间没有活动时，控制面把工作区（仓库的整个 `.git` 与未被 `.gitignore` 忽略的文件、各线程的会话、`~/orb-backup/`）加密存成备份（`<data_dir>/workspace-archives/`），在一台断网、零凭据的沙箱里核对无误后释放环境；在线程里发消息或点「立即恢复」时从备份恢复到新环境。删盘前的核对要用 Agent 沙箱：`sandbox.enabled` 为 `false` 或没有 Provider 开启沙箱时不会回收。跨 provider 热换的中转备份同样计入 `archive_max_total_gb`。四个键取 `0` 都表示不做对应的回收或限制。行为见[环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md)，备份文件见[备份](skill://oryn-docs/admin/operations/backup.md)。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `workspace.reclaim_after` | 时长 | `168h` | 环境无活动多久后保存工作区并释放；只回收已停机的环境。`0` = 永不回收。 约束：不能为负。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `workspace.reclaim_notice` | 时长 | `72h` | 到期前多久在线程里显示提示条。`0` = 不提示。 约束：不能为负；`reclaim_after` 不为 `0` 时须小于它（`reclaim_after` 为 `0` 时不校验）。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `workspace.archive_retention` | 时长 | `0s`（跟随线程） | 环境释放后备份保留多久，到期删除，对应线程不能再恢复工作区。`0` = 跟随线程：引用它的线程全部删除后才删。 约束：不能为负。 可在 设置 → 控制面 覆盖，无需重启。 |
+| `workspace.archive_max_total_gb` | 整数 | `200` | 全部备份合计的大小上限，单位 GB。达到上限后不再回收，保留原环境。`0` = 不限。 约束：不能为负。 可在 设置 → 控制面 覆盖，无需重启。 |

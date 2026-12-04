@@ -67,11 +67,12 @@ func poolDead(state string) bool {
 
 // ClaimPool 认领一台与 p 匹配（项目、provider、类型、配置哈希全等）的预热池 orb（M11a 3.2）。顺序：idle 且 ready →
 // idle 且冻结中 / 已冻结 → warming（创建早的在前）；第一个比较并交换成功的即返回。没有可认领的返回 false。
-// 请求了浏览器 Profile、指定了快照的不走池（Profile 须在 ready 之前装载）。
+// 请求了浏览器 Profile、指定了快照的不走池（Profile 须在 ready 之前装载）；不可信 orb 不走池（M38：池 orb 在可信 setup 下
+// 构建，磁盘上可能带着主人凭据）。
 // 认领时把 orb 的 GitHub 身份改为 p.GithubIdentity（M14）、全自动标记改为 p.Automation（M18）；warming 的 orb 认领后
 // 不再重跑 setup，只认领身份与全自动标记都相同的。
 func (s *Service) ClaimPool(ctx context.Context, p CreateParams) (db.Orb, bool) {
-	if s.cfg.Pool.MaxTotal <= 0 || p.ProjectID == "" || p.SnapshotID != "" || p.BrowserProfileID != "" || p.Coordinator || p.Pool || p.Prebuild || p.Computer {
+	if s.cfg.Pool.MaxTotal <= 0 || p.ProjectID == "" || p.SnapshotID != "" || p.BrowserProfileID != "" || p.Coordinator || p.Pool || p.Prebuild || p.Computer || p.Untrusted {
 		return db.Orb{}, false
 	}
 	ident := p.GithubIdentity

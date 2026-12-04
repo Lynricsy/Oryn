@@ -1072,6 +1072,19 @@ const FRIENDLY_CODES = [
 	"reauth_failed",
 	"passkey_reauth_failed",
 	"passkey_cloned",
+	// orb 热换（M37）
+	"orb_swapping",
+	"swap_unsupported",
+	"swap_cross_provider",
+	"swap_same_type",
+	"swap_fork_pending",
+	"swap_not_cancellable",
+	"swap_no_rollback",
+	// 访问令牌（M38）
+	"token_limit",
+	// 工作区回收与恢复（M39）
+	"workspace_saved",
+	"workspace_restoring",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];

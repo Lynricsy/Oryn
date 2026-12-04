@@ -125,6 +125,10 @@ type Service struct {
 	// home / envSecrets 是全局 omp 配置与 env 模式密钥（M19，SetAgentConfig 设置）。
 	home       GlobalConfig
 	envSecrets EnvSecrets
+	// mcpAuth / mcpProjects 是 M43 的 MCP OAuth 凭据与项目配置根（SetMCPAuth 设置）；nil 时 OAuth 服务器按未授权、
+	// 授权卡片不可用。
+	mcpAuth     MCPAuth
+	mcpProjects ProjectConfigHomes
 	// models 是中央模型目录与内置子代理来源（SetModelCatalog 设置）；nil 时 list_models 返回 coordinator_unavailable。
 	models ModelCatalog
 	// refreshPolicy 以当前设置刷新协调宿主的出站策略（M19；orbs 为 nil 时为 nil，测试可替换）。
@@ -247,6 +251,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// M42：非主人回合里新建或修改定时
 	s.onConfirm(string(apigen.ActionSetSchedule), s.confirmSetSchedule)
 	s.initGateOryn()
+	// M43：MCP 授权卡片（主人点「我已完成」时核对凭据已授权）
+	s.onConfirm(ToolRequestMCPAuthorization, s.confirmMCPAuthorization)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)
 		s.refreshPolicy = func(ctx context.Context, orbID string) error {

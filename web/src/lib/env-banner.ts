@@ -1,8 +1,9 @@
 /**
- * 线程页环境提示条（计划 I.7）：选哪条提示、按「线程 + 运行记录」关闭、给 agent 的修复提示词。
+ * 线程页环境提示条（计划 I.7；M39 加工作区回收与恢复）：选哪条提示、按「线程 + 运行记录」关闭、给 agent 的修复提示词。
  * 纯函数，组件只负责渲染与发送。
  */
 import type { Orb, Project, Schemas, Thread } from "../api/client";
+import type { ThreadWorkspace } from "./workspace-archive";
 
 export type SetupRun = Schemas["OrbSetupRun"];
 
@@ -16,7 +17,10 @@ const LOG_TAIL_MAX_CHARS = 16_000;
 export type EnvBanner =
 	| { kind: "orb_failed"; key: string; reason: string }
 	| { kind: "agent_failed"; key: string; reason: string }
+	| { kind: "restore_failed"; key: string; workspace: ThreadWorkspace }
+	| { kind: "workspace_saved"; key: string; workspace: ThreadWorkspace }
 	| { kind: "run_failed"; key: string; run: SetupRun }
+	| { kind: "reclaim_soon"; key: string; reclaimAt: number }
 	| { kind: "slow_setup"; key: string; run: SetupRun }
 	| { kind: "missing_config"; key: string; run: SetupRun };
 
@@ -26,25 +30,61 @@ export type FailureBanner = Extract<
 	{ kind: "orb_failed" | "agent_failed" }
 >;
 
+/** 带一次 setup / resume 运行、可以「新开线程」让 agent 处理的提示。 */
+export type RunBanner = Extract<
+	EnvBanner,
+	{ kind: "run_failed" | "slow_setup" | "missing_config" }
+>;
+
 export function isFailureBanner(b: EnvBanner): b is FailureBanner {
 	return b.kind === "orb_failed" || b.kind === "agent_failed";
 }
 
+/** 不可关闭：线程级失败要用户处理，工作区已保存是线程当前的状态（发消息即恢复），不是一次性的提醒。 */
+export function isPersistentBanner(b: EnvBanner): boolean {
+	return (
+		isFailureBanner(b) ||
+		b.kind === "restore_failed" ||
+		b.kind === "workspace_saved"
+	);
+}
+
 export interface EnvBannerInput {
-	thread: Pick<Thread, "error" | "state"> | undefined;
+	thread: Pick<Thread, "error" | "state" | "workspace"> | undefined;
 	orb:
-		| Pick<Orb, "state" | "failureReason" | "lastSetup" | "lastResume">
+		| Pick<
+				Orb,
+				| "state"
+				| "failureReason"
+				| "lastSetup"
+				| "lastResume"
+				| "reclaimAt"
+				| "reclaimNoticeAt"
+		  >
 		| undefined;
 	project: Pick<Project, "repoUrl" | "hosted"> | undefined;
+	/** 判断到期提示用的当前时刻；缺省取 `Date.now()` */
+	now?: number;
 }
 
 /**
  * 按优先级列出当前适用的提示条（第一条之外的在前者被关闭后才显示）：
- * orb 失败 → agent 没能启动 → setup 失败 → resume 失败 → setup 过慢 → 缺少环境配置。
- * orb / agent 失败时只给出它本身（线程已进入 error，其余提示没有意义）。
+ * 工作区恢复失败 → 工作区已保存（含恢复中）→ orb 失败 → agent 没能启动 → setup 失败 → resume 失败 → 即将释放
+ * → setup 过慢 → 缺少环境配置。
+ * - 线程带 `workspace`（orb 已因闲置被保存并释放，M39）时只给出工作区的那一条：orb 已删除，其余提示无从谈起；
+ *   恢复失败时线程同时进入 error（`agent_failed`，原因以 `restore_failed:` 开头），以工作区的提示为准，重试走恢复接口。
+ * - orb / agent 失败时只给出它本身（线程已进入 error，其余提示没有意义）。
+ * - 即将释放：`Orb.reclaimNoticeAt` 已到（服务端在 `reclaim_notice = 0` 时省略它，于是不出）。排在失败之后、
+ *   优化建议之前：它有期限，释放后被忽略的文件与系统软件包不再保留。
  */
 export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 	const { thread, orb, project } = input;
+	const workspace = thread?.workspace;
+	if (workspace?.state === "restore_failed")
+		return [{ kind: "restore_failed", key: "restore_failed", workspace }];
+	// `saved`、`restoring` 与以后可能追加的状态都按「已保存」显示，组件按状态换文案
+	if (workspace)
+		return [{ kind: "workspace_saved", key: "workspace_saved", workspace }];
 	const error = thread?.error;
 	if (error?.kind === "orb_failed" || orb?.state === "failed") {
 		// 线程的 agent_failed 原因说的是 agent，不是 orb：orb 已失败时只取 orb 的原因
@@ -57,6 +97,7 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 			{ kind: "agent_failed", key: "agent_failed", reason: error.reason },
 		];
 	if (!orb || orb.state === "deleted" || orb.state === "deleting") return [];
+	const now = input.now ?? Date.now();
 	const out: EnvBanner[] = [];
 	const setup = orb.lastSetup;
 	const resume = orb.lastResume;
@@ -64,6 +105,16 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 		out.push({ kind: "run_failed", key: `failed:${setup.id}`, run: setup });
 	if (resume && !resume.ok)
 		out.push({ kind: "run_failed", key: `failed:${resume.id}`, run: resume });
+	if (
+		orb.reclaimAt !== undefined &&
+		orb.reclaimNoticeAt !== undefined &&
+		orb.reclaimNoticeAt <= now
+	)
+		out.push({
+			kind: "reclaim_soon",
+			key: `reclaim:${orb.reclaimAt}`,
+			reclaimAt: orb.reclaimAt,
+		});
 	if (setup?.ok && setup.setupRan && setup.durationMs >= SLOW_SETUP_MS)
 		out.push({ kind: "slow_setup", key: `slow:${setup.id}`, run: setup });
 	if (
@@ -81,7 +132,7 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 }
 
 /**
- * 当前应显示的提示条：第一条未被关闭的候选。orb / agent 失败不可关闭（需要用户处理）。
+ * 当前应显示的提示条：第一条未被关闭的候选。失败与「工作区已保存」不可关闭（`isPersistentBanner`）。
  * 关闭记录里可以是某条的 `key`（只关这一次运行的提示），也可以是 `kind`（整类不再提示，
  * 例如专为生成环境配置新建的线程里不再提示「还没有环境配置」）。
  */
@@ -90,7 +141,10 @@ export function selectEnvBanner(
 	dismissed: ReadonlySet<string>,
 ): EnvBanner | null {
 	for (const b of envBannerCandidates(input)) {
-		if (isFailureBanner(b) || !(dismissed.has(b.key) || dismissed.has(b.kind)))
+		if (
+			isPersistentBanner(b) ||
+			!(dismissed.has(b.key) || dismissed.has(b.kind))
+		)
 			return b;
 	}
 	return null;
@@ -180,7 +234,7 @@ function logBlock(log: string): string {
  * 新线程跑在同一项目新建的 orb 上，失败 / 过慢的记录来自另一台 orb，提示词据此措辞。
  */
 export function buildEnvPrompt(
-	banner: Exclude<EnvBanner, FailureBanner>,
+	banner: RunBanner,
 	log: string,
 	baseBranch?: string,
 ): string {

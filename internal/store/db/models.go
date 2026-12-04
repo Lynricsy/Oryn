@@ -4,6 +4,46 @@
 
 package db
 
+type AccessToken struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	TokenHash     string `json:"tokenHash"`
+	Hint          string `json:"hint"`
+	Scopes        string `json:"scopes"`
+	ProjectScoped bool   `json:"projectScoped"`
+	CreatedAt     int64  `json:"createdAt"`
+	ExpiresAt     *int64 `json:"expiresAt"`
+	LastUsedAt    *int64 `json:"lastUsedAt"`
+	LastDeniedAt  *int64 `json:"lastDeniedAt"`
+	RevokedAt     *int64 `json:"revokedAt"`
+}
+
+type AccessTokenAudit struct {
+	ID        int64   `json:"id"`
+	At        int64   `json:"at"`
+	TokenID   string  `json:"tokenId"`
+	TokenName string  `json:"tokenName"`
+	Action    string  `json:"action"`
+	ThreadID  *string `json:"threadId"`
+	ProjectID *string `json:"projectId"`
+	Ip        string  `json:"ip"`
+	Status    int64   `json:"status"`
+	Code      *string `json:"code"`
+	Detail    string  `json:"detail"`
+	Ok        bool    `json:"ok"`
+}
+
+type AccessTokenProject struct {
+	TokenID   string `json:"tokenId"`
+	ProjectID string `json:"projectId"`
+}
+
+type AccessTokenThread struct {
+	ThreadID  string `json:"threadId"`
+	TokenID   string `json:"tokenId"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type AgentAvatar struct {
 	Name        string  `json:"name"`
 	AvatarIcon  *string `json:"avatarIcon"`
@@ -766,6 +806,40 @@ type MainMessage struct {
 	CreatedAt     int64   `json:"createdAt"`
 }
 
+type McpOauthCredential struct {
+	ID                    string  `json:"id"`
+	ServerUrl             string  `json:"serverUrl"`
+	RouteKey              string  `json:"routeKey"`
+	Resource              *string `json:"resource"`
+	Issuer                *string `json:"issuer"`
+	AuthorizationEndpoint *string `json:"authorizationEndpoint"`
+	TokenEndpoint         *string `json:"tokenEndpoint"`
+	RevocationEndpoint    *string `json:"revocationEndpoint"`
+	TokenAuthMethod       *string `json:"tokenAuthMethod"`
+	ClientID              *string `json:"clientId"`
+	ClientSecretEnc       []byte  `json:"clientSecretEnc"`
+	ClientSource          *string `json:"clientSource"`
+	RedirectUri           *string `json:"redirectUri"`
+	Scope                 string  `json:"scope"`
+	AccessEnc             []byte  `json:"accessEnc"`
+	RefreshEnc            []byte  `json:"refreshEnc"`
+	ExpiresAt             *int64  `json:"expiresAt"`
+	Status                string  `json:"status"`
+	ConnectedAt           *int64  `json:"connectedAt"`
+	LastError             *string `json:"lastError"`
+	CreatedAt             int64   `json:"createdAt"`
+	UpdatedAt             int64   `json:"updatedAt"`
+}
+
+type McpOauthState struct {
+	StateHash    string `json:"stateHash"`
+	CredentialID string `json:"credentialId"`
+	VerifierEnc  []byte `json:"verifierEnc"`
+	ClientID     string `json:"clientId"`
+	RedirectUri  string `json:"redirectUri"`
+	ExpiresAt    int64  `json:"expiresAt"`
+}
+
 type MemoryCandidate struct {
 	ID              string  `json:"id"`
 	Content         string  `json:"content"`
@@ -898,36 +972,38 @@ type NotificationDelivery struct {
 }
 
 type Orb struct {
-	ID                    string  `json:"id"`
-	ProviderID            string  `json:"providerId"`
-	Type                  string  `json:"type"`
-	Cpus                  int64   `json:"cpus"`
-	MemoryMb              int64   `json:"memoryMb"`
-	Image                 string  `json:"image"`
-	ProjectID             *string `json:"projectId"`
-	State                 string  `json:"state"`
-	StateChangedAt        int64   `json:"stateChangedAt"`
-	TokenHash             string  `json:"tokenHash"`
-	SnapshotOf            *string `json:"snapshotOf"`
-	LastAgentActivityAt   *int64  `json:"lastAgentActivityAt"`
-	LastUserInteractionAt *int64  `json:"lastUserInteractionAt"`
-	OrbdVersion           *string `json:"orbdVersion"`
-	AgentVersion          *string `json:"agentVersion"`
-	CreatedAt             int64   `json:"createdAt"`
-	DeletedAt             *int64  `json:"deletedAt"`
-	TokenGen              int64   `json:"tokenGen"`
-	Coordinator           bool    `json:"coordinator"`
-	PoolState             *string `json:"poolState"`
-	ConfigHash            *string `json:"configHash"`
-	ClaimedAt             *int64  `json:"claimedAt"`
-	BaseImageID           string  `json:"baseImageId"`
-	Kind                  string  `json:"kind"`
-	GithubIdentity        string  `json:"githubIdentity"`
-	Computer              int64   `json:"computer"`
-	Automation            bool    `json:"automation"`
-	Box                   int64   `json:"box"`
-	SandboxNetwork        *string `json:"sandboxNetwork"`
-	EnvFallback           *string `json:"envFallback"`
+	ID                          string  `json:"id"`
+	ProviderID                  string  `json:"providerId"`
+	Type                        string  `json:"type"`
+	Cpus                        int64   `json:"cpus"`
+	MemoryMb                    int64   `json:"memoryMb"`
+	Image                       string  `json:"image"`
+	ProjectID                   *string `json:"projectId"`
+	State                       string  `json:"state"`
+	StateChangedAt              int64   `json:"stateChangedAt"`
+	TokenHash                   string  `json:"tokenHash"`
+	SnapshotOf                  *string `json:"snapshotOf"`
+	LastAgentActivityAt         *int64  `json:"lastAgentActivityAt"`
+	LastUserInteractionAt       *int64  `json:"lastUserInteractionAt"`
+	OrbdVersion                 *string `json:"orbdVersion"`
+	AgentVersion                *string `json:"agentVersion"`
+	CreatedAt                   int64   `json:"createdAt"`
+	DeletedAt                   *int64  `json:"deletedAt"`
+	TokenGen                    int64   `json:"tokenGen"`
+	Coordinator                 bool    `json:"coordinator"`
+	PoolState                   *string `json:"poolState"`
+	ConfigHash                  *string `json:"configHash"`
+	ClaimedAt                   *int64  `json:"claimedAt"`
+	BaseImageID                 string  `json:"baseImageId"`
+	Kind                        string  `json:"kind"`
+	GithubIdentity              string  `json:"githubIdentity"`
+	Computer                    int64   `json:"computer"`
+	Automation                  bool    `json:"automation"`
+	Box                         int64   `json:"box"`
+	SandboxNetwork              *string `json:"sandboxNetwork"`
+	EnvFallback                 *string `json:"envFallback"`
+	Untrusted                   bool    `json:"untrusted"`
+	WorkspaceArchiveUnsupported bool    `json:"workspaceArchiveUnsupported"`
 }
 
 type OrbDesktop struct {
@@ -1158,6 +1234,7 @@ type Project struct {
 	GithubGates             *string `json:"githubGates"`
 	Description             *string `json:"description"`
 	Hosted                  bool    `json:"hosted"`
+	UntrustedCredentials    string  `json:"untrustedCredentials"`
 }
 
 type ProjectPrebuild struct {
@@ -1402,6 +1479,7 @@ type Sandbox struct {
 	Error           *string `json:"error"`
 	DestroyAttempts int64   `json:"destroyAttempts"`
 	DestroyRetryAt  *int64  `json:"destroyRetryAt"`
+	Purpose         string  `json:"purpose"`
 }
 
 type Schedule struct {
@@ -1503,6 +1581,13 @@ type Secret struct {
 	Secret    bool    `json:"secret"`
 }
 
+type SlashCommandCache struct {
+	ProjectID string `json:"projectId"`
+	ThreadID  string `json:"threadId"`
+	Commands  string `json:"commands"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
 type Space struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`
@@ -1572,6 +1657,31 @@ type StatsState struct {
 	Value string `json:"value"`
 }
 
+type SwapOp struct {
+	ID             string  `json:"id"`
+	Kind           string  `json:"kind"`
+	Stage          string  `json:"stage"`
+	FromOrbID      *string `json:"fromOrbId"`
+	ToOrbID        *string `json:"toOrbId"`
+	SnapshotID     *string `json:"snapshotId"`
+	TargetProvider string  `json:"targetProvider"`
+	TargetType     string  `json:"targetType"`
+	RequestedBy    string  `json:"requestedBy"`
+	ErrorCode      *string `json:"errorCode"`
+	Error          *string `json:"error"`
+	RetainUntil    *int64  `json:"retainUntil"`
+	FromReleasedAt *int64  `json:"fromReleasedAt"`
+	CreatedAt      int64   `json:"createdAt"`
+	UpdatedAt      int64   `json:"updatedAt"`
+	FinishedAt     *int64  `json:"finishedAt"`
+	ArchiveID      *string `json:"archiveId"`
+}
+
+type SwapOpThread struct {
+	OpID     string `json:"opId"`
+	ThreadID string `json:"threadId"`
+}
+
 type Thread struct {
 	ID                 string  `json:"id"`
 	ProjectID          *string `json:"projectId"`
@@ -1614,6 +1724,9 @@ type Thread struct {
 	AllowedTools       *string `json:"allowedTools"`
 	ToolGroups         *string `json:"toolGroups"`
 	LastPromptAt       *int64  `json:"lastPromptAt"`
+	StartupAfter       int64   `json:"startupAfter"`
+	Untrusted          bool    `json:"untrusted"`
+	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 }
 
 type ThreadBrowserRelayBinding struct {
@@ -1815,4 +1928,27 @@ type WebSession struct {
 	VerifiedAt  *int64  `json:"verifiedAt"`
 	PasskeyID   []byte  `json:"passkeyId"`
 	ViaPassword int64   `json:"viaPassword"`
+}
+
+type WorkspaceArchive struct {
+	ID             string  `json:"id"`
+	OrbID          string  `json:"orbId"`
+	ProjectID      *string `json:"projectId"`
+	ProviderID     string  `json:"providerId"`
+	Type           string  `json:"type"`
+	GithubIdentity string  `json:"githubIdentity"`
+	Automation     bool    `json:"automation"`
+	Untrusted      bool    `json:"untrusted"`
+	DesktopState   []byte  `json:"desktopState"`
+	Purpose        string  `json:"purpose"`
+	State          string  `json:"state"`
+	SizeBytes      int64   `json:"sizeBytes"`
+	ContentSha256  *string `json:"contentSha256"`
+	Manifest       []byte  `json:"manifest"`
+	ErrorCode      *string `json:"errorCode"`
+	Error          *string `json:"error"`
+	StartedAt      int64   `json:"startedAt"`
+	ReadyAt        *int64  `json:"readyAt"`
+	ExpiresAt      *int64  `json:"expiresAt"`
+	DeletedAt      *int64  `json:"deletedAt"`
 }

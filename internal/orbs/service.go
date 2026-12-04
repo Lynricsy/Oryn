@@ -76,6 +76,8 @@ var (
 	ErrBadType = errors.New("orbs: invalid orb type")
 	// ErrBoxStopped 表示这台 box 被主人或时段停下（M23 闸门），Wake 不唤醒它。
 	ErrBoxStopped = errors.New("orbs: box is stopped")
+	// ErrSwapping 表示 orb 正在搬迁（M37 热换，作为来源或目标）：手动暂停与删除要等搬迁结束或取消（API 409 orb_swapping）。
+	ErrSwapping = errors.New("orbs: orb is being swapped")
 )
 
 // Event 是 orb 状态或 link 变化通知。
@@ -155,6 +157,15 @@ type CreateParams struct {
 	// SandboxNetwork 非空时建 agent 沙箱的 orb（M30）：取值 SandboxNetNone / SandboxNetEgress（创建时的网络模式）；
 	// 须显式指定 Provider，与项目、快照、预热池、Profile、box、电脑、协调 orb 互斥；不冻结、不随线程回收。
 	SandboxNetwork string
+	// SwapOp 非空时这台 orb 是该搬迁（M37 swap_ops.id）的目标：与 orb 同一事务写入 swap_ops.to_orb_id，崩溃不会留下
+	// 没人跟踪的目标 orb；搬迁已结束（0 行）时不建。
+	SwapOp string
+	// Untrusted 为真时新 orb 不可信（M38 第 3a 节）：setup 与出站代理只给项目显式允许的主人凭据；不认领预热池、不选用
+	// 也不发布项目快照，不能是池 orb 或构建 orb。SnapshotOf 的来源 orb 不可信时一律置真（快照派生沿用来源的标记）。
+	Untrusted bool
+	// EgressOverride 非 nil 时与 orb 同一事务写入 orb_desktops.proxy_override（M36 桌面出口临时覆盖；'' = 直连，
+	// bpx_… = 该代理）。M39 恢复工作区时原样还原来源 orb 的覆盖（跨计划契约 8），其余路径不置位。
+	EgressOverride *string
 }
 
 // agent 沙箱 orb 的网络模式（M30，与 orbs.sandbox_network 取值一致）。
@@ -210,6 +221,8 @@ type Service struct {
 	mcpTools *MCPToolCache
 	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。
 	mcpGate MCPGate
+	// mcpAuth 是 M43 的 MCP OAuth 令牌（SetMCPAuth 在服务对外可用之前设置；nil = OAuth 路由一律 401）。
+	mcpAuth MCPAuth
 	now     func() time.Time
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
@@ -814,7 +827,7 @@ func (s *Service) resolveTarget(ctx context.Context, p CreateParams) (target, er
 		return t, fmt.Errorf("%w: 无法确定 orb 类型（provider %q 尚未上线？）", ErrBadType, prov.Name)
 	}
 	t.typ = typ
-	types := providerTypes(prov)
+	types := ProviderTypes(prov)
 	for i := range types {
 		if types[i].Name == typ {
 			t.spec = &types[i]
@@ -826,8 +839,8 @@ func (s *Service) resolveTarget(ctx context.Context, p CreateParams) (target, er
 	return t, nil
 }
 
-// providerTypes 解析 provider 上报的类型表。
-func providerTypes(prov db.Provider) []apigen.OrbType {
+// ProviderTypes 解析 provider 上报的类型表（threads 受理热换时据此校验目标类型：驱动对未知类型会静默回落到默认类型）。
+func ProviderTypes(prov db.Provider) []apigen.OrbType {
 	var types []apigen.OrbType
 	_ = json.Unmarshal([]byte(prov.OrbTypes), &types)
 	return types
@@ -866,10 +879,21 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (_ db.Orb, err err
 		return db.Orb{}, fmt.Errorf("%w: box 的 orb 不属于项目，不能来自快照或预热池", ErrInvalidState)
 	}
 	if p.SnapshotOf != "" {
-		if src, err := s.st.Q.GetOrb(ctx, p.SnapshotOf); err == nil && IsRunner(src) {
+		src, err := s.st.Q.GetOrb(ctx, p.SnapshotOf)
+		switch {
+		case err == nil && IsRunner(src):
 			// runner 的目录是用户机器上的，没有可拍的环境
 			return db.Orb{}, ErrRunnerUnsupported
+		case err == nil:
+			// M38：快照派生（fork copy、M37 热换、M39 恢复）沿用来源的不可信标记——来源磁盘可能带着不可信 setup 的产物
+			p.Untrusted = p.Untrusted || src.Untrusted
+		case !errors.Is(err, sql.ErrNoRows):
+			// 读不到来源就判断不了信任级：失败关闭，不按可信建出来
+			return db.Orb{}, fmt.Errorf("读取来源 orb: %w", err)
 		}
+	}
+	if p.Untrusted && (p.Pool || p.Prebuild) {
+		return db.Orb{}, fmt.Errorf("%w: 不可信 orb 不能进预热池或做预构建", ErrInvalidState)
 	}
 	if p.SnapshotID != "" && p.SnapshotOf != "" {
 		// 快照是专为这次创建拍的：创建失败时没有 orb 会用它，交给源 orb 的 provider 回收。
@@ -927,6 +951,9 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 	}
 	if p.Automation {
 		base.Automation = new(true)
+	}
+	if p.Untrusted {
+		base.Untrusted = new(true)
 	}
 	if p.Computer {
 		base.Computer = new(int64(1))
@@ -987,6 +1014,16 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 				return err
 			}
 		}
+		if p.SwapOp != "" {
+			// M37：目标 orb 与搬迁记录同一事务，崩溃不会留下没人跟踪的目标 orb；搬迁已结束（取消 / 失败）则不建
+			n, err := q.SetSwapOpToOrb(ctx, db.SetSwapOpToOrbParams{ToOrbID: orbID, Now: now, ID: p.SwapOp})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("%w: 搬迁 %s 已结束", ErrInvalidState, p.SwapOp)
+			}
+		}
 		seq, err := q.InsertOrbEventSeq(ctx, db.InsertOrbEventSeqParams{OrbID: orbID, Ts: now, FromState: "", ToState: StateRequested, Detail: string(raw)})
 		if err != nil {
 			return err
@@ -1000,6 +1037,11 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 		}
 		if p.BrowserProfileID != "" {
 			if err := bindProfileIn(ctx, q, orbID, p.BrowserProfileID, p.ProfileMode, now); err != nil {
+				return err
+			}
+		}
+		if p.EgressOverride != nil {
+			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: p.EgressOverride, Now: now}); err != nil {
 				return err
 			}
 		}
@@ -1106,6 +1148,9 @@ func (s *Service) Pause(ctx context.Context, orbID, mode string) error {
 	}
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
+		return err
+	}
+	if err := s.notSwapping(ctx, orbID); err != nil {
 		return err
 	}
 	if IsRunner(orb) {
@@ -1218,9 +1263,25 @@ func (s *Service) shutdownOrbd(ctx context.Context, orbID string, wait time.Dura
 
 // Delete 删除 orb：→ deleting，向 orbd 发 shutdown（可达时），再入队 delete；冻结中的 orb 无法应答 shutdown，
 // 与状态变化同一事务直接入队 delete。
+// 正在搬迁（M37）的 orb 不能手动删除（ErrSwapping）：改绑会落空。搬迁自己回收目标 orb 走 DeleteUnused。
 func (s *Service) Delete(ctx context.Context, orbID string) error {
+	if err := s.notSwapping(ctx, orbID); err != nil {
+		return err
+	}
 	_, err := s.deleteIf(ctx, orbID, nil)
 	return err
+}
+
+// notSwapping 在 orb 有未结束的搬迁（作为来源或目标）时返回 ErrSwapping。
+func (s *Service) notSwapping(ctx context.Context, orbID string) error {
+	_, err := s.st.Q.GetActiveSwapOpByOrb(ctx, orbID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("%w: orb %s", ErrSwapping, orbID)
 }
 
 // DeleteUnused 在除 except 之外没有任何线程（含已归档的）引用 orb 时删除它，返回是否删除；except 为空 = 不能有任何线程。
@@ -1243,7 +1304,27 @@ func (s *Service) DeleteUnused(ctx context.Context, orbID, except string) (bool,
 	})
 }
 
-// deleteIf 是 Delete 与 DeleteUnused 的共同实现：check 非 nil 时在状态变化的事务里求值，返回 false 则不删除。
+// DeleteIf 删除 orb，前提是 check 在 orb 进入 deleting 的同一事务里返回 true；返回是否删除。M39 回收的删盘提交用它：
+// 线程挂上归档、归档转为 ready 与 orb 进入 deleting 一起提交，check 里复核期间没有人用过这台 orb。
+// 正在搬迁的 orb（ErrSwapping）与有专属归属的 orb（runner、协调 orb、助手的电脑、box、沙箱）不删。
+func (s *Service) DeleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error) {
+	if check == nil {
+		return false, errors.New("orbs: DeleteIf needs a check")
+	}
+	orb, err := s.Get(ctx, orbID)
+	if err != nil {
+		return false, err
+	}
+	if IsRunner(orb) || orb.Coordinator || orb.Computer != 0 || orb.Box != 0 || IsSandbox(orb) {
+		return false, nil
+	}
+	if err := s.notSwapping(ctx, orbID); err != nil {
+		return false, err
+	}
+	return s.deleteIf(ctx, orbID, check)
+}
+
+// deleteIf 是 Delete、DeleteUnused 与 DeleteIf 的共同实现：check 非 nil 时在状态变化的事务里求值，返回 false 则不删除。
 func (s *Service) deleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error) {
 	for {
 		orb, err := s.Get(ctx, orbID)
@@ -1734,6 +1815,28 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 // EvaluateIdle 执行一次空闲评估：ready 且空闲超时、或线程已全部归档 → 冻结；frozen 超过 stop_after_frozen → 停机。
 // 两者都经冻结闸门（tryQuiesce）提交，空闲条件在提交事务内对最新的行复核（归档触发的冻结只由闸门确认静止）。
 func (s *Service) EvaluateIdle(ctx context.Context) {
+	// M37：在途搬迁的来源与目标不参与空闲评估（来源在等静止 / 拍快照，目标还没有线程，冻结会让搬迁卡住）
+	active, err := s.st.Q.ListSwapOrbIDsActive(ctx)
+	if err != nil {
+		slog.Warn("空闲评估读取在途搬迁失败", "err", err)
+		return
+	}
+	swapping := make(map[string]bool, len(active))
+	for _, id := range active {
+		swapping[id] = true
+	}
+	// M39：有进行中（exporting / verifying）归档的 orb 在维护中（回收的维护唤醒、跨 provider 热换的导出）：不冻结、不停机，
+	// 由归档的编排方在结束时决定它的去留
+	for _, state := range []string{"exporting", "verifying"} {
+		rows, err := s.st.Q.ListArchivesByState(ctx, state)
+		if err != nil {
+			slog.Warn("空闲评估读取进行中的工作区归档失败", "err", err)
+			return
+		}
+		for _, a := range rows {
+			swapping[a.OrbID] = true
+		}
+	}
 	for _, state := range []string{StateReady, StateFrozen} {
 		orbs, err := s.st.Q.ListOrbsByState(ctx, state)
 		if err != nil {
@@ -1741,7 +1844,7 @@ func (s *Service) EvaluateIdle(ctx context.Context) {
 			return
 		}
 		for _, orb := range orbs {
-			if IsRunner(orb) || orb.Box != 0 || orb.Coordinator || IsSandbox(orb) {
+			if IsRunner(orb) || orb.Box != 0 || orb.Coordinator || IsSandbox(orb) || swapping[orb.ID] {
 				// runner 与 box 是常驻的：不冻结、不停机。协调 orb 同样常驻：全局助手要随时能立即回复，
 				// 冻结它就是结束协调宿主子进程与其中全部 omp，下一条消息要付完整的冷启动（见 coord.keepWarm）。
 				// 沙箱的空闲回收归 sandboxes 服务（到期即销毁），这里不冻结

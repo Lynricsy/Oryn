@@ -293,17 +293,31 @@ func (d *DefaultSetup) coordinatorMCP(plan *SetupPlan, content []byte, disabled 
 		return nil
 	}
 	out := map[string]map[string]any{}
+	n := 0
 	for _, srv := range servers {
 		if !srv.Usable || disabled[srv.Name] {
 			continue
 		}
-		key := fmt.Sprintf("m%d", len(out))
 		if plan.Egress.MCP == nil {
 			plan.Egress.MCP = map[string]egress.MCPRoute{}
 		}
 		route := egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers}
+		var key string
+		if srv.OAuth {
+			// M43：OAuth 服务器以规范 URL 的路由键为键，令牌由出站代理现取注入（与普通 orb 同一条凭据）；同一地址配了
+			// 多个名字时守门人按第一个名字（M42 的 Name）取设置
+			key = srv.RouteKey
+			route.OAuthKey = srv.RouteKey
+			if prev, ok := plan.Egress.MCP[key]; ok {
+				route.Name, route.Names, route.ResearchTools = prev.Name, prev.Names, prev.ResearchTools
+			}
+			route.Names = append(route.Names, srv.Name)
+		} else {
+			key = fmt.Sprintf("m%d", n)
+			n++
+		}
 		if tools := research[srv.Name]; len(tools) > 0 {
-			route.ResearchTools = slices.Clone(tools)
+			route.ResearchTools = append(slices.Clone(route.ResearchTools), tools...)
 		}
 		plan.Egress.MCP[key] = route
 		// 地址前缀与凭据都由环境变量给出（omp 展开 url / headers 里的 ${VAR}）：协调宿主只给全局助手的 agent 设置它们；
@@ -435,6 +449,22 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		}
 		p.GitIdentity = gitIdentity(row.GitName, row.GitEmail)
 	}
+	// 不可信 orb（M38 第 3a 节）：主人凭据只给项目白名单里列出的；没有项目时什么都不给。出站策略随之带上放行集合。
+	var allow []UntrustedCredential
+	if orb.Untrusted {
+		if prj != nil {
+			allow = ParseUntrustedCredentials(prj.UntrustedCredentials)
+		}
+		plan.Egress.Untrusted = true
+		var lookup func(string) (string, bool)
+		if d.Vault != nil {
+			lookup = func(name string) (string, bool) {
+				id, _, ok := d.Vault.Lookup(name)
+				return id, ok
+			}
+		}
+		plan.Egress.Allow = untrustedAllow(allow, lookup)
+	}
 	var resolver agentcfg.Resolver = emptyResolver{}
 	var hosts []string
 	if d.Vault != nil {
@@ -443,21 +473,15 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		if err != nil {
 			return plan, fmt.Errorf("读取 env 密钥: %w", err)
 		}
-		for k, v := range env {
-			p.Env[k] = v
-		}
 		hosts, err = d.Vault.GitHosts()
 		if err != nil {
 			return plan, fmt.Errorf("读取 git 主机: %w", err)
 		}
 		// 项目级条目（M24 阶段 ④）：只给本项目的 orb；env 条目覆盖同名的全局 env 密钥，项目 git 主机并入全局主机。
+		var penv map[string]string
 		if prj != nil {
-			penv, err := d.Vault.ProjectEnv(prj.ID)
-			if err != nil {
+			if penv, err = d.Vault.ProjectEnv(prj.ID); err != nil {
 				return plan, fmt.Errorf("读取项目环境变量: %w", err)
-			}
-			for k, v := range penv {
-				p.Env[k] = v
 			}
 			phosts, err := d.Vault.ProjectGitHosts(prj.ID)
 			if err != nil {
@@ -465,7 +489,15 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 			}
 			hosts = unionHosts(hosts, phosts)
 		}
+		if orb.Untrusted {
+			env, hosts = filterUntrusted(allow, UntrustedEnv, env, hosts)
+			penv, _ = filterUntrusted(allow, UntrustedProjectEnv, penv, nil)
+		}
+		maps.Copy(p.Env, env)
+		maps.Copy(p.Env, penv)
 	}
+	// mcp.json 里 ${VAR} 展开用的表：全局 env 密钥 + 项目环境变量（不含模型密钥的环境变量降级）。
+	mcpEnv := maps.Clone(p.Env)
 	// GitHub（M15）：工作 orb 只要身份槽位可用就下发 gh 登录名（含 uploads.github.com）、/gh/ 路由与整个 github.com 主机的
 	// insteadOf，有没有项目、项目在哪个主机都一样；git 与 gh 都经出站代理注入 OAuth 令牌，不需要 PAT。runner（planRunner）
 	// 与协调宿主不下发。agent 身份的提交作者固定为 Agent 账号，user 身份只在项目与所有者都没设时用 GitHub 账号推出的身份。
@@ -494,9 +526,17 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		plan.Egress.GitRepos[projectRepo.host] = []string{egress.NormalizeRepo(projectRepo.path)}
 	}
 	if d.Home != nil {
-		home, rendered, _, err := d.renderHome(resolver, agentcfg.RenderOptions{EnvConsent: d.envConsent(ctx)}, nil)
+		opts := agentcfg.RenderOptions{EnvConsent: d.envConsent(ctx)}
+		if orb.Untrusted {
+			// 不可信 orb 的模型访问只走出站代理（/llm/）：环境变量降级会把真实的模型密钥放进 orb，关掉
+			opts = agentcfg.RenderOptions{NoEnvFallback: true}
+		}
+		home, rendered, _, err := d.renderHome(resolver, opts, nil)
 		if err != nil {
 			return plan, err
+		}
+		if orb.Untrusted {
+			home = filterUntrustedMCP(home, allow)
 		}
 		p.OmpHome = home
 		plan.EnvFallback = slices.Sorted(slices.Values(rendered.EnvProviders))
@@ -515,7 +555,19 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		if err != nil {
 			return plan, err
 		}
+		if orb.Untrusted {
+			cfg.Files = filterUntrustedMCP(cfg.Files, allow)
+		}
 		p.ProjectConfig = cfg
+	}
+	// M43：全局与项目层 mcp.json 里的 OAuth 服务器改写成经出站代理 /mcp/<key>，令牌由控制面注入，不进 orb。
+	if err := rewriteOrbMCP(&plan, p.OmpHome, mcpEnv); err != nil {
+		return plan, err
+	}
+	if p.ProjectConfig != nil {
+		if err := rewriteOrbMCP(&plan, p.ProjectConfig.Files, mcpEnv); err != nil {
+			return plan, err
+		}
 	}
 	if d.SSH != nil {
 		cfg, err := d.SSH.OrbConfig(ctx, orb)
@@ -528,6 +580,42 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb) (S
 		return plan, err
 	}
 	return plan, nil
+}
+
+// rewriteOrbMCP 改写下发清单 files 里的 mcp.json（M43，agentcfg.RewriteMCP，base 为 orb 内出站代理地址）并把其中的
+// OAuth 服务器写进出站策略：路由键相同（全局与项目层配了同一个服务器）时合并 Names。有 OAuth 路由时设 MCPOrbOpen。
+// 文件不是合法 JSON 时原样下发、只记日志（与改写前相同，omp 自己也读不了）。
+func rewriteOrbMCP(plan *SetupPlan, files []apigen.LinkCtlOmpHomeFile, env map[string]string) error {
+	for i := range files {
+		if files[i].Path != agentcfg.MCPFile {
+			continue
+		}
+		content, err := base64.StdEncoding.DecodeString(files[i].ContentB64)
+		if err != nil {
+			return fmt.Errorf("解码 mcp.json: %w", err)
+		}
+		out, routes, err := agentcfg.RewriteMCP(content, env, "http://"+agentcfg.EgressAddr)
+		if err != nil {
+			slog.Warn("orbs: mcp.json 无法解析，原样下发", "err", err)
+			continue
+		}
+		files[i].ContentB64 = base64.StdEncoding.EncodeToString(out)
+		for _, srv := range routes {
+			if plan.Egress.MCP == nil {
+				plan.Egress.MCP = map[string]egress.MCPRoute{}
+			}
+			route, ok := plan.Egress.MCP[srv.RouteKey]
+			if !ok {
+				route = egress.MCPRoute{URL: srv.URL, Headers: srv.Headers, OAuthKey: srv.RouteKey}
+			}
+			if !slices.Contains(route.Names, srv.Name) {
+				route.Names = append(route.Names, srv.Name)
+			}
+			plan.Egress.MCP[srv.RouteKey] = route
+			plan.Egress.MCPOrbOpen = true
+		}
+	}
+	return nil
 }
 
 // ProjectConfigOf 读项目层并生成下发清单（按路径排序，没有文件时是非 nil 的空清单）。orb 随 setup.run / omphome.apply

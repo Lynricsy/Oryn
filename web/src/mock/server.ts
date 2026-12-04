@@ -36,6 +36,7 @@ import type {
 	SessionState,
 } from "../omp/types";
 import { activeBranch, isMainFile } from "../state/transcript";
+import { MockAccessTokens } from "./access-tokens";
 import { MockArtifacts } from "./artifacts";
 import { MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAutomation } from "./automation";
@@ -86,6 +87,7 @@ import {
 import { MockGate } from "./gate";
 import { MockGitHub } from "./github";
 import { MockLibrary } from "./library";
+import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { handleNotifyFetch } from "./notify";
 import { handleOrbFetch } from "./orbfs";
@@ -492,6 +494,12 @@ const OPS_YAML: Schemas["OpsSettings"] = {
 	},
 	repos: { maxMirrorGb: 0, minFreeGb: 0, maxLfsCacheGb: 0 },
 	snapshots: { maxTotalGb: 40, maxSnapshotGb: 0 },
+	workspace: {
+		reclaimAfterMs: 168 * OPS_HOUR,
+		reclaimNoticeMs: 72 * OPS_HOUR,
+		archiveRetentionMs: 0,
+		archiveMaxTotalGb: 200,
+	},
 };
 
 /** 可覆盖的字段：JSON 路径（分组.字段）→ YAML 点路径（`overridden` 的元素），同 internal/opsconf 的键表。 */
@@ -508,6 +516,10 @@ const OPS_KEYS: Readonly<Record<string, string>> = {
 	"repos.maxLfsCacheGb": "repos.max_lfs_cache_gb",
 	"snapshots.maxTotalGb": "snapshots.max_total_gb",
 	"snapshots.maxSnapshotGb": "snapshots.max_snapshot_gb",
+	"workspace.reclaimAfterMs": "workspace.reclaim_after",
+	"workspace.reclaimNoticeMs": "workspace.reclaim_notice",
+	"workspace.archiveRetentionMs": "workspace.archive_retention",
+	"workspace.archiveMaxTotalGb": "workspace.archive_max_total_gb",
 };
 
 /** 托管仓库的克隆地址（同 orbs.HostedCloneURL；mock 的 public_url 是 https://oryn.example.com）。 */
@@ -564,6 +576,17 @@ function normalizeSelectionActions(
 		actions.push({ id, name, prompt });
 	}
 	return { actions };
+}
+
+/** 搬迁未结束（M37）：`swap` 在且不在终态。 */
+function swapRunning(orb: Orb | undefined): boolean {
+	const stage = orb?.swap?.stage;
+	return (
+		stage !== undefined &&
+		stage !== "done" &&
+		stage !== "failed" &&
+		stage !== "cancelled"
+	);
 }
 
 function sleep(ms: number) {
@@ -650,6 +673,10 @@ export class MockServer {
 	);
 	/** Passkey 管理与恢复码。 */
 	readonly passkeys = new MockPasskeys();
+	/** 访问令牌管理与审计（M38）。 */
+	readonly accessTokens = new MockAccessTokens({
+		projects: () => this.projects,
+	});
 	/** 浏览器 Profile 与 orb 桌面（M8）。 */
 	readonly desktop = new MockDesktop({
 		orbs: this.orbs,
@@ -668,6 +695,11 @@ export class MockServer {
 		orbs: this.orbs,
 		setOrb: (orb) => this.setOrb(orb),
 		desktop: () => this.desktop.computerDesktop(),
+		mcpOAuthStatus: (key) => this.mcpOAuth.status(key),
+	});
+	/** MCP 授权（M43）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
+	readonly mcpOAuth = new MockMcpOAuth({
+		projectExists: (id) => this.projects.some((x) => x.id === id),
 	});
 	/** 守门人（M42）：设置、工具表与判定预览、审查记录、近 7 天统计。 */
 	readonly gate = new MockGate({
@@ -816,6 +848,8 @@ export class MockServer {
 	private idSeq = 100;
 	/** btw 旁路提问的话题记录（按线程）；验收脚本经 `__orynMock.btwRecords` 读发出去的问题。 */
 	readonly btwRecords = new Map<string, RpcBtwHistoryRecord[]>();
+	/** loop 开场的线程 → `/loop` 参数原文（同 Core 受理 set_loop_mode{enabled:true, args}；mock 不解析次数 / 条件） */
+	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
 	private readonly btwTimers = new Map<
 		string,
@@ -1684,6 +1718,8 @@ export class MockServer {
 		if (deskRes) return deskRes;
 		const passkeyRes = await this.passkeys.handle(req, p, m);
 		if (passkeyRes) return passkeyRes;
+		const tokenRes = await this.accessTokens.handle(req, p, m, url);
+		if (tokenRes) return tokenRes;
 		const statsRes = await handleStatsFetch(req, p, m, url, {
 			threads: () => [...this.threads.values()],
 			projects: () => this.projects,
@@ -1700,6 +1736,8 @@ export class MockServer {
 		if (asstRes) return asstRes;
 		const gateRes = await this.gate.handle(req, p, m);
 		if (gateRes) return gateRes;
+		const mcpRes = await this.mcpOAuth.handle(req, p, m);
+		if (mcpRes) return mcpRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",
@@ -1743,6 +1781,7 @@ export class MockServer {
 				shallowClone: Boolean(b.shallowClone),
 				snapshots: b.snapshots ?? true,
 				warmOrbs: b.warmOrbs ?? 0,
+				untrustedCredentials: [],
 				createdAt: Date.now(),
 				updatedAt: Date.now(),
 			};
@@ -2115,6 +2154,35 @@ export class MockServer {
 			}
 			return json(this.agentAvatarList());
 		}
+		// 新建线程的命令补全（同 orynd `listSlashCommands`）：mock 固定给两个技能、一条文件命令与一条 MCP prompt
+		if (p === "slash-commands" && m === "GET")
+			return json({
+				commands: [
+					{
+						name: "skill:code-review",
+						description: "按团队规范审查当前分支的改动",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "skill:release-notes",
+						description: "根据最近的提交整理发布说明",
+						hint: "arguments",
+						source: "skill",
+					},
+					{
+						name: "deploy",
+						description: "构建并部署到指定环境",
+						hint: "<env>",
+						source: "file",
+					},
+					{
+						name: "github:triage",
+						description: "分拣新开的 issue",
+						source: "mcp_prompt",
+					},
+				],
+			} satisfies Schemas["SlashCommandList"]);
 		if (p === "settings/composer") {
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["ComposerPrefs"];
@@ -2205,6 +2273,23 @@ export class MockServer {
 						changes.push([path, v as number | boolean | null]);
 					}
 				}
+				// 叠上后 reclaim_notice 须小于非 0 的 reclaim_after（同 config.Workspace.validate）
+				const ws = (name: "reclaimAfterMs" | "reclaimNoticeMs"): number => {
+					const path = `workspace.${name}`;
+					const c = changes.find(([k]) => k === path);
+					const v = c ? c[1] : this.opsOverrides.get(path)?.value;
+					return typeof v === "number" ? v : OPS_YAML.workspace[name];
+				};
+				const reclaim = ws("reclaimAfterMs");
+				if (reclaim > 0 && ws("reclaimNoticeMs") >= reclaim)
+					return json(
+						{
+							code: "invalid_request",
+							message:
+								"workspace.reclaim_notice 必须小于 workspace.reclaim_after",
+						},
+						400,
+					);
 				const at = Date.now();
 				for (const [path, v] of changes) {
 					if (v === null) this.opsOverrides.delete(path);
@@ -2486,6 +2571,16 @@ export class MockServer {
 				headers: { "Content-Type": "text/plain; charset=utf-8" },
 			});
 		}
+		// orb 热换（M37）：受理、取消、回滚；阶段推进见 `runSwap`
+		const swapMatch = /^orbs\/([^/]+)\/swap(\/rollback)?$/.exec(p);
+		if (swapMatch) {
+			const orb = this.orbs.get(swapMatch[1] ?? "");
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (swapMatch[2]) return m === "POST" ? this.rollbackSwap(orb) : null;
+			if (m === "DELETE") return this.cancelSwap(orb);
+			if (m === "POST") return this.startSwap(orb, await body());
+			return null;
+		}
 		const orbAction = /^orbs\/([^/]+)\/(pause|resume)$/.exec(p);
 		if (orbAction) {
 			const orb = this.orbs.get(orbAction[1] ?? "");
@@ -2634,12 +2729,29 @@ export class MockServer {
 			byKey.set(key, draft);
 			return json(draft);
 		}
+		if (p === "workspace-archives/usage" && m === "GET")
+			return json(this.archiveUsage());
+		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
+		if (restoreMatch && m === "POST") {
+			const t = this.threads.get(restoreMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			return this.startRestore(t);
+		}
 		const threadMatch = /^threads\/([^/]+)(?:\/(fork|wake))?$/.exec(p);
 		if (threadMatch) {
 			const id = threadMatch[1] ?? "";
 			const t = this.threads.get(id);
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			if (threadMatch[2] === "fork") {
+				// 工作区已保存（M39）：fork 不触发恢复，同 orynd 的 `workspace_saved`
+				if (!t.orbId && t.workspace)
+					return json(
+						{
+							code: "workspace_saved",
+							message: "工作区已保存，发消息即可恢复",
+						},
+						409,
+					);
 				const b = await body();
 				// box 上的线程（M23）：只能共用环境，子线程留在同一台 orb、沿用 cwd
 				if (this.boxes.isBoxOrb(t.orbId)) {
@@ -2670,6 +2782,11 @@ export class MockServer {
 				return json({ thread: copy }, 201);
 			}
 			if (threadMatch[2] === "wake") {
+				// 工作区已保存（M39）：唤醒即恢复
+				if (!t.orbId && t.workspace) {
+					this.startRestore(t);
+					return new Response(null, { status: 202 });
+				}
 				const orb = t.orbId ? this.orbs.get(t.orbId) : undefined;
 				if (this.boxes.isStopped(t.orbId) && orb?.state !== "ready")
 					return json(
@@ -2820,9 +2937,347 @@ export class MockServer {
 		return m === "PUT" ? json(next) : new Response(null, { status: 204 });
 	}
 
+	/** 热换（M37）的单号 */
+	private swapSeq = 0;
+
+	/**
+	 * 受理热换：校验同 orynd（特殊 orb、搬迁中、同类型、未知 provider / 类型），然后后台推进阶段。
+	 * 目标 provider 与来源不同 = 跨 provider（M39 `transfer`）：导出 → 建 orb → 导入 → 验证 → 切换，不拍快照。
+	 */
+	private startSwap(orb: Orb, b: Json): Response {
+		if (
+			orb.kind === "runner" ||
+			orb.box ||
+			orb.computer ||
+			orb.sandbox ||
+			orb.coordinator ||
+			orb.pool ||
+			orb.threadIds.length === 0
+		)
+			return json({ code: "swap_unsupported", message: "unsupported" }, 400);
+		if (swapRunning(orb))
+			return json({ code: "orb_swapping", message: "swapping" }, 409);
+		const provider = typeof b.provider === "string" ? b.provider : "";
+		const target = provider
+			? providers.find((x) => x.id === provider || x.name === provider)
+			: providers.find((x) => x.id === orb.providerId);
+		if (!target)
+			return json({ code: "invalid", message: `provider ${provider}` }, 400);
+		const transfer = target.id !== orb.providerId;
+		const type = typeof b.type === "string" ? b.type : "";
+		const ot = target.orbTypes.find((x) => x.name === type);
+		if (!ot) return json({ code: "invalid", message: `type ${type}` }, 400);
+		if (!transfer && type === orb.type)
+			return json({ code: "swap_same_type", message: "same type" }, 400);
+		const now = Date.now();
+		const op: Schemas["OrbSwap"] = {
+			id: `swp_01JD37SWAP${String(++this.swapSeq).padStart(15, "0")}`,
+			kind: transfer ? "transfer" : "snapshot",
+			stage: "quiesce",
+			fromOrbId: orb.id,
+			targetProvider: target.id,
+			targetType: type,
+			threadIds: [...orb.threadIds],
+			cancellable: true,
+			createdAt: now,
+			updatedAt: now,
+		};
+		this.setOrb({ ...orb, swap: op });
+		const toId = `orb-01jd37sw${String(this.swapSeq).padStart(18, "0")}`;
+		const stages: Schemas["OrbSwapStage"][] = transfer
+			? ["export", "create_orb", "import", "probe", "rebind"]
+			: ["snapshot", "create_orb", "probe", "rebind"];
+		void this.runSwap(op, stages, {
+			create_orb: (cur) => {
+				const { rollback: _, swap: __, nestedDocker: ___, ...base } = cur;
+				this.setOrb({
+					...base,
+					id: toId,
+					type: ot.name,
+					cpus: ot.cpus,
+					memoryMB: ot.memoryMB,
+					...(ot.features?.includes("docker") ? { nestedDocker: true } : {}),
+					providerId: target.id,
+					providerName: target.name,
+					...(transfer
+						? {}
+						: {
+								snapshotOf: `oryn-snap-${op.id.slice(4).toLowerCase()}`,
+								snapshotKind: "swap" as const,
+							}),
+					state: "ready",
+					stateChangedAt: Date.now(),
+					createdAt: Date.now(),
+					threadIds: [],
+				});
+				return toId;
+			},
+			done: (from, to) => {
+				const until = Date.now() + 24 * 3600_000;
+				this.setOrb({
+					...to,
+					threadIds: op.threadIds,
+					rollback: { fromOrbId: from.id, until },
+				});
+				this.setOrb({
+					...from,
+					threadIds: [],
+					state: "frozen",
+					stateChangedAt: Date.now(),
+				});
+			},
+		});
+		return json(op, 202);
+	}
+
+	/** 取消：只在等待回合结束时接受。 */
+	private cancelSwap(orb: Orb): Response {
+		const swap = orb.swap;
+		if (swap?.stage !== "quiesce")
+			return json(
+				{ code: "swap_not_cancellable", message: "not cancellable" },
+				409,
+			);
+		const now = Date.now();
+		const { swap: _, ...rest } = orb;
+		this.setOrb(rest);
+		return json({
+			...swap,
+			stage: "cancelled",
+			cancellable: false,
+			updatedAt: now,
+			finishedAt: now,
+		});
+	}
+
+	/** 回滚到保留的旧 orb：quiesce → create_orb（唤醒旧 orb）→ probe → rebind → done，被回滚掉的 orb 立即回收。 */
+	private rollbackSwap(orb: Orb): Response {
+		const old = orb.rollback && this.orbs.get(orb.rollback.fromOrbId);
+		if (!orb.rollback || !old || orb.rollback.until <= Date.now())
+			return json({ code: "swap_no_rollback", message: "no rollback" }, 409);
+		if (swapRunning(orb))
+			return json({ code: "orb_swapping", message: "swapping" }, 409);
+		const now = Date.now();
+		const op: Schemas["OrbSwap"] = {
+			id: `swp_01JD37SWAP${String(++this.swapSeq).padStart(15, "0")}`,
+			kind: "rollback",
+			stage: "quiesce",
+			fromOrbId: orb.id,
+			toOrbId: old.id,
+			targetProvider: old.providerId,
+			targetType: old.type,
+			threadIds: [...orb.threadIds],
+			cancellable: true,
+			createdAt: now,
+			updatedAt: now,
+		};
+		const { rollback: _, ...rest } = orb;
+		this.setOrb({ ...rest, swap: op });
+		void this.runSwap(op, ["create_orb", "probe", "rebind"], {
+			create_orb: () => {
+				const cur = this.orbs.get(old.id) ?? old;
+				this.setOrb({ ...cur, state: "ready", stateChangedAt: Date.now() });
+				return old.id;
+			},
+			done: (from, to) => {
+				this.setOrb({ ...to, threadIds: op.threadIds });
+				this.setOrb({
+					...from,
+					threadIds: [],
+					state: "deleted",
+					stateChangedAt: Date.now(),
+					deletedAt: Date.now(),
+				});
+			},
+		});
+		return json(op, 202);
+	}
+
+	/**
+	 * 推进一次搬迁：每个阶段停 `oryn.mock.swap-delay` 毫秒（默认 1500，等待回合结束停两倍），被取消（来源 orb 上的
+	 * `swap` 换了或没了）就停下。`create_orb` 回调建出 / 唤醒目标 orb 并返回其 id；`done` 时改绑线程、收起 `swap`。
+	 */
+	private async runSwap(
+		start: Schemas["OrbSwap"],
+		stages: Schemas["OrbSwapStage"][],
+		hooks: {
+			create_orb: (from: Orb) => string;
+			done: (from: Orb, to: Orb) => void;
+		},
+	) {
+		const delay = Number(localStorage.getItem("oryn.mock.swap-delay") ?? 1500);
+		let op = start;
+		const current = () => {
+			const from = this.orbs.get(op.fromOrbId);
+			return from?.swap?.id === op.id ? from : undefined;
+		};
+		const publish = (from: Orb) => {
+			this.setOrb({ ...from, swap: op });
+			const to = op.toOrbId ? this.orbs.get(op.toOrbId) : undefined;
+			if (to) this.setOrb({ ...to, swap: op });
+		};
+		await sleep(delay * 2);
+		for (const stage of stages) {
+			const from = current();
+			if (!from) return;
+			op = { ...op, stage, cancellable: false, updatedAt: Date.now() };
+			if (stage === "create_orb")
+				op = { ...op, toOrbId: hooks.create_orb(from) };
+			// 跨 provider：导出完成后给出中转归档（同 orynd 的 `SetSwapOpArchive`）
+			if (stage === "create_orb" && op.kind === "transfer")
+				op = {
+					...op,
+					archiveId: `wsa_01JD39XFER${String(this.swapSeq).padStart(16, "0")}`,
+				};
+			publish(from);
+			await sleep(delay);
+		}
+		const from = current();
+		const to = op.toOrbId ? this.orbs.get(op.toOrbId) : undefined;
+		if (!from || !to) return;
+		const { swap: _, ...fromRest } = from;
+		const { swap: __, ...toRest } = to;
+		// 先推目标 orb，线程改绑后页面立即能取到它
+		hooks.done(fromRest, toRest);
+		for (const tid of op.threadIds) {
+			const t = this.threads.get(tid);
+			if (t) this.upsertThread({ ...t, orbId: to.id });
+		}
+	}
+
 	private setOrb(orb: Orb) {
 		this.orbs.set(orb.id, orb);
 		this.broadcast({ type: "orb", orb });
+	}
+
+	/** 进行中的工作区恢复（M39），按归档 id。 */
+	private restoreOps = new Map<string, Schemas["OrbSwap"]>();
+
+	/**
+	 * 恢复已保存的工作区（M39 `restoreThreadWorkspace`，也由发消息、唤醒触发）：同一归档上已有恢复就加入它。
+	 * 引用同一归档的线程一起进入 `restoring`，按 `create_orb → import → probe → rebind` 推进（每阶段停
+	 * `oryn.mock.swap-delay`），完成后全部改绑到新 orb、去掉 `workspace`。
+	 */
+	private startRestore(t: Thread): Response {
+		const ws = t.workspace;
+		if (t.orbId)
+			return json({ code: "conflict", message: "thread has an orb" }, 409);
+		if (!ws) return json({ code: "no_orb", message: "no workspace" }, 409);
+		const running = this.restoreOps.get(ws.archiveId);
+		if (running) return json(running, 202);
+		const now = Date.now();
+		const seq = String(++this.swapSeq);
+		const target = providers[0];
+		const threadIds = [...this.threads.values()]
+			.filter((x) => x.workspace?.archiveId === ws.archiveId)
+			.map((x) => x.id);
+		const op: Schemas["OrbSwap"] = {
+			id: `swp_01JD37SWAP${seq.padStart(15, "0")}`,
+			kind: "restore",
+			stage: "create_orb",
+			fromOrbId: `orb-01jd39gone${seq.padStart(16, "0")}`,
+			targetProvider: target?.id ?? "",
+			targetType: target?.defaultType ?? "medium",
+			threadIds,
+			cancellable: false,
+			archiveId: ws.archiveId,
+			createdAt: now,
+			updatedAt: now,
+		};
+		this.restoreOps.set(ws.archiveId, op);
+		for (const id of threadIds) {
+			const th = this.threads.get(id);
+			if (!th?.workspace) continue;
+			const { error: _, ...rest } = th;
+			const { errorCode: __, error: ___, ...saved } = th.workspace;
+			this.upsertThread({
+				...rest,
+				state: "provisioning",
+				stateChangedAt: now,
+				workspace: { ...saved, state: "restoring" },
+			});
+		}
+		void this.runRestore(op, `orb-01jd39rs${seq.padStart(18, "0")}`);
+		return json(op, 202);
+	}
+
+	private async runRestore(start: Schemas["OrbSwap"], toId: string) {
+		const delay = Number(localStorage.getItem("oryn.mock.swap-delay") ?? 1500);
+		let op = start;
+		for (const stage of ["create_orb", "import", "probe", "rebind"] as const) {
+			op = { ...op, stage, updatedAt: Date.now() };
+			if (stage === "create_orb") {
+				this.setOrb({
+					...makeOrb(toId, [], "ready"),
+					stateChangedAt: Date.now(),
+				});
+				op = { ...op, toOrbId: toId };
+			}
+			this.restoreOps.set(op.archiveId ?? "", op);
+			await sleep(delay);
+		}
+		const orb = this.orbs.get(toId);
+		if (orb) this.setOrb({ ...orb, threadIds: op.threadIds });
+		for (const id of op.threadIds) {
+			const th = this.threads.get(id);
+			if (!th) continue;
+			const { workspace: _, ...rest } = th;
+			this.upsertThread({
+				...rest,
+				orbId: toId,
+				state: "idle",
+				stateChangedAt: Date.now(),
+			});
+		}
+		this.restoreOps.delete(op.archiveId ?? "");
+	}
+
+	/** 等线程的工作区恢复完成（线程挂上 orb）。 */
+	private async releaseWhenRestored(threadId: string) {
+		for (;;) {
+			const t = this.threads.get(threadId);
+			if (!t || t.orbId) return;
+			await sleep(200);
+		}
+	}
+
+	/** 工作区备份用量（M39 `getWorkspaceArchiveUsage`）：按线程上的 `workspace` 汇总，失败记录是固定样例。 */
+	private archiveUsage(): Schemas["WorkspaceArchiveUsage"] {
+		const archives = new Map<string, number>();
+		for (const t of this.threads.values())
+			if (t.workspace)
+				archives.set(t.workspace.archiveId, t.workspace.sizeBytes);
+		const gb = this.opsOverrides.get("workspace.archiveMaxTotalGb")?.value;
+		const limitGb =
+			typeof gb === "number" ? gb : OPS_YAML.workspace.archiveMaxTotalGb;
+		const now = Date.now();
+		return {
+			count: archives.size,
+			totalBytes: [...archives.values()].reduce((a, b) => a + b, 0),
+			limitBytes: limitGb * 1024 ** 3,
+			reclaimable: [...this.orbs.values()].filter(
+				(o) =>
+					o.state === "stopped" &&
+					o.reclaimAt !== undefined &&
+					o.reclaimAt <= now,
+			).length,
+			lastFailures: [
+				{
+					orbId: "orb-01jd39fail00000000000000001",
+					archiveId: "wsa_01JD39WSA00000000000000009",
+					purpose: "reclaim",
+					errorCode: "verify_failed",
+					error: "inspect_mismatch:tree:web/.env.local",
+					at: NOW - 6 * 3600_000,
+				},
+				{
+					orbId: "orb-01jd39fail00000000000000002",
+					purpose: "reclaim",
+					errorCode: "no_sandbox",
+					at: NOW - 30 * 3600_000,
+				},
+			],
+		};
 	}
 
 	/** failed orb 重试：waking → connecting → resuming → ready，其线程回到 idle。 */
@@ -3091,8 +3546,27 @@ export class MockServer {
 		this.states.set(id, {
 			...mainState(),
 			todoPhases: [],
+			planModeEnabled: b.startMode === "plan",
+			// goal 开场：同 Core 受理 set_goal{objective}，目标即首条任务
+			goal:
+				b.startMode === "goal" && prompt
+					? {
+							enabled: true,
+							mode: "active",
+							goal: {
+								id: `goal-${id}`,
+								objective: prompt,
+								status: "active",
+								tokensUsed: 0,
+								timeUsedSeconds: 0,
+								createdAt: Date.now(),
+								updatedAt: Date.now(),
+							},
+						}
+					: null,
 			contextUsage: { tokens: 0, contextWindow: 200_000, percent: 0 },
 		});
+		if (b.startMode === "loop" && prompt) this.loopStarts.set(id, prompt);
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
@@ -3106,6 +3580,13 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({ ...t, state: "idle" });
+			// 同 Core 受理 set_loop_mode：开启时推 loop_mode_update，随后把任务作为第一轮提交
+			const loop = this.loopStarts.get(id);
+			if (loop !== undefined)
+				this.frame(id, {
+					type: "loop_mode_update",
+					state: { enabled: true, state: "running", prompt: loop },
+				});
 			if (prompt) await this.runPrompt(id, prompt);
 		})();
 		return t;
@@ -3808,10 +4289,21 @@ export class MockServer {
 				}
 				const list = this.entries.get(threadId) ?? [];
 				let after = typeof msg.afterSeq === "number" ? msg.afterSeq : 0;
-				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）
+				const tail =
+					typeof msg.tail === "number"
+						? Math.min(2000, Math.max(50, msg.tail))
+						: 0;
+				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）；续传缺口超过 tail 条时同样改为尾窗并置 fullReplay
+				let fullReplay = false;
+				if (tail > 0 && after > 0) {
+					const gap = list.filter((e) => e.seq > after).length;
+					if (gap > tail) {
+						fullReplay = true;
+						after = 0;
+					}
+				}
 				let windowStart = 0;
-				if (after === 0 && typeof msg.tail === "number") {
-					const tail = Math.min(2000, Math.max(50, msg.tail));
+				if (after === 0 && tail > 0) {
 					if (list.length >= tail)
 						windowStart = (list[list.length - tail]?.seq ?? 1) - 1;
 					after = windowStart;
@@ -3847,7 +4339,7 @@ export class MockServer {
 					leafEntryId,
 					lastSeq: last?.seq ?? 0,
 					transcriptRev: 0,
-					fullReplay: false,
+					fullReplay,
 					...(windowStart > 0 ? { windowStart } : {}),
 					...(windowTrail.length > 0 ? { windowTrail } : {}),
 				});
@@ -3962,9 +4454,45 @@ export class MockServer {
 					});
 					return;
 				}
+				// orb 搬迁中（M37）：消息类命令暂存，搬迁结束（完成 / 取消）后再下发，同 orynd 的 holdLocked
+				if (
+					["prompt", "follow_up", "abort_and_prompt"].includes(
+						String(frame?.type),
+					) &&
+					swapRunning(this.orbs.get(t?.orbId ?? ""))
+				) {
+					void this.releaseWhenSwapped(threadId).then(() =>
+						this.handleCmd(socket, threadId, String(msg.id), frame),
+					);
+					return;
+				}
+				// 工作区已保存（M39）：消息类命令暂存并触发恢复，恢复完成后再下发，同 orynd 的 restoreOrNoOrb
+				if (
+					["prompt", "follow_up", "abort_and_prompt"].includes(
+						String(frame?.type),
+					) &&
+					t &&
+					!t.orbId &&
+					t.workspace
+				) {
+					this.startRestore(t);
+					void this.releaseWhenRestored(threadId).then(() =>
+						this.handleCmd(socket, threadId, String(msg.id), frame),
+					);
+					return;
+				}
 				void this.handleCmd(socket, threadId, String(msg.id), frame);
 				return;
 			}
+		}
+	}
+
+	/** 等线程所在 orb 的搬迁结束（线程改绑后看新 orb）。 */
+	private async releaseWhenSwapped(threadId: string) {
+		for (;;) {
+			const orb = this.orbs.get(this.threads.get(threadId)?.orbId ?? "");
+			if (!swapRunning(orb)) return;
+			await sleep(200);
 		}
 	}
 
@@ -4267,11 +4795,18 @@ export class MockServer {
 				return this.respond(socket, threadId, id, type, { cleared: 0 });
 			case "get_vibe_mode":
 				return this.respond(socket, threadId, id, type, { enabled: false });
-			case "get_loop_mode":
-				return this.respond(socket, threadId, id, type, {
-					enabled: false,
-					state: "off",
-				});
+			case "get_loop_mode": {
+				const loop = this.loopStarts.get(threadId);
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					loop === undefined
+						? { enabled: false, state: "off" }
+						: { enabled: true, state: "running", prompt: loop },
+				);
+			}
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
 					return this.respond(socket, threadId, id, type, { jobs: [] });
@@ -4293,8 +4828,26 @@ export class MockServer {
 			}
 			case "get_subagents":
 				return this.respond(socket, threadId, id, type, { subagents: [] });
-			case "get_goal":
-				return this.respond(socket, threadId, id, type, { enabled: false });
+			case "get_goal": {
+				const g = this.states.get(threadId)?.goal;
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					g
+						? {
+								enabled: g.enabled,
+								status: g.goal.status,
+								objective: g.goal.objective,
+								tokenBudget: g.goal.tokenBudget,
+								tokensUsed: g.goal.tokensUsed,
+								timeUsedSeconds: g.goal.timeUsedSeconds,
+								mode: g.mode,
+							}
+						: { enabled: false },
+				);
+			}
 			case "get_btw_history":
 				return this.respond(socket, threadId, id, type, {
 					records: [...(this.btwRecords.get(threadId) ?? [])].sort(

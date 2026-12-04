@@ -1,9 +1,10 @@
 /**
- * 设置 → 控制面：控制面的运维参数（空闲回收、数据保留、磁盘上限），改动压在 orynd.yaml 之上，重启后仍在。
+ * 设置 → 控制面：控制面的运维参数（空闲回收、数据保留、磁盘上限、工作区回收），改动压在 orynd.yaml 之上，重启后仍在。
  * - 显示的都是生效值；数字框失焦或回车提交，每次只发改动的那一个字段。值没变、输入不合法都不发请求。
  * - 在这里改过的键：说明后追加配置文件里的原值，行尾多一个「恢复」（发 null，回落 orynd.yaml）。
- * - 保留期变短（0 = 永久，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录。
+ * - 保留期变短（0 = 永久 / 跟随线程，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录或备份。
  * - 同一时间只发一个请求，进行中禁用全部控件；服务端拒绝时错误显示在该分组下，输入框还原成生效值。
+ * - 「工作区回收」分组末尾是备份用量（M39 `GET workspace-archives/usage`）：已用 / 上限、份数与待释放的环境数、最近几次失败的原因。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
@@ -14,8 +15,10 @@ import {
 	type OpsSettingsState,
 	patchOpsSettings,
 	useOpsSettings,
+	useWorkspaceArchiveUsage,
 } from "../../api/ops-settings-queries";
 import { useAsync } from "../../components/settings/useAsync";
+import { Meter, thresholdTone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
 	Button,
@@ -26,8 +29,9 @@ import {
 } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
 
-type GroupId = "idle" | "retention" | "disk";
+type GroupId = "idle" | "retention" | "disk" | "workspace";
 type Unit = "minutes" | "hours" | "days" | "gb";
 
 /** 每个单位对应的原始值：时长是毫秒，容量本身就是 GB。 */
@@ -49,7 +53,11 @@ type NumberName =
 	| "minFreeGb"
 	| "maxLfsCacheGb"
 	| "maxTotalGb"
-	| "maxSnapshotGb";
+	| "maxSnapshotGb"
+	| "reclaimAfterMs"
+	| "reclaimNoticeMs"
+	| "archiveRetentionMs"
+	| "archiveMaxTotalGb";
 
 interface NumberSpec {
 	/** JSON 字段名，也是文案键 */
@@ -60,6 +68,10 @@ interface NumberSpec {
 	icon: IconName;
 	get: (s: OpsSettings) => number;
 	patch: (v: number | null) => OpsSettingsPatch;
+	/** 设了就是保留期：变短前二次确认，值是确认框正文的文案键 */
+	shortenBody?:
+		| "serverSettings.shortenBody"
+		| "serverSettings.shortenArchiveBody";
 }
 
 const IDLE: readonly NumberSpec[] = [
@@ -97,6 +109,7 @@ const RETENTION: readonly NumberSpec[] = [
 		icon: "chart",
 		get: (s) => s.statsRetention.samplesMs,
 		patch: (v) => ({ statsRetention: { samplesMs: v } }),
+		shortenBody: "serverSettings.shortenBody",
 	},
 	{
 		name: "eventsMs",
@@ -105,6 +118,7 @@ const RETENTION: readonly NumberSpec[] = [
 		icon: "history",
 		get: (s) => s.statsRetention.eventsMs,
 		patch: (v) => ({ statsRetention: { eventsMs: v } }),
+		shortenBody: "serverSettings.shortenBody",
 	},
 	{
 		name: "usageMs",
@@ -113,6 +127,7 @@ const RETENTION: readonly NumberSpec[] = [
 		icon: "coin",
 		get: (s) => s.statsRetention.usageMs,
 		patch: (v) => ({ statsRetention: { usageMs: v } }),
+		shortenBody: "serverSettings.shortenBody",
 	},
 ];
 
@@ -156,6 +171,43 @@ const DISK: readonly NumberSpec[] = [
 		icon: "snapshot",
 		get: (s) => s.snapshots.maxSnapshotGb,
 		patch: (v) => ({ snapshots: { maxSnapshotGb: v } }),
+	},
+];
+
+/** 工作区回收（M39）：四项取 0 都表示不做对应的回收或限制。 */
+const WORKSPACE: readonly NumberSpec[] = [
+	{
+		name: "reclaimAfterMs",
+		key: "workspace.reclaim_after",
+		unit: "days",
+		icon: "hourglass",
+		get: (s) => s.workspace.reclaimAfterMs,
+		patch: (v) => ({ workspace: { reclaimAfterMs: v } }),
+	},
+	{
+		name: "reclaimNoticeMs",
+		key: "workspace.reclaim_notice",
+		unit: "hours",
+		icon: "bell",
+		get: (s) => s.workspace.reclaimNoticeMs,
+		patch: (v) => ({ workspace: { reclaimNoticeMs: v } }),
+	},
+	{
+		name: "archiveRetentionMs",
+		key: "workspace.archive_retention",
+		unit: "days",
+		icon: "archive",
+		get: (s) => s.workspace.archiveRetentionMs,
+		patch: (v) => ({ workspace: { archiveRetentionMs: v } }),
+		shortenBody: "serverSettings.shortenArchiveBody",
+	},
+	{
+		name: "archiveMaxTotalGb",
+		key: "workspace.archive_max_total_gb",
+		unit: "gb",
+		icon: "package",
+		get: (s) => s.workspace.archiveMaxTotalGb,
+		patch: (v) => ({ workspace: { archiveMaxTotalGb: v } }),
 	},
 ];
 
@@ -296,6 +348,116 @@ function NumberRow({
 	);
 }
 
+/** 有文案的备份失败原因（`WorkspaceArchiveFailure.errorCode`）；其它退到通用文案。 */
+const ARCHIVE_FAIL_CODES = [
+	"quota_exceeded",
+	"no_sandbox",
+	"export_failed",
+	"export_interrupted",
+	"verify_failed",
+	"user_activity",
+	"orbd_outdated",
+] as const;
+
+/** 设置页只列最近这么多条失败，其余看服务端日志。 */
+const SHOWN_FAILURES = 3;
+
+/** 工作区备份用量：只读，跟随上限的修改重新拉取。 */
+function ArchiveUsageRow(): ReactNode {
+	const { t } = useTranslation();
+	const usage = useWorkspaceArchiveUsage();
+	const u = usage.data;
+	const title = t("serverSettings.usage.title");
+	const percent =
+		u && u.limitBytes > 0 ? (u.totalBytes / u.limitBytes) * 100 : 0;
+	return (
+		<GroupRow
+			icon="chart"
+			title={title}
+			meta={
+				u && (
+					<span>
+						{t("serverSettings.usage.meta", {
+							count: u.count,
+							reclaimable: u.reclaimable,
+						})}
+					</span>
+				)
+			}
+			trailing={
+				usage.isPending ? (
+					<Spinner />
+				) : (
+					u && (
+						<div
+							data-testid="archive-usage"
+							className="flex flex-col items-end gap-1"
+						>
+							<span className="text-sm tabular-nums">
+								{t("serverSettings.usage.used", {
+									used: formatBytes(u.totalBytes),
+									limit:
+										u.limitBytes > 0
+											? formatBytes(u.limitBytes)
+											: t("serverSettings.usage.unlimited"),
+								})}
+							</span>
+							{u.limitBytes > 0 && (
+								<Meter
+									value={percent}
+									tone={thresholdTone(percent)}
+									label={title}
+									className="w-32"
+								/>
+							)}
+						</div>
+					)
+				)
+			}
+		>
+			{usage.error ? (
+				<ErrorText error={usage.error} />
+			) : (
+				u &&
+				u.lastFailures.length > 0 && (
+					<ul data-testid="archive-failures" className="flex flex-col gap-0.5">
+						{u.lastFailures.slice(0, SHOWN_FAILURES).map((f) => {
+							const key = (ARCHIVE_FAIL_CODES as readonly string[]).includes(
+								f.errorCode,
+							)
+								? (f.errorCode as (typeof ARCHIVE_FAIL_CODES)[number])
+								: "unknown";
+							return (
+								<li
+									key={`${f.orbId}:${f.at}`}
+									title={f.error ?? f.errorCode}
+									className="flex min-w-0 items-center gap-1.5 text-muted text-xs"
+								>
+									<span
+										aria-hidden
+										className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
+									/>
+									<span className="min-w-0 truncate">
+										{t("serverSettings.usage.failure", {
+											reason: t(`workspace.failure.${key}`),
+										})}
+									</span>
+									<span
+										className="shrink-0 text-faint tabular-nums"
+										title={formatDateTime(f.at)}
+									>
+										{formatRelative(f.at)}
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				)
+			)}
+		</GroupRow>
+	);
+}
+
 export default function ServerSettings(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
@@ -315,7 +477,7 @@ export default function ServerSettings(): ReactNode {
 	const submit =
 		(group: GroupId) =>
 		async (spec: NumberSpec, v: number | null): Promise<boolean> => {
-			if (spec.unit === "days") {
+			if (spec.shortenBody) {
 				const next = v ?? spec.get(state.yaml);
 				if (
 					shorter(next, spec.get(state.effective)) &&
@@ -323,7 +485,7 @@ export default function ServerSettings(): ReactNode {
 						title: t("serverSettings.shortenTitle", {
 							name: t(`serverSettings.fields.${spec.name}.title`),
 						}),
-						body: t("serverSettings.shortenBody"),
+						body: t(spec.shortenBody),
 						action: t("serverSettings.shorten"),
 						danger: true,
 					}))
@@ -413,6 +575,13 @@ export default function ServerSettings(): ReactNode {
 			<Group title={t("serverSettings.groups.disk")}>
 				<GroupList>{rows("disk", DISK)}</GroupList>
 				{groupError("disk")}
+			</Group>
+			<Group title={t("serverSettings.groups.workspace")}>
+				<GroupList>
+					{rows("workspace", WORKSPACE)}
+					<ArchiveUsageRow />
+				</GroupList>
+				{groupError("workspace")}
 			</Group>
 		</>
 	);

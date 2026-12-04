@@ -423,6 +423,96 @@ func (b BrowserProxy) validate() []error {
 	return errs
 }
 
+// Swap 是 orb 热换（M37：同 provider 换规格）的安全边界；不进运维参数覆盖层（很少调整）。
+type Swap struct {
+	// RetainOld 是热换完成后被换下的旧 orb 保留多久供回滚；0 = 完成即回收（此时没有回滚）。
+	RetainOld Duration `yaml:"retain_old"`
+	// QuiesceTimeout 是等待全部线程当前回合结束的上限；0 = 不限（可随时取消）。
+	QuiesceTimeout Duration `yaml:"quiesce_timeout"`
+	// ProbeTimeout 是新 orb 上会话续传探测（ctl swap.probe）的总时限；须为正。
+	ProbeTimeout Duration `yaml:"probe_timeout"`
+}
+
+// validate 校验 swap 段；错误前缀均为 swap.。
+func (s Swap) validate() []error {
+	var errs []error
+	if s.RetainOld < 0 {
+		errs = append(errs, errors.New("swap.retain_old 不能为负（0 = 完成即回收旧 orb）"))
+	}
+	if s.QuiesceTimeout < 0 {
+		errs = append(errs, errors.New("swap.quiesce_timeout 不能为负（0 = 不限）"))
+	}
+	if s.ProbeTimeout <= 0 {
+		errs = append(errs, errors.New("swap.probe_timeout 必须为正"))
+	}
+	return errs
+}
+
+// AccessTokens 是访问令牌（oat_…）与对外线程 API 的限流参数（M38）；不进 opsconf，改动要重启。
+type AccessTokens struct {
+	Rate AccessTokenRate `yaml:"rate"`
+	// ThreadsPerHour 是每个令牌每小时最多新建的线程数（以 access_token_threads 计，重启不清零）。
+	ThreadsPerHour int `yaml:"threads_per_hour"`
+}
+
+// AccessTokenRate 是每令牌的请求令牌桶：可连发 Burst 次，每分钟补充 PerMinute 次；四个对外接口共用。
+type AccessTokenRate struct {
+	Burst     int `yaml:"burst"`
+	PerMinute int `yaml:"per_minute"`
+}
+
+// validate 按 docs/plan-m38.md 第 9 节校验；错误前缀均为 access_tokens.。
+func (a AccessTokens) validate() []error {
+	var errs []error
+	if n := a.Rate.Burst; n < 1 || n > 1000 {
+		errs = append(errs, fmt.Errorf("access_tokens.rate.burst %d 必须在 1–1000 之间", n))
+	}
+	if n := a.Rate.PerMinute; n < 1 || n > 6000 {
+		errs = append(errs, fmt.Errorf("access_tokens.rate.per_minute %d 必须在 1–6000 之间", n))
+	}
+	if n := a.ThreadsPerHour; n < 1 || n > 500 {
+		errs = append(errs, fmt.Errorf("access_tokens.threads_per_hour %d 必须在 1–500 之间", n))
+	}
+	return errs
+}
+
+// Workspace 是工作区回收与备份归档（M39）：停机久了的 orb 把工作区存成归档后删盘，发消息时再恢复。
+// 四个键都可在设置 → 控制面覆盖（见 internal/opsconf）；取值 0 表示不做对应的回收或限制。
+type Workspace struct {
+	// ReclaimAfter 是 orb 无活动多久后回收（保存工作区并删除 orb）；0 = 永不回收。
+	ReclaimAfter Duration `yaml:"reclaim_after"`
+	// ReclaimNotice 是到期前多久在线程里显示提示条；0 = 不提示。ReclaimAfter 非 0 时须小于它。
+	ReclaimNotice Duration `yaml:"reclaim_notice"`
+	// ArchiveRetention 是删盘后归档保留多久；0 = 跟随线程（引用它的线程全部删除后才删）。
+	ArchiveRetention Duration `yaml:"archive_retention"`
+	// ArchiveMaxTotalGB 是全部归档合计的大小上限；0 = 不限。达到上限时不再回收，保留原 orb。
+	ArchiveMaxTotalGB int `yaml:"archive_max_total_gb"`
+}
+
+// ArchiveMaxTotalBytes 返回归档总量上限的字节数；0 = 不限。
+func (w Workspace) ArchiveMaxTotalBytes() int64 { return int64(w.ArchiveMaxTotalGB) << 30 }
+
+// validate 按 docs/plan-m39.md 第 10 节校验；错误前缀均为 workspace.。
+func (w Workspace) validate() []error {
+	var errs []error
+	if w.ReclaimAfter < 0 {
+		errs = append(errs, errors.New("workspace.reclaim_after 不能为负（0 = 永不回收）"))
+	}
+	if w.ReclaimNotice < 0 {
+		errs = append(errs, errors.New("workspace.reclaim_notice 不能为负（0 = 不提示）"))
+	}
+	if w.ReclaimAfter > 0 && w.ReclaimNotice >= w.ReclaimAfter {
+		errs = append(errs, fmt.Errorf("workspace.reclaim_notice %s 必须小于 workspace.reclaim_after（%s）", w.ReclaimNotice.D(), w.ReclaimAfter.D()))
+	}
+	if w.ArchiveRetention < 0 {
+		errs = append(errs, errors.New("workspace.archive_retention 不能为负（0 = 跟随线程）"))
+	}
+	if w.ArchiveMaxTotalGB < 0 {
+		errs = append(errs, errors.New("workspace.archive_max_total_gb 不能为负（0 = 不限）"))
+	}
+	return errs
+}
+
 // Orynd 对应 /etc/oryn/orynd.yaml。
 type Orynd struct {
 	Listen       []string     `yaml:"listen"`
@@ -444,6 +534,9 @@ type Orynd struct {
 	Repos        Repos        `yaml:"repos"`
 	Sandbox      Sandbox      `yaml:"sandbox"`
 	BrowserProxy BrowserProxy `yaml:"browser_proxy"`
+	Swap         Swap         `yaml:"swap"`
+	AccessTokens AccessTokens `yaml:"access_tokens"`
+	Workspace    Workspace    `yaml:"workspace"`
 }
 
 // CoordinatorDir 返回协调宿主目录（未配置时为 <data_dir>/coordinator）。
@@ -520,6 +613,17 @@ func DefaultOrynd() Orynd {
 			MaxTunnelsPerOrb: 128,
 			MaxTunnels:       1024,
 			TunnelIdle:       Duration(10 * time.Minute),
+		},
+		Swap: Swap{
+			RetainOld:      Duration(24 * time.Hour),
+			QuiesceTimeout: Duration(2 * time.Hour),
+			ProbeTimeout:   Duration(5 * time.Minute),
+		},
+		AccessTokens: AccessTokens{Rate: AccessTokenRate{Burst: 60, PerMinute: 60}, ThreadsPerHour: 20},
+		Workspace: Workspace{
+			ReclaimAfter:      Duration(168 * time.Hour),
+			ReclaimNotice:     Duration(72 * time.Hour),
+			ArchiveMaxTotalGB: 200,
 		},
 	}
 }
@@ -644,15 +748,17 @@ func (c Orynd) Validate() error {
 		errs = append(errs, errors.New("artifacts.render.user 不能是 root"))
 	}
 	errs = append(errs, c.Artifacts.Office.validate()...)
+	errs = append(errs, c.Swap.validate()...)
 	errs = append(errs, c.Sandbox.validate()...)
 	errs = append(errs, c.BrowserProxy.validate()...)
+	errs = append(errs, c.AccessTokens.validate()...)
 	return errors.Join(errs...)
 }
 
 // ValidateOps 只校验可在运行时覆盖的字段（见 internal/opsconf）；Validate 包含它。
 func (c Orynd) ValidateOps() error { return errors.Join(c.opsErrors()...) }
 
-// opsErrors 是可在运行时覆盖的字段（空闲、统计保留期、快照容量、仓库容量）的校验。
+// opsErrors 是可在运行时覆盖的字段（空闲、统计保留期、快照容量、仓库容量、工作区回收）的校验。
 func (c Orynd) opsErrors() []error {
 	var errs []error
 	if c.Idle.AgentIdle <= 0 || c.Idle.UserIdle <= 0 || c.Idle.StopAfterFrozen <= 0 {
@@ -685,6 +791,7 @@ func (c Orynd) opsErrors() []error {
 	if c.Repos.MaxLFSCacheGB < 0 {
 		errs = append(errs, errors.New("repos.max_lfs_cache_gb 不能为负"))
 	}
+	errs = append(errs, c.Workspace.validate()...)
 	return errs
 }
 

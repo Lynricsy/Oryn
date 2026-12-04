@@ -15,6 +15,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
 
 export const SETTINGS_SECTIONS = [
 	"account",
+	"access-tokens",
 	"appearance",
 	"input",
 	"notifications",
@@ -25,6 +26,7 @@ export const SETTINGS_SECTIONS = [
 	"agent-subagents",
 	"agent-instructions",
 	"agent-extensions",
+	"mcp",
 	"agent-memory",
 	"agent-config",
 	"automations",
@@ -51,6 +53,7 @@ export interface SettingsEntry {
 
 const GROUP_OF: Record<SettingsSection, SettingsGroup> = {
 	account: "personal",
+	"access-tokens": "personal",
 	appearance: "personal",
 	input: "personal",
 	notifications: "personal",
@@ -61,6 +64,7 @@ const GROUP_OF: Record<SettingsSection, SettingsGroup> = {
 	"agent-subagents": "agent",
 	"agent-instructions": "agent",
 	"agent-extensions": "agent",
+	mcp: "agent",
 	"agent-memory": "agent",
 	"agent-config": "agent",
 	automations: "workspace",
@@ -77,6 +81,7 @@ const GROUP_OF: Record<SettingsSection, SettingsGroup> = {
 
 const ICON_OF: Record<SettingsSection, IconName> = {
 	account: "user",
+	"access-tokens": "lock",
 	appearance: "palette",
 	input: "keyboard",
 	notifications: "bell",
@@ -87,6 +92,7 @@ const ICON_OF: Record<SettingsSection, IconName> = {
 	"agent-subagents": "tree",
 	"agent-instructions": "fileText",
 	"agent-extensions": "plugs",
+	mcp: "lock",
 	"agent-memory": "brain",
 	"agent-config": "file",
 	automations: "clock",

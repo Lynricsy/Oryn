@@ -18,6 +18,7 @@ import { host } from "../lib/host";
 import { useBreakpoint } from "../lib/viewport";
 import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
 import AboutSettings from "./settings/AboutSettings";
+import AccessTokensSettings from "./settings/AccessTokensSettings";
 import AccountSettings from "./settings/AccountSettings";
 import AgentConfigSettings from "./settings/AgentConfigSettings";
 import AppearanceSettings from "./settings/AppearanceSettings";
@@ -35,6 +36,7 @@ import DesktopSettings from "./settings/DesktopSettings";
 import GateSettings from "./settings/GateSettings";
 import GitSettings from "./settings/GitSettings";
 import InputSettings from "./settings/InputSettings";
+import McpOAuthSettings from "./settings/McpOAuthSettings";
 import NotificationsSettings from "./settings/NotificationsSettings";
 import PrivacySettings from "./settings/PrivacySettings";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/registry";
@@ -46,6 +48,7 @@ import SharingSettings from "./settings/SharingSettings";
 /** 各分区的内容 */
 const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	account: () => <AccountSettings />,
+	"access-tokens": () => <AccessTokensSettings />,
 	appearance: () => <AppearanceSettings />,
 	input: () => <InputSettings />,
 	notifications: () => <NotificationsSettings />,
@@ -56,6 +59,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	"agent-subagents": () => <SubagentsPage />,
 	"agent-instructions": () => <InstructionsPage />,
 	"agent-extensions": () => <ExtensionsPage />,
+	mcp: () => <McpOAuthSettings />,
 	"agent-memory": () => <MemoryPage />,
 	"agent-config": () => <AgentConfigSettings />,
 	automations: () => <AutomationsSettings />,

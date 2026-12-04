@@ -38,6 +38,7 @@ orb 的环境由这些生命周期文件配置（仓库内 \`.agents/setup\`、\
 试跑：\`oryn orb setup run\`（setup）、\`oryn orb setup run --resume\`（resume）；查看日志：\`oryn orb setup logs [--resume]\`；项目脚本：\`oryn orb setup project-script get|set\`。
 需要持久的 PATH / 环境变量写进 \`~/.profile\`：agent 在启动时读取登录 shell 环境，所以只对之后启动的 agent 生效。
 仓库内脚本的改动只有合入项目基线分支后才对新 orb 生效。
+orb 长期不用会被保存并释放，之后在线程里发消息即在一台新 orb 上恢复（换到另一个 provider 时同样如此）：保存的是 \`~/workspace/repo\`（没有仓库时为 \`~/workspace\`）的整个 \`.git\` 与未被忽略的文件、各线程会话、以及 \`~/orb-backup/\`；被 \`.gitignore\` 忽略的文件（依赖、构建产物）、家目录其它位置、系统软件包与运行中的进程不保存，恢复后依赖由 setup 或项目快照重新提供。需要跨回收保留的未跟踪产物放进 \`~/orb-backup/\`。
 git 提交身份（user.name / user.email）由 Oryn 配置；git 报缺少身份时，请用户到 Oryn 设置（设置 → Git 身份，或项目设置）填写，不要自己编一个，也不要借用仓库历史里的作者。
 GitHub：~/.oryn/gh/identity.json 存在时，git 与 \`gh\` CLI 已经以该文件里的 GitHub 账号登录，可以访问这个账号能访问的仓库（读写权限以 GitHub 上该账号的权限为准）。不要运行 \`gh auth login\`，也不要向用户要令牌；你在 GitHub 上的写操作会被记录。
 用户要求配置 orb 环境、或 setup / resume 失败时，使用 \`oryn-setup\` 技能。

@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -81,32 +82,99 @@ func startupFrames(frames ...[]byte) []byte {
 	return b
 }
 
-// pendingStartup 返回线程行里仍未被 agent 确认的首批命令。含 prompt 且主会话已有消息条目时，说明 prompt
-// 在重启前已被 agent 接收（应答丢在了重启里），此时清除记录而不重发，免得同一提示词执行两遍；
-// 不含 prompt 的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
-func (s *Service) pendingStartup(ctx context.Context, row db.Thread) []json.RawMessage {
+// pendingStartup 返回线程行里仍未被 agent 确认的持久化输入，按暂持标记分成三类（见 swaphold.go）：
+//   - startup：首批命令（无标记）。含首条消息（prompt，或 goal / loop 开场的 set_goal / set_loop_mode：由 Core 自己
+//     提交第一轮）且主会话已有消息条目时，说明它在重启前已被 agent 接收（应答丢在了重启里），此时清除记录而不重发，
+//     免得同一任务执行两遍；不含首条消息的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
+//   - released：要重新下发的已放出暂持帧。只凭每帧自己的投递凭据判断：没有 orynSent 的一律重发；有 orynSent 且
+//     matchSent 找到属于它的条目的视为已送达、移除；找不到的去掉凭据重发。墓碑（已应答）从不下发：对应上的移除，
+//     对应不上的保留（条目还没入库，留着防止后面内容相同的帧把它误认成自己的）。
+//   - held：暂持中的帧，从未下发，原样返回。
+//
+// 缺 orynHoldId 的暂持帧补上 id。结果按原顺序写回库。
+func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, released, held []json.RawMessage) {
 	if len(row.StartupFrames) == 0 {
-		return nil
+		return nil, nil, nil
 	}
-	var frames []json.RawMessage
-	if err := json.Unmarshal(row.StartupFrames, &frames); err != nil {
-		slog.Warn("threads: 无法解析首批命令，丢弃", "thread", row.ID, "err", err)
-		frames = nil
-	}
-	if len(frames) > 0 && hasPromptFrame(frames) {
-		if n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID); err == nil && n > 0 {
-			frames = nil
+	frames := decodeStartup(row.ID, row.StartupFrames)
+	for i, f := range frames {
+		if m := metaOf(f); m.hold != holdNone && m.id == "" {
+			frames[i] = mustSetKeys(f, map[string]any{orynHoldIDKey: newHoldID()})
 		}
 	}
-	if len(frames) == 0 {
-		_ = s.st.Q.SetThreadStartupFrames(ctx, db.SetThreadStartupFramesParams{StartupFrames: nil, ID: row.ID})
+	var batch []json.RawMessage
+	for _, f := range frames {
+		if holdOf(f) == holdNone {
+			batch = append(batch, f)
+		}
 	}
-	return frames
+	dropBatch := false
+	if hasFrame(batch, "prompt") || hasFrame(batch, "set_goal") || hasFrame(batch, "set_loop_mode") {
+		n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID)
+		if err != nil {
+			// 读不到消息数：按未送达处理（宁可重发，不丢已受理的输入）
+			slog.Warn("threads: 读取消息数失败", "thread", row.ID, "err", err)
+		}
+		dropBatch = err == nil && n > 0
+	}
+	matched := s.matchSent(ctx, row.ID, frames)
+	rest := make([]json.RawMessage, 0, len(frames))
+	for i, f := range frames {
+		m := metaOf(f)
+		switch {
+		case m.hold == holdNone:
+			if dropBatch {
+				continue
+			}
+			startup = append(startup, f)
+		case m.hold == holdPending:
+			held = append(held, f)
+		case m.acked:
+			// 墓碑：重发的帧在下面去掉了凭据，不再有待应答的带凭据帧，对应上的墓碑都可移除
+			if _, ok := matched[i]; ok || m.sent == nil {
+				continue
+			}
+		case m.sent != nil:
+			if _, ok := matched[i]; ok {
+				continue // 已写到 agent 流且会话里有它的条目：应答丢在了重启里
+			}
+			f = mustSetKeys(f, map[string]any{orynSentKey: nil})
+			released = append(released, f)
+		default:
+			released = append(released, f)
+		}
+		rest = append(rest, f)
+	}
+	if out := encodeStartup(rest); !bytes.Equal(out, row.StartupFrames) {
+		_ = s.st.Q.SetThreadStartupHold(ctx, db.SetThreadStartupHoldParams{StartupFrames: out, StartupAfter: row.StartupAfter, ID: row.ID})
+	}
+	return startup, released, held
 }
 
-func hasPromptFrame(frames []json.RawMessage) bool {
+// clearStartupBatchLocked 在首批命令得到 agent 确认后从 startup_frames 移除它们（无标记的帧），暂持帧保留。调用方持有 t.mu。
+func (s *Service) clearStartupBatchLocked(t *thread) {
+	ctx := context.Background()
+	row, err := s.st.Q.GetThread(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
+		return
+	}
+	frames := decodeStartup(t.id, row.StartupFrames)
+	keep := make([]json.RawMessage, 0, len(frames))
 	for _, f := range frames {
-		if typ, _, ok := frameHeader(f); ok && typ == "prompt" {
+		if holdOf(f) != holdNone {
+			keep = append(keep, f)
+		}
+	}
+	if len(frames) > 0 && len(keep) == len(frames) {
+		return
+	}
+	_ = s.writeStartupLocked(ctx, t, keep, row.StartupAfter)
+}
+
+func hasFrame(frames []json.RawMessage, typ string) bool {
+	for _, f := range frames {
+		if t, _, ok := frameHeader(f); ok && t == typ {
 			return true
 		}
 	}
@@ -136,9 +204,34 @@ func undelivered(env omprpc.Envelope) bool {
 	return !env.OK() && env.ErrorText() == undeliveredError
 }
 
+// 开场模式（CreateParams.StartMode）。
+const (
+	StartModePlan = "plan"
+	StartModeVibe = "vibe"
+	StartModeGoal = "goal"
+	StartModeLoop = "loop"
+)
+
+// startModeFrame 是各开场模式在首批命令里的开启命令。
+var startModeFrame = map[string]string{StartModePlan: "set_plan_mode", StartModeVibe: "set_vibe_mode", StartModeGoal: "set_goal", StartModeLoop: "set_loop_mode"}
+
+// startModeOf 是开启命令 → 开场模式。
+var startModeOf = map[string]string{"set_plan_mode": StartModePlan, "set_vibe_mode": StartModeVibe, "set_goal": StartModeGoal, "set_loop_mode": StartModeLoop}
+
 // queueStartupLocked 排入首批命令；批里的 prompt（没有 prompt 时是最后一条，如认领备用对话时只改模型）收到 agent 的
-// 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。调用方持有 t.mu。
+// 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。
+// 开场模式（Create 的 StartMode）：开启命令之后的命令先不排，等 Core 确认开启再排（见 queueStartGateLocked）。
+// 调用方持有 t.mu。
 func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
+	for i, f := range frames {
+		if typ, _, ok := frameHeader(f); ok && startModeOf[typ] != "" {
+			for _, g := range frames[:i] {
+				s.queueStartupFrameLocked(t, g, false, false)
+			}
+			s.queueStartGateLocked(t, f, frames[i+1:], false)
+			return
+		}
+	}
 	last := len(frames) - 1
 	for i, f := range frames {
 		if typ, _, ok := frameHeader(f); ok && typ == "prompt" {
@@ -148,6 +241,68 @@ func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 	for i, f := range frames {
 		s.queueStartupFrameLocked(t, f, false, i == last)
 	}
+}
+
+// startRefusedNotice 是开场模式被 Core 拒绝时广播的 notice 的 code：客户端据此收回「发送中」的首条任务、放回输入框。
+const startRefusedNotice = "start_mode_refused"
+
+// queueStartGateLocked 排入开场模式的开启命令 f（set_plan_mode / set_vibe_mode{enabled:true}、set_goal{objective}，
+// 或 set_loop_mode{enabled:true, args}）；rest 是其后的首批命令（plan / vibe 含首条 prompt；goal / loop 的首轮由 Core
+// 用目标或循环任务提交，rest 里没有 prompt）。
+// Core 应答成功且 enabled 为真才排 rest：首条任务一定在该模式里执行，不会因开启失败落到普通模式直接动手。
+// 被拒绝（应答失败或 enabled 为假）时不发 prompt：清除持久化记录、带标签的按 error 结算，并向线程广播 error notice；
+// rest 里不是 prompt 的命令（set_session_name）照常排。「未送达」时连同 rest 原样重排。调用方持有 t.mu。
+func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json.RawMessage, hold bool) {
+	typ, _, _ := frameHeader(f)
+	p := &pendingCmd{cmdType: typ}
+	p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+		if undelivered(env) {
+			s.queueStartGateLocked(t, f, rest, true)
+			return
+		}
+		reason := env.ErrorText()
+		if env.OK() {
+			var st struct {
+				Enabled bool `json:"enabled"`
+			}
+			if json.Unmarshal(data, &st) == nil && st.Enabled {
+				if !hasFrame(rest, "prompt") {
+					// goal / loop 开场：开启命令本身就是首条消息，它被受理即可清除记录
+					s.clearStartupLocked(t)
+				}
+				s.queueStartupLocked(t, rest)
+				return
+			}
+			reason = startModeOf[typ] + " mode stayed off"
+		}
+		s.refuseStartLocked(t, startModeOf[typ], rest, reason)
+	}
+	s.queueStartupCmdLocked(t, f, p, hold)
+}
+
+// clearStartupLocked 清除线程的持久化首批命令。调用方持有 t.mu。
+func (s *Service) clearStartupLocked(t *thread) {
+	if err := s.st.Q.SetThreadStartupFrames(context.Background(), db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id}); err != nil {
+		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
+	}
+}
+
+// refuseStartLocked 结束被拒绝的开场模式：首条任务不发，其余首批命令照常排。调用方持有 t.mu。
+func (s *Service) refuseStartLocked(t *thread, mode string, rest []json.RawMessage, reason string) {
+	slog.Warn("threads: 开场模式被拒绝，首条任务未发送", "thread", t.id, "mode", mode, "reason", reason)
+	s.clearStartupLocked(t)
+	msg := "Could not start in " + mode + " mode (" + reason + "), so the first task was not sent."
+	for _, g := range rest {
+		if typ, _, ok := frameHeader(g); ok && typ == "prompt" {
+			if tag, _ := takeTag(g); tag != "" {
+				s.failTagged(t.id, &pendingCmd{cmdType: typ, tag: tag}, msg)
+			}
+			continue
+		}
+		s.queueStartupFrameLocked(t, g, false, false)
+	}
+	notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": msg, "source": "oryn", "code": startRefusedNotice, "mode": mode})
+	s.out().Frame(t.id, notice)
 }
 
 // queueStartupFrameLocked 排入一条首批命令；hold 为真时只进队列、不立即写流（「未送达」后的重排：
@@ -176,19 +331,22 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 		if !clears {
 			return
 		}
-		if err := s.st.Q.SetThreadStartupFrames(context.Background(), db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id}); err != nil {
-			slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
-		}
+		s.clearStartupBatchLocked(t)
 	}
 	// 带附件的首条提示词（Create 持久化时保留了 orynAttachments）：等 orb 与 agent 就绪、投递后再入队；
 	// 「未送达」重排时回到这里重新投递（orbd 侧幂等，已在的附件不重传）。
 	if ids, rest, err := takeAttachments(typ, frame); err == nil && len(ids) > 0 {
 		// 首条提示词在队首占位、不受队列上限约束，这里不会失败；保险起见仍记录。
-		if err := s.startDeliveryLocked(t, rest, ids, p, true, s.cfg.ProvisionTimeout); err != nil {
+		if err := s.startDeliveryLocked(t, rest, ids, p, true, true, s.cfg.ProvisionTimeout); err != nil {
 			slog.Warn("threads: 首条提示词附件投递未能开始", "thread", t.id, "err", err)
 		}
 		return
 	}
+	s.queueStartupCmdLocked(t, frame, p, hold)
+}
+
+// queueStartupCmdLocked 登记首批命令的未决记录并下发或排队；hold 见 queueStartupFrameLocked。调用方持有 t.mu。
+func (s *Service) queueStartupCmdLocked(t *thread, frame json.RawMessage, p *pendingCmd, hold bool) {
 	// 每次排队用新 id：frame 本身不带 id（SetID 只作用于副本）
 	if hold {
 		line, err := omprpc.SetID(append([]byte(nil), frame...), s.newCmdID())
@@ -281,10 +439,11 @@ func (s *Service) runForkCopy(ctx context.Context, t *thread, op forkOp) {
 	o, err := s.st.Q.FindUnboundSnapshotOrb(ctx, op.SnapshotID)
 	if err != nil {
 		req := OrbCreate{Type: op.Type, ProjectID: op.ProjectID, SnapshotOf: op.SrcOrb, SnapshotID: op.SnapshotID}
-		// 副本沿用源 orb 的 GitHub 身份（M14）与全自动标记（M18）
+		// 副本沿用源 orb 的 GitHub 身份（M14）、全自动标记（M18）与不可信标记（M38；orbs.Create 按来源 orb 再置一次）
 		if src, gerr := s.st.Q.GetOrb(ctx, op.SrcOrb); gerr == nil {
 			req.GithubIdentity = src.GithubIdentity
 			req.Automation = src.Automation
+			req.Untrusted = src.Untrusted
 		}
 		o, err = s.orbs.Create(ctx, req)
 		if err != nil {

@@ -80,6 +80,8 @@ type Config struct {
 	ThreadRetired func(threadID string, deleted bool)
 	// ProjectTodosChanged 在线程交付使关联的项目待办自动完成之后调用，参数是待办所属项目；nil = 不通知。
 	ProjectTodosChanged func(projectID string)
+	// Swap 是 orb 热换的安全边界（M37，orynd.yaml swap 段）。
+	Swap SwapConfig
 }
 
 // DeliveredAttachment 是已投递到 orb 的附件（Path 为 orb 内绝对路径）。
@@ -115,6 +117,13 @@ type Service struct {
 	attach Attachments
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
 	profiles Profiles
+	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
+	handOver ProfileHandOver
+	// reclaimer 是工作区回收的钩子（M39，SetReclaimer；nil = 不回收）：维护唤醒不起 agent、用户活动取消回收、线程删除后
+	// 释放没人引用的归档、Orb.reclaimAt。
+	reclaimer Reclaimer
+	// wsa 是工作区归档服务（M39 恢复，SetWorkspaceArchives；nil = 不支持，线程无 orb 时一律 no_orb）。
+	wsa WorkspaceArchives
 	// lib 是全局助手文件库（M13，SetLibrary 在服务对外可用之前设置；nil = 助手对话不接受 orynFiles）。
 	lib LibraryFiles
 	// runnerAgent 是 runner 线程的 SSH 身份与项目层附加交付（M21，SetRunnerAgent 在服务对外可用之前设置；nil = 不支持）。
@@ -150,6 +159,8 @@ type Service struct {
 	activity map[string]string
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
 	agentFail map[string]string
+	// swapRunning 是正在推进的搬迁（swap_ops.id；runSwap 单飞）。
+	swapRunning map[string]bool
 
 	nextID atomic.Uint64
 
@@ -224,14 +235,15 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
-		threads:   map[string]*thread{},
-		focus:     map[string]string{},
-		orbStates: map[string]orbCache{},
-		touched:   map[string]time.Time{},
-		userTouch: map[string]time.Time{},
-		blobs:     map[string]*blobFetch{},
-		activity:  map[string]string{},
-		agentFail: map[string]string{},
+		threads:     map[string]*thread{},
+		focus:       map[string]string{},
+		orbStates:   map[string]orbCache{},
+		touched:     map[string]time.Time{},
+		userTouch:   map[string]time.Time{},
+		blobs:       map[string]*blobFetch{},
+		activity:    map[string]string{},
+		agentFail:   map[string]string{},
+		swapRunning: map[string]bool{},
 	}
 	s.blobBudget = newByteBudget(maxBlobInflightBytes)
 	s.sink.Store(&sinkBox{nopSink{}})
@@ -474,6 +486,11 @@ type thread struct {
 	// oryn_select_model{role:"default"} + set_thinking_level），持久化在 threads.startup_frames 中，
 	// 在下次 onReadyLocked 优先于普通队列下发并在确认后清除（不进入 queue、不阻塞静止停机、不唤醒离线主线）。
 	pendingModelSync []json.RawMessage
+	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
+	// 不进 queue、不挡静止闸门，搬迁结束时经 releaseHeldLocked / returnHeldLocked 放出。
+	swapHeld []*heldCmd
+	// restoring 为真表示线程没有 orb、正在从工作区归档恢复（M39，workspace.go）：状态报 provisioning。
+	restoring bool
 }
 
 // msgSlot 是消息顺序队列里的一个位置。ready 之前 frame 为 nil；ready 且 frame 为 nil 表示该消息已失败
@@ -517,14 +534,33 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		return nil, err
 	}
 	t = newThread(row)
-	if startup := s.pendingStartup(ctx, row); len(startup) > 0 {
+	if startup, released, held := s.pendingStartup(ctx, row); len(startup)+len(released)+len(held) > 0 {
 		// 线程尚未对外可见：在登记前排好已受理的首批命令，保证它们先于任何其它命令下发；
 		// 主线纯模型/档位复位帧挂到 pendingModelSync，在下次 onReadyLocked 优先下发而不唤醒离线主线。
+		// 其后是已放出的暂持帧；暂持中的帧在搬迁仍未结束时继续暂持，否则立即放出（搬迁在控制面停机期间已结束）。
 		t.mu.Lock()
 		if t.main && isModelSyncFrames(startup) {
 			t.pendingModelSync = startup
-		} else {
+		} else if len(startup) > 0 {
 			s.queueStartupLocked(t, startup)
+		}
+		for _, f := range released {
+			s.queueReleasedLocked(t, f, nil, false)
+		}
+		for _, f := range held {
+			t.swapHeld = append(t.swapHeld, &heldCmd{frame: f})
+		}
+		switch {
+		case len(held) == 0:
+		case t.orbID == "" || row.WorkspaceArchiveID != nil:
+			// 没有 orb：工作区已保存、正在恢复或上次恢复失败（M39）。暂持帧等恢复改绑后放出（rebound）。
+			// 回收的删盘窗口（reclaimWindow：orb 正被删除）同样保留，deleted 事件到来后启动恢复
+		default:
+			if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
+				slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
+			} else if !active {
+				s.releaseHeldLocked(ctx, t)
+			}
 		}
 		t.mu.Unlock()
 	}
@@ -748,6 +784,9 @@ func (t *thread) agentReady() bool {
 // status 推导线程状态：所在 orb 为 failed 时一律 error（Thread.error 带原因），其余按 C4 规则（在途投递算 working，
 // 控制面确认卡不挡 working，见 Live.Status）。调用方持有 t.mu。
 func (s *Service) status(t *thread) string {
+	if t.restoring && t.orbID == "" {
+		return StateProvisioning
+	}
 	orbState := s.orbState(t.orbID)
 	if t.failed || orbState == orbStateFailed {
 		return StateError
@@ -963,15 +1002,30 @@ func (s *Service) touchUser(orbID string) {
 // eventQueue 把 orbs 的事件回调转到单个 goroutine 顺序处理（回调可能发生在 orbs 的锁或事务内）。
 type eventQueue struct {
 	mu   sync.Mutex
-	q    []OrbEvent
+	q    []queuedEvent
 	wake chan struct{}
+}
+
+// queuedEvent 是队列里的一项：done 非 nil 时是屏障（barrier），不调用处理函数，轮到它时关闭 done。
+type queuedEvent struct {
+	ev   OrbEvent
+	done chan struct{}
 }
 
 func (e *eventQueue) init() { e.wake = make(chan struct{}, 1) }
 
-func (e *eventQueue) push(ev OrbEvent) {
+func (e *eventQueue) push(ev OrbEvent) { e.add(queuedEvent{ev: ev}) }
+
+// barrier 返回一个通道：在它之前入队的事件全部处理完时关闭（处理 goroutine 退出时不再关闭）。
+func (e *eventQueue) barrier() <-chan struct{} {
+	done := make(chan struct{})
+	e.add(queuedEvent{done: done})
+	return done
+}
+
+func (e *eventQueue) add(it queuedEvent) {
 	e.mu.Lock()
-	e.q = append(e.q, ev)
+	e.q = append(e.q, it)
 	e.mu.Unlock()
 	select {
 	case e.wake <- struct{}{}:
@@ -985,8 +1039,12 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 		q := e.q
 		e.q = nil
 		e.mu.Unlock()
-		for _, ev := range q {
-			fn(ctx, ev)
+		for _, it := range q {
+			if it.done != nil {
+				close(it.done)
+				continue
+			}
+			fn(ctx, it.ev)
 		}
 		if len(q) > 0 {
 			continue
@@ -1025,6 +1083,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			s.runnerAgent.DropOrbKeys(ev.OrbID)
 		}
 	} else {
+		// link 事件与启动对账的重读事件（orbEventResync）：状态取库里的当前行
 		r, err := s.st.Q.GetOrbStateSeq(ctx, ev.OrbID)
 		if err != nil {
 			slog.Warn("threads: 读取 orb 失败", "orb", ev.OrbID, "err", err)
@@ -1047,7 +1106,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	s.out().Orb(s.orbAPI(ctx, o))
 	// 进入或离开 failed 时 Thread.error 随之出现 / 消失，即使线程状态本身没变（例如原本就是 error）也要推送
 	failedEdge := ev.Kind == OrbEventState && (ev.To == orbStateFailed || ev.From == orbStateFailed)
-
+	// M39 回收的删盘窗口里暂持了消息的线程：deleted 事件把它们与 orb 解绑后启动恢复（全部线程都解绑之后，恢复才能以
+	// orb 为单位带上全部线程）
+	var restore []*thread
 	for _, r := range rows {
 		t, err := s.get(ctx, r.ID)
 		if err != nil {
@@ -1066,6 +1127,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			_ = s.st.Q.SetThreadOrb(ctx, db.SetThreadOrbParams{OrbID: nil, UpdatedAt: s.now(), ID: t.id})
 			s.broadcastLiveResetLocked(t)
 			s.publish(ctx, t.id)
+			if len(t.swapHeld) > 0 {
+				restore = append(restore, t)
+			}
 		case ev.Kind == OrbEventLinkDown:
 			// agent 仍在 orbd 中运行；重连后 agent.start 会重新上报 ready
 			if t.agentStatus == apigen.AgentStatusReady {
@@ -1089,18 +1153,29 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		t.mu.Unlock()
 	}
+	s.restoreHeldAfterDelete(ctx, restore)
 	if state == orbStateReady && (ev.Kind == OrbEventLinkUp || ev.To == orbStateReady) {
-		for _, r := range rows {
-			// 归档线程不主动启动 agent，除非重启前它正忙（否则其 unsynced 永远不会清除、orb 无法冻结）
-			if r.ArchivedAt != nil && r.State != StateWorking && r.State != StateAwaitingInput {
-				continue
-			}
-			// 协调对话按需启动（每个都是一个上百 MB 的 omp）：只启动重启前正忙、尚未启动过、或有排队命令的；
-			// 其余在收到命令（Command / Deliver）或被唤醒（Wake）时才起 agent。主线例外：它常驻，随时能立即回复。
-			if r.Kind != KindWork && r.Main == 0 && r.State != StateWorking && r.State != StateAwaitingInput && r.State != StateProvisioning && !s.hasQueued(ctx, r.ID) {
-				continue
-			}
-			s.scheduleStart(r.ID)
+		if s.reclaimer != nil && s.reclaimer.Reclaiming(ev.OrbID) {
+			// M39 维护唤醒（回收的在线备份、跨 provider 热换的导出）：不拉起任何 agent；维护期间有人用这台 orb 时由
+			// abortReclaim 补启动
+			return
 		}
+		s.startOrbThreads(ctx, rows)
+	}
+}
+
+// startOrbThreads 在 orb 就绪后启动它上面该启动的线程的 agent（rows 是该 orb 的全部线程）。
+func (s *Service) startOrbThreads(ctx context.Context, rows []db.Thread) {
+	for _, r := range rows {
+		// 归档线程不主动启动 agent，除非重启前它正忙（否则其 unsynced 永远不会清除、orb 无法冻结）
+		if r.ArchivedAt != nil && r.State != StateWorking && r.State != StateAwaitingInput {
+			continue
+		}
+		// 协调对话按需启动（每个都是一个上百 MB 的 omp）：只启动重启前正忙、尚未启动过、或有排队命令的；
+		// 其余在收到命令（Command / Deliver）或被唤醒（Wake）时才起 agent。主线例外：它常驻，随时能立即回复。
+		if r.Kind != KindWork && r.Main == 0 && r.State != StateWorking && r.State != StateAwaitingInput && r.State != StateProvisioning && !s.hasQueued(ctx, r.ID) {
+			continue
+		}
+		s.scheduleStart(r.ID)
 	}
 }

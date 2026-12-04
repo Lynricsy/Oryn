@@ -2,6 +2,7 @@ package browserproxy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -125,6 +126,12 @@ func (s *Service) SetOrbOverride(ctx context.Context, orbID string, req apigen.O
 		return err
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		// 搬迁（M37 热换）期间不改覆盖：改绑事务会把它原样带到新 orb（跨计划契约 8）；与受理同一把写锁判定
+		if _, err := q.GetActiveSwapOpByOrb(ctx, orbID); err == nil {
+			return errf(http.StatusConflict, "orb_swapping", "这台 orb 正在更换规格；完成或取消后再改浏览器出口")
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		// 与删除代理（检查引用后删除）同一把写锁：代理在这之间被删时不写进一个悬空的覆盖
 		if override != nil && *override != "" {
 			if _, err := get(ctx, q, *override); err != nil {

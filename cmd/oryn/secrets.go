@@ -93,9 +93,9 @@ mode=env：以同名环境变量注入 agent 进程，名称须匹配 [A-Z_][A-Z
 			}
 			mode := opts.mode
 			if !cmd.Flags().Changed("mode") {
-				mode = string(apigen.Env)
+				mode = string(apigen.SecretModeEnv)
 				if strings.HasPrefix(name, "git/") {
-					mode = string(apigen.Proxy)
+					mode = string(apigen.SecretModeProxy)
 				}
 			}
 			var e apigen.ProjectSecret
@@ -200,7 +200,7 @@ func newSecretsRmCmd(client func() (*apiClient, error)) *cobra.Command {
 
 // projectSecretKind 是 ls --project 的 KIND 列：proxy 条目只能是 Git 令牌。
 func projectSecretKind(s apigen.ProjectSecret) string {
-	if s.Mode == apigen.Proxy {
+	if s.Mode == apigen.SecretModeProxy {
 		return "git"
 	}
 	return "env"

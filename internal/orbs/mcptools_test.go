@@ -97,6 +97,45 @@ func TestMCPToolCacheHitAndExpiry(t *testing.T) {
 	assert.Equal(t, int32(3), f.calls.Load())
 }
 
+// M43 OAuth 路由：没有令牌来源时按未授权、不探测；有令牌时以 Bearer 覆盖配置里的 Authorization、其余头照带；令牌轮换
+// 不换缓存键（仍命中）。
+func TestMCPToolCacheOAuth(t *testing.T) {
+	f := newFakeMCPTools()
+	f.set([]mcpprobe.Tool{{Name: "search"}}, nil)
+	var got map[string]string
+	list := f.c.list
+	f.c.list = func(ctx context.Context, url string, headers map[string]string) ([]mcpprobe.Tool, error) {
+		got = headers
+		return list(ctx, url, headers)
+	}
+	rt := egress.MCPRoute{
+		Name: "notion", URL: "https://mcp.notion.example/mcp", OAuthKey: "k1",
+		Headers: map[string]string{"authorization": "Bearer static", "X-Extra": "x"},
+	}
+	ctx := context.Background()
+
+	_, err := f.c.Tools(ctx, rt)
+	require.ErrorIs(t, err, ErrMCPNotAuthorized)
+	assert.Zero(t, f.calls.Load(), "未授权不探测")
+
+	f.advance(mcpToolsFailTTL + time.Second)
+	tok := "tok-1"
+	f.c.SetAuth(func(_ context.Context, key string) (string, error) {
+		assert.Equal(t, "k1", key)
+		return tok, nil
+	})
+	tools, err := f.c.Tools(ctx, rt)
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	assert.Equal(t, map[string]string{"Authorization": "Bearer tok-1", "X-Extra": "x"}, got)
+	assert.Equal(t, "Bearer static", rt.Headers["authorization"], "不改路由自己的请求头")
+
+	tok = "tok-2"
+	_, err = f.c.Tools(ctx, rt)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), f.calls.Load(), "令牌轮换仍命中缓存")
+}
+
 // 并发请求同一服务器只探测一次；调用方的 ctx 先结束时自己返回，探测照常完成并写进缓存。
 func TestMCPToolCacheSingleflight(t *testing.T) {
 	f := newFakeMCPTools()

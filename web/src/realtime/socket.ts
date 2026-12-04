@@ -142,6 +142,15 @@ export class RealtimeClient {
 	private batch = new Map<string, ThreadMessage[]>();
 	private flushScheduled = false;
 	private readonly effectTimers = new Map<string, Timer>();
+	/**
+	 * 订阅临时失败（`sub_failed`）后的重订阅：连续失败次数决定退避，失败后收到新快照、且补发追平它时清零。
+	 * 失败前登记的旧订阅可能还在推实时 `entries`（新订阅在快照前失败时服务端保留旧订阅），它们比的是旧快照，
+	 * 不能算这次成功（`snapshotSeen`）。计时器只对当前连接有效，重连时全部订阅本就会重发。
+	 */
+	private readonly subRetries = new Map<
+		string,
+		{ attempts: number; timer?: Timer; snapshotSeen: boolean }
+	>();
 	/** open() 正在等待票据 */
 	private opening = false;
 	/** 每次 close() 递增；open() 在 await 之后据此判断自己是否已被作废 */
@@ -561,10 +570,42 @@ export class RealtimeClient {
 		this.resetEffects();
 	}
 
-	/** 去抖中的副作用只对当前连接有效：重连后重新订阅，快照会重新判定要拉什么。 */
+	/** 去抖中的副作用与重订阅只对当前连接有效：重连后重新订阅，快照会重新判定要拉什么。 */
 	private resetEffects() {
 		for (const timer of this.effectTimers.values()) clearTimeout(timer);
 		this.effectTimers.clear();
+		for (const r of this.subRetries.values()) clearTimeout(r.timer);
+		this.subRetries.clear();
+	}
+
+	/** `sub_failed`：服务端没有登记（或在补发途中撤销了）这次订阅，按退避重新 sub。 */
+	private retrySub(threadId: string) {
+		if (!this.subs.has(threadId)) return;
+		let r = this.subRetries.get(threadId);
+		if (!r) {
+			r = { attempts: 0, snapshotSeen: false };
+			this.subRetries.set(threadId, r);
+		}
+		r.snapshotSeen = false;
+		if (r.timer !== undefined) return;
+		const retry = r;
+		retry.timer = setTimeout(
+			() => {
+				retry.timer = undefined;
+				this.resync(threadId);
+			},
+			backoffMs(retry.attempts++),
+		);
+	}
+
+	/** 失败后的新订阅已补发追平它的快照：这次订阅成功，清掉连续失败计数。 */
+	private subSettled(threadId: string, lastSeq: number) {
+		const r = this.subRetries.get(threadId);
+		if (!r?.snapshotSeen) return;
+		const target = peekThreadStore(threadId)?.getState().snapshotLastSeq;
+		if (target === undefined || lastSeq < target) return;
+		clearTimeout(r.timer);
+		this.subRetries.delete(threadId);
 	}
 
 	private async open() {
@@ -767,6 +808,8 @@ export class RealtimeClient {
 			else {
 				this.subs.delete(threadId);
 				this.tails.delete(threadId);
+				clearTimeout(this.subRetries.get(threadId)?.timer);
+				this.subRetries.delete(threadId);
 				this.send({ type: "unsub", threadId });
 				unpinThreadStore(threadId);
 			}
@@ -848,9 +891,17 @@ export class RealtimeClient {
 							this.scheduleEffect(msg.threadId, eff);
 				}
 				terminalHub.onSnapshot(msg.threadId);
+				// 失败之后的快照只可能来自新发出的 sub；无需补发（本地已追平快照）时订阅即已成功
+				{
+					const r = this.subRetries.get(msg.threadId);
+					if (r) r.snapshotSeen = true;
+					const s = peekThreadStore(msg.threadId)?.getState();
+					if (s) this.subSettled(msg.threadId, s.lastSeq);
+				}
 				return;
 			case "entries":
 				this.enqueue(msg.threadId, { type: "entries", msg });
+				this.subSettled(msg.threadId, msg.lastSeq);
 				return;
 			case "transcript.reset":
 				// 先同步落地（清空条目、记下新 rev），再以 afterSeq=0 重新订阅
@@ -1025,6 +1076,11 @@ export class RealtimeClient {
 						p.reject(new OmpCommandError(p.command, msg.code, msg.message));
 						return;
 					}
+				}
+				// 订阅临时失败：自动重订阅，不弹错误
+				if (msg.code === "sub_failed" && msg.threadId) {
+					this.retrySub(msg.threadId);
+					return;
 				}
 				this.pushError(msg.code, msg.message, msg.threadId);
 				// ui.response 被拒（对话框已被乐观关闭）：重订阅取回权威的待答请求

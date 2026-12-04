@@ -267,6 +267,14 @@
 		},
 		"prompt": "提示词",
 		"placeholder": "描述任务… 可粘贴或拖入图片",
+		"startMode": {
+			"plan": "计划模式开场：agent 先写计划、经你批准再动手",
+			"vibe": "vibe 模式开场：只读工具 + 直接驱动工作会话",
+			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进",
+			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数或时长（如 5、30m）限制"
+		},
+		"textOnlyStart": "/{{name}} 只接收文字任务：去掉附件，或改用普通消息开场。",
+		"threadOnlyCommand": "/{{name}} 作用于已开始的会话：先发一条消息开线程，再在线程里用它。",
 		"start": "开始",
 		"newOrb": "新 orb",
 		"newOrbDefault": "新 orb（默认）",
@@ -357,7 +365,7 @@
 			"tan": "派一个克隆会话在后台做旁支工作，进度见 /jobs",
 			"omfg": "吐槽 agent 的错误做法，生成一条防止再犯的规则",
 			"vibe": "vibe 模式：只读工具 + 直接驱动工作会话；带上文字则进入后发出",
-			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长，或用命令判定是否继续",
+			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长",
 			"goal": "目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop",
 			"guided-goal": "让 agent 在对话里先问你几个问题，再据此设定目标",
 			"pause": "暂停 / 恢复全部 agent",
@@ -387,7 +395,8 @@
 			"stats": "/stats 会在 orb 里启动本地仪表盘，浏览器打不开。看会话统计请用 /session。",
 			"export": "/export 会把会话导出成 orb 里的 HTML 文件，Oryn 还没有下载入口，暂时不能用。",
 			"sessionDelete": "/session delete 会删掉线程绑定的会话文件，Oryn 里不能这样删。要删除这段对话，请在线程标题栏的「更多操作」里选「删除线程」；只想从列表收起，选「归档」。",
-			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。"
+			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。",
+			"loopCondition": "/{{name}} 在 Oryn 里还不支持 --while / --until：Core 的 RPC 循环不会执行判定命令，循环会一直跑下去。请改用次数或时长限制，如 /loop 5 <任务>、/loop 30m <任务>。"
 		},
 		"result": {
 			"shake": "精简上下文：{{summary}}",
@@ -964,6 +973,93 @@
 		"shareHint": "新线程在同一台机器上运行，文件改动互相可见。",
 		"copy": "连环境一起分叉",
 		"copyHint": "快照当前 orb 出一台副本，新线程在副本上运行。"
+	},
+	"orbSwap": {
+		"menu": "更换 Orb…",
+		"change": "更换…",
+		"blocked": {
+			"noOrb": "这个线程没有 orb",
+			"runner": "runner 不能更换规格",
+			"box": "box 的规格在 Boxes 页管理",
+			"computer": "助手的电脑不能更换规格",
+			"sandbox": "沙箱不能更换规格",
+			"coordinator": "协调 orb 不能更换规格",
+			"pool": "预热池 orb 不能更换规格",
+			"deleted": "orb 已删除或还没建好",
+			"swapping": "这台 orb 正在更换规格"
+		},
+		"title": "更换 Orb",
+		"intro": "把整台 orb 换成另一种规格：同一 provider 内先拍快照，再按新规格建出 orb，磁盘原样带过去；也可以换到其它 provider。",
+		"introCross": "换到其它 provider：先导出工作区，在目标 provider 上建出新 orb 并导入、验证会话，再切换线程。",
+		"crossProvider": "跨 provider",
+		"current": "当前规格",
+		"target": "换成",
+		"currentBadge": "当前",
+		"noTypes": "这个 provider 没有其它规格可换",
+		"threads": "一起搬的线程",
+		"threadsHint": "这台 orb 上的全部线程一起换，包括已归档的和共用这台 orb 的 fork。",
+		"archived": "已归档",
+		"thisThread": "本线程",
+		"untitled": "未命名线程",
+		"impactTitle": "换的时候会发生什么",
+		"impact": {
+			"turn": "正在进行的回合会等它结束才开始搬迁；期间发出的新消息先暂存，搬完后发送。",
+			"services": "受管服务会在新 orb 上重启，进程里的内存状态和没保存的数据会丢失。",
+			"browser": "桌面浏览器会关闭，在新 orb 上重新打开（Profile 先保存）。",
+			"rollback": "换完后旧 orb 保留一段时间供回滚；回滚会丢掉换之后在新 orb 上的全部改动。"
+		},
+		"lostTitle": "换到其它 provider 会丢的东西",
+		"lostHint": "只搬工作区备份里的内容：仓库的整个 .git 与未被忽略的文件、各线程的会话、~/orb-backup/。",
+		"lost": {
+			"ignored": "被 .gitignore 忽略的文件（依赖目录、构建产物），由新 orb 的 setup 或项目快照重新提供。",
+			"home": "~/workspace 之外的家目录文件（~/orb-backup/ 除外）。",
+			"packages": "系统软件包与全局安装的工具。",
+			"services": "运行中的服务进程与它们的内存状态。",
+			"recordings": "桌面录屏。",
+			"browser": "浏览器只保留 Profile 归档，打开的页面与运行状态不保留。"
+		},
+		"submit": "开始更换",
+		"stage": {
+			"quiesce": "等待回合结束",
+			"snapshot": "拍快照",
+			"export": "导出工作区",
+			"create_orb": "准备新 orb",
+			"import": "导入工作区",
+			"probe": "验证",
+			"rebind": "切换",
+			"unknown": "进行中"
+		},
+		"progress": "正在换成 {{type}} · {{stage}}",
+		"rollbackProgress": "正在回滚 · {{stage}}",
+		"transferProgress": "正在跨 provider 换成 {{type}} · {{stage}}",
+		"restoreProgress": "正在恢复工作区 · {{stage}}",
+		"cancel": "取消",
+		"failed": "更换失败：{{reason}}",
+		"rollbackFailed": "回滚失败：{{reason}}",
+		"restoreFailed": "恢复失败：{{reason}}",
+		"fail": {
+			"quiesce_timeout": "等回合结束超时",
+			"snapshot_failed": "拍快照失败",
+			"export_failed": "导出工作区失败",
+			"create_failed": "新 orb 没能建起来",
+			"import_failed": "导入工作区失败",
+			"probe_failed": "会话在新 orb 上续不上",
+			"threads_changed": "搬迁期间这台 orb 挂上了新线程",
+			"rebind_failed": "切换线程失败",
+			"quota_exceeded": "工作区备份总量已达上限",
+			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
+			"unknown": "未知原因"
+		},
+		"retry": "再试一次…",
+		"rollbackFrom": "已从 {{type}} 换来，{{time}} 前可回滚",
+		"rollbackFromOld": "已从旧规格换来，{{time}} 前可回滚",
+		"rollback": "回滚…",
+		"rollbackConfirm": {
+			"title": "回滚到旧 orb？",
+			"body": "线程会搬回换之前的那台 orb，换之后在新 orb 上的全部改动（文件、依赖、会话）都会丢失。换之后在新 orb 上已经有过新回合的，回滚会被拒绝。",
+			"action": "回滚"
+		},
+		"held": "搬迁完成后发送"
 	},
 	"report": {
 		"get_context_report": "上下文报告",
@@ -1581,7 +1677,17 @@
 		"last_login_method": "这是唯一的登录方式，不能关闭。请先添加一把 Passkey",
 		"reauth_failed": "密码或验证码错误，请重新输入（验证码只能用一次，等下一个）",
 		"passkey_reauth_failed": "Passkey 验证没通过，请重试或换一把 Passkey",
-		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它"
+		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它",
+		"orb_swapping": "这台 orb 正在更换规格，等搬迁结束或取消后再试",
+		"swap_unsupported": "这台 orb 不能更换规格（runner、box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
+		"swap_cross_provider": "这台服务器暂不支持换到其它 provider，请选同一个 provider 的规格",
+		"swap_same_type": "已经是这个规格了",
+		"swap_fork_pending": "这台 orb 上有还没完成的连环境 fork，等它完成后再换",
+		"swap_not_cancellable": "已经开始拍快照，不能再取消",
+		"swap_no_rollback": "没有可以回滚的更换：保留期已过，或旧 orb 已回收",
+		"token_limit": "有效的访问令牌已到上限（50 个），先吊销不用的再新建",
+		"workspace_saved": "工作区已保存，发一条消息即可恢复",
+		"workspace_restoring": "工作区正在恢复，等它完成后再试"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",
@@ -1603,6 +1709,7 @@
 	},
 	"settings": {
 		"account": "账户与设备",
+		"access-tokens": "访问令牌",
 		"appearance": "外观",
 		"input": "输入与快捷键",
 		"notifications": "通知与预算",
@@ -1613,6 +1720,7 @@
 		"agent-subagents": "子 agent",
 		"agent-instructions": "技能与指令",
 		"agent-extensions": "扩展与工具",
+		"mcp": "MCP 授权",
 		"agent-memory": "记忆",
 		"agent-config": "配置文件",
 		"automations": "自动化",
@@ -1633,6 +1741,7 @@
 		},
 		"keywords": {
 			"account": "头像 设备 配对 二维码 吊销 退出登录 更换服务器 账号 device pair avatar logout Passkey 通行密钥 恢复码",
+			"access-tokens": "访问令牌 API 令牌 PAT token 作用域 吊销 外部集成 审计",
 			"appearance": "主题 明暗 深色 浅色 主题色 壁纸 图标 语言 布局 侧栏 theme dark light accent wallpaper language",
 			"input": "输入框 发送键 回车 快捷键 预测 补全 新对话 默认对象 选区 右键 动作 composer shortcut enter",
 			"notifications": "推送 渠道 Telegram Webhook ntfy Bark 预算 花费 告警 上限 push budget",
@@ -1643,6 +1752,7 @@
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
 			"agent-extensions": "扩展 工具 hook 插件 extension tool",
+			"mcp": "MCP OAuth 授权 令牌 客户端 Client ID Client Secret mcp.json token authorize",
 			"agent-memory": "记忆 Hindsight 嵌入 重排 导出 memory",
 			"agent-config": "配置文件 config.yml models.yml mcp.json 高级 advanced",
 			"automations": "定时 计划 schedule cron 自动化",
@@ -1697,6 +1807,89 @@
 			}
 		}
 	},
+	"accessTokens": {
+		"title": "访问令牌",
+		"new": "新建",
+		"empty": "还没有访问令牌",
+		"hint": "访问令牌给外部集成（CI、脚本、第三方服务）用：只能经对外线程 API 新建线程、读它的状态与消息、追加消息，碰不到其它任何接口。令牌建的线程总是开新 orb，不带浏览器登录态与项目密钥，GitHub 只用 Agent 账号。",
+		"intro": "明文只在创建后显示一次。令牌到期或吊销后立即失效，不能续期或修改，需要时吊销后重新创建。",
+		"createTitle": "新建访问令牌",
+		"done": "我已保存",
+		"secretOnce": "令牌 {{name}} 只显示这一次",
+		"copySecret": "复制令牌",
+		"secretHint": "关掉后再也取不回。放进外部集成的配置里，请求时带上 Authorization: Bearer <令牌>。",
+		"name": "名称",
+		"namePlaceholder": "例如 GitHub Actions",
+		"scopes": "作用域",
+		"scope": {
+			"write": {
+				"label": "新建线程与追加消息",
+				"short": "建线程"
+			},
+			"metaRead": {
+				"label": "读线程状态（标题、状态、是否完成）",
+				"short": "读状态"
+			},
+			"contentsRead": {
+				"label": "读消息内容（含最后一条回复）",
+				"short": "读消息"
+			}
+		},
+		"projects": {
+			"label": "项目",
+			"aside": "限定后只能在这些项目里建线程、读线程",
+			"all": "全部项目",
+			"some": "只限选定的项目",
+			"pick": "选择项目",
+			"none": "还没有项目",
+			"allDeleted": "限定的项目都已删除，不能再用于任何项目",
+			"only": "限 {{names}}"
+		},
+		"listSep": "、",
+		"expiry": "有效期",
+		"expiryDays_one": "{{count}} 天",
+		"expiryDays_other": "{{count}} 天",
+		"created": "{{date}} 创建",
+		"expiresOn": "{{date}} 到期",
+		"expiredOn": "{{date}} 已过期",
+		"revokedOn": "{{date}} 吊销",
+		"lastUsed": "最近使用 {{when}}",
+		"neverUsed": "从未使用",
+		"status": {
+			"active": "有效",
+			"expired": "已过期",
+			"revoked": "已吊销"
+		},
+		"revokeConfirm": "吊销访问令牌「{{name}}」？",
+		"revokeBody": "吊销立即生效，用它的外部集成之后的请求都会被拒绝。已经建出的线程不受影响。",
+		"browserOnly": "访问令牌只能在浏览器里管理",
+		"browserOnlyHint": "创建与吊销访问令牌需要在浏览器里已登录的网页上操作，桌面 App 与恢复会话里不能管理。",
+		"openInBrowser": "在浏览器中打开",
+		"audit": {
+			"title": "审计",
+			"intro": "签发、吊销、建线程、追加消息与被拒绝的请求，保留 90 天。读状态与读消息不逐条记录；摘要里只有长度与哈希，不含消息正文。",
+			"tokenFilter": "按令牌筛选",
+			"allTokens": "全部令牌",
+			"empty": "还没有记录",
+			"more": "加载更早的记录",
+			"col": {
+				"time": "时间",
+				"token": "令牌",
+				"action": "事件",
+				"project": "项目",
+				"result": "结果",
+				"ip": "IP",
+				"detail": "摘要"
+			},
+			"action": {
+				"token_created": "签发",
+				"token_revoked": "吊销",
+				"create_thread": "建线程",
+				"send_message": "追加消息",
+				"denied": "被拒绝"
+			}
+		}
+	},
 	"devices": {
 		"pairTitle": "配对新设备",
 		"pairQr": {
@@ -1743,7 +1936,8 @@
 		"groups": {
 			"idle": "空闲回收",
 			"retention": "数据保留",
-			"disk": "磁盘上限"
+			"disk": "磁盘上限",
+			"workspace": "工作区回收"
 		},
 		"fields": {
 			"agentIdleMs": {
@@ -1793,6 +1987,22 @@
 			"maxSnapshotGb": {
 				"title": "单个快照上限",
 				"hint": "0 = 自动（不超过 10 GB 和总量上限）"
+			},
+			"reclaimAfterMs": {
+				"title": "无活动多久后释放环境",
+				"hint": "停机的 orb 无活动满这么久，保存工作区后释放，发消息即恢复；0 = 永不回收"
+			},
+			"reclaimNoticeMs": {
+				"title": "到期前提示",
+				"hint": "释放前这么久在线程里显示提示条；0 = 不提示，须短于释放时长"
+			},
+			"archiveRetentionMs": {
+				"title": "工作区备份",
+				"hint": "释放后备份保留多久；0 = 跟随线程（线程全部删除后才删）"
+			},
+			"archiveMaxTotalGb": {
+				"title": "备份总量上限",
+				"hint": "0 = 不限；达到上限后不再释放环境，保留原 orb"
 			}
 		},
 		"units": {
@@ -1800,6 +2010,14 @@
 			"hours": "小时",
 			"days": "天",
 			"gb": "GB"
+		},
+		"usage": {
+			"title": "备份用量",
+			"meta_one": "{{count}} 份备份 · {{reclaimable}} 台环境等待释放",
+			"meta_other": "{{count}} 份备份 · {{reclaimable}} 台环境等待释放",
+			"used": "{{used}} / {{limit}}",
+			"unlimited": "不限",
+			"failure": "最近失败：{{reason}}"
 		},
 		"on": "开启",
 		"off": "关闭",
@@ -1810,6 +2028,7 @@
 		"invalidInteger": "请输入不小于 0 的整数",
 		"shortenTitle": "缩短「{{name}}」的保留期？",
 		"shortenBody": "超出新保留期的旧记录会在下一次清理（每小时一次）时永久删除。",
+		"shortenArchiveBody": "超出新保留期的工作区备份会被永久删除，对应线程无法再恢复工作区。",
 		"shorten": "缩短"
 	},
 	"compute": {
@@ -3205,6 +3424,52 @@
 			"exit": "{{script}}以退出码 {{code}} 结束",
 			"exitHint": "日志末尾通常就是报错原因。",
 			"unknownHint": "查看日志找出原因。"
+		}
+	},
+	"envBanner": {
+		"reclaimSoon": "此环境 {{time}} 起将被保存并释放，保存后发消息即恢复",
+		"reclaimSoonHint": "继续使用这个线程会推迟释放。被 .gitignore 忽略的文件、家目录里工作区以外的文件、系统软件包和运行中的服务不会保存；需要留下的产物放进 ~/orb-backup/。",
+		"saved": "已保存工作区，发消息即恢复",
+		"savedDetail": "orb 闲置后已保存并释放（{{time}}，{{size}}）。恢复到新 orb 后，被忽略的依赖由 setup 重新安装。",
+		"savedExpires": "备份保留到 {{time}}。",
+		"restoreNow": "立即恢复",
+		"restoring": "正在恢复工作区…",
+		"restoringHint": "新 orb 就绪并导入工作区后，暂存的消息会自动发送。",
+		"restoreFailed": "工作区恢复失败",
+		"restoreFailedHint": "备份仍在，可以重试，或再发一条消息重试。"
+	},
+	"workspace": {
+		"state": {
+			"saved": "已保存",
+			"restoring": "恢复中",
+			"restore_failed": "恢复失败"
+		},
+		"subtitle": "工作区备份",
+		"savedAt": "保存于 {{time}}",
+		"expiresAt": "保留到 {{time}}",
+		"followsThread": "跟随线程保留",
+		"hint": "发消息即恢复到一台新 orb；被 .gitignore 忽略的文件与系统软件包不在备份里。",
+		"reclaimAt": "无活动到 {{time}} 将保存并释放",
+		"held": "恢复后发送",
+		"failedReason": "原因：{{reason}}",
+		"restoreFail": {
+			"create_failed": "新 orb 没能建起来",
+			"import_failed": "导入工作区失败",
+			"probe_failed": "会话在新 orb 上续不上",
+			"threads_changed": "恢复期间备份关联的线程有了变化",
+			"rebind_failed": "切换线程失败",
+			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
+			"unknown": "未知原因"
+		},
+		"failure": {
+			"quota_exceeded": "备份总量已达上限，保留原 orb",
+			"no_sandbox": "没有可用的沙箱做删盘前验收",
+			"export_failed": "导出工作区失败",
+			"export_interrupted": "导出时控制面重启",
+			"verify_failed": "验收时恢复出的工作区与原来不一致",
+			"user_activity": "保存期间有人使用了线程，已取消",
+			"orbd_outdated": "这台 orb 的 orbd 太旧，不支持保存工作区；在它的 orbd 更新之前不再回收",
+			"unknown": "未知原因"
 		}
 	},
 	"alerts": {
@@ -6155,7 +6420,8 @@
 			"api_call": "允许助手执行「{{targetLabel}}」？",
 			"update_profile": "允许助手修改自己的身份（{{targetLabel}}）？",
 			"write_skill": "允许助手修改自己的技能「{{targetLabel}}」？",
-			"set_schedule": "允许助手设置定时「{{targetLabel}}」？（这一轮不是你发起的）"
+			"set_schedule": "允许助手设置定时「{{targetLabel}}」？（这一轮不是你发起的）",
+			"request_mcp_authorization": "授权 MCP 服务器「{{targetLabel}}」"
 		}
 	},
 	"library": {
@@ -6897,6 +7163,19 @@
 			"noneTitle": "仓库不在 GitHub 上",
 			"noneBody": "把仓库地址改成 https://github.com/<owner>/<repo>，这里就能设置事件回流、触发规则与推送门禁。",
 			"editRepo": "改仓库地址"
+		},
+		"untrusted": {
+			"title": "外部触发线程可用的凭据",
+			"intro": "访问令牌与 Webhook 建的线程（以及它们派生的子线程）由外部输入驱动，默认拿不到你的任何凭据，只能用模型、Agent 账号的 GitHub 与本项目的托管仓库。勾选的条目会注入这些线程的 orb，线程内容可能被外部读到，请只勾必需的。出站代理立即按新设置执行，环境变量与 Git 主机在 orb 下次 setup / 唤醒时生效。",
+			"memory": "主人的记忆",
+			"kinds": {
+				"env": "全局环境变量密钥",
+				"project_env": "本项目的环境变量",
+				"git_host": "Git 主机令牌",
+				"proxy_secret": "代理模式密钥",
+				"mcp": "MCP 服务器",
+				"memory": "记忆"
+			}
 		}
 	},
 	"projectSecrets": {
@@ -7808,7 +8087,7 @@
 		"webAccess": "允许助手联网",
 		"webHint": "助手经 Oryn 的代理访问公网，用于 web_search 与读网页；内网地址默认拒绝。关闭后这两项会失败。改动在助手对话空闲后生效。",
 		"mcpTitle": "MCP 服务器",
-		"mcpHint": "来自全局 mcp.json（Agent › 扩展与工具）。鉴权头由 Oryn 注入，不进助手的沙箱；只支持 HTTP 与 SSE 服务器。",
+		"mcpHint": "来自全局 mcp.json（Agent › 扩展与工具）。鉴权头与 OAuth 令牌由 Oryn 注入，不进助手的沙箱；OAuth 服务器在「设置 › MCP 授权」里授权。只支持 HTTP 与 SSE 服务器。",
 		"mcpEmpty": "全局 mcp.json 里没有 MCP 服务器。",
 		"mcpToggle": "助手使用 {{name}}",
 		"unusable": "不可用",
@@ -7819,7 +8098,6 @@
 		},
 		"reason": {
 			"stdio": "本地进程型服务器，助手的沙箱里无法运行",
-			"oauth": "需要 OAuth 登录，暂不支持",
 			"command_header": "请求头由命令生成，暂不支持",
 			"unresolved_env": "请求头引用了不存在的环境变量",
 			"invalid_url": "地址无效"
@@ -7829,6 +8107,70 @@
 		"computerProvider": "Provider",
 		"computerOrbType": "类型",
 		"computerDefault": "默认"
+	},
+	"mcpOAuth": {
+		"title": "OAuth 服务器",
+		"hint": "全局与各项目 mcp.json 里标了 OAuth 的 HTTP / SSE 服务器由 Oryn 控制面统一授权：在这里授权一次，全局助手和所有线程都能用。令牌只存在控制面，经出站代理注入，不进任何 orb。",
+		"empty": "全局与项目的 mcp.json 里还没有标记为 OAuth 的服务器。",
+		"emptyHint": "在 HTTP / SSE 服务器条目里加上 \"oauth\": {} 即可标记（可选写 clientId 与 scope），保存后会出现在这里：",
+		"status": {
+			"unauthorized": "未授权",
+			"ok": "已授权",
+			"reauth": "需要重新授权"
+		},
+		"authorize": "授权",
+		"reauthorize": "重新授权",
+		"openAgain": "没有自动打开？点这里打开授权页",
+		"more": "{{url}} 的更多操作",
+		"registerClient": "登记客户端",
+		"disconnect": "断开",
+		"disconnectConfirm": "断开 {{url}}？",
+		"disconnectBody": "删除 Oryn 保存的令牌。引用它的线程和全局助手将无法调用这个服务器，直到重新授权。",
+		"ref": {
+			"global": "全局 · {{name}}",
+			"project": "{{project}} · {{name}}"
+		},
+		"scope": "Scope",
+		"expires": "令牌到期",
+		"client": "客户端",
+		"clientSource": {
+			"owner": "主人登记",
+			"config": "mcp.json",
+			"dcr": "动态注册"
+		},
+		"lastError": "最近错误",
+		"secretIgnored": "mcp.json 里的 clientSecret 不会生效，请在这里登记",
+		"dialog": {
+			"title": "登记客户端",
+			"intro": "授权服务器不支持动态注册，或要用自己申请的 OAuth 客户端时，在这里登记。Client Secret 只存在控制面，不进密钥库与环境变量。服务器：",
+			"clientId": "Client ID",
+			"clientSecret": "Client Secret",
+			"optional": "可选",
+			"secretSet": "已设置",
+			"secretKeep": "留空保留原值",
+			"clearHint": "清空 Client ID 并保存即清除登记，改用 mcp.json 的 clientId 或动态注册。",
+			"fallbackHint": "不登记时使用 mcp.json 的 clientId，或向授权服务器动态注册。",
+			"changeHint": "修改 Client ID 会清空已有令牌，需要重新授权。"
+		},
+		"notice": {
+			"authorized": "已授权 {{url}}",
+			"authorizedAny": "授权完成"
+		},
+		"error": {
+			"state_invalid": "授权请求已过期或已经用过，请重新授权。",
+			"token_exchange_failed": "向授权服务器换取令牌失败，请重试。",
+			"access_denied": "授权服务器拒绝了这次授权。",
+			"discovery_failed": "找不到这个服务器的授权服务器（发现失败）。",
+			"public_url_required": "需要先在控制面配置 public_url：授权回调要用它。",
+			"oauth_client_required": "授权服务器不支持动态注册，请先「登记客户端」。",
+			"not_found": "这个服务器已不在任何 mcp.json 里。",
+			"unknown": "授权失败（{{code}}）。"
+		},
+		"card": {
+			"hint": "在授权服务器上同意后，这张卡片会自动收起。",
+			"go": "去授权",
+			"done": "我已完成"
+		}
 	},
 	"assistantComputer": {
 		"title": "助手的电脑",

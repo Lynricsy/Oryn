@@ -109,12 +109,9 @@ describe("设置 → 守门人", () => {
 		);
 		// 不可用的服务器按原因码本地化，不显示后端英文
 		expect(
-			el('[data-gate-server="notion"] [data-gate-server-unusable]'),
-		).toHaveTextContent("需要 OAuth 登录，暂不支持");
-		expect(el('[data-gate-server="filesystem"]')).toHaveTextContent(
-			"本地进程型服务器，助手的沙箱里无法运行",
-		);
-		expect(el('[data-gate-server="notion"]')).not.toHaveTextContent(
+			el('[data-gate-server="filesystem"] [data-gate-server-unusable]'),
+		).toHaveTextContent("本地进程型服务器，助手的沙箱里无法运行");
+		expect(el('[data-gate-server="filesystem"]')).not.toHaveTextContent(
 			"not usable",
 		);
 		expect(el('[data-gate-oryn="publishArtifact"]')).toHaveTextContent(

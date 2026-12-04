@@ -1,4 +1,4 @@
-/** 线程内的模态对话框：会话树、fork、报告、子 agent、btw、goal、标签、改名、附件（含公开发布）、分享、计划提案、调试、setup 日志。模型选择器锚在输入坞模型按钮上（`ThreadModelPicker`）。 */
+/** 线程内的模态对话框：会话树、fork、更换 orb（`SwapOrbDialog`）、报告、子 agent、btw、goal、标签、改名、附件（含公开发布）、分享、计划提案、调试、setup 日志。模型选择器锚在输入坞模型按钮上（`ThreadModelPicker`）。 */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -98,6 +98,7 @@ import { SessionReport } from "./reports/SessionReport";
 import { ToolsReport } from "./reports/ToolsReport";
 import { UsageReport } from "./reports/UsageReport";
 import { applyLeafSwitchDraft } from "./rewind";
+import { SwapOrbDialog } from "./SwapOrbDialog";
 import { useOrbOf } from "./ThreadHeader";
 
 // 稳定的空数组，避免 zustand 选择器每次返回新引用
@@ -1885,6 +1886,8 @@ export function ThreadDialogs({ threadId }: { threadId: string }): ReactNode {
 					onClose={close}
 				/>
 			);
+		case "swapOrb":
+			return <SwapOrbDialog threadId={threadId} onClose={close} />;
 		case "report":
 			return (
 				<ReportDialog

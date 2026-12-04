@@ -5,15 +5,17 @@
 -- base_image_id = the provider's base image identity when the orb was created (M11a review fix).
 -- kind: orb | runner (M11b); NULL = 'orb'. automation (M18): created by an unattended entry point; NULL = 0.
 -- sandbox_network (M30): non-NULL = an agent sandbox, value = network mode at creation.
+-- untrusted (M38): owner credentials withheld unless the project allows them; NULL = 0.
 -- name: CreateOrb :exec
 INSERT INTO orbs (id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at,
                   token_hash, snapshot_of, created_at, coordinator, pool_state, config_hash, base_image_id, kind, github_identity,
-                  automation, computer, box, sandbox_network)
+                  automation, computer, box, sandbox_network, untrusted)
 VALUES (@id, @provider_id, @type, @cpus, @memory_mb, @image, @project_id, @state, @state_changed_at,
         @token_hash, @snapshot_of, @created_at, @coordinator, sqlc.narg(pool_state), sqlc.narg(config_hash), @base_image_id,
         COALESCE(CAST(sqlc.narg(kind) AS TEXT), 'orb'), COALESCE(CAST(sqlc.narg(github_identity) AS TEXT), 'user'),
         COALESCE(CAST(sqlc.narg(automation) AS BOOLEAN), 0), COALESCE(CAST(sqlc.narg(computer) AS INTEGER), 0),
-        COALESCE(CAST(sqlc.narg(box) AS INTEGER), 0), sqlc.narg(sandbox_network));
+        COALESCE(CAST(sqlc.narg(box) AS INTEGER), 0), sqlc.narg(sandbox_network),
+        COALESCE(CAST(sqlc.narg(untrusted) AS BOOLEAN), 0));
 
 -- M30: sandbox orbs older than @before with no live sandboxes row (left behind by a crash). A 'destroying' row still
 -- owns its orb: the sandbox reconcile retries that delete with a persistent backoff.
@@ -52,8 +54,11 @@ UPDATE orbs SET last_agent_activity_at = @ts WHERE id = @id;
 -- name: TouchOrbUserInteraction :exec
 UPDATE orbs SET last_user_interaction_at = @ts WHERE id = @id;
 
--- name: SetOrbVersions :exec
-UPDATE orbs SET orbd_version = @orbd_version, agent_version = @agent_version WHERE id = @id;
+-- Every hello rewrites the versions and whether the orbd lacks workspace-archive (an updated orbd clears the mark).
+-- name: SetOrbHello :exec
+UPDATE orbs SET orbd_version = @orbd_version, agent_version = @agent_version,
+                workspace_archive_unsupported = @workspace_archive_unsupported
+WHERE id = @id;
 
 -- name: MarkOrbDeleted :exec
 UPDATE orbs SET state = 'deleted', state_changed_at = @deleted_at, deleted_at = @deleted_at WHERE id = @id;

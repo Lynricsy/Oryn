@@ -23,6 +23,7 @@ import (
 type hostedEgressResolver struct {
 	egress.NoGateLookup
 	egress.NoMemory
+	egress.NoMCPAuth
 	pol    egress.Policy
 	svc    *Service
 	thread string

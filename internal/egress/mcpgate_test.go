@@ -313,6 +313,36 @@ func TestMCPGate(t *testing.T) {
 	})
 }
 
+// M43 免凭据的普通 orb（MCPOrbOpen）不是全局助手：即使 Resolver 实现了 MCPGate，tools/call 也不经守门人、照常转发，
+// tools/list 不剔除工具。
+func TestMCPGateSkipsOpenOrb(t *testing.T) {
+	up := &fakeMCPUpstream{hits: map[string]int{}}
+	ups := httptest.NewServer(up)
+	defer ups.Close()
+	g := &fakeMCPGate{hidden: map[string]map[string]bool{"mail": {"wipe_all": true}}, verdict: MCPVerdict{Text: "Not run"}}
+	srv := httptest.NewServer(NewHandler("orb-w", gateR{fakeR: fakeR{pol: Policy{
+		NoGit: true, MCPOrbOpen: true,
+		MCP: map[string]MCPRoute{"m0": {Name: "mail", URL: ups.URL + "/mcp"}},
+	}}, fakeMCPGate: g}))
+	defer srv.Close()
+
+	post := func(body string) string {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/mcp/m0", "application/json", strings.NewReader(body))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
+		return string(b)
+	}
+	b := post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_item","arguments":{}}}`)
+	assert.NotContains(t, b, "Not run")
+	assert.Contains(t, post(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`), "wipe_all")
+	calls, _ := g.state()
+	assert.Empty(t, calls)
+	assert.Equal(t, 1, up.count("tools/call"))
+}
+
 // sseEvents 按事件改写：超限的事件原样转交，跨读缓冲的长行也不丢字节。
 func TestSSEEventsPassThrough(t *testing.T) {
 	long := strings.Repeat("x", 100<<10)

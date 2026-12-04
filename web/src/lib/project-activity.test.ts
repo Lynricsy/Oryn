@@ -30,6 +30,7 @@ function prj(id: string, name: string, createdAt = 1): Project {
 		shallowClone: false,
 		snapshots: true,
 		warmOrbs: 0,
+		untrustedCredentials: [],
 		createdAt,
 		updatedAt: createdAt,
 	};

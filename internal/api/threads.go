@@ -53,9 +53,22 @@ var threadErrStatus = map[string]int{
 	threads.CodeBoxStopped:     http.StatusConflict,
 	threads.CodeBoxUnsupported: http.StatusConflict,
 	threads.CodeOrbIsBox:       http.StatusConflict,
+	// M37：orb 热换（swapOrb / cancelOrbSwap / rollbackOrbSwap 与搬迁期间的互斥）
+	threads.CodeOrbSwapping:        http.StatusConflict,
+	threads.CodeSwapUnsupported:    http.StatusBadRequest,
+	threads.CodeSwapCrossProvider:  http.StatusBadRequest,
+	threads.CodeSwapSameType:       http.StatusBadRequest,
+	threads.CodeSwapForkPending:    http.StatusConflict,
+	threads.CodeSwapNotCancellable: http.StatusConflict,
+	threads.CodeSwapNoRollback:     http.StatusConflict,
 	// 写作块改稿
 	"draft_not_found": http.StatusNotFound,
 	"entry_not_found": http.StatusNotFound,
+	// M38：不可信线程要求 Agent GitHub 账号
+	threads.CodeGithubAgentRequired: http.StatusConflict,
+	// M39：工作区保存与恢复
+	threads.CodeWorkspaceRestoring: http.StatusConflict,
+	threads.CodeWorkspaceSaved:     http.StatusConflict,
 }
 
 func writeThreadErr(w http.ResponseWriter, err error) {
@@ -147,6 +160,9 @@ func (s *Server) CreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Role != nil {
 		p.Role = *req.Role
+	}
+	if req.StartMode != nil {
+		p.StartMode = string(*req.StartMode)
 	}
 	if req.Title != nil {
 		p.Title = *req.Title

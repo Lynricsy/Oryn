@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -56,6 +57,10 @@ const (
 	OrbEventPool = "pool"
 )
 
+// orbEventResync 是线程服务自己排入的事件（不来自 orbs）：按库里的当前行重读 orb 状态，走 handleOrbEvent 的同一条路径。
+// 启动对账（unbindDeletedOrbs）用它补上重启时丢失的 deleted 事件。
+const orbEventResync = "resync"
+
 // OrbCreate 是新建 orb 的参数（对应 orbs.CreateParams）；空 Provider / Type 由 orbs 按 C3 规则取默认。
 // 字段须与 orbs.CreateParams 逐一相同（适配器直接做类型转换）。
 type OrbCreate struct {
@@ -80,6 +85,12 @@ type OrbCreate struct {
 	Box bool
 	// SandboxNetwork 对应 orbs.CreateParams.SandboxNetwork（M30 agent 沙箱；本包从不置位）。
 	SandboxNetwork string
+	// SwapOp 对应 orbs.CreateParams.SwapOp（M37：新 orb 是该搬迁的目标，与 orb 同一事务写入 swap_ops.to_orb_id）。
+	SwapOp string
+	// Untrusted 对应 orbs.CreateParams.Untrusted（M38：不可信线程的新 orb；快照派生由 orbs 按来源 orb 再置一次）。
+	Untrusted bool
+	// EgressOverride 对应 orbs.CreateParams.EgressOverride（M39 恢复：原样还原来源 orb 的桌面出口覆盖）。
+	EgressOverride *string
 }
 
 // CodeOrbIsPooled 是把线程挂到预热池 orb 上（executor.kind = orb 指向池 orb）的错误码（M11a，HTTP 409）。
@@ -93,6 +104,28 @@ type Profiles interface {
 	// ResolveForNewOrb：explicit == nil → 项目默认；空串 → 不用；否则须存在。以 exclusive 选用正被独占持有的 Profile
 	// 返回带 ProfileInUseConflict 的错误（Coded() = profile_in_use）。
 	ResolveForNewOrb(ctx context.Context, explicit *string, projectID string, mode apigen.BrowserProfileMode) (string, error)
+}
+
+// ProfileHandOver 是热换改绑时的桌面状态移交（M37，internal/desktop.Service 实现）。
+type ProfileHandOver interface {
+	// HandOver 把 from 的 Profile 绑定、独占租约与桌面出口临时覆盖移交给 to，并在同一事务里执行 inTx（改绑线程）；
+	// 事务失败时什么都不变。
+	HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error
+}
+
+// WorkspaceArchives 是恢复工作区与跨 provider 热换用到的归档服务（M39，internal/wsarchive.Service 实现；见 workspace.go）。
+// 本包不引用 wsarchive：失败原因从归档行的 error_code 读，桌面状态从 desktop_state 的 JSON 解。
+type WorkspaceArchives interface {
+	// Get 读归档行；不存在时返回错误。
+	Get(ctx context.Context, id string) (db.WorkspaceArchive, error)
+	// Begin 为 orb 写 exporting 的归档行（同时是「维护中」标记：orb 进入 ready 时不拉起 agent）。
+	Begin(ctx context.Context, orbID, purpose string) (db.WorkspaceArchive, error)
+	// Write 导出 threads 的工作区并加密落盘；purpose = transfer 成功即 ready，失败时行已置 failed(error_code)。
+	Write(ctx context.Context, archiveID string, threads []string) (db.WorkspaceArchive, error)
+	// Import 把 verifying / ready 的归档流给 orb。
+	Import(ctx context.Context, archiveID, orbID string) (apigen.WorkspaceImportResult, error)
+	// Release 软删归档（同事务清线程引用）并删文件；重复释放无操作（仍删文件）。
+	Release(ctx context.Context, archiveID string) error
 }
 
 // OrbEvent 是 orb 状态或 link 变化（对应 orbs.Event，字段须与之逐一相同）。
@@ -142,4 +175,8 @@ type Orbs interface {
 	Features(orbID string) (kind string, features []string)
 	// BoxStopped 报告 orbID 是不是一台被闸门挡住的 box（M23：主人或时段停下了它）；不是 box 时为 false。
 	BoxStopped(ctx context.Context, orbID string) bool
+	// Pause 手动冻结（orbs.PauseFreeze）或停机（M37：热换完成后冻结被换下的旧 orb）。
+	Pause(ctx context.Context, orbID, mode string) error
+	// SwapProbe 对 orb 发 ctl swap.probe（M37：改绑前验证线程的会话能在目标 orb 上续上；见 orbs.Service.SwapProbe）。
+	SwapProbe(ctx context.Context, orbID string, threads []apigen.LinkCtlSwapProbeThread, timeout time.Duration) (apigen.LinkCtlSwapProbeResult, error)
 }

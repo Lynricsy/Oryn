@@ -331,6 +331,7 @@ type policyResolver struct {
 	fakeResolver
 	egress.NoGateLookup
 	egress.NoMemory
+	egress.NoMCPAuth
 	egress.NoHostedGit
 	pol egress.Policy
 }

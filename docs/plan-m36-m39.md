@@ -1,6 +1,6 @@
 # M36–M39 — 总纲：顺序、依赖、共享契约与共同验收
 
-> 状态：待实施。四份子计划：`docs/plan-m36.md`（出口代理与 Profile）、`docs/plan-m37.md`（同 provider 快照热换）、`docs/plan-m38.md`（访问令牌与对外线程 API）、`docs/plan-m39.md`（工作区导出导入：闲置回收与跨 provider 热换）。
+> 状态：已完成（M36–M39 全部合入，2026-12-04；M37 S1 的 sysbox 与 Firecracker 实跑待部署宿主）。四份子计划：`docs/plan-m36.md`（出口代理与 Profile）、`docs/plan-m37.md`（同 provider 快照热换）、`docs/plan-m38.md`（访问令牌与对外线程 API）、`docs/plan-m39.md`（工作区导出导入：闲置回收与跨 provider 热换）。
 > 调研底稿：`agent://OrbSwapScout`、`agent://ThreadApiScout`、`agent://BrowserProfileScout`。
 > 本文只管跨计划的事；子计划与本文冲突时以本文为准，并回头修子计划。
 
@@ -18,6 +18,7 @@
 ## 共享契约（各计划必须遵守）
 
 1. **迁移编号**：上游 main 已有 `0089_thread_work_states.sql`，四个计划整体顺延一位：M36 用 `0090–0091`，M37 用 `0092–0093`，M38 用 `0094–0095`，M39 用 `0096–0097`。用不到可以少用，不能占别人的号。实施时若基线已有更新的迁移，继续整体顺延并在子计划「实施记录」写明。
+   **最终编号（2026-12-04 合入上游 M40–M43 时再次顺延）**：上游已占 `0092–0097`（M40–M43），M37–M39 的迁移整体移到其后：`0098_swap_ops`、`0099_access_tokens`、`0100_untrusted_credentials`、`0101_workspace_archives`、`0102_orb_workspace_archive`。各子计划正文里的旧编号是实施当时的记录，以本条与 `internal/store/migrations` 为准。
 2. **生成物**：改 `schema/openapi.yaml` 或 `internal/store/queries/*.sql` 的步骤，同一提交里带上 `make gen` 的产物（`internal/apigen`、`internal/store/db`、`web/src/api/schema.d.ts`）。
 3. **助手策略表**：每个新 operationId 在 `internal/coord/apipolicy.go` 分级，并在同一提交里更新 `internal/coord/apipolicy_test.go:87` 的计数（M36 开工前是 `opRead: 143, opWrite: 89, opConfirm: 65, opDeny: 136`）。四个里程碑串行，后做的计划写的是**相对开工时基线的增量**；子计划里写死的绝对值只在该计划单独落在当前基线上时成立，实施时按增量重算。凭据类操作（建代理、建令牌）一律 `opDeny`。
 4. **orbd 保留端口**：新端口（M36 的浏览器转发器）加进 `internal/orbdrt/runtime.go:1344` 的 `reservedPort`，并补 portal / box app 拒绝该端口的测试。

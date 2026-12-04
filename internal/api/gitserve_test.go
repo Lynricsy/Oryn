@@ -247,3 +247,50 @@ func TestGitServeOwner(t *testing.T) {
 	_, err = ownerGit(t, work, tok, "clone", url, "revoked")
 	assert.Error(t, err)
 }
+
+// M38：访问令牌（oat_…）不能访问托管仓库：Basic 与 Bearer 都回 403、不带 WWW-Authenticate，LFS 端点回 JSON 错误体；
+// git 克隆失败并显示原因。
+func TestGitServeAccessTokenForbidden(t *testing.T) {
+	e := newRepoEnv(t)
+	ctx := context.Background()
+	_, dev, err := auth.CreateDevice(ctx, e.st, "laptop", "cli", "")
+	require.NoError(t, err)
+	r, p := postProject(t, e, h2Cred{bearer: dev}, map[string]any{"name": "g", "hosted": true})
+	require.Equal(t, 201, r.status, string(r.body))
+	_, tok, err := e.svc.CreateAccessToken(ctx, auth.AccessTokenInput{Name: "ci",
+		Scopes: auth.ScopeThreadsWrite | auth.ScopeThreadsMetaRead | auth.ScopeThreadsContentsRead, ExpiresIn: auth.AccessTokenDefaultTTL})
+	require.NoError(t, err)
+
+	refs := "/git/" + p.ID + ".git/info/refs?service=git-upload-pack"
+	for name, set := range map[string]func(*http.Request){
+		"basic":  func(r *http.Request) { r.SetBasicAuth("x", tok) },
+		"bearer": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) },
+	} {
+		req, err := http.NewRequest(http.MethodGet, e.srv.URL+refs, nil)
+		require.NoError(t, err)
+		set(req)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, name)
+		assert.Empty(t, resp.Header.Values("WWW-Authenticate"), name)
+		assert.Contains(t, string(body), "访问令牌不能访问托管仓库", name)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+"/git/"+p.ID+".git/info/lfs/objects/batch", strings.NewReader(`{"operation":"download","objects":[]}`))
+	require.NoError(t, err)
+	req.SetBasicAuth("x", tok)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	var lfsErr struct{ Message string }
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&lfsErr))
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Empty(t, resp.Header.Values("LFS-Authenticate"))
+	assert.Equal(t, "oryn: 访问令牌不能访问托管仓库", lfsErr.Message)
+
+	out, err := ownerGit(t, t.TempDir(), tok, "clone", e.srv.URL+"/git/"+p.ID+".git", "w")
+	require.Error(t, err)
+	assert.Contains(t, out, "访问令牌不能访问托管仓库")
+}

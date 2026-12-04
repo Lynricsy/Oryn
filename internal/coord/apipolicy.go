@@ -61,6 +61,7 @@ const (
 	denyCredential = "its result is a credential that must not pass through a model; ask the owner to do it in Settings"
 	denyClient     = "belongs to one browser or app session"
 	denySSHFiles   = "work on SSH hosts through a thread: threads have the SSH tools and their approvals"
+	denyExternal   = "for external integrations holding an access token; use create_thread and the thread tools instead"
 )
 
 func denyNative(tool string) string { return "use " + tool + " instead" }
@@ -68,12 +69,12 @@ func denyBinary(alt string) string  { return "binary or streamed content; " + al
 
 // apiDomains 是技能的域（顺序即索引表顺序）及其说明。
 var apiDomains = []struct{ Name, Desc string }{
-	{"threads", "Rename, label, pin, snooze, move, archive, fork, wake and delete threads; stop a turn; switch model; attachments"},
+	{"threads", "Rename, label, pin, snooze, move, archive, fork, wake and delete threads; restore a saved workspace; stop a turn; switch model; attachments"},
 	{"thread-files", "Files and git state in a thread's orb or runner directory"},
 	{"projects", "Projects and their settings, repository mirror, hosted repositories and webhooks, snapshots, agent configuration files, project secrets, project todos"},
 	{"spaces", "Spaces and their progress"},
 	{"assistant", "Your own settings, identity, computer, main-conversation notes and library files"},
-	{"orbs", "Orbs (pause, resume, delete, metrics, setup runs, services), providers and runners"},
+	{"orbs", "Orbs (pause, resume, delete, swap, metrics, setup runs, services), providers and runners, workspace backup usage"},
 	{"desktop", "Browser profiles and the desktop of an orb"},
 	{"boxes", "Boxes and their apps, releases, schedules and secrets"},
 	{"shares", "Public share links, published files and public Portal previews"},
@@ -84,7 +85,7 @@ var apiDomains = []struct{ Name, Desc string }{
 	{"memory", "Engineering memory: settings, documents, search, mental models"},
 	{"owner-memory", "Your memory about the owner: topics, facts, sources, exclusions"},
 	{"notifications", "Notifications, notification channels and push subscriptions"},
-	{"settings", "Global language, identities and avatars, git identity, composer and selection actions, global agent configuration, secrets vault, devices, control-plane operating limits (read-only)"},
+	{"settings", "Global language, identities and avatars, git identity, composer and selection actions, global agent configuration, secrets vault, devices, access tokens, control-plane operating limits (read-only)"},
 	{"insights", "Search, usage and cost statistics, budget, the automation log, system status"},
 }
 
@@ -116,12 +117,15 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listThreadDrafts")
-	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree")
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listThreadDrafts", "listSlashCommands")
+	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
+	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
+	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
+	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
 	set("threads", opDeny, deny(denyBinary("use read_thread_file on the copy in the thread's orb")), "getAttachmentContent")
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
@@ -145,8 +149,13 @@ func buildAPIPolicy() map[string]opPolicy {
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos")
 	set("projects", opWrite, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyProjectAgentConfigBatch")
 	set("projects", opWrite, opPolicy{
-		ConfirmWhen: func(body map[string]any, _ url.Values) bool { _, ok := body["githubGates"]; return ok },
-		ConfirmNote: "changing githubGates needs confirmation",
+		// M38：untrustedCredentials 放宽不可信线程（访问令牌、webhook）的凭据边界，同门禁一样要主人在场
+		ConfirmWhen: func(body map[string]any, _ url.Values) bool {
+			_, gates := body["githubGates"]
+			_, untrusted := body["untrustedCredentials"]
+			return gates || untrusted
+		},
+		ConfirmNote: "changing githubGates or untrustedCredentials needs confirmation",
 	}, "updateProject")
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
@@ -184,10 +193,18 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
-		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners")
-	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService")
+		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners", "getWorkspaceArchiveUsage")
+	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService", "cancelOrbSwap")
 	set("orbs", opWrite, opPolicy{Guard: guardOrb, Timeout: 90 * time.Second}, "startOrbService", "restartOrbService")
 	set("orbs", opConfirm, orb, "deleteOrb")
+	// M37 热换 / 回滚会重启服务、重开浏览器，回滚还会丢掉新 orb 上的改动：确认卡正文写明后果
+	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves every thread on this orb (archived ones included) to a new orb of the requested type " +
+		"once their current turns end: services restart, in-memory process state is lost and the browser reopens. " +
+		"The previous orb is kept for a while so the swap can be rolled back. " +
+		"With a different provider the workspace is exported and imported instead of snapshotted: files ignored by .gitignore " +
+		"(dependencies, build output), files outside ~/workspace other than ~/orb-backup, and system packages are not carried over."}, "swapOrb")
+	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
+		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")
 	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner")
 
@@ -350,6 +367,15 @@ func buildAPIPolicy() map[string]opPolicy {
 		"passwordReauth", "setPasswordBegin", "setPasswordFinish", "deletePassword")
 	// AI 数据共享同意（App Store 5.1.2(i)）只能由主人本人在界面上给出或撤回，助手只读
 	set("settings", opDeny, deny(denyHuman), "putAiDataConsent", "deleteAiDataConsent")
+	// M38 访问令牌：明文是凭据，只能由主人在设置页创建；助手可列出、看审计，吊销经确认卡（只会收紧权限，D4）
+	set("settings", opDeny, deny(denyCredential), "createAccessToken")
+	set("settings", opRead, none, "listAccessTokens", "listAccessTokenAudit")
+	set("settings", opConfirm, none, "revokeAccessToken")
+	// MCP OAuth（M43）：授权地址只能由主人的客户端取（助手经 request_mcp_authorization 挂授权卡片）；client secret 只由主人登记
+	set("settings", opRead, none, "listMcpOAuthServers")
+	set("settings", opConfirm, none, "disconnectMcpOAuthServer", "putMcpServer")
+	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "authorizeMcpOAuthServer")
+	set("settings", opDeny, deny(denyCredential), "putMcpOAuthClient")
 
 	// insights
 	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
@@ -364,7 +390,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("", opDeny, none, "getBlob", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
 		"getPublicShare", "getPublicShareIdentity", "listPublicShareEntries", "getPublicShareBlob", "openPublicShareViewFrame",
 		"receiveGitHubWebhook", "receiveScheduleWebhook",
-		"finishGitHubOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
+		"finishGitHubOAuth", "finishMcpOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
 		"providerReplyFs", "orbLink", "orbWhoami", "prepareOrbSync", "getOrbSyncBundle")
 	return m
 }

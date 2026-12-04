@@ -1,0 +1,126 @@
+-- M39 workspace archives (migration 0096): the off-disk copy of an idle orb's workspace (purpose reclaim) and the
+-- relay of a cross-provider move (purpose transfer). Live = exporting / verifying / ready. State changes are guarded
+-- by the expected current state so a concurrent abort, a restarted control plane or a release never gets overwritten.
+
+-- name: CreateWorkspaceArchive :exec
+INSERT INTO workspace_archives (id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted,
+                                desktop_state, purpose, state, started_at)
+VALUES (@id, @orb_id, sqlc.narg(project_id), @provider_id, @type, @github_identity, @automation, @untrusted,
+        @desktop_state, @purpose, 'exporting', @started_at);
+
+-- name: GetWorkspaceArchive :one
+SELECT * FROM workspace_archives WHERE id = @id;
+
+-- name: ListArchivesByState :many
+SELECT * FROM workspace_archives WHERE state = @state ORDER BY started_at, id;
+
+-- The orb's archive still in progress (exporting / verifying): it doubles as the "under maintenance" mark, so the
+-- thread service skips scheduleStart and EvaluateIdle skips the orb while it exists.
+-- name: GetActiveArchiveByOrb :one
+SELECT * FROM workspace_archives
+WHERE orb_id = @orb_id AND state IN ('exporting', 'verifying')
+ORDER BY started_at DESC LIMIT 1;
+
+-- Records the finished export (ciphertext size, plaintext sha256, orbd manifest) and moves on to @state
+-- (reclaim to verifying, transfer to ready). 0 rows = the export was aborted meanwhile.
+-- name: SetWorkspaceArchiveExported :execrows
+UPDATE workspace_archives
+SET state = @state, size_bytes = @size_bytes, content_sha256 = @content_sha256, manifest = @manifest,
+    ready_at = CASE WHEN @state = 'ready' THEN CAST(@now AS INTEGER) ELSE ready_at END
+WHERE id = @id AND state = 'exporting';
+
+-- Reclaim's delete-the-disk commit: verifying to ready, with the expiry (NULL = follows the threads).
+-- name: MarkWorkspaceArchiveReady :execrows
+UPDATE workspace_archives SET state = 'ready', ready_at = CAST(@now AS INTEGER), expires_at = sqlc.narg(expires_at)
+WHERE id = @id AND state = 'verifying';
+
+-- Fails an archive still in progress, recording why.
+-- name: FailWorkspaceArchive :execrows
+UPDATE workspace_archives SET state = 'failed', error_code = CAST(@error_code AS TEXT), error = sqlc.narg(error)
+WHERE id = @id AND state IN ('exporting', 'verifying');
+
+-- Soft-deletes an archive (its file is removed by the caller); the row stays for audit.
+-- name: SetWorkspaceArchiveDeleted :execrows
+UPDATE workspace_archives SET state = 'deleted', deleted_at = CAST(@now AS INTEGER)
+WHERE id = @id AND state != 'deleted';
+
+-- Bytes the archive store holds or is about to hold (the total cap counts these).
+-- name: SumArchiveBytes :one
+SELECT CAST(COALESCE(SUM(size_bytes), 0) AS INTEGER) FROM workspace_archives WHERE state IN ('exporting', 'verifying', 'ready');
+
+-- name: CountThreadsByArchive :one
+SELECT COUNT(*) FROM threads WHERE workspace_archive_id = CAST(@archive_id AS TEXT);
+
+-- Reclaim's delete-the-disk commit: every thread of the orb (archived ones included) points at the archive.
+-- name: AttachArchiveToOrbThreads :execrows
+UPDATE threads SET workspace_archive_id = CAST(@archive_id AS TEXT) WHERE orb_id = CAST(@orb_id AS TEXT);
+
+-- Release of an archive: its threads lose the reference and stay read-only. The archive row is soft-deleted, so the
+-- foreign key's ON DELETE SET NULL never fires; this runs in the same transaction as SetWorkspaceArchiveDeleted.
+-- name: ClearThreadsArchive :execrows
+UPDATE threads SET workspace_archive_id = NULL WHERE workspace_archive_id = CAST(@archive_id AS TEXT);
+
+-- Ready archives past their retention (expires_at NULL = follows the threads, never listed).
+-- name: ListExpiredArchives :many
+SELECT * FROM workspace_archives
+WHERE state = 'ready' AND expires_at IS NOT NULL AND expires_at <= CAST(@now AS INTEGER)
+ORDER BY expires_at, id;
+
+-- Reclaim candidates: stopped orbs whose last activity (newest message of any of their threads, archived ones included;
+-- the orb's last agent activity; its creation) is at or before @before, oldest first. Excluded: runners, boxes, the
+-- assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs whose orbd last said hello without the
+-- workspace-archive feature, orbs that never reached ready, orbs without threads or with a non-work thread, orbs taking
+-- part in an unfinished move and orbs with an archive in progress.
+-- name: ListReclaimCandidates :many
+SELECT id, last_activity FROM (
+    SELECT o.id,
+           CAST(MAX(COALESCE((SELECT MAX(t.last_message_at) FROM threads t WHERE t.orb_id = o.id), 0),
+                    COALESCE(o.last_agent_activity_at, 0), o.created_at) AS INTEGER) AS last_activity
+    FROM orbs o
+    WHERE o.state = 'stopped' AND o.deleted_at IS NULL
+      AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
+      AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
+      AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
+      AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
+      AND NOT EXISTS (SELECT 1 FROM swap_ops s WHERE s.finished_at IS NULL AND (s.from_orb_id = o.id OR s.to_orb_id = o.id))
+      AND NOT EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = o.id AND a.state IN ('exporting', 'verifying'))
+) WHERE last_activity <= CAST(@before AS INTEGER)
+ORDER BY last_activity, id;
+
+-- The last activity of one orb (same formula and exclusions as ListReclaimCandidates, but any live state: the expiry
+-- banner shows before the orb has stopped). No row = the orb is never reclaimed.
+-- name: OrbReclaimAt :one
+SELECT CAST(MAX(COALESCE((SELECT MAX(t.last_message_at) FROM threads t WHERE t.orb_id = o.id), 0),
+                COALESCE(o.last_agent_activity_at, 0), o.created_at) AS INTEGER) AS last_activity
+FROM orbs o
+WHERE o.id = @orb_id AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at IS NULL
+  AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
+  AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
+  AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
+  AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
+  AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
+  AND NOT EXISTS (SELECT 1 FROM swap_ops s WHERE s.finished_at IS NULL AND (s.from_orb_id = o.id OR s.to_orb_id = o.id))
+  AND NOT EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = o.id AND a.state IN ('exporting', 'verifying'));
+
+-- Restore's rebind: every thread still parked on the archive moves to the new orb and drops the reference. The row
+-- count must equal CountThreadsByArchive read earlier in the same transaction (concurrent deletes shrink both).
+-- name: RebindArchivedThreadsCAS :execrows
+UPDATE threads SET orb_id = CAST(@to_orb AS TEXT), workspace_archive_id = NULL, updated_at = @updated_at
+WHERE orb_id IS NULL AND workspace_archive_id = CAST(@archive_id AS TEXT);
+
+-- The archive store's usage (Usage / the total cap): live archives and their bytes.
+-- name: WorkspaceArchiveUsage :one
+SELECT CAST(COUNT(*) AS INTEGER) AS count, CAST(COALESCE(SUM(size_bytes), 0) AS INTEGER) AS total_bytes
+FROM workspace_archives WHERE state IN ('exporting', 'verifying', 'ready');
+
+-- The newest failed archives (Usage's lastFailures), newest first.
+-- name: ListRecentArchiveFailures :many
+SELECT * FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT @limit;
+
+-- The retention changed (opsconf): ready reclaim archives expire at ready_at + @retention_ms; 0 = NULL (follows the
+-- threads). Transfer archives are transient relays and never expire by time.
+-- name: SetReclaimArchiveExpiry :execrows
+UPDATE workspace_archives
+SET expires_at = CASE WHEN CAST(@retention_ms AS INTEGER) > 0 THEN ready_at + CAST(@retention_ms AS INTEGER) ELSE NULL END
+WHERE state = 'ready' AND purpose = 'reclaim' AND ready_at IS NOT NULL;

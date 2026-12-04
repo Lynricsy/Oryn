@@ -76,12 +76,13 @@ const createOrb = `-- name: CreateOrb :exec
 
 INSERT INTO orbs (id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at,
                   token_hash, snapshot_of, created_at, coordinator, pool_state, config_hash, base_image_id, kind, github_identity,
-                  automation, computer, box, sandbox_network)
+                  automation, computer, box, sandbox_network, untrusted)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14, ?15, ?16,
         COALESCE(CAST(?17 AS TEXT), 'orb'), COALESCE(CAST(?18 AS TEXT), 'user'),
         COALESCE(CAST(?19 AS BOOLEAN), 0), COALESCE(CAST(?20 AS INTEGER), 0),
-        COALESCE(CAST(?21 AS INTEGER), 0), ?22)
+        COALESCE(CAST(?21 AS INTEGER), 0), ?22,
+        COALESCE(CAST(?23 AS BOOLEAN), 0))
 `
 
 type CreateOrbParams struct {
@@ -107,6 +108,7 @@ type CreateOrbParams struct {
 	Computer       *int64  `json:"computer"`
 	Box            *int64  `json:"box"`
 	SandboxNetwork *string `json:"sandboxNetwork"`
+	Untrusted      *bool   `json:"untrusted"`
 }
 
 // Orbs, lifecycle events, metric samples.
@@ -115,6 +117,7 @@ type CreateOrbParams struct {
 // base_image_id = the provider's base image identity when the orb was created (M11a review fix).
 // kind: orb | runner (M11b); NULL = 'orb'. automation (M18): created by an unattended entry point; NULL = 0.
 // sandbox_network (M30): non-NULL = an agent sandbox, value = network mode at creation.
+// untrusted (M38): owner credentials withheld unless the project allows them; NULL = 0.
 func (q *Queries) CreateOrb(ctx context.Context, arg CreateOrbParams) error {
 	_, err := q.db.ExecContext(ctx, createOrb,
 		arg.ID,
@@ -139,6 +142,7 @@ func (q *Queries) CreateOrb(ctx context.Context, arg CreateOrbParams) error {
 		arg.Computer,
 		arg.Box,
 		arg.SandboxNetwork,
+		arg.Untrusted,
 	)
 	return err
 }
@@ -165,7 +169,7 @@ func (q *Queries) DeleteOrbSamplesBeforeBatch(ctx context.Context, arg DeleteOrb
 }
 
 const getCoordinatorOrb = `-- name: GetCoordinatorOrb :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs
 WHERE coordinator = 1 AND deleted_at IS NULL AND state NOT IN ('deleting', 'deleted')
 ORDER BY created_at DESC LIMIT 1
 `
@@ -205,6 +209,8 @@ func (q *Queries) GetCoordinatorOrb(ctx context.Context) (Orb, error) {
 		&i.Box,
 		&i.SandboxNetwork,
 		&i.EnvFallback,
+		&i.Untrusted,
+		&i.WorkspaceArchiveUnsupported,
 	)
 	return i, err
 }
@@ -230,7 +236,7 @@ func (q *Queries) GetLatestOrbStateChange(ctx context.Context, orbID string) (Or
 }
 
 const getOrb = `-- name: GetOrb :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs WHERE id = ?1
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs WHERE id = ?1
 `
 
 func (q *Queries) GetOrb(ctx context.Context, id string) (Orb, error) {
@@ -267,12 +273,14 @@ func (q *Queries) GetOrb(ctx context.Context, id string) (Orb, error) {
 		&i.Box,
 		&i.SandboxNetwork,
 		&i.EnvFallback,
+		&i.Untrusted,
+		&i.WorkspaceArchiveUnsupported,
 	)
 	return i, err
 }
 
 const getOrbByTokenHash = `-- name: GetOrbByTokenHash :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs WHERE token_hash = ?1
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs WHERE token_hash = ?1
 `
 
 func (q *Queries) GetOrbByTokenHash(ctx context.Context, tokenHash string) (Orb, error) {
@@ -309,6 +317,8 @@ func (q *Queries) GetOrbByTokenHash(ctx context.Context, tokenHash string) (Orb,
 		&i.Box,
 		&i.SandboxNetwork,
 		&i.EnvFallback,
+		&i.Untrusted,
+		&i.WorkspaceArchiveUnsupported,
 	)
 	return i, err
 }
@@ -572,7 +582,7 @@ func (q *Queries) ListOrbSamples(ctx context.Context, arg ListOrbSamplesParams) 
 }
 
 const listOrbs = `-- name: ListOrbs :many
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs
 WHERE (CAST(?1 AS BOOLEAN) = 1 OR deleted_at IS NULL)
 ORDER BY created_at DESC
 `
@@ -617,6 +627,8 @@ func (q *Queries) ListOrbs(ctx context.Context, includeDeleted *bool) ([]Orb, er
 			&i.Box,
 			&i.SandboxNetwork,
 			&i.EnvFallback,
+			&i.Untrusted,
+			&i.WorkspaceArchiveUnsupported,
 		); err != nil {
 			return nil, err
 		}
@@ -632,7 +644,7 @@ func (q *Queries) ListOrbs(ctx context.Context, includeDeleted *bool) ([]Orb, er
 }
 
 const listOrbsByState = `-- name: ListOrbsByState :many
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs WHERE state = ?1 ORDER BY created_at
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs WHERE state = ?1 ORDER BY created_at
 `
 
 func (q *Queries) ListOrbsByState(ctx context.Context, state string) ([]Orb, error) {
@@ -675,6 +687,8 @@ func (q *Queries) ListOrbsByState(ctx context.Context, state string) ([]Orb, err
 			&i.Box,
 			&i.SandboxNetwork,
 			&i.EnvFallback,
+			&i.Untrusted,
+			&i.WorkspaceArchiveUnsupported,
 		); err != nil {
 			return nil, err
 		}
@@ -690,7 +704,7 @@ func (q *Queries) ListOrbsByState(ctx context.Context, state string) ([]Orb, err
 }
 
 const listOrphanBoxOrbs = `-- name: ListOrphanBoxOrbs :many
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs
 WHERE orbs.box = 1 AND orbs.deleted_at IS NULL AND orbs.created_at < ?1
   AND NOT EXISTS (SELECT 1 FROM boxes WHERE boxes.orb_id = orbs.id)
 ORDER BY orbs.created_at
@@ -737,6 +751,8 @@ func (q *Queries) ListOrphanBoxOrbs(ctx context.Context, before int64) ([]Orb, e
 			&i.Box,
 			&i.SandboxNetwork,
 			&i.EnvFallback,
+			&i.Untrusted,
+			&i.WorkspaceArchiveUnsupported,
 		); err != nil {
 			return nil, err
 		}
@@ -752,7 +768,7 @@ func (q *Queries) ListOrphanBoxOrbs(ctx context.Context, before int64) ([]Orb, e
 }
 
 const listOrphanSandboxOrbs = `-- name: ListOrphanSandboxOrbs :many
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs
 WHERE orbs.sandbox_network IS NOT NULL
   AND orbs.state NOT IN ('deleting', 'deleted')
   AND orbs.created_at < ?1
@@ -802,6 +818,8 @@ func (q *Queries) ListOrphanSandboxOrbs(ctx context.Context, before int64) ([]Or
 			&i.Box,
 			&i.SandboxNetwork,
 			&i.EnvFallback,
+			&i.Untrusted,
+			&i.WorkspaceArchiveUnsupported,
 		); err != nil {
 			return nil, err
 		}
@@ -817,7 +835,7 @@ func (q *Queries) ListOrphanSandboxOrbs(ctx context.Context, before int64) ([]Or
 }
 
 const listPoolOrbs = `-- name: ListPoolOrbs :many
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported FROM orbs
 WHERE pool_state IS NOT NULL AND deleted_at IS NULL
   AND (CAST(?1 AS TEXT) IS NULL OR project_id = CAST(?1 AS TEXT))
 ORDER BY created_at, id
@@ -864,6 +882,8 @@ func (q *Queries) ListPoolOrbs(ctx context.Context, projectID *string) ([]Orb, e
 			&i.Box,
 			&i.SandboxNetwork,
 			&i.EnvFallback,
+			&i.Untrusted,
+			&i.WorkspaceArchiveUnsupported,
 		); err != nil {
 			return nil, err
 		}
@@ -979,6 +999,30 @@ func (q *Queries) SetOrbEnvFallback(ctx context.Context, arg SetOrbEnvFallbackPa
 	return err
 }
 
+const setOrbHello = `-- name: SetOrbHello :exec
+UPDATE orbs SET orbd_version = ?1, agent_version = ?2,
+                workspace_archive_unsupported = ?3
+WHERE id = ?4
+`
+
+type SetOrbHelloParams struct {
+	OrbdVersion                 *string `json:"orbdVersion"`
+	AgentVersion                *string `json:"agentVersion"`
+	WorkspaceArchiveUnsupported bool    `json:"workspaceArchiveUnsupported"`
+	ID                          string  `json:"id"`
+}
+
+// Every hello rewrites the versions and whether the orbd lacks workspace-archive (an updated orbd clears the mark).
+func (q *Queries) SetOrbHello(ctx context.Context, arg SetOrbHelloParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbHello,
+		arg.OrbdVersion,
+		arg.AgentVersion,
+		arg.WorkspaceArchiveUnsupported,
+		arg.ID,
+	)
+	return err
+}
+
 const setOrbPoolState = `-- name: SetOrbPoolState :execrows
 UPDATE orbs SET pool_state = ?1
 WHERE id = ?2 AND pool_state = CAST(?3 AS TEXT)
@@ -1011,21 +1055,6 @@ type SetOrbStateParams struct {
 
 func (q *Queries) SetOrbState(ctx context.Context, arg SetOrbStateParams) error {
 	_, err := q.db.ExecContext(ctx, setOrbState, arg.State, arg.StateChangedAt, arg.ID)
-	return err
-}
-
-const setOrbVersions = `-- name: SetOrbVersions :exec
-UPDATE orbs SET orbd_version = ?1, agent_version = ?2 WHERE id = ?3
-`
-
-type SetOrbVersionsParams struct {
-	OrbdVersion  *string `json:"orbdVersion"`
-	AgentVersion *string `json:"agentVersion"`
-	ID           string  `json:"id"`
-}
-
-func (q *Queries) SetOrbVersions(ctx context.Context, arg SetOrbVersionsParams) error {
-	_, err := q.db.ExecContext(ctx, setOrbVersions, arg.OrbdVersion, arg.AgentVersion, arg.ID)
 	return err
 }
 

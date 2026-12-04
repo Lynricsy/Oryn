@@ -49,6 +49,16 @@ oryn: 尚未登录：先运行 `oryn login --url <服务器地址>`
 
 请求以 `Authorization: Bearer <令牌>` 发出。
 
+### 访问令牌模式
+
+取到的令牌是访问令牌（`oat_` 开头，通常经 `ORYN_API_URL` 与 `ORYN_API_TOKEN` 提供）时，只有 [`oryn thread new / show / send`](skill://oryn-docs/reference/cli/thread.md#访问令牌) 可用，它们改走对外线程 API。其余命令（含 `oryn git-credential`，免得把访问令牌交给 git）报下面的错误并以 2 退出，不发请求；`oryn login`、`oryn provider run`、`help` 与 `completion` 不用这份凭据，照常可用。
+
+```text
+oryn: 访问令牌只能用于 oryn thread new / show / send
+```
+
+在环境内设了 `ORYN_API_TOKEN=oat_…` 时同样走控制面 REST API，按这一节处理。访问令牌能做什么见[令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么)。
+
 ## 全局参数
 
 | 参数 | 说明 |
@@ -64,7 +74,7 @@ oryn: 尚未登录：先运行 `oryn login --url <服务器地址>`
 |---|---|
 | 0 | 成功 |
 | 1 | 错误：未登录、控制面返回错误、参数解析失败，以及未归入下面各行的其它错误 |
-| 2 | 调用错误：命令在当前位置不可用、参数组合不被接受、环境内的 orbd 控制口出错。少数参数校验失败返回 1 |
+| 2 | 调用错误：命令在当前位置不可用、参数组合不被接受、环境内的 orbd 控制口出错、访问令牌模式下不可用的命令或参数。少数参数校验失败返回 1 |
 
 以下命令另有约定：
 
@@ -100,7 +110,7 @@ oryn: 尚未登录：先运行 `oryn login --url <服务器地址>`
 | [`oryn github`](skill://oryn-docs/reference/cli/github.md) | GitHub 集成：分诊、重放投递、状态、清理、审计 | 你的电脑 |
 | [`oryn library`](skill://oryn-docs/reference/cli/library.md) | 全局助手文件库（orb 内） | 环境内 |
 | [`oryn login`](skill://oryn-docs/reference/cli/login.md) | 发起设备配对：打印网页批准地址与配对码，在已登录的浏览器里批准后自动取得设备令牌。 | 你的电脑 |
-| [`oryn orb`](skill://oryn-docs/reference/cli/orb.md) | 管理 orb（列表、详情、冻结 / 停机、唤醒、删除、资源采样） | 你的电脑；`desktop`、`service`、`setup` 只在环境内 |
+| [`oryn orb`](skill://oryn-docs/reference/cli/orb.md) | 管理 orb（列表、详情、冻结 / 停机、唤醒、删除、热换、资源采样） | 你的电脑；`desktop`、`service`、`setup` 只在环境内 |
 | [`oryn profile`](skill://oryn-docs/reference/cli/profile.md) | 桌面浏览器的 Profile（orb 内） | 环境内 |
 | [`oryn project`](skill://oryn-docs/reference/cli/project.md) | 项目管理 | 你的电脑 |
 | [`oryn provider`](skill://oryn-docs/reference/cli/provider.md) | orb provider 管理 | 你的电脑；`run`、`preflight` 在 Provider 主机 |

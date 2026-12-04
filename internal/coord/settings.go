@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -410,6 +411,14 @@ func (s *Service) MCPServers(ctx context.Context) ([]apigen.AssistantMcpServer, 
 			h := u.Hostname()
 			item.Host = &h
 		}
+		auth := apigen.McpAuthNone
+		if srv.OAuth && srv.RouteKey != "" {
+			// M43：OAuth 服务器由控制面统一授权，附上凭据状态与路由键（设置页按 key 关联 listMcpOAuthServers）
+			auth = apigen.McpAuthOauth
+			st, key := s.mcpAuthStatus(ctx, srv.RouteKey), srv.RouteKey
+			item.AuthStatus, item.OauthKey = &st, &key
+		}
+		item.Auth = &auth
 		out = append(out, item)
 	}
 	return out, nil
@@ -458,7 +467,8 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 }
 
 // mcpServerTools 经与出站代理共用的工具缓存列出服务器 srv 的工具（MCPServerTools 与守门人的工具表共用）：不可用 →
-// invalid_request；SSE → unsupported_transport；上游失败 → upstream_failed（消息不含请求地址与任何请求头的值）。
+// invalid_request；SSE → unsupported_transport；OAuth 服务器（M43）未授权 → invalid_request；上游失败 → upstream_failed
+// （消息不含请求地址与任何请求头的值）。OAuth 令牌由缓存现取，只用于探测，不进日志与错误消息。
 // 返回的切片与注解指针是缓存共享的，调用方不得修改。
 func (s *Service) mcpServerTools(ctx context.Context, srv agentcfg.MCPServer) ([]mcpprobe.Tool, error) {
 	if !srv.Usable {
@@ -467,9 +477,16 @@ func (s *Service) mcpServerTools(ctx context.Context, srv agentcfg.MCPServer) ([
 	if srv.Transport == "sse" {
 		return nil, errf(CodeUnsupportedTransport, "MCP server %q uses the SSE transport; only Streamable HTTP servers can be listed", srv.Name)
 	}
+	rt := egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers}
+	if srv.OAuth {
+		rt.OAuthKey = srv.RouteKey
+	}
 	ctx, cancel := context.WithTimeout(ctx, mcpProbeTimeout)
 	defer cancel()
-	tools, err := s.mcpTools.Tools(ctx, egress.MCPRoute{Name: srv.Name, URL: srv.URL, Headers: srv.Headers})
+	tools, err := s.mcpTools.Tools(ctx, rt)
+	if errors.Is(err, orbs.ErrMCPNotAuthorized) {
+		return nil, errf(CodeInvalid, "MCP server %q is not authorized yet; authorize it in Settings → MCP authorization", srv.Name)
+	}
 	if err != nil {
 		slog.Warn("coord: 列出 MCP 服务器的工具失败", "server", srv.Name, "err", err)
 		return nil, errf(CodeUpstreamFailed, "listing the tools of MCP server %q failed: %v", srv.Name, err)

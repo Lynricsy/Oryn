@@ -20,6 +20,7 @@ const PROJECT: Project = {
 	shallowClone: false,
 	snapshots: true,
 	warmOrbs: 1,
+	untrustedCredentials: [],
 	createdAt: 1,
 	updatedAt: 1,
 };

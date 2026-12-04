@@ -189,7 +189,7 @@ D8-Q3：不是主人建的定时触发的自动回合（工作线程回报、触
 
 ## 方案
 
-### 1. 存储（`0096_gate.sql`，S1b 调整）
+### 1. 存储（`0103_gate.sql`，S1b 调整；合入上游时由 0096 改号，0096–0102 已被上游占用）
 
 - `gate_settings`（单行）：`mode`；`tool_rules`（JSON `[{surface, target, decision}]`，`decision ∈ {allow, ask, deny, floor}`，≤200 条）；`untrusted_servers`（JSON 服务器名数组）；`quota_hourly`（默认 100）、`quota_new_recipients_daily`（默认 50）、`quota_per_message`（默认 50）、`bulk_delete_threshold`（默认 10）；`identities`、`environment`、`block_instructions`（JSON 字符串数组）；`allow_instructions`（JSON `[{text, scheduleId?, createdAt, expiresAt?}]`）；`updated_at`。
 - 删除 `gate_grants`（D7-E）。新增 `gate_recipients(bot_id, address, first_sent_at, PRIMARY KEY(bot_id, address))`，对外消息成功放行并执行后写入，供「新收件人」计数。

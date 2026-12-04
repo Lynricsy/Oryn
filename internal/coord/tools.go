@@ -163,6 +163,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolListThreadFiles, ToolReadThreadFile, ToolWriteThreadFile, ToolFetchThreadFile, ToolPutThreadFile, ToolGetThreadChanges:
 		// M19 第三层：线程文件（只给全局助手，经 oryn 转来）
 		return s.fileTool(ctx, tc)
+	case ToolRequestMCPAuthorization:
+		// M43：MCP 授权卡片（只给全局助手，经 oryn 转来；toolRequestMCPAuthorization 自己核对）
+		v, err = s.toolRequestMCPAuthorization(ctx, tc)
 	default:
 		if strings.HasPrefix(c.Name, computerToolPrefix) {
 			// M19 第二层：助手的电脑（只给全局助手）

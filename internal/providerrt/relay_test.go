@@ -386,5 +386,6 @@ func TestProcessSandboxOrbd(t *testing.T) {
 	}}, io.Discard))
 	l := waitSandboxLink(t, links, 30*time.Second)
 	assert.Equal(t, "oot_sbxproc", l.token)
-	assert.Equal(t, []string{"fs", "fs-tar", "metrics", "sandbox"}, l.hello.Features)
+	// 沙箱 orbd 声明 workspace-archive（M39：删盘前验收要把归档导入验收沙箱）
+	assert.Equal(t, []string{"fs", "fs-tar", "metrics", "sandbox", "workspace-archive"}, l.hello.Features)
 }

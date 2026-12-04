@@ -17,6 +17,7 @@ import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
 import { isDark, markHex } from "../../lib/native-header";
+import { swapBlock } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
 import { parseTitleCard, withTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
@@ -367,6 +368,7 @@ export function useThreadActions(threadId: string): {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const thread = useThread(threadId, (s) => s.thread);
+	const swapBlocked = swapBlock(useOrbOf(threadId));
 	const [error, setError] = useState<string | null>(null);
 	const [scheduleOpen, setScheduleOpen] = useState<ScheduleTarget | null>(null);
 	const act = (fn: () => Promise<unknown>) => () => {
@@ -499,6 +501,14 @@ export function useThreadActions(threadId: string): {
 			icon: "fork",
 			label: t("thread.fork"),
 			onSelect: () => uiStore.getState().open({ kind: "fork" }),
+		},
+		{
+			key: "swapOrb",
+			icon: "swap",
+			label: t("orbSwap.menu"),
+			disabled: swapBlocked !== null,
+			...(swapBlocked && { title: t(`orbSwap.blocked.${swapBlocked}`) }),
+			onSelect: () => uiStore.getState().open({ kind: "swapOrb" }),
 		},
 		{
 			key: "attachments",

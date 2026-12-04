@@ -13,7 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestM42MigrationReplays 覆盖 0096：Up 建出三张表与默认设置行，Down 全部退掉（含索引），再 Up 可重放。
+// TestM42MigrationReplays 覆盖 0103：Up 建出三张表与默认设置行，Down 全部退掉（含索引），再 Up 可重放。
 func TestM42MigrationReplays(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t, t.TempDir())
@@ -25,10 +25,10 @@ func TestM42MigrationReplays(t *testing.T) {
 	tables := `SELECT COUNT(*) FROM sqlite_master WHERE name IN ('gate_settings', 'gate_recipients', 'gate_reviews')`
 
 	assert.Equal(t, 3, count(tables))
-	downTo(ctx, t, p, 95)
+	downTo(ctx, t, p, 102)
 	assert.Zero(t, count(tables))
 	assert.Zero(t, count(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'gate_%'`), "索引随 Down 退掉")
-	_, err = p.UpTo(ctx, 96)
+	_, err = p.UpTo(ctx, 103)
 	require.NoError(t, err)
 	assert.Equal(t, 3, count(tables))
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM gate_settings`))

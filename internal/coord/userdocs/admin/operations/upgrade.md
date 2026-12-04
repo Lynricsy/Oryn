@@ -39,6 +39,7 @@ Provider 的 `docker.image` 用的是带版本号的 GHCR 标签（`ghcr.io/lynr
 - 已存在的环境用的仍是旧镜像。Chromium 与代码编辑器随镜像发布，要定期更新环境镜像以跟进安全更新：用 GHCR 镜像时定期重新 `docker pull` 同一标签（每周重建）；从源码构建时重跑 `make image`；用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。
 - 重新 `docker pull` 或重建环境镜像后，该 Provider 上的全部项目快照失效。
 - Chromium 与代码编辑器的沙箱只在新建的环境里启用；升级前建的旧容器退回 `--no-sandbox`。
+- 用不支持保存工作区的旧镜像建的环境不参与闲置回收，也不显示到期提示，见[闲置回收](skill://oryn-docs/guide/environments/lifecycle.md)。
 
 ## 让已有环境用上 Agent 沙箱
 

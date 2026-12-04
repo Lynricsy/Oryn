@@ -19,8 +19,9 @@
 //     在连接建立时按实际连接的 IP 只放行公网地址（AllowHosts 例外）；没有 Web 时一律 403；
 //   - MCP 路由（/mcp/<key>/…，M19）转发到主人配置的 MCP 服务器：丢掉入站的 Authorization 后注入路由的请求头，
 //     凭据类请求头的值从响应里抹掉；持后台研究凭据（M26）的请求只能到达开放给研究的路由，且 JSON-RPC 请求逐个
-//     经工具白名单过滤（web.go 的 mcpResearchFilter）；助手凭据的请求在 Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：
-//     tools/call 先审后转发，tools/list 的应答剔除主人禁用的工具；
+//     经工具白名单过滤（web.go 的 mcpResearchFilter）；OAuth 路由（M43）的访问令牌每次现取后以 Bearer 注入并从响应里
+//     抹掉，上游回 401 时刷新重放一次，仍失败回不带 WWW-Authenticate 的 401（web.go 的 mcpOAuthRetry）；助手凭据的请求在
+//     Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：tools/call 先审后转发，tools/list 的应答剔除主人禁用的工具；
 //   - AI 数据同意（App Store 5.1.2(i)，internal/aiconsent）：模型路由的上游与正向代理的公网目标是第三方 AI 接收方，
 //     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，一个字节也不发往上游；
 //     上游在本机或内网（aiconsent.IsLocalHost）的不需要同意。
@@ -85,9 +86,45 @@ type Policy struct {
 	// MCPResearchToken 是后台研究（M26）的 /mcp/ 凭据（同一个请求头）：只经 agent.start 交给 MCP 运行里的私有研究员；
 	// 只能访问 ResearchTools 非 nil 的路由，tools/call 只放行其中列出的工具。为空时研究凭据不存在。
 	MCPResearchToken string
+	// MCPOrbOpen 为真时 /mcp/ 不要求 MCPTokenHeader（M43）：只给可信的普通 orb（其 mcp.json 里的 OAuth 服务器改写成经
+	// 代理访问），等同助手凭据，不受研究白名单限制。协调宿主为假。
+	MCPOrbOpen bool
 	// HostedGit 非 nil 时是 orb 所属项目的 Oryn 托管仓库（M24 阶段 ③）：该主机上的 git 请求只放行这个仓库，
 	// 交给 Resolver.HostedGit 在本地服务，不转发、不注入令牌。
 	HostedGit *HostedGitRoute
+	// Untrusted 为真时这台 orb 不可信（M38 第 3a 节：令牌线程、webhook 运行及其子线程）：主人凭据只放行 Allow 里列出的。
+	// 模型路由上 provider 自己的 apiKey、/gh/（Agent 槽位）、github.com 的 git（GitHub 集成开放时）与托管仓库照常；
+	// 其余 host-bound 占位符、别的 git 主机令牌、/mcp/ 与 /memory/ 不在 Allow 里时回 403 CodeUntrustedDenied。
+	Untrusted bool
+	// Allow 是不可信 orb 上项目显式允许的主人凭据（Untrusted 为假时不看）。
+	Allow UntrustedAllow
+}
+
+// UntrustedAllow 是不可信 orb 上逐项放行的主人凭据（由 setup 按项目的 untrusted_credentials 生成）。
+type UntrustedAllow struct {
+	// SecretIDs 是允许在模型路由上替换的 proxy 模式密钥 id（provider 自己的 apiKey 不需要列出）。
+	SecretIDs []string
+	// GitHosts 是允许注入令牌的 git 主机（小写 host[:port]）。
+	GitHosts []string
+	// MCP 是允许的 /mcp/ 路由键。
+	MCP []string
+	// Memory 为真时放行 /memory/。
+	Memory bool
+}
+
+// CodeUntrustedDenied 是不可信 orb 用了项目没有允许的主人凭据时的错误码（M38 第 3a 节，HTTP 403）。
+const CodeUntrustedDenied = "untrusted_credential_denied"
+
+// writeUntrustedDenied 回不可信 orb 的凭据拒绝：403 JSON，同时带 Anthropic（type / error.type）与 OpenAI（error.code）
+// 认得的字段（同 writeConsentDenied），agent 能把原因原样转述。
+func writeUntrustedDenied(w http.ResponseWriter, msg string) {
+	body, _ := json.Marshal(map[string]any{
+		"type":  "error",
+		"error": map[string]string{"type": CodeUntrustedDenied, "code": CodeUntrustedDenied, "message": "oryn: " + msg},
+	})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write(body)
 }
 
 // GitHubAccess 是 orb 的 GitHub 访问：非 nil 时放行 `/gh/api.github.com/…`、`/gh/uploads.github.com/…`；
@@ -161,6 +198,8 @@ type Resolver interface {
 	HostedGitLookup
 	// ConsentLookup 是 AI 数据同意（App Store 5.1.2(i)）。
 	ConsentLookup
+	// MCPAuthLookup 是 MCP OAuth 路由的令牌来源（M43）。
+	MCPAuthLookup
 }
 
 // ConsentLookup 判定主人是否已同意把数据发给第三方 AI 接收方。
@@ -259,6 +298,9 @@ type target struct {
 	// 请求时的路由（服务器名、研究可用工具）。
 	mcpCaller MCPCaller
 	mcpRoute  MCPRoute
+	// mcpOAuth 非空时是 OAuth 路由的凭据键（M43）：auth 已是现取的 Bearer 令牌，mcpTok 是其中的令牌；上游 401 经
+	// mcpOAuthRetry 刷新重放。
+	mcpOAuth, mcpTok string
 	// deny 非空时是 resolve 拒绝（非 200）的原因，代替按状态码给出的通用文案。
 	deny string
 	// push 为真时是 git-receive-pack 端点（任意主机），gitHost 是 git 主机（小写）；上游以 200 应答推送后交给 PushRecorder（M24）。
@@ -274,6 +316,10 @@ type target struct {
 	// model 为真表示模型路由（/llm/）：上游的 3xx 不转给调用方（见 blockRedirect），免得调用方跟着 Location
 	// 把完整请求直接发给未经同意判定的另一台主机。
 	model bool
+	// untrusted 非 nil 时这台 orb 不可信（M38）：host-bound 占位符只替换其中 SecretIDs 列出的。untrustedDeny 非空时是 resolve
+	// 因不可信凭据边界拒绝（403 CodeUntrustedDenied）的原因。
+	untrusted     *UntrustedAllow
+	untrustedDeny string
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +346,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeConsentDenied(w, t.consent)
 			return
 		}
+		if t.untrustedDeny != "" && !t.lfs {
+			writeUntrustedDenied(w, t.untrustedDeny)
+			return
+		}
 		msg := "oryn egress: 未知或不允许的路由"
 		switch {
 		case t.deny != "":
@@ -323,9 +373,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if t.mcpAllow != nil && mcpResearchFilter(w, r, t.mcpAllow) {
 		return
 	}
-	// M42：助手凭据的 MCP 请求经守门人（研究凭据已由上面的白名单过滤）
+	// M42：助手凭据的 MCP 请求经守门人（研究凭据已由上面的白名单过滤；M43 免凭据的普通 orb 不是助手，不经守门人）
 	var mg *mcpGated
-	if t.mcpKey != "" && t.mcpAllow == nil {
+	if t.mcpKey != "" && t.mcpAllow == nil && !t.mcpCaller.Orb {
 		if g, ok := h.R.(MCPGate); ok {
 			var handled bool
 			if mg, handled = h.mcpGate(w, r, t, g); handled {
@@ -335,7 +385,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			t.stripEncoding = true
 		}
 	}
-	used, ok := h.substitute(r, t)
+	used, ok, untrustedDenied := h.substitute(r, t)
+	if untrustedDenied {
+		writeUntrustedDenied(w, "这台 orb 不可信，项目没有允许它使用这个密钥（项目设置 → 外部触发线程可用的凭据）")
+		return
+	}
 	if !ok {
 		http.Error(w, "oryn egress: 占位符位置无效或不允许用于该路由", http.StatusForbidden)
 		return
@@ -352,8 +406,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, v := range t.redact {
 		secretsUsed = append(secretsUsed, [2]string{v, "oryn-redacted"})
 	}
+	transport := h.transport
+	var oa *mcpOAuthRetry
+	if t.mcpOAuth != "" {
+		base := h.transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		oa = &mcpOAuthRetry{base: base, auth: h.R, key: t.mcpOAuth, tok: t.mcpTok}
+		if !oa.buffer(w, r) {
+			return
+		}
+		transport = oa
+	}
 	p := &httputil.ReverseProxy{
-		Transport:     h.transport,
+		Transport:     transport,
 		FlushInterval: -1, // SSE 逐块立即 flush
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = t.url.Scheme
@@ -363,14 +430,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Host = t.url.Host
 			pr.Out.Header.Del("X-Forwarded-For")
 			pr.Out.Header.Del(MCPTokenHeader)
-			if t.auth != "" {
-				pr.Out.Header.Set("Authorization", t.auth)
-			}
 			if t.headers != nil {
 				pr.Out.Header.Del("Authorization")
 				for k, v := range t.headers {
 					pr.Out.Header.Set(k, v)
 				}
+			}
+			// 在路由请求头之后设置：OAuth 路由（M43）以现取的令牌为准
+			if t.auth != "" {
+				pr.Out.Header.Set("Authorization", t.auth)
 			}
 			if t.query != "" {
 				q := t.query
@@ -384,6 +452,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			pairs := secretsUsed
+			if oa != nil {
+				for _, v := range oa.fresh {
+					pairs = append(pairs, [2]string{v, "oryn-redacted"})
+				}
+				if resp.StatusCode == http.StatusUnauthorized {
+					mcpUnauthorized(resp, h.R, t.mcpOAuth)
+				}
+			}
 			if t.model && resp.StatusCode/100 == 3 {
 				blockRedirect(resp, t.url.Host)
 			}
@@ -410,12 +487,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					lfsBadGateway(resp, lfsRespNot200)
 				}
 			}
-			if len(secretsUsed) == 0 {
+			if len(pairs) == 0 {
 				return nil
 			}
 			for k, vs := range resp.Header {
 				for i, v := range vs {
-					resp.Header[k][i] = redact(v, secretsUsed)
+					resp.Header[k][i] = redact(v, pairs)
 				}
 			}
 			// 101：ReverseProxy 需要原样的双向 body（io.ReadWriteCloser）来桥接升级后的连接；
@@ -423,7 +500,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if resp.StatusCode == http.StatusSwitchingProtocols {
 				return nil
 			}
-			resp.Body = newRedactReader(resp.Body, secretsUsed)
+			resp.Body = newRedactReader(resp.Body, pairs)
 			resp.ContentLength = -1
 			resp.Header.Del("Content-Length")
 			return nil
@@ -460,8 +537,12 @@ func blockRedirect(resp *http.Response, host string) {
 
 // serveMemory 处理 `/memory/t/<threadId>/<Hindsight 路径>`（M16）：线程号只从路径取，经 Resolver.Caller 校验归属
 // 并解析出项目后，把剩余路径与调用方身份交给记忆网关。不做占位符替换：网关自己注入 Hindsight key，
-// 客户端的 Authorization 不会被转发。
+// 客户端的 Authorization 不会被转发。不可信 orb（M38）只在项目允许了记忆时放行。
 func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request) {
+	if pol := h.R.Policy(); pol.Untrusted && !pol.Allow.Memory {
+		memory.WriteError(w, http.StatusForbidden, CodeUntrustedDenied, "oryn: 这台 orb 不可信，项目没有允许它使用主人的记忆")
+		return
+	}
 	gw := h.R.Memory()
 	if gw == nil {
 		memory.WriteError(w, http.StatusForbidden, "memory_forbidden", "oryn egress: 未知或不允许的路由")
@@ -533,7 +614,11 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 			}
 		}
 		u.Path = rest
-		return target{url: u, own: rt.SecretIDs, hostBound: rt.HostBoundIDs, model: true}, http.StatusOK
+		t := target{url: u, own: rt.SecretIDs, hostBound: rt.HostBoundIDs, model: true}
+		if pol.Untrusted {
+			t.untrusted = &pol.Allow
+		}
+		return t, http.StatusOK
 	case "git":
 		return h.resolveGit(r, pol, strings.ToLower(parts[1]), rest)
 	case "gh":
@@ -571,8 +656,16 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 	case "mcp":
 		// MCP（M19）：主人配置的地址可以是内网，按普通方式拨号；请求路径在 /mcp/<key> 之后的部分追加到上游路径之后。
 		// 先核对凭据（D10）：任何方法、任何子路径（含 SSE 的 GET）都要带对，否则 403，不暴露路由是否存在。
-		// 助手凭据不受限制（按对话签发的取回对话 id，M42）；后台研究凭据（M26）只能访问开放给研究的路由，请求经工具白名单过滤。
+		// 助手凭据不受限制（按对话签发的取回对话 id，M42）；后台研究凭据（M26）只能访问开放给研究的路由，请求经工具白名单
+		// 过滤；MCPOrbOpen（M43）的普通 orb 不要求凭据，等同助手但不经守门人。不可信 orb（M38）只能到达项目允许的路由，
+		// 在核对凭据之前判定。
+		if pol.Untrusted && !slices.Contains(pol.Allow.MCP, parts[1]) {
+			return target{untrustedDeny: "这台 orb 不可信，项目没有允许它使用这个 MCP 服务器"}, http.StatusForbidden
+		}
 		caller, ok := verifyMCPToken(pol, r.Header.Get(MCPTokenHeader))
+		if !ok && pol.MCPOrbOpen {
+			caller, ok = MCPCaller{Orb: true}, true
+		}
 		if !ok {
 			return target{deny: "MCP 只对全局助手开放"}, http.StatusForbidden
 		}
@@ -601,10 +694,31 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		if hdr == nil {
 			hdr = map[string]string{}
 		}
-		return target{
-			url: u, headers: hdr, query: u.RawQuery, redact: mcpRedact(rt.Headers), mcpKey: parts[1], mcpBase: &base, mcpAllow: allow,
+		t := target{
+			url: u, headers: hdr, query: u.RawQuery, mcpKey: parts[1], mcpBase: &base, mcpAllow: allow,
 			mcpCaller: caller, mcpRoute: rt,
-		}, http.StatusOK
+		}
+		if rt.OAuthKey == "" {
+			t.redact = mcpRedact(rt.Headers)
+			return t, http.StatusOK
+		}
+		// OAuth 路由（M43）：令牌现取，取不到就不转发；路由请求头里的 Authorization 以 OAuth 为准，不再注入
+		tok, ok, reason := h.R.MCPAccessToken(rt.OAuthKey)
+		if !ok {
+			return target{deny: cmp.Or(reason, mcpReauthMsg)}, http.StatusUnauthorized
+		}
+		hdr = make(map[string]string, len(rt.Headers))
+		for k, v := range rt.Headers {
+			if !strings.EqualFold(k, "Authorization") {
+				hdr[k] = v
+			}
+		}
+		t.headers, t.redact = hdr, mcpRedact(hdr)
+		if len(tok) >= mcpRedactMin {
+			t.redact = append(t.redact, tok)
+		}
+		t.auth, t.mcpOAuth, t.mcpTok = "Bearer "+tok, rt.OAuthKey, tok
+		return t, http.StatusOK
 	}
 	return target{}, http.StatusNotFound
 }
@@ -687,6 +801,11 @@ func (h *Handler) resolveGit(r *http.Request, pol Policy, host, rest string) (ta
 	receivePack := req.endpoint == "git-receive-pack"
 	if deny, st := h.gitAllowed(pol, host, req.repo, req.write, receivePack); st != 0 {
 		return target{deny: deny, lfs: req.lfs}, st
+	}
+	// 不可信 orb（M38）：github.com 在 GitHub 集成开放时用 Agent 槽位的令牌照常；其它主机的令牌要项目显式允许
+	if pol.Untrusted && !(host == "github.com" && pol.GitHub != nil) && !slices.Contains(pol.Allow.GitHosts, host) {
+		const msg = "这台 orb 不可信，项目没有允许它使用这个 git 主机的令牌"
+		return target{deny: CodeUntrustedDenied + ": " + msg, untrustedDeny: msg, lfs: req.lfs}, http.StatusForbidden
 	}
 	tok, ok := h.R.GitToken(host)
 	if !ok {
@@ -778,9 +897,10 @@ func NormalizeRepo(r string) string {
 }
 
 // substitute 把凭据位置上的占位符替换为真实值；返回用到的 id → 值。
-// 任一占位符出现在非凭据位置、不属于该路由或主机不被允许，返回 false。
-func (h *Handler) substitute(r *http.Request, t target) (map[string]string, bool) {
-	used := map[string]string{}
+// 任一占位符出现在非凭据位置、不属于该路由或主机不被允许，ok 为假。不可信 orb（t.untrusted 非 nil，M38）上的 host-bound
+// 占位符不在项目允许的密钥之列时原样不替换，untrustedDenied 与 ok 同时给出（调用方回 403 CodeUntrustedDenied，不转发）。
+func (h *Handler) substitute(r *http.Request, t target) (used map[string]string, ok, untrustedDenied bool) {
+	used = map[string]string{}
 	valid := true
 	host := t.url.Hostname()
 	repl := func(s string) string {
@@ -789,6 +909,10 @@ func (h *Handler) substitute(r *http.Request, t target) (map[string]string, bool
 			own, bound := slices.Contains(t.own, id), slices.Contains(t.hostBound, id)
 			if !own && !bound {
 				valid = false
+				return m
+			}
+			if !own && t.untrusted != nil && !slices.Contains(t.untrusted.SecretIDs, id) {
+				valid, untrustedDenied = false, true
 				return m
 			}
 			v, hosts, ok := h.R.SecretByID(id)
@@ -802,18 +926,18 @@ func (h *Handler) substitute(r *http.Request, t target) (map[string]string, bool
 		})
 	}
 	if strings.Contains(r.URL.Path, "oryn-ph-") || strings.Contains(r.URL.RawPath, "oryn-ph-") {
-		return nil, false
+		return nil, false, false
 	}
 	for k, vs := range r.Header {
 		if strings.Contains(k, "oryn-ph-") {
-			return nil, false
+			return nil, false, false
 		}
 		for i, v := range vs {
 			if !strings.Contains(v, "oryn-ph-") {
 				continue
 			}
 			if !credentialHeaders[http.CanonicalHeaderKey(k)] {
-				return nil, false
+				return nil, false, false
 			}
 			r.Header[k][i] = repl(v)
 		}
@@ -821,7 +945,7 @@ func (h *Handler) substitute(r *http.Request, t target) (map[string]string, bool
 	if strings.Contains(r.URL.RawQuery, "oryn-ph-") {
 		vals, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
-			return nil, false
+			return nil, false, false
 		}
 		for k, vs := range vals {
 			for i, v := range vs {
@@ -829,14 +953,14 @@ func (h *Handler) substitute(r *http.Request, t target) (map[string]string, bool
 					continue
 				}
 				if k != credentialQuery {
-					return nil, false
+					return nil, false, false
 				}
 				vals[k][i] = repl(v)
 			}
 		}
 		r.URL.RawQuery = vals.Encode()
 	}
-	return used, valid
+	return used, valid, untrustedDenied
 }
 
 // HostAllowed 报告 host 是否在 hosts 之列（支持 `*.example.com` 通配）；hosts 为空时为 false。

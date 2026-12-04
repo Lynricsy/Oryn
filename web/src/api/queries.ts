@@ -1,6 +1,7 @@
 /** TanStack Query 封装的 REST 读写（键统一在 `qk` 下，便于失效）。 */
 import {
 	type QueryClient,
+	useInfiniteQuery,
 	useMutation,
 	useMutationState,
 	useQuery,
@@ -8,13 +9,22 @@ import {
 } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { fetchHealth } from "../health";
-import { acceptOrbReply, orbPushMark, useIndex } from "../state/stores";
+import {
+	acceptOrbReply,
+	indexStore,
+	orbPushMark,
+	useIndex,
+} from "../state/stores";
 import { api, type Orb, rawFetch, type Schemas, unwrap } from "./client";
 
 export const qk = {
 	health: ["healthz"] as const,
 	me: ["me"] as const,
 	devices: ["devices"] as const,
+	/** 访问令牌（M38）；审计以它开头，失效 `qk.accessTokens` 时连带失效 */
+	accessTokens: ["access-tokens"] as const,
+	accessTokenAudit: (token: string) =>
+		["access-tokens", "audit", token] as const,
 	projects: ["projects"] as const,
 	/** 单个项目（按 id 取，含已归档）；以 `projects` 开头，失效 `qk.projects` 时连带失效 */
 	project: (id: string) => ["projects", id] as const,
@@ -40,6 +50,9 @@ export const qk = {
 	/** 测试连通的 mutation 键（变量是代理 id）：行内按 id 读最近一次结果，见 `useBrowserProxyTestState` */
 	browserProxyTest: ["browser-proxies", "test"] as const,
 	runners: ["runners"] as const,
+	/** 新建线程输入框的命令补全（`listSlashCommands`）；无项目时 `projectId` 为 null */
+	slashCommands: (projectId: string | null) =>
+		["slash-commands", projectId] as const,
 };
 
 export function useHealth() {
@@ -62,6 +75,44 @@ export function useDevices() {
 	return useQuery({
 		queryKey: qk.devices,
 		queryFn: () => unwrap(api.GET("/api/v1/devices")),
+	});
+}
+
+/** 访问令牌列表（含已吊销与已过期，按创建时间倒序）；只接受完整网页会话。 */
+export function useAccessTokens(enabled = true) {
+	return useQuery({
+		queryKey: qk.accessTokens,
+		enabled,
+		queryFn: () => unwrap(api.GET("/api/v1/access-tokens")),
+	});
+}
+
+/** 每页的访问令牌审计条数（服务端上限 200）。 */
+export const ACCESS_TOKEN_AUDIT_PAGE = 50;
+
+/** 访问令牌审计（按时间倒序，可按令牌筛选）；下一页用上一页的 `nextBefore` 作 `before`。 */
+export function useAccessTokenAudit(
+	params: { token?: string },
+	enabled = true,
+) {
+	return useInfiniteQuery({
+		queryKey: qk.accessTokenAudit(params.token ?? ""),
+		enabled,
+		initialPageParam: undefined as number | undefined,
+		queryFn: ({ pageParam }) =>
+			unwrap(
+				api.GET("/api/v1/access-tokens/audit", {
+					params: {
+						query: {
+							limit: ACCESS_TOKEN_AUDIT_PAGE,
+							...(params.token ? { token: params.token } : {}),
+							...(pageParam !== undefined ? { before: pageParam } : {}),
+						},
+					},
+				}),
+			),
+		getNextPageParam: (last) => last.nextBefore,
+		staleTime: 30_000,
 	});
 }
 
@@ -259,6 +310,21 @@ export function useArchivedThreads(enabled: boolean, projectId?: string) {
 			unwrap(
 				api.GET("/api/v1/threads", {
 					params: { query: { archived: true, project: projectId } },
+				}),
+			),
+	});
+}
+
+/** 新建线程输入框的命令补全：同项目最近线程上报的非内置命令 + 控制面 omp 配置里的技能与文件命令。 */
+export function useSlashCommands(projectId: string | null, enabled: boolean) {
+	return useQuery({
+		queryKey: qk.slashCommands(projectId),
+		enabled,
+		staleTime: 60_000,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/slash-commands", {
+					params: { query: projectId ? { projectId } : {} },
 				}),
 			),
 	});
@@ -597,6 +663,86 @@ async function mutateOrb(
 	const orb = await send();
 	acceptOrbReply(orb, mark);
 	return orb;
+}
+
+type OrbSwap = Schemas["OrbSwap"];
+
+/**
+ * 发搬迁请求（M37）：应答是 `OrbSwap` 而不是 orb，按 `patch` 并进索引里的 orb（同 `mutateOrb`，在途期间有新推送时以推送为准），
+ * 信息面板与菜单不必等推送就能显示进度。
+ */
+async function mutateSwap(
+	orb: Orb,
+	send: () => Promise<OrbSwap>,
+	patch: (orb: Orb, swap: OrbSwap) => Orb,
+): Promise<OrbSwap> {
+	const mark = orbPushMark(orb.id);
+	const swap = await send();
+	acceptOrbReply(patch(indexStore.getState().orbs[orb.id] ?? orb, swap), mark);
+	return swap;
+}
+
+/**
+ * 把 orb 换成另一种类型（202，进度见 `Orb.swap`）。`provider` 省略 = 来源的 provider（M37 快照热换）；
+ * 给出且与来源不同 = 跨 provider 热换（M39 `transfer`：导出工作区、在目标 provider 建 orb 后导入）。
+ */
+export function useSwapOrb() {
+	return useMutation({
+		mutationFn: ({
+			orb,
+			type,
+			provider,
+		}: {
+			orb: Orb;
+			type: string;
+			provider?: string;
+		}) =>
+			mutateSwap(
+				orb,
+				() =>
+					unwrap(
+						api.POST("/api/v1/orbs/{id}/swap", {
+							params: { path: { id: orb.id } },
+							body: provider ? { type, provider } : { type },
+						}),
+					),
+				(o, swap) => ({ ...o, swap }),
+			),
+	});
+}
+
+/** 取消搬迁：只在等待回合结束（`cancellable`）时接受，否则 409 `swap_not_cancellable`。 */
+export function useCancelOrbSwap() {
+	return useMutation({
+		mutationFn: (orb: Orb) =>
+			mutateSwap(
+				orb,
+				() =>
+					unwrap(
+						api.DELETE("/api/v1/orbs/{id}/swap", {
+							params: { path: { id: orb.id } },
+						}),
+					),
+				(o, swap) => ({ ...o, swap }),
+			),
+	});
+}
+
+/** 回滚到保留的旧 orb（`Orb.rollback` 存在时）；没有可回滚的热换时 409 `swap_no_rollback`。 */
+export function useRollbackOrbSwap() {
+	return useMutation({
+		mutationFn: (orb: Orb) =>
+			mutateSwap(
+				orb,
+				() =>
+					unwrap(
+						api.POST("/api/v1/orbs/{id}/swap/rollback", {
+							params: { path: { id: orb.id } },
+						}),
+					),
+				({ rollback: _, ...o }, swap) => ({ ...o, swap }),
+			),
+	});
 }
 
 /** 为 orb 选用 / 切换 / 解除 Profile（`profileId` 空串 = 解除）；被占用时抛 409 `profile_in_use`（见 `profileConflictOf`）。 */

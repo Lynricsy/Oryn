@@ -29,6 +29,8 @@ type fakeR struct {
 	mem     *memFake     // 记忆通道（memory_test.go）；nil 时没有记忆通道
 	hosted  *hostedFake  // 托管仓库通道（hosted_test.go）；nil 时没有通道
 	consent *consentFake // AI 数据同意（consent_test.go）；nil 时一律拒绝
+
+	NoMCPAuth // MCP OAuth 路由的用例另包一层（mcp_oauth_test.go）
 }
 
 func (f fakeR) Policy() Policy { return f.pol }

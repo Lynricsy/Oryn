@@ -20,7 +20,6 @@ const (
 	maxReportRunes = 4000
 	// maxInfoRunes 是 orb 内 thread.get 的 lastAssistantText 上限。
 	maxInfoRunes = 8000
-	entryPage    = 500
 )
 
 // textMessage 是 read_thread 返回的一条消息（只取 user / assistant 的文本）；Seq 可作为 aroundSeq / beforeSeq 再读。
@@ -30,24 +29,9 @@ type textMessage struct {
 	Text string `json:"text"`
 }
 
-// activeBranch 读出线程活动分支上的主会话条目（按 seq 升序）。
+// activeBranch 读出线程活动分支上的主会话条目（按 seq 升序），见 threads.Service.ActiveBranch。
 func (s *Service) activeBranch(ctx context.Context, t db.Thread) ([]transcript.Entry, error) {
-	var all []transcript.Entry
-	after := int64(0)
-	for {
-		rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: t.ID, AfterSeq: after, Limit: entryPage})
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range rows {
-			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
-			after = e.Seq
-		}
-		if len(rows) < entryPage {
-			break
-		}
-	}
-	return transcript.ActiveBranch(all, t.LeafEntryID), nil
+	return s.th.ActiveBranch(ctx, t.ID)
 }
 
 // recentMessages 返回活动分支上最近 n 条 user / assistant 文本消息（时间正序），见 readMessages。

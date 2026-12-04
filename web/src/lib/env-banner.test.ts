@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
 	buildEnvPrompt,
 	type EnvBannerInput,
+	envBannerCandidates,
 	LOG_TAIL_LINES,
 	latestSetupByProject,
 	type SetupRun,
 	selectEnvBanner,
 	tailLines,
 } from "./env-banner";
+import type { ThreadWorkspace as EnvBannerWorkspace } from "./workspace-archive";
 
 function run(p: Partial<SetupRun> = {}): SetupRun {
 	return {
@@ -262,5 +264,150 @@ describe("项目最近一次 setup", () => {
 		expect(m.get("p1")?.id).toBe("new");
 		expect(m.has("p2")).toBe(false);
 		expect(m.size).toBe(1);
+	});
+});
+
+describe("工作区回收提示条（M39）", () => {
+	const NOW = 1_800_000_000_000;
+	const DAY = 86_400_000;
+	const WS: EnvBannerWorkspace = {
+		state: "saved",
+		archiveId: "wsa_01JD39WSA00000000000000001",
+		savedAt: NOW - DAY,
+		sizeBytes: 1024,
+	};
+	const soon = { reclaimAt: NOW + 2 * DAY, reclaimNoticeAt: NOW - DAY };
+
+	it("即将释放：提醒时刻已到才出，按 reclaimAt 记关闭", () => {
+		const i = input({ state: "stopped", ...soon }, { now: NOW });
+		expect(selectEnvBanner(i, NONE)).toEqual({
+			kind: "reclaim_soon",
+			key: `reclaim:${NOW + 2 * DAY}`,
+			reclaimAt: NOW + 2 * DAY,
+		});
+		// 提醒时刻未到
+		expect(
+			selectEnvBanner(
+				input(
+					{ reclaimAt: NOW + 5 * DAY, reclaimNoticeAt: NOW + DAY },
+					{ now: NOW },
+				),
+				NONE,
+			),
+		).toBeNull();
+		// 关闭后同一到期时刻不再出；活动推迟了到期时刻（新的 reclaimAt）再出
+		const dismissed = new Set([`reclaim:${NOW + 2 * DAY}`]);
+		expect(selectEnvBanner(i, dismissed)).toBeNull();
+		expect(
+			selectEnvBanner(
+				input({ reclaimAt: NOW + 3 * DAY, reclaimNoticeAt: NOW }, { now: NOW }),
+				dismissed,
+			),
+		).toMatchObject({ kind: "reclaim_soon", reclaimAt: NOW + 3 * DAY });
+	});
+
+	it("reclaim_notice = 0（服务端省略 reclaimNoticeAt）时不出；reclaimAt 缺省也不出", () => {
+		expect(
+			selectEnvBanner(input({ reclaimAt: NOW + DAY }, { now: NOW }), NONE),
+		).toBeNull();
+		expect(
+			selectEnvBanner(
+				input({ reclaimNoticeAt: NOW - DAY }, { now: NOW }),
+				NONE,
+			),
+		).toBeNull();
+	});
+
+	it("即将释放排在 setup / resume 失败之后、setup 过慢之前", () => {
+		const failed = run({ id: "osr_f", ok: false });
+		expect(
+			envBannerCandidates(
+				input({ ...soon, lastSetup: failed }, { now: NOW }),
+			).map((b) => b.kind),
+		).toEqual(["run_failed", "reclaim_soon"]);
+		expect(
+			envBannerCandidates(
+				input(
+					{ ...soon, lastSetup: run({ durationMs: 300_000 }) },
+					{ now: NOW },
+				),
+			).map((b) => b.kind),
+		).toEqual(["reclaim_soon", "slow_setup"]);
+	});
+
+	it("工作区已保存：orb 已删除（或线程没有 orb）时仍出，不可关闭，压过其它提示", () => {
+		const thread: EnvBannerInput["thread"] = { state: "idle", workspace: WS };
+		const expected = {
+			kind: "workspace_saved",
+			key: "workspace_saved",
+			workspace: WS,
+		};
+		expect(
+			selectEnvBanner(
+				input({ state: "deleted" }, { thread }),
+				new Set(["workspace_saved"]),
+			),
+		).toEqual(expected);
+		expect(
+			selectEnvBanner(input({}, { thread, orb: undefined }), NONE),
+		).toEqual(expected);
+		// 恢复中同样是这一条（组件按状态换文案）
+		expect(
+			selectEnvBanner(
+				input(
+					{},
+					{
+						thread: {
+							state: "provisioning",
+							workspace: { ...WS, state: "restoring" },
+						},
+						orb: undefined,
+					},
+				),
+				NONE,
+			),
+		).toMatchObject({
+			kind: "workspace_saved",
+			workspace: { state: "restoring" },
+		});
+	});
+
+	it("恢复失败：压过线程的 agent_failed 与工作区已保存，带原因，不可关闭", () => {
+		const workspace = {
+			...WS,
+			state: "restore_failed" as const,
+			errorCode: "import_failed",
+			error: "no space left on device",
+		};
+		const thread: EnvBannerInput["thread"] = {
+			state: "error",
+			error: { kind: "agent_failed", reason: "restore_failed: import_failed" },
+			workspace,
+		};
+		expect(envBannerCandidates(input({}, { thread, orb: undefined }))).toEqual([
+			{ kind: "restore_failed", key: "restore_failed", workspace },
+		]);
+		expect(
+			selectEnvBanner(
+				input({}, { thread, orb: undefined }),
+				new Set(["restore_failed"]),
+			),
+		).toMatchObject({
+			kind: "restore_failed",
+			workspace: { errorCode: "import_failed" },
+		});
+	});
+
+	it("未知的工作区状态按「已保存」显示，不崩", () => {
+		const workspace = {
+			...WS,
+			state: "teleporting" as EnvBannerWorkspace["state"],
+		};
+		expect(
+			selectEnvBanner(
+				input({}, { thread: { state: "idle", workspace }, orb: undefined }),
+				NONE,
+			),
+		).toMatchObject({ kind: "workspace_saved" });
 	});
 });

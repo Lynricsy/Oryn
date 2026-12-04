@@ -104,6 +104,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	pin: "pin",
 	rocket: "shippingbox",
 	fork: "arrow.triangle.branch",
+	swap: "arrow.left.arrow.right",
 	file: "doc",
 	chart: "chart.bar",
 	copy: "doc.on.doc",

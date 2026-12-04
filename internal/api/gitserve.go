@@ -7,6 +7,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/lfs"
 )
 
@@ -27,6 +28,11 @@ func (s *Server) GitHandler() http.Handler {
 			return
 		}
 		isLFS := strings.HasPrefix(m[2], "info/lfs/")
+		// 访问令牌（M38）没有托管仓库的作用域：直接 403，不带 WWW-Authenticate，免得 git 换着凭据重试
+		if ids.TokenPrefix(auth.GitRequestToken(r)) == auth.AccessTokenPrefix {
+			gitError(w, isLFS, http.StatusForbidden, "oryn: 访问令牌不能访问托管仓库")
+			return
+		}
 		if _, ok := auth.GitCredential(r.Context(), s.Store, r); !ok {
 			// 来自浏览器（带 Sec-Fetch-Site）时不回 WWW-Authenticate，免得弹出原生口令框
 			if r.Header.Get("Sec-Fetch-Site") == "" {
