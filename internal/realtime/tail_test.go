@@ -1,10 +1,14 @@
 package realtime_test
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // M19：带 tail 的订阅只补发最后 tail 条并在快照里给出 windowStart；不带 tail 的订阅照旧从头补发。
@@ -45,4 +49,52 @@ func TestSubscribeTail(t *testing.T) {
 	assert.Zero(t, bSnap.WindowStart)
 	assert.NotContains(t, string(bSnap.raw), "windowStart")
 	assert.EqualValues(t, 1, b.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+}
+
+// 开窗时快照带上窗口之前活动分支上的来源轨迹条目：废弃分支上的记录、非来源的 custom 条目与窗口内的条目都不在其中。
+func TestSubscribeTailWindowTrail(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	const id = "T-tail-trail"
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: id, Title: "seeded", TitleSource: "auto", State: "idle", SessionDir: "/x", CreatedAt: 1, UpdatedAt: 1}))
+	parent := ""
+	put := func(eid, typ, payload string, onBranch bool) int64 {
+		var pp *string
+		if parent != "" {
+			pp = new(parent)
+		}
+		seq, err := e.st.Q.UpsertEntry(ctx, db.UpsertEntryParams{ThreadID: id, File: "s.jsonl", EntryID: eid, ParentID: pp, Type: typ, Payload: []byte(payload)})
+		require.NoError(t, err)
+		if onBranch {
+			parent = eid
+		}
+		return seq
+	}
+	src := put("src", "custom", `{"type":"custom","customType":"oryn-model-source","data":{"v":1,"source":"role","model":"p/m","role":"Mare"}}`, true)
+	put("other", "custom", `{"type":"custom","customType":"oryn-model-source","data":{"v":1,"source":"role","model":"p/m","role":"Gone"}}`, false)
+	put("note", "custom", `{"type":"custom","customType":"other","data":{}}`, true)
+	fb := put("fb", "model_change", `{"type":"model_change","provider":"p","modelId":"x","role":"fallback"}`, true)
+	for i := range 150 {
+		put(fmt.Sprintf("m%03d", i), "message", `{"type":"message","message":{"role":"user","content":"hi"}}`, true)
+	}
+	late := put("late", "model_change", `{"type":"model_change","provider":"p","modelId":"m"}`, true)
+	require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &parent, ID: id}))
+
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0, "tail": 100})
+	snap := a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	require.Positive(t, snap.WindowStart)
+	require.Less(t, snap.WindowStart, late)
+	seqs := make([]int64, 0, len(snap.WindowTrail))
+	for _, en := range snap.WindowTrail {
+		seqs = append(seqs, en.Seq)
+		assert.NotEmpty(t, en.Payload)
+	}
+	assert.Equal(t, []int64{src, fb}, seqs)
+
+	// 不开窗时省略
+	b := e.dial("dev_b")
+	b.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	bSnap := b.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.NotContains(t, string(bSnap.raw), "windowTrail")
 }

@@ -842,10 +842,14 @@ export const Transcript = memo(function Transcript({
 	);
 	const entries = useThread(threadId, (s) => s.entries);
 	const leafEntryId = useThread(threadId, (s) => s.leafEntryId);
+	const startTrail = useThread(threadId, (s) => s.startTrail);
 	// 待回复回合头的 role：与即将到来的助手消息同一条轨迹（活动分支末端），接替时脸不跳
 	const awaitingTrail = useMemo(
-		() => (awaiting ? trailOf(activeBranch(entries, leafEntryId)) : undefined),
-		[awaiting, entries, leafEntryId],
+		() =>
+			awaiting
+				? trailOf(activeBranch(entries, leafEntryId), startTrail)
+				: undefined,
+		[awaiting, entries, leafEntryId, startTrail],
 	);
 	const gaps = useMemo(
 		() => rowGaps(rows, turns.footers, turns.hidden),

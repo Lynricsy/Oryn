@@ -130,11 +130,31 @@ export function advanceTrail(
 	return { fallback: false, tracked: trail.tracked };
 }
 
-/** 活动分支末端的轨迹（输入 = activeBranch 的结果；多个主会话文件按顺序接着走，换文件不清零）。 */
-export function trailOf(branches: readonly (readonly Entry[])[]): SourceTrail {
-	let trail = EMPTY_TRAIL;
+/**
+ * 活动分支末端的轨迹（输入 = activeBranch 的结果；多个主会话文件按顺序接着走，换文件不清零）。
+ * `start` 是第一条条目之前的轨迹：带 `tail` 订阅只加载了窗口时传 `windowTrailAt` 的结果。
+ */
+export function trailOf(
+	branches: readonly (readonly Entry[])[],
+	start: SourceTrail = EMPTY_TRAIL,
+): SourceTrail {
+	let trail = start;
 	for (const branch of branches)
 		for (const e of branch) trail = advanceTrail(trail, e);
+	return trail;
+}
+
+/**
+ * 尾部窗口起点的轨迹（M19 尾部订阅）：沿快照的 `windowTrail`（窗口之前活动分支上的来源轨迹条目）走到 `windowStart`（含）。
+ * 向前翻页后窗口起点前移，起点之后的条目已经加载、由转录自己走，这里只取起点之前的；没有开窗时为空轨迹。
+ */
+export function windowTrailAt(
+	windowTrail: readonly Entry[],
+	windowStart: number,
+): SourceTrail {
+	let trail = EMPTY_TRAIL;
+	for (const e of windowTrail)
+		if (e.seq <= windowStart) trail = advanceTrail(trail, e);
 	return trail;
 }
 

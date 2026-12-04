@@ -15425,6 +15425,11 @@ type WsServerThreadSnapshot struct {
 	// WindowStart 带 `tail` 订阅时补发窗口的起点（M19）：只补发 `seq > windowStart` 的条目，更早的经 REST `before` 翻页；
 	// 省略或 0 = 没有开窗
 	WindowStart *int64 `json:"windowStart,omitempty"`
+
+	// WindowTrail 开窗时窗口之前活动分支上的来源轨迹条目（`model_change` 与合法的 `oryn-model-source` 来源记录，按分支顺序，不带 `ts`）：
+	// 客户端沿其中 `seq ≤ windowStart` 的条目走到窗口起点，作为回合头 role 判定的轨迹初值（M9.6）；向前翻页后按新的
+	// `windowStart` 重新截取。没有开窗或没有这类条目时省略
+	WindowTrail []Entry `json:"windowTrail,omitempty"`
 }
 
 // WsServerThreadSnapshotType defines model for WsServerThreadSnapshot.Type.

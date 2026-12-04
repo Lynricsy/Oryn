@@ -583,6 +583,15 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 				return
 			}
 			s.WindowStart, after = start, start
+			if start > 0 {
+				// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
+				trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
+				if err != nil {
+					tailErr = err
+					return
+				}
+				s.WindowTrail = trail
+			}
 		}
 		snap = s
 		mine = &sub{buffering: true}
