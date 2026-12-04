@@ -580,7 +580,7 @@ func TestSetScheduleTool(t *testing.T) {
 	chat := e.spaceChat(sp)
 	asst := e.assistant()
 
-	m := details(t, e.call(asst, ToolSetSchedule, `{"action":"set","name":"tick","kind":"every","every":"1h","prompt":"check in"}`, false))
+	m := details(t, e.call(asst, ToolSetSchedule, `{"action":"set","name":"tick","kind":"every","every":"1h","prompt":"check in"}`, true))
 	sc := m["schedule"].(map[string]any)
 	assert.Equal(t, asst.ID, sc["threadId"])
 	assert.Equal(t, "agent", sc["createdBy"])
@@ -615,7 +615,7 @@ func TestSetScheduleTool(t *testing.T) {
 	assert.Equal(t, "set_schedule", first.Action)
 	assert.Equal(t, "tick · every 1h0m0s · thread", first.Summary)
 	assert.Equal(t, asst.ID, deref(first.TargetThreadID))
-	assert.Equal(t, "auto", first.Origin)
+	assert.Equal(t, "owner", first.Origin)
 }
 
 func TestProgress(t *testing.T) {

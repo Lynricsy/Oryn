@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -733,22 +734,19 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "set_schedule limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
 		return nil, err
 	}
-	// thread 模式的目标：缺省 = 本对话；给了别的线程则按 resolveActTarget 校验（助手还可指向 Runner 线程与 Space 对话）。main 表示目标是主线（只可能是本对话）
-	threadTarget := func() (tid string, main bool, err error) {
-		if a.ThreadID == "" || a.ThreadID == c.ThreadID {
-			row, err := s.st.Q.GetThread(ctx, c.ThreadID)
-			if err != nil {
-				return "", false, err
-			}
-			return c.ThreadID, row.Main == 1, nil
-		}
-		if _, err := s.resolveActTarget(ctx, c, a.ThreadID, true); err != nil {
-			return "", false, err
-		}
-		return a.ThreadID, false, nil
-	}
+	threadTarget := s.scheduleThreadTarget(ctx, c, a.ThreadID)
 	switch a.Action {
 	case "set":
+		if c.Kind == threads.KindAssistant && !c.OwnerTurn {
+			// M42：全局助手在非主人回合（定时、回报、触发规则带起的回合）里新建或修改定时要主人确认，
+			// 免得自动消息里的内容借定时长期驻留、反复触发
+			var v any
+			if v, err = s.requestSetSchedule(ctx, c, a, threadTarget); err != nil {
+				return nil, err
+			}
+			pending = true
+			return v, nil
+		}
 		sc, target, err = s.putSchedule(ctx, c, a, threadTarget)
 	case "pause", "resume", "delete":
 		id := a.ScheduleID
@@ -809,8 +807,40 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 	return map[string]any{"schedule": sc}, nil
 }
 
+// scheduleThreadTarget 返回 thread 模式定时的目标解析：缺省 = 本对话；给了别的线程则按 resolveActTarget 校验（助手还可
+// 指向 Runner 线程与 Space 对话）。main 表示目标是主线（只可能是本对话）。
+func (s *Service) scheduleThreadTarget(ctx context.Context, c toolCtx, threadID string) func() (string, bool, error) {
+	return func() (tid string, main bool, err error) {
+		if threadID == "" || threadID == c.ThreadID {
+			row, err := s.st.Q.GetThread(ctx, c.ThreadID)
+			if err != nil {
+				return "", false, err
+			}
+			return c.ThreadID, row.Main == 1, nil
+		}
+		if _, err := s.resolveActTarget(ctx, c, threadID, true); err != nil {
+			return "", false, err
+		}
+		return threadID, false, nil
+	}
+}
+
 // putSchedule 处理 set_schedule{action: set}。
 func (s *Service) putSchedule(ctx context.Context, c toolCtx, a setScheduleArgs, threadTarget func() (string, bool, error)) (apigen.Schedule, string, error) {
+	in, target, put, err := s.prepareSchedule(ctx, c, a, threadTarget)
+	if err != nil {
+		return apigen.Schedule{}, "", err
+	}
+	sc, err := put(ctx, in)
+	return sc, target, err
+}
+
+// prepareSchedule 把 set_schedule{action: set} 的参数解析成定时输入，并返回写入方式（新建、替换或线程内定时）与目标线程。
+// 只查目标是否可用，不写库。
+func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleArgs, threadTarget func() (string, bool, error)) (schedule.Input, string, func(context.Context, schedule.Input) (apigen.Schedule, error), error) {
+	putByID := func(ctx context.Context, in schedule.Input) (apigen.Schedule, error) {
+		return s.sched.Put(ctx, a.ScheduleID, in, "agent")
+	}
 	mode := a.Mode
 	if mode == "" {
 		mode = string(apigen.ScheduleModeThread)
@@ -827,29 +857,28 @@ func (s *Service) putSchedule(ctx context.Context, c toolCtx, a setScheduleArgs,
 	case string(apigen.ScheduleModeThread):
 		tid, main, err := threadTarget()
 		if err != nil {
-			return apigen.Schedule{}, "", err
+			return in, "", nil, err
 		}
 		in.ThreadID = tid
 		if a.ScheduleID != "" {
-			sc, err := s.sched.Put(ctx, a.ScheduleID, in, "agent")
-			return sc, tid, err
+			return in, tid, putByID, nil
 		}
 		if main {
 			// 主线可有多条提醒：不带 scheduleId 一律新建，按名字区分
 			if strings.TrimSpace(a.Name) == "" {
-				return apigen.Schedule{}, "", errf(CodeInvalidSchedule, "reminders on the main conversation need a name; to change one, pass its scheduleId")
+				return in, "", nil, errf(CodeInvalidSchedule, "reminders on the main conversation need a name; to change one, pass its scheduleId")
 			}
-			sc, err := s.sched.Put(ctx, "", in, "agent")
-			return sc, tid, err
+			return in, tid, putByID, nil
 		}
-		sc, err := s.sched.PutForThread(ctx, tid, in, "agent")
-		return sc, tid, err
+		return in, tid, func(ctx context.Context, in schedule.Input) (apigen.Schedule, error) {
+			return s.sched.PutForThread(ctx, tid, in, "agent")
+		}, nil
 	case string(apigen.ScheduleModeNewThread):
 		in.Role, in.ThinkingLevel, in.OrbType, in.Overlap, in.KeepLast = a.Role, a.ThinkingLevel, a.OrbType, a.Overlap, a.KeepLast
 		if a.Model != "" {
 			m, ok := parseModelRef(a.Model)
 			if !ok {
-				return apigen.Schedule{}, "", errf(CodeInvalidSchedule, "model must be provider/id")
+				return in, "", nil, errf(CodeInvalidSchedule, "model must be provider/id")
 			}
 			in.Model = m
 		}
@@ -857,7 +886,7 @@ func (s *Service) putSchedule(ctx context.Context, c toolCtx, a setScheduleArgs,
 		case a.Project != "":
 			p, err := s.projectByName(ctx, a.Project)
 			if err != nil {
-				return apigen.Schedule{}, "", err
+				return in, "", nil, err
 			}
 			in.ProjectID = p.ID
 		case c.inSpace() && c.space.ProjectID != nil:
@@ -870,10 +899,9 @@ func (s *Service) putSchedule(ctx context.Context, c toolCtx, a setScheduleArgs,
 			// 目标（mode / projectId）不可改：更新时不带它们
 			in.ProjectID = ""
 		}
-		sc, err := s.sched.Put(ctx, a.ScheduleID, in, "agent")
-		return sc, "", err
+		return in, "", putByID, nil
 	}
-	return apigen.Schedule{}, "", errf(CodeInvalidSchedule, "mode must be thread or new_thread")
+	return in, "", nil, errf(CodeInvalidSchedule, "mode must be thread or new_thread")
 }
 
 // scheduleSummary 是审计里的定时摘要：`<name> · <kind> <spec> · <mode>`。
@@ -931,6 +959,61 @@ func (s *Service) confirmDeleteSchedule(ctx context.Context, _ db.AssistantConfi
 		return "", errf(CodeCoordinatorUnavailable, "schedules are not available")
 	}
 	return "", s.sched.Delete(ctx, a.ScheduleID)
+}
+
+// setScheduleConfirmArgs 是非主人回合 set_schedule{action: set} 的确认执行参数：原参数与发起的对话。
+type setScheduleConfirmArgs struct {
+	ThreadID string          `json:"threadId"`
+	Kind     string          `json:"kind"`
+	Args     setScheduleArgs `json:"args"`
+}
+
+// requestSetSchedule 给全局助手非主人回合里的定时新建与修改挂确认卡（M42）。先按与执行时相同的规则解析并校验，
+// 参数有错直接回给 Bot，不让主人去批一张注定失败的卡；同名冲突等要查库的错误在执行时回报。
+func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setScheduleArgs, threadTarget func() (string, bool, error)) (any, error) {
+	if err := s.allowMutate(c); err != nil {
+		return nil, err
+	}
+	in, target, _, err := s.prepareSchedule(ctx, c, a, threadTarget)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := schedule.Validate(in, s.cfg.Now()); err != nil {
+		return nil, err
+	}
+	name := label(a.Name)
+	verb, title := "create", fmt.Sprintf("Create schedule %q?", name)
+	if a.ScheduleID != "" {
+		verb, title = "change", fmt.Sprintf("Change schedule %q (%s)?", name, a.ScheduleID)
+	}
+	spec := a.Cron + a.Every
+	if a.At != nil {
+		spec = time.UnixMilli(*a.At).UTC().Format(time.RFC3339)
+	}
+	summary := fmt.Sprintf("The assistant wants to %s the schedule %q (%s %s, mode %s) during a turn you did not start.\n\nPrompt:\n%s",
+		verb, name, a.Kind, spec, in.Mode, truncRunes(a.Prompt, 1200))
+	return s.requestConfirm(ctx, c, confirmReq{
+		Action: string(apigen.ActionSetSchedule), Target: cmp.Or(a.ScheduleID, target, name), TargetLabel: name, Title: title, Summary: summary,
+		AuditThread: target, AuditSchedule: a.ScheduleID,
+		Args: setScheduleConfirmArgs{ThreadID: c.ThreadID, Kind: c.Kind, Args: a},
+	})
+}
+
+// confirmSetSchedule 是非主人回合 set_schedule{action: set} 的确认执行函数：以发起的对话为上下文照常写入。
+func (s *Service) confirmSetSchedule(ctx context.Context, _ db.AssistantConfirmation, args json.RawMessage) (string, error) {
+	var p setScheduleConfirmArgs
+	if err := json.Unmarshal(args, &p); err != nil {
+		return "", err
+	}
+	if s.sched == nil {
+		return "", errf(CodeCoordinatorUnavailable, "schedules are not available")
+	}
+	c := toolCtx{HostToolCall: threads.HostToolCall{ThreadID: p.ThreadID, Kind: p.Kind, OwnerTurn: true}}
+	sc, _, err := s.putSchedule(ctx, c, p.Args, s.scheduleThreadTarget(ctx, c, p.Args.ThreadID))
+	if err != nil {
+		return "", err
+	}
+	return "Schedule " + sc.ID + ": " + scheduleSummary(sc), nil
 }
 
 // ---- list_schedules / list_projects / get_stats ----

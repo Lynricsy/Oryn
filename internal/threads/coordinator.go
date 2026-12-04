@@ -56,7 +56,8 @@ type HostToolCall struct {
 	// CallID 是 host_tool_call 帧的 id；ToolCallID 是模型侧的工具调用 id。
 	CallID, ToolCallID, Name string
 	Args                     json.RawMessage
-	// OwnerTurn 为真表示这段活动里没有下发过自动化消息（只用于审计的 origin，不参与放行判断）。
+	// OwnerTurn 为真表示这段活动里没有下发过自动化消息（主人亲发的回合）。用于审计的 origin，也参与放行：
+	// 非主人回合里改身份与技能（M41）、新建或修改定时（M42）要主人确认，守门人按它区分 allow 档是否放行（M42）。
 	OwnerTurn bool
 	// Research 是研究员对话的角色（"web" / "private"，M26；其余为空）；Variant 是 orbd 报回的、在跑的 agent 的启动变体
 	// （见 AgentProfile.Variant；未知为空）。两者都是控制面的事实，放行判断以它们为准。

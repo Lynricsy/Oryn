@@ -239,6 +239,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// M41：自动回合里改自己的身份与技能
 	s.onConfirm(ToolUpdateProfile, s.confirmUpdateProfile)
 	s.onConfirm(ToolWriteSkill, s.confirmWriteSkill)
+	// M42：非主人回合里新建或修改定时
+	s.onConfirm(string(apigen.ActionSetSchedule), s.confirmSetSchedule)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)
 		s.refreshPolicy = func(ctx context.Context, orbID string) error {

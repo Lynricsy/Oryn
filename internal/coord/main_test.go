@@ -58,16 +58,16 @@ func TestMainScheduleTool(t *testing.T) {
 		assert.True(t, r.IsError && strings.HasPrefix(r.Text, code+":"), r.Text)
 	}
 
-	a := details(t, e.call(main, ToolSetSchedule, `{"action":"set","name":"a","kind":"every","every":"1h","prompt":"p"}`, false))["schedule"].(map[string]any)
-	b := details(t, e.call(main, ToolSetSchedule, `{"action":"set","name":"b","kind":"every","every":"1h","prompt":"p"}`, false))["schedule"].(map[string]any)
+	a := details(t, e.call(main, ToolSetSchedule, `{"action":"set","name":"a","kind":"every","every":"1h","prompt":"p"}`, true))["schedule"].(map[string]any)
+	b := details(t, e.call(main, ToolSetSchedule, `{"action":"set","name":"b","kind":"every","every":"1h","prompt":"p"}`, true))["schedule"].(map[string]any)
 	assert.Equal(t, main.ID, a["threadId"])
 	assert.Equal(t, main.ID, b["threadId"])
 	assert.NotEqual(t, a["id"], b["id"])
 
 	failsWith(e.call(main, ToolSetSchedule, `{"action":"set","kind":"every","every":"1h","prompt":"p"}`, false), CodeInvalidSchedule)
-	failsWith(e.call(main, ToolSetSchedule, `{"action":"set","name":"a","kind":"every","every":"1h","prompt":"p"}`, false), schedule.CodeNameTaken)
+	failsWith(e.call(main, ToolSetSchedule, `{"action":"set","name":"a","kind":"every","every":"1h","prompt":"p"}`, true), schedule.CodeNameTaken)
 
-	upd := details(t, e.call(main, ToolSetSchedule, `{"action":"set","scheduleId":"`+a["id"].(string)+`","name":"a","kind":"every","every":"2h","prompt":"q"}`, false))["schedule"].(map[string]any)
+	upd := details(t, e.call(main, ToolSetSchedule, `{"action":"set","scheduleId":"`+a["id"].(string)+`","name":"a","kind":"every","every":"2h","prompt":"q"}`, true))["schedule"].(map[string]any)
 	assert.Equal(t, a["id"], upd["id"])
 	assert.Equal(t, "q", upd["prompt"])
 
