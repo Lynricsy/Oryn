@@ -167,10 +167,62 @@ func (q *Queries) GetSandboxByOrb(ctx context.Context, orbID string) (Sandbox, e
 	return i, err
 }
 
+const listLiveAgentSandboxes = `-- name: ListLiveAgentSandboxes :many
+SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at, purpose FROM sandboxes WHERE purpose = 'agent' AND state IN ('creating', 'ready', 'destroying') ORDER BY created_at
+`
+
+// The owner's list: restore_check probes are control-plane internals and never leave it.
+func (q *Queries) ListLiveAgentSandboxes(ctx context.Context) ([]Sandbox, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveAgentSandboxes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Sandbox{}
+	for rows.Next() {
+		var i Sandbox
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrbID,
+			&i.OwnerOrbID,
+			&i.OwnerThreadID,
+			&i.Backend,
+			&i.ProviderName,
+			&i.Type,
+			&i.CreatedNetwork,
+			&i.Network,
+			&i.State,
+			&i.IdleSec,
+			&i.LastActiveAt,
+			&i.TtlDeadline,
+			&i.HardDeadline,
+			&i.CreatedAt,
+			&i.ReadyAt,
+			&i.DestroyedAt,
+			&i.DestroyReason,
+			&i.Error,
+			&i.DestroyAttempts,
+			&i.DestroyRetryAt,
+			&i.Purpose,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveSandboxes = `-- name: ListLiveSandboxes :many
 SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at, purpose FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying') ORDER BY created_at
 `
 
+// Every live sandbox, restore_check probes included (reconcile).
 func (q *Queries) ListLiveSandboxes(ctx context.Context) ([]Sandbox, error) {
 	rows, err := q.db.QueryContext(ctx, listLiveSandboxes)
 	if err != nil {
@@ -278,7 +330,7 @@ func (q *Queries) ListSandboxesByOwnerOrb(ctx context.Context, arg ListSandboxes
 
 const listSandboxesByThread = `-- name: ListSandboxesByThread :many
 SELECT id, orb_id, owner_orb_id, owner_thread_id, backend, provider_name, type, created_network, network, state, idle_sec, last_active_at, ttl_deadline, hard_deadline, created_at, ready_at, destroyed_at, destroy_reason, error, destroy_attempts, destroy_retry_at, purpose FROM sandboxes
-WHERE owner_thread_id = ?1
+WHERE owner_thread_id = ?1 AND purpose = 'agent'
   AND (state IN ('creating', 'ready', 'destroying') OR COALESCE(destroyed_at, created_at) >= ?2)
 ORDER BY created_at
 `
@@ -288,6 +340,7 @@ type ListSandboxesByThreadParams struct {
 	Since         *int64 `json:"since"`
 }
 
+// Agent sandboxes only: restore_check probes have no thread (owner_thread_id = ”).
 func (q *Queries) ListSandboxesByThread(ctx context.Context, arg ListSandboxesByThreadParams) ([]Sandbox, error) {
 	rows, err := q.db.QueryContext(ctx, listSandboxesByThread, arg.OwnerThreadID, arg.Since)
 	if err != nil {

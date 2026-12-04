@@ -7672,7 +7672,9 @@ paths:
       tags: [sandboxes]
       operationId: listSandboxes
       summary: agent 沙箱列表
-      description: 给了 `thread` 时返回该线程名下在用的沙箱加最近 60 分钟内结束的；省略时返回全部在用的沙箱。
+      description: |
+        给了 `thread` 时返回该线程名下在用的沙箱加最近 60 分钟内结束的；省略时返回全部在用的沙箱。
+        只有 agent 沙箱：控制面为闲置回收建的删盘前验收沙箱（M39）不列出，但计入 `sandbox.max_total`。
       parameters:
         - name: thread
           in: query
@@ -7696,7 +7698,7 @@ paths:
       tags: [sandboxes]
       operationId: deleteSandbox
       summary: 销毁沙箱（原因记为 `owner`）
-      description: 不存在 → 404 `sandbox_not_found`；已结束的沙箱直接成功。
+      description: 不存在或是控制面的删盘前验收沙箱（M39）→ 404 `sandbox_not_found`；已结束的沙箱直接成功。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -11546,8 +11548,10 @@ components:
         errorCode:
           type: string
           description: |
-            `state = restore_failed` 时的原因：`create_failed`（新 orb 建立失败）、`import_failed`（导入工作区失败）、
-            `probe_failed`（会话在新 orb 上续不上）、`rebind_failed`、`untrusted_profile`（不可信备份记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+            `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
+            `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
+            线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
+            记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
         error:
           type: string
           description: 失败详情

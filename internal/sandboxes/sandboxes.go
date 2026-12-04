@@ -228,10 +228,11 @@ func views(rows []db.Sandbox) []apigen.Sandbox {
 	return out
 }
 
-// List 返回线程名下的沙箱（在用的加最近 60 分钟内结束的）；threadID 为空时返回全部在用的。
+// List 返回线程名下的沙箱（在用的加最近 60 分钟内结束的）；threadID 为空时返回全部在用的。只有 agent 沙箱：验收沙箱
+// （restore_check）是控制面内部资源，不对外列出。
 func (s *Service) List(ctx context.Context, threadID string) ([]apigen.Sandbox, error) {
 	if threadID == "" {
-		rows, err := s.st.Q.ListLiveSandboxes(ctx)
+		rows, err := s.st.Q.ListLiveAgentSandboxes(ctx)
 		return views(rows), err
 	}
 	since := s.now().Add(-recentWindow).UnixMilli()
@@ -239,10 +240,10 @@ func (s *Service) List(ctx context.Context, threadID string) ([]apigen.Sandbox, 
 	return views(rows), err
 }
 
-// Destroy 由主人发起销毁（reason owner）；已结束的沙箱直接成功。
+// Destroy 由主人发起销毁（reason owner）；已结束的沙箱直接成功。验收沙箱同不存在（只由 DestroyProbe 与回收器销毁）。
 func (s *Service) Destroy(ctx context.Context, id string) error {
 	sb, err := s.st.Q.GetSandbox(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && sb.Purpose != PurposeAgent) {
 		return errf(CodeNotFound, "sandbox %s not found", id)
 	}
 	if err != nil {

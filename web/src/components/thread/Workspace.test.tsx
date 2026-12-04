@@ -174,6 +174,40 @@ describe("信息面板：工作区备份", () => {
 		await waitFor(() => expect(restoreCalls()).toHaveLength(1));
 	});
 
+	it("恢复失败（threads_changed）：显示恢复专用的原因，不是「未知原因」", () => {
+		seed(
+			thread({
+				state: "error",
+				workspace: {
+					...SAVED,
+					state: "restore_failed",
+					errorCode: "threads_changed",
+				},
+			}),
+		);
+		mount(<InfoPanel threadId={T} />);
+		const failed = screen.getByTestId("workspace-failed");
+		expect(failed).toHaveTextContent("原因：恢复期间备份关联的线程有了变化");
+		expect(failed).not.toHaveTextContent("未知原因");
+	});
+
+	it("恢复失败（只有热换文案的码）：退到热换的原因文案", () => {
+		seed(
+			thread({
+				state: "error",
+				workspace: {
+					...SAVED,
+					state: "restore_failed",
+					errorCode: "quota_exceeded",
+				},
+			}),
+		);
+		mount(<InfoPanel threadId={T} />);
+		expect(screen.getByTestId("workspace-failed")).toHaveTextContent(
+			"原因：工作区备份总量已达上限",
+		);
+	});
+
 	it("没有 orb 也没有备份：仍是只读说明", () => {
 		seed(thread());
 		mount(<InfoPanel threadId={T} />);

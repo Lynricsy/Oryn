@@ -43,7 +43,7 @@ import {
 	swapStageKey,
 } from "../../lib/orb-swap";
 import { isCoordinatorThread } from "../../lib/thread-kind";
-import { restoreFailKey } from "../../lib/workspace-archive";
+import { restoreFailLabel } from "../../lib/workspace-archive";
 import type { ResponseData, TodoItem, TodoPhase } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { restoreThreadWorkspace, wakeThread } from "../../state/actions";
@@ -664,9 +664,7 @@ function WorkspaceSection({
 					<FaultLine
 						title={workspace.error}
 						message={t("workspace.failedReason", {
-							reason: t(
-								`workspace.restoreFail.${restoreFailKey(workspace.errorCode)}`,
-							),
+							reason: t(restoreFailLabel(workspace.errorCode)),
 						})}
 					/>
 				</div>

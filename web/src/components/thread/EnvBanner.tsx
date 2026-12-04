@@ -32,7 +32,7 @@ import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
 } from "../../lib/setup-diagnosis";
-import { restoreFailKey } from "../../lib/workspace-archive";
+import { restoreFailLabel } from "../../lib/workspace-archive";
 import {
 	createThread,
 	fetchSetupRunLog,
@@ -368,9 +368,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 					<>
 						<div className="text-muted" title={ws.error}>
 							{t("workspace.failedReason", {
-								reason: t(
-									`workspace.restoreFail.${restoreFailKey(ws.errorCode)}`,
-								),
+								reason: t(restoreFailLabel(ws.errorCode)),
 							})}
 						</div>
 						<div className="text-faint">{t("envBanner.restoreFailedHint")}</div>

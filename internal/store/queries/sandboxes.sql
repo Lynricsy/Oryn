@@ -23,14 +23,20 @@ WHERE owner_orb_id = @owner_orb_id
   AND (state IN ('creating', 'ready', 'destroying') OR COALESCE(destroyed_at, created_at) >= @since)
 ORDER BY created_at;
 
+-- Agent sandboxes only: restore_check probes have no thread (owner_thread_id = '').
 -- name: ListSandboxesByThread :many
 SELECT * FROM sandboxes
-WHERE owner_thread_id = @owner_thread_id
+WHERE owner_thread_id = @owner_thread_id AND purpose = 'agent'
   AND (state IN ('creating', 'ready', 'destroying') OR COALESCE(destroyed_at, created_at) >= @since)
 ORDER BY created_at;
 
+-- Every live sandbox, restore_check probes included (reconcile).
 -- name: ListLiveSandboxes :many
 SELECT * FROM sandboxes WHERE state IN ('creating', 'ready', 'destroying') ORDER BY created_at;
+
+-- The owner's list: restore_check probes are control-plane internals and never leave it.
+-- name: ListLiveAgentSandboxes :many
+SELECT * FROM sandboxes WHERE purpose = 'agent' AND state IN ('creating', 'ready', 'destroying') ORDER BY created_at;
 
 -- Quota counts include 'destroying': the VM disk, tap and slot are only released once the provider's delete succeeds
 -- (the row then turns 'destroyed'), so a sandbox whose cleanup keeps failing still holds its share.

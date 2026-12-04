@@ -15221,8 +15221,10 @@ type ThreadWorkspace struct {
 	// Error 失败详情
 	Error *string `json:"error,omitempty"`
 
-	// ErrorCode `state = restore_failed` 时的原因：`create_failed`（新 orb 建立失败）、`import_failed`（导入工作区失败）、
-	// `probe_failed`（会话在新 orb 上续不上）、`rebind_failed`、`untrusted_profile`（不可信备份记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+	// ErrorCode `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
+	// `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
+	// 线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
+	// 记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// ExpiresAt `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删）

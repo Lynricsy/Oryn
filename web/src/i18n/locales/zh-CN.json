@@ -3365,6 +3365,7 @@
 			"create_failed": "新 orb 没能建起来",
 			"import_failed": "导入工作区失败",
 			"probe_failed": "会话在新 orb 上续不上",
+			"threads_changed": "恢复期间备份关联的线程有了变化",
 			"rebind_failed": "切换线程失败",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
 			"unknown": "未知原因"

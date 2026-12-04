@@ -1979,7 +1979,8 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
 
 `sandboxes.CreateProbe(ProbeParams{OwnerOrbID, Backend})` 由控制面直接建（没有 owner 线程，`owner_thread_id = ''`）：与 agent 沙箱共用 `start` / `awaitReady`，`orbs.Create` 只带 provider、类型与 `network = none`，零凭据（不带项目、GitHub 身份与全自动标记）；计入 `sandbox.max_total`、不计 `max_per_orb`；硬寿命 `min(sandbox.max_lifetime, 2h)`；就绪失败或 ctx 结束时就地销毁；未知 owner orb → `invalid_request`。`DestroyProbe` 只认 `restore_check`，`destroy_reason = restore_check_done`。
 
-- 对 owner orb 里的 agent 不可见：orb 内的 `list` 过滤掉，按 id 操作一律回 `sandbox_not_found`，碰不到 `exec` / `cp` / `extend` / `destroy`；没有归属线程，不发 `sandboxes.changed`。主人侧 `GET /api/v1/sandboxes`（省略 `thread`）的全部在用列表里会出现，`ownerThreadId` 为空串。
+- 对 owner orb 里的 agent 不可见：orb 内的 `list` 过滤掉，按 id 操作一律回 `sandbox_not_found`，碰不到 `exec` / `cp` / `extend` / `destroy`；没有归属线程，不发 `sandboxes.changed`。
+- 对主人同样不可见（控制面内部资源）：`GET /api/v1/sandboxes` 省略 `thread` 时走 `ListLiveAgentSandboxes`、给了 `thread` 时 `ListSandboxesByThread` 也只取 `purpose = 'agent'`，所以 `oryn sandbox ls` 与全局助手的 `listSandboxes` 都看不到它；`DELETE /api/v1/sandboxes/{id}`（`oryn sandbox rm`）对它回 404 `sandbox_not_found`，只由 `DestroyProbe` 与回收器销毁。它的 orb 与 agent 沙箱的 orb 一样受 `orb_is_sandbox` 保护。回收器与对账用的 `ListLiveSandboxes`、`ListSandboxesByOwnerOrb`、`GetSandboxByOrb` 与配额的 `CountLiveSandboxes` 仍含它。
 - 回收器（`reconcileOne`）对它不看线程归档 / 删除，也不按空闲回收（导入大归档期间没有 `exec` / `cp` 记活动）；硬寿命、TTL、owner orb 离场、创建超时与失联照旧。
 
 ### 恢复（`swap_ops.kind = restore`）
@@ -3684,8 +3685,8 @@ orb 内的 `oryn sandbox …` 与 `sandbox_*` 工具经 `orbd.sock` 发 `sandbox
 
 |方法与路径|operationId|参数|响应|
 |---|---|---|---|
-|`GET /api/v1/sandboxes`|`listSandboxes`|`thread?`|`SandboxList{sandboxes: Sandbox[]}`：给了 `thread` 时是该线程名下在用的加最近 60 分钟内结束的；省略时是全部在用的|
-|`DELETE /api/v1/sandboxes/{sandbox}`|`deleteSandbox`|—|204（`destroy_reason = owner`；已结束的直接成功）；不存在 404 `sandbox_not_found`，其余沙箱错误 400|
+|`GET /api/v1/sandboxes`|`listSandboxes`|`thread?`|`SandboxList{sandboxes: Sandbox[]}`：给了 `thread` 时是该线程名下在用的加最近 60 分钟内结束的；省略时是全部在用的。只有 `purpose = agent`（M39 的验收沙箱不列出）|
+|`DELETE /api/v1/sandboxes/{sandbox}`|`deleteSandbox`|—|204（`destroy_reason = owner`；已结束的直接成功）；不存在或是验收沙箱 404 `sandbox_not_found`，其余沙箱错误 400|
 
 - tag `sandboxes`，只对主人开放（Cookie + CSRF 或设备令牌 `odt_…`）。全局助手的 `oryn` 工具策略：`listSandboxes` 只读放行，`deleteSandbox` 拒绝（`sandboxes are destroyed by the thread that owns them or by the owner`）。
 - **`sandboxes.changed`**：WS 服务端消息 `WsServerSandboxesChanged{type: "sandboxes.changed", threadId}`，在某线程名下的沙箱创建、就绪、失败、改网络、续期、开始销毁与销毁完成时发给全部私有连接。客户端让该线程的沙箱查询失效，WS 每次重新 open 后也要自行失效一次。
