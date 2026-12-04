@@ -3,7 +3,13 @@
  * 信息面板的子 agent 列表也列出这些已入库的子 agent。存档按完整路径区分，标签读持久化标题。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../../api/client";
@@ -596,5 +602,98 @@ describe("子 agent 派发树", () => {
 	it("根上、没有下级的子 agent 不显示层级区", () => {
 		renderDialog("1-Other", { agentStatus: "none", entries: NESTED });
 		expect(screen.queryByRole("navigation", { name: "派发层级" })).toBeNull();
+	});
+});
+
+describe("已结束子 agent 的自动收起", () => {
+	/** 订阅快照：`agent.subagents` 里带着服务端保留的、早已结束的子 agent 帧（会经 reducer 重放）。 */
+	function subscribeSnapshot() {
+		getThreadStore(T)
+			.getState()
+			.apply([
+				{
+					type: "thread.snapshot",
+					snapshot: {
+						type: "thread.snapshot",
+						threadId: T,
+						thread: {
+							id: T,
+							title: "t",
+							titleSource: "auto",
+							state: "idle",
+							stateChangedAt: 0,
+							pinned: false,
+							labels: [],
+							unread: false,
+							createdAt: 0,
+							updatedAt: 0,
+						},
+						agent: {
+							status: "ready",
+							working: false,
+							pendingUi: [],
+							subagents: [
+								{
+									type: "subagent_lifecycle",
+									payload: {
+										id: "0-Scout",
+										agent: "scout",
+										index: 0,
+										status: "completed",
+									},
+								},
+							],
+							live: [],
+						},
+						lastSeq: 0,
+						transcriptRev: 0,
+						fullReplay: false,
+					},
+				},
+			]);
+	}
+
+	/** `get_subagents` 快照：Core 记的最后更新时刻。 */
+	function coreSnapshot(lastUpdate: number) {
+		cmd.mockImplementation(async (_t: string, f: { type: string }) =>
+			f.type === "get_subagents"
+				? {
+						subagents: [
+							{
+								id: "0-Scout",
+								agent: "scout",
+								index: 0,
+								status: "completed",
+								lastUpdate,
+							},
+						],
+					}
+				: {},
+		);
+	}
+
+	function mountPanel() {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<InfoPanel threadId={T} />
+			</QueryClientProvider>,
+		);
+	}
+
+	it("冷打开：快照重放的旧终态按 Core 时刻直接收起，不因重放时刻多列一分钟", async () => {
+		coreSnapshot(Date.now() - 10 * 60_000);
+		subscribeSnapshot();
+		mountPanel();
+		await waitFor(() => expect(sentTypes()).toContain("get_subagents"));
+		await screen.findByRole("button", { name: "已结束 1 个" });
+		expect(screen.queryByRole("button", { name: /scout/ })).toBeNull();
+	});
+
+	it("冷打开：刚在 Core 里结束（含复活后再结束）的照常列出", async () => {
+		coreSnapshot(Date.now() - 1_000);
+		subscribeSnapshot();
+		mountPanel();
+		await screen.findByRole("button", { name: /scout/ });
+		expect(screen.queryByRole("button", { name: /^已结束/ })).toBeNull();
 	});
 });

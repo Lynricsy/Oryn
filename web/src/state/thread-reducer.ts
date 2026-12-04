@@ -131,7 +131,8 @@ export interface SubagentLive {
 	parentSubagentId?: string;
 	sessionFile?: string;
 	progress?: JsonRecord;
-	updatedAt: number;
+	/** 本页收到它最后一帧的时刻（epoch ms）；快照重放出来、时刻未知的缺失（见 `replayedSubagents`）。 */
+	updatedAt?: number;
 }
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -1291,6 +1292,26 @@ export function viewAwaitOf(
 	return s.pendingUi.find((r) => viewAwaitCallIdOf(r) === toolCallId);
 }
 
+/**
+ * 快照重放的子 agent 帧不是此刻发生的，`upsertSubagent` 记下的重放时刻不可信：状态没变的沿用重放前的时刻，
+ * 新出现或状态变了的不记时刻（信息面板改用同 id 的 Core 快照时刻 `lastUpdate`，再没有就按看到的变化计）。
+ */
+function replayedSubagents(
+	before: Readonly<Record<string, SubagentLive>>,
+	after: Readonly<Record<string, SubagentLive>>,
+): Record<string, SubagentLive> {
+	const out: Record<string, SubagentLive> = {};
+	for (const [key, sub] of Object.entries(after)) {
+		const prev = before[key];
+		const { updatedAt: _replayed, ...rest } = sub;
+		out[key] =
+			prev?.updatedAt !== undefined && prev.status === sub.status
+				? { ...rest, updatedAt: prev.updatedAt }
+				: rest;
+	}
+	return out;
+}
+
 /** `thread.snapshot`：以服务端缓冲为准重建叠加层与 agent 状态；已有条目保留（随后按 afterSeq 补发）。 */
 export function applySnapshot(
 	s: ThreadViewState,
@@ -1377,6 +1398,7 @@ export function applySnapshot(
 		if (isRecord(fr) && typeof fr.type === "string")
 			next = applyFrame(next, fr as OmpFrame);
 	}
+	next = { ...next, subagents: replayedSubagents(s.subagents, next.subagents) };
 	// 叠加层里可能有已被已有条目覆盖的部分
 	const covered = new Set<string>();
 	for (const e of next.entries) {
