@@ -28,11 +28,11 @@ function th(id: string, p: Partial<Thread> = {}): Thread {
 	};
 }
 
-const T1 = th("T1", { projectId: ORYN.id, labels: ["bug"], lastMessageAt: 5 });
-const T2 = th("T2", { projectId: ORYN.id, shippedAt: 4, lastMessageAt: 4 });
+const T1 = th("T1", { projectId: ORYN.id, labels: ["bug"], lastPromptAt: 5 });
+const T2 = th("T2", { projectId: ORYN.id, shippedAt: 4, lastPromptAt: 4 });
 const SPACE = th("SP", { projectId: ORYN.id, kind: "space" });
 const OTHER = th("T9", { projectId: CORE.id });
-const T3 = th("T3", { projectId: ORYN.id, archivedAt: 3, lastMessageAt: 3 });
+const T3 = th("T3", { projectId: ORYN.id, archivedAt: 3, lastPromptAt: 3 });
 
 const rows = () =>
 	screen.getAllByTestId("project-thread-row").map((r) => r.dataset.thread);

@@ -1,6 +1,6 @@
 /**
  * 项目总览（M24，`/projects`）：一行一个项目（徽标、名称、描述与仓库、近 14 天每天回合数的曲线、线程数与最后活跃），
- * 按最近活动排序。页头 `⋯` 菜单里「显示已归档项目」（状态在 URL 的 `?archived=1`，刷新与切分区回来都保持）。
+ * 按最近一次提示排序（agent 干活时不换位）。页头 `⋯` 菜单里「显示已归档项目」（状态在 URL 的 `?archived=1`，刷新与切分区回来都保持）。
  */
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,7 +22,7 @@ import {
 } from "../../components/ui/primitives";
 import { formatRelative } from "../../lib/format";
 import {
-	byActivity,
+	byPrompted,
 	lastActive,
 	type ProjectActivity,
 	projectActivity,
@@ -152,9 +152,9 @@ export function ProjectsOverviewPage(): ReactNode {
 	});
 	const active = (projects.data?.projects ?? [])
 		.filter((p) => !p.archivedAt)
-		.sort(byActivity(activity));
+		.sort(byPrompted(activity));
 	const archivedList = (archived.data?.projects ?? []).toSorted(
-		byActivity(activity),
+		byPrompted(activity),
 	);
 	return (
 		<ProjectShell
