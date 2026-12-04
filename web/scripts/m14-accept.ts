@@ -772,7 +772,7 @@ async function mockR16() {
 	await shot(p, "mock-r16-list");
 }
 
-/** R18：已绑定项目的线程输入框键入 `#关键字` 出现候选，回车加入 Markdown 附件；未绑定项目不出现菜单。 */
+/** R18：已绑定项目的线程输入框键入 `#关键字` 出现候选，回车换成 `pr://owner/repo/N` 留在输入框并画底色；未绑定项目不出现菜单。 */
 async function mockR18() {
 	const p = await mockThread(MAIN_THREAD);
 	// 未绑定项目（或无项目）的线程，留到最后验「不出现菜单」
@@ -804,24 +804,34 @@ async function mockR18() {
 	);
 	await shot(p, "mock-r18-menu");
 	await box.press("Enter");
-	const name = "webapp-pr-124.md";
-	await p
-		.getByRole("button", { name: `移除 ${name}` })
-		.waitFor({ timeout: 10_000 })
-		.then(
-			() => expect(true, `回车后附件条出现 ${name}`),
-			() => expect(false, `回车后附件条没有 ${name}`),
-		);
+	const ref = "pr://oryn-demo/webapp/124";
 	const left = await box.inputValue();
 	expect(
-		!left.includes("#面板"),
-		`输入框里不再有 #面板（${JSON.stringify(left)}）`,
+		left === `${ref} `,
+		`回车后输入框里是 ${ref}（${JSON.stringify(left)}）`,
+	);
+	expect(
+		(await p
+			.locator(`[data-testid=ref-highlight] mark[data-ref-url="${ref}"]`)
+			.count()) === 1,
+		`输入框里的 ${ref} 画出底色`,
 	);
 	expect(
 		!(await transcriptText(p)).includes("#面板"),
 		"没有把 #面板 当作消息发出去",
 	);
-	await shot(p, "mock-r18-attached");
+	await shot(p, "mock-r18-inserted");
+	await box.pressSequentially("m14 R18：参考这个 PR");
+	await box.press("Enter");
+	await waitFor(
+		"转录里出现引用",
+		async () => (await transcriptText(p)).includes(ref),
+		15_000,
+	).then(
+		() => expect(true, `发送后转录里的消息含 ${ref}`),
+		() => expect(false, `发送后转录里没有 ${ref}`),
+	);
+	await shot(p, "mock-r18-sent");
 	// Esc 只关菜单、不清空输入
 	await box.fill("看 #webs");
 	await menu.waitFor({ timeout: 10_000 });
@@ -831,17 +841,6 @@ async function mockR18() {
 		(await menu.count()) === 0 && (await box.inputValue()) === "看 #webs",
 		"菜单打开时按 Esc 只关菜单不清空输入",
 	);
-	await box.fill("m14 R18：参考这个 PR");
-	await box.press("Enter");
-	await waitFor(
-		"转录里出现附件",
-		async () => (await transcriptText(p)).includes(name),
-		15_000,
-	).then(
-		() => expect(true, `发送后转录里的附件块含 ${name}`),
-		() => expect(false, `发送后转录里没有 ${name}`),
-	);
-	await shot(p, "mock-r18-sent");
 	if (!other) {
 		expect(false, "fixtures 里找不到未绑定项目的线程");
 		return;
@@ -2714,7 +2713,7 @@ async function realR16() {
 	);
 }
 
-/** R18（真机）：输入框键入 `#关键字` → 候选；回车 → Markdown 附件；发送后转录里有该附件。 */
+/** R18（真机）：输入框键入 `#关键字` → 候选；回车 → `issue://[host/]owner/repo/N` 留在输入框；发送后转录里的消息含该引用。 */
 async function realR18() {
 	const mt = await ensureMainThread();
 	const p = await realPage();
@@ -2752,28 +2751,22 @@ async function realR18() {
 	);
 	await shot(p, "real-r18-menu");
 	await box.press("Enter");
-	const name = `widgets-issue-${ISSUE_NUMBER}.md`;
-	await p
-		.getByRole("button", { name: new RegExp(name.replaceAll(".", "\\.")) })
-		.first()
-		.waitFor({ timeout: 15_000 })
-		.then(
-			() => expect(true, `附件条出现 ${name}`),
-			() => expect(false, `附件条没有 ${name}`),
-		);
+	// 假 GitHub 不在 github.com：地址里带上它的主机名
+	const left = await box.inputValue();
+	const ref = left.trim();
 	expect(
-		!(await box.inputValue()).includes("#README"),
-		"输入框里不再有 #README",
+		new RegExp(`^issue://(?:[^/\\s]+/)?${REPO}/${ISSUE_NUMBER} $`).test(left),
+		`回车后输入框里是 issue://…/${REPO}/${ISSUE_NUMBER}（${JSON.stringify(left)}）`,
 	);
 	const n = await assistantCount(mt.id);
-	await box.fill("m14 R18：看看这个 issue");
+	await box.pressSequentially("m14 R18：看看这个 issue");
 	await box.press("Enter");
 	await waitAssistant(mt.id, n + 1, 90_000).catch(() => undefined);
 	const msgs = await userMessages(mt.id);
 	const last = msgs.at(-1) ?? "";
 	expect(
-		last.includes(name),
-		`发送后转录里的附件块含 ${name}（${clip(oneLine(last), 200)}）`,
+		last.includes(ref),
+		`发送后转录里的消息含 ${ref}（${clip(oneLine(last), 200)}）`,
 	);
 	await shot(p, "real-r18-sent");
 }

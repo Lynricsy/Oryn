@@ -2189,7 +2189,6 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |`GET /api/v1/github/presets`|`GitHubPresetList{presets[]{id, name, trigger: GitHubTriggerInput, gates?: GitHubGates}}`，`id` ∈ `robomp_triage`、`robomp_review`、`robomp_release`；提示词由 `internal/github/presets/*.md` 嵌入，加载时去掉开头的出处注释|
 |`GET`、`POST /api/v1/projects/{id}/github/triggers`；`PATCH`、`DELETE /api/v1/github/triggers/{id}`|触发规则。`event` ∈ `issue_opened`、`issue_reopened`、`issue_labeled`、`mention`、`pull_request_opened`、`workflow_run_completed`；M15 新增字段 `drivers`（`writers` \| `writers_and_author`（默认）\| `anyone`）、`maintainers[]`、`reviewerBots[]`、`models[]`、`thinking`、`implAuth`、`commentOnlyReviews`、`autocloseHours`（1–720）、`maxDurationSec`（0–604800，0 = 清除）、`completionReminders`、`releasePrefix`（只用于 `workflow_run_completed`）。项目未绑定 → 409 `github_not_bound`；`mention` 规则要求 Agent 已连接 → 409 `github_agent_required`|
 |`GET /api/v1/projects/{id}/github/refs?q=`|`#` 候选：空 = 最近更新的打开项；纯数字 = 按编号；其它 = `search/issues`|
-|`POST /api/v1/projects/{id}/github/refs/{number}/attachment`|把 issue / PR 连同评论渲染成 Markdown 附件（未绑定线程），201 `Attachment`|
 |`PUT`、`DELETE /api/v1/threads/{id}/github/pulls/{number}?repo=`|暂停 / 恢复回流（恢复时 CI 轮数清零）；取消关联（留墓碑，不再自动重连）；都返回 `Thread`。可选 `repo` 为 `ThreadPull.repo`（`owner/repo`，不区分大小写），按 `(线程, repo, number)` 定位未取消的关联，没有 → 404 `not_found`；省略时该编号只有一条关联则用它，有多条（不同仓库同号，如 fork 与上游）→ 409 `conflict`，没有则按线程项目的仓库定位|
 
 公开端点（tag `public`，免鉴权）：

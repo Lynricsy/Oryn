@@ -1,7 +1,7 @@
 /**
  * 手机（compact）下沉式侧栏，像 ChatGPT / Claude App：侧栏常驻底层（全屏高、页面底色、无外框无圆角，
  * 顶部沉浸由侧栏自己的 safe-area 内边距处理），内容（页头、转录、输入区）是一张卡片，打开时整张右移露出侧栏、
- * 左缘留一条；卡片四角与屏幕圆角同心（index.css 的 `.sink-card`）。
+ * 左缘留一条；卡片四角与屏幕圆角同心（index.css 的 `.sink-edge`：常驻合成层，开合只切 opacity，卡片本身只动 translate）。
  * 为什么不用悬浮抽屉：悬浮抽屉四周留边，无法与顶部沉浸、屏幕圆角和刘海 / 挖孔区域协调。
  * - 底栏（`SectionTabBar`）是侧栏自己的最后一个子元素：属于侧栏层，平时被卡片盖住，只在打开侧栏时露出；
  *   不放进卡片层，也不常驻屏幕底部（会挤占输入坞、破坏沉浸）。
@@ -14,7 +14,8 @@
  *   在侧栏里点链接导航后标记留在栈里，日后返回落到它上面时自动再退一步。
  * - 打开时卡片 `inert`（不可点、读屏忽略），侧栏获得焦点；关闭后焦点还原到打开前的元素。触屏上不还原到输入框
  *   （关闭那一下是用户手势，聚焦输入框会弹出软键盘；原生侧栏钮不夺网页焦点，打开前的焦点常是首页的输入框）。
- * - `prefers-reduced-motion`：不做过渡，直接切换。
+ * - `prefers-reduced-motion`：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，卡片里的 backdrop-filter 暂时撤掉
+ *   （移动中每层模糊每帧都要重算，见 index.css）。
  * - iOS 根滚动模式（bridge 8，`lib/native-sink.ts`）：挂载即请求原生跟随根滚动；接管后 `<html data-sink-native>`，
  *   文档可横向滚动；拖动与减速由系统处理，原生给松手落点，不装上面的 JS 手势。根滚动停稳后提交到 `sidebarOpen`；
  *   `sidebarOpen` 由别处改变时请求原生滚到对应一端；非本页引起的横向位移立即拉回。
@@ -129,9 +130,32 @@ function sinkWidth(side: HTMLElement | null): number {
 	return side?.getBoundingClientRect().width || window.innerWidth;
 }
 
-/** 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，切到打开时的圆角、投影与裁剪。 */
+/** 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示圆角、投影（`.sink-edge`）。 */
 function markMoving(card: HTMLElement, open: boolean) {
 	card.toggleAttribute("data-dragging", !open && sinkRest(window) !== "closed");
+}
+
+/** 过渡时长（index.css `.sink-card` 的 translate 260ms）加余量：没等到 transitionend（没有实际位移）也按时撤标记。 */
+const GLIDE_MS = 400;
+
+/**
+ * JS 模式：卡片过渡到静止位期间带 `data-moving`（index.css 据此撤掉卡片里的 backdrop-filter），
+ * 卡片自己的 translate 过渡结束即撤。返回立即结束的函数（再次开合、开始拖动、退出下沉模式时调用）。
+ */
+function glide(card: HTMLElement): () => void {
+	card.setAttribute("data-moving", "");
+	const finish = () => {
+		window.clearTimeout(timer);
+		card.removeEventListener("transitionend", onEnd);
+		card.removeAttribute("data-moving");
+	};
+	// 后代（输入坞等）也有 translate 过渡，事件会冒泡上来：只认卡片自己的
+	const onEnd = (e: TransitionEvent) => {
+		if (e.target === card && e.propertyName === "translate") finish();
+	};
+	const timer = window.setTimeout(finish, GLIDE_MS);
+	card.addEventListener("transitionend", onEnd);
+	return finish;
 }
 
 export function SinkLayout({
@@ -160,6 +184,8 @@ export function SinkLayout({
 	const cardRef = useRef<HTMLDivElement>(null);
 	const sideRef = useRef<HTMLDivElement>(null);
 	const restore = useRef<HTMLElement | null>(null);
+	const gliding = useRef<(() => void) | null>(null);
+	const settled = useRef(open);
 	const openRef = useRef(open);
 	openRef.current = open;
 	// 历史标记：打开时压入；关闭时若标记仍在栈顶（没有因导航被盖住）就弹掉
@@ -338,6 +364,16 @@ export function SinkLayout({
 		if (cardRef.current) markMoving(cardRef.current, open);
 	}, [open, reduce, native, sink]);
 
+	// 卡片过渡期间（JS 模式）带 data-moving；挂载时不算移动，减少动效时一步到位也不算
+	useLayoutEffect(() => {
+		const card = cardRef.current;
+		const moved = settled.current !== open;
+		settled.current = open;
+		if (!moved || !sink || native || reduce || !card) return;
+		gliding.current?.();
+		gliding.current = glide(card);
+	}, [open, reduce, native, sink]);
+
 	// 触摸手势（非原生模式）：跟手写 --sink-p，松手吸附
 	useEffect(() => {
 		const card = cardRef.current;
@@ -359,6 +395,8 @@ export function SinkLayout({
 			dragging = false;
 			card.removeAttribute("data-dragging");
 			card.style.removeProperty("--sink-p");
+			// 松手后卡片从手指处过渡到吸附位（含原地弹回、不改开合的情形），仍在动
+			gliding.current = glide(card);
 			const next = settleSink(progress, last.v);
 			if (next !== openRef.current) uiStore.getState().setSidebar(next);
 		};
@@ -406,7 +444,10 @@ export function SinkLayout({
 					return;
 				}
 				dragging = true;
+				gliding.current?.();
+				gliding.current = null;
 				card.setAttribute("data-dragging", "");
+				card.setAttribute("data-moving", "");
 			}
 			e.preventDefault();
 			const dt = now - last.t;
@@ -431,6 +472,9 @@ export function SinkLayout({
 				card.removeAttribute("data-dragging");
 				card.style.removeProperty("--sink-p");
 			}
+			gliding.current?.();
+			gliding.current = null;
+			card.removeAttribute("data-moving");
 		};
 	}, [native, sink]);
 
@@ -473,10 +517,21 @@ export function SinkLayout({
 				<div
 					inert={sink && open}
 					data-testid={sink ? "sink-content" : undefined}
-					className={sink ? "relative flex h-full min-w-0 flex-1" : "contents"}
+					className={
+						sink
+							? "relative flex h-full min-w-0 flex-1 overflow-clip"
+							: "contents"
+					}
 				>
 					{children}
 				</div>
+				{sink && (
+					// 圆角、发丝线与投影（index.css `.sink-edge`）：常驻合成层，开合只切 opacity
+					<div
+						aria-hidden
+						className="sink-edge pointer-events-none absolute inset-0 z-[69]"
+					/>
+				)}
 				{sink && open && (
 					// 露出的卡片条：轻点关闭（拖动由卡片上的触摸手势处理）
 					<button
