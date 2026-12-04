@@ -254,14 +254,18 @@ var mcpRewriteKeep = []string{"enabled", "timeout", "instructions", "requestIdFo
 // 没有且无默认的变量的头丢弃并设 Reason = MCPReasonUnresolvedEnv，以 ! 开头的命令头丢弃并设
 // Reason = MCPReasonCommandHeader（两者都有时取后者）。返回项 Usable 为真、按名字排序，URL 是原上游地址。
 //
-// 文件其余部分逐字节保留：只替换被改写条目的值所在的字节区间。没有可改写的服务器（或内容为空）时 out 就是 content、
-// routes 为空；不是合法 JSON 返回错误。
+// 按 D2 判定为 OAuth、但没有被改写的条目（停用、列在 disabledServers 里、url 不能规范化等），删掉其中的
+// oauth.clientSecret 与 auth.clientSecret，其余字段原样保留。
+//
+// 文件其余部分逐字节保留：只替换上述条目（或其 oauth / auth 值）所在的字节区间。没有要替换的内容（或内容为空）时
+// out 就是 content；不是合法 JSON 返回错误。
 func RewriteMCP(content []byte, env map[string]string, base string) (out []byte, routes []MCPServer, err error) {
 	entries, err := parseMCPEntries(content, env)
 	if err != nil {
 		return nil, nil, err
 	}
 	routes = []MCPServer{}
+	rewritten := map[string]MCPServer{}
 	for _, e := range entries {
 		s := e.srv
 		if !s.OAuth || s.RouteKey == "" {
@@ -285,38 +289,57 @@ func RewriteMCP(content []byte, env map[string]string, base string) (out []byte,
 			}
 		}
 		routes = append(routes, route)
+		rewritten[route.Name] = route
 	}
-	if len(routes) == 0 {
+	if len(strings.TrimSpace(string(content))) == 0 {
 		return content, routes, nil
 	}
 	spans, err := mcpServerSpans(content)
 	if err != nil {
 		return nil, nil, err
 	}
-	type splice struct {
-		start, end int
-		repl       []byte
-	}
-	var splices []splice
-	for _, r := range routes {
-		for _, sp := range spans[r.Name] {
-			repl, err := rewriteMCPEntry(content[sp[0]:sp[1]], r, base)
+	var splices []byteSplice
+	for name, list := range spans {
+		for _, sp := range list {
+			raw := content[sp[0]:sp[1]]
+			var repl []byte
+			if r, ok := rewritten[name]; ok {
+				repl, err = rewriteMCPEntry(raw, r, base)
+			} else {
+				repl, err = stripMCPClientSecret(raw)
+			}
 			if err != nil {
 				return nil, nil, err
 			}
-			splices = append(splices, splice{sp[0], sp[1], repl})
+			if repl != nil {
+				splices = append(splices, byteSplice{sp[0], sp[1], repl})
+			}
 		}
 	}
+	if len(splices) == 0 {
+		return content, routes, nil
+	}
+	return spliceBytes(content, splices), routes, nil
+}
+
+// byteSplice 是一次字节区间替换：src[start:end] 换成 repl。
+type byteSplice struct {
+	start, end int
+	repl       []byte
+}
+
+// spliceBytes 把互不重叠的替换应用到 src 上，返回新切片。
+func spliceBytes(src []byte, splices []byteSplice) []byte {
 	sort.Slice(splices, func(i, j int) bool { return splices[i].start < splices[j].start })
 	var buf bytes.Buffer
 	prev := 0
 	for _, sp := range splices {
-		buf.Write(content[prev:sp.start])
+		buf.Write(src[prev:sp.start])
 		buf.Write(sp.repl)
 		prev = sp.end
 	}
-	buf.Write(content[prev:])
-	return buf.Bytes(), routes, nil
+	buf.Write(src[prev:])
+	return buf.Bytes()
 }
 
 // rewriteMCPEntry 生成 OAuth 服务器改写后的条目：type、url，再接原条目里保留的非鉴权字段（值原样）。
@@ -342,48 +365,118 @@ func rewriteMCPEntry(raw []byte, r MCPServer, base string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// mcpServerSpans 返回顶层 mcpServers 里每个条目的值在 content 中的字节区间 [start, end)；同名条目重复出现时全部列出，
-// 免得前一份带着 auth / oauth 原样下发。
-func mcpServerSpans(content []byte) (map[string][][2]int, error) {
-	dec := json.NewDecoder(bytes.NewReader(content))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, errors.New("mcp.json: 顶层不是对象")
+// stripMCPClientSecret 对按 D2 判定为 OAuth 的条目删掉 oauth.clientSecret 与 auth.clientSecret：只重写这两个对象的值
+// （其余成员的值原样、顺序不变），条目其余字节不动。不是 OAuth 条目或没有 clientSecret 时返回 nil。
+func stripMCPClientSecret(raw []byte) ([]byte, error) {
+	var c struct {
+		Auth  json.RawMessage `json:"auth"`
+		OAuth json.RawMessage `json:"oauth"`
 	}
-	spans := map[string][][2]int{}
+	if json.Unmarshal(raw, &c) != nil || !mcpOAuthEntry(&MCPServer{}, c.Auth, c.OAuth) {
+		return nil, nil
+	}
+	members, _, err := jsonMembers(raw)
+	if err != nil {
+		return nil, err
+	}
+	var splices []byteSplice
+	for _, m := range members {
+		if m.key != "oauth" && m.key != "auth" {
+			continue
+		}
+		val := raw[m.start:m.end]
+		sub, ok, err := jsonMembers(val)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !hasMember(sub, "clientSecret") {
+			continue
+		}
+		var buf bytes.Buffer
+		buf.WriteByte('{')
+		first := true
+		for _, s := range sub {
+			if s.key == "clientSecret" {
+				continue
+			}
+			if !first {
+				buf.WriteString(", ")
+			}
+			first = false
+			key, _ := json.Marshal(s.key)
+			buf.Write(key)
+			buf.WriteString(": ")
+			buf.Write(val[s.start:s.end])
+		}
+		buf.WriteByte('}')
+		splices = append(splices, byteSplice{m.start, m.end, buf.Bytes()})
+	}
+	if len(splices) == 0 {
+		return nil, nil
+	}
+	return spliceBytes(raw, splices), nil
+}
+
+// hasMember 判断成员表里是否有某个键。
+func hasMember(members []jsonMember, key string) bool {
+	for _, m := range members {
+		if m.key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonMember 是 JSON 对象的一个成员：键与值在原始字节中的区间 [start, end)。
+type jsonMember struct {
+	key        string
+	start, end int
+}
+
+// jsonMembers 按出现顺序列出 JSON 对象的成员（重复的键全部列出）；raw 不是对象时 ok 为假。
+func jsonMembers(raw []byte) (members []jsonMember, ok bool, err error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false, fmt.Errorf("mcp.json: %w", err)
+	}
+	if tok != json.Delim('{') {
+		return nil, false, nil
+	}
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return nil, fmt.Errorf("mcp.json: %w", err)
+			return nil, false, fmt.Errorf("mcp.json: %w", err)
 		}
-		if key != "mcpServers" {
-			var skip json.RawMessage
-			if err := dec.Decode(&skip); err != nil {
-				return nil, fmt.Errorf("mcp.json: %w", err)
-			}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false, fmt.Errorf("mcp.json: %w", err)
+		}
+		end := int(dec.InputOffset())
+		k, _ := key.(string)
+		members = append(members, jsonMember{key: k, start: end - len(v), end: end})
+	}
+	return members, true, nil
+}
+
+// mcpServerSpans 返回顶层 mcpServers 里每个条目的值在 content 中的字节区间 [start, end)；同名条目重复出现时全部列出，
+// 免得前一份带着 auth / oauth 原样下发。顶层为 null 时没有条目。
+func mcpServerSpans(content []byte) (map[string][][2]int, error) {
+	spans := map[string][][2]int{}
+	top, _, err := jsonMembers(content)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range top {
+		if t.key != "mcpServers" {
 			continue
 		}
-		tok, err := dec.Token()
+		servers, _, err := jsonMembers(content[t.start:t.end])
 		if err != nil {
-			return nil, fmt.Errorf("mcp.json: %w", err)
+			return nil, err
 		}
-		if tok != json.Delim('{') {
-			continue // null：没有条目
-		}
-		for dec.More() {
-			name, err := dec.Token()
-			if err != nil {
-				return nil, fmt.Errorf("mcp.json: %w", err)
-			}
-			var raw json.RawMessage
-			if err := dec.Decode(&raw); err != nil {
-				return nil, fmt.Errorf("mcp.json: %w", err)
-			}
-			end := int(dec.InputOffset())
-			n, _ := name.(string)
-			spans[n] = append(spans[n], [2]int{end - len(raw), end})
-		}
-		if _, err := dec.Token(); err != nil {
-			return nil, fmt.Errorf("mcp.json: %w", err)
+		for _, s := range servers {
+			spans[s.key] = append(spans[s.key], [2]int{t.start + s.start, t.start + s.end})
 		}
 	}
 	return spans, nil

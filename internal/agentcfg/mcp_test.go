@@ -153,7 +153,9 @@ func TestRewriteMCP(t *testing.T) {
     "notion": {"type": "sse", "url": "https://mcp.notion.com/sse", "auth": {"type": "oauth", "credentialId": "cred-1"}},
     "envsecret": {"url": "https://e.example.com/mcp", "oauth": {"clientSecret": "${SECRET}"}, "headers": {"X-Cmd": "!pass show k"}},
     "local": {"command": "npx", "args": ["x"], "oauth": {}},
-    "off": {"url": "https://off.example.com", "enabled": false, "oauth": {"clientSecret": "off-secret"}}
+    "off": {"url": "https://off.example.com", "enabled": false, "timeout": 5 , "oauth": {"clientId": "c", "clientSecret": "off-secret", "scope": "s"}},
+    "gone": {"url": "https://gone.example.com", "auth": {"type": "oauth", "clientSecret": "gone-secret", "credentialId": "cred-2"}},
+    "badoauth": {"url": "https://u:p@bad.example.com", "oauth": {"clientSecret": "bad-secret"}}
   },
   "disabledServers": ["gone"]
 }`)
@@ -200,10 +202,16 @@ func TestRewriteMCP(t *testing.T) {
 		`"x-top": {"keep": [1, 2,   3]}`,
 		`"static": {"type": "http",   "url": "https://s.example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}`,
 		`"local": {"command": "npx", "args": ["x"], "oauth": {}}`,
-		`"off": {"url": "https://off.example.com", "enabled": false, "oauth": {"clientSecret": "off-secret"}}`,
 		`"disabledServers": ["gone"]`,
+		// 未改写的 OAuth 条目只删 clientSecret，其余字段（含停用标记）原样保留
+		`"off": {"url": "https://off.example.com", "enabled": false, "timeout": 5 , "oauth": {"clientId": "c", "scope": "s"}}`,
+		`"gone": {"url": "https://gone.example.com", "auth": {"type": "oauth", "credentialId": "cred-2"}}`,
+		`"badoauth": {"url": "https://u:p@bad.example.com", "oauth": {}}`,
 	} {
 		assert.Contains(t, string(out), keep)
+	}
+	for _, secret := range []string{"off-secret", "gone-secret", "bad-secret"} {
+		assert.NotContains(t, string(out), secret, "未改写的 OAuth 条目也不带 clientSecret")
 	}
 	dump := fmt.Sprintf("%#v", routes)
 	for _, secret := range []string{"plain-sentinel", "env-sentinel", "${SECRET}", "cred-1", "!pass"} {
