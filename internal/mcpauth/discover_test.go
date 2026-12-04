@@ -94,3 +94,36 @@ func TestDiscoverCrossHostRedirectRefused(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cross-host redirect")
 }
+
+// TestRedirectHTTPSDowngradeRefused：同 host:port 的 307 从 https 降级到 http 时不跟随（令牌请求的正文与
+// Authorization 会被原样重发成明文）；https 内的同主机重定向照常跟随。
+func TestRedirectHTTPSDowngradeRefused(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			// 同一个 host:port，只把 scheme 换成 http
+			http.Redirect(w, r, "http://"+r.Host+"/plain", http.StatusTemporaryRedirect)
+		case "/moved":
+			http.Redirect(w, r, srv.URL+"/ok", http.StatusTemporaryRedirect)
+		case "/ok":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("意外的请求: %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	c := httpClient(srv.Client())
+
+	resp, err := c.Post(srv.URL+"/token", "application/x-www-form-urlencoded", strings.NewReader("grant_type=refresh_token&refresh_token=secret"))
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "downgrade")
+
+	resp, err = c.Post(srv.URL+"/moved", "application/x-www-form-urlencoded", strings.NewReader("x=1"))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+}

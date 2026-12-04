@@ -68,13 +68,21 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// sameHostRedirect 只跟随同主机（host:port 相同）的重定向。
+// sameHostRedirect 只跟随同主机（host:port 相同）的重定向，且一旦走过 https 就不许降级为 http：令牌请求的 307 / 308
+// 会原样重发正文（授权码、refresh token、client secret）与 Authorization，同端口降级同样会把它们以明文发出。
 func sameHostRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return errors.New("too many redirects")
 	}
 	if authority(req.URL) != authority(via[0].URL) {
 		return fmt.Errorf("refused cross-host redirect to %s", req.URL.Host)
+	}
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		for _, v := range via {
+			if strings.EqualFold(v.URL.Scheme, "https") {
+				return fmt.Errorf("refused https to http downgrade redirect to %s", req.URL.Redacted())
+			}
+		}
 	}
 	return nil
 }
