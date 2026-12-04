@@ -203,8 +203,8 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 		}
 		m[c] = mine
 		h.mu.Unlock()
-		// 子 agent 的进度不公开（F3）：subagents 恒为空
-		c.send(publicSnapshot{
+		// 子 agent 的进度不公开（F3）：subagents 恒为空；快照不计入积压预算，由 replayPublic 的窗口等它写出
+		c.sendReplay(publicSnapshot{
 			Type: string(apigen.ShareSnapshot), Title: title, State: state, LeafEntryID: s.LeafEntryID, LastSeq: s.LastSeq,
 			TranscriptRev: s.TranscriptRev, FullReplay: full, Live: live, Subagents: []json.RawMessage{},
 		})
@@ -323,14 +323,14 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 	}
 }
 
-// waitReplayWindow 等连接的发送队列（不含补发期间暂存、尚未放行的实时消息）回落到 publicReplayWindow 以下。
+// waitReplayWindow 等连接的发送队列（含尚未写出的快照，不含补发期间暂存、尚未放行的实时消息）回落到 publicReplayWindow 以下。
 func (h *Hub) waitReplayWindow(ctx context.Context, c *conn, mine *pubSub) error {
 	for {
 		h.mu.Lock()
 		stashed := mine.bufBytes
 		h.mu.Unlock()
 		c.mu.Lock()
-		queued, closed := c.pending-stashed, c.closed
+		queued, closed := c.pending-stashed+c.replay, c.closed
 		c.mu.Unlock()
 		if closed {
 			return context.Canceled
