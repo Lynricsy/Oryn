@@ -643,3 +643,20 @@ browser_proxy:
 - `apipolicy.go` 按 D2 分级：read 144、write 90、confirm 65、deny 139（write 只 +1：`setOrbDesktopProxy` 属 S5）；`apispec_test.go` 的操作数 433 → 438，`skill_test.go` 允许的操作 297 → 299。
 - 装配：`server.go` 构造 `browserproxy.New(Config{Box, Settings: cfg.BrowserProxy}, Store, Orbs)`，`api.BrowserProxiesDeps`；`ServeStream`、resolver、`HandleStream` 留给 S5。
 - 验收：`go test ./internal/browserproxy/ ./internal/egress/ ./internal/nettunnel/ ./internal/config/ ./internal/coord/ ./internal/api/ ./internal/store/ ./internal/ids/ -count=1`、`go test -race ./internal/browserproxy/ ./internal/nettunnel/ ./internal/egress/`、`go vet ./...`、`make lint-spec`（3 条警告与 main 相同）、`make check-gen` 通过。
+
+### S6 orb 内 CLI 与 agent 可见性（2026-12-04）
+
+- openapi：ctl 方法 `desktop.profile.list` / `desktop.profile.use`（`MethodDesktopProfileList` / `MethodDesktopProfileUse`，orbd→orynd 请求；不在 `orbs.runnerRequests` 里，runner 的 link 回 `runner_unsupported`），结构 `LinkCtlProfileListParams{threadId}`、`LinkCtlProfileListItem{name, current, mode?, inUse, siteCount?, proxyName?}`、`LinkCtlProfileListResult{profiles}`、`LinkCtlProfileUseParams{threadId, name, readonly?}`、`LinkCtlProfileUseProfile{name, mode}`、`LinkCtlProfileUseResult{profile?, browser, proxy?}`。
+- orbd：`orbsock.MethodProfileList` / `MethodProfileUse`；`threadsock.go` 的 `sockToCtl` 加两项，`profileUseTimeout = 4 * time.Minute`。CLI 侧用 `cmd.Context()`，`orbsock.Call` 与控制口服务端都不设上限，不会先于它超时。`orbsock` 另加拒绝码常量（`profile_not_allowed`、`profile_in_use`、`automation_orb`、`browser_failed`、`forbidden`）。runner.sock 不提供这两个方法。
+- 控制面：新文件 `internal/desktop/agent.go`，`OnProfileList` / `OnProfileUse` 在 `server.go` 用 `HandleRequest` 注册。`SetBrowser` 拆出返回桌面状态的 `browser`，`OnProfileUse` 用它确认浏览器进入 `running`。
+  - 规则按第 2 节 1–8 条的顺序：调用方线程（`forbidden`）→ 控制面桌面镜像里的控制状态 `user` / `ask`（`control_user`）→ 按名字找、`agent_selectable`（`profile_not_allowed`，两种情况是同一个错误值）→ `orbs.automation`（`automation_orb`，`none` 不受限）→ 不带 `readonly` 且被别的 orb 独占（`profile_in_use`）→ `SetOrbProfile(exclusive|readonly)`（从不传 `takeover`）→ 启动浏览器 → 事件 `profile.agent_selected`（detail `{threadId, mode}`，`mode` 为 `exclusive|readonly|none`；`none` 记原 Profile，原本就没有 Profile 时不记）。
+  - 切换期间被别的 orb 抢先取得时，`SetOrbProfile` 的 `profile_in_use`（消息带持有线程标题）换成同一条不带持有方的消息。
+- CLI：`cmd/oryn/profile.go`（`oryn profile ls [--json]`、`use <名称> [--readonly]`、`none`）。`ls` 的表格列为 `NAME`、`CURRENT`、`IN USE`、`SITES`、`PROXY`；`use` / `none` 打印 `profile <名> <mode>`（`none` 为 `profile none`）、`browser <状态>`，结果带 `proxy` 时再打印 `proxy <…>`。`profile_in_use` 的提示文字与第 6 节一致，由 CLI 拼出（名字含空白或 shell 元字符时，提示里的命令给名字加单引号）。
+- `oryn-orb.ts` 的桌面段加一条 `oryn profile ls|use|none` 的用途与限制。用户文档新增 `reference/cli/profile.md`，`index.md` 的退出码表与命令索引、`toc.md` 各加一行。
+- 与计划的出入：
+  - `LinkCtlProfileUseResult.proxy` 定为可选字符串（`oryn orb desktop status` 的 `proxy` 行去掉前缀），列表项 `proxyName` 可选；本步控制面都不填，CLI 只在有 `proxy` 时打印。由 S5 在有效配置就绪后填写。
+  - `orb_desktop.go` 的 `proxy` 行、`oryn-orb.ts` 里关于 `proxy` 行的说明、`TestDesktopStatusProxy` 留给 S5。
+  - 计划没写的错误码：浏览器没能进入 `running` 回 `browser_failed`；调用方线程不对回 `forbidden`；`EnsureUsable` 的 `ErrOrbdOutdated` / `ErrOrbNotReady` 回 `not_supported` / `orb_unavailable`。CLI 把 `forbidden`、`invalid_params`、`method_not_found` 与本地错误（控制口不存在等）算调用错误（2），其余控制面错误算拒绝（1）。
+  - `OnProfileList` 对全自动 orb 不设限（计划没有要求；能看到的只是允许选用的 Profile 名字）。
+- 验收：`go test ./internal/desktop/ -count=1`（含 `TestProfileUse*`、`TestProfileList`）、`go test ./cmd/oryn/ -count=1`（含 `TestProfileCmd*`）、`go test ./internal/orbdrt/ -run 'Sock|Ctl|Thread' -count=1`（含 `TestSockProfileForward`、`TestSockProfileUseTimeout`）、`go test ./internal/server/ ./internal/orbsock/ ./internal/coord/ ./internal/orbs/ ./internal/link/ ./internal/api/ -count=1`、`go vet ./...`、`make lint-spec`（3 条警告与 main 相同）、`make check-gen` 通过。
+  - `cmd/oryn` 的 `TestOrbServiceStartOutcomes` 在设置了 `ORYN_THREAD_ID` 的 orb 里会失败（期望的请求参数里没有 `threadId`，与本步无关）；`cmd/oryn` 整包在 `env -u ORYN_THREAD_ID` 下通过。
