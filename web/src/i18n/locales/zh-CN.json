@@ -254,7 +254,17 @@
 		}
 	},
 	"newThread": {
-		"heading": "要做点什么？",
+		"heading": "{{greeting}}，要做点什么？",
+		"headingIn": "{{greeting}}，在 {{project}} 里要做点什么？",
+		"headingWho": "{{greeting}}，想让{{who}}做点什么？",
+		"headingWhoIn": "{{greeting}}，想让{{who}}在 {{project}} 里做点什么？",
+		"greeting": {
+			"morning": "早上好",
+			"noon": "中午好",
+			"afternoon": "下午好",
+			"evening": "晚上好",
+			"night": "夜深了"
+		},
 		"prompt": "提示词",
 		"placeholder": "描述任务… 可粘贴或拖入图片",
 		"start": "开始",

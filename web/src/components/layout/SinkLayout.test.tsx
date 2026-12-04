@@ -248,6 +248,25 @@ describe("开关", () => {
 		expect(card()).toHaveAttribute("data-instant");
 	});
 
+	it("开合过渡期间卡片带 data-moving（撤掉卡片里的模糊）：后代的过渡结束不算，卡片自己的 translate 结束即撤；挂载时不带", () => {
+		mount();
+		expect(card()).not.toHaveAttribute("data-moving");
+		const ended = (el: Element, propertyName: string) => {
+			const ev = new Event("transitionend", { bubbles: true });
+			Object.assign(ev, { propertyName });
+			act(() => {
+				el.dispatchEvent(ev);
+			});
+		};
+		act(() => uiStore.getState().setSidebar(true));
+		expect(card()).toHaveAttribute("data-moving");
+		ended(screen.getByTestId("prose"), "translate");
+		ended(card(), "opacity");
+		expect(card()).toHaveAttribute("data-moving");
+		ended(card(), "translate");
+		expect(card()).not.toHaveAttribute("data-moving");
+	});
+
 	it("侧栏（含它底部的底栏）渲染在侧栏层、不在卡片层里：关闭时随侧栏 inert，打开时可用", () => {
 		render(
 			<SinkLayout sidebar={<nav data-testid="bar">底栏</nav>}>

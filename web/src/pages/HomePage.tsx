@@ -43,6 +43,7 @@ import {
 } from "../components/composer/attachments";
 import { morphToThread } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { HomeHeading } from "../components/composer/HomeHeading";
 import { PillButton, type PillText } from "../components/composer/PillButton";
 import {
 	RefHighlight,
@@ -814,11 +815,12 @@ export function HomePage(): ReactNode {
 					<div className={`mb-3 flex justify-center ${rise("")}`}>
 						<BrandMark ref={markRef} size={32} blink />
 					</div>
-					<h1
-						className={`mb-5 text-center font-semibold text-fg text-xl tracking-tight ${rise("delay-[60ms]")}`}
-					>
-						{t("newThread.heading")}
-					</h1>
+					<HomeHeading
+						target={target}
+						roles={roles}
+						project={projectId ? projectName : undefined}
+						className={`mb-5 text-balance text-center font-semibold text-fg text-xl tracking-tight ${rise("delay-[60ms]")}`}
+					/>
 					{/*
 					 * 舞台：单格 grid，托盘与地平线锚点叠在同一格，锚点纵向居中（零高）。按对象换色（R15）：全局助手是助手色相，
 					 * 普通 role 是该 role 的色相；全局助手的点阵呼吸、线上流光，普通对象静止——没有包住托盘的描边特效。
