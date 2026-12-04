@@ -1,0 +1,74 @@
+-- Orb moves (M37 snapshot swap / rollback; M39 transfer / restore): one row per move of every thread off an orb
+-- (migration 0091). Stage changes are guarded by the expected current stage so a concurrent cancel, a restarted
+-- recovery loop or an unknown future stage never gets overwritten.
+
+-- name: CreateSwapOp :exec
+INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type,
+                      requested_by, created_at, updated_at)
+VALUES (@id, @kind, @stage, sqlc.narg(from_orb_id), sqlc.narg(to_orb_id), sqlc.narg(snapshot_id), @target_provider,
+        @target_type, @requested_by, @now, @now);
+
+-- name: AddSwapOpThread :exec
+INSERT INTO swap_op_threads (op_id, thread_id) VALUES (@op_id, @thread_id) ON CONFLICT DO NOTHING;
+
+-- name: GetSwapOp :one
+SELECT * FROM swap_ops WHERE id = @id;
+
+-- The unfinished move this orb takes part in, as source or target (at most one: partial unique indexes).
+-- name: GetActiveSwapOpByOrb :one
+SELECT * FROM swap_ops
+WHERE finished_at IS NULL AND (from_orb_id = CAST(@orb_id AS TEXT) OR to_orb_id = CAST(@orb_id AS TEXT))
+ORDER BY created_at LIMIT 1;
+
+-- name: ListUnfinishedSwapOps :many
+SELECT * FROM swap_ops WHERE finished_at IS NULL ORDER BY created_at;
+
+-- Advances an unfinished move from @from_stage to @stage. 0 rows = it moved on, finished or was cancelled meanwhile.
+-- name: SetSwapOpStage :execrows
+UPDATE swap_ops SET stage = @stage, updated_at = @now
+WHERE id = @id AND stage = @from_stage AND finished_at IS NULL;
+
+-- Records the target orb (written in the orb's own insert transaction, orbs.CreateParams.SwapOp).
+-- name: SetSwapOpToOrb :execrows
+UPDATE swap_ops SET to_orb_id = CAST(@to_orb_id AS TEXT), updated_at = @now WHERE id = @id AND finished_at IS NULL;
+
+-- Ends a move in a terminal stage (done | failed | cancelled) from @from_stage; cancel passes 'quiesce'.
+-- name: FinishSwapOp :execrows
+UPDATE swap_ops
+SET stage = @stage, error_code = sqlc.narg(error_code), error = sqlc.narg(error),
+    retain_until = sqlc.narg(retain_until), finished_at = CAST(@now AS INTEGER), updated_at = CAST(@now AS INTEGER)
+WHERE id = @id AND stage = @from_stage AND finished_at IS NULL;
+
+-- name: ListSwapOpThreads :many
+SELECT thread_id FROM swap_op_threads WHERE op_id = @op_id ORDER BY thread_id;
+
+-- The thread was moved off this orb by a completed move: the old orb reporting it is answered foreign_thread
+-- (orbd drops it) instead of being kicked.
+-- name: ThreadSwappedAway :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM swap_op_threads st JOIN swap_ops o ON o.id = st.op_id
+    WHERE st.thread_id = @thread_id AND o.from_orb_id = CAST(@orb_id AS TEXT) AND o.stage = 'done'
+) AS BOOLEAN);
+
+-- Completed moves whose old orb is past its retention window (NULL = not retained) and not yet handed to DeleteUnused.
+-- name: ListExpiredRetainedOrbs :many
+SELECT * FROM swap_ops
+WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL
+  AND (retain_until IS NULL OR retain_until <= CAST(@now AS INTEGER))
+ORDER BY finished_at;
+
+-- name: MarkFromReleased :execrows
+UPDATE swap_ops SET from_released_at = CAST(@now AS INTEGER), updated_at = CAST(@now AS INTEGER)
+WHERE id = @id AND from_released_at IS NULL;
+
+-- Orbs taking part in an unfinished move (source or target): idle evaluation leaves them alone.
+-- name: ListSwapOrbIDsActive :many
+SELECT CAST(from_orb_id AS TEXT) AS orb_id FROM swap_ops WHERE finished_at IS NULL AND from_orb_id IS NOT NULL
+UNION
+SELECT CAST(to_orb_id AS TEXT) AS orb_id FROM swap_ops WHERE finished_at IS NULL AND to_orb_id IS NOT NULL;
+
+-- Moves every thread still bound to @from_orb to @to_orb; the caller compares the row count with the threads it
+-- listed in the same transaction.
+-- name: RebindThreadsCAS :execrows
+UPDATE threads SET orb_id = CAST(@to_orb AS TEXT), updated_at = @updated_at
+WHERE orb_id = CAST(@from_orb AS TEXT);

@@ -395,3 +395,12 @@ swap:
 - 新增 `internal/providerrt/swap_real_test.go`：`TestSwapRealDocker`（门控 `ORYN_TEST_DOCKER=1` + `oryn-orb:dev`，sysbox 未登记时只跑 runc ↔ runc）与 `TestSwapRealFirecracker`（门控同 `newFCReal`：`ORYN_TEST_FIRECRACKER=1`、root、产物齐全）。
 - 与计划的出入：Firecracker VM 的元数据文件实际是 `vms/<orb>/meta.json`（计划写的 `vm.json`），测试读它的 `cpus / memMB`；guest 内的 `nproc` / `MemTotal` 与文件摘要由 setup / resume 脚本写到串口，测试从 `console.log` 解析（`setup.run` 不回传脚本输出）；`newFCReal` 的 `limits.max_vms = 1`，所以快照后先删来源再起目标。
 - 本机无法执行，结论见「S1 验证记录」。
+
+### S2 迁移与查询
+
+- `0091_swap_ops.sql` 与计划第 1 节一致；`queries/swap_ops.sql` 含计划列出的全部查询，`SetThreadStartupHold` 放在 `thread_durability.sql`（与 `SetThreadStartupFrames` 并列）。
+- 与计划的出入（S6 照此调用）：
+  - `SetSwapOpStage(id, from_stage, stage)` 与 `FinishSwapOp(id, from_stage, stage, error_code?, error?, retain_until?)` 都带「期望的当前阶段」并返回行数（`:execrows`），只改 `finished_at IS NULL` 的行：取消即 `FinishSwapOp(from_stage = 'quiesce', stage = 'cancelled')`，0 行 → `swap_not_cancellable`；恢复循环与并发取消不会互相覆盖，也不会改动未知阶段的行。
+  - `SetSwapOpToOrb`、`MarkFromReleased` 也是 `:execrows`；`ListExpiredRetainedOrbs(now)` 返回整行（`retain_until IS NULL` 视为不保留、立即到期），只列 `from_orb_id` 非空的 `done` 行。
+  - `ListSwapOpThreads` 只返回 `thread_id`；`ThreadSwappedAway` 返回 `bool`。
+- `internal/store/swap_ops_migration_test.go` 覆盖 up / down / up 往返（带数据）、两条部分唯一索引、阶段条件推进、改绑 CAS、豁免判定、保留期到期与级联删除；`store_test.go` 的表清单加两张表。

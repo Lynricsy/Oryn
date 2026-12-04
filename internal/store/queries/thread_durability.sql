@@ -3,6 +3,11 @@
 -- name: SetThreadStartupFrames :exec
 UPDATE threads SET startup_frames = @startup_frames WHERE id = @id;
 
+-- Held input (orb swap, M39 restore): frames plus the main-session message count when holding began; a held
+-- prompt only counts as delivered once the count exceeds startup_after (migration 0091).
+-- name: SetThreadStartupHold :exec
+UPDATE threads SET startup_frames = @startup_frames, startup_after = @startup_after WHERE id = @id;
+
 -- name: SetThreadForkOp :exec
 UPDATE threads SET fork_op = @fork_op WHERE id = @id;
 

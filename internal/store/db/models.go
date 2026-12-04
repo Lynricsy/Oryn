@@ -1471,6 +1471,30 @@ type StatsState struct {
 	Value string `json:"value"`
 }
 
+type SwapOp struct {
+	ID             string  `json:"id"`
+	Kind           string  `json:"kind"`
+	Stage          string  `json:"stage"`
+	FromOrbID      *string `json:"fromOrbId"`
+	ToOrbID        *string `json:"toOrbId"`
+	SnapshotID     *string `json:"snapshotId"`
+	TargetProvider string  `json:"targetProvider"`
+	TargetType     string  `json:"targetType"`
+	RequestedBy    string  `json:"requestedBy"`
+	ErrorCode      *string `json:"errorCode"`
+	Error          *string `json:"error"`
+	RetainUntil    *int64  `json:"retainUntil"`
+	FromReleasedAt *int64  `json:"fromReleasedAt"`
+	CreatedAt      int64   `json:"createdAt"`
+	UpdatedAt      int64   `json:"updatedAt"`
+	FinishedAt     *int64  `json:"finishedAt"`
+}
+
+type SwapOpThread struct {
+	OpID     string `json:"opId"`
+	ThreadID string `json:"threadId"`
+}
+
 type Thread struct {
 	ID                 string  `json:"id"`
 	ProjectID          *string `json:"projectId"`
@@ -1512,6 +1536,7 @@ type Thread struct {
 	AppendSystemPrompt *string `json:"appendSystemPrompt"`
 	AllowedTools       *string `json:"allowedTools"`
 	ToolGroups         *string `json:"toolGroups"`
+	StartupAfter       int64   `json:"startupAfter"`
 }
 
 type ThreadBrowserRelayBinding struct {

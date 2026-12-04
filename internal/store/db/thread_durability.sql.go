@@ -127,7 +127,7 @@ func (q *Queries) LastMainEntryID(ctx context.Context, threadID string) (string,
 }
 
 const listThreadsWithForkOp = `-- name: ListThreadsWithForkOp :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups FROM threads WHERE length(fork_op) > 0 ORDER BY created_at
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, startup_after FROM threads WHERE length(fork_op) > 0 ORDER BY created_at
 `
 
 func (q *Queries) ListThreadsWithForkOp(ctx context.Context) ([]Thread, error) {
@@ -180,6 +180,7 @@ func (q *Queries) ListThreadsWithForkOp(ctx context.Context) ([]Thread, error) {
 			&i.AppendSystemPrompt,
 			&i.AllowedTools,
 			&i.ToolGroups,
+			&i.StartupAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -247,5 +248,22 @@ type SetThreadStartupFramesParams struct {
 // Thread durability: startup input, fork continuations, transcript revision (migration 0006).
 func (q *Queries) SetThreadStartupFrames(ctx context.Context, arg SetThreadStartupFramesParams) error {
 	_, err := q.db.ExecContext(ctx, setThreadStartupFrames, arg.StartupFrames, arg.ID)
+	return err
+}
+
+const setThreadStartupHold = `-- name: SetThreadStartupHold :exec
+UPDATE threads SET startup_frames = ?1, startup_after = ?2 WHERE id = ?3
+`
+
+type SetThreadStartupHoldParams struct {
+	StartupFrames []byte `json:"startupFrames"`
+	StartupAfter  int64  `json:"startupAfter"`
+	ID            string `json:"id"`
+}
+
+// Held input (orb swap, M39 restore): frames plus the main-session message count when holding began; a held
+// prompt only counts as delivered once the count exceeds startup_after (migration 0091).
+func (q *Queries) SetThreadStartupHold(ctx context.Context, arg SetThreadStartupHoldParams) error {
+	_, err := q.db.ExecContext(ctx, setThreadStartupHold, arg.StartupFrames, arg.StartupAfter, arg.ID)
 	return err
 }
