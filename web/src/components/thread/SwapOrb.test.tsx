@@ -1,7 +1,8 @@
 /**
- * 更换 orb（M37 热换）：菜单在 runner / box / 搬迁中置灰（失败后可再换）；对话框列出含已归档的全部线程、只列同 provider 的类型、
- * 提交发出 `{type}`；信息面板按 `stage` 显示进度与取消（仅 `cancellable`）、失败原因与「再试一次…」，回滚入口只在 `Orb.rollback`
- * 存在时出现，未知的种类 / 阶段不崩；搬迁期间暂存的消息在排队条标「搬迁完成后发送」。
+ * 更换 orb（M37 热换；M39 跨 provider）：菜单在 runner / box / 搬迁中置灰（失败后可再换）；对话框列出含已归档的全部线程、
+ * 按 provider 分组列类型（当前 provider 在前，离线的不列），同 provider 提交发出 `{type}`，选其它 provider 时出现「会丢的东西」
+ * 清单、请求体带 `provider`；信息面板按 `stage` 显示进度与取消（仅 `cancellable`）、失败原因与「再试一次…」，跨 provider 与
+ * 恢复各有进度文案，回滚入口只在 `Orb.rollback` 存在时出现，未知的种类 / 阶段不崩；搬迁期间暂存的消息在排队条标「搬迁完成后发送」。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -33,6 +34,7 @@ import { useThreadActions } from "./ThreadHeader";
 const T = "T-0193a1b2-0000-7000-8000-0000000005a1";
 const ARCHIVED = "T-0193a1b2-0000-7000-8000-0000000005a2";
 const ORB = "orb-01jcz8m3w4x5y6z7a8b9c0swap";
+const OTHER = "prov_01JCZ000000000000000OTHER";
 
 function thread(id: string, extra: Partial<Thread> = {}): Thread {
 	return {
@@ -101,6 +103,8 @@ beforeEach(() => {
 afterEach(() => {
 	resetThreadStores();
 	indexStore.getState().setAll([], 0);
+	// 提交的应答会把搬迁写进索引里的 orb；不清掉的话后面的用例看到的是「搬迁中」
+	indexStore.setState({ orbs: {} });
 	vi.restoreAllMocks();
 });
 
@@ -162,12 +166,20 @@ describe("SwapOrbDialog", () => {
 		const qc = client();
 		qc.setQueryData(qk.providers, {
 			providers: [
-				...providers,
+				// 只取当前 provider：mock 夹具里的其它 provider 不进来，名称断言只看这里列的
+				...providers.slice(0, 1),
 				{
-					id: "prov_01JCZ000000000000000OTHER",
+					id: OTHER,
 					name: "other",
 					orbTypes: [{ name: "huge", cpus: 32, memoryMB: 65536 }],
 					online: true,
+					createdAt: 0,
+				},
+				{
+					id: "prov_01JCZ0000000000000OFFLINE",
+					name: "down",
+					orbTypes: [{ name: "gone", cpus: 2, memoryMB: 2048 }],
+					online: false,
 					createdAt: 0,
 				},
 			],
@@ -199,15 +211,52 @@ describe("SwapOrbDialog", () => {
 		expect(rows[1]).toHaveTextContent("已归档");
 	});
 
-	it("只列同 provider 的类型，当前类型不可选", () => {
+	it("按 provider 分组：当前 provider 在前、当前类型不可选；其它在线 provider 在后，离线的不列", () => {
 		seed();
 		mount();
 		const names = screen
 			.getAllByRole("radio")
 			.map((r) => (r as HTMLInputElement).value);
-		expect(names).toEqual(providers[0]?.orbTypes.map((t) => t.name));
-		expect(names).not.toContain("huge");
+		const own = providers[0]?.orbTypes.map((t) => t.name) ?? [];
+		expect(names.slice(0, own.length)).toEqual(own);
+		expect(names).toContain("huge");
+		expect(names).not.toContain("gone");
 		expect(screen.getByRole("radio", { name: /^medium/ })).toBeDisabled();
+		expect(screen.getByRole("radio", { name: /^huge/ })).toBeEnabled();
+		// 同 provider 的选择不出丢失清单
+		fireEvent.click(screen.getByRole("radio", { name: /^large/ }));
+		expect(screen.queryByTestId("swap-lost")).toBeNull();
+	});
+
+	it("选其它 provider：出现会丢的东西，提交带 provider", async () => {
+		seed();
+		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+			async () =>
+				new Response(
+					JSON.stringify(
+						swap({
+							kind: "transfer",
+							targetType: "huge",
+							targetProvider: OTHER,
+						}),
+					),
+					{ status: 202, headers: { "Content-Type": "application/json" } },
+				),
+		);
+		const onClose = vi.fn();
+		mount(onClose);
+		fireEvent.click(screen.getByRole("radio", { name: /^huge/ }));
+		const lost = screen.getByTestId("swap-lost");
+		expect(lost).toHaveTextContent("被 .gitignore 忽略的文件");
+		expect(lost).toHaveTextContent("系统软件包");
+		expect(lost).toHaveTextContent("运行中的服务进程");
+		expect(lost).toHaveTextContent("~/workspace 之外的家目录文件");
+		expect(lost).toHaveTextContent("录屏");
+		expect(lost).toHaveTextContent("Profile 归档");
+		fireEvent.click(screen.getByRole("button", { name: "开始更换" }));
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		const req = fetch.mock.calls[0]?.[0] as Request;
+		expect(await req.json()).toEqual({ type: "huge", provider: OTHER });
 	});
 
 	it("提交发出 {type} 并关闭", async () => {
@@ -268,8 +317,8 @@ describe("信息面板 SwapNotice", () => {
 		mount(
 			orbOf({
 				swap: swap({
-					kind: "transfer" as Schemas["OrbSwapKind"],
-					stage: "export" as Schemas["OrbSwapStage"],
+					kind: "teleport" as Schemas["OrbSwapKind"],
+					stage: "warp" as Schemas["OrbSwapStage"],
 					cancellable: false,
 				}),
 			}),
@@ -277,6 +326,32 @@ describe("信息面板 SwapNotice", () => {
 		expect(screen.getByTestId("swap-progress")).toHaveTextContent(
 			"正在换成 large · 进行中",
 		);
+	});
+
+	it.each([
+		["transfer", "export", "正在跨 provider 换成 large · 导出工作区"],
+		["transfer", "import", "正在跨 provider 换成 large · 导入工作区"],
+		["restore", "import", "正在恢复工作区 · 导入工作区"],
+	] as const)("%s / %s：进度文案", (kind, stage, text) => {
+		mount(orbOf({ swap: swap({ kind, stage, cancellable: false }) }));
+		expect(screen.getByTestId("swap-progress")).toHaveTextContent(text);
+	});
+
+	it("恢复失败：显示原因，不给「再试一次…」（重试在线程的工作区提示里）", () => {
+		mount(
+			orbOf({
+				swap: swap({
+					kind: "restore",
+					stage: "failed",
+					cancellable: false,
+					errorCode: "import_failed",
+				}),
+			}),
+		);
+		expect(screen.getByTestId("swap-failed")).toHaveTextContent(
+			"恢复失败：导入工作区失败",
+		);
+		expect(screen.queryByRole("button", { name: "再试一次…" })).toBeNull();
 	});
 
 	it("失败：显示原因与「再试一次…」，没有取消", () => {
@@ -342,11 +417,18 @@ describe("信息面板 SwapNotice", () => {
 
 it("搬迁期间暂存的消息在排队条标「搬迁完成后发送」", () => {
 	seed({ swap: swap() });
-	addOptimisticQueue(T, "followUp", "搬完再看日志", undefined, undefined, true);
+	addOptimisticQueue(
+		T,
+		"followUp",
+		"搬完再看日志",
+		undefined,
+		undefined,
+		"swap",
+	);
 	render(<QueueBar threadId={T} />);
 	const item = screen
 		.getByText("搬完再看日志")
 		.closest("[data-queue-held]") as HTMLElement;
-	expect(item).toHaveAttribute("data-queue-held", "true");
+	expect(item).toHaveAttribute("data-queue-held", "swap");
 	expect(item).toHaveTextContent("搬迁完成后发送");
 });

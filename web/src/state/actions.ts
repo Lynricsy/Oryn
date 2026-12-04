@@ -548,6 +548,34 @@ export async function wakeThread(threadId: string) {
 	);
 }
 
+/**
+ * 立即恢复 / 重试恢复已保存的工作区（M39，`restoreThreadWorkspace`，202 `OrbSwap`）。服务端随后推送线程的
+ * `workspace.state = restoring`；推送前先在本地把仍显示「已保存 / 恢复失败」的线程标成恢复中，按钮不必等推送。
+ */
+export async function restoreThreadWorkspace(threadId: string) {
+	const swap = await unwrap(
+		api.POST("/api/v1/threads/{id}/workspace/restore", {
+			params: { path: { id: threadId } },
+		}),
+	);
+	const current =
+		indexStore.getState().threads[threadId] ??
+		getThreadStore(threadId).getState().thread;
+	const ws = current?.workspace;
+	if (current && ws && ws.state !== "restoring" && !current.orbId) {
+		const { errorCode: _, error: __, ...rest } = ws;
+		const thread = {
+			...current,
+			workspace: { ...rest, state: "restoring" as const },
+		};
+		indexStore.getState().upsertThread(thread);
+		getThreadStore(threadId)
+			.getState()
+			.apply([{ type: "thread", thread }]);
+	}
+	return swap;
+}
+
 export async function resumeOrb(orbId: string) {
 	indexStore.getState().upsertOrb(
 		await unwrap(

@@ -22,6 +22,7 @@ import { parseTitleCard } from "../../lib/title";
 import {
 	threads as fixtureThreads,
 	M9_IDS,
+	M39_IDS,
 	MAIN_THREAD,
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
@@ -305,13 +306,14 @@ describe("线程分区（M9 / M9.6）", () => {
 		const hrefs = within(group)
 			.getAllByRole("link")
 			.map((a) => a.getAttribute("href"));
-		// 等待输入在前（置顶线程与 Space 派生的线程），出错在后（含孙线程）
+		// 等待输入在前（置顶线程与 Space 派生的线程），出错在后（含孙线程与工作区恢复失败的线程，M39）
 		expect(hrefs).toEqual(
 			[
 				M9_IDS.spaceNeedsYou,
 				"T-0193a1b2-0000-7000-8000-00000000a004",
 				"T-0193a1b2-0000-7000-8000-00000000a0f1",
 				"T-0193a1b2-0000-7000-8000-00000000a005",
+				M39_IDS.restoreFailed,
 			].map((id) => `/t/${id}`),
 		);
 		// 分组排在空间分组之前

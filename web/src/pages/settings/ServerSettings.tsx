@@ -4,6 +4,7 @@
  * - 在这里改过的键：说明后追加配置文件里的原值，行尾多一个「恢复」（发 null，回落 orynd.yaml）。
  * - 保留期变短（0 = 永久 / 跟随线程，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录或备份。
  * - 同一时间只发一个请求，进行中禁用全部控件；服务端拒绝时错误显示在该分组下，输入框还原成生效值。
+ * - 「工作区回收」分组末尾是备份用量（M39 `GET workspace-archives/usage`）：已用 / 上限、份数与待释放的环境数、最近几次失败的原因。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
@@ -14,8 +15,10 @@ import {
 	type OpsSettingsState,
 	patchOpsSettings,
 	useOpsSettings,
+	useWorkspaceArchiveUsage,
 } from "../../api/ops-settings-queries";
 import { useAsync } from "../../components/settings/useAsync";
+import { Meter, thresholdTone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
 	Button,
@@ -26,6 +29,7 @@ import {
 } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
 
 type GroupId = "idle" | "retention" | "disk" | "workspace";
 type Unit = "minutes" | "hours" | "days" | "gb";
@@ -344,6 +348,115 @@ function NumberRow({
 	);
 }
 
+/** 有文案的备份失败原因（`WorkspaceArchiveFailure.errorCode`）；其它退到通用文案。 */
+const ARCHIVE_FAIL_CODES = [
+	"quota_exceeded",
+	"no_sandbox",
+	"export_failed",
+	"export_interrupted",
+	"verify_failed",
+	"user_activity",
+] as const;
+
+/** 设置页只列最近这么多条失败，其余看服务端日志。 */
+const SHOWN_FAILURES = 3;
+
+/** 工作区备份用量：只读，跟随上限的修改重新拉取。 */
+function ArchiveUsageRow(): ReactNode {
+	const { t } = useTranslation();
+	const usage = useWorkspaceArchiveUsage();
+	const u = usage.data;
+	const title = t("serverSettings.usage.title");
+	const percent =
+		u && u.limitBytes > 0 ? (u.totalBytes / u.limitBytes) * 100 : 0;
+	return (
+		<GroupRow
+			icon="chart"
+			title={title}
+			meta={
+				u && (
+					<span>
+						{t("serverSettings.usage.meta", {
+							count: u.count,
+							reclaimable: u.reclaimable,
+						})}
+					</span>
+				)
+			}
+			trailing={
+				usage.isPending ? (
+					<Spinner />
+				) : (
+					u && (
+						<div
+							data-testid="archive-usage"
+							className="flex flex-col items-end gap-1"
+						>
+							<span className="text-sm tabular-nums">
+								{t("serverSettings.usage.used", {
+									used: formatBytes(u.totalBytes),
+									limit:
+										u.limitBytes > 0
+											? formatBytes(u.limitBytes)
+											: t("serverSettings.usage.unlimited"),
+								})}
+							</span>
+							{u.limitBytes > 0 && (
+								<Meter
+									value={percent}
+									tone={thresholdTone(percent)}
+									label={title}
+									className="w-32"
+								/>
+							)}
+						</div>
+					)
+				)
+			}
+		>
+			{usage.error ? (
+				<ErrorText error={usage.error} />
+			) : (
+				u &&
+				u.lastFailures.length > 0 && (
+					<ul data-testid="archive-failures" className="flex flex-col gap-0.5">
+						{u.lastFailures.slice(0, SHOWN_FAILURES).map((f) => {
+							const key = (ARCHIVE_FAIL_CODES as readonly string[]).includes(
+								f.errorCode,
+							)
+								? (f.errorCode as (typeof ARCHIVE_FAIL_CODES)[number])
+								: "unknown";
+							return (
+								<li
+									key={`${f.orbId}:${f.at}`}
+									title={f.error ?? f.errorCode}
+									className="flex min-w-0 items-center gap-1.5 text-muted text-xs"
+								>
+									<span
+										aria-hidden
+										className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
+									/>
+									<span className="min-w-0 truncate">
+										{t("serverSettings.usage.failure", {
+											reason: t(`workspace.failure.${key}`),
+										})}
+									</span>
+									<span
+										className="shrink-0 text-faint tabular-nums"
+										title={formatDateTime(f.at)}
+									>
+										{formatRelative(f.at)}
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				)
+			)}
+		</GroupRow>
+	);
+}
+
 export default function ServerSettings(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
@@ -463,7 +576,10 @@ export default function ServerSettings(): ReactNode {
 				{groupError("disk")}
 			</Group>
 			<Group title={t("serverSettings.groups.workspace")}>
-				<GroupList>{rows("workspace", WORKSPACE)}</GroupList>
+				<GroupList>
+					{rows("workspace", WORKSPACE)}
+					<ArchiveUsageRow />
+				</GroupList>
 				{groupError("workspace")}
 			</Group>
 		</>

@@ -39,6 +39,7 @@ import {
 	matchModelSelector,
 	type SlashAction,
 } from "../../lib/slash";
+import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import type { OmpCommand, SessionState } from "../../omp/types";
 import { OmpCommandError, realtime } from "../../realtime/socket";
 import {
@@ -80,6 +81,7 @@ import {
 	useThread,
 } from "../../state/stores";
 import { subagentFiles } from "../../state/subagent-entries";
+import type { HeldReason } from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
@@ -632,13 +634,18 @@ export const Composer = memo(function Composer({
 		setError(null);
 		// orb 搬迁（M37）期间消息类命令由服务端暂存、搬完才下发：放进排队条标「搬迁完成后发送」；引导（steer）照常直达 agent
 		const swapping = swapActive(threadOrbNow(threadId)?.swap);
+		// 工作区已保存（M39）：消息由服务端暂存并触发恢复，恢复后下发，排队条标「恢复后发送」；没有在跑的 agent 可引导，
+		// 引导按普通消息发
+		const restoring =
+			getThreadStore(threadId).getState().thread?.workspace !== undefined;
+		const sendMode: SendMode = restoring && mode === "steer" ? "prompt" : mode;
 		// 引导 / 排队 / 暂存：发送后立即在输入框上方排队条中可见、清空输入区；服务端广播权威 `queue_update`（暂存的是
 		// 搬完下发）后自动无缝接管，发送失败则撤回乐观项并放回草稿。
 		const sendQueued = async (
 			lane: "steering" | "followUp",
 			outText: string,
 			frame: OmpCommand,
-			held: boolean,
+			held: HeldReason | undefined,
 		) => {
 			const optAttachments = sent.items
 				.filter((i) => i.status === "done" && (i.attachment || i.libraryFile))
@@ -663,7 +670,11 @@ export const Composer = memo(function Composer({
 				await realtime.cmd(
 					threadId,
 					frame,
-					held ? SWAP_HOLD_TIMEOUT_MS : undefined,
+					held === "restore"
+						? RESTORE_HOLD_TIMEOUT_MS
+						: held
+							? SWAP_HOLD_TIMEOUT_MS
+							: undefined,
 				);
 				settleOptimisticQueue(threadId, optId);
 				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
@@ -703,16 +714,20 @@ export const Composer = memo(function Composer({
 				if (hasUnsavedDrafts(threadId)) await flushDraftSaves(threadId);
 				const outText = outgoing("", sent);
 				const frame = promptFrame(
-					mode,
+					sendMode,
 					outText,
 					att.contents,
 					att.attachmentIds,
 					att.fileIds,
 				);
-				const held = swapping && mode !== "steer";
-				if (mode === "steer" || mode === "follow_up" || held) {
+				const held: HeldReason | undefined = restoring
+					? "restore"
+					: swapping && mode !== "steer"
+						? "swap"
+						: undefined;
+				if (sendMode === "steer" || sendMode === "follow_up" || held) {
 					await sendQueued(
-						mode === "steer" ? "steering" : "followUp",
+						sendMode === "steer" ? "steering" : "followUp",
 						outText,
 						frame,
 						held,
@@ -802,7 +817,7 @@ export const Composer = memo(function Composer({
 			dismissViewAwaits(threadId);
 			if (hasUnsavedDrafts(threadId)) await flushDraftSaves(threadId);
 			const effectiveMode: SendMode =
-				asText.kind === "queue" ? "follow_up" : mode;
+				asText.kind === "queue" ? "follow_up" : sendMode;
 			const body =
 				asText.kind === "text" || asText.kind === "queue"
 					? asText.text
@@ -815,7 +830,11 @@ export const Composer = memo(function Composer({
 				att.attachmentIds,
 				att.fileIds,
 			);
-			const held = swapping && effectiveMode !== "steer";
+			const held: HeldReason | undefined = restoring
+				? "restore"
+				: swapping && effectiveMode !== "steer"
+					? "swap"
+					: undefined;
 			if (effectiveMode === "steer" || effectiveMode === "follow_up" || held) {
 				await sendQueued(
 					effectiveMode === "steer" ? "steering" : "followUp",

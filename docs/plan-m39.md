@@ -499,3 +499,20 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 留给处理器接线（S5 / S6 / S7）：`RestoreThreadWorkspace`（`threadsSvc` → 恢复入口，`OrbSwap` 转换沿用 `orbswap.go`）、`GetWorkspaceArchiveUsage`（`wsarchive.Usage`）、`Orb.reclaimAt / reclaimNoticeAt`（`wsarchive.ReclaimAt` + opsconf 的 `reclaim_notice`）、`Thread.workspace`（线程 `workspace_archive_id` → 归档行 + 恢复状态）、`OrbSwap.archiveId`（`swap_ops.archive_id`）；`threads` 包的两个错误码常量；`coord/filetools.go`、`coord/orbmethods.go` 的 `workspace_saved`；`SwapOrb` 去掉 `swap_cross_provider`。
   - `GetWorkspaceArchiveUsage` 的映射：S3 的 `wsarchive.Usage` 返回包内类型 `Usage{Count, TotalBytes, LimitBytes, UnderQuota, LastFailures []Failure{ArchiveID, OrbID, Purpose, Code, Error, At}}`（口径同 `SumArchiveBytes`），处理器逐字段转成 `apigen.WorkspaceArchiveUsage`（`Code` → `errorCode`，空 `ArchiveID` / `Error` 省略）；`reclaimable` 不由 S3 提供，取 S5 的候选查询（`ListReclaimCandidates(now − reclaim_after)` 的行数，`reclaim_after = 0` 时为 0）。
 - 验收：`make lint-spec`、`make check-gen`、`go test ./internal/coord/ ./internal/api/ -count=1`、`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go test ./internal/orbdrt/ -run 'Prompt|Asset|Skill' -count=1`、`go vet ./...`、`web` 下 `bun run check` 通过。
+
+### S9（前端）
+
+- 只依赖 S8 的契约（`schema.d.ts`），后端处理器未接线前全部经 mock 演示；第 14 节文档不在本次提交。
+- 提示条（`lib/env-banner.ts`、`EnvBanner.tsx`）：新增 `restore_failed`、`workspace_saved`、`reclaim_soon`。优先级：恢复失败 → 已保存（含恢复中）→ orb 失败 → agent 没能启动 → setup / resume 失败 → 即将释放 → setup 过慢 → 缺少配置。
+  - 线程带 `workspace` 时在「orb 为 deleted / deleting 返回空」之前就只给工作区那一条（orb 已删除时仍出）。
+  - 恢复失败压过同时出现的 `agent_failed`（reason 以 `restore_failed:` 开头），「重试」走 `restoreThreadWorkspace` 而不是 `wake`。
+  - `workspace_saved` 不可关闭（`isPersistentBanner`），恢复中换成转圈与「暂存的消息会自动发送」，否则带「立即恢复」；未知的 `ThreadWorkspace.state` 按已保存显示。
+  - `reclaim_soon`：`reclaimAt` 与 `reclaimNoticeAt` 都在且 `reclaimNoticeAt ≤ now` 才出（服务端在 `reclaim_notice = 0` 时省略后者），可关闭，关闭键 `reclaim:<reclaimAt>`（活动推迟到期后再出）；`reclaimNoticeAt` 在未来时组件到点重渲染一次。
+- 信息面板（`InfoPanel.tsx`）：`!orb` 且有 `workspace` 时显示工作区备份块（状态、保存时间、大小、保留到 / 跟随线程、恢复失败原因，立即恢复 / 重试）；有 orb 时 `Orb.reclaimAt` 显示为一行「无活动到 … 将保存并释放」。`SwapNotice` 给 `transfer`、`restore` 各自的进度 / 失败文案，`restore` 失败不给「再试一次…」（重试在提示条与备份块）。
+- 输入区：线程有 `workspace` 时不再只读（`ThreadPage` 的 `orbGone` 排除它）；发出的消息进排队条标「恢复后发送」，三种状态（含 `restore_failed`，再发一条即重试）都按暂存处理，命令应答时限 `RESTORE_HOLD_TIMEOUT_MS`（3h）；没有在跑的 agent，引导按普通 `prompt` 发。乐观队列的 `held` 由布尔改为原因 `"swap" | "restore"`，排队条的 `data-queue-held` 随之是原因。
+- 更换 Orb 对话框：类型按 provider 分组（当前在前，其它在线、未停用、有类型的在后，带「跨 provider」标记）；选中其它 provider 时紧跟目标列表出现「会丢的东西」（第 8 节六项），请求体带 `provider`，同 provider 仍只发 `{type}`。`lib/orb-swap.ts` 补 `export` / `import` 阶段与 `export_failed`、`import_failed`、`quota_exceeded`、`untrusted_profile` 失败码。
+- 服务器设置：「工作区回收」分组末尾加只读的「备份用量」行（`useWorkspaceArchiveUsage`）：已用 / 上限（0 = 不限）与量表、份数与待释放环境数、最近至多 3 条失败（原因文案 + 相对时间，详情在悬停）；改运维参数后连带重取用量。
+- 新错误码文案 `workspace_saved`、`workspace_restoring`；`swap_cross_provider` 改写为「服务器暂不支持」。i18n 新增 `envBanner.*`、`workspace.*`、`orbSwap.{introCross,crossProvider,lost*,transferProgress,restoreProgress,restoreFailed}`、`serverSettings.usage.*`。
+- mock：第二个 provider `fc`；三个线程（即将释放、已保存、恢复失败）；`POST threads/{id}/workspace/restore`（同一归档的线程一起 `restoring` → `create_orb → import → probe → rebind` → 改绑新 orb）、保存态的消息类命令暂存并触发恢复、`wake` 触发恢复、`fork` 回 `workspace_saved`；`GET workspace-archives/usage`；热换跨 provider 走 `transfer`（`export` 后给出 `archiveId`）。
+- 对后端的依赖假设：恢复期间推送线程 `workspace.state = restoring` 与 `state = provisioning`，完成后推送 `orbId` 并去掉 `workspace`；消息类命令在恢复完成前不应答（或超时 / 断线时仍持有）；`Orb.reclaimAt` 随推送更新。
+- 验收：`web` 下 `bun run check`、`bun run test` 通过；新增 / 改动的测试：`lib/env-banner.test.ts`（三种提示的选择与优先级、`reclaim_notice = 0` 不出、orb 已删除仍出已保存、未知状态）、`components/thread/Workspace.test.tsx`（信息面板保存态 / 恢复失败 / reclaimAt、提示条三种与重试走恢复接口、排队条「恢复后发送」）、`SwapOrb.test.tsx`（分组、跨 provider 丢失清单与请求体、`transfer` / `restore` 文案、未知种类阶段）、`Composer.test.tsx`（保存态发送）、`ServerSettings.test.tsx`（用量行）、`ThreadsPane.test.tsx`（新夹具线程进「需要你」）。

@@ -2630,12 +2630,29 @@ export class MockServer {
 			byKey.set(key, draft);
 			return json(draft);
 		}
+		if (p === "workspace-archives/usage" && m === "GET")
+			return json(this.archiveUsage());
+		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
+		if (restoreMatch && m === "POST") {
+			const t = this.threads.get(restoreMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			return this.startRestore(t);
+		}
 		const threadMatch = /^threads\/([^/]+)(?:\/(fork|wake))?$/.exec(p);
 		if (threadMatch) {
 			const id = threadMatch[1] ?? "";
 			const t = this.threads.get(id);
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			if (threadMatch[2] === "fork") {
+				// 工作区已保存（M39）：fork 不触发恢复，同 orynd 的 `workspace_saved`
+				if (!t.orbId && t.workspace)
+					return json(
+						{
+							code: "workspace_saved",
+							message: "工作区已保存，发消息即可恢复",
+						},
+						409,
+					);
 				const b = await body();
 				// box 上的线程（M23）：只能共用环境，子线程留在同一台 orb、沿用 cwd
 				if (this.boxes.isBoxOrb(t.orbId)) {
@@ -2666,6 +2683,11 @@ export class MockServer {
 				return json({ thread: copy }, 201);
 			}
 			if (threadMatch[2] === "wake") {
+				// 工作区已保存（M39）：唤醒即恢复
+				if (!t.orbId && t.workspace) {
+					this.startRestore(t);
+					return new Response(null, { status: 202 });
+				}
 				const orb = t.orbId ? this.orbs.get(t.orbId) : undefined;
 				if (this.boxes.isStopped(t.orbId) && orb?.state !== "ready")
 					return json(
@@ -2819,7 +2841,10 @@ export class MockServer {
 	/** 热换（M37）的单号 */
 	private swapSeq = 0;
 
-	/** 受理热换：校验同 orynd（特殊 orb、搬迁中、跨 provider、同类型、未知类型），然后后台推进阶段。 */
+	/**
+	 * 受理热换：校验同 orynd（特殊 orb、搬迁中、同类型、未知 provider / 类型），然后后台推进阶段。
+	 * 目标 provider 与来源不同 = 跨 provider（M39 `transfer`）：导出 → 建 orb → 导入 → 验证 → 切换，不拍快照。
+	 */
 	private startSwap(orb: Orb, b: Json): Response {
 		if (
 			orb.kind === "runner" ||
@@ -2834,26 +2859,24 @@ export class MockServer {
 		if (swapRunning(orb))
 			return json({ code: "orb_swapping", message: "swapping" }, 409);
 		const provider = typeof b.provider === "string" ? b.provider : "";
-		if (
-			provider &&
-			provider !== orb.providerId &&
-			provider !== orb.providerName
-		)
-			return json({ code: "swap_cross_provider", message: "provider" }, 400);
+		const target = provider
+			? providers.find((x) => x.id === provider || x.name === provider)
+			: providers.find((x) => x.id === orb.providerId);
+		if (!target)
+			return json({ code: "invalid", message: `provider ${provider}` }, 400);
+		const transfer = target.id !== orb.providerId;
 		const type = typeof b.type === "string" ? b.type : "";
-		const ot = providers
-			.find((x) => x.id === orb.providerId)
-			?.orbTypes.find((x) => x.name === type);
+		const ot = target.orbTypes.find((x) => x.name === type);
 		if (!ot) return json({ code: "invalid", message: `type ${type}` }, 400);
-		if (type === orb.type)
+		if (!transfer && type === orb.type)
 			return json({ code: "swap_same_type", message: "same type" }, 400);
 		const now = Date.now();
 		const op: Schemas["OrbSwap"] = {
 			id: `swp_01JD37SWAP${String(++this.swapSeq).padStart(15, "0")}`,
-			kind: "snapshot",
+			kind: transfer ? "transfer" : "snapshot",
 			stage: "quiesce",
 			fromOrbId: orb.id,
-			targetProvider: orb.providerId,
+			targetProvider: target.id,
 			targetType: type,
 			threadIds: [...orb.threadIds],
 			cancellable: true,
@@ -2862,7 +2885,10 @@ export class MockServer {
 		};
 		this.setOrb({ ...orb, swap: op });
 		const toId = `orb-01jd37sw${String(this.swapSeq).padStart(18, "0")}`;
-		void this.runSwap(op, ["snapshot", "create_orb", "probe", "rebind"], {
+		const stages: Schemas["OrbSwapStage"][] = transfer
+			? ["export", "create_orb", "import", "probe", "rebind"]
+			: ["snapshot", "create_orb", "probe", "rebind"];
+		void this.runSwap(op, stages, {
 			create_orb: (cur) => {
 				const { rollback: _, swap: __, nestedDocker: ___, ...base } = cur;
 				this.setOrb({
@@ -2872,8 +2898,14 @@ export class MockServer {
 					cpus: ot.cpus,
 					memoryMB: ot.memoryMB,
 					...(ot.features?.includes("docker") ? { nestedDocker: true } : {}),
-					snapshotOf: `oryn-snap-${op.id.slice(4).toLowerCase()}`,
-					snapshotKind: "swap",
+					providerId: target.id,
+					providerName: target.name,
+					...(transfer
+						? {}
+						: {
+								snapshotOf: `oryn-snap-${op.id.slice(4).toLowerCase()}`,
+								snapshotKind: "swap" as const,
+							}),
 					state: "ready",
 					stateChangedAt: Date.now(),
 					createdAt: Date.now(),
@@ -2992,6 +3024,12 @@ export class MockServer {
 			op = { ...op, stage, cancellable: false, updatedAt: Date.now() };
 			if (stage === "create_orb")
 				op = { ...op, toOrbId: hooks.create_orb(from) };
+			// 跨 provider：导出完成后给出中转归档（同 orynd 的 `SetSwapOpArchive`）
+			if (stage === "create_orb" && op.kind === "transfer")
+				op = {
+					...op,
+					archiveId: `wsa_01JD39XFER${String(this.swapSeq).padStart(16, "0")}`,
+				};
 			publish(from);
 			await sleep(delay);
 		}
@@ -3011,6 +3049,136 @@ export class MockServer {
 	private setOrb(orb: Orb) {
 		this.orbs.set(orb.id, orb);
 		this.broadcast({ type: "orb", orb });
+	}
+
+	/** 进行中的工作区恢复（M39），按归档 id。 */
+	private restoreOps = new Map<string, Schemas["OrbSwap"]>();
+
+	/**
+	 * 恢复已保存的工作区（M39 `restoreThreadWorkspace`，也由发消息、唤醒触发）：同一归档上已有恢复就加入它。
+	 * 引用同一归档的线程一起进入 `restoring`，按 `create_orb → import → probe → rebind` 推进（每阶段停
+	 * `oryn.mock.swap-delay`），完成后全部改绑到新 orb、去掉 `workspace`。
+	 */
+	private startRestore(t: Thread): Response {
+		const ws = t.workspace;
+		if (t.orbId)
+			return json({ code: "conflict", message: "thread has an orb" }, 409);
+		if (!ws) return json({ code: "no_orb", message: "no workspace" }, 409);
+		const running = this.restoreOps.get(ws.archiveId);
+		if (running) return json(running, 202);
+		const now = Date.now();
+		const seq = String(++this.swapSeq);
+		const target = providers[0];
+		const threadIds = [...this.threads.values()]
+			.filter((x) => x.workspace?.archiveId === ws.archiveId)
+			.map((x) => x.id);
+		const op: Schemas["OrbSwap"] = {
+			id: `swp_01JD37SWAP${seq.padStart(15, "0")}`,
+			kind: "restore",
+			stage: "create_orb",
+			fromOrbId: `orb-01jd39gone${seq.padStart(16, "0")}`,
+			targetProvider: target?.id ?? "",
+			targetType: target?.defaultType ?? "medium",
+			threadIds,
+			cancellable: false,
+			archiveId: ws.archiveId,
+			createdAt: now,
+			updatedAt: now,
+		};
+		this.restoreOps.set(ws.archiveId, op);
+		for (const id of threadIds) {
+			const th = this.threads.get(id);
+			if (!th?.workspace) continue;
+			const { error: _, ...rest } = th;
+			const { errorCode: __, error: ___, ...saved } = th.workspace;
+			this.upsertThread({
+				...rest,
+				state: "provisioning",
+				stateChangedAt: now,
+				workspace: { ...saved, state: "restoring" },
+			});
+		}
+		void this.runRestore(op, `orb-01jd39rs${seq.padStart(18, "0")}`);
+		return json(op, 202);
+	}
+
+	private async runRestore(start: Schemas["OrbSwap"], toId: string) {
+		const delay = Number(localStorage.getItem("oryn.mock.swap-delay") ?? 1500);
+		let op = start;
+		for (const stage of ["create_orb", "import", "probe", "rebind"] as const) {
+			op = { ...op, stage, updatedAt: Date.now() };
+			if (stage === "create_orb") {
+				this.setOrb({
+					...makeOrb(toId, [], "ready"),
+					stateChangedAt: Date.now(),
+				});
+				op = { ...op, toOrbId: toId };
+			}
+			this.restoreOps.set(op.archiveId ?? "", op);
+			await sleep(delay);
+		}
+		const orb = this.orbs.get(toId);
+		if (orb) this.setOrb({ ...orb, threadIds: op.threadIds });
+		for (const id of op.threadIds) {
+			const th = this.threads.get(id);
+			if (!th) continue;
+			const { workspace: _, ...rest } = th;
+			this.upsertThread({
+				...rest,
+				orbId: toId,
+				state: "idle",
+				stateChangedAt: Date.now(),
+			});
+		}
+		this.restoreOps.delete(op.archiveId ?? "");
+	}
+
+	/** 等线程的工作区恢复完成（线程挂上 orb）。 */
+	private async releaseWhenRestored(threadId: string) {
+		for (;;) {
+			const t = this.threads.get(threadId);
+			if (!t || t.orbId) return;
+			await sleep(200);
+		}
+	}
+
+	/** 工作区备份用量（M39 `getWorkspaceArchiveUsage`）：按线程上的 `workspace` 汇总，失败记录是固定样例。 */
+	private archiveUsage(): Schemas["WorkspaceArchiveUsage"] {
+		const archives = new Map<string, number>();
+		for (const t of this.threads.values())
+			if (t.workspace)
+				archives.set(t.workspace.archiveId, t.workspace.sizeBytes);
+		const gb = this.opsOverrides.get("workspace.archiveMaxTotalGb")?.value;
+		const limitGb =
+			typeof gb === "number" ? gb : OPS_YAML.workspace.archiveMaxTotalGb;
+		const now = Date.now();
+		return {
+			count: archives.size,
+			totalBytes: [...archives.values()].reduce((a, b) => a + b, 0),
+			limitBytes: limitGb * 1024 ** 3,
+			reclaimable: [...this.orbs.values()].filter(
+				(o) =>
+					o.state === "stopped" &&
+					o.reclaimAt !== undefined &&
+					o.reclaimAt <= now,
+			).length,
+			lastFailures: [
+				{
+					orbId: "orb-01jd39fail00000000000000001",
+					archiveId: "wsa_01JD39WSA00000000000000009",
+					purpose: "reclaim",
+					errorCode: "verify_failed",
+					error: "inspect_mismatch:tree:web/.env.local",
+					at: NOW - 6 * 3600_000,
+				},
+				{
+					orbId: "orb-01jd39fail00000000000000002",
+					purpose: "reclaim",
+					errorCode: "no_sandbox",
+					at: NOW - 30 * 3600_000,
+				},
+			],
+		};
 	}
 
 	/** failed orb 重试：waking → connecting → resuming → ready，其线程回到 idle。 */
@@ -4145,6 +4313,21 @@ export class MockServer {
 					swapRunning(this.orbs.get(t?.orbId ?? ""))
 				) {
 					void this.releaseWhenSwapped(threadId).then(() =>
+						this.handleCmd(socket, threadId, String(msg.id), frame),
+					);
+					return;
+				}
+				// 工作区已保存（M39）：消息类命令暂存并触发恢复，恢复完成后再下发，同 orynd 的 restoreOrNoOrb
+				if (
+					["prompt", "follow_up", "abort_and_prompt"].includes(
+						String(frame?.type),
+					) &&
+					t &&
+					!t.orbId &&
+					t.workspace
+				) {
+					this.startRestore(t);
+					void this.releaseWhenRestored(threadId).then(() =>
 						this.handleCmd(socket, threadId, String(msg.id), frame),
 					);
 					return;

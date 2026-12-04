@@ -1,6 +1,6 @@
 /**
- * orb 热换（M37）的前端判定：能不能换、搬迁进行到哪、失败原因的文案键。
- * `OrbSwap.kind` / `stage` 是会追加值的枚举（M39 加 `transfer` / `restore`、`export` / `import`），这里按字符串处理，
+ * orb 热换（M37；M39 加跨 provider 的 `transfer` 与从备份恢复的 `restore`）的前端判定：能不能换、搬迁进行到哪、
+ * 失败原因的文案键。`OrbSwap.kind` / `stage` / `errorCode` 是会追加值的枚举，这里按字符串处理：
  * 不认识的阶段当作「进行中」，不认识的失败码退到通用文案。
  */
 import type { Orb, Schemas } from "../api/client";
@@ -12,7 +12,9 @@ export type OrbSwap = Schemas["OrbSwap"];
 export const SWAP_STAGES = [
 	"quiesce",
 	"snapshot",
+	"export",
 	"create_orb",
+	"import",
 	"probe",
 	"rebind",
 ] as const;
@@ -28,10 +30,14 @@ const FINISHED: Record<string, true> = {
 export const SWAP_FAIL_CODES = [
 	"quiesce_timeout",
 	"snapshot_failed",
+	"export_failed",
 	"create_failed",
+	"import_failed",
 	"probe_failed",
 	"threads_changed",
 	"rebind_failed",
+	"quota_exceeded",
+	"untrusted_profile",
 ] as const;
 export type SwapFailKey = (typeof SWAP_FAIL_CODES)[number] | "unknown";
 
