@@ -140,7 +140,7 @@
   - agent 只能经 `oryn profile use` 间接改变出口：新 Profile 绑定的代理生效，前提是没有临时覆盖。
   - agent 不能直接改代理，也不能改临时覆盖。
 - **站点数的口径**：
-  - 持久 Cookie，去掉带 `partitionKey` 的分区 Cookie。
+  - 持久 Cookie，去掉分区 Cookie：带 `partitionKey` 的，以及出现 `partitionKeyOpaque` 字段的（不论真假；Chromium 对分区键不可序列化的 Cookie 只给这个字段，nonce 分区时它可能是 `false`）。不分区的 Cookie 两个字段都没有（Chromium 158 实测）。
   - 域名去掉开头的点之后取 `publicsuffix.EffectiveTLDPlusOne`；取不到的（IP 字面量、本身就是公共后缀）按原样算一个。
   - 统计去重后的个数。NULL 表示未知。
 

@@ -29,10 +29,12 @@ func TestSiteCount(t *testing.T) {
 	}{
 		{"同一可注册域的子域与带点域名合并", []map[string]any{cookie("a.example.co.uk", nil), cookie(".b.example.co.uk", nil)}, 1},
 		{"私有公共后缀下的不同站点分开算", []map[string]any{cookie("x.github.io", nil), cookie("y.github.io", nil)}, 2},
-		{"分区 Cookie 不计（对象与字符串两种形态）", []map[string]any{
+		{"分区 Cookie 不计（partitionKey 的对象与字符串两种形态、只有 partitionKeyOpaque 的真与假）", []map[string]any{
 			cookie("a.test", map[string]any{"partitionKey": map[string]any{"topLevelSite": "https://top.test", "hasCrossSiteAncestor": false}}),
 			cookie("b.test", map[string]any{"partitionKey": "https://top.test"}),
 			cookie("c.test", map[string]any{"partitionKey": nil}),
+			cookie("d.test", map[string]any{"partitionKeyOpaque": true}),
+			cookie("e.test", map[string]any{"partitionKeyOpaque": false}),
 		}, 1},
 		{"会话 Cookie 不计", []map[string]any{cookie("a.test", map[string]any{"session": true})}, 0},
 		{"IP 字面量与单标签主机名按原样算", []map[string]any{cookie("192.168.1.10", nil), cookie("192.168.1.11", nil), cookie("localhost", nil)}, 3},

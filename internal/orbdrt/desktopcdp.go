@@ -170,20 +170,25 @@ func liveCookies(ctx context.Context, port int) ([]byte, error) {
 const siteRefreshTimeout = 5 * time.Second
 
 // siteCount 统计 Cookie 列表（CDP Network.Cookie 的 JSON 数组）覆盖的站点数，作为「已登录 N 个站点」的近似值：
-// 只算持久 Cookie，去掉带 partitionKey 的分区 Cookie；域名去掉开头的点、转小写后取 eTLD+1，取不到的
+// 只算持久 Cookie，去掉分区 Cookie；域名去掉开头的点、转小写后取 eTLD+1，取不到的
 // （IP 字面量、本身就是公共后缀、单标签主机名）按原样算一个；返回去重后的个数。
+//
+// 分区的判据：有 partitionKey，或者出现 partitionKeyOpaque 字段（不论真假）。Chromium 的 BuildCookie
+// 对分区键不可序列化的 Cookie 不给 partitionKey、只给 partitionKeyOpaque（nonce 分区时它可能是 false）；
+// 不分区的 Cookie 两个字段都没有（Chromium 158 实测）。
 func siteCount(cookies []byte) (int, error) {
 	var list []struct {
-		Domain       string          `json:"domain"`
-		Session      bool            `json:"session"`
-		PartitionKey json.RawMessage `json:"partitionKey"`
+		Domain             string          `json:"domain"`
+		Session            bool            `json:"session"`
+		PartitionKey       json.RawMessage `json:"partitionKey"`
+		PartitionKeyOpaque *bool           `json:"partitionKeyOpaque"`
 	}
 	if err := json.Unmarshal(cookies, &list); err != nil {
 		return 0, fmt.Errorf("decode cookies: %w", err)
 	}
 	sites := map[string]struct{}{}
 	for _, c := range list {
-		if c.Session || partitioned(c.PartitionKey) {
+		if c.Session || c.PartitionKeyOpaque != nil || partitioned(c.PartitionKey) {
 			continue
 		}
 		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
