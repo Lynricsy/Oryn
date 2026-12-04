@@ -323,6 +323,8 @@ type Runtime struct {
 	lib libraryState
 	// copies 让 fs.copyTree 按目标单飞（见 fsops.go）；零值可用。
 	copies treeCopier
+	// swapProbeMu 让 swap.probe 同一时刻只有一个在跑（见 swapprobe.go）。
+	swapProbeMu sync.Mutex
 	// tailScans 是全部线程 tailer 的全量核对并发预算（见 tailer.go），满时排队。
 	tailScans chan struct{}
 	// design 是设计画布工作副本的内存状态（M29，design.go）；零值可用。
@@ -990,7 +992,8 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	}
 	// terminal（终端面板）与 metrics（metrics.sample）是 M11b 才有名字的既有能力，orb 一直具备。
 	// memory（M16）：agent.start 接受 memory 参数。computer（M19）：认识 computer.*（工具执行器）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar"}
+	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}
@@ -1131,6 +1134,16 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 			return nil, err
 		}
 		return r.fsMove(reqCtx, p.From, p.To)
+	case string(apigen.MethodSwapProbe):
+		if r.runner != nil {
+			return nil, ctlErr(CodeNotSupported, "swap.probe is not available on a runner")
+		}
+		p, err := decode[apigen.LinkCtlSwapProbeParams](params)
+		if err != nil {
+			return nil, err
+		}
+		// 探测跟着请求：控制面断开时不再拉起后面的 omp。
+		return r.swapProbe(reqCtx, p)
 	case "shutdown":
 		p, err := decode[apigen.LinkCtlShutdownParams](params)
 		if err != nil {

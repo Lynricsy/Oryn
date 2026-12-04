@@ -13572,9 +13572,12 @@ export interface components {
          *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          *     `desktop.profile.list`、`desktop.profile.use`（orbd→orynd 请求，M36，由 orb 内 `oryn profile ls|use|none` 经 `orbd.sock` 转来，参数
          *     `LinkCtlProfileListParams` / `LinkCtlProfileUseParams`，结果 `LinkCtlProfileListResult` / `LinkCtlProfileUseResult`；runner 的 link 拒绝）。
+         *     `swap.probe`（orynd→orbd 请求，M37，参数 `LinkCtlSwapProbeParams`，结果 `LinkCtlSwapProbeResult`；热换的目标 orb 改绑前验证每个线程的会话能续上：
+         *     游标落在盘上会话文件的整行边界，且在会话目录的副本上拉起的 omp 打开的是最新主会话文件。只在 hello 含 `swap-probe` 时发送，
+         *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "agent.gap" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -13647,6 +13650,7 @@ export interface components {
              *     M36 起：`browser-proxy`（orbd 在本机回环端口（缺省 `127.0.0.1:7824`）跑着桌面 Chromium 的出口转发器、认识 `desktop.proxy`，
              *     且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
              *     `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
+             *     M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
              *     缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
              */
             features?: string[];
@@ -14017,6 +14021,52 @@ export interface components {
         LinkCtlSnapshotPrepareResult: {
             ok: boolean;
         };
+        /**
+         * @description `swap.probe`（orynd→orbd 请求，M37，热换 / 回滚的 `probe` 阶段对目标 orb 调用；M39 导入后同样调用）。对每个线程依次：
+         *     1. 每个游标文件存在、大小 ≥ `offset`，`offset > 0` 时第 `offset-1` 字节是 `\n`（游标落在整行边界）；
+         *     2. 把会话目录（不存在时为空目录）复制到 `~/.oryn/tmp/swap-probe/<threadId>`（同 `fs.copyTree` 的实现），用与 `agent.start` 相同的 omp
+         *        启动参数（不带 `memory`、`tools`、`appendSystemPrompt` 与浏览器转发前门）在副本上拉起一个不登记线程、不转发帧的 omp，
+         *        发 `negotiate_protocol`、`open_session{sessionDir: 副本}` 与 `get_state`，要求都成功且 `basename(sessionFile)` 等于游标里最新的
+         *        主会话文件（顶层 `*.jsonl` 中按名称最大者；没有主会话游标时不比较）；随后杀掉进程、删除副本。
+         *     探测不写真实会话目录，也不改登记表与线程表。线程依次探测，总时限 `timeoutSeconds`；到时尚未探测完的线程 `reason=timeout`。
+         *     同一时刻只受理一个 `swap.probe`，另一个在途时回 `busy`。`threadId` 不合法、`sessionDir` 不在 `$HOME` 之下、游标 `file` 不是会话目录内的
+         *     相对路径 → `invalid_params`。
+         */
+        LinkCtlSwapProbeParams: {
+            threads: components["schemas"]["LinkCtlSwapProbeThread"][];
+            /** @description 整次探测的时限（秒）；缺省 300 */
+            timeoutSeconds?: number;
+        };
+        LinkCtlSwapProbeThread: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 线程的会话目录（同 `agent.start` 的 `sessionDir`，`~/…` 形式） */
+            sessionDir: string;
+            /** @description omp 的工作目录（同 `agent.start` 的 `cwd`）；缺省为 orb 的当前工作目录 */
+            cwd?: string;
+            /** @description 控制面的转录游标（与 `entries.cursors` 同源） */
+            cursors: components["schemas"]["LinkCtlEntryCursor"][];
+        };
+        LinkCtlSwapProbeResult: {
+            /** @description 与参数中的线程一一对应、顺序相同 */
+            threads: components["schemas"]["LinkCtlSwapProbeThreadResult"][];
+        };
+        LinkCtlSwapProbeThreadResult: {
+            threadId: components["schemas"]["ThreadId"];
+            ok: boolean;
+            reason?: components["schemas"]["LinkCtlSwapProbeReason"];
+            /** @description `ok=false` 时的说明（文件名、偏移、omp 的错误文本等） */
+            detail?: string;
+            /** @description omp 在副本上打开的会话文件名（basename）；没走到 `get_state` 时省略 */
+            sessionFile?: string;
+        };
+        /**
+         * @description `swap.probe` 单个线程不通过的原因（`ok=false` 时必有）：
+         *     `cursor_file_missing` 游标文件不存在；`cursor_beyond_eof` 文件短于游标；`cursor_mid_line` 游标不在整行边界；
+         *     `copy_failed` 复制会话目录失败；`open_failed` omp 没能启动、`open_session` 或 `get_state` 失败；
+         *     `session_mismatch` omp 打开的不是最新主会话文件；`timeout` 整次探测到时。
+         * @enum {string}
+         */
+        LinkCtlSwapProbeReason: "cursor_file_missing" | "cursor_beyond_eof" | "cursor_mid_line" | "copy_failed" | "open_failed" | "session_mismatch" | "timeout";
         /**
          * @description `worktree.add`（orynd→orbd 请求，M11b，只有 runner 形态接受）：在 `repo` 旁新建 worktree 与同名分支；结果 `LinkCtlWorktreeAddResult`。
          *     `repo` 须在声明的目录内（否则 `dir_not_served`）且含 `.git`；`name` 须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`（否则 `invalid_params`）。
