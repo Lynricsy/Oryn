@@ -67,7 +67,7 @@ Agent 可以直接读取这些应用的无障碍树，不只靠截图加坐标�
 
 ## 浏览器的登录态与出口
 
-「桌面」页工具条左侧的 Profile 菜单决定桌面浏览器装载哪份登录态，以及经哪个出口上网。在菜单的「出口」里可以把这台环境临时改成直连或某个出口代理，或「跟随 Profile」；切换不重启浏览器，但正在进行的连接会断开。用法见[浏览器 Profile：复用登录态](skill://oryn-docs/guide/workbench/browser-profiles.md)。
+「桌面」页工具条左侧的 Profile 菜单决定桌面浏览器装载哪份登录态，以及经哪个出口上网。菜单顶部卡片下面一行显示当前出口（如「出口：直连」）；在菜单的「出口」里可以选「跟随 Profile（当前：…）」、「直连」或某个出口代理，后两者是这台环境的临时选择。切换不重启浏览器，但正在进行的连接会断开。出口出错时 Profile 按钮旁带红点。用法见[浏览器 Profile：复用登录态](skill://oryn-docs/guide/workbench/browser-profiles.md)。
 
 在环境里运行 `oryn orb desktop status`，`profile` 一行是当前 Profile，`proxy` 一行是当前出口及出错原因，见 [`oryn orb`](skill://oryn-docs/reference/cli/orb.md)。
 

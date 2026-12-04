@@ -1,6 +1,6 @@
 # M36 — orb 浏览器出口代理与 Profile 管理增强：实施计划
 
-> 状态：待实施。行号只作提示，动手前按符号重读；标「[待核]」的引用没有逐行复核。
+> 状态：已完成（S1–S8 全部合入，2026-12-04）。行号只作提示，动手前按符号重读；标「[待核]」的引用没有逐行复核。
 > 调研底稿：`agent://BrowserProfileScout`（Profile、Chromium 启动与策略、orb 出站、密钥库、浏览器中继）、`agent://ThreadApiScout`（认证、助手 API 策略、设置页）。
 > 本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。
 
@@ -729,6 +729,7 @@ browser_proxy:
 - `README.md`：工作台的桌面段落补一句出口代理。
 - S5、S7 未合入，相关内容按计划写（接口名取第 4 节，界面文案取第 5 节，已有的 S7 中文文案取其工作区）：`setOrbDesktopProxy` 及其错误码、`OrbDesktopProxy`、`browser_proxy` 流与拒绝码、`Effective` / `Apply` 的触发时机、D4、`proxy` 行的格式、「出口」子菜单与红点 / 置灰、Manage 弹层、`updateBrowserProfile` 带 `proxyId` 时的确认卡。S5、S7 合入后逐条核对。
 - S5 核对完成（S5 合入后，按代码与「S5 实施记录」）：助手的电脑与 box 也跑转发器、hello 时固定下发直连、`setOrbDesktopProxy` 回 409 `not_supported`；`supported` 取自 `proxy_state` 是否非空，`proxy unsupported` 只在 orbd 没有转发器时出现；有效出口在 `orbs.ResolveDesktopProxy`；D4 多「最后一段全数字或 `0x` 开头」；拒绝码补 `invalid_target`、`internal`，`not_allowed` 覆盖沙箱与助手的电脑；`proxy_unreachable` 的说明只提代理名；`target_denied` / `invalid_target` / `proxy_off` 不进 `desktop.state.proxy.error`；删除 Profile 对删除前全部绑定它的 orb 重新下发；`setOrbDesktopProxy` 的完整错误码；`oryn profile use` 的 `proxy` 行取 orbd 回包（`orbsock.ProxyLine`），`profile ls` 每项带 `proxyName`。界面文案（「出口」子菜单、红点、置灰）仍等 S7 第二部分。
+- S7 文案核对完成，M36 全部完成（S7 第二部分合入后，按 `ProfileMenu.tsx`、`ProfileManageDialog.tsx`、`BrowserProfilesSettings.tsx` 与 `zh-CN.json` 的 `deskPanel.egress.*`、`browserProfiles.*`）：「出口」子菜单项「跟随 Profile（当前：X）」「直连」、各代理、「管理代理…」；卡片下的出口行（「出口：X（本线程临时指定 / 随 Profile）」、「· 生效中」、「出口出错：<原因>」）；工具条按钮与子菜单标签的红点；切换成功与 `orbd_unreachable` 的提示；不支持时整项置灰、标「不支持」并写「此 orb 镜像不支持出口代理，浏览器直连」；管理弹层的「出口代理」下拉；设置页 Profile 行的代理名（已删除时「代理已不存在」）；「立即保存」只在独占使用时出现。改了 `features.md` 与用户文档 `browser-profiles.md`、`desktop.md`。
 - 验收：`go test ./internal/coord/ -count=1` 通过；`make check-gen` 无改动。
 ### S7（第一部分）Profile 菜单、管理弹层与代理设置（2026-12-04）
 
