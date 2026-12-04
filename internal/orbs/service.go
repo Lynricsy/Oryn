@@ -206,6 +206,8 @@ type Service struct {
 	hostedGit egress.HostedGitServer
 	// aiConsent 是 AI 数据同意（SetAIConsent 在服务对外可用之前设置；nil = 出站代理一律拒绝第三方 AI 上游）。
 	aiConsent aiconsent.Checker
+	// mcpAuth 是 M42 的 MCP OAuth 令牌（SetMCPAuth 在服务对外可用之前设置；nil = OAuth 路由一律 401）。
+	mcpAuth MCPAuth
 	now       func() time.Time
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
