@@ -95,6 +95,10 @@ var (
 // coordhostCommand 是拉起协调宿主子进程的命令；零值 = coordhost 默认（{os.Executable(), "coordinator-host"}）。e2e 注入。
 var coordhostCommand []string
 
+// deskParkConfig 只供测试：非 nil 时在 desktop.New 之前改写桌面服务的 Config（M45 e2e 用它缩短 park 循环的周期、
+// 换掉空闲判定用的时钟）；零值 = desktop 默认（ParkIdle 15 分钟、ParkInterval 1 分钟、真实时钟）。
+var deskParkConfig func(*desktop.Config)
+
 // renderExe 返回带 render-exec 子命令的可执行文件（orynd 自己）；返回空串时控制面渲染停用。
 // 测试置空：测试二进制不认 render-exec，被当成 orynd 拉起会把整套测试再跑一遍。
 var renderExe = os.Executable
@@ -420,11 +424,15 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.HandleStream(link.StreamBrowserProxy, s.BrowserProxies.ServeStream)
 	s.Orbs.SetDesktopProxyResolver(s.BrowserProxies.Resolver)
 	// 浏览器 Profile（M8）：在 orb 服务接受 link 之前注册生命周期钩子
-	if s.Desktop, err = desktop.New(desktop.Config{
+	deskCfg := desktop.Config{
 		DataDir: cfg.DataDir, Box: box, Valid: s.Auth,
 		BindingChanged:      func(ctx context.Context, orbID string) { _ = s.BrowserProxies.Apply(ctx, orbID) },
 		ProfileProxyChanged: s.BrowserProxies.ApplyProfile,
-	}, s.Store, s.Orbs, s.Tickets); err != nil {
+	}
+	if deskParkConfig != nil {
+		deskParkConfig(&deskCfg)
+	}
+	if s.Desktop, err = desktop.New(deskCfg, s.Store, s.Orbs, s.Tickets); err != nil {
 		return err
 	}
 	s.closers = append(s.closers, s.Desktop.Close)
