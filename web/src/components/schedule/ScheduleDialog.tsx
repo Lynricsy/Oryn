@@ -1074,7 +1074,7 @@ function ScheduleForm({
 									</code>
 								))}
 							</span>
-							{/* 安静结束只对工作线程生效；主线用 stay_silent，不提示 */}
+							{/* 安静结束只对工作线程生效；主线只经 tell_owner 说话（M37），不提示 */}
 							{!main && <span>{t("schedule.silentHint")}</span>}
 						</span>
 					}

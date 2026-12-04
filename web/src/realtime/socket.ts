@@ -212,6 +212,21 @@ export class RealtimeClient {
 		for (const cb of [...this.boxesListeners]) cb();
 	}
 
+	/** 主 Bot 身份变更的监听者（M37）：收到 `assistant.identity.changed` 与每次连接建立时调用。 */
+	private readonly assistantIdentityListeners = new Set<() => void>();
+
+	/** 订阅「全局助手（主 Bot）的身份可能变了」；连接（重新）建立时也通知。返回取消订阅。 */
+	onAssistantIdentityChanged(cb: () => void): () => void {
+		this.assistantIdentityListeners.add(cb);
+		return () => {
+			this.assistantIdentityListeners.delete(cb);
+		};
+	}
+
+	private emitAssistantIdentityChanged() {
+		for (const cb of [...this.assistantIdentityListeners]) cb();
+	}
+
 	/** 沙箱变更的监听者（M30）：收到 `sandboxes.changed` 时带线程 id，每次连接建立时带 null（全部重拉）。 */
 	private readonly sandboxesListeners = new Set<
 		(threadId: string | null) => void
@@ -592,6 +607,7 @@ export class RealtimeClient {
 			this.emitProjectRepoChanged(null);
 			this.emitProjectTodosChanged(null);
 			this.emitBoxesChanged();
+			this.emitAssistantIdentityChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
 			this.emitBrowserRelayClients(null);
@@ -933,6 +949,9 @@ export class RealtimeClient {
 				return;
 			case "boxes.changed":
 				this.emitBoxesChanged();
+				return;
+			case "assistant.identity.changed":
+				this.emitAssistantIdentityChanged();
 				return;
 			case "sandboxes.changed":
 				this.emitSandboxesChanged(msg.threadId);

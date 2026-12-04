@@ -6405,6 +6405,7 @@
 	},
 	"mainline": {
 		"behind": "幕后 · {{source}}",
+		"work": "幕后过程",
 		"sourceResearch": "后台研究",
 		"silent": "助手看过，没有打扰你",
 		"silentReason": "助手看过，没有打扰你：{{reason}}",
@@ -6824,7 +6825,34 @@
 			"roleHint": "按 config.yml 里的 default role 在新线程里工作。",
 			"assistant": "全局助手",
 			"assistantHint": "发给全局助手，由它来安排。"
-		}
+		},
+		"title": "头衔",
+		"titlePlaceholder": "例如：私人助理",
+		"persona": "Persona",
+		"personaPlaceholder": "例如：说话简洁直接，先给结论；称呼我为「老板」；不确定时直说。",
+		"personaHint": "persona 是 Bot 的人格与说话方式，会写进全局助手的系统提示词（不能放宽内置规则）。Bot 自己也可以用 update_profile 修改它。改动只在下一段对话生效。",
+		"personaTooLong": "已超过 {{limit}} 字上限，请精简后再保存。",
+		"personaRevert": "还原"
+	},
+	"botSkills": {
+		"title": "Bot 技能",
+		"hint": "Bot 在对话中用 write_skill 自己写的技能，每次修改都保存为新版本。新写、修改或删除的技能在下一段对话生效。",
+		"empty": "还没有技能。Bot 会在对话中自己写技能（write_skill），在下一段对话生效。",
+		"view": "查看",
+		"viewNamed": "查看技能 {{name}}",
+		"deleteNamed": "删除技能 {{name}}",
+		"by": {
+			"bot": "Bot 写的",
+			"owner": "主人"
+		},
+		"version": "v{{n}}",
+		"versionDeleted": "v{{n}} · 已删除",
+		"versionPick": "版本",
+		"updated": "{{when}}更新",
+		"deleted": "已删除",
+		"tombstone": "这一版是删除记录，没有正文。选择更早的版本查看删除前的内容。",
+		"deleteTitle": "删除技能 {{name}}？",
+		"deleteBody": "Bot 从下一段对话起不再使用这个技能。历史版本仍会保留，可以在这里查看。"
 	},
 	"avatarCrop": {
 		"title": "裁剪头像",

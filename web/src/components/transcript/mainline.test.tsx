@@ -13,13 +13,14 @@ import {
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
+import { mainMessagesKey } from "../../api/main-messages-queries";
 import { qk } from "../../api/queries";
 import { getComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { indexStore } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
-import { foldMainline, type MainlineFold } from "./mainline";
+import { foldMainline, type MainlineFold, type MainlineRow } from "./mainline";
 import { Transcript } from "./Transcript";
 
 const ctx: TranscriptContextValue = {
@@ -158,6 +159,82 @@ describe("foldMainline", () => {
 	});
 });
 
+/** 给消息打上时间（毫秒）。 */
+function at<T extends TranscriptItem>(ts: number, it: T): T {
+	if (it.kind === "message") it.message.timestamp = ts;
+	return it;
+}
+
+const say = (text: string) => ({ name: "tell_owner", arguments: { text } });
+
+/** M37：切换之前一段旧回合；之后主人问（草稿 + 两次 tell_owner）、来料没说话、主人问（兜底送达）、主人问还没说话。 */
+const SPEECH_ITEMS: TranscriptItem[] = [
+	at(100, userText(1, AUTOMATION)),
+	at(101, reply(2, "旧回合的回复。")),
+	at(200, userText(3, "部署好了吗？")),
+	at(
+		201,
+		reply(4, "草稿：先查一下", [
+			say("开始查了"),
+			{ name: "read_thread", arguments: {} },
+		]),
+	),
+	at(202, reply(5, "草稿：查完了", [say("部署好了。")])),
+	at(300, userText(6, AUTOMATION)),
+	at(301, reply(7, "例行，不必说。")),
+	at(400, userText(8, "那测试呢？")),
+	at(401, reply(9, "测试也过了。")),
+	at(500, userText(10, "还有别的吗？")),
+	at(501, reply(11, "还在想……")),
+];
+const SPEECH = { since: 200, anchors: new Set(["E9"]) };
+
+const shape = (rows: MainlineRow[]) =>
+	rows.map((r) =>
+		r.kind === "fold"
+			? `fold:${r.fold}`
+			: r.kind === "message"
+				? `${r.message.role}:${JSON.stringify(r.message.content)}`
+				: r.kind,
+	);
+
+describe("foldMainline：说话是工具调用（M37）", () => {
+	it("切换之后只有 tell_owner 与兜底消息是气泡，其余收进幕后；一句话没说的来料回合整段收起", () => {
+		const rows = foldMainline(SPEECH_ITEMS, SPEECH);
+		const text = (t: string) =>
+			`assistant:${JSON.stringify([{ type: "text", text: t }])}`;
+		expect(shape(rows)).toEqual([
+			"fold:auto",
+			text("旧回合的回复。"),
+			`user:${JSON.stringify([{ type: "text", text: "部署好了吗？" }])}`,
+			"fold:work",
+			text("开始查了"),
+			"fold:work",
+			text("部署好了。"),
+			"fold:silent",
+			`user:${JSON.stringify([{ type: "text", text: "那测试呢？" }])}`,
+			text("测试也过了。"),
+			`user:${JSON.stringify([{ type: "text", text: "还有别的吗？" }])}`,
+			"fold:work",
+		]);
+		// 草稿收在幕后里，展开时原样可见
+		const work = rows[3] as MainlineFold;
+		expect(work.items.map((it) => it.key)).toEqual(["e4"]);
+		// 气泡沿用原消息的模型，键与原消息不同
+		const bubble = rows[4] as Extract<MainlineRow, { kind: "message" }>;
+		expect(bubble.message.model).toBe("claude-sonnet-5");
+		expect(bubble.key).toBe("e4:say:call-4-0");
+		// 兜底锚点那条原样显示
+		expect((rows[9] as MainlineRow).key).toBe("e9");
+	});
+
+	it("没有发言口径（不是主线或还没取到）时全部按旧规则", () => {
+		expect(shape(foldMainline(SPEECH_ITEMS))).toEqual(
+			shape(foldMainline(SPEECH_ITEMS, { since: 10_000, anchors: new Set() })),
+		);
+	});
+});
+
 function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
@@ -169,7 +246,12 @@ describe("Transcript：主线模式", () => {
 		indexStore.setState({ threads: {} });
 	});
 
-	function mount(mainline = true, items: TranscriptItem[] = ITEMS) {
+	/** `speech`：主线消息页（缺省：切换时刻在远未来，全部按旧规则）。 */
+	function mount(
+		mainline = true,
+		items: TranscriptItem[] = ITEMS,
+		speech: JsonRecord = { items: [], speechSince: Number.MAX_SAFE_INTEGER },
+	) {
 		// jsdom 没有布局：给虚拟列表一个足够高的视口，所有行都挂载
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
 			6000,
@@ -183,6 +265,10 @@ describe("Transcript：主线模式", () => {
 		client.setQueryData(qk.agentIdentity, {});
 		client.setQueryData(qk.userIdentity, {});
 		client.setQueryData(qk.gitIdentity, {});
+		client.setQueryData(mainMessagesKey("T-main"), {
+			pages: [speech],
+			pageParams: [undefined],
+		});
 		return render(
 			<QueryClientProvider client={client}>
 				<MemoryRouter initialEntries={["/assistant/T-main"]}>
@@ -312,5 +398,40 @@ describe("Transcript：主线模式", () => {
 		expect(getComposerDraft("A-new").quote).toEqual({
 			text: "夜间测试通过了。",
 		});
+	});
+
+	it("M37：tell_owner 显示为助手气泡、草稿收进幕后；「在新对话中继续」带出说出口的话", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json(
+					{ thread: { id: "A-2", kind: "assistant" } },
+					{ status: 201 },
+				),
+			),
+		);
+		mount(true, SPEECH_ITEMS.slice(2, 5), {
+			items: [
+				{
+					id: "m1",
+					text: "开始查了",
+					source: "tool",
+					toolCallId: "call-4-0",
+					createdAt: 201,
+				},
+			],
+			speechSince: 200,
+		});
+		expect(screen.getByText("开始查了")).toBeTruthy();
+		expect(screen.getByText("部署好了。")).toBeTruthy();
+		expect(screen.queryByText("草稿：先查一下")).toBeNull();
+		expect(folds().map((f) => f.dataset.fold)).toEqual(["work", "work"]);
+		expect(folds()[0]).toHaveTextContent("幕后过程");
+		const buttons = screen.getAllByRole("button", { name: "在新对话中继续" });
+		fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+		await waitFor(() =>
+			expect(screen.getByTestId("where")).toHaveTextContent("/assistant/A-2"),
+		);
+		expect(getComposerDraft("A-2").quote).toEqual({ text: "部署好了。" });
 	});
 });

@@ -10,6 +10,7 @@ import type { Schemas } from "./client";
 import {
 	agentFace,
 	effectiveAssistant,
+	getCachedAssistantAvatar,
 	identityKeys,
 	mergeAgentAvatar,
 	mergeRoleIdentity,
@@ -21,6 +22,7 @@ import {
 	useAssistantIdentity,
 	useComposerPrefs,
 	useIdentity,
+	useRealtimeAssistantIdentitySync,
 } from "./identity-queries";
 
 type Call = { method: string; path: string; body?: unknown };
@@ -229,6 +231,43 @@ describe("useAssistantIdentity", () => {
 		});
 		expect(result.current).toEqual({ avatar: {} });
 		expect(calls).toEqual([]);
+	});
+});
+
+describe("useRealtimeAssistantIdentitySync", () => {
+	it("收到 assistant.identity.changed（或重连）时重拉助手身份，并刷新头像缓存", async () => {
+		gets["/api/v1/settings/assistant-identity"] = {
+			name: "小助",
+			avatarIcon: "🤖",
+		};
+		let notify = () => {};
+		const off = vi.fn();
+		const client = {
+			onAssistantIdentityChanged: vi.fn((cb: () => void) => {
+				notify = cb;
+				return off;
+			}),
+		};
+		const { result, unmount } = renderHook(
+			() => {
+				useRealtimeAssistantIdentitySync(client);
+				return useAssistantIdentity();
+			},
+			{ wrapper: wrapper(newClient()) },
+		);
+		await waitFor(() => expect(result.current.name).toBe("小助"));
+		// Bot 用 update_profile 改了自己的名字与头像
+		gets["/api/v1/settings/assistant-identity"] = {
+			name: "阿布",
+			title: "私人助理",
+			avatarIcon: "🦉",
+		};
+		notify();
+		await waitFor(() => expect(result.current.name).toBe("阿布"));
+		expect(result.current.avatar).toEqual({ avatarIcon: "🦉" });
+		expect(getCachedAssistantAvatar()).toEqual({ avatarIcon: "🦉" });
+		unmount();
+		expect(off).toHaveBeenCalledTimes(1);
 	});
 });
 

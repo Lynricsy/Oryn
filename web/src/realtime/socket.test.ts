@@ -522,6 +522,27 @@ describe("RealtimeClient", () => {
 		expect(seen).toHaveBeenCalledTimes(3);
 	});
 
+	it("assistant.identity.changed 与每次连接建立都通知主 Bot 身份监听者；取消订阅后不再通知（M37）", async () => {
+		const seen = vi.fn();
+		const off = client.onAssistantIdentityChanged(seen);
+		const ws = await connected(client);
+		expect(seen).toHaveBeenCalledTimes(1);
+		ws.recv({ type: "assistant.identity.changed" });
+		expect(seen).toHaveBeenCalledTimes(2);
+		ws.recv({ type: "boxes.changed" });
+		expect(seen).toHaveBeenCalledTimes(2);
+		ws.drop();
+		vi.advanceTimersByTime(500);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		(FakeWS.instances[1] as FakeWS).accept();
+		expect(seen).toHaveBeenCalledTimes(3);
+		off();
+		(FakeWS.instances[1] as FakeWS).recv({
+			type: "assistant.identity.changed",
+		});
+		expect(seen).toHaveBeenCalledTimes(3);
+	});
+
 	it("artifacts.changed 与连接建立通知列表监听者；artifact.version 按 id 分发；watch 引用计数并在重连后重发（M14）", async () => {
 		const changed = vi.fn();
 		client.onArtifactsChanged(changed);

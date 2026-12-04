@@ -24,6 +24,7 @@ import {
 	useIdentity,
 	useRoleIdentities,
 } from "../../api/identity-queries";
+import { useMainSpeech } from "../../api/main-messages-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
 	resolveAskThread,
@@ -286,13 +287,15 @@ function FoldRow({
 			? fold.reason
 				? t("mainline.silentReason", { reason: fold.reason })
 				: t("mainline.silent")
-			: t("mainline.behind", {
-					source: !msg
-						? ""
-						: msg.header.kind === "research"
-							? t("mainline.sourceResearch")
-							: describeOrynHeader(msg, t, i18n.language),
-				});
+			: fold.fold === "work"
+				? t("mainline.work")
+				: t("mainline.behind", {
+						source: !msg
+							? ""
+							: msg.header.kind === "research"
+								? t("mainline.sourceResearch")
+								: describeOrynHeader(msg, t, i18n.language),
+					});
 	return (
 		<div data-testid="mainline-fold" data-fold={fold.fold}>
 			<button
@@ -302,7 +305,13 @@ function FoldRow({
 				aria-expanded={open}
 			>
 				<Icon
-					name={fold.fold === "silent" ? "minusCircle" : "bell"}
+					name={
+						fold.fold === "silent"
+							? "minusCircle"
+							: fold.fold === "work"
+								? "sparkle"
+								: "bell"
+					}
 					size={14}
 					className="shrink-0 text-faint"
 				/>
@@ -807,10 +816,17 @@ export const Transcript = memo(function Transcript({
 				pending.map((p) => p.id),
 			);
 	}, [pending, pendingPrompts, threadId]);
-	// 显示行：主线把自动来料与沉默的回合折叠起来，其余转录原样
+	// 显示行：主线把幕后过程与沉默的回合折叠起来（M37 之后只有发给主人的话是气泡），其余转录原样
+	const oldestTs = useMemo(() => {
+		for (const it of items)
+			if (it.kind === "message" && typeof it.message.timestamp === "number")
+				return it.message.timestamp;
+		return undefined;
+	}, [items]);
+	const speech = useMainSpeech(threadId, mainline, oldestTs);
 	const rows = useMemo<MainlineRow[]>(
-		() => (mainline ? foldMainline(items) : items),
-		[mainline, items],
+		() => (mainline ? foldMainline(items, speech) : items),
+		[mainline, items, speech],
 	);
 	const turns = useMemo(() => layoutTurns(rows), [rows]);
 	const identities = useTurnIdentities();

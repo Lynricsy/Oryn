@@ -155,14 +155,15 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() => expect(server.assistant.settings.computer).toEqual({}));
 	});
 
-	it("页内按顺序是助手身份、模型、提示词、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
+	it("页内按顺序是助手身份、Bot 技能、模型、提示词、联网与 MCP、后台研究、助手的电脑、助手记忆", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
 		const titles = screen
 			.getAllByRole("heading", { level: 3 })
 			.map((h) => h.textContent);
-		expect(titles.slice(0, 6)).toEqual([
+		expect(titles.slice(0, 7)).toEqual([
 			"全局助手",
+			"Bot 技能",
 			"模型与思考档位",
 			"自定义提示词",
 			"联网与 MCP",

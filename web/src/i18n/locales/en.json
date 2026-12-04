@@ -6405,6 +6405,7 @@
 	},
 	"mainline": {
 		"behind": "Behind the scenes · {{source}}",
+		"work": "Behind the scenes",
 		"sourceResearch": "Background research",
 		"silent": "The assistant looked and didn't disturb you",
 		"silentReason": "The assistant looked and didn't disturb you: {{reason}}",
@@ -6824,7 +6825,34 @@
 			"roleHint": "Works in a new thread with the default role from config.yml.",
 			"assistant": "Global assistant",
 			"assistantHint": "Sends it to the global assistant, which decides what to do."
-		}
+		},
+		"title": "Title",
+		"titlePlaceholder": "e.g. Personal assistant",
+		"persona": "Persona",
+		"personaPlaceholder": "e.g. Be brief and direct, lead with the answer; call me \"boss\"; say so when you're unsure.",
+		"personaHint": "The persona is the bot's personality and way of speaking. It goes into the global assistant's system prompt (it can't loosen the built-in rules). The bot can also change it itself with update_profile. Changes take effect from the next conversation.",
+		"personaTooLong": "Over the {{limit}}-character limit. Shorten it before saving.",
+		"personaRevert": "Revert"
+	},
+	"botSkills": {
+		"title": "Bot skills",
+		"hint": "Skills the bot writes itself with write_skill during conversations; every change is saved as a new version. New, changed or deleted skills take effect from the next conversation.",
+		"empty": "No skills yet. The bot writes its own skills during conversations (write_skill); they take effect from the next conversation.",
+		"view": "View",
+		"viewNamed": "View skill {{name}}",
+		"deleteNamed": "Delete skill {{name}}",
+		"by": {
+			"bot": "By the bot",
+			"owner": "By you"
+		},
+		"version": "v{{n}}",
+		"versionDeleted": "v{{n}} · deleted",
+		"versionPick": "Version",
+		"updated": "Updated {{when}}",
+		"deleted": "Deleted",
+		"tombstone": "This version records the deletion and has no content. Pick an earlier version to see what it said before.",
+		"deleteTitle": "Delete skill {{name}}?",
+		"deleteBody": "The bot stops using this skill from the next conversation. Past versions are kept and can still be viewed here."
 	},
 	"avatarCrop": {
 		"title": "Crop avatar",

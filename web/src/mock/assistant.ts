@@ -9,9 +9,16 @@
  * 跟进话题的列出 / 新建 / 读取 / 修改 / 删除（置 `dismissed`）/ 立即检查，以及空的运行记录。校验同服务端。
  * 列出 MCP 服务器的工具（M26）：可用的 HTTP 服务器回 `MOCK_MCP_TOOLS`；SSE → 400 `unsupported_transport`；
  * 不可用 → 400 `invalid_request`；找不到 → 404。
+ * 主 Bot 技能（M37 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
+ * （缺省现行版本，已删除 → 404）、`DELETE /assistant/skills/{name}`（追加主人写的墓碑版；没有或已删除 → 404）。
  */
 import type { Orb, Schemas } from "../api/client";
-import { M9_IDS, makeOrb } from "./fixtures";
+import {
+	type BotSkillVersion,
+	botSkillFixtures,
+	M9_IDS,
+	makeOrb,
+} from "./fixtures";
 
 type Settings = Schemas["AssistantSettings"];
 type ResearchSettings = Schemas["ResearchSettings"];
@@ -190,6 +197,62 @@ export class MockAssistant {
 		this.deps = deps;
 	}
 
+	/** 主 Bot 技能的全部版本（旧的在前，各技能混排） */
+	skills: BotSkillVersion[] = botSkillFixtures();
+
+	/** 某个技能的全部版本，新的在前 */
+	private skillVersions(name: string): BotSkillVersion[] {
+		return this.skills
+			.filter((s) => s.summary.name === name)
+			.sort((a, b) => b.summary.version - a.summary.version);
+	}
+
+	private handleSkills(req: Request, name: string, m: string): Response | null {
+		const notFound = json(
+			{ code: "not_found", message: `no skill named "${name}"` },
+			404,
+		);
+		if (!name) {
+			if (m !== "GET") return null;
+			const names = [...new Set(this.skills.map((s) => s.summary.name))];
+			const skills = names
+				.map((n) => this.skillVersions(n)[0]?.summary)
+				.filter((s): s is Schemas["BotSkillSummary"] => !!s && !s.deleted)
+				.sort((a, b) => a.name.localeCompare(b.name));
+			return json({ skills } satisfies Schemas["BotSkillList"]);
+		}
+		const versions = this.skillVersions(name);
+		const current = versions[0];
+		if (m === "DELETE") {
+			if (!current || current.summary.deleted) return notFound;
+			this.skills.push({
+				summary: {
+					...current.summary,
+					version: current.summary.version + 1,
+					createdBy: "owner",
+					createdAt: Date.now(),
+					deleted: true,
+				},
+				content: "",
+			});
+			return new Response(null, { status: 204 });
+		}
+		if (m !== "GET") return null;
+		const raw = new URL(req.url, "http://x").searchParams.get("version");
+		const picked =
+			raw === null
+				? current?.summary.deleted
+					? undefined
+					: current
+				: versions.find((v) => v.summary.version === Number(raw));
+		if (!picked) return notFound;
+		return json({
+			skill: picked.summary,
+			content: picked.content,
+			versions: versions.map((v) => v.summary),
+		} satisfies Schemas["BotSkillDetail"]);
+	}
+
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {
 		if (p === "settings/assistant") {
 			if (m === "GET") return json(this.settings);
@@ -237,6 +300,10 @@ export class MockAssistant {
 			return json(this.computerView());
 		const action = /^assistant\/computer\/(wake|pause|reset)$/.exec(p);
 		if (action && m === "POST") return this.computerAction(action[1] ?? "");
+		if (p === "assistant/skills") return this.handleSkills(req, "", m);
+		const skill = /^assistant\/skills\/([^/]+)$/.exec(p);
+		if (skill)
+			return this.handleSkills(req, decodeURIComponent(skill[1] ?? ""), m);
 		if (p.startsWith("assistant/research/"))
 			return this.handleResearch(req, p.slice("assistant/research/".length), m);
 		return null;
