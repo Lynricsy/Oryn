@@ -553,6 +553,7 @@ func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir strin
 		lg.system(apigen.Git, "repo update: FETCH_HEAD unreadable; keeping the current checkout")
 		return false, false
 	}
+	r.syncTrackingRef(ctx, lg, workdir, env, repo, fetched)
 	if head == fetched {
 		lg.system(apigen.Git, "repo update: already at "+shortRev(head))
 		return false, false
@@ -581,6 +582,30 @@ func (r *Runtime) updateRepo(ctx context.Context, lg *setupLogger, workdir strin
 	lg.system(apigen.Git, fmt.Sprintf("repo update: %s -> %s (fast-forward: %t, setup inputs changed: %t); setup scripts will rerun",
 		shortRev(head), shortRev(fetched), ff, inputsChanged))
 	return true, setupChanged
+}
+
+// syncTrackingRef 把基线的远端跟踪引用指向 fetched。未指定分支时 fetch 的是远端 HEAD，git 只写 FETCH_HEAD、
+// 不更新 origin/<默认分支>：检出移到新基线后跟踪引用仍停在克隆时的提交，git status 与界面会把这段差距当成本地领先的提交。
+// 默认分支取克隆时记下的 origin/HEAD；解析或写入失败只记日志，不影响仓库更新。
+func (r *Runtime) syncTrackingRef(ctx context.Context, lg *setupLogger, workdir string, env []string, repo *apigen.LinkCtlSetupRepo, fetched string) {
+	tracking := ""
+	if repo.Branch != nil && *repo.Branch != "" {
+		tracking = "refs/remotes/origin/" + *repo.Branch
+	} else {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		cmd := r.bins.command(cctx, "git", "-C", workdir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+		cmd.Env = env
+		out, err := cmd.Output()
+		cancel()
+		if err != nil {
+			lg.system(apigen.Git, "repo update: origin/HEAD is not set; remote-tracking branch left as is")
+			return
+		}
+		tracking = strings.TrimSpace(string(out))
+	}
+	if err := lg.run(ctx, apigen.Git, workdir, env, "git", "-C", workdir, "update-ref", tracking, fetched); err != nil {
+		lg.system(apigen.Git, "repo update: could not move "+tracking+": "+err.Error())
+	}
 }
 
 // fastForward 报告 fetched 是否是 head 的后代（基线快进）。浅克隆里祖先关系常被截断：判不出时按 head 的提交时间

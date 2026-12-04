@@ -147,6 +147,8 @@ func TestRepoUpdate(t *testing.T) {
 			assert.False(t, deref(n.SetupChanged))
 			assert.Equal(t, c2, deref(n.BaseCommit))
 			assert.Equal(t, c2, gitOut(t, workdir, "rev-parse", "HEAD"))
+			// 远端跟踪引用随基线移动：否则 origin/main 停在 c1，HEAD 看起来领先一个提交。
+			assert.Equal(t, c2, gitOut(t, workdir, "rev-parse", "refs/remotes/origin/main"))
 			b, err := os.ReadFile(filepath.Join(workdir, "a.txt"))
 			require.NoError(t, err)
 			assert.Equal(t, "2\n", string(b))
