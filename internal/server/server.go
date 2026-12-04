@@ -25,6 +25,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/boxes"
+	"github.com/Lynricsy/Oryn/internal/browserproxy"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
 	"github.com/Lynricsy/Oryn/internal/config"
@@ -131,6 +132,8 @@ type Server struct {
 	ProjectHomes *agentcfg.ProjectHomes
 	// Desktop 是浏览器 Profile 与桌面 WS（M8）。
 	Desktop *desktop.Service
+	// BrowserProxies 是 M36 orb 桌面浏览器的出口代理（代理的增删改、凭据与测试连通）。
+	BrowserProxies *browserproxy.Service
 	// BrowserRelay 是 M27 客户端浏览器中继控制面（扩展直连 WS + orb 流桥接）。
 	BrowserRelay *browserrelay.Service
 	// Host 是协调宿主（M9，内置 provider @host）；Schedules 是定时；Coord 是 Space / 助手 / 宿主工具。
@@ -362,6 +365,10 @@ func (s *Server) init(ctx context.Context) error {
 	s.Auth.Subscribe(s.SSH.Revoke)
 	// 吊销时同时作废该主体未兑换的 WS 票据，连接登记后再向库复核一次主体（H3）
 	s.Auth.Subscribe(s.Tickets.Revoke)
+	// M36：浏览器出口代理（凭据用主密钥加密，只在控制面）
+	if s.BrowserProxies, err = browserproxy.New(browserproxy.Config{Box: box, Settings: cfg.BrowserProxy}, s.Store, s.Orbs); err != nil {
+		return err
+	}
 	s.Hub = realtime.New(s.Threads, s.Tickets, revocations{s.Auth}, s.Auth)
 	// M27：客户端浏览器中继（须在 orb link / 鉴权订阅之前挂钩）
 	s.BrowserRelay = browserrelay.New(browserrelay.Config{Valid: s.Auth, Hub: s.Hub, Deliver: s.Threads}, s.Store, s.Orbs, s.Tickets)
@@ -664,6 +671,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Shares = &api.ShareDeps{Service: s.Share}
 	s.API.Notify = &api.NotifyDeps{Service: s.Notify}
 	s.API.Desktop = &api.DesktopDeps{Service: s.Desktop}
+	s.API.BrowserProxies = &api.BrowserProxiesDeps{Service: s.BrowserProxies}
 	s.API.BrowserRelay = &api.BrowserRelayDeps{Service: s.BrowserRelay}
 	s.API.Coord = &api.CoordDeps{Service: s.Coord, Host: s.Host}
 	s.API.Research = &api.ResearchDeps{Service: s.Research}

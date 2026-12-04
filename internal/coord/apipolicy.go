@@ -190,6 +190,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("desktop", opConfirm, none, "deleteBrowserProfile")
 	set("desktop", opDeny, deny(denyHuman), "setOrbDesktopControl")
 	set("desktop", opDeny, deny(denyBinary("an image")), "getOrbDesktopAppIcon")
+	// M36 D2：出口代理的列表与测试不含凭据；增改删的请求体带凭据
+	set("desktop", opRead, none, "listBrowserProxies")
+	set("desktop", opWrite, none, "testBrowserProxy")
+	set("desktop", opDeny, deny(denyCredential), "createBrowserProxy", "updateBrowserProxy", "deleteBrowserProxy")
 
 	// boxes
 	set("boxes", opRead, none, "listBoxes", "listAllBoxActivity", "getBox", "listBoxActivity", "getBoxUsage", "listBoxReleases", "listBoxSecrets")

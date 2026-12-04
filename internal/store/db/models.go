@@ -331,6 +331,7 @@ type BrowserProfile struct {
 	AvatarColor     *string `json:"avatarColor"`
 	SiteCount       *int64  `json:"siteCount"`
 	AgentSelectable int64   `json:"agentSelectable"`
+	ProxyID         *string `json:"proxyId"`
 }
 
 type BrowserProfileEvent struct {
@@ -340,6 +341,20 @@ type BrowserProfileEvent struct {
 	Ts        int64   `json:"ts"`
 	Event     string  `json:"event"`
 	Detail    string  `json:"detail"`
+}
+
+type BrowserProxy struct {
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Scheme        string  `json:"scheme"`
+	Host          string  `json:"host"`
+	Port          int64   `json:"port"`
+	AuthEnc       []byte  `json:"authEnc"`
+	LastTestAt    *int64  `json:"lastTestAt"`
+	LastTestIp    *string `json:"lastTestIp"`
+	LastTestError *string `json:"lastTestError"`
+	CreatedAt     int64   `json:"createdAt"`
+	UpdatedAt     int64   `json:"updatedAt"`
 }
 
 type Budget struct {
@@ -834,6 +849,8 @@ type OrbDesktop struct {
 	Control            *string `json:"control"`
 	Apps               *string `json:"apps"`
 	Windows            *string `json:"windows"`
+	ProxyOverride      *string `json:"proxyOverride"`
+	ProxyState         *string `json:"proxyState"`
 }
 
 type OrbEvent struct {

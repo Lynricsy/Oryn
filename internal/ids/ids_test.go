@@ -14,6 +14,7 @@ func TestFormats(t *testing.T) {
 	assert.Regexp(t, regexp.MustCompile(`^prj_[0-9A-Z]{26}$`), New("prj"))
 	assert.Regexp(t, regexp.MustCompile(`^afl_[0-9A-Z]{26}$`), AssistantFile())
 	assert.Regexp(t, regexp.MustCompile(`^bpf_[0-9A-Z]{26}$`), BrowserProfile())
+	assert.Regexp(t, regexp.MustCompile(`^bpx_[0-9A-Z]{26}$`), BrowserProxy())
 	tok := Token("opv")
 	assert.Regexp(t, regexp.MustCompile(`^opv_[A-Za-z0-9_-]{43}$`), tok)
 	assert.Equal(t, "opv", TokenPrefix(tok))

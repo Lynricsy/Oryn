@@ -133,7 +133,7 @@ func (q *Queries) DemoteOrbDesktopReadonly(ctx context.Context, arg DemoteOrbDes
 }
 
 const getBrowserProfile = `-- name: GetBrowserProfile :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable FROM browser_profiles WHERE id = ?1
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE id = ?1
 `
 
 func (q *Queries) GetBrowserProfile(ctx context.Context, id string) (BrowserProfile, error) {
@@ -155,12 +155,13 @@ func (q *Queries) GetBrowserProfile(ctx context.Context, id string) (BrowserProf
 		&i.AvatarColor,
 		&i.SiteCount,
 		&i.AgentSelectable,
+		&i.ProxyID,
 	)
 	return i, err
 }
 
 const getBrowserProfileByHolder = `-- name: GetBrowserProfileByHolder :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable FROM browser_profiles WHERE holder_orb_id = CAST(?1 AS TEXT)
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE holder_orb_id = CAST(?1 AS TEXT)
 `
 
 func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, orbID string) (BrowserProfile, error) {
@@ -182,12 +183,13 @@ func (q *Queries) GetBrowserProfileByHolder(ctx context.Context, orbID string) (
 		&i.AvatarColor,
 		&i.SiteCount,
 		&i.AgentSelectable,
+		&i.ProxyID,
 	)
 	return i, err
 }
 
 const getBrowserProfileByName = `-- name: GetBrowserProfileByName :one
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable FROM browser_profiles WHERE name = ?1
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles WHERE name = ?1
 `
 
 func (q *Queries) GetBrowserProfileByName(ctx context.Context, name string) (BrowserProfile, error) {
@@ -209,12 +211,13 @@ func (q *Queries) GetBrowserProfileByName(ctx context.Context, name string) (Bro
 		&i.AvatarColor,
 		&i.SiteCount,
 		&i.AgentSelectable,
+		&i.ProxyID,
 	)
 	return i, err
 }
 
 const getOrbDesktop = `-- name: GetOrbDesktop :one
-SELECT orb_id, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows FROM orb_desktops WHERE orb_id = ?1
+SELECT orb_id, profile_id, profile_mode, takeover, fence, readonly_reason, readonly_by, readonly_by_thread_id, readonly_at, local_rev, profile_error, reported, display_ready, browser, dirty, updated_at, control, apps, windows, proxy_override, proxy_state FROM orb_desktops WHERE orb_id = ?1
 `
 
 func (q *Queries) GetOrbDesktop(ctx context.Context, orbID string) (OrbDesktop, error) {
@@ -240,6 +243,8 @@ func (q *Queries) GetOrbDesktop(ctx context.Context, orbID string) (OrbDesktop, 
 		&i.Control,
 		&i.Apps,
 		&i.Windows,
+		&i.ProxyOverride,
+		&i.ProxyState,
 	)
 	return i, err
 }
@@ -371,7 +376,7 @@ func (q *Queries) ListBrowserProfileReaders(ctx context.Context, profileID *stri
 }
 
 const listBrowserProfiles = `-- name: ListBrowserProfiles :many
-SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable FROM browser_profiles ORDER BY name, id
+SELECT id, name, revision, size_bytes, content_sha256, holder_orb_id, held_at, fence, save_error, saved_at, created_at, updated_at, avatar_color, site_count, agent_selectable, proxy_id FROM browser_profiles ORDER BY name, id
 `
 
 func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, error) {
@@ -399,10 +404,78 @@ func (q *Queries) ListBrowserProfiles(ctx context.Context) ([]BrowserProfile, er
 			&i.AvatarColor,
 			&i.SiteCount,
 			&i.AgentSelectable,
+			&i.ProxyID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrbDesktopsByProfile = `-- name: ListOrbDesktopsByProfile :many
+SELECT d.orb_id
+FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
+WHERE d.profile_id = CAST(?1 AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
+ORDER BY d.orb_id
+`
+
+// M36: orbs bound to a profile (exclusive or read-only), excluding deleted orbs.
+func (q *Queries) ListOrbDesktopsByProfile(ctx context.Context, profileID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbDesktopsByProfile, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var orb_id string
+		if err := rows.Scan(&orb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, orb_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrbDesktopsUsingProxy = `-- name: ListOrbDesktopsUsingProxy :many
+SELECT d.orb_id
+FROM orb_desktops d
+JOIN orbs o ON o.id = d.orb_id
+LEFT JOIN browser_profiles p ON p.id = d.profile_id
+WHERE o.state NOT IN ('deleting', 'deleted')
+  AND (d.proxy_override = CAST(?1 AS TEXT)
+       OR (d.proxy_override IS NULL AND p.proxy_id = CAST(?1 AS TEXT)))
+ORDER BY d.orb_id
+`
+
+// M36: orbs whose effective egress is the proxy: an override naming it, or no override (follow the
+// profile) with a bound profile whose proxy_id is it. Excludes deleted orbs.
+func (q *Queries) ListOrbDesktopsUsingProxy(ctx context.Context, proxyID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbDesktopsUsingProxy, proxyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var orb_id string
+		if err := rows.Scan(&orb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, orb_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -528,6 +601,42 @@ func (q *Queries) SetOrbDesktopLocal(ctx context.Context, arg SetOrbDesktopLocal
 		arg.Now,
 		arg.OrbID,
 	)
+	return err
+}
+
+const setOrbDesktopProxyOverride = `-- name: SetOrbDesktopProxyOverride :exec
+INSERT INTO orb_desktops (orb_id, proxy_override, updated_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_override = excluded.proxy_override, updated_at = excluded.updated_at
+`
+
+type SetOrbDesktopProxyOverrideParams struct {
+	OrbID         string  `json:"orbId"`
+	ProxyOverride *string `json:"proxyOverride"`
+	Now           int64   `json:"now"`
+}
+
+// M36: temporary egress override; NULL = follow the profile, ” = direct, bpx_<id> = that proxy.
+func (q *Queries) SetOrbDesktopProxyOverride(ctx context.Context, arg SetOrbDesktopProxyOverrideParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyOverride, arg.OrbID, arg.ProxyOverride, arg.Now)
+	return err
+}
+
+const setOrbDesktopProxyState = `-- name: SetOrbDesktopProxyState :exec
+INSERT INTO orb_desktops (orb_id, proxy_state, updated_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_state = excluded.proxy_state, updated_at = excluded.updated_at
+`
+
+type SetOrbDesktopProxyStateParams struct {
+	OrbID      string  `json:"orbId"`
+	ProxyState *string `json:"proxyState"`
+	Now        int64   `json:"now"`
+}
+
+// M36: forwarder state reported by orbd (OrbDesktopProxyState JSON); NULL = not reported.
+func (q *Queries) SetOrbDesktopProxyState(ctx context.Context, arg SetOrbDesktopProxyStateParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbDesktopProxyState, arg.OrbID, arg.ProxyState, arg.Now)
 	return err
 }
 

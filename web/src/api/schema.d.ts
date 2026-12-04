@@ -2327,6 +2327,82 @@ export interface paths {
         patch: operations["updateBrowserProfile"];
         trace?: never;
     };
+    "/api/v1/browser-proxies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 浏览器出口代理列表（按 `name`；响应不含凭据） */
+        get: operations["listBrowserProxies"];
+        put?: never;
+        /**
+         * 新增浏览器出口代理（M36）
+         * @description `url` 形如 `scheme://[user:pass@]host:port`，凭据由控制面用主密钥加密保存，永远不进 orb，任何响应都不返回。
+         *     名字或地址非法（含写成 `socks5`：请改用 `socks5h`）→ 400 `invalid_request`；重名 → 409 `proxy_name_taken`；
+         *     已有 50 个 → 409 `proxy_limit`。全局助手不能调用（结果涉及凭据）。
+         */
+        post: operations["createBrowserProxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/browser-proxies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除浏览器出口代理
+         * @description 仍有 Profile 绑定它，或有未删除的 orb 用它做临时覆盖 → 409 `ProxyInUseConflict`（列出引用方），不做级联改直连。
+         *     不存在 → 404 `proxy_not_found`。全局助手不能调用。
+         */
+        delete: operations["deleteBrowserProxy"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改浏览器出口代理的名字、地址或凭据
+         * @description 只改出现的字段（至少一个）。`url` 带 userinfo 时替换凭据；不带时保留原凭据，除非同时给 `clearCredentials: true`
+         *     （`url` 带 userinfo 又给 `clearCredentials: true` → 400）。地址或凭据变化时清空上次测试结果。
+         *     不存在 → 404 `proxy_not_found`；名字或地址非法 → 400 `invalid_request`；重名 → 409 `proxy_name_taken`。
+         *     全局助手不能调用（请求体涉及凭据）。
+         */
+        patch: operations["updateBrowserProxy"];
+        trace?: never;
+    };
+    "/api/v1/browser-proxies/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试代理连通性并取出口 IP
+         * @description 控制面经该代理连到 `browser_proxy.ip_echo_url`（TLS 加 GET），整体上限 20s；结果同时记为代理的 `lastTest`。
+         *     连不通也回 200，结果在 `ok` / `error` 里。不存在 → 404 `proxy_not_found`。
+         */
+        post: operations["testBrowserProxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/blobs/{sha256}": {
         parameters: {
             query?: never;
@@ -7081,6 +7157,8 @@ export interface components {
         PushSubscriptionId: string;
         /** @description `bpf_<ulid>` */
         BrowserProfileId: string;
+        /** @description `bpx_<ulid>`（M36 浏览器出口代理） */
+        BrowserProxyId: string;
         /** @description `spc_<ulid>`（M9） */
         SpaceId: string;
         /** @description `sch_<ulid>`（M9） */
@@ -10718,6 +10796,93 @@ export interface components {
             holder: components["schemas"]["BrowserProfileHolder"];
         };
         /**
+         * @description 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+         * @enum {string}
+         */
+        BrowserProxyScheme: "http" | "https" | "socks5h";
+        /** @description 最近一次测试连通的结果 */
+        BrowserProxyLastTest: {
+            at: components["schemas"]["TimestampMs"];
+            /** @description 出口 IP（成功时） */
+            exitIp?: string;
+            /** @description 错误码（失败时），取值同 `BrowserProxyTestError.code` */
+            error?: string;
+        };
+        /** @description 浏览器出口代理（M36）。没有任何返回凭据的字段。 */
+        BrowserProxy: {
+            id: components["schemas"]["BrowserProxyId"];
+            name: string;
+            /** @description 去掉凭据的上游地址 `scheme://host:port` */
+            url: string;
+            scheme: components["schemas"]["BrowserProxyScheme"];
+            /** @description 是否保存了用户名密码 */
+            hasCredentials: boolean;
+            lastTest?: components["schemas"]["BrowserProxyLastTest"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        BrowserProxyList: {
+            proxies: components["schemas"]["BrowserProxy"][];
+        };
+        BrowserProxyCreate: {
+            /** @description 1–40 个字符，trim 后非空，不含控制字符；全局唯一 */
+            name: string;
+            /**
+             * @description `http|https|socks5h://[user:pass@]host:port`：端口必须写明；不能带路径、查询串与 fragment；
+             *     用户名（非空）与密码各不超过 255 字节，含特殊字符时按 URL 规则百分号编码。上游可以是内网地址（由控制面拨号）。
+             */
+            url: string;
+        };
+        /** @description 只修改出现的字段，至少一个 */
+        BrowserProxyPatch: {
+            /** @description 规则同 `BrowserProxyCreate.name` */
+            name?: string;
+            /** @description 规则同 `BrowserProxyCreate.url`；不带 userinfo 时保留原凭据 */
+            url?: string;
+            /** @description 为真时清除已保存的凭据（不能与带 userinfo 的 `url` 同时给） */
+            clearCredentials?: boolean;
+        };
+        BrowserProxyTestError: {
+            /**
+             * @description `proxy_unreachable`（连不上代理、TLS 失败或超时）、`proxy_auth_failed`（HTTP 407 或 SOCKS 认证失败）、
+             *     `proxy_refused`（代理拒绝建隧道：其它 HTTP 状态或 SOCKS 回复码非 0）、`ip_echo_failed`（隧道已建好，但回显请求失败或正文里没有 IP）
+             */
+            code: string;
+            message: string;
+        };
+        BrowserProxyTestResult: {
+            ok: boolean;
+            /** @description 经该代理访问时的出口 IP（成功时） */
+            exitIp?: string;
+            /**
+             * Format: int64
+             * @description 从开始拨号到拿到回显的耗时（毫秒）
+             */
+            latencyMs: number;
+            error?: components["schemas"]["BrowserProxyTestError"];
+        };
+        ProxyInUseProfile: {
+            id: components["schemas"]["BrowserProfileId"];
+            name: string;
+        };
+        /** @description 用该代理做临时覆盖的 orb；orb 没有自己的名字，用代表线程（该 orb 最早创建的线程）标识 */
+        ProxyInUseOrb: {
+            id: components["schemas"]["OrbId"];
+            /** @description 代表线程；orb 上没有线程时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            /** @description 代表线程的标题 */
+            threadTitle?: string;
+        };
+        /** @description 删除仍被引用的出口代理时的 409 体：绑定它的 Profile 与用它做临时覆盖的未删除 orb。 */
+        ProxyInUseConflict: {
+            /** @enum {string} */
+            code: "proxy_in_use";
+            message: string;
+            proxyId: components["schemas"]["BrowserProxyId"];
+            profiles: components["schemas"]["ProxyInUseProfile"][];
+            orbs: components["schemas"]["ProxyInUseOrb"][];
+        };
+        /**
          * @description 本 orb 与所选 Profile 的关系：`attached`（本 orb 独占持有）、`readonly`（本 orb 以只读副本使用，见 `readonlyReason`）、
          *     `released`（独占方式但没人持有；本 orb 下次运行时自动取回）、`in_use`（独占方式但被另一台 orb 持有；本地目录已清空）、
          *     `error`（装载失败，见 `error`）。
@@ -14338,6 +14503,7 @@ export interface components {
         NotificationIdPath: components["schemas"]["NotificationId"];
         PushSubscriptionIdPath: components["schemas"]["PushSubscriptionId"];
         BrowserProfileIdPath: components["schemas"]["BrowserProfileId"];
+        BrowserProxyIdPath: components["schemas"]["BrowserProxyId"];
         OrbDesktopAppIdPath: components["schemas"]["OrbDesktopAppId"];
         OrbDesktopWindowIdPath: components["schemas"]["OrbDesktopWindowId"];
         OrbDesktopWindowActionPath: components["schemas"]["OrbDesktopWindowAction"];
@@ -17758,6 +17924,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBrowserProxies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 代理列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserProxyCreate"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxy"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `proxy_in_use` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyInUseConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserProxyPatch"];
+            };
+        };
+        responses: {
+            /** @description 修改后的代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxy"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testBrowserProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BrowserProxyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 测试结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProxyTestResult"];
                 };
             };
             default: components["responses"]["Error"];

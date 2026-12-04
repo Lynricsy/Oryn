@@ -2698,6 +2698,110 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProfileInUseConflict' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/browser-proxies:
+    get:
+      tags: [desktop]
+      operationId: listBrowserProxies
+      summary: 浏览器出口代理列表（按 `name`；响应不含凭据）
+      responses:
+        '200':
+          description: 代理列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrowserProxyList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [desktop]
+      operationId: createBrowserProxy
+      summary: 新增浏览器出口代理（M36）
+      description: |
+        `url` 形如 `scheme://[user:pass@]host:port`，凭据由控制面用主密钥加密保存，永远不进 orb，任何响应都不返回。
+        名字或地址非法（含写成 `socks5`：请改用 `socks5h`）→ 400 `invalid_request`；重名 → 409 `proxy_name_taken`；
+        已有 50 个 → 409 `proxy_limit`。全局助手不能调用（结果涉及凭据）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BrowserProxyCreate' }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrowserProxy' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/browser-proxies/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/BrowserProxyIdPath' }
+    patch:
+      tags: [desktop]
+      operationId: updateBrowserProxy
+      summary: 修改浏览器出口代理的名字、地址或凭据
+      description: |
+        只改出现的字段（至少一个）。`url` 带 userinfo 时替换凭据；不带时保留原凭据，除非同时给 `clearCredentials: true`
+        （`url` 带 userinfo 又给 `clearCredentials: true` → 400）。地址或凭据变化时清空上次测试结果。
+        不存在 → 404 `proxy_not_found`；名字或地址非法 → 400 `invalid_request`；重名 → 409 `proxy_name_taken`。
+        全局助手不能调用（请求体涉及凭据）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BrowserProxyPatch' }
+      responses:
+        '200':
+          description: 修改后的代理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrowserProxy' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [desktop]
+      operationId: deleteBrowserProxy
+      summary: 删除浏览器出口代理
+      description: |
+        仍有 Profile 绑定它，或有未删除的 orb 用它做临时覆盖 → 409 `ProxyInUseConflict`（列出引用方），不做级联改直连。
+        不存在 → 404 `proxy_not_found`。全局助手不能调用。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        '409':
+          description: '`proxy_in_use`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProxyInUseConflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/browser-proxies/{id}/test:
+    parameters:
+      - { $ref: '#/components/parameters/BrowserProxyIdPath' }
+    post:
+      tags: [desktop]
+      operationId: testBrowserProxy
+      summary: 测试代理连通性并取出口 IP
+      description: |
+        控制面经该代理连到 `browser_proxy.ip_echo_url`（TLS 加 GET），整体上限 20s；结果同时记为代理的 `lastTest`。
+        连不通也回 200，结果在 `ok` / `error` 里。不存在 → 404 `proxy_not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 测试结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrowserProxyTestResult' }
+        default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- blobs
   /api/v1/blobs/{sha256}:
@@ -8881,6 +8985,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/BrowserProfileId' }
+    BrowserProxyIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/BrowserProxyId' }
     OrbDesktopAppIdPath:
       name: app
       in: path
@@ -9028,6 +9137,10 @@ components:
       type: string
       pattern: '^bpf_[0-9A-Z]{26}$'
       description: '`bpf_<ulid>`'
+    BrowserProxyId:
+      type: string
+      pattern: '^bpx_[0-9A-Z]{26}$'
+      description: '`bpx_<ulid>`（M36 浏览器出口代理）'
     SpaceId:
       type: string
       pattern: '^spc_[0-9A-Z]{26}$'
@@ -14060,6 +14173,140 @@ components:
           allOf:
             - $ref: '#/components/schemas/BrowserProfileHolder'
           description: 当前持有者（带代表线程的标题与开始持有的时间）
+    BrowserProxyScheme:
+      type: string
+      description: 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+      enum: [http, https, socks5h]
+      x-enum-varnames: [BrowserProxySchemeHTTP, BrowserProxySchemeHTTPS, BrowserProxySchemeSocks5h]
+    BrowserProxyLastTest:
+      type: object
+      description: 最近一次测试连通的结果
+      required: [at]
+      properties:
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        exitIp:
+          type: string
+          description: 出口 IP（成功时）
+        error:
+          type: string
+          description: 错误码（失败时），取值同 `BrowserProxyTestError.code`
+    BrowserProxy:
+      type: object
+      description: 浏览器出口代理（M36）。没有任何返回凭据的字段。
+      required: [id, name, url, scheme, hasCredentials, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/BrowserProxyId' }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        url:
+          type: string
+          description: 去掉凭据的上游地址 `scheme://host:port`
+        scheme: { $ref: '#/components/schemas/BrowserProxyScheme' }
+        hasCredentials:
+          type: boolean
+          description: 是否保存了用户名密码
+        lastTest: { $ref: '#/components/schemas/BrowserProxyLastTest' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    BrowserProxyList:
+      type: object
+      required: [proxies]
+      properties:
+        proxies:
+          type: array
+          items: { $ref: '#/components/schemas/BrowserProxy' }
+    BrowserProxyCreate:
+      type: object
+      required: [name, url]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: 1–40 个字符，trim 后非空，不含控制字符；全局唯一
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: |
+            `http|https|socks5h://[user:pass@]host:port`：端口必须写明；不能带路径、查询串与 fragment；
+            用户名（非空）与密码各不超过 255 字节，含特殊字符时按 URL 规则百分号编码。上游可以是内网地址（由控制面拨号）。
+    BrowserProxyPatch:
+      type: object
+      description: 只修改出现的字段，至少一个
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: 规则同 `BrowserProxyCreate.name`
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: 规则同 `BrowserProxyCreate.url`；不带 userinfo 时保留原凭据
+        clearCredentials:
+          type: boolean
+          description: 为真时清除已保存的凭据（不能与带 userinfo 的 `url` 同时给）
+    BrowserProxyTestError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            `proxy_unreachable`（连不上代理、TLS 失败或超时）、`proxy_auth_failed`（HTTP 407 或 SOCKS 认证失败）、
+            `proxy_refused`（代理拒绝建隧道：其它 HTTP 状态或 SOCKS 回复码非 0）、`ip_echo_failed`（隧道已建好，但回显请求失败或正文里没有 IP）
+        message: { type: string }
+    BrowserProxyTestResult:
+      type: object
+      required: [ok, latencyMs]
+      properties:
+        ok: { type: boolean }
+        exitIp:
+          type: string
+          description: 经该代理访问时的出口 IP（成功时）
+        latencyMs:
+          type: integer
+          format: int64
+          description: 从开始拨号到拿到回显的耗时（毫秒）
+        error: { $ref: '#/components/schemas/BrowserProxyTestError' }
+    ProxyInUseProfile:
+      type: object
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/BrowserProfileId' }
+        name: { type: string }
+    ProxyInUseOrb:
+      type: object
+      description: 用该代理做临时覆盖的 orb；orb 没有自己的名字，用代表线程（该 orb 最早创建的线程）标识
+      required: [id]
+      properties:
+        id: { $ref: '#/components/schemas/OrbId' }
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 代表线程；orb 上没有线程时省略
+        threadTitle:
+          type: string
+          description: 代表线程的标题
+    ProxyInUseConflict:
+      type: object
+      description: 删除仍被引用的出口代理时的 409 体：绑定它的 Profile 与用它做临时覆盖的未删除 orb。
+      required: [code, message, proxyId, profiles, orbs]
+      properties:
+        code:
+          type: string
+          enum: [proxy_in_use]
+          x-enum-varnames: [ProxyInUseConflictCodeProxyInUse]
+        message: { type: string }
+        proxyId: { $ref: '#/components/schemas/BrowserProxyId' }
+        profiles:
+          type: array
+          items: { $ref: '#/components/schemas/ProxyInUseProfile' }
+        orbs:
+          type: array
+          items: { $ref: '#/components/schemas/ProxyInUseOrb' }
     OrbDesktopProfileStatus:
       type: string
       description: |

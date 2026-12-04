@@ -628,3 +628,18 @@ browser_proxy:
 - openapi：新增枚举 `BrowserProfileAvatarColor`（`x-enum-varnames` 为 `BrowserProfileAvatarColorRed` 等，避免生成 `Red`、`Blue` 这类裸常量名）；`BrowserProfilePatch` 本步只加 `avatarColor`、`agentSelectable`，`proxyId` 与 `BrowserProfile.proxyId/proxyName` 留到 S4/S5 和代理一起加（没有处理逻辑的字段不提前暴露），`apipolicy` 的 `ConfirmWhen` 届时再加 `proxyId`。
 - 前端只补了生成类型要求的 `agentSelectable` 字段（mock 与测试数据），界面改动在 S7。
 - 验收：`go test ./internal/orbdrt/ -run 'TestSiteCount|TestProfileExportSites'`、`go test ./internal/desktop/`（含 `TestCheckinSiteCount|TestProfileUpdate`）、`go test ./internal/coord/`、`go test ./internal/api/ -run 'Profile|Desktop'`、`go test ./internal/store/`、`make lint-spec`、`make check-gen`、`cd web && bun run check` 通过。
+
+### S4 代理的增删改与测试连通（2026-12-04）
+
+- 迁移 `0090_browser_proxies.sql`（内容同第 1 节）；sqlc：新增 `internal/store/queries/browser_proxies.sql`（`Create/Get/List/Count/Update/DeleteBrowserProxy`、`SetBrowserProxyTest`、`CountProfilesByProxy`、`CountOrbOverridesByProxy`，以及组 409 体用的 `ListProfilesByProxy`、`ListOrbOverridesByProxy`），`desktop.sql` 新增 `ListOrbDesktopsByProfile`、`ListOrbDesktopsUsingProxy`、`SetOrbDesktopProxyOverride`、`SetOrbDesktopProxyState`（后两个是 upsert：orb 可能还没有 `orb_desktops` 行）。`UpdateBrowserProfileMeta` 未加 `proxy_id`，留给 S5。
+  - sqlc 的 sqlite 解析在查询块的注释里遇到多字节字符（如 `…`）会把参数位置算错，查询文件的注释只用 ASCII。
+- `internal/nettunnel`：`Budget`（共享额度，`NewBudget`/`InUse`/`Max`/`SetMax`）、`Set`（字段 `Max`、`Idle`、`Budget` 在首次 `Reserve` 前赋值；`Reserve`/`Count`/`Close`）、`Tunnel`（`Release`/`Run`）。egress 改用它：每个代理 `newTunnelSet()`（32 条、10 分钟、计入进程全局 512），`Handler.tunnels`、`PublicProxy.tunnels` 改为 `*nettunnel.Set`，行为不变；egress 的隧道测试只改了访问方式。
+- `internal/browserproxy`：`New`、`List/Create/Update/Delete/Test`、`parseProxyURL`、`dialUpstream`、`orbTunnels`/`closeOrbTunnels`（每台 orb 一个 `nettunnel.Set`，共用 `max_tunnels` 的 `Budget`）。错误类型 `*Error`（`proxy_in_use` 带 `ProxyInUseConflict`）与 `*UpstreamError`（`Code` 为 `proxy_unreachable|proxy_auth_failed|proxy_refused`，测试连通另有 `ip_echo_failed`）。`Config` 比计划多一个测试钩子 `RootCAs`。
+  - SOCKS5：先自己拨 TCP（拨不通即 `proxy_unreachable`），再把连接交给 `proxy.SOCKS5`；x/net 的错误没有类型，按其固定文案区分认证失败与回复码（`unknown error …`），有测试覆盖。
+  - `Update` 的「对引用它的 orb 执行 Apply」未实现，函数注释写明在 S5 接入（不做空的下发）。
+- 配置 `browser_proxy`（默认值同第 7 节）；`max_tunnels_per_orb` 的下限取 16 与 99 中的较大者，即实际范围 `99`–`512`；`ip_echo_url` 还拒绝 userinfo 与 fragment。文档 `orynd-yaml.md` 新增一节。
+- openapi：5 个 `browser-proxies` 操作（tag `desktop`）与 `BrowserProxyId`、`BrowserProxyIdPath`、`BrowserProxyScheme`、`BrowserProxyLastTest`、`BrowserProxy`、`BrowserProxyList`、`BrowserProxyCreate`、`BrowserProxyPatch`、`BrowserProxyTestError`、`BrowserProxyTestResult`、`ProxyInUseProfile`、`ProxyInUseOrb`、`ProxyInUseConflict`。
+  - 与计划的出入：`ProxyInUseConflict.orbs[]` 的「名称」——orb 没有名字，项为 `{id, threadId?, threadTitle?}`（代表线程，同 `BrowserProfileHolder` 的取法）。`url` 带 userinfo 又给 `clearCredentials: true` 时回 400。地址或凭据变了会清空 `lastTest`。
+- `apipolicy.go` 按 D2 分级：read 144、write 90、confirm 65、deny 139（write 只 +1：`setOrbDesktopProxy` 属 S5）；`apispec_test.go` 的操作数 433 → 438，`skill_test.go` 允许的操作 297 → 299。
+- 装配：`server.go` 构造 `browserproxy.New(Config{Box, Settings: cfg.BrowserProxy}, Store, Orbs)`，`api.BrowserProxiesDeps`；`ServeStream`、resolver、`HandleStream` 留给 S5。
+- 验收：`go test ./internal/browserproxy/ ./internal/egress/ ./internal/nettunnel/ ./internal/config/ ./internal/coord/ ./internal/api/ ./internal/store/ ./internal/ids/ -count=1`、`go test -race ./internal/browserproxy/ ./internal/nettunnel/ ./internal/egress/`、`go vet ./...`、`make lint-spec`（3 条警告与 main 相同）、`make check-gen` 通过。

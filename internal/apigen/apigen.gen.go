@@ -905,6 +905,27 @@ func (e BrowserProfileSaveError) Valid() bool {
 	}
 }
 
+// Defines values for BrowserProxyScheme.
+const (
+	BrowserProxySchemeHTTP    BrowserProxyScheme = "http"
+	BrowserProxySchemeHTTPS   BrowserProxyScheme = "https"
+	BrowserProxySchemeSocks5H BrowserProxyScheme = "socks5h"
+)
+
+// Valid indicates whether the value is a known member of the BrowserProxyScheme enum.
+func (e BrowserProxyScheme) Valid() bool {
+	switch e {
+	case BrowserProxySchemeHTTP:
+		return true
+	case BrowserProxySchemeHTTPS:
+		return true
+	case BrowserProxySchemeSocks5H:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BudgetLevel.
 const (
 	BudgetLevelNone BudgetLevel = "none"
@@ -3299,6 +3320,21 @@ func (e ProviderFsRequestOp) Valid() bool {
 	case Roots:
 		return true
 	case Stat:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProxyInUseConflictCode.
+const (
+	ProxyInUseConflictCodeProxyInUse ProxyInUseConflictCode = "proxy_in_use"
+)
+
+// Valid indicates whether the value is a known member of the ProxyInUseConflictCode enum.
+func (e ProxyInUseConflictCode) Valid() bool {
+	switch e {
+	case ProxyInUseConflictCodeProxyInUse:
 		return true
 	default:
 		return false
@@ -6579,6 +6615,96 @@ type BrowserProfileReadonlyReason string
 // BrowserProfileSaveError 最近一次保存失败的原因（成功保存后清除）：`too_large`（归档超过 256MiB）、`export_failed`（orbd 导出或落盘失败）、
 // `takeover_unsaved`（接管前对原持有者的保存失败，接管方装载的是更早的修订）。
 type BrowserProfileSaveError string
+
+// BrowserProxy 浏览器出口代理（M36）。没有任何返回凭据的字段。
+type BrowserProxy struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// HasCredentials 是否保存了用户名密码
+	HasCredentials bool `json:"hasCredentials"`
+
+	// ID `bpx_<ulid>`（M36 浏览器出口代理）
+	ID BrowserProxyID `json:"id"`
+
+	// LastTest 最近一次测试连通的结果
+	LastTest *BrowserProxyLastTest `json:"lastTest,omitempty"`
+	Name     string                `json:"name"`
+
+	// Scheme 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+	Scheme BrowserProxyScheme `json:"scheme"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// URL 去掉凭据的上游地址 `scheme://host:port`
+	URL string `json:"url"`
+}
+
+// BrowserProxyCreate defines model for BrowserProxyCreate.
+type BrowserProxyCreate struct {
+	// Name 1–40 个字符，trim 后非空，不含控制字符；全局唯一
+	Name string `json:"name"`
+
+	// URL `http|https|socks5h://[user:pass@]host:port`：端口必须写明；不能带路径、查询串与 fragment；
+	// 用户名（非空）与密码各不超过 255 字节，含特殊字符时按 URL 规则百分号编码。上游可以是内网地址（由控制面拨号）。
+	URL string `json:"url"`
+}
+
+// BrowserProxyID `bpx_<ulid>`（M36 浏览器出口代理）
+type BrowserProxyID = string
+
+// BrowserProxyLastTest 最近一次测试连通的结果
+type BrowserProxyLastTest struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Error 错误码（失败时），取值同 `BrowserProxyTestError.code`
+	Error *string `json:"error,omitempty"`
+
+	// ExitIP 出口 IP（成功时）
+	ExitIP *string `json:"exitIp,omitempty"`
+}
+
+// BrowserProxyList defines model for BrowserProxyList.
+type BrowserProxyList struct {
+	Proxies []BrowserProxy `json:"proxies"`
+}
+
+// BrowserProxyPatch 只修改出现的字段，至少一个
+type BrowserProxyPatch struct {
+	// ClearCredentials 为真时清除已保存的凭据（不能与带 userinfo 的 `url` 同时给）
+	ClearCredentials *bool `json:"clearCredentials,omitempty"`
+
+	// Name 规则同 `BrowserProxyCreate.name`
+	Name *string `json:"name,omitempty"`
+
+	// URL 规则同 `BrowserProxyCreate.url`；不带 userinfo 时保留原凭据
+	URL *string `json:"url,omitempty"`
+}
+
+// BrowserProxyScheme 上游代理协议；`socks5h` 由代理解析目标域名（不接受在本地解析的 `socks5`）
+type BrowserProxyScheme string
+
+// BrowserProxyTestError defines model for BrowserProxyTestError.
+type BrowserProxyTestError struct {
+	// Code `proxy_unreachable`（连不上代理、TLS 失败或超时）、`proxy_auth_failed`（HTTP 407 或 SOCKS 认证失败）、
+	// `proxy_refused`（代理拒绝建隧道：其它 HTTP 状态或 SOCKS 回复码非 0）、`ip_echo_failed`（隧道已建好，但回显请求失败或正文里没有 IP）
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// BrowserProxyTestResult defines model for BrowserProxyTestResult.
+type BrowserProxyTestResult struct {
+	Error *BrowserProxyTestError `json:"error,omitempty"`
+
+	// ExitIP 经该代理访问时的出口 IP（成功时）
+	ExitIP *string `json:"exitIp,omitempty"`
+
+	// LatencyMs 从开始拨号到拿到回显的耗时（毫秒）
+	LatencyMs int64 `json:"latencyMs"`
+	Ok        bool  `json:"ok"`
+}
 
 // BrowserRelayBindingSummary defines model for BrowserRelayBindingSummary.
 type BrowserRelayBindingSummary struct {
@@ -12004,6 +12130,41 @@ type ProvidersSummary struct {
 	Snapshots ProviderSnapshotStats `json:"snapshots"`
 }
 
+// ProxyInUseConflict 删除仍被引用的出口代理时的 409 体：绑定它的 Profile 与用它做临时覆盖的未删除 orb。
+type ProxyInUseConflict struct {
+	Code     ProxyInUseConflictCode `json:"code"`
+	Message  string                 `json:"message"`
+	Orbs     []ProxyInUseOrb        `json:"orbs"`
+	Profiles []ProxyInUseProfile    `json:"profiles"`
+
+	// ProxyID `bpx_<ulid>`（M36 浏览器出口代理）
+	ProxyID BrowserProxyID `json:"proxyId"`
+}
+
+// ProxyInUseConflictCode defines model for ProxyInUseConflict.Code.
+type ProxyInUseConflictCode string
+
+// ProxyInUseOrb 用该代理做临时覆盖的 orb；orb 没有自己的名字，用代表线程（该 orb 最早创建的线程）标识
+type ProxyInUseOrb struct {
+	// ID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）
+	//
+	// Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
+	ID OrbID `json:"id"`
+
+	// ThreadID 代表线程；orb 上没有线程时省略
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// ThreadTitle 代表线程的标题
+	ThreadTitle *string `json:"threadTitle,omitempty"`
+}
+
+// ProxyInUseProfile defines model for ProxyInUseProfile.
+type ProxyInUseProfile struct {
+	// ID `bpf_<ulid>`
+	ID   BrowserProfileID `json:"id"`
+	Name string           `json:"name"`
+}
+
 // PublicAgentIdentity defines model for PublicAgentIdentity.
 type PublicAgentIdentity struct {
 	AvatarIcon  *string `json:"avatarIcon,omitempty"`
@@ -14835,6 +14996,9 @@ type BoxSecretNamePath = string
 // BrowserProfileIDPath `bpf_<ulid>`
 type BrowserProfileIDPath = BrowserProfileID
 
+// BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
+type BrowserProxyIDPath = BrowserProxyID
+
 // DeviceIDPath `dev_<ulid>`
 type DeviceIDPath = DeviceID
 
@@ -16084,6 +16248,12 @@ type CreateBrowserProfileJSONRequestBody = BrowserProfileCreate
 
 // UpdateBrowserProfileJSONRequestBody defines body for UpdateBrowserProfile for application/json ContentType.
 type UpdateBrowserProfileJSONRequestBody = BrowserProfilePatch
+
+// CreateBrowserProxyJSONRequestBody defines body for CreateBrowserProxy for application/json ContentType.
+type CreateBrowserProxyJSONRequestBody = BrowserProxyCreate
+
+// UpdateBrowserProxyJSONRequestBody defines body for UpdateBrowserProxy for application/json ContentType.
+type UpdateBrowserProxyJSONRequestBody = BrowserProxyPatch
 
 // DevicePairApproveJSONRequestBody defines body for DevicePairApprove for application/json ContentType.
 type DevicePairApproveJSONRequestBody = DevicePairApproveRequest
@@ -19369,6 +19539,21 @@ type ServerInterface interface {
 	// UpdateBrowserProfile 修改 Profile 的名字、头像色或「允许 Agent 选用」
 	// (PATCH /api/v1/browser-profiles/{id})
 	UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath)
+	// ListBrowserProxies 浏览器出口代理列表（按 `name`；响应不含凭据）
+	// (GET /api/v1/browser-proxies)
+	ListBrowserProxies(w http.ResponseWriter, r *http.Request)
+	// CreateBrowserProxy 新增浏览器出口代理（M36）
+	// (POST /api/v1/browser-proxies)
+	CreateBrowserProxy(w http.ResponseWriter, r *http.Request)
+	// DeleteBrowserProxy 删除浏览器出口代理
+	// (DELETE /api/v1/browser-proxies/{id})
+	DeleteBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath)
+	// UpdateBrowserProxy 修改浏览器出口代理的名字、地址或凭据
+	// (PATCH /api/v1/browser-proxies/{id})
+	UpdateBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath)
+	// TestBrowserProxy 测试代理连通性并取出口 IP
+	// (POST /api/v1/browser-proxies/{id}/test)
+	TestBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath)
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
@@ -21028,6 +21213,36 @@ func (_ Unimplemented) DeleteBrowserProfile(w http.ResponseWriter, r *http.Reque
 // UpdateBrowserProfile 修改 Profile 的名字、头像色或「允许 Agent 选用」
 // (PATCH /api/v1/browser-profiles/{id})
 func (_ Unimplemented) UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, id BrowserProfileIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBrowserProxies 浏览器出口代理列表（按 `name`；响应不含凭据）
+// (GET /api/v1/browser-proxies)
+func (_ Unimplemented) ListBrowserProxies(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateBrowserProxy 新增浏览器出口代理（M36）
+// (POST /api/v1/browser-proxies)
+func (_ Unimplemented) CreateBrowserProxy(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBrowserProxy 删除浏览器出口代理
+// (DELETE /api/v1/browser-proxies/{id})
+func (_ Unimplemented) DeleteBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateBrowserProxy 修改浏览器出口代理的名字、地址或凭据
+// (PATCH /api/v1/browser-proxies/{id})
+func (_ Unimplemented) UpdateBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestBrowserProxy 测试代理连通性并取出口 IP
+// (POST /api/v1/browser-proxies/{id}/test)
+func (_ Unimplemented) TestBrowserProxy(w http.ResponseWriter, r *http.Request, id BrowserProxyIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -26255,6 +26470,112 @@ func (siw *ServerInterfaceWrapper) UpdateBrowserProfile(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateBrowserProfile(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBrowserProxies operation middleware
+func (siw *ServerInterfaceWrapper) ListBrowserProxies(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBrowserProxies(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) CreateBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBrowserProxy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BrowserProxyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBrowserProxy(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BrowserProxyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBrowserProxy(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestBrowserProxy operation middleware
+func (siw *ServerInterfaceWrapper) TestBrowserProxy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BrowserProxyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestBrowserProxy(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -36006,6 +36327,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/browser-profiles/{id}", wrapper.UpdateBrowserProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/browser-proxies", wrapper.ListBrowserProxies)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/browser-proxies", wrapper.CreateBrowserProxy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/browser-proxies/{id}", wrapper.DeleteBrowserProxy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/browser-proxies/{id}", wrapper.UpdateBrowserProxy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/browser-proxies/{id}/test", wrapper.TestBrowserProxy)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)

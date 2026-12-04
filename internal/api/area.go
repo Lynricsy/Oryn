@@ -16,6 +16,8 @@ type area struct {
 	Notify *NotifyDeps
 	// Desktop 是 M8 桌面与浏览器 Profile（desktop.go）；nil 时这些接口回 501。
 	Desktop *DesktopDeps
+	// BrowserProxies 是 M36 浏览器出口代理（browser_proxies.go）；nil 时这些接口回 501。
+	BrowserProxies *BrowserProxiesDeps
 	// Coord 是 M9 的 Space、全局助手、协调宿主状态与操作记录（spaces.go、coordinator.go）；nil 时回 501。
 	Coord *CoordDeps
 	// Schedules 是 M9 的定时（schedules.go）；nil 时回 501。

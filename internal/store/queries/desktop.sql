@@ -148,5 +148,36 @@ WHERE d.profile_mode = 'readonly' AND d.profile_id IS NOT NULL
   AND o.state NOT IN ('deleting', 'deleted')
 ORDER BY d.profile_id, d.readonly_at, d.orb_id;
 
+-- M36: orbs bound to a profile (exclusive or read-only), excluding deleted orbs.
+-- name: ListOrbDesktopsByProfile :many
+SELECT d.orb_id
+FROM orb_desktops d JOIN orbs o ON o.id = d.orb_id
+WHERE d.profile_id = CAST(@profile_id AS TEXT) AND o.state NOT IN ('deleting', 'deleted')
+ORDER BY d.orb_id;
+
+-- M36: orbs whose effective egress is the proxy: an override naming it, or no override (follow the
+-- profile) with a bound profile whose proxy_id is it. Excludes deleted orbs.
+-- name: ListOrbDesktopsUsingProxy :many
+SELECT d.orb_id
+FROM orb_desktops d
+JOIN orbs o ON o.id = d.orb_id
+LEFT JOIN browser_profiles p ON p.id = d.profile_id
+WHERE o.state NOT IN ('deleting', 'deleted')
+  AND (d.proxy_override = CAST(@proxy_id AS TEXT)
+       OR (d.proxy_override IS NULL AND p.proxy_id = CAST(@proxy_id AS TEXT)))
+ORDER BY d.orb_id;
+
+-- M36: temporary egress override; NULL = follow the profile, '' = direct, bpx_<id> = that proxy.
+-- name: SetOrbDesktopProxyOverride :exec
+INSERT INTO orb_desktops (orb_id, proxy_override, updated_at)
+VALUES (@orb_id, sqlc.narg(proxy_override), @now)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_override = excluded.proxy_override, updated_at = excluded.updated_at;
+
+-- M36: forwarder state reported by orbd (OrbDesktopProxyState JSON); NULL = not reported.
+-- name: SetOrbDesktopProxyState :exec
+INSERT INTO orb_desktops (orb_id, proxy_state, updated_at)
+VALUES (@orb_id, sqlc.narg(proxy_state), @now)
+ON CONFLICT (orb_id) DO UPDATE SET proxy_state = excluded.proxy_state, updated_at = excluded.updated_at;
+
 -- name: DeleteOrbDesktop :exec
 DELETE FROM orb_desktops WHERE orb_id = @orb_id;

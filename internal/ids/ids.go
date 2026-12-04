@@ -25,6 +25,9 @@ func Snapshot() string { return "oryn-snap-" + strings.ToLower(newULID()) }
 // BrowserProfile 返回 bpf_<ULID>（M8 命名浏览器 Profile）。
 func BrowserProfile() string { return New("bpf") }
 
+// BrowserProxy 返回 bpx_<ULID>（M36 浏览器出口代理）。
+func BrowserProxy() string { return New("bpx") }
+
 // AssistantFile 返回 afl_<ULID>（M13 全局助手文件库）。
 func AssistantFile() string { return New("afl") }
 

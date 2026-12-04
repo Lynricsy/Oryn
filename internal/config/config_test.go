@@ -557,6 +557,53 @@ func TestSandboxConfig(t *testing.T) {
 	assert.Equal(t, 2, got.Sandbox.MaxPerOrb, "未写的键保持默认")
 }
 
+// M36：browser_proxy 的默认值、每条校验的错误文案与边界值。
+func TestBrowserProxyConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, BrowserProxy{IPEchoURL: "https://www.cloudflare.com/cdn-cgi/trace", DialTimeout: Duration(15 * time.Second),
+		MaxTunnelsPerOrb: 128, MaxTunnels: 1024, TunnelIdle: Duration(10 * time.Minute)}, d.BrowserProxy)
+
+	base := DefaultOrynd()
+	base.PublicURL = "https://oryn.example.com"
+	require.NoError(t, base.Validate())
+	for _, c := range []struct {
+		want string
+		mod  func(*BrowserProxy)
+	}{
+		{"browser_proxy.ip_echo_url", func(b *BrowserProxy) { b.IPEchoURL = "http://ip.example.com/" }},
+		{"browser_proxy.ip_echo_url", func(b *BrowserProxy) { b.IPEchoURL = "https://u:p@ip.example.com/" }},
+		{"browser_proxy.ip_echo_url", func(b *BrowserProxy) { b.IPEchoURL = "https://ip.example.com/#x" }},
+		{"browser_proxy.ip_echo_url", func(b *BrowserProxy) { b.IPEchoURL = "https:///trace" }},
+		{"browser_proxy.dial_timeout", func(b *BrowserProxy) { b.DialTimeout = Duration(999 * time.Millisecond) }},
+		{"browser_proxy.dial_timeout", func(b *BrowserProxy) { b.DialTimeout = Duration(61 * time.Second) }},
+		{"browser_proxy.max_tunnels_per_orb", func(b *BrowserProxy) { b.MaxTunnelsPerOrb = 98 }},
+		{"browser_proxy.max_tunnels_per_orb", func(b *BrowserProxy) { b.MaxTunnelsPerOrb, b.MaxTunnels = 513, 1024 }},
+		{"browser_proxy.max_tunnels", func(b *BrowserProxy) { b.MaxTunnels = 127 }},
+		{"browser_proxy.max_tunnels", func(b *BrowserProxy) { b.MaxTunnels = 8193 }},
+		{"browser_proxy.tunnel_idle", func(b *BrowserProxy) { b.TunnelIdle = Duration(59 * time.Second) }},
+	} {
+		cfg := base
+		c.mod(&cfg.BrowserProxy)
+		assert.ErrorContains(t, cfg.Validate(), c.want, "%+v", cfg.BrowserProxy)
+	}
+	c := base
+	c.BrowserProxy = BrowserProxy{IPEchoURL: "https://ip.example.com:8443/raw", DialTimeout: Duration(time.Second),
+		MaxTunnelsPerOrb: 99, MaxTunnels: 99, TunnelIdle: Duration(time.Minute)}
+	assert.NoError(t, c.Validate(), "下边界合法（每台 orb 不少于策略的 99 条）")
+	c.BrowserProxy.DialTimeout, c.BrowserProxy.MaxTunnelsPerOrb, c.BrowserProxy.MaxTunnels = Duration(time.Minute), 512, 8192
+	assert.NoError(t, c.Validate(), "上边界合法")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nbrowser_proxy: {dial_timeout: 5s, max_tunnels: 2048}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Second, got.BrowserProxy.DialTimeout.D())
+	assert.Equal(t, 2048, got.BrowserProxy.MaxTunnels)
+	assert.Equal(t, 128, got.BrowserProxy.MaxTunnelsPerOrb, "未写的键保持默认")
+}
+
 // M32：artifacts.office 的三个地址（缺省、去结尾斜杠与校验）。
 func TestArtifactsOfficeConfig(t *testing.T) {
 	base := DefaultOrynd()

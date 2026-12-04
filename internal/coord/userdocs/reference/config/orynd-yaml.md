@@ -167,3 +167,15 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | `sandbox.idle` | 时长 | `30m` | `idle` 是缺省空闲超时（创建时可设 5–240 分钟覆盖）；`max_lifetime` 是最长寿命硬上限。 约束：`5m`–`4h`。 |
 | `sandbox.max_lifetime` | 时长 | `12h` | 沙箱最长寿命的硬上限，绝对 TTL 与续期都不能越过它。 约束：不小于 `idle`，不超过 `72h`。 |
 | `sandbox.default_backend` | 字符串 | `kvm` | `default_backend` 是 backend 省略时优先选的后端：kvm 或 docker。 约束：`kvm` 或 `docker`。 |
+
+## browser_proxy
+
+orb 桌面浏览器的出口代理（设置 → 浏览器 Profile 里的「代理」）。上游代理由控制面拨号，必须能从控制面主机访问到。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `browser_proxy.ip_echo_url` | 字符串 | `https://www.cloudflare.com/cdn-cgi/trace` | 「测试」代理时经代理访问的回显地址，用来得到出口 IP：正文里有 `ip=` 行就取它，否则把整段正文当 IP。 约束：须是 https 地址，不带 userinfo 与 fragment。 |
+| `browser_proxy.dial_timeout` | 时长 | `15s` | 拨上游代理并建好隧道的期限（含 TLS 与代理认证）。 约束：`1s`–`60s`。 |
+| `browser_proxy.max_tunnels_per_orb` | 整数 | `128` | 每台 orb 同时经代理的隧道上限。 约束：`99`–`512`（不小于浏览器策略的 `MaxConnectionsPerProxy` 99）。 |
+| `browser_proxy.max_tunnels` | 整数 | `1024` | 全部 orb 合计同时经代理的隧道上限。 约束：不小于 `max_tunnels_per_orb`，不超过 `8192`。 |
+| `browser_proxy.tunnel_idle` | 时长 | `10m` | 隧道两个方向都没有数据多久后回收；还在传数据的长连接不受影响。 约束：至少 `1m`。 |
