@@ -109,11 +109,15 @@ type ProfileHandOver interface {
 	HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error
 }
 
-// WorkspaceArchives 是恢复工作区用到的归档服务（M39，internal/wsarchive.Service 实现；见 workspace.go）。
-// 本包不引用 wsarchive：桌面状态从归档行 desktop_state 的 JSON 解。
+// WorkspaceArchives 是恢复工作区与跨 provider 热换用到的归档服务（M39，internal/wsarchive.Service 实现；见 workspace.go）。
+// 本包不引用 wsarchive：失败原因从归档行的 error_code 读，桌面状态从 desktop_state 的 JSON 解。
 type WorkspaceArchives interface {
 	// Get 读归档行；不存在时返回错误。
 	Get(ctx context.Context, id string) (db.WorkspaceArchive, error)
+	// Begin 为 orb 写 exporting 的归档行（同时是「维护中」标记：orb 进入 ready 时不拉起 agent）。
+	Begin(ctx context.Context, orbID, purpose string) (db.WorkspaceArchive, error)
+	// Write 导出 threads 的工作区并加密落盘；purpose = transfer 成功即 ready，失败时行已置 failed(error_code)。
+	Write(ctx context.Context, archiveID string, threads []string) (db.WorkspaceArchive, error)
 	// Import 把 verifying / ready 的归档流给 orb。
 	Import(ctx context.Context, archiveID, orbID string) (apigen.WorkspaceImportResult, error)
 	// Release 软删归档（同事务清线程引用）并删文件；重复释放无操作（仍删文件）。

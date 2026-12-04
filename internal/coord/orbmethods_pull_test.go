@@ -193,4 +193,17 @@ func TestOnThreadPull(t *testing.T) {
 	require.NoError(t, err, "子线程也能取父线程的改动")
 	assert.False(t, out.(apigen.LinkCtlThreadPullResult).Bundled)
 	assert.Len(t, m.reqs, n+1, "只有一次 /sync/prepare")
+
+	// 来源线程没有 orb：从未启动 / orb 已删 → no_orb；M39 闲置回收后工作区在备份里 → workspace_saved
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET orb_id = NULL WHERE id = ?`, child.ID)
+	require.NoError(t, err)
+	_, err = pull(x, parent.ID, child.ID, "/home/u/b")
+	assert.Equal(t, CodeNoOrb, ctlCode(t, err))
+	_, err = e.st.DB.ExecContext(e.ctx, `INSERT INTO workspace_archives (id, orb_id, provider_id, type, purpose, state, started_at)
+		SELECT 'wsa_pull', id, provider_id, type, 'reclaim', 'ready', 1 FROM orbs WHERE id = ?`, y)
+	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET workspace_archive_id = 'wsa_pull' WHERE id = ?`, child.ID)
+	require.NoError(t, err)
+	_, err = pull(x, parent.ID, child.ID, "/home/u/b")
+	assert.Equal(t, threads.CodeWorkspaceSaved, ctlCode(t, err))
 }

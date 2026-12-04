@@ -86,9 +86,11 @@ type swapEnv struct {
 	s   *threads.Service
 	cfg threads.Config
 	ho  *recHandOver
-	// M39：wsa 非 nil 时装配给线程服务（恢复）；profiles 非 nil 时同样装配。
-	wsa      threads.WorkspaceArchives
-	profiles threads.Profiles
+	// M39：wsa 非 nil 时装配给线程服务（恢复与跨 provider 热换）；profiles、reclaimer 非 nil 时同样装配；hand 非 nil 时代替 ho。
+	wsa       threads.WorkspaceArchives
+	profiles  threads.Profiles
+	reclaimer threads.Reclaimer
+	hand      threads.ProfileHandOver
 }
 
 func newSwapEnv(t *testing.T, mod func(*threads.Config)) *swapEnv {
@@ -114,12 +116,19 @@ func newSwapEnv(t *testing.T, mod func(*threads.Config)) *swapEnv {
 
 func (e *swapEnv) start() {
 	e.s = threads.New(e.cfg, e.st, e.o)
-	e.s.SetHandOver(e.ho)
+	if e.hand != nil {
+		e.s.SetHandOver(e.hand)
+	} else {
+		e.s.SetHandOver(e.ho)
+	}
 	if e.profiles != nil {
 		e.s.SetProfiles(e.profiles)
 	}
 	if e.wsa != nil {
 		e.s.SetWorkspaceArchives(e.wsa)
+	}
+	if e.reclaimer != nil {
+		e.s.SetReclaimer(e.reclaimer)
 	}
 	e.s.StartSwaps()
 	e.t.Cleanup(e.s.Close)
@@ -707,7 +716,8 @@ func TestSwapRecoverSkipsUnknown(t *testing.T) {
 	z := e.orbOf(b)
 	e.s.Close()
 	rows := map[string][2]string{}
-	for orb, ks := range map[string][2]string{x: {"transfer", "export"}, z: {threads.SwapKindSnapshot, "import"}} {
+	// M39 起 transfer / export 是已知值：用仍然未知的 kind，以及 snapshot 不认识的 import 阶段
+	for orb, ks := range map[string][2]string{x: {"future_kind", "export"}, z: {threads.SwapKindSnapshot, "import"}} {
 		id, snap := ids.New("swp"), ids.Snapshot()
 		require.NoError(t, e.st.Q.CreateSwapOp(e.ctx, db.CreateSwapOpParams{ID: id, Kind: ks[0], Stage: ks[1], FromOrbID: &orb,
 			SnapshotID: &snap, TargetProvider: "p", TargetType: "large", RequestedBy: "owner", Now: 42}))

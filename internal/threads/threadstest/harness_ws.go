@@ -22,16 +22,21 @@ import (
 
 // M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录（~/.oryn/threads/<id>）与
 // ~/workspace 打成 S1 布局的 tar（threads/<id>/**、repo/**，末尾 manifest.json，trailer 带去掉 treeEntries 的 manifest），
-// 导入把它们解回目标 orb 的 $HOME。只为线程服务的恢复测试：不比对 git 状态（inspect 只有 mode/root）。
+// 导入把它们解回目标 orb 的 $HOME。只为线程服务的恢复与跨 provider 热换测试：不比对 git 状态（inspect 只有 mode/root）。
 
-// WorkspaceExport 实现 wsarchive.Orbs：orb 须有 link（同真实封装：没有 link → orbs.ErrOrbNotReady，不唤醒）。
+// WorkspaceExport 实现 wsarchive.Orbs：orb 须有 link（同真实封装：没有 link → orbs.ErrOrbNotReady，不唤醒）；FailExport
+// 设置的错误非 nil 时返回它。
 func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string) (*http.Response, error) {
 	if _, ok := o.Ctl(orbID); !ok {
 		return nil, fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)
 	}
 	o.mu.Lock()
 	o.exports = append(o.exports, orbID)
+	exportErr := o.exportErr
 	o.mu.Unlock()
+	if exportErr != nil {
+		return nil, exportErr
+	}
 	home := o.Home(orbID)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -161,6 +166,13 @@ func (o *Orbs) WorkspaceInspect(context.Context, string, []string, bool) (apigen
 func (o *Orbs) FailImport(err error) {
 	o.mu.Lock()
 	o.importErr = err
+	o.mu.Unlock()
+}
+
+// FailExport 让之后的 WorkspaceExport 返回 err（nil 恢复成功）。
+func (o *Orbs) FailExport(err error) {
+	o.mu.Lock()
+	o.exportErr = err
 	o.mu.Unlock()
 }
 

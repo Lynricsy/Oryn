@@ -212,8 +212,26 @@ func (s *Service) orbSwapping(ctx context.Context, orbID string) (bool, error) {
 // swapGateLocked 判定搬迁期间的命令：hold 为真表示暂持；orb 没在搬迁或命令可放行时返回 (false, nil)。
 // 在 t.mu 内判定：与 TryQuiesce 的提交互斥，静止闸门放行之后不会再有命令越过暂持下发到旧 orb。调用方持有 t.mu。
 // 改绑事务提交（搬迁已是 done）到 rebound 交接内存路由（t.orbID）之间同样按搬迁中处理，见 rebindPendingLocked。
+// M39 回收的删盘窗口（reclaimWindow）按「已保存」处理：消息类命令暂持，orb 的 deleted 事件到来、线程与 orb 解绑后
+// 启动恢复（restoreHeldAfterDelete），其余命令回 workspace_saved。
 func (s *Service) swapGateLocked(ctx context.Context, t *thread, cmdType string) (hold bool, err error) {
-	if passiveCommand(cmdType) || swapPassCommands[cmdType] {
+	if passiveCommand(cmdType) {
+		return false, nil
+	}
+	row, err := s.st.Q.GetThread(ctx, t.id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	if reclaimWindow(row, t.orbID) {
+		if heldCommands[cmdType] {
+			return true, nil
+		}
+		return false, errf(CodeWorkspaceSaved, cmdType+" is not available: this thread's workspace was saved; send a message to restore it")
+	}
+	if swapPassCommands[cmdType] {
 		return false, nil
 	}
 	active, err := s.orbSwapping(ctx, t.orbID)
@@ -221,7 +239,7 @@ func (s *Service) swapGateLocked(ctx context.Context, t *thread, cmdType string)
 		return false, err
 	}
 	if !active {
-		if active, err = s.rebindPendingLocked(ctx, t); err != nil || !active {
+		if active, err = s.rebindPendingLocked(ctx, t, row); err != nil || !active {
 			return false, err
 		}
 	}
@@ -231,19 +249,20 @@ func (s *Service) swapGateLocked(ctx context.Context, t *thread, cmdType string)
 	return false, errf(CodeOrbSwapping, cmdType+" is not available while this orb is being swapped; it will be accepted again once the swap finishes")
 }
 
+// reclaimWindow 报告线程行是否处在 M39 回收的删盘窗口：删盘事务（wsarchive commitCheck，与 orb 进入 deleting 同一
+// 事务）已给线程挂上归档，但 orb 的 deleted 事件还没到，内存路由 orbID 仍是被删的 orb（库里 orb_id 要等 handleOrbEvent
+// 处理 deleted 时才与内存一起置空）。workspace_archive_id 只由删盘事务写入，恢复改绑与释放归档时清掉，所以它非空而线程
+// 仍指着 orbID（或已解绑）就只可能是这个窗口。窗口里 orb 正被删除，命令既不能下发也不能唤醒它。
+func reclaimWindow(row db.Thread, orbID string) bool {
+	return orbID != "" && row.WorkspaceArchiveID != nil && (row.OrbID == nil || *row.OrbID == orbID)
+}
+
 // rebindPendingLocked 报告线程是否处在「库已改绑、内存路由还没交接」的窗口：改绑事务提交后搬迁已是 done、
 // GetActiveSwapOpByOrb 查不到，但 rebound 要等 Profile 在新 orb 上装载完才改 t.orbID，其间命令仍会按旧 orb 路由
-// （发给旧 orb 的 agent 或唤醒旧 orb）。判定须同时满足：库里该线程的 orb_id 与内存 t.orbID 不同，且一次已完成的
+// （发给旧 orb 的 agent 或唤醒旧 orb）。判定须同时满足：库里该线程（row）的 orb_id 与内存 t.orbID 不同，且一次已完成的
 // 搬迁把它从 t.orbID 搬走了（ThreadSwappedAway）。只看后者不行：回滚完成后线程回到旧 orb，那条判定仍为真。
 // 调用方持有 t.mu。
-func (s *Service) rebindPendingLocked(ctx context.Context, t *thread) (bool, error) {
-	row, err := s.st.Q.GetThread(ctx, t.id)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, err
-	}
+func (s *Service) rebindPendingLocked(ctx context.Context, t *thread, row db.Thread) (bool, error) {
 	if row.OrbID != nil && *row.OrbID == t.orbID {
 		return false, nil
 	}

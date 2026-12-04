@@ -14,13 +14,17 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// M39 工作区恢复（docs/plan-m39.md 第 7 节；kind = restore，状态机本体在 swap.go）：orb 被闲置回收删掉后，线程 orb_id
-// 为空、workspace_archive_id 指向 ready 的归档。发消息、唤醒或 POST …/workspace/restore 启动恢复：以 orb 为单位，引用该
-// 归档的全部线程（含已归档的）一起改绑到同一台新 orb。create_orb → import → probe → rebind。新 orb 沿用归档记下的
-// provider / 类型（不可用时取项目默认）、GitHub 身份、全自动与不可信标记；桌面状态（Profile、模式、出口覆盖）按归档原样
-// 「显式指定」，绝不回落到项目默认 Profile。不可信归档不认领预热池、不选用项目快照（orbs.Create 对 Untrusted 不选用；
-// 这里从不认领池），记着 Profile 则硬拒绝。失败：删目标 orb、归档保留、线程进 error（reason 以 restore_failed: 开头）、
-// 暂持的消息留在 startup_frames 等下一次恢复。
+// M39 工作区归档上的两种搬迁（docs/plan-m39.md 第 7、8 节），状态机本体在 swap.go：
+//
+//   - restore（恢复）：orb 被闲置回收删掉后，线程 orb_id 为空、workspace_archive_id 指向 ready 的归档。发消息、唤醒或
+//     POST …/workspace/restore 启动恢复：以 orb 为单位，引用该归档的全部线程（含已归档的）一起改绑到同一台新 orb。
+//     create_orb → import → probe → rebind。新 orb 沿用归档记下的 provider / 类型（不可用时取项目默认）、GitHub 身份、
+//     全自动与不可信标记；桌面状态（Profile、模式、出口覆盖）按归档原样「显式指定」，绝不回落到项目默认 Profile。
+//     不可信归档不认领预热池、不选用项目快照（orbs.Create 对 Untrusted 不选用；这里从不认领池），记着 Profile 则硬拒绝。
+//     失败：删目标 orb、归档保留、线程进 error（reason 以 restore_failed: 开头）、暂持的消息留在 startup_frames 等下一次恢复。
+//   - transfer（跨 provider 热换）：quiesce → export → create_orb → import → probe → rebind。export 先写归档行（维护标记：
+//     orb 进入 ready 时线程服务不拉起 agent），来源已冻结 / 停机时再唤醒它；改绑同 M37（HandOver 移交 Profile 与出口覆盖），
+//     中转归档随改绑软删。失败：删目标 orb、删中转归档、线程留在来源 orb。
 
 // 线程没有 orb 时的错误码（HTTP 409）。
 const (
@@ -32,8 +36,11 @@ const (
 	RestoreFailedPrefix = "restore_failed"
 )
 
-// 归档行的状态（表 workspace_archives 的 state，同 internal/wsarchive；本包不引用它）。
-const archiveStateReady = "ready"
+// 归档行的取值（表 workspace_archives 的 purpose / state，同 internal/wsarchive；本包不引用它）。
+const (
+	archivePurposeTransfer = "transfer"
+	archiveStateReady      = "ready"
+)
 
 // archiveDesktop 是归档行 desktop_state 的 JSON（同 wsarchive.DesktopState）：profileId 空 = 显式无 Profile。
 type archiveDesktop struct {
@@ -43,14 +50,44 @@ type archiveDesktop struct {
 }
 
 // SetWorkspaceArchives 设置工作区归档服务（internal/wsarchive.Service）。须在 StartSwaps 之前、服务对外可用之前调用；
-// 不设置时线程无 orb 一律 no_orb。
+// 不设置时线程无 orb 一律 no_orb，跨 provider 热换回 swap_cross_provider。
 func (s *Service) SetWorkspaceArchives(w WorkspaceArchives) { s.wsa = w }
 
 // ---- 受理 ----
 
+// transferProvider 解析跨 provider 热换的目标 provider（id 或名字）：须存在、未停用，且不是 runner 或协调宿主。
+func (s *Service) transferProvider(ctx context.Context, ref string) (db.Provider, error) {
+	p, err := s.st.Q.GetProvider(ctx, ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		p, err = s.st.Q.GetProviderByName(ctx, ref)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, errf("invalid", fmt.Sprintf("unknown provider %q", ref))
+	}
+	if err != nil {
+		return p, err
+	}
+	if !targetProviderOK(p) {
+		return p, errf("invalid", fmt.Sprintf("provider %s cannot host a moved orb", p.Name))
+	}
+	return p, nil
+}
+
 // targetProviderOK 报告 provider 能否承载新建的目标 orb：未停用，且不是 runner 或协调宿主。
 func targetProviderOK(p db.Provider) bool {
 	return p.DisabledAt == nil && p.Driver != orbs.HostDriver && p.Driver != orbs.DriverRunner
+}
+
+// archiveActiveTx 在事务里复核 orb 没有进行中的归档（闲置回收正在保存它）。
+func archiveActiveTx(ctx context.Context, q *db.Queries, orbID string) error {
+	_, err := q.GetActiveArchiveByOrb(ctx, orbID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	return errf(CodeOrbSwapping, "this orb's workspace is being saved; try again once that finishes")
 }
 
 // RestoreWorkspace 对应 POST /api/v1/threads/{id}/workspace/restore：启动（或加入已有的）恢复并返回那一次搬迁。
@@ -214,12 +251,15 @@ func (s *Service) wakeRestore(ctx context.Context, t *thread) error {
 		t.mu.Unlock()
 		return err
 	}
+	// 标记时恢复行还没写，那次推送的 workspace 不是 restoring：行写好后再推一次（Thread.workspace 读最近一次恢复）
+	s.publish(ctx, t.id)
 	return nil
 }
 
 // beginRestoreLocked 在一条消息暂持之后启动（或加入）恢复，并把线程标为恢复中。启动失败只记录：消息已持久化在
 // startup_frames 里，下一条消息或 POST …/workspace/restore 会再启动。调用方持有 t.mu。
-// 先标记再启动：恢复可能很快失败，failRestore 要等 t.mu，之后清掉标记、置 error，不会被这里的标记覆盖。
+// 先标记再启动：恢复可能很快失败，failRestore 要等 t.mu，之后清掉标记、置 error，不会被这里的标记覆盖。标记时恢复行
+// 还没写，那次推送是 provisioning + saved（或上次的 restore_failed）：行写好后再推一次，前端才看到 restoring。
 func (s *Service) beginRestoreLocked(ctx context.Context, t *thread, archiveID string) {
 	if archiveID == "" {
 		return
@@ -228,6 +268,24 @@ func (s *Service) beginRestoreLocked(ctx context.Context, t *thread, archiveID s
 	if _, err := s.startRestore(ctx, archiveID, "owner"); err != nil {
 		slog.Warn("threads: 启动工作区恢复失败，消息保持暂持", "thread", t.id, "archive", archiveID, "err", err)
 		s.unmarkRestoringLocked(ctx, t)
+		return
+	}
+	s.publish(ctx, t.id)
+}
+
+// restoreHeldAfterDelete 在回收删掉的 orb 的 deleted 事件之后（线程已与 orb 解绑）为删盘窗口里暂持了消息的线程启动
+// （或加入）恢复（见 reclaimWindow）。不持 t.mu 调用。
+func (s *Service) restoreHeldAfterDelete(ctx context.Context, ts []*thread) {
+	for _, t := range ts {
+		row, err := s.st.Q.GetThread(ctx, t.id)
+		if err != nil || row.OrbID != nil || row.WorkspaceArchiveID == nil {
+			continue
+		}
+		t.mu.Lock()
+		if t.orbID == "" && len(t.swapHeld) > 0 {
+			s.beginRestoreLocked(ctx, t, *row.WorkspaceArchiveID)
+		}
+		t.mu.Unlock()
 	}
 }
 
@@ -294,11 +352,129 @@ func (s *Service) noOrbErr(ctx context.Context, threadID string) error {
 
 // ---- 阶段 ----
 
-// workspaceTarget 是恢复新建目标 orb 的参数与要推给线程的 notice：规格见 restoreTarget；身份与标记取归档行（契约 10）；
-// Profile、模式与出口覆盖取归档的 desktop_state，以显式指定传入（ResolveForNewOrb 只走显式分支，空串即无 Profile）。
-// 归档里的 Profile 已删除 → 以无 Profile 恢复并推 notice；出口覆盖指向已删除的代理同样去掉并推 notice。不可信归档记着
-// Profile → untrusted_profile。不认领预热池；项目快照由 orbs.Create 决定（不可信 orb 不选用，契约 11）。
+// swapExport（transfer）：写归档行（维护标记）并记进 swap_ops.archive_id，来源已冻结 / 停机时唤醒它（不拉起 agent），
+// 然后导出落盘（成功即 ready）。重启续作：记下的归档已 ready 直接推进；中断的导出（Recover 已置 failed）重新导出。
+func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
+	from := deref(op.FromOrbID)
+	if s.wsa == nil {
+		return swapFail(SwapFailExport, "this control plane has no workspace archive service")
+	}
+	if id := deref(op.ArchiveID); id != "" {
+		if a, err := s.wsa.Get(ctx, id); err == nil && a.State == archiveStateReady {
+			return s.advanceSwap(ctx, op, SwapStageCreateOrb)
+		}
+	}
+	tids, err := s.liveSwapThreads(ctx, op.ID)
+	if err != nil {
+		return err
+	}
+	// 维护标记先于唤醒（同 S5 回收）：来源进入 ready 时线程服务看到它，不拉起 agent
+	a, err := s.wsa.Begin(ctx, from, archivePurposeTransfer)
+	if err != nil {
+		if ctx.Err() != nil {
+			return errSwapStop
+		}
+		return swapFail(SwapFailExport, "starting the export of orb %s failed: %w", from, err)
+	}
+	n, err := s.st.Q.SetSwapOpArchive(ctx, db.SetSwapOpArchiveParams{ArchiveID: a.ID, Now: s.now(), ID: op.ID})
+	if err != nil || n == 0 {
+		s.dropArchive(context.WithoutCancel(ctx), a.ID)
+		if err != nil {
+			return err
+		}
+		return errSwapStop
+	}
+	op.ArchiveID = &a.ID
+	s.publishOrbs(ctx, from)
+	if err := s.waitExportSource(ctx, op, from); err != nil {
+		return err
+	}
+	if _, err := s.wsa.Write(ctx, a.ID, tids); err != nil {
+		if ctx.Err() != nil {
+			return errSwapStop
+		}
+		code := SwapFailExport
+		if row, gerr := s.wsa.Get(context.WithoutCancel(ctx), a.ID); gerr == nil && deref(row.ErrorCode) == SwapFailQuota {
+			code = SwapFailQuota
+		}
+		return swapFail(code, "exporting the workspace of orb %s failed: %w", from, err)
+	}
+	return s.advanceSwap(ctx, op, SwapStageCreateOrb)
+}
+
+// liveSwapThreads 是搬迁里仍存在的线程（期间删掉的不再导出）。
+func (s *Service) liveSwapThreads(ctx context.Context, opID string) ([]string, error) {
+	tids, err := s.st.Q.ListSwapOpThreads(ctx, opID)
+	if err != nil {
+		return nil, err
+	}
+	out := tids[:0:0]
+	for _, id := range tids {
+		if _, err := s.st.Q.GetThread(ctx, id); err == nil {
+			out = append(out, id)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// waitExportSource 等来源 orb ready 且 link 已接入；冻结 / 停机的先唤醒一次（归档行已写：维护唤醒，不拉起 agent），
+// failed / 删除即失败。
+func (s *Service) waitExportSource(ctx context.Context, op db.SwapOp, from string) error {
+	woke := false
+	for {
+		o, err := s.st.Q.GetOrb(ctx, from)
+		if errors.Is(err, sql.ErrNoRows) {
+			return swapFail(SwapFailExport, "the source orb %s no longer exists", from)
+		}
+		if err != nil {
+			return err
+		}
+		switch o.State {
+		case orbStateReady:
+			if _, ok := s.orbs.Ctl(from); ok {
+				return nil
+			}
+		case orbStateFailed, orbs.StateDeleting, orbStateDeleted:
+			return swapFail(SwapFailExport, "the source orb %s is %s", from, o.State)
+		case orbs.StateFrozen, orbs.StateStopped:
+			if !woke {
+				if err := s.orbs.Wake(ctx, from); err != nil {
+					if ctx.Err() != nil {
+						return errSwapStop
+					}
+					return swapFail(SwapFailExport, "waking orb %s for the export failed: %w", from, err)
+				}
+				woke = true
+			}
+		}
+		if err := s.swapStillAt(ctx, op.ID, SwapStageExport); err != nil {
+			return err
+		}
+		if err := sleepSwap(ctx, swapPoll); err != nil {
+			return err
+		}
+	}
+}
+
+// workspaceTarget 是 transfer / restore 新建目标 orb 的参数与要推给线程的 notice。
+//   - transfer：目标 provider / 类型；GitHub 身份、全自动与不可信标记沿用来源 orb（契约 10）；不带 Profile（改绑时
+//     HandOver 从旧 orb 原样移交，含显式无 Profile 与出口覆盖）。
+//   - restore：规格见 restoreTarget；身份与标记取归档行（契约 10）；Profile、模式与出口覆盖取归档的 desktop_state，
+//     以显式指定传入（ResolveForNewOrb 只走显式分支，空串即无 Profile）。归档里的 Profile 已删除 → 以无 Profile 恢复并
+//     推 notice；出口覆盖指向已删除的代理同样去掉并推 notice。不可信归档记着 Profile → untrusted_profile。
+//
+// 两者都不认领预热池；项目快照由 orbs.Create 决定（Untrusted 的 orb 不选用，契约 11）。
 func (s *Service) workspaceTarget(ctx context.Context, op db.SwapOp) (OrbCreate, []string, error) {
+	if op.Kind == SwapKindTransfer {
+		src, err := s.st.Q.GetOrb(ctx, deref(op.FromOrbID))
+		if err != nil {
+			return OrbCreate{}, nil, err
+		}
+		return OrbCreate{Provider: op.TargetProvider, Type: op.TargetType, ProjectID: deref(src.ProjectID),
+			GithubIdentity: src.GithubIdentity, Automation: src.Automation, Untrusted: src.Untrusted, SwapOp: op.ID}, nil, nil
+	}
 	if s.wsa == nil {
 		return OrbCreate{}, nil, swapFail(SwapFailCreate, "this control plane has no workspace archive service")
 	}
@@ -357,7 +533,7 @@ func (s *Service) workspaceTarget(ctx context.Context, op db.SwapOp) (OrbCreate,
 	return req, notices, nil
 }
 
-// swapImport：把归档导入目标 orb；导入前后 setup 输入不同时推 D2 的 notice（不重跑 setup）。
+// swapImport（transfer / restore）：把归档导入目标 orb；导入前后 setup 输入不同时推 D2 的 notice（不重跑 setup）。
 func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 	to := deref(op.ToOrbID)
 	if s.wsa == nil {
@@ -371,7 +547,11 @@ func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 		return swapFail(SwapFailImport, "importing the workspace into orb %s failed: %w", to, err)
 	}
 	if res.SetupInputsChanged {
-		s.swapNotice(ctx, op.ID, "The workspace was restored from its backup, and its environment scripts differ from the ones this orb was set up with; run `oryn orb setup run` if needed.")
+		from := "restored from its backup"
+		if op.Kind == SwapKindTransfer {
+			from = "moved from the previous orb"
+		}
+		s.swapNotice(ctx, op.ID, "The workspace was "+from+", and its environment scripts differ from the ones this orb was set up with; run `oryn orb setup run` if needed.")
 	}
 	return s.advanceSwap(ctx, op, SwapStageProbe)
 }

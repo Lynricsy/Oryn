@@ -173,6 +173,10 @@ func (s *Service) fileTarget(ctx context.Context, c toolCtx, threadID string) (d
 		return db.Thread{}, nil, err
 	}
 	if t.OrbID == nil {
+		if t.WorkspaceArchiveID != nil {
+			// M39：orb 已被闲置回收，工作区存在备份里：给出可操作的提示，不在这里触发恢复
+			return db.Thread{}, nil, errf(threads.CodeWorkspaceSaved, "thread %s's workspace was saved and its orb released; send the thread a message to restore it", t.ID)
+		}
 		return db.Thread{}, nil, errf(CodeNoOrb, "thread %s has no orb (it never started, or its orb was deleted)", t.ID)
 	}
 	return t, m, nil

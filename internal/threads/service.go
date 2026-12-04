@@ -547,8 +547,9 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		}
 		switch {
 		case len(held) == 0:
-		case t.orbID == "":
-			// 没有 orb：工作区已保存、正在恢复或上次恢复失败（M39）。暂持帧等恢复改绑后放出（rebound）
+		case t.orbID == "" || row.WorkspaceArchiveID != nil:
+			// 没有 orb：工作区已保存、正在恢复或上次恢复失败（M39）。暂持帧等恢复改绑后放出（rebound）。
+			// 回收的删盘窗口（reclaimWindow：orb 正被删除）同样保留，deleted 事件到来后启动恢复
 		default:
 			if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
 				slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
@@ -1026,7 +1027,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	s.out().Orb(s.orbAPI(ctx, o))
 	// 进入或离开 failed 时 Thread.error 随之出现 / 消失，即使线程状态本身没变（例如原本就是 error）也要推送
 	failedEdge := ev.Kind == OrbEventState && (ev.To == orbStateFailed || ev.From == orbStateFailed)
-
+	// M39 回收的删盘窗口里暂持了消息的线程：deleted 事件把它们与 orb 解绑后启动恢复（全部线程都解绑之后，恢复才能以
+	// orb 为单位带上全部线程）
+	var restore []*thread
 	for _, r := range rows {
 		t, err := s.get(ctx, r.ID)
 		if err != nil {
@@ -1045,6 +1048,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			_ = s.st.Q.SetThreadOrb(ctx, db.SetThreadOrbParams{OrbID: nil, UpdatedAt: s.now(), ID: t.id})
 			s.broadcastLiveResetLocked(t)
 			s.publish(ctx, t.id)
+			if len(t.swapHeld) > 0 {
+				restore = append(restore, t)
+			}
 		case ev.Kind == OrbEventLinkDown:
 			// agent 仍在 orbd 中运行；重连后 agent.start 会重新上报 ready
 			if t.agentStatus == apigen.AgentStatusReady {
@@ -1068,6 +1074,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		t.mu.Unlock()
 	}
+	s.restoreHeldAfterDelete(ctx, restore)
 	if state == orbStateReady && (ev.Kind == OrbEventLinkUp || ev.To == orbStateReady) {
 		if s.reclaimer != nil && s.reclaimer.Reclaiming(ev.OrbID) {
 			// M39 维护唤醒（回收的在线备份、跨 provider 热换的导出）：不拉起任何 agent；维护期间有人用这台 orb 时由

@@ -1743,24 +1743,30 @@ snapshots:
 
 - **受理校验**（`swapOrb`）：
   - 来源必须是普通 orb：runner、box、助手的电脑、协调宿主、沙箱、预热池 / 预构建 orb，以及 `requested`、`deleting`、`deleted` 状态 → 400 `swap_unsupported`；没有线程或有非 `work` 线程同样 400 `swap_unsupported`。
-  - `provider` 省略 = 来源的 provider；给了别的（按名字或 id 比较）→ 400 `swap_cross_provider`（M39 移除）。
-  - `type` 为空或不在该 provider 的类型表里 → 400 `invalid`；等于当前类型 → 400 `swap_same_type`。
+  - `provider` 省略 = 来源的 provider（`kind = snapshot`）；给了别的（按名字或 id 比较）→ 跨 provider 热换（`kind = transfer`，M39）：目标 provider 不存在、已停用或是 runner / 协调宿主 → 400 `invalid`；控制面没有装配工作区归档服务时 → 400 `swap_cross_provider`。
+  - `type` 为空或不在目标 provider 的类型表里 → 400 `invalid`；同一 provider 且等于当前类型 → 400 `swap_same_type`（跨 provider 时同名类型合法）。
   - 线程的 fork 尚未完成，或有 fork copy 正以这台 orb 为源、停在 snapshot / create_orb → 409 `swap_fork_pending`。
-  - 这台 orb 已在搬迁（作为来源或目标）→ 409 `orb_swapping`；orb 不存在 → 404 `not_found`。
-  - 校验通过后在一个事务里写 `swap_ops`（`stage = quiesce`，`snapshot_id` 预先生成）与 `swap_op_threads`（受理时这台 orb 上的全部线程，含已归档），复核来源没在删除，然后后台推进。
+  - 这台 orb 已在搬迁（作为来源或目标），或闲置回收正在保存它（有 `exporting / verifying` 的归档）→ 409 `orb_swapping`；orb 不存在 → 404 `not_found`。
+  - 校验通过后在一个事务里写 `swap_ops`（`stage = quiesce`；快照热换预先生成 `snapshot_id`，`transfer` 没有）与 `swap_op_threads`（受理时这台 orb 上的全部线程，含已归档），复核来源没在删除，然后后台推进。
+- **跨 provider 热换**（`transfer`：`quiesce → export → create_orb → import → probe → rebind → done`）：
+  - `export`：先写 `purpose = transfer` 的归档行（维护标记，记进 `swap_ops.archive_id`），来源已冻结 / 停机时再唤醒它——维护唤醒，就绪时不拉起任何 agent；随后导出落盘，成功即 `ready`。备份总量上限同样生效，超限 → `failed(quota_exceeded)`；其余导出失败 → `export_failed`。
+  - `create_orb`：目标 provider / 类型；`githubIdentity`、`automation`、`untrusted` 沿用来源 orb；不在此处解析 Profile；不认领预热池，项目快照由建 orb 时决定（不可信 orb 不选用）。
+  - `import` → `probe` → `rebind`：改绑与快照热换相同（同一事务经 `desktop.HandOver` 原样移交 Profile 绑定、模式与出口覆盖），同事务软删中转归档、提交后删文件；旧 orb 冻结保留 `swap.retain_old`，可回滚。
+  - 任何一步失败：删目标 orb、删中转归档，线程留在来源 orb；来源 orb 从不删除。
 - **取消**：只在 `stage = quiesce` 时接受（按阶段条件更新）；已过 `quiesce` 或没有未结束的搬迁 → 409 `swap_not_cancellable`。暂持的输入按原顺序回到来源下发。
-- **回滚**：`id` 是一次热换的**目标**，且存在 `kind = snapshot`、`stage = done`、`to_orb_id = id`、`from_released_at IS NULL`、`retain_until > now`、旧 orb 未删除的行；否则 409 `swap_no_rollback`。新建一条 `kind = rollback`：`from` = 当前 orb，`to` = 保留的旧 orb，`target_provider / target_type` 取旧 orb 的，不拍快照。在途搬迁 → 409 `orb_swapping`。
+- **回滚**：`id` 是一次热换的**目标**，且存在 `kind = snapshot | transfer`、`stage = done`、`to_orb_id = id`、`from_released_at IS NULL`、`retain_until > now`、旧 orb 未删除的行；否则 409 `swap_no_rollback`。新建一条 `kind = rollback`：`from` = 当前 orb，`to` = 保留的旧 orb（跨 provider 时就在原 provider 上），`target_provider / target_type` 取旧 orb 的，不拍快照。在途搬迁 → 409 `orb_swapping`。
 - `requestedBy`：经 `api.Internal` 由全局助手调用记 `assistant`，其余 `owner`；只入库，不出现在响应里。
 - 全局助手的 API 策略（orbs 域，均 `guardOrb`）：`swapOrb`、`rollbackOrbSwap` 要确认卡（卡片正文写明后果：全部线程含归档一起搬、服务重启、进程状态丢失、浏览器重开、旧 orb 保留供回滚；回滚丢掉新 orb 上的改动、有过新回合时被拒绝）；`cancelOrbSwap` 直接执行。
 
 ### 模型
 
-- `OrbSwap{id: swp_<ULID>, kind, stage, fromOrbId, toOrbId?, targetProvider, targetType, threadIds[], cancellable, errorCode?, error?, createdAt, updatedAt, finishedAt?, retainUntil?}`：
-  - `kind`（`OrbSwapKind`）：`snapshot`（快照热换）、`rollback`（回滚到保留的旧 orb）。M39 会追加 `transfer`、`restore`，客户端须容忍未知值。
-  - `stage`（`OrbSwapStage`）：`quiesce`、`snapshot`、`create_orb`、`probe`、`rebind`，终态 `done`、`failed`、`cancelled`。M39 会追加 `export`、`import`，客户端把未知阶段当作进行中。
+- `OrbSwap{id: swp_<ULID>, kind, stage, fromOrbId, toOrbId?, targetProvider, targetType, threadIds[], cancellable, errorCode?, error?, createdAt, updatedAt, finishedAt?, retainUntil?, archiveId?}`：
+  - `kind`（`OrbSwapKind`）：`snapshot`（快照热换）、`rollback`（回滚到保留的旧 orb）、`transfer`（跨 provider 热换）、`restore`（恢复已回收的工作区），客户端须容忍未知值。
+  - `stage`（`OrbSwapStage`）：`quiesce`、`snapshot`、`export`、`create_orb`、`import`、`probe`、`rebind`，终态 `done`、`failed`、`cancelled`；客户端把未知阶段当作进行中。
+  - `archiveId`：`transfer` 在 `export` 完成后给出中转归档，`restore` 为被恢复的备份。
   - `fromOrbId`：被换下的 orb（回滚为被回滚掉的那台）；`toOrbId`：目标，快照热换在 `create_orb` 建出之前省略。
   - `threadIds`：受理时一起搬迁的线程；`cancellable` = `stage = quiesce`。
-  - `errorCode`（`stage = failed`）：`quiesce_timeout`、`snapshot_failed`、`create_failed`（建 orb 失败、目标 failed / 被删、回滚唤醒旧 orb 失败）、`probe_failed`（`error` 写明线程与原因）、`threads_changed`（改绑时来源上多出受理时没有的线程）、`rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）。
+  - `errorCode`（`stage = failed`）：`quiesce_timeout`、`snapshot_failed`、`create_failed`（建 orb 失败、目标 failed / 被删、回滚唤醒旧 orb 失败）、`probe_failed`（`error` 写明线程与原因）、`threads_changed`（改绑时来源上多出受理时没有的线程）、`rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；M39：`export_failed`、`quota_exceeded`（`transfer` 导出）、`import_failed`（`transfer` / `restore` 导入）、`untrusted_profile`（`restore`）。
   - `retainUntil`：`stage = done` 时旧 orb 保留到此刻；不保留时省略。
 - `Orb.swap?: OrbSwap`：该 orb 作为来源或目标的未结束搬迁；没有时，若该 orb 参与的最近一次搬迁以它为来源、`stage = failed` 且 `finishedAt` 在 1 小时内，也给出（让发起方看到失败原因；之后有更新的搬迁或超过 1 小时即省略）。
 - `Orb.rollback?: OrbRollback{fromOrbId, until}`：该 orb 是一次可回滚热换的目标（条件同上文「回滚」），`until` 是保留期截止。
@@ -1865,7 +1871,7 @@ orbd 对每个线程依次：
 |---|---|---|
 |`invalid`|400|`type` 为空或不在 provider 的类型表里；`requestedBy` 非法|
 |`swap_unsupported`|400|特殊 orb、状态不对、没有线程或有非 work 线程|
-|`swap_cross_provider`|400|`provider` 与来源不同（M39 移除）|
+|`swap_cross_provider`|400|`provider` 与来源不同，而控制面没有装配工作区归档服务（M39 起正常部署不再出现）|
 |`swap_same_type`|400|目标类型就是当前类型|
 |`not_found`|404|orb 不存在|
 |`orb_swapping`|409|这台 orb 正在搬迁（受理、回滚、建线程挂它、fork、换 Profile、改出口、冻结 / 删除 orb）；搬迁期间线程上不能暂持的命令|

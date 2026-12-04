@@ -66,9 +66,9 @@ var threadErrStatus = map[string]int{
 	"entry_not_found": http.StatusNotFound,
 	// M38：不可信线程要求 Agent GitHub 账号
 	threads.CodeGithubAgentRequired: http.StatusConflict,
-	// M39：工作区保存与恢复（常量待 S6 在 threads 包定义后替换这里的字面量）
-	"workspace_restoring": http.StatusConflict,
-	"workspace_saved":     http.StatusConflict,
+	// M39：工作区保存与恢复
+	threads.CodeWorkspaceRestoring: http.StatusConflict,
+	threads.CodeWorkspaceSaved:     http.StatusConflict,
 }
 
 func writeThreadErr(w http.ResponseWriter, err error) {

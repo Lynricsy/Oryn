@@ -605,3 +605,50 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - mock：第二个 provider `fc`；三个线程（即将释放、已保存、恢复失败）；`POST threads/{id}/workspace/restore`（同一归档的线程一起 `restoring` → `create_orb → import → probe → rebind` → 改绑新 orb）、保存态的消息类命令暂存并触发恢复、`wake` 触发恢复、`fork` 回 `workspace_saved`；`GET workspace-archives/usage`；热换跨 provider 走 `transfer`（`export` 后给出 `archiveId`）。
 - 对后端的依赖假设：恢复期间推送线程 `workspace.state = restoring` 与 `state = provisioning`，完成后推送 `orbId` 并去掉 `workspace`；消息类命令在恢复完成前不应答（或超时 / 断线时仍持有）；`Orb.reclaimAt` 随推送更新。
 - 验收：`web` 下 `bun run check`、`bun run test` 通过；新增 / 改动的测试：`lib/env-banner.test.ts`（三种提示的选择与优先级、`reclaim_notice = 0` 不出、orb 已删除仍出已保存、未知状态）、`components/thread/Workspace.test.tsx`（信息面板保存态 / 恢复失败 / reclaimAt、提示条三种与重试走恢复接口、排队条「恢复后发送」）、`SwapOrb.test.tsx`（分组、跨 provider 丢失清单与请求体、`transfer` / `restore` 文案、未知种类阶段）、`Composer.test.tsx`（保存态发送）、`ServerSettings.test.tsx`（用量行）、`ThreadsPane.test.tsx`（新夹具线程进「需要你」）。
+
+### 合入门槛：回收删盘窗口
+
+- 问题（S5 记下的窄窗口）：删盘事务（`commitCheck`，与 orb 进入 `deleting` 同一事务）提交后，线程已挂上 `ready` 归档，但内存 `t.orbID` 仍是旧 orb，要等 orb 的 `deleted` 事件才清。窗口里到达的消息：`AbortReclaim` 为假（回收已提交），搬迁闸门也不拦，于是排进旧 orb 的队列并唤醒旧 orb（`agent.start` 发到正在删除的 orb），`deleted` 事件到来时随 `resetLiveLocked` 丢失。
+- 与任务描述的出入：库里线程的 `orb_id` 在窗口里**并不**是 NULL——它只在 `handleOrbEvent` 处理 `deleted` 时与内存一起置空（`SetThreadOrb` 是唯一写 NULL 的地方），删盘事务只写 `workspace_archive_id`。所以判定用 `reclaimWindow(row, t.orbID)`：`workspace_archive_id` 非空，且库里 `orb_id` 为空或就是 `t.orbID`。`workspace_archive_id` 只由删盘事务写入、由恢复改绑与释放清掉，它非空而线程仍指着内存 orb 只可能是这个窗口。
+- 修法（照 M37 的 `rebindPendingLocked`）：
+  - `swapGateLocked` 对非只读命令先读一次线程行（原先没有活动搬迁时 `rebindPendingLocked` 本来就要读，`rebindPendingLocked` 改为接收这一行）；处在窗口时按「已保存」处理：消息类命令（`heldCommands`）暂持进 `startup_frames`，其余（含 `steer` / `abort`）回 `workspace_saved`，不下发、不唤醒。`command`、带附件的命令与 `Deliver` 都经这里。
+  - `handleOrbEvent` 的 `deleted` 分支照旧解绑，暂持帧（`t.swapHeld`）不动；全部线程解绑之后对窗口里暂持了消息的线程 `restoreHeldAfterDelete` → `beginRestoreLocked`，以 orb 为单位启动恢复，改绑后 `rebound` 放出暂持帧。窗口里还不能启动恢复：`ListThreadsByArchive` 与 `RebindArchivedThreadsCAS` 都要求 `orb_id IS NULL`。
+  - 控制面在窗口里重启：`get` 加载时线程行有 `workspace_archive_id` 的暂持帧继续暂持（原先没有活动搬迁就立即放出，会排进旧 orb）。
+- 测试 `TestRestoreReclaimDeleteWindow`（`threadstest` harness 新增 `CallsTo(orb)`、`Wakes()`、`SetState`）：按删盘事务写归档 `ready`、挂线程、orb 置 `deleting` 并发出 `deleting` 事件，扣住 `deleted` 事件；窗口内发 prompt → 暂持、`bash` 回 `workspace_saved`、旧 orb 没有任何 ctl（含 `agent.start`）、没被唤醒；随后 `Delete` 发出 `deleted` → 恢复完成，两个线程挂到同一台新 orb，消息只在新 orb 上下发一次。
+- 变异证据：去掉 `swapGateLocked` 里的窗口判定 → 测试失败（`bash` 没回 `workspace_saved`、消息未暂持、旧 orb 收到 ctl 且被唤醒两次、消息在旧 orb 上下发、恢复从未启动）；保留闸门、去掉 `deleted` 之后的 `restoreHeldAfterDelete` → 测试失败（恢复从未启动）。
+- 验收：`go test ./internal/threads/ -run 'TestSwap|TestRestore|TestReclaim' -count=1` 通过。
+
+### S7 跨 provider 热换
+
+- 取回 S6 作者剥离出去的 WIP（`~/workspace/m39-wip-full`），逐段比对后只并入 S7 部分；WIP 里 S5 之前的旧版文件（`orbs/service.go`、`server.go`、`orbdrt`、`wsarchive_test.go` 等）不用。WIP 的 `releaseArchive`（无条件删除）在 main 上叫 `dropArchive`，S5 的 `releaseArchive` 是线程删除后的按需释放，两者不混用。
+- 状态机（`swap.go` + `workspace.go`）：`SwapKindTransfer`、`SwapStageExport`，`transfer` 的阶段 `quiesce → export → create_orb → import → probe → rebind → done`；失败码 `SwapFailExport = export_failed`、`SwapFailQuota = quota_exceeded`。
+  - 受理（`SwapOrb`）：`provider` 与来源不同 → `transferProvider` 按 id 或名字解析（不存在、停用、runner / 协调宿主 → `invalid`），类型按目标 provider 的类型表校验，跨 provider 时同名类型合法；不预生成快照 id。只有控制面没装配归档服务（`SetWorkspaceArchives` 未调用）时仍回 `swap_cross_provider`，与 S8 契约「控制面尚不支持时」一致。受理事务里另加 `archiveActiveTx`：有 `exporting / verifying` 归档（闲置回收正在保存）→ `orb_swapping`，对快照热换同样适用。
+  - `quiesce`：同 M37，下一阶段是 `export`；来源已冻结 / 停机直接推进。
+  - `export`（`swapExport`）：先 `Begin(transfer)` 写归档行（维护标记）并 `SetSwapOpArchive`，再 `waitExportSource`（冻结 / 停机的唤醒一次，等 ready 且 link 在），然后 `Write`（成功即 `ready`）。维护标记先于唤醒，`handleOrbEvent` 的 `Reclaiming`（读库、不分用途）挡住 agent 启动，与 S5 的回收同一机制；`AbortReclaim` 只认本进程的回收任务，`transfer` 行不受影响。`Write` 失败时按归档行的 `error_code` 区分 `quota_exceeded` 与 `export_failed`。重启续作：记下的归档已 `ready` 直接推进；中断的导出（`Recover` 已置 `failed`）重新 `Begin`。
+  - `create_orb`（`workspaceTarget` 的 `transfer` 分支）：目标 provider / 类型，`GithubIdentity`、`Automation`、`Untrusted` 沿用来源 orb，不解析 Profile、不认领预热池；项目快照由 `orbs.Create` 决定（`Untrusted` 时不选用，契约 11）。与 `swap_ops.to_orb_id` 同事务写入，重启不建第二台。
+  - `import`：同 S6 的 `swapImport`（setup 输入不同的 notice 按 kind 区分措辞）；`probe` 同 M37。
+  - `rebind`：同 M37（`HandOver` 在同一事务里移交 Profile 绑定、模式与 `proxy_override`），同事务 `SetWorkspaceArchiveDeleted` 软删中转归档，提交后 `dropArchive` 删文件；旧 orb 冻结保留 `swap.retain_old`，`rollbackOK` 接受 `transfer`。
+  - 失败（`failSwap`）：同快照热换 `DeleteUnused` 目标 orb，另 `dropArchive` 中转归档（阶段开始时读到的行可能还没记 `archive_id`，以库里的为准），线程留在来源 orb、暂持的输入放回。
+- `threads.WorkspaceArchives` 接口加 `Begin`、`Write`（`wsarchive.Service` 已实现）。`SwapToAPI` 填 `archiveId`（`transfer` 在 `export` 阶段不给）。
+- 与计划的出入：计划允许可信且无 Profile 的转移认领预热池，这里一律不认领（目标 provider / 类型上的池 orb 要与搬迁行同事务关联，收益小于复杂度）；项目快照照常由 `orbs.Create` 选用。
+- 测试辅助：`threadstest` 加 `FailExport`；`swapEnv` 可装配 `ProfileHandOver` 替身与 `Reclaimer`；`newWSEnv` 另建 provider `other`，装配按库内效果移交桌面状态的 `deskHandOver`，并像服务器一样把 `wsarchive.Service` 设为回收钩子。`TestSwapRecoverSkipsUnknown` 的未知 kind 改为 `future_kind`（`transfer / export` 已是已知值）。
+- 验收：`go test ./internal/threads/ -run TestSwapTransfer -count=1` 通过：
+  - `HappyPath`：两个线程（含已归档）转到 `other` 上的新 orb，导出 / 导入各一次，改绑经 `HandOver`，沿用身份与全自动、不带快照、不认领池，中转归档释放，`archiveId` 给出，旧 orb 冻结且可回滚，之后在新 orb 上继续会话；
+  - `DesktopState/a|b|d`：同 S6——显式无 Profile 不走项目默认；`Q`（只读）与出口覆盖原样移交；不可信 → 新 orb 不可信、身份同来源、无 Profile、`orbs.Create` 收到 `Untrusted`、未认领预热池；
+  - `Failures/export|quota|create|import|probe`：线程留在旧 orb、来源未删、目标 orb 被删、中转归档 `deleted` 且文件不在，超限为 `quota_exceeded`，线程不进 error，之后在旧 orb 上照常下发；
+  - `StoppedSource`：停机的来源被唤醒导出，期间来源上没有 `agent.start`；`RestartResumes`：目标已建未就绪时重启，续作到 `done`，只导出一次、只建一台，暂持的消息恰好下发一次；`Validation`：未知 / 停用 provider、没有的类型 → `invalid`，回收维护中 → `orb_swapping`。
+  - M37 的 `TestSwap*`、S6 的 `TestRestore*`、S5 的 `TestReclaim*` 原样通过。
+- 变异证据（逐条注入、跑一次、还原）：`failSwap` 对 `transfer` 不删目标、不删归档 → `TestSwapTransferFailures` 五个子测试全部失败（「目标 orb 被删」「中转归档已释放」）；`workspaceTarget` 不带 `Untrusted` → `TestSwapTransferDesktopState/d_untrusted` 失败；`swapExport` 先唤醒再写维护标记 → `TestSwapTransferStoppedSource` 失败（来源上出现 `agent.start`）。
+
+### S8 处理器接线
+
+- `internal/api/orbswap.go`：`RestoreThreadWorkspace`（`POST /api/v1/threads/{id}/workspace/restore`）→ `threads.RestoreWorkspace`，202 `OrbSwap`（`kind = restore`，`archiveId` = 被恢复的备份）；已有未结束的恢复时返回那一次；线程有 orb → 409 `conflict`；没有可恢复的备份 → 409 `no_orb`；`requestedBy` 同热换（全局助手为 `assistant`）。取代 S8 契约阶段的 501。
+- `OrbSwap.archiveId`：`SwapToAPI` 填 `swap_ops.archive_id`（S7 提交里落地；`transfer` 在 `export` 阶段不给）。
+- `threadErrStatus` 的 `"workspace_restoring"` / `"workspace_saved"` 字面量换成 `threads.CodeWorkspaceRestoring` / `CodeWorkspaceSaved`（`TestWorkspaceErrorStatus` 仍按线上取值断言）。
+- `coord/filetools.go` 的 `fileTarget`（线程文件工具）与 `coord/orbmethods.go` 的 `onThreadPull`：线程没有 orb 但挂着归档 → `workspace_saved`（「工作区已保存，给线程发消息即可恢复」），不在这里触发恢复；没有归档仍是 `no_orb`。
+- openapi 的 `Error.code` 描述把 `swap_cross_provider` 改为「控制面尚不支持跨 provider 热换时」（与 `swapOrb` 的描述一致；`make gen`）。
+- 与 S9 前端假设的核对（`Thread.workspace` 推送）：
+  - 发现的缺口：消息 / `Wake` 触发恢复时，`markRestoringLocked` 在恢复行写入之前推送，那次推送是 `provisioning` + `saved`（重试时是上次的 `restore_failed`）；之后 `runSwap` 的 `markRestoring` 因线程已标记而不再推送，前端要等别的事件才看到 `restoring`。修法：`beginRestoreLocked` 与 `wakeRestore` 在 `startRestore` 成功（恢复行已写）后再 `publish` 一次。`POST …/workspace/restore` 由 `runSwap` 的 `markRestoring` 标记，那时行已在，原本就对。
+  - 其余与假设一致：完成时 `rebound` 推送新 `orbId`，`workspaceView` 因 `orb_id` 非空不再给出 `workspace`；失败时 `markFailed` 在 `FinishSwapOp` 之后推送，`state = error`、`workspace.state = restore_failed` 带 `errorCode`；暂持的消息类命令在恢复完成前不应答。
+- 测试：`internal/threads` 的 `TestRestorePushes`（消息触发后推送 `provisioning + restoring`；导入失败推送 `restore_failed` 带 `import_failed`、线程 `error`；`RestoreWorkspace` 重试先推 `restoring`，完成推新 `orbId` 且无 `workspace`；消息恰好下发一次；修复前第一步失败）；`internal/api` 的 `TestRestoreThreadWorkspaceAPI`（`conflict`、`no_orb`、202 带 `archiveId`、重复请求返回同一次、视图 `provisioning + restoring`、完成后新 `orbId` 无 `workspace`）；`internal/coord` 的 `TestThreadFileTools`、`TestOnThreadPull` 各加 `workspace_saved` 用例。
+- 验收：`go test ./internal/api/ -run 'TestWorkspace|TestRestore|TestSwap' -count=1`、`go test ./internal/coord/ -count=1` 通过。
