@@ -1595,7 +1595,10 @@ export const Transcript = memo(function Transcript({
 				}}
 				data-testid="transcript"
 			>
-				<div ref={setContentEl} className="relative w-full">
+				{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
+				    整张往下平移，平移出的部分会撑高 scrollHeight；贴底跟随追着它滚进最新内容下方的空白（长卡收起时整屏变空）。
+				    可见部分始终在原排版范围内，裁剪不吃掉内容；横向保持 visible */}
+				<div ref={setContentEl} className="relative w-full overflow-y-clip">
 					{hasEarlier && (
 						<div
 							className="absolute left-0 flex w-full items-center justify-center"
