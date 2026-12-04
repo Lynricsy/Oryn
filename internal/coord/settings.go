@@ -456,7 +456,7 @@ func (s *Service) MCPServerTools(ctx context.Context, name string) ([]apigen.Ass
 	}
 	out := make([]apigen.AssistantMcpTool, 0, len(tools))
 	for _, t := range tools {
-		item := apigen.AssistantMcpTool{Name: t.Name, ReadOnly: t.ReadOnly}
+		item := apigen.AssistantMcpTool{Name: t.Name, ReadOnly: t.Annotations.ReadOnlyHint}
 		if t.Description != "" {
 			d := t.Description
 			item.Description = &d

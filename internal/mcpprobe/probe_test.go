@@ -22,12 +22,14 @@ type fakeServer struct {
 	session string // 非空时 initialize 应答带 Mcp-Session-Id
 	pages   int    // tools/list 的页数；< 0 = 永远给下一页
 	errMsg  string // 非空时 tools/list 回 JSON-RPC 错误
+	callErr string // 非空时 tools/call 回 JSON-RPC 错误（code -32602）
 
 	mu   sync.Mutex
 	log  []string // 方法名；DELETE 记作 "DELETE"
 	auth []string
 	sess []string // initialize 之后各请求的 Mcp-Session-Id
 	ver  []string // initialize 之后各请求的 Mcp-Protocol-Version
+	args []string // 各次 tools/call 收到的 arguments 原文
 }
 
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +45,9 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params struct {
-			Cursor string `json:"cursor"`
+			Cursor    string          `json:"cursor"`
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
 		} `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -74,8 +78,10 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var tools []map[string]any
 		if page == 0 {
 			tools = []map[string]any{
-				{"name": "list_items", "description": "List items", "annotations": map[string]any{"readOnlyHint": yes}},
-				{"name": "send_item", "description": "Send an item", "annotations": map[string]any{"readOnlyHint": no}},
+				{"name": "list_items", "title": "List Items", "description": "List items", "annotations": map[string]any{
+					"title": "列出条目", "readOnlyHint": yes, "destructiveHint": no, "idempotentHint": yes, "openWorldHint": no,
+				}},
+				{"name": "send_item", "description": "Send an item", "annotations": map[string]any{"readOnlyHint": no, "destructiveHint": yes}},
 			}
 		} else {
 			tools = []map[string]any{{"name": fmt.Sprintf("tool_p%d", page)}}
@@ -85,6 +91,18 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			res["nextCursor"] = fmt.Sprintf("p%d", page+1)
 		}
 		result = res
+	case "tools/call":
+		f.mu.Lock()
+		f.args = append(f.args, string(req.Params.Arguments))
+		f.mu.Unlock()
+		if f.callErr != "" {
+			f.reply(w, req.ID, nil, f.callErr)
+			return
+		}
+		result = map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "called " + req.Params.Name}},
+			"isError": false,
+		}
 	default:
 		f.reply(w, req.ID, nil, "method not found")
 		return
@@ -112,7 +130,11 @@ func (f *fakeServer) calls() (log, auth, sess, ver []string) {
 func (f *fakeServer) reply(w http.ResponseWriter, id json.RawMessage, result any, errMsg string) {
 	msg := map[string]any{"jsonrpc": "2.0", "id": id}
 	if errMsg != "" {
-		msg["error"] = map[string]any{"code": -32601, "message": errMsg}
+		code := -32601
+		if errMsg == f.callErr {
+			code = -32602
+		}
+		msg["error"] = map[string]any{"code": code, "message": errMsg}
 	} else {
 		msg["result"] = result
 	}
@@ -149,11 +171,11 @@ func TestListToolsJSONWithSession(t *testing.T) {
 	tools, err := ListTools(context.Background(), srv.Client(), srv.URL+"/mcp", authHdr)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"list_items", "send_item", "tool_p1"}, toolNames(tools))
-	require.NotNil(t, tools[0].ReadOnly)
-	assert.True(t, *tools[0].ReadOnly)
-	require.NotNil(t, tools[1].ReadOnly)
-	assert.False(t, *tools[1].ReadOnly)
-	assert.Nil(t, tools[2].ReadOnly, "没有自报时为 nil")
+	require.NotNil(t, tools[0].Annotations.ReadOnlyHint)
+	assert.True(t, *tools[0].Annotations.ReadOnlyHint)
+	require.NotNil(t, tools[1].Annotations.ReadOnlyHint)
+	assert.False(t, *tools[1].Annotations.ReadOnlyHint)
+	assert.Nil(t, tools[2].Annotations.ReadOnlyHint, "没有自报时为 nil")
 	assert.Equal(t, "List items", tools[0].Description)
 
 	log, auth, sess, ver := f.calls()
@@ -172,8 +194,8 @@ func TestListToolsSSEWithoutSession(t *testing.T) {
 	tools, err := ListTools(context.Background(), nil, srv.URL, authHdr)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"list_items", "send_item", "tool_p1"}, toolNames(tools))
-	require.NotNil(t, tools[0].ReadOnly)
-	assert.True(t, *tools[0].ReadOnly)
+	require.NotNil(t, tools[0].Annotations.ReadOnlyHint)
+	assert.True(t, *tools[0].Annotations.ReadOnlyHint)
 	log, auth, sess, _ := f.calls()
 	assert.Equal(t, []string{"initialize", "notifications/initialized", "tools/list", "tools/list"}, log, "没有会话 id 时不 DELETE")
 	assert.Equal(t, []string{"", "", ""}, sess)
@@ -267,4 +289,87 @@ func TestListToolsResponseTooLarge(t *testing.T) {
 	_, err := ListTools(context.Background(), nil, srv.URL, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds 2 MiB")
+}
+
+// 注解逐项解码：声明 true / false 得到对应指针，没声明为 nil；顶层 title 与 annotations.title 分开。
+func TestListToolsAnnotations(t *testing.T) {
+	for _, sse := range []bool{false, true} {
+		f := &fakeServer{sse: sse, pages: 2}
+		srv := httptest.NewServer(f)
+		tools, err := ListTools(context.Background(), nil, srv.URL, nil)
+		srv.Close()
+		require.NoError(t, err)
+		require.Len(t, tools, 3)
+		yes, no := true, false
+		assert.Equal(t, Tool{
+			Name: "list_items", Title: "List Items", Description: "List items",
+			Annotations: Annotations{Title: "列出条目", ReadOnlyHint: &yes, DestructiveHint: &no, IdempotentHint: &yes, OpenWorldHint: &no},
+		}, tools[0])
+		assert.Equal(t, Tool{
+			Name: "send_item", Description: "Send an item",
+			Annotations: Annotations{ReadOnlyHint: &no, DestructiveHint: &yes},
+		}, tools[1])
+		assert.Equal(t, Tool{Name: "tool_p1"}, tools[2], "没有注解时各 hint 都是 nil")
+	}
+}
+
+func TestCallToolJSONWithSession(t *testing.T) {
+	f := &fakeServer{session: "sess-call"}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	res, err := CallTool(context.Background(), srv.Client(), srv.URL+"/mcp", authHdr, "list_items", json.RawMessage(`{"q":"x"}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"content":[{"type":"text","text":"called list_items"}],"isError":false}`, string(res))
+
+	log, auth, sess, ver := f.calls()
+	assert.Equal(t, []string{"initialize", "notifications/initialized", "tools/call", "DELETE"}, log)
+	for _, a := range auth {
+		assert.Equal(t, "Bearer probe-secret-token", a, "每个请求都带鉴权头")
+	}
+	assert.Equal(t, []string{"sess-call", "sess-call", "sess-call"}, sess, "initialize 之后的请求都带会话 id")
+	assert.Equal(t, []string{"2025-06-18", "2025-06-18", "2025-06-18"}, ver)
+	f.mu.Lock()
+	assert.Equal(t, []string{`{"q":"x"}`}, f.args)
+	f.mu.Unlock()
+}
+
+func TestCallToolSSEEmptyArgs(t *testing.T) {
+	f := &fakeServer{sse: true, session: "sess-sse"}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	for _, args := range []json.RawMessage{nil, json.RawMessage("  ")} {
+		res, err := CallTool(context.Background(), nil, srv.URL, nil, "plain", args)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"content":[{"type":"text","text":"called plain"}],"isError":false}`, string(res))
+	}
+	log, _, sess, _ := f.calls()
+	assert.Equal(t, []string{
+		"initialize", "notifications/initialized", "tools/call", "DELETE",
+		"initialize", "notifications/initialized", "tools/call", "DELETE",
+	}, log)
+	for _, s := range sess {
+		assert.Equal(t, "sess-sse", s)
+	}
+	f.mu.Lock()
+	assert.Equal(t, []string{"{}", "{}"}, f.args, "args 为空时发 {}")
+	f.mu.Unlock()
+}
+
+// 上游 JSON-RPC 错误：带 code 与截短到 errTextMax 的 message，长正文与请求头的值不进错误；仍结束会话。
+func TestCallToolRPCError(t *testing.T) {
+	long := "bad arguments for Bearer probe-secret-token " + strings.Repeat("x", 5000) + " TAIL-MARKER"
+	for _, sse := range []bool{false, true} {
+		f := &fakeServer{sse: sse, session: "s", callErr: long}
+		srv := httptest.NewServer(f)
+		_, err := CallTool(context.Background(), nil, srv.URL, authHdr, "send_item", json.RawMessage(`{}`))
+		srv.Close()
+		require.Error(t, err)
+		msg := err.Error()
+		assert.True(t, strings.HasPrefix(msg, "tools/call: JSON-RPC error -32602: bad arguments for"), msg)
+		assert.NotContains(t, msg, "TAIL-MARKER")
+		assert.NotContains(t, msg, "probe-secret-token")
+		assert.Less(t, len(msg), 300)
+		log, _, _, _ := f.calls()
+		assert.Equal(t, "DELETE", log[len(log)-1], "出错时仍结束会话")
+	}
 }

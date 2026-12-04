@@ -1,5 +1,5 @@
-// Package mcpprobe 以 MCP 客户端的身份连上一个 Streamable HTTP 服务器，列出它的工具（M26：主人勾选后台研究可用的
-// 只读工具时用）。只做握手与 tools/list，不调用任何工具；不引入第三方依赖。
+// Package mcpprobe 以 MCP 客户端的身份连上一个 Streamable HTTP 服务器：列出它的工具（M26：主人勾选后台研究可用的
+// 只读工具时用），或调用其中一个工具（M42）。每次调用都是一次独立会话；不引入第三方依赖。
 package mcpprobe
 
 import (
@@ -20,11 +20,21 @@ import (
 	"github.com/Lynricsy/Oryn/internal/version"
 )
 
-// Tool 是服务器自报的一个工具。ReadOnly 取自 annotations.readOnlyHint：服务器没说时为 nil；这只是服务器的说法，不是保证。
+// Tool 是服务器自报的一个工具。注解只是服务器的说法，不是保证。
 type Tool struct {
-	Name        string
-	Description string
-	ReadOnly    *bool
+	Name        string      `json:"name"`
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	Annotations Annotations `json:"annotations"`
+}
+
+// Annotations 是 MCP 工具注解（annotations.*）。各 hint 为 nil 表示服务器没声明，与明确的 false 区分开。
+type Annotations struct {
+	Title           string `json:"title"`
+	ReadOnlyHint    *bool  `json:"readOnlyHint"`
+	DestructiveHint *bool  `json:"destructiveHint"`
+	IdempotentHint  *bool  `json:"idempotentHint"`
+	OpenWorldHint   *bool  `json:"openWorldHint"`
 }
 
 const (
@@ -50,17 +60,39 @@ var errTooLarge = errors.New("response body exceeds 2 MiB")
 // 服务器给了会话 id 时最后 DELETE 结束会话（忽略结果）。headers 是要带上的请求头（通常是鉴权头）；hc 为 nil 时用
 // http.DefaultClient。不跟随跨主机（或换 scheme）的重定向。整体时限由 ctx 决定。返回的错误不含请求地址与任何请求头的值。
 func ListTools(ctx context.Context, hc *http.Client, url string, headers map[string]string) ([]Tool, error) {
+	return inSession(ctx, hc, url, headers, (*prober).listTools)
+}
+
+// CallTool 以与 ListTools 相同的会话流程（initialize、notifications/initialized、tools/call、结束会话）调用工具 name，
+// 返回 tools/call 的 result 原文（含 isError 的工具级失败也原样返回，由调用方解释）。args 为空时发 {}。
+// JSON-RPC 错误转成只带 code 与截短后 message 的错误；响应上限、重定向策略与错误脱敏同 ListTools。
+func CallTool(ctx context.Context, hc *http.Client, url string, headers map[string]string, name string, args json.RawMessage) (json.RawMessage, error) {
+	if len(bytes.TrimSpace(args)) == 0 {
+		args = json.RawMessage("{}")
+	}
+	return inSession(ctx, hc, url, headers, func(p *prober, ctx context.Context) (json.RawMessage, error) {
+		return p.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+	})
+}
+
+// inSession 建立一次会话（握手），执行 do，最后结束会话；返回的错误已脱敏。
+func inSession[T any](ctx context.Context, hc *http.Client, url string, headers map[string]string, do func(*prober, context.Context) (T, error)) (T, error) {
 	if hc == nil {
 		hc = http.DefaultClient
 	}
 	c := *hc
 	c.CheckRedirect = sameOriginRedirect
 	p := &prober{hc: &c, url: url, headers: headers}
-	tools, err := p.listTools(ctx)
-	if err != nil {
-		return nil, p.scrub(err)
+	defer p.end(ctx)
+	var zero T
+	if err := p.open(ctx); err != nil {
+		return zero, p.scrub(err)
 	}
-	return tools, nil
+	v, err := do(p, ctx)
+	if err != nil {
+		return zero, p.scrub(err)
+	}
+	return v, nil
 }
 
 // sameOriginRedirect 只跟随同 scheme、同主机的重定向：自定义的鉴权头在跨主机重定向时也会被 Go 的客户端带过去。
@@ -83,17 +115,15 @@ type prober struct {
 	nextID  int
 }
 
-func (p *prober) listTools(ctx context.Context) ([]Tool, error) {
+// open 发送 initialize 与 notifications/initialized，记下会话 id 与协商的协议版本。
+func (p *prober) open(ctx context.Context) error {
 	init, err := p.call(ctx, "initialize", map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "oryn", "version": version.Version},
 	})
-	if p.session != "" {
-		defer p.end(ctx)
-	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var ir struct {
 		ProtocolVersion string `json:"protocolVersion"`
@@ -102,9 +132,10 @@ func (p *prober) listTools(ctx context.Context) ([]Tool, error) {
 	if json.Unmarshal(init, &ir) == nil && ir.ProtocolVersion != "" {
 		p.version = ir.ProtocolVersion
 	}
-	if err := p.notify(ctx, "notifications/initialized"); err != nil {
-		return nil, err
-	}
+	return p.notify(ctx, "notifications/initialized")
+}
+
+func (p *prober) listTools(ctx context.Context) ([]Tool, error) {
 	var tools []Tool
 	cursor := ""
 	for range pagesMax {
@@ -117,13 +148,7 @@ func (p *prober) listTools(ctx context.Context) ([]Tool, error) {
 			return nil, err
 		}
 		var res struct {
-			Tools []struct {
-				Name        string `json:"name"`
-				Description string `json:"description"`
-				Annotations struct {
-					ReadOnlyHint *bool `json:"readOnlyHint"`
-				} `json:"annotations"`
-			} `json:"tools"`
+			Tools      []Tool `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &res); err != nil {
@@ -133,7 +158,7 @@ func (p *prober) listTools(ctx context.Context) ([]Tool, error) {
 			if t.Name == "" {
 				continue
 			}
-			tools = append(tools, Tool{Name: t.Name, Description: t.Description, ReadOnly: t.Annotations.ReadOnlyHint})
+			tools = append(tools, t)
 		}
 		if res.NextCursor == "" {
 			break
@@ -235,8 +260,11 @@ func (p *prober) notify(ctx context.Context, method string) error {
 	return nil
 }
 
-// end 以 DELETE 结束会话，忽略一切错误。
+// end 以 DELETE 结束会话（服务器没给会话 id 时不发），忽略一切错误。
 func (p *prober) end(ctx context.Context) {
+	if p.session == "" {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
 	defer cancel()
 	req, err := p.newRequest(ctx, http.MethodDelete, nil)
