@@ -200,20 +200,102 @@ func (s *Service) swapViewByID(ctx context.Context, id string) (OrbSwap, error) 
 	return s.swapView(ctx, op)
 }
 
-// SwapOf 返回 orb 作为来源或目标的未结束搬迁（Orb.swap 的数据源）；没有时为 nil。
+// swapFailedVisible 是失败的搬迁留在来源 orb 的 Orb.swap 上的时长（之后没有更新的搬迁时），让发起方看得到失败原因。
+const swapFailedVisible = time.Hour
+
+// OrbSwapState 是一台 orb 的 Orb.swap 与 Orb.rollback 数据源（都可能为 nil）。
+type OrbSwapState struct {
+	Swap     *OrbSwap
+	Rollback *OrbRollback
+}
+
+// SwapStates 批量返回 orbIDs 的 Orb.swap / Orb.rollback 数据源；两者都没有的 orb 不在结果里。
+//   - Orb.swap：该 orb 作为来源或目标的未结束搬迁；没有时，取该 orb 参与的最近一次搬迁，它以该 orb 为来源、
+//     stage = failed、在 swapFailedVisible 内结束时给出（之后有更新的搬迁就不再给出）。
+//   - Orb.rollback：同 RollbackOf。
+//
+// 只读两个小集合（ListRecentSwapOps、ListRetainedSwapOps），再只对给出的搬迁读线程列表、只对回滚候选读旧 orb，
+// 列表接口不逐台查询。
+func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]OrbSwapState, error) {
+	out := map[string]OrbSwapState{}
+	if len(orbIDs) == 0 {
+		return out, nil
+	}
+	want := make(map[string]bool, len(orbIDs))
+	for _, id := range orbIDs {
+		want[id] = true
+	}
+	since := s.now() - swapFailedVisible.Milliseconds()
+	recent, err := s.st.Q.ListRecentSwapOps(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	// 按 created_at、id 升序：latest 留下每台 orb 最近一次参与的搬迁
+	active, latest := map[string]db.SwapOp{}, map[string]db.SwapOp{}
+	for _, op := range recent {
+		for _, id := range []string{deref(op.FromOrbID), deref(op.ToOrbID)} {
+			if !want[id] {
+				continue
+			}
+			latest[id] = op
+			if op.FinishedAt == nil {
+				active[id] = op
+			}
+		}
+	}
+	views := map[string]*OrbSwap{}
+	for id := range want {
+		op, ok := active[id]
+		if !ok {
+			op, ok = latest[id]
+			ok = ok && deref(op.FromOrbID) == id && op.Stage == SwapStageFailed && op.FinishedAt != nil && *op.FinishedAt >= since
+		}
+		if !ok {
+			continue
+		}
+		v := views[op.ID]
+		if v == nil {
+			sv, err := s.swapView(ctx, op)
+			if err != nil {
+				return nil, err
+			}
+			v = &sv
+			views[op.ID] = v
+		}
+		out[id] = OrbSwapState{Swap: v}
+	}
+	retained, err := s.st.Q.ListRetainedSwapOps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// 按 finished_at 升序：留下每个目标最近完成的一次（同 GetRetainedSwapOpByTarget）
+	last := map[string]db.SwapOp{}
+	for _, op := range retained {
+		if want[*op.ToOrbID] {
+			last[*op.ToOrbID] = op
+		}
+	}
+	for to, op := range last {
+		ok, err := s.rollbackOK(ctx, op)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			st := out[to]
+			st.Rollback = &OrbRollback{FromOrbID: *op.FromOrbID, Until: *op.RetainUntil}
+			out[to] = st
+		}
+	}
+	return out, nil
+}
+
+// SwapOf 返回 orb 的 Orb.swap（规则见 SwapStates）；没有时为 nil。
 func (s *Service) SwapOf(ctx context.Context, orbID string) (*OrbSwap, error) {
-	op, err := s.st.Q.GetActiveSwapOpByOrb(ctx, orbID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	st, err := s.SwapStates(ctx, orbID)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.swapView(ctx, op)
-	if err != nil {
-		return nil, err
-	}
-	return &v, nil
+	return st[orbID].Swap, nil
 }
 
 // RollbackOf 返回 orb 的回滚窗口（Orb.rollback 的数据源）：它是一次已完成热换的目标、旧 orb 仍在保留期内且未删除；
@@ -235,17 +317,52 @@ func (s *Service) rollbackCandidate(ctx context.Context, orbID string) (db.SwapO
 	if err != nil {
 		return op, false, err
 	}
+	ok, err := s.rollbackOK(ctx, op)
+	return op, ok, err
+}
+
+// rollbackOK 报告目标最近一次完成的搬迁 op（from_released_at 为空）能否回滚：是快照热换、仍在保留期内、旧 orb 未删除。
+func (s *Service) rollbackOK(ctx context.Context, op db.SwapOp) (bool, error) {
 	if op.Kind != SwapKindSnapshot || op.RetainUntil == nil || *op.RetainUntil <= s.now() {
-		return op, false, nil
+		return false, nil
 	}
 	old, err := s.st.Q.GetOrb(ctx, *op.FromOrbID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (old.DeletedAt != nil || old.State == orbs.StateDeleting || old.State == orbStateDeleted)) {
-		return op, false, nil
+		return false, nil
 	}
-	if err != nil {
-		return op, false, err
+	return err == nil, err
+}
+
+// SwapToAPI 把搬迁视图转成 apigen.OrbSwap：空串的可选字段省略，RequestedBy 不对外。
+func SwapToAPI(v OrbSwap) apigen.OrbSwap {
+	out := apigen.OrbSwap{ID: v.ID, Kind: apigen.OrbSwapKind(v.Kind), Stage: apigen.OrbSwapStage(v.Stage), FromOrbID: v.FromOrbID,
+		TargetProvider: v.TargetProvider, TargetType: v.TargetType, ThreadIds: v.ThreadIDs, Cancellable: v.Cancellable,
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, FinishedAt: v.FinishedAt, RetainUntil: v.RetainUntil}
+	if out.ThreadIds == nil {
+		out.ThreadIds = []string{}
 	}
-	return op, true, nil
+	if v.ToOrbID != "" {
+		out.ToOrbID = &v.ToOrbID
+	}
+	if v.ErrorCode != "" {
+		out.ErrorCode = &v.ErrorCode
+	}
+	if v.Error != "" {
+		out.Error = &v.Error
+	}
+	return out
+}
+
+// ApplySwapState 把 SwapStates 的一项填进 Orb 视图的 swap 与 rollback。
+func ApplySwapState(v *apigen.Orb, st OrbSwapState) {
+	v.Swap, v.Rollback = nil, nil
+	if st.Swap != nil {
+		sw := SwapToAPI(*st.Swap)
+		v.Swap = &sw
+	}
+	if st.Rollback != nil {
+		v.Rollback = &apigen.OrbRollback{FromOrbID: st.Rollback.FromOrbID, Until: st.Rollback.Until}
+	}
 }
 
 // swapActiveTx 在事务里复核 orb 没有未结束的搬迁。
@@ -947,6 +1064,8 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 }
 
 // rebound 在改绑提交后更新各线程的内存状态（同 orb 删除时的重置，handleOrbEvent），放出暂持的输入并在新 orb 上启动 agent。
+// 提交之后（Profile 装载期间）才从库加载的线程已经指向新 orb，期间受理的命令已按新 orb 排队或下发：不重置，免得关掉
+// 新 orb 上刚起的 agent、丢掉在途应答；没有 agent 时照常启动。
 func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 	var starts []string
 	for _, r := range rows {
@@ -955,6 +1074,13 @@ func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 			continue
 		}
 		t.mu.Lock()
+		if t.orbID == to {
+			if t.agent == nil && !t.starting && (r.ArchivedAt == nil || len(t.queue) > 0 || len(t.msgOrder) > 0) {
+				starts = append(starts, t.id)
+			}
+			t.mu.Unlock()
+			continue
+		}
 		t.orbID = to
 		if t.agent != nil {
 			t.agent.close()

@@ -32,3 +32,6 @@ func (s *Service) BlockQuiesceForTest(ctx context.Context, threadID string, on b
 	t.mu.Unlock()
 	return nil
 }
+
+// NopSink 是丢弃全部事件的 Sink，外部测试包嵌入它只记录关心的事件。
+type NopSink = nopSink

@@ -10752,7 +10752,8 @@ type Orb struct {
 	// StateChangedAt UTC 毫秒时间戳
 	StateChangedAt TimestampMs `json:"stateChangedAt"`
 
-	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时省略
+	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
+	// 给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
 	Swap      *OrbSwap   `json:"swap,omitempty"`
 	ThreadIds []ThreadID `json:"threadIds"`
 	Type      string     `json:"type"`
@@ -11457,7 +11458,8 @@ type OrbSwap struct {
 	Error *string `json:"error,omitempty"`
 
 	// ErrorCode `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
-	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）
+	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
+	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// FinishedAt UTC 毫秒时间戳

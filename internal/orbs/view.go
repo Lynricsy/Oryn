@@ -92,6 +92,11 @@ func View(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Orb, error) {
 			kind = apigen.OrbSnapshotKindProject
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return apigen.Orb{}, err
+		} else if swap, err := q.IsSwapSnapshot(ctx, *o.SnapshotOf); err != nil {
+			return apigen.Orb{}, err
+		} else if swap {
+			// M37：热换受理时生成、记在 swap_ops.snapshot_id 的快照
+			kind = apigen.OrbSnapshotKindSwap
 		}
 		v.SnapshotKind = &kind
 	}

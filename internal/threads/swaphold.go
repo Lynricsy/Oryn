@@ -211,18 +211,43 @@ func (s *Service) orbSwapping(ctx context.Context, orbID string) (bool, error) {
 
 // swapGateLocked 判定搬迁期间的命令：hold 为真表示暂持；orb 没在搬迁或命令可放行时返回 (false, nil)。
 // 在 t.mu 内判定：与 TryQuiesce 的提交互斥，静止闸门放行之后不会再有命令越过暂持下发到旧 orb。调用方持有 t.mu。
+// 改绑事务提交（搬迁已是 done）到 rebound 交接内存路由（t.orbID）之间同样按搬迁中处理，见 rebindPendingLocked。
 func (s *Service) swapGateLocked(ctx context.Context, t *thread, cmdType string) (hold bool, err error) {
 	if passiveCommand(cmdType) || swapPassCommands[cmdType] {
 		return false, nil
 	}
 	active, err := s.orbSwapping(ctx, t.orbID)
-	if err != nil || !active {
+	if err != nil {
 		return false, err
+	}
+	if !active {
+		if active, err = s.rebindPendingLocked(ctx, t); err != nil || !active {
+			return false, err
+		}
 	}
 	if heldCommands[cmdType] {
 		return true, nil
 	}
 	return false, errf(CodeOrbSwapping, cmdType+" is not available while this orb is being swapped; it will be accepted again once the swap finishes")
+}
+
+// rebindPendingLocked 报告线程是否处在「库已改绑、内存路由还没交接」的窗口：改绑事务提交后搬迁已是 done、
+// GetActiveSwapOpByOrb 查不到，但 rebound 要等 Profile 在新 orb 上装载完才改 t.orbID，其间命令仍会按旧 orb 路由
+// （发给旧 orb 的 agent 或唤醒旧 orb）。判定须同时满足：库里该线程的 orb_id 与内存 t.orbID 不同，且一次已完成的
+// 搬迁把它从 t.orbID 搬走了（ThreadSwappedAway）。只看后者不行：回滚完成后线程回到旧 orb，那条判定仍为真。
+// 调用方持有 t.mu。
+func (s *Service) rebindPendingLocked(ctx context.Context, t *thread) (bool, error) {
+	row, err := s.st.Q.GetThread(ctx, t.id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	if row.OrbID != nil && *row.OrbID == t.orbID {
+		return false, nil
+	}
+	return s.st.Q.ThreadSwappedAway(ctx, db.ThreadSwappedAwayParams{OrbID: t.orbID, ThreadID: t.id})
 }
 
 // writeStartupLocked 写回 startup_frames 与 startup_after。调用方持有 t.mu。

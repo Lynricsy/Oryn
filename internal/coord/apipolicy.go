@@ -176,8 +176,13 @@ func buildAPIPolicy() map[string]opPolicy {
 		"getOrbServiceLog", "getOrbTimeline", "listProviders", "getProvidersOverview", "listRunners")
 	set("orbs", opWrite, orb, "pauseOrb", "resumeOrb", "stopOrbService", "cancelOrbSwap")
 	set("orbs", opWrite, opPolicy{Guard: guardOrb, Timeout: 90 * time.Second}, "startOrbService", "restartOrbService")
-	// M37 热换 / 回滚会重启服务、重开浏览器，回滚还会丢掉新 orb 上的改动
-	set("orbs", opConfirm, orb, "deleteOrb", "swapOrb", "rollbackOrbSwap")
+	set("orbs", opConfirm, orb, "deleteOrb")
+	// M37 热换 / 回滚会重启服务、重开浏览器，回滚还会丢掉新 orb 上的改动：确认卡正文写明后果
+	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves every thread on this orb (archived ones included) to a new orb of the requested type " +
+		"once their current turns end: services restart, in-memory process state is lost and the browser reopens. " +
+		"The previous orb is kept for a while so the swap can be rolled back."}, "swapOrb")
+	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
+		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")
 	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner")
 
