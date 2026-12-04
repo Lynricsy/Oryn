@@ -54,8 +54,11 @@ UPDATE orbs SET last_agent_activity_at = @ts WHERE id = @id;
 -- name: TouchOrbUserInteraction :exec
 UPDATE orbs SET last_user_interaction_at = @ts WHERE id = @id;
 
--- name: SetOrbVersions :exec
-UPDATE orbs SET orbd_version = @orbd_version, agent_version = @agent_version WHERE id = @id;
+-- Every hello rewrites the versions and whether the orbd lacks workspace-archive (an updated orbd clears the mark).
+-- name: SetOrbHello :exec
+UPDATE orbs SET orbd_version = @orbd_version, agent_version = @agent_version,
+                workspace_archive_unsupported = @workspace_archive_unsupported
+WHERE id = @id;
 
 -- name: MarkOrbDeleted :exec
 UPDATE orbs SET state = 'deleted', state_changed_at = @deleted_at, deleted_at = @deleted_at WHERE id = @id;

@@ -104,6 +104,18 @@ func (s *Service) HasFeature(orbID, feature string) bool {
 	return l != nil && l.helloSeen() && slices.Contains(l.hello.Features, feature)
 }
 
+// HelloFeatures 返回 orb 当前已 hello 的 link 声明的特性；没有已 hello 的 link 时 ok 为假（同一次读 link，不会把
+// 「还没连上」与「连上了但没声明」混为一谈）。
+func (s *Service) HelloFeatures(orbID string) (features []string, ok bool) {
+	s.mu.Lock()
+	l := s.links[orbID]
+	s.mu.Unlock()
+	if l == nil || !l.helloSeen() {
+		return nil, false
+	}
+	return l.hello.Features, true
+}
+
 // Kick 关闭 orb 的活动 link（越权或 orb 删除时）。
 func (s *Service) Kick(orbID, reason string) {
 	s.mu.Lock()
@@ -399,11 +411,16 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 		// S4：hello 的字段会落库并推给所有客户端，先按上限收紧（之后各处只用收紧后的值）
 		l.hello = sanitizeHello(h)
 		h = l.hello
-		close(l.helloCh)
+		// 版本与「orbd 不支持工作区归档」先落库再放行 hello：看得到 hello 的人（闲置回收的 waitUsable）同时看得到这次的记录。
+		// 每次 hello 都按声明重写，orbd 换成新版后的第一次 hello 即清除标记。
 		ov, av := h.OrbdVersion, h.AgentVersion
-		if err := s.st.Q.SetOrbVersions(ctx, db.SetOrbVersionsParams{OrbdVersion: &ov, AgentVersion: &av, ID: l.orbID}); err != nil {
+		if err := s.st.Q.SetOrbHello(ctx, db.SetOrbHelloParams{
+			OrbdVersion: &ov, AgentVersion: &av, ID: l.orbID,
+			WorkspaceArchiveUnsupported: !slices.Contains(h.Features, FeatureWorkspaceArchive),
+		}); err != nil {
 			slog.Warn("记录 orb 版本失败", "orb", l.orbID, "err", err)
 		}
+		close(l.helloCh)
 		slog.Info("orbd hello", "orb", l.orbID, "orbd", h.OrbdVersion, "agent", h.AgentVersion, "threads", len(h.Threads))
 		s.goBG(func() { s.onHello(l) })
 	case string(apigen.MethodMetricsSample):

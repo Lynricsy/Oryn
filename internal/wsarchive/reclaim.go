@@ -30,6 +30,10 @@ const (
 	CodeVerifyFailed = "verify_failed"
 	// CodeUserActivity：维护期内有人使用了这台 orb（命令、自动化投递、唤醒、新消息或 agent 活动），回收取消。
 	CodeUserActivity = "user_activity"
+	// CodeOrbdOutdated：维护唤醒后 orb 就绪了，但它的 orbd 的 hello 没有声明 workspace-archive（M39 之前镜像建的 orb）。
+	// 不等 WakeTimeout，立即失败；那次 hello 已在 orbs.workspace_archive_unsupported 记下，之后的回收扫描不再选它，
+	// 直到某次 hello 声明了该特性。
+	CodeOrbdOutdated = "orbd_outdated"
 )
 
 const (
@@ -47,7 +51,8 @@ type ReclaimOrbs interface {
 	Pause(ctx context.Context, orbID, mode string) error
 	// DeleteIf 在 check 于 orb 进入 deleting 的同一事务里返回 true 时删除 orb（删盘提交）。
 	DeleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error)
-	HasFeature(orbID, feature string) bool
+	// HelloFeatures 返回当前已 hello 的 link 声明的特性；没有已 hello 的 link 时 ok 为假。
+	HelloFeatures(orbID string) (features []string, ok bool)
 }
 
 // Probes 是删盘前验收用的沙箱（*sandboxes.Service 满足）。
@@ -356,7 +361,11 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		return
 	}
 	if err := s.waitUsable(jctx, orbID); err != nil {
-		fail(CodeExportFailed, fmt.Errorf("maintenance wake: %w", err))
+		code := CodeExportFailed
+		if errors.Is(err, orbs.ErrOrbdOutdated) {
+			code = CodeOrbdOutdated
+		}
+		fail(code, fmt.Errorf("maintenance wake: %w", err))
 		return
 	}
 	if _, err := s.Write(jctx, a.ID, threads); err != nil {
@@ -395,6 +404,7 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 }
 
 // waitUsable 等维护唤醒的 orb 就绪且 link 声明了工作区归档特性（至多 WakeTimeout）；进入 failed 或被删除即失败。
+// 就绪且已 hello 但没声明该特性（旧 orbd，再等也不会有）→ 立即返回 orbs.ErrOrbdOutdated。
 func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 	deadline := time.NewTimer(s.cfg.WakeTimeout)
 	defer deadline.Stop()
@@ -407,7 +417,10 @@ func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 		}
 		switch o.State {
 		case orbs.StateReady:
-			if s.ro.HasFeature(orbID, orbs.FeatureWorkspaceArchive) {
+			if features, ok := s.ro.HelloFeatures(orbID); ok {
+				if !slices.Contains(features, orbs.FeatureWorkspaceArchive) {
+					return fmt.Errorf("%w: orb %s said hello without %s", orbs.ErrOrbdOutdated, orbID, orbs.FeatureWorkspaceArchive)
+				}
 				return nil
 			}
 		case orbs.StateFailed, orbs.StateDeleting, orbs.StateDeleted:

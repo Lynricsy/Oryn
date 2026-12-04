@@ -670,8 +670,7 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
   - `quota_exceeded` / `no_sandbox` 的预检跳过只记在内存，不写归档行；`lastFailures` 的 `at` 对失败行取 `started_at`。
   - 恢复与跨 provider 热换都从不认领预热池（计划允许可信且无 Profile 时认领）。
   - 恢复失败的线程错误是 `ThreadError.code = agent_failed`、`reason` 以 `restore_failed:` 开头；`restore_failed` 不是独立的错误码。
-- 发现的代码 / 契约不一致（未改代码，文档按实际行为写）：
-  - 用 M39 之前镜像建的 orb 没有 `workspace-archive` 特性：回收每 24 小时维护唤醒它一次、等满 10 分钟后记 `export_failed`，不会自行停止（deploy.md 已写明，要彻底避免需重建这些 orb 或把 `reclaim_after` 设为 0）。
+- 核对时发现的 3 处代码 / 契约不一致（`threads_changed` 未入恢复失败码契约、验收沙箱出现在对外沙箱列表、旧 orbd 被反复维护唤醒）已修复，见下文「契约修正」两节与「旧 orbd 不再反复维护唤醒」。
 - 验收：`go test ./internal/coord/ -count=1`（userdocs 嵌入与 `skill://` 链接检查）通过；`make check-gen` 干净。
 
 ### 启动对账：重启时丢失的 deleted 事件
@@ -709,3 +708,15 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 测试 `internal/api/sandboxes_test.go` 的 `TestSandboxesHideRestoreCheck`：真实 `sandboxes.Service` + REST 路由，库里放一台 agent 沙箱与一台验收沙箱（同一 owner orb）。两种列表（省略 / 给出 `thread`）都只返回 agent 沙箱，响应用 kin-openapi 按内嵌规格的 `SandboxList` 校验（新增测试辅助 `validateSchema`，kin-openapi 由间接依赖转为直接依赖）；`DELETE` 验收沙箱回 404 `sandbox_not_found`，行仍是 `ready`；`CountLiveSandboxes` 仍计入它。
 - 变异证据：`List` 换回 `ListLiveSandboxes` → 失败于 `Error at "/sandboxes/1/ownerThreadId": string doesn't match the regular expression`；去掉 `Destroy` 的 `purpose` 判断 → 失败于 `expected: 404, actual: 204`。
 - 验收：`make gen` 后 `make check-gen` 干净、`make lint-spec` 通过；`go test ./internal/sandboxes/ ./internal/api/ ./internal/coord/ ./internal/store/... -count=1`、`env -u ORYN_THREAD_ID go test ./cmd/oryn/ -count=1`、`go vet ./...` 通过。
+### 旧 orbd 不再反复维护唤醒
+
+- 问题（S9 文档核对时发现）：M39 之前镜像建的 orb，orbd 的 hello 不带 `workspace-archive`（特性只在内存 link 上，库里没有）。闲置回收照样选它：维护唤醒（每次都跑 resume）→ `waitUsable` 等满 `WakeTimeout`（10 分钟）→ `export_failed` → 内存退避 24 小时（重启即清）后再来，永不停止；它也一直显示「即将释放」的提示条、计入用量行的 `reclaimable`。
+- orbd 能否不重建 orb 而更新：查 `providerrt`：Docker 的 orbd 在镜像里，Firecracker 在根盘（运行中的 VM 以硬链接持有自己的基础盘，`init=/usr/local/bin/orbd`），同 provider 热换从快照建新 orb（orbd 仍是旧的），跨 provider 热换要求来源 orbd 已支持导出；只有 process 驱动（`Process.OrbdBin`，宿主机上的二进制）换掉二进制后下次唤醒就是新 orbd。runner 的 orbd 由用户替换，但 runner 本就不在回收口径里。没有 orbd 自更新机制。所以标记的失效条件定为「之后任何一次 hello 声明了该特性」，不按时间或镜像版本推断。
+- 快速失败（`wsarchive/reclaim.go`）：`waitUsable` 在 orb `ready` 且已 hello 时看声明的特性，没有 `workspace-archive` 就立即返回 `orbs.ErrOrbdOutdated`，`reclaim` 记 `failed(orbd_outdated)`（`error = maintenance wake: …`，`lastFailures` 里可见，带归档 id），之后与其它失败一样 `Pause(stop)` + 内存退避。错误码沿用仓库已有的 `orbd_outdated`（「该 orb 的 orbd 版本过旧，不支持此功能」）。`ReclaimOrbs` 的 `HasFeature` 换成 `orbs.Service.HelloFeatures(orbID) ([]string, bool)`（新增）：一次读 link，区分「没有已 hello 的 link」（继续等）与「连上了但没声明」（失败），不会在两次读之间换 link 而误判。
+- 持久标记：迁移 0097 给 `orbs` 加 `workspace_archive_unsupported BOOLEAN NOT NULL DEFAULT 0`。`SetOrbVersions` 改为 `SetOrbHello`，每次 hello 同时写版本与 `!contains(features, workspace-archive)`，并挪到 `close(helloCh)` 之前（看得到 hello 的人同时看得到这次记录）。`ListReclaimCandidates` 与 `OrbReclaimAt` 都加 `workspace_archive_unsupported = 0`，于是不支持的 orb 不被唤醒、没有 `reclaimAt` / `reclaimNoticeAt`（前端不显示到期提示条）、不计入 `Usage.reclaimable`（它就是候选数）。升级后连上过的旧 orb 一次都不会被维护唤醒；升级前就已停机的（列 = 0）被维护唤醒一次，那次 hello 写入 1，同时快速失败。只靠 hello 一处写：wsarchive 不另写库。
+- 选布尔列而不是存整份 features：候选 SQL 只关心这一项，布尔列不用 `json_each`，语义（「最近一次 hello 没声明」）也直接；缺省 0 =「支持或还不知道」，不让升级前停机的 orb 被永久排除。
+- 契约与前端：openapi `WorkspaceArchiveFailure.errorCode` 列 `orbd_outdated`，`WorkspaceArchiveUsage.reclaimable` 与 `Orb.reclaimAt` 的描述补上这条排除（只改描述）；设置页 `ARCHIVE_FAIL_CODES` 与 `workspace.failure.orbd_outdated`（中英）。
+- 文档：deploy.md「工作区回收」把「等满 10 分钟、每 24 小时唤醒一次」改为新行为（新增「旧镜像建的 orb 不回收」），protocol.md 候选条件、「旧 orbd」、维护唤醒与失败码，features.md「不回收的 orb」，用户文档 lifecycle（「什么时候回收」「回收过程」）与 upgrade；删掉 S9 小节里这条「已知不一致」。
+- 测试：`internal/wsarchive` 的 `TestReclaimOrbdOutdated`（假 orbs 唤醒时模拟 hello 并按 `SetOrbHello` 落库：维护唤醒后远小于 `WakeTimeout`（测试里设 20s）即 `orbd_outdated`、orb 回到停机、没建验收沙箱、`lastFailures` 带归档 id、`reclaimable = 0`；退避过后不再选它、唤醒仍只有一次、`ReclaimAt` / `ApplyReclaim` 无值、没有新归档行；之后一次 hello 声明特性 → 重新有回收时刻、`reclaimable = 1`、照常回收到 `deleting`）、`TestReclaimOrbdOutdatedKnown`（hello 时已记下不支持的 orb 到期后从未被唤醒、不写归档）；`internal/orbs` 的 `TestHelloRecordsWorkspaceArchive`（真实 link：旧 hello 写 1、停机后仍在、换新 orbd 后唤醒的 hello 清为 0；`HelloFeatures` 对无 link 返回 `ok = false`）；`internal/store` 的 `TestOrbWorkspaceArchiveMigration`（0097 up / down / up 带数据往返、已有行默认 0、`SetOrbHello` 置位后候选与 `OrbReclaimAt` 都排除、清零后恢复）。
+- 变异证据：`waitUsable` 改回「只在有特性时返回」→ `TestReclaimOrbdOutdated` 失败（等满 20s、`export_failed`）；`ListReclaimCandidates` 去掉 `workspace_archive_unsupported = 0` → `TestReclaimOrbdOutdated`（退避后再次唤醒、多一行归档、`reclaimable = 1`）、`TestReclaimOrbdOutdatedKnown`、`TestOrbWorkspaceArchiveMigration` 失败；`OrbReclaimAt` 去掉该条件 → 两个 wsarchive 测试的 `ReclaimAt` / `reclaimAt` 断言失败。
+- 验收：`go test ./internal/wsarchive/ ./internal/orbs/ ./internal/store/... ./internal/api/ ./internal/threads/ -count=1`、`go vet ./...`、`make check-gen`、`make lint-spec`、`cd web && bun run check` 通过。
