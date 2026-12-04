@@ -60,6 +60,31 @@ func TestSubscribeTail(t *testing.T) {
 	assert.EqualValues(t, 1, b.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
 }
 
+// 续传缺口按条数而不是 seq 跨度判定：seq 有删除留下的空洞时，跨度超过 tail 但条数不超过的续传照常增量补发。
+func TestSubscribeTailSparseResume(t *testing.T) {
+	e := newEnv(t)
+	const id = "T-tail-sparse"
+	e.seedThread(id, 999) // seq 1–1000
+	_, err := e.st.DB.Exec(`DELETE FROM entries WHERE thread_id = ? AND seq = 900`, id)
+	require.NoError(t, err)
+
+	// 899 之后是 901–1000，恰好 100 条：增量续传
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 899, "tail": 100})
+	aSnap := a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.False(t, aSnap.FullReplay)
+	assert.Zero(t, aSnap.WindowStart)
+	assert.EqualValues(t, 901, a.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+
+	// 898 之后是 899、901–1000，共 101 条：改为尾窗补发
+	b := e.dial("dev_b")
+	b.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 898, "tail": 100})
+	bSnap := b.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.True(t, bSnap.FullReplay)
+	assert.EqualValues(t, 900, bSnap.WindowStart)
+	assert.EqualValues(t, 901, b.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+}
+
 // 开窗时快照带上窗口之前活动分支上的来源轨迹条目：废弃分支上的记录、非来源的 custom 条目与窗口内的条目都不在其中。
 func TestSubscribeTailWindowTrail(t *testing.T) {
 	e := newEnv(t)

@@ -578,27 +578,33 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		if (clientRev != nil && *clientRev != s.TranscriptRev) || (clientRev == nil && afterSeq > 0 && s.TranscriptRev > 0) {
 			s.FullReplay, after = true, 0
 		}
-		if tail > 0 && (after == 0 || s.LastSeq-after > int64(tail)) {
-			// seq 严格递增：缺口的 seq 跨度不超过 tail 时条目必不足 tail 条，不必查库
+		if tail > 0 && after > 0 && s.LastSeq-after > int64(tail) {
+			// seq 递增但可能因删除留下空洞：跨度不超过 tail 时条目必不足 tail 条，不必查库；否则看最新第 tail+1 条
+			// 是否落在游标之后（其 seq = TailStart(tail+1)+1；不足 tail+1 条时 TailStart 为 0，必不触发）
+			start, err := h.svc.TailStart(c.ctx, threadID, tail+1)
+			if err != nil {
+				tailErr = err
+				return
+			}
+			if start >= after {
+				s.FullReplay, after = true, 0
+			}
+		}
+		if tail > 0 && after == 0 {
 			start, err := h.svc.TailStart(c.ctx, threadID, tail)
 			if err != nil {
 				tailErr = err
 				return
 			}
-			if after > 0 && start > after {
-				s.FullReplay, after = true, 0
-			}
-			if after == 0 {
-				s.WindowStart, after = start, start
-				if start > 0 {
-					// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
-					trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
-					if err != nil {
-						tailErr = err
-						return
-					}
-					s.WindowTrail = trail
+			s.WindowStart, after = start, start
+			if start > 0 {
+				// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
+				trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
+				if err != nil {
+					tailErr = err
+					return
 				}
+				s.WindowTrail = trail
 			}
 		}
 		snap = s
