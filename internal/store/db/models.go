@@ -4,6 +4,46 @@
 
 package db
 
+type AccessToken struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	TokenHash     string `json:"tokenHash"`
+	Hint          string `json:"hint"`
+	Scopes        string `json:"scopes"`
+	ProjectScoped bool   `json:"projectScoped"`
+	CreatedAt     int64  `json:"createdAt"`
+	ExpiresAt     *int64 `json:"expiresAt"`
+	LastUsedAt    *int64 `json:"lastUsedAt"`
+	LastDeniedAt  *int64 `json:"lastDeniedAt"`
+	RevokedAt     *int64 `json:"revokedAt"`
+}
+
+type AccessTokenAudit struct {
+	ID        int64   `json:"id"`
+	At        int64   `json:"at"`
+	TokenID   string  `json:"tokenId"`
+	TokenName string  `json:"tokenName"`
+	Action    string  `json:"action"`
+	ThreadID  *string `json:"threadId"`
+	ProjectID *string `json:"projectId"`
+	Ip        string  `json:"ip"`
+	Status    int64   `json:"status"`
+	Code      *string `json:"code"`
+	Detail    string  `json:"detail"`
+	Ok        bool    `json:"ok"`
+}
+
+type AccessTokenProject struct {
+	TokenID   string `json:"tokenId"`
+	ProjectID string `json:"projectId"`
+}
+
+type AccessTokenThread struct {
+	ThreadID  string `json:"threadId"`
+	TokenID   string `json:"tokenId"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type AgentAvatar struct {
 	Name        string  `json:"name"`
 	AvatarIcon  *string `json:"avatarIcon"`
@@ -1512,6 +1552,7 @@ type Thread struct {
 	AppendSystemPrompt *string `json:"appendSystemPrompt"`
 	AllowedTools       *string `json:"allowedTools"`
 	ToolGroups         *string `json:"toolGroups"`
+	Untrusted          bool    `json:"untrusted"`
 }
 
 type ThreadBrowserRelayBinding struct {

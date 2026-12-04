@@ -502,3 +502,12 @@ access_tokens:
 - 不改设备令牌 `odt_` 的权限模型。
 - 不在线程列表里标注「由访问令牌创建」；来源只体现在转录头行与审计里。
 - 不改 orbd，不新增端口。
+
+## 实施记录
+
+### S1 迁移、查询与配置
+
+- 迁移 `0093_access_tokens.sql` 与计划第 1 节逐字一致；`threads.untrusted` 经 `CreateThread` 的 `@untrusted` 写入（`db.CreateThreadParams.Untrusted bool`）。threads 包的调用方都是带字段名的结构体字面量，零值即 `false`，没有改动。
+- `access_tokens.sql` 里的时间参数一律 `CAST(@x AS INTEGER)`，生成的参数是 `int64` 而不是 `*int64`（`expires_at` 等列可空，sqlc 默认推成指针）；文件只用 ASCII（sqlc 的 sqlite 引擎按字节偏移改写命名参数，注释里的多字节字符会让改写错位）。
+- 迁移往返测试 `internal/store/access_tokens_migration_test.go`；`store_test.go` 的表清单补上四张新表。
+- `config.AccessTokens{Rate{Burst, PerMinute}, ThreadsPerHour}`，默认 `60 / 60 / 20`，校验进 `Validate`；`orynd-yaml.md` 新增 `access_tokens` 一节。`docs/deploy.md` 不在本步范围，未改。
