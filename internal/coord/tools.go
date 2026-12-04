@@ -35,7 +35,7 @@ func (c toolCtx) inSpace() bool { return c.space != nil }
 func (s *Service) HostToolCall(ctx context.Context, c threads.HostToolCall) threads.HostToolResult {
 	tc := toolCtx{HostToolCall: c}
 	// M26：研究员对话的工具表随运行变化，放行以控制面记下的当前管线为准（表外一律 unknown_tool）；受限的主线只放行
-	// 只读工具与 stay_silent
+	// 只读工具与 tell_owner
 	if c.Research != "" {
 		if err := s.researcherToolGate(c); err != nil {
 			return failResult(err)
@@ -120,9 +120,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolUpdateNotes:
 		// M19 3.2：主线专属（toolUpdateNotes 自己核对是主线）
 		v, err = s.toolUpdateNotes(ctx, tc)
-	case ToolStaySilent:
-		// M19 3.3：主线专属（toolStaySilent 自己核对是主线）
-		v, err = s.toolStaySilent(ctx, tc)
+	case ToolTellOwner:
+		// M37：主线专属（toolTellOwner 自己核对是主线）
+		return s.toolTellOwner(ctx, tc)
 	case ToolUpdateProfile, ToolSetEffort, ToolWriteSkill:
 		// M37：自管理工具（只给全局助手，botTool 自己核对）
 		v, err = s.botTool(ctx, tc)

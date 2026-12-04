@@ -114,7 +114,7 @@ func TestMainInitFramesAndTools(t *testing.T) {
 	for _, defs := range [][]apigen.OmpFrame{op.Tools, ToolDefs(ToolSet{InSpace: true})} {
 		for _, d := range defs {
 			assert.NotEqual(t, ToolUpdateNotes, d["name"])
-			assert.NotEqual(t, ToolStaySilent, d["name"])
+			assert.NotEqual(t, ToolTellOwner, d["name"])
 		}
 	}
 	// 普通助手对话调用 update_main_notes 回 unknown_tool
@@ -174,7 +174,7 @@ func TestMainBrief(t *testing.T) {
 	add("assistant", "CI 挂在 lint")
 	// 回合 2：自动来料，助手沉默（整回合不取）
 	add("user", "[Oryn automation results · automatic] 1 result(s).\n{}")
-	add("assistant", []any{map[string]any{"type": "text", "text": "不值得说"}, map[string]any{"type": "toolCall", "id": "c2", "name": ToolStaySilent, "arguments": map[string]any{"reason": "routine"}}})
+	add("assistant", []any{map[string]any{"type": "text", "text": "不值得说"}, map[string]any{"type": "toolCall", "id": "c2", "name": legacyStaySilent, "arguments": map[string]any{"reason": "routine"}}})
 	// 回合 3：自动来料，助手说出口（来料本身不取）
 	add("user", "[Oryn automation results · automatic] 1 result(s).\n{}")
 	add("assistant", "夜间构建失败了")

@@ -142,6 +142,8 @@ type Service struct {
 	todos Todos
 	// bots 是 M37 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
 	bots *bots.Service
+	// mainPush 推送一条主线消息（M37 D3，SetMainPush 设置）；nil = 不推送。
+	mainPush func(ctx context.Context, threadID, text string)
 	// restrict 是主线受限一段的状态（M26，mu 保护）。
 	restrict mainRestrict
 	// views 是全局助手视图的在途阻塞作答（M33，views.go）。

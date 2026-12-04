@@ -154,6 +154,9 @@ type fakeCoord struct {
 	// timeouts 是 HostToolTimeout 按工具名的返回值（缺省 0）；deadlines 非 nil 时收到每次调用 ctx 的截止时间。
 	timeouts  map[string]time.Duration
 	deadlines chan time.Time
+	// serial 是 SerialHostTool 返回真的工具名；hold 非 nil 时每次调用在报到之后等它关闭再返回。
+	serial map[string]bool
+	hold   chan struct{}
 }
 
 type uiAnswer struct {
@@ -179,10 +182,15 @@ func (c *fakeCoord) HostToolCall(ctx context.Context, call HostToolCall) HostToo
 		close(c.done)
 		return HostToolResult{Text: "late"}
 	}
+	if c.hold != nil {
+		<-c.hold
+	}
 	return c.res
 }
 
 func (c *fakeCoord) HostToolTimeout(name string) time.Duration { return c.timeouts[name] }
+
+func (c *fakeCoord) SerialHostTool(name string) bool { return c.serial[name] }
 
 func (c *fakeCoord) UIAnswered(_ context.Context, threadID, id string, frame json.RawMessage) {
 	if c.answers != nil {
@@ -333,6 +341,48 @@ func TestHostToolCallDispatch(t *testing.T) {
 	<-coord.done
 	f.s.Close() // 等后台的工具调用返回
 	assert.Empty(t, sent(a), "取消的调用不写回结果")
+}
+
+// M37：SerialHostTool 的工具在本线程内按到达顺序一个接一个执行；其它工具不排队。
+func TestSerialHostToolsRunInArrivalOrder(t *testing.T) {
+	f := newFixture(t, Config{})
+	coord := newFakeCoord()
+	coord.serial = map[string]bool{"say": true}
+	coord.hold = make(chan struct{})
+	f.s.SetCoordinator(coord)
+	th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+
+	for _, id := range []string{"h-1", "h-2", "h-3"} {
+		f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"host_tool_call","id":"`+id+`","toolCallId":"tc","toolName":"say","arguments":{}}`))
+	}
+	f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"host_tool_call","id":"h-x","toolCallId":"tc","toolName":"list_threads","arguments":{}}`))
+	got := map[string]bool{}
+	for range 2 {
+		select {
+		case c := <-coord.calls:
+			got[c.CallID] = true
+		case <-time.After(5 * time.Second):
+			t.Fatal("没有收到调用")
+		}
+	}
+	assert.Equal(t, map[string]bool{"h-1": true, "h-x": true}, got, "第一个串行调用与非串行调用同时进行，后面的串行调用在等")
+	select {
+	case c := <-coord.calls:
+		t.Fatalf("前一个串行调用没结束，%s 不该开始", c.CallID)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(coord.hold)
+	for _, want := range []string{"h-2", "h-3"} {
+		select {
+		case c := <-coord.calls:
+			assert.Equal(t, want, c.CallID)
+		case <-time.After(5 * time.Second):
+			t.Fatal("没有收到调用")
+		}
+	}
+	f.s.Close()
 }
 
 // SetHostTools：给在跑的 agent 下发 set_host_tools，等到应答才返回；失败应答回错误；没有在跑的 agent 时不发、返回 nil；

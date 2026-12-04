@@ -11056,7 +11056,7 @@ export interface components {
          *     `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
          *     `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
          *     安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
-         *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线用 `stay_silent`）。
+         *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M37）。
          */
         ScheduleInput: {
             mode?: components["schemas"]["ScheduleMode"];

@@ -44,7 +44,7 @@ var intentFreeTools = map[string]string{
 	computerToolPrefix + "read": "read", computerToolPrefix + "grep": "read", computerToolPrefix + "glob": "read",
 	computerToolPrefix + "find": "read", computerToolPrefix + "ast_grep": "read", computerToolPrefix + "lsp": "read",
 	computerToolPrefix + "wait": "read",
-	ToolStaySilent:              "no effect", ToolLoadTools: "tool table only",
+	ToolTellOwner:               "idempotent per tool call (main_messages)", ToolLoadTools: "tool table only",
 	ToolOryn:     "native ops recorded by name, REST writes in apiOp",
 	ToolRenderUI: "recorded in toolView only while awaiting an answer", ToolRenderHTML: "recorded in toolView only while awaiting an answer",
 }

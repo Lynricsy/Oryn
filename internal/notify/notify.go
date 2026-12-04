@@ -346,7 +346,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	case ev.State == threads.StateIdle && (ev.Prev == threads.StateWorking || ev.Prev == threads.StateAwaitingInput) && !ev.Focused:
 		s.cancelLocked(ev.ThreadID, errk)
 		if ev.Quiet {
-			// 助手在主线的自动化回合里选择沉默（stay_silent）：不发完成通知
+			// 不算有话要说：工作线程的自动化回合以 [SILENT] 收尾，或主线（M37：它的每条消息在写入时单独推送）
 			s.cancelLocked(ev.ThreadID, done)
 			return
 		}

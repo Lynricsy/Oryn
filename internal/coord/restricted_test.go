@@ -151,7 +151,7 @@ func TestRestrictedRejectsWriteTools(t *testing.T) {
 	errText(t, call(ToolOryn), CodeNotAvailable)
 	assert.False(t, call(ToolListThreads).IsError)
 
-	// 受限的 Profile：只读工具加 stay_silent，不联网、没有 MCP 凭据
+	// 受限的 Profile：只读工具加 tell_owner，不联网、没有 MCP 凭据
 	e.c.mu.Lock()
 	e.c.restrict.want = true
 	e.c.mu.Unlock()
@@ -163,7 +163,7 @@ func TestRestrictedRejectsWriteTools(t *testing.T) {
 	for _, n := range toolNames(prof.Tools) {
 		assert.True(t, restrictedMainTools[n], n)
 	}
-	assert.Contains(t, toolNames(prof.Tools), ToolStaySilent)
+	assert.Contains(t, toolNames(prof.Tools), ToolTellOwner)
 	assert.Contains(t, prof.SystemPrompt, "## Limited turn")
 	assert.Contains(t, prof.SystemPrompt, "Web access is turned off")
 }

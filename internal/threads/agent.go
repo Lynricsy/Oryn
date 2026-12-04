@@ -1146,7 +1146,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 	}
 	if messageCommands[h.Type] {
-		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 stay_silent 失效
+		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 [SILENT] 失效
 		if t.segMsgs {
 			t.autoOnly = t.autoOnly && auto
 		} else {

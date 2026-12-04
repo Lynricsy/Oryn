@@ -1,6 +1,9 @@
 package coord
 
 import (
+	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,34 +45,60 @@ func TestPromisesLater(t *testing.T) {
 	}
 }
 
-// M36 S6：主线回复「稍后告诉你」却没有任何东西会叫醒它 → 追问一次；同一回合链不重复；追问开启的回合不核查、不计数；
-// 有回报登记、有提醒、本回合链派过线程时不追问。
-func TestPromiseCheck(t *testing.T) {
+// tellCall 是主线一条 tell_owner 调用的 assistant 内容。
+func tellCall(id, text string) []any {
+	return []any{map[string]any{"type": "toolCall", "id": id, "name": ToolTellOwner, "arguments": map[string]any{"text": text}}}
+}
+
+// M37 + M36 S6：主线回合结束后的核查。主人回合以纯文本结束 → 以最后的文本兜底送达一次；自动回合以纯文本结束 → 沉默；
+// 说出口的最后一条消息承诺「稍后告诉你」却没有东西会叫醒它 → 追问一次（同一回合链不重复；追问开启的回合不核查、不计数；
+// 有回报登记、本回合链派过线程时不追问）；主人回合里说过话又干了活没汇报 → 收尾提醒一次。
+func TestMainTurnCheck(t *testing.T) {
 	e := newEnv(t, true)
 	main, err := e.c.EnsureMain(e.ctx)
 	require.NoError(t, err)
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
 	require.NoError(t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE bots SET speech_since = 0`)
+	require.NoError(t, err)
 	sink := &captureDeliver{}
 	e.c.autoDeliver = sink.deliver
+	var pushed []string
+	e.c.SetMainPush(func(_ context.Context, _, text string) { pushed = append(pushed, text) })
 
 	ts := e.c.nowMs()
-	leaf := ""
-	say := func(role, text string) {
+	n := 0
+	say := func(role string, content any) {
+		n++
 		ts++
-		leaf = e.entry(main.ID, leaf, role, text, "stop", "", ts)
+		addMainMsg(t, e, main.ID, n, ts, role, content)
+		require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: new(fmt.Sprintf("m%03d", n)), ID: main.ID}))
 	}
+	messages := func() []db.MainMessage {
+		rows, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+		require.NoError(t, err)
+		return rows
+	}
+
+	// 主人回合以纯文本结束：兜底送达（锚点 = 那条 assistant 条目），再按它做承诺核查
 	say("user", "查下服务器为什么慢")
 	say("assistant", "我查一下，稍后告诉你。")
-	e.c.checkPromise(e.ctx, main.ID)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	msgs := messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "fallback", msgs[0].Source)
+	assert.Equal(t, "m002", deref(msgs[0].AnchorEntryID))
+	assert.Equal(t, "m001", deref(msgs[0].TurnKey))
+	assert.Equal(t, []string{"我查一下，稍后告诉你。"}, pushed)
 	got := sink.to(main.ID)
 	require.Len(t, got, 1)
 	assert.Equal(t, selfCheckText, got[0].Text)
-	assert.True(t, len(got[0].Tag) > 4 && got[0].Tag[:4] == "chk_", got[0].Tag)
-	e.c.checkPromise(e.ctx, main.ID)
+	assert.True(t, strings.HasPrefix(got[0].Tag, "chk_"), got[0].Tag)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, messages(), 1, "同一回合链至多兜底一次")
 	assert.Len(t, sink.to(main.ID), 1, "同一回合链至多追问一次")
 
-	// 追问开启的回合：结束时不计入一段的回合数，回复里再承诺也不追问
+	// 追问开启的回合：结束时不计入一段的回合数，也不核查
 	e.c.mu.Lock()
 	turns := e.c.mainEp.turns
 	e.c.mu.Unlock()
@@ -81,15 +110,27 @@ func TestPromiseCheck(t *testing.T) {
 	e.c.mu.Unlock()
 	say("user", selfCheckText)
 	say("assistant", "还在等结果，稍后告诉你。")
-	e.c.checkPromise(e.ctx, main.ID)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, messages(), 1, "系统通知开启的回合不兜底")
 	assert.Len(t, sink.to(main.ID), 1, "系统通知开启的回合不核查")
 
-	// 新的主人消息：有回报登记指向主线 → 不追问
+	// 自动回合以纯文本结束：沉默（D1）
+	say("user", "[Oryn automation results · automatic] 1 result(s).\n{}")
+	say("assistant", "例行结果，不用打扰主人。")
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, messages(), 1)
+	assert.Len(t, sink.to(main.ID), 1)
+
+	// 主人回合用 tell_owner 承诺，有回报登记指向主线 → 不追问；没有兜底（已经说过）
 	say("user", "顺便看看磁盘")
-	say("assistant", "好的，完成后通知你。")
+	say("assistant", tellCall("t1", "好的，完成后通知你。"))
+	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "好的，完成后通知你。", Source: mainMsgTool, ToolCallID: new("t1")})
+	require.NoError(t, err)
+	say("assistant", "（幕后：派个线程）")
 	w := e.work("disk")
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w.ID, ReportTo: main.ID, RequestedAt: ts, Gen: "rep_disk"}))
-	e.c.checkPromise(e.ctx, main.ID)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, messages(), 2, "说过话的回合不兜底")
 	assert.Len(t, sink.to(main.ID), 1, "有线程会回报")
 	_, err = e.st.Q.DeleteThreadReportGen(e.ctx, db.DeleteThreadReportGenParams{ThreadID: w.ID, Gen: "rep_disk"})
 	require.NoError(t, err)
@@ -98,20 +139,38 @@ func TestPromiseCheck(t *testing.T) {
 	_, err = e.st.Q.InsertHostToolIntent(e.ctx, db.InsertHostToolIntentParams{ID: "hti_p", ThreadID: main.ID, CallKey: "hti_p",
 		ToolName: ToolCreateThread, Class: intentVerify, BootID: e.c.bootID, StartedAt: ts})
 	require.NoError(t, err)
-	e.c.checkPromise(e.ctx, main.ID)
+	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 1, "本回合链派过线程")
 
-	// 下一条主人消息、没有任何后台工作 → 追问
+	// 主人回合：说过话之后又调用了别的工具、最后没再说 → 收尾提醒（D2）
 	say("user", "再看下内存")
-	say("assistant", "I'll get back to you shortly.")
-	e.c.checkPromise(e.ctx, main.ID)
-	assert.Len(t, sink.to(main.ID), 2)
+	say("assistant", tellCall("t2", "开始看内存"))
+	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "开始看内存", Source: mainMsgTool, ToolCallID: new("t2")})
+	require.NoError(t, err)
+	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c9", "name": ToolReadThread, "arguments": map[string]any{}}})
+	say("assistant", "内存正常。")
+	e.c.checkMainTurn(e.ctx, main.ID)
+	got = sink.to(main.ID)
+	require.Len(t, got, 2)
+	assert.Equal(t, closeOutText, got[1].Text)
+	assert.Len(t, messages(), 3, "说过话的回合不兜底")
+
+	// 最后一条说出口的消息承诺稍后汇报、没有后台工作 → 追问
+	say("user", "还有 CPU")
+	say("assistant", tellCall("t3", "I'll get back to you shortly."))
+	_, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "I'll get back to you shortly.", Source: mainMsgTool, ToolCallID: new("t3")})
+	require.NoError(t, err)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	got = sink.to(main.ID)
+	require.Len(t, got, 3)
+	assert.Equal(t, selfCheckText, got[2].Text)
 
 	// 主线又在工作：不核查（它结束时再核查）
-	say("user", "还有 CPU")
+	say("user", "还有网络")
 	say("assistant", "Let me check.")
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'working' WHERE id = ?`, main.ID)
 	require.NoError(t, err)
-	e.c.checkPromise(e.ctx, main.ID)
-	assert.Len(t, sink.to(main.ID), 2)
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, sink.to(main.ID), 3)
+	assert.Len(t, messages(), 4, "working 时不兜底")
 }

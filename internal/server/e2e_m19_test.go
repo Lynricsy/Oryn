@@ -154,7 +154,8 @@ func TestE2EM19Confirm(t *testing.T) {
 }
 
 // 主线：开着 handToAssistant 的定时（new_thread）运行结束 → 15 秒合并窗口（假时钟）到点后主线收到
-// `[Oryn automation results · automatic]`，该运行线程没有 done 通知；主线里自动回合调用 stay_silent 后不置未读、不推送。
+// `[Oryn automation results · automatic]`，该运行线程没有 done 通知。M37：主线只经 tell_owner 说话——自动回合以纯文本
+// 结束是沉默（不置未读、不推送）；tell_owner 置未读并推送这条消息；主人回合以纯文本结束 → 兜底送达一次。
 func TestE2EM19Main(t *testing.T) {
 	useM19Notify(t)
 	clk := useSchedClock(t)
@@ -190,31 +191,36 @@ func TestE2EM19Main(t *testing.T) {
 	s.waitEntry(mainID, "[Oryn automation results · automatic] 1 result(s).", 60*time.Second)
 	assert.True(t, entriesContain(t, s, mainID, runThread), "自动消息带该运行的线程 id")
 	s.settledReply(mainID)
-	assert.True(t, s.threadRow(mainID).Unread, "说出口的自动回合照常置未读")
-	// 主线回合的 done 通知（晚于运行线程结束）到了，说明运行线程的 done 定时器早已到期：它不该有通知
-	s.waitNotification(30*time.Second, func(n apigen.Notification) bool {
-		return n.Kind == "done" && n.ThreadID != nil && *n.ThreadID == mainID
-	})
+	time.Sleep(500 * time.Millisecond) // done 去抖 50ms：足够让本不该发的通知发出来
+	assert.False(t, s.threadRow(mainID).Unread, "自动回合以纯文本结束是沉默（D1）")
+	assert.Zero(t, s.countNotifications(mainID, "done"), "沉默的回合不推送")
 	assert.Zero(t, s.countNotifications(runThread, "done"), "交给助手的运行不推送完成通知")
 	assert.True(t, s.threadRow(runThread).Unread, "运行线程照常标未读")
 
-	// stay_silent：主线上的提醒（线程内定时，自动化身份）让助手沉默
-	s.rest("PATCH", "/api/v1/threads/"+mainID, map[string]any{"unread": false}, nil, 200)
-	require.False(t, s.threadRow(mainID).Unread)
-	doneBefore := s.countNotifications(mainID, "done")
-	var quiet apigen.Schedule
+	// tell_owner：主线上的提醒（线程内定时，自动化身份）让助手说一句——置未读、推送的正文就是这条消息
+	var say apigen.Schedule
 	s.rest("POST", "/api/v1/schedules", map[string]any{
-		"mode": "thread", "threadId": mainID, "name": "quiet check", "kind": "every", "every": "1h",
-		"prompt": `hosttool stay_silent {"reason":"nothing new"}`,
-	}, &quiet, 201)
-	s.rest("POST", "/api/v1/schedules/"+quiet.ID+"/run", nil, &run, 200)
-	s.waitRun(quiet.ID, 1, "completed")
+		"mode": "thread", "threadId": mainID, "name": "nightly", "kind": "every", "every": "1h",
+		"prompt": `hosttool tell_owner {"text":"夜间构建失败了"}`,
+	}, &say, 201)
+	s.rest("POST", "/api/v1/schedules/"+say.ID+"/run", nil, &run, 200)
+	s.waitRun(say.ID, 1, "completed")
 	reply := s.settledReply(mainID)
-	require.True(t, strings.HasPrefix(reply, "host:stay_silent:ok:"), reply)
-	assert.Contains(t, reply, `"ok":true`)
-	time.Sleep(500 * time.Millisecond) // done 去抖 50ms：足够让本不该发的通知发出来
-	assert.False(t, s.threadRow(mainID).Unread, "沉默的回合不置未读")
-	assert.Equal(t, doneBefore, s.countNotifications(mainID, "done"), "沉默的回合不推送")
+	require.True(t, strings.HasPrefix(reply, "host:tell_owner:ok:"), reply)
+	assert.True(t, s.threadRow(mainID).Unread, "说了话才置未读")
+	n := s.waitNotification(30*time.Second, func(n apigen.Notification) bool {
+		return n.Kind == "done" && n.ThreadID != nil && *n.ThreadID == mainID
+	})
+	assert.Equal(t, "夜间构建失败了", n.Body)
+	assert.Equal(t, 1, s.countNotifications(mainID, "done"), "回合结束不另发完成通知")
+
+	// 主人亲发、以纯文本结束：回合结束后以最后的文本兜底送达一次
+	s.prompt(mainID, "hi")
+	require.Eventually(t, func() bool {
+		msgs, err := s.srv.Store.Q.ListMainMessagesSince(ctx, db.ListMainMessagesSinceParams{ThreadID: mainID})
+		require.NoError(t, err)
+		return len(msgs) == 2 && msgs[1].Source == "fallback" && msgs[1].AnchorEntryID != nil
+	}, 30*time.Second, 100*time.Millisecond, "主人回合的纯文本兜底送达")
 }
 
 // startM19Runner 建 Runner 并以 `orbd run --runner` 起它（ORYN_AGENT_BIN = fakeomp），等它上线；返回 Runner 的

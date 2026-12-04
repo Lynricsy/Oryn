@@ -194,7 +194,7 @@ type agentEndFrame struct {
 }
 
 // onAgentEndLocked 处理 agent_end（规则 4）：有跟踪中的投递，或这段活动全是自动化投递的工作线程时解析。
-// 后者的回合以 [SILENT] 收尾时把这段活动标为沉默（同主线的 stay_silent），随后的 recompute 不置未读、不发完成通知。
+// 后者的回合以 [SILENT] 收尾时把这段活动标为沉默，随后的 recompute 不置未读、不发完成通知。
 // 调用方持有 t.mu。
 func (s *Service) onAgentEndLocked(t *thread, line []byte) {
 	silenceable := t.kind == KindWork && t.autoOnly

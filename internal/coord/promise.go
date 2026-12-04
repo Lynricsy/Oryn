@@ -2,21 +2,17 @@ package coord
 
 import (
 	"context"
-	"log/slog"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
-	"github.com/Lynricsy/Oryn/internal/threads"
-	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// 承诺核查（M36 S6，D2 只做主线）：主线一回合结束时，最后一条回复承诺了「稍后告诉你」，却没有任何东西会叫醒它——
-// 没有线程回报到主线、没有线程内定时（提醒）、本回合链也没有派线程 / 发消息 / 设定时——就追问一次。同一条触发消息
-// （主人消息或自动来料）引起的回合链至多追问一次；由追问、恢复提示或看门狗开启的回合不核查，也不计入主线一段的回合数。
+// 承诺核查（M36 S6，D2 只做主线）：主线一回合结束时，说出口的最后一条消息（M37 起是 tell_owner 或送达兜底，见 tell.go）
+// 承诺了「稍后告诉你」，却没有任何东西会叫醒它——没有线程回报到主线、没有线程内定时（提醒）、本回合链也没有派线程 /
+// 发消息 / 设定时——就追问一次。同一条触发消息（主人消息或自动来料）引起的回合链至多追问一次；由追问、恢复提示或看门狗
+// 开启的回合不核查，也不计入主线一段的回合数。
 
 // selfCheckText 是追问的正文。
 const selfCheckText = "[Oryn self-check · automatic] Your last message promised a later update, but nothing will wake you up: " +
@@ -26,7 +22,7 @@ const selfCheckText = "[Oryn self-check · automatic] Your last message promised
 // 系统通知的首行开头：以它们开头的消息开启的回合不核查。
 var systemNoticeHeads = []string{"[Oryn self-check · automatic]", "[Oryn recovery · automatic]", "[Oryn watchdog · automatic]"}
 
-// promiseCheckDelay 是主线回到 idle 之后等转录入库的时间（变量：测试可调）。
+// promiseCheckDelay 是主线回到 idle 之后等转录入库、再做回合核查的时间（变量：测试可调）。
 var promiseCheckDelay = 3 * time.Second
 
 // promiseOpeners 是本回合链里会让结果自己回来的宿主工具。
@@ -57,73 +53,10 @@ func promisesLater(text string) bool {
 	return false
 }
 
-// schedulePromiseCheck 在主线 working→idle（持 s.mu）时排一次承诺核查。用自己的定时器，不经 cfg.AfterFunc：那是主线
-// 静止定时器的注入点，测试按它的顺序触发。
-func (s *Service) schedulePromiseCheck(mainID string) {
-	time.AfterFunc(promiseCheckDelay, func() { s.checkPromise(context.Background(), mainID) })
-}
-
-// checkPromise 核查主线最后一回合的承诺，需要时追问一次。
-func (s *Service) checkPromise(ctx context.Context, mainID string) {
-	t, err := s.st.Q.GetThread(ctx, mainID)
-	if err != nil || t.State != threads.StateIdle || t.ArchivedAt != nil {
-		return // 又开始了新回合（它结束时再核查），或主线不在
-	}
-	branch, err := s.activeBranch(ctx, t)
-	if err != nil {
-		slog.Warn("coord: 承诺核查读取主线失败", "thread", mainID, "err", err)
-		return
-	}
-	key, since, reply := lastTurnChain(branch)
-	if key == "" || reply == "" || !promisesLater(reply) {
-		return
-	}
-	s.mu.Lock()
-	done := s.promiseKey == key
-	s.mu.Unlock()
-	if done || s.willWake(ctx, mainID, since) {
-		return
-	}
-	s.mu.Lock()
-	if s.promiseKey == key {
-		s.mu.Unlock()
-		return
-	}
-	s.promiseKey = key
-	s.mu.Unlock()
-	s.markMainAutoTurn(mainID)
-	if _, err := s.autoDeliverFn(ctx, mainID, threads.AutoMessage{Text: selfCheckText, Tag: ids.New("chk")}, nil); err != nil {
-		slog.Warn("coord: 投递承诺追问失败", "thread", mainID, "err", err)
-		s.clearMainAutoTurn()
-	}
-}
-
-// lastTurnChain 从活动分支取最后一个回合链：key 是开启它的那条 user 消息的条目 id，since 是它的时间，reply 是其后最后一条
-// 有文本的 assistant 回复。链由系统通知（追问、恢复、看门狗）开启时 key 为空：不核查。
-func lastTurnChain(branch []transcript.Entry) (key string, since int64, reply string) {
-	for i := len(branch) - 1; i >= 0; i-- {
-		m, ok := transcript.ParseMessage(branch[i])
-		if !ok {
-			continue
-		}
-		switch m.Role {
-		case "assistant":
-			if reply == "" && strings.TrimSpace(m.Text) != "" {
-				reply = m.Text
-			}
-		case "user":
-			for _, h := range systemNoticeHeads {
-				if strings.HasPrefix(m.Text, h) {
-					return "", 0, ""
-				}
-			}
-			if branch[i].TS != nil {
-				since = *branch[i].TS
-			}
-			return branch[i].EntryID, since, reply
-		}
-	}
-	return "", 0, ""
+// scheduleTurnCheck 在主线 working→idle（持 s.mu）时排一次回合核查（tell.go checkMainTurn）。用自己的定时器，不经
+// cfg.AfterFunc：那是主线静止定时器的注入点，测试按它的顺序触发。
+func (s *Service) scheduleTurnCheck(mainID string) {
+	time.AfterFunc(promiseCheckDelay, func() { s.checkMainTurn(context.Background(), mainID) })
 }
 
 // willWake 报告是否有东西会把结果带回主线：有回报登记指向它、它上面有启用的线程内定时，或本回合链（since 之后）派过线程、

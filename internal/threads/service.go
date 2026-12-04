@@ -431,12 +431,15 @@ type thread struct {
 	// segMsgs 为真表示自上次 session_settled（或 agent 退出）以来已下发过消息命令；autoOnly 据此判断“静止后的第一条”。
 	segMsgs bool
 	// autoOnly 为真表示这段活动里下发的消息全是自动化投递（静止后的第一条取其来源，其后逐条取与）；quiet 为真表示
-	// 助手在这段自动化活动里调用了 stay_silent（MarkQuiet）：离开 working 时不置未读、不排完成通知。两者只在下一条
-	// 消息下发时改写，因此 working→idle 的 StateEvent 带的仍是刚结束那一段的值（M19 步骤 3.3）。
+	// 工作线程在这段自动化活动里以 [SILENT] 收尾：离开 working 时不置未读、不排完成通知。两者只在下一条消息下发时
+	// 改写，因此 working→idle 的 StateEvent 带的仍是刚结束那一段的值（M19 步骤 3.3）。
 	autoOnly bool
 	quiet    bool
 	// hostCalls 是在途的宿主工具调用：omp 的调用 id → 取消函数（协调线程）。
 	hostCalls map[string]context.CancelFunc
+	// serialTail 是要求按到达顺序串行执行的宿主工具（Coordinator.SerialHostTool，M37 tell_owner）里最后一个的完成信号；
+	// 下一个这类调用等它关闭再执行。nil = 前面没有。
+	serialTail chan struct{}
 	// lastFrameAt 是本进程收到的最后一个 agent 帧的时间（毫秒；0 = 还没有）；看门狗读（M36，原子读写，不取线程锁）。
 	lastFrameAt atomic.Int64
 	// hostUI 是控制面发起的待答请求（RequestUI，M19 确认卡）：请求 id → extension_ui_request 帧。它们不来自 agent，
@@ -749,8 +752,9 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		slog.Warn("threads: 写入线程状态失败", "thread", t.id, "err", err)
 	}
 	focused := s.Focused(t.id)
-	// 助手在自动化回合里选择沉默（MarkQuiet）：结束时不置未读；出错仍照常
-	silent := t.quiet && st != StateError
+	// 不置未读的两种情况（出错仍照常）：工作线程的自动化回合以 [SILENT] 收尾；主线（M37）——它只经 tell_owner 说话，
+	// 未读由 MarkSpoke 置，离开 working 本身不算有话要说
+	silent := (t.quiet || t.main) && st != StateError
 	if prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent {
 		t.unread = true
 		_ = s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
@@ -772,20 +776,21 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	return true
 }
 
-// MarkQuiet 记下助手在这段活动里选择沉默（主线的 stay_silent，M19 步骤 3.3）：只在这段活动的消息全是自动化投递时
-// 生效并返回真；主人亲自发过消息的回合返回假，照常结束。生效后离开 working 不置未读、StateEvent 带 Quiet。
-func (s *Service) MarkQuiet(ctx context.Context, threadID string) bool {
+// MarkSpoke 记下全局助手在主线里对主人说了话（M37 tell_owner 与送达兜底）：没有客户端正在看时置未读，并推送 index.patch。
+func (s *Service) MarkSpoke(ctx context.Context, threadID string) {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
-		return false
+		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.autoOnly {
-		return false
+	if !t.unread && !s.Focused(t.id) {
+		t.unread = true
+		if err := s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id}); err != nil {
+			slog.Warn("threads: 写入未读失败", "thread", t.id, "err", err)
+		}
 	}
-	t.quiet = true
-	return true
+	s.publish(ctx, t.id)
 }
 
 // publish 读出线程最新行并推送 index.patch；备用对话（hidden）在认领之前不推送。调用方持有 t.mu（或线程尚未对外可见）。

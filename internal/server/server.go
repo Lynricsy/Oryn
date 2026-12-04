@@ -447,6 +447,12 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetBoxes(s.Boxes)
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetBots(s.Bots)
+	// M37 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
+	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
+		if err := s.Notify.PostThread(ctx, threadID, notify.KindDone, text); err != nil {
+			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
+		}
+	})
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)
