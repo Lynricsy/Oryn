@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -85,15 +86,63 @@ func (f *frameSink) has(id, text string) bool {
 	return false
 }
 
+// deskHandOver 在一个事务里按 desktop.HandOver 的库内效果移交桌面状态（Profile 绑定原模式、from 清为不用、proxy_override
+// 原样复制），再执行 inTx；真实的租约与装载由 internal/desktop 的 TestHandOver 覆盖。
+type deskHandOver struct {
+	e     *swapEnv
+	mu    sync.Mutex
+	calls []string
+}
+
+func (d *deskHandOver) HandOver(ctx context.Context, from, to string, inTx func(q *db.Queries) error) error {
+	d.mu.Lock()
+	d.calls = append(d.calls, from+">"+to)
+	d.mu.Unlock()
+	return d.e.st.Tx(ctx, func(q *db.Queries) error {
+		dk, err := q.GetOrbDesktop(ctx, from)
+		if err == nil {
+			now := time.Now().UnixMilli()
+			if dk.ProfileID != nil {
+				mode := apigen.BrowserProfileModeExclusive
+				if dk.ProfileMode == string(apigen.BrowserProfileModeReadonly) {
+					mode = apigen.BrowserProfileModeReadonly
+				}
+				if err := q.UpsertOrbDesktopProfile(ctx, orbs.ProfileBinding(to, *dk.ProfileID, mode, now)); err != nil {
+					return err
+				}
+				if err := q.UpsertOrbDesktopProfile(ctx, orbs.ProfileBinding(from, "", "", now)); err != nil {
+					return err
+				}
+			}
+			if dk.ProxyOverride != nil {
+				if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: to, ProxyOverride: dk.ProxyOverride, Now: now}); err != nil {
+					return err
+				}
+			}
+		}
+		return inTx(q)
+	})
+}
+
+func (d *deskHandOver) Calls() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.calls...)
+}
+
 type wsEnv struct {
 	*swapEnv
 	wa    *wsarchive.Service
 	prof  *profStub
 	sink  *frameSink
 	limit *atomic.Int64
+	desk  *deskHandOver
+	// other 是第二个 provider（跨 provider 热换的目标）。
+	other string
 }
 
-// newWSEnv 建一个装配了真实 wsarchive 服务、记录 Profile 解析与 notice 的环境。
+// newWSEnv 建一个装配了真实 wsarchive 服务（同时是回收钩子，同服务器装配）、记录 Profile 解析与 notice 的环境，
+// 另加第二个 provider「other」。
 func newWSEnv(t *testing.T) *wsEnv {
 	t.Helper()
 	e := newSwapEnv(t, nil)
@@ -104,11 +153,13 @@ func newWSEnv(t *testing.T) *wsEnv {
 	wa, err := wsarchive.New(wsarchive.Config{Dir: filepath.Join(dir, wsarchive.DirName), Box: box, MaxTotalBytes: limit.Load}, e.st, e.o)
 	require.NoError(t, err)
 	require.NoError(t, wa.Recover(e.ctx))
-	w := &wsEnv{swapEnv: e, wa: wa, prof: &profStub{}, sink: &frameSink{}, limit: limit}
+	w := &wsEnv{swapEnv: e, wa: wa, prof: &profStub{}, sink: &frameSink{}, limit: limit, other: ids.New("prov")}
+	w.desk = &deskHandOver{e: e}
+	require.NoError(t, e.st.Q.CreateProvider(e.ctx, db.CreateProviderParams{ID: w.other, Name: "other", TokenHash: ids.Hash("opv_other"), CreatedAt: 1}))
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE providers SET orb_types = ?`, swapTypes)
 	require.NoError(t, err)
 	e.s.Close()
-	e.wsa, e.profiles = wa, w.prof
+	e.wsa, e.profiles, e.hand, e.reclaimer = wa, w.prof, w.desk, wa
 	w.start()
 	return w
 }

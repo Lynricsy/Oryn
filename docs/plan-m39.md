@@ -617,3 +617,25 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 测试 `TestRestoreReclaimDeleteWindow`（`threadstest` harness 新增 `CallsTo(orb)`、`Wakes()`、`SetState`）：按删盘事务写归档 `ready`、挂线程、orb 置 `deleting` 并发出 `deleting` 事件，扣住 `deleted` 事件；窗口内发 prompt → 暂持、`bash` 回 `workspace_saved`、旧 orb 没有任何 ctl（含 `agent.start`）、没被唤醒；随后 `Delete` 发出 `deleted` → 恢复完成，两个线程挂到同一台新 orb，消息只在新 orb 上下发一次。
 - 变异证据：去掉 `swapGateLocked` 里的窗口判定 → 测试失败（`bash` 没回 `workspace_saved`、消息未暂持、旧 orb 收到 ctl 且被唤醒两次、消息在旧 orb 上下发、恢复从未启动）；保留闸门、去掉 `deleted` 之后的 `restoreHeldAfterDelete` → 测试失败（恢复从未启动）。
 - 验收：`go test ./internal/threads/ -run 'TestSwap|TestRestore|TestReclaim' -count=1` 通过。
+
+### S7 跨 provider 热换
+
+- 取回 S6 作者剥离出去的 WIP（`~/workspace/m39-wip-full`），逐段比对后只并入 S7 部分；WIP 里 S5 之前的旧版文件（`orbs/service.go`、`server.go`、`orbdrt`、`wsarchive_test.go` 等）不用。WIP 的 `releaseArchive`（无条件删除）在 main 上叫 `dropArchive`，S5 的 `releaseArchive` 是线程删除后的按需释放，两者不混用。
+- 状态机（`swap.go` + `workspace.go`）：`SwapKindTransfer`、`SwapStageExport`，`transfer` 的阶段 `quiesce → export → create_orb → import → probe → rebind → done`；失败码 `SwapFailExport = export_failed`、`SwapFailQuota = quota_exceeded`。
+  - 受理（`SwapOrb`）：`provider` 与来源不同 → `transferProvider` 按 id 或名字解析（不存在、停用、runner / 协调宿主 → `invalid`），类型按目标 provider 的类型表校验，跨 provider 时同名类型合法；不预生成快照 id。只有控制面没装配归档服务（`SetWorkspaceArchives` 未调用）时仍回 `swap_cross_provider`，与 S8 契约「控制面尚不支持时」一致。受理事务里另加 `archiveActiveTx`：有 `exporting / verifying` 归档（闲置回收正在保存）→ `orb_swapping`，对快照热换同样适用。
+  - `quiesce`：同 M37，下一阶段是 `export`；来源已冻结 / 停机直接推进。
+  - `export`（`swapExport`）：先 `Begin(transfer)` 写归档行（维护标记）并 `SetSwapOpArchive`，再 `waitExportSource`（冻结 / 停机的唤醒一次，等 ready 且 link 在），然后 `Write`（成功即 `ready`）。维护标记先于唤醒，`handleOrbEvent` 的 `Reclaiming`（读库、不分用途）挡住 agent 启动，与 S5 的回收同一机制；`AbortReclaim` 只认本进程的回收任务，`transfer` 行不受影响。`Write` 失败时按归档行的 `error_code` 区分 `quota_exceeded` 与 `export_failed`。重启续作：记下的归档已 `ready` 直接推进；中断的导出（`Recover` 已置 `failed`）重新 `Begin`。
+  - `create_orb`（`workspaceTarget` 的 `transfer` 分支）：目标 provider / 类型，`GithubIdentity`、`Automation`、`Untrusted` 沿用来源 orb，不解析 Profile、不认领预热池；项目快照由 `orbs.Create` 决定（`Untrusted` 时不选用，契约 11）。与 `swap_ops.to_orb_id` 同事务写入，重启不建第二台。
+  - `import`：同 S6 的 `swapImport`（setup 输入不同的 notice 按 kind 区分措辞）；`probe` 同 M37。
+  - `rebind`：同 M37（`HandOver` 在同一事务里移交 Profile 绑定、模式与 `proxy_override`），同事务 `SetWorkspaceArchiveDeleted` 软删中转归档，提交后 `dropArchive` 删文件；旧 orb 冻结保留 `swap.retain_old`，`rollbackOK` 接受 `transfer`。
+  - 失败（`failSwap`）：同快照热换 `DeleteUnused` 目标 orb，另 `dropArchive` 中转归档（阶段开始时读到的行可能还没记 `archive_id`，以库里的为准），线程留在来源 orb、暂持的输入放回。
+- `threads.WorkspaceArchives` 接口加 `Begin`、`Write`（`wsarchive.Service` 已实现）。`SwapToAPI` 填 `archiveId`（`transfer` 在 `export` 阶段不给）。
+- 与计划的出入：计划允许可信且无 Profile 的转移认领预热池，这里一律不认领（目标 provider / 类型上的池 orb 要与搬迁行同事务关联，收益小于复杂度）；项目快照照常由 `orbs.Create` 选用。
+- 测试辅助：`threadstest` 加 `FailExport`；`swapEnv` 可装配 `ProfileHandOver` 替身与 `Reclaimer`；`newWSEnv` 另建 provider `other`，装配按库内效果移交桌面状态的 `deskHandOver`，并像服务器一样把 `wsarchive.Service` 设为回收钩子。`TestSwapRecoverSkipsUnknown` 的未知 kind 改为 `future_kind`（`transfer / export` 已是已知值）。
+- 验收：`go test ./internal/threads/ -run TestSwapTransfer -count=1` 通过：
+  - `HappyPath`：两个线程（含已归档）转到 `other` 上的新 orb，导出 / 导入各一次，改绑经 `HandOver`，沿用身份与全自动、不带快照、不认领池，中转归档释放，`archiveId` 给出，旧 orb 冻结且可回滚，之后在新 orb 上继续会话；
+  - `DesktopState/a|b|d`：同 S6——显式无 Profile 不走项目默认；`Q`（只读）与出口覆盖原样移交；不可信 → 新 orb 不可信、身份同来源、无 Profile、`orbs.Create` 收到 `Untrusted`、未认领预热池；
+  - `Failures/export|quota|create|import|probe`：线程留在旧 orb、来源未删、目标 orb 被删、中转归档 `deleted` 且文件不在，超限为 `quota_exceeded`，线程不进 error，之后在旧 orb 上照常下发；
+  - `StoppedSource`：停机的来源被唤醒导出，期间来源上没有 `agent.start`；`RestartResumes`：目标已建未就绪时重启，续作到 `done`，只导出一次、只建一台，暂持的消息恰好下发一次；`Validation`：未知 / 停用 provider、没有的类型 → `invalid`，回收维护中 → `orb_swapping`。
+  - M37 的 `TestSwap*`、S6 的 `TestRestore*`、S5 的 `TestReclaim*` 原样通过。
+- 变异证据（逐条注入、跑一次、还原）：`failSwap` 对 `transfer` 不删目标、不删归档 → `TestSwapTransferFailures` 五个子测试全部失败（「目标 orb 被删」「中转归档已释放」）；`workspaceTarget` 不带 `Untrusted` → `TestSwapTransferDesktopState/d_untrusted` 失败；`swapExport` 先唤醒再写维护标记 → `TestSwapTransferStoppedSource` 失败（来源上出现 `agent.start`）。

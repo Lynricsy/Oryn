@@ -100,8 +100,9 @@ type Orbs struct {
 	// creates 记录 Create 收到的参数（按调用顺序）；claims 记录 ClaimPool 的调用（M39 恢复不认领预热池）。
 	creates []threads.OrbCreate
 	claims  []threads.OrbCreate
-	// importErr 非 nil 时 WorkspaceImport 返回它；setupChanged 是导入结果的 setupInputsChanged（M39，FailImport / SetupChanged）。
-	importErr    error
+	// importErr / exportErr 非 nil 时 WorkspaceImport / WorkspaceExport 返回它；setupChanged 是导入结果的 setupInputsChanged
+	// （M39，FailImport / FailExport / SetupChanged）。
+	importErr, exportErr error
 	setupChanged bool
 	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
 	exports, imports []string
