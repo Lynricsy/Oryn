@@ -73,6 +73,8 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 
 其余键只能写在 `orynd.yaml` 里。
 
+「工作区回收」一组下方的「备份用量」行显示全部工作区备份的已用与上限、备份份数、等待释放的环境数，以及最近的失败原因（例如「没有可用的沙箱做删盘前验收」：回收要用 Agent 沙箱核对备份，见[环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md)）。备份文件在 `<data_dir>/workspace-archives/`，备份要求见[备份](skill://oryn-docs/admin/operations/backup.md)。
+
 ## 限制
 
 | 项 | 值 |

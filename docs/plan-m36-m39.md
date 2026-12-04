@@ -1,6 +1,6 @@
 # M36–M39 — 总纲：顺序、依赖、共享契约与共同验收
 
-> 状态：待实施。四份子计划：`docs/plan-m36.md`（出口代理与 Profile）、`docs/plan-m37.md`（同 provider 快照热换）、`docs/plan-m38.md`（访问令牌与对外线程 API）、`docs/plan-m39.md`（工作区导出导入：闲置回收与跨 provider 热换）。
+> 状态：已完成（M36–M39 全部合入，2026-12-04；M37 S1 的 sysbox 与 Firecracker 实跑待部署宿主）。四份子计划：`docs/plan-m36.md`（出口代理与 Profile）、`docs/plan-m37.md`（同 provider 快照热换）、`docs/plan-m38.md`（访问令牌与对外线程 API）、`docs/plan-m39.md`（工作区导出导入：闲置回收与跨 provider 热换）。
 > 调研底稿：`agent://OrbSwapScout`、`agent://ThreadApiScout`、`agent://BrowserProfileScout`。
 > 本文只管跨计划的事；子计划与本文冲突时以本文为准，并回头修子计划。
 

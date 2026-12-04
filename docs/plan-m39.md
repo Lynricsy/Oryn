@@ -1,6 +1,6 @@
 # M39 — 工作区导出 / 导入：闲置 orb 回收与跨 provider 热换：实施计划
 
-> 状态：待实施。前置：`docs/plan-m37.md` 全部落地。
+> 状态：已完成（S1–S9 合入，2026-12-04）。前置：`docs/plan-m37.md` 全部落地。
 > 调研底稿：`agent://OrbSwapScout`（热换与闲置回收）、`agent://ThreadApiScout`（API、助手分级、设置页）、`agent://BrowserProfileScout`（Profile、密钥库与加密落盘）。
 > 本文自包含；工作区由多个会话共用，提交时只带本步骤改的行。行号只作提示，动手前按符号重读；标「[待核]」的引用未逐行复核。
 
@@ -652,3 +652,26 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
   - 其余与假设一致：完成时 `rebound` 推送新 `orbId`，`workspaceView` 因 `orb_id` 非空不再给出 `workspace`；失败时 `markFailed` 在 `FinishSwapOp` 之后推送，`state = error`、`workspace.state = restore_failed` 带 `errorCode`；暂持的消息类命令在恢复完成前不应答。
 - 测试：`internal/threads` 的 `TestRestorePushes`（消息触发后推送 `provisioning + restoring`；导入失败推送 `restore_failed` 带 `import_failed`、线程 `error`；`RestoreWorkspace` 重试先推 `restoring`，完成推新 `orbId` 且无 `workspace`；消息恰好下发一次；修复前第一步失败）；`internal/api` 的 `TestRestoreThreadWorkspaceAPI`（`conflict`、`no_orb`、202 带 `archiveId`、重复请求返回同一次、视图 `provisioning + restoring`、完成后新 `orbId` 无 `workspace`）；`internal/coord` 的 `TestThreadFileTools`、`TestOnThreadPull` 各加 `workspace_saved` 用例。
 - 验收：`go test ./internal/api/ -run 'TestWorkspace|TestRestore|TestSwap' -count=1`、`go test ./internal/coord/ -count=1` 通过。
+
+### S9（文档）
+
+以 S1–S8 的实施记录与 main（fc43ed72）上的代码、`schema/openapi.yaml`、`internal/store/migrations/0096_workspace_archives.sql` 为准，计划原文与实现不符处一律按实现写。
+
+- `docs/features.md`「orb 跟随线程」：归档线程一条补「长期无活动按闲置回收保存后释放」；热换段落去掉「跨 provider 不在这一期」，新增「跨 provider 热换」（对话框分组、阶段、带过去的与会丢的、新 orb 不认领预热池、失败与回滚、回收保存中回 `orb_swapping`）、「闲置回收」（口径与停机前提、`stop_after_frozen` 推迟回收、排除集、到期提示与关闭规则、保存与不保存、维护唤醒与 resume 约定、删盘前验收、用户活动中止、保留期与跟随线程、总量上限、沙箱前提、备份用量行）、「恢复」（触发方式、暂持与恰好一次、以 orb 为单位、新 orb 规格与桌面状态原样还原、不重跑 setup、失败与重试、不触发恢复的入口与 `workspace_saved` / `workspace_restoring`、备份过期后只读）。
+- `docs/protocol.md`：M37 状态机表补 `transfer`、`restore` 两行；新增「M39：工作区导出导入、闲置回收与恢复」：orbd 三条 `/workspace/*` 路由与错误、tar 布局、工作区根与文件清单规则、git 环境、导入顺序；manifest（trailer + tar 末条目）与 `WorkspaceInspect` 字段表、清单摘要格式、`wsinspect.Diff` 顺序；归档服务（orbd 封装、`Begin` / `Write` / 总量上限三处判定 / 失败与中止 / 读盘 / `Check` / `Release` / `Recover`）；闲置回收（候选 SQL 口径与排除集、预检、五步流程与 `commitCheck`、`AbortReclaim` 接入点、删盘窗口、到期与跟随线程、`reclaimAt` 数据源）；验收沙箱；恢复（入口表、受理、各阶段、CAS 改绑、失败）；模型（`Thread.workspace`、`Orb.reclaimAt / reclaimNoticeAt`、`OrbSwap.archiveId`、`OpsSettings.workspace`、`WorkspaceArchiveUsage`）；两个新接口与助手策略、CLI；错误码；`0096` 存储与查询；配置。M30 数据模型补 `sandboxes.purpose`。
+- `docs/deploy.md`：第 2 节补 `workspace-archives/` 不是缓存；M37 热换一节注明跨 provider 改走导出 / 导入；新增「工作区回收（M39）」（`workspace` 段、默认值与 0 的含义、校验、回收流程与退避、resume 会被执行、删盘前验收需要沙箱后端与配额 / 寿命、Firecracker 沙箱盘、镜像须含 `workspace-archive`、容量规划、主密钥与一致性备份、启动时清理孤儿文件）；「备份与撤销边界」补丢主密钥的影响。
+- `README.md`：环境特性补「闲置回收与恢复」，「更换规格」补跨 provider。
+- `internal/coord/userdocs/`：`guide/environments/lifecycle.md`（状态图加「已保存」；新增「闲置回收」「恢复已保存的工作区」两节与相关参数表；更换规格补跨 provider 的入口、失败原因与「换到另一个 Provider」小节）、`admin/operations/backup.md`（`workspace-archives/` 一行与专节）、`reference/config/orynd-yaml.md`（`swap`、`workspace` 段说明，`sandbox.max_total` 计入验收沙箱）、`admin/install/control-plane.md`（备份用量行）、`reference/glossary.md`（工作区备份、热换、闲置回收，前缀 `swp_`、`wsa_`）。`reference/cli/orb.md`、`reference/cli/thread.md` 已由 S8 按 `--help` 写好，核对 `cmd/oryn` 的 flag 后未改。
+- 计划之外：`internal/coord/skilldocs/orbs.md`、`threads.md`（全局助手的 `oryn` 技能）原文仍写「`swapOrb` 只能换同一 provider」，补上跨 provider、`reclaimAt`、`getWorkspaceArchiveUsage`、`Thread.workspace` 与 `restoreThreadWorkspace`。
+- 计划与实现的出入（文档按实现写）：
+  - manifest 走 HTTP trailer，不是响应头；`WorkspaceInspect` 没有 `plainTree`（并入 `tree`，另有 `mode`、`root`），`refs` 是 `{name, oid}` 数组。
+  - 跟随线程之外：保留期 > 0 时，线程全部删除同样立即释放备份（`ReleaseIfUnused` 不看保留期）。
+  - `AbortReclaim` 只置 `failed(user_activity)` 并删文件，行留着给用量行看，不再 `Release`。
+  - `quota_exceeded` / `no_sandbox` 的预检跳过只记在内存，不写归档行；`lastFailures` 的 `at` 对失败行取 `started_at`。
+  - 恢复与跨 provider 热换都从不认领预热池（计划允许可信且无 Profile 时认领）。
+  - 恢复失败的线程错误是 `ThreadError.code = agent_failed`、`reason` 以 `restore_failed:` 开头；`restore_failed` 不是独立的错误码。
+- 发现的代码 / 契约不一致（未改代码，文档按实际行为写）：
+  - `restore` 改绑时可能以 `threads_changed` 失败（`restoreRebind`），但 openapi 的 `ThreadWorkspace.errorCode` 描述没有列它，前端 `workspace.restoreFail` 也没有文案（显示「未知原因」）。
+  - `GET /api/v1/sandboxes`（省略 `thread`）的全部在用列表包含 `restore_check` 验收沙箱，其 `ownerThreadId` 为空串，不符合 `Sandbox.ownerThreadId` 引用的 `ThreadId` 模式。
+  - 用 M39 之前镜像建的 orb 没有 `workspace-archive` 特性：回收每 24 小时维护唤醒它一次、等满 10 分钟后记 `export_failed`，不会自行停止（deploy.md 已写明，要彻底避免需重建这些 orb 或把 `reclaim_after` 设为 0）。
+- 验收：`go test ./internal/coord/ -count=1`（userdocs 嵌入与 `skill://` 链接检查）通过；`make check-gen` 干净。
