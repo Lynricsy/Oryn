@@ -805,6 +805,13 @@ function handleUiRequest(
 		case "setTitle":
 			// 标题由控制面随 session_info_update 同步到线程，这里不处理
 			return s;
+		case "setWorkingMessage":
+		case "setPanel":
+			// 扩展改 TUI 的「工作中」文案与页眉 / 页脚面板，Web 没有对应界面，不处理
+			return s;
+		case "customView":
+			// 扩展自绘视图：只在 terminal_configure.nativeCustom 开启时发出，Oryn 不开启
+			return s;
 		case "set_editor_text":
 			return {
 				...s,

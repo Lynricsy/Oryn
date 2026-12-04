@@ -98,6 +98,7 @@ const HIDDEN_ENTRY_TYPES: Record<string, true> = {
 	session_init: true,
 	custom: true,
 	service_tier_change: true,
+	sampling_change: true,
 };
 
 /** 以元信息行显示的条目类型。未归入任何一组的类型也以元信息行显示（标为未知条目）。 */

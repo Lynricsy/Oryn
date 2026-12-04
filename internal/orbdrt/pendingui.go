@@ -31,8 +31,10 @@ type pendingFrame struct {
 }
 
 // nonPendingMethods 是只做展示、不等待作答的 extension_ui_request 方法。
+// `customView`（扩展自绘视图，等按钮应答、以 cancel 关闭）按待答处理；Oryn 不开 terminal_configure.nativeCustom，实际不会出现。
 var nonPendingMethods = map[string]bool{
 	"notify": true, "setStatus": true, "setWidget": true, "setTitle": true, "set_editor_text": true, "cancel": true,
+	"setWorkingMessage": true, "setPanel": true,
 }
 
 type uiHead struct {
