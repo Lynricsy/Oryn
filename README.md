@@ -220,7 +220,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/project-palette-dark.png">
-  <img alt="左图：项目主页，顶部是描述、仓库与分支，下面是等你回复、工作中、打开的 PR 与近 7 天成本的胶囊，再往下是最近线程、提交到 main 的记录与仓库文件；右图：命令面板输入「快照」，结果分为线程与对话内容两组，关键词高亮。" src="docs/assets/project-palette-light.png" width="100%">
+  <img alt="左图：项目主页，顶部是描述、仓库与分支，下面是等你回复、工作中、打开的 PR 与近 7 天成本的胶囊，再往下是并排的最近线程与提交到 main、整行的项目待办，最后是仓库文件；右图：命令面板输入「快照」，结果分为线程与对话内容两组，关键词高亮。" src="docs/assets/project-palette-light.png" width="100%">
 </picture>
 
 - **命令面板 `Ctrl/⌘ K`**：跳转任何线程、项目与设置，并对全部对话正文全文搜索。
