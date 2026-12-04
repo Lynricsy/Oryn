@@ -1,6 +1,7 @@
 /**
- * 输入框 `#` 引用（M14）：`refToken` 的边界；已绑定项目的线程输入框里键入 `#lo` 弹出候选，Enter 选中后
- * `#lo` 从文本里删掉、附件条多一个 `.md` 附件且不发 prompt；未绑定项目不弹；Esc 只关菜单不清空输入。
+ * 输入框 `#` 引用（M14）：`refToken` 的边界（中文后紧跟 `#` 也触发）；已绑定项目的线程输入框里键入 `#lo` 弹出候选，
+ * Enter 选中后 `#lo` 换成 `pr://12` 留在输入框里并画出底色、不发 prompt、不生成附件；未绑定项目不弹；
+ * Esc 只关菜单不清空输入；防抖期间回车不会插入上一次查询的候选。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -84,7 +85,7 @@ const REF: Schemas["GitHubRef"] = {
 	updatedAt: 1,
 };
 
-/** 空查询（刚敲下 `#`）给出的最近项：与按 `12` 查到的不是同一个编号 */
+/** 空查询（刚敲下 `#`）给出的最近项：与按查询词查到的不是同一个编号 */
 const RECENT: Schemas["GitHubRef"] = {
 	...REF,
 	number: 128,
@@ -93,26 +94,7 @@ const RECENT: Schemas["GitHubRef"] = {
 	url: "https://github.com/acme/widgets/issues/128",
 };
 
-const ATTACHMENT: Schemas["Attachment"] = {
-	id: "att_01JCZ8M3W4X5Y6Z7A8B9C0REF9",
-	name: "widgets-pr-12.md",
-	mime: "text/markdown",
-	size: 120,
-	sha256: "0".repeat(64),
-	createdAt: 1,
-};
-
 let requests: { method: string; path: string; query: string }[];
-/** 引用附件 POST 的闸门：默认立即放行，测试可换成未决的 Promise 模拟服务端还在收集 issue / PR */
-let attachGate: Promise<void>;
-
-function deferred() {
-	let resolve: () => void = () => undefined;
-	const promise = new Promise<void>((r) => {
-		resolve = r;
-	});
-	return { promise, resolve };
-}
 
 function mount(threadId: string) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -134,6 +116,12 @@ function box(): HTMLTextAreaElement {
 	}) as HTMLTextAreaElement;
 }
 
+function prompts(): Record<string, unknown>[] {
+	return cmd.mock.calls
+		.map((c): Record<string, unknown> => c[1])
+		.filter((f) => f.type === "prompt");
+}
+
 beforeEach(() => {
 	i18n.changeLanguage("zh-CN");
 	cmd.mockReset();
@@ -142,7 +130,6 @@ beforeEach(() => {
 	indexStore.getState().upsertThread(thread(T_BOUND, BOUND));
 	indexStore.getState().upsertThread(thread(T_UNBOUND, UNBOUND));
 	requests = [];
-	attachGate = Promise.resolve();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (req: Request) => {
@@ -156,14 +143,6 @@ beforeEach(() => {
 				return Response.json({
 					refs: url.searchParams.get("q") ? [REF] : [RECENT],
 				});
-			if (
-				/^\/api\/v1\/projects\/[^/]+\/github\/refs\/\d+\/attachment$/.test(
-					url.pathname,
-				)
-			) {
-				await attachGate;
-				return Response.json(ATTACHMENT, { status: 201 });
-			}
 			return Response.json(
 				{ code: "not_found", message: "x" },
 				{ status: 404 },
@@ -178,101 +157,81 @@ afterEach(() => {
 });
 
 describe("refToken", () => {
-	it("光标前的 #查询；# 须在行首或空白之后", () => {
+	it("光标前的 #查询；# 须在行首、空白、开括号 / 引号之后或紧跟非 ASCII 字符", () => {
 		expect(refToken("see #12", 7)).toEqual({ start: 4, query: "12" });
-		expect(refToken("a#12", 4)).toBeNull();
 		expect(refToken("#", 1)).toEqual({ start: 0, query: "" });
 		expect(refToken("x\n#log more", 6)).toEqual({ start: 2, query: "log" });
+		expect(refToken("修复#12", 5)).toEqual({ start: 2, query: "12" });
+		expect(refToken("见（#3", 4)).toEqual({ start: 2, query: "3" });
+		expect(refToken("(#3", 3)).toEqual({ start: 1, query: "3" });
+		// 词内、仓库名与 URL 片段里的 # 不算
+		expect(refToken("a#12", 4)).toBeNull();
+		expect(refToken("C#", 2)).toBeNull();
+		expect(refToken("acme/widgets#1", 14)).toBeNull();
 		// 只看光标之前：光标后面还有别的词时，片段不在光标处结束就不算
 		expect(refToken("#log more", 9)).toBeNull();
 	});
 });
 
 describe("Composer 的 # 菜单", () => {
-	it("已绑定项目：#lo 出现候选，Enter 后输入框里没有 #lo、附件条多一个 .md，且没发 prompt", async () => {
+	it("已绑定项目：#lo 选中后换成 pr://12 留在输入框并画底色，不发 prompt、不生成附件", async () => {
 		mount(T_BOUND);
 		fireEvent.change(box(), { target: { value: "看看 #lo" } });
 		const option = await screen.findByRole("option", { name: /#12/ });
 		expect(option).toHaveTextContent("Fix login redirect loop");
-		// 输入停 200ms 后才按 `lo` 查询
-		await waitFor(() =>
-			expect(
-				requests.some(
-					(r) =>
-						r.path === `/api/v1/projects/${BOUND}/github/refs` &&
-						new URLSearchParams(r.query).get("q") === "lo",
-				),
-			).toBe(true),
-		);
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		expect(box().value).toBe("看看 ");
-		expect(await screen.findByText("widgets-pr-12.md")).toBeInTheDocument();
-		expect(screen.queryByTestId("ref-menu")).toBeNull();
-		const prompts = cmd.mock.calls
-			.map((c): Record<string, unknown> => c[1])
-			.filter((f) => f.type === "prompt");
-		expect(prompts).toHaveLength(0);
 		expect(
 			requests.some(
 				(r) =>
-					r.method === "POST" &&
-					r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
+					r.path === `/api/v1/projects/${BOUND}/github/refs` &&
+					new URLSearchParams(r.query).get("q") === "lo",
 			),
 		).toBe(true);
-	});
-
-	it("引用附件还在生成时回车不发送；生成完再发送，prompt 带上该附件", async () => {
-		const gate = deferred();
-		attachGate = gate.promise;
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "看看 #lo" } });
-		await screen.findByRole("option", { name: /#12/ });
-		await waitFor(() =>
-			expect(
-				requests.some(
-					(r) =>
-						r.path === `/api/v1/projects/${BOUND}/github/refs` &&
-						new URLSearchParams(r.query).get("q") === "lo",
-				),
-			).toBe(true),
-		);
-		// 选中 #12：片段删掉，附件 POST 在途
 		await act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
 		});
-		expect(box().value).toBe("看看 ");
-		await waitFor(() =>
-			expect(
-				requests.some(
-					(r) =>
-						r.method === "POST" &&
-						r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
-				),
-			).toBe(true),
-		);
-		// 附件还没生成完就回车：被上传守卫拦下，不发 prompt，草稿保留
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		await act(() => new Promise((r) => setTimeout(r, 50)));
-		const prompts = () =>
-			cmd.mock.calls
-				.map((c): Record<string, unknown> => c[1])
-				.filter((f) => f.type === "prompt");
+		expect(box().value).toBe("看看 pr://12 ");
+		expect(screen.queryByTestId("ref-menu")).toBeNull();
+		expect(
+			screen
+				.getByTestId("ref-highlight")
+				.querySelector("mark")
+				?.getAttribute("data-ref-url"),
+		).toBe("pr://12");
 		expect(prompts()).toHaveLength(0);
-		expect(box().value).toBe("看看 ");
-		// 附件生成完：芯片就绪，再回车发出的 prompt 带上它
-		await act(async () => {
-			gate.resolve();
-		});
-		expect(await screen.findByText("widgets-pr-12.md")).toBeInTheDocument();
+		expect(requests.some((r) => r.method === "POST")).toBe(false);
+		// 再回车把引用作为正文发出去
 		await act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
 		});
 		await waitFor(() => expect(prompts()).toHaveLength(1));
-		expect(JSON.stringify(prompts()[0])).toContain(ATTACHMENT.id);
+		expect(JSON.stringify(prompts()[0])).toContain("pr://12");
+	});
+
+	it("issue 候选插入 issue://N；紧跟中文的 # 也弹出菜单", async () => {
+		mount(T_BOUND);
+		fireEvent.change(box(), { target: { value: "修复#" } });
+		await screen.findByRole("option", { name: /#128/ });
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("修复issue://128 ");
+	});
+
+	it("防抖期间 #12 立即回车：不插入空查询候选里的 #128、也不发送；候选到齐后回车才插入", async () => {
+		mount(T_BOUND);
+		fireEvent.change(box(), { target: { value: "看 #" } });
+		await screen.findByRole("option", { name: /#128/ });
+		fireEvent.change(box(), { target: { value: "看 #12" } });
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("看 #12");
+		expect(prompts()).toHaveLength(0);
+		await screen.findByRole("option", { name: /#12/ });
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		expect(box().value).toBe("看 pr://12 ");
 	});
 
 	it("未绑定项目：键入 # 不出现菜单", async () => {
@@ -306,58 +265,6 @@ describe("Composer 的 # 菜单", () => {
 		fireEvent.change(box(), { target: { value: "#log" } });
 		await waitFor(() =>
 			expect(screen.getByTestId("ref-menu")).toBeInTheDocument(),
-		);
-	});
-
-	it("防抖期间 #12 立即回车：按编号 12 引用，不挂上空查询候选里的 #128", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "看 #" } });
-		await screen.findByRole("option", { name: /#128/ });
-		fireEvent.change(box(), { target: { value: "看 #12" } });
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		expect(box().value).toBe("看 ");
-		await waitFor(() =>
-			expect(
-				requests.some(
-					(r) =>
-						r.method === "POST" &&
-						r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
-				),
-			).toBe(true),
-		);
-		expect(requests.some((r) => r.path.includes("/refs/128/"))).toBe(false);
-	});
-
-	it("防抖期间 #lo 立即回车：不选旧候选也不发送；候选到齐后回车才选中", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "#" } });
-		await screen.findByRole("option", { name: /#128/ });
-		fireEvent.change(box(), { target: { value: "#lo" } });
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		expect(box().value).toBe("#lo");
-		expect(requests.some((r) => r.method === "POST")).toBe(false);
-		expect(
-			cmd.mock.calls.some(
-				(c) => (c[1] as Record<string, unknown>).type === "prompt",
-			),
-		).toBe(false);
-		await screen.findByRole("option", { name: /#12/ });
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		expect(box().value).toBe("");
-		await waitFor(() =>
-			expect(
-				requests.some(
-					(r) =>
-						r.method === "POST" &&
-						r.path === `/api/v1/projects/${BOUND}/github/refs/12/attachment`,
-				),
-			).toBe(true),
 		);
 	});
 });

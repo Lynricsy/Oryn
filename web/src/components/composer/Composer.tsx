@@ -3,7 +3,8 @@
  * 是输入坞玻璃托盘里的一节（透明、无边框）：输入框、工具行（附件、模式、模型、发送）、页脚行（模式状态；上下文、成本、速度读数）。
  * `coordinator`（协调对话，M9）：没有模式条；`!` 前缀按普通文本发送；命令菜单与斜杠命令按服务端白名单过滤。
  * 协调对话里只有全局助手对话（M13）有附件：文件传进助手文件库，以 `orynFiles` 携带；Space 聊天没有附件。
- * 线程的项目已绑定 GitHub 时（M14），键入 `#` 弹出该仓库的 issue / PR 候选（`RefMenu`），选中即作为 Markdown 附件加入；
+ * 线程的项目已绑定 GitHub 时（M14），键入 `#` 弹出该仓库的 issue / PR 候选（`RefMenu`），选中即换成 `issue://N` / `pr://N`
+ * 留在输入框里（`RefHighlight` 画底色）；
  * `/` 命令菜单打开时（整段以 `/` 开头）与协调对话里不启用。
  * omp 推来下一条消息预测时（`composerPrediction`，规则见 `lib/composer-prediction.ts`）在草稿后叠一层灰色幽灵字：
  * Tab / → 或点一下插入（从不发送），有多个候选时插入后再按 Tab 轮换。
@@ -91,7 +92,7 @@ import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
-import { RefMenu, useRefMenu } from "./RefMenu";
+import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleShortcut } from "./RoleTrack";
 
 function hasQueuedMessages(threadId: string): boolean {
@@ -191,7 +192,6 @@ export const Composer = memo(function Composer({
 			setCaret(c);
 			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
 		},
-		onAttach: att.addGenerated,
 	});
 	const ime = useImeComposition();
 	/** 最近一次从预测插入的文本（轮换用）；之后的任何其他编辑都清掉它。 */
@@ -1024,6 +1024,11 @@ export const Composer = memo(function Composer({
 			)}
 			{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
 			<div className="relative">
+				<RefHighlight
+					text={text}
+					inputRef={ref}
+					className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
+				/>
 				<textarea
 					ref={ref}
 					rows={1}
@@ -1039,7 +1044,7 @@ export const Composer = memo(function Composer({
 								: t("composer.placeholder")
 					}
 					// 与首页托盘同一套内边距：文字离边 20px（32px 大圆角下不贴弧线），工具行图标中心、页脚读数都对齐这条线
-					className="block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+					className="relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
 					onChange={(e) => {
 						setText(e.target.value);
 						setCaret(e.target.selectionStart);

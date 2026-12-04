@@ -1,34 +1,43 @@
 /**
- * 输入框里的 `#` 引用（M14）：已绑定 GitHub 的项目里，光标前是 `#查询`（`#` 在行首或空白之后）时弹出该仓库的
- * issue / PR 候选；选中后把 `#查询` 片段从文本里删掉，并把该 issue / PR 渲染成 Markdown 附件加入本条消息。
+ * 输入框里的 `#` 引用（M14）：已绑定 GitHub 的项目里，光标前是 `#查询` 时弹出该仓库的 issue / PR 候选；
+ * 选中后把 `#查询` 换成 omp 的内部地址 `issue://N` / `pr://N`（与 omp TUI 的 `#` 补全一致，agent 用 `read` 经 `gh` 读取），
+ * 文本留在输入框里，由 `RefHighlight` 画出底色。
+ * `#` 须在行首、空白、开括号 / 引号 / `<` / `=` 之后，或紧跟非 ASCII 字符（中文里不用先敲空格）；
+ * `foo#1`、`C#`、`owner/repo#1`、URL 片段不算。
  * 键盘：↑ / ↓ 循环移动，Enter（无 Shift）或 Tab 选中，Esc 只关菜单（文本再变化后重新允许打开）。
- * 候选只有属于当前查询时才可选：防抖或请求在途时按 Enter / Tab，纯编号（`#12`）直接按编号引用，其余忽略，
- * 不会挂上上一次查询的另一个编号，也不会把半截 `#查询` 当消息发出去。
+ * 候选只有属于当前查询时才可选：防抖或请求在途时按 Enter / Tab 不选也不发送，
+ * 不会插入上一次查询的另一个编号，也不会把半截 `#查询` 当消息发出去。
  * 面板与列表项的样式与 `/` 命令菜单一致。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { attachGitHubRef, useGitHubRefs } from "../../api/github-queries";
-import type { Attachment } from "../../lib/attachments";
+import { useGitHubRefs } from "../../api/github-queries";
 import { isImeKeyEvent } from "../../lib/ime";
 import { Icon } from "../ui/icons";
 
 type GitHubRef = Schemas["GitHubRef"];
 
-const TOKEN_RE = /(^|\s)#([^\s#]{0,50})$/;
+const TOKEN_RE = /(?:^|[^\x21-\x7e]|["'`(<=])#([^\s#]{0,50})$/;
 const DEBOUNCE_MS = 200;
-/** 可直接按编号引用的查询：不带前导零的正整数 */
-const NUMBER_RE = /^[1-9]\d{0,9}$/;
+/** 输入框里要画底色的引用：整词的 `issue://N` / `pr://N` */
+const REF_URL_RE = /(?<![\w/:])(?:issue|pr):\/\/[1-9]\d*(?!\w)/g;
 
-/** 光标前的 `#查询` 片段：`#` 须在行首或空白之后；没有则返回 null。 */
+/** 光标前的 `#查询` 片段（边界规则见文件头）；没有则返回 null。 */
 export function refToken(
 	text: string,
 	caret: number,
 ): { start: number; query: string } | null {
 	const m = TOKEN_RE.exec(text.slice(0, caret));
 	if (!m) return null;
-	const query = m[2] ?? "";
+	const query = m[1] ?? "";
 	return { start: caret - query.length - 1, query };
 }
 
@@ -49,8 +58,6 @@ export function useRefMenu(o: {
 	text: string;
 	caret: number;
 	setText: (next: string, caret: number) => void;
-	/** 登记一份生成中的附件（`addGenerated`）：生成期间发送守卫即生效，成败都落在附件条上 */
-	onAttach: (name: string, generate: () => Promise<Attachment>) => void;
 }): RefMenuModel {
 	const token = o.projectId ? refToken(o.text, o.caret) : null;
 	// Esc 关掉时记下当时的文本；文本一离开这个值就清掉记录（渲染期派生），
@@ -74,16 +81,15 @@ export function useRefMenu(o: {
 	const active =
 		cursor.query === query && cursor.index < entries.length ? cursor.index : 0;
 
-	const pickNumber = (n: number) => {
-		const projectId = o.projectId;
-		if (!token || !projectId) return;
+	const pick = (r: GitHubRef) => {
+		if (!token) return;
+		const after = o.text.slice(o.caret);
+		const ref = `${r.kind === "pull" ? "pr" : "issue"}://${r.number}${/^\s/.test(after) ? "" : " "}`;
 		o.setText(
-			o.text.slice(0, token.start) + o.text.slice(o.caret),
-			token.start,
+			o.text.slice(0, token.start) + ref + after,
+			token.start + ref.length,
 		);
-		o.onAttach(`#${n}`, () => attachGitHubRef(projectId, n));
 	};
-	const pick = (r: GitHubRef) => pickNumber(r.number);
 	const dismiss = () => setDismissedAt(o.text);
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -97,7 +103,6 @@ export function useRefMenu(o: {
 		if (loading) {
 			if (!accept) return false;
 			e.preventDefault();
-			if (NUMBER_RE.test(raw)) pickNumber(Number(raw));
 			return true;
 		}
 		if (entries.length === 0) return false;
@@ -129,6 +134,62 @@ export function useRefMenu(o: {
 		pick,
 		dismiss,
 	};
+}
+
+/**
+ * 输入框里 `issue://N` / `pr://N` 的底色：放在文本框之下、排版与它一致的镜像层，字透明，只画引用的底色
+ * （字仍由文本框绘制，文本框须是定位元素且排在本层之后）。`className` 传文本框的内边距与字号；
+ * 滚动位置跟随 `inputRef`。没有引用时不渲染。
+ */
+export function RefHighlight({
+	text,
+	className,
+	inputRef,
+}: {
+	text: string;
+	className: string;
+	inputRef: RefObject<HTMLTextAreaElement | null>;
+}): ReactNode {
+	const layerRef = useRef<HTMLDivElement>(null);
+	const parts: ReactNode[] = [];
+	let last = 0;
+	for (const m of text.matchAll(REF_URL_RE)) {
+		parts.push(
+			text.slice(last, m.index),
+			<mark
+				key={m.index}
+				data-ref-url={m[0]}
+				className="rounded-sm bg-[color-mix(in_oklab,var(--brand)_22%,transparent)] text-transparent shadow-[0_0_0_2px_color-mix(in_oklab,var(--brand)_22%,transparent)]"
+			>
+				{m[0]}
+			</mark>,
+		);
+		last = m.index + m[0].length;
+	}
+	const shown = parts.length > 0;
+	useLayoutEffect(() => {
+		const input = inputRef.current;
+		const layer = layerRef.current;
+		if (!shown || !input || !layer) return;
+		const sync = () => {
+			layer.scrollTop = input.scrollTop;
+		};
+		sync();
+		input.addEventListener("scroll", sync);
+		return () => input.removeEventListener("scroll", sync);
+	});
+	if (!shown) return null;
+	parts.push(text.slice(last));
+	return (
+		<div
+			ref={layerRef}
+			aria-hidden
+			data-testid="ref-highlight"
+			className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-transparent ${className}`}
+		>
+			{parts}
+		</div>
+	);
 }
 
 export function RefMenu({

@@ -44,7 +44,11 @@ import {
 import { morphToThread } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { PillButton, type PillText } from "../components/composer/PillButton";
-import { RefMenu, useRefMenu } from "../components/composer/RefMenu";
+import {
+	RefHighlight,
+	RefMenu,
+	useRefMenu,
+} from "../components/composer/RefMenu";
 import {
 	RoleCapsule,
 	type Target,
@@ -283,7 +287,6 @@ export function HomePage(): ReactNode {
 			setCaret(c);
 			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
 		},
-		onAttach: att.addGenerated,
 	});
 	// 首次出场：品牌标、标题、输入卡依次上移淡入（仅本次页面会话里第一次挂载）
 	const [intro] = useState(() => !introPlayed);
@@ -889,39 +892,46 @@ export function HomePage(): ReactNode {
 										/>
 									</div>
 								)}
-								<textarea
-									ref={ref}
-									rows={4}
-									value={prompt}
-									aria-label={t("newThread.prompt")}
-									placeholder={t("newThread.placeholder")}
-									// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线
-									className="block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
-									onChange={(e) => {
-										setPrompt(e.target.value);
-										setCaret(e.target.selectionStart);
-									}}
-									onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-									onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
-									onPaste={(e) => {
-										const files = [...e.clipboardData.files];
-										if (files.length > 0) {
-											e.preventDefault();
-											void att.addFiles(files);
-										}
-									}}
-									onCompositionStart={ime.onCompositionStart}
-									onCompositionEnd={ime.onCompositionEnd}
-									onBlur={ime.onBlur}
-									onKeyDown={(e) => {
-										if (ime.shouldIgnoreKeyDown(e)) return;
-										if (refMenu.onKeyDown(e)) return;
-										if (e.key === "Enter" && !e.shiftKey) {
-											e.preventDefault();
-											void submit();
-										}
-									}}
-								/>
+								<div className="relative">
+									<RefHighlight
+										text={prompt}
+										inputRef={ref}
+										className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
+									/>
+									<textarea
+										ref={ref}
+										rows={4}
+										value={prompt}
+										aria-label={t("newThread.prompt")}
+										placeholder={t("newThread.placeholder")}
+										// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线
+										className="relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+										onChange={(e) => {
+											setPrompt(e.target.value);
+											setCaret(e.target.selectionStart);
+										}}
+										onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+										onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
+										onPaste={(e) => {
+											const files = [...e.clipboardData.files];
+											if (files.length > 0) {
+												e.preventDefault();
+												void att.addFiles(files);
+											}
+										}}
+										onCompositionStart={ime.onCompositionStart}
+										onCompositionEnd={ime.onCompositionEnd}
+										onBlur={ime.onBlur}
+										onKeyDown={(e) => {
+											if (ime.shouldIgnoreKeyDown(e)) return;
+											if (refMenu.onKeyDown(e)) return;
+											if (e.key === "Enter" && !e.shiftKey) {
+												e.preventDefault();
+												void submit();
+											}
+										}}
+									/>
+								</div>
 								{/*
 								 * 工具行。宽屏一行：附件 + 分隔、选项胶囊（对象在最前，其余三个在选全局助手时收起）、发送钮。
 								 * 窄屏两行：附件与发送钮在第一行两端；分隔线下选项单独占第二行——对象、orb 是小圆圈，项目名拿剩下的宽度。
