@@ -163,6 +163,9 @@ type CreateParams struct {
 	// Untrusted 为真时新 orb 不可信（M38 第 3a 节）：setup 与出站代理只给项目显式允许的主人凭据；不认领预热池、不选用
 	// 也不发布项目快照，不能是池 orb 或构建 orb。SnapshotOf 的来源 orb 不可信时一律置真（快照派生沿用来源的标记）。
 	Untrusted bool
+	// EgressOverride 非 nil 时与 orb 同一事务写入 orb_desktops.proxy_override（M36 桌面出口临时覆盖；'' = 直连，
+	// bpx_… = 该代理）。M39 恢复工作区时原样还原来源 orb 的覆盖（跨计划契约 8），其余路径不置位。
+	EgressOverride *string
 }
 
 // agent 沙箱 orb 的网络模式（M30，与 orbs.sandbox_network 取值一致）。
@@ -1025,6 +1028,11 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 		}
 		if p.BrowserProfileID != "" {
 			if err := bindProfileIn(ctx, q, orbID, p.BrowserProfileID, p.ProfileMode, now); err != nil {
+				return err
+			}
+		}
+		if p.EgressOverride != nil {
+			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: orbID, ProxyOverride: p.EgressOverride, Now: now}); err != nil {
 				return err
 			}
 		}

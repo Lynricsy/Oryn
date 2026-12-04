@@ -122,6 +122,8 @@ type Service struct {
 	// reclaimer 是工作区回收的钩子（M39，SetReclaimer；nil = 不回收）：维护唤醒不起 agent、用户活动取消回收、线程删除后
 	// 释放没人引用的归档、Orb.reclaimAt。
 	reclaimer Reclaimer
+	// wsa 是工作区归档服务（M39 恢复，SetWorkspaceArchives；nil = 不支持，线程无 orb 时一律 no_orb）。
+	wsa WorkspaceArchives
 	// lib 是全局助手文件库（M13，SetLibrary 在服务对外可用之前设置；nil = 助手对话不接受 orynFiles）。
 	lib LibraryFiles
 	// runnerAgent 是 runner 线程的 SSH 身份与项目层附加交付（M21，SetRunnerAgent 在服务对外可用之前设置；nil = 不支持）。
@@ -482,6 +484,8 @@ type thread struct {
 	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
 	// 不进 queue、不挡静止闸门，搬迁结束时经 releaseHeldLocked / returnHeldLocked 放出。
 	swapHeld []*heldCmd
+	// restoring 为真表示线程没有 orb、正在从工作区归档恢复（M39，workspace.go）：状态报 provisioning。
+	restoring bool
 }
 
 // msgSlot 是消息顺序队列里的一个位置。ready 之前 frame 为 nil；ready 且 frame 为 nil 表示该消息已失败
@@ -541,7 +545,11 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		for _, f := range held {
 			t.swapHeld = append(t.swapHeld, &heldCmd{frame: f})
 		}
-		if len(held) > 0 {
+		switch {
+		case len(held) == 0:
+		case t.orbID == "":
+			// 没有 orb：工作区已保存、正在恢复或上次恢复失败（M39）。暂持帧等恢复改绑后放出（rebound）
+		default:
 			if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
 				slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
 			} else if !active {
@@ -719,6 +727,9 @@ func (t *thread) agentReady() bool {
 
 // status 推导线程状态：所在 orb 为 failed 时一律 error（Thread.error 带原因），其余按 C4 规则。调用方持有 t.mu。
 func (s *Service) status(t *thread) string {
+	if t.restoring && t.orbID == "" {
+		return StateProvisioning
+	}
 	orbState := s.orbState(t.orbID)
 	if t.failed || orbState == orbStateFailed {
 		return StateError

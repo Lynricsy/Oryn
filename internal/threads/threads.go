@@ -610,6 +610,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		api := ThreadToAPI(t, labels[t.ID])
 		api.PortalURLTemplate = s.portalTemplate(t.ID)
 		api.Error = s.threadError(ctx, t, reasons)
+		api.Workspace = s.workspaceView(ctx, t)
 		if c, ok := children[t.ID]; ok {
 			api.ChildCount, api.ChildDoneCount = &c[0], &c[1]
 		}
@@ -1254,7 +1255,7 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 	}
 	src.mu.Unlock()
 	if orbID == "" {
-		return apigen.Thread{}, errf("no_orb", "source thread has no orb")
+		return apigen.Thread{}, s.noOrbErr(ctx, src.id)
 	}
 	// 搬迁（M37）期间不 fork：share 会给来源 orb 多挂一个线程，copy 会以它为源拍快照（forkCopy 在事务里复核）
 	if swapping, err := s.orbSwapping(ctx, orbID); err != nil {

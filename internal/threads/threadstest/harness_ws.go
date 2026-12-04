@@ -1,0 +1,185 @@
+package threadstest
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/orbs"
+)
+
+// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录（~/.oryn/threads/<id>）与
+// ~/workspace 打成 S1 布局的 tar（threads/<id>/**、repo/**，末尾 manifest.json，trailer 带去掉 treeEntries 的 manifest），
+// 导入把它们解回目标 orb 的 $HOME。只为线程服务的恢复测试：不比对 git 状态（inspect 只有 mode/root）。
+
+// WorkspaceExport 实现 wsarchive.Orbs：orb 须有 link（同真实封装：没有 link → orbs.ErrOrbNotReady，不唤醒）。
+func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string) (*http.Response, error) {
+	if _, ok := o.Ctl(orbID); !ok {
+		return nil, fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)
+	}
+	o.mu.Lock()
+	o.exports = append(o.exports, orbID)
+	o.mu.Unlock()
+	home := o.Home(orbID)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	add := func(src, prefix string) error {
+		return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			rel, _ := filepath.Rel(src, p)
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: prefix + "/" + filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(b))}); err != nil {
+				return err
+			}
+			_, err = tw.Write(b)
+			return err
+		})
+	}
+	man := apigen.WorkspaceArchiveManifest{Version: 1, Root: "workspace", Mode: "plain", Threads: []apigen.ThreadID{},
+		Inspect: apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{}}}
+	sorted := append([]string(nil), threads...)
+	sort.Strings(sorted)
+	for _, id := range sorted {
+		dir := filepath.Join(home, ".oryn", "threads", id)
+		if _, err := os.Stat(dir); err != nil {
+			return nil, &orbs.OrbdError{Status: http.StatusBadRequest, Code: "session_missing", Message: id}
+		}
+		if err := add(dir, "threads/"+id); err != nil {
+			return nil, err
+		}
+		man.Threads = append(man.Threads, id)
+		man.Inspect.Threads[id] = id
+	}
+	if err := add(filepath.Join(home, "workspace"), "repo"); err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(man)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "manifest.json", Mode: 0o644, Size: int64(len(body))}); err != nil {
+		return nil, err
+	}
+	if _, err := tw.Write(body); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/x-tar"}},
+		Body:    io.NopCloser(&buf),
+		Trailer: http.Header{orbs.WorkspaceManifestTrailer: {base64.StdEncoding.EncodeToString(body)}}}
+	return resp, nil
+}
+
+// WorkspaceImport 实现 wsarchive.Orbs：把 tar 读完后解进目标 orb 的 $HOME（会话目录整体替换）；FailImport 设置的错误非 nil
+// 时读完流再返回它（目标不变）。
+func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error) {
+	var res apigen.WorkspaceImportResult
+	if _, ok := o.Ctl(orbID); !ok {
+		return res, fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)
+	}
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return res, err
+	}
+	o.mu.Lock()
+	o.imports = append(o.imports, orbID)
+	importErr, changed := o.importErr, o.setupChanged
+	o.mu.Unlock()
+	if importErr != nil {
+		return res, importErr
+	}
+	home := o.Home(orbID)
+	tr := tar.NewReader(bytes.NewReader(raw))
+	replaced := map[string]bool{}
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return res, &orbs.OrbdError{Status: http.StatusBadRequest, Code: "invalid", Message: err.Error()}
+		}
+		var dst string
+		switch {
+		case h.Name == "manifest.json":
+			continue
+		case strings.HasPrefix(h.Name, "threads/"):
+			rest := strings.TrimPrefix(h.Name, "threads/")
+			id, _, _ := strings.Cut(rest, "/")
+			if !replaced[id] {
+				replaced[id] = true
+				_ = os.RemoveAll(filepath.Join(home, ".oryn", "threads", id))
+			}
+			dst = filepath.Join(home, ".oryn", "threads", filepath.FromSlash(rest))
+		case strings.HasPrefix(h.Name, "repo/"):
+			dst = filepath.Join(home, "workspace", filepath.FromSlash(strings.TrimPrefix(h.Name, "repo/")))
+		default:
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return res, err
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return res, err
+		}
+		if err := os.WriteFile(dst, b, 0o644); err != nil {
+			return res, err
+		}
+		res.Files++
+		res.Bytes += int64(len(b))
+	}
+	res.SetupInputsChanged = changed
+	return res, nil
+}
+
+// WorkspaceInspect 实现 wsarchive.Orbs（替身不比对：只有 mode / root）。
+func (o *Orbs) WorkspaceInspect(context.Context, string, []string, bool) (apigen.WorkspaceInspect, error) {
+	return apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{}}, nil
+}
+
+// FailImport 让之后的 WorkspaceImport 返回 err（nil 恢复成功）。
+func (o *Orbs) FailImport(err error) {
+	o.mu.Lock()
+	o.importErr = err
+	o.mu.Unlock()
+}
+
+// SetupChanged 设置之后导入结果的 setupInputsChanged。
+func (o *Orbs) SetupChanged(on bool) {
+	o.mu.Lock()
+	o.setupChanged = on
+	o.mu.Unlock()
+}
+
+// Exports / Imports 返回工作区导出、导入过的 orb（按调用顺序）。
+func (o *Orbs) Exports() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.exports...)
+}
+
+func (o *Orbs) Imports() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.imports...)
+}

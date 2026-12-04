@@ -17,24 +17,28 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// orb 热换（M37 第一期：同 provider 快照热换）与回滚的持久化状态机（docs/plan-m37.md 第 2、3 节）。一行 swap_ops =
-// 一次搬迁，阶段先落库再做下一步；控制面关闭时保留阶段返回，重启由 recoverSwaps 续作。
+// orb 热换（M37 第一期：同 provider 快照热换）、回滚与工作区恢复（M39）的持久化状态机（docs/plan-m37.md 第 2、3 节，
+// docs/plan-m39.md 第 7 节）。一行 swap_ops = 一次搬迁，阶段先落库再做下一步；控制面关闭时保留阶段返回，重启由
+// recoverSwaps 续作。
 //
 //	snapshot：quiesce → snapshot → create_orb → probe → rebind → done
 //	rollback：quiesce → create_orb（唤醒保留的旧 orb，不新建）→ probe → rebind → done
+//	restore： create_orb → import → probe → rebind → done（来源 orb 已被回收删除，线程挂在工作区归档上）
 //
 // 任何一步失败（failSwap）：删掉新建的目标 orb（回滚则把旧 orb 重新冻结），线程留在来源 orb，暂持的输入放回；来源 orb
 // 任何时候都不删。改绑（rebind）在一个事务里：线程 CAS、公开分享复制、阶段写 done，并经 ProfileHandOver 移交 Profile 租约
-// 与桌面出口覆盖（跨计划契约 8）。
+// 与桌面出口覆盖（跨计划契约 8）。恢复的失败与改绑另见 workspace.go（归档保留、线程进 error、暂持的消息留到下次恢复）。
 
-// 搬迁种类与阶段（共享契约：M39 追加 transfer / restore 与 export / import，本版本遇到未知值只告警跳过）。
+// 搬迁种类与阶段（共享契约：M39 还会追加 transfer 与 export；本版本遇到未知值只告警跳过）。
 const (
 	SwapKindSnapshot = "snapshot"
 	SwapKindRollback = "rollback"
+	SwapKindRestore  = "restore"
 
 	SwapStageQuiesce   = "quiesce"
 	SwapStageSnapshot  = "snapshot"
 	SwapStageCreateOrb = "create_orb"
+	SwapStageImport    = "import"
 	SwapStageProbe     = "probe"
 	SwapStageRebind    = "rebind"
 	SwapStageDone      = "done"
@@ -46,7 +50,7 @@ const (
 const (
 	// CodeSwapUnsupported：来源是 runner / box / 电脑 / 协调 orb / 沙箱 / 池 orb、状态不对、没有线程或有非工作线程（400）。
 	CodeSwapUnsupported = "swap_unsupported"
-	// CodeSwapCrossProvider：请求的 provider 与来源不同（400；M39 移除）。
+	// CodeSwapCrossProvider：请求的 provider 与来源不同（400；M39 S7 移除）。
 	CodeSwapCrossProvider = "swap_cross_provider"
 	// CodeSwapSameType：目标类型就是当前类型（400）。
 	CodeSwapSameType = "swap_same_type"
@@ -66,6 +70,9 @@ const (
 	SwapFailProbe          = "probe_failed"
 	SwapFailThreadsChanged = "threads_changed"
 	SwapFailRebind         = "rebind_failed"
+	// M39 恢复：导入工作区失败、不可信备份记着浏览器 Profile（硬拒绝）。
+	SwapFailImport           = "import_failed"
+	SwapFailUntrustedProfile = "untrusted_profile"
 )
 
 // 轮询间隔；变量仅为测试可调小。
@@ -99,7 +106,7 @@ type SwapRequest struct {
 	RequestedBy string
 }
 
-// OrbSwap 是一次搬迁的对外视图（S7 转成 apigen.OrbSwap）。可选字段：ToOrbID / ErrorCode / Error 为空串表示没有。
+// OrbSwap 是一次搬迁的对外视图（S7 转成 apigen.OrbSwap）。可选字段：ToOrbID / ErrorCode / Error / ArchiveID 为空串表示没有。
 type OrbSwap struct {
 	ID             string
 	Kind           string
@@ -118,6 +125,8 @@ type OrbSwap struct {
 	UpdatedAt   int64
 	FinishedAt  *int64
 	RetainUntil *int64
+	// ArchiveID 是 restore 被恢复的归档（M39）。
+	ArchiveID string
 }
 
 // OrbRollback 表示 orb 是一次已完成热换的目标、旧 orb 仍保留到 Until（毫秒）可回滚（Orb.rollback 的数据源）。
@@ -162,6 +171,7 @@ var errSwapMoved = errors.New("threads: swap moved on")
 var swapStages = map[string][]string{
 	SwapKindSnapshot: {SwapStageQuiesce, SwapStageSnapshot, SwapStageCreateOrb, SwapStageProbe, SwapStageRebind},
 	SwapKindRollback: {SwapStageQuiesce, SwapStageCreateOrb, SwapStageProbe, SwapStageRebind},
+	SwapKindRestore:  {SwapStageCreateOrb, SwapStageImport, SwapStageProbe, SwapStageRebind},
 }
 
 func knownSwap(kind, stage string) bool { return slices.Contains(swapStages[kind], stage) }
@@ -189,6 +199,7 @@ func (s *Service) swapView(ctx context.Context, op db.SwapOp) (OrbSwap, error) {
 		Cancellable: op.FinishedAt == nil && op.Stage == SwapStageQuiesce,
 		ErrorCode:   deref(op.ErrorCode), Error: deref(op.Error),
 		CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, FinishedAt: op.FinishedAt, RetainUntil: op.RetainUntil,
+		ArchiveID: deref(op.ArchiveID),
 	}, nil
 }
 
@@ -693,6 +704,9 @@ func (s *Service) runSwap(ctx context.Context, id string) {
 		return
 	}
 	defer s.releaseSwap(id)
+	if op, err := s.st.Q.GetSwapOp(ctx, id); err == nil && op.Kind == SwapKindRestore && op.FinishedAt == nil {
+		s.markRestoring(ctx, id)
+	}
 	for {
 		op, err := s.st.Q.GetSwapOp(ctx, id)
 		if err != nil {
@@ -714,6 +728,8 @@ func (s *Service) runSwap(ctx context.Context, id string) {
 			step = s.swapQuiesce(ctx, op)
 		case SwapStageSnapshot:
 			step = s.swapSnapshot(ctx, op)
+		case SwapStageImport:
+			step = s.swapImport(ctx, op)
 		case SwapStageCreateOrb:
 			step = s.swapCreateOrb(ctx, op)
 		case SwapStageProbe:
@@ -831,7 +847,7 @@ func (s *Service) swapSnapshot(ctx context.Context, op db.SwapOp) error {
 
 // swapCreateOrb 建出（或沿用已建的）目标 orb 并等它就绪。快照热换：目标与 swap_ops.to_orb_id 同一事务写入
 // （CreateParams.SwapOp），重启后沿用它，不建第二台；沿用来源的项目、GitHub 身份与全自动标记，不带 Profile（改绑时移交）。
-// 回滚：唤醒保留的旧 orb。
+// 回滚：唤醒保留的旧 orb。恢复：目标规格见 workspaceTarget（workspace.go），就绪后进入 import。
 func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 	from := deref(op.FromOrbID)
 	to := deref(op.ToOrbID)
@@ -842,14 +858,25 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 		}
 	}
 	if to == "" {
-		src, err := s.st.Q.GetOrb(ctx, from)
-		if err != nil {
-			return err
+		var req OrbCreate
+		var notices []string
+		switch op.Kind {
+		case SwapKindRestore:
+			r, n, err := s.workspaceTarget(ctx, op)
+			if err != nil {
+				return err
+			}
+			req, notices = r, n
+		default:
+			src, err := s.st.Q.GetOrb(ctx, from)
+			if err != nil {
+				return err
+			}
+			// 新 orb 沿用来源的 GitHub 身份、全自动与不可信标记（跨计划契约 10，M38）。热换只用这台 orb 自己的快照（SnapshotID
+			// 非空时 orbs 不选用项目快照），也不认领预热池（契约 11）。
+			req = OrbCreate{Type: op.TargetType, ProjectID: deref(src.ProjectID), SnapshotOf: from, SnapshotID: deref(op.SnapshotID),
+				GithubIdentity: src.GithubIdentity, Automation: src.Automation, Untrusted: src.Untrusted, SwapOp: op.ID}
 		}
-		// 新 orb 沿用来源的 GitHub 身份、全自动与不可信标记（跨计划契约 10，M38）。热换只用这台 orb 自己的快照（SnapshotID
-		// 非空时 orbs 不选用项目快照），也不认领预热池（契约 11）。
-		req := OrbCreate{Type: op.TargetType, ProjectID: deref(src.ProjectID), SnapshotOf: from, SnapshotID: deref(op.SnapshotID),
-			GithubIdentity: src.GithubIdentity, Automation: src.Automation, Untrusted: src.Untrusted, SwapOp: op.ID}
 		o, err := s.orbs.Create(ctx, req)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -863,12 +890,17 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 		to = o.ID
 		op.ToOrbID = &to
 		s.publishOrbs(ctx, from, to)
+		s.swapNotice(ctx, op.ID, notices...)
 	}
 	if err := s.waitSwapTarget(ctx, op, to); err != nil {
 		return err
 	}
 	op.ToOrbID = &to
-	return s.advanceSwap(ctx, op, SwapStageProbe)
+	next := SwapStageProbe
+	if op.Kind == SwapKindRestore {
+		next = SwapStageImport
+	}
+	return s.advanceSwap(ctx, op, next)
 }
 
 // waitSwapTarget 等目标 orb ready 且 link 已接入；冻结 / 停机的（回滚的旧 orb）先唤醒，failed / 删除即失败。
@@ -964,8 +996,12 @@ func (s *Service) swapProbe(ctx context.Context, op db.SwapOp) error {
 
 // swapRebind：先停掉来源 orb 上各线程的 agent（旧 orb 冻结前不再写会话），再在一个事务里（经 ProfileHandOver，与
 // Profile 租约、桌面出口覆盖的移交同一事务）核对线程集合、CAS 改绑、复制未过期的公开分享并把阶段写成 done。
-// 提交后各线程改指新 orb、放出暂持的输入并启动 agent；旧 orb 冻结保留到 retain_until。
+// 提交后各线程改指新 orb、放出暂持的输入并启动 agent；旧 orb 冻结保留到 retain_until。恢复走 restoreRebind（来源 orb
+// 已删除，没有 Profile 移交）。
 func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
+	if op.Kind == SwapKindRestore {
+		return s.restoreRebind(ctx, op)
+	}
 	from, to := deref(op.FromOrbID), deref(op.ToOrbID)
 	tids, err := s.st.Q.ListSwapOpThreads(ctx, op.ID)
 	if err != nil {
@@ -1066,7 +1102,7 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 
 // rebound 在改绑提交后更新各线程的内存状态（同 orb 删除时的重置，handleOrbEvent），放出暂持的输入并在新 orb 上启动 agent。
 // 提交之后（Profile 装载期间）才从库加载的线程已经指向新 orb，期间受理的命令已按新 orb 排队或下发：不重置，免得关掉
-// 新 orb 上刚起的 agent、丢掉在途应答；没有 agent 时照常启动。
+// 新 orb 上刚起的 agent、丢掉在途应答；没有 agent 时照常启动。恢复的线程（原来没有 orb）同时清掉恢复中与上次恢复失败的标记。
 func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 	var starts []string
 	for _, r := range rows {
@@ -1081,6 +1117,10 @@ func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 			}
 			t.mu.Unlock()
 			continue
+		}
+		if t.orbID == "" {
+			t.restoring = false
+			s.clearFailedLocked(t)
 		}
 		t.orbID = to
 		if t.agent != nil {
@@ -1109,8 +1149,13 @@ func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 }
 
 // failSwap 以 failed 结束搬迁：快照热换删掉目标 orb（没有线程，快照随它释放），回滚把唤醒的旧 orb 重新冻结；线程留在
-// 来源 orb（不进 error），暂持的输入放回并推一条 notice。来源 orb 从不删除。
+// 来源 orb（不进 error），暂持的输入放回并推一条 notice。来源 orb 从不删除。恢复走 failRestore（线程没有可回的 orb：
+// 进 error，归档保留，暂持的消息留到下一次恢复）。
 func (s *Service) failSwap(ctx context.Context, op db.SwapOp, code string, cause error) {
+	if op.Kind == SwapKindRestore {
+		s.failRestore(ctx, op, code, cause)
+		return
+	}
 	// 阶段开始时读到的行可能还没有目标（本阶段刚建出来，与 orb 同一事务写入 to_orb_id）：以库里的为准
 	if cur, err := s.st.Q.GetSwapOp(ctx, op.ID); err == nil {
 		op.ToOrbID = cur.ToOrbID

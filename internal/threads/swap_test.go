@@ -86,6 +86,9 @@ type swapEnv struct {
 	s   *threads.Service
 	cfg threads.Config
 	ho  *recHandOver
+	// M39：wsa 非 nil 时装配给线程服务（恢复）；profiles 非 nil 时同样装配。
+	wsa      threads.WorkspaceArchives
+	profiles threads.Profiles
 }
 
 func newSwapEnv(t *testing.T, mod func(*threads.Config)) *swapEnv {
@@ -112,6 +115,12 @@ func newSwapEnv(t *testing.T, mod func(*threads.Config)) *swapEnv {
 func (e *swapEnv) start() {
 	e.s = threads.New(e.cfg, e.st, e.o)
 	e.s.SetHandOver(e.ho)
+	if e.profiles != nil {
+		e.s.SetProfiles(e.profiles)
+	}
+	if e.wsa != nil {
+		e.s.SetWorkspaceArchives(e.wsa)
+	}
 	e.s.StartSwaps()
 	e.t.Cleanup(e.s.Close)
 }

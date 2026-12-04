@@ -94,6 +94,14 @@ type Orbs struct {
 	worktrees []apigen.LinkCtlWorktreeAddParams
 	// boxStopped 是 BoxStopped 对各 orb 报告的结果（SetBoxStopped；M23 box 闸门）。
 	boxStopped map[string]bool
+	// creates 记录 Create 收到的参数（按调用顺序）；claims 记录 ClaimPool 的调用（M39 恢复不认领预热池）。
+	creates []threads.OrbCreate
+	claims  []threads.OrbCreate
+	// importErr 非 nil 时 WorkspaceImport 返回它；setupChanged 是导入结果的 setupInputsChanged（M39，FailImport / SetupChanged）。
+	importErr    error
+	setupChanged bool
+	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
+	exports, imports []string
 }
 
 // callGate 是一个 ctl 方法的闸门：请求到达时关闭 arrived，等 release 关闭后才处理。
@@ -249,12 +257,23 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 	if failErr != nil {
 		return db.Orb{}, failErr
 	}
+	o.mu.Lock()
+	o.creates = append(o.creates, p)
+	o.mu.Unlock()
 	id := ids.Orb()
 	row := db.CreateOrbParams{ID: id, ProviderID: o.provID, Type: "medium", Cpus: 4, MemoryMb: 8192, Image: "test",
 		State: "requested", StateChangedAt: time.Now().UnixMilli(), TokenHash: ids.Hash("oot_" + id), CreatedAt: time.Now().UnixMilli(),
 		Coordinator: p.Coordinator}
 	if p.Type != "" {
 		row.Type = p.Type
+	}
+	if p.Provider != "" {
+		// 同 orbs.resolveTarget：provider 按 id 或名字（不存在时沿用测试 provider）
+		if pr, err := o.st.Q.GetProvider(ctx, p.Provider); err == nil {
+			row.ProviderID = pr.ID
+		} else if pr, err := o.st.Q.GetProviderByName(ctx, p.Provider); err == nil {
+			row.ProviderID = pr.ID
+		}
 	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
@@ -289,6 +308,17 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 			}
 			if n == 0 {
 				return fmt.Errorf("swap %s already finished", p.SwapOp)
+			}
+		}
+		// 同 orbs.insertOrb：Profile 绑定与桌面出口覆盖与 orb 同一事务写入 orb_desktops
+		if p.BrowserProfileID != "" {
+			if err := q.UpsertOrbDesktopProfile(ctx, orbs.ProfileBinding(id, p.BrowserProfileID, apigen.BrowserProfileMode(p.ProfileMode), time.Now().UnixMilli())); err != nil {
+				return err
+			}
+		}
+		if p.EgressOverride != nil {
+			if err := q.SetOrbDesktopProxyOverride(ctx, db.SetOrbDesktopProxyOverrideParams{OrbID: id, ProxyOverride: p.EgressOverride, Now: time.Now().UnixMilli()}); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -654,8 +684,27 @@ func (o *Orbs) TouchAgent(context.Context, string) {}
 // SetQuiescence 实现 threads.Orbs。
 func (o *Orbs) SetQuiescence(func(string, func() bool) bool) {}
 
-// ClaimPool 实现 threads.Orbs：替身没有预热池，永远不认领。
-func (o *Orbs) ClaimPool(context.Context, threads.OrbCreate) (db.Orb, bool) { return db.Orb{}, false }
+// ClaimPool 实现 threads.Orbs：替身没有预热池，永远不认领（调用记进 ClaimPools）。
+func (o *Orbs) ClaimPool(_ context.Context, p threads.OrbCreate) (db.Orb, bool) {
+	o.mu.Lock()
+	o.claims = append(o.claims, p)
+	o.mu.Unlock()
+	return db.Orb{}, false
+}
+
+// Creates 返回 Create 收到的参数（按调用顺序）。
+func (o *Orbs) Creates() []threads.OrbCreate {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]threads.OrbCreate(nil), o.creates...)
+}
+
+// ClaimPools 返回 ClaimPool 收到的参数（按调用顺序）。
+func (o *Orbs) ClaimPools() []threads.OrbCreate {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]threads.OrbCreate(nil), o.claims...)
+}
 
 // AddRunner 建一个 runner（driver='runner' 的 provider + kind='runner' 的 orb，stopped）并记下其 hello 信息，
 // 返回 provider id 与 orb id。之后用 ConnectRunner 让它上线。

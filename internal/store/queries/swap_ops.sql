@@ -101,3 +101,13 @@ ORDER BY finished_at, id;
 -- The snapshot an orb was spawned from was taken by a swap (Orb.snapshotKind = swap).
 -- name: IsSwapSnapshot :one
 SELECT CAST(EXISTS (SELECT 1 FROM swap_ops WHERE snapshot_id = CAST(@snapshot_id AS TEXT)) AS BOOLEAN);
+
+-- M39 restore: the threads still parked on a workspace archive (orb_id NULL; archived ones included). They all move to
+-- the restored orb together.
+-- name: ListThreadsByArchive :many
+SELECT * FROM threads WHERE workspace_archive_id = CAST(@archive_id AS TEXT) AND orb_id IS NULL ORDER BY id;
+
+-- The newest move tied to a workspace archive (restore: the archive restored; transfer: its relay archive). Thread.workspace
+-- reads it to tell saved / restoring / restore_failed apart.
+-- name: GetLatestSwapOpByArchive :one
+SELECT * FROM swap_ops WHERE archive_id = CAST(@archive_id AS TEXT) ORDER BY created_at DESC, id DESC LIMIT 1;

@@ -500,6 +500,45 @@ opsconf 键：`workspace.reclaim_after`（`reclaimAfterMs`，`KindDurationMs`）
 - 本步只有配置链路，回收、提示条、保留期到期都在 S5 落地。S5 取值：`opsconf.Conf.Current().Workspace`（无锁）；热更新用 `Conf.Subscribe(func(config.Orynd))`（`Apply` 成功后持锁同步回调，回调里不得再 `Apply`），像 `orbs.Service.SetOps` 那样存进 atomic，下一轮对账读取。
 - 验收：`go test ./internal/config/ ./internal/opsconf/ ./internal/api/ ./internal/coord/ -count=1`（`TestWorkspaceConfig`、`TestValidateOps`、`TestWorkspaceOverrides`、`TestParsePatch`、`TestOpsSettings`）、`go vet ./...`、`make lint-spec`、`make check-gen`、`web` 下 `bun run check` 与 `bun run test`（`ServerSettings.test.tsx` 新增四项读写与 0 值说明、备份保留期确认、提示不短于释放时长被拒）通过。
 
+### S6 恢复
+
+- 状态机（`internal/threads/swap.go` + 新文件 `workspace.go`）：`SwapKindRestore`，`SwapStageImport`；`restore` 的阶段 `create_orb → import → probe → rebind → done`，行直接以 `create_orb` 写入（没有 `quiesce`：来源 orb 已删除，线程本就静止）。`runSwap` 开始推进 `restore`（含重启续作）时先 `markRestoring`；`swapCreateOrb` 的 `restore` 分支取 `workspaceTarget`，目标与 `swap_ops.to_orb_id` 同事务写入（`CreateParams.SwapOp`，重启不建第二台）；`swapImport` 调 `WorkspaceArchives.Import`，导入结果 `setupInputsChanged` 为真时推 D2 的 notice；探测沿用 M37 的 `swapProbe`；`swapRebind` 对 `restore` 转到 `restoreRebind`；`failSwap` 对 `restore` 转到 `failRestore`。
+- 受理：`startRestore(archive, by)`，事务里先查 `GetActiveSwapOpByOrb(归档的 orb)`（`swap_ops_active_from` 保证一台 orb 只有一次未结束的搬迁）：已有同一归档的恢复就加入，否则写行与 `swap_op_threads`（`ListThreadsByArchive`：`orb_id` 为空、仍指向归档的线程，含已归档的）。归档不是 `ready` 或没有线程 → `no_orb`。目标规格 `restoreTarget`：沿用归档的 provider / 类型，provider 停用、不存在、是 runner / 协调宿主或类型已不在类型表里时取空（`orbs.Create` 按项目默认解析）。
+- 与计划的出入：计划里的单一入口 `restoreOrNoOrb` 拆成三个函数，按入口语义分别接入：
+  - `restoreGateLocked`（`Command`、`commandWithAttachments`）：消息类命令（`heldCommands`，与 M37 暂持同一分类）暂持进 `startup_frames`（复用 `holdLocked` 与逐帧投递凭据），然后 `beginRestoreLocked` 启动或加入恢复；其余命令回 `workspace_restoring` / `workspace_saved`。改绑已提交、内存还没交接时也暂持（`rebound` 放出）。
+  - `wakeRestore`（`Wake`）：启动或加入恢复。
+  - `noOrbErr`（`call`、`UIResponse`、`waitAgentReady`、`Fork`）：不触发恢复，回 `workspace_saved` / `workspace_restoring` / `no_orb`。
+  - 恢复启动失败只记日志：消息已持久化，下一条消息或 `POST …/workspace/restore` 会再启动。
+- 线程状态：`thread.restoring` 为真时报 `provisioning`。先标记、再启动，所以很快失败的恢复不会被标记覆盖。`pendingStartup` 对没有 orb 的线程只把暂持帧挂回 `swapHeld`，不放出。
+- 改绑 `restoreRebind`：在一个事务里依次执行：
+  1. `CountThreadsByArchive`、`ListThreadsByArchive`；
+  2. `RebindArchivedThreadsCAS`，行数必须等于计数，否则 `threads_changed`（并发删除线程会让两者一起变小）；
+  3. 软删归档行，`FinishSwapOp(rebind → done)`，`MarkFromReleased`（来源 orb 早已删除，不交给 `retainSweep`）。
+
+  事务提交后删除归档文件；`rebound` 把各线程改指到新 orb、清掉 `restoring`、放出暂持帧并启动 agent。恢复不调用 `HandOver`：旧 orb 已经不存在，桌面状态在建 orb 时显式写入。
+- 桌面状态（`workspaceTarget`）：从归档的 `desktop_state` 解出 `{profileId, profileMode, egressOverride}`。
+  - `profileId` 为空表示显式无 Profile：不调用 `ResolveForNewOrb`，`BrowserProfileID` 留空。
+  - `profileId` 非空且 Profile 仍存在：以显式指针调用 `ResolveForNewOrb`，模式原样传入。
+  - Profile 已被删除：以无 Profile 恢复，并推 notice。
+  - 出口覆盖经新字段 `orbs.CreateParams.EgressOverride` / `threads.OrbCreate.EgressOverride`，在 `insertOrb` 里与 orb 同一事务写入 `orb_desktops.proxy_override`；指向的代理已被删除时去掉覆盖并推 notice。
+  - `github_identity`、`automation`、`untrusted` 取归档行（契约 10）。恢复从不认领预热池；`Untrusted` 由 `orbs.Create` 拒绝选用项目快照（契约 11）。
+  - 不可信归档记录了 Profile 时，在建 orb 之前以 `untrusted_profile` 失败。
+- 失败 `failRestore`：删除已建的目标 orb，归档保留；每个线程以 `restore_failed: <code>: <详情>` 进 error（`markFailed`），暂持帧留在 `startup_frames`，下一次恢复成功后恰好下发一次。错误码新增 `SwapFailImport = import_failed`、`SwapFailUntrustedProfile = untrusted_profile`、`SwapFailThreadsChanged`（沿用 M37）。
+- 视图：`Thread.workspace`（`workspaceView`，`threadAPI` 与 `List` 填充）。线程没有 orb 且挂在 `ready` 归档上时给出 `saved`；该归档最近一次恢复（新查询 `GetLatestSwapOpByArchive`）未结束时为 `restoring`，失败时为 `restore_failed` 并带 `errorCode` / `error`。`OrbSwap.ArchiveID` 取 `swap_ops.archive_id`。
+- 新查询（`make gen`）：`ListThreadsByArchive`、`GetLatestSwapOpByArchive`。`threads.WorkspaceArchives` 接口只有 `Get`、`Import`、`Release`（由 `wsarchive.Service` 实现）。服务器在 `SetHandOver` 之后、`StartSwaps` 之前调用 `SetWorkspaceArchives`。
+- 顺带修掉 S3 记下的问题：控制面中途放弃导出后，同一 orb 会在约 60 秒内一直回 409 `busy`。`orbdrt.rollingConn`（`newRollingConn`）的读方向读到对端关闭（EOF 或其它非超时错误）后，立即把写截止时间设为现在，后续写一律返回 `errPeerClosed`，导出处理器随即退出。`TestExportImportInterrupted` 改为导出一个超过 yamux 流控窗口的文件，并断言放弃后立即重试同一 orb 不再得到 `busy`。
+- 测试辅助：`threadstest` 新增 `harness_ws.go`（`wsarchive.Orbs` 的替身：导出把 `$HOME` 下的会话目录与 `~/workspace` 打成 S1 布局的 tar，导入解回去；`FailImport`、`SetupChanged`、`Exports`、`Imports`），`Creates` / `ClaimPools` 记录建 orb 参数与认领池调用；`Create` 的 `Provider` 按 id 或名字解析。
+- 验收：`go test ./internal/threads/ -run TestRestore -count=1` 通过，各测试覆盖：
+  - `TestRestoreMessage`：消息暂持，恢复后恰好下发一次；已归档的兄弟线程挂到同一台新 orb。
+  - `TestRestoreRestartResumes`：恢复中重启后续作，不建第二台 orb，消息不丢不重。
+  - `TestRestoreFailures/import|probe`：目标 orb 被删、归档仍 `ready`、线程 error、`workspace.state = restore_failed`；`RestoreWorkspace` 重试成功。
+  - `TestRestoreNoOrbCases`：归档过期时 `no_orb`，`Fork` 回 `workspace_saved`。
+  - `TestRestoreThreadDeletedDuringRestore`、`TestRestoreRebindCASMismatch`：覆盖 CAS 行数校验。
+  - `TestRestoreDesktopState/a|b|c|d`：桌面状态不重新继承。
+  - `TestRestoreSetupInputsNotice`。
+
+  M37 的 `TestSwap*` 原样通过（`TestSwapRecoverSkipsUnknown` 仍用 `transfer` / `export` 作为未知值）。
+
 ### S8（契约部分）
 
 - openapi（`make gen`）：

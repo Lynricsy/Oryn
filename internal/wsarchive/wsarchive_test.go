@@ -505,6 +505,8 @@ func (c *cancelBody) Read(p []byte) (int, error) {
 // 中断（ctx 取消）后只剩 failed 行、没有临时文件或归档文件；orb 可以再次导出。
 func TestExportImportInterrupted(t *testing.T) {
 	e := newEnv(t)
+	// 一个远大于 yamux 流控窗口（256 KiB）的未跟踪文件：控制面中途放弃时 orbd 的写一定卡在流控上
+	writeFile(t, filepath.Join(e.homes[srcOrb], "workspace", "repo", "big.bin"), string(bytes.Repeat([]byte("x"), 8<<20)), 0o644)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.o.wrapExport = func(b io.ReadCloser) io.ReadCloser { return &cancelBody{ReadCloser: b, ctx: ctx, cancel: cancel} }
