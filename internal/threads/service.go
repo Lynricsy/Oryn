@@ -541,6 +541,8 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 type Progress struct {
 	// Working：线程状态是 working。
 	Working bool
+	// CardsOnly：线程状态是 awaiting_input，且待答的只有控制面确认卡（cfm_）——agent 不在回合里（M42）。
+	CardsOnly bool
 	// HostCalls：在途的宿主工具调用数。
 	HostCalls int
 	// PendingAsync：Core 报告有未完成的异步工作（后台任务）。
@@ -558,7 +560,7 @@ func (s *Service) Progress(threadID string) (p Progress, ok bool) {
 		return Progress{}, false
 	}
 	t.mu.Lock()
-	p = Progress{Working: t.state == StateWorking, HostCalls: len(t.hostCalls), PendingAsync: t.live.pendingAsync}
+	p = Progress{Working: t.state == StateWorking, CardsOnly: t.cardsOnlyLocked(), HostCalls: len(t.hostCalls), PendingAsync: t.live.pendingAsync}
 	t.mu.Unlock()
 	p.LastFrameAt = t.lastFrameAt.Load()
 	return p, true
@@ -743,18 +745,20 @@ func (t *thread) agentReady() bool {
 	return t.agentStatus == apigen.AgentStatusReady && t.agent != nil
 }
 
-// status 推导线程状态：所在 orb 为 failed 时一律 error（Thread.error 带原因），其余按 C4 规则。调用方持有 t.mu。
+// status 推导线程状态：所在 orb 为 failed 时一律 error（Thread.error 带原因），其余按 C4 规则（在途投递算 working，
+// 控制面确认卡不挡 working，见 Live.Status）。调用方持有 t.mu。
 func (s *Service) status(t *thread) string {
 	orbState := s.orbState(t.orbID)
 	if t.failed || orbState == orbStateFailed {
 		return StateError
 	}
 	orbReady := orbState == orbStateReady && t.agentReady()
-	st := t.live.Status(orbReady)
-	if st == StateIdle && t.deliveries > 0 {
-		return StateWorking
-	}
-	return st
+	return t.live.Status(orbReady, t.deliveries > 0, t.hostUI)
+}
+
+// cardsOnlyLocked 报告线程处于 awaiting_input 只因控制面确认卡（agent 不在回合里）。调用方持有 t.mu。
+func (t *thread) cardsOnlyLocked() bool {
+	return t.state == StateAwaitingInput && t.live.cardsOnly(t.hostUI)
 }
 
 // recompute 重新推导状态；变化时写库、处理未读并推送 index.patch，返回是否变化。调用方持有 t.mu。
@@ -780,7 +784,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		t.unread = true
 		_ = s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
 	}
-	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly}
+	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked()}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）

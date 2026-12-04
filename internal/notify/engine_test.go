@@ -25,6 +25,10 @@ func TestTriggerMatrix(t *testing.T) {
 			f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: prev, State: st, Focused: focused, Reason: "orb crashed"})
 		}
 	}
+	// cardsEnd：回合结束回到只剩控制面确认卡的 awaiting_input（M42）
+	cardsEnd := func(f *fixture, id string) {
+		f.s.StateChanged(threads.StateEvent{ThreadID: id, Prev: threads.StateWorking, State: threads.StateAwaitingInput, CardsOnly: true})
+	}
 	input := func(req string, focused bool) step {
 		return func(f *fixture, id string) {
 			f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: req, Frame: uiFrame(req), Focused: focused})
@@ -51,6 +55,9 @@ func TestTriggerMatrix(t *testing.T) {
 		{"作答先于定时器", []step{input("r1", false), resolved("r1"), fire}, nil},
 		{"重复事件重置同一个定时器", []step{state(threads.StateWorking, threads.StateIdle, false), state(threads.StateAwaitingInput, threads.StateIdle, false), fire}, []string{KindDone}},
 		{"出错后又完成只留最新", []step{state(threads.StateWorking, threads.StateError, false), state(threads.StateError, threads.StateIdle, false), fire}, nil},
+		// M42：确认卡亮着时又跑了一个回合（awaiting_input → working → 只剩卡的 awaiting_input）：卡只在亮起时推一次「等你输入」，
+		// 回合结束不再多发一条，也不发完成通知
+		{"确认卡亮着时回合结束不重复推送", []step{input("cfm_1", false), state(threads.StateAwaitingInput, threads.StateWorking, false), cardsEnd, fire}, []string{KindInput}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

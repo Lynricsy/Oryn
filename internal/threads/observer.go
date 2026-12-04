@@ -46,6 +46,15 @@ type StateEvent struct {
 	Quiet bool
 	// Auto 为真表示这段活动里下发的消息全是自动化投递（没有主人亲自发的消息）。
 	Auto bool
+	// CardsOnly 为真表示 State == awaiting_input 只因控制面确认卡（cfm_：M19 确认卡、M42 守门人卡）：它们不阻塞 agent，
+	// agent 已不在回合里。由 working 转入这样的 awaiting_input 与转入 idle 一样是回合结束（见 Settled）。
+	CardsOnly bool
+}
+
+// Settled 报告这次变化是否是一个回合结束后回到静止：由 working 转入 idle，或转入只剩控制面确认卡的 awaiting_input（M42）。
+// 转入 error、或转入 agent 自己的待答请求 / 视图阻塞作答 / 计划提案造成的 awaiting_input 不算，消费方按需另判。
+func (ev StateEvent) Settled() bool {
+	return ev.Prev == StateWorking && (ev.State == StateIdle || ev.State == StateAwaitingInput && ev.CardsOnly)
 }
 
 // InputEvent 是一个新的待答请求。

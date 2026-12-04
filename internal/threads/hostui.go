@@ -6,15 +6,23 @@ import (
 	"strings"
 )
 
-// 控制面发起的待答请求的 id 前缀：确认卡（M19，coord 用 ids.New("cfm") 生成）与全局助手视图的阻塞作答（M33，ids.New("vwa")）。
+// 控制面发起的待答请求的 id 前缀：确认卡（M19，coord 用 ids.New("cfm") 生成；M42 守门人卡同前缀）与全局助手视图的阻塞作答
+// （M33，ids.New("vwa")）。确认卡不阻塞 agent（见 Live.Status），视图的阻塞作答是 agent 的工具调用在等它。
 const (
 	hostUIPrefix   = "cfm_"
 	hostViewPrefix = "vwa_"
 )
 
+// isHostCard 报告待答请求 id 是否是控制面确认卡：由 RequestUI 挂上（在 host 里）且以 cfm_ 开头。
+func isHostCard(host map[string]json.RawMessage, id string) bool {
+	_, ok := host[id]
+	return ok && strings.HasPrefix(id, hostUIPrefix)
+}
+
 // RequestUI 在线程里挂一个控制面发起的待答请求：只接受 id 以 cfm_ 开头的 confirm / select 类（M19 确认卡、M42 守门人卡）
 // 与 id 以 vwa_ 开头的 input 类（M33 视图的阻塞作答）extension_ui_request 帧。请求像 agent 的请求一样进实时缓冲、广播给
-// 客户端、触发 InputRequested 并让线程变为 awaiting_input；主人的应答不写 agent 流，而在后台交给 Coordinator.UIAnswered。
+// 客户端、触发 InputRequested 并让线程变为 awaiting_input（确认卡在回合进行中不打断 working，回合结束后才是 awaiting_input，
+// 见 Live.Status）；主人的应答不写 agent 流，而在后台交给 Coordinator.UIAnswered。
 // 同一 id 重复调用幂等。
 func (s *Service) RequestUI(ctx context.Context, threadID string, frame json.RawMessage) error {
 	var h frameHead

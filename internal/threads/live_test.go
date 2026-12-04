@@ -13,12 +13,12 @@ func raw(s string) json.RawMessage { return json.RawMessage(s) }
 
 func TestLiveMessageAndToolLifecycle(t *testing.T) {
 	l := NewLive()
-	assert.Equal(t, StateProvisioning, l.Status(false))
+	assert.Equal(t, StateProvisioning, l.Status(false, false, nil))
 	l.AgentReady()
-	assert.Equal(t, StateIdle, l.Status(true))
+	assert.Equal(t, StateIdle, l.Status(true, false, nil))
 
 	l.ApplyFrame(raw(`{"type":"agent_start"}`))
-	assert.Equal(t, StateWorking, l.Status(true))
+	assert.Equal(t, StateWorking, l.Status(true, false, nil))
 	l.ApplyFrame(raw(`{"type":"message_start","message":{"role":"assistant","timestamp":100}}`))
 	l.ApplyFrame(raw(`{"type":"message_update","message":{"role":"assistant"}}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`))
@@ -40,18 +40,18 @@ func TestLiveMessageAndToolLifecycle(t *testing.T) {
 	assert.Empty(t, l.Subagents(), "父工具清除时子 agent 一并清除")
 
 	l.ApplyFrame(raw(`{"type":"agent_end","isTerminal":false}`))
-	assert.Equal(t, StateWorking, l.Status(true), "非终结 agent_end 不结束工作")
+	assert.Equal(t, StateWorking, l.Status(true, false, nil), "非终结 agent_end 不结束工作")
 	l.ApplyFrame(raw(`{"type":"agent_end","isTerminal":true}`))
-	assert.Equal(t, StateIdle, l.Status(true))
+	assert.Equal(t, StateIdle, l.Status(true, false, nil))
 	l.SetState(raw(`{"hasPendingAsyncWork":true}`))
-	assert.Equal(t, StateWorking, l.Status(true))
+	assert.Equal(t, StateWorking, l.Status(true, false, nil))
 	l.SetState(raw(`{"hasPendingAsyncWork":false}`))
 
 	l.ApplyFrame(raw(`{"type":"prompt_result","status":"error"}`))
-	assert.Equal(t, StateError, l.Status(true))
+	assert.Equal(t, StateError, l.Status(true, false, nil))
 	l.ApplyFrame(raw(`{"type":"agent_start"}`))
 	l.ApplyFrame(raw(`{"type":"agent_end"}`))
-	assert.Equal(t, StateIdle, l.Status(true), "新一轮开始清除错误")
+	assert.Equal(t, StateIdle, l.Status(true, false, nil), "新一轮开始清除错误")
 }
 
 // Issue #6：tool_execution_* 帧与 toolResult 条目经不同通道到达，晚于条目的帧不得重建槽位，
@@ -101,20 +101,67 @@ func TestLivePendingUI(t *testing.T) {
 	l.ApplyFrame(raw(`{"type":"extension_ui_request","id":"u3","method":"askDialog"}`))
 	l.ApplyFrame(raw(`{"type":"extension_ui_request","id":"u4","method":"form"}`))
 	assert.Len(t, l.PendingUI(), 4)
-	assert.Equal(t, StateAwaitingInput, l.Status(true))
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, nil))
 	eff := l.ApplyFrame(raw(`{"type":"extension_ui_request","id":"c","method":"cancel","targetId":"u2"}`))
 	assert.Equal(t, "u2", eff.UIResolved)
 	assert.True(t, l.ResolveUI("u1"))
 	assert.False(t, l.ResolveUI("u1"), "先到先得：第二次应答无效")
 	assert.True(t, l.ResolveUI("u3"))
 	assert.True(t, l.ResolveUI("u4"))
-	assert.Equal(t, StateIdle, l.Status(true))
+	assert.Equal(t, StateIdle, l.Status(true, false, nil))
 
 	l.ApplyFrame(raw(`{"type":"plan_proposal"}`))
-	assert.Equal(t, StateAwaitingInput, l.Status(true))
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, nil))
 	assert.False(t, l.Quiescent())
 	l.PlanProposal = nil
 	assert.True(t, l.Quiescent())
+}
+
+// M42：控制面确认卡（host 里 cfm_ 开头）不阻塞 agent：agent 在跑或有在途投递时是 working，回合结束后才是 awaiting_input；
+// agent 自己的请求、视图阻塞作答（vwa_）与计划提案仍压过 working；卡优先于出错，与以前一致。
+func TestLiveStatusHostCards(t *testing.T) {
+	l := NewLive()
+	l.AgentReady()
+	card := raw(`{"type":"extension_ui_request","id":"cfm_1","method":"select"}`)
+	host := map[string]json.RawMessage{"cfm_1": card}
+	l.ApplyFrame(card)
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, host), "没有回合在跑：等主人答卡")
+	assert.True(t, l.cardsOnly(host))
+	assert.Equal(t, StateWorking, l.Status(true, true, host), "在途投递：回合即将开始")
+	assert.Equal(t, StateAwaitingInput, l.Status(true, true, nil), "不是 RequestUI 挂上的 cfm_ 请求照旧阻塞")
+	assert.False(t, l.cardsOnly(nil))
+
+	l.ApplyFrame(raw(`{"type":"agent_start"}`))
+	assert.Equal(t, StateWorking, l.Status(true, false, host), "卡亮着时 agent 在跑")
+
+	// 视图阻塞作答与 agent 自己的请求压过 working
+	view := raw(`{"type":"extension_ui_request","id":"vwa_1","method":"input"}`)
+	host["vwa_1"] = view
+	l.ApplyFrame(view)
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, host))
+	assert.False(t, l.cardsOnly(host))
+	delete(host, "vwa_1")
+	l.ResolveUI("vwa_1")
+	l.ApplyFrame(raw(`{"type":"extension_ui_request","id":"u1","method":"confirm"}`))
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, host))
+	l.ResolveUI("u1")
+	l.ApplyFrame(raw(`{"type":"plan_proposal"}`))
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, host))
+	l.PlanProposal = nil
+	assert.Equal(t, StateWorking, l.Status(true, false, host))
+
+	l.ApplyFrame(raw(`{"type":"agent_end"}`))
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, host), "回合结束：只剩卡")
+	assert.True(t, l.cardsOnly(host))
+
+	l.ApplyFrame(raw(`{"type":"agent_start"}`))
+	l.ApplyFrame(raw(`{"type":"prompt_result","status":"error"}`))
+	l.ApplyFrame(raw(`{"type":"agent_end"}`))
+	assert.Equal(t, StateAwaitingInput, l.Status(true, false, host), "卡优先于出错")
+	l.ResolveUI("cfm_1")
+	delete(host, "cfm_1")
+	assert.Equal(t, StateError, l.Status(true, false, host))
+	assert.Equal(t, StateError, l.Status(true, true, host), "出错时的在途投递与以前一样不改状态")
 }
 
 func TestRouteCommand(t *testing.T) {
@@ -171,7 +218,7 @@ func TestLiveComposerPrediction(t *testing.T) {
 	l.AgentReady()
 	l.ApplyFrame(raw(`{"type":"oryn_composer_prediction","choices":["run the tests","ship it"]}`))
 	assert.Equal(t, []string{"run the tests", "ship it"}, l.ComposerPrediction)
-	assert.Equal(t, StateIdle, l.Status(true), "预测不改变线程状态")
+	assert.Equal(t, StateIdle, l.Status(true, false, nil), "预测不改变线程状态")
 
 	l.ApplyFrame(raw(`{"type":"oryn_composer_prediction","choices":[]}`))
 	assert.Empty(t, l.ComposerPrediction, "空 choices 是撤回")

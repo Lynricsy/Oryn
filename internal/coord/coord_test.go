@@ -543,6 +543,10 @@ func TestReportsOnce(t *testing.T) {
 	e.waitReport(target)
 	assert.Empty(t, e.sent(), "tagged 登记：裸 idle 不是终态")
 	require.True(t, e.hasReport(target))
+	e.c.StateChanged(threads.StateEvent{ThreadID: target, Prev: threads.StateWorking, State: threads.StateAwaitingInput, CardsOnly: true})
+	e.waitReport(target)
+	assert.Empty(t, e.sent(), "M42：只剩确认卡的 awaiting_input 是回合结束，与裸 idle 一样等终态，不报 needs_input")
+	require.True(t, e.hasReport(target))
 
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: target, Tag: gen, Status: threads.TurnCompleted, Text: "shipped it", HasText: true})
 	e.waitReport(target)

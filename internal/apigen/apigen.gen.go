@@ -9778,8 +9778,9 @@ type LinkCtlThreadInfo struct {
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
 	// `provisioning` orb 未到 ready 且 agent 从未 ready；
-	// `awaiting_input` 有待答 UI 或计划提案；
-	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+	// `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
+	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
+	// `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 	// `idle` 其它。
 	State ThreadState `json:"state"`
@@ -9801,8 +9802,9 @@ type LinkCtlThreadListItem struct {
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
 	// `provisioning` orb 未到 ready 且 agent 从未 ready；
-	// `awaiting_input` 有待答 UI 或计划提案；
-	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+	// `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
+	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
+	// `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 	// `idle` 其它。
 	State ThreadState `json:"state"`
@@ -14792,8 +14794,9 @@ type Thread struct {
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
 	// `provisioning` orb 未到 ready 且 agent 从未 ready；
-	// `awaiting_input` 有待答 UI 或计划提案；
-	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+	// `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
+	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
+	// `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 	// `idle` 其它。
 	State ThreadState `json:"state"`
@@ -15116,8 +15119,9 @@ type ThreadSSHHosts struct {
 
 // ThreadState 线程状态（全端统一，自上而下取首个成立）：
 // `provisioning` orb 未到 ready 且 agent 从未 ready；
-// `awaiting_input` 有待答 UI 或计划提案；
-// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+// `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
+// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
+// `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
 // `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 // `idle` 其它。
 type ThreadState string
@@ -15540,8 +15544,9 @@ type WsPublicSnapshot struct {
 
 	// State 线程状态（全端统一，自上而下取首个成立）：
 	// `provisioning` orb 未到 ready 且 agent 从未 ready；
-	// `awaiting_input` 有待答 UI 或计划提案；
-	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+	// `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
+	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
+	// `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 	// `idle` 其它。
 	State ThreadState `json:"state"`
@@ -15560,8 +15565,9 @@ type WsPublicSnapshotType string
 type WsPublicState struct {
 	// State 线程状态（全端统一，自上而下取首个成立）：
 	// `provisioning` orb 未到 ready 且 agent 从未 ready；
-	// `awaiting_input` 有待答 UI 或计划提案；
-	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork；
+	// `awaiting_input` 有阻塞性待答（agent 的 UI 请求、`vwa_` 视图等待）或计划提案；
+	// `working` 已见 agent_start 且尚无终结 agent_end，或 state.hasPendingAsyncWork（控制面确认卡 `cfm_` 不阻塞 agent，卡亮着时 agent 在跑仍为 `working`）；
+	// `awaiting_input`（续）只剩控制面确认卡且没有在途投递；
 	// `error` 最近 prompt_result 为 error 或 agent 重启耗尽；
 	// `idle` 其它。
 	State ThreadState       `json:"state"`

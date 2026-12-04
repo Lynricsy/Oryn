@@ -2545,7 +2545,7 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 
 删除与对外公开类的工具（`delete_thread / delete_project / delete_space / delete_trigger / delete_orb`、助手的 `set_schedule{action: delete}`、`share_thread`、`share_portal`、`publish_artifact` 的 `code` 与 `public`）不直接执行：
 
-1. 控制面写一行 `assistant_confirmations`（id `cfm_…`，`state = pending`），并以 `threads.RequestUI` 在该对话上挂一个控制面发起的 confirm 请求：`{"type": "extension_ui_request", "id": "cfm_…", "method": "confirm", "title": <英文一句>, "message": <摘要>, "oryn": {"action": <工具名>, "targetLabel": <目标显示名>}}`。线程进入 `awaiting_input`，`notify` 照常推送带「是 / 否」的一触作答通知。工具结果为 `{status: "awaiting_owner", confirmationId, note}`，要求模型不要重试。该对话已有 5 张待答时 → `rate_limited`。
+1. 控制面写一行 `assistant_confirmations`（id `cfm_…`，`state = pending`），并以 `threads.RequestUI` 在该对话上挂一个控制面发起的 confirm 请求：`{"type": "extension_ui_request", "id": "cfm_…", "method": "confirm", "title": <英文一句>, "message": <摘要>, "oryn": {"action": <工具名>, "targetLabel": <目标显示名>}}`。卡不阻塞 agent：agent 在跑或有在途投递时线程仍是 `working`，否则为 `awaiting_input`；回合结束表现为 `working → awaiting_input`，`StateEvent.Settled()`（`CardsOnly`）把它与 `working → idle` 同样视为回合结束（看门狗、守门人熔断复位、主线分段与送达兜底、线程回报）。`notify` 照常按请求推送带「是 / 否」的一触作答通知，回合结束不再重复推送。工具结果为 `{status: "awaiting_owner", confirmationId, note}`，要求模型不要重试。该对话已有 5 张待答时 → `rate_limited`。
 2. 应答只经客户端的 `ui.response` 或通知的一触作答到达，并且不写进 agent 流；模型没有替主人作答的途径。`UIResponse` 拦下 `cfm_` 请求的应答，交给 `Coordinator.UIAnswered`：`pending → approved / rejected` 是 CAS，同一张卡至多执行一次，重复应答回 `ui_resolved`。
 3. 批准后 orynd 执行登记的动作，失败改记 `failed` 与错误码；真正执行过的写审计（`origin = owner`，动作名同工具名，定时删除为 `delete_schedule`）。拒绝与过期不执行、不写审计。
 4. 结果以自动消息投回发起的对话，见下文「自动消息头行」。

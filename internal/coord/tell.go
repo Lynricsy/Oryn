@@ -164,12 +164,13 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 	return c
 }
 
-// checkMainTurn 在主线一回合结束（回到 idle、转录入库）后核查：主人亲发的回合以纯文本结束、没调 tell_owner → 以最后的
-// 文本送达一次（兜底）；自动回合以纯文本结束 → 沉默（D1）。然后至多追问一次：主人回合里说过话又干了活没汇报（D2），
-// 或说出口的最后一条消息承诺了稍后汇报却没有东西会叫醒它（M40 承诺核查）。同一开启消息至多兜底一次、追问一次。
+// checkMainTurn 在主线一回合结束（回到 idle 或只剩控制面确认卡的 awaiting_input、转录入库）后核查：主人亲发的回合以纯文本
+// 结束、没调 tell_owner → 以最后的文本送达一次（兜底）；自动回合以纯文本结束 → 沉默（D1）。然后至多追问一次：主人回合里
+// 说过话又干了活没汇报（D2），或说出口的最后一条消息承诺了稍后汇报却没有东西会叫醒它（M40 承诺核查）。同一开启消息至多
+// 兜底一次、追问一次。
 func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 	t, err := s.st.Q.GetThread(ctx, mainID)
-	if err != nil || t.State != threads.StateIdle || t.ArchivedAt != nil {
+	if err != nil || t.ArchivedAt != nil || !s.mainSettled(t) {
 		return // 又开始了新回合（它结束时再核查），或主线不在
 	}
 	branch, err := s.activeBranch(ctx, t)
@@ -224,4 +225,17 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 		slog.Warn("coord: 投递主线追问失败", "thread", mainID, "err", err)
 		s.clearMainAutoTurn()
 	}
+}
+
+// mainSettled 报告主线是否没有回合在跑：idle，或 awaiting_input 只因控制面确认卡（M42：卡不阻塞 agent，回合已结束）。
+// 库里的 awaiting_input 分不出是卡还是 agent 自己在等作答，所以问线程服务（本进程没碰过它时按回合未结束处理）。
+func (s *Service) mainSettled(t db.Thread) bool {
+	switch t.State {
+	case threads.StateIdle:
+		return true
+	case threads.StateAwaitingInput:
+		p, ok := s.progressFn(t.ID)
+		return ok && p.CardsOnly
+	}
+	return false
 }

@@ -124,6 +124,59 @@ func TestRequestUISurvivesLiveReset(t *testing.T) {
 	assert.False(t, f.s.WithdrawUI(f.ctx, th.id, "cfm_1"), "已撤回的请求再撤回返回 false")
 }
 
+// M42：确认卡（cfm_）亮着时 agent 在跑，对话是 working；回合结束是 working → awaiting_input，StateEvent 带 CardsOnly
+// （算回合结束），Progress 也报 CardsOnly。agent 自己的请求、视图阻塞作答（vwa_）造成的 awaiting_input 不带 CardsOnly。
+func TestHostCardDoesNotBlockWorking(t *testing.T) {
+	f, th, _, o, _ := hostUIThread(t)
+	state := func() string {
+		got, err := f.s.Get(f.ctx, th.id)
+		require.NoError(t, err)
+		return string(got.State)
+	}
+	last := func() StateEvent {
+		evs := o.snapshot().states
+		require.NotEmpty(t, evs)
+		return evs[len(evs)-1]
+	}
+	require.NoError(t, f.s.RequestUI(f.ctx, th.id, json.RawMessage(cfmFrame)))
+	assert.Equal(t, StateAwaitingInput, state())
+	assert.True(t, last().CardsOnly)
+	assert.False(t, last().Settled(), "idle → awaiting_input 不是回合结束")
+
+	f.frame(th, `{"type":"agent_start"}`)
+	assert.Equal(t, StateWorking, state(), "卡亮着时 agent 在跑仍是 working")
+	p, ok := f.s.Progress(th.id)
+	require.True(t, ok)
+	assert.True(t, p.Working)
+	assert.False(t, p.CardsOnly)
+
+	// agent 自己的请求压过 working，不算回合结束
+	f.frame(th, `{"type":"extension_ui_request","id":"ui-1","method":"confirm","title":"Overwrite?"}`)
+	assert.Equal(t, StateAwaitingInput, state())
+	assert.Equal(t, StateWorking, last().Prev)
+	assert.False(t, last().CardsOnly)
+	assert.False(t, last().Settled())
+	f.frame(th, `{"type":"extension_ui_request","id":"c","method":"cancel","targetId":"ui-1"}`)
+	assert.Equal(t, StateWorking, state())
+
+	// 视图的阻塞作答同样压过 working
+	const vwa = `{"type":"extension_ui_request","id":"vwa_1","method":"input","title":"Pick a plan"}`
+	require.NoError(t, f.s.RequestUI(f.ctx, th.id, json.RawMessage(vwa)))
+	assert.Equal(t, StateAwaitingInput, state())
+	assert.False(t, last().CardsOnly)
+	require.True(t, f.s.WithdrawUI(f.ctx, th.id, "vwa_1"))
+	assert.Equal(t, StateWorking, state())
+
+	f.frame(th, `{"type":"agent_end"}`)
+	assert.Equal(t, StateAwaitingInput, state(), "回合结束：只剩卡")
+	ev := last()
+	assert.Equal(t, StateWorking, ev.Prev)
+	assert.True(t, ev.CardsOnly)
+	assert.True(t, ev.Settled(), "working → 只剩卡的 awaiting_input 是回合结束")
+	p, _ = f.s.Progress(th.id)
+	assert.True(t, p.CardsOnly)
+}
+
 // M33：视图的阻塞作答是 vwa_ 开头的 input 请求，同样让对话进入 awaiting_input、触发 InputRequested，应答交给协调层；
 // vwa_ 只配 input、cfm_ 只配 confirm。
 func TestRequestUIViewAwait(t *testing.T) {

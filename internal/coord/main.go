@@ -307,9 +307,9 @@ func (s *Service) loadMainID(ctx context.Context) {
 	}
 }
 
-// mainStateChanged 在 StateChanged（持线程锁、只能入队）里维护主线的分段：working→idle 计一个回合并排静止定时器，
-// 进入 working 取消定时器；定时器到期或回合满 mainEpisodeTurns 时让主线在静止后停掉 agent（RefreshAgent 在别的 goroutine
-// 里调，不在线程锁下）。
+// mainStateChanged 在 StateChanged（持线程锁、只能入队）里维护主线的分段：回合结束回到静止（working→idle，或 working→只剩
+// 控制面确认卡的 awaiting_input，见 threads.StateEvent.Settled）计一个回合并排静止定时器，进入 working 取消定时器；定时器
+// 到期或回合满 mainEpisodeTurns 时让主线在静止后停掉 agent（RefreshAgent 在别的 goroutine 里调，不在线程锁下）。
 func (s *Service) mainStateChanged(ev threads.StateEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -320,7 +320,7 @@ func (s *Service) mainStateChanged(ev threads.StateEvent) {
 	switch {
 	case ev.State == threads.StateWorking:
 		ep.cancelTimer()
-	case ev.Prev == threads.StateWorking && ev.State == threads.StateIdle:
+	case ev.Settled():
 		ep.cancelTimer()
 		id := ev.ThreadID
 		if ep.autoTurn {

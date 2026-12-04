@@ -462,19 +462,44 @@ func (l *Live) ProcessEnded() {
 	l.Queue = nil
 }
 
-// Status 按 C4 规则推导线程状态。orbReady = orb 当前处于 ready。
-func (l *Live) Status(orbReady bool) string {
+// Status 按 C4 规则推导线程状态。orbReady = orb 当前处于 ready；busy = 线程服务另有在途投递（回合即将开始，算 working）；
+// host 是控制面发起的待答请求（thread.hostUI）。其中的控制面确认卡（cfm_：M19 确认卡、M42 守门人卡）不阻塞 agent：
+// agent 在跑时线程是 working，回合结束后才因它们处于 awaiting_input（M42），这样卡亮着时也有 working → awaiting_input
+// 的「回合结束」。agent 自己的待答请求、视图阻塞作答（vwa_，agent 的工具调用在等它）与计划提案仍优先于 working。
+func (l *Live) Status(orbReady, busy bool, host map[string]json.RawMessage) string {
 	switch {
 	case !orbReady && !l.agentEverReady:
 		return StateProvisioning
-	case len(l.pendingUI) > 0 || l.PlanProposal != nil:
+	case l.blocked(host):
 		return StateAwaitingInput
 	case l.working || l.pendingAsync:
 		return StateWorking
+	case len(l.pendingUI) > 0 && !busy:
+		return StateAwaitingInput // 只剩确认卡
 	case l.promptError || l.restartExhausted:
 		return StateError
+	case busy:
+		return StateWorking
 	}
 	return StateIdle
+}
+
+// blocked 报告是否有阻塞 agent 的待答：计划提案，或 host 里控制面确认卡之外的待答请求。
+func (l *Live) blocked(host map[string]json.RawMessage) bool {
+	if l.PlanProposal != nil {
+		return true
+	}
+	for id := range l.pendingUI {
+		if !isHostCard(host, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// cardsOnly 报告待答的是否只有控制面确认卡（至少一张、没有阻塞 agent 的待答）。
+func (l *Live) cardsOnly(host map[string]json.RawMessage) bool {
+	return len(l.pendingUI) > 0 && !l.blocked(host)
 }
 
 // Quiescent 表示没有待答 UI 与计划提案（停机前提之一）。

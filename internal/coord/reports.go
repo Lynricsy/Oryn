@@ -65,6 +65,7 @@ func (s *Service) push(e repEvent) {
 
 // StateChanged 实现 threads.Observer：只入队（回调持线程锁）。进入 error（任意前态），或由 working 进入 idle /
 // awaiting_input 的变化才可能产生回报。主线（M19）的分段计数与静止定时器也在这里维护（只动内存与定时器）。
+// 由 working 进入只剩控制面确认卡的 awaiting_input（StateEvent.CardsOnly）是回合结束，按 idle 处理（handleReport）。
 func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.mainStateChanged(ev)
 	s.recoveryOnWorking(ev)
@@ -230,7 +231,7 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 			return // 登记之前的旧事件
 		}
 		switch {
-		case st.State == threads.StateAwaitingInput:
+		case st.State == threads.StateAwaitingInput && !st.CardsOnly:
 			s.mu.Lock()
 			q := s.questions[id]
 			s.mu.Unlock()
@@ -246,7 +247,8 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 				return
 			}
 			s.deliverReport(ctx, r, threads.StateError, reportBody{Outcome: threads.TurnError}, false, true)
-		case st.State == threads.StateIdle:
+		case st.State == threads.StateIdle || st.CardsOnly:
+			// 只剩控制面确认卡：agent 已结束回合，卡等的是主人而不是被回报的线程，与 idle 一样等终态（M42）
 			if tagged {
 				return // 等 TurnEnded
 			}

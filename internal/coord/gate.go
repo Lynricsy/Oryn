@@ -604,9 +604,10 @@ func (s *Service) gateAllowed(threadID string) {
 	k.mu.Unlock()
 }
 
-// gateTurnEnded 在回合结束（working → idle / error）时复位该对话的熔断计数（StateChanged，持线程锁：只动内存）。
+// gateTurnEnded 在回合结束（working → idle / error，或 working → 只剩控制面确认卡的 awaiting_input：守门人卡亮着时回合照样
+// 会结束，见 threads.StateEvent.Settled）时复位该对话的熔断计数（StateChanged，持线程锁：只动内存）。
 func (s *Service) gateTurnEnded(ev threads.StateEvent) {
-	if ev.Prev != threads.StateWorking || (ev.State != threads.StateIdle && ev.State != threads.StateError) {
+	if !ev.Settled() && (ev.Prev != threads.StateWorking || ev.State != threads.StateError) {
 		return
 	}
 	k := &s.keeper
