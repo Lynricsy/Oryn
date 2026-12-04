@@ -242,6 +242,8 @@ type Service struct {
 	boxGate func(orbID string) bool
 	// deskHooks 是 Profile 生命周期钩子（M8，见 desktop.go）。
 	deskHooks DesktopHooks
+	// deskProxyResolver 计算 orb 桌面 Chromium 的有效出口（M36，SetDesktopProxyResolver，见 desktopproxy.go）；nil = 直连。
+	deskProxyResolver DesktopProxyResolver
 
 	bg sync.WaitGroup
 

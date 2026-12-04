@@ -48,7 +48,7 @@ done
 cp "$omp" "${ctx}/omp"
 
 cp images/orb/smoke-test.sh images/orb/desktop-apps.json images/orb/desktop-icons.sh images/orb/libreoffice-oryn.xcd \
-	images/orb/bashrc images/orb/oryn-monospace.conf "$ctx/"
+	images/orb/bashrc images/orb/oryn-monospace.conf images/orb/chromium-policy.json "$ctx/"
 
 # 设计画布引擎（M29）：版本取 internal/designengine 的 Version 常量，镜像里按同一算法复算核对
 design_engine_version="$(sed -n 's/^const Version = "\([0-9a-f]\{12\}\)"$/\1/p' internal/designengine/designengine.go)"

@@ -444,7 +444,8 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 // onHello 按 orb 当前状态推进：connecting → setup / resume；其余可接受状态只记录 link 已连上
 // （spawning / waking 在 spawn 任务完成、进入 connecting 时由 advance 接手）。支持 portal 的 orbd
 // 先收到 portal.configure，之后才关闭 prepared 放行 setup / resume（setup / resume 结束时 orbd 会拉起
-// 受管服务，届时已有 PUBLIC_URL 模板）；无论成败 prepared 都会关闭。
+// 受管服务，届时已有 PUBLIC_URL 模板）；支持出口转发器的普通 orb 接着收到 desktop.proxy（M36，setup 脚本运行之前
+// 桌面浏览器的出口已经定好）。无论成败 prepared 都会关闭。
 func (s *Service) onHello(l *orbLink) {
 	if s.hookHelloStart != nil {
 		s.hookHelloStart(l.orbID)
@@ -453,6 +454,9 @@ func (s *Service) onHello(l *orbLink) {
 	orb, err := s.Get(ctx, l.orbID)
 	if err == nil && orbLinkAcceptable(orb) && !l.sandbox && slices.Contains(l.hello.Features, FeaturePortal) {
 		s.portalConfigure(ctx, l)
+	}
+	if err == nil && orbLinkAcceptable(orb) && desktopProxyEligible(orb, l) {
+		s.desktopProxyOnHello(ctx, l)
 	}
 	close(l.prepared)
 	if err != nil {

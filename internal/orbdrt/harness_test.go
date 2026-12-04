@@ -445,6 +445,9 @@ func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 		MetricsInterval: time.Hour,
 		RestartDelays:   []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond},
 		InitTimeout:     20 * time.Second,
+
+		// 测试并行：出口转发器同样用临时端口（hello 的 browser-proxy 要求策略指向实际端口，默认不上报）。
+		BrowserProxyAddr: "127.0.0.1:0",
 	}
 	if mutate != nil {
 		mutate(&cfg)

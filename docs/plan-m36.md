@@ -337,7 +337,8 @@ ALTER TABLE orb_desktops     ADD COLUMN proxy_state TEXT;    -- orbd 上报的�
   - 浏览器不重启，Cookie 与标签页都不变。
   - 界面在切换后提示「进行中的连接已断开，必要时刷新页面」。
 - **来源归属**（D5 的建议方案）：`type connOrigin uint8`，取值 `originDesktop`、`originOther`、`originUnknown`；`attributeConn(remote *net.TCPAddr) connOrigin`。
-  - 用 `NETLINK_SOCK_DIAG`（`SOCK_DIAG_BY_FAMILY`，按 `127.0.0.1:<对端端口> → 127.0.0.1:7824` 四元组精确查询）拿到客户端 socket 的 inode；sock_diag 不可用时退回读 `/proc/net/tcp{,6}`（每次读全表，慢）。再找持有 `socket:[inode]` 的进程：持有者在桌面浏览器进程组里 → `originDesktop`；**找到持有者且确认它不在该进程组** → `originOther`。
+  - 用 `NETLINK_SOCK_DIAG`（`SOCK_DIAG_BY_FAMILY`，按 `127.0.0.1:<对端端口> → 127.0.0.1:7824` 四元组精确查询）拿到客户端 socket 的 inode；复用一个 netlink 套接字、互斥锁下串行查询（S3 实测：每次新建套接字时并发查找会等 Go 运行时加开线程）；sock_diag 不可用时退回读 `/proc/net/tcp{,6}`（每次读全表，慢）。再找持有 `socket:[inode]` 的进程：持有者在桌面浏览器进程组里 → `originDesktop`；**找到持有者且确认它不在该进程组** → `originOther`。
+  - 接受连接时就开始判定（与读请求头并行），同一连接上的请求共用结果。
   - 下面这些一律是 `originUnknown`，不能当成 `originOther`：读 `/proc/net/tcp*` 或 `/proc/<pid>/fd` 失败（权限、`ENOENT`、进程已退出）；inode 没找到；持有者没找到（连接建立与扫描之间的竞态）；桌面浏览器正在启动、重启或刚退出（`launchBrowser` 到 DevTools 就绪之间、以及退出后 5s 内）。
   - 桌面进程组持有的 socket inode 建成共享索引：先查索引；未命中时在互斥锁下重扫进程组成员的 fd 重建索引（并发查找排队等同一次重扫，扫完大多直接命中），仍未命中再刷新成员列表重建一次，还不中才全量扫描确认是不是别的进程，判不出落到 `originUnknown`。
   - 成员列表只取网络服务进程（命令行含 `--utility-sub-type=network.mojom.NetworkService`，Chromium 的连接都由它发起），找不到时取全部成员；列表缓存 2s。
@@ -628,6 +629,33 @@ browser_proxy:
 - openapi：新增枚举 `BrowserProfileAvatarColor`（`x-enum-varnames` 为 `BrowserProfileAvatarColorRed` 等，避免生成 `Red`、`Blue` 这类裸常量名）；`BrowserProfilePatch` 本步只加 `avatarColor`、`agentSelectable`，`proxyId` 与 `BrowserProfile.proxyId/proxyName` 留到 S4/S5 和代理一起加（没有处理逻辑的字段不提前暴露），`apipolicy` 的 `ConfirmWhen` 届时再加 `proxyId`。
 - 前端只补了生成类型要求的 `agentSelectable` 字段（mock 与测试数据），界面改动在 S7。
 - 验收：`go test ./internal/orbdrt/ -run 'TestSiteCount|TestProfileExportSites'`、`go test ./internal/desktop/`（含 `TestCheckinSiteCount|TestProfileUpdate`）、`go test ./internal/coord/`、`go test ./internal/api/ -run 'Profile|Desktop'`、`go test ./internal/store/`、`make lint-spec`、`make check-gen`、`cd web && bun run check` 通过。
+
+### S3 本地转发器（直连）与策略切换（2026-12-04）
+
+- orbd：新文件 `internal/orbdrt/browserproxy.go`。
+  - 监听 `DefaultBrowserProxyAddr`（`ORYN_BROWSER_PROXY_ADDR` 覆盖；`Config.BrowserProxyAddr`），只在普通 orb 上运行（协调宿主、runner、沙箱没有），不依赖桌面；监听失败只 warn。
+  - `http.Server` 承接 CONNECT（hijack 后先把预读字节写给上游，再双向转发）与 http absolute-form（`httputil.ReverseProxy`，`Proxy: nil`、`DisableCompression`，不加 `X-Forwarded-*`）；origin-form 与 https absolute-form 回 400。
+  - 状态 `unconfigured|direct`，`gen` 切换：(mode, name) 变化时 `gen++`、清 `lastErr`、关闭旧 gen 的跟随出口连接；只换 `source` 只上报不断开。拨号与登记之间换了出口的连接作废（`proxy_switched`）。
+  - `lastErr` 机制（`noteResult`）：带 `report` 的 `proxyError` 记入，跟随出口的拨号成功即清除，只在出现、消失、换码时触发 `desktop.state`；S3 里没有会记入的错误码，S5 的上游错误直接用它。
+  - ctl `desktop.proxy`（runner 回 `not_supported`）；`reservedPort` 含转发器端口；`browserPolicyOK` 决定 hello 是否带 `browser-proxy`；`desktop.state.proxy` 经 `desktop.snapshotLocked` 带出（`desktop.status` 随之带出），`desktop.proxyBrowser()` 给出进程组号与不稳定窗口（`starting` 期间、`exitedAt` 后 5s）。
+  - D5 归属：`connAttributor.attributeConn`，`Config.ProcRoot` 注入假 procfs（此时不走 sock_diag，只读其中的 `net/tcp{,6}`）。
+- 控制面：`internal/orbs/desktopproxy.go` 的 `FeatureBrowserProxy`、`SendDesktopProxy`、`SetDesktopProxyResolver`（类型 `DesktopProxyResolver`）；`onHello` 在 `portalConfigure` 之后、`close(l.prepared)` 之前对普通 orb 同步下发。
+- 镜像：Dockerfile 改为 `COPY --chmod=0644 chromium-policy.json /etc/chromium/policies/managed/oryn.json`，随后 `jq -e` 并校验属主 `root:root`、权限 644；构建上下文是 `scripts/build-orb-image.sh` 组装的扁平目录，脚本同步把 `images/orb/chromium-policy.json` 复制进去。
+- 探针 `TestBrowserProxyChromiumProbe` 改为驱动真实转发器（直连拨号经测试路由指到本地源站，归属用生产的 `attributeConn` 计时），源站、UDP、NetLog 的断言与阳性对照不变；同时在线连接数改用 `ConnState` 计，只计 http 连接（被劫持的隧道不计）。
+- openapi（只动 link 部分）：`desktop.proxy` 方法、`LinkCtlDesktopProxyMode`、`LinkCtlDesktopProxyParams`、`OrbDesktopProxyMode`、`OrbDesktopProxySource`、`OrbDesktopProxyError`、`OrbDesktopProxyState`、`LinkCtlDesktopStateParams.proxy`、hello 特性 `browser-proxy`。三个新枚举都写了 `x-enum-varnames`：新增值 `proxy` 与 `SecretMode` 撞名时生成器会把已有的 `apigen.Proxy`、`apigen.Env` 改名，`cmd/oryn` 编译不过。之后再加含 `proxy`、`direct`、`default` 等值的枚举（如 S5 的 `choice`）同样要写。
+- 与计划的出入：
+  - `mode=proxy`：本步回 `invalid_params`，同时把转发器转为 `unconfigured`（失败关闭），不留在旧出口上；S5 实现后去掉。
+  - 切换只关闭跟随出口的连接（桌面与判不出来源的）；确认是别的进程的连接一律直连、与出口无关，不随切换断开。http 上游按来源分两个 `Transport`，避免别的进程留下的直连 keep-alive 被桌面请求复用。
+  - 直连拨号失败回 502/504，不带 `X-Oryn-Proxy-Error`（不是出口配置的问题）；该头只用于 `proxy_unconfigured`、`proxy_switched` 与 S5 的上游错误码。
+  - 真机探针发现两处延迟，实现与 S1 版不同：(1) sock_diag 每次新建套接字时，一批连接同时到达会让各自阻塞在系统调用里的查找等 Go 运行时加开线程，这一轮查找约 9ms；改为复用一个套接字、互斥锁下串行查询（应答超时 1s，出错重建，退回 `/proc/net/tcp`）。(2) 在第一个请求到达时才判来源会让一批请求同时排队（p99 5–16ms）；改为接受连接时（`ConnContext`）就在单独的协程里判，与读请求头并行，处理请求时等结果。
+  - `docs/deploy.md` 第 7 节仍写着「代理固定直连」，按计划留给 S8。
+- 验收：
+  - `go test ./internal/orbdrt/ -run 'TestBrowserProxy' -count=1` 通过（`-race -count=5` 也通过）：`TestBrowserProxyUnconfigured`、`TestBrowserProxyDirect`、`TestBrowserProxySwitchClosesConns`、`TestBrowserProxyOtherDirect`、`TestBrowserProxyReservedPort`、`TestBrowserProxyPolicyFeature`、`TestBrowserProxyLastErr`、`TestBrowserProxyAttribution`（假 procfs 三态）、`TestBrowserProxyAttributionRealProc`、`TestBrowserProxyDesktopState`。
+  - `go test ./internal/orbs/ -run 'TestHelloDesktopProxy' -count=1` 通过（含 `TestHelloDesktopProxyEligible`）。
+  - `go test ./internal/orbdrt/ ./internal/orbs/ -count=1`：`orbs` 通过；`orbdrt` 只有本 orb 上原本就失败的 `TestComputerStartReturnsDefs`、`TestSetupGhConfig`（orb 环境的 `GH_CONFIG_DIR` 等变量）与 `TestRunnerWhoamiRejected`（本机 orbd 占着 7811）。
+  - `go vet ./...`、`make lint-spec`（3 条既有 warning，均在 `LinkCtlSetupRunParams`）、`make check-gen` 通过。
+  - 真机探针（桌面 Chromium 停止时，临时装上新策略，跑完恢复，恢复后核对为 `ProxyMode: direct`）：连续 4 次 `--- PASS`，桌面连接 70 条全部 `desktop`，单次查找 p99 1.12–1.22ms，同时在线 http 连接峰值 62，重启期间 114 条全部 `desktop`。同一环境下 S1 原版探针 p99 1.03–1.24ms。
+  - 「换上新镜像的 orb 里桌面 Chromium 能正常打开 https 站点」需要构建镜像（本 orb 没有 Docker），未做。
 
 ### S4 代理的增删改与测试连通（2026-12-04）
 
