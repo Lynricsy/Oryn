@@ -35,12 +35,21 @@ func TestSubscribeTail(t *testing.T) {
 	})
 	assert.EqualValues(t, 1001, next, "只收到最后 100 条")
 
-	// 已有条目的续传（afterSeq > 0）不受 tail 影响
+	// 缺口不超过 tail 条的续传（afterSeq > 0）不受 tail 影响
 	c := e.dial("dev_c")
-	c.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 990, "tail": 100})
+	c.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 900, "tail": 100})
 	cSnap := c.next(func(m msg) bool { return m.Type == "thread.snapshot" })
 	assert.Zero(t, cSnap.WindowStart)
-	assert.EqualValues(t, 991, c.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+	assert.False(t, cSnap.FullReplay)
+	assert.EqualValues(t, 901, c.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
+
+	// 缺口超过 tail 条的续传改为尾窗补发：置 fullReplay（客户端丢弃缓存条目），只补最后 tail 条
+	d := e.dial("dev_d")
+	d.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 500, "tail": 100})
+	dSnap := d.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.True(t, dSnap.FullReplay)
+	assert.EqualValues(t, 900, dSnap.WindowStart)
+	assert.EqualValues(t, 901, d.next(func(m msg) bool { return m.Type == "entries" }).Entries[0].Seq)
 
 	// 不带 tail：没有窗口，从 seq 1 补发
 	b := e.dial("dev_b")

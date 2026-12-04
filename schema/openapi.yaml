@@ -17022,8 +17022,9 @@ components:
           minimum: 50
           maximum: 2000
           description: |
-            只补发最近的 `tail` 条（M19，主线页面用）：仅在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
-            更早的条目经 `GET /threads/{id}/entries?before=` 翻页。越界值夹到 50–2000。
+            只补发最近的 `tail` 条（M19）：在实际从 seq 0 补发时生效，快照的 `windowStart` 给出窗口起点，
+            更早的条目经 `GET /threads/{id}/entries?before=` 翻页。带 `afterSeq` 续传而其后超过 `tail` 条时同样改为从窗口起点补发，
+            并在快照中置 `fullReplay: true`；不超过时忽略。越界值夹到 50–2000。
     WsClientUnsub:
       type: object
       required: [type, threadId]

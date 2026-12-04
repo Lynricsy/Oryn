@@ -3792,10 +3792,21 @@ export class MockServer {
 				}
 				const list = this.entries.get(threadId) ?? [];
 				let after = typeof msg.afterSeq === "number" ? msg.afterSeq : 0;
-				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）
+				const tail =
+					typeof msg.tail === "number"
+						? Math.min(2000, Math.max(50, msg.tail))
+						: 0;
+				// M19 sub.tail：从 seq 0 补发时只补最近 tail 条（夹到 50–2000）；续传缺口超过 tail 条时同样改为尾窗并置 fullReplay
+				let fullReplay = false;
+				if (tail > 0 && after > 0) {
+					const gap = list.filter((e) => e.seq > after).length;
+					if (gap > tail) {
+						fullReplay = true;
+						after = 0;
+					}
+				}
 				let windowStart = 0;
-				if (after === 0 && typeof msg.tail === "number") {
-					const tail = Math.min(2000, Math.max(50, msg.tail));
+				if (after === 0 && tail > 0) {
 					if (list.length >= tail)
 						windowStart = (list[list.length - tail]?.seq ?? 1) - 1;
 					after = windowStart;
@@ -3831,7 +3842,7 @@ export class MockServer {
 					leafEntryId,
 					lastSeq: last?.seq ?? 0,
 					transcriptRev: 0,
-					fullReplay: false,
+					fullReplay,
 					...(windowStart > 0 ? { windowStart } : {}),
 					...(windowTrail.length > 0 ? { windowTrail } : {}),
 				});

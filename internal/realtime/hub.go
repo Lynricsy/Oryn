@@ -560,6 +560,8 @@ func (c *conn) handle(m clientMsg) {
 // subscribe：快照（与订阅登记在线程锁内原子完成）→ 补发 (afterSeq, lastSeq] 的条目 → 放出缓冲的实时事件。
 // 客户端的转录版本与当前不同（或缺省但 afterSeq > 0 且线程已被重写过）时从头补发并置 fullReplay（CP11）。
 // tail > 0 且实际从 seq 0 补发时只补最近 tail 条，快照的 windowStart 给出窗口起点（M19）。
+// tail > 0 的续传缺口超过 tail 条时同样改为尾窗补发并置 fullReplay：客户端缓存停在很久之前时，逐批补齐整段缺口
+// 要很久才追到当前状态，期间页面一直停在旧状态；尾窗之前的条目照常经 REST 向前翻页。
 // 每批补发的 lastSeq 只到该批实际覆盖的 seq（CP2）：在两批之间断线的客户端以它续传，不会跳过后续条目。
 // 快照与补发批次不计入积压预算，改由这里流控：每次订阅（含无需补发的）先等此前的快照与批次大体写出，
 // 慢连接上反复 sub 也只积压约一个窗口加一份快照。等待在线程锁外，且 subscribe 跑在读循环里，只拖慢本连接。
@@ -576,21 +578,27 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		if (clientRev != nil && *clientRev != s.TranscriptRev) || (clientRev == nil && afterSeq > 0 && s.TranscriptRev > 0) {
 			s.FullReplay, after = true, 0
 		}
-		if tail > 0 && after == 0 {
+		if tail > 0 && (after == 0 || s.LastSeq-after > int64(tail)) {
+			// seq 严格递增：缺口的 seq 跨度不超过 tail 时条目必不足 tail 条，不必查库
 			start, err := h.svc.TailStart(c.ctx, threadID, tail)
 			if err != nil {
 				tailErr = err
 				return
 			}
-			s.WindowStart, after = start, start
-			if start > 0 {
-				// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
-				trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
-				if err != nil {
-					tailErr = err
-					return
+			if after > 0 && start > after {
+				s.FullReplay, after = true, 0
+			}
+			if after == 0 {
+				s.WindowStart, after = start, start
+				if start > 0 {
+					// 窗口之前的来源记录不补发：随快照给出，客户端以它们为回合头 role 判定的轨迹初值
+					trail, err := h.svc.WindowTrail(c.ctx, threadID, start, s.LeafEntryID)
+					if err != nil {
+						tailErr = err
+						return
+					}
+					s.WindowTrail = trail
 				}
-				s.WindowTrail = trail
 			}
 		}
 		snap = s
