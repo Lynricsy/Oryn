@@ -217,7 +217,7 @@ describe("RealtimeClient", () => {
 		expect(ws.subs().at(-1)).not.toHaveProperty("tail");
 	});
 
-	it("fullReplay 快照先丢弃缓存条目", async () => {
+	it("fullReplay 快照作废缓存条目：补发到达前暂留显示，首批补发到达时换掉", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
 		ws.recv(snapshot({ lastSeq: 3 }));
@@ -229,10 +229,23 @@ describe("RealtimeClient", () => {
 		});
 		ws.recv(snapshot({ lastSeq: 5, transcriptRev: 2, fullReplay: true }));
 		client.flush();
-		const st = getThreadStore(TID).getState();
-		expect(st.entries).toEqual([]);
+		let st = getThreadStore(TID).getState();
+		expect(st.awaitingReplay).toBe(true);
+		expect(st.entries.map((e) => e.seq)).toEqual([1, 2, 3]);
 		expect(st.lastSeq).toBe(0);
 		expect(st.transcriptRev).toBe(2);
+
+		ws.recv({
+			type: "entries",
+			threadId: TID,
+			entries: [entry(4), entry(5)],
+			lastSeq: 5,
+		});
+		client.flush();
+		st = getThreadStore(TID).getState();
+		expect(st.awaitingReplay).toBe(false);
+		expect(st.entries.map((e) => e.seq)).toEqual([4, 5]);
+		expect(st.lastSeq).toBe(5);
 	});
 
 	it("transcript.reset：清空条目并立即以 afterSeq=0 + 新 rev 重新订阅", async () => {

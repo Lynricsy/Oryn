@@ -228,6 +228,11 @@ export interface ThreadViewState {
 	entries: Entry[];
 	/** 可续传游标：已并入本地的最大条目 seq（不取服务端补发目标）。 */
 	lastSeq: number;
+	/**
+	 * 快照要求整段换掉转录（从头补发、`fullReplay`）而补发的条目还没到：`entries` 暂留换掉之前的旧条目（没有时为空，
+	 * 线程页显示加载中），首批条目（补发或向前翻页）落地时一并丢弃，切换线程时不会先闪一下空白。
+	 */
+	awaitingReplay: boolean;
 	/** 服务端转录版本（`thread.snapshot.transcriptRev`）；未知为 null。重订阅时带上，不一致则服务端全量重放。 */
 	transcriptRev: number | null;
 	/**
@@ -322,6 +327,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		agentStatus: "none",
 		entries: [],
 		lastSeq: 0,
+		awaitingReplay: false,
 		transcriptRev: null,
 		...windowFields(0, NO_ENTRIES),
 		liveMessage: null,
@@ -556,7 +562,7 @@ export function applyEntries(
 	s: ThreadViewState,
 	msg: Pick<WsEntries, "entries" | "leafEntryId">,
 ): ThreadViewState {
-	const next = mergeEntries(s, msg.entries);
+	const next = mergeEntries(dropStaleEntries(s), msg.entries);
 	let lastSeq = next.lastSeq;
 	let hasUserEntry = false;
 	for (const e of msg.entries) {
@@ -581,6 +587,12 @@ export function applyEntries(
 	};
 }
 
+/** 补发的条目到了：丢弃快照暂留的旧条目（见 `awaitingReplay`）。 */
+function dropStaleEntries(s: ThreadViewState): ThreadViewState {
+	if (!s.awaitingReplay) return s;
+	return { ...s, entries: [], rowKeys: {}, awaitingReplay: false };
+}
+
 /**
  * 并入更早的一页条目（REST `entries?before=`，M19）。`lastSeq` 不变（续传游标只看补发进度）；
  * `windowStart` 更新为页内最小 seq 减一，翻到头（`hasMore` 为假）时置 0。
@@ -589,7 +601,7 @@ export function prependEntries(
 	s: ThreadViewState,
 	page: { entries: Entry[]; hasMore: boolean },
 ): ThreadViewState {
-	const next = mergeEntries(s, page.entries);
+	const next = mergeEntries(dropStaleEntries(s), page.entries);
 	let windowStart = 0;
 	if (page.hasMore && page.entries.length > 0)
 		windowStart = Math.min(...page.entries.map((e) => e.seq)) - 1;
@@ -619,6 +631,7 @@ export function applyTranscriptReset(
 		...s,
 		entries: [],
 		lastSeq: 0,
+		awaitingReplay: false,
 		transcriptRev,
 		...windowFields(0, NO_ENTRIES),
 		rowKeys: {},
@@ -1338,13 +1351,17 @@ function replayedSubagents(
 	return out;
 }
 
-/** `thread.snapshot`：以服务端缓冲为准重建叠加层与 agent 状态；已有条目保留（随后按 afterSeq 补发）。 */
+/**
+ * `thread.snapshot`：以服务端缓冲为准重建叠加层与 agent 状态；已有条目保留（随后按 afterSeq 补发）。
+ * 要整段换掉转录时，补发的条目到达前暂留旧条目显示（`awaitingReplay`）。
+ */
 export function applySnapshot(
 	s: ThreadViewState,
 	snap: WsThreadSnapshot,
 ): ThreadViewState {
-	// fullReplay：服务端因 transcriptRev 不一致改为全量补发，本地条目作废
-	const keepEntries = !snap.fullReplay && snap.lastSeq >= s.lastSeq;
+	// fullReplay：服务端改为从头（或尾窗）补发，本地条目作废；暂留的旧条目本就不是续传的基础
+	const keepEntries =
+		!snap.fullReplay && !s.awaitingReplay && snap.lastSeq >= s.lastSeq;
 	let next: ThreadViewState = {
 		...initialThreadState(s.threadId),
 		entries: keepEntries ? s.entries : [],
@@ -1441,7 +1458,16 @@ export function applySnapshot(
 		if (next.liveMessage && entryCoversMessage(e, next.liveMessage))
 			next = { ...next, liveMessage: null };
 	}
-	return removeTools(next, covered);
+	next = removeTools(next, covered);
+	// 转录被清空（或本就是空的）而补发还有条目要来：先留着旧条目（叠加层的覆盖判断已按空转录做完）
+	if (next.entries.length === 0 && snap.lastSeq > next.windowStart)
+		next = {
+			...next,
+			awaitingReplay: true,
+			entries: s.entries,
+			rowKeys: s.rowKeys,
+		};
+	return next;
 }
 
 /** 预测候选：只保留非空字符串（帧与快照共用）。 */

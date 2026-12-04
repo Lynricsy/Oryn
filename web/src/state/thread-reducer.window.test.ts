@@ -97,6 +97,43 @@ describe("尾部窗口（M19）", () => {
 		expect(s.lastSeq).toBe(1001);
 		expect(s.windowStart).toBe(400);
 	});
+
+	it("整段换掉转录时补发到达前暂留旧条目，首批补发或更早一页到达时丢弃", () => {
+		const stale = windowed();
+		let s = applySnapshot(
+			stale,
+			snapshot({ lastSeq: 2000, windowStart: 1900, fullReplay: true }),
+		);
+		expect(s.awaitingReplay).toBe(true);
+		expect(s.entries).toBe(stale.entries);
+		expect(s.lastSeq).toBe(0);
+		expect(s.windowStart).toBe(1900);
+
+		// 补发前断线重连：暂留的旧条目不作续传基础
+		s = applySnapshot(s, snapshot({ lastSeq: 2000, windowStart: 1900 }));
+		expect(s.awaitingReplay).toBe(true);
+		expect(s.lastSeq).toBe(0);
+
+		const replayed = applyEntries(s, { entries: range(1901, 2000) });
+		expect(replayed.awaitingReplay).toBe(false);
+		expect(replayed.entries.map((e) => e.seq)).toEqual(
+			range(1901, 2000).map((e) => e.seq),
+		);
+
+		const paged = prependEntries(s, {
+			entries: range(1801, 1900),
+			hasMore: true,
+		});
+		expect(paged.awaitingReplay).toBe(false);
+		expect(paged.entries[0]?.seq).toBe(1801);
+		expect(paged.entries.at(-1)?.seq).toBe(1900);
+	});
+
+	it("没有条目要补发的快照不进入等待", () => {
+		const s = applySnapshot(initialThreadState(TID), snapshot({ lastSeq: 0 }));
+		expect(s.awaitingReplay).toBe(false);
+		expect(windowed().awaitingReplay).toBe(false);
+	});
 });
 
 describe("loadEarlierEntries（向前翻页）", () => {
