@@ -316,6 +316,40 @@ func TestRecoveredManualRunWithMillis(t *testing.T) {
 	assert.Equal(t, runCompleted, f.run(run.ID).Status)
 }
 
+// M36 D1：重启前到点、没等到应答的线程内运行，计划时刻 1 小时内的在恢复时以原运行 id 与原头行重投，之后照常结算；
+// 超过 1 小时的记 interrupted。
+func TestRecoverRequeuesUndeliveredRun(t *testing.T) {
+	f, th, sid := recoverFixture(t, "standup")
+	f.advanceTick(time.Hour)
+	run := f.runs(sid)[0]
+	require.Equal(t, runPending, run.Status)
+
+	f.clock.Advance(30 * time.Minute)
+	f.s = f.newService()
+	f.s.recover(f.ctx)
+	ds := f.th.Delivers()
+	require.Len(t, ds, 2, "重投一次")
+	assert.Equal(t, th, ds[1].threadID)
+	assert.Equal(t, ds[0].text, ds[1].text, "头行与正文与首次一致")
+	assert.Equal(t, run.ID, ds[1].tag, "沿用原运行 id 作标签")
+	assert.True(t, runAnchor(run.ScheduledFor)(ds[1].text))
+	f.ack(1, nil)
+	f.done(1)
+	assert.Equal(t, runCompleted, f.run(run.ID).Status)
+	assert.Len(t, f.runs(sid), 1, "没有另建运行")
+
+	// 计划时刻已过去 1 小时以上：不重投，记 interrupted
+	f.advanceTick(time.Hour)
+	late := f.runs(sid)[0]
+	require.Equal(t, runPending, late.Status)
+	f.clock.Advance(90 * time.Minute)
+	f.s = f.newService()
+	f.s.recover(f.ctx)
+	assert.Len(t, f.th.Delivers(), 3)
+	assert.Equal(t, runFailed, f.run(late.ID).Status)
+	assert.Equal(t, "interrupted", deref(f.run(late.ID).Error))
+}
+
 func TestRunAnchor(t *testing.T) {
 	sf := time.Date(2026, 11, 14, 10, 0, 0, 456_000_000, time.UTC).UnixMilli()
 	m := runAnchor(sf)
