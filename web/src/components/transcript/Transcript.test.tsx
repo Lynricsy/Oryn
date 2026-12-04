@@ -605,14 +605,14 @@ describe("pending prompt", () => {
 	});
 });
 
-describe("计划模式开场被拒绝", () => {
+describe("首页建线程的「发送中」气泡", () => {
 	const T = "T-plan-refused";
 	afterEach(() => {
 		vi.restoreAllMocks();
 		pendingPromptStore.setState({ prompts: {} });
 	});
 
-	function renderEmpty() {
+	function renderEmpty(threadId = T, items: TranscriptItem[] = []) {
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
 			4000,
 		);
@@ -626,8 +626,8 @@ describe("计划模式开场被拒绝", () => {
 		client.setQueryData(qk.gitIdentity, {});
 		render(
 			<QueryClientProvider client={client}>
-				<TranscriptContext.Provider value={{ ...ctx, threadId: T }}>
-					<Transcript items={[]} />
+				<TranscriptContext.Provider value={{ ...ctx, threadId }}>
+					<Transcript items={items} />
 				</TranscriptContext.Provider>
 			</QueryClientProvider>,
 		);
@@ -660,6 +660,33 @@ describe("计划模式开场被拒绝", () => {
 		});
 		renderEmpty();
 		expect(pendingPromptStore.getState().prompts[T]).toHaveLength(1);
+	});
+
+	const skillRow = (attribution: string): TranscriptItem => ({
+		kind: "custom_message",
+		key: "e1",
+		seq: 1,
+		entryId: "E1",
+		entry: {
+			customType: "skill-prompt",
+			content: "技能正文",
+			display: true,
+			attribution,
+		},
+	});
+
+	it("`/skill:<name>` 写成的 custom_message（attribution user）认领气泡", () => {
+		const S = "T-skill-start";
+		addPendingPrompt(S, "/skill:refactor 登录模块");
+		renderEmpty(S, [skillRow("user")]);
+		expect(pendingPromptStore.getState().prompts[S]).toBeUndefined();
+	});
+
+	it("agent 发起的 custom_message 不认领气泡", () => {
+		const S = "T-skill-agent";
+		addPendingPrompt(S, "/skill:refactor 登录模块");
+		renderEmpty(S, [skillRow("agent")]);
+		expect(pendingPromptStore.getState().prompts[S]).toHaveLength(1);
 	});
 });
 

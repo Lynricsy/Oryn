@@ -392,6 +392,20 @@ function isUserRow(item: MainlineRow): boolean {
 	return item.kind === "message" && item.message.role === "user";
 }
 
+/**
+ * 能认领「发送中」气泡的行：user 消息，以及主人发起的自定义消息（`attribution: "user"`）——
+ * `/skill:<name>` 在 Core 里写成 `custom_message{customType:"skill-prompt", attribution:"user"}`（在途时是 role=custom 的消息），
+ * 不产生 user 行；不算它的话，从首页用技能开线程时气泡永远停在「发送中」。
+ */
+function claimsPendingPrompt(item: MainlineRow): boolean {
+	if (item.kind === "custom_message") return item.entry.attribution === "user";
+	if (item.kind !== "message") return false;
+	return (
+		item.message.role === "user" ||
+		(item.message.role === "custom" && item.message.attribution === "user")
+	);
+}
+
 /** 虚拟列表与入场记录的行键：接替在途消息的条目沿用在途时的行键，原地交接、不按估高重挂载。 */
 function rowKeyOf(row: MainlineRow): string {
 	return ("rowKey" in row && row.rowKey) || row.key;
@@ -796,7 +810,7 @@ export const Transcript = memo(function Transcript({
 				? pending
 				: waitingPendingPrompts(
 						pending,
-						items.filter(isUserRow).map((it) => it.seq),
+						items.filter(claimsPendingPrompt).map((it) => it.seq),
 					),
 		[pending, items],
 	);
@@ -1393,7 +1407,7 @@ export const Transcript = memo(function Transcript({
 		armed,
 		(row) =>
 			!(row.kind === "message" && row.message.role === "assistant") &&
-			!(isUserRow(row) && hadPending.current),
+			!(claimsPendingPrompt(row) && hadPending.current),
 		performance.now(),
 	);
 	useEffect(() => {
