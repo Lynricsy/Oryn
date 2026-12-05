@@ -632,6 +632,57 @@ func (e AssistantMcpServerReason) Valid() bool {
 	}
 }
 
+// Defines values for AttentionUpcomingKind.
+const (
+	AttentionSchedule AttentionUpcomingKind = "schedule"
+	AttentionTopic    AttentionUpcomingKind = "topic"
+	AttentionTrigger  AttentionUpcomingKind = "trigger"
+)
+
+// Valid indicates whether the value is a known member of the AttentionUpcomingKind enum.
+func (e AttentionUpcomingKind) Valid() bool {
+	switch e {
+	case AttentionSchedule:
+		return true
+	case AttentionTopic:
+		return true
+	case AttentionTrigger:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttentionWaitingKind.
+const (
+	AttentionAsk        AttentionWaitingKind = "ask"
+	AttentionConfirm    AttentionWaitingKind = "confirm"
+	AttentionDesktopAsk AttentionWaitingKind = "desktop_ask"
+	AttentionGate       AttentionWaitingKind = "gate"
+	AttentionGateQueued AttentionWaitingKind = "gate_queued"
+	AttentionWorker     AttentionWaitingKind = "worker"
+)
+
+// Valid indicates whether the value is a known member of the AttentionWaitingKind enum.
+func (e AttentionWaitingKind) Valid() bool {
+	switch e {
+	case AttentionAsk:
+		return true
+	case AttentionConfirm:
+		return true
+	case AttentionDesktopAsk:
+		return true
+	case AttentionGate:
+		return true
+	case AttentionGateQueued:
+		return true
+	case AttentionWorker:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AutomationActionAction.
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
@@ -953,6 +1004,108 @@ const (
 func (e BotPackageSchema) Valid() bool {
 	switch e {
 	case BotPackageSchemaOrynBot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotReachRuleKey.
+const (
+	ReachComputerActions  BotReachRuleKey = "computer_actions"
+	ReachConfirmOps       BotReachRuleKey = "confirm_ops"
+	ReachCredentialsProxy BotReachRuleKey = "credentials_proxy"
+	ReachCustomPrompt     BotReachRuleKey = "custom_prompt"
+	ReachGateReview       BotReachRuleKey = "gate_review"
+	ReachMcpProxy         BotReachRuleKey = "mcp_proxy"
+	ReachNoComputer       BotReachRuleKey = "no_computer"
+	ReachOwnBotGuard      BotReachRuleKey = "own_bot_guard"
+	ReachOwnerLimits      BotReachRuleKey = "owner_limits"
+	ReachPersona          BotReachRuleKey = "persona"
+	ReachPrivateMemory    BotReachRuleKey = "private_memory"
+	ReachProfileOwnerOnly BotReachRuleKey = "profile_owner_only"
+	ReachSelfConfirm      BotReachRuleKey = "self_confirm"
+	ReachSkillsAllowlist  BotReachRuleKey = "skills_allowlist"
+	ReachUntrustedContent BotReachRuleKey = "untrusted_content"
+	ReachWebProxy         BotReachRuleKey = "web_proxy"
+)
+
+// Valid indicates whether the value is a known member of the BotReachRuleKey enum.
+func (e BotReachRuleKey) Valid() bool {
+	switch e {
+	case ReachComputerActions:
+		return true
+	case ReachConfirmOps:
+		return true
+	case ReachCredentialsProxy:
+		return true
+	case ReachCustomPrompt:
+		return true
+	case ReachGateReview:
+		return true
+	case ReachMcpProxy:
+		return true
+	case ReachNoComputer:
+		return true
+	case ReachOwnBotGuard:
+		return true
+	case ReachOwnerLimits:
+		return true
+	case ReachPersona:
+		return true
+	case ReachPrivateMemory:
+		return true
+	case ReachProfileOwnerOnly:
+		return true
+	case ReachSelfConfirm:
+		return true
+	case ReachSkillsAllowlist:
+		return true
+	case ReachUntrustedContent:
+		return true
+	case ReachWebProxy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotReachToolGroupNote.
+const (
+	BotReachNoteAfterFirstStart BotReachToolGroupNote = "after_first_start"
+)
+
+// Valid indicates whether the value is a known member of the BotReachToolGroupNote enum.
+func (e BotReachToolGroupNote) Valid() bool {
+	switch e {
+	case BotReachNoteAfterFirstStart:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotReachWarnKey.
+const (
+	ReachWarnGateAllowMode   BotReachWarnKey = "gate_allow_mode"
+	ReachWarnGateAllowRules  BotReachWarnKey = "gate_allow_rules"
+	ReachWarnProfileSignedIn BotReachWarnKey = "profile_signed_in"
+	ReachWarnSSHAutomation   BotReachWarnKey = "ssh_automation"
+	ReachWarnWebOn           BotReachWarnKey = "web_on"
+)
+
+// Valid indicates whether the value is a known member of the BotReachWarnKey enum.
+func (e BotReachWarnKey) Valid() bool {
+	switch e {
+	case ReachWarnGateAllowMode:
+		return true
+	case ReachWarnGateAllowRules:
+		return true
+	case ReachWarnProfileSignedIn:
+		return true
+	case ReachWarnSSHAutomation:
+		return true
+	case ReachWarnWebOn:
 		return true
 	default:
 		return false
@@ -5816,6 +5969,21 @@ func (e WsServerAssistantIdentityChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerAttentionChangedType.
+const (
+	WsServerAttentionChangedTypeAttentionChanged WsServerAttentionChangedType = "attention.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAttentionChangedType enum.
+func (e WsServerAttentionChangedType) Valid() bool {
+	switch e {
+	case WsServerAttentionChangedTypeAttentionChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerBotsChangedType.
 const (
 	WsServerBotsChangedTypeBotsChanged WsServerBotsChangedType = "bots.changed"
@@ -7358,6 +7526,14 @@ type ArtifactVersionRef struct {
 	Version int `json:"version"`
 }
 
+// AssistantAttention 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`）
+type AssistantAttention struct {
+	// Running Bot id → 它派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）
+	Running  map[string]int      `json:"running"`
+	Upcoming []AttentionUpcoming `json:"upcoming"`
+	Waiting  []AttentionWaiting  `json:"waiting"`
+}
+
 // AssistantComputer 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）
 type AssistantComputer struct {
 	// Binding Bot 的电脑绑定（M44，同 `Bot.computerBinding`）：`shared`、`none` 或独立电脑的 orb id。orynd 总是返回；
@@ -7863,6 +8039,90 @@ type AttachmentList struct {
 	Attachments []Attachment `json:"attachments"`
 }
 
+// AttentionUpcoming defines model for AttentionUpcoming.
+type AttentionUpcoming struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID               `json:"botId"`
+	Event *GitHubTriggerEvent `json:"event,omitempty"`
+
+	// ID 定时 / 触发 / 研究话题的 id
+	ID   string                `json:"id"`
+	Kind AttentionUpcomingKind `json:"kind"`
+
+	// Label `trigger`：`issue_labeled` 等待的标签
+	Label *string `json:"label,omitempty"`
+
+	// LastRunAt UTC 毫秒时间戳
+	LastRunAt *TimestampMs `json:"lastRunAt,omitempty"`
+
+	// Name 定时与触发的名字、研究话题的标题
+	Name string `json:"name"`
+
+	// NextRunAt 只有 `schedule` / `topic` 有
+	NextRunAt *TimestampMs `json:"nextRunAt,omitempty"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID *ProjectID `json:"projectId,omitempty"`
+
+	// Repo `trigger`：项目绑定的 GitHub 仓库 `owner/repo`；项目地址不是 GitHub 仓库时省略
+	Repo     *string `json:"repo,omitempty"`
+	RunCount *int    `json:"runCount,omitempty"`
+
+	// ThreadID `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+}
+
+// AttentionUpcomingKind defines model for AttentionUpcomingKind.
+type AttentionUpcomingKind string
+
+// AttentionWaiting defines model for AttentionWaiting.
+type AttentionWaiting struct {
+	// AskKind `desktop_ask_user` 的事项：`sign_in` 登录、`code` 输入验证码、`check` 人工验证（验证码 / 二次验证等）、`other` 其他
+	AskKind *OrbDesktopAskKind `json:"askKind,omitempty"`
+
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID `json:"botId"`
+
+	// ConfirmationID `confirm` / `gate`：确认卡 id（`cfm_…`）
+	ConfirmationID *string `json:"confirmationId,omitempty"`
+
+	// CreatedAt 卡挂出 / 排队的时间；`worker` 是进入当前状态的时间
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// Kind `confirm` 确认卡；`gate` 亮着的守门人卡；`gate_queued` 排在别的卡后面的守门人卡（还没有卡帧，只能深链）；`ask` 助手对话里
+	// agent 自己的待答请求；`desktop_ask` 电脑屏上的 `desktop_ask_user`；`worker` Bot 派出的工作线程在等你或出错了
+	Kind AttentionWaitingKind `json:"kind"`
+
+	// NotificationID `ntf_<ulid>`
+	NotificationID *NotificationID          `json:"notificationId,omitempty"`
+	QuickAnswer    *NotificationQuickAnswer `json:"quickAnswer,omitempty"`
+
+	// Request omp RPC 的命令、应答或帧，控制面不解释其内容。权威类型见 agent 仓库 `rpc-types.ts`。
+	Request *OmpFrame `json:"request,omitempty"`
+
+	// RequestID 待答请求的 id（`ui.response` 用）；确认卡与守门人卡即 `confirmationId`；`gate_queued` 与 `worker` 省略
+	RequestID *string `json:"requestId,omitempty"`
+
+	// ReviewID `gate` / `gate_queued`：守门人审查记录 id（`grv_…`）
+	ReviewID *string `json:"reviewId,omitempty"`
+
+	// State `worker`：工作线程的状态（`awaiting_input` / `error`）
+	State *ThreadState `json:"state,omitempty"`
+
+	// Summary 摘要（卡的正文、守门人的理由等；没有时为空串）
+	Summary string `json:"summary"`
+
+	// ThreadID 卡片所在的对话；`desktop_ask` 是发起请求的线程（作答对它发 `ui.response`）；`worker` 是工作线程本身
+	ThreadID ThreadID `json:"threadId"`
+
+	// Title 一句话标题：卡的标题、问题、`desktop_ask_user` 的原因或工作线程标题
+	Title string `json:"title"`
+}
+
+// AttentionWaitingKind `confirm` 确认卡；`gate` 亮着的守门人卡；`gate_queued` 排在别的卡后面的守门人卡（还没有卡帧，只能深链）；`ask` 助手对话里
+// agent 自己的待答请求；`desktop_ask` 电脑屏上的 `desktop_ask_user`；`worker` Bot 派出的工作线程在等你或出错了
+type AttentionWaitingKind string
+
 // AuthLoginFinishRequest defines model for AuthLoginFinishRequest.
 type AuthLoginFinishRequest struct {
 	CeremonyID string `json:"ceremonyId"`
@@ -8362,6 +8622,195 @@ type BotPackageSource struct {
 
 	// Product 导出它的产品（Oryn、Grok Bot、ChatGPT…）
 	Product *string `json:"product,omitempty"`
+}
+
+// BotReach 这个 Bot 能碰到什么（M48 `getBotReach`）；全局项（联网、MCP、守门人、GitHub、SSH、密钥）所有 Bot 共用
+type BotReach struct {
+	// Advisory 只写在提示词里的规则（靠模型自觉）
+	Advisory []BotReachRule `json:"advisory"`
+	BotID    string         `json:"botId"`
+
+	// Computer 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）
+	Computer AssistantComputer `json:"computer"`
+
+	// Enforced 由代码强制的边界（Bot 绕不过）
+	Enforced []BotReachRule `json:"enforced"`
+	Gate     BotReachGate   `json:"gate"`
+	Github   BotReachGitHub `json:"github"`
+
+	// Mcp 全局 `mcp.json` 里的服务器（所有 Bot 共用）
+	Mcp    []BotReachMcpServer `json:"mcp"`
+	Memory BotReachMemory      `json:"memory"`
+
+	// Profile 这个 Bot 的屏借用的浏览器 Profile（没有借用时省略）
+	Profile *BotReachProfile `json:"profile,omitempty"`
+	Secrets BotReachSecrets  `json:"secrets"`
+	Skills  BotReachSkills   `json:"skills"`
+	SSH     BotReachSSH      `json:"ssh"`
+
+	// ToolGroups 主线一段开始时的工具表：第一项 `core` 是常驻工具，其余是按需加载的组（`load_tools`），按组定义顺序
+	ToolGroups []BotReachToolGroup `json:"toolGroups"`
+
+	// Warn 值得主人留意的放宽项
+	Warn []BotReachWarning `json:"warn"`
+	Web  BotReachWeb       `json:"web"`
+}
+
+// BotReachGate defines model for BotReachGate.
+type BotReachGate struct {
+	// Mode 守门人的权限模式（M42）：`ask` 每个受审动作都出卡；`auto` 免审漏斗 + 两阶段审查（缺省）；`allow` 主人亲发的回合放行（自动回合按 `auto`）
+	Mode AssistantGateMode `json:"mode"`
+
+	// QuotaHourly 每个 Bot 每小时对外动作上限（生效值）
+	QuotaHourly int `json:"quotaHourly"`
+
+	// RuleCounts 工具级覆盖按决定计数，以及允许 / 禁止说明条数（不给明细）
+	RuleCounts BotReachGateRuleCounts `json:"ruleCounts"`
+
+	// TotalQuotaHourly 所有 Bot 合计每小时上限（生效值）
+	TotalQuotaHourly int `json:"totalQuotaHourly"`
+}
+
+// BotReachGateRuleCounts 工具级覆盖按决定计数，以及允许 / 禁止说明条数（不给明细）
+type BotReachGateRuleCounts struct {
+	Allow             int `json:"allow"`
+	AllowInstructions int `json:"allowInstructions"`
+	Ask               int `json:"ask"`
+	BlockInstructions int `json:"blockInstructions"`
+	Deny              int `json:"deny"`
+	Floor             int `json:"floor"`
+}
+
+// BotReachGitHub defines model for BotReachGitHub.
+type BotReachGitHub struct {
+	// Agent Agent 账号的 login；没连接时省略
+	Agent *string `json:"agent,omitempty"`
+
+	// AutomationIdentity `user` = 我的账号；`agent` = Agent 账号
+	AutomationIdentity GitHubIdentitySlot `json:"automationIdentity"`
+
+	// User 「我的账号」的 login；没连接时省略
+	User *string `json:"user,omitempty"`
+}
+
+// BotReachMcpServer defines model for BotReachMcpServer.
+type BotReachMcpServer struct {
+	// Enabled 不在助手设置的禁用表里
+	Enabled bool   `json:"enabled"`
+	Name    string `json:"name"`
+
+	// Untrusted 守门人不信任它的工具注解
+	Untrusted bool `json:"untrusted"`
+
+	// Usable 传输与鉴权方式受支持
+	Usable bool `json:"usable"`
+}
+
+// BotReachMemory defines model for BotReachMemory.
+type BotReachMemory struct {
+	// Enabled 助手记忆运行中（所有 Bot 共用）
+	Enabled bool `json:"enabled"`
+
+	// Private 有私有记忆（专职 Bot，且助手记忆运行中）
+	Private bool `json:"private"`
+}
+
+// BotReachProfile 这个 Bot 的屏借用的浏览器 Profile（没有借用时省略）
+type BotReachProfile struct {
+	// ID `bpf_<ulid>`
+	ID BrowserProfileID `json:"id"`
+
+	// Mode orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
+	Mode BrowserProfileAccess `json:"mode"`
+	Name string               `json:"name"`
+
+	// SignedIn 带登录态：已登录站点数大于 0，或站点数未知而保存过（修订 > 0）
+	SignedIn bool `json:"signedIn"`
+}
+
+// BotReachRule defines model for BotReachRule.
+type BotReachRule struct {
+	// Global 所有 Bot 共用（不是按 Bot 区分的）
+	Global bool `json:"global"`
+
+	// Key 强制项：`credentials_proxy` 凭据由出站代理注入；`web_proxy` 联网开关由出站代理执行；`mcp_proxy` MCP 鉴权只在出站代理里；
+	// `gate_review` 守门人审查对外动作；`confirm_ops` 删除、公开、改凭据等操作出确认卡；`self_confirm` 自动回合的自管理先出卡；
+	// `profile_owner_only` 只有主人能给屏借用 Profile；`no_computer` 不用电脑时没有 computer 工具；`skills_allowlist` 技能白名单；
+	// `own_bot_guard` 只能读自己的技能；`private_memory` 私有记忆只有它自己能读。
+	// 提示词项：`persona` persona 不能放宽规则；`untrusted_content` 网页、搜索与 MCP 结果不可信；`owner_limits` 不能自己登录、配对、答确认卡；
+	// `custom_prompt` 主人的自定义指令；`computer_actions` 电脑上的操作不过守门人
+	Key BotReachRuleKey `json:"key"`
+}
+
+// BotReachRuleKey 强制项：`credentials_proxy` 凭据由出站代理注入；`web_proxy` 联网开关由出站代理执行；`mcp_proxy` MCP 鉴权只在出站代理里；
+// `gate_review` 守门人审查对外动作；`confirm_ops` 删除、公开、改凭据等操作出确认卡；`self_confirm` 自动回合的自管理先出卡；
+// `profile_owner_only` 只有主人能给屏借用 Profile；`no_computer` 不用电脑时没有 computer 工具；`skills_allowlist` 技能白名单；
+// `own_bot_guard` 只能读自己的技能；`private_memory` 私有记忆只有它自己能读。
+// 提示词项：`persona` persona 不能放宽规则；`untrusted_content` 网页、搜索与 MCP 结果不可信；`owner_limits` 不能自己登录、配对、答确认卡；
+// `custom_prompt` 主人的自定义指令；`computer_actions` 电脑上的操作不过守门人
+type BotReachRuleKey string
+
+// BotReachSecrets defines model for BotReachSecrets.
+type BotReachSecrets struct {
+	// EnvNames `env` 模式的全局密钥名：以环境变量下发到电脑，电脑上读得到值
+	EnvNames []string `json:"envNames"`
+
+	// Names `proxy` 模式的全局密钥名：由出站代理注入，能调用、拿不到值
+	Names []string `json:"names"`
+}
+
+// BotReachSkills defines model for BotReachSkills.
+type BotReachSkills struct {
+	// Count 现行技能数
+	Count int `json:"count"`
+
+	// Pattern 技能白名单（omp `--skills` glob），只装载这个 Bot 自己的技能
+	Pattern string `json:"pattern"`
+}
+
+// BotReachSSH defines model for BotReachSsh.
+type BotReachSSH struct {
+	// AllowAutomation 其中允许全自动使用的主机名
+	AllowAutomation []string `json:"allowAutomation"`
+
+	// Hosts 启用的全局 SSH 主机名（电脑经 SSH 网关可连；协调宿主没有 SSH）
+	Hosts []string `json:"hosts"`
+}
+
+// BotReachToolGroup defines model for BotReachToolGroup.
+type BotReachToolGroup struct {
+	// LoadedByDefault 一段开始时就在工具表里（只有 `core`）
+	LoadedByDefault bool `json:"loadedByDefault"`
+
+	// Name `core` = 常驻工具；其余为按需组名（`artifacts`、`views`、`computer`、`memory`…）
+	Name string `json:"name"`
+
+	// Note `after_first_start`：电脑还没启动过，其余 `computer_*` 工具首次启动后出现
+	Note  *BotReachToolGroupNote `json:"note,omitempty"`
+	Tools []string               `json:"tools"`
+}
+
+// BotReachToolGroupNote `after_first_start`：电脑还没启动过，其余 `computer_*` 工具首次启动后出现
+type BotReachToolGroupNote string
+
+// BotReachWarnKey `web_on` 联网开着；`gate_allow_mode` 守门人为 `allow` 档；`gate_allow_rules` 工具级覆盖里有 `allow`；
+// `profile_signed_in` 借了带登录态的 Profile；`ssh_automation` 有允许全自动使用的 SSH 主机
+type BotReachWarnKey string
+
+// BotReachWarning defines model for BotReachWarning.
+type BotReachWarning struct {
+	// Key `web_on` 联网开着；`gate_allow_mode` 守门人为 `allow` 档；`gate_allow_rules` 工具级覆盖里有 `allow`；
+	// `profile_signed_in` 借了带登录态的 Profile；`ssh_automation` 有允许全自动使用的 SSH 主机
+	Key BotReachWarnKey `json:"key"`
+
+	// Names 相关的名字（Profile 名、主机名）；省略 = 没有
+	Names []string `json:"names,omitempty"`
+}
+
+// BotReachWeb defines model for BotReachWeb.
+type BotReachWeb struct {
+	// Access 联网总开关（所有 Bot 共用）
+	Access bool `json:"access"`
 }
 
 // BotSkillDetail defines model for BotSkillDetail.
@@ -17044,6 +17493,9 @@ type Thread struct {
 	// OrbID 所在 orb；orb 被删除后省略（只读浏览；有 `workspace` 时发消息即恢复工作区）
 	OrbID *OrbID `json:"orbId,omitempty"`
 
+	// OriginBotID M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略
+	OriginBotID *BotID `json:"originBotId,omitempty"`
+
 	// ParentThreadID `T-<uuidv7>`
 	//
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
@@ -18237,6 +18689,16 @@ type WsServerAssistantIdentityChanged struct {
 // WsServerAssistantIdentityChangedType defines model for WsServerAssistantIdentityChanged.Type.
 type WsServerAssistantIdentityChangedType string
 
+// WsServerAttentionChanged M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
+// 进出 `awaiting_input` / `error` / `working` / `provisioning`）；无载荷，节流 1 秒，发给全部私有连接。客户端据此让
+// `getAssistantAttention` 查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerAttentionChanged struct {
+	Type WsServerAttentionChangedType `json:"type"`
+}
+
+// WsServerAttentionChangedType defines model for WsServerAttentionChanged.Type.
+type WsServerAttentionChangedType string
+
 // WsServerBotsChanged M44：Bot 列表或归档状态变了（新建、归档、取消归档）；发给全部私有连接。客户端据此让 Bot 列表查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerBotsChanged struct {
 	Type WsServerBotsChangedType `json:"type"`
@@ -19008,6 +19470,12 @@ type GetArtifactThumbnailParams struct {
 // UploadArtifactVersionParams defines parameters for UploadArtifactVersion.
 type UploadArtifactVersionParams struct {
 	BaseVersion int `form:"baseVersion" json:"baseVersion"`
+}
+
+// GetAssistantAttentionParams defines parameters for GetAssistantAttention.
+type GetAssistantAttentionParams struct {
+	// BotID 只看这个 Bot 的（主 Bot 传 `bot_primary`）
+	BotID *BotID `form:"botId,omitempty" json:"botId,omitempty"`
 }
 
 // ListAssistantFilesParams defines parameters for ListAssistantFiles.
@@ -19920,6 +20388,9 @@ type ListThreadsParams struct {
 
 	// Space 只返回属于该 Space 的线程（M9）
 	Space *SpaceID `form:"space,omitempty" json:"space,omitempty"`
+
+	// OriginBot M48：只返回 `originBotId` 等于该 Bot 的线程（主 Bot 传 `bot_primary`）
+	OriginBot *BotID `form:"originBot,omitempty" json:"originBot,omitempty"`
 }
 
 // ListThreadsParamsKind defines parameters for ListThreads.
@@ -22733,6 +23204,40 @@ func (t *WsServerMessage) MergeWsServerBotsChanged(v WsServerBotsChanged) error 
 	return err
 }
 
+// AsWsServerAttentionChanged returns the union data inside the WsServerMessage as a WsServerAttentionChanged
+func (t WsServerMessage) AsWsServerAttentionChanged() (WsServerAttentionChanged, error) {
+	var body WsServerAttentionChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAttentionChanged overwrites any union data inside the WsServerMessage as the provided WsServerAttentionChanged
+func (t *WsServerMessage) FromWsServerAttentionChanged(v WsServerAttentionChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"attention.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAttentionChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerAttentionChanged
+func (t *WsServerMessage) MergeWsServerAttentionChanged(v WsServerAttentionChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"attention.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerRoomsChanged returns the union data inside the WsServerMessage as a WsServerRoomsChanged
 func (t WsServerMessage) AsWsServerRoomsChanged() (WsServerRoomsChanged, error) {
 	var body WsServerRoomsChanged
@@ -23241,6 +23746,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerAssistantGateChanged()
 	case "assistant.identity.changed":
 		return t.AsWsServerAssistantIdentityChanged()
+	case "attention.changed":
+		return t.AsWsServerAttentionChanged()
 	case "bots.changed":
 		return t.AsWsServerBotsChanged()
 	case "boxes.changed":
@@ -23580,6 +24087,9 @@ type ServerInterface interface {
 	// RestoreArtifactVersion 把旧版本复制成新的最新版本（作者是用户）
 	// (POST /api/v1/artifacts/{id}/versions/{n}/restore)
 	RestoreArtifactVersion(w http.ResponseWriter, r *http.Request, id ArtifactIDPath, n ArtifactVersionPath)
+	// GetAssistantAttention 跨 Bot 的「等你的」与「接下来」（M48，只读聚合；主人专用）
+	// (GET /api/v1/assistant/attention)
+	GetAssistantAttention(w http.ResponseWriter, r *http.Request, params GetAssistantAttentionParams)
 	// GetAssistantComputer 助手的电脑（M19）：还没有时 `orbId` 省略
 	// (GET /api/v1/assistant/computer)
 	GetAssistantComputer(w http.ResponseWriter, r *http.Request)
@@ -23829,6 +24339,9 @@ type ServerInterface interface {
 	// PutBotNotes 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
 	// (PUT /api/v1/bots/{id}/notes)
 	PutBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotReach 这个 Bot 能碰到什么（M48，只读；主人专用）
+	// (GET /api/v1/bots/{id}/reach)
+	GetBotReach(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// ListSkillsOfBot Bot 自己写的现行技能（按名字；已删除的不列；形状同 `listBotSkills`）
 	// (GET /api/v1/bots/{id}/skills)
 	ListSkillsOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -25272,6 +25785,12 @@ func (_ Unimplemented) RestoreArtifactVersion(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetAssistantAttention 跨 Bot 的「等你的」与「接下来」（M48，只读聚合；主人专用）
+// (GET /api/v1/assistant/attention)
+func (_ Unimplemented) GetAssistantAttention(w http.ResponseWriter, r *http.Request, params GetAssistantAttentionParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAssistantComputer 助手的电脑（M19）：还没有时 `orbId` 省略
 // (GET /api/v1/assistant/computer)
 func (_ Unimplemented) GetAssistantComputer(w http.ResponseWriter, r *http.Request) {
@@ -25767,6 +26286,12 @@ func (_ Unimplemented) GetBotNotes(w http.ResponseWriter, r *http.Request, id Bo
 // PutBotNotes 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
 // (PUT /api/v1/bots/{id}/notes)
 func (_ Unimplemented) PutBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotReach 这个 Bot 能碰到什么（M48，只读；主人专用）
+// (GET /api/v1/bots/{id}/reach)
+func (_ Unimplemented) GetBotReach(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -29732,6 +30257,39 @@ func (siw *ServerInterfaceWrapper) RestoreArtifactVersion(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// GetAssistantAttention operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantAttention(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAssistantAttentionParams
+
+	// ------------- Optional query parameter "botId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "botId", r.URL.Query(), &params.BotID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "botId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "botId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantAttention(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAssistantComputer operation middleware
 func (siw *ServerInterfaceWrapper) GetAssistantComputer(w http.ResponseWriter, r *http.Request) {
 
@@ -31608,6 +32166,32 @@ func (siw *ServerInterfaceWrapper) PutBotNotes(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutBotNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotReach operation middleware
+func (siw *ServerInterfaceWrapper) GetBotReach(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotReach(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -41946,6 +42530,19 @@ func (siw *ServerInterfaceWrapper) ListThreads(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// ------------- Optional query parameter "originBot" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "originBot", r.URL.Query(), &params.OriginBot, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "originBot"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "originBot", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListThreads(w, r, params)
 	}))
@@ -43826,6 +44423,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/assistant/gate/stats", wrapper.GetAssistantGateStats)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/attention", wrapper.GetAssistantAttention)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.GetResearchSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -43923,6 +44523,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/computer", wrapper.GetBotComputer)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/reach", wrapper.GetBotReach)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/wake", wrapper.WakeBotComputer)

@@ -1673,6 +1673,10 @@ paths:
           in: query
           description: 只返回属于该 Space 的线程（M9）
           schema: { $ref: '#/components/schemas/SpaceId' }
+        - name: originBot
+          in: query
+          description: M48：只返回 `originBotId` 等于该 Bot 的线程（主 Bot 传 `bot_primary`）
+          schema: { $ref: '#/components/schemas/BotId' }
       responses:
         '200':
           description: 线程列表（按 `updatedAt` 降序）
@@ -5211,6 +5215,38 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantGateStats' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/attention:
+    get:
+      tags: [spaces]
+      operationId: getAssistantAttention
+      summary: 跨 Bot 的「等你的」与「接下来」（M48，只读聚合；主人专用）
+      description: |
+        只读聚合已有事实源，不新增状态；卡片的作答仍走原接口（WS `ui.response`、通知的一触作答）。
+        `waiting`：确认卡 / 守门人卡以 `assistant_confirmations` 为准（24 小时内、未过期）；排队的守门人卡以守门人审查记录
+        （`queued`）为准；`ask` 是助手对话里 agent 自己的待答请求（取线程服务内存里的待答请求，控制面重启后、orbd 重放之前
+        可能暂缺）；`desktop_ask` 是 Bot 电脑那块屏上待答的 `desktop_ask_user`（只读库里的镜像，不唤醒电脑）；`worker` 是 Bot
+        派出（`originBotId`）、处于 `awaiting_input` / `error` 的工作线程。`request` 是原始 `extension_ui_request`（只在
+        confirm / gate / ask 且线程服务内存里有时给出）；有开着的 `input` 通知时带 `notificationId`，可一触作答时另带 `quickAnswer`。
+        归属：卡片所在对话（`kind = assistant`）的 Bot；Space 协调者、已归档的 Bot、已归档或隐藏的对话不计；房间里的只读卡片帖不重复计。
+        按 `createdAt` 从旧到新。
+        `running`：各 Bot 派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）。
+        `upcoming`：定时（`enabled`、有 `nextRunAt`，且交给助手、助手建的新线程定时（不在 Space）、专职 Bot 建的定时，或是这个 Bot
+        主线上的提醒；归属是定时的 `botId`，空 = 主 Bot；主 Bot 在非主线线程上设的线程内定时与 orb 内定时无法区分，不列出；按 `nextRunAt`）→
+        GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）。
+        `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
+        变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
+      parameters:
+        - name: botId
+          in: query
+          description: 只看这个 Bot 的（主 Bot 传 `bot_primary`）
+          schema: { $ref: '#/components/schemas/BotId' }
+      responses:
+        '200':
+          description: 聚合结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantAttention' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/research/settings:
     get:
       tags: [spaces]
@@ -5814,6 +5850,25 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantComputer' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/reach:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: getBotReach
+      summary: 这个 Bot 能碰到什么（M48，只读；主人专用）
+      description: |
+        汇总一个 Bot（含已归档的）的能力边界：电脑（绑定、共享、屏、借用的 Profile）、主线一段开始时的工具组、技能白名单、私有记忆，
+        以及所有 Bot 共用的联网、MCP、守门人（只给档位、限额与规则条数，不给规则明细）、GitHub、SSH、密钥（只给名字）；
+        `enforced` / `advisory` 分两栏说明哪些边界由代码强制、哪些只写在提示词里；`warn` 是值得主人留意的放宽项。
+        不含任何凭据值；不唤醒电脑、不写库。对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 能力边界
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotReach' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/computer/wake:
     parameters:
@@ -16223,6 +16278,99 @@ components:
         state:
           type: string
           description: 卡的状态，与确认卡一致：`pending`、`approved`、`rejected`、`expired`、`failed`
+    AssistantAttention:
+      type: object
+      description: 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`）
+      required: [waiting, running, upcoming]
+      properties:
+        waiting:
+          type: array
+          items: { $ref: '#/components/schemas/AttentionWaiting' }
+        running:
+          type: object
+          description: Bot id → 它派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）
+          additionalProperties: { type: integer }
+        upcoming:
+          type: array
+          items: { $ref: '#/components/schemas/AttentionUpcoming' }
+    AttentionWaitingKind:
+      type: string
+      description: |
+        `confirm` 确认卡；`gate` 亮着的守门人卡；`gate_queued` 排在别的卡后面的守门人卡（还没有卡帧，只能深链）；`ask` 助手对话里
+        agent 自己的待答请求；`desktop_ask` 电脑屏上的 `desktop_ask_user`；`worker` Bot 派出的工作线程在等你或出错了
+      enum: [confirm, gate, gate_queued, ask, desktop_ask, worker]
+      x-enum-varnames: [AttentionConfirm, AttentionGate, AttentionGateQueued, AttentionAsk, AttentionDesktopAsk, AttentionWorker]
+    AttentionWaiting:
+      type: object
+      required: [kind, botId, threadId, title, summary, createdAt]
+      properties:
+        kind: { $ref: '#/components/schemas/AttentionWaitingKind' }
+        botId: { $ref: '#/components/schemas/BotId' }
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 卡片所在的对话；`desktop_ask` 是发起请求的线程（作答对它发 `ui.response`）；`worker` 是工作线程本身
+        requestId:
+          type: string
+          description: 待答请求的 id（`ui.response` 用）；确认卡与守门人卡即 `confirmationId`；`gate_queued` 与 `worker` 省略
+        confirmationId:
+          type: string
+          description: '`confirm` / `gate`：确认卡 id（`cfm_…`）'
+        reviewId:
+          type: string
+          description: '`gate` / `gate_queued`：守门人审查记录 id（`grv_…`）'
+        notificationId: { $ref: '#/components/schemas/NotificationId' }
+        quickAnswer: { $ref: '#/components/schemas/NotificationQuickAnswer' }
+        request: { $ref: '#/components/schemas/OmpFrame' }
+        state:
+          allOf:
+            - $ref: '#/components/schemas/ThreadState'
+          description: '`worker`：工作线程的状态（`awaiting_input` / `error`）'
+        askKind: { $ref: '#/components/schemas/OrbDesktopAskKind' }
+        title:
+          type: string
+          description: 一句话标题：卡的标题、问题、`desktop_ask_user` 的原因或工作线程标题
+        summary:
+          type: string
+          description: 摘要（卡的正文、守门人的理由等；没有时为空串）
+        createdAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 卡挂出 / 排队的时间；`worker` 是进入当前状态的时间
+    AttentionUpcomingKind:
+      type: string
+      enum: [schedule, trigger, topic]
+      x-enum-varnames: [AttentionSchedule, AttentionTrigger, AttentionTopic]
+    AttentionUpcoming:
+      type: object
+      required: [kind, botId, id, name]
+      properties:
+        kind: { $ref: '#/components/schemas/AttentionUpcomingKind' }
+        botId: { $ref: '#/components/schemas/BotId' }
+        id:
+          type: string
+          description: 定时 / 触发 / 研究话题的 id
+        name:
+          type: string
+          description: 定时与触发的名字、研究话题的标题
+        nextRunAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 只有 `schedule` / `topic` 有
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: '`schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略'
+        event: { $ref: '#/components/schemas/GitHubTriggerEvent' }
+        label:
+          type: string
+          description: '`trigger`：`issue_labeled` 等待的标签'
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        repo:
+          type: string
+          description: '`trigger`：项目绑定的 GitHub 仓库 `owner/repo`；项目地址不是 GitHub 仓库时省略'
+        lastRunAt: { $ref: '#/components/schemas/TimestampMs' }
+        runCount: { type: integer }
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）
@@ -16263,6 +16411,184 @@ components:
           allOf:
             - $ref: '#/components/schemas/BrowserProfileAccess'
           description: M45：这块屏使用借用的 Profile 的方式；没有借用时省略
+    BotReach:
+      type: object
+      description: 这个 Bot 能碰到什么（M48 `getBotReach`）；全局项（联网、MCP、守门人、GitHub、SSH、密钥）所有 Bot 共用
+      required: [botId, computer, toolGroups, skills, memory, web, mcp, gate, github, ssh, secrets, enforced, advisory, warn]
+      properties:
+        botId: { type: string }
+        computer: { $ref: '#/components/schemas/AssistantComputer' }
+        profile: { $ref: '#/components/schemas/BotReachProfile' }
+        toolGroups:
+          type: array
+          description: 主线一段开始时的工具表：第一项 `core` 是常驻工具，其余是按需加载的组（`load_tools`），按组定义顺序
+          items: { $ref: '#/components/schemas/BotReachToolGroup' }
+        skills: { $ref: '#/components/schemas/BotReachSkills' }
+        memory: { $ref: '#/components/schemas/BotReachMemory' }
+        web: { $ref: '#/components/schemas/BotReachWeb' }
+        mcp:
+          type: array
+          description: 全局 `mcp.json` 里的服务器（所有 Bot 共用）
+          items: { $ref: '#/components/schemas/BotReachMcpServer' }
+        gate: { $ref: '#/components/schemas/BotReachGate' }
+        github: { $ref: '#/components/schemas/BotReachGitHub' }
+        ssh: { $ref: '#/components/schemas/BotReachSsh' }
+        secrets: { $ref: '#/components/schemas/BotReachSecrets' }
+        enforced:
+          type: array
+          description: 由代码强制的边界（Bot 绕不过）
+          items: { $ref: '#/components/schemas/BotReachRule' }
+        advisory:
+          type: array
+          description: 只写在提示词里的规则（靠模型自觉）
+          items: { $ref: '#/components/schemas/BotReachRule' }
+        warn:
+          type: array
+          description: 值得主人留意的放宽项
+          items: { $ref: '#/components/schemas/BotReachWarning' }
+    BotReachProfile:
+      type: object
+      description: 这个 Bot 的屏借用的浏览器 Profile（没有借用时省略）
+      required: [id, name, mode, signedIn]
+      properties:
+        id: { $ref: '#/components/schemas/BrowserProfileId' }
+        name: { type: string }
+        mode: { $ref: '#/components/schemas/BrowserProfileAccess' }
+        signedIn:
+          type: boolean
+          description: 带登录态：已登录站点数大于 0，或站点数未知而保存过（修订 > 0）
+    BotReachToolGroup:
+      type: object
+      required: [name, tools, loadedByDefault]
+      properties:
+        name:
+          type: string
+          description: '`core` = 常驻工具；其余为按需组名（`artifacts`、`views`、`computer`、`memory`…）'
+        tools:
+          type: array
+          items: { type: string }
+        loadedByDefault:
+          type: boolean
+          description: 一段开始时就在工具表里（只有 `core`）
+        note: { $ref: '#/components/schemas/BotReachToolGroupNote' }
+    BotReachToolGroupNote:
+      type: string
+      description: '`after_first_start`：电脑还没启动过，其余 `computer_*` 工具首次启动后出现'
+      enum: [after_first_start]
+      x-enum-varnames: [BotReachNoteAfterFirstStart]
+    BotReachSkills:
+      type: object
+      required: [pattern, count]
+      properties:
+        pattern:
+          type: string
+          description: 技能白名单（omp `--skills` glob），只装载这个 Bot 自己的技能
+        count: { type: integer, description: 现行技能数 }
+    BotReachMemory:
+      type: object
+      required: [enabled, private]
+      properties:
+        enabled: { type: boolean, description: 助手记忆运行中（所有 Bot 共用） }
+        private: { type: boolean, description: 有私有记忆（专职 Bot，且助手记忆运行中） }
+    BotReachWeb:
+      type: object
+      required: [access]
+      properties:
+        access: { type: boolean, description: 联网总开关（所有 Bot 共用） }
+    BotReachMcpServer:
+      type: object
+      required: [name, enabled, usable, untrusted]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean, description: 不在助手设置的禁用表里 }
+        usable: { type: boolean, description: 传输与鉴权方式受支持 }
+        untrusted: { type: boolean, description: 守门人不信任它的工具注解 }
+    BotReachGate:
+      type: object
+      required: [mode, quotaHourly, totalQuotaHourly, ruleCounts]
+      properties:
+        mode: { $ref: '#/components/schemas/AssistantGateMode' }
+        quotaHourly: { type: integer, description: 每个 Bot 每小时对外动作上限（生效值） }
+        totalQuotaHourly: { type: integer, description: 所有 Bot 合计每小时上限（生效值） }
+        ruleCounts: { $ref: '#/components/schemas/BotReachGateRuleCounts' }
+    BotReachGateRuleCounts:
+      type: object
+      description: 工具级覆盖按决定计数，以及允许 / 禁止说明条数（不给明细）
+      required: [allow, ask, deny, floor, allowInstructions, blockInstructions]
+      properties:
+        allow: { type: integer }
+        ask: { type: integer }
+        deny: { type: integer }
+        floor: { type: integer }
+        allowInstructions: { type: integer }
+        blockInstructions: { type: integer }
+    BotReachGitHub:
+      type: object
+      required: [automationIdentity]
+      properties:
+        user: { type: string, description: 「我的账号」的 login；没连接时省略 }
+        agent: { type: string, description: Agent 账号的 login；没连接时省略 }
+        automationIdentity: { $ref: '#/components/schemas/GitHubIdentitySlot' }
+    BotReachSsh:
+      type: object
+      required: [hosts, allowAutomation]
+      properties:
+        hosts:
+          type: array
+          description: 启用的全局 SSH 主机名（电脑经 SSH 网关可连；协调宿主没有 SSH）
+          items: { type: string }
+        allowAutomation:
+          type: array
+          description: 其中允许全自动使用的主机名
+          items: { type: string }
+    BotReachSecrets:
+      type: object
+      required: [names, envNames]
+      properties:
+        names:
+          type: array
+          description: '`proxy` 模式的全局密钥名：由出站代理注入，能调用、拿不到值'
+          items: { type: string }
+        envNames:
+          type: array
+          description: '`env` 模式的全局密钥名：以环境变量下发到电脑，电脑上读得到值'
+          items: { type: string }
+    BotReachRule:
+      type: object
+      required: [key, global]
+      properties:
+        key: { $ref: '#/components/schemas/BotReachRuleKey' }
+        global: { type: boolean, description: 所有 Bot 共用（不是按 Bot 区分的） }
+    BotReachRuleKey:
+      type: string
+      description: |
+        强制项：`credentials_proxy` 凭据由出站代理注入；`web_proxy` 联网开关由出站代理执行；`mcp_proxy` MCP 鉴权只在出站代理里；
+        `gate_review` 守门人审查对外动作；`confirm_ops` 删除、公开、改凭据等操作出确认卡；`self_confirm` 自动回合的自管理先出卡；
+        `profile_owner_only` 只有主人能给屏借用 Profile；`no_computer` 不用电脑时没有 computer 工具；`skills_allowlist` 技能白名单；
+        `own_bot_guard` 只能读自己的技能；`private_memory` 私有记忆只有它自己能读。
+        提示词项：`persona` persona 不能放宽规则；`untrusted_content` 网页、搜索与 MCP 结果不可信；`owner_limits` 不能自己登录、配对、答确认卡；
+        `custom_prompt` 主人的自定义指令；`computer_actions` 电脑上的操作不过守门人
+      enum: [credentials_proxy, web_proxy, mcp_proxy, gate_review, confirm_ops, self_confirm, profile_owner_only, no_computer,
+        skills_allowlist, own_bot_guard, private_memory, persona, untrusted_content, owner_limits, custom_prompt, computer_actions]
+      x-enum-varnames: [ReachCredentialsProxy, ReachWebProxy, ReachMcpProxy, ReachGateReview, ReachConfirmOps, ReachSelfConfirm,
+        ReachProfileOwnerOnly, ReachNoComputer, ReachSkillsAllowlist, ReachOwnBotGuard, ReachPrivateMemory, ReachPersona,
+        ReachUntrustedContent, ReachOwnerLimits, ReachCustomPrompt, ReachComputerActions]
+    BotReachWarning:
+      type: object
+      required: [key]
+      properties:
+        key: { $ref: '#/components/schemas/BotReachWarnKey' }
+        names:
+          type: array
+          description: 相关的名字（Profile 名、主机名）；省略 = 没有
+          items: { type: string }
+    BotReachWarnKey:
+      type: string
+      description: |
+        `web_on` 联网开着；`gate_allow_mode` 守门人为 `allow` 档；`gate_allow_rules` 工具级覆盖里有 `allow`；
+        `profile_signed_in` 借了带登录态的 Profile；`ssh_automation` 有允许全自动使用的 SSH 主机
+      enum: [web_on, gate_allow_mode, gate_allow_rules, profile_signed_in, ssh_automation]
+      x-enum-varnames: [ReachWarnWebOn, ReachWarnGateAllowMode, ReachWarnGateAllowRules, ReachWarnProfileSignedIn, ReachWarnSSHAutomation]
     BotComputerBindingInput:
       type: object
       description: 设置 Bot 的电脑绑定（M44）
@@ -17000,6 +17326,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/BotId'
           description: M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略
+        originBotId:
+          allOf:
+            - $ref: '#/components/schemas/BotId'
+          description: M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略
         workState:
           allOf:
             - $ref: '#/components/schemas/ThreadWorkState'
@@ -20619,6 +20949,7 @@ components:
         - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerAssistantGateChanged'
         - $ref: '#/components/schemas/WsServerBotsChanged'
+        - $ref: '#/components/schemas/WsServerAttentionChanged'
         - $ref: '#/components/schemas/WsServerRoomsChanged'
         - $ref: '#/components/schemas/WsServerRoomMessage'
         - $ref: '#/components/schemas/WsServerBoxesChanged'
@@ -20662,6 +20993,7 @@ components:
           assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           assistant.gate.changed: '#/components/schemas/WsServerAssistantGateChanged'
           bots.changed: '#/components/schemas/WsServerBotsChanged'
+          attention.changed: '#/components/schemas/WsServerAttentionChanged'
           rooms.changed: '#/components/schemas/WsServerRoomsChanged'
           room.message: '#/components/schemas/WsServerRoomMessage'
           boxes.changed: '#/components/schemas/WsServerBoxesChanged'
@@ -20982,6 +21314,15 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [bots.changed], x-enum-varnames: [WsServerBotsChangedTypeBotsChanged] }
+    WsServerAttentionChanged:
+      type: object
+      description: |
+        M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
+        进出 `awaiting_input` / `error` / `working` / `provisioning`）；无载荷，节流 1 秒，发给全部私有连接。客户端据此让
+        `getAssistantAttention` 查询失效，WS 每次重新 open 后也要自行失效一次
+      required: [type]
+      properties:
+        type: { type: string, enum: [attention.changed], x-enum-varnames: [WsServerAttentionChangedTypeAttentionChanged] }
     WsServerRoomsChanged:
       type: object
       description: |

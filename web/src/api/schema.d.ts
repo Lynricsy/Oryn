@@ -4385,6 +4385,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 跨 Bot 的「等你的」与「接下来」（M48，只读聚合；主人专用）
+         * @description 只读聚合已有事实源，不新增状态；卡片的作答仍走原接口（WS `ui.response`、通知的一触作答）。
+         *     `waiting`：确认卡 / 守门人卡以 `assistant_confirmations` 为准（24 小时内、未过期）；排队的守门人卡以守门人审查记录
+         *     （`queued`）为准；`ask` 是助手对话里 agent 自己的待答请求（取线程服务内存里的待答请求，控制面重启后、orbd 重放之前
+         *     可能暂缺）；`desktop_ask` 是 Bot 电脑那块屏上待答的 `desktop_ask_user`（只读库里的镜像，不唤醒电脑）；`worker` 是 Bot
+         *     派出（`originBotId`）、处于 `awaiting_input` / `error` 的工作线程。`request` 是原始 `extension_ui_request`（只在
+         *     confirm / gate / ask 且线程服务内存里有时给出）；有开着的 `input` 通知时带 `notificationId`，可一触作答时另带 `quickAnswer`。
+         *     归属：卡片所在对话（`kind = assistant`）的 Bot；Space 协调者、已归档的 Bot、已归档或隐藏的对话不计；房间里的只读卡片帖不重复计。
+         *     按 `createdAt` 从旧到新。
+         *     `running`：各 Bot 派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）。
+         *     `upcoming`：定时（`enabled`、有 `nextRunAt`，且交给助手、助手建的新线程定时（不在 Space）、专职 Bot 建的定时，或是这个 Bot
+         *     主线上的提醒；归属是定时的 `botId`，空 = 主 Bot；主 Bot 在非主线线程上设的线程内定时与 orb 内定时无法区分，不列出；按 `nextRunAt`）→
+         *     GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）。
+         *     `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
+         *     变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
+         */
+        get: operations["getAssistantAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/research/settings": {
         parameters: {
             query?: never;
@@ -4868,6 +4901,31 @@ export interface paths {
          *     不存在 → 404 `not_found`。
          */
         get: operations["getBotComputer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 这个 Bot 能碰到什么（M48，只读；主人专用）
+         * @description 汇总一个 Bot（含已归档的）的能力边界：电脑（绑定、共享、屏、借用的 Profile）、主线一段开始时的工具组、技能白名单、私有记忆，
+         *     以及所有 Bot 共用的联网、MCP、守门人（只给档位、限额与规则条数，不给规则明细）、GitHub、SSH、密钥（只给名字）；
+         *     `enforced` / `advisory` 分两栏说明哪些边界由代码强制、哪些只写在提示词里；`warn` 是值得主人留意的放宽项。
+         *     不含任何凭据值；不唤醒电脑、不写库。对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+         */
+        get: operations["getBotReach"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12508,6 +12566,67 @@ export interface components {
             /** @description 卡的状态，与确认卡一致：`pending`、`approved`、`rejected`、`expired`、`failed` */
             state: string;
         };
+        /** @description 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`） */
+        AssistantAttention: {
+            waiting: components["schemas"]["AttentionWaiting"][];
+            /** @description Bot id → 它派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略） */
+            running: {
+                [key: string]: number;
+            };
+            upcoming: components["schemas"]["AttentionUpcoming"][];
+        };
+        /**
+         * @description `confirm` 确认卡；`gate` 亮着的守门人卡；`gate_queued` 排在别的卡后面的守门人卡（还没有卡帧，只能深链）；`ask` 助手对话里
+         *     agent 自己的待答请求；`desktop_ask` 电脑屏上的 `desktop_ask_user`；`worker` Bot 派出的工作线程在等你或出错了
+         * @enum {string}
+         */
+        AttentionWaitingKind: "confirm" | "gate" | "gate_queued" | "ask" | "desktop_ask" | "worker";
+        AttentionWaiting: {
+            kind: components["schemas"]["AttentionWaitingKind"];
+            botId: components["schemas"]["BotId"];
+            /** @description 卡片所在的对话；`desktop_ask` 是发起请求的线程（作答对它发 `ui.response`）；`worker` 是工作线程本身 */
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 待答请求的 id（`ui.response` 用）；确认卡与守门人卡即 `confirmationId`；`gate_queued` 与 `worker` 省略 */
+            requestId?: string;
+            /** @description `confirm` / `gate`：确认卡 id（`cfm_…`） */
+            confirmationId?: string;
+            /** @description `gate` / `gate_queued`：守门人审查记录 id（`grv_…`） */
+            reviewId?: string;
+            notificationId?: components["schemas"]["NotificationId"];
+            quickAnswer?: components["schemas"]["NotificationQuickAnswer"];
+            request?: components["schemas"]["OmpFrame"];
+            /** @description `worker`：工作线程的状态（`awaiting_input` / `error`） */
+            state?: components["schemas"]["ThreadState"];
+            askKind?: components["schemas"]["OrbDesktopAskKind"];
+            /** @description 一句话标题：卡的标题、问题、`desktop_ask_user` 的原因或工作线程标题 */
+            title: string;
+            /** @description 摘要（卡的正文、守门人的理由等；没有时为空串） */
+            summary: string;
+            /** @description 卡挂出 / 排队的时间；`worker` 是进入当前状态的时间 */
+            createdAt: components["schemas"]["TimestampMs"];
+        };
+        /** @enum {string} */
+        AttentionUpcomingKind: "schedule" | "trigger" | "topic";
+        AttentionUpcoming: {
+            kind: components["schemas"]["AttentionUpcomingKind"];
+            botId: components["schemas"]["BotId"];
+            /** @description 定时 / 触发 / 研究话题的 id */
+            id: string;
+            /** @description 定时与触发的名字、研究话题的标题 */
+            name: string;
+            /** @description 只有 `schedule` / `topic` 有 */
+            nextRunAt?: components["schemas"]["TimestampMs"];
+            /** @description `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            event?: components["schemas"]["GitHubTriggerEvent"];
+            /** @description `trigger`：`issue_labeled` 等待的标签 */
+            label?: string;
+            projectId?: components["schemas"]["ProjectId"];
+            /** @description `trigger`：项目绑定的 GitHub 仓库 `owner/repo`；项目地址不是 GitHub 仓库时省略 */
+            repo?: string;
+            lastRunAt?: components["schemas"]["TimestampMs"];
+            runCount?: number;
+        };
         /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */
         AssistantComputer: {
             /** @description 还没有电脑、不用电脑，或绑定的独立电脑已不在时省略 */
@@ -12536,6 +12655,137 @@ export interface components {
             /** @description M45：这块屏使用借用的 Profile 的方式；没有借用时省略 */
             profileMode?: components["schemas"]["BrowserProfileAccess"];
         };
+        /** @description 这个 Bot 能碰到什么（M48 `getBotReach`）；全局项（联网、MCP、守门人、GitHub、SSH、密钥）所有 Bot 共用 */
+        BotReach: {
+            botId: string;
+            computer: components["schemas"]["AssistantComputer"];
+            profile?: components["schemas"]["BotReachProfile"];
+            /** @description 主线一段开始时的工具表：第一项 `core` 是常驻工具，其余是按需加载的组（`load_tools`），按组定义顺序 */
+            toolGroups: components["schemas"]["BotReachToolGroup"][];
+            skills: components["schemas"]["BotReachSkills"];
+            memory: components["schemas"]["BotReachMemory"];
+            web: components["schemas"]["BotReachWeb"];
+            /** @description 全局 `mcp.json` 里的服务器（所有 Bot 共用） */
+            mcp: components["schemas"]["BotReachMcpServer"][];
+            gate: components["schemas"]["BotReachGate"];
+            github: components["schemas"]["BotReachGitHub"];
+            ssh: components["schemas"]["BotReachSsh"];
+            secrets: components["schemas"]["BotReachSecrets"];
+            /** @description 由代码强制的边界（Bot 绕不过） */
+            enforced: components["schemas"]["BotReachRule"][];
+            /** @description 只写在提示词里的规则（靠模型自觉） */
+            advisory: components["schemas"]["BotReachRule"][];
+            /** @description 值得主人留意的放宽项 */
+            warn: components["schemas"]["BotReachWarning"][];
+        };
+        /** @description 这个 Bot 的屏借用的浏览器 Profile（没有借用时省略） */
+        BotReachProfile: {
+            id: components["schemas"]["BrowserProfileId"];
+            name: string;
+            mode: components["schemas"]["BrowserProfileAccess"];
+            /** @description 带登录态：已登录站点数大于 0，或站点数未知而保存过（修订 > 0） */
+            signedIn: boolean;
+        };
+        BotReachToolGroup: {
+            /** @description `core` = 常驻工具；其余为按需组名（`artifacts`、`views`、`computer`、`memory`…） */
+            name: string;
+            tools: string[];
+            /** @description 一段开始时就在工具表里（只有 `core`） */
+            loadedByDefault: boolean;
+            note?: components["schemas"]["BotReachToolGroupNote"];
+        };
+        /**
+         * @description `after_first_start`：电脑还没启动过，其余 `computer_*` 工具首次启动后出现
+         * @enum {string}
+         */
+        BotReachToolGroupNote: "after_first_start";
+        BotReachSkills: {
+            /** @description 技能白名单（omp `--skills` glob），只装载这个 Bot 自己的技能 */
+            pattern: string;
+            /** @description 现行技能数 */
+            count: number;
+        };
+        BotReachMemory: {
+            /** @description 助手记忆运行中（所有 Bot 共用） */
+            enabled: boolean;
+            /** @description 有私有记忆（专职 Bot，且助手记忆运行中） */
+            private: boolean;
+        };
+        BotReachWeb: {
+            /** @description 联网总开关（所有 Bot 共用） */
+            access: boolean;
+        };
+        BotReachMcpServer: {
+            name: string;
+            /** @description 不在助手设置的禁用表里 */
+            enabled: boolean;
+            /** @description 传输与鉴权方式受支持 */
+            usable: boolean;
+            /** @description 守门人不信任它的工具注解 */
+            untrusted: boolean;
+        };
+        BotReachGate: {
+            mode: components["schemas"]["AssistantGateMode"];
+            /** @description 每个 Bot 每小时对外动作上限（生效值） */
+            quotaHourly: number;
+            /** @description 所有 Bot 合计每小时上限（生效值） */
+            totalQuotaHourly: number;
+            ruleCounts: components["schemas"]["BotReachGateRuleCounts"];
+        };
+        /** @description 工具级覆盖按决定计数，以及允许 / 禁止说明条数（不给明细） */
+        BotReachGateRuleCounts: {
+            allow: number;
+            ask: number;
+            deny: number;
+            floor: number;
+            allowInstructions: number;
+            blockInstructions: number;
+        };
+        BotReachGitHub: {
+            /** @description 「我的账号」的 login；没连接时省略 */
+            user?: string;
+            /** @description Agent 账号的 login；没连接时省略 */
+            agent?: string;
+            automationIdentity: components["schemas"]["GitHubIdentitySlot"];
+        };
+        BotReachSsh: {
+            /** @description 启用的全局 SSH 主机名（电脑经 SSH 网关可连；协调宿主没有 SSH） */
+            hosts: string[];
+            /** @description 其中允许全自动使用的主机名 */
+            allowAutomation: string[];
+        };
+        BotReachSecrets: {
+            /** @description `proxy` 模式的全局密钥名：由出站代理注入，能调用、拿不到值 */
+            names: string[];
+            /** @description `env` 模式的全局密钥名：以环境变量下发到电脑，电脑上读得到值 */
+            envNames: string[];
+        };
+        BotReachRule: {
+            key: components["schemas"]["BotReachRuleKey"];
+            /** @description 所有 Bot 共用（不是按 Bot 区分的） */
+            global: boolean;
+        };
+        /**
+         * @description 强制项：`credentials_proxy` 凭据由出站代理注入；`web_proxy` 联网开关由出站代理执行；`mcp_proxy` MCP 鉴权只在出站代理里；
+         *     `gate_review` 守门人审查对外动作；`confirm_ops` 删除、公开、改凭据等操作出确认卡；`self_confirm` 自动回合的自管理先出卡；
+         *     `profile_owner_only` 只有主人能给屏借用 Profile；`no_computer` 不用电脑时没有 computer 工具；`skills_allowlist` 技能白名单；
+         *     `own_bot_guard` 只能读自己的技能；`private_memory` 私有记忆只有它自己能读。
+         *     提示词项：`persona` persona 不能放宽规则；`untrusted_content` 网页、搜索与 MCP 结果不可信；`owner_limits` 不能自己登录、配对、答确认卡；
+         *     `custom_prompt` 主人的自定义指令；`computer_actions` 电脑上的操作不过守门人
+         * @enum {string}
+         */
+        BotReachRuleKey: "credentials_proxy" | "web_proxy" | "mcp_proxy" | "gate_review" | "confirm_ops" | "self_confirm" | "profile_owner_only" | "no_computer" | "skills_allowlist" | "own_bot_guard" | "private_memory" | "persona" | "untrusted_content" | "owner_limits" | "custom_prompt" | "computer_actions";
+        BotReachWarning: {
+            key: components["schemas"]["BotReachWarnKey"];
+            /** @description 相关的名字（Profile 名、主机名）；省略 = 没有 */
+            names?: string[];
+        };
+        /**
+         * @description `web_on` 联网开着；`gate_allow_mode` 守门人为 `allow` 档；`gate_allow_rules` 工具级覆盖里有 `allow`；
+         *     `profile_signed_in` 借了带登录态的 Profile；`ssh_automation` 有允许全自动使用的 SSH 主机
+         * @enum {string}
+         */
+        BotReachWarnKey: "web_on" | "gate_allow_mode" | "gate_allow_rules" | "profile_signed_in" | "ssh_automation";
         /** @description 设置 Bot 的电脑绑定（M44） */
         BotComputerBindingInput: {
             /**
@@ -13088,6 +13338,8 @@ export interface components {
             main?: boolean;
             /** @description M44：助手对话（含主线）所属的 Bot（`threads.bot_id`）；其它种类的线程省略 */
             botId?: components["schemas"]["BotId"];
+            /** @description M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略 */
+            originBotId?: components["schemas"]["BotId"];
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
@@ -15674,7 +15926,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -15998,6 +16250,18 @@ export interface components {
              * @enum {string}
              */
             type: "bots.changed";
+        };
+        /**
+         * @description M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
+         *     进出 `awaiting_input` / `error` / `working` / `provisioning`）；无载荷，节流 1 秒，发给全部私有连接。客户端据此让
+         *     `getAssistantAttention` 查询失效，WS 每次重新 open 后也要自行失效一次
+         */
+        WsServerAttentionChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "attention.changed";
         };
         /**
          * @description M46：房间的成员、归档、名字、未读或成员「在忙」变了；发给全部私有连接。`roomId` 省略时让全部房间查询失效。
@@ -19847,6 +20111,8 @@ export interface operations {
                 kind?: "work" | "space" | "assistant" | "all";
                 /** @description 只返回属于该 Space 的线程（M9） */
                 space?: components["schemas"]["SpaceId"];
+                /** @description M48：只返回 `originBotId` 等于该 Bot 的线程（主 Bot 传 `bot_primary`） */
+                originBot?: components["schemas"]["BotId"];
             };
             header?: never;
             path?: never;
@@ -24376,6 +24642,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getAssistantAttention: {
+        parameters: {
+            query?: {
+                /** @description 只看这个 Bot 的（主 Bot 传 `bot_primary`） */
+                botId?: components["schemas"]["BotId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 聚合结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantAttention"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getResearchSettings: {
         parameters: {
             query?: never;
@@ -25150,6 +25440,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotReach: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 能力边界 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotReach"];
                 };
             };
             default: components["responses"]["Error"];

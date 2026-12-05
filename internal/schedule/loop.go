@@ -569,6 +569,14 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 		Title:      sc.Name + " · " + time.UnixMilli(fp.scheduledFor).In(loc).Format("01-02 15:04"),
 		ScheduleID: sc.ID, ScheduleRun: fp.run, Tag: fp.runID, Automation: sc.ProjectID != nil || webhook, Untrusted: webhook,
 	}
+	// M48：交给助手的定时、或助手（含主 Bot）用 set_schedule 建的 new_thread 定时，算这个 Bot 派出的线程（与 0110 回填同一谓词）。
+	// agent 建的 new_thread 定时只来自 coord 的 set_schedule：orb 内 schedule.* 只能建 thread 模式（coord/orbmethods.go
+	// onSchedulePut 拒绝非 thread），而 Space 协调者一定写 space_id、助手一定不写（coord/tools.go prepareSchedule 的
+	// `if c.inSpace() { in.SpaceID = … }`）。主 Bot 的定时 bot_id 存 NULL（0106），所以按 space_id 区分，不按 bot_id。
+	// 主人建的普通定时与 Space 协调者建的不算。
+	if sc.HandToAssistant == 1 || (sc.CreatedBy == "agent" && sc.SpaceID == nil) {
+		p.OriginBotID = botOrPrimary(sc.BotID)
+	}
 	s.mu.Lock()
 	s.creating++
 	s.tagged[fp.runID] = sc.ID

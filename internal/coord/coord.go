@@ -167,6 +167,8 @@ type Service struct {
 	bootedAt int64
 	// redact 是意图摘要的脱敏函数（SetRedact 设置；nil 时只截断）。
 	redact func(ctx context.Context, text string) (string, int)
+	// attn 是 M48 现场聚合的变化通知（attention.go）。
+	attn attentionState
 
 	ensureMu sync.Mutex
 	// spareMu 串行化备用助手对话的认领与补充（spare.go）；spareKick 让常驻检查在认领后立即补一个新的。

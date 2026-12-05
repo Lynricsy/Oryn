@@ -88,9 +88,9 @@ func choiceActions(c uiprompt.Choice) []pushAction {
 	return acts
 }
 
-// quickAnswerAPI 是 API 通知上的 `quickAnswer`：判定与 Answer 相同（未解决、属于线程、quickChoice 认可），
-// 不受推送正文上限约束——站内能显示完整问题。不满足时为 nil。
-func quickAnswerAPI(n db.Notification) *apigen.NotificationQuickAnswer {
+// QuickAnswer 是 API 通知上的 `quickAnswer`：判定与 Answer 相同（未解决、属于线程、quickChoice 认可），
+// 不受推送正文上限约束——站内能显示完整问题。不满足时为 nil。M48 的 attention 聚合同样用它给卡片补一触作答。
+func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 	if n.Kind != KindInput || n.ResolvedAt != nil || n.ThreadID == nil || n.Request == nil {
 		return nil
 	}

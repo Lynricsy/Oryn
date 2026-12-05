@@ -82,6 +82,8 @@ type StateEvent struct {
 	// CardsOnly 为真表示 State == awaiting_input 只因控制面确认卡（cfm_：M19 确认卡、M42 守门人卡）：它们不阻塞 agent，
 	// agent 已不在回合里。由 working 转入这样的 awaiting_input 与转入 idle 一样是回合结束（见 Settled）。
 	CardsOnly bool
+	// OriginBot 是派出这条线程的 Bot（threads.origin_bot_id，M48）；空 = 没有 Bot 来源。
+	OriginBot string
 }
 
 // Settled 报告这次变化是否是一个回合结束后回到静止：由 working 转入 idle，或转入只剩控制面确认卡的 awaiting_input（M42）。

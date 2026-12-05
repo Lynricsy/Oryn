@@ -491,6 +491,10 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	} else if err = s.applyAssistantCreate(ctx, a.assistantCreateArgs, &p, &projectName); err != nil {
 		return nil, err
 	}
+	// M48：助手对话派出的线程记下所属 Bot；Space 协调者不是 Bot（threadBotID 会把它错算成主 Bot），不写
+	if c.Kind == threads.KindAssistant {
+		p.OriginBotID = s.threadBotID(ctx, c.ThreadID)
+	}
 	if !s.lim.allow(c.ThreadID+"|create_thread", s.cfg.Now(), createThreadRules) {
 		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
 		return nil, err

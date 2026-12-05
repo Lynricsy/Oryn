@@ -85,9 +85,8 @@ func TestM44MigrationBackfillAndReplay(t *testing.T) {
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedule_runs WHERE id = 'run_1' AND payload = '{}'`), "运行记录随重建保留")
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedule_webhooks WHERE schedule_id = 'sch_n'`), "Webhook 随重建保留")
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'threads_main' AND sql LIKE '%(bot_id)%'`))
-	n, err := s.Q.GetMainThreadByBot(ctx, "bot_primary")
-	require.NoError(t, err)
-	assert.Equal(t, "T-main", n.ID)
+	// 停在 0106 时不能用 sqlc 的 SELECT * 查询（它展开成最新结构的列，0110 起含 origin_bot_id）
+	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM threads WHERE id = 'T-main' AND main = 1 AND bot_id = 'bot_primary'`))
 
 	// Down：主 Bot 的备忘写回 assistant_settings，bot_archived 记为 user，结构全部退回
 	exec(`UPDATE bots SET main_notes = '改过', main_notes_updated_at = 9 WHERE is_primary = 1`)

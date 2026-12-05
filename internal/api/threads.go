@@ -123,6 +123,9 @@ func (s *Server) ListThreads(w http.ResponseWriter, r *http.Request, params apig
 	if params.Space != nil {
 		f.Space = *params.Space
 	}
+	if params.OriginBot != nil {
+		f.OriginBot = *params.OriginBot
+	}
 	list, err := svc.List(r.Context(), f)
 	if err != nil {
 		writeThreadErr(w, err)

@@ -196,6 +196,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny("only the owner reviews the action gate's tool table"), "listAssistantGateTools")
 	set("assistant", opDeny, deny("only the owner reads the action gate's review log"), "listAssistantGateReviews")
 	set("assistant", opDeny, deny("only the owner reads the action gate's statistics"), "getAssistantGateStats")
+	// M48：跨 Bot 的「等你的 / 接下来」是主人视角的汇总（收件箱、Bot 主线右栏）；Bot 看自己的卡片与定时走它自己的对话与工具
+	set("assistant", opDeny, deny("only the owner reads what bots are waiting on them for, in the Inbox"), "getAssistantAttention")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
 	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理
@@ -219,6 +221,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("rooms", opDeny, deny("the read mark is the owner's own"), "markRoomRead")
 	// M44 电脑绑定：读与暂停同 assistant/computer；唤醒走 computer_status；重置与改绑只有主人能做
 	set("assistant", opRead, none, "getBotComputer")
+	// M48：这个 Bot 能碰到什么是主人视角的汇总（设置 → Bots）；Bot 要知道自己的能力看系统提示词与工具表
+	set("assistant", opDeny, deny("only the owner reviews what a bot can reach, in Settings → Bots"), "getBotReach")
 	set("assistant", opWrite, none, "pauseBotComputer")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")

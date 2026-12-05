@@ -967,7 +967,7 @@ func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names ma
 	out := apigen.Notification{
 		ID: n.ID, Kind: apigen.NotificationKind(n.Kind), Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt,
 		ThreadID: n.ThreadID, ReadAt: n.ReadAt, ResolvedAt: n.ResolvedAt, Deliveries: make([]apigen.NotificationDelivery, 0, len(dels)),
-		QuickAnswer: quickAnswerAPI(n), Avatar: avatar, URL: url,
+		QuickAnswer: QuickAnswer(n), Avatar: avatar, URL: url,
 	}
 	for _, d := range dels {
 		at := d.CreatedAt

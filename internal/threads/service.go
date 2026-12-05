@@ -361,6 +361,8 @@ type thread struct {
 	// parent 是父线程 id（threads.parent_thread_id，创建后不变；空 = 无父线程）。父线程被删后库里置空，
 	// 这里可能残留旧 id，publishParent 读不到行时不推送。
 	parent string
+	// originBot 是派出这条线程的 Bot（threads.origin_bot_id，M48，创建后不变；空 = 没有 Bot 来源）。
+	originBot string
 	// agentRole / appendSystemPrompt / allowedTools 是按 subagent 配置启动工作线程时的持久化配置（创建后不变）。
 	agentRole          string
 	appendSystemPrompt string
@@ -637,6 +639,30 @@ func (s *Service) TurnOrigin(threadID string) (o TurnOrigin, ok bool) {
 	return TurnOrigin{OwnerTurn: !t.autoActive, TurnTag: t.turnTag, Research: t.research, Variant: t.variant}, true
 }
 
+// PendingRequests 返回本进程内存里有待答请求的线程及其请求帧（按到达顺序，帧是副本）：只看已加载的线程，不读库、
+// 不加载、不唤醒（M48 跨 Bot「等你的」聚合用）。控制面重启后、orbd 重放之前的待答请求不在这里。
+func (s *Service) PendingRequests() map[string][]json.RawMessage {
+	s.mu.Lock()
+	ts := make([]*thread, 0, len(s.threads))
+	for _, t := range s.threads {
+		ts = append(ts, t)
+	}
+	s.mu.Unlock()
+	out := map[string][]json.RawMessage{}
+	for _, t := range ts {
+		t.mu.Lock()
+		if frames := t.live.PendingUI(); len(frames) > 0 {
+			cp := make([]json.RawMessage, len(frames))
+			for i, f := range frames {
+				cp[i] = append(json.RawMessage(nil), f...)
+			}
+			out[t.id] = cp
+		}
+		t.mu.Unlock()
+	}
+	return out
+}
+
 func newThread(row db.Thread) *thread {
 	t := &thread{
 		id: row.ID, sessionDir: row.SessionDir, kind: row.Kind,
@@ -661,6 +687,9 @@ func newThread(row db.Thread) *thread {
 	}
 	if row.ParentThreadID != nil {
 		t.parent = *row.ParentThreadID
+	}
+	if row.OriginBotID != nil {
+		t.originBot = *row.OriginBotID
 	}
 	if row.OrbID != nil {
 		t.orbID = *row.OrbID
@@ -839,7 +868,8 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		t.unread = true
 		_ = s.st.Q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
 	}
-	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked()}
+	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Focused: focused, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
+		OriginBot: t.originBot}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）

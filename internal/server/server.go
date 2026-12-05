@@ -606,6 +606,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnGateExec(gate.SurfaceMCP, mcpGateExec(s.Orbs))
 	// M42 S6：守门人设置写入（设置页整体替换、卡上「批准并记住」）后通知其它客户端刷新
 	s.Coord.OnGateChanged(s.Hub.AssistantGateChanged)
+	// M48 现场：跨 Bot 的「等你的」可能变了 → attention.changed（节流在 Hub 里）；电脑屏上的 desktop_ask_user 看 orb 事件
+	s.Coord.OnAttentionChanged(s.Hub.AttentionChanged)
+	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Upstream: memRoutes.Upstream, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{

@@ -83,6 +83,18 @@ func triggerAPI(t db.GithubTrigger) apigen.GitHubTrigger {
 	return out
 }
 
+// triggerOriginBot 是规则建的线程的 Bot 来源（M48，写 threads.origin_bot_id）：交给助手的规则归它的 Bot（NULL = 主 Bot），
+// 否则为空（没有 Bot 来源）。触发与发布哨兵同用；与 0110 的回填同一谓词。
+func triggerOriginBot(t db.GithubTrigger) string {
+	switch {
+	case t.HandToAssistant == 0:
+		return ""
+	case t.BotID != nil && *t.BotID != "":
+		return *t.BotID
+	}
+	return bots.PrimaryID
+}
+
 // triggerProject 读项目并要求已绑定。
 func (s *Service) triggerProject(ctx context.Context, projectID string) (db.Project, error) {
 	prj, err := s.st.Q.GetProject(ctx, projectID)
@@ -775,7 +787,7 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 	// 必已看到它（threads.CreateParams.InitTx 的不变式）。重新触发的 issue 由 UpsertThreadIssue 重置旧任务的状态与标志。
 	th, err := s.th.Create(ctx, threads.CreateParams{
 		ProjectID: prj.ID, Prompt: triggerPrompt(trig, ev), Title: fmt.Sprintf("#%d %s", number, ev.issue.Title),
-		Model: model, ThinkingLevel: thinking, Automation: true, Untrusted: untrusted, Tag: newTurnTag(),
+		Model: model, ThinkingLevel: thinking, Automation: true, Untrusted: untrusted, Tag: newTurnTag(), OriginBotID: triggerOriginBot(trig),
 		InitTx: func(ctx context.Context, q *db.Queries, threadID string) error {
 			if err := q.UpsertThreadIssue(ctx, db.UpsertThreadIssueParams{
 				RepoID: ev.repoID, Number: number, ThreadID: threadID, TriggerID: &trig.ID, CreatedAt: at,

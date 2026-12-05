@@ -48,14 +48,15 @@ func (s *Service) memoryOn(ctx context.Context, kind string) bool {
 }
 
 // botMemoryOn 报告这个对话的记忆工具是否带私有记忆：助手记忆运行中、且对话属于专职 Bot（主 Bot 没有私有 bank；
-// 读取所属 Bot 失败时按主 Bot，只记日志）。
+// bot_id NULL = 主 Bot；读取所属 Bot 失败时按主 Bot，只记日志）。所属 Bot 取行里的 bot_id，不按线程 id 再读：
+// 「能碰到什么」（reach.go）用合成的主线行算工具表，Bot 可能还没有主线。
 func (s *Service) botMemoryOn(ctx context.Context, row db.Thread) bool {
-	if !s.memoryOn(ctx, row.Kind) {
+	if !s.memoryOn(ctx, row.Kind) || row.BotID == nil || *row.BotID == "" {
 		return false
 	}
-	b, err := s.threadBot(ctx, row.ID)
+	b, err := s.st.Q.GetBot(ctx, *row.BotID)
 	if err != nil {
-		slog.Warn("coord: 读取对话所属 Bot 失败，按主 Bot 处理记忆工具", "thread", row.ID, "err", err)
+		slog.Warn("coord: 读取对话所属 Bot 失败，按主 Bot 处理记忆工具", "thread", row.ID, "bot", *row.BotID, "err", err)
 		return false
 	}
 	return !bots.IsPrimary(b)

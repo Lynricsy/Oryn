@@ -92,6 +92,9 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 	if t.BotID != nil && *t.BotID != "" {
 		out.BotID = t.BotID
 	}
+	if t.OriginBotID != nil && *t.OriginBotID != "" {
+		out.OriginBotID = t.OriginBotID
+	}
 	if t.ScheduleID != nil && t.ScheduleRun != nil {
 		out.ScheduleRun = &apigen.ThreadScheduleRun{ScheduleID: *t.ScheduleID, Run: *t.ScheduleRun}
 	}

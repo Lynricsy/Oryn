@@ -67,6 +67,8 @@ type Hub struct {
 	// MaxPublicPerShare / MaxPublicTotal 是匿名连接名额（默认 64 / 512），可在测试中调小。
 	MaxPublicPerShare int
 	MaxPublicTotal    int
+	// AttentionEvery 是 attention.changed 的节流间隔（M48，默认 1 秒），可在测试中调小。
+	AttentionEvery time.Duration
 
 	nextConn atomic.Uint64
 
@@ -87,6 +89,8 @@ type Hub struct {
 	watchFns []func(id string)
 	// roomWatches 是房间的观看者（房间 id → 连接），由 room.watch / unwatch 维护（rooms.go，M46）。
 	roomWatches map[string]map[*conn]struct{}
+	// attn 是 attention.changed 的节流状态（attention.go）。
+	attn attentionThrottle
 }
 
 // New 创建 hub 并设为 svc 的 Sink；rev 可为 nil。valid 在连接登记后复核票据主体（H3：票据签发后、
@@ -94,7 +98,7 @@ type Hub struct {
 func New(svc *threads.Service, tickets TicketRedeemer, rev Revocations, valid PrincipalChecker) *Hub {
 	h := &Hub{
 		svc: svc, tickets: tickets, valid: valid, MaxPending: MaxPendingBytes, TermLag: TermLagBytes,
-		MaxPublicPerShare: MaxPublicPerShare, MaxPublicTotal: MaxPublicTotal,
+		MaxPublicPerShare: MaxPublicPerShare, MaxPublicTotal: MaxPublicTotal, AttentionEvery: AttentionEvery,
 		conns: map[*conn]struct{}{}, subs: map[string]map[*conn]*sub{},
 		pubs: map[string]map[*conn]*pubSub{}, pubPerShare: map[string]int{}, revokedShares: map[string]bool{},
 	}

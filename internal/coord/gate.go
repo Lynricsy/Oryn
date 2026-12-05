@@ -806,6 +806,7 @@ func (s *Service) gateCard(ctx context.Context, call GateCall, th db.Thread, row
 	res.Verdict = GateHeld
 	if carded {
 		s.auditGate(ctx, call.ThreadID, false, derefStr(row.ScheduleID), "queued", call, res.Decision.Reason, nil)
+		s.attentionChanged() // M48：排队的守门人卡没有卡帧，不经 InputRequested
 		res.Text = "Not run yet: this action needs the owner's approval (" + strings.TrimSpace(res.Decision.Reason) + "). " +
 			"Its confirmation card (" + row.ID + ") is queued behind another card and will be shown to the owner after that one is answered. " +
 			"The result will arrive as an automatic message in this conversation; do not call the tool again. You can keep working on other things."
@@ -840,6 +841,7 @@ func (s *Service) refuseQueued(ctx context.Context, rv db.GateReview, why string
 	}
 	s.audit(ctx, threads.KindAssistant, rv.ThreadID, false, actionGateReview, rv.ThreadID, derefStr(rv.ScheduleID),
 		gateSummary("refused", rv.Surface, rv.Target, why), errf(CodeNotAvailable, "%s", why))
+	s.attentionChanged()
 }
 
 // lightGateCard 把一条排队的记录亮成卡：受每对话确认卡上限约束；写确认卡行、CAS queued → carded，再挂出 select 帧。

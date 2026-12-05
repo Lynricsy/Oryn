@@ -86,6 +86,9 @@ type CreateParams struct {
 	AgentRole          string
 	AppendSystemPrompt string
 	AllowedTools       []string
+	// OriginBotID 是派出这条线程的 Bot（M48，写 threads.origin_bot_id；主 Bot 为 bots.PrimaryID）；空 = 没有 Bot 来源
+	// （主人手动建的、Space 协调者派出的、不交给助手的自动来料）。注意与 bot_id 的 NULL = 主 Bot 相反。
+	OriginBotID string
 }
 
 // maxRoleLen 是新建线程时 role 名的长度上限（字节），与 role 头像接口的校验一致。
@@ -360,6 +363,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if p.ScheduleID != "" {
 		row.ScheduleID, row.ScheduleRun = &p.ScheduleID, &p.ScheduleRun
 	}
+	if p.OriginBotID != "" {
+		row.OriginBotID = &p.OriginBotID
+	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
 	}
@@ -577,6 +583,8 @@ type ListFilter struct {
 	Kind string
 	// Space 非空时只列属于该 Space 的线程（M9）。
 	Space string
+	// OriginBot 非空时只列 origin_bot_id 等于它的线程（M48）。
+	OriginBot string
 }
 
 // List 返回线程列表（置顶优先、最近活动优先）。
@@ -658,7 +666,8 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		if t.Hidden != 0 || (t.ArchivedAt != nil) != archived || (f.State != "" && t.State != f.State) {
 			continue
 		}
-		if (kind != "all" && t.Kind != kind) || (f.Space != "" && (t.SpaceID == nil || *t.SpaceID != f.Space)) {
+		if (kind != "all" && t.Kind != kind) || (f.Space != "" && (t.SpaceID == nil || *t.SpaceID != f.Space)) ||
+			(f.OriginBot != "" && (t.OriginBotID == nil || *t.OriginBotID != f.OriginBot)) {
 			continue
 		}
 		switch {
@@ -1395,6 +1404,8 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		Cwd: row.Cwd,
 		// 按 subagent 配置启动的线程：fork 后沿用角色配置
 		AgentRole: row.AgentRole, AppendSystemPrompt: row.AppendSystemPrompt, AllowedTools: row.AllowedTools,
+		// M48：fork 继承源线程的 Bot 来源
+		OriginBotID: row.OriginBotID,
 	}
 	// 源 orb 读一次（读不到时按普通 orb 处理）：runner 与 box 的线程只能共用 fork
 	o, oerr := s.st.Q.GetOrb(ctx, orbID)

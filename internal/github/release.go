@@ -439,7 +439,7 @@ func (s *Service) startRelease(ctx context.Context, trig db.GithubTrigger, rel d
 	at := s.nowMs()
 	_, err := s.th.Create(ctx, threads.CreateParams{
 		ProjectID: trig.ProjectID, Prompt: releasePrompt(trig, full, info), Title: fmt.Sprintf("Release v%s", info.Version),
-		Model: pickModel(modelsOf(trig), s.intn), ThinkingLevel: thinking, Automation: true,
+		Model: pickModel(modelsOf(trig), s.intn), ThinkingLevel: thinking, Automation: true, OriginBotID: triggerOriginBot(trig),
 		InitTx: func(ctx context.Context, q *db.Queries, threadID string) error {
 			if err := q.UpsertGithubRelease(ctx, db.UpsertGithubReleaseParams{
 				RepoID: rel.RepoID, Version: rel.Version, Sha: rel.Sha, TagOid: rel.TagOid, State: releaseFixing, UpdatedAt: at,

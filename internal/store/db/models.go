@@ -1836,6 +1836,7 @@ type Thread struct {
 	Untrusted          bool    `json:"untrusted"`
 	WorkspaceArchiveID *string `json:"workspaceArchiveId"`
 	BotID              *string `json:"botId"`
+	OriginBotID        *string `json:"originBotId"`
 }
 
 type ThreadBrowserRelayBinding struct {

@@ -71,6 +71,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.recoveryOnWorking(ev)
 	s.watchdogOnSettled(ev)
 	s.gateTurnEnded(ev)
+	s.attentionStateChanged(ev)
 	s.computerTurnEnded(ev)
 	switch {
 	case ev.State == threads.StateError:
@@ -122,10 +123,17 @@ func (s *Service) InputRequested(ev threads.InputEvent) {
 	s.mu.Lock()
 	s.questions[ev.ThreadID] = truncRunes(title, maxReportRunes)
 	s.mu.Unlock()
+	if !ev.Plan {
+		s.attentionChanged()
+	}
 }
 
-// InputResolved 实现 threads.Observer（不关心）。
-func (s *Service) InputResolved(string, string) {}
+// InputResolved 实现 threads.Observer：待答请求解决后「等你的」可能变了（M48）。
+func (s *Service) InputResolved(_, requestID string) {
+	if requestID != threads.PlanRequestID {
+		s.attentionChanged()
+	}
+}
 
 // Seen 实现 threads.Observer（不关心）。
 func (s *Service) Seen(string) {}

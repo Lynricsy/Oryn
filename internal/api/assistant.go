@@ -132,6 +132,20 @@ func (s *Server) GetBotComputer(w http.ResponseWriter, r *http.Request, id apige
 	s.botComputer(w, r, id, (*coord.Service).ComputerStatus)
 }
 
+// GetBotReach 对应 `GET bots/{id}/reach`（M48）：这个 Bot 能碰到什么（只读汇总，不含凭据值）。
+func (s *Server) GetBotReach(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Reach(r.Context(), id)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // WakeBotComputer 对应 `POST bots/{id}/computer/wake`：绑定的电脑不可用 → 409 computer_unavailable。
 func (s *Server) WakeBotComputer(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
 	s.botComputer(w, r, id, (*coord.Service).WakeComputer)
