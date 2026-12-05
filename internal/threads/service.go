@@ -268,7 +268,8 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	orbs.HandleStream("agent", s.onAgentStream)
 	orbs.HandleStream("blob", s.onBlobStream)
 	orbs.Subscribe(func(ev OrbEvent) { s.events.push(ev) })
-	orbs.SetQuiescence(s.TryQuiesce)
+	// orbs 的闸门用于空闲冻结 / 停机与冻结前的 Profile 保存：空闲压缩计划在其中推迟冻结（热换直接用 TryQuiesce）。
+	orbs.SetQuiescence(s.TryQuiesceIdle)
 	// 控制面重启：续作未完成的 fork（快照 / 建 orb 阶段没有 orb 事件会驱动它们）
 	s.go_(s.recoverForks)
 	if cfg.DataDir != "" {
@@ -461,6 +462,8 @@ type thread struct {
 	// 改写，因此 working→idle 的 StateEvent 带的仍是刚结束那一段的值（M19 步骤 3.3）。
 	autoOnly bool
 	quiet    bool
+	// holdNoted 是最近一次记过「推迟冻结」日志的空闲压缩计划（每份计划只记一次，见 noteMaintenanceHoldLocked）。
+	holdNoted idlePlan
 	// hostCalls 是在途的宿主工具调用：omp 的调用 id → 取消函数（协调线程）。
 	hostCalls map[string]context.CancelFunc
 	// serialTail 是要求按到达顺序串行执行的宿主工具（Coordinator.SerialHostTool，M41 tell_owner）里最后一个的完成信号；
@@ -931,11 +934,22 @@ func (s *Service) publishParent(ctx context.Context, parentID string) {
 	p.mu.Unlock()
 }
 
-// TryQuiesce 是 orbs 的冻结 / 停机闸门（契约 §1）：按线程 id 顺序锁住该 orb 的全部线程，确认它们都已 settled、
+// TryQuiesce 是静止闸门（契约 §1）：按线程 id 顺序锁住该 orb 的全部线程，确认它们都已 settled、
 // 无待答 UI / 计划提案、无排队或未决命令、运行状态已同步、没有在启动 agent，然后在仍持锁时调用 commit
 // （orbs 的状态 CAS）并返回其结果。命令准入（enqueueLocked）同样持线程锁，因此要么先于本闸门被看到
 // （不静止，不冻结），要么晚于 commit——此时缓存已被刷新为 commit 之后的状态，新命令排队并唤醒 orb。
+// 热换（swap）直接用它：Core 的空闲压缩计划不阻挡热换。
 func (s *Service) TryQuiesce(orbID string, commit func() bool) bool {
+	return s.tryQuiesce(orbID, commit, false)
+}
+
+// TryQuiesceIdle 是 orbs 的空闲冻结 / 停机闸门：在 TryQuiesce 之外，还要求未归档线程没有待执行或执行中的空闲压缩
+// （Live.MaintenanceHeld）。计划与 session_settled 同帧到达、在同一把线程锁里生效，闸门不会先看到可冻结、后收到计划。
+func (s *Service) TryQuiesceIdle(orbID string, commit func() bool) bool {
+	return s.tryQuiesce(orbID, commit, true)
+}
+
+func (s *Service) tryQuiesce(orbID string, commit func() bool, idle bool) bool {
 	ctx := context.Background()
 	rows, err := s.st.Q.ListThreadsByOrb(ctx, &orbID)
 	if err != nil {
@@ -967,17 +981,25 @@ func (s *Service) TryQuiesce(orbID string, commit func() bool) bool {
 	for _, t := range ts {
 		locked[t.id] = true
 	}
+	archived := make(map[string]bool, len(again))
 	for _, r := range again {
 		if !locked[r.ID] {
 			return false
 		}
+		archived[r.ID] = r.ArchivedAt != nil
 	}
+	now := time.Now()
 	for _, t := range ts {
 		if !t.quiescentLocked() {
 			slog.Debug("threads: 冻结闸门未通过", "orb", orbID, "thread", t.id,
 				"settled", t.settled, "unsynced", t.unsynced, "starting", t.starting,
 				"deliveries", t.deliveries, "msgOrder", len(t.msgOrder), "liveQuiescent", t.liveQuiescentLocked(),
 				"queue", len(t.queue), "pending", len(t.pending), "cfgSyncs", t.cfgSyncs)
+			return false
+		}
+		// 已归档的线程不再需要压缩：不因它的计划推迟冻结（全部归档的 orb 照常立即冻结）
+		if idle && !archived[t.id] && t.live.MaintenanceHeld(now) {
+			s.noteMaintenanceHoldLocked(orbID, t)
 			return false
 		}
 	}
@@ -990,6 +1012,37 @@ func (s *Service) TryQuiesce(orbID string, commit func() bool) bool {
 		slog.Warn("threads: 冻结后读取 orb 状态失败", "orb", orbID, "err", err)
 	}
 	return true
+}
+
+// holdNoteWindowMs 是 hold 日志里平均 CPU 的统计窗口。
+const holdNoteWindowMs = 10 * 60_000
+
+// noteMaintenanceHoldLocked 在空闲压缩计划推迟冻结时记一条日志（每份计划一次），带上 orb 最近 10 分钟的平均 CPU：
+// 用来判断被挡住的 orb 是否在空耗 CPU，以后是否值得改成「先冻结、到点唤醒」。调用方持有 t.mu。
+func (s *Service) noteMaintenanceHoldLocked(orbID string, t *thread) {
+	plan := t.live.idlePlan
+	if t.holdNoted == plan {
+		return
+	}
+	t.holdNoted = plan
+	threadID := t.id
+	s.go_(func(ctx context.Context) {
+		now := s.now()
+		samples, err := s.st.Q.ListOrbSamples(ctx, db.ListOrbSamplesParams{OrbID: orbID, FromTs: now - holdNoteWindowMs, ToTs: now + 1})
+		if err != nil {
+			slog.Warn("threads: 读取 orb 采样失败", "orb", orbID, "err", err)
+		}
+		var sum float64
+		for _, sample := range samples {
+			sum += sample.CpuPct
+		}
+		var avg float64
+		if len(samples) > 0 {
+			avg = sum / float64(len(samples))
+		}
+		slog.Info("threads: 空闲压缩计划推迟冻结", "orb", orbID, "thread", threadID,
+			"compactionAt", plan.CompactionAt, "compacting", plan.Compacting, "cpuPct10m", avg, "samples", len(samples))
+	})
 }
 
 // quiescentLocked 报告线程是否静止（冻结 / 停机的前提）。调用方持有 t.mu。

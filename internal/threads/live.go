@@ -95,6 +95,47 @@ type Live struct {
 	// crashed：agent 在回合中途崩溃、这一轮被中断且没有自动续跑（Thread.error 的 agent_crashed）；下一个 agent_start 清除。
 	crashed      bool
 	pendingAsync bool
+	// idlePlan 是 Core 最近报的空闲压缩计划；idleCompactingSince 是它最近一次转为 compacting 的时刻。
+	idlePlan            idlePlan
+	idleCompactingSince time.Time
+}
+
+// idlePlan 是 Core（rpc-ui）报的空闲压缩计划（session_settled / oryn_idle_maintenance 帧与 get_state 的
+// idleMaintenance）：compactionAt 是压缩到点的 epoch 毫秒（0 = 没有排），compacting 表示空闲压缩正在执行。
+type idlePlan struct {
+	CompactionAt int64 `json:"compactionAt"`
+	Compacting   bool  `json:"compacting"`
+}
+
+const (
+	// idleHoldGrace 是到点之后再挡多久：Core 到点即开始压缩并推 compacting，这段覆盖帧在途与定时器的抖动；
+	// Core 再也不报（进程已不在）时也只多挡这么久。
+	idleHoldGrace = 2 * time.Minute
+	// idleHoldMaxAhead 是认可的最远计划：Core 的空闲压缩延迟至多 1 小时（1h 缓存约 54 分钟），更远的当作异常值不挡。
+	idleHoldMaxAhead = 61 * time.Minute
+	// idleCompactingMax 是压缩进行中最多挡多久，防 Core 漏报结束。
+	idleCompactingMax = 15 * time.Minute
+)
+
+// setIdlePlan 记录 Core 报的空闲压缩计划。
+func (l *Live) setIdlePlan(p idlePlan) {
+	if p.Compacting && !l.idlePlan.Compacting {
+		l.idleCompactingSince = time.Now()
+	}
+	l.idlePlan = p
+}
+
+// MaintenanceHeld 报告空闲压缩计划是否要求暂不冻结：压缩正在执行，或已排好、尚未到点（含 idleHoldGrace）。
+// 1h 缓存过期前的那次压缩要在 orb 醒着时执行；冻结会让它错过缓存，解冻后 Core 也不会再冷压缩。
+func (l *Live) MaintenanceHeld(now time.Time) bool {
+	if l.idlePlan.Compacting && now.Sub(l.idleCompactingSince) < idleCompactingMax {
+		return true
+	}
+	if l.idlePlan.CompactionAt == 0 {
+		return false
+	}
+	due := time.UnixMilli(l.idlePlan.CompactionAt)
+	return now.Before(due.Add(idleHoldGrace)) && due.Sub(now) <= idleHoldMaxAhead
 }
 
 // NewLive 返回空缓冲。
@@ -263,11 +304,20 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		if json.Unmarshal(frame, &p) == nil {
 			l.ComposerPrediction = p.Choices
 		}
+	case "oryn_idle_maintenance":
+		// Core（rpc-ui）报的空闲压缩计划变化：只是排程通知，不算 agent 活动。
+		eff.AgentActivity = false
+		var p idlePlan
+		if json.Unmarshal(frame, &p) == nil {
+			l.setIdlePlan(p)
+		}
 	case "agent_start":
 		l.working = true
 		l.promptError = false
 		// 新回合让旧预测失效；Core 也会推撤回帧，这里不依赖它的先后。
 		l.ComposerPrediction = nil
+		// 新回合让本段的空闲压缩计划作废（Core 同样会推撤回帧）。
+		l.setIdlePlan(idlePlan{})
 	case "agent_end":
 		if h.IsTerminal == nil || *h.IsTerminal {
 			l.working = false
@@ -277,6 +327,12 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		l.promptError = h.Status == "error"
 	case "session_settled":
 		eff.Settled = true
+		// rpc-ui 的 Core 在同一帧里带上本段的空闲压缩计划：静止与计划同时生效，闸门不会先看到可冻结（缺省即无计划）。
+		var settled struct {
+			IdleMaintenance idlePlan `json:"idleMaintenance"`
+		}
+		_ = json.Unmarshal(frame, &settled)
+		l.setIdlePlan(settled.IdleMaintenance)
 		// session_settled 与 get_state.isSettled 同一判定：此刻已没有能再唤醒会话的后台任务。后台任务在回合之间
 		// 结束（完成后结果被 await 消费、被 oryn_cancel_job 取消等）不会再有 state 帧，pendingAsync 在这里复位；
 		// 再刷新一次 state，让快照里的 state 也跟上（只在此前判为有后台任务时，不给每个回合多加一次查询）。
@@ -428,11 +484,14 @@ type RunState struct {
 func (l *Live) SetState(state json.RawMessage) RunState {
 	l.State = state
 	var s struct {
-		HasPendingAsyncWork bool `json:"hasPendingAsyncWork"`
+		HasPendingAsyncWork bool     `json:"hasPendingAsyncWork"`
+		IdleMaintenance     idlePlan `json:"idleMaintenance"`
 		RunState
 	}
 	_ = json.Unmarshal(state, &s)
 	l.pendingAsync = s.HasPendingAsyncWork
+	// 重连 / gap 后由这份快照恢复空闲压缩计划（没有该字段的 Core 即无计划）。
+	l.setIdlePlan(s.IdleMaintenance)
 	return s.RunState
 }
 
@@ -464,13 +523,14 @@ func (l *Live) Reset() {
 
 // ProcessEnded 在 Reset 之外再丢弃只属于旧进程的状态：后台任务随进程结束，之后不会再有 session_settled 或 get_state
 // 来复位 pendingAsync；旧进程的 get_state 快照也不再成立，由下一个进程就绪后的 get_state 重新给出；Core 的排队项只在
-// 旧进程内存里，随之消失，空闲的新进程也不会再发 queue_update 纠正（WS1-06）。
+// 旧进程内存里，随之消失，空闲的新进程也不会再发 queue_update 纠正（WS1-06）；空闲压缩的定时器同样随进程消失。
 // agent.gap 是同一进程丢帧，不调用这里（gap 之后同一进程的 get_state 会重新同步，队列仍在）。
 func (l *Live) ProcessEnded() {
 	l.Reset()
 	l.pendingAsync = false
 	l.State = nil
 	l.Queue = nil
+	l.setIdlePlan(idlePlan{})
 }
 
 // Status 按 C4 规则推导线程状态。orbReady = orb 当前处于 ready；busy = 线程服务另有在途投递（回合即将开始，算 working）；
