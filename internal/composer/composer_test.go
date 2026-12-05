@@ -139,6 +139,35 @@ func TestLearningSwitchAtEnqueue(t *testing.T) {
 	assert.False(t, s2.learning())
 }
 
+// 并发的开 / 关不能让内存开关与库里不一致：「开」写完库、尚未发布时，并发的「关」必须等它发布完再写库并发布，
+// 最终库与内存都是关。没有串行化时「关」会在这期间整个做完，随后「开」把内存发布成开（库里是关，钩子照收）。
+func TestPutSettingsSerialized(t *testing.T) {
+	e := newEnv(t)
+	off := Settings{Learning: false, Phrases: true}
+	offDone := make(chan error, 1)
+	var fired atomic.Bool
+	e.s.afterSettingsWrite = func() {
+		if !fired.CompareAndSwap(false, true) {
+			return
+		}
+		go func() { offDone <- e.s.PutSettings(e.ctx, off) }()
+		// 给「关」足够时间：串行化时它会一直阻塞在锁上，超时后「开」继续发布
+		select {
+		case err := <-offDone:
+			offDone <- err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	require.NoError(t, e.s.PutSettings(e.ctx, Settings{Learning: true, Phrases: true}))
+	require.NoError(t, <-offDone)
+
+	stored, err := e.s.Settings(e.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, off, stored)
+	assert.Equal(t, off, *e.s.set.Load())
+	assert.False(t, e.s.learning(), "库里是关时学习钩子不能再收集")
+}
+
 func (e *env) habits(scope string) map[string]db.ComposerHabit {
 	e.t.Helper()
 	all, err := e.st.Q.ListComposerHabits(e.ctx, scope)

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -66,6 +67,11 @@ type Service struct {
 	queue chan learnItem
 	// set 是开关的内存副本（New 时从库加载，PutSettings 成功后更新）：学习钩子入队时据此判断，开关以消息入队时为准。
 	set atomic.Pointer[Settings]
+	// setMu 串行化 PutSettings 的「写库 + 发布 set」：否则并发的开 / 关可能按「开写库→关写库并发布→开发布」交错，
+	// 库里是关、内存里是开，学习钩子照样收集。
+	setMu sync.Mutex
+	// afterSettingsWrite 仅测试用：写库成功、发布之前调用。
+	afterSettingsWrite func()
 }
 
 // New 构造服务并加载开关；习惯学习要等 Run 起来才会落库（之前到达的消息在队列里等待）。
@@ -125,6 +131,8 @@ func settingsOf(ctx context.Context, q *db.Queries) (Settings, error) {
 
 // PutSettings 整体替换设置；尚未初始化所有者 → ErrNoOwner。
 func (s *Service) PutSettings(ctx context.Context, v Settings) error {
+	s.setMu.Lock()
+	defer s.setMu.Unlock()
 	n, err := s.st.Q.SetOwnerComposerSettings(ctx, db.SetOwnerComposerSettingsParams{
 		ComposerLearning: boolInt(v.Learning), ComposerPhrasesEnabled: boolInt(v.Phrases),
 	})
@@ -133,6 +141,9 @@ func (s *Service) PutSettings(ctx context.Context, v Settings) error {
 	}
 	if n == 0 {
 		return ErrNoOwner
+	}
+	if s.afterSettingsWrite != nil {
+		s.afterSettingsWrite()
 	}
 	s.set.Store(&v)
 	s.changed()
