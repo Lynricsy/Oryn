@@ -1,3 +1,7 @@
+//go:build linux
+
+// 出口转发器依赖 /proc 与 NETLINK_SOCK_DIAG，只在 Linux（orb 内）运行。
+
 package orbdrt
 
 import (
