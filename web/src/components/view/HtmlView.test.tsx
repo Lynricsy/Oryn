@@ -22,6 +22,8 @@ function props(over: Partial<HtmlViewProps> = {}): HtmlViewProps {
 /** 等帧挂上、模拟加载完成，返回通道与「页面发来消息」。 */
 async function frameOf() {
 	const frame = (await screen.findByTitle("HTML 视图")) as HTMLIFrameElement;
+	// 帧在 commit 时就出现，挂通道的被动 effect 可能还没跑（CI 负载高时可见）：先冲刷再发 load
+	await act(async () => {});
 	const win = frame.contentWindow as Window;
 	const post = vi.spyOn(win, "postMessage").mockImplementation(() => {});
 	act(() => {
