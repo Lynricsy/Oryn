@@ -2511,6 +2511,9 @@ mod tests {
             .core
             .finish_enter_app(req.gen, req.server, Ok("oac_stale".into()));
         assert_eq!(next, Next::Idle);
-        assert!(matches!(r.core.state(), LauncherState::ConfirmChange { .. }));
+        assert!(matches!(
+            r.core.state(),
+            LauncherState::ConfirmChange { .. }
+        ));
     }
 }
