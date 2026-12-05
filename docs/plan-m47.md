@@ -178,8 +178,15 @@ M47 要回答：**怎样在不扩大信任边界的前提下补上这四处**—
 - **习惯里的隐私**：习惯库存的是主人原话（≤120 字的短句）。只在控制面与 Web 之间流动、不进模型；有开关、清空与 90 天过期。
 - **演示帧发给模型服务商**：录像里可能有私信或密码（演示模式会录下主人在这块屏上的全部输入）。开始演示前 Web 弹确认写明会录下输入；草稿一律出卡；主人可以丢弃视频或自己裁剪后上传；不承诺自动脱敏。
 - **导入是注入面**：persona、技能、例程 prompt 都会进提示词。全文预览是主要防线；例程暂停、不继承守门等设置；导入入口只有主人 REST。
-- **回退链写错**：主人填了不存在的模型时 Core 会跳过；设置页校验模型在目录里。
+- **回退链写错**：主人填了不存在的模型时 Core 会跳过；设置页对不在目录里的条目给警告（不拦保存）。
 
 ## 执行记录
 
-（实施时逐步追加。）
+- **S1（2026-12-05，`9c7ba3c3`）**：`0109_m47.sql`：`composer_phrases`（多一列唯一归一化键 `key`；`position` 不设唯一，重排在事务里逐条写）、`composer_habits`（`scope` 用 GLOB 约束为 `owner` / `bot:?*` / `project:?*`；`last_seen_at` 只前进）、`composer_pending`、`bot_imports`，`owner` 加两个开关（默认开）。按 scope 前缀删用 `substr` 字面比较，避免 `_` 被 LIKE 当通配。
+- **S4（`8591c76f`、`af13c196`）**：角色对话框「失败时回退到」写 `retry.fallbackChains.<role>`；不在目录里的模型、服务商、角色与对话角色上的 `@role` 只警告（会话回退时 Core 不展开 `@role`）；删空即删键，所以界面上不能把某角色设成显式 `[]`（手写的 `[]` 能读出并说明）。核实 Core 后另改子 Agent 文案：子 Agent 的 model 列表从第一个可用的启动、失败时依次换用后面的（`task/executor.ts` 的 `installSubagentRetryFallbackChain`），与 `modelRoles` 的逗号不同。回退原因的展示没改：界面本来就不显示原始错误文本。
+- **S5（`fb82164e`）**：系统技能 `learn-from-demonstration` 进所有 Bot 的白名单；抽帧是一段 `computer_bash`（无时长的浏览器录像先 remux）。`write_skill` 的 `source: "demonstration"` 一律出卡，卡面全文（`confirmReq.SummaryMax` 放宽到技能上限）。附件本来没有 MIME 白名单，补的是 `SniffMime` 对 mp4 / webm / mov 的识别。浏览器不校验 10 分钟，由技能里的 ffprobe 校验。
+- **S2、S6、S5b 后端（`8f7edd00`）**：
+  - 常用语与习惯：学习钩子是 `threads.MessageObserver`（批次提交后、`EntriesAppended` 之前，只交活动分支上新写入的 user 条目）；引用前缀按 Web 实际格式去掉开头的 `>` 引用块；只学 10 分钟内的消息（fork / 换 orb 重放旧转录不重复计数）；学习关闭时也不返回习惯候选、不记 shown / feedback；pending 在主人任意亲手消息时结算，`feedback` 同时丢弃 pending 防重复。Bot 只会归档不会删除，所以不清它的习惯，靠 90 天过期；删除项目时清项目 scope。
+  - 导入：例程建成归属该 Bot 的 `new_thread` 定时（`handToAssistant`、暂停、不带项目 / 模型 / 闸门），因为不合法的时间要退成 manual，而 manual 只有 `new_thread` 支持；原触发时间写进预览与报告。合并不改已有身份与备忘，只补新增的技能、例程、记忆（记忆也按摘要记台账）。没列进 `selection` 的 Bot 不导入，`conflict` 缺省 skip，`memory` 缺省否。
+  - 演示模式：接口代主人接管并开录（不要求先手动接管）；stop 同时交还控制（Bot 学习要用自己的电脑）；文件库来源用已有的 `upload`；超过 100 MiB 回 413 并保留电脑上的文件。
+- **S5b Web（`4efd92b7`）**：Bot 电脑页页头「录一段演示」，确认框写明会录下输入；结果条「让 X 学成技能 / 丢弃」。
