@@ -5604,6 +5604,12 @@ interface QueueDisplaySnapshot {
 	followUp: readonly string[];
 	liveSteered: number;
 }
+interface IdleMaintenancePlan {
+	/** Epoch ms the armed idle compaction fires; absent when none is armed. */
+	compactionAt?: number;
+	/** An idle compaction started by this scheduler is running. */
+	compacting: boolean;
+}
 type UsageLimitState = {
 	/** Requests are served on the provider's low-priority (slow) lane. */
 	stage: "low_priority";
@@ -6238,6 +6244,10 @@ type OrynToolExecRpcResponse = {
 export interface OrynComposerPredictionFrame {
 	type: "oryn_composer_prediction";
 	choices: string[];
+}
+/** 空闲压缩计划变化时推送的帧（不进生成的 wire schema，与其它 Oryn 专有帧一致）。 */
+export interface OrynIdleMaintenanceFrame extends IdleMaintenancePlan {
+	type: "oryn_idle_maintenance";
 }
 /** Structured provenance preserved for GUI settings persistence/source displays. */
 export interface RpcSettingProvenance {
@@ -7347,6 +7357,8 @@ export interface RpcSessionState {
 	hasPendingAsyncWork: boolean;
 	/** Same predicate as `session_settled`: idle with nothing queued or pending. */
 	isSettled: boolean;
+	/** Oryn (rpc-ui): when idle compaction is due and whether it is running; absent when idle maintenance is not enabled. */
+	idleMaintenance?: IdleMaintenancePlan;
 	/** Displayable queue-chip text for pending user-authored messages, mirroring
 	 *  `AgentSession.getQueuedMessages()`. Render the queue from this snapshot
 	 *  (and the `queue_update` event) instead of tracking chips independently.
@@ -7500,6 +7512,8 @@ export interface RpcPromptResultFrame {
  */
 export interface RpcSessionSettledFrame {
 	type: "session_settled";
+	/** Oryn (rpc-ui): the idle-compaction plan as of this settle report; absent when idle maintenance is not enabled. */
+	idleMaintenance?: IdleMaintenancePlan;
 }
 /** Live session phase change. */
 export interface RpcLivePhaseFrame {
