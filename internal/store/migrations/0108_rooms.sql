@@ -87,7 +87,12 @@ CREATE UNIQUE INDEX room_messages_tool ON room_messages (room_id, bot_id, tool_c
 CREATE UNIQUE INDEX room_messages_confirmation ON room_messages (confirmation_id) WHERE confirmation_id IS NOT NULL;
 CREATE INDEX room_messages_bot ON room_messages (room_id, bot_id, seq) WHERE bot_id IS NOT NULL;
 
+-- 通知的发送者 Bot（可空、不级联）：房间通知（没有线程，link = /assistant/rooms/<id>）记首个发言的 Bot，头像按它取。
+-- 线程通知不写这一列（头像按线程所属的 Bot 算）。
+ALTER TABLE notifications ADD COLUMN bot_id TEXT REFERENCES bots (id);
+
 -- +goose Down
+ALTER TABLE notifications DROP COLUMN bot_id;
 DROP INDEX room_messages_bot;
 DROP INDEX room_messages_confirmation;
 DROP INDEX room_messages_tool;

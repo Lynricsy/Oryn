@@ -51,9 +51,16 @@ func (s *Service) webpushSender(sub db.PushSubscription) Sender {
 // 可一触作答的 input 另带 `actions`（见 pushActions）；撤回消息见 withdrawPayload。
 func pushPayload(m Message) ([]byte, error) { return pushPayloadLimit(m, maxPushPayload) }
 
-// systemTag 是没有线程的通知的推送合并标签（同类后到的盖掉先到的）。
-func systemTag(kind string) string {
-	if kind == KindBudget {
+// systemTag 是没有线程的通知的推送合并标签（同类后到的盖掉先到的）：房间通知按房间合并（取房间 id 末 12 位，M46），
+// 其余按种类。
+func systemTag(m Message) string {
+	if id, ok := roomOf(m.Link); ok {
+		if len(id) > 12 {
+			id = id[len(id)-12:]
+		}
+		return "room-" + id
+	}
+	if m.Kind == KindBudget {
 		return "budget"
 	}
 	return "automations"
@@ -100,12 +107,12 @@ func pushPayloadLimit(m Message, limit int) ([]byte, error) {
 }
 
 // pushTag 返回推送的本地通知 tag 与站内落点：有线程按线程合并（tag 取线程 id 末 12 位），
-// 没有线程的通知（预算告警 / 定时失败 / 自动暂停）按种类合并。落点取 m.Path（专职 Bot 的对话为助手页，M44），
-// 没有时有线程为 /t/<id>，否则取该行的 link。
+// 没有线程的通知按 systemTag 合并（房间按房间；预算告警 / 定时失败 / 自动暂停按种类）。落点取 m.Path（专职 Bot 的对话为
+// 助手页，M44），没有时有线程为 /t/<id>，否则取该行的 link。
 func pushTag(m Message) (tag, path string) {
 	if m.ThreadID == "" {
 		path = cmp.Or(m.Path, m.Link, "/")
-		return "oryn-" + systemTag(m.Kind), path
+		return "oryn-" + systemTag(m), path
 	}
 	tag = m.ThreadID
 	if len(tag) > 12 {
@@ -131,7 +138,7 @@ func (w webpushSender) Send(ctx context.Context, m Message) Result {
 		// 否则会在推送服务里顶掉同一线程尚未送达的另一条通知
 		topic := m.ThreadID
 		if topic == "" {
-			topic = "oryn-" + systemTag(m.Kind)
+			topic = "oryn-" + systemTag(m)
 		}
 		sum := sha256.Sum256([]byte(topic))
 		opts.Topic = base64.RawURLEncoding.EncodeToString(sum[:])[:32]

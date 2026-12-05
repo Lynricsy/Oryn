@@ -73,9 +73,10 @@ WHERE id = @id;
 
 -- Returns 0 rows affected when an open notification for the same (thread_id, request_id) exists.
 -- link: in-app path of a notification without a thread (NULL when thread_id is set).
+-- bot_id: the sending bot of a room notification (its avatar); NULL otherwise.
 -- name: InsertNotification :execrows
-INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, created_at)
-VALUES (@id, @thread_id, @kind, @title, @body, @link, @request_id, @request, @created_at)
+INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, bot_id, created_at)
+VALUES (@id, @thread_id, @kind, @title, @body, @link, @request_id, @request, sqlc.narg(bot_id), @created_at)
 ON CONFLICT DO NOTHING;
 
 -- name: GetNotification :one

@@ -71,6 +71,8 @@ type Config struct {
 	DoneDelay, InputDelay, TitleWait time.Duration
 	// Gateway 是官方推送网关参数；Gateway.Origin 为空 = 关闭网关（不登记、不投递 gateway 订阅）。
 	Gateway GatewayConfig
+	// RoomWatched 报告主人是否正打开着房间（realtime Hub 的 room.watch，M46）；为真时不发该房间的通知。可为 nil。
+	RoomWatched func(roomID string) bool
 }
 
 const (
@@ -135,6 +137,8 @@ type Service struct {
 	titleGen  map[string]uint64
 	// unread 是有未读通知的线程（Seen 的 O(1) 快速路径）。
 	unread map[string]bool
+	// roomBatches 是去抖中的房间通知（M46，见 rooms.go）。
+	roomBatches map[roomKey]*roomBatch
 	// emitGen 在每次 emit 预登记未读时递增；emitting 是已预登记、尚未结束的 emit 数。REST 的 MarkRead 据此判断
 	// 它的 SQL 是否可能早于某条新通知落库：可能时不清内存未读（宁可多一次 Seen 标读，不能让库里的未读失去登记）。
 	emitGen     uint64
@@ -180,6 +184,9 @@ const (
 	evEmit eventKind = iota
 	evResolve
 	evRead
+	// evRoomPost：房间新写入一行（读行、过滤、并入去抖批次）；evRoomEmit：房间去抖到期，生成通知。
+	evRoomPost
+	evRoomEmit
 )
 
 type event struct {
@@ -188,6 +195,11 @@ type event struct {
 	key       timerKey
 	timer     *pendingTimer
 	requestID string
+	// 房间事件（evRoomPost 用 room.room 与 seq；evRoomEmit 用 room、batch 与 gen）。
+	room  roomKey
+	seq   int64
+	batch *roomBatch
+	gen   uint64
 }
 
 // New 创建通知服务：加载（必要时生成）VAPID 密钥、装载未读线程集合。
@@ -231,6 +243,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 		threadGen:   map[string]uint64{},
 		titleGen:    map[string]uint64{},
 		unread:      map[string]bool{},
+		roomBatches: map[roomKey]*roomBatch{},
 		wake:        make(chan struct{}, 1),
 		deliverWake: make(chan struct{}, 1),
 		unsaved:     map[string]Result{},
@@ -498,6 +511,10 @@ func (s *Service) processEvents(ctx context.Context) {
 			s.resolve(ctx, ev.threadID, ev.requestID)
 		case evRead:
 			s.markThreadRead(ctx, ev.threadID)
+		case evRoomPost:
+			s.roomPosted(ctx, ev.room.room, ev.seq)
+		case evRoomEmit:
+			s.emitRoom(ctx, ev.room, ev.batch, ev.gen)
 		}
 	}
 }
@@ -694,10 +711,11 @@ func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) err
 	}
 	names, _ := s.channelNames(ctx)
 	avatars := s.newAvatarResolver()
-	avatar := avatars.resolve(ctx, p.ThreadID, p.Link, p.Title)
-	s.out.Notification(notificationAPI(db.Notification{
-		ID: p.ID, ThreadID: p.ThreadID, Kind: p.Kind, Title: p.Title, Body: p.Body, Link: p.Link, RequestID: p.RequestID, Request: p.Request, CreatedAt: now,
-	}, dels, names, avatar, avatars.path(ctx, p.ThreadID, p.Link)))
+	n := db.Notification{
+		ID: p.ID, ThreadID: p.ThreadID, Kind: p.Kind, Title: p.Title, Body: p.Body, Link: p.Link, RequestID: p.RequestID, Request: p.Request,
+		BotID: p.BotID, CreatedAt: now,
+	}
+	s.out.Notification(notificationAPI(n, dels, names, avatars.resolve(ctx, n), avatars.path(ctx, p.ThreadID, p.Link)))
 	if len(dels) > 0 {
 		signal(s.deliverWake)
 	}
@@ -888,7 +906,7 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 	avatars := s.newAvatarResolver()
 	out := apigen.NotificationList{Notifications: make([]apigen.Notification, 0, len(rows)), Unread: int(unread)}
 	for _, r := range rows {
-		av := avatars.resolve(ctx, r.ThreadID, r.Link, r.Title)
+		av := avatars.resolve(ctx, r)
 		out.Notifications = append(out.Notifications, notificationAPI(r, byN[r.ID], names, av, avatars.path(ctx, r.ThreadID, r.Link)))
 	}
 	return out, nil

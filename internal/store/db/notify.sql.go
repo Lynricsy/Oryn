@@ -160,7 +160,7 @@ func (q *Queries) GetNextNotificationDeliveryAt(ctx context.Context) (int64, err
 }
 
 const getNotification = `-- name: GetNotification :one
-SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at FROM notifications WHERE id = ?1
+SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id FROM notifications WHERE id = ?1
 `
 
 func (q *Queries) GetNotification(ctx context.Context, id string) (Notification, error) {
@@ -178,6 +178,7 @@ func (q *Queries) GetNotification(ctx context.Context, id string) (Notification,
 		&i.CreatedAt,
 		&i.ReadAt,
 		&i.ResolvedAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -259,7 +260,7 @@ func (q *Queries) GetNotificationDeliveryByRef(ctx context.Context, arg GetNotif
 }
 
 const getOpenNotificationRequest = `-- name: GetOpenNotificationRequest :one
-SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at FROM notifications
+SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id FROM notifications
 WHERE thread_id = CAST(?1 AS TEXT) AND request_id = CAST(?2 AS TEXT) AND resolved_at IS NULL
 `
 
@@ -284,6 +285,7 @@ func (q *Queries) GetOpenNotificationRequest(ctx context.Context, arg GetOpenNot
 		&i.CreatedAt,
 		&i.ReadAt,
 		&i.ResolvedAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -312,8 +314,8 @@ func (q *Queries) GetPushSubscriptionByEndpoint(ctx context.Context, endpoint st
 }
 
 const insertNotification = `-- name: InsertNotification :execrows
-INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, bot_id, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 ON CONFLICT DO NOTHING
 `
 
@@ -326,11 +328,13 @@ type InsertNotificationParams struct {
 	Link      *string `json:"link"`
 	RequestID *string `json:"requestId"`
 	Request   *string `json:"request"`
+	BotID     *string `json:"botId"`
 	CreatedAt int64   `json:"createdAt"`
 }
 
 // Returns 0 rows affected when an open notification for the same (thread_id, request_id) exists.
 // link: in-app path of a notification without a thread (NULL when thread_id is set).
+// bot_id: the sending bot of a room notification (its avatar); NULL otherwise.
 func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertNotification,
 		arg.ID,
@@ -341,6 +345,7 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 		arg.Link,
 		arg.RequestID,
 		arg.Request,
+		arg.BotID,
 		arg.CreatedAt,
 	)
 	if err != nil {
@@ -633,7 +638,7 @@ func (q *Queries) ListNotificationChannels(ctx context.Context) ([]NotificationC
 }
 
 const listNotifications = `-- name: ListNotifications :many
-SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at FROM notifications
+SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id FROM notifications
 WHERE created_at < ?1 AND (CAST(?2 AS INTEGER) = 0 OR read_at IS NULL)
 ORDER BY created_at DESC, id DESC LIMIT ?3
 `
@@ -665,6 +670,7 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 			&i.CreatedAt,
 			&i.ReadAt,
 			&i.ResolvedAt,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}

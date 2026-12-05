@@ -34,7 +34,7 @@ func m46Post(ctx context.Context, t *testing.T, q *db.Queries, room, bot, text s
 	return seq
 }
 
-// TestM46MigrationReplay 覆盖 0108：Up 建三张表与索引；Down 全部删掉、结构退回 0107；再 Up 可重放。
+// TestM46MigrationReplay 覆盖 0108：Up 建三张表与索引、给 notifications 加 bot_id；Down 全部删掉、结构退回 0107；再 Up 可重放。
 func TestM46MigrationReplay(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t, t.TempDir())
@@ -48,18 +48,32 @@ func TestM46MigrationReplay(t *testing.T) {
 			'room_messages_bot')`)
 	}
 	assert.Equal(t, 9, objects())
+	botCol := func() int {
+		return queryInt(ctx, t, s, `SELECT COUNT(*) FROM pragma_table_info('notifications') WHERE name = 'bot_id'`)
+	}
+	assert.Equal(t, 1, botCol(), "Up 给 notifications 加 bot_id")
 
 	m44Bot(ctx, t, s.Q, "bot_b")
 	m46Room(ctx, t, s.Q, "room_1", "aaaa", "bot_b")
 	m46Post(ctx, t, s.Q, "room_1", "bot_b", "hi", nil)
+	_, err = s.Q.InsertNotification(ctx, db.InsertNotificationParams{ID: "ntf_room", Kind: "done", Title: "房间 aaaa",
+		Link: new("/assistant/rooms/room_1"), BotID: new("bot_b"), CreatedAt: 30})
+	require.NoError(t, err)
+	n, err := s.Q.GetNotification(ctx, "ntf_room")
+	require.NoError(t, err)
+	require.NotNil(t, n.BotID)
+	assert.Equal(t, "bot_b", *n.BotID)
 
 	downTo(ctx, t, p, 107)
 	assert.Zero(t, objects(), "Down 删掉表与索引")
+	assert.Zero(t, botCol(), "Down 删掉 notifications.bot_id")
+	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM notifications WHERE id = 'ntf_room'`), "通知行保留")
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM bots WHERE id = 'bot_b'`), "bots 不受影响")
 
 	_, err = p.UpTo(ctx, latestVersion(t, p))
 	require.NoError(t, err)
 	assert.Equal(t, 9, objects())
+	assert.Equal(t, 1, botCol(), "再 Up 可重放")
 	m46Room(ctx, t, s.Q, "room_1", "aaaa", "bot_b")
 }
 

@@ -950,6 +950,7 @@ type Notification struct {
 	CreatedAt  int64   `json:"createdAt"`
 	ReadAt     *int64  `json:"readAt"`
 	ResolvedAt *int64  `json:"resolvedAt"`
+	BotID      *string `json:"botId"`
 }
 
 type NotificationChannel struct {

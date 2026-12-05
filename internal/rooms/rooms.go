@@ -430,6 +430,68 @@ func (s *Service) SetMembers(ctx context.Context, id string, botIDs []string) (R
 	return room, nil
 }
 
+// BotArchived 是 Bot 归档的级联（方案 6）：它在各房间的活跃成员身份标 bot_archived（不再被唤醒、不再派发，判官也不考虑它；
+// 已在跑的房间回合照常结束），并在每个受影响的房间写一条系统行。之后对每个房间通知 Changed、Message 与 MembersChanged
+// （其余活跃成员的提示词随之刷新；归档的 Bot 的主线已归档，不刷新）。没有活跃成员身份时什么也不做。
+func (s *Service) BotArchived(ctx context.Context, botID string) error {
+	return s.botMemberships(ctx, botID, true)
+}
+
+// BotUnarchived 是 Bot 取消归档的级联：只恢复因归档离开的成员身份（被主人移出的 removed 不回来），每个房间写一条系统行，
+// 之后通知 Changed、Message 与 MembersChanged（含这个 Bot）。
+func (s *Service) BotUnarchived(ctx context.Context, botID string) error {
+	return s.botMemberships(ctx, botID, false)
+}
+
+func (s *Service) botMemberships(ctx context.Context, botID string, archived bool) error {
+	b, err := s.st.Q.GetBot(ctx, botID)
+	if err != nil {
+		return fmt.Errorf("rooms: bot %s: %w", botID, err)
+	}
+	text := BotName(b) + " 回来了"
+	if archived {
+		text = BotName(b) + " 已离席（Bot 已归档）"
+	}
+	var lines []db.RoomMessage
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		var roomIDs []string
+		var err error
+		if archived {
+			roomIDs, err = q.MarkBotRoomMembersArchived(ctx, botID)
+		} else {
+			roomIDs, err = q.RestoreBotRoomMembers(ctx, botID)
+		}
+		if err != nil {
+			return err
+		}
+		slices.Sort(roomIDs)
+		for _, id := range roomIDs {
+			line, err := s.appendTx(ctx, q, systemLine(id, &botID, text))
+			if err != nil {
+				return err
+			}
+			lines = append(lines, line)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, l := range lines {
+		s.changed(l.RoomID)
+		s.message(l.RoomID, l.Seq)
+		room, err := s.Get(ctx, l.RoomID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		// 取消归档时这个 Bot 已在活跃成员里；归档时它不在其中
+		s.membersChanged(ctx, l.RoomID, room.ActiveMembers())
+	}
+	return errors.Join(errs...)
+}
+
 // Append 写入一行：同一事务里分配 seq 并插入。owner / bot 行在已归档的房间 → ErrArchived；系统行总能写。
 // ToolCallID（配 BotID）命中已有行时返回该行与 false，不再分配。成功写入后通知 Message。
 func (s *Service) Append(ctx context.Context, p AppendParams) (db.RoomMessage, bool, error) {

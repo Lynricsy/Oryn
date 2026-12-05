@@ -27,9 +27,11 @@ func (s *Service) newAvatarResolver() *avatarResolver {
 // resolve 返回一条通知的发送者头像元数据：
 //   - Bot 的主线（动态）与全局助手对话线程（kind == "assistant"）→ 对话所属 Bot 的头像（M44）；
 //     /settings/assistant 系统通知 → 主 Bot 的头像；
+//   - 房间通知（link 为 /assistant/rooms/<id>，M46）→ bot_id 记的首个发言 Bot 的头像；
 //   - 其它普通线程 → 线程标题卡图标 + 线程色；
 //   - 无线程系统通知 → system 默认。
-func (r *avatarResolver) resolve(ctx context.Context, threadID, link *string, title string) *apigen.NotificationAvatar {
+func (r *avatarResolver) resolve(ctx context.Context, n db.Notification) *apigen.NotificationAvatar {
+	threadID, link, title := n.ThreadID, n.Link, n.Title
 	if threadID != nil && *threadID != "" {
 		th := r.thread(ctx, *threadID)
 		if th != nil && th.Kind == "assistant" {
@@ -52,12 +54,21 @@ func (r *avatarResolver) resolve(ctx context.Context, threadID, link *string, ti
 		}
 		return av
 	}
-	if link != nil && isAssistantPath(*link) {
-		return r.assistantAvatar(ctx, "")
+	if link != nil {
+		if _, ok := roomOf(*link); ok {
+			if n.BotID != nil && *n.BotID != "" {
+				return r.assistantAvatar(ctx, *n.BotID)
+			}
+			return &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindSystem}
+		}
+		if isAssistantPath(*link) {
+			return r.assistantAvatar(ctx, "")
+		}
 	}
 	return &apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindSystem}
 }
 
+// isAssistantPath 报告无线程通知的落点是否在助手页下（含 /assistant/rooms/…；房间通知在 resolve 里先按房间分支处理）。
 func isAssistantPath(link string) bool {
 	return link == "/settings/assistant" || strings.HasPrefix(link, "/settings/assistant/") ||
 		link == "/assistant" || strings.HasPrefix(link, "/assistant/")

@@ -67,10 +67,10 @@ func TestMainNotificationTitlePerBot(t *testing.T) {
 	}
 	assert.Equal(t, "小狐", titles[primary])
 	assert.Equal(t, "运维", titles[ops])
-	av := f.s.newAvatarResolver().resolve(f.ctx, &ops, nil, "")
+	av := f.s.newAvatarResolver().resolve(f.ctx, db.Notification{ThreadID: &ops})
 	require.NotNil(t, av.Icon)
 	assert.Equal(t, "🛠", *av.Icon)
-	av = f.s.newAvatarResolver().resolve(f.ctx, &primary, nil, "")
+	av = f.s.newAvatarResolver().resolve(f.ctx, db.Notification{ThreadID: &primary})
 	require.NotNil(t, av.Icon)
 	assert.Equal(t, "🦊", *av.Icon)
 }

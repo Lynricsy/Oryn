@@ -134,18 +134,24 @@ func TestM10NotificationsRebuild(t *testing.T) {
 	assert.Empty(t, dumpRows(t, s.DB, `PRAGMA foreign_key_check`))
 	assert.Empty(t, dumpRows(t, s.DB, `SELECT name FROM sqlite_master WHERE name LIKE '%\_keep' ESCAPE '\'`), "暂存表已删")
 
+	// 此时库停在 0018：生成的查询带着之后迁移加的列（0108 的 bot_id），这里按 0018 的列直接写 SQL。
+	insert := func(id string, threadID *string, kind, title string, link, requestID *string, at int64) (int64, error) {
+		res, err := s.DB.ExecContext(ctx, `INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, created_at)
+			VALUES (?, ?, ?, ?, '', ?, ?, ?) ON CONFLICT DO NOTHING`, id, threadID, kind, title, link, requestID, at)
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
 	link := "/stats/usage"
-	n, err := q.InsertNotification(ctx, db.InsertNotificationParams{ID: "ntf_bud", Kind: "budget", Title: "Daily budget exceeded", Link: &link, CreatedAt: 30})
+	n, err := insert("ntf_bud", nil, "budget", "Daily budget exceeded", &link, nil, 30)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
-	got, err := q.GetNotification(ctx, "ntf_bud")
-	require.NoError(t, err)
-	assert.Nil(t, got.ThreadID)
-	assert.Equal(t, "/stats/usage", *got.Link)
-	_, err = q.InsertNotification(ctx, db.InsertNotificationParams{ID: "ntf_bad", Kind: "bogus", Title: "x", CreatedAt: 30})
+	assert.Equal(t, []string{"<nil>|/stats/usage"}, dumpRows(t, s.DB, `SELECT thread_id, link FROM notifications WHERE id = 'ntf_bud'`))
+	_, err = insert("ntf_bad", nil, "bogus", "x", nil, nil, 30)
 	assert.Error(t, err, "CHECK 拒绝未知 kind")
 	req := "r1"
-	n, err = q.InsertNotification(ctx, db.InsertNotificationParams{ID: "ntf_dup", ThreadID: ptr(th), Kind: "input", Title: "Ask", RequestID: &req, CreatedAt: 31})
+	n, err = insert("ntf_dup", ptr(th), "input", "Ask", nil, &req, 31)
 	require.NoError(t, err)
 	assert.Zero(t, n, "同一未决请求不重复插入")
 

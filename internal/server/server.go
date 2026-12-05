@@ -477,6 +477,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Notify, err = notify.New(notify.Config{
 		PublicURL: cfg.PublicURL, DataDir: cfg.DataDir, Box: box, DoneDelay: notifyDoneDelay, InputDelay: notifyInputDelay,
 		Gateway: notify.GatewayConfig{Origin: cfg.Push.Gateway.URL},
+		// M46：主人正打开着的房间不发通知
+		RoomWatched: s.Hub.RoomWatched,
 	}, s.Store, s.Threads, s.Hub)
 	if err != nil {
 		return err
@@ -571,10 +573,15 @@ func (s *Server) init(ctx context.Context) error {
 			return gate.ResolveModels(b, gate.GuardRole)
 		},
 	}))
-	// M46：群聊房间。新行与房间变化经 Hub 推给客户端；主人发言与成员变化交给协调层的调度引擎（派发成员回合、刷新提示词）。
-	// open 行的判官同守门人一样由控制面直连模型，模型按 config.yml 解析 smol → default（拍板 R1）
+	// M46：群聊房间。新行与房间变化经 Hub 推给客户端，新行另交给通知（Bot 的文本帖按触发去抖、主人在看时不发）；主人发言与
+	// 成员变化交给协调层的调度引擎（派发成员回合、刷新提示词）。open 行的判官同守门人一样由控制面直连模型，模型按 config.yml
+	// 解析 smol → default（拍板 R1）
 	s.Rooms = rooms.New(rooms.Config{
-		Store: s.Store, Now: scheduleNow, Changed: s.Hub.RoomsChanged, Message: s.Hub.RoomMessage,
+		Store: s.Store, Now: scheduleNow, Changed: s.Hub.RoomsChanged,
+		Message: func(roomID string, seq int64) {
+			s.Hub.RoomMessage(roomID, seq)
+			s.Notify.PostRoom(roomID, seq)
+		},
 		OwnerPosted:    s.Coord.RoomOwnerPosted,
 		MembersChanged: s.Coord.RoomMembersChanged,
 	})

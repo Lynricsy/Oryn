@@ -154,8 +154,9 @@ func (s *Service) knownBots() []string {
 }
 
 // OnBotArchived 接 bots.Config.OnArchived（M44）。归档：把这个 Bot 在途的确认卡与守门人卡（含排队的）按过期处理，归档
-// 它的主线，暂停它的定时与主线上的提醒，并 park 它在共享电脑上的屏（M45）。取消归档反过来：先恢复主线，再恢复因归档
-// 暂停的定时（屏按需再起）。它的手动对话不动。
+// 它的主线，暂停它的定时与主线上的提醒，park 它在共享电脑上的屏（M45），并让它离开所在的房间（M46：成员标 bot_archived、
+// 写系统行；已在跑的房间回合照常结束，之后不再派发）。取消归档反过来：先恢复主线，再恢复因归档暂停的定时与因归档离开的
+// 房间（屏按需再起）。它的手动对话不动。
 func (s *Service) OnBotArchived(ctx context.Context, botID string, archived bool) {
 	mainID := ""
 	switch row, err := s.st.Q.GetMainThreadByBot(ctx, botID); {
@@ -177,6 +178,11 @@ func (s *Service) OnBotArchived(ctx context.Context, botID string, archived bool
 			}
 		}
 		s.parkBotScreen(ctx, botID)
+		if r := s.roomArchiver(); r != nil {
+			if err := r.BotArchived(ctx, botID); err != nil {
+				slog.Warn("coord: Bot 离开房间失败", "bot", botID, "err", err)
+			}
+		}
 		return
 	}
 	if mainID != "" {
@@ -189,6 +195,24 @@ func (s *Service) OnBotArchived(ctx context.Context, botID string, archived bool
 			slog.Warn("coord: 恢复 Bot 的定时失败", "bot", botID, "err", err)
 		}
 	}
+	// 主线恢复之后再回到房间：成员变化刷新提示词时主线已可用
+	if r := s.roomArchiver(); r != nil {
+		if err := r.BotUnarchived(ctx, botID); err != nil {
+			slog.Warn("coord: Bot 回到房间失败", "bot", botID, "err", err)
+		}
+	}
+}
+
+// roomBotArchiver 是 Bot 归档级联到房间所需的能力（*rooms.Service 实现）。
+type roomBotArchiver interface {
+	BotArchived(ctx context.Context, botID string) error
+	BotUnarchived(ctx context.Context, botID string) error
+}
+
+// roomArchiver 返回房间服务的归档级联能力；未设置房间服务（或它不支持）时为 nil。
+func (s *Service) roomArchiver() roomBotArchiver {
+	r, _ := s.room.svc.(roomBotArchiver)
+	return r
 }
 
 // expireBotCards 让 Bot 在途的卡按过期处理：先把排队的守门人记录置 refused（免得过期亮卡时点亮下一张），再让它对话里

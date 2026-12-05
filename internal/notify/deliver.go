@@ -279,7 +279,7 @@ func (s *Service) message(ctx context.Context, n db.Notification, d db.Notificat
 	if n.Request != nil {
 		m.Request = json.RawMessage(*n.Request)
 	}
-	m.Avatar = avatars.resolve(ctx, n.ThreadID, n.Link, n.Title)
+	m.Avatar = avatars.resolve(ctx, n)
 	return m
 }
 
