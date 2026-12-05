@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -330,16 +331,20 @@ func (e *m18Env) ssh(t *testing.T, cmd string) (stdout, stderr string, code int)
 	return out.String(), errOut.String(), code
 }
 
+// hasAudit 等最多 5 秒，看审计里是否出现满足 fn 的一行：网关在会话结束后才写审计，客户端拿到退出码时可能还没落库。
 func (e *m18Env) hasAudit(t *testing.T, fn func(apigen.SSHAuditEntry) bool) bool {
 	t.Helper()
-	var l apigen.SSHAuditList
-	e.rest("GET", "/api/v1/ssh/audit?limit=200", nil, &l, 200)
-	for _, a := range l.Entries {
-		if fn(a) {
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		var l apigen.SSHAuditList
+		e.rest("GET", "/api/v1/ssh/audit?limit=200", nil, &l, 200)
+		if slices.ContainsFunc(l.Entries, fn) {
 			return true
 		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return false
 }
 
 func (e *m18Env) rawDo(t *testing.T, method, url string, body []byte, hdr map[string]string) *http.Response {
