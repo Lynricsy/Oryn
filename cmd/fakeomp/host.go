@@ -171,11 +171,19 @@ type specialStep struct {
 	arg  string         // probe 参数
 }
 
-// parseSpecial 逐行找出提示词里的 hosttool / probe 行（其余行忽略，例如来源头行）。
-func parseSpecial(message string) []specialStep {
+// parseSpecial 逐行找出提示词里的 hosttool / probe 行（其余行忽略，例如来源头行）。行首带 `as <线程 id> ` 的只在
+// self（本 agent 的 ORYN_THREAD_ID）等于该 id 时执行，其余 agent 忽略（M46：一条投递给几个 Bot 主线的房间行里各写各的剧本）。
+func parseSpecial(message, self string) []specialStep {
 	var steps []specialStep
 	for _, l := range strings.Split(message, "\n") {
 		l = strings.TrimSpace(l)
+		if rest, ok := strings.CutPrefix(l, "as "); ok {
+			id, line, _ := strings.Cut(strings.TrimSpace(rest), " ")
+			if id != self || self == "" {
+				continue
+			}
+			l = strings.TrimSpace(line)
+		}
 		if rest, ok := strings.CutPrefix(l, "hosttool "); ok {
 			name, raw, _ := strings.Cut(strings.TrimSpace(rest), " ")
 			args := map[string]any{}
@@ -324,6 +332,18 @@ func (s *server) probe(ctx context.Context, op, arg string) string {
 		var pid int
 		if pid, err = strconv.Atoi(arg); err == nil {
 			err = syscall.Kill(pid, 0)
+		}
+	case "waitfile":
+		// M46：等文件 arg 出现（回合停在这里，测试建出文件放行）；回合被中断时返回中断原因
+		for {
+			if _, err = os.Stat(arg); err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err().Error()
+			case <-time.After(20 * time.Millisecond):
+			}
 		}
 	default:
 		return "unknown probe op " + strconv.Quote(op)

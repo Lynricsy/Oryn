@@ -53,9 +53,11 @@ WHERE m.room_id = @room_id AND m.seq > r.owner_read_seq AND m.author_kind <> 'ow
 -- name: StartRoomTrigger :execrows
 UPDATE rooms SET trigger_id = CAST(@trigger_id AS TEXT), trigger_posts = 0, trigger_dispatches = 0 WHERE id = @id;
 
--- Per-trigger member state: the owed-turn marker and the failure streak start over.
+-- Per-trigger member state: the owed-turn marker and the failure streak start over, and wakes the old trigger never
+-- dispatched (budget spent, wave cap, given up) are dropped, so a new owner post only runs the members it addresses.
+-- The lines stay unshown and reach the member with its next delivery.
 -- name: ResetRoomMembersForTrigger :exec
-UPDATE room_members SET owed = 0, failed_in_a_row = 0 WHERE room_id = @room_id;
+UPDATE room_members SET owed = 0, failed_in_a_row = 0, woken_through = dispatched_through WHERE room_id = @room_id;
 
 -- name: ClearRoomTrigger :execrows
 UPDATE rooms SET trigger_id = NULL WHERE id = @id AND trigger_id IS NOT NULL;

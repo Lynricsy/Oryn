@@ -443,7 +443,7 @@ func TestM46TriggersAndCursors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "seen_through 不回退")
 
-	// 开新触发：预算与每触发的成员状态归零
+	// 开新触发：预算与每触发的成员状态归零，旧触发没派发的唤醒作废（bot_b 原本到期）
 	_, err = q.StartRoomTrigger(ctx, db.StartRoomTriggerParams{ID: "room_1", TriggerID: "trg_2"})
 	require.NoError(t, err)
 	require.NoError(t, q.ResetRoomMembersForTrigger(ctx, "room_1"))
@@ -455,6 +455,8 @@ func TestM46TriggersAndCursors(t *testing.T) {
 	m = member("room_1", "bot_b")
 	assert.Zero(t, m.Owed)
 	assert.Zero(t, m.FailedInARow)
+	assert.Equal(t, m.DispatchedThrough, m.WokenThrough)
+	assert.Empty(t, due(nil), "旧触发遗留的唤醒不随新触发派发")
 	n, err = q.ClearRoomTrigger(ctx, "room_1")
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)

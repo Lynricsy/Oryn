@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -136,6 +137,29 @@ func TestProbeTurn(t *testing.T) {
 	assert.Equal(t, args, got.Args)
 	assert.Equal(t, os.Getuid(), got.UID)
 	assert.NotEmpty(t, got.EnvKeys)
+}
+
+// M46：`as <线程 id>` 开头的剧本行只在 ORYN_THREAD_ID 相等时执行；`probe waitfile` 等文件出现。
+func TestScopedScriptAndWaitFile(t *testing.T) {
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "release")
+	h := start(t, []string{"--session-dir", dir, "--delay", "0s"}, map[string]string{"ORYN_THREAD_ID": "thr_me"})
+	handshake(t, h, dir)
+	h.send(map[string]any{"id": "p1", "type": "prompt", "message": strings.Join([]string{
+		"#1 owner (owner): hi",
+		"  as thr_other probe read " + mark,
+		"  as thr_me probe waitfile " + mark,
+		"  as thr_me probe read " + mark,
+	}, "\n")})
+	time.Sleep(100 * time.Millisecond)
+	require.NoError(t, os.WriteFile(mark, nil, 0o600))
+	frames := h.until("session_settled")
+	assert.Equal(t, "probe:waitfile:ok\nprobe:read:ok", lastAssistantText(t, findType(frames, "agent_end")), "别的线程的行不执行")
+
+	// 剧本行都不是给自己的：走默认回合
+	assert.Empty(t, parseSpecial("as thr_other hosttool tell_owner {}", "thr_me"))
+	assert.Empty(t, parseSpecial("as thr_me hosttool tell_owner {}", ""), "没有线程 id 时不认任何 as 行")
+	require.Len(t, parseSpecial("as thr_me hosttool tell_owner {\"text\":\"x\"}", "thr_me"), 1)
 }
 
 // FAKEOMP_DUMP_DIR 与 --system-prompt 首行 `#dump <路径>` 写出参数与环境；HOME 之外的路径被忽略。

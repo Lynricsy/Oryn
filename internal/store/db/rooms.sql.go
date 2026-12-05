@@ -894,10 +894,12 @@ func (q *Queries) RemoveRoomMember(ctx context.Context, arg RemoveRoomMemberPara
 }
 
 const resetRoomMembersForTrigger = `-- name: ResetRoomMembersForTrigger :exec
-UPDATE room_members SET owed = 0, failed_in_a_row = 0 WHERE room_id = ?1
+UPDATE room_members SET owed = 0, failed_in_a_row = 0, woken_through = dispatched_through WHERE room_id = ?1
 `
 
-// Per-trigger member state: the owed-turn marker and the failure streak start over.
+// Per-trigger member state: the owed-turn marker and the failure streak start over, and wakes the old trigger never
+// dispatched (budget spent, wave cap, given up) are dropped, so a new owner post only runs the members it addresses.
+// The lines stay unshown and reach the member with its next delivery.
 func (q *Queries) ResetRoomMembersForTrigger(ctx context.Context, roomID string) error {
 	_, err := q.db.ExecContext(ctx, resetRoomMembersForTrigger, roomID)
 	return err

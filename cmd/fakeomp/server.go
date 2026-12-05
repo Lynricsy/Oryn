@@ -48,6 +48,8 @@ type options struct {
 	modelUsage bool
 	// forkFrom（FAKEOMP_FORK=1）：实现 fork_from（copyBranchToNewSession 同形）；默认关，fork_from 走 Unknown command。
 	forkFrom bool
+	// threadID 是本 agent 所在的线程（环境变量 ORYN_THREAD_ID）：提示词里 `as <线程 id> …` 的剧本行只在它相等时执行（M46）。
+	threadID string
 }
 
 func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (options, bool, error) {
@@ -62,6 +64,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	o.legacyCore = getenv("FAKEOMP_LEGACY_CORE") == "1"
 	o.modelUsage = getenv("FAKEOMP_MODEL_USAGE") == "1"
 	o.forkFrom = getenv("FAKEOMP_FORK") == "1"
+	o.threadID = getenv("ORYN_THREAD_ID")
 	delay := 20 * time.Millisecond
 	if v := getenv("FAKEOMP_DELAY_MS"); v != "" {
 		ms, err := strconv.Atoi(v)

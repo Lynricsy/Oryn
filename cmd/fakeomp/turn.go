@@ -44,8 +44,8 @@ func (s *server) runTurn(base context.Context, p promptReq) {
 		t.runScript(p)
 		return
 	}
-	// 提示词里有 `hosttool …` / `probe …` 行（M9）：按行执行宿主工具调用与沙箱探测。
-	if steps := parseSpecial(p.message); len(steps) > 0 {
+	// 提示词里有 `hosttool …` / `probe …` 行（M9）：按行执行宿主工具调用与沙箱探测（`as <线程 id>` 开头的只给那个线程，M46）。
+	if steps := parseSpecial(p.message, s.opts.threadID); len(steps) > 0 {
 		t.runSpecial(p, steps)
 		return
 	}
