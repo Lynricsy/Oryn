@@ -120,6 +120,7 @@ func (s *Service) purgeVersions(ctx context.Context) {
 	s.verMu.Lock()
 	defer s.verMu.Unlock()
 	s.purgeGen++
+	s.snapGen++ // 生成到一半的记忆段作废，不写回刚删掉的快照（见 Brief）
 	now := s.cfg.Now().UnixMilli()
 	if err := s.cfg.Q.PurgeOwnerMemoryTopicVersions(ctx, &now); err != nil {
 		slog.Error("ownermem: 清空主题版本失败", "err", err)
@@ -197,5 +198,6 @@ func (s *Service) PinTopicVersion(ctx context.Context, topicID string, versionID
 	if _, err := s.cfg.Q.SetOwnerMemoryTopicPin(ctx, db.SetOwnerMemoryTopicPinParams{PinnedVersionID: versionID, ModelID: topicID}); err != nil {
 		return err
 	}
+	s.snapGen++
 	return s.cfg.Q.DeleteOwnerMemorySnapshots(ctx)
 }

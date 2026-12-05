@@ -17,6 +17,9 @@ func (s *Service) RerankTexts(ctx context.Context, query string, texts []string)
 // SetAfterDueCheck（仅测试）设置写入通过最后一次资格检查之后的回调。
 func (s *Service) SetAfterDueCheck(fn func(threadID string)) { s.afterDueCheck = fn }
 
+// SetBeforeSnapshot（仅测试）设置生成记忆段之后、写快照之前的回调。
+func (s *Service) SetBeforeSnapshot(fn func()) { s.beforeSnapshot = fn }
+
 // SetBudgets（仅测试）缩小增量提取的读取 / 重建 / 请求预算，返回恢复函数。
 func SetBudgets(read, build, request int) func() {
 	r, b, q := readBudget, buildBudget, requestBudget

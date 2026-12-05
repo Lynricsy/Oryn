@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ const (
 	recentLines  = 30
 	// snapshotTTL 是快照沿用的时长（D9）。
 	snapshotTTL = time.Hour
+	// briefAttempts 是生成记忆段的尝试次数：生成期间发生遗忘或固定变化时重新生成。
+	briefAttempts = 3
 )
 
 // briefPreamble 是记忆段的外层说明（设计文档 §4.1；后两句是复测加的，缺了它们模型会把任务的时区答成主人的时区）。
@@ -36,6 +39,8 @@ var stateLabel = map[string]string{
 
 // Brief 返回对话 threadID 启动时追加到系统提示词的记忆段：助手记忆没有运行或不是助手对话时为空串。
 // 快照不足 1 小时时沿用，否则重新生成并写入快照。
+// 生成期间若发生遗忘或固定变化（snapGen 变了），这次的结果可能含刚被遗忘的内容或旧的固定版本：作废并重新生成；
+// 连续几次都被打断时不注入记忆段，也不写快照（M49 遗忘底线）。
 func (s *Service) Brief(ctx context.Context, threadID string) (string, error) {
 	if !s.Enabled(ctx) {
 		return "", nil
@@ -51,11 +56,39 @@ func (s *Service) Brief(ctx context.Context, threadID string) (string, error) {
 	if snap, ok := s.freshSnapshot(ctx, threadID, now); ok {
 		return snap.Content, nil
 	}
-	content, err := s.generateBrief(ctx, threadID, now)
-	if err != nil {
-		return "", err
+	for range briefAttempts {
+		gen := s.snapshotGen()
+		content, err := s.generateBrief(ctx, threadID, now)
+		if err != nil {
+			return "", err
+		}
+		if s.beforeSnapshot != nil {
+			s.beforeSnapshot()
+		}
+		if stored, err := s.storeSnapshot(ctx, gen, threadID, content, now); stored {
+			return content, err
+		}
 	}
-	return content, s.cfg.Q.UpsertOwnerMemorySnapshot(ctx, db.UpsertOwnerMemorySnapshotParams{
+	slog.Warn("ownermem: 生成记忆段期间反复发生遗忘或固定变化，这次不注入", "thread", threadID)
+	return "", nil
+}
+
+// snapshotGen 返回当前的快照代数：生成记忆段之前取，写快照时比对。
+func (s *Service) snapshotGen() uint64 {
+	s.verMu.Lock()
+	defer s.verMu.Unlock()
+	return s.snapGen
+}
+
+// storeSnapshot 在快照代数仍是 gen 时写快照并返回 true；代数变了（生成期间有遗忘或固定变化）不写，返回 false。
+// 比对与写入都在 verMu 里，清洗不会插在两者之间。
+func (s *Service) storeSnapshot(ctx context.Context, gen uint64, threadID, content string, now time.Time) (bool, error) {
+	s.verMu.Lock()
+	defer s.verMu.Unlock()
+	if gen != s.snapGen {
+		return false, nil
+	}
+	return true, s.cfg.Q.UpsertOwnerMemorySnapshot(ctx, db.UpsertOwnerMemorySnapshotParams{
 		ThreadID: threadID, Content: content, GeneratedAt: now.UnixMilli(),
 	})
 }

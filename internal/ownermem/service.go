@@ -47,9 +47,13 @@ type Service struct {
 	// botMu 保护 botBanks：同一进程里已创建并配置过的专职 Bot 私有 bank（见 ensureBotBank）
 	botMu    sync.Mutex
 	botBanks map[string]bool
-	// verMu 保护 purgeGen，并串行化主题版本的写入、固定与遗忘清洗（见 versions.go）
+	// verMu 保护 purgeGen 与 snapGen，并串行化主题版本的写入、固定、遗忘清洗与注入快照的写入（见 versions.go、brief.go）
 	verMu    sync.Mutex
 	purgeGen uint64
+	// snapGen 是注入快照的代数：清洗与固定变化时加一；生成记忆段期间它变了，生成结果作废、不写快照（见 Brief）
+	snapGen uint64
+	// beforeSnapshot（仅测试）在生成记忆段之后、写快照之前调用
+	beforeSnapshot func()
 	// undoMu 串行化撤销，免得同一条改动被并发撤两次（见 history.go）
 	undoMu sync.Mutex
 }

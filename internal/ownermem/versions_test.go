@@ -230,3 +230,37 @@ func TestTopicVersionsPurgedAfterForget(t *testing.T) {
 		})
 	}
 }
+
+// TestBriefSnapshotForgetRace（M49 遗忘底线）：生成记忆段之后、写快照之前发生遗忘时，这次生成的结果作废并重新生成：
+// 含固定旧版的内容既不返回也不写成快照（否则清洗刚删掉的快照又被写回，之后一小时都沿用它）。
+func TestBriefSnapshotForgetRace(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.setFake(func(f *fakeHS) { f.curated = []map[string]any{topic("Oryn")} })
+	_, err := e.svc.Curate(ctx)
+	require.NoError(t, err)
+	oryn := e.activeTopics(t)["Oryn"]
+	e.setContent(oryn, "新内容")
+	e.activeTopics(t)
+	old := e.versions(t, oryn)[1]
+	require.Equal(t, "内容:Oryn", *old.Content)
+	require.NoError(t, e.svc.PinTopicVersion(ctx, oryn, &old.ID))
+	e.addFact("f1", "world", "主人住在上海", nil)
+	e.thread(t, "c", "assistant", "idle", 0, time.Minute)
+
+	fired := 0
+	e.svc.SetBeforeSnapshot(func() {
+		fired++
+		if fired == 1 { // 第一次生成已读到固定的旧版，此时发生遗忘
+			require.NoError(t, e.svc.SetFactState(ctx, "f1", apigen.OwnerMemoryFactStateUpdate{State: apigen.Invalidated}))
+		}
+	})
+	out := e.brief(t, "c")
+	assert.Equal(t, 2, fired, "第一次的结果作废，重新生成一次")
+	assert.NotContains(t, out, "内容:Oryn")
+	var snap string
+	require.NoError(t, e.st.DB.QueryRow(`SELECT content FROM owner_memory_snapshots WHERE thread_id = ?`, "c").Scan(&snap))
+	assert.Equal(t, out, snap)
+	assert.NotContains(t, snap, "内容:Oryn", "快照不含遗忘前读到的固定旧版")
+}
