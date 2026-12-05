@@ -15462,15 +15462,24 @@ components:
           type: array
           description: 点名的成员
           items: { $ref: '#/components/schemas/BotId' }
-        judged:
+        woke:
           type: array
-          description: open 行判官挑中的成员；判官没跑时省略
+          description: 这一行实际唤醒的成员（点名、判官挑中或回退后的结果；不活跃的成员不在内）
           items: { $ref: '#/components/schemas/BotId' }
+        fallback:
+          type: string
+          enum: [everyone, none]
+          x-enum-varnames: [RoomAudienceFallbackEveryone, RoomAudienceFallbackNone]
+          description: 判官失败时的回退（主人的 open 行唤醒全体活跃成员，Bot 的 open 行不唤醒任何人）；判官成功或没跑时省略
         judge: { $ref: '#/components/schemas/RoomJudgeAudit' }
     RoomJudgeAudit:
       type: object
-      description: 判官调用的审计
+      description: 判官调用的审计（只在 open 行上出现）
       properties:
+        picked:
+          type: array
+          description: 判官挑中的成员；失败时为空
+          items: { $ref: '#/components/schemas/BotId' }
         model:
           type: string
           description: 给出结论（或最后失败）的模型 `provider/id`

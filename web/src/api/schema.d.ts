@@ -11896,12 +11896,19 @@ export interface components {
             kind: "everyone" | "named" | "open";
             /** @description 点名的成员 */
             named?: components["schemas"]["BotId"][];
-            /** @description open 行判官挑中的成员；判官没跑时省略 */
-            judged?: components["schemas"]["BotId"][];
+            /** @description 这一行实际唤醒的成员（点名、判官挑中或回退后的结果；不活跃的成员不在内） */
+            woke?: components["schemas"]["BotId"][];
+            /**
+             * @description 判官失败时的回退（主人的 open 行唤醒全体活跃成员，Bot 的 open 行不唤醒任何人）；判官成功或没跑时省略
+             * @enum {string}
+             */
+            fallback?: "everyone" | "none";
             judge?: components["schemas"]["RoomJudgeAudit"];
         };
-        /** @description 判官调用的审计 */
+        /** @description 判官调用的审计（只在 open 行上出现） */
         RoomJudgeAudit: {
+            /** @description 判官挑中的成员；失败时为空 */
+            picked?: components["schemas"]["BotId"][];
             /** @description 给出结论（或最后失败）的模型 `provider/id` */
             model?: string;
             /** Format: int64 */

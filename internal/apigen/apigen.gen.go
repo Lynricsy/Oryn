@@ -4220,6 +4220,24 @@ func (e ResearchTopicPatchState) Valid() bool {
 	}
 }
 
+// Defines values for RoomAudienceFallback.
+const (
+	RoomAudienceFallbackEveryone RoomAudienceFallback = "everyone"
+	RoomAudienceFallbackNone     RoomAudienceFallback = "none"
+)
+
+// Valid indicates whether the value is a known member of the RoomAudienceFallback enum.
+func (e RoomAudienceFallback) Valid() bool {
+	switch e {
+	case RoomAudienceFallbackEveryone:
+		return true
+	case RoomAudienceFallbackNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoomAudienceKind.
 const (
 	RoomAudienceEveryone RoomAudienceKind = "everyone"
@@ -15131,18 +15149,24 @@ type Room struct {
 
 // RoomAudience 一行的受众（审计用）；判官跑完后补写
 type RoomAudience struct {
-	// Judge 判官调用的审计
-	Judge *RoomJudgeAudit `json:"judge,omitempty"`
+	// Fallback 判官失败时的回退（主人的 open 行唤醒全体活跃成员，Bot 的 open 行不唤醒任何人）；判官成功或没跑时省略
+	Fallback *RoomAudienceFallback `json:"fallback,omitempty"`
 
-	// Judged open 行判官挑中的成员；判官没跑时省略
-	Judged []BotID `json:"judged,omitempty"`
+	// Judge 判官调用的审计（只在 open 行上出现）
+	Judge *RoomJudgeAudit `json:"judge,omitempty"`
 
 	// Kind `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
 	Kind RoomAudienceKind `json:"kind"`
 
 	// Named 点名的成员
 	Named []BotID `json:"named,omitempty"`
+
+	// Woke 这一行实际唤醒的成员（点名、判官挑中或回退后的结果；不活跃的成员不在内）
+	Woke []BotID `json:"woke,omitempty"`
 }
+
+// RoomAudienceFallback 判官失败时的回退（主人的 open 行唤醒全体活跃成员，Bot 的 open 行不唤醒任何人）；判官成功或没跑时省略
+type RoomAudienceFallback string
 
 // RoomAudienceKind `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
 type RoomAudienceKind string
@@ -15173,7 +15197,7 @@ type RoomCreate struct {
 // RoomID `room_<ULID>`（M46 房间）
 type RoomID = string
 
-// RoomJudgeAudit 判官调用的审计
+// RoomJudgeAudit 判官调用的审计（只在 open 行上出现）
 type RoomJudgeAudit struct {
 	// Error 失败原因（未配置、无同意、超时、出错）；成功时省略
 	Error     *string `json:"error,omitempty"`
@@ -15181,6 +15205,9 @@ type RoomJudgeAudit struct {
 
 	// Model 给出结论（或最后失败）的模型 `provider/id`
 	Model *string `json:"model,omitempty"`
+
+	// Picked 判官挑中的成员；失败时为空
+	Picked []BotID `json:"picked,omitempty"`
 }
 
 // RoomList defines model for RoomList.
