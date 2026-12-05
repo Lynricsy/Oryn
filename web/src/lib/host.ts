@@ -449,6 +449,8 @@ export interface Host {
 	/** 页面是否正被人看着：web = 标签页可见；tauri = 标签页可见且窗口未隐藏 / 最小化。 */
 	isForeground(): boolean;
 	onForegroundChange(cb: () => void): () => void;
+	/** 系统从休眠 / 锁屏唤醒（桌面壳由原生事件推送；浏览器与旧壳无操作）。 */
+	onWake(cb: () => void): () => void;
 	onNavigate(cb: (path: string) => void): () => void;
 	onUpdate(cb: () => void): () => void;
 	/** 启动握手；返回壳里待开的路径（没有则 null）。web 下恒为 null。 */
@@ -532,6 +534,7 @@ function webHost(win: Window): Host {
 		platform: null,
 		isForeground: () => tabVisible(win),
 		onForegroundChange: (cb) => onTabVisibility(win, cb),
+		onWake: () => noop,
 		onNavigate: () => noop,
 		onUpdate: () => noop,
 		ready: async () => null,
@@ -905,6 +908,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 	let visible = true;
 	let reauthRequested = false;
 	const foreground = listeners<[]>();
+	const wake = listeners<[]>();
 	const navigate = listeners<[string]>();
 	const update = listeners<[]>();
 	const share = listeners<[ShareIntake]>();
@@ -936,6 +940,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 		if (!d || typeof d !== "object") return;
 		if (d.type === "visibility" && typeof d.visible === "boolean")
 			setVisible(d.visible);
+		else if (d.type === "wake") wake.emit();
 		else if (d.type === "navigate" && typeof d.path === "string")
 			navigate.emit(d.path);
 		else if (d.type === "update") update.emit();
@@ -991,6 +996,7 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 				offWin();
 			};
 		},
+		onWake: (cb) => wake.add(cb),
 		onNavigate: (cb) => navigate.add(cb),
 		onUpdate: (cb) => update.add(cb),
 		ready: async (lang, path) => {
@@ -1014,7 +1020,19 @@ function tauriHost(win: Window, invoke: Invoke): Host {
 		reauth: (path) => {
 			if (reauthRequested) return;
 			reauthRequested = true;
-			void call("host_reauth", { path });
+			// 壳收到后会整页导航到 /auth/app 或回连接页；若 IPC 失败或极少数情况下页面仍在，放开锁允许重试，避免永久卡在转圈屏
+			const timer = setTimeout(() => {
+				reauthRequested = false;
+			}, 15_000);
+			void (async () => {
+				try {
+					await invoke<void>("host_reauth", { path });
+				} catch (e) {
+					clearTimeout(timer);
+					reauthRequested = false;
+					console.warn("[host] host_reauth failed", e);
+				}
+			})();
 		},
 		onShare: (cb) => share.add(cb),
 		onMobile: (cb) => mobileChanged.add(cb),

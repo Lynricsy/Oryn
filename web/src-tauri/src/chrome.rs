@@ -341,13 +341,14 @@ mod mac {
         NSBackingStoreType, NSButton, NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow,
         NSWindowButton, NSWindowDidEnterFullScreenNotification,
         NSWindowDidExitFullScreenNotification, NSWindowStyleMask, NSWindowTitleVisibility,
-        NSWindowToolbarStyle,
+        NSWindowToolbarStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
+        NSWorkspaceScreensDidWakeNotification,
     };
     use objc2_foundation::{
         NSNotification, NSNotificationCenter, NSPoint, NSProcessInfo, NSRect, NSSize, NSString,
     };
     use serde_json::json;
-    use tauri::WebviewWindow;
+    use tauri::{AppHandle, Manager, WebviewWindow};
 
     use super::{
         calibrate_y, frame_radius, lights_inset, wants_toolbar, Lights, LightsFit, LIGHTS_MID,
@@ -377,7 +378,42 @@ mod mac {
             attach(window, mtm, TOOLBAR_ID);
         }
         watch_fullscreen(window);
+        watch_wake(w.app_handle().clone());
         Ok(())
+    }
+
+    /// 监听 macOS 系统休眠唤醒与亮屏唤醒：窗口一直保持可见时 `visibilitychange` 不会触发，
+    /// 直接通过 `oryn:host` 推送 `wake` 让前端立刻探活 / 清理半开连接。只注册一次，随进程常驻。
+    fn watch_wake(app: AppHandle) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let center = NSWorkspace::sharedWorkspace().notificationCenter();
+            // SAFETY: AppKit 导出的常量字符串，进程内一直有效
+            let names = unsafe {
+                [
+                    (NSWorkspaceDidWakeNotification, "system"),
+                    (NSWorkspaceScreensDidWakeNotification, "screen"),
+                ]
+            };
+            for (name, source) in names {
+                let app = app.clone();
+                let block = RcBlock::new(move |_n: NonNull<NSNotification>| {
+                    eventlog::log("system.wake", json!({ "source": source }));
+                    crate::host::emit(&app, json!({ "type": "wake" }));
+                });
+                // SAFETY: `object` 为 nil（接收全局工作区通知）；`queue` 为 nil 在发送线程（主线程）回调；
+                // `AppHandle` 为 `Send + Sync + 'static`，令牌随进程常驻不释放
+                let token = unsafe {
+                    center.addObserverForName_object_queue_usingBlock(
+                        Some(name),
+                        None,
+                        None,
+                        &block,
+                    )
+                };
+                std::mem::forget(token);
+            }
+        });
     }
 
     /// 全屏时由页面自绘红绿灯（`chrome.fullscreenLights`，指针移到左上角才出现）：进入全屏完成（did enter）后藏起

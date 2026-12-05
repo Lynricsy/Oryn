@@ -15,9 +15,11 @@ import {
 } from "../state/stores";
 import { terminalHub } from "../state/terminals";
 import {
+	CONNECT_TIMEOUT_MS,
 	MOBILE_SUSPEND_MS,
 	RealtimeClient,
 	STABLE_CONNECTION_MS,
+	TICKET_TIMEOUT_MS,
 } from "./socket";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000c1";
@@ -735,6 +737,129 @@ describe("RealtimeClient", () => {
 			vi.advanceTimersByTime(60_000);
 			expect(FakeWS.instances).toHaveLength(1);
 			expect(connectionStore.getState().status).toBe("idle");
+		});
+
+		it("取票据挂死：超过 TICKET_TIMEOUT_MS 主动中止并重连", async () => {
+			let calls = 0;
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+					calls++;
+					if (calls === 1) {
+						return new Promise<Response>((_resolve, reject) => {
+							init?.signal?.addEventListener("abort", () =>
+								reject(init.signal?.reason ?? new Error("aborted")),
+							);
+						});
+					}
+					return Promise.resolve(
+						Response.json({ ticket: "tk2", expiresIn: 30 }),
+					);
+				}),
+			);
+			client.connect();
+			expect(connectionStore.getState().status).toBe("connecting");
+			await vi.advanceTimersByTimeAsync(TICKET_TIMEOUT_MS);
+			expect(connectionStore.getState().status).toBe("reconnecting");
+			await vi.advanceTimersByTimeAsync(500);
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
+			(FakeWS.instances[0] as FakeWS).accept();
+			expect(connectionStore.getState().status).toBe("open");
+		});
+
+		it("WebSocket 握手卡在 CONNECTING：超过 CONNECT_TIMEOUT_MS 放弃并重连", async () => {
+			client.connect();
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
+			const stuck = FakeWS.instances[0] as FakeWS;
+			expect(stuck.readyState).toBe(FakeWS.CONNECTING);
+			await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS);
+			expect(stuck.readyState).toBe(FakeWS.CLOSED);
+			expect(connectionStore.getState().status).toBe("reconnecting");
+			expect(connectionStore.getState().lastError).toBe("connect timeout");
+			await vi.advanceTimersByTimeAsync(500);
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+			(FakeWS.instances[1] as FakeWS).accept();
+			expect(connectionStore.getState().status).toBe("open");
+		});
+
+		it("Mac 休眠未触发 visibilitychange：心跳检测到墙钟跳变，立即 4s 探活并重建（不等 50s）", async () => {
+			let now = 1_000_000;
+			vi.spyOn(Date, "now").mockImplementation(() => now);
+			const ws = await connected(client);
+			// 模拟系统休眠 10 分钟后首拍心跳触发，期间未发生任何 visibilitychange
+			now += 10 * 60_000;
+			vi.advanceTimersByTime(PING);
+			expect(ws.sent.filter((m) => m.type === "ping")).toHaveLength(1);
+			// 4 秒无回应即判定半开死连接，而非再等一整个 25 秒心跳周期
+			vi.advanceTimersByTime(4_000);
+			expect(ws.readyState).toBe(FakeWS.CLOSED);
+			expect(connectionStore.getState().status).toBe("reconnecting");
+			expect(connectionStore.getState().lastError).toBe("heartbeat timeout");
+		});
+
+		it("系统唤醒（host.onWake）可解除卡死的取票据与 CONNECTING，并对静默 OPEN 连接立即探活", async () => {
+			let emitWake: (() => void) | undefined;
+			vi.spyOn(host, "onWake").mockImplementation((cb) => {
+				emitWake = cb;
+				return () => {
+					emitWake = undefined;
+				};
+			});
+			// 场景 1：握手卡在 CONNECTING，系统唤醒直接放弃并立即重建
+			client.connect();
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
+			const ws1 = FakeWS.instances[0] as FakeWS;
+			emitWake?.();
+			expect(ws1.readyState).toBe(FakeWS.CLOSED);
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+			const ws2 = FakeWS.instances[1] as FakeWS;
+			ws2.accept();
+			expect(connectionStore.getState().status).toBe("open");
+
+			// 场景 2：连接表面 OPEN，系统唤醒立即发 ping 探活，4 秒无回应重建并触发 onReconnected
+			const reconnected = vi.fn();
+			client.onReconnected(reconnected);
+			emitWake?.();
+			expect(ws2.sent.filter((m) => m.type === "ping")).toHaveLength(1);
+			vi.advanceTimersByTime(4_000);
+			expect(ws2.readyState).toBe(FakeWS.CLOSED);
+			await vi.advanceTimersByTimeAsync(500);
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(3));
+			(FakeWS.instances[2] as FakeWS).accept();
+			expect(connectionStore.getState().status).toBe("open");
+			expect(reconnected).toHaveBeenCalledTimes(1);
+		});
+
+		it("窗口重新聚焦（window focus）：卡在取票据超过 2s 时中止旧请求并立刻重连", async () => {
+			let now = 2_000_000;
+			vi.spyOn(Date, "now").mockImplementation(() => now);
+			let calls = 0;
+			let abortedFirst = false;
+			vi.stubGlobal(
+				"fetch",
+				vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+					calls++;
+					if (calls === 1) {
+						return new Promise<Response>((_resolve, reject) => {
+							init?.signal?.addEventListener("abort", () => {
+								abortedFirst = true;
+								reject(init.signal?.reason ?? new Error("aborted"));
+							});
+						});
+					}
+					return Promise.resolve(
+						Response.json({ ticket: "tk-fresh", expiresIn: 30 }),
+					);
+				}),
+			);
+			client.connect();
+			await vi.waitFor(() => expect(calls).toBe(1));
+			now += 2_500;
+			window.dispatchEvent(new Event("focus"));
+			expect(abortedFirst).toBe(true);
+			await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
+			(FakeWS.instances[0] as FakeWS).accept();
+			expect(connectionStore.getState().status).toBe("open");
 		});
 	});
 

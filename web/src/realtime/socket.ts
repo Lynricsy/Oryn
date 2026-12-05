@@ -106,9 +106,16 @@ const TERMINAL_FRAMES: Record<string, true> = {
 	terminal_closed: true,
 };
 const PING_INTERVAL_MS = 25_000;
+/** 心跳间隔的实际墙钟跨度超过此值时判定经历过系统休眠 / 冻结，立即走快速探活而不必再等 25s。 */
+const SLEEP_JUMP_MS = PING_INTERVAL_MS + 10_000;
 /** 回前台 / 恢复联网时若距上次收到服务端消息超过此值，立即发 ping 并在 `WAKE_PROBE_TIMEOUT_MS` 内验证连接存活。 */
 const WAKE_PROBE_IDLE_MS = 15_000;
 const WAKE_PROBE_TIMEOUT_MS = 4_000;
+/** 取票据（`POST /api/v1/ws-ticket`）与 WebSocket 握手（`CONNECTING`）各自的上限，避免休眠后半开连接永久卡在「正在连接…」。 */
+export const TICKET_TIMEOUT_MS = 8_000;
+export const CONNECT_TIMEOUT_MS = 8_000;
+/** 唤醒 / 重新聚焦时，若单次建连（取票据或握手）已滞留超过此值，直接放弃并立刻重启一轮建连。 */
+const WAKE_STALE_OPEN_MS = 2_000;
 /** 侧栏 pointerdown 预订阅的最长保留时间（未真正进入线程则自动退订）。 */
 const PREFETCH_TTL_MS = 2_000;
 /** 移动壳转入后台后多久挂起连接。 */
@@ -134,10 +141,20 @@ export class RealtimeClient {
 	private awaitingPong = false;
 	/** 最近一次建连成功或收到服务端消息的时刻（用于前台唤醒时判断是否需要快速探活）。 */
 	private lastActivityAt = 0;
+	/** 最近一次心跳周期触发时的墙钟时刻（用于检测未触发 visibilitychange 的 Mac 休眠恢复）。 */
+	private lastPingTickAt = 0;
 	/** 前台唤醒 / 联网恢复触发的快速 ping 探活超时计时器。 */
 	private probeTimer: Timer | undefined;
+	/** `new WebSocket(...)` 握手（`CONNECTING`）超时看门狗。 */
+	private connectTimer: Timer | undefined;
+	/** 在途 `POST /api/v1/ws-ticket` 的取消控制器，断网 / 关闭 / 唤醒重试时立即中止。 */
+	private ticketAbort: AbortController | null = null;
+	/** 本轮 `open()` 开始的时刻（判断唤醒时取票据 / 握手是否已卡住）。 */
+	private openStartedAt = 0;
 	/** 当前生命周期内成功建连次数（1 = 冷启动首连，>1 = 断线重连）。 */
 	private openCount = 0;
+	/** 断线重连成功（`openCount > 1`）时的监听者：供外层恢复休眠期间超时的活跃查询。 */
+	private readonly reconnectedListeners = new Set<() => void>();
 	/** 是否正处于冷启动首次 `ws.onopen` 的同步对账发射过程中。 */
 	private _inInitialOpen = false;
 	/** 是否正处于任意一次 `ws.onopen` 的同步对账发射过程中。 */
@@ -152,8 +169,9 @@ export class RealtimeClient {
 	private focused: string | null = null;
 	/** 最近一次发出的 focus（`undefined` = 本连接尚未发过）。 */
 	private sentFocus: string | null | undefined = undefined;
-	/** 取消前台变化监听（连接期间有效）。 */
+	/** 取消前台变化与系统唤醒监听（连接期间有效）。 */
 	private offForeground: (() => void) | null = null;
+	private offWake: (() => void) | null = null;
 	/** 已开启 `term.watch` 的线程。 */
 	private readonly watching = new Set<string>();
 	private readonly pending = new Map<string, PendingCmd>();
@@ -182,6 +200,14 @@ export class RealtimeClient {
 	private suspended = false;
 	/** 定时变更的监听者（M9 审查 W6）：收到 `schedules.changed` 与每次连接建立时调用。 */
 	private readonly scheduleListeners = new Set<() => void>();
+
+	/** 订阅「断线重连恢复」（不含冷启动首次建连）；用于自动重试断网/休眠期间报错的活跃查询。 */
+	onReconnected(cb: () => void): () => void {
+		this.reconnectedListeners.add(cb);
+		return () => {
+			this.reconnectedListeners.delete(cb);
+		};
+	}
 
 	/**
 	 * 订阅「定时可能变了」：服务端推送 `schedules.changed`，或连接（重新）建立——断线期间错过的推送无从补发，
@@ -651,20 +677,52 @@ export class RealtimeClient {
 			if (!this.ws && !this.opening) void this.open();
 			return;
 		}
-		// 全平台：若正处于断线指数退避等待中，回前台立刻重连（不等最长 15s 退避）
+		this.onWake(false);
+	};
+
+	private readonly onSystemWake = () => {
+		this.onWake(true);
+	};
+
+	private readonly onWindowFocus = () => {
+		this.onWake(false);
+	};
+
+	/**
+	 * 系统休眠唤醒 / 窗口聚焦 / 恢复联网 / 切回前台时的统一恢复入口：
+	 * - 正处退避等待：立即重连；
+	 * - 取票据或 WS 握手卡住：放弃卡死的尝试并重启一轮；
+	 * - 连接表面仍 OPEN 但已静默较久（或明确收到系统唤醒/联网恢复）：立即 4s 快速 ping 探活。
+	 */
+	private onWake(forceProbe: boolean) {
+		if (this.closedByUser || this.suspended) return;
 		if (this.reconnectTimer && !this.ws && !this.opening) {
 			this.retryNow();
 			return;
 		}
-		// 若连接看似仍开着但已静默较久（休眠/后台切回），发一次快速 ping 探测半开死连接
+		if (
+			this.opening &&
+			(forceProbe || Date.now() - this.openStartedAt >= WAKE_STALE_OPEN_MS)
+		) {
+			this.retryNow();
+			return;
+		}
+		if (
+			this.ws?.readyState === WebSocket.CONNECTING &&
+			(forceProbe || Date.now() - this.openStartedAt >= WAKE_STALE_OPEN_MS)
+		) {
+			this.retryNow();
+			return;
+		}
 		if (
 			this.ws?.readyState === WebSocket.OPEN &&
-			this.lastActivityAt > 0 &&
-			Date.now() - this.lastActivityAt >= WAKE_PROBE_IDLE_MS
+			(forceProbe ||
+				(this.lastActivityAt > 0 &&
+					Date.now() - this.lastActivityAt >= WAKE_PROBE_IDLE_MS))
 		) {
 			this.probeNow();
 		}
-	};
+	}
 
 	/** 立即发一次 ping，若 `WAKE_PROBE_TIMEOUT_MS` 内无任何服务端消息则判定半开死连接并重连。 */
 	private probeNow() {
@@ -693,6 +751,8 @@ export class RealtimeClient {
 		// 作废仍在等票据的 open()，避免 close→connect 快速交替时建出两条连接
 		this.generation++;
 		this.opening = false;
+		this.ticketAbort?.abort();
+		this.ticketAbort = null;
 		clearTimeout(this.reconnectTimer ?? undefined);
 		this.reconnectTimer = null;
 		const ws = this.ws;
@@ -710,10 +770,14 @@ export class RealtimeClient {
 	}
 
 	private bindVisibility(on: boolean) {
-		if (on) this.offForeground ??= host.onForegroundChange(this.onVisibility);
-		else {
+		if (on) {
+			this.offForeground ??= host.onForegroundChange(this.onVisibility);
+			this.offWake ??= host.onWake?.(this.onSystemWake) ?? null;
+		} else {
 			this.offForeground?.();
 			this.offForeground = null;
+			this.offWake?.();
+			this.offWake = null;
 		}
 	}
 
@@ -753,6 +817,8 @@ export class RealtimeClient {
 		this.stableTimer = undefined;
 		clearTimeout(this.probeTimer);
 		this.probeTimer = undefined;
+		clearTimeout(this.connectTimer);
+		this.connectTimer = undefined;
 		this.awaitingPong = false;
 		for (const [id, p] of this.pending) {
 			clearTimeout(p.timer);
@@ -803,13 +869,21 @@ export class RealtimeClient {
 	private async open() {
 		const generation = this.generation;
 		this.opening = true;
+		this.openStartedAt = Date.now();
 		const attempts = connectionStore.getState().attempts;
 		connectionStore.setState({
 			status: attempts > 0 ? "reconnecting" : "connecting",
 		});
 		let ticket: string;
+		const ac = new AbortController();
+		this.ticketAbort = ac;
+		const ticketTimer = setTimeout(() => {
+			ac.abort(new DOMException("Ticket timed out", "TimeoutError"));
+		}, TICKET_TIMEOUT_MS);
 		try {
-			const res = await unwrap(api.POST("/api/v1/ws-ticket"));
+			const res = await unwrap(
+				api.POST("/api/v1/ws-ticket", { signal: ac.signal }),
+			);
 			ticket = res.ticket;
 		} catch (err) {
 			if (generation !== this.generation) return;
@@ -820,6 +894,9 @@ export class RealtimeClient {
 			}
 			this.scheduleReconnect(String(err));
 			return;
+		} finally {
+			clearTimeout(ticketTimer);
+			if (this.ticketAbort === ac) this.ticketAbort = null;
 		}
 		if (this.closedByUser || generation !== this.generation) return;
 		this.opening = false;
@@ -828,10 +905,19 @@ export class RealtimeClient {
 			`${proto}//${location.host}/api/v1/ws?ticket=${encodeURIComponent(ticket)}`,
 		);
 		this.ws = ws;
+		this.connectTimer = setTimeout(() => {
+			this.connectTimer = undefined;
+			if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) {
+				this.abandon("connect timeout");
+			}
+		}, CONNECT_TIMEOUT_MS);
 		ws.onopen = () => {
 			if (this.ws !== ws) return;
+			clearTimeout(this.connectTimer);
+			this.connectTimer = undefined;
 			this.openCount++;
 			this.lastActivityAt = Date.now();
+			this.lastPingTickAt = this.lastActivityAt;
 			connectionStore.setState({ status: "open", lastError: undefined });
 			this.stableTimer = setTimeout(() => {
 				this.stableTimer = undefined;
@@ -842,11 +928,20 @@ export class RealtimeClient {
 			for (const threadId of this.watching)
 				if (this.subs.has(threadId))
 					this.send({ type: "term.watch", threadId, on: true });
-			// 心跳：上一次 ping 到下一次之间一条消息都没收到 = 连接已死（半开），放弃并重连
+			// 心跳：上一次 ping 到下一次之间一条消息都没收到 = 连接已死（半开），放弃并重连；
+			// 若两拍之间墙钟跳变超过 SLEEP_JUMP_MS，说明刚经历系统休眠（且可能未触发 visibilitychange），立刻 4s 探活。
 			this.awaitingPong = false;
 			this.pingTimer = setInterval(() => {
+				const now = Date.now();
+				const jumped =
+					this.lastPingTickAt > 0 && now - this.lastPingTickAt > SLEEP_JUMP_MS;
+				this.lastPingTickAt = now;
 				if (this.awaitingPong) {
 					this.abandon("heartbeat timeout");
+					return;
+				}
+				if (jumped) {
+					this.probeNow();
 					return;
 				}
 				if (this.send({ type: "ping" })) this.awaitingPong = true;
@@ -876,6 +971,9 @@ export class RealtimeClient {
 					this.sendArtifactWatch(id, w.page);
 				this.emitArtifactsChanged();
 				for (const cb of [...this.watchesResumedListeners]) cb();
+				if (this.openCount > 1) {
+					for (const cb of [...this.reconnectedListeners]) cb();
+				}
 			} finally {
 				this._inInitialOpen = false;
 				this._inReconcile = false;
@@ -926,19 +1024,19 @@ export class RealtimeClient {
 
 	private readonly onOffline = () => {
 		if (this.closedByUser || this.suspended) return;
-		// 还在等票据的 open 作废（断网时它只会失败）；已有连接直接放弃
+		// 还在等票据的 open 立即中止并作废（断网时它只会挂死）；已有连接直接放弃
 		if (this.opening) {
 			this.generation++;
 			this.opening = false;
+			this.ticketAbort?.abort();
+			this.ticketAbort = null;
 			this.scheduleReconnect("offline");
 		}
 		this.abandon("offline");
 	};
 
 	private readonly onOnline = () => {
-		if (this.closedByUser || this.suspended) return;
-		if (!this.ws && !this.opening) this.retryNow();
-		else if (this.ws?.readyState === WebSocket.OPEN) this.probeNow();
+		this.onWake(true);
 	};
 
 	private bindNetwork(on: boolean) {
@@ -946,10 +1044,14 @@ export class RealtimeClient {
 		if (on && !this.networkBound) {
 			window.addEventListener("offline", this.onOffline);
 			window.addEventListener("online", this.onOnline);
+			window.addEventListener("focus", this.onWindowFocus);
+			window.addEventListener("pageshow", this.onWindowFocus);
 			this.networkBound = true;
 		} else if (!on && this.networkBound) {
 			window.removeEventListener("offline", this.onOffline);
 			window.removeEventListener("online", this.onOnline);
+			window.removeEventListener("focus", this.onWindowFocus);
+			window.removeEventListener("pageshow", this.onWindowFocus);
 			this.networkBound = false;
 		}
 	}
@@ -967,10 +1069,24 @@ export class RealtimeClient {
 		}, backoffMs(attempts));
 	}
 
-	/** 立即重连（用户点「重试」）。 */
+	/** 立即重连（用户点「重试」或唤醒解除卡死的取票据 / 握手状态）。 */
 	retryNow() {
 		clearTimeout(this.reconnectTimer ?? undefined);
 		this.reconnectTimer = null;
+		if (this.opening) {
+			this.generation++;
+			this.opening = false;
+			this.ticketAbort?.abort();
+			this.ticketAbort = null;
+		}
+		if (this.ws && this.ws.readyState !== WebSocket.OPEN) {
+			const ws = this.ws;
+			this.teardown(ws, "retry");
+			ws.onopen = null;
+			ws.onmessage = null;
+			ws.onclose = null;
+			ws.close();
+		}
 		connectionStore.setState({ attempts: 0 });
 		if (!this.ws) void this.open();
 	}

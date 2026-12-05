@@ -71,12 +71,80 @@ const csrf: Middleware = {
 	},
 };
 
+/** 默认 REST 读请求超时（防止 Mac 休眠 / NAT 静默断连后 WKWebView HTTP/2 半开连接让设置页与接口永久转圈）。 */
+export const DEFAULT_GET_TIMEOUT_MS = 15_000;
+/** 默认 REST 写请求超时（覆盖 repo/sync、orb swap、SSH/代理连通测试等较慢变更）。 */
+export const DEFAULT_MUTATION_TIMEOUT_MS = 60_000;
+/** WS 一次性票据请求超时（轻量本地签发，快速失败以便立即重连）。 */
+export const WS_TICKET_TIMEOUT_MS = 8_000;
+/** 与 `components/changes/git.ts` 的 `GIT_REQUEST_TIMEOUT_MS` 对齐，避免提前截断 git 请求自己的 30s 信号。 */
+const GIT_TIMEOUT_MS = 30_000;
+/** 导出（Chromium 样机 / PDF / Bot / 记忆导出）与大文件读取的宽松超时。 */
+const LONG_READ_TIMEOUT_MS = 120_000;
+/** bodyless `rawFetch`（如设置里的 agent-config 文本文件）的默认超时。 */
+const RAW_GET_TIMEOUT_MS = 30_000;
+
+const WS_TICKET_RE = /\/api\/v1\/ws-ticket(?:$|\?)/;
+const ORB_GIT_RE = /\/api\/v1\/orbs\/[^/]+\/git\//;
+const LONG_READ_RE = /\/(?:export(?:$|\?)|exports\/|file(?:$|\?)|blobs\/)/;
+
+function defaultTimeoutMs(method: string, url: string): number {
+	if (WS_TICKET_RE.test(url)) return WS_TICKET_TIMEOUT_MS;
+	if (ORB_GIT_RE.test(url)) return GIT_TIMEOUT_MS;
+	if (!isMutation(method)) {
+		return LONG_READ_RE.test(url)
+			? LONG_READ_TIMEOUT_MS
+			: DEFAULT_GET_TIMEOUT_MS;
+	}
+	return DEFAULT_MUTATION_TIMEOUT_MS;
+}
+
+/**
+ * 为底层 `fetch` 叠加可组合超时：同时尊重调用方自己的 `signal`（取消 / 卸载）与默认超时，
+ * 超时时以标准 `TimeoutError`（`DOMException`）终止底层请求并释放半开连接。
+ */
+async function fetchWithTimeout(
+	input: RequestInfo | URL,
+	init: RequestInit | undefined,
+	outerSignal: AbortSignal | null | undefined,
+	timeoutMs: number,
+): Promise<Response> {
+	if (outerSignal?.aborted) {
+		throw outerSignal.reason ?? new DOMException("Aborted", "AbortError");
+	}
+	const ac = new AbortController();
+	const onOuterAbort = () => ac.abort(outerSignal?.reason);
+	outerSignal?.addEventListener("abort", onOuterAbort, { once: true });
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		ac.abort(new DOMException("Request timed out", "TimeoutError"));
+	}, timeoutMs);
+	try {
+		return await globalThis.fetch(input, { ...init, signal: ac.signal });
+	} catch (err) {
+		if (timedOut) {
+			throw new DOMException("Request timed out", "TimeoutError");
+		}
+		throw err;
+	} finally {
+		clearTimeout(timer);
+		outerSignal?.removeEventListener("abort", onOuterAbort);
+	}
+}
+
 // 每次调用时取 globalThis.fetch，便于 mock 模式与测试替换。
 // baseUrl 用当前 origin 拼成绝对地址：浏览器里与相对路径等价，Node（测试）的 Request 不接受相对 URL。
 export const api = createClient<paths>({
 	baseUrl: globalThis.location?.origin ?? "",
 	credentials: "same-origin",
-	fetch: (input: Request) => globalThis.fetch(input),
+	fetch: (input: Request) =>
+		fetchWithTimeout(
+			input,
+			undefined,
+			input.signal,
+			defaultTimeoutMs(input.method, input.url),
+		),
 });
 api.use(csrf);
 
@@ -124,12 +192,18 @@ export async function rawFetch(
 	init: RequestInit = {},
 ): Promise<Response> {
 	const headers = new Headers(init.headers);
-	if (isMutation(init.method ?? "GET")) headers.set("X-Oryn-CSRF", "1");
-	const res = await globalThis.fetch(path, {
+	const method = init.method ?? "GET";
+	if (isMutation(method)) headers.set("X-Oryn-CSRF", "1");
+	const reqInit: RequestInit = {
 		credentials: "same-origin",
 		...init,
 		headers,
-	});
+	};
+	// 大文件上传（带 body）或二进制导出/blob 下载不强加短超时；普通只读读取（如设置里的配置文件）加上限防死等
+	const res =
+		!init.body && !isMutation(method) && !LONG_READ_RE.test(path)
+			? await fetchWithTimeout(path, reqInit, init.signal, RAW_GET_TIMEOUT_MS)
+			: await globalThis.fetch(path, reqInit);
 	if (res.status === 401 && typeof window !== "undefined")
 		window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 	if (!res.ok) {

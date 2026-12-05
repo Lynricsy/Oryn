@@ -214,13 +214,44 @@ describe("tauri", () => {
 		warn.mockRestore();
 	});
 
-	it("reauth 每个页面只发一次（壳随后会整页导航）", () => {
+	it("reauth 每个页面只发一次（壳随后会整页导航）；若 invoke 拒绝则放开锁允许重试", async () => {
 		const f = fakeWindow({ tauri: true });
 		const h = createHost(f.win);
 		h.reauth("/t/T-1");
 		h.reauth("/t/T-1");
 		h.reauth("/");
 		expect(f.invoke.mock.calls).toEqual([["host_reauth", { path: "/t/T-1" }]]);
+
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let failOnce = true;
+		const f2 = fakeWindow({
+			tauri: true,
+			invoke: () => {
+				if (failOnce) {
+					failOnce = false;
+					throw new Error("ipc busy");
+				}
+				return undefined;
+			},
+		});
+		const h2 = createHost(f2.win);
+		h2.reauth("/settings");
+		await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+		h2.reauth("/settings");
+		expect(f2.invoke).toHaveBeenCalledTimes(2);
+		warn.mockRestore();
+	});
+
+	it("wake 事件通过 onWake 派发并可取消订阅", () => {
+		const f = fakeWindow({ tauri: true });
+		const h = createHost(f.win);
+		const woke = vi.fn();
+		const off = h.onWake(woke);
+		f.emit({ type: "wake" });
+		expect(woke).toHaveBeenCalledTimes(1);
+		off();
+		f.emit({ type: "wake" });
+		expect(woke).toHaveBeenCalledTimes(1);
 	});
 
 	it("checkUpdate：壳返回 null 时为 null", async () => {

@@ -19,6 +19,7 @@
  * 连接状态写到 `<html data-conn>`（验收观察面）。左侧玻璃侧栏贴着屏幕左缘，左两角与屏幕圆角同心（`.dc-*`）。
  * 桌面 App 无系统标题栏：加载中 / 加载失败的整页也贴顶放一条可拖动的标题行与窗口按钮（`ChromeBar`）。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
@@ -212,6 +213,7 @@ function BottomDock(): ReactNode {
 
 export function AppShell(): ReactNode {
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const me = useMe();
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -272,8 +274,18 @@ export function AppShell(): ReactNode {
 	useEffect(() => {
 		if (!me.data) return;
 		realtime.connect();
-		return () => realtime.close();
-	}, [me.data]);
+		// 断线重连恢复时自动重试休眠 / 断网期间报错的活跃查询（如设置页），健康查询不受影响
+		const offReconnected = realtime.onReconnected?.(() => {
+			void qc.refetchQueries({
+				type: "active",
+				predicate: (q) => q.state.status === "error",
+			});
+		});
+		return () => {
+			offReconnected?.();
+			realtime.close();
+		};
+	}, [me.data, qc]);
 
 	// navigate 随路由变化换实例：经 ref 调用，service worker 只在鉴权通过时注册一次
 	const navRef = useRef(navigate);
