@@ -228,13 +228,17 @@ func sayResult(room rooms.Room, row db.RoomMessage) map[string]any {
 	return map[string]any{"ok": true, "posted": true, "room": room.ShortID, "seq": row.Seq}
 }
 
-// roomTurnKey 返回这一帖所在回合的键与深度。房间回合（不是主人回合、在 Bot 的主线里、该成员正在跑这个房间的回合）用投递
-// 标签、深度为它的波次；其余回合用开启当前回合的 user 条目 id、深度为 0。
+// roomTurnKey 返回这一帖所在回合的键与深度。只认 threads 报告的当前回合实际标签（c.TurnTag）：它就是该成员在这个房间的
+// running_tag（不是主人回合、在 Bot 的主线里）时是这个房间的回合，回合键是标签、深度是它的波次；其余按非房间回合，深度
+// 为 0，回合键有实际标签时用标签，没有（主人回合、归属不明）时用开启当前回合的 user 条目 id。
 func (s *Service) roomTurnKey(ctx context.Context, c toolCtx, m db.RoomMember) (string, int64) {
-	if !c.OwnerTurn && m.RunningTag != nil && s.mainIDOf(m.BotID) == c.ThreadID {
-		if wave, _, _, ok := parseRoomTag(*m.RunningTag); ok {
-			return *m.RunningTag, wave
+	if !c.OwnerTurn && c.TurnTag != "" && m.RunningTag != nil && *m.RunningTag == c.TurnTag && s.mainIDOf(m.BotID) == c.ThreadID {
+		if wave, _, _, ok := parseRoomTag(c.TurnTag); ok {
+			return c.TurnTag, wave
 		}
+	}
+	if c.TurnTag != "" {
+		return c.TurnTag, 0
 	}
 	return s.currentTurnKey(ctx, c.ThreadID), 0
 }

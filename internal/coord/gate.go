@@ -84,6 +84,9 @@ type GateCall struct {
 	ThreadID string
 	// OwnerTurn：主人亲发的回合（threads.HostToolCall.OwnerTurn 的口径）。
 	OwnerTurn bool
+	// TurnTag：判定时该对话当前回合实际在执行的投递标签（threads.HostToolCall.TurnTag 的口径）；出卡时据它定房间（M46），
+	// 存进卡面的 roomId，排队的卡亮出时沿用。空 = 归属不明。
+	TurnTag string
 	// Research、Variant 是控制面报回的研究员角色与 agent 启动变体（threads.HostToolCall 同名字段）：受限主线与研究员对话出不了卡。
 	Research, Variant string
 	Surface           gate.Surface
@@ -348,7 +351,7 @@ func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, er
 
 	// 出卡
 	card := s.gateCardOf(call, d, req, gc)
-	card.RoomID = s.roomTurnOf(ctx, call.ThreadID, call.OwnerTurn).roomID
+	card.RoomID = s.roomTurnOf(ctx, call.ThreadID, call.OwnerTurn, call.TurnTag).roomID
 	row.Card = jsonText(card)
 	return s.gateCard(ctx, call, th, row, res)
 }

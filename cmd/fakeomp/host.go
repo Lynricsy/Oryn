@@ -202,12 +202,17 @@ func parseSpecial(message, self string) []specialStep {
 }
 
 // runSpecial 执行宿主工具调用与探测；回合最后的 assistant 文本每步一行：
-// `host:<name>:<ok|error>:<结果文本前 200 字符>` 或 `probe:<op>:<ok|错误串>`。
+// `host:<name>:<ok|error>:<结果文本前 200 字符>` 或 `probe:<op>:<ok|错误串>`。与 omp 一样在 agent_start 之后先发这条
+// user 输入的 message_start / message_end（控制面据此认出当前回合的投递标签，M46）。
 func (t *turn) runSpecial(p promptReq, steps []specialStep) {
-	t.appendEntry(map[string]any{
+	user := map[string]any{
 		"role": "user", "content": userContent(p.message, p.images), "attribution": "user", "timestamp": nowMs(),
-	})
+	}
+	t.appendEntry(user)
 	t.s.emitEvent(map[string]any{"type": "agent_start"})
+	mid := t.nextMessageID()
+	t.s.emitEvent(map[string]any{"type": "message_start", "message": user, "messageId": mid})
+	t.s.emitEvent(map[string]any{"type": "message_end", "message": user, "messageId": mid})
 	var lines []string
 	for _, st := range steps {
 		if !st.host {

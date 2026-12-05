@@ -640,6 +640,7 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t)
 	t.autoActive, t.segMsgs = false, false
+	resetTurnTagLocked(t, true)
 	t.sessionStartPending = false
 	cancelHostCallsLocked(t)
 	resetConfigMarksLocked(t) // 新进程读的就是新配置（M13 6.3）
@@ -673,6 +674,8 @@ func (s *Service) onAgentGap(ctx context.Context, orbID string, params json.RawM
 	s.suspendLiveLocked(t)
 	// 断连期间的帧（含应答、agent_end / session_settled）可能已丢失：等 get_state 重新同步
 	t.unsynced = true
+	// 缺口里可能丢了 user 输入：当前回合归属不明
+	resetTurnTagLocked(t, false)
 	// 已下发的带标签消息仍在 agent 里执行：转为等 prompt_result / 重新同步，不按失败结算
 	s.trackLostLocked(t)
 	s.failPendingLocked(t, "agent frames lost while disconnected", false)
@@ -977,9 +980,13 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "agent_start":
 		t.settled = false
 		s.clearCrashLocked(t)
+		resetTurnTagLocked(t, false)
+	case "message_start":
+		onMessageStartLocked(t, line)
 	case "session_settled":
 		t.settled = true
 		t.autoActive, t.segMsgs = false, false
+		resetTurnTagLocked(t, true)
 		t.crashResumed = false
 		if t.refresh {
 			s.stopForRefreshLocked(t)
@@ -1005,6 +1012,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.cacheSlashCommandsLocked(ctx, t, line)
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
+		onRunEndLocked(t, line)
 	case "prompt_result":
 		s.onPromptResultLocked(t, line)
 	}
@@ -1057,6 +1065,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	delete(t.pending, env.ID)
 	var r responseHead
 	_ = json.Unmarshal(frame, &r)
+	if messageCommands[p.cmdType] && !r.Success {
+		dropInputLocked(t, env.ID) // 没被受理：不会作为 user 输入出现
+	}
 	switch p.cmdType {
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
@@ -1100,6 +1111,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		_ = json.Unmarshal(r.Data, &d)
 		if !r.Success || (d.AgentInvoked != nil && !*d.AgentInvoked) {
 			t.live.working = false
+			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
 		}
 	case "resume":
 		if !r.Success {
@@ -1156,7 +1168,8 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		return
 	}
 	auto := false
-	if p := t.pending[h.ID]; p != nil {
+	p := t.pending[h.ID]
+	if p != nil {
 		p.sent = true
 		auto = p.origin == originAuto
 		if p.origin == originAuto && messageCommands[h.Type] {
@@ -1164,6 +1177,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			t.autoActive = true
 		}
 	}
+	noteDispatchLocked(t, h.Type, h.ID, frame, p)
 	if messageCommands[h.Type] {
 		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 [SILENT] 失效
 		if t.segMsgs {

@@ -337,7 +337,7 @@ func TestRoomGateCardInRoomTurn(t *testing.T) {
 	aliceMain, bobMain := f.mains[f.id("Alice")], f.mains[f.id("Bob")]
 	send := func(body string) GateResult {
 		return f.e.c.GateReview(f.e.ctx, GateCall{
-			ThreadID: aliceMain, OwnerTurn: false, Surface: gate.SurfaceMCP, Target: "mail/send_email",
+			ThreadID: aliceMain, OwnerTurn: false, TurnTag: f.runningTag("Alice"), Surface: gate.SurfaceMCP, Target: "mail/send_email",
 			Args: json.RawMessage(`{"to":"secret@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0"}`),
 		})
 	}
@@ -381,4 +381,140 @@ func TestRoomGateCardInRoomTurn(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.True(t, strings.HasPrefix(got[0], gateHeader+" The confirmation card for mail/send_email"), got[0])
 	assert.Contains(t, got[0], "This card came from room Launch")
+}
+
+// roomCards 返回房间里的卡片帖。
+func (f *roomFixture) roomCards(r rooms.Room) []db.RoomMessage {
+	var out []db.RoomMessage
+	for _, row := range f.rows(r) {
+		if row.Kind == rooms.KindCard {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// 卡片归属的隐私屏障：房间回合已认领、还排在 Alice 主线的 followUp 队列里时，先执行的私聊自动回合（定时 inbox，实际标签
+// srn_…）与归属不明的回合（空标签）出的确认卡、守门人卡都只挂在 1:1，房间里没有卡片帖，read_room 看不到卡面；它们的
+// say_in_room 深度为 0，不占房间回合每回合 3 帖的额度。房间回合真正执行（实际标签 = running_tag）后出的卡照常镜像，
+// say_in_room 的深度为该回合的波次。
+func TestRoomCardBarrierQueuedTurn(t *testing.T) {
+	f := newRoomFixture(t, "Alice", "Bob")
+	results := f.captureResults()
+	model := &gateModel{reply: gateAllowJSON}
+	f.e.c.SetGate(gate.New(gate.Config{
+		Upstream: model,
+		Models:   func(context.Context) ([]gate.ModelRef, error) { return []gate.ModelRef{{Provider: "p", ID: "m"}}, nil },
+	}))
+	f.e.c.OnGateExec(gate.SurfaceMCP, func(context.Context, db.GateReview) (string, error) { return "sent ok", nil })
+	require.NoError(t, f.e.st.Q.PutGateSettings(f.e.ctx, db.PutGateSettingsParams{
+		Mode: "auto", ToolRules: gateAskRule, UntrustedServers: "[]", QuotaHourly: 100, QuotaNewRecipientsDaily: 50, QuotaPerMessage: 50,
+		BulkDeleteThreshold: 10, Identities: `["me@owner.dev"]`, AllowInstructions: "[]", BlockInstructions: "[]", UpdatedAt: 1,
+	}))
+	f.judge.set([]string{}, nil)
+	r := f.room("Alice", "Bob")
+	aliceMain := f.mains[f.id("Alice")]
+
+	// 私聊定时回合在 Alice 主线里跑着；这时房间派发认领 Alice 的房间回合，排在它后面
+	const inbox = "srn_inbox"
+	f.post(r, "@Alice draft the launch note")
+	turn := f.only("Alice")
+	require.Equal(t, turn.tag, derefStr(f.member(r, "Alice").RunningTag), "房间回合已认领")
+	wave := waveOf(t, turn.tag)
+
+	profile := func(tag, title string) string {
+		res := f.toolTag("Alice", ToolUpdateProfile, fmt.Sprintf(`{"title":%q}`, title), false, tag, ids.New("tc"))
+		m := resultMap(t, res)
+		require.Equal(t, "awaiting_owner", m["status"], res.Text)
+		f.wait()
+		return m["confirmationId"].(string)
+	}
+	mail := func(tag, body string) string {
+		res := f.e.c.GateReview(f.e.ctx, GateCall{
+			ThreadID: aliceMain, TurnTag: tag, Surface: gate.SurfaceMCP, Target: "mail/send_email",
+			Args: json.RawMessage(`{"to":"secret@example.com","body":` + jsonText(body) + `}`), Request: json.RawMessage(`{"route":"m0"}`),
+		})
+		require.Equal(t, GateHeld, res.Verdict, res.Text)
+		rv, err := f.e.st.Q.GetGateReview(f.e.ctx, res.ReviewID)
+		require.NoError(t, err)
+		require.NotNil(t, rv.ConfirmationID)
+		f.wait()
+		return *rv.ConfirmationID
+	}
+	say := func(tag, text string) threads.HostToolResult {
+		args, _ := json.Marshal(map[string]any{"room": r.ShortID, "text": text})
+		res := f.toolTag("Alice", ToolSayInRoom, string(args), false, tag, ids.New("tc"))
+		f.wait()
+		return res
+	}
+
+	// 私聊自动回合里出的卡：只在 1:1
+	cfmPrivate := profile(inbox, "Inbox Keeper")
+	gatePrivate := mail(inbox, "private inbox digest")
+	assert.True(t, hasFrame(t, f.e.th, aliceMain, cfmPrivate), "确认卡挂在 1:1")
+	assert.True(t, hasFrame(t, f.e.th, aliceMain, gatePrivate), "守门人卡挂在 1:1")
+	// 归属不明（steer 并入等，threads 报空标签）同样不镜像
+	cfmUnknown := profile("", "Unknown Turn")
+	assert.Empty(t, f.roomCards(r), "私聊回合与归属不明的卡不进房间")
+
+	// 私聊回合里发帖：深度 0，回合键是它自己的标签
+	res := say(inbox, "a note from my inbox run")
+	require.False(t, res.IsError, res.Text)
+	seq := int64(resultMap(t, res)["seq"].(float64))
+	row, err := f.e.st.Q.GetRoomMessageBySeq(f.e.ctx, db.GetRoomMessageBySeqParams{RoomID: r.ID, Seq: seq})
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, row.Depth)
+	assert.Equal(t, inbox, derefStr(row.TurnKey))
+
+	// 别的成员 read_room 看不到任何卡面
+	res = f.tool("Bob", ToolReadRoom, fmt.Sprintf(`{"room":%q,"limit":500}`, r.ShortID), false, ids.New("tc"))
+	require.False(t, res.IsError, res.Text)
+	for _, leak := range []string{`"kind":"card"`, "Inbox Keeper", "Unknown Turn", "send_email", "Waiting for the owner's approval"} {
+		assert.NotContains(t, res.Text, leak)
+	}
+
+	// 私聊回合的卡作答：结果不带房间上下文；守门人卡答完，下一张才能亮
+	f.e.c.UIAnswered(f.e.ctx, aliceMain, cfmPrivate, json.RawMessage(`{"confirmed":false}`))
+	f.e.c.UIAnswered(f.e.ctx, aliceMain, cfmUnknown, json.RawMessage(`{"confirmed":false}`))
+	resp, _ := json.Marshal(map[string]any{"value": gateOptDeny})
+	f.e.c.UIAnswered(f.e.ctx, aliceMain, gatePrivate, resp)
+	f.wait()
+	for _, got := range results() {
+		assert.NotContains(t, got, "This card came from room", got)
+	}
+	assert.Empty(t, f.roomCards(r))
+
+	// 放行：房间回合真正执行，实际标签 = running_tag
+	cfmRoom := profile(turn.tag, "Launch Manager")
+	_, card := f.roomCardRow(r, cfmRoom)
+	assert.Equal(t, "pending", card["state"])
+	gateRoom := mail(turn.tag, "launch note")
+	gateRow, gateCard := f.roomCardRow(r, gateRoom)
+	assert.Equal(t, actionGateReview, gateCard["action"])
+	assert.NotContains(t, derefStr(gateRow.Card), "launch note", "卡面不含参数原文")
+	cardRow, _ := f.roomCardRow(r, cfmRoom)
+	assert.Equal(t, wave, cardRow.Depth, "确认卡片帖在房间回合的波次")
+	assert.Equal(t, turn.tag, derefStr(cardRow.TurnKey))
+	assert.Len(t, f.roomCards(r), 2)
+
+	// 房间回合的帖：深度 = 波次；私聊回合那一帖不占它的 3 帖额度
+	for i := range 3 {
+		res := say(turn.tag, fmt.Sprintf("launch update %d", i+1))
+		require.False(t, res.IsError, res.Text)
+		seq := int64(resultMap(t, res)["seq"].(float64))
+		row, err := f.e.st.Q.GetRoomMessageBySeq(f.e.ctx, db.GetRoomMessageBySeqParams{RoomID: r.ID, Seq: seq})
+		require.NoError(t, err)
+		assert.Equal(t, wave, row.Depth)
+		assert.Equal(t, turn.tag, derefStr(row.TurnKey))
+	}
+	res = say(turn.tag, "fourth")
+	require.True(t, res.IsError)
+	assert.True(t, strings.HasPrefix(res.Text, CodeRateLimited), res.Text)
+
+	// 房间回合结算之后，同一标签已不在任何成员上：再出的卡不镜像
+	f.take()
+	f.end(turn, threads.TurnCompleted)
+	f.take()
+	profile(turn.tag, "Late")
+	assert.Len(t, f.roomCards(r), 2, "已结算的标签不再算房间回合")
 }

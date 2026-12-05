@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/rooms"
@@ -29,35 +30,29 @@ type roomTurnRef struct {
 	wave        int64
 }
 
-// roomTurnOf 返回对话 threadID 当前在跑的房间回合（没有时 roomID 为空）。房间回合只在 Bot 的主线里、不是主人回合时跑；
-// threads 不报告当前回合的投递标签，所以按「该 Bot 在哪个活跃房间有 running_tag」认：同时有几个时取最早开始的那个
-// （主线的 followUp 队列按投递顺序串行，最早认领的最可能正在跑）。
-func (s *Service) roomTurnOf(ctx context.Context, threadID string, ownerTurn bool) roomTurnRef {
-	if ownerTurn || s.room.svc == nil {
+// roomTurnOf 返回对话 threadID 当前在跑的房间回合（没有时 roomID 为空）。tag 是 threads 报告的当前回合实际在执行的投递
+// 标签（HostToolCall.TurnTag / GateCall.TurnTag）：只认它，不猜。不是主人回合、标签以 rm_ 开头、仍是某个成员的
+// running_tag、该成员的 Bot 就是这个对话的 Bot 且对话是它的主线时，才是那个房间的回合；其余（空标签 = 归属不明、别的前缀、
+// 已结算不在任何成员上）返回空，卡不镜像进房间。
+func (s *Service) roomTurnOf(ctx context.Context, threadID string, ownerTurn bool, tag string) roomTurnRef {
+	if ownerTurn || s.room.svc == nil || !strings.HasPrefix(tag, roomTagPrefix) {
 		return roomTurnRef{}
 	}
-	botID := s.threadBotID(ctx, threadID)
-	if s.mainIDOf(botID) != threadID {
+	wave, _, _, ok := parseRoomTag(tag)
+	if !ok {
 		return roomTurnRef{}
 	}
-	list, err := s.st.Q.ListActiveRoomsForBot(ctx, botID)
+	m, err := s.st.Q.GetRoomMemberByRunningTag(ctx, tag)
 	if err != nil {
-		slog.Warn("coord: 列出 Bot 的房间失败", "bot", botID, "err", err)
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("coord: 按标签读取房间成员失败", "tag", tag, "err", err)
+		}
 		return roomTurnRef{}
 	}
-	var best roomTurnRef
-	var since int64
-	for _, r := range list {
-		m, err := s.st.Q.GetRoomMember(ctx, db.GetRoomMemberParams{RoomID: r.ID, BotID: botID})
-		if err != nil || m.RunningTag == nil || m.RunningSince == nil {
-			continue
-		}
-		if best.roomID == "" || *m.RunningSince < since {
-			wave, _, _, _ := parseRoomTag(*m.RunningTag)
-			best, since = roomTurnRef{roomID: r.ID, tag: *m.RunningTag, wave: wave}, *m.RunningSince
-		}
+	if m.BotID != s.threadBotID(ctx, threadID) || s.mainIDOf(m.BotID) != threadID {
+		return roomTurnRef{}
 	}
-	return best
+	return roomTurnRef{roomID: m.RoomID, tag: tag, wave: wave}
 }
 
 // postRoomCard 在房间里写一条待答的卡片帖（作者 = 出卡的 Bot）。写不进（房间已归档、读库失败）只记日志：卡本身已挂在 1:1。

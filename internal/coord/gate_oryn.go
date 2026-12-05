@@ -27,7 +27,7 @@ func (s *Service) initGateOryn() {
 // 已出卡或排队（等主人）不算错误，结果形如确认卡的 {status: "awaiting_owner", reviewId, note}；其余不放行算错误。
 func (s *Service) gateOryn(ctx context.Context, c toolCtx, op string, args json.RawMessage) (done func(context.Context), res threads.HostToolResult, run bool) {
 	gr := s.GateReview(ctx, GateCall{
-		ThreadID: c.ThreadID, OwnerTurn: c.OwnerTurn, Research: c.Research, Variant: c.Variant,
+		ThreadID: c.ThreadID, OwnerTurn: c.OwnerTurn, TurnTag: c.TurnTag, Research: c.Research, Variant: c.Variant,
 		Surface: gate.SurfaceOryn, Target: op, Args: args,
 		Request: json.RawMessage(jsonText(apiConfirmArgs{Op: op, Args: args})),
 	})

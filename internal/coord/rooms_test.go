@@ -167,9 +167,33 @@ func (f *roomFixture) sayCall(name string, r rooms.Room, text string, owner bool
 	return res
 }
 
+// tool 以 Bot name 的主线调用宿主工具。非主人回合模拟「该 Bot 认领的房间回合正在执行」：TurnTag 取它当前的 running_tag
+// （threads 报告的实际标签）；要指定别的标签（私聊自动回合、归属不明）用 toolTag。
 func (f *roomFixture) tool(name, tool, args string, owner bool, callID string) threads.HostToolResult {
+	tag := ""
+	if !owner {
+		tag = f.runningTag(name)
+	}
+	return f.toolTag(name, tool, args, owner, tag, callID)
+}
+
+func (f *roomFixture) toolTag(name, tool, args string, owner bool, tag, callID string) threads.HostToolResult {
 	return f.e.c.HostToolCall(f.e.ctx, threads.HostToolCall{ThreadID: f.mains[f.id(name)], Kind: threads.KindAssistant, CallID: "h",
-		ToolCallID: callID, Name: tool, Args: json.RawMessage(args), OwnerTurn: owner})
+		ToolCallID: callID, Name: tool, Args: json.RawMessage(args), OwnerTurn: owner, TurnTag: tag})
+}
+
+// runningTag 返回 Bot name 在各活跃房间里在跑的房间回合标签（没有时为空；测试里同时至多一个）。
+func (f *roomFixture) runningTag(name string) string {
+	f.t.Helper()
+	list, err := f.e.st.Q.ListActiveRoomsForBot(f.e.ctx, f.id(name))
+	require.NoError(f.t, err)
+	for _, r := range list {
+		m, err := f.e.st.Q.GetRoomMember(f.e.ctx, db.GetRoomMemberParams{RoomID: r.ID, BotID: f.id(name)})
+		if err == nil && m.RunningTag != nil {
+			return *m.RunningTag
+		}
+	}
+	return ""
 }
 
 func (f *roomFixture) member(r rooms.Room, name string) db.RoomMember {

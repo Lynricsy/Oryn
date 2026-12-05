@@ -447,6 +447,11 @@ type thread struct {
 	// autoActive 为真表示当前这段活动里下发过自动化消息（宿主工具调用的 OwnerTurn = !autoActive，只用于审计）；
 	// session_settled 或 agent 退出时清零。
 	autoActive bool
+	// inputs / turnTag / groupInputs 是协调线程的回合归属（M46，见 turntag.go）：已下发、还没作为 user 输入出现在 agent 流上的
+	// 消息命令；当前回合实际在执行的投递标签（空 = 主人消息、无标签或归属不明）；自上一条 assistant 消息以来出现的 user 输入数。
+	inputs      []turnInput
+	turnTag     string
+	groupInputs int
 	// segMsgs 为真表示自上次 session_settled（或 agent 退出）以来已下发过消息命令；autoOnly 据此判断“静止后的第一条”。
 	segMsgs bool
 	// autoOnly 为真表示这段活动里下发的消息全是自动化投递（静止后的第一条取其来源，其后逐条取与）；quiet 为真表示
@@ -613,6 +618,8 @@ func (s *Service) Progress(threadID string) (p Progress, ok bool) {
 type TurnOrigin struct {
 	// OwnerTurn 为真表示这段活动里没有下发过自动化消息（主人亲发的回合）。
 	OwnerTurn bool
+	// TurnTag 是当前回合实际在执行的投递标签（见 HostToolCall.TurnTag）。
+	TurnTag string
 	// Research 是研究员对话的角色；Variant 是在跑的 agent 的启动变体（见 HostToolCall）。
 	Research, Variant string
 }
@@ -627,7 +634,7 @@ func (s *Service) TurnOrigin(threadID string) (o TurnOrigin, ok bool) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return TurnOrigin{OwnerTurn: !t.autoActive, Research: t.research, Variant: t.variant}, true
+	return TurnOrigin{OwnerTurn: !t.autoActive, TurnTag: t.turnTag, Research: t.research, Variant: t.variant}, true
 }
 
 func newThread(row db.Thread) *thread {

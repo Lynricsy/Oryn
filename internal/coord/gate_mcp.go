@@ -14,12 +14,12 @@ import (
 
 var _ orbs.MCPGate = (*Service)(nil)
 
-// MCPReview 实现 orbs.MCPGate：OwnerTurn / Research / Variant 取对话当前的事实（threads.TurnOrigin，与
-// HostToolCall.OwnerTurn 同一口径）；对话不在内存里时按自动回合审查。
+// MCPReview 实现 orbs.MCPGate：OwnerTurn / TurnTag / Research / Variant 取对话当前的事实（threads.TurnOrigin，与
+// HostToolCall 同名字段同一口径）；对话不在内存里时按自动回合审查。
 func (s *Service) MCPReview(ctx context.Context, c orbs.MCPGateCall) egress.MCPVerdict {
 	o, ok := s.th.TurnOrigin(c.ThreadID)
 	res := s.GateReview(ctx, GateCall{
-		ThreadID: c.ThreadID, OwnerTurn: ok && o.OwnerTurn, Research: o.Research, Variant: o.Variant,
+		ThreadID: c.ThreadID, OwnerTurn: ok && o.OwnerTurn, TurnTag: o.TurnTag, Research: o.Research, Variant: o.Variant,
 		Surface: gate.SurfaceMCP, Target: c.Server + "/" + c.Tool, Args: c.Args, Annotations: c.Annotations,
 		ResearchTool: c.ResearchTool, Request: c.Request,
 	})

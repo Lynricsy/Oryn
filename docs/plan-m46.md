@@ -328,3 +328,10 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
   - 截图：`bun run shots:all` 在 Bun 1.4.5 下导入 mock 时报 `import.meta.glob is not a function`（与本次改动无关，既有问题），截图改用一次性 Playwright 脚本对 `webmock` 拍摄；看过 1280 / 390 / 360，修了 360 下 `@` 名字片折行。
 - **S8（2026-12-05，`e1f7ae30`）**：`TestE2EM46` 九环（真实 orynd + fakeomp + 假判官模型）。fakeomp 加按线程限定的脚本行（`as <thread id> …`）与 `probe waitfile`。端到端没有发现缺陷；它指出的一处行为按产品判断改了：新触发开始时旧触发没派发出去的唤醒原本会随新触发派发（例如旧触发的派发预算用完时），现在作废（`ResetRoomMembersForTrigger` 置 `woken_through = dispatched_through`），主人新发言只跑它点到的成员，那些行仍会在成员下一次投递里出现。
 - **S9（2026-12-05，`1c48f51d`）**：`protocol.md`「M46：群聊房间」、features、README、调研报告 B4。
+- **卡片归属的隐私缺陷（2026-12-05，发布前修复）**：S3 / S5 的「当前房间回合」靠猜（该 Bot 在哪个活跃房间有 `running_tag`、取 `running_since` 最早）。房间回合已认领、还排在主线 followUp 队列里时，先执行的定时 / inbox / 回报等私聊自动回合出的确认卡标题、守门人卡的 `what / reason` 会写成那个房间的卡片帖，经 `read_room` 让其它 Bot 看到；`say_in_room` 的每回合 3 帖计数与深度同样错归属。修法：
+  - threads 报告当前回合实际在执行的投递标签：`HostToolCall.TurnTag`、`TurnOrigin.TurnTag`（新文件 `internal/threads/turntag.go`）。信号取注入时 agent 流上的 user 输入（`message_start`，`role: user`），按正文认回已下发的消息命令；omp 把排队的 follow-up 注入同一个 run、`prompt_result` 排空才成批发出（核对过 oryn-core 的 `agent-loop.ts` 与 `rpc-prompt-results.ts`），按 `agent_start` 或 `prompt_result` 排队对应都会错。steer 并入、同一批注入多条、认不出、崩溃续跑多标签等一律为空（归属不明）。
+  - `GateCall.TurnTag`：守门人在判定时记下实际标签，定出的房间存进卡面 `roomId`，排队的卡亮出时沿用；MCP 守门人取 `TurnOrigin.TurnTag`。
+  - `roomTurnOf` 只认实际标签（`rm_` 前缀、`GetRoomMemberByRunningTag` 命中、成员的 Bot 就是对话的 Bot、对话是它的主线），否则不镜像；删掉按 `running_since` 猜的逻辑。`roomTurnKey` 同样只认实际标签，不是该房间的回合时深度为 0，回合键用实际标签（没有时用最后一条 user 条目）。
+  - fakeomp 的宿主工具剧本回合（`runSpecial`）像 omp 一样在 `agent_start` 后发 user 输入的 `message_start / message_end`，端到端据此认出房间回合。
+  - 代价：归属不明的房间回合（例如被 steer 并入）出的卡不进房间、帖深度按 0 算。
+  - 测试：`TestTurnTag`、`TestHostToolCallTurnTag`（threads，表驱动：followUp 排队、同一 run 注入、steer、无标签主人消息、首行匹配、失败应答、`session_settled`、agent 重启）；`TestRoomCardBarrierQueuedTurn`（coord：私聊回合与归属不明的卡不进房间、`read_room` 看不到卡面、私聊回合的帖深度 0 且不占房间回合额度；放行后房间回合的卡照常镜像、深度为波次；结算后的标签不再算房间回合）。夹具的非主人回合工具调用改为带上该 Bot 的 `running_tag` 作为实际标签。

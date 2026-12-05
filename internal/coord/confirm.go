@@ -118,7 +118,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 		}
 		return nil, err
 	}
-	s.postRoomCard(ctx, s.roomTurnOf(ctx, c.ThreadID, c.OwnerTurn), s.threadBotID(ctx, c.ThreadID), row.ID, row.Action, r.Title, "")
+	s.postRoomCard(ctx, s.roomTurnOf(ctx, c.ThreadID, c.OwnerTurn, c.TurnTag), s.threadBotID(ctx, c.ThreadID), row.ID, row.Action, r.Title, "")
 	return map[string]any{
 		"status": "awaiting_owner", "confirmationId": row.ID,
 		"note": "Waiting for the owner's confirmation. The result will arrive as an automatic message in this conversation; do not call the tool again.",

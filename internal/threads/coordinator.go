@@ -59,6 +59,9 @@ type HostToolCall struct {
 	// OwnerTurn 为真表示这段活动里没有下发过自动化消息（主人亲发的回合）。用于审计的 origin，也参与放行：
 	// 非主人回合里改身份与技能（M41）、新建或修改定时（M42）要主人确认，守门人按它区分 allow 档是否放行（M42）。
 	OwnerTurn bool
+	// TurnTag 是当前回合实际在执行的投递标签（M46：由注入的 user 输入认出，见 turntag.go）；空 = 主人消息、无标签的投递
+	// 或归属不明（steer 并入、同一批注入多条、认不出），不得据它猜成某个带标签的回合。
+	TurnTag string
 	// Research 是研究员对话的角色（"web" / "private"，M26；其余为空）；Variant 是 orbd 报回的、在跑的 agent 的启动变体
 	// （见 AgentProfile.Variant；未知为空）。两者都是控制面的事实，放行判断以它们为准。
 	Research, Variant string
@@ -823,7 +826,7 @@ func (s *Service) hostToolCallLocked(t *thread, line []byte) {
 	call := HostToolCall{
 		ThreadID: t.id, Kind: t.kind, SpaceID: t.spaceID,
 		CallID: f.ID, ToolCallID: f.ToolCallID, Name: f.ToolName, Args: f.Arguments,
-		OwnerTurn: !t.autoActive, Research: t.research, Variant: t.variant,
+		OwnerTurn: !t.autoActive, TurnTag: t.turnTag, Research: t.research, Variant: t.variant,
 		Update: func(partial json.RawMessage) { s.hostToolUpdate(t, f.ID, partial) },
 	}
 	// 串行工具排在本线程上一个串行调用之后（帧按到达顺序在 t.mu 下处理，链即到达顺序）
