@@ -34,6 +34,13 @@ func newDemoMachines(m *computerMachines) *demoMachines {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(apigen.Error{Code: code, Message: code})
 	}
+	d.mux.HandleFunc("GET /desktop/state", func(w http.ResponseWriter, _ *http.Request) {
+		d.dmu.Lock()
+		held := d.held
+		d.dmu.Unlock()
+		_ = json.NewEncoder(w).Encode(apigen.LinkCtlDesktopStateParams{DisplayReady: true,
+			Control: &apigen.OrbDesktopControl{State: apigen.OrbDesktopControlStateIdle, UserHeld: held}})
+	})
 	d.mux.HandleFunc("POST /desktop/control/{action}", func(w http.ResponseWriter, r *http.Request) {
 		d.dmu.Lock()
 		d.held = r.PathValue("action") == "take"

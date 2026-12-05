@@ -61,7 +61,8 @@ func (s *Service) demoTarget(ctx context.Context, t compTarget) (compTarget, api
 	return t, o, err
 }
 
-// StartComputerDemo 在 Bot botID 的屏上开始演示录制：非 main 屏先拉起，代主人接管这块屏，再开始录制。
+// StartComputerDemo 在 Bot botID 的屏上开始演示录制：非 main 屏先拉起，代主人接管这块屏，再开始录制。开始录制失败时，
+// 只有这次请求自己接管的（接管前主人没有持有这块屏）才交还；主人原本就持有的不动。
 func (s *Service) StartComputerDemo(ctx context.Context, botID string) (apigen.BotComputerDemoStarted, error) {
 	t, err := s.botTarget(ctx, botID)
 	if err != nil {
@@ -78,11 +79,31 @@ func (s *Service) StartComputerDemo(ctx context.Context, botID string) (apigen.B
 		}
 		res.Body.Close()
 	}
+	// 接管前主人是否已持有这块屏：开录失败时只收回本次代为接管的控制
+	var before apigen.LinkCtlDesktopStateParams
+	res, err := s.orbDoAt(ctx, s.machines, o.ID, nil, orbRequest{method: http.MethodGet, path: "/desktop/state", query: t.screenQuery()})
+	if err != nil {
+		return apigen.BotComputerDemoStarted{}, screenErr(err)
+	}
+	err = json.NewDecoder(io.LimitReader(res.Body, orbJSONMax)).Decode(&before)
+	res.Body.Close()
+	if err != nil {
+		return apigen.BotComputerDemoStarted{}, errf("orbd_error", "the computer answered an invalid response: %s", err.Error())
+	}
+	heldBefore := before.Control != nil && before.Control.UserHeld
 	if err := s.demoRequest(ctx, o.ID, t, "/desktop/control/take", nil, nil); err != nil {
 		return apigen.BotComputerDemoStarted{}, err
 	}
 	var started orbsock.DesktopRecordStartResult
 	if err := s.demoRequest(ctx, o.ID, t, "/desktop/demo/start", nil, &started); err != nil {
+		if !heldBefore {
+			// 请求可能已被取消或超时：交还用独立的上下文
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			if rerr := s.demoRequest(rctx, o.ID, t, "/desktop/control/release", nil, nil); rerr != nil {
+				slog.Warn("coord: 演示录制没能开始，交还代为接管的控制失败", "bot", t.bot.ID, "orb", o.ID, "screen", t.screen, "err", rerr)
+			}
+			cancel()
+		}
 		return apigen.BotComputerDemoStarted{}, err
 	}
 	slog.Info("coord: 已开始演示录制", "bot", t.bot.ID, "orb", o.ID, "screen", t.screen, "path", started.Path)

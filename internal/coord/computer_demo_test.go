@@ -27,6 +27,8 @@ type fakeDemo struct {
 	next      orbsock.DesktopRecording
 	video     string
 	deleted   []string
+	// startErr 非空时 demo/start 回 500 该错误码（模拟 orbd 开录失败）
+	startErr string
 }
 
 func (f *fakeDemo) install(m *compMachines) {
@@ -39,6 +41,13 @@ func (f *fakeDemo) install(m *compMachines) {
 	m.mux.HandleFunc("POST /desktop/screens/{id}/ensure", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	})
+	m.mux.HandleFunc("GET /desktop/state", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		held := f.held[screen(r)]
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(apigen.LinkCtlDesktopStateParams{DisplayReady: true,
+			Control: &apigen.OrbDesktopControl{State: apigen.OrbDesktopControlStateIdle, UserHeld: held}})
+	})
 	m.mux.HandleFunc("POST /desktop/control/{action}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.held[screen(r)] = r.PathValue("action") == "take"
@@ -49,6 +58,9 @@ func (f *fakeDemo) install(m *compMachines) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch s := screen(r); {
+		case f.startErr != "":
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(apigen.Error{Code: f.startErr, Message: "ffmpeg failed to start"})
 		case f.recording[s]:
 			conflict(w, "already_recording")
 		case !f.held[s]:
@@ -131,7 +143,8 @@ func TestComputerDemo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.BotComputerDemoStarted{OrbID: "orb_comp", Screen: orbs.MainScreen, StartedAt: started.StartedAt}, started)
 	assert.Positive(t, started.StartedAt)
-	assert.Equal(t, []string{"POST /desktop/control/take", "POST /desktop/demo/start"}, m.demoPaths(), "先代主人接管，再开始录制")
+	assert.Equal(t, []string{"GET /desktop/state", "POST /desktop/control/take", "POST /desktop/demo/start"}, m.demoPaths(),
+		"先看主人是否已持有，再代主人接管，再开始录制")
 	_, err = e.c.StartComputerDemo(e.ctx, bots.PrimaryID)
 	assert.Equal(t, "already_recording", errCode(err))
 
@@ -207,7 +220,8 @@ func TestComputerDemoScreen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, screen, started.Screen)
 	q := "?screen=" + screen
-	assert.Equal(t, []string{"POST /desktop/screens/" + screen + "/ensure", "POST /desktop/control/take" + q, "POST /desktop/demo/start" + q}, m.demoPaths())
+	assert.Equal(t, []string{"POST /desktop/screens/" + screen + "/ensure", "GET /desktop/state" + q, "POST /desktop/control/take" + q,
+		"POST /desktop/demo/start" + q}, m.demoPaths())
 
 	out, err := e.c.StopComputerDemo(e.ctx, b.ID, false)
 	require.NoError(t, err)
@@ -228,4 +242,42 @@ func TestComputerDemoScreen(t *testing.T) {
 	assert.Equal(t, CodeComputerUnavailable, errCode(err))
 	_, err = e.c.StopComputerDemo(e.ctx, b.ID, true)
 	assert.Equal(t, CodeComputerUnavailable, errCode(err))
+}
+
+// 开录失败：本次请求自己接管的控制交还；主人原本就持有的不动。
+func TestComputerDemoStartFailure(t *testing.T) {
+	e := newEnv(t, true)
+	m := newCompMachines()
+	e.c.SetMachines(m)
+	_, err := e.c.useComputer(e.ctx, bots.PrimaryID)
+	require.NoError(t, err)
+	withDemoFeature(t, m)
+	f := &fakeDemo{startErr: "failed"}
+	f.install(m)
+	held := func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.held[orbs.MainScreen]
+	}
+
+	t.Run("taken by this request is released", func(t *testing.T) {
+		m.reqs = nil
+		_, err := e.c.StartComputerDemo(e.ctx, bots.PrimaryID)
+		assert.Equal(t, "failed", errCode(err))
+		assert.Equal(t, []string{"GET /desktop/state", "POST /desktop/control/take", "POST /desktop/demo/start", "POST /desktop/control/release"},
+			m.demoPaths())
+		assert.False(t, held(), "代为接管的控制已收回")
+	})
+
+	t.Run("already held by the owner stays held", func(t *testing.T) {
+		f.mu.Lock()
+		f.held[orbs.MainScreen] = true
+		f.mu.Unlock()
+		m.reqs = nil
+		_, err := e.c.StartComputerDemo(e.ctx, bots.PrimaryID)
+		assert.Equal(t, "failed", errCode(err))
+		assert.Equal(t, []string{"GET /desktop/state", "POST /desktop/control/take", "POST /desktop/demo/start"}, m.demoPaths(),
+			"主人原本持有：不交还")
+		assert.True(t, held())
+	})
 }

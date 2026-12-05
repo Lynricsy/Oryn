@@ -5242,8 +5242,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - `StartComputerDemo(botID)`：
   1. 按 `wakeBotComputer` 的规则解析并唤醒 Bot 的电脑（不用电脑 → `computer_unavailable`）；hello 不含 `desktop-demo` → `orbd_outdated`。
   2. 按 M45 选屏；非 `main` 屏先 `POST /desktop/screens/{id}/ensure`。
-  3. **代主人接管**：`POST /desktop/control/take`（同 `POST orbs/{id}/desktop/control {action: take}`）。不要求主人先在桌面面板里点接管；开始失败时已代为接管的控制不收回。
-  4. `POST /desktop/demo/start` → `BotComputerDemoStarted{orbId, screen, startedAt}`。
+  3. **代主人接管**：先 `GET /desktop/state` 记下这块屏接管前是否已由主人持有（`control.userHeld`），再 `POST /desktop/control/take`（同 `POST orbs/{id}/desktop/control {action: take}`）。不要求主人先在桌面面板里点接管。
+  4. `POST /desktop/demo/start` → `BotComputerDemoStarted{orbId, screen, startedAt}`。开始失败（orbd 回错、超时、请求取消）时：接管前主人没有持有这块屏的，以独立上下文 `POST /desktop/control/release` 收回本次代为接管的控制（失败只记日志），免得主人一直持有、挡住 Bot；主人原本就持有的不动。错误原样返回。
 - `StopComputerDemo(botID, discard)`：
   1. 不丢弃时先确认文件库可用（否则 `coordinator_unavailable`）；同上解析电脑与屏。
   2. `POST /desktop/demo/stop` 取结果；这块屏在 orbd 上不存在（`screen_not_found`）按 `not_recording` 回。
