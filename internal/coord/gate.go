@@ -348,6 +348,7 @@ func (s *Service) gateReview(ctx context.Context, call GateCall) (GateResult, er
 
 	// 出卡
 	card := s.gateCardOf(call, d, req, gc)
+	card.RoomID = s.roomTurnOf(ctx, call.ThreadID, call.OwnerTurn).roomID
 	row.Card = jsonText(card)
 	return s.gateCard(ctx, call, th, row, res)
 }
@@ -692,6 +693,8 @@ type gateCardData struct {
 	ReviewError string   `json:"reviewError,omitempty"`
 	// Recipients 是批准并执行成功后记进 gate_recipients 的地址。
 	Recipients []string `json:"recipients,omitempty"`
+	// RoomID 是出卡时该对话在跑的房间回合所属的房间（M46）：卡亮出时在那里写只读的卡片帖（排队的卡亮出时同样）。
+	RoomID string `json:"roomId,omitempty"`
 }
 
 // gateCardOf 按结论算卡面。
@@ -837,7 +840,8 @@ func (s *Service) refuseQueued(ctx context.Context, rv db.GateReview, why string
 }
 
 // lightGateCard 把一条排队的记录亮成卡：受每对话确认卡上限约束；写确认卡行、CAS queued → carded，再挂出 select 帧。
-// 调用方持 keeper.queueMu。失败时确认卡行记 failed，记录仍是 queued（由调用方置 refused）。
+// 调用方持 keeper.queueMu。失败时确认卡行记 failed，记录仍是 queued（由调用方置 refused）。卡面带房间（M46）时亮出后
+// 在房间写一条只读的卡片帖。
 func (s *Service) lightGateCard(ctx context.Context, rv db.GateReview) error {
 	n, err := s.st.Q.CountPendingAssistantConfirmations(ctx, rv.ThreadID)
 	if err != nil {
@@ -891,6 +895,11 @@ func (s *Service) lightGateCard(ctx context.Context, rv db.GateReview) error {
 		}
 		return fail(err)
 	}
+	what := card.ActionDescription
+	if what == "" {
+		what = "Run " + rv.Target
+	}
+	s.postRoomCard(ctx, roomTurnRef{roomID: card.RoomID}, rv.BotID, row.ID, actionGateReview, what, card.Reason)
 	return nil
 }
 
@@ -952,7 +961,7 @@ func (s *Service) gateLightNext(ctx context.Context, botID string) {
 		}
 		why := errMessage(err)
 		s.refuseQueued(ctx, head, why)
-		s.deliverGate(ctx, head.ThreadID, gateHeader+" The confirmation card for "+head.Target+" ("+head.ID+") could not be shown: "+
+		s.deliverGate(ctx, head.ThreadID, "", gateHeader+" The confirmation card for "+head.Target+" ("+head.ID+") could not be shown: "+
 			why+" The action was not run. Do not retry it or use another tool or path; tell the owner what you wanted to do.")
 	}
 }
@@ -971,8 +980,12 @@ func (s *Service) restoreGateQueue(ctx context.Context) {
 	}
 }
 
-// deliverGate 把一条守门人自动消息投递回对话。
-func (s *Service) deliverGate(ctx context.Context, threadID, text string) {
+// deliverGate 把一条守门人自动消息投递回对话。confirmationID 是这条消息所结的卡（没有亮过卡时为空）：房间回合里出的卡
+// （M46）先同步房间卡片帖的状态，末尾再附一句房间上下文。
+func (s *Service) deliverGate(ctx context.Context, threadID, confirmationID, text string) {
+	if note := s.roomCardSettled(ctx, confirmationID); note != "" {
+		text += "\n\n" + note
+	}
 	if _, err := s.th.Deliver(context.WithoutCancel(ctx), threadID, threads.AutoMessage{Text: text}, nil); err != nil {
 		slog.Warn("coord: 投递守门人消息失败", "thread", threadID, "err", err)
 		return
@@ -1034,7 +1047,7 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 	if !approve {
 		s.audit(ctx, threads.KindAssistant, rv.ThreadID, true, actionGateReview, rv.ThreadID, sched,
 			gateSummary("denied", rv.Surface, rv.Target, card.ActionDescription), nil)
-		s.deliverGate(ctx, rv.ThreadID, gateHeader+" The owner denied "+rv.Target+" ("+rv.ID+"); it was not run. "+
+		s.deliverGate(ctx, rv.ThreadID, row.ID, gateHeader+" The owner denied "+rv.Target+" ("+rv.ID+"); it was not run. "+
 			"Do not try it again until the owner's next message, and do not use another tool or path to do it.")
 		return
 	}
@@ -1076,7 +1089,7 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 	if detail != "" {
 		text += "\n\n" + truncRunes(detail, gateResultMax)
 	}
-	s.deliverGate(ctx, rv.ThreadID, text)
+	s.deliverGate(ctx, rv.ThreadID, row.ID, text)
 }
 
 // gateRun 调该面登记的执行器；没有登记按失败处理。
@@ -1133,7 +1146,7 @@ func (s *Service) gateExpired(ctx context.Context, row db.AssistantConfirmation)
 	}
 	s.audit(ctx, threads.KindAssistant, rv.ThreadID, false, actionGateReview, rv.ThreadID, derefStr(rv.ScheduleID),
 		gateSummary("expired", rv.Surface, rv.Target, ""), nil)
-	s.deliverGate(ctx, rv.ThreadID, gateHeader+" The confirmation card for "+rv.Target+" ("+rv.ID+") expired after 24 hours "+
+	s.deliverGate(ctx, rv.ThreadID, row.ID, gateHeader+" The confirmation card for "+rv.Target+" ("+rv.ID+") expired after 24 hours "+
 		"without an answer; it was not run. Expiry is not a denial, but do not retry it in this turn.")
 	s.gateLightNext(ctx, rv.BotID)
 }

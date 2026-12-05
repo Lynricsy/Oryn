@@ -85,8 +85,9 @@ func botName(b db.Bot) string {
 	return strings.TrimSpace(*b.Name)
 }
 
-// colleaguesPrompt 是「同事」段：其它未归档 Bot 的名字与头衔（M44）。专职 Bot 的对话总有这一段；主 Bot 的对话只在有专职
-// Bot 时有。本期 Bot 之间不能直接对话（B4），需要时请主人转交。读取失败按没有处理。
+// colleaguesPrompt 是「同事」段：其它未归档 Bot 的名字、头衔与 id（M44；id 给 create_room 用）。专职 Bot 的对话总有这一段；
+// 主 Bot 的对话只在有专职 Bot 时有。M46 起 Bot 之间可以在共同的房间里交流，房间之外仍不能直接联系；要协作可以用
+// create_room 提议建房间（主人确认）。读取失败按没有处理。
 func (s *Service) colleaguesPrompt(ctx context.Context, self db.Bot) string {
 	list, err := s.bots.List(ctx, false)
 	if err != nil {
@@ -112,6 +113,7 @@ func (s *Service) colleaguesPrompt(ctx context.Context, self db.Bot) string {
 		if bots.IsPrimary(b) {
 			line += " (the owner's main assistant)"
 		}
+		line += " [id " + b.ID + "]"
 		lines = append(lines, line)
 	}
 	if bots.IsPrimary(self) {
@@ -120,14 +122,18 @@ func (s *Service) colleaguesPrompt(ctx context.Context, self db.Bot) string {
 		}
 		return "## Your colleagues\n\nThe owner also works with these specialist bots, each with its own conversations, notes, skills and memory:\n" +
 			strings.Join(lines, "\n") +
-			"\n\nYou cannot contact them directly. When something is clearly one of their jobs, tell the owner and suggest handing it over."
+			"\n\n" + colleaguesContact + " When something is clearly one of their jobs, tell the owner and suggest handing it over."
 	}
 	out := "## Your colleagues\n\nYou are one of the owner's specialist bots. You have your own conversations, notes, skills and memory."
 	if len(lines) > 0 {
 		out += " The owner also works with:\n" + strings.Join(lines, "\n")
 	}
-	return out + "\n\nYou cannot contact other bots directly. When something belongs to another bot, tell the owner and ask them to hand it over."
+	return out + "\n\n" + colleaguesContact + " When something belongs to another bot, tell the owner and ask them to hand it over."
 }
+
+// colleaguesContact 是同事段里 Bot 之间怎么联系的说明（M46）。
+const colleaguesContact = "You can talk with other bots in the group chat rooms you share with them. Outside a room you cannot contact them directly; " +
+	"when working together would help, you can propose a room with create_room (the owner approves it first)."
 
 // clearBotEffort 清掉各 Bot 自己设的思考档位（D5：主人在设置里改了档位）。
 func (s *Service) clearBotEffort(ctx context.Context) {

@@ -263,16 +263,18 @@ type readRoomArgs struct {
 }
 
 type roomItem struct {
-	Seq     int64  `json:"seq"`
-	Author  string `json:"author"`
-	BotID   string `json:"botId,omitempty"`
-	Kind    string `json:"kind"`
-	Text    string `json:"text"`
-	ReplyTo *int64 `json:"replyTo,omitempty"`
-	At      int64  `json:"at"`
+	Seq     int64            `json:"seq"`
+	Author  string           `json:"author"`
+	BotID   string           `json:"botId,omitempty"`
+	Kind    string           `json:"kind"`
+	Text    string           `json:"text"`
+	ReplyTo *int64           `json:"replyTo,omitempty"`
+	Card    *apigen.RoomCard `json:"card,omitempty"`
+	At      int64            `json:"at"`
 }
 
-// toolReadRoom 读房间历史（成员可读；不推进任何游标）。
+// toolReadRoom 读房间历史（成员可读；不推进任何游标）。结果整体是 JSON（正文里的换行与尖括号都被转义），再由 roomTool
+// 加不可信包裹：帖子正文伪造不了行首或包裹的结束标记。
 func (s *Service) toolReadRoom(ctx context.Context, c toolCtx, b db.Bot) (any, error) {
 	var a readRoomArgs
 	if err := decodeArgs(c.Args, &a); err != nil {
@@ -299,7 +301,11 @@ func (s *Service) toolReadRoom(ctx context.Context, c toolCtx, b db.Bot) (any, e
 		if r.AuthorKind == rooms.AuthorBot && derefStr(r.BotID) == b.ID {
 			author += " (you)"
 		}
-		items = append(items, roomItem{Seq: r.Seq, Author: author, BotID: derefStr(r.BotID), Kind: r.Kind, Text: r.Text, ReplyTo: r.ReplyToSeq, At: r.CreatedAt})
+		it := roomItem{Seq: r.Seq, Author: author, BotID: derefStr(r.BotID), Kind: r.Kind, Text: r.Text, ReplyTo: r.ReplyToSeq, At: r.CreatedAt}
+		if c, ok := parseRoomCard(r); ok {
+			it.Card = &c
+		}
+		items = append(items, it)
 	}
 	members := make([]map[string]any, 0, len(room.Members))
 	for _, m := range room.Members {

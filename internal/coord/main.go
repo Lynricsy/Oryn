@@ -122,9 +122,10 @@ func (s *Service) toolUpdateNotes(ctx context.Context, c toolCtx) (any, error) {
 // mainBrief 生成「主线近况」：备忘全文与活动分支上最近的对话（主人的消息、助手发给主人的消息）。回退舍弃的旧分支
 // 不算：先只读主会话条目的链路求活动分支，再按 seq 取最近 mainBriefScan 条消息的正文。助手一侧按发言口径
 // （M41，transcript.Speech）：切换之后每条 tell_owner 与兜底消息各算一条，草稿不取；之前的回合取说出口的最后一条
-// 助手消息，沉默（stay_silent）的回合不取。
+// 助手消息，沉默（stay_silent）的回合不取。M46：该 Bot 在活跃房间里时另有「房间」节（roomsBrief）。
 func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error) {
-	notes, err := s.bots.Notes(ctx, s.threadBotID(ctx, threadID))
+	botID := s.threadBotID(ctx, threadID)
+	notes, err := s.bots.Notes(ctx, botID)
 	if err != nil {
 		return "", err
 	}
@@ -223,6 +224,9 @@ func (s *Service) mainBrief(ctx context.Context, threadID string) (string, error
 		b.WriteString("（还没有）")
 	} else {
 		b.WriteString(strings.Join(lines, "\n\n"))
+	}
+	if rb := s.roomsBrief(ctx, botID); rb != "" {
+		b.WriteString("\n\n" + rb)
 	}
 	return b.String(), nil
 }

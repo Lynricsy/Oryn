@@ -224,6 +224,10 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		if colleagues := s.colleaguesPrompt(ctx, bot); colleagues != "" {
 			prof.SystemPrompt += "\n\n" + colleagues
 		}
+		// M46：房间小节（只在它至少在一个活跃房间里时），同事段之后、persona 之前
+		if roomsSec := s.roomsPrompt(ctx, bot); roomsSec != "" {
+			prof.SystemPrompt += "\n\n" + roomsSec
+		}
 		if persona != "" {
 			prof.SystemPrompt += "\n\n" + botPersonaHeader + persona
 		}

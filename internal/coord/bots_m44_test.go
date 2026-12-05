@@ -198,6 +198,8 @@ func TestProfilePerBot(t *testing.T) {
 	assert.Contains(t, prof.SystemPrompt, "You handle Ops.")
 	assert.Contains(t, prof.SystemPrompt, "## Your colleagues")
 	assert.Contains(t, prof.SystemPrompt, "ask them to hand it over")
+	assert.Contains(t, prof.SystemPrompt, "You can talk with other bots in the group chat rooms you share with them", "M46：房间里可以交流")
+	assert.NotContains(t, prof.SystemPrompt, "You cannot contact other bots directly")
 
 	conv, err := e.c.CreateConversation(e.ctx, threads.CoordinatorParams{BotID: b.ID})
 	require.NoError(t, err)

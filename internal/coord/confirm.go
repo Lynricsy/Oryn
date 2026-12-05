@@ -76,6 +76,7 @@ type confirmParams struct {
 
 // requestConfirm 在对话 c 里挂一张确认卡并返回工具结果 {status: "awaiting_owner", confirmationId}。
 // 该对话待答的确认卡已有 maxPendingConfirms 张时回 rate_limited。审计在主人作答、动作真正执行后才写。
+// M46：发生在房间回合里时，房间另写一条只读的卡片帖（卡仍只在这个 1:1 对话里）。
 func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (any, error) {
 	if _, ok := s.confirmers[r.Action]; !ok {
 		return nil, fmt.Errorf("coord: no confirmation executor for %q", r.Action)
@@ -117,6 +118,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 		}
 		return nil, err
 	}
+	s.postRoomCard(ctx, s.roomTurnOf(ctx, c.ThreadID, c.OwnerTurn), s.threadBotID(ctx, c.ThreadID), row.ID, row.Action, r.Title, "")
 	return map[string]any{
 		"status": "awaiting_owner", "confirmationId": row.ID,
 		"note": "Waiting for the owner's confirmation. The result will arrive as an automatic message in this conversation; do not call the tool again.",
@@ -224,11 +226,14 @@ func (s *Service) execConfirmed(ctx context.Context, row db.AssistantConfirmatio
 }
 
 // deliverConfirm 把确认结果投递回发起的对话：首行 `[Oryn confirmation · automatic] <action> <target>: <outcome>`，
-// detail 非空时另起一段。
+// detail 非空时另起一段。房间回合里出的卡（M46）先同步房间卡片帖的状态，末尾再附一句房间上下文。
 func (s *Service) deliverConfirm(ctx context.Context, row db.AssistantConfirmation, outcome, detail string) {
 	text := "[Oryn confirmation · automatic] " + row.Action + " " + row.Target + ": " + outcome
 	if detail != "" {
 		text += "\n\n" + truncRunes(detail, 4000)
+	}
+	if note := s.roomCardSettled(ctx, row.ID); note != "" {
+		text += "\n\n" + note
 	}
 	if _, err := s.th.Deliver(context.WithoutCancel(ctx), row.ThreadID, threads.AutoMessage{Text: text}, nil); err != nil {
 		slog.Warn("coord: 投递确认结果失败", "confirmation", row.ID, "thread", row.ThreadID, "err", err)
