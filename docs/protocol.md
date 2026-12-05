@@ -5607,3 +5607,310 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |---|---|---|
 |`not_found`|404|新用途：`getAssistantAttention` 的 `botId`、`getBotReach` 的 Bot 不存在|
 |`not_implemented`|501|新用途：两个新端点在协调服务未装配时|
+
+## M49：事项、主动与记忆、上手
+
+计划 `docs/plan-m49.md`（来源：`research/research-OrcaBots.md` 第 6 节 C3、C4、C5）。M48 让主人看得见 Bot 在等什么、派出的活在哪；这一章补三样：**事项**（跨线程的承诺与交付物，C3）、**巡视与建议**与**记忆可审可撤**（C4）、**新 Bot 首轮与模板库**（C5）。事项只存 Bot 声明的 5 种状态，「等你」、PR、线程状态都在读取时现算，卡片仍是「等你的」唯一事实源；巡视按规则生成、不调模型；记忆的每次整理与遗忘留清单，可撤的能撤，旧文本副本在任何遗忘之后清空。
+
+### 存储
+
+**`0111_work_items.sql`**：
+
+- `work_item_counter(id = 1, last)`：唯一一行，`NextWorkItemNumber` 在写入事务里 `last = last + 1 RETURNING last` 发号（不用 `MAX+1`），编号全库唯一、永不复用；事项不物理删除。
+- `work_items`：`id`（`wit_<ULID>`）、`number`（UNIQUE）、`bot_id`（主 Bot 显式存 `bot_primary`）、`title`、`description`、`done_means`、`status ∈ {planned, working, waiting, done, canceled}`、`wait_note`（只在 waiting）、`close_note`（done / canceled 的说明，即取消与强制关闭的 reason）、`version`（乐观并发，每次写入加一）、`last_event_id`、`others_last_event_id`（最后一个不是主人写的事件，Web 比「未读」用）、`created_by ∈ {bot, owner}`、`origin_thread_id`（建它的对话，无外键）、`created_at` / `updated_at` / `last_activity_at` / `closed_at`。索引 `work_items_bot (bot_id, status, last_activity_at DESC)`。事项不绑项目，归属由链接决定。
+- `work_item_links(item_id, kind, ref, added_event)`，主键 `(item_id, kind, ref)`，`kind ∈ {thread, pr, url, file, todo, schedule, card}`，索引 `(kind, ref)`。
+- `work_item_events`：`kind ∈ {made, edited, status, commented, linked, unlinked}`、`actor_kind ∈ {bot, owner, oryn}`、`actor_bot_id`、`actor_thread_id`、`data`（JSON）、`mail ∈ {owed, sent}`、`action`、`attempts`、`next_at`。一次写入的各条事件共用 `action`（该次写入的首事件 id）。部分索引 `work_item_events_owed (action) WHERE mail = 'owed'`。
+- Down 按反序删四张表。
+
+**`0112_patrol.sql`**：
+
+- `bots.patrol INTEGER CHECK (patrol IN (0,1))`，NULL = 按默认（专职 Bot 开、主 Bot 关）。
+- `bot_patrol_state(bot_id, last_run_at)`：只有上次跑完的时刻（计划里的 `seen_at` 没有建）。
+- `bot_suggestions`：`id`（`bsg_<ULID>`）、`bot_id`（`ON DELETE CASCADE`）、`key`、`kind`（无 CHECK，取值见下）、`title`（≤80）、`why`（≤400）、`ask`（≤2000）、`link`、`ref_thread_id`、`ref_project_id`、`status ∈ {open, accepted, dismissed, expired}`、`created_at`、`resolved_at`。长度由服务端按字符截断（末尾「…」），库里不约束。唯一索引 `(bot_id, key) WHERE status = 'open'`；另有 `(bot_id, created_at DESC)` 与 `(status, resolved_at) WHERE status <> 'open'`。
+- 重建 `assistant_inbox`，`kind` 加 `suggestion`：照 0054 搬进无约束暂存表再重建，列顺序不变。Down 先删 `suggestion` 行再重建回旧 CHECK，然后删索引、两张表与 `bots.patrol`。
+
+**`0113_memory_history.sql`**：
+
+- `owner_memory_changes`：`id`（`omc_<ULID>`）、`at`、`run_id`、`kind ∈ {topic_created, topic_archived, topic_restored, topic_kept, topic_refreshed, fact_invalidated, fact_restored, source_forgotten}`、`actor ∈ {daily, owner, bot, undo}`、`topic_id`、`fact_id`、`thread_id`（Bot 做的改动是它的对话；`source_forgotten` 是被遗忘的来源）、`subject`、`before` / `after`（JSON）、`undoable`、`undone_at`。列名是 `actor`（`BY` 是 SQL 关键字），API 的 JSON 名仍是 `by`。**不存事实正文**：`subject` 只存显示名（主题名、来源对话标题），`before` / `after` 只存状态（见下表），正文副本会让「遗忘」失效。保留 90 天、最多 1000 行，每次写入后修剪。
+- `owner_memory_topic_versions`：`id`（`omv_<ULID>`）、`model_id`（`ON DELETE CASCADE`）、`content`（遗忘后置 NULL）、`content_hash`、`captured_at`、`source ∈ {pre_refresh, observed}`、`purged_at`。`owner_memory_topics` 加 `pinned_version_id`。
+- `bot_notes_versions`：`id`（自增整数）、`bot_id`（`ON DELETE CASCADE`）、`text`、`notes_updated_at`（这份文本当初写入的时刻）、`saved_at`（被覆盖的时刻）、`actor ∈ {owner, bot, import, restore}`、`thread_id`。
+
+**`0114_bot_first_run.sql`**：`bots.first_run INTEGER NOT NULL DEFAULT 0`，不回填，已有的 Bot 全部视为已上手。
+
+### 事项（`internal/workitems`、`internal/coord/items.go`、`workitem_view.go`）
+
+**字段与校验**（按字符计，先去首尾空白）：
+
+|字段|上限|说明|
+|---|---|---|
+|`title`|200|必填，单行|
+|`description`|20000||
+|`doneMeans`|2000|怎样算完成，关闭前对照|
+|`note`（等待说明）|200|单行，只用于 waiting|
+|`reason`|2000|取消与强制关闭的说明|
+|评论|8000||
+|链接 `ref`|1000|单行；每个事项至多 200 个链接|
+
+链接 `ref` 的形状：`pr` 为 `owner/repo#n`；`url` 为 `http(s)://…`；`todo` 为 `ptd_…`；`schedule` 为 `sch_…`；`card` 为确认卡 `cfm_…`；`thread` 加入时必须存在；`file` 不限。移除链接只校验 kind。
+
+**状态**：新建只能是 `planned` 或 `working`（缺省 `working`）。状态之间没有转换矩阵，任何状态可改到任何状态；重开（从 done / canceled 改回）清空 `closed_at` 与 `close_note`。规则：waiting 必须带 `note`，已在 waiting 时可只传 `note` 改说明，`note` 用在别的状态报错；`canceled` 必须带 `reason`；`force` 只能用于关闭（done / canceled）且必须带 `reason`；不改状态时不能给 `reason` 或 `force`；什么都没给报 `invalid_request`；没有实际变化时不写事件、不通知，原样返回。只有所属 Bot 与主人能写（还有 Oryn 自己，如挂线程）；工具先按对话所属 Bot 解析编号，别家的事项报 `not_found`（`item #N is not one of yours`），服务层另以 `forbidden` 兜底。
+
+**写入顺序**（`UpdateTx`，一个事务）：读当前行 → 权限 → `expectedVersion` 比对 → 字段 → 状态 → 链接 → 复核关闭守卫看过的链接集合 → 写事件（`edited` → `status` → `unlinked` → `linked` → `commented`）→ CAS 写回（`WHERE id AND version`，`last_activity_at = now`）。CAS 写回 0 行或版本不符都是 `item_changed`。写入成功且有事件才回调 `Changed(botId)`。
+
+**读取时现算**（`WorkItem` 在存储字段之外带 `links[]`、`openWork[]`、`needsYou`、`waitingOn[]`）：
+
+|链接 kind|`state`|
+|---|---|
+|`thread`|行不存在 → `missing`；已交付（`shipped_at`）→ `delivered`；已归档 → `stopped`；`working` / `provisioning` → `working`；`awaiting_input` → `needs_you`；`error` → `failed`；其余 → `completed`。带线程标题|
+|`pr`|缓存（`github_pulls`）里没有 → **`unread`**（不当成没有 PR）；有则 `open` / `draft` / `merged` / `closed`，另带 `title`、`url`、`checks`（`pending` / `success` / `failure`）、`checkedAt`（缓存的更新时刻，不是实时）。仓库名不分大小写|
+|`url` / `file` / `todo`|恒为 `none`，不查对象|
+|`schedule`|不存在 → `missing`；启用 → `enabled`；否则 `paused`。带定时名|
+|`card`|确认卡的 `pending` / `approved` / `rejected` / `expired` / `failed`，查不到 → `missing`|
+
+- **派生 PR**：每个线程链接后紧跟它经 `thread_pulls ⋈ github_pulls`（`unlinked = 0`）查出的 PR，带 `derived: true`、`viaThreadId`、`addedEvent: 0`；事项自己链接过的同一 PR 不重复。
+- `waitingOn[{kind: card | thread, id}]`：`pending` 的卡与 `needs_you` 的线程；`needsYou = waitingOn` 非空。派生 PR 不参与。
+- `openWork[]`：state 为 `open` / `draft` / `unread` 的 PR（含派生的），`working` / `needs_you` 的线程，`enabled` 的定时。
+- 「没动静」不是事项字段：Web 用 `lastActivityAt` 自算，巡视另算 `item_stale`。
+
+**关闭守卫**（`updateItem`，Bot 的 `item_update`、主人的 PATCH 与确认卡执行共用）：把未关闭的事项改成 `done` **或 `canceled`** 且没带 `force` 时，`openWork` 非空即拒绝，`item_has_open_work`，消息列出每项 `kind ref (state)`，并提示「unread 是 Oryn 没读到的 PR，自己去查」。已关闭的事项在两种关闭态之间改不再检查；`force` 完全不查。守卫把看过的链接集合交给写入事务复核，期间新加了链接就报 `item_changed`（`item #N got a new link … while it was being checked`）。REST 的 409 错误体只有 `code` 与 `message`，不带结构化的 `openWork`，客户端用事项的现算字段。
+
+### Bot 工具（按需组 `items`）
+
+三个工具放进按需组 `items`（`load_tools{groups: ["items"]}`），所有助手对话（`kind = assistant`，含主线与手动对话）都可用，作用于对话所属的 Bot；Space 协调者与工作线程没有，orb 内也没有对应的 ctl 方法。受限的一段只放行 `item_list`。
+
+|工具|参数|结果|
+|---|---|---|
+|`item_list`|`status`：`open`（缺省）/ `closed` / `all`；`number`；`limit`（缺省 20，至多 50）|列表项 `{number, title, status, waitNote?, doneMeans?（截 200）, version, lastActivityAt, links（数量）, openWork?, needsOwner?}`，还有更多时 `more: true`；带 `number` 时 `{item（完整视图）, recentEvents（最近 20 条）, url}`。**整个结果包在 `<untrusted-thread-content>` 数据块里**：标题与评论可能来自主人或外部|
+|`item_add`|`title`（必填）、`doneMeans`、`description`、`status`（`working` / `planned`）、`links[{kind, ref}]`|`{number, id, version, status, url: "/items/N", markdown: "[#N 标题](/items/N)"}`|
+|`item_update`|`number`（必填）、`expectedVersion`（可选）、`title`、`doneMeans`、`description`、`status`、`note`、`reason`、`force`、`comment`、`addLinks`、`removeLinks`|`{number, version, status, waitNote?, tip?}`|
+
+- **`create_thread.item`**（整数，只在助手对话）：派出的线程在建线程的同一事务里挂到这个事项（`thread` 链接，事件以 Bot 名义写），结果带 `item`。事项须属于该 Bot，已关闭的报 `invalid_request`（先 `item_update status working` 重开）。
+- **线程回报的 `linkedItems`**：回报 JSON 包裹多一个字段 `linkedItems: [N, …]`（线程挂着的事项编号），每次回报（含 needs_input 与终态）都带；不另写一行文字，因为 Web 的回报解析要求首行之后就是包裹。
+- **自动回合出卡**（`!OwnerTurn`）：三种写入先出确认卡，动作 `update_item`，标题 `Let the bot <why>: #N "<标题>"?`，工具返回 `{status: "awaiting_owner", confirmationId}`，批准后以 Bot 名义执行（`force` 不再过守卫）：
+  1. `force` 关闭（close an item with open work）；
+  2. 把主人建的事项改成 `canceled`；
+  3. 重开主人取消的事项（最后一个状态事件的 `actor_kind = owner`）。
+
+  其余写入（含评论）在自动回合里直接生效；主人回合不出卡。
+- **限速与审计**：`item_add` 与 `item_update` 每个对话每 10 分钟共 60 次（`rate_limited`），`item_list` 不限。审计动作 `add_item`、`update_item`（摘要形如 `#N [old→new] [force] [comment] [fields] [links] [· reason]`）。意图日志：`item_add`、`item_update` 为 `verify`，`item_list` 为 `read`。
+- **AskAdvice 的 Tip**：`item_update` 的 `comment` 与 `note`、`tell_owner` 的 `text`，**文本真在问主人时**（去掉代码后选项写在正文里，或最后一个可见字符是 `?` / `？` / `؟`）才按 AskAdvice 检查，命中则在结果里附 `tip`（`tell_owner` 在 `details.tip`）。写入与发送都已生效，Tip 只是提示。
+- **提示词**：`mainGuide` 加 5 条事项纪律（一件交付物一个事项、带 `doneMeans`；承诺必须建事项，派线程用 `create_thread` 的 `item`；工作状态写进事项不写备忘；waiting 写明在等什么并确保有东西会叫醒自己；关闭前对照 `doneMeans`，链接写 `[#12 标题](/items/12)`，主人改动以 `[Oryn item · automatic]` 到达）与 1 条提问纪律（要主人选择时用 `ask` 带选项并标推荐，一问一行、140 字符以内、以问号结尾、不带哈希与 id）。`mainBrief` 加「在做的事项」：该 Bot 的未关闭事项，working / waiting 在前、planned 在后，各按最近动静，至多 8 条（标题截 80，完成标准截 100，waiting 附说明），超出写「还有 N 个没列出」，末尾提醒标题是数据。orb 内 `oryn-orb.ts` 的待办说明写明待办不是承诺。
+
+### 主人改动的通知（`coord/item_mail.go`）
+
+- 只有主人的写入（`actor_kind = owner`，含主人新建）记 `mail = 'owed'`；Bot 自己的写入不通知。同一次写入（同一个 `action`）合成一封。
+- 首行 `[Oryn item · automatic] The owner changed item #N (itm_<action>).`（新建时 `created`），其后是一个 ```` ```json ```` 代码块：`item{number, title, status, version, url, doneMeans?, waitNote?}` 与 `changes[]`（各事件的 `data` 加 `kind`），再接一句固定说明（评论是主人的原话，照做，用 `item_update` 的评论回复）。正文用 JSON 是为了转义换行与尖括号，评论伪造不出首行。
+- 投递：主人写入后立即试投一次，另由 `Run` 启动时与每分钟的收件计时器重扫（与 `retryReports` 并列）。标签 `itm_<action>`，投递前标为自动回合（不计分段回合数、不做承诺核查）。Bot 已归档或不存在时丢弃。
+- **受限的一段**：不投、保持 `owed`，等下一分钟再查（顺延），不进 `inr_` 队列。
+- 失败重投：退避同 M40 回报（10 秒起翻倍，最长 5 分钟），第 8 次失败后放弃并记为已投。
+
+### 事项 REST 与 WS
+
+全部在 tag `spaces`，对 Bot 一律 deny（见 apipolicy）。
+
+|路径|operationId|说明|
+|---|---|---|
+|`GET /api/v1/work-items?botId=&status=&limit=&cursor=`|`listWorkItems`|`status`：`open`（缺省）/ `closed` / `all`；`limit` 1–100（缺省 50）；按编号倒序，`cursor` 取上页的 `nextCursor`（只取编号更小的）。→ `WorkItemList{items[], nextCursor?}`|
+|`POST /api/v1/work-items`|`createWorkItem`|主人新建：`WorkItemCreate{botId, title, description?, doneMeans?, status?（planned / working）, links[≤50]?}` → 201 `WorkItem`（`createdBy = owner`）。Bot 不存在或已归档 → 404|
+|`GET /api/v1/work-items/{ref}`|`getWorkItem`|`ref` 是 `wit_` id 或编号（可带 `#`）|
+|`PATCH /api/v1/work-items/{ref}`|`updateWorkItem`|`WorkItemPatch{expectedVersion（必填）, title?, description?, doneMeans?, status?, note?, reason?, force?, addLinks[≤50]?, removeLinks[≤50]?}`；过关闭守卫|
+|`GET /api/v1/work-items/{ref}/events?after=&limit=`|`listWorkItemEvents`|从旧到新，`limit` 1–200（缺省 100）|
+|`POST /api/v1/work-items/{ref}/comments`|`commentWorkItem`|`{text}`（1–8000）→ 201 `WorkItem`|
+
+- `WorkItem`：`id, number, botId, title, description, doneMeans, status, waitNote?, closeNote?, version, lastEventId, othersLastEventId, createdBy, originThreadId?, createdAt, updatedAt, lastActivityAt, closedAt?, links[], openWork[], needsYou, waitingOn[]`。`WorkItemEvent`：`id, itemId, kind, actorKind, actorBotId?, actorThreadId?, data, action, createdAt`。
+- **WS `work_items.changed{botId}`**（`WsServerWorkItemsChanged`），发给全部私有连接：新建、有事件的更新与评论、`create_thread` 挂线程（提交后通知）、确认卡执行之后。空操作不发。不新增 `attention.changed` 的触发源。
+
+### AskAdvice 与推荐项（`internal/uiprompt`）
+
+`AskAdvice` 移植 Orca 的 5 个码，按优先级只给最高的那个 Tip，外壳 `Posted. Tip: <…> Only rewrite it if the tip is right.`：
+
+|码|条件|
+|---|---|
+|`prose_choices`|选项写在正文里：`reply "…"`、`pick:` / `choose:` / `options:`、`(a)` / `(1)`、行首 `A) `、`Option A`、`A/B`、`(recommended)`、中文「（推荐）」「选项 A」「回复 1」等|
+|`no_question`|去掉代码、链接与 URL 后没有问号|
+|`long_question`|无结构提问的第一段超过 300 字符；结构化提问的问题超过 140 字符|
+|`long_context`|结构化提问的说明超过 300 字符或 5 行|
+|`jargon`|带哈希（≥12 位十六进制）、内部 id、UUID，或两处以上连写长词（路径不算）|
+
+本期只有 `MessageAdvice`（自由文本）有调用方：先判定文本真在问，再去掉 `no_question` 与 `long_context`。结构化 `ask` 的分支已实现，宿主 ask 卡 `ask_owner` 未做。
+
+**推荐项**：Core `ask` 帧的 `questions[].recommended` 在 `uiprompt` 单题单选路径（`ask` / `askDialog`，一题且不多选）里生效：推荐项的按钮文字加「（推荐）」，作答仍回原标签；按原标签或带标记的文字作答都认；越界的 `recommended` 忽略。
+
+### 巡视与建议（`internal/patrol`）
+
+按规则生成，不调模型、不占后台研究员，也不受「后台研究」总开关管。`Run` 启动时与之后每分钟 `Tick` 一次：先全局清扫（过期、删旧行），再对每个 Bot 判断——巡视关着、Bot 已归档或没有范围的，它的 open 建议立即过期；距上次跑完不足 30 分钟的跳过；其余跑一轮并写 `last_run_at`。时钟用与定时、协调层、事项同一个 `scheduleNow`。
+
+- **默认开关**：专职 Bot 开，主 Bot 关（它已有 M26 的内部关联与 MCP 检查）。`bots.patrol` 非 NULL 时按它。
+- **范围**：它派出的未归档、未隐藏的工作线程（`origin_bot_id`）、归它的定时（同 M48「接下来」的归属谓词）、未关闭的事项。三者都为 0 = 没有范围，巡视不跑。
+
+|`kind`|条件|去重键|
+|---|---|---|
+|`ci_failed`|派出线程关联的 open PR（`thread_pulls.unlinked = 0`）`checks = failure`|`pr:<repo_id>#<n>:ci:<sha>`（`checks_sha`，空则 `head_sha`）|
+|`pr_ready`|同上，`checks = success`、非草稿、超过 24 小时没更新|`pr:<repo_id>#<n>:ready:<head_sha>`|
+|`thread_error`|派出线程 `state = error`|`thread:<id>:error:<state_changed_at>`|
+|`thread_stuck`|派出线程 `working`，状态变化与最后消息都在 24 小时前|`thread:<id>:stuck:<state_changed_at>`|
+|`schedule_failed`|定时最近一次已结束的运行失败，且在 7 天内开始|`schedule:<sid>:run:<run_id>`|
+|`item_stale`|working / waiting 的事项 3 天没动静，且没有在跑或在等你的链接线程|`item:<id>:stale:<last_activity_at>`|
+
+- 同键只留一条，按 `ci_failed` → `thread_error` → `schedule_failed` → `thread_stuck` → `item_stale` → `pr_ready` 排序，补到每个 Bot 至多 5 条 open。已 open 的同键与下表拦下的同键跳过。
+- **状态与保留**：
+
+|状态|怎么来|同键不再提|行保留|
+|---|---|---|---|
+|`open`|新建|—|—|
+|`accepted`|主人点「开始」|14 天|14 天|
+|`dismissed`|主人点「不要了」|30 天|30 天|
+|`expired`|open 满 3 天；或条件不再成立、巡视关掉、无范围、Bot 归档|只有满 3 天才过期的挡 14 天；条件消失等原因过期的不挡，条件回来可以再提|14 天|
+
+- **可信分工**：`title` 与 `ask` 只由代码模板拼出，内容限于编号、`owner/repo#n`（仓库名过白名单正则，否则写 `PR #n`）、短 sha、id 与固定文案，不含任何外部文本。`why` 才含外部文本（PR 标题与作者、线程标题、事项标题、定时名、运行错误），先折叠空白、过 `redact` 再截断，只显示在卡上，不进任何提示词。`link`：PR 用 `https://` 开头的 `html_url`，事项用 `/items/<n>`。
+- **开始**：一个事务里把建议改成 `accepted` 并写 `assistant_inbox(kind = suggestion, source_id = 建议 id, source_name = title, body = ask, outcome = started)`，`bot_id` 主 Bot 为 NULL；随即唤醒该 Bot 的收件投递。`flushBotInbox` 里每条建议单独成组，渲染为首行 `[Oryn suggestion · started by owner] <title>`，下接 `ask` 全文，作为自动消息投进主线。它**不算主人原话**：首行以 `[Oryn ` 开头，`remember` 的 `ownerQuote` 与 `oryn follow add --quote` 都只认非自动的主人消息；`mainGuide` 另写明这是主人按了「开始」、请求由模板写成。
+- 「开始」「不要了」只能从 open 转一次（且未满 3 天），重复调用 → 409 `suggestion_resolved`。
+- **attention**：`upcoming` 末尾加 `kind: suggestion` 一组（open、未满 3 天、Bot 未归档，按创建先后），字段 `botId, id, name（= title）, title, why, ask, link?, threadId?, projectId?, createdAt, expiresAt（创建 + 3 天）, kindDetail（上表的 kind）`。open 建议有增减、开始、不要了、关巡视时发 `attention.changed`。
+
+**REST**（tag `spaces`，对 Bot deny）：
+
+|路径|operationId|说明|
+|---|---|---|
+|`GET /api/v1/bots/{id}/patrol`|`getBotPatrol`|`BotPatrol{on, default, custom?, lastRunAt?, nextAt?, scope{threads, schedules, items}, recent[]}`。`custom` = 主人设过；`nextAt` 只在开着、有范围、未归档时给（从没跑过 = 现在）；`recent` 是最近 20 条任意状态的建议，新的在前|
+|`PUT /api/v1/bots/{id}/patrol`|`putBotPatrol`|`{on: true \| false \| null}`，`null` 回到默认；关掉时它的 open 建议过期。Bot 已归档 → 409 `bot_archived`|
+|`POST /api/v1/bots/{id}/patrol/run`|`runBotPatrol`|「现在看一眼」：不看 30 分钟间隔，立即跑一轮并返回最新视图。关着 → 409 `patrol_off`；无范围时照常返回|
+|`POST /api/v1/bots/{id}/suggestions/{sid}/start`|`startBotSuggestion`|→ `BotSuggestion`；见上|
+|`POST /api/v1/bots/{id}/suggestions/{sid}/dismiss`|`dismissBotSuggestion`|→ `BotSuggestion`；同键 30 天不再提|
+
+`BotSuggestion{id, botId, kind, title, why, ask, link?, threadId?, projectId?, status, createdAt, resolvedAt?, expiresAt?（只在 open）}`。建议不存在或不属于该 Bot → 404；巡视服务未装配 → 501。
+
+### 主人记忆可审可撤（`internal/ownermem`）
+
+**整理清单**：每日整理（`Curate`，生成 `run_id = omr_…`，同次的 `RefreshDue` 共用）、主人或 Bot 的失效 / 遗忘、撤销都写 `owner_memory_changes`。`actor`：后台整理为 `daily`；REST 主体是助手对话时为 `bot`（带 `thread_id`）；撤销为 `undo`；其余为 `owner`。不在整理里的改动 `run_id` 为空。
+
+|`kind`|`before` / `after`|可撤|撤销做什么|
+|---|---|---|---|
+|`topic_created`|— / `{status, scope}`|是|归档|
+|`topic_archived`|`{status}` / `{status}`|是|恢复（活跃主题已有 12 个 → 409 `topic_limit`）|
+|`topic_restored`（整理时延续已归档主题）|同上|是|归档|
+|`topic_kept`|—|否|保留没有可撤的|
+|`topic_refreshed`|`{versionId}`（刷新前存的那一版）/ —|否|刷新不回滚；可改为固定那一版|
+|`fact_invalidated` / `fact_restored`|`{state}` / `{state, reason?}`|是|恢复 / 再失效|
+|`source_forgotten`|— / `{deleted, pending}`；排除另带 `exclusion`、`targetId`|否|原文已删，回不来|
+
+- 撤销以一条**普通记录**表示：另写一条 `actor = undo` 的改动（kind 为撤销后的动作，强制不可撤），原记录记 `undone_at`（条件更新，并发时第二次 → 409 `already_undone`）。不可撤 → 409 `not_undoable`；主题已不存在 → 404；撤销会归档「主人画像」固定主题时 → 400 `invalid_request`；主题已在目标状态时什么都不做。
+
+**主题版本与固定**：
+
+- 存版：刷新前读一次 Hindsight 当前文本存 `pre_refresh`（与最新一版同哈希则沿用）；`GET topics` 与注入「关于主人」读到新哈希时补存 `observed`。先脱敏再比哈希；空内容与等待刷新的 stale 主题不存。每主题留 8 版、60 天，最新一版与被固定的一版不删。
+- **固定** = 注入时用这一版的正文，不回滚 Hindsight 里的内容；之后有新版固定仍然生效，`OwnerMemoryTopic.newerThanPin` 为真。固定与取消都清掉注入快照，下一段用新内容。
+- **底线：遗忘后清洗**。`purgeVersions` 清空全部版本的正文（`content = NULL`、记 `purged_at`，元数据保留），取消所有固定，删注入快照，并推进清洗代数（读 Hindsight 期间发生过清洗的补存整批丢弃）。调用点在每个遗忘动作之后，不论成败：事实失效或恢复（含撤销）、改写或删除已生效的明确记忆、重写来源时删掉已不存在的段、`forgetLocked`（覆盖按来源遗忘、排除、孤儿与排除项扫描）。已清空的版本不能固定（409 `version_purged`）。备忘版本不受影响：备忘本就是主人和 Bot 都看得到的明文。
+
+**REST**（tag `owner-memory`）：
+
+|路径|operationId|说明|
+|---|---|---|
+|`GET /api/v1/owner-memory/changes?before=&limit=`|`listOwnerMemoryChanges`|新的在前，`before` 是上一页最后一条的 id，`limit` 缺省 50、至多 200 → `{items[], hasMore}`。项为 `OwnerMemoryChange{id, at, runId?, kind, by, topicId?, factId?, threadId?, subject?, before?, after?, undoable, undoneAt?}`|
+|`POST /api/v1/owner-memory/changes/{changeId}/undo`|`undoOwnerMemoryChange`|204；错误见上；事实类可能 502 `memory_upstream`|
+|`GET /api/v1/owner-memory/topics/{topicId}/versions`|`listOwnerMemoryTopicVersions`|新的在前，项 `{id, topicId, content?, capturedAt, source, purgedAt?, pinned}`，另带 `pinnedVersionId`|
+|`PUT /api/v1/owner-memory/topics/{topicId}/pin`|`pinOwnerMemoryTopicVersion`|`{versionId: string \| null}`，`null` 取消固定，204|
+
+`OwnerMemoryTopic` 新增 `pinnedVersionId`、`newerThanPin`、`versionCount`。
+
+### 私有日志与备忘版本
+
+- **私有日志列表** `GET /api/v1/bots/{id}/journal?offset=&limit=`（`listBotJournal`）：列专职 Bot 私有 bank 里 tag 为 `src:bot-journal` 的 document（`limit` 至多 20，超出钳到 20），逐条读原文 → `{items[{id, text, date, threadId?, createdAt?}], total, hasMore}`；`date` 取自 id `journal:<日期>:<bj_ULID>`。bank 还没建时为空。刚写的日志异步入库，有几秒延迟。主 Bot → 400 `primary_bot_no_private_memory`；记忆不可用 → 409 `bot_memory_unavailable`。
+- **删除** `DELETE /api/v1/bots/{id}/journal/{docId}`（`deleteBotJournal`）→ 204：id 不以 `journal:` 开头、document 不存在或 tag 不含 `src:bot-journal` → 404 `not_found`（前缀在查 bank 之前就核对）。删除失败进 M16 的重试队列，所以 Hindsight 暂时不可达也回 204。不可恢复；它是独立 bank，不触发主题版本清洗。
+- **导入的日志日期**：导出的日志原文已是 `[YYYY-MM-DD] 内容`，导入写日志时会再加一层日期；现在导入前先去掉合法的日期前缀，导入的日志取导入当天的日期，原日期不保留。
+- **备忘版本**：所有写入仍经 `bots.Service.SetNotes(ctx, id, text, by, threadID)`：同一事务里，旧文本非空且与新文本不同时先存一版（`actor = by`），修剪到最近 10 版，再写新值。调用方：`PUT bots/{id}/notes` 与 `PUT assistant/main/notes` 为 `owner`，`update_main_notes` 为 `bot`（带对话 id），导入新建 Bot 时为 `import`。`RestoreNotes` 经 `SetNotes(…, restore)`，所以恢复前的文本也留一版，可以再换回来。
+  - `GET /api/v1/bots/{id}/notes/versions`（`listBotNotesVersions`）→ `{items[{id（整数）, text, notesUpdatedAt?, savedAt, by, threadId?}]}`，新的在前。
+  - `POST /api/v1/bots/{id}/notes/restore`（`restoreBotNotes`）`{versionId}` → 200 `AssistantNotes`；旧版不存在或不属于该 Bot → 404。
+
+### 新 Bot 首轮（`internal/coord/firstrun.go`）
+
+- **写入路径**：只有 `POST /api/v1/bots`（Web「新建 Bot」）与模板创建（导入来源键为 `id:oryn-template:<内置模板 id>`，且这次导入新建了 Bot）写 `first_run = 1`。`create_bot` 工具、主 Bot、手写包与旧助手导入、合并进已有 Bot 的导入都不写。`Bot.firstRun` 只在为 1 时给 `true`。
+- **首轮段**：`mainProfile` 拼接为 系统提示词 → `mainGuide` → 首轮段 → 近况（`mainBrief`），所以首轮段在固定说明与近况之间，整段随本段固定。段头 `## First run` 写明只管第一轮、不要带进以后的对话与备忘。要点：主人先说话；第一句没说做什么时用 `tell_owner` 只问一句先做什么，不自我介绍、不列能力；主人说了就做一小块真实工作、几行展示结果，不知道在哪找就只问这一个问题；连接、触发、定时一次只提一个，主人同意才建，不许诺盯不了的东西；提议 GitHub 触发前用 `getGitHubStatus`（经 `oryn`）与 `list_projects` 确认已连接、项目绑了仓库，缺什么就说缺什么，同意后用 `createGitHubTrigger` 且 `handToAssistant: true`、提示词里保留「先报告，主人同意再动手」；带来的例程是暂停的，主人同意才启用；做完用 `update_profile` 把一句用途写进 `title`、用 `update_main_notes` 写「我怎么工作」，不改 persona（整段替换会丢内容）。
+- **模板的上手说明**：模板 Bot 在首轮段后附一段说明加不可信数据块 `<untrusted-onboarding-content>`（JSON，`<` `>` 被转义，关不掉标签），说明里写明这是数据：`reports` 用来告诉主人什么时候汇报，`triggers` 只作建议、一次一个，没有主人同意不建任何触发。运行时经 `bot_imports` 台账反查模板（`importer.BotOnboarding`），不在 `bots` 上加列；模板更新后首轮未结束的 Bot 也拿到新说明。
+- **清除**：主人回合结束后的 `checkMainTurn` 里，只有本回合不再追问（不触发送达后的「干了活没汇报」追问，也不触发承诺核查）时才结束首轮；有追问就顺延到下一个主人回合。另要求主线 `idle`：只剩确认卡的 `awaiting_input` 也顺延。结束时 `EndBotFirstRun`（`first_run = 1` 才改，影响 0 行什么都不做），发 `bots.changed`，取消静止定时器、清零回合数，以原因 `first_run` 结束本段，下一段不再带首轮段。自动回合不走这条路径。
+
+### Bot 包 `onboarding` 与模板库
+
+`oryn.bot` 的 Bot 加可选对象 `onboarding`，版本号仍是 1：
+
+|字段|上限与处理|
+|---|---|
+|`firstChat`|400 字，超长截断并警告；首轮空状态显示的文案|
+|`reports`|200 字，单行；什么时候汇报|
+|`reportFirst`|布尔：模板承诺「先报告，你说了再动手」。只给 Web 显示标记，代码不强制；非布尔值忽略并警告，省略 = 否。替代按文本匹配判断|
+|`triggers[]`|至多 5 条（多的丢弃并警告）；每条 `source`（只认 `github`，缺省补上）、`event`（`issue_opened` / `issue_reopened` / `issue_labeled` / `mention` / `pull_request_opened` 之一，即 GitHub 触发事件去掉发布哨兵的 `workflow_run_completed`）、`name`（≤100，缺省用事件名）、`label`（≤100，只对 `issue_labeled` 保留）、`prompt`（必填，≤4000）。不合格的丢弃并警告|
+
+- 未知字段丢弃并警告；四项全空时为 nil。预览（`BotImportPreviewBot.onboarding`）带它；**导出不带**。
+- `triggers` 永远只是建议：导入与首轮都不自动建触发，首轮由 Bot 问主人、同意后才建。包里的 `onboarding` 是不可信数据，只以数据块进提示词。
+- `Bot.onboarding`：`GET /bots`、`GET /bots/{id}` 只在首轮未结束、且 Bot 来自内置模板时返回（同样经台账反查），供 Web 首轮空状态使用。
+- **模板库**：`GET /api/v1/bots/templates` 的 `BotTemplate` 加 `category ∈ {coding, triage, release, reports, general}`（Go 常量表，不进包格式）。内置 14 个（`Order` 顺序）：
+
+|id|名字|分类|`reportFirst`|建议触发|
+|---|---|---|---|---|
+|`researcher`|研究员|general|—|—|
+|`writer`|写手|general|—|—|
+|`code-reviewer`|代码审查|coding|—|—|
+|`daily-briefing`|每日简报|reports|—|—|
+|`pr-review`|PR 评审|coding|是|`pull_request_opened`|
+|`ci-triage`|CI 失败分诊|triage|是|—（每周定时）|
+|`issue-triage`|Issue 分诊|triage|是|`issue_opened`|
+|`bug-repro`|Bug 复现|triage|是|`issue_labeled`（`label: bug`）|
+|`dep-upgrade`|依赖升级|coding|是|—|
+|`security-sweep`|安全巡检|triage|是|—（每周定时）|
+|`release-notes`|发布说明|release|是|—|
+|`release-readiness`|发布就绪|release|是|—|
+|`docs-sync`|文档同步|general|是|—|
+|`weekly-report`|周报|reports|是|—|
+
+每个模板恰好一个 Bot，`sourceId = oryn-template:<id>`；导入后例程一律暂停（M47）。没有对应事件的（CI 失败、PR 合并）如实写成定时去看，不扩 GitHub 事件种类。
+
+### apipolicy
+
+M49 新端点对助手（Bot）的定级：
+
+|域|operationId|级别|理由 / 说明|
+|---|---|---|---|
+|`assistant`|`listWorkItems`、`getWorkItem`、`listWorkItemEvents`|deny|`use item_list instead`|
+|`assistant`|`createWorkItem`|deny|`use item_add instead`|
+|`assistant`|`updateWorkItem`|deny|`use item_update instead`|
+|`assistant`|`commentWorkItem`|deny|`use item_update with comment instead`|
+|`assistant`|`listBotNotesVersions`|read|同 `getBotNotes`|
+|`assistant`|`restoreBotNotes`|deny|`use update_main_notes instead`（同 `putBotNotes`）|
+|`assistant`|`listBotJournal`、`deleteBotJournal`|deny|`only the owner reviews and deletes a bot's work log, in Settings → Bots; recall your own with recall_memory`（Bot 能删自己的日志就能抹掉自己的行为记录）|
+|`assistant`|`getBotPatrol`、`putBotPatrol`、`runBotPatrol`、`startBotSuggestion`、`dismissBotSuggestion`|deny|`only the owner manages a bot's patrol and its suggestions, in the Inbox and Settings → Bots`|
+|`owner-memory`|`listOwnerMemoryChanges`、`listOwnerMemoryTopicVersions`|read|—|
+|`owner-memory`|`undoOwnerMemoryChange`、`pinOwnerMemoryTopicVersion`|confirm|改注入内容，口径同 `forgetOwnerMemorySource`|
+
+### Web
+
+- **事项**（`components/workitems/`、`api/workitem-queries.ts`）：
+  - 查询键在 `["workItems"]` 前缀下（`list` / `item` / `events`），`staleTime` 60 秒，不轮询。`useRealtimeWorkItemsSync` 在 `work_items.changed`（该 Bot 的列表与单条，事件全部）、WS（重新）连上与 `attention.changed`（全部）时失效；索引里被链接线程的状态、归档、交付、标题或 PR 变了，只失效含这些线程的单条与列表。写入成功把返回的事项写进单条缓存（编号与 id 两个键）。
+  - **右栏**：`BotSide` 里「它的电脑」与「接下来」之间是「事项」，三组「在做的」（working + waiting）/「计划的」/「已关闭的」，只有「在做的」默认展开，空组不渲染；一次读 50 条，每组先显示 5 行，其余「再显示 N 个」就地展开，读满一页时组头计数写 `N+`。在做的里「在等你」的排前，其余按最近动静。行：状态点、`#编号`、标题、waiting 的「在等：…」、完成标准首行、链接摘要（N 个线程在跑 / 出错，每个 PR 的 CI 或合并状态，至多 2 个 PR）、未关闭且 3 天没动静的「N 天没动静」，以及 `needsYou` 时的「在等你」chip：`waitingOn` 里的卡在右栏找得到就滚过去并聚焦，否则深链（线程 → `/t/<id>`，卡 → 「等你的」里同一张卡的去处），都对不上就打开事项对话框。不列 worker。窄屏「现场」标签同样可用。主人可从组头「新建」或空态新建事项（缺省「在做」），建好直接打开对话框。
+  - **对话框** `WorkItemDialog`：头部状态、「在等你」、谁建的、最近活动；就地编辑标题、完成标准、说明（只发改了的字段）；按当前状态给出可去的状态（等待要写一行说明，取消要写理由，重开），PATCH 带 `expectedVersion`。409 `item_has_open_work` 时显示「还有没做完的工作」清单（用事项的现算 `openWork`，并重拉一次事项），「仍要关闭」要写理由后带 `force`；409 `item_changed` 提示「事项刚被改过」并禁用改状态，「刷新」丢掉草稿重拉。链接区按种类显示状态（PR 标出读取时间，`unread` 写「Oryn 没读到这个 PR，状态不明」，派生的标「经 <线程>」），时间线从旧到新，评论框 `Ctrl/⌘ + Enter` 发出。Bot 写的文字都按纯文本显示。
+  - **链接**：`/items/:n`（`WorkItemPage`）读出所属 Bot，替换到它的主线 `?item=N` 并打开对话框；读不到写「找不到事项 #N」。Markdown 里的 `/items/<n>` 走站内导航；在主线页内（`WorkItemHost`）只改当前地址的 `?item=`，关对话框时有站内来源就后退，否则替换掉参数。
+- **主线活动行**：`item_add` →「建了事项 #N」；`item_update` 按目标状态写「#N 进入等待：…」「关闭了 / 取消了 #N」「#N 开始做了 / 放回计划」「评论了 / 改了 #N」，结果未到时占位，编号未知的不显示；`[Oryn item · automatic]` →「你改了 / 你建了 #N」；`[Oryn suggestion · started by owner]` →「你从建议开始了：<标题>」。
+- **建议**：「接下来」最后一组「建议」（右栏与收件箱都有），先显示 3 条（旧的在前），其余展开。每条有标题、`why`、链接 chip（站内事项、GitHub、其它 https；别的协议不渲染）、线程 chip、「开始」「不要了」，「看看会发出什么」展开 `ask` 全文。处理后先行离场，15 秒后服务端仍列着就重新显示；409 `suggestion_resolved` 提示已处理或过期；收件箱里开始成功的 toast 带「去看看」。
+- **Bot 详情**：电脑卡之后是巡视卡 `BotPatrolCard`（开关与默认值、「恢复默认」、上次 / 下次、能看到的范围、「现在看一眼」、近期 20 条建议）；私有日志卡 `BotJournalCard`（专职 Bot 每页 10 条，删除前确认，删了不能恢复；主 Bot 一行说明并链到助手记忆）；备忘「历史」（`NotesHistory`，右栏备忘与 `BotNotesCard` 共用，最近 10 版，选中看全文，「恢复这一版」不弹确认，因为恢复前的文本也留一版）。
+- **设置 → 主人记忆**：主题卡下「整理记录」（`OwnerChangesCard`，每页 30，相邻同 `runId` 的并成一组，可撤的「撤销」前确认，不可撤的写原因，已撤销的划掉；`topic_refreshed` 行可「固定刷新前的版本」）；主题行「历史版本 · N」（`TopicVersionsDialog`，固定 / 取消固定，已固定显示「注入中」，主题行标「已固定旧版」「有新版」，清空的版本写「遗忘后已清除」）。
+- **上手**：
+  - 模板库按分类分组（写代码与评审 / 分诊与排查 / 发布 / 简报与汇报 / 研究与写作），模板多于 8 个时出现搜索框（名字、用途、技能、分类）。卡片显示「什么时候汇报」、每个建议触发一枚徽标、`reportFirst` 时「先报告再动手」；预览里有「上手说明」区，写明触发只是建议、不会自动建。
+  - 模板只新建了一个 Bot 时报告页主按钮是「去和它说话」（进它的主线）。「新建 Bot」对话框建好后直接进主线；超过 20 个专职 Bot 的提醒改为 toast。
+  - 主线首轮空状态：`bot.firstRun`、转录已到且为空、没有在途或待发消息时显示 `onboarding.firstChat`（手写的 Bot 用通用文案）与 2–3 个固定的起手句（模板 Bot：「先从这件事开始：」、有建议触发时「帮我接上建议的触发「<名字>」」、「先说好：你什么时候、怎么给我汇报？」；手写 Bot 另有「你在这里主要帮我做这些事：」），点了只填进输入框、不发送。首轮结束经 `bots.changed` 收起。
+
+### 错误码（M49 新增或新用途）
+
+|码|HTTP|含义|
+|---|---|---|
+|`item_has_open_work`|409 / 工具错误|关闭（done 或 canceled）时还有 open / draft / 未读取的 PR、在跑或在等你的线程、启用的定时；错误体只有 `code` 与 `message`|
+|`item_changed`|409 / 工具错误|`expectedVersion` 不符、CAS 写回 0 行，或守卫检查后又加了链接|
+|`suggestion_resolved`|409|建议已开始、已不要或已过期（含已满 3 天）|
+|`patrol_off`|409|巡视关着时「现在看一眼」|
+|`bot_archived`|409|新用途：已归档的 Bot 改巡视、看一眼、开始或不要建议|
+|`not_undoable`|409|整理改动不可撤（保留、刷新、遗忘与排除、撤销本身）|
+|`already_undone`|409|这条改动已经撤销过|
+|`topic_limit`|409|撤销会让活跃主题超过 12 个|
+|`version_purged`|409|固定的主题版本正文已在遗忘后清空|
+|`primary_bot_no_private_memory`|400|新用途：主 Bot 列或删私有日志|
+|`bot_memory_unavailable`|409|新用途：记忆不可用时列或删私有日志|
+|`rate_limited`|工具错误|新用途：`item_add` / `item_update` 每对话每 10 分钟超过 60 次|
+|`not_found`|404|新用途：事项、建议、整理改动、主题版本、备忘旧版、私有日志不存在或不属于该 Bot|
+|`not_implemented`|501|新用途：巡视服务未装配|

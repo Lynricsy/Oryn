@@ -1,6 +1,6 @@
 # M49：事项、主动与记忆、上手（实施计划）
 
-> 状态：计划（2026-12-05）。来源：[`research/research-OrcaBots.md`](research/research-OrcaBots.md) 第 4 节与第 6 节的 C3、C4、C5。主人 2026-12-05 拍板「C3 也做，三个阶段一起排」。前置：M48「现场」（[`plan-m48.md`](plan-m48.md)，`protocol.md`「M48：现场」）。调研（三份只读调研，2026-12-05）：C3 对照 Orca 的 items 实现与 Oryn 的待办、PR、worker、卡片、宿主工具；C4 对照 Orca 的 look-around、memory tidy-up、history，以及 Oryn 的 M26 引擎、M17 主人记忆、M44 私有日志、`main_notes`；C5 对照 Orca 的首轮规则与模板，以及 Oryn 的 M47 模板、主线提示词组装、GitHub 触发策略。
+> 状态：已落地（2026-12-05）。协议见 [`protocol.md`](protocol.md#m49事项主动与记忆上手)「M49：事项、主动与记忆、上手」。来源：[`research/research-OrcaBots.md`](research/research-OrcaBots.md) 第 4 节与第 6 节的 C3、C4、C5。主人 2026-12-05 拍板「C3 也做，三个阶段一起排」。前置：M48「现场」（[`plan-m48.md`](plan-m48.md)，`protocol.md`「M48：现场」）。调研（三份只读调研，2026-12-05）：C3 对照 Orca 的 items 实现与 Oryn 的待办、PR、worker、卡片、宿主工具；C4 对照 Orca 的 look-around、memory tidy-up、history，以及 Oryn 的 M26 引擎、M17 主人记忆、M44 私有日志、`main_notes`；C5 对照 Orca 的首轮规则与模板，以及 Oryn 的 M47 模板、主线提示词组装、GitHub 触发策略。
 
 ## Context
 
@@ -240,4 +240,39 @@ M48 之后，Bot 在等你什么、派出去的活在哪、接下来会发生什
 
 ## 执行记录
 
-（实施时逐步追加。）
+- **S1 事项后端与 AskAdvice（2026-12-05，`05177eea`）**：
+  - **新增 `POST /work-items`**（`createWorkItem`，201）：Web 要让主人自己建事项，计划只列了读、改、评论。列表的 `status` 另收 `all`。
+  - **回报里的 `linkedItems` 字段**：线程回报不另写「linked item #N」一行，而是在回报 JSON 包裹里加 `linkedItems: [N…]`，因为 Web 的回报解析要求首行之后就是包裹。
+  - **事项通知在受限段内顺延，不进 inbox**：主人改动的通知不走 `inr_` 排队；主线在受限的一段时保持 `owed`，下一分钟再查。触发也不挂在 `retryReports` 上：写入后立即试投一次，另由 `Run` 启动时与每分钟的收件计时器重扫。第 8 次失败后放弃（退避同 M40）。
+  - **Tip 只在文本真在问时给**：`tell_owner` 与 `item_update`（评论、等待说明）走 `MessageAdvice`，先判定文本在提问（选项写在正文里，或以问号结尾），再去掉 `no_question` 与 `long_context` 两个码；不在提问的消息不附 Tip。结构化 `ask` 的分支已实现，暂无调用方。
+  - **事项工具在所有助手对话可用**：`items` 组不限主线，任何助手对话（`kind = assistant`）都能读写所属 Bot 的事项；Space 协调者与工作线程没有。受限的一段只放行 `item_list`。
+  - **守卫也管取消**：`canceled` 与 `done` 同属关闭态，一样过关闭守卫；只有 `force`（必须带理由）绕过。
+  - **409 `item_has_open_work` 的错误体不带 `openWork`**：错误体只有 `code` 与 `message`（消息里列出各项）；Web 用事项的现算 `openWork` 显示清单，并重拉一次事项。
+  - 其余与计划一致：自动回合三种写入出卡（动作 `update_item`）、`item_list` 结果整体包进不可信数据块、限速每对话 10 分钟 60 次、`mainGuide` 5 条事项纪律外另加 1 条提问纪律、`mainBrief` 在做的事项 working / waiting 在前。「没动静」不是事项字段，Web 自算、巡视另算。
+- **S3 巡视与建议后端（`05177eea`，时钟 `758f0503`）**：
+  - **`bot_patrol_state.seen_at` 未建**：只有 `last_run_at`，没有用到「看过」的语义。`bot_suggestions.kind` 不加 CHECK。
+  - **title / ask 只用可信内容**：两者只由代码模板拼出（编号、过白名单的 `owner/repo#n`、短 sha、id、固定文案）；PR 标题、作者、线程与事项标题、定时名、运行错误只进 `why`，脱敏、截断、只做展示。
+  - **同键已开始 / 超时过期 14 天不再提**：除被拒 30 天外，`accepted` 与「满 3 天才过期」的同键 14 天内也不再提；条件消失、巡视关掉或无范围而过期的不挡，条件回来可再提。行按同样期限删除。
+  - 每分钟 `Tick`，关着、归档或无范围的 Bot 立即过期它的 open 建议；`run` 关着时 409 `patrol_off`，归档 409 `bot_archived`；`GET patrol` 多 `custom` 与 `recent`（最近 20 条）。「开始」写收件后立即唤醒投递，每条建议单独成组。不算主人原话靠统一的 `[Oryn ` 前缀口径，没有另加排除。
+  - **巡视改用与其它服务同一时钟**（`758f0503`）：`patrol.Config.Now` 接 `scheduleNow`，与定时、协调层、事项同一个，否则 e2e 注入时钟后「接下来」的 3 天截止与巡视用的时间不一致。
+- **S4 记忆可审可撤后端（`05177eea`）**：
+  - **`actor` 列名**：`owner_memory_changes` 与 `bot_notes_versions` 的列叫 `actor`（`BY` 是 SQL 关键字），API 的 JSON 名仍是 `by`。`bot_notes_versions.id` 是自增整数。
+  - **清单不存事实正文**：`subject` 只存主题名或来源标题，`before` / `after` 只存状态；`topic_refreshed` 的 `before` 只存刷新前那一版的 `versionId`（Web 据此给「固定刷新前的版本」）。
+  - **更多清洗点**：`purgeVersions` 除计划列的几处外，还在改写已生效的明确记忆、重写来源时删掉已不存在的段之后调用；`ForgetSource`、`PutExclusion`、`forgetStale` 都经 `forgetLocked` 统一调用。另加清洗代数，读 Hindsight 期间发生过清洗的补存整批丢弃。
+  - **撤销以 `by: undo` 的普通记录表示**：撤销另写一条 `actor = undo` 的改动（不可再撤），原记录记 `undone_at`；不另加「撤销」种类。`topic_restored`（整理时延续已归档主题）也可撤。
+  - **导入双日期前缀已修**：导出的日志原文带 `[日期] `，导入再写会叠出两个日期；现在导入前去掉合法的日期前缀，导入的日志取导入日期。
+  - 私有日志列表的 `limit` 超过 20 静默钳到 20；删除先核对 id 前缀再查 tag，删除失败进重试队列仍回 204。备忘恢复对 Bot deny，版本列表对 Bot 为 read。
+- **S6 上手后端（`05177eea`；`reportFirst` `8912ee0a`）**：
+  - **`Bot.onboarding` 字段**：除首轮提示词外，`GET /bots` 与 `GET /bots/{id}` 在首轮未结束且来自内置模板时也返回 `onboarding`（同样经台账反查），供 Web 空状态显示 `firstChat`；`bots` 上仍不加列。
+  - **`reportFirst` 显式布尔**（`8912ee0a`）：`onboarding` 加 `reportFirst`，Web 的「先报告再动手」徽标据此显示，不再按文本匹配；只是模板的承诺，代码不强制。10 个新模板写 `true`，原有 4 个不写。
+  - **首轮遇追问也顺延**：`checkMainTurn` 只在本回合不再追问（不触发「干了活没汇报」与承诺核查）时结束首轮；另要求主线 `idle`，只剩确认卡的 `awaiting_input` 顺延到下一个主人回合。首轮段位置是 `mainGuide` 之后、近况之前。
+  - **`bug-repro` 用 `issue_labeled`**（`label: bug`）：计划没写它接什么事件；只有 `pr-review`（`pull_request_opened`）、`issue-triage`（`issue_opened`）与它带建议触发，其余靠例程。`docs-sync` 归 `general` 类。
+- **S2、S5、S7 Web（`e19a03cc`）**：
+  - **主线页内事项链接只改 `?item=`**：`/items/:n` 解析所属 Bot 后替换到主线 `?item=N`；已在主线页内时链接只改当前地址的查询参数，关对话框时有站内来源就后退，否则替换掉参数，免得来回跳页。
+  - **事项列表一次读 50 条**，每组先显示 5 行，读满一页时组头写 `N+`，不做翻页；新建事项缺省「在做」。缓存另在 `attention.changed` 与被链接线程的状态变化时失效。409 `item_has_open_work` 时用现算 `openWork` 列清单并重拉事项。
+  - **起手句为固定文案**：模板不带起手句；模板 Bot 2–3 句（有建议触发才有「帮我接上建议的触发」），手写 Bot 3 句。空状态另要求转录已到、没有在途或待发消息。
+  - **新建 Bot 对话框直达主线，20 个上限提示改为 toast**：建好关对话框后直接进它的主线（首轮空状态）；超过 20 个专职 Bot 的 `warning` 改为 toast。模板搜索在多于 8 个时出现。
+  - 建议处理后本地隐藏 15 秒，收件箱里的「已开始」toast 才带「去看看」；备忘恢复不弹确认（恢复前的文本也留一版，可以再换回来）；整理记录每页 30，相邻同 `runId` 并组。
+  - **截图验收**：无头 Chromium 截有大量 glass 卡片的页面时，需加 `--force-gpu-mem-available-mb=2048`。
+- **S8（`758f0503`）**：`TestE2EM49`（真实 orynd + 协调宿主 fakeomp + 假 Hindsight）：首轮规则段与主人回合后换段；事项的守卫、主人改动通知、CAS 冲突、自动回合出卡；巡视生成建议、开始后投进主线、主 Bot 默认不巡视；备忘版本与恢复；模板分类与 `onboarding`；私有日志列表与删除；整理清单。
+- **S9**：protocol「M49：事项、主动与记忆、上手」章、features（事项、巡视与建议、新 Bot 的第一轮、记忆的整理记录与历史版本、私有日志、备忘历史、模板库）、README、两份调研报告的路线表。
