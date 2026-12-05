@@ -462,13 +462,14 @@ export function orynFrames({ work, sandbox }) {
 					}
 					writeDevEntries(work);
 					const ids = scanFrames(work).ids;
-					// 帧正在编辑、一时解析不了时仍要能打开页面：标题与链接回落到缺省值
+					const idSet = new Set(ids);
+					// 帧正在编辑、一时解析不了时仍要能打开页面：标题与链接回落到缺省值（OD5-04：仅解析当前帧而非全部帧）
 					let name = id;
 					let links = [];
 					try {
-						const all = await readFrames(work, ids, () => {});
-						name = all.get(id)?.name ?? id;
-						links = all.get(id)?.links ?? [];
+						const { meta } = await readFrame(work, id);
+						name = meta.name ?? id;
+						links = (meta.links ?? []).filter((to) => to !== id && idSet.has(to));
 					} catch {}
 					const html = await server.transformIndexHtml(
 						`/frames/${id}`,

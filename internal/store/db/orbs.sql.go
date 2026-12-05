@@ -219,6 +219,20 @@ func (q *Queries) GetCoordinatorOrb(ctx context.Context) (Orb, error) {
 	return i, err
 }
 
+const getLatestOrbFailureEvent = `-- name: GetLatestOrbFailureEvent :one
+SELECT detail FROM orb_events
+WHERE orb_id = ?1 AND to_state = 'failed'
+ORDER BY ts DESC, id DESC LIMIT 1
+`
+
+// Latest failure event detail for a single orb via partial index orb_events_failed (OR2-18).
+func (q *Queries) GetLatestOrbFailureEvent(ctx context.Context, orbID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getLatestOrbFailureEvent, orbID)
+	var detail string
+	err := row.Scan(&detail)
+	return detail, err
+}
+
 const getLatestOrbStateChange = `-- name: GetLatestOrbStateChange :one
 SELECT id, orb_id, ts, from_state, to_state, detail FROM orb_events WHERE orb_id = ?1 AND from_state <> to_state ORDER BY id DESC LIMIT 1
 `
@@ -435,6 +449,44 @@ func (q *Queries) InsertOrbSample(ctx context.Context, arg InsertOrbSampleParams
 		arg.MemCacheMb,
 	)
 	return err
+}
+
+const listLatestFailedOrbReasons = `-- name: ListLatestFailedOrbReasons :many
+SELECT o.id AS orb_id,
+    CAST(COALESCE((SELECT e.detail FROM orb_events e
+                   WHERE e.orb_id = o.id AND e.to_state = 'failed'
+                   ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
+FROM orbs o
+WHERE o.deleted_at IS NULL AND o.state = 'failed'
+`
+
+type ListLatestFailedOrbReasonsRow struct {
+	OrbID  string `json:"orbId"`
+	Detail string `json:"detail"`
+}
+
+// Batch latest failure event detail for all currently failed live orbs.
+func (q *Queries) ListLatestFailedOrbReasons(ctx context.Context) ([]ListLatestFailedOrbReasonsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLatestFailedOrbReasons)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLatestFailedOrbReasonsRow{}
+	for rows.Next() {
+		var i ListLatestFailedOrbReasonsRow
+		if err := rows.Scan(&i.OrbID, &i.Detail); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOrbEvents = `-- name: ListOrbEvents :many

@@ -21,6 +21,16 @@ func (q *Queries) CountActiveThreadShares(ctx context.Context, threadID string) 
 	return count, err
 }
 
+const deleteThreadShareEntries = `-- name: DeleteThreadShareEntries :exec
+DELETE FROM thread_share_entries WHERE share_id = ?1
+`
+
+// Clean up snapshot entry digest rows when revoking a share (ST1-07).
+func (q *Queries) DeleteThreadShareEntries(ctx context.Context, shareID string) error {
+	_, err := q.db.ExecContext(ctx, deleteThreadShareEntries, shareID)
+	return err
+}
+
 const deleteThreadShareIdentity = `-- name: DeleteThreadShareIdentity :exec
 DELETE FROM thread_share_identities WHERE share_id = ?1
 `
@@ -785,7 +795,8 @@ func (q *Queries) ListMainFileTailLeaves(ctx context.Context, arg ListMainFileTa
 const listModelSourceEntries = `-- name: ListModelSourceEntries :many
 SELECT seq, type, payload FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
-  AND (type = 'model_change' OR (type = 'custom' AND instr(payload, CAST('oryn-model-source' AS BLOB)) > 0))
+  AND type IN ('model_change', 'custom')
+  AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
 ORDER BY seq
 `
 
@@ -801,6 +812,7 @@ type ListModelSourceEntriesRow struct {
 }
 
 // Main-session model_change entries and Oryn model-source records up to until_seq (payload included).
+// Explicit type IN ('model_change', 'custom') matches partial index entries_main_model.
 func (q *Queries) ListModelSourceEntries(ctx context.Context, arg ListModelSourceEntriesParams) ([]ListModelSourceEntriesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listModelSourceEntries, arg.ThreadID, arg.UntilSeq)
 	if err != nil {

@@ -319,6 +319,8 @@ type Service struct {
 	notes notesSet
 	// office 是 Office 引擎与 WOPI 配置（office_session.go）。
 	office officeSet
+	// designExports 缓存 export_design_project 的导出 zip（AR2-13），避免分页拉取每页重复重建与算 sha256。
+	designExports designExportCache
 }
 
 // holdContent 取内容存储的读锁并返回释放函数。只用来罩住「放进内容路径 → 钉住」这类不做外部 I/O 的短操作。

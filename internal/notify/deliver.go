@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -156,46 +157,126 @@ func (s *Service) DeliverDue(ctx context.Context) (int, error) {
 	return progressed, err
 }
 
+// maxDeliverWorkers 是单轮投递跨不同渠道 / 订阅的最大并发数（NT1-02）：
+// 同一目标仍串行保序，避免单个慢目标队头阻塞其他渠道与推送设备。
+const maxDeliverWorkers = 8
+
+func deliveryTargetKey(d db.NotificationDelivery) string {
+	switch {
+	case d.ChannelID != nil:
+		return "ch:" + *d.ChannelID
+	case d.SubscriptionID != nil:
+		return "sub:" + *d.SubscriptionID
+	default:
+		return "id:" + d.ID
+	}
+}
+
 // deliverDue 是 DeliverDue 的实现，另返回查到的到期条数（满批时调用方立即再取下一批）。
 // 发送在写投递结果之前：结果写库失败时把它记在 unsaved 里，下一轮只重试写库、不再重发，
 // 本地记账失败不会变成对推送端的重复发送。整轮持 deliverMu，同一投递不会被并发的两轮各发一次。
 func (s *Service) deliverDue(ctx context.Context) (due, progressed int, firstErr error) {
 	s.deliverMu.Lock()
 	defer s.deliverMu.Unlock()
+	var resMu sync.Mutex
 	fail := func(err error) {
+		resMu.Lock()
 		if firstErr == nil {
 			firstErr = err
 		}
+		resMu.Unlock()
 	}
 	now := s.now()
-	rows, err := s.st.Q.ListDueNotificationDeliveries(ctx, now)
+	rows, err := s.st.Reader().ListDueNotificationDeliveries(ctx, now)
 	if err != nil {
 		slog.Warn("notify: 读取待投递失败", "err", err)
 		return 0, 0, err
 	}
-	// 推送订阅不做批次缓存：每条投递发送前按当前设备有效性重取，排队 / 重试期间被吊销的设备不再收到推送
-	for _, d := range rows {
-		if ctx.Err() != nil {
-			return len(rows), progressed, ctx.Err()
+	if len(rows) <= 1 {
+		for _, d := range rows {
+			if ctx.Err() != nil {
+				return len(rows), progressed, ctx.Err()
+			}
+			ok, err := s.deliverOne(ctx, now, d)
+			if err != nil {
+				fail(err)
+			}
+			if ok {
+				progressed++
+			}
 		}
-		ok, err := s.deliverOne(ctx, now, d)
-		if err != nil {
-			fail(err)
-		}
-		if ok {
-			progressed++
-		}
+		return len(rows), progressed, firstErr
 	}
+	// 按投递目标分组：同目标内保持 FIFO 顺序，不同目标有限并发。
+	order := make([]string, 0, len(rows))
+	groups := make(map[string][]db.NotificationDelivery, len(rows))
+	for _, d := range rows {
+		k := deliveryTargetKey(d)
+		if _, exists := groups[k]; !exists {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], d)
+	}
+	if len(order) == 1 {
+		for _, d := range rows {
+			if ctx.Err() != nil {
+				return len(rows), progressed, ctx.Err()
+			}
+			ok, err := s.deliverOne(ctx, now, d)
+			if err != nil {
+				fail(err)
+			}
+			if ok {
+				progressed++
+			}
+		}
+		return len(rows), progressed, firstErr
+	}
+	workers := min(len(order), maxDeliverWorkers)
+	ch := make(chan []db.NotificationDelivery, len(order))
+	for _, k := range order {
+		ch <- groups[k]
+	}
+	close(ch)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for batch := range ch {
+				for _, d := range batch {
+					if ctx.Err() != nil {
+						fail(ctx.Err())
+						return
+					}
+					ok, err := s.deliverOne(ctx, now, d)
+					if err != nil {
+						fail(err)
+					}
+					if ok {
+						resMu.Lock()
+						progressed++
+						resMu.Unlock()
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
 	return len(rows), progressed, firstErr
 }
 
 // deliverOne 投递一条；ok 表示这条已离开待投递集合（结果已落库，或行已随通知 / 渠道删除）。
 func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDelivery) (ok bool, err error) {
-	if r, saved := s.unsaved[d.ID]; saved {
+	s.unsavedMu.Lock()
+	r, saved := s.unsaved[d.ID]
+	s.unsavedMu.Unlock()
+	if saved {
 		// 上一轮已经发出、只是结果没写进库：只补写结果
 		return s.settle(d, func() error { return s.applyResult(ctx, d, r) })
 	}
-	n, err := s.st.Q.GetNotification(ctx, d.NotificationID)
+	rq := s.st.Reader()
+	n, err := rq.GetNotification(ctx, d.NotificationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil // 通知已被删除（投递行随之级联删除）
 	}
@@ -209,7 +290,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 	var sender Sender
 	switch {
 	case d.ChannelID != nil:
-		ch, err := s.st.Q.GetNotificationChannel(ctx, *d.ChannelID)
+		ch, err := rq.GetNotificationChannel(ctx, *d.ChannelID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil // 渠道已删除（投递行随之级联删除）
 		}
@@ -225,7 +306,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 			return s.settle(d, func() error { return s.applyResult(ctx, d, Result{Err: err}) })
 		}
 	case d.SubscriptionID != nil:
-		sub, err := s.st.Q.GetDeliverablePushSubscription(ctx, *d.SubscriptionID)
+		sub, err := rq.GetDeliverablePushSubscription(ctx, *d.SubscriptionID)
 		if errors.Is(err, sql.ErrNoRows) {
 			// 订阅仍在却查不到 = 所属设备已吊销（订阅被删时投递行已级联删除）：取消，不再发送
 			return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "subscription owner revoked", "") })
@@ -243,10 +324,14 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 		// 两个目标都为空的行永远发不出去：记失败，否则它每轮都留在到期集合里
 		return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "no target", "") })
 	}
-	r := sender.Send(ctx, m)
+	r = sender.Send(ctx, m)
 	ok, err = s.settle(d, func() error { return s.applyResult(ctx, d, r) })
-	if err != nil && len(s.unsaved) < maxUnsaved {
-		s.unsaved[d.ID] = r
+	if err != nil {
+		s.unsavedMu.Lock()
+		if len(s.unsaved) < maxUnsaved {
+			s.unsaved[d.ID] = r
+		}
+		s.unsavedMu.Unlock()
 	}
 	if r.Err == nil && d.SubscriptionID != nil {
 		s.withdrawIfResolved(ctx, sender, m)
@@ -260,7 +345,9 @@ func (s *Service) settle(d db.NotificationDelivery, write func() error) (bool, e
 		slog.Warn("notify: 写入投递结果失败", "delivery", d.ID, "err", err)
 		return false, err
 	}
+	s.unsavedMu.Lock()
 	delete(s.unsaved, d.ID)
+	s.unsavedMu.Unlock()
 	return true, nil
 }
 

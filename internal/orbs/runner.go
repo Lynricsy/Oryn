@@ -257,6 +257,7 @@ func (s *Service) DeleteRunner(ctx context.Context, providerID string) error {
 		break
 	}
 	s.stopRunnerOffline(r.OrbID)
+	s.closeEgress(r.OrbID)
 	s.Kick(r.OrbID, "runner deleted")
 	slog.Info("runner 已删除", "provider", providerID, "orb", r.OrbID)
 	return nil

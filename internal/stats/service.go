@@ -197,7 +197,7 @@ func (s *Service) Meta(ctx context.Context) (apigen.StatsMeta, error) {
 		}
 		out.Backfill = &apigen.StatsBackfill{Done: done, Total: total}
 	}
-	minTs, err := s.st.Q.MinUsageTs(ctx)
+	minTs, err := s.st.Reader().MinUsageTs(ctx)
 	if err != nil {
 		return apigen.StatsMeta{}, err
 	}
@@ -209,7 +209,7 @@ func (s *Service) Meta(ctx context.Context) (apigen.StatsMeta, error) {
 
 // stateInt 读 stats_state 中的整数；不存在或不是整数时 ok 为假。
 func (s *Service) stateInt(ctx context.Context, key string) (int64, bool, error) {
-	v, err := s.st.Q.GetStatsState(ctx, key)
+	v, err := s.st.Reader().GetStatsState(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}

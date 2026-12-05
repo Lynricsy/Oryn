@@ -95,6 +95,68 @@ func ParseChanges(nameStatus, numstat []byte) (byPath map[string]*apigen.GitFile
 	return byPath, order
 }
 
+// ParseRawNumstat 解析单次 `git diff --no-ext-diff [-M] --raw --numstat -z` 的合并输出，
+// 替代分别运行 --name-status 与 --numstat 两次完整 diff（在启用 -M 重命名检测时可省一半耗时）。
+func ParseRawNumstat(combined []byte) (byPath map[string]*apigen.GitFileChange, order []string) {
+	byPath = map[string]*apigen.GitFileChange{}
+	toks := NULFields(combined)
+	i := 0
+	// 前半段为 --raw 记录，每条头部以 ':' 开头：`:<m1> <m2> <h1> <h2> <STATUS>`，后接 1 个（或 R/C 的 2 个）路径。
+	for i < len(toks) && strings.HasPrefix(toks[i], ":") {
+		hdr := toks[i]
+		sp := strings.LastIndexByte(hdr, ' ')
+		if sp < 0 || sp+1 >= len(hdr) || i+1 >= len(toks) {
+			break
+		}
+		code := hdr[sp+1:]
+		c := &apigen.GitFileChange{Staged: apigen.GitFileChangeStagedNone, Status: Status(code[0])}
+		if code[0] == 'R' || code[0] == 'C' {
+			if i+2 >= len(toks) {
+				break
+			}
+			old := toks[i+1]
+			c.OldPath, c.Path = &old, toks[i+2]
+			i += 3
+		} else {
+			c.Path = toks[i+1]
+			i += 2
+		}
+		if _, ok := byPath[c.Path]; !ok {
+			order = append(order, c.Path)
+		}
+		byPath[c.Path] = c
+	}
+	// 后半段为 --numstat 记录：`<add>\t<del>\t<path>`（重命名/复制时 path 为空，紧跟旧路径与新路径两字段）。
+	for ; i < len(toks); i++ {
+		parts := strings.SplitN(toks[i], "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		path := parts[2]
+		if path == "" {
+			if i+2 >= len(toks) {
+				break
+			}
+			path = toks[i+2]
+			i += 2
+		}
+		c := byPath[path]
+		if c == nil {
+			continue
+		}
+		if parts[0] == "-" && parts[1] == "-" {
+			c.Binary = true
+			continue
+		}
+		a, aerr := strconv.Atoi(parts[0])
+		d, derr := strconv.Atoi(parts[1])
+		if aerr == nil && derr == nil {
+			c.Additions, c.Deletions = &a, &d
+		}
+	}
+	return byPath, order
+}
+
 // IsBinaryPatch 识别 git 对二进制文件输出的 `Binary files … differ` 行。
 func IsBinaryPatch(patch []byte) bool {
 	for line := range bytes.SplitSeq(patch, []byte{'\n'}) {

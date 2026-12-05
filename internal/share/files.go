@@ -226,6 +226,26 @@ func (s *Service) PublicURLs(ctx context.Context, attachmentIDs []string) (map[s
 	return out, nil
 }
 
+// PublicURLsByNames 与 PublicURLs 相同，但调用方已有 id -> name 映射，避免逐个查询 attachments（AP1-15）。
+func (s *Service) PublicURLsByNames(ctx context.Context, names map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(names) == 0 {
+		return out, nil
+	}
+	idList := make([]string, 0, len(names))
+	for id := range names {
+		idList = append(idList, id)
+	}
+	rows, err := s.st.Reader().ListActivePublishedFilesByAttachments(ctx, idList)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range rows {
+		out[p.AttachmentID] = s.fileURL(p.Slug, names[p.AttachmentID])
+	}
+	return out, nil
+}
+
 // publicURLsOf 与 PublicURLs 相同，但附件行已在手（不再逐个读）。
 func (s *Service) publicURLsOf(ctx context.Context, atts []db.Attachment) (map[string]string, error) {
 	out := map[string]string{}
@@ -238,7 +258,7 @@ func (s *Service) publicURLsOf(ctx context.Context, atts []db.Attachment) (map[s
 		idList[i] = a.ID
 		byID[a.ID] = a
 	}
-	rows, err := s.st.Q.ListActivePublishedFilesByAttachments(ctx, idList)
+	rows, err := s.st.Reader().ListActivePublishedFilesByAttachments(ctx, idList)
 	if err != nil {
 		return nil, err
 	}

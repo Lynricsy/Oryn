@@ -3,6 +3,8 @@ package artifacts
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -48,6 +50,8 @@ type Host struct {
 
 	// visitors 是发布页的访客心跳计数（public.go）。
 	visitors visitorSet
+	// assetETags 缓存内嵌查看器与第三方静态资源（pdfjs / ooxml）的内容哈希 ETag。
+	assetETags sync.Map
 }
 
 // NewHost 创建帧服务。页面运行时在构造时读一次（嵌入的构建产物在进程内不变）。
@@ -303,6 +307,7 @@ func (h *Host) serveViewerAsset(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 	w.Header().Set("Content-Type", ct)
+	h.setViewerAssetCache(w, "sandbox/viewers/"+name, b)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
 }
 
@@ -313,13 +318,29 @@ func (h *Host) serveVendorAsset(w http.ResponseWriter, r *http.Request, dir, rel
 		frameError(w, http.StatusNotFound, "文件不存在")
 		return
 	}
-	b, ok := h.asset(dir + rel)
+	key := dir + rel
+	b, ok := h.asset(key)
 	if !ok {
 		frameError(w, http.StatusNotFound, "查看器资源不存在（Web 没有构建）")
 		return
 	}
 	w.Header().Set("Content-Type", MimeOf(rel))
+	h.setViewerAssetCache(w, key, b)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+}
+
+// setViewerAssetCache 为内嵌静态查看器与第三方库（不含用户数据）开启缓存与 ETag，
+// 避免打开每个 Office/PDF artifact 都重新下载数十 MB 静态资源。
+func (h *Host) setViewerAssetCache(w http.ResponseWriter, key string, b []byte) {
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if v, ok := h.assetETags.Load(key); ok {
+		w.Header().Set("ETag", v.(string))
+		return
+	}
+	sum := sha256.Sum256(b)
+	tag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	h.assetETags.Store(key, tag)
+	w.Header().Set("ETag", tag)
 }
 
 // downloadQuery 是查看器「下载原件」的查询参数：帧与发布页上二进制类型的入口文件带 `?download=1` 时回 attachment。

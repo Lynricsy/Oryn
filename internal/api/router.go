@@ -80,6 +80,7 @@ func NewRouter(s *Server) http.Handler {
 		r.Handle(pattern, h)
 	}
 	r.Group(func(r chi.Router) {
+		r.Use(compressMiddleware)
 		if s.AuthMiddleware != nil {
 			authMW := s.AuthMiddleware
 			r.Use(func(next http.Handler) http.Handler {
@@ -104,7 +105,7 @@ func NewRouter(s *Server) http.Handler {
 			r.Handle(prefix+"/*", http.HandlerFunc(notFound))
 		}
 	})
-	r.Handle("/*", webui.Handler(s.FrameSrc, s.Config.Artifacts.Office.URL))
+	r.Handle("/*", compressMiddleware(webui.Handler(s.FrameSrc, s.Config.Artifacts.Office.URL)))
 	return r
 }
 

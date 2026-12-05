@@ -589,11 +589,16 @@ type ListFilter struct {
 
 // List 返回线程列表（置顶优先、最近活动优先）。
 func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, error) {
-	all, err := s.st.Q.ListThreads(ctx, db.ListThreadsParams{})
+	return s.list(ctx, f, false)
+}
+
+func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bool) ([]apigen.Thread, error) {
+	rq := s.st.Reader()
+	all, err := rq.ListThreads(ctx, db.ListThreadsParams{})
 	if err != nil {
 		return nil, err
 	}
-	labelRows, err := s.st.Q.ListAllThreadLabels(ctx)
+	labelRows, err := rq.ListAllThreadLabels(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +607,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		labels[l.ThreadID] = append(labels[l.ThreadID], l.Label)
 	}
 	children := childCountsOf(all)
-	shareRows, err := s.st.Q.ListActiveThreadShareCounts(ctx)
+	shareRows, err := rq.ListActiveThreadShareCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -610,7 +615,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 	for _, r := range shareRows {
 		shares[r.ThreadID] = int(r.N)
 	}
-	schedRows, err := s.st.Q.ListScheduleSummaries(ctx)
+	schedRows, err := rq.ListScheduleSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -618,7 +623,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 	for _, r := range schedRows {
 		schedules[r.ThreadID] = &apigen.ThreadScheduleSummary{Enabled: r.Enabled, NextRunAt: r.NextRunAt}
 	}
-	pullRows, err := s.st.Q.ListThreadPullSummaries(ctx)
+	pullRows, err := rq.ListThreadPullSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -626,11 +631,11 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 	for _, r := range pullRows {
 		pulls[r.ThreadID] = append(pulls[r.ThreadID], threadPullAPI(db.ListThreadPullsRow(r)))
 	}
-	taskRows, err := s.st.Q.ListThreadTaskSummaries(ctx)
+	taskRows, err := rq.ListThreadTaskSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	relRows, err := s.st.Q.ListThreadReleaseSummaries(ctx)
+	relRows, err := rq.ListThreadReleaseSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -642,13 +647,20 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 	for _, r := range taskRows {
 		tasks[r.ThreadID] = issueTaskAPI(r)
 	}
-	workRows, err := s.st.Q.ListThreadWorkStates(ctx)
+	workRows, err := rq.ListThreadWorkStates(ctx)
 	if err != nil {
 		return nil, err
 	}
 	works := make(map[string]db.ThreadWorkState, len(workRows))
 	for _, w := range workRows {
 		works[w.ThreadID] = w
+	}
+	// 批量预加载所有 failed 状态存活 orb 的失败原因，消除循环内 N+1 查询。
+	reasons := map[string]*apigen.ThreadError{}
+	if failedRows, err := rq.ListLatestFailedOrbReasons(ctx); err == nil {
+		for _, fr := range failedRows {
+			reasons[fr.OrbID] = newThreadError(apigen.OrbFailed, orbs.ParseFailureDetail(fr.Detail))
+		}
 	}
 	archived := false
 	if f.Archived != nil {
@@ -659,11 +671,15 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		kind = KindWork
 	}
 	q := strings.ToLower(f.Q)
-	reasons := map[string]*apigen.ThreadError{}
-	out := make([]apigen.Thread, 0, len(all))
+	var liveOut, archOut []apigen.Thread
+	if includeBothArchived {
+		liveOut = make([]apigen.Thread, 0, len(all))
+	} else {
+		liveOut = make([]apigen.Thread, 0, len(all))
+	}
 	for _, t := range all {
 		// 备用助手对话认领之前对用户不可见（见 CoordinatorParams.Hidden）
-		if t.Hidden != 0 || (t.ArchivedAt != nil) != archived || (f.State != "" && t.State != f.State) {
+		if t.Hidden != 0 || (!includeBothArchived && (t.ArchivedAt != nil) != archived) || (f.State != "" && t.State != f.State) {
 			continue
 		}
 		if (kind != "all" && t.Kind != kind) || (f.Space != "" && (t.SpaceID == nil || *t.SpaceID != f.Space)) ||
@@ -699,9 +715,16 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]apigen.Thread, erro
 		if w, ok := works[t.ID]; ok {
 			api.WorkState = workStateAPI(w)
 		}
-		out = append(out, api)
+		if includeBothArchived && t.ArchivedAt != nil {
+			archOut = append(archOut, api)
+		} else {
+			liveOut = append(liveOut, api)
+		}
 	}
-	return out, nil
+	if includeBothArchived && len(archOut) > 0 {
+		return append(liveOut, archOut...), nil
+	}
+	return liveOut, nil
 }
 
 func anyContains(ls []string, q string) bool {
@@ -713,18 +736,9 @@ func anyContains(ls []string, q string) bool {
 	return false
 }
 
-// Index 返回 WS `index` 的线程摘要（全部未归档与已归档线程）。
+// Index 返回 WS `index` 的线程摘要（全部未归档与已归档线程；TH2-12：单遍查询避免双倍全表扫描）。
 func (s *Service) Index(ctx context.Context) ([]apigen.Thread, error) {
-	live, err := s.List(ctx, ListFilter{Kind: "all"})
-	if err != nil {
-		return nil, err
-	}
-	yes := true
-	arch, err := s.List(ctx, ListFilter{Archived: &yes, Kind: "all"})
-	if err != nil {
-		return nil, err
-	}
-	return append(live, arch...), nil
+	return s.list(ctx, ListFilter{Kind: "all"}, true)
 }
 
 // Patch 对应 `PATCH threads/{id}`：只改出现的字段；color 传空串清除，snoozedUntil 传 0 清除。
@@ -1009,6 +1023,25 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 			slog.Warn("threads: 删除线程附件失败", "thread", id, "err", err)
 		}
 	}
+	// F13-03：t.deleting 已置位（不再摄入新条目），分批删除长线程的历史 entries，
+	// 避免单个 DeleteThread 级联删除数万行 BLOB 独占写连接数秒。
+	const deleteEntriesBatch int64 = 500
+	for {
+		if err := ctx.Err(); err != nil {
+			t.mu.Lock()
+			t.deleting = false
+			t.mu.Unlock()
+			return err
+		}
+		delN, err := s.st.Q.DeleteThreadEntriesBatch(ctx, db.DeleteThreadEntriesBatchParams{ThreadID: id, Lim: deleteEntriesBatch})
+		if err != nil {
+			slog.Warn("threads: 分批删除线程条目失败，交由级联删除", "thread", id, "err", err)
+			break
+		}
+		if delN < deleteEntriesBatch {
+			break
+		}
+	}
 	var n int64
 	parent := "" // 删除提交后推送父线程计数；行里的父 id 须在删除前取出
 	// M39：线程挂着的工作区归档，删除提交后没人引用就释放
@@ -1185,29 +1218,46 @@ const activeBranchPage = 500
 // ActiveBranch 读出线程全部条目（按 seq 升序分页），返回当前叶子所在活动分支上的主会话条目（transcript.ActiveBranch）。
 // 线程不存在 → ErrNotFound。
 func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Entry, error) {
-	row, err := s.st.Q.GetThread(ctx, id)
+	rq := s.st.Reader()
+	row, err := rq.GetThread(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	var all []transcript.Entry
-	after := int64(0)
-	for {
-		rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: activeBranchPage})
+	// 先按覆盖索引只取主会话链路定出活动分支，再按 seq 分批取正文（跳过子 agent 文件与废弃分支的大 payload）。
+	links, err := s.st.MainBranchLinks(ctx, id, math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	branchLinks := transcript.ActiveBranch(links, row.LeafEntryID)
+	if len(branchLinks) == 0 {
+		return nil, nil
+	}
+	bySeq := make(map[int64]transcript.Entry, len(branchLinks))
+	seqs := make([]int64, 0, min(len(branchLinks), activeBranchPage))
+	for i := 0; i < len(branchLinks); i += activeBranchPage {
+		end := min(i+activeBranchPage, len(branchLinks))
+		seqs = seqs[:0]
+		for _, e := range branchLinks[i:end] {
+			seqs = append(seqs, e.Seq)
+		}
+		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: id, Seqs: seqs})
 		if err != nil {
 			return nil, err
 		}
 		for _, e := range rows {
-			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
-			after = e.Seq
-		}
-		if len(rows) < activeBranchPage {
-			break
+			bySeq[e.Seq] = transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 		}
 	}
-	return transcript.ActiveBranch(all, row.LeafEntryID), nil
+	out := make([]transcript.Entry, 0, len(branchLinks))
+	for _, e := range branchLinks {
+		if full, ok := bySeq[e.Seq]; ok {
+			out = append(out, full)
+		}
+	}
+	return out, nil
 }
 
 // TurnSettled 报告线程的回合是否已静止，且没有已受理、尚未下发或尚未应答的消息（M38 对外状态）：补上「消息已排队、
@@ -1225,7 +1275,7 @@ func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
 // TailStart 返回最后 n 条条目里最小的 seq 减一（订阅窗口起点）；不足 n 条返回 0。
 // 只查库、不取线程锁（hub 在 Subscribe 的回调里调用它）。
 func (s *Service) TailStart(ctx context.Context, id string, n int) (int64, error) {
-	return s.st.Q.GetTailStartSeq(ctx, db.GetTailStartSeqParams{ThreadID: id, N: int64(n)})
+	return s.st.Reader().GetTailStartSeq(ctx, db.GetTailStartSeqParams{ThreadID: id, N: int64(n)})
 }
 
 // WindowTrail 返回活动分支上 seq ≤ until 的来源轨迹条目（model_change 与合法的模型来源记录，按分支顺序；payload 完整，
@@ -1235,7 +1285,7 @@ func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf 
 	if until <= 0 {
 		return nil, nil
 	}
-	srcs, err := s.st.Q.ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: id, UntilSeq: until})
+	srcs, err := s.st.Reader().ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: id, UntilSeq: until})
 	if err != nil || len(srcs) == 0 {
 		return nil, err
 	}
@@ -1267,7 +1317,7 @@ func (s *Service) WindowTrail(ctx context.Context, id string, until int64, leaf 
 
 // EntriesRange 返回 after < seq ≤ upTo 的条目（WS 订阅补发用）。
 func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64, limit int) ([]Entry, error) {
-	rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
+	rows, err := s.st.Reader().ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: id, AfterSeq: after, Limit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -1316,14 +1366,15 @@ type AgentSnapshot struct {
 
 // Subscribe 在持有线程锁时构造快照并交给 fn（fn 必须在返回前完成订阅登记，
 // 此后该线程的全部事件都晚于快照到达 Sink）。
+// TH2-13：将相对较重的只读 DB 元数据加载（GetThread / threadAPI / GetOrb / orbAPI）移出 t.mu.Lock()，
+// 仅在锁内截取内存态实时字段并调用 fn，大幅缩短流式输出期间的线程锁争用。
 func (s *Service) Subscribe(ctx context.Context, id string, fn func(Snapshot)) error {
 	t, err := s.get(ctx, id)
 	if err != nil {
 		return err
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	row, err := s.st.Q.GetThread(ctx, id)
+	rq := s.st.Reader()
+	row, err := rq.GetThread(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -1334,13 +1385,28 @@ func (s *Service) Subscribe(ctx context.Context, id string, fn func(Snapshot)) e
 	if err != nil {
 		return err
 	}
-	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
-	if t.orbID != "" {
-		if o, err := s.st.Q.GetOrb(ctx, t.orbID); err == nil {
+	var orbSnap *apigen.Orb
+	var loadedOrbID string
+	if row.OrbID != nil && *row.OrbID != "" {
+		loadedOrbID = *row.OrbID
+		if o, err := rq.GetOrb(ctx, loadedOrbID); err == nil {
 			a := s.orbAPI(ctx, o)
-			snap.Orb = &a
+			orbSnap = &a
 		}
 	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.orbID != loadedOrbID {
+		orbSnap = nil
+		if t.orbID != "" {
+			if o, err := rq.GetOrb(ctx, t.orbID); err == nil {
+				a := s.orbAPI(ctx, o)
+				orbSnap = &a
+			}
+		}
+	}
+	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, Orb: orbSnap, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
 	l := t.live
 	snap.Agent = AgentSnapshot{
 		Status: t.agentStatus, Working: l.working, State: l.State, Queue: l.Queue, PlanProposal: l.PlanProposal,

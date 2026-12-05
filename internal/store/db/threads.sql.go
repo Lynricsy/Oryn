@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
 const addThreadLabel = `-- name: AddThreadLabel :exec
@@ -72,6 +73,26 @@ func (q *Queries) CountAgentThreadsSince(ctx context.Context, since int64) (int6
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countDirectChildrenSummary = `-- name: CountDirectChildrenSummary :one
+SELECT CAST(COUNT(*) AS INTEGER) AS total,
+       CAST(COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS INTEGER) AS done
+FROM threads
+WHERE parent_thread_id = CAST(?1 AS TEXT)
+`
+
+type CountDirectChildrenSummaryRow struct {
+	Total int64 `json:"total"`
+	Done  int64 `json:"done"`
+}
+
+// Direct children count (total and idle/done) for a single parent thread (TH2-11: avoids scanning all threads).
+func (q *Queries) CountDirectChildrenSummary(ctx context.Context, parentThreadID string) (CountDirectChildrenSummaryRow, error) {
+	row := q.db.QueryRowContext(ctx, countDirectChildrenSummary, parentThreadID)
+	var i CountDirectChildrenSummaryRow
+	err := row.Scan(&i.Total, &i.Done)
+	return i, err
 }
 
 const countOpenChildren = `-- name: CountOpenChildren :one
@@ -219,6 +240,26 @@ DELETE FROM threads WHERE id = ?1
 
 func (q *Queries) DeleteThread(ctx context.Context, id string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteThread, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteThreadEntriesBatch = `-- name: DeleteThreadEntriesBatch :execrows
+DELETE FROM entries WHERE rowid IN (
+    SELECT e.rowid FROM entries AS e WHERE e.thread_id = ?1 ORDER BY e.seq LIMIT ?2
+)
+`
+
+type DeleteThreadEntriesBatchParams struct {
+	ThreadID string `json:"threadId"`
+	Lim      int64  `json:"lim"`
+}
+
+// Chunked entry deletion before deleting a long thread so write lock is not held for seconds (F13-03).
+func (q *Queries) DeleteThreadEntriesBatch(ctx context.Context, arg DeleteThreadEntriesBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteThreadEntriesBatch, arg.ThreadID, arg.Lim)
 	if err != nil {
 		return 0, err
 	}
@@ -560,6 +601,51 @@ func (q *Queries) ListDeletedOrbsWithThreads(ctx context.Context) ([]string, err
 	return items, nil
 }
 
+const listOrbThreadTitlesByOrbs = `-- name: ListOrbThreadTitlesByOrbs :many
+SELECT orb_id, title FROM threads
+WHERE orb_id IN (/*SLICE:orb_ids*/?)
+ORDER BY created_at, id
+`
+
+type ListOrbThreadTitlesByOrbsRow struct {
+	OrbID *string `json:"orbId"`
+	Title string  `json:"title"`
+}
+
+// Batch fetch earliest thread title per orb ID for stats/orbs without full ListThreads scan.
+func (q *Queries) ListOrbThreadTitlesByOrbs(ctx context.Context, orbIds []*string) ([]ListOrbThreadTitlesByOrbsRow, error) {
+	query := listOrbThreadTitlesByOrbs
+	var queryParams []interface{}
+	if len(orbIds) > 0 {
+		for _, v := range orbIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:orb_ids*/?", strings.Repeat(",?", len(orbIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:orb_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrbThreadTitlesByOrbsRow{}
+	for rows.Next() {
+		var i ListOrbThreadTitlesByOrbsRow
+		if err := rows.Scan(&i.OrbID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScheduleThreads = `-- name: ListScheduleThreads :many
 SELECT id, state, pinned, orb_id FROM threads
 WHERE schedule_id = CAST(?1 AS TEXT) AND archived_at IS NULL
@@ -755,6 +841,49 @@ func (q *Queries) ListThreadPullCandidates(ctx context.Context, arg ListThreadPu
 			&i.BotID,
 			&i.OriginBotID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadTitlesByIDs = `-- name: ListThreadTitlesByIDs :many
+SELECT id, title FROM threads WHERE id IN (/*SLICE:ids*/?)
+`
+
+type ListThreadTitlesByIDsRow struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// Batch fetch thread titles by ID list (F13-07 / AP1-14: avoids full ListThreads scans).
+func (q *Queries) ListThreadTitlesByIDs(ctx context.Context, ids []string) ([]ListThreadTitlesByIDsRow, error) {
+	query := listThreadTitlesByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadTitlesByIDsRow{}
+	for rows.Next() {
+		var i ListThreadTitlesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -3,9 +3,11 @@ package agentcfg
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -30,27 +32,59 @@ type SlashCommandDef struct {
 }
 
 // SlashCommands 列出 omp-home 里的技能与文件命令，按路径顺序；读不到或 frontmatter 不合法的文件跳过。
+// 直接定位 commands/*.md 与 skills/*/SKILL.md，避免像 h.List() 那样全目录遍历并对无关文件逐个做 SHA-256。
 func (h *Home) SlashCommands() ([]SlashCommandDef, error) {
-	files, err := h.List()
-	if err != nil {
-		return nil, fmt.Errorf("列出斜杠命令: %w", err)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	type item struct {
+		rel   string
+		abs   string
+		skill bool
 	}
+	var items []item
+	if ents, err := os.ReadDir(filepath.Join(h.dir, "commands")); err == nil {
+		for _, de := range ents {
+			name := de.Name()
+			if !strings.HasSuffix(name, ".md") {
+				continue
+			}
+			rel := "commands/" + name
+			if Excluded(rel) {
+				continue
+			}
+			abs := filepath.Join(h.dir, "commands", name)
+			if st, err := os.Lstat(abs); err == nil && st.Mode().IsRegular() {
+				items = append(items, item{rel: rel, abs: abs, skill: false})
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if ents, err := os.ReadDir(filepath.Join(h.dir, "skills")); err == nil {
+		for _, de := range ents {
+			if !de.IsDir() {
+				continue
+			}
+			rel := "skills/" + de.Name() + "/SKILL.md"
+			if Excluded(rel) {
+				continue
+			}
+			abs := filepath.Join(h.dir, "skills", de.Name(), "SKILL.md")
+			if st, err := os.Lstat(abs); err == nil && st.Mode().IsRegular() {
+				items = append(items, item{rel: rel, abs: abs, skill: true})
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].rel < items[j].rel })
 	var out []SlashCommandDef
-	for _, f := range files {
-		skill, _ := path.Match(skillsGlob, f.Path)
-		command, _ := path.Match(commandsGlob, f.Path)
-		if !skill && !command {
-			continue
-		}
-		b, _, err := h.Get(f.Path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+	for _, it := range items {
+		b, err := os.ReadFile(it.abs)
 		if err != nil {
 			continue
 		}
-		def, ok := slashCommandDef(f.Path, b, skill)
-		if ok {
+		if def, ok := slashCommandDef(it.rel, b, it.skill); ok {
 			out = append(out, def)
 		}
 	}

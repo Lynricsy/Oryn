@@ -165,7 +165,7 @@ func Authenticate(w http.ResponseWriter, r *http.Request, st *store.Store) (Prin
 		}
 		return p, nil
 	}
-	ws, cookie, ok, err := sessionFromCookie(ctx, st.Q, r)
+	ws, cookie, ok, err := sessionFromCookie(ctx, st.Reader(), r)
 	if err != nil {
 		return Principal{}, err
 	}
@@ -215,7 +215,7 @@ func DeviceByToken(ctx context.Context, st *store.Store, tok string) (Principal,
 	if ids.TokenPrefix(tok) != "odt" {
 		return Principal{}, false
 	}
-	dev, err := st.Q.GetDeviceByTokenHash(ctx, ids.Hash(tok))
+	dev, err := st.Reader().GetDeviceByTokenHash(ctx, ids.Hash(tok))
 	if err != nil || dev.RevokedAt != nil {
 		return Principal{}, false
 	}

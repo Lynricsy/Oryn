@@ -130,7 +130,7 @@ func (s *Server) GetUsageStats(w http.ResponseWriter, r *http.Request, params ap
 	if !ok {
 		return
 	}
-	u, err := stats.Usage(r.Context(), s.Store.Q, stats.UsageQuery{
+	u, err := stats.Usage(r.Context(), s.Store.Reader(), stats.UsageQuery{
 		GroupBy: string(params.GroupBy), Series: string(deref(params.Series)), From: from, To: to, Loc: loc,
 		Filter: stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model},
 		Limit:  deref(params.Limit),
@@ -151,7 +151,7 @@ func (s *Server) ExportUsageRecords(w http.ResponseWriter, r *http.Request, para
 		return
 	}
 	f := stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model}
-	n, err := stats.CountUsageRecords(r.Context(), s.Store.Q, from, to, f)
+	n, err := stats.CountUsageRecords(r.Context(), s.Store.Reader(), from, to, f)
 	if err != nil {
 		writeStatsErr(w, err)
 		return
@@ -163,7 +163,7 @@ func (s *Server) ExportUsageRecords(w http.ResponseWriter, r *http.Request, para
 	setAttachment(w.Header(), stats.ExportFileName("usage", "records", from, to, "csv"))
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	if err := stats.WriteUsageRecords(r.Context(), s.Store.Q, w, from, to, f); err != nil {
+	if err := stats.WriteUsageRecords(r.Context(), s.Store.Reader(), w, from, to, f); err != nil {
 		slog.Warn("导出用量明细失败", "err", err)
 	}
 }
@@ -178,7 +178,7 @@ func (s *Server) GetToolStats(w http.ResponseWriter, r *http.Request, params api
 		return
 	}
 	series := string(deref(params.Series))
-	t, err := stats.Tools(r.Context(), s.Store.Q, stats.ToolQuery{
+	t, err := stats.Tools(r.Context(), s.Store.Reader(), stats.ToolQuery{
 		Series: series, From: from, To: to, Loc: loc,
 		Filter: stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread},
 		Limit:  deref(params.Limit),
@@ -208,7 +208,7 @@ func (s *Server) GetOrbStats(w http.ResponseWriter, r *http.Request, params apig
 	if groupBy == "" {
 		groupBy = string(apigen.OrbGroupByType)
 	}
-	o, err := stats.Orbs(r.Context(), s.Store.Q, stats.OrbQuery{
+	o, err := stats.Orbs(r.Context(), s.Store.Reader(), stats.OrbQuery{
 		GroupBy: groupBy, From: from, To: to, Loc: loc, Project: params.Project, Orb: params.Orb,
 	}, time.Now().UnixMilli())
 	if err != nil {
@@ -223,7 +223,7 @@ func (s *Server) GetOrbStats(w http.ResponseWriter, r *http.Request, params apig
 func (s *Server) GetOrbTimeline(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.GetOrbTimelineParams) {
 	now := time.Now()
 	from, to := stats.Window(params.From, params.To, now)
-	tl, err := stats.Timeline(r.Context(), s.Store.Q, id, from, to, now.UnixMilli())
+	tl, err := stats.Timeline(r.Context(), s.Store.Reader(), id, from, to, now.UnixMilli())
 	if err != nil {
 		writeStatsErr(w, err)
 		return
@@ -244,7 +244,7 @@ func (s *Server) GetOutputStats(w http.ResponseWriter, r *http.Request, params a
 	if groupBy == "" {
 		groupBy = string(apigen.OutputGroupByDay)
 	}
-	o, err := stats.Output(r.Context(), s.Store.Q, stats.OutputQuery{
+	o, err := stats.Output(r.Context(), s.Store.Reader(), stats.OutputQuery{
 		GroupBy: groupBy, From: from, To: to, Loc: loc, Project: params.Project, Space: params.Space,
 	})
 	if err != nil {

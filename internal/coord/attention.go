@@ -156,7 +156,7 @@ func (a *attentionBuild) note(threadID, requestID string) (*db.Notification, err
 	ns, ok := a.notes[threadID]
 	if !ok {
 		var err error
-		if ns, err = a.s.st.Q.ListAttentionNotifications(a.ctx, &threadID); err != nil {
+		if ns, err = a.s.st.Reader().ListAttentionNotifications(a.ctx, &threadID); err != nil {
 			return nil, err
 		}
 		a.notes[threadID] = ns
@@ -213,7 +213,7 @@ func ompFrame(f json.RawMessage) *apigen.OmpFrame {
 func (a *attentionBuild) waiting() ([]apigen.AttentionWaiting, error) {
 	s := a.s
 	out := []apigen.AttentionWaiting{}
-	cards, err := s.st.Q.ListAttentionConfirmations(a.ctx, db.ListAttentionConfirmationsParams{
+	cards, err := s.st.Reader().ListAttentionConfirmations(a.ctx, db.ListAttentionConfirmationsParams{
 		Since: s.cfg.Now().Add(-confirmTTL).UnixMilli(), BotID: a.botID,
 	})
 	if err != nil {
@@ -247,7 +247,7 @@ func (a *attentionBuild) waiting() ([]apigen.AttentionWaiting, error) {
 		out = append(out, w)
 	}
 
-	queued, err := s.st.Q.ListAttentionGateQueue(a.ctx, a.botID)
+	queued, err := s.st.Reader().ListAttentionGateQueue(a.ctx, a.botID)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func (a *attentionBuild) asks(carded, deskIDs map[string]bool) ([]apigen.Attenti
 		if len(frames) == 0 {
 			continue
 		}
-		row, err := s.st.Q.GetAttentionConversation(a.ctx, id)
+		row, err := s.st.Reader().GetAttentionConversation(a.ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -325,7 +325,7 @@ func (a *attentionBuild) asks(carded, deskIDs map[string]bool) ([]apigen.Attenti
 			out = append(out, w)
 		}
 	}
-	rows, err := s.st.Q.ListAttentionAwaitingConversations(a.ctx, a.botID)
+	rows, err := s.st.Reader().ListAttentionAwaitingConversations(a.ctx, a.botID)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +350,7 @@ func (a *attentionBuild) desktopAsks() ([]apigen.AttentionWaiting, error) {
 	if s.machines == nil {
 		return out, nil
 	}
-	list, err := s.st.Q.ListBots(a.ctx, false)
+	list, err := s.st.Reader().ListBots(a.ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func (a *attentionBuild) desktopAsks() ([]apigen.AttentionWaiting, error) {
 			Kind: apigen.AttentionDesktopAsk, BotID: b.ID, ThreadID: ask.ThreadID, RequestID: &ask.RequestID, AskKind: &ask.Kind,
 			Title: ask.Reason, CreatedAt: s.nowMs(),
 		}
-		if th, err := s.st.Q.GetThread(a.ctx, ask.ThreadID); err == nil {
+		if th, err := s.st.Reader().GetThread(a.ctx, ask.ThreadID); err == nil {
 			w.CreatedAt = th.StateChangedAt
 		}
 		if err := a.withNote(&w, ask.RequestID); err != nil {
@@ -421,7 +421,7 @@ func screenAsk(o apigen.Orb, screen string) *apigen.OrbDesktopAsk {
 
 // workers 把 Bot 派出、等你或出错的工作线程追加进 waiting，返回在跑（working / provisioning）的按 Bot 计数。
 func (a *attentionBuild) workers(waiting *[]apigen.AttentionWaiting) (map[string]int, error) {
-	rows, err := a.s.st.Q.ListAttentionWorkers(a.ctx, a.botID)
+	rows, err := a.s.st.Reader().ListAttentionWorkers(a.ctx, a.botID)
 	if err != nil {
 		return nil, err
 	}

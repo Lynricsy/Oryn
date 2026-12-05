@@ -163,7 +163,10 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 		return
 	}
 	// 默认的同源 Origin 校验保留：匿名连接没有票据，只允许本站页面发起
-	ws, err := websocket.Accept(w, r, nil)
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		CompressionMode:      websocket.CompressionContextTakeover,
+		CompressionThreshold: 512,
+	})
 	if err != nil {
 		h.mu.Lock()
 		h.releasePublicLocked(sub.ShareID)
@@ -287,14 +290,18 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 	if err != nil {
 		return nil, err
 	}
+	type publicRawEntries struct {
+		Type        string          `json:"type"`
+		Entries     json.RawMessage `json:"entries"`
+		LeafEntryID *string         `json:"leafEntryId,omitempty"`
+		LastSeq     int64           `json:"lastSeq"`
+	}
 	var tip []branchLink
-	var prev []threads.Entry
-	prevRelease := func() {}
-	defer func() { prevRelease() }() // 出错或断开时归还尚未发出那页的读取预算
+	var prevJSON json.RawMessage
+	var prevLastSeq int64
 	flush := func(last int64) {
-		c.send(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: prev, LeafEntryID: snap.LeafEntryID, LastSeq: last})
-		prevRelease() // 已序列化进发送队列（受 publicReplayWindow 约束），条目本身不再需要
-		prevRelease = func() {}
+		c.send(publicRawEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: prevJSON, LeafEntryID: snap.LeafEntryID, LastSeq: last})
+		prevJSON = nil
 	}
 	for {
 		if err := h.waitReplayWindow(ctx, c, mine); err != nil {
@@ -304,22 +311,33 @@ func (h *Hub) replayPublic(ctx context.Context, c *conn, sub PublicSub, mine *pu
 		if err != nil {
 			return nil, err
 		}
+		// RT1-06：立刻序列化当页条目并归还 readBudget，绝不在持有一页预算的同时阻塞等下一页预算，
+		// 彻底消除多观众并发补发时的读取预算死锁/饥饿风险。
+		var curJSON json.RawMessage
+		var curLastSeq int64
+		if len(es) > 0 {
+			if ls := linksOf(es); len(ls) > 0 {
+				tip = ls[len(ls)-1:]
+			}
+			curLastSeq = es[len(es)-1].Seq
+			curJSON, err = json.Marshal(es)
+		}
+		release()
+		if err != nil {
+			return nil, err
+		}
 		// 每页晚一步发出：最后一页的 lastSeq 要带快照的 last_seq（客户端据此知道补发到哪了）
-		if prev != nil {
+		if prevJSON != nil {
 			if len(es) == 0 {
 				flush(snap.LastSeq)
 			} else {
-				flush(prev[len(prev)-1].Seq)
+				flush(prevLastSeq)
 			}
 		}
 		if len(es) == 0 {
-			release()
 			return tip, nil
 		}
-		if ls := linksOf(es); len(ls) > 0 {
-			tip = ls[len(ls)-1:]
-		}
-		prev, prevRelease = es, release
+		prevJSON, prevLastSeq = curJSON, curLastSeq
 	}
 }
 
@@ -434,21 +452,35 @@ func (h *Hub) toPublicLocked(threadID string, b []byte) {
 }
 
 // publicEntriesLocked 把新条目逐条过各连接的过滤后发 entries（不带 threadId），再把这批条目交给分支跟踪。
-// 调用方持有 h.mu。
+// RT1-07：同一 shareID 的多观众共享一次过滤与 JSON 序列化结果，避免在 h.mu 下重复编码。调用方持有 h.mu。
 func (h *Hub) publicEntriesLocked(threadID string, es []threads.Entry, leaf *string, lastSeq int64) {
 	ev := branchEvent{entries: true, links: linksOf(es), leaf: deref(leaf)}
+	var encoded map[string][]byte
 	for c, ps := range h.pubs[threadID] {
-		out := make([]threads.Entry, 0, len(es))
-		for _, e := range es {
-			if ps.filter == nil {
-				continue
+		if ps.filter != nil {
+			var b []byte
+			var hit bool
+			if encoded != nil {
+				b, hit = encoded[ps.shareID]
 			}
-			if pe, ok := ps.filter(e); ok {
-				out = append(out, pe)
+			if !hit {
+				out := make([]threads.Entry, 0, len(es))
+				for _, e := range es {
+					if pe, ok := ps.filter(e); ok {
+						out = append(out, pe)
+					}
+				}
+				if len(out) > 0 {
+					b = marshal(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: out, LeafEntryID: leaf, LastSeq: lastSeq})
+				}
+				if ps.shareID != "" {
+					if encoded == nil {
+						encoded = make(map[string][]byte, 2)
+					}
+					encoded[ps.shareID] = b
+				}
 			}
-		}
-		if len(out) > 0 {
-			if b := marshal(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: out, LeafEntryID: leaf, LastSeq: lastSeq}); b != nil {
+			if b != nil {
 				if ps.buffering {
 					ps.stash(c, b)
 				} else {

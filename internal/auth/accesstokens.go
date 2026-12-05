@@ -148,7 +148,7 @@ func AccessTokenByToken(ctx context.Context, st *store.Store, tok string) (Princ
 	if ids.TokenPrefix(tok) != AccessTokenPrefix {
 		return Principal{}, false
 	}
-	row, err := st.Q.GetAccessTokenByHash(ctx, ids.Hash(tok))
+	row, err := st.Reader().GetAccessTokenByHash(ctx, ids.Hash(tok))
 	now := time.Now()
 	if err != nil || !accessTokenLive(row, now) {
 		return Principal{}, false
@@ -172,7 +172,7 @@ func accessTokenLive(row db.AccessToken, now time.Time) bool {
 // 限定项目的令牌只对白名单里的项目为真：白名单被级联删光后对任何项目都为假，也不能建无项目线程（D2）。
 // 令牌不存在时为假。
 func AccessTokenAllowsProject(ctx context.Context, st *store.Store, tokenID, projectID string) (bool, error) {
-	row, err := st.Q.GetAccessToken(ctx, tokenID)
+	row, err := st.Reader().GetAccessToken(ctx, tokenID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -185,7 +185,7 @@ func AccessTokenAllowsProject(ctx context.Context, st *store.Store, tokenID, pro
 	if projectID == "" {
 		return false, nil
 	}
-	ps, err := st.Q.ListAccessTokenProjects(ctx, tokenID)
+	ps, err := st.Reader().ListAccessTokenProjects(ctx, tokenID)
 	if err != nil {
 		return false, err
 	}

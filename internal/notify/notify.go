@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -146,9 +147,14 @@ type Service struct {
 	queue       []event
 	wake        chan struct{}
 	deliverWake chan struct{}
-	// deliverMu 串行化投递轮次；unsaved 是已发出、结果还没写进库的投递（投递 ID → 发送结果），只在持 deliverMu 时读写。
+	// deliverMu 串行化投递轮次；unsaved 是已发出、结果还没写进库的投递（投递 ID → 发送结果），由 unsavedMu 保护。
 	deliverMu sync.Mutex
+	unsavedMu sync.Mutex
 	unsaved   map[string]Result
+
+	// revokeCh 在 Run 期间把请求解决后的外部撤回（Telegram 按钮 / WebPush withdraw）移出 eventLoop（NT1-03）。
+	revokeCh  chan string
+	runActive atomic.Bool
 
 	// stateMu 串行化渠道 state 的读改写（Telegram offset / 绑定码 / 绑定结果）。
 	stateMu sync.Mutex
@@ -246,6 +252,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 		roomBatches: map[roomKey]*roomBatch{},
 		wake:        make(chan struct{}, 1),
 		deliverWake: make(chan struct{}, 1),
+		revokeCh:    make(chan string, 256),
 		unsaved:     map[string]Result{},
 		pollers:     map[string]*poller{},
 	}
@@ -264,7 +271,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 func (s *Service) now() int64 { return s.cfg.Now().UnixMilli() }
 
 func (s *Service) loadUnread(ctx context.Context) error {
-	ts, err := s.st.Q.ListUnreadNotificationThreads(ctx)
+	ts, err := s.st.Reader().ListUnreadNotificationThreads(ctx)
 	if err != nil {
 		return err
 	}
@@ -282,9 +289,10 @@ func (s *Service) Run(ctx context.Context) {
 	s.tgMu.Lock()
 	s.runCtx = ctx
 	s.tgMu.Unlock()
+	s.runActive.Store(true)
 	s.reloadTelegram(ctx)
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		s.eventLoop(ctx)
@@ -293,7 +301,12 @@ func (s *Service) Run(ctx context.Context) {
 		defer wg.Done()
 		s.deliverLoop(ctx)
 	}()
+	go func() {
+		defer wg.Done()
+		s.revokeLoop(ctx)
+	}()
 	wg.Wait()
+	s.runActive.Store(false)
 	s.tgMu.Lock()
 	for id, p := range s.pollers {
 		p.cancel()
@@ -301,6 +314,20 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.runCtx = nil
 	s.tgMu.Unlock()
+}
+
+func (s *Service) revokeLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case id := <-s.revokeCh:
+			rctx, cancel := context.WithTimeout(ctx, httpTimeout)
+			s.revokeButtons(rctx, id)
+			s.withdraw(rctx, id)
+			cancel()
+		}
+	}
 }
 
 func (s *Service) eventLoop(ctx context.Context) {
@@ -800,7 +827,7 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 
 // dropUnreadIfNone 在预先登记的未读没有落成通知时，按库里的实际情况更正未读集合。
 func (s *Service) dropUnreadIfNone(ctx context.Context, threadID string) {
-	ts, err := s.st.Q.ListUnreadNotificationThreads(ctx)
+	ts, err := s.st.Reader().ListUnreadNotificationThreads(ctx)
 	if err != nil {
 		return
 	}
@@ -822,7 +849,7 @@ func pendingRow(d db.InsertNotificationDeliveryParams) db.NotificationDelivery {
 
 // lastAssistantText 返回最近一条有文本的 assistant 消息的摘要（≤200 字符），没有则空。
 func (s *Service) lastAssistantText(ctx context.Context, threadID string) string {
-	rows, err := s.st.Q.ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: threadID, Limit: 20})
+	rows, err := s.st.Reader().ListRecentMainMessages(ctx, db.ListRecentMainMessagesParams{ThreadID: threadID, Limit: 20})
 	if err != nil {
 		return ""
 	}
@@ -844,6 +871,17 @@ func (s *Service) resolve(ctx context.Context, threadID, requestID string) {
 	}
 	if len(nids) > 0 {
 		s.out.NotificationsResolved(nids, s.now())
+	}
+	if s.runActive.Load() {
+		for _, id := range nids {
+			select {
+			case s.revokeCh <- id:
+			default:
+				// 队列满时跳过同步阻塞，避免拖慢站内事件循环
+				slog.Warn("notify: 撤回队列已满，跳过异步撤回", "notification", id)
+			}
+		}
+		return
 	}
 	for _, id := range nids {
 		s.revokeButtons(ctx, id)
@@ -877,7 +915,8 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 	if unreadOnly {
 		onlyUnread = 1
 	}
-	rows, err := s.st.Q.ListNotifications(ctx, db.ListNotificationsParams{Before: before, UnreadOnly: onlyUnread, Limit: int64(limit)})
+	q := s.st.Reader()
+	rows, err := q.ListNotifications(ctx, db.ListNotificationsParams{Before: before, UnreadOnly: onlyUnread, Limit: int64(limit)})
 	if err != nil {
 		return apigen.NotificationList{}, err
 	}
@@ -887,7 +926,7 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 		for i, r := range rows {
 			nids[i] = r.ID
 		}
-		dels, err := s.st.Q.ListDeliveriesByNotifications(ctx, nids)
+		dels, err := q.ListDeliveriesByNotifications(ctx, nids)
 		if err != nil {
 			return apigen.NotificationList{}, err
 		}
@@ -899,7 +938,7 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 	if err != nil {
 		return apigen.NotificationList{}, err
 	}
-	unread, err := s.st.Q.CountUnreadNotifications(ctx)
+	unread, err := q.CountUnreadNotifications(ctx)
 	if err != nil {
 		return apigen.NotificationList{}, err
 	}

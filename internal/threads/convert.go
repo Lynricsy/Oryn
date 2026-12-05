@@ -108,7 +108,7 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 // orbAPI 把 orb 行转换成 API 形态（orbs.View），特性取活动 link 的 hello（M11b），附 M37 的 swap / rollback；
 // 读库失败时记录并返回已有字段。
 func (s *Service) orbAPI(ctx context.Context, o db.Orb) apigen.Orb {
-	v, err := orbs.View(ctx, s.st.Q, o)
+	v, err := orbs.View(ctx, s.st.Reader(), o)
 	if err != nil {
 		slog.Warn("threads: 转换 orb 失败", "orb", o.ID, "err", err)
 		return apigen.Orb{ID: o.ID, ProviderID: o.ProviderID, Type: o.Type, Image: o.Image, ProjectID: o.ProjectID,
@@ -172,8 +172,8 @@ func (s *Service) orbError(ctx context.Context, orbID *string, reasons map[strin
 		return e
 	}
 	var out *apigen.ThreadError
-	if o, err := s.st.Q.GetOrb(ctx, *orbID); err == nil && o.State == orbStateFailed {
-		reason, err := orbs.FailureReason(ctx, s.st.Q, o.ID)
+	if o, err := s.st.Reader().GetOrb(ctx, *orbID); err == nil && o.State == orbStateFailed {
+		reason, err := orbs.FailureReason(ctx, s.st.Reader(), o.ID)
 		if err != nil {
 			slog.Warn("threads: 读取 orb 失败原因失败", "orb", o.ID, "err", err)
 		}
@@ -183,9 +183,10 @@ func (s *Service) orbError(ctx context.Context, orbID *string, reasons map[strin
 	return out
 }
 
-// threadAPI 读取线程行、标签与子线程计数。
+// threadAPI 读取线程行、标签与子线程计数（TH2-11：单线程走索引计数，不再全表扫描 threads）。
 func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, error) {
-	labels, err := s.st.Q.ListThreadLabels(ctx, t.ID)
+	q := s.st.Reader()
+	labels, err := q.ListThreadLabels(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
 	}
@@ -193,16 +194,17 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t, map[string]*apigen.ThreadError{})
 	out.Workspace = s.workspaceView(ctx, t)
-	children, err := s.childCounts(ctx)
+	cs, err := q.CountDirectChildrenSummary(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	if c, ok := children[t.ID]; ok {
-		out.ChildCount, out.ChildDoneCount = &c[0], &c[1]
+	if cs.Total > 0 {
+		total, done := int(cs.Total), int(cs.Done)
+		out.ChildCount, out.ChildDoneCount = &total, &done
 	}
 	out.Activity = s.activityPtr(t.ID)
 	out.PublicShares = s.publicShares(ctx, t.ID)
-	pulls, err := s.st.Q.ListThreadPulls(ctx, t.ID)
+	pulls, err := q.ListThreadPulls(ctx, t.ID)
 	if err != nil {
 		return apigen.Thread{}, err
 	}
@@ -214,7 +216,7 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		return apigen.Thread{}, err
 	}
 	out.GithubTask = task
-	switch w, err := s.st.Q.GetThreadWorkState(ctx, t.ID); {
+	switch w, err := q.GetThreadWorkState(ctx, t.ID); {
 	case err == nil:
 		out.WorkState = workStateAPI(w)
 	case !errors.Is(err, sql.ErrNoRows):
@@ -224,7 +226,7 @@ func (s *Service) threadAPI(ctx context.Context, t db.Thread) (apigen.Thread, er
 		// 主线有多条提醒，单数的 schedule 摘要不适用
 		return out, nil
 	}
-	sum, err := s.st.Q.GetScheduleSummary(ctx, t.ID)
+	sum, err := q.GetScheduleSummary(ctx, t.ID)
 	switch {
 	case err == nil:
 		out.Schedule = &apigen.ThreadScheduleSummary{Enabled: sum.Enabled, NextRunAt: sum.NextRunAt}
@@ -254,14 +256,15 @@ func workStateAPI(w db.ThreadWorkState) *apigen.ThreadWorkState {
 // 一个线程按设计只挂其中一种（触发规则建 issue 线程，发布哨兵另建修复线程）；万一两者都在，issue 任务优先，
 // 与列表（List）一致。
 func (s *Service) threadTask(ctx context.Context, threadID string) (*apigen.GitHubThreadTask, error) {
-	issue, err := s.st.Q.GetThreadTaskSummary(ctx, threadID)
+	q := s.st.Reader()
+	issue, err := q.GetThreadTaskSummary(ctx, threadID)
 	switch {
 	case err == nil:
 		return issueTaskAPI(db.ListThreadTaskSummariesRow(issue)), nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
-	rel, err := s.st.Q.GetThreadReleaseSummary(ctx, threadID)
+	rel, err := q.GetThreadReleaseSummary(ctx, threadID)
 	switch {
 	case err == nil:
 		return releaseTaskAPI(db.ListThreadReleaseSummariesRow(rel)), nil
@@ -315,7 +318,7 @@ func threadPullAPI(r db.ListThreadPullsRow) apigen.ThreadPull {
 
 // childCounts 返回 父线程 id → [子线程数, 处于 idle 的子线程数]。
 func (s *Service) childCounts(ctx context.Context) (map[string][2]int, error) {
-	all, err := s.st.Q.ListThreads(ctx, db.ListThreadsParams{})
+	all, err := s.st.Reader().ListThreads(ctx, db.ListThreadsParams{})
 	if err != nil {
 		return nil, err
 	}

@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 )
 
 //go:embed all:dist
@@ -94,17 +96,38 @@ func handler(sub fs.FS, frameSrc, officeSrc string) http.Handler {
 	}
 	csp := withSources(ContentSecurityPolicy, frameSrc, officeSrc)
 	files := http.FileServerFS(sub)
+	// embed.FS 的文件 ModTime 为零，导致浏览器对 no-cache 资源（index.html、theme-init.js、sw.js、
+	// /pdfjs/*、/office/*）永远拿不到 304；按文件内容 SHA-256 懒缓存强 ETag，让 http.FileServerFS
+	// 原生处理 If-None-Match 返回 304 Not Modified。
+	var etags sync.Map
+	etagFor := func(name string) string {
+		if v, ok := etags.Load(name); ok {
+			return v.(string)
+		}
+		b, err := fs.ReadFile(sub, name)
+		if err != nil {
+			return ""
+		}
+		sum := sha256.Sum256(b)
+		tag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		etags.Store(name, tag)
+		return tag
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w.Header(), csp)
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if p == "" {
 			p = "index.html"
 		}
-		if _, err := fs.Stat(sub, p); err != nil {
+		info, err := fs.Stat(sub, p)
+		if err != nil {
 			// SPA 路由回退
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = "/"
 			w.Header().Set("Cache-Control", "no-cache")
+			if tag := etagFor("index.html"); tag != "" {
+				w.Header().Set("ETag", tag)
+			}
 			files.ServeHTTP(w, r2)
 			return
 		}
@@ -112,6 +135,13 @@ func handler(sub fs.FS, frameSrc, officeSrc string) http.Handler {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if !info.IsDir() {
+			if tag := etagFor(p); tag != "" {
+				w.Header().Set("ETag", tag)
+			}
+		} else if tag := etagFor(path.Join(p, "index.html")); tag != "" {
+			w.Header().Set("ETag", tag)
 		}
 		files.ServeHTTP(w, r)
 	})

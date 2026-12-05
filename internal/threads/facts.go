@@ -308,42 +308,54 @@ func nowFunc(now func() int64) func() int64 {
 // 之后每个事务再处理 500 条（ListEntriesAfter 翻页），直到取尽。now 为 nil 时用 time.Now。
 func RebuildThreadFacts(ctx context.Context, st *store.Store, threadID string, now func() int64) error {
 	now = nowFunc(now)
+	type parsedRow struct {
+		seq  int64
+		file string
+		pe   ParsedEntry
+	}
+	rq := st.Reader()
 	var after int64
 	for first := true; ; first = false {
-		done := false
+		// 读分页与 ParseLine 移出写事务，缩短 SQLite 写锁持有时间。
+		rows, err := rq.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: threadID, AfterSeq: after, Limit: rebuildPage})
+		if err != nil {
+			return err
+		}
+		done := len(rows) < rebuildPage
 		next := after
-		err := st.Tx(ctx, func(q *db.Queries) error {
-			if first {
-				if err := q.DeleteThreadUsage(ctx, threadID); err != nil {
-					return err
-				}
-				if err := q.DeleteThreadToolCalls(ctx, threadID); err != nil {
-					return err
-				}
-				if err := q.DeleteThreadTurns(ctx, threadID); err != nil {
-					return err
-				}
+		batch := make([]parsedRow, 0, len(rows))
+		for _, e := range rows {
+			next = e.Seq
+			pe, err := ParseLine(string(e.Payload))
+			if err != nil {
+				continue
 			}
-			rows, err := q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: threadID, AfterSeq: after, Limit: rebuildPage})
+			batch = append(batch, parsedRow{seq: e.Seq, file: e.File, pe: pe})
+		}
+		if first || len(batch) > 0 {
+			err = st.Tx(ctx, func(q *db.Queries) error {
+				if first {
+					if err := q.DeleteThreadUsage(ctx, threadID); err != nil {
+						return err
+					}
+					if err := q.DeleteThreadToolCalls(ctx, threadID); err != nil {
+						return err
+					}
+					if err := q.DeleteThreadTurns(ctx, threadID); err != nil {
+						return err
+					}
+				}
+				ts := now()
+				for _, r := range batch {
+					if err := writeFacts(ctx, q, threadID, r.seq, r.file, r.pe, ts); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 			if err != nil {
 				return err
 			}
-			ts := now()
-			for _, e := range rows {
-				pe, err := ParseLine(string(e.Payload))
-				if err != nil {
-					continue
-				}
-				if err := writeFacts(ctx, q, threadID, e.Seq, e.File, pe, ts); err != nil {
-					return err
-				}
-				next = e.Seq
-			}
-			done = len(rows) < rebuildPage
-			return nil
-		})
-		if err != nil {
-			return err
 		}
 		if done {
 			return nil

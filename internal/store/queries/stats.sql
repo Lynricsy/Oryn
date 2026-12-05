@@ -240,8 +240,8 @@ SELECT
          THEN (u.ts + CAST(sqlc.arg(offset_ms) AS INTEGER)) / CAST(sqlc.arg(bucket_ms) AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(sqlc.arg(dim) AS INTEGER)
          WHEN 1 THEN COALESCE(u.thread_id, '')
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = u.thread_id), u.project_id, '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = u.thread_id), u.space_id, '')
+         WHEN 2 THEN COALESCE(t.project_id, u.project_id, '')
+         WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
@@ -258,12 +258,13 @@ SELECT
     CAST(TOTAL(CASE WHEN u.duration_ms > 0 THEN u.output_tokens ELSE 0 END) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(CASE WHEN u.duration_ms > 0 THEN u.duration_ms ELSE 0 END) AS INTEGER) AS duration_ms
 FROM usage_records u
+LEFT JOIN threads t ON t.id = u.thread_id
 WHERE u.ts >= @from_ts AND u.ts < @to_ts
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR u.thread_id = CAST(sqlc.narg(thread) AS TEXT))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = u.thread_id), u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = u.thread_id), u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
 GROUP BY 1, 2;
 
@@ -276,8 +277,8 @@ SELECT
          THEN (x.q * 900000 + CAST(sqlc.arg(offset_ms) AS INTEGER)) / CAST(sqlc.arg(bucket_ms) AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(sqlc.arg(dim) AS INTEGER)
          WHEN 1 THEN x.thread_id
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '')
+         WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
+         WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
@@ -294,12 +295,13 @@ SELECT
     CAST(TOTAL(x.timed_output_tokens) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
 FROM usage_q x
+LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
 WHERE x.q >= @from_q AND x.q < @to_q
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR (x.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND x.thread_id <> ''))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR x.provider || '/' || x.model = CAST(sqlc.narg(model) AS TEXT))
 GROUP BY 1, 2;
 
@@ -310,19 +312,20 @@ SELECT
          THEN (c.ts + CAST(sqlc.arg(offset_ms) AS INTEGER)) / CAST(sqlc.arg(bucket_ms) AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(sqlc.arg(dim) AS INTEGER)
          WHEN 1 THEN COALESCE(c.thread_id, '')
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = c.thread_id), c.project_id, '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = c.thread_id), c.space_id, '')
+         WHEN 2 THEN COALESCE(t.project_id, c.project_id, '')
+         WHEN 3 THEN COALESCE(t.space_id, c.space_id, '')
          WHEN 6 THEN c.tool
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS calls,
     CAST(TOTAL(c.is_error) AS INTEGER) AS errors
 FROM tool_calls c
+LEFT JOIN threads t ON t.id = c.thread_id
 WHERE c.ts >= @from_ts AND c.ts < @to_ts
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR c.thread_id = CAST(sqlc.narg(thread) AS TEXT))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = c.thread_id), c.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, c.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = c.thread_id), c.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, c.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
 GROUP BY 1, 2;
 
 -- StatsToolAgg over the rollup tool_q (see StatsUsageAggQ).
@@ -332,19 +335,20 @@ SELECT
          THEN (x.q * 900000 + CAST(sqlc.arg(offset_ms) AS INTEGER)) / CAST(sqlc.arg(bucket_ms) AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(sqlc.arg(dim) AS INTEGER)
          WHEN 1 THEN x.thread_id
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '')
+         WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
+         WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 6 THEN x.tool
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.calls) AS INTEGER) AS calls,
     CAST(TOTAL(x.errors) AS INTEGER) AS errors
 FROM tool_q x
+LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
 WHERE x.q >= @from_q AND x.q < @to_q
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR (x.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND x.thread_id <> ''))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
 GROUP BY 1, 2;
 
 -- dim 1 / 2 / 3 (see StatsUsageAgg).
@@ -354,17 +358,18 @@ SELECT
          THEN (r.ts + CAST(sqlc.arg(offset_ms) AS INTEGER)) / CAST(sqlc.arg(bucket_ms) AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(sqlc.arg(dim) AS INTEGER)
          WHEN 1 THEN COALESCE(r.thread_id, '')
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = r.thread_id), r.project_id, '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = r.thread_id), r.space_id, '')
+         WHEN 2 THEN COALESCE(t.project_id, r.project_id, '')
+         WHEN 3 THEN COALESCE(t.space_id, r.space_id, '')
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS turns
 FROM turns r
+LEFT JOIN threads t ON t.id = r.thread_id
 WHERE r.ts >= @from_ts AND r.ts < @to_ts
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR r.thread_id = CAST(sqlc.narg(thread) AS TEXT))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = r.thread_id), r.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, r.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = r.thread_id), r.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, r.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
 GROUP BY 1, 2;
 
 -- StatsTurnAgg over the rollup turn_q (see StatsUsageAggQ).
@@ -374,17 +379,18 @@ SELECT
          THEN (x.q * 900000 + CAST(sqlc.arg(offset_ms) AS INTEGER)) / CAST(sqlc.arg(bucket_ms) AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(sqlc.arg(dim) AS INTEGER)
          WHEN 1 THEN x.thread_id
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '')
+         WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
+         WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.turns) AS INTEGER) AS turns
 FROM turn_q x
+LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
 WHERE x.q >= @from_q AND x.q < @to_q
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR (x.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND x.thread_id <> ''))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
 GROUP BY 1, 2;
 
 -- Earliest usage fact time; 0 when there is none.
@@ -394,18 +400,23 @@ SELECT CAST(COALESCE(MIN(ts), 0) AS INTEGER) AS min_ts FROM usage_records;
 -- name: SumUsageCost :one
 SELECT CAST(TOTAL(cost_usd) AS REAL) AS cost_usd FROM usage_records WHERE ts >= @from_ts AND ts < @to_ts;
 
+-- name: SumUsageCostQ :one
+SELECT CAST(TOTAL(cost_usd) AS REAL) AS cost_usd FROM usage_q WHERE q >= @from_q AND q < @to_q;
+
 -- name: CountUsageRecords :one
 SELECT CAST(COUNT(*) AS INTEGER) AS n
 FROM usage_records u
+LEFT JOIN threads t ON t.id = u.thread_id
 WHERE u.ts >= @from_ts AND u.ts < @to_ts
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR u.thread_id = CAST(sqlc.narg(thread) AS TEXT))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = u.thread_id), u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
+       OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = u.thread_id), u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
+       OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT));
 
 -- Keyset page of usage facts with their current attribution. First page: after_ts = from_ts, after_id = 0.
+-- max(@from_ts, @after_ts) binds the usage_records_ts index lower bound directly to the cursor (O(log N) per page).
 -- name: ListUsageRecordsPage :many
 SELECT u.id, u.ts,
     CAST(COALESCE(u.thread_id, '') AS TEXT) AS thread_id,
@@ -414,8 +425,8 @@ SELECT u.id, u.ts,
     u.provider, u.model, u.purpose, u.is_subagent, u.stop_reason,
     u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.duration_ms, u.ttft_ms
 FROM usage_records u LEFT JOIN threads t ON t.id = u.thread_id
-WHERE u.ts >= @from_ts AND u.ts < @to_ts
-  AND (u.ts > @after_ts OR (u.ts = @after_ts AND u.id > @after_id))
+WHERE u.ts >= max(CAST(@from_ts AS INTEGER), CAST(@after_ts AS INTEGER)) AND u.ts < @to_ts
+  AND (u.ts > CAST(@after_ts AS INTEGER) OR (u.ts = CAST(@after_ts AS INTEGER) AND u.id > @after_id))
   AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR u.thread_id = CAST(sqlc.narg(thread) AS TEXT))
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
@@ -477,10 +488,10 @@ WHERE kind = 'work'
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL OR COALESCE(space_id, '') = CAST(sqlc.narg(space) AS TEXT))
 ORDER BY created_at, id;
 
--- Work threads shipped inside [from_ts, to_ts) with their whole-lifetime cost.
+-- Work threads shipped inside [from_ts, to_ts) with their whole-lifetime cost (via usage_q_thread_q index).
 -- name: ListShippedThreadCosts :many
 SELECT t.id, t.project_id, t.space_id, CAST(t.shipped_at AS INTEGER) AS shipped_at,
-    CAST((SELECT TOTAL(u.cost_usd) FROM usage_records u WHERE u.thread_id = t.id) AS REAL) AS cost_usd
+    CAST((SELECT TOTAL(u.cost_usd) FROM usage_q u WHERE u.thread_id = t.id) AS REAL) AS cost_usd
 FROM threads t
 WHERE t.kind = 'work' AND t.shipped_at >= CAST(@from_ts AS INTEGER) AND t.shipped_at < CAST(@to_ts AS INTEGER)
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL OR COALESCE(t.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
@@ -553,11 +564,41 @@ WHERE orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at
 -- name: DeleteUsageBefore :execrows
 DELETE FROM usage_records WHERE ts < @before;
 
+-- Chunked retention deletes so hourly sweeps yield the write lock between batches (especially with rollup triggers).
+-- name: DeleteUsageBeforeBatch :execrows
+DELETE FROM usage_records WHERE rowid IN (
+    SELECT r.rowid FROM usage_records AS r WHERE r.ts < @before ORDER BY r.ts LIMIT @lim
+);
+
 -- name: DeleteToolCallsBefore :execrows
 DELETE FROM tool_calls WHERE ts < @before;
 
+-- name: DeleteToolCallsBeforeBatch :execrows
+DELETE FROM tool_calls WHERE rowid IN (
+    SELECT r.rowid FROM tool_calls AS r WHERE r.ts < @before ORDER BY r.ts LIMIT @lim
+);
+
 -- name: DeleteTurnsBefore :execrows
 DELETE FROM turns WHERE ts < @before;
+
+-- name: DeleteTurnsBeforeBatch :execrows
+DELETE FROM turns WHERE rowid IN (
+    SELECT r.rowid FROM turns AS r WHERE r.ts < @before ORDER BY r.ts LIMIT @lim
+);
+
+-- name: DeleteDeadOrbEventsBeforeBatch :execrows
+DELETE FROM orb_events WHERE rowid IN (
+    SELECT e.rowid FROM orb_events AS e
+    WHERE e.orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at < CAST(@before AS INTEGER))
+    LIMIT @lim
+);
+
+-- name: DeleteDeadOrbSetupRunsBeforeBatch :execrows
+DELETE FROM orb_setup_runs WHERE rowid IN (
+    SELECT r.rowid FROM orb_setup_runs AS r
+    WHERE r.orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at < CAST(@before AS INTEGER))
+    LIMIT @lim
+);
 
 -- name: DeleteBudgetAlertsBefore :execrows
 DELETE FROM budget_alerts WHERE created_at < @before;

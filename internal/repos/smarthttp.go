@@ -124,11 +124,15 @@ func (s *Service) serveSmartHTTP(w http.ResponseWriter, r *http.Request, dir str
 
 	var body io.Reader
 	if ep != EndpointInfoRefs {
+		var closeBody func()
 		var status int
 		var msg string
-		if body, status, msg = requestBody(r); status != 0 {
+		if body, closeBody, status, msg = requestBody(r); status != 0 {
 			smartError(w, status, msg)
 			return
+		}
+		if closeBody != nil {
+			defer closeBody()
 		}
 	}
 
@@ -220,18 +224,18 @@ func smartError(w http.ResponseWriter, status int, msg string) {
 }
 
 // requestBody 按 Content-Encoding 解出请求体；status 非 0 时是应当回给客户端的错误。
-func requestBody(r *http.Request) (body io.Reader, status int, msg string) {
+func requestBody(r *http.Request) (body io.Reader, closeBody func(), status int, msg string) {
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
 	case "", "identity":
-		return r.Body, 0, ""
+		return r.Body, nil, 0, ""
 	case "gzip", "x-gzip":
 		zr, err := gzip.NewReader(r.Body)
 		if err != nil {
-			return nil, http.StatusBadRequest, "oryn: gzip 请求体无效"
+			return nil, nil, http.StatusBadRequest, "oryn: gzip 请求体无效"
 		}
-		return zr, 0, ""
+		return zr, func() { _ = zr.Close() }, 0, ""
 	}
-	return nil, http.StatusUnsupportedMediaType, "oryn: 不支持的 Content-Encoding"
+	return nil, nil, http.StatusUnsupportedMediaType, "oryn: 不支持的 Content-Encoding"
 }
 
 // pktLine 把 s 编成一个 pkt-line（4 位十六进制长度含自身）。

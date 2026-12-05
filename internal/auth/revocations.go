@@ -92,7 +92,7 @@ func (s *Service) RevokeDevice(ctx context.Context, id string) error {
 func (s *Service) PrincipalValid(ctx context.Context, p Principal) (bool, error) {
 	switch p.Kind {
 	case KindDevice:
-		d, err := s.st.Q.GetDevice(ctx, p.ID)
+		d, err := s.st.Reader().GetDevice(ctx, p.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -101,7 +101,7 @@ func (s *Service) PrincipalValid(ctx context.Context, p Principal) (bool, error)
 		}
 		return d.RevokedAt == nil, nil
 	case KindWeb:
-		ws, err := s.st.Q.GetWebSession(ctx, p.ID)
+		ws, err := s.st.Reader().GetWebSession(ctx, p.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -110,7 +110,7 @@ func (s *Service) PrincipalValid(ctx context.Context, p Principal) (bool, error)
 		}
 		return ws.ExpiresAt > time.Now().UnixMilli(), nil
 	case KindToken:
-		row, err := s.st.Q.GetAccessToken(ctx, p.ID)
+		row, err := s.st.Reader().GetAccessToken(ctx, p.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

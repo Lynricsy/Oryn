@@ -58,6 +58,9 @@ type dirSession struct {
 
 // openDirSession 在 c 上开一条 sftp 子系统通道并完成版本协商；ctx 结束时通道被关闭。
 func openDirSession(ctx context.Context, c *ssh.Client) (*dirSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ch, reqs, err := c.OpenChannel("session", nil)
 	if err != nil {
 		return nil, ctxErr(ctx, err)

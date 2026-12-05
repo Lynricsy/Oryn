@@ -144,11 +144,12 @@ type conn struct {
 }
 
 // sub 是连接对一个线程的订阅；补发条目期间实时事件先进 buf。由 Hub.mu 保护。
-// term 为真时接收该线程的 terminal_output（term.watch）。
+// term 为真时接收该线程的 terminal_output（term.watch）；cancel 用于在 unsub / 重订 / 删线程时立即中止在途补发（F02-04）。
 type sub struct {
 	buffering bool
 	buf       [][]byte
 	term      bool
+	cancel    context.CancelFunc
 }
 
 // outMsg 是发送队列里的一条消息；replay 为真表示快照或补发批次（计入 conn.replay 而非 pending）。
@@ -166,7 +167,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// 来源由一次性票据保证（票据只能经已鉴权的 REST 取得）；原生客户端的 Origin 各不相同
-		InsecureSkipVerify: true,
+		InsecureSkipVerify:   true,
+		CompressionMode:      websocket.CompressionContextTakeover,
+		CompressionThreshold: 512,
 	})
 	if err != nil {
 		return
@@ -206,7 +209,13 @@ func (h *Hub) drop(c *conn) {
 	h.mu.Lock()
 	delete(h.conns, c)
 	for id, m := range h.subs {
-		delete(m, c)
+		if s := m[c]; s != nil {
+			if s.cancel != nil {
+				s.cancel()
+			}
+			c.discard(s.buf)
+			delete(m, c)
+		}
 		if len(m) == 0 {
 			delete(h.subs, id)
 		}
@@ -596,6 +605,7 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 	}
 	var snap threads.Snapshot
 	var mine *sub
+	var subCtx context.Context
 	var tailErr error
 	after := afterSeq
 	err := h.svc.Subscribe(c.ctx, threadID, func(s threads.Snapshot) {
@@ -632,7 +642,11 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 			}
 		}
 		snap = s
-		mine = &sub{buffering: true}
+		var subCancel context.CancelFunc
+		if after < s.LastSeq {
+			subCtx, subCancel = context.WithCancel(c.ctx)
+		}
+		mine = &sub{buffering: after < s.LastSeq, cancel: subCancel}
 		h.mu.Lock()
 		m := h.subs[threadID]
 		if m == nil {
@@ -640,6 +654,9 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 			h.subs[threadID] = m
 		}
 		if old := m[c]; old != nil {
+			if old.cancel != nil {
+				old.cancel()
+			}
 			c.discard(old.buf)
 			// 同一连接重新订阅（如 transcript.reset 后）不关掉已开启的终端观看
 			mine.term = old.term
@@ -652,19 +669,51 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		err = tailErr
 	}
 	if err != nil {
+		if mine != nil && mine.cancel != nil {
+			mine.cancel()
+		}
 		return err
 	}
-	for after < snap.LastSeq {
-		// 上一批（或快照）大体写出后再取下一批：补发再长也只在内存里留约一个窗口
-		if err := c.waitReplay(c.ctx, c.h.MaxPending); err != nil {
-			// 连接已断开，没有可报告的对象
-			h.unsubscribe(c, threadID, mine)
-			return nil
+	if after >= snap.LastSeq {
+		return nil
+	}
+	// F02-04：快照与订阅登记已同步完成（后续 term.watch / cmd 立即有效），将多批 entries 补发放到可取消协程，
+	// 避免读循环被长补发阻塞 ping/pong、unsub 或快速切线程。
+	go h.backfillSub(subCtx, c, threadID, mine, after, snap)
+	return nil
+}
+
+func (h *Hub) backfillSub(subCtx context.Context, c *conn, threadID string, mine *sub, after int64, snap threads.Snapshot) {
+	defer func() {
+		if mine.cancel != nil {
+			mine.cancel()
 		}
-		es, err := h.svc.EntriesRange(c.ctx, threadID, after, snap.LastSeq, entriesBatch)
-		if err != nil {
+	}()
+	for after < snap.LastSeq {
+		if subCtx.Err() != nil {
 			h.unsubscribe(c, threadID, mine)
-			return err
+			return
+		}
+		// 上一批（或快照）大体写出后再取下一批：补发再长也只在内存里留约一个窗口
+		if err := c.waitReplay(subCtx, c.h.MaxPending); err != nil {
+			h.unsubscribe(c, threadID, mine)
+			return
+		}
+		es, err := h.svc.EntriesRange(subCtx, threadID, after, snap.LastSeq, entriesBatch)
+		if err != nil {
+			canceled := subCtx.Err() != nil
+			h.unsubscribe(c, threadID, mine)
+			if canceled {
+				return
+			}
+			slog.Warn("realtime: 补发条目失败", "conn", c.id, "thread", threadID, "err", err)
+			tid := threadID
+			c.sendError("sub_failed", err.Error(), &tid, "")
+			return
+		}
+		if subCtx.Err() != nil {
+			h.unsubscribe(c, threadID, mine)
+			return
 		}
 		// 不满一批：(after, snap.LastSeq] 已全部取完（其余 seq 已被删除或超出快照），零条时同样发出作收尾
 		covered := snap.LastSeq
@@ -680,7 +729,6 @@ func (h *Hub) subscribe(c *conn, threadID string, afterSeq int64, clientRev *int
 		mine.buf, mine.buffering = nil, false
 	}
 	h.mu.Unlock()
-	return nil
 }
 
 // unsubscribe 移除连接对线程的订阅（仅当仍是 s），并退回其暂存消息的预算。
@@ -691,6 +739,9 @@ func (h *Hub) unsubscribe(c *conn, threadID string, s *sub) {
 	cur := m[c]
 	if cur == nil || (s != nil && cur != s) {
 		return
+	}
+	if cur.cancel != nil {
+		cur.cancel()
 	}
 	c.discard(cur.buf)
 	delete(m, c)
@@ -785,9 +836,16 @@ func (h *Hub) IndexUpsert(t apigen.Thread) {
 }
 
 // IndexRemove 实现 threads.Sink；线程删除时它的匿名连接收到 share.revoked 后关闭。
+// RT1-05：删除订阅表前取消在途补发并归还各连接暂存缓冲占用的 pending 预算。
 func (h *Hub) IndexRemove(id string) {
 	h.patch(nil, []string{id})
 	h.mu.Lock()
+	for c, s := range h.subs[id] {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		c.discard(s.buf)
+	}
 	delete(h.subs, id)
 	h.closeThreadPublicLocked(id)
 	h.mu.Unlock()

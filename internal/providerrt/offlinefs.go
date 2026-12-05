@@ -978,7 +978,10 @@ func (r *Runner) serveFs(ctx context.Context, fsd OfflineFS, fr apigen.ProviderF
 		log.Warn("回传只读文件应答失败", "err", err)
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:

@@ -66,14 +66,15 @@ def scan(path: pathlib.Path) -> tuple[int, list[str]]:
     count, problems = 0, []
     for ws in formulas.worksheets:
         vs = values[ws.title]
-        for row in ws.iter_rows():
-            for cell in row:
-                is_formula = cell.data_type == "f"
-                count += is_formula
-                value = vs[cell.coordinate].value
-                if isinstance(value, str) and value in ERRORS:
-                    where = f"{ws.title}!{cell.coordinate}: {value}"
-                    problems.append(f"{where}（{cell.value}）" if is_formula else where)
+        # OD5-07：只遍历实际有值的稀疏单元格（按行列有序），避免 ws.iter_rows() 与 vs[coord] 物化数百万空白格。
+        for coord, cell in sorted(ws._cells.items()):
+            is_formula = cell.data_type == "f"
+            count += is_formula
+            vcell = vs._cells.get(coord)
+            value = vcell.value if vcell is not None else None
+            if isinstance(value, str) and value in ERRORS:
+                where = f"{ws.title}!{cell.coordinate}: {value}"
+                problems.append(f"{where}（{cell.value}）" if is_formula else where)
     return count, problems
 
 

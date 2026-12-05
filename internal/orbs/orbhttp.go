@@ -113,9 +113,14 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 		}
 		return fmt.Errorf("%w: orb %s is %s", ErrOrbNotReady, orbID, orb.State)
 	}
-	s.TouchUser(ctx, orbID)
-	if hookAfterTouch != nil {
-		hookAfterTouch(orbID)
+	if hookAfterTouch != nil || (feature != FeatureFS && feature != FeatureGit) {
+		s.TouchUser(ctx, orbID)
+		if hookAfterTouch != nil {
+			hookAfterTouch(orbID)
+		}
+	} else {
+		// 合并突发 /fs/* 与 /git/* 代理请求的用户交互写库（保持同步持久化语义，不破坏空闲冻结竞态）。
+		s.TouchUserCoalesced(ctx, orbID)
 	}
 	orb, ok, err := s.usable(ctx, orbID, feature)
 	if err != nil || ok {
@@ -124,6 +129,8 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 	if orb.State == StateFailed {
 		return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
 	}
+	// 需要唤醒（冻结/停止等不可用态）时无条件推进用户交互时间，保证唤醒请求刷新 last_user_interaction_at。
+	s.TouchUser(ctx, orbID)
 	if err := s.Wake(ctx, orbID); err != nil {
 		if errors.Is(err, ErrInvalidState) {
 			return ErrOrbGone

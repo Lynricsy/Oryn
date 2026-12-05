@@ -277,10 +277,14 @@ func (c *Ctl) readLoop() {
 					c.serve(rctx, msg)
 				}()
 			default:
+				// LK1-05：异步写 busy 应答，避免对端写满缓冲时阻塞 readLoop 造成双向死锁。
 				reply := CtlMessage{ID: msg.ID, Error: &CtlError{Code: CodeBusy, Message: "too many concurrent ctl requests"}}
-				if err := c.w.WriteFrame(reply); err != nil && c.ctx.Err() == nil {
-					slog.Warn("link: ctl busy reply write failed", "method", msg.Method, "err", err)
-				}
+				method := msg.Method
+				go func() {
+					if err := c.w.WriteFrame(reply); err != nil && c.ctx.Err() == nil {
+						slog.Warn("link: ctl busy reply write failed", "method", method, "err", err)
+					}
+				}()
 			}
 		case msg.Method == CtlCancelMethod:
 			var p ctlCancelParams

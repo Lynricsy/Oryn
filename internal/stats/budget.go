@@ -38,7 +38,7 @@ type budgetPeriod struct {
 
 // loadBudget 读预算设置；没有设置时返回 {warnPct: 80, timezone: UTC, enabled: false}，ok 为假。
 func (s *Service) loadBudget(ctx context.Context) (apigen.Budget, bool, error) {
-	b, err := s.st.Q.GetBudget(ctx)
+	b, err := s.st.Reader().GetBudget(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return apigen.Budget{WarnPct: defaultWarnPct, Timezone: "UTC"}, false, nil
 	}
@@ -76,9 +76,50 @@ func budgetLevel(spent float64, limit *float64, warnPct int) apigen.BudgetLevel 
 }
 
 func (s *Service) periodStatus(ctx context.Context, b apigen.Budget, p budgetPeriod) (apigen.BudgetPeriod, error) {
-	spent, err := s.st.Q.SumUsageCost(ctx, db.SumUsageCostParams{FromTs: p.from, ToTs: p.to})
-	if err != nil {
-		return apigen.BudgetPeriod{}, err
+	q := s.st.Reader()
+	var spent float64
+	// 预算周期的起止为 IANA 时区的 00:00（均为 15 分钟整数倍），直接汇总 15 分钟物化表 usage_q 即可；
+	// 仅在极端非对齐边界上回落原始 usage_records 补齐头尾。
+	const qMs = int64(15 * 60 * 1000)
+	if p.from >= 0 && p.to > p.from {
+		midFrom := p.from
+		if rem := midFrom % qMs; rem != 0 {
+			midFrom += qMs - rem
+		}
+		midTo := p.to - (p.to % qMs)
+		if midFrom < midTo {
+			if p.from < midFrom {
+				v, err := q.SumUsageCost(ctx, db.SumUsageCostParams{FromTs: p.from, ToTs: midFrom})
+				if err != nil {
+					return apigen.BudgetPeriod{}, err
+				}
+				spent += v
+			}
+			v, err := q.SumUsageCostQ(ctx, db.SumUsageCostQParams{FromQ: midFrom / qMs, ToQ: midTo / qMs})
+			if err != nil {
+				return apigen.BudgetPeriod{}, err
+			}
+			spent += v
+			if midTo < p.to {
+				v, err := q.SumUsageCost(ctx, db.SumUsageCostParams{FromTs: midTo, ToTs: p.to})
+				if err != nil {
+					return apigen.BudgetPeriod{}, err
+				}
+				spent += v
+			}
+		} else {
+			v, err := q.SumUsageCost(ctx, db.SumUsageCostParams{FromTs: p.from, ToTs: p.to})
+			if err != nil {
+				return apigen.BudgetPeriod{}, err
+			}
+			spent = v
+		}
+	} else {
+		v, err := q.SumUsageCost(ctx, db.SumUsageCostParams{FromTs: p.from, ToTs: p.to})
+		if err != nil {
+			return apigen.BudgetPeriod{}, err
+		}
+		spent = v
 	}
 	spent = finite(spent) // 入库前的越界行可能把和推成 +Inf：按 0 报，响应与告警文本才可编码
 	return apigen.BudgetPeriod{Key: p.key, From: p.from, To: p.to, SpentUsd: spent, LimitUsd: p.limit, Level: budgetLevel(spent, p.limit, b.WarnPct)}, nil

@@ -42,26 +42,58 @@ func Tools(ctx context.Context, q *db.Queries, tq ToolQuery) (apigen.ToolStats, 
 		return apigen.ToolStats{}, err
 	}
 	out := apigen.ToolStats{From: tq.From, To: tq.To, Tz: loc.String(), Tools: []apigen.ToolStat{}}
-
-	// 合计：整个窗口不分桶（拆成头 / 中 / 尾后按工具合并）
-	whole, err := newTimePlan(loc, tq.From, tq.To, "")
-	if err != nil {
-		return apigen.ToolStats{}, err
-	}
 	byTool := map[string]*db.StatsToolAggRow{}
-	for _, pt := range whole.parts(whole.segs[0]) {
-		part, err := toolAgg(ctx, q, db.StatsToolAggParams{
-			BucketMs: 1, Dim: dimTool, Thread: f.Thread, Project: f.Project, Space: f.Space,
-		}, pt)
+	var pts []apigen.ToolSeriesPoint
+	if tp.bucketed {
+		// 单次按 (bucket, tool) 聚合同时折叠工具排行与时间序列，将 DB 扫描减半。
+		pts = make([]apigen.ToolSeriesPoint, len(tp.grid))
+		for i, b := range tp.grid {
+			pts[i] = apigen.ToolSeriesPoint{Key: b.Key, Start: b.Start}
+		}
+		for _, seg := range tp.segs {
+			for _, pt := range tp.parts(seg) {
+				part, err := toolAgg(ctx, q, db.StatsToolAggParams{
+					ByBucket: true, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs, Dim: dimTool,
+					Thread: f.Thread, Project: f.Project, Space: f.Space,
+				}, pt)
+				if err != nil {
+					return apigen.ToolStats{}, err
+				}
+				for _, r := range part {
+					if a := byTool[r.Key]; a != nil {
+						a.Calls = satAdd(a.Calls, r.Calls)
+						a.Errors = satAdd(a.Errors, r.Errors)
+					} else {
+						cp := r
+						byTool[r.Key] = &cp
+					}
+					if i := tp.slot(seg, r.Bucket); i >= 0 {
+						pts[i].Calls = satAdd(pts[i].Calls, r.Calls)
+						pts[i].Errors = satAdd(pts[i].Errors, r.Errors)
+					}
+				}
+			}
+		}
+	} else {
+		whole, err := newTimePlan(loc, tq.From, tq.To, "")
 		if err != nil {
 			return apigen.ToolStats{}, err
 		}
-		for _, r := range part {
-			if a := byTool[r.Key]; a != nil {
-				a.Calls = satAdd(a.Calls, r.Calls)
-				a.Errors = satAdd(a.Errors, r.Errors)
-			} else {
-				byTool[r.Key] = &r
+		for _, pt := range whole.parts(whole.segs[0]) {
+			part, err := toolAgg(ctx, q, db.StatsToolAggParams{
+				BucketMs: 1, Dim: dimTool, Thread: f.Thread, Project: f.Project, Space: f.Space,
+			}, pt)
+			if err != nil {
+				return apigen.ToolStats{}, err
+			}
+			for _, r := range part {
+				if a := byTool[r.Key]; a != nil {
+					a.Calls = satAdd(a.Calls, r.Calls)
+					a.Errors = satAdd(a.Errors, r.Errors)
+				} else {
+					cp := r
+					byTool[r.Key] = &cp
+				}
 			}
 		}
 	}
@@ -89,30 +121,8 @@ func Tools(ctx context.Context, q *db.Queries, tq ToolQuery) (apigen.ToolStats, 
 	if len(rows) > limit {
 		out.Tools = append(out.Tools, other)
 	}
-	if !tp.bucketed {
-		return out, nil
+	if tp.bucketed {
+		out.Series = pts
 	}
-	pts := make([]apigen.ToolSeriesPoint, len(tp.grid))
-	for i, b := range tp.grid {
-		pts[i] = apigen.ToolSeriesPoint{Key: b.Key, Start: b.Start}
-	}
-	for _, seg := range tp.segs {
-		for _, pt := range tp.parts(seg) {
-			rows, err := toolAgg(ctx, q, db.StatsToolAggParams{
-				ByBucket: true, OffsetMs: tp.sqlOffset(seg), BucketMs: tp.bucketMs,
-				Thread: f.Thread, Project: f.Project, Space: f.Space,
-			}, pt)
-			if err != nil {
-				return apigen.ToolStats{}, err
-			}
-			for _, r := range rows {
-				if i := tp.slot(seg, r.Bucket); i >= 0 {
-					pts[i].Calls = satAdd(pts[i].Calls, r.Calls)
-					pts[i].Errors = satAdd(pts[i].Errors, r.Errors)
-				}
-			}
-		}
-	}
-	out.Series = pts
 	return out, nil
 }

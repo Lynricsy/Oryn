@@ -114,3 +114,31 @@ func TestManifestContentType(t *testing.T) {
 		t.Fatalf("Content-Type = %q", got)
 	}
 }
+
+func TestStaticETagAndNotModified(t *testing.T) {
+	h := handler(fstest.MapFS{
+		"index.html":    {Data: []byte(`<!doctype html><title>Oryn</title>`)},
+		"theme-init.js": {Data: []byte(`window.__theme=1;`)},
+	}, "", "")
+
+	for _, p := range []string{"/theme-init.js", "/t/T-123"} {
+		rec := get(t, h, p)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d", p, rec.Code)
+		}
+		etag := rec.Header().Get("ETag")
+		if etag == "" {
+			t.Fatalf("%s: missing ETag", p)
+		}
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		req.Header.Set("If-None-Match", etag)
+		rec304 := httptest.NewRecorder()
+		h.ServeHTTP(rec304, req)
+		if rec304.Code != http.StatusNotModified {
+			t.Fatalf("%s: expected 304, got %d", p, rec304.Code)
+		}
+		if rec304.Body.Len() != 0 {
+			t.Fatalf("%s: expected empty 304 body, got %d bytes", p, rec304.Body.Len())
+		}
+	}
+}

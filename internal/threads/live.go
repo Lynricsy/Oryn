@@ -164,11 +164,17 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 		if json.Unmarshal(h.Message, &m) == nil && m.Role != "" {
 			l.openKey = &msgKey{m.Role, m.Timestamp, m.CustomType}
 		}
-	case "message_update", "message_end":
+	case "message_update":
 		if l.openMessage != nil {
 			l.openMessage = append(l.openMessage, frame)
 		}
-		if h.Type == "message_end" && l.openKey != nil {
+	case "message_end":
+		if len(l.openMessage) > 0 {
+			// message_end 已携带完整消息，折叠掉中间成百上千条 message_update 增量帧，
+			// 避免迟到订阅者的 Snapshot.Agent.Live 膨胀至数 MB。
+			l.openMessage = []json.RawMessage{l.openMessage[0], frame}
+		}
+		if l.openKey != nil {
 			// message_end 携带完整消息，时间戳以它为准
 			var m messageHead
 			if json.Unmarshal(h.Message, &m) == nil && m.Role != "" {

@@ -17,7 +17,7 @@ import (
 // 下属 orb 计数/配额/实时采样、项目快照存储占用与任务队列健康度，避免客户端 N+1 请求。
 func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	q := s.Store.Q
+	q := s.Store.Reader()
 	now := time.Now().UnixMilli()
 	since24h := now - (24 * time.Hour).Milliseconds()
 
@@ -65,6 +65,17 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, r, err)
 		return
+	}
+	failedRows, err := q.ListLatestFailedOrbReasons(ctx)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	failReasonByOrb := make(map[string]string, len(failedRows))
+	for _, fr := range failedRows {
+		if reason := orbs.ParseFailureDetail(fr.Detail); reason != "" {
+			failReasonByOrb[fr.OrbID] = reason
+		}
 	}
 
 	// 建立内存索引，避免 N+1 查询。
@@ -281,7 +292,7 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if o.State == orbs.StateFailed {
-				if reason, err := orbs.FailureReason(ctx, q, o.ID); err == nil && reason != "" {
+				if reason := failReasonByOrb[o.ID]; reason != "" {
 					summary.FailureReason = &reason
 				}
 			}

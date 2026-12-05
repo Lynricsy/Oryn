@@ -128,19 +128,15 @@ func parseImported(pemBytes, passphrase []byte) (any, error) {
 
 // ListKeys 列出钥匙（不含私钥），每项带使用它的主机数。
 func (s *Service) ListKeys(ctx context.Context) (apigen.SSHKeyList, error) {
-	rows, err := s.st.Q.ListSshKeys(ctx)
+	rows, err := s.st.Reader().ListSshKeysWithHostCount(ctx)
 	if err != nil {
 		return apigen.SSHKeyList{}, err
 	}
 	out := apigen.SSHKeyList{Keys: make([]apigen.SSHKey, 0, len(rows))}
 	for _, r := range rows {
-		n, err := s.st.Q.CountSshHostsByKey(ctx, &r.ID)
-		if err != nil {
-			return apigen.SSHKeyList{}, err
-		}
 		out.Keys = append(out.Keys, apigen.SSHKey{
 			ID: r.ID, Name: r.Name, Type: r.KeyType, PublicKey: r.PublicKey, Fingerprint: r.Fingerprint,
-			HostCount: int(n), CreatedAt: r.CreatedAt,
+			HostCount: int(r.HostCount), CreatedAt: r.CreatedAt,
 		})
 	}
 	return out, nil

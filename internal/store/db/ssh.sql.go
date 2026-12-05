@@ -457,6 +457,56 @@ func (q *Queries) ListSshKeys(ctx context.Context) ([]ListSshKeysRow, error) {
 	return items, nil
 }
 
+const listSshKeysWithHostCount = `-- name: ListSshKeysWithHostCount :many
+SELECT k.id, k.name, k.key_type, k.public_key, k.fingerprint, k.created_at,
+       CAST(COUNT(h.id) AS INTEGER) AS host_count
+FROM ssh_keys k
+LEFT JOIN ssh_hosts h ON h.key_id = k.id
+GROUP BY k.id
+ORDER BY k.name
+`
+
+type ListSshKeysWithHostCountRow struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	KeyType     string `json:"keyType"`
+	PublicKey   string `json:"publicKey"`
+	Fingerprint string `json:"fingerprint"`
+	CreatedAt   int64  `json:"createdAt"`
+	HostCount   int64  `json:"hostCount"`
+}
+
+func (q *Queries) ListSshKeysWithHostCount(ctx context.Context) ([]ListSshKeysWithHostCountRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSshKeysWithHostCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSshKeysWithHostCountRow{}
+	for rows.Next() {
+		var i ListSshKeysWithHostCountRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.KeyType,
+			&i.PublicKey,
+			&i.Fingerprint,
+			&i.CreatedAt,
+			&i.HostCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pinSshHostKey = `-- name: PinSshHostKey :execrows
 UPDATE ssh_hosts SET host_key = ?1, host_key_at = ?2 WHERE id = ?3 AND host_key IS NULL AND rev = ?4
 `

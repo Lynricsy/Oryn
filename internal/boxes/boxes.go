@@ -293,7 +293,7 @@ func (s *Service) lookup(ctx context.Context, q *db.Queries, ref string) (db.Box
 
 // live 取 box 行与它的 orb；orb 已删除（或正在删除）的 box 视为不存在。
 func (s *Service) live(ctx context.Context, ref string) (db.Box, db.Orb, error) {
-	b, err := s.lookup(ctx, s.st.Q, ref)
+	b, err := s.lookup(ctx, s.st.Reader(), ref)
 	if err != nil {
 		return db.Box{}, db.Orb{}, err
 	}
@@ -338,7 +338,7 @@ func (s *Service) record(ctx context.Context, q *db.Queries, boxID, kind string,
 
 // List 返回全部 box（按创建时间；orb 已删除的不列出）。
 func (s *Service) List(ctx context.Context) ([]apigen.Box, error) {
-	rows, err := s.st.Q.ListBoxes(ctx)
+	rows, err := s.st.Reader().ListBoxes(ctx)
 	if err != nil {
 		return nil, err
 	}

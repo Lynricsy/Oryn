@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
@@ -392,29 +393,46 @@ func (s *Service) RecoveredOutcome(ctx context.Context, threadID, anchorPrefix s
 // Text / HasText 取锚点之后到该消息为止最后一条有文本的 assistant 消息（同 C1 规则 4）。
 // ok=false：锚点不存在，或锚点之后还没有结束回合的 assistant 消息（转录复制尚未赶上，或回合未结束）。
 func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID string, match func(text string) bool, since int64) (ev TurnEvent, ok bool, err error) {
-	row, err := s.st.Q.GetThread(ctx, threadID)
+	rq := s.st.Reader()
+	row, err := rq.GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TurnEvent{}, false, ErrNotFound
 	}
 	if err != nil {
 		return TurnEvent{}, false, err
 	}
-	var all []transcript.Entry
-	after := int64(0)
-	for {
-		rows, err := s.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: threadID, AfterSeq: after, Limit: recoverPage})
+	// TH1-09：只按链路定出活动分支后，再按 seq 仅拉取 message 条目（跳过子 agent、废弃分支及非 message 正文）。
+	links, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
+	if err != nil {
+		return TurnEvent{}, false, err
+	}
+	branchLinks := transcript.ActiveBranch(links, row.LeafEntryID)
+	var msgSeqs []int64
+	for _, e := range branchLinks {
+		if e.Type == "message" {
+			msgSeqs = append(msgSeqs, e.Seq)
+		}
+	}
+	if len(msgSeqs) == 0 {
+		return TurnEvent{}, false, nil
+	}
+	bySeq := make(map[int64]transcript.Entry, len(msgSeqs))
+	for i := 0; i < len(msgSeqs); i += recoverPage {
+		end := min(i+recoverPage, len(msgSeqs))
+		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: msgSeqs[i:end]})
 		if err != nil {
 			return TurnEvent{}, false, err
 		}
 		for _, e := range rows {
-			all = append(all, transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload})
-			after = e.Seq
-		}
-		if len(rows) < recoverPage {
-			break
+			bySeq[e.Seq] = transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
 		}
 	}
-	branch := transcript.ActiveBranch(all, row.LeafEntryID)
+	branch := make([]transcript.Entry, 0, len(msgSeqs))
+	for _, seq := range msgSeqs {
+		if e, ok := bySeq[seq]; ok {
+			branch = append(branch, e)
+		}
+	}
 	anchor := -1
 	for i, e := range branch {
 		m, isMsg := transcript.ParseMessage(e)

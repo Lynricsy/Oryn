@@ -281,7 +281,7 @@ func (h *Home) listLocked() ([]FileInfo, error) {
 	return out, err
 }
 
-// Get 读取文件；不存在返回 fs.ErrNotExist。
+// Get 读取文件；不存在返回 fs.ErrNotExist。只读盘一次并在内存中计算 SHA-256（原实现 fileInfo + ReadFile 会读两次）。
 func (h *Home) Get(p string) ([]byte, FileInfo, error) {
 	rel, err := h.clean(p)
 	if err != nil {
@@ -289,12 +289,24 @@ func (h *Home) Get(p string) ([]byte, FileInfo, error) {
 	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	fi, err := fileInfo(rel, h.abs(rel))
+	abs := h.abs(rel)
+	st, err := os.Lstat(abs)
 	if err != nil {
 		return nil, FileInfo{}, err
 	}
-	b, err := os.ReadFile(h.abs(rel))
-	return b, fi, err
+	if !st.Mode().IsRegular() {
+		return nil, FileInfo{}, fs.ErrNotExist
+	}
+	b, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, FileInfo{}, err
+	}
+	sum := sha256.Sum256(b)
+	fi := FileInfo{
+		Path: rel, Size: int64(len(b)), Mode: st.Mode().Perm(),
+		SHA256: hex.EncodeToString(sum[:]), UpdatedAt: st.ModTime().UnixMilli(),
+	}
+	return b, fi, nil
 }
 
 // Put 写入单个文件。models.yml 先做密钥抽取（字面 apiKey 写入密钥库 mode=proxy，文件中替换为引用）。

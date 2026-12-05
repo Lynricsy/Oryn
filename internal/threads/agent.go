@@ -1981,6 +1981,20 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	var ch chan apigen.AgentStatus
+	defer func() {
+		// TH1-12：超时或 ctx 取消时摘除未触发的等待通道，防止 readyWaiters 持续泄漏。
+		if ch == nil {
+			return
+		}
+		t.mu.Lock()
+		for i, w := range t.readyWaiters {
+			if w == ch {
+				t.readyWaiters = append(t.readyWaiters[:i], t.readyWaiters[i+1:]...)
+				break
+			}
+		}
+		t.mu.Unlock()
+	}()
 	for {
 		t.mu.Lock()
 		st := s.orbState(t.orbID)

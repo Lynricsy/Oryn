@@ -170,7 +170,7 @@ func Output(ctx context.Context, q *db.Queries, oq OutputQuery) (apigen.OutputSt
 		}
 		return out, nil
 	}
-	labels, err := usageLabels(ctx, q, dim)
+	labels, err := usageLabels(ctx, q, dim, nil)
 	if err != nil {
 		return apigen.OutputStats{}, err
 	}

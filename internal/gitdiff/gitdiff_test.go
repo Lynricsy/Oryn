@@ -80,3 +80,36 @@ func TestCutTruncated(t *testing.T) {
 		t.Fatalf("CutTruncated = %q", got)
 	}
 }
+
+func TestParseRawNumstat(t *testing.T) {
+	raw := []byte(":100644 100644 6d72975 189bb88 R076\x00a.txt\x00b.txt\x00" +
+		":000000 100644 0000000 6f95fc4 A\x00bin.png\x00" +
+		":100644 000000 b023018 0000000 D\x00del.txt\x00" +
+		":100644 100644 5626abf 1946f04 M\x00mod.txt\x00" +
+		"1\t0\t\x00a.txt\x00b.txt\x00" +
+		"-\t-\tbin.png\x00" +
+		"0\t1\tdel.txt\x00" +
+		"2\t1\tmod.txt\x00")
+	byPath, order := ParseRawNumstat(raw)
+	want := []string{"b.txt", "bin.png", "del.txt", "mod.txt"}
+	if len(order) != len(want) {
+		t.Fatalf("order = %q", order)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("order[%d] = %q, want %q", i, order[i], want[i])
+		}
+	}
+	if r := byPath["b.txt"]; r.Status != apigen.GitFileChangeStatusRenamed || r.OldPath == nil || *r.OldPath != "a.txt" || *r.Additions != 1 || *r.Deletions != 0 {
+		t.Fatalf("rename = %+v", r)
+	}
+	if b := byPath["bin.png"]; !b.Binary || b.Additions != nil || b.Status != apigen.GitFileChangeStatusAdded {
+		t.Fatalf("binary = %+v", b)
+	}
+	if d := byPath["del.txt"]; d.Status != apigen.GitFileChangeStatusDeleted || *d.Deletions != 1 {
+		t.Fatalf("delete = %+v", d)
+	}
+	if m := byPath["mod.txt"]; m.Status != apigen.GitFileChangeStatusModified || *m.Additions != 2 || *m.Deletions != 1 {
+		t.Fatalf("mod = %+v", m)
+	}
+}

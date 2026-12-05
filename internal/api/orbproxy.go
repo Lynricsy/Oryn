@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,24 @@ import (
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
+
+type proxyBufPool struct{ pool sync.Pool }
+
+func (p *proxyBufPool) Get() []byte {
+	if v := p.pool.Get(); v != nil {
+		return *v.(*[]byte)
+	}
+	return make([]byte, 32<<10)
+}
+
+func (p *proxyBufPool) Put(b []byte) {
+	if cap(b) >= 32<<10 {
+		b = b[:32<<10]
+		p.pool.Put(&b)
+	}
+}
+
+var orbProxyBuffers proxyBufPool
 
 // orb 文件 / 改动接口（M3 §3.3）：控制面是薄反向代理，经 orb link 的 fs 流转发到 orbd 本机 API。
 // orb 一律视为不可信：只转发白名单内的请求头，只放行白名单内的状态码与响应头，丢弃 1xx 中间响应，
@@ -203,7 +222,8 @@ func serveOrbProxy(w http.ResponseWriter, r *http.Request, rt http.RoundTripper,
 		r = r.WithContext(ctx)
 	}
 	rp := &httputil.ReverseProxy{
-		Transport: noTraceTransport{rt},
+		Transport:  noTraceTransport{rt},
+		BufferPool: &orbProxyBuffers,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = &url.URL{Scheme: "http", Host: orbID, Path: upstream, RawQuery: rawQuery}
 			pr.Out.Host = orbID

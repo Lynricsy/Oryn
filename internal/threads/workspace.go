@@ -690,12 +690,13 @@ func (s *Service) workspaceView(ctx context.Context, t db.Thread) *apigen.Thread
 	if t.OrbID != nil || t.WorkspaceArchiveID == nil {
 		return nil
 	}
-	a, err := s.st.Q.GetWorkspaceArchive(ctx, *t.WorkspaceArchiveID)
+	rq := s.st.Reader()
+	a, err := rq.GetWorkspaceArchive(ctx, *t.WorkspaceArchiveID)
 	if err != nil || a.State != archiveStateReady {
 		return nil
 	}
 	w := &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
-	op, err := s.st.Q.GetLatestSwapOpByArchive(ctx, a.ID)
+	op, err := rq.GetLatestSwapOpByArchive(ctx, a.ID)
 	if err != nil || op.Kind != SwapKindRestore {
 		return w
 	}

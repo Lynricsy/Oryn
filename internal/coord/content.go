@@ -48,7 +48,7 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 	if err != nil {
 		return nil, err
 	}
-	sp, err := bots.Speech(ctx, s.st.Q, t)
+	sp, err := bots.Speech(ctx, s.st.Reader(), t)
 	if err != nil {
 		return nil, err
 	}

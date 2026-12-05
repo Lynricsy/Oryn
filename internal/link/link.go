@@ -49,6 +49,8 @@ func yamuxConfig() *yamux.Config {
 	cfg := yamux.DefaultConfig()
 	cfg.EnableKeepAlive = true
 	cfg.KeepAliveInterval = KeepAliveInterval
+	// 默认 256 KiB 在高 RTT WAN 下限制单流吞吐；提高到 512 KiB（兼顾流控背压与每流内存占用，配合 WS 压缩显著提升有效带宽）。
+	cfg.MaxStreamWindowSize = 512 << 10
 	cfg.LogOutput = nil
 	cfg.Logger = slogLogger{}
 	return cfg
@@ -134,9 +136,11 @@ func DialClient(ctx context.Context, url, token string, hc *http.Client) (*Sessi
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+token)
 	ws, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPClient:   hc,
-		HTTPHeader:   h,
-		Subprotocols: []string{Subprotocol},
+		HTTPClient:           hc,
+		HTTPHeader:           h,
+		Subprotocols:         []string{Subprotocol},
+		CompressionMode:      websocket.CompressionNoContextTakeover,
+		CompressionThreshold: 512,
 	})
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
@@ -167,7 +171,11 @@ func Accept(w http.ResponseWriter, r *http.Request, auth AuthFunc) (*Session, er
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil, fmt.Errorf("%w: %v", ErrUnauthorized, err)
 	}
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{Subprotocol}})
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols:         []string{Subprotocol},
+		CompressionMode:      websocket.CompressionNoContextTakeover,
+		CompressionThreshold: 512,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("link: accept: %w", err)
 	}

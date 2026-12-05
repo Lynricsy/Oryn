@@ -16,11 +16,12 @@ var offBranchNowhere = json.RawMessage(`{"activeLeafId":null}`)
 // 写在活动分支之外的末条（迟到的 model_usage）带上只含 activeLeafId 的最小 payload，ActiveBranch 据此定该文件的叶子，
 // 与 Web 的 branchPath 一致。
 func (s *Store) MainBranchLinks(ctx context.Context, threadID string, until int64) ([]transcript.Entry, error) {
-	rows, err := s.Q.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: until})
+	rq := s.Reader()
+	rows, err := rq.ListMainEntryLinks(ctx, db.ListMainEntryLinksParams{ThreadID: threadID, UntilSeq: until})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	tails, err := s.Q.ListMainFileTailLeaves(ctx, db.ListMainFileTailLeavesParams{ThreadID: threadID, UntilSeq: until})
+	tails, err := rq.ListMainFileTailLeaves(ctx, db.ListMainFileTailLeavesParams{ThreadID: threadID, UntilSeq: until})
 	if err != nil {
 		return nil, err
 	}

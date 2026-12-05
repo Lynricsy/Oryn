@@ -172,35 +172,84 @@ func (r *Runtime) handleFsList(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	entries := make([]apigen.FsEntry, 0, min(len(des), maxListEntries))
-	for _, de := range des {
-		p := filepath.Join(abs, de.Name())
-		fi, err := lstat(de.Name())
+	// OD3-15：先利用 DirEntry 预计算小写名并分桶（目录与符号链接优先于普通文件），
+	// 超出 maxListEntries（5000）的超大目录只对前 maxListEntries+1 个候选执行 Lstat / 符号链接解析，
+	// 避免对 5 万文件的 node_modules 做全量 Lstat 与 O(N log N) strings.ToLower 分配。
+	type cand struct {
+		name  string
+		lower string
+		de    fs.DirEntry
+		rank  uint8 // 0 = dir, 1 = symlink/unknown (may point to dir), 2 = non-dir regular/other
+	}
+	cands := make([]cand, len(des))
+	for i, de := range des {
+		name := de.Name()
+		typ := de.Type()
+		var rank uint8 = 2
+		if typ.IsDir() {
+			rank = 0
+		} else if typ&fs.ModeSymlink != 0 || typ == 0 {
+			rank = 1
+		}
+		cands[i] = cand{name: name, lower: strings.ToLower(name), de: de, rank: rank}
+	}
+	slices.SortFunc(cands, func(a, b cand) int {
+		if a.rank != b.rank {
+			if a.rank < b.rank {
+				return -1
+			}
+			return 1
+		}
+		if cmp := strings.Compare(a.lower, b.lower); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	type sortedEntry struct {
+		entry apigen.FsEntry
+		lower string
+	}
+	kept := make([]sortedEntry, 0, min(len(cands), maxListEntries+1))
+	truncated := false
+	for _, it := range cands {
+		// 当已收集满 maxListEntries 条且所有目录与符号链接都已处理完（进入 rank == 2 普通文件区）时，
+		// 再遇到任意有效普通文件即可确认截断，直接停止 Lstat 剩余数万项。
+		if it.rank == 2 && len(kept) > maxListEntries {
+			truncated = true
+			break
+		}
+		p := filepath.Join(abs, it.name)
+		fi, err := lstat(it.name)
 		if err != nil {
 			continue // 列目录与 Lstat 之间被删除
 		}
 		e := r.entryFor(root, p, fi)
-		if c != nil && !c.keepEntry(&e, filepath.Join(real, de.Name()), fi, confine) {
+		if c != nil && !c.keepEntry(&e, filepath.Join(real, it.name), fi, confine) {
 			continue
 		}
-		entries = append(entries, e)
+		kept = append(kept, sortedEntry{entry: e, lower: it.lower})
 	}
-	slices.SortFunc(entries, func(a, b apigen.FsEntry) int {
-		if da, db := isDirEntry(a), isDirEntry(b); da != db {
+	slices.SortFunc(kept, func(a, b sortedEntry) int {
+		if da, db := isDirEntry(a.entry), isDirEntry(b.entry); da != db {
 			if da {
 				return -1
 			}
 			return 1
 		}
-		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
-			return c
+		if cmp := strings.Compare(a.lower, b.lower); cmp != 0 {
+			return cmp
 		}
-		return strings.Compare(a.Name, b.Name)
+		return strings.Compare(a.entry.Name, b.entry.Name)
 	})
-	res := apigen.FsListing{Path: abs, Entries: entries}
-	if len(entries) > maxListEntries {
-		res.Entries, res.Truncated = entries[:maxListEntries], true
+	if len(kept) > maxListEntries {
+		kept = kept[:maxListEntries]
+		truncated = true
 	}
+	entries := make([]apigen.FsEntry, len(kept))
+	for i, k := range kept {
+		entries[i] = k.entry
+	}
+	res := apigen.FsListing{Path: abs, Entries: entries, Truncated: truncated}
 	writeJSON(w, http.StatusOK, res)
 }
 

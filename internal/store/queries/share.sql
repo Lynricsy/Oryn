@@ -91,10 +91,12 @@ WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
 ORDER BY seq;
 
 -- Main-session model_change entries and Oryn model-source records up to until_seq (payload included).
+-- Explicit type IN ('model_change', 'custom') matches partial index entries_main_model.
 -- name: ListModelSourceEntries :many
 SELECT seq, type, payload FROM entries
 WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
-  AND (type = 'model_change' OR (type = 'custom' AND instr(payload, CAST('oryn-model-source' AS BLOB)) > 0))
+  AND type IN ('model_change', 'custom')
+  AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
 ORDER BY seq;
 
 -- Main-session message entries up to until_seq that may contain a `task` tool call (payload included; caller parses).
@@ -107,6 +109,10 @@ ORDER BY seq;
 -- Identity frozen when a snapshot share is created (PublicShareIdentity JSON); live shares have no row.
 -- name: InsertThreadShareIdentity :exec
 INSERT INTO thread_share_identities (share_id, payload) VALUES (@share_id, @payload);
+
+-- Clean up snapshot entry digest rows when revoking a share (ST1-07).
+-- name: DeleteThreadShareEntries :exec
+DELETE FROM thread_share_entries WHERE share_id = @share_id;
 
 -- name: GetThreadShareIdentity :one
 SELECT payload FROM thread_share_identities WHERE share_id = @share_id;

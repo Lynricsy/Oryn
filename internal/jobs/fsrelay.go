@@ -307,6 +307,8 @@ func (q *Queue) ReplyFsHTTP(w http.ResponseWriter, r *http.Request, id string, s
 	select {
 	case <-rep.done:
 	case <-r.Context().Done():
+		// LK1-02：上下文取消时先打断可能阻塞在 r.Body.Read 的读协程，避免 body.close() 等 b.mu 死锁。
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 	}
 	body.close()
 	w.WriteHeader(http.StatusNoContent)

@@ -5,6 +5,14 @@
 -- name: ListSshKeys :many
 SELECT id, name, key_type, public_key, fingerprint, created_at FROM ssh_keys ORDER BY name;
 
+-- name: ListSshKeysWithHostCount :many
+SELECT k.id, k.name, k.key_type, k.public_key, k.fingerprint, k.created_at,
+       CAST(COUNT(h.id) AS INTEGER) AS host_count
+FROM ssh_keys k
+LEFT JOIN ssh_hosts h ON h.key_id = k.id
+GROUP BY k.id
+ORDER BY k.name;
+
 -- name: GetSshKey :one
 SELECT * FROM ssh_keys WHERE id = @id;
 

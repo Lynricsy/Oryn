@@ -175,7 +175,7 @@ func (s *Server) artifactThreads(ctx context.Context, svc *artifacts.Service, a 
 			continue
 		}
 		seen[tid] = true
-		t, err := s.Store.Q.GetThread(ctx, tid)
+		t, err := s.Store.Reader().GetThread(ctx, tid)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

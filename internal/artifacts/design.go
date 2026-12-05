@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -937,6 +939,84 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
+const (
+	designExportCacheMaxItems = 8
+	designExportCacheMaxBytes = 64 << 20
+	designExportCacheTTL      = 2 * time.Minute
+)
+
+type designExportKey struct {
+	id      string
+	version int
+}
+
+type designExportEntry struct {
+	raw   []byte
+	sha   string
+	used  time.Time
+	added time.Time
+}
+
+type designExportCache struct {
+	mu    sync.Mutex
+	items map[designExportKey]*designExportEntry
+	bytes int64
+}
+
+func (c *designExportCache) get(k designExportKey, now time.Time) ([]byte, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.items[k]
+	if e == nil {
+		return nil, "", false
+	}
+	if now.Sub(e.added) > designExportCacheTTL {
+		c.bytes -= int64(len(e.raw))
+		delete(c.items, k)
+		return nil, "", false
+	}
+	e.used = now
+	return e.raw, e.sha, true
+}
+
+func (c *designExportCache) put(k designExportKey, raw []byte, sha string, now time.Time) {
+	if int64(len(raw)) > designExportCacheMaxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.items == nil {
+		c.items = make(map[designExportKey]*designExportEntry, designExportCacheMaxItems)
+	}
+	for ek, e := range c.items {
+		if now.Sub(e.added) > designExportCacheTTL {
+			c.bytes -= int64(len(e.raw))
+			delete(c.items, ek)
+		}
+	}
+	if old := c.items[k]; old != nil {
+		c.bytes -= int64(len(old.raw))
+		delete(c.items, k)
+	}
+	for len(c.items) >= designExportCacheMaxItems || (len(c.items) > 0 && c.bytes+int64(len(raw)) > designExportCacheMaxBytes) {
+		var oldestKey designExportKey
+		var oldest time.Time
+		first := true
+		for ek, e := range c.items {
+			if first || e.used.Before(oldest) {
+				oldestKey, oldest, first = ek, e.used, false
+			}
+		}
+		if first {
+			break
+		}
+		c.bytes -= int64(len(c.items[oldestKey].raw))
+		delete(c.items, oldestKey)
+	}
+	c.items[k] = &designExportEntry{raw: raw, sha: sha, used: now, added: now}
+	c.bytes += int64(len(raw))
+}
+
 // agentExportDesignProject 是 export_design_project：对调用方可见的设计画布指定版本（缺省最新）调用 ExportProject，
 // 将生成的工程 zip 按字节偏移分页返回；整条 artifact.call 结果序列化后不超过 orbsock.DesignFilesPageBytes。
 func (s *Service) agentExportDesignProject(ctx context.Context, c Caller, params json.RawMessage) (Result, error) {
@@ -963,24 +1043,30 @@ func (s *Service) agentExportDesignProject(ctx context.Context, c Caller, params
 	if err != nil {
 		return Result{}, err
 	}
-	exp, err := s.Export(ctx, a.ID, v.Version, ExportProject)
-	if err != nil {
-		return Result{}, err
-	}
-	lw := &limitedBuffer{limit: exportDesignProjectMaxBytes}
-	if err := exp.Write(lw); err != nil {
-		if errors.Is(err, errExportTooLarge) {
-			return Result{}, opErr(CodeTooLarge, "artifact %s 版本 %d 导出的工程 zip 超过上限 %d MiB。", a.ID, v.Version, exportDesignProjectMaxBytes>>20)
+	now := s.now()
+	ck := designExportKey{id: a.ID, version: v.Version}
+	raw, sha, hit := s.designExports.get(ck, now)
+	if !hit {
+		exp, err := s.Export(ctx, a.ID, v.Version, ExportProject)
+		if err != nil {
+			return Result{}, err
 		}
-		return Result{}, err
+		lw := &limitedBuffer{limit: exportDesignProjectMaxBytes}
+		if err := exp.Write(lw); err != nil {
+			if errors.Is(err, errExportTooLarge) {
+				return Result{}, opErr(CodeTooLarge, "artifact %s 版本 %d 导出的工程 zip 超过上限 %d MiB。", a.ID, v.Version, exportDesignProjectMaxBytes>>20)
+			}
+			return Result{}, err
+		}
+		raw = lw.buf.Bytes()
+		sum := sha256.Sum256(raw)
+		sha = hex.EncodeToString(sum[:])
+		s.designExports.put(ck, raw, sha, now)
 	}
-	raw := lw.buf.Bytes()
 	total := int64(len(raw))
 	if off > total || (off == total && (total > 0 || p.Cursor != "")) {
 		return Result{}, opErr(CodeInvalid, "cursor %q 超出版本 %d 工程 zip 的范围（%d 字节）：从头（不带 cursor）重新取。", p.Cursor, v.Version, total)
 	}
-	sum := sha256.Sum256(raw)
-	sha := hex.EncodeToString(sum[:])
 	page, err := designProjectPage(a.ID, v.Version, raw, sha, off, orbsock.DesignFilesPageBytes)
 	if err != nil {
 		return Result{}, err

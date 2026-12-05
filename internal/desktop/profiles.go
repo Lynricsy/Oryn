@@ -41,7 +41,8 @@ func getProfile(ctx context.Context, q *db.Queries, id string) (db.BrowserProfil
 }
 
 // view 把 Profile 行转换成 API 形态（holder 与 readers 带代表线程）。
-func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, readers []db.ListBrowserProfileReadersRow) (apigen.BrowserProfile, error) {
+// proxyNames / holders 可选：List 批量调用时预载代理名并复用已查过的 orb HolderView（PT1-12）。
+func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, readers []db.ListBrowserProfileReadersRow, proxyNames map[string]string, holders map[string]apigen.BrowserProfileHolder) (apigen.BrowserProfile, error) {
 	v := apigen.BrowserProfile{
 		ID: p.ID, Name: p.Name, Revision: p.Revision, SizeBytes: p.SizeBytes, SavedAt: p.SavedAt,
 		SiteCount: p.SiteCount, AgentSelectable: p.AgentSelectable != 0, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
@@ -56,16 +57,38 @@ func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, 
 	}
 	if p.ProxyID != nil {
 		v.ProxyID = p.ProxyID
-		bp, err := q.GetBrowserProxy(ctx, *p.ProxyID)
-		switch {
-		case err == nil:
-			v.ProxyName = &bp.Name
-		case !errors.Is(err, sql.ErrNoRows):
-			return v, err
+		if proxyNames != nil {
+			if name, ok := proxyNames[*p.ProxyID]; ok {
+				v.ProxyName = &name
+			}
+		} else {
+			bp, err := q.GetBrowserProxy(ctx, *p.ProxyID)
+			switch {
+			case err == nil:
+				v.ProxyName = &bp.Name
+			case !errors.Is(err, sql.ErrNoRows):
+				return v, err
+			}
 		}
 	}
+	holderFor := func(orbID string, since int64) (apigen.BrowserProfileHolder, error) {
+		if holders != nil {
+			if h, ok := holders[orbID]; ok {
+				h.Since = since
+				return h, nil
+			}
+		}
+		h, err := orbs.HolderView(ctx, q, orbID, since)
+		if err != nil {
+			return apigen.BrowserProfileHolder{}, err
+		}
+		if holders != nil {
+			holders[orbID] = h
+		}
+		return h, nil
+	}
 	if p.HolderOrbID != nil {
-		h, err := orbs.HolderView(ctx, q, *p.HolderOrbID, deref64(p.HeldAt))
+		h, err := holderFor(*p.HolderOrbID, deref64(p.HeldAt))
 		if err != nil {
 			return v, err
 		}
@@ -75,7 +98,7 @@ func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, 
 		if r.ProfileID == nil || *r.ProfileID != p.ID {
 			continue
 		}
-		h, err := orbs.HolderView(ctx, q, r.OrbID, deref64(r.ReadonlyAt))
+		h, err := holderFor(r.OrbID, deref64(r.ReadonlyAt))
 		if err != nil {
 			return v, err
 		}
@@ -86,30 +109,53 @@ func (s *Service) view(ctx context.Context, q *db.Queries, p db.BrowserProfile, 
 
 // get 返回 Profile 的 API 形态。
 func (s *Service) get(ctx context.Context, id string) (apigen.BrowserProfile, error) {
-	p, err := getProfile(ctx, s.st.Q, id)
+	q := s.st.Reader()
+	p, err := getProfile(ctx, q, id)
 	if err != nil {
 		return apigen.BrowserProfile{}, err
 	}
-	readers, err := s.st.Q.ListBrowserProfileReaders(ctx, &id)
+	readers, err := q.ListBrowserProfileReaders(ctx, &id)
 	if err != nil {
 		return apigen.BrowserProfile{}, err
 	}
-	return s.view(ctx, s.st.Q, p, readers)
+	return s.view(ctx, q, p, readers, nil, nil)
 }
 
 // List 按名字列出全部 Profile。
 func (s *Service) List(ctx context.Context) ([]apigen.BrowserProfile, error) {
-	rows, err := s.st.Q.ListBrowserProfiles(ctx)
+	q := s.st.Reader()
+	rows, err := q.ListBrowserProfiles(ctx)
 	if err != nil {
 		return nil, err
 	}
-	readers, err := s.st.Q.ListBrowserProfileReaders(ctx, nil)
+	readers, err := q.ListBrowserProfileReaders(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
+	readersByProfile := make(map[string][]db.ListBrowserProfileReadersRow, len(readers))
+	for _, r := range readers {
+		if r.ProfileID != nil {
+			readersByProfile[*r.ProfileID] = append(readersByProfile[*r.ProfileID], r)
+		}
+	}
+	var proxyNames map[string]string
+	for _, p := range rows {
+		if p.ProxyID != nil {
+			proxies, err := q.ListBrowserProxies(ctx)
+			if err != nil {
+				return nil, err
+			}
+			proxyNames = make(map[string]string, len(proxies))
+			for _, bp := range proxies {
+				proxyNames[bp.ID] = bp.Name
+			}
+			break
+		}
+	}
+	holders := make(map[string]apigen.BrowserProfileHolder)
 	out := make([]apigen.BrowserProfile, 0, len(rows))
 	for _, p := range rows {
-		v, err := s.view(ctx, s.st.Q, p, readers)
+		v, err := s.view(ctx, q, p, readersByProfile[p.ID], proxyNames, holders)
 		if err != nil {
 			return nil, err
 		}

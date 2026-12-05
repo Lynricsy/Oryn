@@ -46,30 +46,29 @@ func (s *Server) OpenViewFrame(w http.ResponseWriter, r *http.Request, id apigen
 		return
 	}
 	ctx := r.Context()
-	if _, err := s.Store.Q.GetThread(ctx, id); err != nil {
+	q := s.Store.Reader()
+	if _, err := q.GetThread(ctx, id); err != nil {
 		writeViewFrameErr(w, err)
 		return
 	}
-	seqs, err := s.Store.Q.ListEntrySeqsContaining(ctx, db.ListEntrySeqsContainingParams{ThreadID: id, UntilSeq: math.MaxInt64, Needle: []byte(callID)})
+	seqs, err := q.ListEntrySeqsContaining(ctx, db.ListEntrySeqsContainingParams{ThreadID: id, UntilSeq: math.MaxInt64, Needle: []byte(callID)})
 	if err != nil {
 		writeViewFrameErr(w, err)
 		return
 	}
-	q := s.Store.Q
-	load := func(seq int64) func(context.Context) (artifacts.ViewDoc, error) {
-		return func(ctx context.Context) (artifacts.ViewDoc, error) {
-			return threadViewDoc(ctx, q, id, seq, callID)
-		}
-	}
 	for _, seq := range seqs {
-		if _, err := threadViewDoc(ctx, q, id, seq, callID); err != nil {
+		doc, err := threadViewDoc(ctx, q, id, seq, callID)
+		if err != nil {
 			if errors.Is(err, artifacts.ErrViewNotFound) {
 				continue
 			}
 			writeViewFrameErr(w, err)
 			return
 		}
-		token, url, err := host.OpenViewFrame(load(seq), r.Header.Get("Origin"), false)
+		cached := doc
+		token, url, err := host.OpenViewFrame(func(context.Context) (artifacts.ViewDoc, error) {
+			return cached, nil
+		}, r.Header.Get("Origin"), false)
 		if err != nil {
 			writeViewFrameErr(w, err)
 			return

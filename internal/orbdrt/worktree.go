@@ -114,6 +114,25 @@ func (s *worktreeStore) saveLocked() error {
 	return writeFileAtomic(s.path, b, 0o600)
 }
 
+const maxGitStderrBytes = 64 << 10
+
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	rem := c.max - c.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = c.buf.Write(p[:rem])
+		} else {
+			_, _ = c.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
 // runGit 在 dir 中执行 git（用户自己的 git 配置与凭据，不交互），返回 stderr；非零退出为错误。
 func (r *Runtime) runGit(ctx context.Context, timeout time.Duration, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -123,10 +142,10 @@ func (r *Runtime) runGit(ctx context.Context, timeout time.Duration, dir string,
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	env["LC_ALL"] = "C"
 	cmd.Env = envList(env)
-	var stderr bytes.Buffer
+	stderr := cappedBuffer{max: maxGitStderrBytes}
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	msg := strings.TrimSpace(stderr.String())
+	msg := strings.TrimSpace(stderr.buf.String())
 	if err != nil && msg == "" {
 		msg = err.Error()
 	}

@@ -29,7 +29,7 @@ func boxState(orbState string) apigen.BoxState {
 
 // view 把 box 行与它的 orb 转成 API 形态（含 app 列表）。
 func (s *Service) view(ctx context.Context, b db.Box, o db.Orb) (apigen.Box, error) {
-	q := s.st.Q
+	q := s.st.Reader()
 	v := apigen.Box{
 		ID: b.ID, Name: b.Name, OrbID: b.OrbID, State: boxState(o.State), Desired: apigen.BoxDesired(b.Desired),
 		Type: o.Type, Cpus: float32(o.Cpus), MemoryMB: int(o.MemoryMb), CreatedAt: b.CreatedAt, Apps: []apigen.BoxApp{},

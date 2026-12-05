@@ -10,10 +10,29 @@ import (
 	"net/http/httputil"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
+
+type portalBufPool struct{ pool sync.Pool }
+
+func (p *portalBufPool) Get() []byte {
+	if v := p.pool.Get(); v != nil {
+		return *v.(*[]byte)
+	}
+	return make([]byte, 32<<10)
+}
+
+func (p *portalBufPool) Put(b []byte) {
+	if cap(b) >= 32<<10 {
+		b = b[:32<<10]
+		p.pool.Put(&b)
+	}
+}
+
+var portalBuffers portalBufPool
 
 // target 是代理一次请求所需的上下文（经 request context 交给 Rewrite / ModifyResponse / ErrorHandler）。
 type target struct {
@@ -46,6 +65,7 @@ func (s *Service) newProxy() *httputil.ReverseProxy {
 	}
 	return &httputil.ReverseProxy{
 		Transport:      tr,
+		BufferPool:     &portalBuffers,
 		FlushInterval:  -1,
 		Rewrite:        s.rewrite,
 		ModifyResponse: s.modifyResponse,

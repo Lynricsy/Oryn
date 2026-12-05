@@ -140,14 +140,19 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var jumped []string
 	var lastMsg, lastPrompt *int64
 	var rev int64
+	// 先在写事务外解析 JSON 与扫描 blob 引用，缩短 SQLite 写锁持有时间。
+	parsed := make([]ParsedEntry, 0, len(p.Lines))
+	for _, line := range p.Lines {
+		pe, err := ParseLine(line)
+		if err != nil {
+			slog.Warn("threads: 跳过无法解析的会话行", "thread", t.id, "file", p.File, "err", err)
+			continue
+		}
+		parsed = append(parsed, pe)
+	}
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		out, leaf, titled, lastMsg, lastPrompt, leafJumped, jumped, rev = nil, t.leaf, false, nil, nil, false, nil, 0
-		for _, line := range p.Lines {
-			pe, err := ParseLine(line)
-			if err != nil {
-				slog.Warn("threads: 跳过无法解析的会话行", "thread", t.id, "file", p.File, "err", err)
-				continue
-			}
+		for _, pe := range parsed {
 			var old []byte
 			if resetting {
 				if e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: t.id, File: p.File, EntryID: pe.EntryID}); err == nil {
@@ -696,8 +701,14 @@ func (s *Service) Blob(ctx context.Context, sha string) (db.Blob, string, error)
 	defer deadline.Stop()
 	var sources []string
 	loaded := false
+	var poll *time.Ticker
+	defer func() {
+		if poll != nil {
+			poll.Stop()
+		}
+	}()
 	for {
-		b, err := s.st.Q.GetBlob(ctx, sha)
+		b, err := s.st.Reader().GetBlob(ctx, sha)
 		if err == nil {
 			return b, s.BlobPath(sha), nil
 		}
@@ -728,24 +739,39 @@ func (s *Service) Blob(ctx context.Context, sha string) (db.Blob, string, error)
 			}
 			return b, "", errf("not_found", "blob not found")
 		}
-		select {
-		case <-f.done:
-		case <-time.After(200 * time.Millisecond):
-		case <-deadline.C:
-			return b, "", errf("not_found", "blob not found")
-		case <-ctx.Done():
-			return b, "", ctx.Err()
+		// TH1-16：等待在途拉取结束时不反复查询 SQLite；仅在登记被移除而未关闭 done 的兜底路径上每 200ms 检查一次内存表。
+		if poll == nil {
+			poll = time.NewTicker(200 * time.Millisecond)
 		}
+		for {
+			select {
+			case <-f.done:
+				goto recheck
+			case <-poll.C:
+				s.mu.Lock()
+				still := s.blobs[sha] == f
+				s.mu.Unlock()
+				if !still {
+					goto recheck
+				}
+			case <-deadline.C:
+				return b, "", errf("not_found", "blob not found")
+			case <-ctx.Done():
+				return b, "", ctx.Err()
+			}
+		}
+	recheck:
 	}
 }
 
 // blobSources 返回可按需补拉 blob 的 orb：引用它的线程所在 orb，其后是协调宿主（若不在其中）。
 func (s *Service) blobSources(ctx context.Context, sha string) ([]string, error) {
-	orbs, err := s.st.Q.ListBlobRefOrbs(ctx, sha)
+	q := s.st.Reader()
+	orbs, err := q.ListBlobRefOrbs(ctx, sha)
 	if err != nil {
 		return nil, err
 	}
-	if o, err := s.st.Q.GetCoordinatorOrb(ctx); err == nil && !slices.Contains(orbs, o.ID) {
+	if o, err := q.GetCoordinatorOrb(ctx); err == nil && !slices.Contains(orbs, o.ID) {
 		orbs = append(orbs, o.ID)
 	}
 	return orbs, nil

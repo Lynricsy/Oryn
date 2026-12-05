@@ -53,13 +53,21 @@ func (s *Service) Brief(ctx context.Context, threadID string) (string, error) {
 		return "", nil // Space 协调线程不注入
 	}
 	now := s.cfg.Now()
-	if snap, ok := s.freshSnapshot(ctx, threadID, now); ok {
-		return snap.Content, nil
+	staleSnap, fresh := s.freshSnapshot(ctx, threadID, now)
+	if fresh {
+		return staleSnap.Content, nil
 	}
 	for range briefAttempts {
 		gen := s.snapshotGen()
-		content, err := s.generateBrief(ctx, threadID, now)
+		// MM1-09：Hindsight 客户端响应头超时长达 5 分钟；助手启动注入仅给短暂上限，
+		// 超时或不可达时在未发生遗忘/固定变化的前提下沿用过期快照，绝不阻塞 agent 启动数分钟。
+		briefCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		content, err := s.generateBrief(briefCtx, threadID, now)
+		cancel()
 		if err != nil {
+			if staleSnap.Content != "" && gen == s.snapshotGen() {
+				return staleSnap.Content, nil
+			}
 			return "", err
 		}
 		if s.beforeSnapshot != nil {

@@ -262,7 +262,7 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 	if dim != GroupTotal && len(keys) > limit {
 		kept, folded = keys[:limit], keys[limit:]
 	}
-	labels, err := usageLabels(ctx, q, dim)
+	labels, err := usageLabels(ctx, q, dim, kept)
 	if err != nil {
 		return apigen.UsageStats{}, err
 	}
@@ -331,11 +331,11 @@ func usageKey(dim, key string) string {
 	return key
 }
 
-// usageLabels 返回维度 dim 的 键 → 显示名（线程标题、项目名、Space 名）；各用一次列表查询。
-func usageLabels(ctx context.Context, q *db.Queries, dim string) (map[string]string, error) {
+// usageLabels 返回维度 dim 的 键 → 显示名（线程标题仅按 kept 批量查，避免全表扫 threads；项目名/Space 名量极小）。
+func usageLabels(ctx context.Context, q *db.Queries, dim string, keys []string) (map[string]string, error) {
 	switch dim {
 	case GroupThread:
-		return threadTitles(ctx, q)
+		return threadTitles(ctx, q, keys)
 	case GroupProject:
 		return projectNames(ctx, q)
 	case GroupSpace:
@@ -344,8 +344,17 @@ func usageLabels(ctx context.Context, q *db.Queries, dim string) (map[string]str
 	return nil, nil
 }
 
-func threadTitles(ctx context.Context, q *db.Queries) (map[string]string, error) {
-	rows, err := q.ListThreads(ctx, db.ListThreadsParams{})
+func threadTitles(ctx context.Context, q *db.Queries, ids []string) (map[string]string, error) {
+	filtered := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && id != OtherKey {
+			filtered = append(filtered, id)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListThreadTitlesByIDs(ctx, filtered)
 	if err != nil {
 		return nil, err
 	}

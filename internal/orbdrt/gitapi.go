@@ -295,6 +295,7 @@ func (r *Runtime) resolveBase(ctx context.Context, top, name, head string) (*api
 		return nil, nil
 	}
 	refs := func(n string) []string { return []string{"refs/remotes/origin/" + n, "refs/heads/" + n} }
+	var pickedRef, pickedSHA string
 	if name == "" {
 		res, err := r.git(ctx, top, nil, 4<<10, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 		if err != nil {
@@ -305,15 +306,26 @@ func (r *Runtime) resolveBase(ctx context.Context, top, name, head string) (*api
 		}
 	}
 	if name == "" {
+		// 单次 for-each-ref 批量探测 main / master 候选引用，消除最多 4 次串行 rev-parse 进程派生。
+		res, err := r.git(ctx, top, nil, 8<<10, "for-each-ref", "--format=%(refname) %(objecttype) %(objectname)",
+			"refs/remotes/origin/main", "refs/heads/main", "refs/remotes/origin/master", "refs/heads/master")
+		if err != nil {
+			return nil, err
+		}
+		found := map[string]string{}
+		if res.code == 0 {
+			for line := range strings.SplitSeq(strings.TrimSpace(string(res.out)), "\n") {
+				parts := strings.Fields(line)
+				if len(parts) == 3 && parts[1] == "commit" {
+					found[parts[0]] = parts[2]
+				}
+			}
+		}
 	pick:
 		for _, n := range []string{"main", "master"} {
 			for _, ref := range refs(n) {
-				sha, err := r.revParse(ctx, top, ref+"^{commit}")
-				if err != nil {
-					return nil, err
-				}
-				if sha != "" {
-					name = n
+				if sha := found[ref]; sha != "" {
+					name, pickedRef, pickedSHA = n, ref, sha
 					break pick
 				}
 			}
@@ -321,6 +333,9 @@ func (r *Runtime) resolveBase(ctx context.Context, top, name, head string) (*api
 	}
 	if name == "" {
 		return nil, nil
+	}
+	if pickedRef != "" && pickedSHA != "" {
+		return r.buildGitBase(ctx, top, name, pickedRef, pickedSHA)
 	}
 	for _, ref := range refs(name) {
 		sha, err := r.revParse(ctx, top, ref+"^{commit}")
@@ -330,20 +345,24 @@ func (r *Runtime) resolveBase(ctx context.Context, top, name, head string) (*api
 		if sha == "" {
 			continue
 		}
-		b := &apigen.GitBase{Name: name, Ref: ref, MergeBase: sha}
-		res, err := r.git(ctx, top, nil, 4<<10, "merge-base", "HEAD", ref)
-		if err != nil {
-			return nil, err
-		}
-		if mb := strings.TrimSpace(string(res.out)); res.code == 0 && mb != "" {
-			b.MergeBase = mb
-		} else {
-			// 浅克隆 / 无共同祖先：用基线引用本身。
-			b.Approximate = true
-		}
-		return b, nil
+		return r.buildGitBase(ctx, top, name, ref, sha)
 	}
 	return nil, nil
+}
+
+func (r *Runtime) buildGitBase(ctx context.Context, top, name, ref, sha string) (*apigen.GitBase, error) {
+	b := &apigen.GitBase{Name: name, Ref: ref, MergeBase: sha}
+	res, err := r.git(ctx, top, nil, 4<<10, "merge-base", "HEAD", ref)
+	if err != nil {
+		return nil, err
+	}
+	if mb := strings.TrimSpace(string(res.out)); res.code == 0 && mb != "" {
+		b.MergeBase = mb
+	} else {
+		// 浅克隆 / 无共同祖先：用基线引用本身。
+		b.Approximate = true
+	}
+	return b, nil
 }
 
 // gitRange 是一次比较的两端；worktree 表示 to 为工作区（此时 to 为空）。
@@ -580,18 +599,13 @@ func (r *Runtime) changedFiles(ctx context.Context, top string, rng gitRange, li
 	if light {
 		renames = "--no-renames"
 	}
-	diffArgs := append([]string{"diff", "--no-ext-diff", renames, "--name-status", "-z"}, rng.args()...)
-	nameStatus, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, append(diffArgs, "--")...)
+	// 单次 --raw --numstat -z 替代原先的 --name-status + --numstat 两次完整 diff，省去重复的 -M 重命名检测。
+	diffArgs := append([]string{"diff", "--no-ext-diff", renames, "--raw", "--numstat", "-z"}, rng.args()...)
+	combined, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, append(diffArgs, "--")...)
 	if err != nil {
 		return nil, false, err
 	}
-	numArgs := append([]string{"diff", "--no-ext-diff", renames, "--numstat", "-z"}, rng.args()...)
-	numstat, ntrunc, err := r.gitOK(ctx, top, nil, maxGitOutput, append(numArgs, "--")...)
-	if err != nil {
-		return nil, false, err
-	}
-	truncated = truncated || ntrunc
-	byPath, order := gitdiff.ParseChanges(nameStatus, numstat)
+	byPath, order := gitdiff.ParseRawNumstat(combined)
 	add := func(c *apigen.GitFileChange) {
 		if _, ok := byPath[c.Path]; !ok {
 			order = append(order, c.Path)

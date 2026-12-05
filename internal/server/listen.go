@@ -66,7 +66,11 @@ func (s *Server) Listen() (*Listeners, error) {
 // Serve 在 ls 上服务直到 ctx 取消或某个监听出错，然后优雅关闭（10s）。
 // 明文监听用 s.Handler；TLS 监听用同一 handler，但只放行 /orb/v1/*，TLS 最低 1.3。
 func (s *Server) Serve(ctx context.Context, ls *Listeners) error {
-	plain := &http.Server{Handler: s.Handler, ReadHeaderTimeout: 15 * time.Second}
+	plain := &http.Server{
+		Handler:           s.Handler,
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	servers := []*http.Server{plain}
 	errc := make(chan error, len(ls.Plain)+len(ls.OrbTLS))
 	for _, ln := range ls.Plain {
@@ -77,6 +81,7 @@ func (s *Server) Serve(ctx context.Context, ls *Listeners) error {
 		orb := &http.Server{
 			Handler:           orbOnly(s.Handler),
 			ReadHeaderTimeout: 15 * time.Second,
+			IdleTimeout:       120 * time.Second,
 			TLSConfig:         s.OrbTLS,
 			ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
 		}

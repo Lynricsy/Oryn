@@ -162,23 +162,28 @@ func SetupRunView(r db.ListOrbSetupRunsRow) apigen.OrbSetupRun {
 // FailureReason 返回导致 orb 进入 failed 的原因：最近一条 to_state=failed 的 orb_events.detail.reason，
 // 没有则取 detail.error（任务失败），再没有则为空。
 func FailureReason(ctx context.Context, q *db.Queries, orbID string) (string, error) {
-	evs, err := q.ListOrbEvents(ctx, orbID)
+	detail, err := q.GetLatestOrbFailureEvent(ctx, orbID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
-	for i := len(evs) - 1; i >= 0; i-- {
-		if evs[i].ToState != StateFailed {
-			continue
-		}
-		var d struct {
-			Reason string `json:"reason"`
-			Error  string `json:"error"`
-		}
-		_ = json.Unmarshal([]byte(evs[i].Detail), &d)
-		if d.Reason != "" {
-			return d.Reason, nil
-		}
-		return d.Error, nil
+	return ParseFailureDetail(detail), nil
+}
+
+// ParseFailureDetail 从 orb_events.detail JSON 解析失败原因（reason 优先，其次 error）。
+func ParseFailureDetail(detail string) string {
+	if detail == "" {
+		return ""
 	}
-	return "", nil
+	var d struct {
+		Reason string `json:"reason"`
+		Error  string `json:"error"`
+	}
+	_ = json.Unmarshal([]byte(detail), &d)
+	if d.Reason != "" {
+		return d.Reason
+	}
+	return d.Error
 }

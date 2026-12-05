@@ -87,6 +87,21 @@ UPDATE orbs SET token_gen = token_gen + 1, token_hash = @token_hash WHERE id = @
 -- name: ListOrbEvents :many
 SELECT * FROM orb_events WHERE orb_id = @orb_id ORDER BY ts, id;
 
+-- Latest failure event detail for a single orb via partial index orb_events_failed (OR2-18).
+-- name: GetLatestOrbFailureEvent :one
+SELECT detail FROM orb_events
+WHERE orb_id = @orb_id AND to_state = 'failed'
+ORDER BY ts DESC, id DESC LIMIT 1;
+
+-- Batch latest failure event detail for all currently failed live orbs.
+-- name: ListLatestFailedOrbReasons :many
+SELECT o.id AS orb_id,
+    CAST(COALESCE((SELECT e.detail FROM orb_events e
+                   WHERE e.orb_id = o.id AND e.to_state = 'failed'
+                   ORDER BY e.ts DESC, e.id DESC LIMIT 1), '') AS TEXT) AS detail
+FROM orbs o
+WHERE o.deleted_at IS NULL AND o.state = 'failed';
+
 -- name: ListOrbEventsSince :many
 SELECT * FROM orb_events WHERE orb_id = @orb_id AND ts >= @since ORDER BY id;
 

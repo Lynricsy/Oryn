@@ -243,16 +243,15 @@ func (q *Queries) GetProviderByTokenHash(ctx context.Context, tokenHash string) 
 const listLatestOrbSamples = `-- name: ListLatestOrbSamples :many
 SELECT s.orb_id, s.ts, s.cpu_pct, s.mem_used_mb, s.mem_limit_mb, s.disk_used_mb, s.net_rx_bytes, s.net_tx_bytes,
        s.cpu_limit_cores, s.mem_cache_mb
-FROM orb_samples s
-JOIN (
-    SELECT orb_id, MAX(ts) AS max_ts
-    FROM orb_samples
-    WHERE orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NULL)
-    GROUP BY orb_id
-) latest ON s.orb_id = latest.orb_id AND s.ts = latest.max_ts
+FROM orbs o
+CROSS JOIN orb_samples s
+    ON s.orb_id = o.id
+   AND s.ts = (SELECT x.ts FROM orb_samples x WHERE x.orb_id = o.id ORDER BY x.ts DESC LIMIT 1)
+WHERE o.deleted_at IS NULL
 `
 
 // Latest metric sample per live (non-deleted) orb for the providers overview page.
+// CROSS JOIN forces SQLite to drive from live orbs and do a single B-tree seek per orb on (orb_id, ts DESC).
 func (q *Queries) ListLatestOrbSamples(ctx context.Context) ([]OrbSample, error) {
 	rows, err := q.db.QueryContext(ctx, listLatestOrbSamples)
 	if err != nil {
@@ -422,6 +421,7 @@ SELECT
     CAST(SUM(CASE WHEN state = 'succeeded' AND COALESCE(finished_at, created_at) >= ?1 THEN 1 ELSE 0 END) AS INTEGER) AS succeeded_24h,
     CAST(SUM(CASE WHEN state = 'failed' AND COALESCE(finished_at, created_at) >= ?1 THEN 1 ELSE 0 END) AS INTEGER) AS failed_24h
 FROM jobs
+WHERE state IN ('queued', 'claimed') OR COALESCE(finished_at, created_at) >= ?1
 GROUP BY provider_id
 `
 

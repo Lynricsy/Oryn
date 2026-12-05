@@ -466,11 +466,22 @@ func (s *serviceSupervisor) logFor(name string) *serviceLog {
 	return l
 }
 
+func (s *serviceSupervisor) closeLog(name string) {
+	s.logsMu.Lock()
+	l := s.logs[name]
+	delete(s.logs, name)
+	s.logsMu.Unlock()
+	if l != nil {
+		l.close()
+	}
+}
+
 func (s *serviceSupervisor) closeLogs() {
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
-	for _, l := range s.logs {
+	for name, l := range s.logs {
 		l.close()
+		delete(s.logs, name)
 	}
 }
 
@@ -654,6 +665,7 @@ func (s *serviceSupervisor) reload(startAll bool) map[string]bool {
 			emits = append(emits, s.snapshotLocked(sv))
 		}
 	}
+	var removedLogs []string
 	for name, sv := range s.svcs {
 		if keep[name] {
 			continue
@@ -663,6 +675,7 @@ func (s *serviceSupervisor) reload(startAll bool) map[string]bool {
 			sv.run = nil
 		}
 		delete(s.svcs, name)
+		removedLogs = append(removedLogs, name)
 	}
 	s.order = names
 	if stateDirty {
@@ -671,6 +684,9 @@ func (s *serviceSupervisor) reload(startAll bool) map[string]bool {
 	s.bumpLocked()
 	s.unlockAndEmit(emits...)
 	stopRuns(toStop, serviceStopGrace)
+	for _, name := range removedLogs {
+		s.closeLog(name)
+	}
 	started := map[string]bool{}
 	for _, sv := range toStart {
 		if s.launch(sv) {
@@ -888,6 +904,9 @@ func (s *serviceSupervisor) Stop(name string, remove bool) (apigen.OrbService, e
 	s.mu.Unlock()
 	if run != nil {
 		stopRuns([]*svcRun{run}, serviceStopGrace)
+	}
+	if remove {
+		s.closeLog(name)
 	}
 	snap, _ := s.update(sv, nil, func(sv *svc) bool {
 		sv.pid = 0

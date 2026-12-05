@@ -242,8 +242,10 @@ func (s *Service) Refs(ctx context.Context, projectID string, kind apigen.Projec
 	if err != nil {
 		return apigen.ProjectRepoRefList{}, err
 	}
+	// WJ1-16：按分页边界限制 --count=min(refsMax, off+n+1)，避免首页只取 50 条却扫描全库最多 10000 个标签/分支。
+	count := min(refsMax, off+n+1)
 	res, err := s.gitRead(ctx, r.dir, refsOutMax, nil, "for-each-ref", "--sort="+sortKey,
-		fmt.Sprintf("--count=%d", refsMax), "--format="+refFormat, prefix)
+		fmt.Sprintf("--count=%d", count), "--format="+refFormat, prefix)
 	if err != nil {
 		return apigen.ProjectRepoRefList{}, err
 	}
@@ -251,32 +253,44 @@ func (s *Service) Refs(ctx context.Context, projectID string, kind apigen.Projec
 	if kind == apigen.RepoRefBranch {
 		def = deref(deref(r.row).DefaultBranch)
 	}
-	var refs []apigen.ProjectRepoRef
-	for _, rec := range records(res.out) {
-		f := strings.Split(rec, "\x1f")
-		if len(f) != 14 {
-			continue
+	parseRefRecs := func(raw []byte) []apigen.ProjectRepoRef {
+		var list []apigen.ProjectRepoRef
+		for _, rec := range records(raw) {
+			f := strings.Split(rec, "\x1f")
+			if len(f) != 14 {
+				continue
+			}
+			name := strings.TrimPrefix(f[0], prefix)
+			ref := apigen.ProjectRepoRef{Name: name, Kind: kind, Default: def != "" && name == def}
+			i := 0 // 字段偏移：附注标签取被指向对象（*）的字段
+			if f[13] == "tag" {
+				i = 1
+				ref.Annotated = new(true)
+			} else if kind == apigen.RepoRefTag {
+				ref.Annotated = new(false)
+			}
+			pick := func(at int) string { return f[at+i] }
+			ref.Commit = apigen.ProjectRepoCommitSummary{
+				Sha: f[1+2*i], ShortSha: f[2+2*i], Subject: pick(5), AuthorName: pick(7),
+				AuthorEmail: trimEmail(pick(9)), TS: unixMs(pick(11)),
+			}
+			list = append(list, ref)
 		}
-		name := strings.TrimPrefix(f[0], prefix)
-		ref := apigen.ProjectRepoRef{Name: name, Kind: kind, Default: def != "" && name == def}
-		i := 0 // 字段偏移：附注标签取被指向对象（*）的字段
-		if f[13] == "tag" {
-			i = 1
-			ref.Annotated = new(true)
-		} else if kind == apigen.RepoRefTag {
-			ref.Annotated = new(false)
-		}
-		pick := func(at int) string { return f[at+i] }
-		ref.Commit = apigen.ProjectRepoCommitSummary{
-			Sha: f[1+2*i], ShortSha: f[2+2*i], Subject: pick(5), AuthorName: pick(7),
-			AuthorEmail: trimEmail(pick(9)), TS: unixMs(pick(11)),
-		}
-		refs = append(refs, ref)
+		return list
 	}
-	if k := slices.IndexFunc(refs, func(x apigen.ProjectRepoRef) bool { return x.Default }); k > 0 {
-		d := refs[k]
-		copy(refs[1:k+1], refs[:k])
+	refs := parseRefRecs(res.out)
+	defIdx := slices.IndexFunc(refs, func(x apigen.ProjectRepoRef) bool { return x.Default })
+	if defIdx > 0 {
+		d := refs[defIdx]
+		copy(refs[1:defIdx+1], refs[:defIdx])
 		refs[0] = d
+	} else if defIdx < 0 && def != "" && len(refs) == count && count < refsMax {
+		// 默认分支落在前 count 条之后：单查该分支并置顶，与全量排序再置顶结果一致。
+		if dres, derr := s.gitRead(ctx, r.dir, refsOutMax, nil, "for-each-ref", "--count=1", "--format="+refFormat, prefix+def); derr == nil {
+			if drefs := parseRefRecs(dres.out); len(drefs) == 1 && drefs[0].Name == def {
+				refs = append(drefs, refs...)
+			}
+		}
 	}
 	out := apigen.ProjectRepoRefList{Refs: []apigen.ProjectRepoRef{}}
 	if off < len(refs) {
@@ -466,16 +480,13 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 	if len(out.Parents) > 0 {
 		base = out.Parents[0]
 	}
-	ns, err := s.gitRead(ctx, r.dir, diffListMax, nil, "diff", "--no-ext-diff", "-M", "--name-status", "-z", base, out.Sha, "--")
+	// 单次 git diff --raw --numstat -z 同时拿状态、重命名与增删行数，减少一半 rename 检测与子进程开销。
+	raw, err := s.gitRead(ctx, r.dir, diffListMax, nil, "diff", "--no-ext-diff", "-M", "--raw", "--numstat", "-z", base, out.Sha, "--")
 	if err != nil {
 		return out, err
 	}
-	nm, err := s.gitRead(ctx, r.dir, diffListMax, nil, "diff", "--no-ext-diff", "-M", "--numstat", "-z", base, out.Sha, "--")
-	if err != nil {
-		return out, err
-	}
-	byPath, order := gitdiff.ParseChanges(ns.out, nm.out)
-	out.Truncated = ns.truncated
+	byPath, order := gitdiff.ParseRawNumstat(raw.out)
+	out.Truncated = raw.truncated
 	for _, p := range order {
 		c := byPath[p]
 		out.Files = append(out.Files, *c)
@@ -833,20 +844,37 @@ func (s *Service) lastCommits(ctx context.Context, dir, commit, p string, entrie
 	found, ok := s.treeCache[key]
 	s.treeMu.Unlock()
 	if !ok {
-		want := make(map[string]bool, len(entries))
-		for _, e := range entries {
-			want[e.Name] = true
-		}
-		var cacheable bool
-		found, cacheable = s.walkLastCommits(ctx, dir, commit, p, want)
-		if cacheable {
+		v, _, _ := s.treeGroup.Do(key, func() (any, error) {
 			s.treeMu.Lock()
-			if len(s.treeCache) >= treeCacheMax {
-				clear(s.treeCache)
-			}
-			s.treeCache[key] = found
+			cached, hit := s.treeCache[key]
 			s.treeMu.Unlock()
-		}
+			if hit {
+				return cached, nil
+			}
+			want := make(map[string]bool, len(entries))
+			for _, e := range entries {
+				want[e.Name] = true
+			}
+			// 用 WithoutCancel 避免单个并发调用方取消牵连同目录的其他等待者（walkLastCommits 自身有 treeWalkTime 限时）。
+			res, cacheable := s.walkLastCommits(context.WithoutCancel(ctx), dir, commit, p, want)
+			if cacheable {
+				s.treeMu.Lock()
+				if len(s.treeCache) >= treeCacheMax {
+					// 淘汰四分之一旧项而非整表清空，避免高并发冷启动尖刺。
+					evict := max(1, treeCacheMax/4)
+					for k := range s.treeCache {
+						delete(s.treeCache, k)
+						if evict--; evict <= 0 {
+							break
+						}
+					}
+				}
+				s.treeCache[key] = res
+				s.treeMu.Unlock()
+			}
+			return res, nil
+		})
+		found, _ = v.(map[string]apigen.ProjectRepoCommitSummary)
 	}
 	complete := true
 	for i := range entries {
@@ -1006,6 +1034,7 @@ func (s *Service) Blob(ctx context.Context, projectID, ref, p, ifNoneMatch strin
 		out.NotModified = true
 		return out, nil
 	}
+	var small []byte
 	if self.Type == apigen.RepoEntryFile && self.Size > 0 && self.Size < lfs.PointerMax {
 		res, err := s.gitRead(ctx, r.dir, lfs.PointerMax, nil, "cat-file", "blob", self.Oid)
 		if err != nil {
@@ -1017,24 +1046,49 @@ func (s *Service) Blob(ctx context.Context, projectID, ref, p, ifNoneMatch strin
 			}
 			return out, nil
 		}
+		small = res.out
 	}
 	if self.Size > s.maxBlobBytes {
 		return nil, &Error{Status: http.StatusRequestEntityTooLarge, Code: "too_large", Message: fmt.Sprintf("文件超过 %d MiB，不能在这里读取", s.maxBlobBytes>>20)}
 	}
 	ct := mime.TypeByExtension(path.Ext(self.Name))
-	if ct == "" {
-		head, err := s.gitRead(ctx, r.dir, 512, nil, "cat-file", "blob", self.Oid)
-		if err != nil {
-			return nil, err
+	if small != nil {
+		// 小文件已在 LFS 指针检查时完整读出：复用内存字节做 MIME 嗅探与响应体，避免重复拉起 2 次 git cat-file。
+		if ct == "" {
+			ct = http.DetectContentType(small[:min(len(small), 512)])
 		}
-		ct = http.DetectContentType(head.out)
+		out.setType(ct, download)
+		out.Body = io.NopCloser(bytes.NewReader(small))
+		return out, nil
 	}
-	out.setType(ct, download)
-	if out.Body, err = s.openGit(ctx, gitRun{dir: r.dir, read: true, timeout: blobTimeout}, "cat-file", "blob", self.Oid); err != nil {
+	rc, err := s.openGit(ctx, gitRun{dir: r.dir, read: true, timeout: blobTimeout}, "cat-file", "blob", self.Oid)
+	if err != nil {
 		return nil, err
 	}
+	if ct == "" {
+		// 未知后缀大文件：从同一条 cat-file 流偷看前 512 字节再拼回读取器，避免额外拉起一次 git cat-file。
+		var head [512]byte
+		n, rerr := io.ReadFull(rc, head[:])
+		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+			_ = rc.Close()
+			return nil, rerr
+		}
+		ct = http.DetectContentType(head[:n])
+		out.Body = &prefixedReadCloser{r: io.MultiReader(bytes.NewReader(head[:n]), rc), c: rc}
+	} else {
+		out.Body = rc
+	}
+	out.setType(ct, download)
 	return out, nil
 }
+
+type prefixedReadCloser struct {
+	r io.Reader
+	c io.Closer
+}
+
+func (p *prefixedReadCloser) Read(b []byte) (int, error) { return p.r.Read(b) }
+func (p *prefixedReadCloser) Close() error               { return p.c.Close() }
 
 // lfsBlob 打开 LFS 指针 ptr 指向的对象：不超过 inlineLFSMax 的经缓存（File）；更大的只在 download 时给出——
 // 镜像项目从上游流式读取，托管项目直接打开库里的对象（File）。

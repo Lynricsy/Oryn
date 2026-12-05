@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -135,6 +137,7 @@ type Service struct {
 	inlineLFSMax int64 // LFS 对象内联预览（取对象、进缓存）的上限，超过只能 download=1（测试可改）
 	treeMu       sync.Mutex
 	treeCache    map[string]map[string]apigen.ProjectRepoCommitSummary // commit + "\x00" + dir → 子项名 → 最后提交
+	treeGroup    singleflight.Group
 	avatarMu     sync.Mutex
 	avatarCache  map[string]avatarEntry // 项目 id + "\x00" + 提交 sha → GitHub 头像（见 avatars.go）
 
@@ -266,7 +269,7 @@ func (s *Service) changed(projectID string) {
 }
 
 func (s *Service) project(ctx context.Context, projectID string) (db.Project, error) {
-	prj, err := s.st.Q.GetProject(ctx, projectID)
+	prj, err := s.st.Reader().GetProject(ctx, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return prj, errNotFound
 	}
@@ -274,7 +277,7 @@ func (s *Service) project(ctx context.Context, projectID string) (db.Project, er
 }
 
 func (s *Service) repoRow(ctx context.Context, projectID string) (*db.ProjectRepo, error) {
-	row, err := s.st.Q.GetProjectRepo(ctx, projectID)
+	row, err := s.st.Reader().GetProjectRepo(ctx, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -288,6 +291,7 @@ func hasRepo(prj db.Project) bool { return prj.RepoUrl != nil && *prj.RepoUrl !=
 
 // Status 返回项目仓库的状态；未归档项目在需要时顺带在后台克隆或拉取（不阻塞）。托管项目见 hostedStatus。
 func (s *Service) Status(ctx context.Context, projectID string) (apigen.ProjectRepoStatus, error) {
+	ctx = browsing(ctx)
 	prj, err := s.project(ctx, projectID)
 	if err != nil {
 		return apigen.ProjectRepoStatus{}, err

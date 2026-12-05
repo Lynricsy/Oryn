@@ -15,7 +15,7 @@ import (
 // ListOrbs 实现 GET /api/v1/orbs。
 func (s *Server) ListOrbs(w http.ResponseWriter, r *http.Request, params apigen.ListOrbsParams) {
 	ctx := r.Context()
-	rows, err := s.Store.Q.ListOrbs(ctx, params.IncludeDeleted)
+	rows, err := s.Store.Reader().ListOrbs(ctx, params.IncludeDeleted)
 	if err != nil {
 		writeOrbErr(w, err)
 		return
@@ -193,7 +193,7 @@ func (s *Server) GetOrbMetrics(w http.ResponseWriter, r *http.Request, id apigen
 		step = *params.Step
 	}
 	from, to := stats.Window(params.From, params.To, time.Now())
-	m, err := stats.Metrics(ctx, s.Store.Q, id, from, to, step)
+	m, err := stats.Metrics(ctx, s.Store.Reader(), id, from, to, step)
 	if err != nil {
 		writeOrbErr(w, err)
 		return

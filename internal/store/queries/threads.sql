@@ -156,6 +156,29 @@ UPDATE threads SET space_id = NULL WHERE space_id = CAST(@space_id AS TEXT) AND 
 SELECT COUNT(*) FROM threads
 WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT) AND archived_at IS NULL AND forked_from_entry_id IS NULL;
 
+-- Direct children count (total and idle/done) for a single parent thread (TH2-11: avoids scanning all threads).
+-- name: CountDirectChildrenSummary :one
+SELECT CAST(COUNT(*) AS INTEGER) AS total,
+       CAST(COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS INTEGER) AS done
+FROM threads
+WHERE parent_thread_id = CAST(@parent_thread_id AS TEXT);
+
+-- Batch fetch thread titles by ID list (F13-07 / AP1-14: avoids full ListThreads scans).
+-- name: ListThreadTitlesByIDs :many
+SELECT id, title FROM threads WHERE id IN (sqlc.slice('ids'));
+
+-- Batch fetch earliest thread title per orb ID for stats/orbs without full ListThreads scan.
+-- name: ListOrbThreadTitlesByOrbs :many
+SELECT orb_id, title FROM threads
+WHERE orb_id IN (sqlc.slice('orb_ids'))
+ORDER BY created_at, id;
+
+-- Chunked entry deletion before deleting a long thread so write lock is not held for seconds (F13-03).
+-- name: DeleteThreadEntriesBatch :execrows
+DELETE FROM entries WHERE rowid IN (
+    SELECT e.rowid FROM entries AS e WHERE e.thread_id = @thread_id ORDER BY e.seq LIMIT @lim
+);
+
 -- Threads created by agents / coordinators (have a parent, not a fork) since a point in time.
 -- name: CountAgentThreadsSince :one
 SELECT COUNT(*) FROM threads

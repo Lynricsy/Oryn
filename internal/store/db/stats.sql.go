@@ -42,12 +42,13 @@ func (q *Queries) ClearUsageQ(ctx context.Context) error {
 const countUsageRecords = `-- name: CountUsageRecords :one
 SELECT CAST(COUNT(*) AS INTEGER) AS n
 FROM usage_records u
+LEFT JOIN threads t ON t.id = u.thread_id
 WHERE u.ts >= ?1 AND u.ts < ?2
   AND (CAST(?3 AS TEXT) IS NULL OR u.thread_id = CAST(?3 AS TEXT))
   AND (CAST(?4 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = u.thread_id), u.project_id, '') = CAST(?4 AS TEXT))
+       OR COALESCE(t.project_id, u.project_id, '') = CAST(?4 AS TEXT))
   AND (CAST(?5 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = u.thread_id), u.space_id, '') = CAST(?5 AS TEXT))
+       OR COALESCE(t.space_id, u.space_id, '') = CAST(?5 AS TEXT))
   AND (CAST(?6 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?6 AS TEXT))
 `
 
@@ -102,6 +103,27 @@ func (q *Queries) DeleteDeadOrbEventsBefore(ctx context.Context, before int64) (
 	return result.RowsAffected()
 }
 
+const deleteDeadOrbEventsBeforeBatch = `-- name: DeleteDeadOrbEventsBeforeBatch :execrows
+DELETE FROM orb_events WHERE rowid IN (
+    SELECT e.rowid FROM orb_events AS e
+    WHERE e.orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at < CAST(?1 AS INTEGER))
+    LIMIT ?2
+)
+`
+
+type DeleteDeadOrbEventsBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+func (q *Queries) DeleteDeadOrbEventsBeforeBatch(ctx context.Context, arg DeleteDeadOrbEventsBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteDeadOrbEventsBeforeBatch, arg.Before, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteDeadOrbSetupRunsBefore = `-- name: DeleteDeadOrbSetupRunsBefore :execrows
 DELETE FROM orb_setup_runs
 WHERE orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at < CAST(?1 AS INTEGER))
@@ -109,6 +131,27 @@ WHERE orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at
 
 func (q *Queries) DeleteDeadOrbSetupRunsBefore(ctx context.Context, before int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteDeadOrbSetupRunsBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteDeadOrbSetupRunsBeforeBatch = `-- name: DeleteDeadOrbSetupRunsBeforeBatch :execrows
+DELETE FROM orb_setup_runs WHERE rowid IN (
+    SELECT r.rowid FROM orb_setup_runs AS r
+    WHERE r.orb_id IN (SELECT id FROM orbs WHERE deleted_at IS NOT NULL AND deleted_at < CAST(?1 AS INTEGER))
+    LIMIT ?2
+)
+`
+
+type DeleteDeadOrbSetupRunsBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+func (q *Queries) DeleteDeadOrbSetupRunsBeforeBatch(ctx context.Context, arg DeleteDeadOrbSetupRunsBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteDeadOrbSetupRunsBeforeBatch, arg.Before, arg.Lim)
 	if err != nil {
 		return 0, err
 	}
@@ -286,6 +329,25 @@ func (q *Queries) DeleteToolCallsBefore(ctx context.Context, before int64) (int6
 	return result.RowsAffected()
 }
 
+const deleteToolCallsBeforeBatch = `-- name: DeleteToolCallsBeforeBatch :execrows
+DELETE FROM tool_calls WHERE rowid IN (
+    SELECT r.rowid FROM tool_calls AS r WHERE r.ts < ?1 ORDER BY r.ts LIMIT ?2
+)
+`
+
+type DeleteToolCallsBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+func (q *Queries) DeleteToolCallsBeforeBatch(ctx context.Context, arg DeleteToolCallsBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteToolCallsBeforeBatch, arg.Before, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteTurnAt = `-- name: DeleteTurnAt :exec
 DELETE FROM turns WHERE thread_id = CAST(?1 AS TEXT) AND entry_seq = ?2
 `
@@ -306,6 +368,25 @@ DELETE FROM turns WHERE ts < ?1
 
 func (q *Queries) DeleteTurnsBefore(ctx context.Context, before int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteTurnsBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteTurnsBeforeBatch = `-- name: DeleteTurnsBeforeBatch :execrows
+DELETE FROM turns WHERE rowid IN (
+    SELECT r.rowid FROM turns AS r WHERE r.ts < ?1 ORDER BY r.ts LIMIT ?2
+)
+`
+
+type DeleteTurnsBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+func (q *Queries) DeleteTurnsBeforeBatch(ctx context.Context, arg DeleteTurnsBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteTurnsBeforeBatch, arg.Before, arg.Lim)
 	if err != nil {
 		return 0, err
 	}
@@ -334,6 +415,26 @@ DELETE FROM usage_records WHERE ts < ?1
 
 func (q *Queries) DeleteUsageBefore(ctx context.Context, before int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteUsageBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteUsageBeforeBatch = `-- name: DeleteUsageBeforeBatch :execrows
+DELETE FROM usage_records WHERE rowid IN (
+    SELECT r.rowid FROM usage_records AS r WHERE r.ts < ?1 ORDER BY r.ts LIMIT ?2
+)
+`
+
+type DeleteUsageBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+// Chunked retention deletes so hourly sweeps yield the write lock between batches (especially with rollup triggers).
+func (q *Queries) DeleteUsageBeforeBatch(ctx context.Context, arg DeleteUsageBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUsageBeforeBatch, arg.Before, arg.Lim)
 	if err != nil {
 		return 0, err
 	}
@@ -1029,7 +1130,7 @@ func (q *Queries) ListSetupRunsForStats(ctx context.Context, arg ListSetupRunsFo
 
 const listShippedThreadCosts = `-- name: ListShippedThreadCosts :many
 SELECT t.id, t.project_id, t.space_id, CAST(t.shipped_at AS INTEGER) AS shipped_at,
-    CAST((SELECT TOTAL(u.cost_usd) FROM usage_records u WHERE u.thread_id = t.id) AS REAL) AS cost_usd
+    CAST((SELECT TOTAL(u.cost_usd) FROM usage_q u WHERE u.thread_id = t.id) AS REAL) AS cost_usd
 FROM threads t
 WHERE t.kind = 'work' AND t.shipped_at >= CAST(?1 AS INTEGER) AND t.shipped_at < CAST(?2 AS INTEGER)
   AND (CAST(?3 AS TEXT) IS NULL OR COALESCE(t.project_id, '') = CAST(?3 AS TEXT))
@@ -1052,7 +1153,7 @@ type ListShippedThreadCostsRow struct {
 	CostUsd   float64 `json:"costUsd"`
 }
 
-// Work threads shipped inside [from_ts, to_ts) with their whole-lifetime cost.
+// Work threads shipped inside [from_ts, to_ts) with their whole-lifetime cost (via usage_q_thread_q index).
 func (q *Queries) ListShippedThreadCosts(ctx context.Context, arg ListShippedThreadCostsParams) ([]ListShippedThreadCostsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listShippedThreadCosts,
 		arg.FromTs,
@@ -1330,8 +1431,8 @@ SELECT u.id, u.ts,
     u.provider, u.model, u.purpose, u.is_subagent, u.stop_reason,
     u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.duration_ms, u.ttft_ms
 FROM usage_records u LEFT JOIN threads t ON t.id = u.thread_id
-WHERE u.ts >= ?1 AND u.ts < ?2
-  AND (u.ts > ?3 OR (u.ts = ?3 AND u.id > ?4))
+WHERE u.ts >= max(CAST(?1 AS INTEGER), CAST(?2 AS INTEGER)) AND u.ts < ?3
+  AND (u.ts > CAST(?2 AS INTEGER) OR (u.ts = CAST(?2 AS INTEGER) AND u.id > ?4))
   AND (CAST(?5 AS TEXT) IS NULL OR u.thread_id = CAST(?5 AS TEXT))
   AND (CAST(?6 AS TEXT) IS NULL OR COALESCE(t.project_id, u.project_id, '') = CAST(?6 AS TEXT))
   AND (CAST(?7 AS TEXT) IS NULL OR COALESCE(t.space_id, u.space_id, '') = CAST(?7 AS TEXT))
@@ -1342,8 +1443,8 @@ LIMIT ?9
 
 type ListUsageRecordsPageParams struct {
 	FromTs  int64   `json:"fromTs"`
-	ToTs    int64   `json:"toTs"`
 	AfterTs int64   `json:"afterTs"`
+	ToTs    int64   `json:"toTs"`
 	AfterID int64   `json:"afterId"`
 	Thread  *string `json:"thread"`
 	Project *string `json:"project"`
@@ -1373,11 +1474,12 @@ type ListUsageRecordsPageRow struct {
 }
 
 // Keyset page of usage facts with their current attribution. First page: after_ts = from_ts, after_id = 0.
+// max(@from_ts, @after_ts) binds the usage_records_ts index lower bound directly to the cursor (O(log N) per page).
 func (q *Queries) ListUsageRecordsPage(ctx context.Context, arg ListUsageRecordsPageParams) ([]ListUsageRecordsPageRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUsageRecordsPage,
 		arg.FromTs,
-		arg.ToTs,
 		arg.AfterTs,
+		arg.ToTs,
 		arg.AfterID,
 		arg.Thread,
 		arg.Project,
@@ -1529,19 +1631,20 @@ SELECT
          THEN (c.ts + CAST(?2 AS INTEGER)) / CAST(?3 AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(?4 AS INTEGER)
          WHEN 1 THEN COALESCE(c.thread_id, '')
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = c.thread_id), c.project_id, '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = c.thread_id), c.space_id, '')
+         WHEN 2 THEN COALESCE(t.project_id, c.project_id, '')
+         WHEN 3 THEN COALESCE(t.space_id, c.space_id, '')
          WHEN 6 THEN c.tool
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS calls,
     CAST(TOTAL(c.is_error) AS INTEGER) AS errors
 FROM tool_calls c
+LEFT JOIN threads t ON t.id = c.thread_id
 WHERE c.ts >= ?5 AND c.ts < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR c.thread_id = CAST(?7 AS TEXT))
   AND (CAST(?8 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = c.thread_id), c.project_id, '') = CAST(?8 AS TEXT))
+       OR COALESCE(t.project_id, c.project_id, '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = c.thread_id), c.space_id, '') = CAST(?9 AS TEXT))
+       OR COALESCE(t.space_id, c.space_id, '') = CAST(?9 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -1609,19 +1712,20 @@ SELECT
          THEN (x.q * 900000 + CAST(?2 AS INTEGER)) / CAST(?3 AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(?4 AS INTEGER)
          WHEN 1 THEN x.thread_id
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '')
+         WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
+         WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 6 THEN x.tool
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.calls) AS INTEGER) AS calls,
     CAST(TOTAL(x.errors) AS INTEGER) AS errors
 FROM tool_q x
+LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
 WHERE x.q >= ?5 AND x.q < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR (x.thread_id = CAST(?7 AS TEXT) AND x.thread_id <> ''))
   AND (CAST(?8 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
+       OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
+       OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -1689,17 +1793,18 @@ SELECT
          THEN (r.ts + CAST(?2 AS INTEGER)) / CAST(?3 AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(?4 AS INTEGER)
          WHEN 1 THEN COALESCE(r.thread_id, '')
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = r.thread_id), r.project_id, '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = r.thread_id), r.space_id, '')
+         WHEN 2 THEN COALESCE(t.project_id, r.project_id, '')
+         WHEN 3 THEN COALESCE(t.space_id, r.space_id, '')
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS turns
 FROM turns r
+LEFT JOIN threads t ON t.id = r.thread_id
 WHERE r.ts >= ?5 AND r.ts < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR r.thread_id = CAST(?7 AS TEXT))
   AND (CAST(?8 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = r.thread_id), r.project_id, '') = CAST(?8 AS TEXT))
+       OR COALESCE(t.project_id, r.project_id, '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = r.thread_id), r.space_id, '') = CAST(?9 AS TEXT))
+       OR COALESCE(t.space_id, r.space_id, '') = CAST(?9 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -1761,17 +1866,18 @@ SELECT
          THEN (x.q * 900000 + CAST(?2 AS INTEGER)) / CAST(?3 AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(?4 AS INTEGER)
          WHEN 1 THEN x.thread_id
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '')
+         WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
+         WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.turns) AS INTEGER) AS turns
 FROM turn_q x
+LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
 WHERE x.q >= ?5 AND x.q < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR (x.thread_id = CAST(?7 AS TEXT) AND x.thread_id <> ''))
   AND (CAST(?8 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
+       OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
+       OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -1834,8 +1940,8 @@ SELECT
          THEN (u.ts + CAST(?2 AS INTEGER)) / CAST(?3 AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(?4 AS INTEGER)
          WHEN 1 THEN COALESCE(u.thread_id, '')
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = u.thread_id), u.project_id, '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = u.thread_id), u.space_id, '')
+         WHEN 2 THEN COALESCE(t.project_id, u.project_id, '')
+         WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
@@ -1852,12 +1958,13 @@ SELECT
     CAST(TOTAL(CASE WHEN u.duration_ms > 0 THEN u.output_tokens ELSE 0 END) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(CASE WHEN u.duration_ms > 0 THEN u.duration_ms ELSE 0 END) AS INTEGER) AS duration_ms
 FROM usage_records u
+LEFT JOIN threads t ON t.id = u.thread_id
 WHERE u.ts >= ?5 AND u.ts < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR u.thread_id = CAST(?7 AS TEXT))
   AND (CAST(?8 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = u.thread_id), u.project_id, '') = CAST(?8 AS TEXT))
+       OR COALESCE(t.project_id, u.project_id, '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = u.thread_id), u.space_id, '') = CAST(?9 AS TEXT))
+       OR COALESCE(t.space_id, u.space_id, '') = CAST(?9 AS TEXT))
   AND (CAST(?10 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?10 AS TEXT))
 GROUP BY 1, 2
 `
@@ -1962,8 +2069,8 @@ SELECT
          THEN (x.q * 900000 + CAST(?2 AS INTEGER)) / CAST(?3 AS INTEGER) ELSE 0 END AS INTEGER) AS bucket,
     CAST(CASE CAST(?4 AS INTEGER)
          WHEN 1 THEN x.thread_id
-         WHEN 2 THEN COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '')
-         WHEN 3 THEN COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '')
+         WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
+         WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
@@ -1980,12 +2087,13 @@ SELECT
     CAST(TOTAL(x.timed_output_tokens) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
 FROM usage_q x
+LEFT JOIN threads t ON x.thread_id <> '' AND t.id = x.thread_id
 WHERE x.q >= ?5 AND x.q < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR (x.thread_id = CAST(?7 AS TEXT) AND x.thread_id <> ''))
   AND (CAST(?8 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.project_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
+       OR COALESCE(t.project_id, NULLIF(x.project_id, ''), '') = CAST(?8 AS TEXT))
   AND (CAST(?9 AS TEXT) IS NULL
-       OR COALESCE((SELECT t.space_id FROM threads t WHERE t.id = x.thread_id), NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
+       OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
   AND (CAST(?10 AS TEXT) IS NULL OR x.provider || '/' || x.model = CAST(?10 AS TEXT))
 GROUP BY 1, 2
 `
@@ -2115,6 +2223,22 @@ func (q *Queries) SumUsageCostForThreads(ctx context.Context, arg SumUsageCostFo
 	var column_1 float64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const sumUsageCostQ = `-- name: SumUsageCostQ :one
+SELECT CAST(TOTAL(cost_usd) AS REAL) AS cost_usd FROM usage_q WHERE q >= ?1 AND q < ?2
+`
+
+type SumUsageCostQParams struct {
+	FromQ int64 `json:"fromQ"`
+	ToQ   int64 `json:"toQ"`
+}
+
+func (q *Queries) SumUsageCostQ(ctx context.Context, arg SumUsageCostQParams) (float64, error) {
+	row := q.db.QueryRowContext(ctx, sumUsageCostQ, arg.FromQ, arg.ToQ)
+	var cost_usd float64
+	err := row.Scan(&cost_usd)
+	return cost_usd, err
 }
 
 const tombstoneToolCalls = `-- name: TombstoneToolCalls :exec

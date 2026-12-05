@@ -126,7 +126,13 @@ func Orbs(ctx context.Context, q *db.Queries, oq OrbQuery, now int64) (apigen.Or
 	case GroupProject:
 		labels, err = projectNames(ctx, q)
 	case GroupOrb:
-		labels, err = orbTitles(ctx, q)
+		orbIDs := make([]string, 0, len(orbs))
+		for _, o := range orbs {
+			if !o.Coordinator {
+				orbIDs = append(orbIDs, o.ID)
+			}
+		}
+		labels, err = orbTitles(ctx, q, orbIDs)
 	}
 	if err != nil {
 		return apigen.OrbStats{}, err
@@ -274,20 +280,25 @@ func nearestRank(xs []int64, p int) int64 {
 	return xs[max(k, 1)-1]
 }
 
-// orbTitles 返回 orb id → 它第一个（最早创建的）线程的标题。
-func orbTitles(ctx context.Context, q *db.Queries) (map[string]string, error) {
-	rows, err := q.ListThreads(ctx, db.ListThreadsParams{})
+// orbTitles 返回 orb id → 它第一个（最早创建的）线程的标题（仅按目标 orb 批量查，避免全表扫 threads）。
+func orbTitles(ctx context.Context, q *db.Queries, orbIDs []string) (map[string]string, error) {
+	if len(orbIDs) == 0 {
+		return nil, nil
+	}
+	ptrs := make([]*string, 0, len(orbIDs))
+	for i := range orbIDs {
+		ptrs = append(ptrs, &orbIDs[i])
+	}
+	rows, err := q.ListOrbThreadTitlesByOrbs(ctx, ptrs)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
-	first := map[string]int64{}
+	out := make(map[string]string, len(orbIDs))
 	for _, t := range rows {
 		if t.OrbID == nil {
 			continue
 		}
-		if at, ok := first[*t.OrbID]; !ok || t.CreatedAt < at {
-			first[*t.OrbID] = t.CreatedAt
+		if _, exists := out[*t.OrbID]; !exists {
 			out[*t.OrbID] = t.Title
 		}
 	}

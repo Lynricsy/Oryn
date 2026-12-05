@@ -116,7 +116,14 @@ func Metrics(ctx context.Context, q *db.Queries, orbID string, from, to int64, s
 	if err != nil {
 		return apigen.OrbMetrics{}, err
 	}
-	out := apigen.OrbMetrics{OrbID: orbID, Samples: make([]apigen.OrbMetricSample, 0, len(rows)), Step: RawStepSeconds}
+	capHint := len(rows)
+	if step > 0 && len(rows) > 0 {
+		stepMs := int64(step) * 1000
+		if span := to - from; span > 0 {
+			capHint = min(len(rows), int(span/stepMs)+2)
+		}
+	}
+	out := apigen.OrbMetrics{OrbID: orbID, Samples: make([]apigen.OrbMetricSample, 0, capHint), Step: RawStepSeconds}
 	if step <= 0 {
 		for _, r := range rows {
 			out.Samples = append(out.Samples, sample(r))

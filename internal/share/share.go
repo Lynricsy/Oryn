@@ -294,6 +294,9 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 		if n, err = q.RevokeThreadShare(ctx, db.RevokeThreadShareParams{Now: s.now(), ID: id}); err != nil || n == 0 {
 			return err
 		}
+		if err := q.DeleteThreadShareEntries(ctx, id); err != nil {
+			return err
+		}
 		return q.DeleteThreadShareIdentity(ctx, id)
 	})
 	if err != nil {

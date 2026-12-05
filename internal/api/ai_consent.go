@@ -297,7 +297,7 @@ func (s *Server) aiRecipientSources(ctx context.Context) (aiRecipientSources, er
 	}
 	if s.Coord != nil && s.Coord.Service != nil {
 		// 没有设置行时联网缺省开（与 orbs.DefaultSetup.assistantSettings 一致）
-		row, err := s.Store.Q.GetAssistantSettings(ctx)
+		row, err := s.Store.Reader().GetAssistantSettings(ctx)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			src.Web = true
@@ -317,7 +317,7 @@ func (s *Server) aiDataConsent(ctx context.Context) (apigen.AiDataConsent, error
 		return apigen.AiDataConsent{}, err
 	}
 	out := apigen.AiDataConsent{Recipients: deriveAIRecipients(src), ConsentedRecipientIds: []string{}}
-	row, err := s.Store.Q.GetOwnerAiConsent(ctx)
+	row, err := s.Store.Reader().GetOwnerAiConsent(ctx)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}

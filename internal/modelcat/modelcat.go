@@ -215,18 +215,22 @@ func (c *Catalog) Get(ctx context.Context, force bool) (Result, error) {
 		c.mu.Lock()
 	}
 	cl := c.inflight
-	if cl == nil {
-		if last := c.last; !force && last != nil && last.key == key {
-			r := last.res
-			if last.verified && time.Since(r.FetchedAt) < c.cfg.TTL {
-				c.mu.Unlock()
-				return r, nil
-			}
-			c.startLocked(key, files)
+	// AC1-07：有同配置键的旧结果且非 force 时，即使后台已有刷新在途，也直接返回 stale 结果，
+	// 避免并发调用方（如冷启动 /ai-data-consent 与 /model-catalog）全部阻塞在 <-cl.done 上长达 60s。
+	if last := c.last; !force && last != nil && last.key == key {
+		r := last.res
+		if cl == nil && last.verified && time.Since(r.FetchedAt) < c.cfg.TTL {
 			c.mu.Unlock()
-			r.Stale = true
 			return r, nil
 		}
+		if cl == nil {
+			c.startLocked(key, files)
+		}
+		c.mu.Unlock()
+		r.Stale = true
+		return r, nil
+	}
+	if cl == nil {
 		cl = c.startLocked(key, files)
 	}
 	c.mu.Unlock()

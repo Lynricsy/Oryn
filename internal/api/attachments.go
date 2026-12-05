@@ -58,16 +58,16 @@ func (s *Server) attachmentsSvc(w http.ResponseWriter) (*attachments.Service, bo
 	return s.Attachments.Service, true
 }
 
-// fillPublicURLs 为已发布的附件填 publicUrl（分享服务未装配或查询失败时省略）。
+// fillPublicURLs 为已发布的附件填 publicUrl（分享服务未装配或查询失败时省略；AP1-15 直接传已有名称避免 N+1 查表）。
 func (s *Server) fillPublicURLs(ctx context.Context, list []*apigen.Attachment) {
 	if s.Shares == nil || s.Shares.Service == nil || len(list) == 0 {
 		return
 	}
-	idList := make([]string, len(list))
-	for i, a := range list {
-		idList[i] = a.ID
+	names := make(map[string]string, len(list))
+	for _, a := range list {
+		names[a.ID] = a.Name
 	}
-	urls, err := s.Shares.Service.PublicURLs(ctx, idList)
+	urls, err := s.Shares.Service.PublicURLsByNames(ctx, names)
 	if err != nil {
 		slog.Warn("api: 读取附件公开 URL 失败", "err", err)
 		return

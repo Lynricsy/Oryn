@@ -12,12 +12,15 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
@@ -34,17 +37,30 @@ const FileName = "oryn.db"
 
 // Store 持有数据库连接与生成的查询。
 //
-// 并发模型：连接池上限为 1 条连接（单写者）。SQLite 同一时刻只允许一个写事务，
-// 进程内多连接并发写会互相等锁甚至在「读升级为写」时直接返回 SQLITE_BUSY；
-// 把进程内全部访问串行到一条连接上即可彻底避免，而本控制面的查询都很短，
-// 串行化的代价可忽略。跨进程（如 `orynd admin create-device`、sqlite3 CLI）
-// 的竞争由 WAL + busy_timeout=5000 + `BEGIN IMMEDIATE`（_txlock=immediate）处理。
+// 并发模型（WAL 读写分离）：
+//   - DB / Q：单写连接池（MaxOpenConns=1 + BEGIN IMMEDIATE），保证进程内全部写事务串行，
+//     避免「读升级为写」触发 SQLITE_BUSY；跨进程竞争由 WAL + busy_timeout=5000 处理。
+//   - ReadDB / ReadQ：并发只读连接池（query_only=1，4..16 连接），在 WAL 模式下与写连接无锁并行，
+//     且在本地 WAL 共享内存索引上立即可见已提交事务。鉴权、统计汇总、列表与只读查询走 Reader()，
+//     避免被长统计查询或写事务队头阻塞。
 //
-// 由此带来的约束：在 Tx 回调内必须只使用回调传入的 *db.Queries，
-// 不得再调用 s.Q 或 s.DB，否则会因等待唯一的连接而死锁。
+// 约束：在 Tx 回调内必须只使用回调传入的 *db.Queries，不得再调用 s.Q 或 s.DB，否则会因等待唯一写连接而死锁。
 type Store struct {
-	DB *sql.DB
-	Q  *db.Queries
+	DB     *sql.DB
+	ReadDB *sql.DB
+	Q      *db.Queries
+	ReadQ  *db.Queries
+
+	writeCache *stmtCacheDB
+	readCache  *stmtCacheDB
+}
+
+// Reader 返回并发只读查询入口；测试手构造未初始化 ReadQ 的 Store 时安全回退到 Q。
+func (s *Store) Reader() *db.Queries {
+	if s.ReadQ != nil {
+		return s.ReadQ
+	}
+	return s.Q
 }
 
 // Open 创建 dataDir（0700），打开 <dataDir>/oryn.db 并执行全部未应用的迁移。
@@ -53,7 +69,7 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("创建数据目录 %s: %w", dataDir, err)
 	}
 	path := filepath.Join(dataDir, FileName)
-	conn, err := sql.Open("sqlite", dsn(path))
+	conn, err := sql.Open("sqlite", writeDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("打开数据库 %s: %w", path, err)
 	}
@@ -69,11 +85,39 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	return &Store{DB: conn, Q: db.New(conn)}, nil
+	// 首次建立或升级索引后更新 sqlite_stat1，让查询规划器掌握真实基数（0x10002 = 启动期全量校验）。
+	_, _ = conn.ExecContext(ctx, "PRAGMA optimize=0x10002")
+
+	readConn, err := sql.Open("sqlite", readDSN(path))
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("打开只读数据库连接 %s: %w", path, err)
+	}
+	readPool := max(4, min(runtime.NumCPU(), 16))
+	readConn.SetMaxOpenConns(readPool)
+	readConn.SetMaxIdleConns(readPool)
+	readConn.SetConnMaxLifetime(0)
+	readConn.SetConnMaxIdleTime(0)
+	if err := readConn.PingContext(ctx); err != nil {
+		_ = readConn.Close()
+		_ = conn.Close()
+		return nil, fmt.Errorf("打开只读数据库连接 %s: %w", path, err)
+	}
+
+	wc := newStmtCacheDB(conn)
+	rc := newStmtCacheDB(readConn)
+	return &Store{
+		DB:         conn,
+		ReadDB:     readConn,
+		Q:          db.New(wc),
+		ReadQ:      db.New(rc),
+		writeCache: wc,
+		readCache:  rc,
+	}, nil
 }
 
-// dsn 拼出 modernc sqlite 的连接串；_pragma 在每条新连接上执行。
-func dsn(path string) string {
+// writeDSN 拼出 modernc sqlite 的写连接串；_pragma 在每条新连接上执行。
+func writeDSN(path string) string {
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
@@ -82,9 +126,27 @@ func dsn(path string) string {
 	// 临时存储放内存：统计汇总的触发器每条写入都开语句日志（subjournal），GROUP BY 的排序也会溢出到临时文件；
 	// 默认写临时文件时批量写事实行慢约 4 倍。
 	q.Add("_pragma", "temp_store(MEMORY)")
+	// 64 MiB 页缓存 + 256 MiB mmap + 64 MiB WAL 上限：大幅减少 modernc/sqlite 跨 libc 的 pread 系统调用。
+	q.Add("_pragma", "cache_size(-64000)")
+	q.Add("_pragma", "mmap_size(268435456)")
+	q.Add("_pragma", "journal_size_limit(67108864)")
 	q.Set("_txlock", "immediate")
 	return "file:" + path + "?" + q.Encode()
 }
+
+// readDSN 拼出只读连接池的连接串（query_only=1，单连接 16 MiB 页缓存 + 256 MiB 共享 mmap）。
+func readDSN(path string) string {
+	q := url.Values{}
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "query_only(1)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	q.Add("_pragma", "cache_size(-16000)")
+	q.Add("_pragma", "mmap_size(268435456)")
+	return "file:" + path + "?" + q.Encode()
+}
+
+// dsn 保留给内部单测复用。
+func dsn(path string) string { return writeDSN(path) }
 
 func migrate(ctx context.Context, conn *sql.DB) error {
 	sub, err := fs.Sub(migrationsFS, "migrations")
@@ -127,5 +189,27 @@ func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) (err error
 	return tx.Commit()
 }
 
-// Close 关闭数据库。
-func (s *Store) Close() error { return s.DB.Close() }
+// Close 关闭数据库（先关闭预编译语句缓存与只读池，再执行 PRAGMA optimize 后关闭写连接）。
+func (s *Store) Close() error {
+	if s.readCache != nil {
+		s.readCache.Close()
+	}
+	if s.writeCache != nil {
+		s.writeCache.Close()
+	}
+	var errs []error
+	if s.ReadDB != nil {
+		if err := s.ReadDB.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if s.DB != nil {
+		optCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_, _ = s.DB.ExecContext(optCtx, "PRAGMA optimize")
+		cancel()
+		if err := s.DB.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

@@ -79,6 +79,7 @@ func NextAfter(kind, spec string, loc *time.Location, after time.Time) (time.Tim
 }
 
 // countMissed 返回 (scheduledFor, now] 内 scheduledFor 之后的触发数（迭代上限 maxMissedScan）。
+// SC1-16：cron 表达式只在循环前解析一次，避免在事务内反复 cron.ParseStandard。
 func countMissed(kind, spec string, loc *time.Location, scheduledFor, now time.Time) int {
 	if kind == KindEvery {
 		d, err := time.ParseDuration(spec)
@@ -87,11 +88,18 @@ func countMissed(kind, spec string, loc *time.Location, scheduledFor, now time.T
 		}
 		return int(min(int64(now.Sub(scheduledFor)/d), maxMissedScan))
 	}
+	if kind != KindCron {
+		return 0
+	}
+	sched, err := cron.ParseStandard(spec)
+	if err != nil {
+		return 0
+	}
 	n := 0
-	t := scheduledFor
+	t := scheduledFor.In(loc)
 	for n < maxMissedScan {
-		next, ok := NextAfter(kind, spec, loc, t)
-		if !ok || next.After(now) {
+		next := sched.Next(t)
+		if next.IsZero() || next.After(now) {
 			break
 		}
 		n++

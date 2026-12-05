@@ -16,19 +16,29 @@ const budgetLedgerKeep = 33 * 24 * time.Hour
 // 让请求与采样写入在批间拿到连接。变量而非常量：测试缩小批次以确定性地验证分批。
 var sampleSweepBatch int64 = 5000
 
-// deleteSamplesBefore 分批删除 before 之前的采样，直到某批不足一整批；每批之间检查 ctx，返回总删除行数。
-func (s *Service) deleteSamplesBefore(ctx context.Context, before int64) (int64, error) {
+// factSweepBatch 是事实表（usage_records / tool_calls / turns / orb_events / orb_setup_runs）
+// 分批清理的每批行数：删事实行会逐行触发 rollup AFTER DELETE 触发器，分批可在批间让出写连接。
+var factSweepBatch int64 = 2000
+
+func deleteBatched(ctx context.Context, limit int64, fn func(context.Context, int64) (int64, error)) (int64, error) {
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		n, err := s.st.Q.DeleteOrbSamplesBeforeBatch(ctx, db.DeleteOrbSamplesBeforeBatchParams{Before: before, Lim: sampleSweepBatch})
+		n, err := fn(ctx, limit)
 		total += n
-		if err != nil || n < sampleSweepBatch {
+		if err != nil || n < limit {
 			return total, err
 		}
 	}
+}
+
+// deleteSamplesBefore 分批删除 before 之前的采样，直到某批不足一整批；每批之间检查 ctx，返回总删除行数。
+func (s *Service) deleteSamplesBefore(ctx context.Context, before int64) (int64, error) {
+	return deleteBatched(ctx, sampleSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+		return s.st.Q.DeleteOrbSamplesBeforeBatch(ctx, db.DeleteOrbSamplesBeforeBatchParams{Before: before, Lim: lim})
+	})
 }
 
 // Sweep 按保留期清理：Samples → orb 资源采样；Events → 已删除 orb 的事件与 setup 记录、预算告警账本（活 orb 的事件
@@ -58,8 +68,16 @@ func (s *Service) Sweep(ctx context.Context) {
 	}
 	if d := r.Events.D(); d > 0 {
 		run(now-d.Milliseconds(),
-			step{"orb_events", q.DeleteDeadOrbEventsBefore},
-			step{"orb_setup_runs", q.DeleteDeadOrbSetupRunsBefore})
+			step{"orb_events", func(ctx context.Context, before int64) (int64, error) {
+				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+					return q.DeleteDeadOrbEventsBeforeBatch(ctx, db.DeleteDeadOrbEventsBeforeBatchParams{Before: before, Lim: lim})
+				})
+			}},
+			step{"orb_setup_runs", func(ctx context.Context, before int64) (int64, error) {
+				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+					return q.DeleteDeadOrbSetupRunsBeforeBatch(ctx, db.DeleteDeadOrbSetupRunsBeforeBatchParams{Before: before, Lim: lim})
+				})
+			}})
 		// 预算账本是「每周期每级只告警一次」的去重键：至少保留到最长的预算周期（月）结束，
 		// 否则 events 缩到 24h 时同一个月会重复告警
 		run(min(now-d.Milliseconds(), now-budgetLedgerKeep.Milliseconds()),
@@ -67,8 +85,20 @@ func (s *Service) Sweep(ctx context.Context) {
 	}
 	if d := r.Usage.D(); d > 0 {
 		run(now-d.Milliseconds(),
-			step{"usage_records", q.DeleteUsageBefore},
-			step{"tool_calls", q.DeleteToolCallsBefore},
-			step{"turns", q.DeleteTurnsBefore})
+			step{"usage_records", func(ctx context.Context, before int64) (int64, error) {
+				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+					return q.DeleteUsageBeforeBatch(ctx, db.DeleteUsageBeforeBatchParams{Before: before, Lim: lim})
+				})
+			}},
+			step{"tool_calls", func(ctx context.Context, before int64) (int64, error) {
+				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+					return q.DeleteToolCallsBeforeBatch(ctx, db.DeleteToolCallsBeforeBatchParams{Before: before, Lim: lim})
+				})
+			}},
+			step{"turns", func(ctx context.Context, before int64) (int64, error) {
+				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+					return q.DeleteTurnsBeforeBatch(ctx, db.DeleteTurnsBeforeBatchParams{Before: before, Lim: lim})
+				})
+			}})
 	}
 }

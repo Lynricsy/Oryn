@@ -88,7 +88,14 @@ func (r *Runner) defaults() {
 		r.OrbDiskInterval = orbDiskDefaultInterval
 	}
 	if r.HTTP == nil {
-		r.HTTP = &http.Client{}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		// Provider 有 1 路心跳 + 4 路任务认领 + 4 路离线文件认领 + 回传回调并发连向同一控制面，
+		// 默认 MaxIdleConnsPerHost=2 会导致频繁关闭并重建 TCP/TLS 连接。
+		tr.MaxIdleConns = 64
+		tr.MaxIdleConnsPerHost = 32
+		tr.IdleConnTimeout = 90 * time.Second
+		tr.ForceAttemptHTTP2 = true
+		r.HTTP = &http.Client{Transport: tr}
 	}
 	if r.instanceID == "" {
 		b := make([]byte, 8)
@@ -439,7 +446,12 @@ func (r *Runner) do(ctx context.Context, path string, body, out any) (int, error
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// json.NewDecoder 读完对象后会把控制面 json.NewEncoder 末尾写的 '\n' 留在流里；
+		// 关闭前排空剩余小字节才能复用 HTTP/1.1 Keep-Alive 连接。
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if out != nil && resp.StatusCode == http.StatusOK {
 			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
