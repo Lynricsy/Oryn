@@ -712,7 +712,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Composer = composer.New(composer.Config{Store: s.Store, Redact: s.Share.RedactText, Changed: s.Hub.ComposerChanged})
 	s.Threads.AddObserver(s.Composer.Learner())
 	// M49 巡视：建议增减 → attention.changed；「开始」写了主线收件 → coord 排投递；why 里的外部文本同分享前扫描脱敏
-	s.Patrol = patrol.New(patrol.Config{Redact: s.Share.RedactText, Changed: s.Hub.AttentionChanged, Started: s.Coord.WakeInbox}, s.Store)
+	s.Patrol = patrol.New(patrol.Config{Now: scheduleNow, Redact: s.Share.RedactText, Changed: s.Hub.AttentionChanged, Started: s.Coord.WakeInbox}, s.Store)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
