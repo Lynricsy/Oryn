@@ -5,8 +5,9 @@
  * - 点定时打开 `ScheduleDialog`（主线提醒与线程内定时按线程，其余按「每次新建线程」）；点触发到项目设置的 GitHub 页；
  *   点研究话题（或组标题的「管理」）打开 `FollowUpsDialog`。
  * - `botId` 只列这个 Bot 的；`showBot` 在行里写 Bot 头像与名字（收件箱跨 Bot 时开）；`subheads` 每组前加小标题（右栏用；
- *   收件箱用自己的分节标题，把定时与话题、触发分到两节，各传一份 `items`）。
- * - 列表本身不带外框：收件箱传面板样式（`className`），右栏直接铺在纸面上。
+ *   收件箱用自己的分节标题，把定时与话题、触发分到两节，各传一份 `items`）；`topics` 让「跟进」组总在（主 Bot 的右栏：
+ *   没有话题时组里一行「还没有跟进」，标题的「管理」照常，跟进只有这一个入口）。
+ * - 列表本身不带外框：收件箱传面板样式（`className`），右栏直接铺在纸面上（行是纸面上的圆角行）。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -36,6 +37,8 @@ export interface UpcomingListProps {
 	showBot?: boolean;
 	/** 每组前加小标题（定时 / 在等的事件 / 跟进） */
 	subheads?: boolean;
+	/** 有小标题时总显示「跟进」组（空时也给「管理」） */
+	topics?: boolean;
 	/** 列表（`ul`）的样式 */
 	className?: string;
 }
@@ -62,6 +65,7 @@ export function UpcomingList({
 	botId,
 	showBot = false,
 	subheads = false,
+	topics = false,
 	className = "",
 }: UpcomingListProps): ReactNode {
 	const { t } = useTranslation();
@@ -73,16 +77,19 @@ export function UpcomingList({
 		return UPCOMING_ORDER.map((kind) => ({
 			kind,
 			items: mine.filter((u) => u.kind === kind),
-		})).filter((g) => g.items.length > 0);
-	}, [items, botId]);
+		})).filter(
+			(g) => g.items.length > 0 || (subheads && topics && g.kind === "topic"),
+		);
+	}, [items, botId, subheads, topics]);
 	if (groups.length === 0 && !dialog) return null;
+	const rowClass = subheads ? `${ROW} rounded-md` : ROW;
 	const row = (u: AttentionUpcoming) => (
 		<li key={`${u.kind}:${u.id}`}>
 			{u.kind === "trigger" ? (
 				<Link
 					to={`/projects/${encodeURIComponent(u.projectId ?? "")}/settings/github`}
 					data-upcoming={u.kind}
-					className={ROW}
+					className={rowClass}
 				>
 					<UpcomingRow item={u} now={now} showBot={showBot} />
 				</Link>
@@ -90,7 +97,7 @@ export function UpcomingList({
 				<button
 					type="button"
 					data-upcoming={u.kind}
-					className={ROW}
+					className={rowClass}
 					onClick={() =>
 						setDialog(
 							u.kind === "schedule"
@@ -127,9 +134,15 @@ export function UpcomingList({
 									</button>
 								)}
 							</h4>
-							<ul className="m-0 flex list-none flex-col p-0">
-								{g.items.map(row)}
-							</ul>
+							{g.items.length > 0 ? (
+								<ul className="m-0 flex list-none flex-col p-0">
+									{g.items.map(row)}
+								</ul>
+							) : (
+								<p className="m-0 px-3 py-1 text-faint text-xs">
+									{t("mainline.followUps.empty")}
+								</p>
+							)}
 						</section>
 					))}
 				</div>

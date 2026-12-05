@@ -6,19 +6,23 @@
  * 动作菜单（新对话（属于同一个 Bot）、归档此对话；助手记忆可用时还有「不进助手记忆」切换，M17）；
  * 切换对话与 Bot 在侧栏的助手分区里做（M9.6）。协调宿主不可用（`GET coordinator` 的 `available === false`）时不建主线：
  * 页面主体是「全局助手暂不可用」+ 原因 + 指向设置 → 关于；已有对话仍可只读浏览（输入区禁用，托盘里同样提示）。
- * 主线（M19）：页头标题是 Bot 的名字，菜单只有「新对话」，另有「备忘」（该 Bot 的，1500 字，Bot 每段开头都会读到）、
- * 「提醒」（主线上的多条线程内定时）与「跟进」（M26，后台研究的话题，`FollowUpsDialog`；研究只交给主 Bot，只在主 Bot 的主线上有）；
- * 订阅只收最近 {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，转录用主线模式。
+ * 主线（M19）：页头标题是 Bot 的名字，菜单只有「新对话」；订阅只收最近 {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，
+ * 转录用主线模式。M48 起主线旁是「现场」（`BotSide`：等你的、它的电脑、接下来、备忘），备忘 / 提醒 / 跟进都从那里进，
+ * 页头不再有这三个按钮：expanded 是右侧 320px 纸面（聊天纸面 `edgeRight={false}`，右侧自绘窗口按钮归这一列），
+ * medium / compact 是页头下一行「聊天 | 现场」标签（聊天切走时透明 + `inert` 保活，换 Bot 回到聊天，「现场」有等你的事时带点），
+ * 双段视口右段常驻现场。普通助手对话与落地页不挂。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
-import {
-	ensureBotMain,
-	NOTES_LIMIT,
-	useBotNotes,
-	usePutBotNotes,
-} from "../api/bot-queries";
+import { useAttention } from "../api/attention-queries";
+import { ensureBotMain } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
 import {
 	useDeleteOwnerMemoryExclusion,
@@ -26,38 +30,39 @@ import {
 	useOwnerMemorySettings,
 	usePutOwnerMemoryExclusion,
 } from "../api/owner-memory-queries";
-import { type Schedule, useSchedules } from "../api/schedule-queries";
 import { createAssistantConversation } from "../api/space-queries";
 import { AssistantMark } from "../components/assistant/AssistantMark";
+import { BotSide } from "../components/assistant/BotSide";
 import { useBotName } from "../components/assistant/bot-name";
-import { FollowUpsDialog } from "../components/assistant/FollowUpsDialog";
 import { LibraryPanel } from "../components/assistant/LibraryPanel";
-import { ScheduleDialog } from "../components/schedule/ScheduleDialog";
-import { ScheduleRow } from "../components/schedule/ScheduleRow";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
+import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { Badge, Callout, Sheet, TitleGlyph } from "../components/ui/data";
+import { Icon } from "../components/ui/icons";
 import {
-	Button,
 	Dialog,
 	describeError,
-	ErrorText,
 	IconButton,
 	Menu,
 	type MenuItem,
 	Spinner,
-	TextArea,
+	tabClass,
 } from "../components/ui/primitives";
-import { GroupList } from "../components/ui/workbench";
 import {
 	useArchiveAssistantConversation,
 	useAssistantMain,
 } from "../lib/assistant-conversations";
 import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { parseTitleCard } from "../lib/title";
-import { useBreakpoint } from "../lib/viewport";
+import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { TAIL_ENTRIES, useIndex } from "../state/stores";
-import { uiStore, useSidebarToggleShown } from "../state/ui";
-import { type ScreenHeaderLayout, ThreadScreen } from "./ThreadPage";
+import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import {
+	DC_SHEET_RIGHT,
+	type ScreenHeaderLayout,
+	TAB_ROW,
+	ThreadScreen,
+} from "./ThreadPage";
 
 function Unavailable({ reason }: { reason?: string }): ReactNode {
 	const { t } = useTranslation();
@@ -78,134 +83,58 @@ function Unavailable({ reason }: { reason?: string }): ReactNode {
 	);
 }
 
-/** 某个 Bot 主线的备忘：整段改写，带字数（上限同服务端）；超长时提示压缩、不能保存。 */
-function NotesDialog({
-	botId,
-	onClose,
-}: {
-	botId: string;
-	onClose: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	const notes = useBotNotes(botId);
-	const put = usePutBotNotes(botId);
-	// null = 还没改动，显示服务端的版本
-	const [draft, setDraft] = useState<string | null>(null);
-	const text = draft ?? notes.data?.text ?? "";
-	const count = [...text].length;
-	const over = count > NOTES_LIMIT;
-	return (
-		<Dialog
-			open
-			onClose={onClose}
-			title={t("mainline.notes.title")}
-			footer={
-				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
-					<Button
-						variant="primary"
-						disabled={draft === null || over || put.isPending}
-						onClick={() => put.mutate(text, { onSuccess: onClose })}
-					>
-						{t("common.save")}
-					</Button>
-				</>
-			}
-		>
-			<div data-testid="main-notes" className="flex flex-col gap-2">
-				<p className="text-muted text-xs">{t("mainline.notes.hint")}</p>
-				{notes.isPending ? (
-					<div className="flex justify-center py-4 text-muted">
-						<Spinner size={16} />
-					</div>
-				) : (
-					<TextArea
-						rows={10}
-						className="font-sans"
-						aria-label={t("mainline.notes.title")}
-						aria-invalid={over || undefined}
-						value={text}
-						onChange={(e) => setDraft(e.target.value)}
-					/>
-				)}
-				<div className="flex items-start justify-between gap-3 text-xs">
-					<span role={over ? "alert" : undefined} className="text-err">
-						{over ? t("mainline.notes.tooLong", { limit: NOTES_LIMIT }) : ""}
-					</span>
-					<span
-						data-testid="notes-count"
-						className={`shrink-0 tabular-nums ${over ? "text-err" : "text-faint"}`}
-					>
-						{count} / {NOTES_LIMIT}
-					</span>
-				</div>
-				<ErrorText error={notes.error ?? put.error} />
-			</div>
-		</Dialog>
-	);
-}
+/** 主线的两个视图（窄屏标签）。 */
+type MainTab = "chat" | "side";
 
-/**
- * 主线的提醒：主线上的线程内定时（可有多条，按名字区分）。每行可启停、编辑、删除（删除先确认，再 `DELETE schedules/{id}`）；
- * 「新建」打开定时对话框（目标是主线，名称必填）。编辑时先收起这个列表，定时对话框关掉后再回来。
- */
-function RemindersDialog({
-	threadId,
-	onClose,
+function MainTabs({
+	tab,
+	onTab,
+	waiting,
 }: {
-	threadId: string;
-	onClose: () => void;
+	tab: MainTab;
+	onTab: (tab: MainTab) => void;
+	/** 「现场」里等你的事数：大于 0 时标签带点 */
+	waiting: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const schedules = useSchedules({ thread: threadId });
-	const [editing, setEditing] = useState<Schedule | "new" | null>(null);
-	const list = schedules.data?.schedules ?? [];
 	return (
-		<>
-			<Dialog
-				open={editing === null}
-				wide
-				onClose={onClose}
-				title={t("mainline.reminders.title")}
-				footer={
-					<>
-						<Button icon="plus" onClick={() => setEditing("new")}>
-							{t("mainline.reminders.new")}
-						</Button>
-						<Button onClick={onClose}>{t("common.close")}</Button>
-					</>
-				}
-			>
-				<div data-testid="main-reminders" className="flex flex-col gap-2">
-					<p className="text-muted text-xs">{t("mainline.reminders.hint")}</p>
-					{schedules.isPending && <Spinner size={14} />}
-					<ErrorText error={schedules.error} />
-					{!schedules.isPending && list.length === 0 && (
-						<p className="text-faint text-sm">
-							{t("mainline.reminders.empty")}
-						</p>
+		<div
+			role="tablist"
+			aria-label={t("botSide.tabs")}
+			data-testid="mainline-tabs"
+			className="flex items-center gap-1"
+		>
+			{(["chat", "side"] as const).map((k) => (
+				<button
+					key={k}
+					type="button"
+					role="tab"
+					aria-selected={tab === k}
+					data-main-tab={k}
+					className={`relative ${tabClass(tab === k)} ${tab === k ? "bg-hover ring-1 ring-border" : ""}`}
+					onClick={() => onTab(k)}
+				>
+					<Icon
+						name={k === "chat" ? "chats" : "compass"}
+						size={14}
+						aria-hidden
+					/>
+					{t(`botSide.tab.${k}`)}
+					{k === "side" && waiting > 0 && (
+						<>
+							<span className="sr-only">
+								{t("attention.entry", { count: waiting })}
+							</span>
+							<span
+								aria-hidden
+								data-testid="mainline-tab-dot"
+								className="absolute top-1 right-0.5 h-1.5 w-1.5 rounded-full bg-accent"
+							/>
+						</>
 					)}
-					{list.length > 0 && (
-						<GroupList>
-							{list.map((s) => (
-								<ScheduleRow
-									key={s.id}
-									schedule={s}
-									onEdit={() => setEditing(s)}
-								/>
-							))}
-						</GroupList>
-					)}
-				</div>
-			</Dialog>
-			{editing !== null && (
-				<ScheduleDialog
-					{...(editing === "new" ? {} : { scheduleId: editing.id })}
-					target={{ mode: "thread", threadId }}
-					onClose={() => setEditing(null)}
-				/>
-			)}
-		</>
+				</button>
+			))}
+		</div>
 	);
 }
 
@@ -293,9 +222,6 @@ function AssistantHeader({
 	const [error, setError] = useState<unknown>(null);
 	// 记下是在哪个对话里打开的：从面板里跳到别的对话后自动收起
 	const [libraryFor, setLibraryFor] = useState<string | null>(null);
-	const [notesFor, setNotesFor] = useState<string | null>(null);
-	const [remindersFor, setRemindersFor] = useState<string | null>(null);
-	const [followUpsFor, setFollowUpsFor] = useState<string | null>(null);
 	// 主线标题是 Bot 的名字；其它对话的 omp 标题卡拆成 图标 + 标题 + 代码徽标（同线程页头）
 	const card = !main && current ? parseTitleCard(current.title) : undefined;
 	const title = main
@@ -388,27 +314,6 @@ function AssistantHeader({
 							{describeError(error, t)}
 						</span>
 					) : null}
-					{main && (
-						<>
-							<IconButton
-								icon="fileText"
-								label={t("mainline.notes.title")}
-								onClick={() => setNotesFor(threadId)}
-							/>
-							<IconButton
-								icon="clock"
-								label={t("mainline.reminders.title")}
-								onClick={() => setRemindersFor(threadId)}
-							/>
-							{botId === PRIMARY_BOT_ID && (
-								<IconButton
-									icon="search"
-									label={t("mainline.followUps.title")}
-									onClick={() => setFollowUpsFor(threadId)}
-								/>
-							)}
-						</>
-					)}
 					<IconButton
 						icon="folder"
 						label={t("library.title")}
@@ -429,21 +334,112 @@ function AssistantHeader({
 					>
 						<LibraryPanel threadId={threadId} />
 					</Dialog>
-					{main && notesFor === threadId && (
-						<NotesDialog botId={botId} onClose={() => setNotesFor(null)} />
-					)}
-					{main && remindersFor === threadId && (
-						<RemindersDialog
-							threadId={threadId}
-							onClose={() => setRemindersFor(null)}
-						/>
-					)}
-					{main && followUpsFor === threadId && (
-						<FollowUpsDialog onClose={() => setFollowUpsFor(null)} />
-					)}
 				</>
 			}
 		/>
+	);
+}
+
+/** 主线的布局：聊天 + 现场（见文件头）。`screen` 按给的参数渲染聊天的 `ThreadScreen`。 */
+function MainlineLayout({
+	threadId,
+	botId,
+	header,
+	screen,
+}: {
+	threadId: string;
+	botId: string;
+	header: (layout: ScreenHeaderLayout) => ReactNode;
+	screen: (opts: { edgeRight?: boolean; subheader?: ReactNode }) => ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const bp = useBreakpoint();
+	const segments = useViewportSegments();
+	const chromeLeft = !useSidebarShown();
+	const [tab, setTab] = useState<MainTab>("chat");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Bot 时回到聊天标签
+	useEffect(() => setTab("chat"), [botId]);
+	const waiting = useAttention(botId).data?.waiting.length ?? 0;
+	// 换 Bot 时备忘草稿、对话框等局部状态随之丢掉
+	const side = (column: boolean) => (
+		<BotSide key={botId} botId={botId} threadId={threadId} column={column} />
+	);
+	if (segments)
+		// 双段视口：左段聊天，右段隔着铰链常驻现场
+		return (
+			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
+				<div
+					className="flex h-full min-w-0"
+					style={{ width: segments.left, flex: "none" }}
+				>
+					{screen({ edgeRight: false })}
+				</div>
+				<aside
+					data-testid="bot-side"
+					aria-label={t("botSide.label")}
+					className="h-full min-w-0"
+					style={{ marginLeft: segments.gap, flex: 1 }}
+				>
+					<Sheet inset={false} className="h-full overflow-hidden">
+						{side(true)}
+					</Sheet>
+				</aside>
+			</div>
+		);
+	if (bp === "expanded")
+		return (
+			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
+				{screen({ edgeRight: false })}
+				<aside
+					data-testid="bot-side"
+					aria-label={t("botSide.label")}
+					className="ml-2 h-full w-80 shrink-0"
+				>
+					<Sheet inset className={`h-full overflow-hidden ${DC_SHEET_RIGHT}`}>
+						{side(true)}
+					</Sheet>
+				</aside>
+			</div>
+		);
+	const tabs = <MainTabs tab={tab} onTab={setTab} waiting={waiting} />;
+	const away = tab !== "chat";
+	return (
+		<div
+			data-testid="assistant-page"
+			className="relative flex h-full min-w-0 flex-1"
+		>
+			{/* 切到「现场」时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
+			<div
+				data-testid="assistant-chat"
+				inert={away}
+				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+			>
+				{screen({ subheader: tabs })}
+			</div>
+			{away && (
+				<Sheet inset={false} className="flex h-full min-w-0 flex-1 flex-col">
+					<div className="relative z-10 shrink-0">
+						{header({
+							sidebarToggle: true,
+							veil: HEADER_VEIL + TAB_ROW,
+							chromeLeft,
+							chromeRight: true,
+						})}
+						<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
+							{tabs}
+						</div>
+					</div>
+					<div
+						data-testid="bot-side"
+						className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-2 pb-safe sm:px-3"
+					>
+						<div className="mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6">
+							{side(false)}
+						</div>
+					</div>
+				</Sheet>
+			)}
+		</div>
 	);
 }
 
@@ -451,33 +447,55 @@ function AssistantHeader({
 function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 	const status = useCoordinatorStatus();
 	const main = useIndex((s) => s.threads[threadId]?.main === true);
+	const botId = useIndex((s) => {
+		const th = s.threads[threadId];
+		return th ? threadBotId(th) : PRIMARY_BOT_ID;
+	});
 	// 是否主线只看索引：冷直达时索引还没到，先不订阅，免得首条订阅不带 tail 而整条回放主线（M19）
 	const identified = useIndex((s) => s.loaded || threadId in s.threads);
 	const unavailable = status.data?.available === false;
+	const reason = status.data?.reason;
+	const header = useCallback(
+		(layout: ScreenHeaderLayout) => (
+			<AssistantHeader
+				layout={layout}
+				threadId={threadId}
+				available={!unavailable}
+			/>
+		),
+		[threadId, unavailable],
+	);
+	const screen = (opts: { edgeRight?: boolean; subheader?: ReactNode }) => (
+		<ThreadScreen
+			threadId={threadId}
+			variant="coordinator"
+			disabled={unavailable}
+			mainline={main}
+			tail={main ? TAIL_ENTRIES : undefined}
+			deferSubscribe={!identified}
+			dockNotice={
+				unavailable ? (
+					<div className="px-3 pt-3">
+						<Unavailable reason={reason} />
+					</div>
+				) : undefined
+			}
+			header={header}
+			{...opts}
+		/>
+	);
+	if (main)
+		return (
+			<MainlineLayout
+				threadId={threadId}
+				botId={botId}
+				header={header}
+				screen={screen}
+			/>
+		);
 	return (
 		<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
-			<ThreadScreen
-				threadId={threadId}
-				variant="coordinator"
-				disabled={unavailable}
-				mainline={main}
-				tail={main ? TAIL_ENTRIES : undefined}
-				deferSubscribe={!identified}
-				dockNotice={
-					unavailable ? (
-						<div className="px-3 pt-3">
-							<Unavailable reason={status.data?.reason} />
-						</div>
-					) : undefined
-				}
-				header={(layout) => (
-					<AssistantHeader
-						layout={layout}
-						threadId={threadId}
-						available={!unavailable}
-					/>
-				)}
-			/>
+			{screen({})}
 		</div>
 	);
 }

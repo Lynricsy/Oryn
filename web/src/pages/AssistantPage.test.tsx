@@ -2,8 +2,9 @@
  * 全局助手页（M9 / M44）：`/assistant` 落到主 Bot，`/assistant/b/<botId>` 是该 Bot 的主线（索引里没有时确保一次）；
  * 页头动作菜单（新对话（同一个 Bot）/ 归档此对话，M9.6 起切换对话只在侧栏；M17 起助手记忆可用时多一个「不进助手记忆」切换）；
  * 页头小头像跟随 Bot 的生效头像（圆形）；协调宿主不可用时不建主线、显示原因与指向设置 → 关于，已有对话只读。
- * M19 主线：页头标题是 Bot 的名字、菜单只有「新对话」，有「备忘」（字数与超长提示）与「提醒」；
- * 订阅带 tail、转录用主线模式。M26 主 Bot 的主线页头多一个「跟进」：列出后台研究的话题，删除先确认再 DELETE。
+ * M19 主线：页头标题是 Bot 的名字、菜单只有「新对话」；订阅带 tail、转录用主线模式。
+ * M48 主线旁是「现场」（`BotSide`）：备忘、提醒、跟进都从那里进，页头不再有这三个按钮；expanded 是右侧一列，
+ * 窄屏是「聊天 | 现场」标签（有等你的事时带点，换 Bot 回到聊天）；普通对话不挂。
  * `ThreadScreen` 换成桩。数据走 mock 后端，身份接口由本文件的桩应答。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -43,6 +44,8 @@ vi.mock("./ThreadPage", async (orig) => ({
 		dockNotice,
 		mainline,
 		tail,
+		edgeRight = true,
+		subheader,
 	}: {
 		threadId: string;
 		variant: string;
@@ -51,6 +54,8 @@ vi.mock("./ThreadPage", async (orig) => ({
 		dockNotice?: ReactNode;
 		mainline?: boolean;
 		tail?: number;
+		edgeRight?: boolean;
+		subheader?: ReactNode;
 	}) => (
 		<div
 			data-testid="screen"
@@ -59,6 +64,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 			data-disabled={String(Boolean(disabled))}
 			data-mainline={String(Boolean(mainline))}
 			data-tail={tail ?? ""}
+			data-edge-right={String(edgeRight)}
 		>
 			{header?.({
 				sidebarToggle: false,
@@ -66,6 +72,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 				chromeLeft: false,
 				chromeRight: false,
 			})}
+			{subheader}
 			{dockNotice}
 		</div>
 	),
@@ -179,7 +186,12 @@ describe("AssistantPage", () => {
 		expect(requests).toContain(`GET /api/v1/bots/${M44_IDS.researcher}/main`);
 		const created = indexStore.getState().threads[s.dataset.thread ?? ""];
 		expect(created?.botId).toBe(M44_IDS.researcher);
-		// 研究不按 Bot 分：专职 Bot 的主线没有「跟进」
+		// 研究不按 Bot 分：专职 Bot 的现场没有「跟进」组
+		const side = await screen.findByTestId("bot-side");
+		expect(
+			await within(side).findByRole("button", { name: "新建提醒" }),
+		).toBeVisible();
+		expect(side.querySelector('[data-upcoming-group="topic"]')).toBeNull();
 		expect(screen.queryByRole("button", { name: "跟进" })).toBeNull();
 	});
 
@@ -398,46 +410,85 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(screen.queryByRole("menuitemradio")).toBeNull();
 	});
 
-	it("普通对话：没有备忘与提醒按钮，订阅不带 tail", async () => {
+	it("普通对话：不挂现场，页头也没有备忘与提醒，订阅不带 tail", async () => {
 		mount(`/assistant/${M9_IDS.assistant}`);
 		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-mainline", "false");
 		expect(s).toHaveAttribute("data-tail", "");
+		expect(s).toHaveAttribute("data-edge-right", "true");
+		expect(screen.queryByTestId("bot-side")).toBeNull();
 		expect(screen.queryByRole("button", { name: "备忘" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "提醒" })).toBeNull();
 	});
 
-	it("备忘：带出现有内容与字数；超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
+	it("主线（expanded）：右侧一列现场，聊天纸面不是最右侧；页头没有备忘 / 提醒 / 跟进按钮", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
-		fireEvent.click(await screen.findByRole("button", { name: "备忘" }));
-		const dialog = await screen.findByRole("dialog", { name: "备忘" });
-		const box = await within(dialog).findByRole("textbox", { name: "备忘" });
+		const s = await screen.findByTestId("screen");
+		expect(s).toHaveAttribute("data-edge-right", "false");
+		const side = await screen.findByRole("complementary", { name: "现场" });
+		expect(side).toHaveAttribute("data-testid", "bot-side");
+		expect(within(s).queryByRole("button", { name: "提醒" })).toBeNull();
+		expect(within(s).queryByRole("button", { name: "跟进" })).toBeNull();
+		expect(within(s).queryByRole("button", { name: "备忘" })).toBeNull();
+		expect(screen.queryByTestId("mainline-tabs")).toBeNull();
+	});
+
+	it("备忘：在现场就地编辑；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
+		mount(`/assistant/${M9_IDS.main}`);
+		const side = await screen.findByTestId("bot-side");
+		const notes = within(side).getByTestId("bot-side-notes");
+		// 收起时露出前几行
+		expect(
+			await within(notes).findByTestId("bot-side-notes-preview"),
+		).toHaveTextContent(server.assistant.notes.text.split("\n")[0] ?? "");
+		fireEvent.click(within(notes).getByRole("button", { name: "备忘" }));
+		const box = within(notes).getByRole("textbox", { name: "备忘" });
 		expect((box as HTMLTextAreaElement).value).toBe(
 			server.assistant.notes.text,
 		);
-		const save = within(dialog).getByRole("button", { name: "保存" });
+		const save = within(notes).getByRole("button", { name: "保存" });
 		// 没改动不能保存
 		expect(save).toBeDisabled();
 		fireEvent.change(box, { target: { value: "字".repeat(1501) } });
-		expect(within(dialog).getByTestId("notes-count")).toHaveTextContent(
+		expect(within(notes).getByTestId("notes-count")).toHaveTextContent(
 			"1501 / 1500",
 		);
-		expect(within(dialog).getByRole("alert")).toHaveTextContent(
+		expect(within(notes).getByRole("alert")).toHaveTextContent(
 			"超过 1500 字，请压缩后再保存",
 		);
 		expect(save).toBeDisabled();
 		fireEvent.change(box, { target: { value: "- 周五提醒写周报" } });
-		expect(within(dialog).queryByRole("alert")).toBeNull();
+		expect(within(notes).queryByRole("alert")).toBeNull();
 		fireEvent.click(save);
 		await waitFor(() =>
-			expect(screen.queryByRole("dialog", { name: "备忘" })).toBeNull(),
+			expect(server.assistant.notes.text).toBe("- 周五提醒写周报"),
 		);
-		expect(server.assistant.notes.text).toBe("- 周五提醒写周报");
+		await waitFor(() => expect(save).toBeDisabled());
+		// 开合记在本机：再进来仍是展开的
+		expect(localStorage.getItem("oryn.botSide.notesOpen")).toBe("1");
+		localStorage.removeItem("oryn.botSide.notesOpen");
 	});
 
-	it("提醒：列出主线上的提醒，可暂停；「新建提醒」打开定时对话框（名称必填）", async () => {
+	it("提醒：主线提醒列在「接下来」；「新建提醒」打开主线的定时对话框（名称必填）", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
-		fireEvent.click(await screen.findByRole("button", { name: "提醒" }));
+		const side = await screen.findByTestId("bot-side");
+		expect(await within(side).findByText("早间简报")).toBeVisible();
+		fireEvent.click(within(side).getByRole("button", { name: "新建提醒" }));
+		const form = await screen.findByRole("dialog", { name: "定时" });
+		expect(within(form).getByText("名称")).toBeVisible();
+	});
+
+	it("提醒：已暂停的主线提醒收成一行，点开是提醒列表，可重新启用", async () => {
+		const reminder = server.automation.schedules.find(
+			(s) => s.id === M9_IDS.mainReminder,
+		);
+		if (!reminder) throw new Error("mock 应有主线提醒");
+		reminder.enabled = false;
+		mount(`/assistant/${M9_IDS.main}`);
+		const side = await screen.findByTestId("bot-side");
+		fireEvent.click(
+			await within(side).findByRole("button", { name: "1 个提醒已暂停" }),
+		);
 		const dialog = await screen.findByRole("dialog", { name: "提醒" });
 		expect(await within(dialog).findByText("早间简报")).toBeVisible();
 		fireEvent.click(within(dialog).getByRole("switch"));
@@ -445,17 +496,19 @@ describe("AssistantPage：主线（M19）", () => {
 			expect(
 				server.automation.schedules.find((s) => s.id === M9_IDS.mainReminder)
 					?.enabled,
-			).toBe(false),
+			).toBe(true),
 		);
-		fireEvent.click(within(dialog).getByRole("button", { name: "新建提醒" }));
-		const form = await screen.findByRole("dialog", { name: "定时" });
-		expect(within(form).getByText("名称")).toBeVisible();
-		expect(screen.queryByRole("dialog", { name: "提醒" })).toBeNull();
 	});
 
-	it("跟进（M26）：列出话题；删除先确认，再 DELETE 该话题", async () => {
+	it("跟进（M26）：主 Bot 的「接下来」里「管理」打开话题列表；删除先确认，再 DELETE 该话题", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
-		fireEvent.click(await screen.findByRole("button", { name: "跟进" }));
+		const side = await screen.findByTestId("bot-side");
+		const group = await waitFor(() => {
+			const g = side.querySelector('[data-upcoming-group="topic"]');
+			if (!g) throw new Error("还没有跟进组");
+			return g as HTMLElement;
+		});
+		fireEvent.click(within(group).getByRole("button", { name: "管理" }));
 		const dialog = await screen.findByRole("dialog", { name: "跟进" });
 		const [first, second] = server.assistant.topics;
 		if (!first || !second) throw new Error("mock 应有两条跟进话题");
@@ -495,5 +548,47 @@ describe("AssistantPage：主线（M19）", () => {
 			expect(within(dialog).queryByText(second.title)).toBeNull(),
 		);
 		expect(within(dialog).getByText(first.title)).toBeVisible();
+	});
+});
+
+describe("AssistantPage：主线的窄屏标签（M48）", () => {
+	let width = 0;
+	beforeEach(() => {
+		width = window.innerWidth;
+		window.innerWidth = 390;
+	});
+	afterEach(() => {
+		window.innerWidth = width;
+	});
+
+	it("「聊天 | 现场」：切到现场时聊天保持挂载但 inert；「现场」带等你的点；换 Bot 回到聊天", async () => {
+		mount(`/assistant/b/bot_primary`);
+		const s = await screen.findByTestId("screen");
+		expect(s).toHaveAttribute("data-edge-right", "true");
+		const tabs = within(s).getByTestId("mainline-tabs");
+		expect(screen.queryByTestId("bot-side")).toBeNull();
+		// 主 Bot 在 mock 里有等你的卡：标签带点，名字里写数量
+		expect(await within(tabs).findByTestId("mainline-tab-dot")).toBeTruthy();
+		const sideTab = within(tabs).getByRole("tab", { name: /现场/ });
+		expect(sideTab.textContent).toMatch(/\d+ 件等你/);
+		fireEvent.click(sideTab);
+		expect(await screen.findByTestId("bot-side")).toBeVisible();
+		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");
+		// 现场里的页头与标签条：选中的是「现场」
+		const sideTabs = screen
+			.getAllByTestId("mainline-tabs")
+			.find((el) => !s.contains(el));
+		expect(
+			sideTabs && within(sideTabs).getByRole("tab", { selected: true }),
+		).toHaveTextContent("现场");
+		act(() => go(`/assistant/b/${M44_IDS.researcher}`));
+		await waitFor(() =>
+			expect(screen.getByTestId("screen")).toHaveAttribute(
+				"data-thread",
+				M44_IDS.researcherMain,
+			),
+		);
+		await waitFor(() => expect(screen.queryByTestId("bot-side")).toBeNull());
+		expect(screen.getByTestId("assistant-chat")).not.toHaveAttribute("inert");
 	});
 });

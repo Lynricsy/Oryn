@@ -292,6 +292,45 @@
 		"runs_one": "{{count}} run",
 		"runs_other": "{{count}} runs"
 	},
+	"botSide": {
+		"label": "Now",
+		"tabs": "Main thread views",
+		"tab": {
+			"chat": "Chat",
+			"side": "Now"
+		},
+		"running_one": "{{count}} running",
+		"running_other": "{{count}} running",
+		"revealWorkers": "Show the threads it dispatched in the sidebar",
+		"waiting": "Waiting on you",
+		"noWaiting": "Nothing is waiting on you",
+		"workersWaiting_one": "Plus {{count}} dispatched thread waiting on you",
+		"workersWaiting_other": "Plus {{count}} dispatched threads waiting on you",
+		"inDock_one": "Plus {{count}} in the composer on the left",
+		"inDock_other": "Plus {{count}} in the composer on the left",
+		"computer": "Its computer",
+		"computerError": "Couldn't read the computer's status",
+		"computerState": {
+			"unused": "Doesn't use a computer",
+			"none": "Not started yet; created on first use",
+			"gone": "Bound computer is gone",
+			"recording": "Recording a demo",
+			"ask": "Waiting for you on the computer",
+			"user": "You're in control",
+			"busy": "In use",
+			"idle": "Idle",
+			"asleep": "Asleep",
+			"starting": "Starting",
+			"failed": "Failed to start"
+		},
+		"shared": "Shared",
+		"sharedHint": "Shared with the other Bots that use the shared computer",
+		"noUpcoming": "Nothing scheduled",
+		"pausedReminders_one": "{{count}} reminder paused",
+		"pausedReminders_other": "{{count}} reminders paused",
+		"notesEmpty": "No notes yet",
+		"notesUnsaved": "Unsaved"
+	},
 	"newThread": {
 		"heading": "{{greeting}} — what should we work on?",
 		"headingIn": "{{greeting}} — what should we work on in {{project}}?",

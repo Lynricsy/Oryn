@@ -292,6 +292,45 @@
 		"runs_one": "共 {{count}} 次",
 		"runs_other": "共 {{count}} 次"
 	},
+	"botSide": {
+		"label": "现场",
+		"tabs": "主线视图",
+		"tab": {
+			"chat": "聊天",
+			"side": "现场"
+		},
+		"running_one": "{{count}} 个在跑",
+		"running_other": "{{count}} 个在跑",
+		"revealWorkers": "在侧栏展开它派出的线程",
+		"waiting": "等你的",
+		"noWaiting": "现在没有等你的事",
+		"workersWaiting_one": "另有 {{count}} 个派出的线程在等你",
+		"workersWaiting_other": "另有 {{count}} 个派出的线程在等你",
+		"inDock_one": "另有 {{count}} 件在左边主线的输入框里",
+		"inDock_other": "另有 {{count}} 件在左边主线的输入框里",
+		"computer": "它的电脑",
+		"computerError": "读不到电脑状态",
+		"computerState": {
+			"unused": "不用电脑",
+			"none": "还没开过，第一次用时创建",
+			"gone": "绑定的电脑已不在",
+			"recording": "正在录演示",
+			"ask": "等你在电脑上操作",
+			"user": "你接管着",
+			"busy": "正在用",
+			"idle": "空闲",
+			"asleep": "休眠中",
+			"starting": "启动中",
+			"failed": "启动失败"
+		},
+		"shared": "共享",
+		"sharedHint": "和其它选了共享电脑的 Bot 共用一台",
+		"noUpcoming": "接下来没有安排",
+		"pausedReminders_one": "{{count}} 个提醒已暂停",
+		"pausedReminders_other": "{{count}} 个提醒已暂停",
+		"notesEmpty": "还没有备忘",
+		"notesUnsaved": "未保存"
+	},
 	"newThread": {
 		"heading": "{{greeting}}，要做点什么？",
 		"headingIn": "{{greeting}}，在 {{project}} 里要做点什么？",
