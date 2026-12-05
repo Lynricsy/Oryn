@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -63,9 +64,11 @@ type Service struct {
 	cfg   Config
 	st    *store.Store
 	queue chan learnItem
+	// set 是开关的内存副本（New 时从库加载，PutSettings 成功后更新）：学习钩子入队时据此判断，开关以消息入队时为准。
+	set atomic.Pointer[Settings]
 }
 
-// New 构造服务；习惯学习要等 Run 起来才会落库（之前到达的消息在队列里等待）。
+// New 构造服务并加载开关；习惯学习要等 Run 起来才会落库（之前到达的消息在队列里等待）。
 func New(cfg Config) *Service {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -73,8 +76,18 @@ func New(cfg Config) *Service {
 	if cfg.PruneInterval <= 0 {
 		cfg.PruneInterval = time.Hour
 	}
-	return &Service{cfg: cfg, st: cfg.Store, queue: make(chan learnItem, queueSize)}
+	s := &Service{cfg: cfg, st: cfg.Store, queue: make(chan learnItem, queueSize)}
+	v, err := s.Settings(context.Background())
+	if err != nil {
+		logErr("composer: 读取输入设置失败，按缺省（都开）", err)
+		v = Settings{Learning: true, Phrases: true}
+	}
+	s.set.Store(&v)
+	return s
 }
+
+// learning 报告内存里的「从我发的消息里学习」开关。
+func (s *Service) learning() bool { return s.set.Load().Learning }
 
 func (s *Service) now() int64 { return s.cfg.Now().UnixMilli() }
 
@@ -121,6 +134,7 @@ func (s *Service) PutSettings(ctx context.Context, v Settings) error {
 	if n == 0 {
 		return ErrNoOwner
 	}
+	s.set.Store(&v)
 	s.changed()
 	return nil
 }

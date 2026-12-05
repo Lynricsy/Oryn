@@ -60,6 +60,9 @@ func (learner) EntriesAppended(string)            {}
 
 // UserMessagesAppended 实现 threads.MessageObserver：在持有线程锁时调用，只入队；队列满时丢弃。
 func (l learner) UserMessagesAppended(threadID string, msgs []threads.UserMessage) {
+	if !l.s.learning() {
+		return // 学习开关以入队时为准：关着时不入队，随后打开也不补学
+	}
 	select {
 	case l.s.queue <- learnItem{threadID: threadID, msgs: msgs}:
 	default:
@@ -108,13 +111,10 @@ type learnOp struct {
 	seen  int64
 }
 
-// learn 处理一批入队的消息：主人关闭学习时什么也不写。只看主人亲手发的（不是控制面代发）、消息时间新鲜的；
-// 每条先结算该 scope 待结算的展示，再按 Learnable 与已知密钥判定是否计入。最后修剪本批涉及的 scope。
+// learn 处理一批入队的消息（学习开关已在入队时判断，这里不再读：入队后关掉学习，已入队的照学）。只看主人亲手发的
+// （不是控制面代发）、消息时间新鲜的；每条先结算该 scope 待结算的展示，再按 Learnable 与已知密钥判定是否计入。
+// 最后修剪本批涉及的 scope。
 func (s *Service) learn(ctx context.Context, batch []learnItem) error {
-	set, err := s.Settings(ctx)
-	if err != nil || !set.Learning {
-		return err
-	}
 	now := s.now()
 	scopes := map[string]string{} // threadID → scope（"" = 不学）
 	var ops []learnOp

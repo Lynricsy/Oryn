@@ -86,14 +86,57 @@ func (e *env) space(projectID string) string {
 	return th
 }
 
-// send 让服务学一批主人消息（消息时间为当前时钟），同步处理。
+// send 经学习钩子入队一批主人消息（消息时间为当前时钟），随后同步消费队列。
 func (e *env) send(threadID string, texts ...string) {
 	e.t.Helper()
+	e.enqueue(threadID, texts...)
+	e.drain()
+}
+
+// enqueue 经学习钩子入队（学习开关按入队时判断），不消费。
+func (e *env) enqueue(threadID string, texts ...string) {
 	var msgs []threads.UserMessage
 	for i, t := range texts {
 		msgs = append(msgs, threads.UserMessage{Seq: int64(i + 1), TS: e.now.UnixMilli(), Text: t})
 	}
-	require.NoError(e.t, e.s.learn(e.ctx, []learnItem{{threadID: threadID, msgs: msgs}}))
+	e.s.Learner().(threads.MessageObserver).UserMessagesAppended(threadID, msgs)
+}
+
+// drain 同步消费队列里已有的全部批次（同 Run 的一轮）。
+func (e *env) drain() {
+	e.t.Helper()
+	var batch []learnItem
+	for {
+		select {
+		case it := <-e.s.queue:
+			batch = append(batch, it)
+			continue
+		default:
+		}
+		break
+	}
+	if len(batch) > 0 {
+		require.NoError(e.t, e.s.learn(e.ctx, batch))
+	}
+}
+
+// 学习开关以消息入队时为准：入队后关掉学习，已入队的仍学到；关着时入队、随后打开，不学。
+func TestLearningSwitchAtEnqueue(t *testing.T) {
+	e := newEnv(t)
+	th := e.thread("work", "", "", false)
+	e.enqueue(th, "入队时开着")
+	require.NoError(t, e.s.PutSettings(e.ctx, Settings{Learning: false, Phrases: true}))
+	e.enqueue(th, "入队时关着")
+	require.NoError(t, e.s.PutSettings(e.ctx, Settings{Learning: true, Phrases: true}))
+	e.drain()
+	got := e.habits(ScopeOwner)
+	assert.Contains(t, got, "入队时开着")
+	assert.NotContains(t, got, "入队时关着")
+
+	// 新建的服务从库加载开关
+	require.NoError(t, e.s.PutSettings(e.ctx, Settings{Learning: false, Phrases: true}))
+	s2 := New(Config{Store: e.st, Now: func() time.Time { return e.now }})
+	assert.False(t, s2.learning())
 }
 
 func (e *env) habits(scope string) map[string]db.ComposerHabit {
