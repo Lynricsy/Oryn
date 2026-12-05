@@ -442,8 +442,22 @@ func providerOnline(p db.Provider, now int64) bool {
 	return p.DisabledAt == nil && p.InstanceID != nil && p.LeaseUntil != nil && *p.LeaseUntil > now
 }
 
-// pick 选 provider 与类型：backend 给了就只看它，没给先看 default_backend 再看另一个；候选里有 owner orb 所在的
-// provider 就用它，否则取名字最小的。typ 为空取该 provider 的默认类型。
+// choose 选某后端的 provider：候选里有 owner orb 所在的 provider 就用它，否则取名字最小的；没有候选时 ok 为假。
+// pick 与 status 共用，保证 status 报出的规格就在 create 会落到的那台 provider 上。
+func (s *Service) choose(ctx context.Context, ownerProviderID, backend string) (p db.Provider, ok bool, err error) {
+	cands, err := s.candidates(ctx, backend)
+	if err != nil || len(cands) == 0 {
+		return db.Provider{}, false, err
+	}
+	slices.SortFunc(cands, func(a, c db.Provider) int { return strings.Compare(a.Name, c.Name) })
+	if i := slices.IndexFunc(cands, func(c db.Provider) bool { return c.ID == ownerProviderID }); i >= 0 {
+		return cands[i], true, nil
+	}
+	return cands[0], true, nil
+}
+
+// pick 选 provider 与类型：backend 给了就只看它，没给先看 default_backend 再看另一个；provider 按 choose 选。
+// typ 为空取该 provider 的默认类型。
 func (s *Service) pick(ctx context.Context, owner db.Orb, backend, typ string) (db.Provider, string, string, error) {
 	order := []string{backend}
 	if backend == "" {
@@ -455,17 +469,12 @@ func (s *Service) pick(ctx context.Context, owner db.Orb, backend, typ string) (
 		order = []string{def, other}
 	}
 	for _, b := range order {
-		cands, err := s.candidates(ctx, b)
+		p, ok, err := s.choose(ctx, owner.ProviderID, b)
 		if err != nil {
 			return db.Provider{}, "", "", err
 		}
-		if len(cands) == 0 {
+		if !ok {
 			continue
-		}
-		slices.SortFunc(cands, func(a, c db.Provider) int { return strings.Compare(a.Name, c.Name) })
-		p := cands[0]
-		if i := slices.IndexFunc(cands, func(c db.Provider) bool { return c.ID == owner.ProviderID }); i >= 0 {
-			p = cands[i]
 		}
 		var types []apigen.OrbType
 		_ = json.Unmarshal([]byte(p.OrbTypes), &types)
@@ -487,19 +496,36 @@ func (s *Service) pick(ctx context.Context, owner db.Orb, backend, typ string) (
 	return db.Provider{}, "", "", errf(CodeNoProvider, "no online provider offers sandboxes")
 }
 
-// status 报告沙箱是否可用与可用的后端。
-func (s *Service) status(ctx context.Context) (map[string]any, error) {
+// status 报告沙箱是否可用、可用的后端，以及各后端上带 Docker 特性的规格（dockerTypes，只列有这类规格的后端）。规格取自
+// choose 为这台 owner orb 选中的 provider，按 backend + type 显式创建时必定落到它上面。status 不校验调用方：link 的 orb
+// 行不存在时按没有 owner provider 选。
+func (s *Service) status(ctx context.Context, linkOrbID string) (map[string]any, error) {
+	ownerProviderID := ""
+	if o, err := s.st.Q.GetOrb(ctx, linkOrbID); err == nil {
+		ownerProviderID = o.ProviderID
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	backends := []string{}
+	dockerTypes := map[string][]string{}
 	for _, b := range []string{backendKVM, backendDocker} {
-		c, err := s.candidates(ctx, b)
+		p, ok, err := s.choose(ctx, ownerProviderID, b)
 		if err != nil {
 			return nil, err
 		}
-		if len(c) > 0 {
-			backends = append(backends, b)
+		if !ok {
+			continue
+		}
+		backends = append(backends, b)
+		var types []apigen.OrbType
+		_ = json.Unmarshal([]byte(p.OrbTypes), &types)
+		for _, t := range types {
+			if slices.Contains(t.Features, orbs.FeatureDocker) {
+				dockerTypes[b] = append(dockerTypes[b], t.Name)
+			}
 		}
 	}
-	out := map[string]any{"available": s.cfg.Sandbox.Enabled && len(backends) > 0, "backends": backends}
+	out := map[string]any{"available": s.cfg.Sandbox.Enabled && len(backends) > 0, "backends": backends, "dockerTypes": dockerTypes}
 	switch {
 	case !s.cfg.Sandbox.Enabled:
 		out["reason"] = "sandboxes are disabled on this Oryn server"

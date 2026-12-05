@@ -3639,7 +3639,7 @@ orb 内的 `oryn sandbox …` 与 `sandbox_*` 工具经 `orbd.sock` 发 `sandbox
 
 |`op`|`params`|`result`|
 |---|---|---|
-|`status`|`{}`|`{available, backends: ["kvm", "docker"] 的子集, reason?}`（`available = sandbox.enabled` 且至少一个后端有候选 provider）|
+|`status`|`{}`|`{available, backends: ["kvm", "docker"] 的子集, dockerTypes: {"<后端>": ["<规格>", …]}, reason?}`（`available = sandbox.enabled` 且至少一个后端有候选 provider；`dockerTypes` 列每个可用后端上、`create` 对当前 link 的 orb 会选中的那台 provider 里 `features` 含 `docker` 的规格，没有这类规格的后端不出现。orb 内扩展据此在本机没有 Docker 时把 agent 指向 `create {backend, type}`）|
 |`create`|`{network, backend?, type?, idleMinutes?, ttlMinutes?}`|`{sandbox: Sandbox}`（等到就绪才返回）|
 |`list`|`{}`|`{sandboxes: Sandbox[]}`：本 owner orb 的在用沙箱，加最近 60 分钟内结束的|
 |`exec`|`{sandbox, command, cwd?, env?, timeoutSec?, detach?}`|同步：`{exit, durationMs}`；`detach`：`{jobId}`|

@@ -281,6 +281,15 @@ func (e *env) workThread(orbID string) string {
 	return id
 }
 
+// setTypes 改写 provider 上报的规格表。
+func (e *env) setTypes(prov string, types ...apigen.OrbType) {
+	e.t.Helper()
+	raw, err := json.Marshal(types)
+	require.NoError(e.t, err)
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE providers SET orb_types = ? WHERE name = ?`, string(raw), prov)
+	require.NoError(e.t, err)
+}
+
 func (e *env) setState(orbID, state string) {
 	e.t.Helper()
 	require.NoError(e.t, e.st.Q.SetOrbState(e.ctx, db.SetOrbStateParams{State: state, StateChangedAt: 3, ID: orbID}))
@@ -424,6 +433,25 @@ func TestPick(t *testing.T) {
 	assert.Equal(t, CodeNoProvider, code)
 	res, _ := e.call("status", map[string]any{})
 	assert.Equal(t, []string{"docker"}, res.(map[string]any)["backends"])
+}
+
+// status 只报 pick 对这台 owner orb 会选中的 provider 上带 docker 特性的规格；别的 provider 有也不报（按它建不出来）。
+func TestStatusDockerTypes(t *testing.T) {
+	e := newEnv(t, nil)
+	dind := apigen.OrbType{Name: "dind", Cpus: 4, MemoryMB: 8192, Features: []string{orbs.FeatureDocker}}
+	e.provider("a-dock", "docker", true)
+	e.setTypes("a-dock", dind)
+	res, _ := e.call("status", map[string]any{})
+	assert.Equal(t, map[string][]string{}, res.(map[string]any)["dockerTypes"], "owner 在 dock 上，a-dock 名字虽小也不会被选中")
+	_, code := e.call("create", map[string]any{"network": "none", "backend": "docker", "type": "dind"})
+	assert.Equal(t, CodeInvalidType, code)
+
+	e.setTypes(provDocker, apigen.OrbType{Name: "small", Cpus: 2, MemoryMB: 4096}, dind)
+	res, _ = e.call("status", map[string]any{})
+	assert.Equal(t, map[string][]string{"docker": {"dind"}}, res.(map[string]any)["dockerTypes"])
+	sb := e.create(map[string]any{"network": "none", "backend": "docker", "type": "dind"})
+	assert.Equal(t, provDocker, sb.ProviderName)
+	assert.Equal(t, "dind", sb.Type)
 }
 
 func TestQuotas(t *testing.T) {

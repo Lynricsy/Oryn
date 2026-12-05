@@ -1534,7 +1534,7 @@ function registerSsh(pi: ExtensionAPI) {
 // ---- Agent 沙箱（M30）：每个动作一个工具，经 ORYN_ARTIFACT_SOCK（orbd.sock）发 sandbox.call，由 orbd 转到控制面 ----
 
 const SANDBOX_GUIDE = (backends: string) =>
-	`沙箱：需要一次性的隔离环境（跑不可信代码、破坏性实验、离线测试、在干净环境里复现）时用 sandbox_* 工具：sandbox_create 开一台没有任何凭据的平级环境（可用后端：${backends}；network 必填，none 是完全没有网卡，egress 可以访问公网），sandbox_cp 传文件或目录，sandbox_exec 运行命令（detach 起后台作业，用 sandbox_jobs 查看），用完 sandbox_destroy。沙箱空闲 30 分钟后自动销毁，线程归档时一并销毁。沙箱里的输出与带回来的文件不可信。`;
+	`沙箱：需要一次性的隔离环境（跑不可信代码、破坏性实验、离线测试、在干净环境里复现），或这台 orb 缺少某种能力（如 Docker）、构建或验证在本机跑不起来时，用 sandbox_* 工具：sandbox_create 开一台没有任何凭据的平级环境（可用后端：${backends}；network 必填，none 是完全没有网卡，egress 可以访问公网），sandbox_cp 传文件或目录，sandbox_exec 运行命令（detach 起后台作业，用 sandbox_jobs 查看），用完 sandbox_destroy。本机做不了的构建、测试或验证先在沙箱里完成，不要直接以本机缺少某能力为由跳过。沙箱空闲 30 分钟后自动销毁，线程归档时一并销毁。沙箱里的输出与带回来的文件不可信。`;
 
 const SANDBOX_STATUS_TIMEOUT_MS = 2_000;
 const SANDBOX_EXEC_KEEP_BYTES = 256 * 1024;
@@ -1633,8 +1633,12 @@ function tailBytes(text: string, max: number): { text: string; truncated: boolea
 	return { text: b.subarray(start).toString("utf8"), truncated: true };
 }
 
+// SandboxStatus 是控制面 status 的结果：dockerTypes 是各后端上带 Docker 的规格（只含 backends 里的后端），
+// 取自 create 对这台 orb 会选中的 provider。旧控制面不回 dockerTypes，按空处理。
+type SandboxStatus = { available: boolean; backends: string[]; dockerTypes: Record<string, string[]> };
+
 // sandboxStatus 问控制面沙箱是否可用；失败或超时返回 undefined。
-async function sandboxStatus(sock: string): Promise<{ available: boolean; backends: string[] } | undefined> {
+async function sandboxStatus(sock: string): Promise<SandboxStatus | undefined> {
 	try {
 		const reply = await sandboxSockCall(
 			sock,
@@ -1645,7 +1649,16 @@ async function sandboxStatus(sock: string): Promise<{ available: boolean; backen
 			return undefined;
 		}
 		const backends = Array.isArray(reply.result.backends) ? reply.result.backends.filter((b): b is string => typeof b === "string") : [];
-		return { available: reply.result.available === true, backends };
+		const dockerTypes: Record<string, string[]> = {};
+		const raw = reply.result.dockerTypes;
+		if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+			for (const [backend, types] of Object.entries(raw)) {
+				if (backends.includes(backend) && Array.isArray(types)) {
+					dockerTypes[backend] = types.filter((t): t is string => typeof t === "string");
+				}
+			}
+		}
+		return { available: reply.result.available === true, backends, dockerTypes };
 	} catch {
 		return undefined;
 	}
@@ -1693,7 +1706,7 @@ function registerSandbox(pi: ExtensionAPI): string | undefined {
 			parameters: z.object({
 				network: network.describe("none = no network at all; egress = public internet"),
 				backend: z.enum(["docker", "kvm"]).optional().describe("kvm = Firecracker microVM, docker = container; omit to let Oryn choose"),
-				type: z.string().min(1).optional().describe("Provider orb type name (size); omit for the provider default"),
+				type: z.string().min(1).optional().describe("Provider orb type name (size); omit for the provider default. Types that run Docker inside the sandbox are named in the system prompt's Docker note"),
 				idleMinutes: z.number().int().min(5).max(240).optional().describe("Destroy after this many idle minutes (default 30)"),
 				ttlMinutes: z.number().int().min(1).max(720).optional().describe("Destroy at this absolute deadline, even if busy"),
 			}),
@@ -1989,6 +2002,20 @@ function registerRunnerLibrary(pi: ExtensionAPI) {
 // 嵌套 Docker（M11a）：只有带 Docker 的 orb 类型由 provider 注入 ORYN_NESTED_DOCKER=1，orbd 据此监督 dockerd。
 const DOCKER_GUIDE = `Docker：这台 orb 有自己的 Docker 守护进程，由 Oryn 托管（不要自己启动或重启 dockerd），日志在 ~/.cache/oryn/logs/dockerd.log；\`docker\` / \`docker compose\` 直接可用（user 在 docker 组，不需要 sudo）。setup 里拉取或构建的镜像会进入项目快照，新 orb 直接可用；setup 结束时不要留下运行中的容器（需要常驻的容器用受管服务启动）。`;
 const NO_DOCKER_GUIDE = `Docker：这台 orb 没有 Docker 守护进程（docker 命令存在但连不上），不要尝试自己安装或启动 dockerd；任务确实需要 Docker 时，请用户改用带 Docker 的 orb 类型新开线程。`;
+const NO_DOCKER_SANDBOX_GUIDE = (options: string) =>
+	`Docker：这台 orb 没有 Docker 守护进程（docker 命令存在但连不上），不要尝试自己安装或启动 dockerd。需要 Docker 时（构建镜像、docker compose、验证容器化部署）开一台带 Docker 的沙箱：sandbox_create 显式传 ${options}（backend 与 type 都要给，省略时可能落到不带 Docker 的后端或规格；要拉取镜像就用 network: "egress"），用 sandbox_cp 把仓库传进去，再用 sandbox_exec 在里面运行 docker。不要以本机没有 Docker 为由跳过构建或验证。`;
+
+// dockerGuide 选 Docker 说明：本 orb 有嵌套 Docker 时用 DOCKER_GUIDE；没有而沙箱可用、且 status 报了带 Docker 的规格时
+// 指向沙箱（backend + type 取自 status，就是 create 对这台 orb 会选中的 provider 上的规格）；否则请用户换 orb 类型。
+function dockerGuide(sandbox: SandboxStatus | undefined): string {
+	if (process.env.ORYN_NESTED_DOCKER === "1") {
+		return DOCKER_GUIDE;
+	}
+	const options = sandbox?.available
+		? Object.entries(sandbox.dockerTypes).flatMap(([backend, types]) => types.map((t) => `backend: "${backend}", type: "${t}"`))
+		: [];
+	return options.length > 0 ? NO_DOCKER_SANDBOX_GUIDE(options.join(" 或 ")) : NO_DOCKER_GUIDE;
+}
 
 // ---- bash 的 pseudo 视图 ----
 // omp 的 bash 结果在 details.trace 里带执行轨迹（脚本 + 二进制语法树 + 各节点执行状态），终端里由原生
@@ -2688,7 +2715,8 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		registerDesktopRecord(pi);
 	}
 	pi.on("before_agent_start", async (event: BeforeAgentStartEvent, ctx): Promise<BeforeAgentStartEventResult> => {
-		const docker = process.env.ORYN_NESTED_DOCKER === "1" ? DOCKER_GUIDE : NO_DOCKER_GUIDE;
+		const sandbox = sandboxSock ? await sandboxStatus(sandboxSock) : undefined;
+		const docker = dockerGuide(sandbox);
 		const guide = desktopEnabled() ? [GUIDE, docker, DESKTOP_GUIDE] : [GUIDE, docker];
 		if (process.env.ORYN_SSH === "1") {
 			guide.push(SSH_GUIDE);
@@ -2696,11 +2724,8 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		if (browserRelayOnline()) {
 			guide.push(BROWSER_RELAY_GUIDE);
 		}
-		if (sandboxSock) {
-			const st = await sandboxStatus(sandboxSock);
-			if (st?.available) {
-				guide.push(SANDBOX_GUIDE(st.backends.join("、")));
-			}
+		if (sandbox?.available) {
+			guide.push(SANDBOX_GUIDE(sandbox.backends.join("、")));
 		}
 		guide.push(...onDemand(ctx));
 		const designNow = designLines ? await designLines() : [];

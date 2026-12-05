@@ -1,6 +1,7 @@
 // sandbox_* 工具（M30）的真跑检查：用 bun 直接加载 oryn-orb.ts，给它一个假的 pi（收集 registerTool 的定义与 on 注册的处理器）
 // 和一个说 orbd.sock 协议的假服务端。断言 8 个工具名与 loadMode；sandbox_exec 把两路输出流式交给 onUpdate、
-// 最终文本带输出与退出码且非零退出为 isError；status 回 available: false 时系统提示里没有沙箱指引，true 时有。
+// 最终文本带输出与退出码且非零退出为 isError；status 回 available: false 时系统提示里没有沙箱指引、Docker 说明请用户换 orb，
+// true 时有沙箱指引，Docker 说明指向 status 报出的带 Docker 规格。
 // 用法：bun testdata/sandbox_tools.ts <oryn-orb.ts 的路径>（由 sandboxtools_test.go 调用）。成功打印 OK，失败非零退出。
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -36,7 +37,9 @@ const server = createServer((conn: Socket) => {
 		}
 		switch (req.params.op) {
 			case "status":
-				conn.end(`${JSON.stringify({ type: "result", result: { available, backends: available ? ["kvm", "docker"] : [] } })}\n`);
+				conn.end(
+					`${JSON.stringify({ type: "result", result: { available, backends: available ? ["kvm", "docker"] : [], dockerTypes: available ? { docker: ["dind"] } : {} } })}\n`,
+				);
 				return;
 			case "exec":
 				line({ type: "log", stream: "stdout", data: "a\n" });
@@ -59,6 +62,7 @@ process.env.ORYN_THREAD_ID = "T-sbx";
 process.env.HOME = dir;
 delete process.env.ORYN_RUNNER;
 delete process.env.ORYN_SSH;
+delete process.env.ORYN_NESTED_DOCKER;
 
 // 假的 zod：任意属性访问与调用都返回自己，足够让工具定义构造出来。
 const zod: unknown = new Proxy(() => {}, { get: () => zod, apply: () => zod });
@@ -158,10 +162,14 @@ const prompt = async () => {
 	}
 	return out;
 };
-if ((await prompt()).includes("沙箱：")) fail("status 不可用时不应追加沙箱指引");
+const off = await prompt();
+if (off.includes("沙箱：")) fail("status 不可用时不应追加沙箱指引");
+if (!off.includes("改用带 Docker 的 orb 类型")) fail("沙箱不可用时 Docker 说明应请用户换带 Docker 的 orb 类型");
 available = true;
 const on = await prompt();
-if (!on.includes("沙箱：") || !on.includes("kvm、docker")) fail("status 可用时应追加带后端的沙箱指引");
+if (!on.includes("沙箱：需要一次性的隔离环境") || !on.includes("kvm、docker")) fail("status 可用时应追加带后端的沙箱指引");
+if (!on.includes('sandbox_create 显式传 backend: "docker", type: "dind"')) fail("沙箱有带 Docker 的规格时 Docker 说明应指向它");
+if (on.includes("改用带 Docker 的 orb 类型")) fail("沙箱能提供 Docker 时不应再请用户换 orb 类型");
 
 server.close();
 rmSync(dir, { recursive: true, force: true });

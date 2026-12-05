@@ -16,7 +16,7 @@
 
 ## 让 Agent 开沙箱并运行命令
 
-环境里的 Agent 有 8 个原生工具，全部按需加载；控制面报告沙箱可用时，系统提示里另有一段沙箱指引，列出可用的后端。终端里的等价命令是 `oryn sandbox …`：
+环境里的 Agent 有 8 个原生工具，全部按需加载；控制面报告沙箱可用时，系统提示里另有一段沙箱指引，列出可用的后端。环境本身没有 Docker、而沙箱有带 Docker 的规格时，系统提示的 Docker 说明会改为指向沙箱，并写明创建时要传的后端与规格。终端里的等价命令是 `oryn sandbox …`：
 
 | 工具 | 等价命令 | 作用 |
 |---|---|---|
@@ -38,7 +38,7 @@
 | `kvm` | Firecracker microVM |
 | `docker` | Docker 容器，包括 Sysbox 类型 |
 
-省略后端时优先 `kvm`（部署方可改），没有可用的再退到另一个。规格用 Provider 的环境类型名，省略取 Provider 的默认类型。沙箱只用 Provider 的基础镜像或根盘，不带项目、快照、setup 与 Agent。Provider 要显式开启沙箱，没开启的 Provider 不参与调度。
+省略后端时优先 `kvm`（部署方可改），没有可用的再退到另一个。规格用 Provider 的环境类型名，省略取 Provider 的默认类型。同一后端有多台 Provider 时，优先用当前环境所在的那台，否则取名字最小的；规格只在这一台上查找。带 Docker 的规格（[Sysbox 类型](skill://oryn-docs/admin/backends/sysbox.md)）建出的沙箱里可以运行 Docker；Firecracker 规格不带 Docker。沙箱只用 Provider 的基础镜像或根盘，不带项目、快照、setup 与 Agent。Provider 要显式开启沙箱，没开启的 Provider 不参与调度。
 
 ### 选择网络
 

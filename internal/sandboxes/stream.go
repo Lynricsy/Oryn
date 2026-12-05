@@ -117,7 +117,7 @@ func (s *Service) OnStream(ctx context.Context, orbID string, h link.StreamHeade
 // dispatch 按 op 执行；除 status 外先校验调用方。
 func (s *Service) dispatch(ctx context.Context, orbID, threadID string, req request, out *lineWriter) (any, error) {
 	if req.Op == "status" {
-		return s.status(ctx)
+		return s.status(ctx, orbID)
 	}
 	owner, err := s.caller(ctx, orbID, threadID)
 	if err != nil {
