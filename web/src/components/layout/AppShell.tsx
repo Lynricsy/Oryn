@@ -38,6 +38,7 @@ import { useRealtimeRoomsSync } from "../../api/room-queries";
 import { useRealtimeSandboxSync } from "../../api/sandbox-queries";
 import { useRealtimeScheduleSync } from "../../api/schedule-queries";
 import { useRealtimeSshSync } from "../../api/ssh-queries";
+import { useRealtimeWorkItemsSync } from "../../api/workitem-queries";
 import { releaseSplash } from "../../lib/boot-splash";
 import { host } from "../../lib/host";
 import { watchChrome } from "../../lib/host-chrome";
@@ -249,6 +250,8 @@ export function AppShell(): ReactNode {
 	useRealtimeComposerSync();
 	// 群聊房间（M46）：`rooms.changed` 失效、`room.message` 按 seq 补拉，重连时全部失效
 	useRealtimeRoomsSync();
+	// 事项（M49）：`work_items.changed`、`attention.changed`、被链接线程的状态变化与重连时失效
+	useRealtimeWorkItemsSync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效
 	useRealtimeSandboxSync();
 	// Artifacts 列表（M14）同理

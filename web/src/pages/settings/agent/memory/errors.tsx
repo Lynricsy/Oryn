@@ -57,7 +57,11 @@ export type MemoryStep =
 	| "ownerCreateExplicit"
 	| "ownerUpdateExplicit"
 	| "ownerDeleteExplicit"
-	| "ownerApproveExplicit";
+	| "ownerApproveExplicit"
+	| "ownerLoadChanges"
+	| "ownerUndoChange"
+	| "ownerLoadVersions"
+	| "ownerPinVersion";
 
 /** 有专门原因与建议的错误码；文案在 `memoryPage.errors.<code>.why / .next`。 */
 const KNOWN_CODES = [
@@ -71,6 +75,10 @@ const KNOWN_CODES = [
 	"owner_memory_disabled",
 	"memory_upstream",
 	"not_pending",
+	"not_undoable",
+	"already_undone",
+	"topic_limit",
+	"version_purged",
 	"not_implemented",
 	"not_found",
 	"invalid_request",

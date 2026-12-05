@@ -1,8 +1,9 @@
 /**
  * 设置 → Bots（M44，「助手与 Agent」组）：主 Bot（即全局助手）与专职 Bot。
  * - 列表（`/settings/bots`）：未归档的 Bot（主 Bot 在前、标「主」），名字、头衔，行尾是详情与归档；已归档的折叠在下面，展开可取消归档。
- *   「新建 Bot」打开对话框（名字必填，头衔、persona、头像可选）；未归档的专职 Bot 超过 20 个时服务端照样新建，
- *   响应里的 `warning` 显示在列表上方。归档前先确认，说明后果（主线归档、定时暂停；取消归档恢复）；主 Bot 不能归档。
+ *   「新建 Bot」打开对话框（名字必填，头衔、persona、头像可选），建好后直接进它的主线（M49，那里是第一次对话的空状态）；
+ *   未归档的专职 Bot 超过 20 个时服务端照样新建，响应里的 `warning` 用轻提示显示。
+ *   归档前先确认，说明后果（主线归档、定时暂停；取消归档恢复）；主 Bot 不能归档。
  * - 详情（`/settings/bots/<id>`）：身份（`BotIdentityCard`，`PUT bots/{id}/identity`）、技能（`BotSkillsCard`）、
  *   主线备忘（`PUT bots/{id}/notes`，上限 {@link NOTES_LIMIT} 字）、电脑（`BotComputerCard`：绑定共享 / 自己的 / 不用，
  *   `PUT bots/{id}/computer/binding`，改成「自己的电脑」先确认——没有时会新建一台；下面是电脑的状态与改绑附注 `note`；
@@ -11,6 +12,8 @@
  * M47：列表页头与「新建 Bot」对话框里有「从模板创建」与「导入」，进 `/settings/bots/import`（`BotImport.tsx`）；
  *   详情里有「导出」（`BotExportCard`，下载 `<名字>.oryn-bot.json`）。
  * M48：电脑卡之后是「能碰到什么」（`BotReachCard`，只读）。
+ * M49：备忘卡带「历史」（`NotesHistory`，被覆盖前的旧版可恢复），之后是工作日志（`BotJournalCard`，专职 Bot 的私有日志；
+ *   主 Bot 一行说明）；电脑卡之后紧跟巡视（`BotPatrolCard`）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,6 +38,7 @@ import {
 import type { Schemas } from "../../api/client";
 import { useBrowserProfiles, useLiveOrbs } from "../../api/queries";
 import { useBotName } from "../../components/assistant/bot-name";
+import { NotesHistory } from "../../components/assistant/NotesHistory";
 import {
 	holderTitle,
 	type ProfileConflict,
@@ -72,8 +76,11 @@ import {
 } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
+import { showToast } from "../../state/toasts";
 import { BotExportCard } from "./BotExportCard";
 import { BotImportPage } from "./BotImport";
+import { BotJournalCard } from "./BotJournalCard";
+import { BotPatrolCard } from "./BotPatrolCard";
 import { BotReachCard } from "./BotReachCard";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
@@ -172,15 +179,10 @@ function BotRow({
 	);
 }
 
-/** 新建专职 Bot：名字必填；头衔、persona、头像可选。成功后关闭并交回响应（可能带 `warning`）。 */
-function CreateBotDialog({
-	onClose,
-	onCreated,
-}: {
-	onClose: () => void;
-	onCreated: (res: Schemas["BotCreated"]) => void;
-}): ReactNode {
+/** 新建专职 Bot：名字必填；头衔、persona、头像可选。成功后关闭并进它的主线；响应带 `warning` 时用轻提示显示。 */
+function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const create = useCreateBot();
 	const [name, setName] = useState("");
 	const [title, setTitle] = useState("");
@@ -197,8 +199,9 @@ function CreateBotDialog({
 		else if (avatar.avatarIcon) body.avatarIcon = avatar.avatarIcon;
 		create.mutate(body, {
 			onSuccess: (res) => {
-				onCreated(res);
+				if (res.warning) showToast({ text: res.warning });
 				onClose();
+				navigate(botPath(res.bot.id));
 			},
 		});
 	};
@@ -305,7 +308,6 @@ function BotList(): ReactNode {
 	const q = useBots(true);
 	const archive = useArchiveToggle();
 	const [creating, setCreating] = useState(false);
-	const [warning, setWarning] = useState<string | null>(null);
 	const [showArchived, setShowArchived] = useState(false);
 	const bots = q.data?.bots ?? [];
 	const active = bots.filter((b) => !b.archivedAt);
@@ -340,11 +342,6 @@ function BotList(): ReactNode {
 					</>
 				}
 			>
-				{warning && (
-					<Callout tone="warn" role="status" title={t("bots.manyTitle")}>
-						{warning}
-					</Callout>
-				)}
 				<div data-testid="bot-list" className="contents">
 					{q.isError ? (
 						<ErrorText error={q.error} />
@@ -396,12 +393,7 @@ function BotList(): ReactNode {
 					)}
 				</Group>
 			)}
-			{creating && (
-				<CreateBotDialog
-					onClose={() => setCreating(false)}
-					onCreated={(res) => setWarning(res.warning ?? null)}
-				/>
-			)}
+			{creating && <CreateBotDialog onClose={() => setCreating(false)} />}
 		</>
 	);
 }
@@ -421,7 +413,12 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("mainline.notes.title")}
-			action={(notes.isFetching || put.isPending) && <Spinner />}
+			action={
+				<>
+					{(notes.isFetching || put.isPending) && <Spinner />}
+					<NotesHistory botId={botId} onRestored={() => setDraft(null)} />
+				</>
+			}
 		>
 			<GroupPanel>
 				<div data-testid="bot-notes" className="flex flex-col gap-2">
@@ -802,7 +799,15 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotIdentityCard botId={botId} />
 					<BotSkillsCard botId={botId} />
 					<BotNotesCard key={botId} botId={botId} />
+					{bot && (
+						<BotJournalCard
+							key={`journal-${botId}`}
+							botId={botId}
+							isPrimary={bot.isPrimary}
+						/>
+					)}
 					<BotComputerCard key={`computer-${botId}`} botId={botId} />
+					<BotPatrolCard key={`patrol-${botId}`} botId={botId} />
 					<BotReachCard key={`reach-${botId}`} botId={botId} />
 					{bot && (
 						<BotExportCard

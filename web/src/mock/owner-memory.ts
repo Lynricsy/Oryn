@@ -12,6 +12,7 @@
 import type { Schemas } from "../api/client";
 import { M9_IDS, MAIN_THREAD, NOW, projects } from "./fixtures";
 import { insecureUrl } from "./memory";
+import { MockOwnerMemoryHistory } from "./owner-memory-history";
 
 type Json = Record<string, unknown>;
 type Topic = Schemas["OwnerMemoryTopic"];
@@ -252,6 +253,17 @@ export class MockOwnerMemory {
 		},
 	];
 	private seq = 3;
+	/** 整理记录与主题版本（M49）：与这里共用主题数组，失效 / 恢复事实经回调 */
+	private readonly history = new MockOwnerMemoryHistory({
+		topics: this.topics,
+		setFactState: (factId, state) => {
+			const fact = this.facts.find((f) => f.id === factId);
+			if (!fact) return false;
+			fact.state = state;
+			this.markStale();
+			return true;
+		},
+	});
 
 	constructor(deps: OwnerMemoryDeps) {
 		this.deps = deps;
@@ -331,6 +343,8 @@ export class MockOwnerMemory {
 	/** 遗忘保护：遗忘或失效后全部活跃主题在刷新前不进入注入。 */
 	private markStale(): void {
 		for (const t of this.topics) if (t.status === "active") t.stale = true;
+		// M49 底线：旧版本里可能还留着刚遗忘的事，正文全部清空、固定取消
+		this.history.purge();
 	}
 
 	private provenance(p: StoredFact["provenance"]): Provenance {
@@ -369,6 +383,7 @@ export class MockOwnerMemory {
 		const src = this.sources[i];
 		if (!src) return { deleted: 0, pending: 0 };
 		const deleted = src.chunks;
+		const subject = this.deps.thread(threadId)?.title;
 		for (let j = this.facts.length - 1; j >= 0; j--)
 			if (this.facts[j]?.provenance.threadId === threadId)
 				this.facts.splice(j, 1);
@@ -379,6 +394,14 @@ export class MockOwnerMemory {
 			this.sources.splice(i, 1);
 		}
 		if (deleted > 0) this.markStale();
+		this.history.record({
+			kind: "source_forgotten",
+			by: "owner",
+			threadId,
+			...(subject ? { subject } : {}),
+			after: { deleted, pending: 0 },
+			undoable: false,
+		});
 		return { deleted, pending: 0 };
 	}
 
@@ -398,6 +421,8 @@ export class MockOwnerMemory {
 		if (!p.startsWith("owner-memory/")) return null;
 		const sub = p.slice("owner-memory/".length);
 
+		const hist = await this.history.handle(sub, m, body, url);
+		if (hist) return hist;
 		if (sub === "settings" && m === "GET") return json(this.settings());
 		if (sub === "settings" && m === "PUT") {
 			const b = await body();
@@ -539,7 +564,16 @@ export class MockOwnerMemory {
 					"invalid_request",
 					"只有 world 事实可以直接失效；observation 请失效它的来源事实",
 				);
+			const before = fact.state;
 			fact.state = b.state;
+			this.history.record({
+				kind: b.state === "invalidated" ? "fact_invalidated" : "fact_restored",
+				by: "owner",
+				factId: fact.id,
+				before: { state: before },
+				after: { state: b.state },
+				undoable: true,
+			});
 			this.markStale();
 			return noContent();
 		}

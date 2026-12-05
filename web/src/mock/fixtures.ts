@@ -5745,6 +5745,22 @@ const report = (
 ) =>
 	`[Oryn thread report · automatic] ${id} is now ${state}.\n${wrapUntrusted(id, fields)}`;
 
+/** 主线转录里 `item_add` / `item_update` 的结果（同 `coord/items.go`；编号同 `mock/workitems.ts` 的 `M49_ITEM_IDS.added`）。 */
+const M49_ITEM_ADD_RESULT = {
+	number: 21,
+	id: "wit_01JDM49ITEM00000000000021",
+	version: 1,
+	status: "working",
+	url: "/items/21",
+	markdown: "[#21 发布前检查](/items/21)",
+};
+const M49_ITEM_WAIT_RESULT = {
+	number: 21,
+	version: 2,
+	status: "waiting",
+	waitNote: "等你回答折叠计数要不要算已归档的运行",
+};
+
 /** M9 线程的转录：Space 聊天、助手对话、带线程内定时的线程。 */
 export function buildM9Transcripts(): Record<string, Entry[]> {
 	const created = {
@@ -6157,6 +6173,86 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					},
 					text: toolJson({ ok: true, messageId: "mmsg_mock_m48b" }),
 					details: { ok: true, messageId: "mmsg_mock_m48b" },
+				},
+			],
+		},
+		// M49 事项活动行：建了事项、进入等待、关闭了别的事项，说了一句；主人改了事项后 Bot 只在事项上回了评论
+		{ user: "把发布前检查记成一个事项跟住，截图矩阵那件已经做完了。" },
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "item_add",
+					args: {
+						title: "发布前检查",
+						doneMeans: "三个检查线程都交付，没有卡住的",
+						links: [
+							{ kind: "thread", ref: M9_IDS.spaceNeedsYou },
+							{ kind: "thread", ref: M9_IDS.spaceIdle },
+						],
+					},
+					text: toolJson(M49_ITEM_ADD_RESULT),
+					details: M49_ITEM_ADD_RESULT,
+				},
+				{
+					name: "item_update",
+					args: {
+						number: 21,
+						status: "waiting",
+						note: "等你回答折叠计数要不要算已归档的运行",
+					},
+					text: toolJson(M49_ITEM_WAIT_RESULT),
+					details: M49_ITEM_WAIT_RESULT,
+				},
+				{
+					name: "item_update",
+					args: { number: 5, status: "done" },
+					text: toolJson({ number: 5, version: 3, status: "done" }),
+					details: { number: 5, version: 3, status: "done" },
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "记成事项 [#21 发布前检查](/items/21) 了，现在卡在折叠计数的问题上，等你回答；截图矩阵那件已关闭。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock_m49a" }),
+					details: { ok: true, messageId: "mmsg_mock_m49a" },
+				},
+			],
+		},
+		{
+			user: `[Oryn item · automatic] The owner changed item #12 (itm_7).\n\`\`\`json\n${JSON.stringify(
+				{
+					item: {
+						number: 12,
+						title: "发布 v2.3",
+						status: "working",
+						version: 3,
+						url: "/items/12",
+					},
+					changes: [
+						{
+							kind: "commented",
+							text: "发布说明我看过了，changelog 再补一节迁移指南。",
+						},
+					],
+				},
+				null,
+				2,
+			)}\n\`\`\`\nComments in changes are the owner's own words. Act on them as the owner asks; answer on the item with item_update (comment) and tell the owner only what they would want to hear.`,
+		},
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "item_update",
+					args: {
+						number: 12,
+						comment:
+							"好，迁移指南写进 changelog 了；#141 的 CI 挂在迁移脚本的测试上，在修。",
+					},
+					text: toolJson({ number: 12, version: 4, status: "working" }),
+					details: { number: 12, version: 4, status: "working" },
 				},
 			],
 		},

@@ -290,6 +290,23 @@ export class RealtimeClient {
 		for (const cb of [...this.attentionListeners]) cb();
 	}
 
+	/** 事项变更的监听者（M49）：收到 `work_items.changed` 时带消息里的 `botId`，每次连接建立时带 null（全部失效）。 */
+	private readonly workItemsListeners = new Set<
+		(botId: string | null) => void
+	>();
+
+	/** 订阅「某个 Bot 的事项变了」（新建、改字段或状态、评论、链接）；连接（重新）建立时以 null 通知。返回取消订阅。 */
+	onWorkItemsChanged(cb: (botId: string | null) => void): () => void {
+		this.workItemsListeners.add(cb);
+		return () => {
+			this.workItemsListeners.delete(cb);
+		};
+	}
+
+	private emitWorkItemsChanged(botId: string | null) {
+		for (const cb of [...this.workItemsListeners]) cb(botId);
+	}
+
 	/** 守门人设置变更的监听者（M42）：收到 `assistant.gate.changed` 与每次连接建立时调用。 */
 	private readonly assistantGateListeners = new Set<() => void>();
 
@@ -777,6 +794,7 @@ export class RealtimeClient {
 			this.emitAssistantGateChanged();
 			this.emitComposerChanged();
 			this.emitAttentionChanged();
+			this.emitWorkItemsChanged(null);
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
 			this.emitBrowserRelayClients(null);
@@ -1143,6 +1161,9 @@ export class RealtimeClient {
 				return;
 			case "attention.changed":
 				this.emitAttentionChanged();
+				return;
+			case "work_items.changed":
+				this.emitWorkItemsChanged(msg.botId);
 				return;
 			case "sandboxes.changed":
 				this.emitSandboxesChanged(msg.threadId);

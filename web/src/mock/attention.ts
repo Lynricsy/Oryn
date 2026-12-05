@@ -9,6 +9,7 @@
  * - upcoming：定时（enabled、有 nextRunAt，且交给助手、助手建的新线程定时（不在 Space）、专职 Bot 建的、或是该 Bot 主线上的提醒；
  *   按时间）→ GitHub 触发（交给助手且开着，跨项目，带 `owner/repo`）→ 研究话题（只属于主 Bot，active）。mock 的定时总带 `botId`
  *   （主 Bot 也带），「专职 Bot 建」近似为 agent 建、`botId` 不是主 Bot；同服务端，主 Bot 在非主线线程上设的线程内定时不显示。
+ *   最后是巡视建议（M49，`deps.suggestions`，open 的，旧的在前）。
  * - 夹具（构造时只加不改）：主 Bot 闲聊上一张确认卡、研究员闲聊上一条 ask、研究员主线后一张排队的守门人卡、主 Bot 电脑屏上的
  *   desktop_ask_user、第二个项目上交给研究员的 GitHub 触发。主线的守门人卡、主 Bot 派出的 worker、定时与研究话题沿用已有夹具。
  * - `observe(msg)`：server 每次广播时调用；有可能影响「等你的」的消息到达后节流 1 秒重算，结果变了才推 `attention.changed`。
@@ -57,6 +58,8 @@ export interface AttentionDeps {
 	topics(): Schemas["ResearchTopic"][];
 	broadcast(msg: Json): void;
 	now?: () => number;
+	/** 巡视建议（M49，`MockPatrol.upcoming`）；省略 = 没有 */
+	suggestions?: () => Upcoming[];
 	/** 线程上对应这条请求、开着的 input 通知（server 接通知 mock 的 `openInputNote`）；省略 = 都没有。 */
 	inputNote?: (
 		threadId: string,
@@ -389,6 +392,8 @@ export class MockAttention {
 					name: r.title,
 					...(r.nextRunAt !== undefined ? { nextRunAt: r.nextRunAt } : {}),
 				});
+		for (const s of this.deps.suggestions?.() ?? [])
+			if (mine(s.botId)) out.push(s);
 		return out;
 	}
 }

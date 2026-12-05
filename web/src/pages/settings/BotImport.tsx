@@ -1,13 +1,16 @@
 /**
  * 设置 → Bots → 导入（M47，`/settings/bots/import`）：从模板、Bot 包（`oryn.bot` v1 JSON）或别的助手导入 Bot。
  * 三步：
- * 1. 来源：模板卡片（名字、一句话介绍、技能 / 例程数）；粘贴或上传 `.oryn-bot.json`（先在本地查空、2 MiB 与 JSON 语法）；
+ * 1. 来源：模板库（M49 起按分类分组，多于 8 个时可搜索；卡片是名字、一句话介绍、什么时候汇报、建议接的触发、「先报告再动手」、
+ *    技能 / 例程数）；粘贴或上传 `.oryn-bot.json`（先在本地查空、2 MiB 与 JSON 语法）；
  *    「从别的助手」给出按当前语言的导出提示词与复制，主人把旧助手回的 JSON 粘回「粘贴或上传」。`?from=templates` 直接打开模板。
  * 2. 预览（`POST bots/import/preview`）：每个 Bot 的去向（新建 / 已导入将合并 / 同名冲突：改名新建或跳过）、persona 与备忘全文、
+ *    上手说明（M49：第一次对话、什么时候汇报、建议接的触发——写明只是建议、不会自动建，指令可展开全文）、
  *    技能与例程逐项勾选并可展开全文（导入过的不可选）、记忆条数（默认不导；合并进主 Bot 时不可导）、需要重填的密钥与警告。
  *    全文预览是主要防线，顶部写明这些文字会进入 Bot 的提示词。
  * 3. 报告（`POST bots/import`）：新建 / 合并 / 跳过，技能写入与跳过、例程已建且暂停（到「自动化」手动启用）、记忆、
- *    密钥到「密钥」重填、警告，以及跳到新 Bot 的设置与主线。错误（409 `import_in_progress` 等）照全站的 `describeError` 显示。
+ *    密钥到「密钥」重填、警告，以及跳到新 Bot 的设置与主线；模板只建了一个 Bot 时主按钮是「去和它说话」（M49）。
+ *    错误（409 `import_in_progress` 等）照全站的 `describeError` 显示。
  */
 import type { TFunction } from "i18next";
 import { type ReactNode, useRef, useState } from "react";
@@ -24,7 +27,7 @@ import {
 	useImportBots,
 	usePreviewBotImport,
 } from "../../api/bot-import-queries";
-import { ApiError } from "../../api/client";
+import { ApiError, type Schemas } from "../../api/client";
 import { useBotName } from "../../components/assistant/bot-name";
 import { DropArea } from "../../components/settings/DropArea";
 import { Badge, Callout, type Tone } from "../../components/ui/data";
@@ -37,21 +40,28 @@ import {
 	Radio,
 	Spinner,
 	TextArea,
+	TextInput,
 	tabClass,
 } from "../../components/ui/primitives";
 import { Group, GroupPanel } from "../../components/ui/workbench";
 import {
 	type BotChoice,
+	type BotOnboarding,
 	buildSelection,
+	groupTemplates,
 	initialChoices,
 	MAX_PACKAGE_BYTES,
 	memoryImportable,
 	parsePackageText,
+	TEMPLATE_SEARCH_MIN,
+	templateOnboarding,
 	willImport,
 } from "../../lib/bot-import";
 import { botPath, botSettingsPath } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { describeSchedule } from "../../lib/schedule";
+
+type BotOnboardingTrigger = Schemas["BotOnboardingTrigger"];
 
 type Source = "templates" | "json" | "assistant";
 const SOURCES: readonly Source[] = ["templates", "json", "assistant"];
@@ -105,7 +115,110 @@ function previewError(err: unknown, t: TFunction) {
 
 // ---------------------------------------------------------------- 来源
 
-/** 模板卡片：名字、一句话介绍、技能 / 例程数；点「预览」走同一个预览流程。 */
+/** 建议触发的事件人话名（`issue_labeled` 带标签时写出标签）。 */
+function triggerEventLabel(
+	tr: Pick<BotOnboardingTrigger, "event" | "label">,
+	t: TFunction,
+): string {
+	return tr.event === "issue_labeled" && tr.label
+		? t("botImport.onboarding.event.issue_labeledWith", { label: tr.label })
+		: t(`botImport.onboarding.event.${tr.event}`);
+}
+
+/** 一张模板卡片：名字、一句话介绍、什么时候汇报、建议接的触发、「先报告再动手」、技能 / 例程数与「预览」。 */
+function TemplateCard({
+	tpl,
+	busy,
+	onPick,
+}: {
+	tpl: BotTemplate;
+	busy: boolean;
+	onPick: (tpl: BotTemplate) => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const b = tpl.package.bots[0];
+	const ob = templateOnboarding(tpl);
+	const skills = tpl.package.bots.reduce(
+		(n, x) => n + (x.skills?.length ?? 0),
+		0,
+	);
+	const routines = tpl.package.bots.reduce(
+		(n, x) => n + (x.routines?.length ?? 0),
+		0,
+	);
+	const triggers = ob?.triggers ?? [];
+	const first = ob?.reportFirst === true;
+	return (
+		<li
+			data-template={tpl.id}
+			className="glass flex flex-col gap-3 rounded-lg px-4 py-3.5"
+		>
+			<div className="flex items-start gap-3">
+				<Glyph icon={b?.avatarIcon} />
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<span className="font-[550] text-fg text-sm">{tpl.name}</span>
+					<span className="text-[12.5px] text-muted leading-normal">
+						{tpl.summary}
+					</span>
+				</div>
+			</div>
+			{ob?.reports && (
+				<p
+					data-testid="template-reports"
+					className="flex items-start gap-1.5 text-muted text-xs leading-normal"
+				>
+					<Icon
+						name="clock"
+						size={12}
+						aria-hidden
+						className="mt-[3px] shrink-0 text-faint"
+					/>
+					<span>
+						<span className="sr-only">
+							{t("botImport.templates.reports")}：
+						</span>
+						{ob.reports}
+					</span>
+				</p>
+			)}
+			{(first || triggers.length > 0) && (
+				<div className="flex flex-wrap items-center gap-1">
+					{first && (
+						<Badge title={t("botImport.templates.reportFirstHint")}>
+							{t("botImport.templates.reportFirst")}
+						</Badge>
+					)}
+					{triggers.map((tr) => (
+						<Badge
+							key={`${tr.event}:${tr.name}`}
+							icon="github"
+							title={`${t("botImport.templates.triggers")}：${tr.name}`}
+						>
+							{triggerEventLabel(tr, t)}
+						</Badge>
+					))}
+				</div>
+			)}
+			<div className="mt-auto flex items-center justify-between gap-2">
+				<span className="text-faint text-xs">
+					{t("botImport.templates.skills", { count: skills })}
+					{" · "}
+					{t("botImport.templates.routines", { count: routines })}
+				</span>
+				<Button
+					size="sm"
+					disabled={busy}
+					aria-label={t("botImport.templates.useNamed", { name: tpl.name })}
+					onClick={() => onPick(tpl)}
+				>
+					{t("botImport.templates.use")}
+				</Button>
+			</div>
+		</li>
+	);
+}
+
+/** 模板库：按分类分组；多于 {@link TEMPLATE_SEARCH_MIN} 个时上面有搜索框。点「预览」走同一个预览流程。 */
 function TemplateCards({
 	busy,
 	onPick,
@@ -115,56 +228,61 @@ function TemplateCards({
 }): ReactNode {
 	const { t } = useTranslation();
 	const q = useBotTemplates();
+	const [query, setQuery] = useState("");
 	if (q.isPending) return <Spinner />;
 	if (q.isError) return <ErrorText error={q.error} />;
+	const searchable = q.data.length > TEMPLATE_SEARCH_MIN;
+	const groups = groupTemplates(q.data, searchable ? query : "", (c) =>
+		t(`botImport.templates.category.${c}`),
+	);
 	return (
-		<ul data-testid="bot-templates" className="grid gap-3 sm:grid-cols-2">
-			{q.data.map((tpl) => {
-				const b = tpl.package.bots[0];
-				const skills = tpl.package.bots.reduce(
-					(n, x) => n + (x.skills?.length ?? 0),
-					0,
-				);
-				const routines = tpl.package.bots.reduce(
-					(n, x) => n + (x.routines?.length ?? 0),
-					0,
-				);
+		<div data-testid="bot-templates" className="flex flex-col gap-4">
+			{searchable && (
+				<TextInput
+					type="search"
+					aria-label={t("botImport.templates.search")}
+					placeholder={t("botImport.templates.search")}
+					value={query}
+					onChange={(e) => setQuery(e.target.value)}
+					onKeyDown={(e) => {
+						if (e.key === "Escape" && query) {
+							e.stopPropagation();
+							setQuery("");
+						}
+					}}
+				/>
+			)}
+			{groups.length === 0 && (
+				<p className="px-1.5 text-faint text-sm">
+					{t("botImport.templates.noMatch", { query: query.trim() })}
+				</p>
+			)}
+			{groups.map((g) => {
+				const label = t(`botImport.templates.category.${g.category}`);
 				return (
-					<li
-						key={tpl.id}
-						data-template={tpl.id}
-						className="glass flex flex-col gap-3 rounded-lg px-4 py-3.5"
+					<section
+						key={g.category}
+						data-template-group={g.category}
+						aria-label={label}
+						className="flex flex-col gap-2"
 					>
-						<div className="flex items-start gap-3">
-							<Glyph icon={b?.avatarIcon} />
-							<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-								<span className="font-[550] text-fg text-sm">{tpl.name}</span>
-								<span className="text-[12.5px] text-muted leading-normal">
-									{tpl.summary}
-								</span>
-							</div>
-						</div>
-						<div className="mt-auto flex items-center justify-between gap-2">
-							<span className="text-faint text-xs">
-								{t("botImport.templates.skills", { count: skills })}
-								{" · "}
-								{t("botImport.templates.routines", { count: routines })}
-							</span>
-							<Button
-								size="sm"
-								disabled={busy}
-								aria-label={t("botImport.templates.useNamed", {
-									name: tpl.name,
-								})}
-								onClick={() => onPick(tpl)}
-							>
-								{t("botImport.templates.use")}
-							</Button>
-						</div>
-					</li>
+						<h3 className="px-1.5 font-semibold text-[12.5px] text-muted">
+							{label}
+						</h3>
+						<ul className="grid gap-3 sm:grid-cols-2">
+							{g.templates.map((tpl) => (
+								<TemplateCard
+									key={tpl.id}
+									tpl={tpl}
+									busy={busy}
+									onPick={onPick}
+								/>
+							))}
+						</ul>
+					</section>
 				);
 			})}
-		</ul>
+		</div>
 	);
 }
 
@@ -405,6 +523,89 @@ function ItemRow({
 	);
 }
 
+/** 上手说明里的一个建议触发：事件、触发名，可展开触发时的指令全文。 */
+function TriggerRow({ trigger }: { trigger: BotOnboardingTrigger }): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	return (
+		<li className="flex flex-col gap-2 py-2">
+			<div className="flex items-start gap-2.5">
+				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+					<Badge icon="github">{triggerEventLabel(trigger, t)}</Badge>
+					<span className="text-[13px] text-fg">{trigger.name}</span>
+				</div>
+				<Button
+					size="sm"
+					variant="ghost"
+					aria-expanded={open}
+					aria-label={
+						open
+							? t("botImport.preview.collapseNamed", { name: trigger.name })
+							: t("botImport.preview.expandNamed", { name: trigger.name })
+					}
+					onClick={() => setOpen((v) => !v)}
+				>
+					{open
+						? t("botImport.preview.collapse")
+						: t("botImport.preview.expand")}
+				</Button>
+			</div>
+			{open && <pre className={CODE}>{trigger.prompt}</pre>}
+		</li>
+	);
+}
+
+/** 预览里的上手说明（M49）：第一次对话的开场、什么时候汇报、建议接的触发（写明只是建议，不会自动建）。 */
+function OnboardingSection({
+	onboarding,
+}: {
+	onboarding: BotOnboarding;
+}): ReactNode {
+	const { t } = useTranslation();
+	const triggers = onboarding.triggers ?? [];
+	const fields = (["firstChat", "reports"] as const).filter((k) =>
+		Boolean(onboarding[k]),
+	);
+	return (
+		<div data-testid="preview-onboarding" className="flex flex-col gap-2">
+			<SectionTitle>{t("botImport.onboarding.title")}</SectionTitle>
+			<div className="flex flex-col gap-2.5 rounded-md bg-inset px-3 py-2.5">
+				{fields.map((k) => (
+					<div key={k} className="flex flex-col gap-0.5">
+						<span className="text-muted text-xs">
+							{t(`botImport.onboarding.${k}`)}
+						</span>
+						<p className="text-[13px] text-fg leading-relaxed">
+							{onboarding[k]}
+						</p>
+					</div>
+				))}
+				{triggers.length > 0 && (
+					<div className="flex flex-col">
+						<span className="text-muted text-xs">
+							{t("botImport.onboarding.triggers")}
+						</span>
+						<ul className="divide-y divide-border">
+							{triggers.map((tr) => (
+								<TriggerRow key={`${tr.event}:${tr.name}`} trigger={tr} />
+							))}
+						</ul>
+						<p className="flex items-start gap-1.5 text-muted text-xs leading-normal">
+							<Icon
+								name="info"
+								size={12}
+								aria-hidden
+								className="mt-[3px] shrink-0"
+							/>
+							<span>{t("botImport.onboarding.triggersHint")}</span>
+						</p>
+					</div>
+				)}
+			</div>
+		</div>
+	);
+}
+
 /** 预览里的一个 Bot。 */
 function BotPreviewCard({
 	bot,
@@ -517,6 +718,7 @@ function BotPreviewCard({
 							<pre className={PROSE}>{bot.notes}</pre>
 						</div>
 					)}
+					{bot.onboarding && <OnboardingSection onboarding={bot.onboarding} />}
 					{bot.skills.length > 0 && (
 						<div className="flex flex-col">
 							<SectionTitle
@@ -879,17 +1081,26 @@ function ReportCard({ bot }: { bot: BotImportReportBot }): ReactNode {
 	);
 }
 
+/**
+ * 报告：模板只建了一个 Bot 时，主按钮是「去和它说话」（进它的主线，那里是第一次对话的空状态），「完成」退为次要；
+ * 其余情况主按钮是「完成」（回 Bot 列表）。
+ */
 function ReportStep({
 	report,
+	template,
 	onAgain,
 }: {
 	report: BotImportReport;
+	template: boolean;
 	onAgain: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const n = (o: BotImportReportBot["outcome"]) =>
 		report.bots.filter((b) => b.outcome === o).length;
+	const created = report.bots.filter((b) => b.outcome === "created");
+	const talkTo =
+		template && created.length === 1 ? created[0]?.botId : undefined;
 	return (
 		<div data-testid="bot-import-report" className="flex flex-col gap-5">
 			<Callout tone="ok" role="status">
@@ -917,9 +1128,21 @@ function ReportStep({
 				<Button variant="ghost" onClick={onAgain}>
 					{t("botImport.report.again")}
 				</Button>
-				<Button variant="primary" onClick={() => navigate("/settings/bots")}>
+				<Button
+					variant={talkTo ? "ghost" : "primary"}
+					onClick={() => navigate("/settings/bots")}
+				>
 					{t("botImport.report.done")}
 				</Button>
+				{talkTo && (
+					<Button
+						variant="primary"
+						icon="chats"
+						onClick={() => navigate(botPath(talkTo))}
+					>
+						{t("botImport.report.talk")}
+					</Button>
+				)}
 			</div>
 		</div>
 	);
@@ -927,10 +1150,16 @@ function ReportStep({
 
 // ---------------------------------------------------------------- 页面
 
+/** `template`：包来自内置模板（报告据此决定主按钮）。 */
 type Stage =
 	| { step: "source" }
-	| { step: "preview"; pkg: unknown; preview: BotImportPreview }
-	| { step: "report"; report: BotImportReport };
+	| {
+			step: "preview";
+			pkg: unknown;
+			preview: BotImportPreview;
+			template: boolean;
+	  }
+	| { step: "report"; report: BotImportReport; template: boolean };
 
 /** `/settings/bots/import`。 */
 export function BotImportPage(): ReactNode {
@@ -942,9 +1171,10 @@ export function BotImportPage(): ReactNode {
 	const [text, setText] = useState("");
 	const [stage, setStage] = useState<Stage>({ step: "source" });
 	const preview = usePreviewBotImport();
-	const runPreview = (pkg: unknown) =>
+	const runPreview = (pkg: unknown, template = false) =>
 		preview.mutate(pkg, {
-			onSuccess: (p) => setStage({ step: "preview", pkg, preview: p }),
+			onSuccess: (p) =>
+				setStage({ step: "preview", pkg, preview: p, template }),
 		});
 	const err = previewError(preview.error, t);
 	return (
@@ -1001,7 +1231,7 @@ export function BotImportPage(): ReactNode {
 							</p>
 							<TemplateCards
 								busy={preview.isPending}
-								onPick={(tpl) => runPreview(tpl.package)}
+								onPick={(tpl) => runPreview(tpl.package, true)}
 							/>
 						</>
 					)}
@@ -1010,7 +1240,7 @@ export function BotImportPage(): ReactNode {
 							text={text}
 							setText={setText}
 							busy={preview.isPending}
-							onPreview={runPreview}
+							onPreview={(pkg) => runPreview(pkg)}
 						/>
 					)}
 					{source === "assistant" && (
@@ -1032,12 +1262,15 @@ export function BotImportPage(): ReactNode {
 					pkg={stage.pkg}
 					preview={stage.preview}
 					onBack={() => setStage({ step: "source" })}
-					onDone={(report) => setStage({ step: "report", report })}
+					onDone={(report) =>
+						setStage({ step: "report", report, template: stage.template })
+					}
 				/>
 			)}
 			{stage.step === "report" && (
 				<ReportStep
 					report={stage.report}
+					template={stage.template}
 					onAgain={() => {
 						preview.reset();
 						setStage({ step: "source" });

@@ -102,7 +102,7 @@ describe("设置 → Bots → 导入", () => {
 	it("模板：卡片带介绍与技能 / 例程数；选中后预览全文，导入后报告例程已暂停", async () => {
 		mount("/settings/bots/import?from=templates");
 		const list = await screen.findByTestId("bot-templates");
-		expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+		expect(within(list).getAllByRole("listitem")).toHaveLength(14);
 		const daily = list.querySelector(
 			'[data-template="daily-briefing"]',
 		) as HTMLElement;
@@ -147,6 +147,138 @@ describe("设置 → Bots → 导入", () => {
 		);
 		expect(sc?.enabled).toBe(false);
 		expect(sc?.handToAssistant).toBe(true);
+	});
+
+	it("模板库（M49）：按分类分组；卡片写明什么时候汇报、建议接的触发与「先报告再动手」", async () => {
+		mount("/settings/bots/import?from=templates");
+		const list = await screen.findByTestId("bot-templates");
+		const groups = [
+			...list.querySelectorAll<HTMLElement>("[data-template-group]"),
+		];
+		expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+			"写代码与评审",
+			"分诊与排查",
+			"发布",
+			"简报与汇报",
+			"研究与写作",
+		]);
+		// 每张卡都画出字形、名字、一句话介绍、什么时候汇报与「预览」（分诊组第一张 CI 失败分诊也一样）
+		const cards = [...list.querySelectorAll<HTMLElement>("[data-template]")];
+		expect(cards).toHaveLength(14);
+		for (const c of cards) {
+			const name = c.querySelector(".font-\\[550\\]")?.textContent ?? "";
+			expect(name, c.dataset.template).not.toBe("");
+			expect(within(c).getByTestId("template-reports").textContent).not.toBe(
+				"",
+			);
+			expect(
+				within(c).getByRole("button", { name: `预览模板「${name}」` }),
+			).toBeInTheDocument();
+		}
+		const ci = list.querySelector('[data-template="ci-triage"]') as HTMLElement;
+		expect(ci.closest("[data-template-group]")).toBe(groups[1]);
+		expect(ci).toHaveTextContent(
+			"🚦CI 失败分诊每周把失败的检查分成真失败和 flaky",
+		);
+		const coding = groups[0] as HTMLElement;
+		expect(
+			[...coding.querySelectorAll("[data-template]")].map((x) =>
+				x.getAttribute("data-template"),
+			),
+		).toEqual(["code-reviewer", "pr-review", "dep-upgrade"]);
+		const pr = list.querySelector('[data-template="pr-review"]') as HTMLElement;
+		expect(within(pr).getByTestId("template-reports")).toHaveTextContent(
+			"有新 PR 打开时在这里报告评审结论",
+		);
+		expect(pr).toHaveTextContent("新 PR 打开时");
+		expect(pr).toHaveTextContent("先报告再动手");
+		const bug = list.querySelector(
+			'[data-template="bug-repro"]',
+		) as HTMLElement;
+		expect(bug).toHaveTextContent("issue 打上「bug」时");
+		// 研究员没写「先报告」，也没有建议的触发
+		const researcher = list.querySelector(
+			'[data-template="researcher"]',
+		) as HTMLElement;
+		expect(researcher).not.toHaveTextContent("先报告再动手");
+		expect(researcher).toHaveTextContent("你问了才查");
+	});
+
+	it("模板库（M49）：多于 8 个时可搜索名字、介绍、技能名与分类；没有匹配时说明", async () => {
+		mount("/settings/bots/import?from=templates");
+		const search = await screen.findByRole("searchbox", {
+			name: "搜索模板（名字、用途、技能、分类）",
+		});
+		const shown = () =>
+			[
+				...screen
+					.getByTestId("bot-templates")
+					.querySelectorAll("[data-template]"),
+			].map((x) => x.getAttribute("data-template"));
+		fireEvent.change(search, { target: { value: "发布" } });
+		expect(shown()).toEqual(["release-notes", "release-readiness"]);
+		fireEvent.change(search, { target: { value: "security-checklist" } });
+		expect(shown()).toEqual(["security-sweep"]);
+		// 多个词都要命中：「PR」与分类「写代码与评审」里的「评审」
+		fireEvent.change(search, { target: { value: "PR 评审" } });
+		expect(shown()).toEqual(["pr-review", "dep-upgrade"]);
+		fireEvent.change(search, { target: { value: "周报" } });
+		expect(shown()).toEqual(["weekly-report"]);
+		fireEvent.change(search, { target: { value: "简报与汇报" } });
+		expect(shown()).toEqual(["daily-briefing", "weekly-report"]);
+		fireEvent.change(search, { target: { value: "没有这种" } });
+		expect(shown()).toEqual([]);
+		expect(screen.getByText("没有和「没有这种」匹配的模板。")).toBeVisible();
+	});
+
+	it("模板预览（M49）展示上手说明，写明触发只是建议；只建了一个 Bot 时主按钮是「去和它说话」", async () => {
+		mount("/settings/bots/import?from=templates");
+		fireEvent.click(
+			await screen.findByRole("button", { name: "预览模板「PR 评审」" }),
+		);
+		await screen.findByTestId("bot-import-preview");
+		const ob = within(
+			card("id:oryn-template:pr-review") as HTMLElement,
+		).getByTestId("preview-onboarding");
+		expect(ob).toHaveTextContent("第一次对话");
+		expect(ob).toHaveTextContent("告诉我要盯哪个仓库");
+		expect(ob).toHaveTextContent("有新 PR 打开时在这里报告评审结论");
+		expect(ob).toHaveTextContent("新 PR 打开时PR 打开：评审后报告");
+		expect(ob).toHaveTextContent("只是建议，不会自动建");
+		fireEvent.click(
+			within(ob).getByRole("button", {
+				name: "展开「PR 打开：评审后报告」的全文",
+			}),
+		);
+		expect(ob).toHaveTextContent("只读地评审它");
+		fireEvent.click(screen.getByRole("button", { name: "导入 1 个 Bot" }));
+		const report = await screen.findByTestId("bot-import-report");
+		const botId = server.bots.activeBots().find((b) => b.name === "PR 评审")
+			?.id as string;
+		// 新 Bot 带首轮与模板的上手说明
+		expect(server.bots.find(botId)).toMatchObject({
+			firstRun: true,
+			onboarding: {
+				reports: "有新 PR 打开时在这里报告评审结论；没什么要紧的就只记一笔",
+			},
+		});
+		fireEvent.click(within(report).getByRole("button", { name: "去和它说话" }));
+		expect(screen.getByTestId("where")).toHaveTextContent(
+			`/assistant/b/${botId}`,
+		);
+	});
+
+	it("粘贴的包（不是模板）导入后主按钮仍是「完成」", async () => {
+		await previewSample();
+		fireEvent.click(screen.getByRole("button", { name: "导入 3 个 Bot" }));
+		const report = await screen.findByTestId("bot-import-report");
+		expect(
+			within(report).queryByRole("button", { name: "去和它说话" }),
+		).toBeNull();
+		expect(within(report).getByRole("button", { name: "完成" })).toBeVisible();
+		// 导入（非模板）的 Bot 没有首轮
+		const digest = server.bots.activeBots().find((b) => b.name === "新闻摘要");
+		expect(digest?.firstRun).toBeUndefined();
 	});
 
 	it("粘贴样例：三种去向、警告、密钥名单；导入过的技能不可选；记忆默认不导", async () => {

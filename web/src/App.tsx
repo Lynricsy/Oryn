@@ -27,6 +27,10 @@ const AssistantComputerPage = lazy(() =>
 const RoomPage = lazy(() =>
 	import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })),
 );
+// 事项（M49）：`/items/:n` 解析所属 Bot，跳到它的主线打开事项对话框
+const WorkItemPage = lazy(() =>
+	import("./pages/WorkItemPage").then((m) => ({ default: m.WorkItemPage })),
+);
 
 // 项目分区（M9.6 / M24）：总览、新建、项目主页、线程子页与项目设置
 const ProjectsOverviewPage = lazy(() =>
@@ -214,6 +218,7 @@ export function App(): ReactNode {
 						/>
 						<Route path="stats/:tab" element={<StatsPage />} />
 						<Route path="inbox" element={<InboxPage />} />
+						<Route path="items/:n" element={<WorkItemPage />} />
 						<Route path="artifacts" element={<ArtifactsPage />} />
 						<Route path="artifacts/trash" element={<ArtifactsPage trash />} />
 						<Route path="artifacts/:artifactId" element={<ArtifactPage />} />

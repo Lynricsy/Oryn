@@ -10,6 +10,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -27,10 +28,15 @@ import {
 	useNavigate,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Schemas } from "../api/client";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { threads as fixtureThreads, M9_IDS, M44_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
-import { indexStore } from "../state/stores";
+import {
+	getComposerDraft,
+	resetComposerDrafts,
+} from "../state/composer-drafts";
+import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
 import { AssistantPage } from "./AssistantPage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -621,5 +627,110 @@ describe("AssistantPage：主线的双段视口（M48）", () => {
 			"data-edge-right",
 			"false",
 		);
+	});
+});
+
+describe("AssistantPage：第一次对话的空状态（M49）", () => {
+	/** 经 mock 后端新建一个 Bot（带首轮），返回它的 id。 */
+	async function createBot(name: string): Promise<string> {
+		const res = await server.handleFetch(
+			new Request("http://x/api/v1/bots", {
+				method: "POST",
+				body: JSON.stringify({ name }),
+			}),
+		);
+		// mock 后端的 POST bots 应答即 BotCreated
+		const created: Schemas["BotCreated"] = await res?.json();
+		return created.bot.id;
+	}
+
+	/** 打开 Bot 的主线，标记快照已到、转录为空，返回主线 id。 */
+	async function openEmptyMain(botId: string): Promise<string> {
+		mount(`/assistant/b/${botId}`);
+		const threadId = (await screen.findByTestId("screen")).dataset.thread ?? "";
+		act(() =>
+			getThreadStore(threadId).setState({
+				snapshotReceived: true,
+				awaitingReplay: false,
+			}),
+		);
+		return threadId;
+	}
+
+	afterEach(() => resetComposerDrafts());
+
+	it("手写的 Bot：通用文案与三个起手句；点了只填进输入框（不发送）", async () => {
+		withoutConversations();
+		const botId = await createBot("周报员");
+		const threadId = await openEmptyMain(botId);
+		const first = await screen.findByTestId("first-run");
+		expect(first).toHaveTextContent("周报员");
+		expect(first).toHaveTextContent("告诉我先做什么");
+		const starters = within(first).getAllByRole("button");
+		expect(starters.map((b) => b.textContent)).toEqual([
+			"你在这里主要帮我做这些事：",
+			"先从这件事开始：",
+			"先说好：你什么时候、怎么给我汇报？",
+		]);
+		const sent = requests.length;
+		fireEvent.click(starters[1] as HTMLElement);
+		expect(getComposerDraft(threadId)).toMatchObject({
+			text: "",
+			insert: { text: "先从这件事开始：" },
+		});
+		expect(requests.length).toBe(sent);
+	});
+
+	it("模板建的 Bot：显示模板的 firstChat，起手句里有建议的第一个触发；转录有内容后收起", async () => {
+		withoutConversations();
+		const tpl = (await (
+			await server.handleFetch(new Request("http://x/api/v1/bots/templates"))
+		)?.json()) as Schemas["BotTemplateList"];
+		const pkg = tpl.templates.find((x) => x.id === "pr-review")?.package;
+		const rep = (await (
+			await server.handleFetch(
+				new Request("http://x/api/v1/bots/import", {
+					method: "POST",
+					body: JSON.stringify({
+						package: pkg,
+						selection: {
+							bots: { "id:oryn-template:pr-review": { include: true } },
+						},
+					}),
+				}),
+			)
+		)?.json()) as Schemas["BotImportReport"];
+		const threadId = await openEmptyMain(rep.bots[0]?.botId ?? "");
+		const first = await screen.findByTestId("first-run");
+		expect(first).toHaveTextContent("新 PR 打开时我先评审一遍");
+		expect(
+			within(first).getByRole("button", {
+				name: "帮我接上建议的触发「PR 打开：评审后报告」",
+			}),
+		).toBeInTheDocument();
+		act(() =>
+			getThreadStore(threadId).setState({
+				liveMessage: {} as ThreadStore["liveMessage"],
+			}),
+		);
+		expect(screen.queryByTestId("first-run")).toBeNull();
+	});
+
+	it("首轮结束（firstRun 消失）后不再显示", async () => {
+		withoutConversations();
+		const botId = await createBot("周报员");
+		const threadId = await openEmptyMain(botId);
+		await screen.findByTestId("first-run");
+		cleanup();
+		server.bots.endFirstRun(threadId);
+		await openEmptyMain(botId);
+		await waitFor(() => expect(requests).toContain(`GET /api/v1/bots`));
+		expect(screen.queryByTestId("first-run")).toBeNull();
+	});
+
+	it("主 Bot（没有首轮）不显示", async () => {
+		await openEmptyMain("bot_primary");
+		await waitFor(() => expect(requests).toContain("GET /api/v1/bots"));
+		expect(screen.queryByTestId("first-run")).toBeNull();
 	});
 });

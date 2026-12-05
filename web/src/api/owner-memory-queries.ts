@@ -4,6 +4,7 @@
  */
 import {
 	type QueryClient,
+	useInfiniteQuery,
 	useMutation,
 	useQuery,
 	useQueryClient,
@@ -24,6 +25,8 @@ export type OwnerMemorySource = Schemas["OwnerMemorySource"];
 export type OwnerMemoryExclusion = Schemas["OwnerMemoryExclusion"];
 export type OwnerMemoryExclusionKind = Schemas["OwnerMemoryExclusionKind"];
 export type OwnerMemoryExplicit = Schemas["OwnerMemoryExplicit"];
+export type OwnerMemoryChange = Schemas["OwnerMemoryChange"];
+export type OwnerMemoryTopicVersion = Schemas["OwnerMemoryTopicVersion"];
 
 /** 事实的类型筛选；省略 = 两种都要。 */
 export type OwnerMemoryFactType = "world" | "observation";
@@ -45,6 +48,8 @@ export const ownerMemoryQk = {
 		["owner-memory", "sources", offset, limit] as const,
 	exclusions: ["owner-memory", "exclusions"] as const,
 	explicit: ["owner-memory", "explicit"] as const,
+	changes: ["owner-memory", "changes"] as const,
+	versions: (topicId: string) => ["owner-memory", "versions", topicId] as const,
 };
 
 /** 状态卡要探测 Hindsight，结果 30 秒内视为新鲜；数据变了之后整组失效。 */
@@ -361,5 +366,84 @@ export function useApproveOwnerMemoryExplicit() {
 				}),
 			),
 		onSuccess: () => invalidateOwnerMemory(qc),
+	});
+}
+
+// ---------------------------------------------------------------- 整理记录与主题版本（M49）
+
+/** 整理记录每页条数。 */
+export const CHANGES_PAGE = 30;
+
+/**
+ * 改动清单（新的在前），按 `before` 游标往前翻：页面一页页往下接（同一次整理的改动按 `runId` 分组，跨页也接得上）。
+ */
+export function useOwnerMemoryChanges() {
+	return useInfiniteQuery({
+		queryKey: ownerMemoryQk.changes,
+		initialPageParam: "",
+		queryFn: ({ pageParam }) =>
+			unwrap(
+				api.GET("/api/v1/owner-memory/changes", {
+					params: {
+						query: {
+							...(pageParam ? { before: pageParam } : {}),
+							limit: CHANGES_PAGE,
+						},
+					},
+				}),
+			),
+		getNextPageParam: (last) =>
+			last.hasMore ? last.items[last.items.length - 1]?.id : undefined,
+	});
+}
+
+/** 撤销一条改动（204）；主题、事实、注入都可能随之变化，整组失效。 */
+export function useUndoOwnerMemoryChange() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (changeId: string) => {
+			await unwrap(
+				api.POST("/api/v1/owner-memory/changes/{changeId}/undo", {
+					params: { path: { changeId } },
+				}),
+			);
+		},
+		onSettled: () => invalidateOwnerMemory(qc),
+	});
+}
+
+/** 主题文本的本地版本（新的在前）；`enabled` 为假时不发请求（对话框打开才取）。 */
+export function useOwnerMemoryTopicVersions(topicId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: ownerMemoryQk.versions(topicId),
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/owner-memory/topics/{topicId}/versions", {
+					params: { path: { topicId } },
+				}),
+			),
+	});
+}
+
+/** 固定一版用于注入（`versionId` 为 null = 取消固定）；成功或 409（正文已清空）后整组失效。 */
+export function usePinOwnerMemoryTopicVersion() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async ({
+			topicId,
+			versionId,
+		}: {
+			topicId: string;
+			versionId: string | null;
+		}) => {
+			await unwrap(
+				api.PUT("/api/v1/owner-memory/topics/{topicId}/pin", {
+					params: { path: { topicId } },
+					body: { versionId },
+				}),
+			);
+		},
+		onSettled: () => invalidateOwnerMemory(qc),
 	});
 }

@@ -1,0 +1,51 @@
+/**
+ * `/items/:n`（M49）：事项的站内地址（Bot 在消息里写 `[#12 标题](/items/12)`）。不另做事项页面：读出事项所属的 Bot，
+ * 原地换成它的主线 `?item=N`，由主线页打开事项对话框。编号不对或读不到时说明原因，给回首页的链接。
+ */
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, Navigate, useParams } from "react-router";
+import { useWorkItem } from "../api/workitem-queries";
+import { Sheet } from "../components/ui/data";
+import { ErrorText, Spinner } from "../components/ui/primitives";
+import { ITEM_PARAM } from "../components/workitems/item-link";
+import { botPath } from "../lib/bots";
+
+export function WorkItemPage(): ReactNode {
+	const { t } = useTranslation();
+	const { n = "" } = useParams();
+	const valid = /^\d+$/.test(n);
+	const item = useWorkItem(n, valid);
+	if (item.data)
+		return (
+			<Navigate
+				replace
+				to={`${botPath(item.data.botId)}?${ITEM_PARAM}=${item.data.number}`}
+			/>
+		);
+	return (
+		<Sheet
+			inset
+			className="flex h-full min-w-0 flex-1 items-center justify-center p-6"
+		>
+			<div
+				data-testid="work-item-page"
+				className="flex max-w-sm flex-col items-center gap-3 text-center"
+			>
+				{valid && item.isPending ? (
+					<Spinner size={16} />
+				) : (
+					<>
+						<p className="m-0 font-medium text-fg">
+							{t("workItems.notFound", { number: n })}
+						</p>
+						{valid && <ErrorText error={item.error} />}
+						<Link to="/" className="text-accent-ink text-sm underline">
+							{t("workItems.backHome")}
+						</Link>
+					</>
+				)}
+			</div>
+		</Sheet>
+	);
+}

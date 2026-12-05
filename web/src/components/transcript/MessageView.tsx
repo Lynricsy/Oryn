@@ -507,7 +507,7 @@ function MessageMenu({
 	);
 }
 
-/** 首行小签的图标：定时用时钟，线程报告用列表，GitHub 回流 / 触发用 GitHub 标志，确认卡结果用对勾圈，交给助手的运行结果用铃铛，后台研究的发现用放大镜，崩溃后的自动续跑用重启箭头，其余（agent 发来的消息）用机器人。 */
+/** 首行小签的图标：定时用时钟，线程报告用列表，GitHub 回流 / 触发用 GitHub 标志，确认卡结果用对勾圈，交给助手的运行结果用铃铛，后台研究的发现用放大镜，崩溃后的自动续跑用重启箭头，从巡视建议开始的用灯泡，其余（agent 发来的消息）用机器人。 */
 const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	schedule: "clock",
 	report: "list",
@@ -517,6 +517,8 @@ const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	automation: "bell",
 	research: "search",
 	resume: "restart",
+	suggestion: "lightbulb",
+	item: "target",
 	unknown: "robot",
 };
 

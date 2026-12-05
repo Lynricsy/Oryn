@@ -331,6 +331,172 @@
 		"notesEmpty": "No notes yet",
 		"notesUnsaved": "Unsaved"
 	},
+	"workItems": {
+		"title": "Items",
+		"new": "New",
+		"newLong": "New item",
+		"empty": "No items yet. The bot records what it commits to deliver as items; you can add one too.",
+		"group": {
+			"active": "In progress",
+			"planned": "Planned",
+			"closed": "Closed"
+		},
+		"showMore_one": "Show {{count}} more",
+		"showMore_other": "Show {{count}} more",
+		"status": {
+			"planned": "Planned",
+			"working": "Working",
+			"waiting": "Waiting",
+			"done": "Done",
+			"canceled": "Canceled"
+		},
+		"waitingFor": "Waiting for: {{note}}",
+		"doneMeansLine": "Done when: {{text}}",
+		"stale_one": "Quiet for {{count}} day",
+		"stale_other": "Quiet for {{count}} days",
+		"needsYou": "Needs you",
+		"summary": {
+			"running_one": "{{count}} thread running",
+			"running_other": "{{count}} threads running",
+			"failed_one": "{{count}} thread failed",
+			"failed_other": "{{count}} threads failed",
+			"pr": {
+				"ciFailed": "{{pr}} CI failing",
+				"ciRunning": "{{pr}} CI running",
+				"ciPassed": "{{pr}} CI passing",
+				"open": "{{pr}} open",
+				"draft": "{{pr}} draft",
+				"merged": "{{pr}} merged",
+				"closed": "{{pr}} closed",
+				"unread": "{{pr}} not read"
+			}
+		},
+		"header": {
+			"changed": "You changed item #{{number}}",
+			"created": "You created item #{{number}}"
+		},
+		"activity": {
+			"add": "created item",
+			"wait": "is waiting: {{note}}",
+			"close": "closed",
+			"cancel": "canceled",
+			"start": "started",
+			"plan": "moved back to planned",
+			"comment": "commented on",
+			"edit": "edited",
+			"adding": "Creating an item…",
+			"updating": "Updating #{{number}}…",
+			"ownerChanged": "You changed",
+			"ownerCreated": "You created"
+		},
+		"create": {
+			"title": "New item",
+			"submit": "Create",
+			"titlePlaceholder": "One thing to deliver, e.g. “Ship v2.3”",
+			"doneMeansHint": "The bot checks against this before closing"
+		},
+		"field": {
+			"title": "Title",
+			"doneMeans": "Done when",
+			"description": "Description",
+			"status": "Status"
+		},
+		"dialogTitle": "Item",
+		"byOwner": "Created by you",
+		"byBot": "Created by {{bot}}",
+		"lastActivity": "Last activity {{when}}",
+		"closeNote": "Closing note: {{note}}",
+		"changedTitle": "This item just changed",
+		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; unsaved changes are discarded.",
+		"refresh": "Refresh",
+		"noDoneMeans": "No done criteria yet",
+		"changeStatus": "Change status",
+		"move": {
+			"start": "Start",
+			"resume": "Resume",
+			"reopen": "Reopen",
+			"wait": "Wait…",
+			"rewait": "Edit waiting note…",
+			"done": "Done",
+			"cancel": "Cancel item…",
+			"plan": "Back to planned"
+		},
+		"blockedTitle": "Some work is still open, so it can't be closed yet",
+		"openWork": {
+			"pr": "PR",
+			"thread": "Thread",
+			"schedule": "Schedule"
+		},
+		"linkState": {
+			"working": "Running",
+			"needs_you": "Needs you",
+			"failed": "Failed",
+			"completed": "Finished",
+			"delivered": "Delivered",
+			"stopped": "Archived",
+			"missing": "Gone",
+			"open": "Open",
+			"draft": "Draft",
+			"merged": "Merged",
+			"closed": "Closed",
+			"unread": "Not read (Oryn hasn't read its state; it may still be open)",
+			"pending": "Waiting for your OK",
+			"approved": "Approved",
+			"rejected": "Rejected",
+			"expired": "Expired",
+			"enabled": "Enabled",
+			"paused": "Paused"
+		},
+		"prState": {
+			"ciFailed": "Open · CI failing",
+			"ciRunning": "Open · CI running",
+			"ciPassed": "Open · CI passing",
+			"open": "Open",
+			"draft": "Draft",
+			"merged": "Merged",
+			"closed": "Closed",
+			"unread": "Not read: Oryn hasn't read this PR, its state is unknown"
+		},
+		"checkedAt": "read {{when}}",
+		"via": "via",
+		"forceClose": "Close anyway (give a reason)",
+		"waitNoteLabel": "Waiting for what (one line)",
+		"waitNotePlaceholder": "e.g. “CI rerun on #128”",
+		"cancelReasonLabel": "Why cancel",
+		"forceReasonLabel": "Why close before that work is done",
+		"forceSubmit": "Close anyway",
+		"links": "Links",
+		"noLinks": "No links yet",
+		"history": "Activity",
+		"actor": {
+			"owner": "You"
+		},
+		"event": {
+			"made": "created this item",
+			"edited": "edited {{fields}}",
+			"fieldSep": ", ",
+			"status": "set the status to {{to}}",
+			"forced": " (forced close)",
+			"commented": "commented",
+			"linked": "linked",
+			"unlinked": "unlinked"
+		},
+		"linkKind": {
+			"thread": "thread",
+			"pr": "PR",
+			"url": "link",
+			"file": "file",
+			"todo": "todo",
+			"schedule": "schedule",
+			"card": "a confirmation card"
+		},
+		"commentLabel": "Comment",
+		"commentPlaceholder": "A note for the bot; it replies on the item",
+		"commentHint": "Ctrl/⌘ + Enter to send",
+		"comment": "Comment",
+		"notFound": "Item #{{number}} not found",
+		"backHome": "Back home"
+	},
 	"newThread": {
 		"heading": "{{greeting}} — what should we work on?",
 		"headingIn": "{{greeting}} — what should we work on in {{project}}?",
@@ -2389,7 +2555,11 @@
 			"ownerCreateExplicit": "Creating the explicit memory",
 			"ownerUpdateExplicit": "Saving the explicit memory",
 			"ownerDeleteExplicit": "Deleting the explicit memory",
-			"ownerApproveExplicit": "Approving the explicit memory"
+			"ownerApproveExplicit": "Approving the explicit memory",
+			"ownerLoadChanges": "Loading the change log",
+			"ownerUndoChange": "Undoing the change",
+			"ownerLoadVersions": "Loading topic versions",
+			"ownerPinVersion": "Pinning the topic version"
 		},
 		"errors": {
 			"insecure_url": {
@@ -2431,6 +2601,22 @@
 			"not_pending": {
 				"why": "This memory is already active and doesn't need approval.",
 				"next": "Refresh the page to see its current state."
+			},
+			"not_undoable": {
+				"why": "This change can't be undone: deleted text can't be brought back, and keeping or refreshing a topic has nothing to undo.",
+				"next": "Refresh the change log to see the current state."
+			},
+			"already_undone": {
+				"why": "This change has already been undone.",
+				"next": "Refresh the change log to see the current state."
+			},
+			"topic_limit": {
+				"why": "There are already 12 active topics, so no more can be restored.",
+				"next": "Archive a topic you no longer need, then undo again."
+			},
+			"version_purged": {
+				"why": "This version's text was cleared after a forget, so it can't be pinned.",
+				"next": "Pin a newer version after the topic refreshes."
 			},
 			"not_implemented": {
 				"why": "This orynd doesn't support this memory operation yet.",
@@ -2803,12 +2989,70 @@
 				"scope": "Scope: {{scope}}",
 				"showContent": "Show content",
 				"hideContent": "Hide content",
+				"pinned": "Older version pinned",
+				"newerThanPin": "Newer version available",
+				"versions": "History",
+				"versionsCount_one": "History · {{count}}",
+				"versionsCount_other": "History · {{count}}",
 				"lastCuration": "Last curation: {{when}}",
 				"curation": {
 					"created": "Created: {{names}}",
 					"kept": "Kept: {{names}}",
 					"archived": "Archived: {{names}}"
 				}
+			},
+			"changes": {
+				"title": "Change log",
+				"empty": "No changes yet.",
+				"more": "Load earlier",
+				"count_one": "{{count}} change",
+				"count_other": "{{count}} changes",
+				"hint": "Daily curation, invalidated facts and forgetting are all logged here for 90 days. Created, archived and restored topics, and invalidated or restored facts, can be undone; text deleted by forgetting a source or by an exclusion can't come back, so those are only logged.",
+				"by": {
+					"daily": "Daily curation",
+					"owner": "You",
+					"bot": "Bot",
+					"undo": "Undo"
+				},
+				"kind": {
+					"topic_created": "Created topic “{{subject}}”",
+					"topic_archived": "Archived topic “{{subject}}”",
+					"topic_restored": "Restored topic “{{subject}}”",
+					"topic_kept": "Kept topic “{{subject}}”",
+					"topic_refreshed": "Refreshed topic “{{subject}}”",
+					"fact_invalidated": "Invalidated a fact",
+					"fact_restored": "Restored a fact",
+					"source_forgotten_one": "Forgot source “{{subject}}” ({{count}} chunk deleted)",
+					"source_forgotten_other": "Forgot source “{{subject}}” ({{count}} chunks deleted)"
+				},
+				"unnamed": "(untitled)",
+				"undo": "Undo",
+				"undone": "Undone · {{when}}",
+				"undoConfirm": "Undo “{{what}}”?",
+				"undoConfirmBody": "The topic or fact goes back to how it was before (a created topic is archived, an archived one restored, an invalidated fact restored). The undo is logged too, and that entry can't be undone.",
+				"why": {
+					"undo": "An undo can't be undone",
+					"forgotten": "Deleted text can't come back",
+					"exclusion": "Text deleted by the exclusion can't come back",
+					"refreshed": "Refreshes aren't rolled back",
+					"kept": "Nothing to undo",
+					"other": "Can't be undone"
+				},
+				"pinBefore": "Pin the pre-refresh version"
+			},
+			"versions": {
+				"title": "History of “{{name}}”",
+				"hint": "A local copy is kept before each refresh and whenever new content is seen (8 versions, 60 days per topic). Once you pin a version, “about you” is injected from it while the topic in Hindsight keeps refreshing. After any forget or invalidation, the text of every version is cleared and the pin is removed.",
+				"newer": "This topic has a newer version since you pinned; the pinned one is still injected. Unpin to use the new content.",
+				"empty": "No versions saved yet: one is saved when the topic refreshes.",
+				"source": {
+					"pre_refresh": "Before refresh",
+					"observed": "New content seen"
+				},
+				"pinned": "Injected",
+				"pin": "Pin for injection",
+				"unpin": "Unpin",
+				"purged": "Cleared after a forget"
 			},
 			"facts": {
 				"title": "Facts",
@@ -6682,6 +6926,8 @@
 			"api_call": "API operation",
 			"follow_topic": "Added a follow-up topic",
 			"add_todo": "Added a project todo",
+			"add_item": "Created an item",
+			"update_item": "Updated an item",
 			"update_profile": "Changed its own identity",
 			"set_effort": "Changed its own thinking level",
 			"write_skill": "Changed one of its skills",
@@ -6962,6 +7208,8 @@
 		"research_other": "Background research · {{count}} findings",
 		"resume": "Automatic resume · the agent crashed (exit code {{code}}) and restarted; continuing the interrupted turn",
 		"resumeUnknown": "Automatic resume · the agent crashed and restarted; continuing the interrupted turn",
+		"suggestion": "Started from a suggestion · {{title}}",
+		"suggestionUntitled": "Started from a suggestion",
 		"researchSources": "Sources",
 		"researchThread": "Open the related conversation",
 		"pipeline": {
@@ -7482,7 +7730,6 @@
 		"optional": "Optional",
 		"personaPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
 		"listTitle": "Bots",
-		"manyTitle": "That's a lot of bots",
 		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them at the top of the Assistant section.",
 		"archivedTitle": "Archived ({{n}})",
 		"showArchived": "Show",
@@ -7514,13 +7761,41 @@
 			"assistant": "From another assistant"
 		},
 		"templates": {
-			"hint": "Templates contain only a persona, skills and routines. Pick one to review it first; nothing is created until you confirm.",
+			"hint": "Templates contain a persona, skills, routines and onboarding notes. Pick one to review it first; nothing is created until you confirm.",
 			"skills_one": "{{count}} skill",
 			"skills_other": "{{count}} skills",
 			"routines_one": "{{count}} routine",
 			"routines_other": "{{count}} routines",
 			"use": "Review",
-			"useNamed": "Review template “{{name}}”"
+			"useNamed": "Review template “{{name}}”",
+			"search": "Search templates (name, purpose, skill, category)",
+			"noMatch": "No templates match “{{query}}”.",
+			"category": {
+				"coding": "Coding & review",
+				"triage": "Triage & debugging",
+				"release": "Releases",
+				"reports": "Briefings & reports",
+				"general": "Research & writing"
+			},
+			"reports": "When it reports",
+			"triggers": "Suggested triggers",
+			"reportFirst": "Reports before acting",
+			"reportFirstHint": "It reports what it finds first and only acts once you say so"
+		},
+		"onboarding": {
+			"title": "Onboarding",
+			"firstChat": "First conversation",
+			"reports": "When it reports",
+			"triggers": "Suggested triggers",
+			"triggersHint": "Suggestions only, nothing is created automatically: it asks you in the first conversation and sets one up only after you agree.",
+			"event": {
+				"issue_opened": "When an issue is opened",
+				"issue_reopened": "When an issue is reopened",
+				"issue_labeled": "When an issue is labeled",
+				"issue_labeledWith": "When an issue is labeled “{{label}}”",
+				"mention": "When someone @mentions the agent account",
+				"pull_request_opened": "When a PR is opened"
+			}
 		},
 		"json": {
 			"label": "Bot package JSON",
@@ -7612,6 +7887,7 @@
 			"none": "None",
 			"openSettings": "Bot settings",
 			"openMain": "Open main thread",
+			"talk": "Talk to it",
 			"again": "Import another",
 			"done": "Done"
 		},
@@ -7622,6 +7898,16 @@
 			"memory": "Include memory",
 			"action": "Export"
 		}
+	},
+	"botFirstRun": {
+		"label": "First conversation",
+		"generic": "Tell me what to start with. I'll do a small piece first and show you, then we'll settle when I report and whether to add triggers or schedules.",
+		"startersLabel": "Ways to start",
+		"startersHint": "Clicking only fills the input box; edit it, then send.",
+		"starterStart": "Let's start with this: ",
+		"starterRole": "Here's what I mainly need from you: ",
+		"starterTrigger": "Set up the suggested trigger “{{name}}” for me",
+		"starterReports": "First, let's agree on when and how you report to me."
 	},
 	"botComputer": {
 		"title": "Computer",
@@ -9073,6 +9359,90 @@
 			},
 			"open": "Confirm in your chat with {{name}}",
 			"readOnly": "Answer it in the private chat; nothing said in the room counts as approval."
+		}
+	},
+	"proactive": {
+		"activity": {
+			"started": "You started from a suggestion: {{title}}",
+			"startedUntitled": "You started from a suggestion"
+		},
+		"suggestion": {
+			"group": "Suggestions",
+			"start": "Start",
+			"dismiss": "Not now",
+			"showAsk": "See what it sends",
+			"hideAsk": "Hide",
+			"askLabel": "What the bot receives when you press Start",
+			"showMore_one": "Show {{count}} more",
+			"showMore_other": "Show {{count}} more",
+			"showFewer": "Show fewer",
+			"started": "Started: the bot picks it up in its main chat",
+			"openMain": "Open",
+			"resolved": "This suggestion was already handled or has expired; the list was refreshed",
+			"expires": "Expires {{when}}"
+		},
+		"patrol": {
+			"title": "Patrol",
+			"switch": "Patrol what it looks after",
+			"defaultOn": "Default: on (dedicated bot)",
+			"defaultOff": "Default: off (main bot)",
+			"custom": "changed by you",
+			"reset": "Reset to default",
+			"lastRun": "Last {{when}}",
+			"neverRun": "Hasn't run yet",
+			"nextRun": "next {{when}}",
+			"scope": "Watches {{threads}}, {{schedules}}, {{items}}",
+			"threads_one": "{{count}} thread it sent out",
+			"threads_other": "{{count}} threads it sent out",
+			"schedules_one": "{{count}} schedule",
+			"schedules_other": "{{count}} schedules",
+			"items_one": "{{count}} item",
+			"items_other": "{{count}} items",
+			"noScope": "Nothing to watch: it hasn't sent out threads and has no schedules or items, so patrol won't run.",
+			"offHint": "Patrol is off; no suggestions are made.",
+			"runNow": "Look now",
+			"ran": "Done; anything worth a look shows up under “Coming up”.",
+			"offError": "Patrol is off. Turn it on first.",
+			"hint": "Every 30 minutes it checks by rule: failing CI or green-but-unmerged PRs from threads it sent out, threads that errored or went quiet for 24 hours, failed schedule runs, and items idle for 3 days. Rules only — no model calls, no cost. Anything worth a look becomes a suggestion under “Coming up”; the bot only acts once you press Start.",
+			"recent": "Recent suggestions",
+			"recentEmpty": "No suggestions yet.",
+			"status": {
+				"open": "Open",
+				"accepted": "Started",
+				"dismissed": "Dismissed",
+				"expired": "Expired"
+			}
+		},
+		"journal": {
+			"title": "Work journal",
+			"total_one": "{{count}} entry",
+			"total_other": "{{count}} entries",
+			"primary": "The main bot has no private work journal; what it remembers lives in assistant memory.",
+			"primaryLink": "Open assistant memory",
+			"unavailable": "Memory isn't enabled or configured, so the work journal can't be read.",
+			"empty": "No journal entries yet. Work notes the bot saves with remember (scope=self) show up here.",
+			"source": "Conversation that wrote it",
+			"deleteNamed": "Delete the entry from {{date}}",
+			"deleteConfirm": "Delete this journal entry from {{date}}?",
+			"deleteConfirmBody": "The bot will no longer recall it, and it can't be restored. Other entries aren't affected.",
+			"hint": "Work notes the bot keeps in its own private memory; only it reads them. New entries take a few seconds to show up."
+		},
+		"notesHistory": {
+			"open": "History",
+			"title": "Notes history",
+			"hint": "Each time the notes are rewritten, the old text is kept (last 10 versions). Restoring also saves the current text first, so you can always switch back.",
+			"empty": "No earlier versions yet: when the notes are rewritten, the previous text is kept here.",
+			"by": {
+				"owner": "Rewritten by you",
+				"bot": "Rewritten by the bot",
+				"import": "Rewritten by an import",
+				"restore": "Rewritten by a restore"
+			},
+			"textOf": "Written {{when}}",
+			"blank": "(empty)",
+			"restore": "Restore this version",
+			"restored": "Notes restored; the text before the restore was kept as a version.",
+			"openThread": "Open chat"
 		}
 	}
 }

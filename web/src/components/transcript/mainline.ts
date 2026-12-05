@@ -58,6 +58,33 @@ export interface MainlineFold {
 export const CREATE_THREAD_TOOL = "create_thread";
 /** 设置定时的宿主工具名（`ToolSetSchedule`）。 */
 export const SET_SCHEDULE_TOOL = "set_schedule";
+/** 建事项与改事项的宿主工具名（M49，`internal/coord/items.go`）。 */
+export const ITEM_ADD_TOOL = "item_add";
+export const ITEM_UPDATE_TOOL = "item_update";
+
+/**
+ * 一次事项变更（M49）：`add` 新建；`item_update` 按目标状态分 `wait`（进入等待，`note` 是等待说明）/ `close`（完成）/
+ * `cancel`（取消，`note` 是理由）/ `start`（开始做或重新打开）/ `plan`（放回计划），没有改状态时是 `comment`（只留言）或 `edit`。
+ * `pending`：结果还没到（流式中）。
+ */
+export interface ItemChange {
+	op:
+		| "add"
+		| "wait"
+		| "close"
+		| "cancel"
+		| "start"
+		| "plan"
+		| "comment"
+		| "edit";
+	/** 事项编号；结果未到的新建为 null */
+	number: number | null;
+	/** `add` 的标题（参数里的）；其余为空串 */
+	title: string;
+	/** `wait` 的等待说明、`cancel` 的理由；其余为空串 */
+	note: string;
+	pending: boolean;
+}
 
 /** 一次定时变更：`set` 带 `scheduleId` 是修改、不带是新建；`pending`：结果还没到（流式中）。 */
 export interface ScheduleChange {
@@ -80,6 +107,9 @@ export interface AskAction {
  * - `ask`：工具结果 `status: "awaiting_owner"`（确认卡或守门人卡；按结果识别，不按工具名）。
  * - `decision`：确认结果（`[Oryn confirmation]`）。
  * - `schedule`：`set_schedule` 的结果。
+ * - `suggestion`：主人从巡视建议开始了一件事（`[Oryn suggestion · started by owner] <标题>`，M49）。
+ * - `item`：`item_add` / `item_update` 的调用（M49，结果未到时为占位）。
+ * - `itemOwner`：主人改了（或新建了）事项（`[Oryn item · automatic]`，M49）。
  */
 export type MainlineEvent =
 	| { kind: "spawn"; threadIds: string[]; pending: number }
@@ -92,7 +122,10 @@ export type MainlineEvent =
 			outcome: "approved" | "rejected" | "failed" | "expired";
 			error?: string;
 	  }
-	| { kind: "schedule"; changes: ScheduleChange[] };
+	| { kind: "schedule"; changes: ScheduleChange[] }
+	| { kind: "suggestion"; title: string }
+	| { kind: "item"; changes: ItemChange[] }
+	| { kind: "itemOwner"; number: number; created: boolean };
 
 /**
  * 带结构化事件的一段幕后（M48）：一行摘要，点开原样渲染 `items`。占的位置与键都和它取代的折叠行相同，
@@ -154,6 +187,10 @@ function callEvent(
 			const change = scheduleChange(a, null, true);
 			return change ? { kind: "schedule", changes: [change] } : null;
 		}
+		if (name === ITEM_ADD_TOOL || name === ITEM_UPDATE_TOOL) {
+			const change = itemChange(name, a, null, true);
+			return change ? { kind: "item", changes: [change] } : null;
+		}
 		return null;
 	}
 	if (raw.isError === true) return null;
@@ -173,7 +210,53 @@ function callEvent(
 		const change = scheduleChange(a, d, false);
 		return change ? { kind: "schedule", changes: [change] } : null;
 	}
+	if (name === ITEM_ADD_TOOL || name === ITEM_UPDATE_TOOL) {
+		const change = itemChange(name, a, d, false);
+		return change ? { kind: "item", changes: [change] } : null;
+	}
 	return null;
+}
+
+/** 正整数（参数或结果里的事项编号）；不是时为 null。 */
+function itemNumber(v: unknown): number | null {
+	const n = typeof v === "string" ? Number(v) : v;
+	return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/** `item_add` / `item_update` 的参数与结果 → 一次事项变更；改事项却不知道编号时为 null。 */
+function itemChange(
+	name: string,
+	args: JsonRecord,
+	details: JsonRecord | null,
+	pending: boolean,
+): ItemChange | null {
+	const str = (v: unknown) => (typeof v === "string" ? v : "");
+	const number = itemNumber(details?.number) ?? itemNumber(args.number);
+	if (name === ITEM_ADD_TOOL)
+		return { op: "add", number, title: str(args.title), note: "", pending };
+	if (number === null) return null;
+	const status = str(args.status);
+	const op: ItemChange["op"] =
+		status === "waiting"
+			? "wait"
+			: status === "done"
+				? "close"
+				: status === "canceled"
+					? "cancel"
+					: status === "working"
+						? "start"
+						: status === "planned"
+							? "plan"
+							: str(args.comment).trim()
+								? "comment"
+								: "edit";
+	const note =
+		op === "wait"
+			? str(details?.waitNote) || str(args.note)
+			: op === "cancel"
+				? str(args.reason)
+				: "";
+	return { op, number, title: "", note, pending };
 }
 
 /** `set_schedule` 的参数与结果 → 一次定时变更；认不出的动作为 null。 */
@@ -228,6 +311,10 @@ function itemEvents(
 					...(h.error !== undefined ? { error: h.error } : {}),
 				},
 			];
+		if (h?.kind === "suggestion")
+			return [{ kind: "suggestion", title: h.title }];
+		if (h?.kind === "item")
+			return [{ kind: "itemOwner", number: h.number, created: h.created }];
 		return [];
 	}
 	if (!tools) return [];
@@ -272,6 +359,10 @@ function mergeEvent(into: MainlineEvent, next: MainlineEvent): boolean {
 		return true;
 	}
 	if (into.kind === "schedule" && next.kind === "schedule") {
+		into.changes.push(...next.changes);
+		return true;
+	}
+	if (into.kind === "item" && next.kind === "item") {
 		into.changes.push(...next.changes);
 		return true;
 	}

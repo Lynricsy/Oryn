@@ -18,6 +18,8 @@
  *   `importSkill`（主人写的新版本，与现行相同时不写）、`exportData`（现行技能与备忘）。
  * - 能碰到什么（M48）：`GET bots/{id}/reach`，同 orynd 的形状；全局项（联网、MCP、守门人、GitHub、SSH、密钥）经 `deps.reach`
  *   取各自的 mock，助手记忆按开着算。
+ * - 首轮（M49）：「新建 Bot」与从模板建的 Bot 带 `firstRun`（模板的另带上手说明 `onboarding`）；主人在它的主线上发出第一条消息后
+ *   （`endFirstRun`，由 `MockServer` 的 prompt 帧调用）清掉两者并推 `bots.changed`。真实服务端要等那个回合结束，mock 简化为发出即结束。
  */
 import type { Schemas, Thread } from "../api/client";
 import { MAIN_SCREEN } from "../lib/desktop-screens";
@@ -702,10 +704,12 @@ export class MockBots {
 		return this.get(id);
 	}
 
-	/** 导入（M47）：新建主人建的专职 Bot（电脑绑定 `shared`），同步建出主线；备忘非空时写入。推 `bots.changed`。 */
+	/** 导入（M47）：新建主人建的专职 Bot（电脑绑定 `shared`），同步建出主线；备忘非空时写入。推 `bots.changed`。
+	 * 从模板建时给出模板的上手说明：这样的 Bot 有首轮（M49）。 */
 	importCreate(
 		identity: Pick<Bot, "name" | "title" | "persona" | "avatarIcon">,
 		notes: string,
+		onboarding?: Schemas["BotOnboarding"],
 	): Bot {
 		const now = Date.now();
 		const bot: Bot = {
@@ -716,6 +720,7 @@ export class MockBots {
 			computerBinding: "shared",
 			createdAt: now,
 			...identity,
+			...(onboarding && { firstRun: true, onboarding }),
 		};
 		this.records.push({
 			bot,
@@ -725,6 +730,17 @@ export class MockBots {
 		this.ensureMain(bot.id);
 		this.deps.broadcast({ type: "bots.changed" });
 		return bot;
+	}
+
+	/** 首轮（M49）：主人在某个 Bot 的主线上发出消息后结束它的首轮（清掉 `firstRun` 与上手说明），推 `bots.changed`。 */
+	endFirstRun(threadId: string): void {
+		const r = this.records.find(
+			(x) => x.bot.firstRun && this.mainOf(x.bot.id)?.id === threadId,
+		);
+		if (!r) return;
+		const { firstRun: _, onboarding: __, ...rest } = r.bot;
+		r.bot = rest;
+		this.deps.broadcast({ type: "bots.changed" });
 	}
 
 	/** 导入（M47）：写一个技能新版本（主人）；与现行版本相同时不写、返回 false。 */
@@ -758,6 +774,22 @@ export class MockBots {
 			content,
 		});
 		return true;
+	}
+
+	/** 某个 Bot 的当前备忘（M49 备忘旧版用）；Bot 不存在为 undefined。 */
+	notesOf(id: string): Notes | undefined {
+		if (!this.get(id)) return undefined;
+		return this.record(id)?.notes ?? this.deps.primaryNotes();
+	}
+
+	/** 整段替换备忘（M49 恢复旧版用），返回新的；Bot 不存在为 undefined。 */
+	setNotes(id: string, text: string): Notes | undefined {
+		if (!this.get(id)) return undefined;
+		const saved: Notes = { text, updatedAt: Date.now() };
+		const r = this.record(id);
+		if (r) r.notes = saved;
+		else this.deps.setPrimaryNotes(saved);
+		return saved;
 	}
 
 	/** 导出（M47）：现行技能与备忘。 */
@@ -818,6 +850,7 @@ export class MockBots {
 				computerBinding: "shared",
 				createdAt: Date.now(),
 				...v.identity,
+				firstRun: true,
 			};
 			this.records.push({
 				bot,

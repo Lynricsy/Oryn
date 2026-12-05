@@ -1,5 +1,5 @@
 /**
- * 设置 → Bots（M44）：列表（主 Bot 标「主」）、新建（名字必填）、超过 20 个时显示响应里的提醒、归档前确认并说明后果、
+ * 设置 → Bots（M44）：列表（主 Bot 标「主」）、新建（名字必填；M49 起建好后直接进它的主线，超过 20 个时的提醒走轻提示）、归档前确认并说明后果、
  * 已归档的折叠组里取消归档、详情里改身份走 `PUT bots/{id}/identity`、电脑卡改绑定走 `PUT bots/{id}/computer/binding`。
  * M45：电脑卡的浏览器 Profile 走 `PUT | DELETE bots/{id}/computer/profile`（被别的屏独占时说明并可改为只读借用），
  * 共享电脑说明分屏不是隔离，不用电脑时不显示。走 mock 后端（`MockBots`）。
@@ -12,11 +12,12 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
 import { BROWSER_PROFILE_IDS, M44_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
+import { toastsStore } from "../../state/toasts";
 import { pickOption } from "../../test/select";
 import BotsSettings from "./BotsSettings";
 
@@ -46,7 +47,12 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	toastsStore.setState({ toasts: [] });
 });
+
+function Where() {
+	return <span data-testid="where">{useLocation().pathname}</span>;
+}
 
 function mount(path = "/settings/bots") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -56,7 +62,9 @@ function mount(path = "/settings/bots") {
 				<Routes>
 					<Route path="/settings/bots" element={<BotsSettings />} />
 					<Route path="/settings/bots/:botId" element={<BotsSettings />} />
+					<Route path="*" element={null} />
 				</Routes>
+				<Where />
 			</MemoryRouter>
 			<ConfirmHost />
 		</QueryClientProvider>,
@@ -82,7 +90,7 @@ describe("设置 → Bots", () => {
 		).toBeInTheDocument();
 	});
 
-	it("新建：名字必填；建好后出现在列表里", async () => {
+	it("新建：名字必填；建好后直接进它的主线（M49），新 Bot 带首轮", async () => {
 		mount();
 		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
 		fireEvent.click(screen.getByRole("button", { name: "新建 Bot" }));
@@ -102,13 +110,15 @@ describe("设置 → Bots", () => {
 			path: "/api/v1/bots",
 			body: { name: "周报员", title: "每周汇总" },
 		});
-		await waitFor(() =>
-			expect(screen.getByTestId("bot-list")).toHaveTextContent("周报员"),
+		const bot = server.bots.activeBots().find((b) => b.name === "周报员");
+		expect(bot?.firstRun).toBe(true);
+		expect(screen.getByTestId("where")).toHaveTextContent(
+			`/assistant/b/${bot?.id}`,
 		);
-		expect(screen.queryByText("Bot 有点多了")).toBeNull();
+		expect(toastsStore.getState().toasts).toEqual([]);
 	});
 
-	it("超过 20 个专职 Bot：照样新建，列表上方显示响应里的提醒", async () => {
+	it("超过 20 个专职 Bot：照样新建，响应里的提醒用轻提示显示", async () => {
 		for (let i = 0; i < 20; i++)
 			await server.handleFetch(
 				new Request("http://x/api/v1/bots", {
@@ -124,10 +134,12 @@ describe("设置 → Bots", () => {
 			target: { value: "第 23 个" },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "新建" }));
-		const warn = await screen.findByRole("status");
-		expect(warn).toHaveTextContent("Bot 有点多了");
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		// mock 里本来有研究员与写手（M46；运维已归档），再加 20 个和这一个
-		expect(warn).toHaveTextContent("已有 23 个专职 Bot");
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+			expect.stringContaining("已有 23 个专职 Bot"),
+		]);
+		expect(screen.getByTestId("where")).toHaveTextContent("/assistant/b/");
 	});
 
 	it("归档先确认并说明后果；取消不发请求，确认后移到「已归档」，展开可取消归档", async () => {

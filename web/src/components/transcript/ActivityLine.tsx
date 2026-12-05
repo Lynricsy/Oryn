@@ -1,6 +1,6 @@
 /**
  * 主线活动行（M48）的摘要：幕后里的结构化事件写成一行话 + chip（派出了 <线程>、<线程> 完成了、就 <动作> 问了你、
- * 你批准了 <动作>、新建了定时 <名字>）。线程 chip 取线程索引里的当前标题与状态（实时），点进该线程；索引里没有时
+ * 你批准了 <动作>、新建了定时 <名字>、你从建议开始了：<标题>、建了事项 <#12>、<#12> 进入等待：…、你改了 <#12>）。线程 chip 取线程索引里的当前标题与状态（实时），点进该线程；索引里没有时
  * 用回报里的标题快照与状态。结果还没到的调用显示占位 chip。展开与原始行的渲染在 `Transcript` 的活动行里。
  */
 import type { ReactNode } from "react";
@@ -12,8 +12,10 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { Icon } from "../ui/icons";
 import { Spinner, ThreadStateIcon } from "../ui/primitives";
+import { WorkItemChip } from "../workitems/WorkItemChip";
 import type {
 	AskAction,
+	ItemChange,
 	MainlineActivity,
 	MainlineEvent,
 	ScheduleChange,
@@ -32,6 +34,8 @@ const KNOWN_STATES: Record<ThreadState, true> = {
 
 const CHIP =
 	"relative z-[1] inline-flex h-6 max-w-[16rem] items-center gap-1.5 rounded-full border px-2 text-xs";
+/** 可点的 chip（线程、事项）。 */
+const LINK_CHIP = `${CHIP} border-border bg-panel/70 pl-1.5 font-medium text-fg transition-colors duration-150 hover:bg-hover`;
 
 /** 线程 chip：状态图标（实时）+ 标题，链到该线程。 */
 export function ThreadChip({
@@ -56,7 +60,7 @@ export function ThreadChip({
 		<Link
 			to={`/t/${threadId}`}
 			data-thread-chip={threadId}
-			className={`${CHIP} border-border bg-panel/70 pl-1.5 font-medium text-fg transition-colors duration-150 hover:bg-hover`}
+			className={LINK_CHIP}
 		>
 			{now && (
 				<ThreadStateIcon
@@ -239,6 +243,96 @@ function ScheduleEvent({ changes }: { changes: ScheduleChange[] }): ReactNode {
 	);
 }
 
+/** 主人从巡视建议开始的一件事（M49）：「你从建议开始了：<标题>」。 */
+function SuggestionEvent({ title }: { title: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<Words>
+			{title
+				? t("proactive.activity.started", { title })
+				: t("proactive.activity.startedUntitled")}
+		</Words>
+	);
+}
+
+/** chip 在文字前面的事项变更（「#12 进入等待：…」），其余在后面（「关闭了 #12」）。 */
+const ITEM_CHIP_FIRST: Partial<Record<ItemChange["op"], true>> = {
+	wait: true,
+	start: true,
+	plan: true,
+};
+
+/**
+ * Bot 建 / 改事项（M49）：每次变更一句话 + 事项 chip；紧接着改的还是同一个事项时不再重复 chip（「建了事项 #21 进入等待：…」）。
+ * 结果未到时是占位 chip。
+ */
+function ItemEvent({ changes }: { changes: ItemChange[] }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
+			{changes.map((c, i) => {
+				if (c.pending || c.number === null)
+					return (
+						<PendingChip
+							// biome-ignore lint/suspicious/noArrayIndexKey: 变更没有稳定 id，按位置区分
+							key={i}
+							label={
+								c.op === "add" || c.number === null
+									? t("workItems.activity.adding")
+									: t("workItems.activity.updating", { number: c.number })
+							}
+						/>
+					);
+				const prev = changes[i - 1];
+				const same =
+					prev !== undefined && !prev.pending && prev.number === c.number;
+				const chip = same ? null : (
+					<WorkItemChip
+						number={c.number}
+						title={c.title}
+						className={LINK_CHIP}
+					/>
+				);
+				const words = (
+					<Words>
+						<span className={c.op === "wait" ? "text-muted" : undefined}>
+							{t(`workItems.activity.${c.op}`, { note: c.note })}
+						</span>
+					</Words>
+				);
+				return (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 同上
+					<span key={i} className="contents">
+						{ITEM_CHIP_FIRST[c.op] ? chip : words}
+						{ITEM_CHIP_FIRST[c.op] ? words : chip}
+					</span>
+				);
+			})}
+		</>
+	);
+}
+
+/** 主人改了（或新建了）事项（M49，`[Oryn item · automatic]`）：「你改了 #12」。 */
+function ItemOwnerEvent({
+	number,
+	created,
+}: {
+	number: number;
+	created: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
+			<Words>
+				{created
+					? t("workItems.activity.ownerCreated")
+					: t("workItems.activity.ownerChanged")}
+			</Words>
+			<WorkItemChip number={number} className={LINK_CHIP} />
+		</>
+	);
+}
+
 function EventView({ event }: { event: MainlineEvent }): ReactNode {
 	switch (event.kind) {
 		case "spawn":
@@ -251,6 +345,12 @@ function EventView({ event }: { event: MainlineEvent }): ReactNode {
 			return <DecisionEvent {...event} />;
 		case "schedule":
 			return <ScheduleEvent changes={event.changes} />;
+		case "suggestion":
+			return <SuggestionEvent title={event.title} />;
+		case "item":
+			return <ItemEvent changes={event.changes} />;
+		case "itemOwner":
+			return <ItemOwnerEvent {...event} />;
 	}
 }
 
@@ -263,7 +363,11 @@ export function ActivitySummary({ row }: { row: MainlineActivity }): ReactNode {
 	const msg = row.source ? parseOrynMessage(row.source) : null;
 	const kind = msg?.header.kind;
 	const source =
-		!msg || kind === "report" || kind === "confirmation"
+		!msg ||
+		kind === "report" ||
+		kind === "confirmation" ||
+		kind === "suggestion" ||
+		kind === "item"
 			? ""
 			: kind === "research"
 				? t("mainline.sourceResearch")

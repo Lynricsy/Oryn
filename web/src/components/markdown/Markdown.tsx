@@ -45,6 +45,7 @@ import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
 import { THEME_EVENT } from "../../state/theme";
 import { CopyButton } from "../ui/CopyButton";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
+import { parseItemHref, WorkItemLink } from "../workitems/item-link";
 import { FrontmatterFields } from "./Frontmatter";
 import { remarkMentions } from "./mentions";
 import { MarkdownSourceContext, MdTable } from "./Table";
@@ -455,6 +456,9 @@ function MdLink({ href, children }: ComponentProps<"a">): ReactNode {
 	const rel = useContext(RelativeUrlContext);
 	const to = rel && href && isRelativeUrl(href) ? rel.link(href) : null;
 	if (to !== null) return <Link to={to}>{children}</Link>;
+	// 事项链接（M49，Bot 写的 `[#12 标题](/items/12)`）站内打开；仓库文档（有 relativeTo）里 `/items/…` 是仓库路径，不算
+	const item = rel ? null : parseItemHref(href);
+	if (item !== null) return <WorkItemLink n={item}>{children}</WorkItemLink>;
 	return (
 		<a href={href} target="_blank" rel="noopener noreferrer">
 			{children}

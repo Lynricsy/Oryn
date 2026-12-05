@@ -5,9 +5,11 @@
  * - 等你的：Bot 卡的紧凑卡（与收件箱同一个 `WaitingList`，不写 Bot 名）；派出的线程不成卡（侧栏有），只给一行数量。
  *   与聊天并排（`column`）时，主线自己挂在输入坞里的卡（确认 / 守门人 / 提问）不在旁边重复成卡，也只给一行数量。
  * - 它的电脑：一行状态（`computerLine`，只读、不唤醒），共享电脑写明「共享」，点开是电脑页。
+ * - 事项（M49）：`WorkItemsSection`（在做的 / 计划的 / 已关闭的，点开事项对话框）。
  * - 接下来：`UpcomingList`（定时 → 在等的事件 → 主 Bot 的跟进，带小标题；主 Bot 的「跟进」组总在，「管理」打开
  *   `FollowUpsDialog`）；标题行「新建提醒」打开主线上的定时对话框；主线上有已暂停的提醒时一行入口打开 `RemindersDialog`。
- * - 备忘：贴底、可折叠（开合记在 localStorage），就地编辑 `main_notes`（上限同服务端；收起时只露前几行）。
+ * - 备忘：贴底、可折叠（开合记在 localStorage），就地编辑 `main_notes`（上限同服务端；收起时只露前几行）；标题行「历史」
+ *   打开 `NotesHistory`（M49：被覆盖前的旧版，可恢复）。
  * `column`：与聊天并排（expanded 右列、双段右段）。顶部一行是摘要 + 右侧自绘窗口按钮（这一列是最右侧表面，聊天纸面
  * `edgeRight={false}` 时不画），下面自己滚动；否则（窄屏「现场」标签）只给内容，滚动由调用方给。
  */
@@ -34,7 +36,9 @@ import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText, Spinner, TextArea } from "../ui/primitives";
+import { WorkItemsSection } from "../workitems/WorkItemsSection";
 import { type ComputerLine, computerLine } from "./computer-line";
+import { NotesHistory } from "./NotesHistory";
 import { RemindersDialog } from "./RemindersDialog";
 
 const NOTES_OPEN_KEY = "oryn.botSide.notesOpen";
@@ -229,6 +233,7 @@ function NotesSection({ botId }: { botId: string }): ReactNode {
 					</span>
 				)}
 				{(notes.isFetching || put.isPending) && <Spinner size={12} />}
+				<NotesHistory botId={botId} onRestored={() => setDraft(null)} />
 			</h3>
 			{!open ? (
 				notes.isPending ? null : text.trim() ? (
@@ -404,6 +409,7 @@ export function BotSide({
 				)}
 			</section>
 			<ComputerRow botId={botId} />
+			<WorkItemsSection botId={botId} now={now} waiting={waiting ?? []} />
 			<section data-testid="bot-side-upcoming" className="flex flex-col gap-1">
 				<SectionTitle
 					action={

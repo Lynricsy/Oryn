@@ -8,6 +8,7 @@
  *   收件箱用自己的分节标题，把定时与话题、触发分到两节，各传一份 `items`）；`topics` 让「跟进」组总在（主 Bot 的右栏：
  *   没有话题时组里一行「还没有跟进」，标题的「管理」照常，跟进只有这一个入口）。
  * - 列表本身不带外框：收件箱传面板样式（`className`），右栏直接铺在纸面上（行是纸面上的圆角行）。
+ * - 末尾是「建议」组（M49 巡视，`kind: suggestion`，见 `SuggestionList.tsx`）：带小标题时自成一组，收件箱里接在同一个列表末尾。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +27,7 @@ import { FollowUpsDialog } from "../assistant/FollowUpsDialog";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
+import { SuggestionGroup } from "./SuggestionList";
 
 export interface UpcomingListProps {
 	items: readonly AttentionUpcoming[];
@@ -47,12 +49,14 @@ const KIND_ICON: Record<AttentionUpcoming["kind"], IconName> = {
 	schedule: "clock",
 	trigger: "github",
 	topic: "search",
+	suggestion: "lightbulb",
 };
 
 const SUBHEAD = {
 	schedule: "attention.schedules",
 	trigger: "attention.events",
 	topic: "attention.followUps",
+	suggestion: "proactive.suggestion.group",
 } as const;
 
 /** 行的样式：图标列 + 两行文字 + 行尾时间；焦点环向内画。 */
@@ -72,16 +76,22 @@ export function UpcomingList({
 	const [dialog, setDialog] = useState<
 		{ kind: "schedule"; item: AttentionUpcoming } | { kind: "topics" } | null
 	>(null);
-	const groups = useMemo(() => {
+	const { groups, suggestions } = useMemo(() => {
 		const mine = botId ? items.filter((u) => u.botId === botId) : items;
-		return UPCOMING_ORDER.map((kind) => ({
-			kind,
-			items: mine.filter((u) => u.kind === kind),
-		})).filter(
-			(g) => g.items.length > 0 || (subheads && topics && g.kind === "topic"),
-		);
+		return {
+			groups: UPCOMING_ORDER.map((kind) => ({
+				kind,
+				items: mine.filter((u) => u.kind === kind),
+			})).filter(
+				(g) => g.items.length > 0 || (subheads && topics && g.kind === "topic"),
+			),
+			suggestions: mine.filter((u) => u.kind === "suggestion"),
+		};
 	}, [items, botId, subheads, topics]);
-	if (groups.length === 0 && !dialog) return null;
+	if (groups.length === 0 && suggestions.length === 0 && !dialog) return null;
+	const suggestionRows = suggestions.length > 0 && (
+		<SuggestionGroup items={suggestions} now={now} showBot={showBot} />
+	);
 	const rowClass = subheads ? `${ROW} rounded-md` : ROW;
 	const row = (u: AttentionUpcoming) => (
 		<li key={`${u.kind}:${u.id}`}>
@@ -145,10 +155,23 @@ export function UpcomingList({
 							)}
 						</section>
 					))}
+					{suggestionRows && (
+						<section data-upcoming-group="suggestion">
+							<h4 className="m-0 flex h-6 items-center gap-2 px-3 font-medium text-2xs text-faint">
+								<span className="min-w-0 flex-1 truncate">
+									{t(SUBHEAD.suggestion)}
+								</span>
+							</h4>
+							<ul className="m-0 flex list-none flex-col p-0">
+								{suggestionRows}
+							</ul>
+						</section>
+					)}
 				</div>
 			) : (
 				<ul data-upcoming-list="" className={`m-0 list-none p-0 ${className}`}>
 					{groups.flatMap((g) => g.items.map(row))}
+					{suggestionRows}
 				</ul>
 			)}
 			{dialog?.kind === "schedule" && (

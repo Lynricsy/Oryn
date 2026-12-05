@@ -1,15 +1,17 @@
 /**
- * Bot 导入的纯逻辑（M47）：本地检查、默认选择与 `selection`、导出文件名。
+ * Bot 导入的纯逻辑（M47）：本地检查、默认选择与 `selection`、导出文件名；M49 模板库的分组、搜索与上手说明。
  */
 import { describe, expect, it } from "vitest";
-import type { BotImportPreview } from "../api/bot-import-queries";
+import type { BotImportPreview, BotTemplate } from "../api/bot-import-queries";
 import {
 	buildSelection,
 	exportFileName,
+	groupTemplates,
 	initialChoices,
 	MAX_PACKAGE_BYTES,
 	memoryImportable,
 	parsePackageText,
+	templateOnboarding,
 	willImport,
 } from "./bot-import";
 import { PRIMARY_BOT_ID } from "./bots";
@@ -147,5 +149,75 @@ describe("exportFileName", () => {
 		expect(exportFileName("研究员")).toBe("研究员.oryn-bot.json");
 		expect(exportFileName('a/b:c*"d')).toBe("a-b-c-d.oryn-bot.json");
 		expect(exportFileName(" .. ")).toBe("bot.oryn-bot.json");
+	});
+});
+
+describe("模板库（M49）", () => {
+	const tpl = (
+		id: string,
+		category: BotTemplate["category"],
+		over: { summary?: string; skills?: string[]; firstChat?: string } = {},
+	): BotTemplate => ({
+		id,
+		category,
+		name: id,
+		summary: over.summary ?? "",
+		package: {
+			schema: "oryn.bot",
+			version: 1,
+			bots: [
+				{
+					name: id,
+					skills: (over.skills ?? []).map((name) => ({
+						name,
+						description: "",
+						content: "",
+					})),
+					...(over.firstChat
+						? { onboarding: { firstChat: over.firstChat } }
+						: {}),
+				},
+			],
+		},
+	});
+	const labels: Record<string, string> = { coding: "写代码", release: "发布" };
+	const label = (c: string) => labels[c] ?? c;
+	const all = [
+		tpl("writer", "general"),
+		tpl("notes", "release", { summary: "整理发布说明" }),
+		tpl("pr", "coding", { skills: ["pr-review-checklist"] }),
+		tpl("dep", "coding"),
+	];
+
+	it("按固定的分类顺序分组，组内保持原顺序，空分组不出", () => {
+		expect(
+			groupTemplates(all, "", label).map((g) => [
+				g.category,
+				g.templates.map((x) => x.id),
+			]),
+		).toEqual([
+			["coding", ["pr", "dep"]],
+			["release", ["notes"]],
+			["general", ["writer"]],
+		]);
+	});
+
+	it("搜索名字、介绍、技能名与分类显示名；多个词都要命中，不分大小写", () => {
+		const ids = (q: string) =>
+			groupTemplates(all, q, label).flatMap((g) =>
+				g.templates.map((x) => x.id),
+			);
+		expect(ids("WRITER")).toEqual(["writer"]);
+		expect(ids("发布")).toEqual(["notes"]);
+		expect(ids("checklist")).toEqual(["pr"]);
+		expect(ids("写代码")).toEqual(["pr", "dep"]);
+		expect(ids("写代码 checklist")).toEqual(["pr"]);
+		expect(ids("没有")).toEqual([]);
+	});
+
+	it("上手说明取包里第一个带上手说明的 Bot 的那份", () => {
+		const t = tpl("x", "triage", { firstChat: "告诉我要看哪个仓库。" });
+		expect(templateOnboarding(t)?.firstChat).toBe("告诉我要看哪个仓库。");
+		expect(templateOnboarding(tpl("y", "triage"))).toBeUndefined();
 	});
 });

@@ -43,6 +43,7 @@ import { MOCK_MCP_SERVERS, MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAttention } from "./attention";
 import { MockAutomation } from "./automation";
 import { MockBotImport } from "./bot-import";
+import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockComposer } from "./composer";
@@ -98,6 +99,7 @@ import { handleNotifyFetch, openInputNote } from "./notify";
 import { handleOrbFetch } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
+import { MockPatrol } from "./patrol";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
@@ -107,6 +109,7 @@ import { handleSearchFetch } from "./search";
 import { redact, SHARE_RULES } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
+import { MockWorkItems } from "./workitems";
 
 type Json = Record<string, unknown>;
 
@@ -834,7 +837,8 @@ export class MockServer {
 	readonly botImport = new MockBotImport({
 		activeBots: () => this.bots.activeBots(),
 		bot: (id) => this.bots.find(id),
-		createBot: (identity, notes) => this.bots.importCreate(identity, notes),
+		createBot: (identity, notes, onboarding) =>
+			this.bots.importCreate(identity, notes, onboarding),
 		writeSkill: (botId, name, description, content) =>
 			this.bots.importSkill(botId, name, description, content),
 		exportData: (id) => this.bots.exportData(id),
@@ -906,6 +910,25 @@ export class MockServer {
 		},
 		botState: (id) => this.bots.state(id),
 	});
+	/** 巡视与建议（M49）：建议并进 attention 的「接下来」，开始时往该 Bot 主线追加自动消息。 */
+	readonly patrol = new MockPatrol({
+		threads: this.threads,
+		botState: (id) => this.bots.state(id),
+		schedules: () => this.automation.schedules,
+		appendAuto: (threadId, text) =>
+			this.appendEntry(threadId, {
+				role: "user",
+				content: text,
+				timestamp: Date.now(),
+			}),
+		broadcast: (msg) => this.broadcast(msg),
+	});
+	/** 备忘旧版与私有工作日志（M49）。 */
+	readonly botMemory = new MockBotMemory({
+		botState: (id) => this.bots.state(id),
+		notes: (id) => this.bots.notesOf(id),
+		setNotes: (id, text) => this.bots.setNotes(id, text),
+	});
 	/** 跨 Bot「等你的」与「接下来」（M48）：广播经 `observe` 节流重算，变了推 `attention.changed`。 */
 	readonly attention = new MockAttention({
 		threads: this.threads,
@@ -917,6 +940,15 @@ export class MockServer {
 		topics: () => this.assistant.topics,
 		broadcast: (msg) => this.broadcast(msg),
 		inputNote: openInputNote,
+		suggestions: () => this.patrol.upcoming(),
+	});
+	/** 事项（M49）：写入后推 `work_items.changed`。 */
+	readonly workItems = new MockWorkItems({
+		threads: this.threads,
+		pendingUi: this.pendingUi,
+		schedules: () => this.automation.schedules,
+		botState: (id) => this.bots.state(id),
+		changed: (botId) => this.broadcast({ type: "work_items.changed", botId }),
 	});
 	/** 内置 Hindsight 记忆（M16）。 */
 	readonly memory = new MockMemory({
@@ -1885,8 +1917,14 @@ export class MockServer {
 		if (searchRes) return searchRes;
 		const attnRes = await this.attention.handle(req, p, m);
 		if (attnRes) return attnRes;
+		const itemsRes = await this.workItems.handle(req, p, m, url);
+		if (itemsRes) return itemsRes;
 		const asstRes = await this.assistant.handle(req, p, m);
 		if (asstRes) return asstRes;
+		const patrolRes = await this.patrol.handle(req, p, m);
+		if (patrolRes) return patrolRes;
+		const botMemoryRes = await this.botMemory.handle(req, p, m);
+		if (botMemoryRes) return botMemoryRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
 		const composerRes = await this.composer.handle(req, p, m);
@@ -5407,6 +5445,8 @@ export class MockServer {
 					);
 				this.respond(socket, threadId, id, type, { agentInvoked: true });
 				this.composer.learn(threadId, String(frame.message ?? ""));
+				// 主人在 Bot 主线上发出消息：结束它的首轮（M49）
+				this.bots.endFirstRun(threadId);
 				await this.runPrompt(threadId, message);
 				return;
 			}

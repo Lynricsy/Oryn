@@ -20,6 +20,10 @@
  *   不带 thread 属性的包裹，里面是 `{"findings":[{runId,pipeline,topicId,kind,title,question,baseline,summary,sources,threadId,threads}]}`
  *   [Oryn auto-resume · automatic] The agent process crashed (exit code <n>) and was restarted; resuming the interrupted turn.
  *   agent 回合中途崩溃、重启后 Core 自动续跑（issue #9，`internal/threads`）；退出码可能为负（-1 = 未知），正文是给模型的指示
+ *   [Oryn suggestion · started by owner] <title>   主人在巡视建议卡上点了「开始」（M49，`internal/coord/suggestion.go`）；
+ *   标题只由代码模板拼出，正文是建议的 ask 全文（模板拼出，不算主人原话）
+ *   [Oryn item · automatic] The owner changed item #<n> (itm_<action>).   主人改了事项（M49，`internal/coord/item_mail.go`；
+ *   新建时为 `created`），正文是改动的 JSON 代码块
  *   <untrusted-thread-content thread="<threadId>">
  *   {"title":"…","outcome":"completed|aborted|error|unknown|needs_input","reply":"…","error":"…","question":"…"}
  *   </untrusted-thread-content>
@@ -75,6 +79,10 @@ export type OrynHeader =
 	| { kind: "research"; count: number }
 	/** agent 崩溃重启后系统自动续跑被中断的一轮（issue #9）：`exitCode` 为 agent 进程的退出码（-1 = 未知） */
 	| { kind: "resume"; exitCode: number }
+	/** 主人从巡视建议开始的一件事（M49）：`title` 是建议标题 */
+	| { kind: "suggestion"; title: string }
+	/** 主人改了（或新建了）事项（M49）：`number` 是事项编号 */
+	| { kind: "item"; number: number; created: boolean }
 	| { kind: "unknown" };
 
 /** 确认卡的结局。 */
@@ -161,6 +169,9 @@ const RESEARCH_RE =
 	/^\[Oryn research findings · automatic\] (\d+) finding\(s\)\.$/;
 const RESUME_RE =
 	/^\[Oryn auto-resume · automatic\] The agent process crashed \(exit code (-?\d+)\) and was restarted; resuming the interrupted turn\.$/;
+const SUGGESTION_RE = /^\[Oryn suggestion · started by owner\](?: (.*))?$/;
+const ITEM_RE =
+	/^\[Oryn item · automatic\] The owner (changed|created) item #(\d+)(?: \(itm_\d+\))?\.$/;
 
 /** 确认卡结果首行的结局段 → 结局。 */
 function confirmationOutcome(text: string): ConfirmationOutcome {
@@ -254,6 +265,15 @@ export function parseOrynHeader(line: string): OrynHeader {
 	if (rs) return { kind: "research", count: Number(rs[1]) };
 	const re = RESUME_RE.exec(line);
 	if (re) return { kind: "resume", exitCode: Number(re[1]) };
+	const sg = SUGGESTION_RE.exec(line);
+	if (sg) return { kind: "suggestion", title: (sg[1] ?? "").trim() };
+	const it = ITEM_RE.exec(line);
+	if (it)
+		return {
+			kind: "item",
+			number: Number(it[2]),
+			created: it[1] === "created",
+		};
 	return { kind: "unknown" };
 }
 
@@ -515,6 +535,15 @@ export function describeOrynHeader(
 			return h.exitCode < 0
 				? t("oryn.resumeUnknown")
 				: t("oryn.resume", { code: h.exitCode });
+		case "suggestion":
+			return h.title
+				? t("oryn.suggestion", { title: h.title })
+				: t("oryn.suggestionUntitled");
+		case "item":
+			return t(
+				h.created ? "workItems.header.created" : "workItems.header.changed",
+				{ number: h.number },
+			);
 		default:
 			return msg.line;
 	}

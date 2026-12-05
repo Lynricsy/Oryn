@@ -11,6 +11,8 @@
  * 页头不再有这三个按钮：expanded 是右侧 320px 纸面（聊天纸面 `edgeRight={false}`，右侧自绘窗口按钮归这一列），
  * medium / compact 是页头下一行「聊天 | 现场」标签（聊天切走时透明 + `inert` 保活，换 Bot 回到聊天，「现场」有等你的事时带点），
  * 双段视口右段常驻现场。普通助手对话与落地页不挂。
+ * M49：Bot 首轮未结束（`firstRun`）且主线对话为空时，聊天区中间叠一层第一次对话的空状态（`FirstRunEmpty`）。
+ * M49 事项：主线页（含窄屏「现场」标签）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
 import {
 	type ReactNode,
@@ -22,7 +24,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAttention } from "../api/attention-queries";
-import { ensureBotMain } from "../api/bot-queries";
+import { ensureBotMain, useBots } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
 import {
 	useDeleteOwnerMemoryExclusion,
@@ -37,6 +39,7 @@ import { useBotName } from "../components/assistant/bot-name";
 import { LibraryPanel } from "../components/assistant/LibraryPanel";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
+import { usePendingPrompts } from "../components/transcript/pending-prompt";
 import { Badge, Callout, Sheet, TitleGlyph } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import {
@@ -48,6 +51,8 @@ import {
 	Spinner,
 	tabClass,
 } from "../components/ui/primitives";
+import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
+import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import {
 	useArchiveAssistantConversation,
 	useAssistantMain,
@@ -55,7 +60,8 @@ import {
 import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
-import { TAIL_ENTRIES, useIndex } from "../state/stores";
+import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
+import { TAIL_ENTRIES, useIndex, useThread } from "../state/stores";
 import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
@@ -340,6 +346,91 @@ function AssistantHeader({
 	);
 }
 
+/**
+ * 第一次对话的空状态（M49）：Bot 首轮未结束（`firstRun`）且主线对话为空时叠在聊天区中间：模板的 `firstChat`
+ * （手写的 Bot 用通用文案）与 2–3 个起手句。起手句点了只填进输入框（经草稿的 `insert`：先清空草稿，输入区挂着时
+ * 填入并聚焦），不发送。主人发出第一句（在途、发送中气泡或已有条目）就收起；首轮结束后服务端广播 `bots.changed`，
+ * 列表里不再有 `firstRun`，不再出现。叠层上下让出页头（窄屏含标签行）与输入坞，只有内容本身接收指针。
+ */
+function FirstRunEmpty({
+	botId,
+	threadId,
+	top,
+}: {
+	botId: string;
+	threadId: string;
+	/** 让出页头的 Tailwind `top-*` 类 */
+	top: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const bot = useBots().data?.bots.find((b) => b.id === botId);
+	const name = useBotName(botId);
+	const empty = useThread(
+		threadId,
+		(s) =>
+			s.snapshotReceived &&
+			!s.awaitingReplay &&
+			s.entries.length === 0 &&
+			!s.liveMessage,
+	);
+	const pending = usePendingPrompts(threadId).length > 0;
+	const sending = useComposerDraft(threadId, (d) => d.inFlight !== null);
+	if (!bot?.firstRun || !empty || pending || sending) return null;
+	const ob = bot.onboarding;
+	const trigger = ob?.triggers?.[0];
+	// 模板 Bot：开个头、接建议的第一个触发、定汇报；手写的 Bot：先说用途、开个头、定汇报
+	const starters = ob
+		? [
+				t("botFirstRun.starterStart"),
+				...(trigger
+					? [t("botFirstRun.starterTrigger", { name: trigger.name })]
+					: []),
+				t("botFirstRun.starterReports"),
+			]
+		: [
+				t("botFirstRun.starterRole"),
+				t("botFirstRun.starterStart"),
+				t("botFirstRun.starterReports"),
+			];
+	return (
+		<div
+			className={`pointer-events-none absolute inset-x-0 ${top} bottom-36 z-10 flex items-center justify-center px-4`}
+		>
+			<section
+				data-testid="first-run"
+				aria-label={t("botFirstRun.label")}
+				className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-3 text-center"
+			>
+				<AssistantMark size={40} botId={botId} />
+				<h2 className="font-semibold text-base text-fg">{name}</h2>
+				<p className="text-[14px] text-muted leading-relaxed">
+					{ob?.firstChat || t("botFirstRun.generic")}
+				</p>
+				<div className="mt-2 flex w-full flex-col gap-1.5 text-left">
+					<span className="px-1 text-faint text-xs">
+						{t("botFirstRun.startersLabel")}
+					</span>
+					{starters.map((s) => (
+						<button
+							key={s}
+							type="button"
+							className="rounded-md bg-inset px-3 py-2 text-left text-[13px] text-fg transition-colors duration-150 hover:bg-hover"
+							onClick={() =>
+								patchComposerDraft(threadId, { text: "", insert: { text: s } })
+							}
+						>
+							{s}
+						</button>
+					))}
+					<span className="px-1 text-faint text-xs">
+						{t("botFirstRun.startersHint")}
+					</span>
+				</div>
+			</section>
+		</div>
+	);
+}
+
 /** 主线的布局：聊天 + 现场（见文件头）。`screen` 按给的参数渲染聊天的 `ThreadScreen`。 */
 function MainlineLayout({
 	threadId,
@@ -364,15 +455,20 @@ function MainlineLayout({
 	const side = (column: boolean) => (
 		<BotSide key={botId} botId={botId} threadId={threadId} column={column} />
 	);
+	// 第一次对话的空状态叠在聊天区上，让出页头（窄屏另有标签行）
+	const firstRun = (top: string) => (
+		<FirstRunEmpty botId={botId} threadId={threadId} top={top} />
+	);
 	if (segments)
 		// 双段视口：左段聊天，右段隔着铰链常驻现场
 		return (
 			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
 				<div
-					className="flex h-full min-w-0"
+					className="relative flex h-full min-w-0"
 					style={{ width: segments.left, flex: "none" }}
 				>
 					{screen({ edgeRight: false })}
+					{firstRun("top-14")}
 				</div>
 				<aside
 					data-testid="bot-side"
@@ -389,7 +485,10 @@ function MainlineLayout({
 	if (bp === "expanded")
 		return (
 			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
-				{screen({ edgeRight: false })}
+				<div className="relative flex h-full min-w-0 flex-1">
+					{screen({ edgeRight: false })}
+					{firstRun("top-14")}
+				</div>
 				<aside
 					data-testid="bot-side"
 					aria-label={t("botSide.label")}
@@ -415,6 +514,7 @@ function MainlineLayout({
 				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 			>
 				{screen({ subheader: tabs })}
+				{firstRun("top-24")}
 			</div>
 			{away && (
 				<Sheet inset={false} className="flex h-full min-w-0 flex-1 flex-col">
@@ -440,6 +540,20 @@ function MainlineLayout({
 				</Sheet>
 			)}
 		</div>
+	);
+}
+
+/**
+ * 主线页的事项（M49）：范围内的事项链接（右栏、活动行 chip、转录里的 `/items/N`）只改 `?item=N`，有这个参数时打开
+ * 事项对话框；窄屏「现场」标签里同样可用。
+ */
+function MainlineItems({ children }: { children: ReactNode }): ReactNode {
+	const { item, close } = useItemParam();
+	return (
+		<WorkItemHost>
+			{children}
+			{item && <WorkItemDialog key={item} itemRef={item} onClose={close} />}
+		</WorkItemHost>
 	);
 }
 
@@ -486,12 +600,14 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 	);
 	if (main)
 		return (
-			<MainlineLayout
-				threadId={threadId}
-				botId={botId}
-				header={header}
-				screen={screen}
-			/>
+			<MainlineItems>
+				<MainlineLayout
+					threadId={threadId}
+					botId={botId}
+					header={header}
+					screen={screen}
+				/>
+			</MainlineItems>
 		);
 	return (
 		<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">

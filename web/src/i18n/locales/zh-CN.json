@@ -331,6 +331,172 @@
 		"notesEmpty": "还没有备忘",
 		"notesUnsaved": "未保存"
 	},
+	"workItems": {
+		"title": "事项",
+		"new": "新建",
+		"newLong": "新建事项",
+		"empty": "还没有事项。Bot 接下要交付的事会记成事项，你也可以自己建。",
+		"group": {
+			"active": "在做的",
+			"planned": "计划的",
+			"closed": "已关闭的"
+		},
+		"showMore_one": "再显示 {{count}} 个",
+		"showMore_other": "再显示 {{count}} 个",
+		"status": {
+			"planned": "计划中",
+			"working": "在做",
+			"waiting": "等待中",
+			"done": "已完成",
+			"canceled": "已取消"
+		},
+		"waitingFor": "在等：{{note}}",
+		"doneMeansLine": "完成标准：{{text}}",
+		"stale_one": "{{count}} 天没动静",
+		"stale_other": "{{count}} 天没动静",
+		"needsYou": "在等你",
+		"summary": {
+			"running_one": "{{count}} 个线程在跑",
+			"running_other": "{{count}} 个线程在跑",
+			"failed_one": "{{count}} 个线程出错",
+			"failed_other": "{{count}} 个线程出错",
+			"pr": {
+				"ciFailed": "{{pr}} CI 失败",
+				"ciRunning": "{{pr}} CI 在跑",
+				"ciPassed": "{{pr}} CI 通过",
+				"open": "{{pr}} 待合并",
+				"draft": "{{pr}} 草稿",
+				"merged": "{{pr}} 已合并",
+				"closed": "{{pr}} 已关闭",
+				"unread": "{{pr}} 未读取"
+			}
+		},
+		"header": {
+			"changed": "你改了事项 #{{number}}",
+			"created": "你建了事项 #{{number}}"
+		},
+		"activity": {
+			"add": "建了事项",
+			"wait": "进入等待：{{note}}",
+			"close": "关闭了",
+			"cancel": "取消了",
+			"start": "开始做了",
+			"plan": "放回计划",
+			"comment": "评论了",
+			"edit": "改了",
+			"adding": "正在建事项…",
+			"updating": "正在更新 #{{number}}…",
+			"ownerChanged": "你改了",
+			"ownerCreated": "你建了"
+		},
+		"create": {
+			"title": "新建事项",
+			"submit": "新建",
+			"titlePlaceholder": "要交付的一件事，如「发布 v2.3」",
+			"doneMeansHint": "Bot 关闭前会对照它检查"
+		},
+		"field": {
+			"title": "标题",
+			"doneMeans": "怎样算完成",
+			"description": "说明",
+			"status": "状态"
+		},
+		"dialogTitle": "事项",
+		"byOwner": "你建的",
+		"byBot": "{{bot}} 建的",
+		"lastActivity": "最近活动 {{when}}",
+		"closeNote": "关闭说明：{{note}}",
+		"changedTitle": "事项刚被改过",
+		"changedBody": "可能是 Bot 刚改了它。刷新看最新的内容再改，没提交的改动会丢掉。",
+		"refresh": "刷新",
+		"noDoneMeans": "还没写怎样算完成",
+		"changeStatus": "改状态",
+		"move": {
+			"start": "开始做",
+			"resume": "继续做",
+			"reopen": "重新打开",
+			"wait": "等待…",
+			"rewait": "改等待说明…",
+			"done": "完成",
+			"cancel": "取消事项…",
+			"plan": "放回计划"
+		},
+		"blockedTitle": "还有没做完的工作，暂时关不了",
+		"openWork": {
+			"pr": "PR",
+			"thread": "线程",
+			"schedule": "定时"
+		},
+		"linkState": {
+			"working": "在跑",
+			"needs_you": "在等你",
+			"failed": "出错了",
+			"completed": "做完了",
+			"delivered": "已交付",
+			"stopped": "已归档",
+			"missing": "已不在",
+			"open": "开着",
+			"draft": "草稿",
+			"merged": "已合并",
+			"closed": "已关闭",
+			"unread": "未读取（Oryn 没读到它的状态，可能仍开着）",
+			"pending": "等你确认",
+			"approved": "已批准",
+			"rejected": "已拒绝",
+			"expired": "已过期",
+			"enabled": "启用中",
+			"paused": "已暂停"
+		},
+		"prState": {
+			"ciFailed": "开着 · CI 失败",
+			"ciRunning": "开着 · CI 在跑",
+			"ciPassed": "开着 · CI 通过",
+			"open": "开着",
+			"draft": "草稿",
+			"merged": "已合并",
+			"closed": "已关闭",
+			"unread": "未读取：Oryn 没读到这个 PR，状态不明"
+		},
+		"checkedAt": "{{when}}读取",
+		"via": "经",
+		"forceClose": "仍要关闭（写理由）",
+		"waitNoteLabel": "在等什么（一行）",
+		"waitNotePlaceholder": "如「等 #128 的 CI 重跑」",
+		"cancelReasonLabel": "为什么取消",
+		"forceReasonLabel": "为什么不等它们做完就关闭",
+		"forceSubmit": "仍要关闭",
+		"links": "链接",
+		"noLinks": "还没有链接",
+		"history": "动态",
+		"actor": {
+			"owner": "你"
+		},
+		"event": {
+			"made": "建了这个事项",
+			"edited": "改了{{fields}}",
+			"fieldSep": "、",
+			"status": "把状态改成了{{to}}",
+			"forced": "（强制关闭）",
+			"commented": "评论",
+			"linked": "关联了",
+			"unlinked": "取消关联"
+		},
+		"linkKind": {
+			"thread": "线程",
+			"pr": "PR",
+			"url": "链接",
+			"file": "文件",
+			"todo": "待办",
+			"schedule": "定时",
+			"card": "一张确认卡"
+		},
+		"commentLabel": "评论",
+		"commentPlaceholder": "写给 Bot 的话，它会在事项上回复",
+		"commentHint": "Ctrl/⌘ + Enter 发出",
+		"comment": "评论",
+		"notFound": "找不到事项 #{{number}}",
+		"backHome": "回首页"
+	},
 	"newThread": {
 		"heading": "{{greeting}}，要做点什么？",
 		"headingIn": "{{greeting}}，在 {{project}} 里要做点什么？",
@@ -2389,7 +2555,11 @@
 			"ownerCreateExplicit": "新建明确记忆",
 			"ownerUpdateExplicit": "保存明确记忆",
 			"ownerDeleteExplicit": "删除明确记忆",
-			"ownerApproveExplicit": "批准明确记忆"
+			"ownerApproveExplicit": "批准明确记忆",
+			"ownerLoadChanges": "读取整理记录",
+			"ownerUndoChange": "撤销改动",
+			"ownerLoadVersions": "读取主题版本",
+			"ownerPinVersion": "固定主题版本"
 		},
 		"errors": {
 			"insecure_url": {
@@ -2431,6 +2601,22 @@
 			"not_pending": {
 				"why": "这条记忆已经生效，不需要再批准。",
 				"next": "刷新页面查看最新状态。"
+			},
+			"not_undoable": {
+				"why": "这条改动不能撤销：删掉的原文回不来，保留与刷新没有可撤的内容。",
+				"next": "刷新整理记录查看最新状态。"
+			},
+			"already_undone": {
+				"why": "这条改动已经撤销过了。",
+				"next": "刷新整理记录查看最新状态。"
+			},
+			"topic_limit": {
+				"why": "活跃主题已有 12 个，恢复不了更多。",
+				"next": "先在主题里归档一个不再需要的，再撤销。"
+			},
+			"version_purged": {
+				"why": "这一版的正文在遗忘后已清除，不能再固定。",
+				"next": "等主题刷新后固定新的版本。"
 			},
 			"not_implemented": {
 				"why": "当前的 orynd 还不支持这项记忆操作。",
@@ -2803,12 +2989,70 @@
 				"scope": "范围：{{scope}}",
 				"showContent": "查看内容",
 				"hideContent": "收起内容",
+				"pinned": "已固定旧版",
+				"newerThanPin": "有新版",
+				"versions": "历史版本",
+				"versionsCount_one": "历史版本 · {{count}}",
+				"versionsCount_other": "历史版本 · {{count}}",
 				"lastCuration": "最近一次整理：{{when}}",
 				"curation": {
 					"created": "新建：{{names}}",
 					"kept": "保留：{{names}}",
 					"archived": "归档：{{names}}"
 				}
+			},
+			"changes": {
+				"title": "整理记录",
+				"empty": "还没有整理记录。",
+				"more": "加载更早的",
+				"count_one": "{{count}} 项改动",
+				"count_other": "{{count}} 项改动",
+				"hint": "每日整理、事实失效与遗忘都记在这里，保留 90 天。新建、归档与恢复主题、事实失效与恢复可以撤销；按来源遗忘和排除删掉的原文回不来，只记录、不能撤。",
+				"by": {
+					"daily": "每日整理",
+					"owner": "你",
+					"bot": "Bot",
+					"undo": "撤销"
+				},
+				"kind": {
+					"topic_created": "新建主题「{{subject}}」",
+					"topic_archived": "归档主题「{{subject}}」",
+					"topic_restored": "恢复主题「{{subject}}」",
+					"topic_kept": "保留主题「{{subject}}」",
+					"topic_refreshed": "刷新主题「{{subject}}」",
+					"fact_invalidated": "让一条事实失效",
+					"fact_restored": "恢复一条事实",
+					"source_forgotten_one": "遗忘来源「{{subject}}」（删除 {{count}} 段）",
+					"source_forgotten_other": "遗忘来源「{{subject}}」（删除 {{count}} 段）"
+				},
+				"unnamed": "（未命名）",
+				"undo": "撤销",
+				"undone": "已撤销 · {{when}}",
+				"undoConfirm": "撤销「{{what}}」？",
+				"undoConfirmBody": "主题或事实回到改动前的状态（新建的归档、归档的恢复、失效的恢复）。撤销本身也记一条，那条不能再撤。",
+				"why": {
+					"undo": "这是一次撤销，不能再撤",
+					"forgotten": "删掉的原文回不来",
+					"exclusion": "排除时删掉的原文回不来",
+					"refreshed": "刷新不回滚",
+					"kept": "保留没有可撤的",
+					"other": "不能撤销"
+				},
+				"pinBefore": "固定刷新前的版本"
+			},
+			"versions": {
+				"title": "「{{name}}」的历史版本",
+				"hint": "刷新前、以及读到新内容时，各在本地存一版（每个主题留 8 版、60 天）。固定一版后，注入「关于主人」用的就是这一版，Hindsight 里的主题照常刷新。任何遗忘或失效之后，全部版本的正文都会清除，固定随之取消。",
+				"newer": "固定之后这个主题又有了新版；注入仍用你固定的那版。想用新内容就取消固定。",
+				"empty": "还没有存下的版本：主题刷新时会存一版。",
+				"source": {
+					"pre_refresh": "刷新前",
+					"observed": "读到的新内容"
+				},
+				"pinned": "注入中",
+				"pin": "固定为注入内容",
+				"unpin": "取消固定",
+				"purged": "遗忘后已清除"
 			},
 			"facts": {
 				"title": "事实",
@@ -6682,6 +6926,8 @@
 			"api_call": "接口操作",
 			"follow_topic": "登记跟进话题",
 			"add_todo": "添加项目待办",
+			"add_item": "建事项",
+			"update_item": "改事项",
 			"update_profile": "修改自己的身份",
 			"set_effort": "调整自己的思考强度",
 			"write_skill": "修改自己的技能",
@@ -6962,6 +7208,8 @@
 		"research_other": "后台研究 · {{count}} 条发现",
 		"resume": "系统自动续跑 · agent 崩溃（退出码 {{code}}）后重启，继续被中断的一轮",
 		"resumeUnknown": "系统自动续跑 · agent 崩溃后重启，继续被中断的一轮",
+		"suggestion": "从建议开始 · {{title}}",
+		"suggestionUntitled": "从建议开始",
 		"researchSources": "来源",
 		"researchThread": "打开相关对话",
 		"pipeline": {
@@ -7482,7 +7730,6 @@
 		"optional": "可选",
 		"personaPlaceholder": "它负责什么、怎么做事，例如：每天整理 GitHub 通知并标出要我处理的。",
 		"listTitle": "Bot",
-		"manyTitle": "Bot 有点多了",
 		"hint": "主 Bot 就是全局助手，不能归档。专职 Bot 各有一条主线，在助手分区顶部的选择条里切换。",
 		"archivedTitle": "已归档（{{n}}）",
 		"showArchived": "展开",
@@ -7514,13 +7761,41 @@
 			"assistant": "从别的助手"
 		},
 		"templates": {
-			"hint": "模板只含 persona、技能与例程。选一个先预览，确认后才会建 Bot。",
+			"hint": "模板含 persona、技能、例程和上手说明。选一个先预览，确认后才会建 Bot。",
 			"skills_one": "{{count}} 个技能",
 			"skills_other": "{{count}} 个技能",
 			"routines_one": "{{count}} 个例程",
 			"routines_other": "{{count}} 个例程",
 			"use": "预览",
-			"useNamed": "预览模板「{{name}}」"
+			"useNamed": "预览模板「{{name}}」",
+			"search": "搜索模板（名字、用途、技能、分类）",
+			"noMatch": "没有和「{{query}}」匹配的模板。",
+			"category": {
+				"coding": "写代码与评审",
+				"triage": "分诊与排查",
+				"release": "发布",
+				"reports": "简报与汇报",
+				"general": "研究与写作"
+			},
+			"reports": "什么时候汇报",
+			"triggers": "建议接的触发",
+			"reportFirst": "先报告再动手",
+			"reportFirstHint": "它先把发现报告给你，你说了才动手"
+		},
+		"onboarding": {
+			"title": "上手说明",
+			"firstChat": "第一次对话",
+			"reports": "什么时候汇报",
+			"triggers": "建议接的触发",
+			"triggersHint": "只是建议，不会自动建：第一次对话里它会问你，你同意了它才建。",
+			"event": {
+				"issue_opened": "新 issue 打开时",
+				"issue_reopened": "issue 重新打开时",
+				"issue_labeled": "issue 打上标签时",
+				"issue_labeledWith": "issue 打上「{{label}}」时",
+				"mention": "有人 @ Agent 账号时",
+				"pull_request_opened": "新 PR 打开时"
+			}
 		},
 		"json": {
 			"label": "Bot 包 JSON",
@@ -7612,6 +7887,7 @@
 			"none": "无",
 			"openSettings": "Bot 设置",
 			"openMain": "打开主线",
+			"talk": "去和它说话",
 			"again": "再导入一个",
 			"done": "完成"
 		},
@@ -7622,6 +7898,16 @@
 			"memory": "含记忆",
 			"action": "导出"
 		}
+	},
+	"botFirstRun": {
+		"label": "第一次对话",
+		"generic": "告诉我先做什么。我先做一小块给你看，再和你定下什么时候汇报、要不要接触发或定时。",
+		"startersLabel": "可以这样开头",
+		"startersHint": "点一下只填进输入框，改好了再发。",
+		"starterStart": "先从这件事开始：",
+		"starterRole": "你在这里主要帮我做这些事：",
+		"starterTrigger": "帮我接上建议的触发「{{name}}」",
+		"starterReports": "先说好：你什么时候、怎么给我汇报？"
 	},
 	"botComputer": {
 		"title": "电脑",
@@ -9073,6 +9359,90 @@
 			},
 			"open": "去和{{name}}的私聊确认",
 			"readOnly": "只能在私聊里作答；房间里的话不算批准。"
+		}
+	},
+	"proactive": {
+		"activity": {
+			"started": "你从建议开始了：{{title}}",
+			"startedUntitled": "你从一条建议开始了"
+		},
+		"suggestion": {
+			"group": "建议",
+			"start": "开始",
+			"dismiss": "不要了",
+			"showAsk": "看看会发出什么",
+			"hideAsk": "收起",
+			"askLabel": "点「开始」后发给 Bot 的话",
+			"showMore_one": "再显示 {{count}} 条",
+			"showMore_other": "再显示 {{count}} 条",
+			"showFewer": "收起",
+			"started": "已开始：Bot 会在它的主线里接着做",
+			"openMain": "去看看",
+			"resolved": "这条建议已经处理过或过期了，列表已刷新",
+			"expires": "{{when}}过期"
+		},
+		"patrol": {
+			"title": "巡视",
+			"switch": "巡视它负责的事",
+			"defaultOn": "默认：开（专职 Bot）",
+			"defaultOff": "默认：关（主 Bot）",
+			"custom": "你改过",
+			"reset": "恢复默认",
+			"lastRun": "上次 {{when}}",
+			"neverRun": "还没巡视过",
+			"nextRun": "下次 {{when}}",
+			"scope": "能看到：{{threads}}、{{schedules}}、{{items}}",
+			"threads_one": "{{count}} 个派出的线程",
+			"threads_other": "{{count}} 个派出的线程",
+			"schedules_one": "{{count}} 个定时",
+			"schedules_other": "{{count}} 个定时",
+			"items_one": "{{count}} 个事项",
+			"items_other": "{{count}} 个事项",
+			"noScope": "没有范围：它还没派出过线程，也没有定时和事项，巡视不会跑。",
+			"offHint": "巡视关着，不会生成建议。",
+			"runNow": "现在看一眼",
+			"ran": "看过了；有值得看的会出现在「接下来」里。",
+			"offError": "巡视关着，先打开再看。",
+			"hint": "每 30 分钟按规则看一眼：派出线程的 PR CI 没过或已绿却没合并、线程出错或超过 24 小时没动静、定时运行失败、事项超过 3 天没动静。只按规则看，不调模型、不花钱；有值得看的就在「接下来」里出一张建议卡，你点了「开始」它才动手。",
+			"recent": "近期建议",
+			"recentEmpty": "还没有建议。",
+			"status": {
+				"open": "待处理",
+				"accepted": "已开始",
+				"dismissed": "不要了",
+				"expired": "已过期"
+			}
+		},
+		"journal": {
+			"title": "工作日志",
+			"total_one": "共 {{count}} 条",
+			"total_other": "共 {{count}} 条",
+			"primary": "主 Bot 没有私有工作日志，它记住的事都在助手记忆里。",
+			"primaryLink": "去看助手记忆",
+			"unavailable": "记忆没有启用或还没配置，看不到工作日志。",
+			"empty": "还没有工作日志。Bot 用 remember（scope=self）记下的工作笔记会出现在这里。",
+			"source": "写它的对话",
+			"deleteNamed": "删除 {{date}} 的日志",
+			"deleteConfirm": "删除 {{date}} 的这条工作日志？",
+			"deleteConfirmBody": "删掉之后 Bot 再也想不起这一条，不能恢复。别的日志不受影响。",
+			"hint": "Bot 记在自己私有记忆里的工作日志，只有它自己会读到。刚写的日志入库有几秒延迟。"
+		},
+		"notesHistory": {
+			"open": "历史",
+			"title": "备忘历史",
+			"hint": "备忘每次被整段改写前，旧文本都会留一版（最近 10 版）。恢复也会先把当前文本存成一版，所以随时可以再换回来。",
+			"empty": "还没有旧版：备忘被改写时，这里会留下改写前的文本。",
+			"by": {
+				"owner": "被你改写",
+				"bot": "被 Bot 改写",
+				"import": "导入时改写",
+				"restore": "恢复旧版时改写"
+			},
+			"textOf": "这一版写于 {{when}}",
+			"blank": "（空）",
+			"restore": "恢复这一版",
+			"restored": "已恢复备忘；恢复前的文本也留了一版。",
+			"openThread": "看对话"
 		}
 	}
 }

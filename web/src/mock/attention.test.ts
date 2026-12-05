@@ -60,8 +60,10 @@ describe("mock assistant/attention", () => {
 		const upKinds = json.upcoming.map((u) => u.kind);
 		expect(upKinds).toContain("schedule");
 		expect(upKinds).toContain("topic");
-		// 顺序：定时 → 触发 → 话题
-		expect(upKinds.join(",")).toMatch(/^(schedule,)+(trigger,)+(topic,?)+$/);
+		// 顺序：定时 → 触发 → 话题 → 巡视建议（M49）
+		expect(upKinds.join(",")).toMatch(
+			/^(schedule,)+(trigger,)+(topic,)+(suggestion,?)+$/,
+		);
 		const trig = json.upcoming.find((u) => u.id === M48_ATTENTION_IDS.trigger);
 		expect(trig).toMatchObject({
 			kind: "trigger",

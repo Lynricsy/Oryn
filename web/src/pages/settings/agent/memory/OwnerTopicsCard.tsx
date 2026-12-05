@@ -2,6 +2,8 @@
  * 「主题」分组（M17 R19）：注入「关于主人」的各主题（名称、范围、固定种子、状态、最近刷新时间、当前内容），
  * 遗忘或失效之后主题标为「等待刷新」，刷新完成前不进入注入。每个主题可以立即刷新（异步，提交后稍等再看），
  * 也可以立即运行一次主题整理（新建、归档主题），下方显示最近一次整理的结果。
+ * M49：主题行有「历史版本」（`TopicVersionsDialog`，查看、固定为注入内容、取消固定）；固定了旧版的标「已固定旧版」，
+ * 固定之后又有新版时再标「有新版」。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +24,7 @@ import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
 import { MemoryError } from "./errors";
 import { ItemMeta, ItemRow } from "./rows";
+import { TopicVersionsDialog } from "./TopicVersionsDialog";
 
 export function OwnerTopicsCard(): ReactNode {
 	const { t } = useTranslation();
@@ -70,6 +73,7 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 	const { t } = useTranslation();
 	const refresh = useRefreshOwnerMemoryTopic();
 	const [open, setOpen] = useState(false);
+	const [versions, setVersions] = useState(false);
 	return (
 		<ItemRow data-topic={tp.id}>
 			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -86,6 +90,12 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 					<Badge tone="warn" icon="hourglass">
 						{t("memoryPage.owner.topics.stale")}
 					</Badge>
+				)}
+				{tp.pinnedVersionId && (
+					<Badge icon="pin">{t("memoryPage.owner.topics.pinned")}</Badge>
+				)}
+				{tp.pinnedVersionId && tp.newerThanPin && (
+					<Badge tone="warn">{t("memoryPage.owner.topics.newerThanPin")}</Badge>
 				)}
 			</div>
 			<p className="break-words text-[12.5px] text-muted">
@@ -107,6 +117,19 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 									: t("memoryPage.owner.topics.showContent")}
 							</Button>
 						)}
+						<Button
+							size="sm"
+							variant="ghost"
+							icon="history"
+							data-topic-versions={tp.id}
+							onClick={() => setVersions(true)}
+						>
+							{tp.versionCount
+								? t("memoryPage.owner.topics.versionsCount", {
+										count: tp.versionCount,
+									})
+								: t("memoryPage.owner.topics.versions")}
+						</Button>
 						<Button
 							size="sm"
 							variant="ghost"
@@ -135,6 +158,9 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 				</p>
 			)}
 			<MemoryError step="ownerRefreshTopic" error={refresh.error} />
+			{versions && (
+				<TopicVersionsDialog topic={tp} onClose={() => setVersions(false)} />
+			)}
 		</ItemRow>
 	);
 }
