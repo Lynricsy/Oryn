@@ -68,6 +68,12 @@ func fakePullSource(t *testing.T, src string) orbsock.Handler {
 // 对方线程有一个未推送的提交和一个未跟踪的新文件：取回后 head / snapshot 两个 ref 对上对方的提交，snapshot 里有那个
 // 新文件；本仓库的分支、工作区与 git 目录都不变。再取一次时对象已在本地（不发 bundle），只重写 ref。
 func TestThreadPull(t *testing.T) {
+	// fetch 会在后台分离运行自动维护（gc / maintenance），收尾删临时目录时它可能还在写 pack：测试里关掉
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "gc.auto")
+	t.Setenv("GIT_CONFIG_VALUE_0", "0")
+	t.Setenv("GIT_CONFIG_KEY_1", "maintenance.auto")
+	t.Setenv("GIT_CONFIG_VALUE_1", "false")
 	var src string
 	f := startOrbThreadSock(t, func(ctx context.Context, method string, params json.RawMessage, out *orbsock.Responder) (any, error) {
 		return fakePullSource(t, src)(ctx, method, params, out)
