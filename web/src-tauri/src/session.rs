@@ -138,7 +138,7 @@ pub enum Next {
         gen: u64,
         after: Duration,
     },
-    /// `after` 之后调用 [`Core::retry_fired`]。
+    /// `after` 之后调用 [`Core::begin_retry_fired`]。
     Retry {
         gen: u64,
         after: Duration,
@@ -798,13 +798,11 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.begin_enter_app(&path, None).map(Some)
     }
 
-    /// 自动重连计时到点。
+    /// 自动重连计时到点（测试用：宿主走 [`Self::begin_retry_fired`] 并在锁外请求）。
+    #[cfg(test)]
     pub async fn retry_fired(&mut self, gen: u64) -> Next {
-        if gen != self.gen || self.state.error_code() != Some(codes::UNREACHABLE) {
-            return Next::Idle;
-        }
-        let path = self.last_path.clone();
-        self.enter_app(&path).await
+        let begun = self.begin_retry_fired(gen);
+        self.run_begun(begun).await
     }
 
     /// `launcher_retry`（锁外发起网络请求的准备阶段）。
@@ -816,13 +814,24 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.begin_enter_app(&path, None).map(Some)
     }
 
-    /// `launcher_retry`：错误态下立即重试。
+    /// `launcher_retry`：错误态下立即重试（测试用：宿主走 [`Self::begin_retry`] 并在锁外请求）。
+    #[cfg(test)]
     pub async fn retry(&mut self) -> Next {
-        if !matches!(self.state, LauncherState::Error { .. }) {
-            return Next::Idle;
+        let begun = self.begin_retry();
+        self.run_begun(begun).await
+    }
+
+    /// 测试用：把 `begin_*` 的结果走完请求与收尾，等同宿主在锁外做的那一段。
+    #[cfg(test)]
+    async fn run_begun(&mut self, begun: Result<Option<EnterAppRequest>, Next>) -> Next {
+        match begun {
+            Ok(Some(req)) => {
+                let result = self.api.app_session(&req.server, &req.token).await;
+                self.finish_enter_app(req.gen, req.server, result)
+            }
+            Ok(None) => Next::Idle,
+            Err(next) => next,
         }
-        let path = self.last_path.clone();
-        self.enter_app(&path).await
     }
 
     /// 看门狗到点：远程页面仍未就绪 → 回连接页 `web_timeout`。
@@ -890,16 +899,11 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.begin_enter_app(&path, None).map(Some)
     }
 
-    /// 远程页面收到 401：60 秒内第 3 次判为循环，否则重新换取。
+    /// 远程页面收到 401：60 秒内第 3 次判为循环，否则重新换取（测试用：宿主走 [`Self::begin_reauth`] 并在锁外请求）。
+    #[cfg(test)]
     pub async fn reauth(&mut self, path: &str) -> Next {
-        match self.begin_reauth(path) {
-            Ok(Some(req)) => {
-                let result = self.api.app_session(&req.server, &req.token).await;
-                self.finish_enter_app(req.gen, req.server, result)
-            }
-            Ok(None) => Next::Idle,
-            Err(next) => next,
-        }
+        let begun = self.begin_reauth(path);
+        self.run_begun(begun).await
     }
 
     /// `host_change_server` / 托盘「更换服务器…」：回连接页等待确认。
