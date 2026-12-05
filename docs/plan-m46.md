@@ -274,4 +274,50 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
 
 ## 执行记录
 
-（实施时逐步追加。）
+- **S1（2026-12-05，`7c8a56ce`）**：`0108_rooms.sql` 三张表与 `queries/rooms.sql`，`m46_test.go`（回放、CHECK、成员与游标、行与幂等、触发预算）。偏离与补充：
+  - `owed` 从布尔改为三态：`0` 无、`1` 欠一回合、`2` 本触发已补派过，用来保证「每触发每成员至多补派一次」；开新触发时与 `failed_in_a_row` 一起归零（`ResetRoomMembersForTrigger`）。
+  - `room_messages` 加 `turn_key` 列：发帖回合的键（房间回合为投递标签），`CountRoomPostsInTurn` 按它数「每回合每房间 ≤3 帖」。
+  - `woke_depth` 定为「还没派发的唤醒里最小的深度」：没有待派唤醒时直接取行深度，否则取较小者（`WakeRoomMember`）。
+  - 触发预算用带上限的条件 UPDATE 原子扣减（`TakeRoomTriggerPost` / `TakeRoomTriggerDispatch`，`sql.ErrNoRows` = 没有触发或用完）。
+  - `confirmation_id` 单独成列、部分唯一；`running_tag` 部分唯一；作者 × 种类的组合写成 CHECK（主人行只能是 `text`、`system` 行只能由 `system` 写等）。
+- **S4（2026-12-05，`2ecc82a1`，先于 S2 提交，S3 依赖它）**：`rooms.Parse`（受众三态、独占别名、回复即点名、作者自排除、Bot 的行认裸全名）、`rooms.Judge` 与 `gate.Caller`。偏离：
+  - 受众纯函数与判官都放在 `internal/rooms`（`audience.go`、`judge.go`），不在 `internal/coord/room_judge.go`；受众也随 S4 提交，不在 S3。
+  - `gate` 导出的入口是 `gate.Caller{Models, CallTool}`，不是计划里的 `gate.Models.CallTool(ctx, role, …)`。同意检查、上游解析与协议选择抽成 `Config.route`，守门人审查与 Caller 共用。
+  - 新角色 `gate.JudgeRole = "judge"`，`ResolveModels` 对它走 `smol` → `default`，guard 链不变。判官至多试两个模型（本身加回落链的下一个），整体超时后不再换。
+  - 别名表另去掉通用词（`bot`、`assistant`、`助手`、`机器人` 等）；英文别名后须是词边界，中文别名后可以紧跟文字；`@` 前是路径 / 邮箱字符时不算点名。
+  - 判官输入：候选成员（名字、头衔、persona 首句）在数据块外，房间内容放进随机边界的数据块；各字段截断。
+  - 测试：`TestAliases`、`TestParse`、`TestParseOneCharName`、`TestJudgePick*`、`TestJudgeFallback`、`TestJudgeFailures`、`TestJudgeNoCandidates`、`TestCaller`。
+- **S2（2026-12-05，`bcc96443`；修复 `74f4a707`、`729f8354`）**：`rooms.Service`、REST `/api/v1/rooms*`（tag `rooms`）、WS `rooms.changed` / `room.message` 与客户端帧 `room.watch` / `room.unwatch`、`apipolicy` 的 `rooms` 域。偏离与补充：
+  - 服务层另有 `ErrInvalid` 哨兵（原因经 `InvalidReason` 取）。REST 新增两个错误码：已归档时发言或改成员 → 409 `room_archived`，成员里有已归档的 Bot → 400 `bot_archived`。
+  - `{id}` 同时接受房间 id 与 8 位短 id。`GET /rooms?archived=true` 只列已归档的（计划写的是「含」）。已归档的房间也能 `PATCH` 改名与话题。
+  - `Room` 比计划多了 `createdBy`、`seq`、`ownerReadSeq`、`createdAt`；`RoomMessage` 不带行 id，以 `seq` 为键。
+  - 服务以回调接外部：`Changed`、`Message`、`OwnerPosted`（调度引擎）、`MembersChanged`（刷新成员的提示词，改名也算）。主人发言在活跃成员不足 2 个时照样写入，引擎不派发；「暂停发言」的提示交给 Web。
+  - `room.watch` 每连接至多 32 个房间（`too_many_watches`），`roomId` 不合法回 `bad_message`；`Hub.RoomWatched` 给通知用。
+  - `apipolicy`：`rooms` 域 10 个操作对助手全部 `opDeny`，拒绝理由指向对应的宿主工具。
+  - `74f4a707`：原 schema 的 `RoomAudience.judged` 永远为空，改为与引擎写入的 JSON 一致：`{kind, named, woke, fallback, judge: {picked, model, latencyMs, error}}`。`729f8354`：`RoomCard.state` 的说明改为与确认卡状态一致（`pending`、`approved`、`rejected`、`expired`、`failed`）。
+  - 测试：`internal/rooms` 包测、`TestRoomsAPI`、`TestRoomEventsAndWatch`；`apipolicy_test`、`apispec_test` 计数随之更新。
+- **S3（2026-12-05，`9e1df581`）**：调度引擎（`internal/coord/rooms.go`）、房间工具（`rooms_tools.go`）、`rm_` 结算、超时与重启续派、`server.go` 接线。偏离：
+  - 标签格式改为 `rm_<ULID>_w<波次>_d<认领前的 dispatched_through>_s<认领前的 shown_through>`，不是计划的 `rm_<room>_<bot>_<n>`。波次与回退游标随标签存在 `running_tag` 里，失败重投（含重启之后）据此回退，不用另加列。
+  - 预算用完时 `say_in_room` 不写入，结果为 `{ok: false, posted: false, note}`，不报错。没有进行中的触发（房间还没有过主人发言，或触发已随归档清空）时照写，但不唤醒任何人。
+  - `markMainAutoTurn` 的布尔改为计数（`autoTurns`），每次投递登记一次、每次回合结束消耗一次，不是计划写的「按回合标签计数」。并发的房间回合与别的系统通知各占一个名额，效果相同。
+  - 当前房间回合的判定：threads 不报告当前回合的投递标签，`say_in_room` 按「不是主人回合、在该 Bot 的主线里、该成员在这个房间有 `running_tag`」认定，回合键取投递标签、深度取它的波次；否则回合键取活动分支最后一条 user 条目，深度为 0。局限：房间回合已认领、还排在 followUp 队列里时，先跑的别的自动回合会被当成这个房间回合。
+  - 派发先认领后投递；投递同步失败撤回回合计数，按失败结算。同一房间的唤醒、派发与结算由房间锁串行，判官在锁外调用。
+  - `say_in_room` 与 `tell_owner` 一样经 `SerialHostTool` 串行，计数与写入不会并发穿过。
+  - 工具的加载：`say_in_room` / `read_room` 常驻；`create_room` / `set_room_members` 在新工具组 `rooms`，计入写类限速。房间工具在 Bot 的手动对话里也能用。`set_room_members` 的名单可以不含自己；确认卡执行时再核对发起者仍是活跃成员。`read_room` 缺省 20 行。
+  - 连续失败 2 次放弃本触发时，到期的唤醒作废，没展示过的行留到下次，房间写一条系统行。
+  - 测试：`TestRoomOwnerMentionsTwo`、`TestRoomWaveChainStops`、`TestRoomPostBudgets`、`TestRoomTurnCapAndIdempotent`、`TestRoomOwedTurn`、`TestRoomFailureRetryAndGiveUp`、`TestRoomDeliverSyncFailure`、`TestRoomTurnTimeout`、`TestRoomResumeAfterRestart`、`TestRoomOpenLineJudge`、`TestRoomToolAccess`、`TestRoomCreateAndMembersConfirm`、`TestRoomConcurrentRoomsIndependent`、`TestRoomTurnsDoNotCountInEpisode`。
+- **S5（2026-12-05，`41b3b3c0`）**：房间小节、同事段、`mainBrief` 房间节、卡片帖与作答回流（`rooms_prompt.go`、`rooms_cards.go`）。偏离与补充：
+  - 防伪造（计划没写）：投递把房间行整体放进随机边界的数据块，头行与收尾在块外；正文续行一律缩进，`\r`、U+2028 等都按换行处理，只有引擎生成的行以 `#seq` 顶格。`read_room` 的结果是整段 JSON 再加不可信包裹；近况的房间节同样放进数据块。
+  - 同事段每个同事后附 `[id bot_…]`，并写明可以用 `create_room` 提议建房间（主人批准）。
+  - 卡片帖不含参数：确认卡的 `what` 取卡标题；守门人卡取 `actionDescription`（没有时为 `Run <target>`），`reason` 取判官理由。卡片帖不占帖数预算、不算受众、不唤醒。
+  - 守门人卡在亮出时才写卡片帖（排队的卡亮出时同样），出卡时所在的房间记在卡面的 `roomId`。
+  - 出卡时的房间回合判定：取该 Bot 在各活跃房间里 `running_since` 最早的 `running_tag`，局限同 S3。
+  - 作答、过期或执行失败时，`deliverConfirm` / `deliverGate` 同步卡片帖的 `state`，并推 `rooms.changed`：`room.message` 只让前端补拉缺的 seq，不会刷新已加载的卡片帖。投回 1:1 的结果末尾附房间上下文，房间已归档时写明。
+  - 房间小节写明连主人在房间里的发言也不算批准；近况的房间节写中文，每房间最近 3 条文本帖，合计 ≤1500 字。
+  - 测试：`TestRoomPromptSection`、`TestRoomDeliveryForgery`、`TestRoomBrief`、`TestRoomConfirmCardInRoomTurn`、`TestRoomGateCardInRoomTurn`。
+- **S6（2026-12-05，`40fa9189`）**：`rooms.BotArchived` / `BotUnarchived` 接进 `coord.OnBotArchived`，`notify.PostRoom`。偏离与补充：
+  - 计划没写 `notifications` 的改动：房间通知没有线程，头像要按发言的 Bot 取，所以在 `0108` 里给 `notifications` 加了可空的 `bot_id`（记首个发言的 Bot），没有另开迁移；`avatarResolver` 改为按整行解析，房间路径取 `bot_id` 的头像。
+  - 推送合并标签按房间：`oryn-room-<房间 id 末 12 位>`。原来无线程通知按种类合并，房间通知会互相盖掉。
+  - `PostRoom` 接在 `rooms.Config.Message` 上，只处理 Bot 的文本帖；去抖沿用通知服务的 `DoneDelay`（缺省 3 秒），键是 `(房间, 触发)`。入批与到期时都查 `room.watch`，房间已归档时也不发。
+  - 系统行为「X 已离席（Bot 已归档）」与「X 回来了」。取消归档只恢复因归档离开的成员（被移出的不回来），并丢弃过时的唤醒、清 `owed` 与失败计数。
+  - 测试：`TestBotArchivedCascade`、`TestRoomBotArchiveCascade`、`TestPostRoomMergesTrigger`、`TestPostRoomPerTrigger`、`TestPostRoomWatchedAndArchived`、`TestRoomOfPath`；`m10_test` 随 `notifications` 新列更新。
