@@ -126,6 +126,7 @@ func (s *Service) aboutOwner(ctx context.Context) string {
 	if err != nil {
 		return ""
 	}
+	gen := s.versionGen()
 	contents, err := s.topicContents(ctx, b)
 	if err != nil {
 		return ""
@@ -134,6 +135,9 @@ func (s *Service) aboutOwner(ctx context.Context) string {
 	if err != nil {
 		return "" // 不确定哪些主题已遗忘时不注入块一
 	}
+	s.observeVersions(ctx, gen, contents, stale, versionObserved)
+	// 被固定旧版的主题注入固定的那版（M49）；遗忘后固定与版本正文都已清掉
+	pinned := s.pinnedContents(ctx, topics)
 	type part struct {
 		order int
 		topic db.OwnerMemoryTopic
@@ -142,6 +146,9 @@ func (s *Service) aboutOwner(ctx context.Context) string {
 	var parts []part
 	for i, t := range topics {
 		c := strings.TrimSpace(contents[t.ModelID])
+		if p, ok := pinned[t.ModelID]; ok {
+			c = strings.TrimSpace(p)
+		}
 		if t.Status != topicStatusOn || stale[t.ModelID] || c == "" {
 			continue
 		}

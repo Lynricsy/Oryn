@@ -51,6 +51,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/orbtls"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
+	"github.com/Lynricsy/Oryn/internal/patrol"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/realtime"
@@ -68,6 +69,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/todos"
 	"github.com/Lynricsy/Oryn/internal/webui"
+	"github.com/Lynricsy/Oryn/internal/workitems"
 	"github.com/Lynricsy/Oryn/internal/workstate"
 	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
@@ -183,8 +185,10 @@ type Server struct {
 	OwnerMemory *ownermem.Service
 	// Composer 是 M47 输入框的常用语与习惯学习。
 	Composer *composer.Service
-	Hub      *realtime.Hub
-	Notify   *notify.Service
+	// Patrol 是 M49 的巡视与建议（按规则，不调模型）。
+	Patrol *patrol.Service
+	Hub    *realtime.Hub
+	Notify *notify.Service
 	// Research 是 M26 全局助手的后台研究。
 	Research *research.Service
 	Share    *share.Service
@@ -520,6 +524,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M45：Bot 的屏借用 Profile、Bot 归档时 park 它的屏
 	s.Coord.SetScreens(s.Desktop)
 	s.Coord.SetBoxes(s.Boxes)
+	// M49：事项（变化 → work_items.changed）
+	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetBots(s.Bots)
 	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
@@ -705,6 +711,8 @@ func (s *Server) init(ctx context.Context) error {
 	// M47：输入框常用语与习惯。习惯从线程条目入库钩子异步学习，命中已知密钥（同分享前扫描）的不入库
 	s.Composer = composer.New(composer.Config{Store: s.Store, Redact: s.Share.RedactText, Changed: s.Hub.ComposerChanged})
 	s.Threads.AddObserver(s.Composer.Learner())
+	// M49 巡视：建议增减 → attention.changed；「开始」写了主线收件 → coord 排投递；why 里的外部文本同分享前扫描脱敏
+	s.Patrol = patrol.New(patrol.Config{Redact: s.Share.RedactText, Changed: s.Hub.AttentionChanged, Started: s.Coord.WakeInbox}, s.Store)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
@@ -741,6 +749,8 @@ func (s *Server) init(ctx context.Context) error {
 	go s.OwnerMemory.Run(runCtx)
 	// M47：输入框习惯的学习队列与过期清理
 	go s.Composer.Run(runCtx)
+	// M49：巡视每 30 分钟一轮（每分钟检查到期）
+	go s.Patrol.Run(runCtx)
 	// 事实行版本不符时在后台回填（可中断，下次启动从游标续作）
 	go func() {
 		if err := threads.BackfillFacts(runCtx, s.Store, nil, false); err != nil && runCtx.Err() == nil {
@@ -861,6 +871,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Memory = &api.MemoryDeps{Service: s.Memory}
 	s.API.OwnerMemory = &api.OwnerMemoryDeps{Service: s.OwnerMemory}
 	s.API.Composer = &api.ComposerDeps{Service: s.Composer}
+	s.API.Patrol = &api.PatrolDeps{Service: s.Patrol}
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}

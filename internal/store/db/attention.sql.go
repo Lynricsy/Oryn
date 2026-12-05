@@ -316,6 +316,68 @@ func (q *Queries) ListAttentionSchedules(ctx context.Context, botID string) ([]L
 	return items, nil
 }
 
+const listAttentionSuggestions = `-- name: ListAttentionSuggestions :many
+SELECT g.id, g.bot_id, g.kind, g.title, g.why, g.ask, g.link, g.ref_thread_id, g.ref_project_id, g.created_at
+FROM bot_suggestions g
+JOIN bots b ON b.id = g.bot_id
+WHERE g.status = 'open' AND g.created_at > ?1 AND b.archived_at IS NULL
+  AND (CAST(?2 AS TEXT) = '' OR g.bot_id = CAST(?2 AS TEXT))
+ORDER BY g.created_at, g.id
+`
+
+type ListAttentionSuggestionsParams struct {
+	Since int64  `json:"since"`
+	BotID string `json:"botId"`
+}
+
+type ListAttentionSuggestionsRow struct {
+	ID           string  `json:"id"`
+	BotID        string  `json:"botId"`
+	Kind         string  `json:"kind"`
+	Title        string  `json:"title"`
+	Why          string  `json:"why"`
+	Ask          string  `json:"ask"`
+	Link         *string `json:"link"`
+	RefThreadID  *string `json:"refThreadId"`
+	RefProjectID *string `json:"refProjectId"`
+	CreatedAt    int64   `json:"createdAt"`
+}
+
+// M49: open patrol suggestions younger than @since (older ones have expired; the patrol sweep marks them), oldest first.
+func (q *Queries) ListAttentionSuggestions(ctx context.Context, arg ListAttentionSuggestionsParams) ([]ListAttentionSuggestionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAttentionSuggestions, arg.Since, arg.BotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAttentionSuggestionsRow{}
+	for rows.Next() {
+		var i ListAttentionSuggestionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BotID,
+			&i.Kind,
+			&i.Title,
+			&i.Why,
+			&i.Ask,
+			&i.Link,
+			&i.RefThreadID,
+			&i.RefProjectID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAttentionTopics = `-- name: ListAttentionTopics :many
 SELECT id, title, next_run_at FROM research_topics
 WHERE state = 'active'

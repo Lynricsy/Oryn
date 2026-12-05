@@ -234,7 +234,12 @@ func (s *Service) Facts(ctx context.Context, p apigen.ListOwnerMemoryFactsParams
 }
 
 // SetFactState 让一条 world 事实失效或恢复（R20）。改动前把全部主题标为待刷新，完成后刷新：刷新完成前它们不进入注入。
+// M49：改动写进清单（可撤销），之后清空主题版本的正文与固定（遗忘底线）。
 func (s *Service) SetFactState(ctx context.Context, id string, in apigen.OwnerMemoryFactStateUpdate) error {
+	return s.setFactState(ctx, id, in, actorOf(ctx, ByOwner))
+}
+
+func (s *Service) setFactState(ctx context.Context, id string, in apigen.OwnerMemoryFactStateUpdate, a Actor) error {
 	if in.State != apigen.Invalidated && in.State != apigen.Valid {
 		return errInvalid("state 只能是 invalidated 或 valid")
 	}
@@ -259,9 +264,28 @@ func (s *Service) SetFactState(ctx context.Context, id string, in apigen.OwnerMe
 	err = b.Forget(ctx, func(ctx context.Context) error {
 		return b.Call(ctx, http.MethodPatch, "/memories/"+url.PathEscape(id), body, nil)
 	})
+	s.purgeVersions(ctx)
 	var me *Error
 	if err != nil && !errors.As(err, &me) {
 		return upstream("修改事实状态", err)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	before := string(apigen.OwnerMemoryFactValid)
+	if f.State == string(apigen.OwnerMemoryFactInvalidated) {
+		before = string(apigen.OwnerMemoryFactInvalidated)
+	}
+	if before != string(in.State) {
+		kind := apigen.OwnerMemoryChangeFactInvalidated
+		if in.State == apigen.Valid {
+			kind = apigen.OwnerMemoryChangeFactRestored
+		}
+		after := map[string]any{"state": string(in.State)}
+		if in.Reason != nil && *in.Reason != "" {
+			after["reason"] = *in.Reason
+		}
+		s.record(ctx, a, change{kind: kind, factID: id, before: map[string]any{"state": before}, after: after, undoable: true})
+	}
+	return nil
 }

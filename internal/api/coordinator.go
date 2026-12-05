@@ -10,6 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/workitems"
 )
 
 // CoordinatorHost 报告协调宿主的可用性与沙箱报告（*coordhost.Host 实现）。
@@ -58,6 +59,9 @@ var coordErrStatus = map[string]int{
 	"already_recording": http.StatusConflict,
 	"not_recording":     http.StatusConflict,
 	coord.CodeTooLarge:  http.StatusRequestEntityTooLarge,
+	// M49 事项：版本不符或检查后又有新链接；关闭时还有未完成的工作
+	workitems.CodeChanged:  http.StatusConflict,
+	workitems.CodeOpenWork: http.StatusConflict,
 }
 
 // writeCoordErr 写出协调层的错误：*coord.Error 按码映射，线程服务的错误按线程映射，其余按通用映射。

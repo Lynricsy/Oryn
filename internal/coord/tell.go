@@ -11,6 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
 
 // M41：主线默认沉默，说话是工具调用。只有 tell_owner 的内容（和主人回合以纯文本结束时的送达兜底）进主人的视线：写进
@@ -75,6 +76,10 @@ func (s *Service) toolTellOwner(ctx context.Context, c toolCtx) threads.HostTool
 		return failResult(err)
 	}
 	details := map[string]any{"ok": true, "messageId": id}
+	// M49：消息在向主人提问而读起来费劲（选项写在正文里、问题太长、带哈希）时附一条 Tip；消息已照原样发出
+	if adv := uiprompt.MessageAdvice(text); adv != nil {
+		details["tip"] = adv.Tip
+	}
 	if a.EndTurn {
 		details["orynEndTurn"] = true
 	}
@@ -170,7 +175,7 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 // checkMainTurn 在主线一回合结束（回到 idle 或只剩控制面确认卡的 awaiting_input、转录入库）后核查：主人亲发的回合以纯文本
 // 结束、没调 tell_owner → 以最后的文本送达一次（兜底）；自动回合以纯文本结束 → 沉默（D1）。然后至多追问一次：主人回合里
 // 说过话又干了活没汇报（D2），或说出口的最后一条消息承诺了稍后汇报却没有东西会叫醒它（M40 承诺核查）。同一开启消息至多
-// 兜底一次、追问一次。
+// 兜底一次、追问一次。M49：主人回合不追问时，Bot 在首轮就结束首轮（endFirstRun）。
 func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 	t, err := s.st.Q.GetThread(ctx, mainID)
 	if err != nil || t.ArchivedAt != nil || !s.mainSettled(t) {
@@ -214,6 +219,10 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 	case len(msgs) > 0 && promisesLater(msgs[len(msgs)-1].Text) && !s.willWake(ctx, mainID, c.since):
 		check = selfCheckText
 	default:
+		// 本回合不再追问才算主人回合真正结束：首轮在这里结束（M49；有追问时顺延到下一个主人回合）
+		if c.owner && b.FirstRun == 1 {
+			s.endFirstRun(ctx, t, b.ID)
+		}
 		return
 	}
 	s.mu.Lock()

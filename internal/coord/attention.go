@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/notify"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/patrol"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/uiprompt"
@@ -449,7 +450,8 @@ func (a *attentionBuild) workers(waiting *[]apigen.AttentionWaiting) (map[string
 	return running, nil
 }
 
-// upcoming 是「接下来」：定时（按下次运行）→ GitHub 触发（等待的事件）→ 研究话题（只属于主 Bot）。
+// upcoming 是「接下来」：定时（按下次运行）→ GitHub 触发（等待的事件）→ 研究话题（只属于主 Bot）→ 巡视建议（M49，
+// open 且未满 patrol.OpenTTL，按创建时间）。
 func (a *attentionBuild) upcoming() ([]apigen.AttentionUpcoming, error) {
 	s := a.s
 	out := []apigen.AttentionUpcoming{}
@@ -490,6 +492,19 @@ func (a *attentionBuild) upcoming() ([]apigen.AttentionUpcoming, error) {
 		for _, r := range topics {
 			out = append(out, apigen.AttentionUpcoming{Kind: apigen.AttentionTopic, BotID: bots.PrimaryID, ID: r.ID, Name: r.Title, NextRunAt: r.NextRunAt})
 		}
+	}
+	sugs, err := s.st.Q.ListAttentionSuggestions(a.ctx, db.ListAttentionSuggestionsParams{
+		Since: s.cfg.Now().Add(-patrol.OpenTTL).UnixMilli(), BotID: a.botID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range sugs {
+		kind, exp, created := apigen.BotSuggestionKind(r.Kind), patrol.ExpiresAt(r.CreatedAt), r.CreatedAt
+		out = append(out, apigen.AttentionUpcoming{
+			Kind: apigen.AttentionSuggestion, BotID: r.BotID, ID: r.ID, Name: r.Title, Title: &r.Title, Why: &r.Why, Ask: &r.Ask,
+			Link: r.Link, ThreadID: r.RefThreadID, ProjectID: r.RefProjectID, CreatedAt: &created, ExpiresAt: &exp, KindDetail: &kind,
+		})
 	}
 	return out, nil
 }

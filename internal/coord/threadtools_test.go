@@ -217,7 +217,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models；全局助手恰为 32 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models；全局助手恰为 35 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -236,7 +236,7 @@ func TestAssistantToolDefs(t *testing.T) {
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord,
 		ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot,
-		ToolSayInRoom, ToolReadRoom, ToolCreateRoom, ToolSetRoomMembers)
+		ToolSayInRoom, ToolReadRoom, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate)
 	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(asst)))
 	assert.Equal(t, "essential", asst[ToolOryn]["loadMode"])
 	assert.Equal(t, "essential", asst[ToolSayInRoom]["loadMode"])

@@ -2,6 +2,7 @@ package bots
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
@@ -109,6 +110,32 @@ func TestCreate(t *testing.T) {
 		assert.Error(t, err, by)
 	}
 	assert.Equal(t, 1, f.changed, "失败的新建不通知")
+}
+
+// M49：FirstRun 写进 bots.first_run；EndFirstRun 只清一次（清了才通知），不在首轮的 Bot 清不了。
+func TestFirstRun(t *testing.T) {
+	f := newFixture(t)
+	on, err := f.svc.Create(f.ctx, CreateParams{Name: new("On"), CreatedBy: CreatedByOwner, FirstRun: true})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, on.Bot.FirstRun)
+	off := f.create("Off")
+	assert.Zero(t, off.FirstRun, "缺省不带首轮")
+	before := f.changed
+
+	ended, err := f.svc.EndFirstRun(f.ctx, on.Bot.ID)
+	require.NoError(t, err)
+	assert.True(t, ended)
+	assert.Equal(t, before+1, f.changed)
+	got, err := f.svc.Get(f.ctx, on.Bot.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.FirstRun)
+
+	for _, id := range []string{on.Bot.ID, off.ID, PrimaryID, "bot_missing"} {
+		ended, err = f.svc.EndFirstRun(f.ctx, id)
+		require.NoError(t, err, id)
+		assert.False(t, ended, id)
+	}
+	assert.Equal(t, before+1, f.changed, "没清到不通知")
 }
 
 func TestCreateShortIDRetry(t *testing.T) {
@@ -273,10 +300,10 @@ func TestNotesPerBot(t *testing.T) {
 	assert.Equal(t, "", n.Text)
 	assert.Nil(t, n.UpdatedAt)
 
-	n, err = f.svc.SetNotes(f.ctx, a.ID, "alpha notes")
+	n, err = f.svc.SetNotes(f.ctx, a.ID, "alpha notes", NotesByOwner, "")
 	require.NoError(t, err)
 	assert.Equal(t, f.now.UnixMilli(), *n.UpdatedAt)
-	_, err = f.svc.SetNotes(f.ctx, PrimaryID, "primary notes")
+	_, err = f.svc.SetNotes(f.ctx, PrimaryID, "primary notes", NotesByOwner, "")
 	require.NoError(t, err)
 
 	n, err = f.svc.Notes(f.ctx, a.ID)
@@ -287,17 +314,106 @@ func TestNotesPerBot(t *testing.T) {
 	assert.Equal(t, "primary notes", n.Text)
 
 	// 上限按字符计
-	_, err = f.svc.SetNotes(f.ctx, a.ID, strings.Repeat("字", MaxNotesRunes))
+	_, err = f.svc.SetNotes(f.ctx, a.ID, strings.Repeat("字", MaxNotesRunes), NotesByOwner, "")
 	require.NoError(t, err)
-	_, err = f.svc.SetNotes(f.ctx, a.ID, strings.Repeat("字", MaxNotesRunes+1))
+	_, err = f.svc.SetNotes(f.ctx, a.ID, strings.Repeat("字", MaxNotesRunes+1), NotesByOwner, "")
 	var ie *identity.Error
 	require.ErrorAs(t, err, &ie)
 	assert.Equal(t, identity.CodeInvalid, ie.Code)
 
 	_, err = f.svc.Notes(f.ctx, "bot_nope")
 	assert.ErrorIs(t, err, ErrNotFound)
-	_, err = f.svc.SetNotes(f.ctx, "bot_nope", "x")
+	_, err = f.svc.SetNotes(f.ctx, "bot_nope", "x", NotesByOwner, "")
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+// TestNotesVersions（M49）：覆盖前的旧文本入库并记下覆盖方与时间；相同文本、空的旧文本不入库；第 11 次覆盖淘汰最旧的；
+// 恢复经 SetNotes（by = restore）把当前文本也存为旧版，所以可以再恢复回来；不属于这个 Bot 的旧版拒绝；删 Bot 级联删除。
+func TestNotesVersions(t *testing.T) {
+	f := newFixture(t)
+	a := f.create("Alpha")
+	b := f.create("Beta")
+	versions := func(id string) []db.BotNotesVersion {
+		t.Helper()
+		vs, err := f.svc.NotesVersions(f.ctx, id)
+		require.NoError(t, err)
+		return vs
+	}
+
+	// 第一次写：旧文本为空，不入库
+	_, err := f.svc.SetNotes(f.ctx, a.ID, "v1", NotesByOwner, "")
+	require.NoError(t, err)
+	assert.Empty(t, versions(a.ID))
+	t1 := f.now.UnixMilli()
+
+	// Bot 覆盖：旧文本 v1 入库，记下覆盖方、对话、旧文本的写入时间与覆盖时间
+	f.now = f.now.Add(time.Minute)
+	_, err = f.svc.SetNotes(f.ctx, a.ID, "v2", NotesByBot, "T-main")
+	require.NoError(t, err)
+	vs := versions(a.ID)
+	require.Len(t, vs, 1)
+	assert.Equal(t, "v1", vs[0].Text)
+	assert.Equal(t, string(NotesByBot), vs[0].Actor)
+	require.NotNil(t, vs[0].ThreadID)
+	assert.Equal(t, "T-main", *vs[0].ThreadID)
+	require.NotNil(t, vs[0].NotesUpdatedAt)
+	assert.Equal(t, t1, *vs[0].NotesUpdatedAt)
+	assert.Equal(t, f.now.UnixMilli(), vs[0].SavedAt)
+
+	// 相同文本不重复入库
+	_, err = f.svc.SetNotes(f.ctx, a.ID, "v2", NotesByOwner, "")
+	require.NoError(t, err)
+	assert.Len(t, versions(a.ID), 1)
+
+	// 再覆盖 10 次（v3..v12）：共 11 次覆盖，只留最近 10 版，最旧的 v1 被淘汰
+	for i := 3; i <= 12; i++ {
+		_, err = f.svc.SetNotes(f.ctx, a.ID, fmt.Sprintf("v%d", i), NotesByImport, "")
+		require.NoError(t, err)
+	}
+	vs = versions(a.ID)
+	require.Len(t, vs, 10)
+	assert.Equal(t, "v11", vs[0].Text, "新的在前")
+	assert.Equal(t, "v2", vs[9].Text, "v1 已淘汰")
+	assert.Empty(t, versions(b.ID), "各 Bot 互不串")
+
+	// 恢复 v5：当前文本 v12 存为旧版（by = restore），备忘变回 v5
+	var v5 db.BotNotesVersion
+	for _, v := range vs {
+		if v.Text == "v5" {
+			v5 = v
+		}
+	}
+	n, err := f.svc.RestoreNotes(f.ctx, a.ID, v5.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "v5", n.Text)
+	vs = versions(a.ID)
+	require.Len(t, vs, 10)
+	assert.Equal(t, "v12", vs[0].Text)
+	assert.Equal(t, string(NotesByRestore), vs[0].Actor)
+
+	// 恢复可以再撤：把 v12 恢复回来
+	n, err = f.svc.RestoreNotes(f.ctx, a.ID, vs[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "v12", n.Text)
+	got, err := f.svc.Notes(f.ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "v12", got.Text)
+	assert.Equal(t, "v5", versions(a.ID)[0].Text)
+
+	// 不属于这个 Bot 的旧版、不存在的 Bot
+	_, err = f.svc.RestoreNotes(f.ctx, b.ID, vs[0].ID)
+	assert.ErrorIs(t, err, ErrNotesVersionNotFound)
+	_, err = f.svc.RestoreNotes(f.ctx, "bot_nope", vs[0].ID)
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = f.svc.NotesVersions(f.ctx, "bot_nope")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	// 删 Bot 时旧版级联删除
+	_, err = f.st.DB.ExecContext(f.ctx, `DELETE FROM bots WHERE id = ?`, a.ID)
+	require.NoError(t, err)
+	var left int
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM bot_notes_versions WHERE bot_id = ?`, a.ID).Scan(&left))
+	assert.Zero(t, left)
 }
 
 func TestComputerBinding(t *testing.T) {

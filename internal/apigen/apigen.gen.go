@@ -634,15 +634,18 @@ func (e AssistantMcpServerReason) Valid() bool {
 
 // Defines values for AttentionUpcomingKind.
 const (
-	AttentionSchedule AttentionUpcomingKind = "schedule"
-	AttentionTopic    AttentionUpcomingKind = "topic"
-	AttentionTrigger  AttentionUpcomingKind = "trigger"
+	AttentionSchedule   AttentionUpcomingKind = "schedule"
+	AttentionSuggestion AttentionUpcomingKind = "suggestion"
+	AttentionTopic      AttentionUpcomingKind = "topic"
+	AttentionTrigger    AttentionUpcomingKind = "trigger"
 )
 
 // Valid indicates whether the value is a known member of the AttentionUpcomingKind enum.
 func (e AttentionUpcomingKind) Valid() bool {
 	switch e {
 	case AttentionSchedule:
+		return true
+	case AttentionSuggestion:
 		return true
 	case AttentionTopic:
 		return true
@@ -687,6 +690,7 @@ func (e AttentionWaitingKind) Valid() bool {
 const (
 	ActionAPICall             AutomationActionAction = "api_call"
 	ActionAbortThread         AutomationActionAction = "abort_thread"
+	ActionAddItem             AutomationActionAction = "add_item"
 	ActionAddTodo             AutomationActionAction = "add_todo"
 	ActionArchiveBot          AutomationActionAction = "archive_bot"
 	ActionArchiveThread       AutomationActionAction = "archive_thread"
@@ -723,6 +727,7 @@ const (
 	ActionStopBox             AutomationActionAction = "stop_box"
 	ActionUnpublishArtifact   AutomationActionAction = "unpublish_artifact"
 	ActionUnsharePortal       AutomationActionAction = "unshare_portal"
+	ActionUpdateItem          AutomationActionAction = "update_item"
 	ActionUpdateProfile       AutomationActionAction = "update_profile"
 	ActionUpdateProject       AutomationActionAction = "update_project"
 	ActionUpdateSpace         AutomationActionAction = "update_space"
@@ -740,6 +745,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionAPICall:
 		return true
 	case ActionAbortThread:
+		return true
+	case ActionAddItem:
 		return true
 	case ActionAddTodo:
 		return true
@@ -812,6 +819,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionUnpublishArtifact:
 		return true
 	case ActionUnsharePortal:
+		return true
+	case ActionUpdateItem:
 		return true
 	case ActionUpdateProfile:
 		return true
@@ -995,6 +1004,72 @@ func (e BotImportRoutineKind) Valid() bool {
 	}
 }
 
+// Defines values for BotNotesVersionBy.
+const (
+	BotNotesByBot     BotNotesVersionBy = "bot"
+	BotNotesByImport  BotNotesVersionBy = "import"
+	BotNotesByOwner   BotNotesVersionBy = "owner"
+	BotNotesByRestore BotNotesVersionBy = "restore"
+)
+
+// Valid indicates whether the value is a known member of the BotNotesVersionBy enum.
+func (e BotNotesVersionBy) Valid() bool {
+	switch e {
+	case BotNotesByBot:
+		return true
+	case BotNotesByImport:
+		return true
+	case BotNotesByOwner:
+		return true
+	case BotNotesByRestore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotOnboardingEvent.
+const (
+	BotOnboardingIssueLabeled      BotOnboardingEvent = "issue_labeled"
+	BotOnboardingIssueOpened       BotOnboardingEvent = "issue_opened"
+	BotOnboardingIssueReopened     BotOnboardingEvent = "issue_reopened"
+	BotOnboardingMention           BotOnboardingEvent = "mention"
+	BotOnboardingPullRequestOpened BotOnboardingEvent = "pull_request_opened"
+)
+
+// Valid indicates whether the value is a known member of the BotOnboardingEvent enum.
+func (e BotOnboardingEvent) Valid() bool {
+	switch e {
+	case BotOnboardingIssueLabeled:
+		return true
+	case BotOnboardingIssueOpened:
+		return true
+	case BotOnboardingIssueReopened:
+		return true
+	case BotOnboardingMention:
+		return true
+	case BotOnboardingPullRequestOpened:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotOnboardingTriggerSource.
+const (
+	BotOnboardingTriggerSourceGithub BotOnboardingTriggerSource = "github"
+)
+
+// Valid indicates whether the value is a known member of the BotOnboardingTriggerSource enum.
+func (e BotOnboardingTriggerSource) Valid() bool {
+	switch e {
+	case BotOnboardingTriggerSourceGithub:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BotPackageSchema.
 const (
 	BotPackageSchemaOrynBot BotPackageSchema = "oryn.bot"
@@ -1124,6 +1199,87 @@ func (e BotSkillSummaryCreatedBy) Valid() bool {
 	case BotSkillByBot:
 		return true
 	case BotSkillByOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotSuggestionKind.
+const (
+	SuggestionCIFailed       BotSuggestionKind = "ci_failed"
+	SuggestionItemStale      BotSuggestionKind = "item_stale"
+	SuggestionPRReady        BotSuggestionKind = "pr_ready"
+	SuggestionScheduleFailed BotSuggestionKind = "schedule_failed"
+	SuggestionThreadError    BotSuggestionKind = "thread_error"
+	SuggestionThreadStuck    BotSuggestionKind = "thread_stuck"
+)
+
+// Valid indicates whether the value is a known member of the BotSuggestionKind enum.
+func (e BotSuggestionKind) Valid() bool {
+	switch e {
+	case SuggestionCIFailed:
+		return true
+	case SuggestionItemStale:
+		return true
+	case SuggestionPRReady:
+		return true
+	case SuggestionScheduleFailed:
+		return true
+	case SuggestionThreadError:
+		return true
+	case SuggestionThreadStuck:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotSuggestionStatus.
+const (
+	SuggestionAccepted  BotSuggestionStatus = "accepted"
+	SuggestionDismissed BotSuggestionStatus = "dismissed"
+	SuggestionExpired   BotSuggestionStatus = "expired"
+	SuggestionOpen      BotSuggestionStatus = "open"
+)
+
+// Valid indicates whether the value is a known member of the BotSuggestionStatus enum.
+func (e BotSuggestionStatus) Valid() bool {
+	switch e {
+	case SuggestionAccepted:
+		return true
+	case SuggestionDismissed:
+		return true
+	case SuggestionExpired:
+		return true
+	case SuggestionOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotTemplateCategory.
+const (
+	BotTemplateCoding  BotTemplateCategory = "coding"
+	BotTemplateGeneral BotTemplateCategory = "general"
+	BotTemplateRelease BotTemplateCategory = "release"
+	BotTemplateReports BotTemplateCategory = "reports"
+	BotTemplateTriage  BotTemplateCategory = "triage"
+)
+
+// Valid indicates whether the value is a known member of the BotTemplateCategory enum.
+func (e BotTemplateCategory) Valid() bool {
+	switch e {
+	case BotTemplateCoding:
+		return true
+	case BotTemplateGeneral:
+		return true
+	case BotTemplateRelease:
+		return true
+	case BotTemplateReports:
+		return true
+	case BotTemplateTriage:
 		return true
 	default:
 		return false
@@ -3782,6 +3938,66 @@ func (e OutputGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for OwnerMemoryChangeBy.
+const (
+	OwnerMemoryChangeByBot   OwnerMemoryChangeBy = "bot"
+	OwnerMemoryChangeByDaily OwnerMemoryChangeBy = "daily"
+	OwnerMemoryChangeByOwner OwnerMemoryChangeBy = "owner"
+	OwnerMemoryChangeByUndo  OwnerMemoryChangeBy = "undo"
+)
+
+// Valid indicates whether the value is a known member of the OwnerMemoryChangeBy enum.
+func (e OwnerMemoryChangeBy) Valid() bool {
+	switch e {
+	case OwnerMemoryChangeByBot:
+		return true
+	case OwnerMemoryChangeByDaily:
+		return true
+	case OwnerMemoryChangeByOwner:
+		return true
+	case OwnerMemoryChangeByUndo:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OwnerMemoryChangeKind.
+const (
+	OwnerMemoryChangeFactInvalidated OwnerMemoryChangeKind = "fact_invalidated"
+	OwnerMemoryChangeFactRestored    OwnerMemoryChangeKind = "fact_restored"
+	OwnerMemoryChangeSourceForgotten OwnerMemoryChangeKind = "source_forgotten"
+	OwnerMemoryChangeTopicArchived   OwnerMemoryChangeKind = "topic_archived"
+	OwnerMemoryChangeTopicCreated    OwnerMemoryChangeKind = "topic_created"
+	OwnerMemoryChangeTopicKept       OwnerMemoryChangeKind = "topic_kept"
+	OwnerMemoryChangeTopicRefreshed  OwnerMemoryChangeKind = "topic_refreshed"
+	OwnerMemoryChangeTopicRestored   OwnerMemoryChangeKind = "topic_restored"
+)
+
+// Valid indicates whether the value is a known member of the OwnerMemoryChangeKind enum.
+func (e OwnerMemoryChangeKind) Valid() bool {
+	switch e {
+	case OwnerMemoryChangeFactInvalidated:
+		return true
+	case OwnerMemoryChangeFactRestored:
+		return true
+	case OwnerMemoryChangeSourceForgotten:
+		return true
+	case OwnerMemoryChangeTopicArchived:
+		return true
+	case OwnerMemoryChangeTopicCreated:
+		return true
+	case OwnerMemoryChangeTopicKept:
+		return true
+	case OwnerMemoryChangeTopicRefreshed:
+		return true
+	case OwnerMemoryChangeTopicRestored:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OwnerMemoryExclusionKind.
 const (
 	OwnerMemoryExclusionProject OwnerMemoryExclusionKind = "project"
@@ -3932,6 +4148,24 @@ func (e OwnerMemoryTopicStatus) Valid() bool {
 	case OwnerMemoryTopicActive:
 		return true
 	case OwnerMemoryTopicArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OwnerMemoryTopicVersionSource.
+const (
+	OwnerMemoryTopicVersionObserved   OwnerMemoryTopicVersionSource = "observed"
+	OwnerMemoryTopicVersionPreRefresh OwnerMemoryTopicVersionSource = "pre_refresh"
+)
+
+// Valid indicates whether the value is a known member of the OwnerMemoryTopicVersionSource enum.
+func (e OwnerMemoryTopicVersionSource) Valid() bool {
+	switch e {
+	case OwnerMemoryTopicVersionObserved:
+		return true
+	case OwnerMemoryTopicVersionPreRefresh:
 		return true
 	default:
 		return false
@@ -5474,6 +5708,282 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WorkItemCreatedBy.
+const (
+	WorkItemCreatedByBot   WorkItemCreatedBy = "bot"
+	WorkItemCreatedByOwner WorkItemCreatedBy = "owner"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemCreatedBy enum.
+func (e WorkItemCreatedBy) Valid() bool {
+	switch e {
+	case WorkItemCreatedByBot:
+		return true
+	case WorkItemCreatedByOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemCreateStatus.
+const (
+	WorkItemCreateStatusPlanned WorkItemCreateStatus = "planned"
+	WorkItemCreateStatusWorking WorkItemCreateStatus = "working"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemCreateStatus enum.
+func (e WorkItemCreateStatus) Valid() bool {
+	switch e {
+	case WorkItemCreateStatusPlanned:
+		return true
+	case WorkItemCreateStatusWorking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemEventActorKind.
+const (
+	WorkItemActorBot   WorkItemEventActorKind = "bot"
+	WorkItemActorOryn  WorkItemEventActorKind = "oryn"
+	WorkItemActorOwner WorkItemEventActorKind = "owner"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemEventActorKind enum.
+func (e WorkItemEventActorKind) Valid() bool {
+	switch e {
+	case WorkItemActorBot:
+		return true
+	case WorkItemActorOryn:
+		return true
+	case WorkItemActorOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemEventKind.
+const (
+	WorkItemEventKindCommented WorkItemEventKind = "commented"
+	WorkItemEventKindEdited    WorkItemEventKind = "edited"
+	WorkItemEventKindLinked    WorkItemEventKind = "linked"
+	WorkItemEventKindMade      WorkItemEventKind = "made"
+	WorkItemEventKindStatus    WorkItemEventKind = "status"
+	WorkItemEventKindUnlinked  WorkItemEventKind = "unlinked"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemEventKind enum.
+func (e WorkItemEventKind) Valid() bool {
+	switch e {
+	case WorkItemEventKindCommented:
+		return true
+	case WorkItemEventKindEdited:
+		return true
+	case WorkItemEventKindLinked:
+		return true
+	case WorkItemEventKindMade:
+		return true
+	case WorkItemEventKindStatus:
+		return true
+	case WorkItemEventKindUnlinked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemLinkKind.
+const (
+	WorkItemLinkKindCard     WorkItemLinkKind = "card"
+	WorkItemLinkKindFile     WorkItemLinkKind = "file"
+	WorkItemLinkKindPr       WorkItemLinkKind = "pr"
+	WorkItemLinkKindSchedule WorkItemLinkKind = "schedule"
+	WorkItemLinkKindThread   WorkItemLinkKind = "thread"
+	WorkItemLinkKindTodo     WorkItemLinkKind = "todo"
+	WorkItemLinkKindURL      WorkItemLinkKind = "url"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemLinkKind enum.
+func (e WorkItemLinkKind) Valid() bool {
+	switch e {
+	case WorkItemLinkKindCard:
+		return true
+	case WorkItemLinkKindFile:
+		return true
+	case WorkItemLinkKindPr:
+		return true
+	case WorkItemLinkKindSchedule:
+		return true
+	case WorkItemLinkKindThread:
+		return true
+	case WorkItemLinkKindTodo:
+		return true
+	case WorkItemLinkKindURL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemLinkViewChecks.
+const (
+	WorkItemLinkChecksFailure WorkItemLinkViewChecks = "failure"
+	WorkItemLinkChecksPending WorkItemLinkViewChecks = "pending"
+	WorkItemLinkChecksSuccess WorkItemLinkViewChecks = "success"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemLinkViewChecks enum.
+func (e WorkItemLinkViewChecks) Valid() bool {
+	switch e {
+	case WorkItemLinkChecksFailure:
+		return true
+	case WorkItemLinkChecksPending:
+		return true
+	case WorkItemLinkChecksSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemLinkViewState.
+const (
+	WorkItemLinkStateApproved  WorkItemLinkViewState = "approved"
+	WorkItemLinkStateClosed    WorkItemLinkViewState = "closed"
+	WorkItemLinkStateCompleted WorkItemLinkViewState = "completed"
+	WorkItemLinkStateDelivered WorkItemLinkViewState = "delivered"
+	WorkItemLinkStateDraft     WorkItemLinkViewState = "draft"
+	WorkItemLinkStateEnabled   WorkItemLinkViewState = "enabled"
+	WorkItemLinkStateExpired   WorkItemLinkViewState = "expired"
+	WorkItemLinkStateFailed    WorkItemLinkViewState = "failed"
+	WorkItemLinkStateMerged    WorkItemLinkViewState = "merged"
+	WorkItemLinkStateMissing   WorkItemLinkViewState = "missing"
+	WorkItemLinkStateNeedsYou  WorkItemLinkViewState = "needs_you"
+	WorkItemLinkStateNone      WorkItemLinkViewState = "none"
+	WorkItemLinkStateOpen      WorkItemLinkViewState = "open"
+	WorkItemLinkStatePaused    WorkItemLinkViewState = "paused"
+	WorkItemLinkStatePending   WorkItemLinkViewState = "pending"
+	WorkItemLinkStateRejected  WorkItemLinkViewState = "rejected"
+	WorkItemLinkStateStopped   WorkItemLinkViewState = "stopped"
+	WorkItemLinkStateUnread    WorkItemLinkViewState = "unread"
+	WorkItemLinkStateWorking   WorkItemLinkViewState = "working"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemLinkViewState enum.
+func (e WorkItemLinkViewState) Valid() bool {
+	switch e {
+	case WorkItemLinkStateApproved:
+		return true
+	case WorkItemLinkStateClosed:
+		return true
+	case WorkItemLinkStateCompleted:
+		return true
+	case WorkItemLinkStateDelivered:
+		return true
+	case WorkItemLinkStateDraft:
+		return true
+	case WorkItemLinkStateEnabled:
+		return true
+	case WorkItemLinkStateExpired:
+		return true
+	case WorkItemLinkStateFailed:
+		return true
+	case WorkItemLinkStateMerged:
+		return true
+	case WorkItemLinkStateMissing:
+		return true
+	case WorkItemLinkStateNeedsYou:
+		return true
+	case WorkItemLinkStateNone:
+		return true
+	case WorkItemLinkStateOpen:
+		return true
+	case WorkItemLinkStatePaused:
+		return true
+	case WorkItemLinkStatePending:
+		return true
+	case WorkItemLinkStateRejected:
+		return true
+	case WorkItemLinkStateStopped:
+		return true
+	case WorkItemLinkStateUnread:
+		return true
+	case WorkItemLinkStateWorking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemOpenWorkKind.
+const (
+	WorkItemOpenWorkKindPr       WorkItemOpenWorkKind = "pr"
+	WorkItemOpenWorkKindSchedule WorkItemOpenWorkKind = "schedule"
+	WorkItemOpenWorkKindThread   WorkItemOpenWorkKind = "thread"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemOpenWorkKind enum.
+func (e WorkItemOpenWorkKind) Valid() bool {
+	switch e {
+	case WorkItemOpenWorkKindPr:
+		return true
+	case WorkItemOpenWorkKindSchedule:
+		return true
+	case WorkItemOpenWorkKindThread:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemStatus.
+const (
+	WorkItemStatusCanceled WorkItemStatus = "canceled"
+	WorkItemStatusDone     WorkItemStatus = "done"
+	WorkItemStatusPlanned  WorkItemStatus = "planned"
+	WorkItemStatusWaiting  WorkItemStatus = "waiting"
+	WorkItemStatusWorking  WorkItemStatus = "working"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemStatus enum.
+func (e WorkItemStatus) Valid() bool {
+	switch e {
+	case WorkItemStatusCanceled:
+		return true
+	case WorkItemStatusDone:
+		return true
+	case WorkItemStatusPlanned:
+		return true
+	case WorkItemStatusWaiting:
+		return true
+	case WorkItemStatusWorking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WorkItemWaitingOnKind.
+const (
+	WorkItemWaitingOnKindCard   WorkItemWaitingOnKind = "card"
+	WorkItemWaitingOnKindThread WorkItemWaitingOnKind = "thread"
+)
+
+// Valid indicates whether the value is a known member of the WorkItemWaitingOnKind enum.
+func (e WorkItemWaitingOnKind) Valid() bool {
+	switch e {
+	case WorkItemWaitingOnKindCard:
+		return true
+	case WorkItemWaitingOnKindThread:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkspaceArchiveMode.
 const (
 	WorkspaceArchiveGit   WorkspaceArchiveMode = "git"
@@ -6449,6 +6959,21 @@ func (e WsServerUIResolvedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerWorkItemsChangedType.
+const (
+	WsServerWorkItemsChangedTypeWorkItemsChanged WsServerWorkItemsChangedType = "work_items.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerWorkItemsChangedType enum.
+func (e WsServerWorkItemsChangedType) Valid() bool {
+	switch e {
+	case WsServerWorkItemsChangedTypeWorkItemsChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListResearchTopicsParamsState.
 const (
 	ResearchTopicFilterActive    ListResearchTopicsParamsState = "active"
@@ -6548,6 +7073,27 @@ func (e ListThreadsParamsKind) Valid() bool {
 	case ListThreadsKindSpace:
 		return true
 	case ListThreadsKindWork:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListWorkItemsParamsStatus.
+const (
+	WorkItemStatusClassAll    ListWorkItemsParamsStatus = "all"
+	WorkItemStatusClassClosed ListWorkItemsParamsStatus = "closed"
+	WorkItemStatusClassOpen   ListWorkItemsParamsStatus = "open"
+)
+
+// Valid indicates whether the value is a known member of the ListWorkItemsParamsStatus enum.
+func (e ListWorkItemsParamsStatus) Valid() bool {
+	switch e {
+	case WorkItemStatusClassAll:
+		return true
+	case WorkItemStatusClassClosed:
+		return true
+	case WorkItemStatusClassOpen:
 		return true
 	default:
 		return false
@@ -8041,13 +8587,27 @@ type AttachmentList struct {
 
 // AttentionUpcoming defines model for AttentionUpcoming.
 type AttentionUpcoming struct {
-	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
-	BotID BotID               `json:"botId"`
-	Event *GitHubTriggerEvent `json:"event,omitempty"`
+	// Ask `suggestion`：点「开始」时投进 Bot 主线的请求全文（≤2000 字，代码模板拼出）；卡片上要能展开看全文
+	Ask *string `json:"ask,omitempty"`
 
-	// ID 定时 / 触发 / 研究话题的 id
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID `json:"botId"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt *TimestampMs        `json:"createdAt,omitempty"`
+	Event     *GitHubTriggerEvent `json:"event,omitempty"`
+
+	// ExpiresAt `suggestion`：到这时还没处理就过期（创建后 3 天）
+	ExpiresAt *TimestampMs `json:"expiresAt,omitempty"`
+
+	// ID 定时 / 触发 / 研究话题 / 建议的 id
 	ID   string                `json:"id"`
 	Kind AttentionUpcomingKind `json:"kind"`
+
+	// KindDetail 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
+	// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
+	// 在做的事项超过 3 天没动静且没有活着的 worker
+	KindDetail *BotSuggestionKind `json:"kindDetail,omitempty"`
 
 	// Label `trigger`：`issue_labeled` 等待的标签
 	Label *string `json:"label,omitempty"`
@@ -8055,21 +8615,31 @@ type AttentionUpcoming struct {
 	// LastRunAt UTC 毫秒时间戳
 	LastRunAt *TimestampMs `json:"lastRunAt,omitempty"`
 
-	// Name 定时与触发的名字、研究话题的标题
+	// Link `suggestion`：PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略
+	Link *string `json:"link,omitempty"`
+
+	// Name 定时与触发的名字、研究话题的标题；`suggestion` 同 `title`
 	Name string `json:"name"`
 
 	// NextRunAt 只有 `schedule` / `topic` 有
 	NextRunAt *TimestampMs `json:"nextRunAt,omitempty"`
 
-	// ProjectID `prj_<ulid>`
+	// ProjectID `trigger`：规则所在的项目；`suggestion`：涉及的线程或定时所在的项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
 	// Repo `trigger`：项目绑定的 GitHub 仓库 `owner/repo`；项目地址不是 GitHub 仓库时省略
 	Repo     *string `json:"repo,omitempty"`
 	RunCount *int    `json:"runCount,omitempty"`
 
-	// ThreadID `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略
+	// ThreadID `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略。`suggestion`：建议涉及的线程（PR 所在的
+	// 派出线程、出错的线程、定时那次运行的线程）
 	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// Title `suggestion`：一行标题（≤80 字，只由代码拼出，不含外部文本）
+	Title *string `json:"title,omitempty"`
+
+	// Why `suggestion`：为什么值得看（≤400 字；可能含 PR 标题、作者、线程标题等外部文本，已脱敏，只做展示）
+	Why *string `json:"why,omitempty"`
 }
 
 // AttentionUpcomingKind defines model for AttentionUpcomingKind.
@@ -8259,12 +8829,19 @@ type Bot struct {
 	// CreatedBy `owner`（主人建的，含主 Bot）或 `bot:<id>`（由那个 Bot 的工具建的）
 	CreatedBy string `json:"createdBy"`
 
+	// FirstRun M49：首轮还没结束（只有 Web「新建 Bot」与模板创建的 Bot 有首轮；主人第一个回合结束、主线静止且没有待答卡时结束，
+	// 之后广播 `bots.changed`）。Web 在它为真且对话为空时显示首轮空状态。省略 = 否
+	FirstRun *bool `json:"firstRun,omitempty"`
+
 	// ID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 	ID        BotID `json:"id"`
 	IsPrimary bool  `json:"isPrimary"`
 
 	// Name 显示名；省略 = 未设置
 	Name *string `json:"name,omitempty"`
+
+	// Onboarding M49：首轮还没结束、且是从内置模板建的 Bot 才有：模板的上手说明（Web 首轮空状态用其中的 `firstChat`）；其余省略
+	Onboarding *BotOnboarding `json:"onboarding,omitempty"`
 
 	// Persona persona；省略 = 未设置
 	Persona *string `json:"persona,omitempty"`
@@ -8399,12 +8976,16 @@ type BotImportPreviewBot struct {
 	ExistingBotID *BotID `json:"existingBotId,omitempty"`
 
 	// Key 来源键：`id:<sourceId>` 或 `name:<小写名字>`；选择时用它
-	Key         string             `json:"key"`
-	MemoryCount int                `json:"memoryCount"`
-	Name        string             `json:"name"`
-	Notes       *string            `json:"notes,omitempty"`
-	Persona     string             `json:"persona"`
-	Routines    []BotImportRoutine `json:"routines"`
+	Key         string  `json:"key"`
+	MemoryCount int     `json:"memoryCount"`
+	Name        string  `json:"name"`
+	Notes       *string `json:"notes,omitempty"`
+
+	// Onboarding M49：上手说明（可选；版本号仍为 1，导出不带）。全部是给主人看、给 Bot 参考的数据：首轮时 Bot 照 `reports` 告诉主人什么时候
+	// 汇报，把 `triggers` 当作建议向主人提议、主人同意后才建，从不自动建。
+	Onboarding *BotOnboarding     `json:"onboarding,omitempty"`
+	Persona    string             `json:"persona"`
+	Routines   []BotImportRoutine `json:"routines"`
 
 	// Secrets 需要重新填写的密钥（只有名字）
 	Secrets []BotPackageSecret `json:"secrets"`
@@ -8530,11 +9111,103 @@ type BotImportSkipped struct {
 	Reason string `json:"reason"`
 }
 
+// BotJournalEntry 专职 Bot 的一条私有工作日志（M49）
+type BotJournalEntry struct {
+	// CreatedAt Hindsight 记下的写入时间（RFC 3339）
+	CreatedAt *string `json:"createdAt,omitempty"`
+
+	// Date 写入日期 YYYY-MM-DD（取自 id）
+	Date string `json:"date"`
+
+	// ID document id：journal:<日期>:<bj_ULID>
+	ID string `json:"id"`
+
+	// Text 原文（[日期] 内容）
+	Text string `json:"text"`
+
+	// ThreadID 写这条日志的对话
+	ThreadID *string `json:"threadId,omitempty"`
+}
+
+// BotJournalList defines model for BotJournalList.
+type BotJournalList struct {
+	HasMore bool              `json:"hasMore"`
+	Items   []BotJournalEntry `json:"items"`
+	Total   int               `json:"total"`
+}
+
 // BotList defines model for BotList.
 type BotList struct {
 	// Bots 主 Bot 在前，专职 Bot 按创建先后
 	Bots []Bot `json:"bots"`
 }
+
+// BotNotesRestore defines model for BotNotesRestore.
+type BotNotesRestore struct {
+	VersionID int64 `json:"versionId"`
+}
+
+// BotNotesVersion 主线备忘被覆盖前的一版（M49）
+type BotNotesVersion struct {
+	// By 覆盖它的一方
+	By BotNotesVersionBy `json:"by"`
+	ID int64             `json:"id"`
+
+	// NotesUpdatedAt UTC 毫秒时间戳
+	NotesUpdatedAt *TimestampMs `json:"notesUpdatedAt,omitempty"`
+
+	// SavedAt UTC 毫秒时间戳
+	SavedAt TimestampMs `json:"savedAt"`
+	Text    string      `json:"text"`
+
+	// ThreadID Bot 覆盖时它的对话
+	ThreadID *string `json:"threadId,omitempty"`
+}
+
+// BotNotesVersionBy 覆盖它的一方
+type BotNotesVersionBy string
+
+// BotNotesVersionList defines model for BotNotesVersionList.
+type BotNotesVersionList struct {
+	Items []BotNotesVersion `json:"items"`
+}
+
+// BotOnboarding M49：上手说明（可选；版本号仍为 1，导出不带）。全部是给主人看、给 Bot 参考的数据：首轮时 Bot 照 `reports` 告诉主人什么时候
+// 汇报，把 `triggers` 当作建议向主人提议、主人同意后才建，从不自动建。
+type BotOnboarding struct {
+	// FirstChat 首轮空状态的文案：它先会做什么（超限截断并警告）
+	FirstChat *string `json:"firstChat,omitempty"`
+
+	// Reports 什么时候汇报（单行；超限截断并警告）
+	Reports *string `json:"reports,omitempty"`
+
+	// Triggers 建议接的 GitHub 触发（超过 5 条只留前 5 条；事件不在五种之内的丢弃并警告）
+	Triggers []BotOnboardingTrigger `json:"triggers,omitempty"`
+}
+
+// BotOnboardingEvent 模板能建议的 GitHub 事件（`GitHubTriggerEvent` 去掉发布哨兵专用的 `workflow_run_completed`）
+type BotOnboardingEvent string
+
+// BotOnboardingTrigger defines model for BotOnboardingTrigger.
+type BotOnboardingTrigger struct {
+	// Event 模板能建议的 GitHub 事件（`GitHubTriggerEvent` 去掉发布哨兵专用的 `workflow_run_completed`）
+	Event BotOnboardingEvent `json:"event"`
+
+	// Label `issue_labeled` 的标签（单行）；其它事件忽略
+	Label *string `json:"label,omitempty"`
+
+	// Name 触发名（单行）
+	Name string `json:"name"`
+
+	// Prompt 每次触发时交给 Bot 的指令
+	Prompt string `json:"prompt"`
+
+	// Source 来源；省略 = github（目前只有 GitHub）
+	Source *BotOnboardingTriggerSource `json:"source,omitempty"`
+}
+
+// BotOnboardingTriggerSource 来源；省略 = github（目前只有 GitHub）
+type BotOnboardingTriggerSource string
 
 // BotPackage M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
 // bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
@@ -8560,6 +9233,10 @@ type BotPackageBot struct {
 
 	// Notes 主线备忘
 	Notes *string `json:"notes,omitempty"`
+
+	// Onboarding M49：上手说明（可选；版本号仍为 1，导出不带）。全部是给主人看、给 Bot 参考的数据：首轮时 Bot 照 `reports` 告诉主人什么时候
+	// 汇报，把 `triggers` 当作建议向主人提议、主人同意后才建，从不自动建。
+	Onboarding *BotOnboarding `json:"onboarding,omitempty"`
 
 	// Persona persona（第二人称写这个 Bot 的职责与风格）
 	Persona  *string             `json:"persona,omitempty"`
@@ -8622,6 +9299,46 @@ type BotPackageSource struct {
 
 	// Product 导出它的产品（Oryn、Grok Bot、ChatGPT…）
 	Product *string `json:"product,omitempty"`
+}
+
+// BotPatrol defines model for BotPatrol.
+type BotPatrol struct {
+	// Custom 主人改过开关（不再跟随默认）；省略 = 跟随默认
+	Custom *bool `json:"custom,omitempty"`
+
+	// Default 这个 Bot 的默认值（专职 Bot 开、主 Bot 关）
+	Default bool `json:"default"`
+
+	// LastRunAt UTC 毫秒时间戳
+	LastRunAt *TimestampMs `json:"lastRunAt,omitempty"`
+
+	// NextAt 下一轮的时刻；关着、没有范围或已归档时省略
+	NextAt *TimestampMs `json:"nextAt,omitempty"`
+
+	// On 生效的开关
+	On     bool            `json:"on"`
+	Recent []BotSuggestion `json:"recent"`
+
+	// Scope 巡视看得到的范围（任一大于 0 才跑）
+	Scope BotPatrolScope `json:"scope"`
+}
+
+// BotPatrolInput defines model for BotPatrolInput.
+type BotPatrolInput struct {
+	// On true / false = 打开 / 关闭；null = 回到默认
+	On *bool `json:"on"`
+}
+
+// BotPatrolScope 巡视看得到的范围（任一大于 0 才跑）
+type BotPatrolScope struct {
+	// Items 没关的事项（planned / working / waiting）
+	Items int `json:"items"`
+
+	// Schedules 归这个 Bot 的定时
+	Schedules int `json:"schedules"`
+
+	// Threads 派出的工作线程（未归档、未隐藏）
+	Threads int `json:"threads"`
 }
 
 // BotReach 这个 Bot 能碰到什么（M48 `getBotReach`）；全局项（联网、MCP、守门人、GitHub、SSH、密钥）所有 Bot 共用
@@ -8848,10 +9565,65 @@ type BotSkillSummary struct {
 // BotSkillSummaryCreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
 type BotSkillSummaryCreatedBy string
 
+// BotSuggestion 巡视建议（M49）。open 3 天后或条件不再成立时过期；不要了的同一件事 30 天内不再提
+type BotSuggestion struct {
+	// Ask 点「开始」时投进 Bot 主线的请求全文（≤2000 字）
+	Ask string `json:"ask"`
+
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID `json:"botId"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ExpiresAt open 时给：到这时还没处理就过期
+	ExpiresAt *TimestampMs `json:"expiresAt,omitempty"`
+
+	// ID `bsg_…`
+	ID string `json:"id"`
+
+	// Kind 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
+	// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
+	// 在做的事项超过 3 天没动静且没有活着的 worker
+	Kind BotSuggestionKind `json:"kind"`
+
+	// Link PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略
+	Link *string `json:"link,omitempty"`
+
+	// ProjectID `prj_<ulid>`
+	ProjectID *ProjectID `json:"projectId,omitempty"`
+
+	// ResolvedAt 开始、不要了或过期的时刻；open 时省略
+	ResolvedAt *TimestampMs        `json:"resolvedAt,omitempty"`
+	Status     BotSuggestionStatus `json:"status"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// Title 一行标题（≤80 字，只由代码拼出）
+	Title string `json:"title"`
+
+	// Why 为什么值得看（≤400 字，可能含外部文本，已脱敏，只做展示）
+	Why string `json:"why"`
+}
+
+// BotSuggestionKind 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
+// 线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
+// 在做的事项超过 3 天没动静且没有活着的 worker
+type BotSuggestionKind string
+
+// BotSuggestionStatus defines model for BotSuggestionStatus.
+type BotSuggestionStatus string
+
 // BotTemplate defines model for BotTemplate.
 type BotTemplate struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	// Category M49：分类（展示用，不进包）：`coding` 写代码与评审、`triage` 分诊与排查、`release` 发布、`reports` 简报与汇报、
+	// `general` 研究与写作
+	Category BotTemplateCategory `json:"category"`
+	ID       string              `json:"id"`
+	Name     string              `json:"name"`
 
 	// Package M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
 	// bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
@@ -8861,6 +9633,10 @@ type BotTemplate struct {
 	// Summary 一句话介绍
 	Summary string `json:"summary"`
 }
+
+// BotTemplateCategory M49：分类（展示用，不进包）：`coding` 写代码与评审、`triage` 分诊与排查、`release` 发布、`reports` 简报与汇报、
+// `general` 研究与写作
+type BotTemplateCategory string
 
 // BotTemplateList defines model for BotTemplateList.
 type BotTemplateList struct {
@@ -14281,6 +15057,52 @@ type OwnerMemoryBrief struct {
 	GeneratedAt int64  `json:"generatedAt"`
 }
 
+// OwnerMemoryChange 主人记忆的一条改动（M49）
+type OwnerMemoryChange struct {
+	// After 改动后（source_forgotten 带 deleted、pending、exclusion）
+	After map[string]interface{} `json:"after,omitempty"`
+
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Before 改动前（主题 status、事实 state 等）
+	Before map[string]interface{} `json:"before,omitempty"`
+
+	// By 做这次改动的一方：每日整理、主人、Bot（经 oryn 工具）、撤销
+	By     OwnerMemoryChangeBy   `json:"by"`
+	FactID *string               `json:"factId,omitempty"`
+	ID     string                `json:"id"`
+	Kind   OwnerMemoryChangeKind `json:"kind"`
+
+	// RunID 同一次整理的各条改动共用
+	RunID *string `json:"runId,omitempty"`
+
+	// Subject 显示名（主题名、来源对话标题）；不含事实正文
+	Subject *string `json:"subject,omitempty"`
+
+	// ThreadID Bot 做的改动是它的对话；source_forgotten 是被遗忘的来源
+	ThreadID *string `json:"threadId,omitempty"`
+	TopicID  *string `json:"topicId,omitempty"`
+
+	// Undoable 这类改动能否撤销（与是否已撤销无关，见 undoneAt）
+	Undoable bool `json:"undoable"`
+
+	// UndoneAt UTC 毫秒时间戳
+	UndoneAt *TimestampMs `json:"undoneAt,omitempty"`
+}
+
+// OwnerMemoryChangeBy 做这次改动的一方：每日整理、主人、Bot（经 oryn 工具）、撤销
+type OwnerMemoryChangeBy string
+
+// OwnerMemoryChangeKind defines model for OwnerMemoryChange.Kind.
+type OwnerMemoryChangeKind string
+
+// OwnerMemoryChangeList defines model for OwnerMemoryChangeList.
+type OwnerMemoryChangeList struct {
+	HasMore bool                `json:"hasMore"`
+	Items   []OwnerMemoryChange `json:"items"`
+}
+
 // OwnerMemoryCuration defines model for OwnerMemoryCuration.
 type OwnerMemoryCuration struct {
 	Archived []string `json:"archived"`
@@ -14486,11 +15308,17 @@ type OwnerMemoryStatusState string
 
 // OwnerMemoryTopic defines model for OwnerMemoryTopic.
 type OwnerMemoryTopic struct {
-	// Content 当前内容（注入的就是它）
+	// Content Hindsight 里的当前内容（被固定旧版时注入的是固定的那版）
 	Content         *string `json:"content,omitempty"`
 	ID              string  `json:"id"`
 	LastRefreshedAt *int64  `json:"lastRefreshedAt,omitempty"`
 	Name            string  `json:"name"`
+
+	// NewerThanPin 固定之后又出现了新版本（M49；未固定时为假）
+	NewerThanPin *bool `json:"newerThanPin,omitempty"`
+
+	// PinnedVersionID 被固定用于注入的旧版（M49）
+	PinnedVersionID *string `json:"pinnedVersionId,omitempty"`
 
 	// Scope 范围说明
 	Scope string `json:"scope"`
@@ -14501,6 +15329,9 @@ type OwnerMemoryTopic struct {
 	// Stale 遗忘后等待刷新，期间不进入注入
 	Stale  bool                   `json:"stale"`
 	Status OwnerMemoryTopicStatus `json:"status"`
+
+	// VersionCount 本地存的版本数（M49）
+	VersionCount *int `json:"versionCount,omitempty"`
 }
 
 // OwnerMemoryTopicStatus defines model for OwnerMemoryTopic.Status.
@@ -14510,6 +15341,39 @@ type OwnerMemoryTopicStatus string
 type OwnerMemoryTopicList struct {
 	Items        []OwnerMemoryTopic   `json:"items"`
 	LastCuration *OwnerMemoryCuration `json:"lastCuration,omitempty"`
+}
+
+// OwnerMemoryTopicPin defines model for OwnerMemoryTopicPin.
+type OwnerMemoryTopicPin struct {
+	// VersionID null = 取消固定
+	VersionID *string `json:"versionId"`
+}
+
+// OwnerMemoryTopicVersion 主题文本的一个本地版本（M49）
+type OwnerMemoryTopicVersion struct {
+	// CapturedAt UTC 毫秒时间戳
+	CapturedAt TimestampMs `json:"capturedAt"`
+
+	// Content 正文；遗忘之后清空（不返回）
+	Content *string `json:"content,omitempty"`
+	ID      string  `json:"id"`
+	Pinned  bool    `json:"pinned"`
+
+	// PurgedAt UTC 毫秒时间戳
+	PurgedAt *TimestampMs `json:"purgedAt,omitempty"`
+
+	// Source pre_refresh = 刷新前存的；observed = 读到新内容时补存的
+	Source  OwnerMemoryTopicVersionSource `json:"source"`
+	TopicID string                        `json:"topicId"`
+}
+
+// OwnerMemoryTopicVersionSource pre_refresh = 刷新前存的；observed = 读到新内容时补存的
+type OwnerMemoryTopicVersionSource string
+
+// OwnerMemoryTopicVersionList defines model for OwnerMemoryTopicVersionList.
+type OwnerMemoryTopicVersionList struct {
+	Items           []OwnerMemoryTopicVersion `json:"items"`
+	PinnedVersionID *string                   `json:"pinnedVersionId,omitempty"`
 }
 
 // Passkey defines model for Passkey.
@@ -18145,6 +19009,204 @@ type WebhookChannelConfig struct {
 	URL    string  `json:"url"`
 }
 
+// WorkItem defines model for WorkItem.
+type WorkItem struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID `json:"botId"`
+
+	// CloseNote 关闭说明（取消与强制关闭的理由）
+	CloseNote   *string           `json:"closeNote,omitempty"`
+	ClosedAt    *int64            `json:"closedAt,omitempty"`
+	CreatedAt   int64             `json:"createdAt"`
+	CreatedBy   WorkItemCreatedBy `json:"createdBy"`
+	Description string            `json:"description"`
+
+	// DoneMeans 怎样算完成
+	DoneMeans string `json:"doneMeans"`
+
+	// ID `wit_<ULID>`
+	ID             WorkItemID         `json:"id"`
+	LastActivityAt int64              `json:"lastActivityAt"`
+	LastEventID    int64              `json:"lastEventId"`
+	Links          []WorkItemLinkView `json:"links"`
+
+	// NeedsYou 派生：链接里有待答的卡，或有在等作答的线程
+	NeedsYou bool               `json:"needsYou"`
+	Number   int64              `json:"number"`
+	OpenWork []WorkItemOpenWork `json:"openWork"`
+
+	// OriginThreadID 建它的对话
+	OriginThreadID *string `json:"originThreadId,omitempty"`
+
+	// OthersLastEventID 最后一个不是主人写的事件（「未读」比较用）
+	OthersLastEventID int64 `json:"othersLastEventId"`
+
+	// Status Bot 声明的状态（只存这 5 种；「在等你」「没动静」在读取时现算）
+	Status    WorkItemStatus `json:"status"`
+	Title     string         `json:"title"`
+	UpdatedAt int64          `json:"updatedAt"`
+
+	// Version 乐观并发版本，PATCH 时作 `expectedVersion`
+	Version int64 `json:"version"`
+
+	// WaitNote 只在 waiting：在等什么
+	WaitNote  *string             `json:"waitNote,omitempty"`
+	WaitingOn []WorkItemWaitingOn `json:"waitingOn"`
+}
+
+// WorkItemCreatedBy defines model for WorkItem.CreatedBy.
+type WorkItemCreatedBy string
+
+// WorkItemComment defines model for WorkItemComment.
+type WorkItemComment struct {
+	Text string `json:"text"`
+}
+
+// WorkItemCreate defines model for WorkItemCreate.
+type WorkItemCreate struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID       BotID                 `json:"botId"`
+	Description *string               `json:"description,omitempty"`
+	DoneMeans   *string               `json:"doneMeans,omitempty"`
+	Links       []WorkItemLinkRef     `json:"links,omitempty"`
+	Status      *WorkItemCreateStatus `json:"status,omitempty"`
+	Title       string                `json:"title"`
+}
+
+// WorkItemCreateStatus defines model for WorkItemCreate.Status.
+type WorkItemCreateStatus string
+
+// WorkItemEvent `kind`：`made` 新建、`edited` 改字段（`data.fields` 为改过的字段名）、`status` 改状态（`data.from` / `to` / `note` / `reason` / `force`）、
+// `commented` 评论（`data.text`）、`linked` / `unlinked`（`data.kind` / `ref`）。同一次写入的事件共用 `action`。
+type WorkItemEvent struct {
+	Action        int64                  `json:"action"`
+	ActorBotID    *string                `json:"actorBotId,omitempty"`
+	ActorKind     WorkItemEventActorKind `json:"actorKind"`
+	ActorThreadID *string                `json:"actorThreadId,omitempty"`
+	CreatedAt     int64                  `json:"createdAt"`
+	Data          map[string]interface{} `json:"data"`
+	ID            int64                  `json:"id"`
+
+	// ItemID `wit_<ULID>`
+	ItemID WorkItemID        `json:"itemId"`
+	Kind   WorkItemEventKind `json:"kind"`
+}
+
+// WorkItemEventActorKind defines model for WorkItemEvent.ActorKind.
+type WorkItemEventActorKind string
+
+// WorkItemEventKind defines model for WorkItemEvent.Kind.
+type WorkItemEventKind string
+
+// WorkItemEventList defines model for WorkItemEventList.
+type WorkItemEventList struct {
+	Events []WorkItemEvent `json:"events"`
+}
+
+// WorkItemID `wit_<ULID>`
+type WorkItemID = string
+
+// WorkItemLinkKind `thread` 线程 id；`pr` 写成 `owner/repo#n`；`url` 为 http(s) 链接；`file` 为文件库 id 或路径；`todo` 为项目待办 id（`ptd_…`）；
+// `schedule` 为定时 id（`sch_…`）；`card` 为确认卡 id（`cfm_…`）
+type WorkItemLinkKind string
+
+// WorkItemLinkRef defines model for WorkItemLinkRef.
+type WorkItemLinkRef struct {
+	// Kind `thread` 线程 id；`pr` 写成 `owner/repo#n`；`url` 为 http(s) 链接；`file` 为文件库 id 或路径；`todo` 为项目待办 id（`ptd_…`）；
+	// `schedule` 为定时 id（`sch_…`）；`card` 为确认卡 id（`cfm_…`）
+	Kind WorkItemLinkKind `json:"kind"`
+	Ref  string           `json:"ref"`
+}
+
+// WorkItemLinkView 链接在读取时现算的视图。`state`：线程为 `working`（含 provisioning）/ `needs_you`（awaiting_input）/ `failed`（error）/
+// `completed`（idle）/ `delivered`（已交付）/ `stopped`（已归档）/ `missing`；PR 为 `open` / `draft` / `merged` / `closed`，
+// 缓存里没有时为 `unread`（没读到不等于没有 PR）；卡片为 `pending` / `approved` / `rejected` / `expired` / `failed` / `missing`；
+// 定时为 `enabled` / `paused` / `missing`；`url`、`file`、`todo` 为 `none`。`derived` 为真的是经关联线程（`viaThreadId`）现查出来的 PR，
+// 不是事项自己的链接（`addedEvent` 为 0）。
+type WorkItemLinkView struct {
+	AddedEvent int64 `json:"addedEvent"`
+
+	// CheckedAt PR 缓存的更新时间（不是实时）
+	CheckedAt *int64                  `json:"checkedAt,omitempty"`
+	Checks    *WorkItemLinkViewChecks `json:"checks,omitempty"`
+	Derived   *bool                   `json:"derived,omitempty"`
+
+	// Kind `thread` 线程 id；`pr` 写成 `owner/repo#n`；`url` 为 http(s) 链接；`file` 为文件库 id 或路径；`todo` 为项目待办 id（`ptd_…`）；
+	// `schedule` 为定时 id（`sch_…`）；`card` 为确认卡 id（`cfm_…`）
+	Kind  WorkItemLinkKind      `json:"kind"`
+	Ref   string                `json:"ref"`
+	State WorkItemLinkViewState `json:"state"`
+
+	// Title 线程标题、PR 标题、定时名称（不可信文本，只显示）
+	Title *string `json:"title,omitempty"`
+
+	// URL PR 的 GitHub 地址
+	URL *string `json:"url,omitempty"`
+
+	// ViaThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ViaThreadID *ThreadID `json:"viaThreadId,omitempty"`
+}
+
+// WorkItemLinkViewChecks defines model for WorkItemLinkView.Checks.
+type WorkItemLinkViewChecks string
+
+// WorkItemLinkViewState defines model for WorkItemLinkView.State.
+type WorkItemLinkViewState string
+
+// WorkItemList defines model for WorkItemList.
+type WorkItemList struct {
+	Items []WorkItem `json:"items"`
+
+	// NextCursor 还有更多时给出
+	NextCursor *int64 `json:"nextCursor,omitempty"`
+}
+
+// WorkItemOpenWork 关闭守卫认的未完成工作：open / draft / 没读到的 PR、还活着的线程、启用的定时
+type WorkItemOpenWork struct {
+	Kind  WorkItemOpenWorkKind `json:"kind"`
+	Ref   string               `json:"ref"`
+	State string               `json:"state"`
+}
+
+// WorkItemOpenWorkKind defines model for WorkItemOpenWork.Kind.
+type WorkItemOpenWorkKind string
+
+// WorkItemPatch defines model for WorkItemPatch.
+type WorkItemPatch struct {
+	AddLinks        []WorkItemLinkRef `json:"addLinks,omitempty"`
+	Description     *string           `json:"description,omitempty"`
+	DoneMeans       *string           `json:"doneMeans,omitempty"`
+	ExpectedVersion int64             `json:"expectedVersion"`
+
+	// Force 有未完成的工作也关闭（必须带 reason）
+	Force *bool `json:"force,omitempty"`
+
+	// Note waiting 必填：单行，写明在等什么
+	Note *string `json:"note,omitempty"`
+
+	// Reason `canceled` 与 `force` 必填
+	Reason      *string           `json:"reason,omitempty"`
+	RemoveLinks []WorkItemLinkRef `json:"removeLinks,omitempty"`
+
+	// Status Bot 声明的状态（只存这 5 种；「在等你」「没动静」在读取时现算）
+	Status *WorkItemStatus `json:"status,omitempty"`
+	Title  *string         `json:"title,omitempty"`
+}
+
+// WorkItemStatus Bot 声明的状态（只存这 5 种；「在等你」「没动静」在读取时现算）
+type WorkItemStatus string
+
+// WorkItemWaitingOn 派生的「在等你」：链接里待答的确认卡，或在等作答的线程
+type WorkItemWaitingOn struct {
+	ID   string                `json:"id"`
+	Kind WorkItemWaitingOnKind `json:"kind"`
+}
+
+// WorkItemWaitingOnKind defines model for WorkItemWaitingOn.Kind.
+type WorkItemWaitingOnKind string
+
 // WorkspaceArchiveFailure 一次失败或被跳过的工作区保存（M39）
 type WorkspaceArchiveFailure struct {
 	// ArchiveID 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略
@@ -19093,6 +20155,16 @@ type WsServerUIResolved struct {
 // WsServerUIResolvedType defines model for WsServerUIResolved.Type.
 type WsServerUIResolvedType string
 
+// WsServerWorkItemsChanged M49：某个 Bot 的事项变了（新建、改字段或状态、评论、链接）；发给全部私有连接。客户端让该 Bot 的事项查询失效，WS 每次重新 open 后整体失效一次
+type WsServerWorkItemsChanged struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID                        `json:"botId"`
+	Type  WsServerWorkItemsChangedType `json:"type"`
+}
+
+// WsServerWorkItemsChangedType defines model for WsServerWorkItemsChanged.Type.
+type WsServerWorkItemsChangedType string
+
 // WsTicket defines model for WsTicket.
 type WsTicket struct {
 	// ExpiresIn 秒
@@ -19131,6 +20203,12 @@ type AttachmentIDPath = AttachmentID
 
 // BotIDPath `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 type BotIDPath = BotID
+
+// BotJournalDocIDPath defines model for BotJournalDocIdPath.
+type BotJournalDocIDPath = string
+
+// BotSuggestionIDPath 建议 id（`bsg_…`）
+type BotSuggestionIDPath = string
 
 // BoxActivityLimit defines model for BoxActivityLimit.
 type BoxActivityLimit = int
@@ -19238,6 +20316,9 @@ type OrbScreenQuery = OrbScreenID
 //
 // Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
 type OrbThreadQuery = ThreadID
+
+// OwnerMemoryChangeIDPath defines model for OwnerMemoryChangeIdPath.
+type OwnerMemoryChangeIDPath = string
 
 // OwnerMemoryExplicitIDPath defines model for OwnerMemoryExplicitIdPath.
 type OwnerMemoryExplicitIDPath = string
@@ -19355,6 +20436,9 @@ type ThreadPullRepoQuery = string
 
 // ToQuery UTC 毫秒时间戳
 type ToQuery = TimestampMs
+
+// WorkItemRefPath defines model for WorkItemRefPath.
+type WorkItemRefPath = string
 
 // ListAccessTokenAuditParams defines parameters for ListAccessTokenAudit.
 type ListAccessTokenAuditParams struct {
@@ -19573,6 +20657,12 @@ type ExportBotParams struct {
 
 // ExportBotParamsMemory defines parameters for ExportBot.
 type ExportBotParamsMemory string
+
+// ListBotJournalParams defines parameters for ListBotJournal.
+type ListBotJournalParams struct {
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // GetSkillOfBotParams defines parameters for GetSkillOfBot.
 type GetSkillOfBotParams struct {
@@ -19982,6 +21072,13 @@ type GetOrbTimelineParams struct {
 type GetOwnerMemoryBriefParams struct {
 	// ThreadID 给出时返回该对话的快照（没有或过期时现生成，不写入）；省略 = 现生成
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
+}
+
+// ListOwnerMemoryChangesParams defines parameters for ListOwnerMemoryChanges.
+type ListOwnerMemoryChangesParams struct {
+	// Before 只列这条之前的（上一页最后一条的 id）
+	Before *string `form:"before,omitempty" json:"before,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListOwnerMemoryFactsParams defines parameters for ListOwnerMemoryFacts.
@@ -20431,6 +21528,32 @@ type ListMainMessagesParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListWorkItemsParams defines parameters for ListWorkItems.
+type ListWorkItemsParams struct {
+	// BotID 只看这个 Bot 的（主 Bot 传 `bot_primary`）
+	BotID *BotID `form:"botId,omitempty" json:"botId,omitempty"`
+
+	// Status `open`（缺省：planned / working / waiting）、`closed`（done / canceled）或 `all`
+	Status *ListWorkItemsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Limit 1–100，缺省 50
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`（只要编号小于它的）
+	Cursor *int64 `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListWorkItemsParamsStatus defines parameters for ListWorkItems.
+type ListWorkItemsParamsStatus string
+
+// ListWorkItemEventsParams defines parameters for ListWorkItemEvents.
+type ListWorkItemEventsParams struct {
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+
+	// Limit 1–200，缺省 100
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ProviderReplyFsJSONBody defines parameters for ProviderReplyFs.
 type ProviderReplyFsJSONBody = interface{}
 
@@ -20577,6 +21700,12 @@ type PutBotIdentityJSONRequestBody = AssistantIdentity
 
 // PutBotNotesJSONRequestBody defines body for PutBotNotes for application/json ContentType.
 type PutBotNotesJSONRequestBody = AssistantNotes
+
+// RestoreBotNotesJSONRequestBody defines body for RestoreBotNotes for application/json ContentType.
+type RestoreBotNotesJSONRequestBody = BotNotesRestore
+
+// PutBotPatrolJSONRequestBody defines body for PutBotPatrol for application/json ContentType.
+type PutBotPatrolJSONRequestBody = BotPatrolInput
 
 // CreateBoxJSONRequestBody defines body for CreateBox for application/json ContentType.
 type CreateBoxJSONRequestBody = CreateBoxRequest
@@ -20752,6 +21881,9 @@ type SetOwnerMemoryFactStateJSONRequestBody = OwnerMemoryFactStateUpdate
 // PutOwnerMemorySettingsJSONRequestBody defines body for PutOwnerMemorySettings for application/json ContentType.
 type PutOwnerMemorySettingsJSONRequestBody = OwnerMemorySettingsUpdate
 
+// PinOwnerMemoryTopicVersionJSONRequestBody defines body for PinOwnerMemoryTopicVersion for application/json ContentType.
+type PinOwnerMemoryTopicVersionJSONRequestBody = OwnerMemoryTopicPin
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = ProjectCreate
 
@@ -20925,6 +22057,15 @@ type CreateThreadShareJSONRequestBody = CreateThreadShareRequest
 
 // OpenViewFrameJSONRequestBody defines body for OpenViewFrame for application/json ContentType.
 type OpenViewFrameJSONRequestBody = ViewFrameRequest
+
+// CreateWorkItemJSONRequestBody defines body for CreateWorkItem for application/json ContentType.
+type CreateWorkItemJSONRequestBody = WorkItemCreate
+
+// UpdateWorkItemJSONRequestBody defines body for UpdateWorkItem for application/json ContentType.
+type UpdateWorkItemJSONRequestBody = WorkItemPatch
+
+// CommentWorkItemJSONRequestBody defines body for CommentWorkItem for application/json ContentType.
+type CommentWorkItemJSONRequestBody = WorkItemComment
 
 // ProviderByeJSONRequestBody defines body for ProviderBye for application/json ContentType.
 type ProviderByeJSONRequestBody = ProviderByeRequest
@@ -23442,6 +24583,40 @@ func (t *WsServerMessage) MergeWsServerProjectTodosChanged(v WsServerProjectTodo
 	return err
 }
 
+// AsWsServerWorkItemsChanged returns the union data inside the WsServerMessage as a WsServerWorkItemsChanged
+func (t WsServerMessage) AsWsServerWorkItemsChanged() (WsServerWorkItemsChanged, error) {
+	var body WsServerWorkItemsChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerWorkItemsChanged overwrites any union data inside the WsServerMessage as the provided WsServerWorkItemsChanged
+func (t *WsServerMessage) FromWsServerWorkItemsChanged(v WsServerWorkItemsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"work_items.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerWorkItemsChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerWorkItemsChanged
+func (t *WsServerMessage) MergeWsServerWorkItemsChanged(v WsServerWorkItemsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"work_items.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerArtifactsChanged returns the union data inside the WsServerMessage as a WsServerArtifactsChanged
 func (t WsServerMessage) AsWsServerArtifactsChanged() (WsServerArtifactsChanged, error) {
 	var body WsServerArtifactsChanged
@@ -23810,6 +24985,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerTranscriptReset()
 	case "ui.resolved":
 		return t.AsWsServerUIResolved()
+	case "work_items.changed":
+		return t.AsWsServerWorkItemsChanged()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -24330,6 +25507,12 @@ type ServerInterface interface {
 	// PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
 	// (PUT /api/v1/bots/{id}/identity)
 	PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// ListBotJournal 专职 Bot 的私有工作日志（M49；新的在前，分页）
+	// (GET /api/v1/bots/{id}/journal)
+	ListBotJournal(w http.ResponseWriter, r *http.Request, id BotIDPath, params ListBotJournalParams)
+	// DeleteBotJournal 删除一条私有工作日志（M49；不可恢复）
+	// (DELETE /api/v1/bots/{id}/journal/{docId})
+	DeleteBotJournal(w http.ResponseWriter, r *http.Request, id BotIDPath, docID BotJournalDocIDPath)
 	// GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
 	// (GET /api/v1/bots/{id}/main)
 	GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -24339,6 +25522,21 @@ type ServerInterface interface {
 	// PutBotNotes 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
 	// (PUT /api/v1/bots/{id}/notes)
 	PutBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// RestoreBotNotes 把 Bot 的主线备忘恢复成一个旧版（M49；当前文本也存为旧版，所以恢复可以再撤）
+	// (POST /api/v1/bots/{id}/notes/restore)
+	RestoreBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// ListBotNotesVersions Bot 主线备忘的旧版（M49：最近 10 次被覆盖前的文本，新的在前）
+	// (GET /api/v1/bots/{id}/notes/versions)
+	ListBotNotesVersions(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// GetBotPatrol Bot 的巡视（M49：按规则看它负责的那摊事、生成建议卡；不调模型；主人专用）
+	// (GET /api/v1/bots/{id}/patrol)
+	GetBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// PutBotPatrol 开关 Bot 的巡视（`on` 为 null 回到默认）
+	// (PUT /api/v1/bots/{id}/patrol)
+	PutBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// RunBotPatrol 现在看一眼：立即跑一轮巡视（不等 30 分钟）
+	// (POST /api/v1/bots/{id}/patrol/run)
+	RunBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// GetBotReach 这个 Bot 能碰到什么（M48，只读；主人专用）
 	// (GET /api/v1/bots/{id}/reach)
 	GetBotReach(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -24351,6 +25549,12 @@ type ServerInterface interface {
 	// GetSkillOfBot Bot 技能的一版（缺省现行版本）与全部保留版本的列表（同 `getBotSkill`）
 	// (GET /api/v1/bots/{id}/skills/{name})
 	GetSkillOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath, name string, params GetSkillOfBotParams)
+	// DismissBotSuggestion 不要这条建议：同一件事 30 天内不再提
+	// (POST /api/v1/bots/{id}/suggestions/{sid}/dismiss)
+	DismissBotSuggestion(w http.ResponseWriter, r *http.Request, id BotIDPath, sid BotSuggestionIDPath)
+	// StartBotSuggestion 开始一条建议：把它的 `ask` 以自动消息投进这个 Bot 的主线
+	// (POST /api/v1/bots/{id}/suggestions/{sid}/start)
+	StartBotSuggestion(w http.ResponseWriter, r *http.Request, id BotIDPath, sid BotSuggestionIDPath)
 	// UnarchiveBot 取消归档专职 Bot（主线与因归档暂停的定时随之恢复；未归档时原样返回）
 	// (POST /api/v1/bots/{id}/unarchive)
 	UnarchiveBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -24825,6 +26029,12 @@ type ServerInterface interface {
 	// GetOwnerMemoryBrief 注入预览：助手对话启动时追加到系统提示词的记忆段
 	// (GET /api/v1/owner-memory/brief)
 	GetOwnerMemoryBrief(w http.ResponseWriter, r *http.Request, params GetOwnerMemoryBriefParams)
+	// ListOwnerMemoryChanges 主人记忆的改动清单（M49：每日整理、失效、遗忘与撤销；新的在前；保留 90 天、最多 1000 条）
+	// (GET /api/v1/owner-memory/changes)
+	ListOwnerMemoryChanges(w http.ResponseWriter, r *http.Request, params ListOwnerMemoryChangesParams)
+	// UndoOwnerMemoryChange 撤销一条改动（M49）
+	// (POST /api/v1/owner-memory/changes/{changeId}/undo)
+	UndoOwnerMemoryChange(w http.ResponseWriter, r *http.Request, changeID OwnerMemoryChangeIDPath)
 	// CurateOwnerMemoryTopics 立即运行一次主题整理（新增、归档主题）
 	// (POST /api/v1/owner-memory/curate)
 	CurateOwnerMemoryTopics(w http.ResponseWriter, r *http.Request)
@@ -24882,9 +26092,15 @@ type ServerInterface interface {
 	// ListOwnerMemoryTopics 主题（注入「关于主人」的那部分）与最近一次主题整理的结果
 	// (GET /api/v1/owner-memory/topics)
 	ListOwnerMemoryTopics(w http.ResponseWriter, r *http.Request)
+	// PinOwnerMemoryTopicVersion 固定一个旧版用于注入（M49；versionId 为 null 时取消固定）
+	// (PUT /api/v1/owner-memory/topics/{topicId}/pin)
+	PinOwnerMemoryTopicVersion(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
 	// RefreshOwnerMemoryTopic 立即刷新一个主题（不受刷新间隔限制）
 	// (POST /api/v1/owner-memory/topics/{topicId}/refresh)
 	RefreshOwnerMemoryTopic(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
+	// ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
+	// (GET /api/v1/owner-memory/topics/{topicId}/versions)
+	ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
 	// ListProjects 项目列表
 	// (GET /api/v1/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
@@ -25434,6 +26650,24 @@ type ServerInterface interface {
 	// RemoveThreadWorktree 移除 Oryn 为该 runner 线程建的 worktree（M11b）
 	// (POST /api/v1/threads/{id}/worktree/remove)
 	RemoveThreadWorktree(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListWorkItems 事项列表（M49，主人专用）
+	// (GET /api/v1/work-items)
+	ListWorkItems(w http.ResponseWriter, r *http.Request, params ListWorkItemsParams)
+	// CreateWorkItem 主人新建一个事项（M49）
+	// (POST /api/v1/work-items)
+	CreateWorkItem(w http.ResponseWriter, r *http.Request)
+	// GetWorkItem 一个事项（含现算的链接视图、未完成的工作与「在等你」）
+	// (GET /api/v1/work-items/{ref})
+	GetWorkItem(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath)
+	// UpdateWorkItem 主人改事项的字段、状态或链接（M49）
+	// (PATCH /api/v1/work-items/{ref})
+	UpdateWorkItem(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath)
+	// CommentWorkItem 主人在事项上评论（M49）
+	// (POST /api/v1/work-items/{ref}/comments)
+	CommentWorkItem(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath)
+	// ListWorkItemEvents 事项的事件时间线（从旧到新）
+	// (GET /api/v1/work-items/{ref}/events)
+	ListWorkItemEvents(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath, params ListWorkItemEventsParams)
 	// GetWorkspaceArchiveUsage 工作区备份（闲置回收与跨 provider 热换的归档）的用量、上限与最近的失败（M39）
 	// (GET /api/v1/workspace-archives/usage)
 	GetWorkspaceArchiveUsage(w http.ResponseWriter, r *http.Request)
@@ -26271,6 +27505,18 @@ func (_ Unimplemented) PutBotIdentity(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListBotJournal 专职 Bot 的私有工作日志（M49；新的在前，分页）
+// (GET /api/v1/bots/{id}/journal)
+func (_ Unimplemented) ListBotJournal(w http.ResponseWriter, r *http.Request, id BotIDPath, params ListBotJournalParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBotJournal 删除一条私有工作日志（M49；不可恢复）
+// (DELETE /api/v1/bots/{id}/journal/{docId})
+func (_ Unimplemented) DeleteBotJournal(w http.ResponseWriter, r *http.Request, id BotIDPath, docID BotJournalDocIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetBotMain Bot 的主线对话（M44；没有则创建；形状同 `getAssistantMain`）
 // (GET /api/v1/bots/{id}/main)
 func (_ Unimplemented) GetBotMain(w http.ResponseWriter, r *http.Request, id BotIDPath) {
@@ -26286,6 +27532,36 @@ func (_ Unimplemented) GetBotNotes(w http.ResponseWriter, r *http.Request, id Bo
 // PutBotNotes 改写 Bot 的主线备忘（整体替换，上限 1500 字，超出 → 400 `invalid_request`）
 // (PUT /api/v1/bots/{id}/notes)
 func (_ Unimplemented) PutBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreBotNotes 把 Bot 的主线备忘恢复成一个旧版（M49；当前文本也存为旧版，所以恢复可以再撤）
+// (POST /api/v1/bots/{id}/notes/restore)
+func (_ Unimplemented) RestoreBotNotes(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBotNotesVersions Bot 主线备忘的旧版（M49：最近 10 次被覆盖前的文本，新的在前）
+// (GET /api/v1/bots/{id}/notes/versions)
+func (_ Unimplemented) ListBotNotesVersions(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotPatrol Bot 的巡视（M49：按规则看它负责的那摊事、生成建议卡；不调模型；主人专用）
+// (GET /api/v1/bots/{id}/patrol)
+func (_ Unimplemented) GetBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBotPatrol 开关 Bot 的巡视（`on` 为 null 回到默认）
+// (PUT /api/v1/bots/{id}/patrol)
+func (_ Unimplemented) PutBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RunBotPatrol 现在看一眼：立即跑一轮巡视（不等 30 分钟）
+// (POST /api/v1/bots/{id}/patrol/run)
+func (_ Unimplemented) RunBotPatrol(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -26310,6 +27586,18 @@ func (_ Unimplemented) DeleteSkillOfBot(w http.ResponseWriter, r *http.Request, 
 // GetSkillOfBot Bot 技能的一版（缺省现行版本）与全部保留版本的列表（同 `getBotSkill`）
 // (GET /api/v1/bots/{id}/skills/{name})
 func (_ Unimplemented) GetSkillOfBot(w http.ResponseWriter, r *http.Request, id BotIDPath, name string, params GetSkillOfBotParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DismissBotSuggestion 不要这条建议：同一件事 30 天内不再提
+// (POST /api/v1/bots/{id}/suggestions/{sid}/dismiss)
+func (_ Unimplemented) DismissBotSuggestion(w http.ResponseWriter, r *http.Request, id BotIDPath, sid BotSuggestionIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartBotSuggestion 开始一条建议：把它的 `ask` 以自动消息投进这个 Bot 的主线
+// (POST /api/v1/bots/{id}/suggestions/{sid}/start)
+func (_ Unimplemented) StartBotSuggestion(w http.ResponseWriter, r *http.Request, id BotIDPath, sid BotSuggestionIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -27261,6 +28549,18 @@ func (_ Unimplemented) GetOwnerMemoryBrief(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListOwnerMemoryChanges 主人记忆的改动清单（M49：每日整理、失效、遗忘与撤销；新的在前；保留 90 天、最多 1000 条）
+// (GET /api/v1/owner-memory/changes)
+func (_ Unimplemented) ListOwnerMemoryChanges(w http.ResponseWriter, r *http.Request, params ListOwnerMemoryChangesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoOwnerMemoryChange 撤销一条改动（M49）
+// (POST /api/v1/owner-memory/changes/{changeId}/undo)
+func (_ Unimplemented) UndoOwnerMemoryChange(w http.ResponseWriter, r *http.Request, changeID OwnerMemoryChangeIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // CurateOwnerMemoryTopics 立即运行一次主题整理（新增、归档主题）
 // (POST /api/v1/owner-memory/curate)
 func (_ Unimplemented) CurateOwnerMemoryTopics(w http.ResponseWriter, r *http.Request) {
@@ -27375,9 +28675,21 @@ func (_ Unimplemented) ListOwnerMemoryTopics(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PinOwnerMemoryTopicVersion 固定一个旧版用于注入（M49；versionId 为 null 时取消固定）
+// (PUT /api/v1/owner-memory/topics/{topicId}/pin)
+func (_ Unimplemented) PinOwnerMemoryTopicVersion(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // RefreshOwnerMemoryTopic 立即刷新一个主题（不受刷新间隔限制）
 // (POST /api/v1/owner-memory/topics/{topicId}/refresh)
 func (_ Unimplemented) RefreshOwnerMemoryTopic(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
+// (GET /api/v1/owner-memory/topics/{topicId}/versions)
+func (_ Unimplemented) ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -28476,6 +29788,42 @@ func (_ Unimplemented) RestoreThreadWorkspace(w http.ResponseWriter, r *http.Req
 // RemoveThreadWorktree 移除 Oryn 为该 runner 线程建的 worktree（M11b）
 // (POST /api/v1/threads/{id}/worktree/remove)
 func (_ Unimplemented) RemoveThreadWorktree(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListWorkItems 事项列表（M49，主人专用）
+// (GET /api/v1/work-items)
+func (_ Unimplemented) ListWorkItems(w http.ResponseWriter, r *http.Request, params ListWorkItemsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateWorkItem 主人新建一个事项（M49）
+// (POST /api/v1/work-items)
+func (_ Unimplemented) CreateWorkItem(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetWorkItem 一个事项（含现算的链接视图、未完成的工作与「在等你」）
+// (GET /api/v1/work-items/{ref})
+func (_ Unimplemented) GetWorkItem(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateWorkItem 主人改事项的字段、状态或链接（M49）
+// (PATCH /api/v1/work-items/{ref})
+func (_ Unimplemented) UpdateWorkItem(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CommentWorkItem 主人在事项上评论（M49）
+// (POST /api/v1/work-items/{ref}/comments)
+func (_ Unimplemented) CommentWorkItem(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListWorkItemEvents 事项的事件时间线（从旧到新）
+// (GET /api/v1/work-items/{ref}/events)
+func (_ Unimplemented) ListWorkItemEvents(w http.ResponseWriter, r *http.Request, ref WorkItemRefPath, params ListWorkItemEventsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -32097,6 +33445,96 @@ func (siw *ServerInterfaceWrapper) PutBotIdentity(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListBotJournal operation middleware
+func (siw *ServerInterfaceWrapper) ListBotJournal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBotJournalParams
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBotJournal(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBotJournal operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBotJournal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "docId" -------------
+	var docID BotJournalDocIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "docId", chi.URLParam(r, "docId"), &docID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "docId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBotJournal(w, r, id, docID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetBotMain operation middleware
 func (siw *ServerInterfaceWrapper) GetBotMain(w http.ResponseWriter, r *http.Request) {
 
@@ -32166,6 +33604,136 @@ func (siw *ServerInterfaceWrapper) PutBotNotes(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutBotNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreBotNotes operation middleware
+func (siw *ServerInterfaceWrapper) RestoreBotNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreBotNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBotNotesVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListBotNotesVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBotNotesVersions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotPatrol operation middleware
+func (siw *ServerInterfaceWrapper) GetBotPatrol(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotPatrol(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBotPatrol operation middleware
+func (siw *ServerInterfaceWrapper) PutBotPatrol(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBotPatrol(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunBotPatrol operation middleware
+func (siw *ServerInterfaceWrapper) RunBotPatrol(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunBotPatrol(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -32304,6 +33872,76 @@ func (siw *ServerInterfaceWrapper) GetSkillOfBot(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSkillOfBot(w, r, id, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissBotSuggestion operation middleware
+func (siw *ServerInterfaceWrapper) DismissBotSuggestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid BotSuggestionIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissBotSuggestion(w, r, id, sid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartBotSuggestion operation middleware
+func (siw *ServerInterfaceWrapper) StartBotSuggestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sid" -------------
+	var sid BotSuggestionIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sid", chi.URLParam(r, "sid"), &sid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartBotSuggestion(w, r, id, sid)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -37186,6 +38824,78 @@ func (siw *ServerInterfaceWrapper) GetOwnerMemoryBrief(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// ListOwnerMemoryChanges operation middleware
+func (siw *ServerInterfaceWrapper) ListOwnerMemoryChanges(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOwnerMemoryChangesParams
+
+	// ------------- Optional query parameter "before" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "before"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOwnerMemoryChanges(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoOwnerMemoryChange operation middleware
+func (siw *ServerInterfaceWrapper) UndoOwnerMemoryChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "changeId" -------------
+	var changeID OwnerMemoryChangeIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "changeId", chi.URLParam(r, "changeId"), &changeID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "changeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoOwnerMemoryChange(w, r, changeID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CurateOwnerMemoryTopics operation middleware
 func (siw *ServerInterfaceWrapper) CurateOwnerMemoryTopics(w http.ResponseWriter, r *http.Request) {
 
@@ -37644,6 +39354,32 @@ func (siw *ServerInterfaceWrapper) ListOwnerMemoryTopics(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PinOwnerMemoryTopicVersion operation middleware
+func (siw *ServerInterfaceWrapper) PinOwnerMemoryTopicVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "topicId" -------------
+	var topicID OwnerMemoryTopicIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "topicId", chi.URLParam(r, "topicId"), &topicID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "topicId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PinOwnerMemoryTopicVersion(w, r, topicID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RefreshOwnerMemoryTopic operation middleware
 func (siw *ServerInterfaceWrapper) RefreshOwnerMemoryTopic(w http.ResponseWriter, r *http.Request) {
 
@@ -37661,6 +39397,32 @@ func (siw *ServerInterfaceWrapper) RefreshOwnerMemoryTopic(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RefreshOwnerMemoryTopic(w, r, topicID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOwnerMemoryTopicVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "topicId" -------------
+	var topicID OwnerMemoryTopicIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "topicId", chi.URLParam(r, "topicId"), &topicID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "topicId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOwnerMemoryTopicVersions(w, r, topicID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -43375,6 +45137,225 @@ func (siw *ServerInterfaceWrapper) RemoveThreadWorktree(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ListWorkItems operation middleware
+func (siw *ServerInterfaceWrapper) ListWorkItems(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListWorkItemsParams
+
+	// ------------- Optional query parameter "botId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "botId", r.URL.Query(), &params.BotID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "botId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "botId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWorkItems(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateWorkItem operation middleware
+func (siw *ServerInterfaceWrapper) CreateWorkItem(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateWorkItem(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWorkItem operation middleware
+func (siw *ServerInterfaceWrapper) GetWorkItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ref" -------------
+	var ref WorkItemRefPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ref", chi.URLParam(r, "ref"), &ref, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWorkItem(w, r, ref)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateWorkItem operation middleware
+func (siw *ServerInterfaceWrapper) UpdateWorkItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ref" -------------
+	var ref WorkItemRefPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ref", chi.URLParam(r, "ref"), &ref, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateWorkItem(w, r, ref)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CommentWorkItem operation middleware
+func (siw *ServerInterfaceWrapper) CommentWorkItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ref" -------------
+	var ref WorkItemRefPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ref", chi.URLParam(r, "ref"), &ref, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CommentWorkItem(w, r, ref)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListWorkItemEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListWorkItemEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ref" -------------
+	var ref WorkItemRefPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ref", chi.URLParam(r, "ref"), &ref, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListWorkItemEventsParams
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWorkItemEvents(w, r, ref, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetWorkspaceArchiveUsage operation middleware
 func (siw *ServerInterfaceWrapper) GetWorkspaceArchiveUsage(w http.ResponseWriter, r *http.Request) {
 
@@ -44426,6 +46407,24 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/assistant/attention", wrapper.GetAssistantAttention)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/work-items", wrapper.ListWorkItems)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/work-items", wrapper.CreateWorkItem)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/work-items/{ref}", wrapper.GetWorkItem)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/work-items/{ref}", wrapper.UpdateWorkItem)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/work-items/{ref}/events", wrapper.ListWorkItemEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/work-items/{ref}/comments", wrapper.CommentWorkItem)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.GetResearchSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -44513,6 +46512,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/notes", wrapper.PutBotNotes)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/notes/versions", wrapper.ListBotNotesVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/notes/restore", wrapper.RestoreBotNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/journal", wrapper.ListBotJournal)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/bots/{id}/journal/{docId}", wrapper.DeleteBotJournal)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/skills", wrapper.ListSkillsOfBot)
 	})
 	r.Group(func(r chi.Router) {
@@ -44526,6 +46537,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}/reach", wrapper.GetBotReach)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/patrol", wrapper.GetBotPatrol)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/bots/{id}/patrol", wrapper.PutBotPatrol)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/patrol/run", wrapper.RunBotPatrol)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/suggestions/{sid}/start", wrapper.StartBotSuggestion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/suggestions/{sid}/dismiss", wrapper.DismissBotSuggestion)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/wake", wrapper.WakeBotComputer)
@@ -44847,6 +46873,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/owner-memory/curate", wrapper.CurateOwnerMemoryTopics)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/owner-memory/changes", wrapper.ListOwnerMemoryChanges)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/owner-memory/changes/{changeId}/undo", wrapper.UndoOwnerMemoryChange)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/owner-memory/topics/{topicId}/versions", wrapper.ListOwnerMemoryTopicVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/owner-memory/topics/{topicId}/pin", wrapper.PinOwnerMemoryTopicVersion)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/owner-memory/brief", wrapper.GetOwnerMemoryBrief)

@@ -203,6 +203,9 @@ type reportBody struct {
 	Reply    string `json:"reply,omitempty"`
 	Error    string `json:"error,omitempty"`
 	Question string `json:"question,omitempty"`
+	// LinkedItems 是链接了这条线程的事项编号（M49）：Bot 不用回头翻就知道这份回报属于哪件事。放在 JSON 里而不是另起
+	// 一行：Web 的回报解析要求首行之后就是包裹。
+	LinkedItems []int64 `json:"linkedItems,omitempty"`
 }
 
 // 回报的 outcome 取值（TurnEvent.Status 之外）。
@@ -329,6 +332,11 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		return
 	}
 	body.Title = t.Title
+	if its, err := s.st.Q.ListWorkItemsByLink(ctx, db.ListWorkItemsByLinkParams{Kind: "thread", Ref: t.ID}); err == nil {
+		for _, it := range its {
+			body.LinkedItems = append(body.LinkedItems, it.Number)
+		}
+	}
 	if readReply {
 		if body.Reply, err = s.lastAssistantText(ctx, t, maxReportRunes); err != nil {
 			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)

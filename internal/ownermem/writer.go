@@ -298,8 +298,10 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 		}
 	}
 	if len(extra) > 0 {
-		// 失败的删除进入 M16 的重试队列，这里不算写入失败
-		if _, _, err := b.DeleteDocuments(ctx, extra); err != nil {
+		// 失败的删除进入 M16 的重试队列，这里不算写入失败。删掉的是转录里已不存在的内容，同样是遗忘：清洗主题版本（M49）
+		_, _, err := b.DeleteDocuments(ctx, extra)
+		s.purgeVersions(ctx)
+		if err != nil {
 			return err
 		}
 	}
@@ -640,7 +642,9 @@ func (s *Service) forgetLocked(ctx context.Context, b *memory.Bank, threadID str
 		ids = append(ids, c.DocumentID)
 	}
 	if len(ids) > 0 {
-		if out.Deleted, out.Pending, err = b.DeleteDocuments(ctx, ids); err != nil {
+		out.Deleted, out.Pending, err = b.DeleteDocuments(ctx, ids)
+		s.purgeVersions(ctx) // M49 遗忘底线：旧版本可能含刚删掉的内容
+		if err != nil {
 			return out, err
 		}
 	}

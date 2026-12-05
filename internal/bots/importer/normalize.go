@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/identity"
@@ -88,8 +89,36 @@ type Bot struct {
 	Routines                                []Routine
 	Memory                                  []Memory
 	Secrets                                 []Secret
-	Warnings                                []string
+	// Onboarding 是上手说明（M49；包里没有 = nil）。
+	Onboarding *Onboarding
+	Warnings   []string
 }
+
+// 上手说明的上限（M49）。
+const (
+	MaxFirstChatRunes      = 400
+	MaxReportsRunes        = 200
+	MaxOnboardingTriggers  = 5
+	MaxTriggerNameRunes    = 100
+	MaxTriggerLabelRunes   = 100
+	MaxTriggerPromptRunes  = 4000
+	onboardingTriggerSrcGH = "github"
+)
+
+// OnboardingEvents 是上手说明能建议的 GitHub 事件：GitHubTriggerEvent 去掉发布哨兵专用的 workflow_run_completed。
+var OnboardingEvents = []string{
+	string(apigen.BotOnboardingIssueOpened), string(apigen.BotOnboardingIssueReopened), string(apigen.BotOnboardingIssueLabeled),
+	string(apigen.BotOnboardingMention), string(apigen.BotOnboardingPullRequestOpened),
+}
+
+// Onboarding 是归一化后的上手说明：首轮空状态文案、什么时候汇报、建议接的触发。都是数据，从不自动执行。
+type Onboarding struct {
+	FirstChat, Reports string
+	Triggers           []OnboardingTrigger
+}
+
+// OnboardingTrigger 是一条建议的 GitHub 触发（Source 只有 github）。Label 只对 issue_labeled 有意义。
+type OnboardingTrigger struct{ Event, Name, Label, Prompt string }
 
 // Skill 是规范化后的技能；Key 为 Digest(Name, Content)。
 type Skill struct{ Key, Name, Description, Content string }
@@ -275,7 +304,7 @@ func normalizeBot(item any, i int, now time.Time) (Bot, error) {
 	}
 	var w warner
 	w.ignore("bots["+strconv.Itoa(i)+"]", obj, "sourceId", "name", "title", "persona", "avatarIcon", "skills", "routines",
-		"memory", "notes", "secrets")
+		"memory", "notes", "secrets", "onboarding")
 	b := Bot{Name: text(&w, obj["name"], identity.MaxNameRunes, "名字", true)}
 	if b.Name == "" {
 		return Bot{}, invalid("bots[%d] 缺少名字（name）", i)
@@ -364,6 +393,7 @@ func normalizeBot(item any, i int, now time.Time) (Bot, error) {
 		}
 		b.Secrets = append(b.Secrets, Secret{Name: name, Description: text(&w, m["description"], MaxSecretDescRunes, "密钥说明", true)})
 	}
+	b.Onboarding = normalizeOnboarding(&w, obj["onboarding"], "bots["+strconv.Itoa(i)+"]")
 	b.Warnings = w.finish()
 	return b, nil
 }
@@ -383,6 +413,71 @@ func items(w *warner, v any, max int, label string) []any {
 		list = list[:max]
 	}
 	return list
+}
+
+// normalizeOnboarding 归一化 Bot 的 onboarding：不是对象时警告并忽略；文本按上限截断；触发最多 MaxOnboardingTriggers 条，
+// source 不是 github、事件不在 OnboardingEvents 里、没有 prompt 的丢弃并警告；没有名字的按事件起名。全空 → nil。
+func normalizeOnboarding(w *warner, v any, path string) *Onboarding {
+	if v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		w.warn("onboarding 需要是对象，已忽略")
+		return nil
+	}
+	w.ignore(path+".onboarding", m, "firstChat", "reports", "triggers")
+	o := Onboarding{
+		FirstChat: text(w, m["firstChat"], MaxFirstChatRunes, "上手说明的 firstChat", false),
+		Reports:   text(w, m["reports"], MaxReportsRunes, "上手说明的 reports", true),
+	}
+	for j, it := range items(w, m["triggers"], MaxOnboardingTriggers, "建议的触发") {
+		t, ok := it.(map[string]any)
+		if !ok {
+			w.warn("建议的触发第 %d 项格式无效，已跳过", j+1)
+			continue
+		}
+		w.ignore(path+".onboarding.triggers["+strconv.Itoa(j)+"]", t, "source", "event", "name", "label", "prompt")
+		if src := text(w, t["source"], 40, "建议的触发的 source", true); src != "" && src != onboardingTriggerSrcGH {
+			w.warn("建议的触发第 %d 项来源「%s」不支持（只支持 github），已跳过", j+1, src)
+			continue
+		}
+		ev := text(w, t["event"], 40, "建议的触发的 event", true)
+		if !slices.Contains(OnboardingEvents, ev) {
+			w.warn("建议的触发第 %d 项的事件「%s」不支持，已跳过", j+1, ev)
+			continue
+		}
+		tr := OnboardingTrigger{Event: ev, Name: text(w, t["name"], MaxTriggerNameRunes, "建议的触发名", true),
+			Prompt: text(w, t["prompt"], MaxTriggerPromptRunes, "建议的触发的 prompt", false)}
+		if tr.Prompt == "" {
+			w.warn("建议的触发第 %d 项没有 prompt，已跳过", j+1)
+			continue
+		}
+		if tr.Name == "" {
+			tr.Name = ev
+		}
+		if ev == string(apigen.BotOnboardingIssueLabeled) {
+			tr.Label = text(w, t["label"], MaxTriggerLabelRunes, "建议的触发的 label", true)
+		}
+		o.Triggers = append(o.Triggers, tr)
+	}
+	if o.FirstChat == "" && o.Reports == "" && len(o.Triggers) == 0 {
+		return nil
+	}
+	return &o
+}
+
+// API 把上手说明转成 API 形状（nil → nil）。
+func (o *Onboarding) API() *apigen.BotOnboarding {
+	if o == nil {
+		return nil
+	}
+	out := &apigen.BotOnboarding{FirstChat: opt(o.FirstChat), Reports: opt(o.Reports)}
+	for _, t := range o.Triggers {
+		out.Triggers = append(out.Triggers, apigen.BotOnboardingTrigger{Source: new(apigen.BotOnboardingTriggerSourceGithub),
+			Event: apigen.BotOnboardingEvent(t.Event), Name: t.Name, Label: opt(t.Label), Prompt: t.Prompt})
+	}
+	return out
 }
 
 func normalizeSkill(w *warner, it any, j int, prev []Skill) (Skill, bool) {

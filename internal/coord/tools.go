@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/workitems"
 )
 
 // toolCtx 是一次宿主工具调用的上下文。
@@ -153,6 +154,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolLoadTools:
 		// 按需加载工具组（只给全局助手，toolLoadTools 自己核对）
 		return s.toolLoadTools(ctx, tc)
+	case ToolItemList, ToolItemAdd, ToolItemUpdate:
+		// M49：事项（只给全局助手，itemTool 自己核对）
+		return s.itemTool(ctx, tc)
 	case ToolAbortThread, ToolSetThreadModel:
 		// M19 第三层：中止与改模型（只给全局助手，经 oryn 转来）
 		if c.Kind != threads.KindAssistant {
@@ -495,6 +499,20 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	if c.Kind == threads.KindAssistant {
 		p.OriginBotID = s.threadBotID(ctx, c.ThreadID)
 	}
+	// M49：派出的线程挂到事项上（与建线程同一事务；事项须是这个 Bot 的、没有关闭）
+	var linked db.WorkItem
+	if c.Kind == threads.KindAssistant && a.Item > 0 {
+		var actor workitems.Actor
+		if linked, actor, err = s.itemForThread(ctx, c.ThreadID, a.Item); err != nil {
+			return nil, err
+		}
+		itemID := linked.ID
+		p.InitTx = func(ctx context.Context, q *db.Queries, threadID string) error {
+			_, _, err := s.items.UpdateTx(ctx, q, workitems.UpdateInput{ID: itemID,
+				AddLinks: []workitems.Link{{Kind: workitems.LinkThread, Ref: threadID}}, Actor: actor})
+			return itemErr(err)
+		}
+	}
 	if !s.lim.allow(c.ThreadID+"|create_thread", s.cfg.Now(), createThreadRules) {
 		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
 		return nil, err
@@ -524,6 +542,10 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	}
 	if effectiveRole != "" {
 		res["role"] = effectiveRole
+	}
+	if linked.ID != "" {
+		s.items.Notify(linked.BotID)
+		res["item"] = linked.Number
 	}
 	return res, nil
 }

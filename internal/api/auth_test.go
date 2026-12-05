@@ -54,6 +54,12 @@ type h2Env struct {
 
 func newH2Env(t *testing.T) *h2Env {
 	t.Helper()
+	return newH2EnvWith(t, nil)
+}
+
+// newH2EnvWith 同 newH2Env，建路由之前先经 mod 补装配（mod 可为 nil）。
+func newH2EnvWith(t *testing.T, mod func(*api.Server)) *h2Env {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := store.Open(ctx, dir)
@@ -75,6 +81,9 @@ func newH2Env(t *testing.T) *h2Env {
 	s.Bots = &api.BotsDeps{Service: bots.New(bots.Config{}, st)}
 	s.Rooms = &api.RoomsDeps{Service: rooms.New(rooms.Config{Store: st})}
 	s.Mounts = map[string]http.Handler{api.AppSessionPath: s.AppSessionHandler()}
+	if mod != nil {
+		mod(s)
+	}
 	e.srv = httptest.NewServer(api.NewRouter(s))
 	t.Cleanup(e.srv.Close)
 	return e

@@ -32,9 +32,13 @@ SELECT COUNT(*) FROM bots WHERE is_primary = 0 AND archived_at IS NULL;
 -- A special bot (is_primary = 0). created_by: owner | bot:<id>; computer_binding: shared | none | <orb id>.
 -- name: InsertBot :exec
 INSERT INTO bots (id, name, title, persona, avatar_icon, avatar_image, effort, is_primary, speech_since, created_at,
-                  updated_at, created_by, computer_binding, short_id)
+                  updated_at, created_by, computer_binding, short_id, first_run)
 VALUES (@id, sqlc.narg(name), sqlc.narg(title), @persona, sqlc.narg(avatar_icon), sqlc.narg(avatar_image), sqlc.narg(effort),
-        0, @speech_since, @created_at, @updated_at, @created_by, @computer_binding, CAST(@short_id AS TEXT));
+        0, @speech_since, @created_at, @updated_at, @created_by, @computer_binding, CAST(@short_id AS TEXT), @first_run);
+
+-- M49: ends the bot's first run; 0 rows = not in its first run (already ended, or never had one).
+-- name: EndBotFirstRun :execrows
+UPDATE bots SET first_run = 0, updated_at = @updated_at WHERE id = @id AND first_run = 1;
 
 -- The primary bot cannot be archived; 0 rows = not found, primary, or already archived.
 -- name: ArchiveBot :execrows

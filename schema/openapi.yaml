@@ -5232,7 +5232,9 @@ paths:
         `running`：各 Bot 派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）。
         `upcoming`：定时（`enabled`、有 `nextRunAt`，且交给助手、助手建的新线程定时（不在 Space）、专职 Bot 建的定时，或是这个 Bot
         主线上的提醒；归属是定时的 `botId`，空 = 主 Bot；主 Bot 在非主线线程上设的线程内定时与 orb 内定时无法区分，不列出；按 `nextRunAt`）→
-        GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）。
+        GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）→
+        巡视建议（M49，`kind: suggestion`：open 且未满 3 天，按 `createdAt`；`kindDetail` 是建议种类，带 `title` / `why` / `ask` /
+        `link` / `expiresAt`，开始与不要了走 `startBotSuggestion` / `dismissBotSuggestion`）。
         `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
         变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
       parameters:
@@ -5246,6 +5248,149 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantAttention' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/work-items:
+    get:
+      tags: [spaces]
+      operationId: listWorkItems
+      summary: 事项列表（M49，主人专用）
+      description: |
+        事项是 Bot 声明的承诺与交付物（全库编号、`doneMeans`、链接、事件流）。只存 5 种状态；`needsYou`、`openWork`、链接视图在读取时现算。
+        按编号从新到旧；`cursor` 取上一页的 `nextCursor`。`botId` 省略 = 全部 Bot。对 Bot 的 `oryn` 工具 deny（Bot 用 `item_list`）。
+      parameters:
+        - name: botId
+          in: query
+          description: 只看这个 Bot 的（主 Bot 传 `bot_primary`）
+          schema: { $ref: '#/components/schemas/BotId' }
+        - name: status
+          in: query
+          description: '`open`（缺省：planned / working / waiting）、`closed`（done / canceled）或 `all`'
+          schema: { type: string, enum: [open, closed, all], x-enum-varnames: [WorkItemStatusClassOpen, WorkItemStatusClassClosed, WorkItemStatusClassAll] }
+        - name: limit
+          in: query
+          description: 1–100，缺省 50
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: cursor
+          in: query
+          description: 上一页的 `nextCursor`（只要编号小于它的）
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 事项
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [spaces]
+      operationId: createWorkItem
+      summary: 主人新建一个事项（M49）
+      description: |
+        `createdBy = owner`。写入后给所属 Bot 的主线发一条首行为 `[Oryn item · automatic]` 的自动消息。
+        Bot 不存在或已归档 → 404 `not_found`；字段越界 → 400 `invalid_request`。对 Bot deny（Bot 用 `item_add`）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkItemCreate' }
+      responses:
+        '201':
+          description: 新建的事项
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItem' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/work-items/{ref}:
+    parameters:
+      - { $ref: '#/components/parameters/WorkItemRefPath' }
+    get:
+      tags: [spaces]
+      operationId: getWorkItem
+      summary: 一个事项（含现算的链接视图、未完成的工作与「在等你」）
+      description: 不存在 → 404 `not_found`。对 Bot deny（Bot 用 `item_list` 带 `number`）。
+      responses:
+        '200':
+          description: 事项
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItem' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [spaces]
+      operationId: updateWorkItem
+      summary: 主人改事项的字段、状态或链接（M49）
+      description: |
+        `expectedVersion` 与当前版本不符 → 409 `item_changed`（刷新后再改）。`waiting` 必须带单行、200 字以内的 `note`；
+        `canceled` 必须带 `reason`；`force` 必须带 `reason`。关闭（done / canceled）时还有未完成的工作（open 或 draft 的 PR、
+        缓存里没读到的 PR、还活着的线程、启用的关联定时）→ 409 `item_has_open_work`，除非 `force`；检查后又有新链接加入 → 409 `item_changed`。
+        写入后给所属 Bot 的主线发一条 `[Oryn item · automatic]` 自动消息（同一次写入只发一封，失败重投）。对 Bot deny（Bot 用 `item_update`）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkItemPatch' }
+      responses:
+        '200':
+          description: 改后的事项
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItem' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/work-items/{ref}/events:
+    parameters:
+      - { $ref: '#/components/parameters/WorkItemRefPath' }
+    get:
+      tags: [spaces]
+      operationId: listWorkItemEvents
+      summary: 事项的事件时间线（从旧到新）
+      description: 只要 id 大于 `after` 的。不存在 → 404 `not_found`。对 Bot deny。
+      parameters:
+        - name: after
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: limit
+          in: query
+          description: 1–200，缺省 100
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: 事件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemEventList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/work-items/{ref}/comments:
+    parameters:
+      - { $ref: '#/components/parameters/WorkItemRefPath' }
+    post:
+      tags: [spaces]
+      operationId: commentWorkItem
+      summary: 主人在事项上评论（M49）
+      description: |
+        文本 1–8000 字。写入后给所属 Bot 的主线发一条 `[Oryn item · automatic]` 自动消息。不存在 → 404 `not_found`。对 Bot deny。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkItemComment' }
+      responses:
+        '201':
+          description: 评论后的事项
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItem' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/research/settings:
     get:
@@ -5787,6 +5932,80 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantNotes' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/notes/versions:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: listBotNotesVersions
+      summary: Bot 主线备忘的旧版（M49：最近 10 次被覆盖前的文本，新的在前）
+      responses:
+        '200':
+          description: 旧版
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotNotesVersionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/notes/restore:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: restoreBotNotes
+      summary: 把 Bot 的主线备忘恢复成一个旧版（M49；当前文本也存为旧版，所以恢复可以再撤）
+      description: 旧版不存在或不属于这个 Bot → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotNotesRestore' }
+      responses:
+        '200':
+          description: 恢复后的备忘
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/journal:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: listBotJournal
+      summary: 专职 Bot 的私有工作日志（M49；新的在前，分页）
+      description: |
+        主 Bot 没有私有记忆 → 400 `primary_bot_no_private_memory`；记忆未启用或未配置 → 409 `bot_memory_unavailable`。
+        刚写入的日志在 Hindsight 异步入库，可能有几秒延迟。
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 20 } }
+      responses:
+        '200':
+          description: 一页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotJournalList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/journal/{docId}:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+      - $ref: '#/components/parameters/BotJournalDocIdPath'
+    delete:
+      tags: [spaces]
+      operationId: deleteBotJournal
+      summary: 删除一条私有工作日志（M49；不可恢复）
+      description: 只删 tag 为 `src:bot-journal`、id 以 `journal:` 开头的 document；不是日志或不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除（Hindsight 暂时不可达时进入重试队列） }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/skills:
     parameters:
       - $ref: '#/components/parameters/BotIdPath'
@@ -5869,6 +6088,109 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BotReach' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/patrol:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: getBotPatrol
+      summary: Bot 的巡视（M49：按规则看它负责的那摊事、生成建议卡；不调模型；主人专用）
+      description: |
+        每 30 分钟对开着巡视、且有范围（派出过线程、有定时或有没关的事项）的 Bot 算一次候选：派出线程关联的 PR CI 失败、PR 已绿
+        超过 1 天没合并、派出线程出错或超过 24 小时在 working 没有动静、定时最近一次运行失败、在做的事项超过 3 天没动静且没有
+        在跑的线程。默认专职 Bot 开、主 Bot 关；与后台研究总开关无关。`recent` 是最近 20 条建议（任何状态，新的在前）。
+        对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 巡视状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotPatrol' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [spaces]
+      operationId: putBotPatrol
+      summary: 开关 Bot 的巡视（`on` 为 null 回到默认）
+      description: |
+        关掉时这个 Bot 开着的建议一并过期；打开后下一分钟内跑一轮。已归档的 Bot → 409 `bot_archived`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotPatrolInput' }
+      responses:
+        '200':
+          description: 写入后的巡视状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotPatrol' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/patrol/run:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: runBotPatrol
+      summary: 现在看一眼：立即跑一轮巡视（不等 30 分钟）
+      description: 巡视关着 → 409 `patrol_off`；已归档的 Bot → 409 `bot_archived`。没有范围时照常返回，不生成建议。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 跑完后的巡视状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotPatrol' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/suggestions/{sid}/start:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+      - $ref: '#/components/parameters/BotSuggestionIdPath'
+    post:
+      tags: [spaces]
+      operationId: startBotSuggestion
+      summary: 开始一条建议：把它的 `ask` 以自动消息投进这个 Bot 的主线
+      description: |
+        open → accepted，只能一次；已处理或已过期 → 409 `suggestion_resolved`，不存在或不属于这个 Bot → 404 `not_found`。
+        经主线收件投递，首行 `[Oryn suggestion · started by owner] <title>`，其后是 `ask` 全文；它是自动消息，不算主人原话
+        （`remember` 的 `ownerQuote`、`oryn follow add --quote` 都不认它）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 处理后的建议
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSuggestion' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/suggestions/{sid}/dismiss:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+      - $ref: '#/components/parameters/BotSuggestionIdPath'
+    post:
+      tags: [spaces]
+      operationId: dismissBotSuggestion
+      summary: 不要这条建议：同一件事 30 天内不再提
+      description: open → dismissed，只能一次；已处理或已过期 → 409 `suggestion_resolved`，不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 处理后的建议
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotSuggestion' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}/computer/wake:
     parameters:
@@ -7961,6 +8283,75 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerMemoryCuration' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-memory/changes:
+    get:
+      tags: [owner-memory]
+      operationId: listOwnerMemoryChanges
+      summary: 主人记忆的改动清单（M49：每日整理、失效、遗忘与撤销；新的在前；保留 90 天、最多 1000 条）
+      parameters:
+        - { name: before, in: query, schema: { type: string, pattern: '^omc_[0-9A-Z]{26}$' }, description: 只列这条之前的（上一页最后一条的 id） }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: 一页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerMemoryChangeList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-memory/changes/{changeId}/undo:
+    parameters:
+      - { $ref: '#/components/parameters/OwnerMemoryChangeIdPath' }
+    post:
+      tags: [owner-memory]
+      operationId: undoOwnerMemoryChange
+      summary: 撤销一条改动（M49）
+      description: |
+        主题新建 → 归档；主题归档 → 恢复（恢复后活跃主题超过 12 个 → 409 `topic_limit`）；整理恢复的主题 → 归档；
+        事实失效 → 恢复；事实恢复 → 失效。不可撤的（保留、刷新、按来源遗忘、排除）→ 409 `not_undoable`；
+        已撤销过 → 409 `already_undone`。撤销本身也记一条（by = undo，不可再撤）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已撤销 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-memory/topics/{topicId}/versions:
+    parameters:
+      - { $ref: '#/components/parameters/OwnerMemoryTopicIdPath' }
+    get:
+      tags: [owner-memory]
+      operationId: listOwnerMemoryTopicVersions
+      summary: 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
+      responses:
+        '200':
+          description: 版本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerMemoryTopicVersionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-memory/topics/{topicId}/pin:
+    parameters:
+      - { $ref: '#/components/parameters/OwnerMemoryTopicIdPath' }
+    put:
+      tags: [owner-memory]
+      operationId: pinOwnerMemoryTopicVersion
+      summary: 固定一个旧版用于注入（M49；versionId 为 null 时取消固定）
+      description: |
+        固定只改注入用的文本，不回滚 Hindsight 里的主题；之后出现新版时固定仍然生效（主题上 `newerThanPin` 为真）。
+        任何遗忘或失效之后固定自动清除。版本不属于这个主题 → 404 `not_found`；正文已清空 → 409 `version_purged`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerMemoryTopicPin' }
+      responses:
+        '204': { description: 已固定或已取消 }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/owner-memory/brief:
     get:
@@ -10342,6 +10733,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/BotId' }
+    BotSuggestionIdPath:
+      name: sid
+      in: path
+      required: true
+      schema: { type: string, description: 建议 id（`bsg_…`） }
     RoomIdPath:
       name: id
       in: path
@@ -10363,6 +10759,12 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/ProjectTodoId' }
+    WorkItemRefPath:
+      name: ref
+      in: path
+      required: true
+      description: 事项 id（`wit_…`）或编号
+      schema: { type: string, minLength: 1, maxLength: 64 }
     ProviderIdPath:
       name: id
       in: path
@@ -10415,6 +10817,16 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: '^ome_[0-9A-Z]{26}$' }
+    OwnerMemoryChangeIdPath:
+      name: changeId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^omc_[0-9A-Z]{26}$' }
+    BotJournalDocIdPath:
+      name: docId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^journal:[0-9]{4}-[0-9]{2}-[0-9]{2}:bj_[0-9A-Z]{26}$' }
     OrbIdPath:
       name: id
       in: path
@@ -14889,9 +15301,12 @@ components:
           type: string
           enum: [active, archived]
           x-enum-varnames: [OwnerMemoryTopicActive, OwnerMemoryTopicArchived]
-        content: { type: string, description: 当前内容（注入的就是它） }
+        content: { type: string, description: Hindsight 里的当前内容（被固定旧版时注入的是固定的那版） }
         stale: { type: boolean, description: 遗忘后等待刷新，期间不进入注入 }
         lastRefreshedAt: { type: integer, format: int64 }
+        pinnedVersionId: { type: string, description: 被固定用于注入的旧版（M49） }
+        newerThanPin: { type: boolean, description: 固定之后又出现了新版本（M49；未固定时为假） }
+        versionCount: { type: integer, description: 本地存的版本数（M49） }
     OwnerMemoryCuration:
       type: object
       required: [at, created, archived, kept]
@@ -14909,6 +15324,66 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OwnerMemoryTopic' }
         lastCuration: { $ref: '#/components/schemas/OwnerMemoryCuration' }
+    OwnerMemoryChange:
+      type: object
+      description: 主人记忆的一条改动（M49）
+      required: [id, at, kind, by, undoable]
+      properties:
+        id: { type: string }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        runId: { type: string, description: 同一次整理的各条改动共用 }
+        kind:
+          type: string
+          enum: [topic_created, topic_archived, topic_restored, topic_kept, topic_refreshed, fact_invalidated, fact_restored, source_forgotten]
+          x-enum-varnames: [OwnerMemoryChangeTopicCreated, OwnerMemoryChangeTopicArchived, OwnerMemoryChangeTopicRestored,
+            OwnerMemoryChangeTopicKept, OwnerMemoryChangeTopicRefreshed, OwnerMemoryChangeFactInvalidated, OwnerMemoryChangeFactRestored,
+            OwnerMemoryChangeSourceForgotten]
+        by:
+          type: string
+          description: 做这次改动的一方：每日整理、主人、Bot（经 oryn 工具）、撤销
+          enum: [daily, owner, bot, undo]
+          x-enum-varnames: [OwnerMemoryChangeByDaily, OwnerMemoryChangeByOwner, OwnerMemoryChangeByBot, OwnerMemoryChangeByUndo]
+        topicId: { type: string }
+        factId: { type: string }
+        threadId: { type: string, description: Bot 做的改动是它的对话；source_forgotten 是被遗忘的来源 }
+        subject: { type: string, description: 显示名（主题名、来源对话标题）；不含事实正文 }
+        before: { type: object, additionalProperties: true, description: 改动前（主题 status、事实 state 等） }
+        after: { type: object, additionalProperties: true, description: 改动后（source_forgotten 带 deleted、pending、exclusion） }
+        undoable: { type: boolean, description: 这类改动能否撤销（与是否已撤销无关，见 undoneAt） }
+        undoneAt: { $ref: '#/components/schemas/TimestampMs' }
+    OwnerMemoryChangeList:
+      type: object
+      required: [items, hasMore]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OwnerMemoryChange' } }
+        hasMore: { type: boolean }
+    OwnerMemoryTopicVersion:
+      type: object
+      description: 主题文本的一个本地版本（M49）
+      required: [id, topicId, capturedAt, source, pinned]
+      properties:
+        id: { type: string }
+        topicId: { type: string }
+        content: { type: string, description: 正文；遗忘之后清空（不返回） }
+        capturedAt: { $ref: '#/components/schemas/TimestampMs' }
+        source:
+          type: string
+          description: pre_refresh = 刷新前存的；observed = 读到新内容时补存的
+          enum: [pre_refresh, observed]
+          x-enum-varnames: [OwnerMemoryTopicVersionPreRefresh, OwnerMemoryTopicVersionObserved]
+        purgedAt: { $ref: '#/components/schemas/TimestampMs' }
+        pinned: { type: boolean }
+    OwnerMemoryTopicVersionList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OwnerMemoryTopicVersion' } }
+        pinnedVersionId: { type: string }
+    OwnerMemoryTopicPin:
+      type: object
+      required: [versionId]
+      properties:
+        versionId: { type: string, nullable: true, description: 'null = 取消固定' }
     OwnerMemoryBrief:
       type: object
       required: [content, generatedAt, cached]
@@ -15678,6 +16153,48 @@ components:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
           readOnly: true
+    BotNotesVersion:
+      type: object
+      description: 主线备忘被覆盖前的一版（M49）
+      required: [id, text, savedAt, by]
+      properties:
+        id: { type: integer, format: int64 }
+        text: { type: string }
+        notesUpdatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        savedAt: { $ref: '#/components/schemas/TimestampMs' }
+        by:
+          type: string
+          description: 覆盖它的一方
+          enum: [owner, bot, import, restore]
+          x-enum-varnames: [BotNotesByOwner, BotNotesByBot, BotNotesByImport, BotNotesByRestore]
+        threadId: { type: string, description: Bot 覆盖时它的对话 }
+    BotNotesVersionList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/BotNotesVersion' } }
+    BotNotesRestore:
+      type: object
+      required: [versionId]
+      properties:
+        versionId: { type: integer, format: int64 }
+    BotJournalEntry:
+      type: object
+      description: 专职 Bot 的一条私有工作日志（M49）
+      required: [id, text, date]
+      properties:
+        id: { type: string, description: "document id：journal:<日期>:<bj_ULID>" }
+        text: { type: string, description: "原文（[日期] 内容）" }
+        date: { type: string, description: 写入日期 YYYY-MM-DD（取自 id） }
+        threadId: { type: string, description: 写这条日志的对话 }
+        createdAt: { type: string, description: Hindsight 记下的写入时间（RFC 3339） }
+    BotJournalList:
+      type: object
+      required: [items, total, hasMore]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/BotJournalEntry' } }
+        total: { type: integer }
+        hasMore: { type: boolean }
     BotSkillSummary:
       type: object
       description: M41：主 Bot 技能的一版（不含正文）
@@ -15753,6 +16270,15 @@ components:
             - $ref: '#/components/schemas/TimestampMs'
           description: 归档时刻；省略 = 未归档
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        firstRun:
+          type: boolean
+          description: |
+            M49：首轮还没结束（只有 Web「新建 Bot」与模板创建的 Bot 有首轮；主人第一个回合结束、主线静止且没有待答卡时结束，
+            之后广播 `bots.changed`）。Web 在它为真且对话为空时显示首轮空状态。省略 = 否
+        onboarding:
+          allOf:
+            - $ref: '#/components/schemas/BotOnboarding'
+          description: M49：首轮还没结束、且是从内置模板建的 Bot 才有：模板的上手说明（Web 首轮空状态用其中的 `firstChat`）；其余省略
     BotList:
       type: object
       required: [bots]
@@ -15846,6 +16372,38 @@ components:
           type: array
           maxItems: 100
           items: { $ref: '#/components/schemas/BotPackageSecret' }
+        onboarding: { $ref: '#/components/schemas/BotOnboarding' }
+    BotOnboarding:
+      type: object
+      description: |
+        M49：上手说明（可选；版本号仍为 1，导出不带）。全部是给主人看、给 Bot 参考的数据：首轮时 Bot 照 `reports` 告诉主人什么时候
+        汇报，把 `triggers` 当作建议向主人提议、主人同意后才建，从不自动建。
+      properties:
+        firstChat: { type: string, maxLength: 400, description: 首轮空状态的文案：它先会做什么（超限截断并警告） }
+        reports: { type: string, maxLength: 200, description: 什么时候汇报（单行；超限截断并警告） }
+        triggers:
+          type: array
+          maxItems: 5
+          description: 建议接的 GitHub 触发（超过 5 条只留前 5 条；事件不在五种之内的丢弃并警告）
+          items: { $ref: '#/components/schemas/BotOnboardingTrigger' }
+    BotOnboardingTrigger:
+      type: object
+      required: [name, event, prompt]
+      properties:
+        source:
+          type: string
+          enum: [github]
+          x-enum-varnames: [BotOnboardingTriggerSourceGithub]
+          description: 来源；省略 = github（目前只有 GitHub）
+        event: { $ref: '#/components/schemas/BotOnboardingEvent' }
+        name: { type: string, maxLength: 100, description: 触发名（单行） }
+        label: { type: string, maxLength: 100, description: '`issue_labeled` 的标签（单行）；其它事件忽略' }
+        prompt: { type: string, maxLength: 4000, description: 每次触发时交给 Bot 的指令 }
+    BotOnboardingEvent:
+      type: string
+      description: 模板能建议的 GitHub 事件（`GitHubTriggerEvent` 去掉发布哨兵专用的 `workflow_run_completed`）
+      enum: [issue_opened, issue_reopened, issue_labeled, mention, pull_request_opened]
+      x-enum-varnames: [BotOnboardingIssueOpened, BotOnboardingIssueReopened, BotOnboardingIssueLabeled, BotOnboardingMention, BotOnboardingPullRequestOpened]
     BotPackageSkill:
       type: object
       required: [name, description, content]
@@ -15927,6 +16485,7 @@ components:
           type: array
           description: 需要重新填写的密钥（只有名字）
           items: { $ref: '#/components/schemas/BotPackageSecret' }
+        onboarding: { $ref: '#/components/schemas/BotOnboarding' }
         warnings:
           type: array
           items: { type: string }
@@ -16033,9 +16592,16 @@ components:
           items: { type: string }
     BotTemplate:
       type: object
-      required: [id, name, summary, package]
+      required: [id, category, name, summary, package]
       properties:
         id: { type: string }
+        category:
+          type: string
+          description: |
+            M49：分类（展示用，不进包）：`coding` 写代码与评审、`triage` 分诊与排查、`release` 发布、`reports` 简报与汇报、
+            `general` 研究与写作
+          enum: [coding, triage, release, reports, general]
+          x-enum-varnames: [BotTemplateCoding, BotTemplateTriage, BotTemplateRelease, BotTemplateReports, BotTemplateGeneral]
         name: { type: string }
         summary: { type: string, description: 一句话介绍 }
         package: { $ref: '#/components/schemas/BotPackage' }
@@ -16278,6 +16844,202 @@ components:
         state:
           type: string
           description: 卡的状态，与确认卡一致：`pending`、`approved`、`rejected`、`expired`、`failed`
+    WorkItemId:
+      type: string
+      pattern: '^wit_[0-9A-Za-z]{1,40}$'
+      description: '`wit_<ULID>`'
+    WorkItemStatus:
+      type: string
+      description: Bot 声明的状态（只存这 5 种；「在等你」「没动静」在读取时现算）
+      enum: [planned, working, waiting, done, canceled]
+      x-enum-varnames: [WorkItemStatusPlanned, WorkItemStatusWorking, WorkItemStatusWaiting, WorkItemStatusDone, WorkItemStatusCanceled]
+    WorkItemLinkKind:
+      type: string
+      description: |
+        `thread` 线程 id；`pr` 写成 `owner/repo#n`；`url` 为 http(s) 链接；`file` 为文件库 id 或路径；`todo` 为项目待办 id（`ptd_…`）；
+        `schedule` 为定时 id（`sch_…`）；`card` 为确认卡 id（`cfm_…`）
+      enum: [thread, pr, url, file, todo, schedule, card]
+      x-enum-varnames: [WorkItemLinkKindThread, WorkItemLinkKindPr, WorkItemLinkKindUrl, WorkItemLinkKindFile, WorkItemLinkKindTodo,
+        WorkItemLinkKindSchedule, WorkItemLinkKindCard]
+    WorkItemLinkRef:
+      type: object
+      required: [kind, ref]
+      properties:
+        kind: { $ref: '#/components/schemas/WorkItemLinkKind' }
+        ref: { type: string, minLength: 1, maxLength: 1000 }
+    WorkItemLinkView:
+      type: object
+      description: |
+        链接在读取时现算的视图。`state`：线程为 `working`（含 provisioning）/ `needs_you`（awaiting_input）/ `failed`（error）/
+        `completed`（idle）/ `delivered`（已交付）/ `stopped`（已归档）/ `missing`；PR 为 `open` / `draft` / `merged` / `closed`，
+        缓存里没有时为 `unread`（没读到不等于没有 PR）；卡片为 `pending` / `approved` / `rejected` / `expired` / `failed` / `missing`；
+        定时为 `enabled` / `paused` / `missing`；`url`、`file`、`todo` 为 `none`。`derived` 为真的是经关联线程（`viaThreadId`）现查出来的 PR，
+        不是事项自己的链接（`addedEvent` 为 0）。
+      required: [kind, ref, addedEvent, state]
+      properties:
+        kind: { $ref: '#/components/schemas/WorkItemLinkKind' }
+        ref: { type: string }
+        addedEvent: { type: integer, format: int64 }
+        state:
+          type: string
+          enum: [working, needs_you, failed, completed, delivered, stopped, missing, open, draft, merged, closed, unread, pending,
+            approved, rejected, expired, enabled, paused, none]
+          x-enum-varnames: [WorkItemLinkStateWorking, WorkItemLinkStateNeedsYou, WorkItemLinkStateFailed, WorkItemLinkStateCompleted,
+            WorkItemLinkStateDelivered, WorkItemLinkStateStopped, WorkItemLinkStateMissing, WorkItemLinkStateOpen, WorkItemLinkStateDraft,
+            WorkItemLinkStateMerged, WorkItemLinkStateClosed, WorkItemLinkStateUnread, WorkItemLinkStatePending, WorkItemLinkStateApproved,
+            WorkItemLinkStateRejected, WorkItemLinkStateExpired, WorkItemLinkStateEnabled, WorkItemLinkStatePaused, WorkItemLinkStateNone]
+        title:
+          type: string
+          description: 线程标题、PR 标题、定时名称（不可信文本，只显示）
+        url: { type: string, description: PR 的 GitHub 地址 }
+        checks:
+          type: string
+          enum: [pending, success, failure]
+          x-enum-varnames: [WorkItemLinkChecksPending, WorkItemLinkChecksSuccess, WorkItemLinkChecksFailure]
+        checkedAt:
+          type: integer
+          format: int64
+          description: PR 缓存的更新时间（不是实时）
+        derived: { type: boolean }
+        viaThreadId: { $ref: '#/components/schemas/ThreadId' }
+    WorkItemOpenWork:
+      type: object
+      description: 关闭守卫认的未完成工作：open / draft / 没读到的 PR、还活着的线程、启用的定时
+      required: [kind, ref, state]
+      properties:
+        kind:
+          type: string
+          enum: [pr, thread, schedule]
+          x-enum-varnames: [WorkItemOpenWorkKindPr, WorkItemOpenWorkKindThread, WorkItemOpenWorkKindSchedule]
+        ref: { type: string }
+        state: { type: string }
+    WorkItemWaitingOn:
+      type: object
+      description: 派生的「在等你」：链接里待答的确认卡，或在等作答的线程
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          enum: [card, thread]
+          x-enum-varnames: [WorkItemWaitingOnKindCard, WorkItemWaitingOnKindThread]
+        id: { type: string }
+    WorkItem:
+      type: object
+      required: [id, number, botId, title, description, doneMeans, status, version, lastEventId, othersLastEventId, createdBy,
+        createdAt, updatedAt, lastActivityAt, links, openWork, needsYou, waitingOn]
+      properties:
+        id: { $ref: '#/components/schemas/WorkItemId' }
+        number: { type: integer, format: int64 }
+        botId: { $ref: '#/components/schemas/BotId' }
+        title: { type: string }
+        description: { type: string }
+        doneMeans: { type: string, description: 怎样算完成 }
+        status: { $ref: '#/components/schemas/WorkItemStatus' }
+        waitNote: { type: string, description: 只在 waiting：在等什么 }
+        closeNote: { type: string, description: 关闭说明（取消与强制关闭的理由） }
+        version: { type: integer, format: int64, description: 乐观并发版本，PATCH 时作 `expectedVersion` }
+        lastEventId: { type: integer, format: int64 }
+        othersLastEventId: { type: integer, format: int64, description: 最后一个不是主人写的事件（「未读」比较用） }
+        createdBy:
+          type: string
+          enum: [bot, owner]
+          x-enum-varnames: [WorkItemCreatedByBot, WorkItemCreatedByOwner]
+        originThreadId: { type: string, description: 建它的对话 }
+        createdAt: { type: integer, format: int64 }
+        updatedAt: { type: integer, format: int64 }
+        lastActivityAt: { type: integer, format: int64 }
+        closedAt: { type: integer, format: int64 }
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItemLinkView' }
+        openWork:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItemOpenWork' }
+        needsYou: { type: boolean, description: 派生：链接里有待答的卡，或有在等作答的线程 }
+        waitingOn:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItemWaitingOn' }
+    WorkItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItem' }
+        nextCursor: { type: integer, format: int64, description: 还有更多时给出 }
+    WorkItemEvent:
+      type: object
+      description: |
+        `kind`：`made` 新建、`edited` 改字段（`data.fields` 为改过的字段名）、`status` 改状态（`data.from` / `to` / `note` / `reason` / `force`）、
+        `commented` 评论（`data.text`）、`linked` / `unlinked`（`data.kind` / `ref`）。同一次写入的事件共用 `action`。
+      required: [id, itemId, kind, actorKind, data, action, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        itemId: { $ref: '#/components/schemas/WorkItemId' }
+        kind:
+          type: string
+          enum: [made, edited, status, commented, linked, unlinked]
+          x-enum-varnames: [WorkItemEventKindMade, WorkItemEventKindEdited, WorkItemEventKindStatus, WorkItemEventKindCommented,
+            WorkItemEventKindLinked, WorkItemEventKindUnlinked]
+        actorKind:
+          type: string
+          enum: [bot, owner, oryn]
+          x-enum-varnames: [WorkItemActorBot, WorkItemActorOwner, WorkItemActorOryn]
+        actorBotId: { type: string }
+        actorThreadId: { type: string }
+        data:
+          type: object
+          additionalProperties: true
+        action: { type: integer, format: int64 }
+        createdAt: { type: integer, format: int64 }
+    WorkItemEventList:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItemEvent' }
+    WorkItemCreate:
+      type: object
+      required: [botId, title]
+      properties:
+        botId: { $ref: '#/components/schemas/BotId' }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 20000 }
+        doneMeans: { type: string, maxLength: 2000 }
+        status:
+          type: string
+          enum: [planned, working]
+          x-enum-varnames: [WorkItemCreateStatusPlanned, WorkItemCreateStatusWorking]
+        links:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/WorkItemLinkRef' }
+    WorkItemPatch:
+      type: object
+      required: [expectedVersion]
+      properties:
+        expectedVersion: { type: integer, format: int64 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 20000 }
+        doneMeans: { type: string, maxLength: 2000 }
+        status: { $ref: '#/components/schemas/WorkItemStatus' }
+        note: { type: string, maxLength: 200, description: 'waiting 必填：单行，写明在等什么' }
+        reason: { type: string, maxLength: 2000, description: '`canceled` 与 `force` 必填' }
+        force: { type: boolean, description: 有未完成的工作也关闭（必须带 reason） }
+        addLinks:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/WorkItemLinkRef' }
+        removeLinks:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/WorkItemLinkRef' }
+    WorkItemComment:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 8000 }
     AssistantAttention:
       type: object
       description: 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`）
@@ -16339,8 +17101,8 @@ components:
           description: 卡挂出 / 排队的时间；`worker` 是进入当前状态的时间
     AttentionUpcomingKind:
       type: string
-      enum: [schedule, trigger, topic]
-      x-enum-varnames: [AttentionSchedule, AttentionTrigger, AttentionTopic]
+      enum: [schedule, trigger, topic, suggestion]
+      x-enum-varnames: [AttentionSchedule, AttentionTrigger, AttentionTopic, AttentionSuggestion]
     AttentionUpcoming:
       type: object
       required: [kind, botId, id, name]
@@ -16349,10 +17111,10 @@ components:
         botId: { $ref: '#/components/schemas/BotId' }
         id:
           type: string
-          description: 定时 / 触发 / 研究话题的 id
+          description: 定时 / 触发 / 研究话题 / 建议的 id
         name:
           type: string
-          description: 定时与触发的名字、研究话题的标题
+          description: 定时与触发的名字、研究话题的标题；`suggestion` 同 `title`
         nextRunAt:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -16360,17 +17122,108 @@ components:
         threadId:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
-          description: '`schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略'
+          description: |
+            `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略。`suggestion`：建议涉及的线程（PR 所在的
+            派出线程、出错的线程、定时那次运行的线程）
         event: { $ref: '#/components/schemas/GitHubTriggerEvent' }
         label:
           type: string
           description: '`trigger`：`issue_labeled` 等待的标签'
-        projectId: { $ref: '#/components/schemas/ProjectId' }
+        projectId:
+          allOf:
+            - $ref: '#/components/schemas/ProjectId'
+          description: '`trigger`：规则所在的项目；`suggestion`：涉及的线程或定时所在的项目'
         repo:
           type: string
           description: '`trigger`：项目绑定的 GitHub 仓库 `owner/repo`；项目地址不是 GitHub 仓库时省略'
         lastRunAt: { $ref: '#/components/schemas/TimestampMs' }
         runCount: { type: integer }
+        title:
+          type: string
+          description: '`suggestion`：一行标题（≤80 字，只由代码拼出，不含外部文本）'
+        why:
+          type: string
+          description: '`suggestion`：为什么值得看（≤400 字；可能含 PR 标题、作者、线程标题等外部文本，已脱敏，只做展示）'
+        ask:
+          type: string
+          description: '`suggestion`：点「开始」时投进 Bot 主线的请求全文（≤2000 字，代码模板拼出）；卡片上要能展开看全文'
+        link:
+          type: string
+          description: '`suggestion`：PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        expiresAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: '`suggestion`：到这时还没处理就过期（创建后 3 天）'
+        kindDetail: { $ref: '#/components/schemas/BotSuggestionKind' }
+    BotSuggestionKind:
+      type: string
+      description: |
+        建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
+        线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
+        在做的事项超过 3 天没动静且没有活着的 worker
+      enum: [ci_failed, pr_ready, thread_error, thread_stuck, schedule_failed, item_stale]
+      x-enum-varnames: [SuggestionCIFailed, SuggestionPRReady, SuggestionThreadError, SuggestionThreadStuck, SuggestionScheduleFailed, SuggestionItemStale]
+    BotSuggestionStatus:
+      type: string
+      enum: [open, accepted, dismissed, expired]
+      x-enum-varnames: [SuggestionOpen, SuggestionAccepted, SuggestionDismissed, SuggestionExpired]
+    BotSuggestion:
+      type: object
+      description: 巡视建议（M49）。open 3 天后或条件不再成立时过期；不要了的同一件事 30 天内不再提
+      required: [id, botId, kind, title, why, ask, status, createdAt]
+      properties:
+        id: { type: string, description: '`bsg_…`' }
+        botId: { $ref: '#/components/schemas/BotId' }
+        kind: { $ref: '#/components/schemas/BotSuggestionKind' }
+        title: { type: string, description: 一行标题（≤80 字，只由代码拼出） }
+        why: { type: string, description: 为什么值得看（≤400 字，可能含外部文本，已脱敏，只做展示） }
+        ask: { type: string, description: 点「开始」时投进 Bot 主线的请求全文（≤2000 字） }
+        link: { type: string, description: PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略 }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        status: { $ref: '#/components/schemas/BotSuggestionStatus' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        resolvedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 开始、不要了或过期的时刻；open 时省略
+        expiresAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: open 时给：到这时还没处理就过期
+    BotPatrolScope:
+      type: object
+      description: 巡视看得到的范围（任一大于 0 才跑）
+      required: [threads, schedules, items]
+      properties:
+        threads: { type: integer, description: 派出的工作线程（未归档、未隐藏） }
+        schedules: { type: integer, description: 归这个 Bot 的定时 }
+        items: { type: integer, description: 没关的事项（planned / working / waiting） }
+    BotPatrol:
+      type: object
+      required: [on, default, scope, recent]
+      properties:
+        on: { type: boolean, description: 生效的开关 }
+        default: { type: boolean, description: 这个 Bot 的默认值（专职 Bot 开、主 Bot 关） }
+        custom: { type: boolean, description: 主人改过开关（不再跟随默认）；省略 = 跟随默认 }
+        lastRunAt: { $ref: '#/components/schemas/TimestampMs' }
+        nextAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 下一轮的时刻；关着、没有范围或已归档时省略
+        scope: { $ref: '#/components/schemas/BotPatrolScope' }
+        recent:
+          type: array
+          items: { $ref: '#/components/schemas/BotSuggestion' }
+    BotPatrolInput:
+      type: object
+      required: [on]
+      properties:
+        on:
+          type: boolean
+          nullable: true
+          description: true / false = 打开 / 关闭；null = 回到默认
     AssistantComputer:
       type: object
       description: 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的）
@@ -19079,7 +19932,7 @@ components:
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
-            create_bot, archive_bot]
+            create_bot, archive_bot, add_item, update_item]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -19087,7 +19940,8 @@ components:
             ActionPutThreadFile, ActionWriteProjectConfig, ActionDeleteProjectConfig, ActionShareThread, ActionRevokeShare,
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
-            ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot]
+            ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
+            ActionAddItem, ActionUpdateItem]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -20956,6 +21810,7 @@ components:
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
         - $ref: '#/components/schemas/WsServerProjectTodosChanged'
+        - $ref: '#/components/schemas/WsServerWorkItemsChanged'
         - $ref: '#/components/schemas/WsServerArtifactsChanged'
         - $ref: '#/components/schemas/WsServerArtifactVersion'
         - $ref: '#/components/schemas/WsServerArtifactActivity'
@@ -21000,6 +21855,7 @@ components:
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
           project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
+          work_items.changed: '#/components/schemas/WsServerWorkItemsChanged'
           artifacts.changed: '#/components/schemas/WsServerArtifactsChanged'
           artifact.version: '#/components/schemas/WsServerArtifactVersion'
           artifact.activity: '#/components/schemas/WsServerArtifactActivity'
@@ -21371,6 +22227,13 @@ components:
       properties:
         type: { type: string, enum: [project_todos.changed], x-enum-varnames: [WsServerProjectTodosChangedTypeProjectTodosChanged] }
         projectId: { $ref: '#/components/schemas/ProjectId' }
+    WsServerWorkItemsChanged:
+      type: object
+      description: M49：某个 Bot 的事项变了（新建、改字段或状态、评论、链接）；发给全部私有连接。客户端让该 Bot 的事项查询失效，WS 每次重新 open 后整体失效一次
+      required: [type, botId]
+      properties:
+        type: { type: string, enum: [work_items.changed], x-enum-varnames: [WsServerWorkItemsChangedTypeWorkItemsChanged] }
+        botId: { $ref: '#/components/schemas/BotId' }
     WsServerArtifactsChanged:
       type: object
       description: artifact 列表变了（新建、新版本、改名、删除、恢复、清理、缩略图就绪）；发给全部私有连接。客户端据此让 artifact 列表查询失效，WS 每次重新 open 后也要自行失效一次

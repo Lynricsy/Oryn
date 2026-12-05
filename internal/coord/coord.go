@@ -32,6 +32,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/workitems"
 )
 
 // HostChecker 报告协调宿主是否可用（*coordhost.Host 实现）；不可用时返回带原因的错误。
@@ -151,6 +152,11 @@ type Service struct {
 	todos Todos
 	// bots 是 M41 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。
 	bots *bots.Service
+	// items 是 M49 的事项服务（缺省只读写库、不通知；server 用 SetWorkItems 换成接好了 WS 通知的那份）。
+	items *workitems.Service
+	// itemMailMu 保护事项通知的投递（item_mail.go）：同一时刻只有一个 flushItemMail，与应答落库互斥。
+	itemMailMu sync.Mutex
+	itemMail   itemMailState
 	// mainPush 推送一条主线消息（M41 D3，SetMainPush 设置）；nil = 不推送。
 	mainPush func(ctx context.Context, threadID, text string)
 	// mains 是 Bot id → 主线状态（M44，mains.go；mu 保护）；mainBots 是主线 id → Bot id（Observer 回调据此识别主线，不读库）。
@@ -213,6 +219,8 @@ type Service struct {
 	afterEpisode func(threadID, reason string)
 	// sentInbox（仅测试）在一条合并的收件消息投递成功、标记已投递之后调用。
 	sentInbox func(mainID, text string)
+	// sentItemMail（仅测试）在一条事项通知被主线接受、记为已投递之后调用。
+	sentItemMail func(mainID, text string)
 	// afterSend（仅测试）在 send_message 的 Deliver 成功返回之后、释放 repMu 之前调用。
 	afterSend func()
 	// sentReport（仅测试）在一条回报投递成功之后调用（持 repMu）。
@@ -244,7 +252,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
-		bots: bots.New(bots.Config{Now: cfg.Now}, st),
+		bots:  bots.New(bots.Config{Now: cfg.Now}, st),
+		items: workitems.New(workitems.Config{Now: cfg.Now}, st),
 	}
 	// 确认卡的执行函数（M19）：助手自己的定时删除，以及 oryn 的 confirm 类 REST 操作
 	s.onConfirm(string(apigen.ActionDeleteSchedule), s.confirmDeleteSchedule)
@@ -262,6 +271,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	// M46：Bot 建房间、改成员（R2：不论回合来源一律出卡）
 	s.onConfirm(ToolCreateRoom, s.confirmCreateRoom)
 	s.onConfirm(ToolSetRoomMembers, s.confirmSetRoomMembers)
+	// M49：自动回合里 force 关闭、取消主人建的事项、重开主人取消的事项
+	s.onConfirm(actionUpdateItem, s.confirmUpdateItem)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)
 		s.refreshPolicy = func(ctx context.Context, orbID string) error {
@@ -293,6 +304,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimActions(ctx)
 	s.trimIntents(ctx)
 	s.retryReports(ctx)
+	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
 	trim := time.NewTicker(24 * time.Hour)
 	defer trim.Stop()
@@ -314,6 +326,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-inbox.C:
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.flushItemMail(ctx)
 			s.watchdog(ctx)
 			s.roomSweep(ctx)
 		}

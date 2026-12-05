@@ -262,7 +262,7 @@ func (q *Queries) GetOwnerMemorySource(ctx context.Context, threadID string) (Ow
 }
 
 const getOwnerMemoryTopic = `-- name: GetOwnerMemoryTopic :one
-SELECT model_id, name, scope, seed, status, position, last_refresh_at, last_hit_at, created_at, updated_at FROM owner_memory_topics WHERE model_id = ?1
+SELECT model_id, name, scope, seed, status, position, last_refresh_at, last_hit_at, created_at, updated_at, pinned_version_id FROM owner_memory_topics WHERE model_id = ?1
 `
 
 func (q *Queries) GetOwnerMemoryTopic(ctx context.Context, modelID string) (OwnerMemoryTopic, error) {
@@ -279,6 +279,7 @@ func (q *Queries) GetOwnerMemoryTopic(ctx context.Context, modelID string) (Owne
 		&i.LastHitAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PinnedVersionID,
 	)
 	return i, err
 }
@@ -852,7 +853,7 @@ func (q *Queries) ListOwnerMemorySourcesOfProject(ctx context.Context, projectID
 
 const listOwnerMemoryTopics = `-- name: ListOwnerMemoryTopics :many
 
-SELECT model_id, name, scope, seed, status, position, last_refresh_at, last_hit_at, created_at, updated_at FROM owner_memory_topics ORDER BY seed DESC, position, created_at, model_id
+SELECT model_id, name, scope, seed, status, position, last_refresh_at, last_hit_at, created_at, updated_at, pinned_version_id FROM owner_memory_topics ORDER BY seed DESC, position, created_at, model_id
 `
 
 // ---------- topics ----------
@@ -876,6 +877,7 @@ func (q *Queries) ListOwnerMemoryTopics(ctx context.Context) ([]OwnerMemoryTopic
 			&i.LastHitAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PinnedVersionID,
 		); err != nil {
 			return nil, err
 		}

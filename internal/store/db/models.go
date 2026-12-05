@@ -284,6 +284,8 @@ type Bot struct {
 	MainNotesUpdatedAt *int64  `json:"mainNotesUpdatedAt"`
 	ComputerBinding    string  `json:"computerBinding"`
 	ShortID            *string `json:"shortId"`
+	Patrol             *int64  `json:"patrol"`
+	FirstRun           int64   `json:"firstRun"`
 }
 
 type BotImport struct {
@@ -295,6 +297,21 @@ type BotImport struct {
 	UpdatedAt  int64  `json:"updatedAt"`
 }
 
+type BotNotesVersion struct {
+	ID             int64   `json:"id"`
+	BotID          string  `json:"botId"`
+	Text           string  `json:"text"`
+	NotesUpdatedAt *int64  `json:"notesUpdatedAt"`
+	SavedAt        int64   `json:"savedAt"`
+	Actor          string  `json:"actor"`
+	ThreadID       *string `json:"threadId"`
+}
+
+type BotPatrolState struct {
+	BotID     string `json:"botId"`
+	LastRunAt *int64 `json:"lastRunAt"`
+}
+
 type BotSkill struct {
 	BotID       string `json:"botId"`
 	Name        string `json:"name"`
@@ -303,6 +320,22 @@ type BotSkill struct {
 	Content     string `json:"content"`
 	CreatedBy   string `json:"createdBy"`
 	CreatedAt   int64  `json:"createdAt"`
+}
+
+type BotSuggestion struct {
+	ID           string  `json:"id"`
+	BotID        string  `json:"botId"`
+	Key          string  `json:"key"`
+	Kind         string  `json:"kind"`
+	Title        string  `json:"title"`
+	Why          string  `json:"why"`
+	Ask          string  `json:"ask"`
+	Link         *string `json:"link"`
+	RefThreadID  *string `json:"refThreadId"`
+	RefProjectID *string `json:"refProjectId"`
+	Status       string  `json:"status"`
+	CreatedAt    int64   `json:"createdAt"`
+	ResolvedAt   *int64  `json:"resolvedAt"`
 }
 
 type Box struct {
@@ -1160,6 +1193,22 @@ type Owner struct {
 	ComposerPhrasesEnabled   int64   `json:"composerPhrasesEnabled"`
 }
 
+type OwnerMemoryChange struct {
+	ID       string  `json:"id"`
+	At       int64   `json:"at"`
+	RunID    *string `json:"runId"`
+	Kind     string  `json:"kind"`
+	Actor    string  `json:"actor"`
+	TopicID  *string `json:"topicId"`
+	FactID   *string `json:"factId"`
+	ThreadID *string `json:"threadId"`
+	Subject  *string `json:"subject"`
+	Before   *string `json:"before"`
+	After    *string `json:"after"`
+	Undoable int64   `json:"undoable"`
+	UndoneAt *int64  `json:"undoneAt"`
+}
+
 type OwnerMemoryChunk struct {
 	ThreadID   string `json:"threadId"`
 	Idx        int64  `json:"idx"`
@@ -1222,16 +1271,27 @@ type OwnerMemorySource struct {
 }
 
 type OwnerMemoryTopic struct {
-	ModelID       string `json:"modelId"`
-	Name          string `json:"name"`
-	Scope         string `json:"scope"`
-	Seed          int64  `json:"seed"`
-	Status        string `json:"status"`
-	Position      int64  `json:"position"`
-	LastRefreshAt *int64 `json:"lastRefreshAt"`
-	LastHitAt     *int64 `json:"lastHitAt"`
-	CreatedAt     int64  `json:"createdAt"`
-	UpdatedAt     int64  `json:"updatedAt"`
+	ModelID         string  `json:"modelId"`
+	Name            string  `json:"name"`
+	Scope           string  `json:"scope"`
+	Seed            int64   `json:"seed"`
+	Status          string  `json:"status"`
+	Position        int64   `json:"position"`
+	LastRefreshAt   *int64  `json:"lastRefreshAt"`
+	LastHitAt       *int64  `json:"lastHitAt"`
+	CreatedAt       int64   `json:"createdAt"`
+	UpdatedAt       int64   `json:"updatedAt"`
+	PinnedVersionID *string `json:"pinnedVersionId"`
+}
+
+type OwnerMemoryTopicVersion struct {
+	ID          string  `json:"id"`
+	ModelID     string  `json:"modelId"`
+	Content     *string `json:"content"`
+	ContentHash string  `json:"contentHash"`
+	CapturedAt  int64   `json:"capturedAt"`
+	Source      string  `json:"source"`
+	PurgedAt    *int64  `json:"purgedAt"`
 }
 
 type Passkey struct {
@@ -2038,6 +2098,54 @@ type WebSession struct {
 	VerifiedAt  *int64  `json:"verifiedAt"`
 	PasskeyID   []byte  `json:"passkeyId"`
 	ViaPassword int64   `json:"viaPassword"`
+}
+
+type WorkItem struct {
+	ID                string  `json:"id"`
+	Number            int64   `json:"number"`
+	BotID             string  `json:"botId"`
+	Title             string  `json:"title"`
+	Description       string  `json:"description"`
+	DoneMeans         string  `json:"doneMeans"`
+	Status            string  `json:"status"`
+	WaitNote          *string `json:"waitNote"`
+	CloseNote         *string `json:"closeNote"`
+	Version           int64   `json:"version"`
+	LastEventID       int64   `json:"lastEventId"`
+	OthersLastEventID int64   `json:"othersLastEventId"`
+	CreatedBy         string  `json:"createdBy"`
+	OriginThreadID    *string `json:"originThreadId"`
+	CreatedAt         int64   `json:"createdAt"`
+	UpdatedAt         int64   `json:"updatedAt"`
+	LastActivityAt    int64   `json:"lastActivityAt"`
+	ClosedAt          *int64  `json:"closedAt"`
+}
+
+type WorkItemCounter struct {
+	ID   int64 `json:"id"`
+	Last int64 `json:"last"`
+}
+
+type WorkItemEvent struct {
+	ID            int64   `json:"id"`
+	ItemID        string  `json:"itemId"`
+	Kind          string  `json:"kind"`
+	ActorKind     string  `json:"actorKind"`
+	ActorBotID    *string `json:"actorBotId"`
+	ActorThreadID *string `json:"actorThreadId"`
+	Data          string  `json:"data"`
+	Mail          *string `json:"mail"`
+	Action        int64   `json:"action"`
+	Attempts      int64   `json:"attempts"`
+	NextAt        *int64  `json:"nextAt"`
+	CreatedAt     int64   `json:"createdAt"`
+}
+
+type WorkItemLink struct {
+	ItemID     string `json:"itemId"`
+	Kind       string `json:"kind"`
+	Ref        string `json:"ref"`
+	AddedEvent int64  `json:"addedEvent"`
 }
 
 type WorkspaceArchive struct {

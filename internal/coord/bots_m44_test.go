@@ -150,7 +150,8 @@ func TestRestrictedOfOneBotDoesNotBlockAnother(t *testing.T) {
 	t.Fatal("B 的收件被 A 挡住了")
 }
 
-// 备忘按 Bot：专职 Bot 主线的 update_main_notes 只改它自己的，近况只带自己的。
+// 备忘按 Bot：专职 Bot 主线的 update_main_notes 只改它自己的，近况只带自己的。M49：覆盖时旧文本存为旧版，记下 by = bot
+// 与它的主线。
 func TestNotesPerBot(t *testing.T) {
 	e := newEnv(t, true)
 	a, err := e.c.EnsureMain(e.ctx, "")
@@ -170,6 +171,16 @@ func TestNotesPerBot(t *testing.T) {
 	briefA, err := e.c.mainBrief(e.ctx, a.ID)
 	require.NoError(t, err)
 	assert.NotContains(t, briefA, "B-NOTE")
+
+	r = e.call(mainB, ToolUpdateNotes, `{"text":"B-NOTE-2"}`, true)
+	require.False(t, r.IsError, r.Text)
+	vs, err := e.c.bots.NotesVersions(e.ctx, b.ID)
+	require.NoError(t, err)
+	require.Len(t, vs, 1)
+	assert.Equal(t, "B-NOTE", vs[0].Text)
+	assert.Equal(t, string(bots.NotesByBot), vs[0].Actor)
+	require.NotNil(t, vs[0].ThreadID)
+	assert.Equal(t, mainB.ID, *vs[0].ThreadID)
 }
 
 // tell_owner 在专职 Bot 的主线写它自己的 bot_id。

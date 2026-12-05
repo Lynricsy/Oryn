@@ -22,6 +22,7 @@ type botJSON struct {
 	Persona         *string `json:"persona"`
 	ArchivedAt      *int64  `json:"archivedAt"`
 	CreatedAt       int64   `json:"createdAt"`
+	FirstRun        *bool   `json:"firstRun"`
 }
 
 func listBotIDs(t *testing.T, e *h2Env, c h2Cred, path string) []string {
@@ -70,6 +71,8 @@ func TestBotsAPI(t *testing.T) {
 	assert.Equal(t, "Ada", *ada.Name)
 	assert.Equal(t, "Reads papers.", *ada.Persona)
 	assert.Nil(t, ada.ArchivedAt)
+	require.NotNil(t, ada.FirstRun, "M49：Web 新建的 Bot 带首轮")
+	assert.True(t, *ada.FirstRun)
 
 	// 超过 20 个：照建，带 warning
 	var last botJSON

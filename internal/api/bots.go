@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/identity"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -28,7 +30,7 @@ func (s *Server) ListBots(w http.ResponseWriter, r *http.Request, params apigen.
 	}
 	out := apigen.BotList{Bots: make([]apigen.Bot, 0, len(rows))}
 	for _, b := range rows {
-		out.Bots = append(out.Bots, botJSON(b))
+		out.Bots = append(out.Bots, s.botJSON(r.Context(), b))
 	}
 	WriteJSON(w, http.StatusOK, out)
 }
@@ -44,7 +46,9 @@ func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p := bots.CreateParams{Name: &req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage, CreatedBy: bots.CreatedByOwner}
+	// M49：主人在 Web 新建的 Bot 带首轮（create_bot 工具不带）
+	p := bots.CreateParams{Name: &req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage,
+		CreatedBy: bots.CreatedByOwner, FirstRun: true}
 	if req.Persona != nil {
 		p.Persona = *req.Persona
 	}
@@ -59,7 +63,7 @@ func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 		writeBotErr(w, r, err)
 		return
 	}
-	out := apigen.BotCreated{Bot: botJSON(c.Bot)}
+	out := apigen.BotCreated{Bot: s.botJSON(r.Context(), c.Bot)}
 	if c.Crowded() {
 		msg := fmt.Sprintf("已有 %d 个未归档的专职 Bot，超过建议的 %d 个；不再用的可以归档", c.Active, bots.MaxSpecialBots)
 		out.Warning = &msg
@@ -70,7 +74,7 @@ func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 // GetBot 对应 `GET bots/{id}`。
 func (s *Server) GetBot(w http.ResponseWriter, r *http.Request, id apigen.BotIDPath) {
 	if _, b, ok := s.botByID(w, r, id); ok {
-		WriteJSON(w, http.StatusOK, botJSON(b))
+		WriteJSON(w, http.StatusOK, s.botJSON(r.Context(), b))
 	}
 }
 
@@ -94,7 +98,7 @@ func (s *Server) PutBotIdentity(w http.ResponseWriter, r *http.Request, id apige
 		return
 	}
 	if _, b, ok := s.botByID(w, r, id); ok {
-		WriteJSON(w, http.StatusOK, botJSON(b))
+		WriteJSON(w, http.StatusOK, s.botJSON(r.Context(), b))
 	}
 }
 
@@ -118,7 +122,7 @@ func (s *Server) setBotArchived(w http.ResponseWriter, r *http.Request, id strin
 		writeBotErr(w, r, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, botJSON(b))
+	WriteJSON(w, http.StatusOK, s.botJSON(r.Context(), b))
 }
 
 // GetBotNotes 对应 `GET bots/{id}/notes`。
@@ -145,7 +149,7 @@ func (s *Server) PutBotNotes(w http.ResponseWriter, r *http.Request, id apigen.B
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	n, err := svc.SetNotes(r.Context(), id, in.Text)
+	n, err := svc.SetNotes(r.Context(), id, in.Text, bots.NotesByOwner, "")
 	if err != nil {
 		writeBotErr(w, r, err)
 		return
@@ -197,7 +201,8 @@ func (s *Server) botByID(w http.ResponseWriter, r *http.Request, id string) (*bo
 	return svc, b, true
 }
 
-func botJSON(b db.Bot) apigen.Bot {
+// botJSON 转成 API 形状；首轮还没结束的 Bot 经导入台账带上模板的上手说明（M49；读失败只记日志、不带）。
+func (s *Server) botJSON(ctx context.Context, b db.Bot) apigen.Bot {
 	out := apigen.Bot{
 		ID: b.ID, ShortID: bots.ShortID(b), IsPrimary: bots.IsPrimary(b), CreatedBy: b.CreatedBy,
 		ComputerBinding: b.ComputerBinding, Name: nonEmpty(b.Name), Title: nonEmpty(b.Title),
@@ -205,6 +210,16 @@ func botJSON(b db.Bot) apigen.Bot {
 	}
 	if b.Persona != "" {
 		out.Persona = &b.Persona
+	}
+	if b.FirstRun == 1 {
+		out.FirstRun = new(true)
+		if s.Store != nil {
+			o, err := importer.BotOnboarding(ctx, s.Store.Q, b.ID)
+			if err != nil {
+				slog.Warn("api: 读取 Bot 的模板上手说明失败", "bot", b.ID, "err", err)
+			}
+			out.Onboarding = o.API()
+		}
 	}
 	return out
 }

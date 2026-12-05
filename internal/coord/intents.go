@@ -89,6 +89,9 @@ var toolIntentClass = map[string]string{
 	computerToolPrefix + "edit":     intentVerify,
 	computerToolPrefix + "eval":     intentVerify,
 	computerToolPrefix + "ast_edit": intentVerify,
+	// M49：事项写入（评论不是幂等的）
+	ToolItemAdd:    intentVerify,
+	ToolItemUpdate: intentVerify,
 }
 
 // apiIntentClass 是 oryn 的 REST 写操作（直接执行、不走确认卡的）的分级：PUT / PATCH / DELETE 重做无害，其余（POST）先核实。

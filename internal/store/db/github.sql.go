@@ -661,6 +661,41 @@ func (q *Queries) GetGithubPull(ctx context.Context, arg GetGithubPullParams) (G
 	return i, err
 }
 
+const getGithubPullByName = `-- name: GetGithubPullByName :one
+SELECT repo_id, number, repo_full_name, title, state, draft, same_repo, head_ref, head_sha, base_ref, author_login, html_url, checks, checks_sha, merged_at, updated_at FROM github_pulls WHERE repo_full_name = ?1 COLLATE NOCASE AND number = ?2
+ORDER BY updated_at DESC LIMIT 1
+`
+
+type GetGithubPullByNameParams struct {
+	RepoFullName string `json:"repoFullName"`
+	Number       int64  `json:"number"`
+}
+
+// A cached PR by its full repository name (M49 work item links name PRs as owner/repo#n); case-insensitive.
+func (q *Queries) GetGithubPullByName(ctx context.Context, arg GetGithubPullByNameParams) (GithubPull, error) {
+	row := q.db.QueryRowContext(ctx, getGithubPullByName, arg.RepoFullName, arg.Number)
+	var i GithubPull
+	err := row.Scan(
+		&i.RepoID,
+		&i.Number,
+		&i.RepoFullName,
+		&i.Title,
+		&i.State,
+		&i.Draft,
+		&i.SameRepo,
+		&i.HeadRef,
+		&i.HeadSha,
+		&i.BaseRef,
+		&i.AuthorLogin,
+		&i.HtmlUrl,
+		&i.Checks,
+		&i.ChecksSha,
+		&i.MergedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getGithubRelease = `-- name: GetGithubRelease :one
 
 SELECT repo_id, version, sha, tag_oid, thread_id, state, rounds, updated_at FROM github_releases WHERE repo_id = ?1 AND version = ?2

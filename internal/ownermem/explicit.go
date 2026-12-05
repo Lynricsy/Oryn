@@ -187,7 +187,9 @@ func (s *Service) UpdateExplicit(ctx context.Context, id, content string) (apige
 		if err != nil {
 			return apigen.OwnerMemoryExplicit{}, err
 		}
-		if err := b.Forget(ctx, func(ctx context.Context) error { return s.retainExplicit(ctx, b, id, content, now) }); err != nil {
+		err = b.Forget(ctx, func(ctx context.Context) error { return s.retainExplicit(ctx, b, id, content, now) })
+		s.purgeVersions(ctx) // M49 遗忘底线：旧内容被替换，旧版本可能还含它
+		if err != nil {
 			return apigen.OwnerMemoryExplicit{}, err
 		}
 	}
@@ -241,7 +243,9 @@ func (s *Service) DeleteExplicit(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if _, _, err := b.DeleteDocuments(ctx, []string{explicitDocID(id)}); err != nil {
+		_, _, err = b.DeleteDocuments(ctx, []string{explicitDocID(id)})
+		s.purgeVersions(ctx) // M49 遗忘底线
+		if err != nil {
 			return err
 		}
 	}

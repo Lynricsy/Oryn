@@ -75,6 +75,12 @@ var toolGroups = []toolGroup{
 		has:     isMemoryTool,
 	},
 	{
+		name:    "items",
+		summary: "work items: the deliverables and commitments you took on, with numbers, done-means, links to threads and PRs, and a history the owner follows. Load it whenever you promise or deliver something, or the owner mentions an item (#12).",
+		guide:   func() string { return itemsGuide },
+		has:     isItemTool,
+	},
+	{
 		name:    "schedules",
 		summary: "delayed or recurring work and reminders.",
 		has:     func(n string) bool { return n == ToolSetSchedule || n == ToolListSchedules },

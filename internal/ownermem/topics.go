@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -90,11 +91,17 @@ func newTopicID(name string, now time.Time) string {
 	return TopicPrefix + hex.EncodeToString(sum[:5])
 }
 
-// Curate 运行一次主题整理，结果写进设置（管理页可见）。失败时也记录带错误的结果并返回错误。
+// Curate 运行一次主题整理，结果写进设置（管理页可见），各条改动写进改动清单（共用一个 run id）。
+// 失败时也记录带错误的结果并返回错误。
 func (s *Service) Curate(ctx context.Context) (apigen.OwnerMemoryCuration, error) {
 	now := s.cfg.Now()
+	if runOf(ctx) == "" {
+		ctx = withRun(ctx, ids.New("omr"))
+	}
 	cur := apigen.OwnerMemoryCuration{At: now.UnixMilli(), Created: []string{}, Kept: []string{}, Archived: []string{}}
-	err := s.curate(ctx, now, &cur)
+	var chs []change
+	err := s.curate(ctx, now, &cur, &chs)
+	s.record(ctx, actorOf(ctx, ByDaily), chs...)
 	if err != nil {
 		if errors.Is(err, errUnavailable) {
 			return cur, err
@@ -112,7 +119,7 @@ func (s *Service) Curate(ctx context.Context) (apigen.OwnerMemoryCuration, error
 	return cur, err
 }
 
-func (s *Service) curate(ctx context.Context, now time.Time, cur *apigen.OwnerMemoryCuration) error {
+func (s *Service) curate(ctx context.Context, now time.Time, cur *apigen.OwnerMemoryCuration, chs *[]change) error {
 	b, err := s.bank(ctx)
 	if err != nil {
 		return err
@@ -169,6 +176,12 @@ func (s *Service) curate(ctx context.Context, now time.Time, cur *apigen.OwnerMe
 				return err
 			}
 			cur.Kept = append(cur.Kept, keep.Name)
+			if keep.Status == topicStatusOff {
+				*chs = append(*chs, change{kind: apigen.OwnerMemoryChangeTopicRestored, topicID: keep.ModelID, subject: keep.Name,
+					before: map[string]any{"status": topicStatusOff}, after: map[string]any{"status": topicStatusOn}, undoable: true})
+			} else {
+				*chs = append(*chs, change{kind: apigen.OwnerMemoryChangeTopicKept, topicID: keep.ModelID, subject: keep.Name})
+			}
 		} else {
 			id := newTopicID(name, now)
 			if err := b.Call(ctx, http.MethodPost, "/mental-models", topicSpec(id, name, scope), nil); err != nil {
@@ -184,6 +197,8 @@ func (s *Service) curate(ctx context.Context, now time.Time, cur *apigen.OwnerMe
 				return err
 			}
 			cur.Created = append(cur.Created, name)
+			*chs = append(*chs, change{kind: apigen.OwnerMemoryChangeTopicCreated, topicID: id, subject: name,
+				after: map[string]any{"status": topicStatusOn, "scope": scope}, undoable: true})
 		}
 		active++
 		position++
@@ -198,6 +213,8 @@ func (s *Service) curate(ctx context.Context, now time.Time, cur *apigen.OwnerMe
 			return err
 		}
 		cur.Archived = append(cur.Archived, t.Name)
+		*chs = append(*chs, change{kind: apigen.OwnerMemoryChangeTopicArchived, topicID: t.ModelID, subject: t.Name,
+			before: map[string]any{"status": topicStatusOn}, after: map[string]any{"status": topicStatusOff}, undoable: true})
 	}
 	return nil
 }
@@ -242,7 +259,7 @@ func (s *Service) RefreshDue(ctx context.Context) (int, error) {
 		if !need {
 			continue
 		}
-		if err := s.refresh(ctx, b, t.ModelID); err != nil {
+		if err := s.refresh(ctx, b, t, actorOf(ctx, ByDaily)); err != nil {
 			return n, err
 		}
 		n++
@@ -274,18 +291,29 @@ func (s *Service) newestMention(ctx context.Context, b *memory.Bank, t db.OwnerM
 	return newest, nil
 }
 
-// refresh 提交一次刷新（按主题自己的 delta 模式）并记下时间。
-func (s *Service) refresh(ctx context.Context, b *memory.Bank, id string) error {
-	if err := b.Call(ctx, http.MethodPost, "/mental-models/"+url.PathEscape(id)+"/refresh", nil, nil); err != nil {
+// refresh 提交一次刷新（按主题自己的 delta 模式）并记下时间。提交前先把当前文本存一版（M49），改动清单里记下这版，
+// 主人想要刷新前的文本时固定它即可。
+func (s *Service) refresh(ctx context.Context, b *memory.Bank, t db.OwnerMemoryTopic, a Actor) error {
+	prev := s.captureBeforeRefresh(ctx, b, t.ModelID)
+	if err := b.Call(ctx, http.MethodPost, "/mental-models/"+url.PathEscape(t.ModelID)+"/refresh", nil, nil); err != nil {
 		return upstream("刷新主题", err)
 	}
 	ms := s.cfg.Now().UnixMilli()
-	return s.cfg.Q.SetOwnerMemoryTopicRefreshed(ctx, db.SetOwnerMemoryTopicRefreshedParams{LastRefreshAt: &ms, ModelID: id})
+	if err := s.cfg.Q.SetOwnerMemoryTopicRefreshed(ctx, db.SetOwnerMemoryTopicRefreshedParams{LastRefreshAt: &ms, ModelID: t.ModelID}); err != nil {
+		return err
+	}
+	var before map[string]any
+	if prev != "" {
+		before = map[string]any{"versionId": prev}
+	}
+	s.record(ctx, a, change{kind: apigen.OwnerMemoryChangeTopicRefreshed, topicID: t.ModelID, subject: t.Name, before: before})
+	return nil
 }
 
 // RefreshTopic 立即刷新一个主题（不受间隔限制）。
 func (s *Service) RefreshTopic(ctx context.Context, id string) error {
-	if _, err := s.cfg.Q.GetOwnerMemoryTopic(ctx, id); errors.Is(err, errNoRows) {
+	t, err := s.cfg.Q.GetOwnerMemoryTopic(ctx, id)
+	if errors.Is(err, errNoRows) {
 		return errNotFound("主题不存在")
 	} else if err != nil {
 		return err
@@ -294,7 +322,7 @@ func (s *Service) RefreshTopic(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.refresh(ctx, b, id)
+	return s.refresh(ctx, b, t, actorOf(ctx, ByOwner))
 }
 
 // topicContents 读 bank 里主题的当前内容（id -> content）。
@@ -317,7 +345,8 @@ func (s *Service) topicContents(ctx context.Context, b *memory.Bank) (map[string
 	return out, nil
 }
 
-// Topics 列出主题与最近一次主题整理。连得上 Hindsight 时带当前内容与遗忘后等待刷新的标记。
+// Topics 列出主题与最近一次主题整理。连得上 Hindsight 时带当前内容与遗忘后等待刷新的标记；读到新内容时补存一版（M49），
+// 并给出固定的旧版、版本数与「固定之后有新版」。
 func (s *Service) Topics(ctx context.Context) (apigen.OwnerMemoryTopicList, error) {
 	rows, err := s.cfg.Q.ListOwnerMemoryTopics(ctx)
 	if err != nil {
@@ -337,13 +366,32 @@ func (s *Service) Topics(ctx context.Context) (apigen.OwnerMemoryTopicList, erro
 	var contents map[string]string
 	var stale map[string]bool
 	if b, err := s.bank(ctx); err == nil {
+		gen := s.versionGen()
 		contents, _ = s.topicContents(ctx, b)
 		stale, _ = b.StaleModelIDs(ctx)
+		if contents != nil && stale != nil {
+			s.observeVersions(ctx, gen, contents, stale, versionObserved)
+		}
+	}
+	counts := map[string]int{}
+	if cs, err := s.cfg.Q.CountOwnerMemoryTopicVersions(ctx); err == nil {
+		for _, c := range cs {
+			counts[c.ModelID] = int(c.N)
+		}
+	}
+	latest := map[string]string{}
+	if ls, err := s.cfg.Q.ListLatestOwnerMemoryTopicVersions(ctx); err == nil {
+		for _, v := range ls {
+			latest[v.ModelID] = v.ID
+		}
 	}
 	for _, r := range rows {
+		n := counts[r.ModelID]
+		newer := r.PinnedVersionID != nil && latest[r.ModelID] != "" && latest[r.ModelID] != *r.PinnedVersionID
 		t := apigen.OwnerMemoryTopic{
 			ID: r.ModelID, Name: r.Name, Scope: r.Scope, Seed: r.Seed != 0,
 			Status: apigen.OwnerMemoryTopicStatus(r.Status), LastRefreshedAt: r.LastRefreshAt, Stale: stale[r.ModelID],
+			PinnedVersionID: r.PinnedVersionID, VersionCount: &n, NewerThanPin: &newer,
 		}
 		if c, ok := contents[r.ModelID]; ok {
 			t.Content = &c
@@ -375,6 +423,7 @@ func (s *Service) daily(ctx context.Context) error {
 			return nil
 		}
 	}
+	ctx = withRun(ctx, ids.New("omr"))
 	if _, err := s.Curate(ctx); err != nil {
 		return err
 	}

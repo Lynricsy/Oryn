@@ -198,6 +198,11 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny("only the owner reads the action gate's statistics"), "getAssistantGateStats")
 	// M48：跨 Bot 的「等你的 / 接下来」是主人视角的汇总（收件箱、Bot 主线右栏）；Bot 看自己的卡片与定时走它自己的对话与工具
 	set("assistant", opDeny, deny("only the owner reads what bots are waiting on them for, in the Inbox"), "getAssistantAttention")
+	// M49：事项 REST 只给主人；Bot 读写自己的事项走 item_list / item_add / item_update（自动回合里的敏感写入出确认卡）
+	set("assistant", opDeny, deny(denyNative(ToolItemList)), "listWorkItems", "getWorkItem", "listWorkItemEvents")
+	set("assistant", opDeny, deny(denyNative(ToolItemAdd)), "createWorkItem")
+	set("assistant", opDeny, deny(denyNative(ToolItemUpdate)), "updateWorkItem")
+	set("assistant", opDeny, deny(denyNative(ToolItemUpdate+" with comment")), "commentWorkItem")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
 	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理
@@ -209,6 +214,12 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putBotIdentity")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putBotNotes")
 	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteSkillOfBot")
+	// M49 备忘旧版：读同 getBotNotes；恢复同 putBotNotes（Bot 改自己的备忘走 update_main_notes）。私有工作日志只经 Bot
+	// 自己的 recall_memory 读；列表与删除是主人的审计（Bot 能删自己的日志就能抹掉自己的行为记录）
+	set("assistant", opRead, none, "listBotNotesVersions")
+	set("assistant", opDeny, deny(denyNative("update_main_notes")), "restoreBotNotes")
+	set("assistant", opDeny, deny("only the owner reviews and deletes a bot's work log, in Settings → Bots; recall your own with recall_memory"),
+		"listBotJournal", "deleteBotJournal")
 	// M46：房间 REST 只给主人。Bot 在房间里说话、读历史走 say_in_room / read_room，建房间、改成员走须确认的
 	// create_room / set_room_members；归档只有主人在网页上做
 	set("rooms", opDeny, deny("only the owner browses rooms; the rooms you are in are listed in your system prompt, read one with read_room"), "listRooms", "getRoom")
@@ -223,6 +234,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opRead, none, "getBotComputer")
 	// M48：这个 Bot 能碰到什么是主人视角的汇总（设置 → Bots）；Bot 要知道自己的能力看系统提示词与工具表
 	set("assistant", opDeny, deny("only the owner reviews what a bot can reach, in Settings → Bots"), "getBotReach")
+	// M49 巡视：开关、现在看一眼、建议的开始与不要了都是主人的决定（开始会把建议投进 Bot 自己的主线）；Bot 自己的事看它的
+	// 工具与主线消息，理由同 putBotNotes
+	set("assistant", opDeny, deny("only the owner manages a bot's patrol and its suggestions, in the Inbox and Settings → Bots"),
+		"getBotPatrol", "putBotPatrol", "runBotPatrol", "startBotSuggestion", "dismissBotSuggestion")
 	set("assistant", opWrite, none, "pauseBotComputer")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeBotComputer")
 	set("assistant", opDeny, deny("only the owner resets a bot's computer, in Settings → Bots"), "resetBotComputer")
@@ -372,10 +387,12 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// owner-memory
 	set("owner-memory", opRead, none, "getOwnerMemorySettings", "getOwnerMemoryStatus", "listOwnerMemoryTopics", "getOwnerMemoryBrief",
-		"listOwnerMemoryFacts", "listOwnerMemorySources", "listOwnerMemoryExclusions", "listOwnerMemoryExplicit")
+		"listOwnerMemoryFacts", "listOwnerMemorySources", "listOwnerMemoryExclusions", "listOwnerMemoryExplicit",
+		"listOwnerMemoryChanges", "listOwnerMemoryTopicVersions")
 	set("owner-memory", opWrite, none, "refreshOwnerMemoryTopic", "curateOwnerMemoryTopics", "setOwnerMemoryFactState", "deleteOwnerMemoryExclusion")
+	// M49：撤销整理改动与固定主题旧版会改注入内容，口径同 forgetOwnerMemorySource
 	set("owner-memory", opConfirm, none, "putOwnerMemorySettings", "putOwnerMemoryDecideEndpoint", "deleteOwnerMemoryDecideEndpoint",
-		"forgetOwnerMemorySource", "putOwnerMemoryExclusion", "deleteOwnerMemoryExplicit")
+		"forgetOwnerMemorySource", "putOwnerMemoryExclusion", "deleteOwnerMemoryExplicit", "undoOwnerMemoryChange", "pinOwnerMemoryTopicVersion")
 	set("owner-memory", opDeny, deny(denyNative("remember")), "createOwnerMemoryExplicit")
 	set("owner-memory", opDeny, deny(denyHuman), "updateOwnerMemoryExplicit", "approveOwnerMemoryExplicit")
 

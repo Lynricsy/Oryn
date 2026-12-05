@@ -442,6 +442,11 @@ ON CONFLICT (repo_id, number) DO UPDATE SET
 -- name: GetGithubPull :one
 SELECT * FROM github_pulls WHERE repo_id = @repo_id AND number = @number;
 
+-- A cached PR by its full repository name (M49 work item links name PRs as owner/repo#n); case-insensitive.
+-- name: GetGithubPullByName :one
+SELECT * FROM github_pulls WHERE repo_full_name = @repo_full_name COLLATE NOCASE AND number = @number
+ORDER BY updated_at DESC LIMIT 1;
+
 -- name: SetGithubPullChecks :exec
 UPDATE github_pulls SET checks = sqlc.narg(checks), checks_sha = sqlc.narg(checks_sha)
 WHERE repo_id = @repo_id AND number = @number;

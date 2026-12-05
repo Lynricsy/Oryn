@@ -152,6 +152,8 @@ type CreateParams struct {
 	AvatarIcon, AvatarImage *string
 	// CreatedBy 是 CreatedByOwner 或 CreatedByBot(id)。
 	CreatedBy string
+	// FirstRun 为真时新 Bot 带首轮标志（M49）：只有 Web「新建 Bot」与模板创建传真。
+	FirstRun bool
 }
 
 // Created 是 Create 的结果。
@@ -178,11 +180,15 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
 	}
 	now := s.cfg.Now().UnixMilli()
 	id := ids.New("bot")
+	var firstRun int64
+	if p.FirstRun {
+		firstRun = 1
+	}
 	for attempt := 0; ; attempt++ {
 		err = s.st.Q.InsertBot(ctx, db.InsertBotParams{
 			ID: id, Name: prof.Name, Title: prof.Title, Persona: prof.Persona, AvatarIcon: prof.AvatarIcon,
 			AvatarImage: prof.AvatarImage, SpeechSince: now, CreatedAt: now, UpdatedAt: now, CreatedBy: p.CreatedBy,
-			ComputerBinding: ComputerShared, ShortID: s.newShortID(),
+			ComputerBinding: ComputerShared, ShortID: s.newShortID(), FirstRun: firstRun,
 		})
 		if err == nil {
 			break
@@ -201,6 +207,16 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
 	}
 	s.changed()
 	return Created{Bot: b, Active: n}, nil
+}
+
+// EndFirstRun 清掉 Bot 的首轮标志（M49），返回是否真的清了（不在首轮 → false）；清了才通知 Changed。
+func (s *Service) EndFirstRun(ctx context.Context, id string) (bool, error) {
+	n, err := s.st.Q.EndBotFirstRun(ctx, db.EndBotFirstRunParams{ID: id, UpdatedAt: s.cfg.Now().UnixMilli()})
+	if err != nil || n == 0 {
+		return false, err
+	}
+	s.changed()
+	return true, nil
 }
 
 // Archive 归档专职 Bot：主 Bot → ErrPrimary，不存在 → ErrNotFound，已归档时原样返回、不通知。
@@ -301,20 +317,86 @@ func (s *Service) Notes(ctx context.Context, id string) (Notes, error) {
 	return Notes{Text: row.MainNotes, UpdatedAt: row.MainNotesUpdatedAt}, nil
 }
 
+// NotesBy 是覆盖备忘的一方（bot_notes_versions.actor，M49）。
+type NotesBy string
+
+const (
+	NotesByOwner   NotesBy = "owner"
+	NotesByBot     NotesBy = "bot"
+	NotesByImport  NotesBy = "import"
+	NotesByRestore NotesBy = "restore"
+)
+
+// ErrNotesVersionNotFound 表示备忘旧版不存在或不属于这个 Bot。
+var ErrNotesVersionNotFound = errors.New("bots: notes version not found")
+
 // SetNotes 整体改写 Bot 的主线备忘（上限 MaxNotesRunes 字，超出为 identity 的 invalid_request）；不存在 → ErrNotFound。
-func (s *Service) SetNotes(ctx context.Context, id, text string) (Notes, error) {
+// M49：同一事务里先把被覆盖的旧文本存为旧版（旧文本非空且与新文本不同时；by 是覆盖它的一方，threadID 是 Bot 的对话，
+// 可空），再改写，再修剪到最近 10 版。
+func (s *Service) SetNotes(ctx context.Context, id, text string, by NotesBy, threadID string) (Notes, error) {
 	if n := utf8.RuneCountInString(text); n > MaxNotesRunes {
 		return Notes{}, invalid(fmt.Sprintf("the notes have %d characters; the limit is %d — compress them", n, MaxNotesRunes))
 	}
 	now := s.cfg.Now().UnixMilli()
-	n, err := s.st.Q.SetBotNotes(ctx, db.SetBotNotesParams{ID: id, MainNotes: text, MainNotesUpdatedAt: now})
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		old, err := q.GetBotNotes(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if old.MainNotes != "" && old.MainNotes != text {
+			var thread *string
+			if threadID != "" {
+				thread = &threadID
+			}
+			if err := q.InsertBotNotesVersion(ctx, db.InsertBotNotesVersionParams{
+				BotID: id, Text: old.MainNotes, NotesUpdatedAt: old.MainNotesUpdatedAt, SavedAt: now, Actor: string(by), ThreadID: thread,
+			}); err != nil {
+				return err
+			}
+			if err := q.PruneBotNotesVersions(ctx, id); err != nil {
+				return err
+			}
+		}
+		n, err := q.SetBotNotes(ctx, db.SetBotNotesParams{ID: id, MainNotes: text, MainNotesUpdatedAt: now})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return Notes{}, err
 	}
-	if n == 0 {
-		return Notes{}, ErrNotFound
-	}
 	return Notes{Text: text, UpdatedAt: &now}, nil
+}
+
+// NotesVersions 返回 Bot 备忘的旧版（新的在前，至多 10 版）；Bot 不存在 → ErrNotFound。
+func (s *Service) NotesVersions(ctx context.Context, id string) ([]db.BotNotesVersion, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	return s.st.Q.ListBotNotesVersions(ctx, id)
+}
+
+// RestoreNotes 把备忘恢复成一个旧版：经 SetNotes（by = restore），当前文本也存为旧版，所以恢复可以再撤。
+// 旧版不存在或不属于这个 Bot → ErrNotesVersionNotFound。
+func (s *Service) RestoreNotes(ctx context.Context, id string, versionID int64) (Notes, error) {
+	v, err := s.st.Q.GetBotNotesVersion(ctx, db.GetBotNotesVersionParams{ID: versionID, BotID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, gerr := s.Get(ctx, id); gerr != nil {
+			return Notes{}, gerr
+		}
+		return Notes{}, ErrNotesVersionNotFound
+	}
+	if err != nil {
+		return Notes{}, err
+	}
+	return s.SetNotes(ctx, id, v.Text, NotesByRestore, "")
 }
 
 // ValidComputerBinding 校验电脑绑定的格式：shared、none 或 orb id（orb-<26 位小写 ULID>）；不查 orb 是否存在。

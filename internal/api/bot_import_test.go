@@ -216,6 +216,8 @@ func TestBotImportCreateAndMerge(t *testing.T) {
 	assert.Equal(t, "owner", ada.CreatedBy)
 	assert.Equal(t, bots.ComputerShared, ada.ComputerBinding)
 	assert.Nil(t, ada.Effort)
+	assert.Zero(t, ada.FirstRun, "M49：旧助手导入不带首轮")
+	assert.Nil(t, pb.Onboarding, "包里没有上手说明")
 	assert.Equal(t, "Ada", *ada.Name)
 	assert.Equal(t, "🔬", *ada.AvatarIcon)
 	notes, err := e.bots.Notes(ctx, ada.ID)
@@ -450,28 +452,54 @@ func TestBotExportImportRoundTrip(t *testing.T) {
 	assert.Equal(t, src.mem.journal[bots.ShortID(a)], dst.mem.journal[bots.ShortID(c)])
 }
 
-// 内置模板经同一预览与导入建成 Bot；每日简报的例程是暂停的工作日早 9 点。提示词两种语言。
+// 内置模板经同一预览与导入建成 Bot（带首轮，M49）；例程一律暂停（每日简报是工作日早 9 点）。模板带分类，包与预览带上手说明。
+// 提示词两种语言。
 func TestBotTemplatesImport(t *testing.T) {
 	e := newImportEnv(t)
 	code, b := e.do("GET", "/api/v1/bots/templates", nil)
 	require.Equal(t, 200, code, string(b))
 	list := decode[apigen.BotTemplateList](t, b)
-	require.Len(t, list.Templates, 4)
-	assert.Equal(t, []string{"研究员", "写手", "代码审查", "每日简报"},
-		[]string{list.Templates[0].Name, list.Templates[1].Name, list.Templates[2].Name, list.Templates[3].Name})
+	require.Len(t, list.Templates, 14)
+	var names []string
 	for _, tpl := range list.Templates {
+		names = append(names, tpl.Name)
+	}
+	assert.Equal(t, []string{"研究员", "写手", "代码审查", "每日简报", "PR 评审", "CI 失败分诊", "Issue 分诊", "Bug 复现", "依赖升级",
+		"安全巡检", "发布说明", "发布就绪", "文档同步", "周报"}, names)
+	for _, tpl := range list.Templates {
+		assert.NotEmpty(t, tpl.Category, tpl.ID)
+		require.Len(t, tpl.Package.Bots, 1)
+		require.NotNil(t, tpl.Package.Bots[0].Onboarding, tpl.ID)
 		pv := e.preview(tpl.Package)
 		require.Len(t, pv.Bots, 1)
 		assert.Empty(t, pv.Bots[0].Warnings, tpl.ID)
+		require.NotNil(t, pv.Bots[0].Onboarding, tpl.ID)
+		assert.Equal(t, tpl.Package.Bots[0].Onboarding.Reports, pv.Bots[0].Onboarding.Reports, tpl.ID)
 		rb := e.importAll(tpl.Package, map[string]any{pv.Bots[0].Key: map[string]any{"include": true}}).Bots[0]
 		require.Equal(t, apigen.BotImportCreated, rb.Outcome, tpl.ID)
 		assert.NotEmpty(t, rb.SkillsWritten, tpl.ID)
+		bot, err := e.bots.Get(context.Background(), *rb.BotID)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, bot.FirstRun, "模板创建的 Bot 带首轮：%s", tpl.ID)
+		code, b := e.do("GET", "/api/v1/bots/"+*rb.BotID, nil)
+		require.Equal(t, 200, code, string(b))
+		got := decode[apigen.Bot](t, b)
+		require.NotNil(t, got.FirstRun, tpl.ID)
+		require.NotNil(t, got.Onboarding, "首轮的模板 Bot 带上手说明：%s", tpl.ID)
+		assert.Equal(t, tpl.Package.Bots[0].Onboarding.FirstChat, got.Onboarding.FirstChat, tpl.ID)
+		for _, sc := range e.botSchedules(*rb.BotID) {
+			assert.False(t, sc.Enabled, "例程一律暂停：%s", tpl.ID)
+		}
 		if tpl.ID == "daily-briefing" {
 			scs := e.botSchedules(*rb.BotID)
 			require.Len(t, scs, 1)
-			assert.False(t, scs[0].Enabled)
 			assert.Equal(t, "0 9 * * 1-5", *scs[0].Cron)
 			assert.Equal(t, "Asia/Shanghai", scs[0].Timezone)
+		}
+		if tpl.ID == "pr-review" {
+			tr := pv.Bots[0].Onboarding.Triggers
+			require.Len(t, tr, 1)
+			assert.Equal(t, apigen.BotOnboardingPullRequestOpened, tr[0].Event)
 		}
 	}
 

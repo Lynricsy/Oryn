@@ -500,6 +500,8 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	defs = append(defs, botToolDefs()...)
 	// M46：房间工具（say_in_room / read_room 常驻，create_room / set_room_members 在 rooms 组）
 	defs = append(defs, roomToolDefs()...)
+	// M49：事项工具（items 组；作用于对话所属的 Bot）
+	defs = append(defs, itemToolDefs()...)
 	if !o.NoComputer {
 		defs = append(defs, computerToolDefs()...)
 	}

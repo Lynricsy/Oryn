@@ -47,6 +47,11 @@ type Service struct {
 	// botMu 保护 botBanks：同一进程里已创建并配置过的专职 Bot 私有 bank（见 ensureBotBank）
 	botMu    sync.Mutex
 	botBanks map[string]bool
+	// verMu 保护 purgeGen，并串行化主题版本的写入、固定与遗忘清洗（见 versions.go）
+	verMu    sync.Mutex
+	purgeGen uint64
+	// undoMu 串行化撤销，免得同一条改动被并发撤两次（见 history.go）
+	undoMu sync.Mutex
 }
 
 // New 构造服务。

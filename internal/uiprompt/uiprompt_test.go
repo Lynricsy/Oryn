@@ -181,7 +181,8 @@ func TestFormHTML(t *testing.T) {
 func TestAsk(t *testing.T) {
 	ans := answerer(t)
 	f := raw(`{"type":"extension_ui_request","id":"a1","method":"ask","questions":[{"id":"q1","question":"A or B?","options":[{"label":"A"},{"label":"B","description":"second"}],"recommended":0}]}`)
-	assert.Equal(t, Prompt{Title: "A or B?", Options: []string{"A", "B"}, FreeText: true, Supported: true}, Describe(f, Labels{}))
+	// M49：推荐项（recommended: 0）的显示文字带「（推荐）」，作答仍是原标签
+	assert.Equal(t, Prompt{Title: "A or B?", Options: []string{"A（推荐）", "B"}, FreeText: true, Supported: true}, Describe(f, Labels{}))
 	assert.JSONEq(t, `{"type":"extension_ui_response","id":"a1","answers":[{"id":"q1","selectedOptions":["B"]}]}`, ans(AnswerOption(f, 1)))
 	assert.JSONEq(t, `{"type":"extension_ui_response","id":"a1","answers":[{"id":"q1","selectedOptions":["A"]}]}`, ans(AnswerText(f, "1")))
 	assert.JSONEq(t, `{"type":"extension_ui_response","id":"a1","answers":[{"id":"q1","selectedOptions":[],"customInput":"neither"}]}`, ans(AnswerText(f, "neither ")))

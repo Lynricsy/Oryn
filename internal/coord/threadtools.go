@@ -61,6 +61,8 @@ type assistantCreateArgs struct {
 	// Box / App（M23）：线程开在这台 box 上（App 非空时在该 app 的线上目录里），与 orbId / runner / provider 互斥。
 	Box string `json:"box"`
 	App string `json:"app"`
+	// Item（M49）是事项编号：派出的线程挂到这个事项上。
+	Item int64 `json:"item"`
 }
 
 // assistantCreateProps 是 assistantCreateArgs 的参数定义（并入助手的 create_thread）。
@@ -77,6 +79,7 @@ func assistantCreateProps() obj {
 		"labels":   obj{"type": "array", "items": obj{"type": "string"}, "description": "Labels for the thread."},
 		"box":      str("Run on this box (name, see the oryn operation listBoxes) instead of an orb: the thread works directly on the live machine and its apps' data. To deploy, start a normal thread (no box) that runs `oryn boxes deploy` in its repository."),
 		"app":      str("box: work in this app's live directory instead of the machine's home."),
+		"item":     integer("Work item number (#12) this thread works on: the thread is linked to the item and its PRs show there."),
 	}
 }
 

@@ -8,6 +8,7 @@ package uiprompt
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -40,6 +41,9 @@ var (
 	confirmNo  = []string{"n", "no", "否", "不", "取消"}
 )
 
+// RecommendedMark 接在单题单选 ask 的推荐选项显示文字之后（M49）：通知与 Telegram 的按钮由此看得出推荐项。
+const RecommendedMark = "（推荐）"
+
 // request 是 extension_ui_request / plan_proposal 帧中本包关心的字段。
 type request struct {
 	Type           string     `json:"type"`
@@ -63,6 +67,8 @@ type question struct {
 		Label string `json:"label"`
 	} `json:"options"`
 	Multi bool `json:"multi"`
+	// Recommended 是推荐选项的序号（Core ask 帧的 questions[].recommended）；nil = 没有推荐。
+	Recommended *int `json:"recommended"`
 }
 
 type span struct {
@@ -152,7 +158,13 @@ func parse(frame json.RawMessage, l Labels) plan {
 		for i, o := range q.Options {
 			labels[i] = o.Label
 		}
-		pl.prompt = Prompt{Title: oneLine(q.Question), Options: labels, FreeText: true, Supported: true}
+		// M49：推荐项在显示文字后加「（推荐）」（通知与 Telegram 的一触作答按钮看得出推荐）；作答仍用原标签
+		shown := labels
+		if rec := q.Recommended; rec != nil && *rec >= 0 && *rec < len(labels) {
+			shown = slices.Clone(labels)
+			shown[*rec] += RecommendedMark
+		}
+		pl.prompt = Prompt{Title: oneLine(q.Question), Options: shown, FreeText: true, Supported: true}
 		pl.answer = func(opt int, text string) any {
 			selected := []string{}
 			custom := ""
@@ -703,7 +715,7 @@ func matchOption(opts []string, text string) int {
 		}
 	}
 	for i, o := range opts {
-		if strings.EqualFold(strings.TrimSpace(o), t) {
+		if o = strings.TrimSpace(o); strings.EqualFold(o, t) || strings.EqualFold(strings.TrimSuffix(o, RecommendedMark), t) {
 			return i
 		}
 	}

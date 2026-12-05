@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,25 +86,35 @@ func (f *fakeHS) serveBot(w http.ResponseWriter, r *http.Request, bank string, b
 		write(map[string]any{"results": hits})
 	case r.Method == http.MethodGet && r.URL.Path == root+"/documents":
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		items := []map[string]any{}
-		for i := len(b.docs) - 1; i >= 0 && len(items) < limit; i-- {
-			for _, tg := range b.docs[i].tags {
-				if tg == r.URL.Query().Get("tags") {
-					items = append(items, map[string]any{"id": b.docs[i].id})
-					break
-				}
+		total := 0
+		for i := len(b.docs) - 1; i >= 0; i-- {
+			if !slices.Contains(b.docs[i].tags, any(r.URL.Query().Get("tags"))) {
+				continue
 			}
+			if total >= offset && len(items) < limit {
+				items = append(items, map[string]any{"id": b.docs[i].id})
+			}
+			total++
 		}
-		write(map[string]any{"items": items, "total": len(b.docs)})
+		write(map[string]any{"items": items, "total": total})
+	case r.Method == http.MethodGet && r.URL.Path == root+"/mental-models":
+		write(map[string]any{"items": []any{}}) // 私有 bank 没有 mental model（删除前的遗忘保护会列一次）
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, root+"/documents/"):
 		id := strings.TrimPrefix(r.URL.Path, root+"/documents/")
 		for _, d := range b.docs {
 			if d.id == id {
-				write(map[string]any{"id": id, "original_text": d.text})
+				write(map[string]any{"id": id, "original_text": d.text, "tags": d.tags, "document_metadata": d.meta,
+					"created_at": "2027-01-15T00:00:00Z"})
 				return
 			}
 		}
 		http.NotFound(w, r)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, root+"/documents/"):
+		id := strings.TrimPrefix(r.URL.Path, root+"/documents/")
+		b.docs = slices.DeleteFunc(b.docs, func(d fakeBotDoc) bool { return d.id == id })
+		write(map[string]any{})
 	default:
 		http.NotFound(w, r)
 	}
@@ -266,4 +277,72 @@ func TestRecentBotJournal(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got, "- ["+day+"] 长长"), got[:40])
 	assert.True(t, strings.HasSuffix(got, "…"))
 	assert.NotContains(t, got, "日志7", "最新一条已占满，不再放旧的")
+}
+
+// TestBotJournalListDelete（M49）：日志分页列出（新的在前，带日期、来源对话与写入时间），每页至多 20 条；
+// 只删工作日志：id 不以 journal: 开头、tag 不是 src:bot-journal、不存在的都 404，不发删除；删了就从列表里消失。
+func TestBotJournalListDelete(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	day := e.now.Format(time.DateOnly)
+
+	// bank 还没建：空列表
+	empty, err := e.svc.BotJournalList(ctx, botA, 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, empty.Items)
+	assert.Zero(t, empty.Total)
+
+	var docIDs []string
+	for i := 1; i <= 25; i++ {
+		id, err := e.svc.WriteBotJournal(ctx, botA, "T-"+strconv.Itoa(i), "日志"+strconv.Itoa(i))
+		require.NoError(t, err)
+		docIDs = append(docIDs, id)
+	}
+	// 一条同 bank 里不是日志的 document（id 也像日志）
+	other := "journal:" + day + ":bj_01JZZZZZZZZZZZZZZZZZZZZZZZ"
+	e.hs.mu.Lock()
+	b := e.hs.bot(ownermem.BotBankID(botA))
+	b.docs = append(b.docs, fakeBotDoc{id: other, text: "别的文档", tags: []any{"src:other"}})
+	e.hs.mu.Unlock()
+
+	page, err := e.svc.BotJournalList(ctx, botA, 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, 25, page.Total)
+	assert.True(t, page.HasMore)
+	require.Len(t, page.Items, 20, "每页至多 20 条")
+	first := page.Items[0]
+	assert.Equal(t, docIDs[24], first.ID, "新的在前")
+	assert.Equal(t, "["+day+"] 日志25", first.Text)
+	assert.Equal(t, day, first.Date)
+	require.NotNil(t, first.ThreadID)
+	assert.Equal(t, "T-25", *first.ThreadID)
+	require.NotNil(t, first.CreatedAt)
+
+	page, err = e.svc.BotJournalList(ctx, botA, 20, 20)
+	require.NoError(t, err)
+	assert.False(t, page.HasMore)
+	require.Len(t, page.Items, 5)
+	assert.Equal(t, docIDs[0], page.Items[4].ID)
+
+	// 拒删非日志文档
+	for _, bad := range []string{"conv:c:0", other, "journal:" + day + ":bj_01JNOTTHERE0000000000000000"} {
+		me := memErr(t, e.svc.DeleteBotJournal(ctx, botA, bad))
+		assert.Equal(t, http.StatusNotFound, me.Status, bad)
+	}
+	assert.Len(t, e.hs.botState(ownermem.BotBankID(botA)).docs, 26, "没有发出删除")
+
+	require.NoError(t, e.svc.DeleteBotJournal(ctx, botA, docIDs[24]))
+	page, err = e.svc.BotJournalList(ctx, botA, 0, 20)
+	require.NoError(t, err)
+	assert.Equal(t, 24, page.Total)
+	assert.Equal(t, docIDs[23], page.Items[0].ID)
+	assert.Len(t, e.hs.botState(ownermem.BotBankID(botA)).docs, 25, "只删了那一条")
+
+	// 主 Bot 没有私有日志；记忆不可用
+	_, err = e.svc.BotJournalList(ctx, ownermem.PrimaryShortID, 0, 0)
+	require.ErrorIs(t, err, ownermem.ErrPrimaryBotNoBank)
+	require.ErrorIs(t, e.svc.DeleteBotJournal(ctx, ownermem.PrimaryShortID, docIDs[0]), ownermem.ErrPrimaryBotNoBank)
+	off := newEnv(t, false)
+	_, err = off.svc.BotJournalList(ctx, botA, 0, 0)
+	require.ErrorIs(t, err, ownermem.ErrBotMemoryUnavailable)
 }

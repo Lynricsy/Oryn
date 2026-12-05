@@ -96,3 +96,12 @@ ORDER BY g.created_at, g.id;
 SELECT id, title, next_run_at FROM research_topics
 WHERE state = 'active'
 ORDER BY next_run_at IS NULL, next_run_at, id;
+
+-- M49: open patrol suggestions younger than @since (older ones have expired; the patrol sweep marks them), oldest first.
+-- name: ListAttentionSuggestions :many
+SELECT g.id, g.bot_id, g.kind, g.title, g.why, g.ask, g.link, g.ref_thread_id, g.ref_project_id, g.created_at
+FROM bot_suggestions g
+JOIN bots b ON b.id = g.bot_id
+WHERE g.status = 'open' AND g.created_at > @since AND b.archived_at IS NULL
+  AND (CAST(@bot_id AS TEXT) = '' OR g.bot_id = CAST(@bot_id AS TEXT))
+ORDER BY g.created_at, g.id;

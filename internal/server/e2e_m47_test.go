@@ -316,7 +316,8 @@ func (e *m47Env) stepImport(t *testing.T) {
 			assert.NotEmpty(t, x.Summary)
 		}
 	}
-	assert.Equal(t, []string{"researcher", "writer", "code-reviewer", "daily-briefing"}, ids)
+	assert.Equal(t, []string{"researcher", "writer", "code-reviewer", "daily-briefing", "pr-review", "ci-triage", "issue-triage",
+		"bug-repro", "dep-upgrade", "security-sweep", "release-notes", "release-readiness", "docs-sync", "weekly-report"}, ids)
 	require.Len(t, e.tpl.Bots, 1)
 	src := e.tpl.Bots[0]
 	require.NotNil(t, src.SourceID)

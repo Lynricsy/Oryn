@@ -161,7 +161,7 @@ func (s *Service) Preview(ctx context.Context, raw []byte) (apigen.BotImportPrev
 			Key: b.Key, Status: apigen.BotImportPreviewBotStatus(t.status), Name: b.Name, Title: opt(b.Title), Persona: b.Persona,
 			AvatarIcon: opt(b.AvatarIcon), Notes: opt(b.Notes), MemoryCount: len(b.Memory), Secrets: secretsAPI(b.Secrets),
 			Skills: make([]apigen.BotImportSkill, 0, len(b.Skills)), Routines: make([]apigen.BotImportRoutine, 0, len(b.Routines)),
-			Warnings: b.Warnings,
+			Warnings: b.Warnings, Onboarding: b.Onboarding.API(),
 		}
 		if t.bot != nil {
 			pb.ExistingBotID = &t.bot.ID
@@ -341,7 +341,7 @@ func (s *Service) importBot(ctx context.Context, b Bot, bs apigen.BotImportBotSe
 	s.importMemory(ctx, bot, b, bs, &seen, &rb)
 	if b.Notes != "" {
 		if created != nil {
-			if _, err := s.cfg.Bots.SetNotes(ctx, bot.ID, b.Notes); err != nil {
+			if _, err := s.cfg.Bots.SetNotes(ctx, bot.ID, b.Notes, bots.NotesByImport, ""); err != nil {
 				rb.Warnings = append(rb.Warnings, "备忘没有写入："+err.Error())
 			}
 		}
@@ -349,8 +349,11 @@ func (s *Service) importBot(ctx context.Context, b Bot, bs apigen.BotImportBotSe
 	return rb, created, nil
 }
 
+// createBot 建 Bot；来自内置模板（来源键是某个内置模板的 id:oryn-template:<id>）的带首轮标志（M49），别的导入不带。
 func (s *Service) createBot(ctx context.Context, b Bot, botName string) (db.Bot, error) {
-	p := bots.CreateParams{Name: &botName, Title: opt(b.Title), Persona: b.Persona, AvatarIcon: opt(b.AvatarIcon), CreatedBy: bots.CreatedByOwner}
+	_, fromTemplate := TemplateIDOfKey(b.Key)
+	p := bots.CreateParams{Name: &botName, Title: opt(b.Title), Persona: b.Persona, AvatarIcon: opt(b.AvatarIcon),
+		CreatedBy: bots.CreatedByOwner, FirstRun: fromTemplate}
 	var c bots.Created
 	var err error
 	if s.cfg.Coord != nil {
@@ -471,13 +474,24 @@ func (s *Service) importMemory(ctx context.Context, bot db.Bot, b Bot, bs apigen
 		return
 	}
 	for i, m := range todo {
-		if _, err := s.cfg.Memory.WriteBotJournal(ctx, bots.ShortID(bot), "", m.Content); err != nil {
+		if _, err := s.cfg.Memory.WriteBotJournal(ctx, bots.ShortID(bot), "", stripJournalDate(m.Content)); err != nil {
 			rb.MemoryNote = new(fmt.Sprintf("写入记忆失败（%v），%d 条未导入", err, len(todo)-i))
 			return
 		}
 		add(&seen.Memory, m.Key)
 		rb.MemoryWritten++
 	}
+}
+
+// stripJournalDate 去掉导出的日志原文自带的 `[YYYY-MM-DD] ` 前缀（Export 经 BotJournalEntries 带出的就是它）：
+// WriteBotJournal 会按导入当天再加一次，不去掉就成了 `[今天] [原日期] 内容`（M49 修双前缀）。去掉后为空时原样返回。
+func stripJournalDate(s string) string {
+	if len(s) > 13 && s[0] == '[' && s[11] == ']' && s[12] == ' ' && strings.TrimSpace(s[13:]) != "" {
+		if _, err := time.Parse(time.DateOnly, s[1:11]); err == nil {
+			return s[13:]
+		}
+	}
+	return s
 }
 
 // uniqueName 给同名的 Bot 找一个不冲突的名字：`名字 (2)`、`名字 (3)`…，总长不超过 identity.MaxNameRunes。

@@ -68,6 +68,8 @@ type area struct {
 	MCPOAuth *MCPOAuthDeps
 	// Composer 是 M47 输入框的常用语与习惯（composer.go）；nil 时回 501。
 	Composer *ComposerDeps
+	// Patrol 是 M49 的巡视与建议（patrol.go）；nil 时回 501。
+	Patrol *PatrolDeps
 }
 
 // PortalDeps 是 portal 限时公开接口（portals.go）的依赖。

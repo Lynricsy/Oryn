@@ -51,6 +51,7 @@ var intentFreeTools = map[string]string{
 	ToolSayInRoom: "idempotent per tool call (room_messages.tool_call_id)", ToolReadRoom: "read",
 	ToolCreateRoom:     "confirmation card, at most once via assistant_confirmations CAS",
 	ToolSetRoomMembers: "confirmation card, at most once via assistant_confirmations CAS",
+	ToolItemList:       "read",
 }
 
 func TestIntentClassCoversEveryAssistantTool(t *testing.T) {

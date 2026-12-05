@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/memory"
 )
@@ -283,4 +284,115 @@ func eachBotJournal(ctx context.Context, b *memory.Bank, limit int, yield func(t
 		}
 	}
 	return nil
+}
+
+const (
+	// maxJournalPage 是日志列表每页的上限（每条要再读一次原文）。
+	maxJournalPage = 20
+)
+
+// BotJournalList 分页列出专职 Bot 的工作日志（新的在前，每页至多 20 条）。列表接口不含原文，逐条读取；
+// 列出之后被删掉的略去。bank 还没建时为空。
+func (s *Service) BotJournalList(ctx context.Context, shortID string, offset, limit int) (apigen.BotJournalList, error) {
+	out := apigen.BotJournalList{Items: []apigen.BotJournalEntry{}}
+	if limit <= 0 || limit > maxJournalPage {
+		limit = maxJournalPage
+	}
+	offset = max(offset, 0)
+	b, err := s.botBankHandle(ctx, shortID)
+	if err != nil {
+		return out, err
+	}
+	q := url.Values{"tags": {tagBotJournal}, "tags_match": {"any_strict"}, "offset": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(limit)}}
+	var list struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+		Total int `json:"total"`
+	}
+	if err := b.Call(ctx, http.MethodGet, "/documents?"+q.Encode(), nil, &list); err != nil {
+		if hsStatus(err) == http.StatusNotFound {
+			return out, nil
+		}
+		return out, upstream("列出工作日志", err)
+	}
+	out.Total = list.Total
+	out.HasMore = offset+len(list.Items) < list.Total
+	for _, d := range list.Items {
+		doc, err := getJournalDoc(ctx, b, d.ID)
+		if errors.Is(err, errJournalGone) {
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		e := apigen.BotJournalEntry{ID: d.ID, Text: strings.TrimSpace(doc.OriginalText), Date: journalDate(d.ID)}
+		if t, _ := doc.Metadata["thread_id"].(string); t != "" {
+			e.ThreadID = &t
+		}
+		if doc.CreatedAt != "" {
+			e.CreatedAt = &doc.CreatedAt
+		}
+		out.Items = append(out.Items, e)
+	}
+	return out, nil
+}
+
+// DeleteBotJournal 删除专职 Bot 的一条工作日志（不可恢复）。只删 id 以 `journal:` 开头、tag 含 `src:bot-journal` 的
+// document，防止经这个口子删别的文档；不是日志或不存在 → 404。删除失败进入 M16 的重试队列。
+func (s *Service) DeleteBotJournal(ctx context.Context, shortID, docID string) error {
+	if !strings.HasPrefix(docID, journalDocPfx) {
+		return errNotFound("没有这条工作日志")
+	}
+	b, err := s.botBankHandle(ctx, shortID)
+	if err != nil {
+		return err
+	}
+	doc, err := getJournalDoc(ctx, b, docID)
+	if errors.Is(err, errJournalGone) {
+		return errNotFound("没有这条工作日志")
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(doc.Tags, tagBotJournal) {
+		return errNotFound("没有这条工作日志")
+	}
+	_, _, err = b.DeleteDocuments(ctx, []string{docID})
+	return err
+}
+
+// journalDoc 是 Hindsight document 里日志用到的字段。
+type journalDoc struct {
+	OriginalText string         `json:"original_text"`
+	CreatedAt    string         `json:"created_at"`
+	Tags         []string       `json:"tags"`
+	Metadata     map[string]any `json:"document_metadata"`
+}
+
+var errJournalGone = errors.New("ownermem: journal document gone")
+
+// getJournalDoc 读一条日志 document；bank 或 document 不存在时返回 errJournalGone。
+func getJournalDoc(ctx context.Context, b *memory.Bank, id string) (journalDoc, error) {
+	var doc journalDoc
+	if err := b.Call(ctx, http.MethodGet, "/documents/"+url.PathEscape(id), nil, &doc); err != nil {
+		if hsStatus(err) == http.StatusNotFound {
+			return doc, errJournalGone
+		}
+		return doc, upstream("读取工作日志", err)
+	}
+	return doc, nil
+}
+
+// journalDate 从 document id `journal:<YYYY-MM-DD>:<ULID>` 取日期；格式不对时为空串。
+func journalDate(id string) string {
+	rest, ok := strings.CutPrefix(id, journalDocPfx)
+	if !ok {
+		return ""
+	}
+	day, _, _ := strings.Cut(rest, ":")
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return ""
+	}
+	return day
 }

@@ -24,6 +24,10 @@ func m48Provider(ctx context.Context, t *testing.T) (*Store, *goose.Provider) {
 	return s, p
 }
 
+// m48BotSQL 建专职 Bot bot_b：库退回到 0109，只写那时就有的列（sqlc 的 InsertBot 带着后来加的列）。
+const m48BotSQL = `INSERT INTO bots (id, persona, is_primary, speech_since, created_at, updated_at, created_by, computer_binding,
+	short_id) VALUES ('bot_b', '', 0, 1, 10, 10, 'owner', 'shared', 'bot_b')`
+
 // m48Origin 读一条线程的 origin_bot_id（NULL 为 ""）。
 func m48Origin(ctx context.Context, t *testing.T, s *Store, id string) string {
 	t.Helper()
@@ -44,7 +48,7 @@ func TestM48MigrationBackfill(t *testing.T) {
 		_, err := s.DB.ExecContext(ctx, q)
 		require.NoError(t, err)
 	}
-	m44Bot(ctx, t, s.Q, "bot_b")
+	exec(m48BotSQL)
 	exec(`INSERT INTO projects (id, name, shallow_clone, created_at, updated_at) VALUES ('prj_1', 'p1', 1, 1, 1)`)
 	exec(`INSERT INTO schedules (id, mode, name, kind, timezone, prompt, created_by, created_at, updated_at, hand_to_assistant, bot_id,
 			space_id)
@@ -130,7 +134,7 @@ func TestM48MigrationNoPrimaryBot(t *testing.T) {
 		require.NoError(t, err)
 	}
 	exec(`DELETE FROM bots WHERE id = 'bot_primary'`)
-	m44Bot(ctx, t, s.Q, "bot_b")
+	exec(m48BotSQL)
 	exec(`INSERT INTO schedules (id, mode, name, kind, timezone, prompt, created_by, created_at, updated_at, hand_to_assistant)
 		VALUES ('sch_h', 'new_thread', 'h', 'manual', 'UTC', 'p', 'user', 1, 1, 1)`)
 	exec(`INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind, bot_id,

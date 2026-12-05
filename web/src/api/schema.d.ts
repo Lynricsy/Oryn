@@ -4405,13 +4405,117 @@ export interface paths {
          *     `running`：各 Bot 派出、处于 `working` / `provisioning` 的工作线程数（没有的 Bot 省略）。
          *     `upcoming`：定时（`enabled`、有 `nextRunAt`，且交给助手、助手建的新线程定时（不在 Space）、专职 Bot 建的定时，或是这个 Bot
          *     主线上的提醒；归属是定时的 `botId`，空 = 主 Bot；主 Bot 在非主线线程上设的线程内定时与 orb 内定时无法区分，不列出；按 `nextRunAt`）→
-         *     GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）。
+         *     GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）→
+         *     巡视建议（M49，`kind: suggestion`：open 且未满 3 天，按 `createdAt`；`kindDetail` 是建议种类，带 `title` / `why` / `ask` /
+         *     `link` / `expiresAt`，开始与不要了走 `startBotSuggestion` / `dismissBotSuggestion`）。
          *     `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
          *     变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
          */
         get: operations["getAssistantAttention"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 事项列表（M49，主人专用）
+         * @description 事项是 Bot 声明的承诺与交付物（全库编号、`doneMeans`、链接、事件流）。只存 5 种状态；`needsYou`、`openWork`、链接视图在读取时现算。
+         *     按编号从新到旧；`cursor` 取上一页的 `nextCursor`。`botId` 省略 = 全部 Bot。对 Bot 的 `oryn` 工具 deny（Bot 用 `item_list`）。
+         */
+        get: operations["listWorkItems"];
+        put?: never;
+        /**
+         * 主人新建一个事项（M49）
+         * @description `createdBy = owner`。写入后给所属 Bot 的主线发一条首行为 `[Oryn item · automatic]` 的自动消息。
+         *     Bot 不存在或已归档 → 404 `not_found`；字段越界 → 400 `invalid_request`。对 Bot deny（Bot 用 `item_add`）。
+         */
+        post: operations["createWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-items/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一个事项（含现算的链接视图、未完成的工作与「在等你」）
+         * @description 不存在 → 404 `not_found`。对 Bot deny（Bot 用 `item_list` 带 `number`）。
+         */
+        get: operations["getWorkItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 主人改事项的字段、状态或链接（M49）
+         * @description `expectedVersion` 与当前版本不符 → 409 `item_changed`（刷新后再改）。`waiting` 必须带单行、200 字以内的 `note`；
+         *     `canceled` 必须带 `reason`；`force` 必须带 `reason`。关闭（done / canceled）时还有未完成的工作（open 或 draft 的 PR、
+         *     缓存里没读到的 PR、还活着的线程、启用的关联定时）→ 409 `item_has_open_work`，除非 `force`；检查后又有新链接加入 → 409 `item_changed`。
+         *     写入后给所属 Bot 的主线发一条 `[Oryn item · automatic]` 自动消息（同一次写入只发一封，失败重投）。对 Bot deny（Bot 用 `item_update`）。
+         */
+        patch: operations["updateWorkItem"];
+        trace?: never;
+    };
+    "/api/v1/work-items/{ref}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 事项的事件时间线（从旧到新）
+         * @description 只要 id 大于 `after` 的。不存在 → 404 `not_found`。对 Bot deny。
+         */
+        get: operations["listWorkItemEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-items/{ref}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人在事项上评论（M49）
+         * @description 文本 1–8000 字。写入后给所属 Bot 的主线发一条 `[Oryn item · automatic]` 自动消息。不存在 → 404 `not_found`。对 Bot deny。
+         */
+        post: operations["commentWorkItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4846,6 +4950,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/notes/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /** Bot 主线备忘的旧版（M49：最近 10 次被覆盖前的文本，新的在前） */
+        get: operations["listBotNotesVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/notes/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把 Bot 的主线备忘恢复成一个旧版（M49；当前文本也存为旧版，所以恢复可以再撤）
+         * @description 旧版不存在或不属于这个 Bot → 404 `not_found`。
+         */
+        post: operations["restoreBotNotes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 专职 Bot 的私有工作日志（M49；新的在前，分页）
+         * @description 主 Bot 没有私有记忆 → 400 `primary_bot_no_private_memory`；记忆未启用或未配置 → 409 `bot_memory_unavailable`。
+         *     刚写入的日志在 Hindsight 异步入库，可能有几秒延迟。
+         */
+        get: operations["listBotJournal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/journal/{docId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                docId: components["parameters"]["BotJournalDocIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除一条私有工作日志（M49；不可恢复）
+         * @description 只删 tag 为 `src:bot-journal`、id 以 `journal:` 开头的 document；不是日志或不存在 → 404 `not_found`。
+         */
+        delete: operations["deleteBotJournal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/skills": {
         parameters: {
             query?: never;
@@ -4928,6 +5119,105 @@ export interface paths {
         get: operations["getBotReach"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/patrol": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Bot 的巡视（M49：按规则看它负责的那摊事、生成建议卡；不调模型；主人专用）
+         * @description 每 30 分钟对开着巡视、且有范围（派出过线程、有定时或有没关的事项）的 Bot 算一次候选：派出线程关联的 PR CI 失败、PR 已绿
+         *     超过 1 天没合并、派出线程出错或超过 24 小时在 working 没有动静、定时最近一次运行失败、在做的事项超过 3 天没动静且没有
+         *     在跑的线程。默认专职 Bot 开、主 Bot 关；与后台研究总开关无关。`recent` 是最近 20 条建议（任何状态，新的在前）。
+         *     对 Bot 的 `oryn` 工具 deny。不存在 → 404 `not_found`。
+         */
+        get: operations["getBotPatrol"];
+        /**
+         * 开关 Bot 的巡视（`on` 为 null 回到默认）
+         * @description 关掉时这个 Bot 开着的建议一并过期；打开后下一分钟内跑一轮。已归档的 Bot → 409 `bot_archived`。
+         */
+        put: operations["putBotPatrol"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/patrol/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 现在看一眼：立即跑一轮巡视（不等 30 分钟）
+         * @description 巡视关着 → 409 `patrol_off`；已归档的 Bot → 409 `bot_archived`。没有范围时照常返回，不生成建议。
+         */
+        post: operations["runBotPatrol"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/suggestions/{sid}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                sid: components["parameters"]["BotSuggestionIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始一条建议：把它的 `ask` 以自动消息投进这个 Bot 的主线
+         * @description open → accepted，只能一次；已处理或已过期 → 409 `suggestion_resolved`，不存在或不属于这个 Bot → 404 `not_found`。
+         *     经主线收件投递，首行 `[Oryn suggestion · started by owner] <title>`，其后是 `ask` 全文；它是自动消息，不算主人原话
+         *     （`remember` 的 `ownerQuote`、`oryn follow add --quote` 都不认它）。
+         */
+        post: operations["startBotSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/suggestions/{sid}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                sid: components["parameters"]["BotSuggestionIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 不要这条建议：同一件事 30 天内不再提
+         * @description open → dismissed，只能一次；已处理或已过期 → 409 `suggestion_resolved`，不存在 → 404 `not_found`。
+         */
+        post: operations["dismissBotSuggestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6668,6 +6958,89 @@ export interface paths {
         put?: never;
         /** 立即运行一次主题整理（新增、归档主题） */
         post: operations["curateOwnerMemoryTopics"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owner-memory/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 主人记忆的改动清单（M49：每日整理、失效、遗忘与撤销；新的在前；保留 90 天、最多 1000 条） */
+        get: operations["listOwnerMemoryChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owner-memory/changes/{changeId}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                changeId: components["parameters"]["OwnerMemoryChangeIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤销一条改动（M49）
+         * @description 主题新建 → 归档；主题归档 → 恢复（恢复后活跃主题超过 12 个 → 409 `topic_limit`）；整理恢复的主题 → 归档；
+         *     事实失效 → 恢复；事实恢复 → 失效。不可撤的（保留、刷新、按来源遗忘、排除）→ 409 `not_undoable`；
+         *     已撤销过 → 409 `already_undone`。撤销本身也记一条（by = undo，不可再撤）。
+         */
+        post: operations["undoOwnerMemoryChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owner-memory/topics/{topicId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: components["parameters"]["OwnerMemoryTopicIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空） */
+        get: operations["listOwnerMemoryTopicVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owner-memory/topics/{topicId}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: components["parameters"]["OwnerMemoryTopicIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 固定一个旧版用于注入（M49；versionId 为 null 时取消固定）
+         * @description 固定只改注入用的文本，不回滚 Hindsight 里的主题；之后出现新版时固定仍然生效（主题上 `newerThanPin` 为真）。
+         *     任何遗忘或失效之后固定自动清除。版本不属于这个主题 → 404 `not_found`；正文已清空 → 409 `version_purged`。
+         */
+        put: operations["pinOwnerMemoryTopicVersion"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11555,12 +11928,18 @@ export interface components {
             seed: boolean;
             /** @enum {string} */
             status: "active" | "archived";
-            /** @description 当前内容（注入的就是它） */
+            /** @description Hindsight 里的当前内容（被固定旧版时注入的是固定的那版） */
             content?: string;
             /** @description 遗忘后等待刷新，期间不进入注入 */
             stale: boolean;
             /** Format: int64 */
             lastRefreshedAt?: number;
+            /** @description 被固定用于注入的旧版（M49） */
+            pinnedVersionId?: string;
+            /** @description 固定之后又出现了新版本（M49；未固定时为假） */
+            newerThanPin?: boolean;
+            /** @description 本地存的版本数（M49） */
+            versionCount?: number;
         };
         OwnerMemoryCuration: {
             /** Format: int64 */
@@ -11574,6 +11953,64 @@ export interface components {
         OwnerMemoryTopicList: {
             items: components["schemas"]["OwnerMemoryTopic"][];
             lastCuration?: components["schemas"]["OwnerMemoryCuration"];
+        };
+        /** @description 主人记忆的一条改动（M49） */
+        OwnerMemoryChange: {
+            id: string;
+            at: components["schemas"]["TimestampMs"];
+            /** @description 同一次整理的各条改动共用 */
+            runId?: string;
+            /** @enum {string} */
+            kind: "topic_created" | "topic_archived" | "topic_restored" | "topic_kept" | "topic_refreshed" | "fact_invalidated" | "fact_restored" | "source_forgotten";
+            /**
+             * @description 做这次改动的一方：每日整理、主人、Bot（经 oryn 工具）、撤销
+             * @enum {string}
+             */
+            by: "daily" | "owner" | "bot" | "undo";
+            topicId?: string;
+            factId?: string;
+            /** @description Bot 做的改动是它的对话；source_forgotten 是被遗忘的来源 */
+            threadId?: string;
+            /** @description 显示名（主题名、来源对话标题）；不含事实正文 */
+            subject?: string;
+            /** @description 改动前（主题 status、事实 state 等） */
+            before?: {
+                [key: string]: unknown;
+            };
+            /** @description 改动后（source_forgotten 带 deleted、pending、exclusion） */
+            after?: {
+                [key: string]: unknown;
+            };
+            /** @description 这类改动能否撤销（与是否已撤销无关，见 undoneAt） */
+            undoable: boolean;
+            undoneAt?: components["schemas"]["TimestampMs"];
+        };
+        OwnerMemoryChangeList: {
+            items: components["schemas"]["OwnerMemoryChange"][];
+            hasMore: boolean;
+        };
+        /** @description 主题文本的一个本地版本（M49） */
+        OwnerMemoryTopicVersion: {
+            id: string;
+            topicId: string;
+            /** @description 正文；遗忘之后清空（不返回） */
+            content?: string;
+            capturedAt: components["schemas"]["TimestampMs"];
+            /**
+             * @description pre_refresh = 刷新前存的；observed = 读到新内容时补存的
+             * @enum {string}
+             */
+            source: "pre_refresh" | "observed";
+            purgedAt?: components["schemas"]["TimestampMs"];
+            pinned: boolean;
+        };
+        OwnerMemoryTopicVersionList: {
+            items: components["schemas"]["OwnerMemoryTopicVersion"][];
+            pinnedVersionId?: string;
+        };
+        OwnerMemoryTopicPin: {
+            /** @description null = 取消固定 */
+            versionId: string | null;
         };
         OwnerMemoryBrief: {
             /** @description 追加到系统提示词的记忆段；助手记忆关闭时为空串 */
@@ -12147,6 +12584,46 @@ export interface components {
             text: string;
             readonly updatedAt?: components["schemas"]["TimestampMs"];
         };
+        /** @description 主线备忘被覆盖前的一版（M49） */
+        BotNotesVersion: {
+            /** Format: int64 */
+            id: number;
+            text: string;
+            notesUpdatedAt?: components["schemas"]["TimestampMs"];
+            savedAt: components["schemas"]["TimestampMs"];
+            /**
+             * @description 覆盖它的一方
+             * @enum {string}
+             */
+            by: "owner" | "bot" | "import" | "restore";
+            /** @description Bot 覆盖时它的对话 */
+            threadId?: string;
+        };
+        BotNotesVersionList: {
+            items: components["schemas"]["BotNotesVersion"][];
+        };
+        BotNotesRestore: {
+            /** Format: int64 */
+            versionId: number;
+        };
+        /** @description 专职 Bot 的一条私有工作日志（M49） */
+        BotJournalEntry: {
+            /** @description document id：journal:<日期>:<bj_ULID> */
+            id: string;
+            /** @description 原文（[日期] 内容） */
+            text: string;
+            /** @description 写入日期 YYYY-MM-DD（取自 id） */
+            date: string;
+            /** @description 写这条日志的对话 */
+            threadId?: string;
+            /** @description Hindsight 记下的写入时间（RFC 3339） */
+            createdAt?: string;
+        };
+        BotJournalList: {
+            items: components["schemas"]["BotJournalEntry"][];
+            total: number;
+            hasMore: boolean;
+        };
         /** @description M41：主 Bot 技能的一版（不含正文） */
         BotSkillSummary: {
             name: string;
@@ -12198,6 +12675,13 @@ export interface components {
             /** @description 归档时刻；省略 = 未归档 */
             archivedAt?: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
+            /**
+             * @description M49：首轮还没结束（只有 Web「新建 Bot」与模板创建的 Bot 有首轮；主人第一个回合结束、主线静止且没有待答卡时结束，
+             *     之后广播 `bots.changed`）。Web 在它为真且对话为空时显示首轮空状态。省略 = 否
+             */
+            firstRun?: boolean;
+            /** @description M49：首轮还没结束、且是从内置模板建的 Bot 才有：模板的上手说明（Web 首轮空状态用其中的 `firstChat`）；其余省略 */
+            onboarding?: components["schemas"]["BotOnboarding"];
         };
         BotList: {
             /** @description 主 Bot 在前，专职 Bot 按创建先后 */
@@ -12255,7 +12739,39 @@ export interface components {
             /** @description 主线备忘 */
             notes?: string;
             secrets?: components["schemas"]["BotPackageSecret"][];
+            onboarding?: components["schemas"]["BotOnboarding"];
         };
+        /**
+         * @description M49：上手说明（可选；版本号仍为 1，导出不带）。全部是给主人看、给 Bot 参考的数据：首轮时 Bot 照 `reports` 告诉主人什么时候
+         *     汇报，把 `triggers` 当作建议向主人提议、主人同意后才建，从不自动建。
+         */
+        BotOnboarding: {
+            /** @description 首轮空状态的文案：它先会做什么（超限截断并警告） */
+            firstChat?: string;
+            /** @description 什么时候汇报（单行；超限截断并警告） */
+            reports?: string;
+            /** @description 建议接的 GitHub 触发（超过 5 条只留前 5 条；事件不在五种之内的丢弃并警告） */
+            triggers?: components["schemas"]["BotOnboardingTrigger"][];
+        };
+        BotOnboardingTrigger: {
+            /**
+             * @description 来源；省略 = github（目前只有 GitHub）
+             * @enum {string}
+             */
+            source?: "github";
+            event: components["schemas"]["BotOnboardingEvent"];
+            /** @description 触发名（单行） */
+            name: string;
+            /** @description `issue_labeled` 的标签（单行）；其它事件忽略 */
+            label?: string;
+            /** @description 每次触发时交给 Bot 的指令 */
+            prompt: string;
+        };
+        /**
+         * @description 模板能建议的 GitHub 事件（`GitHubTriggerEvent` 去掉发布哨兵专用的 `workflow_run_completed`）
+         * @enum {string}
+         */
+        BotOnboardingEvent: "issue_opened" | "issue_reopened" | "issue_labeled" | "mention" | "pull_request_opened";
         BotPackageSkill: {
             /** @description 技能名；不合 `^[a-z0-9-]{1,40}$` 时规范化并警告 */
             name: string;
@@ -12329,6 +12845,7 @@ export interface components {
             memoryCount: number;
             /** @description 需要重新填写的密钥（只有名字） */
             secrets: components["schemas"]["BotPackageSecret"][];
+            onboarding?: components["schemas"]["BotOnboarding"];
             warnings: string[];
         };
         BotImportPreview: {
@@ -12397,6 +12914,12 @@ export interface components {
         };
         BotTemplate: {
             id: string;
+            /**
+             * @description M49：分类（展示用，不进包）：`coding` 写代码与评审、`triage` 分诊与排查、`release` 发布、`reports` 简报与汇报、
+             *     `general` 研究与写作
+             * @enum {string}
+             */
+            category: "coding" | "triage" | "release" | "reports" | "general";
             name: string;
             /** @description 一句话介绍 */
             summary: string;
@@ -12566,6 +13089,169 @@ export interface components {
             /** @description 卡的状态，与确认卡一致：`pending`、`approved`、`rejected`、`expired`、`failed` */
             state: string;
         };
+        /** @description `wit_<ULID>` */
+        WorkItemId: string;
+        /**
+         * @description Bot 声明的状态（只存这 5 种；「在等你」「没动静」在读取时现算）
+         * @enum {string}
+         */
+        WorkItemStatus: "planned" | "working" | "waiting" | "done" | "canceled";
+        /**
+         * @description `thread` 线程 id；`pr` 写成 `owner/repo#n`；`url` 为 http(s) 链接；`file` 为文件库 id 或路径；`todo` 为项目待办 id（`ptd_…`）；
+         *     `schedule` 为定时 id（`sch_…`）；`card` 为确认卡 id（`cfm_…`）
+         * @enum {string}
+         */
+        WorkItemLinkKind: "thread" | "pr" | "url" | "file" | "todo" | "schedule" | "card";
+        WorkItemLinkRef: {
+            kind: components["schemas"]["WorkItemLinkKind"];
+            ref: string;
+        };
+        /**
+         * @description 链接在读取时现算的视图。`state`：线程为 `working`（含 provisioning）/ `needs_you`（awaiting_input）/ `failed`（error）/
+         *     `completed`（idle）/ `delivered`（已交付）/ `stopped`（已归档）/ `missing`；PR 为 `open` / `draft` / `merged` / `closed`，
+         *     缓存里没有时为 `unread`（没读到不等于没有 PR）；卡片为 `pending` / `approved` / `rejected` / `expired` / `failed` / `missing`；
+         *     定时为 `enabled` / `paused` / `missing`；`url`、`file`、`todo` 为 `none`。`derived` 为真的是经关联线程（`viaThreadId`）现查出来的 PR，
+         *     不是事项自己的链接（`addedEvent` 为 0）。
+         */
+        WorkItemLinkView: {
+            kind: components["schemas"]["WorkItemLinkKind"];
+            ref: string;
+            /** Format: int64 */
+            addedEvent: number;
+            /** @enum {string} */
+            state: "working" | "needs_you" | "failed" | "completed" | "delivered" | "stopped" | "missing" | "open" | "draft" | "merged" | "closed" | "unread" | "pending" | "approved" | "rejected" | "expired" | "enabled" | "paused" | "none";
+            /** @description 线程标题、PR 标题、定时名称（不可信文本，只显示） */
+            title?: string;
+            /** @description PR 的 GitHub 地址 */
+            url?: string;
+            /** @enum {string} */
+            checks?: "pending" | "success" | "failure";
+            /**
+             * Format: int64
+             * @description PR 缓存的更新时间（不是实时）
+             */
+            checkedAt?: number;
+            derived?: boolean;
+            viaThreadId?: components["schemas"]["ThreadId"];
+        };
+        /** @description 关闭守卫认的未完成工作：open / draft / 没读到的 PR、还活着的线程、启用的定时 */
+        WorkItemOpenWork: {
+            /** @enum {string} */
+            kind: "pr" | "thread" | "schedule";
+            ref: string;
+            state: string;
+        };
+        /** @description 派生的「在等你」：链接里待答的确认卡，或在等作答的线程 */
+        WorkItemWaitingOn: {
+            /** @enum {string} */
+            kind: "card" | "thread";
+            id: string;
+        };
+        WorkItem: {
+            id: components["schemas"]["WorkItemId"];
+            /** Format: int64 */
+            number: number;
+            botId: components["schemas"]["BotId"];
+            title: string;
+            description: string;
+            /** @description 怎样算完成 */
+            doneMeans: string;
+            status: components["schemas"]["WorkItemStatus"];
+            /** @description 只在 waiting：在等什么 */
+            waitNote?: string;
+            /** @description 关闭说明（取消与强制关闭的理由） */
+            closeNote?: string;
+            /**
+             * Format: int64
+             * @description 乐观并发版本，PATCH 时作 `expectedVersion`
+             */
+            version: number;
+            /** Format: int64 */
+            lastEventId: number;
+            /**
+             * Format: int64
+             * @description 最后一个不是主人写的事件（「未读」比较用）
+             */
+            othersLastEventId: number;
+            /** @enum {string} */
+            createdBy: "bot" | "owner";
+            /** @description 建它的对话 */
+            originThreadId?: string;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            lastActivityAt: number;
+            /** Format: int64 */
+            closedAt?: number;
+            links: components["schemas"]["WorkItemLinkView"][];
+            openWork: components["schemas"]["WorkItemOpenWork"][];
+            /** @description 派生：链接里有待答的卡，或有在等作答的线程 */
+            needsYou: boolean;
+            waitingOn: components["schemas"]["WorkItemWaitingOn"][];
+        };
+        WorkItemList: {
+            items: components["schemas"]["WorkItem"][];
+            /**
+             * Format: int64
+             * @description 还有更多时给出
+             */
+            nextCursor?: number;
+        };
+        /**
+         * @description `kind`：`made` 新建、`edited` 改字段（`data.fields` 为改过的字段名）、`status` 改状态（`data.from` / `to` / `note` / `reason` / `force`）、
+         *     `commented` 评论（`data.text`）、`linked` / `unlinked`（`data.kind` / `ref`）。同一次写入的事件共用 `action`。
+         */
+        WorkItemEvent: {
+            /** Format: int64 */
+            id: number;
+            itemId: components["schemas"]["WorkItemId"];
+            /** @enum {string} */
+            kind: "made" | "edited" | "status" | "commented" | "linked" | "unlinked";
+            /** @enum {string} */
+            actorKind: "bot" | "owner" | "oryn";
+            actorBotId?: string;
+            actorThreadId?: string;
+            data: {
+                [key: string]: unknown;
+            };
+            /** Format: int64 */
+            action: number;
+            /** Format: int64 */
+            createdAt: number;
+        };
+        WorkItemEventList: {
+            events: components["schemas"]["WorkItemEvent"][];
+        };
+        WorkItemCreate: {
+            botId: components["schemas"]["BotId"];
+            title: string;
+            description?: string;
+            doneMeans?: string;
+            /** @enum {string} */
+            status?: "planned" | "working";
+            links?: components["schemas"]["WorkItemLinkRef"][];
+        };
+        WorkItemPatch: {
+            /** Format: int64 */
+            expectedVersion: number;
+            title?: string;
+            description?: string;
+            doneMeans?: string;
+            status?: components["schemas"]["WorkItemStatus"];
+            /** @description waiting 必填：单行，写明在等什么 */
+            note?: string;
+            /** @description `canceled` 与 `force` 必填 */
+            reason?: string;
+            /** @description 有未完成的工作也关闭（必须带 reason） */
+            force?: boolean;
+            addLinks?: components["schemas"]["WorkItemLinkRef"][];
+            removeLinks?: components["schemas"]["WorkItemLinkRef"][];
+        };
+        WorkItemComment: {
+            text: string;
+        };
         /** @description 跨 Bot 的「等你的」与「接下来」（M48 `getAssistantAttention`） */
         AssistantAttention: {
             waiting: components["schemas"]["AttentionWaiting"][];
@@ -12606,26 +13292,100 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
         };
         /** @enum {string} */
-        AttentionUpcomingKind: "schedule" | "trigger" | "topic";
+        AttentionUpcomingKind: "schedule" | "trigger" | "topic" | "suggestion";
         AttentionUpcoming: {
             kind: components["schemas"]["AttentionUpcomingKind"];
             botId: components["schemas"]["BotId"];
-            /** @description 定时 / 触发 / 研究话题的 id */
+            /** @description 定时 / 触发 / 研究话题 / 建议的 id */
             id: string;
-            /** @description 定时与触发的名字、研究话题的标题 */
+            /** @description 定时与触发的名字、研究话题的标题；`suggestion` 同 `title` */
             name: string;
             /** @description 只有 `schedule` / `topic` 有 */
             nextRunAt?: components["schemas"]["TimestampMs"];
-            /** @description `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略 */
+            /**
+             * @description `schedule`：线程内定时所在的线程（主线上的提醒即主线）；新建线程的定时省略。`suggestion`：建议涉及的线程（PR 所在的
+             *     派出线程、出错的线程、定时那次运行的线程）
+             */
             threadId?: components["schemas"]["ThreadId"];
             event?: components["schemas"]["GitHubTriggerEvent"];
             /** @description `trigger`：`issue_labeled` 等待的标签 */
             label?: string;
+            /** @description `trigger`：规则所在的项目；`suggestion`：涉及的线程或定时所在的项目 */
             projectId?: components["schemas"]["ProjectId"];
             /** @description `trigger`：项目绑定的 GitHub 仓库 `owner/repo`；项目地址不是 GitHub 仓库时省略 */
             repo?: string;
             lastRunAt?: components["schemas"]["TimestampMs"];
             runCount?: number;
+            /** @description `suggestion`：一行标题（≤80 字，只由代码拼出，不含外部文本） */
+            title?: string;
+            /** @description `suggestion`：为什么值得看（≤400 字；可能含 PR 标题、作者、线程标题等外部文本，已脱敏，只做展示） */
+            why?: string;
+            /** @description `suggestion`：点「开始」时投进 Bot 主线的请求全文（≤2000 字，代码模板拼出）；卡片上要能展开看全文 */
+            ask?: string;
+            /** @description `suggestion`：PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略 */
+            link?: string;
+            createdAt?: components["schemas"]["TimestampMs"];
+            /** @description `suggestion`：到这时还没处理就过期（创建后 3 天） */
+            expiresAt?: components["schemas"]["TimestampMs"];
+            kindDetail?: components["schemas"]["BotSuggestionKind"];
+        };
+        /**
+         * @description 建议的种类（M49 巡视）：`ci_failed` 派出线程关联的 PR CI 失败；`pr_ready` PR 已绿超过 1 天没合并；`thread_error` 派出的
+         *     线程出错；`thread_stuck` 派出的线程超过 24 小时在 working 没有动静；`schedule_failed` 定时最近一次运行失败；`item_stale`
+         *     在做的事项超过 3 天没动静且没有活着的 worker
+         * @enum {string}
+         */
+        BotSuggestionKind: "ci_failed" | "pr_ready" | "thread_error" | "thread_stuck" | "schedule_failed" | "item_stale";
+        /** @enum {string} */
+        BotSuggestionStatus: "open" | "accepted" | "dismissed" | "expired";
+        /** @description 巡视建议（M49）。open 3 天后或条件不再成立时过期；不要了的同一件事 30 天内不再提 */
+        BotSuggestion: {
+            /** @description `bsg_…` */
+            id: string;
+            botId: components["schemas"]["BotId"];
+            kind: components["schemas"]["BotSuggestionKind"];
+            /** @description 一行标题（≤80 字，只由代码拼出） */
+            title: string;
+            /** @description 为什么值得看（≤400 字，可能含外部文本，已脱敏，只做展示） */
+            why: string;
+            /** @description 点「开始」时投进 Bot 主线的请求全文（≤2000 字） */
+            ask: string;
+            /** @description PR 的 GitHub 地址，或事项的站内路径 `/items/<n>`；没有时省略 */
+            link?: string;
+            threadId?: components["schemas"]["ThreadId"];
+            projectId?: components["schemas"]["ProjectId"];
+            status: components["schemas"]["BotSuggestionStatus"];
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 开始、不要了或过期的时刻；open 时省略 */
+            resolvedAt?: components["schemas"]["TimestampMs"];
+            /** @description open 时给：到这时还没处理就过期 */
+            expiresAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 巡视看得到的范围（任一大于 0 才跑） */
+        BotPatrolScope: {
+            /** @description 派出的工作线程（未归档、未隐藏） */
+            threads: number;
+            /** @description 归这个 Bot 的定时 */
+            schedules: number;
+            /** @description 没关的事项（planned / working / waiting） */
+            items: number;
+        };
+        BotPatrol: {
+            /** @description 生效的开关 */
+            on: boolean;
+            /** @description 这个 Bot 的默认值（专职 Bot 开、主 Bot 关） */
+            default: boolean;
+            /** @description 主人改过开关（不再跟随默认）；省略 = 跟随默认 */
+            custom?: boolean;
+            lastRunAt?: components["schemas"]["TimestampMs"];
+            /** @description 下一轮的时刻；关着、没有范围或已归档时省略 */
+            nextAt?: components["schemas"]["TimestampMs"];
+            scope: components["schemas"]["BotPatrolScope"];
+            recent: components["schemas"]["BotSuggestion"][];
+        };
+        BotPatrolInput: {
+            /** @description true / false = 打开 / 关闭；null = 回到默认 */
+            on: boolean | null;
         };
         /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */
         AssistantComputer: {
@@ -14562,7 +15322,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -15926,7 +16686,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -16323,6 +17083,15 @@ export interface components {
              */
             type: "project_todos.changed";
             projectId: components["schemas"]["ProjectId"];
+        };
+        /** @description M49：某个 Bot 的事项变了（新建、改字段或状态、评论、链接）；发给全部私有连接。客户端让该 Bot 的事项查询失效，WS 每次重新 open 后整体失效一次 */
+        WsServerWorkItemsChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "work_items.changed";
+            botId: components["schemas"]["BotId"];
         };
         /** @description artifact 列表变了（新建、新版本、改名、删除、恢复、清理、缩略图就绪）；发给全部私有连接。客户端据此让 artifact 列表查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerArtifactsChanged: {
@@ -17985,11 +18754,14 @@ export interface components {
     parameters: {
         DeviceIdPath: components["schemas"]["DeviceId"];
         BotIdPath: components["schemas"]["BotId"];
+        BotSuggestionIdPath: string;
         /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
         RoomIdPath: string;
         AccessTokenIdPath: components["schemas"]["AccessTokenId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
         ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
+        /** @description 事项 id（`wit_…`）或编号 */
+        WorkItemRefPath: string;
         ProviderIdPath: components["schemas"]["ProviderId"];
         ThreadIdPath: components["schemas"]["ThreadId"];
         /** @description 写作块所在助手消息的转录条目 id */
@@ -18002,6 +18774,8 @@ export interface components {
         OwnerMemoryTopicIdPath: string;
         OwnerMemoryFactIdPath: string;
         OwnerMemoryExplicitIdPath: string;
+        OwnerMemoryChangeIdPath: string;
+        BotJournalDocIdPath: string;
         OrbIdPath: components["schemas"]["OrbId"];
         /**
          * @description M45：作用于这台 orb 上的哪块屏，缺省 `main`。非 `main` 屏要求 orbd 声明了 `desktop-screens`（启用桌面的新 orbd 都声明；
@@ -24666,6 +25440,169 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listWorkItems: {
+        parameters: {
+            query?: {
+                /** @description 只看这个 Bot 的（主 Bot 传 `bot_primary`） */
+                botId?: components["schemas"]["BotId"];
+                /** @description `open`（缺省：planned / working / waiting）、`closed`（done / canceled）或 `all` */
+                status?: "open" | "closed" | "all";
+                /** @description 1–100，缺省 50 */
+                limit?: number;
+                /** @description 上一页的 `nextCursor`（只要编号小于它的） */
+                cursor?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 事项 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkItemCreate"];
+            };
+        };
+        responses: {
+            /** @description 新建的事项 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 事项 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkItemPatch"];
+            };
+        };
+        responses: {
+            /** @description 改后的事项 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listWorkItemEvents: {
+        parameters: {
+            query?: {
+                after?: number;
+                /** @description 1–200，缺省 100 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 事件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemEventList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    commentWorkItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 事项 id（`wit_…`）或编号 */
+                ref: components["parameters"]["WorkItemRefPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkItemComment"];
+            };
+        };
+        responses: {
+            /** @description 评论后的事项 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getResearchSettings: {
         parameters: {
             query?: never;
@@ -25351,6 +26288,104 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listBotNotesVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 旧版 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotNotesVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreBotNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotNotesRestore"];
+            };
+        };
+        responses: {
+            /** @description 恢复后的备忘 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBotJournal: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 一页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotJournalList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBotJournal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                docId: components["parameters"]["BotJournalDocIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除（Hindsight 暂时不可达时进入重试队列） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSkillsOfBot: {
         parameters: {
             query?: never;
@@ -25463,6 +26498,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotReach"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotPatrol: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 巡视状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotPatrol"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotPatrol: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotPatrolInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的巡视状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotPatrol"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runBotPatrol: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跑完后的巡视状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotPatrol"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startBotSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                sid: components["parameters"]["BotSuggestionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 处理后的建议 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSuggestion"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    dismissBotSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+                sid: components["parameters"]["BotSuggestionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 处理后的建议 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSuggestion"];
                 };
             };
             default: components["responses"]["Error"];
@@ -28166,6 +29322,100 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OwnerMemoryCuration"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listOwnerMemoryChanges: {
+        parameters: {
+            query?: {
+                /** @description 只列这条之前的（上一页最后一条的 id） */
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 一页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerMemoryChangeList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoOwnerMemoryChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                changeId: components["parameters"]["OwnerMemoryChangeIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listOwnerMemoryTopicVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: components["parameters"]["OwnerMemoryTopicIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerMemoryTopicVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pinOwnerMemoryTopicVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: components["parameters"]["OwnerMemoryTopicIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerMemoryTopicPin"];
+            };
+        };
+        responses: {
+            /** @description 已固定或已取消 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

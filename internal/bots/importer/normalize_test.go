@@ -221,6 +221,46 @@ func TestNormalizeBot(t *testing.T) {
 			assert.Empty(t, b.Skills)
 			assert.True(t, hasWarning(b.Warnings, "技能需要是数组"))
 		}},
+		{"onboarding：文本截断、触发上限与事件白名单", map[string]any{"name": "Ada", "onboarding": map[string]any{
+			"firstChat": strings.Repeat("f", MaxFirstChatRunes+1), "reports": "每周一\n早 9 点", "extra": 1,
+			"triggers": []any{
+				map[string]any{"event": "pull_request_opened", "name": "PR", "prompt": strings.Repeat("p", MaxTriggerPromptRunes+1)},
+				map[string]any{"source": "github", "event": "issue_labeled", "label": "bug", "prompt": "复现", "x": 1},
+				map[string]any{"event": "mention", "label": "ignored", "prompt": "看看"},
+				map[string]any{"event": "workflow_run_completed", "prompt": "发布哨兵专用"},
+				map[string]any{"source": "slack", "event": "mention", "prompt": "不支持的来源"},
+				map[string]any{"event": "issue_opened"},
+				"x",
+			},
+		}}, func(t *testing.T, b Bot) {
+			o := b.Onboarding
+			require.NotNil(t, o)
+			assert.Len(t, o.FirstChat, MaxFirstChatRunes)
+			assert.Equal(t, "每周一 早 9 点", o.Reports, "reports 单行")
+			require.Len(t, o.Triggers, 3, "只取前 5 项，再丢掉不合规的")
+			assert.Equal(t, OnboardingTrigger{Event: "pull_request_opened", Name: "PR", Prompt: strings.Repeat("p", MaxTriggerPromptRunes)}, o.Triggers[0])
+			assert.Equal(t, OnboardingTrigger{Event: "issue_labeled", Name: "issue_labeled", Label: "bug", Prompt: "复现"}, o.Triggers[1])
+			assert.Equal(t, OnboardingTrigger{Event: "mention", Name: "mention", Prompt: "看看"}, o.Triggers[2], "label 只对 issue_labeled")
+			assert.True(t, hasWarning(b.Warnings, "firstChat超过 400 字"), b.Warnings)
+			assert.True(t, hasWarning(b.Warnings, "prompt超过 4000 字"))
+			assert.True(t, hasWarning(b.Warnings, "建议的触发超过 5 项"))
+			assert.True(t, hasWarning(b.Warnings, "「workflow_run_completed」不支持"))
+			assert.True(t, hasWarning(b.Warnings, "来源「slack」不支持"))
+			assert.True(t, hasWarning(b.Warnings, "bots[0].onboarding.extra"))
+			assert.True(t, hasWarning(b.Warnings, "bots[0].onboarding.triggers[1].x"))
+			api := o.API()
+			require.Len(t, api.Triggers, 3)
+			assert.Equal(t, "bug", *api.Triggers[1].Label)
+			assert.Nil(t, api.Triggers[0].Label)
+		}},
+		{"onboarding：类型不对或全空时没有", map[string]any{"name": "Ada", "onboarding": "x"}, func(t *testing.T, b Bot) {
+			assert.Nil(t, b.Onboarding)
+			assert.True(t, hasWarning(b.Warnings, "onboarding 需要是对象"))
+		}},
+		{"onboarding：空对象", map[string]any{"name": "Ada", "onboarding": map[string]any{"triggers": []any{}}}, func(t *testing.T, b Bot) {
+			assert.Nil(t, b.Onboarding)
+			assert.Empty(t, b.Warnings)
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -276,38 +316,98 @@ func TestRedactSecrets(t *testing.T) {
 	assert.Equal(t, "sk-short 与普通文本", out)
 }
 
-// 内置模板都能无警告地通过归一化：每个有 persona 与 1-2 个技能，每日简报带一条工作日早 9 点的例程。
+// 内置模板都能无警告地通过归一化（表驱动）：顺序、分类、技能数、例程（全是 cron、时区北京时间）、建议的触发；每个都有
+// 上手说明，新模板写明「先报告，你说了再动手」。
 func TestTemplatesNormalize(t *testing.T) {
+	type want struct {
+		category string
+		skills   int
+		crons    []string
+		events   []string
+		newOne   bool
+	}
+	cases := []struct {
+		id string
+		want
+	}{
+		{"researcher", want{templates.CategoryGeneral, 2, nil, nil, false}},
+		{"writer", want{templates.CategoryGeneral, 2, nil, nil, false}},
+		{"code-reviewer", want{templates.CategoryCoding, 2, nil, nil, false}},
+		{"daily-briefing", want{templates.CategoryReports, 1, []string{"0 9 * * 1-5"}, nil, false}},
+		{"pr-review", want{templates.CategoryCoding, 1, nil, []string{"pull_request_opened"}, true}},
+		{"ci-triage", want{templates.CategoryTriage, 1, []string{"0 9 * * 1"}, nil, true}},
+		{"issue-triage", want{templates.CategoryTriage, 1, nil, []string{"issue_opened"}, true}},
+		{"bug-repro", want{templates.CategoryTriage, 1, nil, []string{"issue_labeled"}, true}},
+		{"dep-upgrade", want{templates.CategoryCoding, 1, []string{"0 10 * * 1"}, nil, true}},
+		{"security-sweep", want{templates.CategoryTriage, 1, []string{"30 9 * * 1"}, nil, true}},
+		{"release-notes", want{templates.CategoryRelease, 1, nil, nil, true}},
+		{"release-readiness", want{templates.CategoryRelease, 1, []string{"30 9 * * 1-5"}, nil, true}},
+		{"docs-sync", want{templates.CategoryGeneral, 1, []string{"0 10 * * 3"}, nil, true}},
+		{"weekly-report", want{templates.CategoryReports, 1, []string{"0 17 * * 5"}, nil, true}},
+	}
 	list, err := Templates()
 	require.NoError(t, err)
-	require.Len(t, list, 4)
+	require.Len(t, list, len(cases))
 	files, err := templates.FS.ReadDir(".")
 	require.NoError(t, err)
 	assert.Len(t, files, len(templates.Order), "每个模板文件都在 Order 里")
-	for _, tpl := range list {
-		raw, err := templates.FS.ReadFile(tpl.ID + templates.Suffix)
-		require.NoError(t, err)
-		p, err := Normalize(raw, testNow)
-		require.NoError(t, err, tpl.ID)
-		assert.Empty(t, p.Warnings, tpl.ID)
-		require.Len(t, p.Bots, 1)
-		b := p.Bots[0]
-		assert.Empty(t, b.Warnings, tpl.ID)
-		assert.Equal(t, tpl.Name, b.Name)
-		assert.NotEmpty(t, tpl.Summary)
-		assert.Contains(t, b.Persona, "你是", tpl.ID)
-		assert.NotEmpty(t, b.AvatarIcon, tpl.ID)
-		assert.True(t, len(b.Skills) >= 1 && len(b.Skills) <= 2, tpl.ID)
-		assert.Equal(t, "id:oryn-template:"+tpl.ID, b.Key)
-		if tpl.ID == "daily-briefing" {
-			require.Len(t, b.Routines, 1)
-			assert.Equal(t, KindCron, b.Routines[0].Kind)
-			assert.Equal(t, "0 9 * * 1-5", b.Routines[0].Cron)
-			assert.Equal(t, "Asia/Shanghai", b.Routines[0].Timezone)
-		} else {
-			assert.Empty(t, b.Routines, tpl.ID)
-		}
+	assert.Len(t, templates.Category, len(templates.Order), "每个模板都有分类")
+	for i, c := range cases {
+		t.Run(c.id, func(t *testing.T) {
+			tpl := list[i]
+			require.Equal(t, c.id, tpl.ID, "顺序")
+			assert.EqualValues(t, c.category, tpl.Category)
+			raw, err := templates.FS.ReadFile(tpl.ID + templates.Suffix)
+			require.NoError(t, err)
+			p, err := Normalize(raw, testNow)
+			require.NoError(t, err)
+			assert.Empty(t, p.Warnings)
+			require.Len(t, p.Bots, 1)
+			b := p.Bots[0]
+			assert.Empty(t, b.Warnings)
+			assert.Equal(t, tpl.Name, b.Name)
+			assert.NotEmpty(t, tpl.Summary)
+			assert.Contains(t, b.Persona, "你是")
+			assert.NotEmpty(t, b.AvatarIcon)
+			assert.Len(t, b.Skills, c.skills)
+			assert.Equal(t, "id:oryn-template:"+tpl.ID, b.Key)
+			id, ok := TemplateIDOfKey(b.Key)
+			assert.True(t, ok)
+			assert.Equal(t, tpl.ID, id)
+
+			var crons []string
+			for _, r := range b.Routines {
+				assert.Equal(t, KindCron, r.Kind, "例程用 cron")
+				assert.Equal(t, "Asia/Shanghai", r.Timezone)
+				crons = append(crons, r.Cron)
+			}
+			assert.Equal(t, c.crons, crons)
+
+			o := b.Onboarding
+			require.NotNil(t, o, "每个模板都有上手说明")
+			assert.NotEmpty(t, o.FirstChat)
+			assert.NotEmpty(t, o.Reports)
+			var events []string
+			for _, tr := range o.Triggers {
+				events = append(events, tr.Event)
+				assert.Contains(t, tr.Prompt, "不要", "触发的指令写明不动手")
+			}
+			assert.Equal(t, c.events, events)
+			assert.Equal(t, o, TemplateOnboarding(b.Key), "运行时按台账来源键取到同一份说明")
+			if c.newOne {
+				assert.Contains(t, o.FirstChat, "先报告，你说了再动手")
+				assert.Contains(t, b.Persona, "先报告，主人说了再动手")
+				for _, sk := range b.Skills {
+					assert.Contains(t, sk.Content, "## 报告", sk.Name)
+				}
+			}
+		})
 	}
+	_, ok := TemplateIDOfKey("id:oryn-template:nope")
+	assert.False(t, ok, "不是内置模板")
+	_, ok = TemplateIDOfKey("name:pr-review")
+	assert.False(t, ok)
+	assert.Nil(t, TemplateOnboarding("id:grok:1"))
 }
 
 // 导出提示词里的 JSON 示例本身是合法的包，且没有警告；两种语言都写明了上限。

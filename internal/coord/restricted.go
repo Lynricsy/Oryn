@@ -39,6 +39,7 @@ const researchHeader = "[Oryn research findings · automatic]"
 var restrictedMainTools = map[string]bool{
 	ToolListThreads: true, ToolReadThread: true, ToolListSchedules: true, ToolListProjects: true, ToolGetStats: true,
 	ToolListFiles: true, ToolSearchHistory: true, ToolRecallMemory: true, ToolRecallEngineering: true, ToolTellOwner: true,
+	ToolItemList: true,
 }
 
 // mainRestrictedNote 接在受限主线的系统提示词末尾。
@@ -113,22 +114,35 @@ func (s *Service) PostFinding(ctx context.Context, f research.Finding) {
 	s.armInbox(bots.PrimaryID)
 }
 
-// inboxGroup 是待投收件里一段连续的同类行（受限与否、是否研究发现都相同）。
+// inboxGroup 是待投收件里一段连续的同类行（受限与否、渲染格式 kind 都相同）。
 type inboxGroup struct {
-	restricted, research bool
-	rows                 []db.AssistantInbox
+	restricted bool
+	// kind 是渲染格式：research（研究发现）、inboxSuggestion（主人开始的建议，每条单独一组）、空 = 运行结果。
+	kind string
+	rows []db.AssistantInbox
 }
 
-// groupInbox 把待投收件按 (restricted, kind == research) 切成连续的组，每组至多 inboxBatch 条。
+// inboxFormat 返回一行收件的渲染格式（inboxGroup.kind）。
+func inboxFormat(r db.AssistantInbox) string {
+	switch r.Kind {
+	case "research", inboxSuggestion:
+		return r.Kind
+	}
+	return ""
+}
+
+// groupInbox 把待投收件按 (restricted, 渲染格式) 切成连续的组，每组至多 inboxBatch 条；建议每条单独一组（各自一条自动消息，
+// 首行带它自己的标题）。
 func groupInbox(rows []db.AssistantInbox) []inboxGroup {
 	var out []inboxGroup
 	for _, r := range rows {
-		restricted, isResearch := r.Restricted == 1, r.Kind == "research"
-		if n := len(out); n > 0 && out[n-1].restricted == restricted && out[n-1].research == isResearch && len(out[n-1].rows) < inboxBatch {
+		restricted, kind := r.Restricted == 1, inboxFormat(r)
+		if n := len(out); n > 0 && kind != inboxSuggestion && out[n-1].restricted == restricted && out[n-1].kind == kind &&
+			len(out[n-1].rows) < inboxBatch {
 			out[n-1].rows = append(out[n-1].rows, r)
 			continue
 		}
-		out = append(out, inboxGroup{restricted: restricted, research: isResearch, rows: []db.AssistantInbox{r}})
+		out = append(out, inboxGroup{restricted: restricted, kind: kind, rows: []db.AssistantInbox{r}})
 	}
 	return out
 }

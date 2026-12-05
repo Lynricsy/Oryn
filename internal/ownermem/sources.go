@@ -61,6 +61,7 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	if err != nil {
 		return out, err
 	}
+	s.record(ctx, actorOf(ctx, ByOwner), s.forgetChange(ctx, threadID, out))
 	t, err := s.cfg.Q.GetThread(ctx, threadID)
 	if errors.Is(err, errNoRows) {
 		return out, nil // 线程已删除：来源记录随之清掉
@@ -111,7 +112,8 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 	if !kind.Valid() {
 		return out, errInvalid("kind 只能是 thread 或 project")
 	}
-	if _, err := s.targetName(ctx, string(kind), id); errors.Is(err, errNoRows) {
+	name, err := s.targetName(ctx, string(kind), id)
+	if errors.Is(err, errNoRows) {
 		return out, errNotFound("对象不存在")
 	} else if err != nil {
 		return out, err
@@ -121,6 +123,16 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 	}); err != nil {
 		return out, err
 	}
+	// M49：排除记一条不可撤的改动（已删的原文回不来；取消排除只让之后的新内容重新写入）
+	defer func() {
+		c := change{kind: apigen.OwnerMemoryChangeSourceForgotten, subject: name, after: map[string]any{
+			"exclusion": string(kind), "targetId": id, "deleted": out.Deleted, "pending": out.Pending,
+		}}
+		if kind == apigen.OwnerMemoryExclusionThread {
+			c.threadID = id
+		}
+		s.record(ctx, actorOf(ctx, ByOwner), c)
+	}()
 	if !s.Enabled(ctx) {
 		return out, nil
 	}
@@ -143,6 +155,16 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 		}
 	}
 	return out, nil
+}
+
+// forgetChange 是按来源遗忘的改动记录：只记来源对话标题与删除数，不可撤（原文已删）。
+func (s *Service) forgetChange(ctx context.Context, threadID string, out apigen.MemoryForgetResult) change {
+	c := change{kind: apigen.OwnerMemoryChangeSourceForgotten, threadID: threadID,
+		after: map[string]any{"deleted": out.Deleted, "pending": out.Pending}}
+	if t, err := s.cfg.Q.GetThread(ctx, threadID); err == nil {
+		c.subject = t.Title
+	}
+	return c
 }
 
 // DeleteExclusion 取消排除；之后有新内容时重新写入。
