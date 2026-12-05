@@ -842,12 +842,11 @@ export function useHeaderTheme(
 			setTheme(next);
 		};
 		read();
-		// 主题切换写 `<html>` 的 class / data-theme / data-accent；过滤无关属性避免频繁重读
+		// 主题切换写 `<html>` 的 class / data-* / style。不按属性过滤：首次读取时样式表可能还没就绪（分块 CSS、WKWebView），
+		// 读不全调色板时要靠之后 `<html>` 上任一属性变化（视口跟踪、壁纸等）重读，否则原生页头一直等不到 theme、不接管。
+		// 重读很便宜：结果没变就直接返回。
 		const mo = new MutationObserver(read);
-		mo.observe(document.documentElement, {
-			attributes: true,
-			attributeFilter: ["data-theme", "data-accent", "class"],
-		});
+		mo.observe(document.documentElement, { attributes: true });
 		const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
 		mq?.addEventListener("change", read);
 		return () => {
