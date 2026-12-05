@@ -119,7 +119,7 @@ const CONFIGURED_FALLBACK: Record<
 	widget: { role: "smol", configuredOnly: false },
 };
 
-/** 逗号分隔的回退链（omp `normalizeModelPatternList`）。 */
+/** 逗号分隔的候选列表（omp `normalizeModelPatternList`）：按顺序选第一个可用的，不是请求失败后的回退链。 */
 function patternList(value: string): string[] {
 	return value
 		.split(",")

@@ -4,7 +4,7 @@
  * 搜索框里也能写任何 omp 的模型模式（`provider/id`、通配、`:level` 后缀、逗号分隔的候选，经「使用 …」行提交）；
  * 给了 `roles` 时对象区列出 `@<role>`（引用角色模型）。`PatternPicker` 也供角色的失败回退链（`FallbackChainList`）使用。
  * - `ModelPatternInput`：单个值，外观同 `Select` 的触发按钮，选中即提交（未改动不提交），旁边的清除按钮提交空串；
- * - `ModelPatternList`：多个值（按顺序回退），每项一枚可移除的标签，「添加」打开选择器，选中即追加一项。
+ * - `ModelPatternList`：多个值（子 agent：从第一个可用的启动，失败时依次换用其后的），每项一枚可移除的标签，「添加」打开选择器，选中即追加一项。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";

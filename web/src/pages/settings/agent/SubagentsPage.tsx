@@ -88,7 +88,7 @@ const AGENT_THINKING_LEVELS = ["", ...THINKING_LEVELS] as const;
 
 interface TaskSettings {
 	disabled: ReadonlySet<string>;
-	/** agent → 模型覆盖（按顺序回退） */
+	/** agent → 模型覆盖（从第一个可用的启动，失败时依次换用其后的；Core `task/executor.ts` 的 `installSubagentRetryFallbackChain`） */
 	overrides: ReadonlyMap<string, string[]>;
 }
 
