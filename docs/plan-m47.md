@@ -1,6 +1,6 @@
 # M47 — 体验：常用语与习惯、回退链、演示学技能、Bot 模板与导入：实施计划
 
-> 状态：实施中（2026-12-05，P1-P5 已由主人拍板）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 4.8 与第 6 节 B5。调研范围：本仓库的输入框预测、模型角色、录屏与技能、Bot 存储；Core 源码（`/tmp/oryn-core`，`oryn-v19.4.3-2`）；RokBot（`suggestions.mjs`、`suggestion-habits.mjs`、`suggestion-voice.mjs`、`model-session.mjs`、`teach-skill/`、`sharing-*.mjs`、`migrate-*.mjs`）与原版 Grok Bot 的 `teach-recording`。
+> 状态：已落地（2026-12-05，P1-P5 由主人拍板）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 4.8 与第 6 节 B5。调研范围：本仓库的输入框预测、模型角色、录屏与技能、Bot 存储；Core 源码（`/tmp/oryn-core`，`oryn-v19.4.3-2`）；RokBot（`suggestions.mjs`、`suggestion-habits.mjs`、`suggestion-voice.mjs`、`model-session.mjs`、`teach-skill/`、`sharing-*.mjs`、`migrate-*.mjs`）与原版 Grok Bot 的 `teach-recording`。
 
 ## Context
 
@@ -190,3 +190,8 @@ M47 要回答：**怎样在不扩大信任边界的前提下补上这四处**—
   - 导入：例程建成归属该 Bot 的 `new_thread` 定时（`handToAssistant`、暂停、不带项目 / 模型 / 闸门），因为不合法的时间要退成 manual，而 manual 只有 `new_thread` 支持；原触发时间写进预览与报告。合并不改已有身份与备忘，只补新增的技能、例程、记忆（记忆也按摘要记台账）。没列进 `selection` 的 Bot 不导入，`conflict` 缺省 skip，`memory` 缺省否。
   - 演示模式：接口代主人接管并开录（不要求先手动接管）；stop 同时交还控制（Bot 学习要用自己的电脑）；文件库来源用已有的 `upload`；超过 100 MiB 回 413 并保留电脑上的文件。
 - **S5b Web（`4efd92b7`）**：Bot 电脑页页头「录一段演示」，确认框写明会录下输入；结果条「让 X 学成技能 / 丢弃」。
+- **S8（`afd41bfc`）**：`TestE2EM47` 六步（真实 orynd + 协调宿主 fakeomp）：习惯学习与不学的消息、展示反馈与淘汰、常用语与 `composer.changed`、模板导入与技能下发、再导入 / 导出再导入 / 删除不复活、演示来源的技能出全文卡。它发现的两处：学习开关在消费时才读（修为入队时按内存缓存判断，`5a80eecb`）；例程说明导入后不落库（定时表没有说明列，原触发时间只在预览与报告里，保留现状）。
+- **演示开录失败（`2a062a41`）**：代为接管后开录失败时，只交还本次接管的控制，原本主人持有的不动。
+- **S3（`0626b58e`）**：`shown` 只在展示含习惯且线程在学习时登记（稳定 800ms、同组不重复），纯常用语 / Core 展示不登记；小条习惯最多先占 2 个位子；本地前缀补全要求草稿 ≥2 字；学到新习惯没有推送，回合结束时重拉候选。
+- **S7（`d793382b`）**：导入是独立路由 `/settings/bots/import`（全文多、报告要链出去）；同名冲突 Web 缺省「改名新建」（服务端缺省 skip，会让同名模板什么都不导）；全文按原文显示不渲染 Markdown。报告的跳过原因改为先判「已导入过」再判「未选择」，后端同步。
+- **S9（`127c8724`、`84c4967b`）**：protocol「M47：体验」章（M25、M45 的停录规则注明演示例外）、features、README、调研报告 B5 标为已落地。
