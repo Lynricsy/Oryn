@@ -96,6 +96,12 @@ RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d
  && pacman -Q > /usr/local/share/oryn/packages.txt \
  && pacman -Scc --noconfirm \
  && chromium --version && openbox --version | sed -n 1p
+# Arch Linux ARM 偶有库升级后依赖它的包还没重建（2026-12：cmark-gfm 升到 gfm.14，mupdf-tools 仍链接 gfm.13）。
+# 只在 mutool 真的缺 libcmark-gfm*.gfm.13 时，链到同版本线的 gfm.14（同为 0.29.0 的补丁版）；仓库重建后条件不成立，本步什么也不做。
+RUN for lib in $(ldd /usr/bin/mutool | sed -n 's/^[[:space:]]*\(libcmark-gfm[^ ]*\.gfm\.13\) => not found.*/\1/p'); do \
+      test -e "/usr/lib/${lib%.13}.14" && ln -s "${lib%.13}.14" "/usr/lib/$lib"; \
+    done \
+ && mutool -v
 # python-pptx（M31 Office 文件）：Arch 官方仓库与 Arch Linux ARM 都没有这个包，按 PyPI 钉死版本装进系统环境；
 # 它的依赖 lxml、Pillow、XlsxWriter、typing_extensions 都已由上面的 pacman 装好，所以 --no-deps。
 RUN pip install --no-cache-dir --no-deps --break-system-packages --root-user-action=ignore python-pptx==1.0.2 \
