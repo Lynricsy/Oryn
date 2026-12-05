@@ -23,6 +23,7 @@ import {
 	threads as fixtureThreads,
 	M9_IDS,
 	M44_IDS,
+	M46_IDS,
 	projects,
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
@@ -739,12 +740,13 @@ describe("ScheduleDialog：交给哪个 Bot（M44）", () => {
 	});
 
 	it("专职 Bot 都归档了：只剩主 Bot，不显示选择", async () => {
-		await server.handleFetch(
-			new Request(
-				`http://localhost/api/v1/bots/${M44_IDS.researcher}/archive`,
-				{ method: "POST" },
-			),
-		);
+		// mock 里的专职 Bot：研究员（M44）与写手（M46；运维本来就已归档）
+		for (const id of [M44_IDS.researcher, M46_IDS.writer])
+			await server.handleFetch(
+				new Request(`http://localhost/api/v1/bots/${id}/archive`, {
+					method: "POST",
+				}),
+			);
 		mount({ mode: "new_thread", projectId: null });
 		await ready();
 		fireEvent.click(

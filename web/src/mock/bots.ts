@@ -5,7 +5,8 @@
  * - 主 Bot（`bot_primary`）的身份、备忘与技能就是旧单例路径那一份（经 deps 读写），旧路径仍是它的别名。
  * - 新建的专职 Bot 同步建出主线；未归档的专职 Bot 超过 20 个时照样新建，响应带 `warning`。
  * - 归档：主线随之归档，取消归档时恢复；主 Bot 不能归档（400）。新建、归档、取消归档推 `bots.changed`，
- *   改身份推带 `botId` 的 `assistant.identity.changed`。
+ *   改身份推带 `botId` 的 `assistant.identity.changed`。归档 / 取消归档另经 `botArchived` 让房间成员离席或回来（M46）。
+ * - 夹具：专职 Bot「研究员」（M44）、「写手」与已归档的「运维」（M46 房间用）。
  * - 电脑（M44）：`GET bots/{id}/computer`、`POST …/wake | pause | reset`、`PUT …/binding`；`assistant/computer*` 是主 Bot 的别名。
  *   `shared` 用 `MockAssistant` 的共享电脑；`own` 是该 Bot 自己的一台（不在了时唤醒 → 409 `computer_unavailable`，不重建；
  *   重置删掉并立即新建、改绑到新的那台）；`none` 不用电脑（唤醒 409、暂停 404、重置 400）。
@@ -17,7 +18,7 @@
 import type { Schemas, Thread } from "../api/client";
 import { MAIN_SCREEN } from "../lib/desktop-screens";
 import type { ComputerSlot, MockAssistant } from "./assistant";
-import { type BotSkillVersion, M9_IDS, M44_IDS } from "./fixtures";
+import { type BotSkillVersion, M9_IDS, M44_IDS, M46_IDS } from "./fixtures";
 
 type Bot = Schemas["Bot"];
 type Identity = Schemas["AssistantIdentity"];
@@ -67,6 +68,8 @@ export interface BotsDeps {
 		profileId: string,
 		mode?: Schemas["BrowserProfileAccess"],
 	): Response;
+	/** Bot 归档 / 取消归档之后（房间成员联动，M46） */
+	botArchived(botId: string, archived: boolean): void;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -131,6 +134,40 @@ function researcherFixture(now: number): BotRecord {
 	};
 }
 
+/** 写手与已归档的运维（M46 房间的成员）：没有技能与备忘，不用电脑。 */
+function roomBotFixtures(now: number): BotRecord[] {
+	const DAY = 24 * 3600_000;
+	const bot = (b: Partial<Bot> & Pick<Bot, "id" | "shortId">): BotRecord => ({
+		bot: {
+			isPrimary: false,
+			createdBy: "owner",
+			computerBinding: "none",
+			createdAt: now - 4 * DAY,
+			...b,
+		},
+		notes: { text: "" },
+		skills: [],
+	});
+	return [
+		bot({
+			id: M46_IDS.writer,
+			shortId: M46_IDS.writerShort,
+			name: "写手",
+			title: "发布说明与文档",
+			persona: "你负责把工程结论写成主人能直接发出去的发布说明与文档。",
+			avatarIcon: "✍️",
+		}),
+		bot({
+			id: M46_IDS.ops,
+			shortId: M46_IDS.opsShort,
+			name: "运维",
+			title: "值班与数据库",
+			avatarIcon: "🛠️",
+			archivedAt: now - 30 * 60_000,
+		}),
+	];
+}
+
 export class MockBots {
 	private readonly deps: BotsDeps;
 	/** 专职 Bot（按创建先后） */
@@ -142,7 +179,15 @@ export class MockBots {
 
 	constructor(deps: BotsDeps, now = Date.now()) {
 		this.deps = deps;
-		this.records = [researcherFixture(now)];
+		this.records = [researcherFixture(now), ...roomBotFixtures(now)];
+	}
+
+	/** Bot 的显示名（同 orynd `rooms.BotName`：没设名字时主 Bot 是「全局助手」，专职 Bot 是「Bot <短 id>」）。 */
+	name(id: string): string {
+		const b = this.get(id);
+		const name = b?.name?.trim();
+		if (name) return name;
+		return id === M44_IDS.primary ? "全局助手" : `Bot ${b?.shortId ?? id}`;
 	}
 
 	/** 主 Bot：身份取自 `settings/assistant-identity` 那一份。 */
@@ -216,6 +261,7 @@ export class MockBots {
 			);
 		}
 		this.deps.broadcast({ type: "bots.changed" });
+		this.deps.botArchived(r.bot.id, archived);
 		return r.bot;
 	}
 

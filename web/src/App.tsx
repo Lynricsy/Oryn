@@ -23,6 +23,10 @@ const AssistantComputerPage = lazy(() =>
 		default: m.AssistantComputerPage,
 	})),
 );
+// 群聊房间（M46）：多个 Bot 与主人当面讨论
+const RoomPage = lazy(() =>
+	import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })),
+);
 
 // 项目分区（M9.6 / M24）：总览、新建、项目主页、线程子页与项目设置
 const ProjectsOverviewPage = lazy(() =>
@@ -168,6 +172,12 @@ export function App(): ReactNode {
 							path="assistant/computer"
 							element={<AssistantComputerPage />}
 						/>
+						{/* 群聊房间（M46）：属于助手分区，不属于任何一个 Bot */}
+						<Route
+							path="assistant/rooms"
+							element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
+						/>
+						<Route path="assistant/rooms/:roomId" element={<RoomPage />} />
 						<Route path="assistant/:threadId" element={<AssistantPage />} />
 						<Route path="projects" element={<ProjectsOverviewPage />} />
 						<Route path="projects/new" element={<ProjectCreatePage />} />

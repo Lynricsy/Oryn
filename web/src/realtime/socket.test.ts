@@ -622,6 +622,42 @@ describe("RealtimeClient", () => {
 		expect(ws2.sent.at(-1)).toEqual({ type: "artifact.unwatch", id: "art_A" });
 	});
 
+	it("rooms.changed 带 roomId、连接建立带 null；room.message 带 roomId 与 seq；watchRoom 引用计数并在重连后重发（M46）", async () => {
+		const changed = vi.fn();
+		const message = vi.fn();
+		client.onRoomsChanged(changed);
+		client.onRoomMessage(message);
+		const ws = await connected(client);
+		expect(changed).toHaveBeenLastCalledWith(null);
+		ws.recv({ type: "rooms.changed", roomId: "room_A" });
+		expect(changed).toHaveBeenLastCalledWith("room_A");
+		ws.recv({ type: "rooms.changed" });
+		expect(changed).toHaveBeenLastCalledWith(undefined);
+		ws.recv({ type: "room.message", roomId: "room_A", seq: 7 });
+		expect(message).toHaveBeenCalledWith("room_A", 7);
+
+		const rooms = (sent: Record<string, unknown>[]) =>
+			sent.filter((m) => m.type === "room.watch" || m.type === "room.unwatch");
+		const offA = client.watchRoom("room_A");
+		const offB = client.watchRoom("room_A");
+		expect(rooms(ws.sent)).toEqual([{ type: "room.watch", roomId: "room_A" }]);
+		offA();
+		offA();
+		expect(rooms(ws.sent)).toHaveLength(1);
+		ws.drop();
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		const ws2 = FakeWS.instances[1] as FakeWS;
+		ws2.accept();
+		expect(rooms(ws2.sent)).toEqual([{ type: "room.watch", roomId: "room_A" }]);
+		expect(changed).toHaveBeenLastCalledWith(null);
+		offB();
+		expect(rooms(ws2.sent).at(-1)).toEqual({
+			type: "room.unwatch",
+			roomId: "room_A",
+		});
+	});
+
 	describe("死连接检测（M9.6 验收 R9）", () => {
 		const PING = 25_000;
 

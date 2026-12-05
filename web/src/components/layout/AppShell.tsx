@@ -32,6 +32,7 @@ import { useLanguageSync } from "../../api/language-queries";
 import { useRealtimeProjectTodosSync } from "../../api/project-todos-queries";
 import { useMe } from "../../api/queries";
 import { useRealtimeRepoSync } from "../../api/repo-queries";
+import { useRealtimeRoomsSync } from "../../api/room-queries";
 import { useRealtimeSandboxSync } from "../../api/sandbox-queries";
 import { useRealtimeScheduleSync } from "../../api/schedule-queries";
 import { useRealtimeSshSync } from "../../api/ssh-queries";
@@ -240,6 +241,8 @@ export function AppShell(): ReactNode {
 	useRealtimeAssistantIdentitySync();
 	// Bot 列表（M44）：新建、归档、取消归档时推送 `bots.changed`，重连时也失效
 	useRealtimeBotsSync();
+	// 群聊房间（M46）：`rooms.changed` 失效、`room.message` 按 seq 补拉，重连时全部失效
+	useRealtimeRoomsSync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效
 	useRealtimeSandboxSync();
 	// Artifacts 列表（M14）同理

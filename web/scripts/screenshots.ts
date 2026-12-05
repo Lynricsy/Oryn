@@ -32,6 +32,7 @@ import {
 	M9_IDS,
 	M11A_IDS,
 	M11B_IDS,
+	M46_IDS,
 	MAIN_THREAD,
 	projects,
 	TOOL_ZOO_THREAD,
@@ -431,6 +432,89 @@ function launcherScreen(
 	};
 }
 
+/** M46：群聊房间页（时间线、@ 菜单、只读卡）、侧栏「房间」组（手机在下沉侧栏里）、新建房间对话框。 */
+function m46Screens(): Screen[] {
+	const openRoom = (page: Page, id: string = M46_IDS.launch) =>
+		open(
+			page,
+			`/assistant/rooms/${id}`,
+			"[data-testid=room-timeline] [data-seq]",
+			1500,
+		);
+	/** 手机：点页头的侧栏开关，等下沉卡片移到位；宽屏侧栏本来就在。 */
+	const showPane = async (page: Page, width: number) => {
+		if (width >= 600) return;
+		await page
+			.getByRole("button", { name: "侧边栏", exact: true })
+			.first()
+			.click();
+		await page.locator("[data-testid=sink-card][data-open]").waitFor();
+		await settle(page, 600);
+	};
+	return [
+		{ name: "m46-room", prepare: ({ page }) => openRoom(page) },
+		{
+			name: "m46-room-mention",
+			prepare: async ({ page }) => {
+				await openRoom(page);
+				const input = page.getByLabel("在房间里发言", { exact: true });
+				await input.click();
+				await input.pressSequentially("@");
+				await page.locator("[data-testid=room-mention-menu]").waitFor();
+				await settle(page, 400);
+			},
+		},
+		{
+			name: "m46-room-card",
+			prepare: async ({ page }) => {
+				await openRoom(page);
+				// 待批准的卡滚到页头下方
+				await page.evaluate(() => {
+					const box = document.querySelector<HTMLElement>(
+						"[data-testid=room-timeline]",
+					);
+					const row = box?.querySelector<HTMLElement>('[data-seq="6"]');
+					if (box && row) box.scrollTop = row.offsetTop - 140;
+				});
+				await settle(page, 600);
+			},
+		},
+		{
+			name: "m46-room-left",
+			prepare: ({ page }) => openRoom(page, M46_IDS.left),
+		},
+		{
+			name: "m46-rooms-pane",
+			fresh: true,
+			prepare: async ({ page, width }) => {
+				await leaveSink(page);
+				await openRoom(page);
+				await showPane(page, width);
+				await page.locator("[data-testid=assistant-rooms] a").first().waitFor();
+				await settle(page, 400);
+			},
+		},
+		{
+			name: "m46-room-create",
+			fresh: true,
+			prepare: async ({ page, width }) => {
+				await leaveSink(page);
+				await openRoom(page);
+				await showPane(page, width);
+				await page
+					.locator("[data-testid=assistant-rooms]")
+					.getByRole("button", { name: "新建房间" })
+					.click();
+				const dialog = page.getByRole("dialog", { name: "新建房间" });
+				await dialog.waitFor();
+				const boxes = dialog.getByRole("checkbox");
+				await boxes.nth(1).check();
+				await boxes.nth(2).check();
+				await settle(page, 500);
+			},
+		},
+	];
+}
 /** M9：Space 页、全局助手、定时（两种模式的对话框、项目里的列表、侧栏折叠、运行线程的页头）、`[Oryn ` 小签。 */
 function m9Screens(): Screen[] {
 	const openSpace = (page: Page) =>
@@ -1668,6 +1752,7 @@ const SCREENS: Screen[] = [
 		},
 	},
 	...m9Screens(),
+	...m46Screens(),
 	...m14Screens(),
 	...artifactScreens(),
 	...memoryScreens(),

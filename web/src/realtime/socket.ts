@@ -13,6 +13,8 @@
  * 回到前台立即重连（退避计数归零），重连后照常按 `afterSeq` 补齐。
  * Artifacts（M14）：`artifacts.changed` 与每次连接建立都通知 `onArtifactsChanged` 的监听者；`artifact.version` /
  * `artifact.activity` / `artifact.canvas` / `artifact.comments` 按 artifact id 分发给 `onArtifact` 的订阅者。`watchArtifact` 按引用计数登记观看，重连后重发 `artifact.watch`。
+ * 房间（M46）：`rooms.changed` 交给 `onRoomsChanged`（带 roomId），`room.message` 交给 `onRoomMessage`；每次连接建立以 null 通知
+ * `onRoomsChanged`（断线期间错过的行与变更靠全量失效补回）。`watchRoom` 按引用计数登记观看，重连后重发 `room.watch`。
  */
 
 import {
@@ -364,6 +366,58 @@ export class RealtimeClient {
 		for (const cb of [...this.projectTodosListeners]) cb(projectId);
 	}
 
+	/** 房间变更的监听者（M46）：收到 `rooms.changed` 时带消息里的 `roomId`（省略 = 全部），每次连接建立时带 null。 */
+	private readonly roomsListeners = new Set<
+		(roomId: string | undefined | null) => void
+	>();
+	/** 房间新行的监听者（M46）：`room.message {roomId, seq}`；连接（重新）建立时由 `onRoomsChanged(null)` 全量失效兜底。 */
+	private readonly roomMessageListeners = new Set<
+		(roomId: string, seq: number) => void
+	>();
+	/** 正在观看的房间（引用计数）；重连后重发 `room.watch`。 */
+	private readonly roomWatches = new Map<string, number>();
+
+	/** 订阅「房间（成员、归档、名字、未读、在忙）可能变了」；`undefined` / `null` = 全部房间。返回取消订阅。 */
+	onRoomsChanged(cb: (roomId: string | undefined | null) => void): () => void {
+		this.roomsListeners.add(cb);
+		return () => {
+			this.roomsListeners.delete(cb);
+		};
+	}
+
+	private emitRoomsChanged(roomId: string | undefined | null) {
+		for (const cb of [...this.roomsListeners]) cb(roomId);
+	}
+
+	/** 订阅「房间写入了第 seq 行」。返回取消订阅。 */
+	onRoomMessage(cb: (roomId: string, seq: number) => void): () => void {
+		this.roomMessageListeners.add(cb);
+		return () => {
+			this.roomMessageListeners.delete(cb);
+		};
+	}
+
+	/**
+	 * 观看一个房间（引用计数）：第一个观看者发 `room.watch`，最后一个取消时发 `room.unwatch`；重连后重发。
+	 * 观看期间服务端不为该房间的新帖推送通知。返回取消函数。
+	 */
+	watchRoom(roomId: string): () => void {
+		const n = this.roomWatches.get(roomId) ?? 0;
+		this.roomWatches.set(roomId, n + 1);
+		if (n === 0) this.send({ type: "room.watch", roomId });
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			const cur = this.roomWatches.get(roomId) ?? 0;
+			if (cur > 1) this.roomWatches.set(roomId, cur - 1);
+			else {
+				this.roomWatches.delete(roomId);
+				this.send({ type: "room.unwatch", roomId });
+			}
+		};
+	}
+
 	/** artifact 列表变更的监听者（M14）：收到 `artifacts.changed` 与每次连接建立时调用。 */
 	private readonly artifactsListeners = new Set<() => void>();
 	/** 连接（重新）建立、artifact 观看已重发之后调用：断线期间错过的实时状态（画布等）靠它补回。 */
@@ -687,6 +741,9 @@ export class RealtimeClient {
 			this.emitBoxesChanged();
 			this.emitAssistantIdentityChanged(null);
 			this.emitBotsChanged();
+			for (const roomId of this.roomWatches.keys())
+				this.send({ type: "room.watch", roomId });
+			this.emitRoomsChanged(null);
 			this.emitAssistantGateChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
@@ -1075,6 +1132,13 @@ export class RealtimeClient {
 					this.artifactActivity.set(msg.id, msg);
 				for (const cb of [...(this.artifactListeners.get(msg.id) ?? [])])
 					cb(msg);
+				return;
+			case "rooms.changed":
+				this.emitRoomsChanged(msg.roomId);
+				return;
+			case "room.message":
+				for (const cb of [...this.roomMessageListeners])
+					cb(msg.roomId, msg.seq);
 				return;
 			case "artifact.consent":
 				for (const cb of [...this.consentListeners]) cb(msg);

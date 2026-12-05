@@ -1,0 +1,446 @@
+/**
+ * 房间时间线（M46）：多作者的轻量列表，不复用单线程的 `Transcript`（那是一个 agent 的转录，见 ui-redesign「功能落位」）。
+ * - 作者切换才出现「28px 方块头像 + 名字」的头行，同作者连续的帖省略头像；间距同转录只有 6px / 12px 两档，整条只有一条左缘线。
+ * - 主人的行是右对齐的用户气泡（与转录同一个 `UserBubble`）；系统行居中弱化；Bot 的正文走 Markdown，`@名字` 渲染成芯片；
+ *   卡片帖是只读摘要（`RoomCard`）。回复某帖的行上方有一行引文，点它滚到被回复的那一行（只滚本滚动区）。
+ * - 末尾给每个在忙的成员画「头像 + 名字 + 三点」。
+ * - 贴底跟随：在底部时新内容到达就跟上（逐帧指数逼近，减少动效时直接到位）；用户滚轮 / 触摸 / 键盘往上翻才退出跟随，
+ *   离底时出现「回到底部」小圆钮（输入坞上方 8px）。拉到顶附近取更早一页，并保持阅读位置。
+ * - 新到达的行（挂载之后才出现的）播放入场动效，历史与加载更早的不播。
+ * - 悬停 / 聚焦行时出现「回复」钮；触屏点一下行即可露出（行可聚焦，`group-focus-within`）。
+ */
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { useTranslation } from "react-i18next";
+import type { Room, RoomMessage } from "../../api/room-queries";
+import { formatShortDateTime } from "../../lib/format";
+import { motionAllowed } from "../../lib/motion";
+import type { MarkdownMentions } from "../markdown/Markdown";
+import { Markdown } from "../markdown/Markdown";
+import { TypingDots, UserBubble } from "../transcript/MessageView";
+import { MD_SIZE } from "../transcript/NoticeLine";
+import { UserText } from "../transcript/UserText";
+import { AssistantAvatar } from "../ui/IdentityAvatar";
+import { Icon } from "../ui/icons";
+import { IconButton, Spinner } from "../ui/primitives";
+import { RoomCard } from "./RoomCard";
+import { mentionName, snippet, timelineRows } from "./room-model";
+
+/** 离底多少像素以内算「在底部」。 */
+const AT_BOTTOM_PX = 24;
+/** 离顶多少像素以内自动取更早一页。 */
+const LOAD_OLDER_PX = 240;
+/** 用户滚动意图的有效期（毫秒）：期间离开底部才退出跟随。 */
+const INTENT_MS = 600;
+/** 跟随的时间常数（同转录）。 */
+const FOLLOW_TAU = 90;
+
+/** 一个作者的头行：Bot 是 28px 方块头像 + 名字。 */
+function BotHead({
+	botId,
+	name,
+	at,
+}: {
+	botId: string;
+	name: string;
+	at?: number;
+}): ReactNode {
+	return (
+		<div
+			className="flex h-7 min-w-0 items-center gap-2"
+			style={{ marginBottom: 6 }}
+		>
+			<AssistantAvatar botId={botId} size={28} />
+			<span
+				data-testid="room-author"
+				className="min-w-0 truncate font-medium text-fg text-sm"
+			>
+				{name}
+			</span>
+			{at !== undefined && (
+				<span className="shrink-0 text-2xs text-faint tabular-nums">
+					{formatShortDateTime(at)}
+				</span>
+			)}
+		</div>
+	);
+}
+
+/** 回复引文：被回复的那一行的作者与摘要；点它滚到那一行。 */
+function ReplyQuote({
+	author,
+	text,
+	onJump,
+	align,
+}: {
+	author: string;
+	text: string;
+	onJump?: () => void;
+	align: "start" | "end";
+}): ReactNode {
+	const body = (
+		<>
+			<Icon name="reply" size={12} aria-hidden className="shrink-0" />
+			<span className="shrink-0 font-medium">{author}</span>
+			<span className="min-w-0 truncate">{text}</span>
+		</>
+	);
+	const cls = `flex max-w-[85%] items-center gap-1.5 border-border-strong border-l-2 pl-2 text-faint text-xs leading-5 ${align === "end" ? "self-end" : "self-start"}`;
+	return onJump ? (
+		<button
+			type="button"
+			data-testid="room-reply-quote"
+			className={`${cls} text-left hover:text-muted`}
+			onClick={onJump}
+		>
+			{body}
+		</button>
+	) : (
+		<div data-testid="room-reply-quote" className={cls}>
+			{body}
+		</div>
+	);
+}
+
+export function RoomTimeline({
+	room,
+	messages,
+	hasOlder,
+	loadingOlder,
+	fetchOlder,
+	nameOf,
+	insetTop,
+	insetBottom,
+	dockH,
+	onReply,
+	onRead,
+}: {
+	room: Room;
+	messages: readonly RoomMessage[];
+	hasOlder: boolean;
+	loadingOlder: boolean;
+	fetchOlder: () => unknown;
+	nameOf: (botId: string) => string;
+	/** 顶部留白（页头纱的高度） */
+	insetTop: number;
+	/** 底部留白（输入坞高度 + 16px） */
+	insetBottom: number;
+	/** 输入坞高度：「回到底部」悬在它上方 8px */
+	dockH: number;
+	/** 点了某一行的「回复」；归档的房间不给 */
+	onReply?: (msg: RoomMessage) => void;
+	/** 停在底部时读到的最新一行 */
+	onRead: (seq: number) => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const scrollRef = useRef<HTMLDivElement>(null);
+	const contentRef = useRef<HTMLDivElement>(null);
+	const stick = useRef(true);
+	const intentUntil = useRef(0);
+	const glide = useRef(0);
+	const [atBottom, setAtBottom] = useState(true);
+	const rows = useMemo(() => timelineRows(messages), [messages]);
+	const bySeq = useMemo(
+		() => new Map(messages.map((m) => [m.seq, m])),
+		[messages],
+	);
+	const newest = messages[messages.length - 1]?.seq ?? 0;
+	const oldest = messages[0]?.seq;
+	// 挂载时已有的最新行：之后到达的才播放入场动效
+	const enterAfter = useRef<number | null>(null);
+	if (enterAfter.current === null && messages.length > 0)
+		enterAfter.current = newest;
+	const working = room.members.filter((m) => m.working && m.active);
+
+	const authorName = useCallback(
+		(m: RoomMessage) =>
+			m.authorKind === "owner"
+				? t("rooms.owner")
+				: m.authorKind === "system"
+					? t("rooms.system")
+					: nameOf(m.botId ?? ""),
+		[nameOf, t],
+	);
+	const mentions = useMemo<MarkdownMentions>(() => {
+		const names = [
+			...room.members.map((m) => `@${mentionName(nameOf(m.botId))}`),
+			"@所有人",
+			"@everyone",
+			"@all",
+		];
+		return {
+			names,
+			render: (name) => (
+				<span
+					data-testid="room-mention"
+					// 芯片整体不折行：窄屏下不在名字中间断开
+					className="whitespace-nowrap rounded-sm bg-hover px-1 font-medium text-fg"
+				>
+					{name}
+				</span>
+			),
+		};
+	}, [room.members, nameOf]);
+
+	const scrollToEnd = useCallback((smooth: boolean) => {
+		const el = scrollRef.current;
+		if (!el) return;
+		cancelAnimationFrame(glide.current);
+		glide.current = 0;
+		const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+		if (!smooth || !motionAllowed() || rest > el.clientHeight) {
+			el.scrollTop = el.scrollHeight;
+			return;
+		}
+		let last = performance.now();
+		const tick = (now: number) => {
+			glide.current = 0;
+			const box = scrollRef.current;
+			if (!box || !stick.current || now < intentUntil.current) return;
+			const left = box.scrollHeight - box.clientHeight - box.scrollTop;
+			if (left <= 0.5) return;
+			const dt = Math.min(48, Math.max(0, now - last));
+			last = now;
+			const step = left * (1 - Math.exp(-dt / FOLLOW_TAU));
+			box.scrollTop =
+				left - step < 1 ? box.scrollHeight : box.scrollTop + Math.max(1, step);
+			glide.current = requestAnimationFrame(tick);
+		};
+		glide.current = requestAnimationFrame(tick);
+	}, []);
+	useEffect(() => () => cancelAnimationFrame(glide.current), []);
+
+	// 首屏直接到底；之后内容变高（新行、思考行、图片与代码高亮排版完成）时，贴底就跟上
+	const placed = useRef(false);
+	useLayoutEffect(() => {
+		if (placed.current || messages.length === 0) return;
+		placed.current = true;
+		scrollToEnd(false);
+	}, [messages.length, scrollToEnd]);
+	useEffect(() => {
+		const content = contentRef.current;
+		if (!content || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => {
+			if (stick.current) scrollToEnd(true);
+		});
+		ro.observe(content);
+		return () => ro.disconnect();
+	}, [scrollToEnd]);
+
+	// 加载更早的一页之后保持阅读位置：记下离底的距离，并入后还原
+	const fromBottom = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		const el = scrollRef.current;
+		const keep = fromBottom.current;
+		if (!el || keep === null || oldest === undefined) return;
+		fromBottom.current = null;
+		el.scrollTop = el.scrollHeight - keep;
+	}, [oldest]);
+	const loadOlder = useCallback(() => {
+		const el = scrollRef.current;
+		if (!el || !hasOlder || loadingOlder) return;
+		fromBottom.current = el.scrollHeight - el.scrollTop;
+		void fetchOlder();
+	}, [hasOlder, loadingOlder, fetchOlder]);
+
+	const onScroll = () => {
+		const el = scrollRef.current;
+		if (!el) return;
+		const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+		const bottom = rest <= AT_BOTTOM_PX;
+		if (bottom) stick.current = true;
+		else if (performance.now() < intentUntil.current) stick.current = false;
+		setAtBottom(bottom || stick.current);
+		if (el.scrollTop < LOAD_OLDER_PX) loadOlder();
+	};
+	const markIntent = () => {
+		intentUntil.current = performance.now() + INTENT_MS;
+	};
+
+	// 停在底部时推进已读（入口处首屏到底同样算）
+	useEffect(() => {
+		if (atBottom && newest > 0) onRead(newest);
+	}, [atBottom, newest, onRead]);
+
+	const jumpTo = (seq: number) => {
+		const el = scrollRef.current;
+		const row = el?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+		if (!el || !row) return;
+		stick.current = false;
+		el.scrollTo({
+			top: row.offsetTop - insetTop - 8,
+			behavior: motionAllowed() ? "smooth" : "auto",
+		});
+	};
+
+	return (
+		<div className="relative flex min-h-0 flex-1 flex-col">
+			<div
+				ref={scrollRef}
+				data-testid="room-timeline"
+				role="log"
+				aria-label={t("rooms.timeline")}
+				className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-none [overflow-anchor:none]"
+				onScroll={onScroll}
+				onWheel={markIntent}
+				onTouchMove={markIntent}
+				onKeyDown={markIntent}
+				onPointerDown={markIntent}
+			>
+				<div
+					ref={contentRef}
+					className="mx-auto w-full max-w-3xl px-4 sm:px-6"
+					style={{ paddingTop: insetTop + 12, paddingBottom: insetBottom }}
+				>
+					{hasOlder && (
+						<div className="flex justify-center pb-3">
+							<button
+								type="button"
+								disabled={loadingOlder}
+								className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-muted text-xs hover:bg-hover disabled:opacity-60"
+								onClick={loadOlder}
+							>
+								{loadingOlder && <Spinner size={11} />}
+								{loadingOlder ? t("rooms.loadingOlder") : t("rooms.loadOlder")}
+							</button>
+						</div>
+					)}
+					{rows.map(({ msg, head, gap }) => {
+						const fresh =
+							enterAfter.current !== null && msg.seq > enterAfter.current;
+						const quoted =
+							msg.replyToSeq !== undefined
+								? bySeq.get(msg.replyToSeq)
+								: undefined;
+						const quote =
+							msg.replyToSeq !== undefined ? (
+								<ReplyQuote
+									align={msg.authorKind === "owner" ? "end" : "start"}
+									author={
+										quoted ? authorName(quoted) : t("rooms.quotedMissing")
+									}
+									text={quoted ? snippet(quoted.text, 60) : ""}
+									onJump={quoted ? () => jumpTo(quoted.seq) : undefined}
+								/>
+							) : null;
+						const reply =
+							onReply && msg.authorKind !== "system" ? (
+								<IconButton
+									icon="reply"
+									box="xs"
+									size={13}
+									label={t("rooms.replyTo", { name: authorName(msg) })}
+									className={`absolute top-0 bg-[var(--panel)] opacity-0 focus-visible:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 ${msg.authorKind === "owner" ? "left-0" : "right-0"}`}
+									onClick={() => onReply(msg)}
+								/>
+							) : null;
+						if (msg.authorKind === "system")
+							return (
+								<div
+									key={msg.seq}
+									data-seq={msg.seq}
+									data-kind="system"
+									style={{ paddingTop: gap }}
+									className={fresh ? "tx-enter" : undefined}
+								>
+									<p className="mx-auto max-w-[85%] text-center text-faint text-xs leading-5">
+										{msg.text}
+									</p>
+								</div>
+							);
+						if (msg.authorKind === "owner")
+							return (
+								<div
+									key={msg.seq}
+									data-seq={msg.seq}
+									data-kind="owner"
+									title={formatShortDateTime(msg.createdAt)}
+									tabIndex={-1}
+									style={{ paddingTop: gap }}
+									className={`group/row relative flex flex-col items-end gap-1 pr-10 outline-none ${fresh ? "tx-enter-user" : ""}`}
+								>
+									<span className="sr-only">{t("rooms.owner")}</span>
+									{quote}
+									<UserBubble avatar={head} dim={false}>
+										<UserText text={msg.text} />
+									</UserBubble>
+									{reply}
+								</div>
+							);
+						const botId = msg.botId ?? "";
+						return (
+							<div
+								key={msg.seq}
+								data-seq={msg.seq}
+								data-kind={msg.kind}
+								tabIndex={-1}
+								style={{ paddingTop: gap }}
+								className={`group/row relative flex flex-col gap-1 outline-none ${fresh ? "tx-enter" : ""}`}
+							>
+								{head && (
+									<BotHead
+										botId={botId}
+										name={nameOf(botId)}
+										at={msg.createdAt}
+									/>
+								)}
+								{quote}
+								{msg.kind === "card" ? (
+									<RoomCard msg={msg} botName={nameOf(botId)} />
+								) : (
+									<div className={`min-w-0 text-fg ${MD_SIZE}`}>
+										<Markdown
+											text={msg.text}
+											images={false}
+											mentions={mentions}
+										/>
+									</div>
+								)}
+								{reply}
+							</div>
+						);
+					})}
+					{working.map((m, i) => (
+						<div
+							key={`working:${m.botId}`}
+							data-testid="room-working"
+							data-bot={m.botId}
+							className="tx-enter"
+							style={{ paddingTop: i === 0 && rows.length > 0 ? 12 : 6 }}
+						>
+							<BotHead botId={m.botId} name={nameOf(m.botId)} />
+							<span className="sr-only">
+								{t("rooms.thinking", { name: nameOf(m.botId) })}
+							</span>
+							<TypingDots />
+						</div>
+					))}
+				</div>
+			</div>
+			{!atBottom && (
+				<button
+					type="button"
+					aria-label={t("transcript.jumpToEnd")}
+					title={t("transcript.jumpToEnd")}
+					className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
+					style={{ bottom: dockH + 8 }}
+					onClick={() => {
+						stick.current = true;
+						intentUntil.current = 0;
+						setAtBottom(true);
+						scrollToEnd(true);
+					}}
+				>
+					<Icon name="arrowDown" size={14} />
+				</button>
+			)}
+		</div>
+	);
+}

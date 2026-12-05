@@ -121,12 +121,13 @@ describe("设置 → Bots", () => {
 		fireEvent.click(screen.getByRole("button", { name: "新建 Bot" }));
 		const dialog = await screen.findByRole("dialog", { name: "新建 Bot" });
 		fireEvent.change(within(dialog).getByLabelText("名字"), {
-			target: { value: "第 22 个" },
+			target: { value: "第 23 个" },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "新建" }));
 		const warn = await screen.findByRole("status");
 		expect(warn).toHaveTextContent("Bot 有点多了");
-		expect(warn).toHaveTextContent("已有 22 个专职 Bot");
+		// mock 里本来有研究员与写手（M46；运维已归档），再加 20 个和这一个
+		expect(warn).toHaveTextContent("已有 23 个专职 Bot");
 	});
 
 	it("归档先确认并说明后果；取消不发请求，确认后移到「已归档」，展开可取消归档", async () => {
@@ -162,10 +163,16 @@ describe("设置 → Bots", () => {
 			).toBe(true),
 		);
 		const show = await screen.findByRole("button", { name: "展开" });
-		expect(screen.getByText("已归档（1）")).toBeInTheDocument();
+		// mock 里的运维本来就已归档（M46 房间夹具）
+		expect(await screen.findByText("已归档（2）")).toBeInTheDocument();
 		fireEvent.click(show);
 		const archived = screen.getByTestId("bot-archived");
-		fireEvent.click(within(archived).getByRole("button", { name: "取消归档" }));
+		// 已归档里有运维与研究员两行：只点研究员那一行的
+		const researcher = within(archived).getByText("研究员").closest("li");
+		if (!researcher) throw new Error("已归档里没有研究员");
+		fireEvent.click(
+			within(researcher).getByRole("button", { name: "取消归档" }),
+		);
 		await waitFor(() =>
 			expect(
 				calls.some(
@@ -173,7 +180,7 @@ describe("设置 → Bots", () => {
 				),
 			).toBe(true),
 		);
-		await waitFor(() => expect(screen.queryByText("已归档（1）")).toBeNull());
+		await waitFor(() => expect(screen.queryByText("已归档（2）")).toBeNull());
 	});
 
 	it("详情：改名字走 PUT bots/{id}/identity，带回头衔、persona 与头像", async () => {

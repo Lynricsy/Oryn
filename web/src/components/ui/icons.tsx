@@ -10,6 +10,7 @@ import { AppWindow } from "@phosphor-icons/react/dist/csr/AppWindow";
 import { Archive } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowArcLeft } from "@phosphor-icons/react/dist/csr/ArrowArcLeft";
 import { ArrowArcRight } from "@phosphor-icons/react/dist/csr/ArrowArcRight";
+import { ArrowBendUpLeft } from "@phosphor-icons/react/dist/csr/ArrowBendUpLeft";
 import { ArrowClockwise } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { ArrowCounterClockwise } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
 import { ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
@@ -26,6 +27,7 @@ import { ArrowsOutSimple } from "@phosphor-icons/react/dist/csr/ArrowsOutSimple"
 import { ArrowsVertical } from "@phosphor-icons/react/dist/csr/ArrowsVertical";
 import { ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { At } from "@phosphor-icons/react/dist/csr/At";
 import { Bell } from "@phosphor-icons/react/dist/csr/Bell";
 import { BookOpenText } from "@phosphor-icons/react/dist/csr/BookOpenText";
 import { Brain } from "@phosphor-icons/react/dist/csr/Brain";
@@ -192,6 +194,7 @@ import { TrendDown } from "@phosphor-icons/react/dist/csr/TrendDown";
 import { TrendUp } from "@phosphor-icons/react/dist/csr/TrendUp";
 import { UploadSimple } from "@phosphor-icons/react/dist/csr/UploadSimple";
 import { User } from "@phosphor-icons/react/dist/csr/User";
+import { UsersThree } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { Vibrate } from "@phosphor-icons/react/dist/csr/Vibrate";
 import { VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
 import { WarningCircle } from "@phosphor-icons/react/dist/csr/WarningCircle";
@@ -453,6 +456,12 @@ const ICONS = {
 	listNumbers: ListNumbers,
 	checkSquare: CheckSquare,
 	redo: ArrowArcRight,
+	/** 群聊房间（M46） */
+	room: UsersThree,
+	/** 回复房间里的某一帖（M46） */
+	reply: ArrowBendUpLeft,
+	/** 点名成员（M46） */
+	at: At,
 } satisfies Record<string, PhosphorIcon>;
 
 export type IconName = keyof typeof ICONS;

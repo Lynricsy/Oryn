@@ -139,6 +139,17 @@ describe("通知 store", () => {
 		}
 	});
 
+	it("没有线程的房间通知：正停在该房间页时不弹 toast，别的房间照弹（M46）", () => {
+		const room = (id: string, roomId: string) =>
+			note({ id, threadId: undefined, url: `/assistant/rooms/${roomId}` });
+		history.replaceState(null, "", "/assistant/rooms/room_A");
+		s().onNotification(room("a", "room_A"));
+		expect(s().toasts).toEqual([]);
+		s().onNotification(room("b", "room_B"));
+		expect(s().toasts.map((n) => n.id)).toEqual(["b"]);
+		expect(s().unread).toBe(2);
+	});
+
 	it("同一条通知重复到达只算一次", () => {
 		const n = note();
 		s().onNotification(n);

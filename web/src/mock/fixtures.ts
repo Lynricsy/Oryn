@@ -235,6 +235,22 @@ export const M44_IDS = {
 } as const;
 
 /**
+ * M46 夹具（群聊房间，`mock/rooms.ts`）：两个新的专职 Bot（写手；已归档的运维）与四个房间——
+ * 三 Bot 的「v2.3 发布前对齐」（@、回复、系统行、只读待批准卡、两个成员在想）、只有建房系统行的空房间、
+ * 成员因 Bot 归档离席（活跃成员不足 2）的房间、已归档的房间。
+ */
+export const M46_IDS = {
+	writer: "bot_01JDBOTWRITER000000000000",
+	writerShort: "w9f3k2ta",
+	ops: "bot_01JDBOTOPS00000000000000",
+	opsShort: "o4p8r1xd",
+	launch: "room_01JDROOMLAUNCH000000000001",
+	empty: "room_01JDROOMEMPTY0000000000001",
+	left: "room_01JDROOMLEFT00000000000001",
+	archived: "room_01JDROOMOLD000000000000001",
+} as const;
+
+/**
  * M9.6 夹具（回合头身份）：`roleThread` 的七个回合覆盖 §7.5 的判定表（启动记录带别名、点 role、手动选同一模型、
  * 未记录来源的切换、重试回退期间与切回、没头像的 role）；`legacyThread` 在旧 Core 的 orb 上（不认识 `oryn_*` 命令、没有来源记录）。
  */

@@ -8,6 +8,9 @@
  * （绑定还没读到时只给主 Bot 显示）。其下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
  * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
+ * 主人与几个 Bot 的群聊房间（M46）在 Bot 选择条之下自成一组「房间」（不跟随当前 Bot）：行 = 成员头像叠（aria-hidden）+ 房间名
+ * + 有成员在想时的中性忙碌标记 + 未读点或相对时间；标题行带「新建房间」（对话框：选 2–6 个 Bot）；末尾折叠组「已归档的房间」展开才拉取。
+ * 至少有 2 个未归档的 Bot、或已经有房间时才出现。
  * 主线行与各对话行（含已归档）都有右键菜单（`assistantRowGroups`）；归档一律走侧栏宿主的 `archive`，行归档后即卸载，不能用行自己的。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +20,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import { api, type Thread, unwrap } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
+import { type Room, useRooms } from "../../api/room-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
 	archivedAssistantKey,
@@ -28,6 +32,7 @@ import {
 	botComputerPath,
 	botPath,
 	PRIMARY_BOT_ID,
+	roomPath,
 	threadBotId,
 	useCurrentBotId,
 } from "../../lib/bots";
@@ -37,6 +42,8 @@ import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
 import { useBotName } from "../assistant/bot-name";
+import { MemberStack } from "../room/members";
+import { CreateRoomDialog } from "../room/RoomDialogs";
 import { assistantRowGroups } from "../thread/thread-row-menu";
 import { Callout } from "../ui/data";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
@@ -281,6 +288,108 @@ function ArchivedConversations({
 	);
 }
 
+/** 房间行：成员头像叠 + 房间名 + 中性忙碌标记（有成员在想）+ 未读点或相对时间。 */
+function RoomRow({ room, now }: { room: Room; now: number }): ReactNode {
+	const { t } = useTranslation();
+	const busy = room.members.some((m) => m.active && m.working);
+	const unread = room.unread > 0;
+	const stamp = formatRelative(room.updatedAt, now);
+	return (
+		<NavLink
+			to={roomPath(room.id)}
+			onClick={closeOnCompact}
+			data-room={room.id}
+			className={NAV_ROW}
+		>
+			<MemberStack members={room.members} size={16} />
+			<span
+				className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}
+			>
+				{room.name}
+			</span>
+			{busy && (
+				<span
+					role="img"
+					aria-label={t("rooms.busy")}
+					data-testid="room-busy"
+					className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-faint"
+				/>
+			)}
+			{unread ? (
+				<UnreadDot />
+			) : (
+				<span
+					aria-hidden
+					data-time={stamp}
+					className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
+				/>
+			)}
+		</NavLink>
+	);
+}
+
+/** 已归档的房间：展开才拉取。 */
+function ArchivedRooms({ now }: { now: number }): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const list = useRooms(true, open).data?.rooms;
+	return (
+		<Group
+			fold
+			title={t("rooms.archived")}
+			icon={<GroupIcon name="archive" />}
+			open={open}
+			onOpenChange={setOpen}
+		>
+			{list?.map((r) => (
+				<RoomRow key={r.id} room={r} now={now} />
+			))}
+			{list?.length === 0 && (
+				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+			)}
+		</Group>
+	);
+}
+
+/** 「房间」组（M46）：跨 Bot，不按当前 Bot 过滤。 */
+function RoomsGroup({ now }: { now: number }): ReactNode {
+	const { t } = useTranslation();
+	const bots = useBots().data?.bots;
+	const rooms = useRooms().data?.rooms ?? [];
+	const [creating, setCreating] = useState(false);
+	const enough = (bots?.length ?? 0) >= 2;
+	if (!enough && rooms.length === 0) return null;
+	return (
+		<div data-testid="assistant-rooms" className="mb-1.5">
+			<Group
+				title={t("rooms.title")}
+				icon={<GroupIcon name="room" />}
+				count={rooms.length > 0 ? rooms.length : undefined}
+				action={
+					<IconButton
+						icon="plus"
+						box="xs"
+						size={13}
+						label={t("rooms.new")}
+						disabled={!enough}
+						title={enough ? t("rooms.new") : t("rooms.tooFewBots")}
+						onClick={() => setCreating(true)}
+					/>
+				}
+			>
+				{rooms.map((r) => (
+					<RoomRow key={r.id} room={r} now={now} />
+				))}
+				{rooms.length === 0 && (
+					<p className="px-3 py-1 text-faint text-xs">{t("rooms.listEmpty")}</p>
+				)}
+				<ArchivedRooms now={now} />
+			</Group>
+			<CreateRoomDialog open={creating} onClose={() => setCreating(false)} />
+		</div>
+	);
+}
+
 export function AssistantPane(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -326,6 +435,7 @@ export function AssistantPane(): ReactNode {
 	return (
 		<div data-testid="sidebar-assistant" className={PANE_SCROLL}>
 			<BotStrip current={botId} />
+			<RoomsGroup now={now} />
 			{main && (
 				<MainRow botId={botId} thread={main} now={now} archive={archive} />
 			)}

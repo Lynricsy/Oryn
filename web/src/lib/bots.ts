@@ -4,6 +4,7 @@
  * - `/assistant/b/<botId>/computer` 是该 Bot 的电脑页；旧的 `/assistant/computer` 是主 Bot 的电脑页。
  * - `/assistant/<threadId>`（旧链接、普通对话）按线程的 `botId` 确定当前 Bot；没有 `botId` 的旧助手对话归主 Bot。
  * - 其它助手路由与线程还不在索引里时为主 Bot。
+ * - 房间页 `/assistant/rooms/<roomId>`（M46）不属于任何一个 Bot：「当前 Bot」保持上次所选（侧栏 Bot 条不跳）。
  */
 import { useLocation } from "react-router";
 import type { Thread } from "../api/client";
@@ -34,6 +35,17 @@ export function botSettingsPath(botId: string): string {
 	return `/settings/bots/${encodeURIComponent(botId)}`;
 }
 
+/** 房间页（M46）。 */
+export function roomPath(roomId: string): string {
+	return `/assistant/rooms/${encodeURIComponent(roomId)}`;
+}
+
+/** 路径是房间页时返回房间 id，否则 null。 */
+export function roomRoute(pathname: string): string | null {
+	const m = /^\/assistant\/rooms\/([^/]+)\/?$/.exec(pathname);
+	return m?.[1] ? decodeURIComponent(m[1]) : null;
+}
+
 /**
  * 助手对话的站内地址：专职 Bot 的主线是该 Bot 的落地页 `/assistant/b/<botId>`；
  * 其余（主 Bot 的主线、普通对话）是 `/assistant/<threadId>`（主 Bot 保持原样）。
@@ -54,12 +66,15 @@ export function assistantRoute(
 	const bot = /^\/assistant\/b\/([^/]+)(?:\/computer)?\/?$/.exec(pathname);
 	if (bot?.[1]) return { botId: decodeURIComponent(bot[1]) };
 	const th = /^\/assistant\/([^/]+)\/?$/.exec(pathname);
-	if (th?.[1] && th[1] !== "computer" && th[1] !== "b")
+	if (th?.[1] && th[1] !== "computer" && th[1] !== "b" && th[1] !== "rooms")
 		return { threadId: decodeURIComponent(th[1]) };
 	return null;
 }
 
-/** 当前路由下的 Bot（侧栏 Bot 选择条与对话列表按它过滤）。 */
+/** 最近一次在助手路由里读出的 Bot：房间页沿用它（模块级，跨页面保留）。 */
+let lastBotId = PRIMARY_BOT_ID;
+
+/** 当前路由下的 Bot（侧栏 Bot 选择条与对话列表按它过滤）；房间页保持上次所选。 */
 export function useCurrentBotId(): string {
 	const { pathname } = useLocation();
 	const route = assistantRoute(pathname);
@@ -68,6 +83,10 @@ export function useCurrentBotId(): string {
 		const t = threadId ? s.threads[threadId] : undefined;
 		return t?.kind === "assistant" ? threadBotId(t) : undefined;
 	});
-	if (route && "botId" in route) return route.botId;
-	return ofThread ?? PRIMARY_BOT_ID;
+	if (roomRoute(pathname) !== null) return lastBotId;
+	const botId =
+		route && "botId" in route ? route.botId : (ofThread ?? PRIMARY_BOT_ID);
+	// 只记助手路由里读出的 Bot：别的分区（缺省主 Bot）不覆盖上次所选
+	if (pathname.startsWith("/assistant")) lastBotId = botId;
+	return botId;
 }

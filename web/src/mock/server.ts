@@ -98,6 +98,7 @@ import { MockPasskeys } from "./passkeys";
 import { MockProjectTodos } from "./project-todos";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRepo } from "./repo";
+import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
 import { redact, SHARE_RULES } from "./share-scan";
@@ -773,6 +774,13 @@ export class MockServer {
 		computers: this.assistant,
 		setScreenProfile: (orbId, screen, profileId, mode) =>
 			this.desktop.setProfile(orbId, screen, profileId, mode),
+		botArchived: (botId, archived) => this.rooms.botArchived(botId, archived),
+	});
+	/** 群聊房间（M46）：房间、成员、行与已读；主人发言后 mock 成员稍后回帖。 */
+	readonly rooms = new MockRooms({
+		broadcast: (msg) => this.broadcast(msg),
+		botState: (id) => this.bots.state(id),
+		botName: (id) => this.bots.name(id),
 	});
 	/** SSH 主机与网关（M18）。 */
 	readonly ssh = new MockSsh({
@@ -1788,6 +1796,8 @@ export class MockServer {
 		if (asstRes) return asstRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
+		const roomsRes = await this.rooms.handle(req, p, m);
+		if (roomsRes) return roomsRes;
 		const gateRes = await this.gate.handle(req, p, m);
 		if (gateRes) return gateRes;
 		const mcpRes = await this.mcpOAuth.handle(req, p, m);
@@ -4350,6 +4360,10 @@ export class MockServer {
 				socket.deliver({ type: "pong" });
 				return;
 			case "focus":
+				return;
+			// 房间观看（M46）：mock 不为房间推通知，观看与否不影响任何东西
+			case "room.watch":
+			case "room.unwatch":
 				return;
 			case "artifact.watch":
 				this.artifacts.watch(socket, msg.id);
