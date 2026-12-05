@@ -126,11 +126,15 @@ func (o *stubOrbs) BoxStopped(_ context.Context, id string) bool {
 	return o.boxStopped[id]
 }
 
+// Create 由后台流程（如分叉复制）调用：测试收尾取消服务 ctx 后插入会失败，返回错误而不是 panic 掉整个测试进程。
 func (o *stubOrbs) Create(ctx context.Context, p OrbCreate) (db.Orb, error) {
 	o.mu.Lock()
 	o.creates = append(o.creates, p)
 	o.mu.Unlock()
-	id := mkOrbRow(ctx, o.st, "requested")
+	id, err := createOrbRow(ctx, o.st, "requested")
+	if err != nil {
+		return db.Orb{}, err
+	}
 	return o.st.Q.GetOrb(ctx, id)
 }
 
@@ -185,20 +189,28 @@ func newFixture(t *testing.T, cfg Config) *fixture {
 var provOnce sync.Map // store → provider id
 
 func mkOrbRow(ctx context.Context, st *store.Store, state string) string {
+	id, err := createOrbRow(ctx, st, state)
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
+func createOrbRow(ctx context.Context, st *store.Store, state string) (string, error) {
 	prov, ok := provOnce.Load(st)
 	if !ok {
 		id := ids.New("prov")
 		if err := st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: id, Name: id, TokenHash: ids.Hash(id), CreatedAt: 1}); err != nil {
-			panic(err)
+			return "", err
 		}
 		prov, _ = provOnce.LoadOrStore(st, id)
 	}
 	id := ids.Orb()
 	if err := st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: id, ProviderID: prov.(string), Type: "medium", Cpus: 4, MemoryMb: 8192, Image: "test",
 		State: state, StateChangedAt: 1, TokenHash: ids.Hash("oot_" + id), CreatedAt: 1}); err != nil {
-		panic(err)
+		return "", err
 	}
-	return id
+	return id, nil
 }
 
 func (f *fixture) orb(state string) string { return mkOrbRow(f.ctx, f.st, state) }
