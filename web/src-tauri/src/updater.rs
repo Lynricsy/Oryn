@@ -17,6 +17,18 @@ use crate::host::{self, Desktop};
 
 /// 周期检查间隔。
 pub const INTERVAL: Duration = Duration::from_secs(6 * 3600);
+/// 检查与下载的超时上限（NR1-03），防止挂死的 CDN 连接永久卡住更新状态。
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 保证无论正常返回、取消还是 panic 都会释放 `busy` 标记（NR1-03）。
+struct BusyGuard<'a>(&'a AtomicBool);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -129,11 +141,15 @@ pub async fn check(app: &AppHandle, d: &Arc<Desktop>) -> Option<Found> {
     if d.updater.busy.swap(true, Ordering::SeqCst) {
         return None;
     }
+    let _guard = BusyGuard(&d.updater.busy);
     let result = match app.updater() {
-        Ok(u) => u.check().await,
-        Err(e) => Err(e),
+        Ok(u) => match tokio::time::timeout(CHECK_TIMEOUT, u.check()).await {
+            Ok(r) => r.map_err(|e| e.to_string()),
+            Err(_) => Err("update check timed out".to_string()),
+        },
+        Err(e) => Err(e.to_string()),
     };
-    d.updater.busy.store(false, Ordering::SeqCst);
+    drop(_guard);
     match result {
         Ok(None) => {
             set_status(app, d, UpdateStatus::default());
@@ -175,8 +191,8 @@ async fn download(app: &AppHandle, d: &Arc<Desktop>, update: Update) {
             error: None,
         },
     );
-    match update.download(|_, _| {}, || {}).await {
-        Ok(bytes) => {
+    match tokio::time::timeout(DOWNLOAD_TIMEOUT, update.download(|_, _| {}, || {})).await {
+        Ok(Ok(bytes)) => {
             *d.updater.ready.lock().unwrap_or_else(|e| e.into_inner()) = Some((update, bytes));
             set_status(
                 app,
@@ -191,7 +207,8 @@ async fn download(app: &AppHandle, d: &Arc<Desktop>, update: Update) {
                 install(app, d);
             }
         }
-        Err(e) => error(app, d, Some(version), e),
+        Ok(Err(e)) => error(app, d, Some(version), e),
+        Err(_) => error(app, d, Some(version), "update download timed out"),
     }
 }
 

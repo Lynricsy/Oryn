@@ -111,6 +111,8 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
   /** 与 Activity 的对应：配置变更 / 系统销毁、销毁前所在页面（见 [ActivityLink]）。 */
   private val link = ActivityLink()
   @Volatile private var insets: ViewportInsets = ViewportInsets.ZERO
+  private var insetsEmitScheduled = false
+  private var pendingInsets: ViewportInsets? = null
   /** 冷启动时 Rust 还没注册监听就到达的分享，注册后补发（见 [ShareHandoff]）。 */
   private val shares = ShareHandoff<JSObject>(emit = { share ->
     val o = JSObject()
@@ -245,8 +247,13 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
     // 记下主框架所在页面，新 WebView 绑定时让 Rust 恢复到这里；不是配置变更时 Rust 的主窗口也随之没了（见 [ActivityLink]）
     if (activity === this.activity) {
       val changing = activity.isChangingConfigurations
+      val url = webView?.url
+      // NM1-10：及时释放旧 WebView 引用，避免进程驻留后台期间泄漏已销毁 Activity 的整棵视图树。
+      webView = null
+      insetsEmitScheduled = false
+      pendingInsets = null
       EventLog.log(activity, "plugin.destroy", mapOf("changingConfigurations" to changing, "finishing" to activity.isFinishing))
-      link.destroyed(changing, webView?.url)
+      link.destroyed(changing, url)
     }
   }
 
@@ -550,7 +557,18 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
       )
       if (next != insets) {
         insets = next
-        emitInsets(next)
+        // 同帧内多次 insets 变化（如软键盘动画）合并到下一帧 VSync 再过 JNI 桥发送，padding 仍实时生效。
+        pendingInsets = next
+        if (!insetsEmitScheduled) {
+          insetsEmitScheduled = true
+          v.postOnAnimation {
+            insetsEmitScheduled = false
+            pendingInsets?.let { snap ->
+              pendingInsets = null
+              emitInsets(snap)
+            }
+          }
+        }
       }
       passthrough
     }

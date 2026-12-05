@@ -183,6 +183,13 @@ pub struct PollRequest {
     pub verifier: String,
 }
 
+/// 换取一次性会话码的请求参数（锁外发起网络请求用，见 [`Core::begin_enter_app`]）。
+pub struct EnterAppRequest {
+    pub gen: u64,
+    pub server: String,
+    pub token: String,
+}
+
 pub struct Core<A: Api, S: Shell> {
     api: Arc<A>,
     shell: S,
@@ -339,7 +346,7 @@ impl<A: Api, S: Shell> Core<A, S> {
         if self.config.server_url.is_some() {
             let server = self.server();
             match self.vault.get(&server) {
-                Ok(Some(_)) => return self.enter_app("/").await,
+                Ok(Some(token)) => return self.enter_app_with_token("/", Some(token)).await,
                 Ok(None) => {}
                 // 读不了凭据库 ≠ 没配对：报 keyring 错误并保留配置，「重试」重新走 enter_app 读令牌，
                 // 而不是落到连接页另起一轮配对
@@ -363,6 +370,56 @@ impl<A: Api, S: Shell> Core<A, S> {
                 Next::Idle
             }
         }
+    }
+
+    /// 准备在锁外发起启动时的 `app_session`（已配对时返回 `Ok(Some(req))`，未配对时返回 `Ok(None)`）。
+    pub fn begin_start(&mut self) -> Result<Option<EnterAppRequest>, Next> {
+        if self.config.server_url.is_some() {
+            let server = self.server();
+            match self.vault.get(&server) {
+                Ok(Some(token)) => return self.begin_enter_app("/", Some(token)).map(Some),
+                Ok(None) => {}
+                Err(e) => {
+                    self.fail(codes::KEYRING, e.to_string());
+                    return Err(Next::Idle);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// 移动端冷启动预取：在等待 WebView 就绪期间提前读出已配对服务器与令牌，以便并行发起 `app_session`。
+    #[cfg(any(mobile, test))]
+    pub fn prefetch_target(&self) -> Option<(String, String, Arc<A>)> {
+        if !matches!(self.state, LauncherState::Connect { error: None, .. }) {
+            return None;
+        }
+        let server = self.config.server_url.clone()?;
+        match self.vault.get(&server) {
+            Ok(Some(token)) => Some((server, token, self.api.clone())),
+            _ => None,
+        }
+    }
+
+    /// 应用冷启动预取到的 `app_session` 结果；若期间状态已被深链接等改变则返回 `None`，由调用方回落到正常 `start`。
+    #[cfg(any(mobile, test))]
+    pub fn apply_prefetched_start(
+        &mut self,
+        server: String,
+        result: Result<String, ApiError>,
+    ) -> Option<Next> {
+        if !matches!(self.state, LauncherState::Connect { error: None, .. })
+            || self.config.server_url.as_deref() != Some(server.as_str())
+        {
+            return None;
+        }
+        self.gen += 1;
+        let gen = self.gen;
+        self.last_path = "/".into();
+        self.set_state(LauncherState::Connecting {
+            server_url: server.clone(),
+        });
+        Some(self.finish_enter_app(gen, server, result))
     }
 
     fn connect_error(
@@ -410,6 +467,10 @@ impl<A: Api, S: Shell> Core<A, S> {
             Ok(_) => {}
             Err(ApiError::Network(m)) => return self.connect_error(server, codes::UNREACHABLE, m),
             Err(e) => return self.connect_error(server, codes::NOT_ORYN, e.to_string()),
+        }
+        #[cfg(desktop)]
+        if self.device_name.is_empty() {
+            self.device_name = crate::api::device_name();
         }
         let start = match self
             .api
@@ -609,12 +670,30 @@ impl<A: Api, S: Shell> Core<A, S> {
 
     /// 用设备令牌换一次性码，把主窗口导航到兑换地址，并启动看门狗。
     pub async fn enter_app(&mut self, path: &str) -> Next {
+        self.enter_app_with_token(path, None).await
+    }
+
+    async fn enter_app_with_token(&mut self, path: &str, prefetched_token: Option<String>) -> Next {
+        let req = match self.begin_enter_app(path, prefetched_token) {
+            Ok(req) => req,
+            Err(next) => return next,
+        };
+        let result = self.api.app_session(&req.server, &req.token).await;
+        self.finish_enter_app(req.gen, req.server, result)
+    }
+
+    /// 锁内阶段：校验配置、推进代数、置 `Connecting` 并取出令牌（可选复用调用方已读的令牌，避免双查凭据库）。
+    pub fn begin_enter_app(
+        &mut self,
+        path: &str,
+        prefetched_token: Option<String>,
+    ) -> Result<EnterAppRequest, Next> {
         let Some(server) = self.config.server_url.clone() else {
             self.set_state(LauncherState::Connect {
                 server_url: String::new(),
                 error: None,
             });
-            return Next::Idle;
+            return Err(Next::Idle);
         };
         self.gen += 1;
         let gen = self.gen;
@@ -622,19 +701,35 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.set_state(LauncherState::Connecting {
             server_url: server.clone(),
         });
-        let token = match self.vault.get(&server) {
-            Ok(Some(t)) => t,
-            Ok(None) => {
-                self.shell.show_launcher();
-                self.shell.clear_web_data(&server);
-                return self.connect_error(server, codes::REVOKED, "");
-            }
-            Err(e) => {
-                self.fail(codes::KEYRING, e.to_string());
-                return Next::Idle;
-            }
+        let token = match prefetched_token {
+            Some(t) => t,
+            None => match self.vault.get(&server) {
+                Ok(Some(t)) => t,
+                Ok(None) => {
+                    self.shell.show_launcher();
+                    self.shell.clear_web_data(&server);
+                    return Err(self.connect_error(server, codes::REVOKED, ""));
+                }
+                Err(e) => {
+                    self.fail(codes::KEYRING, e.to_string());
+                    return Err(Next::Idle);
+                }
+            },
         };
-        match self.api.app_session(&server, &token).await {
+        Ok(EnterAppRequest { gen, server, token })
+    }
+
+    /// 锁内阶段：应用锁外 `app_session` 的结果；期间已被取消或换代时直接忽略。
+    pub fn finish_enter_app(
+        &mut self,
+        req_gen: u64,
+        server: String,
+        result: Result<String, ApiError>,
+    ) -> Next {
+        if req_gen != self.gen {
+            return Next::Idle;
+        }
+        match result {
             Ok(code) => {
                 // 待开路径在请求返回后才取：等待期间点的深链接 / 通知 / 托盘线程要进这次兑换地址
                 let consumed = self.nav().pending.clone();
@@ -654,7 +749,7 @@ impl<A: Api, S: Shell> Core<A, S> {
                 self.retry_attempt = 0;
                 self.log.log("session.minted", json!({"server": server}));
                 Next::Watchdog {
-                    gen,
+                    gen: req_gen,
                     after: WEB_READY_TIMEOUT,
                 }
             }
@@ -676,7 +771,7 @@ impl<A: Api, S: Shell> Core<A, S> {
                 self.fail(codes::UNREACHABLE, e.to_string());
                 self.retry_attempt += 1;
                 Next::Retry {
-                    gen,
+                    gen: req_gen,
                     after: backoff(self.retry_attempt),
                 }
             }
@@ -694,6 +789,15 @@ impl<A: Api, S: Shell> Core<A, S> {
         self.shell.open_remote(origin, url)
     }
 
+    /// 自动重连计时到点（锁外发起网络请求的准备阶段）。
+    pub fn begin_retry_fired(&mut self, gen: u64) -> Result<Option<EnterAppRequest>, Next> {
+        if gen != self.gen || self.state.error_code() != Some(codes::UNREACHABLE) {
+            return Ok(None);
+        }
+        let path = self.last_path.clone();
+        self.begin_enter_app(&path, None).map(Some)
+    }
+
     /// 自动重连计时到点。
     pub async fn retry_fired(&mut self, gen: u64) -> Next {
         if gen != self.gen || self.state.error_code() != Some(codes::UNREACHABLE) {
@@ -701,6 +805,15 @@ impl<A: Api, S: Shell> Core<A, S> {
         }
         let path = self.last_path.clone();
         self.enter_app(&path).await
+    }
+
+    /// `launcher_retry`（锁外发起网络请求的准备阶段）。
+    pub fn begin_retry(&mut self) -> Result<Option<EnterAppRequest>, Next> {
+        if !matches!(self.state, LauncherState::Error { .. }) {
+            return Ok(None);
+        }
+        let path = self.last_path.clone();
+        self.begin_enter_app(&path, None).map(Some)
     }
 
     /// `launcher_retry`：错误态下立即重试。
@@ -754,8 +867,8 @@ impl<A: Api, S: Shell> Core<A, S> {
         pending
     }
 
-    /// 远程页面收到 401：60 秒内第 3 次判为循环，否则重新换取。
-    pub async fn reauth(&mut self, path: &str) -> Next {
+    /// 远程页面收到 401（锁外发起网络请求的准备阶段）。
+    pub fn begin_reauth(&mut self, path: &str) -> Result<Option<EnterAppRequest>, Next> {
         let path = valid_app_path(path);
         self.log.log("reauth", json!({"path": path}));
         let now = self.shell.now_ms();
@@ -772,9 +885,21 @@ impl<A: Api, S: Shell> Core<A, S> {
             self.reauths.clear();
             self.gen += 1;
             self.fail(codes::SESSION_LOOP, "");
-            return Next::Idle;
+            return Err(Next::Idle);
         }
-        self.enter_app(&path).await
+        self.begin_enter_app(&path, None).map(Some)
+    }
+
+    /// 远程页面收到 401：60 秒内第 3 次判为循环，否则重新换取。
+    pub async fn reauth(&mut self, path: &str) -> Next {
+        match self.begin_reauth(path) {
+            Ok(Some(req)) => {
+                let result = self.api.app_session(&req.server, &req.token).await;
+                self.finish_enter_app(req.gen, req.server, result)
+            }
+            Ok(None) => Next::Idle,
+            Err(next) => next,
+        }
     }
 
     /// `host_change_server` / 托盘「更换服务器…」：回连接页等待确认。
@@ -2339,5 +2464,53 @@ mod tests {
         assert!(r.shell.calls.lock().unwrap().contains(&Call::Launcher));
         r.core.watchdog_fired(gen);
         assert_eq!(err_code(r.core.state()), Some(codes::WEB_TIMEOUT));
+    }
+
+    #[tokio::test]
+    async fn prefetched_start_enters_app_and_respects_propose() {
+        let mut r = paired();
+        let (server, token, api) = r.core.prefetch_target().expect("paired target");
+        assert_eq!(server, SERVER);
+        assert_eq!(token, "odt_secret");
+        api.app_session
+            .lock()
+            .unwrap()
+            .push_back(Ok("oac_prefetched".into()));
+        let res = api.app_session(&server, &token).await;
+        let next = r
+            .core
+            .apply_prefetched_start(server, res)
+            .expect("prefetched applied");
+        assert!(matches!(next, Next::Watchdog { .. }));
+        assert!(r.shell.calls.lock().unwrap().iter().any(|c| matches!(
+            c,
+            Call::Remote(origin, url) if origin == SERVER && url.contains("oac_prefetched")
+        )));
+
+        // 预取期间用户已切到更换服务器确认页：预取结果不得覆盖
+        let mut r2 = paired();
+        let (server2, _, _) = r2.core.prefetch_target().expect("paired target");
+        r2.core.request_change();
+        assert!(r2
+            .core
+            .apply_prefetched_start(server2, Ok("oac_late".into()))
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn finish_enter_app_discards_stale_gen() {
+        let mut r = paired();
+        let req = r
+            .core
+            .begin_start()
+            .expect("begin_start")
+            .expect("paired req");
+        // 请求在途期间用户切服务器，推进 gen
+        r.core.request_change();
+        let next = r
+            .core
+            .finish_enter_app(req.gen, req.server, Ok("oac_stale".into()));
+        assert_eq!(next, Next::Idle);
+        assert!(matches!(r.core.state(), LauncherState::ConfirmChange { .. }));
     }
 }

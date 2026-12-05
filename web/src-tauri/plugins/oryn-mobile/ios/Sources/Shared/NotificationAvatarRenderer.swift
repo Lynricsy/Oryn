@@ -6,6 +6,7 @@
 import CoreText
 import CryptoKit
 import Foundation
+import ImageIO
 import UIKit
 enum NotificationAvatarRenderer {
   private struct Palette {
@@ -145,9 +146,26 @@ enum NotificationAvatarRenderer {
     } else {
       clean = raw
     }
-    guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters),
-      let source = UIImage(data: data)
-    else { return nil }
+    guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters) else {
+      return nil
+    }
+    // NM1-09：用 ImageIO 直接解码缩略图（≤256px），避免高分辨率照片在 24 MiB 限制的 NSE 里整幅解压导致 OOM。
+    let source: UIImage
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: Int(avatarPx * 2),
+    ]
+    if let imgSource = CGImageSourceCreateWithData(data as CFData, nil),
+      let cgThumb = CGImageSourceCreateThumbnailAtIndex(imgSource, 0, options as CFDictionary)
+    {
+      source = UIImage(cgImage: cgThumb)
+    } else if let fallback = UIImage(data: data) {
+      source = fallback
+    } else {
+      return nil
+    }
     let side = min(source.size.width, source.size.height)
     guard side > 0 else { return nil }
     return renderer().image { _ in

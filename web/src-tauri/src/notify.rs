@@ -303,10 +303,58 @@ pub fn escape_markup(s: &str) -> String {
     out
 }
 
-/// 通知服务是否声明了 `body-markup`；查询失败按支持处理（宁可多转义，也不让正文被当成标记）。
+/// 通知服务是否声明了 `body-markup`；查询成功时进程内缓存（NR1-06），避免每条通知做同步 D-Bus 往返；
+/// 查询失败按支持处理（宁可多转义，也不让正文被当成标记，且不缓存瞬态失败）。
 #[cfg(target_os = "linux")]
 fn server_body_markup() -> bool {
-    notify_rust::get_capabilities().map_or(true, |caps| caps.iter().any(|c| c == "body-markup"))
+    static BODY_MARKUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(&cached) = BODY_MARKUP.get() {
+        return cached;
+    }
+    match notify_rust::get_capabilities() {
+        Ok(caps) => {
+            let supports = caps.iter().any(|c| c == "body-markup");
+            *BODY_MARKUP.get_or_init(|| supports)
+        }
+        Err(_) => true,
+    }
+}
+
+/// Linux 上同时阻塞在 `wait_for_action` 的 OS 线程上限（NR1-06），防止通知守护进程不发关闭信号时无限泄漏线程。
+#[cfg(target_os = "linux")]
+const MAX_LINUX_WAITERS: usize = 16;
+
+#[cfg(target_os = "linux")]
+static LINUX_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "linux")]
+struct WaiterPermit;
+
+#[cfg(target_os = "linux")]
+impl WaiterPermit {
+    fn try_acquire() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        let mut cur = LINUX_WAITERS.load(Ordering::Relaxed);
+        while cur < MAX_LINUX_WAITERS {
+            match LINUX_WAITERS.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(next) => cur = next,
+            }
+        }
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for WaiterPermit {
+    fn drop(&mut self) {
+        LINUX_WAITERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 /// 构建 Linux 通知：应用名 `Oryn`、`desktop-entry` 提示指向安装的 `.desktop`；
@@ -343,18 +391,23 @@ pub fn linux_notification(
 fn deliver(app: &AppHandle, id: String, p: Prepared) {
     let app = app.clone();
     let log_id = id.clone();
+    let permit = WaiterPermit::try_acquire();
+    let clickable = permit.is_some();
     let spawned = std::thread::Builder::new()
         .name("notification".into())
         .spawn(move || {
-            match linux_notification(&p.title, &p.body, true, server_body_markup()).show() {
+            let _permit = permit;
+            match linux_notification(&p.title, &p.body, clickable, server_body_markup()).show() {
                 Ok(handle) => {
                     log_shown(&id, &p);
-                    // 关闭时回调收到 `__closed`，只处理点击
-                    handle.wait_for_action(|action| {
-                        if action == DEFAULT_ACTION {
-                            clicked(&app, p.n);
-                        }
-                    });
+                    if clickable {
+                        // 关闭时回调收到 `__closed`，只处理点击
+                        handle.wait_for_action(|action| {
+                            if action == DEFAULT_ACTION {
+                                clicked(&app, p.n);
+                            }
+                        });
+                    }
                 }
                 Err(e) => log_error(&id, e),
             }

@@ -211,7 +211,18 @@ object NotificationAvatarRenderer {
       return null
     }
     if (bytes.isEmpty()) return null
-    val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    // NM1-09：两段解码先量尺寸再按 inSampleSize 下采样，避免高分辨率头像一次展开成数十 MiB 的 ARGB_8888 位图。
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val shortSide = min(bounds.outWidth, bounds.outHeight)
+    var sample = 1
+    if (shortSide > AVATAR_PX) {
+      while (shortSide / (sample * 2) >= AVATAR_PX) {
+        sample *= 2
+      }
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
     return try {
       cropToCircle(src, AVATAR_PX)
     } finally {

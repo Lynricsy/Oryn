@@ -433,28 +433,29 @@ class OrynMobilePlugin: Plugin {
     NotificationCenter.default.addObserver(
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification,
       object: nil)
-    refreshPush()
+    refreshPush(reregister: true)
     #if DEBUG
       if ProcessInfo.processInfo.environment["ORYN_PUSH_PROBE"] == "1" { PushRegistrar.probe() }
     #endif
   }
 
-  /// 回到前台：先发 resume（权限与令牌都没变时不会有 push 事件，Rust 据此重试暂时失败的登记），再复查推送。
+  /// 回到前台：先发 resume（权限与令牌都没变时不会有 push 事件，Rust 据此重试暂时失败的登记），再复查推送权限。
+  /// 仅在启动时、权限刚变为已授权或尚未拿到令牌时调用 registerForRemoteNotifications，避免每次切回前台重复向 APNs 注册。
   @objc private func willEnterForeground() {
     trigger("event", data: ["type": "resume"])
-    refreshPush()
+    refreshPush(reregister: false)
   }
 
-  /// 已启用时复查权限并重新注册远程通知（Apple 建议每次启动都注册）：权限有变立即发 push 事件；
+  /// 已启用时复查权限并按需注册远程通知（Apple 建议每次启动注册一次）：权限有变立即发 push 事件；
   /// 令牌有变由 PushRegistrar.observeTokens 的回调发。第一次复查只记下基线。
-  private func refreshPush() {
+  private func refreshPush(reregister: Bool) {
     guard PushStore.isEnabled else { return }
     PushStore.permission { permission in
       DispatchQueue.main.async {
         let changed = self.lastPermission != nil && self.lastPermission != permission
         self.lastPermission = permission
         if changed { self.emitPush() }
-        if permission == "granted" {
+        if permission == "granted" && (reregister || changed || PushStore.token == nil) {
           PushRegistrar.shared.register(timeout: 15) { _ in }
         }
       }

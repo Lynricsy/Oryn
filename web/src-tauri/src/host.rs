@@ -76,6 +76,8 @@ pub struct Desktop {
     restored_logged: AtomicBool,
     #[cfg(desktop)]
     geometry_gen: std::sync::atomic::AtomicU64,
+    #[cfg(desktop)]
+    resize_gen: std::sync::atomic::AtomicU64,
     /// 上次推给页面的窗口状态（最大化 / 全屏 / 聚焦），变化时才再推。
     #[cfg(desktop)]
     window_flags: Mutex<Option<crate::chrome::WindowFlags>>,
@@ -122,6 +124,8 @@ impl Desktop {
             restored_logged: AtomicBool::new(false),
             #[cfg(desktop)]
             geometry_gen: Default::default(),
+            #[cfg(desktop)]
+            resize_gen: Default::default(),
             #[cfg(desktop)]
             window_flags: Mutex::new(None),
             #[cfg(desktop)]
@@ -356,12 +360,17 @@ pub fn refresh_window(app: &AppHandle) {
 }
 
 /// 稍后再读一次：GTK 上最大化 / 全屏的状态位可能晚于 `Resized` 到达。
+/// 按代数防抖：拖曳窗口边沿期间只保留最后一次 250ms 探测，避免每像素起一个任务与多次 `eval`。
 #[cfg(desktop)]
 fn refresh_window_soon(app: &AppHandle) {
+    let Some(d) = desktop(app) else { return };
+    let gen = d.resize_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        refresh_window(&app);
+        if d.resize_gen.load(Ordering::SeqCst) == gen {
+            refresh_window(&app);
+        }
     });
 }
 
@@ -412,12 +421,15 @@ pub fn change_server(app: &AppHandle) {
     });
 }
 
-/// 托盘的更新项：已下载 → 安装并重启；否则立即检查。
+/// 托盘的更新项：已下载 → 后台阻塞线程安装并重启（NR2-04，不阻塞 UI / 托盘回调）；否则立即检查。
 #[cfg(desktop)]
 pub fn tray_update(app: &AppHandle) {
     let Some(d) = desktop(app) else { return };
     if d.updater.ready_version().is_some() {
-        crate::updater::install(app, &d);
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::updater::install(&app, &d);
+        });
         return;
     }
     let app = app.clone();
@@ -488,6 +500,39 @@ pub fn note_geometry(app: &AppHandle) {
     });
 }
 
+/// 在会话锁外发起 `app_session` 请求（NR2-03），避免慢网期间阻塞 `launcher_state` / `launcher_cancel` 等命令。
+async fn finish_enter_unlocked(
+    d: &Arc<Desktop>,
+    prep: Result<Option<crate::session::EnterAppRequest>, Next>,
+    api: Arc<HttpApi>,
+) -> Next {
+    match prep {
+        Ok(Some(req)) => {
+            let result = api.app_session(&req.server, &req.token).await;
+            d.core
+                .lock()
+                .await
+                .finish_enter_app(req.gen, req.server, result)
+        }
+        Ok(None) => Next::Idle,
+        Err(next) => next,
+    }
+}
+
+/// 启动状态机：已配对时在锁外完成 `app_session` 请求。
+pub async fn run_start(d: Arc<Desktop>, cli_server: Option<String>) {
+    let (prep, api) = {
+        let mut core = d.core.lock().await;
+        (core.begin_start(), core.api())
+    };
+    let next = match prep {
+        Ok(Some(req)) => finish_enter_unlocked(&d, Ok(Some(req)), api).await,
+        Err(next) => next,
+        Ok(None) => d.core.lock().await.start(cli_server.as_deref()).await,
+    };
+    schedule(d, next);
+}
+
 /// 按状态机返回的 [`Next`] 安排计时。
 pub fn schedule(d: Arc<Desktop>, next: Next) {
     match next {
@@ -516,7 +561,11 @@ pub fn schedule(d: Arc<Desktop>, next: Next) {
         Next::Retry { gen, after } => {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(after).await;
-                let next = d.core.lock().await.retry_fired(gen).await;
+                let (prep, api) = {
+                    let mut core = d.core.lock().await;
+                    (core.begin_retry_fired(gen), core.api())
+                };
+                let next = finish_enter_unlocked(&d, prep, api).await;
                 schedule(d, next);
             });
         }
@@ -698,7 +747,14 @@ pub async fn launcher_cancel(d: State<'_, Arc<Desktop>>) -> Res<LauncherState> {
 
 #[tauri::command]
 pub async fn launcher_retry(d: State<'_, Arc<Desktop>>) -> Res<LauncherState> {
-    step!(d, |core| core.retry().await)
+    let (prep, api) = {
+        let mut core = d.core.lock().await;
+        (core.begin_retry(), core.api())
+    };
+    let next = finish_enter_unlocked(d.inner(), prep, api).await;
+    let state = d.core.lock().await.state().clone();
+    schedule(d.inner().clone(), next);
+    Ok(state)
 }
 
 #[tauri::command]
@@ -814,7 +870,11 @@ pub async fn host_set_language(
 
 #[tauri::command]
 pub async fn host_reauth(path: String, d: State<'_, Arc<Desktop>>) -> Res<()> {
-    let next = d.core.lock().await.reauth(&path).await;
+    let (prep, api) = {
+        let mut core = d.core.lock().await;
+        (core.begin_reauth(&path), core.api())
+    };
+    let next = finish_enter_unlocked(d.inner(), prep, api).await;
     schedule(d.inner().clone(), next);
     Ok(())
 }

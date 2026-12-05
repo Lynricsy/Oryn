@@ -27,6 +27,7 @@ internal object OrynHttp {
     timeoutMs: Int = TIMEOUT_MS,
   ): Response {
     val conn = URL(url).openConnection() as HttpURLConnection
+    var keepAlive = false
     try {
       conn.instanceFollowRedirects = false
       conn.connectTimeout = timeoutMs
@@ -44,13 +45,21 @@ internal object OrynHttp {
       }
       val status = conn.responseCode
       val stream = if (status >= 400) conn.errorStream else conn.inputStream
+      var truncated = false
       val text = stream?.use { s ->
         val bytes = s.readNBytes(MAX_BODY)
+        // 检查流是否已读到 EOF；未截断时关闭流即可将连接归还 HTTP keep-alive 连接池。
+        if (bytes.size == MAX_BODY && s.read() != -1) {
+          truncated = true
+        }
         String(bytes, Charsets.UTF_8)
       } ?: ""
+      keepAlive = !truncated
       return Response(status, text)
     } finally {
-      conn.disconnect()
+      if (!keepAlive) {
+        conn.disconnect()
+      }
     }
   }
 

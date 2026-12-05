@@ -3,6 +3,7 @@
 //!
 //! 逻辑在 [`crate::mobile_logic`]（主机上单测）；这里只把它接到插件、会话状态机与页面事件上。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -25,6 +26,8 @@ pub struct MobileRt {
     pub core: MobileCore<NativeImpl, HttpApi>,
     /// 系统 WebView 版本（启动时取一次）。
     pub webview: String,
+    /// 防止并发重复派生多个推送退避重试协程（T10）。
+    retrying: AtomicBool,
 }
 
 impl MobileRt {
@@ -47,6 +50,7 @@ impl MobileRt {
                 app_id,
             ),
             webview,
+            retrying: AtomicBool::new(false),
         }
     }
 }
@@ -69,15 +73,24 @@ async fn sync_push(app: &AppHandle, d: &Desktop, m: &MobileRt, force: bool) {
     retry_push(app);
 }
 
+struct RetryGuard(Arc<MobileRt>);
+
+impl Drop for RetryGuard {
+    fn drop(&mut self) {
+        self.0.retrying.store(false, Ordering::SeqCst);
+    }
+}
+
 /// 订阅同步以暂时失败结束：后台按 [`MobileCore::retry_after`] 的退避重新同步，直到登记成功、不再是暂时失败，
 /// 或连续失败到上限（之后页面显示可重试的错误，回到前台或点重试时再登记）。
 fn retry_push(app: &AppHandle) {
     let Some(m) = runtime(app) else { return };
-    if m.core.retry_after().is_none() {
+    if m.core.retry_after().is_none() || m.retrying.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let _guard = RetryGuard(m.clone());
         let Some(d) = host::desktop(&app) else { return };
         while let Some(after) = m.core.retry_after() {
             tokio::time::sleep(after).await;
@@ -97,7 +110,14 @@ async fn deliver_share(app: &AppHandle, d: &Desktop, m: &MobileRt) {
     let Some(conn) = connection(d).await else {
         return;
     };
-    if let Some(event) = m.core.process_share(&conn, d.lang()).await {
+    deliver_share_with_conn(app, d, m, &conn).await;
+}
+
+async fn deliver_share_with_conn(app: &AppHandle, d: &Desktop, m: &MobileRt, conn: &Connection) {
+    if !m.core.has_incoming_share() {
+        return;
+    }
+    if let Some(event) = m.core.process_share(conn, d.lang()).await {
         host::emit(app, event);
     }
 }
@@ -121,11 +141,19 @@ pub fn host_ready(app: &AppHandle, d: Arc<Desktop>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let conn = connection(&d).await;
-        if m.core.ready_push(conn.as_ref()).await {
-            host::emit(&app, json!({"type": "mobile"}));
-        }
-        retry_push(&app);
-        deliver_share(&app, &d, &m).await;
+        // T4：推送同步与分享文件上传并行执行，避免待发分享被多步推送登记阻塞。
+        let push_fut = async {
+            if m.core.ready_push(conn.as_ref()).await {
+                host::emit(&app, json!({"type": "mobile"}));
+            }
+            retry_push(&app);
+        };
+        let share_fut = async {
+            if let Some(conn) = conn.as_ref() {
+                deliver_share_with_conn(&app, &d, &m, conn).await;
+            }
+        };
+        tokio::join!(push_fut, share_fut);
     });
 }
 

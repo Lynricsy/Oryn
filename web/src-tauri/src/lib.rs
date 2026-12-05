@@ -292,7 +292,8 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
         dir,
         config,
         nav.clone(),
-        api::device_name(),
+        // 延迟到配对（pair_start）时再取主机名：避免 macOS 每次冷启动同步 fork `scutil --get ComputerName`。
+        String::new(),
         api::platform(),
         true,
     );
@@ -343,8 +344,7 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     };
     let start = d.clone();
     tauri::async_runtime::spawn(async move {
-        let next = start.core.lock().await.start(server.as_deref()).await;
-        host::schedule(start, next);
+        host::run_start(start, server).await;
     });
 
     if args.smoke {
@@ -480,15 +480,39 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     #[cfg(all(debug_assertions, target_os = "ios"))]
     let demo = handle.clone();
     tauri::async_runtime::spawn(async move {
-        // WebView 建好之前的 navigate 会被丢弃：先等它，再按已存令牌进入应用
-        start.webview_up.wait().await;
+        // 已配对时把凭据读取与 app_session 网络往返和 WebView 初始化并行（T1/T2），
+        // WebView 就绪瞬间即可直接 navigate，省掉整段串行 RTT。
+        let skip_prefetch = cfg!(all(debug_assertions, target_os = "ios"))
+            && std::env::var_os("ORYN_E2E_URL").is_some();
+        let prefetched = if skip_prefetch {
+            start.webview_up.wait().await;
+            None
+        } else {
+            let target = start.core.lock().await.prefetch_target();
+            let prefetch_fut = async move {
+                let (server, token, api) = target?;
+                use crate::api::Api;
+                let res = api.app_session(&server, &token).await;
+                Some((server, res))
+            };
+            let (_, res) = tokio::join!(start.webview_up.wait(), prefetch_fut);
+            res
+        };
         // CI 的端到端检查（仅 debug 构建；没设 ORYN_E2E_URL 时立即返回）：mock Web UI 当作已配对的服务器直接打开
         #[cfg(all(debug_assertions, target_os = "ios"))]
         if mobile::e2e_open(&start).await {
             return;
         }
-        let next = start.core.lock().await.start(None).await;
-        host::schedule(start, next);
+        if let Some((server, res)) = prefetched {
+            let applied = start.core.lock().await.apply_prefetched_start(server, res);
+            if let Some(next) = applied {
+                host::schedule(start, next);
+                #[cfg(all(debug_assertions, target_os = "ios"))]
+                mobile::header_demo(&demo).await;
+                return;
+            }
+        }
+        host::run_start(start, None).await;
         // CI 的原生页头演示（仅 debug 构建；没设 ORYN_HEADER_DEMO 时立即返回）
         #[cfg(all(debug_assertions, target_os = "ios"))]
         mobile::header_demo(&demo).await;
