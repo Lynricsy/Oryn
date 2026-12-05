@@ -24,7 +24,7 @@ serde_json = "1"
 url = "2"
 thiserror = "2"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["sync", "time", "fs"] } # 计时（配对轮询、看门狗、退避、更新周期）、会话锁、分享上传读文件
+tokio = { version = "1", features = ["sync", "time", "fs", "macros"] } # 计时（配对轮询、看门狗、退避、更新周期）、会话锁、分享上传读文件；移动端冷启动 join! 并行
 tokio-util = { version = "0.7", features = ["io"] } # 分享上传：文件 → 流式请求体
 # 数据形状全平台共用（推送 / 分享编排、底栏校验在主机上单测）；插件句柄与原生实现只在 Android / iOS 上存在
 tauri-plugin-oryn-mobile = { path = "plugins/oryn-mobile" }
