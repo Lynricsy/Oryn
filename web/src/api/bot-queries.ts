@@ -8,6 +8,8 @@
  *   直接写回缓存；改绑另让该 Bot 与列表失效（`Bot.computerBinding` 随之变）。
  * - 屏借用的浏览器 Profile（M45）：`PUT | DELETE bots/{id}/computer/profile`，响应同样是新的电脑状态；另让 Profile 列表
  *   （持有者变了）与 orb 列表（屏的桌面镜像变了）失效。
+ * - 能碰到什么（M48，`GET bots/{id}/reach`）：只读汇总，没有专门的推送；`bots.changed`、改绑与借还 Profile 后失效，
+ *   其余（联网、MCP、守门人、GitHub、SSH、密钥在各自设置页改）靠打开页面时重新取。
  */
 import {
 	keepPreviousData,
@@ -53,6 +55,9 @@ export const botKeys = {
 	/** 前缀：全部 Bot 的电脑（共享电脑的状态由几个 Bot 共用） */
 	computers: ["bots", "computer"] as const,
 	computer: (botId: string) => ["bots", "computer", botId] as const,
+	/** 前缀：全部 Bot 的「能碰到什么」 */
+	reaches: ["bots", "reach"] as const,
+	reach: (botId: string) => ["bots", "reach", botId] as const,
 };
 
 /** 把列表里的每个 Bot 写进它自己的缓存（身份从那里读）。 */
@@ -132,6 +137,7 @@ export function useRealtimeBotsSync(
 		() =>
 			client.onBotsChanged(() => {
 				void qc.invalidateQueries({ queryKey: botKeys.lists });
+				void qc.invalidateQueries({ queryKey: botKeys.reaches });
 			}),
 		[client, qc],
 	);
@@ -277,6 +283,8 @@ export function useBotComputerAction(botId: string) {
 			void qc.invalidateQueries({ queryKey: botKeys.computers });
 			void qc.invalidateQueries({ queryKey: qk.orbs });
 			void qc.invalidateQueries({ queryKey: identityKeys.bot(botId) });
+			// 第一次唤醒后电脑的工具定义才缓存：computer 组随之变
+			void qc.invalidateQueries({ queryKey: botKeys.reach(botId) });
 		},
 	});
 }
@@ -308,6 +316,7 @@ export function usePutBotComputerBinding(botId: string) {
 			void qc.invalidateQueries({ queryKey: identityKeys.bot(botId) });
 			void qc.invalidateQueries({ queryKey: botKeys.lists });
 			void qc.invalidateQueries({ queryKey: qk.orbs });
+			void qc.invalidateQueries({ queryKey: botKeys.reach(botId) });
 		},
 	});
 }
@@ -335,6 +344,20 @@ export function useBotComputerProfile(botId: string) {
 			void qc.invalidateQueries({ queryKey: botKeys.computers });
 			void qc.invalidateQueries({ queryKey: qk.browserProfiles });
 			void qc.invalidateQueries({ queryKey: qk.orbs });
+			void qc.invalidateQueries({ queryKey: botKeys.reach(botId) });
 		},
+	});
+}
+
+/** 这个 Bot 能碰到什么（M48，只读汇总；不含凭据值，不唤醒电脑）。 */
+export function useBotReach(botId: string) {
+	return useQuery({
+		queryKey: botKeys.reach(botId),
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/bots/{id}/reach", {
+					params: { path: { id: botId } },
+				}),
+			),
 	});
 }

@@ -310,6 +310,14 @@ export class MockSsh {
 		this.deps = deps;
 	}
 
+	/** 启用的全局主机（名字与是否允许全自动），按名排序；「能碰到什么」（M48）用。 */
+	globalHosts(): { name: string; allowAutomation: boolean }[] {
+		return this.hosts
+			.filter((h) => h.enabled && !h.projectId)
+			.map((h) => ({ name: h.name, allowAutomation: h.allowAutomation }))
+			.sort((a, b) => a.name.localeCompare(b.name));
+	}
+
 	private keyView(k: Key): Key {
 		return {
 			...k,

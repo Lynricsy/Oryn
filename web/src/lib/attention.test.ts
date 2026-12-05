@@ -1,0 +1,148 @@
+/**
+ * 「等你的 / 接下来」的纯规则（M48）：卡片键、Bot 卡（不含 worker）、深链、作答方式、「明天 9:00」式时间。
+ */
+import { describe, expect, it } from "vitest";
+import type { Thread } from "../api/client";
+import {
+	type AttentionWaiting,
+	botCards,
+	formatUpcoming,
+	waitingAnswerOf,
+	waitingHref,
+	waitingKey,
+} from "./attention";
+
+function w(p: Partial<AttentionWaiting>): AttentionWaiting {
+	return {
+		kind: "ask",
+		botId: "bot_primary",
+		threadId: "A-1",
+		title: "t",
+		summary: "",
+		createdAt: 1,
+		...p,
+	};
+}
+
+const quick = {
+	question: "删掉？",
+	options: [
+		{ i: 0, label: "Yes", role: "yes" as const },
+		{ i: 1, label: "No", role: "no" as const },
+	],
+};
+
+describe("attention 规则", () => {
+	it("键：确认卡用 confirmationId、排队的守门人卡用 reviewId、其余用 requestId、worker 用线程 id", () => {
+		expect(
+			waitingKey(
+				w({ kind: "gate", confirmationId: "cfm_1", reviewId: "grv_1" }),
+			),
+		).toBe("gate:cfm_1");
+		expect(waitingKey(w({ kind: "gate_queued", reviewId: "grv_2" }))).toBe(
+			"gate_queued:grv_2",
+		);
+		expect(waitingKey(w({ requestId: "ui-1" }))).toBe("ask:ui-1");
+		expect(waitingKey(w({ kind: "worker", threadId: "T-9" }))).toBe(
+			"worker:T-9",
+		);
+	});
+
+	it("Bot 卡不含 worker", () => {
+		expect(
+			botCards([w({ kind: "confirm" }), w({ kind: "worker" })]).map(
+				(x) => x.kind,
+			),
+		).toEqual(["confirm"]);
+	});
+
+	it("深链：电脑屏上的请求到电脑页、worker 到线程页、其余到对话（专职 Bot 的主线是它的落地页）", () => {
+		expect(waitingHref(w({ kind: "desktop_ask" }), undefined)).toBe(
+			"/assistant/computer",
+		);
+		expect(
+			waitingHref(w({ kind: "desktop_ask", botId: "bot_r" }), undefined),
+		).toBe("/assistant/b/bot_r/computer");
+		expect(waitingHref(w({ kind: "worker", threadId: "T-9" }), undefined)).toBe(
+			"/t/T-9",
+		);
+		expect(waitingHref(w({}), undefined)).toBe("/assistant/A-1");
+		const main = { id: "R-main", main: true, botId: "bot_r" } as Thread;
+		expect(waitingHref(w({ threadId: "R-main" }), main)).toBe(
+			"/assistant/b/bot_r",
+		);
+	});
+
+	it("作答方式：confirm / select / 守门人卡就地作答，其次一触作答，其余深链", () => {
+		const frame = (p: object) => ({
+			type: "extension_ui_request",
+			id: "x",
+			...p,
+		});
+		expect(
+			waitingAnswerOf(
+				w({
+					kind: "confirm",
+					request: frame({ method: "confirm", title: "?", message: "" }),
+					notificationId: "n",
+					quickAnswer: quick,
+				}),
+			).kind,
+		).toBe("confirm");
+		expect(
+			waitingAnswerOf(
+				w({ request: frame({ method: "select", title: "?", options: ["a"] }) }),
+			).kind,
+		).toBe("select");
+		expect(
+			waitingAnswerOf(
+				w({
+					kind: "gate",
+					request: frame({
+						method: "select",
+						title: "?",
+						options: ["Approve once", "Deny"],
+						oryn: { action: "gate_review", reviewId: "grv_1" },
+					}),
+				}),
+			).kind,
+		).toBe("gate");
+		// 电脑屏上的请求、多问题 ask、没有原文：一触作答或深链
+		expect(
+			waitingAnswerOf(
+				w({
+					request: frame({
+						method: "select",
+						title: "需要你操作桌面（登录）：登 GitHub",
+						options: ["完成", "跳过"],
+					}),
+				}),
+			).kind,
+		).toBe("link");
+		expect(
+			waitingAnswerOf(w({ request: frame({ method: "ask", questions: [] }) }))
+				.kind,
+		).toBe("link");
+		expect(
+			waitingAnswerOf(w({ notificationId: "n", quickAnswer: quick })),
+		).toMatchObject({ kind: "quick", notificationId: "n" });
+		expect(
+			waitingAnswerOf(
+				w({ kind: "desktop_ask", notificationId: "n", quickAnswer: quick }),
+			).kind,
+		).toBe("link");
+		expect(waitingAnswerOf(w({ kind: "gate_queued" })).kind).toBe("link");
+	});
+
+	it("接下来的时间：一小时内相对，今天 / 明天 + 时刻，一周内星期，再远月日", () => {
+		const now = new Date(2026, 11, 5, 8, 0).getTime();
+		const at = (d: number, h: number) =>
+			new Date(2026, 11, 5 + d, h, 0).getTime();
+		expect(formatUpcoming(now + 30 * 60_000, now, "zh-CN")).toBe("30分钟后");
+		expect(formatUpcoming(at(0, 21), now, "zh-CN")).toBe("今天 21:00");
+		expect(formatUpcoming(at(1, 9), now, "zh-CN")).toBe("明天 9:00");
+		expect(formatUpcoming(at(1, 9), now, "en")).toBe("Tomorrow 9:00 AM");
+		expect(formatUpcoming(at(3, 9), now, "en")).toBe("Tue 9:00 AM");
+		expect(formatUpcoming(at(10, 9), now, "en")).toBe("12/15 9:00 AM");
+	});
+});

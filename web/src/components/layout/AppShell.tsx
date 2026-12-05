@@ -23,6 +23,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useRealtimeArtifactSync } from "../../api/artifact-queries";
+import { useRealtimeAttentionSync } from "../../api/attention-queries";
 import { useRealtimeBotsSync } from "../../api/bot-queries";
 import { useRealtimeBoxSync } from "../../api/box-queries";
 import { ApiError, UNAUTHORIZED_EVENT } from "../../api/client";
@@ -242,6 +243,8 @@ export function AppShell(): ReactNode {
 	useRealtimeAssistantIdentitySync();
 	// Bot 列表（M44）：新建、归档、取消归档时推送 `bots.changed`，重连时也失效
 	useRealtimeBotsSync();
+	// 跨 Bot「等你的 / 接下来」（M48）：`attention.changed`、定时 / GitHub / Bot 变更、索引里相关字段变化与重连时失效
+	useRealtimeAttentionSync();
 	// 输入框常用语与习惯（M47）：常用语、输入设置变了或习惯被清空时推送 `composer.changed`，重连时也失效
 	useRealtimeComposerSync();
 	// 群聊房间（M46）：`rooms.changed` 失效、`room.message` 按 seq 补拉，重连时全部失效

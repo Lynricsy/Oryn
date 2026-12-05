@@ -3,6 +3,7 @@
  * `MockServer.handleFetch` 开头先调 `handleNotifyFetch`，不归这里的请求返回 null。
  */
 import type { Schemas } from "../api/client";
+import { M48_ATTENTION_IDS } from "./attention";
 import { M9_IDS, MAIN_THREAD, NOW } from "./fixtures";
 
 type Channel = Schemas["NotificationChannel"];
@@ -11,6 +12,34 @@ type Sub = Schemas["PushSubscription"];
 type Json = Record<string, unknown>;
 
 const MIN = 60_000;
+
+/** 主 Bot 闲聊上那张确认卡（M48 夹具）的 input 通知：attention 聚合据此补 `notificationId` / `quickAnswer`。 */
+export const M48_CONFIRM_NOTE = "ntf_01JDM48CONFIRM00000000000N";
+
+/** 通知 → 它对应的待答请求 id（服务端存在通知行的 `request` 里；API 不下发，mock 另记）。 */
+const NOTE_REQUEST: Record<string, string> = {
+	[M48_CONFIRM_NOTE]: M48_ATTENTION_IDS.confirm,
+};
+
+/**
+ * 线程上开着的 input 通知（同服务端 attention 的 `note`）：给了 `requestId` 时只认对应这条请求的通知；新的在前，取第一条。
+ * 已解决的不算；`quickAnswer` 随通知（已解决时清空）。
+ */
+export function openInputNote(
+	threadId: string,
+	requestId: string,
+):
+	| { id: string; quickAnswer?: Schemas["NotificationQuickAnswer"] }
+	| undefined {
+	const n = state.notifications.find(
+		(x) =>
+			x.kind === "input" &&
+			!x.resolvedAt &&
+			x.threadId === threadId &&
+			(!requestId || NOTE_REQUEST[x.id] === requestId),
+	);
+	return n && { id: n.id, quickAnswer: n.quickAnswer };
+}
 
 function json(body: unknown, status = 200): Response {
 	return Response.json(body, { status });
@@ -213,6 +242,25 @@ function seed(): State {
 					at: NOW - 4 * MIN,
 				},
 			],
+		},
+		{
+			id: M48_CONFIRM_NOTE,
+			kind: "input",
+			threadId: M9_IDS.assistant,
+			title: "全局助手",
+			body: 'Delete thread "旧的发布检查清单"?',
+			url: `/assistant/${M9_IDS.assistant}`,
+			createdAt: NOW - 20 * MIN,
+			readAt: NOW - 19 * MIN,
+			quickAnswer: {
+				question:
+					'Delete thread "旧的发布检查清单"?\nThe thread and its orb will be deleted. Its transcript stays in the archive for 30 days.',
+				options: [
+					{ i: 0, label: "Yes", role: "yes" },
+					{ i: 1, label: "No", role: "no" },
+				],
+			},
+			deliveries: [],
 		},
 		{
 			// 预算告警（M10）：系统通知，没有线程；标题与正文是服务端的英文固定短语

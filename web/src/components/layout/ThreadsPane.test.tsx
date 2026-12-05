@@ -15,6 +15,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
+import { botCards } from "../../lib/attention";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
 import { inboxBadgeCount } from "../../lib/inbox";
@@ -298,7 +299,7 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(within(stack()).queryAllByRole("link")).toEqual([]);
 	});
 
-	it("「需要你」分组在最上、子线程平铺；父行状态图标上卷；收件箱入口角标", () => {
+	it("「需要你」分组在最上、子线程平铺；父行状态图标上卷；收件箱入口角标（计入 Bot 卡）", async () => {
 		mount();
 		const group = screen
 			.getByRole("button", { name: /需要你/ })
@@ -328,11 +329,15 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(within(main).getByTitle("出错")).toBeVisible();
 		const entry = screen.getByTestId("inbox-entry");
 		expect(entry).toHaveAttribute("href", "/inbox");
+		const cards = botCards(server.attention.snapshot("").waiting).length;
+		expect(cards).toBeGreaterThan(0);
 		const n = inboxBadgeCount(
 			fixtureThreads.filter((t) => !t.archivedAt),
 			Date.now(),
+			cards,
 		);
-		expect(n).toBeGreaterThan(0);
-		expect(entry).toHaveAccessibleName(`收件箱，${n} 项待处理`);
+		await waitFor(() =>
+			expect(entry).toHaveAccessibleName(`收件箱，${n} 项待处理`),
+		);
 	});
 });

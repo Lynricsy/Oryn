@@ -1,0 +1,98 @@
+/**
+ * 列表条目的进出（收件箱的行、「Bot 等你的」卡片）：离开的条目再留 LEAVE_MS，带 `leaving` 播收起动画（`.inbox-leave`）、留在原位；
+ * 新到的条目（上一次提交里没有这个键）记入 `arrived`，ARRIVE_MS 内带 `.inbox-arrive`。
+ * 离场记录按键唯一：同键回来就撤销离场并取消计时器，再次离开换成新记录与新计时器（旧回调已被清掉，删不到新一轮）。
+ * 计时器只在键回来或卸载时清：`items` 随时间重算（如每分钟的 `now`），不能因此取消收起。
+ * 首次挂载不算新到（首次出场由页面自己负责）。`keyOf` 与 `order` 须是稳定的函数（模块级），它们不进依赖。
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+
+/** 离开的条目收起的时长，与 index.css 的 `.inbox-leave` 一致。 */
+export const LEAVE_MS = 180;
+/** 新到的条目保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
+export const ARRIVE_MS = 300;
+
+export type Leaving<T> = T & { leaving?: boolean };
+
+export function useListPresence<T extends object>(
+	items: readonly T[],
+	keyOf: (item: T) => string,
+	/** 离开的条目插回原位用的排序（与 `items` 的顺序一致） */
+	order: (a: T, b: T) => number,
+): { live: Leaving<T>[]; arrived: ReadonlySet<string> } {
+	const prev = useRef<readonly T[] | null>(null);
+	const timers = useRef(new Map<string, number>());
+	const arrivals = useRef(new Map<string, number>());
+	const [gone, setGone] = useState<ReadonlyMap<string, T>>(() => new Map());
+	// 渲染时就要知道谁是新到的（它的第一帧就得带动效类）；对照的是上一次提交的条目
+	const keys = items.map(keyOf);
+	const t0 = Date.now();
+	if (prev.current) {
+		const before = new Set(prev.current.map(keyOf));
+		for (const k of keys)
+			if (!before.has(k) && !arrivals.current.has(k))
+				arrivals.current.set(k, t0);
+	}
+	const arrived = new Set<string>();
+	for (const [k, at] of arrivals.current)
+		if (t0 - at < ARRIVE_MS) arrived.add(k);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf 是稳定的模块级函数
+	useEffect(() => {
+		const keep = new Set(items.map(keyOf));
+		for (const [k, at] of arrivals.current)
+			if (!keep.has(k) || Date.now() - at >= ARRIVE_MS)
+				arrivals.current.delete(k);
+		for (const [k, t] of timers.current)
+			if (keep.has(k)) {
+				clearTimeout(t);
+				timers.current.delete(k);
+			}
+		const left = (prev.current ?? []).filter((i) => !keep.has(keyOf(i)));
+		prev.current = items;
+		setGone((g) => {
+			let next: Map<string, T> | null = null;
+			for (const k of g.keys())
+				if (keep.has(k)) {
+					next ??= new Map(g);
+					next.delete(k);
+				}
+			for (const i of left) {
+				next ??= new Map(g);
+				next.set(keyOf(i), i);
+			}
+			return next ?? g;
+		});
+		for (const i of left) {
+			const k = keyOf(i);
+			clearTimeout(timers.current.get(k));
+			timers.current.set(
+				k,
+				window.setTimeout(() => {
+					timers.current.delete(k);
+					setGone((g) => {
+						if (!g.has(k)) return g;
+						const next = new Map(g);
+						next.delete(k);
+						return next;
+					});
+				}, LEAVE_MS),
+			);
+		}
+	}, [items]);
+	useEffect(() => {
+		const pending = timers.current;
+		return () => {
+			for (const t of pending.values()) clearTimeout(t);
+		};
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf / order 是稳定的模块级函数
+	const live = useMemo(() => {
+		const keep = new Set(items.map(keyOf));
+		const leaving = [...gone.entries()]
+			.filter(([k]) => !keep.has(k))
+			.map(([, i]) => ({ ...i, leaving: true }));
+		if (leaving.length === 0) return [...items];
+		return [...items, ...leaving].sort(order);
+	}, [items, gone]);
+	return { live, arrived };
+}

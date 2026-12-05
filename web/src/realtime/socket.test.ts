@@ -585,6 +585,18 @@ describe("RealtimeClient", () => {
 		expect(seen).toHaveBeenCalledTimes(2);
 	});
 
+	it("attention.changed 与连接建立通知「等你的」监听者；取消订阅后不再通知（M48）", async () => {
+		const seen = vi.fn();
+		const off = client.onAttentionChanged(seen);
+		const ws = await connected(client);
+		expect(seen).toHaveBeenCalledTimes(1);
+		ws.recv({ type: "attention.changed" });
+		expect(seen).toHaveBeenCalledTimes(2);
+		off();
+		ws.recv({ type: "attention.changed" });
+		expect(seen).toHaveBeenCalledTimes(2);
+	});
+
 	it("artifacts.changed 与连接建立通知列表监听者；artifact.version 按 id 分发；watch 引用计数并在重连后重发（M14）", async () => {
 		const changed = vi.fn();
 		client.onArtifactsChanged(changed);

@@ -101,12 +101,16 @@ export function groupByProject<T extends InboxItem>(
 	}));
 }
 
-/** 入口角标：等你处理 + 已完成未读 + 出错的线程数（运行中只是告知，不算待处理）。 */
+/**
+ * 入口角标：等你处理 + 已完成未读 + 出错的线程数（运行中只是告知，不算待处理），加上「Bot 等你的」卡数（M48，
+ * `lib/attention.ts` 的 `botCards`：不含 worker，worker 本身就是这里数到的工作线程）。
+ */
 export function inboxBadgeCount(
 	threads: readonly Thread[],
 	now: number,
+	botCards: number,
 ): number {
-	let n = 0;
+	let n = botCards;
 	for (const t of threads) {
 		const s = inboxStateOf(t, now);
 		if (s && s !== "running") n++;

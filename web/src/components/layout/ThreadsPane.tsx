@@ -13,10 +13,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useNavigate } from "react-router";
+import { useAttention } from "../../api/attention-queries";
 import type { Thread, ThreadState } from "../../api/client";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
+import { botCards } from "../../lib/attention";
 import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
@@ -511,12 +513,16 @@ function SpaceRow({
 }
 
 /**
- * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：角标 = 等你处理 + 已完成未读 + 出错的线程数；
+ * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：角标 = 等你处理 + 已完成未读 + 出错的线程数 + 「Bot 等你的」卡数（M48）；
  * 计数是中性信息，用描边计数签，不用强调色。
  */
 function InboxEntry({ now }: { now: number }): ReactNode {
 	const { t } = useTranslation();
-	const count = useIndex((s) => inboxBadgeCount(Object.values(s.threads), now));
+	const attention = useAttention();
+	const cards = botCards(attention.data?.waiting ?? []).length;
+	const count = useIndex((s) =>
+		inboxBadgeCount(Object.values(s.threads), now, cards),
+	);
 	return (
 		<NavLink
 			to="/inbox"

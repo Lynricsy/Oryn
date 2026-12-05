@@ -5,18 +5,33 @@
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
  * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面是「助手的电脑」
  * （M19；M44 起按 Bot：主 Bot 是 `/assistant/computer`，专职 Bot 是 `/assistant/b/<id>/computer`），电脑绑定为 `none` 时不显示
- * （绑定还没读到时只给主 Bot 显示）。其下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
+ * （绑定还没读到时只给主 Bot 显示）。其下是「它派出的」（M48）：当前 Bot 派出的未归档工作线程（`originBotId`，选择与排序见
+ * `lib/bot-workers.ts`），行复用线程分区的 `ThreadRow`（不带子线程树）；活的全显示、其余最多 3 条，末尾「再显示 N 个」；
+ * 没有 worker 时整组不渲染。分组是 `#bot-workers`（`data-testid="bot-workers"`），`revealBotWorkers(botId)` 让它展开并滚进侧栏
+ * 可视区（不在助手分区或当前 Bot 不是它时先导航到该 Bot 的主线页）。再下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
  * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
  * 主人与几个 Bot 的群聊房间（M46）在 Bot 选择条之下自成一组「房间」（不跟随当前 Bot）：行 = 成员头像叠（aria-hidden）+ 房间名
  * + 有成员在想时的中性忙碌标记 + 未读点或相对时间；标题行带「新建房间」（对话框：选 2–6 个 Bot）；末尾折叠组「已归档的房间」展开才拉取。
  * 至少有 2 个未归档的 Bot、或已经有房间时才出现。
  * 主线行与各对话行（含已归档）都有右键菜单（`assistantRowGroups`）；归档一律走侧栏宿主的 `archive`，行归档后即卸载，不能用行自己的。
+ * 顶部（滚动区之外，同线程分区的收件箱入口）：所有 Bot 合计有等你的事（`useAttention()` 的 `waiting`，含派出的线程）时一行
+ * 「N 件等你」→ `/inbox`；没有时不显示。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
+import { useShallow } from "zustand/react/shallow";
+import { useAttention } from "../../api/attention-queries";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import { api, type Thread, unwrap } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
@@ -29,6 +44,12 @@ import {
 	useAssistantMain,
 } from "../../lib/assistant-conversations";
 import {
+	selectBotWorkers,
+	settleBotWorkersReveal,
+	splitBotWorkers,
+	useBotWorkersReveal,
+} from "../../lib/bot-workers";
+import {
 	botComputerPath,
 	botPath,
 	PRIMARY_BOT_ID,
@@ -38,6 +59,8 @@ import {
 } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
+import { motionAllowed } from "../../lib/motion";
+import { sectionOf } from "../../lib/sections";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
@@ -60,6 +83,7 @@ import {
 	UnreadDot,
 	useNow,
 } from "./pane-parts";
+import { ThreadRow } from "./ThreadsPane";
 
 type Archive = (threadId: string) => Promise<void>;
 /** 对话行（含主线）的右键菜单登记，挂在行链接上。 */
@@ -390,10 +414,132 @@ function RoomsGroup({ now }: { now: number }): ReactNode {
 	);
 }
 
+/**
+ * 「它派出的」（M48）：当前 Bot 派出的未归档工作线程。精确选择（`useShallow`）：别的线程流式更新不重渲染这一组。
+ * 没有 worker 时不渲染。`revealBotWorkers` 的请求在这里落地（`revealable`：此刻在助手分区）：展开分组，
+ * 不在侧栏可视区时滚过去（只滚侧栏自己的滚动区，不用 scrollIntoView）。索引还没到时请求留着，到了再处理。
+ */
+function BotWorkers({
+	botId,
+	now,
+	revealable,
+	scroller,
+}: {
+	botId: string;
+	now: number;
+	revealable: boolean;
+	scroller: RefObject<HTMLDivElement | null>;
+}): ReactNode {
+	const { t } = useTranslation();
+	const workers = useIndex(
+		useShallow((s) => selectBotWorkers(s.threads, botId)),
+	);
+	const loaded = useIndex((s) => s.loaded);
+	const [open, setOpen] = useState(true);
+	const [expanded, setExpanded] = useState(false);
+	// 待滚动的请求序号（0 = 没有）：展开分组的那次渲染提交后再量位置
+	const [scrollTo, setScrollTo] = useState(0);
+	const box = useRef<HTMLDivElement>(null);
+	const reveal = useBotWorkersReveal();
+	const pending =
+		revealable && loaded && reveal?.botId === botId ? reveal.seq : null;
+	const has = workers.length > 0;
+	useEffect(() => {
+		if (pending === null) return;
+		settleBotWorkersReveal(pending);
+		if (!has) return;
+		setOpen(true);
+		setScrollTo(pending);
+	}, [pending, has]);
+	useLayoutEffect(() => {
+		const el = box.current;
+		const sc = scroller.current;
+		if (!scrollTo || !el || !sc) return;
+		const r = el.getBoundingClientRect();
+		const view = sc.getBoundingClientRect();
+		if (r.top >= view.top && r.bottom <= view.bottom) return;
+		sc.scrollTo?.({
+			top: Math.max(0, r.top - view.top + sc.scrollTop - 4),
+			behavior: motionAllowed() ? "smooth" : "auto",
+		});
+	}, [scrollTo, scroller]);
+	if (!has) return null;
+	const { shown, hidden } = splitBotWorkers(workers, expanded);
+	return (
+		<div
+			ref={box}
+			id="bot-workers"
+			data-testid="bot-workers"
+			data-bot={botId}
+			className="mt-1"
+		>
+			<Group
+				title={t("assistantPane.workers")}
+				icon={<GroupIcon name="paperPlane" />}
+				count={workers.length}
+				open={open}
+				onOpenChange={setOpen}
+			>
+				{shown.map((th) => (
+					<ThreadRow key={th.id} thread={th} now={now} />
+				))}
+				{hidden > 0 && (
+					<button
+						type="button"
+						data-testid="bot-workers-more"
+						className="flex h-8 items-center rounded-lg pr-2 pl-[30px] text-left text-faint text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+						onClick={() => setExpanded(true)}
+					>
+						{t("assistantPane.workersMore", { count: hidden })}
+					</button>
+				)}
+			</Group>
+		</div>
+	);
+}
+
+/** 「N 件等你」：所有 Bot 合计的等你项，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
+function AttentionEntry(): ReactNode {
+	const { t } = useTranslation();
+	const count = (useAttention().data?.waiting ?? []).length;
+	if (count === 0) return null;
+	return (
+		<div className="focus-inset shrink-0 px-2 pb-1">
+			<NavLink
+				to="/inbox"
+				data-testid="attention-entry"
+				aria-label={t("attention.entryLabel", { count })}
+				onClick={closeOnCompact}
+				className={NAV_ROW}
+			>
+				<Icon
+					name="tray"
+					size={14}
+					aria-hidden
+					className="shrink-0 text-muted"
+				/>
+				<span className="min-w-0 flex-1 truncate">
+					{t("attention.entry", { count })}
+				</span>
+			</NavLink>
+		</div>
+	);
+}
+
 export function AssistantPane(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const { pathname } = useLocation();
 	const botId = useCurrentBotId();
+	const scroller = useRef<HTMLDivElement>(null);
+	const inAssistant = sectionOf(pathname) === "assistant";
+	// 「展开并滚入视野」请求的不是此刻在看的 Bot（或不在助手分区）：先到该 Bot 的主线页，分组再接手
+	const reveal = useBotWorkersReveal();
+	useEffect(() => {
+		if (!reveal || (inAssistant && reveal.botId === botId)) return;
+		const to = botPath(reveal.botId);
+		if (pathname !== to) navigate(to);
+	}, [reveal, inAssistant, botId, pathname, navigate]);
 	const conversations = useAssistantConversations(botId);
 	const main = useAssistantMain(botId);
 	const loaded = useIndex((s) => s.loaded);
@@ -433,66 +579,85 @@ export function AssistantPane(): ReactNode {
 		);
 	};
 	return (
-		<div data-testid="sidebar-assistant" className={PANE_SCROLL}>
-			<BotStrip current={botId} />
-			<RoomsGroup now={now} />
-			{main && (
-				<MainRow botId={botId} thread={main} now={now} archive={archive} />
-			)}
-			{hasComputer && (
-				<NavLink
-					to={botComputerPath(botId)}
-					onClick={closeOnCompact}
-					data-testid="assistant-computer-row"
-					className={NAV_ROW}
+		<>
+			<AttentionEntry />
+			<div
+				ref={scroller}
+				data-testid="sidebar-assistant"
+				className={PANE_SCROLL}
+			>
+				<BotStrip current={botId} />
+				<RoomsGroup now={now} />
+				{main && (
+					<MainRow botId={botId} thread={main} now={now} archive={archive} />
+				)}
+				{hasComputer && (
+					<NavLink
+						to={botComputerPath(botId)}
+						onClick={closeOnCompact}
+						data-testid="assistant-computer-row"
+						className={NAV_ROW}
+					>
+						<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
+							<Icon
+								name="laptop"
+								size={16}
+								aria-hidden
+								className="text-muted"
+							/>
+						</span>
+						<span className="min-w-0 flex-1 truncate">
+							{t("assistantPane.computer")}
+						</span>
+					</NavLink>
+				)}
+				<BotWorkers
+					key={botId}
+					botId={botId}
+					now={now}
+					revealable={inAssistant}
+					scroller={scroller}
+				/>
+				<button
+					type="button"
+					className={`${LIST_ROW} disabled:opacity-50 disabled:hover:bg-transparent`}
+					disabled={unavailable || creating}
+					onClick={create}
 				>
 					<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
-						<Icon name="laptop" size={16} aria-hidden className="text-muted" />
+						<Icon name="plus" size={16} aria-hidden className="text-muted" />
 					</span>
-					<span className="min-w-0 flex-1 truncate">
-						{t("assistantPane.computer")}
-					</span>
-				</NavLink>
-			)}
-			<button
-				type="button"
-				className={`${LIST_ROW} disabled:opacity-50 disabled:hover:bg-transparent`}
-				disabled={unavailable || creating}
-				onClick={create}
-			>
-				<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
-					<Icon name="plus" size={16} aria-hidden className="text-muted" />
-				</span>
-				<span className="min-w-0 flex-1 truncate">{t("assistant.new")}</span>
-			</button>
-			{error !== null && (
-				<p role="alert" className="px-2.5 pb-1 text-err text-xs">
-					{t("assistant.createFailed")} · {describeError(error, t)}
-				</p>
-			)}
-			{unavailable && (
-				<div className="px-1 pt-1 pb-2">
-					<Callout tone="warn" title={t("coordinator.unavailableTitle")}>
-						{status.data?.reason}
-					</Callout>
-				</div>
-			)}
-			<div className="mt-1 mb-2 flex flex-col">
-				{conversations.map((th) => (
-					<ConversationRow
-						key={th.id}
-						thread={th}
-						now={now}
-						archive={archive}
-					/>
-				))}
-				{conversations.length === 0 && (
-					<p className="px-3 py-2 text-faint text-sm">
-						{t("assistantPane.empty")}
+					<span className="min-w-0 flex-1 truncate">{t("assistant.new")}</span>
+				</button>
+				{error !== null && (
+					<p role="alert" className="px-2.5 pb-1 text-err text-xs">
+						{t("assistant.createFailed")} · {describeError(error, t)}
 					</p>
 				)}
+				{unavailable && (
+					<div className="px-1 pt-1 pb-2">
+						<Callout tone="warn" title={t("coordinator.unavailableTitle")}>
+							{status.data?.reason}
+						</Callout>
+					</div>
+				)}
+				<div className="mt-1 mb-2 flex flex-col">
+					{conversations.map((th) => (
+						<ConversationRow
+							key={th.id}
+							thread={th}
+							now={now}
+							archive={archive}
+						/>
+					))}
+					{conversations.length === 0 && (
+						<p className="px-3 py-2 text-faint text-sm">
+							{t("assistantPane.empty")}
+						</p>
+					)}
+				</div>
+				<ArchivedConversations botId={botId} now={now} archive={archive} />
 			</div>
-			<ArchivedConversations botId={botId} now={now} archive={archive} />
-		</div>
+		</>
 	);
 }

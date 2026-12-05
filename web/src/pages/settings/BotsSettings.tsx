@@ -10,6 +10,7 @@
  * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，「全局助手」页只放指向主 Bot 详情的入口（`BotsEntryCard`）。
  * M47：列表页头与「新建 Bot」对话框里有「从模板创建」与「导入」，进 `/settings/bots/import`（`BotImport.tsx`）；
  *   详情里有「导出」（`BotExportCard`，下载 `<名字>.oryn-bot.json`）。
+ * M48：电脑卡之后是「能碰到什么」（`BotReachCard`，只读）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -73,6 +74,7 @@ import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { BotExportCard } from "./BotExportCard";
 import { BotImportPage } from "./BotImport";
+import { BotReachCard } from "./BotReachCard";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
 
@@ -801,6 +803,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotSkillsCard botId={botId} />
 					<BotNotesCard key={botId} botId={botId} />
 					<BotComputerCard key={`computer-${botId}`} botId={botId} />
+					<BotReachCard key={`reach-${botId}`} botId={botId} />
 					{bot && (
 						<BotExportCard
 							botId={botId}

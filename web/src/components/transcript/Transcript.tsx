@@ -62,6 +62,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { describeError } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
+import { ActivitySummary } from "./ActivityLine";
 import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
@@ -93,8 +94,10 @@ import {
 import {
 	foldMainline,
 	isAutoMessage,
+	type MainlineActivity,
 	type MainlineFold,
 	type MainlineRow,
+	type MainlineTools,
 	rowOfItem,
 } from "./mainline";
 import { describeModeChange } from "./mode-change";
@@ -214,6 +217,8 @@ function ItemView({
 	switch (item.kind) {
 		case "fold":
 			return <FoldRow fold={item} reveal={reveal} />;
+		case "activity":
+			return <ActivityRow row={item} reveal={reveal} />;
 		case "session_divider":
 			return (
 				<div className="flex items-center gap-3 py-2">
@@ -267,9 +272,53 @@ function ItemView({
 	}
 }
 
+/** 折叠行 / 活动行的开合：定位命中收在这一行里时展开。 */
+function useFoldOpen(reveal: boolean) {
+	const [open, setOpen] = useState(reveal);
+	useEffect(() => {
+		if (reveal) setOpen(true);
+	}, [reveal]);
+	return [open, setOpen] as const;
+}
+
+const FOLD_ICON: Record<MainlineFold["fold"], IconName> = {
+	silent: "minusCircle",
+	work: "sparkle",
+	auto: "bell",
+};
+
+function FoldChevron({ open }: { open: boolean }): ReactNode {
+	return (
+		<Icon
+			name="chevronRight"
+			size={12}
+			className={`shrink-0 text-ghost transition-transform duration-150 group-hover/fold:text-faint ${open ? "rotate-90" : ""}`}
+		/>
+	);
+}
+
+/** 展开后原样渲染被收起的各行（各带 `data-fold-item`，供定位描边）。 */
+function FoldBody({ items }: { items: readonly TranscriptItem[] }): ReactNode {
+	return (
+		<div className="mt-1.5 flex flex-col gap-3 border-border border-l-2 pl-3">
+			{items
+				.filter((it) => !isSwitchRow(it))
+				.map((it) => (
+					<div
+						key={it.key}
+						data-fold-item={it.key}
+						className={isOwnerRow(it) ? "pr-10" : undefined}
+					>
+						<ItemView item={it} turnStart={isOwnerRow(it)} />
+					</div>
+				))}
+		</div>
+	);
+}
+
 /**
  * 主线折叠行（M19）：一行文案（幕后来料 / 沉默的理由）+ 展开箭头；展开后原样渲染被收起的各行。
- * `reveal`：定位命中收在这一行里，展开（被收起的各行带 `data-fold-item`，供定位描边）。
+ * `reveal`：定位命中收在这一行里，展开。
  */
 function FoldRow({
 	fold,
@@ -279,10 +328,7 @@ function FoldRow({
 	reveal: boolean;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
-	const [open, setOpen] = useState(reveal);
-	useEffect(() => {
-		if (reveal) setOpen(true);
-	}, [reveal]);
+	const [open, setOpen] = useFoldOpen(reveal);
 	const msg = parseOrynMessage(fold.source);
 	const label =
 		fold.fold === "silent"
@@ -307,38 +353,55 @@ function FoldRow({
 				aria-expanded={open}
 			>
 				<Icon
-					name={
-						fold.fold === "silent"
-							? "minusCircle"
-							: fold.fold === "work"
-								? "sparkle"
-								: "bell"
-					}
+					name={FOLD_ICON[fold.fold]}
 					size={14}
 					className="shrink-0 text-faint"
 				/>
 				<span className="min-w-0 flex-1 truncate">{label}</span>
-				<Icon
-					name="chevronRight"
-					size={12}
-					className={`shrink-0 text-ghost transition-transform duration-150 group-hover/fold:text-faint ${open ? "rotate-90" : ""}`}
-				/>
+				<FoldChevron open={open} />
 			</button>
-			{open && (
-				<div className="mt-1.5 flex flex-col gap-3 border-border border-l-2 pl-3">
-					{fold.items
-						.filter((it) => !isSwitchRow(it))
-						.map((it) => (
-							<div
-								key={it.key}
-								data-fold-item={it.key}
-								className={isOwnerRow(it) ? "pr-10" : undefined}
-							>
-								<ItemView item={it} turnStart={isOwnerRow(it)} />
-							</div>
-						))}
-				</div>
-			)}
+			{open && <FoldBody items={fold.items} />}
+		</div>
+	);
+}
+
+/**
+ * 主线活动行（M48）：幕后里有结构化事件时，一行摘要 + 线程 chip 取代折叠行的文案；整行仍是开合按钮
+ * （按钮的 `::after` 铺满整行，chip 叠在其上可单独点），展开后与折叠行一样原样渲染被收起的各行。
+ * 图标沿用它取代的折叠行（来料 / 幕后 / 没有打扰你）。
+ */
+function ActivityRow({
+	row,
+	reveal,
+}: {
+	row: MainlineActivity;
+	reveal: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useFoldOpen(reveal);
+	return (
+		<div data-testid="mainline-activity" data-fold={row.fold}>
+			<div className="group/fold relative flex min-h-7 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 py-0.5 text-[12.5px] text-muted hover:text-fg">
+				<Icon
+					name={FOLD_ICON[row.fold]}
+					size={14}
+					aria-hidden
+					className="mr-0.5 shrink-0 text-faint"
+				/>
+				<ActivitySummary row={row} />
+				<button
+					type="button"
+					aria-label={
+						row.fold === "silent" ? t("mainline.silent") : t("mainline.work")
+					}
+					aria-expanded={open}
+					onClick={() => setOpen((v) => !v)}
+					className="ml-auto inline-flex h-6 items-center rounded-md pl-1 after:absolute after:inset-0 after:rounded-md after:content-['']"
+				>
+					<FoldChevron open={open} />
+				</button>
+			</div>
+			{open && <FoldBody items={row.items} />}
 		</div>
 	);
 }
@@ -539,6 +602,7 @@ export function layoutTurns(items: readonly MainlineRow[]): {
 		if (
 			it.kind === "session_divider" ||
 			it.kind === "fold" ||
+			it.kind === "activity" ||
 			isSkillTurnStart
 		) {
 			close();
@@ -821,7 +885,8 @@ export const Transcript = memo(function Transcript({
 }): ReactNode {
 	const { t } = useTranslation();
 	const hasEarlier = windowStart > 0;
-	const { threadId, readOnly } = useTranscriptContext();
+	const { threadId, readOnly, toolResults, liveTools, interruptedTools } =
+		useTranscriptContext();
 	const pending = usePendingPrompts(threadId);
 	// 对应的 user 消息到了的不再画，避免同一句话出现两次
 	const pendingPrompts = useMemo(
@@ -871,9 +936,22 @@ export const Transcript = memo(function Transcript({
 		return undefined;
 	}, [items]);
 	const speech = useMainSpeech(threadId, mainline, oldestTs);
+	// 活动行（M48）按工具结果认出派出线程、出卡与定时；agent 不在跑时，没有结果的调用不会再有结果（不显示占位）
+	const agentRunning = useThread(threadId, (s) => s.running);
+	const tools = useMemo<MainlineTools>(
+		() => ({
+			result: (id) => {
+				const live = liveTools[id];
+				return toolResults.get(id) ?? (live?.ended ? live.result : undefined);
+			},
+			interrupted: (id) =>
+				!agentRunning || (interruptedTools?.has(id) ?? false),
+		}),
+		[toolResults, liveTools, interruptedTools, agentRunning],
+	);
 	const rows = useMemo<MainlineRow[]>(
-		() => (mainline ? foldMainline(items, speech) : items),
-		[mainline, items, speech],
+		() => (mainline ? foldMainline(items, speech, tools) : items),
+		[mainline, items, speech, tools],
 	);
 	const turns = useMemo(() => layoutTurns(rows), [rows]);
 	const identities = useTurnIdentities();

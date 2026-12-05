@@ -1,0 +1,80 @@
+/**
+ * 跨 Bot「等你的 / 接下来」（M48，`GET assistant/attention?botId=`）：收件箱、Bot 主线右栏与助手分区入口共用一份查询。
+ * 不轮询：`useRealtimeAttentionSync`（应用壳里调用一次）在这些时候让 `["attention"]` 前缀的查询全部失效——
+ * WS `attention.changed`（卡片挂出 / 解决、派出的线程进出等你 / 在跑，服务端节流 1 秒）、`schedules.changed`、`github.changed`、
+ * `bots.changed`、WS（重新）连上（以上监听者在连接建立时都会被调用），以及 `index.patch` 改了与聚合有关的线程字段
+ * （状态、归档、种类、所属 / 派出的 Bot）时。
+ */
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { type RealtimeClient, realtime } from "../realtime/socket";
+import { type IndexState, indexStore } from "../state/stores";
+import { api, type Thread, unwrap } from "./client";
+
+export const attentionKeys = {
+	all: ["attention"] as const,
+	/** botId 省略 = 全部 Bot */
+	of: (botId?: string) => ["attention", botId ?? ""] as const,
+};
+
+/** 某个 Bot（省略 = 全部 Bot）的「等你的」「在跑」「接下来」。 */
+export function useAttention(botId?: string, enabled = true) {
+	return useQuery({
+		queryKey: attentionKeys.of(botId),
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/assistant/attention", {
+					params: { query: botId ? { botId } : {} },
+				}),
+			),
+		// 新鲜度全靠推送失效；挂载多处（侧栏入口、收件箱、右栏）时不重复拉
+		staleTime: 60_000,
+	});
+}
+
+/** 线程索引里影响聚合的字段的签名：其余字段（标题、意图、未读…）变化不失效。 */
+function attentionSig(threads: Record<string, Thread>): string {
+	let s = "";
+	for (const t of Object.values(threads))
+		s += `${t.id}\u0000${t.state}\u0000${t.archivedAt ?? ""}\u0000${t.kind ?? ""}\u0000${t.botId ?? ""}\u0000${t.originBotId ?? ""}\u0001`;
+	return s;
+}
+
+/** 对账用到的 realtime 订阅（测试可换成假的）。 */
+export type AttentionSyncClient = Pick<
+	RealtimeClient,
+	| "onAttentionChanged"
+	| "onSchedulesChanged"
+	| "onGitHubChanged"
+	| "onBotsChanged"
+>;
+
+/** 「等你的」与服务端对账（见文件头）。在调 `realtime.connect()` 的应用壳里调用一次。 */
+export function useRealtimeAttentionSync(
+	client: AttentionSyncClient = realtime,
+	index: Pick<typeof indexStore, "subscribe" | "getState"> = indexStore,
+): void {
+	const qc = useQueryClient();
+	useEffect(() => {
+		const invalidate = () =>
+			void qc.invalidateQueries({ queryKey: attentionKeys.all });
+		let sig = attentionSig(index.getState().threads);
+		const offs = [
+			client.onAttentionChanged(invalidate),
+			client.onSchedulesChanged(invalidate),
+			client.onGitHubChanged(invalidate),
+			client.onBotsChanged(invalidate),
+			index.subscribe((s: IndexState, prev: IndexState) => {
+				if (s.threads === prev.threads) return;
+				const next = attentionSig(s.threads);
+				if (next === sig) return;
+				sig = next;
+				invalidate();
+			}),
+		];
+		return () => {
+			for (const off of offs) off();
+		};
+	}, [client, index, qc]);
+}

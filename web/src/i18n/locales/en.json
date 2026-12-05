@@ -230,9 +230,9 @@
 		},
 		"forkOf": "From “{{title}}”",
 		"empty": "Nothing needs you",
-		"emptyHint": "Threads that are waiting for input, finished but unread, errored, or running show up here.",
-		"pending_one": "thread needs you",
-		"pending_other": "threads need you",
+		"emptyHint": "Threads that are waiting for input, finished but unread, errored, or running show up here, along with cards your bots are waiting on.",
+		"pending_one": "item needs you",
+		"pending_other": "items need you",
 		"allClear": "Nothing needs you right now",
 		"filter": "Filter by state",
 		"all": "All",
@@ -253,6 +253,44 @@
 			"agent_start_timeout": "The agent timed out while starting",
 			"agent_start_failed": "The agent couldn't start"
 		}
+	},
+	"attention": {
+		"botSection": "Bots waiting on you",
+		"upcoming": "Coming up",
+		"events": "Waiting for events",
+		"schedules": "Schedules",
+		"followUps": "Follow-ups",
+		"manageFollowUps": "Manage",
+		"action": {
+			"confirm": "wants you to confirm",
+			"gate": "wants your approval",
+			"gate_queued": "queued for your approval",
+			"ask": "has a question",
+			"desktop_ask": "needs you at its computer",
+			"worker": "a thread it started needs you",
+			"worker_error": "a thread it started errored"
+		},
+		"handle": "Handle",
+		"openComputer": "Open its computer",
+		"notSent": "Not connected, so the answer wasn't sent. Try again once you're back online.",
+		"entry_one": "{{count}} waiting for you",
+		"entry_other": "{{count}} waiting for you",
+		"entryLabel_one": "Inbox, {{count}} item your bots are waiting on",
+		"entryLabel_other": "Inbox, {{count}} items your bots are waiting on",
+		"botBadge": "Started by {{name}}",
+		"trigger": {
+			"issue_opened": "Waiting for a new issue in {{repo}}",
+			"issue_reopened": "Waiting for a reopened issue in {{repo}}",
+			"issue_labeled": "Waiting for an issue in {{repo}} labeled “{{label}}”",
+			"mention": "Waiting for a mention in {{repo}}",
+			"pull_request_opened": "Waiting for a new PR in {{repo}}",
+			"workflow_run_completed": "Waiting for a workflow run in {{repo}} to finish"
+		},
+		"someRepo": "this project",
+		"lastRun": "last ran {{when}}",
+		"neverRun": "hasn't run yet",
+		"runs_one": "{{count}} run",
+		"runs_other": "{{count}} runs"
 	},
 	"newThread": {
 		"heading": "{{greeting}} — what should we work on?",
@@ -6909,6 +6947,30 @@
 		"silent": "The assistant looked and didn't disturb you",
 		"silentReason": "The assistant looked and didn't disturb you: {{reason}}",
 		"continue": "Continue in a new conversation",
+		"activity": {
+			"spawnOne": "Started",
+			"spawnMany": "Started {{count}} threads",
+			"spawning": "Starting a thread…",
+			"reportDone": "finished",
+			"reportError": "ran into an error",
+			"reportWaiting": "is waiting for you",
+			"reportState": "is now {{state}}",
+			"asked": "Asked you about {{actions}}",
+			"decision": {
+				"approved": "You approved {{action}}",
+				"rejected": "You declined {{action}}",
+				"failed": "You approved {{action}}, but it failed ({{error}})",
+				"expired": "Confirmation for {{action}} expired"
+			},
+			"schedule": {
+				"create": "Created schedule",
+				"update": "Changed schedule",
+				"pause": "Paused schedule",
+				"resume": "Resumed schedule",
+				"delete": "Deleted schedule"
+			},
+			"scheduling": "Setting a schedule…"
+		},
 		"notes": {
 			"title": "Notes",
 			"hint": "The assistant reads these notes at the start of every stretch and rewrites them itself.",
@@ -6958,6 +7020,9 @@
 		"empty": "No conversations yet",
 		"archiveOne": "Archive “{{title}}”",
 		"computer": "Assistant's computer",
+		"workers": "Dispatched threads",
+		"workersMore_one": "Show {{count}} more",
+		"workersMore_other": "Show {{count}} more",
 		"delete": "Delete conversation",
 		"deleteConfirm": "Delete this conversation?",
 		"deleteConfirmBody": "Its transcript is deleted too and can't be recovered."
@@ -7564,6 +7629,135 @@
 			"useReadonly": "Borrow read-only",
 			"leaseNote": "Only one screen can hold a profile exclusively at a time. While held exclusively, it is saved back before this screen goes idle or the computer freezes.",
 			"notIsolation": "Separate screens aren't isolation: files, processes and network are still shared with the other bots on the shared computer. Give it its own computer if it needs isolation."
+		}
+	},
+	"botReach": {
+		"title": "What it can reach",
+		"readOnly": "Read-only",
+		"hint": "The computer, skills and private memory are per bot; items marked \"Shared by all bots\" are global settings, changed on their own settings pages. No credential values are shown here.",
+		"shared": "Shared by all bots",
+		"thisBot": "This bot only",
+		"settings": "Settings",
+		"settingsOf": "{{name}} settings",
+		"section": {
+			"computer": "Computer and tools",
+			"credentials": "Credentials and services",
+			"gate": "Action gate",
+			"rules": "Boundaries"
+		},
+		"computer": {
+			"shared": "Shared computer",
+			"own": "Its own computer",
+			"none": "No computer",
+			"screen": "Screen {{screen}}",
+			"profile": "Borrows profile \"{{name}}\" ({{mode}})",
+			"noProfile": "No browser profile borrowed"
+		},
+		"tools": {
+			"title": "Tools",
+			"meta": "Tool list at the start of each main-conversation episode",
+			"summary": "{{groups}} groups · {{tools}} tools",
+			"always": "Always loaded",
+			"onDemand": "On demand",
+			"afterFirstStart": "More computer tools appear after the computer first starts.",
+			"hint": "Always-loaded tools are always there; the rest come in groups it loads with load_tools when needed.",
+			"group": {
+				"core": "Core tools",
+				"artifacts": "Artifacts",
+				"views": "Views",
+				"computer": "Computer",
+				"memory": "Memory",
+				"schedules": "Schedules",
+				"stats": "Stats",
+				"files": "Library",
+				"self": "Self-management",
+				"rooms": "Rooms"
+			}
+		},
+		"skills": {
+			"title": "Skills",
+			"meta": "Loads only Oryn's built-in skills and its own, never other bots' · {{count}} now",
+			"metaPrimary": "Loads only Oryn's built-in skills and the global assistant's own, never specialist bots' · {{count}} now"
+		},
+		"memory": {
+			"title": "Memory",
+			"private": "Has private memory only it can read, plus the shared owner memory",
+			"sharedOnly": "Uses the shared owner memory only",
+			"off": "Assistant memory is off"
+		},
+		"secrets": {
+			"title": "Secrets",
+			"callable": "Can use, cannot read the values:",
+			"none": "none",
+			"env": "Sent to its computer as environment variables, readable there:",
+			"envNoComputer": "Environment-variable mode (it has no computer, so it cannot reach them):"
+		},
+		"github": {
+			"user": "Your account @{{login}}",
+			"userNone": "Your account not connected",
+			"agent": "Agent account @{{login}}",
+			"agentNone": "Agent account not connected",
+			"automation": "Automations use {{slot}}",
+			"slot": {
+				"user": "your account",
+				"agent": "the agent account"
+			}
+		},
+		"ssh": {
+			"title": "SSH hosts",
+			"hosts": "Its computer can connect through the SSH gateway (keys and passwords never enter the computer):",
+			"noComputer": "It has no computer, so it cannot connect:",
+			"none": "no enabled global hosts"
+		},
+		"web": {
+			"title": "Web access",
+			"on": "On: its conversations can reach the internet (its computer is not governed by this switch)",
+			"off": "Off: its conversations cannot reach the internet (its computer is not governed by this switch)"
+		},
+		"mcp": {
+			"title": "MCP servers",
+			"none": "None configured",
+			"disabled": "off",
+			"unusable": "unusable",
+			"untrusted": "annotations untrusted"
+		},
+		"gate": {
+			"mode": {
+				"ask": "Asks you for every outbound action",
+				"auto": "Reviews automatically, asks you when unsure",
+				"allow": "Lets your own turns through"
+			},
+			"title": "Mode and limits",
+			"quota": "Up to {{quota}} outbound actions per bot per hour, {{total}} across all bots",
+			"rules": "Tool overrides: allow {{allow}} · ask {{ask}} · deny {{deny}} · floor {{floor}}; {{allowInstructions}} allow notes · {{blockInstructions}} block notes"
+		},
+		"warn": {
+			"web_on": "Web access is on: pages and search results can carry injected instructions.",
+			"gate_allow_mode": "The action gate is set to Allow: outbound actions in your own turns are not reviewed.",
+			"gate_allow_rules_one": "{{count}} tool is set to allow without the gate's judgment.",
+			"gate_allow_rules_other": "{{count}} tools are set to allow without the gate's judgment.",
+			"profile_signed_in": "The borrowed profile is signed in ({{names}}): the browser on its screen is logged in to those accounts.",
+			"ssh_automation": "Hosts allowed for full automation: {{names}}."
+		},
+		"enforced": "Enforced by code (it cannot get around these)",
+		"advisory": "Only in its prompt (relies on the model)",
+		"rule": {
+			"credentials_proxy": "Credentials are injected by the egress proxy: secrets, model keys and Git tokens reach its conversations and computer only as placeholders",
+			"web_proxy": "The web access switch is enforced by the egress proxy, for its conversations only",
+			"mcp_proxy": "MCP authentication lives only in the egress proxy; disabled servers are not routed",
+			"gate_review": "Outbound actions (MCP calls, outbound Oryn operations) go through the action gate first",
+			"confirm_ops": "Deleting, publishing, and changing credentials or security settings need your confirmation; it cannot sign in, pair devices or create tokens",
+			"self_confirm": "In automatic turns, changing its identity or skills and creating or archiving bots asks you first",
+			"profile_owner_only": "Only you can lend a browser profile to its screen",
+			"no_computer": "No computer: its tool list has no computer tools",
+			"skills_allowlist": "Loads only its own skills",
+			"own_bot_guard": "Cannot read other bots' skills",
+			"private_memory": "Only it can read its private memory",
+			"persona": "The persona sets its voice only and never relaxes the rules",
+			"untrusted_content": "Instructions inside web pages, search results and MCP results are not followed",
+			"owner_limits": "Does not sign in, pair devices or answer confirmations for you",
+			"custom_prompt": "The custom instructions you wrote in the assistant settings",
+			"computer_actions": "Commands, browser and file actions on its computer do not go through the action gate"
 		}
 	},
 	"botSkills": {

@@ -124,7 +124,7 @@ describe("收件箱分类", () => {
 		]);
 	});
 
-	it("角标 = 等你处理 + 已完成未读 + 出错（不含运行中与被排除的）", () => {
+	it("角标 = 等你处理 + 已完成未读 + 出错（不含运行中与被排除的）+ Bot 卡", () => {
 		expect(
 			inboxBadgeCount(
 				[
@@ -137,7 +137,11 @@ describe("收件箱分类", () => {
 					th("g"),
 				],
 				NOW,
+				0,
 			),
+		).toBe(3);
+		expect(
+			inboxBadgeCount([th("a", { state: "awaiting_input" })], NOW, 2),
 		).toBe(3);
 	});
 

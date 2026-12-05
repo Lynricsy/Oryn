@@ -16,6 +16,8 @@
  *   电脑还没有时先唤醒（建出来）；不用电脑 → 400。
  * - 导入导出（M47，`MockBotImport` 经 deps 调用）：`activeBots`、`find`、`importCreate`（主人建、`shared`、带备忘）、
  *   `importSkill`（主人写的新版本，与现行相同时不写）、`exportData`（现行技能与备忘）。
+ * - 能碰到什么（M48）：`GET bots/{id}/reach`，同 orynd 的形状；全局项（联网、MCP、守门人、GitHub、SSH、密钥）经 `deps.reach`
+ *   取各自的 mock，助手记忆按开着算。
  */
 import type { Schemas, Thread } from "../api/client";
 import { MAIN_SCREEN } from "../lib/desktop-screens";
@@ -30,6 +32,17 @@ type Json = Record<string, unknown>;
 /** 专职 Bot 的数量提醒阈值（同服务端）。 */
 const MANY_BOTS = 20;
 const MAX_NOTES = 1500;
+
+/** 「能碰到什么」（M48）里所有 Bot 共用的部分，由 `MockServer` 从各自的 mock 汇总。 */
+export interface ReachGlobals {
+	web: boolean;
+	customPrompt: boolean;
+	mcp: Schemas["BotReachMcpServer"][];
+	gate: Schemas["AssistantGateSettings"];
+	github: Pick<Schemas["GitHubStatus"], "identities" | "automationIdentity">;
+	ssh: { name: string; allowAutomation: boolean }[];
+	secrets: readonly Schemas["SecretMeta"][];
+}
 
 export interface BotsDeps {
 	threads: Map<string, Thread>;
@@ -72,6 +85,11 @@ export interface BotsDeps {
 	): Response;
 	/** Bot 归档 / 取消归档之后（房间成员联动，M46） */
 	botArchived(botId: string, archived: boolean): void;
+	/** 「能碰到什么」（M48）的全局项（来自各自的 mock）与屏借用的 Profile */
+	reach: {
+		globals(): ReachGlobals;
+		profile(id: string): Schemas["BrowserProfile"] | undefined;
+	};
 	/** 演示模式（M47）：`MockDesktop.demoStart / demoStop` 与文件库存库（`MockLibrary.putDemo`） */
 	demo: {
 		start(orbId: string, screen: string): Response;
@@ -303,6 +321,218 @@ export class MockBots {
 		return slot;
 	}
 
+	/** 某个 Bot 的电脑：绑定、种类、存储位（不用电脑时没有）与它的屏（共享电脑上专职 Bot 用自己的 shortId）。 */
+	private computerTarget(id: string): {
+		binding: string;
+		choice: "shared" | "own" | "none";
+		slot: ComputerSlot | undefined;
+		screen: string;
+	} {
+		const binding = this.bindingOf(id);
+		const choice = binding === "shared" || binding === "none" ? binding : "own";
+		const slot =
+			choice === "shared"
+				? this.deps.computers.sharedComputer
+				: choice === "own"
+					? this.ownSlot(id)
+					: undefined;
+		const screen =
+			choice === "shared"
+				? (this.record(id)?.bot.shortId ?? MAIN_SCREEN)
+				: MAIN_SCREEN;
+		return { binding, choice, slot, screen };
+	}
+
+	/**
+	 * 能碰到什么（M48，同 orynd `coord.Reach` 的形状）：电脑与屏借用的 Profile、主线一段开始时的工具组（电脑没启动过时
+	 * computer 组注「首次启动后出现」）、技能白名单、记忆；全局项经 `deps.reach` 取各自的 mock；两栏说明与放宽项同服务端的取舍。
+	 */
+	private reach(id: string, bot: Bot): Schemas["BotReach"] {
+		const { binding, choice, slot, screen } = this.computerTarget(id);
+		const computer = this.deps.computers.computerView(slot, binding, screen);
+		const g = this.deps.reach.globals();
+		const prof = computer.profileId
+			? this.deps.reach.profile(computer.profileId)
+			: undefined;
+		const profile: Schemas["BotReachProfile"] | undefined = prof && {
+			id: prof.id,
+			name: prof.name,
+			mode: computer.profileMode ?? "exclusive",
+			signedIn:
+				prof.siteCount !== undefined ? prof.siteCount > 0 : prof.revision > 0,
+		};
+		const noComputer = choice === "none";
+		const primary = id === M44_IDS.primary;
+		const memory = { enabled: true, private: !primary };
+		const groups: Schemas["BotReachToolGroup"][] = [
+			{
+				name: "core",
+				loadedByDefault: true,
+				tools: [
+					"list_threads",
+					"read_thread",
+					"create_thread",
+					"send_message",
+					"archive_thread",
+					"list_projects",
+					"oryn",
+					"update_main_notes",
+					"clear_context",
+				],
+			},
+			{
+				name: "artifacts",
+				loadedByDefault: false,
+				tools: ["create_artifact", "read_artifact", "update_artifact"],
+			},
+			{
+				name: "views",
+				loadedByDefault: false,
+				tools: ["render_ui", "render_html"],
+			},
+		];
+		if (!noComputer) {
+			const ready = computer.toolsReady;
+			groups.push({
+				name: "computer",
+				loadedByDefault: false,
+				tools: [
+					"computer_status",
+					"computer_upload",
+					"computer_download",
+					"computer_record",
+					...(ready
+						? ["computer_bash", "computer_read", "computer_write"]
+						: []),
+				],
+				...(ready ? {} : { note: "after_first_start" as const }),
+			});
+		}
+		groups.push(
+			{
+				name: "memory",
+				loadedByDefault: false,
+				tools: [
+					"recall_memory",
+					"search_history",
+					"recall_engineering",
+					"remember",
+				],
+			},
+			{
+				name: "schedules",
+				loadedByDefault: false,
+				tools: ["set_schedule", "list_schedules"],
+			},
+			{ name: "stats", loadedByDefault: false, tools: ["get_stats"] },
+			{
+				name: "files",
+				loadedByDefault: false,
+				tools: ["save_file", "list_files", "share_file"],
+			},
+			{
+				name: "self",
+				loadedByDefault: false,
+				tools: [
+					"update_profile",
+					"set_effort",
+					"write_skill",
+					"create_bot",
+					"archive_bot",
+				],
+			},
+			{
+				name: "rooms",
+				loadedByDefault: false,
+				tools: ["create_room", "set_room_members"],
+			},
+		);
+		const versions = this.record(id)?.skills ?? this.deps.primarySkills();
+		const latest = new Map<string, BotSkillVersion>();
+		for (const v of versions) latest.set(v.summary.name, v);
+		const skills = [...latest.values()].filter(
+			(v) => !v.summary.deleted,
+		).length;
+		const rules = g.gate.toolRules;
+		const count = (d: Schemas["AssistantGateToolDecision"]) =>
+			rules.filter((r) => r.decision === d).length;
+		const gate: Schemas["BotReachGate"] = {
+			mode: g.gate.mode,
+			quotaHourly: g.gate.quotaHourly,
+			totalQuotaHourly: g.gate.totalQuotaHourly ?? 300,
+			ruleCounts: {
+				allow: count("allow"),
+				ask: count("ask"),
+				deny: count("deny"),
+				floor: count("floor"),
+				allowInstructions: g.gate.allowInstructions.length,
+				blockInstructions: g.gate.blockInstructions.length,
+			},
+		};
+		const sshAuto = g.ssh.filter((h) => h.allowAutomation).map((h) => h.name);
+		const rule = (
+			key: Schemas["BotReachRuleKey"],
+			global: boolean,
+		): Schemas["BotReachRule"] => ({ key, global });
+		const enforced = [
+			rule("credentials_proxy", true),
+			rule("web_proxy", true),
+			rule("mcp_proxy", true),
+			rule("gate_review", true),
+			rule("confirm_ops", true),
+			rule("self_confirm", true),
+			rule("profile_owner_only", true),
+			...(noComputer ? [rule("no_computer", false)] : []),
+			rule("skills_allowlist", false),
+			rule("own_bot_guard", false),
+			...(memory.private ? [rule("private_memory", false)] : []),
+		];
+		const advisory = [
+			...(bot.persona?.trim() ? [rule("persona", false)] : []),
+			rule("untrusted_content", true),
+			rule("owner_limits", true),
+			...(g.customPrompt ? [rule("custom_prompt", true)] : []),
+			...(noComputer ? [] : [rule("computer_actions", false)]),
+		];
+		const warn: Schemas["BotReachWarning"][] = [];
+		if (g.web) warn.push({ key: "web_on" });
+		if (gate.mode === "allow") warn.push({ key: "gate_allow_mode" });
+		if (gate.ruleCounts.allow > 0) warn.push({ key: "gate_allow_rules" });
+		if (profile?.signedIn)
+			warn.push({ key: "profile_signed_in", names: [profile.name] });
+		if (sshAuto.length > 0)
+			warn.push({ key: "ssh_automation", names: sshAuto });
+		const user = g.github.identities.user?.login;
+		const agent = g.github.identities.agent?.login;
+		return {
+			botId: id,
+			computer,
+			...(profile ? { profile } : {}),
+			toolGroups: groups,
+			skills: {
+				pattern: primary ? "bot-*" : `b${bot.shortId}-*`,
+				count: skills,
+			},
+			memory,
+			web: { access: g.web },
+			mcp: g.mcp,
+			gate,
+			github: {
+				...(user ? { user } : {}),
+				...(agent ? { agent } : {}),
+				automationIdentity: g.github.automationIdentity,
+			},
+			ssh: { hosts: g.ssh.map((h) => h.name), allowAutomation: sshAuto },
+			secrets: {
+				names: g.secrets.filter((s) => s.mode !== "env").map((s) => s.name),
+				envNames: g.secrets.filter((s) => s.mode === "env").map((s) => s.name),
+			},
+			enforced,
+			advisory,
+			warn,
+		};
+	}
+
 	/** `rest` 是 `computer`、`computer/<动作>`、`computer/binding` 或 `computer/profile`。 */
 	private async handleComputer(
 		req: Request,
@@ -311,19 +541,7 @@ export class MockBots {
 		m: string,
 	): Promise<Response | null> {
 		const c = this.deps.computers;
-		const binding = this.bindingOf(id);
-		const choice = binding === "shared" || binding === "none" ? binding : "own";
-		const slot =
-			choice === "shared"
-				? c.sharedComputer
-				: choice === "own"
-					? this.ownSlot(id)
-					: undefined;
-		// 这个 Bot 的屏：共享电脑上专职 Bot 用自己的 shortId
-		const screen =
-			choice === "shared"
-				? (this.record(id)?.bot.shortId ?? MAIN_SCREEN)
-				: MAIN_SCREEN;
+		const { binding, choice, slot, screen } = this.computerTarget(id);
 		if (rest === "computer" && m === "GET")
 			return json(c.computerView(slot, binding, screen));
 		if (rest === "computer/profile" && (m === "PUT" || m === "DELETE")) {
@@ -623,6 +841,7 @@ export class MockBots {
 		const bot = this.get(id);
 		if (!bot) return fail(404, "not_found", `no bot ${id}`);
 		const r = this.record(id);
+		if (rest === "reach" && m === "GET") return json(this.reach(id, bot));
 		if (rest === "computer" || rest.startsWith("computer/"))
 			return this.handleComputer(req, id, rest, m);
 		if (rest === "" && m === "GET") return json(bot);

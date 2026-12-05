@@ -1,5 +1,6 @@
 /**
  * 收件箱页：分节顺序与行内容取实时索引；分组方式切换并存 localStorage；空状态。项目名走 mock 后端。
+ * M48 的 attention 聚合缺省桩成空（`attention = EMPTY`），只有「Bot 等你的 / 接下来」的用例改为 null 走 mock 后端的夹具。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -16,6 +17,7 @@ import type { Thread } from "../api/client";
 import { projects } from "../mock/fixtures";
 import { resetNotifyMock } from "../mock/notify";
 import { MockServer } from "../mock/server";
+import { realtime } from "../realtime/socket";
 import {
 	type AppNotification,
 	notificationsStore,
@@ -48,13 +50,21 @@ const sections = () =>
 		(s) => s.dataset.inboxSection,
 	);
 
+const EMPTY = { waiting: [], running: {}, upcoming: [] };
+
 describe("收件箱页", () => {
+	/** attention 端点的应答；null = 交给 mock 后端 */
+	let attention: object | null = EMPTY;
+
 	beforeEach(() => {
 		const server = new MockServer();
+		attention = EMPTY;
 		vi.stubGlobal(
 			"fetch",
 			async (input: RequestInfo | URL, init?: RequestInit) => {
 				const req = input instanceof Request ? input : new Request(input, init);
+				if (attention && req.url.includes("/api/v1/assistant/attention"))
+					return Response.json(attention);
 				return (
 					(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
 				);
@@ -134,7 +144,7 @@ describe("收件箱页", () => {
 		indexStore.getState().setAll([th("quiet")], 1);
 		mount();
 		expect(screen.getByTestId("inbox-empty")).toHaveTextContent(
-			"没有需要你处理的线程",
+			"没有需要你处理的",
 		);
 		act(() =>
 			indexStore
@@ -354,5 +364,85 @@ describe("收件箱页", () => {
 		).toBe(false);
 		await waitFor(() => expect(rowsIn("running")).toHaveLength(0));
 		errors.mockRestore();
+	});
+
+	it("「Bot 等你的」紧跟「等你处理」、不列 worker；末尾是「接下来」与「在等的事件」；摘要计入 Bot 卡；派出的线程行带 Bot 头像", async () => {
+		attention = null;
+		indexStore
+			.getState()
+			.setAll(
+				[th("wait", { state: "awaiting_input", originBotId: "bot_primary" })],
+				1,
+			);
+		mount();
+		await waitFor(() =>
+			expect(sections()).toEqual(["you", "bots", "upcoming", "events"]),
+		);
+		const cards = [
+			...document.querySelectorAll<HTMLElement>("[data-attention-card]"),
+		];
+		const kinds = cards.map((c) => c.dataset.attentionKind);
+		expect(kinds).not.toContain("worker");
+		expect(new Set(kinds)).toEqual(
+			new Set(["confirm", "gate", "gate_queued", "ask", "desktop_ask"]),
+		);
+		// 待处理数 = 1 个等你的线程 + Bot 卡
+		expect(
+			document.querySelector("[data-inbox-summary] .tabular-nums"),
+		).toHaveTextContent(String(1 + cards.length));
+		expect(
+			document.querySelector('[data-inbox-row="wait"] [data-inbox-bot]'),
+		).toHaveAttribute("data-inbox-bot", "bot_primary");
+		// 排队的守门人卡、电脑屏上的请求只给深链
+		const queued = cards.find((c) => c.dataset.attentionKind === "gate_queued");
+		expect(
+			queued?.querySelector("[data-attention-link]")?.getAttribute("href"),
+		).toMatch(/^\/assistant\//);
+		const desk = cards.find((c) => c.dataset.attentionKind === "desktop_ask");
+		expect(
+			desk?.querySelector("[data-attention-link]")?.getAttribute("href"),
+		).toBe("/assistant/computer");
+		// 确认卡就地作答：经 ui.response 送出后先行离场
+		const send = vi.spyOn(realtime, "uiResponse").mockReturnValue(true);
+		const confirm = cards.find(
+			(c) => c.dataset.attentionKind === "confirm",
+		) as HTMLElement;
+		fireEvent.click(within(confirm).getByRole("button", { name: "是" }));
+		expect(send).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ confirmed: true }),
+		);
+		await waitFor(() =>
+			expect(
+				document.querySelector('[data-attention-kind="confirm"]'),
+			).toBeNull(),
+		);
+		send.mockRestore();
+		// 「在等的事件」按事件生成文案
+		expect(
+			document.querySelector('[data-inbox-section="events"]'),
+		).toHaveTextContent(/等 .+ 有新 PR/);
+	});
+
+	it("只有「接下来」时仍是空状态，下面列出接下来", async () => {
+		attention = {
+			waiting: [],
+			running: {},
+			upcoming: [
+				{
+					kind: "schedule",
+					botId: "bot_primary",
+					id: "sch_1",
+					name: "每天早上看 CI",
+					nextRunAt: NOW + 3 * 3600_000,
+				},
+			],
+		};
+		mount();
+		await waitFor(() => expect(sections()).toEqual(["upcoming"]));
+		expect(screen.getByTestId("inbox-empty")).toBeVisible();
+		expect(
+			document.querySelector('[data-inbox-section="upcoming"]'),
+		).toHaveTextContent("每天早上看 CI");
 	});
 });

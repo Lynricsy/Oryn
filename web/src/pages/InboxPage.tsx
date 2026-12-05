@@ -6,27 +6,28 @@
  * 出错 = `thread.error.reason`，没有时取最近的 `error` 通知；运行中 = 当前意图（`activity`）。通知 store 只有最近 50 条，取不到就不显示预览。
  * 按状态分组时「等你处理」是独立卡片（主角），其余各节是一块面板列表；按项目分组时每个项目一块面板。
  * 已完成未读与出错的行悬停时可标为已读 / 归档；无悬停的设备不显示（线程页照样能做）。
+ * M48：「等你处理」之后是「Bot 等你的」（跨 Bot 的确认卡 / 守门人卡 / 待答请求，`useAttention()` 的 `waiting` 去掉 worker——
+ * Bot 派出的工作线程本来就在「等你处理」节里，行上带派出它的 Bot 小头像）；页面末尾是「接下来」（定时、研究话题）与
+ * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡。
  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
  */
 import {
 	type CSSProperties,
+	Fragment,
 	type ReactNode,
 	useEffect,
 	useMemo,
-	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
-import {
-	ApiError,
-	api,
-	type Project,
-	type Thread,
-	type ThreadState,
-	unwrap,
-} from "../api/client";
+import { useAttention } from "../api/attention-queries";
+import type { Project, Thread, ThreadState } from "../api/client";
 import { useProjects } from "../api/queries";
+import { useBotName } from "../components/assistant/bot-name";
+import { QuickAnswer } from "../components/attention/QuickAnswer";
+import { UpcomingList } from "../components/attention/UpcomingList";
+import { WaitingList } from "../components/attention/WaitingCard";
 import { CountPill, useNow } from "../components/layout/pane-parts";
 import {
 	ChromeLead,
@@ -35,17 +36,16 @@ import {
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
+import { AssistantAvatar } from "../components/ui/IdentityAvatar";
 import { Icon } from "../components/ui/icons";
 import {
-	Button,
 	describeError,
 	EmptyState,
-	ErrorText,
 	IconButton,
-	Spinner,
 	ThreadStateIcon,
 	tabClass,
 } from "../components/ui/primitives";
+import { botCards } from "../lib/attention";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { formatRelative } from "../lib/format";
 import {
@@ -60,15 +60,12 @@ import {
 	loadInboxGroupBy,
 	saveInboxGroupBy,
 } from "../lib/inbox";
+import { useListPresence } from "../lib/list-presence";
 import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
 import { patchThread } from "../state/actions";
-import {
-	type AppNotification,
-	notificationsStore,
-	useNotifications,
-} from "../state/notifications";
+import { type AppNotification, useNotifications } from "../state/notifications";
 import { useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
 import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
@@ -89,110 +86,21 @@ const PANEL =
 
 /** 首次进入的依次出场在这之后不再播（最多 12 档 × 40ms + 260ms，见 index.css 的 `.inbox-intro`）。 */
 const INTRO_MS = 800;
-/** 离开的行收起的时长，与 index.css 的 `.inbox-leave` 一致。 */
-const LEAVE_MS = 180;
-/** 新到的行保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
-const ARRIVE_MS = 300;
 
 /** 行的键含状态：同一线程换了分节算旧的离开、新的加入，两处各播各的。 */
 function itemKey(i: InboxItem): string {
 	return `${i.thread.id}:${i.state}`;
 }
 
+/** 离开的行插回原位：与 `inboxItems` 同序（最后活动新的在前）。 */
+function byActivity(a: InboxItem, b: InboxItem): number {
+	return activityOf(b.thread) - activityOf(a.thread);
+}
+
 type LiveItem = InboxItem & { leaving?: boolean };
 
 /** 一行的出场 / 离场：动效类名与出场序号（`--i`）。 */
 type Motion = { className: string; style?: CSSProperties };
-
-/**
- * 收件箱条目的进出：离开的条目（标为已读、归档、作答后换了状态）再留 LEAVE_MS，带 `leaving` 播收起动画、留在原位；
- * 新到的条目（上一次提交里没有这个键）记入 `arrived`，ARRIVE_MS 内带 `.inbox-arrive`。
- * 离场记录按键唯一：同键回来就撤销离场并取消计时器，再次离开换成新记录与新计时器（旧回调已被清掉，删不到新一轮）。
- * 计时器只在键回来或卸载时清：`items` 每分钟随 `now` 重算，不能因此取消收起。
- * 首次挂载不算新到（首次出场由页面的 intro 负责）；切分组 / 筛选不改 `items`，所以不会重播。
- */
-function useInboxPresence(items: readonly InboxItem[]): {
-	live: LiveItem[];
-	arrived: ReadonlySet<string>;
-} {
-	const prev = useRef<readonly InboxItem[] | null>(null);
-	const timers = useRef(new Map<string, number>());
-	const arrivals = useRef(new Map<string, number>());
-	const [gone, setGone] = useState<ReadonlyMap<string, InboxItem>>(
-		() => new Map(),
-	);
-	// 渲染时就要知道谁是新到的（它的第一帧就得带动效类）；对照的是上一次提交的条目
-	const keys = items.map(itemKey);
-	const t0 = Date.now();
-	if (prev.current) {
-		const before = new Set(prev.current.map(itemKey));
-		for (const k of keys)
-			if (!before.has(k) && !arrivals.current.has(k))
-				arrivals.current.set(k, t0);
-	}
-	const arrived = new Set<string>();
-	for (const [k, at] of arrivals.current)
-		if (t0 - at < ARRIVE_MS) arrived.add(k);
-	useEffect(() => {
-		const keep = new Set(items.map(itemKey));
-		for (const [k, at] of arrivals.current)
-			if (!keep.has(k) || Date.now() - at >= ARRIVE_MS)
-				arrivals.current.delete(k);
-		for (const [k, t] of timers.current)
-			if (keep.has(k)) {
-				clearTimeout(t);
-				timers.current.delete(k);
-			}
-		const left = (prev.current ?? []).filter((i) => !keep.has(itemKey(i)));
-		prev.current = items;
-		setGone((g) => {
-			let next: Map<string, InboxItem> | null = null;
-			for (const k of g.keys())
-				if (keep.has(k)) {
-					next ??= new Map(g);
-					next.delete(k);
-				}
-			for (const i of left) {
-				next ??= new Map(g);
-				next.set(itemKey(i), i);
-			}
-			return next ?? g;
-		});
-		for (const i of left) {
-			const k = itemKey(i);
-			clearTimeout(timers.current.get(k));
-			timers.current.set(
-				k,
-				window.setTimeout(() => {
-					timers.current.delete(k);
-					setGone((g) => {
-						if (!g.has(k)) return g;
-						const next = new Map(g);
-						next.delete(k);
-						return next;
-					});
-				}, LEAVE_MS),
-			);
-		}
-	}, [items]);
-	useEffect(() => {
-		const pending = timers.current;
-		return () => {
-			for (const t of pending.values()) clearTimeout(t);
-		};
-	}, []);
-	const live = useMemo(() => {
-		const keep = new Set(items.map(itemKey));
-		const leaving = [...gone.entries()]
-			.filter(([k]) => !keep.has(k))
-			.map(([, i]) => ({ ...i, leaving: true }));
-		if (leaving.length === 0) return [...items];
-		return [...items, ...leaving].sort(
-			(a, b) => activityOf(b.thread) - activityOf(a.thread),
-		);
-	}, [items, gone]);
-	return { live, arrived };
-}
 
 /** 每个线程最近的一条未作答 input 通知，以及最近的 done / error 通知正文，作行内预览。 */
 type Previews = Map<
@@ -224,6 +132,14 @@ export function InboxPage(): ReactNode {
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
 	const projects = useProjects();
+	const attention = useAttention();
+	const bots = useMemo(
+		() => botCards(attention.data?.waiting ?? []),
+		[attention.data],
+	);
+	const upcoming = attention.data?.upcoming ?? [];
+	const ahead = upcoming.filter((u) => u.kind !== "trigger");
+	const events = upcoming.filter((u) => u.kind === "trigger");
 	const now = useNow();
 	const [groupBy, setGroupBy] = useState<InboxGroupBy>(loadInboxGroupBy);
 	const [filter, setFilter] = useState<InboxState | null>(null);
@@ -237,8 +153,8 @@ export function InboxPage(): ReactNode {
 		() => inboxItems(Object.values(threads), now),
 		[threads, now],
 	);
-	// 进出：离开的条目再留一会儿播收起动画，新到的条目淡入（见 useInboxPresence）；计数与筛选仍按真实条目
-	const { live, arrived } = useInboxPresence(items);
+	// 进出：离开的条目再留一会儿播收起动画，新到的条目淡入（见 lib/list-presence.ts）；计数与筛选仍按真实条目
+	const { live, arrived } = useListPresence(items, itemKey, byActivity);
 	// 首次进入：摘要、分节、行按阅读顺序依次出场，只播一次
 	const [intro, setIntro] = useState(true);
 	useEffect(() => {
@@ -254,8 +170,10 @@ export function InboxPage(): ReactNode {
 			running: 0,
 		};
 		for (const i of items) c[i.state]++;
+		// Bot 卡同样是「等你处理」（worker 已在线程里算过）
+		c.you += bots.length;
 		return c;
-	}, [items]);
+	}, [items, bots.length]);
 	// 筛选的那一类清空了（实时变化）就回到全部
 	const only = filter && counts[filter] > 0 ? filter : null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
@@ -302,6 +220,60 @@ export function InboxPage(): ReactNode {
 			/>
 		);
 	};
+	// 「Bot 等你的」：只在不筛选或筛「等你处理」时出现；按状态分组时紧跟「等你处理」，否则在最前
+	const botSection = () =>
+		bots.length > 0 && (only === null || only === "you") ? (
+			<InboxSection
+				key="_bots"
+				id="bots"
+				motion={enter()}
+				head={
+					<>
+						<Icon name="robot" size={14} aria-hidden className="shrink-0" />
+						{t("attention.botSection")}
+					</>
+				}
+				count={bots.length}
+			>
+				<WaitingList items={bots} now={now} />
+			</InboxSection>
+		) : null;
+	// 页面末尾：「接下来」（定时、研究话题，按时间）与「在等的事件」（GitHub 触发），两种时间语义分两节
+	const upcomingSections = () => (
+		<>
+			{ahead.length > 0 && (
+				<InboxSection
+					id="upcoming"
+					motion={enter()}
+					head={
+						<>
+							<Icon name="clock" size={14} aria-hidden className="shrink-0" />
+							{t("attention.upcoming")}
+						</>
+					}
+					count={ahead.length}
+				>
+					<UpcomingList items={ahead} now={now} showBot className={PANEL} />
+				</InboxSection>
+			)}
+			{events.length > 0 && (
+				<InboxSection
+					id="events"
+					motion={enter()}
+					head={
+						<>
+							<Icon name="github" size={14} aria-hidden className="shrink-0" />
+							{t("attention.events")}
+						</>
+					}
+					count={events.length}
+				>
+					<UpcomingList items={events} now={now} showBot className={PANEL} />
+				</InboxSection>
+			)}
+		</>
+	);
+	const stateGroups = groupBy === "state" ? groupByState(shown) : [];
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
 			<header
@@ -344,12 +316,22 @@ export function InboxPage(): ReactNode {
 				<WindowControls side="right" className="-mr-1" />
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-safe sm:px-6 sm:pt-8">
-				{live.length === 0 ? (
-					<div data-testid="inbox-empty" className="pt-[12vh]">
-						<EmptyState icon="tray" title={t("inbox.empty")}>
-							{t("inbox.emptyHint")}
-						</EmptyState>
-					</div>
+				{live.length === 0 && bots.length === 0 ? (
+					<>
+						<div
+							data-testid="inbox-empty"
+							className={upcoming.length > 0 ? "pt-[6vh]" : "pt-[12vh]"}
+						>
+							<EmptyState icon="tray" title={t("inbox.empty")}>
+								{t("inbox.emptyHint")}
+							</EmptyState>
+						</div>
+						{upcoming.length > 0 && (
+							<div className="mx-auto mt-10 flex max-w-3xl flex-col gap-6 pb-10">
+								{upcomingSections()}
+							</div>
+						)}
+					</>
 				) : (
 					<div className="mx-auto flex max-w-3xl flex-col gap-6 pb-10">
 						<InboxSummary
@@ -359,51 +341,59 @@ export function InboxPage(): ReactNode {
 							motion={intro ? { className: "inbox-intro" } : { className: "" }}
 							intro={intro}
 						/>
-						{groupBy === "state"
-							? groupByState(shown).map((g) => (
-									<InboxSection
-										key={g.state}
-										id={g.state}
-										motion={enter()}
-										head={
-											<>
-												<ThreadStateIcon
-													state={SECTION_GLYPH[g.state]}
-													size={14}
-												/>
-												{t(`inbox.sections.${g.state}`)}
-											</>
-										}
-										count={g.items.length}
-										action={
-											g.state === "ready" && g.items.length > 1 ? (
-												<button
-													type="button"
-													data-inbox-read-all=""
-													className="shrink-0 rounded-md px-2 py-1 font-medium text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-													onClick={() => {
-														for (const i of g.items)
-															if (!i.leaving)
-																void patchThread(i.thread.id, {
-																	unread: false,
-																});
-													}}
-												>
-													{t("inbox.markAllRead")}
-												</button>
-											) : undefined
-										}
-									>
-										{g.state === "you" ? (
-											<ul className="flex flex-col gap-2.5">
-												{g.items.map((i) => row(i, true))}
-											</ul>
-										) : (
-											<ul className={PANEL}>{g.items.map((i) => row(i))}</ul>
-										)}
-									</InboxSection>
-								))
-							: groupByProject(shown).map((g) => {
+						{groupBy === "state" ? (
+							<>
+								{!stateGroups.some((g) => g.state === "you") && botSection()}
+								{stateGroups.map((g) => (
+									<Fragment key={g.state}>
+										<InboxSection
+											id={g.state}
+											motion={enter()}
+											head={
+												<>
+													<ThreadStateIcon
+														state={SECTION_GLYPH[g.state]}
+														size={14}
+													/>
+													{t(`inbox.sections.${g.state}`)}
+												</>
+											}
+											count={g.items.length}
+											action={
+												g.state === "ready" && g.items.length > 1 ? (
+													<button
+														type="button"
+														data-inbox-read-all=""
+														className="shrink-0 rounded-md px-2 py-1 font-medium text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
+														onClick={() => {
+															for (const i of g.items)
+																if (!i.leaving)
+																	void patchThread(i.thread.id, {
+																		unread: false,
+																	});
+														}}
+													>
+														{t("inbox.markAllRead")}
+													</button>
+												) : undefined
+											}
+										>
+											{g.state === "you" ? (
+												<ul className="flex flex-col gap-2.5">
+													{g.items.map((i) => row(i, true))}
+												</ul>
+											) : (
+												<ul className={PANEL}>{g.items.map((i) => row(i))}</ul>
+											)}
+										</InboxSection>
+										{g.state === "you" && botSection()}
+									</Fragment>
+								))}
+							</>
+						) : (
+							<>
+								{botSection()}
+								{groupByProject(shown).map((g) => {
 									const p = projectOf(g.projectId);
 									const name = g.projectId
 										? (p?.name ?? g.projectId)
@@ -438,6 +428,9 @@ export function InboxPage(): ReactNode {
 										</InboxSection>
 									);
 								})}
+							</>
+						)}
+						{upcomingSections()}
 					</div>
 				)}
 			</div>
@@ -475,7 +468,7 @@ function previewOf(
 }
 
 /**
- * 摘要：大号待处理数（等你处理 + 已完成未读 + 出错，与侧栏入口角标同口径）+ 状态筛选胶囊。
+ * 摘要：大号待处理数（等你处理（含 Bot 卡）+ 已完成未读 + 出错，与侧栏入口角标同口径）+ 状态筛选胶囊。
  * 再点一次已选的胶囊或点「全部」取消筛选。
  */
 function InboxSummary({
@@ -727,6 +720,7 @@ function InboxRow({
 									</span>
 								</>
 							)}
+							{thread.originBotId && <OriginBot botId={thread.originBotId} />}
 							{reply && (
 								<span className="ml-auto flex shrink-0 items-center gap-0.5 pl-2 font-medium text-accent-ink">
 									{t("inbox.reply")}
@@ -753,12 +747,12 @@ function InboxRow({
 					</span>
 				</Link>
 				{ask?.quickAnswer && (
-					// 换成同一线程的另一条提问时重新挂载：按钮的忙碌 / 错误状态属于那一条
+					// 换成同一线程的另一条提问时重新挂载：按钮的忙碌 / 错误状态属于那一条；同一线程若还有更早的未决提问，行内换成它
 					<QuickAnswer
 						key={ask.id}
 						id={ask.id}
 						quick={ask.quickAnswer}
-						tinted={!card}
+						className={`pr-3.5 pb-3 pl-10 ${card ? "" : "bg-accent-soft/45"}`}
 					/>
 				)}
 				{triage && (
@@ -786,86 +780,20 @@ function InboxRow({
 	);
 }
 
-/**
- * 行内一触作答：完整问题按原文纯文本显示（不解析反引号等标记：审批要看清真正会执行的命令）+ 选项按钮，
- * 走 `POST notifications/{id}/answer`。作答成功或得到 409 `input_resolved`（已在别处作答 / 取消）都把这条通知记为已解决，
- * 这一块随之消失；同一线程若还有更早的未决提问，行内换成它。409 另用 toast 说明。
- */
-function QuickAnswer({
-	id,
-	quick,
-	tinted,
-}: {
-	id: string;
-	quick: NonNullable<AppNotification["quickAnswer"]>;
-	/** 面板列表里的行（按项目分组）：底色与行一致 */
-	tinted: boolean;
-}): ReactNode {
+/** 行说明里派出这个线程的 Bot（M48）：小头像 + 名字。 */
+function OriginBot({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
-	const [busy, setBusy] = useState<number | null>(null);
-	const [error, setError] = useState<unknown>(null);
-	const pick = async (option: number) => {
-		setBusy(option);
-		setError(null);
-		try {
-			await unwrap(
-				api.POST("/api/v1/notifications/{id}/answer", {
-					params: { path: { id } },
-					body: { option },
-				}),
-			);
-			notificationsStore.getState().onResolved([id], Date.now());
-		} catch (e) {
-			setBusy(null);
-			if (e instanceof ApiError && e.code === "input_resolved") {
-				showToast({ text: t("inbox.answeredElsewhere") });
-				notificationsStore.getState().onResolved([id], Date.now());
-				return;
-			}
-			setError(e);
-		}
-	};
+	const name = useBotName(botId);
 	return (
-		<div
-			data-inbox-quick=""
-			className={`flex flex-col gap-2.5 pr-3.5 pb-3 pl-10 ${tinted ? "bg-accent-soft/45" : ""}`}
+		<span
+			data-inbox-bot={botId}
+			title={t("attention.botBadge", { name })}
+			className="flex min-w-0 shrink items-center gap-1"
 		>
-			<p className="flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm">
-				<Icon
-					name="question"
-					size={13}
-					aria-hidden
-					className="mt-[3px] shrink-0 text-accent-ink"
-				/>
-				<span
-					data-inbox-question=""
-					className="min-w-0 whitespace-pre-wrap break-words"
-				>
-					{quick.question}
-				</span>
-			</p>
-			{/* biome-ignore lint/a11y/useSemanticElements: 一组作答按钮，不是表单字段集 */}
-			<div
-				role="group"
-				aria-label={t("inbox.answer")}
-				className="flex flex-wrap items-center gap-1.5"
-			>
-				{quick.options.map((o) => (
-					<Button
-						key={o.i}
-						variant={o.role === "yes" ? "accent" : "secondary"}
-						disabled={busy !== null}
-						onClick={() => void pick(o.i)}
-					>
-						{busy === o.i && <Spinner size={13} />}
-						{o.role
-							? t(o.role === "yes" ? "common.yes" : "common.no")
-							: o.label}
-					</Button>
-				))}
-			</div>
-			<ErrorText error={error} />
-		</div>
+			<span aria-hidden>·</span>
+			<AssistantAvatar botId={botId} size={14} shape="circle" />
+			<span className="min-w-0 truncate">{name}</span>
+		</span>
 	);
 }
 

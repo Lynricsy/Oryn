@@ -49,6 +49,7 @@ vi.mock("../../realtime/socket", () => ({
 		onAssistantIdentityChanged: vi.fn(() => () => undefined),
 		onBotsChanged: vi.fn(() => () => undefined),
 		onComposerChanged: vi.fn(() => () => undefined),
+		onAttentionChanged: vi.fn(() => () => undefined),
 		onRoomsChanged: vi.fn(() => () => undefined),
 		onRoomMessage: vi.fn(() => () => undefined),
 		onSandboxesChanged: vi.fn(() => () => undefined),
@@ -748,16 +749,17 @@ describe("跨 compact 断点（折叠屏折叠 / 展开）", () => {
 });
 
 describe("定时查询对账（M9 审查 W6）", () => {
-	it("应用壳订阅一次 realtime.onSchedulesChanged，卸载时取消", () => {
+	it("应用壳订阅 realtime.onSchedulesChanged（定时查询与 M48 的 attention 各一次），卸载时都取消", () => {
 		const off = vi.fn();
 		const on = vi.mocked(realtime.onSchedulesChanged);
 		on.mockClear();
-		on.mockReturnValueOnce(off);
+		on.mockReturnValue(off);
 		const { unmount } = setup();
-		expect(on).toHaveBeenCalledTimes(1);
+		expect(on).toHaveBeenCalledTimes(2);
 		expect(off).not.toHaveBeenCalled();
 		unmount();
-		expect(off).toHaveBeenCalledTimes(1);
+		expect(off).toHaveBeenCalledTimes(2);
+		on.mockReturnValue(() => undefined);
 	});
 });
 

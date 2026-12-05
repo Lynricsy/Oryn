@@ -2,8 +2,10 @@
  * 「助手」分区侧栏（M9.6）：会话按最近活动排列、未读点；首行「新对话」（协调宿主不可用时禁用并提示）；
  * 归档当前对话后回到 /assistant（按完成那一刻的路由判断）；链接的 textContent 只等于标题；「已归档」折叠组按
  * kind=assistant 拉取，归档后立即同步。
+ * M48：「它派出的」分组（当前 Bot 的 worker，活的在前、其余最多 3 条 +「再显示 N 个」）与 `revealBotWorkers`。
  * M19：最上面是主线的置顶行（助手的名字与头像、未读点），主线不在对话列表里；索引里还没有主线时调一次
  * `GET assistant/main` 让服务端建出来（协调宿主不可用时不调）。
+ * M48：顶部「N 件等你」（所有 Bot 的 attention.waiting），N 为 0 时不显示。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -17,9 +19,11 @@ import {
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
+import { revealBotWorkers } from "../../lib/bot-workers";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
 import { indexStore } from "../../state/stores";
+import { uiStore } from "../../state/ui";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { AssistantPane } from "./AssistantPane";
 
@@ -53,6 +57,8 @@ const requests: { method: string; url: URL; body?: unknown }[] = [];
 let holdPatch: Promise<void> | null = null;
 /** 本测试里已归档的对话：`GET threads` 一并返回（服务端视角）。 */
 const archivedNow: Thread[] = [];
+/** `GET assistant/attention` 的 waiting */
+let waiting: object[] = [];
 
 function mount(path = "/assistant/A-old") {
 	const qc = new QueryClient({
@@ -87,6 +93,7 @@ beforeEach(() => {
 	holdPatch = null;
 	archivedNow.length = 0;
 	requests.length = 0;
+	waiting = [];
 	indexStore.getState().setAll(
 		[
 			th("A-old", { title: "旧的对话", lastMessageAt: 10 }),
@@ -112,6 +119,8 @@ beforeEach(() => {
 				url,
 				body: body ? JSON.parse(body) : undefined,
 			});
+			if (url.pathname === "/api/v1/assistant/attention")
+				return Response.json({ waiting, running: {}, upcoming: [] });
 			if (url.pathname === "/api/v1/coordinator")
 				return Response.json(
 					available
@@ -184,6 +193,30 @@ const mainRequests = () =>
 	requests.filter((r) => r.url.pathname === "/api/v1/assistant/main");
 
 describe("AssistantPane", () => {
+	it("顶部「N 件等你」：有等你的才显示，链到收件箱", async () => {
+		const w = (threadId: string) => ({
+			kind: "worker",
+			botId: "bot_primary",
+			threadId,
+			state: "awaiting_input",
+			title: threadId,
+			summary: "",
+			createdAt: 1,
+		});
+		waiting = [w("W-1"), w("W-2")];
+		const { unmount } = mount();
+		const entry = await screen.findByTestId("attention-entry");
+		expect(entry).toHaveAttribute("href", "/inbox");
+		expect(entry).toHaveTextContent("2 件等你");
+		// 在滚动区之外（同线程分区的收件箱入口）
+		expect(pane().contains(entry)).toBe(false);
+		unmount();
+		waiting = [];
+		mount();
+		await waitFor(() => expect(newButton()).toBeEnabled());
+		expect(screen.queryByTestId("attention-entry")).toBeNull();
+	});
+
 	it("只列未归档的助手对话、最近活动在前；链接文字只等于标题；未读的带未读点", () => {
 		mount();
 		const links = convLinks();
@@ -508,5 +541,127 @@ describe("AssistantPane：多 Bot（M44）", () => {
 				r.url.pathname === "/api/v1/assistant/conversations",
 		);
 		expect(post?.body).toEqual({ botId: "bot_r" });
+	});
+});
+
+describe("AssistantPane：它派出的（M48）", () => {
+	const worker = (id: string, p: Partial<Thread> = {}) =>
+		th(id, { kind: "work", originBotId: "bot_primary", ...p });
+	const group = () => screen.queryByTestId("bot-workers");
+	const workerLinks = () =>
+		within(group() as HTMLElement)
+			.queryAllByRole("link")
+			.map((a) => a.getAttribute("href"));
+	const seed = () => {
+		for (const t of [
+			worker("W-idle1", { title: "空闲一", lastMessageAt: 50 }),
+			worker("W-idle2", { title: "空闲二", lastMessageAt: 40 }),
+			worker("W-idle3", { title: "空闲三", lastMessageAt: 30 }),
+			worker("W-idle4", { title: "空闲四", lastMessageAt: 20 }),
+			worker("W-idle5", { title: "空闲五", lastMessageAt: 10 }),
+			worker("W-run", {
+				title: "🧪 TEST: 在跑",
+				state: "working",
+				activity: "跑测试",
+			}),
+			worker("W-ask", { title: "等你", state: "awaiting_input" }),
+			worker("W-arch", { title: "已归档", archivedAt: 5 }),
+			worker("W-r", { title: "研究员的", originBotId: "bot_r" }),
+		])
+			indexStore.getState().upsertThread(t);
+	};
+
+	afterEach(() => {
+		uiStore.setState({ sidebarOpen: false, sidebarCollapsed: false });
+	});
+
+	it("没有 worker 时不渲染分组", async () => {
+		mount();
+		await waitFor(() => expect(newButton()).toBeEnabled());
+		expect(group()).toBeNull();
+	});
+
+	it("活的在前按状态排、其余按最近活动最多 3 条；「再显示 N 个」展开；链接文字只等于标题", () => {
+		seed();
+		mount();
+		expect(group()).toHaveAttribute("id", "bot-workers");
+		expect(workerLinks()).toEqual([
+			"/t/W-ask",
+			"/t/W-run",
+			"/t/W-idle1",
+			"/t/W-idle2",
+			"/t/W-idle3",
+		]);
+		const run = within(group() as HTMLElement).getByRole("link", {
+			name: /在跑/,
+		});
+		expect(run.textContent).toBe("在跑");
+		const more = screen.getByTestId("bot-workers-more");
+		expect(more).toHaveTextContent("再显示 2 个");
+		fireEvent.click(more);
+		expect(workerLinks()).toHaveLength(7);
+		expect(screen.queryByTestId("bot-workers-more")).toBeNull();
+		// 会话列表不受影响
+		expect(convLinks().map((a) => a.getAttribute("href"))).not.toContain(
+			"/t/W-run",
+		);
+	});
+
+	it("worker 状态变化时重新排序", () => {
+		seed();
+		mount();
+		act(() =>
+			indexStore.getState().upsertThread(
+				worker("W-idle3", {
+					title: "空闲三",
+					state: "error",
+					lastMessageAt: 30,
+				}),
+			),
+		);
+		expect(workerLinks().slice(0, 3)).toEqual([
+			"/t/W-ask",
+			"/t/W-idle3",
+			"/t/W-run",
+		]);
+	});
+
+	it("revealBotWorkers：收起的分组展开并滚进侧栏可视区；compact 打开下沉侧栏", () => {
+		seed();
+		window.innerWidth = 390;
+		const scrollTo = vi.fn();
+		const rect = vi
+			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+			.mockImplementation(function (this: HTMLElement) {
+				const [top, bottom] =
+					this.dataset.testid === "bot-workers" ? [500, 700] : [0, 300];
+				return { top, bottom } as DOMRect;
+			});
+		mount("/assistant/b/bot_primary");
+		const p = pane();
+		p.scrollTo = scrollTo;
+		Object.defineProperty(p, "scrollTop", { value: 20, configurable: true });
+		fireEvent.click(
+			within(group() as HTMLElement).getByRole("button", {
+				name: /它派出的/,
+			}),
+		);
+		expect(workerLinks()).toHaveLength(0);
+		act(() => revealBotWorkers("bot_primary"));
+		expect(uiStore.getState().sidebarOpen).toBe(true);
+		expect(workerLinks()).toHaveLength(5);
+		expect(scrollTo).toHaveBeenCalledWith(
+			expect.objectContaining({ top: 516 }),
+		);
+		expect(where()).toBe("/assistant/b/bot_primary");
+		rect.mockRestore();
+	});
+
+	it("revealBotWorkers 请求的不是当前 Bot：导航到该 Bot 的主线页", async () => {
+		seed();
+		mount("/assistant/A-old");
+		act(() => revealBotWorkers("bot_r"));
+		await waitFor(() => expect(where()).toBe("/assistant/b/bot_r"));
+		await waitFor(() => expect(workerLinks()).toEqual(["/t/W-r"]));
 	});
 });

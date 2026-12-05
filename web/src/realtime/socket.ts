@@ -275,6 +275,21 @@ export class RealtimeClient {
 		for (const cb of [...this.composerListeners]) cb();
 	}
 
+	/** 跨 Bot「等你的」的监听者（M48）：收到 `attention.changed`（服务端节流 1 秒）与每次连接建立时调用。 */
+	private readonly attentionListeners = new Set<() => void>();
+
+	/** 订阅「Bot 等你的可能变了」（卡片挂出 / 解决、派出的线程进出等你 / 在跑）；连接（重新）建立时也通知。返回取消订阅。 */
+	onAttentionChanged(cb: () => void): () => void {
+		this.attentionListeners.add(cb);
+		return () => {
+			this.attentionListeners.delete(cb);
+		};
+	}
+
+	private emitAttentionChanged() {
+		for (const cb of [...this.attentionListeners]) cb();
+	}
+
 	/** 守门人设置变更的监听者（M42）：收到 `assistant.gate.changed` 与每次连接建立时调用。 */
 	private readonly assistantGateListeners = new Set<() => void>();
 
@@ -761,6 +776,7 @@ export class RealtimeClient {
 			this.emitRoomsChanged(null);
 			this.emitAssistantGateChanged();
 			this.emitComposerChanged();
+			this.emitAttentionChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
 			this.emitBrowserRelayClients(null);
@@ -1124,6 +1140,9 @@ export class RealtimeClient {
 				return;
 			case "composer.changed":
 				this.emitComposerChanged();
+				return;
+			case "attention.changed":
+				this.emitAttentionChanged();
 				return;
 			case "sandboxes.changed":
 				this.emitSandboxesChanged(msg.threadId);

@@ -21,6 +21,7 @@ vi.mock("./realtime/socket", () => ({
 		onAssistantIdentityChanged: vi.fn(() => () => undefined),
 		onBotsChanged: vi.fn(() => () => undefined),
 		onComposerChanged: vi.fn(() => () => undefined),
+		onAttentionChanged: vi.fn(() => () => undefined),
 		onRoomsChanged: vi.fn(() => () => undefined),
 		onRoomMessage: vi.fn(() => () => undefined),
 		onArtifactsChanged: vi.fn(() => () => undefined),

@@ -5,6 +5,8 @@
  * `ask` 超时：回 `{cancelled, timedOut}`，由 omp 取 recommended。
  * 全局助手的 MCP 授权卡（M43，`oryn.action === "request_mcp_authorization"`）：「去授权」在本端开始授权并打开地址（不作答），
  * 「我已完成」作答 true、「取消」作答 false；控制面在授权完成后自行收起卡片。
+ * 卡片 body（`SelectBody`、`ConfirmBody`、`McpAuthorizationBody`）与标题工具（`requestHeading`、`TitleDetail`）导出给
+ * 「Bot 等你的」紧凑卡（`components/attention/WaitingCard.tsx`）复用，行为与输入坞里一致。
  */
 import type { ParseKeys } from "i18next";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -46,7 +48,7 @@ const OPTION =
 const OPTION_IDLE = "border-border bg-panel/60 hover:bg-hover";
 const OPTION_ON = "border-accent bg-accent-soft";
 
-type Answer = (response: ExtensionUiResponse) => void;
+export type Answer = (response: ExtensionUiResponse) => void;
 
 function useCountdown(
 	timeoutMs: number | undefined,
@@ -73,7 +75,7 @@ function useCountdown(
 	return left;
 }
 
-function SelectBody({
+export function SelectBody({
 	req,
 	answer,
 }: {
@@ -151,7 +153,7 @@ function DesktopAskBody({
 	);
 }
 
-function ConfirmBody({
+export function ConfirmBody({
 	req,
 	answer,
 }: {
@@ -201,7 +203,7 @@ function ConfirmBody({
 }
 
 /** 确认卡帧 `oryn` 里 MCP 授权卡的字段；不是授权卡（或字段不全）时为 null。 */
-function mcpAuthorizationOf(
+export function mcpAuthorizationOf(
 	req: ExtensionUiRequest,
 ): { mcpKey: string; serverUrl: string } | null {
 	if (req.method !== "confirm" || !("oryn" in req)) return null;
@@ -216,7 +218,7 @@ function mcpAuthorizationOf(
 }
 
 /** 全局助手的 MCP 授权卡（M43）：服务器地址与「去授权 / 我已完成 / 取消」。 */
-function McpAuthorizationBody({
+export function McpAuthorizationBody({
 	req,
 	mcpKey,
 	serverUrl,
@@ -512,6 +514,27 @@ function orynConfirmTitle(req: ExtensionUiRequest): string | null {
 		: null;
 }
 
+/**
+ * 普通请求（非守门人卡、非桌面请求）的标题：确认卡优先用 `orynConfirmTitle`，否则帧的 `title`（Core 固定文案本地化）。
+ * 标题可能是多行：Core 在 RPC 下没有审批对话框，工具审批走 select，整段提示（`Allow tool: …` + 参数）都在 title 里。
+ * 标题栏只放首行（`head`），其余作正文（`detail`，交给 `TitleDetail`），免得命令 / 路径被截掉、盲批。
+ */
+export function requestHeading(
+	req: ExtensionUiRequest,
+	t: (k: ParseKeys) => string,
+): { head: string; detail: string } {
+	return splitHeading(orynConfirmTitle(req) ?? titleOf(req, t));
+}
+
+function splitHeading(text: string): { head: string; detail: string } {
+	const [head = "", ...more] = text.split("\n");
+	const detail = more
+		.join("\n")
+		.replace(/^(?:[ \t]*\n)+/, "")
+		.trimEnd();
+	return { head, detail };
+}
+
 /** Core `approvalHeader`（tools/approval.ts）在工具名之后的固定行。 */
 const APPROVAL_ROW_RE = /^(Origin|Reason): (.+)$/;
 
@@ -519,7 +542,7 @@ const APPROVAL_ROW_RE = /^(Origin|Reason): (.+)$/;
  * 多行标题首行以外的部分。工具审批（首行 `Allow tool: <名>`）的 `Origin:` / `Reason:` 是固定行，拆成键值；
  * 之后是各工具自己拼的参数（命令、路径、JSON），等宽原样。其余对话框的多行标题按命令输出同一套判定。
  */
-function TitleDetail({ head, text }: { head: string; text: string }) {
+export function TitleDetail({ head, text }: { head: string; text: string }) {
 	const { t } = useTranslation();
 	const pre = (body: string) => (
 		<pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-inset px-2.5 py-2 font-mono text-2xs text-fg leading-relaxed [overflow-wrap:anywhere]">
@@ -648,21 +671,16 @@ export function UiRequestCard({
 		default:
 			return null;
 	}
-	// 标题可能是多行：Core 在 RPC 下没有审批对话框，工具审批走 select，整段提示（`Allow tool: …` + 参数）
-	// 都在 title 里。标题栏只放首行，其余作正文，免得命令 / 路径被截掉、盲批。
-	const [head = "", ...more] = (
-		gate
-			? t("ui.gate.head")
-			: desk
-				? t("deskPanel.control.askTitle", {
+	// 标题首行进标题栏、其余作正文（见 requestHeading）
+	const { head, detail } = gate
+		? splitHeading(t("ui.gate.head"))
+		: desk
+			? splitHeading(
+					t("deskPanel.control.askTitle", {
 						kind: t(`deskPanel.control.kind.${desk.kind}`),
-					})
-				: (orynConfirmTitle(req) ?? titleOf(req, t))
-	).split("\n");
-	const detail = more
-		.join("\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.trimEnd();
+					}),
+				)
+			: requestHeading(req, t);
 	return (
 		<div
 			role="dialog"

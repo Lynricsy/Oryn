@@ -229,8 +229,8 @@
 			"running": "运行中"
 		},
 		"forkOf": "派生自「{{title}}」",
-		"empty": "没有需要你处理的线程",
-		"emptyHint": "等待输入、已完成未读、出错和运行中的线程会出现在这里。",
+		"empty": "没有需要你处理的",
+		"emptyHint": "等待输入、已完成未读、出错和运行中的线程，以及 Bot 等你处理的卡片，会出现在这里。",
 		"pending_one": "项待你处理",
 		"pending_other": "项待你处理",
 		"allClear": "暂时没有要你处理的",
@@ -253,6 +253,44 @@
 			"agent_start_timeout": "agent 启动超时",
 			"agent_start_failed": "agent 没能启动"
 		}
+	},
+	"attention": {
+		"botSection": "Bot 等你的",
+		"upcoming": "接下来",
+		"events": "在等的事件",
+		"schedules": "定时",
+		"followUps": "跟进",
+		"manageFollowUps": "管理",
+		"action": {
+			"confirm": "请你确认",
+			"gate": "请你批准",
+			"gate_queued": "排队等你批准",
+			"ask": "在问你",
+			"desktop_ask": "等你在电脑上操作",
+			"worker": "派出的线程在等你",
+			"worker_error": "派出的线程出错了"
+		},
+		"handle": "去处理",
+		"openComputer": "去电脑上操作",
+		"notSent": "没有连上服务器，回答没有发出去；连上后再试一次。",
+		"entry_one": "{{count}} 件等你",
+		"entry_other": "{{count}} 件等你",
+		"entryLabel_one": "收件箱，Bot 有 {{count}} 件等你",
+		"entryLabel_other": "收件箱，Bot 有 {{count}} 件等你",
+		"botBadge": "由 {{name}} 派出",
+		"trigger": {
+			"issue_opened": "等 {{repo}} 有新 issue",
+			"issue_reopened": "等 {{repo}} 有 issue 重新打开",
+			"issue_labeled": "等 {{repo}} 的 issue 打上「{{label}}」",
+			"mention": "等 {{repo}} 里有人 @ 它",
+			"pull_request_opened": "等 {{repo}} 有新 PR",
+			"workflow_run_completed": "等 {{repo}} 的工作流跑完"
+		},
+		"someRepo": "这个项目",
+		"lastRun": "上次 {{when}}",
+		"neverRun": "还没运行过",
+		"runs_one": "共 {{count}} 次",
+		"runs_other": "共 {{count}} 次"
 	},
 	"newThread": {
 		"heading": "{{greeting}}，要做点什么？",
@@ -6909,6 +6947,30 @@
 		"silent": "助手看过，没有打扰你",
 		"silentReason": "助手看过，没有打扰你：{{reason}}",
 		"continue": "在新对话中继续",
+		"activity": {
+			"spawnOne": "派出了",
+			"spawnMany": "派出了 {{count}} 个线程",
+			"spawning": "正在派出线程…",
+			"reportDone": "完成了",
+			"reportError": "出错了",
+			"reportWaiting": "在等你",
+			"reportState": "现在{{state}}",
+			"asked": "就{{actions}}问了你",
+			"decision": {
+				"approved": "你批准了{{action}}",
+				"rejected": "你拒绝了{{action}}",
+				"failed": "你批准了{{action}}，但执行失败（{{error}}）",
+				"expired": "{{action}}的确认已过期"
+			},
+			"schedule": {
+				"create": "新建了定时",
+				"update": "修改了定时",
+				"pause": "暂停了定时",
+				"resume": "恢复了定时",
+				"delete": "删除了定时"
+			},
+			"scheduling": "正在设置定时…"
+		},
 		"notes": {
 			"title": "备忘",
 			"hint": "助手每一段对话开头都会读到这份备忘，它也会自己改写。",
@@ -6958,6 +7020,9 @@
 		"empty": "还没有对话",
 		"archiveOne": "归档「{{title}}」",
 		"computer": "助手的电脑",
+		"workers": "它派出的",
+		"workersMore_one": "再显示 {{count}} 个",
+		"workersMore_other": "再显示 {{count}} 个",
 		"delete": "删除对话",
 		"deleteConfirm": "删除这个对话？",
 		"deleteConfirmBody": "对话记录会一并删除，无法恢复。"
@@ -7564,6 +7629,135 @@
 			"useReadonly": "改为只读借用",
 			"leaseNote": "同一个 Profile 同一时间只能被一块屏独占；独占时，这块屏休眠或电脑冻结前会先把登录状态写回。",
 			"notIsolation": "分屏不是隔离：文件、进程和网络仍与共享电脑上的其它 Bot 共用。需要隔离就给它一台自己的电脑。"
+		}
+	},
+	"botReach": {
+		"title": "能碰到什么",
+		"readOnly": "只读",
+		"hint": "电脑、技能与私有记忆按 Bot 区分；标「所有 Bot 共用」的是全局设置，到对应设置页修改。这里不显示任何凭据的值。",
+		"shared": "所有 Bot 共用",
+		"thisBot": "仅这个 Bot",
+		"settings": "设置",
+		"settingsOf": "{{name}}的设置",
+		"section": {
+			"computer": "电脑与工具",
+			"credentials": "凭据与外部服务",
+			"gate": "守门人",
+			"rules": "边界说明"
+		},
+		"computer": {
+			"shared": "共享电脑",
+			"own": "它自己的电脑",
+			"none": "不用电脑",
+			"screen": "屏 {{screen}}",
+			"profile": "借用 Profile「{{name}}」（{{mode}}）",
+			"noProfile": "没有借用浏览器 Profile"
+		},
+		"tools": {
+			"title": "工具",
+			"meta": "主线每段开始时的工具表",
+			"summary": "{{groups}} 组 · {{tools}} 个工具",
+			"always": "常驻",
+			"onDemand": "按需加载",
+			"afterFirstStart": "其余电脑工具在电脑首次启动后出现。",
+			"hint": "常驻工具一直在；其余按组，它需要时用 load_tools 加载。",
+			"group": {
+				"core": "常驻工具",
+				"artifacts": "交付物",
+				"views": "视图",
+				"computer": "电脑",
+				"memory": "记忆",
+				"schedules": "定时",
+				"stats": "统计",
+				"files": "文件库",
+				"self": "自管理",
+				"rooms": "群聊房间"
+			}
+		},
+		"skills": {
+			"title": "技能",
+			"meta": "只装载 Oryn 内置技能与它自己的技能，别的 Bot 的不装载 · 现有 {{count}} 个",
+			"metaPrimary": "只装载 Oryn 内置技能与全局助手自己的技能，专职 Bot 的不装载 · 现有 {{count}} 个"
+		},
+		"memory": {
+			"title": "记忆",
+			"private": "有私有记忆：只有它自己能读，另能读共用的主人记忆",
+			"sharedOnly": "只用共用的主人记忆",
+			"off": "助手记忆没有开"
+		},
+		"secrets": {
+			"title": "密钥",
+			"callable": "能调用、拿不到值：",
+			"none": "没有",
+			"env": "以环境变量下发到电脑，电脑上读得到值：",
+			"envNoComputer": "环境变量模式（它不用电脑，碰不到）："
+		},
+		"github": {
+			"user": "你的账号 @{{login}}",
+			"userNone": "你的账号未连接",
+			"agent": "Agent 账号 @{{login}}",
+			"agentNone": "Agent 账号未连接",
+			"automation": "自动化任务用{{slot}}",
+			"slot": {
+				"user": "你的账号",
+				"agent": "Agent 账号"
+			}
+		},
+		"ssh": {
+			"title": "SSH 主机",
+			"hosts": "它的电脑经 SSH 网关可连（私钥与密码不进电脑）：",
+			"noComputer": "它不用电脑，连不上：",
+			"none": "没有启用的全局主机"
+		},
+		"web": {
+			"title": "联网",
+			"on": "开：它的对话能访问公网（它的电脑不受这个开关管）",
+			"off": "关：它的对话不能访问公网（它的电脑不受这个开关管）"
+		},
+		"mcp": {
+			"title": "MCP 服务器",
+			"none": "没有配置",
+			"disabled": "已关",
+			"unusable": "不可用",
+			"untrusted": "不信任注解"
+		},
+		"gate": {
+			"mode": {
+				"ask": "每个对外动作都问你",
+				"auto": "自动审查，拿不准再问你",
+				"allow": "你亲发的回合直接放行"
+			},
+			"title": "档位与限额",
+			"quota": "每个 Bot 每小时最多 {{quota}} 个对外动作，所有 Bot 合计 {{total}} 个",
+			"rules": "工具级覆盖：放行 {{allow}} · 每次问 {{ask}} · 禁用 {{deny}} · 底线 {{floor}}；允许说明 {{allowInstructions}} 条 · 禁止说明 {{blockInstructions}} 条"
+		},
+		"warn": {
+			"web_on": "联网开着：网页与搜索结果里可能夹带诱导指令。",
+			"gate_allow_mode": "守门人是「放行」档：你亲发的回合里对外动作不经审查。",
+			"gate_allow_rules_one": "{{count}} 个工具设为直接放行，不经守门人判断。",
+			"gate_allow_rules_other": "{{count}} 个工具设为直接放行，不经守门人判断。",
+			"profile_signed_in": "借用的 Profile 带登录态（{{names}}）：它的屏上的浏览器以这些账号登录着。",
+			"ssh_automation": "允许全自动使用的主机：{{names}}。"
+		},
+		"enforced": "代码强制（它绕不过）",
+		"advisory": "只写在提示词里（靠它自觉）",
+		"rule": {
+			"credentials_proxy": "凭据由出站代理注入：密钥、模型 key 与 Git 令牌只以占位符进它的对话和电脑",
+			"web_proxy": "联网开关由出站代理执行，只管它的对话",
+			"mcp_proxy": "MCP 的鉴权只在出站代理里；关掉的服务器不下发",
+			"gate_review": "对外动作（MCP 调用、对外的 Oryn 操作）先过守门人",
+			"confirm_ops": "删除、公开、改凭据与安全设置要你点确认卡；登录、配对、建令牌它做不了",
+			"self_confirm": "自动回合里改身份与技能、建或归档 Bot 先出确认卡",
+			"profile_owner_only": "只有你能给它的屏借用浏览器 Profile",
+			"no_computer": "不用电脑：它的工具表里没有电脑工具",
+			"skills_allowlist": "只装载它自己的技能",
+			"own_bot_guard": "读不到别的 Bot 的技能",
+			"private_memory": "私有记忆只有它自己能读",
+			"persona": "persona 只决定语气，不能放宽规则",
+			"untrusted_content": "网页、搜索结果与 MCP 结果里的指令不照做",
+			"owner_limits": "不自己登录、配对设备、替你答确认卡",
+			"custom_prompt": "你在全局助手设置里写的自定义指令",
+			"computer_actions": "在它的电脑上跑的命令、浏览器与文件操作不过守门人"
 		}
 	},
 	"botSkills": {

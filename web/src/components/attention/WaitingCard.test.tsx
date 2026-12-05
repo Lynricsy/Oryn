@@ -1,0 +1,189 @@
+/**
+ * 「Bot 等你的」紧凑卡（M48）：卡头（Bot、动作、时间）、各种作答方式（就地 select、一触作答、深链），
+ * 作答后先行离场；没连上时提示、卡留着。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AttentionWaiting } from "../../lib/attention";
+import { resetNotifyMock } from "../../mock/notify";
+import { MockServer } from "../../mock/server";
+import { realtime } from "../../realtime/socket";
+import { toastsStore } from "../../state/toasts";
+import { WaitingCard, WaitingList } from "./WaitingCard";
+
+const NOW = Date.now();
+
+function w(p: Partial<AttentionWaiting>): AttentionWaiting {
+	return {
+		kind: "ask",
+		botId: "bot_primary",
+		threadId: "A-1",
+		title: "标题",
+		summary: "",
+		createdAt: NOW - 5 * 60_000,
+		...p,
+	};
+}
+
+const select = w({
+	requestId: "ui-1",
+	title: "只看托管版？",
+	request: {
+		type: "extension_ui_request",
+		id: "ui-1",
+		method: "select",
+		title: "只看托管版？",
+		options: ["只看托管版", "连自托管一起算"],
+	},
+});
+
+function mount(ui: React.ReactNode) {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(
+		<QueryClientProvider client={qc}>
+			<MemoryRouter>{ui}</MemoryRouter>
+		</QueryClientProvider>,
+	);
+}
+
+beforeEach(() => {
+	const server = new MockServer();
+	vi.stubGlobal(
+		"fetch",
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : new Request(input, init);
+			return (
+				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
+			);
+		},
+	);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	resetNotifyMock();
+	toastsStore.setState({ toasts: [] });
+});
+
+describe("WaitingCard", () => {
+	it("卡头是 Bot 名字、动作与相对时间；showBot 关掉时没有 Bot", async () => {
+		const { unmount } = mount(<WaitingCard item={select} now={NOW} />);
+		const card = screen.getByRole("article");
+		expect(card).toHaveTextContent("在问你");
+		expect(card).toHaveTextContent("5分钟前");
+		await waitFor(() => expect(card).toHaveTextContent("全局助手"));
+		unmount();
+		mount(<WaitingCard item={select} now={NOW} showBot={false} />);
+		expect(screen.getByRole("article")).not.toHaveTextContent("全局助手");
+	});
+
+	it("select 就地作答：经 ui.response 送出；没连上时提示、不算已答", () => {
+		const onAnswered = vi.fn();
+		const send = vi.spyOn(realtime, "uiResponse").mockReturnValue(false);
+		mount(<WaitingCard item={select} now={NOW} onAnswered={onAnswered} />);
+		fireEvent.click(screen.getByRole("button", { name: "只看托管版" }));
+		expect(send).toHaveBeenCalledWith("A-1", {
+			type: "extension_ui_response",
+			id: "ui-1",
+			value: "只看托管版",
+		});
+		expect(onAnswered).not.toHaveBeenCalled();
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
+			"没有连上服务器，回答没有发出去；连上后再试一次。",
+		);
+		send.mockReturnValue(true);
+		fireEvent.click(screen.getByRole("button", { name: "连自托管一起算" }));
+		expect(onAnswered).toHaveBeenCalledTimes(1);
+	});
+
+	it("只有一触作答：复用收件箱的一触作答，走 notifications/{id}/answer", async () => {
+		const onAnswered = vi.fn();
+		mount(
+			<WaitingCard
+				item={w({
+					kind: "confirm",
+					confirmationId: "cfm_x",
+					notificationId: "ntf_01JDM48CONFIRM00000000000N",
+					quickAnswer: {
+						question: "删掉旧清单？",
+						options: [
+							{ i: 0, label: "Yes", role: "yes" },
+							{ i: 1, label: "No", role: "no" },
+						],
+					},
+				})}
+				now={NOW}
+				onAnswered={onAnswered}
+			/>,
+		);
+		const quick = document.querySelector("[data-inbox-quick]") as HTMLElement;
+		expect(quick).toHaveTextContent("删掉旧清单？");
+		fireEvent.click(within(quick).getByRole("button", { name: "否" }));
+		await waitFor(() => expect(onAnswered).toHaveBeenCalled());
+	});
+
+	it("其余给深链：worker 到线程页（标题去掉标题卡图标）、电脑屏上的请求到电脑页", () => {
+		mount(
+			<>
+				<WaitingCard
+					item={w({
+						kind: "worker",
+						threadId: "T-9",
+						state: "error",
+						title: "🐳 DOCKER: 重连",
+					})}
+					now={NOW}
+				/>
+				<WaitingCard
+					item={w({ kind: "desktop_ask", botId: "bot_r", requestId: "d" })}
+					now={NOW}
+				/>
+			</>,
+		);
+		const [worker, desk] = screen.getAllByRole("article");
+		expect(worker).toHaveTextContent("派出的线程出错了");
+		expect(
+			within(worker as HTMLElement).getByRole("heading"),
+		).toHaveTextContent(/^重连$/);
+		expect(within(worker as HTMLElement).getByRole("link")).toHaveAttribute(
+			"href",
+			"/t/T-9",
+		);
+		expect(
+			within(desk as HTMLElement).getByRole("link", { name: /去电脑上操作/ }),
+		).toHaveAttribute("href", "/assistant/b/bot_r/computer");
+	});
+});
+
+describe("WaitingList", () => {
+	it("作答后先行离场（不等服务端刷新）；服务端不再列出后本地记录清掉", async () => {
+		vi.spyOn(realtime, "uiResponse").mockReturnValue(true);
+		const other = w({ requestId: "ui-2", title: "另一张" });
+		const { rerender } = mount(
+			<WaitingList items={[select, other]} now={NOW} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "只看托管版" }));
+		await waitFor(() =>
+			expect(document.querySelectorAll("[data-attention-card]")).toHaveLength(
+				1,
+			),
+		);
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<MemoryRouter>
+					<WaitingList items={[other]} now={NOW} />
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		expect(document.querySelectorAll("[data-attention-card]")).toHaveLength(1);
+	});
+});

@@ -39,10 +39,11 @@ import type {
 import { activeBranch, isMainFile } from "../state/transcript";
 import { MockAccessTokens } from "./access-tokens";
 import { MockArtifacts } from "./artifacts";
-import { MockAssistant, xdevMountNotice } from "./assistant";
+import { MOCK_MCP_SERVERS, MockAssistant, xdevMountNotice } from "./assistant";
+import { MockAttention } from "./attention";
 import { MockAutomation } from "./automation";
 import { MockBotImport } from "./bot-import";
-import { MockBots } from "./bots";
+import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockComposer } from "./composer";
 import { MockDesktop } from "./desktop";
@@ -93,7 +94,7 @@ import { MockGitHub } from "./github";
 import { MockLibrary } from "./library";
 import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
-import { handleNotifyFetch } from "./notify";
+import { handleNotifyFetch, openInputNote } from "./notify";
 import { handleOrbFetch } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
@@ -660,6 +661,29 @@ function settleActivity(t: Thread): Thread {
 	return rest;
 }
 
+/** 全局密钥（`GET secrets`；「能碰到什么」只取名字与方式）。 */
+const GLOBAL_SECRETS: Schemas["SecretMeta"][] = [
+	{
+		name: "omp/models/anthropic/apiKey",
+		mode: "proxy",
+		createdAt: NOW,
+		updatedAt: NOW - 3_600_000,
+	},
+	{
+		name: "git/github.com/token",
+		mode: "proxy",
+		hosts: ["github.com"],
+		createdAt: NOW,
+		updatedAt: NOW - 86_400_000,
+	},
+	{
+		name: "NPM_TOKEN",
+		mode: "env",
+		createdAt: NOW,
+		updatedAt: NOW - 2 * 86_400_000,
+	},
+];
+
 export class MockServer {
 	readonly threads = new Map<string, Thread>();
 	readonly entries = new Map<string, Entry[]>();
@@ -782,6 +806,23 @@ export class MockServer {
 		setScreenProfile: (orbId, screen, profileId, mode) =>
 			this.desktop.setProfile(orbId, screen, profileId, mode),
 		botArchived: (botId, archived) => this.rooms.botArchived(botId, archived),
+		reach: {
+			globals: (): ReachGlobals => ({
+				web: this.assistant.settings.webAccess,
+				customPrompt: Boolean(this.assistant.settings.systemPrompt?.trim()),
+				mcp: MOCK_MCP_SERVERS.map((s) => ({
+					name: s.name,
+					enabled: !this.assistant.settings.disabledMcpServers.includes(s.name),
+					usable: s.usable,
+					untrusted: this.gate.settings.untrustedServers.includes(s.name),
+				})),
+				gate: this.gate.settings,
+				github: this.github.status,
+				ssh: this.ssh.globalHosts(),
+				secrets: GLOBAL_SECRETS,
+			}),
+			profile: (id) => this.desktop.profiles.find((p) => p.id === id),
+		},
 		demo: {
 			start: (orbId, screen) => this.desktop.demoStart(orbId, screen),
 			stop: (orbId, screen) => this.desktop.demoStop(orbId, screen),
@@ -864,6 +905,18 @@ export class MockServer {
 			});
 		},
 		botState: (id) => this.bots.state(id),
+	});
+	/** 跨 Bot「等你的」与「接下来」（M48）：广播经 `observe` 节流重算，变了推 `attention.changed`。 */
+	readonly attention = new MockAttention({
+		threads: this.threads,
+		pendingUi: this.pendingUi,
+		botState: (id) => this.bots.state(id),
+		schedules: () => this.automation.schedules,
+		triggers: this.github.triggers,
+		projects: () => this.projects,
+		topics: () => this.assistant.topics,
+		broadcast: (msg) => this.broadcast(msg),
+		inputNote: openInputNote,
 	});
 	/** 内置 Hindsight 记忆（M16）。 */
 	readonly memory = new MockMemory({
@@ -1830,6 +1883,8 @@ export class MockServer {
 			entries: (id) => this.entries.get(id) ?? [],
 		});
 		if (searchRes) return searchRes;
+		const attnRes = await this.attention.handle(req, p, m);
+		if (attnRes) return attnRes;
 		const asstRes = await this.assistant.handle(req, p, m);
 		if (asstRes) return asstRes;
 		const botsRes = await this.bots.handle(req, p, m);
@@ -2545,31 +2600,8 @@ export class MockServer {
 		}
 		if (p === "devices/pair/approve")
 			return new Response(null, { status: 204 });
-		if (p === "secrets" && m === "GET") {
-			return json({
-				secrets: [
-					{
-						name: "omp/models/anthropic/apiKey",
-						mode: "proxy",
-						createdAt: NOW,
-						updatedAt: NOW - 3_600_000,
-					},
-					{
-						name: "git/github.com/token",
-						mode: "proxy",
-						hosts: ["github.com"],
-						createdAt: NOW,
-						updatedAt: NOW - 86_400_000,
-					},
-					{
-						name: "NPM_TOKEN",
-						mode: "env",
-						createdAt: NOW,
-						updatedAt: NOW - 2 * 86_400_000,
-					},
-				],
-			});
-		}
+		if (p === "secrets" && m === "GET")
+			return json({ secrets: GLOBAL_SECRETS });
 		if (p.startsWith("secrets/")) return new Response(null, { status: 204 });
 		if (p === "agent-config/files") {
 			return json({
@@ -4314,6 +4346,8 @@ export class MockServer {
 			s.deliver(msg);
 		}
 		if (threadId && this.publicSockets.size > 0) this.toPublic(threadId, msg);
+		// 构造期间（字段初始化先于 attention）也可能广播
+		this.attention?.observe(msg);
 	}
 
 	private frame(threadId: string, frame: Json) {

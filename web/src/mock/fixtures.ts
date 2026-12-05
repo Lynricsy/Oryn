@@ -1101,6 +1101,8 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.scheduledThread,
+			// M48：主 Bot 派出的 worker（侧栏「它派出的」；与下面几条一起覆盖等待输入 / 出错 / 工作中 / 空闲）
+			originBotId: M44_IDS.primary,
 			title: "每天早上同步上游并跑测试",
 			projectId: projects[1]?.id,
 			orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1f5",
@@ -1131,6 +1133,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.run3,
+			originBotId: M44_IDS.primary,
 			title: "nightly · 11-14 09:00",
 			projectId: oryn,
 			scheduleRun: { scheduleId: M9_IDS.projectSchedule, run: 3 },
@@ -1171,6 +1174,8 @@ export const threads: Thread[] = [
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a002",
+		// M48：专职 Bot「研究员」派出的 worker（另一条是 M11B 的 runner 线程）
+		originBotId: M44_IDS.researcher,
 		title: "\u{F0453} RETRY: 共用 orb 试另一种退避策略",
 		projectId: projects[0]?.id,
 		orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1e2",
@@ -1231,6 +1236,7 @@ export const threads: Thread[] = [
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a004",
+		originBotId: M44_IDS.primary,
 		title: "🐳 DOCKER: Docker provider 冻结后 orbd 重连",
 		projectId: projects[0]?.id,
 		pinned: true,
@@ -1240,6 +1246,7 @@ export const threads: Thread[] = [
 	}),
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a005",
+		originBotId: M44_IDS.primary,
 		title: "同步上游 can1357/oh-my-pi",
 		projectId: projects[1]?.id,
 		state: "error",
@@ -1255,6 +1262,7 @@ export const threads: Thread[] = [
 	}),
 	thread({
 		id: ENV_THREADS.setupFailed,
+		originBotId: M44_IDS.primary,
 		title: "🐘 PG: 接入 Postgres 测试数据库",
 		projectId: projects[0]?.id,
 		orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1e8",
@@ -1262,6 +1270,7 @@ export const threads: Thread[] = [
 	}),
 	thread({
 		id: ENV_THREADS.missingConfig,
+		originBotId: M44_IDS.primary,
 		title: "补全 CLI 的 shell 补全脚本",
 		projectId: projects[1]?.id,
 		orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1e9",
@@ -1312,6 +1321,7 @@ export const threads: Thread[] = [
 	}),
 	thread({
 		id: DESKTOP_THREADS.takenOver,
+		originBotId: M44_IDS.primary,
 		title: "🛒 BUY: 比价并下单测试物料",
 		projectId: projects[0]?.id,
 		orbId: TAKEN_OVER_ORB,
@@ -1341,6 +1351,7 @@ export const threads: Thread[] = [
 	// runner（M11b）
 	thread({
 		id: M11B_IDS.runnerThread,
+		originBotId: M44_IDS.researcher,
 		title: "🖥️ RUN: 在自己机器上排查登录页闪烁",
 		projectId: projects[0]?.id,
 		orbId: M11B_IDS.laptopOrb,
@@ -6056,6 +6067,99 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 		{ assistant: "例行夜间测试全部通过，和上次一样，不必打扰。" },
 		{ user: "好，补上吧" },
 		{ assistant: "好的，已经让写作线程去补 changelog 了。" },
+		// M48 主线活动行：派出线程（三次 create_thread）与出卡（结果 awaiting_owner）同一段幕后、说了一句；
+		// 线程回报后没说话；确认结果后建了定时、说了一句
+		{ user: "把发布前的检查拆给几个线程去做，旧的 nightly 运行线程删掉。" },
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "create_thread",
+					args: { title: "定时对话框两种模式", project: "oryn" },
+					text: toolJson({ ok: true, threadIds: [M9_IDS.spaceWorking] }),
+					details: { ok: true, threadIds: [M9_IDS.spaceWorking] },
+				},
+				{
+					name: "create_thread",
+					args: { title: "侧栏按定时折叠运行线程", project: "oryn" },
+					text: toolJson({ ok: true, threadIds: [M9_IDS.spaceNeedsYou] }),
+					details: { ok: true, threadIds: [M9_IDS.spaceNeedsYou] },
+				},
+				{
+					name: "create_thread",
+					args: { title: "补 M9 截图矩阵", project: "oryn" },
+					text: toolJson({ ok: true, threadIds: [M9_IDS.spaceIdle] }),
+					details: { ok: true, threadIds: [M9_IDS.spaceIdle] },
+				},
+			],
+		},
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "delete_thread",
+					args: { threadId: M9_IDS.run3 },
+					text: toolJson({
+						status: "awaiting_owner",
+						confirmationId: "cfm_01JDM48MAIN00000000000001",
+						note: "Waiting for the owner's confirmation. The result will arrive as an automatic message in this conversation; do not call the tool again.",
+					}),
+					details: {
+						status: "awaiting_owner",
+						confirmationId: "cfm_01JDM48MAIN00000000000001",
+						note: "Waiting for the owner's confirmation. The result will arrive as an automatic message in this conversation; do not call the tool again.",
+					},
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "派出去 3 个线程了。删旧的 nightly 运行线程要你点一下确认。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock_m48a" }),
+					details: { ok: true, messageId: "mmsg_mock_m48a" },
+				},
+			],
+		},
+		{
+			user: `[Oryn thread report · automatic] ${M9_IDS.spaceNeedsYou} is now awaiting_input (rep_01JDM48REPORT000000000001).\n${wrapUntrusted(
+				M9_IDS.spaceNeedsYou,
+				{
+					title: "📌 FOLD: 侧栏按定时折叠运行线程",
+					outcome: "needs_input",
+					question: "折叠计数要不要算已归档的运行？",
+				},
+			)}`,
+		},
+		{ assistant: "" },
+		{
+			user: `[Oryn confirmation · automatic] delete_thread ${M9_IDS.run3}: approved and done.`,
+		},
+		{
+			assistant: "",
+			calls: [
+				{
+					name: "set_schedule",
+					args: {
+						action: "set",
+						mode: "new_thread",
+						name: "发布前巡检",
+						kind: "cron",
+						cron: "0 9 * * 1-5",
+						prompt: "检查发布前各线程的进展，列出卡住的线程与原因。",
+					},
+					text: toolJson({ ok: true }),
+					details: { ok: true },
+				},
+				{
+					name: "tell_owner",
+					args: {
+						text: "旧线程删掉了；另外建了工作日早上 9 点的发布前巡检。",
+					},
+					text: toolJson({ ok: true, messageId: "mmsg_mock_m48b" }),
+					details: { ok: true, messageId: "mmsg_mock_m48b" },
+				},
+			],
+		},
 	]);
 	// 专职 Bot「研究员」（M44）：主线上是它自己的工作汇报，另有一个主人开的对话
 	const researcherMain = scriptTranscript("rm", NOW - 5 * HOUR, [
