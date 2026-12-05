@@ -125,6 +125,27 @@ func (zeros) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// 演示录像（M47）：mp4 / webm 能嗅探出来；QuickTime 与嗅探不出的片段按扩展名，不依赖系统的 mime.types。
+func TestSniffMimeVideo(t *testing.T) {
+	box := func(brand string) []byte {
+		return append([]byte("\x00\x00\x00\x18ftyp"+brand+"\x00\x00\x02\x00"+brand+"isom"), make([]byte, 64)...)
+	}
+	for _, c := range []struct {
+		head []byte
+		name string
+		want string
+	}{
+		{box("mp42"), "demo.mp4", "video/mp4"},
+		{[]byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"), "demo.webm", "video/webm"},
+		{box("qt  "), "Screen Recording.MOV", "video/quicktime"},
+		{[]byte{0, 1, 2, 3}, "clip.mp4", "video/mp4"},
+		{[]byte{0, 1, 2, 3}, "clip.webm", "video/webm"},
+		{[]byte{0, 1, 2, 3}, "clip.mov", "video/quicktime"},
+	} {
+		assert.Equal(t, c.want, SniffMime(c.head, c.name), c.name)
+	}
+}
+
 func TestDeliverBindsAndUploadsMissing(t *testing.T) {
 	var puts []string
 	files := map[string][]byte{}

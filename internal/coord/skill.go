@@ -81,12 +81,14 @@ func nativeClass(name string) opClass {
 	return opWrite
 }
 
-// SkillFiles 返回全局助手全部内置技能（oryn 与 oryn-docs）的文件：omp-home 相对路径（skills/<技能>/…）→ 内容。
+// SkillFiles 返回全局助手全部内置技能（oryn、oryn-docs 与 learn-from-demonstration）的文件：omp-home 相对路径
+// （skills/<技能>/…）→ 内容。
 func SkillFiles() map[string][]byte { return skillFiles() }
 
 var skillFiles = sync.OnceValue(func() map[string][]byte {
 	files := buildSkillFiles()
 	maps.Copy(files, buildDocsSkillFiles())
+	maps.Copy(files, buildDemoSkillFiles())
 	return files
 })
 

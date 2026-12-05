@@ -3481,7 +3481,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 
 ### 技能下发
 
-`coord.SkillFiles()` 由内嵌规格、策略表与原生工具定义生成 `skills/oryn/SKILL.md`、`skills/oryn/domains/<域>.md`（18 个）与 `skills/oryn/ops/<操作>.md`，并带上用户文档技能 `skills/oryn-docs/`（`internal/coord/userdocs/` 的每页原样下发，`SKILL.md` 由 `skilldocs/oryn-docs.md` 加生成的目录 `toc.md` 拼成），经 `orbs.DefaultSetup.CoordinatorSkill` 并入协调宿主的 omp-home（`~/.omp/agent/skills/<技能>/`，清单机制清理旧文件）。全局助手的 omp 以 `--skills oryn,oryn-docs` 启动，覆盖层强制 `skills.enabled`；Space 协调者仍 `--no-skills`，覆盖层不变。
+`coord.SkillFiles()` 由内嵌规格、策略表与原生工具定义生成 `skills/oryn/SKILL.md`、`skills/oryn/domains/<域>.md`（18 个）与 `skills/oryn/ops/<操作>.md`，并带上用户文档技能 `skills/oryn-docs/`（`internal/coord/userdocs/` 的每页原样下发，`SKILL.md` 由 `skilldocs/oryn-docs.md` 加生成的目录 `toc.md` 拼成）与演示学技能 `skills/learn-from-demonstration/SKILL.md`（M47，`skilldocs/learn-from-demonstration.md` 原样），经 `orbs.DefaultSetup.CoordinatorSkill` 并入协调宿主的 omp-home（`~/.omp/agent/skills/<技能>/`，清单机制清理旧文件）。全局助手的 omp 以 `--skills` 白名单启动（见 M44 一节），覆盖层强制 `skills.enabled`；Space 协调者仍 `--no-skills`，覆盖层不变。
 
 ## M27：客户端浏览器中继（Browser Relay）
 
@@ -4391,9 +4391,9 @@ access_tokens:
 - `AgentProfile` 的身份开头句与 persona 取对话所属的 Bot，主人手动开的对话也一样。
 - 同事段 `## Your colleagues`：专职 Bot 的对话总有这一段，说明自己是专职 Bot，并列出其它未归档 Bot 的名字与头衔；主 Bot 的对话只在有专职 Bot 时才有。本期 Bot 之间不能直接对话（B4），需要时请主人转交。M46 起改为：可以在共同的群聊房间里交流，房间之外仍不能直接联系，需要协作时可以用 `create_room` 提议建房间（主人批准）；每个同事后另附 `[id bot_…]`。见「M46：群聊房间」。
 - 技能命名：主 Bot 为 `bot-<名字>`，专职 Bot 为 `b<短 id>-<名字>`。目录名与 frontmatter 的 `name` 相同，`write_skill` 的结果给出 `skill://<全名>`。`bots.SkillFiles` 把全部未归档 Bot 的现行技能并入协调宿主的 omp-home。
-- 白名单：`threads.AgentProfile.Skills` 经 `LinkCtlAgentStartParams.skills` 下发（≤16 项，每项匹配 `^[a-z0-9*-]{1,64}$`）。主 Bot 的对话为 `[oryn, oryn-docs, bot-*]`，专职 Bot 的对话为 `[oryn, oryn-docs, b<短 id>-*]`。
+- 白名单：`threads.AgentProfile.Skills` 经 `LinkCtlAgentStartParams.skills` 下发（≤16 项，每项匹配 `^[a-z0-9*-]{1,64}$`）。主 Bot 的对话为 `[oryn, oryn-docs, learn-from-demonstration, bot-*]`，专职 Bot 的对话为 `[oryn, oryn-docs, learn-from-demonstration, b<短 id>-*]`（M47 起所有 Bot 都带系统技能 `learn-from-demonstration`）。
   - 协调宿主在 `web` 为真时用它拼 `--skills`：Core 按 glob 匹配技能名，`skill://` 只解析已加载的技能。两套前缀互不匹配，各 Bot 的技能互不可见。
-  - 有一项不合法 → ctl `invalid_params`。没收到时退回内置的 `oryn,oryn-docs,bot-*`，兼容旧控制面；旧 orbd 忽略这个参数，专职 Bot 的对话只会看不到自己的技能，不会看到别人的。
+  - 有一项不合法 → ctl `invalid_params`。没收到时退回内置的 `oryn,oryn-docs,learn-from-demonstration,bot-*`，兼容旧控制面；旧 orbd 忽略这个参数，专职 Bot 的对话只会看不到自己的技能，不会看到别人的。
   - Space 协调者与 `variant` 仍不加载技能。
 
 ### 自管理：`create_bot` / `archive_bot`

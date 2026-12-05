@@ -5579,6 +5579,14 @@
 	"attachments": {
 		"camera": "拍照",
 		"attach": "添加附件",
+		"menu": "附件",
+		"learnDemo": {
+			"item": "当作演示学成技能",
+			"hint": "mp4、webm 或 mov，10 分钟以内",
+			"message": "请用 learn-from-demonstration 从这段录像学成一个技能。",
+			"badType": "{{name}} 不是屏幕录像：请选择 mp4、webm 或 mov 视频",
+			"tooLarge": "{{name}} 超过 {{max}}：剪短录像后再试"
+		},
 		"tooMany": "每条消息最多 {{max}} 个附件",
 		"tooLarge": "超过单个附件上限 {{max}}",
 		"preparing": "处理中…",

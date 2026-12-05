@@ -16,6 +16,7 @@ import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
 import type * as ImagesLib from "../../lib/images";
+import { learnFromDemoMessage } from "../../lib/learn-from-demo";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import { ThreadPage } from "../../pages/ThreadPage";
 import { resetComposerDrafts } from "../../state/composer-drafts";
@@ -581,6 +582,65 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 	it("Space 聊天（协调对话）仍然没有附件入口", () => {
 		wrap(<Composer threadId={S} coordinator />);
 		expect(screen.queryByTestId("attach-file-input")).toBeNull();
+	});
+
+	it("附件菜单「当作演示学成技能」：视频进助手文件库，草稿接上固定提示，不自动发送（M47）", async () => {
+		uploadLib.mockResolvedValue({
+			id: "afl_demo",
+			name: "demo.mp4",
+			mime: "video/mp4",
+			size: 1,
+			sha256: "0".repeat(64),
+			scope: "conversation",
+			source: "upload",
+			createdAt: 1,
+		});
+		wrap(<Composer threadId={K} coordinator />);
+		type("先看看");
+		fireEvent.click(screen.getByTestId("attach-menu"));
+		expect(
+			screen.getByRole("menuitem", { name: i18n.t("attachments.attach") }),
+		).toBeTruthy();
+		const item = screen.getByRole("menuitem", {
+			name: i18n.t("attachments.learnDemo.item"),
+		});
+		fireEvent.click(item);
+		const input = screen.getByTestId("learn-demo-input") as HTMLInputElement;
+		expect(input.accept).toContain(".mov");
+		const video = new File(["x"], "demo.mp4", { type: "video/mp4" });
+		await act(async () => {
+			fireEvent.change(input, { target: { files: [video] } });
+		});
+		expect(uploadLib).toHaveBeenCalledWith(
+			video,
+			expect.objectContaining({ threadId: K }),
+		);
+		expect(box().value).toBe(`先看看\n\n${learnFromDemoMessage()}`);
+		expect(framesOf("prompt")).toEqual([]);
+	});
+
+	it("「当作演示学成技能」选了非视频：错误行说明原因，不上传、不改草稿", async () => {
+		wrap(<Composer threadId={K} coordinator />);
+		const notes = new File(["x"], "notes.txt", { type: "text/plain" });
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("learn-demo-input"), {
+				target: { files: [notes] },
+			});
+		});
+		expect(uploadLib).not.toHaveBeenCalled();
+		expect(box().value).toBe("");
+		expect(
+			screen.getByText(
+				i18n.t("attachments.learnDemo.badType", { name: "notes.txt" }),
+			),
+		).toBeTruthy();
+	});
+
+	it("普通线程只有回形针，没有附件菜单", () => {
+		wrap(<Composer threadId={A} />);
+		expect(screen.getByTestId("attach-file-input")).toBeTruthy();
+		expect(screen.queryByTestId("attach-menu")).toBeNull();
+		expect(screen.queryByTestId("learn-demo-input")).toBeNull();
 	});
 });
 

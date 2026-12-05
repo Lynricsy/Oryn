@@ -232,8 +232,8 @@ func (e *m44Env) stepSkills(t *testing.T) {
 	require.True(t, ok, "主 Bot 对话的 argv 带 --skills：%v", dumpA.Args)
 	skillsB, ok := dumpB.argValue("--skills")
 	require.True(t, ok, "第二个 Bot 对话的 argv 带 --skills：%v", dumpB.Args)
-	assert.Equal(t, "oryn,oryn-docs,bot-*", skillsA)
-	assert.Equal(t, "oryn,oryn-docs,"+prefixB+"*", skillsB)
+	assert.Equal(t, "oryn,oryn-docs,learn-from-demonstration,bot-*", skillsA)
+	assert.Equal(t, "oryn,oryn-docs,learn-from-demonstration,"+prefixB+"*", skillsB)
 
 	fullA, fullB := "bot-deploy-check", prefixB+"scan-notes"
 	assert.True(t, m44Matches(skillsA, fullA))

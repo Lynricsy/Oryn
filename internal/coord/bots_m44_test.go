@@ -193,7 +193,7 @@ func TestProfilePerBot(t *testing.T) {
 
 	prof, err := e.c.AgentProfile(e.ctx, mainB.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{SkillName, DocsSkillName, "b" + bots.ShortID(b) + "-*"}, prof.Skills)
+	assert.Equal(t, []string{SkillName, DocsSkillName, DemoSkillName, "b" + bots.ShortID(b) + "-*"}, prof.Skills)
 	assert.True(t, strings.HasPrefix(prof.SystemPrompt, "Your name is Ops."), prof.SystemPrompt[:80])
 	assert.Contains(t, prof.SystemPrompt, "You handle Ops.")
 	assert.Contains(t, prof.SystemPrompt, "## Your colleagues")
@@ -207,11 +207,11 @@ func TestProfilePerBot(t *testing.T) {
 	assert.Equal(t, b.ID, *conv.BotID)
 	prof, err = e.c.AgentProfile(e.ctx, conv.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{SkillName, DocsSkillName, "b" + bots.ShortID(b) + "-*"}, prof.Skills, "手动对话同样按所属 Bot")
+	assert.Equal(t, []string{SkillName, DocsSkillName, DemoSkillName, "b" + bots.ShortID(b) + "-*"}, prof.Skills, "手动对话同样按所属 Bot")
 
 	prof, err = e.c.AgentProfile(e.ctx, a.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{SkillName, DocsSkillName, "bot-*"}, prof.Skills)
+	assert.Equal(t, []string{SkillName, DocsSkillName, DemoSkillName, "bot-*"}, prof.Skills)
 	assert.Contains(t, prof.SystemPrompt, "- Ops", "主 Bot 也列出专职 Bot")
 	assert.NotContains(t, prof.SystemPrompt, "You handle Ops.")
 

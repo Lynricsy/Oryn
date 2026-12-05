@@ -5579,6 +5579,14 @@
 	"attachments": {
 		"camera": "Take a photo",
 		"attach": "Attach files",
+		"menu": "Attach",
+		"learnDemo": {
+			"item": "Learn a skill from a demo video",
+			"hint": "mp4, webm or mov, up to 10 minutes",
+			"message": "Please use learn-from-demonstration to learn a skill from this recording.",
+			"badType": "{{name}} isn't a screen recording: choose an mp4, webm or mov video",
+			"tooLarge": "{{name}} is larger than {{max}}: trim the recording and try again"
+		},
 		"tooMany": "At most {{max}} attachments per message",
 		"tooLarge": "Exceeds the {{max}} attachment limit",
 		"preparing": "Preparing…",

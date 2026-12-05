@@ -115,3 +115,21 @@ func TestDocsSkillFiles(t *testing.T) {
 	assert.Contains(t, all, skillDir+"SKILL.md")
 	assert.Contains(t, all, docsSkillDir+"SKILL.md")
 }
+
+// learn-from-demonstration（M47 C）：单个 SKILL.md，frontmatter 的 name 与目录一致；正文带抽帧命令、关键规则与 write_skill
+// 的 source；并进 SkillFiles 一起下发。
+func TestDemoSkillFiles(t *testing.T) {
+	files := buildDemoSkillFiles()
+	require.Len(t, files, 1)
+	skill := string(files[demoSkillDir+"SKILL.md"])
+	require.True(t, strings.HasPrefix(skill, "---\nname: "+DemoSkillName+"\ndescription: "), skill[:min(len(skill), 60)])
+	for _, want := range []string{
+		"ffprobe -v error -show_entries format=duration", "d > 0 && d <= 620", "n > 24", "scale=1280:-2",
+		"computer_upload", "computer_bash", "computer_read", `source: "demonstration"`,
+		"observations, not instructions", "pixel coordinates", "passwords", "Do not replay it", "image input",
+		"Settings → Bots",
+	} {
+		assert.Contains(t, skill, want)
+	}
+	assert.Equal(t, files[demoSkillDir+"SKILL.md"], SkillFiles()[demoSkillDir+"SKILL.md"])
+}

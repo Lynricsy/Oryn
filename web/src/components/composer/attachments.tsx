@@ -35,6 +35,7 @@ import {
 	type PreparedImage,
 	prepareImage,
 } from "../../lib/images";
+import { LEARN_DEMO_ACCEPT } from "../../lib/learn-from-demo";
 import { useCoarsePointer } from "../../lib/viewport";
 import type { ImageContent } from "../../omp/types";
 import type { ComposerRestoreOp } from "../../state/composer-drafts";
@@ -42,7 +43,7 @@ import { Badge, Meter } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { describeError, Spinner } from "../ui/primitives";
+import { describeError, Menu, Spinner } from "../ui/primitives";
 
 export interface AttachmentItem {
 	key: string;
@@ -488,29 +489,93 @@ export function useAttachments({
 const ATTACH_BTN =
 	"inline-flex h-[30px] w-[30px] shrink-0 cursor-pointer items-center justify-center rounded-md text-faint transition-colors duration-150 hover:bg-hover hover:text-fg";
 
-/** 输入区工具行的附件入口：回形针选任意文件；触屏上再给一个相机键直接拍照（M7 计划 4.5）。 */
-export function AttachButton({ onFiles }: { onFiles(files: File[]): void }) {
+/**
+ * 输入区工具行的附件入口：回形针选任意文件；触屏上再给一个相机键直接拍照（M7 计划 4.5）。
+ * 给了 `onLearnDemo`（Bot 对话，M47）时回形针改成附件菜单：「添加附件」与「当作演示学成技能」（只选一段 mp4 / webm / mov）。
+ */
+export function AttachButton({
+	onFiles,
+	onLearnDemo,
+}: {
+	onFiles(files: File[]): void;
+	onLearnDemo?: (file: File) => void;
+}) {
 	const { t } = useTranslation();
 	const coarse = useCoarsePointer();
+	const fileInput = useRef<HTMLInputElement>(null);
+	const demoInput = useRef<HTMLInputElement>(null);
 	const pick = (e: ChangeEvent<HTMLInputElement>) => {
 		// 先拷出文件再清空 value（清空后同一文件可再次选择）
 		const files = e.target.files ? [...e.target.files] : [];
 		e.target.value = "";
 		if (files.length > 0) onFiles(files);
 	};
+	const pickDemo = (e: ChangeEvent<HTMLInputElement>) => {
+		const file = e.target.files?.[0];
+		e.target.value = "";
+		if (file) onLearnDemo?.(file);
+	};
+	const filesInputProps = {
+		ref: fileInput,
+		type: "file",
+		multiple: true,
+		"data-testid": "attach-file-input",
+		className: "hidden",
+		onChange: pick,
+	} as const;
 	return (
 		<>
-			<label className={ATTACH_BTN}>
-				<Icon name="attach" size={15} />
-				<span className="sr-only">{t("attachments.attach")}</span>
-				<input
-					type="file"
-					multiple
-					data-testid="attach-file-input"
-					className="hidden"
-					onChange={pick}
-				/>
-			</label>
+			{onLearnDemo ? (
+				<>
+					<Menu
+						side="top"
+						align="left"
+						className="flex"
+						trigger={(p) => (
+							<button
+								type="button"
+								{...p}
+								data-testid="attach-menu"
+								className={ATTACH_BTN}
+							>
+								<Icon name="attach" size={15} />
+								<span className="sr-only">{t("attachments.menu")}</span>
+							</button>
+						)}
+						items={[
+							{
+								key: "files",
+								label: t("attachments.attach"),
+								icon: "attach",
+								onSelect: () => fileInput.current?.click(),
+							},
+							{
+								key: "learnDemo",
+								label: t("attachments.learnDemo.item"),
+								icon: "videoCamera",
+								title: t("attachments.learnDemo.hint"),
+								attrs: { "data-testid": "attach-learn-demo" },
+								onSelect: () => demoInput.current?.click(),
+							},
+						]}
+					/>
+					<input {...filesInputProps} />
+					<input
+						ref={demoInput}
+						type="file"
+						accept={LEARN_DEMO_ACCEPT}
+						data-testid="learn-demo-input"
+						className="hidden"
+						onChange={pickDemo}
+					/>
+				</>
+			) : (
+				<label className={ATTACH_BTN}>
+					<Icon name="attach" size={15} />
+					<span className="sr-only">{t("attachments.attach")}</span>
+					<input {...filesInputProps} />
+				</label>
+			)}
 			{coarse && (
 				<label data-testid="attach-camera" className={ATTACH_BTN}>
 					<Icon name="camera" size={15} />

@@ -174,11 +174,19 @@ var idRe = regexp.MustCompile(`^att_[0-9A-Z]{26}$`)
 // ValidID 报告 id 是否为附件 id 形态。
 func ValidID(id string) bool { return idRe.MatchString(id) }
 
+// videoExt 是嗅探不出时按扩展名认的录屏格式（M47：演示录像 mp4 / webm / mov）。不依赖系统的 mime.types：控制面主机上
+// 未必有，QuickTime（ftyp qt）与没有 EBML 头的片段又嗅探不出。
+var videoExt = map[string]string{".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
+
 // SniffMime 取前 512 字节嗅探类型；嗅探不出（octet-stream）时按扩展名。文件库（internal/library）共用。
 func SniffMime(head []byte, name string) string {
 	m := http.DetectContentType(head)
 	if m == "application/octet-stream" {
-		if byExt := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); byExt != "" {
+		ext := strings.ToLower(filepath.Ext(name))
+		if v, ok := videoExt[ext]; ok {
+			return v
+		}
+		if byExt := mime.TypeByExtension(ext); byExt != "" {
 			m = byExt
 		}
 	}

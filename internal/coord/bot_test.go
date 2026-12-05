@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -190,6 +191,58 @@ func TestBotSelfToolsConfirmInAutoTurn(t *testing.T) {
 
 	resultMap(t, ce.call(asst, ToolSetEffort, `{"level":"low"}`, false))
 	assert.Equal(t, "low", deref(ce.primary().Effort), "思考档位在自动回合直接生效")
+}
+
+// write_skill 带 source = demonstration（M47 C）：主人回合也出卡，卡面是技能全文（超过缺省的 2000 字）；拒绝不写，
+// 批准后写入（写入者记为主人）；非法 source、删除带 source → invalid。
+func TestWriteSkillDemonstrationConfirms(t *testing.T) {
+	ce := newConfirmEnv(t)
+	withBots(ce.env)
+	asst := ce.assistant()
+	content := "# Export invoices\n\n" + strings.Repeat("Click the Export button in the top bar. ", 100) + "THE-END"
+	args, err := json.Marshal(map[string]any{"name": "export-invoices", "description": "Use to export invoices.", "content": content, "source": "demonstration"})
+	require.NoError(t, err)
+	listSkills := func() []db.BotSkill {
+		t.Helper()
+		skills, err := ce.st.Q.ListCurrentBotSkills(ce.ctx, "bot_primary")
+		require.NoError(t, err)
+		return skills
+	}
+
+	m := resultMap(t, ce.call(asst, ToolWriteSkill, string(args), true))
+	assert.Equal(t, "awaiting_owner", m["status"], "主人回合也出卡")
+	rejected := m["confirmationId"].(string)
+	assert.Empty(t, listSkills(), "批准之前不写")
+	var f map[string]any
+	require.Eventually(t, func() bool { return len(pending(t, ce.th, asst.ID)) == 1 }, 10*time.Second, 20*time.Millisecond)
+	require.NoError(t, json.Unmarshal(pending(t, ce.th, asst.ID)[0], &f))
+	assert.Equal(t, map[string]any{"action": ToolWriteSkill, "targetLabel": "export-invoices", "source": "demonstration"}, f["oryn"])
+	msg, _ := f["message"].(string)
+	assert.Greater(t, utf8.RuneCountInString(msg), confirmSummaryMax)
+	assert.True(t, strings.HasSuffix(msg, content), "卡面是技能全文")
+
+	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(rejected, false)))
+	assert.Contains(t, ce.result(), "rejected by the owner.")
+	assert.Empty(t, listSkills(), "拒绝不写")
+
+	approved := resultMap(t, ce.call(asst, ToolWriteSkill, string(args), false))["confirmationId"].(string)
+	require.NoError(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(approved, true)))
+	assert.Contains(t, ce.result(), "approved and done.")
+	skills := listSkills()
+	require.Len(t, skills, 1)
+	assert.Equal(t, "export-invoices", skills[0].Name)
+	assert.Equal(t, content, skills[0].Content)
+	assert.Equal(t, bots.ByOwner, skills[0].CreatedBy)
+
+	for _, bad := range []string{
+		`{"name":"x","description":"d","content":"c","source":"video"}`,
+		`{"name":"export-invoices","delete":true,"source":"demonstration"}`,
+	} {
+		r := ce.call(asst, ToolWriteSkill, bad, true)
+		require.True(t, r.IsError, bad)
+		assert.True(t, strings.HasPrefix(r.Text, CodeInvalid+":"), r.Text)
+	}
+	assert.Len(t, listSkills(), 1, "非法 source 不写也不删")
 }
 
 // set_effort 在线切主线档位；default 回到设置；主人改设置里的档位清掉覆盖（D5）。新主线按覆盖起步。

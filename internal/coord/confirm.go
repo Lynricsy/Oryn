@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,6 +27,8 @@ const (
 	confirmSweepEvery = time.Hour
 	// maxPendingConfirms 是每个对话同时待答的确认卡上限。
 	maxPendingConfirms = 5
+	// confirmSummaryMax 是确认卡正文的缺省字数上限。
+	confirmSummaryMax = 2000
 )
 
 // 确认卡的状态（assistant_confirmations.state）。
@@ -54,8 +57,10 @@ type confirmReq struct {
 	TargetLabel string
 	// Title 是卡片标题的英文一句（客户端没有对应文案时显示），如 `Delete thread "x" (thr_…)?`。
 	Title string
-	// Summary 是卡片正文。
+	// Summary 是卡片正文，按 SummaryMax 截断。
 	Summary string
+	// SummaryMax 是正文的字数上限；0 = confirmSummaryMax。只给正文本身已有上限、必须全文上卡的场合放宽（演示学来的技能）。
+	SummaryMax int
 	// AuditThread / AuditSchedule 是审计记录的目标线程与定时（可空）。
 	AuditThread, AuditSchedule string
 	// Args 是执行函数需要的参数（编成 JSON 存库）。
@@ -100,7 +105,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 		return nil, err
 	}
 	row := db.AssistantConfirmation{
-		ID: ids.New("cfm"), ThreadID: c.ThreadID, Action: r.Action, Target: r.Target, Summary: truncRunes(r.Summary, 2000),
+		ID: ids.New("cfm"), ThreadID: c.ThreadID, Action: r.Action, Target: r.Target, Summary: truncRunes(r.Summary, cmp.Or(r.SummaryMax, confirmSummaryMax)),
 		Params: string(params), State: confirmPending, CreatedAt: s.nowMs(),
 	}
 	if err := s.st.Q.InsertAssistantConfirmation(ctx, db.InsertAssistantConfirmationParams{

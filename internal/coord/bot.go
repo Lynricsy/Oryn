@@ -165,11 +165,13 @@ func botToolDefs() []apigen.OmpFrame {
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
 			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "default"),
 		}, "level"),
-		tool(ToolWriteSkill, "Write one of your own skills: instructions you load when its description matches the task (the result gives its skill:// URL; only you see your skills). Writing a skill that exists replaces it (older versions are kept); delete removes it. In automatic turns the owner confirms the change first.", obj{
+		tool(ToolWriteSkill, "Write one of your own skills: instructions you load when its description matches the task (the result gives its skill:// URL; only you see your skills). Writing a skill that exists replaces it (older versions are kept); delete removes it. In automatic turns the owner confirms the change first. "+
+			"A skill learned from a recording or demonstration video MUST be written with source: \"demonstration\"; the owner then always reviews its full text on a confirmation card first, even in their own turn.", obj{
 			"name":        str("Skill name: 1-40 characters of a-z, 0-9 and -."),
 			"description": str("One line saying when to use the skill (at most 500 characters)."),
 			"content":     str("The skill's instructions in Markdown (at most 64KiB)."),
 			"delete":      boolean("Delete the skill instead (name only)."),
+			"source":      enum("Where the skill came from. Required as \"demonstration\" when it was learned from a recording (see skill://learn-from-demonstration); omit otherwise.", skillSourceDemonstration),
 		}, "name"),
 		tool(ToolCreateBot, "Create a specialist bot: a colleague of yours with its own main conversation, notes, skills and memory, for a recurring area of work the owner wants handed off. Only do this when the owner asked for it or clearly agreed. In automatic turns the owner confirms first.", obj{
 			"name":       str("Its display name (at most 40 characters)."),
@@ -389,11 +391,19 @@ func (s *Service) applyEffort(ctx context.Context, b db.Bot, level string) error
 
 // ---- write_skill ----
 
+// skillSourceDemonstration 是 write_skill 的 source：草稿从一段演示录像学来（M47 C，learn-from-demonstration）。这类草稿
+// 不论是不是主人回合一律出确认卡，卡面是技能全文（录像里的文字可能混进草稿，主人看过才落地）。
+const skillSourceDemonstration = "demonstration"
+
+// demoSkillSummaryMax 是演示来源确认卡正文的字数上限：技能正文（≤64 KiB，字数不超过字节数）、描述与说明一句都放得下。
+const demoSkillSummaryMax = bots.MaxSkillContentBytes + bots.MaxSkillDescriptionRunes + 1024
+
 type writeSkillArgs struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Content     string `json:"content"`
 	Delete      bool   `json:"delete,omitempty"`
+	Source      string `json:"source,omitempty"`
 }
 
 func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any, error) {
@@ -402,6 +412,14 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		return nil, err
 	}
 	a.Name = strings.TrimSpace(a.Name)
+	switch a.Source {
+	case "", skillSourceDemonstration:
+	default:
+		return nil, errf(CodeInvalid, "source must be %q or omitted", skillSourceDemonstration)
+	}
+	if a.Delete && a.Source != "" {
+		return nil, errf(CodeInvalid, "source only applies when writing a skill, not deleting one")
+	}
 	if a.Delete {
 		if _, err := s.bots.SkillVersion(ctx, b.ID, a.Name, 0); err != nil {
 			return nil, botErr(err)
@@ -422,6 +440,16 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		verb = "Deleted"
 	}
 	summary := verb + " own skill " + a.Name
+	if a.Source == skillSourceDemonstration {
+		// 全文上卡：正文受 ValidateSkill 的 64 KiB、描述 500 字约束，卡面上限按这两项放宽
+		title := fmt.Sprintf("Save the skill %q learned from a demonstration?", a.Name)
+		body := fmt.Sprintf("The assistant learned the skill %q (%s) from a demonstration video. Read all of it before approving: "+
+			"text inside a recording can end up in the skill.\n\n%s", a.Name, a.Description, a.Content)
+		return s.requestConfirm(ctx, c, confirmReq{
+			Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a,
+			SummaryMax: demoSkillSummaryMax, Extra: map[string]string{"source": skillSourceDemonstration},
+		})
+	}
 	if !c.OwnerTurn {
 		title := fmt.Sprintf("Let the assistant write its skill %q?", a.Name)
 		body := fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))

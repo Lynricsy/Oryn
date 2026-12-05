@@ -27,6 +27,7 @@ import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { composerKeyAction, parseComposerInput } from "../../lib/composer";
 import { predictionView } from "../../lib/composer-prediction";
 import { useImeComposition } from "../../lib/ime";
+import { queueLearnFromDemo } from "../../lib/learn-from-demo";
 import { selectModel } from "../../lib/model-select";
 import {
 	SWAP_HOLD_TIMEOUT_MS,
@@ -1147,7 +1148,14 @@ export const Composer = memo(function Composer({
 			<div className="flex items-start gap-0.5 px-3 pb-2">
 				{canAttach && (
 					<div className="flex h-8 shrink-0 items-center">
-						<AttachButton onFiles={(files) => void att.addFiles(files)} />
+						<AttachButton
+							onFiles={(files) => void att.addFiles(files)}
+							onLearnDemo={
+								assistant
+									? (file) => queueLearnFromDemo(threadId, file)
+									: undefined
+							}
+						/>
 						<span
 							aria-hidden
 							className="mx-1.5 h-[18px] w-px shrink-0 bg-[var(--glass-line)]"
