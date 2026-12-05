@@ -71,7 +71,7 @@ Orca 设置页有 **What it can reach**（按连接器与权限算出，Full acc
 
 ## 4. 功能上可以借鉴的
 
-### 4.1 工作项（最值得做）
+### 4.1 工作项（跨线程的承诺与交付物）
 
 Orca 的 `items` 表：全库自增 `number`（#41，永不复用）、`owner_bot_id`、`title`、`done_means`、`status ∈ planned | working | waiting | needs_you | done | canceled`、`question_event`、`snoozed_until`；`item_links(kind ∈ dispatch | pr | url | file | automation)`；追加式 `item_events`（actor 区分 bot / owner / orca，`mail owed|sent` 表示还欠不欠所属聊天一封通知）；`version` 乐观并发；worker 与 PR 状态**读取时现算，不复制到 item 上**。[Orca 源码 `bot-items-schema.ts`、`bot-items.ts`]
 
@@ -81,13 +81,15 @@ Orca 的 `items` 表：全库自增 `number`（#41，永不复用）、`owner_bo
 - Needs you 必须带问题；`waiting` 必须写明在等什么（≤200 字）；有打开的 PR、活的 worker 或活的 wait 时不能 `done`，除非 `--force --reason`。[Orca 源码 `bot-items-edits.ts`、`bot-item-close-guard.ts`]
 - 所有 worker 撞到用量上限时，Orca 自己把 item 置为 waiting（actor = orca）。
 
-**对 Oryn [推断]**：M40 已经有「说到做到」的机制（回报不丢、提醒、意图日志），但承诺本身没有对象。工作项可以成为 M40 可靠性、M42 确认卡、M44 专职 Bot、M46 房间之间的公共骨架：确认卡、守门人卡、ask 都是「一个 item 进入 Needs you」，派出的线程是 item 的 `dispatch` 链接，`thread_reports` 的回报是 item 事件。它也顺带补上 3.1–3.4 全部 UI 所需的数据。
+**对 Oryn [推断]**：M40 已经有「说到做到」的机制（回报不丢、提醒、意图日志），但**跨线程的承诺和交付物**本身没有对象：「这周把 X 修好并合并」这类事可能跨多个工作线程、几次回报和一个 PR，现在只能散在主线消息与备忘里。工作项只该承担这一块：编号、`done_means`、`dispatch` / `pr` 链接、事件流与关闭守卫。
+
+**边界**：确认卡、守门人卡、ask 卡已经有各自的状态机与审批动作（过期、至多执行一次、底线、限额），工作项**不复制也不接管**它们的状态；需要时只以链接引用（「这个事项正在等某张卡」），「等你的」列表仍从卡片自身的事实源读取。否则会出现两套状态，卡片批了而事项还停在 Needs you 之类的不一致。
 
 ### 4.2 Needs you 的结构化提问
 
 Bot 写 `--ask '<≤140 字、以 ? 结尾>' --option … --recommended <n>`（最多 5 问、每问 8 个选项、可多选）；写入后 Orca 检查「选项写在正文里 / 没有问号 / 问题太长 / 术语」只回一句 Tip，不拦截；主人的回答就是一条评论，回到 Bot 的聊天并把 item 拉回 In progress。[Orca 源码 `bot-item-ask.ts`、`bot-item-ask-advice.ts`]
 
-**对 Oryn**：现有 ask 卡（`ui_request`）与确认卡可以统一到这个形状上，并沿用 Oryn 已有的推送一键作答。「推荐项」与「写得不好给 Tip」都便宜。
+**对 Oryn**：借鉴的是提问的**形状**——ask 卡（`ui_request`）加「推荐项」，写入时对「选项写在正文里 / 没有问号 / 太长」回一句 Tip；状态与审批仍归卡片自己，沿用已有的推送一键作答。
 
 ### 4.3 Look around（定时只读巡视 → 建议清单）
 
@@ -132,18 +134,20 @@ Orca 在「第一条主人消息处理完之前」每轮附加 `FIRST_RUN_RULES`
 
 ## 6. 融入路线 [判断]
 
+3.1–3.4 需要的数据大多已有事实源：待答卡（`assistant_confirmations`、`gate_reviews`、`ui_request`）、`awaiting_input` 的线程、`Schedule.botId` / `nextRunAt`、`GitHubTrigger.botId`、研究话题。所以先做**只读聚合**，深链回原卡片、沿用原有的审批动作；编号工作项放到后面，只管跨线程的承诺与交付物。
+
 | 阶段 | 内容 | 依赖 |
 |---|---|---|
-| **C1 工作项** | 工作项表（编号、状态、`done_means`、问题、链接、事件流、乐观并发）；确认卡 / 守门人卡 / ask 并进 Needs you；派出线程记 `origin_bot_id` 并作为 `dispatch` 链接；关闭守卫；Bot 工具 `item_*` | M40–M46 |
-| **C2 Bot 主页** | 右侧面板主页 / 连接 / 对话 / 文件；聊天活动行；侧栏 worker 挂在 Bot 下；「这个 Bot 能碰到什么」 | C1 |
-| **C3 等你的与接下来** | 收件箱与手机的跨 Bot「等你的」、跨自动化「接下来」、推荐项、答案撤销窗口 | C1 |
+| **C1 等你的与接下来（只读聚合）** | 收件箱与手机的跨 Bot「等你的」（深链到原卡片、按钮走原审批接口，不新增状态）；跨自动化「接下来」（按 `nextRunAt`）；派出线程记 `origin_bot_id`（聚合与侧栏都要用） | 现有数据 |
+| **C2 Bot 主页** | 右侧面板主页 / 连接 / 对话 / 文件，主页是 C1 聚合按 Bot 过滤；侧栏 worker 挂在 Bot 下；「这个 Bot 能碰到什么」；聊天活动行先覆盖现有结构化事件（派出线程、回报、出卡、建 / 改定时） | C1 |
+| **C3 工作项（承诺与交付物）** | 编号、`done_means`、`dispatch` / `pr` 链接、事件流、乐观并发、关闭守卫、Bot 工具 `item_*`；卡片只以链接引用，不并入其状态；主页加「在做的 / 计划的 / 已关闭的」事项分组，活动行加事项事件 | C2 |
 | **C4 主动与记忆** | 专职 Bot 的只读巡视 → 建议清单；记忆整理改动清单与撤销；私有日志浏览 | C2 |
 | **C5 上手** | 首轮规则；模板扩到十来个，带报告时机与触发提议 | 可独立 |
 
-C1 是其余各项的前提；C5 不依赖其它阶段，可以先做。
+C1 不改任何状态机，风险最低、收益立见；C5 不依赖其它阶段，可以并行。
 
 ## 7. 需要主人拍板的
 
-1. **要不要引入「工作项」对象**（C1）。它是 Orca 体验的根，但会改动确认卡、守门人卡、回报的数据路径，是一次中等规模的重构。
+1. **要不要引入「工作项」对象**（C3）。范围限定为跨线程的承诺与交付物，不接管卡片状态；在 C1、C2 落地后再看主线里还有多少承诺没处安放，再决定。
 2. **团队入口（Slack / Linear、Who can ask）做不做**。建议暂不做。
 3. **巡视给哪些 Bot**：只给专职 Bot，还是主 Bot 也合并进现有后台研究。
