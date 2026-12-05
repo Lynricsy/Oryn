@@ -458,27 +458,14 @@ func (s *Service) review(ctx context.Context, st Settings, r Request, a *analysi
 // reviewWith 用一个模型跑两阶段。
 func (s *Service) reviewWith(ctx context.Context, m ModelRef, in *reviewInput, skip1 bool) reviewResult {
 	res := reviewResult{model: m.String()}
-	if s.cfg.Consent != nil {
-		if err := s.cfg.Consent(ctx, m.Provider, m.ID); err != nil {
-			res.err = fmt.Errorf("AI data consent: %w", err)
-			return res
-		}
-	}
-	up, err := s.cfg.Upstream.Upstream(ctx, m.Provider, m.ID)
+	fwd, proto, err := s.cfg.route(ctx, m, s.protocol)
 	if err != nil {
-		res.err = fmt.Errorf("guard model upstream: %w", err)
+		res.err = err
 		return res
-	}
-	proto := s.protocol
-	if proto == "" {
-		if proto, err = ProtocolOf(up.Family); err != nil {
-			res.err = err
-			return res
-		}
 	}
 	if !skip1 {
 		res.stage = 1
-		text, err := CallTextVia(ctx, up.Forward, proto, m.ID, in.system, in.user(stage1Tail, ""), s.callTimeout)
+		text, err := CallTextVia(ctx, fwd, proto, m.ID, in.system, in.user(stage1Tail, ""), s.callTimeout)
 		// 没有文本、或不是 low / high：按拿不准（high）进第二阶段；调用本身失败才算审查失败
 		if err != nil && !errors.Is(err, ErrNoText) {
 			res.err = err
@@ -491,7 +478,7 @@ func (s *Service) reviewWith(ctx context.Context, m ModelRef, in *reviewInput, s
 	res.stage = 2
 	problem := ""
 	for range 2 {
-		raw, err := CallToolVia(ctx, up.Forward, proto, m.ID, in.system, in.user(stage2Tail, problem), assessAction, s.callTimeout)
+		raw, err := CallToolVia(ctx, fwd, proto, m.ID, in.system, in.user(stage2Tail, problem), assessAction, s.callTimeout)
 		if errors.Is(err, ErrNoToolCall) {
 			problem = "You did not call assess_action with a JSON object. Call it exactly once."
 			continue

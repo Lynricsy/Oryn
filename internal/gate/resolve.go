@@ -15,6 +15,12 @@ const GuardRole = "guard"
 // guardChain 是 GuardRole 的回落链。
 var guardChain = []string{GuardRole, "smol", "default"}
 
+// JudgeRole 是 M46 房间判官的角色名（拍板 R1）：它不是 config.yml 里的 role，而是 smol → default 的回落链。
+const JudgeRole = "judge"
+
+// judgeChain 是 JudgeRole 的回落链。
+var judgeChain = []string{"smol", "default"}
+
 // ErrModelUnresolved 表示无法从 config.yml 解析出守门人模型；此时审查一律当失败（出卡）。
 var ErrModelUnresolved = errors.New("gate: guard model cannot be resolved")
 
@@ -28,7 +34,8 @@ type ModelRef struct {
 func (m ModelRef) String() string { return m.Provider + "/" + m.ID }
 
 // ResolveModels 从 omp 的 config.yml 内容解析 role 的模型回落链（按优先级、去重）。role 为 GuardRole（或空）时
-// 依次取 guard、smol、default 各自选择器里能解析的每一项；其余 role 只看它自己。审查失败时按这个顺序换下一个模型。
+// 依次取 guard、smol、default 各自选择器里能解析的每一项；role 为 JudgeRole 时依次取 smol、default；
+// 其余 role 只看它自己。调用失败时按这个顺序换下一个模型。
 //
 // 选择器只支持最小子集：`provider/id`（可带 `:档位` 后缀，档位忽略）、`@role` 引用（防环）与 omp 的
 // `pi/<已知 role>` 别名；逗号（或数组）是回退链。通配（`*`）与只写模型 id 的写法不支持。
@@ -44,8 +51,11 @@ func ResolveModels(config []byte, role string) ([]ModelRef, error) {
 		r.known[k.Role] = true
 	}
 	chain := []string{role}
-	if role == "" || role == GuardRole {
+	switch role {
+	case "", GuardRole:
 		chain = guardChain
+	case JudgeRole:
+		chain = judgeChain
 	}
 	var out []ModelRef
 	var reasons []string
