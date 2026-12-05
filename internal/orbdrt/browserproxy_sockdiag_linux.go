@@ -92,16 +92,17 @@ func (s *sockDiag) query(src, dst net.IP, srcPort, dstPort int) (string, error) 
 	}
 	for {
 		n, _, err := syscall.Recvfrom(s.fd, s.buf[:], 0)
-		buf := s.buf[:n]
 		if err == syscall.EINTR {
 			continue
 		}
+		// 出错（含 SO_RCVTIMEO 超时）时 n 为 -1：先判错误与长度，再切片
 		if err != nil {
 			return "", err
 		}
 		if n < 16 {
 			return "", errors.New("sock_diag: short reply")
 		}
+		buf := s.buf[:n]
 		if binary.LittleEndian.Uint32(buf[8:]) != s.seq {
 			continue // 不是这次查询的应答
 		}
