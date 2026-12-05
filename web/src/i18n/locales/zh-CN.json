@@ -1706,7 +1706,9 @@
 		"swap_no_rollback": "没有可以回滚的更换：保留期已过，或旧 orb 已回收",
 		"token_limit": "有效的访问令牌已到上限（50 个），先吊销不用的再新建",
 		"workspace_saved": "工作区已保存，发一条消息即可恢复",
-		"workspace_restoring": "工作区正在恢复，等它完成后再试"
+		"workspace_restoring": "工作区正在恢复，等它完成后再试",
+		"import_in_progress": "这个来源正在导入，等它完成后再试",
+		"bot_memory_unavailable": "记忆不可用（未启用或没有配置 Hindsight），不能带记忆导出；取消勾选「含记忆」再试"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",
@@ -7390,6 +7392,132 @@
 		"entryHint": "名字、头衔、头像、persona、技能与主线备忘都在「Bots」里编辑。",
 		"entryOpen": "在 Bots 中编辑",
 		"handedTo": "交给「{{name}}」"
+	},
+	"botImport": {
+		"fromTemplate": "从模板创建",
+		"import": "导入",
+		"createAlt": "不想从空白写起？",
+		"title": {
+			"source": "导入 Bot",
+			"preview": "预览导入",
+			"report": "导入完成"
+		},
+		"subtitle": "从内置模板、Bot 包（.oryn-bot.json）或别的助手导入。确认之前会先给你看全文。",
+		"source": {
+			"label": "来源",
+			"templates": "模板",
+			"json": "粘贴或上传",
+			"assistant": "从别的助手"
+		},
+		"templates": {
+			"hint": "模板只含 persona、技能与例程。选一个先预览，确认后才会建 Bot。",
+			"skills_one": "{{count}} 个技能",
+			"skills_other": "{{count}} 个技能",
+			"routines_one": "{{count}} 个例程",
+			"routines_other": "{{count}} 个例程",
+			"use": "预览",
+			"useNamed": "预览模板「{{name}}」"
+		},
+		"json": {
+			"label": "Bot 包 JSON",
+			"placeholder": "把 .oryn-bot.json 的内容粘贴到这里",
+			"pick": "选择文件",
+			"drop": "Bot 包拖放区",
+			"dropHint": "也可以把文件拖到这里",
+			"preview": "预览"
+		},
+		"errors": {
+			"empty": "先粘贴 Bot 包的内容，或选择一个 .oryn-bot.json 文件。",
+			"too_large": "Bot 包超过 2 MiB。去掉记忆或过长的技能正文后再试。",
+			"invalid_json": "这不是有效的 JSON。旧助手回复里如果夹着说明文字，只复制 { 到 } 之间的部分。",
+			"read_failed": "读不出这个文件，换一个文件或直接粘贴内容。"
+		},
+		"assistant": {
+			"step1": "复制下面的提示词，发给你原来用的助手（Grok Bot、ChatGPT 自定义 GPT 等）。",
+			"step2": "它会按 Oryn 的格式把自己的指令、技能和例程整理成一段 JSON，不带任何密钥的值。",
+			"step3": "把得到的 JSON 粘贴回「粘贴或上传」，预览全文后再导入。",
+			"promptLabel": "给旧助手的导出提示词",
+			"copy": "复制提示词",
+			"copied": "已复制",
+			"copyFailed": "复制失败，请手动选中上面的文字复制。",
+			"next": "我拿到 JSON 了"
+		},
+		"status": {
+			"new": "新建",
+			"imported": "合并进「{{name}}」",
+			"name_conflict": "与「{{name}}」同名"
+		},
+		"preview": {
+			"injectionTitle": "这些文字会进入 Bot 的提示词",
+			"injectionBody": "persona、备忘、技能与例程的指令会原样成为 Bot 的提示词，Bot 会照着做。请通读下面的全文，只导入你信得过的内容。例程导入后一律暂停，密钥只留名字。",
+			"source": "来源：{{product}}",
+			"exportedAt": "导出于 {{when}}",
+			"packageWarnings": "包的警告",
+			"bots_one": "{{count}} 个 Bot",
+			"bots_other": "{{count}} 个 Bot",
+			"include": "导入「{{name}}」",
+			"conflictTitle": "与现有 Bot「{{name}}」同名",
+			"conflictRename": "改名新建",
+			"conflictRenameHint": "新建一个名为「{{name}} (2)」这样带序号的 Bot，现有的不受影响",
+			"conflictSkip": "跳过，不导入这个 Bot",
+			"mergeHint": "这个来源之前导入过：只补新增的技能、例程与记忆，不改现有的身份与备忘。",
+			"warnings": "警告",
+			"persona": "Persona（全文）",
+			"empty": "（空）",
+			"notes": "主线备忘",
+			"skills": "技能",
+			"routines": "例程",
+			"picked": "选了 {{n}} / {{total}}",
+			"imported": "已导入过",
+			"paused": "导入后暂停",
+			"expand": "展开全文",
+			"collapse": "收起",
+			"expandNamed": "展开「{{name}}」的全文",
+			"collapseNamed": "收起「{{name}}」的全文",
+			"memory_one": "同时导入 {{count}} 条记忆",
+			"memory_other": "同时导入 {{count}} 条记忆",
+			"memoryHint": "写进这个 Bot 的私有记忆（工作日志）。默认不导。",
+			"memoryPrimary": "主 Bot 没有私有记忆，不能导入记忆。",
+			"secrets": "需要重新填写的密钥",
+			"secretsHint": "包里只有名字，不带值。导入后到「设置 → 密钥」填写。",
+			"back": "换一个来源",
+			"submit_one": "导入 {{count}} 个 Bot",
+			"submit_other": "导入 {{count}} 个 Bot",
+			"submitNone": "没有要导入的 Bot"
+		},
+		"report": {
+			"summary": "新建 {{created}} 个，合并 {{merged}} 个，跳过 {{skipped}} 个。",
+			"outcome": {
+				"created": "已新建",
+				"merged": "已合并",
+				"skipped": "已跳过"
+			},
+			"skills": "技能",
+			"skillsWritten_one": "写入 {{count}} 个：{{names}}",
+			"skillsWritten_other": "写入 {{count}} 个：{{names}}",
+			"routines": "例程",
+			"routinesCreated_one": "建了 {{count}} 个定时（{{names}}），都处于暂停状态，检查后手动启用。",
+			"routinesCreated_other": "建了 {{count}} 个定时（{{names}}），都处于暂停状态，检查后手动启用。",
+			"enableRoutines": "去「自动化」启用",
+			"memory": "记忆",
+			"memoryWritten_one": "写入 {{count}} 条",
+			"memoryWritten_other": "写入 {{count}} 条",
+			"secrets": "密钥",
+			"fillSecrets": "去「密钥」填写",
+			"skippedItem": "跳过 {{name}}：{{reason}}",
+			"none": "无",
+			"openSettings": "Bot 设置",
+			"openMain": "打开主线",
+			"again": "再导入一个",
+			"done": "完成"
+		},
+		"export": {
+			"title": "导出",
+			"row": "导出为 Bot 包",
+			"hint": "身份、技能、例程与备忘存成 .oryn-bot.json，可以备份或导入另一台 Oryn。不含密钥、电脑绑定与对话记录。",
+			"memory": "含记忆",
+			"action": "导出"
+		}
 	},
 	"botComputer": {
 		"title": "电脑",

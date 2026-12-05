@@ -234,6 +234,11 @@ export function App(): ReactNode {
 								element={<SettingsPage section={s} />}
 							/>
 						))}
+						{/* 设置 → Bots → 导入（M47）：静态段优先于 `:botId` */}
+						<Route
+							path="settings/bots/import"
+							element={<SettingsPage section="bots" />}
+						/>
 						{/* 设置 → Bots 里某个 Bot 的详情（M44） */}
 						<Route
 							path="settings/bots/:botId"

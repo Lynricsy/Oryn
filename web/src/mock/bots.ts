@@ -14,6 +14,8 @@
  * - 屏（M45）：共享电脑上主 Bot 的屏是 `main`、专职 Bot 的是它的 `shortId`，独立电脑是 `main`；视图带 `screen`、`shared` 与借用的 Profile。
  *   `PUT | DELETE bots/{id}/computer/profile` 给这块屏借用 / 归还 Profile（经 `MockDesktop.setProfile`，被别的屏独占 → 409）；
  *   电脑还没有时先唤醒（建出来）；不用电脑 → 400。
+ * - 导入导出（M47，`MockBotImport` 经 deps 调用）：`activeBots`、`find`、`importCreate`（主人建、`shared`、带备忘）、
+ *   `importSkill`（主人写的新版本，与现行相同时不写）、`exportData`（现行技能与备忘）。
  */
 import type { Schemas, Thread } from "../api/client";
 import { MAIN_SCREEN } from "../lib/desktop-screens";
@@ -467,6 +469,101 @@ export class MockBots {
 			.slice(0, 15);
 		const f = this.deps.demo.save(main.id, `demo-${stamp}.mp4`, sizeBytes);
 		return json({ ...out, fileId: f.id, name: f.name });
+	}
+
+	/** 导入（M47）：未归档的 Bot（含主 Bot），供同名判断。 */
+	activeBots(): Bot[] {
+		return [
+			this.primary(),
+			...this.records.map((r) => r.bot).filter((b) => !b.archivedAt),
+		];
+	}
+
+	/** 导入（M47）：一个 Bot（含已归档的）。 */
+	find(id: string): Bot | undefined {
+		return this.get(id);
+	}
+
+	/** 导入（M47）：新建主人建的专职 Bot（电脑绑定 `shared`），同步建出主线；备忘非空时写入。推 `bots.changed`。 */
+	importCreate(
+		identity: Pick<Bot, "name" | "title" | "persona" | "avatarIcon">,
+		notes: string,
+	): Bot {
+		const now = Date.now();
+		const bot: Bot = {
+			id: `bot_mock${shortId().toUpperCase()}`,
+			shortId: shortId(),
+			isPrimary: false,
+			createdBy: "owner",
+			computerBinding: "shared",
+			createdAt: now,
+			...identity,
+		};
+		this.records.push({
+			bot,
+			notes: notes ? { text: notes, updatedAt: now } : { text: "" },
+			skills: [],
+		});
+		this.ensureMain(bot.id);
+		this.deps.broadcast({ type: "bots.changed" });
+		return bot;
+	}
+
+	/** 导入（M47）：写一个技能新版本（主人）；与现行版本相同时不写、返回 false。 */
+	importSkill(
+		botId: string,
+		name: string,
+		description: string,
+		content: string,
+	): boolean {
+		const versions =
+			this.record(botId)?.skills ??
+			(botId === M44_IDS.primary ? this.deps.primarySkills() : undefined);
+		if (!versions) return false;
+		const cur = versions.filter((v) => v.summary.name === name).at(-1);
+		if (
+			cur &&
+			!cur.summary.deleted &&
+			cur.content === content &&
+			cur.summary.description === description
+		)
+			return false;
+		versions.push({
+			summary: {
+				name,
+				version: (cur?.summary.version ?? 0) + 1,
+				description,
+				createdBy: "owner",
+				createdAt: Date.now(),
+				deleted: false,
+			},
+			content,
+		});
+		return true;
+	}
+
+	/** 导出（M47）：现行技能与备忘。 */
+	exportData(id: string):
+		| {
+				skills: { name: string; description: string; content: string }[];
+				notes: string;
+		  }
+		| undefined {
+		if (!this.get(id)) return undefined;
+		const r = this.record(id);
+		const versions = r ? r.skills : this.deps.primarySkills();
+		const latest = new Map<string, BotSkillVersion>();
+		for (const v of versions) latest.set(v.summary.name, v);
+		return {
+			skills: [...latest.values()]
+				.filter((v) => !v.summary.deleted)
+				.map((v) => ({
+					name: v.summary.name,
+					description: v.summary.description,
+					content: v.content,
+				})),
+			notes: (r ? r.notes : this.deps.primaryNotes()).text,
+		};
 	}
 
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {

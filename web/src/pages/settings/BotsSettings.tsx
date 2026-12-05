@@ -8,10 +8,12 @@
  *   `PUT bots/{id}/computer/binding`，改成「自己的电脑」先确认——没有时会新建一台；下面是电脑的状态与改绑附注 `note`；
  *   用电脑时再给它的屏借用一个浏览器 Profile（M45，`PUT | DELETE bots/{id}/computer/profile`，独占或只读））与归档状态。
  * 按 settings-ia「一个设置只有一个家」：Bot 的身份、技能与备忘只在这里编辑，「全局助手」页只放指向主 Bot 详情的入口（`BotsEntryCard`）。
+ * M47：列表页头与「新建 Bot」对话框里有「从模板创建」与「导入」，进 `/settings/bots/import`（`BotImport.tsx`）；
+ *   详情里有「导出」（`BotExportCard`，下载 `<名字>.oryn-bot.json`）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router";
+import { Link, useMatch, useNavigate, useParams } from "react-router";
 import {
 	type Bot,
 	type BotComputer,
@@ -69,6 +71,8 @@ import {
 } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
+import { BotExportCard } from "./BotExportCard";
+import { BotImportPage } from "./BotImport";
 import { BotSkillsCard } from "./BotSkillsCard";
 import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
 
@@ -223,6 +227,22 @@ function CreateBotDialog({
 				}}
 			>
 				<p className="text-muted text-xs">{t("bots.createHint")}</p>
+				<p data-testid="bot-create-alt" className="text-muted text-xs">
+					{t("botImport.createAlt")}{" "}
+					<Link
+						to="/settings/bots/import?from=templates"
+						className="text-accent-ink underline-offset-2 hover:underline"
+					>
+						{t("botImport.fromTemplate")}
+					</Link>
+					{" · "}
+					<Link
+						to="/settings/bots/import"
+						className="text-accent-ink underline-offset-2 hover:underline"
+					>
+						{t("botImport.import")}
+					</Link>
+				</p>
 				<FormField label={t("identity.name")}>
 					{(p) => (
 						<TextInput
@@ -279,6 +299,7 @@ function CreateBotDialog({
 /** `/settings/bots`：Bot 列表、新建与归档。 */
 function BotList(): ReactNode {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const q = useBots(true);
 	const archive = useArchiveToggle();
 	const [creating, setCreating] = useState(false);
@@ -294,9 +315,27 @@ function BotList(): ReactNode {
 			<Group
 				title={t("bots.listTitle")}
 				action={
-					<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
-						{t("bots.new")}
-					</Button>
+					<>
+						<Button
+							size="sm"
+							variant="ghost"
+							icon="sparkle"
+							onClick={() => navigate("/settings/bots/import?from=templates")}
+						>
+							{t("botImport.fromTemplate")}
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							icon="upload"
+							onClick={() => navigate("/settings/bots/import")}
+						>
+							{t("botImport.import")}
+						</Button>
+						<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
+							{t("bots.new")}
+						</Button>
+					</>
 				}
 			>
 				{warning && (
@@ -762,6 +801,13 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 					<BotSkillsCard botId={botId} />
 					<BotNotesCard key={botId} botId={botId} />
 					<BotComputerCard key={`computer-${botId}`} botId={botId} />
+					{bot && (
+						<BotExportCard
+							botId={botId}
+							name={name}
+							isPrimary={bot.isPrimary}
+						/>
+					)}
 				</>
 			)}
 			{bot && !bot.isPrimary && (
@@ -792,9 +838,11 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 	);
 }
 
-/** 设置 → Bots：没有 `:botId` 是列表，有则是该 Bot 的详情。 */
+/** 设置 → Bots：`/settings/bots/import` 是导入页；没有 `:botId` 是列表，有则是该 Bot 的详情。 */
 export default function BotsSettings(): ReactNode {
 	const { botId } = useParams();
+	const importing = useMatch("/settings/bots/import");
+	if (importing) return <BotImportPage />;
 	return botId ? <BotDetail botId={botId} /> : <BotList />;
 }
 

@@ -1706,7 +1706,9 @@
 		"swap_no_rollback": "There's no swap to roll back: the retention period ended or the old orb was reclaimed.",
 		"token_limit": "You've reached the limit of 50 active access tokens. Revoke unused ones before creating another.",
 		"workspace_saved": "The workspace is saved. Send a message to restore it.",
-		"workspace_restoring": "The workspace is being restored. Try again once it's done."
+		"workspace_restoring": "The workspace is being restored. Try again once it's done.",
+		"import_in_progress": "This source is already being imported. Try again once it's done.",
+		"bot_memory_unavailable": "Memory isn't available (off, or Hindsight isn't configured), so it can't be exported. Uncheck “Include memory” and try again."
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
@@ -7390,6 +7392,132 @@
 		"entryHint": "Name, title, avatar, persona, skills and main-conversation notes are edited under Bots.",
 		"entryOpen": "Edit in Bots",
 		"handedTo": "Handed to “{{name}}”"
+	},
+	"botImport": {
+		"fromTemplate": "From template",
+		"import": "Import",
+		"createAlt": "Rather not start from scratch?",
+		"title": {
+			"source": "Import bots",
+			"preview": "Review import",
+			"report": "Import finished"
+		},
+		"subtitle": "Import from a built-in template, a bot package (.oryn-bot.json) or another assistant. You'll see the full text before anything is created.",
+		"source": {
+			"label": "Source",
+			"templates": "Templates",
+			"json": "Paste or upload",
+			"assistant": "From another assistant"
+		},
+		"templates": {
+			"hint": "Templates contain only a persona, skills and routines. Pick one to review it first; nothing is created until you confirm.",
+			"skills_one": "{{count}} skill",
+			"skills_other": "{{count}} skills",
+			"routines_one": "{{count}} routine",
+			"routines_other": "{{count}} routines",
+			"use": "Review",
+			"useNamed": "Review template “{{name}}”"
+		},
+		"json": {
+			"label": "Bot package JSON",
+			"placeholder": "Paste the contents of a .oryn-bot.json file here",
+			"pick": "Choose file",
+			"drop": "Bot package drop zone",
+			"dropHint": "or drop the file here",
+			"preview": "Review"
+		},
+		"errors": {
+			"empty": "Paste a bot package first, or choose a .oryn-bot.json file.",
+			"too_large": "The bot package is over 2 MiB. Drop the memory or overly long skill bodies and try again.",
+			"invalid_json": "This isn't valid JSON. If the assistant wrapped it in explanations, copy only the part from { to }.",
+			"read_failed": "Couldn't read this file. Try another file or paste the contents instead."
+		},
+		"assistant": {
+			"step1": "Copy the prompt below and send it to the assistant you used before (Grok Bot, a ChatGPT custom GPT, …).",
+			"step2": "It packages its own instructions, skills and routines as JSON in Oryn's format, without any secret values.",
+			"step3": "Paste that JSON under “Paste or upload”, read the full text, then import.",
+			"promptLabel": "Export prompt for your old assistant",
+			"copy": "Copy prompt",
+			"copied": "Copied",
+			"copyFailed": "Couldn't copy. Select the text above and copy it by hand.",
+			"next": "I have the JSON"
+		},
+		"status": {
+			"new": "New",
+			"imported": "Merges into “{{name}}”",
+			"name_conflict": "Same name as “{{name}}”"
+		},
+		"preview": {
+			"injectionTitle": "This text becomes part of the bot's prompt",
+			"injectionBody": "The persona, notes, skills and routine instructions become the bot's prompt verbatim, and the bot will follow them. Read the full text below and only import what you trust. Routines are always imported paused; secrets keep only their names.",
+			"source": "Source: {{product}}",
+			"exportedAt": "exported {{when}}",
+			"packageWarnings": "Package warnings",
+			"bots_one": "{{count}} bot",
+			"bots_other": "{{count}} bots",
+			"include": "Import “{{name}}”",
+			"conflictTitle": "An existing bot is already named “{{name}}”",
+			"conflictRename": "Create it under a new name",
+			"conflictRenameHint": "Creates a numbered bot such as “{{name}} (2)”; the existing one is untouched",
+			"conflictSkip": "Skip this bot",
+			"mergeHint": "This source was imported before: only new skills, routines and memory are added; the existing identity and notes stay as they are.",
+			"warnings": "Warnings",
+			"persona": "Persona (full text)",
+			"empty": "(empty)",
+			"notes": "Main-thread notes",
+			"skills": "Skills",
+			"routines": "Routines",
+			"picked": "{{n}} of {{total}} selected",
+			"imported": "Already imported",
+			"paused": "Imported paused",
+			"expand": "Show full text",
+			"collapse": "Hide",
+			"expandNamed": "Show the full text of “{{name}}”",
+			"collapseNamed": "Hide the full text of “{{name}}”",
+			"memory_one": "Also import {{count}} memory entry",
+			"memory_other": "Also import {{count}} memory entries",
+			"memoryHint": "Written to this bot's private memory (work log). Off by default.",
+			"memoryPrimary": "The primary bot has no private memory, so memory can't be imported.",
+			"secrets": "Secrets to fill in again",
+			"secretsHint": "The package carries names only, never values. Fill them in under Settings → Secrets after importing.",
+			"back": "Choose another source",
+			"submit_one": "Import {{count}} bot",
+			"submit_other": "Import {{count}} bots",
+			"submitNone": "Nothing to import"
+		},
+		"report": {
+			"summary": "{{created}} created, {{merged}} merged, {{skipped}} skipped.",
+			"outcome": {
+				"created": "Created",
+				"merged": "Merged",
+				"skipped": "Skipped"
+			},
+			"skills": "Skills",
+			"skillsWritten_one": "{{count}} written: {{names}}",
+			"skillsWritten_other": "{{count}} written: {{names}}",
+			"routines": "Routines",
+			"routinesCreated_one": "{{count}} schedule created ({{names}}). It's paused; review it and turn it on yourself.",
+			"routinesCreated_other": "{{count}} schedules created ({{names}}). They're paused; review them and turn them on yourself.",
+			"enableRoutines": "Open Automations",
+			"memory": "Memory",
+			"memoryWritten_one": "{{count}} entry written",
+			"memoryWritten_other": "{{count}} entries written",
+			"secrets": "Secrets",
+			"fillSecrets": "Fill them in under Secrets",
+			"skippedItem": "Skipped {{name}}: {{reason}}",
+			"none": "None",
+			"openSettings": "Bot settings",
+			"openMain": "Open main thread",
+			"again": "Import another",
+			"done": "Done"
+		},
+		"export": {
+			"title": "Export",
+			"row": "Export as a bot package",
+			"hint": "Saves the identity, skills, routines and notes as .oryn-bot.json, for a backup or another Oryn. Secrets, computer binding and conversations are not included.",
+			"memory": "Include memory",
+			"action": "Export"
+		}
 	},
 	"botComputer": {
 		"title": "Computer",

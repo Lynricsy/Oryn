@@ -380,11 +380,11 @@ func (s *Service) importSkills(ctx context.Context, bot db.Bot, b Bot, bs apigen
 			rb.SkillsSkipped = append(rb.SkillsSkipped, apigen.BotImportSkipped{Name: sk.Name, Reason: reason})
 		}
 		switch {
-		case !selected(bs.Skills, sk.Key):
-			skip("未选择")
-			continue
 		case slices.Contains(seen.Skills, sk.Key):
 			skip("已导入过")
+			continue
+		case !selected(bs.Skills, sk.Key):
+			skip("未选择")
 			continue
 		}
 		cur, err := s.cfg.Bots.SkillVersion(ctx, bot.ID, sk.Name, 0)
@@ -413,11 +413,11 @@ func (s *Service) importRoutines(ctx context.Context, bot db.Bot, b Bot, bs apig
 			rb.RoutinesSkipped = append(rb.RoutinesSkipped, apigen.BotImportSkipped{Name: r.Name, Reason: reason})
 		}
 		switch {
-		case !selected(bs.Routines, r.Key):
-			skip("未选择")
-			continue
 		case slices.Contains(seen.Routines, r.Key):
 			skip("已导入过")
+			continue
+		case !selected(bs.Routines, r.Key):
+			skip("未选择")
 			continue
 		case s.cfg.Schedules == nil:
 			skip("定时服务不可用")

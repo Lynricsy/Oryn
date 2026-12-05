@@ -41,10 +41,11 @@ import { MockAccessTokens } from "./access-tokens";
 import { MockArtifacts } from "./artifacts";
 import { MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAutomation } from "./automation";
+import { MockBotImport } from "./bot-import";
 import { MockBots } from "./bots";
 import { MockBoxes } from "./boxes";
-import { MockDesktop } from "./desktop";
 import { MockComposer } from "./composer";
+import { MockDesktop } from "./desktop";
 import {
 	assistant,
 	buildM9Transcripts,
@@ -787,6 +788,27 @@ export class MockServer {
 			save: (threadId, name, size) =>
 				this.library.putDemo(threadId, name, size),
 		},
+	});
+	/** Bot 模板与导入导出（M47）：Bot 的增改经 `MockBots`，例程经定时的 `POST schedules`。 */
+	readonly botImport = new MockBotImport({
+		activeBots: () => this.bots.activeBots(),
+		bot: (id) => this.bots.find(id),
+		createBot: (identity, notes) => this.bots.importCreate(identity, notes),
+		writeSkill: (botId, name, description, content) =>
+			this.bots.importSkill(botId, name, description, content),
+		exportData: (id) => this.bots.exportData(id),
+		createSchedule: async (input) => {
+			const url = new URL("http://mock/api/v1/schedules");
+			const res = await this.automation.handle(
+				new Request(url, { method: "POST", body: JSON.stringify(input) }),
+				"schedules",
+				"POST",
+				url,
+			);
+			return res ?? json({ code: "not_found", message: "schedules" }, 404);
+		},
+		botSchedules: (botId) =>
+			this.automation.schedules.filter((s) => s.botId === botId),
 	});
 	/** 群聊房间（M46）：房间、成员、行与已读；主人发言后 mock 成员稍后回帖。 */
 	readonly rooms = new MockRooms({
@@ -1782,6 +1804,8 @@ export class MockServer {
 				return {};
 			}
 		};
+		const importRes = await this.botImport.handle(req, p, m, url);
+		if (importRes) return importRes;
 		const autoRes = await this.automation.handle(req, p, m, url);
 		if (autoRes) return autoRes;
 		const libRes = await this.library.handle(req, p, m, url);
