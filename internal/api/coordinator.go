@@ -54,6 +54,11 @@ var coordErrStatus = map[string]int{
 	// M26：列出 MCP 服务器的工具：SSE 服务器不支持；连接上游失败
 	coord.CodeUnsupportedTransport: http.StatusBadRequest,
 	coord.CodeUpstreamFailed:       http.StatusBadGateway,
+	// M47 演示模式：已在录 / 没有可取走的演示 / 主人没持有这块屏；视频超过上限
+	"already_recording": http.StatusConflict,
+	"not_recording":     http.StatusConflict,
+	"control_not_user":  http.StatusConflict,
+	coord.CodeTooLarge:  http.StatusRequestEntityTooLarge,
 }
 
 // writeCoordErr 写出协调层的错误：*coord.Error 按码映射，线程服务的错误按线程映射，其余按通用映射。

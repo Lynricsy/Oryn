@@ -28,6 +28,9 @@ const (
 	// FeatureDesktopScreens 是 M45 orbd 的 hello 特性：一台 orb 上可有多块屏（`main` 之外按需拉起、可 park）；desk 流头、
 	// computer.call / computer.cancel、profile.mode 与 /desktop/* 本机 API 认识 screen，desktop.state 带 screens[]。
 	FeatureDesktopScreens = "desktop-screens"
+	// FeatureDesktopDemo 是 M47 orbd 的 hello 特性：本机路由 /desktop/demo/start|stop|delete（主人持有控制时的演示录制），
+	// 控制状态带 demo。
+	FeatureDesktopDemo = "desktop-demo"
 	// EventDesktop 表示桌面镜像或 Profile 绑定变化（From == To == 当前状态）。
 	EventDesktop = "desktop"
 )

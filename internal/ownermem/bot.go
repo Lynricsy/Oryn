@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -198,38 +199,9 @@ func (s *Service) RecentBotJournal(ctx context.Context, shortID string, limit, m
 	if err != nil {
 		return "", err
 	}
-	q := url.Values{"tags": {tagBotJournal}, "tags_match": {"any_strict"}, "offset": {"0"}, "limit": {strconv.Itoa(limit)}}
-	var list struct {
-		Items []struct {
-			ID string `json:"id"`
-		} `json:"items"`
-	}
-	if err := b.Call(ctx, http.MethodGet, "/documents?"+q.Encode(), nil, &list); err != nil {
-		if hsStatus(err) == http.StatusNotFound {
-			return "", nil
-		}
-		return "", upstream("列出工作日志", err)
-	}
-	// 列表按更新时间倒序（最新在前）、不含原文，逐条读取；列出之后被删掉的略去
 	var lines []string
 	used := 0
-	for _, d := range list.Items {
-		if len(lines) == limit {
-			break
-		}
-		var doc struct {
-			OriginalText string `json:"original_text"`
-		}
-		if err := b.Call(ctx, http.MethodGet, "/documents/"+url.PathEscape(d.ID), nil, &doc); err != nil {
-			if hsStatus(err) == http.StatusNotFound {
-				continue
-			}
-			return "", upstream("读取工作日志", err)
-		}
-		text := strings.TrimSpace(doc.OriginalText)
-		if text == "" {
-			continue
-		}
+	err = eachBotJournal(ctx, b, limit, func(text string) bool {
 		line := "- " + text
 		n := utf8.RuneCountInString(line)
 		if len(lines) > 0 {
@@ -239,13 +211,76 @@ func (s *Service) RecentBotJournal(ctx context.Context, shortID string, limit, m
 			if len(lines) == 0 {
 				lines = append(lines, truncate(line, maxChars-1))
 			}
-			break
+			return false
 		}
 		lines = append(lines, line)
 		used += n
+		return true
+	})
+	if err != nil {
+		return "", err
 	}
 	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
 		lines[i], lines[j] = lines[j], lines[i]
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// BotJournalEntries 给出私有 bank 最近 limit 条工作日志的原文（`[日期] 内容`），按时间先后；bank 还没建时为空（M47 导出用）。
+func (s *Service) BotJournalEntries(ctx context.Context, shortID string, limit int) ([]string, error) {
+	b, err := s.botBankHandle(ctx, shortID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if err := eachBotJournal(ctx, b, limit, func(text string) bool {
+		out = append(out, text)
+		return true
+	}); err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
+	return out, nil
+}
+
+// eachBotJournal 按更新时间倒序（最新在前）逐条读出最多 limit 条工作日志的原文（去首尾空白、非空），交给 yield；
+// yield 返回假时停下。bank 还没建时什么也不做。
+func eachBotJournal(ctx context.Context, b *memory.Bank, limit int, yield func(text string) bool) error {
+	q := url.Values{"tags": {tagBotJournal}, "tags_match": {"any_strict"}, "offset": {"0"}, "limit": {strconv.Itoa(limit)}}
+	var list struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := b.Call(ctx, http.MethodGet, "/documents?"+q.Encode(), nil, &list); err != nil {
+		if hsStatus(err) == http.StatusNotFound {
+			return nil
+		}
+		return upstream("列出工作日志", err)
+	}
+	// 列表不含原文，逐条读取；列出之后被删掉的略去
+	n := 0
+	for _, d := range list.Items {
+		if n == limit {
+			break
+		}
+		var doc struct {
+			OriginalText string `json:"original_text"`
+		}
+		if err := b.Call(ctx, http.MethodGet, "/documents/"+url.PathEscape(d.ID), nil, &doc); err != nil {
+			if hsStatus(err) == http.StatusNotFound {
+				continue
+			}
+			return upstream("读取工作日志", err)
+		}
+		text := strings.TrimSpace(doc.OriginalText)
+		if text == "" {
+			continue
+		}
+		n++
+		if !yield(text) {
+			return nil
+		}
+	}
+	return nil
 }

@@ -127,6 +127,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	type ingested struct {
 		parsed ParsedEntry
 		entry  Entry
+		// user：主会话文件里新写入、落在活动分支上的 role = user 条目（交给 MessageObserver）
+		user bool
 	}
 	var out []ingested
 	main := isMainFile(p.File)
@@ -183,7 +185,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			out = append(out, ingested{parsed: pe, entry: Entry{
 				Seq: seq, File: p.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload,
-			}})
+			}, user: main && isNew && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__")})
 			if !main {
 				continue
 			}
@@ -247,6 +249,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 
 	var blobs []string
+	var msgs []UserMessage
 	entries := make([]Entry, 0, len(out))
 	for _, in := range out {
 		entries = append(entries, in.entry)
@@ -256,6 +259,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		blobs = append(blobs, in.parsed.BlobRefs...)
 		if main {
 			t.live.ApplyEntry(in.parsed.Type, in.parsed.Payload)
+		}
+		if in.user {
+			msgs = appendUserMessage(msgs, in.entry, *in.parsed.TurnTS, now)
 		}
 	}
 	// 先登记缺失 blob 的拉取，再推送条目：客户端收到条目后立即请求的 GET blobs/{sha} 能等到在途的拉取
@@ -294,6 +300,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		notifyTitle(s.observer(), t.id)
 	}
 	if len(entries) > 0 {
+		if mo, ok := s.observer().(MessageObserver); ok && len(msgs) > 0 {
+			mo.UserMessagesAppended(t.id, msgs)
+		}
 		s.observer().EntriesAppended(t.id)
 	}
 	return apigen.LinkCtlEntriesAppendResult{Accepted: true, Offset: p.EndOffset}, nil

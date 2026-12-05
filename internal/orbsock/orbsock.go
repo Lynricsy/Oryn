@@ -167,6 +167,8 @@ const (
 	CodeAlreadyRecording = "already_recording" // 桌面已在录制
 	CodeNotRecording     = "not_recording"     // 桌面没有在录制，也没有待取走的录制结果
 	CodeControlUser      = "control_user"      // 用户接管了桌面或有待答的 desktop_ask_user（控制状态 user / ask），不能开始录制
+	CodeDemoRecording    = "demo_recording"    // M47：主人正在这块屏上录演示，普通录制不能开始
+	CodeControlNotUser   = "control_not_user"  // M47：演示录制只能在主人持有这块屏的控制时开始
 
 	CodeTimeout = "timeout" // thread.wait 到时目标仍未静止
 
@@ -322,7 +324,8 @@ const (
 	RecordStoppedByAgent   = "agent"   // 调用方 stop
 	RecordStoppedByLimit   = "limit"   // 到达时长上限（10 分钟）自动停止
 	RecordStoppedByError   = "error"   // ffmpeg 自己退出，或显示失效
-	RecordStoppedByControl = "control" // 用户接管、agent 请求人工操作或回合结束：放开人工输入之前先停录
+	RecordStoppedByControl = "control" // 用户接管、agent 请求人工操作或回合结束：放开人工输入之前先停录；演示录制：控制交还或屏 park
+	RecordStoppedByOwner   = "owner"   // M47：主人（经控制面）结束演示录制
 )
 
 // DesktopRecording 是一次结束的录屏（desktop.record.stop 与 POST /desktop/record/stop 的结果）。

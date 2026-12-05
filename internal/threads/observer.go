@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // Observer 接收通知所需的线程事件（由 internal/notify 实现，M5 计划 3.1）。
@@ -31,6 +32,38 @@ type Observer interface {
 // TitleObserver 是 Observer 的可选扩展：线程自动标题写入库后调用，供 notify 立即唤醒正在等标题的完成通知。
 type TitleObserver interface {
 	TitleUpdated(threadID string)
+}
+
+// UserMessage 是一条刚入库的 user 消息：主会话文件里新写入、落在活动分支上的 role = user 条目（reset 重发的旧条目、
+// 写在活动分支之外的条目与子 agent 转录都不算）。Text 是 text 块以 "\n" 连接的原文（含控制面代发的 `[Oryn ` 前缀与
+// 末尾的附件块，由消费方按自己的口径过滤）；Images 是内联图片块数；TS 是消息时间（毫秒）。
+type UserMessage struct {
+	Seq    int64
+	TS     int64
+	Text   string
+	Images int
+}
+
+// MessageObserver 是 Observer 的可选扩展：一批条目提交入库后，把其中的 UserMessage 按入库顺序交给接收方（M47 输入框的
+// 习惯学习）。与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
+type MessageObserver interface {
+	UserMessagesAppended(threadID string, msgs []UserMessage)
+}
+
+// appendUserMessage 解析一条 user 条目并追加到 msgs；turnTS 为 0 时回落条目时间，再回落 now。解析失败的跳过。
+func appendUserMessage(msgs []UserMessage, e Entry, turnTS, now int64) []UserMessage {
+	m, ok := transcript.ParseMessage(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, Type: e.Type, Payload: e.Payload})
+	if !ok || m.Role != "user" {
+		return msgs
+	}
+	ts := turnTS
+	if ts == 0 && e.TS != nil {
+		ts = *e.TS
+	}
+	if ts == 0 {
+		ts = now
+	}
+	return append(msgs, UserMessage{Seq: e.Seq, TS: ts, Text: m.Text, Images: m.Images})
 }
 
 // StateEvent 是一次线程状态变化。Reason 只在 State == error 时可能非空（所在 orb 失败的原因，或 agent 没能启动的原因）。
@@ -112,6 +145,14 @@ func (l observerList) TitleUpdated(threadID string) {
 	for _, o := range l {
 		if to, ok := o.(TitleObserver); ok {
 			to.TitleUpdated(threadID)
+		}
+	}
+}
+
+func (l observerList) UserMessagesAppended(threadID string, msgs []UserMessage) {
+	for _, o := range l {
+		if mo, ok := o.(MessageObserver); ok {
+			mo.UserMessagesAppended(threadID, msgs)
 		}
 	}
 }

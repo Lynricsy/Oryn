@@ -845,6 +845,120 @@ func (e BotComputerBindingInputBinding) Valid() bool {
 	}
 }
 
+// Defines values for BotImportBotSelectionConflict.
+const (
+	BotImportConflictRename BotImportBotSelectionConflict = "rename"
+	BotImportConflictSkip   BotImportBotSelectionConflict = "skip"
+)
+
+// Valid indicates whether the value is a known member of the BotImportBotSelectionConflict enum.
+func (e BotImportBotSelectionConflict) Valid() bool {
+	switch e {
+	case BotImportConflictRename:
+		return true
+	case BotImportConflictSkip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotImportPreviewBotStatus.
+const (
+	BotImportImported     BotImportPreviewBotStatus = "imported"
+	BotImportNameConflict BotImportPreviewBotStatus = "name_conflict"
+	BotImportNew          BotImportPreviewBotStatus = "new"
+)
+
+// Valid indicates whether the value is a known member of the BotImportPreviewBotStatus enum.
+func (e BotImportPreviewBotStatus) Valid() bool {
+	switch e {
+	case BotImportImported:
+		return true
+	case BotImportNameConflict:
+		return true
+	case BotImportNew:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotImportPromptLang.
+const (
+	BotImportPromptEn BotImportPromptLang = "en"
+	BotImportPromptZh BotImportPromptLang = "zh"
+)
+
+// Valid indicates whether the value is a known member of the BotImportPromptLang enum.
+func (e BotImportPromptLang) Valid() bool {
+	switch e {
+	case BotImportPromptEn:
+		return true
+	case BotImportPromptZh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotImportReportBotOutcome.
+const (
+	BotImportCreated    BotImportReportBotOutcome = "created"
+	BotImportMerged     BotImportReportBotOutcome = "merged"
+	BotImportSkippedBot BotImportReportBotOutcome = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the BotImportReportBotOutcome enum.
+func (e BotImportReportBotOutcome) Valid() bool {
+	switch e {
+	case BotImportCreated:
+		return true
+	case BotImportMerged:
+		return true
+	case BotImportSkippedBot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotImportRoutineKind.
+const (
+	BotImportRoutineCron   BotImportRoutineKind = "cron"
+	BotImportRoutineEvery  BotImportRoutineKind = "every"
+	BotImportRoutineManual BotImportRoutineKind = "manual"
+)
+
+// Valid indicates whether the value is a known member of the BotImportRoutineKind enum.
+func (e BotImportRoutineKind) Valid() bool {
+	switch e {
+	case BotImportRoutineCron:
+		return true
+	case BotImportRoutineEvery:
+		return true
+	case BotImportRoutineManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BotPackageSchema.
+const (
+	BotPackageSchemaOrynBot BotPackageSchema = "oryn.bot"
+)
+
+// Valid indicates whether the value is a known member of the BotPackageSchema enum.
+func (e BotPackageSchema) Valid() bool {
+	switch e {
+	case BotPackageSchemaOrynBot:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BotSkillSummaryCreatedBy.
 const (
 	BotSkillByBot   BotSkillSummaryCreatedBy = "bot"
@@ -3047,6 +3161,24 @@ func (e OrbDesktopControlState) Valid() bool {
 	case OrbDesktopControlStateIdle:
 		return true
 	case OrbDesktopControlStateUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbDesktopDemoState.
+const (
+	OrbDesktopDemoStateRecording OrbDesktopDemoState = "recording"
+	OrbDesktopDemoStateStopped   OrbDesktopDemoState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the OrbDesktopDemoState enum.
+func (e OrbDesktopDemoState) Valid() bool {
+	switch e {
+	case OrbDesktopDemoStateRecording:
+		return true
+	case OrbDesktopDemoStateStopped:
 		return true
 	default:
 		return false
@@ -5744,6 +5876,21 @@ func (e WsServerBrowserRelayStateType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerComposerChangedType.
+const (
+	WsServerComposerChangedTypeComposerChanged WsServerComposerChangedType = "composer.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerComposerChangedType enum.
+func (e WsServerComposerChangedType) Valid() bool {
+	switch e {
+	case WsServerComposerChangedTypeComposerChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerEntriesType.
 const (
 	Entries WsServerEntriesType = "entries"
@@ -6155,6 +6302,42 @@ func (e ListResearchTopicsParamsState) Valid() bool {
 	case ResearchTopicFilterDone:
 		return true
 	case ResearchTopicFilterPaused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetBotImportPromptParamsLang.
+const (
+	BotImportPromptLangParamEn GetBotImportPromptParamsLang = "en"
+	BotImportPromptLangParamZh GetBotImportPromptParamsLang = "zh"
+)
+
+// Valid indicates whether the value is a known member of the GetBotImportPromptParamsLang enum.
+func (e GetBotImportPromptParamsLang) Valid() bool {
+	switch e {
+	case BotImportPromptLangParamEn:
+		return true
+	case BotImportPromptLangParamZh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportBotParamsMemory.
+const (
+	ExportBotMemoryOff ExportBotParamsMemory = "0"
+	ExportBotMemoryOn  ExportBotParamsMemory = "1"
+)
+
+// Valid indicates whether the value is a known member of the ExportBotParamsMemory enum.
+func (e ExportBotParamsMemory) Valid() bool {
+	switch e {
+	case ExportBotMemoryOff:
+		return true
+	case ExportBotMemoryOn:
 		return true
 	default:
 		return false
@@ -7842,6 +8025,44 @@ type BotComputerBindingInput struct {
 // BotComputerBindingInputBinding `shared` 共享电脑；`none` 不用电脑；`own` 给它一台自己的电脑（没有就建）
 type BotComputerBindingInputBinding string
 
+// BotComputerDemoResult 结束的演示录制（M47）
+type BotComputerDemoResult struct {
+	DurationMs int64 `json:"durationMs"`
+
+	// FileID 存进文件库的视频（作用域为这个 Bot 的主线对话）；`discard=true` 时省略
+	FileID *AssistantFileID `json:"fileId,omitempty"`
+
+	// Name 视频在文件库里的文件名；`discard=true` 时省略
+	Name      *string `json:"name,omitempty"`
+	SizeBytes int64   `json:"sizeBytes"`
+
+	// StoppedBy 结束原因：`owner`（这次 stop）、`control`、`limit`、`error`（同 `OrbDesktopDemo.stoppedBy`）
+	StoppedBy string `json:"stoppedBy"`
+
+	// Truncated 录制器没有正常收尾，视频可能不完整
+	Truncated *bool `json:"truncated,omitempty"`
+}
+
+// BotComputerDemoStarted 演示录制已开始（M47）
+type BotComputerDemoStarted struct {
+	// OrbID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）
+	//
+	// Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
+	OrbID OrbID `json:"orbId"`
+
+	// Screen 录的是哪块屏（`main` 或共享电脑上专职 Bot 的屏）
+	Screen string `json:"screen"`
+
+	// StartedAt UTC 毫秒时间戳
+	StartedAt TimestampMs `json:"startedAt"`
+}
+
+// BotComputerDemoStopInput 结束演示录制（M47）
+type BotComputerDemoStopInput struct {
+	// Discard 真 = 不存进文件库，直接从电脑上删除
+	Discard *bool `json:"discard,omitempty"`
+}
+
 // BotComputerProfileInput 给 Bot 的屏借用浏览器 Profile（M45）
 type BotComputerProfileInput struct {
 	// Mode orb 实际使用 Profile 的方式：`exclusive`（持有或等待持有租约，可回写）/ `readonly`（只读副本，从不回写）
@@ -7882,10 +8103,265 @@ type BotCreated struct {
 // BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 type BotID = string
 
+// BotImportBotSelection defines model for BotImportBotSelection.
+type BotImportBotSelection struct {
+	// Conflict 与现有 Bot 同名时：改名新建或跳过（缺省 skip）
+	Conflict *BotImportBotSelectionConflict `json:"conflict,omitempty"`
+	Include  bool                           `json:"include"`
+
+	// Memory 导入记忆（缺省否）；只写进专职 Bot 的私有记忆
+	Memory *bool `json:"memory,omitempty"`
+
+	// Routines 要导入的例程 `key`；省略 = 全部
+	Routines []string `json:"routines,omitempty"`
+
+	// Skills 要导入的技能 `key`；省略 = 全部
+	Skills []string `json:"skills,omitempty"`
+}
+
+// BotImportBotSelectionConflict 与现有 Bot 同名时：改名新建或跳过（缺省 skip）
+type BotImportBotSelectionConflict string
+
+// BotImportPreview defines model for BotImportPreview.
+type BotImportPreview struct {
+	Bots   []BotImportPreviewBot `json:"bots"`
+	Source *BotPackageSource     `json:"source,omitempty"`
+
+	// Warnings 全包的警告（未知字段、条数超限等）
+	Warnings []string `json:"warnings"`
+}
+
+// BotImportPreviewBot defines model for BotImportPreviewBot.
+type BotImportPreviewBot struct {
+	AvatarIcon *string `json:"avatarIcon,omitempty"`
+
+	// ExistingBotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	ExistingBotID *BotID `json:"existingBotId,omitempty"`
+
+	// Key 来源键：`id:<sourceId>` 或 `name:<小写名字>`；选择时用它
+	Key         string             `json:"key"`
+	MemoryCount int                `json:"memoryCount"`
+	Name        string             `json:"name"`
+	Notes       *string            `json:"notes,omitempty"`
+	Persona     string             `json:"persona"`
+	Routines    []BotImportRoutine `json:"routines"`
+
+	// Secrets 需要重新填写的密钥（只有名字）
+	Secrets []BotPackageSecret `json:"secrets"`
+	Skills  []BotImportSkill   `json:"skills"`
+
+	// Status `new` 新建；`imported` 导入过，合并进 `existingBotId`（只补新增）；`name_conflict` 与现有 Bot `existingBotId` 同名（改名新建或跳过）
+	Status   BotImportPreviewBotStatus `json:"status"`
+	Title    *string                   `json:"title,omitempty"`
+	Warnings []string                  `json:"warnings"`
+}
+
+// BotImportPreviewBotStatus `new` 新建；`imported` 导入过，合并进 `existingBotId`（只补新增）；`name_conflict` 与现有 Bot `existingBotId` 同名（改名新建或跳过）
+type BotImportPreviewBotStatus string
+
+// BotImportPrompt defines model for BotImportPrompt.
+type BotImportPrompt struct {
+	Lang BotImportPromptLang `json:"lang"`
+
+	// Text 复制给旧助手的导出提示词（Markdown）
+	Text string `json:"text"`
+}
+
+// BotImportPromptLang defines model for BotImportPrompt.Lang.
+type BotImportPromptLang string
+
+// BotImportReport defines model for BotImportReport.
+type BotImportReport struct {
+	Bots     []BotImportReportBot `json:"bots"`
+	Warnings []string             `json:"warnings"`
+}
+
+// BotImportReportBot defines model for BotImportReportBot.
+type BotImportReportBot struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID *BotID `json:"botId,omitempty"`
+
+	// Generation 台账里这个来源的代数（归档后再导入 + 1）
+	Generation *int   `json:"generation,omitempty"`
+	Key        string `json:"key"`
+
+	// MemoryNote 选了记忆却没有全部写入时的原因（如记忆不可用）
+	MemoryNote    *string `json:"memoryNote,omitempty"`
+	MemoryWritten int     `json:"memoryWritten"`
+
+	// Name 实际使用的名字（改名新建时带序号）
+	Name    string                    `json:"name"`
+	Outcome BotImportReportBotOutcome `json:"outcome"`
+
+	// RoutinesCreated 新建的定时（一律暂停）
+	RoutinesCreated []BotImportReportRoutine `json:"routinesCreated"`
+	RoutinesSkipped []BotImportSkipped       `json:"routinesSkipped"`
+
+	// Secrets 需要重新填写的密钥
+	Secrets       []BotPackageSecret `json:"secrets"`
+	SkillsSkipped []BotImportSkipped `json:"skillsSkipped"`
+	SkillsWritten []string           `json:"skillsWritten"`
+	Warnings      []string           `json:"warnings"`
+}
+
+// BotImportReportBotOutcome defines model for BotImportReportBot.Outcome.
+type BotImportReportBotOutcome string
+
+// BotImportReportRoutine defines model for BotImportReportRoutine.
+type BotImportReportRoutine struct {
+	// Name 实际使用的定时名（重名时带序号）
+	Name       string `json:"name"`
+	ScheduleID string `json:"scheduleId"`
+}
+
+// BotImportRequest defines model for BotImportRequest.
+type BotImportRequest struct {
+	// Package M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
+	// bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
+	// 不进包：电脑绑定（导入后一律 `shared`）、GitHub 触发、Webhook 密钥、头像图片、思考档位、对话记录。
+	Package   BotPackage         `json:"package"`
+	Selection BotImportSelection `json:"selection"`
+}
+
+// BotImportRoutine defines model for BotImportRoutine.
+type BotImportRoutine struct {
+	Cron        *string `json:"cron,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Every       *string `json:"every,omitempty"`
+
+	// Imported 台账里已有，导入时跳过
+	Imported bool `json:"imported"`
+
+	// Key 内容摘要 `sha256(name + "\n" + prompt)`（十六进制），选择时用它
+	Key      string               `json:"key"`
+	Kind     BotImportRoutineKind `json:"kind"`
+	Name     string               `json:"name"`
+	Prompt   string               `json:"prompt"`
+	Timezone string               `json:"timezone"`
+}
+
+// BotImportRoutineKind defines model for BotImportRoutine.Kind.
+type BotImportRoutineKind string
+
+// BotImportSelection defines model for BotImportSelection.
+type BotImportSelection struct {
+	// Bots 按预览里的 Bot `key` 选择；没列出的 Bot 不导入
+	Bots map[string]BotImportBotSelection `json:"bots"`
+}
+
+// BotImportSkill defines model for BotImportSkill.
+type BotImportSkill struct {
+	Content     string `json:"content"`
+	Description string `json:"description"`
+
+	// Imported 台账里已有（导入过，含主人后来删掉的），导入时跳过
+	Imported bool `json:"imported"`
+
+	// Key 内容摘要 `sha256(name + "\n" + content)`（十六进制），选择时用它
+	Key string `json:"key"`
+
+	// Name 规范化后的技能名
+	Name string `json:"name"`
+}
+
+// BotImportSkipped defines model for BotImportSkipped.
+type BotImportSkipped struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
 // BotList defines model for BotList.
 type BotList struct {
 	// Bots 主 Bot 在前，专职 Bot 按创建先后
 	Bots []Bot `json:"bots"`
+}
+
+// BotPackage M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
+// bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
+// 不进包：电脑绑定（导入后一律 `shared`）、GitHub 触发、Webhook 密钥、头像图片、思考档位、对话记录。
+type BotPackage struct {
+	Bots   []BotPackageBot   `json:"bots"`
+	Schema BotPackageSchema  `json:"schema"`
+	Source *BotPackageSource `json:"source,omitempty"`
+
+	// Version 固定为 1
+	Version int `json:"version"`
+}
+
+// BotPackageSchema defines model for BotPackage.Schema.
+type BotPackageSchema string
+
+// BotPackageBot defines model for BotPackageBot.
+type BotPackageBot struct {
+	// AvatarIcon 单个字形（如 emoji）；不合法时丢弃
+	AvatarIcon *string            `json:"avatarIcon,omitempty"`
+	Memory     []BotPackageMemory `json:"memory,omitempty"`
+	Name       string             `json:"name"`
+
+	// Notes 主线备忘
+	Notes *string `json:"notes,omitempty"`
+
+	// Persona persona（第二人称写这个 Bot 的职责与风格）
+	Persona  *string             `json:"persona,omitempty"`
+	Routines []BotPackageRoutine `json:"routines,omitempty"`
+	Secrets  []BotPackageSecret  `json:"secrets,omitempty"`
+	Skills   []BotPackageSkill   `json:"skills,omitempty"`
+
+	// SourceID 来源里的 Bot id（`[A-Za-z0-9._:-]{1,128}`）；再导入同一来源时据此合并。省略时按小写名字识别
+	SourceID *string `json:"sourceId,omitempty"`
+	Title    *string `json:"title,omitempty"`
+}
+
+// BotPackageMemory defines model for BotPackageMemory.
+type BotPackageMemory struct {
+	// Content 一条工作日志
+	Content string `json:"content"`
+}
+
+// BotPackageRoutine defines model for BotPackageRoutine.
+type BotPackageRoutine struct {
+	// Cron 5 段 cron 表达式（与 every 二选一；都没有或不合法 = 手动触发）
+	Cron *string `json:"cron,omitempty"`
+
+	// Description 说明（导入时退成手动触发会把原时间写进这里）
+	Description *string `json:"description,omitempty"`
+
+	// Every 间隔，如 `30m`、`24h`（1m–8784h）
+	Every *string `json:"every,omitempty"`
+	Name  string  `json:"name"`
+
+	// Prompt 触发时交给 Bot 的完整指令
+	Prompt string `json:"prompt"`
+
+	// Timezone IANA 时区，如 `Asia/Shanghai`；省略 = UTC
+	Timezone *string `json:"timezone,omitempty"`
+}
+
+// BotPackageSecret 需要主人重新填写的密钥：只有名字与说明，任何值字段都会被丢弃
+type BotPackageSecret struct {
+	Description *string `json:"description,omitempty"`
+	Name        string  `json:"name"`
+}
+
+// BotPackageSkill defines model for BotPackageSkill.
+type BotPackageSkill struct {
+	// Content SKILL.md 正文（Markdown，≤64 KiB；外来 frontmatter 被剥掉）
+	Content string `json:"content"`
+
+	// Description 什么时候用这个技能（单行）
+	Description string `json:"description"`
+
+	// Name 技能名；不合 `^[a-z0-9-]{1,40}$` 时规范化并警告
+	Name string `json:"name"`
+}
+
+// BotPackageSource defines model for BotPackageSource.
+type BotPackageSource struct {
+	// ExportedAt 导出时间（ISO 8601）
+	ExportedAt *string `json:"exportedAt,omitempty"`
+
+	// Product 导出它的产品（Oryn、Grok Bot、ChatGPT…）
+	Product *string `json:"product,omitempty"`
 }
 
 // BotSkillDetail defines model for BotSkillDetail.
@@ -7922,6 +8398,25 @@ type BotSkillSummary struct {
 
 // BotSkillSummaryCreatedBy `bot` = Bot 在主人回合里直接写；`owner` = 主人批准了确认卡或在设置里操作
 type BotSkillSummaryCreatedBy string
+
+// BotTemplate defines model for BotTemplate.
+type BotTemplate struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+
+	// Package M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
+	// bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
+	// 不进包：电脑绑定（导入后一律 `shared`）、GitHub 触发、Webhook 密钥、头像图片、思考档位、对话记录。
+	Package BotPackage `json:"package"`
+
+	// Summary 一句话介绍
+	Summary string `json:"summary"`
+}
+
+// BotTemplateList defines model for BotTemplateList.
+type BotTemplateList struct {
+	Templates []BotTemplate `json:"templates"`
+}
 
 // Box defines model for Box.
 type Box struct {
@@ -8462,6 +8957,57 @@ type CatalogModel struct {
 	ThinkingDefault *string `json:"thinkingDefault,omitempty"`
 }
 
+// ComposerFeedbackInput defines model for ComposerFeedbackInput.
+type ComposerFeedbackInput struct {
+	// Accepted 主人接受（Tab / 点击）的候选原文
+	Accepted string `json:"accepted"`
+
+	// Shown 同一次展示的全部候选原文
+	Shown []string `json:"shown"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// ComposerHabit defines model for ComposerHabit.
+type ComposerHabit struct {
+	// Score 排序分（越大越靠前）
+	Score float64 `json:"score"`
+	Text  string  `json:"text"`
+}
+
+// ComposerPhrase defines model for ComposerPhrase.
+type ComposerPhrase struct {
+	CreatedAt int64 `json:"createdAt"`
+
+	// ID `phr_<ULID>`
+	ID string `json:"id"`
+
+	// Position 排序位置，越小越靠前
+	Position  int64  `json:"position"`
+	Text      string `json:"text"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// ComposerPhraseInput defines model for ComposerPhraseInput.
+type ComposerPhraseInput struct {
+	// Text 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点
+	Text string `json:"text"`
+}
+
+// ComposerPhraseList defines model for ComposerPhraseList.
+type ComposerPhraseList struct {
+	Phrases []ComposerPhrase `json:"phrases"`
+}
+
+// ComposerPhraseOrder defines model for ComposerPhraseOrder.
+type ComposerPhraseOrder struct {
+	// Ids 全部常用语的 id，按新顺序（不缺、不多、不重复）
+	Ids []string `json:"ids"`
+}
+
 // ComposerPrefs defines model for ComposerPrefs.
 type ComposerPrefs struct {
 	// DefaultTarget 首屏输入框默认选中的对象：`role` = config 里的 default role（普通 agent）；`assistant` = 全局助手
@@ -8470,6 +9016,38 @@ type ComposerPrefs struct {
 
 // ComposerPrefsDefaultTarget 首屏输入框默认选中的对象：`role` = config 里的 default role（普通 agent）；`assistant` = 全局助手
 type ComposerPrefsDefaultTarget string
+
+// ComposerSettings defines model for ComposerSettings.
+type ComposerSettings struct {
+	// Learning 从主人发的消息里学习习惯（缺省开）。关掉后不再写入，也不再给出习惯候选；已学的保留到清空或 90 天过期
+	Learning bool `json:"learning"`
+
+	// Phrases 在输入框里显示常用语（缺省开）
+	Phrases bool `json:"phrases"`
+}
+
+// ComposerShownInput defines model for ComposerShownInput.
+type ComposerShownInput struct {
+	// Shown 这次展示给主人的全部候选原文（Core 预测、常用语与习惯都可以；只有习惯会被计数），每条 ≤ 2000 字节
+	Shown []string `json:"shown"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// ComposerSuggestions defines model for ComposerSuggestions.
+type ComposerSuggestions struct {
+	// Habits 习惯候选（已排序、已淘汰，最多 20 条；学习关着或省略 scope 时为空），供本地前缀补全与补位
+	Habits []ComposerHabit `json:"habits"`
+
+	// Phrases 常用语原文（按排序；「显示常用语」关着时为空）
+	Phrases []string `json:"phrases"`
+
+	// Scope 习惯分组（`bot:<id>` / `project:<id>` / `owner`）；没给线程或这个线程不学习惯（隐藏对话）时省略
+	Scope *string `json:"scope,omitempty"`
+}
 
 // CoordinatorSandbox defines model for CoordinatorSandbox.
 type CoordinatorSandbox struct {
@@ -9718,8 +10296,9 @@ type LinkCtlAgentStartParams struct {
 	SessionDir string     `json:"sessionDir"`
 
 	// Skills M44：全局助手对话加载的技能白名单（omp `--skills` 的 glob，按技能名匹配），由控制面按对话所属的 Bot 下发：
-	// `[oryn, oryn-docs, bot-*]`（主 Bot）或 `[oryn, oryn-docs, b<短 id>-*]`（专职 Bot），各 Bot 的技能互不可见。
-	// 只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
+	// `[oryn, oryn-docs, learn-from-demonstration, bot-*]`（主 Bot）或 `[oryn, oryn-docs, learn-from-demonstration, b<短 id>-*]`
+	// （专职 Bot，M47 起含演示学技能），各 Bot 的技能互不可见。
+	// 只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,learn-from-demonstration,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
 	// 一律不加载技能。只有协调宿主接受。
 	Skills []string `json:"skills,omitempty"`
 
@@ -10153,6 +10732,7 @@ type LinkCtlHelloParams struct {
 	// 且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
 	// `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
 	// M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
+	// M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：主人持有控制时的演示录制，`control` 带 `demo`；只在有 `desktop` 时上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
 	Features    []string `json:"features,omitempty"`
 	OrbdVersion string   `json:"orbdVersion"`
@@ -12451,6 +13031,9 @@ type OrbDesktopControl struct {
 	// Ask `state=ask` 时：最早的那条待答请求
 	Ask *OrbDesktopAsk `json:"ask,omitempty"`
 
+	// Demo 这块屏上的演示录制（M47）：进行中，或已自动结束、结果还没被控制面取走；没有时省略
+	Demo *OrbDesktopDemo `json:"demo,omitempty"`
+
 	// State 桌面控制状态（优先级从高到低）：`ask` 有待答的 `desktop_ask_user` 请求（界面放开输入并显示横幅）；
 	// `user` 用户已接管；`agent` 本 orb 上有线程正在工作且用户未接管（界面只读观看）；`idle` 其余。
 	State OrbDesktopControlState `json:"state"`
@@ -12473,6 +13056,24 @@ type OrbDesktopControlRequestAction string
 // OrbDesktopControlState 桌面控制状态（优先级从高到低）：`ask` 有待答的 `desktop_ask_user` 请求（界面放开输入并显示横幅）；
 // `user` 用户已接管；`agent` 本 orb 上有线程正在工作且用户未接管（界面只读观看）；`idle` 其余。
 type OrbDesktopControlState string
+
+// OrbDesktopDemo 演示录制（M47 演示模式）：只由控制面的 `startBotComputerDemo` 在主人持有控制时开始，录下主人在这块屏上的操作。
+// 主人接管 / 续期不结束它；控制变为非主人持有（交还、自动交还）、屏被 park、10 分钟到点、显示失效时结束，
+// `state` 变为 `stopped`，直到控制面用 `stopBotComputerDemo` 取走结果后整个字段消失。
+type OrbDesktopDemo struct {
+	// DurationMs `stopped` 时：录了多久
+	DurationMs *int64 `json:"durationMs,omitempty"`
+
+	// StartedAt 开始录制的时间（Web 据此显示已录时长）
+	StartedAt TimestampMs         `json:"startedAt"`
+	State     OrbDesktopDemoState `json:"state"`
+
+	// StoppedBy `stopped` 时：结束原因 `control`（控制交还、自动交还或屏 park）、`limit`（10 分钟）、`error`（录制器退出或显示失效）
+	StoppedBy *string `json:"stoppedBy,omitempty"`
+}
+
+// OrbDesktopDemoState defines model for OrbDesktopDemo.State.
+type OrbDesktopDemoState string
 
 // OrbDesktopProfile defines model for OrbDesktopProfile.
 type OrbDesktopProfile struct {
@@ -17670,6 +18271,14 @@ type WsServerBrowserRelayState struct {
 // WsServerBrowserRelayStateType defines model for WsServerBrowserRelayState.Type.
 type WsServerBrowserRelayStateType string
 
+// WsServerComposerChanged M47：输入框的常用语、输入设置变了，或习惯被清空；发给全部私有连接。客户端据此让常用语、设置与候选查询失效
+type WsServerComposerChanged struct {
+	Type WsServerComposerChangedType `json:"type"`
+}
+
+// WsServerComposerChangedType defines model for WsServerComposerChanged.Type.
+type WsServerComposerChangedType string
+
 // WsServerEntries defines model for WsServerEntries.
 type WsServerEntries struct {
 	Entries []Entry `json:"entries"`
@@ -18479,6 +19088,24 @@ type ListBotsParams struct {
 	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
 }
 
+// GetBotImportPromptParams defines parameters for GetBotImportPrompt.
+type GetBotImportPromptParams struct {
+	// Lang 语言，缺省 zh
+	Lang *GetBotImportPromptParamsLang `form:"lang,omitempty" json:"lang,omitempty"`
+}
+
+// GetBotImportPromptParamsLang defines parameters for GetBotImportPrompt.
+type GetBotImportPromptParamsLang string
+
+// ExportBotParams defines parameters for ExportBot.
+type ExportBotParams struct {
+	// Memory 1 = 带私有记忆的工作日志
+	Memory *ExportBotParamsMemory `form:"memory,omitempty" json:"memory,omitempty"`
+}
+
+// ExportBotParamsMemory defines parameters for ExportBot.
+type ExportBotParamsMemory string
+
 // GetSkillOfBotParams defines parameters for GetSkillOfBot.
 type GetSkillOfBotParams struct {
 	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
@@ -18497,6 +19124,11 @@ type ListBoxActivityParams struct {
 // UndeployBoxAppParams defines parameters for UndeployBoxApp.
 type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
+}
+
+// GetComposerSuggestionsParams defines parameters for GetComposerSuggestions.
+type GetComposerSuggestionsParams struct {
+	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
 }
 
 // ListExternalThreadMessagesParams defines parameters for ListExternalThreadMessages.
@@ -19454,8 +20086,17 @@ type AuthSetupFinishJSONRequestBody = AuthSetupFinishRequest
 // CreateBotJSONRequestBody defines body for CreateBot for application/json ContentType.
 type CreateBotJSONRequestBody = BotCreate
 
+// ImportBotsJSONRequestBody defines body for ImportBots for application/json ContentType.
+type ImportBotsJSONRequestBody = BotImportRequest
+
+// PreviewBotImportJSONRequestBody defines body for PreviewBotImport for application/json ContentType.
+type PreviewBotImportJSONRequestBody = BotPackage
+
 // PutBotComputerBindingJSONRequestBody defines body for PutBotComputerBinding for application/json ContentType.
 type PutBotComputerBindingJSONRequestBody = BotComputerBindingInput
+
+// StopBotComputerDemoJSONRequestBody defines body for StopBotComputerDemo for application/json ContentType.
+type StopBotComputerDemoJSONRequestBody = BotComputerDemoStopInput
 
 // PutBotComputerProfileJSONRequestBody defines body for PutBotComputerProfile for application/json ContentType.
 type PutBotComputerProfileJSONRequestBody = BotComputerProfileInput
@@ -19495,6 +20136,24 @@ type CreateBrowserProxyJSONRequestBody = BrowserProxyCreate
 
 // UpdateBrowserProxyJSONRequestBody defines body for UpdateBrowserProxy for application/json ContentType.
 type UpdateBrowserProxyJSONRequestBody = BrowserProxyPatch
+
+// PostComposerFeedbackJSONRequestBody defines body for PostComposerFeedback for application/json ContentType.
+type PostComposerFeedbackJSONRequestBody = ComposerFeedbackInput
+
+// CreateComposerPhraseJSONRequestBody defines body for CreateComposerPhrase for application/json ContentType.
+type CreateComposerPhraseJSONRequestBody = ComposerPhraseInput
+
+// ReorderComposerPhrasesJSONRequestBody defines body for ReorderComposerPhrases for application/json ContentType.
+type ReorderComposerPhrasesJSONRequestBody = ComposerPhraseOrder
+
+// UpdateComposerPhraseJSONRequestBody defines body for UpdateComposerPhrase for application/json ContentType.
+type UpdateComposerPhraseJSONRequestBody = ComposerPhraseInput
+
+// PutComposerSettingsJSONRequestBody defines body for PutComposerSettings for application/json ContentType.
+type PutComposerSettingsJSONRequestBody = ComposerSettings
+
+// MarkComposerShownJSONRequestBody defines body for MarkComposerShown for application/json ContentType.
+type MarkComposerShownJSONRequestBody = ComposerShownInput
 
 // DevicePairApproveJSONRequestBody defines body for DevicePairApprove for application/json ContentType.
 type DevicePairApproveJSONRequestBody = DevicePairApproveRequest
@@ -21938,6 +22597,40 @@ func (t *WsServerMessage) MergeWsServerSSHChanged(v WsServerSSHChanged) error {
 	return err
 }
 
+// AsWsServerComposerChanged returns the union data inside the WsServerMessage as a WsServerComposerChanged
+func (t WsServerMessage) AsWsServerComposerChanged() (WsServerComposerChanged, error) {
+	var body WsServerComposerChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerComposerChanged overwrites any union data inside the WsServerMessage as the provided WsServerComposerChanged
+func (t *WsServerMessage) FromWsServerComposerChanged(v WsServerComposerChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"composer.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerComposerChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerComposerChanged
+func (t *WsServerMessage) MergeWsServerComposerChanged(v WsServerComposerChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"composer.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerAssistantIdentityChanged returns the union data inside the WsServerMessage as a WsServerAssistantIdentityChanged
 func (t WsServerMessage) AsWsServerAssistantIdentityChanged() (WsServerAssistantIdentityChanged, error) {
 	var body WsServerAssistantIdentityChanged
@@ -22556,6 +23249,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerBrowserRelayClients()
 	case "browser_relay.state":
 		return t.AsWsServerBrowserRelayState()
+	case "composer.changed":
+		return t.AsWsServerComposerChanged()
 	case "entries":
 		return t.AsWsServerEntries()
 	case "error":
@@ -23074,6 +23769,18 @@ type ServerInterface interface {
 	// CreateBot 新建专职 Bot（M44，主人建：`createdBy = owner`）
 	// (POST /api/v1/bots)
 	CreateBot(w http.ResponseWriter, r *http.Request)
+	// ImportBots 按选择导入 Bot 包（M47）
+	// (POST /api/v1/bots/import)
+	ImportBots(w http.ResponseWriter, r *http.Request)
+	// PreviewBotImport 预览一个 Bot 包的导入（M47；只校验与归一化，不写库）
+	// (POST /api/v1/bots/import/preview)
+	PreviewBotImport(w http.ResponseWriter, r *http.Request)
+	// GetBotImportPrompt 给旧助手的导出提示词（M47；主人复制给别的助手，让它按 `oryn.bot` v1 输出 JSON）
+	// (GET /api/v1/bots/import/prompt)
+	GetBotImportPrompt(w http.ResponseWriter, r *http.Request, params GetBotImportPromptParams)
+	// ListBotTemplates 内置 Bot 模板（M47；包内容走与导入相同的预览与确认）
+	// (GET /api/v1/bots/templates)
+	ListBotTemplates(w http.ResponseWriter, r *http.Request)
 	// GetBot 一个 Bot（含已归档的；不存在 → 404 `not_found`）
 	// (GET /api/v1/bots/{id})
 	GetBot(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -23086,6 +23793,12 @@ type ServerInterface interface {
 	// PutBotComputerBinding 设置 Bot 的电脑绑定（M44）
 	// (PUT /api/v1/bots/{id}/computer/binding)
 	PutBotComputerBinding(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// StartBotComputerDemo 在 Bot 的屏上开始录一段演示（M47 演示模式）
+	// (POST /api/v1/bots/{id}/computer/demo/start)
+	StartBotComputerDemo(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// StopBotComputerDemo 结束演示录制并把视频存进文件库（M47 演示模式）
+	// (POST /api/v1/bots/{id}/computer/demo/stop)
+	StopBotComputerDemo(w http.ResponseWriter, r *http.Request, id BotIDPath)
 	// PauseBotComputer 冻结 Bot 的电脑（没有或不用电脑 → 404 `not_found`）
 	// (POST /api/v1/bots/{id}/computer/pause)
 	PauseBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -23101,6 +23814,9 @@ type ServerInterface interface {
 	// WakeBotComputer 唤醒 Bot 的电脑并等到就绪（同 `wakeAssistantComputer`；共享电脑没有则创建）
 	// (POST /api/v1/bots/{id}/computer/wake)
 	WakeBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath)
+	// ExportBot 把一个 Bot 导出成 `oryn.bot` v1 包（M47）
+	// (GET /api/v1/bots/{id}/export)
+	ExportBot(w http.ResponseWriter, r *http.Request, id BotIDPath, params ExportBotParams)
 	// PutBotIdentity 设置 Bot 的身份（整体替换：省略的字段即清除；字段与校验同 `putAssistantIdentity`）
 	// (PUT /api/v1/bots/{id}/identity)
 	PutBotIdentity(w http.ResponseWriter, r *http.Request, id BotIDPath)
@@ -23215,6 +23931,39 @@ type ServerInterface interface {
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
+	// PostComposerFeedback 主人接受了一个候选
+	// (POST /api/v1/composer/feedback)
+	PostComposerFeedback(w http.ResponseWriter, r *http.Request)
+	// ClearComposerHabits 清空全部学习记录（习惯与待结算的展示）
+	// (DELETE /api/v1/composer/habits)
+	ClearComposerHabits(w http.ResponseWriter, r *http.Request)
+	// ListComposerPhrases 常用语（按排序）
+	// (GET /api/v1/composer/phrases)
+	ListComposerPhrases(w http.ResponseWriter, r *http.Request)
+	// CreateComposerPhrase 新增一条常用语（排在最后）
+	// (POST /api/v1/composer/phrases)
+	CreateComposerPhrase(w http.ResponseWriter, r *http.Request)
+	// ReorderComposerPhrases 整体重排常用语
+	// (PUT /api/v1/composer/phrases/order)
+	ReorderComposerPhrases(w http.ResponseWriter, r *http.Request)
+	// DeleteComposerPhrase 删除一条常用语
+	// (DELETE /api/v1/composer/phrases/{id})
+	DeleteComposerPhrase(w http.ResponseWriter, r *http.Request, id string)
+	// UpdateComposerPhrase 改写一条常用语（位置不变）
+	// (PATCH /api/v1/composer/phrases/{id})
+	UpdateComposerPhrase(w http.ResponseWriter, r *http.Request, id string)
+	// GetComposerSettings 输入框的常用语与习惯学习设置（M47）
+	// (GET /api/v1/composer/settings)
+	GetComposerSettings(w http.ResponseWriter, r *http.Request)
+	// PutComposerSettings 设置输入框的常用语与习惯学习（整体替换）
+	// (PUT /api/v1/composer/settings)
+	PutComposerSettings(w http.ResponseWriter, r *http.Request)
+	// MarkComposerShown 登记一次候选展示
+	// (POST /api/v1/composer/shown)
+	MarkComposerShown(w http.ResponseWriter, r *http.Request)
+	// GetComposerSuggestions 输入框的常用语与习惯候选
+	// (GET /api/v1/composer/suggestions)
+	GetComposerSuggestions(w http.ResponseWriter, r *http.Request, params GetComposerSuggestionsParams)
 	// GetCoordinator 协调宿主的可用性与沙箱报告
 	// (GET /api/v1/coordinator)
 	GetCoordinator(w http.ResponseWriter, r *http.Request)
@@ -24901,6 +25650,30 @@ func (_ Unimplemented) CreateBot(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ImportBots 按选择导入 Bot 包（M47）
+// (POST /api/v1/bots/import)
+func (_ Unimplemented) ImportBots(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewBotImport 预览一个 Bot 包的导入（M47；只校验与归一化，不写库）
+// (POST /api/v1/bots/import/preview)
+func (_ Unimplemented) PreviewBotImport(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBotImportPrompt 给旧助手的导出提示词（M47；主人复制给别的助手，让它按 `oryn.bot` v1 输出 JSON）
+// (GET /api/v1/bots/import/prompt)
+func (_ Unimplemented) GetBotImportPrompt(w http.ResponseWriter, r *http.Request, params GetBotImportPromptParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBotTemplates 内置 Bot 模板（M47；包内容走与导入相同的预览与确认）
+// (GET /api/v1/bots/templates)
+func (_ Unimplemented) ListBotTemplates(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetBot 一个 Bot（含已归档的；不存在 → 404 `not_found`）
 // (GET /api/v1/bots/{id})
 func (_ Unimplemented) GetBot(w http.ResponseWriter, r *http.Request, id BotIDPath) {
@@ -24922,6 +25695,18 @@ func (_ Unimplemented) GetBotComputer(w http.ResponseWriter, r *http.Request, id
 // PutBotComputerBinding 设置 Bot 的电脑绑定（M44）
 // (PUT /api/v1/bots/{id}/computer/binding)
 func (_ Unimplemented) PutBotComputerBinding(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartBotComputerDemo 在 Bot 的屏上开始录一段演示（M47 演示模式）
+// (POST /api/v1/bots/{id}/computer/demo/start)
+func (_ Unimplemented) StartBotComputerDemo(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StopBotComputerDemo 结束演示录制并把视频存进文件库（M47 演示模式）
+// (POST /api/v1/bots/{id}/computer/demo/stop)
+func (_ Unimplemented) StopBotComputerDemo(w http.ResponseWriter, r *http.Request, id BotIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -24952,6 +25737,12 @@ func (_ Unimplemented) ResetBotComputer(w http.ResponseWriter, r *http.Request, 
 // WakeBotComputer 唤醒 Bot 的电脑并等到就绪（同 `wakeAssistantComputer`；共享电脑没有则创建）
 // (POST /api/v1/bots/{id}/computer/wake)
 func (_ Unimplemented) WakeBotComputer(w http.ResponseWriter, r *http.Request, id BotIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ExportBot 把一个 Bot 导出成 `oryn.bot` v1 包（M47）
+// (GET /api/v1/bots/{id}/export)
+func (_ Unimplemented) ExportBot(w http.ResponseWriter, r *http.Request, id BotIDPath, params ExportBotParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -25180,6 +25971,72 @@ func (_ Unimplemented) TestBrowserProxy(w http.ResponseWriter, r *http.Request, 
 // ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 // (GET /api/v1/browser-relay/clients)
 func (_ Unimplemented) ListBrowserRelayClients(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostComposerFeedback 主人接受了一个候选
+// (POST /api/v1/composer/feedback)
+func (_ Unimplemented) PostComposerFeedback(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ClearComposerHabits 清空全部学习记录（习惯与待结算的展示）
+// (DELETE /api/v1/composer/habits)
+func (_ Unimplemented) ClearComposerHabits(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListComposerPhrases 常用语（按排序）
+// (GET /api/v1/composer/phrases)
+func (_ Unimplemented) ListComposerPhrases(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateComposerPhrase 新增一条常用语（排在最后）
+// (POST /api/v1/composer/phrases)
+func (_ Unimplemented) CreateComposerPhrase(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReorderComposerPhrases 整体重排常用语
+// (PUT /api/v1/composer/phrases/order)
+func (_ Unimplemented) ReorderComposerPhrases(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteComposerPhrase 删除一条常用语
+// (DELETE /api/v1/composer/phrases/{id})
+func (_ Unimplemented) DeleteComposerPhrase(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateComposerPhrase 改写一条常用语（位置不变）
+// (PATCH /api/v1/composer/phrases/{id})
+func (_ Unimplemented) UpdateComposerPhrase(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposerSettings 输入框的常用语与习惯学习设置（M47）
+// (GET /api/v1/composer/settings)
+func (_ Unimplemented) GetComposerSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutComposerSettings 设置输入框的常用语与习惯学习（整体替换）
+// (PUT /api/v1/composer/settings)
+func (_ Unimplemented) PutComposerSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// MarkComposerShown 登记一次候选展示
+// (POST /api/v1/composer/shown)
+func (_ Unimplemented) MarkComposerShown(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposerSuggestions 输入框的常用语与习惯候选
+// (GET /api/v1/composer/suggestions)
+func (_ Unimplemented) GetComposerSuggestions(w http.ResponseWriter, r *http.Request, params GetComposerSuggestionsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -30253,6 +31110,81 @@ func (siw *ServerInterfaceWrapper) CreateBot(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ImportBots operation middleware
+func (siw *ServerInterfaceWrapper) ImportBots(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportBots(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewBotImport operation middleware
+func (siw *ServerInterfaceWrapper) PreviewBotImport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewBotImport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotImportPrompt operation middleware
+func (siw *ServerInterfaceWrapper) GetBotImportPrompt(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBotImportPromptParams
+
+	// ------------- Optional query parameter "lang" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lang", r.URL.Query(), &params.Lang, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lang"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lang", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotImportPrompt(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBotTemplates operation middleware
+func (siw *ServerInterfaceWrapper) ListBotTemplates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBotTemplates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetBot operation middleware
 func (siw *ServerInterfaceWrapper) GetBot(w http.ResponseWriter, r *http.Request) {
 
@@ -30348,6 +31280,58 @@ func (siw *ServerInterfaceWrapper) PutBotComputerBinding(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutBotComputerBinding(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartBotComputerDemo operation middleware
+func (siw *ServerInterfaceWrapper) StartBotComputerDemo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartBotComputerDemo(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StopBotComputerDemo operation middleware
+func (siw *ServerInterfaceWrapper) StopBotComputerDemo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopBotComputerDemo(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -30478,6 +31462,48 @@ func (siw *ServerInterfaceWrapper) WakeBotComputer(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.WakeBotComputer(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportBot operation middleware
+func (siw *ServerInterfaceWrapper) ExportBot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id BotIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportBotParams
+
+	// ------------- Optional query parameter "memory" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "memory", r.URL.Query(), &params.Memory, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "memory"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "memory", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportBot(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -31554,6 +32580,203 @@ func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListBrowserRelayClients(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostComposerFeedback operation middleware
+func (siw *ServerInterfaceWrapper) PostComposerFeedback(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostComposerFeedback(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearComposerHabits operation middleware
+func (siw *ServerInterfaceWrapper) ClearComposerHabits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearComposerHabits(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListComposerPhrases operation middleware
+func (siw *ServerInterfaceWrapper) ListComposerPhrases(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListComposerPhrases(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateComposerPhrase operation middleware
+func (siw *ServerInterfaceWrapper) CreateComposerPhrase(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateComposerPhrase(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReorderComposerPhrases operation middleware
+func (siw *ServerInterfaceWrapper) ReorderComposerPhrases(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReorderComposerPhrases(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteComposerPhrase operation middleware
+func (siw *ServerInterfaceWrapper) DeleteComposerPhrase(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteComposerPhrase(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateComposerPhrase operation middleware
+func (siw *ServerInterfaceWrapper) UpdateComposerPhrase(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateComposerPhrase(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetComposerSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetComposerSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposerSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutComposerSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutComposerSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutComposerSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MarkComposerShown operation middleware
+func (siw *ServerInterfaceWrapper) MarkComposerShown(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MarkComposerShown(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetComposerSuggestions operation middleware
+func (siw *ServerInterfaceWrapper) GetComposerSuggestions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetComposerSuggestionsParams
+
+	// ------------- Optional query parameter "threadId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "threadId", r.URL.Query(), &params.ThreadID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "threadId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "threadId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposerSuggestions(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -42369,6 +43592,39 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/settings/composer", wrapper.PutComposerPrefs)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/composer/settings", wrapper.GetComposerSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/composer/settings", wrapper.PutComposerSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/composer/phrases", wrapper.ListComposerPhrases)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/phrases", wrapper.CreateComposerPhrase)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/composer/phrases/order", wrapper.ReorderComposerPhrases)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/composer/phrases/{id}", wrapper.DeleteComposerPhrase)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/composer/phrases/{id}", wrapper.UpdateComposerPhrase)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/composer/suggestions", wrapper.GetComposerSuggestions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/shown", wrapper.MarkComposerShown)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/feedback", wrapper.PostComposerFeedback)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/composer/habits", wrapper.ClearComposerHabits)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/language", wrapper.GetLanguageSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -42621,6 +43877,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/bots", wrapper.CreateBot)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/import/preview", wrapper.PreviewBotImport)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/import", wrapper.ImportBots)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/import/prompt", wrapper.GetBotImportPrompt)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/templates", wrapper.ListBotTemplates)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/bots/{id}/export", wrapper.ExportBot)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/bots/{id}", wrapper.GetBot)
 	})
 	r.Group(func(r chi.Router) {
@@ -42670,6 +43941,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/computer/profile", wrapper.PutBotComputerProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/demo/start", wrapper.StartBotComputerDemo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/bots/{id}/computer/demo/stop", wrapper.StopBotComputerDemo)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/rooms", wrapper.ListRooms)

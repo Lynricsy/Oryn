@@ -382,6 +382,36 @@ func TestEntriesAppendedAfterCommit(t *testing.T) {
 	assert.Len(t, o.snapshot().appended, 1)
 }
 
+// msgObserver 另实现 MessageObserver，记录收到的 user 消息。
+type msgObserver struct {
+	recObserver
+	msgs []UserMessage
+}
+
+func (m *msgObserver) UserMessagesAppended(threadID string, msgs []UserMessage) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.msgs = append(m.msgs, msgs...)
+}
+
+// M47：一批条目提交后，主会话文件里新写入的 user 消息按顺序交给 MessageObserver；assistant 消息、重发的旧条目不算。
+func TestUserMessagesAppended(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	o := &msgObserver{}
+	f.s.AddObserver(o)
+	_, end := f.appendLines(th, th.orbID, "main.jsonl", 0,
+		userLine("u1", "", "跑一下测试", 1000), assistantLine("a1", "u1", "好的", "stop", "", 2000), userLine("u2", "a1", "[Oryn x] 代发", 3000))
+	require.Len(t, o.msgs, 2)
+	assert.Equal(t, "跑一下测试", o.msgs[0].Text)
+	assert.Equal(t, int64(1000), o.msgs[0].TS)
+	assert.Equal(t, "[Oryn x] 代发", o.msgs[1].Text, "过滤由消费方按自己的口径做")
+
+	// 同一行再次到达（不是新条目）不再交出
+	f.appendLines(th, th.orbID, "main.jsonl", end, userLine("u1", "", "跑一下测试", 1000))
+	assert.Len(t, o.msgs, 2)
+}
+
 // ---- 补充契约 C1.6：RecoveredOutcome ----
 
 func userLine(id, parent, text string, ts int64) string {

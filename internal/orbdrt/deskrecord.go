@@ -28,6 +28,8 @@ import (
 // 控制状态进入 user / ask 或 agent → idle 时，放开人工输入之前按 StoppedBy=control 收尾（deskcontrol.go 的
 // takeControl / changeControl），user / ask 状态下也不能开始录制。自动停下的结果留给下一次 stop 取走。
 // 本机路由与 orbd.sock 方法共用 start / stop。
+// M47 演示录制（deskdemo.go）与普通录制共用一个录制器（每块屏同时最多一个录制）：recording.demo 区分两者，
+// 普通录制的 start / stop / stopForControl 都不碰演示录制，演示录制的结果另存在 demoLast。
 
 const (
 	recordFPS = 15
@@ -49,6 +51,8 @@ var (
 	errNotRecording     = errors.New("desktop: not recording")
 	errDisplayNotReady  = errors.New("desktop: display not ready")
 	errControlUser      = errors.New("desktop: the user has the desktop")
+	// errDemoRecording：主人正在这块屏上录演示时，普通录制不能开始。
+	errDemoRecording = errors.New("desktop: the owner is recording a demonstration")
 )
 
 // recordNameRe 匹配录制器写的文件名：时间戳，同一秒内的后续录制带 `-<n>` 后缀。保留策略只动这些文件。
@@ -78,13 +82,16 @@ type deskRecorder struct {
 	limit time.Duration
 	grace time.Duration
 	keep  int
-	cur   *recording // 进行中的录制；nil = 没在录
-	last  *recording // 因上限、出错或控制状态变化自动停下、还没被 stop 取走的录制
+	cur   *recording // 进行中的录制（普通或演示）；nil = 没在录
+	last  *recording // 因上限、出错或控制状态变化自动停下、还没被 stop 取走的普通录制
+	// demoLast 是自动结束（控制交还、park、上限、出错）、还没被 stopDemo 取走的演示录制。
+	demoLast *recording
 }
 
 // recording 是一次录制。res 在 finished 关闭之前写好，之后只读。
 type recording struct {
 	path    string
+	demo    bool // M47 演示录制
 	w, h    int
 	started time.Time
 	pid     int
@@ -103,12 +110,15 @@ func (rr *deskRecorder) active() bool {
 	return rr.cur != nil
 }
 
-// start 开始录制：已在录回 errAlreadyRecording，屏已置 parked（正在 park 或已 park）回 errScreenParked，显示未就绪回
-// errDisplayNotReady，控制状态是 user / ask 回 errControlUser。
+// start 开始普通录制：已在录回 errAlreadyRecording（主人在录演示回 errDemoRecording），屏已置 parked（正在 park 或已 park）
+// 回 errScreenParked，显示未就绪回 errDisplayNotReady，控制状态是 user / ask 回 errControlUser。
 func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartResult, error) {
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
 	if rr.cur != nil {
+		if rr.cur.demo {
+			return orbsock.DesktopRecordStartResult{}, errDemoRecording
+		}
 		return orbsock.DesktopRecordStartResult{}, errAlreadyRecording
 	}
 	d := rr.d
@@ -153,11 +163,11 @@ func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartRe
 	return orbsock.DesktopRecordStartResult{Path: path}, nil
 }
 
-// stop 停止当前录制并返回结果；没在录时取走上一次自动停下的结果，都没有回 errNotRecording。
+// stop 停止当前的普通录制并返回结果；没在录（或在录的是演示）时取走上一次自动停下的普通录制结果，都没有回 errNotRecording。
 func (rr *deskRecorder) stop(ctx context.Context) (orbsock.DesktopRecording, error) {
 	rr.mu.Lock()
 	rec := rr.cur
-	if rec == nil {
+	if rec == nil || rec.demo {
 		last := rr.last
 		rr.last = nil
 		rr.mu.Unlock()
@@ -185,13 +195,14 @@ func (rr *deskRecorder) stop(ctx context.Context) (orbsock.DesktopRecording, err
 	return rec.res, nil
 }
 
-// stopForControl 以 StoppedBy=control 结束当前录制并等它收尾（ffmpeg 已退出），结果留给下一次 stop 取走；
-// 没在录时立即返回。由控制状态的变化在放开人工输入之前调用，调用方不能持有 d.mu（收尾最多等 grace 加 SIGKILL）。
+// stopForControl 以 StoppedBy=control 结束当前的普通录制并等它收尾（ffmpeg 已退出），结果留给下一次 stop 取走；
+// 没在录或在录的是演示时立即返回（演示录制只随控制交还结束，见 stopDemoForControl）。由控制状态的变化在放开人工输入
+// 之前调用，调用方不能持有 d.mu（收尾最多等 grace 加 SIGKILL）。
 func (rr *deskRecorder) stopForControl() {
 	rr.mu.Lock()
 	rec := rr.cur
 	rr.mu.Unlock()
-	if rec == nil {
+	if rec == nil || rec.demo {
 		return
 	}
 	select {
@@ -273,13 +284,20 @@ func (rr *deskRecorder) finish(rec *recording, reason string, grace time.Duratio
 	}
 	rr.mu.Lock()
 	rr.cur = nil
-	rr.clearRecordingLocked()
-	if reason != orbsock.RecordStoppedByAgent {
-		rr.last = rec
+	if rec.demo {
+		// 演示录制：主人 stop 的结果直接交给调用方，其余留给下一次 stopDemo；不参与普通录制的轮转
+		if reason != orbsock.RecordStoppedByOwner {
+			rr.demoLast = rec
+		}
+		rr.setDemoLocked(rr.demoLast)
+	} else {
+		rr.clearRecordingLocked()
+		if reason != orbsock.RecordStoppedByAgent {
+			rr.last = rec
+		}
+		// 在 mu 下清理：不会与下一次 start 新建的文件交错。
+		pruneRecordings(filepath.Dir(rec.path), rr.keep, d.log)
 	}
-	keep := rr.keep
-	// 在 mu 下清理：不会与下一次 start 新建的文件交错。
-	pruneRecordings(filepath.Dir(rec.path), keep, d.log)
 	rr.mu.Unlock()
 	d.log.Info("desktop recording stopped", "path", rec.path, "by", reason, "bytes", size, "truncated", truncated)
 	close(rec.finished)
@@ -309,10 +327,15 @@ func (d *desktop) rootSize(ctx context.Context) (int, int) {
 
 // newRecordingPath 建 dir 并返回本次录制的文件路径：UTC 时间戳，同一秒内已有文件时加 `-2`、`-3`……
 func newRecordingPath(dir string, now time.Time) (string, error) {
+	return newPrefixedRecordingPath(dir, "", now)
+}
+
+// newPrefixedRecordingPath 同 newRecordingPath，文件名带前缀 prefix（演示录制用 `demo-`，普通录制的保留策略认不出它）。
+func newPrefixedRecordingPath(dir, prefix string, now time.Time) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	stamp := now.UTC().Format("20060102-150405")
+	stamp := prefix + now.UTC().Format("20060102-150405")
 	for n := 1; ; n++ {
 		name := stamp + ".mp4"
 		if n > 1 {
@@ -440,6 +463,10 @@ func recordAPIErr(err error) *apiError {
 		return errf(http.StatusConflict, "not_ready", "the screen is parked or being parked; ensure it (POST /desktop/screens/{id}/ensure) and retry")
 	case errors.Is(err, errControlUser):
 		return errf(http.StatusConflict, orbsock.CodeControlUser, "the user has taken over the desktop or is asked to operate it; recording cannot start until control returns to the agent")
+	case errors.Is(err, errDemoRecording):
+		return errf(http.StatusConflict, orbsock.CodeDemoRecording, "the owner is recording a demonstration on this screen; recording cannot start until they finish")
+	case errors.Is(err, errControlNotUser):
+		return errf(http.StatusConflict, orbsock.CodeControlNotUser, "a demonstration is only recorded while the owner holds the screen; take over first (POST /desktop/control/take)")
 	}
 	return errf(http.StatusInternalServerError, "failed", "desktop recording: %v", err)
 }
@@ -455,6 +482,8 @@ func recordSockErr(err error) *orbsock.Error {
 		return orbsock.Errorf(orbsock.CodeNotReady, "the desktop display is not ready yet")
 	case errors.Is(err, errControlUser):
 		return orbsock.Errorf(orbsock.CodeControlUser, "the user has taken over the desktop or is asked to operate it; recording cannot start until control returns to the agent")
+	case errors.Is(err, errDemoRecording):
+		return orbsock.Errorf(orbsock.CodeDemoRecording, "the owner is recording a demonstration on this screen; recording cannot start until they finish")
 	}
 	return orbsock.Errorf(orbsock.CodeInternal, "desktop recording: %v", err)
 }

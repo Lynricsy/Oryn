@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/rooms"
 )
@@ -65,6 +66,8 @@ type area struct {
 	Rooms *RoomsDeps
 	// MCPOAuth 是 M43 控制面统一的 MCP OAuth（mcpoauth.go）；nil 时授权相关接口回 501。
 	MCPOAuth *MCPOAuthDeps
+	// Composer 是 M47 输入框的常用语与习惯（composer.go）；nil 时回 501。
+	Composer *ComposerDeps
 }
 
 // PortalDeps 是 portal 限时公开接口（portals.go）的依赖。
@@ -75,6 +78,8 @@ type PortalDeps struct {
 // BotsDeps 是 Bot 接口的依赖。
 type BotsDeps struct {
 	Service *bots.Service
+	// Import 是 M47 的 Bot 导入导出（bot_import.go）；nil 时预览、导入、导出回 501（模板与提示词不依赖它）。
+	Import *importer.Service
 }
 
 // RoomsDeps 是房间接口的依赖。

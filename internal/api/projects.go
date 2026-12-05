@@ -614,6 +614,10 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 			slog.Warn("登记项目记忆的级联删除失败", "project", id, "err", err)
 		}
 	}
+	// M47：项目的输入框习惯随项目删除
+	if s.Composer != nil && s.Composer.Service != nil {
+		s.Composer.Service.ForgetProject(context.WithoutCancel(ctx), id)
+	}
 	// 该项目的预热池 orb 由对账回收
 	s.poolKick(id)
 	return nil

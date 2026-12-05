@@ -888,16 +888,16 @@ func (s *Service) toolComputerDownload(ctx context.Context, c toolCtx, t compTar
 	if a.Shared {
 		scope = library.ScopeShared
 	}
-	f, err := s.saveComputerFile(ctx, c.ThreadID, convOrb, orbID, p, name, scope)
+	f, err := s.saveComputerFile(ctx, c.ThreadID, convOrb, orbID, p, name, scope, library.SourceAssistant)
 	if err != nil {
 		return nil, err
 	}
 	return toFileItem(f), nil
 }
 
-// saveComputerFile 把电脑 orbID 上的文件 p 以 name 存进文件库（Source 为助手，上限 transferMax，超过回 too_large），并同步到
-// 对话 threadID 所在的协调宿主 convOrb。computer_download 与 computer_record 共用。
-func (s *Service) saveComputerFile(ctx context.Context, threadID, convOrb, orbID, p, name, scope string) (library.File, error) {
+// saveComputerFile 把电脑 orbID 上的文件 p 以 name 存进文件库（来源 source，上限 transferMax，超过回 too_large），并同步到
+// 对话 threadID 所在的协调宿主 convOrb。computer_download 与 computer_record（来源为助手）、演示录制（来源为主人）共用。
+func (s *Service) saveComputerFile(ctx context.Context, threadID, convOrb, orbID, p, name, scope, source string) (library.File, error) {
 	tooLarge := errf(CodeTooLarge, "the file exceeds %d MiB", s.transferMax()>>20)
 	res, err := s.orbDoAt(ctx, s.machines, orbID, nil, orbRequest{method: http.MethodGet, path: "/fs/file", query: url.Values{"path": {p}}})
 	if err != nil {
@@ -908,7 +908,7 @@ func (s *Service) saveComputerFile(ctx context.Context, threadID, convOrb, orbID
 		return library.File{}, tooLarge
 	}
 	f, err := s.lib.Put(ctx, library.PutParams{
-		Name: name, ThreadID: threadID, Scope: scope, Source: library.SourceAssistant,
+		Name: name, ThreadID: threadID, Scope: scope, Source: source,
 		R: &capReader{r: res.Body, max: s.transferMax()},
 	})
 	if errors.Is(err, errTransferTooLarge) || errors.Is(err, library.ErrTooLarge) {
@@ -1036,7 +1036,7 @@ func (s *Service) recordStop(ctx context.Context, c toolCtx, t compTarget) (thre
 		fmt.Fprintf(&b, " The video is larger than %d MiB, so it was not saved into the library; it stays on your computer at %s.", s.transferMax()>>20, rec.Path)
 		return threads.HostToolResult{Text: b.String(), Details: d}, nil
 	}
-	f, err := s.saveComputerFile(ctx, c.ThreadID, convOrb, orbID, rec.Path, path.Base(rec.Path), library.ScopeConversation)
+	f, err := s.saveComputerFile(ctx, c.ThreadID, convOrb, orbID, rec.Path, path.Base(rec.Path), library.ScopeConversation, library.SourceAssistant)
 	if err != nil {
 		if ctx.Err() != nil {
 			return threads.HostToolResult{}, err
@@ -1074,6 +1074,10 @@ func recordErr(err error) error {
 	case "control_user":
 		return errf(e.Code, "the owner is operating your computer's desktop right now, so recording cannot start (their input must not be recorded); "+
 			"do something that does not need the desktop, and record once they hand it back")
+	case orbsock.CodeDemoRecording:
+		// M47：主人在这块屏上录演示（同样是录制中，只是不归助手停）
+		return errf(e.Code, "the owner is recording a demonstration on your computer's screen, so you cannot record now; "+
+			"do something that does not need the desktop, and record once they finish")
 	}
 	return err
 }

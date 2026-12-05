@@ -25,10 +25,12 @@ import (
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/browserproxy"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
+	"github.com/Lynricsy/Oryn/internal/composer"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/coordhost"
@@ -179,8 +181,10 @@ type Server struct {
 	Memory *memory.Service
 	// OwnerMemory 是 M17 全局助手的主人记忆（bank `oryn-owner`，连接与 key 与 Memory 共用）。
 	OwnerMemory *ownermem.Service
-	Hub         *realtime.Hub
-	Notify      *notify.Service
+	// Composer 是 M47 输入框的常用语与习惯学习。
+	Composer *composer.Service
+	Hub      *realtime.Hub
+	Notify   *notify.Service
 	// Research 是 M26 全局助手的后台研究。
 	Research *research.Service
 	Share    *share.Service
@@ -695,6 +699,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
 	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
 	s.Coord.SetRedact(s.Share.RedactText)
+	// M47：输入框常用语与习惯。习惯从线程条目入库钩子异步学习，命中已知密钥（同分享前扫描）的不入库
+	s.Composer = composer.New(composer.Config{Store: s.Store, Redact: s.Share.RedactText, Changed: s.Hub.ComposerChanged})
+	s.Threads.AddObserver(s.Composer.Learner())
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
@@ -729,6 +736,8 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Memory.RunTombstones(runCtx)
 	// M17：主人记忆写入循环（助手对话与线程空闲 30 分钟、归档或交付后写入 bank oryn-owner）
 	go s.OwnerMemory.Run(runCtx)
+	// M47：输入框习惯的学习队列与过期清理
+	go s.Composer.Run(runCtx)
 	// 事实行版本不符时在后台回填（可中断，下次启动从游标续作）
 	go func() {
 		if err := threads.BackfillFacts(runCtx, s.Store, nil, false); err != nil && runCtx.Err() == nil {
@@ -822,7 +831,15 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
-	s.API.Bots = &api.BotsDeps{Service: s.Bots}
+	// M47：Bot 导入导出。例程建成归 Bot 的定时，记忆写专职 Bot 的私有记忆；导入后广播 bots.changed、刷新相关 Bot 的对话
+	s.API.Bots = &api.BotsDeps{Service: s.Bots, Import: importer.New(importer.Config{
+		Store: s.Store, Bots: s.Bots, Schedules: s.Schedules, Coord: s.Coord, Memory: s.OwnerMemory,
+		Changed: func() {
+			if s.Hub != nil {
+				s.Hub.BotsChanged()
+			}
+		},
+	})}
 	s.API.Rooms = &api.RoomsDeps{Service: s.Rooms}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
@@ -840,6 +857,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.GitHub = &api.GitHubDeps{Service: s.GitHub}
 	s.API.Memory = &api.MemoryDeps{Service: s.Memory}
 	s.API.OwnerMemory = &api.OwnerMemoryDeps{Service: s.OwnerMemory}
+	s.API.Composer = &api.ComposerDeps{Service: s.Composer}
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}

@@ -59,6 +59,10 @@ func (r *Runtime) deskRoutes(mux *http.ServeMux) {
 	})
 	route("POST /desktop/record/start", (*desktop).handleRecordStart)
 	route("POST /desktop/record/stop", (*desktop).handleRecordStop)
+	// M47 演示录制（deskdemo.go）：只由控制面在主人持有这块屏时调用
+	route("POST /desktop/demo/start", (*desktop).handleDemoStart)
+	route("POST /desktop/demo/stop", (*desktop).handleDemoStop)
+	route("POST /desktop/demo/delete", (*desktop).handleDemoDelete)
 	// M25 桌面应用与窗口（deskapps.go，docs/protocol.md「M25：桌面应用与窗口」）。成功都回当前快照。
 	route("POST /desktop/apps/{id}/launch", func(d *desktop, w http.ResponseWriter, req *http.Request) {
 		if err := d.launchApp(req.Context(), req.PathValue("id")); err != nil {

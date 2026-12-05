@@ -1012,6 +1012,8 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 		features = append(features, "desktop", "desktop-apps") // M25：/desktop/apps、/desktop/windows，快照带 apps / windows
 		// M45：每 Bot 一块屏（desk 流头、computer.call / cancel、profile.mode 与本机 API 认识 screen，desktop.state 带 screens[]）
 		features = append(features, "desktop-screens")
+		// M47：/desktop/demo/*（主人持有控制时的演示录制），control 带 demo
+		features = append(features, "desktop-demo")
 	}
 	if bp := r.browserProxy; bp != nil && browserPolicyOK(r.cfg.BrowserPolicyPath, bp.port()) {
 		features = append(features, "browser-proxy") // M36：桌面 Chromium 的出口转发器与 desktop.proxy；镜像策略须指向它

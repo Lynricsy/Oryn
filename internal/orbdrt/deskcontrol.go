@@ -102,6 +102,9 @@ type deskControl struct {
 	// recording：录制器有录制在进行或正在开始（deskrecord.go 在 deskRecorder.mu 下维护）。为 true 时，会放开人工输入的
 	// 变化（needRecordStop）要先结束录制再生效，见 takeControl 与 changeControl。
 	recording bool
+	// demo：演示录制（M47，deskdemo.go；录制器在 deskRecorder.mu 下维护），进行中或已结束待取走；nil = 没有。
+	// 进行中时，交还（含自动交还）要先结束它再生效，见 releaseControl 与 controlTimerFired。
+	demo *deskDemo
 }
 
 // controlLocked 返回控制状态的对外形态。调用方持有 mu。
@@ -129,6 +132,9 @@ func (c *deskControl) view() apigen.OrbDesktopControl {
 		out.State = apigen.OrbDesktopControlStateUser
 	case len(c.working) > 0:
 		out.State = apigen.OrbDesktopControlStateAgent
+	}
+	if c.demo != nil {
+		out.Demo = c.demo.view()
 	}
 	return out
 }
@@ -175,8 +181,14 @@ func (d *desktop) takeControl() {
 }
 
 // releaseControl 交还控制（auto 为自动交还）；未持有时无操作。交还时 steer 仍在工作的线程。
+// 有演示录制在进行时，先不持 mu 结束它（等 ffmpeg 退出），再交还并上报：网页看到交还时演示录制已经结束。
 func (d *desktop) releaseControl(auto bool) {
 	d.mu.Lock()
+	for d.ctl.userHeld && d.demoRecordingLocked() {
+		d.mu.Unlock()
+		d.rec.stopDemoForControl()
+		d.mu.Lock()
+	}
 	if !d.ctl.userHeld {
 		d.mu.Unlock()
 		return
@@ -239,14 +251,23 @@ func (d *desktop) armControlTimerLocked(now time.Time) {
 func (d *desktop) controlTimerFired(gen int) {
 	d.mu.Lock()
 	c := &d.ctl
-	if gen != c.gen || !c.userHeld {
+	for {
+		if gen != c.gen || !c.userHeld {
+			d.mu.Unlock()
+			return
+		}
+		if now := time.Now(); now.Before(d.controlDeadlineLocked()) {
+			d.armControlTimerLocked(now)
+			d.mu.Unlock()
+			return
+		}
+		if !d.demoRecordingLocked() {
+			break
+		}
+		// 自动交还同样先结束演示录制，再按当时的状态重新判断
 		d.mu.Unlock()
-		return
-	}
-	if now := time.Now(); now.Before(d.controlDeadlineLocked()) {
-		d.armControlTimerLocked(now)
-		d.mu.Unlock()
-		return
+		d.rec.stopDemoForControl()
+		d.mu.Lock()
 	}
 	d.log.Info("desktop control released automatically", "viewers", c.viewers)
 	steer := d.releaseLocked()

@@ -3662,6 +3662,218 @@ paths:
               schema: { $ref: '#/components/schemas/ComposerPrefs' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/composer/settings:
+    get:
+      tags: [settings]
+      operationId: getComposerSettings
+      summary: 输入框的常用语与习惯学习设置（M47）
+      responses:
+        '200':
+          description: 当前设置（尚未初始化所有者时为缺省值：都开）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerSettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [settings]
+      operationId: putComposerSettings
+      summary: 设置输入框的常用语与习惯学习（整体替换）
+      description: 尚未初始化所有者 → 409。成功后广播 `composer.changed`。只有主人能改（助手经 `oryn` 调用被拒绝）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerSettings' }
+      responses:
+        '200':
+          description: 写入后的设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerSettings' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/phrases:
+    get:
+      tags: [settings]
+      operationId: listComposerPhrases
+      summary: 常用语（按排序）
+      responses:
+        '200':
+          description: 全部常用语（账号级，最多 50 条）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerPhraseList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [settings]
+      operationId: createComposerPhrase
+      summary: 新增一条常用语（排在最后）
+      description: |
+        文字去首尾空白后 1–120 个字符、不能只有标点，否则 400 `invalid_request`；已有 50 条 → 409 `phrase_limit`；
+        与已有的重复（NFKC、忽略大小写、折叠空白、去首尾引号与标点后相同）→ 409 `phrase_exists`。成功后广播 `composer.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerPhraseInput' }
+      responses:
+        '201':
+          description: 新建的常用语
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerPhrase' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/phrases/order:
+    put:
+      tags: [settings]
+      operationId: reorderComposerPhrases
+      summary: 整体重排常用语
+      description: '`ids` 必须恰好是全部常用语的 id（不缺、不多、不重复），否则 400 `invalid_request`。成功后广播 `composer.changed`。'
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerPhraseOrder' }
+      responses:
+        '200':
+          description: 重排后的全部常用语
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerPhraseList' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/phrases/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [settings]
+      operationId: updateComposerPhrase
+      summary: 改写一条常用语（位置不变）
+      description: 校验同新增；与别的常用语重复 → 409 `phrase_exists`；不存在 → 404 `not_found`。成功后广播 `composer.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerPhraseInput' }
+      responses:
+        '200':
+          description: 改写后的常用语
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerPhrase' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [settings]
+      operationId: deleteComposerPhrase
+      summary: 删除一条常用语
+      description: 不存在 → 404 `not_found`。成功后广播 `composer.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/suggestions:
+    get:
+      tags: [settings]
+      operationId: getComposerSuggestions
+      summary: 输入框的常用语与习惯候选
+      description: |
+        服务端按线程算习惯分组：助手对话（主线与非主线）按所属 Bot（`bot:<id>`）；工作线程按项目、Space 按它绑定的项目
+        （`project:<id>`），没有项目时为 `owner`；隐藏对话不给习惯。不给 `threadId`（首页新建输入框）时只给常用语。
+        习惯候选去掉了被忽略 ≥ 4 次且从没被接受的，按「`count × (0.35 + 0.5^(Δt / 21 天))` + 接受次数 × 1.5 − min(忽略次数, 4) × 0.6」
+        排序，最多 20 条。线程不存在 → 404 `not_found`。
+      parameters:
+        - name: threadId
+          in: query
+          schema: { $ref: '#/components/schemas/ThreadId' }
+      responses:
+        '200':
+          description: 候选
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerSuggestions' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/shown:
+    post:
+      tags: [settings]
+      operationId: markComposerShown
+      summary: 登记一次候选展示
+      description: |
+        Web 在输入框里展示候选时调用：替换这个分组上一次待结算的展示，并给其中的习惯记一次展示。主人随后接受候选时调
+        `postComposerFeedback`；直接打字发送时，控制面在学习这条消息时按同样的规则结算这次展示。学习关着或线程不学时什么也不做。
+        线程不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerShownInput' }
+      responses:
+        '204': { description: 已登记 }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/feedback:
+    post:
+      tags: [settings]
+      operationId: postComposerFeedback
+      summary: 主人接受了一个候选
+      description: |
+        `shown` 里与 `accepted` 相似度 ≥ 0.85（字符二元组 Dice）的第一条记一次接受，其余记一次忽略（只计这个分组里的习惯），
+        并丢弃这个分组待结算的展示。学习关着或线程不学时什么也不做。线程不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerFeedbackInput' }
+      responses:
+        '204': { description: 已结算 }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/composer/habits:
+    delete:
+      tags: [settings]
+      operationId: clearComposerHabits
+      summary: 清空全部学习记录（习惯与待结算的展示）
+      description: 成功后广播 `composer.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已清空 }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/settings/language:
     get:
       tags: [settings]
@@ -5294,6 +5506,117 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BotCreated' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/import/preview:
+    post:
+      tags: [spaces]
+      operationId: previewBotImport
+      summary: 预览一个 Bot 包的导入（M47；只校验与归一化，不写库）
+      description: |
+        请求体就是 `BotPackage`（≤2 MiB；超出 → 413 `too_large`）。返回每个 Bot 的状态、persona 全文、技能与例程全文、记忆条数、
+        需要重填的密钥与警告。`schema` 不是 `oryn.bot`、`version` 不是 1、缺 Bot 名字、嵌套过深 → 400 `invalid_request`。只有主人能用。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotPackage' }
+      responses:
+        '200':
+          description: 预览
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotImportPreview' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/import:
+    post:
+      tags: [spaces]
+      operationId: importBots
+      summary: 按选择导入 Bot 包（M47）
+      description: |
+        包重新归一化后按 `selection` 写入，顺序为 Bot → 技能（`createdBy = owner`）→ 例程 → 记忆 → 备忘。
+        - 新 Bot 一律主人建、电脑绑定 `shared`；与现有 Bot 同名时按 `conflict` 改名新建或跳过。
+        - 台账按来源键记录：再导入同一来源时合并进同一个 Bot，技能 / 例程 / 记忆按内容摘要只补新增；导入过又被主人删掉的不复活；
+          技能与现行版本内容相同时不写。合并不改身份与备忘。台账指向的 Bot 已归档时代数 + 1、新建一个。
+        - 例程建成归这个 Bot、结果交给它主线的 `new_thread` 定时，**一律暂停**，不带项目、模型、orb 类型与运行前闸门；重名时名字带序号。
+        - 记忆写进这个 Bot 的私有记忆（工作日志）；记忆不可用时不写，报告里写明。
+        同一来源正在导入 → 409 `import_in_progress`。完成后广播 `bots.changed`，相关 Bot 的对话在静止后刷新提示词与技能。只有主人能用。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotImportRequest' }
+      responses:
+        '200':
+          description: 导入报告
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotImportReport' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/import/prompt:
+    get:
+      tags: [spaces]
+      operationId: getBotImportPrompt
+      summary: 给旧助手的导出提示词（M47；主人复制给别的助手，让它按 `oryn.bot` v1 输出 JSON）
+      parameters:
+        - name: lang
+          in: query
+          description: 语言，缺省 zh
+          schema:
+            type: string
+            enum: [zh, en]
+            x-enum-varnames: [BotImportPromptLangParamZh, BotImportPromptLangParamEn]
+      responses:
+        '200':
+          description: 提示词
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotImportPrompt' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/templates:
+    get:
+      tags: [spaces]
+      operationId: listBotTemplates
+      summary: 内置 Bot 模板（M47；包内容走与导入相同的预览与确认）
+      responses:
+        '200':
+          description: 模板列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotTemplateList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/export:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    get:
+      tags: [spaces]
+      operationId: exportBot
+      summary: 把一个 Bot 导出成 `oryn.bot` v1 包（M47）
+      description: |
+        含身份（不含头像图片）、现行技能、归这个 Bot 的定时（cron / every / manual；启停状态不导出，导入时一律暂停）、主线备忘；`sourceId` 为 Bot id。
+        不含电脑绑定、GitHub 触发、Webhook 密钥、思考档位。`memory=1` 时带私有记忆的工作日志（主 Bot 没有私有记忆；记忆不可用 → 409
+        `bot_memory_unavailable`）。不存在 → 404 `not_found`。只有主人能用。
+      parameters:
+        - name: memory
+          in: query
+          description: 1 = 带私有记忆的工作日志
+          schema:
+            type: string
+            enum: ['0', '1']
+            x-enum-varnames: [ExportBotMemoryOff, ExportBotMemoryOn]
+      responses:
+        '200':
+          description: Bot 包
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotPackage' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/bots/{id}:
     parameters:
       - $ref: '#/components/parameters/BotIdPath'
@@ -5630,6 +5953,60 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantComputer' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/computer/demo/start:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: startBotComputerDemo
+      summary: 在 Bot 的屏上开始录一段演示（M47 演示模式）
+      description: |
+        作用的屏同 `putBotComputerProfile`。电脑没有或没在运行时先按 `wakeBotComputer` 的规则创建或唤醒；非 `main` 屏先拉起，
+        然后**代主人接管这块屏**（同 `POST orbs/{id}/desktop/control {action: take}`），再让 orbd 开始演示录制（`~/recordings[/<屏>]/demos/`）。
+        演示录制会录下主人在这块屏上的全部操作（包括输入的内容），主人交还控制（含自动交还）、屏被 park、10 分钟到点时结束，
+        结果留给 `stopBotComputerDemo` 取走；录制中这块屏的 `control.demo` 为 `recording`。
+        已在录（演示或助手的 `computer_record`）→ 409 `already_recording`；不用电脑 → 409 `computer_unavailable`；
+        电脑的 orbd 不支持演示录制（hello 不含 `desktop-demo`）→ 409 `orbd_outdated`；Bot 不存在 → 404 `not_found`。
+        只有主人能做（助手经 `oryn` 调用被拒绝）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 已开始
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotComputerDemoStarted' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/bots/{id}/computer/demo/stop:
+    parameters:
+      - $ref: '#/components/parameters/BotIdPath'
+    post:
+      tags: [spaces]
+      operationId: stopBotComputerDemo
+      summary: 结束演示录制并把视频存进文件库（M47 演示模式）
+      description: |
+        结束这个 Bot 的屏上的演示录制（已自动结束时取走那一次的结果），并交还这块屏的控制（Bot 学习时要用自己的电脑）。
+        视频存进文件库：来源为主人（`upload`），作用域为这个 Bot 的主线对话；存好后从电脑上删除。
+        `discard=true` 时不存，直接从电脑上删除。视频超过 100 MiB → 413 `too_large`（视频留在电脑上，消息里写明路径）。
+        没有演示录制，也没有待取走的结果 → 409 `not_recording`；旧 orbd → 409 `orbd_outdated`。只有主人能做。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BotComputerDemoStopInput' }
+      responses:
+        '200':
+          description: 录好的视频（`discard=true` 时没有 `fileId`）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BotComputerDemoResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/rooms:
     get:
@@ -13177,6 +13554,89 @@ components:
           type: string
           enum: [role, assistant]
           description: 首屏输入框默认选中的对象：`role` = config 里的 default role（普通 agent）；`assistant` = 全局助手
+    ComposerSettings:
+      type: object
+      required: [learning, phrases]
+      properties:
+        learning:
+          type: boolean
+          description: 从主人发的消息里学习习惯（缺省开）。关掉后不再写入，也不再给出习惯候选；已学的保留到清空或 90 天过期
+        phrases:
+          type: boolean
+          description: 在输入框里显示常用语（缺省开）
+    ComposerPhrase:
+      type: object
+      required: [id, text, position, createdAt, updatedAt]
+      properties:
+        id: { type: string, description: '`phr_<ULID>`' }
+        text: { type: string, minLength: 1, maxLength: 120 }
+        position: { type: integer, format: int64, description: 排序位置，越小越靠前 }
+        createdAt: { type: integer, format: int64 }
+        updatedAt: { type: integer, format: int64 }
+    ComposerPhraseList:
+      type: object
+      required: [phrases]
+      properties:
+        phrases:
+          type: array
+          items: { $ref: '#/components/schemas/ComposerPhrase' }
+    ComposerPhraseInput:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点
+    ComposerPhraseOrder:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          description: 全部常用语的 id，按新顺序（不缺、不多、不重复）
+          items: { type: string }
+    ComposerHabit:
+      type: object
+      required: [text, score]
+      properties:
+        text: { type: string }
+        score: { type: number, format: double, description: 排序分（越大越靠前）}
+    ComposerSuggestions:
+      type: object
+      required: [phrases, habits]
+      properties:
+        scope:
+          type: string
+          description: 习惯分组（`bot:<id>` / `project:<id>` / `owner`）；没给线程或这个线程不学习惯（隐藏对话）时省略
+        phrases:
+          type: array
+          description: 常用语原文（按排序；「显示常用语」关着时为空）
+          items: { type: string }
+        habits:
+          type: array
+          description: 习惯候选（已排序、已淘汰，最多 20 条；学习关着或省略 scope 时为空），供本地前缀补全与补位
+          items: { $ref: '#/components/schemas/ComposerHabit' }
+    ComposerShownInput:
+      type: object
+      required: [threadId, shown]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        shown:
+          type: array
+          maxItems: 24
+          description: 这次展示给主人的全部候选原文（Core 预测、常用语与习惯都可以；只有习惯会被计数），每条 ≤ 2000 字节
+          items: { type: string }
+    ComposerFeedbackInput:
+      type: object
+      required: [threadId, accepted, shown]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        accepted: { type: string, description: 主人接受（Tab / 点击）的候选原文 }
+        shown:
+          type: array
+          maxItems: 24
+          description: 同一次展示的全部候选原文
+          items: { type: string }
     LanguageCode:
       type: string
       enum: [zh-CN, en]
@@ -15278,6 +15738,267 @@ components:
         warning:
           type: string
           description: 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒
+    BotPackage:
+      type: object
+      description: |
+        M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
+        bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
+        不进包：电脑绑定（导入后一律 `shared`）、GitHub 触发、Webhook 密钥、头像图片、思考档位、对话记录。
+      required: [schema, version, bots]
+      properties:
+        schema:
+          type: string
+          enum: [oryn.bot]
+          x-enum-varnames: [BotPackageSchemaOrynBot]
+        version: { type: integer, description: 固定为 1 }
+        source: { $ref: '#/components/schemas/BotPackageSource' }
+        bots:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/BotPackageBot' }
+    BotPackageSource:
+      type: object
+      properties:
+        product: { type: string, maxLength: 80, description: 导出它的产品（Oryn、Grok Bot、ChatGPT…） }
+        exportedAt: { type: string, maxLength: 40, description: 导出时间（ISO 8601） }
+    BotPackageBot:
+      type: object
+      required: [name]
+      properties:
+        sourceId:
+          type: string
+          maxLength: 128
+          description: 来源里的 Bot id（`[A-Za-z0-9._:-]{1,128}`）；再导入同一来源时据此合并。省略时按小写名字识别
+        name: { type: string, maxLength: 40 }
+        title: { type: string, maxLength: 80 }
+        persona: { type: string, maxLength: 30000, description: 'persona（第二人称写这个 Bot 的职责与风格）' }
+        avatarIcon: { type: string, maxLength: 64, description: 单个字形（如 emoji）；不合法时丢弃 }
+        skills:
+          type: array
+          maxItems: 300
+          items: { $ref: '#/components/schemas/BotPackageSkill' }
+        routines:
+          type: array
+          maxItems: 300
+          items: { $ref: '#/components/schemas/BotPackageRoutine' }
+        memory:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/BotPackageMemory' }
+        notes: { type: string, maxLength: 1500, description: 主线备忘 }
+        secrets:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/BotPackageSecret' }
+    BotPackageSkill:
+      type: object
+      required: [name, description, content]
+      properties:
+        name: { type: string, description: '技能名；不合 `^[a-z0-9-]{1,40}$` 时规范化并警告' }
+        description: { type: string, maxLength: 500, description: 什么时候用这个技能（单行） }
+        content: { type: string, description: 'SKILL.md 正文（Markdown，≤64 KiB；外来 frontmatter 被剥掉）' }
+    BotPackageRoutine:
+      type: object
+      required: [name, prompt]
+      properties:
+        name: { type: string, maxLength: 80 }
+        prompt: { type: string, maxLength: 20000, description: 触发时交给 Bot 的完整指令 }
+        cron: { type: string, description: 5 段 cron 表达式（与 every 二选一；都没有或不合法 = 手动触发） }
+        every: { type: string, description: '间隔，如 `30m`、`24h`（1m–8784h）' }
+        timezone: { type: string, description: 'IANA 时区，如 `Asia/Shanghai`；省略 = UTC' }
+        description: { type: string, maxLength: 500, description: 说明（导入时退成手动触发会把原时间写进这里） }
+    BotPackageMemory:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, maxLength: 2000, description: 一条工作日志 }
+    BotPackageSecret:
+      type: object
+      description: 需要主人重新填写的密钥：只有名字与说明，任何值字段都会被丢弃
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: string, maxLength: 500 }
+    BotImportSkill:
+      type: object
+      required: [key, name, description, content, imported]
+      properties:
+        key: { type: string, description: '内容摘要 `sha256(name + "\n" + content)`（十六进制），选择时用它' }
+        name: { type: string, description: 规范化后的技能名 }
+        description: { type: string }
+        content: { type: string }
+        imported: { type: boolean, description: 台账里已有（导入过，含主人后来删掉的），导入时跳过 }
+    BotImportRoutine:
+      type: object
+      required: [key, name, prompt, kind, timezone, imported]
+      properties:
+        key: { type: string, description: '内容摘要 `sha256(name + "\n" + prompt)`（十六进制），选择时用它' }
+        name: { type: string }
+        prompt: { type: string }
+        kind:
+          type: string
+          enum: [cron, every, manual]
+          x-enum-varnames: [BotImportRoutineCron, BotImportRoutineEvery, BotImportRoutineManual]
+        cron: { type: string }
+        every: { type: string }
+        timezone: { type: string }
+        description: { type: string }
+        imported: { type: boolean, description: 台账里已有，导入时跳过 }
+    BotImportPreviewBot:
+      type: object
+      required: [key, status, name, persona, skills, routines, memoryCount, secrets, warnings]
+      properties:
+        key: { type: string, description: '来源键：`id:<sourceId>` 或 `name:<小写名字>`；选择时用它' }
+        status:
+          type: string
+          enum: [new, imported, name_conflict]
+          x-enum-varnames: [BotImportNew, BotImportImported, BotImportNameConflict]
+          description: '`new` 新建；`imported` 导入过，合并进 `existingBotId`（只补新增）；`name_conflict` 与现有 Bot `existingBotId` 同名（改名新建或跳过）'
+        existingBotId: { $ref: '#/components/schemas/BotId' }
+        name: { type: string }
+        title: { type: string }
+        persona: { type: string }
+        avatarIcon: { type: string }
+        notes: { type: string }
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/BotImportSkill' }
+        routines:
+          type: array
+          items: { $ref: '#/components/schemas/BotImportRoutine' }
+        memoryCount: { type: integer }
+        secrets:
+          type: array
+          description: 需要重新填写的密钥（只有名字）
+          items: { $ref: '#/components/schemas/BotPackageSecret' }
+        warnings:
+          type: array
+          items: { type: string }
+    BotImportPreview:
+      type: object
+      required: [bots, warnings]
+      properties:
+        source: { $ref: '#/components/schemas/BotPackageSource' }
+        bots:
+          type: array
+          items: { $ref: '#/components/schemas/BotImportPreviewBot' }
+        warnings:
+          type: array
+          description: 全包的警告（未知字段、条数超限等）
+          items: { type: string }
+    BotImportBotSelection:
+      type: object
+      required: [include]
+      properties:
+        include: { type: boolean }
+        skills:
+          type: array
+          description: 要导入的技能 `key`；省略 = 全部
+          items: { type: string }
+        routines:
+          type: array
+          description: 要导入的例程 `key`；省略 = 全部
+          items: { type: string }
+        memory: { type: boolean, description: 导入记忆（缺省否）；只写进专职 Bot 的私有记忆 }
+        conflict:
+          type: string
+          enum: [rename, skip]
+          x-enum-varnames: [BotImportConflictRename, BotImportConflictSkip]
+          description: 与现有 Bot 同名时：改名新建或跳过（缺省 skip）
+    BotImportSelection:
+      type: object
+      required: [bots]
+      properties:
+        bots:
+          type: object
+          description: 按预览里的 Bot `key` 选择；没列出的 Bot 不导入
+          additionalProperties: { $ref: '#/components/schemas/BotImportBotSelection' }
+    BotImportRequest:
+      type: object
+      required: [package, selection]
+      properties:
+        package: { $ref: '#/components/schemas/BotPackage' }
+        selection: { $ref: '#/components/schemas/BotImportSelection' }
+    BotImportSkipped:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string }
+        reason: { type: string }
+    BotImportReportRoutine:
+      type: object
+      required: [name, scheduleId]
+      properties:
+        name: { type: string, description: 实际使用的定时名（重名时带序号） }
+        scheduleId: { type: string }
+    BotImportReportBot:
+      type: object
+      required: [key, name, outcome, skillsWritten, skillsSkipped, routinesCreated, routinesSkipped, memoryWritten, secrets, warnings]
+      properties:
+        key: { type: string }
+        name: { type: string, description: 实际使用的名字（改名新建时带序号） }
+        outcome:
+          type: string
+          enum: [created, merged, skipped]
+          x-enum-varnames: [BotImportCreated, BotImportMerged, BotImportSkippedBot]
+        botId: { $ref: '#/components/schemas/BotId' }
+        generation: { type: integer, description: 台账里这个来源的代数（归档后再导入 + 1） }
+        skillsWritten:
+          type: array
+          items: { type: string }
+        skillsSkipped:
+          type: array
+          items: { $ref: '#/components/schemas/BotImportSkipped' }
+        routinesCreated:
+          type: array
+          description: 新建的定时（一律暂停）
+          items: { $ref: '#/components/schemas/BotImportReportRoutine' }
+        routinesSkipped:
+          type: array
+          items: { $ref: '#/components/schemas/BotImportSkipped' }
+        memoryWritten: { type: integer }
+        memoryNote: { type: string, description: 选了记忆却没有全部写入时的原因（如记忆不可用） }
+        secrets:
+          type: array
+          description: 需要重新填写的密钥
+          items: { $ref: '#/components/schemas/BotPackageSecret' }
+        warnings:
+          type: array
+          items: { type: string }
+    BotImportReport:
+      type: object
+      required: [bots, warnings]
+      properties:
+        bots:
+          type: array
+          items: { $ref: '#/components/schemas/BotImportReportBot' }
+        warnings:
+          type: array
+          items: { type: string }
+    BotTemplate:
+      type: object
+      required: [id, name, summary, package]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        summary: { type: string, description: 一句话介绍 }
+        package: { $ref: '#/components/schemas/BotPackage' }
+    BotTemplateList:
+      type: object
+      required: [templates]
+      properties:
+        templates:
+          type: array
+          items: { $ref: '#/components/schemas/BotTemplate' }
+    BotImportPrompt:
+      type: object
+      required: [lang, text]
+      properties:
+        lang:
+          type: string
+          enum: [zh, en]
+          x-enum-varnames: [BotImportPromptZh, BotImportPromptEn]
+        text: { type: string, description: 复制给旧助手的导出提示词（Markdown） }
     Room:
       type: object
       description: M46：一个房间。主人隐式在场，不占成员名额。
@@ -15558,6 +16279,47 @@ components:
       properties:
         profileId: { $ref: '#/components/schemas/BrowserProfileId' }
         mode: { $ref: '#/components/schemas/BrowserProfileAccess' }
+    BotComputerDemoStarted:
+      type: object
+      description: 演示录制已开始（M47）
+      required: [orbId, screen, startedAt]
+      properties:
+        orbId: { $ref: '#/components/schemas/OrbId' }
+        screen:
+          type: string
+          description: 录的是哪块屏（`main` 或共享电脑上专职 Bot 的屏）
+        startedAt: { $ref: '#/components/schemas/TimestampMs' }
+    BotComputerDemoStopInput:
+      type: object
+      description: 结束演示录制（M47）
+      properties:
+        discard:
+          type: boolean
+          description: 真 = 不存进文件库，直接从电脑上删除
+    BotComputerDemoResult:
+      type: object
+      description: 结束的演示录制（M47）
+      required: [durationMs, sizeBytes, stoppedBy]
+      properties:
+        fileId:
+          allOf:
+            - $ref: '#/components/schemas/AssistantFileId'
+          description: 存进文件库的视频（作用域为这个 Bot 的主线对话）；`discard=true` 时省略
+        name:
+          type: string
+          description: 视频在文件库里的文件名；`discard=true` 时省略
+        durationMs:
+          type: integer
+          format: int64
+        sizeBytes:
+          type: integer
+          format: int64
+        stoppedBy:
+          type: string
+          description: 结束原因：`owner`（这次 stop）、`control`、`limit`、`error`（同 `OrbDesktopDemo.stoppedBy`）
+        truncated:
+          type: boolean
+          description: 录制器没有正常收尾，视频可能不完整
 
     # ============================================================ provider（客户端视图）
     OrbType:
@@ -17312,6 +18074,33 @@ components:
           allOf:
             - $ref: '#/components/schemas/OrbDesktopAsk'
           description: '`state=ask` 时：最早的那条待答请求'
+        demo:
+          allOf:
+            - $ref: '#/components/schemas/OrbDesktopDemo'
+          description: 这块屏上的演示录制（M47）：进行中，或已自动结束、结果还没被控制面取走；没有时省略
+    OrbDesktopDemo:
+      type: object
+      description: |
+        演示录制（M47 演示模式）：只由控制面的 `startBotComputerDemo` 在主人持有控制时开始，录下主人在这块屏上的操作。
+        主人接管 / 续期不结束它；控制变为非主人持有（交还、自动交还）、屏被 park、10 分钟到点、显示失效时结束，
+        `state` 变为 `stopped`，直到控制面用 `stopBotComputerDemo` 取走结果后整个字段消失。
+      required: [state, startedAt]
+      properties:
+        state:
+          type: string
+          enum: [recording, stopped]
+          x-enum-varnames: [OrbDesktopDemoStateRecording, OrbDesktopDemoStateStopped]
+        startedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 开始录制的时间（Web 据此显示已录时长）
+        durationMs:
+          type: integer
+          format: int64
+          description: '`stopped` 时：录了多久'
+        stoppedBy:
+          type: string
+          description: '`stopped` 时：结束原因 `control`（控制交还、自动交还或屏 park）、`limit`（10 分钟）、`error`（录制器退出或显示失效）'
     OrbDesktopControlRequest:
       type: object
       required: [action]
@@ -19825,6 +20614,7 @@ components:
         - $ref: '#/components/schemas/WsServerSchedulesChanged'
         - $ref: '#/components/schemas/WsServerGitHubChanged'
         - $ref: '#/components/schemas/WsServerSshChanged'
+        - $ref: '#/components/schemas/WsServerComposerChanged'
         - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerAssistantGateChanged'
         - $ref: '#/components/schemas/WsServerBotsChanged'
@@ -19867,6 +20657,7 @@ components:
           schedules.changed: '#/components/schemas/WsServerSchedulesChanged'
           github.changed: '#/components/schemas/WsServerGitHubChanged'
           ssh.changed: '#/components/schemas/WsServerSshChanged'
+          composer.changed: '#/components/schemas/WsServerComposerChanged'
           assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           assistant.gate.changed: '#/components/schemas/WsServerAssistantGateChanged'
           bots.changed: '#/components/schemas/WsServerBotsChanged'
@@ -20162,6 +20953,12 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [ssh.changed], x-enum-varnames: [WsServerSshChangedTypeSshChanged] }
+    WsServerComposerChanged:
+      type: object
+      description: M47：输入框的常用语、输入设置变了，或习惯被清空；发给全部私有连接。客户端据此让常用语、设置与候选查询失效
+      required: [type]
+      properties:
+        type: { type: string, enum: [composer.changed], x-enum-varnames: [WsServerComposerChangedTypeComposerChanged] }
     WsServerAssistantIdentityChanged:
       type: object
       description: M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次
@@ -21073,6 +21870,7 @@ components:
             且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
             `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
             M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
+            M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：主人持有控制时的演示录制，`control` 带 `demo`；只在有 `desktop` 时上报）。
             缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
           items: { type: string }
     LinkRunnerInfo:
@@ -21746,8 +22544,9 @@ components:
           type: array
           description: |
             M44：全局助手对话加载的技能白名单（omp `--skills` 的 glob，按技能名匹配），由控制面按对话所属的 Bot 下发：
-            `[oryn, oryn-docs, bot-*]`（主 Bot）或 `[oryn, oryn-docs, b<短 id>-*]`（专职 Bot），各 Bot 的技能互不可见。
-            只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
+            `[oryn, oryn-docs, learn-from-demonstration, bot-*]`（主 Bot）或 `[oryn, oryn-docs, learn-from-demonstration, b<短 id>-*]`
+            （专职 Bot，M47 起含演示学技能），各 Bot 的技能互不可见。
+            只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,learn-from-demonstration,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
             一律不加载技能。只有协调宿主接受。
           items: { type: string, pattern: '^[a-z0-9*-]{1,64}$' }
           maxItems: 16

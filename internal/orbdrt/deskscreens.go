@@ -559,7 +559,7 @@ func (d *desktop) screenLocked() apigen.LinkDesktopScreen {
 		Browser:      d.browser,
 		Control:      new(d.controlLocked()),
 		Dirty:        d.dirty,
-		Recording:    d.ctl.recording,
+		Recording:    d.ctl.recording || d.demoRecordingLocked(),
 		Viewers:      d.ctl.viewers,
 		Inflight:     d.inflight,
 		LastActiveAt: d.lastActive.UnixMilli(),

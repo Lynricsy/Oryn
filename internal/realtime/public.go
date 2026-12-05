@@ -523,6 +523,11 @@ func (h *Hub) SshChanged() {
 	h.toAll(apigen.WsServerSSHChanged{Type: apigen.WsServerSSHChangedTypeSSHChanged})
 }
 
+// ComposerChanged 实现 composer.Config.Changed：常用语、输入设置变了或习惯被清空，广播给全部私有连接（M47）。
+func (h *Hub) ComposerChanged() {
+	h.toAll(apigen.WsServerComposerChanged{Type: apigen.WsServerComposerChangedTypeComposerChanged})
+}
+
 // AssistantIdentityChanged 实现 bots.Config.IdentityChanged：Bot 的身份变了，带 botId 广播给全部私有连接（M41；M44 加 botId）。
 func (h *Hub) AssistantIdentityChanged(botID string) {
 	msg := apigen.WsServerAssistantIdentityChanged{Type: apigen.WsServerAssistantIdentityChangedTypeAssistantIdentityChanged}

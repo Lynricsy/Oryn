@@ -3143,6 +3143,181 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/composer/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 输入框的常用语与习惯学习设置（M47） */
+        get: operations["getComposerSettings"];
+        /**
+         * 设置输入框的常用语与习惯学习（整体替换）
+         * @description 尚未初始化所有者 → 409。成功后广播 `composer.changed`。只有主人能改（助手经 `oryn` 调用被拒绝）。
+         */
+        put: operations["putComposerSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/phrases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 常用语（按排序） */
+        get: operations["listComposerPhrases"];
+        put?: never;
+        /**
+         * 新增一条常用语（排在最后）
+         * @description 文字去首尾空白后 1–120 个字符、不能只有标点，否则 400 `invalid_request`；已有 50 条 → 409 `phrase_limit`；
+         *     与已有的重复（NFKC、忽略大小写、折叠空白、去首尾引号与标点后相同）→ 409 `phrase_exists`。成功后广播 `composer.changed`。
+         */
+        post: operations["createComposerPhrase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/phrases/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 整体重排常用语
+         * @description `ids` 必须恰好是全部常用语的 id（不缺、不多、不重复），否则 400 `invalid_request`。成功后广播 `composer.changed`。
+         */
+        put: operations["reorderComposerPhrases"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/phrases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除一条常用语
+         * @description 不存在 → 404 `not_found`。成功后广播 `composer.changed`。
+         */
+        delete: operations["deleteComposerPhrase"];
+        options?: never;
+        head?: never;
+        /**
+         * 改写一条常用语（位置不变）
+         * @description 校验同新增；与别的常用语重复 → 409 `phrase_exists`；不存在 → 404 `not_found`。成功后广播 `composer.changed`。
+         */
+        patch: operations["updateComposerPhrase"];
+        trace?: never;
+    };
+    "/api/v1/composer/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 输入框的常用语与习惯候选
+         * @description 服务端按线程算习惯分组：助手对话（主线与非主线）按所属 Bot（`bot:<id>`）；工作线程按项目、Space 按它绑定的项目
+         *     （`project:<id>`），没有项目时为 `owner`；隐藏对话不给习惯。不给 `threadId`（首页新建输入框）时只给常用语。
+         *     习惯候选去掉了被忽略 ≥ 4 次且从没被接受的，按「`count × (0.35 + 0.5^(Δt / 21 天))` + 接受次数 × 1.5 − min(忽略次数, 4) × 0.6」
+         *     排序，最多 20 条。线程不存在 → 404 `not_found`。
+         */
+        get: operations["getComposerSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/shown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登记一次候选展示
+         * @description Web 在输入框里展示候选时调用：替换这个分组上一次待结算的展示，并给其中的习惯记一次展示。主人随后接受候选时调
+         *     `postComposerFeedback`；直接打字发送时，控制面在学习这条消息时按同样的规则结算这次展示。学习关着或线程不学时什么也不做。
+         *     线程不存在 → 404 `not_found`。
+         */
+        post: operations["markComposerShown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人接受了一个候选
+         * @description `shown` 里与 `accepted` 相似度 ≥ 0.85（字符二元组 Dice）的第一条记一次接受，其余记一次忽略（只计这个分组里的习惯），
+         *     并丢弃这个分组待结算的展示。学习关着或线程不学时什么也不做。线程不存在 → 404 `not_found`。
+         */
+        post: operations["postComposerFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/habits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 清空全部学习记录（习惯与待结算的展示）
+         * @description 成功后广播 `composer.changed`。
+         */
+        delete: operations["clearComposerHabits"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/language": {
         parameters: {
             query?: never;
@@ -4405,6 +4580,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预览一个 Bot 包的导入（M47；只校验与归一化，不写库）
+         * @description 请求体就是 `BotPackage`（≤2 MiB；超出 → 413 `too_large`）。返回每个 Bot 的状态、persona 全文、技能与例程全文、记忆条数、
+         *     需要重填的密钥与警告。`schema` 不是 `oryn.bot`、`version` 不是 1、缺 Bot 名字、嵌套过深 → 400 `invalid_request`。只有主人能用。
+         */
+        post: operations["previewBotImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按选择导入 Bot 包（M47）
+         * @description 包重新归一化后按 `selection` 写入，顺序为 Bot → 技能（`createdBy = owner`）→ 例程 → 记忆 → 备忘。
+         *     - 新 Bot 一律主人建、电脑绑定 `shared`；与现有 Bot 同名时按 `conflict` 改名新建或跳过。
+         *     - 台账按来源键记录：再导入同一来源时合并进同一个 Bot，技能 / 例程 / 记忆按内容摘要只补新增；导入过又被主人删掉的不复活；
+         *       技能与现行版本内容相同时不写。合并不改身份与备忘。台账指向的 Bot 已归档时代数 + 1、新建一个。
+         *     - 例程建成归这个 Bot、结果交给它主线的 `new_thread` 定时，**一律暂停**，不带项目、模型、orb 类型与运行前闸门；重名时名字带序号。
+         *     - 记忆写进这个 Bot 的私有记忆（工作日志）；记忆不可用时不写，报告里写明。
+         *     同一来源正在导入 → 409 `import_in_progress`。完成后广播 `bots.changed`，相关 Bot 的对话在静止后刷新提示词与技能。只有主人能用。
+         */
+        post: operations["importBots"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/import/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 给旧助手的导出提示词（M47；主人复制给别的助手，让它按 `oryn.bot` v1 输出 JSON） */
+        get: operations["getBotImportPrompt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 内置 Bot 模板（M47；包内容走与导入相同的预览与确认） */
+        get: operations["listBotTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 把一个 Bot 导出成 `oryn.bot` v1 包（M47）
+         * @description 含身份（不含头像图片）、现行技能、归这个 Bot 的定时（cron / every / manual；启停状态不导出，导入时一律暂停）、主线备忘；`sourceId` 为 Bot id。
+         *     不含电脑绑定、GitHub 触发、Webhook 密钥、思考档位。`memory=1` 时带私有记忆的工作日志（主 Bot 没有私有记忆；记忆不可用 → 409
+         *     `bot_memory_unavailable`）。不存在 → 404 `not_found`。只有主人能用。
+         */
+        get: operations["exportBot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}": {
         parameters: {
             query?: never;
@@ -4711,6 +4991,59 @@ export interface paths {
          *     不用电脑 → 400 `invalid_request`；Bot 不存在 → 404 `not_found`。只有主人能做。
          */
         delete: operations["deleteBotComputerProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/demo/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 在 Bot 的屏上开始录一段演示（M47 演示模式）
+         * @description 作用的屏同 `putBotComputerProfile`。电脑没有或没在运行时先按 `wakeBotComputer` 的规则创建或唤醒；非 `main` 屏先拉起，
+         *     然后**代主人接管这块屏**（同 `POST orbs/{id}/desktop/control {action: take}`），再让 orbd 开始演示录制（`~/recordings[/<屏>]/demos/`）。
+         *     演示录制会录下主人在这块屏上的全部操作（包括输入的内容），主人交还控制（含自动交还）、屏被 park、10 分钟到点时结束，
+         *     结果留给 `stopBotComputerDemo` 取走；录制中这块屏的 `control.demo` 为 `recording`。
+         *     已在录（演示或助手的 `computer_record`）→ 409 `already_recording`；不用电脑 → 409 `computer_unavailable`；
+         *     电脑的 orbd 不支持演示录制（hello 不含 `desktop-demo`）→ 409 `orbd_outdated`；Bot 不存在 → 404 `not_found`。
+         *     只有主人能做（助手经 `oryn` 调用被拒绝）。
+         */
+        post: operations["startBotComputerDemo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/computer/demo/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 结束演示录制并把视频存进文件库（M47 演示模式）
+         * @description 结束这个 Bot 的屏上的演示录制（已自动结束时取走那一次的结果），并交还这块屏的控制（Bot 学习时要用自己的电脑）。
+         *     视频存进文件库：来源为主人（`upload`），作用域为这个 Bot 的主线对话；存好后从电脑上删除。
+         *     `discard=true` 时不存，直接从电脑上删除。视频超过 100 MiB → 413 `too_large`（视频留在电脑上，消息里写明路径）。
+         *     没有演示录制，也没有待取走的结果 → 409 `not_recording`；旧 orbd → 409 `orbd_outdated`。只有主人能做。
+         */
+        post: operations["stopBotComputerDemo"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10246,6 +10579,65 @@ export interface components {
              */
             defaultTarget: "role" | "assistant";
         };
+        ComposerSettings: {
+            /** @description 从主人发的消息里学习习惯（缺省开）。关掉后不再写入，也不再给出习惯候选；已学的保留到清空或 90 天过期 */
+            learning: boolean;
+            /** @description 在输入框里显示常用语（缺省开） */
+            phrases: boolean;
+        };
+        ComposerPhrase: {
+            /** @description `phr_<ULID>` */
+            id: string;
+            text: string;
+            /**
+             * Format: int64
+             * @description 排序位置，越小越靠前
+             */
+            position: number;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: int64 */
+            updatedAt: number;
+        };
+        ComposerPhraseList: {
+            phrases: components["schemas"]["ComposerPhrase"][];
+        };
+        ComposerPhraseInput: {
+            /** @description 去首尾空白后 1–120 个字符；去重忽略大小写、空白与首尾标点 */
+            text: string;
+        };
+        ComposerPhraseOrder: {
+            /** @description 全部常用语的 id，按新顺序（不缺、不多、不重复） */
+            ids: string[];
+        };
+        ComposerHabit: {
+            text: string;
+            /**
+             * Format: double
+             * @description 排序分（越大越靠前）
+             */
+            score: number;
+        };
+        ComposerSuggestions: {
+            /** @description 习惯分组（`bot:<id>` / `project:<id>` / `owner`）；没给线程或这个线程不学习惯（隐藏对话）时省略 */
+            scope?: string;
+            /** @description 常用语原文（按排序；「显示常用语」关着时为空） */
+            phrases: string[];
+            /** @description 习惯候选（已排序、已淘汰，最多 20 条；学习关着或省略 scope 时为空），供本地前缀补全与补位 */
+            habits: components["schemas"]["ComposerHabit"][];
+        };
+        ComposerShownInput: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 这次展示给主人的全部候选原文（Core 预测、常用语与习惯都可以；只有习惯会被计数），每条 ≤ 2000 字节 */
+            shown: string[];
+        };
+        ComposerFeedbackInput: {
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 主人接受（Tab / 点击）的候选原文 */
+            accepted: string;
+            /** @description 同一次展示的全部候选原文 */
+            shown: string[];
+        };
         /**
          * @description 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
          * @enum {string}
@@ -11770,6 +12162,196 @@ export interface components {
             /** @description 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒 */
             warning?: string;
         };
+        /**
+         * @description M47：Bot 包 `oryn.bot` v1（纯 JSON，文件名 `*.oryn-bot.json`，≤2 MiB，嵌套 ≤14 层）。导入时一律重新归一化：未知字段丢弃并汇总成警告；
+         *     bots ≤20，每个 Bot 的技能 ≤300、例程 ≤300、记忆 ≤500；文本按 Oryn 的上限截断并警告；10 种疑似密钥替换成「[已移除疑似密钥]」。
+         *     不进包：电脑绑定（导入后一律 `shared`）、GitHub 触发、Webhook 密钥、头像图片、思考档位、对话记录。
+         */
+        BotPackage: {
+            /** @enum {string} */
+            schema: "oryn.bot";
+            /** @description 固定为 1 */
+            version: number;
+            source?: components["schemas"]["BotPackageSource"];
+            bots: components["schemas"]["BotPackageBot"][];
+        };
+        BotPackageSource: {
+            /** @description 导出它的产品（Oryn、Grok Bot、ChatGPT…） */
+            product?: string;
+            /** @description 导出时间（ISO 8601） */
+            exportedAt?: string;
+        };
+        BotPackageBot: {
+            /** @description 来源里的 Bot id（`[A-Za-z0-9._:-]{1,128}`）；再导入同一来源时据此合并。省略时按小写名字识别 */
+            sourceId?: string;
+            name: string;
+            title?: string;
+            /** @description persona（第二人称写这个 Bot 的职责与风格） */
+            persona?: string;
+            /** @description 单个字形（如 emoji）；不合法时丢弃 */
+            avatarIcon?: string;
+            skills?: components["schemas"]["BotPackageSkill"][];
+            routines?: components["schemas"]["BotPackageRoutine"][];
+            memory?: components["schemas"]["BotPackageMemory"][];
+            /** @description 主线备忘 */
+            notes?: string;
+            secrets?: components["schemas"]["BotPackageSecret"][];
+        };
+        BotPackageSkill: {
+            /** @description 技能名；不合 `^[a-z0-9-]{1,40}$` 时规范化并警告 */
+            name: string;
+            /** @description 什么时候用这个技能（单行） */
+            description: string;
+            /** @description SKILL.md 正文（Markdown，≤64 KiB；外来 frontmatter 被剥掉） */
+            content: string;
+        };
+        BotPackageRoutine: {
+            name: string;
+            /** @description 触发时交给 Bot 的完整指令 */
+            prompt: string;
+            /** @description 5 段 cron 表达式（与 every 二选一；都没有或不合法 = 手动触发） */
+            cron?: string;
+            /** @description 间隔，如 `30m`、`24h`（1m–8784h） */
+            every?: string;
+            /** @description IANA 时区，如 `Asia/Shanghai`；省略 = UTC */
+            timezone?: string;
+            /** @description 说明（导入时退成手动触发会把原时间写进这里） */
+            description?: string;
+        };
+        BotPackageMemory: {
+            /** @description 一条工作日志 */
+            content: string;
+        };
+        /** @description 需要主人重新填写的密钥：只有名字与说明，任何值字段都会被丢弃 */
+        BotPackageSecret: {
+            name: string;
+            description?: string;
+        };
+        BotImportSkill: {
+            /** @description 内容摘要 `sha256(name + "\n" + content)`（十六进制），选择时用它 */
+            key: string;
+            /** @description 规范化后的技能名 */
+            name: string;
+            description: string;
+            content: string;
+            /** @description 台账里已有（导入过，含主人后来删掉的），导入时跳过 */
+            imported: boolean;
+        };
+        BotImportRoutine: {
+            /** @description 内容摘要 `sha256(name + "\n" + prompt)`（十六进制），选择时用它 */
+            key: string;
+            name: string;
+            prompt: string;
+            /** @enum {string} */
+            kind: "cron" | "every" | "manual";
+            cron?: string;
+            every?: string;
+            timezone: string;
+            description?: string;
+            /** @description 台账里已有，导入时跳过 */
+            imported: boolean;
+        };
+        BotImportPreviewBot: {
+            /** @description 来源键：`id:<sourceId>` 或 `name:<小写名字>`；选择时用它 */
+            key: string;
+            /**
+             * @description `new` 新建；`imported` 导入过，合并进 `existingBotId`（只补新增）；`name_conflict` 与现有 Bot `existingBotId` 同名（改名新建或跳过）
+             * @enum {string}
+             */
+            status: "new" | "imported" | "name_conflict";
+            existingBotId?: components["schemas"]["BotId"];
+            name: string;
+            title?: string;
+            persona: string;
+            avatarIcon?: string;
+            notes?: string;
+            skills: components["schemas"]["BotImportSkill"][];
+            routines: components["schemas"]["BotImportRoutine"][];
+            memoryCount: number;
+            /** @description 需要重新填写的密钥（只有名字） */
+            secrets: components["schemas"]["BotPackageSecret"][];
+            warnings: string[];
+        };
+        BotImportPreview: {
+            source?: components["schemas"]["BotPackageSource"];
+            bots: components["schemas"]["BotImportPreviewBot"][];
+            /** @description 全包的警告（未知字段、条数超限等） */
+            warnings: string[];
+        };
+        BotImportBotSelection: {
+            include: boolean;
+            /** @description 要导入的技能 `key`；省略 = 全部 */
+            skills?: string[];
+            /** @description 要导入的例程 `key`；省略 = 全部 */
+            routines?: string[];
+            /** @description 导入记忆（缺省否）；只写进专职 Bot 的私有记忆 */
+            memory?: boolean;
+            /**
+             * @description 与现有 Bot 同名时：改名新建或跳过（缺省 skip）
+             * @enum {string}
+             */
+            conflict?: "rename" | "skip";
+        };
+        BotImportSelection: {
+            /** @description 按预览里的 Bot `key` 选择；没列出的 Bot 不导入 */
+            bots: {
+                [key: string]: components["schemas"]["BotImportBotSelection"];
+            };
+        };
+        BotImportRequest: {
+            package: components["schemas"]["BotPackage"];
+            selection: components["schemas"]["BotImportSelection"];
+        };
+        BotImportSkipped: {
+            name: string;
+            reason: string;
+        };
+        BotImportReportRoutine: {
+            /** @description 实际使用的定时名（重名时带序号） */
+            name: string;
+            scheduleId: string;
+        };
+        BotImportReportBot: {
+            key: string;
+            /** @description 实际使用的名字（改名新建时带序号） */
+            name: string;
+            /** @enum {string} */
+            outcome: "created" | "merged" | "skipped";
+            botId?: components["schemas"]["BotId"];
+            /** @description 台账里这个来源的代数（归档后再导入 + 1） */
+            generation?: number;
+            skillsWritten: string[];
+            skillsSkipped: components["schemas"]["BotImportSkipped"][];
+            /** @description 新建的定时（一律暂停） */
+            routinesCreated: components["schemas"]["BotImportReportRoutine"][];
+            routinesSkipped: components["schemas"]["BotImportSkipped"][];
+            memoryWritten: number;
+            /** @description 选了记忆却没有全部写入时的原因（如记忆不可用） */
+            memoryNote?: string;
+            /** @description 需要重新填写的密钥 */
+            secrets: components["schemas"]["BotPackageSecret"][];
+            warnings: string[];
+        };
+        BotImportReport: {
+            bots: components["schemas"]["BotImportReportBot"][];
+            warnings: string[];
+        };
+        BotTemplate: {
+            id: string;
+            name: string;
+            /** @description 一句话介绍 */
+            summary: string;
+            package: components["schemas"]["BotPackage"];
+        };
+        BotTemplateList: {
+            templates: components["schemas"]["BotTemplate"][];
+        };
+        BotImportPrompt: {
+            /** @enum {string} */
+            lang: "zh" | "en";
+            /** @description 复制给旧助手的导出提示词（Markdown） */
+            text: string;
+        };
         /** @description M46：一个房间。主人隐式在场，不占成员名额。 */
         Room: {
             id: components["schemas"]["RoomId"];
@@ -11965,6 +12547,33 @@ export interface components {
         BotComputerProfileInput: {
             profileId: components["schemas"]["BrowserProfileId"];
             mode: components["schemas"]["BrowserProfileAccess"];
+        };
+        /** @description 演示录制已开始（M47） */
+        BotComputerDemoStarted: {
+            orbId: components["schemas"]["OrbId"];
+            /** @description 录的是哪块屏（`main` 或共享电脑上专职 Bot 的屏） */
+            screen: string;
+            startedAt: components["schemas"]["TimestampMs"];
+        };
+        /** @description 结束演示录制（M47） */
+        BotComputerDemoStopInput: {
+            /** @description 真 = 不存进文件库，直接从电脑上删除 */
+            discard?: boolean;
+        };
+        /** @description 结束的演示录制（M47） */
+        BotComputerDemoResult: {
+            /** @description 存进文件库的视频（作用域为这个 Bot 的主线对话）；`discard=true` 时省略 */
+            fileId?: components["schemas"]["AssistantFileId"];
+            /** @description 视频在文件库里的文件名；`discard=true` 时省略 */
+            name?: string;
+            /** Format: int64 */
+            durationMs: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** @description 结束原因：`owner`（这次 stop）、`control`、`limit`、`error`（同 `OrbDesktopDemo.stoppedBy`） */
+            stoppedBy: string;
+            /** @description 录制器没有正常收尾，视频可能不完整 */
+            truncated?: boolean;
         };
         OrbType: {
             name: string;
@@ -13234,6 +13843,26 @@ export interface components {
             userSince?: components["schemas"]["TimestampMs"];
             /** @description `state=ask` 时：最早的那条待答请求 */
             ask?: components["schemas"]["OrbDesktopAsk"];
+            /** @description 这块屏上的演示录制（M47）：进行中，或已自动结束、结果还没被控制面取走；没有时省略 */
+            demo?: components["schemas"]["OrbDesktopDemo"];
+        };
+        /**
+         * @description 演示录制（M47 演示模式）：只由控制面的 `startBotComputerDemo` 在主人持有控制时开始，录下主人在这块屏上的操作。
+         *     主人接管 / 续期不结束它；控制变为非主人持有（交还、自动交还）、屏被 park、10 分钟到点、显示失效时结束，
+         *     `state` 变为 `stopped`，直到控制面用 `stopBotComputerDemo` 取走结果后整个字段消失。
+         */
+        OrbDesktopDemo: {
+            /** @enum {string} */
+            state: "recording" | "stopped";
+            /** @description 开始录制的时间（Web 据此显示已录时长） */
+            startedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: int64
+             * @description `stopped` 时：录了多久
+             */
+            durationMs?: number;
+            /** @description `stopped` 时：结束原因 `control`（控制交还、自动交还或屏 park）、`limit`（10 分钟）、`error`（录制器退出或显示失效） */
+            stoppedBy?: string;
         };
         OrbDesktopControlRequest: {
             /** @enum {string} */
@@ -15044,7 +15673,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -15334,6 +15963,14 @@ export interface components {
              * @enum {string}
              */
             type: "ssh.changed";
+        };
+        /** @description M47：输入框的常用语、输入设置变了，或习惯被清空；发给全部私有连接。客户端据此让常用语、设置与候选查询失效 */
+        WsServerComposerChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "composer.changed";
         };
         /** @description M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerAssistantIdentityChanged: {
@@ -16022,6 +16659,7 @@ export interface components {
              *     且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
              *     `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
              *     M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
+             *     M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：主人持有控制时的演示录制，`control` 带 `demo`；只在有 `desktop` 时上报）。
              *     缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
              */
             features?: string[];
@@ -16491,8 +17129,9 @@ export interface components {
             systemPrompt?: string;
             /**
              * @description M44：全局助手对话加载的技能白名单（omp `--skills` 的 glob，按技能名匹配），由控制面按对话所属的 Bot 下发：
-             *     `[oryn, oryn-docs, bot-*]`（主 Bot）或 `[oryn, oryn-docs, b<短 id>-*]`（专职 Bot），各 Bot 的技能互不可见。
-             *     只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
+             *     `[oryn, oryn-docs, learn-from-demonstration, bot-*]`（主 Bot）或 `[oryn, oryn-docs, learn-from-demonstration, b<短 id>-*]`
+             *     （专职 Bot，M47 起含演示学技能），各 Bot 的技能互不可见。
+             *     只在 `web` 为真时生效；省略时协调宿主用内置缺省 `oryn,oryn-docs,learn-from-demonstration,bot-*`（兼容旧控制面）。Space 协调者与 `variant`
              *     一律不加载技能。只有协调宿主接受。
              */
             skills?: string[];
@@ -21804,6 +22443,259 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getComposerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前设置（尚未初始化所有者时为缺省值：都开） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putComposerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerSettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listComposerPhrases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部常用语（账号级，最多 50 条） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerPhraseList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createComposerPhrase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerPhraseInput"];
+            };
+        };
+        responses: {
+            /** @description 新建的常用语 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerPhrase"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reorderComposerPhrases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerPhraseOrder"];
+            };
+        };
+        responses: {
+            /** @description 重排后的全部常用语 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerPhraseList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComposerPhrase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateComposerPhrase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerPhraseInput"];
+            };
+        };
+        responses: {
+            /** @description 改写后的常用语 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerPhrase"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComposerSuggestions: {
+        parameters: {
+            query?: {
+                threadId?: components["schemas"]["ThreadId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 候选 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerSuggestions"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markComposerShown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerShownInput"];
+            };
+        };
+        responses: {
+            /** @description 已登记 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postComposerFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerFeedbackInput"];
+            };
+        };
+        responses: {
+            /** @description 已结算 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearComposerHabits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已清空 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getLanguageSettings: {
         parameters: {
             query?: never;
@@ -23878,6 +24770,127 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    previewBotImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotPackage"];
+            };
+        };
+        responses: {
+            /** @description 预览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotImportPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importBots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotImportRequest"];
+            };
+        };
+        responses: {
+            /** @description 导入报告 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotImportReport"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotImportPrompt: {
+        parameters: {
+            query?: {
+                /** @description 语言，缺省 zh */
+                lang?: "zh" | "en";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 提示词 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotImportPrompt"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBotTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 模板列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotTemplateList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportBot: {
+        parameters: {
+            query?: {
+                /** @description 1 = 带私有记忆的工作日志 */
+                memory?: "0" | "1";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bot 包 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotPackage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getBot: {
         parameters: {
             query?: never;
@@ -24291,6 +25304,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantComputer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startBotComputerDemo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已开始 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotComputerDemoStarted"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stopBotComputerDemo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["BotIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BotComputerDemoStopInput"];
+            };
+        };
+        responses: {
+            /** @description 录好的视频（`discard=true` 时没有 `fileId`） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotComputerDemoResult"];
                 };
             };
             default: components["responses"]["Error"];

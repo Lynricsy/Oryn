@@ -226,6 +226,12 @@ func buildAPIPolicy() map[string]opPolicy {
 	// M45：给 Bot 的屏借用 / 归还浏览器 Profile 只有主人能做（Profile 带登录态，Bot 不能自己拿）
 	set("assistant", opDeny, deny("only the owner lends a browser profile to a bot's screen, in Settings → Bots"),
 		"putBotComputerProfile", "deleteBotComputerProfile")
+	// M47 演示模式：录下的是主人在屏上的全部操作，只有主人能开始 / 结束
+	set("assistant", opDeny, deny("only the owner records a demonstration, on the bot's Computer page"),
+		"startBotComputerDemo", "stopBotComputerDemo")
+	// M47 模板与导入导出：导入包是注入面（persona、技能、例程都会进提示词），全文预览与确认只给主人；导出带主人的数据
+	set("assistant", opDeny, deny("only the owner imports and exports bots, in Settings → Bots"),
+		"previewBotImport", "importBots", "exportBot", "listBotTemplates", "getBotImportPrompt")
 
 	// orbs
 	set("orbs", opRead, none, "listOrbs", "getOrb", "getOrbMetrics", "listOrbSetupRuns", "getOrbSetupRunLog", "listOrbServices",
@@ -415,6 +421,11 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, none, "disconnectMcpOAuthServer", "putMcpServer")
 	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "authorizeMcpOAuthServer")
 	set("settings", opDeny, deny(denyCredential), "putMcpOAuthClient")
+	// M47 输入框常用语与习惯：数据是主人亲手发的原话，只在控制面与 Web 之间流动、不进模型
+	set("settings", opDeny, deny("the owner's composer phrases and learned habits stay between Oryn and the owner's client; only the owner manages them in Settings"),
+		"getComposerSettings", "putComposerSettings", "listComposerPhrases", "createComposerPhrase", "updateComposerPhrase",
+		"deleteComposerPhrase", "reorderComposerPhrases", "getComposerSuggestions", "markComposerShown", "postComposerFeedback",
+		"clearComposerHabits")
 
 	// insights
 	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
