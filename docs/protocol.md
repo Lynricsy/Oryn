@@ -2805,6 +2805,24 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 - 显示规则在 `lib/composer-prediction.ts`，与 omp TUI 编辑器一致：草稿必须是单行、光标在末尾，并且是某条候选的严格前缀（区分大小写），这时取第一条这样的候选，在草稿后面叠一层灰色的剩余部分。以下情况不显示：菜单打开、输入法正在组字、线程忙、正在发送、输入框禁用。
 - Tab 或 →（无修饰键）插入完整候选，不发送；触屏点灰色文字也会插入。有 2 条以上候选时，刚插入的草稿不会再被更长的候选延伸，改为按 Tab 轮换到下一条，页脚显示 `⇥ 序号/总数`。
 
+## 空闲压缩推迟冻结（Core `oryn-v19.4.3-4`）
+
+omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `compaction.idleThresholdTokens` 时）在会话空闲后排一次压缩；1h 提示缓存还在时排在缓存请求后约 54 分钟（缓存过期前），让压缩请求读热缓存。上游只在 TUI 里接入，Oryn Core 把它接进 `--mode rpc-ui`（`docs/rpc.md`「Oryn: idle compaction plan」），只做压缩、不做空闲回顾。orb 冻结后 omp 的定时器不走，所以控制面要在压缩完成前不冻结。
+
+### 帧
+
+- `session_settled` 带 `idleMaintenance?: { compactionAt?: number, compacting: boolean }`：Core 先判定本段的计划再发静止帧，计划与静止同帧到达。
+- 计划之后再变（新活动撤回、到点开始、压缩结束、计划提案阻塞）时推 `{ type: "oryn_idle_maintenance", compactionAt?, compacting }`，只在变化时发。
+- `get_state.idleMaintenance` 是同样的结构，供重连后恢复。plain `--mode rpc` 与旧 Core 没有这个字段，视为没有计划。
+- 按 1h 缓存定时的压缩到点时 Core 会复核：缓存条目已被替换就重新定时，已过期（冻结跨过到期后解冻，旧定时器立刻触发）就丢掉，不冷读整段前缀。
+
+### 控制面
+
+- 实时缓冲（`threads.Live`）记下最新计划：`session_settled` 与 `oryn_idle_maintenance` 帧覆盖它，`get_state` 应答恢复它，`agent_start` 与 agent 进程结束清空它。`session_settled` 在线程锁里同时置 `settled` 与计划。`oryn_idle_maintenance` 不算 agent 活动。
+- orbs 的空闲冻结 / 停机闸门与冻结前的 Profile 保存改用 `TryQuiesceIdle`：在原有静止判定之外，未归档线程的计划要求暂不冻结时不放行。要求暂不冻结的是：`compacting` 为真（自转为真起至多 15 分钟，防漏报结束），或 `compactionAt` 在未来 61 分钟内、尚未过「到点 + 2 分钟」（覆盖 `compacting` 帧在途）。已归档线程的计划不挡，全部归档的 orb 照常立即冻结。热换（`swapQuiesce`）仍用 `TryQuiesce`，不等压缩；手动冻结不经闸门，压缩随之跳过。
+- 计划推迟冻结时，每份计划记一条 `threads: 空闲压缩计划推迟冻结` 日志，带 orb 最近 10 分钟的平均 CPU（`orb_samples`），用来判断以后是否值得改成「先冻结、到点唤醒」。
+- 代价：打开空闲压缩、上下文超过阈值的线程，用户离开后 orb 最多多醒约 40 分钟（冻结不释放内存，只多占后台进程的 CPU）。
+
 ## M19：全局助手三层执行与主线对话
 
 计划 `docs/plan-m19.md`。全局助手分三层执行：第一层是自己的工具（omp 内置的联网与生图、MCP、artifact），第二层是遥控自己的电脑，第三层是派出与管理 agent。主线是一条永久的助手对话。新增权限只给全局助手：Space 协调者的工具表、系统提示词与 omp 启动参数和 M19 之前相同，orb 内 agent 仍只能联系父子线程。迁移 `0041_assistant_m19.sql`。
