@@ -669,23 +669,28 @@ func TestKeepWarm(t *testing.T) {
 	attach(warm, fakeAgent(16), apigen.AgentStatusReady)
 	require.NoError(t, f.s.KeepWarm(f.ctx, warm.id))
 	require.NoError(t, f.s.KeepWarm(f.ctx, cold.id))
+	started := func() []string {
+		var ids []string
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		for _, c := range o.calls {
+			if c.method == "agent.start" {
+				var p apigen.LinkCtlAgentStartParams
+				require.NoError(t, json.Unmarshal(c.params, &p))
+				ids = append(ids, p.ThreadID)
+			}
+		}
+		return ids
+	}
+	// 启动在后台进行：先等它发出 agent.start 再关服务，否则 Close 取消 ctx 时启动可能还没走到下发
+	require.Eventually(t, func() bool { return len(started()) > 0 }, 5*time.Second, 5*time.Millisecond)
 	f.s.Close()
 	select {
 	case id := <-f.orbs.wakes:
 		t.Fatalf("不该唤醒 %s", id)
 	default:
 	}
-	var started []string
-	o.mu.Lock()
-	for _, c := range o.calls {
-		if c.method == "agent.start" {
-			var p apigen.LinkCtlAgentStartParams
-			require.NoError(t, json.Unmarshal(c.params, &p))
-			started = append(started, p.ThreadID)
-		}
-	}
-	o.mu.Unlock()
-	assert.Equal(t, []string{cold.id}, started, "只启动没起的 agent，已就绪的不重启")
+	assert.Equal(t, []string{cold.id}, started(), "只启动没起的 agent，已就绪的不重启")
 }
 
 // RefreshAgent：正忙时等 session_settled 再停；停下后的 exited 不算重启耗尽。
