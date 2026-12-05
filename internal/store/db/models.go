@@ -1464,6 +1464,57 @@ type RoleAvatar struct {
 	UpdatedAt   int64   `json:"updatedAt"`
 }
 
+type Room struct {
+	ID                string  `json:"id"`
+	ShortID           string  `json:"shortId"`
+	Name              string  `json:"name"`
+	Topic             *string `json:"topic"`
+	CreatedBy         string  `json:"createdBy"`
+	CreatedAt         int64   `json:"createdAt"`
+	UpdatedAt         int64   `json:"updatedAt"`
+	ArchivedAt        *int64  `json:"archivedAt"`
+	Seq               int64   `json:"seq"`
+	OwnerReadSeq      int64   `json:"ownerReadSeq"`
+	TriggerID         *string `json:"triggerId"`
+	TriggerPosts      int64   `json:"triggerPosts"`
+	TriggerDispatches int64   `json:"triggerDispatches"`
+}
+
+type RoomMember struct {
+	RoomID            string  `json:"roomId"`
+	BotID             string  `json:"botId"`
+	JoinedAt          int64   `json:"joinedAt"`
+	InactiveReason    *string `json:"inactiveReason"`
+	WokenThrough      int64   `json:"wokenThrough"`
+	WokeDepth         int64   `json:"wokeDepth"`
+	DispatchedThrough int64   `json:"dispatchedThrough"`
+	ShownThrough      int64   `json:"shownThrough"`
+	Owed              int64   `json:"owed"`
+	FailedInARow      int64   `json:"failedInARow"`
+	RunningTag        *string `json:"runningTag"`
+	RunningSince      *int64  `json:"runningSince"`
+	SeenThrough       int64   `json:"seenThrough"`
+}
+
+type RoomMessage struct {
+	ID             string  `json:"id"`
+	RoomID         string  `json:"roomId"`
+	Seq            int64   `json:"seq"`
+	AuthorKind     string  `json:"authorKind"`
+	BotID          *string `json:"botId"`
+	Kind           string  `json:"kind"`
+	Text           string  `json:"text"`
+	ReplyToSeq     *int64  `json:"replyToSeq"`
+	Depth          int64   `json:"depth"`
+	TriggerID      *string `json:"triggerId"`
+	Audience       *string `json:"audience"`
+	Card           *string `json:"card"`
+	ConfirmationID *string `json:"confirmationId"`
+	ToolCallID     *string `json:"toolCallId"`
+	TurnKey        *string `json:"turnKey"`
+	CreatedAt      int64   `json:"createdAt"`
+}
+
 type Runner struct {
 	ProviderID string `json:"providerId"`
 	OrbID      string `json:"orbId"`
