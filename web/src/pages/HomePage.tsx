@@ -14,6 +14,7 @@
  * 托盘背后是一层光场（.home-field），玻璃居中时也有东西可模糊；托盘中线以上铺一层渐隐点阵，两侧各一条渐变的线止于托盘边缘
  * （.home-horizon）。发送后托盘经 DockTray 连续变形到线程页底部输入坞。
  * 所选项目已绑定 GitHub 时（M14），键入 `#` 弹出该仓库的 issue / PR 候选，选中即作为 Markdown 附件加入（全局助手时不启用）。
+ * 常用语（M47）：空输入框时托盘顶部是常用语小条（`SuggestionStrip`，最多 4 条），点一下填入不发送；首页没有线程，不给习惯、不上报。
  * iOS 26+ 的 App 里（下沉侧栏布局）左上角的侧栏钮由原生 Liquid Glass 接管（lib/native-header.ts，与线程页的侧栏圆钮同一枚）：
  * 这时网页钮排成线程页那枚 44px 圆钮的位置与样子，登记成只有侧栏钮的 spec（key `home`）；原生显示稳了网页钮透明（仍可命中，
  * 遮挡探测靠它），被网页内容盖住时原生让位、网页钮当帧回来。没有原生页头（浏览器、Android、桌面、iOS < 26）时与以前完全相同。
@@ -31,6 +32,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
+import { useComposerSuggestions } from "../api/composer-queries";
 import { useComposerPrefs } from "../api/identity-queries";
 import {
 	useBrowserProfiles,
@@ -71,6 +73,7 @@ import {
 	type RailSlot,
 	RoleRail,
 } from "../components/composer/RoleRail";
+import { SuggestionStrip } from "../components/composer/SuggestionStrip";
 import {
 	type ConflictChoice,
 	ProfileConflictDialog,
@@ -113,6 +116,7 @@ import {
 	Spinner,
 } from "../components/ui/primitives";
 import { releaseSplash } from "../lib/boot-splash";
+import { stripItems } from "../lib/composer-suggestions";
 import { formatOrbCpus, formatOrbMemory } from "../lib/format";
 import { useImeComposition } from "../lib/ime";
 import { modelSelector } from "../lib/model-picker";
@@ -323,6 +327,22 @@ export function HomePage(): ReactNode {
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const trayRef = useRef<HTMLDivElement>(null);
 	const [caret, setCaret] = useState(0);
+	// 常用语（M47）：首页新建输入框没有线程，只给常用语；空输入框时显示在托盘顶部，点一下填入不发送
+	const homePhrases = useComposerSuggestions().data?.phrases;
+	const phraseStrip =
+		prompt === "" && homePhrases
+			? stripItems({ phrases: homePhrases, habits: [] })
+			: [];
+	const pickPhrase = (text: string) => {
+		setPrompt(text);
+		setCaret(text.length);
+		requestAnimationFrame(() => {
+			const el = ref.current;
+			if (!el) return;
+			el.focus({ preventScroll: true });
+			el.setSelectionRange(text.length, text.length);
+		});
+	};
 	const refMenu = useRefMenu({
 		projectId:
 			!assistantTarget &&
@@ -1034,6 +1054,11 @@ export function HomePage(): ReactNode {
 										/>
 									</div>
 								)}
+								<SuggestionStrip
+									items={phraseStrip}
+									onPick={(it) => pickPhrase(it.text)}
+									inputRef={ref}
+								/>
 								<div className="relative">
 									<RefHighlight
 										text={prompt}

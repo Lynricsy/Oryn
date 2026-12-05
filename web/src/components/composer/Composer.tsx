@@ -8,24 +8,44 @@
  * `/` 命令菜单打开时（整段以 `/` 开头）与协调对话里不启用。
  * omp 推来下一条消息预测时（`composerPrediction`，规则见 `lib/composer-prediction.ts`）在草稿后叠一层灰色幽灵字：
  * Tab / → 或点一下插入（从不发送），有多个候选时插入后再按 Tab 轮换。
+ * 常用语与习惯（M47，合并规则见 `lib/composer-suggestions.ts`）：Core 没有灰字时，空输入框用最高分习惯补位、草稿非空时
+ * 从常用语与习惯里做本地前缀补全；空输入框上方是候选小条（`SuggestionStrip`），点一下填入不发送。展示过的候选（含习惯时）
+ * 登记 `shown`（同一组不重复登记），Tab / → / 点击接受时回报 `feedback`；回合结束时本线程的候选失效（习惯随消息增量学习）。
  * 输入命令参数时（`/btw `），光标后同一层灰字给出参数提示（`inlineArgHint`，同 omp TUI），只是提示，不可插入。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	memo,
 	type ReactNode,
 	useEffect,
 	useId,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import {
+	composerKeys,
+	markComposerShown,
+	postComposerFeedback,
+	useComposerSettings,
+	useComposerSuggestions,
+} from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { composerKeyAction, parseComposerInput } from "../../lib/composer";
-import { predictionView } from "../../lib/composer-prediction";
+import {
+	composerGhost,
+	composerKey,
+	coreChoices,
+	type StripItem,
+	shownSet,
+	shownSignature,
+	stripItems,
+} from "../../lib/composer-suggestions";
 import { useImeComposition } from "../../lib/ime";
 import { queueLearnFromDemo } from "../../lib/learn-from-demo";
 import { selectModel } from "../../lib/model-select";
@@ -102,6 +122,11 @@ import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleShortcut } from "./RoleTrack";
+import { SuggestionStrip } from "./SuggestionStrip";
+
+/** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
+const SHOWN_DELAY_MS = 800;
+const NO_TEXTS: readonly string[] = [];
 
 function hasQueuedMessages(threadId: string): boolean {
 	const ts = getThreadStore(threadId).getState();
@@ -220,21 +245,73 @@ export const Composer = memo(function Composer({
 	const [inserted, setInserted] = useState<string | null>(null);
 	const ghostRef = useRef<HTMLDivElement>(null);
 	const ghostHintId = useId();
-	const predicted = predictionView({
-		choices: prediction,
+	// 常用语与习惯（M47）：「显示常用语」「学习」关着时服务端给空列表
+	const qc = useQueryClient();
+	const suggestions = useComposerSuggestions(threadId, !disabled).data;
+	const learning = useComposerSettings().data?.learning ?? true;
+	const phrases = suggestions?.phrases ?? NO_TEXTS;
+	const habits = useMemo(
+		() => suggestions?.habits.map((h) => h.text) ?? NO_TEXTS,
+		[suggestions],
+	);
+	const predicted = composerGhost({
+		core: prediction,
+		phrases,
+		habits,
 		draft: text,
 		caret,
-		// 菜单、输入法组字、agent 工作中、发送途中都不显示
+		// 菜单、输入法组字、发送途中都不显示；Core 灰字与习惯补位另要求 agent 空闲
 		enabled:
-			!disabled &&
-			!busy &&
-			!inFlight &&
-			!ime.composing &&
-			!menuOpen &&
-			!refMenu.open,
+			!disabled && !inFlight && !ime.composing && !menuOpen && !refMenu.open,
+		coreEnabled: !busy,
 		inserted,
 	});
 	const ghost = predicted.ghost;
+	/** 空输入框上方的小条：跟 Core 候选与当前灰字去重。 */
+	const strip =
+		text === "" && !disabled && !inFlight
+			? stripItems({
+					phrases,
+					habits,
+					exclude: [
+						...coreChoices(prediction),
+						...(ghost ? [ghost.choice] : []),
+					],
+				})
+			: [];
+	const shown = shownSet(ghost?.choice ?? null, strip);
+	const shownRef = useRef(shown);
+	shownRef.current = shown;
+	const shownSig = shownSignature(shown);
+	/** 上一次登记过的展示（签名）：同一组不重复登记；接受后清掉，之后再展示同一组照常登记。 */
+	const lastShown = useRef("");
+	// 只有习惯会被计数：展示里有习惯、这个线程学习时才登记
+	const reportable = suggestions?.scope !== undefined && learning;
+	const habitKeys = useMemo(() => new Set(habits.map(composerKey)), [habits]);
+	const showsHabit = shown.some((s) => habitKeys.has(composerKey(s)));
+	useEffect(() => {
+		if (!reportable || !showsHabit || shownSig === lastShown.current) return;
+		const timer = setTimeout(() => {
+			lastShown.current = shownSig;
+			markComposerShown(threadId, shownRef.current);
+		}, SHOWN_DELAY_MS);
+		return () => clearTimeout(timer);
+	}, [reportable, showsHabit, shownSig, threadId]);
+	/** 主人接受了一个候选（Tab / → / 点击）：回报这一次展示。 */
+	const reportAccepted = (accepted: string) => {
+		if (!reportable) return;
+		postComposerFeedback(threadId, accepted, shownRef.current);
+		lastShown.current = "";
+	};
+	// 回合结束：这轮的消息已学进习惯，重拉本线程的候选
+	const wasBusy = useRef(busy);
+	useEffect(() => {
+		if (wasBusy.current && !busy)
+			void qc.invalidateQueries({
+				queryKey: composerKeys.suggestions(threadId),
+			});
+		wasBusy.current = busy;
+	}, [busy, qc, threadId]);
 	/** 命令参数灰字：单行、光标在末尾、非输入法组字时显示在草稿后；不可点、不随 Tab 插入。预测灰字优先。 */
 	const argHint =
 		!ghost &&
@@ -259,6 +336,21 @@ export const Composer = memo(function Composer({
 		if (!el) return;
 		el.focus({ preventScroll: true });
 		el.setSelectionRange(choice.length, choice.length);
+	};
+
+	/** 点小条：草稿换成这条候选、光标放到末尾；从不发送，不进入 Core 的轮换。 */
+	const pickSuggestion = (item: StripItem) => {
+		reportAccepted(item.text);
+		flushSync(() => {
+			setText(item.text);
+			setInserted(null);
+			setCaret(item.text.length);
+			setMenuDismissed(false);
+		});
+		const el = ref.current;
+		if (!el) return;
+		el.focus({ preventScroll: true });
+		el.setSelectionRange(item.text.length, item.text.length);
 	};
 
 	// omp 的 set_editor_text / 会话树跳转带回的草稿；同一份只并入一次（重新挂载时 store 里仍是它）
@@ -954,6 +1046,7 @@ export const Composer = memo(function Composer({
 			}
 			if ((e.key === "Tab" || e.key === "ArrowRight") && ghost) {
 				e.preventDefault();
+				reportAccepted(ghost.choice);
 				acceptPrediction(ghost.choice);
 				return;
 			}
@@ -1064,6 +1157,7 @@ export const Composer = memo(function Composer({
 			{canAttach && (
 				<AttachmentStrip items={att.items} onRemove={removeAttachment} />
 			)}
+			<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
 			{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
 			<div className="relative">
 				<RefHighlight
@@ -1126,7 +1220,10 @@ export const Composer = memo(function Composer({
 								className="pointer-events-auto cursor-text text-faint"
 								// 不抢输入框焦点
 								onMouseDown={(e) => e.preventDefault()}
-								onClick={() => acceptPrediction(ghost.choice)}
+								onClick={() => {
+									reportAccepted(ghost.choice);
+									acceptPrediction(ghost.choice);
+								}}
 							>
 								{ghost.suffix}
 							</span>

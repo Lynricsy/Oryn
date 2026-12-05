@@ -340,6 +340,11 @@
 				"merged": "已合并"
 			}
 		},
+		"suggestions": {
+			"label": "常用语与习惯候选",
+			"phrase": "常用语：{{text}}（填入输入框）",
+			"habit": "你常发的：{{text}}（填入输入框）"
+		},
 		"label": "消息",
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
@@ -1758,7 +1763,7 @@
 			"account": "头像 设备 配对 二维码 吊销 退出登录 更换服务器 账号 device pair avatar logout Passkey 通行密钥 恢复码",
 			"access-tokens": "访问令牌 API 令牌 PAT token 作用域 吊销 外部集成 审计",
 			"appearance": "主题 明暗 深色 浅色 主题色 壁纸 图标 语言 布局 侧栏 theme dark light accent wallpaper language",
-			"input": "输入框 发送键 回车 快捷键 预测 补全 新对话 默认对象 选区 右键 动作 composer shortcut enter",
+			"input": "输入框 发送键 回车 快捷键 预测 补全 新对话 默认对象 选区 右键 动作 常用语 习惯 学习 清空 composer shortcut enter phrases habits",
 			"notifications": "推送 渠道 Telegram Webhook ntfy Bark 预算 花费 告警 上限 push budget",
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
 			"assistant": "助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant",
@@ -8450,6 +8455,36 @@
 		"askPlaceholder": "想问什么？",
 		"stop": "停止",
 		"openInBtw": "在旁路提问里打开"
+	},
+	"composerSettings": {
+		"title": "常用语与习惯",
+		"phrases": "显示常用语",
+		"phrasesHint": "空输入框上方显示你的常用语，点一下填入输入框，不会直接发送；打字时也会按前缀补全。",
+		"learning": "从我发的消息里学习",
+		"learningHint": "只记你亲手发的短句（不超过 120 字，不含附件、引用和代发的消息），只用于输入框的排序与补全，不会发给模型；90 天没再出现的自动删除。关闭后不再记录，已学的保留到清空或过期。",
+		"clear": "清空学习记录",
+		"clearHint": "删除所有 Bot 和项目里学到的习惯，常用语不受影响。",
+		"cleared": "学习记录已清空。",
+		"clearConfirm": "清空全部学习记录？",
+		"clearConfirmBody": "所有 Bot 和项目里学到的习惯都会删除，无法恢复；常用语和对话记录不受影响。",
+		"clearAction": "清空",
+		"phraseList": "常用语",
+		"count": "{{n}} / {{max}}",
+		"add": "添加常用语",
+		"editTitle": "编辑常用语",
+		"phraseText": "内容",
+		"charCount": "{{n}} / {{max}} 字",
+		"empty": "还没有常用语",
+		"phraseListHint": "账号级，所有设备与 Bot 共用；最多 {{max}} 条，每条不超过 {{chars}} 字。拖动或用上移 / 下移调整顺序，排在前面的先显示。",
+		"moveUp": "上移",
+		"moveDown": "下移",
+		"more": "更多操作",
+		"deleteConfirm": "删除常用语「{{text}}」？",
+		"errors": {
+			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。",
+			"limit": "常用语最多 {{max}} 条，先删掉一些再添加。",
+			"tooLong": "最多 {{max}} 字。"
+		}
 	},
 	"inputSettings": {
 		"composer": "输入框",

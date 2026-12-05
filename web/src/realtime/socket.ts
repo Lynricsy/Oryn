@@ -260,6 +260,21 @@ export class RealtimeClient {
 		for (const cb of [...this.botsListeners]) cb();
 	}
 
+	/** 输入框常用语与习惯的监听者（M47）：收到 `composer.changed` 与每次连接建立时调用。 */
+	private readonly composerListeners = new Set<() => void>();
+
+	/** 订阅「常用语、输入设置可能变了或习惯被清空」；连接（重新）建立时也通知。返回取消订阅。 */
+	onComposerChanged(cb: () => void): () => void {
+		this.composerListeners.add(cb);
+		return () => {
+			this.composerListeners.delete(cb);
+		};
+	}
+
+	private emitComposerChanged() {
+		for (const cb of [...this.composerListeners]) cb();
+	}
+
 	/** 守门人设置变更的监听者（M42）：收到 `assistant.gate.changed` 与每次连接建立时调用。 */
 	private readonly assistantGateListeners = new Set<() => void>();
 
@@ -745,6 +760,7 @@ export class RealtimeClient {
 				this.send({ type: "room.watch", roomId });
 			this.emitRoomsChanged(null);
 			this.emitAssistantGateChanged();
+			this.emitComposerChanged();
 			this.emitSandboxesChanged(null);
 			this.emitBrowserRelayState(null);
 			this.emitBrowserRelayClients(null);
@@ -1105,6 +1121,9 @@ export class RealtimeClient {
 				return;
 			case "assistant.gate.changed":
 				this.emitAssistantGateChanged();
+				return;
+			case "composer.changed":
+				this.emitComposerChanged();
 				return;
 			case "sandboxes.changed":
 				this.emitSandboxesChanged(msg.threadId);

@@ -340,6 +340,11 @@
 				"merged": "Merged"
 			}
 		},
+		"suggestions": {
+			"label": "Saved phrases and habits",
+			"phrase": "Saved phrase: {{text}} (fills the message box)",
+			"habit": "You often send: {{text}} (fills the message box)"
+		},
 		"label": "Message",
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
@@ -1758,7 +1763,7 @@
 			"account": "avatar devices pairing qr code revoke log out change server account 头像 设备 passkey recovery codes",
 			"access-tokens": "access tokens api token pat personal access token scopes revoke external integration audit 访问令牌 外部集成",
 			"appearance": "theme dark light accent color wallpaper icon language layout sidebar 主题 语言",
-			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions 快捷键",
+			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions phrases habits learning clear 快捷键 常用语",
 			"notifications": "push channels telegram webhook ntfy bark budget spend alert limit 通知 预算",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"assistant": "assistant identity avatar model thinking system prompt web mcp research computer memory 助手",
@@ -8450,6 +8455,36 @@
 		"askPlaceholder": "What do you want to ask?",
 		"stop": "Stop",
 		"openInBtw": "Open in side questions"
+	},
+	"composerSettings": {
+		"title": "Phrases and habits",
+		"phrases": "Show saved phrases",
+		"phrasesHint": "Your saved phrases appear above an empty message box. Tap one to fill the box; nothing is sent. They also complete what you type by prefix.",
+		"learning": "Learn from messages I send",
+		"learningHint": "Only remembers short messages you typed yourself (up to 120 characters, without attachments, quotes or messages sent on your behalf). Used only to rank and complete suggestions in the message box, never sent to a model. Entries not seen again for 90 days are deleted. Turning this off stops recording; what was learned stays until cleared or expired.",
+		"clear": "Clear learned habits",
+		"clearHint": "Deletes the habits learned for every Bot and project. Saved phrases are kept.",
+		"cleared": "Learned habits cleared.",
+		"clearConfirm": "Clear all learned habits?",
+		"clearConfirmBody": "Habits learned for every Bot and project are deleted and cannot be restored. Saved phrases and conversations are not affected.",
+		"clearAction": "Clear",
+		"phraseList": "Saved phrases",
+		"count": "{{n}} / {{max}}",
+		"add": "Add phrase",
+		"editTitle": "Edit phrase",
+		"phraseText": "Text",
+		"charCount": "{{n}} / {{max}} characters",
+		"empty": "No saved phrases yet",
+		"phraseListHint": "Shared across your devices and Bots. Up to {{max}} phrases, {{chars}} characters each. Drag or use move up / down to reorder; earlier ones show first.",
+		"moveUp": "Move up",
+		"moveDown": "Move down",
+		"more": "More actions",
+		"deleteConfirm": "Delete the phrase “{{text}}”?",
+		"errors": {
+			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored).",
+			"limit": "You can save up to {{max}} phrases. Delete some first.",
+			"tooLong": "Up to {{max}} characters."
+		}
 	},
 	"inputSettings": {
 		"composer": "Composer",

@@ -26,6 +26,7 @@ import { useRealtimeArtifactSync } from "../../api/artifact-queries";
 import { useRealtimeBotsSync } from "../../api/bot-queries";
 import { useRealtimeBoxSync } from "../../api/box-queries";
 import { ApiError, UNAUTHORIZED_EVENT } from "../../api/client";
+import { useRealtimeComposerSync } from "../../api/composer-queries";
 import { useRealtimeGitHubSync } from "../../api/github-queries";
 import { useRealtimeAssistantIdentitySync } from "../../api/identity-queries";
 import { useLanguageSync } from "../../api/language-queries";
@@ -241,6 +242,8 @@ export function AppShell(): ReactNode {
 	useRealtimeAssistantIdentitySync();
 	// Bot 列表（M44）：新建、归档、取消归档时推送 `bots.changed`，重连时也失效
 	useRealtimeBotsSync();
+	// 输入框常用语与习惯（M47）：常用语、输入设置变了或习惯被清空时推送 `composer.changed`，重连时也失效
+	useRealtimeComposerSync();
 	// 群聊房间（M46）：`rooms.changed` 失效、`room.message` 按 seq 补拉，重连时全部失效
 	useRealtimeRoomsSync();
 	// Agent 沙箱（M30）：收到某线程的 `sandboxes.changed` 时让它的沙箱查询失效，重连时全部失效

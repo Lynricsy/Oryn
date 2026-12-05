@@ -139,6 +139,17 @@ function wrap(children: ReactNode) {
 	);
 }
 
+/** 中央模型目录给 `catalog`；输入框的常用语与习惯接口（M47）答 404，输入区照常没有候选。 */
+function stubFetch(catalog: Record<string, unknown>): void {
+	vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+		String(input instanceof Request ? input.url : input).includes(
+			"/api/v1/composer/",
+		)
+			? Response.json({ code: "not_found", message: "" }, { status: 404 })
+			: Response.json(catalog),
+	);
+}
+
 beforeEach(() => {
 	cmd.mockReset();
 	resetThreadStores();
@@ -148,9 +159,7 @@ beforeEach(() => {
 	seq = 0;
 	current = { provider: "google", id: "gemini-4-carbon", level: "high" };
 	// default 的 `@Cyrene` 没有 `selected`，解析时会读中央模型目录：给一份空目录，不走真网络
-	vi.stubGlobal("fetch", async () =>
-		Response.json({ models: [], fetchedAt: 0, stale: false }),
-	);
+	stubFetch({ models: [], fetchedAt: 0, stale: false });
 	cmd.mockImplementation(
 		async (threadId: string, f: Record<string, unknown>) => {
 			switch (f.type) {
@@ -362,19 +371,17 @@ describe("模型对话框里的角色行", () => {
 
 	/** 中央目录给出候选模型及其思考级别（检视栏据此列级别）。 */
 	function stubCatalog() {
-		vi.stubGlobal("fetch", async () =>
-			Response.json({
-				models: CANDIDATES.map((c) => ({
-					...c,
-					selector: `${c.provider}/${c.id}`,
-					kind: "chat",
-					reasoning: true,
-					thinking: ["low", "medium", "high"],
-				})),
-				fetchedAt: 0,
-				stale: false,
-			}),
-		);
+		stubFetch({
+			models: CANDIDATES.map((c) => ({
+				...c,
+				selector: `${c.provider}/${c.id}`,
+				kind: "chat",
+				reasoning: true,
+				thinking: ["low", "medium", "high"],
+			})),
+			fetchedAt: 0,
+			stale: false,
+		});
 	}
 
 	const radio = (name: RegExp) =>

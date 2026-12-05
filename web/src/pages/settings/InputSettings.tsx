@@ -4,14 +4,16 @@
  * 2. 输入框：发送键（本机偏好，`lib/composer` 的 `setSendKey`）；下一条消息预测两个开关（omp `config.yml`：
  *    `composer.predictions` 总开关，`composer.predictionAlternatives` 只在总开关打开时可改；关闭即删除该键，
  *    每次改动都在最新的 config.yml 上执行 `useOmpConfig().mutate`）。
- * 3. 选区快捷动作（`SelectionActionsSettings`）。
- * 4. 快捷键：只读一览，取自 `lib/shortcuts` 的清单；输入框按键跟随当前发送键。
+ * 3. 常用语与习惯（M47，`ComposerPhrasesSettings`）：两个开关、清空学习记录、常用语列表。
+ * 4. 选区快捷动作（`SelectionActionsSettings`）。
+ * 5. 快捷键：只读一览，取自 `lib/shortcuts` 的清单；输入框按键跟随当前发送键。
  */
 import { Fragment, type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useOmpConfig } from "../../api/agent-config-queries";
 import { ApplyStatusBanner } from "../../components/settings/ApplyStatusBanner";
 import { AgentErrorText } from "../../components/settings/agent-config-ui";
+import ComposerPhrasesSettings from "../../components/settings/ComposerPhrasesSettings";
 import SelectionActionsSettings from "../../components/settings/SelectionActionsSettings";
 import { Callout } from "../../components/ui/data";
 import {
@@ -42,6 +44,7 @@ export default function InputSettings(): ReactNode {
 		<>
 			<NewThreadTargetCard />
 			<ComposerGroup />
+			<ComposerPhrasesSettings />
 			<SelectionActionsSettings />
 			<ShortcutsGroup />
 		</>

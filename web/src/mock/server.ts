@@ -44,6 +44,7 @@ import { MockAutomation } from "./automation";
 import { MockBots } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockDesktop } from "./desktop";
+import { MockComposer } from "./composer";
 import {
 	assistant,
 	buildM9Transcripts,
@@ -752,6 +753,11 @@ export class MockServer {
 		schedulesChanged: (scheduleId) =>
 			this.broadcast({ type: "schedules.changed", scheduleId }),
 		botState: (id) => this.bots.state(id),
+	});
+	/** 输入框常用语与习惯（M47）：主人发的消息经 `learn` 增量学习。 */
+	readonly composer = new MockComposer({
+		threads: this.threads,
+		broadcast: (msg) => this.broadcast(msg),
 	});
 	/** 多 Bot（M44）：主 Bot 的身份、备忘与技能就是全局助手那一份。 */
 	readonly bots = new MockBots({
@@ -1804,6 +1810,8 @@ export class MockServer {
 		if (asstRes) return asstRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
+		const composerRes = await this.composer.handle(req, p, m);
+		if (composerRes) return composerRes;
 		const roomsRes = await this.rooms.handle(req, p, m);
 		if (roomsRes) return roomsRes;
 		const gateRes = await this.gate.handle(req, p, m);
@@ -5340,6 +5348,7 @@ export class MockServer {
 						"attachment delivery failed: attachment not found",
 					);
 				this.respond(socket, threadId, id, type, { agentInvoked: true });
+				this.composer.learn(threadId, String(frame.message ?? ""));
 				await this.runPrompt(threadId, message);
 				return;
 			}
