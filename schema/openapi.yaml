@@ -5963,10 +5963,11 @@ paths:
       summary: 在 Bot 的屏上开始录一段演示（M47 演示模式）
       description: |
         作用的屏同 `putBotComputerProfile`。电脑没有或没在运行时先按 `wakeBotComputer` 的规则创建或唤醒；非 `main` 屏先拉起，
-        然后**代主人接管这块屏**（同 `POST orbs/{id}/desktop/control {action: take}`），再让 orbd 开始演示录制（`~/recordings[/<屏>]/demos/`）。
+        然后让 orbd 在同一步里**代主人接管这块屏**（语义同 `POST orbs/{id}/desktop/control {action: take}`）并开始演示录制
+        （`~/recordings[/<屏>]/demos/`）；开录失败时只收回这一步新接管的控制。
         演示录制会录下主人在这块屏上的全部操作（包括输入的内容），主人交还控制（含自动交还）、屏被 park、10 分钟到点时结束，
         结果留给 `stopBotComputerDemo` 取走；录制中这块屏的 `control.demo` 为 `recording`。
-        已在录（演示或助手的 `computer_record`）→ 409 `already_recording`；不用电脑 → 409 `computer_unavailable`；
+        已在录（演示或助手的 `computer_record`）→ 409 `already_recording`，此时不接管；不用电脑 → 409 `computer_unavailable`；
         电脑的 orbd 不支持演示录制（hello 不含 `desktop-demo`）→ 409 `orbd_outdated`；Bot 不存在 → 404 `not_found`。
         只有主人能做（助手经 `oryn` 调用被拒绝）。
       security:
@@ -21870,7 +21871,7 @@ components:
             且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
             `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
             M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
-            M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：主人持有控制时的演示录制，`control` 带 `demo`；只在有 `desktop` 时上报）。
+            M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
             缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
           items: { type: string }
     LinkRunnerInfo:

@@ -18,7 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// demoMachines 在 computerMachines 之上扮演电脑 orbd 的接管 / 交还与演示录制路由（M47）。
+// demoMachines 在 computerMachines 之上扮演电脑 orbd 的交还与演示录制路由（M47）；demo/start 代主人接管并开录。
 type demoMachines struct {
 	*computerMachines
 	mux       *http.ServeMux
@@ -34,13 +34,6 @@ func newDemoMachines(m *computerMachines) *demoMachines {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(apigen.Error{Code: code, Message: code})
 	}
-	d.mux.HandleFunc("GET /desktop/state", func(w http.ResponseWriter, _ *http.Request) {
-		d.dmu.Lock()
-		held := d.held
-		d.dmu.Unlock()
-		_ = json.NewEncoder(w).Encode(apigen.LinkCtlDesktopStateParams{DisplayReady: true,
-			Control: &apigen.OrbDesktopControl{State: apigen.OrbDesktopControlStateIdle, UserHeld: held}})
-	})
 	d.mux.HandleFunc("POST /desktop/control/{action}", func(w http.ResponseWriter, r *http.Request) {
 		d.dmu.Lock()
 		d.held = r.PathValue("action") == "take"
@@ -54,7 +47,7 @@ func newDemoMachines(m *computerMachines) *demoMachines {
 			conflict(w, "already_recording")
 			return
 		}
-		d.recording = true
+		d.held, d.recording = true, true
 		_, _ = w.Write([]byte(`{"path":"/home/u/recordings/demos/demo-20261205-101010.mp4"}`))
 	})
 	d.mux.HandleFunc("POST /desktop/demo/stop", func(w http.ResponseWriter, _ *http.Request) {

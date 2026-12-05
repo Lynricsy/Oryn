@@ -465,8 +465,6 @@ func recordAPIErr(err error) *apiError {
 		return errf(http.StatusConflict, orbsock.CodeControlUser, "the user has taken over the desktop or is asked to operate it; recording cannot start until control returns to the agent")
 	case errors.Is(err, errDemoRecording):
 		return errf(http.StatusConflict, orbsock.CodeDemoRecording, "the owner is recording a demonstration on this screen; recording cannot start until they finish")
-	case errors.Is(err, errControlNotUser):
-		return errf(http.StatusConflict, orbsock.CodeControlNotUser, "a demonstration is only recorded while the owner holds the screen; take over first (POST /desktop/control/take)")
 	}
 	return errf(http.StatusInternalServerError, "failed", "desktop recording: %v", err)
 }

@@ -17,13 +17,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// 演示模式（M47，docs/plan-m47.md「C. 演示学技能 · 入口二」）：主人在 Bot 的电脑页点「录一段演示」，控制面代主人接管
-// 这个 Bot 的屏并让 orbd 开始演示录制（orbd 的 /desktop/demo/*，只在主人持有这块屏时能开始）；主人点「停止」（或交还、
-// 自动交还、park、10 分钟到点自动结束）后，控制面取回视频存进文件库（来源为主人、作用域为这个 Bot 的主线对话），
-// 再交还这块屏的控制（Bot 学习时要用自己的电脑）。只有主人的 REST 能做（apipolicy 对 Bot deny）。
+// 演示模式（M47，docs/plan-m47.md「C. 演示学技能 · 入口二」）：主人在 Bot 的电脑页点「录一段演示」，控制面让 orbd 代主人
+// 接管这个 Bot 的屏并开始演示录制（orbd 的 /desktop/demo/*）；主人点「停止」（或交还、自动交还、park、10 分钟到点自动结束）后，
+// 控制面取回视频存进文件库（来源为主人、作用域为这个 Bot 的主线对话），再交还这块屏的控制（Bot 学习时要用自己的电脑）。
+// 只有主人的 REST 能做（apipolicy 对 Bot deny）。
 //
-// 开始时由接口代为接管，而不是要求主人先在桌面面板里点「接管」：Web 的确认对话框已经说明「接管并开始录制」，
-// 一次请求完成两步，也不会出现「接管了却没开始录」的中间态需要主人自己收拾。
+// 开始时由 orbd 的 demo/start 代为接管，而不是要求主人先在桌面面板里点「接管」：Web 的确认对话框已经说明「接管并开始录制」。
+// 接管与开录在 orbd 的同一次状态转换里完成（已在录时不碰控制、开录失败时只收回本次新接管的控制），控制面只发一次请求：
+// 分成「读状态 → 接管 → 开录 → 失败交还」几步时，并发的两次开始会都以为是自己接管的，后失败的那次交还会停掉先开始的录制。
 
 // demoRequest 向电脑 orbID 上 t 这块屏的 orbd 本机路由发一次 POST（?screen= 选屏，main 省略），out 非 nil 时解码应答。
 func (s *Service) demoRequest(ctx context.Context, orbID string, t compTarget, p string, extra url.Values, out any) error {
@@ -61,8 +62,7 @@ func (s *Service) demoTarget(ctx context.Context, t compTarget) (compTarget, api
 	return t, o, err
 }
 
-// StartComputerDemo 在 Bot botID 的屏上开始演示录制：非 main 屏先拉起，代主人接管这块屏，再开始录制。开始录制失败时，
-// 只有这次请求自己接管的（接管前主人没有持有这块屏）才交还；主人原本就持有的不动。
+// StartComputerDemo 在 Bot botID 的屏上开始演示录制：非 main 屏先拉起，再让 orbd 代主人接管这块屏并开始录制（一次请求）。
 func (s *Service) StartComputerDemo(ctx context.Context, botID string) (apigen.BotComputerDemoStarted, error) {
 	t, err := s.botTarget(ctx, botID)
 	if err != nil {
@@ -79,31 +79,8 @@ func (s *Service) StartComputerDemo(ctx context.Context, botID string) (apigen.B
 		}
 		res.Body.Close()
 	}
-	// 接管前主人是否已持有这块屏：开录失败时只收回本次代为接管的控制
-	var before apigen.LinkCtlDesktopStateParams
-	res, err := s.orbDoAt(ctx, s.machines, o.ID, nil, orbRequest{method: http.MethodGet, path: "/desktop/state", query: t.screenQuery()})
-	if err != nil {
-		return apigen.BotComputerDemoStarted{}, screenErr(err)
-	}
-	err = json.NewDecoder(io.LimitReader(res.Body, orbJSONMax)).Decode(&before)
-	res.Body.Close()
-	if err != nil {
-		return apigen.BotComputerDemoStarted{}, errf("orbd_error", "the computer answered an invalid response: %s", err.Error())
-	}
-	heldBefore := before.Control != nil && before.Control.UserHeld
-	if err := s.demoRequest(ctx, o.ID, t, "/desktop/control/take", nil, nil); err != nil {
-		return apigen.BotComputerDemoStarted{}, err
-	}
 	var started orbsock.DesktopRecordStartResult
 	if err := s.demoRequest(ctx, o.ID, t, "/desktop/demo/start", nil, &started); err != nil {
-		if !heldBefore {
-			// 请求可能已被取消或超时：交还用独立的上下文
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			if rerr := s.demoRequest(rctx, o.ID, t, "/desktop/control/release", nil, nil); rerr != nil {
-				slog.Warn("coord: 演示录制没能开始，交还代为接管的控制失败", "bot", t.bot.ID, "orb", o.ID, "screen", t.screen, "err", rerr)
-			}
-			cancel()
-		}
 		return apigen.BotComputerDemoStarted{}, err
 	}
 	slog.Info("coord: 已开始演示录制", "bot", t.bot.ID, "orb", o.ID, "screen", t.screen, "path", started.Path)

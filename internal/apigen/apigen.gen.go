@@ -10732,7 +10732,7 @@ type LinkCtlHelloParams struct {
 	// 且镜像里的 Chromium 受管策略指向该端口：`ProxyMode=fixed_servers`、`ProxyServer` 端口与实际监听一致、`QuicAllowed=false`、
 	// `WebRtcIPHandling=disable_non_proxied_udp`；只由普通 orbd 上报，不论是否启用桌面）。
 	// M37 起：`swap-probe`（认识 `swap.probe`；只由普通 orbd 上报）。
-	// M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：主人持有控制时的演示录制，`control` 带 `demo`；只在有 `desktop` 时上报）。
+	// M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
 	Features    []string `json:"features,omitempty"`
 	OrbdVersion string   `json:"orbdVersion"`

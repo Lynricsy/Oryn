@@ -168,7 +168,6 @@ const (
 	CodeNotRecording     = "not_recording"     // 桌面没有在录制，也没有待取走的录制结果
 	CodeControlUser      = "control_user"      // 用户接管了桌面或有待答的 desktop_ask_user（控制状态 user / ask），不能开始录制
 	CodeDemoRecording    = "demo_recording"    // M47：主人正在这块屏上录演示，普通录制不能开始
-	CodeControlNotUser   = "control_not_user"  // M47：演示录制只能在主人持有这块屏的控制时开始
 
 	CodeTimeout = "timeout" // thread.wait 到时目标仍未静止
 

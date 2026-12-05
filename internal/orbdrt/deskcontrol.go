@@ -99,6 +99,8 @@ type deskControl struct {
 	seq           int
 	timer         *time.Timer
 	gen           int // 自动交还计时器的代数：旧计时器触发时直接返回
+	// hold 是持有代际：每次接管、续期与交还加一。演示开录失败时据此判断本次代为接管的控制是否原样未动（deskdemo.go startDemo）。
+	hold int
 	// recording：录制器有录制在进行或正在开始（deskrecord.go 在 deskRecorder.mu 下维护）。为 true 时，会放开人工输入的
 	// 变化（needRecordStop）要先结束录制再生效，见 takeControl 与 changeControl。
 	recording bool
@@ -165,7 +167,14 @@ func (d *desktop) takeControl() {
 		d.rec.stopForControl()
 		d.mu.Lock()
 	}
-	now := time.Now()
+	steer := d.takeLocked(time.Now())
+	d.unlockAndEmit()
+	d.steer(steer, steerUserTook)
+}
+
+// takeLocked 登记用户接管（已接管时只续期）：刷新续期时间、持有代际与自动交还计时器，返回新接管时要 steer 的线程
+// （调用方放开 mu 后 steer）。调用方持有 mu，且已确认没有普通录制在进行或已由用户持有（见 takeControl、startDemo）。
+func (d *desktop) takeLocked(now time.Time) []string {
 	c := &d.ctl
 	var steer []string
 	if !c.userHeld {
@@ -174,10 +183,10 @@ func (d *desktop) takeControl() {
 		d.bumpLocked()
 	}
 	c.renewed = now
+	c.hold++
 	d.activeLocked(now)
 	d.armControlTimerLocked(now)
-	d.unlockAndEmit()
-	d.steer(steer, steerUserTook)
+	return steer
 }
 
 // releaseControl 交还控制（auto 为自动交还）；未持有时无操作。交还时 steer 仍在工作的线程。
@@ -207,6 +216,7 @@ func (d *desktop) releaseControl(auto bool) {
 func (d *desktop) releaseLocked() []string {
 	c := &d.ctl
 	c.userHeld, c.since = false, time.Time{}
+	c.hold++
 	c.gen++
 	if c.timer != nil {
 		c.timer.Stop()

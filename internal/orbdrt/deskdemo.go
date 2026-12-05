@@ -15,8 +15,8 @@ import (
 )
 
 // 演示录制（M47 演示模式，docs/plan-m47.md「C. 演示学技能」）：主人在远程桌面里亲手演示、录下来给 Bot 学成技能。
-// 它显式打破「主人接管时不录屏」，因此只经控制面的本机路由 POST /desktop/demo/start 开始，并要求这块屏此刻由主人持有
-// （userHeld；ask 期间主人仍持有，也算）。规则：
+// 它显式打破「主人接管时不录屏」，因此只经控制面的本机路由 POST /desktop/demo/start 开始，且只在主人持有这块屏时录：
+// start 在登记演示的同一次 d.mu 里代主人接管（已持有时续期），不留「先接管、再开录」两步之间的竞态。规则：
 //   - 接管、续期与 ask 的登记 / 作答都不结束演示录制（普通录制照旧被结束，见 takeControl / changeControl）；
 //   - 控制变为非主人持有（交还、自动交还，含 park 里的强制交还）之前先以 StoppedBy=control 结束它，另有上限（limit）
 //     与显示失效（error）；这些自动结束的结果留在 demoLast，直到控制面 POST /desktop/demo/stop 取走；
@@ -27,9 +27,6 @@ import (
 
 // demoNameRe 匹配演示录制的文件名。
 var demoNameRe = regexp.MustCompile(`^demo-\d{8}-\d{6}(?:-\d+)?\.mp4$`)
-
-// errControlNotUser：演示录制只能在主人持有这块屏时开始。
-var errControlNotUser = errors.New("desktop: the owner does not hold the screen")
 
 // deskDemo 是 control.demo 的原始数据，受 desktop.mu 保护（录制器在 deskRecorder.mu 下维护）。
 type deskDemo struct {
@@ -62,6 +59,14 @@ func (d *desktop) demoDir() string { return filepath.Join(d.recordDir(), "demos"
 func (rr *deskRecorder) setDemoLocked(rec *recording) {
 	d := rr.d
 	d.mu.Lock()
+	rr.putDemoLocked(rec)
+	d.activeLocked(time.Now())
+	d.unlockAndEmit()
+}
+
+// putDemoLocked 把 control.demo 改成 rec 的状态，不上报。调用方持有 rr.mu 与 d.mu。
+func (rr *deskRecorder) putDemoLocked(rec *recording) {
+	d := rr.d
 	switch {
 	case rec == nil:
 		d.ctl.demo = nil
@@ -70,48 +75,59 @@ func (rr *deskRecorder) setDemoLocked(rec *recording) {
 	default:
 		d.ctl.demo = &deskDemo{started: rec.started, done: true, res: rec.res}
 	}
-	d.activeLocked(time.Now())
-	d.unlockAndEmit()
 }
 
-// startDemo 开始演示录制：已在录（普通或演示）回 errAlreadyRecording，屏已置 parked 回 errScreenParked，显示未就绪回
-// errDisplayNotReady，主人没有持有这块屏回 errControlNotUser。上一次没被取走的演示录制作废（文件删除）。
+// startDemo 代主人接管这块屏并开始演示录制：已在录（普通或演示）回 errAlreadyRecording 且不碰控制，屏已置 parked 回
+// errScreenParked，显示未就绪回 errDisplayNotReady。上一次没被取走的演示录制作废（文件删除）。
+// 接管与演示一起登记、一起上报；开录失败时只收回本次新接管且此后没人动过的控制（见 abortDemoLocked）。
+// 新接管时 steer 正在工作的线程放在放开 rr.mu 与 d.mu 之后，且只在接管成立时发（被收回的接管线程看不到）。
 func (rr *deskRecorder) startDemo(ctx context.Context) (orbsock.DesktopRecordStartResult, error) {
+	res, steer, err := rr.startDemoLocked(ctx)
+	rr.d.steer(steer, steerUserTook)
+	return res, err
+}
+
+// startDemoLocked 是 startDemo 持 rr.mu 的部分，另返回接管成立时要 steer 的线程。
+func (rr *deskRecorder) startDemoLocked(ctx context.Context) (orbsock.DesktopRecordStartResult, []string, error) {
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
 	if rr.cur != nil {
-		return orbsock.DesktopRecordStartResult{}, errAlreadyRecording
+		return orbsock.DesktopRecordStartResult{}, nil, errAlreadyRecording
 	}
 	d := rr.d
 	now := time.Now()
 	d.mu.Lock()
-	parked, ready, xpid, held := d.parked, d.displayReady, d.xvncPid, d.ctl.userHeld
-	if !parked && ready && held {
-		// 与检查控制状态在同一次 d.mu 里登记：此后的交还都会先来停这次录制（stopDemoForControl 要等 rr.mu）
-		d.ctl.demo = &deskDemo{started: now}
-		d.activeLocked(now)
-		d.unlockAndEmit()
-	} else {
+	if d.parked {
 		d.mu.Unlock()
+		return orbsock.DesktopRecordStartResult{}, nil, errScreenParked
 	}
-	switch {
-	case parked:
-		return orbsock.DesktopRecordStartResult{}, errScreenParked
-	case !ready:
-		return orbsock.DesktopRecordStartResult{}, errDisplayNotReady
-	case !held:
-		return orbsock.DesktopRecordStartResult{}, errControlNotUser
+	if !d.displayReady {
+		d.mu.Unlock()
+		return orbsock.DesktopRecordStartResult{}, nil, errDisplayNotReady
+	}
+	xpid := d.xvncPid
+	// 持 rr.mu 且 rr.cur 为 nil：没有任何录制（ctl.recording 同在 rr.mu 下维护），接管不必先停普通录制。
+	// 接管与登记演示在同一次 d.mu 里：此后的交还都会先来停这次录制（stopDemoForControl 要等 rr.mu）。
+	took := !d.ctl.userHeld
+	steer := d.takeLocked(now)
+	hold := d.ctl.hold
+	d.ctl.demo = &deskDemo{started: now}
+	d.unlockAndEmit()
+
+	fail := func(err error) (orbsock.DesktopRecordStartResult, []string, error) {
+		if rr.abortDemoLocked(took, hold) {
+			steer = nil
+		}
+		return orbsock.DesktopRecordStartResult{}, steer, err
 	}
 	w, h := d.rootSize(ctx)
 	path, err := newPrefixedRecordingPath(d.demoDir(), "demo-", now)
 	if err != nil {
-		rr.setDemoLocked(rr.demoLast)
-		return orbsock.DesktopRecordStartResult{}, err
+		return fail(err)
 	}
 	rec, err := d.startFFmpeg(path, w, h)
 	if err != nil {
-		rr.setDemoLocked(rr.demoLast)
-		return orbsock.DesktopRecordStartResult{}, err
+		return fail(err)
 	}
 	rec.demo = true
 	if old := rr.demoLast; old != nil {
@@ -124,9 +140,25 @@ func (rr *deskRecorder) startDemo(ctx context.Context) (orbsock.DesktopRecordSta
 	rr.cur = rec
 	rr.setDemoLocked(rec)
 	limit, grace := rr.limit, rr.grace
-	d.log.Info("desktop demonstration recording started", "path", path, "size", fmt.Sprintf("%dx%d", w, h), "limit", limit)
+	d.log.Info("desktop demonstration recording started", "path", path, "size", fmt.Sprintf("%dx%d", w, h), "limit", limit, "took", took)
 	go rr.watch(rec, xpid, limit, grace)
-	return orbsock.DesktopRecordStartResult{Path: path}, nil
+	return orbsock.DesktopRecordStartResult{Path: path}, steer, nil
+}
+
+// abortDemoLocked 撤销没能开始的演示：control.demo 回到上一次待取走的结果；took（本次新接管）且持有代际仍是 hold
+// （此后主人没有续期、交还或重新接管）时一并收回控制，返回是否收回。两者在同一次 d.mu 里生效并上报。
+// 收回的接管还没 steer 过，交还也就不 steer。调用方持有 rr.mu。
+func (rr *deskRecorder) abortDemoLocked(took bool, hold int) bool {
+	d := rr.d
+	d.mu.Lock()
+	rr.putDemoLocked(rr.demoLast)
+	undo := took && d.ctl.userHeld && d.ctl.hold == hold
+	if undo {
+		d.releaseLocked()
+	}
+	d.activeLocked(time.Now())
+	d.unlockAndEmit()
+	return undo
 }
 
 // stopDemo 以 StoppedBy=owner 结束进行中的演示录制并返回结果；没在录演示时取走自动结束的那一次，都没有回 errNotRecording。

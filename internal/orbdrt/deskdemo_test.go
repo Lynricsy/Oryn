@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,8 +17,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// M47 演示录制（deskdemo.go）：只在主人持有这块屏时开始；接管 / 续期 / ask 不结束它；交还、自动交还、park、上限结束它并
-// 把结果留给 POST /desktop/demo/stop；演示中普通录制被拒；取走后 POST /desktop/demo/delete 删除文件。
+// M47 演示录制（deskdemo.go）：start 代主人接管（已持有时续期）并开录，已在录时不碰控制，开录失败只收回本次新接管的控制；
+// 接管 / 续期 / ask 不结束它；交还、自动交还、park、上限结束它并把结果留给 POST /desktop/demo/stop；演示中普通录制被拒；
+// 取走后 POST /desktop/demo/delete 删除文件。
 
 const demoThread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ae"
 
@@ -38,22 +41,131 @@ func assertDemoFile(t *testing.T, dir string, rec orbsock.DesktopRecording) {
 	assertRecordingFile(t, rec)
 }
 
-// TestDeskDemoRequiresUser：主人没有持有这块屏（idle / agent）时 start 回 409 control_not_user；没有演示时 stop 回 not_recording。
-func TestDeskDemoRequiresUser(t *testing.T) {
+// TestDeskDemoTakesOver：主人没有持有这块屏（agent）时 start 代主人接管并开录，接管与演示在同一次上报里出现；
+// 没有演示时 stop 回 not_recording。
+func TestDeskDemoTakesOver(t *testing.T) {
 	e := newDeskEnv(t, func(c *Config) { c.DesktopControlTimings = longTimings() })
 	e.wait("display ready", displayIs(true))
 	o := newOrbHTTP(t, e.cp, e.rt)
 
-	resp, b := o.do(http.MethodPost, "/desktop/demo/start", nil, nil, nil)
-	assert.Equal(t, orbsock.CodeControlNotUser, o.errCode(resp, b, http.StatusConflict))
+	resp, b := o.do(http.MethodPost, "/desktop/demo/stop", nil, nil, nil)
+	assert.Equal(t, orbsock.CodeNotRecording, o.errCode(resp, b, http.StatusConflict))
+
 	e.rt.desk.observeAgentFrame(demoThread, "agent_start", []byte(`{"type":"agent_start"}`))
 	e.wait("agent", controlIs(apigen.OrbDesktopControlStateAgent, false))
-	resp, b = o.do(http.MethodPost, "/desktop/demo/start", nil, nil, nil)
-	assert.Equal(t, orbsock.CodeControlNotUser, o.errCode(resp, b, http.StatusConflict))
-	assert.False(t, e.rt.desk.recorder().active())
+	var started orbsock.DesktopRecordStartResult
+	o.json(http.MethodPost, "/desktop/demo/start", nil, nil, http.StatusOK, &started)
+	st := e.wait("taken over", func(s apigen.LinkCtlDesktopStateParams) bool { return controlOf(s).UserHeld })
+	assert.Equal(t, apigen.OrbDesktopControlStateUser, controlOf(st).State)
+	require.NotNil(t, demoOf(st), "the takeover is reported together with the demonstration")
+	assert.Equal(t, apigen.OrbDesktopDemoStateRecording, demoOf(st).State)
+	assert.True(t, e.rt.desk.recorder().active())
+}
 
-	resp, b = o.do(http.MethodPost, "/desktop/demo/stop", nil, nil, nil)
-	assert.Equal(t, orbsock.CodeNotRecording, o.errCode(resp, b, http.StatusConflict))
+// TestDeskDemoConcurrentStart：两次并发的 start 只有一次开录（代主人接管），另一次回 already_recording 且不碰控制；
+// 之后再 start 同样如此。先开始的演示照常在录、控制仍由主人持有，主人 stop 取到的是它。
+func TestDeskDemoConcurrentStart(t *testing.T) {
+	e := newDeskEnv(t, func(c *Config) { c.DesktopControlTimings = longTimings() })
+	e.wait("display ready", displayIs(true))
+	d := e.rt.desk
+	rr := d.recorder()
+	o := newOrbHTTP(t, e.cp, e.rt)
+	holdOf := func() int {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.ctl.hold
+	}
+	hold0 := holdOf()
+
+	var wg sync.WaitGroup
+	gate := make(chan struct{})
+	paths, errs := make([]string, 2), make([]error, 2)
+	for i := range 2 {
+		wg.Go(func() {
+			<-gate
+			res, err := rr.startDemo(t.Context())
+			paths[i], errs[i] = res.Path, err
+		})
+	}
+	close(gate)
+	wg.Wait()
+	won := slices.IndexFunc(errs, func(err error) bool { return err == nil })
+	require.NotEqual(t, -1, won, "one start wins: %v", errs)
+	assert.ErrorIs(t, errs[1-won], errAlreadyRecording)
+	assert.Equal(t, hold0+1, holdOf(), "only the winning start takes over; the losing one leaves the control alone")
+
+	resp, b := o.do(http.MethodPost, "/desktop/demo/start", nil, nil, nil)
+	assert.Equal(t, orbsock.CodeAlreadyRecording, o.errCode(resp, b, http.StatusConflict))
+	assert.Equal(t, hold0+1, holdOf(), "a later start neither renews nor releases")
+	st := d.snapshot()
+	assert.True(t, controlOf(st).UserHeld)
+	require.NotNil(t, demoOf(st))
+	assert.Equal(t, apigen.OrbDesktopDemoStateRecording, demoOf(st).State)
+	assert.True(t, rr.active())
+
+	var rec orbsock.DesktopRecording
+	o.json(http.MethodPost, "/desktop/demo/stop", nil, nil, http.StatusOK, &rec)
+	assert.Equal(t, paths[won], rec.Path)
+	assert.Equal(t, orbsock.RecordStoppedByOwner, rec.StoppedBy)
+	assertDemoFile(t, filepath.Join(e.home("recordings"), "demos"), rec)
+	assert.True(t, controlOf(d.snapshot()).UserHeld)
+}
+
+// brokenFFmpeg 让此后创建的 Runtime 找到一个启动即失败（exec format error）的 ffmpeg。
+func brokenFFmpeg(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ffmpeg"), []byte("not an executable\n"), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestDeskDemoStartFailure：ffmpeg 启动失败时 start 回 500 failed、不留 control.demo；本次新接管的控制收回，
+// 主人原本就持有的保持。
+func TestDeskDemoStartFailure(t *testing.T) {
+	brokenFFmpeg(t)
+	e := newDeskEnv(t, func(c *Config) { c.DesktopControlTimings = longTimings() })
+	e.wait("display ready", displayIs(true))
+	d := e.rt.desk
+	o := newOrbHTTP(t, e.cp, e.rt)
+
+	resp, b := o.do(http.MethodPost, "/desktop/demo/start", nil, nil, nil)
+	assert.Equal(t, "failed", o.errCode(resp, b, http.StatusInternalServerError))
+	st := d.snapshot()
+	assert.False(t, controlOf(st).UserHeld, "the takeover made by this start is taken back")
+	assert.Equal(t, apigen.OrbDesktopControlStateIdle, controlOf(st).State)
+	assert.Nil(t, demoOf(st))
+	assert.False(t, d.recorder().active())
+
+	d.takeControl()
+	resp, b = o.do(http.MethodPost, "/desktop/demo/start", nil, nil, nil)
+	assert.Equal(t, "failed", o.errCode(resp, b, http.StatusInternalServerError))
+	st = d.snapshot()
+	assert.True(t, controlOf(st).UserHeld, "the owner's own takeover stays")
+	assert.Equal(t, apigen.OrbDesktopControlStateUser, controlOf(st).State)
+	assert.Nil(t, demoOf(st))
+}
+
+// TestDeskDemoDuringNormalRecording：助手的普通录制进行中开始演示回 already_recording，不接管、不结束普通录制。
+func TestDeskDemoDuringNormalRecording(t *testing.T) {
+	e := newDeskEnv(t, func(c *Config) { c.DesktopControlTimings = longTimings() })
+	e.wait("display ready", displayIs(true))
+	d := e.rt.desk
+	rr := d.recorder()
+	o := newOrbHTTP(t, e.cp, e.rt)
+
+	normal, err := rr.start(t.Context())
+	require.NoError(t, err)
+	resp, b := o.do(http.MethodPost, "/desktop/demo/start", nil, nil, nil)
+	assert.Equal(t, orbsock.CodeAlreadyRecording, o.errCode(resp, b, http.StatusConflict))
+	st := d.snapshot()
+	assert.False(t, controlOf(st).UserHeld, "no takeover while recording")
+	assert.Nil(t, demoOf(st))
+	assert.True(t, rr.active(), "the normal recording goes on")
+
+	rec, err := rr.stop(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, normal.Path, rec.Path)
+	assert.Equal(t, orbsock.RecordStoppedByAgent, rec.StoppedBy)
 }
 
 // TestDeskDemoLifecycle：接管会结束普通录制、不结束演示录制；演示中续期、ask、回合开始 / 结束都不结束它，普通录制的
@@ -222,11 +334,10 @@ func TestDeskDemoPark(t *testing.T) {
 	o := newOrbHTTP(t, e.cp, e.rt)
 	q := url.Values{"screen": {"a"}}
 
-	resp, b := o.do(http.MethodPost, "/desktop/demo/start", q, nil, nil)
-	assert.Equal(t, orbsock.CodeControlNotUser, o.errCode(resp, b, http.StatusConflict))
-	o.json(http.MethodPost, "/desktop/control/take", q, nil, http.StatusOK, nil)
 	var started orbsock.DesktopRecordStartResult
 	o.json(http.MethodPost, "/desktop/demo/start", q, nil, http.StatusOK, &started)
+	require.NotNil(t, a.screen().Control)
+	assert.True(t, a.screen().Control.UserHeld, "start takes over this screen")
 	assert.True(t, a.screen().Recording, "the screen reports a recording while demonstrating")
 	assert.False(t, e.rt.desk.recorder().active(), "main is not recording")
 

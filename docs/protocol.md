@@ -5213,20 +5213,26 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 演示模式
 
-主人在 Bot 的电脑页亲手演示并录下来（P3 入口二）。它显式打破「主人接管时不录屏」（M25 的「人工输入前停录」），所以只由控制面的演示入口开始，且要求这块屏此刻由主人持有。
+主人在 Bot 的电脑页亲手演示并录下来（P3 入口二）。它显式打破「主人接管时不录屏」（M25 的「人工输入前停录」），所以只由控制面的演示入口开始，且只在主人持有这块屏时录：`demo/start` 自己代主人接管，接管与开录是 orbd 里的同一次状态转换。
 
 **orbd 本机路由**（`fs` 流上，`?screen=` 同 M45，缺省 `main`；不经 `orbd.sock`）：
 
 |路由|行为|
 |---|---|
-|`POST /desktop/demo/start`|开始演示录制 → `DesktopRecordStartResult{path}`|
+|`POST /desktop/demo/start`|代主人接管这块屏（已持有时续期）并开始演示录制 → `DesktopRecordStartResult{path}`|
 |`POST /desktop/demo/stop`|以 `stoppedBy = owner` 结束进行中的演示并返回 `DesktopRecording`；没在录演示时取走自动结束的那一次。文件留在原处|
 |`POST /desktop/demo/delete?path=`|删除这块屏 `demos/` 下的一个演示文件 → `{ok: true}`。路径须是绝对、已清理、直接位于这块屏的 `demos/` 下、文件名匹配 `^demo-\d{8}-\d{6}(?:-\d+)?\.mp4$`，否则 400；正在录的那个 → 409 `already_recording`；文件已不在视为成功；恰是待取走的那一次时一并作废|
 
 **状态机**（`internal/orbdrt/deskdemo.go`）：
 
 - 与普通录制共用每块屏的录制器（同时至多一个录制），`recording.demo` 区分两者。参数同 M25：ffmpeg x11grab 15 fps、无音频，上限 10 分钟，收尾等 10 秒后 SIGKILL 并置 `truncated`。
-- **开始条件**：没有任何录制在进行（否则 `already_recording`）、屏没有置 `parked`（否则 409 `not_ready`）、显示就绪（否则 `not_ready`）、主人持有这块屏（`userHeld`；`ask` 期间主人仍持有，也算；否则 `control_not_user`）。检查控制状态与登记 `control.demo` 在同一次 `desktop.mu` 里，此后的交还都会先来停它。上一次没被取走的演示作废，文件删除。
+- **开始**（`startDemo`，在 `deskRecorder.mu` 与 `desktop.mu` 下判断与登记）：
+  1. 已有任何录制在进行（演示或普通录制）→ `already_recording`，**不碰控制**（不接管、不续期、不交还）；屏已置 `parked` → 409 `not_ready`；显示未就绪 → `not_ready`。
+  2. 否则在同一次 `desktop.mu` 里代主人接管并登记 `control.demo`：语义同 `POST /desktop/control/take`（未持有时登记接管，已持有时只续期；重设自动交还计时器）。没有任何录制，所以接管不必先停普通录制；接管与 `control.demo = recording` 在同一次上报里出现，此后的交还都会先来停它。上一次没被取走的演示在 ffmpeg 起来后作废，文件删除。
+  3. ffmpeg 启动失败（或建不了文件）时 `control.demo` 回到原状；本次是新接管、且此后持有代际没变（主人没有续期、交还或重新接管）时一并收回控制，同一次上报；主人原本就持有的、或期间被续期过的保持。
+  4. 新接管时 steer 正在工作的线程（同 `take`）：放开锁之后发，且只在接管成立时发，被收回的接管不 steer。
+
+  接管与开录不分成控制面的几次请求：那样两次并发的开始都会读到「接管前未持有」，后一次收到 `already_recording` 后去交还，交还先结束演示，会把先开始的那次停掉。
 - **不结束演示的事件**：接管与续期（`take`）、`ask` 的登记与作答、回合开始与结束。普通录制在这些事件里照旧被 `stopForControl` 结束，`stopForControl` 跳过演示。
 - **结束演示的事件**：
 
@@ -5255,8 +5261,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - `StartComputerDemo(botID)`：
   1. 按 `wakeBotComputer` 的规则解析并唤醒 Bot 的电脑（不用电脑 → `computer_unavailable`）；hello 不含 `desktop-demo` → `orbd_outdated`。
   2. 按 M45 选屏；非 `main` 屏先 `POST /desktop/screens/{id}/ensure`。
-  3. **代主人接管**：先 `GET /desktop/state` 记下这块屏接管前是否已由主人持有（`control.userHeld`），再 `POST /desktop/control/take`（同 `POST orbs/{id}/desktop/control {action: take}`）。不要求主人先在桌面面板里点接管。
-  4. `POST /desktop/demo/start` → `BotComputerDemoStarted{orbId, screen, startedAt}`。开始失败（orbd 回错、超时、请求取消）时：接管前主人没有持有这块屏的，以独立上下文 `POST /desktop/control/release` 收回本次代为接管的控制（失败只记日志），免得主人一直持有、挡住 Bot；主人原本就持有的不动。错误原样返回。
+  3. `POST /desktop/demo/start`（orbd 代主人接管并开录，见上）→ `BotComputerDemoStarted{orbId, screen, startedAt}`。不要求主人先在桌面面板里点接管；控制面不读状态、不单独接管，开录失败时也不交还（只收回本次新接管的控制由 orbd 在同一步里完成）。错误原样返回。
 - `StopComputerDemo(botID, discard)`：
   1. 不丢弃时先确认文件库可用（否则 `coordinator_unavailable`）；同上解析电脑与屏。
   2. `POST /desktop/demo/stop` 取结果；这块屏在 orbd 上不存在（`screen_not_found`）按 `not_recording` 回。
@@ -5430,8 +5435,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`composer_unavailable`|501|常用语服务未装配|
 |`conflict`|409|新用途：尚未初始化所有者时写输入设置|
 |`demo_recording`|409 / sock / 工具错误|主人正在这块屏上录演示，普通录制（`computer_record`、`desktop_record`、`POST /desktop/record/start`）不能开始|
-|`control_not_user`|409|orbd `demo/start` 时主人没有持有这块屏；控制面映射为 409|
-|`already_recording`|409|新用途：开始演示时这块屏已在录（演示或助手的录制）；`demo/delete` 删正在录的文件|
+|`already_recording`|409|新用途：开始演示时这块屏已在录（演示或助手的录制），此时不接管；`demo/delete` 删正在录的文件|
 |`not_recording`|409|新用途：结束演示时没有演示在录，也没有待取走的结果（含屏在 orbd 上不存在）|
 |`orbd_outdated`|409|新用途：电脑的 orbd 没有声明 `desktop-demo`|
 |`too_large`|413|新用途：演示视频超过 100 MiB（视频留在电脑上，消息写明路径）；Bot 包超过 2 MiB|
