@@ -10,6 +10,7 @@
       "avatarIcon": "👀",
       "onboarding": {
         "firstChat": "告诉我要盯哪个仓库。新 PR 打开时我先评审一遍，把结论和要紧的问题发给你。先报告，你说了再动手：你同意之前不会在 GitHub 上留言。",
+        "reportFirst": true,
         "reports": "有新 PR 打开时在这里报告评审结论；没什么要紧的就只记一笔",
         "triggers": [
           {

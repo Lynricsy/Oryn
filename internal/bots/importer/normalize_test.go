@@ -222,7 +222,7 @@ func TestNormalizeBot(t *testing.T) {
 			assert.True(t, hasWarning(b.Warnings, "技能需要是数组"))
 		}},
 		{"onboarding：文本截断、触发上限与事件白名单", map[string]any{"name": "Ada", "onboarding": map[string]any{
-			"firstChat": strings.Repeat("f", MaxFirstChatRunes+1), "reports": "每周一\n早 9 点", "extra": 1,
+			"firstChat": strings.Repeat("f", MaxFirstChatRunes+1), "reports": "每周一\n早 9 点", "reportFirst": true, "extra": 1,
 			"triggers": []any{
 				map[string]any{"event": "pull_request_opened", "name": "PR", "prompt": strings.Repeat("p", MaxTriggerPromptRunes+1)},
 				map[string]any{"source": "github", "event": "issue_labeled", "label": "bug", "prompt": "复现", "x": 1},
@@ -237,6 +237,8 @@ func TestNormalizeBot(t *testing.T) {
 			require.NotNil(t, o)
 			assert.Len(t, o.FirstChat, MaxFirstChatRunes)
 			assert.Equal(t, "每周一 早 9 点", o.Reports, "reports 单行")
+			assert.True(t, o.ReportFirst)
+			assert.True(t, *o.API().ReportFirst)
 			require.Len(t, o.Triggers, 3, "只取前 5 项，再丢掉不合规的")
 			assert.Equal(t, OnboardingTrigger{Event: "pull_request_opened", Name: "PR", Prompt: strings.Repeat("p", MaxTriggerPromptRunes)}, o.Triggers[0])
 			assert.Equal(t, OnboardingTrigger{Event: "issue_labeled", Name: "issue_labeled", Label: "bug", Prompt: "复现"}, o.Triggers[1])
@@ -253,6 +255,19 @@ func TestNormalizeBot(t *testing.T) {
 			assert.Equal(t, "bug", *api.Triggers[1].Label)
 			assert.Nil(t, api.Triggers[0].Label)
 		}},
+		{"onboarding：reportFirst 不是布尔值时忽略", map[string]any{"name": "Ada", "onboarding": map[string]any{
+			"reports": "r", "reportFirst": "yes"}}, func(t *testing.T, b Bot) {
+			require.NotNil(t, b.Onboarding)
+			assert.False(t, b.Onboarding.ReportFirst)
+			assert.Nil(t, b.Onboarding.API().ReportFirst, "否 = 省略")
+			assert.True(t, hasWarning(b.Warnings, "reportFirst 需要是布尔值"))
+		}},
+		{"onboarding：只有 reportFirst 也算", map[string]any{"name": "Ada", "onboarding": map[string]any{"reportFirst": true}},
+			func(t *testing.T, b Bot) {
+				require.NotNil(t, b.Onboarding)
+				assert.True(t, b.Onboarding.ReportFirst)
+				assert.Empty(t, b.Warnings)
+			}},
 		{"onboarding：类型不对或全空时没有", map[string]any{"name": "Ada", "onboarding": "x"}, func(t *testing.T, b Bot) {
 			assert.Nil(t, b.Onboarding)
 			assert.True(t, hasWarning(b.Warnings, "onboarding 需要是对象"))
@@ -317,14 +332,14 @@ func TestRedactSecrets(t *testing.T) {
 }
 
 // 内置模板都能无警告地通过归一化（表驱动）：顺序、分类、技能数、例程（全是 cron、时区北京时间）、建议的触发；每个都有
-// 上手说明，新模板写明「先报告，你说了再动手」。
+// 上手说明，新模板的上手说明带 reportFirst（「先报告，你说了再动手」），persona 与技能也写明。
 func TestTemplatesNormalize(t *testing.T) {
 	type want struct {
-		category string
-		skills   int
-		crons    []string
-		events   []string
-		newOne   bool
+		category    string
+		skills      int
+		crons       []string
+		events      []string
+		reportFirst bool
 	}
 	cases := []struct {
 		id string
@@ -394,8 +409,9 @@ func TestTemplatesNormalize(t *testing.T) {
 			}
 			assert.Equal(t, c.events, events)
 			assert.Equal(t, o, TemplateOnboarding(b.Key), "运行时按台账来源键取到同一份说明")
-			if c.newOne {
-				assert.Contains(t, o.FirstChat, "先报告，你说了再动手")
+			assert.Equal(t, c.reportFirst, o.ReportFirst)
+			assert.Equal(t, c.reportFirst, o.API().ReportFirst != nil && *o.API().ReportFirst, "API 形状带 reportFirst")
+			if c.reportFirst {
 				assert.Contains(t, b.Persona, "先报告，主人说了再动手")
 				for _, sk := range b.Skills {
 					assert.Contains(t, sk.Content, "## 报告", sk.Name)

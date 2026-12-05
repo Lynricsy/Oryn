@@ -10,6 +10,7 @@
       "avatarIcon": "🐞",
       "onboarding": {
         "firstChat": "给我一个 issue 链接或一段报错。我先在干净的环境里复现，写下最短的复现步骤，找到根因和引入它的提交，再把修复方案报给你。先报告，你说了再动手：你同意之前不写修复。",
+        "reportFirst": true,
         "reports": "你丢来 bug 或 issue 被打上 bug 标签时复现；复现结果和根因在这里报告",
         "triggers": [
           {

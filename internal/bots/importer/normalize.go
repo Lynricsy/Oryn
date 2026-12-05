@@ -111,9 +111,11 @@ var OnboardingEvents = []string{
 	string(apigen.BotOnboardingMention), string(apigen.BotOnboardingPullRequestOpened),
 }
 
-// Onboarding 是归一化后的上手说明：首轮空状态文案、什么时候汇报、建议接的触发。都是数据，从不自动执行。
+// Onboarding 是归一化后的上手说明：首轮空状态文案、什么时候汇报、建议接的触发，以及是否「先报告，你说了再动手」
+// （ReportFirst：只是模板的承诺，给 Web 显示标记用，没有代码强制）。都是数据，从不自动执行。
 type Onboarding struct {
 	FirstChat, Reports string
+	ReportFirst        bool
 	Triggers           []OnboardingTrigger
 }
 
@@ -426,10 +428,17 @@ func normalizeOnboarding(w *warner, v any, path string) *Onboarding {
 		w.warn("onboarding 需要是对象，已忽略")
 		return nil
 	}
-	w.ignore(path+".onboarding", m, "firstChat", "reports", "triggers")
+	w.ignore(path+".onboarding", m, "firstChat", "reports", "reportFirst", "triggers")
 	o := Onboarding{
 		FirstChat: text(w, m["firstChat"], MaxFirstChatRunes, "上手说明的 firstChat", false),
 		Reports:   text(w, m["reports"], MaxReportsRunes, "上手说明的 reports", true),
+	}
+	switch v := m["reportFirst"].(type) {
+	case nil:
+	case bool:
+		o.ReportFirst = v
+	default:
+		w.warn("上手说明的 reportFirst 需要是布尔值，已忽略")
 	}
 	for j, it := range items(w, m["triggers"], MaxOnboardingTriggers, "建议的触发") {
 		t, ok := it.(map[string]any)
@@ -461,7 +470,7 @@ func normalizeOnboarding(w *warner, v any, path string) *Onboarding {
 		}
 		o.Triggers = append(o.Triggers, tr)
 	}
-	if o.FirstChat == "" && o.Reports == "" && len(o.Triggers) == 0 {
+	if o.FirstChat == "" && o.Reports == "" && !o.ReportFirst && len(o.Triggers) == 0 {
 		return nil
 	}
 	return &o
@@ -473,6 +482,9 @@ func (o *Onboarding) API() *apigen.BotOnboarding {
 		return nil
 	}
 	out := &apigen.BotOnboarding{FirstChat: opt(o.FirstChat), Reports: opt(o.Reports)}
+	if o.ReportFirst {
+		out.ReportFirst = new(true)
+	}
 	for _, t := range o.Triggers {
 		out.Triggers = append(out.Triggers, apigen.BotOnboardingTrigger{Source: new(apigen.BotOnboardingTriggerSourceGithub),
 			Event: apigen.BotOnboardingEvent(t.Event), Name: t.Name, Label: opt(t.Label), Prompt: t.Prompt})

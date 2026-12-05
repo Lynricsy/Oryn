@@ -9178,6 +9178,9 @@ type BotOnboarding struct {
 	// FirstChat 首轮空状态的文案：它先会做什么（超限截断并警告）
 	FirstChat *string `json:"firstChat,omitempty"`
 
+	// ReportFirst 模板承诺「先报告，你说了再动手」（Web 显示标记用；只写在提示词里，没有代码强制）。不是布尔值时忽略并警告；省略 = 否
+	ReportFirst *bool `json:"reportFirst,omitempty"`
+
 	// Reports 什么时候汇报（单行；超限截断并警告）
 	Reports *string `json:"reports,omitempty"`
 

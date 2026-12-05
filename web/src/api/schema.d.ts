@@ -12750,6 +12750,8 @@ export interface components {
             firstChat?: string;
             /** @description 什么时候汇报（单行；超限截断并警告） */
             reports?: string;
+            /** @description 模板承诺「先报告，你说了再动手」（Web 显示标记用；只写在提示词里，没有代码强制）。不是布尔值时忽略并警告；省略 = 否 */
+            reportFirst?: boolean;
             /** @description 建议接的 GitHub 触发（超过 5 条只留前 5 条；事件不在五种之内的丢弃并警告） */
             triggers?: components["schemas"]["BotOnboardingTrigger"][];
         };
