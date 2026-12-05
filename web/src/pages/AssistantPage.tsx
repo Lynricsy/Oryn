@@ -162,11 +162,21 @@ function BotLandingShell({ botId }: { botId: string }): ReactNode {
 		null,
 	);
 	const started = useRef(new Set<string>());
+	// 卸载后到达的结果不再回写状态（页面已离开；测试里此时 jsdom 已拆掉）
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const available = status.data?.available;
 	useEffect(() => {
 		if (!loaded || available !== true || started.current.has(botId)) return;
 		started.current.add(botId);
-		ensureBotMain(botId).catch((e: unknown) => setError({ botId, error: e }));
+		ensureBotMain(botId).catch((e: unknown) => {
+			if (mounted.current) setError({ botId, error: e });
+		});
 	}, [loaded, available, botId]);
 	const failed = error?.botId === botId ? error.error : null;
 	return (
