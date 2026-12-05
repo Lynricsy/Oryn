@@ -159,4 +159,5 @@ upcoming[] {kind: schedule | trigger | topic, botId, id, name,
   - 主 Bot 的「跟进」组总在（页头按钮去掉后它是唯一入口）。
   - 电脑行「还没有电脑」改为「还没开过，第一次用时创建」（共享电脑尚未创建时与「共享」标记连读不矛盾）。
   - 页头的备忘 / 提醒 / 跟进按钮与 `NotesDialog` 删除，`RemindersDialog` 移到 `components/assistant/`；设置页 `BotNotesCard` 不变。
+  - **双段视口验收**：桌面 Chromium 158 上 `Emulation.setDisplayFeaturesOverride` 被接受但不产生两段（`viewport.segments` 仍是 1 段），改用 `Emulation.setDeviceMetricsOverride` 带 `displayFeature`（竖向、居中、铰链 20px）注入。1180 与 900 宽两组实测：聊天 `[0,580]` / `[0,440]` 恰在第一段内，现场 `[600,1180]` / `[460,900]` 恰从第二段开始，都不跨铰链，不出标签；截图 `primary-dual-1180.png`、`researcher-dual-900.png`。`AssistantPage.test.tsx` 补了双段布局用例。
 - **S9**：protocol「M48：现场」章、features（收件箱、「现场」、主线活动行）、README、两份调研报告的路线表。

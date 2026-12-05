@@ -592,3 +592,34 @@ describe("AssistantPage：主线的窄屏标签（M48）", () => {
 		expect(screen.getByTestId("assistant-chat")).not.toHaveAttribute("inert");
 	});
 });
+
+describe("AssistantPage：主线的双段视口（M48）", () => {
+	let width = 0;
+	beforeEach(() => {
+		width = window.innerWidth;
+		window.innerWidth = 900;
+		window.viewport = {
+			segments: [
+				{ x: 0, y: 0, top: 0, width: 440, height: 800 } as DOMRectReadOnly,
+				{ x: 460, y: 0, top: 0, width: 440, height: 800 } as DOMRectReadOnly,
+			],
+		};
+	});
+	afterEach(() => {
+		window.innerWidth = width;
+		window.viewport = undefined;
+	});
+
+	it("左段聊天、右段隔着铰链常驻现场，不出「聊天 | 现场」标签", async () => {
+		mount(`/assistant/b/bot_primary`);
+		const side = await screen.findByTestId("bot-side");
+		expect(screen.queryByTestId("mainline-tabs")).toBeNull();
+		// 聊天宽度等于左段，现场从铰链之后开始
+		expect(side.previousElementSibling).toHaveStyle({ width: "440px" });
+		expect(side).toHaveStyle({ marginLeft: "20px" });
+		expect(screen.getByTestId("screen")).toHaveAttribute(
+			"data-edge-right",
+			"false",
+		);
+	});
+});
