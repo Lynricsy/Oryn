@@ -173,7 +173,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
   <img alt="左图：X28 隔离回归线程，转录里是 sandbox_exec 工具卡（确认断网、跑 vsock 越权 PoC、后台模糊测试），右侧信息页的「沙箱」区块列出一台运行中的 KVM 断网沙箱与空闲倒计时，以及一台已空闲回收的 Docker 沙箱；右图：Provider 总览页，顶部是节点、orb、内存、可写盘、CPU 与任务队列的读数，下方是 local 节点卡片的宿主机 CPU、内存、存储与 orb 状态分布。" src="docs/assets/sandbox-providers-light.png" width="100%">
 </picture>
 
-- **Agent 沙箱**：线程里的 agent 可以随手开一台零凭据、用完即焚的平级沙箱（Firecracker 或 Docker，断网或可出网，运行中可切断网络），传文件、跑命令、起后台作业；空闲 30 分钟、到期或线程归档时自动销毁，主人在线程信息页查看与销毁。详见 [features.md「Agent 沙箱」](docs/features.md#agent-沙箱)。
+- **Agent 沙箱**：线程里的 agent 可以随手开一台零凭据、用完即焚的平级沙箱（Firecracker 或 Docker，断网或可出网，运行中可切断网络），传文件、跑命令、起后台作业；本 orb 没有 Docker、而当前可调度的 Provider 有带 Docker 的规格时，agent 会被引导到这种沙箱里构建和验证；空闲 30 分钟、到期或线程归档时自动销毁，主人在线程信息页查看与销毁。详见 [features.md「Agent 沙箱」](docs/features.md#agent-沙箱)。
 - **Provider 总览**：`/providers` 一页看每个 Provider 节点的在线状态、宿主机 CPU / 内存 / 磁盘、orb 状态分布、快照与任务队列，展开可看每台 orb 的可写盘与实占核数。
 
 ## Boxes

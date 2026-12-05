@@ -777,7 +777,7 @@ box 是一台常驻机器：由 Provider（Docker / Sysbox / Firecracker）拉�
 
 线程里的 agent 需要一次性的隔离环境时（跑不可信代码、破坏性实验、离线测试、在干净环境里复现问题），可以开一台沙箱：与自己的 orb 平级的临时机器，里面没有任何凭据，用完即焚。协议见 [`protocol.md`「M30：Agent 沙箱」](protocol.md#m30agent-沙箱)，部署见 [`deploy.md`](deploy.md) 第 2、5、12 节的「Agent 沙箱（M30）」。
 
-- **怎么用**：orb 里的 agent 有 8 个原生工具，全部按需加载（discoverable）；控制面报告沙箱可用时，系统提示里另有一段沙箱指引，列出可用的后端。终端里的等价命令是 `oryn sandbox …`：
+- **怎么用**：orb 里的 agent 有 8 个原生工具，全部按需加载（discoverable）；控制面报告沙箱可用时，系统提示里另有一段沙箱指引，列出可用的后端。本 orb 没有 Docker、而 `create` 对这台 orb 会选中的 Provider 上有带 `docker` 特性的规格（Sysbox 类型）时，系统提示的 Docker 说明改为指向沙箱，写明要显式传的 `backend` 与 `type`。终端里的等价命令是 `oryn sandbox …`：
 
   | 工具 | 等价命令 | 作用 |
   |---|---|---|
