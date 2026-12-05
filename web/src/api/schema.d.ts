@@ -11922,7 +11922,7 @@ export interface components {
             action: string;
             what: string;
             reason?: string;
-            /** @description 卡的状态（如 `pending`、`approved`、`denied`、`expired`） */
+            /** @description 卡的状态，与确认卡一致：`pending`、`approved`、`rejected`、`expired`、`failed` */
             state: string;
         };
         /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */

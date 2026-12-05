@@ -15177,7 +15177,7 @@ type RoomCard struct {
 	ConfirmationID string  `json:"confirmationId"`
 	Reason         *string `json:"reason,omitempty"`
 
-	// State 卡的状态（如 `pending`、`approved`、`denied`、`expired`）
+	// State 卡的状态，与确认卡一致：`pending`、`approved`、`rejected`、`expired`、`failed`
 	State string `json:"state"`
 	What  string `json:"what"`
 }
