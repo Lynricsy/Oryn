@@ -1,6 +1,6 @@
 # M46 — 群聊房间：多个 Bot 与主人当面协作：实施计划
 
-> 状态：实施中（2026-12-05，决策 R1-R4 已由主人拍板）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 2.7、4.7 与第 6 节 B4；依赖 M41（主 Bot、说话是工具调用）、M42（守门人与确认卡）、M44（专职 Bot、每 Bot 一条主线）。调研：本仓库的主线回合与投递、确认卡、守门人模型调用、存储 / REST / 实时 / 通知约定、Web 助手界面，以及 RokBot / 原版 Grok Bot 的群聊实现（`/tmp/rokbot/host/runtime/local-group-*.mjs`、`/tmp/sandhost/sand-host/host-main.cjs`、`/tmp/grokbot-src`）。
+> 状态：已落地（2026-12-05，决策 R1-R4 由主人拍板）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 2.7、4.7 与第 6 节 B4；依赖 M41（主 Bot、说话是工具调用）、M42（守门人与确认卡）、M44（专职 Bot、每 Bot 一条主线）。调研：本仓库的主线回合与投递、确认卡、守门人模型调用、存储 / REST / 实时 / 通知约定、Web 助手界面，以及 RokBot / 原版 Grok Bot 的群聊实现（`/tmp/rokbot/host/runtime/local-group-*.mjs`、`/tmp/sandhost/sand-host/host-main.cjs`、`/tmp/grokbot-src`）。
 
 ## Context
 
@@ -321,3 +321,10 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
   - `PostRoom` 接在 `rooms.Config.Message` 上，只处理 Bot 的文本帖；去抖沿用通知服务的 `DoneDelay`（缺省 3 秒），键是 `(房间, 触发)`。入批与到期时都查 `room.watch`，房间已归档时也不发。
   - 系统行为「X 已离席（Bot 已归档）」与「X 回来了」。取消归档只恢复因归档离开的成员（被移出的不回来），并丢弃过时的唤醒、清 `owed` 与失败计数。
   - 测试：`TestBotArchivedCascade`、`TestRoomBotArchiveCascade`、`TestPostRoomMergesTrigger`、`TestPostRoomPerTrigger`、`TestPostRoomWatchedAndArchived`、`TestRoomOfPath`；`m10_test` 随 `notifications` 新列更新。
+- **S7（2026-12-05，`c0a5cb73`）**：Web。路由 `/assistant/rooms/:roomId`（`assistantRoute()` 排除 `rooms`）；侧栏助手分区的「房间」组与新建对话框；`RoomPage` 与 `components/room/`（时间线、带 `@` 补全的输入框、只读卡片、页头与设置）；`room-queries.ts`、`socket.ts` 的 `rooms.changed` / `room.message` 与按引用计数的 `room.watch`；mock 与 `m46-*` 截图条目；`ui-redesign.md` 登记为规范 §4 的例外。偏离与补充：
+  - `@` 补全插入去掉空格的全名；「所有人」按界面语言插入 `所有人` 或 `everyone`。
+  - `rooms.changed {roomId}` 也让该房间的行失效（卡片状态靠它刷新）；`room.message` 在已加载时只补拉缺的行。
+  - 「房间」组在至少有 2 个未归档 Bot 或已有房间时才出现；窄屏的成员与设置用 `Dialog`（手机宽度下是底部抽屉）。
+  - 截图：`bun run shots:all` 在 Bun 1.4.5 下导入 mock 时报 `import.meta.glob is not a function`（与本次改动无关，既有问题），截图改用一次性 Playwright 脚本对 `webmock` 拍摄；看过 1280 / 390 / 360，修了 360 下 `@` 名字片折行。
+- **S8（2026-12-05，`e1f7ae30`）**：`TestE2EM46` 九环（真实 orynd + fakeomp + 假判官模型）。fakeomp 加按线程限定的脚本行（`as <thread id> …`）与 `probe waitfile`。端到端没有发现缺陷；它指出的一处行为按产品判断改了：新触发开始时旧触发没派发出去的唤醒原本会随新触发派发（例如旧触发的派发预算用完时），现在作废（`ResetRoomMembersForTrigger` 置 `woken_through = dispatched_through`），主人新发言只跑它点到的成员，那些行仍会在成员下一次投递里出现。
+- **S9（2026-12-05，`1c48f51d`）**：`protocol.md`「M46：群聊房间」、features、README、调研报告 B4。
