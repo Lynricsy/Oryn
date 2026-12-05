@@ -40,6 +40,7 @@ const COMPOSER_PREDICTION_ALTERNATIVES: Path = [
 	"predictionAlternatives",
 ];
 const DEFAULT_THINKING_LEVEL: Path = ["defaultThinkingLevel"];
+const RETRY_FALLBACK_CHAINS: Path = ["retry", "fallbackChains"];
 
 /**
  * omp 的思考档位（`ThinkingLevel` 去掉 inherit，加 auto），与后端 `internal/agentcfg/roles.go` 的 `thinkingLevels`
@@ -278,6 +279,44 @@ export function setAgentModelOverride(
 	const path = [...TASK_AGENT_MODEL_OVERRIDES, agent];
 	if (selector === null) removePath(doc, path);
 	else setPath(doc, path, selector);
+}
+
+/**
+ * 读 `retry.fallbackChains`（Core `session/settings.ts` 的 `cfgRetryFallbackChains`）：键是 role、`provider/model`
+ * 或 `provider/*`，值是按顺序尝试的选择器列表。空列表原样保留（Core 里表示「不回退」，也不沿用 `default` 的链）；
+ * 不是列表的值与列表里的非字符串项丢弃（Core 校验时同样跳过并告警）。
+ */
+export function retryFallbackChains(
+	doc: Document | undefined,
+): Record<string, string[]> {
+	const out: Record<string, string[]> = {};
+	if (!doc || doc.errors.length > 0) return out;
+	const map = findMap(doc, RETRY_FALLBACK_CHAINS);
+	const js: unknown = map?.toJS(doc);
+	if (!js || typeof js !== "object") return out;
+	for (const [key, value] of Object.entries(js)) {
+		if (!Array.isArray(value)) continue;
+		out[key] = value
+			.filter((s): s is string => typeof s === "string")
+			.map((s) => s.trim())
+			.filter(Boolean);
+	}
+	return out;
+}
+
+/**
+ * 设置一个键的失败回退链（`retry.fallbackChains.<key>`，键通常是 role）；null 或空列表删除该键，
+ * `fallbackChains` / `retry` 变空时一并删除。与逗号分隔的 `modelRoles` 不同：那是「按顺序选第一个可用的」，
+ * 这里才是请求失败后依次换用的模型。
+ */
+export function setRetryFallbackChain(
+	doc: Document,
+	key: string,
+	chain: readonly string[] | null,
+): void {
+	const path = [...RETRY_FALLBACK_CHAINS, key];
+	if (chain === null || chain.length === 0) removePath(doc, path);
+	else setPath(doc, path, chain);
 }
 
 /** 输入框预测的两个布尔设置（`composer.predictions`、`composer.predictionAlternatives`）。 */

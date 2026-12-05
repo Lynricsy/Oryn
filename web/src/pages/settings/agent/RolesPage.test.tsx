@@ -4,11 +4,18 @@
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModelCatalog } from "../../../api/model-catalog-queries";
+import { fallbackEntryIssue } from "../../../components/settings/FallbackChainList";
 import { readConfigDoc } from "../../../lib/omp-config";
 import { answerConfirm } from "../../../test/confirm";
 import { pickAvatarGlyph } from "../../../test/glyph-picker";
 import { agentFetch, home, renderPage, resetHome } from "./agent-config-mock";
-import RolesPage, { knownRoles, moveRole, rolesConfig } from "./RolesPage";
+import RolesPage, {
+	inheritedChain,
+	knownRoles,
+	moveRole,
+	rolesConfig,
+} from "./RolesPage";
 
 vi.mock("../../../components/editor/CodeEditor", () => ({
 	default: () => null,
@@ -224,9 +231,144 @@ describe("RolesPage", () => {
 		await waitFor(() => expect(lastConfig()).toEqual({}));
 	});
 
+	it("失败回退链：从目录选、手填、上移、移除；写 retry.fallbackChains.<role>，删空时删除键并保留其余配置", async () => {
+		home.files["config.yml"] = "# 我的配置\nretry:\n  maxRetries: 3 # 次数\n";
+		renderPage(<RolesPage />);
+		fireEvent.click(await screen.findByRole("button", { name: "设置 默认" }));
+		const dialog = await screen.findByRole("dialog", { name: "设置 默认" });
+		expect(
+			within(dialog).getByText(
+				"逗号分隔：按顺序选第一个可用的模型（不是请求失败后的回退）。",
+				{ exact: false },
+			),
+		).toBeInTheDocument();
+		expect(within(dialog).getByTestId("fallback-note")).toHaveTextContent(
+			"未设置：失败时只在当前模型上重试，不换模型。",
+		);
+		const add = within(dialog).getByRole("button", {
+			name: "为 默认 添加回退模型",
+		});
+		await waitFor(() => expect(add).toBeEnabled());
+
+		// 从目录选
+		fireEvent.click(add);
+		const gpt = await waitFor(() => {
+			const el = document.querySelector<HTMLElement>(
+				'[data-model-picker] button[data-model="openai/gpt-5"]',
+			);
+			if (!el) throw new Error("no gpt-5 row");
+			return el;
+		});
+		fireEvent.click(gpt);
+		await waitFor(() =>
+			expect(lastConfig()).toEqual({
+				retry: { maxRetries: 3, fallbackChains: { default: ["openai/gpt-5"] } },
+			}),
+		);
+
+		// 手填不在目录里的模型：给警告，照样保存
+		fireEvent.click(add);
+		const search = await screen.findByRole("textbox", {
+			name: "搜索或输入模型模式（provider/id、通配、@角色）",
+		});
+		fireEvent.change(search, { target: { value: "acme/never-heard" } });
+		fireEvent.click(
+			screen.getByRole("button", { name: /^使用 acme\/never-heard/ }),
+		);
+		await waitFor(() =>
+			expect(lastConfig()).toMatchObject({
+				retry: {
+					fallbackChains: { default: ["openai/gpt-5", "acme/never-heard"] },
+				},
+			}),
+		);
+		const unknown = await waitFor(() => {
+			const el = dialog.querySelector<HTMLElement>(
+				'li[data-fallback="acme/never-heard"]',
+			);
+			if (!el) throw new Error("no row");
+			return el;
+		});
+		expect(unknown).toHaveTextContent(
+			"模型目录里没有这个模型，运行时会跳过它。",
+		);
+		expect(
+			dialog.querySelector('li[data-fallback="openai/gpt-5"]'),
+		).not.toHaveTextContent("模型目录里没有");
+
+		// 上移
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "上移 acme/never-heard" }),
+		);
+		await waitFor(() =>
+			expect(lastConfig()).toMatchObject({
+				retry: {
+					fallbackChains: { default: ["acme/never-heard", "openai/gpt-5"] },
+				},
+			}),
+		);
+
+		// 全部移除：删掉键，retry 的其余键与注释保留
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "移除 acme/never-heard" }),
+		);
+		await waitFor(() =>
+			expect(
+				within(dialog).queryByRole("button", {
+					name: "移除 acme/never-heard",
+				}),
+			).toBeNull(),
+		);
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "移除 openai/gpt-5" }),
+		);
+		await waitFor(() =>
+			expect(lastConfig()).toEqual({ retry: { maxRetries: 3 } }),
+		);
+		const body = home.puts.at(-1)?.body ?? "";
+		expect(body).toContain("# 我的配置");
+		expect(body).toContain("# 次数");
+	});
+
+	it("失败回退链：其他对话角色沿用「默认」的链；@role 在对话角色里给警告；空列表显示为不回退", async () => {
+		home.files["config.yml"] =
+			'retry:\n  fallbackChains:\n    default: [openai/gpt-5]\n    slow: []\n    smol: ["@ghost"]\n';
+		renderPage(<RolesPage />);
+		fireEvent.click(await screen.findByRole("button", { name: "设置 思考" }));
+		let dialog = await screen.findByRole("dialog", { name: "设置 思考" });
+		expect(within(dialog).getByTestId("fallback-note")).toHaveTextContent(
+			"config.yml 里是空列表：不回退，也不沿用「默认」角色的回退链。",
+		);
+		fireEvent.click(
+			within(dialog)
+				.getAllByRole("button", { name: "关闭" })
+				.at(-1) as HTMLElement,
+		);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		fireEvent.click(screen.getByRole("button", { name: "设置 快速" }));
+		dialog = await screen.findByRole("dialog", { name: "设置 快速" });
+		expect(within(dialog).queryByTestId("fallback-note")).toBeNull();
+		expect(
+			dialog.querySelector('li[data-fallback="@ghost"]'),
+		).toHaveTextContent("会话请求失败时不展开 @role");
+		fireEvent.click(
+			within(dialog)
+				.getAllByRole("button", { name: "关闭" })
+				.at(-1) as HTMLElement,
+		);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		fireEvent.click(screen.getByRole("button", { name: "设置 视觉" }));
+		dialog = await screen.findByRole("dialog", { name: "设置 视觉" });
+		expect(within(dialog).getByTestId("fallback-note")).toHaveTextContent(
+			"未设置，沿用「默认」角色的回退链：openai/gpt-5",
+		);
+	});
+
 	it("新建自定义 role 加到轮换末尾；删除时清掉 cycleOrder、modelRoles 与 modelTags", async () => {
 		home.files["config.yml"] =
-			"modelRoles:\n  review: openai/gpt-5\nmodelTags:\n  review:\n    name: 审查\n";
+			"modelRoles:\n  review: openai/gpt-5\nmodelTags:\n  review:\n    name: 审查\nretry:\n  fallbackChains:\n    review: [openai/gpt-5]\n";
 		renderPage(<RolesPage />);
 		// 只在 modelRoles 里的自定义 role 列在「其他角色」，可加入轮换
 		const others = await screen.findByTestId("roles-others");
@@ -332,5 +474,45 @@ describe("rolesConfig / knownRoles / moveRole", () => {
 		expect(moveRole(["a", "b", "c"], "c", 0)).toEqual(["c", "a", "b"]);
 		expect(moveRole(["a", "b"], "a", 0)).toBeNull();
 		expect(moveRole(["a", "b"], "x", 0)).toBeNull();
+	});
+
+	it("inheritedChain：default、已有链（含空列表）与模型种类角色不沿用", () => {
+		const chains = { default: ["a/b", "c/d"], slow: [] };
+		expect(inheritedChain("smol", chains)).toEqual(["a/b", "c/d"]);
+		expect(inheritedChain("default", chains)).toBeUndefined();
+		expect(inheritedChain("slow", chains)).toBeUndefined();
+		expect(inheritedChain("web", chains)).toBeUndefined();
+		expect(inheritedChain("smol", { default: [] })).toBeUndefined();
+	});
+
+	it("fallbackEntryIssue：目录、服务商通配、@role 的判定", () => {
+		const catalog = {
+			models: [
+				{
+					provider: "openai",
+					id: "gpt-5",
+					selector: "openai/gpt-5",
+					name: "GPT-5",
+					kind: "chat",
+				},
+			],
+			fetchedAt: 1,
+			stale: false,
+		} as unknown as ModelCatalog;
+		const ctx = { catalog, roles: ["smol"], owner: "default" };
+		expect(fallbackEntryIssue("openai/gpt-5:high", ctx)).toBeUndefined();
+		expect(fallbackEntryIssue("openai/gpt-9", ctx)).toBe("unknownModel");
+		expect(fallbackEntryIssue("openai/*", ctx)).toBeUndefined();
+		expect(fallbackEntryIssue("acme/*", ctx)).toBe("unknownProvider");
+		expect(fallbackEntryIssue("@smol", ctx)).toBe("roleAlias");
+		expect(
+			fallbackEntryIssue("@smol", { ...ctx, owner: "judge" }),
+		).toBeUndefined();
+		expect(fallbackEntryIssue("@nope", { ...ctx, owner: "judge" })).toBe(
+			"unknownRole",
+		);
+		expect(
+			fallbackEntryIssue("acme/x", { ...ctx, catalog: undefined }),
+		).toBeUndefined();
 	});
 });

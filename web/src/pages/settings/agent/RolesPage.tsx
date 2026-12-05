@@ -3,7 +3,8 @@
  * - 默认 Agent 身份（`AgentIdentityCard`）；
  * - 新会话：默认思考档位（config.yml 的 `defaultThinkingLevel`，新会话没有显式级别时从它起步）；
  * - 轮换顺序 / 其他角色：config.yml 的 `cycleOrder`（拖动或上下移调整）、`modelRoles.<role>`（模型，补全来自中央模型目录）、
- *   `modelTags.<role>.name`（显示名），增删自定义 role，以及每个 role 的头像——一行一个 role，「设置」打开对话框编辑；
+ *   `retry.fallbackChains.<role>`（请求失败时依次换用的模型）、`modelTags.<role>.name`（显示名），增删自定义 role，
+ *   以及每个 role 的头像——一行一个 role，「设置」打开对话框编辑；
  * - 遗留头像：只剩头像、不再是已知 role 的遗留项，可清除头像。
  * 已知 role 同控制面 `agentcfg.ParseKnownRoles`：cycleOrder、modelRoles 的键与内置 role 的并集。
  * config.yml 的每次改动都在最新内容上执行（`useOmpConfig().mutate`），不会把别处的改动盖掉，注释原样保留。
@@ -25,6 +26,7 @@ import {
 	AvatarRow,
 	GroupNote,
 } from "../../../components/settings/agent-config-ui";
+import { FallbackChainList } from "../../../components/settings/FallbackChainList";
 import { ModelPatternInput } from "../../../components/settings/ModelPatternInput";
 import { useAsync } from "../../../components/settings/useAsync";
 import { AvatarTile } from "../../../components/ui/AvatarTile";
@@ -47,10 +49,12 @@ import { confirmAction } from "../../../lib/confirm";
 import { BUILTIN_ROLE_NAMES, parseCycleOrder } from "../../../lib/model-roles";
 import {
 	defaultThinkingLevel,
+	retryFallbackChains,
 	setCycleOrder,
 	setDefaultThinkingLevel,
 	setModelRole,
 	setModelTagName,
+	setRetryFallbackChain,
 	THINKING_LEVELS,
 	type ThinkingLevel,
 } from "../../../lib/omp-config";
@@ -70,6 +74,8 @@ export interface RolesConfig {
 	models: Record<string, string>;
 	/** `modelTags.<role>.name` */
 	names: Record<string, string>;
+	/** `retry.fallbackChains.<键>`（空列表 = 显式不回退） */
+	chains: Record<string, string[]>;
 }
 
 function stringRecord(
@@ -106,6 +112,7 @@ export function rolesConfig(doc: Document | undefined): RolesConfig {
 				? x.name
 				: undefined,
 		),
+		chains: retryFallbackChains(doc),
 	};
 }
 
@@ -269,6 +276,7 @@ export default function RolesPage(): ReactNode {
 				setCycleOrder(doc, next.length > 0 ? next : null);
 			}
 			setModelRole(doc, role, null);
+			setRetryFallbackChain(doc, role, null);
 			setModelTagName(doc, role, null);
 			return true;
 		});
@@ -517,12 +525,23 @@ export default function RolesPage(): ReactNode {
 					role={editing}
 					tagName={cfg.names[editing]}
 					model={cfg.models[editing] ?? ""}
+					chain={cfg.chains[editing]}
+					inherited={inheritedChain(editing, cfg.chains)}
+					roles={known.filter((r) => r !== editing)}
 					identity={byRole.get(editing)}
 					ready={ready}
 					avatarBusy={avatarSave.busy}
 					onModel={(next) =>
 						void config.mutate((doc) => {
 							setModelRole(doc, editing, next || null);
+							return true;
+						})
+					}
+					onChain={(update) =>
+						void config.mutate((doc) => {
+							const next = update(retryFallbackChains(doc)[editing] ?? []);
+							if (!next) return false;
+							setRetryFallbackChain(doc, editing, next);
 							return true;
 						})
 					}
@@ -562,15 +581,34 @@ export default function RolesPage(): ReactNode {
 	);
 }
 
-/** 一个 role 的设置：模型、显示名、头像（都即改即存），自定义 role 可删除。 */
+/**
+ * 没有自己的回退链时沿用的链：Core `expandDefaultRetryFallbackChains` 把 `default` 的链套给其余对话角色
+ * （模型种类角色除外）；`default` 自己与已有链（含空列表）的角色不沿用。
+ */
+export function inheritedChain(
+	role: string,
+	chains: Readonly<Record<string, string[]>>,
+): string[] | undefined {
+	if (role === "default" || Object.hasOwn(chains, role)) return undefined;
+	if (["image", "web", "speech", "dictation", "judge"].includes(role))
+		return undefined;
+	const chain = chains.default;
+	return chain && chain.length > 0 ? chain : undefined;
+}
+
+/** 一个 role 的设置：模型、失败回退链、显示名、头像（都即改即存），自定义 role 可删除。 */
 function RoleDialog({
 	role,
 	tagName,
 	model,
+	chain,
+	inherited,
+	roles,
 	identity,
 	ready,
 	avatarBusy,
 	onModel,
+	onChain,
 	onName,
 	onAvatar,
 	onDelete,
@@ -579,10 +617,17 @@ function RoleDialog({
 	role: string;
 	tagName: string | undefined;
 	model: string;
+	/** 自己的回退链；undefined = 没写 */
+	chain: string[] | undefined;
+	/** 没写自己的链时沿用的 `default` 回退链 */
+	inherited: string[] | undefined;
+	/** 可引用的其他角色（`@role`） */
+	roles: readonly string[];
 	identity: AvatarIdentity | undefined;
 	ready: boolean;
 	avatarBusy: boolean;
 	onModel(next: string): void;
+	onChain(update: (prev: readonly string[]) => string[] | null): void;
 	onName(next: string): void;
 	onAvatar(avatar: AvatarIdentity): Promise<boolean>;
 	onDelete(): void;
@@ -591,6 +636,16 @@ function RoleDialog({
 	const { t } = useTranslation();
 	const label = roleDisplayName(role, tagName);
 	const builtin = Object.hasOwn(BUILTIN_ROLE_NAMES, role);
+	const chainNote =
+		chain === undefined
+			? inherited
+				? t("agentPages.roles.fallbackInherited", {
+						chain: inherited.join(" → "),
+					})
+				: t("agentPages.roles.fallbackNone")
+			: chain.length === 0
+				? t("agentPages.roles.fallbackDisabled")
+				: null;
 	return (
 		<Dialog
 			open
@@ -628,6 +683,28 @@ function RoleDialog({
 						onCommit={onModel}
 					/>
 				</Field>
+				{/* 不用 Field：它是 <label>，点空白处会落到列表里第一个按钮上 */}
+				<div className="flex flex-col gap-[7px]">
+					<span className="font-[550] text-[13px] text-fg">
+						{t("agentPages.roles.fallback")}
+					</span>
+					{chainNote && (
+						<span data-testid="fallback-note" className="text-muted text-xs">
+							{chainNote}
+						</span>
+					)}
+					<FallbackChainList
+						owner={role}
+						value={chain ?? []}
+						onChange={onChain}
+						label={t("agentPages.roles.fallbackInput", { name: label })}
+						roles={roles}
+						disabled={!ready}
+					/>
+					<span className="text-faint text-xs">
+						{t("agentPages.roles.fallbackHint", { role })}
+					</span>
+				</div>
 				<Field
 					label={t("agentPages.roles.displayName")}
 					hint={t("agentPages.roles.displayNameHint")}

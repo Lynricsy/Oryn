@@ -964,7 +964,9 @@ export class MockServer {
 	/** 帧间隔（毫秒）；测试里设为 0。 */
 	delay = 45;
 	files: Record<string, string> = {
-		"config.yml": "theme: dark\ndefaultThinkingLevel: high\n",
+		// 带一条失败回退链（M47）：两项在目录里，一项不在（设置页给警告）
+		"config.yml":
+			"theme: dark\ndefaultThinkingLevel: high\nretry:\n  fallbackChains:\n    default:\n      - anthropic/claude-opus-5-5:high\n      - openai/gpt-6.1-sol\n      - acme/legacy-1\n",
 		"models.yml": `providers:\n  anthropic:\n    apiKey: \${oryn:secret:omp/models/anthropic/apiKey}\n  openrouter:\n    baseUrl: https://openrouter.ai/api/v1\n    apiKey: \${oryn:secret:omp/models/openrouter/apiKey}\n`,
 		"AGENTS.md": "# 约定\n\n- 中文注释\n- 先写测试\n",
 		"skills/review/SKILL.md": "---\nname: review\n---\n审查改动。\n",

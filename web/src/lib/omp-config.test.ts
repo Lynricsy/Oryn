@@ -10,6 +10,7 @@ import {
 	instructionKey,
 	promptKey,
 	readConfigDoc,
+	retryFallbackChains,
 	ruleKey,
 	setAgentModelOverride,
 	setComposerPredictionSetting,
@@ -18,6 +19,7 @@ import {
 	setDisabledAgent,
 	setModelRole,
 	setModelTagName,
+	setRetryFallbackChain,
 	skillKey,
 	slashCommandKey,
 	toggleDisabled,
@@ -288,6 +290,46 @@ describe("其他设置项", () => {
 		expect(out).toBe(`${CONFIG}defaultThinkingLevel: xhigh\n`);
 		expect(defaultThinkingLevel(readConfigDoc(out))).toBe("xhigh");
 		expect(edit(out, (doc) => setDefaultThinkingLevel(doc, null))).toBe(CONFIG);
+	});
+
+	it("retry.fallbackChains：写入保留 retry 其余键与注释；@role 加引号；空列表删除键，retry 只剩它时一并删除", () => {
+		const text = "# 重试\nretry:\n  maxRetries: 3 # 次数\n";
+		let out = edit(text, (doc) =>
+			setRetryFallbackChain(doc, "default", ["openai/gpt-5", "@smol"]),
+		);
+		expect(out).toBe(
+			'# 重试\nretry:\n  maxRetries: 3 # 次数\n  fallbackChains:\n    default:\n      - openai/gpt-5\n      - "@smol"\n',
+		);
+		expect(retryFallbackChains(readConfigDoc(out))).toEqual({
+			default: ["openai/gpt-5", "@smol"],
+		});
+		// 换顺序：沿用块式风格，只动这一键
+		out = edit(out, (doc) =>
+			setRetryFallbackChain(doc, "default", ["@smol", "openai/gpt-5"]),
+		);
+		expect(out).toContain(
+			'    default:\n      - "@smol"\n      - openai/gpt-5\n',
+		);
+		out = edit(out, (doc) => setRetryFallbackChain(doc, "default", []));
+		expect(out).toBe(text);
+		expect(
+			edit("retry:\n  fallbackChains:\n    smol: [a/b]\n", (doc) =>
+				setRetryFallbackChain(doc, "smol", null),
+			),
+		).toBe("{}\n");
+	});
+
+	it("retryFallbackChains：保留显式空列表，丢掉非列表值与非字符串项；文档不合法时为空", () => {
+		const doc = readConfigDoc(
+			"retry:\n  fallbackChains:\n    tiny: []\n    smol: [a/b, 3, ' c/d ']\n    bad: x/y\n    openai/*: [google/*]\n",
+		);
+		expect(retryFallbackChains(doc)).toEqual({
+			tiny: [],
+			smol: ["a/b", "c/d"],
+			"openai/*": ["google/*"],
+		});
+		expect(retryFallbackChains(readConfigDoc("retry: [\n"))).toEqual({});
+		expect(retryFallbackChains(undefined)).toEqual({});
 	});
 });
 

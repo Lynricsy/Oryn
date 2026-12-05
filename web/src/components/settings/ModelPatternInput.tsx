@@ -1,8 +1,8 @@
 /**
  * 设置 → Agent 里的模型选择（子 agent 的 `model`、`task.agentModelOverrides`，模型角色的 `modelRoles`，
  * 子 agent 的 advisor / prewalk）：都打开统一选择器（`ModelPicker free="pattern"`），目录里的对话模型可直接选，
- * 搜索框里也能写任何 omp 的模型模式（`provider/id`、通配、`:level` 后缀、回退链，经「使用 …」行提交）；
- * 给了 `roles` 时对象区列出 `@<role>`（引用角色模型）。
+ * 搜索框里也能写任何 omp 的模型模式（`provider/id`、通配、`:level` 后缀、逗号分隔的候选，经「使用 …」行提交）；
+ * 给了 `roles` 时对象区列出 `@<role>`（引用角色模型）。`PatternPicker` 也供角色的失败回退链（`FallbackChainList`）使用。
  * - `ModelPatternInput`：单个值，外观同 `Select` 的触发按钮，选中即提交（未改动不提交），旁边的清除按钮提交空串；
  * - `ModelPatternList`：多个值（按顺序回退），每项一枚可移除的标签，「添加」打开选择器，选中即追加一项。
  */
@@ -30,7 +30,7 @@ function selectedKey(value: string): string | undefined {
 }
 
 /** 模式选择器：`@role` 对象行 + 目录模型 + 任意模式的自由输入；选中项回调它的模式文本。 */
-function PatternPicker({
+export function PatternPicker({
 	value,
 	roles,
 	onPick,
