@@ -85,6 +85,8 @@ type Hub struct {
 	// watchFns 是观看者变化的回调。
 	watches  map[string]map[*conn]string
 	watchFns []func(id string)
+	// roomWatches 是房间的观看者（房间 id → 连接），由 room.watch / unwatch 维护（rooms.go，M46）。
+	roomWatches map[string]map[*conn]struct{}
 }
 
 // New 创建 hub 并设为 svc 的 Sink；rev 可为 nil。valid 在连接登记后复核票据主体（H3：票据签发后、
@@ -133,6 +135,8 @@ type conn struct {
 	indexBuf   [][]byte
 	// artifactWatches 是本连接正在观看的 artifact 数。
 	artifactWatches int
+	// roomWatches 是本连接正在观看的房间数。
+	roomWatches int
 }
 
 // sub 是连接对一个线程的订阅；补发条目期间实时事件先进 buf。由 Hub.mu 保护。
@@ -205,6 +209,7 @@ func (h *Hub) drop(c *conn) {
 	}
 	h.mu.Unlock()
 	h.unwatchAll(c)
+	h.unwatchRooms(c)
 	if !c.public {
 		h.svc.Focus(context.Background(), c.id, "")
 	}
@@ -439,6 +444,8 @@ type clientMsg struct {
 	On    *bool           `json:"on"`
 	// Page 是 artifact.watch 的画布页 id。
 	Page *string `json:"page"`
+	// RoomID 是 room.watch / room.unwatch 的房间 id（M46）。
+	RoomID string `json:"roomId"`
 }
 
 func (c *conn) readLoop() {
@@ -559,6 +566,10 @@ func (c *conn) handle(m clientMsg) {
 		c.h.watchArtifact(c, m.ID, m.Page)
 	case "artifact.unwatch":
 		c.h.unwatchArtifact(c, m.ID)
+	case "room.watch":
+		c.h.watchRoom(c, m.RoomID)
+	case "room.unwatch":
+		c.h.unwatchRoom(c, m.RoomID)
 	default:
 		c.sendError("bad_message", "unknown message type "+m.Type, m.ThreadID, m.ID)
 	}

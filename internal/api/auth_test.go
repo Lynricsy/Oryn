@@ -30,6 +30,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/rooms"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -72,6 +73,7 @@ func newH2Env(t *testing.T) *h2Env {
 	e := &h2Env{t: t, st: st, dataDir: dir, vault: secrets.NewVault(st, box), tickets: auth.NewTickets(), svc: svc}
 	s.Auth = &api.AuthDeps{Service: svc, Tickets: e.tickets, Vault: e.vault, Home: home, ProjectHomes: projectHomes}
 	s.Bots = &api.BotsDeps{Service: bots.New(bots.Config{}, st)}
+	s.Rooms = &api.RoomsDeps{Service: rooms.New(rooms.Config{Store: st})}
 	s.Mounts = map[string]http.Handler{api.AppSessionPath: s.AppSessionHandler()}
 	e.srv = httptest.NewServer(api.NewRouter(s))
 	t.Cleanup(e.srv.Close)

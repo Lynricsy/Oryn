@@ -4220,6 +4220,87 @@ func (e ResearchTopicPatchState) Valid() bool {
 	}
 }
 
+// Defines values for RoomAudienceKind.
+const (
+	RoomAudienceEveryone RoomAudienceKind = "everyone"
+	RoomAudienceNamed    RoomAudienceKind = "named"
+	RoomAudienceOpen     RoomAudienceKind = "open"
+)
+
+// Valid indicates whether the value is a known member of the RoomAudienceKind enum.
+func (e RoomAudienceKind) Valid() bool {
+	switch e {
+	case RoomAudienceEveryone:
+		return true
+	case RoomAudienceNamed:
+		return true
+	case RoomAudienceOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoomMemberInactiveReason.
+const (
+	RoomMemberInactiveBotArchived RoomMemberInactiveReason = "bot_archived"
+	RoomMemberInactiveRemoved     RoomMemberInactiveReason = "removed"
+)
+
+// Valid indicates whether the value is a known member of the RoomMemberInactiveReason enum.
+func (e RoomMemberInactiveReason) Valid() bool {
+	switch e {
+	case RoomMemberInactiveBotArchived:
+		return true
+	case RoomMemberInactiveRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoomMessageAuthorKind.
+const (
+	RoomAuthorBot    RoomMessageAuthorKind = "bot"
+	RoomAuthorOwner  RoomMessageAuthorKind = "owner"
+	RoomAuthorSystem RoomMessageAuthorKind = "system"
+)
+
+// Valid indicates whether the value is a known member of the RoomMessageAuthorKind enum.
+func (e RoomMessageAuthorKind) Valid() bool {
+	switch e {
+	case RoomAuthorBot:
+		return true
+	case RoomAuthorOwner:
+		return true
+	case RoomAuthorSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoomMessageKind.
+const (
+	RoomMessageKindCard   RoomMessageKind = "card"
+	RoomMessageKindSystem RoomMessageKind = "system"
+	RoomMessageKindText   RoomMessageKind = "text"
+)
+
+// Valid indicates whether the value is a known member of the RoomMessageKind enum.
+func (e RoomMessageKind) Valid() bool {
+	switch e {
+	case RoomMessageKindCard:
+		return true
+	case RoomMessageKindSystem:
+		return true
+	case RoomMessageKindText:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxBackend.
 const (
 	SandboxBackendDocker SandboxBackend = "docker"
@@ -5237,6 +5318,36 @@ func (e WsClientPingType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientRoomUnwatchType.
+const (
+	WsClientRoomUnwatchTypeRoomUnwatch WsClientRoomUnwatchType = "room.unwatch"
+)
+
+// Valid indicates whether the value is a known member of the WsClientRoomUnwatchType enum.
+func (e WsClientRoomUnwatchType) Valid() bool {
+	switch e {
+	case WsClientRoomUnwatchTypeRoomUnwatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsClientRoomWatchType.
+const (
+	WsClientRoomWatchTypeRoomWatch WsClientRoomWatchType = "room.watch"
+)
+
+// Valid indicates whether the value is a known member of the WsClientRoomWatchType enum.
+func (e WsClientRoomWatchType) Valid() bool {
+	switch e {
+	case WsClientRoomWatchTypeRoomWatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsClientSubType.
 const (
 	Sub WsClientSubType = "sub"
@@ -5849,6 +5960,36 @@ const (
 func (e WsServerResType) Valid() bool {
 	switch e {
 	case Res:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerRoomMessageType.
+const (
+	WsServerRoomMessageTypeRoomMessage WsServerRoomMessageType = "room.message"
+)
+
+// Valid indicates whether the value is a known member of the WsServerRoomMessageType enum.
+func (e WsServerRoomMessageType) Valid() bool {
+	switch e {
+	case WsServerRoomMessageTypeRoomMessage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerRoomsChangedType.
+const (
+	WsServerRoomsChangedTypeRoomsChanged WsServerRoomsChangedType = "rooms.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerRoomsChangedType enum.
+func (e WsServerRoomsChangedType) Valid() bool {
+	switch e {
+	case WsServerRoomsChangedTypeRoomsChanged:
 		return true
 	default:
 		return false
@@ -14948,6 +15089,194 @@ type RoleIdentityList struct {
 	Roles []RoleIdentity `json:"roles"`
 }
 
+// Room M46：一个房间。主人隐式在场，不占成员名额。
+type Room struct {
+	// ArchivedAt 归档时刻；省略 = 未归档
+	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// CreatedBy `owner` 或 `bot:<id>`（由那个 Bot 经确认卡建的）
+	CreatedBy string `json:"createdBy"`
+
+	// ID `room_<ULID>`（M46 房间）
+	ID RoomID `json:"id"`
+
+	// LastMessage 房间里的一行
+	LastMessage *RoomMessage `json:"lastMessage,omitempty"`
+
+	// Members 成员（含已离开的），按加入先后
+	Members []RoomMember `json:"members"`
+	Name    string       `json:"name"`
+
+	// OwnerReadSeq 主人读到的行号
+	OwnerReadSeq int64 `json:"ownerReadSeq"`
+
+	// Seq 已分配的最大行号
+	Seq int64 `json:"seq"`
+
+	// ShortID 8 位小写 base32 短 id（Bot 的房间工具与投递头行用它）
+	ShortID string `json:"shortId"`
+
+	// Topic 话题；省略 = 没有
+	Topic *string `json:"topic,omitempty"`
+
+	// Unread 主人读到的位置之后、不是主人写的行数
+	Unread int64 `json:"unread"`
+
+	// UpdatedAt 最近活跃时刻（新行、改名、归档）
+	UpdatedAt TimestampMs `json:"updatedAt"`
+}
+
+// RoomAudience 一行的受众（审计用）；判官跑完后补写
+type RoomAudience struct {
+	// Judge 判官调用的审计
+	Judge *RoomJudgeAudit `json:"judge,omitempty"`
+
+	// Judged open 行判官挑中的成员；判官没跑时省略
+	Judged []BotID `json:"judged,omitempty"`
+
+	// Kind `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
+	Kind RoomAudienceKind `json:"kind"`
+
+	// Named 点名的成员
+	Named []BotID `json:"named,omitempty"`
+}
+
+// RoomAudienceKind `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
+type RoomAudienceKind string
+
+// RoomCard 确认卡的只读摘要（不含参数原文）
+type RoomCard struct {
+	Action         string  `json:"action"`
+	ConfirmationID string  `json:"confirmationId"`
+	Reason         *string `json:"reason,omitempty"`
+
+	// State 卡的状态（如 `pending`、`approved`、`denied`、`expired`）
+	State string `json:"state"`
+	What  string `json:"what"`
+}
+
+// RoomCreate defines model for RoomCreate.
+type RoomCreate struct {
+	// BotIds 成员 Bot（去重后 2–6 个，存在且未归档）
+	BotIds []BotID `json:"botIds"`
+
+	// Name 房间名（去首尾空白后 1–72 个字符，不含控制字符）
+	Name string `json:"name"`
+
+	// Topic 话题；空串等同省略
+	Topic *string `json:"topic,omitempty"`
+}
+
+// RoomID `room_<ULID>`（M46 房间）
+type RoomID = string
+
+// RoomJudgeAudit 判官调用的审计
+type RoomJudgeAudit struct {
+	// Error 失败原因（未配置、无同意、超时、出错）；成功时省略
+	Error     *string `json:"error,omitempty"`
+	LatencyMs *int64  `json:"latencyMs,omitempty"`
+
+	// Model 给出结论（或最后失败）的模型 `provider/id`
+	Model *string `json:"model,omitempty"`
+}
+
+// RoomList defines model for RoomList.
+type RoomList struct {
+	// Rooms 最近活跃的在前
+	Rooms []Room `json:"rooms"`
+}
+
+// RoomMember defines model for RoomMember.
+type RoomMember struct {
+	Active bool `json:"active"`
+
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID BotID `json:"botId"`
+
+	// InactiveReason 不活跃的原因：被移出房间，或 Bot 已归档（取消归档后恢复）；活跃时省略
+	InactiveReason *RoomMemberInactiveReason `json:"inactiveReason,omitempty"`
+
+	// Working 正在跑本房间的回合
+	Working bool `json:"working"`
+}
+
+// RoomMemberInactiveReason 不活跃的原因：被移出房间，或 Bot 已归档（取消归档后恢复）；活跃时省略
+type RoomMemberInactiveReason string
+
+// RoomMembersInput defines model for RoomMembersInput.
+type RoomMembersInput struct {
+	// BotIds 替换后的全部成员（去重后 2–6 个，存在且未归档）
+	BotIds []BotID `json:"botIds"`
+}
+
+// RoomMessage 房间里的一行
+type RoomMessage struct {
+	// Audience 一行的受众（审计用）；判官跑完后补写
+	Audience   *RoomAudience         `json:"audience,omitempty"`
+	AuthorKind RoomMessageAuthorKind `json:"authorKind"`
+
+	// BotID bot 行的作者；系统行说的是哪个 Bot（可省略）；主人行省略
+	BotID *BotID `json:"botId,omitempty"`
+
+	// Card 确认卡的只读摘要（不含参数原文）
+	Card *RoomCard `json:"card,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// Depth 深度：主人发言为 0，被深度 d 的行唤醒的回合发的帖为 d + 1
+	Depth int64 `json:"depth"`
+
+	// Kind `card` 是成员回合里出的确认卡的只读摘要（作答在成员与主人的 1:1 里）
+	Kind       RoomMessageKind `json:"kind"`
+	ReplyToSeq *int64          `json:"replyToSeq,omitempty"`
+
+	// Seq 房间内单调递增的行号
+	Seq  int64  `json:"seq"`
+	Text string `json:"text"`
+}
+
+// RoomMessageAuthorKind defines model for RoomMessage.AuthorKind.
+type RoomMessageAuthorKind string
+
+// RoomMessageKind `card` 是成员回合里出的确认卡的只读摘要（作答在成员与主人的 1:1 里）
+type RoomMessageKind string
+
+// RoomMessagePage defines model for RoomMessagePage.
+type RoomMessagePage struct {
+	// Items 从新到旧
+	Items []RoomMessage `json:"items"`
+
+	// NextCursor 还有更早的行时给出，原样传回 `cursor`
+	NextCursor *int64 `json:"nextCursor,omitempty"`
+}
+
+// RoomPost defines model for RoomPost.
+type RoomPost struct {
+	// ReplyToSeq 回复的行（回复某成员的帖即点名它）
+	ReplyToSeq *int64 `json:"replyToSeq,omitempty"`
+
+	// Text 正文（1–8000 个字符，不能全是空白）
+	Text string `json:"text"`
+}
+
+// RoomReadInput defines model for RoomReadInput.
+type RoomReadInput struct {
+	Seq int64 `json:"seq"`
+}
+
+// RoomUpdate defines model for RoomUpdate.
+type RoomUpdate struct {
+	// Name 新名字；省略 = 不变
+	Name *string `json:"name,omitempty"`
+
+	// Topic 新话题；空串 = 清除；省略 = 不变
+	Topic *string `json:"topic,omitempty"`
+}
+
 // Runner runner = 一行 `driver = runner` 的 provider + 一台常驻 orb（`kind = runner`）
 type Runner struct {
 	AgentVersion *string `json:"agentVersion,omitempty"`
@@ -16955,6 +17284,26 @@ type WsClientPing struct {
 // WsClientPingType defines model for WsClientPing.Type.
 type WsClientPingType string
 
+// WsClientRoomUnwatch defines model for WsClientRoomUnwatch.
+type WsClientRoomUnwatch struct {
+	// RoomID `room_<ULID>`（M46 房间）
+	RoomID RoomID                  `json:"roomId"`
+	Type   WsClientRoomUnwatchType `json:"type"`
+}
+
+// WsClientRoomUnwatchType defines model for WsClientRoomUnwatch.Type.
+type WsClientRoomUnwatchType string
+
+// WsClientRoomWatch M46：开始观看一个房间（主人正打开它；该房间的新帖不再推送通知）。连接断开等于全部 unwatch
+type WsClientRoomWatch struct {
+	// RoomID `room_<ULID>`（M46 房间）
+	RoomID RoomID                `json:"roomId"`
+	Type   WsClientRoomWatchType `json:"type"`
+}
+
+// WsClientRoomWatchType defines model for WsClientRoomWatch.Type.
+type WsClientRoomWatchType string
+
 // WsClientSub defines model for WsClientSub.
 type WsClientSub struct {
 	// AfterSeq 客户端已有条目的可续传游标（最近一条 `entries` 消息的 `lastSeq`）；缺省 0 = 全量
@@ -17496,6 +17845,29 @@ type WsServerRes struct {
 // WsServerResType defines model for WsServerRes.Type.
 type WsServerResType string
 
+// WsServerRoomMessage M46：房间新写入了第 `seq` 行；发给全部私有连接（房间列表的最新一行与未读随之变化）。客户端按 seq 补拉；
+// 不重放，WS 每次重新 open 后全量失效
+type WsServerRoomMessage struct {
+	// RoomID `room_<ULID>`（M46 房间）
+	RoomID RoomID                  `json:"roomId"`
+	Seq    int64                   `json:"seq"`
+	Type   WsServerRoomMessageType `json:"type"`
+}
+
+// WsServerRoomMessageType defines model for WsServerRoomMessage.Type.
+type WsServerRoomMessageType string
+
+// WsServerRoomsChanged M46：房间的成员、归档、名字、未读或成员「在忙」变了；发给全部私有连接。`roomId` 省略时让全部房间查询失效。
+// 客户端据此让房间查询失效，WS 每次重新 open 后也要自行失效一次
+type WsServerRoomsChanged struct {
+	// RoomID `room_<ULID>`（M46 房间）
+	RoomID *RoomID                  `json:"roomId,omitempty"`
+	Type   WsServerRoomsChangedType `json:"type"`
+}
+
+// WsServerRoomsChangedType defines model for WsServerRoomsChanged.Type.
+type WsServerRoomsChangedType string
+
 // WsServerSandboxesChanged M30：某线程名下的沙箱变了（创建、就绪、网络、续期、销毁）；发给全部私有连接。客户端让该线程的沙箱查询失效，WS 每次重新 open 后也要自行失效一次
 type WsServerSandboxesChanged struct {
 	// ThreadID `T-<uuidv7>`
@@ -17810,6 +18182,9 @@ type RepoRefQuery = string
 
 // RepoShaPath defines model for RepoShaPath.
 type RepoShaPath = string
+
+// RoomIDPath defines model for RoomIdPath.
+type RoomIDPath = string
 
 // ScheduleIDPath `sch_<ulid>`（M9）
 type ScheduleIDPath = ScheduleID
@@ -18609,6 +18984,20 @@ type ListPublicShareEntriesParams struct {
 	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListRoomsParams defines parameters for ListRooms.
+type ListRoomsParams struct {
+	// Archived 真 = 只列已归档的房间
+	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
+}
+
+// ListRoomMessagesParams defines parameters for ListRoomMessages.
+type ListRoomMessagesParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 上一页的 `nextCursor`：只返回 seq 小于它的行
+	Cursor *int64 `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ListSandboxesParams defines parameters for ListSandboxes.
 type ListSandboxesParams struct {
 	Thread *ThreadID `form:"thread,omitempty" json:"thread,omitempty"`
@@ -19244,6 +19633,21 @@ type OpenPublicShareViewFrameJSONRequestBody = ViewFrameRequest
 
 // CreatePushSubscriptionJSONRequestBody defines body for CreatePushSubscription for application/json ContentType.
 type CreatePushSubscriptionJSONRequestBody = PushSubscriptionInput
+
+// CreateRoomJSONRequestBody defines body for CreateRoom for application/json ContentType.
+type CreateRoomJSONRequestBody = RoomCreate
+
+// UpdateRoomJSONRequestBody defines body for UpdateRoom for application/json ContentType.
+type UpdateRoomJSONRequestBody = RoomUpdate
+
+// PutRoomMembersJSONRequestBody defines body for PutRoomMembers for application/json ContentType.
+type PutRoomMembersJSONRequestBody = RoomMembersInput
+
+// PostRoomMessageJSONRequestBody defines body for PostRoomMessage for application/json ContentType.
+type PostRoomMessageJSONRequestBody = RoomPost
+
+// MarkRoomReadJSONRequestBody defines body for MarkRoomRead for application/json ContentType.
+type MarkRoomReadJSONRequestBody = RoomReadInput
 
 // CreateRunnerJSONRequestBody defines body for CreateRunner for application/json ContentType.
 type CreateRunnerJSONRequestBody = RunnerCreate
@@ -20323,6 +20727,74 @@ func (t *WsClientMessage) MergeWsClientArtifactUnwatch(v WsClientArtifactUnwatch
 	return err
 }
 
+// AsWsClientRoomWatch returns the union data inside the WsClientMessage as a WsClientRoomWatch
+func (t WsClientMessage) AsWsClientRoomWatch() (WsClientRoomWatch, error) {
+	var body WsClientRoomWatch
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientRoomWatch overwrites any union data inside the WsClientMessage as the provided WsClientRoomWatch
+func (t *WsClientMessage) FromWsClientRoomWatch(v WsClientRoomWatch) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"room.watch"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientRoomWatch performs a merge with any union data inside the WsClientMessage, using the provided WsClientRoomWatch
+func (t *WsClientMessage) MergeWsClientRoomWatch(v WsClientRoomWatch) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"room.watch"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsClientRoomUnwatch returns the union data inside the WsClientMessage as a WsClientRoomUnwatch
+func (t WsClientMessage) AsWsClientRoomUnwatch() (WsClientRoomUnwatch, error) {
+	var body WsClientRoomUnwatch
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientRoomUnwatch overwrites any union data inside the WsClientMessage as the provided WsClientRoomUnwatch
+func (t *WsClientMessage) FromWsClientRoomUnwatch(v WsClientRoomUnwatch) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"room.unwatch"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientRoomUnwatch performs a merge with any union data inside the WsClientMessage, using the provided WsClientRoomUnwatch
+func (t *WsClientMessage) MergeWsClientRoomUnwatch(v WsClientRoomUnwatch) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"room.unwatch"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t WsClientMessage) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"type"`
@@ -20347,6 +20819,10 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientFocus()
 	case "ping":
 		return t.AsWsClientPing()
+	case "room.unwatch":
+		return t.AsWsClientRoomUnwatch()
+	case "room.watch":
+		return t.AsWsClientRoomWatch()
 	case "sub":
 		return t.AsWsClientSub()
 	case "term.watch":
@@ -21537,6 +22013,74 @@ func (t *WsServerMessage) MergeWsServerBotsChanged(v WsServerBotsChanged) error 
 	return err
 }
 
+// AsWsServerRoomsChanged returns the union data inside the WsServerMessage as a WsServerRoomsChanged
+func (t WsServerMessage) AsWsServerRoomsChanged() (WsServerRoomsChanged, error) {
+	var body WsServerRoomsChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerRoomsChanged overwrites any union data inside the WsServerMessage as the provided WsServerRoomsChanged
+func (t *WsServerMessage) FromWsServerRoomsChanged(v WsServerRoomsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"rooms.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerRoomsChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerRoomsChanged
+func (t *WsServerMessage) MergeWsServerRoomsChanged(v WsServerRoomsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"rooms.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerRoomMessage returns the union data inside the WsServerMessage as a WsServerRoomMessage
+func (t WsServerMessage) AsWsServerRoomMessage() (WsServerRoomMessage, error) {
+	var body WsServerRoomMessage
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerRoomMessage overwrites any union data inside the WsServerMessage as the provided WsServerRoomMessage
+func (t *WsServerMessage) FromWsServerRoomMessage(v WsServerRoomMessage) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"room.message"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerRoomMessage performs a merge with any union data inside the WsServerMessage, using the provided WsServerRoomMessage
+func (t *WsServerMessage) MergeWsServerRoomMessage(v WsServerRoomMessage) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"room.message"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerBoxesChanged returns the union data inside the WsServerMessage as a WsServerBoxesChanged
 func (t WsServerMessage) AsWsServerBoxesChanged() (WsServerBoxesChanged, error) {
 	var body WsServerBoxesChanged
@@ -22017,6 +22561,10 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerProjectTodosChanged()
 	case "res":
 		return t.AsWsServerRes()
+	case "room.message":
+		return t.AsWsServerRoomMessage()
+	case "rooms.changed":
+		return t.AsWsServerRoomsChanged()
 	case "sandboxes.changed":
 		return t.AsWsServerSandboxesChanged()
 	case "schedules.changed":
@@ -23216,6 +23764,36 @@ type ServerInterface interface {
 	// GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 	// (GET /api/v1/push/vapid-key)
 	GetVapidKey(w http.ResponseWriter, r *http.Request)
+	// ListRooms 房间列表（M46：最近活跃的在前；缺省只列未归档的）
+	// (GET /api/v1/rooms)
+	ListRooms(w http.ResponseWriter, r *http.Request, params ListRoomsParams)
+	// CreateRoom 新建房间（M46，主人建：`createdBy = owner`）
+	// (POST /api/v1/rooms)
+	CreateRoom(w http.ResponseWriter, r *http.Request)
+	// GetRoom 一个房间（含已归档的；不存在 → 404 `not_found`）
+	// (GET /api/v1/rooms/{id})
+	GetRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// UpdateRoom 改房间名或话题（省略的字段不变；已归档的房间也能改）
+	// (PATCH /api/v1/rooms/{id})
+	UpdateRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// ArchiveRoom 归档房间（取消进行中的触发，不影响成员 Bot；已归档时原样返回）
+	// (POST /api/v1/rooms/{id}/archive)
+	ArchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
+	// (PUT /api/v1/rooms/{id}/members)
+	PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// ListRoomMessages 房间的行（从新到旧，按 seq 分页）
+	// (GET /api/v1/rooms/{id}/messages)
+	ListRoomMessages(w http.ResponseWriter, r *http.Request, id RoomIDPath, params ListRoomMessagesParams)
+	// PostRoomMessage 主人在房间里发言
+	// (POST /api/v1/rooms/{id}/messages)
+	PostRoomMessage(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// MarkRoomRead 主人读到了第 seq 行（只增不减，不超过已分配的行号）
+	// (POST /api/v1/rooms/{id}/read)
+	MarkRoomRead(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// UnarchiveRoom 取消归档房间（未归档时原样返回）
+	// (POST /api/v1/rooms/{id}/unarchive)
+	UnarchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
 	// ListRunners runner 列表（不含已删除）
 	// (GET /api/v1/runners)
 	ListRunners(w http.ResponseWriter, r *http.Request)
@@ -25727,6 +26305,66 @@ func (_ Unimplemented) DeletePushSubscription(w http.ResponseWriter, r *http.Req
 // GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 // (GET /api/v1/push/vapid-key)
 func (_ Unimplemented) GetVapidKey(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListRooms 房间列表（M46：最近活跃的在前；缺省只列未归档的）
+// (GET /api/v1/rooms)
+func (_ Unimplemented) ListRooms(w http.ResponseWriter, r *http.Request, params ListRoomsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateRoom 新建房间（M46，主人建：`createdBy = owner`）
+// (POST /api/v1/rooms)
+func (_ Unimplemented) CreateRoom(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRoom 一个房间（含已归档的；不存在 → 404 `not_found`）
+// (GET /api/v1/rooms/{id})
+func (_ Unimplemented) GetRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateRoom 改房间名或话题（省略的字段不变；已归档的房间也能改）
+// (PATCH /api/v1/rooms/{id})
+func (_ Unimplemented) UpdateRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ArchiveRoom 归档房间（取消进行中的触发，不影响成员 Bot；已归档时原样返回）
+// (POST /api/v1/rooms/{id}/archive)
+func (_ Unimplemented) ArchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
+// (PUT /api/v1/rooms/{id}/members)
+func (_ Unimplemented) PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListRoomMessages 房间的行（从新到旧，按 seq 分页）
+// (GET /api/v1/rooms/{id}/messages)
+func (_ Unimplemented) ListRoomMessages(w http.ResponseWriter, r *http.Request, id RoomIDPath, params ListRoomMessagesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PostRoomMessage 主人在房间里发言
+// (POST /api/v1/rooms/{id}/messages)
+func (_ Unimplemented) PostRoomMessage(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// MarkRoomRead 主人读到了第 seq 行（只增不减，不超过已分配的行号）
+// (POST /api/v1/rooms/{id}/read)
+func (_ Unimplemented) MarkRoomRead(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnarchiveRoom 取消归档房间（未归档时原样返回）
+// (POST /api/v1/rooms/{id}/unarchive)
+func (_ Unimplemented) UnarchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37047,6 +37685,290 @@ func (siw *ServerInterfaceWrapper) GetVapidKey(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListRooms operation middleware
+func (siw *ServerInterfaceWrapper) ListRooms(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRoomsParams
+
+	// ------------- Optional query parameter "archived" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "archived", r.URL.Query(), &params.Archived, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "archived"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "archived", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRooms(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRoom operation middleware
+func (siw *ServerInterfaceWrapper) CreateRoom(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRoom(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRoom operation middleware
+func (siw *ServerInterfaceWrapper) GetRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRoom(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRoom operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRoom(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ArchiveRoom operation middleware
+func (siw *ServerInterfaceWrapper) ArchiveRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ArchiveRoom(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRoomMembers operation middleware
+func (siw *ServerInterfaceWrapper) PutRoomMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRoomMembers(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRoomMessages operation middleware
+func (siw *ServerInterfaceWrapper) ListRoomMessages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRoomMessagesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRoomMessages(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostRoomMessage operation middleware
+func (siw *ServerInterfaceWrapper) PostRoomMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostRoomMessage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MarkRoomRead operation middleware
+func (siw *ServerInterfaceWrapper) MarkRoomRead(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MarkRoomRead(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnarchiveRoom operation middleware
+func (siw *ServerInterfaceWrapper) UnarchiveRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnarchiveRoom(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRunners operation middleware
 func (siw *ServerInterfaceWrapper) ListRunners(w http.ResponseWriter, r *http.Request) {
 
@@ -41721,6 +42643,36 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/bots/{id}/computer/profile", wrapper.PutBotComputerProfile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms", wrapper.ListRooms)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms", wrapper.CreateRoom)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms/{id}", wrapper.GetRoom)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/rooms/{id}", wrapper.UpdateRoom)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms/{id}/archive", wrapper.ArchiveRoom)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms/{id}/unarchive", wrapper.UnarchiveRoom)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/rooms/{id}/members", wrapper.PutRoomMembers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms/{id}/messages", wrapper.ListRoomMessages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms/{id}/messages", wrapper.PostRoomMessage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms/{id}/read", wrapper.MarkRoomRead)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

@@ -4716,6 +4716,173 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 房间列表（M46：最近活跃的在前；缺省只列未归档的） */
+        get: operations["listRooms"];
+        put?: never;
+        /**
+         * 新建房间（M46，主人建：`createdBy = owner`）
+         * @description 名字去首尾空白后 1–72 个字符、话题至多 280 个字符；成员是 2–6 个（去重后）存在且未归档的 Bot，主人隐式在场、不占名额。
+         *     非法值 → 400 `invalid_request`；成员数不对 → 400 `invalid_request`；有已归档的 Bot → 400 `bot_archived`。
+         *     建好后写一条系统行，向全部私有连接广播 `rooms.changed` 与 `room.message`。
+         */
+        post: operations["createRoom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个房间（含已归档的；不存在 → 404 `not_found`） */
+        get: operations["getRoom"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改房间名或话题（省略的字段不变；已归档的房间也能改）
+         * @description 校验同 `createRoom`；`topic` 为空串即清除。成功后广播 `rooms.changed`。不存在 → 404 `not_found`。
+         */
+        patch: operations["updateRoom"];
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 归档房间（取消进行中的触发，不影响成员 Bot；已归档时原样返回）
+         * @description 归档后主人不能发言、不能改成员（409 `room_archived`），已在跑的成员回合照常结束。写一条系统行，广播 `rooms.changed`。
+         *     只有主人能做。不存在 → 404 `not_found`。
+         */
+        post: operations["archiveRoom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消归档房间（未归档时原样返回）
+         * @description 写一条系统行，广播 `rooms.changed`。不存在 → 404 `not_found`。
+         */
+        post: operations["unarchiveRoom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 整体替换房间成员（2–6 个未归档的 Bot）
+         * @description 新来的加入（离开过的恢复），不在列表里的标为已移出；每个加入或离开的成员写一条系统行。校验同 `createRoom`；
+         *     已归档的房间 → 409 `room_archived`；不存在 → 404 `not_found`。有变化时广播 `rooms.changed` 与 `room.message`。
+         */
+        put: operations["putRoomMembers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 房间的行（从新到旧，按 seq 分页） */
+        get: operations["listRoomMessages"];
+        put?: never;
+        /**
+         * 主人在房间里发言
+         * @description 正文 1–8000 个字符（不能全是空白）；`replyToSeq` 须是本房间的行。每次发言开一个新触发（旧触发的预算作废），
+         *     之后按受众唤醒成员；活跃成员不足 2 个时照样写入，但不唤醒任何人。已归档 → 409 `room_archived`；不存在 → 404 `not_found`。
+         *     成功后广播 `room.message`。
+         */
+        post: operations["postRoomMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人读到了第 seq 行（只增不减，不超过已分配的行号）
+         * @description 推进了才广播 `rooms.changed`。不存在 → 404 `not_found`。
+         */
+        post: operations["markRoomRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/computer": {
         parameters: {
             query?: never;
@@ -8106,6 +8273,8 @@ export interface components {
         DeviceId: string;
         /** @description `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary` */
         BotId: string;
+        /** @description `room_<ULID>`（M46 房间） */
+        RoomId: string;
         /** @description `tok_<ulid>` */
         AccessTokenId: string;
         /** @description `job_<ulid>` */
@@ -11601,6 +11770,154 @@ export interface components {
             /** @description 未归档的专职 Bot 超过 20 个时的提醒（只提醒、不拦截）；省略 = 没有提醒 */
             warning?: string;
         };
+        /** @description M46：一个房间。主人隐式在场，不占成员名额。 */
+        Room: {
+            id: components["schemas"]["RoomId"];
+            /** @description 8 位小写 base32 短 id（Bot 的房间工具与投递头行用它） */
+            shortId: string;
+            name: string;
+            /** @description 话题；省略 = 没有 */
+            topic?: string;
+            /** @description `owner` 或 `bot:<id>`（由那个 Bot 经确认卡建的） */
+            createdBy: string;
+            /** @description 成员（含已离开的），按加入先后 */
+            members: components["schemas"]["RoomMember"][];
+            /**
+             * Format: int64
+             * @description 主人读到的位置之后、不是主人写的行数
+             */
+            unread: number;
+            lastMessage?: components["schemas"]["RoomMessage"];
+            /**
+             * Format: int64
+             * @description 已分配的最大行号
+             */
+            seq: number;
+            /**
+             * Format: int64
+             * @description 主人读到的行号
+             */
+            ownerReadSeq: number;
+            /** @description 归档时刻；省略 = 未归档 */
+            archivedAt?: components["schemas"]["TimestampMs"];
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 最近活跃时刻（新行、改名、归档） */
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        RoomMember: {
+            botId: components["schemas"]["BotId"];
+            active: boolean;
+            /**
+             * @description 不活跃的原因：被移出房间，或 Bot 已归档（取消归档后恢复）；活跃时省略
+             * @enum {string}
+             */
+            inactiveReason?: "removed" | "bot_archived";
+            /** @description 正在跑本房间的回合 */
+            working: boolean;
+        };
+        RoomList: {
+            /** @description 最近活跃的在前 */
+            rooms: components["schemas"]["Room"][];
+        };
+        RoomCreate: {
+            /** @description 房间名（去首尾空白后 1–72 个字符，不含控制字符） */
+            name: string;
+            /** @description 话题；空串等同省略 */
+            topic?: string;
+            /** @description 成员 Bot（去重后 2–6 个，存在且未归档） */
+            botIds: components["schemas"]["BotId"][];
+        };
+        RoomUpdate: {
+            /** @description 新名字；省略 = 不变 */
+            name?: string;
+            /** @description 新话题；空串 = 清除；省略 = 不变 */
+            topic?: string;
+        };
+        RoomMembersInput: {
+            /** @description 替换后的全部成员（去重后 2–6 个，存在且未归档） */
+            botIds: components["schemas"]["BotId"][];
+        };
+        RoomPost: {
+            /** @description 正文（1–8000 个字符，不能全是空白） */
+            text: string;
+            /**
+             * Format: int64
+             * @description 回复的行（回复某成员的帖即点名它）
+             */
+            replyToSeq?: number;
+        };
+        RoomReadInput: {
+            /** Format: int64 */
+            seq: number;
+        };
+        RoomMessagePage: {
+            /** @description 从新到旧 */
+            items: components["schemas"]["RoomMessage"][];
+            /**
+             * Format: int64
+             * @description 还有更早的行时给出，原样传回 `cursor`
+             */
+            nextCursor?: number;
+        };
+        /** @description 房间里的一行 */
+        RoomMessage: {
+            /**
+             * Format: int64
+             * @description 房间内单调递增的行号
+             */
+            seq: number;
+            /** @enum {string} */
+            authorKind: "owner" | "bot" | "system";
+            /** @description bot 行的作者；系统行说的是哪个 Bot（可省略）；主人行省略 */
+            botId?: components["schemas"]["BotId"];
+            /**
+             * @description `card` 是成员回合里出的确认卡的只读摘要（作答在成员与主人的 1:1 里）
+             * @enum {string}
+             */
+            kind: "text" | "card" | "system";
+            text: string;
+            /** Format: int64 */
+            replyToSeq?: number;
+            /**
+             * Format: int64
+             * @description 深度：主人发言为 0，被深度 d 的行唤醒的回合发的帖为 d + 1
+             */
+            depth: number;
+            audience?: components["schemas"]["RoomAudience"];
+            card?: components["schemas"]["RoomCard"];
+            createdAt: components["schemas"]["TimestampMs"];
+        };
+        /** @description 一行的受众（审计用）；判官跑完后补写 */
+        RoomAudience: {
+            /**
+             * @description `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
+             * @enum {string}
+             */
+            kind: "everyone" | "named" | "open";
+            /** @description 点名的成员 */
+            named?: components["schemas"]["BotId"][];
+            /** @description open 行判官挑中的成员；判官没跑时省略 */
+            judged?: components["schemas"]["BotId"][];
+            judge?: components["schemas"]["RoomJudgeAudit"];
+        };
+        /** @description 判官调用的审计 */
+        RoomJudgeAudit: {
+            /** @description 给出结论（或最后失败）的模型 `provider/id` */
+            model?: string;
+            /** Format: int64 */
+            latencyMs?: number;
+            /** @description 失败原因（未配置、无同意、超时、出错）；成功时省略 */
+            error?: string;
+        };
+        /** @description 确认卡的只读摘要（不含参数原文） */
+        RoomCard: {
+            confirmationId: string;
+            action: string;
+            what: string;
+            reason?: string;
+            /** @description 卡的状态（如 `pending`、`approved`、`denied`、`expired`） */
+            state: string;
+        };
         /** @description 助手的电脑（M19）；M44 起按 Bot（`/assistant/computer*` 是主 Bot 的） */
         AssistantComputer: {
             /** @description 还没有电脑、不用电脑，或绑定的独立电脑已不在时省略 */
@@ -14591,7 +14908,7 @@ export interface components {
             expiresIn: number;
         };
         /** @description 客户端 → 服务端 WS 消息 */
-        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"];
+        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
         /** @description 当前正在看的线程（用于未读、通知抑制、唤醒）；记为一次用户交互 */
         WsClientFocus: {
             /**
@@ -14702,8 +15019,25 @@ export interface components {
             type: "artifact.unwatch";
             id: components["schemas"]["ArtifactId"];
         };
+        /** @description M46：开始观看一个房间（主人正打开它；该房间的新帖不再推送通知）。连接断开等于全部 unwatch */
+        WsClientRoomWatch: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "room.watch";
+            roomId: components["schemas"]["RoomId"];
+        };
+        WsClientRoomUnwatch: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "room.unwatch";
+            roomId: components["schemas"]["RoomId"];
+        };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -15019,6 +15353,32 @@ export interface components {
              * @enum {string}
              */
             type: "bots.changed";
+        };
+        /**
+         * @description M46：房间的成员、归档、名字、未读或成员「在忙」变了；发给全部私有连接。`roomId` 省略时让全部房间查询失效。
+         *     客户端据此让房间查询失效，WS 每次重新 open 后也要自行失效一次
+         */
+        WsServerRoomsChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "rooms.changed";
+            roomId?: components["schemas"]["RoomId"];
+        };
+        /**
+         * @description M46：房间新写入了第 `seq` 行；发给全部私有连接（房间列表的最新一行与未读随之变化）。客户端按 seq 补拉；
+         *     不重放，WS 每次重新 open 后全量失效
+         */
+        WsServerRoomMessage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "room.message";
+            roomId: components["schemas"]["RoomId"];
+            /** Format: int64 */
+            seq: number;
         };
         /** @description M23：box、app、部署、活动或 box 上的线程变了；发给全部私有连接。客户端据此让 Boxes 相关查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerBoxesChanged: {
@@ -16714,6 +17074,8 @@ export interface components {
     parameters: {
         DeviceIdPath: components["schemas"]["DeviceId"];
         BotIdPath: components["schemas"]["BotId"];
+        /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+        RoomIdPath: string;
         AccessTokenIdPath: components["schemas"]["AccessTokenId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
         ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
@@ -23923,6 +24285,265 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AssistantComputer"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRooms: {
+        parameters: {
+            query?: {
+                /** @description 真 = 只列已归档的房间 */
+                archived?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 房间列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomCreate"];
+            };
+        };
+        responses: {
+            /** @description 新建的房间 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomUpdate"];
+            };
+        };
+        responses: {
+            /** @description 改后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    archiveRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 归档后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unarchiveRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 取消归档后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putRoomMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomMembersInput"];
+            };
+        };
+        responses: {
+            /** @description 改后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listRoomMessages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description 上一页的 `nextCursor`：只返回 seq 小于它的行 */
+                cursor?: number;
+            };
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 行页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomMessagePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postRoomMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomPost"];
+            };
+        };
+        responses: {
+            /** @description 写入的行 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markRoomRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomReadInput"];
+            };
+        };
+        responses: {
+            /** @description 已记录 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

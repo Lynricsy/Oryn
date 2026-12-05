@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/portal"
+	"github.com/Lynricsy/Oryn/internal/rooms"
 )
 
 // area 聚合各领域处理器的依赖。每个领域在自己的 server_<领域>.go 中定义 <领域>Deps，
@@ -60,6 +61,8 @@ type area struct {
 	WorkspaceArchives *WorkspaceArchivesDeps
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）身份与技能；nil 时回 501。
 	Bots *BotsDeps
+	// Rooms 是 M46 的群聊房间（rooms.go）；nil 时回 501。
+	Rooms *RoomsDeps
 	// MCPOAuth 是 M43 控制面统一的 MCP OAuth（mcpoauth.go）；nil 时授权相关接口回 501。
 	MCPOAuth *MCPOAuthDeps
 }
@@ -72,4 +75,9 @@ type PortalDeps struct {
 // BotsDeps 是 Bot 接口的依赖。
 type BotsDeps struct {
 	Service *bots.Service
+}
+
+// RoomsDeps 是房间接口的依赖。
+type RoomsDeps struct {
+	Service *rooms.Service
 }

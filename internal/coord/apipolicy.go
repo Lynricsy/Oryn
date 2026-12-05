@@ -77,6 +77,7 @@ var apiDomains = []struct{ Name, Desc string }{
 	{"projects", "Projects and their settings, repository mirror, hosted repositories and webhooks, snapshots, agent configuration files, project secrets, project todos"},
 	{"spaces", "Spaces and their progress"},
 	{"assistant", "Your own settings, identity, computer, main-conversation notes and library files; the owner's bots (read-only)"},
+	{"rooms", "Group rooms where the owner talks with several bots (owner only; in a room use say_in_room and read_room)"},
 	{"orbs", "Orbs (pause, resume, delete, swap, metrics, setup runs, services), providers and runners, workspace backup usage"},
 	{"desktop", "Browser profiles and the desktop of an orb"},
 	{"boxes", "Boxes and their apps, releases, schedules and secrets"},
@@ -206,6 +207,16 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putBotIdentity")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putBotNotes")
 	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteSkillOfBot")
+	// M46：房间 REST 只给主人。Bot 在房间里说话、读历史走 say_in_room / read_room，建房间、改成员走须确认的
+	// create_room / set_room_members；归档只有主人在网页上做
+	set("rooms", opDeny, deny("only the owner browses rooms; the rooms you are in are listed in your system prompt, read one with read_room"), "listRooms", "getRoom")
+	set("rooms", opDeny, deny(denyNative("create_room (it asks the owner to confirm)")), "createRoom")
+	set("rooms", opDeny, deny(denyNative("set_room_members (it asks the owner to confirm)")), "putRoomMembers")
+	set("rooms", opDeny, deny("only the owner renames rooms and changes their topic"), "updateRoom")
+	set("rooms", opDeny, deny("only the owner archives and unarchives rooms, in Oryn"), "archiveRoom", "unarchiveRoom")
+	set("rooms", opDeny, deny(denyNative("read_room")), "listRoomMessages")
+	set("rooms", opDeny, deny(denyNative("say_in_room")), "postRoomMessage")
+	set("rooms", opDeny, deny("the read mark is the owner's own"), "markRoomRead")
 	// M44 电脑绑定：读与暂停同 assistant/computer；唤醒走 computer_status；重置与改绑只有主人能做
 	set("assistant", opRead, none, "getBotComputer")
 	set("assistant", opWrite, none, "pauseBotComputer")
