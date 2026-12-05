@@ -20,8 +20,11 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+	lazy,
+	memo,
 	type ReactNode,
 	type RefObject,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -62,12 +65,19 @@ import { formatRelative } from "../../lib/format";
 import { motionAllowed } from "../../lib/motion";
 import { sectionOf } from "../../lib/sections";
 import { parseTitleCard } from "../../lib/title";
+import { preloadRouteForPath } from "../../routes/preload";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
 import { useBotName } from "../assistant/bot-name";
 import { MemberStack } from "../room/members";
-import { CreateRoomDialog } from "../room/RoomDialogs";
 import { assistantRowGroups } from "../thread/thread-row-menu";
+
+const LazyCreateRoomDialog = lazy(() =>
+	import("../room/RoomDialogs").then((m) => ({
+		default: m.CreateRoomDialog,
+	})),
+);
+
 import { Callout } from "../ui/data";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -81,6 +91,7 @@ import {
 	NAV_ROW,
 	PANE_SCROLL,
 	UnreadDot,
+	useActiveThreads,
 	useNow,
 } from "./pane-parts";
 import { ThreadRow } from "./ThreadsPane";
@@ -104,7 +115,7 @@ function useRowMenu(thread: Thread, archive: Archive) {
 }
 
 /** Bot 选择条里的一项：头像 + 名字 + 主线有未读时的未读点；当前 Bot 是选中态（`aria-current`）。 */
-function BotChip({
+const BotChip = memo(function BotChip({
 	bot,
 	current,
 	unread,
@@ -127,13 +138,21 @@ function BotChip({
 			{unread && <UnreadDot />}
 		</Link>
 	);
-}
+});
 
 /** Bot 选择条：未归档的 Bot，主 Bot 在前（服务端顺序）；只有主 Bot（或列表还没到）时不显示。 */
-function BotStrip({ current }: { current: string }): ReactNode {
+function BotStrip({
+	current,
+	active,
+	enabled,
+}: {
+	current: string;
+	active: boolean;
+	enabled: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
-	const bots = useBots().data?.bots;
-	const threads = useIndex((s) => s.threads);
+	const bots = useBots(false, enabled).data?.bots;
+	const threads = useActiveThreads(active);
 	// 各 Bot 的主线是否有未读
 	const unread = useMemo(() => {
 		const out = new Set<string>();
@@ -160,7 +179,7 @@ function BotStrip({ current }: { current: string }): ReactNode {
 	);
 }
 
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
 	thread,
 	now,
 	archive,
@@ -183,6 +202,8 @@ function ConversationRow({
 				ref={ctxRef}
 				data-ctx-touch=""
 				to={to}
+				onPointerEnter={() => preloadRouteForPath(to)}
+				onFocus={() => preloadRouteForPath(to)}
 				onClick={closeOnCompact}
 				className={NAV_ROW}
 			>
@@ -215,7 +236,7 @@ function ConversationRow({
 			)}
 		</div>
 	);
-}
+});
 
 /**
  * 主线的置顶行：Bot 的头像与名字，未读时是未读点，否则是最近活动的相对时间。
@@ -313,7 +334,13 @@ function ArchivedConversations({
 }
 
 /** 房间行：成员头像叠 + 房间名 + 中性忙碌标记（有成员在想）+ 未读点或相对时间。 */
-function RoomRow({ room, now }: { room: Room; now: number }): ReactNode {
+const RoomRow = memo(function RoomRow({
+	room,
+	now,
+}: {
+	room: Room;
+	now: number;
+}): ReactNode {
 	const { t } = useTranslation();
 	const busy = room.members.some((m) => m.active && m.working);
 	const unread = room.unread > 0;
@@ -321,6 +348,8 @@ function RoomRow({ room, now }: { room: Room; now: number }): ReactNode {
 	return (
 		<NavLink
 			to={roomPath(room.id)}
+			onPointerEnter={() => preloadRouteForPath(roomPath(room.id))}
+			onFocus={() => preloadRouteForPath(roomPath(room.id))}
 			onClick={closeOnCompact}
 			data-room={room.id}
 			className={NAV_ROW}
@@ -350,7 +379,7 @@ function RoomRow({ room, now }: { room: Room; now: number }): ReactNode {
 			)}
 		</NavLink>
 	);
-}
+});
 
 /** 已归档的房间：展开才拉取。 */
 function ArchivedRooms({ now }: { now: number }): ReactNode {
@@ -376,10 +405,16 @@ function ArchivedRooms({ now }: { now: number }): ReactNode {
 }
 
 /** 「房间」组（M46）：跨 Bot，不按当前 Bot 过滤。 */
-function RoomsGroup({ now }: { now: number }): ReactNode {
+function RoomsGroup({
+	now,
+	enabled,
+}: {
+	now: number;
+	enabled: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
-	const bots = useBots().data?.bots;
-	const rooms = useRooms().data?.rooms ?? [];
+	const bots = useBots(false, enabled).data?.bots;
+	const rooms = useRooms(false, enabled).data?.rooms ?? [];
 	const [creating, setCreating] = useState(false);
 	const enough = (bots?.length ?? 0) >= 2;
 	if (!enough && rooms.length === 0) return null;
@@ -409,7 +444,11 @@ function RoomsGroup({ now }: { now: number }): ReactNode {
 				)}
 				<ArchivedRooms now={now} />
 			</Group>
-			<CreateRoomDialog open={creating} onClose={() => setCreating(false)} />
+			{creating && (
+				<Suspense fallback={null}>
+					<LazyCreateRoomDialog open onClose={() => setCreating(false)} />
+				</Suspense>
+			)}
 		</div>
 	);
 }
@@ -526,7 +565,11 @@ function AttentionEntry(): ReactNode {
 	);
 }
 
-export function AssistantPane(): ReactNode {
+export const AssistantPane = memo(function AssistantPane({
+	active = true,
+}: {
+	active?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
@@ -545,14 +588,19 @@ export function AssistantPane(): ReactNode {
 	const loaded = useIndex((s) => s.loaded);
 	// 宿主是常驻的侧栏 pane（行归档后即卸载）：完成时按最新路由判断是否回 landing
 	const archive = useArchiveAssistantConversation();
-	const status = useCoordinatorStatus();
-	const now = useNow();
+	// 离屏隐藏的助手侧栏不预发 /bots /rooms /coordinator，首次激活后开启并沿用缓存
+	const [visited, setVisited] = useState(active);
+	useEffect(() => {
+		if (active) setVisited(true);
+	}, [active]);
+	const status = useCoordinatorStatus(visited);
+	const now = useNow(active);
 	const [error, setError] = useState<unknown>(null);
 	const [creating, setCreating] = useState(false);
 	const unavailable = status.data?.available === false;
 	const available = status.data?.available === true;
 	// 电脑绑定（取自选择条同一份 Bot 列表，不另发请求）：`none` 不显示电脑入口；还没读到时只给主 Bot 显示（同 M44 之前）
-	const binding = useBots().data?.bots.find(
+	const binding = useBots(false, visited).data?.bots.find(
 		(b) => b.id === botId,
 	)?.computerBinding;
 	const hasComputer = binding ? binding !== "none" : botId === PRIMARY_BOT_ID;
@@ -586,14 +634,16 @@ export function AssistantPane(): ReactNode {
 				data-testid="sidebar-assistant"
 				className={PANE_SCROLL}
 			>
-				<BotStrip current={botId} />
-				<RoomsGroup now={now} />
+				<BotStrip current={botId} active={active} enabled={visited} />
+				<RoomsGroup now={now} enabled={visited} />
 				{main && (
 					<MainRow botId={botId} thread={main} now={now} archive={archive} />
 				)}
 				{hasComputer && (
 					<NavLink
 						to={botComputerPath(botId)}
+						onPointerEnter={() => preloadRouteForPath(botComputerPath(botId))}
+						onFocus={() => preloadRouteForPath(botComputerPath(botId))}
 						onClick={closeOnCompact}
 						data-testid="assistant-computer-row"
 						className={NAV_ROW}
@@ -660,4 +710,4 @@ export function AssistantPane(): ReactNode {
 			</div>
 		</>
 	);
-}
+});

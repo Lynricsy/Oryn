@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Schemas, unwrap } from "./client";
 
 const POLL_MS = 60_000;
+const STATS_STALE_MS = 30_000;
 
 export type UsageStats = Schemas["UsageStats"];
 export type UsageStat = Schemas["UsageStat"];
@@ -49,9 +50,11 @@ function json<T>(data: T | string): T {
 	return data;
 }
 
-export function useStatsMeta() {
+export function useStatsMeta(enabled = true) {
 	return useQuery({
 		queryKey: statsKeys.meta,
+		enabled,
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: () => unwrap(api.GET("/api/v1/stats/meta")),
 	});
@@ -67,6 +70,7 @@ export function useUsageStats(q: UsageQuery, enabled = true) {
 	return useQuery({
 		queryKey: statsKeys.usage(q),
 		enabled,
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: async () =>
 			json(
@@ -84,6 +88,7 @@ export function useToolStats(q: ToolQuery, enabled = true) {
 	return useQuery({
 		queryKey: statsKeys.tools(q),
 		enabled,
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: async () =>
 			json(
@@ -101,6 +106,7 @@ export function useOrbStats(q: OrbQuery, enabled = true) {
 	return useQuery({
 		queryKey: statsKeys.orbs(q),
 		enabled,
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: async () =>
 			json(
@@ -116,6 +122,7 @@ export function useOrbStats(q: OrbQuery, enabled = true) {
 export function useOrbTimeline(orbId: string, from: number, to: number) {
 	return useQuery({
 		queryKey: statsKeys.timeline(orbId, from, to),
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: () =>
 			unwrap(
@@ -137,6 +144,7 @@ export function metricsStep(from: number, to: number): number {
 export function useOrbMetricsRange(orbId: string, from: number, to: number) {
 	return useQuery({
 		queryKey: statsKeys.orbMetrics(orbId, from, to),
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: () => {
 			const end = Math.min(to, Date.now());
@@ -155,6 +163,7 @@ export function useOrbMetricsRange(orbId: string, from: number, to: number) {
 export function useOrbSetupRuns(orbId: string) {
 	return useQuery({
 		queryKey: statsKeys.setupRuns(orbId),
+		staleTime: STATS_STALE_MS,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/orbs/{id}/setup-runs", {
@@ -175,6 +184,7 @@ export function useOutputStats(q: OutputQuery, enabled = true) {
 	return useQuery({
 		queryKey: statsKeys.output(q),
 		enabled,
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: async () =>
 			json(
@@ -183,9 +193,11 @@ export function useOutputStats(q: OutputQuery, enabled = true) {
 	});
 }
 
-export function useBudget() {
+export function useBudget(enabled = true) {
 	return useQuery({
 		queryKey: statsKeys.budget,
+		enabled,
+		staleTime: STATS_STALE_MS,
 		refetchInterval: POLL_MS,
 		queryFn: () => unwrap(api.GET("/api/v1/stats/budget")),
 	});

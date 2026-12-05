@@ -5,6 +5,7 @@
  */
 import {
 	createContext,
+	memo,
 	type ReactNode,
 	useContext,
 	useRef,
@@ -63,7 +64,7 @@ function ToolButton({
 	);
 }
 
-export function MdTable({
+export const MdTable = memo(function MdTable({
 	children,
 	position,
 }: {
@@ -130,4 +131,4 @@ export function MdTable({
 			</div>
 		</div>
 	);
-}
+});

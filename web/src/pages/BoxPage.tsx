@@ -108,7 +108,13 @@ function BoxAppItem({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const releases = useBoxReleases(box.id, app.name, Boolean(app.live));
+	// 仅在打开该 app 菜单时拉取 release 列表，避免挂载 N 个 app 时触发 N+1 请求风暴
+	const [menuOpened, setMenuOpened] = useState(false);
+	const releases = useBoxReleases(
+		box.id,
+		app.name,
+		Boolean(app.live) && menuOpened,
+	);
 	const setPublic = useUpdateBoxApp();
 	const restart = useRestartBoxApp();
 	const rollback = useRollbackBoxApp();
@@ -224,6 +230,9 @@ function BoxAppItem({
 		<AppRow
 			app={app}
 			menu={menu}
+			onMenuOpenChange={(open) => {
+				if (open) setMenuOpened(true);
+			}}
 			preview={app.preview && Boolean(app.url) && canHoverPreview()}
 			threadDisabled={
 				stopped

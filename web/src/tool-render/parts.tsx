@@ -19,6 +19,7 @@ import { FileTypeIcon } from "../components/ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../components/ui/ImageViewer";
 import { Icon, type IconName } from "../components/ui/icons";
 import { useAssetUrls } from "../lib/asset-urls";
+import { useSharedClock } from "../lib/clock";
 import {
 	highlightLinesSync,
 	useHighlighted,
@@ -261,13 +262,15 @@ export function Output({
 	const lines = useMemo(() => clean.split("\n"), [clean]);
 	const collapsible = lines.length > maxLines + 1;
 	const count = collapsible && !expanded ? maxLines : lines.length;
-	const shown =
-		count === lines.length ? clean : lines.slice(0, count).join("\n");
-	// 整段高亮再截取前几行：折叠预览里跨行的注释、字符串也保持正确的着色
-	const highlighted = useHighlightedLines(clean, error ? null : lang);
+	const shown = useMemo(
+		() => (count === lines.length ? clean : lines.slice(0, count).join("\n")),
+		[count, lines, clean],
+	);
+	// 语法高亮具有因果性（前 N 行只依赖前 N 行，不依赖后续行）：折叠时仅高亮可见前 N 行，展开再高亮全文，着色完全一致
+	const highlighted = useHighlightedLines(shown, error ? null : lang);
 	const html = useMemo(
-		() => (highlighted ? highlighted.slice(0, count).join("\n") : null),
-		[highlighted, count],
+		() => (highlighted ? highlighted.join("\n") : null),
+		[highlighted],
 	);
 	const scrollRef = useOverflowX<HTMLPreElement>(html ?? shown);
 	const classes = ["tv-pre", "tv-scroll-x"];
@@ -583,16 +586,9 @@ export function AgentLink({
 	);
 }
 
-/** `active` 时每 `ms` 毫秒给出一次新的当前时刻（运行中的计时随之走动）；不活动时停表。 */
+/** `active` 时每 `ms` 毫秒给出一次新的当前时刻（运行中的计时随之走动）；共享全局可见性时钟，后台停表。 */
 export function useLiveNow(active: boolean, ms = 1000): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!active) return;
-		setNow(Date.now());
-		const timer = setInterval(() => setNow(Date.now()), ms);
-		return () => clearInterval(timer);
-	}, [active, ms]);
-	return now;
+	return useSharedClock(ms, active);
 }
 
 /** 自 `since` 起的实时已用时长（`8s` → `1:05`），每秒走动。 */
@@ -1313,11 +1309,16 @@ export function CodeLines({
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const ready = useLanguagesReady([lang]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
-	const html = useMemo(() => highlightRows(rows, lang), [rows, lang, ready]);
 	const collapsible = rows.length > maxLines + 1;
-	const shown = collapsible && !expanded ? rows.slice(0, maxLines) : rows;
-	const ref = useOverflowX<HTMLDivElement>(shown);
+	const shown = useMemo(
+		() => (collapsible && !expanded ? rows.slice(0, maxLines) : rows),
+		[collapsible, expanded, rows, maxLines],
+	);
+	// 仅高亮当前可见行（折叠时只高亮前 maxLines 行），展开后高亮全文；同时稳定 useOverflowX 依赖避免重复重建 ResizeObserver
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
+	const html = useMemo(() => highlightRows(shown, lang), [shown, lang, ready]);
+	const overflowKey = `${shown.length}:${expanded ? 1 : 0}:${ready}`;
+	const ref = useOverflowX<HTMLDivElement>(overflowKey);
 	useHitMarks(ref, hitRe, `${shown.length}:${ready}`);
 	const withSigns =
 		signs ?? rows.some((r) => r.kind === "add" || r.kind === "del");
@@ -1862,19 +1863,39 @@ export function DiagnosticList({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
-	const files: string[] = [];
-	for (const d of diags) if (!files.includes(d.file)) files.push(d.file);
-	for (const s of status) if (!files.includes(s.file)) files.push(s.file);
+	// 单次线性归组按文件索引诊断与状态，避免按文件数×诊断数 O(N²) 扫描（WO1-10）
+	const { files, byFile, statusByFile } = useMemo(() => {
+		const order: string[] = [];
+		const grouped = new Map<string, Diagnostic[]>();
+		const stMap = new Map<string, DiagnosticStatus>();
+		for (const d of diags) {
+			let list = grouped.get(d.file);
+			if (!list) {
+				list = [];
+				grouped.set(d.file, list);
+				order.push(d.file);
+			}
+			list.push(d);
+		}
+		for (const s of status) {
+			if (!stMap.has(s.file)) stMap.set(s.file, s);
+			if (!grouped.has(s.file)) {
+				grouped.set(s.file, []);
+				order.push(s.file);
+			}
+		}
+		return { files: order, byFile: grouped, statusByFile: stMap };
+	}, [diags, status]);
 	if (files.length === 0) return null;
 	const collapsible = diags.length > maxRows + 2;
 	let budget = collapsible && !expanded ? maxRows : Number.POSITIVE_INFINITY;
 	return (
 		<div className="tv-fgroups">
 			{files.map((file) => {
-				const items = diags.filter((d) => d.file === file);
-				const st = status.find((s) => s.file === file);
+				const items = byFile.get(file) ?? [];
+				const st = statusByFile.get(file);
 				if (budget <= 0 && items.length > 0) return null;
-				const shown = items.slice(0, budget);
+				const shown = items.length <= budget ? items : items.slice(0, budget);
 				budget -= shown.length;
 				return (
 					<div key={file} className="tv-fgroup">

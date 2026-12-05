@@ -43,6 +43,7 @@
 	color: var(--tv-fg);
 	isolation: isolate;
 	overflow: hidden;
+	contain: layout style;
 }
 
 .tv-card--error {
@@ -6287,7 +6288,7 @@ button.tv-term-row:hover {
 
 @media (prefers-reduced-motion: reduce) {
 	.tv-spin {
-		animation: tv-pulse 1.4s ease-in-out infinite;
+		animation: none;
 	}
 
 	.tv-chev {
@@ -6299,7 +6300,7 @@ button.tv-term-row:hover {
 	}
 
 	.tv-job--running .tv-job-dot {
-		animation: tv-pulse 1.4s ease-in-out infinite;
+		animation: none;
 	}
 
 	/* 任务行与等待的圆点不扩散 */

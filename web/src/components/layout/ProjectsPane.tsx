@@ -4,13 +4,13 @@
  * 行顺序沿用服务端的名称序：活动变化时行不跳。选中只换底色、不加粗（中文「总览」加粗明显而拉丁项目名几乎看不出，
  * 两种行会显得不一致）；`+` 叠在「总览」行的右端，选中底色与项目行等宽。
  */
-import { type ReactNode, useMemo } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useNavigate } from "react-router";
 import { useProjects } from "../../api/queries";
 import { formatRelative } from "../../lib/format";
 import { lastActive, projectActivity } from "../../lib/project-activity";
-import { useIndex } from "../../state/stores";
+import { preloadRouteForPath } from "../../routes/preload";
 import { ProjectBadge } from "../ui/data";
 import { IconButton } from "../ui/primitives";
 import {
@@ -18,6 +18,7 @@ import {
 	GroupIcon,
 	LIST_ROW,
 	PANE_SCROLL,
+	useActiveThreads,
 	useNow,
 } from "./pane-parts";
 
@@ -25,13 +26,20 @@ import {
 const ROW = ({ isActive }: { isActive: boolean }) =>
 	`${LIST_ROW} ${isActive ? "bg-[var(--sb-sel)]" : ""}`;
 
-export function ProjectsPane(): ReactNode {
+export const ProjectsPane = memo(function ProjectsPane({
+	active = true,
+}: {
+	active?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const now = useNow();
-	const threads = useIndex((s) => s.threads);
+	const now = useNow(active);
+	const threads = useActiveThreads(active);
 	const projects = useProjects();
-	const list = (projects.data?.projects ?? []).filter((p) => !p.archivedAt);
+	const list = useMemo(
+		() => (projects.data?.projects ?? []).filter((p) => !p.archivedAt),
+		[projects.data],
+	);
 	const activity = useMemo(
 		() => projectActivity(Object.values(threads)),
 		[threads],
@@ -43,6 +51,8 @@ export function ProjectsPane(): ReactNode {
 					<NavLink
 						to="/projects"
 						end
+						onPointerEnter={() => preloadRouteForPath("/projects")}
+						onFocus={() => preloadRouteForPath("/projects")}
 						onClick={closeOnCompact}
 						className={(s) => `${ROW(s)} pr-10`}
 					>
@@ -70,6 +80,8 @@ export function ProjectsPane(): ReactNode {
 						<NavLink
 							key={p.id}
 							to={`/projects/${p.id}`}
+							onPointerEnter={() => preloadRouteForPath(`/projects/${p.id}`)}
+							onFocus={() => preloadRouteForPath(`/projects/${p.id}`)}
 							onClick={closeOnCompact}
 							className={ROW}
 						>
@@ -89,4 +101,4 @@ export function ProjectsPane(): ReactNode {
 			</div>
 		</div>
 	);
-}
+});

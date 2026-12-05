@@ -689,7 +689,12 @@ function TelegramLinkDialog({
 }) {
 	const { t } = useTranslation();
 	const link = useLinkTelegram();
-	const channels = useNotificationChannels(2_000);
+	// 绑定完成后停止 2s 轮询，不再持续请求 /notification-channels（WG2-15）
+	const channels = useNotificationChannels((data) =>
+		data?.channels.find((c) => c.id === channelId)?.telegram?.linked
+			? false
+			: 2_000,
+	);
 	const channel = channels.data?.channels.find((c) => c.id === channelId);
 	const linked = channel?.telegram?.linked === true;
 	const { mutate } = link;

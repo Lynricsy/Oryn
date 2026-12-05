@@ -401,8 +401,12 @@ export function AppShell(): ReactNode {
 						} ${shown ? "" : "-translate-x-[calc(100%+max(1rem,var(--safe-left)+0.5rem))]"}`}
 					>
 						<div
+							data-docked=""
 							className={`glass-sidebar safe-consumed h-full ${sidebarCorners}`}
 						>
+							<div aria-hidden className="sidebar-wash">
+								<div className="sidebar-wash-bg shell-wash" />
+							</div>
 							<Sidebar />
 						</div>
 					</div>

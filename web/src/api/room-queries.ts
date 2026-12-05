@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type Room = Schemas["Room"];
 export type RoomMember = Schemas["RoomMember"];
@@ -48,6 +49,7 @@ export function useRooms(archived = false, enabled = true) {
 	return useQuery({
 		queryKey: roomKeys.list(archived),
 		enabled,
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/rooms", {
@@ -57,10 +59,24 @@ export function useRooms(archived = false, enabled = true) {
 	});
 }
 
-/** 一个房间（含已归档的）。 */
+/** 一个房间（含已归档的）；若列表缓存中已有该房间则先直接命中，消除列表进详情的串行等待。 */
 export function useRoom(id: string) {
+	const qc = useQueryClient();
 	return useQuery({
 		queryKey: roomKeys.room(id),
+		enabled: Boolean(id),
+		staleTime: 30_000,
+		initialData: () => {
+			if (!id) return undefined;
+			const active = qc.getQueryData<{ rooms: Room[] }>(roomKeys.list(false));
+			const found = active?.rooms.find((r) => r.id === id);
+			if (found) return found;
+			const archived = qc.getQueryData<{ rooms: Room[] }>(roomKeys.list(true));
+			return archived?.rooms.find((r) => r.id === id);
+		},
+		initialDataUpdatedAt: () =>
+			qc.getQueryState(roomKeys.list(false))?.dataUpdatedAt ??
+			qc.getQueryState(roomKeys.list(true))?.dataUpdatedAt,
 		queryFn: () =>
 			unwrap(api.GET("/api/v1/rooms/{id}", { params: { path: { id } } })),
 	});
@@ -83,6 +99,8 @@ function fetchMessages(id: string, limit: number, cursor?: number) {
 export function useRoomMessages(id: string) {
 	const q = useInfiniteQuery({
 		queryKey: roomKeys.messages(id),
+		enabled: Boolean(id),
+		staleTime: 30_000,
 		initialPageParam: undefined as number | undefined,
 		queryFn: ({ pageParam }) =>
 			fetchMessages(id, ROOM_MESSAGES_PAGE, pageParam),
@@ -299,12 +317,12 @@ export function useRealtimeRoomsSync(
 	useEffect(() => {
 		const offChanged = client.onRoomsChanged((roomId) => {
 			if (!roomId) {
-				void qc.invalidateQueries({ queryKey: roomKeys.all });
+				invalidateRealtime(qc, client, { queryKey: roomKeys.all });
 				return;
 			}
-			void qc.invalidateQueries({ queryKey: roomKeys.room(roomId) });
-			void qc.invalidateQueries({ queryKey: roomKeys.lists });
-			void qc.invalidateQueries({ queryKey: roomKeys.messages(roomId) });
+			invalidateRealtime(qc, client, { queryKey: roomKeys.room(roomId) });
+			invalidateRealtime(qc, client, { queryKey: roomKeys.lists });
+			invalidateRealtime(qc, client, { queryKey: roomKeys.messages(roomId) });
 		});
 		const offMessage = client.onRoomMessage((roomId, seq) => {
 			void catchUpRoom(qc, roomId, seq);

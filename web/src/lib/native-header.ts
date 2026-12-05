@@ -842,9 +842,12 @@ export function useHeaderTheme(
 			setTheme(next);
 		};
 		read();
-		// 主题切换写 `<html>` 的 class / data-* / style
+		// 主题切换写 `<html>` 的 class / data-theme / data-accent；过滤无关属性避免频繁重读
 		const mo = new MutationObserver(read);
-		mo.observe(document.documentElement, { attributes: true });
+		mo.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-theme", "data-accent", "class"],
+		});
 		const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
 		mq?.addEventListener("change", read);
 		return () => {

@@ -93,11 +93,34 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 	return path === null ? <InvalidArg what="path" /> : <PathText path={path} />;
 }
 
+/** 零分配统计正文行数（忽略末尾单个换行），避免流式写入时每帧 split 整篇大文件（WO2-10）。 */
+function countLines(content: string): number {
+	const end = content.endsWith("\n") ? content.length - 1 : content.length;
+	let lines = 1;
+	for (let i = 0; i < end; i++) if (content.charCodeAt(i) === 10) lines++;
+	return lines;
+}
+
+/** 零分配估算 UTF-8 字节数，避免流式写入时每帧分配 Uint8Array。 */
+function utf8Bytes(s: string): number {
+	let bytes = 0;
+	for (let i = 0; i < s.length; i++) {
+		const c = s.charCodeAt(i);
+		if (c < 0x80) bytes += 1;
+		else if (c < 0x800) bytes += 2;
+		else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+			bytes += 4;
+			i++;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
 /** 头部读数：覆盖时 +N −M，新建时 +N 行（结果出来前是要写入的行数），诊断有错误时附错误数。 */
 function Meta({ args, result }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const content = str(args.content);
-	const lines = content ? content.replace(/\n$/, "").split("\n").length : 0;
+	const lines = content ? countLines(content) : 0;
 	if (!result)
 		return lines > 0 ? (
 			<span>{t("toolRender.meta.lines", { count: lines })}</span>
@@ -137,7 +160,7 @@ function Input({ args }: ToolRenderProps): ReactNode {
 	if (lang) aside.push(lang);
 	if (content) {
 		aside.push(t("toolRender.meta.lines", { count: rows.length }));
-		aside.push(formatBytes(new TextEncoder().encode(content).length));
+		aside.push(formatBytes(utf8Bytes(content)));
 	}
 	return (
 		<>

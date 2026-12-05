@@ -25,6 +25,7 @@ import { indexStore } from "../state/stores";
 import { api, type Schemas, type Thread, unwrap } from "./client";
 import { fetchBot, identityKeys } from "./identity-queries";
 import { qk } from "./queries";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type Bot = Schemas["Bot"];
 export type BotSkillSummary = Schemas["BotSkillSummary"];
@@ -71,6 +72,7 @@ export function useBots(archived = false, enabled = true) {
 	return useQuery({
 		queryKey: botKeys.list(archived),
 		enabled,
+		staleTime: 30_000,
 		queryFn: async () => {
 			const res = await unwrap(
 				api.GET("/api/v1/bots", {
@@ -88,6 +90,7 @@ export function useBot(id: string, enabled = true) {
 	return useQuery({
 		queryKey: identityKeys.bot(id),
 		enabled,
+		staleTime: 30_000,
 		queryFn: () => fetchBot(id),
 	});
 }
@@ -136,8 +139,8 @@ export function useRealtimeBotsSync(
 	useEffect(
 		() =>
 			client.onBotsChanged(() => {
-				void qc.invalidateQueries({ queryKey: botKeys.lists });
-				void qc.invalidateQueries({ queryKey: botKeys.reaches });
+				invalidateRealtime(qc, client, { queryKey: botKeys.lists });
+				invalidateRealtime(qc, client, { queryKey: botKeys.reaches });
 			}),
 		[client, qc],
 	);
@@ -254,7 +257,12 @@ export function useBotComputer(botId: string, enabled = true) {
 			),
 		refetchInterval: (q) => {
 			const s = q.state.data?.state;
-			return s && s !== "ready" && s !== "frozen" && s !== "stopped"
+			return s &&
+				s !== "ready" &&
+				s !== "frozen" &&
+				s !== "stopped" &&
+				s !== "failed" &&
+				s !== "deleted"
 				? 2000
 				: false;
 		},
@@ -353,6 +361,7 @@ export function useBotComputerProfile(botId: string) {
 export function useBotReach(botId: string) {
 	return useQuery({
 		queryKey: botKeys.reach(botId),
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/bots/{id}/reach", {

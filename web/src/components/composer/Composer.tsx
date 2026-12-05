@@ -416,17 +416,35 @@ export const Composer = memo(function Composer({
 		};
 	}, [threadId]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 文本或幽灵字变化后按内容高度自适应
+	// 文本或幽灵字变化后按内容高度自适应：单行增长且未缩小时避免先写 height="auto" 触发多余的强制同步布局
+	const prevAutoSizeRef = useRef({ len: 0, ghostLen: 0, hasHint: false, h: 0 });
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		el.style.height = "auto";
+		const prev = prevAutoSizeRef.current;
+		const ghostLen = ghost?.suffix?.length ?? 0;
+		const hasHint = Boolean(argHint);
+		const shrunk =
+			text.length < prev.len ||
+			ghostLen < prev.ghostLen ||
+			(prev.hasHint && !hasHint) ||
+			text === "";
+		if (shrunk || prev.h === 0) el.style.height = "auto";
 		// 幽灵字可能比已输入的文字多占几行：取两者较高者
 		const content = Math.max(
 			el.scrollHeight,
 			ghostRef.current?.scrollHeight ?? 0,
 		);
-		el.style.height = `${Math.min(content, Math.round(window.innerHeight * 0.4))}px`;
+		const target = Math.min(content, Math.round(window.innerHeight * 0.4));
+		if (shrunk || target !== prev.h) {
+			el.style.height = `${target}px`;
+		}
+		prevAutoSizeRef.current = {
+			len: text.length,
+			ghostLen,
+			hasHint,
+			h: target,
+		};
 	}, [text, ghost?.suffix, argHint]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选数变化时重置高亮项

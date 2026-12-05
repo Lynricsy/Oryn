@@ -244,6 +244,8 @@ function CardCell({
  * 卡片网格（平铺或分组）：漫游 tabIndex，一个 Tab 停靠点。`renderMeta` / `renderAction` 给回收站换掉说明行、加「恢复」。
  * 打开卡片前记下滚动位置，返回时恢复并聚焦它。
  */
+const EMPTY_INDEX_THREADS: Record<string, import("../api/client").Thread> = {};
+
 function CardGrid({
 	flat,
 	groups,
@@ -264,7 +266,8 @@ function CardGrid({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const location = useLocation();
-	const index = useIndex((s) => s.threads);
+	const hasGroups = groups !== undefined;
+	const index = useIndex((s) => (hasGroups ? s.threads : EMPTY_INDEX_THREADS));
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [focusIdx, setFocusIdx] = useState(0);
 	const clamped = Math.min(focusIdx, Math.max(0, flat.length - 1));
@@ -292,6 +295,16 @@ function CardGrid({
 	};
 
 	const onKey = (e: ReactKeyboardEvent<HTMLButtonElement>, i: number) => {
+		// 非导航键直接返回，避免每次按键都查询 DOM 并对所有卡片调用 getBoundingClientRect()
+		if (
+			e.key !== "ArrowLeft" &&
+			e.key !== "ArrowRight" &&
+			e.key !== "ArrowUp" &&
+			e.key !== "ArrowDown" &&
+			e.key !== "Home" &&
+			e.key !== "End"
+		)
+			return;
 		const all = cardsIn(rootRef.current);
 		// 列数 = 本网格第一行的卡片数（与第一张同一个顶边）
 		const grid = e.currentTarget.closest("ul");

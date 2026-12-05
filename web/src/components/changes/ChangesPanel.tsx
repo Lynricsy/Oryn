@@ -28,7 +28,7 @@ import { useIndex, useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import {
 	isOrbdOutdated,
-	useElementWidth,
+	useWidthAtLeast,
 	useWorkspaceActivity,
 } from "../files/hooks";
 import { Badge } from "../ui/data";
@@ -306,7 +306,7 @@ export default function ChangesPanel({
 	const [staging, setStaging] = useState(false);
 	const [refresh, setRefresh] = useState({ n: 0, bg: false });
 	const hostRef = useRef<HTMLDivElement>(null);
-	const split = useElementWidth(hostRef, SPLIT_MIN_WIDTH) >= SPLIT_MIN_WIDTH;
+	const split = useWidthAtLeast(hostRef, SPLIT_MIN_WIDTH, SPLIT_MIN_WIDTH);
 
 	const target = useMemo<GitTarget | null>(
 		() => (orbId ? { orbId, threadId, root, base, scope } : null),

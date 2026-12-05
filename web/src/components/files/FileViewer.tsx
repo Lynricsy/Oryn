@@ -232,6 +232,7 @@ export function FileViewer({
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey 触发重新加载
 	useEffect(() => {
+		const ctl = new AbortController();
 		let cancelled = false;
 		setLoaded(null);
 		setLoadError(null);
@@ -241,6 +242,7 @@ export function FileViewer({
 		void withWakeRetry(
 			async (): Promise<Loaded> => {
 				const entry = await source.stat(path);
+				if (ctl.signal.aborted) throw new DOMException("Aborted", "AbortError");
 				const kind = previewKind(path, entry.mime, entry.text);
 				// 超出编辑上限的 SVG 截断后无法显示，整份当图片读
 				const big = entry.size > MAX_EDIT_BYTES;
@@ -287,12 +289,14 @@ export function FileViewer({
 				return { kind: "binary", entry, tooLarge: false };
 			},
 			(w) => !cancelled && setWait(w),
+			{ signal: ctl.signal },
 		).then(
 			(l) => !cancelled && setLoaded(l),
 			(e) => !cancelled && setLoadError(e),
 		);
 		return () => {
 			cancelled = true;
+			ctl.abort();
 		};
 	}, [source, path, readOnly, reloadKey]);
 
@@ -316,10 +320,12 @@ export function FileViewer({
 	const fullLoaded = fullText?.key === key;
 	useEffect(() => {
 		if (!needFull || fullLoaded) return;
+		const ctl = new AbortController();
 		let cancelled = false;
 		void withWakeRetry(
 			() => source.readBlob(path),
 			(w) => !cancelled && setWait(w),
+			{ signal: ctl.signal },
 		)
 			.then((b) => b.text())
 			.then(
@@ -328,6 +334,7 @@ export function FileViewer({
 			);
 		return () => {
 			cancelled = true;
+			ctl.abort();
 		};
 	}, [needFull, fullLoaded, key, source, path]);
 

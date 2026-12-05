@@ -566,7 +566,8 @@ function foldSpeech(
 		rows.push(head);
 		start = 1;
 	}
-	for (const it of seg.slice(start)) {
+	for (let j = start; j < seg.length; j++) {
+		const it = seg[j] as TranscriptItem;
 		if (it.kind !== "message" || it.message.role !== "assistant") {
 			behind.push(it);
 			continue;
@@ -604,6 +605,20 @@ function foldSpeech(
 }
 
 /**
+ * 主线折叠的增量缓存：流式输出期间只有最后一个回合（最末边界之后）在变动，
+ * 之前所有已结束回合的折叠结果在前缀引用与 speech / tools 未变时直接复用，避免每批重折全量历史（WT2-06）。
+ */
+interface FoldMemo {
+	items: readonly TranscriptItem[];
+	speech: MainlineSpeech | undefined;
+	tools: MainlineTools | undefined;
+	/** 倒数第二个回合结束后的项下标（前缀稳态边界） */
+	prefixEnd: number;
+	prefixRows: readonly MainlineRow[];
+}
+let lastFoldMemo: FoldMemo | null = null;
+
+/**
  * 主线的显示行。`speech`：发言口径（不给时全部按旧规则）；`tools`：工具结果查找（M48 活动行据此认出派出线程、
  * 出卡与定时；不给时只认自动消息里的事件）。
  */
@@ -614,17 +629,54 @@ export function foldMainline(
 ): MainlineRow[] {
 	const out: MainlineRow[] = [];
 	let i = 0;
+	const memo = lastFoldMemo;
+	if (
+		memo &&
+		memo.speech === speech &&
+		memo.tools === tools &&
+		memo.prefixEnd > 0 &&
+		items.length >= memo.prefixEnd &&
+		items[0] === memo.items[0] &&
+		items[memo.prefixEnd - 1] === memo.items[memo.prefixEnd - 1] &&
+		(memo.prefixEnd >= items.length ||
+			isBoundary(items[memo.prefixEnd] as TranscriptItem))
+	) {
+		out.push(...memo.prefixRows);
+		i = memo.prefixEnd;
+	}
+	let prefixEnd = i;
+	let prefixRowsLen = out.length;
 	while (i < items.length) {
 		let end = i + 1;
 		while (end < items.length && !isBoundary(items[end] as TranscriptItem))
 			end++;
 		const seg = items.slice(i, end);
+		// 仅缓存除最后一个回合外的全部已完成前缀
+		if (end < items.length) {
+			const at = speech ? segmentTime(seg) : undefined;
+			if (speech && at !== undefined && at >= speech.since)
+				foldSpeech(seg, speech, tools, out);
+			else foldLegacy(seg, out);
+			prefixEnd = end;
+			prefixRowsLen = out.length;
+		} else {
+			const at = speech ? segmentTime(seg) : undefined;
+			if (speech && at !== undefined && at >= speech.since)
+				foldSpeech(seg, speech, tools, out);
+			else foldLegacy(seg, out);
+		}
 		i = end;
-		const at = speech ? segmentTime(seg) : undefined;
-		if (speech && at !== undefined && at >= speech.since)
-			foldSpeech(seg, speech, tools, out);
-		else foldLegacy(seg, out);
 	}
+	lastFoldMemo =
+		prefixEnd > 0
+			? {
+					items,
+					speech,
+					tools,
+					prefixEnd,
+					prefixRows: out.slice(0, prefixRowsLen),
+				}
+			: null;
 	return out;
 }
 

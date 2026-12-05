@@ -82,8 +82,11 @@ export function watchChrome(
 	};
 	check();
 	const mo = new MutationObserver(check);
-	// 主题切换写 `<html>` 的 class / data-* / style；只看属性，批量回调已按微任务合并
-	mo.observe(doc.documentElement, { attributes: true });
+	// 主题切换写 `<html>` 的 class / data-theme / data-accent；过滤无关属性（data-conn / data-page-hidden / --kb-inset 等），避免误触发 canvas 回读
+	mo.observe(doc.documentElement, {
+		attributes: true,
+		attributeFilter: ["data-theme", "data-accent", "class"],
+	});
 	const mq = win.matchMedia?.("(prefers-color-scheme: dark)");
 	mq?.addEventListener("change", check);
 	return () => {

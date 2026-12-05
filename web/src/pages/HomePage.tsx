@@ -21,7 +21,9 @@
  */
 import {
 	type CSSProperties,
+	lazy,
 	type ReactNode,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -45,9 +47,16 @@ import { BoxOptions } from "../components/boxes/BoxOptions";
 import { type BoxPick, boxLabel } from "../components/boxes/box-model";
 import {
 	AttachButton,
-	AttachmentStrip,
 	useAttachments,
-} from "../components/composer/attachments";
+} from "../components/composer/attachments-core";
+
+// 仅在首页实际添加附件时按需加载附件条（内含 ~396KB 文件图标表与灯箱）
+const LazyAttachmentStrip = lazy(() =>
+	import("../components/composer/AttachmentStrip").then((m) => ({
+		default: m.AttachmentStrip,
+	})),
+);
+
 import {
 	CommandMenu,
 	type MenuEntry,
@@ -101,12 +110,9 @@ import {
 	runnerPickError,
 	worktreeSlug,
 } from "../components/runner/RunnerPicker";
-import {
-	ROUND_GLASS,
-	ROUND_GLASS_HIDDEN,
-} from "../components/thread/CompactThreadHeader";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
 import { Badge, BrandMark, ProjectBadge, Sheet } from "../components/ui/data";
+import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
 import { Option, Popover, PopoverLabel } from "../components/ui/PickerPopover";
@@ -139,6 +145,7 @@ import {
 import { commandIcon } from "../lib/slash-icons";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import type { RpcAvailableSlashCommand } from "../omp/types";
+import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
 import { shareIntakeStore, useShareIntake } from "../state/share-intake";
 import {
@@ -274,7 +281,7 @@ export function HomePage(): ReactNode {
 	const [runnerPick, setRunnerPick] = useState<RunnerPick | null>(null);
 	// 选了 box（机器或某个 app，M23）时优先于 `executor`，与 `runnerPick` 互斥；只存 id，名字从 box 列表里查
 	const [boxPick, setBoxPick] = useState<BoxPick | null>(null);
-	const boxes = useBoxes();
+	const boxes = useBoxes(pill === "executor" || boxPick !== null);
 	const [projectId, setProjectId] = useState<string | undefined>(undefined);
 	// 从项目待办派发（种子带 todoId）：建线程时带上，服务端把待办挂到新线程。换了项目或改发给全局助手就不关联
 	const [seedTodo, setSeedTodo] = useState<{
@@ -1013,7 +1020,27 @@ export function HomePage(): ReactNode {
 								/>
 							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
-								<AttachmentStrip items={att.items} onRemove={att.remove} />
+								{att.items.length > 0 && (
+									<Suspense
+										fallback={
+											<ul className="flex flex-wrap gap-2 px-3 pt-3">
+												{att.items.map((it) => (
+													<li
+														key={it.key}
+														className="rounded-lg border border-border bg-panel px-2.5 py-1 text-fg text-xs"
+													>
+														{it.name}
+													</li>
+												))}
+											</ul>
+										}
+									>
+										<LazyAttachmentStrip
+											items={att.items}
+											onRemove={att.remove}
+										/>
+									</Suspense>
+								)}
 								{started && (
 									<div
 										data-testid="home-start-mode-chip"
@@ -1074,7 +1101,13 @@ export function HomePage(): ReactNode {
 										// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线
 										className="relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
 										onChange={(e) => {
-											setPrompt(e.target.value);
+											const next = e.target.value;
+											setPrompt(next);
+											// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待
+											if (next.length > 0) {
+												if (assistantTarget) preloadRouteForPath("/assistant");
+												else preloadThreadPage();
+											}
 											setMenuActive(0);
 											setMenuDismissed(false);
 											setCaret(e.target.selectionStart);

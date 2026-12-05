@@ -78,19 +78,6 @@ function shareQuery(slug: string) {
 	};
 }
 
-/** 转录里用户消息附件块引用的附件 id（按出现顺序去重）。 */
-function referencedAttachments(entries: readonly Entry[]): string[] {
-	const ids = new Set<string>();
-	for (const e of entries) {
-		const p = e.payload as { message?: { role?: unknown; content?: unknown } };
-		if (p?.message?.role !== "user") continue;
-		for (const a of parseAttachmentBlock(textOfContent(p.message.content))
-			.attachments)
-			if (a.id) ids.add(a.id);
-	}
-	return [...ids];
-}
-
 const noop = () => {};
 
 /**
@@ -330,9 +317,124 @@ function ShareView({
 	const [client] = useState(isolatedClient);
 	const qc = useQueryClient();
 
-	// 附件的公开地址随元数据更新：转录里出现元数据里没有的附件 → 立即复查一次；
-	// 还有未公开的附件 → 定期复查（所有者可能之后才发布它）。未公开的附件始终不给下载地址
-	const referenced = useMemo(() => referencedAttachments(entries), [entries]);
+	// 实时分享增量落盘时只扫新增条目，避免每批条目从头全量重扫附件 / 角色 / 子 agent（WP1-06）
+	const scanRef = useRef<{
+		prevLen: number;
+		first: Entry | undefined;
+		last: Entry | undefined;
+		attachments: Set<string>;
+		agents: Set<string>;
+		sourceKeys: Set<string>;
+		trail: ReturnType<typeof advanceTrail>;
+		trailUsed: boolean;
+		referenced: string[];
+		keys: string[];
+		agentNames: string[];
+	} | null>(null);
+	const { referenced, keys, agentNames } = useMemo(() => {
+		const prev = scanRef.current;
+		const isAppend =
+			prev !== null &&
+			entries.length >= prev.prevLen &&
+			(prev.prevLen === 0 ||
+				(entries[0] === prev.first && entries[prev.prevLen - 1] === prev.last));
+		if (isAppend && entries.length === prev.prevLen) {
+			return {
+				referenced: prev.referenced,
+				keys: prev.keys,
+				agentNames: prev.agentNames,
+			};
+		}
+		const start = isAppend ? prev.prevLen : 0;
+		const attachments = isAppend ? prev.attachments : new Set<string>();
+		const agents = isAppend ? prev.agents : new Set<string>();
+		const sourceKeys = isAppend ? prev.sourceKeys : new Set<string>();
+		let trail = isAppend ? prev.trail : EMPTY_TRAIL;
+		let trailUsed = isAppend ? prev.trailUsed : false;
+		const prevAttSize = attachments.size;
+		const prevKeySize = sourceKeys.size;
+		const prevAgentSize = agents.size;
+		const flushTrail = () => {
+			const r = trail.record;
+			if (r && trailUsed && r.source !== "manual") {
+				if (r.role) sourceKeys.add(r.role);
+				if (r.alias) sourceKeys.add(r.alias);
+			}
+			trailUsed = false;
+		};
+		for (let i = start; i < entries.length; i++) {
+			const e = entries[i] as Entry;
+			const p = e.payload as {
+				message?: { role?: unknown; content?: unknown };
+			};
+			if (p?.message?.role === "user") {
+				for (const a of parseAttachmentBlock(textOfContent(p.message.content))
+					.attachments)
+					if (a.id) attachments.add(a.id);
+			}
+			if (isMainFile(e.file)) {
+				const next = advanceTrail(trail, e);
+				if (next.record !== trail.record) flushTrail();
+				trail = next;
+				if (e.type === "message" && trail.record) {
+					trailUsed = true;
+					const r = trail.record;
+					if (r.source !== "manual") {
+						if (r.role) sourceKeys.add(r.role);
+						if (r.alias) sourceKeys.add(r.alias);
+					}
+				}
+				if (e.type === "message") {
+					const content = isRecord(e.payload.message)
+						? e.payload.message.content
+						: undefined;
+					if (Array.isArray(content)) {
+						for (const c of content) {
+							if (!isRecord(c) || c.type !== "toolCall" || c.name !== "task")
+								continue;
+							const args = isRecord(c.arguments) ? c.arguments : {};
+							const top = typeof args.agent === "string" ? args.agent : "";
+							const tasks = Array.isArray(args.tasks) ? args.tasks : [];
+							if (tasks.length === 0) agents.add(top || DEFAULT_TASK_AGENT);
+							for (const task of tasks) {
+								const own =
+									isRecord(task) && typeof task.agent === "string"
+										? task.agent
+										: "";
+								agents.add(own || top || DEFAULT_TASK_AGENT);
+							}
+						}
+					}
+				}
+			}
+		}
+		const referencedList =
+			isAppend && attachments.size === prevAttSize
+				? prev.referenced
+				: [...attachments];
+		const keysList =
+			isAppend && sourceKeys.size === prevKeySize ? prev.keys : [...sourceKeys];
+		const agentList =
+			isAppend && agents.size === prevAgentSize ? prev.agentNames : [...agents];
+		scanRef.current = {
+			prevLen: entries.length,
+			first: entries[0],
+			last: entries.at(-1),
+			attachments,
+			agents,
+			sourceKeys,
+			trail,
+			trailUsed,
+			referenced: referencedList,
+			keys: keysList,
+			agentNames: agentList,
+		};
+		return {
+			referenced: referencedList,
+			keys: keysList,
+			agentNames: agentList,
+		};
+	}, [entries]);
 	const unknown = referenced
 		.filter((id) => !share.attachments.some((a) => a.id === id))
 		.join(",");
@@ -352,8 +454,6 @@ function ShareView({
 	// 来源键（刚点了一个新 role 并发了消息）或 task 调用用到的 agent，就重取一次，每个键 / agent 至多一次
 	// （用到但没设头像的 role / agent 本来就不在表里）
 	const identity = useShareIdentity(slug).data;
-	const keys = useMemo(() => usedSourceKeys(entries), [entries]);
-	const agentNames = useMemo(() => usedAgentNames(entries), [entries]);
 	const asked = useRef(new Set<string>());
 	useEffect(() => {
 		if (!live || !identity) return;

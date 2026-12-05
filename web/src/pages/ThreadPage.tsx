@@ -132,12 +132,27 @@ function PanelResizer() {
 		e.preventDefault();
 		const el = e.currentTarget;
 		el.setPointerCapture(e.pointerId);
-		// 拖动期间关掉面板列的宽度过渡，宽度跟手
+		// 拖动期间关掉面板列的宽度过渡，按 rAF 合并宽度更新，松手后再落盘 localStorage
 		const column = el.parentElement;
 		column?.classList.add("is-resizing");
-		const move = (ev: globalThis.PointerEvent) =>
-			uiStore.getState().setPanelWidth(window.innerWidth - ev.clientX);
+		let raf = 0;
+		let pendingWidth: number | null = null;
+		const move = (ev: globalThis.PointerEvent) => {
+			pendingWidth = window.innerWidth - ev.clientX;
+			if (raf) return;
+			raf = requestAnimationFrame(() => {
+				raf = 0;
+				if (pendingWidth !== null)
+					uiStore.getState().setPanelWidth(pendingWidth, false);
+			});
+		};
 		const up = () => {
+			if (raf) {
+				cancelAnimationFrame(raf);
+				raf = 0;
+			}
+			if (pendingWidth !== null)
+				uiStore.getState().setPanelWidth(pendingWidth, true);
 			column?.classList.remove("is-resizing");
 			el.removeEventListener("pointermove", move);
 			el.removeEventListener("pointerup", up);
@@ -227,6 +242,7 @@ export function ThreadScreen({
 	mainline = false,
 	tail,
 	deferSubscribe = false,
+	hidden = false,
 }: {
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
@@ -246,6 +262,8 @@ export function ThreadScreen({
 	tail?: number;
 	/** 订阅参数（是否带 `tail`）还定不下来（如主线身份要等索引）：先不订阅，定下后以确定的参数发首条订阅 */
 	deferSubscribe?: boolean;
+	/** 外层（Space / 助手窄屏切到相邻标签）把当前线程页切到了 inert 隐藏面 */
+	hidden?: boolean;
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const { t } = useTranslation();
@@ -270,7 +288,6 @@ export function ThreadScreen({
 	const liveTools = useThread(threadId, (s) => s.liveTools);
 	const liveToolOrder = useThread(threadId, (s) => s.liveToolOrder);
 	const notices = useThread(threadId, (s) => s.notices);
-	const subagents = useThread(threadId, (s) => s.subagents);
 	// 正文里提到的后台任务 / 子 agent 渲染成带状态的芯片（transcript/fleet.tsx）
 	const fleet = useThreadFleet(threadId);
 	// 视图的阻塞请求（M33）不进输入坞，由转录里对应的视图作答
@@ -420,13 +437,12 @@ export function ThreadScreen({
 		[model.viewAnswers, threadId, viewFrames],
 	);
 	const navigate = useNavigate();
+	// 不把易变的 liveTools / subagents 放进 TranscriptContext：ToolCard 各自按 toolCallId 原子订阅，避免单条工具更新穿透全屏转录行
 	const ctx: TranscriptContextValue = useMemo(
 		() => ({
 			threadId,
 			toolResults: model.toolResults,
-			liveTools: model.liveTools,
 			interruptedTools: model.interruptedTools,
-			subagents,
 			openSubagent: (id) => uiStore.getState().open({ kind: "subagent", id }),
 			forkFrom: (entryId) => uiStore.getState().open({ kind: "fork", entryId }),
 			rewindTo: (entryId) => rewindWithToast(threadId, entryId),
@@ -444,9 +460,7 @@ export function ThreadScreen({
 		[
 			threadId,
 			model.toolResults,
-			model.liveTools,
 			model.interruptedTools,
-			subagents,
 			coordinator,
 			view,
 			navigate,
@@ -467,13 +481,23 @@ export function ThreadScreen({
 	const topInset = tabRow || subheader ? headerVeil + TAB_ROW : headerVeil;
 	const showPanelColumn = expanded && panelOpen && !coordinator;
 	const panelFull = showPanelColumn && panelMax && panelTab !== "info";
-	/** 转录被面板标签或最大化面板挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
-	const away = panelFull || !onAgent;
+	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
+	const away = hidden || panelFull || !onAgent;
 	// 手机与 medium 线程页看转录时内容铺到状态栏下面（灵动岛下、iPhone Duo 内屏竖放顶上那一条状态栏旁也看得到对话）：
 	// 壳不让出顶部安全区，页头往下推、转录留白加上它，状态栏那一带只盖轻模糊的纱。协调对话（Space / 助手）的 48px 页头同理。
 	// expanded 的外框自己吃掉安全区（AppShell 的 safe-consumed），不在此列
 	const bleed = (bp === "compact" || bp === "medium") && !dual && !away;
 	const bleedTop = bleed ? safeTop : 0;
+	const rootElRef = useRef<HTMLDivElement | null>(null);
+	useLayoutEffect(() => {
+		const main = rootElRef.current?.closest("main");
+		if (!main) return;
+		if (!bleed) return;
+		main.dataset.safeBleed = "";
+		return () => {
+			delete main.dataset.safeBleed;
+		};
+	}, [bleed]);
 	// 面板列的进出场：打开时挂载后下一帧再展开，收起时先走完 260ms 的收窄再卸载（与左栏同一套时长与缓动）
 	const column = usePresence(showPanelColumn, PANEL_ANIM_MS);
 	const firstUi = pendingUi[0];
@@ -668,9 +692,17 @@ export function ThreadScreen({
 		},
 	});
 
+	const setRootRef = useCallback(
+		(el: HTMLDivElement | null) => {
+			rootElRef.current = el;
+			ctxRef(el);
+		},
+		[ctxRef],
+	);
+
 	return (
 		<div
-			ref={ctxRef}
+			ref={setRootRef}
 			className="@container relative flex h-full min-w-0 flex-1"
 		>
 			{/*

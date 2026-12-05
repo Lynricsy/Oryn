@@ -8,7 +8,7 @@
  * 归档旁有「归档为已交付」（Space 进度图的 Shipped）。
  */
 import type { TFunction } from "i18next";
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useBoxOfOrb } from "../../api/box-queries";
@@ -19,6 +19,13 @@ import { confirmAction } from "../../lib/confirm";
 import { isDark, markHex } from "../../lib/native-header";
 import { swapBlock } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
+import { snoozeAt } from "../../lib/snooze";
+import {
+	hueVar,
+	THREAD_COLORS,
+	THREAD_HUE,
+	threadHue,
+} from "../../lib/thread-color";
 import { parseTitleCard, withTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { deleteThread, patchThread, renameThread } from "../../state/actions";
@@ -41,48 +48,7 @@ export const HEADER_VEIL = 64;
 /** 手机悬浮页头的纱高（px）：8px 上边距 + 46px 标题胶囊 + 8px，再 16px 渐隐；转录顶部留白取同一个值。 */
 export const COMPACT_HEADER_VEIL = 78;
 
-export const THREAD_COLORS = [
-	"red",
-	"orange",
-	"yellow",
-	"green",
-	"teal",
-	"blue",
-	"purple",
-	"pink",
-] as const;
-
-/** 线程色 → 色相；配色在 index.css 的 `.thread-mark`（竖条与圆点）。 */
-export const THREAD_HUE: Record<string, number> = {
-	red: 25,
-	orange: 55,
-	yellow: 90,
-	green: 150,
-	teal: 190,
-	blue: 255,
-	purple: 300,
-	pink: 350,
-};
-
-/** 线程色的色相；未设置或未知颜色时返回 undefined。 */
-export function threadHue(color?: string | null): number | undefined {
-	return color ? THREAD_HUE[color] : undefined;
-}
-
-/** 带 `--h` 的内联样式（`.thread-mark` / `.avatar` 读取）。 */
-export function hueVar(hue: number): CSSProperties {
-	return { "--h": hue } as CSSProperties;
-}
-
-export function snoozeAt(kind: "1h" | "3h" | "tomorrow" | "week"): number {
-	const now = new Date();
-	if (kind === "1h") return now.getTime() + 3600_000;
-	if (kind === "3h") return now.getTime() + 3 * 3600_000;
-	const d = new Date(now);
-	d.setHours(9, 0, 0, 0);
-	d.setDate(d.getDate() + (kind === "tomorrow" ? 1 : 7));
-	return d.getTime();
-}
+export { hueVar, snoozeAt, THREAD_COLORS, THREAD_HUE, threadHue };
 
 export function useOrbOf(threadId: string): Orb | undefined {
 	const fromThread = useThread(threadId, (s) => s.orb);
@@ -569,7 +535,7 @@ export function useThreadActions(threadId: string): {
  * 宽页头（medium / expanded；手机是 `CompactThreadHeader`）：Space / 项目 / 标题卡 / 标题（点击就地改名）、
  * 公开、定时与 orb 胶囊、会话树 / 面板开关 / More Actions。
  */
-export function ThreadHeader({
+export const ThreadHeader = memo(function ThreadHeader({
 	threadId,
 	sidebarToggle,
 	veil = HEADER_VEIL,
@@ -877,4 +843,4 @@ export function ThreadHeader({
 			{dialogs}
 		</header>
 	);
-}
+});

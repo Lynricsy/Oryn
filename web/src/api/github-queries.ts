@@ -15,6 +15,7 @@ import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
 import { qk } from "./queries";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type GitHubStatus = Schemas["GitHubStatus"];
 export type GitHubIdentity = Schemas["GitHubIdentity"];
@@ -62,8 +63,8 @@ export function useRealtimeGitHubSync(
 	useEffect(
 		() =>
 			client.onGitHubChanged(() => {
-				void qc.invalidateQueries({ queryKey: githubKeys.all });
-				void qc.invalidateQueries({ queryKey: qk.projects });
+				invalidateRealtime(qc, client, { queryKey: githubKeys.all });
+				invalidateRealtime(qc, client, { queryKey: qk.projects });
 			}),
 		[client, qc],
 	);

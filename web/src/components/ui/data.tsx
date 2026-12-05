@@ -582,7 +582,12 @@ export function BrandMark({
 	ref?: Ref<HTMLSpanElement>;
 }): ReactNode {
 	return (
-		<span ref={ref} aria-hidden className="inline-flex shrink-0 text-ink">
+		<span
+			ref={ref}
+			aria-hidden
+			className="relative inline-flex shrink-0 text-ink"
+			style={{ width: size, height: size }}
+		>
 			<svg
 				viewBox="0 0 32 32"
 				width={size}
@@ -591,12 +596,27 @@ export function BrandMark({
 				aria-hidden
 			>
 				<path d="M20.1 4.52A12 12 0 1 0 20.1 27.48Z" />
-				<path
-					data-brand-caret=""
-					className={blink ? "caret-blink" : undefined}
-					d="M24.5 4H25.9A1.1 1.1 0 0 1 27 5.1V26.9A1.1 1.1 0 0 1 25.9 28H24.5A1.1 1.1 0 0 1 23.4 26.9V5.1A1.1 1.1 0 0 1 24.5 4Z"
-				/>
+				{!blink && (
+					<path
+						data-brand-caret=""
+						d="M24.5 4H25.9A1.1 1.1 0 0 1 27 5.1V26.9A1.1 1.1 0 0 1 25.9 28H24.5A1.1 1.1 0 0 1 23.4 26.9V5.1A1.1 1.1 0 0 1 24.5 4Z"
+					/>
+				)}
 			</svg>
+			{blink && (
+				<svg
+					data-brand-caret=""
+					viewBox="0 0 32 32"
+					width={size}
+					height={size}
+					fill="currentColor"
+					aria-hidden
+					className="caret-blink"
+					style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+				>
+					<path d="M24.5 4H25.9A1.1 1.1 0 0 1 27 5.1V26.9A1.1 1.1 0 0 1 25.9 28H24.5A1.1 1.1 0 0 1 23.4 26.9V5.1A1.1 1.1 0 0 1 24.5 4Z" />
+				</svg>
+			)}
 		</span>
 	);
 }

@@ -114,7 +114,14 @@ function topLevel(paths: readonly string[], dir: string) {
 		const head = slash < 0 ? rest : rest.slice(0, slash);
 		if (!head || head.startsWith(".")) continue;
 		if (slash < 0) files.push(p);
-		else dirs.set(head, [...(dirs.get(head) ?? []), p]);
+		else {
+			let list = dirs.get(head);
+			if (!list) {
+				list = [];
+				dirs.set(head, list);
+			}
+			list.push(p);
+		}
 	}
 	return { files, dirs };
 }

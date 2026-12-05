@@ -10,7 +10,15 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+	lazy,
+	memo,
+	type ReactNode,
+	Suspense,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useNavigate } from "react-router";
 import { useAttention } from "../../api/attention-queries";
@@ -23,14 +31,20 @@ import { confirmAction } from "../../lib/confirm";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
 import { activityOf, inboxBadgeCount, promptedAt } from "../../lib/inbox";
+import { hueVar, threadHue } from "../../lib/thread-color";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
+import { realtime } from "../../realtime/socket";
+import { preloadRouteForPath, preloadThreadPage } from "../../routes/preload";
 import { patchThread } from "../../state/actions";
-import { useIndex } from "../../state/stores";
+import { TAIL_ENTRIES } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
-import { SpaceDialog } from "../space/SpaceDialog";
-import { hueVar, threadHue } from "../thread/ThreadHeader";
 import { threadRowGroups } from "../thread/thread-row-menu";
+
+const LazySpaceDialog = lazy(() =>
+	import("../space/SpaceDialog").then((m) => ({ default: m.SpaceDialog })),
+);
+
 import { ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
@@ -43,6 +57,7 @@ import {
 	NAV_ROW,
 	PANE_SCROLL,
 	UnreadDot,
+	useActiveThreads,
 	useNow,
 } from "./pane-parts";
 
@@ -97,13 +112,16 @@ export function stackState(
 export function rollupState(
 	thread: Thread,
 	childMap: ReadonlyMap<string, Thread[]> | undefined,
-	seen: Set<string> = new Set(),
+	seen?: Set<string>,
 ): ThreadState {
-	seen.add(thread.id);
+	const kids = childMap?.get(thread.id);
+	if (!kids || kids.length === 0) return thread.state;
+	const visited = seen ?? new Set<string>();
+	visited.add(thread.id);
 	let best = thread.state;
-	for (const c of childMap?.get(thread.id) ?? []) {
-		if (seen.has(c.id)) continue;
-		const s = rollupState(c, childMap, seen);
+	for (const c of kids) {
+		if (visited.has(c.id)) continue;
+		const s = rollupState(c, childMap, visited);
 		if (needsYou(s) && STATE_RANK[s] > STATE_RANK[best]) best = s;
 	}
 	return best;
@@ -191,7 +209,7 @@ export function groupThreads(
 	return g;
 }
 
-export function ThreadRow({
+export const ThreadRow = memo(function ThreadRow({
 	thread,
 	childMap,
 	depth = 0,
@@ -221,9 +239,18 @@ export function ThreadRow({
 	const stamp = time ?? formatRelative(activityOf(thread), now ?? Date.now());
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
-	const seen = new Set(ancestors);
-	seen.add(thread.id);
-	const kids = (childMap?.get(thread.id) ?? []).filter((c) => !seen.has(c.id));
+	const rawKids = childMap?.get(thread.id);
+	let seen: Set<string> | undefined;
+	let kids: Thread[] = [];
+	if (rawKids && rawKids.length > 0) {
+		seen = new Set(ancestors);
+		seen.add(thread.id);
+		kids = rawKids.filter((c) => !seen?.has(c.id));
+	}
+	const displayState =
+		rawKids && rawKids.length > 0
+			? rollupState(thread, childMap, new Set(ancestors))
+			: thread.state;
 	// 子线程引导线的竖线落在本行状态图标的中线上
 	const guideLeft = `calc(${0.5 + depth}rem + 6px)`;
 	return (
@@ -232,9 +259,16 @@ export function ThreadRow({
 				ref={ctxRef}
 				data-ctx-touch=""
 				to={`/t/${thread.id}`}
+				onPointerEnter={preloadThreadPage}
+				onPointerDown={(e) => {
+					if (e.button !== 0) return;
+					preloadThreadPage();
+					realtime.prefetchThread(thread.id, { tail: TAIL_ENTRIES });
+				}}
+				onFocus={preloadThreadPage}
 				onClick={closeOnCompact}
 				className={({ isActive }) =>
-					`relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`
+					`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`
 				}
 				style={{ paddingLeft: `${0.5 + depth}rem` }}
 			>
@@ -247,7 +281,7 @@ export function ThreadRow({
 				)}
 				<span className="flex h-8 items-center gap-2">
 					<ThreadStateIcon
-						state={rollupState(thread, childMap, new Set(ancestors))}
+						state={displayState}
 						size={14}
 						work={thread.workState}
 						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
@@ -346,7 +380,7 @@ export function ThreadRow({
 			))}
 		</>
 	);
-}
+});
 
 function ArchivedGroup({ now }: { now: number }) {
 	const { t } = useTranslation();
@@ -480,12 +514,16 @@ function SpacesGroup({ threads }: { threads: Record<string, Thread> }) {
 					/>
 				))}
 			</Group>
-			{creating && <SpaceDialog onClose={() => setCreating(false)} />}
+			{creating && (
+				<Suspense fallback={null}>
+					<LazySpaceDialog onClose={() => setCreating(false)} />
+				</Suspense>
+			)}
 		</>
 	);
 }
 
-function SpaceRow({
+const SpaceRow = memo(function SpaceRow({
 	space,
 	chat,
 	count,
@@ -497,6 +535,8 @@ function SpaceRow({
 	return (
 		<NavLink
 			to={`/space/${space.id}`}
+			onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
+			onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
 			onClick={closeOnCompact}
 			className={NAV_ROW}
 		>
@@ -510,18 +550,25 @@ function SpaceRow({
 			<CountPill n={count} />
 		</NavLink>
 	);
-}
+});
 
 /**
  * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：角标 = 等你处理 + 已完成未读 + 出错的线程数 + 「Bot 等你的」卡数（M48）；
  * 计数是中性信息，用描边计数签，不用强调色。
  */
-function InboxEntry({ now }: { now: number }): ReactNode {
+function InboxEntry({
+	threads,
+	now,
+}: {
+	threads: Record<string, Thread>;
+	now: number;
+}): ReactNode {
 	const { t } = useTranslation();
 	const attention = useAttention();
 	const cards = botCards(attention.data?.waiting ?? []).length;
-	const count = useIndex((s) =>
-		inboxBadgeCount(Object.values(s.threads), now, cards),
+	const count = useMemo(
+		() => inboxBadgeCount(Object.values(threads), now, cards),
+		[threads, now, cards],
 	);
 	return (
 		<NavLink
@@ -538,11 +585,15 @@ function InboxEntry({ now }: { now: number }): ReactNode {
 	);
 }
 
-export function ThreadsPane(): ReactNode {
+export const ThreadsPane = memo(function ThreadsPane({
+	active = true,
+}: {
+	active?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
-	const threads = useIndex((s) => s.threads);
+	const threads = useActiveThreads(active);
 	const projects = useProjects();
-	const now = useNow();
+	const now = useNow(active);
 	// 项目变更没有实时推送：服务端会把带卡片的自动标题图标写进尚无图标的项目，
 	// 侧栏发现这样的线程（签名变化）时让项目列表失效一次，拉回新图标
 	const qc = useQueryClient();
@@ -550,6 +601,7 @@ export function ThreadsPane(): ReactNode {
 		const iconless = new Set(
 			projects.data?.projects.filter((p) => !p.icon).map((p) => p.id),
 		);
+		if (iconless.size === 0) return "";
 		return Object.values(threads)
 			.filter(
 				(th) =>
@@ -564,9 +616,10 @@ export function ThreadsPane(): ReactNode {
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
+	const threadValues = useMemo(() => Object.values(threads), [threads]);
 	const groups = useMemo(
-		() => groupThreads(Object.values(threads), now),
-		[threads, now],
+		() => groupThreads(threadValues, now),
+		[threadValues, now],
 	);
 	const hasStacks = groups.byProject.some((g) => g.stacks.length > 0);
 	const stackSchedules = useSchedules({ mode: "new_thread" }, hasStacks);
@@ -577,13 +630,17 @@ export function ThreadsPane(): ReactNode {
 			),
 		[stackSchedules.data],
 	);
+	const projectsById = useMemo(
+		() => new Map((projects.data?.projects ?? []).map((p) => [p.id, p])),
+		[projects.data],
+	);
 	const projectHead = (id: string | null) => {
 		if (!id)
 			return {
 				name: t("sidebar.noProject"),
 				icon: <GroupIcon name="folder" />,
 			};
-		const p = projects.data?.projects.find((x) => x.id === id);
+		const p = projectsById.get(id);
 		const name = p?.name ?? id;
 		return { name, icon: <ProjectBadge name={name} icon={p?.icon} /> };
 	};
@@ -591,14 +648,16 @@ export function ThreadsPane(): ReactNode {
 		list.map((th) => (
 			<ThreadRow key={th.id} thread={th} childMap={groups.children} now={now} />
 		));
-	const empty = !Object.values(threads).some(
-		(th) => !isCoordinatorThread(th) && !th.archivedAt,
+	const empty = useMemo(
+		() =>
+			!threadValues.some((th) => !isCoordinatorThread(th) && !th.archivedAt),
+		[threadValues],
 	);
 
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
-				<InboxEntry now={now} />
+				<InboxEntry threads={threads} now={now} />
 			</div>
 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
 				{groups.needsYou.length > 0 && (
@@ -701,4 +760,4 @@ export function ThreadsPane(): ReactNode {
 			</div>
 		</>
 	);
-}
+});

@@ -34,7 +34,28 @@ const THREAD_PALETTE: Record<string, { bg: string; fg: string }> = {
 const NEUTRAL_PALETTE = { bg: "#EEF0F4", fg: "#1F2430" };
 const ASSISTANT_PALETTE = { bg: "#E8EFFC", fg: "#2B5CE6" };
 
+/** 栅格化通知头像的模块级有界 LRU 缓存，避免长期运行后缓存无限膨胀（WL4-11）。 */
+const MAX_RENDERED_AVATARS = 64;
 const renderedCache = new Map<string, Promise<string | null>>();
+
+function getOrCacheAvatar(
+	key: string,
+	create: () => Promise<string | null>,
+): Promise<string | null> {
+	const hit = renderedCache.get(key);
+	if (hit) {
+		renderedCache.delete(key);
+		renderedCache.set(key, hit);
+		return hit;
+	}
+	if (renderedCache.size >= MAX_RENDERED_AVATARS) {
+		const oldest = renderedCache.keys().next().value;
+		if (oldest !== undefined) renderedCache.delete(oldest);
+	}
+	const p = create();
+	renderedCache.set(key, p);
+	return p;
+}
 
 function isAssistantUrl(url: string): boolean {
 	return (
@@ -130,23 +151,15 @@ function cachedNerdPng(
 	bg: string,
 	fg: string,
 ): Promise<string | null> {
-	const key = `nerd:${glyph}:${bg}:${fg}`;
-	let p = renderedCache.get(key);
-	if (!p) {
-		p = renderNerdAvatarPng(glyph, bg, fg).catch(() => null);
-		renderedCache.set(key, p);
-	}
-	return p;
+	return getOrCacheAvatar(`nerd:${glyph}:${bg}:${fg}`, () =>
+		renderNerdAvatarPng(glyph, bg, fg).catch(() => null),
+	);
 }
 
 function cachedImagePng(src: string): Promise<string | null> {
-	const key = `img:${src}`;
-	let p = renderedCache.get(key);
-	if (!p) {
-		p = rasterizeAvatar(src, NOTIFICATION_AVATAR_PX).catch(() => null);
-		renderedCache.set(key, p);
-	}
-	return p;
+	return getOrCacheAvatar(`img:${src}`, () =>
+		rasterizeAvatar(src, NOTIFICATION_AVATAR_PX).catch(() => null),
+	);
 }
 
 /**

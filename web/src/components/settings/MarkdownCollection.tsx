@@ -11,7 +11,7 @@
  * - `dir-skill` 是多文件条目：行上显示文件数，可打开文件管理（附属文件的编辑、新建、上传、删除），
  *   分组另有「导入」（文件夹或 zip，整目录一次写入；同名时可整体替换）。
  */
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type AgentFile,
@@ -217,14 +217,26 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 	const [importing, setImporting] = useState(false);
 	const multiFile = layout === "dir-skill";
 
-	const rows = entries.map((entry) => {
-		const text = texts.get(entry.path);
-		const parsed =
-			typeof text === "string"
-				? parseEntry(entry, text, layout, nameFromFile)
-				: undefined;
-		return { entry, parsed };
-	});
+	// 按 (path, text) 缓存解析结果，避免逐条加载时对已到达的文件重复执行 frontmatter 解析（WG2-16）
+	const parsedCache = useRef(
+		new Map<string, { text: string; parsed: Parsed }>(),
+	);
+	const rows = useMemo(() => {
+		const cache = parsedCache.current;
+		const active = new Set<string>();
+		const out = entries.map((entry) => {
+			active.add(entry.path);
+			const text = texts.get(entry.path);
+			if (typeof text !== "string") return { entry, parsed: undefined };
+			const hit = cache.get(entry.path);
+			if (hit && hit.text === text) return { entry, parsed: hit.parsed };
+			const parsed = parseEntry(entry, text, layout, nameFromFile);
+			cache.set(entry.path, { text, parsed });
+			return { entry, parsed };
+		});
+		for (const k of cache.keys()) if (!active.has(k)) cache.delete(k);
+		return out;
+	}, [entries, texts, layout, nameFromFile]);
 	const names = new Set(
 		rows
 			.map((r) => r.parsed?.name ?? r.entry.stem)

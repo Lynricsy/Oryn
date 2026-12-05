@@ -7,9 +7,9 @@ import {
 	type ComponentProps,
 	memo,
 	type ReactNode,
+	useCallback,
 	useContext,
 	useEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -1023,7 +1023,7 @@ const THINK_TAIL_H = 160;
  * 思考块：思考中自动展开、文字平滑显现；展开窗口限高，始终滚在最新一行（顶部渐隐表示上面还有）。
  * 思考结束（下一块开始或回合结束）自动合上，高度缩回为一行。用户点过以用户为准；Rewind 的 Ctrl+O 批量展开为全文。
  */
-function ThinkingBlock({
+const ThinkingBlock = memo(function ThinkingBlock({
 	text,
 	streaming,
 }: {
@@ -1044,17 +1044,26 @@ function ThinkingBlock({
 	// 展开体收起时先缩回再卸载（留白用 padding，高度过渡才包含上下留白）
 	const body = useExpand<HTMLDivElement>(open);
 	const shownText = useSmoothText(text, streaming);
+	const escapedThinking = useMemo(() => escapeAngles(shownText), [shownText]);
 	const [clipped, setClipped] = useState(false);
-	// 限高窗口跟住最新一行（scroll-smooth：换行时滑上去而不是跳）
+	const clippedRef = useRef(false);
+	clippedRef.current = clipped;
+	// 限高窗口跟住最新一行（用 rAF 合并滚动与测高，避免每次流式增量同步触发布局抖动）
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 文字变长即需要重新贴底
-	useLayoutEffect(() => {
+	useEffect(() => {
 		const el = body.ref.current;
 		if (!auto || !el) {
-			setClipped(false);
+			if (clippedRef.current) setClipped(false);
 			return;
 		}
-		setClipped(el.scrollHeight > el.clientHeight + 1);
-		el.scrollTop = el.scrollHeight;
+		const raf = requestAnimationFrame(() => {
+			const node = body.ref.current;
+			if (!node) return;
+			const nextClipped = node.scrollHeight > node.clientHeight + 1;
+			if (nextClipped !== clippedRef.current) setClipped(nextClipped);
+			node.scrollTop = node.scrollHeight;
+		});
+		return () => cancelAnimationFrame(raf);
 	}, [auto, shownText, body.shown]);
 	return (
 		<div>
@@ -1086,7 +1095,7 @@ function ThinkingBlock({
 				>
 					{/* 思考由模型写成 Markdown（OpenAI 的推理摘要以 **小标题** 分段）；不加载外部图片，尖括号按字面显示 */}
 					<Markdown
-						text={escapeAngles(shownText)}
+						text={escapedThinking}
 						streaming={streaming}
 						images={false}
 					/>
@@ -1094,7 +1103,7 @@ function ThinkingBlock({
 			)}
 		</div>
 	);
-}
+});
 
 function toolResultLike(raw: unknown): ToolResultLike | undefined {
 	if (!isRecord(raw)) return undefined;
@@ -1175,7 +1184,7 @@ function useViewHost(
 }
 
 /** 工具卡片：调用参数来自 toolCall 块（或实时帧），结果来自 toolResult 条目（或 tool_execution_end）。 */
-export function ToolCard({
+export const ToolCard = memo(function ToolCard({
 	toolCallId,
 	name,
 	args,
@@ -1191,20 +1200,30 @@ export function ToolCard({
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
+	const liveFromStore = useThread(ctx.threadId, (s) =>
+		ctx.readOnly ? undefined : s.liveTools[toolCallId],
+	);
 	// 当前一批调用默认展开，模型开始下一批或回合结束时收起（见 active-tools.ts）；Rewind 模式 Ctrl+O 可批量展开
 	const active = useToolCallActive(toolCallId);
 	const expand = useToolsExpand();
-	const live = ctx.liveTools[toolCallId];
+	const live = liveFromStore ?? ctx.liveTools?.[toolCallId];
 	const entryResult = ctx.toolResults.get(toolCallId);
-	const result = entryResult
-		? toolResultLike(entryResult)
-		: live?.ended
-			? toolResultLike(live.result)
-			: undefined;
+	const result = useMemo(
+		() =>
+			entryResult
+				? toolResultLike(entryResult)
+				: live?.ended
+					? toolResultLike(live.result)
+					: undefined,
+		[entryResult, live?.ended, live?.result],
+	);
 	const running =
 		!result && (Boolean(live && !live.ended) || streamingArgs === true);
-	const partialResult =
-		live && !live.ended ? toolResultLike(live.partialResult) : undefined;
+	const partialResult = useMemo(
+		() =>
+			live && !live.ended ? toolResultLike(live.partialResult) : undefined,
+		[live],
+	);
 	const partial = resultTextOf(partialResult);
 	const toolName = live?.toolName ?? name;
 	const toolArgs = args ?? live?.args;
@@ -1295,11 +1314,45 @@ export function ToolCard({
 			return items.length ? [{ key: "tool", items }] : null;
 		},
 	});
-	const cardView: ToolViewProps = {
-		rootRef: (el) => {
+	const setRootRef = useCallback(
+		(el: HTMLDivElement | null) => {
 			cardRef.current = el;
 			ctxRef(el);
 		},
+		[ctxRef],
+	);
+	const mergedResult = useMemo(
+		() =>
+			result
+				? result.isError === (result.isError || live?.isError)
+					? result
+					: { ...result, isError: result.isError || live?.isError }
+				: undefined,
+		[result, live?.isError],
+	);
+	const host = useMemo(
+		() =>
+			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
+			ctx.readOnly
+				? { AgentAvatar, view }
+				: {
+						hasAgent: () => true,
+						openAgent: (id: string) => ctx.openSubagent(id),
+						// artifact 卡片（线程页开右面板，协调对话开整页）；只读的分享页不给，卡片不可点
+						openArtifact: ctx.openArtifact,
+						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
+						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
+						openOrbFile: (path: string) =>
+							uiStore.getState().openFile(ctx.threadId, path),
+						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
+						libraryFileUrl: (id: string) => assistantFileContentUrl(id),
+						AgentAvatar,
+						view,
+					},
+		[ctx.readOnly, ctx.openSubagent, ctx.openArtifact, ctx.threadId, view],
+	);
+	const cardView: ToolViewProps = {
+		rootRef: setRootRef,
 		name: toolName,
 		args: toolArgs,
 		// 视图（直出）另要这几项：规格来源与调用状态（C10）
@@ -1307,9 +1360,7 @@ export function ToolCard({
 		streaming: streamingArgs === true,
 		started: live !== undefined,
 		liveArgs: live?.args,
-		result: result
-			? { ...result, isError: result.isError || live?.isError }
-			: undefined,
+		result: mergedResult,
 		running,
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
@@ -1320,24 +1371,7 @@ export function ToolCard({
 		partial,
 		partialResult,
 		startedAt: live?.startedAt,
-		host:
-			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
-			ctx.readOnly
-				? { AgentAvatar, view }
-				: {
-						hasAgent: () => true,
-						openAgent: (id) => ctx.openSubagent(id),
-						// artifact 卡片（线程页开右面板，协调对话开整页）；只读的分享页不给，卡片不可点
-						openArtifact: ctx.openArtifact,
-						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
-						orbFileUrl: (path) => threadOrbFileUrl(ctx.threadId, path),
-						openOrbFile: (path) =>
-							uiStore.getState().openFile(ctx.threadId, path),
-						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
-						libraryFileUrl: (id) => assistantFileContentUrl(id),
-						AgentAvatar,
-						view,
-					},
+		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
 	return asyncFrameOf(result?.details) ? (
@@ -1350,7 +1384,7 @@ export function ToolCard({
 	) : (
 		<ToolView {...cardView} />
 	);
-}
+});
 
 /** 一个回合（两条用户消息之间）的累计用量：各条助手消息的读数相加。模型名在回合顶部的头像行里。 */
 export interface TurnUsage {
@@ -1515,7 +1549,7 @@ export function assistantEdges(
  * 助手正文：显示长度平滑追上到达的文字（见 smooth-text.ts），结束后整段。
  * 正文里的 ```draft-email / draft-message / draft-doc 围栏切出来渲染成写作块；没有写作块时与普通 Markdown 完全相同。
  */
-function AssistantText({
+const AssistantText = memo(function AssistantText({
 	text,
 	streaming,
 	entryId,
@@ -1561,7 +1595,7 @@ function AssistantText({
 			)}
 		</>
 	);
-}
+});
 
 /**
  * 助手消息的一个内容块。流式中新出现的块（思考、正文、工具卡）挂载时淡入上移（`.tx-enter`）；

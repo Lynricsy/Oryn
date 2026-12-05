@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export const browserRelayKeys = {
 	all: ["browser-relay"] as const,
@@ -19,7 +20,9 @@ export function useBrowserRelayClients(enabled = true) {
 		if (!enabled) return;
 		return realtime.onBrowserRelayClients((clients) => {
 			if (clients === null) {
-				void qc.invalidateQueries({ queryKey: browserRelayKeys.clients });
+				invalidateRealtime(qc, realtime, {
+					queryKey: browserRelayKeys.clients,
+				});
 				return;
 			}
 			qc.setQueryData<Schemas["BrowserRelayClientList"]>(
@@ -44,7 +47,7 @@ export function useThreadBrowserRelay(threadId: string, enabled = true) {
 		if (!enabled || !threadId) return;
 		return realtime.onBrowserRelayState((state) => {
 			if (state === null) {
-				void qc.invalidateQueries({
+				invalidateRealtime(qc, realtime, {
 					queryKey: browserRelayKeys.thread(threadId),
 				});
 				return;

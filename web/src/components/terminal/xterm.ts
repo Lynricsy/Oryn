@@ -40,6 +40,8 @@ class XtermTerm implements TermLike {
 	private pending = 0;
 
 	constructor(handlers: TermHandlers) {
+		// 仅在真正创建终端时预取等宽字体，避免首屏 / 登录页白白下载 JetBrains Mono
+		void document.fonts?.load('13px "JetBrains Mono Variable"');
 		const compact = typeof window !== "undefined" && window.innerWidth < 600;
 		this.term = new Terminal({
 			scrollback: 5000,

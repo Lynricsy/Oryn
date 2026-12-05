@@ -137,9 +137,14 @@ export function InboxPage(): ReactNode {
 		() => botCards(attention.data?.waiting ?? []),
 		[attention.data],
 	);
-	const upcoming = attention.data?.upcoming ?? [];
-	const ahead = upcoming.filter((u) => u.kind !== "trigger");
-	const events = upcoming.filter((u) => u.kind === "trigger");
+	const upcoming = attention.data?.upcoming;
+	const { ahead, events } = useMemo(() => {
+		const list = upcoming ?? [];
+		return {
+			ahead: list.filter((u) => u.kind !== "trigger"),
+			events: list.filter((u) => u.kind === "trigger"),
+		};
+	}, [upcoming]);
 	const now = useNow();
 	const [groupBy, setGroupBy] = useState<InboxGroupBy>(loadInboxGroupBy);
 	const [filter, setFilter] = useState<InboxState | null>(null);
@@ -177,8 +182,13 @@ export function InboxPage(): ReactNode {
 	// 筛选的那一类清空了（实时变化）就回到全部
 	const only = filter && counts[filter] > 0 ? filter : null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
+	const projectsById = useMemo(() => {
+		const map = new Map<string, Project>();
+		for (const p of projects.data?.projects ?? []) map.set(p.id, p);
+		return map;
+	}, [projects.data?.projects]);
 	const projectOf = (id: string | null | undefined): Project | undefined =>
-		id ? projects.data?.projects.find((p) => p.id === id) : undefined;
+		id ? projectsById.get(id) : undefined;
 	const pick = (v: InboxGroupBy) => {
 		setGroupBy(v);
 		saveInboxGroupBy(v);
@@ -320,13 +330,13 @@ export function InboxPage(): ReactNode {
 					<>
 						<div
 							data-testid="inbox-empty"
-							className={upcoming.length > 0 ? "pt-[6vh]" : "pt-[12vh]"}
+							className={(upcoming?.length ?? 0) > 0 ? "pt-[6vh]" : "pt-[12vh]"}
 						>
 							<EmptyState icon="tray" title={t("inbox.empty")}>
 								{t("inbox.emptyHint")}
 							</EmptyState>
 						</div>
-						{upcoming.length > 0 && (
+						{(upcoming?.length ?? 0) > 0 && (
 							<div className="mx-auto mt-10 flex max-w-3xl flex-col gap-6 pb-10">
 								{upcomingSections()}
 							</div>

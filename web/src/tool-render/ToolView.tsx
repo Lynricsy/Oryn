@@ -2,8 +2,14 @@
  * Tool card chrome + per-tool dispatch. Works in the collab-web app and inside
  * the `<omp-tool-view>` web component embedded in HTML session exports.
  */
-import type { ReactNode } from "react";
-import { useRef, useState } from "react";
+import {
+	memo,
+	type ReactNode,
+	useCallback,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../components/ui/icons";
 import { useExpand } from "../lib/use-expand";
@@ -215,7 +221,9 @@ function normalizeArgs(raw: unknown): {
 }
 
 /** 解析渲染器、构造参数：有直出渲染器（视图）时直接渲染它，不出卡片外壳；其余走工具卡。 */
-export function ToolView(props: ToolViewProps): ReactNode {
+export const ToolView = memo(function ToolView(
+	props: ToolViewProps,
+): ReactNode {
 	const { args: outerArgs, intent: argIntent } = normalizeArgs(
 		props.name === "ask" && typeof props.args === "string"
 			? { html: props.args }
@@ -275,7 +283,7 @@ export function ToolView(props: ToolViewProps): ReactNode {
 			commands={commands}
 		/>
 	);
-}
+});
 
 /** 工具卡：头部（图标、名字、意图或摘要、读数、状态）+ 可展开体。 */
 function ToolCardChrome({
@@ -335,24 +343,54 @@ function ToolCardChrome({
 					: props.result
 						? "ok"
 						: "pending";
-	const partial =
-		props.running &&
-		!props.result &&
-		props.partial &&
-		!(renderer.livePartial === true && renderProps.partial)
-			? stripAnsi(replaceTabs(props.partial))
-			: "";
+	// 先截取尾部窗口再剥离 ANSI，避免对几十 KB 的实时流式输出整串跑正则后才丢弃头部
+	const partial = useMemo(() => {
+		if (
+			!(
+				props.running &&
+				!props.result &&
+				props.partial &&
+				!(renderer.livePartial === true && renderProps.partial)
+			)
+		)
+			return "";
+		const raw =
+			props.partial.length > 4096 ? props.partial.slice(-4096) : props.partial;
+		const cleaned = stripAnsi(replaceTabs(raw));
+		return props.partial.length > 2048 || cleaned.length > 2048
+			? `…${cleaned.slice(-2048)}`
+			: cleaned;
+	}, [
+		props.running,
+		props.result,
+		props.partial,
+		renderer.livePartial,
+		renderProps.partial,
+	]);
 	// 这张卡在本次挂载里跑过：结束时结果图标弹出（历史卡片、重新挂载的卡片不播放）
 	const [ran, setRan] = useState(false);
 	if (status === "run" && !ran) setRan(true);
-	const jobOutput = job?.output ? stripAnsi(replaceTabs(job.output)) : "";
+	const jobOutput = useMemo(() => {
+		const raw = job?.output;
+		if (!raw) return "";
+		const tail = raw.length > 8192 ? raw.slice(-8192) : raw;
+		const cleaned = stripAnsi(replaceTabs(tail));
+		return raw.length > 4096 || cleaned.length > 4096
+			? `…${cleaned.slice(-4096)}`
+			: cleaned;
+	}, [job?.output]);
+	const propRootRef = props.rootRef;
+	const setCardRef = useCallback(
+		(el: HTMLDivElement | null) => {
+			cardRef.current = el;
+			propRootRef?.(el);
+		},
+		[propRootRef],
+	);
 
 	return (
 		<div
-			ref={(el) => {
-				cardRef.current = el;
-				props.rootRef?.(el);
-			}}
+			ref={setCardRef}
 			className={`tv-card${isError ? " tv-card--error" : ""}${status === "int" ? " tv-card--interrupted" : ""}${status === "run" ? " tv-card--running" : ""}`}
 		>
 			<button
@@ -494,22 +532,12 @@ function ToolCardChrome({
 									</button>
 								)}
 							</div>
-							{jobOutput && (
-								<pre className="tv-jobout">
-									{jobOutput.length > 4096
-										? `…${jobOutput.slice(-4096)}`
-										: jobOutput}
-								</pre>
-							)}
+							{jobOutput && <pre className="tv-jobout">{jobOutput}</pre>}
 						</section>
 					)}
 				</div>
 			)}
-			{partial && (
-				<pre className="tv-partial">
-					{partial.length > 2048 ? `…${partial.slice(-2048)}` : partial}
-				</pre>
-			)}
+			{partial && <pre className="tv-partial">{partial}</pre>}
 		</div>
 	);
 }

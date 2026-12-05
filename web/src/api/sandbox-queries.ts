@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type Sandbox = Schemas["Sandbox"];
 
@@ -23,7 +24,7 @@ export function useRealtimeSandboxSync(
 	useEffect(
 		() =>
 			client.onSandboxesChanged((threadId) => {
-				void qc.invalidateQueries({
+				invalidateRealtime(qc, client, {
 					queryKey:
 						threadId === null ? sandboxKeys.all : sandboxKeys.thread(threadId),
 				});

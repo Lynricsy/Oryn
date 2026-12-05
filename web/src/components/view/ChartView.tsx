@@ -1,6 +1,13 @@
 /** 视图的 `chart` 块：Chart.js 懒加载（独立分块），主题切换后按新令牌重画，卸载时销毁。 */
 import type { Chart, ChartConfiguration } from "chart.js";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+	memo,
+	type ReactNode,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { cssColor } from "../../lib/css-color";
 import { motionAllowed } from "../../lib/motion";
@@ -60,7 +67,7 @@ function Skeleton({ height }: { height: number }): ReactNode {
 	);
 }
 
-export function ChartView({
+export const ChartView = memo(function ChartView({
 	block,
 	streaming,
 }: {
@@ -139,4 +146,4 @@ export function ChartView({
 			)}
 		</figure>
 	);
-}
+});

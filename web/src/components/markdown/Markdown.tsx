@@ -16,9 +16,11 @@ import {
 	createContext,
 	memo,
 	type ReactNode,
+	useCallback,
 	useContext,
 	useEffect,
 	useId,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -244,7 +246,11 @@ function mermaidConfig(): MermaidConfig {
 	};
 }
 
-function MermaidBlock({ code }: { code: string }): ReactNode {
+const MermaidBlock = memo(function MermaidBlock({
+	code,
+}: {
+	code: string;
+}): ReactNode {
 	const id = useId().replace(/[^a-zA-Z0-9]/g, "");
 	const version = useThemeVersion();
 	const [svg, setSvg] = useState<string | null>(null);
@@ -266,7 +272,7 @@ function MermaidBlock({ code }: { code: string }): ReactNode {
 	}, [code, id, version]);
 	if (failed || svg === null) return <CodeBlock code={code} lang="mermaid" />;
 	return <SvgHost svg={svg} />;
-}
+});
 
 /** 代码块的来源：在转录行里时带上消息与回合信息。 */
 function codeSource(el: Element, threadId: string): SelectionSource {
@@ -284,14 +290,63 @@ function codeSource(el: Element, threadId: string): SelectionSource {
 	};
 }
 
-export function CodeBlock({
+/** 流式长代码块高亮节流：超过 1KB 的流式代码块按 ~110ms 节流语法高亮，流式结束后立刻高亮全文。 */
+const STREAM_HL_THRESHOLD = 1024;
+const STREAM_HL_MS = 110;
+
+function useStreamingHighlightCode(code: string, streaming: boolean): string {
+	const [settled, setSettled] = useState(code);
+	const lastAt = useRef(0);
+	const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(() => {
+		if (!streaming || code.length <= STREAM_HL_THRESHOLD) {
+			if (pending.current !== null) {
+				clearTimeout(pending.current);
+				pending.current = null;
+			}
+			setSettled(code);
+			lastAt.current = performance.now();
+			return;
+		}
+		const now = performance.now();
+		const wait = STREAM_HL_MS - (now - lastAt.current);
+		if (wait <= 0) {
+			if (pending.current !== null) {
+				clearTimeout(pending.current);
+				pending.current = null;
+			}
+			lastAt.current = now;
+			setSettled(code);
+			return;
+		}
+		if (pending.current !== null) clearTimeout(pending.current);
+		pending.current = setTimeout(() => {
+			pending.current = null;
+			lastAt.current = performance.now();
+			setSettled(code);
+		}, wait);
+		return () => {
+			if (pending.current !== null) {
+				clearTimeout(pending.current);
+				pending.current = null;
+			}
+		};
+	}, [code, streaming]);
+	return !streaming || code.length <= STREAM_HL_THRESHOLD ? code : settled;
+}
+
+export const CodeBlock = memo(function CodeBlock({
 	code,
 	lang,
+	streaming = false,
 }: {
 	code: string;
 	lang?: string | null;
+	streaming?: boolean;
 }): ReactNode {
-	const html = useHighlighted(code, lang);
+	const hlCode = useStreamingHighlightCode(code, streaming);
+	const html = useHighlighted(hlCode, lang);
+	const showHtml = html !== null && hlCode === code;
 	const self = useRef<HTMLDivElement | null>(null);
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: (req) => {
@@ -336,20 +391,21 @@ export function CodeBlock({
 			return [{ key: "code", items }];
 		},
 	});
+	const setRef = useCallback(
+		(el: HTMLDivElement | null) => {
+			self.current = el;
+			ctxRef(el);
+		},
+		[ctxRef],
+	);
 	return (
-		<div
-			ref={(el) => {
-				self.current = el;
-				ctxRef(el);
-			}}
-			className="md-code focus-inset group"
-		>
+		<div ref={setRef} className="md-code focus-inset group">
 			<div className="md-code-bar" data-ctx-touch="">
 				<span>{lang ?? ""}</span>
 				<CopyButton text={code} />
 			</div>
 			<pre>
-				{html !== null ? (
+				{showHtml ? (
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js 输出已转义
 					<code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
 				) : (
@@ -358,59 +414,178 @@ export function CodeBlock({
 			</pre>
 		</div>
 	);
+});
+
+const MarkdownRenderContext = createContext({
+	streaming: false,
+	images: true,
+});
+
+function MdPre({ children }: ComponentProps<"pre">): ReactNode {
+	return <>{children}</>;
 }
 
-function makeComponents(streaming: boolean, images = true): Components {
-	return {
-		pre: ({ children }) => <>{children}</>,
-		code: ({
-			className,
-			children,
-			...rest
-		}: ComponentProps<"code"> & { node?: unknown }) => {
-			const text = String(children ?? "").replace(/\n$/, "");
-			const m = /language-([\w+#-]+)/.exec(className ?? "");
-			const lang = m?.[1];
-			const isBlock = Boolean(lang) || text.includes("\n");
-			if (!isBlock) {
-				const { node: _node, ...props } = rest;
-				return (
-					<code className="md-inline-code" {...props}>
-						{children}
-					</code>
-				);
-			}
-			// 禁图模式不交给 mermaid：它渲染时会加载节点里写的图片地址（`img:`），等于自动向外站发请求
-			if (lang === "mermaid" && !streaming && images)
-				return <MermaidBlock code={text} />;
-			return <CodeBlock code={text} lang={lang} />;
-		},
-		a: MdLink,
-		span: MdSpan,
-		img: images ? MdImage : MdImageLink,
-		// 表格外包圆角描边容器（窄屏横向滚动，宽屏可伸出正文列），悬停时出复制按钮
-		table: ({ children, node }) => (
-			<MdTable position={node?.position}>{children}</MdTable>
-		),
-		// 有序列表编号用 CSS 计数器画成小方块；`start` 要落到计数器起点上
-		ol: ({ start, children }) => (
-			<ol
-				start={start}
-				style={
-					typeof start === "number" && start !== 1
-						? { counterReset: `md-ol ${start - 1}` }
-						: undefined
-				}
-			>
+function MdCode({
+	className,
+	children,
+	...rest
+}: ComponentProps<"code"> & { node?: unknown }): ReactNode {
+	const { streaming, images } = useContext(MarkdownRenderContext);
+	const text = String(children ?? "").replace(/\n$/, "");
+	const m = /language-([\w+#-]+)/.exec(className ?? "");
+	const lang = m?.[1];
+	const isBlock = Boolean(lang) || text.includes("\n");
+	if (!isBlock) {
+		const { node: _node, ...props } = rest;
+		return (
+			<code className="md-inline-code" {...props}>
 				{children}
-			</ol>
-		),
-	};
+			</code>
+		);
+	}
+	// 禁图模式不交给 mermaid：它渲染时会加载节点里写的图片地址（`img:`），等于自动向外站发请求
+	if (lang === "mermaid" && !streaming && images)
+		return <MermaidBlock code={text} />;
+	return <CodeBlock code={text} lang={lang} streaming={streaming} />;
 }
 
-const STATIC_COMPONENTS = makeComponents(false);
-const STREAMING_COMPONENTS = makeComponents(true);
-const NO_IMAGE_COMPONENTS = makeComponents(false, false);
+function MdImageSwitch(props: ComponentProps<"img">): ReactNode {
+	const { images } = useContext(MarkdownRenderContext);
+	return images ? <MdImage {...props} /> : <MdImageLink {...props} />;
+}
+
+function MdTableWrap({
+	children,
+	node,
+}: ComponentProps<"table"> & {
+	node?: { position?: ComponentProps<typeof MdTable>["position"] };
+}): ReactNode {
+	return <MdTable position={node?.position}>{children}</MdTable>;
+}
+
+function MdOl({ start, children }: ComponentProps<"ol">): ReactNode {
+	return (
+		<ol
+			start={start}
+			style={
+				typeof start === "number" && start !== 1
+					? { counterReset: `md-ol ${start - 1}` }
+					: undefined
+			}
+		>
+			{children}
+		</ol>
+	);
+}
+
+/** 单一稳定组件映射：流式结束时 streaming 从 true 切到 false 不再卸载重建所有代码块、表格与有序列表。 */
+const MARKDOWN_COMPONENTS: Components = {
+	pre: MdPre,
+	code: MdCode,
+	a: MdLink,
+	span: MdSpan,
+	img: MdImageSwitch,
+	table: MdTableWrap,
+	ol: MdOl,
+};
+
+/** 链接引用定义或脚注定义（`[id]: url` / `[^id]:`）：存在时整篇一次性解析，不按块切分。 */
+const LINK_REF_DEF_RE = /^ {0,3}\[[^\]]+\]:/m;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+const LIST_OR_QUOTE_OR_INDENT_RE =
+	/^(?: {4}|\t| {0,3}(?:[-*+]|\d+[.)])\s| {0,3}>)/;
+
+/**
+ * 将长 Markdown 在安全的顶层空行边界切分为独立块：
+ * 围栏代码块、数学公式块（$$）、松散列表、引用块、缩进代码块与含引用定义的文档均不被错误拆开。
+ * 流式输出时已完成的前序块字符串不变，经 `MemoMarkdownChunk` 零重解析、零重高亮，只增量重解析末尾活动块。
+ */
+function splitMarkdownBlocks(source: string): string[] {
+	if (source.length < 256 || !source.includes("\n\n")) return [source];
+	if (LINK_REF_DEF_RE.test(source)) return [source];
+	const lines = source.split("\n");
+	const blocks: string[] = [];
+	let start = 0;
+	let fenceChar = "";
+	let fenceLen = 0;
+	let inMath = false;
+
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i] ?? "";
+		if (fenceChar) {
+			const m = FENCE_RE.exec(line);
+			if (
+				m?.[1] &&
+				m[1][0] === fenceChar &&
+				m[1].length >= fenceLen &&
+				line.slice(m[0].length).trim() === ""
+			) {
+				fenceChar = "";
+				fenceLen = 0;
+			}
+			continue;
+		}
+		const trimmed = line.trim();
+		if (trimmed.startsWith("$$")) {
+			// 单行 `$$ ... $$` 开合同行；独立 `$$` 行切换块态
+			const rest = trimmed.slice(2);
+			if (!rest.includes("$$")) inMath = !inMath;
+			continue;
+		}
+		if (inMath) continue;
+		const fm = FENCE_RE.exec(line);
+		const fmFence = fm?.[1];
+		if (fm && fmFence) {
+			const ch = fmFence[0] ?? "";
+			// 反引号围栏的 info string 不能包含反引号
+			if (ch !== "`" || !line.slice(fm[0].length).includes("`")) {
+				fenceChar = ch;
+				fenceLen = fmFence.length;
+				continue;
+			}
+		}
+		if (trimmed === "" && i > start && i + 1 < lines.length) {
+			// 跳过连续空行找到下一非空行，若其为列表/引用/缩进则并入同一块
+			let next = i + 1;
+			while (next < lines.length && (lines[next] ?? "").trim() === "") next++;
+			const nextLine = lines[next];
+			if (
+				nextLine !== undefined &&
+				!LIST_OR_QUOTE_OR_INDENT_RE.test(nextLine)
+			) {
+				const chunk = lines.slice(start, i).join("\n");
+				if (chunk.trim() !== "") blocks.push(chunk);
+				start = next;
+				i = next - 1;
+			}
+		}
+	}
+	const tail = lines.slice(start).join("\n");
+	if (tail.trim() !== "" || blocks.length === 0) blocks.push(tail);
+	return blocks;
+}
+
+const MemoMarkdownChunk = memo(function MemoMarkdownChunk({
+	source,
+	remarkPlugins,
+	rehypePlugins,
+}: {
+	source: string;
+	remarkPlugins: PluggableList;
+	rehypePlugins: PluggableList;
+}): ReactNode {
+	return (
+		<MarkdownSourceContext.Provider value={source}>
+			<ReactMarkdown
+				remarkPlugins={remarkPlugins}
+				rehypePlugins={rehypePlugins}
+				components={MARKDOWN_COMPONENTS}
+			>
+				{source}
+			</ReactMarkdown>
+		</MarkdownSourceContext.Provider>
+	);
+});
 
 /**
  * 相对地址的解析（README 等仓库文档）：不带 scheme、不以 `#` 或 `//` 开头的 href / src 交给它（`/x` 在仓库文档里是仓库根路径）。
@@ -583,50 +758,62 @@ export const Markdown = memo(function Markdown({
 		el.addEventListener("click", onClick);
 		return () => el.removeEventListener("click", onClick);
 	}, [images]);
-	const doc = splitFrontmatter(text);
-	const source = (doc ? doc.body : text).replace(BLOB_RE, (_, sha: string) =>
-		assets.blob(sha),
-	);
-	const math = useMath(MATH_RE.test(source));
-	const remarkPlugins: PluggableList = [
-		remarkGfm,
-		...(document ? [] : [remarkBreaks]),
-		...(math?.remark ?? []),
-	];
-	if (mentions && mentions.names.length > 0)
-		remarkPlugins.push([remarkMentions, { names: mentions.names }]);
+	const doc = useMemo(() => splitFrontmatter(text), [text]);
+	const source = useMemo(() => {
+		const raw = doc ? doc.body : text;
+		return raw.includes("blob:sha256:")
+			? raw.replace(BLOB_RE, (_, sha: string) => assets.blob(sha))
+			: raw;
+	}, [doc, text, assets]);
+	const math = useMath(useMemo(() => MATH_RE.test(source), [source]));
+	const mentionNames = mentions?.names;
+	const remarkPlugins = useMemo<PluggableList>(() => {
+		const list: PluggableList = [
+			remarkGfm,
+			...(document ? [] : [remarkBreaks]),
+			...(math?.remark ?? []),
+		];
+		if (mentionNames && mentionNames.length > 0)
+			list.push([remarkMentions, { names: mentionNames }]);
+		return list;
+	}, [document, math, mentionNames]);
 	// 内嵌 HTML 先解析成元素再统一清洗；先清洗再交给 KaTeX，避免其输出被剥掉样式类
-	const rehypePlugins: PluggableList = [
-		...(document ? [rehypeRaw] : []),
-		[rehypeSanitize, schema],
-		...(math?.rehype ?? []),
-	];
+	const rehypePlugins = useMemo<PluggableList>(
+		() => [
+			...(document ? [rehypeRaw] : []),
+			[rehypeSanitize, schema],
+			...(math?.rehype ?? []),
+		],
+		[document, math],
+	);
+	const renderCtx = useMemo(() => ({ streaming, images }), [streaming, images]);
+	const chunks = useMemo(
+		() => (document ? [source] : splitMarkdownBlocks(source)),
+		[document, source],
+	);
+	const setRootRef = useCallback(
+		(el: HTMLDivElement | null) => {
+			root.current = el;
+			ctxRef(el);
+		},
+		[ctxRef],
+	);
 	return (
-		<div
-			ref={(el) => {
-				root.current = el;
-				ctxRef(el);
-			}}
-			className={document ? "md md-doc" : "md"}
-		>
+		<div ref={setRootRef} className={document ? "md md-doc" : "md"}>
 			{doc && <FrontmatterFields fields={doc.fields} />}
 			<RelativeUrlContext.Provider value={relativeTo ?? null}>
 				<MentionContext.Provider value={mentions ?? null}>
-					<MarkdownSourceContext.Provider value={source}>
-						<ReactMarkdown
-							remarkPlugins={remarkPlugins}
-							rehypePlugins={rehypePlugins}
-							components={
-								!images
-									? NO_IMAGE_COMPONENTS
-									: streaming
-										? STREAMING_COMPONENTS
-										: STATIC_COMPONENTS
-							}
-						>
-							{source}
-						</ReactMarkdown>
-					</MarkdownSourceContext.Provider>
+					<MarkdownRenderContext.Provider value={renderCtx}>
+						{chunks.map((chunk, idx) => (
+							<MemoMarkdownChunk
+								// biome-ignore lint/suspicious/noArrayIndexKey: 顶层块按文档顺序稳定追加，完成块不变
+								key={idx}
+								source={chunk}
+								remarkPlugins={remarkPlugins}
+								rehypePlugins={rehypePlugins}
+							/>
+						))}
+					</MarkdownRenderContext.Provider>
 				</MentionContext.Provider>
 			</RelativeUrlContext.Provider>
 			{lightbox && (

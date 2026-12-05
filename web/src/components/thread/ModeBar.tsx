@@ -3,6 +3,7 @@
  * 与扩展小部件；都嵌在线程输入坞的玻璃托盘里。
  */
 import {
+	memo,
 	type ReactNode,
 	useEffect,
 	useLayoutEffect,
@@ -10,13 +11,19 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useStore } from "zustand";
+import { type StoreApi, useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
 import { parseOmfgWidget } from "../../lib/omfg-rule";
 import type { OmpCommand } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { runModeCommand } from "../../state/actions";
-import { agentQueryable, getThreadStore, useThread } from "../../state/stores";
+import {
+	agentQueryable,
+	getThreadStore,
+	type ThreadStore,
+	useThread,
+} from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
@@ -108,10 +115,30 @@ function fitCount(widths: number[], avail: number): number {
  * 放不下的开关按顺序收进末尾的「更多」菜单，任何宽度下都不出现半截图标。
  * 宽度量的是一排不可见的同尺寸替身（不进无障碍树），开关开合、容器缩放时重算。
  */
-export function ModeStrip({ threadId }: { threadId: string }): ReactNode {
+/** 线程模式（vibe / loop）最近一次取数的时刻与 orb 解冻代数：切回缓存线程时跳过重复 RPC，orb 解冻后照常重拉。 */
+const MODE_CACHE_MS = 30_000;
+const modeFetched = new WeakMap<
+	StoreApi<ThreadStore>,
+	{ at: number; resumeRev: number }
+>();
+
+export const ModeStrip = memo(function ModeStrip({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
 	const { t } = useTranslation();
-	const state = useThread(threadId, (s) => s.state);
+	const state = useThread(
+		threadId,
+		useShallow((s) => ({
+			planModeEnabled: s.state?.planModeEnabled,
+			goal: s.state?.goal,
+			prewalkArmed: s.state?.prewalkArmed,
+			agentsPaused: s.state?.agentsPaused,
+		})),
+	);
 	const ready = useThread(threadId, agentQueryable);
+	const orbResumeRev = useThread(threadId, (s) => s.orbResumeRev);
 	const vibe = useThread(threadId, (s) => s.vibeEnabled);
 	const loop = useThread(threadId, (s) => s.loopMode);
 	const outerRef = useRef<HTMLDivElement>(null);
@@ -122,6 +149,15 @@ export function ModeStrip({ threadId }: { threadId: string }): ReactNode {
 	useEffect(() => {
 		if (!ready) return;
 		const store = getThreadStore(threadId);
+		const prev = modeFetched.get(store);
+		const now = Date.now();
+		if (
+			prev &&
+			prev.resumeRev === orbResumeRev &&
+			now - prev.at < MODE_CACHE_MS
+		)
+			return;
+		modeFetched.set(store, { at: now, resumeRev: orbResumeRev });
 		realtime.cmd(threadId, { type: "get_vibe_mode" }).then(
 			(d) => store.getState().patchLocal({ vibeEnabled: d.enabled }),
 			() => undefined,
@@ -130,7 +166,7 @@ export function ModeStrip({ threadId }: { threadId: string }): ReactNode {
 			(d) => store.getState().patchLocal({ loopMode: d }),
 			() => undefined,
 		);
-	}, [ready, threadId]);
+	}, [ready, threadId, orbResumeRev]);
 
 	useLayoutEffect(() => {
 		const outer = outerRef.current;
@@ -278,10 +314,14 @@ export function ModeStrip({ threadId }: { threadId: string }): ReactNode {
 			)}
 		</div>
 	);
-}
+});
 
 /** 压缩中、重试中、扩展状态与模式命令错误；什么都没有时不渲染。 */
-export function ModeStatus({ threadId }: { threadId: string }): ReactNode {
+export const ModeStatus = memo(function ModeStatus({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	const compaction = useThread(threadId, (s) => s.compaction);
 	const retry = useThread(threadId, (s) => s.retry);
@@ -317,7 +357,7 @@ export function ModeStatus({ threadId }: { threadId: string }): ReactNode {
 			)}
 		</span>
 	);
-}
+});
 
 function Widgets({
 	threadId,
@@ -376,19 +416,19 @@ function Widgets({
 }
 
 /** 输入框上方的扩展小部件（托盘里的一节）。 */
-export function AboveEditorWidgets({
+export const AboveEditorWidgets = memo(function AboveEditorWidgets({
 	threadId,
 }: {
 	threadId: string;
 }): ReactNode {
 	return <Widgets threadId={threadId} placement="aboveEditor" />;
-}
+});
 
 /** 输入框下方的扩展小部件（托盘里的一节）。 */
-export function BelowEditorWidgets({
+export const BelowEditorWidgets = memo(function BelowEditorWidgets({
 	threadId,
 }: {
 	threadId: string;
 }): ReactNode {
 	return <Widgets threadId={threadId} placement="belowEditor" />;
-}
+});

@@ -50,31 +50,33 @@ function openRun(name: string, kind: FleetItem["kind"], run: FleetRun) {
 export function useThreadFleet(threadId: string): Fleet {
 	const { jobs } = useThreadJobs(threadId);
 	const { nodes } = useSubagentTree(threadId);
-	const items = new Map<
-		string,
-		{ kind: FleetItem["kind"]; runs: FleetRun[] }
-	>();
-	const clashes = new Set<string>();
-	const add = (name: string, kind: FleetItem["kind"], run: FleetRun) => {
-		const item = items.get(name);
-		if (!item) items.set(name, { kind, runs: [run] });
-		else if (item.kind !== kind) clashes.add(name);
-		else item.runs.push(run);
-	};
-	for (const { row } of nodes)
-		add(row.id, "agent", {
-			status: AGENT_STATUS[subagentVisualState(row)],
-			...(row.file ? { file: row.file } : {}),
-		});
-	// 列表按启动顺序：复用的 id 各次运行依次排下
-	for (const job of jobs)
-		add(job.id, "job", {
-			status: JOB_STATUS[job.status],
-			key: job.key,
-			...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
-		});
-	for (const name of clashes) items.delete(name);
-	const sig = JSON.stringify([...items]);
+	const { items, sig } = useMemo(() => {
+		const map = new Map<
+			string,
+			{ kind: FleetItem["kind"]; runs: FleetRun[] }
+		>();
+		const clashes = new Set<string>();
+		const add = (name: string, kind: FleetItem["kind"], run: FleetRun) => {
+			const item = map.get(name);
+			if (!item) map.set(name, { kind, runs: [run] });
+			else if (item.kind !== kind) clashes.add(name);
+			else item.runs.push(run);
+		};
+		for (const { row } of nodes)
+			add(row.id, "agent", {
+				status: AGENT_STATUS[subagentVisualState(row)],
+				...(row.file ? { file: row.file } : {}),
+			});
+		// 列表按启动顺序：复用的 id 各次运行依次排下
+		for (const job of jobs)
+			add(job.id, "job", {
+				status: JOB_STATUS[job.status],
+				key: job.key,
+				...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
+			});
+		for (const name of clashes) map.delete(name);
+		return { items: map, sig: map.size === 0 ? "" : JSON.stringify([...map]) };
+	}, [jobs, nodes]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 按内容签名缓存，items 每次渲染都是新对象
 	return useMemo(() => ({ items, open: openRun }), [sig]);
 }

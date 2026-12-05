@@ -9,8 +9,7 @@
  * - `PickNotice`：用户选定后的可关闭提示条（C5）。HTML 画框画布给「让 Agent 统一到此方案」，用 `pickPrompt` 发给
  *   `sendTargets` 排在最前的线程（没有就交给首屏输入框）；设计画布由便签投递自动通知 agent，只提示「下一回合统一主题」。
  */
-import type { ReactNode } from "react";
-import { useState } from "react";
+import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
@@ -121,7 +120,7 @@ export interface GroupOverlayProps {
 	onPicked?(group: string): void;
 }
 
-export function GroupOverlay({
+export const GroupOverlay = memo(function GroupOverlay({
 	doc,
 	canvas,
 	cam,
@@ -129,7 +128,7 @@ export function GroupOverlay({
 	onPicked,
 }: GroupOverlayProps): ReactNode {
 	const { t } = useTranslation();
-	const spots = groupSpots(doc, canvas);
+	const spots = useMemo(() => groupSpots(doc, canvas), [doc, canvas]);
 	if (spots.length === 0) return null;
 	const z = cam.zoom;
 	// 方案标签在画框名称行之上
@@ -224,7 +223,7 @@ export function GroupOverlay({
 			})}
 		</div>
 	);
-}
+});
 
 /**
  * 用户选定方案后的提示条（C5）：`group` 还是已选定时显示，关掉或组不再选定时消失。

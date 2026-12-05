@@ -13,6 +13,7 @@ import {
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { ApiError, api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type GateData = Schemas["AssistantGate"];
 export type GateSettings = Schemas["AssistantGateSettings"];
@@ -90,7 +91,7 @@ export function useRealtimeGateSync(
 	useEffect(
 		() =>
 			client.onAssistantGateChanged(() => {
-				void qc.invalidateQueries({ queryKey: gateKeys.all });
+				invalidateRealtime(qc, client, { queryKey: gateKeys.all });
 			}),
 		[client, qc],
 	);

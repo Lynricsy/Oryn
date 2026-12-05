@@ -11,10 +11,12 @@
  * 面板与列表项的样式与 `/` 命令菜单一致。
  */
 import {
+	memo,
 	type ReactNode,
 	type RefObject,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -151,7 +153,7 @@ export function useRefMenu(o: {
  * （字仍由文本框绘制，文本框须是定位元素且排在本层之后）。`className` 传文本框的内边距与字号；
  * 滚动位置跟随 `inputRef`。没有引用时不渲染。
  */
-export function RefHighlight({
+export const RefHighlight = memo(function RefHighlight({
 	text,
 	className,
 	inputRef,
@@ -161,22 +163,28 @@ export function RefHighlight({
 	inputRef: RefObject<HTMLTextAreaElement | null>;
 }): ReactNode {
 	const layerRef = useRef<HTMLDivElement>(null);
-	const parts: ReactNode[] = [];
-	let last = 0;
-	for (const m of text.matchAll(REF_URL_RE)) {
-		parts.push(
-			text.slice(last, m.index),
-			<mark
-				key={m.index}
-				data-ref-url={m[0]}
-				className="rounded-sm bg-[color-mix(in_oklab,var(--brand)_22%,transparent)] text-transparent shadow-[0_0_0_2px_color-mix(in_oklab,var(--brand)_22%,transparent)]"
-			>
-				{m[0]}
-			</mark>,
-		);
-		last = m.index + m[0].length;
-	}
-	const shown = parts.length > 0;
+	const parts = useMemo(() => {
+		if (!text.includes("://")) return null;
+		const out: ReactNode[] = [];
+		let last = 0;
+		for (const m of text.matchAll(REF_URL_RE)) {
+			out.push(
+				text.slice(last, m.index),
+				<mark
+					key={m.index}
+					data-ref-url={m[0]}
+					className="rounded-sm bg-[color-mix(in_oklab,var(--brand)_22%,transparent)] text-transparent shadow-[0_0_0_2px_color-mix(in_oklab,var(--brand)_22%,transparent)]"
+				>
+					{m[0]}
+				</mark>,
+			);
+			last = m.index + m[0].length;
+		}
+		if (out.length === 0) return null;
+		out.push(text.slice(last));
+		return out;
+	}, [text]);
+	const shown = parts !== null;
 	useLayoutEffect(() => {
 		const input = inputRef.current;
 		const layer = layerRef.current;
@@ -185,11 +193,10 @@ export function RefHighlight({
 			layer.scrollTop = input.scrollTop;
 		};
 		sync();
-		input.addEventListener("scroll", sync);
+		input.addEventListener("scroll", sync, { passive: true });
 		return () => input.removeEventListener("scroll", sync);
-	});
-	if (!shown) return null;
-	parts.push(text.slice(last));
+	}, [shown, inputRef]);
+	if (!parts) return null;
 	return (
 		<div
 			ref={layerRef}
@@ -200,7 +207,7 @@ export function RefHighlight({
 			{parts}
 		</div>
 	);
-}
+});
 
 export function RefMenu({
 	entries,

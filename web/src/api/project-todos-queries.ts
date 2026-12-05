@@ -16,6 +16,7 @@ import { describeError } from "../components/ui/primitives";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { showToast } from "../state/toasts";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type ProjectTodo = Schemas["ProjectTodo"];
 export type ProjectTodoPatch = Schemas["ProjectTodoPatch"];
@@ -81,6 +82,7 @@ export function reorderTodos(
 export function useProjectTodos(projectId: string) {
 	return useQuery({
 		queryKey: projectTodoKeys.list(projectId),
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/todos", {
@@ -101,7 +103,9 @@ export function useRealtimeProjectTodosSync(
 	useEffect(
 		() =>
 			client.onProjectTodosChanged((projectId) => {
-				void qc.invalidateQueries(
+				invalidateRealtime(
+					qc,
+					client,
 					projectId
 						? { queryKey: projectTodoKeys.list(projectId) }
 						: {

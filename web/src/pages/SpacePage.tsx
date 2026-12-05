@@ -48,13 +48,15 @@ type SpaceTab = "chat" | "threads";
 /** 本 Space 线程的「进度签名」：归档、交付、增减时变化，用来让进度图重取。 */
 function useProgressRefresh(spaceId: string) {
 	const qc = useQueryClient();
-	const sig = useIndex((s) =>
-		Object.values(s.threads)
-			.filter((t) => t.spaceId === spaceId)
-			.map((t) => `${t.id}:${t.archivedAt ?? 0}:${t.shippedAt ?? 0}`)
-			.sort()
-			.join(","),
-	);
+	const sig = useIndex((s) => {
+		let parts: string[] | null = null;
+		for (const t of Object.values(s.threads)) {
+			if (t.spaceId !== spaceId) continue;
+			if (!parts) parts = [];
+			parts.push(`${t.id}:${t.archivedAt ?? 0}:${t.shippedAt ?? 0}`);
+		}
+		return parts ? parts.sort().join(",") : "";
+	});
 	const seen = useRef<string | null>(null);
 	useEffect(() => {
 		// 首次只记下签名（查询自己会拉）；之后签名变化才重取
@@ -327,6 +329,7 @@ export function SpacePage(): ReactNode {
 					variant="coordinator"
 					header={header}
 					subheader={tabs}
+					hidden={away}
 				/>
 			</div>
 			{tab === "threads" && (

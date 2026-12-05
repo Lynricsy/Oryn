@@ -298,6 +298,8 @@ export interface ThreadViewState {
 	notices: Notice[];
 	compaction: CompactionStatus | null;
 	retry: RetryStatus | null;
+	/** 最近一次 orb 从非 ready 恢复到 ready 的递增代数（供缓存的只读 RPC 在解冻后刷新）。 */
+	orbResumeRev: number;
 	commands: RpcAvailableSlashCommand[] | null;
 	btw: Record<string, RpcBtwHistoryRecord>;
 	/** btw topic 的展示顺序：与 Core `get_btw_history` 和 TUI 一致，按 createdAt 新的在前（同时刻按 id 升序）。 */
@@ -359,6 +361,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		notices: [],
 		compaction: null,
 		retry: null,
+		orbResumeRev: 0,
 		commands: null,
 		btw: {},
 		btwOrder: [],
@@ -539,13 +542,14 @@ export function mergeEntries(
 	// 条目按落盘顺序到达：盖住第 i 条在途消息时，它之前的已结束消息要么已被盖住，要么不会再落盘，一并清掉
 	const inflight = s.liveMessage ? [...s.landing, s.liveMessage] : s.landing;
 	let covered = -1;
-	let rowKeys = s.rowKeys;
+	let rowKeys: Record<number, string> | null = null;
 	for (const e of incoming) {
 		for (let i = inflight.length - 1; i > covered; i--) {
 			const m = inflight[i];
 			if (m && entryCoversMessage(e, m)) {
 				covered = i;
-				rowKeys = { ...rowKeys, [e.seq]: m.rowKey };
+				rowKeys ??= { ...s.rowKeys };
+				rowKeys[e.seq] = m.rowKey;
 				break;
 			}
 		}
@@ -557,7 +561,7 @@ export function mergeEntries(
 			...next,
 			landing: s.landing.slice(covered + 1),
 			liveMessage: covered >= s.landing.length ? null : s.liveMessage,
-			rowKeys,
+			rowKeys: rowKeys ?? s.rowKeys,
 		};
 	return removeTools(next, toolIds);
 }
@@ -1502,10 +1506,11 @@ function predictionChoices(v: unknown): string[] {
  */
 export function snapshotEffects(
 	snap: WsThreadSnapshot,
-	s: Pick<ThreadViewState, "btw">,
+	s: Pick<ThreadViewState, "btw" | "commands">,
 ): FrameEffect[] {
 	if (snap.agent.status !== "ready") return [];
-	const effects: FrameEffect[] = ["refresh_commands"];
+	const effects: FrameEffect[] = [];
+	if (s.commands === null) effects.push("refresh_commands");
 	if (!snap.agent.state) effects.push("refresh_state");
 	if (isRecord(snap.agent.queue)) {
 		const q = queueFrom(snap.agent.queue);

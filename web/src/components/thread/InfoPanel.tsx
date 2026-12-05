@@ -7,7 +7,7 @@
  *   以及报告 / btw 入口。
  */
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
@@ -709,8 +709,18 @@ function OrbSection({ threadId }: { threadId: string }) {
 	const workspace = useThread(threadId, (s) => s.thread?.workspace);
 	const working = useThread(threadId, (s) => s.thread?.state === "working");
 	const running = useThread(threadId, (s) => s.running);
-	const metrics = useOrbMetrics(orb?.state === "deleted" ? undefined : orb?.id);
+	const pollMetrics =
+		orb &&
+		orb.state !== "deleted" &&
+		orb.state !== "stopped" &&
+		orb.state !== "frozen";
+	const metrics = useOrbMetrics(pollMetrics ? orb.id : undefined);
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
+	const samples = metrics.data?.samples;
+	const cpuValues = useMemo(
+		() => (samples ? samples.map(cpuShare) : []),
+		[samples],
+	);
 	if (!orb) {
 		if (workspace)
 			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
@@ -721,7 +731,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 		);
 	}
 	const runner = orb.kind === "runner";
-	const samples = metrics.data?.samples ?? [];
+	const sampleList = samples ?? [];
 	const uptime =
 		orb.state === "ready" && orb.stateChangedAt
 			? formatUptime(Date.now() - orb.stateChangedAt, i18n.language)
@@ -748,7 +758,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 					<OrbEmblem
 						state={orb.state}
 						active={working}
-						cpu={samples.map(cpuShare)}
+						cpu={cpuValues}
 						fault={faults > 0}
 						label={faultLabel ? `${stateLabel} · ${faultLabel}` : stateLabel}
 						className="-my-0.5 -ml-0.5"
@@ -805,7 +815,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 				)}
 				<OrbSpecs threadId={threadId} orb={orb} />
 			</InfoBlock>
-			{orb.state !== "deleted" && <OrbMetricTiles samples={samples} />}
+			{orb.state !== "deleted" && <OrbMetricTiles samples={sampleList} />}
 		</>
 	);
 }
@@ -1284,9 +1294,10 @@ function useContextBreakdown(threadId: string) {
 	});
 	const { data, dataUpdatedAt, errorUpdatedAt, isFetching, refetch } = report;
 	useEffect(() => {
-		// 请求在途时等它落地再比较，避免重复发
-		if (!ready || !data || isFetching || fresh) return;
-		if (reportTokens.has(data) && reportTokens.get(data) === tokens) return;
+		// 请求在途或首次请求尚未结束时等它落地；首份报告失败后允许按 15s 节流恢复重试（WH1-12）
+		if (!ready || (!data && !errorUpdatedAt) || isFetching || fresh) return;
+		if (data && reportTokens.has(data) && reportTokens.get(data) === tokens)
+			return;
 		// 节流从上次请求落地（成功或失败）算起，失败后不会立刻重发
 		const wait =
 			Math.max(dataUpdatedAt, errorUpdatedAt) + CONTEXT_REFRESH_MS - Date.now();

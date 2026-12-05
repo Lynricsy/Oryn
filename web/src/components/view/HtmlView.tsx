@@ -50,8 +50,18 @@ export const OPEN_RETRY_MS = [500, 1500, 3000] as const;
 /** 跟随内容、还不知道高度时的初始高度。 */
 const INITIAL_HEIGHT = 160;
 
-/** 按 toolCallId 记住的上次高度（模块级：虚拟滚动、折叠展开后重新挂载不跳动）。 */
+/** 按 toolCallId 记住的上次高度（模块级 LRU 有界缓存，避免长会话无限增长，WX1-11）。 */
+const MAX_LAST_HEIGHTS = 200;
 const lastHeights = new Map<string, number>();
+
+function rememberHeight(id: string, height: number): void {
+	if (lastHeights.has(id)) lastHeights.delete(id);
+	else if (lastHeights.size >= MAX_LAST_HEIGHTS) {
+		const oldest = lastHeights.keys().next().value;
+		if (oldest !== undefined) lastHeights.delete(oldest);
+	}
+	lastHeights.set(id, height);
+}
 
 /** 视图主题变量 → 应用里的令牌（与 lib/svg-theme.ts 的映射一致，另加 --bg --font --mono --radius）。 */
 const THEME_SOURCE: Record<ViewThemeVar, string> = {
@@ -238,7 +248,7 @@ export function HtmlView({
 			ready: () => setPhase("ready"),
 			resize: (h) => {
 				const next = Math.round(Math.max(VIEW_MIN_HEIGHT, h));
-				lastHeights.set(toolCallId, next);
+				rememberHeight(toolCallId, next);
 				setContentHeight(next);
 			},
 			prompt: onPrompt,

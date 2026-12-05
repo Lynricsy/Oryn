@@ -3,7 +3,13 @@
  * + 最近 setup 记录。compact 全屏，其余是右侧整高面板；Esc / 关闭按钮 / 点遮罩关闭，打开时焦点进抽屉，关闭后还原。
  * 采样为空且窗口起点早于采样保留期时说明「采样已过保留期」。
  */
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -79,14 +85,51 @@ export function OrbDrawer({
 		samplesRetentionMs > 0 &&
 		from < Date.now() - samplesRetentionMs;
 	const span = (timeline.data?.to ?? Math.min(to, Date.now())) - from;
-	const fmtX = (x: number) =>
-		new Intl.DateTimeFormat(undefined, {
-			...(span > 2 * 86_400_000 ? { month: "numeric", day: "numeric" } : {}),
-			hour: "2-digit",
-			minute: "2-digit",
-			hourCycle: "h23",
-		}).format(x);
-	const memLimit = Math.max(0, ...samples.map((s) => s.memLimitMB));
+	const longSpan = span > 2 * 86_400_000;
+	const xFormatter = useMemo(
+		() =>
+			new Intl.DateTimeFormat(undefined, {
+				...(longSpan ? { month: "numeric", day: "numeric" } : {}),
+				hour: "2-digit",
+				minute: "2-digit",
+				hourCycle: "h23",
+			}),
+		[longSpan],
+	);
+	const fmtX = useCallback((x: number) => xFormatter.format(x), [xFormatter]);
+	const { memLimit, cpuPoints, memPoints } = useMemo(() => {
+		let maxMem = 0;
+		const cpu = new Array<{ x: number; ys: (number | null)[] }>(samples.length);
+		const mem = new Array<{ x: number; ys: (number | null)[] }>(samples.length);
+		for (let i = 0; i < samples.length; i++) {
+			const s = samples[i];
+			if (!s) continue;
+			if (s.memLimitMB > maxMem) maxMem = s.memLimitMB;
+			cpu[i] = { x: s.ts, ys: [cpuShare(s)] };
+			mem[i] = { x: s.ts, ys: [s.memUsedMB] };
+		}
+		return { memLimit: maxMem, cpuPoints: cpu, memPoints: mem };
+	}, [samples]);
+	const cpuSeries = useMemo(
+		() => [
+			{
+				key: "cpu",
+				label: t("stats.orbs.drawer.cpu"),
+				color: "--viz-1",
+			},
+		],
+		[t],
+	);
+	const memSeries = useMemo(
+		() => [
+			{
+				key: "mem",
+				label: t("stats.orbs.drawer.memUsed"),
+				color: "--viz-3",
+			},
+		],
+		[t],
+	);
 	return createPortal(
 		<div ref={hostRef} className="fixed inset-0 z-50 flex justify-end">
 			{!compact && (
@@ -143,14 +186,8 @@ export function OrbDrawer({
 							<Card title={t("stats.orbs.drawer.cpu")}>
 								<LineChart
 									ariaLabel={t("stats.orbs.drawer.cpu")}
-									points={samples.map((s) => ({ x: s.ts, ys: [cpuShare(s)] }))}
-									series={[
-										{
-											key: "cpu",
-											label: t("stats.orbs.drawer.cpu"),
-											color: "--viz-1",
-										},
-									]}
+									points={cpuPoints}
+									series={cpuSeries}
 									yFloor={100}
 									formatX={fmtX}
 									formatY={formatPercent}
@@ -159,14 +196,8 @@ export function OrbDrawer({
 							<Card title={t("stats.orbs.drawer.memory")}>
 								<LineChart
 									ariaLabel={t("stats.orbs.drawer.memory")}
-									points={samples.map((s) => ({ x: s.ts, ys: [s.memUsedMB] }))}
-									series={[
-										{
-											key: "mem",
-											label: t("stats.orbs.drawer.memUsed"),
-											color: "--viz-3",
-										},
-									]}
+									points={memPoints}
+									series={memSeries}
 									yFloor={memLimit > 0 ? memLimit : undefined}
 									formatX={fmtX}
 									formatY={formatMemoryMB}

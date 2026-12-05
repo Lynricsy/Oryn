@@ -1,7 +1,8 @@
 /** 报告对话框共用的小件：加载 / 失败态、分区标题、卡片、读数格、计时器。与上下文报告同一套卡片外观。 */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../../../i18n";
+import { useSharedClock } from "../../../lib/clock";
 import { Callout } from "../../ui/data";
 import { Button, describeError, Spinner } from "../../ui/primitives";
 
@@ -119,16 +120,9 @@ export function StatGrid({
 	);
 }
 
-/** `active` 时每 `ms` 毫秒返回一次新的当前时刻（运行中的时长随之走动）。 */
+/** `active` 时每 `ms` 毫秒返回一次新的当前时刻（共享全局可见性时钟，后台停表）。 */
 export function useTicker(active: boolean, ms = 1000): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!active) return;
-		setNow(Date.now());
-		const timer = setInterval(() => setNow(Date.now()), ms);
-		return () => clearInterval(timer);
-	}, [active, ms]);
-	return now;
+	return useSharedClock(ms, active);
 }
 
 /**

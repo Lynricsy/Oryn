@@ -89,11 +89,34 @@ export function getComposerDraft(threadId: string): ComposerDraft {
 	return drafts.getState()[threadId] ?? EMPTY;
 }
 
+function isEmptyDraft(d: ComposerDraft): boolean {
+	return (
+		d.text === "" &&
+		d.error === null &&
+		d.selection === null &&
+		d.editorText === null &&
+		d.inFlight === null &&
+		d.quote === null &&
+		d.artifactSelection === null &&
+		d.insert === null
+	);
+}
+
 export function patchComposerDraft(
 	threadId: string,
 	patch: Partial<ComposerDraft>,
 ): void {
-	drafts.setState({ [threadId]: { ...getComposerDraft(threadId), ...patch } });
+	const next = { ...getComposerDraft(threadId), ...patch };
+	// 所有字段回到初始空态时直接回收该线程槽位，避免跨线程切换长期累积空记录（WA1-10）
+	if (isEmptyDraft(next)) {
+		const cur = drafts.getState();
+		if (!(threadId in cur)) return;
+		const rest = { ...cur };
+		delete rest[threadId];
+		drafts.setState(rest, true);
+		return;
+	}
+	drafts.setState({ [threadId]: next });
 }
 
 export function useComposerDraft<T>(

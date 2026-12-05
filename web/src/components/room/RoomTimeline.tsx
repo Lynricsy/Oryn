@@ -168,9 +168,13 @@ export function RoomTimeline({
 					: nameOf(m.botId ?? ""),
 		[nameOf, t],
 	);
+	// 按稳定名字签名缓存 mentions：成员 working 状态变化不再新建 mentions 对象，避免击穿整条房间历史所有 <Markdown> 的 memo
+	const mentionNamesKey = room.members
+		.map((m) => `@${mentionName(nameOf(m.botId))}`)
+		.join("\0");
 	const mentions = useMemo<MarkdownMentions>(() => {
 		const names = [
-			...room.members.map((m) => `@${mentionName(nameOf(m.botId))}`),
+			...(mentionNamesKey ? mentionNamesKey.split("\0") : []),
 			"@所有人",
 			"@everyone",
 			"@all",
@@ -187,7 +191,7 @@ export function RoomTimeline({
 				</span>
 			),
 		};
-	}, [room.members, nameOf]);
+	}, [mentionNamesKey]);
 
 	const scrollToEnd = useCallback((smooth: boolean) => {
 		const el = scrollRef.current;
@@ -204,9 +208,14 @@ export function RoomTimeline({
 			glide.current = 0;
 			const box = scrollRef.current;
 			if (!box || !stick.current || now < intentUntil.current) return;
+			const elapsed = now - last;
+			if (elapsed < 14) {
+				glide.current = requestAnimationFrame(tick);
+				return;
+			}
 			const left = box.scrollHeight - box.clientHeight - box.scrollTop;
 			if (left <= 0.5) return;
-			const dt = Math.min(48, Math.max(0, now - last));
+			const dt = Math.min(48, Math.max(0, elapsed));
 			last = now;
 			const step = left * (1 - Math.exp(-dt / FOLLOW_TAU));
 			box.scrollTop =

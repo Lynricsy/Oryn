@@ -4,18 +4,23 @@ import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/mona-sans/index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "../i18n";
+import { ensureInitialLocale } from "../i18n";
 import { installNoFocusZoom } from "../lib/viewport";
 import { installTheme } from "../state/theme";
 import { Launcher } from "./Launcher";
 
-const root = document.getElementById("root");
-if (!root) throw new Error("缺少 #root 挂载点");
-installTheme();
-// iOS 移动壳的连接页也有地址输入框：聚焦时不自动放大整页
-installNoFocusZoom();
-createRoot(root).render(
-	<StrictMode>
-		<Launcher />
-	</StrictMode>,
-);
+async function boot() {
+	const root = document.getElementById("root");
+	if (!root) throw new Error("缺少 #root 挂载点");
+	installTheme();
+	// iOS 移动壳的连接页也有地址输入框：聚焦时不自动放大整页
+	installNoFocusZoom();
+	await ensureInitialLocale();
+	createRoot(root).render(
+		<StrictMode>
+			<Launcher />
+		</StrictMode>,
+	);
+}
+
+void boot();

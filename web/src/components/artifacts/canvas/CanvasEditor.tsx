@@ -568,20 +568,45 @@ export function CanvasEditor({
 		}
 	}, [clearSelectionSeq]);
 
-	// 滚轮：平移；Ctrl / ⌘（含触控板捏合）缩放。React 的 onWheel 是被动监听，不能 preventDefault
+	// 滚轮：平移；Ctrl / ⌘（含触控板捏合）缩放。同一帧内的多次滚轮事件合并为一次 setCam，减少整画布重渲染
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 画布区出现后才有元素可挂
 	useEffect(() => {
 		const el = stageRef.current;
 		if (!el) return;
+		let wheelRaf = 0;
+		let queue: Array<{
+			e: WheelEvent;
+			x: number;
+			y: number;
+			h: number;
+		}> = [];
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
 			const r = el.getBoundingClientRect();
-			setCam((c) =>
-				wheelCamera(c, e, e.clientX - r.left, e.clientY - r.top, r.height),
-			);
+			queue.push({
+				e,
+				x: e.clientX - r.left,
+				y: e.clientY - r.top,
+				h: r.height,
+			});
+			if (wheelRaf) return;
+			wheelRaf = requestAnimationFrame(() => {
+				wheelRaf = 0;
+				const batch = queue;
+				queue = [];
+				setCam((c) => {
+					let next = c;
+					for (const item of batch)
+						next = wheelCamera(next, item.e, item.x, item.y, item.h);
+					return next;
+				});
+			});
 		};
 		el.addEventListener("wheel", onWheel, { passive: false });
-		return () => el.removeEventListener("wheel", onWheel);
+		return () => {
+			cancelAnimationFrame(wheelRaf);
+			el.removeEventListener("wheel", onWheel);
+		};
 	}, [stageShown]);
 
 	const onLink = useCallback(
@@ -1086,11 +1111,19 @@ export function CanvasEditor({
 	});
 
 	const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+		const g = gesture.current;
+		// 空闲指针悬停且不在评论 / 选元素模式时直接返回，避免每像素调用 getBoundingClientRect() 触发强制布局
+		if (
+			!g &&
+			!(e.pointerType === "touch" && touches.current.has(e.pointerId)) &&
+			tool !== "comment" &&
+			!selectElementMode
+		)
+			return;
 		const s = screenPoint(e);
 		const p = toWorld(cam, s.x, s.y);
 		if (e.pointerType === "touch" && touches.current.has(e.pointerId))
 			touches.current.set(e.pointerId, s);
-		const g = gesture.current;
 		if (!g) {
 			if (tool === "comment" || selectElementMode) hoverComment(p);
 			return;

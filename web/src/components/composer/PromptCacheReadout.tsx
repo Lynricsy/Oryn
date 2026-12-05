@@ -11,6 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import {
 	type FocusEvent,
+	memo,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -77,14 +78,22 @@ const WARMING_REASON_KEYS: Record<string, WarmingReasonKey | undefined> = {
 	"refresh missed the cache": "refreshMissed",
 };
 
-/** 最近一条续缓存提示的 key：续期开始与结束都要重新取数。 */
+const warmingNoticeCache = new WeakMap<ThreadViewState["notices"], string>();
+
+/** 最近一条续缓存提示的 key：续期开始与结束都要重新取数。按 notices 引用缓存，避免流式帧反复反向扫描。 */
 function lastWarmingNotice(s: ThreadViewState): string {
+	const cached = warmingNoticeCache.get(s.notices);
+	if (cached !== undefined) return cached;
+	let found = "";
 	for (let i = s.notices.length - 1; i >= 0; i--) {
 		const n = s.notices[i];
-		if (n?.kind === "cache_warming_start" || n?.kind === "cache_warming_end")
-			return n.key;
+		if (n?.kind === "cache_warming_start" || n?.kind === "cache_warming_end") {
+			found = n.key;
+			break;
+		}
 	}
-	return "";
+	warmingNoticeCache.set(s.notices, found);
+	return found;
 }
 
 /** 需要重新取数的信号：活动会话的条目、续缓存进展、模型与思考级别（换了会让缓存失效）。 */
@@ -96,12 +105,14 @@ function refreshSignal(s: ThreadViewState): string {
 function usePromptCache(threadId: string) {
 	const qc = useQueryClient();
 	const queryable = useThread(threadId, agentQueryable);
+	const orbResumeRev = useThread(threadId, (s) => s.orbResumeRev);
 	const signal = useThread(threadId, refreshSignal);
 	const query = useQuery({
 		queryKey: ["rpc", threadId, "prompt-cache"],
-		// orb 冻结 / 停机时不问（控制面会拒绝且不重放）；恢复后随 enabled 自然重取
+		// orb 冻结 / 停机时不问（控制面会拒绝且不重放）；恢复后随 orbResumeRev 重取
 		enabled: queryable,
 		retry: false,
+		staleTime: 15_000,
 		refetchOnWindowFocus: false,
 		queryFn: () =>
 			realtime.cmd(threadId, {
@@ -116,6 +127,12 @@ function usePromptCache(threadId: string) {
 			}),
 		[qc, threadId],
 	);
+	const seenRev = useRef(orbResumeRev);
+	useEffect(() => {
+		if (seenRev.current === orbResumeRev) return;
+		seenRev.current = orbResumeRev;
+		if (queryable) refetch();
+	}, [orbResumeRev, queryable, refetch]);
 
 	// 首次挂载由查询自己取；之后信号每变一次（合并 1.5 秒）取一次
 	const lastSignal = useRef(signal);
@@ -329,7 +346,7 @@ function DetailCard({
 	);
 }
 
-export function PromptCacheReadout({
+export const PromptCacheReadout = memo(function PromptCacheReadout({
 	threadId,
 }: {
 	threadId: string;
@@ -463,4 +480,4 @@ export function PromptCacheReadout({
 			)}
 		</>
 	);
-}
+});

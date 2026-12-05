@@ -39,6 +39,7 @@ import {
 	useNativeTabBarShown,
 } from "../../lib/native-tab-bar";
 import { SECTION_ORDER, type SectionId } from "../../lib/sections";
+import { preloadRouteForPath } from "../../routes/preload";
 import { useConnection, useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { StatusDot } from "../ui/data";
@@ -236,7 +237,10 @@ export function SectionTabBar({
 		};
 		read();
 		const mo = new MutationObserver(read);
-		mo.observe(root, { attributes: true });
+		mo.observe(root, {
+			attributes: true,
+			attributeFilter: ["data-theme", "data-accent", "class"],
+		});
 		const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
 		mq?.addEventListener("change", read);
 		return () => {
@@ -343,6 +347,11 @@ export function SectionTabBar({
 								tabIndex={hidden ? -1 : undefined}
 								aria-current={on ? "true" : undefined}
 								title={t("sections.tabTitle", { label, keys })}
+								onPointerEnter={() => {
+									if (key === "assistant") preloadRouteForPath("/assistant");
+									else if (key === "projects") preloadRouteForPath("/projects");
+									else if (key === "more") preloadRouteForPath("/settings");
+								}}
 								onClick={() => tap(key)}
 								className={`relative z-10 flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full text-2xs leading-none transition-colors duration-150 ${on ? "font-semibold text-accent-ink" : "font-medium text-muted hover:text-fg"}`}
 							>

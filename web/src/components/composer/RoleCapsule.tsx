@@ -6,7 +6,13 @@
  * 新线程还没有会话，role 列表不向 agent 要：名字、头像、选择器读 `settings/role-identities`，模型按中央目录
  * 照 omp 的规则解析（`lib/model-roles.ts`）；列表读不到时按 omp 默认的 cycleOrder 列出内置 role。
  */
-import { type ReactElement, type ReactNode, useMemo, useState } from "react";
+import {
+	memo,
+	type ReactElement,
+	type ReactNode,
+	useMemo,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useAssistantSettings } from "../../api/assistant-queries";
 import type { Schemas } from "../../api/client";
@@ -38,6 +44,7 @@ import {
 	sessionStartThinking,
 	switchedThinking,
 } from "../../lib/model-roles";
+import { roleLabel } from "../../lib/role-label";
 import { useBreakpoint } from "../../lib/viewport";
 import { modelCapsOf } from "../../state/model-caps";
 import { useTheme } from "../../state/theme";
@@ -55,7 +62,6 @@ import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { CornerLevel } from "../ui/ThinkingDial";
 import { PillButton } from "./PillButton";
-import { roleLabel } from "./RoleTrack";
 
 /** 新对话的对象：全局助手（可指定模型）、某个 role、或指定的模型（普通线程）。 */
 export type Target =
@@ -259,7 +265,7 @@ function AssistantFace({ size }: { size: number }): ReactNode {
 	);
 }
 
-export function RoleCapsule({
+export const RoleCapsule = memo(function RoleCapsule({
 	value,
 	onChange,
 	allowAssistant,
@@ -294,7 +300,9 @@ export function RoleCapsule({
 	const close = () => setOpen(false);
 	const roles = useRoleOptions();
 	const assistant = useAssistantIdentity(allowAssistant);
-	const assistantSettings = useAssistantSettings(allowAssistant);
+	const assistantSettings = useAssistantSettings(
+		allowAssistant && (open || value.kind === "assistant"),
+	);
 	const catalog = useModelCatalog();
 	const assistantName = assistant.name || t("tabBar.assistant");
 	const assistantDefaultModel: ModelRef | undefined = useMemo(() => {
@@ -408,56 +416,59 @@ export function RoleCapsule({
 			: value.kind === "role"
 				? entryKey(pickedRole ?? value.role)
 				: modelKey(value.model);
-	const entries: PickerEntry[] = [
-		...(allowAssistant
-			? [
-					{
-						key: "assistant",
-						name: assistantName,
-						face: <AssistantFace size={18} />,
-						model: assistantDefaultModel,
-						hint: t("roleCapsule.assistantHint"),
-						// 全局助手与 role 同列、头像也相似：名字后加主题色闪光标记；改过名时再写出「助手」
-						mark: {
-							label: t("tabBar.assistant"),
-							text:
-								assistantName === t("tabBar.assistant")
-									? undefined
-									: t("modelPicker.assistantMark"),
-						},
-						level:
-							value.kind === "assistant"
-								? shownLevel
-								: defaultLevelOf({ kind: "assistant" }),
-					},
-				]
-			: []),
-		...roles
-			.filter((r) => !(defaultAs && r.role === "default"))
-			.map(
-				(r): PickerEntry => ({
-					key: r.role,
-					name: r.name,
-					face: <RoleFace option={r} size={18} />,
-					model: r.model,
-					level: pickedRole === r.role ? shownLevel : r.thinking,
-					// default 指向的 role 标「默认」；解析出模型的别名 role 标它指向的 role
-					badge:
-						r.role === defaultTo
-							? t("modelPicker.default")
-							: r.alias && r.model
-								? r.alias.name
-								: undefined,
-					// 解析不出模型时给原始选择器或「未配置」（default 未配置 = omp 的默认模型）
-					hint:
-						r.selector ??
-						(r.role === "default"
-							? t("newThread.defaultModel")
-							: t("roles.unconfigured")),
-					data: { role: r.role },
-				}),
-			),
-	];
+	// 弹层未展开时不构造 PickerEntry 与头像 JSX，避免首屏键入每一字符反复分配列表
+	const entries: PickerEntry[] = open
+		? [
+				...(allowAssistant
+					? [
+							{
+								key: "assistant",
+								name: assistantName,
+								face: <AssistantFace size={18} />,
+								model: assistantDefaultModel,
+								hint: t("roleCapsule.assistantHint"),
+								// 全局助手与 role 同列、头像也相似：名字后加主题色闪光标记；改过名时再写出「助手」
+								mark: {
+									label: t("tabBar.assistant"),
+									text:
+										assistantName === t("tabBar.assistant")
+											? undefined
+											: t("modelPicker.assistantMark"),
+								},
+								level:
+									value.kind === "assistant"
+										? shownLevel
+										: defaultLevelOf({ kind: "assistant" }),
+							},
+						]
+					: []),
+				...roles
+					.filter((r) => !(defaultAs && r.role === "default"))
+					.map(
+						(r): PickerEntry => ({
+							key: r.role,
+							name: r.name,
+							face: <RoleFace option={r} size={18} />,
+							model: r.model,
+							level: pickedRole === r.role ? shownLevel : r.thinking,
+							// default 指向的 role 标「默认」；解析出模型的别名 role 标它指向的 role
+							badge:
+								r.role === defaultTo
+									? t("modelPicker.default")
+									: r.alias && r.model
+										? r.alias.name
+										: undefined,
+							// 解析不出模型时给原始选择器或「未配置」（default 未配置 = omp 的默认模型）
+							hint:
+								r.selector ??
+								(r.role === "default"
+									? t("newThread.defaultModel")
+									: t("roles.unconfigured")),
+							data: { role: r.role },
+						}),
+					),
+			]
+		: [];
 
 	/** 选择器里的一项 → 新对话的对象；全局助手下的模型项是「助手改用此模型」。 */
 	const toTarget = (p: PickTarget): Target | undefined => {
@@ -555,4 +566,4 @@ export function RoleCapsule({
 			)}
 		</span>
 	);
-}
+});

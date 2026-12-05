@@ -50,7 +50,7 @@ import { FileViewer } from "./FileViewer";
 import {
 	isOrbdOutdated,
 	type RetryWait,
-	useElementWidth,
+	useWidthAtLeast,
 	withWakeRetry,
 } from "./hooks";
 import {
@@ -145,8 +145,7 @@ export function FileBrowser({
 }): ReactNode {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
-	const width = useElementWidth(hostRef, SPLIT_MIN_WIDTH);
-	const split = width >= SPLIT_MIN_WIDTH;
+	const split = useWidthAtLeast(hostRef, SPLIT_MIN_WIDTH, SPLIT_MIN_WIDTH);
 
 	const [sourceRoots, setSourceRoots] = useState<SourceRoots[] | null>(null);
 	const [wait, setWait] = useState<RetryWait | null>(null);
@@ -343,7 +342,29 @@ export function FileBrowser({
 		refreshAll();
 	}, [refreshKey]);
 
-	const uploads = useUploads((dir) => void loadDir(dir));
+	// 同一批上传多个文件到同一目录时合并刷新请求，避免每完成一个文件重拉一次目录（WU2-20）
+	const uploadRefreshDirs = useRef(new Set<string>());
+	const uploadRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(
+		() => () => {
+			if (uploadRefreshTimer.current !== null) {
+				clearTimeout(uploadRefreshTimer.current);
+				uploadRefreshTimer.current = null;
+			}
+			uploadRefreshDirs.current.clear();
+		},
+		[],
+	);
+	const uploads = useUploads((dir) => {
+		uploadRefreshDirs.current.add(dir);
+		if (uploadRefreshTimer.current !== null) return;
+		uploadRefreshTimer.current = setTimeout(() => {
+			uploadRefreshTimer.current = null;
+			const dirs = [...uploadRefreshDirs.current];
+			uploadRefreshDirs.current.clear();
+			for (const d of dirs) void loadDir(d);
+		}, 120);
+	});
 
 	const select = (path: string | null) => {
 		if (!root) return;

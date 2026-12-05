@@ -8,24 +8,57 @@ import { Spinner } from "./components/ui/primitives";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { HomePage } from "./pages/HomePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
-import { ThreadPage } from "./pages/ThreadPage";
+import {
+	loadArtifactOpenPage,
+	loadArtifactPage,
+	loadArtifactsPage,
+	loadAssistantComputerPage,
+	loadAssistantPage,
+	loadAuthPages,
+	loadBoxesPage,
+	loadBoxPage,
+	loadBranchesPage,
+	loadCommitsPage,
+	loadFilesPage,
+	loadInboxPage,
+	loadProjectCreatePage,
+	loadProjectHomePage,
+	loadProjectSettingsPage,
+	loadProjectsOverviewPage,
+	loadProjectThreadsPage,
+	loadProvidersOverviewPage,
+	loadRoomPage,
+	loadSettingsPage,
+	loadSharePage,
+	loadSpacePage,
+	loadStatsPage,
+	loadTagsPage,
+	loadThreadPage,
+	preloadThreadPage,
+} from "./routes/preload";
+
+export { preloadThreadPage };
+
+const ThreadPage = lazy(() =>
+	loadThreadPage().then((m) => ({ default: m.ThreadPage })),
+);
 
 // Space 页与助手页（M9）：协调对话不常开，按需加载
 const SpacePage = lazy(() =>
-	import("./pages/SpacePage").then((m) => ({ default: m.SpacePage })),
+	loadSpacePage().then((m) => ({ default: m.SpacePage })),
 );
 const AssistantPage = lazy(() =>
-	import("./pages/AssistantPage").then((m) => ({ default: m.AssistantPage })),
+	loadAssistantPage().then((m) => ({ default: m.AssistantPage })),
 );
 // 助手的电脑（M19）：状态、文件与桌面
 const AssistantComputerPage = lazy(() =>
-	import("./pages/AssistantComputerPage").then((m) => ({
+	loadAssistantComputerPage().then((m) => ({
 		default: m.AssistantComputerPage,
 	})),
 );
 // 群聊房间（M46）：多个 Bot 与主人当面讨论
 const RoomPage = lazy(() =>
-	import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })),
+	loadRoomPage().then((m) => ({ default: m.RoomPage })),
 );
 // 事项（M49）：`/items/:n` 解析所属 Bot，跳到它的主线打开事项对话框
 const WorkItemPage = lazy(() =>
@@ -34,105 +67,85 @@ const WorkItemPage = lazy(() =>
 
 // 项目分区（M9.6 / M24）：总览、新建、项目主页、线程子页与项目设置
 const ProjectsOverviewPage = lazy(() =>
-	import("./pages/projects/ProjectsOverviewPage").then((m) => ({
+	loadProjectsOverviewPage().then((m) => ({
 		default: m.ProjectsOverviewPage,
 	})),
 );
 const ProjectCreatePage = lazy(() =>
-	import("./pages/projects/ProjectCreatePage").then((m) => ({
-		default: m.ProjectCreatePage,
-	})),
+	loadProjectCreatePage().then((m) => ({ default: m.ProjectCreatePage })),
 );
 const ProjectHomePage = lazy(() =>
-	import("./pages/projects/ProjectHomePage").then((m) => ({
-		default: m.ProjectHomePage,
-	})),
+	loadProjectHomePage().then((m) => ({ default: m.ProjectHomePage })),
 );
 const ProjectThreadsPage = lazy(() =>
-	import("./pages/projects/ProjectThreadsPage").then((m) => ({
-		default: m.ProjectThreadsPage,
-	})),
+	loadProjectThreadsPage().then((m) => ({ default: m.ProjectThreadsPage })),
 );
 // 仓库子页（M24 阶段 ②）：提交、分支、标签、文件
 const CommitsPage = lazy(() =>
-	import("./pages/projects/repo/CommitsPage").then((m) => ({
-		default: m.CommitsPage,
-	})),
+	loadCommitsPage().then((m) => ({ default: m.CommitsPage })),
 );
 const BranchesPage = lazy(() =>
-	import("./pages/projects/repo/BranchesPage").then((m) => ({
-		default: m.BranchesPage,
-	})),
+	loadBranchesPage().then((m) => ({ default: m.BranchesPage })),
 );
 const TagsPage = lazy(() =>
-	import("./pages/projects/repo/TagsPage").then((m) => ({
-		default: m.TagsPage,
-	})),
+	loadTagsPage().then((m) => ({ default: m.TagsPage })),
 );
 const FilesPage = lazy(() =>
-	import("./pages/projects/repo/FilesPage").then((m) => ({
-		default: m.FilesPage,
-	})),
+	loadFilesPage().then((m) => ({ default: m.FilesPage })),
 );
 const ProjectSettingsPage = lazy(() =>
-	import("./pages/projects/settings/ProjectSettingsPage").then((m) => ({
-		default: m.ProjectSettingsPage,
-	})),
+	loadProjectSettingsPage().then((m) => ({ default: m.ProjectSettingsPage })),
 );
 
 // 统计页（M10）：全宽数据页，图表与表格都在这一个分块里
 const StatsPage = lazy(() =>
-	import("./pages/StatsPage").then((m) => ({ default: m.StatsPage })),
+	loadStatsPage().then((m) => ({ default: m.StatsPage })),
 );
 
 // 收件箱：跨线程的「需要你」总览（数据取实时索引）
 const InboxPage = lazy(() =>
-	import("./pages/InboxPage").then((m) => ({ default: m.InboxPage })),
+	loadInboxPage().then((m) => ({ default: m.InboxPage })),
 );
 
 // Artifacts（M14）：整页查看器
 const ArtifactPage = lazy(() =>
-	import("./pages/ArtifactPage").then((m) => ({ default: m.ArtifactPage })),
+	loadArtifactPage().then((m) => ({ default: m.ArtifactPage })),
 );
 // Artifacts（M14）：总览页与最近删除
 const ArtifactsPage = lazy(() =>
-	import("./pages/ArtifactsPage").then((m) => ({ default: m.ArtifactsPage })),
+	loadArtifactsPage().then((m) => ({ default: m.ArtifactsPage })),
 );
 // Artifacts（M14）：私有发布页的登录中转（换授权后跳回发布页）
 const ArtifactOpenPage = lazy(() =>
-	import("./pages/ArtifactOpenPage").then((m) => ({
-		default: m.ArtifactOpenPage,
-	})),
+	loadArtifactOpenPage().then((m) => ({ default: m.ArtifactOpenPage })),
 );
 // Boxes（M23）：总览页与单台 box
 const BoxesPage = lazy(() =>
-	import("./pages/BoxesPage").then((m) => ({ default: m.BoxesPage })),
+	loadBoxesPage().then((m) => ({ default: m.BoxesPage })),
 );
-const BoxPage = lazy(() =>
-	import("./pages/BoxPage").then((m) => ({ default: m.BoxPage })),
-);
+const BoxPage = lazy(() => loadBoxPage().then((m) => ({ default: m.BoxPage })));
 // Provider 总览：节点状态、Orb 计数、内存/存储/CPU 监控面板
 const ProvidersOverviewPage = lazy(() =>
-	import("./pages/ProvidersOverviewPage").then((m) => ({
+	loadProvidersOverviewPage().then((m) => ({
 		default: m.ProvidersOverviewPage,
 	})),
 );
 
 // 不常用的页面（认证、设置、匿名分享页）按需加载
 const SetupPage = lazy(() =>
-	import("./pages/AuthPages").then((m) => ({ default: m.SetupPage })),
+	loadAuthPages().then((m) => ({ default: m.SetupPage })),
 );
 const LoginPage = lazy(() =>
-	import("./pages/AuthPages").then((m) => ({ default: m.LoginPage })),
+	loadAuthPages().then((m) => ({ default: m.LoginPage })),
 );
 const PairPage = lazy(() =>
-	import("./pages/AuthPages").then((m) => ({ default: m.PairPage })),
+	loadAuthPages().then((m) => ({ default: m.PairPage })),
 );
 const SettingsPage = lazy(() =>
-	import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+	loadSettingsPage().then((m) => ({ default: m.SettingsPage })),
 );
 const SharePage = lazy(() =>
-	import("./pages/SharePage").then((m) => ({ default: m.SharePage })),
+	loadSharePage().then((m) => ({ default: m.SharePage })),
 );
 
 /** 旧设置地址 → 新分区，保留查询串与锚点（GitHub OAuth 回调带 `?connected=` / `?error=`）。 */

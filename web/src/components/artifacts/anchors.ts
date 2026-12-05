@@ -178,6 +178,26 @@ export function pinsOf(
 	return pins;
 }
 
+/** 单次排序后按页面 path 批量归组图钉，供画布多画框以 O(1) 查询（WR1-13）。 */
+export function groupPinsByPath(
+	threads: readonly ArtifactCommentThread[],
+): Map<string, SelectPin[]> {
+	const out = new Map<string, SelectPin[]>();
+	if (threads.length === 0) return out;
+	for (const { thread, n } of orderThreads(threads).open) {
+		const a = thread.anchor;
+		if (a.offset === null || a.missing) continue;
+		let list = out.get(a.path);
+		if (!list) {
+			list = [];
+			out.set(a.path, list);
+		}
+		if (list.length < MAX_SELECT_PINS)
+			list.push({ n, src: a.offset, answered: isAnswered(thread) });
+	}
+	return out;
+}
+
 /** 评论锚点 → 查看器锚点（`anchor-pins`、`anchor-locate` 用）。 */
 export function viewerAnchorOf(a: ArtifactCommentAnchor): ViewerAnchor {
 	return {

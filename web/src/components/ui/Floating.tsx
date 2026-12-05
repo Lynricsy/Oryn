@@ -129,11 +129,12 @@ export function Floating({
 		if (SUPPORTS_POPOVER && !node.matches(":popover-open")) node.showPopover();
 		// 首帧同步定位：显示前就落在正确位置，进入动画不从视口中央飞过来
 		place(node, anchorEl, side, align, gap, maxHeight);
-		// 开着时逐帧比对锚点（与退化路径下的包含块）位置，变了才重排：祖先的平移 / 缩放动画（下沉卡片滑动、胶囊组进出）
-		// 不触发 scroll / resize / ResizeObserver，只靠事件会让弹层留在原地或（退化路径下）随包含块漂走
+		// 事件驱动定位（ResizeObserver + scroll + resize），静止时零 rAF 空转；
+		// 仅在锚点祖先真正发生 CSS 过渡/动画（下沉卡片滑动、胶囊进出）时短暂逐帧跟随，结束即停。
 		let last = "";
 		let frame = 0;
-		const tick = () => {
+		let animUntil = 0;
+		const sync = () => {
 			const a = anchorEl.getBoundingClientRect();
 			const c = SUPPORTS_POPOVER
 				? undefined
@@ -143,20 +144,61 @@ export function Floating({
 				last = key;
 				place(node, anchorEl, side, align, gap, maxHeight);
 			}
-			frame = requestAnimationFrame(tick);
 		};
-		frame = requestAnimationFrame(tick);
-		// 内容高度变了（列表加载、筛选）也要重排：清掉比对键，下一帧必重排；没有 ResizeObserver 的环境（jsdom）略过
+		const step = (now: number) => {
+			frame = 0;
+			sync();
+			if (now < animUntil) frame = requestAnimationFrame(step);
+		};
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(step);
+		};
+		const onResize = () => {
+			last = "";
+			schedule();
+		};
+		const onScroll = () => schedule();
+		const onMotion = (e: Event) => {
+			const target = e.target;
+			if (
+				!(target instanceof Node) ||
+				(!target.contains(anchorEl) && !anchorEl.contains(target))
+			)
+				return;
+			if (e.type === "transitionrun" || e.type === "animationstart") {
+				animUntil = performance.now() + 500;
+			}
+			schedule();
+		};
 		const ro =
 			typeof ResizeObserver === "undefined"
 				? null
 				: new ResizeObserver(() => {
 						last = "";
+						schedule();
 					});
 		ro?.observe(node);
+		ro?.observe(anchorEl);
+		window.addEventListener("resize", onResize, { passive: true });
+		document.addEventListener("scroll", onScroll, {
+			capture: true,
+			passive: true,
+		});
+		const motionEvents = [
+			"transitionrun",
+			"transitionend",
+			"animationstart",
+			"animationend",
+		];
+		for (const ev of motionEvents)
+			document.addEventListener(ev, onMotion, true);
 		return () => {
-			cancelAnimationFrame(frame);
+			if (frame) cancelAnimationFrame(frame);
 			ro?.disconnect();
+			window.removeEventListener("resize", onResize);
+			document.removeEventListener("scroll", onScroll, true);
+			for (const ev of motionEvents)
+				document.removeEventListener(ev, onMotion, true);
 			if (SUPPORTS_POPOVER && node.matches(":popover-open")) node.hidePopover();
 		};
 	}, [anchor, side, align, gap, maxHeight]);

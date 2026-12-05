@@ -1,7 +1,16 @@
 /** 各分区侧栏共用的小件：行样式、标题卡图标、未读点、计数签、分组图标与可折叠分组、跳转后收起手机侧栏、分钟时钟。 */
-import { type ReactNode, useEffect, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
+import type { Thread } from "../../api/client";
+import { useSharedClock } from "../../lib/clock";
 import { breakpointFor } from "../../lib/viewport";
+import { indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
 
@@ -67,14 +76,25 @@ export function closeOnCompact(): void {
 		uiStore.getState().setSidebar(false);
 }
 
-/** 相对时间的基准时刻：每分钟刷新一次。 */
-export function useNow(): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), 60_000);
-		return () => clearInterval(timer);
-	}, []);
-	return now;
+/** 相对时间的基准时刻：共享全局 60s 可见性时钟（后台暂停、非当前侧栏分区不订阅）。 */
+export function useNow(active = true): number {
+	return useSharedClock(60_000, active);
+}
+
+/** 仅在分区可见时订阅线程索引；切到其它分区时保持上一帧 DOM 与滚动位置，不被后台流式更新反复重算。 */
+export function useActiveThreads(active: boolean): Record<string, Thread> {
+	const last = useRef<Record<string, Thread>>(indexStore.getState().threads);
+	return useSyncExternalStore(
+		useCallback(
+			(onStoreChange) =>
+				active ? indexStore.subscribe(onStoreChange) : () => undefined,
+			[active],
+		),
+		() => {
+			if (active) last.current = indexStore.getState().threads;
+			return last.current;
+		},
+	);
 }
 
 /**

@@ -245,9 +245,9 @@ export function useDockCollapse({
 	const settleRef = useRef(onSettle);
 	settleRef.current = onSettle;
 
-	// 收起后胶囊内容变宽 / 变窄（待处理数、草稿、读数变化）或容器变宽窄（旋转）：重算胶囊宽度（index.css 里有 width 过渡）。
-	// 内容行被限在胶囊里，变宽时自身尺寸不变，所以看的是内容变动（MutationObserver）与容器尺寸（ResizeObserver）
+	// 仅在收起为胶囊（mini）时观察胶囊内容与容器宽度变化；展开态零 MutationObserver 与强制重排
 	useEffect(() => {
+		if (!mini) return;
 		const tray = trayRef.current;
 		const row = measureRef.current;
 		const container = tray?.parentElement;
@@ -271,7 +271,7 @@ export function useDockCollapse({
 			mo.disconnect();
 			ro?.disconnect();
 		};
-	}, [trayRef, measureRef]);
+	}, [mini, trayRef, measureRef]);
 
 	useLayoutEffect(() => {
 		const tray = trayRef.current;

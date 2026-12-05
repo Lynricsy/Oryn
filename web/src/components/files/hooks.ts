@@ -24,6 +24,31 @@ export function useElementWidth(
 	return width;
 }
 
+/** 元素宽度是否达到阈值（ResizeObserver）：仅在跨越阈值时触发重渲染，避免拖宽面板时逐像素重排整棵子树。 */
+export function useWidthAtLeast(
+	ref: RefObject<HTMLElement | null>,
+	threshold: number,
+	fallback = 0,
+): boolean {
+	const [wide, setWide] = useState(fallback >= threshold);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const update = (w: number) => {
+			const next = w >= threshold;
+			setWide((prev) => (prev === next ? prev : next));
+		};
+		const ro = new ResizeObserver((entries) => {
+			const w = entries[0]?.contentRect.width;
+			if (w !== undefined) update(w);
+		});
+		ro.observe(el);
+		update(el.getBoundingClientRect().width || fallback);
+		return () => ro.disconnect();
+	}, [ref, threshold, fallback]);
+	return wide;
+}
+
 /** agent 活动后的刷新防抖（计划：`tool_execution_end` / `agent_end` / `terminal_exit` 后 1s）。 */
 export const ACTIVITY_DEBOUNCE_MS = 1000;
 
@@ -48,7 +73,12 @@ export function useWorkspaceActivity(
 		};
 		const unsub = getThreadStore(threadId).subscribe((s, prev) => {
 			if (prev.running && !s.running) return bump();
-			if (s.entries.length !== prev.entries.length) return bump();
+			if (s.entries.length > prev.entries.length && !prev.awaitingReplay) {
+				const maxSeq = s.entries.at(-1)?.seq ?? 0;
+				const prevMaxSeq = prev.entries.at(-1)?.seq ?? 0;
+				// 首次补发（≤ snapshotLastSeq）或向上翻页（尾部 seq 未增长）不触发重复的工作区刷新
+				if (maxSeq > prevMaxSeq && maxSeq > s.snapshotLastSeq) return bump();
+			}
 			for (const id of s.liveToolOrder) {
 				if (s.liveTools[id]?.ended && !prev.liveTools[id]?.ended) return bump();
 			}
@@ -85,16 +115,23 @@ export async function withWakeRetry<T>(
 	{
 		wakeDelayMs = WAKE_RETRY_MS,
 		indexingMaxMs = INDEXING_WAIT_MAX_MS,
-	}: { wakeDelayMs?: number; indexingMaxMs?: number } = {},
+		signal,
+	}: {
+		wakeDelayMs?: number;
+		indexingMaxMs?: number;
+		signal?: AbortSignal;
+	} = {},
 ): Promise<T> {
 	let woke = false;
 	let indexingWaited = 0;
 	let waiting = false;
 	try {
 		for (;;) {
+			if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 			try {
 				return await fn();
 			} catch (e) {
+				if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 				if (!(e instanceof ApiError)) throw e;
 				let delay: number;
 				if (e.code === "orb_unavailable" && !woke) {
@@ -108,7 +145,21 @@ export async function withWakeRetry<T>(
 					onWait("indexing");
 				} else throw e;
 				waiting = true;
-				await new Promise((r) => setTimeout(r, delay));
+				await new Promise<void>((resolve, reject) => {
+					if (signal?.aborted) {
+						reject(new DOMException("Aborted", "AbortError"));
+						return;
+					}
+					const onAbort = () => {
+						clearTimeout(timer);
+						reject(new DOMException("Aborted", "AbortError"));
+					};
+					const timer = setTimeout(() => {
+						signal?.removeEventListener("abort", onAbort);
+						resolve();
+					}, delay);
+					signal?.addEventListener("abort", onAbort, { once: true });
+				});
 			}
 		}
 	} finally {

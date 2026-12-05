@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type Schedule = Schemas["Schedule"];
 export type ScheduleInput = Schemas["ScheduleInput"];
@@ -40,7 +41,7 @@ export function useRealtimeScheduleSync(
 	useEffect(
 		() =>
 			client.onSchedulesChanged(() => {
-				void qc.invalidateQueries({ queryKey: scheduleKeys.all });
+				invalidateRealtime(qc, client, { queryKey: scheduleKeys.all });
 			}),
 		[client, qc],
 	);
@@ -60,6 +61,7 @@ export function useSchedule(id: string | undefined) {
 	return useQuery({
 		queryKey: scheduleKeys.one(id ?? ""),
 		enabled: Boolean(id),
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/schedules/{id}", {
@@ -74,6 +76,7 @@ export function useThreadSchedule(threadId: string, enabled = true) {
 	return useQuery({
 		queryKey: scheduleKeys.thread(threadId),
 		enabled: enabled && Boolean(threadId),
+		staleTime: 30_000,
 		queryFn: async () => {
 			const res = await api.GET("/api/v1/threads/{id}/schedule", {
 				params: { path: { id: threadId } },

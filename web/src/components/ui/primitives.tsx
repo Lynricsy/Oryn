@@ -5,6 +5,7 @@ import {
 	type ButtonHTMLAttributes,
 	type ComponentProps,
 	type InputHTMLAttributes,
+	memo,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
 	type Ref,
@@ -129,15 +130,15 @@ export function Kbd({ children }: { children: ReactNode }) {
 	);
 }
 
-export function Spinner({ size = 14 }: { size?: number }) {
+export const Spinner = memo(function Spinner({ size = 14 }: { size?: number }) {
 	return (
 		<span
 			role="status"
-			className="inline-block animate-spin rounded-full border-[1.5px] border-current border-t-transparent"
+			className="inline-block animate-spin rounded-full border-[1.5px] border-current border-t-transparent will-change-transform"
 			style={{ width: size, height: size }}
 		/>
 	);
-}
+});
 
 /**
  * 模态对话框：Esc / 点遮罩关闭；compact 屏上为底部抽屉（贴屏幕底边，下两角与屏幕圆角同心，见 index.css 的 `.dc-*`）。
@@ -322,6 +323,7 @@ export function Menu({
 	header,
 	footer,
 	className = "",
+	onOpenChange,
 }: {
 	trigger: (props: {
 		onClick: () => void;
@@ -334,8 +336,18 @@ export function Menu({
 	header?: ReactNode;
 	footer?: ReactNode;
 	className?: string;
+	onOpenChange?: (open: boolean) => void;
 }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpenState] = useState(false);
+	const onOpenChangeRef = useRef(onOpenChange);
+	onOpenChangeRef.current = onOpenChange;
+	const setOpen = useCallback((next: boolean | ((v: boolean) => boolean)) => {
+		setOpenState((prev) => {
+			const val = typeof next === "function" ? next(prev) : next;
+			if (val !== prev) onOpenChangeRef.current?.(val);
+			return val;
+		});
+	}, []);
 	const [sub, setSub] = useState<string | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -358,7 +370,7 @@ export function Menu({
 			document.removeEventListener("mousedown", onDown);
 			window.removeEventListener("keydown", onKey, true);
 		};
-	}, [open]);
+	}, [open, setOpen]);
 	const list = sub ? (items.find((i) => i.key === sub)?.children ?? []) : items;
 	return (
 		<div ref={ref} className={`relative ${className}`}>
@@ -850,7 +862,7 @@ export function tabClass(selected: boolean): string {
 }
 
 /** SVG 迷你曲线；values 为 0..max。横向拉伸铺满容器宽度（描边不随拉伸变粗），下方渐隐填充，颜色取 currentColor。 */
-export function Sparkline({
+export const Sparkline = memo(function Sparkline({
 	values,
 	max,
 	className = "",
@@ -904,7 +916,7 @@ export function Sparkline({
 			)}
 		</svg>
 	);
-}
+});
 
 function ThreadStateGlyph({
 	state,

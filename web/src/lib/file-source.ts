@@ -571,6 +571,8 @@ function repoFileEntry(e: RepoTreeEntry): FileEntry {
 
 /** 项目仓库镜像（M24 阶段 ②）：只读；路径是仓库内相对路径，根为 ""；ref 为空 = 服务端的基线 */
 export function projectRepoSource(projectId: string, ref: string): FileSource {
+	// 按 ref 缓存已由 list() 返回过的目录条目元数据，点开文件时 stat() 直接命中，省去重复 GET repo/tree
+	const entriesByPath = new Map<string, FileEntry>();
 	const tree = (path: string) =>
 		unwrap(
 			api.GET("/api/v1/projects/{id}/repo/tree", {
@@ -598,10 +600,18 @@ export function projectRepoSource(projectId: string, ref: string): FileSource {
 			return [{ label: "files.roots.repo", path: "" }];
 		},
 		async list(path) {
-			return (await tree(path)).entries.map(repoFileEntry);
+			const res = await tree(path);
+			const list = res.entries.map(repoFileEntry);
+			entriesByPath.set(res.self.path, repoFileEntry(res.self));
+			for (const entry of list) entriesByPath.set(entry.path, entry);
+			return list;
 		},
 		async stat(path) {
-			return repoFileEntry((await tree(path)).self);
+			const cached = entriesByPath.get(path);
+			if (cached) return cached;
+			const self = repoFileEntry((await tree(path)).self);
+			entriesByPath.set(path, self);
+			return self;
 		},
 		readText(path, maxBytes = MAX_EDIT_BYTES) {
 			return readTextRange(blobUrl(path), maxBytes);

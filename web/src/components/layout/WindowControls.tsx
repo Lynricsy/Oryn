@@ -209,6 +209,18 @@ function useLightsLead(
 				!LAYOUT_TRANSITION.test(e.propertyName)
 			)
 				return;
+			// 仅跟随真正可能推动页头位置的容器过渡（侧栏列、面板列、下沉卡片或页头祖先），忽略无关按钮/进度条/标签指示器过渡
+			const host = el.parentElement;
+			const target = e.target;
+			if (target instanceof Element && host) {
+				if (host.contains(target)) return;
+				const relevant =
+					target.contains(host) ||
+					target.hasAttribute("data-sidebar") ||
+					target.hasAttribute("data-panel") ||
+					target.classList.contains("sink-card");
+				if (!relevant) return;
+			}
 			if (e.type !== "transitionrun") {
 				apply();
 				return;

@@ -260,6 +260,7 @@ export function SinkLayout({
 		if (!sink || !open || !engaged) return;
 		let frame = 0;
 		const check = () => {
+			if (document.visibilityState === "hidden") return;
 			if (sinkRest(window) !== "open") return;
 			const slot = sideRef.current?.querySelector("[data-tabbar-slot]");
 			if (slot) nativeTabBar.setCovered(slotCovered(slot, window));

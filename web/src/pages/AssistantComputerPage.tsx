@@ -262,9 +262,9 @@ function ComputerOverview({
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const metrics = useOrbMetrics(state === "deleted" ? undefined : orbId);
-	// 窗口在挂载时定下：终点在每次轮询时取 `min(to, 现在)`，页面开着时间线也会前进
+	// 按分钟对齐窗口，避免毫秒级 Date.now() 每次重进都击穿 timeline 缓存；实际终点在每次轮询时取 min(to, 现在)
 	const [win] = useState(() => {
-		const now = Date.now();
+		const now = Math.floor(Date.now() / 60_000) * 60_000;
 		return { from: now - DAY, to: now + DAY };
 	});
 	const timeline = useOrbTimeline(orbId, win.from, win.to);

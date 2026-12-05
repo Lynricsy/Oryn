@@ -6,7 +6,7 @@
  * - `InfoLink`：纸面上只做跳转的入口行（浏览器 Profile、报告与旁路提问）；
  * - `Spec` / `BigValue` / `OrbMetricTiles`：orb 规格项、大号读数与 CPU / 内存小块（线程信息面板与助手的电脑共用）。
  */
-import { type ReactNode, useId, useRef } from "react";
+import { memo, type ReactNode, useId, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
@@ -396,7 +396,7 @@ function MetricTile({
  * CPU 读数、着色与曲线都按占可用核数的比例（`cpuShare`，曲线顶格 = 配额打满），副读数给实际核数；
  * 内存是 working set，可回收的页缓存放在悬停说明里。
  */
-export function OrbMetricTiles({
+export const OrbMetricTiles = memo(function OrbMetricTiles({
 	samples,
 }: {
 	samples: readonly Schemas["OrbMetricSample"][];
@@ -410,6 +410,8 @@ export function OrbMetricTiles({
 		last && memLimit > 0
 			? thresholdTone((last.memUsedMB / memLimit) * 100)
 			: "neutral";
+	const cpuValues = useMemo(() => samples.map(cpuShare), [samples]);
+	const memValues = useMemo(() => samples.map((s) => s.memUsedMB), [samples]);
 	return (
 		<div className="grid grid-cols-2 gap-2">
 			<MetricTile
@@ -420,7 +422,7 @@ export function OrbMetricTiles({
 				className={chartTone(cpuTone, "text-accent")}
 				chart={
 					<Sparkline
-						values={samples.map(cpuShare)}
+						values={cpuValues}
 						max={100}
 						label={t("panel.cpuChart")}
 						className="h-12!"
@@ -440,7 +442,7 @@ export function OrbMetricTiles({
 				className={chartTone(memTone, "text-ok")}
 				chart={
 					<Sparkline
-						values={samples.map((s) => s.memUsedMB)}
+						values={memValues}
 						max={memLimit || undefined}
 						label={t("panel.memChart")}
 						className="h-12!"
@@ -449,4 +451,4 @@ export function OrbMetricTiles({
 			/>
 		</div>
 	);
-}
+});

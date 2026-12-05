@@ -40,9 +40,26 @@ export function useSpaces(archived = false) {
 }
 
 export function useSpace(id: string) {
+	const qc = useQueryClient();
 	return useQuery({
 		queryKey: spaceKeys.one(id),
 		enabled: Boolean(id),
+		staleTime: 30_000,
+		initialData: () => {
+			if (!id) return undefined;
+			const active = qc.getQueryData<{ spaces: Space[] }>(
+				spaceKeys.list(false),
+			);
+			const found = active?.spaces.find((s) => s.id === id);
+			if (found) return found;
+			const archived = qc.getQueryData<{ spaces: Space[] }>(
+				spaceKeys.list(true),
+			);
+			return archived?.spaces.find((s) => s.id === id);
+		},
+		initialDataUpdatedAt: () =>
+			qc.getQueryState(spaceKeys.list(false))?.dataUpdatedAt ??
+			qc.getQueryState(spaceKeys.list(true))?.dataUpdatedAt,
 		queryFn: () =>
 			unwrap(api.GET("/api/v1/spaces/{id}", { params: { path: { id } } })),
 	});
@@ -54,6 +71,7 @@ export function useSpaceProgress(id: string, days = 30) {
 	return useQuery({
 		queryKey: spaceKeys.progress(id, days, tz),
 		enabled: Boolean(id),
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/spaces/{id}/progress", {

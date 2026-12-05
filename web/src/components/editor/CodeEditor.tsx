@@ -283,8 +283,11 @@ export default function CodeEditor({
 						if (
 							u.docChanged &&
 							!u.transactions.some((tr) => tr.annotation(external))
-						)
-							handlers.current.onChange?.(u.state.doc.toString());
+						) {
+							const next = u.state.doc.toString();
+							lastEmitted.current = next;
+							handlers.current.onChange?.(next);
+						}
 					}),
 				],
 			}),
@@ -296,9 +299,14 @@ export default function CodeEditor({
 		};
 	}, []);
 
+	const lastEmitted = useRef<string | null>(null);
+
 	useEffect(() => {
 		const v = view.current;
 		if (!v) return;
+		// 本次 value 正是编辑器自身刚刚 emit 出去的文本，跳过第二次 doc.toString() 与兆级字符串对比
+		if (lastEmitted.current === value) return;
+		lastEmitted.current = null;
 		const cur = v.state.doc.toString();
 		if (cur !== value)
 			v.dispatch({

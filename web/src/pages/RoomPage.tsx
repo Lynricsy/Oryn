@@ -61,6 +61,9 @@ export function RoomPage(): ReactNode {
 		chromeRight: true,
 	};
 	const room = useRoom(roomId);
+	// 房间消息与 WS 观看与房间详情并行发起，避免直达房间 URL 时先等 room 返回再拉 messages 的串行瀑布
+	const msgs = useRoomMessages(roomId);
+	useEffect(() => (roomId ? realtime.watchRoom(roomId) : undefined), [roomId]);
 	const data = room.data;
 	const missing = room.error instanceof ApiError && room.error.status === 404;
 	return (
@@ -74,6 +77,7 @@ export function RoomPage(): ReactNode {
 						// 换房间时整块重挂：贴底、入场记录、回复与草稿都不沿用
 						key={data.id}
 						room={data}
+						msgs={msgs}
 						layout={layout}
 						compact={compact}
 						insetTop={HEADER_VEIL + bleedTop}
@@ -105,12 +109,14 @@ export function RoomPage(): ReactNode {
 
 function RoomBody({
 	room,
+	msgs,
 	layout,
 	compact,
 	insetTop,
 	expanded,
 }: {
 	room: Room;
+	msgs: ReturnType<typeof useRoomMessages>;
 	layout: ScreenHeaderLayout;
 	compact: boolean;
 	insetTop: number;
@@ -119,13 +125,9 @@ function RoomBody({
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const nameOf = useBotNames();
-	const msgs = useRoomMessages(room.id);
 	const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
 	const archived = room.archivedAt !== undefined;
 	const activeCount = room.members.filter((m) => m.active).length;
-
-	// 观看：该房间的新帖不推通知；离开（含换房间）时取消
-	useEffect(() => realtime.watchRoom(room.id), [room.id]);
 
 	// 已读：回调保持稳定，读最新的房间对象
 	const latest = useRef(room);

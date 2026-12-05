@@ -6,7 +6,7 @@
  * 按钮在画框选中、悬停或获得焦点时显示。点名字选中画框（`Shift` 加选）。属于方案组的画框在名字前带方案标记（方案 id 大写）。
  */
 import type { TFunction } from "i18next";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchArtifactPng } from "../../../api/artifact-queries";
 import type {
@@ -51,7 +51,7 @@ export interface FrameLabelProps extends FrameLabelActions {
 	onSelect(additive: boolean): void;
 }
 
-export function FrameLabel({
+export const FrameLabel = memo(function FrameLabel({
 	page,
 	variant,
 	left,
@@ -147,7 +147,7 @@ export function FrameLabel({
 			)}
 		</div>
 	);
-}
+});
 
 /** 下载一个画框的 PNG：控制面按画框的尺寸渲染它的 HTML 文件。 */
 export async function downloadFramePng(

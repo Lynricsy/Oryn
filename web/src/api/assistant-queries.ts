@@ -18,6 +18,7 @@ export function useAssistantSettings(enabled = true) {
 	return useQuery({
 		queryKey: assistantKeys.settings,
 		enabled,
+		staleTime: 30_000,
 		queryFn: () => unwrap(api.GET("/api/v1/settings/assistant")),
 	});
 }
@@ -25,6 +26,7 @@ export function useAssistantSettings(enabled = true) {
 export function useAssistantMcpServers() {
 	return useQuery({
 		queryKey: assistantKeys.mcpServers,
+		staleTime: 30_000,
 		queryFn: () => unwrap(api.GET("/api/v1/assistant/mcp-servers")),
 	});
 }

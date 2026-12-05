@@ -208,7 +208,7 @@ export interface UiState {
 	setPanelTab(tab: PanelTab): void;
 	/** 切窄屏同级标签；非 agent 时同时切面板标签。 */
 	setThreadTab(tab: ThreadTab): void;
-	setPanelWidth(width: number): void;
+	setPanelWidth(width: number, persist?: boolean): void;
 	togglePanelMax(): void;
 	changesSig: Record<string, ChangesSig>;
 	/** 记录后台检查得到的改动签名；`seen` 为真或该线程首次记录时同时记为已看（只提示之后的新改动）。 */
@@ -329,14 +329,16 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			set({ threadTab });
 		}
 	},
-	setPanelWidth: (width) => {
+	setPanelWidth: (width, persist = true) => {
 		const panelWidth = clampPanelWidth(width, viewportWidth());
-		try {
-			globalThis.localStorage?.setItem(PANEL_WIDTH_KEY, String(panelWidth));
-		} catch {
-			// 忽略
+		if (persist) {
+			try {
+				globalThis.localStorage?.setItem(PANEL_WIDTH_KEY, String(panelWidth));
+			} catch {
+				// 忽略
+			}
 		}
-		set({ panelWidth });
+		set((s) => (s.panelWidth === panelWidth ? s : { panelWidth }));
 	},
 	togglePanelMax: () => set((s) => ({ panelMax: !s.panelMax })),
 	changesSig: {},

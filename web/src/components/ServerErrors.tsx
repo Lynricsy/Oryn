@@ -13,10 +13,15 @@ import { Icon } from "./ui/icons";
 import { Button, describeError, IconButton } from "./ui/primitives";
 
 export function ServerErrors(): ReactNode {
+	const errors = useConnection((s) => s.errors);
+	if (errors.length === 0) return null;
+	return <ServerErrorsList />;
+}
+
+function ServerErrorsList(): ReactNode {
 	const { t } = useTranslation();
 	const errors = useConnection((s) => s.errors);
 	const threads = useIndex((s) => s.threads);
-	if (errors.length === 0) return null;
 	return (
 		<section
 			aria-label={t("alerts.region")}

@@ -2,7 +2,7 @@
  * 画布标注的 SVG 渲染（计划 M14 6.3）：文字、便签、画笔 / 荧光笔、矩形、椭圆、线、箭头。
  * 画在画框之上的一层，世界坐标；颜色经 `c-<颜色>` 类取 `--c`（见 canvas.css）。
  */
-import type { ReactNode } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import {
 	type CanvasDoc,
 	type CanvasNote,
@@ -30,8 +30,19 @@ export function arrowHead(
 	return `M${ax} ${ay}L${x2} ${y2}L${bx} ${by}`;
 }
 
+/** 按 points 引用缓存笔迹 SVG 路径，画布平移 / 缩放或编辑其它标注时不重算。 */
+const strokePathCache = new WeakMap<readonly number[], string>();
+function cachedStrokePath(points: readonly number[]): string {
+	let d = strokePathCache.get(points);
+	if (d === undefined) {
+		d = strokePath(points);
+		strokePathCache.set(points, d);
+	}
+	return d;
+}
+
 /** 一条标注。`hidden` 时不画（正在就地编辑它的文字）。 */
-export function NoteShape({
+export const NoteShape = memo(function NoteShape({
 	note,
 	pages,
 	hideText = false,
@@ -87,7 +98,7 @@ export function NoteShape({
 				<g className={cls} data-note={note.id}>
 					<path
 						className={note.marker ? "line marker" : "line"}
-						d={strokePath(note.points)}
+						d={cachedStrokePath(note.points)}
 						strokeWidth={note.width}
 					/>
 				</g>
@@ -130,10 +141,10 @@ export function NoteShape({
 			);
 		}
 	}
-}
+});
 
 /** 某个画布页上的全部标注（绘制顺序）。 */
-export function NotesLayer({
+export const NotesLayer = memo(function NotesLayer({
 	doc,
 	canvas,
 	editing,
@@ -146,19 +157,21 @@ export function NotesLayer({
 	/** 正在画的那一笔 / 那个形状（还没提交）。 */
 	draft: CanvasNote | null;
 }): ReactNode {
+	const visible = useMemo(
+		() => doc.notes.filter((n) => n.canvas === canvas),
+		[doc.notes, canvas],
+	);
 	return (
 		<svg className="canvas-layer" aria-hidden="true">
-			{doc.notes
-				.filter((n) => n.canvas === canvas)
-				.map((n) => (
-					<NoteShape
-						key={n.id}
-						note={n}
-						pages={doc.pages}
-						hideText={n.id === editing}
-					/>
-				))}
+			{visible.map((n) => (
+				<NoteShape
+					key={n.id}
+					note={n}
+					pages={doc.pages}
+					hideText={n.id === editing}
+				/>
+			))}
 			{draft && <NoteShape note={draft} pages={doc.pages} />}
 		</svg>
 	);
-}
+});

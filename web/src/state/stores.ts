@@ -18,6 +18,11 @@ import type { ContextBreakdown } from "../lib/context-segments";
 import type { OptimisticAttachmentMeta } from "../lib/queue-message";
 import type { ImageContent, SessionState } from "../omp/types";
 import {
+	applyMessageUpdateBatch,
+	type JsonRecord,
+	startLiveMessage,
+} from "./message-builder";
+import {
 	applyAgentStatus,
 	applyEntries,
 	applyFrame,
@@ -185,8 +190,15 @@ export function reduceThread(
 			return applyPlanResolved(s);
 		case "agent.status":
 			return applyAgentStatus(s, m.status);
-		case "orb":
-			return { ...s, orb: m.orb };
+		case "orb": {
+			const resumed =
+				m.orb.state === "ready" &&
+				s.orb !== undefined &&
+				s.orb.state !== "ready";
+			return resumed
+				? { ...s, orb: m.orb, orbResumeRev: s.orbResumeRev + 1 }
+				: { ...s, orb: m.orb };
+		}
 		case "thread":
 			// 叶子也随线程摘要推送（switch_leaf / navigate_tree 由控制面改写叶子后经 index.patch 广播）
 			return {
@@ -280,12 +292,64 @@ export function getThreadStore(threadId: string): StoreApi<ThreadStore> {
 		...initialThreadState(threadId),
 		snapshotLastSeq: 0,
 		apply(messages) {
-			let s: ThreadViewState = get();
+			const prev = get();
+			let s: ThreadViewState = prev;
 			let snapshotLastSeq: number | undefined;
-			for (const m of messages) {
+			let i = 0;
+			while (i < messages.length) {
+				const m = messages[i];
+				if (!m) {
+					i++;
+					continue;
+				}
+				// 同批连续多条 message_update 合并为一次浅拷贝与批末 JSON 解析
+				if (
+					m.type === "frame" &&
+					m.frame.type === "message_update" &&
+					!s.liveSuppressed
+				) {
+					let j = i + 1;
+					while (
+						j < messages.length &&
+						messages[j]?.type === "frame" &&
+						(messages[j] as Extract<ThreadMessage, { type: "frame" }>).frame
+							.type === "message_update"
+					) {
+						j++;
+					}
+					if (j - i > 1) {
+						const batchFrames: JsonRecord[] = [];
+						for (let k = i; k < j; k++) {
+							batchFrames.push(
+								(messages[k] as Extract<ThreadMessage, { type: "frame" }>)
+									.frame as unknown as JsonRecord,
+							);
+						}
+						const firstBatch = batchFrames[0];
+						if (!firstBatch) {
+							i = j;
+							continue;
+						}
+						const live =
+							s.liveMessage ??
+							startLiveMessage(firstBatch, `live-${s.liveSerial}`);
+						const nextLive = applyMessageUpdateBatch(live, batchFrames);
+						if (nextLive !== s.liveMessage) {
+							s = {
+								...s,
+								liveMessage: nextLive,
+								liveSerial: s.liveMessage ? s.liveSerial : s.liveSerial + 1,
+							};
+						}
+						i = j;
+						continue;
+					}
+				}
 				s = reduceThread(s, m);
 				if (m.type === "thread.snapshot") snapshotLastSeq = m.snapshot.lastSeq;
+				i++;
 			}
+			if (s === prev && snapshotLastSeq === undefined) return;
 			set(snapshotLastSeq === undefined ? s : { ...s, snapshotLastSeq });
 		},
 		patchLocal(patch) {
@@ -397,14 +461,21 @@ export function loadEarlierEntries(threadId: string): Promise<void> {
  * 活动叶落在尾窗之前（M19）：补发已追上快照，叶子是明确的非空 id，却不在已加载的条目里而窗口前还有更早的页。
  * 尾窗按最新条目的 seq 截取、不看叶子，回退到窗口外的条目后重订阅即是这样。
  */
+/** 缓存 (entries, leafEntryId) 的包含性查询，避免每次流式 liveMessage 增量扫描整条 entries 数组。 */
+const leafInEntriesCache = new WeakMap<
+	readonly Entry[],
+	{ leaf: string; present: boolean }
+>();
+
 export function leafBeforeWindow(s: ThreadStore): boolean {
 	const leaf = s.leafEntryId;
-	return (
-		s.windowStart > 0 &&
-		Boolean(leaf) &&
-		s.lastSeq >= s.snapshotLastSeq &&
-		s.entries.findLast((e) => e.entryId === leaf) === undefined
-	);
+	if (s.windowStart <= 0 || !leaf || s.lastSeq < s.snapshotLastSeq)
+		return false;
+	const cached = leafInEntriesCache.get(s.entries);
+	if (cached && cached.leaf === leaf) return !cached.present;
+	const present = s.entries.findLast((e) => e.entryId === leaf) !== undefined;
+	leafInEntriesCache.set(s.entries, { leaf, present });
+	return !present;
 }
 
 /** 正在为活动叶向前补页的线程：同一线程同时只跑一轮。 */

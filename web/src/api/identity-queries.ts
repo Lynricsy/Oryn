@@ -23,6 +23,7 @@ import { PRIMARY_BOT_ID } from "../lib/bots";
 import { host } from "../lib/host";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 export type IdentityOwner = "agent" | "assistant" | "user";
 
 export const identityKeys = {
@@ -207,11 +208,11 @@ export function useRealtimeAssistantIdentitySync(
 			client.onAssistantIdentityChanged((botId) => {
 				const primary = botId === undefined || botId === PRIMARY_BOT_ID;
 				if (botId === null || primary)
-					void qc.invalidateQueries({
+					invalidateRealtime(qc, client, {
 						queryKey: identityKeys.assistant,
 						refetchType: "all",
 					});
-				void qc.invalidateQueries({
+				invalidateRealtime(qc, client, {
 					queryKey:
 						botId === null
 							? ["bots", "bot"]

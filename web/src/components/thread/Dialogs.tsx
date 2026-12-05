@@ -109,11 +109,13 @@ export function useRpc<T extends OmpCommand>(
 	threadId: string,
 	frame: T,
 	enabled = true,
+	staleTime?: number,
 ) {
 	return useQuery({
 		queryKey: ["rpc", threadId, frame],
 		enabled,
 		retry: false,
+		...(staleTime !== undefined ? { staleTime } : {}),
 		queryFn: () =>
 			realtime.cmd(threadId, frame) as Promise<ResponseData<T["type"]>>,
 	});
@@ -595,8 +597,17 @@ const GET_SUBAGENTS = { type: "get_subagents" } as const;
 export function useSubagentTree(threadId: string) {
 	const subs = useThread(threadId, (s) => s.subagents);
 	const ready = useThread(threadId, agentQueryable);
+	const orbResumeRev = useThread(threadId, (s) => s.orbResumeRev);
 	const entries = useThread(threadId, (s) => s.entries);
-	const snapshots = useRpc(threadId, GET_SUBAGENTS, ready).data?.subagents;
+	const q = useRpc(threadId, GET_SUBAGENTS, ready, 30_000);
+	const { refetch } = q;
+	const seenRev = useRef(orbResumeRev);
+	useEffect(() => {
+		if (seenRev.current === orbResumeRev) return;
+		seenRev.current = orbResumeRev;
+		if (ready) void refetch({ cancelRefetch: false });
+	}, [orbResumeRev, ready, refetch]);
+	const snapshots = q.data?.subagents;
 	const files = useMemo(() => subagentFiles(entries), [entries]);
 	const nodes = useMemo(
 		() =>

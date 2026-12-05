@@ -192,6 +192,7 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 	if (hit) return hit;
 	const jobs: JobView[] = [];
 	const byKey = new Map<string, JobView>();
+	const idCounts = new Map<string, number>();
 	const latest = new Map<string, string>();
 	const byToolCall = new Map<string, string>();
 	const byEntry = new Map<string, Map<string, string>>();
@@ -212,6 +213,7 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 		const job = blankJob(id, id, type);
 		jobs.push(job);
 		byKey.set(id, job);
+		idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
 		latest.set(id, id);
 		return job;
 	};
@@ -243,7 +245,8 @@ export function transcriptJobs(entries: readonly Entry[]): TranscriptJobs {
 				"tool";
 			const frame = asyncFrameOf(m.details);
 			if (frame && callId) {
-				const seen = jobs.filter((j) => j.id === frame.jobId).length;
+				const seen = idCounts.get(frame.jobId) ?? 0;
+				idCounts.set(frame.jobId, seen + 1);
 				const key = seen === 0 ? frame.jobId : `${frame.jobId}#${seen + 1}`;
 				const call = calls.get(callId);
 				const args = call?.args ?? {};

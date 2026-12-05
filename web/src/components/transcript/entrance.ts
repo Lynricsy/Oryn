@@ -19,6 +19,10 @@ export const EnterArmedContext = createContext(false);
 
 export class ArrivalLog<R extends { key: string }> {
 	private rows: readonly R[] | null = null;
+	private prevFirst: R | undefined = undefined;
+	private prevLast: R | undefined = undefined;
+	private prevSecondLast: R | undefined = undefined;
+	private prevLastKey: string | null = null;
 	private readonly known = new Set<string>();
 	private readonly at = new Map<string, number>();
 
@@ -41,21 +45,74 @@ export class ArrivalLog<R extends { key: string }> {
 		now: number,
 	): void {
 		if (rows === this.rows) return;
-		this.rows = rows;
+		const prev = this.rows;
+		const prevLen = prev?.length ?? 0;
+		const len = rows.length;
+		const lastRow = len > 0 ? rows[len - 1] : undefined;
+		const lastKey = lastRow ? this.keyOf(lastRow) : null;
+
+		// 流式高频快路径（WT2-05）：前缀行引用未变，仅最后一行原地更新且行键不变 → O(1) 返回
+		if (
+			prev !== null &&
+			len === prevLen &&
+			len > 0 &&
+			rows[0] === this.prevFirst &&
+			(len < 2 || rows[len - 2] === this.prevSecondLast) &&
+			lastKey === this.prevLastKey
+		) {
+			this.rows = rows;
+			this.prevLast = lastRow;
+			if (this.at.size > 0) {
+				for (const [key, t] of this.at)
+					if (now - t >= ENTER_WINDOW) this.at.delete(key);
+			}
+			return;
+		}
+
+		// 尾部增量快路径：历史前缀引用未变，仅在末尾追加若干行 → O(Δ) 扫新增尾部
+		let fresh: { row: R; key: string; index: number }[] | null = null;
 		let lastKnown = -1;
-		const fresh: R[] = [];
-		rows.forEach((row, i) => {
-			if (this.known.has(this.keyOf(row))) lastKnown = i;
-			else fresh.push(row);
-		});
-		for (const row of fresh) this.known.add(this.keyOf(row));
-		for (const [key, t] of this.at)
-			if (now - t >= ENTER_WINDOW) this.at.delete(key);
+		if (
+			prev !== null &&
+			prevLen > 0 &&
+			len > prevLen &&
+			rows[0] === this.prevFirst &&
+			rows[prevLen - 1] === this.prevLast
+		) {
+			lastKnown = prevLen - 1;
+			fresh = [];
+			for (let i = prevLen; i < len; i++) {
+				const row = rows[i] as R;
+				const key = this.keyOf(row);
+				if (this.known.has(key)) lastKnown = i;
+				else fresh.push({ row, key, index: i });
+			}
+		} else {
+			fresh = [];
+			for (let i = 0; i < len; i++) {
+				const row = rows[i] as R;
+				const key = this.keyOf(row);
+				if (this.known.has(key)) lastKnown = i;
+				else fresh.push({ row, key, index: i });
+			}
+		}
+
+		this.rows = rows;
+		this.prevFirst = rows[0];
+		this.prevLast = lastRow;
+		this.prevSecondLast = len >= 2 ? rows[len - 2] : undefined;
+		this.prevLastKey = lastKey;
+
+		for (const item of fresh) this.known.add(item.key);
+		if (this.at.size > 0) {
+			for (const [key, t] of this.at)
+				if (now - t >= ENTER_WINDOW) this.at.delete(key);
+		}
 		if (!armed || fresh.length === 0 || fresh.length > MAX_FRESH) return;
 		// 只认追加在末尾的新行：插在已知行之间的（加载更早、重排）不入场
-		for (const row of fresh)
-			if (rows.indexOf(row) > lastKnown && animate(row))
-				this.at.set(this.keyOf(row), now);
+		for (const item of fresh)
+			if (item.index > lastKnown && animate(item.row))
+				this.at.set(item.key, now);
 	}
 
 	entering(key: string, now: number): boolean {

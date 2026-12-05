@@ -12,8 +12,15 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useEffect, useMemo } from "react";
+import {
+	memo,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useMemo,
+} from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
 import { useIdentity, useRoleIdentities } from "../../api/identity-queries";
 import {
@@ -22,8 +29,6 @@ import {
 } from "../../api/model-catalog-queries";
 import i18n from "../../i18n";
 import {
-	BUILTIN_ROLE_NAMES,
-	type BuiltinRole,
 	buildRoleSlots,
 	type CurrentModel,
 	currentRoleIndex,
@@ -39,6 +44,7 @@ import {
 	stepRole,
 } from "../../lib/model-roles";
 import { selectRole } from "../../lib/model-select";
+import { roleLabel } from "../../lib/role-label";
 import { type SourceTrail, siteRoleFaces, trailOf } from "../../lib/turn-role";
 import type { OmpCommand, SessionState } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
@@ -218,6 +224,20 @@ const roleStore = createStore<RoleStoreState>(() => ({
 
 const EMPTY_THREAD: RoleThreadState = { flash: 0, announce: "" };
 
+const MAX_ROLE_THREADS = 32;
+
+function trimRecord<T>(rec: Record<string, T>): Record<string, T> {
+	const keys = Object.keys(rec);
+	if (keys.length <= MAX_ROLE_THREADS) return rec;
+	const drop = keys.length - MAX_ROLE_THREADS;
+	const next: Record<string, T> = {};
+	for (let i = drop; i < keys.length; i++) {
+		const k = keys[i] as string;
+		next[k] = rec[k] as T;
+	}
+	return next;
+}
+
 function patchThread(
 	threadId: string,
 	patch: (s: RoleThreadState) => Partial<RoleThreadState>,
@@ -225,7 +245,10 @@ function patchThread(
 	roleStore.setState((st) => {
 		const cur = st.threads[threadId] ?? EMPTY_THREAD;
 		return {
-			threads: { ...st.threads, [threadId]: { ...cur, ...patch(cur) } },
+			threads: trimRecord({
+				...st.threads,
+				[threadId]: { ...cur, ...patch(cur) },
+			}),
 		};
 	});
 }
@@ -255,7 +278,9 @@ function readMemory(threadId: string): RoleMemory | undefined {
 	} catch {
 		// 隐私模式或内容损坏：当作没有记忆
 	}
-	roleStore.setState((s) => ({ memory: { ...s.memory, [threadId]: mem } }));
+	roleStore.setState((s) => ({
+		memory: trimRecord({ ...s.memory, [threadId]: mem }),
+	}));
 	return mem ?? undefined;
 }
 
@@ -273,13 +298,7 @@ export function resetRoleState() {
 	roleStore.setState({ threads: {}, memory: {} });
 }
 
-/** 角色显示名：内置角色且没被用户改名时本地化，其余（自定义角色、改过名的）原样显示。 */
-export function roleLabel(slot: Pick<RoleSlot, "id" | "name">): string {
-	return Object.hasOwn(BUILTIN_ROLE_NAMES, slot.id) &&
-		BUILTIN_ROLE_NAMES[slot.id as BuiltinRole] === slot.name
-		? i18n.t(`roles.names.${slot.id as BuiltinRole}`)
-		: slot.name;
-}
+export { roleLabel };
 
 /** 禁用格的悬停说明。 */
 export function slotProblem(slot: RoleSlot): string | undefined {
@@ -522,12 +541,38 @@ export function useRoleView(
 	const entries = roles.data?.roles;
 	const wantModels = !!entries && needsModels(entries);
 	const models = useModelCatalog(enabled && wantModels);
-	const state = useThread(threadId, (s) => s.state);
+	const cur = useThread(
+		threadId,
+		useShallow((s) => {
+			const m = s.state?.model;
+			return {
+				provider: m?.provider,
+				id: m?.id,
+				name: m?.name,
+				thinkingLevel:
+					s.state?.thinkingConfigured ??
+					s.state?.configuredThinkingLevel ??
+					s.state?.thinkingLevel,
+			};
+		}),
+	);
+	const currentModel: CurrentModel | undefined = useMemo(
+		() =>
+			cur.provider && cur.id
+				? {
+						provider: cur.provider,
+						id: cur.id,
+						name: cur.name,
+						thinkingLevel: cur.thinkingLevel,
+					}
+				: undefined,
+		[cur.provider, cur.id, cur.name, cur.thinkingLevel],
+	);
 	const threadEntries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
 	const startTrail = useThread(threadId, (s) => s.startTrail);
 	const pending = useStore(roleStore, (s) => s.threads[threadId]?.pending);
-	useStore(roleStore, (s) => s.memory[threadId]);
+	const memory = useStore(roleStore, (s) => s.memory[threadId]);
 	const lastRole = useMemo(
 		() => lastModelChangeRole(threadEntries),
 		[threadEntries],
@@ -547,23 +592,30 @@ export function useRoleView(
 				entries,
 				available: models.data?.models ?? [],
 			},
-			currentOf(state),
+			currentModel,
 			withExtras,
 		);
-	}, [ready, entries, settings.data, models.data, state, withExtras]);
-	const cur = currentOf(state);
+	}, [ready, entries, settings.data, models.data, currentModel, withExtras]);
 	const accent = useTheme((s) => s.accent);
-	const all = [...groups.cycle, ...groups.others, ...groups.more];
-	const currentId = all[roleIndex(all, cur, threadId, trail, lastRole)]?.id;
-	const cycleCurrent =
-		groups.cycle[roleIndex(groups.cycle, cur, threadId, trail, lastRole)]?.id;
+	const { currentId, cycleCurrent } = useMemo(() => {
+		void memory;
+		const all = [...groups.cycle, ...groups.others, ...groups.more];
+		return {
+			currentId:
+				all[roleIndex(all, currentModel, threadId, trail, lastRole)]?.id,
+			cycleCurrent:
+				groups.cycle[
+					roleIndex(groups.cycle, currentModel, threadId, trail, lastRole)
+				]?.id,
+		};
+	}, [groups, currentModel, threadId, trail, lastRole, memory]);
 	return {
 		...groups,
 		isPending: enabled && !ready && !roles.isError,
 		error: roles.error,
 		currentId,
 		trackId: pending ?? cycleCurrent,
-		currentLevel: cur?.thinkingLevel,
+		currentLevel: currentModel?.thinkingLevel,
 		accent,
 	};
 }
@@ -669,7 +721,7 @@ export function useRoleShortcut(threadId: string) {
  * `anchorRef` 是托盘里 Composer 的根节点：轨道定位到整个托盘上方，闪色加在托盘上。
  * agent 能应答时就取好角色数据（与按键共用缓存），首次 Ctrl+P 不用等网络。
  */
-export function RoleTrack({
+export const RoleTrack = memo(function RoleTrack({
 	threadId,
 	anchorRef,
 }: {
@@ -749,4 +801,4 @@ export function RoleTrack({
 			/>
 		</>
 	);
-}
+});

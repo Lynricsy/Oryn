@@ -103,13 +103,13 @@ export function ProvidersOverviewPage(): ReactNode {
 	const chromeLeft = !useSidebarShown();
 
 	const overview = useProvidersOverview();
-	const statsMeta = useStatsMeta();
 	const [nodeFilter, setNodeFilter] = useState<NodeFilter>("all");
 	const [search, setSearch] = useState("");
 	const [inspecting, setInspecting] = useState<{
 		id: string;
 		title: string;
 	} | null>(null);
+	const statsMeta = useStatsMeta(inspecting !== null);
 
 	const data = overview.data;
 	const providers = data?.providers ?? [];
@@ -225,8 +225,12 @@ export function ProvidersOverviewPage(): ReactNode {
 		},
 	];
 
-	const drawerTo = Date.now();
-	const drawerFrom = drawerTo - 24 * 3600_000;
+	// 锚定抽屉打开时刻（按分钟取整），避免每次 15s 轮询或搜索按键生成新 queryKey 击穿缓存
+	const inspectingId = inspecting?.id;
+	const { drawerFrom, drawerTo } = useMemo(() => {
+		const to = inspectingId ? Math.ceil(Date.now() / 60_000) * 60_000 : 0;
+		return { drawerFrom: to - 24 * 3600_000, drawerTo: to };
+	}, [inspectingId]);
 
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">

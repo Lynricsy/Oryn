@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type Box = Schemas["Box"];
 export type BoxApp = Schemas["BoxApp"];
@@ -41,7 +42,7 @@ export function useRealtimeBoxSync(
 	useEffect(
 		() =>
 			client.onBoxesChanged(() => {
-				void qc.invalidateQueries({ queryKey: boxKeys.all });
+				invalidateRealtime(qc, client, { queryKey: boxKeys.all });
 			}),
 		[client, qc],
 	);
@@ -57,11 +58,18 @@ export function useBoxes(enabled = true) {
 	});
 }
 
-/** 单台 box；`id` 为 box 的 id 或名字。 */
+/** 单台 box；`id` 为 box 的 id 或名字；若列表缓存已命中则立即呈现。 */
 export function useBox(id: string) {
+	const qc = useQueryClient();
 	return useQuery({
 		queryKey: boxKeys.detail(id),
 		enabled: Boolean(id),
+		initialData: () => {
+			if (!id) return undefined;
+			const list = qc.getQueryData<{ boxes: Box[] }>(boxKeys.list);
+			return list?.boxes.find((b) => b.id === id || b.name === id);
+		},
+		initialDataUpdatedAt: () => qc.getQueryState(boxKeys.list)?.dataUpdatedAt,
 		queryFn: () =>
 			unwrap(api.GET("/api/v1/boxes/{box}", { params: { path: { box: id } } })),
 		staleTime: 15_000,
@@ -104,6 +112,7 @@ export function useBoxReleases(id: string, app: string, enabled = true) {
 	return useQuery({
 		queryKey: boxKeys.releases(id, app),
 		enabled: enabled && Boolean(id && app),
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/boxes/{box}/apps/{app}/releases", {
@@ -117,6 +126,7 @@ export function useBoxSecrets(id: string, app: string, enabled = true) {
 	return useQuery({
 		queryKey: boxKeys.secrets(id, app),
 		enabled: enabled && Boolean(id && app),
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/boxes/{box}/apps/{app}/secrets", {

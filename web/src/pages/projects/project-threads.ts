@@ -2,6 +2,7 @@
  * 项目的线程（M24）：索引里的实时线程并上本项目的归档线程，供线程子页与项目主页的「最近线程」使用；
  * 以及线程子页的状态筛选与搜索。协调对话（Space 聊天、助手对话）不算项目线程。
  */
+import { useMemo } from "react";
 import type { Thread } from "../../api/client";
 import { useArchivedThreads } from "../../api/queries";
 import { promptedAt } from "../../lib/inbox";
@@ -31,8 +32,13 @@ export function useProjectThreads(projectId: string): {
 } {
 	const index = useIndex((s) => s.threads);
 	const archived = useArchivedThreads(true, projectId);
+	const archivedThreads = archived.data?.threads;
+	const threads = useMemo(
+		() => mergeProjectThreads(index, archivedThreads, projectId),
+		[index, archivedThreads, projectId],
+	);
 	return {
-		threads: mergeProjectThreads(index, archived.data?.threads, projectId),
+		threads,
 		archivedPending: archived.isPending,
 		archivedError: archived.error,
 	};

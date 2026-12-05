@@ -2,9 +2,10 @@
  * 输入坞的会话读数：模型与思考级别（ModelChip，在工具行）；页脚行左侧是上下文状态（ContextReadout：提示缓存 PromptCacheReadout、
  * 上下文圆环 ContextRing），右侧是会话累计成本与速度档位、输出速度（SessionReadout）。原线程底部状态栏的内容拆到这里。
  */
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { useShallow } from "zustand/react/shallow";
 import { useThreadUsage } from "../../api/queries";
 import { formatCost, formatCount } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
@@ -14,7 +15,7 @@ import {
 	speedCommands,
 	speedTiers,
 } from "../../lib/speed-tier";
-import { useThread } from "../../state/stores";
+import { getThreadStore, useThread } from "../../state/stores";
 import { threadCost } from "../../state/transcript";
 import { uiStore, useUi } from "../../state/ui";
 import { runTrayCommand } from "../thread/ModeBar";
@@ -45,6 +46,16 @@ export function useModelName(threadId: string) {
 	return { model, name, short };
 }
 
+const threadCostCache = new WeakMap<Parameters<typeof threadCost>[0], number>();
+function cachedThreadCost(entries: Parameters<typeof threadCost>[0]): number {
+	let v = threadCostCache.get(entries);
+	if (v === undefined) {
+		v = threadCost(entries);
+		threadCostCache.set(entries, v);
+	}
+	return v;
+}
+
 /** 会话累计成本与最近的输出速度：成本取统计接口的 `costUsd`（已含子 agent），接口不可用时退回转录累计。 */
 export function useSessionCost(threadId: string): {
 	cost: number;
@@ -52,10 +63,13 @@ export function useSessionCost(threadId: string): {
 } {
 	const tokensPerSecond = useThread(threadId, (s) => s.state?.tokensPerSecond);
 	const createdAt = useThread(threadId, (s) => s.thread?.createdAt);
-	const entries = useThread(threadId, (s) => s.entries);
 	const usage = useThreadUsage(threadId, createdAt);
+	const hasUsage = usage.data !== undefined;
+	const fallbackCost = useThread(threadId, (s) =>
+		hasUsage ? 0 : cachedThreadCost(s.entries),
+	);
 	return {
-		cost: usage.data ? usage.data.costUsd : threadCost(entries),
+		cost: usage.data ? usage.data.costUsd : fallbackCost,
 		tps: tokensPerSecond ?? usage.data?.tokensPerSecond,
 	};
 }
@@ -65,11 +79,23 @@ export function useSessionCost(threadId: string): {
  * 顶部可切换角色；`/model` 也开这个）；右侧思考级别圆圈是单独的按钮，点开选级别（选项按模型能力，模型不推理时不显示圆圈）。
  * 悬停提示与读屏用全名。
  */
-export function ModelChip({ threadId }: { threadId: string }): ReactNode {
-	const state = useThread(threadId, (s) => s.state);
+export const ModelChip = memo(function ModelChip({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
+	const thinking = useThread(
+		threadId,
+		useShallow((s) => ({
+			rawLevels: s.state?.thinkingLevels ?? s.state?.availableThinkingLevels,
+			thinkingConfigured: s.state?.thinkingConfigured,
+			configuredThinkingLevel: s.state?.configuredThinkingLevel,
+			thinkingLevel: s.state?.thinkingLevel,
+		})),
+	);
 	const { model, name, short } = useModelName(threadId);
 	// 兼容 omp 19.2.0 上游字段（thinkingLevels / configuredThinkingLevel）与旧 Core 字段（availableThinkingLevels / thinkingConfigured）
-	const rawLevels = state?.thinkingLevels ?? state?.availableThinkingLevels;
+	const rawLevels = thinking.rawLevels;
 	const options =
 		rawLevels && rawLevels.length > 0
 			? rawLevels.includes("auto")
@@ -79,12 +105,12 @@ export function ModelChip({ threadId }: { threadId: string }): ReactNode {
 	const reasons = model?.reasoning !== false && (rawLevels?.length ?? 1) > 0;
 	// 菜单里勾选的是配置值（auto 或具体级别）；圆圈画实际生效的级别
 	const configured =
-		state?.thinkingConfigured ??
-		state?.configuredThinkingLevel ??
-		state?.thinkingLevel ??
+		thinking.thinkingConfigured ??
+		thinking.configuredThinkingLevel ??
+		thinking.thinkingLevel ??
 		"";
 	const effective =
-		configured && configured !== "auto" ? configured : state?.thinkingLevel;
+		configured && configured !== "auto" ? configured : thinking.thinkingLevel;
 	const picking = useUi((s) => s.dialog?.kind === "model");
 	const query = useUi((s) =>
 		s.dialog?.kind === "model" ? s.dialog.query : undefined,
@@ -145,10 +171,14 @@ export function ModelChip({ threadId }: { threadId: string }): ReactNode {
 			)}
 		</span>
 	);
-}
+});
 
 /** 上下文占用圆环 + 百分比（页脚读数，与成本、速度同尺寸）；点击打开上下文报告。无数据时不渲染。 */
-function ContextRing({ threadId }: { threadId: string }): ReactNode {
+const ContextRing = memo(function ContextRing({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
 	if (!ctx) return null;
@@ -170,13 +200,13 @@ function ContextRing({ threadId }: { threadId: string }): ReactNode {
 			{pct}%
 		</button>
 	);
-}
+});
 
 /**
  * 速度档位 + 最近的输出速度：图标表示当前档位（标准 / 快速 / 极速 / 慢速）。
  * 模型有可选档位时是按钮，点开只列当前模型支持的档位（omp 会话状态里的 *Supported）；只有标准一档时是静态读数。
  */
-function SpeedControl({
+const SpeedControl = memo(function SpeedControl({
 	threadId,
 	tps,
 }: {
@@ -184,13 +214,20 @@ function SpeedControl({
 	tps: number | null | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
-	const state = useThread(threadId, (s) => s.state);
+	const speed = useThread(
+		threadId,
+		useShallow((s) => ({
+			tiersKey: s.state ? speedTiers(s.state).join(",") : "standard",
+			current: s.state ? currentSpeed(s.state) : ("standard" as const),
+			slowModeScope: s.state?.slowModeScope,
+		})),
+	);
 	const rate =
 		typeof tps === "number" && tps > 0
 			? t("status.tps", { n: tps.toFixed(0) })
 			: null;
-	const tiers = state ? speedTiers(state) : ["standard" as const];
-	const current = state ? currentSpeed(state) : "standard";
+	const tiers = speed.tiersKey.split(",") as ReturnType<typeof speedTiers>;
+	const current = speed.current;
 	if (tiers.length === 1) {
 		return rate ? (
 			<Stat icon={SPEED_ICON.standard} label={t("stat.speed")}>
@@ -205,11 +242,12 @@ function SpeedControl({
 		label: t(`speed.${tier}`),
 		// Anthropic 订阅的慢速是全局配置，会影响所有会话
 		hint:
-			tier === "slow" && state?.slowModeScope === "global"
+			tier === "slow" && speed.slowModeScope === "global"
 				? t("speed.global")
 				: undefined,
 		checked: tier === current,
 		onSelect: async () => {
+			const state = getThreadStore(threadId).getState().state;
 			if (!state) return;
 			for (const frame of speedCommands(state, tier))
 				if (!(await runTrayCommand(threadId, frame))) return;
@@ -238,23 +276,31 @@ function SpeedControl({
 			)}
 		/>
 	);
-}
+});
 
 /** 页脚左侧读数：提示缓存与上下文占用，两者都描述「下一条消息带着的上下文」。 */
-export function ContextReadout({ threadId }: { threadId: string }): ReactNode {
+export const ContextReadout = memo(function ContextReadout({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
 	return (
 		<span className="inline-flex shrink-0 items-center gap-3 font-medium text-muted">
 			<PromptCacheReadout threadId={threadId} />
 			<ContextRing threadId={threadId} />
 		</span>
 	);
-}
+});
 
 /**
  * 页脚右侧读数：会话累计成本、速度档位与最近的输出速度。
  * 成本取统计接口的 `costUsd`（已含子 agent，与统计页同一口径；接口不可用时退回转录累计），点它进统计页并按本线程筛选。
  */
-export function SessionReadout({ threadId }: { threadId: string }): ReactNode {
+export const SessionReadout = memo(function SessionReadout({
+	threadId,
+}: {
+	threadId: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	const { cost, tps } = useSessionCost(threadId);
 	return (
@@ -271,4 +317,4 @@ export function SessionReadout({ threadId }: { threadId: string }): ReactNode {
 			<SpeedControl threadId={threadId} tps={tps} />
 		</span>
 	);
-}
+});

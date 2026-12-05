@@ -2,7 +2,7 @@
  * 项目总览（M24，`/projects`）：一行一个项目（徽标、名称、描述与仓库、近 14 天每天回合数的曲线、线程数与最后活跃），
  * 按最近一次提示排序（agent 干活时不换位）。页头 `⋯` 菜单里「显示已归档项目」（状态在 URL 的 `?archived=1`，刷新与切分区回来都保持）。
  */
-import { type ReactNode, useMemo } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "../../api/client";
@@ -37,20 +37,29 @@ const CURVE_DAYS = 14;
 /** 用量接口把超出 limit 的分组折叠成这一项。 */
 const OTHER = "__other__";
 
-/** 项目每天的回合数；拿不到可信数据（请求未完成或出错、该项目被折叠进 `__other__`）时为 undefined。 */
-function curveOf(
+/** 一次性将 14 天用量序列按 projectId 预索引为 Map（O(14×P)），替代逐项目 O(14×P²) 线性扫描。 */
+function indexCurves(
 	usage: UsageStats | undefined,
-	projectId: string,
-): number[] | undefined {
-	if (!usage?.series) return undefined;
-	const listed = usage.groups.some((g) => g.key === projectId);
-	if (!listed && usage.groups.some((g) => g.key === OTHER)) return undefined;
-	return usage.series.map(
-		(pt) => pt.groups.find((g) => g.key === projectId)?.turns ?? 0,
-	);
+): { map: Map<string, number[]>; hasOther: boolean; zeros: number[] } | null {
+	if (!usage?.series) return null;
+	const hasOther = usage.groups.some((g) => g.key === OTHER);
+	const len = usage.series.length;
+	const map = new Map<string, number[]>();
+	for (const g of usage.groups) {
+		if (g.key !== OTHER) map.set(g.key, new Array<number>(len).fill(0));
+	}
+	for (let i = 0; i < len; i++) {
+		const pt = usage.series[i];
+		if (!pt) continue;
+		for (const g of pt.groups) {
+			const arr = map.get(g.key);
+			if (arr) arr[i] = g.turns;
+		}
+	}
+	return { map, hasOther, zeros: new Array<number>(len).fill(0) };
 }
 
-function ProjectRow({
+const ProjectRow = memo(function ProjectRow({
 	project: p,
 	activity,
 	curve,
@@ -115,7 +124,7 @@ function ProjectRow({
 			</Link>
 		</li>
 	);
-}
+});
 
 export function ProjectsOverviewPage(): ReactNode {
 	const { t } = useTranslation();
@@ -150,11 +159,23 @@ export function ProjectsOverviewPage(): ReactNode {
 		series: "day",
 		limit: 500,
 	});
-	const active = (projects.data?.projects ?? [])
-		.filter((p) => !p.archivedAt)
-		.sort(byPrompted(activity));
-	const archivedList = (archived.data?.projects ?? []).toSorted(
-		byPrompted(activity),
+	const curves = useMemo(() => indexCurves(usage.data), [usage.data]);
+	const curveFor = (projectId: string): number[] | undefined => {
+		if (!curves) return undefined;
+		const hit = curves.map.get(projectId);
+		if (hit) return hit;
+		return curves.hasOther ? undefined : curves.zeros;
+	};
+	const active = useMemo(
+		() =>
+			(projects.data?.projects ?? [])
+				.filter((p) => !p.archivedAt)
+				.sort(byPrompted(activity)),
+		[projects.data?.projects, activity],
+	);
+	const archivedList = useMemo(
+		() => (archived.data?.projects ?? []).toSorted(byPrompted(activity)),
+		[archived.data?.projects, activity],
 	);
 	return (
 		<ProjectShell
@@ -219,7 +240,7 @@ export function ProjectsOverviewPage(): ReactNode {
 									key={p.id}
 									project={p}
 									activity={activity.get(p.id)}
-									curve={curveOf(usage.data, p.id)}
+									curve={curveFor(p.id)}
 									now={now}
 								/>
 							))}
@@ -246,7 +267,7 @@ export function ProjectsOverviewPage(): ReactNode {
 										key={p.id}
 										project={p}
 										activity={activity.get(p.id)}
-										curve={curveOf(usage.data, p.id)}
+										curve={curveFor(p.id)}
 										now={now}
 										archived
 									/>

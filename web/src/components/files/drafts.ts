@@ -5,6 +5,7 @@
  * 存在草稿期间挂 `beforeunload`，关闭 / 刷新页面前由浏览器询问。
  */
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
 import { isWithin } from "../../lib/file-source";
 
@@ -115,13 +116,20 @@ export function useDraft(key: string): Draft | undefined {
 	return useStore(draftStore, (s) => s.drafts[key]);
 }
 
-/** 某个来源下有草稿的路径。 */
+/** 某个来源下有草稿的路径：用浅比较稳定返回，编辑同一份已脏草稿时不再触发 FileBrowser 与整棵 FileTree 重渲染。 */
 export function useDraftPaths(sourceId: string | undefined): string[] {
-	const drafts = useStore(draftStore, (s) => s.drafts);
-	return Object.keys(drafts)
-		.map(splitKey)
-		.filter(([sid]) => sid === sourceId)
-		.map(([, p]) => p);
+	return useStore(
+		draftStore,
+		useShallow((s) => {
+			if (!sourceId) return [];
+			const out: string[] = [];
+			const prefix = `${sourceId}|`;
+			for (const key of Object.keys(s.drafts)) {
+				if (key.startsWith(prefix)) out.push(key.slice(prefix.length));
+			}
+			return out;
+		}),
+	);
 }
 
 // ---------------------------------------------------------------- 关闭页面保护

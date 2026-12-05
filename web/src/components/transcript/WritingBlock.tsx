@@ -23,7 +23,6 @@ import { useTranslation } from "react-i18next";
 import { useImportArtifact } from "../../api/artifact-queries";
 import { useThreadDrafts } from "../../api/draft-queries";
 import { downloadBlob } from "../../lib/artifacts/download";
-import { exportDocx } from "../../lib/artifacts/export-docx";
 import { copyToClipboard } from "../../lib/clipboard";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import {
@@ -145,6 +144,7 @@ export function WritingBlock({
 
 	const downloadDocx = async () => {
 		try {
+			const { exportDocx } = await import("../../lib/artifacts/export-docx");
 			const out = await exportDocx({
 				title,
 				markdown: markdownNow(),

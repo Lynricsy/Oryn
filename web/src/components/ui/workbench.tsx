@@ -45,7 +45,7 @@ export function Group({
 /** 分组面板：一列 `GroupRow`。 */
 export function GroupList({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<ul className="glass divide-y divide-border overflow-hidden rounded-[22px]">
+		<ul className="glass-static divide-y divide-border overflow-hidden rounded-[22px]">
 			{children}
 		</ul>
 	);
@@ -54,7 +54,7 @@ export function GroupList({ children }: { children: ReactNode }): ReactNode {
 /** 分组面板里放非列表内容（表单、预览、说明块）：与 `GroupList` 同一块毛玻璃，四周 16px 内边距。 */
 export function GroupPanel({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<div className="glass flex flex-col gap-3 rounded-[22px] px-4 py-3.5">
+		<div className="glass-static flex flex-col gap-3 rounded-[22px] px-4 py-3.5">
 			{children}
 		</div>
 	);

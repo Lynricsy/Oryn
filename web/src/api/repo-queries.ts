@@ -20,6 +20,7 @@ import {
 	unwrap,
 } from "./client";
 import { qk } from "./queries";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type RepoStatus = Schemas["ProjectRepoStatus"];
 export type RepoRef = Schemas["ProjectRepoRef"];
@@ -62,13 +63,13 @@ export function useRealtimeRepoSync(
 	useEffect(
 		() =>
 			client.onProjectRepoChanged((projectId) => {
-				void qc.invalidateQueries({
+				invalidateRealtime(qc, client, {
 					queryKey: projectId ? repoKeys.all(projectId) : ["projectRepo"],
 				});
 				if (!projectId) return;
 				const list = qc.getQueryData<{ projects: Project[] }>(qk.projects);
 				if (list?.projects.some((p) => p.id === projectId && p.hosted))
-					void qc.invalidateQueries({ queryKey: qk.projects });
+					invalidateRealtime(qc, client, { queryKey: qk.projects });
 			}),
 		[client, qc],
 	);
@@ -124,9 +125,14 @@ export function useSyncRepo(projectId: string) {
 export const REPO_REFS_PAGE = 50;
 
 /** 分支或标签（按最近提交倒序，默认分支第一）；下一页用 `nextCursor`。 */
-export function useRepoRefs(projectId: string, kind: RepoRefKind) {
+export function useRepoRefs(
+	projectId: string,
+	kind: RepoRefKind,
+	enabled = true,
+) {
 	return useInfiniteQuery({
 		queryKey: repoKeys.refs(projectId, kind),
+		enabled: enabled && Boolean(projectId),
 		initialPageParam: undefined as string | undefined,
 		queryFn: ({ pageParam }) =>
 			unwrap(

@@ -4,9 +4,10 @@
  * 路由落到某个条目时（直接打开设置分区、刷新）把高亮的那行滚进可视范围，不让它停在折叠线或底栏胶囊下面。
  */
 import type { ParseKeys } from "i18next";
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router";
+import { preloadRouteForPath } from "../../routes/preload";
 import { useConnection } from "../../state/stores";
 import { type ThemeMode, themeStore, useTheme } from "../../state/theme";
 import { StatusDot } from "../ui/data";
@@ -29,13 +30,18 @@ const GROUPS = [
 	labelKey: string | null;
 }[];
 
-export function MorePane(): ReactNode {
+export const MorePane = memo(function MorePane({
+	active = true,
+}: {
+	active?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const conn = useConnection((s) => s.status);
 	const mode = useTheme((s) => s.mode);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const { pathname } = useLocation();
 	useEffect(() => {
+		if (!active) return;
 		const box = scrollRef.current;
 		const row = box?.querySelector("[aria-current=page]");
 		if (!box || !row || !pathname) return;
@@ -47,7 +53,7 @@ export function MorePane(): ReactNode {
 		const bottom = b.bottom - (Number.parseFloat(s.scrollPaddingBottom) || 0);
 		if (r.top < top) box.scrollTop -= top - r.top;
 		else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
-	}, [pathname]);
+	}, [active, pathname]);
 	return (
 		<div ref={scrollRef} className={PANE_SCROLL}>
 			<div className="flex flex-col gap-0.5" data-testid="sidebar-more">
@@ -92,6 +98,8 @@ export function MorePane(): ReactNode {
 								key={e.key}
 								to={e.to}
 								data-more-entry={e.key}
+								onPointerEnter={() => preloadRouteForPath(e.to)}
+								onFocus={() => preloadRouteForPath(e.to)}
 								onClick={closeOnCompact}
 								className={LIST_LINK}
 							>
@@ -107,4 +115,4 @@ export function MorePane(): ReactNode {
 			</div>
 		</div>
 	);
-}
+});

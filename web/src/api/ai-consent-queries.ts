@@ -37,7 +37,8 @@ export function useAiDataConsent(
 	return useQuery({
 		queryKey: aiDataConsentKey,
 		queryFn: () => unwrap(api.GET("/api/v1/settings/ai-data-consent")),
-		refetchOnWindowFocus: "always",
+		staleTime: 60_000,
+		refetchOnWindowFocus: true,
 		enabled,
 	});
 }
@@ -49,13 +50,23 @@ export function useAiDataConsentInvalidation(): void {
 		() =>
 			qc.getQueryCache().subscribe((ev) => {
 				if (
-					ev.type === "updated" &&
-					ev.action.type === "success" &&
-					SOURCE_KEYS.some((p) =>
+					ev.type !== "updated" ||
+					ev.action.type !== "success" ||
+					!SOURCE_KEYS.some((p) =>
 						p.every((seg, i) => ev.query.queryKey[i] === seg),
 					)
 				)
-					void qc.invalidateQueries({ queryKey: aiDataConsentKey });
+					return;
+				// 冷启动首次只读查询或同意状态已在途/刚新鲜返回时跳过重复失效，避免打开页面连发多次请求
+				const consent = qc.getQueryCache().find({ queryKey: aiDataConsentKey });
+				if (
+					consent &&
+					(consent.state.fetchStatus === "fetching" ||
+						(ev.query.state.dataUpdateCount <= 1 &&
+							Date.now() - consent.state.dataUpdatedAt < 10_000))
+				)
+					return;
+				void qc.invalidateQueries({ queryKey: aiDataConsentKey });
 			}),
 		[qc],
 	);

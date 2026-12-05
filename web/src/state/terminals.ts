@@ -188,6 +188,8 @@ interface ThreadRecord {
 	running: boolean;
 	again: boolean;
 	lastStart: number;
+	listInFlight: boolean;
+	lastListAt: number;
 	retries: number;
 	/** 用户主动关掉了最后一个 shell：不再自动新开。 */
 	userClosedShell: boolean;
@@ -228,6 +230,8 @@ export class TerminalHub {
 				running: false,
 				again: false,
 				lastStart: Number.NEGATIVE_INFINITY,
+				listInFlight: false,
+				lastListAt: Number.NEGATIVE_INFINITY,
 				retries: 0,
 				userClosedShell: false,
 				revealed: new Set(),
@@ -323,8 +327,8 @@ export class TerminalHub {
 		r.wasReady = ready;
 		if (ready) {
 			r.store.setState({ offline: false });
-			void this.refreshList(threadId);
 			if (r.visible) this.requestSync(threadId);
+			else void this.refreshList(threadId);
 		} else if (r.visible && !this.deps.readiness(threadId).pending)
 			r.store.setState({ offline: true });
 	}
@@ -539,10 +543,14 @@ export class TerminalHub {
 		this.deps.reveal();
 	}
 
-	/** 只刷新元数据（`terminal_list`）；前提不满足时不发。 */
+	/** 只刷新元数据（`terminal_list`）；前提不满足、已在途或同一拍刚刷过时不重复发。 */
 	async refreshList(threadId: string) {
 		const r = this.threads.get(threadId);
 		if (!r || !this.deps.readiness(threadId).ready) return;
+		const now = this.deps.now();
+		if (r.listInFlight || now - r.lastListAt < 250) return;
+		r.listInFlight = true;
+		r.lastListAt = now;
 		const epoch = r.epoch;
 		try {
 			const data = await this.deps.cmd(threadId, { type: "terminal_list" });
@@ -550,6 +558,8 @@ export class TerminalHub {
 			this.mergeList(r, threadId, data.terminals);
 		} catch {
 			// agent 不可用：下次就绪或快照时再刷
+		} finally {
+			r.listInFlight = false;
 		}
 	}
 
@@ -599,6 +609,7 @@ export class TerminalHub {
 				s.overflow = false;
 			}
 			this.deps.termWatch(threadId, true);
+			r.lastListAt = this.deps.now();
 			const { terminals } = await this.deps.cmd(threadId, {
 				type: "terminal_list",
 			});

@@ -67,10 +67,15 @@ export function useHealth() {
 	});
 }
 
+export function fetchMe() {
+	return unwrap(api.GET("/api/v1/me"));
+}
+
 export function useMe() {
 	return useQuery({
 		queryKey: qk.me,
-		queryFn: () => unwrap(api.GET("/api/v1/me")),
+		queryFn: fetchMe,
+		staleTime: 60_000,
 		retry: false,
 	});
 }
@@ -133,6 +138,7 @@ export function useArchivedProjects(enabled: boolean) {
 	return useQuery({
 		queryKey: qk.archivedProjects,
 		enabled,
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects", { params: { query: { archived: true } } }),
@@ -289,6 +295,7 @@ export function useOrbMetrics(orbId: string | undefined) {
 	return useQuery({
 		queryKey: qk.orbMetrics(orbId ?? ""),
 		enabled: Boolean(orbId),
+		staleTime: 15_000,
 		refetchInterval: 30_000,
 		queryFn: () =>
 			unwrap(
@@ -310,6 +317,7 @@ export function useArchivedThreads(enabled: boolean, projectId?: string) {
 				? qk.threads(true)
 				: (["threads", { archived: true, project: projectId }] as const),
 		enabled,
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/threads", {
@@ -339,6 +347,7 @@ export function useThreadUsage(threadId: string, since: number | undefined) {
 	return useQuery({
 		queryKey: qk.threadUsage(threadId),
 		enabled: since !== undefined,
+		staleTime: 30_000,
 		refetchInterval: 60_000,
 		queryFn: async () => {
 			const stats = await unwrap(

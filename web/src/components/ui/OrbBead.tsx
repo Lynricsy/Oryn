@@ -1,5 +1,5 @@
 /** orb 状态珠：启动中旋转弧、就绪实心（工作时呼吸）、冻结霜环、停机空心、删除虚线、失败红叉。 */
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import type { NativeOrb } from "../../lib/host";
@@ -15,7 +15,7 @@ const BOOTING: Partial<Record<OrbState, true>> = {
 	waking: true,
 };
 
-function Glyph({
+function StaticGlyph({
 	state,
 	active,
 }: {
@@ -24,7 +24,7 @@ function Glyph({
 }): ReactNode {
 	if (BOOTING[state])
 		return (
-			<g className="orb-spin">
+			<g>
 				<circle
 					cx={8}
 					cy={8}
@@ -46,25 +46,16 @@ function Glyph({
 		case "ready":
 			return (
 				<>
-					<circle
-						cx={8}
-						cy={8}
-						r={7.36}
-						fill="var(--good)"
-						opacity={0.3}
-						className={active ? "orb-breathe" : undefined}
-					/>
+					{!active && (
+						<circle cx={8} cy={8} r={7.36} fill="var(--good)" opacity={0.3} />
+					)}
 					<circle cx={8} cy={8} r={5.12} fill="var(--good)" />
 				</>
 			);
 		case "freezing":
 		case "frozen":
 			return (
-				<g
-					stroke="var(--frost)"
-					strokeLinecap="round"
-					className={state === "freezing" ? "orb-fade" : undefined}
-				>
+				<g stroke="var(--frost)" strokeLinecap="round">
 					<circle cx={8} cy={8} r={6} fill="none" strokeWidth={1.5} />
 					{[0, 60, 120, 180, 240, 300].map((deg) => (
 						<line
@@ -142,7 +133,7 @@ export function orbVisual(state: OrbState, active: boolean): OrbVisual {
 	}
 }
 
-export function OrbBead({
+export const OrbBead = memo(function OrbBead({
 	state,
 	active = false,
 	size = 14,
@@ -154,21 +145,37 @@ export function OrbBead({
 	label?: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const isBooting = Boolean(BOOTING[state]);
+	const isWorking = state === "ready" && active;
+	const isFreezing = state === "freezing";
+	const svgAnim = isBooting ? "orb-spin" : isFreezing ? "orb-fade" : "";
 	return (
 		<span
 			role="img"
 			aria-label={label ?? t(`orbState.${state}`)}
-			className="inline-flex shrink-0"
+			className="relative inline-flex shrink-0"
+			style={{ width: size, height: size }}
 		>
+			{isWorking && (
+				<svg
+					viewBox="0 0 16 16"
+					width={size}
+					height={size}
+					aria-hidden
+					className="orb-breathe pointer-events-none absolute inset-0 overflow-visible"
+				>
+					<circle cx={8} cy={8} r={7.36} fill="var(--good)" />
+				</svg>
+			)}
 			<svg
 				viewBox="0 0 16 16"
 				width={size}
 				height={size}
 				aria-hidden
-				className="overflow-visible"
+				className={`relative overflow-visible ${svgAnim}`}
 			>
-				<Glyph state={state} active={active} />
+				<StaticGlyph state={state} active={active} />
 			</svg>
 		</span>
 	);
-}
+});

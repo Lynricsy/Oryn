@@ -4,7 +4,7 @@
  * 画框才重载。同时最多 `MAX_LOADED` 个画框保持加载，其余显示名字与尺寸的占位。
  * 设计画布（M29）的画框在实时预览开着时换成 portal 上的 dev 帧（`LiveFrame.tsx`）。
  */
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type {
 	SelectMode,
@@ -155,76 +155,118 @@ export interface CanvasFrameProps {
 /** 等运行时 `ready` 的上限（同 `PageFrame`）。 */
 const READY_WAIT_MS = 1000;
 
-export function CanvasFrame({
-	page,
-	content,
-	title,
-	inside,
-	mode,
-	accent,
-	pins,
-	onLink,
-	onStale,
-	onReady,
-	onLiveTimeout,
-	detectStale,
-	reloadNonce,
-}: CanvasFrameProps): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<div
-			className="canvas-page"
-			data-page={page.id}
-			data-inside={inside ? "" : undefined}
-			style={{
-				left: page.x,
-				top: page.y,
-				width: page.width,
-				height: page.height,
-			}}
-		>
-			{content.kind === "live" ? (
-				<LiveFrame
-					key={content.nonce}
-					pageId={page.id}
-					src={content.src}
-					origin={content.origin}
-					title={title}
-					mode={mode}
-					accent={accent}
-					pins={pins}
-					onLink={onLink}
-					onTimeout={onLiveTimeout}
-				/>
-			) : content.kind === "frame" ? (
-				<FrameIframe
-					pageId={page.id}
-					src={content.src}
-					title={title}
-					mode={mode}
-					accent={accent}
-					pins={pins}
-					onLink={onLink}
-					onStale={onStale}
-					onReady={onReady}
-					detectStale={detectStale}
-					reloadNonce={reloadNonce}
-				/>
-			) : (
-				<div className="canvas-placeholder" data-testid="canvas-placeholder">
-					<span>
-						{content.kind === "empty"
-							? t("artifacts.canvas.emptyFrame")
-							: page.name}
-					</span>
-					<span className="tabular-nums">
-						{page.width} × {page.height}
-					</span>
-				</div>
-			)}
-		</div>
-	);
+function sameContent(a: PageContent, b: PageContent): boolean {
+	if (a === b) return true;
+	if (a.kind !== b.kind) return false;
+	if (a.kind === "frame" && b.kind === "frame") return a.src === b.src;
+	if (a.kind === "live" && b.kind === "live")
+		return a.src === b.src && a.origin === b.origin && a.nonce === b.nonce;
+	return true;
 }
+
+function samePins(a: SelectPin[], b: SelectPin[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const pa = a[i];
+		const pb = b[i];
+		if (
+			!pa ||
+			!pb ||
+			pa.n !== pb.n ||
+			pa.src !== pb.src ||
+			pa.answered !== pb.answered
+		)
+			return false;
+	}
+	return true;
+}
+
+export const CanvasFrame = memo(
+	function CanvasFrame({
+		page,
+		content,
+		title,
+		inside,
+		mode,
+		accent,
+		pins,
+		onLink,
+		onStale,
+		onReady,
+		onLiveTimeout,
+		detectStale,
+		reloadNonce,
+	}: CanvasFrameProps): ReactNode {
+		const { t } = useTranslation();
+		return (
+			<div
+				className="canvas-page"
+				data-page={page.id}
+				data-inside={inside ? "" : undefined}
+				style={{
+					left: page.x,
+					top: page.y,
+					width: page.width,
+					height: page.height,
+				}}
+			>
+				{content.kind === "live" ? (
+					<LiveFrame
+						key={content.nonce}
+						pageId={page.id}
+						src={content.src}
+						origin={content.origin}
+						title={title}
+						mode={mode}
+						accent={accent}
+						pins={pins}
+						onLink={onLink}
+						onTimeout={onLiveTimeout}
+					/>
+				) : content.kind === "frame" ? (
+					<FrameIframe
+						pageId={page.id}
+						src={content.src}
+						title={title}
+						mode={mode}
+						accent={accent}
+						pins={pins}
+						onLink={onLink}
+						onStale={onStale}
+						onReady={onReady}
+						detectStale={detectStale}
+						reloadNonce={reloadNonce}
+					/>
+				) : (
+					<div className="canvas-placeholder" data-testid="canvas-placeholder">
+						<span>
+							{content.kind === "empty"
+								? t("artifacts.canvas.emptyFrame")
+								: page.name}
+						</span>
+						<span className="tabular-nums">
+							{page.width} × {page.height}
+						</span>
+					</div>
+				)}
+			</div>
+		);
+	},
+	(prev, next) =>
+		prev.page === next.page &&
+		prev.title === next.title &&
+		prev.inside === next.inside &&
+		prev.mode === next.mode &&
+		prev.accent === next.accent &&
+		prev.detectStale === next.detectStale &&
+		prev.reloadNonce === next.reloadNonce &&
+		prev.onLink === next.onLink &&
+		prev.onStale === next.onStale &&
+		prev.onReady === next.onReady &&
+		sameContent(prev.content, next.content) &&
+		samePins(prev.pins, next.pins),
+);
 
 function FrameIframe({
 	pageId,

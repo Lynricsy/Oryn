@@ -5,7 +5,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resources } from "../../i18n";
+import en from "../../i18n/locales/en.json";
+import zhCN from "../../i18n/locales/zh-CN.json";
 import { connectionStore } from "../../state/stores";
 import { themeStore } from "../../state/theme";
 import { uiStore } from "../../state/ui";
@@ -69,9 +70,7 @@ describe("MorePane", () => {
 			MORE_ENTRIES.map((e) => e.to),
 		);
 		expect(entryLinks().map((a) => a.textContent)).toEqual(
-			MORE_ENTRIES.map((e) =>
-				lookup(resources["zh-CN"].translation, e.labelKey),
-			),
+			MORE_ENTRIES.map((e) => lookup(zhCN, e.labelKey)),
 		);
 		const groups = Array.from(
 			more().querySelectorAll<HTMLElement>("[data-more-group]"),
@@ -153,12 +152,8 @@ describe("MorePane", () => {
 
 	it("注册表里的每个 labelKey 在 zh-CN 与 en 里都有文案", () => {
 		for (const e of MORE_ENTRIES) {
-			expect(typeof lookup(resources["zh-CN"].translation, e.labelKey)).toBe(
-				"string",
-			);
-			expect(typeof lookup(resources.en.translation, e.labelKey)).toBe(
-				"string",
-			);
+			expect(typeof lookup(zhCN, e.labelKey)).toBe("string");
+			expect(typeof lookup(en, e.labelKey)).toBe("string");
 		}
 	});
 });

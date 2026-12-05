@@ -4,8 +4,7 @@
  * - `fault`（orb 本身就绪、但有服务或环境故障）时，表圈 5–7 点钟一段换成红色，像缺了一角。
  * 就绪时刻度统一淡色；工作中最新 8 根点亮成一段亮弧、核心外圈呼吸；不运行的状态刻度是一圈等长灰色短刻度。
  */
-import type { ReactNode } from "react";
-import { useId } from "react";
+import { memo, type ReactNode, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import { type OrbVisual, orbVisual } from "./OrbBead";
@@ -104,45 +103,22 @@ function Core({
 	);
 	switch (visual) {
 		case "ready":
-			return disc("var(--good)");
 		case "working":
-			return (
-				<>
-					<circle
-						cx={C}
-						cy={C}
-						r={17}
-						fill="var(--good)"
-						className="orb-breathe"
-						style={{ transformOrigin: `${C}px ${C}px` }}
-					/>
-					{disc("var(--good)")}
-				</>
-			);
+			return disc("var(--good)");
 		case "booting":
 			return (
-				<>
-					<circle
-						cx={C}
-						cy={C}
-						r={R_CORE}
-						fill="color-mix(in oklab, var(--brand) 12%, transparent)"
-					/>
-					<g className="orb-spin" style={{ transformOrigin: `${C}px ${C}px` }}>
-						<path
-							d={`M${C} ${C - R_TRACK} A${R_TRACK} ${R_TRACK} 0 0 1 ${C + R_TRACK} ${C}`}
-							fill="none"
-							stroke="var(--brand)"
-							strokeWidth={2.5}
-							strokeLinecap="round"
-						/>
-					</g>
-				</>
+				<circle
+					cx={C}
+					cy={C}
+					r={R_CORE}
+					fill="color-mix(in oklab, var(--brand) 12%, transparent)"
+				/>
 			);
 		case "freezing":
+			return null;
 		case "frozen":
 			return (
-				<g className={visual === "freezing" ? "orb-fade" : undefined}>
+				<g>
 					<circle
 						cx={C}
 						cy={C}
@@ -203,10 +179,84 @@ function Core({
 	}
 }
 
-export function OrbEmblem({
+const EMPTY_CPU: readonly number[] = [];
+
+/** 动效单独放在顶层 <svg> 上以走 GPU 合成线程，避免 SVG 子节点动画导致 36 根刻度与渐变逐帧 CPU 重栅格化。 */
+function AnimatedOverlay({
+	visual,
+	size,
+}: {
+	visual: OrbVisual;
+	size: number;
+}): ReactNode {
+	if (visual === "working")
+		return (
+			<svg
+				viewBox="0 0 56 56"
+				width={size}
+				height={size}
+				aria-hidden
+				className="orb-breathe pointer-events-none absolute inset-0 overflow-visible"
+			>
+				<circle cx={C} cy={C} r={17} fill="var(--good)" />
+			</svg>
+		);
+	if (visual === "booting")
+		return (
+			<svg
+				viewBox="0 0 56 56"
+				width={size}
+				height={size}
+				aria-hidden
+				className="orb-spin pointer-events-none absolute inset-0 overflow-visible"
+			>
+				<path
+					d={`M${C} ${C - R_TRACK} A${R_TRACK} ${R_TRACK} 0 0 1 ${C + R_TRACK} ${C}`}
+					fill="none"
+					stroke="var(--brand)"
+					strokeWidth={2.5}
+					strokeLinecap="round"
+				/>
+			</svg>
+		);
+	if (visual === "freezing")
+		return (
+			<svg
+				viewBox="0 0 56 56"
+				width={size}
+				height={size}
+				aria-hidden
+				className="orb-fade pointer-events-none absolute inset-0 overflow-visible"
+			>
+				<circle
+					cx={C}
+					cy={C}
+					r={R_CORE}
+					fill="color-mix(in oklab, var(--frost) 14%, transparent)"
+				/>
+				<g stroke="var(--frost)" strokeLinecap="round" fill="none">
+					<circle cx={C} cy={C} r={12.5} strokeWidth={2} />
+					{[0, 60, 120, 180, 240, 300].map((deg) => (
+						<line
+							key={deg}
+							x1={C}
+							y1={C - 6.5}
+							x2={C}
+							y2={C - 10}
+							strokeWidth={1.8}
+							transform={`rotate(${deg} ${C} ${C})`}
+						/>
+					))}
+				</g>
+			</svg>
+		);
+	return null;
+}
+
+export const OrbEmblem = memo(function OrbEmblem({
 	state,
 	active = false,
-	cpu = [],
+	cpu = EMPTY_CPU,
 	fault = false,
 	size = 56,
 	label,
@@ -225,20 +275,26 @@ export function OrbEmblem({
 	const gradientId = useId();
 	const visual = orbVisual(state, active);
 	const frost = visual === "frozen" || visual === "freezing";
+	const ticks = useMemo(
+		() => ticksOf(visual, cpu, fault),
+		[visual, cpu, fault],
+	);
 	return (
 		<span
 			role="img"
 			aria-label={label ?? t(`orbState.${state}`)}
-			className={`inline-flex shrink-0 ${className}`}
+			className={`relative inline-flex shrink-0 ${className}`}
+			style={{ width: size, height: size }}
 		>
+			{visual === "working" && <AnimatedOverlay visual={visual} size={size} />}
 			<svg
 				viewBox="0 0 56 56"
 				width={size}
 				height={size}
 				aria-hidden
-				className="overflow-visible"
+				className="relative overflow-visible"
 			>
-				{ticksOf(visual, cpu, fault).map((tick, i) => (
+				{ticks.map((tick, i) => (
 					<line
 						// biome-ignore lint/suspicious/noArrayIndexKey: 固定 36 根，位置即身份
 						key={i}
@@ -264,6 +320,7 @@ export function OrbEmblem({
 				/>
 				<Core visual={visual} gradientId={gradientId} />
 			</svg>
+			{visual !== "working" && <AnimatedOverlay visual={visual} size={size} />}
 		</span>
 	);
-}
+});

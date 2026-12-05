@@ -12,12 +12,20 @@ export const notifyKeys = {
 	recent: (limit: number) => ["notifications", { limit }] as const,
 };
 
-/** 渠道列表；`pollMs` 给出时按该间隔轮询（Telegram 向导等待绑定用）。 */
-export function useNotificationChannels(pollMs?: number) {
+/** 渠道列表；`pollMs` 给出时按该间隔轮询（支持回调按最新数据停止轮询，供 Telegram 绑定向导用）。 */
+export function useNotificationChannels(
+	pollMs?:
+		| number
+		| false
+		| ((
+				data: Schemas["NotificationChannelList"] | undefined,
+		  ) => number | false),
+) {
 	return useQuery({
 		queryKey: notifyKeys.channels,
 		queryFn: () => unwrap(api.GET("/api/v1/notification-channels")),
-		refetchInterval: pollMs,
+		refetchInterval:
+			typeof pollMs === "function" ? (q) => pollMs(q.state.data) : pollMs,
 	});
 }
 

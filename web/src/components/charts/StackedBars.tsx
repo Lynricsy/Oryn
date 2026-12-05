@@ -5,9 +5,11 @@
  */
 import {
 	type KeyboardEvent,
+	memo,
 	type ReactNode,
 	type RefObject,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -82,7 +84,7 @@ export function stepSelection(
 	set({ i: next, pinned: true });
 }
 
-export function StackedBars({
+export const StackedBars = memo(function StackedBars({
 	buckets,
 	series,
 	values,
@@ -107,18 +109,26 @@ export function StackedBars({
 	const [sel, setSel] = useState<Selection | null>(null);
 	useOutsideDismiss(ref, sel, () => setSel(null));
 	const n = buckets.length;
-	const totals = buckets.map((_, i) =>
-		(values[i] ?? []).reduce((a, v) => a + Math.max(v, 0), 0),
-	);
-	const scale = niceScale(Math.max(0, ...totals), TICKS);
+	const { totals, scale, ticks } = useMemo(() => {
+		const tots = buckets.map((_, i) =>
+			(values[i] ?? []).reduce((a, v) => a + Math.max(v, 0), 0),
+		);
+		let maxTot = 0;
+		for (const v of tots) if (v > maxTot) maxTot = v;
+		const sc = niceScale(maxTot, TICKS);
+		return {
+			totals: tots,
+			scale: sc,
+			ticks: Array.from({ length: TICKS + 1 }, (_, k) => k * sc.step),
+		};
+	}, [buckets, values]);
 	const plotW = Math.max(0, width - PAD.left - PAD.right);
 	const plotH = Math.max(0, h - PAD.top - PAD.bottom);
 	const slot = n > 0 ? plotW / n : 0;
 	const barW = Math.max(1, Math.min(48, slot * 0.68));
 	const y = (v: number) => PAD.top + plotH - (v / scale.max) * plotH;
-	const show = thin(buckets, plotW / LABEL_PX);
+	const show = useMemo(() => thin(buckets, plotW / LABEL_PX), [buckets, plotW]);
 	const cur = sel && sel.i < n ? sel.i : null;
-	const ticks = Array.from({ length: TICKS + 1 }, (_, k) => k * scale.step);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: 不是 fieldset，是可聚焦的图表控件（方向键选桶）
 		<div
@@ -167,7 +177,9 @@ export function StackedBars({
 							data-selected={cur === i ? "" : undefined}
 							onPointerEnter={(e) => {
 								if (e.pointerType === "mouse")
-									setSel((s) => (s?.pinned ? s : { i, pinned: false }));
+									setSel((s) =>
+										s?.pinned ? s : s && s.i === i ? s : { i, pinned: false },
+									);
 							}}
 							onClick={() =>
 								setSel((s) =>
@@ -242,4 +254,4 @@ export function StackedBars({
 			)}
 		</div>
 	);
-}
+});

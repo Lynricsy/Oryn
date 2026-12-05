@@ -12,6 +12,7 @@ import {
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { ApiError, api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type Artifact = Schemas["Artifact"];
 export type ArtifactDetail = Schemas["ArtifactDetail"];
@@ -59,7 +60,10 @@ export function useRealtimeArtifactSync(
 ): void {
 	const qc = useQueryClient();
 	useEffect(
-		() => client.onArtifactsChanged(() => invalidateArtifacts(qc)),
+		() =>
+			client.onArtifactsChanged(() =>
+				invalidateRealtime(qc, client, { queryKey: artifactQk.all }),
+			),
 		[client, qc],
 	);
 }
@@ -110,6 +114,7 @@ export function artifactDetailQuery(id: string, version?: number) {
 export function useArtifact(id: string, version?: number) {
 	return useQuery({
 		...artifactDetailQuery(id, version),
+		staleTime: 30_000,
 		// 404（不在了）不重试：查看器直接显示空态
 		retry: false,
 	});
@@ -119,6 +124,7 @@ export function useArtifactVersions(id: string, enabled = true) {
 	return useQuery({
 		queryKey: artifactQk.versions(id),
 		enabled,
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/artifacts/{id}/versions", {
@@ -281,6 +287,7 @@ export function useArtifactComments(
 	return useQuery({
 		queryKey: artifactQk.comments(id),
 		enabled,
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/artifacts/{id}/comments", {
@@ -400,6 +407,7 @@ export function useArtifactDesign(
 	return useQuery({
 		queryKey: artifactQk.design(id),
 		enabled,
+		staleTime: 30_000,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/artifacts/{id}/design", {
@@ -673,6 +681,7 @@ export type ArtifactConsent = Schemas["ArtifactConsent"];
 export function useArtifactConsents() {
 	return useQuery({
 		queryKey: artifactQk.consents,
+		staleTime: 30_000,
 		queryFn: () => unwrap(api.GET("/api/v1/artifact-consents")),
 		select: (r) => r.consents,
 	});
@@ -852,6 +861,7 @@ export async function grantArtifactPublication(slug: string): Promise<string> {
 export function useArtifactPublications() {
 	return useQuery({
 		queryKey: artifactQk.publications,
+		staleTime: 30_000,
 		queryFn: () => unwrap(api.GET("/api/v1/artifact-publications")),
 		select: (r) => r.publications,
 	});

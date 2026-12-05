@@ -15,6 +15,7 @@ import {
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime } from "./realtime-sync";
 
 export type ComposerSettings = Schemas["ComposerSettings"];
 export type ComposerPhrase = Schemas["ComposerPhrase"];
@@ -215,7 +216,7 @@ export function useRealtimeComposerSync(
 	useEffect(
 		() =>
 			client.onComposerChanged(() => {
-				void qc.invalidateQueries({ queryKey: composerKeys.all });
+				invalidateRealtime(qc, client, { queryKey: composerKeys.all });
 			}),
 		[client, qc],
 	);

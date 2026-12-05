@@ -4,6 +4,8 @@
  * `useRealtimeSshSync` 据此（以及每次 WS 重新连上时）让 SSH 查询全部失效。
  */
 import {
+	type InfiniteData,
+	type QueryClient,
 	useInfiniteQuery,
 	useMutation,
 	useQuery,
@@ -12,6 +14,7 @@ import {
 import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
+import { invalidateRealtime, isInitialRealtimeOpen } from "./realtime-sync";
 
 export type SshHost = Schemas["SshHost"];
 export type SshHostCreate = Schemas["SshHostCreate"];
@@ -40,6 +43,30 @@ export const sshKeys = {
 	thread: (id: string) => ["ssh", "thread", id] as const,
 };
 
+const sshAuditPrefix = ["ssh", "audit"] as const;
+
+/**
+ * 让 SSH 查询失效，同时把已分页的审计无限查询收回到首页再失效，
+ * 避免一次 `ssh.changed` 串行重拉 N 页历史审计（WG1-11）。
+ */
+function invalidateSshQueries(qc: QueryClient, client?: unknown) {
+	if (client !== undefined && isInitialRealtimeOpen(client)) {
+		invalidateRealtime(qc, client, { queryKey: sshKeys.all });
+		return;
+	}
+	qc.setQueriesData<InfiniteData<unknown>>(
+		{ queryKey: sshAuditPrefix },
+		(old) =>
+			old && old.pages.length > 1
+				? {
+						pages: old.pages.slice(0, 1),
+						pageParams: old.pageParams.slice(0, 1),
+					}
+				: old,
+	);
+	void qc.invalidateQueries({ queryKey: sshKeys.all });
+}
+
 /**
  * SSH 查询与服务端对账：收到 `ssh.changed`、或 WS（重新）连上时，`["ssh"]` 前缀的查询全部失效。
  * 在调 `realtime.connect()` 的应用壳里调用一次。
@@ -51,7 +78,7 @@ export function useRealtimeSshSync(
 	useEffect(
 		() =>
 			client.onSshChanged(() => {
-				void qc.invalidateQueries({ queryKey: sshKeys.all });
+				invalidateSshQueries(qc, client);
 			}),
 		[client, qc],
 	);
@@ -120,7 +147,9 @@ export function useThreadSshHosts(threadId: string, enabled = true) {
 
 function useInvalidateSsh() {
 	const qc = useQueryClient();
-	return () => qc.invalidateQueries({ queryKey: sshKeys.all });
+	return () => {
+		invalidateSshQueries(qc);
+	};
 }
 
 export function useCreateSshHost() {

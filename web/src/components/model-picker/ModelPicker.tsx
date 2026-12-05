@@ -366,16 +366,23 @@ export function ModelPicker({
 		}
 	};
 
-	// 竖轨的指示条跟着列表滚动：最后一个标题已滚到顶部附近的组
+	// 竖轨的指示条跟着列表滚动：按 rAF 节流，避免高频 scroll 每帧读取所有分组的 offsetTop
+	const scrollRaf = useRef(0);
+	useEffect(() => () => cancelAnimationFrame(scrollRaf.current), []);
 	const onScroll = () => {
-		const list = listRef.current;
-		if (!list) return;
-		let id: string | null = null;
-		for (const s of sections) {
-			const el = sectionRefs.current.get(s.id);
-			if (el && el.offsetTop - list.offsetTop <= list.scrollTop + 8) id = s.id;
-		}
-		setActive(id);
+		if (scrollRaf.current) return;
+		scrollRaf.current = requestAnimationFrame(() => {
+			scrollRaf.current = 0;
+			const list = listRef.current;
+			if (!list) return;
+			let id: string | null = null;
+			const threshold = list.offsetTop + list.scrollTop + 8;
+			for (const s of sections) {
+				const el = sectionRefs.current.get(s.id);
+				if (el && el.offsetTop <= threshold) id = s.id;
+			}
+			setActive((prev) => (prev === id ? prev : id));
+		});
 	};
 	const jump = (s: Section) => {
 		sectionRefs.current.get(s.id)?.scrollIntoView?.({ block: "start" });
@@ -622,8 +629,8 @@ export function ModelPicker({
 					}}
 				>
 					{s.id !== "custom" && (
-						// 吸顶标题：半透明 + 自身模糊，滚过去的行在下面糊开，不叠出清晰重影；底层仍是弹层的毛玻璃
-						<h3 className="sticky top-0 z-10 flex h-7 items-center gap-1.5 bg-[color-mix(in_oklab,var(--panel)_70%,transparent)] px-2 font-medium text-2xs text-faint backdrop-blur-md">
+						// 吸顶标题：在 .glass 弹层内部用高不透明底色盖住下方滚过的行，避免与外层 .glass 叠出双重 backdrop-filter
+						<h3 className="sticky top-0 z-10 flex h-7 items-center gap-1.5 bg-[color-mix(in_oklab,var(--panel)_94%,transparent)] px-2 font-medium text-2xs text-faint">
 							{s.logo}
 							<span className="truncate">{s.label}</span>
 							{s.id.startsWith("provider:") && (

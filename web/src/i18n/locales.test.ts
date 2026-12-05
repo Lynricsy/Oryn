@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { detectLocale, resources } from "./index";
+import { detectLocale } from "./index";
+import en from "./locales/en.json";
+import zhCN from "./locales/zh-CN.json";
 
 function flattenKeys(value: unknown, prefix = ""): string[] {
 	if (value === null || typeof value !== "object") return [prefix];
@@ -10,9 +12,9 @@ function flattenKeys(value: unknown, prefix = ""): string[] {
 
 describe("i18n 资源", () => {
 	it("zh-CN 与 en 的 key 集合完全一致", () => {
-		const zh = flattenKeys(resources["zh-CN"].translation).sort();
-		const en = flattenKeys(resources.en.translation).sort();
-		expect(en).toEqual(zh);
+		const zh = flattenKeys(zhCN).sort();
+		const enKeys = flattenKeys(en).sort();
+		expect(enKeys).toEqual(zh);
 	});
 
 	it("按系统语言选择界面语言并回退到 zh-CN", () => {

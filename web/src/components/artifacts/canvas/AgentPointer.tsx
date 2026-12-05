@@ -7,7 +7,7 @@
  *   那个线程不在在场信息里了（回合结束）、编辑器不再跟随最新版本或卸载时也停止。
  * 编辑器只做挂接：调 `useAgentPresence`，把结果交给 `AgentPointers`（画布区里、覆盖层之上）与 `FollowBar`。
  */
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type {
 	Box,
@@ -206,18 +206,22 @@ export function useAgentPresence({
 		size.height,
 	]);
 
-	const spots = pointerSpots(threads, doc, canvasKey, cam);
+	const spots = useMemo(
+		() => pointerSpots(threads, doc, canvasKey, cam),
+		[threads, doc, canvasKey, cam],
+	);
+	const working = useMemo(() => workingBoxes(spots, cam), [spots, cam]);
 	return {
 		artifactId,
 		spots,
-		working: workingBoxes(spots, cam),
+		working,
 		following,
 		stop: () => setFollowing(artifactId, null),
 	};
 }
 
 /** 一个线程的指针：箭头 + 「头像 正在改「画框」」。 */
-export function AgentPointer({
+export const AgentPointer = memo(function AgentPointer({
 	spot,
 	dim = false,
 }: {
@@ -253,10 +257,10 @@ export function AgentPointer({
 			</span>
 		</div>
 	);
-}
+});
 
 /** 画布区里的在场层：工作中的画框高亮与各线程的指针。不接管指针。 */
-export function AgentPointers({
+export const AgentPointers = memo(function AgentPointers({
 	presence,
 }: {
 	presence: AgentPresence;
@@ -291,7 +295,7 @@ export function AgentPointers({
 			))}
 		</div>
 	);
-}
+});
 
 /** 「正在跟随 {线程}」与停止按钮（画布区顶部居中）。 */
 export function FollowBar({

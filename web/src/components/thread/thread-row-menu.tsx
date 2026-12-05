@@ -15,14 +15,17 @@ import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
+import { snoozeAt } from "../../lib/snooze";
+import { THREAD_COLORS } from "../../lib/thread-color";
 import { deleteThread, patchThread } from "../../state/actions";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { describeError, type MenuItem } from "../ui/primitives";
-import { ArchiveDialog } from "./ArchiveDialog";
-import { snoozeAt, THREAD_COLORS } from "./ThreadHeader";
 
-// Dialogs.tsx 很大：只在菜单真的打开对话框时再加载
+// 线程菜单对话框按需加载，不把 ThreadHeader / Dialogs / ArchiveDialog 拉进冷启动入口
+const ArchiveDialog = lazy(() =>
+	import("./ArchiveDialog").then((m) => ({ default: m.ArchiveDialog })),
+);
 const RenameDialog = lazy(() =>
 	import("./Dialogs").then((m) => ({ default: m.RenameDialog })),
 );
@@ -325,11 +328,13 @@ export function ThreadRowDialogs(): ReactNode {
 	if (!dialog) return null;
 	if (dialog.kind === "archive")
 		return (
-			<ArchiveDialog
-				key={dialog.thread.id}
-				pending={{ thread: dialog.thread, shipped: false }}
-				onClose={closeDialog}
-			/>
+			<Suspense fallback={null}>
+				<ArchiveDialog
+					key={dialog.thread.id}
+					pending={{ thread: dialog.thread, shipped: false }}
+					onClose={closeDialog}
+				/>
+			</Suspense>
 		);
 	const { threadId } = dialog;
 	return (

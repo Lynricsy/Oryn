@@ -64,22 +64,25 @@ export function RoomComposer({
 	const open = token !== null && dismissedAt === null;
 	const q = (token?.query ?? "").toLowerCase();
 	const everyone = t("rooms.mention.everyoneToken");
-	const all: MentionEntry[] = [
-		{ kind: "everyone", token: everyone, label: t("rooms.mention.everyone") },
-		...room.members
-			.filter((m) => m.active)
-			.map((m) => {
-				const name = nameOf(m.botId);
-				return {
-					kind: "member" as const,
-					token: mentionName(name),
-					label: name,
-					botId: m.botId,
-				};
-			}),
-	];
 	const entries = open
-		? all.filter(
+		? [
+				{
+					kind: "everyone" as const,
+					token: everyone,
+					label: t("rooms.mention.everyone"),
+				},
+				...room.members
+					.filter((m) => m.active)
+					.map((m) => {
+						const name = nameOf(m.botId);
+						return {
+							kind: "member" as const,
+							token: mentionName(name),
+							label: name,
+							botId: m.botId,
+						};
+					}),
+			].filter(
 				(e) =>
 					!q ||
 					e.label.toLowerCase().includes(q) ||
@@ -93,12 +96,21 @@ export function RoomComposer({
 	const active =
 		cursor.q === q && cursor.index < entries.length ? cursor.index : 0;
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 文本变化后按内容高度自适应
+	const prevTextLen = useRef(0);
+	const prevHeight = useRef(0);
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		el.style.height = "auto";
-		el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+		const maxH = Math.round(window.innerHeight * 0.4);
+		const mayShrink =
+			text.length < prevTextLen.current || prevHeight.current === 0;
+		prevTextLen.current = text.length;
+		if (mayShrink) el.style.height = "auto";
+		const nextH = Math.min(el.scrollHeight, maxH);
+		if (nextH !== prevHeight.current || mayShrink) {
+			el.style.height = `${nextH}px`;
+			prevHeight.current = nextH;
+		}
 	}, [text]);
 	// 点了「回复」：焦点交给输入框
 	useEffect(() => {

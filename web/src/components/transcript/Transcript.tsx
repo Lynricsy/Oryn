@@ -201,6 +201,45 @@ function MetaLine({
 	);
 }
 
+/** 缓存 custom_message 包装对象，避免每次渲染构造新字面量击穿 MemoMessageView。 */
+const customMessageCache = new WeakMap<object, JsonRecord>();
+function customMessageOf(entry: object): JsonRecord {
+	let cached = customMessageCache.get(entry);
+	if (!cached) {
+		cached = { ...(entry as JsonRecord), role: "custom" };
+		customMessageCache.set(entry, cached);
+	}
+	return cached;
+}
+
+/** 缓存 start_mode_refused 扫描结果（按 notices 数组引用），避免每次流式 delta 线性扫描 notices。 */
+const startRefusedCache = new WeakMap<readonly unknown[], boolean>();
+function hasStartRefused(notices: readonly { detail?: unknown }[]): boolean {
+	const cached = startRefusedCache.get(notices);
+	if (cached !== undefined) return cached;
+	const res = notices.some(
+		(n) =>
+			typeof n.detail === "object" &&
+			n.detail !== null &&
+			"code" in n.detail &&
+			n.detail.code === "start_mode_refused",
+	);
+	startRefusedCache.set(notices, res);
+	return res;
+}
+
+const EMPTY_LIVE_TOOLS: Record<
+	string,
+	import("../../state/thread-reducer").LiveTool
+> = {};
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+	if (a === b) return true;
+	if (a.size !== b.size) return false;
+	for (const id of a) if (!b.has(id)) return false;
+	return true;
+}
+
 function ItemView({
 	item,
 	turn,
@@ -249,7 +288,7 @@ function ItemView({
 		case "custom_message":
 			return (
 				<MemoMessageView
-					message={{ ...item.entry, role: "custom" }}
+					message={customMessageOf(item.entry)}
 					entryId={item.entryId}
 					live={false}
 				/>
@@ -909,15 +948,7 @@ export const Transcript = memo(function Transcript({
 	}, [pending, pendingPrompts, threadId]);
 	// 开场模式被 Core 拒绝（服务端 notice 的 code = start_mode_refused）：首条任务没有发出，
 	// 收回「发送中」气泡（建线程时记下的那条，afterSeq 为 0），把任务放回输入框
-	const startRefused = useThread(threadId, (s) =>
-		s.notices.some(
-			(n) =>
-				typeof n.detail === "object" &&
-				n.detail !== null &&
-				"code" in n.detail &&
-				n.detail.code === "start_mode_refused",
-		),
-	);
+	const startRefused = useThread(threadId, (s) => hasStartRefused(s.notices));
 	useEffect(() => {
 		if (!startRefused || readOnly) return;
 		const first = pending.filter((p) => p.afterSeq === 0);
@@ -936,18 +967,21 @@ export const Transcript = memo(function Transcript({
 		return undefined;
 	}, [items]);
 	const speech = useMainSpeech(threadId, mainline, oldestTs);
-	// 活动行（M48）按工具结果认出派出线程、出卡与定时；agent 不在跑时，没有结果的调用不会再有结果（不显示占位）
+	// 活动行（M48）按工具结果认出派出线程、出卡与定时；仅在主线模式下订阅 liveTools
 	const agentRunning = useThread(threadId, (s) => s.running);
+	const mainlineLiveTools = useThread(threadId, (s) =>
+		mainline ? s.liveTools : EMPTY_LIVE_TOOLS,
+	);
 	const tools = useMemo<MainlineTools>(
 		() => ({
 			result: (id) => {
-				const live = liveTools[id];
+				const live = mainlineLiveTools[id] ?? liveTools?.[id];
 				return toolResults.get(id) ?? (live?.ended ? live.result : undefined);
 			},
 			interrupted: (id) =>
 				!agentRunning || (interruptedTools?.has(id) ?? false),
 		}),
-		[toolResults, liveTools, interruptedTools, agentRunning],
+		[toolResults, mainlineLiveTools, liveTools, interruptedTools, agentRunning],
 	);
 	const rows = useMemo<MainlineRow[]>(
 		() => (mainline ? foldMainline(items, speech, tools) : items),
@@ -961,11 +995,15 @@ export const Transcript = memo(function Transcript({
 	const ownState = useThread(threadId, (s) => s.thread?.state);
 	const working = (indexState ?? ownState) === "working";
 	const liveStart = working ? turns.openStart : undefined;
-	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起
-	const activeTools = useMemo(
-		() => (working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS),
-		[working, rows],
-	);
+	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起；集合内容不变时复用旧引用，避免穿透所有 ToolCard
+	const prevActiveTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
+	const activeTools = useMemo(() => {
+		const next = working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS;
+		if (setsEqual(prevActiveTools.current, next))
+			return prevActiveTools.current;
+		prevActiveTools.current = next;
+		return next;
+	}, [working, rows]);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
@@ -1164,12 +1202,18 @@ export const Transcript = memo(function Transcript({
 					now < intentUntil.current
 				)
 					return;
+				// 高刷屏（120Hz/240Hz）下将贴底滑行节流至 ~60Hz：兼顾流畅度，并把页头纱与输入坞的模糊重算降到 1/4
+				const elapsed = now - last;
+				if (elapsed < 14) {
+					glide.current = requestAnimationFrame(tick);
+					return;
+				}
 				const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
 				if (rest <= 0.5) {
 					if (rest < -1) pullBack();
 					return;
 				}
-				const dt = Math.min(48, Math.max(0, now - last));
+				const dt = Math.min(48, Math.max(0, elapsed));
 				last = now;
 				const step = rest * (1 - Math.exp(-dt / FOLLOW_TAU));
 				// 每步至少 1px（小数滚动位置会被取整到设备像素，太小的步子走不动）
@@ -1235,12 +1279,24 @@ export const Transcript = memo(function Transcript({
 			}),
 	});
 	// 合并 ref 要稳定：内联回调每次渲染都会先置 null 再挂上，子组件的 layout effect 会读到空的滚动容器
+	const veilIdleRef = useRef<boolean | null>(null);
+	const syncVeilIdle = useCallback((el: HTMLDivElement | null) => {
+		if (!el) return;
+		const sheet = el.closest(".sheet");
+		if (!(sheet instanceof HTMLElement)) return;
+		const idle = el.scrollTop <= 1;
+		if (veilIdleRef.current === idle) return;
+		veilIdleRef.current = idle;
+		if (idle) sheet.dataset.veilIdle = "";
+		else delete sheet.dataset.veilIdle;
+	}, []);
 	const setScrollEl = useCallback(
 		(el: HTMLDivElement | null) => {
 			scrollRef.current = el;
 			ctxRef(el);
+			syncVeilIdle(el);
 		},
-		[ctxRef],
+		[ctxRef, syncVeilIdle],
 	);
 	// 手机与触屏：系统选区菜单盖在选区附近，入口改放在输入坞上方
 	const bp = useBreakpoint();
@@ -1251,6 +1307,7 @@ export const Transcript = memo(function Transcript({
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
+		syncVeilIdle(el);
 		const top = el.scrollTop;
 		const now = performance.now();
 		lastScrollAt.current = now;
@@ -1292,7 +1349,7 @@ export const Transcript = memo(function Transcript({
 			travel.current = { dir, px: 0 };
 			report(dir < 0 ? "back" : "forward");
 		}
-	}, [scrollToEnd]);
+	}, [scrollToEnd, syncVeilIdle]);
 
 	// 只观察、不拦截（被动监听）：哪些滚动出自用户往上 / 往下翻的动作
 	useEffect(() => {

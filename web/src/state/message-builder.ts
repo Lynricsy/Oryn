@@ -101,11 +101,6 @@ export function parsePartialJson(text: string): unknown {
 	return undefined;
 }
 
-function contentOf(m: JsonRecord): unknown[] {
-	if (!Array.isArray(m.content)) m.content = [];
-	return m.content as unknown[];
-}
-
 /** 标志一个内容块流式结束的事件。 */
 const BLOCK_END: Record<string, true> = {
 	text_end: true,
@@ -113,6 +108,214 @@ const BLOCK_END: Record<string, true> = {
 	toolcall_end: true,
 	image_end: true,
 };
+
+/** 超过此长度的流式 toolcall_delta 限制部分 JSON 重解析频率，避免 O(L²) 卡顿。 */
+const LARGE_PARTIAL_JSON_LEN = 8192;
+const LARGE_PARTIAL_PARSE_MS = 120;
+const lastLargeParseAt = new Map<string, number>();
+
+/** 批量应用多条 `message_update`：整批只浅拷贝一次 message 与 content，且每个 toolCall 块批末仅解析一次残缺 JSON。 */
+export function applyMessageUpdateBatch(
+	live: LiveMessage,
+	frames: readonly JsonRecord[],
+): LiveMessage {
+	if (frames.length === 0) return live;
+	const first = frames[0];
+	if (frames.length === 1 && first) return applyMessageUpdate(live, first);
+	let cur = live;
+	let message: JsonRecord | null = null;
+	let content: unknown[] | null = null;
+	let partialJson: Record<number, string> | null = null;
+	let endedBlocks: number[] | null = null;
+	let dirtyToolIndices: Set<number> | null = null;
+	const clonedBlocks = new Set<number>();
+
+	const ensureDraft = (): {
+		content: unknown[];
+		partialJson: Record<number, string>;
+	} => {
+		if (!message || !content || !partialJson) {
+			const src = cur.message;
+			const nextContent = Array.isArray(src.content) ? [...src.content] : [];
+			message = { ...src, content: nextContent };
+			content = nextContent;
+			partialJson = { ...cur.partialJson };
+		}
+		return { content, partialJson };
+	};
+
+	const commitDraft = () => {
+		if (!message) return;
+		if (dirtyToolIndices && partialJson && content) {
+			const now = Date.now();
+			for (const idx of dirtyToolIndices) {
+				const text = partialJson[idx];
+				if (text === undefined) continue;
+				if (text.length > LARGE_PARTIAL_JSON_LEN) {
+					const key = `${cur.rowKey}:${idx}`;
+					const prevAt = lastLargeParseAt.get(key) ?? 0;
+					if (now - prevAt < LARGE_PARTIAL_PARSE_MS) continue;
+					lastLargeParseAt.set(key, now);
+				}
+				const parsed = parsePartialJson(text);
+				const block = isRecord(content[idx])
+					? (content[idx] as JsonRecord)
+					: { type: "toolCall", id: "", name: "", arguments: {} };
+				content[idx] = isRecord(parsed)
+					? { ...block, arguments: parsed }
+					: block;
+			}
+			dirtyToolIndices = null;
+		}
+		cur = {
+			...cur,
+			message,
+			partialJson: partialJson ?? cur.partialJson,
+			endedBlocks: endedBlocks ?? cur.endedBlocks,
+		};
+		message = null;
+		content = null;
+		partialJson = null;
+		endedBlocks = null;
+		clonedBlocks.clear();
+	};
+
+	for (const frame of frames) {
+		const ev = isRecord(frame.assistantMessageEvent)
+			? frame.assistantMessageEvent
+			: null;
+		const frameMsg = isRecord(frame.message) ? frame.message : null;
+		const idx =
+			ev && typeof ev.contentIndex === "number" ? ev.contentIndex : -1;
+		const marksEnd = Boolean(
+			ev &&
+				idx >= 0 &&
+				typeof ev.type === "string" &&
+				BLOCK_END[ev.type] === true,
+		);
+
+		// 完整形态或整条替换事件：先落盘前序草稿再按单帧处理
+		if (
+			(frameMsg &&
+				Array.isArray(frameMsg.content) &&
+				(!ev || "partial" in ev)) ||
+			!ev ||
+			ev.type === "start" ||
+			ev.type === "done" ||
+			ev.type === "error"
+		) {
+			commitDraft();
+			cur = applyMessageUpdate(cur, frame);
+			continue;
+		}
+
+		const draft = ensureDraft();
+		if (marksEnd) {
+			const list: number[] = endedBlocks ?? [...(cur.endedBlocks ?? [])];
+			if (!list.includes(idx)) list.push(idx);
+			endedBlocks = list;
+		}
+		const c = draft.content;
+		const pj = draft.partialJson;
+		const block = idx >= 0 && isRecord(c[idx]) ? (c[idx] as JsonRecord) : null;
+
+		switch (ev.type) {
+			case "text_start":
+				c[idx] = isRecord(ev.block)
+					? { ...ev.block, text: "" }
+					: { type: "text", text: "" };
+				clonedBlocks.add(idx);
+				break;
+			case "thinking_start":
+				c[idx] = isRecord(ev.block)
+					? { ...ev.block, thinking: "" }
+					: { type: "thinking", thinking: "" };
+				clonedBlocks.add(idx);
+				break;
+			case "toolcall_start":
+				c[idx] = isRecord(ev.block)
+					? { ...ev.block, arguments: {} }
+					: { type: "toolCall", id: "", name: "", arguments: {} };
+				pj[idx] = "";
+				clonedBlocks.add(idx);
+				break;
+			case "text_delta":
+				if (typeof ev.delta === "string") {
+					if (block && clonedBlocks.has(idx)) {
+						block.text = `${typeof block.text === "string" ? block.text : ""}${ev.delta}`;
+					} else {
+						const base = block ?? { type: "text", text: "" };
+						c[idx] = {
+							...base,
+							text: `${typeof base.text === "string" ? base.text : ""}${ev.delta}`,
+						};
+						clonedBlocks.add(idx);
+					}
+				}
+				break;
+			case "thinking_delta":
+				if (typeof ev.delta === "string") {
+					if (block && clonedBlocks.has(idx)) {
+						block.thinking = `${typeof block.thinking === "string" ? block.thinking : ""}${ev.delta}`;
+					} else {
+						const base = block ?? { type: "thinking", thinking: "" };
+						c[idx] = {
+							...base,
+							thinking: `${typeof base.thinking === "string" ? base.thinking : ""}${ev.delta}`,
+						};
+						clonedBlocks.add(idx);
+					}
+				}
+				break;
+			case "toolcall_delta":
+				if (typeof ev.delta === "string") {
+					pj[idx] = (pj[idx] ?? "") + ev.delta;
+					dirtyToolIndices ??= new Set();
+					dirtyToolIndices.add(idx);
+				}
+				break;
+			case "text_end":
+				c[idx] = {
+					...(block ?? { type: "text" }),
+					...(isRecord(ev.block) ? ev.block : {}),
+					text:
+						typeof ev.content === "string" ? ev.content : (block?.text ?? ""),
+				};
+				clonedBlocks.add(idx);
+				break;
+			case "thinking_end":
+				c[idx] = {
+					...(block ?? { type: "thinking" }),
+					...(isRecord(ev.block) ? ev.block : {}),
+					thinking:
+						typeof ev.content === "string"
+							? ev.content
+							: (block?.thinking ?? ""),
+				};
+				clonedBlocks.add(idx);
+				break;
+			case "image_end":
+				if (isRecord(ev.content)) {
+					c[idx] = { ...ev.content };
+					clonedBlocks.add(idx);
+				}
+				break;
+			case "toolcall_end":
+				if (isRecord(ev.toolCall)) {
+					c[idx] = { ...ev.toolCall };
+					clonedBlocks.add(idx);
+				}
+				delete pj[idx];
+				dirtyToolIndices?.delete(idx);
+				lastLargeParseAt.delete(`${cur.rowKey}:${idx}`);
+				break;
+			default:
+				break;
+		}
+	}
+	commitDraft();
+	return cur;
+}
 
 /** 应用一条 `message_update`，返回新的 LiveMessage（不修改入参）。 */
 export function applyMessageUpdate(
@@ -143,8 +346,12 @@ export function applyMessageUpdate(
 		};
 	}
 	if (!ev) return live;
-	const message = cloneMessage(live.message);
-	const content = contentOf(message);
+	// 仅拷贝外层 message 与 content 数组，保留未修改的历史内容块引用不变，利于子块 React.memo 命中
+	const prevContent = Array.isArray(live.message.content)
+		? [...live.message.content]
+		: [];
+	const message: JsonRecord = { ...live.message, content: prevContent };
+	const content = prevContent;
 	const partialJson = { ...live.partialJson };
 	const block =
 		idx >= 0 && isRecord(content[idx]) ? (content[idx] as JsonRecord) : null;
@@ -196,13 +403,21 @@ export function applyMessageUpdate(
 			if (typeof ev.delta === "string") {
 				const text = (partialJson[idx] ?? "") + ev.delta;
 				partialJson[idx] = text;
-				const parsed = parsePartialJson(text);
 				const base = block ?? {
 					type: "toolCall",
 					id: "",
 					name: "",
 					arguments: {},
 				};
+				let shouldParse = true;
+				if (text.length > LARGE_PARTIAL_JSON_LEN) {
+					const key = `${live.rowKey}:${idx}`;
+					const now = Date.now();
+					const prevAt = lastLargeParseAt.get(key) ?? 0;
+					if (now - prevAt < LARGE_PARTIAL_PARSE_MS) shouldParse = false;
+					else lastLargeParseAt.set(key, now);
+				}
+				const parsed = shouldParse ? parsePartialJson(text) : undefined;
 				content[idx] = isRecord(parsed) ? { ...base, arguments: parsed } : base;
 			}
 			break;
@@ -227,6 +442,7 @@ export function applyMessageUpdate(
 		case "toolcall_end":
 			if (isRecord(ev.toolCall)) content[idx] = { ...ev.toolCall };
 			delete partialJson[idx];
+			lastLargeParseAt.delete(`${live.rowKey}:${idx}`);
 			break;
 		case "done":
 			if (isRecord(ev.message))

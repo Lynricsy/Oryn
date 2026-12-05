@@ -41,6 +41,7 @@ export function useJobsSnapshot(threadId: string): {
 		queryKey: ["rpc", threadId, JOBS_FRAME],
 		enabled: ready,
 		retry: false,
+		staleTime: 15_000,
 		refetchOnWindowFocus: false,
 		// 指纹按数据对象记：结构共享会把内容相同的新快照换回旧对象（带着旧指纹）
 		structuralSharing: false,

@@ -35,6 +35,7 @@ import {
 } from "../components/stats/statsParams";
 import { UsageTab } from "../components/stats/UsageTab";
 import { Callout, Sheet } from "../components/ui/data";
+import { Spinner } from "../components/ui/primitives";
 import { useBreakpoint } from "../lib/viewport";
 import { notificationsStore, useNotifications } from "../state/notifications";
 
@@ -119,9 +120,10 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const [sp] = useSearchParams();
 	const params = parseStatsParams(sp);
 	const meta = useStatsMeta();
-	const budget = useBudget();
+	const budget = useBudget(tab === "usage");
 	useReadBudgetNotifications(tab === "usage");
-	// 窗口按「今天」算；`all` 的起点等 meta（没有则退回 30 天）
+	// `all` 范围的起点依赖 meta.earliestTs：meta 尚未返回时先不以 30 天兜底窗发一轮会被丢弃的查询（省去 9 个双发请求）
+	const waitingAllRange = params.range === "all" && meta.isPending;
 	const w = statsWindow(params, Date.now(), meta.data?.earliestTs);
 	const onChange = (patch: Partial<StatsParams>) => {
 		const search = statsSearch({ ...params, ...patch });
@@ -157,17 +159,25 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							})}
 						</Callout>
 					)}
-					{tab === "usage" && (
-						<UsageTab
-							params={params}
-							window={w}
-							onChange={onChange}
-							budget={budget.data}
-						/>
-					)}
-					{tab === "orbs" && <OrbsTab params={params} window={w} />}
-					{tab === "output" && (
-						<OutputTab params={params} window={w} onChange={onChange} />
+					{waitingAllRange ? (
+						<div className="flex min-h-40 items-center justify-center text-muted">
+							<Spinner size={18} />
+						</div>
+					) : (
+						<>
+							{tab === "usage" && (
+								<UsageTab
+									params={params}
+									window={w}
+									onChange={onChange}
+									budget={budget.data}
+								/>
+							)}
+							{tab === "orbs" && <OrbsTab params={params} window={w} />}
+							{tab === "output" && (
+								<OutputTab params={params} window={w} onChange={onChange} />
+							)}
+						</>
 					)}
 				</div>
 			</div>

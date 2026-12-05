@@ -15,12 +15,14 @@ import { AppPreview } from "./AppPreview";
 export function AppRow({
 	app,
 	menu,
+	onMenuOpenChange,
 	onNewThread,
 	threadDisabled,
 	preview = false,
 }: {
 	app: BoxApp;
 	menu?: MenuItem[];
+	onMenuOpenChange?: (open: boolean) => void;
 	onNewThread?: () => void;
 	/** 不能开线程的原因（没有 live、box 停着）；给了就禁用「新线程」并作悬停提示 */
 	threadDisabled?: string;
@@ -95,6 +97,7 @@ export function AppRow({
 			{menu && (
 				<Menu
 					items={menu}
+					onOpenChange={onMenuOpenChange}
 					trigger={(p) => (
 						<IconButton
 							{...p}

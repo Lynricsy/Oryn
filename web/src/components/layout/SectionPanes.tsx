@@ -12,16 +12,16 @@ import { ProjectsPane } from "./ProjectsPane";
 import { ThreadsPane } from "./ThreadsPane";
 import { useSection } from "./useSection";
 
-function Pane({ id }: { id: SectionId }): ReactNode {
+function Pane({ id, active }: { id: SectionId; active: boolean }): ReactNode {
 	switch (id) {
 		case "threads":
-			return <ThreadsPane />;
+			return <ThreadsPane active={active} />;
 		case "assistant":
-			return <AssistantPane />;
+			return <AssistantPane active={active} />;
 		case "projects":
-			return <ProjectsPane />;
+			return <ProjectsPane active={active} />;
 		case "more":
-			return <MorePane />;
+			return <MorePane active={active} />;
 	}
 }
 
@@ -52,7 +52,7 @@ export function SectionPanes(): ReactNode {
 							aria-label={t(`tabBar.${id}`)}
 							className="section-pane flex min-w-0 flex-col"
 						>
-							<Pane id={id} />
+							<Pane id={id} active={on} />
 						</section>
 					);
 				})}

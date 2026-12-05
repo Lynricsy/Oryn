@@ -131,11 +131,12 @@ const MODE_ICON = {
 	dark: "moon",
 } as const satisfies Record<ThemeMode, IconName>;
 
-/** 按查询过滤并排序候选：得分高的在前，同分时未归档在前、近的在前。 */
+/** 按查询过滤并排序候选：得分高的在前，同分时未归档在前、近的在前；先截取前 limit 条再构造 React 行节点。 */
 function rank(
 	cands: readonly Candidate[],
 	terms: readonly string[],
-): ItemRow[] {
+	limit: number,
+): { rows: ItemRow[]; total: number } {
 	const hits: { c: Candidate; score: number; ranges: TextRange[][] }[] = [];
 	for (const c of cands) {
 		const m = matchFields(terms, c.fields);
@@ -147,7 +148,9 @@ function rank(
 			Number(a.c.demote ?? false) - Number(b.c.demote ?? false) ||
 			b.c.recency - a.c.recency,
 	);
-	return hits.map((h) => h.c.row(h.ranges));
+	const total = hits.length;
+	const sliced = total > limit ? hits.slice(0, limit) : hits;
+	return { rows: sliced.map((h) => h.c.row(h.ranges)), total };
 }
 
 function Highlighted({
@@ -497,8 +500,37 @@ export function CommandPalette(): ReactNode {
 	);
 
 	// ---- 分组
+	// 本地分组排序独立缓存：不随远程正文搜索的防抖 / isFetching / 分页状态反复重跑 6 轮 rank()
+	const localRanked = useMemo(() => {
+		if (!searching) return null;
+		const limitFor = (k: GroupKey) =>
+			expanded === k ? EXPANDED_MAX : expanded ? 0 : PER_GROUP;
+		const run = (k: GroupKey, cands: readonly Candidate[]) => {
+			const lim = limitFor(k);
+			return lim > 0 ? rank(cands, terms, lim) : { rows: [], total: 0 };
+		};
+		return {
+			threads: run("threads", threadCands),
+			artifacts: run("artifacts", artifactCands),
+			projects: run("projects", projectCands),
+			spaces: run("spaces", spaceCands),
+			settings: run("settings", settingCands),
+			actions: run("actions", actionCands),
+		};
+	}, [
+		searching,
+		terms,
+		expanded,
+		threadCands,
+		artifactCands,
+		projectCands,
+		spaceCands,
+		settingCands,
+		actionCands,
+	]);
+
 	const groups = useMemo<Group[]>(() => {
-		if (!searching) {
+		if (!searching || !localRanked) {
 			const recent = threadCands
 				.filter((c) => !c.demote)
 				.sort((a, b) => b.recency - a.recency)
@@ -520,18 +552,24 @@ export function CommandPalette(): ReactNode {
 			) : contentPages?.[0]?.indexing ? (
 				<span className="text-faint">{t("palette.indexing")}</span>
 			) : undefined;
-		const all: { key: GroupKey; rows: ItemRow[]; more: boolean }[] = [
-			{ key: "threads", rows: rank(threadCands, terms), more: false },
-			{ key: "artifacts", rows: rank(artifactCands, terms), more: false },
+		const all: {
+			key: GroupKey;
+			rows: ItemRow[];
+			total: number;
+			more: boolean;
+		}[] = [
+			{ key: "threads", ...localRanked.threads, more: false },
+			{ key: "artifacts", ...localRanked.artifacts, more: false },
 			{
 				key: "content",
 				rows: contentRows,
+				total: contentRows.length,
 				more: contentRows.length > PER_GROUP || contentMore,
 			},
-			{ key: "projects", rows: rank(projectCands, terms), more: false },
-			{ key: "spaces", rows: rank(spaceCands, terms), more: false },
-			{ key: "settings", rows: rank(settingCands, terms), more: false },
-			{ key: "actions", rows: rank(actionCands, terms), more: false },
+			{ key: "projects", ...localRanked.projects, more: false },
+			{ key: "spaces", ...localRanked.spaces, more: false },
+			{ key: "settings", ...localRanked.settings, more: false },
+			{ key: "actions", ...localRanked.actions, more: false },
 		];
 		const out: Group[] = [];
 		for (const g of all) {
@@ -554,7 +592,7 @@ export function CommandPalette(): ReactNode {
 				continue;
 			}
 			const rows: Row[] = g.rows.slice(0, PER_GROUP);
-			if (g.more || g.rows.length > PER_GROUP)
+			if (g.more || g.total > PER_GROUP)
 				rows.push({
 					kind: "more",
 					key: `more:${g.key}`,
@@ -563,7 +601,7 @@ export function CommandPalette(): ReactNode {
 						g.key === "content"
 							? t("palette.moreContent")
 							: t("palette.showAll", {
-									count: Math.min(g.rows.length, EXPANDED_MAX),
+									count: Math.min(g.total, EXPANDED_MAX),
 								}),
 				});
 			out.push({ key: g.key, rows, note });
@@ -571,13 +609,10 @@ export function CommandPalette(): ReactNode {
 		return out;
 	}, [
 		searching,
-		terms,
+		localRanked,
 		expanded,
 		threadCands,
 		artifactCands,
-		projectCands,
-		spaceCands,
-		settingCands,
 		actionCands,
 		contentRows,
 		content.isFetching,

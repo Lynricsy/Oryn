@@ -131,13 +131,33 @@ function Section({
 	);
 }
 
-/** 「加入线程」：在自己的未归档工作线程里搜索，点选即加入本 Space。 */
+/** 「加入线程」：仅在展开搜索时订阅全局线程索引并排序，收起态零开销。 */
 function AddThread({ spaceId }: { spaceId: string }): ReactNode {
 	const { t } = useTranslation();
-	const threads = useIndex((s) => s.threads);
 	const [open, setOpen] = useState(false);
+	if (!open)
+		return (
+			<Button size="sm" icon="plus" onClick={() => setOpen(true)}>
+				{t("space.addThread")}
+			</Button>
+		);
+	return <AddThreadPicker spaceId={spaceId} onClose={() => setOpen(false)} />;
+}
+
+function AddThreadPicker({
+	spaceId,
+	onClose,
+}: {
+	spaceId: string;
+	onClose: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const threads = useIndex((s) => s.threads);
 	const [q, setQ] = useState("");
 	const [error, setError] = useState<unknown>(null);
+	const setOpen = (v: boolean) => {
+		if (!v) onClose();
+	};
 	const candidates = useMemo(() => {
 		const query = q.trim().toLowerCase();
 		return Object.values(threads)
@@ -154,12 +174,6 @@ function AddThread({ spaceId }: { spaceId: string }): ReactNode {
 			)
 			.slice(0, 8);
 	}, [threads, q, spaceId]);
-	if (!open)
-		return (
-			<Button size="sm" icon="plus" onClick={() => setOpen(true)}>
-				{t("space.addThread")}
-			</Button>
-		);
 	return (
 		<div className="flex flex-col gap-1.5 rounded-lg border border-border bg-raised p-2">
 			<span className="flex items-center gap-1.5">

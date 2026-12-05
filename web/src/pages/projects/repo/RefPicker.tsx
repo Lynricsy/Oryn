@@ -2,7 +2,7 @@
  * 选 ref 的下拉（M24 阶段 ②）：两个子菜单「分支」「标签」，当前项打勾；触发钮是分支图标加 ref 名。
  * 每类列出最近活动的前一页（默认分支总在第一）；更多的在分支 / 标签子页里。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type RepoRefKind, useRepoRefs } from "../../../api/repo-queries";
 import { Icon } from "../../../components/ui/icons";
@@ -14,8 +14,9 @@ function useRefItems(
 	value: string,
 	onChange: (ref: string) => void,
 	empty: string,
+	enabled: boolean,
 ): MenuItem[] {
-	const q = useRepoRefs(projectId, kind);
+	const q = useRepoRefs(projectId, kind, enabled);
 	const refs = q.data?.pages.flatMap((p) => p.refs) ?? [];
 	if (refs.length === 0) return [{ key: "none", label: empty, disabled: true }];
 	return refs.map((r) => ({
@@ -38,17 +39,30 @@ export function RefPicker({
 	onChange: (ref: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const branches = useRefItems(projectId, "branch", value, onChange, "—");
+	// 菜单未点开时不预拉分支与标签列表，首次打开后沿用查询缓存
+	const [opened, setOpened] = useState(false);
+	const branches = useRefItems(
+		projectId,
+		"branch",
+		value,
+		onChange,
+		"—",
+		opened,
+	);
 	const tags = useRefItems(
 		projectId,
 		"tag",
 		value,
 		onChange,
 		t("projectRepo.refs.none"),
+		opened,
 	);
 	return (
 		<Menu
 			align="left"
+			onOpenChange={(open) => {
+				if (open) setOpened(true);
+			}}
 			items={[
 				{
 					key: "branches",

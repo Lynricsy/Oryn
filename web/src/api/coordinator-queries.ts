@@ -6,9 +6,10 @@ export type CoordinatorStatus = Schemas["CoordinatorStatus"];
 
 export const coordinatorKey = ["coordinator"] as const;
 
-export function useCoordinatorStatus() {
+export function useCoordinatorStatus(enabled = true) {
 	return useQuery({
 		queryKey: coordinatorKey,
+		enabled,
 		queryFn: () => unwrap(api.GET("/api/v1/coordinator")),
 		staleTime: 60_000,
 	});

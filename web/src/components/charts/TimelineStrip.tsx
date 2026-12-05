@@ -4,7 +4,7 @@
  * 交互与 StackedBars 一致：外层单焦点，方向键 / Home / End 选段，悬停（鼠标）或点按查看，点按固定，点图外或 Esc 收起；
  * 浮层列出状态、起止与时长。另有一份与各段一一对应的视觉隐藏列表，读屏不必交互也能逐段读到同样的信息。
  */
-import { type ReactNode, useRef, useState } from "react";
+import { memo, type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OrbState } from "../../api/client";
 import { formatDateTime, formatDuration } from "../../lib/format";
@@ -59,7 +59,7 @@ export function timelineGroup(state: OrbState | string): TimelineGroup {
 	}
 }
 
-export function TimelineStrip({
+export const TimelineStrip = memo(function TimelineStrip({
 	from,
 	to,
 	segments,
@@ -76,27 +76,29 @@ export function TimelineStrip({
 	const [sel, setSel] = useState<Selection | null>(null);
 	useOutsideDismiss(ref, sel, () => setSel(null));
 	const span = to > from ? to - from : 1;
-	// 落在窗口内的段：a / b 是截到窗口后的绘制范围，起止与时长的文字用段本身的 from / to
-	const shown = segments.flatMap((s) => {
-		const a = Math.max(from, s.from);
-		const b = Math.min(to, s.to);
-		if (b <= a) return [];
-		const g = timelineGroup(s.state);
-		return [
-			{
-				...s,
-				a,
-				b,
-				g,
-				label: t(`stats.orbs.state.${g}`),
-				start: formatDateTime(s.from),
-				end: formatDateTime(s.to),
-				duration: formatDuration(s.to - s.from),
-			},
-		];
-	});
+	// 落在窗口内的段：a / b 是截到窗口后的绘制范围，起止与时长的文字用段本身的 from / to（memo 避免鼠标移动逐像素重算 Intl.DateTimeFormat）
+	const { shown, present } = useMemo(() => {
+		const list = segments.flatMap((s) => {
+			const a = Math.max(from, s.from);
+			const b = Math.min(to, s.to);
+			if (b <= a) return [];
+			const g = timelineGroup(s.state);
+			return [
+				{
+					...s,
+					a,
+					b,
+					g,
+					label: t(`stats.orbs.state.${g}`),
+					start: formatDateTime(s.from),
+					end: formatDateTime(s.to),
+					duration: formatDuration(s.to - s.from),
+				},
+			];
+		});
+		return { shown: list, present: new Set(list.map((s) => s.g)) };
+	}, [segments, from, to, t]);
 	const n = shown.length;
-	const present = new Set(shown.map((s) => s.g));
 	const cur = sel && sel.i < n ? shown[sel.i] : undefined;
 	/** 指针所在的段；窄到点不中的段取离指针最近的一段。 */
 	const at = (clientX: number): number => {
@@ -128,10 +130,12 @@ export function TimelineStrip({
 				className="relative -my-2 select-none rounded-xs py-2 outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
 				onKeyDown={(e) => stepSelection(e, n, sel, setSel)}
 				onPointerMove={(e) => {
-					if (e.pointerType === "mouse" && n > 0)
+					if (e.pointerType === "mouse" && n > 0) {
+						const i = at(e.clientX);
 						setSel((s) =>
-							s?.pinned ? s : { i: at(e.clientX), pinned: false },
+							s?.pinned ? s : s && s.i === i ? s : { i, pinned: false },
 						);
+					}
 				}}
 				onPointerLeave={() => setSel((s) => (s?.pinned ? s : null))}
 				onClick={(e) => {
@@ -212,4 +216,4 @@ export function TimelineStrip({
 			/>
 		</div>
 	);
-}
+});

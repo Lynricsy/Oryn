@@ -21,7 +21,9 @@
 import {
 	type ReactNode,
 	type RefObject,
+	useCallback,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -59,6 +61,7 @@ import {
 	anchorOf,
 	anchorOfViewer,
 	anchorPinsOf,
+	groupPinsByPath,
 	pinsOf,
 	viewerAnchorOf,
 } from "./anchors";
@@ -169,14 +172,23 @@ function escOwnedElsewhere(e: KeyboardEvent): boolean {
 	return !!el.closest("input, textarea, select, [contenteditable]");
 }
 
-/** 查看器自身的宽度（侧栏列并排还是覆盖）。没有 ResizeObserver 的环境按窄处理。 */
+/** 查看器自身的宽度档位（侧栏列并排还是覆盖、顶栏是否紧凑）：仅跨越断点时重渲染，避免拖宽面板逐像素重渲染画布。 */
+function bucketWidth(w: number): number {
+	if (w <= 0) return 0;
+	if (w < TIGHT_HEADER_MAX) return TIGHT_HEADER_MAX - 1;
+	if (w < SIDE_INLINE_MIN) return TIGHT_HEADER_MAX;
+	return SIDE_INLINE_MIN;
+}
+
 function useWidth(ref: RefObject<HTMLElement | null>): number {
 	const [width, setWidth] = useState(0);
 	useEffect(() => {
 		const el = ref.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(([entry]) => {
-			if (entry) setWidth(entry.contentRect.width);
+			if (!entry) return;
+			const next = bucketWidth(entry.contentRect.width);
+			setWidth((prev) => (prev === next ? prev : next));
 		});
 		ro.observe(el);
 		return () => ro.disconnect();
@@ -283,8 +295,23 @@ export function ArtifactViewer({
 				? "select"
 				: null;
 	const commentsTab = variant === "page" && !!live;
-	const comments = useArtifactComments(artifactId, !!live);
+	// 画布的评论工具在编辑器里，跟随最新且不在回收站时可以评论；右面板里的网页/类型化预览不展示评论，免发请求
+	const canvasComments =
+		!!live && !pinnedVersion && artifact?.kind === "canvas";
+	const comments = useArtifactComments(
+		artifactId,
+		commentsTab || canvasComments || activeMode === "comment",
+	);
 	const commentThreads = comments.data?.threads ?? [];
+	// 画布图钉单次排序后按 path 预分组缓存，避免每个画框渲染时反复排序整批评论（WR1-13）
+	const canvasPinsByPath = useMemo(
+		() => (canvasComments ? groupPinsByPath(commentThreads) : null),
+		[canvasComments, commentThreads],
+	);
+	const getCanvasPins = useCallback(
+		(path: string) => canvasPinsByPath?.get(path) ?? [],
+		[canvasPinsByPath],
+	);
 	const unresolved = commentThreads.filter(
 		(x) => x.resolvedAt === undefined,
 	).length;
@@ -301,9 +328,6 @@ export function ArtifactViewer({
 	const anchorPinsKey = JSON.stringify(
 		pinsShown && canAnchor && entry ? anchorPinsOf(commentThreads, entry) : [],
 	);
-	// 画布的评论工具在编辑器里，跟随最新且不在回收站时可以评论
-	const canvasComments =
-		!!live && !pinnedVersion && artifact?.kind === "canvas";
 	const shownDraft = activeMode === "comment" || canvasComments ? draft : null;
 	// 元素直接编辑（3.6）：整页里选择模式下有选中元素时显示
 	const editing =
@@ -616,9 +640,7 @@ export function ArtifactViewer({
 				selectElementMode={canCanvasSelect && activeMode === "select"}
 				onSelectElement={canCanvasSelect ? setCanvasSelection : undefined}
 				clearSelectionSeq={canvasClearSeq}
-				pins={
-					canvasComments ? (path) => pinsOf(commentThreads, path) : undefined
-				}
+				pins={canvasComments ? getCanvasPins : undefined}
 				present={show}
 				onPresentChange={setShow}
 				focusFile={focusFile}

@@ -183,12 +183,23 @@ export function installViewportTracking(): () => void {
 	ruler.style.cssText =
 		"position:fixed;top:0;left:0;width:0;height:100dvh;visibility:hidden;pointer-events:none";
 	(document.body ?? root).append(ruler);
+	const isEditable = (el: Element | null) =>
+		el instanceof HTMLElement &&
+		(el.tagName === "INPUT" ||
+			el.tagName === "TEXTAREA" ||
+			el.isContentEditable);
 	const update = () => {
 		const height = vv?.height ?? window.innerHeight;
-		root.style.setProperty(
-			"--kb-inset",
-			`${Math.round(keyboardInset(window, ruler.getBoundingClientRect().height))}px`,
-		);
+		// 视觉视口未缩小且未聚焦输入控件时不会有软键盘，免去桌面端冷启动时的强制同步布局（ruler.getBoundingClientRect）
+		const needRuler =
+			vv !== undefined &&
+			vv !== null &&
+			(Math.abs(vv.height - window.innerHeight) >= 1 ||
+				isEditable(document.activeElement));
+		const inset = needRuler
+			? keyboardInset(window, ruler.getBoundingClientRect().height)
+			: 0;
+		root.style.setProperty("--kb-inset", `${Math.round(inset)}px`);
 		root.style.setProperty("--vvh", `${Math.round(height)}px`);
 		root.dataset.bp = breakpointFor(window.innerWidth);
 		root.dataset.segments = readSegments(window) ? "2" : "1";

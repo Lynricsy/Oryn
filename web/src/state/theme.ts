@@ -134,26 +134,42 @@ export function applyTheme(
 	accent: AccentName,
 	wallpaper: WallpaperName = DEFAULT.wallpaper,
 	tone?: WallpaperTone,
+	deferMeta = false,
 ): void {
 	if (typeof document === "undefined") return;
 	const root = document.documentElement;
-	root.dataset.theme = resolveMode(mode, darkQuery()?.matches ?? false);
-	if (accent === "teal") delete root.dataset.accent;
-	else root.dataset.accent = accent;
+	const resolvedMode = resolveMode(mode, darkQuery()?.matches ?? false);
+	if (root.dataset.theme !== resolvedMode) root.dataset.theme = resolvedMode;
+	if (accent === "teal") {
+		if (root.dataset.accent !== undefined) delete root.dataset.accent;
+	} else if (root.dataset.accent !== accent) {
+		root.dataset.accent = accent;
+	}
 	const image = wallpaper === "custom" ? readWallpaperImage() : null;
 	if (image) {
-		root.style.setProperty("--wallpaper-image", `url("${image}")`);
+		const nextUrl = `url("${image}")`;
+		if (root.style.getPropertyValue("--wallpaper-image") !== nextUrl)
+			root.style.setProperty("--wallpaper-image", nextUrl);
 		root.style.setProperty("--wp-lo", String(tone?.[0] ?? 0.5));
 		root.style.setProperty("--wp-hi", String(tone?.[1] ?? 0.5));
-	} else
+	} else if (root.style.getPropertyValue("--wallpaper-image")) {
 		for (const p of ["--wallpaper-image", "--wp-lo", "--wp-hi"])
 			root.style.removeProperty(p);
-	root.dataset.wallpaper =
+	}
+	const resolvedWp =
 		wallpaper === "custom" && !image ? DEFAULT.wallpaper : wallpaper;
-	const meta = document.querySelector<HTMLMetaElement>(
-		'meta[name="theme-color"]',
-	);
-	if (meta) meta.content = cssColor("--bg", meta.content || "#eef0f4");
+	if (root.dataset.wallpaper !== resolvedWp)
+		root.dataset.wallpaper = resolvedWp;
+	const syncMeta = () => {
+		const meta = document.querySelector<HTMLMetaElement>(
+			'meta[name="theme-color"]',
+		);
+		if (meta) meta.content = cssColor("--bg", meta.content || "#eef0f4");
+	};
+	// 冷启动首次安装时把 getComputedStyle + canvas 读回推迟到下一帧，不阻塞 boot 挂载
+	if (deferMeta && typeof requestAnimationFrame === "function")
+		requestAnimationFrame(syncMeta);
+	else syncMeta();
 	window.dispatchEvent(new Event(THEME_EVENT));
 }
 
@@ -239,9 +255,9 @@ let installed = false;
 export function installTheme(): void {
 	if (installed) return;
 	installed = true;
-	const apply = (s: StoredTheme) =>
-		applyTheme(s.mode, s.accent, s.wallpaper, s.tone);
-	apply(themeStore.getState());
+	const apply = (s: StoredTheme, deferMeta = false) =>
+		applyTheme(s.mode, s.accent, s.wallpaper, s.tone, deferMeta);
+	apply(themeStore.getState(), true);
 	themeStore.subscribe((s, prev) => {
 		if (
 			s.mode !== prev.mode ||

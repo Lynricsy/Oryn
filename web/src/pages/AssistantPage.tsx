@@ -441,7 +441,11 @@ function MainlineLayout({
 	threadId: string;
 	botId: string;
 	header: (layout: ScreenHeaderLayout) => ReactNode;
-	screen: (opts: { edgeRight?: boolean; subheader?: ReactNode }) => ReactNode;
+	screen: (opts: {
+		edgeRight?: boolean;
+		subheader?: ReactNode;
+		hidden?: boolean;
+	}) => ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
@@ -513,7 +517,7 @@ function MainlineLayout({
 				inert={away}
 				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 			>
-				{screen({ subheader: tabs })}
+				{screen({ subheader: tabs, hidden: away })}
 				{firstRun("top-24")}
 			</div>
 			{away && (
@@ -579,7 +583,11 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 		),
 		[threadId, unavailable],
 	);
-	const screen = (opts: { edgeRight?: boolean; subheader?: ReactNode }) => (
+	const screen = (opts: {
+		edgeRight?: boolean;
+		subheader?: ReactNode;
+		hidden?: boolean;
+	}) => (
 		<ThreadScreen
 			threadId={threadId}
 			variant="coordinator"

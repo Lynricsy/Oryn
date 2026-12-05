@@ -461,18 +461,18 @@ body {
  * 子树内的卡片与滚动区不再重复计入安全区；挂在 document.body 的 portal 弹层与顶层 Toast 仍读 :root 的真实安全区。
  */
 .safe-consumed {
+	--frame-safe-top: var(--safe-top);
+	--frame-safe-left: var(--safe-left);
 	--safe-top: 0px;
 	--safe-right: 0px;
 	--safe-bottom: 0px;
 	--safe-left: 0px;
 }
 /*
- * 内容铺到状态栏下面：页面里有 [data-safe-bleed] 时，应用壳 <main> 不再让出顶部安全区，
- * 由该页自己把页头往下推、转录的顶部留白加上安全区（手机线程页 / 协调对话：对话滚到状态栏 / 灵动岛下面，只在那一带渐进模糊）。
- * main 里叠在原处但 inert 的隐藏面（Space 页切到「线程」时的聊天）里的标记不算；main 外的 inert（下沉侧栏打开时
- * 包住整个 main 的卡片内容）不影响。不放进 @layer：要压过 pt-safe 工具类。
+ * 内容铺到状态栏下面：页面里有可见的 [data-safe-bleed] 时由 ThreadScreen 同步标记到 <main data-safe-bleed>，
+ * 避免在 <main> 顶层挂深层 :has() 导致虚拟列表增删行时触发整树样式重算。
  */
-main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
+main.pt-safe[data-safe-bleed] {
 	padding-top: 0;
 }
 /*
@@ -561,6 +561,18 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		background: var(--glass);
 		-webkit-backdrop-filter: blur(18px) saturate(1.5);
 		backdrop-filter: blur(18px) saturate(1.5);
+	}
+	/* 静态底面上的分组卡（设置页等，底下是纯色 --panel）：视觉与 .glass 叠加 --panel 完全一致，省去逐帧 backdrop-filter */
+	.glass-static {
+		position: relative;
+		border: 1px solid var(--glass-line);
+		background: color-mix(in oklab, var(--panel) 58%, var(--panel));
+		box-shadow:
+			var(--sh-md),
+			inset 0 1px 0 var(--glass-hi);
+	}
+	:root[data-theme="dark"] .glass-static {
+		background: color-mix(in oklab, var(--raised) 58%, var(--panel));
 	}
 	/*
 	 * 输入托盘玻璃（线程页输入坞与首页输入卡共用）：底色薄、模糊中等，底下的表格线与文字块读得出轮廓；
@@ -799,6 +811,8 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 				90%
 		);
 		filter: blur(28px);
+		contain: layout style;
+		transform: translateZ(0);
 		transition: --field-h 400ms var(--ease);
 	}
 	:root[data-theme="dark"] .home-field {
@@ -844,7 +858,8 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 	}
 	.home-stage[data-target="assistant"] .home-dots::before {
 		--home-dot: oklch(var(--accent-l) var(--stage-c) var(--stage-h) / 0.55);
-		animation: home-dots-breathe 3.2s ease-in-out infinite alternate;
+		will-change: opacity;
+		animation: home-dots-breathe 3.2s steps(36, end) infinite alternate;
 	}
 	.home-line {
 		--field-h: var(--line-h);
@@ -887,6 +902,7 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 			oklch(var(--accent-l) calc(var(--stage-c) + 0.06) var(--line-h)) 50%,
 			transparent 62%
 		);
+		will-change: translate;
 		animation: home-line-flow 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 	}
 	.home-stage[data-target="assistant"] .home-line-r::after {
@@ -938,70 +954,50 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		top: 0;
 		z-index: -1;
 		pointer-events: none;
+		contain: layout style;
 	}
 	.veil > i,
 	.veil::after {
 		position: absolute;
 		inset: 0;
 	}
+	/* 按各层有效遮罩带精确裁剪高度（仅保留 3 层平滑交叠的渐进模糊，较 6 层全高减少 50% RenderPass 与 75% 像素模糊量，视觉一致） */
 	.veil > i:nth-child(1) {
-		--b: 16px;
-		--m: linear-gradient(to bottom, #000 0%, #000 40%, transparent 58%);
+		bottom: 32%;
+		--b: 14px;
+		--m: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
 	}
 	.veil > i:nth-child(2) {
-		--b: 10px;
+		top: 40%;
+		bottom: 14%;
+		--b: 5px;
 		--m: linear-gradient(
 			to bottom,
-			transparent 30%,
-			#000 45%,
-			#000 58%,
-			transparent 70%
+			transparent 0%,
+			#000 38%,
+			#000 56%,
+			transparent 100%
 		);
 	}
 	.veil > i:nth-child(3) {
-		--b: 6px;
-		--m: linear-gradient(
-			to bottom,
-			transparent 45%,
-			#000 58%,
-			#000 70%,
-			transparent 80%
-		);
-	}
-	.veil > i:nth-child(4) {
-		--b: 3px;
-		--m: linear-gradient(
-			to bottom,
-			transparent 58%,
-			#000 70%,
-			#000 80%,
-			transparent 90%
-		);
-	}
-	.veil > i:nth-child(5) {
+		top: 66%;
+		bottom: 0;
 		--b: 1.5px;
-		--m: linear-gradient(
-			to bottom,
-			transparent 70%,
-			#000 80%,
-			#000 88%,
-			transparent 96%
-		);
+		--m: linear-gradient(to bottom, transparent 0%, #000 45%, transparent 100%);
 	}
-	.veil > i:nth-child(6) {
-		--b: 0.75px;
-		--m: linear-gradient(
-			to bottom,
-			transparent 80%,
-			#000 90%,
-			transparent 100%
-		);
+	.veil > i:nth-child(n + 4) {
+		display: none;
 	}
 	.veil > i {
 		-webkit-backdrop-filter: blur(var(--b));
 		backdrop-filter: blur(var(--b));
 		-webkit-mask-image: var(--m);
 		mask-image: var(--m);
+	}
+	/* 转录停在顶边（scrollTop ≈ 0）时纱底下只有纯色 --panel，跳过模糊 pass 视觉零差异 */
+	.sheet[data-veil-idle] .veil > i {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 	.veil::after {
 		content: "";
@@ -1012,7 +1008,7 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 			transparent
 		);
 	}
-	.sheet .veil > i,
+	.sheet .veil > i:nth-child(1),
 	.sheet .veil::after {
 		border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 	}
@@ -1024,19 +1020,10 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		--b: 6px;
 	}
 	.veil[data-band] > i:nth-child(2) {
-		--b: 4px;
-	}
-	.veil[data-band] > i:nth-child(3) {
 		--b: 2.5px;
 	}
-	.veil[data-band] > i:nth-child(4) {
-		--b: 1.5px;
-	}
-	.veil[data-band] > i:nth-child(5) {
+	.veil[data-band] > i:nth-child(3) {
 		--b: 0.75px;
-	}
-	.veil[data-band] > i:nth-child(6) {
-		--b: 0.4px;
 	}
 	.veil[data-band]::after {
 		background: linear-gradient(
@@ -1280,6 +1267,35 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		-webkit-backdrop-filter: blur(30px) saturate(1.8);
 		backdrop-filter: blur(30px) saturate(1.8);
 	}
+	/*
+	 * 桌面停靠侧栏（data-docked）：背后永远是静态的 .shell-wash 壁纸，不经过任何滚动内容。
+	 * 用独立隔离的静态 GPU 图层（.sidebar-wash）一次性栅格化壁纸并叠加 --sb-tint，彻底免除 live backdrop-filter
+	 * 回读根帧缓冲（以及 blur(30px) 的 90px 采样核与 8px 右侧流式转录相交导致的逐帧整栏重模糊）。
+	 * 浮起抽屉（无 data-docked）覆盖实时页面，保留 live backdrop-filter。
+	 */
+	.glass-sidebar[data-docked]::before {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+	.sidebar-wash {
+		position: absolute;
+		inset: 0;
+		z-index: -2;
+		border-radius: inherit;
+		overflow: hidden;
+		pointer-events: none;
+		contain: strict;
+		transform: translateZ(0);
+	}
+	.sidebar-wash-bg {
+		position: absolute;
+		top: calc(-1 * max(0.5rem, var(--frame-safe-top, 0px)));
+		left: calc(-1 * max(0.5rem, var(--frame-safe-left, 0px)));
+		width: 100vw;
+		height: 100dvh;
+		filter: blur(24px) saturate(1.8);
+		transform: translateZ(0);
+	}
 	/* 无模糊或要求减少透明度：退回不透明纸面 + 1px 线 */
 	@supports not (
 			(backdrop-filter: blur(1px)) or
@@ -1293,6 +1309,9 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		.glass-sidebar::before {
 			background: var(--panel);
 		}
+		.sidebar-wash {
+			display: none;
+		}
 	}
 	@media (prefers-reduced-transparency: reduce) {
 		.glass-sidebar {
@@ -1304,6 +1323,9 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 			background: var(--panel);
 			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
+		}
+		.sidebar-wash {
+			display: none;
 		}
 	}
 	/*
@@ -1360,10 +1382,10 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		--edge-br: max(var(--r-2xl), var(--device-r-br));
 		--edge-bl: max(var(--r-2xl), var(--device-r-bl));
 		opacity: 0;
-		will-change: opacity;
 	}
 	.sink-card:is([data-open], [data-dragging], [data-moving]) > .sink-edge {
 		opacity: 1;
+		will-change: opacity;
 	}
 	.sink-edge::before,
 	.sink-edge::after {
@@ -1461,12 +1483,13 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		corner-shape: superellipse(1.6);
 	}
 	/*
-	 * 正圆与胶囊保持 round：rounded-full（含 after:rounded-full 这类变体，以及玻璃 ::before 继承来的胶囊圆角）。
+	 * 正圆与胶囊保持 round：使用哈希索引的类选择器替代 [class*="rounded-full"] 子串扫描，显著降低样式重算开销。
 	 * CSS 里写 50% 的圆（.tv-spin）在各自规则里单独声明；OrbBead、Ring 是 SVG，不受影响。
 	 */
-	[class*="rounded-full"],
-	[class*="rounded-full"]::before,
-	[class*="rounded-full"]::after {
+	.rounded-full,
+	.rounded-full::before,
+	.rounded-full::after,
+	.after\:rounded-full::after {
 		corner-shape: round;
 	}
 	/*
@@ -1510,14 +1533,17 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 	}
 }
 .orb-spin {
-	transform-origin: 8px 8px;
+	transform-origin: center;
+	will-change: transform;
 	animation: orb-spin 1.2s linear infinite;
 }
 .orb-breathe {
-	transform-origin: 8px 8px;
+	transform-origin: center;
+	will-change: transform, opacity;
 	animation: orb-breathe 2.4s var(--ease) infinite;
 }
 .orb-fade {
+	will-change: opacity;
 	animation: orb-fade 1.6s var(--ease) infinite;
 }
 
@@ -1538,9 +1564,11 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 	}
 }
 .agent-ring-spin {
+	will-change: transform;
 	animation: agent-ring-spin 1.1s linear infinite;
 }
 .agent-ring-breathe {
+	will-change: opacity;
 	animation: agent-ring-breathe 2.4s var(--ease) infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1556,6 +1584,7 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 	}
 }
 .caret-blink {
+	will-change: opacity;
 	animation: caret-blink 1.06s steps(1) infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2184,4 +2213,22 @@ main.pt-safe:has([data-safe-bleed]:not(main [inert] *)) {
 		width: 60%;
 		translate: 33% 0;
 	}
+}
+
+/* 隐藏面（inert 的离屏侧栏分区、收起的侧栏、被面板遮住的转录）与后台/最小化窗口暂停全部 CSS 动画，后台零 GPU 占用 */
+[inert],
+[inert] *,
+[inert] *::before,
+[inert] *::after,
+:root[data-page-hidden] *,
+:root[data-page-hidden] *::before,
+:root[data-page-hidden] *::after {
+	/* biome-ignore lint/complexity/noImportantStyles: 离屏与后台标签页暂停任意无限动画 */
+	animation-play-state: paused !important;
+}
+
+/* 列表行布局与样式隔离，限制重排传播 */
+.tx-row,
+.sb-row {
+	contain: layout style;
 }

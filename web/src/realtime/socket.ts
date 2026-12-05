@@ -106,6 +106,11 @@ const TERMINAL_FRAMES: Record<string, true> = {
 	terminal_closed: true,
 };
 const PING_INTERVAL_MS = 25_000;
+/** 回前台 / 恢复联网时若距上次收到服务端消息超过此值，立即发 ping 并在 `WAKE_PROBE_TIMEOUT_MS` 内验证连接存活。 */
+const WAKE_PROBE_IDLE_MS = 15_000;
+const WAKE_PROBE_TIMEOUT_MS = 4_000;
+/** 侧栏 pointerdown 预订阅的最长保留时间（未真正进入线程则自动退订）。 */
+const PREFETCH_TTL_MS = 2_000;
 /** 移动壳转入后台后多久挂起连接。 */
 export const MOBILE_SUSPEND_MS = 30_000;
 /**
@@ -127,6 +132,18 @@ export class RealtimeClient {
 	private stableTimer: Timer | undefined;
 	/** 发出 ping 后还没收到任何消息（下一次心跳时仍为真 = 连接已死）。 */
 	private awaitingPong = false;
+	/** 最近一次建连成功或收到服务端消息的时刻（用于前台唤醒时判断是否需要快速探活）。 */
+	private lastActivityAt = 0;
+	/** 前台唤醒 / 联网恢复触发的快速 ping 探活超时计时器。 */
+	private probeTimer: Timer | undefined;
+	/** 当前生命周期内成功建连次数（1 = 冷启动首连，>1 = 断线重连）。 */
+	private openCount = 0;
+	/** 是否正处于冷启动首次 `ws.onopen` 的同步对账发射过程中。 */
+	private _inInitialOpen = false;
+	/** 是否正处于任意一次 `ws.onopen` 的同步对账发射过程中。 */
+	private _inReconcile = false;
+	/** `prefetchThread` 建立的临时预订阅及其自动释放计时器。 */
+	private readonly prefetches = new Map<string, Timer>();
 	private networkBound = false;
 	private readonly subs = new Map<string, number>();
 	/** 带 `tail` 订阅的线程 → 窗口条数（M19）。 */
@@ -143,6 +160,9 @@ export class RealtimeClient {
 	private seq = 0;
 	private batch = new Map<string, ThreadMessage[]>();
 	private flushScheduled = false;
+	private flushRaf: number | null = null;
+	private flushTimer: ReturnType<typeof setTimeout> | null = null;
+	private lastFlushAt = 0;
 	private readonly effectTimers = new Map<string, Timer>();
 	/**
 	 * 订阅临时失败（`sub_failed`）后的重订阅：连续失败次数决定退避，失败后收到新快照、且补发追平它时清零。
@@ -588,6 +608,16 @@ export class RealtimeClient {
 		};
 	}
 
+	/** 当前是否正处于冷启动首次 `ws.onopen` 的同步对账发射期内。 */
+	get isInitialOpen(): boolean {
+		return this._inInitialOpen;
+	}
+
+	/** 当前是否正处于 `ws.onopen` 批量对账发射期内（供跨多事件聚合的监听者合并同批失效）。 */
+	get isReconciling(): boolean {
+		return this._inReconcile;
+	}
+
 	connect() {
 		this.closedByUser = false;
 		this.suspended = false;
@@ -599,8 +629,11 @@ export class RealtimeClient {
 
 	private readonly onVisibility = () => {
 		this.sendFocus(false);
-		if (!host.mobile || this.closedByUser) return;
+		if (this.closedByUser) return;
 		if (!host.isForeground()) {
+			// 标签切到后台时把挂起的 rAF 写入切到 250ms 后台计时器，避免消息在队列里滞留到回前台（WS1-07）
+			this.rescheduleFlushForHidden();
+			if (!host.mobile) return;
 			if (this.suspendTimer || this.suspended) return;
 			this.suspendTimer = setTimeout(() => {
 				this.suspendTimer = null;
@@ -608,13 +641,45 @@ export class RealtimeClient {
 			}, MOBILE_SUSPEND_MS);
 			return;
 		}
+		// 回到前台：立即落地后台积压的帧，避免再等下一拍计时器
+		if (this.batch.size > 0) this.flush();
 		clearTimeout(this.suspendTimer ?? undefined);
 		this.suspendTimer = null;
-		if (!this.suspended) return;
-		this.suspended = false;
-		connectionStore.setState({ attempts: 0 });
-		if (!this.ws && !this.opening) void this.open();
+		if (this.suspended) {
+			this.suspended = false;
+			connectionStore.setState({ attempts: 0 });
+			if (!this.ws && !this.opening) void this.open();
+			return;
+		}
+		// 全平台：若正处于断线指数退避等待中，回前台立刻重连（不等最长 15s 退避）
+		if (this.reconnectTimer && !this.ws && !this.opening) {
+			this.retryNow();
+			return;
+		}
+		// 若连接看似仍开着但已静默较久（休眠/后台切回），发一次快速 ping 探测半开死连接
+		if (
+			this.ws?.readyState === WebSocket.OPEN &&
+			this.lastActivityAt > 0 &&
+			Date.now() - this.lastActivityAt >= WAKE_PROBE_IDLE_MS
+		) {
+			this.probeNow();
+		}
 	};
+
+	/** 立即发一次 ping，若 `WAKE_PROBE_TIMEOUT_MS` 内无任何服务端消息则判定半开死连接并重连。 */
+	private probeNow() {
+		if (this.probeTimer !== undefined) return;
+		if (this.ws?.readyState !== WebSocket.OPEN) return;
+		if (!this.send({ type: "ping" })) return;
+		this.awaitingPong = true;
+		const target = this.ws;
+		this.probeTimer = setTimeout(() => {
+			this.probeTimer = undefined;
+			if (this.ws === target && this.awaitingPong) {
+				this.abandon("heartbeat timeout");
+			}
+		}, WAKE_PROBE_TIMEOUT_MS);
+	}
 
 	/** 摘掉并关闭 socket、作废在等票据的 open、取消重连；不解绑前台监听、不算用户关闭。 */
 	private suspend() {
@@ -666,6 +731,8 @@ export class RealtimeClient {
 
 	close() {
 		this.closedByUser = true;
+		this.openCount = 0;
+		this.clearPrefetches();
 		this.bindVisibility(false);
 		this.bindNetwork(false);
 		clearTimeout(this.suspendTimer ?? undefined);
@@ -684,6 +751,8 @@ export class RealtimeClient {
 		this.pingTimer = undefined;
 		clearTimeout(this.stableTimer);
 		this.stableTimer = undefined;
+		clearTimeout(this.probeTimer);
+		this.probeTimer = undefined;
 		this.awaitingPong = false;
 		for (const [id, p] of this.pending) {
 			clearTimeout(p.timer);
@@ -761,6 +830,8 @@ export class RealtimeClient {
 		this.ws = ws;
 		ws.onopen = () => {
 			if (this.ws !== ws) return;
+			this.openCount++;
+			this.lastActivityAt = Date.now();
 			connectionStore.setState({ status: "open", lastError: undefined });
 			this.stableTimer = setTimeout(() => {
 				this.stableTimer = undefined;
@@ -780,33 +851,45 @@ export class RealtimeClient {
 				}
 				if (this.send({ type: "ping" })) this.awaitingPong = true;
 			}, PING_INTERVAL_MS);
-			this.emitSchedulesChanged();
-			this.emitGitHubChanged();
-			this.emitSshChanged();
-			this.emitProjectRepoChanged(null);
-			this.emitProjectTodosChanged(null);
-			this.emitBoxesChanged();
-			this.emitAssistantIdentityChanged(null);
-			this.emitBotsChanged();
-			for (const roomId of this.roomWatches.keys())
-				this.send({ type: "room.watch", roomId });
-			this.emitRoomsChanged(null);
-			this.emitAssistantGateChanged();
-			this.emitComposerChanged();
-			this.emitAttentionChanged();
-			this.emitWorkItemsChanged(null);
-			this.emitSandboxesChanged(null);
-			this.emitBrowserRelayState(null);
-			this.emitBrowserRelayClients(null);
-			for (const [id, w] of this.artifactWatches)
-				this.sendArtifactWatch(id, w.page);
-			this.emitArtifactsChanged();
-			for (const cb of [...this.watchesResumedListeners]) cb();
+			this._inInitialOpen = this.openCount === 1;
+			this._inReconcile = true;
+			try {
+				this.emitSchedulesChanged();
+				this.emitGitHubChanged();
+				this.emitSshChanged();
+				this.emitProjectRepoChanged(null);
+				this.emitProjectTodosChanged(null);
+				this.emitBoxesChanged();
+				this.emitAssistantIdentityChanged(null);
+				this.emitBotsChanged();
+				for (const roomId of this.roomWatches.keys())
+					this.send({ type: "room.watch", roomId });
+				this.emitRoomsChanged(null);
+				this.emitAssistantGateChanged();
+				this.emitComposerChanged();
+				this.emitAttentionChanged();
+				this.emitWorkItemsChanged(null);
+				this.emitSandboxesChanged(null);
+				this.emitBrowserRelayState(null);
+				this.emitBrowserRelayClients(null);
+				for (const [id, w] of this.artifactWatches)
+					this.sendArtifactWatch(id, w.page);
+				this.emitArtifactsChanged();
+				for (const cb of [...this.watchesResumedListeners]) cb();
+			} finally {
+				this._inInitialOpen = false;
+				this._inReconcile = false;
+			}
 		};
 		ws.onmessage = (ev) => {
 			if (this.ws !== ws || typeof ev.data !== "string") return;
 			// 任何消息都说明连接活着（不只 pong）
 			this.awaitingPong = false;
+			this.lastActivityAt = Date.now();
+			if (this.probeTimer !== undefined) {
+				clearTimeout(this.probeTimer);
+				this.probeTimer = undefined;
+			}
 			let msg: WsServerMessage;
 			try {
 				msg = JSON.parse(ev.data) as WsServerMessage;
@@ -855,6 +938,7 @@ export class RealtimeClient {
 	private readonly onOnline = () => {
 		if (this.closedByUser || this.suspended) return;
 		if (!this.ws && !this.opening) this.retryNow();
+		else if (this.ws?.readyState === WebSocket.OPEN) this.probeNow();
 	};
 
 	private bindNetwork(on: boolean) {
@@ -920,10 +1004,74 @@ export class RealtimeClient {
 	}
 
 	/**
+	 * 侧栏点击前（pointerdown）预订阅线程，提前 60–150ms 发出 `sub` 并预热快照与补发；
+	 * 若用户在 `PREFETCH_TTL_MS` 内真正进入线程，`subscribe()` 直接接管该订阅而不重复发 `sub`；
+	 * 否则到期自动退订释放。
+	 */
+	prefetchThread(threadId: string, opts?: { tail?: number }) {
+		if (this.ws?.readyState !== WebSocket.OPEN) return;
+		const existing = this.prefetches.get(threadId);
+		if (existing !== undefined) {
+			clearTimeout(existing);
+			this.prefetches.set(
+				threadId,
+				setTimeout(() => this.releasePrefetch(threadId), PREFETCH_TTL_MS),
+			);
+			return;
+		}
+		if (this.subs.has(threadId)) return;
+		this.subs.set(threadId, 1);
+		if (opts?.tail != null && !this.tails.has(threadId))
+			this.tails.set(threadId, opts.tail);
+		pinThreadStore(threadId);
+		this.sendSub(threadId);
+		this.prefetches.set(
+			threadId,
+			setTimeout(() => this.releasePrefetch(threadId), PREFETCH_TTL_MS),
+		);
+	}
+
+	private releasePrefetch(threadId: string) {
+		const timer = this.prefetches.get(threadId);
+		if (timer === undefined) return;
+		clearTimeout(timer);
+		this.prefetches.delete(threadId);
+		this.decrementSub(threadId);
+	}
+
+	private clearPrefetches() {
+		for (const id of [...this.prefetches.keys()]) this.releasePrefetch(id);
+	}
+
+	private decrementSub(threadId: string) {
+		const left = (this.subs.get(threadId) ?? 1) - 1;
+		if (left > 0) this.subs.set(threadId, left);
+		else {
+			this.subs.delete(threadId);
+			this.tails.delete(threadId);
+			clearTimeout(this.subRetries.get(threadId)?.timer);
+			this.subRetries.delete(threadId);
+			this.send({ type: "unsub", threadId });
+			unpinThreadStore(threadId);
+		}
+	}
+
+	/**
 	 * 订阅线程（引用计数）；连接恢复后自动以 afterSeq 补拉。
 	 * `tail`（M19）：从头补发时只补最近 tail 条，更早的经 `loadEarlierEntries` 翻页；以首个带它的订阅为准。
 	 */
 	subscribe(threadId: string, opts?: { tail?: number }): () => void {
+		const prefetchTimer = this.prefetches.get(threadId);
+		if (prefetchTimer !== undefined) {
+			// 接管预订阅：直接复用已发出的 `sub` 与钉住的 store，不重复发包；若快照在预取期已到达则补通知终端中心
+			clearTimeout(prefetchTimer);
+			this.prefetches.delete(threadId);
+			if (opts?.tail != null && !this.tails.has(threadId))
+				this.tails.set(threadId, opts.tail);
+			if (peekThreadStore(threadId)?.getState().snapshotReceived)
+				terminalHub.onSnapshot(threadId);
+			return () => this.decrementSub(threadId);
+		}
 		const n = this.subs.get(threadId) ?? 0;
 		this.subs.set(threadId, n + 1);
 		if (opts?.tail != null && !this.tails.has(threadId))
@@ -932,18 +1080,7 @@ export class RealtimeClient {
 			pinThreadStore(threadId);
 			this.sendSub(threadId);
 		}
-		return () => {
-			const left = (this.subs.get(threadId) ?? 1) - 1;
-			if (left > 0) this.subs.set(threadId, left);
-			else {
-				this.subs.delete(threadId);
-				this.tails.delete(threadId);
-				clearTimeout(this.subRetries.get(threadId)?.timer);
-				this.subRetries.delete(threadId);
-				this.send({ type: "unsub", threadId });
-				unpinThreadStore(threadId);
-			}
-		};
+		return () => this.decrementSub(threadId);
 	}
 
 	/** 开关某线程的实时终端输出（服务端要求已订阅该线程；未订阅时只记下）。 */
@@ -1029,10 +1166,14 @@ export class RealtimeClient {
 					if (s) this.subSettled(msg.threadId, s.lastSeq);
 				}
 				return;
-			case "entries":
-				this.enqueue(msg.threadId, { type: "entries", msg });
+			case "entries": {
+				// 首次打开线程或 fullReplay 补发时跳过 14ms 流式节流，尽快上屏
+				const st = peekThreadStore(msg.threadId)?.getState();
+				const urgent = !st || st.entries.length === 0 || st.awaitingReplay;
+				this.enqueue(msg.threadId, { type: "entries", msg }, urgent);
 				this.subSettled(msg.threadId, msg.lastSeq);
 				return;
+			}
 			case "transcript.reset":
 				// 先同步落地（清空条目、记下新 rev），再以 afterSeq=0 重新订阅
 				this.enqueue(msg.threadId, {
@@ -1259,28 +1400,92 @@ export class RealtimeClient {
 		});
 	}
 
-	private enqueue(threadId: string, m: ThreadMessage) {
+	private enqueue(threadId: string, m: ThreadMessage, urgent = false) {
 		let list = this.batch.get(threadId);
 		if (!list) {
 			list = [];
 			this.batch.set(threadId, list);
 		}
 		list.push(m);
-		if (this.flushScheduled) return;
+		if (this.flushScheduled) {
+			// 若紧急补发到达时正被 14ms 节流计时器拦住，立即改挂下一帧
+			if (
+				urgent &&
+				this.flushTimer !== null &&
+				!(typeof document !== "undefined" && document.hidden === true) &&
+				typeof requestAnimationFrame === "function"
+			) {
+				clearTimeout(this.flushTimer);
+				this.flushTimer = null;
+				this.flushRaf = requestAnimationFrame(() => {
+					this.flushRaf = null;
+					this.flush();
+				});
+			}
+			return;
+		}
 		this.flushScheduled = true;
-		const run = () => this.flush();
-		if (
-			typeof requestAnimationFrame === "function" &&
-			typeof document !== "undefined" &&
-			!document.hidden
-		) {
-			requestAnimationFrame(run);
-		} else setTimeout(run, 16);
+		const run = () => {
+			this.flushRaf = null;
+			this.flushTimer = null;
+			this.flush();
+		};
+		const hidden = typeof document !== "undefined" && document.hidden === true;
+		if (hidden) {
+			this.flushTimer = setTimeout(run, 250);
+			return;
+		}
+		if (typeof requestAnimationFrame === "function") {
+			// 首次补发（urgent）跳过 60Hz 流式节流，直接走下一帧；高频流式增量保持 ~60Hz 合批
+			const since = performance.now() - this.lastFlushAt;
+			if (!urgent && since < 14) {
+				this.flushTimer = setTimeout(
+					() => {
+						this.flushTimer = null;
+						if (!this.flushScheduled) return;
+						this.flushRaf = requestAnimationFrame(run);
+					},
+					Math.max(1, Math.ceil(15 - since)),
+				);
+			} else {
+				this.flushRaf = requestAnimationFrame(run);
+			}
+		} else {
+			this.flushTimer = setTimeout(run, urgent ? 0 : 16);
+		}
+	}
+
+	/** 页面切到后台时，把已排队的 rAF 写入改为 250ms 后台计时器，避免浏览器暂停 rAF 导致积压（WS1-07）。 */
+	private rescheduleFlushForHidden() {
+		if (!this.flushScheduled) return;
+		if (this.flushRaf !== null && typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(this.flushRaf);
+			this.flushRaf = null;
+		} else if (this.flushTimer !== null) {
+			clearTimeout(this.flushTimer);
+			this.flushTimer = null;
+		} else {
+			return;
+		}
+		this.flushTimer = setTimeout(() => {
+			this.flushTimer = null;
+			this.flush();
+		}, 250);
 	}
 
 	/** 立即把排队的消息写入 store（测试与可见性切换时使用）。 */
 	flush() {
 		this.flushScheduled = false;
+		if (this.flushRaf !== null && typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(this.flushRaf);
+			this.flushRaf = null;
+		}
+		if (this.flushTimer !== null) {
+			clearTimeout(this.flushTimer);
+			this.flushTimer = null;
+		}
+		this.lastFlushAt =
+			typeof performance !== "undefined" ? performance.now() : Date.now();
 		const batch = this.batch;
 		this.batch = new Map();
 		for (const [threadId, messages] of batch) {
@@ -1301,12 +1506,14 @@ export class RealtimeClient {
 	private scheduleEffect(threadId: string, effect: FrameEffect) {
 		const key = `${threadId}:${effect}`;
 		if (this.effectTimers.has(key)) return;
+		// 初次补拉（命令表 / 状态 / 队列 / btw）用较短去抖尽快就绪，流式期间上下文刷新保持 250ms 合并
+		const delayMs = effect === "refresh_context" ? 250 : 50;
 		this.effectTimers.set(
 			key,
 			setTimeout(() => {
 				this.effectTimers.delete(key);
 				void this.runEffect(threadId, effect);
-			}, 250),
+			}, delayMs),
 		);
 	}
 

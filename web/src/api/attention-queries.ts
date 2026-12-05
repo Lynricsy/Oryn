@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { type IndexState, indexStore } from "../state/stores";
 import { api, type Thread, unwrap } from "./client";
+import { invalidateRealtime, isRealtimeReconciling } from "./realtime-sync";
 
 export const attentionKeys = {
 	all: ["attention"] as const,
@@ -57,20 +58,31 @@ export function useRealtimeAttentionSync(
 ): void {
 	const qc = useQueryClient();
 	useEffect(() => {
-		const invalidate = () =>
-			void qc.invalidateQueries({ queryKey: attentionKeys.all });
+		let reconciledThisTick = false;
+		const invalidateFromWs = () => {
+			if (isRealtimeReconciling(client)) {
+				if (reconciledThisTick) return;
+				reconciledThisTick = true;
+				queueMicrotask(() => {
+					reconciledThisTick = false;
+				});
+			}
+			invalidateRealtime(qc, client, { queryKey: attentionKeys.all });
+		};
 		let sig = attentionSig(index.getState().threads);
 		const offs = [
-			client.onAttentionChanged(invalidate),
-			client.onSchedulesChanged(invalidate),
-			client.onGitHubChanged(invalidate),
-			client.onBotsChanged(invalidate),
+			client.onAttentionChanged(invalidateFromWs),
+			client.onSchedulesChanged(invalidateFromWs),
+			client.onGitHubChanged(invalidateFromWs),
+			client.onBotsChanged(invalidateFromWs),
 			index.subscribe((s: IndexState, prev: IndexState) => {
 				if (s.threads === prev.threads) return;
 				const next = attentionSig(s.threads);
 				if (next === sig) return;
 				sig = next;
-				invalidate();
+				// 冷启动首次收到 WS `index` 快照（loaded: false -> true）只建立基线，不触发额外重拉
+				if (!prev.loaded && s.loaded) return;
+				void qc.invalidateQueries({ queryKey: attentionKeys.all });
 			}),
 		];
 		return () => {
