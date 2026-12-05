@@ -144,6 +144,24 @@ export class MockLibrary {
 		});
 	}
 
+	/** 演示录制存库（M47 `bots/{id}/computer/demo/stop`）：来源为主人，属于 Bot 的主线对话，直接是已绑定。 */
+	putDemo(threadId: string, name: string, size: number): AssistantFile {
+		const data = new Uint8Array(new ArrayBuffer(Math.min(size, 64)));
+		const meta: AssistantFile = {
+			id: this.newId(),
+			name,
+			mime: "video/mp4",
+			size,
+			sha256: "0".repeat(64),
+			scope: "conversation",
+			source: "upload",
+			createdAt: Date.now(),
+			threadId,
+		};
+		this.files.set(meta.id, { meta, data, bound: true });
+		return meta;
+	}
+
 	private newId(): string {
 		this.seq++;
 		return `afl_01JDN${String(this.seq).padStart(21, "0")}`;

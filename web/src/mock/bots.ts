@@ -70,6 +70,19 @@ export interface BotsDeps {
 	): Response;
 	/** Bot 归档 / 取消归档之后（房间成员联动，M46） */
 	botArchived(botId: string, archived: boolean): void;
+	/** 演示模式（M47）：`MockDesktop.demoStart / demoStop` 与文件库存库（`MockLibrary.putDemo`） */
+	demo: {
+		start(orbId: string, screen: string): Response;
+		stop(
+			orbId: string,
+			screen: string,
+		): { durationMs: number; stoppedBy: string } | Response;
+		save(
+			threadId: string,
+			name: string,
+			size: number,
+		): Schemas["AssistantFile"];
+	};
 }
 
 function json(body: unknown, status = 200): Response {
@@ -363,6 +376,9 @@ export class MockBots {
 				);
 			return c.computerAction(slot, action, binding, screen);
 		}
+		const demo = /^computer\/demo\/(start|stop)$/.exec(rest)?.[1];
+		if (demo && m === "POST")
+			return this.handleDemo(req, id, demo, slot, binding, screen);
 		if (rest !== "computer/binding" || m !== "PUT") return null;
 		const b = (await req.json()) as Schemas["BotComputerBindingInput"];
 		if (!["shared", "none", "own"].includes(b.binding))
@@ -391,6 +407,66 @@ export class MockBots {
 		if (choice === "own" && b.binding !== "own" && c.computerOrb(slot))
 			view.note = "原来的独立电脑没有删除，可以在 orb 列表删除。";
 		return json(view);
+	}
+
+	/**
+	 * 演示模式（M47）：`computer/demo/start` 代主人接管 Bot 的屏并开始录制；`computer/demo/stop {discard?}` 结束、交还，
+	 * 视频（按约 75KB/s 估大小）存进这个 Bot 的主线对话（`discard` 时不存）。
+	 */
+	private async handleDemo(
+		req: Request,
+		id: string,
+		op: string,
+		slot: ComputerSlot | undefined,
+		binding: string,
+		screen: string,
+	): Promise<Response> {
+		const c = this.deps.computers;
+		if (!slot)
+			return fail(
+				409,
+				"computer_unavailable",
+				"this bot does not use a computer",
+			);
+		if (!c.computerOrb(slot)) {
+			if (op === "stop")
+				return fail(409, "not_recording", "no demonstration is being recorded");
+			if (binding !== "shared")
+				return fail(
+					409,
+					"computer_unavailable",
+					"这个 Bot 绑定的电脑不可用，请主人在设置里处理",
+				);
+			c.computerAction(slot, "wake", binding, screen);
+		}
+		const orbId = c.computerOrb(slot)?.id ?? "";
+		if (op === "start") return this.deps.demo.start(orbId, screen);
+		let discard = false;
+		try {
+			const b = (await req.json()) as Schemas["BotComputerDemoStopInput"];
+			discard = b?.discard === true;
+		} catch {
+			discard = false;
+		}
+		const r = this.deps.demo.stop(orbId, screen);
+		if (r instanceof Response) return r;
+		const sizeBytes = Math.round((r.durationMs / 1000) * 75_000) + 4096;
+		const out: Schemas["BotComputerDemoResult"] = {
+			durationMs: r.durationMs,
+			sizeBytes,
+			stoppedBy: r.stoppedBy,
+		};
+		if (discard) return json(out);
+		this.ensureMain(id);
+		const main = this.mainOf(id);
+		if (!main) return fail(404, "not_found", "no main conversation");
+		const stamp = new Date()
+			.toISOString()
+			.replace(/[-:]/g, "")
+			.replace("T", "-")
+			.slice(0, 15);
+		const f = this.deps.demo.save(main.id, `demo-${stamp}.mp4`, sizeBytes);
+		return json({ ...out, fileId: f.id, name: f.name });
 	}
 
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {

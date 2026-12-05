@@ -15,6 +15,8 @@
  *   （链接可分享；不在列表里的值忽略，退回这个 Bot 的屏）；
  * 「文件」= `FileBrowser` + `orbFileSource(orbId)`（电脑不属于任何线程，请求不带 `thread`；没在运行时不浏览，免得把它唤醒）。
  * 状态取 `GET bots/{id}/computer`；orb 本体（桌面、实时状态）取 REST 列表叠加 WS 推送的实时 orb。
+ * M47 演示模式：页头的「录一段演示」（{@link DemoControl}，确认后代主人接管这个 Bot 自己的屏并开始录制，切到桌面页签），
+ * 录制中红点 + 计时 +「停止」；停下后页头下的结果条（{@link DemoResultBar}）给「让 X 学成技能」与「丢弃」。
  */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +32,11 @@ import { useLiveOrbs, useOrbMetrics } from "../api/queries";
 import { useOrbTimeline } from "../api/stats-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { TimelineStrip } from "../components/charts/TimelineStrip";
+import {
+	DemoControl,
+	DemoResultBar,
+	useDemoRecorder,
+} from "../components/desktop/DemoRecorder";
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
@@ -498,6 +505,17 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 			className={bp === "compact" ? "w-full" : ""}
 		/>
 	) : null;
+	// 演示模式（M47）：录的是这个 Bot 自己的屏；开始后切到桌面页签与这块屏
+	const demo = useDemoRecorder({
+		botId,
+		botName: name,
+		orb,
+		screen: ownScreen,
+		onStarted: () => {
+			selectTab("desktop");
+			selectScreen(ownScreen);
+		},
+	});
 
 	let body: ReactNode;
 	if (status.isPending)
@@ -649,6 +667,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 						data-testid="computer-status"
 						className="flex shrink-0 items-center gap-1"
 					>
+						<DemoControl rec={demo} compact={bp === "compact"} />
 						{state === "ready" ? (
 							<Button
 								size="sm"
@@ -715,6 +734,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 					<ErrorText error={action.error} />
 				</div>
 			) : null}
+			{orbId && <DemoResultBar rec={demo} botName={name} />}
 			<div className="flex min-h-0 flex-1 flex-col">{body}</div>
 			{confirmReset && (
 				<ResetDialog

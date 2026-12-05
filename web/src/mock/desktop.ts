@@ -178,6 +178,8 @@ export class MockDesktop {
 	private readonly held = new Map<string, number>();
 	private readonly working = new Set<string>();
 	private readonly asks = new Map<string, Schemas["OrbDesktopAsk"]>();
+	/** 演示录制（M47，按屏）：进行中，或已自动结束、还没被 stop 取走。 */
+	private readonly demos = new Map<string, Schemas["OrbDesktopDemo"]>();
 	/** 已发起启动、窗口还没出现的应用（按 orb）。 */
 	private readonly launching = new Map<string, Set<string>>();
 	/** 下一个窗口 id（X 窗口 id 的十进制）。 */
@@ -361,6 +363,7 @@ export class MockDesktop {
 			userHeld: since !== undefined,
 			...(since !== undefined ? { userSince: since } : {}),
 			...(ask ? { ask } : {}),
+			...(this.demos.has(key) ? { demo: this.demos.get(key) } : {}),
 		};
 	}
 
@@ -375,6 +378,66 @@ export class MockDesktop {
 		});
 		this.deps.setOrb(next);
 		return next;
+	}
+
+	/** 交还控制；有演示录制在进行时先以 `control` 结束它（同 orbd，M47）。 */
+	private releaseHeld(key: string): void {
+		this.held.delete(key);
+		const demo = this.demos.get(key);
+		if (demo?.state === "recording")
+			this.demos.set(key, {
+				...demo,
+				state: "stopped",
+				durationMs: Date.now() - demo.startedAt,
+				stoppedBy: "control",
+			});
+	}
+
+	/**
+	 * 演示录制（M47，`bots/{id}/computer/demo/start`）：代主人接管这块屏并开始录制；已在录 → 409 `already_recording`。
+	 * 屏还没有桌面镜像（第一次用）时按 orbd 的 ensure 补一份空桌面。
+	 */
+	demoStart(orbId: string, screen: string): Response {
+		const orb = this.deps.orbs.get(orbId);
+		if (!orb?.desktop) return err("orbd_outdated", "no desktop", 409);
+		const key = deskKey(orbId, screen);
+		if (this.demos.get(key)?.state === "recording")
+			return err("already_recording", "already recording", 409);
+		if (!screenDesktop(orb, screen))
+			this.deps.setOrb(
+				withScreenDesktop(orb, screen, {
+					displayReady: true,
+					browser: "stopped",
+				}),
+			);
+		if (!this.held.has(key)) this.held.set(key, Date.now());
+		const startedAt = Date.now();
+		this.demos.set(key, { state: "recording", startedAt });
+		this.pushControl(orbId, screen);
+		return json({ orbId, screen, startedAt });
+	}
+
+	/**
+	 * 结束演示录制（已自动结束时取走那一次）并交还控制；没有 → 409 `not_recording`。返回结束的那一次的状态。
+	 */
+	demoStop(
+		orbId: string,
+		screen: string,
+	):
+		| Required<Pick<Schemas["OrbDesktopDemo"], "durationMs" | "stoppedBy">>
+		| Response {
+		const key = deskKey(orbId, screen);
+		const demo = this.demos.get(key);
+		if (!demo) return err("not_recording", "no demonstration", 409);
+		this.demos.delete(key);
+		this.held.delete(key);
+		this.pushControl(orbId, screen);
+		return demo.state === "recording"
+			? { durationMs: Date.now() - demo.startedAt, stoppedBy: "owner" }
+			: {
+					durationMs: demo.durationMs ?? 0,
+					stoppedBy: demo.stoppedBy ?? "control",
+				};
 	}
 
 	/** 回合开始 / 结束（对应 orbd 看到的 agent_start / 终结的 agent_end）。 */
@@ -726,7 +789,7 @@ export class MockDesktop {
 			const b = (await body()) as Schemas["OrbDesktopControlRequest"];
 			if (b.action !== "take" && b.action !== "release")
 				return err("invalid_request", "action", 400);
-			if (b.action === "release") this.held.delete(key);
+			if (b.action === "release") this.releaseHeld(key);
 			else if (!this.held.has(key)) this.held.set(key, Date.now());
 			return json(this.pushControl(orb.id, screen));
 		}

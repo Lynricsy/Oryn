@@ -775,6 +775,12 @@ export class MockServer {
 		setScreenProfile: (orbId, screen, profileId, mode) =>
 			this.desktop.setProfile(orbId, screen, profileId, mode),
 		botArchived: (botId, archived) => this.rooms.botArchived(botId, archived),
+		demo: {
+			start: (orbId, screen) => this.desktop.demoStart(orbId, screen),
+			stop: (orbId, screen) => this.desktop.demoStop(orbId, screen),
+			save: (threadId, name, size) =>
+				this.library.putDemo(threadId, name, size),
+		},
 	});
 	/** 群聊房间（M46）：房间、成员、行与已读；主人发言后 mock 成员稍后回帖。 */
 	readonly rooms = new MockRooms({
