@@ -5131,9 +5131,22 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 已有 50 条 → 409 `phrase_limit`；与别的常用语同键 → 409 `phrase_exists`。
   - 常用语不存在、线程不存在 → 404 `not_found`。
 
-**WS**：`composer.changed {}`（`WsServerComposerChanged`，只有 `type`）发给全部私有连接。触发：常用语增删改与重排、设置写入、清空学习记录。学习、展示、反馈与删除项目都不发。客户端据此让常用语、设置与候选查询失效。
+**WS**：`composer.changed {}`（`WsServerComposerChanged`，只有 `type`）发给全部私有连接。触发：常用语增删改与重排、设置写入、清空学习记录。学习、展示、反馈与删除项目都不发。Web 收到它、以及每次 WS（重新）连上时，让 `["composer"]` 前缀下的查询（设置、常用语、全部候选）一起失效（`useRealtimeComposerSync`，应用壳里调用一次）。
 
-**Web**：灰字仍以 Core 的 `oryn_composer_prediction` 为准（`predictionView` 的规则不变），常用语与习惯只在 Web 合并：补位、排序、本地前缀补全与输入框上方的建议条。点击候选只插入输入框，从不发送。Web 展示候选时调 `shown`，主人接受时调 `feedback`。设置入口在「设置 → 输入」。房间与公开分享页不启用。
+**Web**（`web/src/lib/composer-suggestions.ts`、`components/composer/SuggestionStrip.tsx`、`Composer.tsx`、`api/composer-queries.ts`）：灰字仍以 Core 的 `oryn_composer_prediction` 为准（`predictionView` 的规则不变），常用语与习惯只在 Web 合并。点击或接受候选只填进输入框，从不发送。
+
+- **候选查询**：线程输入框 `GET suggestions?threadId=`，查询键 `["composer", "suggestions", <threadId>]`，60 秒内不重取，输入框禁用时不查；首页新建输入框不带 `threadId`，只有常用语。「显示常用语」「学习」关着时服务端给空列表，Web 不再判断。
+- **去重与口吻**：按与 `composer.Key` 相同的归一化键去重。Core 候选里助手口吻的（与 `IsAssistantOffer` 同一张前缀表，`let me know` 例外）不显示。
+- **灰字**（单行、光标在末尾、没有命令或 `#` 菜单、不在输入法组字或发送途中；刚插入的候选未再改动时不延伸）依次取：
+  1. Core 候选（`predictionView`），要求 agent 空闲。
+  2. 空草稿、agent 空闲、Core 没有可显示的候选：排在最前（分数最高）的习惯补位。
+  3. 本地前缀补全：草稿去首尾空白后至少 2 个字符（`LOCAL_MIN_CHARS`），从「常用语 + 习惯」（常用语在前，按键去重）里取第一条比草稿长、以草稿开头的（不分大小写；大小写变换改变长度时只认原样前缀）。不要求 agent 空闲，回合进行中也能补全引导消息。
+- **小条**：只在草稿为空、输入框可用、不在发送途中时显示，至多 4 条（`STRIP_MAX`），其中习惯至多 2 条（`STRIP_HABITS`）。常用语在前，习惯占几个位子常用语就少几个；跟 Core 候选与当前灰字按键去重，常用语与习惯之间也去重（常用语优先）。单行，放不下时横滑；键盘是一个 Tab 位，←/→、Home/End 移动，Enter / 空格填入，Esc 回输入框。点选把草稿换成这一条、光标放到末尾，不进 Core 的轮换。首页托盘只有常用语小条（同样至多 4 条），不登记展示、不反馈。
+- **`shown`**：一次展示是灰字加小条（按键去重）。只在展示里有习惯、候选带 `scope`（线程有分组）且学习开着时登记；同一组（按键排序后的签名）稳定显示 800 ms（`SHOWN_DELAY_MS`）才登记，同一组不重复登记。
+- **`feedback`**：Tab / → 接受灰字、点灰字、点小条时，带当时的展示上报（条件是有 `scope` 且学习开着）；随后清掉已登记的签名，之后再展示同一组照常登记。`shown` 与 `feedback` 都是尽力上报，失败不提示。
+- **失效**：回合结束（agent 从忙变空闲）时重拉本线程的候选，这一轮的消息已增量学进习惯；写常用语、设置与清空学习记录成功后直接写回缓存并让全部候选失效；`composer.changed` 与重连见上。
+- **设置**：「设置 → 输入与快捷键」的「常用语与习惯」组：「显示常用语」「从我发的消息里学习」两个开关（乐观写入，失败回滚）、「清空学习记录」（应用内确认后调用）、常用语列表（新增与编辑在对话框里填，⋯ 菜单编辑 / 删除，上移 / 下移或拖动重排；409 `phrase_exists` / `phrase_limit` 给本地文案）。
+- **不启用**：群聊房间（有自己的输入框）与公开分享页。
 
 **习惯不进模型**：
 
@@ -5339,7 +5352,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - `BotImportSkill{key, name, description, content, imported}`；`BotImportRoutine{key, name, prompt, kind: cron|every|manual, cron?, every?, timezone, description?, imported}`。`imported` = 台账里已有（含主人后来删掉的），导入时会跳过。
 - `BotImportSelection{bots: {<Bot key>: {include, skills?[], routines?[], memory?, conflict?: rename|skip}}}`：
   - 没列出或 `include = false` 的 Bot 不导入（报告里 `skipped`，「未选择导入」）；列了包里没有的 key 只记一条全包警告。
-  - `skills` / `routines` 是要导入的摘要 key，省略 = 全部；`memory` 缺省否；`conflict` 缺省 `skip`。
+  - `skills` / `routines` 是要导入的摘要 key，省略 = 全部；`memory` 缺省否；`conflict` 缺省 `skip`（Web 的缺省是「改名新建」，同名时总是显式给出 `conflict`）。
 - `BotImportReportBot{key, name, outcome: created|merged|skipped, botId?, generation?, skillsWritten[], skillsSkipped[{name, reason}], routinesCreated[{name, scheduleId}], routinesSkipped[], memoryWritten, memoryNote?, secrets[], warnings[]}`。`name` 是实际使用的名字。
 
 **导入写入**（每个 Bot 依次：Bot → 技能 → 例程 → 记忆 → 备忘）：
@@ -5350,11 +5363,11 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - `imported`：合并，不改现有的身份与备忘；包里的 persona 或头衔不同时警告「合并只补新增的技能、例程与记忆，不改现有的身份与备忘」。
 - **台账**：建好或找到 Bot 后先写一次 `bot_imports`（`bot_id`、`generation`、当前 `digests`），全部写完再补齐摘要（中途出错也写）。`digests = {skills[], routines[], memory[]}`。新建时从空台账开始。
 - **技能**：
-  - 未选择 → 跳过（「未选择」）；摘要在台账里 → 跳过（「已导入过」），所以主人删掉的不复活。
+  - 先判摘要在台账里 → 跳过（「已导入过」），所以主人删掉的不复活；再判未选择 → 跳过（「未选择」）。导入过的条目在 Web 里不可勾，报告仍写「已导入过」，不写成「未选择」。
   - 与现行版本的正文和说明都相同 → 不写，只记台账（「与现行版本相同」）。
   - 否则 `bots.WriteSkill(…, ByOwner)`，`created_by = owner`；不出确认卡（主人已在预览里看过全文）。写失败 → 跳过并写明原因。
 - **例程**：
-  - 未选择、已导入过、定时服务不可用 → 跳过。
+  - 依次判定：已导入过、未选择、定时服务不可用 → 跳过。
   - 建成归这个 Bot 的 `new_thread` 定时：`handToAssistant = true`、`enabled = false`（**一律暂停**），不带项目、模型、orb 类型与运行前闸门，`createdBy = user`。用 `new_thread` 是因为不合法的时间要退成 `manual`，而 `manual` 只有 `new_thread` 支持。
   - 重名时名字加 ` (2)`、` (3)`…，至多试 20 次。
 - **记忆**：只在 `memory = true` 时导入台账里没有的条目。
@@ -5384,6 +5397,17 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 「从模板创建」把模板的 `package` 交给同一个预览与导入，没有别的写入路径。
 
 **给旧助手的导出提示词**（`internal/bots/importer/prompts/export.{zh,en}.md`）：主人复制给别的助手。要求它按 `oryn.bot` v1 输出 `my-bot.oryn-bot.json`（不能发文件时放进代码块）；只用示例里的字段；persona 改写成第二人称；不写任何密钥、令牌、密码、Cookie 或私钥的值，密钥只在 `secrets` 里写名字与用途；例程只是数据，会以暂停导入，不要写要求自动执行的指令；不确定就省略；列出各字段上限；最后汇报导出了几个助手、各有多少技能 / 例程 / 记忆、哪些密钥要重填、哪些没能导出。
+
+**Web**（`web/src/pages/settings/BotImport.tsx`、`BotExportCard.tsx`、`lib/bot-import.ts`、`api/bot-import-queries.ts`）：
+
+- **入口与路由**：「设置 → Bots」列表页头「从模板创建」（`/settings/bots/import?from=templates`）与「导入」（`/settings/bots/import`），「新建 Bot」对话框里同样两条链接。`/settings/bots/import` 是静态段，先于 `/settings/bots/:botId` 匹配，在「设置 → Bots」分区里渲染导入页。
+- **来源**：三选一，缺省「粘贴或上传」，`?from=templates` 直接打开模板。
+  - 模板：卡片显示名字、`summary`、技能与例程数，「预览」把模板的 `package` 交给预览。
+  - 粘贴或上传：文本框、选择文件、拖放。本地只查空、超过 2 MiB 与 JSON 语法，其余交给服务端预览。
+  - 从别的助手：按界面语言取 `prompt?lang=zh|en`，复制后转到「粘贴或上传」。
+- **预览与缺省选择**：每个 Bot 都导入；没导入过的技能与例程全选，`imported` 的不可勾；记忆不导，合并进主 Bot 时不可勾；同名冲突缺省「改名新建」（服务端缺省 `skip`）。`selection` 里技能与例程总给明确的列表，不用「省略 = 全部」；`conflict` 只在 `name_conflict` 时给。顶部提示 persona、备忘、技能与例程会原样进 Bot 的提示词。
+- **报告**：按 `outcome` 列出，例程写明已暂停并链到「自动化」，密钥链到「密钥」，新 Bot 链到它的设置与主线。导入成功后 `["bots"]` 前缀与定时查询失效（`bots.changed` 之外的兜底）。错误照全站的 `describeError` 显示（如 409 `import_in_progress`）。
+- **导出**：Bot 详情里的「导出」卡，专职 Bot 有「含记忆」复选（`?memory=1`），主 Bot 没有；下载为 `<名字>.oryn-bot.json`（去掉文件系统不认的字符，名字为空时 `bot`）。
 
 ### apipolicy
 
