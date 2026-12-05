@@ -1,6 +1,6 @@
 # M46 — 群聊房间：多个 Bot 与主人当面协作：实施计划
 
-> 状态：计划（2026-12-05）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 2.7、4.7 与第 6 节 B4；依赖 M41（主 Bot、说话是工具调用）、M42（守门人与确认卡）、M44（专职 Bot、每 Bot 一条主线）。调研：本仓库的主线回合与投递、确认卡、守门人模型调用、存储 / REST / 实时 / 通知约定、Web 助手界面，以及 RokBot / 原版 Grok Bot 的群聊实现（`/tmp/rokbot/host/runtime/local-group-*.mjs`、`/tmp/sandhost/sand-host/host-main.cjs`、`/tmp/grokbot-src`）。
+> 状态：实施中（2026-12-05，决策 R1-R4 已由主人拍板）。来源：[`research/research-GrokBotFamily.md`](research/research-GrokBotFamily.md) 2.7、4.7 与第 6 节 B4；依赖 M41（主 Bot、说话是工具调用）、M42（守门人与确认卡）、M44（专职 Bot、每 Bot 一条主线）。调研：本仓库的主线回合与投递、确认卡、守门人模型调用、存储 / REST / 实时 / 通知约定、Web 助手界面，以及 RokBot / 原版 Grok Bot 的群聊实现（`/tmp/rokbot/host/runtime/local-group-*.mjs`、`/tmp/sandhost/sand-host/host-main.cjs`、`/tmp/grokbot-src`）。
 
 ## Context
 
@@ -59,14 +59,16 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
 - **成员在自己的主线里跑隐藏回合**，消息带房间前缀，只给它没看过的行。
 - **确认卡只能在成员与主人的 1:1 里作答**；房间里显示一张只读卡片，带「去私聊确认」一键跳转；「房间里的话不算批准」写进成员提示词。
 
-## 待主人拍板
+## 主人拍板（2026-12-05）
 
-| # | 问题 | 推荐 |
-|---|---|---|
-| R1 | open 行（没有 @、没有回复）由谁应答 | 用 `smol` 角色判官挑人（缺省回落 default）；判官失败时，主人的 open 行唤醒全部成员，Bot 的 open 行不唤醒任何人 |
-| R2 | 谁能建房间 | 只有主人（Web）；Bot 不能建房间、不能拉人 |
-| R3 | 房间页面 | 新写一套轻量时间线 + 输入框（不复用 `ThreadScreen`），在 `ui-redesign.md` 登记为规范 §4 的例外；落在助手分区「房间」组，路由 `/assistant/rooms/:roomId` |
-| R4 | 每次主人发言的上限 | 沿用参考值：3 波 / 10 帖 / 每回合 3 帖 / 每成员 2 次失败重投 |
+- **R1 open 行用判官挑人**：没有 `@`、也不是回复的行，由 `smol` 角色判官挑应答者（未配置 smol 时回落 default）。判官失败（未配置、无同意、超时、出错）时，主人的 open 行唤醒全部活跃成员，Bot 的 open 行不唤醒任何人。
+- **R2 Bot 也能建房间、拉人，每次都出确认卡**：
+  - 新宿主工具 `create_room(name, botIds[], topic?)`：调用者自动成为成员，其余 1-5 个是主人的未归档 Bot；
+  - 新宿主工具 `set_room_members(room, botIds[])`：只能改自己是活跃成员的房间，结果仍须 2-6 人；
+  - 两者不论主人回合还是自动回合，一律先出确认卡（`requestConfirm`，卡面列出房间名与全部成员），批准后执行；
+  - Bot 不能归档房间，归档只由主人在 Web 上做。
+- **R3 房间页面新写**：轻量多作者时间线 + 带 `@` 补全的输入框，落在助手分区「房间」组，路由 `/assistant/rooms/:roomId`；在 `ui-redesign.md`「功能落位」登记为规范 §4「协调对话复用 `ThreadScreen`」的例外。
+- **R4 沿用参考上限**：每次主人发言 3 波 / 10 帖 / 36 次派发，每回合每房间 ≤3 帖，每成员连续失败 2 次放弃。
 
 ## 计划作者定的默认（随实现可调，改动记入执行记录）
 
@@ -115,7 +117,7 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
   - 取消归档恢复；
   - 活跃成员 < 2 时房间暂停发言，主人可以发言但不派发，并提示。
 - **房间归档**：主人操作，不影响 Bot；归档时取消进行中的触发（不再派发），已在跑的回合照常结束，但它们的 `say_in_room` 返回 `room archived`。
-- **REST 权限**：房间 REST 只给主人。Bot 经 `oryn` 调房间 REST 一律 deny，Bot 只用 `say_in_room` / `read_room`。
+- **REST 权限**：房间 REST 只给主人。Bot 经 `oryn` 调房间 REST 一律 deny；Bot 只用 `say_in_room` / `read_room`，以及须确认的 `create_room` / `set_room_members`（R2）。
 - **通知**：
   - 新增 `PostRoom`：同一触发的帖 3 秒去抖合并成一条，标题房间名，头像取首个发言 Bot，`link = /assistant/rooms/<id>`；
   - 主人正在看该房间（`room.watch`）时不发；
@@ -128,7 +130,7 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
 ### 1. 存储（`0108_rooms.sql`）
 
 - `rooms`：
-  - `id`（`room_<ULID>`）、`short_id`（8 位 base32，唯一）、`name`（≤72）、`topic`（≤280，可空）；
+  - `id`（`room_<ULID>`）、`short_id`（8 位 base32，唯一）、`name`（≤72）、`topic`（≤280，可空）、`created_by`（`owner` 或 `bot:<id>`，R2）；
   - `created_at`、`updated_at`、`archived_at`；
   - `seq`（已分配的最大行号）、`owner_read_seq`；
   - 触发状态：`trigger_id`、`trigger_posts`、`trigger_dispatches`。
@@ -246,7 +248,7 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
 |---|---|---|
 | S1 | 存储 `0108_rooms.sql` + 查询 + `m46_test.go` | `go test ./internal/store/ -count=1`，`make check-gen` 干净 |
 | S2 | `internal/rooms` 服务 + REST + WS 事件 + `apipolicy` | `go test ./internal/rooms/ ./internal/api/ ./internal/coord/ -run 'Room\|APIPolicy\|APISpec' -count=1` |
-| S3 | 受众纯函数 + 调度引擎 + `say_in_room` / `read_room` + `rm_` 结算 + 超时 / 续派 + 回合计数 | coord 包测：受众表驱动、3 波 / 10 帖 / 欠一回合、并发两成员、失败重投与放弃、重启续派、预算用完时工具拒写 |
+| S3 | 受众纯函数 + 调度引擎 + `say_in_room` / `read_room` + `create_room` / `set_room_members`（确认卡）+ `rm_` 结算 + 超时 / 续派 + 回合计数 | coord 包测：受众表驱动、3 波 / 10 帖 / 欠一回合、并发两成员、失败重投与放弃、重启续派、预算用完时工具拒写；Bot 建房间与改成员在主人回合和自动回合都出卡，批准后才生效 |
 | S4 | 判官（`gate` 导出、judge 链、回退） | 假模型：挑人、空选、超时回退、未配置回退 |
 | S5 | 提示词小节、同事段、`mainBrief` 房间节、卡片帖与作答回流 | 提示词快照测试；房间回合出卡只在成员 1:1、房间卡片帖状态随作答变化；`OwnerTurn=false` |
 | S6 | Bot 归档级联、`PostRoom` 去抖与 watch 抑制 | coord / notify 包测 |
@@ -256,7 +258,7 @@ M46 要回答的是：**怎样让主人把几个 Bot 拉进一个房间、当面
 
 ## 非目标
 
-- Bot 建房间、拉人、房间日程或房间自动化（定时 / Webhook 投到房间）。
+- Bot 归档房间；房间日程或房间自动化（定时 / Webhook 投到房间）。
 - 房间里的附件、表单、视图（`render_ui`）与文件转交；本期只有文本与只读卡片。
 - 房间维度的成本统计与预算。
 - 搜索：成员主线里的 `[Oryn room …]` 行会进全局搜索，本期不过滤。
