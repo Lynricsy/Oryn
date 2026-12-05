@@ -678,8 +678,14 @@ func TestSweepSnapshots(t *testing.T) {
 		return deleted && err != nil
 	}, 5*time.Second, 20*time.Millisecond)
 
-	// 退役快照：入队一次后，任务在途时不重复入队
+	// 退役快照：入队一次后，任务在途时不重复入队。持住 delete_snapshot：否则假驱动立即完成，行在读之前就没了
 	e.skew.Store(0)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release) // 断言失败提前返回时也放开，收尾不卡在任务上
+	e.drv.mu.Lock()
+	e.drv.delSnapGate = gate
+	e.drv.mu.Unlock()
 	ret := ids.Snapshot()
 	_, err = e.st.Q.InsertBuildingProjectSnapshot(ctx, db.InsertBuildingProjectSnapshotParams{ID: ret, ProjectID: prj, ProviderID: e.provID, Type: "large", ConfigHash: "h", LineageAt: 1, CreatedAt: 1})
 	require.NoError(t, err)
@@ -691,9 +697,8 @@ func TestSweepSnapshots(t *testing.T) {
 	require.NotNil(t, row.GcJobID)
 	first := *row.GcJobID
 	e.svc.sweepSnapshots(ctx)
-	if r, err := e.st.Q.GetProjectSnapshot(ctx, ret); err == nil {
-		assert.Equal(t, first, derefStr(r.GcJobID), "任务在途 / 刚入队时不重复入队")
-	}
+	assert.Equal(t, first, derefStr(e.snapshot(ret).GcJobID), "任务在途时不重复入队")
+	release()
 	// 任务成功后行消失
 	done, err := e.q.Wait(ctx, first)
 	require.NoError(t, err)

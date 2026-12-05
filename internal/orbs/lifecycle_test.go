@@ -197,8 +197,9 @@ type fakeDriver struct {
 	snapBytes *int64
 	snapFail  bool
 	snapGate  chan struct{}
-	// deletedSnaps 记录 delete_snapshot 任务删除的快照。
+	// deletedSnaps 记录 delete_snapshot 任务删除的快照；delSnapGate 非 nil 时 delete_snapshot 阻塞到它关闭。
 	deletedSnaps []string
+	delSnapGate  chan struct{}
 	missing      map[string]bool
 	// noSnapshotUsed 模拟不上报 snapshotUsed 的 provider（没打 ORYN_SNAPSHOT_USED 标记的 dispatch 脚本）。
 	noSnapshotUsed bool
@@ -263,7 +264,7 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 	o := d.orbds[j.OrbID]
 	noConnect := d.noConnect
 	features, fs, portal, desk, onCall, afterSpawn := d.features, d.fs, d.portal, d.desk, d.onCall, d.afterSpawn
-	onSetup, snapBytes, snapFail, snapGate := d.onSetup, d.snapBytes, d.snapFail, d.snapGate
+	onSetup, snapBytes, snapFail, snapGate, delSnapGate := d.onSetup, d.snapBytes, d.snapFail, d.snapGate, d.delSnapGate
 	if j.Spawn != nil {
 		d.spawns = append(d.spawns, *j.Spawn)
 	}
@@ -327,6 +328,9 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 		}
 		d.networks = append(d.networks, j.Network)
 	case "delete_snapshot":
+		if delSnapGate != nil {
+			<-delSnapGate
+		}
 		d.mu.Lock()
 		d.deletedSnaps = append(d.deletedSnaps, j.SnapshotID)
 		d.mu.Unlock()
