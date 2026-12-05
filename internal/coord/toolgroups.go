@@ -97,6 +97,11 @@ var toolGroups = []toolGroup{
 			return n == ToolUpdateProfile || n == ToolSetEffort || n == ToolWriteSkill || n == ToolCreateBot || n == ToolArchiveBot
 		},
 	},
+	{
+		name:    "rooms",
+		summary: "group chat rooms with other bots: create a room or change who is in one (the owner confirms first).",
+		has:     func(n string) bool { return n == ToolCreateRoom || n == ToolSetRoomMembers },
+	},
 }
 
 // onDemandHeader 是系统提示词里目录的开头。

@@ -106,7 +106,7 @@ func TestMainTurnCheck(t *testing.T) {
 	e.c.StateChanged(threads.StateEvent{ThreadID: main.ID, Prev: threads.StateWorking, State: threads.StateIdle})
 	e.c.mu.Lock()
 	assert.Equal(t, turns, e.c.botMainLocked("").ep.turns, "追问开启的回合不计数")
-	assert.False(t, e.c.botMainLocked("").ep.autoTurn)
+	assert.Zero(t, e.c.botMainLocked("").ep.autoTurns)
 	e.c.mu.Unlock()
 	say("user", selfCheckText)
 	say("assistant", "还在等结果，稍后告诉你。")

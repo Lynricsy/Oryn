@@ -78,20 +78,20 @@ func (s *Service) willWake(ctx context.Context, mainID string, since int64) bool
 }
 
 // markMainAutoTurn 记下即将投给主线 threadID 的是系统通知：它开启的回合结束时不计入一段的回合数、不做承诺核查。
-// 不是主线时什么也不做。
+// 可以叠加（每次投递一个）。不是主线时什么也不做。
 func (s *Service) markMainAutoTurn(threadID string) {
-	s.setMainAutoTurn(threadID, true)
+	s.addMainAutoTurn(threadID, 1)
 }
 
-// clearMainAutoTurn 撤回 markMainAutoTurn（系统通知没投出去）。
+// clearMainAutoTurn 撤回一次 markMainAutoTurn（系统通知没投出去）。
 func (s *Service) clearMainAutoTurn(threadID string) {
-	s.setMainAutoTurn(threadID, false)
+	s.addMainAutoTurn(threadID, -1)
 }
 
-func (s *Service) setMainAutoTurn(threadID string, on bool) {
+func (s *Service) addMainAutoTurn(threadID string, d int) {
 	s.mu.Lock()
 	if bm := s.mainOfLocked(threadID); bm != nil {
-		bm.ep.autoTurn = on
+		bm.ep.autoTurns = max(0, bm.ep.autoTurns+d)
 	}
 	s.mu.Unlock()
 }

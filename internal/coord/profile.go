@@ -494,6 +494,8 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	defs = append(defs, orynToolDef())
 	// M41：自管理工具（全局助手所有对话可用，作用于主 Bot）
 	defs = append(defs, botToolDefs()...)
+	// M46：房间工具（say_in_room / read_room 常驻，create_room / set_room_members 在 rooms 组）
+	defs = append(defs, roomToolDefs()...)
 	if !o.NoComputer {
 		defs = append(defs, computerToolDefs()...)
 	}

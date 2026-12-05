@@ -82,13 +82,15 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 }
 
 // TurnEnded 实现 threads.Observer：回报登记的投递（标签 rep_…）得到终态时入队；受限投递（inr_…）的回合结束时结束
-// 受限的一段（M26）。
+// 受限的一段（M26）；房间回合（rm_…）入队结算（M46）。
 func (s *Service) TurnEnded(ev threads.TurnEvent) {
 	switch {
 	case strings.HasPrefix(ev.Tag, reportTagPrefix):
 		s.push(repEvent{turn: &ev})
 	case strings.HasPrefix(ev.Tag, inboxTagPrefix):
 		s.restrictedTurnEnded(ev)
+	case strings.HasPrefix(ev.Tag, roomTagPrefix):
+		s.roomTurnEnded(ev)
 	}
 }
 

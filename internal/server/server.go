@@ -54,6 +54,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
+	"github.com/Lynricsy/Oryn/internal/rooms"
 	"github.com/Lynricsy/Oryn/internal/sandboxes"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/search"
@@ -172,6 +173,8 @@ type Server struct {
 	Todos *todos.Service
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
 	Bots *bots.Service
+	// Rooms 是 M46 的群聊房间（房间、成员与房间行；调度引擎在 Coord 里）。
+	Rooms *rooms.Service
 	// Memory 是 M16 的内置 Hindsight 记忆（连接设置、状态与 .env 生成）。
 	Memory *memory.Service
 	// OwnerMemory 是 M17 全局助手的主人记忆（bank `oryn-owner`，连接与 key 与 Memory 共用）。
@@ -568,6 +571,23 @@ func (s *Server) init(ctx context.Context) error {
 			return gate.ResolveModels(b, gate.GuardRole)
 		},
 	}))
+	// M46：群聊房间。新行与房间变化经 Hub 推给客户端；主人发言与成员变化交给协调层的调度引擎（派发成员回合、刷新提示词）。
+	// open 行的判官同守门人一样由控制面直连模型，模型按 config.yml 解析 smol → default（拍板 R1）
+	s.Rooms = rooms.New(rooms.Config{
+		Store: s.Store, Now: scheduleNow, Changed: s.Hub.RoomsChanged, Message: s.Hub.RoomMessage,
+		OwnerPosted:    s.Coord.RoomOwnerPosted,
+		MembersChanged: s.Coord.RoomMembersChanged,
+	})
+	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(gate.NewCaller(gate.Config{
+		Upstream: memRoutes,
+		Models: func(context.Context) ([]gate.ModelRef, error) {
+			b, _, err := s.Home.Get(agentcfg.ConfigFile)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", gate.ErrModelUnresolved, err)
+			}
+			return gate.ResolveModels(b, gate.JudgeRole)
+		},
+	})))
 	// M42 S4：MCP 面的守门人：出站代理的 tools/call 经 coord 审查，tools/list 剔除工具级 deny 的工具；批准后由 orynd 重放；
 	// 设置页的工具列表与出站代理共用同一份注解缓存
 	s.Orbs.SetMCPGate(s.Coord)
@@ -796,6 +816,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
 	s.API.Bots = &api.BotsDeps{Service: s.Bots}
+	s.API.Rooms = &api.RoomsDeps{Service: s.Rooms}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}

@@ -166,6 +166,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolRequestMCPAuthorization:
 		// M43：MCP 授权卡片（只给全局助手，经 oryn 转来；toolRequestMCPAuthorization 自己核对）
 		v, err = s.toolRequestMCPAuthorization(ctx, tc)
+	case ToolSayInRoom, ToolReadRoom, ToolCreateRoom, ToolSetRoomMembers:
+		// M46：群聊房间（只给全局助手，roomTool 自己核对）
+		return s.roomTool(ctx, tc)
 	default:
 		if strings.HasPrefix(c.Name, computerToolPrefix) {
 			// M19 第二层：助手的电脑（只给全局助手）

@@ -48,6 +48,9 @@ var intentFreeTools = map[string]string{
 	ToolOryn:                    "native ops recorded by name, REST writes in apiOp",
 	ToolRequestMCPAuthorization: "confirmation card, at most once via assistant_confirmations CAS",
 	ToolRenderUI:                "recorded in toolView only while awaiting an answer", ToolRenderHTML: "recorded in toolView only while awaiting an answer",
+	ToolSayInRoom: "idempotent per tool call (room_messages.tool_call_id)", ToolReadRoom: "read",
+	ToolCreateRoom:     "confirmation card, at most once via assistant_confirmations CAS",
+	ToolSetRoomMembers: "confirmation card, at most once via assistant_confirmations CAS",
 }
 
 func TestIntentClassCoversEveryAssistantTool(t *testing.T) {

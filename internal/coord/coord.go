@@ -196,6 +196,8 @@ type Service struct {
 	confirmers map[string]confirmExec
 	// keeper 是 M42 守门人的引擎、执行器、熔断计数与卡片队列锁（gate.go）。
 	keeper gateKeeper
+	// room 是 M46 群聊房间的调度引擎（SetRooms 设置；rooms.go）。
+	room roomState
 	// api 是进程内的 REST 调用入口（SetAPI 设置；oryn 工具用）。
 	api API
 	// mcpTools 是 MCP 工具清单与注解缓存（M42，SetMCPTools 设置为出站代理共用的那份；缺省是 New 里建的独立缓存）。
@@ -255,6 +257,9 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	s.initGateOryn()
 	// M43：MCP 授权卡片（主人点「我已完成」时核对凭据已授权）
 	s.onConfirm(ToolRequestMCPAuthorization, s.confirmMCPAuthorization)
+	// M46：Bot 建房间、改成员（R2：不论回合来源一律出卡）
+	s.onConfirm(ToolCreateRoom, s.confirmCreateRoom)
+	s.onConfirm(ToolSetRoomMembers, s.confirmSetRoomMembers)
 	if o != nil {
 		s.registerOrbMethods(o.HandleRequest)
 		s.refreshPolicy = func(ctx context.Context, orbID string) error {
@@ -286,6 +291,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimActions(ctx)
 	s.trimIntents(ctx)
 	s.retryReports(ctx)
+	s.resumeRooms(ctx)
 	trim := time.NewTicker(24 * time.Hour)
 	defer trim.Stop()
 	sweep := time.NewTicker(confirmSweepEvery)
@@ -307,6 +313,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
 			s.watchdog(ctx)
+			s.roomSweep(ctx)
 		}
 	}
 }
