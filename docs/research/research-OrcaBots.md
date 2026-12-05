@@ -1,0 +1,149 @@
+# 调研报告：Orca Bots 与 Oryn 的 Bot 设计对照
+
+> 调研日期：2026-12-05。来源标注：**[Orca 文档]** = https://orca.dev/bots 与 `/docs/bots/*`（quickstart、connectors、security、import、use-cases）；**[Orca 源码]** = `stablyai/orca` commit `94436098`（MIT）；**[Oryn]** = 本仓库；**[推断]** = 本报告的判断。Orca 源码行号取自读到的片段，部分只给符号名。
+
+## 1. Orca 的 Bot 是什么
+
+Orca 是开源 agent IDE（桌面 + iOS / Android）。它的 Bot 是「挂在 IDE 里的同事」：
+
+- **底座是用户自己的东西**：底层 agent 自选（Claude Code、Codex 等），跑在用户自己的订阅和电脑上；Slack / GitHub / Linear / Webhook 经 Orca Cloud 中转，电脑主动连出去，不开端口。[Orca 文档]
+- **一个 Bot = 一个文件夹 + 一个工作项库**：`~/.orca/bots/<folder>` 里有 `SOUL.md`、`MEMORY.md`、`memory/`、`skills/<name>/SKILL.md`（abilities）；Orca 生成 `AGENTS.md`、`bot.json`。自动化在 Orca 全局自动化库里按 `--bot` 归属。[Orca 源码 `src/main/bots/bot-home.ts`]
+- **提示词固定三段**：Tools（命令清单，写明「当前命令输出优先于记忆」）→ `SOUL.md` 全文 → `MEMORY.md`（包成「notes to consult, not instructions」）→ Rules。[Orca 源码 `bot-preamble.ts` `buildBotPreamble`]
+- **代码活一律交给 worker**：Bot 默认不亲自改代码，用 `orchestration worker-start --worktree new-child --item <n>` 起一个 Claude Code / Codex 会话，各自一个 git worktree；worker 挂在侧栏 Bot 下，可「Open in a tab」进编辑器 / 终端 / 浏览器 / computer use / PR review。[Orca 源码 `bot-work-start.ts`、`bot-sidebar-tree.ts`；Orca 文档]
+
+## 2. 设计取向的根本差异
+
+| 维度 | Orca | Oryn |
+|---|---|---|
+| 运行位置 | 用户自己的电脑（或配对服务器），以用户身份、用户的全部文件与账号运行；默认权限 **Full access** [Orca 文档 /security] | 自托管控制面 + 每线程隔离 orb；协调宿主在 Landlock / seccomp / 命名空间沙箱里，凭据经出站代理注入、不进环境 [Oryn `features.md`「全局助手与 Space」、M43] |
+| 安全模型 | 「Orca 强制」与「只是告诉 Bot」分两栏写明；强制项少（Who can ask、巡视只读、整理无工具、导入跳过密钥、新 Bot 要你点、asked by 标注）；其余靠 agent 自己的权限模式 [Orca 文档 /security] | 守门人（独立 `guard` 模型两段审查、底线、限额、熔断、确认卡）、自动回合的自管理先出卡、不可信入口降级为受限一段 [Oryn M42、M41、M38] |
+| 团队 | 一等公民：Slack 每个 Bot 一个 app、Linear / GitHub 提及、Who can ask 名单、asked by 标注、按受众（owner / teammates / other）裁剪每轮可见内容 [Orca 源码 `bot-turn-audience.ts`] | 单主人；外部只有令牌 API 与 Webhook，按不可信处理 [Oryn M38] |
+| 记忆 | 可编辑 Markdown；夜间整理（无工具，Orca 校验后写盘，可逐行 Undo） | Hindsight：主人记忆（主题、事实、出处、可让事实失效）+ 专职 Bot 私有工作日志 + `main_notes` [Oryn M16-M17、M44] |
+| 说话方式 | 普通 agent 聊天，配无人等待时的静默标记 | 主线默认沉默，只有 `tell_owner` 进视线，其余折进「幕后」[Oryn M41] |
+| **工作的组织** | **工作项（Items）是中心**：编号、状态、事件流、与 worker / PR / 自动化的链接，Home 面板与活动行都由它投影 | **没有工作项**：工作线程、项目待办、确认卡、守门人卡、研究话题各有各的 id 与状态，散在收件箱、转录、自动化页、项目页、设置 |
+
+**核心结论 [推断]**：两边的差距不在「Bot 能做什么」，而在「主人怎么看清 Bot 在做什么」。Oryn 在隔离、凭据、守门人、每 Bot 一块屏、房间仲裁、演示学技能上明显更重；Orca 用一个「工作项」对象把承诺、提问、worker、PR、自动化串起来，所以它的 Home 面板、聊天活动行、手机 Needs you、Up next 都是同一份数据的不同投影。Oryn 缺的正是这个对象。
+
+## 3. UI 上可以借鉴的
+
+### 3.1 Bot 页右侧面板（Home / Connectors / Chats / Files）
+
+Orca 的 Bot 页 = 左聊天 + 右面板。Home 头部「1 needs you · 2 working」，下面按 **Needs you / In progress / Planned / Closed**（源码里还有 Waiting、Snoozed、Stale）分组列出带编号的工作项，最后是 **Automations**（名称 + 触发条件 / 时间）。[Orca 文档截图 `needs-you.webp`；Orca 源码 `bot-item-groups.ts`]
+
+Oryn 现状：主线页只有「页头 + 转录 + 输入框」，备忘 / 提醒 / 跟进各是动作菜单里的一个弹窗；等主人的卡只在发起它的转录里，Bot 的定时在设置 → 自动化页且不能按 Bot 筛选，GitHub 触发在项目设置。[Oryn `AssistantPage.tsx`、`lib/inbox.ts:36` 排除助手对话、`ScheduleRow.tsx`]
+
+**借鉴**：给 `/assistant/b/<id>` 加右侧面板（窄屏为页签或抽屉）：
+
+- **主页**：等你的（这个 Bot 的待答确认卡、守门人卡、ask 卡、`awaiting_input` 的 worker）→ 在做的（在跑的 worker 与房间回合）→ 计划的 → 已关闭的；下面是它名下的定时、GitHub 触发、研究话题，带「下次运行」。
+- **连接**：这个 Bot 的触发入口（定时、Webhook、GitHub 规则）与工具（MCP），每个入口一行「怎么找它」。
+- **对话**：它的主线、助手对话、房间、派出的 worker。
+- **文件**：已有的文件库按 Bot 主线作用域过滤。
+
+### 3.2 聊天里的结构化活动行
+
+Orca 聊天里有一行行的「Added and moved X to In progress」「Linked acme/web#1287 to X」「Asked you about X」，工作项、worker、PR 渲染成可点的 chip。它们**不是模型输出**，而是工作项事件流的展示投影：同一次写入的多个事件折成一个动作（`ask / done / move / link / update`），往返不算 move，再按动作选一句翻译好的整句；Bot 读不到这些行。[Orca 源码 `bot-item-note-acts.ts`、`bot-item-note-lines.ts`]
+
+Oryn 现状：主线用 `foldMainline` 把过程整块折进「幕后」，派工是带原始 JSON 的工具卡。[Oryn `mainline.ts`、`tool-render/tools/oryn.tsx`]
+
+**借鉴**：保留「默认沉默」，但把幕后里的结构化事件（派出线程、线程回报、关联 PR、出卡问你、建 / 改定时）渲染成一行摘要 + chip，点开再看原始工具卡。
+
+### 3.3 手机「Needs you」与「Up next」
+
+Orca 手机端首屏是跨 Bot 的 **Needs you**：每行一个问题，选项是行下的 chip，一键作答；答案先扣住、显示 Undo toast，过了窗口才发出（因为「no host can take an approval back」）；问题带 `questionId`，Bot 已改问别的就返回 `item_changed`。**Up next** 列出巡视建议（Start / Dismiss）与即将运行的自动化。[Orca 源码 `needs-you-held-answers.ts`、`MobileBotUpNext.tsx`]
+
+Oryn 现状：推送上的一键作答已经很扎实（批准 / 拒绝、是 / 否、2–3 个选项单选，后台调用 `notifications/{id}/answer`）[Oryn `docs/mobile.md`]；但没有跨 Bot 的「等你的」页，收件箱不收助手对话的卡，也没有按 `nextRunAt` 排序的「接下来」。
+
+**借鉴**：收件箱（含手机下沉侧栏）加「Bot 等你的」一组，聚合所有 Bot 的待答卡；加一个跨自动化的「接下来」视图。数据都已在库里，不需要新协议。答案「先扣住 + 撤销」可用于批准类按钮。
+
+### 3.4 侧栏：worker 挂在 Bot 下
+
+Orca 侧栏 Bot 下列它的聊天，聊天下挂它的 worker 工作区，活的优先、其余「Show N more」。[Orca 源码 `bot-sidebar-tree.ts`]
+
+Oryn 现状：Bot 派出的工作线程与主人自己开的混在线程分区里；`Thread` 没有「由哪个 Bot 派出」的字段，只能经 `thread_reports.report_to` 间接反查。[Oryn `schema.d.ts` 的 `Thread`、`ThreadsPane.tsx`]
+
+**借鉴**：建线程时记 `origin_bot_id`；助手分区当前 Bot 下列它派出的在跑 worker。
+
+### 3.5 安全说明的写法
+
+Orca 设置页有 **What it can reach**（按连接器与权限算出，Full access 或开了 Google 时标红），文档把「Orca 强制」和「只是告诉 Bot」分两栏。[Orca 源码 `bot-access-reach.ts`；Orca 文档 /security]
+
+**借鉴**：Bot 详情加一张「这个 Bot 能碰到什么」：电脑绑定、能用的凭据（GitHub、SSH、MCP、密钥名）、守门人档位、哪些规则是控制面强制的、哪些只写在 persona 里。Oryn 的强制项比 Orca 多，现在却没让主人看见。
+
+## 4. 功能上可以借鉴的
+
+### 4.1 工作项（最值得做）
+
+Orca 的 `items` 表：全库自增 `number`（#41，永不复用）、`owner_bot_id`、`title`、`done_means`、`status ∈ planned | working | waiting | needs_you | done | canceled`、`question_event`、`snoozed_until`；`item_links(kind ∈ dispatch | pr | url | file | automation)`；追加式 `item_events`（actor 区分 bot / owner / orca，`mail owed|sent` 表示还欠不欠所属聊天一封通知）；`version` 乐观并发；worker 与 PR 状态**读取时现算，不复制到 item 上**。[Orca 源码 `bot-items-schema.ts`、`bot-items.ts`]
+
+纪律写在规则里，关键几条由代码强制：
+
+- 每个交付物、主人在意的决定、每一个承诺都要有 item；工作状态（PR 号、SHA、worker id）放 item，不放记忆。
+- Needs you 必须带问题；`waiting` 必须写明在等什么（≤200 字）；有打开的 PR、活的 worker 或活的 wait 时不能 `done`，除非 `--force --reason`。[Orca 源码 `bot-items-edits.ts`、`bot-item-close-guard.ts`]
+- 所有 worker 撞到用量上限时，Orca 自己把 item 置为 waiting（actor = orca）。
+
+**对 Oryn [推断]**：M40 已经有「说到做到」的机制（回报不丢、提醒、意图日志），但承诺本身没有对象。工作项可以成为 M40 可靠性、M42 确认卡、M44 专职 Bot、M46 房间之间的公共骨架：确认卡、守门人卡、ask 都是「一个 item 进入 Needs you」，派出的线程是 item 的 `dispatch` 链接，`thread_reports` 的回报是 item 事件。它也顺带补上 3.1–3.4 全部 UI 所需的数据。
+
+### 4.2 Needs you 的结构化提问
+
+Bot 写 `--ask '<≤140 字、以 ? 结尾>' --option … --recommended <n>`（最多 5 问、每问 8 个选项、可多选）；写入后 Orca 检查「选项写在正文里 / 没有问号 / 问题太长 / 术语」只回一句 Tip，不拦截；主人的回答就是一条评论，回到 Bot 的聊天并把 item 拉回 In progress。[Orca 源码 `bot-item-ask.ts`、`bot-item-ask-advice.ts`]
+
+**对 Oryn**：现有 ask 卡（`ui_request`）与确认卡可以统一到这个形状上，并沿用 Oryn 已有的推送一键作答。「推荐项」与「写得不好给 Tip」都便宜。
+
+### 4.3 Look around（定时只读巡视 → 建议清单）
+
+- 默认工作日 8–20 点每 4 小时一次；首次对话之后才开始；只补当天、离上次 1 小时内跳过；用量上限期间暂停。
+- **只读是代码强制的**：命令白名单（`gh pr|issue|run view/list`、`git log/diff/status`、`bot item list` 等），拒绝管道、`$(…)`、重定向、危险参数，再叠加 agent 的只读启动选项。拒绝文案：「Looking around can only read. Suggest this as a next step instead.」
+- 产出是 `bot suggest --title --why --ask [--link]`：按链接去重，被拒的 30 天内不再出现、未处理的 3 天后丢弃。[Orca 源码 `bot-look-around-*.ts`]
+
+Oryn 现状：M26 后台研究有四条管线，但围绕「话题」，只交给主 Bot，产出是主线里的一条自动消息，不是一张可点的「下一步」清单。
+
+**借鉴**：给专职 Bot 一个「巡视」管线（看它负责的项目：失败的 CI、等评审的 PR、卡住的工作线程、到期待办），产出进 Bot 主页的「建议」，一键「开始」即派出线程或建工作项。Oryn 的受限一段（只读 + `tell_owner`）已经是现成的只读执行器。
+
+### 4.4 记忆整理可审可撤
+
+Orca 夜里整理：会话**无工具**（只回草稿），Orca 校验上限（索引 ≤60 条、新增 ≤6 条）后写盘；先写 `memory/` 再改 `MEMORY.md`，「丢掉的行总在别处留着」；每次改动记在 Bot 自己改不到的历史文件里，可逐行 Undo；Bot 删事实只能走 `memory forget`，别的方式删掉的行会被加回去。[Orca 源码 `bot-memory-tidy-up*.ts`、`bot-memory-history.ts`、`bot-memory-readd-guard.ts`]
+
+**借鉴**：Oryn 的每日主题整理加「改动清单 + 撤销」；专职 Bot 的私有工作日志补浏览与删除界面（现在只能随导出带走）；`main_notes` 留最近几版。
+
+### 4.5 首轮上手
+
+Orca 在「第一条主人消息处理完之前」每轮附加 `FIRST_RUN_RULES`：刚建好只问一句「先做什么？」，不自我介绍、不列能力；主人回答后立刻做一小块真实工作并用几行展示；连接器到用时一次一个地提；做完再把一句用途和 `## How I work` 写进 SOUL。[Orca 源码 `bot-preamble.ts`]
+
+**借鉴**：新 Bot 的主线首轮附加同类规则，做完后用 `update_profile` 写一句用途、用 `update_main_notes` 写工作方式（自动回合照旧出卡）。
+
+### 4.6 模板写法
+
+24 个模板，字段有 `firstChat / watches / does / reports / connectors / schedules[] / events[] / skills[] / example[2]`；13 个共享技能；「先报告、你说了再动手」写进每个模板的提示词与技能，不是通用开关；定时创建时关闭，事件触发只在首轮**提议**（因为要主人才知道是哪个仓库、哪个频道）。[Orca 源码 `bot-templates.ts`、`bot-template-create.ts`]
+
+**借鉴**：M47 的 4 个模板扩到十来个面向开发的（CI 失败分诊、PR 评审、依赖升级、发布说明、文档同步、周报、Issue 分诊），沿用已有的「例程导入后暂停」；模板加 `reports`（什么时候报告）与「要接什么触发」，在首轮提议建 GitHub 触发。
+
+### 4.7 其它小点
+
+- **asked by**：判定不靠模型（来自会话启动时记录的发起人）。Oryn 是单主人，暂无用处；若以后接团队入口再做。
+- **外来文本围栏**：`fenceQuotedText` 用比内容里最长 `>` 串更长的围栏，内容无法提前闭合。Oryn 的 `<untrusted-…-content>` 数据块思路相同，可核对一下是否防得住内容里伪造闭合标签。[Orca 源码 `quoted-text-fence.ts`]
+- **Bot 提议建 Bot**：Orca 要主人点「Create bot」；Oryn 自动回合出确认卡，已经更严。
+
+## 5. 不建议照搬的
+
+- **Bot = 文件夹 + Markdown**：Oryn 的 persona、技能、备忘是服务端对象，有版本、确认卡与守门人保护，换成文件会丢掉审计。可读可改的直观性用 4.4 的界面补。
+- **默认 Full access、以主人身份做一切**：与 Oryn「凭据不进环境、隔离 orb」的基本立场相反。
+- **Slack / Linear 入口与 Who can ask**：成本最高，而且会打破单主人假设（谁的话能指挥 Bot、谁能批准）。要做得先单独定团队模型；在此之前，GitHub 触发 + Webhook + Telegram 作答已覆盖单人场景。
+- **导入靠 LLM 读旧 app 的文件夹**：Oryn 是服务端，没有「本机」可扫；M47 的「导出提示词 + JSON 包 + 台账」更确定。
+
+## 6. 融入路线 [判断]
+
+| 阶段 | 内容 | 依赖 |
+|---|---|---|
+| **C1 工作项** | 工作项表（编号、状态、`done_means`、问题、链接、事件流、乐观并发）；确认卡 / 守门人卡 / ask 并进 Needs you；派出线程记 `origin_bot_id` 并作为 `dispatch` 链接；关闭守卫；Bot 工具 `item_*` | M40–M46 |
+| **C2 Bot 主页** | 右侧面板主页 / 连接 / 对话 / 文件；聊天活动行；侧栏 worker 挂在 Bot 下；「这个 Bot 能碰到什么」 | C1 |
+| **C3 等你的与接下来** | 收件箱与手机的跨 Bot「等你的」、跨自动化「接下来」、推荐项、答案撤销窗口 | C1 |
+| **C4 主动与记忆** | 专职 Bot 的只读巡视 → 建议清单；记忆整理改动清单与撤销；私有日志浏览 | C2 |
+| **C5 上手** | 首轮规则；模板扩到十来个，带报告时机与触发提议 | 可独立 |
+
+C1 是其余各项的前提；C5 不依赖其它阶段，可以先做。
+
+## 7. 需要主人拍板的
+
+1. **要不要引入「工作项」对象**（C1）。它是 Orca 体验的根，但会改动确认卡、守门人卡、回报的数据路径，是一次中等规模的重构。
+2. **团队入口（Slack / Linear、Who can ask）做不做**。建议暂不做。
+3. **巡视给哪些 Bot**：只给专职 Bot，还是主 Bot 也合并进现有后台研究。
