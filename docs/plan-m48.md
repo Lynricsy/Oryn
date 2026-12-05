@@ -1,6 +1,6 @@
 # M48 — 现场：跨 Bot「等你的 / 接下来」、Bot 主线右栏与侧栏 worker：实施计划
 
-> 状态：计划（2026-12-05）。来源：[`research/research-OrcaBots.md`](research/research-OrcaBots.md) 第 3 节与第 6 节的 C1、C2（主人 2026-12-05 拍板「按这个路线开始做 C1 和 C2」）。调研：后端数据源（建线程路径、卡片与通知、定时 / 触发 / 话题、apipolicy）、Web 落点（Space 右列、助手页、侧栏、收件箱、卡片、主线折叠、mock）、电脑状态与「能碰到什么」。
+> 状态：已落地（2026-12-05）。协议见 [`protocol.md`](protocol.md#m48现场)「M48：现场」。来源：[`research/research-OrcaBots.md`](research/research-OrcaBots.md) 第 3 节与第 6 节的 C1、C2（主人 2026-12-05 拍板「按这个路线开始做 C1 和 C2」）。调研：后端数据源（建线程路径、卡片与通知、定时 / 触发 / 话题、apipolicy）、Web 落点（Space 右列、助手页、侧栏、收件箱、卡片、主线折叠、mock）、电脑状态与「能碰到什么」。
 
 ## Context
 
@@ -138,4 +138,25 @@ upcoming[] {kind: schedule | trigger | topic, botId, id, name,
 
 ## 执行记录
 
-（实施时逐步追加。）
+- **S1、S2、S6b 后端（2026-12-05，`fd2b4aa3`）**：
+  - 线程归属：`0110_origin_bot.sql` 与写入点照计划。**定时口径从「agent 建」收紧为「agent 建且无 `space_id`」**（写入、回填与「接下来」同一谓词）：agent 建的 `new_thread` 定时只来自协调层的 `set_schedule`（orb 内 `schedule.*` 只能建 `thread` 模式），Space 协调者一定写 `space_id`、助手一定不写，而主 Bot 的定时 `bot_id` 存 NULL，只看 `created_by = agent` 会把协调者建的定时算成主 Bot 的。已知边界：删除 Space 时 `schedules.space_id` 被置空，那之后协调者的定时会算成主 Bot 的。发布哨兵建的线程照写入点写，但没记规则，不回填。
+  - 「接下来」的定时另收「agent 建且 `bot_id` 非空」（专职 Bot 在别的线程上设的线程内定时）；主 Bot 在非主线线程上设的线程内定时与 orb 内定时分不开，不列（已知缺口）。GitHub 触发不计已归档的项目，`repo` 只在项目地址是 github.com 的 `owner/repo` 时给。
+  - 待答请求的跨线程访问口是新加的 `threads.Service.PendingRequests()`（只看已加载线程的内存，不读库、不唤醒）。拿不到帧原文的 ask（重启后、orbd 重放前）按「对话 `awaiting_input` 且没有确认卡」给一项只有深链的兜底。共享电脑的 orbd 不支持多屏时，`main` 上的 `desktop_ask_user` 只算给主 Bot。
+  - **通知按线程查而不是 LEFT JOIN**：一个线程可能有几条开着的 `input` 通知，要按请求 id 挑与卡片对应的那条，没有请求 id 的项（worker、兜底 ask）取最新一条；一次聚合内按线程缓存。通知只补 `notificationId` / `quickAnswer`，`notify.quickAnswerAPI` 导出为 `QuickAnswer` 供复用。
+  - **新增响应字段**：`AttentionWaiting.reviewId`（`gate` / `gate_queued`）、`state`（worker）、`askKind`（`desktop_ask`）；`AttentionUpcoming.threadId`（线程内定时）、`projectId`（触发）。`running` 是 Bot id → 数量的对象；`gate_queued` 与 worker 没有 `requestId`。
+  - `attention.changed` 的触发源比计划多两处：守门人卡排队与排队被拒（排队的卡没有卡帧，不经 `InputRequested`），以及电脑屏上 `desktop_ask_user` 的变化（`coord.OrbEvent` 比较快照，只在真变时发）。
+  - **reach**：`secrets` 分 `names`（proxy，拿不到值）与新增的 `envNames`（env 模式以环境变量下发到 orb，电脑上读得到值，不能一并写成「拿不到值」）；联网开关只管 Bot 的对话（协调宿主的出站代理），不管它的电脑，`web_proxy` 一条与卡面都写明；SSH 全局主机对每个 Bot 的电脑都可达（经网关），不按 Bot 区分，项目主机不列。另加顶层 `profile{…, signedIn}` 与 `memory.enabled`；工具组的注是枚举 `after_first_start`。为了用合成主线行算工具表，`botMemoryOn` 改取行里的 `bot_id`。
+- **S3、S4、S6、S7 Web（`0d65020a`）**：
+  - **入口「N 件等你」含 worker，收件箱「Bot 等你的」节不含**：worker 本来就是收件箱「等你处理」节里的线程（行上另写派出它的 Bot），节里与角标都只计 Bot 卡，免得重复；助手分区顶部是跨 Bot 的总数，worker 也算在内。
+  - 「Bot 等你的」只在不筛选或筛「等你处理」时出现，按项目分组时在最前。作答发出后卡先行离场，服务端仍列着就重新显示。
+  - **英文 `inbox.pending` 文案变更**：「thread(s) need(s) you」改为「item(s) need(s) you」（待处理数里有了 Bot 卡）；中英空态说明都加上 Bot 的卡片，中文空态标题改为「没有需要你处理的」。
+  - **「能碰到什么」的技能行不显示模式串**：只写「只装载 Oryn 内置技能与它自己的技能」（主 Bot 写「专职 Bot 的不装载」）与现有数量，不显示 `skills.pattern` 的 glob（接口仍返回）。
+  - 活动行的定时事件除新建 / 修改外还认暂停、恢复、删除；结果出错或调用被打断的不算事件；每组最多 3 个线程 chip，其余「+N」。
+- **S8（`b46b0027`）**：`TestE2EM48`（真实 orynd + 协调宿主 fakeomp）：专职 Bot 派出线程的 `originBotId`、`listThreads?originBot=` 与 fork 继承；待答 worker 只进它的「等你的」；回合进行中的确认卡立即出现（带 `request` 原文）、发 `attention.changed`、作答后消失；守门人卡与排队的卡归该 Bot，拒绝后排队的亮出；主 Bot 用 `set_schedule` 建的定时进「接下来」且跑出的线程归主 Bot，主人建的不进、没有归属；交给专职 Bot 的 GitHub 触发进它的「接下来」；reach 不含密钥值、不改主线已加载的工具组；Bot 经 `oryn` 调两个端点被拒。
+- **S5 Bot 主线右栏**：
+  - **并排时不重复**：主线自己输入坞里的卡与在等你 / 出错的派出线程不成卡，各写一行计数（后者点开展开侧栏分组），摘要仍计入；窄屏「现场」标签全部列出。原因：第一版截图里同一张守门人卡左右并排出现两次。
+  - **已暂停的提醒**：「接下来」只列有下次时间的，所以另加一行「N 个提醒已暂停」打开 `RemindersDialog`，否则暂停后无处恢复。
+  - 主 Bot 的「跟进」组总在（页头按钮去掉后它是唯一入口）。
+  - 电脑行「还没有电脑」改为「还没开过，第一次用时创建」（共享电脑尚未创建时与「共享」标记连读不矛盾）。
+  - 页头的备忘 / 提醒 / 跟进按钮与 `NotesDialog` 删除，`RemindersDialog` 移到 `components/assistant/`；设置页 `BotNotesCard` 不变。
+- **S9**：protocol「M48：现场」章、features（收件箱、「现场」、主线活动行）、README、两份调研报告的路线表。

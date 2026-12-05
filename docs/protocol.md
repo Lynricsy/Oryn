@@ -5443,3 +5443,167 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`bot_memory_unavailable`|409|新用途：带记忆导出时记忆不可用|
 |`invalid_request`|400 / 工具错误|常用语、重排、展示与反馈参数不对；Bot 包结构性错误；`write_skill` 的 `source` 不是 `demonstration`，或删除时带了 `source`|
 |`not_found`|404|常用语或线程不存在；导出的 Bot 不存在|
+
+## M48：现场
+
+计划 `docs/plan-m48.md`（来源：`research/research-OrcaBots.md` 第 6 节 C1、C2）。Bot 的事务原本散在收件箱、各对话的输入坞、自动化页与设置里，这一章把它们聚合到对的位置：跨 Bot 的「等你的」与「接下来」、侧栏里 Bot 派出的 worker、Bot 能碰到什么、主线活动行。原则是**只读聚合，不新增状态**：卡片的状态与作答仍归卡片自己（确认卡、守门人卡、ask），聚合只列出、深链，作答走原接口。唯一新增的状态是线程的 Bot 来源 `origin_bot_id`。Bot 主线右栏（S5）见本章「Web」末尾。
+
+### 存储（`0110_origin_bot.sql`）
+
+- `threads.origin_bot_id TEXT REFERENCES bots (id)`，索引 `threads_origin_bot`：派出这条线程的 Bot，主 Bot 存 `bot_primary`，创建后不变。**NULL = 没有 Bot 来源**（主人手动建的、Space 协调者派出的、不交给助手的自动来料），与 0106 `bot_id` 的 NULL = 主 Bot 相反。
+- 回填只填 NULL 的行。`bot_id` 为 NULL 或空串的按主 Bot；Bot 行不存在（如主 Bot 行缺失）的不填，免得外键落空。`thread_reports.report_to` 会被消费删除，不作来源。
+  1. 定时建的线程：`schedule_id` 指向的定时满足下文的定时谓词 → 定时的 Bot。
+  2. GitHub 触发建的线程：`thread_issues` 的规则（`COALESCE(rule_id, trigger_id)`，同 `IsThreadHandedToAssistant`；多条取最新）`hand_to_assistant = 1` → 规则的 Bot。发布哨兵的线程（`github_releases.thread_id`）没有记下规则，不回填。
+  3. 助手对话直接派出的工作线程：`kind = work`、`forked_from_entry_id IS NULL`、父线程 `kind = assistant` → 父对话的 `COALESCE(bot_id, 'bot_primary')`。
+  4. 再往下两层（总深度 ≤3，同 `thread.create` 的嵌套上限）：父线程是带来源的 `work` 线程时继承父值，覆盖 orb 内 `thread.create` 的孙线程与 fork。两条相同的语句各下沉一层（每条只看语句开始时的父值）。
+- Down：先删索引再删列。
+
+### 写入点（`threads.CreateParams.OriginBotID`）
+
+|入口|写什么|
+|---|---|
+|宿主工具 `create_thread`|只在调用方是助手对话（`kind = assistant`，含主线）时写对话所属的 Bot（`threadBotID`）。Space 协调者不是 Bot，不写：`threadBotID` 会把它错算成主 Bot|
+|orb 内 `thread.create`|继承调用方线程的 `origin_bot_id`，调用方没有时同样没有|
+|定时 `new_thread`（`schedule/loop.go` `createThread`）|`hand_to_assistant = 1`，或 `created_by = 'agent'` 且 `space_id IS NULL` → `COALESCE(bot_id, 'bot_primary')`。与回填同一谓词|
+|GitHub 触发 `fire`、发布哨兵 `startRelease`|`hand_to_assistant = 1` → 规则的 Bot（`triggerOriginBot`，`bot_id` 空 = 主 Bot），否则不写|
+|`Fork`|继承源线程|
+
+**定时谓词的推理**：agent 建的 `new_thread` 定时只来自协调层的 `set_schedule`：orb 内 `schedule.*` 只能建 `thread` 模式（`onSchedulePut` 拒绝其它模式），而 Space 协调者一定写 `space_id`、助手（含主 Bot）一定不写（`prepareSchedule`）。主 Bot 的定时 `bot_id` 存 NULL（0106），按 `bot_id` 分不出主 Bot 和「不属于任何 Bot」，所以按 `space_id` 分。主人建的普通定时与 Space 协调者建的都不算。
+
+**已知边界**：删除 Space 时代码把 `schedules.space_id` 置空（这一列没有外键）。协调者建的定时随之与主 Bot 建的无法区分，之后它建的线程记为主 Bot 派出，也会出现在主 Bot 的「接下来」里。
+
+### REST
+
+|路径|operationId|助手策略|说明|
+|---|---|---|---|
+|`GET /api/v1/threads?originBot=`|`listThreads`|read（不变）|只列 `originBotId` 等于它的线程（主 Bot 传 `bot_primary`）。内存过滤，与 `kind`（缺省 `work`）、`space` 等过滤叠加|
+|`GET /api/v1/assistant/attention?botId=`|`getAssistantAttention`|deny|跨 Bot 的「等你的」与「接下来」，见下文|
+|`GET /api/v1/bots/{id}/reach`|`getBotReach`|deny|这个 Bot 能碰到什么，见下文|
+
+- `Thread.originBotId?`：派出这条线程的 Bot，省略 = 没有 Bot 来源。线程服务的 `StateEvent` 另带 `OriginBot`，供协调层判断 worker 状态变化。
+- 两个新端点在 tag `spaces` 下。Bot 不存在 → 404 `not_found`；协调服务未装配 → 501 `not_implemented`。
+
+### 等你的与接下来（`internal/coord/attention.go`）
+
+`AssistantAttention{waiting[], running, upcoming[]}`。`botId` 省略 = 全部 Bot；指定的 Bot 已归档时照常返回（结果为空）。
+
+**`waiting[]`**：`AttentionWaiting{kind, botId, threadId, requestId?, confirmationId?, reviewId?, notificationId?, quickAnswer?, request?, state?, askKind?, title, summary, createdAt}`，按 `createdAt` 从旧到新，同刻按线程 id。`summary` 没有时为空串。
+
+|`kind`|来源|`threadId`|
+|---|---|---|
+|`confirm`|`assistant_confirmations`：`state = pending`、24 小时内（`confirmTTL`）。`requestId` = `confirmationId`；标题取卡片参数的标题|卡片所在的对话|
+|`gate`|同上，卡片是守门人审查（LEFT JOIN `gate_reviews.confirmation_id`），另带 `reviewId`。标题取审查卡的标题，摘要取审查理由|同上|
+|`gate_queued`|`gate_reviews.outcome = queued`：排在同一 Bot 亮着的卡后面，还没有卡帧，只有 `reviewId`，没有 `requestId`|发起的对话|
+|`ask`|助手对话里 agent 自己的待答请求：线程服务内存里的 `pendingUi`（`threads.Service.PendingRequests()`，只看已加载的线程，不读库、不加载、不唤醒），去掉 `cfm_` 卡与已作为 `desktop_ask` 列出的请求。标题与摘要按 `uiprompt.Describe`，`createdAt` 是对话进入当前状态的时间。兜底：对话 `awaiting_input`、内存里没有帧、又没有确认卡时（控制面重启后、orbd 重放之前），给一项只有深链的 `ask`|对话|
+|`desktop_ask`|Bot 电脑那块屏上待答的 `desktop_ask_user`：按电脑绑定解析电脑与屏，读库里的桌面镜像 `control.ask`，不唤醒。共享电脑的 orbd 不支持多屏时所有 Bot 共用 `main`，这块屏上的请求只算给主 Bot。带 `askKind`|发起请求的线程（作答对它发 `ui.response`）|
+|`worker`|`origin_bot_id` 是该 Bot、`kind = work`、`awaiting_input` / `error` 的线程，带 `state`；`awaiting_input` 时摘要取开着的 `input` 通知正文|工作线程本身|
+
+- **归属**：卡片所在对话（`kind = assistant`，含主线）的 `COALESCE(bot_id, 'bot_primary')`；worker 按 `origin_bot_id`。不计：Space 协调者（`kind = space`）、已归档的 Bot、已归档或隐藏的对话与线程。房间里的只读卡片帖不另计：卡片只挂在成员与主人 1:1 的对话里。
+- **`request`**：原始 `extension_ui_request` 帧（`OmpFrame`），只在 confirm / gate / ask 且线程服务内存里有时给出。控制面重启后、卡片经 `restoreConfirmations` 重新挂出之前可能暂缺，此时项仍在（以卡片表为准），只是没有原文，客户端只能深链。
+- **通知只作补充**：按线程查开着的 `input` 通知（`ListAttentionNotifications`，一次聚合内按线程缓存），请求 id 对得上的那条补 `notificationId`；`notify.QuickAnswer`（与通知 API 的 `quickAnswer` 同一判定）认可时再补 `quickAnswer`。没有请求 id 的项（`worker`、兜底的 `ask`）取该线程最新的一条。聚合不 JOIN 通知表，通知也不当事实源：主人正看着时不发、有去抖、保留期后清理，也没有 Bot 归属。
+
+**`running`**：Bot id → 它派出、处于 `working` / `provisioning` 的工作线程数，没有的 Bot 省略。
+
+**`upcoming[]`**：`AttentionUpcoming{kind, botId, id, name, nextRunAt?, threadId?, event?, label?, projectId?, repo?, lastRunAt?, runCount?}`。组间顺序固定，两种时间语义（到点 / 等事件）不混排：
+
+1. `schedule`：`enabled`、有 `next_run_at`、Bot 未归档，且满足其一：`hand_to_assistant = 1`；agent 建的 `new_thread` 定时且 `space_id IS NULL`（同写入谓词）；agent 建且 `bot_id` 非空（专职 Bot 在别的线程上设的线程内定时）；这个 Bot 主线上的提醒（`mode = thread`、目标是该 Bot 的主线）。归属是 `COALESCE(bot_id, 'bot_primary')`，按 `next_run_at` 排。`thread` 模式另给 `threadId`。**已知缺口**：主 Bot 在非主线线程上设的线程内定时，与 orb 内 `schedule.*` 建的分不开（都是 `created_by = agent`、`bot_id` 为 NULL），不列出。
+2. `trigger`：GitHub 触发规则 `enabled` 且 `hand_to_assistant = 1`，跨项目一条查询（JOIN `projects`，已归档的项目不计），按创建先后。没有 `nextRunAt`；给等待的事件 `event`、`label`（只有 `issue_labeled` 有）、`projectId`、`lastRunAt` 与 `runCount`；项目地址是 `https://github.com/<owner>/<repo>` 时另给 `repo`。
+3. `topic`：研究话题 `state = active`，只属于主 Bot（`botId` 省略或为 `bot_primary` 时才列），按 `next_run_at`，没有的排在后面。
+
+### WS `attention.changed`
+
+`WsServerAttentionChanged{type}`，无载荷，发给全部私有连接，节流 1 秒（`realtime.Hub.AttentionEvery`）：距上次发送满一个间隔就立即发，否则在间隔满时补发一次，期间再多的变化也只合并成这一次。触发源（`coord.OnAttentionChanged` 接 `Hub.AttentionChanged`）：
+
+- 待答请求挂出（`InputRequested`）与解决（`InputResolved`），计划审批除外。确认卡与守门人卡在回合进行中不把线程改成 `awaiting_input`，所以不能只看线程状态。
+- 守门人卡排队（`gateCard` 排在别的卡后面时没有卡帧，不经 `InputRequested`）与排队的审查被拒（`refuseQueued`）。
+- 有 Bot 来源的线程在 waiting（`awaiting_input` / `error`）、running（`working` / `provisioning`）与其余状态之间切换（`StateChanged`）。
+- 电脑（`computer = 1`）的 orb 事件：`coord.OrbEvent`（接 `orbs.Service.Subscribe`）比较各屏待答 `desktop_ask_user` 的快照，变了才通知（桌面镜像上报很频繁）。只读库，不唤醒。
+
+回调可能在持线程锁时同步调用，Hub 里只发送或起定时器。客户端据此让 `getAssistantAttention` 失效，WS 每次重新 open 后也要自行失效一次。
+
+### 这个 Bot 能碰到什么（`internal/coord/reach.go`）
+
+`BotReach` 汇总一个 Bot（含已归档的）的能力边界。只读：不唤醒电脑、不写库，不含任何凭据值。
+
+- `computer`：同 `getBotComputer` 的 `AssistantComputer`。`profile?{id, name, mode, signedIn}`：这块屏借用的浏览器 Profile，没借或 Profile 已删除时省略；`signedIn` = 已登录站点数大于 0，或站点数未知而保存过（修订 > 0）。
+- `toolGroups[{name, tools[], loadedByDefault, note?}]`：主线一段开始时的工具表。用合成的主线行（不读也不写线程）走 `assistantToolSet` + `ToolDefs` + `splitTools(all, nil)`。第一项 `core` 是常驻工具（不含 `load_tools`，唯一 `loadedByDefault = true` 的一项），其余是按需组，按组定义顺序。用电脑、但电脑的工具定义还没缓存（没启动过）时，`computer` 组带 `note: after_first_start`。不调 `episodeGroups`：它会清掉主线已加载的组。为此 `botMemoryOn` 改为取行里的 `bot_id`，不再按线程 id 读所属 Bot（这个 Bot 可能还没有主线）。
+- `skills{pattern, count}`：技能白名单 glob（`bots.SkillPattern`）与现行技能数。`memory{enabled, private}`：助手记忆在运行；有私有记忆（专职 Bot，且助手记忆在运行）。
+- 所有 Bot 共用的全局项：
+  - `web{access}`：联网总开关。
+  - `mcp[{name, enabled, usable, untrusted}]`：走 `MCPServers()`，不读 `mcp.json` 原文；`enabled` = 不在助手设置的禁用表里，`usable` = 传输与鉴权方式受支持，`untrusted` = 守门人不信任它的工具注解。
+  - `gate{mode, quotaHourly, totalQuotaHourly, ruleCounts{allow, ask, deny, floor, allowInstructions, blockInstructions}}`：档位、生效限额与规则条数，不给规则明细。
+  - `github{user?, agent?, automationIdentity}`：两个身份槽的 login（没连接时省略）与自动化任务用的槽（缺省 `agent`）。
+  - `ssh{hosts[], allowAutomation[]}`：启用的全局主机名与其中允许全自动使用的，各自排序。全局主机对每个 Bot 的电脑都可达（经 SSH 网关，私钥与密码不进电脑；协调宿主没有 SSH），不按 Bot 区分；项目主机只给该项目的 orb，不列。
+  - `secrets{names[], envNames[]}`：只给名字（列表查询本身不带密文）。`names` 是 `proxy` 模式，由出站代理注入，Bot 能调用、拿不到值；`envNames` 是 `env` 模式，以环境变量下发到 orb，Bot 的电脑上读得到值。分两项是因为后者不能写成「拿不到值」。
+- `enforced[]` / `advisory[]`：`BotReachRule{key, global}`，两栏说明哪些边界由代码强制、哪些只写在提示词里。后端只有一份表（`reachRules`），按这个 Bot 的事实取舍，顺序即显示顺序：
+
+|key|栏|global|列出的条件|
+|---|---|---|---|
+|`credentials_proxy`|enforced|是|总是：密钥、模型 key 与 Git 令牌只以占位符进 Bot 的对话与电脑，出站代理注入真值|
+|`web_proxy`|enforced|是|总是：联网开关由协调宿主的出站代理执行，只管 Bot 的对话，不管它的电脑（普通 orb）|
+|`mcp_proxy`|enforced|是|总是：MCP 鉴权只在出站路由里注入，关掉或不可用的服务器不下发|
+|`gate_review`|enforced|是|总是|
+|`confirm_ops`|enforced|是|总是：删除、公开、改凭据与安全设置出确认卡；登录、配对、建令牌直接拒绝|
+|`self_confirm`|enforced|是|总是：自动回合里的自管理先出卡|
+|`profile_owner_only`|enforced|是|总是|
+|`no_computer`|enforced|否|绑定为 `none`|
+|`skills_allowlist`|enforced|否|总是|
+|`own_bot_guard`|enforced|否|总是|
+|`private_memory`|enforced|否|有私有记忆|
+|`persona`|advisory|否|persona 非空|
+|`untrusted_content`|advisory|是|总是|
+|`owner_limits`|advisory|是|总是|
+|`custom_prompt`|advisory|是|主人写了自定义指令|
+|`computer_actions`|advisory|否|用电脑：电脑上的命令、浏览器与文件操作不过守门人（守门人只管 mcp / oryn 两个面）|
+
+- `warn[]`：`BotReachWarning{key, names?}`，值得主人留意的放宽项：`web_on`（联网开着）、`gate_allow_mode`（守门人 `allow` 档）、`gate_allow_rules`（工具级覆盖里有 `allow`）、`profile_signed_in`（借了带登录态的 Profile，`names` 是 Profile 名）、`ssh_automation`（有允许全自动使用的 SSH 主机，`names` 是主机名）。
+
+### apipolicy
+
+两个新接口对助手（Bot）一律 `opDeny`，不新增域：
+
+|域|operationId|拒绝理由|
+|---|---|---|
+|`assistant`|`getAssistantAttention`|`only the owner reads what bots are waiting on them for, in the Inbox`（Bot 看自己的卡片与定时走它自己的对话与工具）|
+|`assistant`|`getBotReach`|`only the owner reviews what a bot can reach, in Settings → Bots`（Bot 要知道自己的能力看系统提示词与工具表）|
+
+### Web
+
+- **查询与失效**（`api/attention-queries.ts`）：`useAttention(botId?)`，键 `["attention", botId ?? ""]`，`staleTime` 60 秒，不轮询。`useRealtimeAttentionSync`（应用壳里调用一次）在 `attention.changed`、`schedules.changed`、`github.changed`、`bots.changed`、WS（重新）连上，以及 `index.patch` 改了线程的状态、归档、种类、`botId` 或 `originBotId` 时，让 `["attention"]` 前缀的查询全部失效。
+- **纯规则**（`lib/attention.ts`）：
+  - 「Bot 卡」= `waiting` 去掉 `worker`。worker 本来就是收件箱「等你处理」节里的线程，不重复列、不重复计。
+  - 卡片的键：确认卡与守门人卡用 `confirmationId`，排队的守门人卡用 `reviewId`，其余用 `requestId`，worker 用线程 id。
+  - 作答方式：帧原文是 confirm / select / 守门人卡时复用输入坞卡片的 body（`UiRequestCard.tsx` 导出），经 `answerUi(threadId, response)` 作答（WS `ui.response`，不要求已订阅该线程）；电脑屏上的 select 请求只能在电脑页答。否则有 `quickAnswer` 时用一触作答（`POST notifications/{id}/answer`，`desktop_ask` 不用）。再不然只给「去处理」深链：`desktop_ask` → 该 Bot 的电脑页，`worker` → `/t/<id>`，其余 → 卡片所在的对话。
+  - 作答发出后卡先行离场，不等 `attention.changed`；服务端过一会儿仍列着（作答没生效）就重新显示。
+  - 「接下来」的时间：已过或一小时内写相对时间，今天 / 明天写「明天 9:00」，一周内写星期几，再远写月 / 日。
+- **收件箱** `/inbox`：
+  - 「等你处理」之后是「Bot 等你的」节（`WaitingCard`：Bot 头像与名字、卡的动作、相对时间、标题与摘要、作答区；进出动画同收件箱行）。只在不筛选或筛「等你处理」时出现；按项目分组时在最前。
+  - 页尾两节，不进 `INBOX_ORDER`、不受筛选影响：「接下来」（定时与研究话题，按时间）、「在等的事件」（GitHub 触发，「等 owner/repo 有新 PR」+ 上次运行与次数）。点定时打开定时对话框（主线提醒与线程内定时按线程），点触发到项目设置的 GitHub 页，点研究话题或「管理」打开跟进对话框。
+  - Bot 派出的工作线程在行说明里写派出它的 Bot（小头像 + 名字，悬停「由 X 派出」）。
+  - 摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡；`inboxStateOf` 不变。英文 `inbox.pending` 从「thread(s) need(s) you」改为「item(s) need(s) you」，空态说明加上 Bot 的卡片。
+  - 侧栏收件箱入口的角标 `inboxBadgeCount(threads, now, botCards)` = 等你处理 + 已完成未读 + 出错的线程数 + Bot 卡数。托盘 `host-status` 口径不变。
+- **助手分区侧栏**：
+  - 顶部（滚动区之外）在所有 Bot 合计的 `waiting` 非空时一行「N 件等你」→ `/inbox`。这里的 N 含 worker，与收件箱 Bot 节不同（那里 worker 计在线程节）。
+  - 当前 Bot 的主线行、电脑行之下是「它派出的」：`originBotId` 是它的未归档工作线程（`lib/bot-workers.ts`），行复用线程分区的 `ThreadRow`（不带子线程树）。活的（等你 > 出错 > 工作中 > 准备中，同状态按最后一次提示，不随 agent 干活换位）全显示，其余按最近活动最多 3 条，末尾「再显示 N 个」。没有 worker 时整组不渲染。`revealBotWorkers(botId)` 让侧栏露出、切到该 Bot、展开分组并滚进可视区。
+- **设置 → Bots → 某个 Bot**：电脑卡之后是只读的「能碰到什么」卡（`BotReachCard`）：
+  - 顺序：电脑与工具（绑定、屏、借用的 Profile、技能、记忆、可折叠的工具组）→ 凭据与外部服务（密钥写「能调用、拿不到值」，env 模式另列「电脑上读得到值」，不用电脑的 Bot 写「碰不到」；GitHub；SSH，不用电脑时写连不上；联网，注明不管电脑；MCP）→ 守门人（档位、限额、规则条数）→ 两栏说明（「代码强制」与「只写在提示词里」）。
+  - 全局项标「所有 Bot 共用」并链到对应设置页；`warn` 用警示色就地显示在对应的行里。
+  - 技能行只写说明与现有数量，不显示白名单 glob。
+- **主线活动行**（`components/transcript/mainline.ts`、`ActivityLine.tsx`）：幕后段里有结构化事件时，这一段渲染为活动行（`MainlineActivity`，键与位置同它取代的折叠行，结果到达时原地交接）：一行摘要 + 线程 chip，点开看同样的原始行。只做渲染投影，不写回转录；`items` 仍含原始行，按条目定位行不受影响。事件：
+  - 派出线程：`create_thread` 结果的 `details.threadIds` →「派出了 <chip>」，多个合并为「派出了 N 个线程」；结果未到时「正在派出线程…」。
+  - 线程回报：`[Oryn thread report …]` 自动消息 →「<chip> 完成了 / 出错了 / 在等你」。
+  - 出卡：任意工具结果为 `status: "awaiting_owner"`（按结果识别，不按工具名）→「就 <动作> 问了你」。确认结果 `[Oryn confirmation …]` →「你批准了 / 拒绝了 <动作>」、「你批准了，但执行失败」、「<动作>的确认已过期」。
+  - 定时：`set_schedule` →「新建 / 修改 / 暂停 / 恢复 / 删除了定时 <名字>」；结果未到时「正在设置定时…」。
+  - 同一段里连续的同类事件合并成一组。结果出错或调用被打断的不算事件；没有结构化事件的幕后仍是原来的折叠行。线程 chip 取索引里的实时标题与状态，索引里没有时用回报里的快照；每组最多 3 个 chip，其余写「+N」。
+- **Bot 主线右栏**（`components/assistant/BotSide.tsx`，只挂在 Bot 主线上；`BotLandingShell` 与普通助手对话不挂）：
+  - 自上而下：摘要「N 件等你 · N 个在跑」（N 等你 = 该 Bot 的 `waiting` 总数，含 worker；「在跑」点击调 `revealBotWorkers`，为 0 时不可点）→ 等你的（`WaitingList`，不显示 Bot 名）→ 它的电脑（一行状态，`computer-line.ts` 纯函数推导：不用电脑 → 还没开过 / 已不在 → 失败 → 休眠 → 启动中 → 录演示 → 等你操作 → 你接管 → 正在用 → 空闲；共享电脑标「共享」；点开电脑页；只读，不唤醒）→ 接下来（`UpcomingList`，带分组小标题；主 Bot 的「跟进」组总在，空时写「还没有跟进」，「管理」打开 `FollowUpsDialog`；「新建提醒」打开 `ScheduleDialog target={mode:"thread", threadId}`；主线上有已暂停的提醒时一行「N 个提醒已暂停」打开 `RemindersDialog`）→ 备忘（底部可折叠的 `main_notes` 就地编辑，上限 `NOTES_LIMIT`，收起时露前三行，开合记在 localStorage `oryn.botSide.notesOpen`）。
+  - **不在相邻两处重复**：并排显示时，主线自己输入坞里的卡不再成卡，只写「另有 N 件在左边主线的输入框里」；在等你或出错的派出线程也不成卡，写「另有 N 个派出的线程在等你」，点它展开侧栏分组。摘要的 N 仍计入它们。窄屏「现场」标签里主线自己的卡照常全部列出。
+  - 布局：expanded 为聊天（`edgeRight={false}`）+ `aside w-80`，右栏顶行放摘要与自绘窗口按钮（`WindowControls side="right"`，可拖窗）；medium / compact 为「聊天 | 现场」标签，聊天层 `inert` 保活，换 Bot 回到聊天，「现场」标签在有等你的事时带小圆点；双段视口右段常驻现场。
+  - 页头去掉备忘、提醒、跟进三个按钮，入口都在右栏；原 `NotesDialog` 删除，`RemindersDialog` 移到 `components/assistant/`。
+
+### 错误码（M48 新增或新用途）
+
+|码|HTTP|含义|
+|---|---|---|
+|`not_found`|404|新用途：`getAssistantAttention` 的 `botId`、`getBotReach` 的 Bot 不存在|
+|`not_implemented`|501|新用途：两个新端点在协调服务未装配时|
