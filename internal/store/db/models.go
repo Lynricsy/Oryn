@@ -286,6 +286,15 @@ type Bot struct {
 	ShortID            *string `json:"shortId"`
 }
 
+type BotImport struct {
+	SourceKey  string `json:"sourceKey"`
+	BotID      string `json:"botId"`
+	Generation int64  `json:"generation"`
+	Digests    string `json:"digests"`
+	CreatedAt  int64  `json:"createdAt"`
+	UpdatedAt  int64  `json:"updatedAt"`
+}
+
 type BotSkill struct {
 	BotID       string `json:"botId"`
 	Name        string `json:"name"`
@@ -446,6 +455,32 @@ type BudgetAlert struct {
 	SpentUsd  float64 `json:"spentUsd"`
 	LimitUsd  float64 `json:"limitUsd"`
 	CreatedAt int64   `json:"createdAt"`
+}
+
+type ComposerHabit struct {
+	Scope      string `json:"scope"`
+	Key        string `json:"key"`
+	Text       string `json:"text"`
+	Count      int64  `json:"count"`
+	LastSeenAt int64  `json:"lastSeenAt"`
+	Shown      int64  `json:"shown"`
+	Taps       int64  `json:"taps"`
+	Ignores    int64  `json:"ignores"`
+}
+
+type ComposerPending struct {
+	Scope     string `json:"scope"`
+	Shown     string `json:"shown"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type ComposerPhrase struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	Key       string `json:"key"`
+	Position  int64  `json:"position"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 type ConfigOverride struct {
@@ -1121,6 +1156,8 @@ type Owner struct {
 	TotpSecretEnc            []byte  `json:"totpSecretEnc"`
 	TotpLastStep             int64   `json:"totpLastStep"`
 	AgentAutoResume          int64   `json:"agentAutoResume"`
+	ComposerLearning         int64   `json:"composerLearning"`
+	ComposerPhrasesEnabled   int64   `json:"composerPhrasesEnabled"`
 }
 
 type OwnerMemoryChunk struct {
