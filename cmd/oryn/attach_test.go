@@ -268,13 +268,14 @@ func TestAttachTailThenCommittedEntriesOnly(t *testing.T) {
 	c.send(patch("working"))
 	c.send(frame(map[string]any{"type": "agent_start"}))
 	// 非终端：流式帧不打印，只打已提交条目
-	c.send(frame(map[string]any{"type": "message_start", "message": map[string]any{"role": "assistant", "timestamp": 15}}))
-	c.send(frame(map[string]any{"type": "message_update", "message": map[string]any{"role": "assistant", "timestamp": 15},
+	c.send(frame(map[string]any{"type": "message_start", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 15}}))
+	c.send(frame(map[string]any{"type": "message_update", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 15},
 		"assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "Lin"}}))
 	c.send(entries(6, msgEntry(6, "t1", "a2", "toolResult", text("Linux"), 14, map[string]any{"toolName": "bash", "toolCallId": "c1"})))
-	c.send(frame(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "timestamp": 15, "content": text("Linux box")}}))
+	c.send(frame(map[string]any{"type": "message_end", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 15, "content": text("Linux box")}}))
+	c.send(frame(map[string]any{"type": "oryn_entry_committed", "messageId": "m1", "entryId": "a3"}))
 	c.send(patch("idle"))
-	// message_end 见过但尚未入库：等条目到达再退出
+	// 已报提交但尚未入库：等条目到达再退出
 	c.send(entries(7, msgEntry(7, "a3", "t1", "assistant", text("Linux box"), 15, nil)))
 
 	code, err := r.wait(t)
@@ -283,24 +284,27 @@ func TestAttachTailThenCommittedEntriesOnly(t *testing.T) {
 	assert.Equal(t, "[user] second question\n[assistant] running\n[tool bash] uname -a\n[tool bash] ok\n[assistant] Linux box\n", r.out.String())
 }
 
-func TestAttachTTYStreamsWithoutDuplicates(t *testing.T) {
+// TTY 流式打印过的文本，提交帧报的条目到达后只补工具调用行，不再打印一遍。
+func TestAttachStreamedTextNotPrintedTwice(t *testing.T) {
 	ws := newFakeWS(t)
 	r := startAttach(t, ws, attachOpts{tail: 10, tty: true, exitOnIdle: true}, false)
 	c := ws.accept()
 	c.expectSub()
 	c.send(snapshot("working", 0, nil))
 	c.send(entries(1, msgEntry(1, "u1", "", "user", "hi", 100, nil)))
-	c.send(frame(map[string]any{"type": "message_start", "message": map[string]any{"role": "assistant", "timestamp": 101}}))
+	c.send(frame(map[string]any{"type": "message_start", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 101}}))
 	for _, d := range []string{"Hel", "lo"} {
-		c.send(frame(map[string]any{"type": "message_update", "message": map[string]any{"role": "assistant", "timestamp": 101},
+		c.send(frame(map[string]any{"type": "message_update", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 101},
 			"assistantMessageEvent": map[string]any{"type": "text_delta", "delta": d}}))
 	}
-	c.send(frame(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "timestamp": 101}}))
+	c.send(frame(map[string]any{"type": "message_end", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 101}}))
+	// 条目的时间戳故意与帧不同：只按提交帧报的 id 认
+	c.send(frame(map[string]any{"type": "oryn_entry_committed", "messageId": "m1", "entryId": "a1"}))
 	c.send(entries(3,
 		msgEntry(2, "a1", "u1", "assistant", []any{
 			map[string]any{"type": "text", "text": "Hello"},
 			map[string]any{"type": "toolCall", "id": "c1", "name": "read", "arguments": map[string]any{"path": "go.mod"}},
-		}, 101, nil),
+		}, 999, nil),
 		msgEntry(3, "t1", "a1", "toolResult", text("module x"), 102, map[string]any{"toolName": "read", "isError": true})))
 	c.send(patch("idle"))
 
@@ -308,6 +312,27 @@ func TestAttachTTYStreamsWithoutDuplicates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "[user] hi\n[assistant] Hello\n[tool read] go.mod\n[tool read] error\n", r.out.String())
+}
+
+// 没有提交帧的消息不会落盘：agent_end 之后线程转 idle 即退出，不空等 attachCommitWait。
+func TestAttachExitsWithoutWaitingForUncommittedMessage(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 10, exitOnIdle: true}, false)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("idle", 1, nil))
+	c.send(entries(1, msgEntry(1, "u1", "", "user", "hi", 100, nil)))
+	c.send(patch("working"))
+	c.send(frame(map[string]any{"type": "agent_start"}))
+	c.send(frame(map[string]any{"type": "message_start", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 101}}))
+	c.send(frame(map[string]any{"type": "message_end", "messageId": "m1", "message": map[string]any{"role": "assistant", "timestamp": 101}}))
+	c.send(frame(map[string]any{"type": "agent_end"}))
+	start := time.Now()
+	c.send(patch("idle"))
+	code, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
+	assert.Less(t, time.Since(start), attachCommitWait/10)
 }
 
 func TestAttachInput(t *testing.T) {

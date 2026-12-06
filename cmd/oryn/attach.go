@@ -29,7 +29,7 @@ const (
 	exitAttachError    = 4
 	// attachRedials 是连续重连的上限。
 	attachRedials = 5
-	// attachCommitWait 是线程已结束、但流式见过的消息尚未入库时最多再等多久。
+	// attachCommitWait 是线程已结束、但已报提交（oryn_entry_committed）的条目迟迟未入库时最多再等多久。
 	attachCommitWait = 5 * time.Second
 )
 
@@ -70,8 +70,8 @@ type attacher struct {
 	tailed     bool  // 首次补发的 tail 已打印
 
 	printed  map[string]bool // file + entryId
-	streamed map[string]bool // 已流式打印过文本的 (role, timestamp)
-	pendEnds map[string]bool // 见过 message_end 但尚未入库的 (role, timestamp)
+	ended    map[string]bool // messageId → 文本是否已流式打印：见过 message_end、还没收到提交帧
+	awaiting map[string]bool // entryId → 同上：提交帧已到、条目还没入库
 
 	streaming bool // 本次附着后见过 message_start 的在途 assistant 消息
 	inLine    bool // 正在输出一行流式文本
@@ -97,7 +97,7 @@ func newAttacher(o attachOpts) *attacher {
 		o.backoff = func(n int) time.Duration { return min(time.Duration(1<<(n-1))*500*time.Millisecond, 8*time.Second) }
 	}
 	return &attacher{
-		o: o, printed: map[string]bool{}, streamed: map[string]bool{}, pendEnds: map[string]bool{},
+		o: o, printed: map[string]bool{}, ended: map[string]bool{}, awaiting: map[string]bool{},
 		pending: map[string]json.RawMessage{}, askPrinted: map[string]bool{},
 	}
 }
@@ -346,6 +346,8 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		if mine {
 			a.endLine()
 			a.streaming = false
+			// 缺口里可能丢了提交帧；awaiting 保留（条目通道不受帧缺口影响）
+			clear(a.ended)
 			a.pending, a.pendOrder = map[string]json.RawMessage{}, nil
 			a.setPlan(nil)
 		}
@@ -397,11 +399,13 @@ func (a *attacher) addEntries(e entriesMsg) {
 		}
 		a.entries = append(a.entries, en)
 		a.lastSeq = en.Seq
-		if k := messageKey(en.Payload); k != "" {
-			delete(a.pendEnds, k)
+		streamed := false
+		if transcript.IsMainFile(en.File) {
+			streamed = a.awaiting[en.EntryID]
+			delete(a.awaiting, en.EntryID)
 		}
 		if a.backfilled {
-			a.printEntry(en)
+			a.printEntry(en, streamed)
 		}
 	}
 	a.lastSeq = max(a.lastSeq, e.LastSeq)
@@ -416,7 +420,7 @@ func (a *attacher) finishBackfill() {
 	a.backfilled = true
 	if a.tailed {
 		for _, e := range a.entries {
-			a.printEntry(e)
+			a.printEntry(e, false)
 		}
 	} else {
 		a.printTail()
@@ -451,8 +455,8 @@ func (a *attacher) printTail() {
 	}
 }
 
-// printEntry 打印一条新到达的主会话条目（每个 entryId 一次）。
-func (a *attacher) printEntry(e transcript.Entry) {
+// printEntry 打印一条新到达的主会话条目（每个 entryId 一次）；streamed 为真表示其文本已流式打印过，只补工具调用行。
+func (a *attacher) printEntry(e transcript.Entry, streamed bool) {
 	k := e.File + "\x00" + e.EntryID
 	if a.printed[k] || !transcript.IsMainFile(e.File) {
 		return
@@ -462,12 +466,8 @@ func (a *attacher) printEntry(e transcript.Entry) {
 		return
 	}
 	lines := a.entryLines(e)
-	if mk := messageKey(e.Payload); mk != "" && a.streamed[mk] {
-		// 文本已流式打印过：只补工具调用行
-		delete(a.streamed, mk)
-		if len(lines) > 0 && strings.HasPrefix(lines[0], "[assistant] ") {
-			lines = lines[1:]
-		}
+	if streamed && len(lines) > 0 && strings.HasPrefix(lines[0], "[assistant] ") {
+		lines = lines[1:]
 	}
 	a.endLine()
 	for _, l := range lines {
@@ -525,31 +525,19 @@ func argSummary(args json.RawMessage) string {
 	return transcript.Snippet(string(args), 120)
 }
 
-// messageKey 是消息的 (role, timestamp) 匹配键；payload 可以是条目（{message}）或 message_* 帧。
-func messageKey(payload json.RawMessage) string {
-	var p struct {
-		Message *struct {
-			Role      string      `json:"role"`
-			Timestamp json.Number `json:"timestamp"`
-		} `json:"message"`
-	}
-	if json.Unmarshal(payload, &p) != nil || p.Message == nil || p.Message.Timestamp == "" {
-		return ""
-	}
-	return p.Message.Role + "\x00" + p.Message.Timestamp.String()
-}
-
 // ---- 实时帧 ----
 
 func (a *attacher) frame(raw json.RawMessage) {
 	var f struct {
-		Type     string   `json:"type"`
-		ID       string   `json:"id"`
-		Method   string   `json:"method"`
-		Target   string   `json:"targetId"`
-		Steering []string `json:"steering"`
-		FollowUp []string `json:"followUp"`
-		Message  *struct {
+		Type      string   `json:"type"`
+		ID        string   `json:"id"`
+		Method    string   `json:"method"`
+		Target    string   `json:"targetId"`
+		Steering  []string `json:"steering"`
+		FollowUp  []string `json:"followUp"`
+		MessageID string   `json:"messageId"`
+		EntryID   string   `json:"entryId"`
+		Message   *struct {
 			Role string `json:"role"`
 		} `json:"message"`
 		Event *struct {
@@ -566,6 +554,8 @@ func (a *attacher) frame(raw json.RawMessage) {
 		a.turnSeen = true
 	case "agent_end":
 		a.queuedCount = 0
+		// 回合内会落盘的消息都已报过提交帧：其余的不会落盘，不再等
+		clear(a.ended)
 	case "queue_update":
 		a.queuedCount = len(f.Steering) + len(f.FollowUp)
 	case "message_start":
@@ -579,15 +569,21 @@ func (a *attacher) frame(raw json.RawMessage) {
 			fmt.Fprint(a.o.out, f.Event.Delta)
 		}
 	case "message_end":
-		k := messageKey(raw)
-		if k != "" && !a.committed(k) {
-			a.pendEnds[k] = true
-		}
-		if a.streaming && a.inLine && k != "" {
-			a.streamed[k] = true
+		if f.MessageID != "" {
+			a.ended[f.MessageID] = a.streaming && a.inLine
 		}
 		a.endLine()
 		a.streaming = false
+	case "oryn_entry_committed":
+		streamed, ok := a.ended[f.MessageID]
+		if !ok {
+			return
+		}
+		delete(a.ended, f.MessageID)
+		if f.EntryID == "" || a.ingested(f.EntryID) {
+			return
+		}
+		a.awaiting[f.EntryID] = streamed
 	case "extension_ui_request":
 		if f.Method == "cancel" {
 			a.resolve(f.Target)
@@ -607,10 +603,10 @@ func (a *attacher) frame(raw json.RawMessage) {
 	}
 }
 
-// committed 报告键为 k 的消息是否已经入库（message_end 晚于条目到达时不必再等）。
-func (a *attacher) committed(k string) bool {
+// ingested 报告主会话条目 id 是否已经入库（提交帧晚于条目到达时不必再等）。
+func (a *attacher) ingested(entryID string) bool {
 	for i := len(a.entries) - 1; i >= 0 && i >= len(a.entries)-50; i-- {
-		if messageKey(a.entries[i].Payload) == k {
+		if e := a.entries[i]; e.EntryID == entryID && transcript.IsMainFile(e.File) {
 			return true
 		}
 	}
@@ -900,13 +896,13 @@ func (a *attacher) exitCode() int {
 }
 
 // checkExit：--exit-on-idle 时，见过一个回合（working / agent_start）且补发完成后线程进入 idle / awaiting_input /
-// error 即退出；流式见过但尚未入库的消息再等至多 attachCommitWait，保证管道输出里有该回合的最后一条消息。
+// error 即退出；已报提交但尚未入库的条目再等至多 attachCommitWait，保证管道输出里有该回合的最后一条消息。
 func (a *attacher) checkExit() (int, bool, error) {
 	if !a.o.exitOnIdle || !a.turnSeen || !a.backfilled || !a.settled() {
 		a.settleAt = time.Time{}
 		return 0, false, nil
 	}
-	if len(a.pendEnds) == 0 {
+	if len(a.awaiting) == 0 {
 		return a.exitCode(), true, nil
 	}
 	if a.settleAt.IsZero() {
