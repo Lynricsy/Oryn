@@ -541,3 +541,30 @@ func TestStreamReadLineLimits(t *testing.T) {
 		t.Fatal("timeout")
 	}
 }
+
+// brokenStream 的写立即失败，读一直阻塞到 Close：模拟流已断、读循环还没发现的那一刻。
+type brokenStream struct{ closed chan struct{} }
+
+func (s *brokenStream) Read([]byte) (int, error)  { <-s.closed; return 0, io.EOF }
+func (s *brokenStream) Write([]byte) (int, error) { return 0, errors.New("stream closed") }
+func (s *brokenStream) Close() error {
+	select {
+	case <-s.closed:
+	default:
+		close(s.closed)
+	}
+	return nil
+}
+
+// 读循环发现断开之前写就失败：Call / Notify 要报 ErrCtlClosed（调用方据此按断线重来，而不是当作对端报错），并关闭连接。
+func TestCtlWriteFailureIsClosed(t *testing.T) {
+	ctl := NewCtl(&brokenStream{closed: make(chan struct{})}, CtlHandlers{})
+	err := ctl.Call(context.Background(), "setup.run", nil, nil)
+	require.ErrorIs(t, err, ErrCtlClosed)
+	select {
+	case <-ctl.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("写失败后连接没有关闭")
+	}
+	assert.ErrorIs(t, ctl.Notify("x", nil), ErrCtlClosed)
+}

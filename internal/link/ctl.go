@@ -175,7 +175,7 @@ func (c *Ctl) Call(ctx context.Context, method string, params, result any) error
 	}()
 
 	if err := c.w.WriteFrame(CtlMessage{ID: id, Method: method, Params: raw}); err != nil {
-		return fmt.Errorf("link: ctl write: %w", err)
+		return c.writeErr(err)
 	}
 	select {
 	case msg, ok := <-ch:
@@ -219,9 +219,19 @@ func (c *Ctl) Notify(method string, params any) error {
 		return ErrCtlClosed
 	}
 	if err := c.w.WriteFrame(CtlMessage{Method: method, Params: raw}); err != nil {
-		return fmt.Errorf("link: ctl write: %w", err)
+		return c.writeErr(err)
 	}
 	return nil
+}
+
+// writeErr 归类写失败：行超长只是这一帧的问题，连接仍可用；其余是流已断（也可能写了半行、行协议已乱），关闭连接并返回
+// errors.Is(err, ErrCtlClosed) 为真的错误。读循环发现断开之前写就可能先失败，调用方要能把它当断线，而不是对端报错。
+func (c *Ctl) writeErr(err error) error {
+	if errors.Is(err, omprpc.ErrLineTooLong) {
+		return fmt.Errorf("link: ctl write: %w", err)
+	}
+	_ = c.Close()
+	return fmt.Errorf("%w: write: %w", ErrCtlClosed, err)
 }
 
 func marshalParams(params any) (json.RawMessage, error) {
