@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -61,12 +62,22 @@ func newM9Stack(t *testing.T) (*stack, string) {
 	return s, dir
 }
 
+// freeTCPPort 挑一个当前空闲、且不在 Linux 临时端口范围（32768–60999）里的回环端口。
+// 内核分配的端口（127.0.0.1:0）会在关闭后被并行测试的出站连接当本地端口复用，协调宿主随后绑定时报「已被占用」；
+// 范围外的端口不会被出站连接占用。
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	for range 200 {
+		p := 20000 + rand.IntN(12000)
+		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
+		if err != nil {
+			continue
+		}
+		_ = ln.Close()
+		return p
+	}
+	t.Fatal("20000–31999 里找不到空闲端口")
+	return 0
 }
 
 // schedClock 是注入定时服务（与协调层）的假时钟：定时器按「登记时刻 + 时长」排队，Advance 拨动时钟并触发到期的。
