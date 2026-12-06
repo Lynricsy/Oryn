@@ -462,8 +462,8 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		err = errf(CodeInvalid, "prompt is required")
 		return nil, err
 	}
-	// 首条提示词前加来源头行（C9.3），与 send_message 同形
-	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID}
+	// 首条提示词前加来源头行（C9.3），与 send_message 同形；标题只作占位，由 omp 按普通线程的规则自动命名后取代
+	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID}
 	if a.Model != "" {
 		m, ok := parseModelRef(a.Model)
 		if !ok {

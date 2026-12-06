@@ -399,7 +399,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	createProps := obj{
 		"prompt":        str("The full task for the new thread."),
 		"project":       str("Project name (default: the Space's project)."),
-		"title":         str("Thread title."),
+		"title":         str("Placeholder title shown until the thread names itself (it is then renamed automatically, like any other thread)."),
 		"model":         str("Model as provider/id."),
 		"thinkingLevel": str("Thinking level."),
 		"orbType":       str("Orb type."),

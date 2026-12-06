@@ -32,7 +32,10 @@ type CreateParams struct {
 	Model          *apigen.ModelRef
 	ThinkingLevel  string
 	Title          string
-	Labels         []string
+	// TitleProvisional 为真时 Title 只是占位标题（agent 派出线程时给的标题）：写入时 title_source 仍为 auto、不发
+	// set_session_name，omp 按标题规则自动命名后照常取代它，与主人新建的普通线程命名一致。
+	TitleProvisional bool
+	Labels           []string
 	// Attachments 是已上传附件的 id：建线程时绑定，首条提示词在 orb 与 agent 就绪、附件投递之后才下发。
 	Attachments []string
 	// BrowserProfileID 是新 orb 选用的浏览器 Profile（M8）：nil = 项目默认；空串 = 不用；否则为 bpf_…。
@@ -370,7 +373,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		row.ProjectID = &p.ProjectID
 	}
 	if title != "" {
-		row.Title, row.TitleSource = title, "user"
+		row.Title = title
+		if !p.TitleProvisional {
+			row.TitleSource = "user"
+		}
 	}
 	if p.ThinkingLevel != "" {
 		row.ThinkingLevel = &p.ThinkingLevel
@@ -421,7 +427,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	default:
 		frames = append(frames, frame)
 	}
-	if title != "" {
+	if title != "" && !p.TitleProvisional {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
 		frames = append(frames, f)
 	}

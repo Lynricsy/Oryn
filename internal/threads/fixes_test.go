@@ -730,6 +730,22 @@ func TestStartupPromptSurvivesRestart(t *testing.T) {
 	assert.Empty(t, row.StartupFrames, "agent 应答 prompt 后清除")
 }
 
+// agent 派出线程的占位标题：title_source 仍为 auto、不发 set_session_name，omp 的自动标题能取代它。
+func TestProvisionalTitleYieldsToAutoTitle(t *testing.T) {
+	f := newFixture(t, Config{})
+	out, err := f.s.Create(f.ctx, CreateParams{Prompt: "hello", Title: "Core gui stability", TitleProvisional: true})
+	require.NoError(t, err)
+	row, err := f.st.Q.GetThread(f.ctx, out.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Core gui stability", row.Title)
+	assert.Equal(t, "auto", row.TitleSource)
+	assert.NotContains(t, string(row.StartupFrames), "set_session_name")
+
+	n, err := f.st.Q.SetThreadAutoTitle(f.ctx, db.SetThreadAutoTitleParams{Title: "GUI: 提升 Core GUI 稳定性", UpdatedAt: 2, ID: out.ID})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n)
+}
+
 // 重启前 prompt 已被 agent 接收（主会话里已有消息）：不重发，免得执行两遍。
 func TestStartupPromptNotRepeatedWhenDelivered(t *testing.T) {
 	f := newFixture(t, Config{})
