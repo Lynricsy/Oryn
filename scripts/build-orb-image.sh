@@ -58,7 +58,11 @@ if [[ ! "$design_engine_version" =~ ^[0-9a-f]{12}$ ]]; then
 fi
 rsync -a --exclude node_modules --exclude dist internal/designengine/engine/ "$ctx/design-engine/"
 
+# 有 GH_TOKEN（CI 的 github.token）时作为 BuildKit 密钥传给 Dockerfile 里的 GitHub API 调用，避开匿名限流；本机不设也能构建。
+secret=()
+if [[ -n "${GH_TOKEN:-}" ]]; then secret=(--secret id=gh_token,env=GH_TOKEN); fi
 docker build \
+	"${secret[@]}" \
 	--pull --no-cache \
 	--platform "linux/${goarch}" \
 	--build-arg "TARGETARCH=${goarch}" \

@@ -127,10 +127,13 @@ ENV GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 # 不用 pacman 的 code（Code - OSS）：Arch Linux ARM 没有这个包。tarball 不带顶层目录，解到 /opt/vscodium，
 # chrome-sandbox 的 setuid 位随包保留；`code` 与 `codium` 都指向它。tarball 不带桌面项；写入 codium.desktop，
 # omp computer 的 apps.list 才能找到它。主窗口的 WM_CLASS 是 codium / codium（openbox-rc.xml 按它最大化）。
-RUN case "$TARGETARCH" in amd64) a=x86_64 ga=x64 pa=amd64 ;; arm64) a=aarch64 ga=arm64 pa=arm64 ;; *) exit 1 ;; esac \
+# GitHub API 不带令牌时按出口 IP 限流（CI runner 共用 IP，常 403）：构建脚本有 GH_TOKEN 时以 BuildKit 密钥传入，只在本步可见、不进镜像层。
+RUN --mount=type=secret,id=gh_token \
+    case "$TARGETARCH" in amd64) a=x86_64 ga=x64 pa=amd64 ;; arm64) a=aarch64 ga=arm64 pa=arm64 ;; *) exit 1 ;; esac \
  && fetch() { \
-      local release asset url sha; \
-      release="$(curl -fsSL "https://api.github.com/repos/$1/releases/latest")"; \
+      local release asset url sha auth=(); \
+      if [ -s /run/secrets/gh_token ]; then auth=(-H "Authorization: Bearer $(cat /run/secrets/gh_token)"); fi; \
+      release="$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/$1/releases/latest")"; \
       asset="${2//@V@/$(jq -er .tag_name <<< "$release")}"; \
       url="$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url' <<< "$release")"; \
       sha="$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")' <<< "$release")"; \
@@ -174,7 +177,10 @@ RUN case "$TARGETARCH" in amd64) a=x86_64 ga=x64 pa=amd64 ;; arm64) a=aarch64 ga
 # 带 hinting，Xvnc 1280x800 这种低分辨率下更清楚。只装常规、粗体、斜体、粗斜体四个字重（约 74MB）。
 # 与上面 fetch 同一种做法：取上游最新发行版，按 GitHub 发布的摘要校验。
 RUN --mount=type=bind,source=oryn-monospace.conf,target=/tmp/oryn-monospace.conf \
-    release="$(curl -fsSL https://api.github.com/repos/SpaceTimee/Fusion-JetBrainsMapleMono/releases/latest)" \
+    --mount=type=secret,id=gh_token \
+    auth=() \
+ && if [ -s /run/secrets/gh_token ]; then auth=(-H "Authorization: Bearer $(cat /run/secrets/gh_token)"); fi \
+ && release="$(curl -fsSL "${auth[@]}" https://api.github.com/repos/SpaceTimee/Fusion-JetBrainsMapleMono/releases/latest)" \
  && asset=JetBrainsMapleMono-NF-XX-NL-HT.zip \
  && url="$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url' <<< "$release")" \
  && sha="$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")' <<< "$release")" \

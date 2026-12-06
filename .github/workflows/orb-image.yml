@@ -158,6 +158,9 @@ jobs:
         run: scripts/fetch-core.sh "$ARCH"
       - name: 构建并冒烟
         shell: bash
+        env:
+          # Dockerfile 里取上游发行版走 GitHub API：带令牌避开 runner 共用 IP 的匿名限流（以构建密钥传入，不进镜像）
+          GH_TOKEN: ${{ github.token }}
         run: IMAGE="$IMAGE" VERSION="$VERSION" scripts/build-orb-image.sh "$ARCH"
       # 推送前由本工作流自己再查一次，不依赖被构建 tag 的脚本：没有 /opt/vscode，code 不指向它，
       # 整个根文件系统里也没有任何一份 nameLong 为 Visual Studio Code 的 product.json（微软官方发行版的标识）
