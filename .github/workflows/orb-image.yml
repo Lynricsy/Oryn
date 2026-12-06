@@ -6,7 +6,9 @@ name: orb-image
 # - 被 release.yml 调用（workflow_call）：用发版 tag 的源码构建。
 # - 每天定时（schedule）：镜像基于滚动更新的 Arch，每天重建以跟进软件包更新（pacman -Syu 全量升级、上游工具取最新发行版）；
 #   重建最近一个已发布 Release 的 tag，Oryn 组件（orbd / oryn / omp）与该 Release 的服务端同版本。Docker Provider 按
-#   docker.pull_interval（缺省 1 小时）重新拉取配置的标签，之后新建的 orb 就用上新构建。
+#   docker.pull_interval（缺省 1 小时）重新拉取配置的标签，之后新建的 orb 就用上新构建。构建配方（images/orb/、构建脚本）
+#   也取自该 tag，不取 main：配方与同版本的 orbd 成对（例如 Chromium 受管策略指向的出口转发器由 orbd 提供），混用会坏，
+#   所以配方里的改动从下一个 Release 起才进每日重建。
 # - 手动（workflow_dispatch）：重建指定 tag，留空同定时；或改填 ref（提交 SHA 或分支）构建任意提交，不建 Release，
 #   只推 `sha-<提交前 12 位>` 一个标签（服务端修复先出镜像验证、不必为此发一次版）。tag 与 ref 只能填一个。
 # 标签：`<标签>`（tag 去掉 v，与服务端包同名，如 0.1.0-rc.12）每次重建都会覆盖，部署方的 provider 定时 `docker pull` 即取到最新构建；
