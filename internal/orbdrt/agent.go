@@ -3,6 +3,8 @@ package orbdrt
 import (
 	"bytes"
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -65,18 +68,17 @@ var terminalOutputPrefix = []byte(`{"type":"terminal_output"`)
 
 func isTerminalOutput(frame []byte) bool { return bytes.HasPrefix(frame, terminalOutputPrefix) }
 
-// outbox 是 omp → 控制面的帧队列；超过 32MiB 时整体丢弃并记录 gap。
-// 单帧本身超过整个预算时同样丢弃（连同已排队的帧）并记录 gap：预算对单帧同样生效。
-// 可丢弃帧（终端输出）在队列 ≥ termHighWater 时直接丢弃并记 termGap，不影响其它帧。
+// outbox 是 omp → 控制面的帧队列：帧带序号，写出后保留到控制面确认（oryn_link_ack）为止，
+// 新流上从控制面确认的位置之后重写（见 internal/agentlink）。超过 32MiB 时整体丢弃并记 lost，
+// 下一次 oryn_link_start 向控制面声明。单帧本身超过整个预算时同样丢弃（连同已排队的帧）：预算对单帧同样生效。
+// 可丢弃帧（终端输出）在队列 ≥ termHighWater 时直接丢弃并记 termGap，不分配序号，不影响其它帧。
 type outbox struct {
 	mu    sync.Mutex
-	items []outItem
+	items []outItem // 未确认的帧，seq 连续递增
+	sent  int       // items[:sent] 已写上当前流
 	size  int
-	gap   bool
-	// gapGen 每次溢出加一：gap 只在「上报成功时的那一代」仍是最新时才清除，
-	// 上报途中再次溢出不会被误清。
-	gapGen uint64
-	seq    uint64
+	seq   uint64 // 已分配的最大序号
+	lost  bool   // 溢出丢过帧，尚未在流上声明
 	// termGap：丢弃过终端输出、尚未发 terminal.gap。
 	termGap bool
 }
@@ -95,13 +97,11 @@ func (o *outbox) pushLocked(it outItem) {
 	o.seq++
 	it.seq = o.seq
 	if len(it.data) > maxBufferedFrames {
-		o.items, o.size, o.gap = nil, 0, true
-		o.gapGen++
+		o.items, o.sent, o.size, o.lost = nil, 0, 0, true
 		return
 	}
 	if o.size+len(it.data) > maxBufferedFrames {
-		o.items, o.size, o.gap = nil, 0, true
-		o.gapGen++
+		o.items, o.sent, o.size, o.lost = nil, 0, 0, true
 	}
 	o.items = append(o.items, it)
 	o.size += len(it.data)
@@ -125,7 +125,8 @@ func (o *outbox) markTermGap() {
 	o.mu.Unlock()
 }
 
-func (o *outbox) head() (outItem, bool) {
+// first 返回首个未确认帧：它决定 agent 流的进程代（旧代的帧确认完之前不换流）。
+func (o *outbox) first() (outItem, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if len(o.items) == 0 {
@@ -134,31 +135,73 @@ func (o *outbox) head() (outItem, bool) {
 	return o.items[0], true
 }
 
-// pop 移除队首（仅当它仍是 it；期间发生溢出清空时不误删）。
-func (o *outbox) pop(it outItem) {
+// next 返回当前流上下一帧待写的帧。
+func (o *outbox) next() (outItem, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if len(o.items) > 0 && o.items[0].seq == it.seq {
-		o.size -= len(o.items[0].data)
-		o.items[0] = outItem{}
-		o.items = o.items[1:]
+	if o.sent >= len(o.items) {
+		return outItem{}, false
+	}
+	return o.items[o.sent], true
+}
+
+// advance 记录 it 已写上当前流（仅当它仍是下一帧；期间溢出清空或流被重置时不误记）。
+func (o *outbox) advance(it outItem) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.sent < len(o.items) && o.items[o.sent].seq == it.seq {
+		o.sent++
 	}
 }
 
-// pendingGap 报告是否有未上报的 gap 及其代数；不清除标记（上报确认后由 clearGap 清除）。
-func (o *outbox) pendingGap() (uint64, bool) {
+// ack 丢弃序号 ≤ rx 的队首帧（控制面已处理）。
+func (o *outbox) ack(rx uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.gapGen, o.gap
+	o.ackLocked(rx)
 }
 
-// clearGap 在 gen 仍是最新一代时清除 gap 标记。
-func (o *outbox) clearGap(gen uint64) {
+func (o *outbox) ackLocked(rx uint64) {
+	n := 0
+	for n < len(o.items) && o.items[n].seq <= rx {
+		o.size -= len(o.items[n].data)
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	clear(o.items[:n])
+	o.items = o.items[n:]
+	o.sent = max(o.sent-n, 0)
+}
+
+// resume 在新流收到 hello 后调用：丢弃控制面已处理（≤ rx）的帧，其余全部重写。
+// 返回新流上首帧的序号，以及 rx 与它之间是否有帧没有送达。
+func (o *outbox) resume(rx uint64) (start uint64, lost bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.gapGen == gen {
-		o.gap = false
+	o.ackLocked(rx)
+	o.sent = 0
+	start = o.seq + 1
+	if len(o.items) > 0 {
+		start = o.items[0].seq
 	}
+	o.lost = false
+	return start, start != rx+1
+}
+
+// takeLost 在溢出丢过帧时清除标记，返回下一帧待写帧的序号（调用方随即在流上声明 start{seq, lost:true}）。
+func (o *outbox) takeLost() (start uint64, ok bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.lost {
+		return 0, false
+	}
+	o.lost = false
+	if o.sent < len(o.items) {
+		return o.items[o.sent].seq, true
+	}
+	return o.seq + 1, true
 }
 
 // ---- 线程 ----
@@ -179,10 +222,12 @@ type thread struct {
 	proc   *proc // 当前存活进程
 	epoch  int   // 每次拉起进程加一；agent 流按 epoch 切换
 	status *apigen.LinkCtlAgentStatusParams
+	// cmdRx：按进程代（epoch）计的、在该代各条 agent 流上已读入的命令行数（流头 cmdRx，见 internal/agentlink）。
+	cmdRx map[int]uint64
 }
 
 func newThread(r *Runtime, id, dir string) *thread {
-	t := &thread{r: r, id: id, dir: dir, poke: make(chan struct{}, 1)}
+	t := &thread{r: r, id: id, dir: dir, poke: make(chan struct{}, 1), cmdRx: map[int]uint64{}}
 	t.tail = newTailer(t)
 	return t
 }
@@ -230,21 +275,36 @@ type agentStream struct {
 	// announced 表示已在这条流上报过 ready：ready 只在「当前进程代的流已打开、旧代帧已写完」之后上报，
 	// 控制面收到 ready 时下发的排队命令因此一定落到当前进程上。
 	announced bool
+	// hello 收到控制面的 oryn_link_hello（容量 1）；pumpCommands 返回时关闭。
+	hello chan agentlink.Hello
+	// closed：forward 已放弃这条流（由 t.mu 保护）。此后读到的命令行不计数、不处理，控制面会在新流上重发。
+	closed bool
+	// cmdAcked 是已在这条流上确认过的命令行数（仅 forward 访问）。
+	cmdAcked uint64
 }
 
-// 仅供测试的钩子：testHookBeforeGapReport 在上报 agent.gap 之前调用（可借此在上报途中断开 link）；
-// testHookAgentInitialized 在 agent 进程完成初始化之后调用。
-var (
-	testHookBeforeGapReport  func(c *conn)
-	testHookAgentInitialized func(t *thread)
-)
+// helloTimeout 是新 agent 流等控制面 oryn_link_hello 的时限。
+const helloTimeout = 10 * time.Second
 
-// forward 维持 agent 流：有存活进程或待发帧且 link 可用时保持一条流，
-// 按序写出缓冲帧；进程换代（重启）或 link 重连时重开新流。
+// 仅供测试的钩子：testHookAgentInitialized 在 agent 进程完成初始化之后调用。
+var testHookAgentInitialized func(t *thread)
+
+// newBoot 生成 orbd 进程标识（8 字节随机数的十六进制）。
+func newBoot() string {
+	var b [8]byte
+	_, _ = crand.Read(b[:]) // crypto/rand.Read 不会失败
+	return hex.EncodeToString(b[:])
+}
+
+// forward 维持 agent 流：有存活进程或未确认的帧且 link 可用时保持一条流，
+// 按序写出缓冲帧；进程换代（重启）或 link 重连时重开新流，从控制面确认的位置续发。
 func (t *thread) forward(ctx context.Context) {
 	var st *agentStream
 	closeSt := func() {
 		if st != nil {
+			t.mu.Lock()
+			st.closed = true
+			t.mu.Unlock()
 			_ = st.s.Close()
 			st = nil
 		}
@@ -256,14 +316,22 @@ func (t *thread) forward(ctx context.Context) {
 		if st != nil && st.c != c {
 			closeSt()
 		}
-		head, hasHead := t.out.head()
+		if st != nil && st.pumpExited() {
+			// 控制面关了这条流（读方向结束）：重开一条，从它确认的位置续发。
+			closeSt()
+			if !sleepOr(ctx, c.done, 200*time.Millisecond) {
+				return
+			}
+			continue
+		}
+		first, hasFirst := t.out.first()
 		t.mu.Lock()
 		p := t.proc
 		t.mu.Unlock()
 		target := -1
 		switch {
-		case hasHead:
-			target = head.epoch
+		case hasFirst:
+			target = first.epoch
 		case p != nil:
 			target = p.epoch
 		}
@@ -271,7 +339,17 @@ func (t *thread) forward(ctx context.Context) {
 			closeSt()
 		}
 		if c != nil && target >= 0 && st == nil {
-			s, err := c.sess.Open(ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: t.id})
+			t.mu.Lock()
+			for e := range t.cmdRx {
+				if e < target {
+					delete(t.cmdRx, e)
+				}
+			}
+			cmdRx := t.cmdRx[target]
+			t.mu.Unlock()
+			s, err := c.sess.Open(ctx, link.StreamHeader{
+				T: link.StreamAgent, ThreadID: t.id, Proc: agentlink.Proc(t.r.boot, target), CmdRx: cmdRx,
+			})
 			if err != nil {
 				if ctx.Err() != nil {
 					return
@@ -282,34 +360,42 @@ func (t *thread) forward(ctx context.Context) {
 				}
 				continue
 			}
-			st = &agentStream{s: s, c: c, epoch: target}
+			st = &agentStream{s: s, c: c, epoch: target, hello: make(chan agentlink.Hello, 1)}
 			sp := t.procForEpoch(target)
-			go t.pumpCommands(s, sp)
-			// 已就绪的 agent 换了新流（重连）：重放仍待答的交互（控制面可能已重启、丢了它们）。
-			// 重复的请求按 id 去重，无副作用。ready 由下面的统一检查在这条流上重报。
-			if sp != nil && sp.isReady() {
-				for _, f := range sp.ui.replay() {
-					t.out.push(outItem{epoch: sp.epoch, data: f})
+			go t.pumpCommands(st, sp)
+			h, ok := t.awaitHello(ctx, st, c)
+			if ok {
+				start, lost := t.out.resume(h.Rx)
+				// 控制面没处理到的帧已丢（溢出或控制面丢了状态）：重放仍待答的交互，重复的请求按 id 去重，无副作用。
+				if lost && sp != nil && sp.isReady() {
+					t.replayUI(sp)
+				}
+				if err := writeLine(st.s, agentlink.EncodeStart(start, lost)); err != nil {
+					t.r.log.Debug("agent stream write failed", "thread", t.id, "err", err)
+					ok = false
 				}
 			}
-		}
-		// gap 必须先于其后的帧被控制面处理：上报成功（含屏障确认）之前不写任何帧；失败则保留标记，重连后重报。
-		if st != nil {
-			if gen, gap := t.out.pendingGap(); gap {
-				if err := t.reportGap(ctx, c); err != nil {
-					t.r.log.Debug("agent.gap report failed; will retry", "thread", t.id, "err", err)
-					closeSt()
-					if !sleepOr(ctx, c.done, 200*time.Millisecond) {
-						return
-					}
-					continue
+			if !ok {
+				closeSt()
+				if !sleepOr(ctx, c.done, 200*time.Millisecond) {
+					return
 				}
-				t.out.clearGap(gen)
+				continue
+			}
+		}
+		if st != nil {
+			if err := t.writeControl(st); err != nil {
+				t.r.log.Debug("agent stream write failed", "thread", t.id, "err", err)
+				closeSt()
+				if !sleepOr(ctx, c.done, 200*time.Millisecond) {
+					return
+				}
 				continue
 			}
 		}
 		// 丢弃过终端输出且积压已回落：通知控制面（转为 term.lagged，客户端以快照重同步）。发不出去则留待下次。
-		if st != nil && t.out.takeTermGap(termLowWater) {
+		// 积压在控制面确认后才回落，此时转发器可能已因帧全部确认而关流，因此只要求 link 在。
+		if c != nil && t.out.takeTermGap(termLowWater) {
 			if err := c.ctl.Notify(string(apigen.MethodTerminalGap), apigen.LinkCtlTerminalGapParams{ThreadID: t.id}); err != nil {
 				t.out.markTermGap()
 			}
@@ -321,17 +407,19 @@ func (t *thread) forward(ctx context.Context) {
 				t.setStatus(apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusReady})
 			}
 		}
-		if st != nil && hasHead && head.epoch == st.epoch {
-			if err := writeLine(st.s, head.data); err != nil {
-				t.r.log.Debug("agent stream write failed", "thread", t.id, "err", err)
-				closeSt()
-				if !sleepOr(ctx, c.done, 200*time.Millisecond) {
-					return
+		if st != nil {
+			if it, ok := t.out.next(); ok && it.epoch == st.epoch {
+				if err := writeLine(st.s, it.data); err != nil {
+					t.r.log.Debug("agent stream write failed", "thread", t.id, "err", err)
+					closeSt()
+					if !sleepOr(ctx, c.done, 200*time.Millisecond) {
+						return
+					}
+					continue
 				}
+				t.out.advance(it)
 				continue
 			}
-			t.out.pop(head)
-			continue
 		}
 		var cdone <-chan struct{}
 		if c != nil {
@@ -347,23 +435,58 @@ func (t *thread) forward(ctx context.Context) {
 	}
 }
 
-// reportGap 发出 agent.gap，并以一次 ctl 请求作屏障：控制面在读循环里同步处理通知，
-// 因此收到其后请求的应答（成功或 ctl 错误）即说明 gap 已被处理，之后写出的帧不会先于它生效。
-func (t *thread) reportGap(ctx context.Context, c *conn) error {
-	if h := testHookBeforeGapReport; h != nil {
-		h(c)
+// awaitHello 等控制面在新流上写 oryn_link_hello；pump 已退出、超时或 link 结束时返回 false。
+func (t *thread) awaitHello(ctx context.Context, st *agentStream, c *conn) (agentlink.Hello, bool) {
+	tm := time.NewTimer(helloTimeout)
+	defer tm.Stop()
+	select {
+	case h, ok := <-st.hello:
+		return h, ok
+	case <-c.done:
+	case <-ctx.Done():
+	case <-tm.C:
+		t.r.log.Warn("agent stream: no oryn_link_hello from control plane", "thread", t.id)
 	}
-	if err := c.ctl.Notify("agent.gap", apigen.LinkCtlAgentGapParams{ThreadID: t.id}); err != nil {
-		return err
+	return agentlink.Hello{}, false
+}
+
+// pumpExited 报告这条流的 pumpCommands 是否已返回（hello 已取走后 st.hello 只会被关闭）。
+func (st *agentStream) pumpExited() bool {
+	select {
+	case _, ok := <-st.hello:
+		return !ok
+	default:
+		return false
 	}
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	err := c.ctl.Call(cctx, "entries.cursors", apigen.LinkCtlEntriesCursorsParams{ThreadID: t.id}, nil)
-	var ce *link.CtlError
-	if err != nil && !errors.As(err, &ce) {
-		return err
+}
+
+// writeControl 在写帧之前写出待发的控制行：新读入命令的确认，以及溢出丢帧后的 start{lost:true}。
+func (t *thread) writeControl(st *agentStream) error {
+	t.mu.Lock()
+	n := t.cmdRx[st.epoch]
+	t.mu.Unlock()
+	if n > st.cmdAcked {
+		if err := writeLine(st.s, agentlink.EncodeAck(n)); err != nil {
+			return err
+		}
+		st.cmdAcked = n
+	}
+	if seq, ok := t.out.takeLost(); ok {
+		if sp := t.procForEpoch(st.epoch); sp != nil && sp.isReady() {
+			t.replayUI(sp)
+		}
+		if err := writeLine(st.s, agentlink.EncodeStart(seq, true)); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// replayUI 把仍待答的交互重新排进帧缓冲（控制面可能已丢了它们）。
+func (t *thread) replayUI(sp *proc) {
+	for _, f := range sp.ui.replay() {
+		t.out.push(outItem{epoch: sp.epoch, data: f})
+	}
 }
 
 // sleepOr 等待 d、done 关闭或 ctx 结束；ctx 结束时返回 false。
@@ -408,25 +531,59 @@ func parseCmdHead(line []byte) cmdHead {
 	return h
 }
 
-// pumpCommands 把控制面写来的命令帧原样写入 omp stdin。侧通道应答立即写入（启动期间也是）；
-// 普通命令按序排队，进程完成初始化后依次写入。读循环从不阻塞，因此排队的命令不会挡住其后的侧通道应答。
+// pumpCommands 读控制面写来的行：第一行必须是 oryn_link_hello（投给 st.hello），之后的控制行处理确认，
+// 命令行计数（流头 cmdRx）后原样写入 omp stdin。侧通道应答立即写入（启动期间也是）；普通命令进入进程的命令队列，
+// 进程完成初始化后依次写入。读循环从不阻塞，因此排队的命令不会挡住其后的侧通道应答。
 // 流所属的进程代已退出（或 p 为 nil）时，普通命令得到一条合成的失败应答，而不是被静默丢弃。
-func (t *thread) pumpCommands(s *link.Stream, p *proc) {
-	rd := omprpc.NewReader(s, maxCommandLine)
-	var q *cmdQueue
-	if p != nil {
-		q = newCmdQueue()
-		defer q.close()
-		go t.drainCommands(p, q)
+func (t *thread) pumpCommands(st *agentStream, p *proc) {
+	defer func() {
+		close(st.hello)
+		t.wake()
+	}()
+	rd := omprpc.NewReader(st.s, maxCommandLine)
+	line, err := rd.ReadLine()
+	if err != nil {
+		return
 	}
+	if agentlink.ControlType(line) != agentlink.TypeHello {
+		t.r.log.Warn("agent stream: first line is not oryn_link_hello", "thread", t.id)
+		return
+	}
+	h, err := agentlink.Decode[agentlink.Hello](line)
+	if err != nil {
+		t.r.log.Warn("agent stream: bad oryn_link_hello", "thread", t.id, "err", err)
+		return
+	}
+	st.hello <- h
 	for {
 		line, err := rd.ReadLine()
-		if err != nil {
-			if errors.Is(err, omprpc.ErrLineTooLong) {
-				t.r.log.Warn("command frame too long; dropped", "thread", t.id)
+		tooLong := errors.Is(err, omprpc.ErrLineTooLong)
+		if err != nil && !tooLong {
+			return
+		}
+		if !tooLong {
+			if typ := agentlink.ControlType(line); typ != "" {
+				if typ == agentlink.TypeAck {
+					if a, err := agentlink.Decode[agentlink.Ack](line); err == nil {
+						t.out.ack(a.Rx)
+						t.wake()
+					}
+				}
 				continue
 			}
+		}
+		// 命令行：计数后才处理。流已被放弃时不计数、不处理（控制面按流头 cmdRx 在新流上重发）。
+		t.mu.Lock()
+		if st.closed {
+			t.mu.Unlock()
 			return
+		}
+		t.cmdRx[st.epoch]++
+		t.mu.Unlock()
+		t.wake() // 让 forward 发确认
+		if tooLong {
+			t.r.log.Warn("command frame too long; dropped", "thread", t.id)
+			continue
 		}
 		h := parseCmdHead(line)
 		if p == nil {
@@ -448,7 +605,15 @@ func (t *thread) pumpCommands(s *link.Stream, p *proc) {
 			}
 			continue
 		}
-		q.push(line)
+		select {
+		case <-p.exited:
+			t.rejectUndelivered(h)
+			continue
+		default:
+		}
+		if !p.cmds.push(line) {
+			t.rejectUndelivered(h)
+		}
 	}
 }
 
@@ -511,11 +676,17 @@ type cmdQueue struct {
 
 func newCmdQueue() *cmdQueue { return &cmdQueue{signal: make(chan struct{}, 1)} }
 
-func (q *cmdQueue) push(line []byte) {
+// push 入队；队列已关闭（进程已退出）时不入队并返回 false。
+func (q *cmdQueue) push(line []byte) bool {
 	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return false
+	}
 	q.items = append(q.items, line)
 	q.mu.Unlock()
 	q.notify()
+	return true
 }
 
 func (q *cmdQueue) close() {
@@ -1156,7 +1327,9 @@ func (s *supervisor) spawn() (*proc, error) {
 		stdoutDone: make(chan struct{}),
 		waiters:    map[string]chan omprpc.Envelope{},
 		stderr:     &lineRing{max: stderrTailLines},
+		cmds:       newCmdQueue(),
 	}
+	go t.drainCommands(p, p.cmds)
 	t.proc = p
 	t.mu.Unlock()
 	t.setStatus(apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusStarting})
@@ -1182,6 +1355,8 @@ func (s *supervisor) spawn() (*proc, error) {
 		}
 		t.mu.Unlock()
 		close(p.exited)
+		// 进程的命令队列随之关闭：drainCommands 给剩余命令合成失败应答后退出，此后 push 一律拒收。
+		p.cmds.close()
 		t.wake()
 	}()
 	return p, nil
@@ -1291,6 +1466,8 @@ type proc struct {
 	// turnActive：收到过 agent_start、还没有终结的 agent_end（与控制面 threads/live.go 同一判定）。
 	// 进程崩溃时据此判断回合是否被打断（readStdout 读完全部输出后 exited 才关闭，读它时已是终值）。
 	turnActive atomic.Bool
+	// cmds 是这个进程的普通命令队列（跨 agent 流共用，保证命令按读入顺序写进 stdin）。
+	cmds *cmdQueue
 
 	mu      sync.Mutex
 	waiters map[string]chan omprpc.Envelope

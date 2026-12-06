@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 )
@@ -327,10 +328,9 @@ func TestAgentCrashRestart(t *testing.T) {
 	assert.Equal(t, 3, *s.RestartsLeft)
 	require.NotNil(t, s.StderrTail)
 	k, _ := cp.waitNotif(t, j, "agent.status", statusIs(thread1, "starting"))
-	cp.waitNotif(t, k, "agent.status", statusIs(thread1, "ready"))
-
-	// 新进程使用新的 agent 流，可正常处理命令。
+	// 新进程使用新的 agent 流（ready 在控制面 hello 之后、于这条流上报），可正常处理命令。
 	st := waitAgentStream(t, cp)
+	cp.waitNotif(t, k, "agent.status", statusIs(thread1, "ready"))
 	fr := readFrames(st)
 	sendCmd(t, st, `{"id":"c2","type":"prompt","message":"again"}`)
 	frames := fr.until(t, "prompt_result")
@@ -627,58 +627,150 @@ func TestRegistryIgnoresForeignOrb(t *testing.T) {
 	assert.Empty(t, loadRegistry(path, "orb-b").list(), "snapshot-derived orb must not claim source threads")
 }
 
-func TestOutboxOverflowGap(t *testing.T) {
-	var o outbox
-	big := make([]byte, 10<<20)
-	for range 3 {
-		o.push(outItem{data: big})
-	}
-	_, gap := o.pendingGap()
-	assert.False(t, gap)
-	o.push(outItem{data: big})
-	gen, gap := o.pendingGap()
-	assert.True(t, gap)
-	assert.Len(t, o.items, 1)
-	o.clearGap(gen)
-	_, gap = o.pendingGap()
-	assert.False(t, gap)
-	h, ok := o.head()
-	require.True(t, ok)
-	o.pop(h)
-	_, ok = o.head()
-	assert.False(t, ok)
-}
-
-// 单帧超过整个预算：空队列时也不入队，记 gap；已有队列时连同队列一起丢弃。
+// 单帧超过整个预算：空队列时也不入队，记 lost；已有队列时连同队列一起丢弃。
 func TestOutboxOversizedSingleFrame(t *testing.T) {
 	var o outbox
 	huge := make([]byte, maxBufferedFrames+1)
 	o.push(outItem{data: huge})
-	_, ok := o.head()
+	_, ok := o.first()
 	assert.False(t, ok, "超预算的单帧不得入队")
-	_, gap := o.pendingGap()
-	assert.True(t, gap)
+	assert.True(t, o.lost)
 	assert.Zero(t, o.size)
 
 	var o2 outbox
 	o2.push(outItem{data: []byte("small")})
 	o2.push(outItem{data: huge})
-	_, ok = o2.head()
+	_, ok = o2.first()
 	assert.False(t, ok)
 	assert.Zero(t, o2.size)
-	_, gap = o2.pendingGap()
-	assert.True(t, gap)
+	assert.True(t, o2.lost)
 }
 
-// 上报途中再次溢出：旧一代的确认不能清掉新的 gap。
-func TestOutboxGapGeneration(t *testing.T) {
+// 帧保留到确认为止：新流从控制面确认的位置之后重写；rx 与首帧之间有缺口时声明 lost。
+func TestOutboxResume(t *testing.T) {
 	var o outbox
-	o.push(outItem{data: make([]byte, maxBufferedFrames+1)})
-	gen, _ := o.pendingGap()
-	o.push(outItem{data: make([]byte, maxBufferedFrames+1)})
-	o.clearGap(gen)
-	_, gap := o.pendingGap()
-	assert.True(t, gap)
+	for i := range 5 {
+		o.push(outItem{data: fmt.Appendf(nil, "f%d", i+1)})
+	}
+	for range 3 {
+		it, ok := o.next()
+		require.True(t, ok)
+		o.advance(it)
+	}
+	start, lost := o.resume(2)
+	assert.Equal(t, uint64(3), start)
+	assert.False(t, lost)
+	it, ok := o.next()
+	require.True(t, ok)
+	assert.Equal(t, uint64(3), it.seq, "已写未确认的帧在新流上重写")
+
+	start, lost = o.resume(0)
+	assert.Equal(t, uint64(3), start)
+	assert.True(t, lost, "控制面没处理到的 1、2 已确认丢弃")
+
+	o.push(outItem{data: make([]byte, maxBufferedFrames+1)}) // 溢出：seq 6 连同队列一起丢弃
+	o.push(outItem{data: []byte("f7")})
+	seq, ok := o.takeLost()
+	require.True(t, ok)
+	assert.Equal(t, uint64(7), seq)
+	_, ok = o.takeLost()
+	assert.False(t, ok, "只声明一次")
+}
+
+// 断线前写出但未确认的帧在新流上逐字节重写，且不声明 lost。
+func TestAgentStreamResendsUnacked(t *testing.T) {
+	cp := newFakeCP(t)
+	startRuntime(t, cp, nil)
+	startAgent(t, cp, thread1, map[string]string{"FAKEOMP_DELAY_MS": "60"})
+	st := waitAgentStream(t, cp)
+	cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
+	fr := readFrames(st)
+	fr.holdAcks.Store(true)
+	sendCmd(t, st, `{"id":"c1","type":"prompt","message":"hello"}`)
+	got := fr.until(t, "message_update")
+
+	n := cp.notifCount()
+	cp.blocked.Store(true) // 先设好 hello 的 rx 再放行重连（假控制面受理新流时即写 hello）
+	cp.killLink()
+	for f := range fr.ch { // 断线前已到达的帧也算收到
+		got = append(got, f)
+	}
+	starts := fr.starts()
+	require.NotEmpty(t, starts)
+	last := starts[0].Seq + uint64(len(got)) - 1
+	require.GreaterOrEqual(t, len(got), 3)
+	setHelloRx(thread1, last-3)
+	cp.blocked.Store(false)
+	cp.waitNotif(t, n, "hello", nil)
+
+	fr2 := readFrames(waitAgentStream(t, cp))
+	var again []json.RawMessage
+	for len(again) < 3 {
+		select {
+		case f, ok := <-fr2.ch:
+			require.True(t, ok, "new stream ended early")
+			again = append(again, f)
+		case <-time.After(20 * time.Second):
+			t.Fatal("resent frames not received")
+		}
+	}
+	require.NotEmpty(t, fr2.starts())
+	assert.Equal(t, agentlink.Start{Type: agentlink.TypeStart, Seq: last - 2, Lost: false}, fr2.starts()[0])
+	assert.Equal(t, got[len(got)-3:], again, "未确认的帧逐字节重写")
+}
+
+// 断线期间缓冲溢出：重连后第一条 start 声明 lost，不再有 agent.gap 通知。
+func TestAgentStreamOverflowDeclaresLost(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	cp.ctlNow(t)
+	const thread = "T-overflow"
+	th := rt.thread(thread, filepath.Join(rt.home, ".oryn", "threads", thread))
+	th.out.push(outItem{data: []byte(`{"type":"notice","level":"info","message":"before"}`)})
+	th.wake()
+	fr := readFrames(waitAgentStream(t, cp))
+	fr.frameWith(t, "before", func(f json.RawMessage) bool { return strings.Contains(string(f), "before") })
+	fr.waitClosed(t) // 帧确认后没有进程：转发器关流
+
+	n := cp.notifCount()
+	cp.blocked.Store(true)
+	cp.killLink()
+	th.out.pushAll([]outItem{
+		{data: make([]byte, maxBufferedFrames+1)},
+		{data: []byte(`{"type":"notice","level":"info","message":"after"}`)},
+	})
+	th.wake()
+	cp.blocked.Store(false)
+	cp.waitNotif(t, n, "hello", nil)
+
+	fr2 := readFrames(waitAgentStream(t, cp))
+	fr2.frameWith(t, "after", func(f json.RawMessage) bool { return strings.Contains(string(f), "after") })
+	starts := fr2.starts()
+	require.NotEmpty(t, starts)
+	assert.True(t, starts[0].Lost, "溢出丢掉的帧在新流上声明")
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	for _, nt := range cp.notifs {
+		assert.NotEqual(t, "agent.gap", nt.method)
+	}
+}
+
+// orbd 读入的命令行数跨重连保留：新流的流头 cmdRx 让控制面丢弃已送达的命令。
+func TestCommandCountSurvivesReconnect(t *testing.T) {
+	cp := newFakeCP(t)
+	startRuntime(t, cp, nil)
+	startAgent(t, cp, thread1, nil)
+	st := waitAgentStream(t, cp)
+	cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
+	fr := readFrames(st)
+	sendCmd(t, st, `{"id":"s1","type":"get_state"}`)
+	sendCmd(t, st, `{"id":"s2","type":"get_state"}`)
+	fr.frameWith(t, "s1", responseID("s1"))
+	fr.frameWith(t, "s2", responseID("s2"))
+
+	cp.killLink()
+	st2 := waitAgentStream(t, cp)
+	assert.Equal(t, uint64(2), st2.Header.CmdRx)
 }
 
 func TestMetricsSample(t *testing.T) {

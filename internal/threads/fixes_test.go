@@ -38,6 +38,13 @@ type recSink struct {
 	resets       []int64
 	planResolved []string
 	agentStatus  []string
+	liveResets   int
+}
+
+func (r *recSink) LiveReset(string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.liveResets++
 }
 
 func (r *recSink) Entries(_ string, es []Entry, _ *string, last int64) {
@@ -1186,7 +1193,7 @@ func TestUnwrittenAgentFramesRequeuedOnReconnect(t *testing.T) {
 			}
 			f.s.onAgentStream(f.ctx, orb, st.Header, st)
 		}()
-		st, err := lp.orbd.Open(f.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id})
+		st, err := lp.orbd.Open(f.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id, Proc: "b.1"})
 		require.NoError(t, err)
 		require.Eventually(t, func() bool {
 			th.mu.Lock()
@@ -1257,6 +1264,8 @@ func TestUnwrittenAgentFramesRequeuedOnReconnect(t *testing.T) {
 	// 重连：同一进程在新流上就绪；orbd 侧读命令并应答
 	lp2 := dial()
 	st2, _ := serve(lp2)
+	_, err := st2.Write([]byte(`{"type":"oryn_link_start","seq":1,"lost":false}` + "\n"))
+	require.NoError(t, err)
 	seen := map[string]int{}
 	go func() {
 		for {

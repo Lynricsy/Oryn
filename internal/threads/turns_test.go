@@ -190,8 +190,7 @@ func TestTurnEndedLifecycle(t *testing.T) {
 	// gap 后重新同步：已下发的投递先转为等 prompt_result，重新同步显示已静止 → unknown
 	th2, a2, o2 := readyThread(f)
 	cmd = deliverTagged(t, f, th2, a2, AutoMessage{Text: "go", Tag: "srn_gap"})
-	gap, _ := json.Marshal(apigen.LinkCtlAgentGapParams{ThreadID: th2.id})
-	f.s.onAgentGap(f.ctx, th2.orbID, gap)
+	f.s.onFramesLost(f.ctx, th2)
 	assert.Empty(t, o2.turnEvents(), "gap 只是帧丢失，不按失败结算")
 	var getState string
 	for _, s := range sent(a2) {
@@ -206,7 +205,7 @@ func TestTurnEndedLifecycle(t *testing.T) {
 
 	// gap 后 prompt_result 仍到达：按 id 正常结算
 	cmd = deliverTagged(t, f, th2, a2, AutoMessage{Text: "go", Tag: "srn_gap2"})
-	f.s.onAgentGap(f.ctx, th2.orbID, gap)
+	f.s.onFramesLost(f.ctx, th2)
 	f.frame(th2, fmt.Sprintf(`{"type":"prompt_result","id":%q,"status":"completed","agentInvoked":true}`, frameID(t, cmd)))
 	require.Len(t, o2.turnEvents(), 2)
 	assert.Equal(t, TurnCompleted, o2.turnEvents()[1].Status)

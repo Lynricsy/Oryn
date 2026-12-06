@@ -211,7 +211,7 @@ func (s *Service) resetLiveLocked(t *thread) {
 	}
 }
 
-// suspendLiveLocked 是 agent.gap 时的实时缓冲丢弃：仍待答的请求只记入 gapUI、不发 InputResolved——同一进程会在新流上
+// suspendLiveLocked 是 agent 流丢帧（onFramesLost）时的实时缓冲丢弃：仍待答的请求只记入 gapUI、不发 InputResolved——同一进程会在新流上
 // 重放它们，提前解决会让通知被标为已处理、重放后又生成一条。hostUI 不经 agent，立即放回、不记入 gapUI。调用方持有 t.mu。
 func (s *Service) suspendLiveLocked(t *thread) {
 	ids := t.live.PendingUIIDs()

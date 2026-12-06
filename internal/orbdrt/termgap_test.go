@@ -42,14 +42,13 @@ func TestOutboxDropsTerminalOutputUnderBacklog(t *testing.T) {
 	o.push(outItem{data: notice})
 	require.Len(t, o.items, 11, "非终端帧不受影响")
 	assert.Equal(t, notice, o.items[10].data)
-	_, gap := o.pendingGap()
-	assert.False(t, gap, "丢弃终端输出不是 agent.gap")
+	assert.False(t, o.lost, "丢弃终端输出不是丢帧")
 
 	popped := 0
 	for {
-		h, ok := o.head()
+		h, ok := o.first()
 		require.True(t, ok)
-		o.pop(h)
+		o.ack(h.seq)
 		popped++
 		if o.takeTermGap(termLowWater) {
 			break
@@ -97,7 +96,8 @@ func TestTerminalGapAfterBacklogDrains(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &p))
 	assert.Equal(t, thread, p.ThreadID)
 
-	// 积压排空后终端输出照常送达，且不再重复报 gap（队列排空后转发器关流，新帧走新流）。
+	// 积压排空后终端输出照常送达，且不再重复报 gap（帧全部确认后转发器关流，新帧走新流）。
+	fr.waitClosed(t)
 	th.out.push(outItem{data: termFrame(99), droppable: true})
 	th.wake()
 	fr = readFrames(waitAgentStream(t, cp))

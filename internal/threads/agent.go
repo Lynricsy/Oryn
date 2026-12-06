@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -22,6 +23,7 @@ import (
 )
 
 // agentConn 是一条 agent 流：写方向经独立 goroutine 串行写出，避免持锁时被背压阻塞。
+// 流上第一行是 hello；命令行经 tx 编号、留到 orbd 确认为止（见 internal/agentlink）。
 type agentConn struct {
 	st   *link.Stream
 	out  chan []byte
@@ -30,28 +32,73 @@ type agentConn struct {
 	// stopped 在写循环退出后关闭；unsent 是写循环退出时没写完帧体的那一帧（换行一定没发出），只在 stopped 之后读。
 	stopped chan struct{}
 	unsent  []byte
+	// tx 是线程的命令日志（nil：测试替身，不编号）；hello 与 resend 是写循环开头写出的 hello 行与上一条流没确认的命令行。
+	tx     *cmdTx
+	hello  []byte
+	resend [][]byte
+	// ctl 是待写的控制行（帧确认）；readDone 在读循环退出后关闭。
+	ctl      chan []byte
+	readDone chan struct{}
+	// acked 是已在这条流上确认的帧序号；ackArmed 为真表示有一次定时确认在等；rxOf 读当前已处理的帧序号。
+	ackMu    sync.Mutex
+	acked    uint64
+	ackArmed bool
+	rxOf     func() uint64
 }
 
-const agentOutBuffer = 1024
+const (
+	agentOutBuffer = 1024
+	// 已处理帧比上次确认多出 ackEvery 帧时立即确认，否则最迟 ackDelay 后确认。
+	ackEvery = 128
+	ackDelay = 250 * time.Millisecond
+)
 
 var frameEnd = []byte{'\n'}
 
-func newAgentConn(st *link.Stream) *agentConn {
-	a := &agentConn{st: st, out: make(chan []byte, agentOutBuffer), done: make(chan struct{}), stopped: make(chan struct{})}
+func newAgentConn(st *link.Stream, tx *cmdTx, hello []byte, resend [][]byte, rxOf func() uint64) *agentConn {
+	a := &agentConn{st: st, out: make(chan []byte, agentOutBuffer), done: make(chan struct{}), stopped: make(chan struct{}),
+		tx: tx, hello: hello, resend: resend, ctl: make(chan []byte, 4), readDone: make(chan struct{}), rxOf: rxOf, acked: rxOf()}
 	go a.writeLoop()
 	return a
 }
 
 func (a *agentConn) writeLoop() {
 	defer close(a.stopped)
+	if _, err := a.st.Write(append(a.hello, '\n')); err != nil {
+		a.close()
+		return
+	}
+	// 上一条流没确认的命令行：失败时它们仍在日志里，下一条流再按 cmdRx 判定
+	for _, line := range a.resend {
+		if _, err := a.st.Write(line); err != nil {
+			a.close()
+			return
+		}
+		if _, err := a.st.Write(frameEnd); err != nil {
+			a.close()
+			return
+		}
+	}
 	for {
 		select {
 		case <-a.done:
 			return
+		case line := <-a.ctl:
+			if _, err := a.st.Write(append(line, '\n')); err != nil {
+				a.close()
+				return
+			}
 		case line := <-a.out:
+			var seq uint64
+			if a.tx != nil {
+				seq = a.tx.begin(line)
+			}
 			// 帧体与换行分开写：帧体没写完就失败时换行一定没发出，orbd 读到的只是流尾的残行（按流结束丢弃），
-			// 这一帧确定没有送达，可以重发；换行写失败则无从得知 orbd 是否收到。
+			// 这一帧确定没有送达，撤回编号、可以重发；换行写失败时这一行留在日志里，送达与否由下一条流的 cmdRx 判定。
 			if _, err := a.st.Write(line); err != nil {
+				if a.tx != nil {
+					a.tx.abort(seq)
+				}
 				a.unsent = line
 				a.close()
 				return
@@ -61,6 +108,105 @@ func (a *agentConn) writeLoop() {
 				return
 			}
 		}
+	}
+}
+
+// noteRx 在读循环处理完帧序号 rx 后调用：攒够 ackEvery 帧立即确认，否则最迟 ackDelay 后确认。
+// ctl 满时放弃这一次，下一次确认覆盖它。
+func (a *agentConn) noteRx(rx uint64) {
+	a.ackMu.Lock()
+	defer a.ackMu.Unlock()
+	if rx >= a.acked+ackEvery {
+		a.ackLocked(rx)
+		return
+	}
+	if a.ackArmed {
+		return
+	}
+	a.ackArmed = true
+	time.AfterFunc(ackDelay, func() {
+		a.ackMu.Lock()
+		defer a.ackMu.Unlock()
+		a.ackArmed = false
+		if rx := a.rxOf(); rx > a.acked {
+			a.ackLocked(rx)
+		}
+	})
+}
+
+func (a *agentConn) ackLocked(rx uint64) {
+	select {
+	case a.ctl <- agentlink.EncodeAck(rx):
+		a.acked = rx
+	default:
+	}
+}
+
+// cmdLine 是已写上 agent 流、orbd 尚未确认读入的一行命令。
+type cmdLine struct {
+	seq  uint64
+	line []byte
+}
+
+// cmdTx 跨流存活，随进程换代清空。
+type cmdTx struct {
+	mu   sync.Mutex
+	proc string
+	seq  uint64    // 已分配的最大序号
+	log  []cmdLine // 未确认的行，序号连续递增
+}
+
+// rebind 在新流挂上时调用：proc 与上一条流相同时丢弃 orbd 已读入（seq <= cmdRx）的行、返回其余待重发；
+// 不同时清空，序号从 cmdRx 续起。
+func (x *cmdTx) rebind(proc string, cmdRx uint64) (resend [][]byte) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if proc != x.proc {
+		x.proc, x.seq, x.log = proc, cmdRx, nil
+		return nil
+	}
+	x.ackLocked(cmdRx)
+	for _, c := range x.log {
+		resend = append(resend, c.line)
+	}
+	return resend
+}
+
+// begin 在写帧体之前分配序号并记入日志。
+func (x *cmdTx) begin(line []byte) uint64 {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.seq++
+	x.log = append(x.log, cmdLine{seq: x.seq, line: line})
+	return x.seq
+}
+
+// abort 撤回帧体没写完的那一行（一定是日志末尾）。
+func (x *cmdTx) abort(seq uint64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if n := len(x.log); n > 0 && x.log[n-1].seq == seq {
+		x.log[n-1] = cmdLine{}
+		x.log = x.log[:n-1]
+		x.seq--
+	}
+}
+
+// ack 丢弃 orbd 已读入（seq <= cmdRx）的行。
+func (x *cmdTx) ack(cmdRx uint64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.ackLocked(cmdRx)
+}
+
+func (x *cmdTx) ackLocked(cmdRx uint64) {
+	n := 0
+	for n < len(x.log) && x.log[n].seq <= cmdRx {
+		n++
+	}
+	if n > 0 {
+		clear(x.log[:n])
+		x.log = x.log[n:]
 	}
 }
 
@@ -545,7 +691,7 @@ func (s *Service) ownThread(ctx context.Context, orbID, threadID string) (*threa
 	return nil, &link.CtlError{Code: "forbidden", Message: "thread does not belong to this orb"}
 }
 
-// ---- agent.status / agent.gap ----
+// ---- agent.status / 丢帧 ----
 
 func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.RawMessage) {
 	var p apigen.LinkCtlAgentStatusParams
@@ -660,15 +806,9 @@ func (s *Service) onTerminalGap(ctx context.Context, orbID string, params json.R
 	s.out().TermLagged(t.id)
 }
 
-func (s *Service) onAgentGap(ctx context.Context, orbID string, params json.RawMessage) {
-	var p apigen.LinkCtlAgentGapParams
-	if json.Unmarshal(params, &p) != nil {
-		return
-	}
-	t, err := s.ownThread(ctx, orbID, p.ThreadID)
-	if err != nil {
-		return
-	}
+// onFramesLost 处理 orbd 在 oryn_link_start 里声明的丢帧（缓冲溢出，或控制面没有这个 orbd 进程的处理位置）：
+// 同一进程的帧不连续，等 get_state 重新同步。
+func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	t.mu.Lock()
 	// 同一进程会在新流上重放仍待答的交互：只挂起、不解决，重新同步后再核对
 	s.suspendLiveLocked(t)
@@ -879,18 +1019,48 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	if err != nil {
 		return
 	}
-	ac := newAgentConn(st)
-	defer ac.close()
-	t.mu.Lock()
-	if t.agent != nil {
-		t.agent.close()
+	boot, _, ok := agentlink.SplitProc(h.Proc)
+	if !ok {
+		slog.Warn("threads: agent 流没有进程代，orbd 版本过旧", "thread", t.id, "orb", orbID, "proc", h.Proc)
+		s.markFailed(ctx, t, errors.New("orbd is too old for this control plane (agent stream has no proc); rebuild the orb or upgrade the runner"))
+		return
 	}
+
+	// 换流：旧流的写循环与读循环都停下后，命令日志与已处理的帧序号才是确定的。等待期间不持 t.mu（读循环可能正要取它）。
+	t.streamGate.Lock()
+	if old := t.stream; old != nil {
+		// close 只半关闭写方向；旧流的读方向可能还开着（orbd 没关它），读超时让读循环处理完已缓冲的帧后立即退出
+		old.close()
+		_ = old.st.SetReadDeadline(time.Now())
+		<-old.stopped
+		<-old.readDone
+	}
+	t.mu.Lock()
+	if t.rxBoot != boot {
+		// orbd 换了进程：帧序号从头算，没有可续的位置
+		t.rxBoot = boot
+		t.rxSeq.Store(0)
+	}
+	if t.rxProc != "" && t.rxProc != h.Proc && t.procReady {
+		// 旧进程就绪过却没报 exited 就换了进程代（同 onAgentStatus 的 starting 分支）：旧进程的应答与
+		// prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
+		s.endProcLocked(t, "agent_exited")
+		t.unsynced = true
+	}
+	t.rxProc = h.Proc
+	resend := t.tx.rebind(h.Proc, h.CmdRx)
+	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
+	t.stream = ac
 	t.agent = ac
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
 	t.mu.Unlock()
+	t.streamGate.Unlock()
+	defer ac.close()
 
 	r := omprpc.NewReader(st, omprpc.MaxReassembledBytes+4096)
+	started := false
+read:
 	for {
 		line, err := r.ReadLine()
 		if err != nil {
@@ -899,8 +1069,37 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 			}
 			break
 		}
+		switch agentlink.ControlType(line) {
+		case "":
+		case agentlink.TypeStart:
+			m, err := agentlink.Decode[agentlink.Start](line)
+			if err != nil || m.Seq == 0 {
+				slog.Warn("threads: agent 流的 oryn_link_start 无效", "thread", t.id, "line", string(line))
+				break read
+			}
+			if m.Lost {
+				s.onFramesLost(ctx, t)
+			}
+			t.rxSeq.Store(m.Seq - 1)
+			started = true
+			continue
+		case agentlink.TypeAck:
+			if m, err := agentlink.Decode[agentlink.Ack](line); err == nil {
+				t.tx.ack(m.Rx)
+			}
+			continue
+		default:
+			continue
+		}
+		if !started {
+			slog.Warn("threads: agent 流在 oryn_link_start 之前收到帧", "thread", t.id)
+			break
+		}
+		t.rxSeq.Add(1)
 		s.onFrame(ctx, t, orbID, line)
+		ac.noteRx(t.rxSeq.Load())
 	}
+	close(ac.readDone)
 	t.mu.Lock()
 	if t.agent == ac {
 		// 已写出命令的应答由 orbd 缓冲，重连后在新流上补发，因此这里不结束它们

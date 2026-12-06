@@ -554,8 +554,7 @@ func TestOmfgChoiceEndsWithCommand(t *testing.T) {
 				raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited"})
 				f.s.onAgentStatus(f.ctx, th.orbID, raw)
 			case "gap":
-				raw, _ := json.Marshal(apigen.LinkCtlAgentGapParams{ThreadID: th.id})
-				f.s.onAgentGap(f.ctx, th.orbID, raw)
+				f.s.onFramesLost(f.ctx, th)
 			}
 			assert.False(t, mustRaw(t, r.next(t), "success")[0] == 't', "命令以合成失败结束")
 

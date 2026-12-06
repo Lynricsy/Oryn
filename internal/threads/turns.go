@@ -162,7 +162,7 @@ func (s *Service) addTurnLocked(t *thread, ref turnRef) {
 	t.turns = append(t.turns, ref)
 }
 
-// trackLostLocked 在 agent.gap 时把已下发、应答可能丢失的带标签消息命令转为等 prompt_result / agent_end：
+// trackLostLocked 在 agent 流丢帧（onFramesLost）时把已下发、应答可能丢失的带标签消息命令转为等 prompt_result / agent_end：
 // gap 只是帧不连续，命令本身已到达 agent，之后的 prompt_result（或重新同步）给出终态，不按失败结算。
 // 调用方持有 t.mu，且在 failPendingLocked 之前调用。
 func (s *Service) trackLostLocked(t *thread) {

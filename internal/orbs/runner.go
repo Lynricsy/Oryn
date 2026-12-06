@@ -70,7 +70,6 @@ var (
 	runnerNotifies = map[string]bool{
 		string(apigen.MethodHello):            true,
 		string(apigen.MethodAgentStatus):      true,
-		string(apigen.MethodAgentGap):         true,
 		string(apigen.MethodTerminalGap):      true,
 		string(apigen.MethodEntriesReset):     true,
 		string(apigen.MethodEntriesResetDone): true,

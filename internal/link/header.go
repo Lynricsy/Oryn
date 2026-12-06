@@ -52,6 +52,9 @@ type StreamHeader struct {
 	Target string `json:"target,omitempty"`
 	// Screen：desk 流要对接的屏幕 id（M45）；空 = main。
 	Screen string `json:"screen,omitempty"`
+	// Proc / CmdRx：agent 流所属的进程代与 orbd 已读入的命令行数（见 internal/agentlink）。
+	Proc  string `json:"proc,omitempty"`
+	CmdRx uint64 `json:"cmdRx,omitempty"`
 	// Raw 是解码时读到的完整流头 JSON（编码时若非空则原样发送，忽略上面的字段）。
 	Raw json.RawMessage `json:"-"`
 }

@@ -262,8 +262,7 @@ func TestObserverAgentGapDefersInputResolution(t *testing.T) {
 	f.frame(th, `{"type":"plan_proposal","title":"p2"}`)
 	sent(a)
 
-	raw, _ := json.Marshal(apigen.LinkCtlAgentGapParams{ThreadID: th.id})
-	f.s.onAgentGap(f.ctx, th.orbID, raw)
+	f.s.onFramesLost(f.ctx, th)
 	assert.Empty(t, o.snapshot().resolved, "gap 不解决待答请求")
 
 	// 新流上重放：u1 与计划提案仍待答；u2 在断连期间已作答
@@ -293,10 +292,9 @@ func TestObserverAgentGapThenExitResolvesSuspended(t *testing.T) {
 	th, a, o := readyThread(f)
 	f.frame(th, `{"type":"extension_ui_request","id":"u1","method":"confirm","title":"ok?"}`)
 	sent(a)
-	raw, _ := json.Marshal(apigen.LinkCtlAgentGapParams{ThreadID: th.id})
-	f.s.onAgentGap(f.ctx, th.orbID, raw)
+	f.s.onFramesLost(f.ctx, th)
 	// 第二次 gap：上一次的 get_state 以合成失败结束，不得据空缓冲解决 u1
-	f.s.onAgentGap(f.ctx, th.orbID, raw)
+	f.s.onFramesLost(f.ctx, th)
 	assert.Empty(t, o.snapshot().resolved)
 
 	st, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited"})
@@ -319,8 +317,7 @@ func TestAgentExitDropsCoreQueueFromSnapshot(t *testing.T) {
 	}
 	require.JSONEq(t, queue, string(snapQueue()), "前置条件：queue_update 进入快照")
 
-	gap, _ := json.Marshal(apigen.LinkCtlAgentGapParams{ThreadID: th.id})
-	f.s.onAgentGap(f.ctx, th.orbID, gap)
+	f.s.onFramesLost(f.ctx, th)
 	require.JSONEq(t, queue, string(snapQueue()), "gap 是同一进程，队列仍在")
 
 	st, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited", ExitCode: new(1), RestartsLeft: new(2)})

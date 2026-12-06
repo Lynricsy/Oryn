@@ -6,6 +6,8 @@ package threadstest
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -931,6 +934,11 @@ type Orbd struct {
 	mu     sync.Mutex
 	agents map[string]*agentProc
 	closed bool
+	// boot 是这个假 orbd 的进程标识；frames 是每线程已写出的帧数（跨进程代累计，同真实 orbd 的帧序号）；
+	// epochs 是每线程已拉起的进程代数。均由 mu 保护（boot 不变）。
+	boot   string
+	frames map[string]uint64
+	epochs map[string]int
 }
 
 type agentProc struct {
@@ -939,6 +947,15 @@ type agentProc struct {
 	done  chan struct{}
 	// variant 是启动它的 agent.start 带的变体（M26；幂等应答回报它，与真实 orbd 相同）。
 	variant *string
+	// epoch 是它的进程代号（每个线程每次拉起加一），与 boot 组成 agent 流头的 proc。
+	epoch int
+}
+
+// newBoot 生成 orbd 进程标识（16 位十六进制随机串，同真实 orbd）。
+func newBoot() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 func dialOrbd(o *Orbs, orbID string) (*Orbd, error) {
@@ -948,7 +965,8 @@ func dialOrbd(o *Orbs, orbID string) (*Orbd, error) {
 		cancel()
 		return nil, err
 	}
-	d := &Orbd{o: o, orbID: orbID, home: o.Home(orbID), sess: sess, ctx: ctx, stop: cancel, agents: map[string]*agentProc{}}
+	d := &Orbd{o: o, orbID: orbID, home: o.Home(orbID), sess: sess, ctx: ctx, stop: cancel, agents: map[string]*agentProc{},
+		boot: newBoot(), frames: map[string]uint64{}, epochs: map[string]int{}}
 	if err := os.MkdirAll(filepath.Join(d.home, "workspace"), 0o755); err != nil {
 		cancel()
 		return nil, err
@@ -1188,7 +1206,8 @@ func (d *Orbd) agentStart(p apigen.LinkCtlAgentStartParams) (any, error) {
 		d.mu.Unlock()
 		return nil, err
 	}
-	a := &agentProc{cmd: cmd, stdin: stdin, done: make(chan struct{}), variant: (*string)(p.Variant)}
+	d.epochs[p.ThreadID]++
+	a := &agentProc{cmd: cmd, stdin: stdin, done: make(chan struct{}), variant: (*string)(p.Variant), epoch: d.epochs[p.ThreadID]}
 	d.agents[p.ThreadID] = a
 	d.mu.Unlock()
 	go func() {
@@ -1241,25 +1260,70 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 			return
 		}
 	}
-	st, err := d.sess.Open(d.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: p.ThreadID})
+	d.mu.Lock()
+	proc := agentlink.Proc(d.boot, a.epoch)
+	d.mu.Unlock()
+	st, err := d.sess.Open(d.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: p.ThreadID, Proc: proc})
 	if err != nil {
 		return
 	}
 	_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "ready"})
+	// 两个方向对流的写入（帧、start 与命令确认）共用一把锁，行不会交错
+	var wmu sync.Mutex
+	writeLine := func(b []byte) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		_, err := st.Write(append(b, '\n'))
+		return err
+	}
+	hello := make(chan agentlink.Hello, 1)
 	go func() {
+		defer close(hello)
 		r := bufio.NewReaderSize(st, 1<<20)
+		first := true
+		var cmds uint64
 		for {
 			line, err := r.ReadBytes('\n')
-			if len(line) > 0 {
-				if _, werr := a.stdin.Write(line); werr != nil {
+			if err != nil {
+				return // 流尾的残行没有送达，丢弃
+			}
+			body := line[:len(line)-1]
+			typ := agentlink.ControlType(body)
+			if first {
+				// 控制面在流上写的第一行必须是 hello
+				first = false
+				h, err := agentlink.Decode[agentlink.Hello](body)
+				if typ != agentlink.TypeHello || err != nil {
+					_ = st.Close()
 					return
 				}
+				hello <- h
+				continue
 			}
-			if err != nil {
+			if typ != "" {
+				continue
+			}
+			if _, err := a.stdin.Write(line); err != nil {
+				return
+			}
+			cmds++
+			if writeLine(agentlink.EncodeAck(cmds)) != nil {
 				return
 			}
 		}
 	}()
+	h, ok := <-hello
+	if !ok {
+		_ = st.Close()
+		return
+	}
+	d.mu.Lock()
+	next := d.frames[p.ThreadID] + 1
+	d.mu.Unlock()
+	if writeLine(agentlink.EncodeStart(next, next != h.Rx+1)) != nil {
+		_ = st.Close()
+		return
+	}
 	for {
 		f, err := dec.Next()
 		if err != nil {
@@ -1268,9 +1332,12 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 			}
 			break
 		}
-		if _, err := st.Write(append(f, '\n')); err != nil {
+		if writeLine(f) != nil {
 			break
 		}
+		d.mu.Lock()
+		d.frames[p.ThreadID]++
+		d.mu.Unlock()
 	}
 	_ = st.Close()
 }

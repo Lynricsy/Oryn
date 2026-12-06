@@ -235,7 +235,9 @@ type Runtime struct {
 	home         string
 	agentVersion string
 	log          *slog.Logger
-	egressLn     net.Listener
+	// boot 是本 orbd 进程启动时生成的随机标识（16 位十六进制）：agent 流的进程代 proc = boot.epoch（见 internal/agentlink）。
+	boot     string
+	egressLn net.Listener
 	// sshLn 是 SSH 网关的本机监听（M18；M21 起 runner 也有）；协调宿主或监听失败时为 nil。
 	sshLn net.Listener
 	// projPending 是 runner 上正在启动、已选定项目层目录但尚未被 agent 引用的目录计数（M21，runnerproject.go）；
@@ -547,6 +549,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		cfg:      cfg,
 		home:     home,
 		log:      slog.Default().With("component", "orbd", "orb", cfg.OrbID),
+		boot:     newBoot(),
 		egressLn: ln,
 		changed:  make(chan struct{}),
 		redial:   make(chan struct{}, 1),

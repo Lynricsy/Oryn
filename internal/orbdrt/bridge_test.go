@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -181,44 +180,6 @@ func TestCommandOnDeadEpochGetsFailure(t *testing.T) {
 	last := string(resp[len(resp)-1])
 	assert.Contains(t, last, `"success":false`)
 	assert.Contains(t, last, `"command":"prompt"`)
-}
-
-// OD9：gap 上报途中 link 断开，标记必须保留到重连后重报，且重报先于 gap 之后的帧。
-func TestGapRetainedWhenReportFails(t *testing.T) {
-	var once sync.Once
-	testHookBeforeGapReport = func(c *conn) { once.Do(func() { _ = c.sess.Close() }) }
-	t.Cleanup(func() { testHookBeforeGapReport = nil })
-
-	cp := newFakeCP(t)
-	rt := startRuntime(t, cp, nil)
-	cp.ctlNow(t)
-	const thread = "T-gap"
-	th := rt.thread(thread, filepath.Join(rt.home, ".oryn", "threads", thread))
-	th.out.push(outItem{epoch: 0, data: make([]byte, maxBufferedFrames+1)}) // 溢出 → gap
-	th.out.push(outItem{epoch: 0, data: []byte(`{"type":"notice","level":"info","message":"after-gap"}`)})
-	th.wake()
-
-	// 第一次上报时 link 被断开；重连（第二次 hello）之后必须再报一次 gap。
-	helloIdx, _ := cp.waitNotif(t, 0, "hello", nil)
-	second, _ := cp.waitNotif(t, helloIdx+1, "hello", nil)
-	gapIdx, _ := cp.waitNotif(t, second, "agent.gap", func(raw json.RawMessage) bool {
-		return strings.Contains(string(raw), thread)
-	})
-	var fr *frameReader
-	for fr == nil {
-		st := waitAgentStream(t, cp)
-		r := readFrames(st)
-		select {
-		case f, ok := <-r.ch:
-			if ok {
-				assert.Contains(t, string(f), "after-gap")
-				fr = r
-			}
-		case <-time.After(20 * time.Second):
-			t.Fatal("frame after gap not delivered")
-		}
-	}
-	assert.Greater(t, gapIdx, second)
 }
 
 // H2：每次拨号优先读 $HOME/.oryn/orb-token；SIGHUP（Redial）后以轮换后的令牌重连。

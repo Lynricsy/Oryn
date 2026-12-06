@@ -507,7 +507,7 @@ func (l *Live) RestartExhausted() { l.restartExhausted = true; l.working = false
 // SetCrashed 标记 / 清除「回合被 agent 崩溃打断、没有自动续跑」（见 crashresume.go）。
 func (l *Live) SetCrashed(v bool) { l.crashed = v }
 
-// Reset 丢弃全部在途帧（live.reset / agent.gap / agent 重启）；保留就绪与错误标志。展示类 UI 一并丢弃：agent 重启后
+// Reset 丢弃全部在途帧（live.reset / agent 流丢帧 / agent 重启）；保留就绪与错误标志。展示类 UI 一并丢弃：agent 重启后
 // 新进程从零开始；gap 后同一进程由 orbd 在新流上重放当前值（见 orbdrt pendingUI）。
 func (l *Live) Reset() {
 	l.openMessage, l.openKey = nil, nil
@@ -524,7 +524,7 @@ func (l *Live) Reset() {
 // ProcessEnded 在 Reset 之外再丢弃只属于旧进程的状态：后台任务随进程结束，之后不会再有 session_settled 或 get_state
 // 来复位 pendingAsync；旧进程的 get_state 快照也不再成立，由下一个进程就绪后的 get_state 重新给出；Core 的排队项只在
 // 旧进程内存里，随之消失，空闲的新进程也不会再发 queue_update 纠正（WS1-06）；空闲压缩的定时器同样随进程消失。
-// agent.gap 是同一进程丢帧，不调用这里（gap 之后同一进程的 get_state 会重新同步，队列仍在）。
+// agent 流丢帧是同一进程丢帧，不调用这里（gap 之后同一进程的 get_state 会重新同步，队列仍在）。
 func (l *Live) ProcessEnded() {
 	l.Reset()
 	l.pendingAsync = false

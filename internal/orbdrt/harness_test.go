@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
@@ -242,6 +243,8 @@ func (cp *fakeCP) serve(sess *link.Session) {
 		}
 		switch s.Header.T {
 		case link.StreamAgent:
+			// 与真控制面一样受理即写 hello：ready 在 hello 之后才于这条流上报，测试可以先等 ready 再取流。
+			writeHello(s)
 			cp.agents <- s
 		case link.StreamBlob:
 			cp.blobs <- s
@@ -485,24 +488,86 @@ func (o *outbox) pushAll(items []outItem) {
 
 // ---- agent 流帧读取 ----
 
-type frameReader struct {
-	ch chan json.RawMessage
+// 假控制面的帧位置（见 internal/agentlink）：helloRx 是 "boot/线程" → 已收到的最大帧序号，新流的 hello 据此续传；
+// helloOverride 是线程 → 下一次 hello 强制使用的 rx（setHelloRx，模拟控制面只处理到某处或丢了状态）。
+var helloRx, helloOverride sync.Map
+
+func rxKey(h link.StreamHeader) string {
+	boot, _, _ := agentlink.SplitProc(h.Proc)
+	return boot + "/" + h.ThreadID
 }
 
+// setHelloRx 让该线程下一条 agent 流的 hello 报告 rx（一次性）。
+func setHelloRx(thread string, rx uint64) { helloOverride.Store(thread, rx) }
+
+type frameReader struct {
+	ch chan json.RawMessage
+	// holdAcks 为真时不写 oryn_link_ack（帧留在 orbd 的未确认缓冲里）。
+	holdAcks atomic.Bool
+
+	mu      sync.Mutex
+	startLs []agentlink.Start
+}
+
+// starts 返回流上已收到的 oryn_link_start。
+func (fr *frameReader) starts() []agentlink.Start {
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	return append([]agentlink.Start(nil), fr.startLs...)
+}
+
+// readFrames 读 agent 流上的帧：控制行不进 ch；按 oryn_link_start 给帧编号，记下已收到的位置并逐帧确认。
 func readFrames(st *link.Stream) *frameReader {
 	fr := &frameReader{ch: make(chan json.RawMessage, 4096)}
+	key := rxKey(st.Header)
 	go func() {
 		defer close(fr.ch)
 		rd := omprpc.NewReader(st, omprpc.MaxReassembledBytes+1)
+		var next uint64
 		for {
 			line, err := rd.ReadLine()
 			if err != nil {
 				return
 			}
+			switch agentlink.ControlType(line) {
+			case "":
+			case agentlink.TypeStart:
+				if s, err := agentlink.Decode[agentlink.Start](line); err == nil {
+					fr.mu.Lock()
+					fr.startLs = append(fr.startLs, s)
+					fr.mu.Unlock()
+					next = s.Seq
+				}
+				continue
+			default:
+				continue
+			}
+			helloRx.Store(key, next)
+			if !fr.holdAcks.Load() {
+				_, _ = st.Write(append(agentlink.EncodeAck(next), '\n'))
+			}
+			next++
 			fr.ch <- line
 		}
 	}()
 	return fr
+}
+
+// waitClosed 读完并丢弃剩余帧，直到 orbd 关闭这条流。
+func (fr *frameReader) waitClosed(t *testing.T) {
+	t.Helper()
+	tm := time.NewTimer(20 * time.Second)
+	defer tm.Stop()
+	for {
+		select {
+		case _, ok := <-fr.ch:
+			if !ok {
+				return
+			}
+		case <-tm.C:
+			t.Fatal("agent stream not closed")
+		}
+	}
 }
 
 func frameType(f json.RawMessage) string {
@@ -561,6 +626,18 @@ var turnTypes = []string{
 	"agent_end", "prompt_result", "session_settled",
 }
 
+// writeHello 在 agent 流上写 oryn_link_hello（rx 取 setHelloRx 的覆盖值，否则取已收到的位置）。
+func writeHello(st *link.Stream) {
+	var rx uint64
+	if v, ok := helloOverride.LoadAndDelete(st.Header.ThreadID); ok {
+		rx = v.(uint64)
+	} else if v, ok := helloRx.Load(rxKey(st.Header)); ok {
+		rx = v.(uint64)
+	}
+	_, _ = st.Write(append(agentlink.EncodeHello(rx), '\n'))
+}
+
+// waitAgentStream 取下一条 agent 流（假控制面受理时已写 hello）。
 func waitAgentStream(t *testing.T, cp *fakeCP) *link.Stream {
 	t.Helper()
 	select {

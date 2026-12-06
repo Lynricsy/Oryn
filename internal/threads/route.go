@@ -104,6 +104,9 @@ func RouteCommand(frame json.RawMessage) (route, cmdType string) {
 	case sideChannelTypes[typ]:
 		// 侧通道应答经 ui.response 发送（先到先得、广播 ui.resolved）
 		return RouteInvalidFrame, typ
+	case strings.HasPrefix(typ, "oryn_link_"):
+		// agent 流的控制行由控制面自己写（internal/agentlink），客户端伪造会打乱命令计数
+		return RouteInvalidFrame, typ
 	case typ == "prompt":
 		if slash, managed := managedSlash(frame); managed {
 			return RouteManaged, slash

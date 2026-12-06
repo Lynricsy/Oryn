@@ -263,7 +263,6 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	orbs.HandleNotify("entries.reset", s.onReset)
 	orbs.HandleNotify("entries.reset_done", s.onResetDone)
 	orbs.HandleNotify("agent.status", s.onAgentStatus)
-	orbs.HandleNotify("agent.gap", s.onAgentGap)
 	orbs.HandleNotify(string(apigen.MethodTerminalGap), s.onTerminalGap)
 	orbs.HandleStream("agent", s.onAgentStream)
 	orbs.HandleStream("blob", s.onBlobStream)
@@ -420,16 +419,27 @@ type thread struct {
 	forkOp *forkOp
 	// forkRunning 为真时 runForkCopy 正在推进本线程（启动时的恢复与新 fork 不会重复执行）。
 	forkRunning bool
-	// unsynced 为真表示运行 / 静止标志可能与 agent 实际状态不符（控制面重启时线程正忙、agent.gap、agent 退出后待重启）：
+	// unsynced 为真表示运行 / 静止标志可能与 agent 实际状态不符（控制面重启时线程正忙、agent 流丢帧、agent 退出后待重启）：
 	// 直到下一次 get_state 应答恢复 working / settled 之前，线程不算静止（不得冻结）。
 	unsynced bool
 	// procReady 为真表示 orbd 报过当前 agent 进程 ready，而控制面还没见到它结束（agent.status exited）。此时再收到
 	// starting 说明 orbd 已拉起新进程、旧进程的结束没送到（orbd 硬重启后新监督器重新拉起）：按旧进程退出结算一次。
 	procReady bool
-	// gapUI 是 agent.gap 时实时缓冲里仍待答的请求 id（含 PlanRequestID）：gap 只是帧不连续，同一进程会在新流上重放
+	// gapUI 是 agent 流丢帧（onFramesLost）时实时缓冲里仍待答的请求 id（含 PlanRequestID）：gap 只是帧不连续，同一进程会在新流上重放
 	// 仍待答的交互，因此不立即对它们发 InputResolved；gap 之后第一份成功的 get_state 应答到达时（重放帧必然先于它）
 	// 对没有重现的发 InputResolved（reconcileGapUILocked）；实时缓冲真正丢弃（resetLiveLocked）时一并解决。
 	gapUI map[string]bool
+	// rxBoot / rxSeq：已处理的 agent 帧位置（orbd 进程标识与帧序号）；rxProc 是最近一条 agent 流的进程代。
+	// rxBoot / rxProc 由 t.mu 保护；rxSeq 由 agent 流的读循环写，确认定时器不取锁读。
+	rxBoot string
+	rxProc string
+	rxSeq  atomic.Uint64
+	// tx 是发往当前进程代、orbd 尚未确认的命令行。
+	tx cmdTx
+	// streamGate 串行化 agent 流的换流过程；stream 是最近一条 agent 流（由 streamGate 保护）：换流时等它的读写循环都停下，
+	// 即使 t.agent 已被别处置空（刷新停止、搬迁）。
+	streamGate sync.Mutex
+	stream     *agentConn
 	// transcriptRev 是转录版本（threads.transcript_rev）。
 	transcriptRev int64
 	// ingestedLeafJumps 记录已被 entries.append 离分支条目（oryn-leaf 等）推进的叶子切换：
