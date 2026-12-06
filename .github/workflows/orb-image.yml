@@ -4,11 +4,13 @@ name: orb-image
 # 并跑离线冒烟，再合成一个多架构标签。镜像里只有可再分发的软件：代码编辑器是 VSCodium，微软官方 VS Code 不进公开镜像
 # （许可不允许再分发；需要时部署方在本机构建派生镜像，见 images/orb/Dockerfile.vscode）。
 # - 被 release.yml 调用（workflow_call）：用发版 tag 的源码构建。
-# - 每周一定时（schedule）：镜像基于滚动更新的 Arch，要定期重建以跟进安全更新；重建最近一个已发布 Release 的 tag。
+# - 每天定时（schedule）：镜像基于滚动更新的 Arch，每天重建以跟进软件包更新（pacman -Syu 全量升级、上游工具取最新发行版）；
+#   重建最近一个已发布 Release 的 tag，Oryn 组件（orbd / oryn / omp）与该 Release 的服务端同版本。Docker Provider 按
+#   docker.pull_interval（缺省 1 小时）重新拉取配置的标签，之后新建的 orb 就用上新构建。
 # - 手动（workflow_dispatch）：重建指定 tag，留空同定时；或改填 ref（提交 SHA 或分支）构建任意提交，不建 Release，
 #   只推 `sha-<提交前 12 位>` 一个标签（服务端修复先出镜像验证、不必为此发一次版）。tag 与 ref 只能填一个。
-# 标签：`<标签>`（tag 去掉 v，与服务端包同名，如 0.1.0-rc.12）每次重建都会覆盖，部署方 `docker pull` 即取到最新安全更新；
-# `<标签>-<UTC 日期>` 不再覆盖，用于钉定与回滚。`sha-<短哈希>` 对应一个确定的提交，不加日期标签，也不进每周重建。
+# 标签：`<标签>`（tag 去掉 v，与服务端包同名，如 0.1.0-rc.12）每次重建都会覆盖，部署方的 provider 定时 `docker pull` 即取到最新构建；
+# `<标签>-<UTC 日期>` 不再覆盖，用于钉定与回滚。`sha-<短哈希>` 对应一个确定的提交，不加日期标签，也不进每日重建。
 # `<标签>-amd64` / `<标签>-arm64` 是合成多架构标签用的单架构中间产物。
 # 首次推送后 GHCR 的包默认私有，要在包设置里改为 Public 一次（docs/desktop.md「发版」）。
 on:
@@ -19,7 +21,7 @@ on:
         required: true
         type: string
   schedule:
-    - cron: "17 3 * * 1"
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       tag:

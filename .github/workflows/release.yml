@@ -196,7 +196,7 @@ jobs:
   # 服务端：在一台 Linux runner 上交叉编译（CGO_ENABLED=0 静态链接），前端只构建一次、嵌进 orynd。
   # 版本号注入为 tag 本身（与本地 `git describe --tags --match 'v[0-9]*'` 的前缀一致）。
   # Linux 包附带按 core/source.json 校验过的 omp（协调宿主用，docs/deploy.md 第 8 节），部署方不必再单独下载。
-  # orb 镜像由 orb-image.yml 构建并推到 GHCR（下面的 orb-image 任务），之后每周重建以跟进 Arch 的安全更新。
+  # orb 镜像由 orb-image.yml 构建并推到 GHCR（下面的 orb-image 任务），之后每天重建以跟进 Arch 的软件包更新。
   server:
     needs: [prepare, release]
     runs-on: ubuntu-24.04
