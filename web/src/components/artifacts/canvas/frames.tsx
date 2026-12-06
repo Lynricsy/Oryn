@@ -20,29 +20,7 @@ import { useFrameLink } from "./use-frame-link";
 /** 同时保持加载的画框数。 */
 export const MAX_LOADED = 48;
 
-/** 新画框在 agent 写内容之前的空白页（与 internal/artifacts/live.go 的 BlankPage 逐字节相同）。 */
-export const BLANK_PAGE =
-	'<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body></body>\n</html>\n';
-const BLANK_BYTES = new TextEncoder().encode(BLANK_PAGE).byteLength;
-
-let blankSha: string | null = null;
-// 安全上下文才有 crypto.subtle；没有时只按大小判断
-if (typeof crypto !== "undefined" && crypto.subtle)
-	void crypto.subtle
-		.digest("SHA-256", new TextEncoder().encode(BLANK_PAGE))
-		.then((d) => {
-			blankSha = Array.from(new Uint8Array(d), (b) =>
-				b.toString(16).padStart(2, "0"),
-			).join("");
-		})
-		.catch(() => undefined);
-
 type ArtifactFile = ArtifactDetail["files"][number];
-
-/** 文件是不是空白页（agent 还没写内容的画框）。 */
-export function isBlankPage(f: ArtifactFile): boolean {
-	return f.size === BLANK_BYTES && (blankSha === null || f.sha256 === blankSha);
-}
 
 /** 各文件该用哪个版本的地址。 */
 export interface FileVersions {

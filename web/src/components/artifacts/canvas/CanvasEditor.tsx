@@ -44,6 +44,7 @@ import {
 	useArtifact,
 	useArtifactCapabilities,
 } from "../../../api/artifact-queries";
+import { isBlankPage } from "../../../lib/artifacts/blank-page";
 import {
 	applyCanvasOps,
 	type Box,
@@ -97,7 +98,6 @@ import {
 	CanvasFrame,
 	type FileVersions,
 	fileVersions,
-	isBlankPage,
 	nearestPages,
 	type PageContent,
 	pageUrl,

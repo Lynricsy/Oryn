@@ -14,7 +14,7 @@
  * `MockServer.handleFetch` 调 `handle`，不归这里的请求返回 null。
  */
 import type { Schemas, Thread } from "../api/client";
-import { BLANK_PAGE } from "../components/artifacts/canvas/frames";
+import { BLANK_PAGE } from "../lib/artifacts/blank-page";
 import {
 	applyCanvasOps,
 	type CanvasDoc,
