@@ -95,6 +95,18 @@ interface PendingCmd {
 	resolve(data: unknown): void;
 	reject(err: Error): void;
 	timer: Timer;
+	/** 重连后用同一个幂等键重发（服务端按 key 挂接或重放应答，不会执行两次）。 */
+	threadId: string;
+	frame: object;
+	key: string;
+}
+
+/** 命令幂等键：16 字节随机数的十六进制（不用 crypto.randomUUID：旧 WebView 没有）。 */
+function commandKey(): string {
+	const b = crypto.getRandomValues(new Uint8Array(16));
+	let s = "";
+	for (const x of b) s += x.toString(16).padStart(2, "0");
+	return s;
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -805,7 +817,8 @@ export class RealtimeClient {
 		this.dropConnection();
 	}
 
-	/** 连接作废时的统一清理：停 ping、拒绝在途命令、放开连接引用、丢掉待执行的副作用。 */
+	/** 连接作废时的统一清理：停 ping、放开连接引用、丢掉待执行的副作用。在途命令留到重连后用同一个幂等键重发
+	 * （超时计时器照走）；只有用户主动关闭时立即拒绝。 */
 	private teardown(ws: WebSocket, reason: string) {
 		if (this.ws === ws) {
 			this.ws = null;
@@ -820,10 +833,12 @@ export class RealtimeClient {
 		clearTimeout(this.connectTimer);
 		this.connectTimer = undefined;
 		this.awaitingPong = false;
-		for (const [id, p] of this.pending) {
-			clearTimeout(p.timer);
-			this.pending.delete(id);
-			p.reject(new OmpCommandError(p.command, "disconnected", reason));
+		if (this.closedByUser) {
+			for (const [id, p] of this.pending) {
+				clearTimeout(p.timer);
+				this.pending.delete(id);
+				p.reject(new OmpCommandError(p.command, "disconnected", reason));
+			}
 		}
 		this.resetEffects();
 	}
@@ -925,6 +940,16 @@ export class RealtimeClient {
 			}, STABLE_CONNECTION_MS);
 			this.sendFocus(true);
 			for (const [threadId] of this.subs) this.sendSub(threadId);
+			// 断线前没等到应答的命令：用同一个 id 与幂等键重发，服务端挂接在途的或重放已结束的应答
+			if (this.openCount > 1)
+				for (const [id, p] of this.pending)
+					this.send({
+						type: "cmd",
+						threadId: p.threadId,
+						id,
+						key: p.key,
+						frame: p.frame,
+					});
 			for (const threadId of this.watching)
 				if (this.subs.has(threadId))
 					this.send({ type: "term.watch", threadId, on: true });
@@ -1220,9 +1245,10 @@ export class RealtimeClient {
 		timeoutMs = DEFAULT_TIMEOUT_MS,
 	): Promise<ResponseData<T["type"]>> {
 		const id = `c${++this.seq}`;
+		const key = commandKey();
 		// 不用 Promise.withResolvers：macOS 13 / 旧 iPadOS 的 WebView 不支持
 		return new Promise((resolve, reject) => {
-			if (!this.send({ type: "cmd", threadId, id, frame })) {
+			if (!this.send({ type: "cmd", threadId, id, key, frame })) {
 				reject(
 					new OmpCommandError(frame.type, "disconnected", "not connected"),
 				);
@@ -1239,6 +1265,9 @@ export class RealtimeClient {
 				resolve: settle,
 				reject,
 				timer,
+				threadId,
+				frame,
+				key,
 			});
 		});
 	}

@@ -314,6 +314,36 @@ describe("RealtimeClient", () => {
 		expect(connectionStore.getState().status).toBe("idle");
 	});
 
+	it("断线时在途的命令：重连后在 sub 之后用同一个 id 与幂等键重发，应答照常兑现", async () => {
+		const ws = await connected(client);
+		client.subscribe(TID);
+		const pending = client.cmd(TID, { type: "prompt", message: "hi" });
+		const [first] = ws.cmds("prompt");
+		expect(first?.key).toMatch(/^[0-9a-f]{32}$/);
+
+		ws.drop();
+		await vi.advanceTimersByTimeAsync(500);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		const ws2 = FakeWS.instances[1] as FakeWS;
+		ws2.accept();
+		const subAt = ws2.sent.findIndex((m) => m.type === "sub");
+		const cmdAt = ws2.sent.findIndex((m) => m.type === "cmd");
+		expect(subAt).toBeGreaterThanOrEqual(0);
+		expect(cmdAt).toBeGreaterThan(subAt);
+		const resent = ws2.sent[cmdAt];
+		expect(resent?.id).toBe(first?.id);
+		expect(resent?.key).toBe(first?.key);
+		expect(resent?.frame).toEqual(first?.frame);
+
+		ws2.recv({
+			type: "res",
+			threadId: TID,
+			id: first?.id,
+			response: { success: true, data: { ok: 1 } },
+		});
+		await expect(pending).resolves.toEqual({ ok: 1 });
+	});
+
 	it("快照恢复已有队列时拉取可编辑条目（W11）", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
