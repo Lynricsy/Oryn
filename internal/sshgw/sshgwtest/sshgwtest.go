@@ -361,7 +361,13 @@ type session struct {
 	started bool
 	cmd     *exec.Cmd
 	done    sync.WaitGroup
+	// replied 在启动请求的应答发出后关闭：命令瞬间结束时也要先回 exec 成功、再发退出码并关通道（与 OpenSSH 一致），
+	// 否则对端在等应答时看到通道关闭，把这次 exec 当作被拒。
+	replied   chan struct{}
+	replyOnce sync.Once
 }
+
+func (s *session) markReplied() { s.replyOnce.Do(func() { close(s.replied) }) }
 
 func (f *FakeSSHD) handleSession(nc ssh.NewChannel) {
 	ch, reqs, err := nc.Accept()
@@ -369,12 +375,13 @@ func (f *FakeSSHD) handleSession(nc ssh.NewChannel) {
 		return
 	}
 	ctx, cancel := context.WithCancel(f.ctx)
-	s := &session{f: f, ch: ch, ctx: ctx}
+	s := &session{f: f, ch: ch, ctx: ctx, replied: make(chan struct{})}
 	stop := context.AfterFunc(f.ctx, func() { _ = ch.Close() })
 	defer func() {
 		stop()
 		// 通道已关：结束仍在跑的进程并等它收尾。
 		cancel()
+		s.markReplied()
 		s.done.Wait()
 	}()
 	for req := range reqs {
@@ -402,6 +409,10 @@ func (f *FakeSSHD) handleSession(nc ssh.NewChannel) {
 		}
 		if req.WantReply {
 			_ = req.Reply(ok, nil)
+		}
+		switch req.Type {
+		case "exec", "shell", "subsystem":
+			s.markReplied()
 		}
 	}
 }
@@ -453,6 +464,7 @@ func (s *session) start(mergeStderr bool, name string, args ...string) bool {
 		if code < 0 {
 			code = 255
 		}
+		<-s.replied
 		s.exit(code)
 	})
 	return true
@@ -477,6 +489,7 @@ func (s *session) startSFTP() bool {
 		if err != nil && !errors.Is(err, io.EOF) {
 			code = 1
 		}
+		<-s.replied
 		s.exit(code)
 	})
 	return true
