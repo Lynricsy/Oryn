@@ -1474,6 +1474,43 @@ main.pt-safe[data-safe-bleed] {
 		outline-offset: -2px;
 	}
 	/*
+	 * 自绘滚动条：所有滚动容器统一成细胶囊滑块、透明轨道、无箭头，替代 Windows / Linux 的系统滚动条；
+	 * 只有纯触屏（手机、平板：无悬停且粗指针）保留系统的浮层滚动条，不占版面。不用 (pointer: fine) 正向判断：
+	 * 远程桌面、无鼠标的 X11 等环境报 pointer: none，会被误排除。终端（xterm）的滑块在下方 .xterm 规则里对齐同一外观。
+	 * - Chromium / WebView2 / WebKit 用 ::-webkit-scrollbar；Chromium 121+ 里元素一旦设了标准的 scrollbar-width /
+	 *   scrollbar-color（auto 以外）就改走标准属性、忽略这里，所以标准属性只给不认 ::-webkit-scrollbar 的引擎（Firefox）；
+	 * - 在 base 层：工具类 [scrollbar-width:none]、[&::-webkit-scrollbar]:hidden 等隐藏写法总能覆盖它；
+	 * - 10px 是可点范围，透明边框把可见滑块收成 6px，悬停 / 按住时加深。
+	 */
+	@media not ((hover: none) and (pointer: coarse)) {
+		::-webkit-scrollbar {
+			width: 10px;
+			height: 10px;
+		}
+		::-webkit-scrollbar-track,
+		::-webkit-scrollbar-corner {
+			background: transparent;
+		}
+		::-webkit-scrollbar-thumb {
+			border: 2px solid transparent;
+			border-radius: 999px;
+			background: color-mix(in oklab, var(--text) 22%, transparent) padding-box;
+		}
+		::-webkit-scrollbar-thumb:hover {
+			background-color: color-mix(in oklab, var(--text) 36%, transparent);
+		}
+		::-webkit-scrollbar-thumb:active {
+			background-color: color-mix(in oklab, var(--text) 48%, transparent);
+		}
+		@supports not selector(::-webkit-scrollbar) {
+			* {
+				scrollbar-width: thin;
+				scrollbar-color: color-mix(in oklab, var(--text) 30%, transparent)
+					transparent;
+			}
+		}
+	}
+	/*
 	 * 角形：带圆角的表面一律超椭圆 1.6（主人在 6 种 demo 里选定）；Chromium 139+、Safari 27.3+ 原生支持。
 	 * 不认 corner-shape 的引擎（Firefox、WebKitGTK、Safari / WKWebView 27.3 以前）由 lib/squircle-fallback.ts 降级，见下方 --sq-s。
 	 */
@@ -2231,4 +2268,21 @@ main.pt-safe[data-safe-bleed] {
 .tx-row,
 .sb-row {
 	contain: layout style;
+}
+
+/*
+ * 终端（xterm 6）的滚动条是它自己画的 DOM 滑块（14px 宽，颜色由主题注入的样式表给，见 components/terminal/xterm.ts）：
+ * 与全局 ::-webkit-scrollbar 对齐成同样的 6px 胶囊。透明边框保留 14px 的可点范围；注入的 `background` 简写会把
+ * background-clip 重置回 border-box，所以这里要 !important。顶部的内阴影（VS Code 的滚动提示）去掉。
+ */
+.xterm {
+	--vscode-scrollbar-shadow: transparent;
+}
+.xterm .xterm-scrollable-element > .scrollbar > .slider {
+	box-sizing: border-box;
+	border: 4px solid transparent;
+	border-radius: 999px;
+	corner-shape: round;
+	/* biome-ignore lint/complexity/noImportantStyles: 压过 xterm 注入的 background 简写对 background-clip 的重置 */
+	background-clip: padding-box !important;
 }

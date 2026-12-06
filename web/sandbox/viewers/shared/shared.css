@@ -48,6 +48,39 @@ body {
 	font-family: var(--oryn-font);
 }
 
+/*
+ * 自绘滚动条：与应用 index.css 同一外观（细胶囊滑块、透明轨道、无箭头），替代系统滚动条；纯触屏保留系统浮层滚动条。
+ * 标准属性只给不认 ::-webkit-scrollbar 的引擎（Chromium 121+ 设了标准属性会忽略 ::-webkit-scrollbar）。
+ */
+@media not ((hover: none) and (pointer: coarse)) {
+	::-webkit-scrollbar {
+		width: 10px;
+		height: 10px;
+	}
+	::-webkit-scrollbar-track,
+	::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+	::-webkit-scrollbar-thumb {
+		border: 2px solid transparent;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--oryn-fg) 22%, transparent) padding-box;
+	}
+	::-webkit-scrollbar-thumb:hover {
+		background-color: color-mix(in srgb, var(--oryn-fg) 36%, transparent);
+	}
+	::-webkit-scrollbar-thumb:active {
+		background-color: color-mix(in srgb, var(--oryn-fg) 48%, transparent);
+	}
+	@supports not selector(::-webkit-scrollbar) {
+		* {
+			scrollbar-width: thin;
+			scrollbar-color: color-mix(in srgb, var(--oryn-fg) 30%, transparent)
+				transparent;
+		}
+	}
+}
+
 .oryn-btn {
 	appearance: none;
 	display: inline-flex;

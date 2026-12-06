@@ -18,7 +18,7 @@ import type {
 const FONT_FAMILY =
 	'"JetBrains Mono Variable", "Symbols Nerd Font Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 
-/** 主题取当前令牌（明暗 / 主题色切换后经 `retheme` 重取）。 */
+/** 主题取当前令牌（明暗 / 主题色切换后经 `retheme` 重取）。滑块透明度与 index.css 的自绘滚动条一致（22% / 36% / 48%）。 */
 function theme(): ITheme {
 	const bg = cssColor("--inset", "#1e1e1e");
 	const fg = cssColor("--text", "#e6e6e6");
@@ -28,6 +28,9 @@ function theme(): ITheme {
 		cursor: cssColor("--brand", "#e0823d"),
 		cursorAccent: bg,
 		selectionBackground: `${cssColor("--brand", "#e0823d")}55`,
+		scrollbarSliderBackground: `${fg}38`,
+		scrollbarSliderHoverBackground: `${fg}5c`,
+		scrollbarSliderActiveBackground: `${fg}7a`,
 	};
 }
 
