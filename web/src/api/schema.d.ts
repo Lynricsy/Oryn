@@ -16615,6 +16615,8 @@ export interface components {
             id: string;
             /** @description 不带 `id` 的 omp RPC 命令对象 */
             frame: components["schemas"]["OmpFrame"];
+            /** @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发 */
+            key?: string;
         };
         /**
          * @description 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`

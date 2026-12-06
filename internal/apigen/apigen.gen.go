@@ -19389,6 +19389,9 @@ type WsClientCmd struct {
 	// ID 客户端侧请求 id（仅在本连接内唯一）
 	ID string `json:"id"`
 
+	// Key 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发
+	Key *string `json:"key,omitempty"`
+
 	// ThreadID `T-<uuidv7>`
 	//
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab

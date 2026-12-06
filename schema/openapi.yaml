@@ -21719,6 +21719,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/OmpFrame'
           description: 不带 `id` 的 omp RPC 命令对象
+        key:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{8,64}$'
+          description: 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发
     WsClientUiResponse:
       type: object
       description: |

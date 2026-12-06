@@ -440,6 +440,8 @@ type thread struct {
 	// 即使 t.agent 已被别处置空（刷新停止、搬迁）。
 	streamGate sync.Mutex
 	stream     *agentConn
+	// keys 是带幂等键的命令（WS cmd 的 key，见 keyed.go）。
+	keys keyedCmds
 	// transcriptRev 是转录版本（threads.transcript_rev）。
 	transcriptRev int64
 	// ingestedLeafJumps 记录已被 entries.append 离分支条目（oryn-leaf 等）推进的叶子切换：

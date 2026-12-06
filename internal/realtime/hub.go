@@ -446,11 +446,13 @@ func (c *conn) close(code websocket.StatusCode, reason string) {
 // ---- 读方向 ----
 
 type clientMsg struct {
-	Type          string  `json:"type"`
-	ThreadID      *string `json:"threadId"`
-	ID            string  `json:"id"`
-	AfterSeq      *int64  `json:"afterSeq"`
-	TranscriptRev *int64  `json:"transcriptRev"`
+	Type     string  `json:"type"`
+	ThreadID *string `json:"threadId"`
+	ID       string  `json:"id"`
+	// Key 是 cmd 的幂等键（重连后重发在途命令时不变，见 threads.CommandKeyed）。
+	Key           string `json:"key"`
+	AfterSeq      *int64 `json:"afterSeq"`
+	TranscriptRev *int64 `json:"transcriptRev"`
 	// Tail 是 sub 的补发窗口（M19）：从 seq 0 补发时只补最近 Tail 条，夹到 50–2000。
 	Tail  *int            `json:"tail"`
 	Frame json.RawMessage `json:"frame"`
@@ -546,7 +548,7 @@ func (c *conn) handle(m clientMsg) {
 			return
 		}
 		clientID := m.ID
-		err := c.h.svc.Command(c.ctx, tid, m.Frame, func(resp json.RawMessage) {
+		err := c.h.svc.CommandKeyed(c.ctx, tid, m.Key, m.Frame, func(resp json.RawMessage) {
 			if clientID != "" {
 				if r, err := omprpc.SetID(resp, clientID); err == nil {
 					resp = r
