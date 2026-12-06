@@ -777,9 +777,11 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 
 // endProcLocked 结算已结束的 agent 进程留下的一切：已下发未应答的命令按失败结束，仍在跟踪的回合不会再有
 // prompt_result（规则 6），以 reason（agent_exited；回合中途崩溃为 agent_crashed）结算；丢弃实时缓冲与只属于旧进程的标记。
-// 调用方持有 t.mu。
+// 忘掉它的进程代（rxProc）：新进程的 ready 可能先于它的 agent 流到达（ctl 与 agent 流是两条通道），下一条流的
+// 进程代不同时不能再当作「旧进程没报 exited 就换了代」结算一次。调用方持有 t.mu。
 func (s *Service) endProcLocked(t *thread, reason string) {
 	t.procReady = false
+	t.rxProc = ""
 	s.failPendingLocked(t, "agent exited", false)
 	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil

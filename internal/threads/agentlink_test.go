@@ -150,6 +150,41 @@ func TestAgentStreamProcChangeEndsOldProcess(t *testing.T) {
 	th.mu.Unlock()
 }
 
+// 有意停止后拉起新进程：旧进程的 exited 已结算，新进程的 ready（ctl 通道）先于它的 agent 流到达。新流的进程代不同，
+// 但旧进程已结算过，不能再按「没报 exited 就换了代」结算一次：那会让新进程已下发的命令以 agent exited 结束、
+// 置 unsynced，而重新同步的 get_state 早于新回合开始，会把新回合的 working 覆盖成 false。
+func TestAgentStreamAfterExitedIsNotProcChange(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	l := newAgentLink(f, orb)
+
+	st1, in1, _ := l.open(th, "b.1", 0)
+	require.Equal(t, agentlink.TypeHello, agentlink.ControlType([]byte(nextLine(t, in1))))
+	writeLine(t, st1, string(agentlink.EncodeStart(1, false)))
+	f.agentStatus(th, "ready")
+	f.agentStatus(th, "exited")
+	f.agentStatus(th, "ready") // 新进程的 ready 先于它的 agent 流
+	f.sink.mu.Lock()
+	resets := f.sink.liveResets
+	f.sink.mu.Unlock()
+
+	_, in2, _ := l.open(th, "b.2", 0)
+	require.Equal(t, agentlink.TypeHello, agentlink.ControlType([]byte(nextLine(t, in2))))
+	require.Eventually(t, func() bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return th.rxProc == "b.2"
+	}, 5*time.Second, 10*time.Millisecond)
+	f.sink.mu.Lock()
+	assert.Equal(t, resets, f.sink.liveResets, "旧进程已结算过，不再重置")
+	f.sink.mu.Unlock()
+	th.mu.Lock()
+	assert.False(t, th.unsynced, "不需要重新同步")
+	assert.True(t, th.procReady, "新进程的就绪保留")
+	th.mu.Unlock()
+}
+
 // 同一进程代换流：orbd 没确认的命令行在新流的 hello 之后按流头 cmdRx 重发，已读入的不再重发。
 func TestAgentStreamResendsUnackedCommands(t *testing.T) {
 	f := newFixture(t, Config{})

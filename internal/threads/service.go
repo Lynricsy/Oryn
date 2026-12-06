@@ -431,7 +431,8 @@ type thread struct {
 	// 仍待答的交互，因此不立即对它们发 InputResolved；gap 之后第一份成功的 get_state 应答到达时（重放帧必然先于它）
 	// 对没有重现的发 InputResolved（reconcileGapUILocked）；实时缓冲真正丢弃（resetLiveLocked）时一并解决。
 	gapUI map[string]bool
-	// rxBoot / rxSeq：已处理的 agent 帧位置（orbd 进程标识与帧序号）；rxProc 是最近一条 agent 流的进程代。
+	// rxBoot / rxSeq：已处理的 agent 帧位置（orbd 进程标识与帧序号）；rxProc 是最近一条 agent 流、尚未结算的进程代
+	// （endProcLocked 清空）。
 	// rxBoot / rxProc 由 t.mu 保护；rxSeq 由 agent 流的读循环写，确认定时器不取锁读。
 	rxBoot string
 	rxProc string
