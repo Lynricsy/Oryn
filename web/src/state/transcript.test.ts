@@ -567,10 +567,11 @@ describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
 				timestamp: 1e12,
 			},
 		});
-		// 已被条目接替的在途消息不再出行
+		// 已被条目接替的在途消息（提交帧报的条目 h8 已入库）不再出行
 		const covered = live(0, {
 			rowKey: "live-2",
 			timestamp: 7,
+			entryId: "h8",
 			message: { role: "assistant", content: [], timestamp: 7 },
 			ended: true,
 		});
@@ -593,6 +594,7 @@ describe("流式批次只重算叠加层（WS1-03 / WT1-01）", () => {
 			"live-1",
 			"lt-tc9",
 		]);
+		expect(model.items.some((it) => it.key === "live-2")).toBe(false);
 		expect(model).toEqual(
 			buildTranscript({
 				...s,

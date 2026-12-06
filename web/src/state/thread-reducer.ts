@@ -3,7 +3,7 @@
  *
  * - 条目（entries）是持久真相，按 `seq` upsert。
  * - 叠加层只保存尚未被条目覆盖的在途消息与运行中工具：
- *   消息按 `(role, timestamp)` 匹配条目后清除；工具按 `toolCallId` 匹配 `toolResult` 条目后清除。
+ *   消息在提交帧（`oryn_entry_committed`）报出的条目 id 入库后清除；工具按 `toolCallId` 匹配 `toolResult` 条目后清除。
  * - `live.reset`：丢弃叠加层，直到下一个 `message_start` 之前只按条目渲染。
  * - 覆盖 omp 全部 33 种会话事件与非会话帧；不认识的帧进调试面板，不丢弃。
  */
@@ -492,31 +492,19 @@ function messageOf(entry: Entry): JsonRecord | null {
 	return p.message;
 }
 
-/** 落盘成 `custom_message` 条目的在途消息角色（omp `#persistMessageEnd`）。 */
-const CUSTOM_ROLES: Record<string, true> = { custom: true, hookMessage: true };
-
 /**
- * 该条目是否覆盖了叠加层里的在途消息：`message` 条目按 `(role, timestamp)`；注入消息（custom / hookMessage）
- * 落盘为 `custom_message` 条目，没有 `message` 包裹，按 `(customType, 条目时间戳)` 认——Core 用消息自己的
- * 时间戳写条目，毫秒经 ISO 往返不变。
+ * 该条目是否接替了叠加层里的在途消息：只认提交帧（`oryn_entry_committed`）报给该消息的条目 id，且条目在主会话文件里
+ * （`file` 不含 `/`，与 `transcript.ts` 的 `isMainFile` 同一规则；那边反向 import 本文件，这里内联）。
  */
 export function entryCoversMessage(
 	entry: Entry,
-	live: Pick<LiveMessage, "role" | "timestamp" | "message">,
+	live: Pick<LiveMessage, "entryId">,
 ): boolean {
-	if (live.timestamp === undefined) return false;
-	if (entry.type === "custom_message") {
-		const p = entry.payload;
-		return (
-			CUSTOM_ROLES[live.role] === true &&
-			isRecord(p) &&
-			p.customType === live.message.customType &&
-			entry.ts === live.timestamp
-		);
-	}
-	const m = messageOf(entry);
-	if (!m) return false;
-	return m.role === live.role && m.timestamp === live.timestamp;
+	return (
+		live.entryId !== undefined &&
+		entry.entryId === live.entryId &&
+		!entry.file.includes("/")
+	);
 }
 
 /** 该条目若是 toolResult，返回其 toolCallId。 */
@@ -570,6 +558,42 @@ export function mergeEntries(
 			rowKeys: rowKeys ?? s.rowKeys,
 		};
 	return removeTools(next, toolIds);
+}
+
+/**
+ * 提交帧（`oryn_entry_committed`）：在途消息 `messageId` 已落盘为条目 `entryId`。条目还没到（常见顺序）就给消息记上
+ * `entryId`，由 `mergeEntries` 交接；条目已先到就立即交接，规则与 `mergeEntries` 相同——条目按落盘顺序到达，
+ * 它之前的已结束消息要么已被接替，要么不会再落盘，一并清掉。消息已不在叠加层（被 `live.reset` 清掉、被
+ * 快照重建）时什么都不做。
+ */
+function applyEntryCommitted(
+	s: ThreadViewState,
+	messageId: string | undefined,
+	entryId: string | undefined,
+): ThreadViewState {
+	if (!messageId || !entryId) return s;
+	const inflight = s.liveMessage ? [...s.landing, s.liveMessage] : s.landing;
+	let i = inflight.length - 1;
+	while (i >= 0 && inflight[i]?.messageId !== messageId) i--;
+	const m = inflight[i];
+	if (!m) return s;
+	const tagged = { ...m, entryId };
+	let entry: Entry | undefined;
+	for (let j = s.entries.length - 1; j >= 0 && !entry; j--) {
+		const e = s.entries[j];
+		if (e && entryCoversMessage(e, tagged)) entry = e;
+	}
+	const isLive = i >= s.landing.length;
+	if (!entry)
+		return isLive
+			? { ...s, liveMessage: tagged }
+			: { ...s, landing: s.landing.map((l, j) => (j === i ? tagged : l)) };
+	return {
+		...s,
+		landing: s.landing.slice(i + 1),
+		liveMessage: isLive ? null : s.liveMessage,
+		rowKeys: { ...s.rowKeys, [entry.seq]: m.rowKey },
+	};
 }
 
 /**
@@ -874,13 +898,13 @@ export function applyFrame(
 		case "turn_end":
 			return s;
 		case "message_start": {
-			// 被顶替的上一条：已结束、可能进转录（toolResult 不渲染；没有时间戳认不出接替它的条目）、条目还没到的留到 landing
+			// 被顶替的上一条：已结束、可能进转录（toolResult 不渲染）、还没被已入库条目接替的留到 landing
 			const prev = s.liveMessage;
 			const landing =
 				prev?.ended &&
 				prev.role !== "toolResult" &&
-				prev.timestamp !== undefined &&
-				!s.entries.some((e) => entryCoversMessage(e, prev))
+				(prev.entryId === undefined ||
+					!s.entries.some((e) => entryCoversMessage(e, prev)))
 					? [...s.landing, prev]
 					: s.landing;
 			return {
@@ -1258,6 +1282,8 @@ export function applyFrame(
 			};
 		case "oryn_composer_prediction":
 			return { ...s, composerPrediction: predictionChoices(f.choices) };
+		case "oryn_entry_committed":
+			return applyEntryCommitted(s, str(f.messageId), str(f.entryId));
 		default:
 			if (IGNORED_FRAME_TYPES[frame.type]) return s;
 			return pushDebug(s, "frame", frame);

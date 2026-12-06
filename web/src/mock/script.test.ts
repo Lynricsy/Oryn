@@ -50,6 +50,7 @@ describe("mock 帧序列", () => {
 			"message_start",
 			"message_update",
 			"message_end",
+			"oryn_entry_committed",
 			"tool_execution_start",
 			"tool_execution_end",
 			"agent_end",
@@ -64,6 +65,7 @@ describe("mock 帧序列", () => {
 		}
 		expect(c.state.entries.length).toBe(before + 4);
 		expect(c.state.liveMessage).toBeNull();
+		expect(c.state.landing).toEqual([]);
 		expect(c.state.liveTools).toEqual({});
 		expect(c.state.running).toBe(false);
 		const last = buildTranscript(c.state).items.at(-1);

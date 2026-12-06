@@ -108,7 +108,7 @@ describe("帧 reducer：流式消息", () => {
 		expect(ended.liveMessage?.timestamp).toBe(1000);
 	});
 
-	it("在途消息被 (role, timestamp) 相同的条目覆盖后清除", () => {
+	it("在途消息在提交帧报出的条目入库后清除", () => {
 		let s = frames(initialThreadState(TID), [
 			{
 				type: "message_start",
@@ -116,11 +116,12 @@ describe("帧 reducer：流式消息", () => {
 				message: { role: "assistant", content: [], timestamp: 2000 },
 			},
 			upd({ type: "text_delta", contentIndex: 0, delta: "hi" }),
+			{ type: "oryn_entry_committed", messageId: "m1", entryId: "e1" },
 		]);
-		// 角色相同但时间戳不同：不覆盖
+		// 不是提交帧报的那条：不覆盖
 		s = applyEntries(s, {
 			entries: [
-				msgEntry("e0", { role: "assistant", content: [], timestamp: 1999 }),
+				msgEntry("e0", { role: "assistant", content: [], timestamp: 2000 }),
 			],
 		});
 		expect(s.liveMessage).not.toBeNull();
@@ -829,11 +830,14 @@ describe("转录推导", () => {
 			entries: [e1, e2, e3],
 			leafEntryId: "a1",
 		});
-		s = applyFrame(s, {
-			type: "message_start",
-			messageId: "x",
-			message: { role: "assistant", content: [], timestamp: 2 },
-		});
+		s = frames(s, [
+			{
+				type: "message_start",
+				messageId: "x",
+				message: { role: "assistant", content: [], timestamp: 2 },
+			},
+			{ type: "oryn_entry_committed", messageId: "x", entryId: "a1" },
+		]);
 		const items = buildTranscript(s).items;
 		const texts = items.flatMap((i) =>
 			i.kind === "message" ? [JSON.stringify(i.message.content)] : [],
@@ -1075,21 +1079,27 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 		timestamp: TS,
 	};
 	const live: OmpFrame[] = [
-		{ type: "message_start", message: delivery },
-		{ type: "message_end", message: delivery },
+		{ type: "message_start", messageId: "d1", message: delivery },
+		{ type: "message_end", messageId: "d1", message: delivery },
 	];
-	function customEntry(customType: string, ts: number): Entry {
+	const commit = (messageId: string, entryId: string): OmpFrame => ({
+		type: "oryn_entry_committed",
+		messageId,
+		entryId,
+	});
+	function customEntry(customType: string, ts: number, id?: string): Entry {
 		seq++;
+		const entryId = id ?? `c${seq}`;
 		const { role: _role, timestamp: _ts, ...rest } = delivery;
 		return {
 			seq,
 			file: "s.jsonl",
-			entryId: `c${seq}`,
+			entryId,
 			type: "custom_message",
 			ts,
 			payload: {
 				type: "custom_message",
-				id: `c${seq}`,
+				id: entryId,
 				timestamp: new Date(ts).toISOString(),
 				...rest,
 				customType,
@@ -1104,29 +1114,26 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 				(i.kind === "message" && i.message.role === "custom"),
 		).length;
 
-	it("实时帧先到、条目后到：条目清掉在途副本", () => {
-		let s = frames(initialThreadState(TID), live);
+	it("实时帧与提交帧先到、条目后到：条目清掉在途副本", () => {
+		let s = frames(initialThreadState(TID), [...live, commit("d1", "c-r")]);
 		expect(customRows(s)).toBe(1);
-		s = applyEntries(s, { entries: [customEntry("async-result", TS)] });
+		s = applyEntries(s, { entries: [customEntry("async-result", TS, "c-r")] });
 		expect(s.liveMessage).toBeNull();
 		expect(customRows(s)).toBe(1);
 	});
 
-	it("条目先到、实时帧后到（快照重放在途帧）：只渲染条目", () => {
+	it("条目先到、实时帧与提交帧后到（快照重放在途帧）：只渲染条目", () => {
 		let s = applyEntries(initialThreadState(TID), {
-			entries: [customEntry("async-result", TS)],
+			entries: [customEntry("async-result", TS, "c-r")],
 		});
-		s = frames(s, live);
+		s = frames(s, [...live, commit("d1", "c-r")]);
 		expect(customRows(s)).toBe(1);
 	});
 
-	it("customType 或时间戳不同的条目不算覆盖", () => {
-		let s = frames(initialThreadState(TID), live);
+	it("不是提交帧报的条目不算覆盖，customType 与时间戳相同也一样", () => {
+		let s = frames(initialThreadState(TID), [...live, commit("d1", "c-r")]);
 		s = applyEntries(s, {
-			entries: [
-				customEntry("async-notify", TS),
-				customEntry("async-result", TS + 1),
-			],
+			entries: [customEntry("async-result", TS, "c-other")],
 		});
 		expect(s.liveMessage).not.toBeNull();
 		expect(
@@ -1143,7 +1150,7 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 			("rowKey" in i && i.rowKey) || i.key,
 		]);
 
-	it("助手消息说完同一毫秒紧跟注入消息（都没有 messageId）、条目还没到：两行各有行键，助手消息不消失，条目到了沿用在途行键原地接替", () => {
+	it("助手消息说完同一毫秒紧跟注入消息、条目还没到：两行各有行键，助手消息不消失，条目到了沿用在途行键原地接替", () => {
 		const reply = {
 			role: "assistant",
 			content: [{ type: "text", text: "最终回答" }],
@@ -1151,9 +1158,10 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 		};
 		const advisor = { ...delivery, customType: "advisor" };
 		let s = frames(initialThreadState(TID), [
-			{ type: "message_start", message: reply },
-			{ type: "message_end", message: reply },
-			{ type: "message_start", message: advisor },
+			{ type: "message_start", messageId: "m-r", message: reply },
+			{ type: "message_end", messageId: "m-r", message: reply },
+			{ type: "message_start", messageId: "m-a", message: advisor },
+			commit("m-r", "a1"),
 		]);
 		const replyKey = s.landing[0]?.rowKey;
 		const advisorKey = s.liveMessage?.rowKey;
@@ -1164,7 +1172,10 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 			[advisorKey, advisorKey],
 		]);
 
-		s = frames(s, [{ type: "message_end", message: advisor }]);
+		s = frames(s, [
+			{ type: "message_end", messageId: "m-a", message: advisor },
+			commit("m-a", "c-a"),
+		]);
 		const replyEntry = msgEntry("a1", reply);
 		s = applyEntries(s, { entries: [replyEntry] });
 		expect(s.landing).toEqual([]);
@@ -1173,7 +1184,10 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 			[advisorKey, advisorKey],
 		]);
 
-		const advisorEntry = { ...customEntry("advisor", TS), parentId: "a1" };
+		const advisorEntry = {
+			...customEntry("advisor", TS, "c-a"),
+			parentId: "a1",
+		};
 		s = applyEntries(s, { entries: [advisorEntry] });
 		expect(s.liveMessage).toBeNull();
 		expect(keys(s)).toEqual([
@@ -1182,24 +1196,112 @@ describe("注入消息落盘为 custom_message：实时副本不重影", () => {
 		]);
 	});
 
-	it("同一毫秒相继的两条注入消息（customType 不同、都没有 messageId）落盘后仍是两个行键", () => {
+	it("同一毫秒相继的两条注入消息（customType 不同）落盘后仍是两个行键", () => {
 		const advisor = { ...delivery, customType: "advisor" };
 		const late = { ...delivery, customType: "lsp-late-diagnostics" };
 		let s = frames(initialThreadState(TID), [
-			{ type: "message_start", message: advisor },
-			{ type: "message_end", message: advisor },
-			{ type: "message_start", message: late },
-			{ type: "message_end", message: late },
+			{ type: "message_start", messageId: "m-a", message: advisor },
+			{ type: "message_end", messageId: "m-a", message: advisor },
+			{ type: "message_start", messageId: "m-l", message: late },
+			{ type: "message_end", messageId: "m-l", message: late },
+			commit("m-a", "c-a"),
+			commit("m-l", "c-l"),
 		]);
-		const first = customEntry("advisor", TS);
+		const first = customEntry("advisor", TS, "c-a");
 		const second = {
-			...customEntry("lsp-late-diagnostics", TS),
+			...customEntry("lsp-late-diagnostics", TS, "c-l"),
 			parentId: first.entryId,
 		};
 		s = applyEntries(s, { entries: [first, second] });
 		const rows = keys(s);
 		expect(rows.map(([k]) => k)).toEqual([`e${first.seq}`, `e${second.seq}`]);
 		expect(new Set(rows.map(([, rowKey]) => rowKey)).size).toBe(2);
+	});
+});
+
+describe("oryn_entry_committed", () => {
+	const commit = (messageId: string, entryId: string): OmpFrame => ({
+		type: "oryn_entry_committed",
+		messageId,
+		entryId,
+	});
+	const say = (messageId: string, timestamp: number): OmpFrame[] => {
+		const message = {
+			role: "assistant",
+			content: [{ type: "text", text: messageId }],
+			timestamp,
+		};
+		return [
+			{ type: "message_start", messageId, message },
+			{ type: "message_end", messageId, message },
+		];
+	};
+	const entryFor = (
+		id: string,
+		timestamp: number,
+		file = "s.jsonl",
+	): Entry => ({
+		...msgEntry(id, {
+			role: "assistant",
+			content: [{ type: "text", text: id }],
+			timestamp,
+		}),
+		file,
+	});
+
+	it("先提交帧后条目：时间戳不同也接替，行键沿用", () => {
+		let s = frames(initialThreadState(TID), [
+			...say("A", 100),
+			commit("A", "e1"),
+		]);
+		const rowKey = s.liveMessage?.rowKey;
+		expect(s.liveMessage?.entryId).toBe("e1");
+		const e = entryFor("e1", 999);
+		s = applyEntries(s, { entries: [e] });
+		expect(s.liveMessage).toBeNull();
+		expect(s.rowKeys[e.seq]).toBe(rowKey);
+	});
+
+	it("先条目后提交帧：提交帧到达时接替，行键沿用", () => {
+		let s = frames(initialThreadState(TID), say("A", 100));
+		const rowKey = s.liveMessage?.rowKey;
+		const e = entryFor("e1", 100);
+		s = applyEntries(s, { entries: [e] });
+		expect(s.liveMessage).not.toBeNull();
+		s = applyFrame(s, commit("A", "e1"));
+		expect(s.liveMessage).toBeNull();
+		expect(s.rowKeys[e.seq]).toBe(rowKey);
+	});
+
+	it("没有提交帧：role 与时间戳相同的条目也不接替", () => {
+		let s = frames(initialThreadState(TID), say("A", 100));
+		s = applyEntries(s, { entries: [entryFor("e1", 100)] });
+		expect(s.liveMessage).not.toBeNull();
+	});
+
+	it("子 agent 文件里 entryId 相同的条目不接替", () => {
+		let s = frames(initialThreadState(TID), [
+			...say("A", 100),
+			commit("A", "e1"),
+		]);
+		s = applyEntries(s, { entries: [entryFor("e1", 100, "s/sub.jsonl")] });
+		expect(s.liveMessage).not.toBeNull();
+	});
+
+	it("被挤进 landing 的消息：提交帧记上 entryId，条目到达后离开 landing，新消息仍在途", () => {
+		let s = frames(initialThreadState(TID), [
+			...say("A", 100),
+			{
+				type: "message_start",
+				messageId: "B",
+				message: { role: "assistant", content: [], timestamp: 200 },
+			},
+			commit("A", "e1"),
+		]);
+		expect(s.landing.map((m) => m.entryId)).toEqual(["e1"]);
+		s = applyEntries(s, { entries: [entryFor("e1", 100)] });
+		expect(s.landing).toEqual([]);
+		expect(s.liveMessage?.messageId).toBe("B");
 	});
 });
 

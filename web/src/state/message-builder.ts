@@ -12,6 +12,8 @@ export interface LiveMessage {
 	messageId?: string;
 	role: string;
 	timestamp?: number;
+	/** 提交帧（`oryn_entry_committed`）报的条目 id：该条目入库即接替本消息；未报时为 undefined。 */
+	entryId?: string;
 	/**
 	 * 转录行键：线程状态为每次 `message_start` 分配的唯一身份（`ThreadViewState.liveSerial`）。不由 messageId / 时间戳推出——
 	 * 同一毫秒相继开始的助手消息与注入消息可能都没有 messageId；条目接替时经 `ThreadViewState.rowKeys` 沿用。

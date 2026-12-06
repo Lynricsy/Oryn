@@ -5,7 +5,7 @@
  * - 一个线程可先后拥有多个主会话文件，按首次出现顺序拼接，文件之间插入「新会话」分隔。
  *   不是最后一个、且只有启动元数据（会话头、模型 / 思考级别、来源记录）的文件是进程在第一条回复前重启留下的，不渲染。
  * - 含叶子指针的文件沿 `parentId` 从叶子回溯到根得到活动分支；其它文件以其最后一条为叶子。
- * - 叠加层只渲染尚未被条目覆盖的在途消息（`(role,timestamp)`）与运行中工具（`toolCallId`）。
+ * - 叠加层只渲染尚未被条目接替的在途消息（提交帧报的条目 id 已入库即接替）与运行中工具（`toolCallId`）。
  * - 助手消息项带「走到它之前」的模型来源轨迹（`lib/turn-role.ts`），在途消息带分支末端的轨迹；回合头据此定身份。
  * - 表情回应（`lib/reaction.ts`）：可回应的用户消息之后的第一条助手消息是它的回复，回复项标 `reacts`，
  *   回复开头的 Emoji 记在用户消息项的 `reaction` 上；在途回复回应历史里的用户消息时，换掉那一项的副本。
@@ -32,7 +32,7 @@ import {
 import { isRecord } from "../tool-render/util";
 import type { JsonRecord } from "./message-builder";
 import type { LiveTool, Notice, ThreadViewState } from "./thread-reducer";
-import { entryCoversMessage, toolResultIdOf } from "./thread-reducer";
+import { toolResultIdOf } from "./thread-reducer";
 
 export type TranscriptItem =
 	| { kind: "session_divider"; key: string; file: string; seq: number }
@@ -408,8 +408,8 @@ export interface TranscriptHistory {
 	lastSeq: number;
 	/** 分支末端的来源轨迹（在途助手消息沿用）。 */
 	trail: SourceTrail;
-	/** 按时间戳分组的条目（消息条目取消息时间戳，注入消息条目取条目时间戳）：判断在途消息是否已被条目覆盖。 */
-	byTimestamp: Map<unknown, Entry[]>;
+	/** 主会话文件里条目的 id：在途消息的提交帧报出的条目已在其中即被接替，不再渲染。 */
+	mainEntryIds: Set<string>;
 	/** 还没等到回复的可回应用户消息在 `items` 里的下标：在途回复的回应记到它上面。 */
 	reactAt?: number;
 }
@@ -499,7 +499,7 @@ export function buildTranscriptHistory(
 		addReceipt(seen, it);
 	}
 	const toolResults = new Map<string, JsonRecord>();
-	const byTimestamp = new Map<unknown, Entry[]>();
+	const mainEntryIds = new Set<string>();
 	for (const e of s.entries) {
 		const id = toolResultIdOf(e);
 		if (id && isRecord(e.payload) && isRecord(e.payload.message)) {
@@ -507,18 +507,7 @@ export function buildTranscriptHistory(
 			const answer = resultAnswerOf(e.payload.message);
 			if (answer) addAnswer(seen, id, answer, e.seq);
 		}
-		const ts =
-			e.type === "custom_message"
-				? e.ts
-				: e.type === "message" &&
-						isRecord(e.payload) &&
-						isRecord(e.payload.message)
-					? e.payload.message.timestamp
-					: undefined;
-		if (ts === undefined) continue;
-		const group = byTimestamp.get(ts);
-		if (group) group.push(e);
-		else byTimestamp.set(ts, [e]);
+		if (isMainFile(e.file)) mainEntryIds.add(e.entryId);
 	}
 	const viewAnswers: ViewAnswers = new Map();
 	for (const [id, blocks] of seen)
@@ -572,7 +561,7 @@ export function buildTranscriptHistory(
 		interruptedTools: interruptedTools ?? NO_IDS,
 		lastSeq,
 		trail,
-		byTimestamp,
+		mainEntryIds,
 		reactAt,
 	};
 }
@@ -608,10 +597,7 @@ export function buildTranscript(
 	for (const live of inflight) {
 		if (
 			hiddenMessage(live.message) ||
-			(history.byTimestamp
-				.get(live.timestamp)
-				?.some((e) => entryCoversMessage(e, live)) ??
-				false)
+			(live.entryId !== undefined && history.mainEntryIds.has(live.entryId))
 		)
 			continue;
 		const item: MessageItem = {

@@ -133,6 +133,7 @@ const PUBLIC_FRAMES: Record<string, true> = {
 	message_start: true,
 	message_update: true,
 	message_end: true,
+	oryn_entry_committed: true,
 	tool_execution_start: true,
 	tool_execution_update: true,
 	tool_stream_update: true,
@@ -4400,13 +4401,13 @@ export class MockServer {
 			this.upsertThread({ ...t, activity });
 	}
 
-	/** 追加一条主会话条目（任意类型）并推送；叶子移到它。 */
+	/** 追加一条主会话条目（任意类型）并推送；叶子移到它。返回条目 id。 */
 	private appendRaw(
 		threadId: string,
 		type: string,
 		body: Json,
 		ts = Date.now(),
-	) {
+	): string {
 		const list = this.entries.get(threadId) ?? [];
 		const leaf = this.leafOf(threadId, list);
 		const id = (this.idSeq++).toString(16).padStart(8, "0");
@@ -4443,6 +4444,7 @@ export class MockServer {
 			},
 			threadId,
 		);
+		return id;
 	}
 
 	/** 线程的活动叶子（同 orynd 的 `leafEntryId`）：`switch_leaf` 移动过就按它（"" = 空分支），否则是最后一条会话条目。 */
@@ -4453,13 +4455,18 @@ export class MockServer {
 			?.entryId;
 	}
 
-	private appendEntry(threadId: string, message: Json) {
-		this.appendRaw(
+	private appendEntry(threadId: string, message: Json): string {
+		return this.appendRaw(
 			threadId,
 			"message",
 			{ message },
 			typeof message.timestamp === "number" ? message.timestamp : Date.now(),
 		);
+	}
+
+	/** 同 Core：在途消息落盘为条目后报提交帧，客户端据此让条目接替叠加层里的消息。 */
+	private commit(threadId: string, messageId: string, entryId: string) {
+		this.frame(threadId, { type: "oryn_entry_committed", messageId, entryId });
 	}
 
 	/** 回合里助手消息的模型字段：取线程当前的模型（切换后的新回合跑在新模型上）。 */
@@ -4868,7 +4875,7 @@ export class MockServer {
 
 	/**
 	 * `bg_9` 结束：最后一帧带终态，随后像 Core 一样交付：先推 `async-result` 的实时 message_start / message_end，
-	 * 再把同一条消息（同一个时间戳）落盘为 custom_message 条目——客户端得认出两者是同一条，不能渲染两遍。
+	 * 再把同一条消息落盘为 custom_message 条目并报提交帧——客户端据此认出两者是同一条，不能渲染两遍。
 	 */
 	private finishZooJob(status: "completed" | "cancelled") {
 		const job = this.zooJob;
@@ -4886,9 +4893,16 @@ export class MockServer {
 			status,
 		);
 		const message = { role: "custom", ...body, timestamp: job.endTime };
-		this.frame(TOOL_ZOO_THREAD, { type: "message_start", message });
-		this.frame(TOOL_ZOO_THREAD, { type: "message_end", message });
-		this.appendRaw(TOOL_ZOO_THREAD, "custom_message", body, job.endTime);
+		const messageId = `m${this.idSeq++}`;
+		this.frame(TOOL_ZOO_THREAD, { type: "message_start", messageId, message });
+		this.frame(TOOL_ZOO_THREAD, { type: "message_end", messageId, message });
+		const entryId = this.appendRaw(
+			TOOL_ZOO_THREAD,
+			"custom_message",
+			body,
+			job.endTime,
+		);
+		this.commit(TOOL_ZOO_THREAD, messageId, entryId);
 	}
 
 	private btwCancel(socket: MockSocket, threadId: string, id: string) {
@@ -5622,18 +5636,19 @@ export class MockServer {
 		this.desktop.turn(t.orbId, true);
 		if (!opts?.resume) {
 			const userMsg = { role: "user", content: text, timestamp: Date.now() };
+			const uid = `m${this.idSeq++}`;
 			this.frame(threadId, {
 				type: "message_start",
-				messageId: `m${this.idSeq++}`,
+				messageId: uid,
 				message: userMsg,
 			});
 			this.frame(threadId, {
 				type: "message_end",
-				messageId: `m${this.idSeq++}`,
+				messageId: uid,
 				message: userMsg,
 			});
 			await sleep(d);
-			this.appendEntry(threadId, userMsg);
+			this.commit(threadId, uid, this.appendEntry(threadId, userMsg));
 		}
 		if (t.kind === "assistant") {
 			const notice = xdevMountNotice(Date.now());
@@ -5731,7 +5746,7 @@ export class MockServer {
 			messageId: mid1,
 			message: msg1,
 		});
-		this.appendEntry(threadId, msg1);
+		this.commit(threadId, mid1, this.appendEntry(threadId, msg1));
 
 		this.frame(threadId, {
 			type: "tool_execution_start",
@@ -5925,7 +5940,7 @@ export class MockServer {
 			messageId: mid2,
 			message: msg2,
 		});
-		this.appendEntry(threadId, msg2);
+		this.commit(threadId, mid2, this.appendEntry(threadId, msg2));
 		await this.finishTurn(threadId, text);
 	}
 
@@ -6018,7 +6033,7 @@ export class MockServer {
 			...this.turnModel(threadId),
 		});
 		this.frame(threadId, { type: "message_end", messageId: mid, message: msg });
-		this.appendEntry(threadId, msg);
+		this.commit(threadId, mid, this.appendEntry(threadId, msg));
 		await this.finishTurn(threadId, "");
 	}
 }
