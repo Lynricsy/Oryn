@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,7 +69,9 @@ func TestSwapTransferHappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, rb, "旧 orb 保留，可回滚")
 	assert.Equal(t, x, rb.FromOrbID)
-	assert.Contains(t, w.o.Pauses(), x+" "+orbs.PauseFreeze)
+	// 冻结换下的 orb 在 done 提交之后（swapRebind 末尾），waitFinished 看到 done 时可能还没发出
+	require.Eventually(t, func() bool { return slices.Contains(w.o.Pauses(), x+" "+orbs.PauseFreeze) },
+		5*time.Second, 10*time.Millisecond, "换下的 orb 被冻结")
 	w.sourceKept(x)
 
 	cs := w.creates(v.ID)
