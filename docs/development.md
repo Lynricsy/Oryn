@@ -85,6 +85,8 @@ bun run accept:m33 -- --only T1,T8          # 只跑指定条目
 
 两者都起 `VITE_MOCK=1` 的 vite 开发服务器并用本机 Chromium 截图，不需要后端。
 
+截图与验收脚本在 bun 里直接导入 `src/mock/`（演示数据、mock 后端），所以 mock 的导入链不能（直接或间接）走进界面组件（`.tsx`）：组件树里有 `import.meta.glob` 之类只有 Vite 认识的写法，bun 加载时会直接报错。只依赖类型的纯 `.ts` 模块（如 `components/room/room-model.ts`）可以导入；mock 需要的常量或纯函数若定义在组件文件里，先搬进 `src/lib/`，组件和 mock 都从那里导入。
+
 README 的手机三联（`mobile-views`）与 iPhone Duo 双拼（`duo-views`）用 iOS 模拟器里真实 App 的截图：原生液态玻璃底栏与页头由 UIKit 绘制，浏览器里没有；Duo 在同一会话里先截合上时的外屏、再展开截内屏（横放），折叠由 duoctl 驱动（见 `web/src-tauri/ci/ios-sim.sh` 的 `duo_setup`）。原图由 GitHub Actions 的 [`readme-ios-shots`](../.github/workflows/readme-ios-shots.yml) 工作流产出（推送 `readme-shots/**` 分支或手动运行；脚本是 `web/src-tauri/ci/ios-readme-shots.sh`，演示数据与 `shots:readme` 同一份），下载产物后在本机合成：
 
 ```bash
