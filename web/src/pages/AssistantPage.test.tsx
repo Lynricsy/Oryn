@@ -442,17 +442,28 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(screen.queryByTestId("mainline-tabs")).toBeNull();
 	});
 
-	it("主线（expanded）：页头「现场面板」开关收起 / 展开现场列，收起时聊天是最右侧纸面", async () => {
+	it("主线（expanded）：页头「现场面板」开关收起 / 展开现场列，收起时聊天是最右侧纸面，备忘草稿不丢", async () => {
 		mount(`/assistant/${M9_IDS.main}`);
 		const s = await screen.findByTestId("screen");
+		const side = await screen.findByTestId("bot-side");
+		const notes = within(side).getByTestId("bot-side-notes");
+		await within(notes).findByTestId("bot-side-notes-preview");
+		fireEvent.click(within(notes).getByRole("button", { name: "备忘" }));
+		fireEvent.change(within(notes).getByRole("textbox", { name: "备忘" }), {
+			target: { value: "没保存的草稿" },
+		});
 		const toggle = within(s).getByRole("button", { name: "现场面板" });
 		fireEvent.click(toggle);
-		expect(screen.queryByTestId("bot-side")).toBeNull();
+		expect(side).not.toBeVisible();
 		expect(screen.getByTestId("screen")).toBe(s);
 		expect(s).toHaveAttribute("data-edge-right", "true");
 		fireEvent.click(toggle);
-		expect(await screen.findByTestId("bot-side")).toBeVisible();
+		expect(side).toBeVisible();
 		expect(s).toHaveAttribute("data-edge-right", "false");
+		expect(within(notes).getByRole("textbox", { name: "备忘" })).toHaveValue(
+			"没保存的草稿",
+		);
+		localStorage.removeItem("oryn.botSide.notesOpen");
 	});
 
 	it("备忘：在现场就地编辑；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {

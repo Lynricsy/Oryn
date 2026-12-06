@@ -481,6 +481,9 @@ function MainlineLayout({
 	const segments = useViewportSegments();
 	const chromeLeft = !useSidebarShown();
 	const sideOpen = useUi((s) => s.botSideOpen);
+	// 现场列首次展开后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没展开过就不挂（省掉它的查询）
+	const [sideMounted, setSideMounted] = useState(sideOpen);
+	if (sideOpen && !sideMounted) setSideMounted(true);
 	const [tab, setTab] = useState<MainTab>("chat");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Bot 时回到聊天标签
 	useEffect(() => setTab("chat"), [botId]);
@@ -517,17 +520,18 @@ function MainlineLayout({
 			</div>
 		);
 	if (bp === "expanded")
-		// 现场列收起时只去掉右列，聊天保持原位挂载（成为最右侧纸面）
+		// 现场列收起时聊天保持原位挂载（成为最右侧纸面），现场列隐藏而不卸载
 		return (
 			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
 				<div className="relative flex h-full min-w-0 flex-1">
 					{screen({ edgeRight: !sideOpen })}
 					{firstRun("top-14")}
 				</div>
-				{sideOpen && (
+				{sideMounted && (
 					<aside
 						data-testid="bot-side"
 						aria-label={t("botSide.label")}
+						hidden={!sideOpen}
 						className="ml-2 h-full w-80 shrink-0"
 					>
 						<Sheet inset className={`h-full overflow-hidden ${DC_SHEET_RIGHT}`}>
