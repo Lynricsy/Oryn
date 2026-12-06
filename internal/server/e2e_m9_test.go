@@ -53,7 +53,13 @@ func newM9Stack(t *testing.T) (*stack, string) {
 		// 没有网络命名空间的环境（如 CI runner）里代理端口落在宿主回环上：用空闲端口，避免与并行测试或本机服务撞上 7811
 		c.Coordinator.EgressPort = freeTCPPort(t)
 	})
-	if err := s.srv.Host.Check(context.Background()); err != nil {
+	// 栈启动时协调宿主可能正在拉起 / 换代主线的子进程：上一代的出站代理还没释放端口时 Check 短暂报「已被占用」，等它稳定
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if err = s.srv.Host.Check(context.Background()); err == nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil {
 		if os.Getenv("ORYN_REQUIRE_SANDBOX") == "1" {
 			t.Fatalf("协调宿主不可用（ORYN_REQUIRE_SANDBOX=1）：%v", err)
 		}
