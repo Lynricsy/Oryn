@@ -5958,3 +5958,14 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 - WS `cmd` 可带 `key`（`^[A-Za-z0-9_-]{8,64}$`，Web 每条命令随机 32 位十六进制）。同一线程上重发同一个 `key`：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发（`internal/threads/keyed.go`，每线程保留最近 256 个已结束的键，超过 256 KiB 的应答不保留）。只读命令（`get_*`、终端列表 / 快照）与同步拒绝的命令不记键。
 - 下发给 Core 的帧带 `orynKey`（客户端自带的一律删除）；Core（`oryn-v19.4.3-5` 起，`modes/rpc/oryn-command-dedupe.ts`）按它去重，控制面重启后浏览器重发也不会执行两次。Core 进程与控制面同时重启时没有任何记录，不去重。
 - Web 断线时不再立即拒绝在途命令（用户主动关闭除外），重连后在 `sub` 之后用同一个 `id` 与 `key` 重发；超时计时器照走。
+
+### `live.reset` 与活动快照
+
+- WS `live.reset{threadId, processEnded}`（匿名连接的 `WsPublicLiveReset` 不带该字段）：`processEnded` 为真表示 agent 进程已结束（退出、换代、所在 orb 删除、线程换到别的 orb），为假表示同一进程丢帧（`lost`）。
+- 子 agent 与后台任务的权威来源仍是 Core 的 `get_subagents` / `get_jobs`。Web 在 `live.reset`、每份 `thread.snapshot`、agent 转为就绪、orb 恢复时重取（`ThreadViewState.activityRev`）；进程确定不在（agent 已退出、线程没有 orb 或 orb 停机 / 失败 / 删除，`stores.ts` 的 `agentGone`），或应答取于最近一次 `processEnded` 之前（`procEndedAt`），这两份应答作废，转录里仍记为运行中的后台任务显示为已结束。
+
+### 条目提交帧
+
+- Core（`oryn-v19.4.3-8` 起，`modes/rpc/oryn-entry-commit.ts`）在消息的条目写进主会话文件后发 `{"type":"oryn_entry_committed","messageId","entryId"}`：每条发过 `message_end` 的消息至多一次，先于该回合 `agent_end`；没写进文件的消息（被拒绝的回合、空的错误回合、一轮上下文注入、新会话没有持久输出、写盘失败未恢复）没有。新会话首条 user 的提交帧随首个持久输出一起补报。不受 `set_event_filter` 影响；匿名连接放行（只带两个 id）。
+- 接收方规则：在途消息 M 被接替 ⇔ 收到 `commit{M, E}` 且条目 E 已入库，两种到达顺序都要处理，只认主会话文件（`file` 不含 `/`）的条目；不再按 `(role, timestamp)` 匹配。三处实现：控制面 `internal/threads/live.go`（提交帧随在途消息进快照，带给迟到的订阅者）、Web `state/thread-reducer.ts`（`applyEntryCommitted`，行键沿用）、CLI `cmd/oryn/attach.go`（`--exit-on-idle` 只等已报提交、尚未入库的条目，至多 `attachCommitWait`）。
+- 旧 Core 没有提交帧：在途消息要到下一个 `message_start`、`live.reset` 或重新订阅才清掉，`attach --exit-on-idle` 不等最后一条入库。
