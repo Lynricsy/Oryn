@@ -17,12 +17,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// pullGit 在 dir 里执行 git（固定身份、不读系统配置，可追加环境变量），失败即终止测试。
+// pullGit 在 dir 里执行 git（固定身份与提交时间、不读系统配置，可追加环境变量），失败即终止测试。
+// 时间固定：假源每次取回都会对同一工作区重新 commit-tree 快照，跨过秒边界时哈希会变，「再取一次不发 bundle」就不成立。
 func pullGit(t *testing.T, dir string, env []string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"), env...)
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		"GIT_AUTHOR_DATE=2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z"), env...)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
 	return strings.TrimSpace(string(out))
