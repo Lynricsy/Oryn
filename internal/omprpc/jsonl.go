@@ -27,6 +27,9 @@ const (
 // ErrLineTooLong 表示某一物理行超过了上限；该行剩余部分已被丢弃，读取可以继续。
 var ErrLineTooLong = errors.New("omprpc: jsonl line exceeds limit")
 
+// ErrEncodeFrame 表示 WriteFrame 编码失败（如无效的 json.RawMessage）：什么也没写出，连接仍可用。
+var ErrEncodeFrame = errors.New("omprpc: encode frame")
+
 // Reader 按行读取 JSONL。空行（含只有空白的行）被跳过，行尾的 `\r` 被去掉。
 type Reader struct {
 	br  *bufio.Reader
@@ -115,7 +118,7 @@ func (w *Writer) WriteFrame(v any) error {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		return fmt.Errorf("omprpc: encode frame: %w", err)
+		return fmt.Errorf("%w: %w", ErrEncodeFrame, err)
 	}
 	return w.writeLine(buf.Bytes())
 }

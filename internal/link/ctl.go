@@ -224,10 +224,11 @@ func (c *Ctl) Notify(method string, params any) error {
 	return nil
 }
 
-// writeErr 归类写失败：行超长只是这一帧的问题，连接仍可用；其余是流已断（也可能写了半行、行协议已乱），关闭连接并返回
-// errors.Is(err, ErrCtlClosed) 为真的错误。读循环发现断开之前写就可能先失败，调用方要能把它当断线，而不是对端报错。
+// writeErr 归类写失败：编码失败与行超长都发生在写流之前，只是这一帧的问题，连接仍可用；其余是底层流的写错误（流已断，
+// 也可能写了半行、行协议已乱），关闭连接并返回 errors.Is(err, ErrCtlClosed) 为真的错误。读循环发现断开之前写就可能
+// 先失败，调用方要能把它当断线，而不是对端报错。
 func (c *Ctl) writeErr(err error) error {
-	if errors.Is(err, omprpc.ErrLineTooLong) {
+	if errors.Is(err, omprpc.ErrLineTooLong) || errors.Is(err, omprpc.ErrEncodeFrame) {
 		return fmt.Errorf("link: ctl write: %w", err)
 	}
 	_ = c.Close()

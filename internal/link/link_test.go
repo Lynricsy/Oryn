@@ -568,3 +568,36 @@ func TestCtlWriteFailureIsClosed(t *testing.T) {
 	}
 	assert.ErrorIs(t, ctl.Notify("x", nil), ErrCtlClosed)
 }
+
+// okStream 的写总是成功并记下写出的字节，读一直阻塞到 Close。
+type okStream struct {
+	brokenStream
+	mu  sync.Mutex
+	out []byte
+}
+
+func (s *okStream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.out = append(s.out, p...)
+	return len(p), nil
+}
+
+// 编码失败（无效的 RawMessage）发生在写流之前：只让这一次调用失败，不关闭健康的连接，之后的通知照常写出。
+func TestCtlEncodeFailureKeepsConn(t *testing.T) {
+	s := &okStream{brokenStream: brokenStream{closed: make(chan struct{})}}
+	ctl := NewCtl(s, CtlHandlers{})
+	t.Cleanup(func() { _ = ctl.Close() })
+	bad := json.RawMessage(`{"a":`)
+	err := ctl.Call(context.Background(), "setup.run", bad, nil)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrCtlClosed)
+	err = ctl.Notify("x", bad)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrCtlClosed)
+	assert.Nil(t, ctl.Err(), "连接仍开着")
+	require.NoError(t, ctl.Notify("x", map[string]int{"a": 1}))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	assert.Equal(t, `{"method":"x","params":{"a":1}}`+"\n", string(s.out))
+}
