@@ -135,11 +135,12 @@ func (o *outbox) first() (outItem, bool) {
 	return o.items[0], true
 }
 
-// next 返回当前流上下一帧待写的帧。
+// next 返回当前流上下一帧待写的帧。溢出丢帧尚未声明（lost）时不给帧：之后的帧必须排在 start{lost:true} 之后，
+// 否则控制面会按丢帧前的位置给它编号（forward 的 takeLost 与 next 分两次取锁，溢出可能落在两者之间）。
 func (o *outbox) next() (outItem, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.sent >= len(o.items) {
+	if o.lost || o.sent >= len(o.items) {
 		return outItem{}, false
 	}
 	return o.items[o.sent], true

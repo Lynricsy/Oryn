@@ -677,6 +677,57 @@ func TestOutboxResume(t *testing.T) {
 	assert.False(t, ok, "只声明一次")
 }
 
+// 溢出落在 forward 的 takeLost 与 next 之间：未声明 lost 之前 next 不给帧，新缓冲的首帧只能排在 start{lost:true} 之后。
+func TestOutboxNextWaitsForLostDeclaration(t *testing.T) {
+	var o outbox
+	o.push(outItem{data: []byte("a")})
+	it, ok := o.next()
+	require.True(t, ok)
+	o.advance(it)
+	_, ok = o.takeLost()
+	require.False(t, ok)
+
+	o.push(outItem{data: make([]byte, maxBufferedFrames+1)}) // 两次取锁之间溢出
+	o.push(outItem{data: []byte("b")})
+	_, ok = o.next()
+	assert.False(t, ok, "lost 未声明时不得写出新缓冲的帧")
+
+	seq, ok := o.takeLost()
+	require.True(t, ok)
+	it, ok = o.next()
+	require.True(t, ok)
+	assert.Equal(t, seq, it.seq, "start 声明的序号就是随后写出的首帧")
+	assert.Equal(t, []byte("b"), it.data)
+}
+
+// 流打开期间溢出：控制面先收到 start{lost:true}，其序号恰是随后第一帧的序号。
+func TestAgentStreamOverflowOnlineOrder(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	startAgent(t, cp, thread1, nil)
+	st := waitAgentStream(t, cp)
+	cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
+	fr := readFrames(st)
+	th := rt.lookupThread(thread1)
+	require.NotNil(t, th)
+	th.mu.Lock()
+	epoch := th.epoch
+	th.mu.Unlock()
+
+	th.out.pushAll([]outItem{
+		{epoch: epoch, data: make([]byte, maxBufferedFrames+1)},
+		{epoch: epoch, data: []byte(`{"type":"notice","level":"info","message":"after-overflow"}`)},
+	})
+	th.wake()
+	fr.frameWith(t, "after-overflow", func(f json.RawMessage) bool { return strings.Contains(string(f), "after-overflow") })
+	starts := fr.starts()
+	require.Len(t, starts, 2, "帧到达之前已收到第二条 start")
+	assert.True(t, starts[1].Lost)
+	v, ok := helloRx.Load(rxKey(st.Header))
+	require.True(t, ok)
+	assert.Equal(t, starts[1].Seq, v.(uint64), "溢出后首帧按 start 声明的序号编号")
+}
+
 // 断线前写出但未确认的帧在新流上逐字节重写，且不声明 lost。
 func TestAgentStreamResendsUnacked(t *testing.T) {
 	cp := newFakeCP(t)
