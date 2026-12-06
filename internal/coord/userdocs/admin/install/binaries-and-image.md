@@ -40,9 +40,9 @@ docker pull ghcr.io/lynricsy/oryn-orb:<版本>     # 多架构，与二进制同
 
 ### 镜像标签
 
-GHCR 上的 `oryn-orb:<版本>` 每周重建一次，以跟进 Arch 的安全更新，同一个标签会指向新的构建。`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。
+GHCR 上的 `oryn-orb:<版本>` 每天重建一次，软件包全部升级到 Arch 当天的最新版本，Oryn 组件（`orbd`、`oryn`、Oryn Core）与该版本的服务端一致；同一个标签会指向新的构建。`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。
 
-重新 `docker pull` 之后，新建的环境才用新镜像，Provider 上的项目快照随之失效（见[快照与预热池](skill://oryn-docs/admin/backends/snapshots-pool.md)）。
+Docker Provider 每隔 `docker.pull_interval`（缺省 1 小时）重新拉取配置的标签，拉到新构建后，之后新建的环境就用新镜像，已有环境不受影响；Provider 上的项目快照随之失效重建（见[快照与预热池](skill://oryn-docs/admin/backends/snapshots-pool.md)），被替换下来、已无容器引用的旧镜像随下一次拉取清理。钉定到日期标签时标签不再变动，拉取不会带来新镜像。
 
 Docker Provider 的 `docker.image` 缺省是 `oryn-orb:dev`（从源码构建的镜像名）。用 GHCR 镜像时，要把它设为 `ghcr.io/lynricsy/oryn-orb:<版本>`，见[接入 Docker Provider](skill://oryn-docs/admin/install/docker-provider.md)。
 
@@ -74,7 +74,7 @@ git checkout v<版本>
 BASE=ghcr.io/lynricsy/oryn-orb:<版本> make image-vscode   # 产出 oryn-orb:<版本>-vscode；不给 BASE 时取 oryn-orb:dev
 ```
 
-派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。派生镜像只能留在本机，不要推送到任何公开仓库。底镜像更新后（每周重建或升级版本），要重新构建派生镜像。
+派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。派生镜像只能留在本机，不要推送到任何公开仓库。派生镜像是本机构建的，Provider 不会自动更新它：底镜像更新后（每天重建或升级版本），要重新构建派生镜像。
 
 ## 镜像大小与内容
 

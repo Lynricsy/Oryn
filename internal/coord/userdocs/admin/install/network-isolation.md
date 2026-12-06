@@ -91,7 +91,7 @@ Docker 驱动默认给每个环境加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 
 Chromium 与代码编辑器随环境镜像发布，要定期更新环境镜像以跟进安全更新：
 
-- 用 GHCR 镜像时，定期重新 `docker pull` 同一标签（每周重建）。
+- 用 GHCR 镜像时，Provider 按 `docker.pull_interval`（缺省 1 小时）自动重新拉取同一标签（每天重建）。
 - 从源码构建时，重跑 `make image`。
 - 用官方 VS Code 派生镜像时，在上面任一步之后重跑 `make image-vscode`。
 

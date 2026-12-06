@@ -36,7 +36,7 @@ flowchart LR
 | `orynd` | 控制面单二进制：REST + WebSocket、SQLite、Passkey 与设备配对、调度、协调沙箱、出站密钥注入代理、内嵌 Web 前端 | 控制面主机，以 `oryn` 系统用户运行 |
 | `oryn` | 命令行客户端与宿主机 Provider 执行器（`docker`、`firecracker`、脚本 `dispatch`） | 你的电脑；作为 Provider 时在宿主机上 |
 | `orbd` | 环境内守护进程：出站长连接回控制面，监督 Oryn Core，托管服务、桌面与本地出站代理；`--runner` 模式接入个人机器 | 环境镜像里；Runner 模式在你自己的机器上 |
-| 环境镜像 `oryn-orb` | Arch Linux 开发镜像，与二进制同版本发布在 GHCR（`ghcr.io/lynricsy/oryn-orb:<版本>`，多架构，每周重建）；也可在同一版本的源码里用 `make image` 构建 | Docker 宿主机 |
+| 环境镜像 `oryn-orb` | Arch Linux 开发镜像，与二进制同版本发布在 GHCR（`ghcr.io/lynricsy/oryn-orb:<版本>`，多架构，每天重建，Docker Provider 自动拉取新构建）；也可在同一版本的源码里用 `make image` 构建 | Docker 宿主机 |
 | 反向代理 | 为主域名与 Portal 泛域名提供 HTTPS | 控制面主机 |
 
 服务端发布包 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz` 里还有 `gemini-rerank`、`oryn-push-gateway` 与 `omp`，分别是 Hindsight 的重排适配器、自建推送网关与协调宿主用的 Oryn Core。

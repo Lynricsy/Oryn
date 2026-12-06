@@ -22,7 +22,7 @@ scripts/fetch-core.sh           # 按 core/source.json 下载并校验 omp 到 b
 make image                      # 构建 orb 镜像 oryn-orb:dev
 ```
 
-GHCR 上的 `oryn-orb:<版本>` 每周重建一次，以跟进 Arch 的安全更新，同一个标签会指向新的构建；`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。重新 `docker pull` 之后新建的 orb 才用新镜像，provider 上的项目快照随之失效（第 10 节）。下文的配置示例用 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时换成 `oryn-orb:dev`。
+GHCR 上的 `oryn-orb:<版本>` 每天重建一次，软件包全部升级到 Arch 当天的最新版本，`orbd`、`oryn` 与 Oryn Core 仍是该版本的组件；同一个标签会指向新的构建，`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。docker 驱动的 provider 每隔 `docker.pull_interval`（缺省 `1h`，`0` = 不检查）重新 `docker pull` 配置的镜像：拉到新构建后，之后新建的 orb 用新镜像，已有 orb 不受影响，provider 上的项目快照随之失效（第 10 节）；拉取成功后还会 `docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/Lynricsy/Oryn`，清理被替换下来、已无容器引用的旧 orb 镜像（快照镜像有名字，不受影响）。本机构建、从没拉取过的镜像（`oryn-orb:dev`、官方 VS Code 派生镜像）没有 RepoDigests，provider 不检查。下文的配置示例用 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时换成 `oryn-orb:dev`。
 
 #### 代码编辑器：VSCodium 与官方 VS Code
 
@@ -33,7 +33,7 @@ git checkout v<版本>
 BASE=ghcr.io/lynricsy/oryn-orb:<版本> make image-vscode   # 产出 oryn-orb:<版本>-vscode；不给 BASE 时取 oryn-orb:dev
 ```
 
-派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。产物只能留在本机，不要推送到任何公开仓库。底镜像更新后（每周重建或升级版本）要重新构建派生镜像。
+派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。产物只能留在本机，不要推送到任何公开仓库。派生镜像是本机构建的，provider 不会自动更新它：底镜像更新后（每天重建或升级版本）要重新构建派生镜像。
 
 orb 镜像解压后约 9.9 GB，官方 VS Code 派生镜像在此之上再加约 1.1 GB，Docker 数据盘需预留相应空间；Firecracker 根盘（第 12 节 `make fc-artifacts`）按镜像实际用量自动定大小。镜像内置 `/usr/local/share/oryn/desktop-apps.json` 应用清单与 `desktop-icons/` 图标目录；不含该清单的自定义镜像在桌面任务栏里只有内置的 Chromium。
 
@@ -222,6 +222,7 @@ orb_url: "http://172.17.0.1:7600"    # 注入 orb 的 ORYN_URL = docker0 地址 
 driver: docker
 docker:
   image: "ghcr.io/lynricsy/oryn-orb:<版本>"   # 从源码构建时为 oryn-orb:dev；官方 VS Code 派生镜像为 oryn-orb:<版本>-vscode
+  pull_interval: 1h                           # 定时重新拉取 image（GHCR 镜像每天重建）；0 = 不检查，本机构建的镜像不检查
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
@@ -326,7 +327,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 - docker 驱动给新容器加 `--security-opt seccomp=<orb-seccomp.json>`（`internal/providerrt/orb-seccomp.json`）：moby 默认配置末尾追加一条规则，放行 `clone` / `unshare` 建 user namespace，供 Chromium 自己的沙箱使用（mount、setns、clone3 仍按默认只给有 CAP_SYS_ADMIN 的进程）。`extra_run_args` 里自带 `seccomp` 选项时不追加。代价是 orb 内进程能建 user namespace，内核暴露面略增，与 Chrome 官方推荐的容器配置相同。
 - orbd 启动时探测能否建 user namespace：能则 Chromium 与代码编辑器带沙箱运行；不能（升级前建的旧容器、dispatch 驱动的机器）都退回 `--no-sandbox`（Chromium 保留警告条）。新建的 orb 才有沙箱。
 - 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（源文件 `images/orb/chromium-policy.json`，root 所有、权限 0644，不随 Profile 传播，运行时不改写）禁止安装扩展，并把代理固定指向 orbd 的本地转发器 `http://127.0.0.1:7824`（M36 之前是固定直连）。被注入的 agent 因此无法往共享 Profile 里植入扩展或代理设置；出口由转发器按控制面下发的配置决定，见下文「桌面浏览器出口代理」。这条策略防的是经 Profile 归档长期驻留：orb 里的 agent 有 sudo，挡不住正在运行的 agent 改动本机。
-- Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时定期重新 `docker pull` 同一标签（每周重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
+- Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时 provider 按 `docker.pull_interval` 自动重新拉取同一标签（每天重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
 
 ### 桌面浏览器出口代理（M36）
 

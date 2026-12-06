@@ -442,6 +442,26 @@ func TestDockerPidsLimit(t *testing.T) {
 	assert.Error(t, err, "非整数报错")
 }
 
+// docker.pull_interval：缺省 1 小时、显式 0 = 不检查、负数报错。
+func TestDockerPullInterval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "provider.yaml")
+	load := func(extra string) (Provider, error) {
+		require.NoError(t, os.WriteFile(path, []byte("url: http://127.0.0.1:7600\ntoken_file: /tmp/t\ndocker:\n  default_type: medium\n"+extra), 0o600))
+		return LoadProvider(path)
+	}
+
+	c, err := load("")
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, c.Docker.PullInterval.D())
+
+	c, err = load("  pull_interval: 0s\n")
+	require.NoError(t, err)
+	assert.Zero(t, c.Docker.PullInterval.D(), "显式 0 不回填默认值")
+
+	_, err = load("  pull_interval: -1m\n")
+	assert.ErrorContains(t, err, "docker.pull_interval -1m0s 不能为负")
+}
+
 // M14：github 上游地址的默认值、校验与结尾斜杠处理。
 func TestGitHubConfig(t *testing.T) {
 	d := DefaultOrynd()

@@ -931,6 +931,9 @@ type Docker struct {
 	DefaultType  string                `yaml:"default_type"`
 	// PidsLimit 是所有类型的 `docker run --pids-limit`（M11a 审查修复）；缺省 4096，0 = 不限。
 	PidsLimit int `yaml:"pids_limit"`
+	// PullInterval 是 provider 定时 `docker pull` Image 的间隔：标签指向新构建时，之后新建的 orb 用新镜像（GHCR 的
+	// oryn-orb:<版本> 每天重建）。缺省 DefaultPullInterval，0 = 不检查；本机构建、从没拉取过的镜像（没有 RepoDigests）跳过。
+	PullInterval Duration `yaml:"pull_interval"`
 	// Sandbox 是 docker 后端的 agent 沙箱设置（M30）。
 	Sandbox DockerSandbox `yaml:"sandbox"`
 }
@@ -972,6 +975,9 @@ func (s DockerSandbox) validate() []error {
 // DefaultPidsLimit 是 docker.pids_limit 的缺省值。
 const DefaultPidsLimit = 4096
 
+// DefaultPullInterval 是 docker.pull_interval 的缺省值。
+const DefaultPullInterval = Duration(time.Hour)
+
 // Dispatch 是 dispatch 驱动配置。
 type Dispatch struct {
 	Script string `yaml:"script"`
@@ -1001,7 +1007,7 @@ func DefaultDockerTypes() map[string]DockerType {
 func LoadProvider(path string) (Provider, error) {
 	c := Provider{
 		Driver:      "docker",
-		Docker:      Docker{Image: "oryn-orb:dev", DefaultType: "medium", PidsLimit: DefaultPidsLimit},
+		Docker:      Docker{Image: "oryn-orb:dev", DefaultType: "medium", PidsLimit: DefaultPidsLimit, PullInterval: DefaultPullInterval},
 		Firecracker: DefaultFirecracker(),
 	}
 	if err := decodeStrict(path, &c); err != nil {
@@ -1029,6 +1035,9 @@ func LoadProvider(path string) (Provider, error) {
 	errs = append(errs, validateDockerTypes(c.Docker.Types)...)
 	if c.Docker.PidsLimit < 0 {
 		errs = append(errs, fmt.Errorf("docker.pids_limit %d 不能为负（0 = 不限）", c.Docker.PidsLimit))
+	}
+	if c.Docker.PullInterval < 0 {
+		errs = append(errs, fmt.Errorf("docker.pull_interval %s 不能为负（0 = 不检查）", c.Docker.PullInterval.D()))
 	}
 	switch c.Driver {
 	case "docker":

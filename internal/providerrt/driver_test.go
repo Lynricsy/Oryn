@@ -41,10 +41,10 @@ case "$1 $2" in
   esac
   exit 0;;
 "image inspect")
-  # images/<名称> 第一行 = Id、第二行 = Size；否则 image 标志文件存在时任何镜像都存在。
+  # images/<名称> 第一行 = 「Id RepoDigests 个数」（个数可省）、第二行 = Size；否则 image 标志文件存在时任何镜像都存在。
   f="$FAKE_DOCKER_DIR/images/$5"
   if [ -f "$f" ]; then
-    case "$4" in *Size*) sed -n 2p "$f";; *) sed -n 1p "$f";; esac; exit 0
+    case "$4" in *Size*) sed -n 2p "$f";; *RepoDigests*) sed -n 1p "$f";; *) sed -n 1p "$f" | cut -d' ' -f1;; esac; exit 0
   fi
   if [ -f "$FAKE_DOCKER_DIR/image" ]; then
     case "$4" in *Size*) echo 100;; *) echo sha256:abc;; esac; exit 0
@@ -57,6 +57,11 @@ if [ "$1" = commit ]; then
   while [ -f "$FAKE_DOCKER_DIR/block.commit" ]; do sleep 0.02; done
   mkdir -p "$FAKE_DOCKER_DIR/images"
   printf 'sha256:snap\n%s\n' "$(cat "$FAKE_DOCKER_DIR/commit.size" 2>/dev/null || echo 100)" > "$FAKE_DOCKER_DIR/images/$last"
+fi
+# pull/<名称> 存在时 pull 把它装成 images/<名称>（模拟标签指向新构建）。
+if [ "$1" = pull ] && [ -f "$FAKE_DOCKER_DIR/pull/$last" ]; then
+  mkdir -p "$FAKE_DOCKER_DIR/images"
+  cp "$FAKE_DOCKER_DIR/pull/$last" "$FAKE_DOCKER_DIR/images/$last"
 fi
 if [ "$1" = create ]; then
   echo "ENV $ORYN_URL $ORYN_ORB_ID $ORYN_ORB_TOKEN${ORYN_NESTED_DOCKER:+ nested=$ORYN_NESTED_DOCKER}${ORYN_SANDBOX:+ sandbox=$ORYN_SANDBOX}${ORYN_LINK_VIA:+ via=$ORYN_LINK_VIA}" >> "$FAKE_DOCKER_DIR/log"
@@ -89,7 +94,8 @@ func newFakeDocker(t *testing.T) *fakeDockerEnv {
 func (f *fakeDockerEnv) set(t *testing.T, state string, image bool) {
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "state"), []byte(state), 0o644))
 	for _, n := range []string{"log", "image", "tokenfile.tar", "cpin.tar", "stdin", "seccomp.json", "seccomp.path", "images", "runtimes", "commit.size",
-		"runtime", "config.image", "ca.pem", "fail.commit", "fail.stop", "fail.start", "fail.unpause", "sandbox-inspect", "ps", "fail.network", "block.commit"} {
+		"runtime", "config.image", "ca.pem", "fail.commit", "fail.stop", "fail.start", "fail.unpause", "sandbox-inspect", "ps", "fail.network", "block.commit",
+		"pull", "fail.pull"} {
 		_ = os.RemoveAll(filepath.Join(f.dir, n))
 	}
 	if image {
@@ -491,6 +497,37 @@ func TestDockerBaseImageID(t *testing.T) {
 	now = now.Add(2 * time.Second)
 	assert.Equal(t, "sha256:base2", d.Info().BaseImageID, "过期后重读")
 	assert.Equal(t, 3, count())
+}
+
+// 定时拉取基础镜像：本机构建（没有 RepoDigests）的不去仓库查；拉到新构建后 baseImageId 立即重读并清理旧镜像；拉取失败不清理。
+func TestDockerRefreshImage(t *testing.T) {
+	fd := newFakeDocker(t)
+	ctx := context.Background()
+	baseInspect := "image inspect --format {{.Id}} oryn-orb:1"
+	inspect := "image inspect --format {{.Id}} {{len .RepoDigests}} oryn-orb:1"
+	pull := "pull -q oryn-orb:1"
+	prune := "image prune -f --filter label=" + orbImageSourceLabel
+	d := NewDocker(config.Docker{Image: "oryn-orb:1", DefaultType: "medium"})
+
+	fd.set(t, "missing", false)
+	fd.image(t, "oryn-orb:1", "sha256:local 0", 100)
+	d.refreshImage(ctx)
+	assert.Equal(t, []string{inspect}, fd.log(t), "本机构建的镜像不拉取")
+
+	fd.set(t, "missing", false)
+	fd.image(t, "oryn-orb:1", "sha256:old 1", 100)
+	assert.Equal(t, "sha256:old", d.baseImageID())
+	require.NoError(t, os.MkdirAll(filepath.Join(fd.dir, "pull"), 0o755))
+	fd.write(t, "pull/oryn-orb:1", "sha256:new 1\n100\n")
+	d.refreshImage(ctx)
+	assert.Equal(t, "sha256:new", d.baseImageID(), "不等 baseImageId 缓存过期")
+	assert.Equal(t, []string{baseInspect, inspect, pull, inspect, prune, baseInspect}, fd.log(t))
+
+	fd.set(t, "missing", false)
+	fd.image(t, "oryn-orb:1", "sha256:new 1", 100)
+	fd.write(t, "fail.pull", "")
+	d.refreshImage(ctx)
+	assert.Equal(t, []string{inspect, pull}, fd.log(t), "拉取失败不清理")
 }
 
 // 嵌套 Docker 的类型：加 --runtime 与 -e ORYN_NESTED_DOCKER（值经调用方环境传入），不加 --cap-drop；

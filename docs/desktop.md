@@ -150,14 +150,14 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 - 创建草稿 Release（标题 `Oryn <版本>`）。
 - 并行：
   - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`gemini-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
-  - 调用 `orb-image.yml`：amd64 与 arm64 各在原生 runner 上构建 orb 镜像并跑离线冒烟（确认没有内置微软官方 VS Code），推送后合成多架构的 `ghcr.io/<owner>/oryn-orb:<版本>` 与 `:<版本>-<UTC 日期>`。这个工作流每周一还会重建最近一个已发布 Release 的镜像，覆盖 `:<版本>`、另加新的日期标签，也可在 Actions 里手动指定 tag 重建。
+  - 调用 `orb-image.yml`：amd64 与 arm64 各在原生 runner 上构建 orb 镜像并跑离线冒烟（确认没有内置微软官方 VS Code），推送后合成多架构的 `ghcr.io/<owner>/oryn-orb:<版本>` 与 `:<版本>-<UTC 日期>`。这个工作流每天还会重建最近一个已发布 Release 的镜像（软件包升级到当天最新，Oryn 组件仍是该 Release 的版本），覆盖 `:<版本>`、另加新的日期标签；Docker Provider 按 `docker.pull_interval` 自动拉取。也可在 Actions 里手动指定 tag 重建。
   - 需要时调用 `desktop.yml`：分别构建 Linux x64（Ubuntu 22.04）、Windows x64、macOS arm64、macOS x64（独立架构，不打 universal），原生架构跑 `--smoke`，把安装包上传到 Release。
   - 需要时调用 `mobile.yml`：见 [mobile.md](mobile.md)「发版」。
 - 服务端与 orb 镜像必须成功；客户端只有「本次没选中」才允许跳过，选中了就必须成功。满足后发布 Release，否则 Release 停在草稿，修好后在 Actions 里「Re-run failed jobs」续跑。
 - 构建了桌面端时生成 `latest.json`（`web/scripts/updater-manifest.ts`）；不是预发布时再用它覆盖 `desktop-updater`，已安装的 App 随后会收到更新。没构建桌面端时不动更新通道。
 - 跳过了哪个客户端，就在 Release 说明末尾的「客户端」一节写明沿用哪个版本的安装包。
 
-只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每周重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
+只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每日重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 

@@ -17,7 +17,7 @@ sudo oryn provider preflight --config /etc/oryn/provider-fc.yaml
 
 - **严格解析。** 文件里出现未知键时 Provider 拒绝启动。
 - **未写的键取默认值。** 下表「默认值」一列就是不写该键时的取值；标「（必填）」的键没有默认值。
-- **启动时校验。** 取值不合法时 Provider 拒绝启动，并一次列出全部错误。`docker.types` 的 `runtime` / `nested_docker` 与 `docker.pids_limit` 总会校验；其余驱动专属的键只在 `driver` 选中该驱动时校验（例如 `firecracker.*` 只在 `driver: firecracker` 时校验）。
+- **启动时校验。** 取值不合法时 Provider 拒绝启动，并一次列出全部错误。`docker.types` 的 `runtime` / `nested_docker`、`docker.pids_limit` 与 `docker.pull_interval` 总会校验；其余驱动专属的键只在 `driver` 选中该驱动时校验（例如 `firecracker.*` 只在 `driver: firecracker` 时校验）。
 - **规格表整表替换。** `docker.types` 与 `firecracker.types` 不写时取默认的 `small`、`medium`、`large` 三档；写了就只有你写的类型，不与默认合并。
 
 ## 驱动
@@ -71,6 +71,7 @@ Provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名（`https
 | `docker.types.<名称>.nested_docker` | 布尔 | `false` | `nested_docker` 为 true 时该类型的 orb 内由 orbd 监督 dockerd；要求 `runtime` 为 sysbox-runc。 约束：要求 `runtime` 为 `sysbox-runc`；不支持特权模式。 |
 | `docker.default_type` | 字符串 | `medium` | 未指定类型时使用的规格名称。 约束：`driver: docker` 时须是 `types` 里的名称。 |
 | `docker.pids_limit` | 整数 | `4096` | `pids_limit` 是所有类型的 `docker run --pids-limit`（审查修复）；缺省 4096，0 = 不限。 约束：不能为负（`0` = 不限）。 |
+| `docker.pull_interval` | 时长 | `1h` | Provider 定时重新 `docker pull` `docker.image` 的间隔（启动时先拉一次）。GHCR 的 `oryn-orb:<版本>` 每天重建，标签指向新构建后，之后新建的环境就用新镜像，已有环境不受影响，项目快照随基础镜像变化失效重建；每次拉取成功后清理被替换下来、已无容器引用的旧环境镜像。本机构建、从没拉取过的镜像（如 `make image` 的 `oryn-orb:dev`、官方 VS Code 派生镜像）不检查。只对 `driver: docker` 生效。 约束：不能为负（`0` = 不检查）。 |
 | `docker.sandbox.enabled` | 布尔 | `false` | 是否让这个 Docker Provider 提供 Agent 沙箱（`backend: docker`）。为 `false` 时 `network`、`dns`、`socket_dir` 不校验。开启前要重建镜像（`make image`）。 |
 | `docker.sandbox.network` | 字符串 | 空 | `network` 是 egress 模式接入的 docker 网络（由 deploy/docker/oryn-sbx-net.sh 建立）；`enabled` 时必填。 约束：`enabled` 时必填；Provider 预检与启动时要求 `docker network inspect <network>` 成功。 |
 | `docker.sandbox.dns` | 字符串列表 | `[]` | `dns` 是 egress 模式的 --dns，每项须是 IP。 约束：每项须是 IP。 |

@@ -38,6 +38,7 @@ docker:
 | `token_file` | 上一步写出的令牌文件 |
 | `orb_url` | 注入环境的 `ORYN_URL`，环境里的 `orbd` 用它连回控制面。写 docker0 网桥地址加 `orynd.yaml` 里 `listen` 的第二项 |
 | `docker.image` | 环境镜像：[安装二进制与镜像](skill://oryn-docs/admin/install/binaries-and-image.md)里拉取的 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时为 `oryn-orb:dev`（缺省值） |
+| `docker.pull_interval` | 定时重新拉取 `docker.image` 的间隔，缺省 `1h`，`0` = 不检查。GHCR 镜像每天重建，Provider 拉到新构建后，之后新建的环境就用它；本机构建的镜像不检查 |
 
 Provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名 `https://oryn.example.com`，环境经反代建立 link。全部键见 [`provider.yaml` 配置参考](skill://oryn-docs/reference/config/provider-yaml.md)。
 
