@@ -626,7 +626,7 @@ describe("AssistantPane：它派出的（M48）", () => {
 		]);
 	});
 
-	it("revealBotWorkers：收起的分组展开并滚进侧栏可视区；compact 打开下沉侧栏", () => {
+	it("revealBotWorkers：派出的线程树滚进侧栏可视区；compact 打开下沉侧栏", () => {
 		seed();
 		window.innerWidth = 390;
 		const scrollTo = vi.fn();
@@ -641,15 +641,10 @@ describe("AssistantPane：它派出的（M48）", () => {
 		const p = pane();
 		p.scrollTo = scrollTo;
 		Object.defineProperty(p, "scrollTop", { value: 20, configurable: true });
-		fireEvent.click(
-			within(group() as HTMLElement).getByRole("button", {
-				name: /它派出的/,
-			}),
-		);
-		expect(workerLinks()).toHaveLength(0);
 		act(() => revealBotWorkers("bot_primary"));
 		expect(uiStore.getState().sidebarOpen).toBe(true);
 		expect(workerLinks()).toHaveLength(5);
+		expect(screen.getByRole("region", { name: "它派出的" })).toBe(group());
 		expect(scrollTo).toHaveBeenCalledWith(
 			expect.objectContaining({ top: 516 }),
 		);

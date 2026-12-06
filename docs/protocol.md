@@ -5602,7 +5602,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 侧栏收件箱入口的角标 `inboxBadgeCount(threads, now, botCards)` = 等你处理 + 已完成未读 + 出错的线程数 + Bot 卡数。托盘 `host-status` 口径不变。
 - **助手分区侧栏**：
   - 顶部（滚动区之外）在所有 Bot 合计的 `waiting` 非空时一行「N 件等你」→ `/inbox`。这里的 N 含 worker，与收件箱 Bot 节不同（那里 worker 计在线程节）。
-  - 当前 Bot 的主线行、电脑行之下是「它派出的」：`originBotId` 是它的未归档工作线程（`lib/bot-workers.ts`），行复用线程分区的 `ThreadRow`（不带子线程树）。活的（等你 > 出错 > 工作中 > 准备中，同状态按最后一次提示，不随 agent 干活换位）全显示，其余按最近活动最多 3 条，末尾「再显示 N 个」。没有 worker 时整组不渲染。`revealBotWorkers(botId)` 让侧栏露出、切到该 Bot、展开分组并滚进可视区。
+  - 当前 Bot 的主线行下面直接挂「它派出的」子树（不设分组标题，引导线同线程分区的子线程树 `TreeBranch`；没有主线行时平铺），再下是电脑行：`originBotId` 是它的未归档工作线程（`lib/bot-workers.ts`），行复用线程分区的 `ThreadRow`（不带子线程树）。活的（等你 > 出错 > 工作中 > 准备中，同状态按最后一次提示，不随 agent 干活换位）全显示，其余按最近活动最多 3 条，末尾分支「再显示 N 个」。没有 worker 时整棵树不渲染。`revealBotWorkers(botId)` 让侧栏露出、切到该 Bot 并把这棵树滚进可视区。
 - **设置 → Bots → 某个 Bot**：电脑卡之后是只读的「能碰到什么」卡（`BotReachCard`）：
   - 顺序：电脑与工具（绑定、屏、借用的 Profile、技能、记忆、可折叠的工具组）→ 凭据与外部服务（密钥写「能调用、拿不到值」，env 模式另列「电脑上读得到值」，不用电脑的 Bot 写「碰不到」；GitHub；SSH，不用电脑时写连不上；联网，注明不管电脑；MCP）→ 守门人（档位、限额、规则条数）→ 两栏说明（「代码强制」与「只写在提示词里」）。
   - 全局项标「所有 Bot 共用」并链到对应设置页；`warn` 用警示色就地显示在对应的行里。

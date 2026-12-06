@@ -3,12 +3,14 @@
  * 多 Bot（M44）：最上面是 Bot 选择条（头像 + 名字 + 主线有未读时的未读点，主 Bot 在前；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
- * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面是「助手的电脑」
- * （M19；M44 起按 Bot：主 Bot 是 `/assistant/computer`，专职 Bot 是 `/assistant/b/<id>/computer`），电脑绑定为 `none` 时不显示
- * （绑定还没读到时只给主 Bot 显示）。其下是「它派出的」（M48）：当前 Bot 派出的未归档工作线程（`originBotId`，选择与排序见
- * `lib/bot-workers.ts`），行复用线程分区的 `ThreadRow`（不带子线程树）；活的全显示、其余最多 3 条，末尾「再显示 N 个」；
- * 没有 worker 时整组不渲染。分组是 `#bot-workers`（`data-testid="bot-workers"`），`revealBotWorkers(botId)` 让它展开并滚进侧栏
- * 可视区（不在助手分区或当前 Bot 不是它时先导航到该 Bot 的主线页）。再下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
+ * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面直接挂「它派出的」（M48）：
+ * 当前 Bot 派出的未归档工作线程（`originBotId`，选择与排序见 `lib/bot-workers.ts`），像 Orca 的侧栏那样画成主线行的子树
+ * （同线程分区子线程树的引导线，不设分组标题；没有主线行时平铺），行复用线程分区的 `ThreadRow`（不带子线程树）；
+ * 活的全显示、其余最多 3 条，末尾分支「再显示 N 个」；没有 worker 时整组不渲染。这棵树是 `#bot-workers`
+ * （带名字的 `<section>`、`data-testid="bot-workers"`），`revealBotWorkers(botId)` 让它滚进侧栏可视区（不在助手分区或当前 Bot 不是它时
+ * 先导航到该 Bot 的主线页）。再下是「助手的电脑」（M19；M44 起按 Bot：主 Bot 是 `/assistant/computer`，专职 Bot 是
+ * `/assistant/b/<id>/computer`），电脑绑定为 `none` 时不显示（绑定还没读到时只给主 Bot 显示）。
+ * 再下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
  * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
  * 主人与几个 Bot 的群聊房间（M46）在 Bot 选择条之下自成一组「房间」（不跟随当前 Bot）：行 = 成员头像叠（aria-hidden）+ 房间名
@@ -94,7 +96,7 @@ import {
 	useActiveThreads,
 	useNow,
 } from "./pane-parts";
-import { ThreadRow } from "./ThreadsPane";
+import { ThreadRow, TreeBranch } from "./ThreadsPane";
 
 type Archive = (threadId: string) => Promise<void>;
 /** 对话行（含主线）的右键菜单登记，挂在行链接上。 */
@@ -453,19 +455,28 @@ function RoomsGroup({
 	);
 }
 
+/** worker 行挂在主线行下面时的缩进（rem）：状态图标落在主线头像中线右侧，拐线与线程分区的子线程树同长。 */
+const WORKER_DEPTH = 1.25;
+/** 主线行头像的中线（`NAV_ROW` 的 pl-2 + 22px 头像框的一半，减去半根线宽）。 */
+const MAIN_GUIDE_LEFT = "calc(0.5rem + 10px)";
+
 /**
- * 「它派出的」（M48）：当前 Bot 派出的未归档工作线程。精确选择（`useShallow`）：别的线程流式更新不重渲染这一组。
- * 没有 worker 时不渲染。`revealBotWorkers` 的请求在这里落地（`revealable`：此刻在助手分区）：展开分组，
+ * 「它派出的」（M48）：当前 Bot 派出的未归档工作线程，像 Orca 的侧栏那样直接挂在主线行下面成一棵树
+ * （同线程分区子线程树的引导线），不另设分组标题；没有主线行时平铺。精确选择（`useShallow`）：别的线程流式更新不重渲染这一组。
+ * 没有 worker 时不渲染。`revealBotWorkers` 的请求在这里落地（`revealable`：此刻在助手分区）：
  * 不在侧栏可视区时滚过去（只滚侧栏自己的滚动区，不用 scrollIntoView）。索引还没到时请求留着，到了再处理。
  */
 function BotWorkers({
 	botId,
 	now,
+	attached,
 	revealable,
 	scroller,
 }: {
 	botId: string;
 	now: number;
+	/** 上面有主线行：画成它的子树 */
+	attached: boolean;
 	revealable: boolean;
 	scroller: RefObject<HTMLDivElement | null>;
 }): ReactNode {
@@ -474,9 +485,8 @@ function BotWorkers({
 		useShallow((s) => selectBotWorkers(s.threads, botId)),
 	);
 	const loaded = useIndex((s) => s.loaded);
-	const [open, setOpen] = useState(true);
 	const [expanded, setExpanded] = useState(false);
-	// 待滚动的请求序号（0 = 没有）：展开分组的那次渲染提交后再量位置
+	// 待滚动的请求序号（0 = 没有）：渲染提交后再量位置
 	const [scrollTo, setScrollTo] = useState(0);
 	const box = useRef<HTMLDivElement>(null);
 	const reveal = useBotWorkersReveal();
@@ -486,9 +496,7 @@ function BotWorkers({
 	useEffect(() => {
 		if (pending === null) return;
 		settleBotWorkersReveal(pending);
-		if (!has) return;
-		setOpen(true);
-		setScrollTo(pending);
+		if (has) setScrollTo(pending);
 	}, [pending, has]);
 	useLayoutEffect(() => {
 		const el = box.current;
@@ -504,36 +512,52 @@ function BotWorkers({
 	}, [scrollTo, scroller]);
 	if (!has) return null;
 	const { shown, hidden } = splitBotWorkers(workers, expanded);
+	const depth = attached ? WORKER_DEPTH : 0;
+	const items: { key: string; node: ReactNode }[] = shown.map((th) => ({
+		key: th.id,
+		node: <ThreadRow thread={th} depth={depth} now={now} />,
+	}));
+	if (hidden > 0)
+		items.push({
+			key: "more",
+			node: (
+				<button
+					type="button"
+					data-testid="bot-workers-more"
+					// 文字与 worker 标题对齐：缩进 + 14px 状态图标 + 8px 间距
+					style={{ paddingLeft: `calc(${0.5 + depth}rem + 22px)` }}
+					className="flex h-8 w-full items-center rounded-lg pr-2 text-left text-faint text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+					onClick={() => setExpanded(true)}
+				>
+					{t("assistantPane.workersMore", { count: hidden })}
+				</button>
+			),
+		});
 	return (
-		<div
+		// pt-0.5：第一根拐线从主线头像下沿起笔，不压在头像上
+		<section
 			ref={box}
 			id="bot-workers"
+			aria-label={t("assistantPane.workers")}
 			data-testid="bot-workers"
 			data-bot={botId}
-			className="mt-1"
+			className={attached ? "pt-0.5" : "mt-1"}
 		>
-			<Group
-				title={t("assistantPane.workers")}
-				icon={<GroupIcon name="paperPlane" />}
-				count={workers.length}
-				open={open}
-				onOpenChange={setOpen}
-			>
-				{shown.map((th) => (
-					<ThreadRow key={th.id} thread={th} now={now} />
-				))}
-				{hidden > 0 && (
-					<button
-						type="button"
-						data-testid="bot-workers-more"
-						className="flex h-8 items-center rounded-lg pr-2 pl-[30px] text-left text-faint text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
-						onClick={() => setExpanded(true)}
+			{items.map(({ key, node }, i) =>
+				attached ? (
+					<TreeBranch
+						key={key}
+						left={MAIN_GUIDE_LEFT}
+						width="calc(1rem - 9px)"
+						last={i === items.length - 1}
 					>
-						{t("assistantPane.workersMore", { count: hidden })}
-					</button>
-				)}
-			</Group>
-		</div>
+						{node}
+					</TreeBranch>
+				) : (
+					<div key={key}>{node}</div>
+				),
+			)}
+		</section>
 	);
 }
 
@@ -639,6 +663,14 @@ export const AssistantPane = memo(function AssistantPane({
 				{main && (
 					<MainRow botId={botId} thread={main} now={now} archive={archive} />
 				)}
+				<BotWorkers
+					key={botId}
+					botId={botId}
+					now={now}
+					attached={Boolean(main)}
+					revealable={inAssistant}
+					scroller={scroller}
+				/>
 				{hasComputer && (
 					<NavLink
 						to={botComputerPath(botId)}
@@ -661,13 +693,6 @@ export const AssistantPane = memo(function AssistantPane({
 						</span>
 					</NavLink>
 				)}
-				<BotWorkers
-					key={botId}
-					botId={botId}
-					now={now}
-					revealable={inAssistant}
-					scroller={scroller}
-				/>
 				<button
 					type="button"
 					className={`${LIST_ROW} disabled:opacity-50 disabled:hover:bg-transparent`}

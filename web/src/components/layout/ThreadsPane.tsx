@@ -220,6 +220,7 @@ export const ThreadRow = memo(function ThreadRow({
 	thread: Thread;
 	/** 父线程 id → 子线程；每一层都从这里取，fork 再 fork 的后代逐级缩进 */
 	childMap?: ReadonlyMap<string, Thread[]>;
+	/** 缩进层级：每级 1rem（可取小数，挂在别的行下面时按父行图标对齐） */
 	depth?: number;
 	/** 已渲染的祖先（防止数据里出现环时无限递归） */
 	ancestors?: ReadonlySet<string>;
@@ -356,19 +357,12 @@ export const ThreadRow = memo(function ThreadRow({
 				)}
 			</NavLink>
 			{kids.map((c, i) => (
-				<div key={c.id} className="relative">
-					<span
-						aria-hidden
-						className="pointer-events-none absolute -top-2 z-[1] h-6 rounded-bl-[6px] border-border-strong border-b-[1.5px] border-l-[1.5px]"
-						style={{ left: guideLeft, width: "calc(1rem - 9px)" }}
-					/>
-					{i < kids.length - 1 && (
-						<span
-							aria-hidden
-							className="pointer-events-none absolute top-4 bottom-0 z-[1] border-border-strong border-l-[1.5px]"
-							style={{ left: guideLeft }}
-						/>
-					)}
+				<TreeBranch
+					key={c.id}
+					left={guideLeft}
+					width="calc(1rem - 9px)"
+					last={i === kids.length - 1}
+				>
 					<ThreadRow
 						thread={c}
 						childMap={childMap}
@@ -376,11 +370,45 @@ export const ThreadRow = memo(function ThreadRow({
 						ancestors={seen}
 						now={now}
 					/>
-				</div>
+				</TreeBranch>
 			))}
 		</>
 	);
 });
+
+/**
+ * 树的一个分支：子行前的圆角拐线（从上一行图标下沿接到本行中线），不是最后一个时竖线继续往下接下一个分支。
+ * `left` 是竖线的位置（父行图标的中线），`width` 是拐线横向伸到子行图标前的长度。
+ */
+export function TreeBranch({
+	left,
+	width,
+	last,
+	children,
+}: {
+	left: string;
+	width: string;
+	last: boolean;
+	children: ReactNode;
+}): ReactNode {
+	return (
+		<div className="relative">
+			<span
+				aria-hidden
+				className="pointer-events-none absolute -top-2 z-[1] h-6 rounded-bl-[6px] border-border-strong border-b-[1.5px] border-l-[1.5px]"
+				style={{ left, width }}
+			/>
+			{!last && (
+				<span
+					aria-hidden
+					className="pointer-events-none absolute top-4 bottom-0 z-[1] border-border-strong border-l-[1.5px]"
+					style={{ left }}
+				/>
+			)}
+			{children}
+		</div>
+	);
+}
 
 function ArchivedGroup({ now }: { now: number }) {
 	const { t } = useTranslation();

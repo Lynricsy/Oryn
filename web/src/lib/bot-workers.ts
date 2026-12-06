@@ -72,9 +72,9 @@ const revealStore = createStore<{ request: BotWorkersReveal | null }>(() => ({
 let revealSeq = 0;
 
 /**
- * 让侧栏露出某 Bot 的「它派出的」分组：侧栏不在屏上时打开（expanded 取消收起，medium 推入列、compact 下沉侧栏 /
+ * 让侧栏露出某 Bot 的「它派出的」子树：侧栏不在屏上时打开（expanded 取消收起，medium 推入列、compact 下沉侧栏 /
  * 双段抽屉打开），再记一个请求。助手分区侧栏（常驻挂载）收到后：不在助手分区或当前 Bot 不是它时导航到该 Bot 的主线页；
- * 是它时展开分组、滚进侧栏可视区并消费请求。该 Bot 没有 worker 时请求被消费、什么也不做。
+ * 是它时把子树滚进侧栏可视区并消费请求。该 Bot 没有 worker 时请求被消费、什么也不做。
  */
 export function revealBotWorkers(botId: string): void {
 	const ui = uiStore.getState();
