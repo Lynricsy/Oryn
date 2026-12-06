@@ -2446,7 +2446,6 @@ func (e LinkCtlGithubPrepareReportParamsLevel) Valid() bool {
 
 // Defines values for LinkCtlMethod.
 const (
-	MethodAgentGap            LinkCtlMethod = "agent.gap"
 	MethodAgentStart          LinkCtlMethod = "agent.start"
 	MethodAgentStatus         LinkCtlMethod = "agent.status"
 	MethodAgentStop           LinkCtlMethod = "agent.stop"
@@ -2509,8 +2508,6 @@ const (
 // Valid indicates whether the value is a known member of the LinkCtlMethod enum.
 func (e LinkCtlMethod) Valid() bool {
 	switch e {
-	case MethodAgentGap:
-		return true
 	case MethodAgentStart:
 		return true
 	case MethodAgentStatus:
@@ -11467,14 +11464,6 @@ type LinkBrowserProxyReply struct {
 	Ok      bool    `json:"ok"`
 }
 
-// LinkCtlAgentGapParams 断连期间帧缓冲溢出，实时状态不连续
-type LinkCtlAgentGapParams struct {
-	// ThreadID `T-<uuidv7>`
-	//
-	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
-	ThreadID ThreadID `json:"threadId"`
-}
-
 // LinkCtlAgentMemory M16：本次 agent 启用 Hindsight 记忆（字段缺省 = 不启用）。orbd 写 `--config` 覆盖文件（`memory.backend: hindsight`、
 // `hindsight.globalScope: true`），注入 `HINDSIGHT_API_URL=http://127.0.0.1:7811/memory/t/<threadId>`、`HINDSIGHT_BANK_ID=oryn`、
 // `HINDSIGHT_SCOPING=per-project-tagged`、`NO_PROXY`；有 `project` 时注入 `ORYN_HINDSIGHT_PROJECT`，`autoRetain` 为假时注入
@@ -12035,7 +12024,7 @@ type LinkCtlLibrarySyncResult struct {
 
 // LinkCtlMethod `ctl` 方法（括号内为方向与形态）：
 // `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
-// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`agent.gap`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
+// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
 // `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 // `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 // `terminal.gap`（orbd→orynd 通知，M3）；
@@ -12081,7 +12070,7 @@ type LinkCtlMetricsSampleParams = OrbMetricSample
 type LinkCtlNotification struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
-	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`agent.gap`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
+	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
 	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
@@ -12297,7 +12286,7 @@ type LinkCtlRequest struct {
 
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
-	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`agent.gap`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
+	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
 	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
@@ -12939,9 +12928,13 @@ type LinkRunnerInfo struct {
 	Hostname string      `json:"hostname"`
 }
 
-// LinkStreamAgent agent 启动时由 orbd 开；orbd→orynd 为重组后的 omp 逻辑帧，orynd→orbd 为写入 omp stdin 的命令帧（一行一个 JSON）
+// LinkStreamAgent agent 启动时由 orbd 开；orbd→orynd 为重组后的 omp 逻辑帧，orynd→orbd 为写入 omp stdin 的命令帧（一行一个 JSON）。
+// 帧与命令带序号和确认，控制行 `type` 以 `oryn_link_` 开头，见 internal/agentlink。
+// `proc` 是这条流上的命令要送达的进程代（`<boot>.<epoch>`），`cmdRx` 是 orbd 在该进程代的各条流上已读入的命令行数。
 type LinkStreamAgent struct {
-	T LinkStreamAgentT `json:"t"`
+	CmdRx *int64           `json:"cmdRx,omitempty"`
+	Proc  string           `json:"proc"`
+	T     LinkStreamAgentT `json:"t"`
 
 	// ThreadID `T-<uuidv7>`
 	//

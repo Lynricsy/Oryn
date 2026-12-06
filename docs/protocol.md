@@ -2082,7 +2082,7 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
   - `worktree.remove`：`LinkCtlWorktreeRemoveParams{dir}` → `LinkCtlWorktreeRemoveResult{ok, branchKept?}`。`dir` 须在登记里（否则 `not_found`）；`git worktree remove`（不带 `--force`，有未提交改动 → `worktree_dirty`，`message` 为 git 的 stderr）；随后 `git branch -d`（不带 `-D`，失败则 `branchKept: true`）；从登记里删掉。
 - `LinkCtlAgentStartParams.cwd`：runner 形态必填，且须等于或位于某个 `--dir` 或已登记的 worktree 之下（按 `EvalSymlinks` 判断，否则 `dir_not_served`）；`sessionDir`、`fs.copyTree`、`fs.move` 的路径须在 `$HOME/.oryn/threads/` 之下。M21 起：runner 在本进程收到首个 `omphome.apply` 之前对 `agent.start` 回 ctl 错误 `config_pending`（「等待控制面下发 omp 配置」）；agent 以 `PI_CONFIG_DIR=.oryn/omp`、`ORYN_ISOLATE_USER_SOURCES=1` 启动（清除继承的 `PI_CODING_AGENT_DIR` / `PI_PROFILE` / `OMP_PROFILE`）。按线程交付的项目层与 SSH 公钥见 M16、M18 对应小节。
 - runner 形态不处理的方法回 `not_supported`：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`、`portal.configure`、`profile.mode`（以及 `computer.*`）；`omphome.apply` 自 M21 起受理（写 `$HOME/.oryn/omp/agent` 与全局 SSH 配置，忽略 `projectConfig`）。`portal` / `desk` 流直接关闭。
-- runner 的 link 上控制面只受理允许清单（M11 审查修复，M21 扩充）：请求只有 `entries.cursors`、`entries.append`、`artifact.call`（M14：调用方线程按 Runner 范围只看得到自己的 artifact）与 `library.put`（M21：扩展工具 `oryn_library_put` 经只认 `artifact.call` 与 `library.put` 两个方法的 `~/.oryn/orbd/runner.sock` 转来，见 M13 文件库节），其余（`thread.*`、`schedule.*`、`project.scripts.*`、`github.*`、`ssh.call` 等）回 ctl 错误 `runner_unsupported`，不进处理器；通知只有 `hello`、`agent.status`、`agent.gap`、`terminal.gap`、`entries.reset`、`entries.reset_done`、`metrics.sample`，其余记日志后丢弃。
+- runner 的 link 上控制面只受理允许清单（M11 审查修复，M21 扩充）：请求只有 `entries.cursors`、`entries.append`、`artifact.call`（M14：调用方线程按 Runner 范围只看得到自己的 artifact）与 `library.put`（M21：扩展工具 `oryn_library_put` 经只认 `artifact.call` 与 `library.put` 两个方法的 `~/.oryn/orbd/runner.sock` 转来，见 M13 文件库节），其余（`thread.*`、`schedule.*`、`project.scripts.*`、`github.*`、`ssh.call` 等）回 ctl 错误 `runner_unsupported`，不进处理器；通知只有 `hello`、`agent.status`、`terminal.gap`、`entries.reset`、`entries.reset_done`、`metrics.sample`，其余记日志后丢弃。（`agent.gap` 已删除：缓冲溢出改由 agent 流的 `oryn_link_start{lost:true}` 声明，见「可续传 agent 流」一节。）
 - link 鉴权通过后先登记（此后 `Kick` 能找到它），再复核令牌（provider 未停用、哈希未换、orb 未删除且仍接受 link），复核通过才处理 ctl；复核失败的 link 对请求回 `unauthorized` 并关闭。runner 离线定时器与 link 登记在同一把锁下判定，已经开始提交 `stopped` 的定时器会让新 link 等它提交完再处理 hello（随后经 hello 回到 ready）。
 - hello 字段收紧（截断，不拒绝 link）：`features` 保留前 32 个合法项（非空、≤64B、无控制字符）；`runner.dirs` 保留前 64 个合法项（绝对路径、≤4096B、无控制字符），`name` 去控制字符、≤255B；`hostname`、`os`、`arch`、`orbdVersion`、`agentVersion` 去控制字符、按 UTF-8 边界截到 ≤255B。落库、视图与 live features 都用收紧后的值。
 - ctl 错误码新增：`not_supported`、`dir_not_served`、`worktree_dirty`、`runner_unsupported`，以及 M21 的 `config_pending`。
@@ -5933,3 +5933,22 @@ M49 新端点对助手（Bot）的定级：
 |`rate_limited`|工具错误|新用途：`item_add` / `item_update` 每对话每 10 分钟超过 60 次|
 |`not_found`|404|新用途：事项、建议、整理改动、主题版本、备忘旧版、私有日志不存在或不属于该 Bot|
 |`not_implemented`|501|新用途：巡视服务未装配|
+
+## 可续传 agent 流
+
+orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号和确认，断线后从对端确认的位置续发（实现：`internal/agentlink`、`internal/orbdrt/agent.go`、`internal/threads/agent.go`）。
+
+- **流头** `LinkStreamAgent{t, threadId, proc, cmdRx}`：`proc = <boot>.<epoch>`，`boot` 是 orbd 进程启动时生成的 16 位十六进制随机串，`epoch` 是线程的进程代；`cmdRx` 是 orbd 在该 `proc` 的各条流上已读入的命令行数。没有 `proc` 的流（旧 orbd）使线程失败，原因提示重建 orb 或升级 Runner。
+- **控制行**（`type` 以 `oryn_link_` 开头，不占序号、不交给 omp）：
+
+|方向|行|含义|
+|---|---|---|
+|控制面 → orbd|`{"type":"oryn_link_hello","rx":n}`|流上第一行；`rx` 是控制面已处理的、同一 `boot` 的最大帧序号（没有记录时为 0）|
+|orbd → 控制面|`{"type":"oryn_link_start","seq":n,"lost":b}`|下一帧的序号；收到 hello 后先写，缓冲溢出后再写一次；`lost` 为真表示 `seq` 之前有帧没有送达|
+|控制面 → orbd|`{"type":"oryn_link_ack","rx":n}`|已处理到帧序号 `n`（每 128 帧或最迟 250ms 一次）|
+|orbd → 控制面|`{"type":"oryn_link_ack","rx":n}`|该 `proc` 已读入 `n` 行命令|
+
+- 帧序号在一个 `boot` 内单调递增、跨进程代不归零；orbd 保留已写未确认的帧，新流按 hello 的 `rx` 丢弃已确认的、其余重写；旧进程代的帧确认完之前不换流。命令序号每个 `proc` 从 1 起；控制面保留已写未确认的命令行，新流的 `proc` 相同时按流头 `cmdRx` 丢弃已送达的、其余重写，`proc` 不同时清空。
+- 进程换代由流头的 `proc` 直接判定：上一条流的进程就绪过、新流 `proc` 不同时，控制面按旧进程退出结算一次（在途命令得到 `agent exited`）。
+- `lost`（替代已删除的 `agent.gap` 通知）：控制面挂起实时缓冲，等同一进程的 `get_state` 重新同步；orbd 同时重放仍待答的交互。
+- 客户端经 WS 发来的 `oryn_link_*` 命令一律 `invalid_frame`。

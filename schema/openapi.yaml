@@ -22702,11 +22702,16 @@ components:
         t: { type: string, enum: [ctl] }
     LinkStreamAgent:
       type: object
-      description: 'agent 启动时由 orbd 开；orbd→orynd 为重组后的 omp 逻辑帧，orynd→orbd 为写入 omp stdin 的命令帧（一行一个 JSON）'
-      required: [t, threadId]
+      description: |
+        agent 启动时由 orbd 开；orbd→orynd 为重组后的 omp 逻辑帧，orynd→orbd 为写入 omp stdin 的命令帧（一行一个 JSON）。
+        帧与命令带序号和确认，控制行 `type` 以 `oryn_link_` 开头，见 internal/agentlink。
+        `proc` 是这条流上的命令要送达的进程代（`<boot>.<epoch>`），`cmdRx` 是 orbd 在该进程代的各条流上已读入的命令行数。
+      required: [t, threadId, proc]
       properties:
         t: { type: string, enum: [agent] }
         threadId: { $ref: '#/components/schemas/ThreadId' }
+        proc: { type: string }
+        cmdRx: { type: integer, format: int64, minimum: 0 }
     LinkStreamEgress:
       type: object
       description: 每个出站代理连接一条；之后为裸 HTTP/1.1 字节流
@@ -22832,7 +22837,7 @@ components:
       description: |
         `ctl` 方法（括号内为方向与形态）：
         `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
-        `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`agent.gap`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
+        `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
         `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
         `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
         `terminal.gap`（orbd→orynd 通知，M3）；
@@ -22876,7 +22881,6 @@ components:
         - entries.reset
         - entries.reset_done
         - agent.status
-        - agent.gap
         - setup.log
         - metrics.sample
         - setup.run
@@ -22935,7 +22939,6 @@ components:
         - MethodEntriesReset
         - MethodEntriesResetDone
         - MethodAgentStatus
-        - MethodAgentGap
         - MethodSetupLog
         - MethodMetricsSample
         - MethodSetupRun
@@ -23170,12 +23173,6 @@ components:
             `exited` 且是崩溃（带 restartsLeft）时：进程退出时正处在回合中（收到过 agent_start、还没有终结的 agent_end）。
             orbd 已在会话文件末尾为悬挂的工具调用补了出错的 toolResult（details.orynInterrupted = true），并追加一条
             `customType: oryn-agent-crash` 的 custom_message（details: exitCode、stderrTail、interruptedTools）。
-    LinkCtlAgentGapParams:
-      type: object
-      description: 断连期间帧缓冲溢出，实时状态不连续
-      required: [threadId]
-      properties:
-        threadId: { $ref: '#/components/schemas/ThreadId' }
     LinkCtlTerminalGapParams:
       type: object
       description: |
