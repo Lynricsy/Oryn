@@ -19,7 +19,7 @@ func TestLiveMessageAndToolLifecycle(t *testing.T) {
 
 	l.ApplyFrame(raw(`{"type":"agent_start"}`))
 	assert.Equal(t, StateWorking, l.Status(true, false, nil))
-	l.ApplyFrame(raw(`{"type":"message_start","message":{"role":"assistant","timestamp":100}}`))
+	l.ApplyFrame(raw(`{"type":"message_start","messageId":"m1","message":{"role":"assistant","timestamp":100}}`))
 	l.ApplyFrame(raw(`{"type":"message_update","message":{"role":"assistant"}}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_update","toolCallId":"c1"}`))
@@ -30,12 +30,14 @@ func TestLiveMessageAndToolLifecycle(t *testing.T) {
 	assert.JSONEq(t, `{"type":"tool_execution_update","toolCallId":"c1","n":2}`, string(frames[3]))
 	assert.Len(t, l.Subagents(), 1)
 
-	// 时间戳不匹配的条目不清除
-	l.ApplyEntry("message", raw(`{"message":{"role":"assistant","timestamp":99}}`))
-	assert.Len(t, l.LiveFrames(), 4)
-	l.ApplyEntry("message", raw(`{"message":{"role":"assistant","timestamp":100}}`))
+	// 只认提交帧报的条目 id：时间戳相同、id 不同的条目不清除
+	l.ApplyFrame(raw(`{"type":"oryn_entry_committed","messageId":"m1","entryId":"e1"}`))
+	assert.Len(t, l.LiveFrames(), 5, "提交帧随在途消息保留")
+	l.ApplyEntry("e0", "message", raw(`{"message":{"role":"assistant","timestamp":100}}`))
+	assert.Len(t, l.LiveFrames(), 5)
+	l.ApplyEntry("e1", "message", raw(`{"message":{"role":"assistant","timestamp":100}}`))
 	assert.Len(t, l.LiveFrames(), 2, "消息被条目覆盖")
-	l.ApplyEntry("message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":101}}`))
+	l.ApplyEntry("", "message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":101}}`))
 	assert.Empty(t, l.LiveFrames())
 	assert.Empty(t, l.Subagents(), "父工具清除时子 agent 一并清除")
 
@@ -59,14 +61,14 @@ func TestLiveMessageAndToolLifecycle(t *testing.T) {
 func TestLiveLateToolFramesAfterToolResult(t *testing.T) {
 	l := NewLive()
 	l.ApplyFrame(raw(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`))
-	l.ApplyEntry("message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":1}}`))
+	l.ApplyEntry("", "message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":1}}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_update","toolCallId":"c1","partialResult":{"details":{"trace":"x"}}}`))
 	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"c1","result":{"details":{"trace":"x"}}}`))
 	assert.Empty(t, l.LiveFrames(), "迟到帧不重建已清除的槽位")
 
 	// 只记最近 doneToolsCap 个：更早的 id 被淘汰，内存有界
 	for i := range doneToolsCap {
-		l.ApplyEntry("message", raw(fmt.Sprintf(`{"message":{"role":"toolResult","toolCallId":"d%d","timestamp":1}}`, i)))
+		l.ApplyEntry("", "message", raw(fmt.Sprintf(`{"message":{"role":"toolResult","toolCallId":"d%d","timestamp":1}}`, i)))
 	}
 	l.ApplyFrame(raw(`{"type":"tool_execution_end","toolCallId":"c1"}`))
 	assert.Len(t, l.LiveFrames(), 1)
@@ -77,19 +79,37 @@ func TestLiveLateToolFramesAfterToolResult(t *testing.T) {
 	assert.Empty(t, l.doneTools)
 }
 
-// 注入消息（后台任务交付等）落盘为 custom_message 条目：按 customType + 条目时间戳清掉在途帧，迟到订阅者不再重放出重影。
-func TestLiveCustomMessageCoveredByCustomEntry(t *testing.T) {
+// 在途消息只由提交帧（oryn_entry_committed）报的条目 id 接替：提交帧与条目先后不定，两种顺序都清除；
+// 条目里的 role / timestamp 与帧不同也照样接替（不再按时间戳认）；已被顶替的消息的提交帧不动新的在途消息。
+func TestLiveCommitEitherOrder(t *testing.T) {
 	l := NewLive()
-	l.ApplyFrame(raw(`{"type":"message_start","message":{"role":"custom","customType":"async-result","timestamp":1763881804123}}`))
-	l.ApplyFrame(raw(`{"type":"message_end","message":{"role":"custom","customType":"async-result","timestamp":1763881804123}}`))
-	require.Len(t, l.LiveFrames(), 2)
+	// 先提交帧后条目（custom_message 条目走同一条路）
+	l.ApplyFrame(raw(`{"type":"message_start","messageId":"m1","message":{"role":"custom","customType":"async-result","timestamp":100}}`))
+	l.ApplyFrame(raw(`{"type":"message_end","messageId":"m1","message":{"role":"custom","customType":"async-result","timestamp":100}}`))
+	l.ApplyFrame(raw(`{"type":"oryn_entry_committed","messageId":"m1","entryId":"e1"}`))
+	frames := l.LiveFrames()
+	require.Len(t, frames, 3)
+	assert.JSONEq(t, `{"type":"oryn_entry_committed","messageId":"m1","entryId":"e1"}`, string(frames[2]))
+	l.ApplyEntry("e1", "custom_message", raw(`{"type":"custom_message","customType":"other","timestamp":"2020-01-01T00:00:00Z"}`))
+	assert.Empty(t, l.LiveFrames())
 
-	l.ApplyEntry("custom_message", raw(`{"type":"custom_message","customType":"async-notify","timestamp":"2025-11-23T07:10:04.123Z"}`))
-	assert.Len(t, l.LiveFrames(), 2, "customType 不同不清除")
-	l.ApplyEntry("custom_message", raw(`{"type":"custom_message","customType":"async-result","timestamp":"2025-11-23T07:10:04.124Z"}`))
-	assert.Len(t, l.LiveFrames(), 2, "时间戳不同不清除")
-	l.ApplyEntry("custom_message", raw(`{"type":"custom_message","customType":"async-result","timestamp":"2025-11-23T07:10:04.123Z"}`))
-	assert.Empty(t, l.LiveFrames(), "同一条交付落盘后在途帧清除")
+	// 先条目后提交帧
+	l.ApplyEntry("e2", "message", raw(`{"message":{"role":"user","timestamp":5}}`))
+	l.ApplyFrame(raw(`{"type":"message_start","messageId":"m2","message":{"role":"assistant","timestamp":200}}`))
+	l.ApplyFrame(raw(`{"type":"message_end","messageId":"m2","message":{"role":"assistant","timestamp":200}}`))
+	assert.Len(t, l.LiveFrames(), 2, "提交帧未到，仍在途")
+	l.ApplyFrame(raw(`{"type":"oryn_entry_committed","messageId":"m2","entryId":"e2"}`))
+	assert.Empty(t, l.LiveFrames())
+
+	// 已被顶替：m3 的提交帧不动 m4
+	l.ApplyFrame(raw(`{"type":"message_start","messageId":"m3","message":{"role":"assistant","timestamp":300}}`))
+	l.ApplyFrame(raw(`{"type":"message_start","messageId":"m4","message":{"role":"assistant","timestamp":301}}`))
+	l.ApplyFrame(raw(`{"type":"oryn_entry_committed","messageId":"m3","entryId":"e3"}`))
+	frames = l.LiveFrames()
+	require.Len(t, frames, 1)
+	assert.Contains(t, string(frames[0]), `"messageId":"m4"`)
+	l.ApplyEntry("e3", "message", raw(`{"message":{"role":"assistant","timestamp":300}}`))
+	assert.Len(t, l.LiveFrames(), 1, "m3 的条目不接替 m4")
 }
 
 func TestLivePendingUI(t *testing.T) {
@@ -208,7 +228,7 @@ func TestLiveSubagentsKeyedByID(t *testing.T) {
 	assert.Equal(t, []string{"A", "B", "A.X"}, ids, "按首次出现顺序，取各自最新帧")
 
 	// 主会话里 c1 的结果到达：清掉 c1 派发的 A、B，以及 A 再派发的 A.X
-	l.ApplyEntry("message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":1}}`))
+	l.ApplyEntry("", "message", raw(`{"message":{"role":"toolResult","toolCallId":"c1","timestamp":1}}`))
 	assert.Empty(t, l.Subagents())
 }
 

@@ -199,9 +199,9 @@ func TestPromptSequenceAndSessionFile(t *testing.T) {
 	frames := h.until("session_settled")
 	assert.Equal(t, []string{
 		"agent_start",
-		"message_start", "message_update", "message_end",
+		"message_start", "message_update", "message_end", "oryn_entry_committed",
 		"tool_execution_start", "tool_execution_update", "tool_execution_end",
-		"message_start", "message_update", "message_end",
+		"message_start", "message_update", "message_end", "oryn_entry_committed",
 		"agent_end", "prompt_result", "session_settled",
 	}, types(frames))
 
@@ -269,13 +269,6 @@ func TestPromptSequenceAndSessionFile(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"user", "assistant", "toolResult", "assistant"}, roles)
-
-	// 条目中 assistant 消息的 (role, timestamp) 与 message_end 帧一致（实时缓冲的匹配键）。
-	var a1, a2 map[string]any
-	require.NoError(t, json.Unmarshal(msgs[1].Message, &a1))
-	require.NoError(t, json.Unmarshal(msgs[3].Message, &a2))
-	assert.Equal(t, ends[0]["timestamp"], a1["timestamp"])
-	assert.Equal(t, ends[1]["timestamp"], a2["timestamp"])
 
 	state, _ := h.call(map[string]any{"id": "g2", "type": "get_state"})
 	st := state["data"].(map[string]any)
@@ -594,4 +587,41 @@ func TestOrynKeyDedupe(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, users, "会话文件里只有一条 user 条目")
+}
+
+// 每条发过 message_end 且落盘的消息，在 message_end 之后、agent_end 之前恰有一条同 messageId 的 oryn_entry_committed，
+// 其 entryId 是会话文件里那条 message 条目的 id。
+func TestEntryCommittedFrames(t *testing.T) {
+	dir := t.TempDir()
+	h := start(t, []string{"--mode", "rpc-ui", "--session-dir", dir, "--delay", "1ms"}, nil)
+	open := handshake(t, h, dir)
+	r, _ := h.call(map[string]any{"id": "p1", "type": "prompt", "message": "hello there"})
+	require.Equal(t, true, r["success"], r)
+	frames := h.until("agent_end")
+
+	_, entries := readSession(t, open["sessionFile"].(string))
+	entryIDs := map[string]bool{}
+	for _, e := range entries {
+		if e.Type == "message" {
+			entryIDs[e.ID] = true
+		}
+	}
+	ended := map[string]bool{}  // messageId → 见过 message_end
+	commits := map[string]int{} // messageId → 提交帧数
+	for _, f := range frames {
+		mid, _ := f["messageId"].(string)
+		switch f["type"] {
+		case "message_end":
+			require.NotEmpty(t, mid)
+			ended[mid] = true
+		case "oryn_entry_committed":
+			assert.True(t, ended[mid], "提交帧在 message_end 之后：%v", f)
+			assert.True(t, entryIDs[f["entryId"].(string)], "entryId 是会话文件里的条目：%v", f)
+			commits[mid]++
+		}
+	}
+	require.NotEmpty(t, ended)
+	for mid := range ended {
+		assert.Equal(t, 1, commits[mid], "messageId %s 恰有一条提交帧", mid)
+	}
 }

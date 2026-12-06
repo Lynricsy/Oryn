@@ -83,6 +83,14 @@ func (t *turn) appendEntry(msg map[string]any) string {
 	return id
 }
 
+// commit 报告在途消息 mid 已落盘为条目 entryID（与 Core 的 oryn-entry-commit.ts 同形；写入失败没有 id 时不报）。
+// 走 emit 而不是 emitEvent：不受 set_event_filter 影响。
+func (t *turn) commit(mid, entryID string) {
+	if entryID != "" {
+		t.s.emit(map[string]any{"type": "oryn_entry_committed", "messageId": mid, "entryId": entryID})
+	}
+}
+
 // appendTitleUsage 追加一条分支外的 model_usage{purpose:"title"}（omp 生成标题的开销；FAKEOMP_MODEL_USAGE=1 时每个正常
 // 完成的默认回合在结束前调用）：parentId 为本回合的 user 条目、activeLeafId 为当前叶子，叶子不动；不计入 agent_end.messages。
 func (t *turn) appendTitleUsage(userEntryID string) {
@@ -173,7 +181,7 @@ func (t *turn) failTurn(errMsg string) {
 	mid := t.nextMessageID()
 	t.s.emitEvent(map[string]any{"type": "message_start", "message": msg, "messageId": mid})
 	t.s.emitEvent(map[string]any{"type": "message_end", "message": msg, "messageId": mid})
-	t.appendEntry(msg)
+	t.commit(mid, t.appendEntry(msg))
 	t.finishErr("error", errMsg)
 }
 
@@ -412,7 +420,7 @@ func (t *turn) streamAssistant(text string, tc *toolCall, stopReason string) boo
 		return false
 	}
 	t.s.emitEvent(map[string]any{"type": "message_end", "message": msg, "messageId": mid})
-	t.appendEntry(msg)
+	t.commit(mid, t.appendEntry(msg))
 	return true
 }
 

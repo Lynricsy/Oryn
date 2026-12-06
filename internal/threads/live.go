@@ -23,14 +23,11 @@ var pendingMethods = map[string]bool{"select": true, "confirm": true, "input": t
 // 它们不待答，但重新订阅的客户端需要当前值：按 key 保留最新帧，空内容即删除。
 var displayMethods = map[string]bool{"setStatus": true, "setWidget": true}
 
-type msgKey struct {
-	role       string
-	ts         int64
-	customType string // 注入消息（custom / hookMessage）落盘为 custom_message 条目，按它与时间戳认
-}
-
 // doneToolsCap 是记住的已完成工具调用 id 数：迟到帧紧跟在 toolResult 条目之后到达，只需覆盖最近的一批。
 const doneToolsCap = 256
+
+// ingestedCap 是记住的最近已入库主会话条目 id 数：提交帧晚于条目到达时据此立即清除，只需覆盖最近的一批。
+const ingestedCap = 256
 
 type toolSlot struct {
 	seq    int // 首次出现的顺序，快照按此排序
@@ -70,7 +67,12 @@ type Live struct {
 	seq int
 
 	openMessage []json.RawMessage
-	openKey     *msgKey
+	openID      string // openMessage 的 messageId
+	openEntry   string // 提交帧（oryn_entry_committed）报的条目 id（"" = 还没报）
+	// ingested / ingestedOrder 是最近已入库的主会话条目 id（按入库顺序，至多 ingestedCap 个）：
+	// 条目先于提交帧到达时，提交帧据此立即清除在途消息。条目通道不受帧缺口影响，Reset 不清。
+	ingested      map[string]struct{}
+	ingestedOrder []string
 
 	tools map[string]*toolSlot
 	// doneTools / doneOrder 是最近已被 toolResult 条目清除的工具调用（按清除顺序，至多 doneToolsCap 个）。
@@ -146,6 +148,7 @@ func NewLive() *Live {
 		subagents: map[string]*subSlot{},
 		pendingUI: map[string]uiSlot{},
 		displays:  map[string]uiSlot{},
+		ingested:  map[string]struct{}{},
 	}
 }
 
@@ -164,13 +167,13 @@ type frameHead struct {
 	StatusText  string            `json:"statusText"`
 	WidgetKey   string            `json:"widgetKey"`
 	WidgetLines []json.RawMessage `json:"widgetLines"`
+	MessageID   string            `json:"messageId"`
+	EntryID     string            `json:"entryId"`
 }
 
 type messageHead struct {
 	Role       string `json:"role"`
-	Timestamp  int64  `json:"timestamp"`
 	ToolCallID string `json:"toolCallId"`
-	CustomType string `json:"customType"`
 }
 
 // Effect 描述一帧对外可见的副作用，供线程服务决定是否刷新状态 / 广播。
@@ -200,11 +203,7 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 	switch h.Type {
 	case "message_start":
 		l.openMessage = []json.RawMessage{frame}
-		l.openKey = nil
-		var m messageHead
-		if json.Unmarshal(h.Message, &m) == nil && m.Role != "" {
-			l.openKey = &msgKey{m.Role, m.Timestamp, m.CustomType}
-		}
+		l.openID, l.openEntry = h.MessageID, ""
 	case "message_update":
 		if l.openMessage != nil {
 			l.openMessage = append(l.openMessage, frame)
@@ -215,13 +214,19 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 			// 避免迟到订阅者的 Snapshot.Agent.Live 膨胀至数 MB。
 			l.openMessage = []json.RawMessage{l.openMessage[0], frame}
 		}
-		if l.openKey != nil {
-			// message_end 携带完整消息，时间戳以它为准
-			var m messageHead
-			if json.Unmarshal(h.Message, &m) == nil && m.Role != "" {
-				l.openKey = &msgKey{m.Role, m.Timestamp, m.CustomType}
-			}
+	case "oryn_entry_committed":
+		// 紧跟 message_end，不单独算活动
+		eff.AgentActivity = false
+		if h.MessageID == "" || h.EntryID == "" || l.openMessage == nil || h.MessageID != l.openID {
+			break // 那条消息已被顶替或被 Reset 丢弃
 		}
+		if _, ok := l.ingested[h.EntryID]; ok {
+			l.clearMessage()
+			break
+		}
+		// 条目还没入库：记下映射，并让本帧随在途消息带给迟到的订阅者
+		l.openEntry = h.EntryID
+		l.openMessage = append(l.openMessage, frame)
 	case "tool_execution_start", "tool_execution_update", "tool_stream_update", "tool_execution_end":
 		if h.ToolCallID == "" {
 			break
@@ -348,11 +353,21 @@ func (l *Live) ApplyFrame(frame json.RawMessage) Effect {
 	return eff
 }
 
-// ApplyEntry 处理一条已提交的会话条目，清除被它覆盖的在途帧。
-func (l *Live) ApplyEntry(entryType string, payload json.RawMessage) {
-	if entryType == "custom_message" {
-		l.applyCustomEntry(payload)
-		return
+// ApplyEntry 处理一条已提交的会话条目，清除被它覆盖的在途帧。entryID 只对主会话文件的条目传入（子会话传 ""）：
+// 在途消息由提交帧报的条目 id 接替，不再按 (role, timestamp) 猜。
+func (l *Live) ApplyEntry(entryID, entryType string, payload json.RawMessage) {
+	if entryID != "" {
+		if _, ok := l.ingested[entryID]; !ok {
+			l.ingested[entryID] = struct{}{}
+			l.ingestedOrder = append(l.ingestedOrder, entryID)
+			if len(l.ingestedOrder) > ingestedCap {
+				delete(l.ingested, l.ingestedOrder[0])
+				l.ingestedOrder = l.ingestedOrder[1:]
+			}
+		}
+		if l.openEntry == entryID {
+			l.clearMessage()
+		}
 	}
 	if entryType != "message" {
 		return
@@ -363,32 +378,14 @@ func (l *Live) ApplyEntry(entryType string, payload json.RawMessage) {
 	if json.Unmarshal(payload, &e) != nil {
 		return
 	}
-	m := e.Message
-	if l.openKey != nil && l.openKey.role == m.Role && l.openKey.ts == m.Timestamp {
-		l.openMessage, l.openKey = nil, nil
-	}
-	if m.Role == "toolResult" && m.ToolCallID != "" {
+	if m := e.Message; m.Role == "toolResult" && m.ToolCallID != "" {
 		l.clearTool(m.ToolCallID)
 	}
 }
 
-// applyCustomEntry：注入消息（role custom / hookMessage）落盘为 custom_message 条目，没有 message 包裹；
-// Core 用消息自己的时间戳写条目的 ISO `timestamp`，与 customType 一起认出它覆盖的在途消息。
-func (l *Live) applyCustomEntry(payload json.RawMessage) {
-	k := l.openKey
-	if k == nil || (k.role != "custom" && k.role != "hookMessage") {
-		return
-	}
-	var e struct {
-		CustomType string    `json:"customType"`
-		Timestamp  time.Time `json:"timestamp"`
-	}
-	if json.Unmarshal(payload, &e) != nil || e.Timestamp.IsZero() {
-		return
-	}
-	if k.customType == e.CustomType && k.ts == e.Timestamp.UnixMilli() {
-		l.openMessage, l.openKey = nil, nil
-	}
+// clearMessage 丢弃在途消息及其提交映射。
+func (l *Live) clearMessage() {
+	l.openMessage, l.openID, l.openEntry = nil, "", ""
 }
 
 func (l *Live) clearTool(id string) {
@@ -510,7 +507,7 @@ func (l *Live) SetCrashed(v bool) { l.crashed = v }
 // Reset 丢弃全部在途帧（live.reset / agent 流丢帧 / agent 重启）；保留就绪与错误标志。展示类 UI 一并丢弃：agent 重启后
 // 新进程从零开始；gap 后同一进程由 orbd 在新流上重放当前值（见 orbdrt pendingUI）。
 func (l *Live) Reset() {
-	l.openMessage, l.openKey = nil, nil
+	l.clearMessage()
 	l.tools = map[string]*toolSlot{}
 	l.doneTools, l.doneOrder = map[string]struct{}{}, nil
 	l.subagents = map[string]*subSlot{}

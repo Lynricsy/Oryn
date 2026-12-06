@@ -263,7 +263,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		}
 		blobs = append(blobs, in.parsed.BlobRefs...)
 		if main {
-			t.live.ApplyEntry(in.parsed.Type, in.parsed.Payload)
+			t.live.ApplyEntry(in.entry.EntryID, in.parsed.Type, in.parsed.Payload)
 		}
 		if in.user {
 			msgs = appendUserMessage(msgs, in.entry, *in.parsed.TurnTS, now)

@@ -289,6 +289,12 @@ func TestThreadEndToEnd(t *testing.T) {
 		roles := entryRoles(t, page.Entries)
 		return len(roles) >= 4 && roles[0] == "user" && roles[len(roles)-1] == "assistant"
 	}, 10*time.Second, 20*time.Millisecond)
+	// 整回合结束、条目入库后叠加层清干净（fakeomp 的提交帧逐条接替在途消息）
+	late := e.dial("dev_c")
+	late.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	lateSnap := late.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	assert.Empty(t, lateSnap.Agent.Live, "回合结束后没有在途帧")
+	_ = late.ws.CloseNow()
 	got, err := e.svc.Get(ctx, th.ID)
 	require.NoError(t, err)
 	assert.True(t, got.Unread, "转入 idle 时无连接 focus → 未读")
@@ -889,5 +895,7 @@ func TestLiveResetCarriesProcessEnded(t *testing.T) {
 	a.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
 	a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
 	e.hub.LiveReset(th.ID, true)
-	a.next(func(m msg) bool { return m.Type == "live.reset" && strings.Contains(string(m.raw), `"processEnded":true`) })
+	a.next(func(m msg) bool {
+		return m.Type == "live.reset" && strings.Contains(string(m.raw), `"processEnded":true`)
+	})
 }

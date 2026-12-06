@@ -47,6 +47,8 @@ var publicFrameTypes = map[string]bool{
 	"message_start": true, "message_update": true, "message_end": true,
 	"tool_execution_start": true, "tool_execution_update": true, "tool_stream_update": true, "tool_execution_end": true,
 	"agent_start": true, "agent_end": true,
+	// 提交帧只带消息 id 与条目 id（条目匿名连接本来就能在 entries 里看到）：分享页据此清除在途消息
+	"oryn_entry_committed": true,
 }
 
 // PublicSub 描述一条匿名连接要看的分享。Backfill 打开公开范围内 after < seq ≤ upTo 的补发游标（范围在打开时固定），

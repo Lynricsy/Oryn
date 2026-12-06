@@ -208,11 +208,12 @@ func (t *turn) runSpecial(p promptReq, steps []specialStep) {
 	user := map[string]any{
 		"role": "user", "content": userContent(p.message, p.images), "attribution": "user", "timestamp": nowMs(),
 	}
-	t.appendEntry(user)
+	id := t.appendEntry(user)
 	t.s.emitEvent(map[string]any{"type": "agent_start"})
 	mid := t.nextMessageID()
 	t.s.emitEvent(map[string]any{"type": "message_start", "message": user, "messageId": mid})
 	t.s.emitEvent(map[string]any{"type": "message_end", "message": user, "messageId": mid})
+	t.commit(mid, id)
 	var lines []string
 	for _, st := range steps {
 		if !st.host {

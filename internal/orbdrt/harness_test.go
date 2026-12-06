@@ -620,9 +620,9 @@ func compress(ts []string) []string {
 }
 
 var turnTypes = []string{
-	"agent_start", "message_start", "message_update", "message_end",
+	"agent_start", "message_start", "message_update", "message_end", "oryn_entry_committed",
 	"tool_execution_start", "tool_execution_update", "tool_execution_end",
-	"message_start", "message_update", "message_end",
+	"message_start", "message_update", "message_end", "oryn_entry_committed",
 	"agent_end", "prompt_result", "session_settled",
 }
 
