@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -53,13 +52,7 @@ func newM9Stack(t *testing.T) (*stack, string) {
 		// 没有网络命名空间的环境（如 CI runner）里代理端口落在宿主回环上：用空闲端口，避免与并行测试或本机服务撞上 7811
 		c.Coordinator.EgressPort = freeTCPPort(t)
 	})
-	// 栈启动时协调宿主可能正在拉起 / 换代主线的子进程：上一代的出站代理还没释放端口时 Check 短暂报「已被占用」，等它稳定
-	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		if err = s.srv.Host.Check(context.Background()); err == nil || time.Now().After(deadline) {
-			break
-		}
-	}
-	if err != nil {
+	if err := s.srv.Host.Check(context.Background()); err != nil {
 		if os.Getenv("ORYN_REQUIRE_SANDBOX") == "1" {
 			t.Fatalf("协调宿主不可用（ORYN_REQUIRE_SANDBOX=1）：%v", err)
 		}
@@ -68,22 +61,12 @@ func newM9Stack(t *testing.T) (*stack, string) {
 	return s, dir
 }
 
-// freeTCPPort 挑一个当前空闲、且不在 Linux 临时端口范围（32768–60999）里的回环端口。
-// 内核分配的端口（127.0.0.1:0）会在关闭后被并行测试的出站连接当本地端口复用，协调宿主随后绑定时报「已被占用」；
-// 范围外的端口不会被出站连接占用。
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	for range 200 {
-		p := 20000 + rand.IntN(12000)
-		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
-		if err != nil {
-			continue
-		}
-		_ = ln.Close()
-		return p
-	}
-	t.Fatal("20000–31999 里找不到空闲端口")
-	return 0
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
 }
 
 // schedClock 是注入定时服务（与协调层）的假时钟：定时器按「登记时刻 + 时长」排队，Advance 拨动时钟并触发到期的。

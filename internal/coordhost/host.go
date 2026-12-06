@@ -107,6 +107,9 @@ type Host struct {
 	useNS     bool
 	abi       int
 	probeErr  error
+	// portMu 串行化 egressPortFree 的试绑定：并发的 Check（Run 启动时、GET /coordinator）各自临时 bind 同一端口时，
+	// 后一个会把前一个的探测当成「端口被别的进程占用」
+	portMu sync.Mutex
 
 	ompMu   sync.Mutex
 	ompKey  string // 上次校验通过的 omp 的「大小:mtime」
@@ -400,6 +403,8 @@ func (h *Host) egressPortFree() error {
 	}
 	h.mu.Unlock()
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(h.cfg.EgressPort))
+	h.portMu.Lock()
+	defer h.portMu.Unlock()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return unavailable("出站代理端口 %s 已被占用（无网络命名空间时绑定在宿主回环上），在 coordinator.egress_port 换一个端口", addr)
