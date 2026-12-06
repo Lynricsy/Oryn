@@ -1,5 +1,6 @@
 /**
- * 自适应布局：三档断点（compact <600、medium 600–839、expanded ≥840）、折叠屏双段视口与软键盘处理。
+ * 自适应布局：三档断点（compact <600、medium 600–839、expanded ≥840）、右栏默认展开的宽度（≥{@link RIGHT_COLUMN_AUTO_OPEN}）、
+ * 折叠屏双段视口与软键盘处理。
  * 软键盘：用 `visualViewport` 计算被键盘遮挡的高度写入 CSS 变量 `--kb-inset`，输入区据此上移；
  * 系统为露出输入框把整页推上去（iOS 平移视觉视口）时拉回顶部，只让输入区自己让位。
  * 双段：Viewport Segments API（`window.viewport.segments`）报告左右两段时，线程页按铰链分成两栏。
@@ -20,6 +21,12 @@ export function breakpointFor(width: number): Breakpoint {
 	if (width < 840) return "medium";
 	return "expanded";
 }
+
+/**
+ * 右栏（线程页面板、Bot 主线「现场」）默认展开的最小视口宽（px）。expanded 只保证侧栏 + 聊天两栏放得下：
+ * 侧栏（256–288）+ 右栏（320–420）+ 间距后聊天要留 ≥480 才可用，所以 840–1199（三折叠屏中折叠、小窗口）默认收起右栏。
+ */
+export const RIGHT_COLUMN_AUTO_OPEN = 1200;
 
 function subscribeResize(cb: () => void) {
 	window.addEventListener("resize", cb);

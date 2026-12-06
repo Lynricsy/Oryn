@@ -9,6 +9,7 @@
  * 主线（M19）：页头标题是 Bot 的名字，菜单只有「新对话」；订阅只收最近 {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，
  * 转录用主线模式。M48 起主线旁是「现场」（`BotSide`：等你的、它的电脑、接下来、备忘），备忘 / 提醒 / 跟进都从那里进，
  * 页头不再有这三个按钮：expanded 是右侧 320px 纸面（聊天纸面 `edgeRight={false}`，右侧自绘窗口按钮归这一列），
+ * 页头的「现场」开关收起 / 展开它（`uiStore.botSideOpen`，视口 ≥1200 才默认展开；收起时聊天是最右侧纸面），
  * medium / compact 是页头下一行「聊天 | 现场」标签（聊天切走时透明 + `inert` 保活，换 Bot 回到聊天，「现场」有等你的事时带点），
  * 双段视口右段常驻现场。普通助手对话与落地页不挂。
  * M49：Bot 首轮未结束（`firstRun`）且主线对话为空时，聊天区中间叠一层第一次对话的空状态（`FirstRunEmpty`）。
@@ -62,7 +63,12 @@ import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
 import { TAIL_ENTRIES, useIndex, useThread } from "../state/stores";
-import { uiStore, useSidebarShown, useSidebarToggleShown } from "../state/ui";
+import {
+	uiStore,
+	useSidebarShown,
+	useSidebarToggleShown,
+	useUi,
+} from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	type ScreenHeaderLayout,
@@ -234,6 +240,11 @@ function AssistantHeader({
 	const main = current?.main === true;
 	const botId = current ? threadBotId(current) : PRIMARY_BOT_ID;
 	const name = useBotName(botId);
+	const bp = useBreakpoint();
+	const segments = useViewportSegments();
+	const sideOpen = useUi((s) => s.botSideOpen);
+	// 现场列开关只属于主线的 expanded 布局：窄屏是「聊天 | 现场」标签，双段视口右段常驻
+	const sideToggle = main && bp === "expanded" && !segments;
 	const archive = useArchiveAssistantConversation();
 	const [error, setError] = useState<unknown>(null);
 	// 记下是在哪个对话里打开的：从面板里跳到别的对话后自动收起
@@ -335,6 +346,14 @@ function AssistantHeader({
 						label={t("library.title")}
 						onClick={() => setLibraryFor(threadId)}
 					/>
+					{sideToggle && (
+						<IconButton
+							icon="panel"
+							label={t("botSide.toggle")}
+							active={sideOpen}
+							onClick={() => uiStore.getState().setBotSide(!sideOpen)}
+						/>
+					)}
 					<Menu
 						items={items}
 						trigger={(p) => (
@@ -461,6 +480,7 @@ function MainlineLayout({
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
 	const chromeLeft = !useSidebarShown();
+	const sideOpen = useUi((s) => s.botSideOpen);
 	const [tab, setTab] = useState<MainTab>("chat");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Bot 时回到聊天标签
 	useEffect(() => setTab("chat"), [botId]);
@@ -497,21 +517,24 @@ function MainlineLayout({
 			</div>
 		);
 	if (bp === "expanded")
+		// 现场列收起时只去掉右列，聊天保持原位挂载（成为最右侧纸面）
 		return (
 			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
 				<div className="relative flex h-full min-w-0 flex-1">
-					{screen({ edgeRight: false })}
+					{screen({ edgeRight: !sideOpen })}
 					{firstRun("top-14")}
 				</div>
-				<aside
-					data-testid="bot-side"
-					aria-label={t("botSide.label")}
-					className="ml-2 h-full w-80 shrink-0"
-				>
-					<Sheet inset className={`h-full overflow-hidden ${DC_SHEET_RIGHT}`}>
-						{side(true)}
-					</Sheet>
-				</aside>
+				{sideOpen && (
+					<aside
+						data-testid="bot-side"
+						aria-label={t("botSide.label")}
+						className="ml-2 h-full w-80 shrink-0"
+					>
+						<Sheet inset className={`h-full overflow-hidden ${DC_SHEET_RIGHT}`}>
+							{side(true)}
+						</Sheet>
+					</aside>
+				)}
 			</div>
 		);
 	const tabs = <MainTabs tab={tab} onTab={setTab} waiting={waiting} />;

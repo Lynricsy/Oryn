@@ -259,3 +259,27 @@ describe("重置界面布局", () => {
 		expect(localStorage.getItem(DESKTOP_CONTROL_KEY)).toBe("0");
 	});
 });
+
+describe("右栏默认展开", () => {
+	let width = 0;
+	beforeEach(() => {
+		width = window.innerWidth;
+		vi.resetModules();
+	});
+	afterEach(() => {
+		window.innerWidth = width;
+	});
+
+	it("expanded 但不够宽（三折叠中折叠约 866）：面板与现场列默认收起；≥1200 默认展开", async () => {
+		window.innerWidth = 866;
+		// 初值在模块加载时按视口宽算：静态导入只能拿到 jsdom 默认宽的那份 store，这里按宽度重新加载模块
+		const narrow = (await import("./ui")).uiStore.getState();
+		expect(narrow.panelOpen).toBe(false);
+		expect(narrow.botSideOpen).toBe(false);
+		vi.resetModules();
+		window.innerWidth = 1200;
+		const wide = (await import("./ui")).uiStore.getState();
+		expect(wide.panelOpen).toBe(true);
+		expect(wide.botSideOpen).toBe(true);
+	});
+});

@@ -1,4 +1,4 @@
-/** 界面状态（与协议无关）：当前打开的对话框、侧边栏（开关 / 收起）/ 右侧面板（标签、宽度、最大化、改动标签的未看签名）、窄屏线程页的同级标签、搜索聚焦请求、各分区记住的路径、Desktop 面板的本机偏好。 */
+/** 界面状态（与协议无关）：当前打开的对话框、侧边栏（开关 / 收起）/ 右侧面板（标签、宽度、最大化、改动标签的未看签名）、Bot 主线「现场」列的开关、窄屏线程页的同级标签、搜索聚焦请求、各分区记住的路径、Desktop 面板的本机偏好。 */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Schemas } from "../api/client";
@@ -10,6 +10,7 @@ import {
 import type { ReportKind } from "../lib/slash";
 import {
 	breakpointFor,
+	RIGHT_COLUMN_AUTO_OPEN,
 	readSegments,
 	useBreakpoint,
 	useViewportSegments,
@@ -179,6 +180,9 @@ export interface UiState {
 	/** expanded 布局下侧边栏收起（存 localStorage）。 */
 	sidebarCollapsed: boolean;
 	panelOpen: boolean;
+	/** Bot 主线 expanded 布局右侧的「现场」列展开（不持久化，初值同 `panelOpen`）；窄屏标签与双段视口不看它。 */
+	botSideOpen: boolean;
+	setBotSide(open: boolean): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -261,7 +265,9 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	dialog: null,
 	sidebarOpen: false,
 	sidebarCollapsed: loadSidebarCollapsed(),
-	panelOpen: typeof window === "undefined" || window.innerWidth >= 840,
+	panelOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
+	botSideOpen: viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN,
+	setBotSide: (botSideOpen) => set({ botSideOpen }),
 	panelTab: "info",
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),

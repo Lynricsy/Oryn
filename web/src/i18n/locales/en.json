@@ -294,6 +294,7 @@
 	},
 	"botSide": {
 		"label": "Now",
+		"toggle": "Now panel",
 		"tabs": "Main thread views",
 		"tab": {
 			"chat": "Chat",
