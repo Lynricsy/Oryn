@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/jobs"
@@ -235,6 +236,12 @@ func (f *fakeOrbs) ServeConn(ctx context.Context, _ string, conn net.Conn) error
 		}
 		switch s.Header.T {
 		case link.StreamAgent:
+			// 与真控制面一样受理即写 hello：rx 是这个 orbd 进程（boot）在该线程上已收到的最大帧序号
+			var rx uint64
+			if v, ok := agentRx.Load(agentRxKey(s.Header)); ok {
+				rx = v.(uint64)
+			}
+			_, _ = s.Write(append(agentlink.EncodeHello(rx), '\n'))
 			f.agents <- s
 		case link.StreamEgress:
 			f.egress.ch <- s
@@ -695,6 +702,14 @@ func TestFailClosedWithoutTCPIsolation(t *testing.T) {
 	}
 }
 
+// agentRx 是假控制面已收到的 agent 帧位置："boot/线程" → 最大帧序号（新流的 hello 据此续传）。
+var agentRx sync.Map
+
+func agentRxKey(h link.StreamHeader) string {
+	boot, _, _ := agentlink.SplitProc(h.Proc)
+	return boot + "/" + h.ThreadID
+}
+
 // ---- 在沙箱里走一个回合 ----
 
 // agentConn 是控制面一侧的 agent 流。
@@ -713,11 +728,27 @@ func (e *testEnv) agent() *agentConn {
 		go func() {
 			defer close(a.ch)
 			rd := omprpc.NewReader(st, omprpc.MaxReassembledBytes+1)
+			key := agentRxKey(st.Header)
+			var next uint64
 			for {
 				line, err := rd.ReadLine()
 				if err != nil {
 					return
 				}
+				// 控制行不交给测试；按 oryn_link_start 给帧编号并逐帧确认
+				switch agentlink.ControlType(line) {
+				case "":
+				case agentlink.TypeStart:
+					if s, err := agentlink.Decode[agentlink.Start](line); err == nil {
+						next = s.Seq
+					}
+					continue
+				default:
+					continue
+				}
+				agentRx.Store(key, next)
+				_, _ = st.Write(append(agentlink.EncodeAck(next), '\n'))
+				next++
 				a.ch <- append(json.RawMessage(nil), line...)
 			}
 		}()
