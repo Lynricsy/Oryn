@@ -294,6 +294,7 @@
 	},
 	"botSide": {
 		"label": "现场",
+		"toggle": "现场面板",
 		"tabs": "主线视图",
 		"tab": {
 			"chat": "聊天",

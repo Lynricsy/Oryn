@@ -37,6 +37,7 @@ import {
 	resetComposerDrafts,
 } from "../state/composer-drafts";
 import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
+import { uiStore } from "../state/ui";
 import { AssistantPage } from "./AssistantPage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -105,6 +106,8 @@ beforeEach(() => {
 	server = new MockServer();
 	identities = { agent: {}, assistant: {} };
 	holdPatch = null;
+	// jsdom 视口 1024 宽：现场列默认收起，这里按宽屏展开（收起由专门的用例覆盖）
+	uiStore.setState({ botSideOpen: true });
 	requests = [];
 	vi.stubGlobal(
 		"fetch",
@@ -437,6 +440,19 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(within(s).queryByRole("button", { name: "跟进" })).toBeNull();
 		expect(within(s).queryByRole("button", { name: "备忘" })).toBeNull();
 		expect(screen.queryByTestId("mainline-tabs")).toBeNull();
+	});
+
+	it("主线（expanded）：页头「现场面板」开关收起 / 展开现场列，收起时聊天是最右侧纸面", async () => {
+		mount(`/assistant/${M9_IDS.main}`);
+		const s = await screen.findByTestId("screen");
+		const toggle = within(s).getByRole("button", { name: "现场面板" });
+		fireEvent.click(toggle);
+		expect(screen.queryByTestId("bot-side")).toBeNull();
+		expect(screen.getByTestId("screen")).toBe(s);
+		expect(s).toHaveAttribute("data-edge-right", "true");
+		fireEvent.click(toggle);
+		expect(await screen.findByTestId("bot-side")).toBeVisible();
+		expect(s).toHaveAttribute("data-edge-right", "false");
 	});
 
 	it("备忘：在现场就地编辑；带出现有内容与字数，超过 1500 字提示压缩、不能保存；保存后写回服务端", async () => {
