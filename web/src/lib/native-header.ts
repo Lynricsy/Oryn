@@ -808,16 +808,22 @@ const PALETTE_KEYS = [
 
 /**
  * 深浅色与调色板：读 `probe` 下六个 `[data-k]` 子元素的计算 color（`toHexColor`），跟随 `<html>` 属性变化与系统明暗。
- * 任何一个换算不出来（jsdom）时为 null。
+ * 任何一个换算不出来（jsdom）时为 null。`on` 是探针是否挂着（条件渲染探针的调用方传入）：由假变真时重读，
+ * 不靠 `<html>` 上碰巧的属性变化；为假时为 null。
  */
 export function useHeaderTheme(
 	probe: RefObject<HTMLElement | null>,
+	on = true,
 ): { dark: boolean; palette: NativeHeaderSpec["palette"] } | null {
 	const [theme, setTheme] = useState<{
 		dark: boolean;
 		palette: NativeHeaderSpec["palette"];
 	} | null>(null);
 	useLayoutEffect(() => {
+		if (!on) {
+			setTheme(null);
+			return;
+		}
 		let last = "";
 		const read = () => {
 			const root = probe.current;
@@ -842,18 +848,19 @@ export function useHeaderTheme(
 			setTheme(next);
 		};
 		read();
-		// 主题切换写 `<html>` 的 class / data-* / style。不按属性过滤：首次读取时样式表可能还没就绪（分块 CSS、WKWebView），
-		// 读不全调色板时要靠之后 `<html>` 上任一属性变化（视口跟踪、壁纸等）重读，否则原生页头一直等不到 theme、不接管。
-		// 重读很便宜：结果没变就直接返回。
+		// 主题切换写 `<html>` 的 class / data-theme / data-accent；过滤无关属性避免频繁重读
 		const mo = new MutationObserver(read);
-		mo.observe(document.documentElement, { attributes: true });
+		mo.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-theme", "data-accent", "class"],
+		});
 		const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
 		mq?.addEventListener("change", read);
 		return () => {
 			mo.disconnect();
 			mq?.removeEventListener("change", read);
 		};
-	}, [probe]);
+	}, [probe, on]);
 	return theme;
 }
 

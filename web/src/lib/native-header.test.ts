@@ -30,6 +30,7 @@ import {
 	nativeItems,
 	oklchHex,
 	slotsCovered,
+	useHeaderTheme,
 	useSlotFrame,
 } from "./native-header";
 import type { SinkGate } from "./native-sink";
@@ -908,5 +909,30 @@ describe("useSlotFrame", () => {
 		rerender({ on: true });
 		expect(result.current).toBeNull();
 		card.remove();
+	});
+});
+
+describe("useHeaderTheme", () => {
+	it("探针后挂载（on 由假变真）时不靠 <html> 属性变化也能读出调色板", () => {
+		const probe = document.createElement("span");
+		for (const k of ["accent", "brand", "err", "warn", "good", "frost"]) {
+			const i = document.createElement("i");
+			i.dataset.k = k;
+			i.style.color = "rgb(1, 2, 3)";
+			probe.append(i);
+		}
+		const ref: { current: HTMLElement | null } = { current: null };
+		const { result, rerender } = renderHook(
+			({ on }: { on: boolean }) => useHeaderTheme(ref, on),
+			{ initialProps: { on: false } },
+		);
+		expect(result.current).toBeNull();
+		document.body.append(probe);
+		ref.current = probe;
+		rerender({ on: true });
+		expect(result.current?.palette.accent).toBe("#010203");
+		rerender({ on: false });
+		expect(result.current).toBeNull();
+		probe.remove();
 	});
 });

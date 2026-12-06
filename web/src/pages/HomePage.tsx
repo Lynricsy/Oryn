@@ -246,7 +246,8 @@ export function HomePage(): ReactNode {
 	const headRef = useRef<HTMLElement>(null);
 	const leadRef = useRef<HTMLButtonElement>(null);
 	const probeRef = useRef<HTMLSpanElement>(null);
-	const headTheme = useHeaderTheme(probeRef);
+	// 探针只在 nativeOk 时挂载（见下方 probeRef）：它由假变真时要重读调色板
+	const headTheme = useHeaderTheme(probeRef, nativeOk);
 	const leadFrame = useSlotFrame(leadRef, nativeLead);
 	useHeaderCover(
 		headRef,
