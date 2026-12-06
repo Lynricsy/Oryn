@@ -67,6 +67,8 @@ RUN case "$TARGETARCH" in amd64) a=x86_64 ;; arm64) a=aarch64 ;; *) exit 1 ;; es
 # xfce4-terminal 是 GTK3（VTE），不需要 OpenGL，无障碍树可读。文件管理器 pcmanfm（Arch 的 pcmanfm 就是 GTK3 版）、编辑器 mousepad。
 # dbus、at-spi2-core 本是 chromium 的依赖，显式列出，免得上游依赖变化后被带走：orbd 靠它们起 session dbus 与 AT-SPI。
 # adwaita-icon-theme-legacy 同理（gtk3 的依赖）：pcmanfm 的图标 system-file-manager 只有这个主题里有。
+# Docker（M11a 嵌套 Docker）：docker（含 dockerd、docker-init、docker-proxy，依赖 containerd、runc）与 buildx / compose 插件
+# 随 pacman 取仓库最新版、按包签名校验（镜像每天重建，跟进上游）；两种架构的仓库都有这三个包。
 RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d/blackarch-mirrorlist \
       blackarch-mirrorlist \
       base-devel ca-certificates curl wget openssl git git-lfs openssh rsync sudo bash dash \
@@ -80,7 +82,7 @@ RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d
       ruby ruby-bundler php php-sqlite composer lua postgresql-libs mariadb-clients valkey \
       gopls typescript typescript-language-server pyright bash-language-server lua-language-server ruby-lsp ruby-debug \
       yaml-language-server vscode-json-languageserver vscode-css-languageserver vscode-html-languageserver \
-      dockerfile-language-server \
+      dockerfile-language-server docker docker-buildx docker-compose \
       libxml2 libxslt poppler qpdf ghostscript mupdf-tools img2pdf libreoffice-fresh \
       tesseract tesseract-data-eng tesseract-data-chi_sim tesseract-data-chi_tra \
       imagemagick librsvg libwebp-utils libjxl libheif libavif optipng pngquant jpegoptim gifsicle \
@@ -102,10 +104,17 @@ RUN for lib in $(ldd /usr/bin/mutool | sed -n 's/^[[:space:]]*\(libcmark-gfm[^ ]
       test -e "/usr/lib/${lib%.13}.14" && ln -s "${lib%.13}.14" "/usr/lib/$lib"; \
     done \
  && mutool -v
-# python-pptx（M31 Office 文件）：Arch 官方仓库与 Arch Linux ARM 都没有这个包，按 PyPI 钉死版本装进系统环境；
-# 它的依赖 lxml、Pillow、XlsxWriter、typing_extensions 都已由上面的 pacman 装好，所以 --no-deps。
-RUN pip install --no-cache-dir --no-deps --break-system-packages --root-user-action=ignore python-pptx==1.0.2 \
- && python3 -c 'import pptx; print("python-pptx", pptx.__version__)'
+# python-pptx（M31 Office 文件）：Arch 官方仓库与 Arch Linux ARM 都没有这个包，从 PyPI 取最新版 wheel 装进系统环境，
+# 按 PyPI JSON API 公布的 sha256 以 --require-hashes 校验；它的依赖 lxml、Pillow、XlsxWriter、typing_extensions 都已由上面的
+# pacman 装好，所以 --no-deps，新版若要求更新的依赖，下面的 import 会让构建失败。
+RUN meta="$(curl -fsSL https://pypi.org/pypi/python-pptx/json)" \
+ && ver="$(jq -er .info.version <<< "$meta")" \
+ && sha="$(jq -er '[.urls[] | select(.packagetype == "bdist_wheel") | .digests.sha256] | first' <<< "$meta")" \
+ && printf 'python-pptx==%s --hash=sha256:%s\n' "$ver" "$sha" > /tmp/python-pptx.txt \
+ && pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: --break-system-packages --root-user-action=ignore -r /tmp/python-pptx.txt \
+ && rm /tmp/python-pptx.txt \
+ && [[ "$(python3 -c 'import pptx; print(pptx.__version__)')" == "$ver" ]] \
+ && printf 'python-pptx %s\n' "$ver" > /usr/local/share/oryn/upstream-versions.txt
 # Chromium 受管策略（root 所有、静态，不随 Profile 归档传播）：禁止安装任何扩展；代理固定为 orbd 的本机出口转发器
 # 127.0.0.1:7824（M36：直连或主人配置的上游代理由转发器决定，运行时不改写策略），并关掉会绕过代理的 QUIC 与非代理 UDP。
 # 防止被注入的 agent 往独占持有的 Profile 里放扩展或代理设置、经保存长期驻留（M8 安全审查 F2）。
@@ -169,7 +178,7 @@ RUN --mount=type=secret,id=gh_token \
  && rm /tmp/shellcheck.tar.xz /tmp/pandoc.tar.gz /tmp/rust-analyzer.gz /tmp/vscodium.tar.gz \
  && { shellcheck --version | sed -n 2p; pandoc --version | sed -n 1p; rust-analyzer --version; \
       printf 'marksman %s\n' "$(marksman --version)"; phpactor --version; \
-      printf 'vscodium %s\n' "$(jq -er .version /opt/vscodium/resources/app/package.json)"; } > /usr/local/share/oryn/upstream-versions.txt
+      printf 'vscodium %s\n' "$(jq -er .version /opt/vscodium/resources/app/package.json)"; } >> /usr/local/share/oryn/upstream-versions.txt
 
 # 等宽字体：JetBrains Maple Mono（JetBrains Mono + Maple Mono 合成：中英文 2:1 对齐，带 Nerd Font 字形）。
 # fontconfig 把 monospace 指向它，xfce4-terminal、代码编辑器（VSCodium，或派生镜像里的 VS Code）的编辑器与终端、mousepad、Chromium 网页里的等宽文本都用它。
@@ -207,36 +216,9 @@ RUN --mount=type=bind,source=desktop-apps.json,target=/tmp/oryn-desktop/desktop-
  && grep -q "<value>$lo</value>" /usr/lib/libreoffice/share/registry/oryn.xcd \
  && libreoffice --version
 
-# Docker（M11a 嵌套 Docker）：Docker 官方静态发行版（download.docker.com，与 Debian trixie apt 源同一版本）
-# 加 buildx / compose 插件，版本与摘要全部钉死。Arch 仓库是滚动版本、无法钉版本，所以不用 pacman 的 docker。
-# 不启用任何自启动：只有带 Docker 的 orb 类型（sysbox 运行时，ORYN_NESTED_DOCKER=1）由 orbd 以 sudo 监督 dockerd；
-# 其它类型的 orb 里 docker 命令存在但连不上守护进程。dockerd 依赖的 iptables 在上面的 pacman 列表里。
-ARG DOCKER_VERSION=29.9.3
-ARG DOCKER_SHA256_AMD64=3fb5d1f13014c18cc54945bc177c58a9056a482dada031e17d12cf2e6922c973
-ARG DOCKER_SHA256_ARM64=1b27fd739378ef938401e81ce5afb73b7ad7432d4f598814a9ff5f826bb464d2
-ARG BUILDX_VERSION=0.39.0
-ARG BUILDX_SHA256_AMD64=5fb31a097304fbf6dd4038649a0decf32c2b9510e4047acd7d68b9d700c46194
-ARG BUILDX_SHA256_ARM64=722cdcdfdd6f3fb943fa1ba75102d057feb18ba72aab93b1b0a8cf2b2b48a25f
-ARG COMPOSE_VERSION=5.7.1
-ARG COMPOSE_SHA256_AMD64=af426722a8af5de812fcee30cc1c39f0639f5f723cbadefb25e5d4db054064cf
-ARG COMPOSE_SHA256_ARM64=f2f49f903240895fa764c0dca3a14548b754ad9426f6b609ccaf55ec5a3aa2a5
-RUN case "$TARGETARCH" in \
-      amd64) a=x86_64 ga=amd64 docker_sha="$DOCKER_SHA256_AMD64" buildx_sha="$BUILDX_SHA256_AMD64" compose_sha="$COMPOSE_SHA256_AMD64" ;; \
-      arm64) a=aarch64 ga=arm64 docker_sha="$DOCKER_SHA256_ARM64" buildx_sha="$BUILDX_SHA256_ARM64" compose_sha="$COMPOSE_SHA256_ARM64" ;; \
-      *) exit 1 ;; \
-    esac \
- && plugins=/usr/local/lib/docker/cli-plugins \
- && curl -fsSLo /tmp/docker.tgz "https://download.docker.com/linux/static/stable/${a}/docker-${DOCKER_VERSION}.tgz" \
- && echo "${docker_sha}  /tmp/docker.tgz" | sha256sum -c - \
- && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1 --no-same-owner \
- && rm /tmp/docker.tgz \
- && install -d "$plugins" \
- && curl -fsSLo "$plugins/docker-buildx" "https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-${ga}" \
- && echo "${buildx_sha}  $plugins/docker-buildx" | sha256sum -c - \
- && curl -fsSLo "$plugins/docker-compose" "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-${a}" \
- && echo "${compose_sha}  $plugins/docker-compose" | sha256sum -c - \
- && chmod 0755 "$plugins/docker-buildx" "$plugins/docker-compose" \
- && groupadd --system docker \
+# 嵌套 Docker：不启用任何自启动：只有带 Docker 的 orb 类型（sysbox 运行时，ORYN_NESTED_DOCKER=1）由 orbd 以 sudo 监督 dockerd；
+# 其它类型的 orb 里 docker 命令存在但连不上守护进程。docker 组通常已由包的 sysusers 配置建好。
+RUN getent group docker >/dev/null || groupadd --system docker \
  && { docker --version && dockerd --version && containerd --version && runc --version \
       && docker buildx version && docker compose version; } > /usr/local/share/oryn/docker-version.txt
 
