@@ -38,7 +38,9 @@ type Sink interface {
 	// Frame 是实时 omp 帧（response 以外）。
 	Frame(threadID string, frame json.RawMessage)
 	UIResolved(threadID, requestID string)
-	LiveReset(threadID string)
+	// LiveReset 丢弃客户端的实时叠加层；processEnded 为真表示 agent 进程已结束（其后台任务与子 agent 随之结束），
+	// 为假表示同一进程丢帧（客户端应重取 get_subagents / get_jobs）。
+	LiveReset(threadID string, processEnded bool)
 	// TranscriptReset 表示线程转录被重写（旧条目被删除 / 改写）：客户端须丢弃缓存并以新版本重新订阅。
 	TranscriptReset(threadID string, transcriptRev int64)
 	// PlanResolved 表示计划提案已被成功处理：所有客户端清除 planProposal。
@@ -214,7 +216,7 @@ func (nopSink) IndexRemove(string)                      {}
 func (nopSink) Entries(string, []Entry, *string, int64) {}
 func (nopSink) Frame(string, json.RawMessage)           {}
 func (nopSink) UIResolved(string, string)               {}
-func (nopSink) LiveReset(string)                        {}
+func (nopSink) LiveReset(string, bool)                  {}
 func (nopSink) TranscriptReset(string, int64)           {}
 func (nopSink) PlanResolved(string)                     {}
 func (nopSink) AgentStatus(string, apigen.AgentStatus)  {}
@@ -1236,7 +1238,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			t.unsynced = false
 			s.resetLiveLocked(t)
 			_ = s.st.Q.SetThreadOrb(ctx, db.SetThreadOrbParams{OrbID: nil, UpdatedAt: s.now(), ID: t.id})
-			s.broadcastLiveResetLocked(t)
+			s.broadcastLiveResetLocked(t, true)
 			s.publish(ctx, t.id)
 			if len(t.swapHeld) > 0 {
 				restore = append(restore, t)

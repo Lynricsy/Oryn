@@ -1201,7 +1201,7 @@ func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 		s.setAgentStatusLocked(t, apigen.AgentStatusNone)
 		t.unsynced = false
 		s.resetLiveLocked(t)
-		s.broadcastLiveResetLocked(t)
+		s.broadcastLiveResetLocked(t, true)
 		s.releaseHeldLocked(ctx, t)
 		if !s.recompute(ctx, t) {
 			s.publish(ctx, t.id)

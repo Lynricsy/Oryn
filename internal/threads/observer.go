@@ -240,8 +240,8 @@ func (s *Service) reapplyHostUILocked(t *thread) {
 
 // broadcastLiveResetLocked 向客户端广播 live.reset，随后重发 hostUI 的请求帧：客户端在 live.reset 时清空待答请求，
 // 而 hostUI 在服务端已放回。调用方持有 t.mu。
-func (s *Service) broadcastLiveResetLocked(t *thread) {
-	s.out().LiveReset(t.id)
+func (s *Service) broadcastLiveResetLocked(t *thread, processEnded bool) {
+	s.out().LiveReset(t.id, processEnded)
 	for _, id := range slices.Sorted(maps.Keys(t.hostUI)) {
 		s.out().Frame(t.id, t.hostUI[id])
 	}

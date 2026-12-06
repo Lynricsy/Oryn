@@ -784,7 +784,7 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil
 	s.resetLiveLocked(t)
-	s.broadcastLiveResetLocked(t)
+	s.broadcastLiveResetLocked(t, true)
 	t.autoActive, t.segMsgs = false, false
 	resetTurnTagLocked(t, true)
 	t.sessionStartPending = false
@@ -819,7 +819,7 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	// 已下发的带标签消息仍在 agent 里执行：转为等 prompt_result / 重新同步，不按失败结算
 	s.trackLostLocked(t)
 	s.failPendingLocked(t, "agent frames lost while disconnected", false)
-	s.broadcastLiveResetLocked(t)
+	s.broadcastLiveResetLocked(t, false)
 	s.recompute(ctx, t)
 	t.mu.Unlock()
 	s.refreshState(t)

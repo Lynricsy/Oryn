@@ -19889,6 +19889,9 @@ type WsServerIndexPatchType string
 
 // WsServerLiveReset 丢弃叠加层，仅按条目渲染，直到下一个 `message_start`
 type WsServerLiveReset struct {
+	// ProcessEnded 为真表示 agent 进程已结束（退出、换代、所在 orb 删除或线程换到别的 orb）：进程内的后台任务与子 agent 随之结束，此前从该进程取到的 `get_subagents` / `get_jobs` 应答作废；为假表示同一进程丢帧，客户端应重取这两份快照
+	ProcessEnded bool `json:"processEnded"`
+
 	// ThreadID `T-<uuidv7>`
 	//
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab

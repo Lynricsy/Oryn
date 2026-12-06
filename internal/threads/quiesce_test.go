@@ -115,7 +115,7 @@ type liveResetSink struct {
 	resets atomic.Int32
 }
 
-func (k *liveResetSink) LiveReset(string) { k.resets.Add(1) }
+func (k *liveResetSink) LiveReset(string, bool) { k.resets.Add(1) }
 
 // 问题 2：手动停机先 shutdown，agent 退出 → live.reset → web 客户端自动发 get_state（以及各面板的只读查询）。
 // 这些查询不是用户交互：orb 正在停机时直接拒绝，不排队、不唤醒——否则 orbs 在停机完成的同一刻把它唤醒。

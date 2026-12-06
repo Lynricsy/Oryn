@@ -16829,6 +16829,8 @@ export interface components {
              */
             type: "live.reset";
             threadId: components["schemas"]["ThreadId"];
+            /** @description 为真表示 agent 进程已结束（退出、换代、所在 orb 删除或线程换到别的 orb）：进程内的后台任务与子 agent 随之结束，此前从该进程取到的 `get_subagents` / `get_jobs` 应答作废；为假表示同一进程丢帧，客户端应重取这两份快照 */
+            processEnded: boolean;
         };
         /**
          * @description 线程转录版本递增（会话文件重写后删除了旧行、fork 回退移除了某文件，或 `switch_leaf` / `navigate_tree` 成功把叶子移离

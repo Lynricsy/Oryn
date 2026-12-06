@@ -39,12 +39,14 @@ type recSink struct {
 	planResolved []string
 	agentStatus  []string
 	liveResets   int
+	resetEnded   []bool
 }
 
-func (r *recSink) LiveReset(string) {
+func (r *recSink) LiveReset(_ string, processEnded bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.liveResets++
+	r.resetEnded = append(r.resetEnded, processEnded)
 }
 
 func (r *recSink) Entries(_ string, es []Entry, _ *string, last int64) {

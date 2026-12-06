@@ -264,6 +264,10 @@ func TestObserverAgentGapDefersInputResolution(t *testing.T) {
 
 	f.s.onFramesLost(f.ctx, th)
 	assert.Empty(t, o.snapshot().resolved, "gap 不解决待答请求")
+	f.sink.mu.Lock()
+	require.NotEmpty(t, f.sink.resetEnded)
+	assert.False(t, f.sink.resetEnded[len(f.sink.resetEnded)-1], "丢帧不是进程结束")
+	f.sink.mu.Unlock()
 
 	// 新流上重放：u1 与计划提案仍待答；u2 在断连期间已作答
 	f.frame(th, ask("u1"))

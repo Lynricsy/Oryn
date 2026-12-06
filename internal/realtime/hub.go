@@ -885,8 +885,8 @@ func (h *Hub) UIResolved(threadID, requestID string) {
 }
 
 // LiveReset 实现 threads.Sink。
-func (h *Hub) LiveReset(threadID string) {
-	h.toThread(threadID, map[string]string{"type": "live.reset", "threadId": threadID})
+func (h *Hub) LiveReset(threadID string, processEnded bool) {
+	h.toThread(threadID, map[string]any{"type": "live.reset", "threadId": threadID, "processEnded": processEnded})
 	h.mu.Lock()
 	if len(h.pubs[threadID]) > 0 {
 		h.toPublicLocked(threadID, marshal(apigen.WsPublicLiveReset{Type: apigen.WsPublicLiveResetTypeLiveReset}))

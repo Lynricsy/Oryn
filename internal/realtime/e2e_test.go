@@ -879,3 +879,15 @@ func TestModelSourceEndToEnd(t *testing.T) {
 		assert.Contains(t, string(res.Response), "Unknown command: oryn_select_model")
 	})
 }
+
+// live.reset 带 processEnded：客户端据此区分「进程已结束（作废活动快照）」与「同一进程丢帧（重取）」。
+func TestLiveResetCarriesProcessEnded(t *testing.T) {
+	e := newEnv(t)
+	th, err := e.svc.Create(context.Background(), threads.CreateParams{Prompt: "hello"})
+	require.NoError(t, err)
+	a := e.dial("dev_a")
+	a.send(map[string]any{"type": "sub", "threadId": th.ID, "afterSeq": 0})
+	a.next(func(m msg) bool { return m.Type == "thread.snapshot" })
+	e.hub.LiveReset(th.ID, true)
+	a.next(func(m msg) bool { return m.Type == "live.reset" && strings.Contains(string(m.raw), `"processEnded":true`) })
+}

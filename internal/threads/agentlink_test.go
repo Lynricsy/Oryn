@@ -143,6 +143,7 @@ func TestAgentStreamProcChangeEndsOldProcess(t *testing.T) {
 	assert.Equal(t, "agent exited", resp.Error)
 	f.sink.mu.Lock()
 	assert.Equal(t, 1, f.sink.liveResets, "旧进程的实时缓冲重置一次")
+	assert.Equal(t, []bool{true}, f.sink.resetEnded, "进程换代：processEnded")
 	f.sink.mu.Unlock()
 	th.mu.Lock()
 	assert.True(t, th.unsynced, "等新进程的 get_state 重新同步")
