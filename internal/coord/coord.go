@@ -215,6 +215,8 @@ type Service struct {
 
 	// afterReport（仅测试）在一次回报处理完之后调用。
 	afterReport func(threadID string)
+	// afterStartup（仅测试）在 Run 的启动步骤（过期、恢复确认卡与排队、意图中断、补投等）全部做完之后调用。
+	afterStartup func()
 	// afterEpisode（仅测试）在主线一段结束、调用 RefreshAgent 之前调用（reason 为 idle / turns）。
 	afterEpisode func(threadID, reason string)
 	// sentInbox（仅测试）在一条合并的收件消息投递成功、标记已投递之后调用。
@@ -306,6 +308,9 @@ func (s *Service) Run(ctx context.Context) {
 	s.retryReports(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
+	if s.afterStartup != nil {
+		s.afterStartup()
+	}
 	trim := time.NewTicker(24 * time.Hour)
 	defer trim.Stop()
 	sweep := time.NewTicker(confirmSweepEvery)

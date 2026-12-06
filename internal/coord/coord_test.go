@@ -119,7 +119,11 @@ func newEnv(t *testing.T, hold bool, opts ...func(*Config)) *env {
 	require.NoError(t, err)
 	e.coordOrb = orb.ID
 	done := make(chan struct{})
+	// 等 Run 的启动步骤做完：否则启动时的确认卡恢复 / 过期等会与测试随后写入的数据赛跑（例如把测试插入的卡当作无执行函数的旧卡过期）
+	started := make(chan struct{})
+	c.afterStartup = func() { close(started) }
 	go func() { c.Run(ctx); close(done) }()
+	<-started
 	t.Cleanup(func() {
 		cancel()
 		<-done
