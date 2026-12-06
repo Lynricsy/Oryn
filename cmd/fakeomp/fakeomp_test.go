@@ -565,3 +565,33 @@ func TestResumeAndAbortDeliverQueue(t *testing.T) {
 		}
 	}
 }
+
+// 同一个 orynKey 的两条 prompt（同 Core oryn-command-dedupe.ts）：只执行一次，两条应答各带自己的 id。
+func TestOrynKeyDedupe(t *testing.T) {
+	dir := t.TempDir()
+	h := start(t, []string{"--mode", "rpc-ui", "--cwd", dir, "--session-dir", dir, "--delay", "1ms"}, nil)
+	open := handshake(t, h, dir)
+	sessionFile := open["sessionFile"].(string)
+
+	ra, _ := h.call(map[string]any{"id": "a", "type": "prompt", "message": "once", "orynKey": "key-0001"})
+	require.Equal(t, true, ra["success"], ra)
+	rb, _ := h.call(map[string]any{"id": "b", "type": "prompt", "message": "once", "orynKey": "key-0001"})
+	assert.Equal(t, "a", ra["id"])
+	assert.Equal(t, "b", rb["id"])
+	delete(ra, "id")
+	delete(rb, "id")
+	assert.Equal(t, ra, rb, "重复的命令得到同一份应答")
+	h.until("session_settled")
+
+	_, entries := readSession(t, sessionFile)
+	users := 0
+	for _, e := range entries {
+		var m struct {
+			Role string `json:"role"`
+		}
+		if e.Type == "message" && json.Unmarshal(e.Message, &m) == nil && m.Role == "user" {
+			users++
+		}
+	}
+	assert.Equal(t, 1, users, "会话文件里只有一条 user 条目")
+}

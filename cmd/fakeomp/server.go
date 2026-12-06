@@ -203,6 +203,13 @@ type server struct {
 	terms   *terminals
 	// tools 是在途的 oryn_tool_call（M19，见 toolexec.go）。
 	tools toolExec
+
+	// 命令幂等键（同 Core oryn-command-dedupe.ts）：keyResp 是键 → 已发出的应答，keyByID 是命令 id → 键，
+	// keyWait 是键 → 等同一份应答的后续命令 id。由 keyMu 保护（emit 可能在持有 mu 时调用，不能共用）。
+	keyMu   sync.Mutex
+	keyResp map[string][]byte
+	keyByID map[string]string
+	keyWait map[string][]string
 }
 
 func (s *server) serve(ctx context.Context, stdin io.Reader, stderr io.Writer) int {
@@ -366,6 +373,7 @@ func (s *server) failCode(id, command, code, msg string) {
 }
 
 // emit 写出一个帧；协议 v2 下超过物理行上限的帧按 rpc_chunk 分块连续写出。
+// 带幂等键的命令的应答记下来，并给等同一份应答的后续命令各发一份换过 id 的副本。
 func (s *server) emit(frame any) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -374,8 +382,20 @@ func (s *server) emit(frame any) {
 		panic(fmt.Sprintf("fakeomp: encode frame: %v", err))
 	}
 	line := buf.Bytes()
+	var copies [][]byte
+	if r, ok := frame.(response); ok && r.ID != "" {
+		copies = s.keyedResponse(r.ID, line[:len(line)-1])
+	}
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
+	s.writeLocked(line)
+	for _, c := range copies {
+		s.writeLocked(append(c, '\n'))
+	}
+}
+
+// writeLocked 写出一行（含换行），调用方持有 outMu。
+func (s *server) writeLocked(line []byte) {
 	if len(line) > omprpc.MaxFrameBytes && s.protocol == 2 {
 		s.chunkSeq++
 		chunks, err := omprpc.EncodeChunks(line[:len(line)-1], fmt.Sprintf("rpc-%d", s.chunkSeq))
@@ -387,6 +407,61 @@ func (s *server) emit(frame any) {
 		}
 	}
 	_, _ = s.out.Write(line)
+}
+
+// keyedResponse 在 id 是带幂等键的命令时记下应答，返回给等同一份应答的命令各一份换过 id 的副本。
+func (s *server) keyedResponse(id string, resp []byte) [][]byte {
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	key, ok := s.keyByID[id]
+	if !ok {
+		return nil
+	}
+	delete(s.keyByID, id)
+	s.keyResp[key] = append([]byte(nil), resp...)
+	var copies [][]byte
+	for _, w := range s.keyWait[key] {
+		if c, err := omprpc.SetID(resp, w); err == nil {
+			copies = append(copies, c)
+		}
+	}
+	delete(s.keyWait, key)
+	return copies
+}
+
+// dedupeKeyed 处理命令上的 orynKey：键已有应答时发出换过 id 的副本、键在途时排队等同一份应答，都返回 true（不再执行）；
+// 否则登记 id → 键并返回 false。没有键（或不是非空字符串）时返回 false。
+func (s *server) dedupeKeyed(id string, line []byte) bool {
+	var k struct {
+		OrynKey any `json:"orynKey"`
+	}
+	_ = json.Unmarshal(line, &k)
+	key, _ := k.OrynKey.(string)
+	if key == "" || id == "" {
+		return false
+	}
+	s.keyMu.Lock()
+	if s.keyResp == nil {
+		s.keyResp, s.keyByID, s.keyWait = map[string][]byte{}, map[string]string{}, map[string][]string{}
+	}
+	if resp, ok := s.keyResp[key]; ok {
+		s.keyMu.Unlock()
+		if c, err := omprpc.SetID(resp, id); err == nil {
+			s.outMu.Lock()
+			s.writeLocked(append(c, '\n'))
+			s.outMu.Unlock()
+		}
+		return true
+	}
+	defer s.keyMu.Unlock()
+	for _, k := range s.keyByID {
+		if k == key {
+			s.keyWait[key] = append(s.keyWait[key], id)
+			return true
+		}
+	}
+	s.keyByID[id] = key
+	return false
 }
 
 // sessionEventTypes 是受 set_event_filter 约束的会话事件。
@@ -413,6 +488,9 @@ func (s *server) handle(line []byte) {
 		return
 	}
 	id := env.ID
+	if s.dedupeKeyed(id, line) {
+		return
+	}
 	switch env.Type {
 	case "negotiate_protocol":
 		var c struct {
