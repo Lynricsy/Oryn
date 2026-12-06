@@ -6249,6 +6249,11 @@ export interface OrynComposerPredictionFrame {
 export interface OrynIdleMaintenanceFrame extends IdleMaintenancePlan {
 	type: "oryn_idle_maintenance";
 }
+export interface OrynEntryCommittedFrame {
+	type: "oryn_entry_committed";
+	messageId: string;
+	entryId: string;
+}
 /** Structured provenance preserved for GUI settings persistence/source displays. */
 export interface RpcSettingProvenance {
 	layers: ("global" | "project" | "overlay" | "runtime")[];
