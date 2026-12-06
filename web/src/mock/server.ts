@@ -4118,7 +4118,10 @@ export class MockServer {
 	/** 调试：模拟 omp 进程重启——其终端全部销毁，线程收到 `live.reset`。 */
 	restartAgent(threadId: string) {
 		this.terms.delete(threadId);
-		this.broadcast({ type: "live.reset", threadId }, threadId);
+		this.broadcast(
+			{ type: "live.reset", threadId, processEnded: true },
+			threadId,
+		);
 	}
 
 	/** 调试：某线程的终端列表。 */

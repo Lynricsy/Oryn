@@ -36,7 +36,12 @@ import {
 	renameThread,
 } from "../../state/actions";
 import type { JsonRecord } from "../../state/message-builder";
-import { agentQueryable, getThreadStore, useThread } from "../../state/stores";
+import {
+	agentGone,
+	agentQueryable,
+	getThreadStore,
+	useThread,
+} from "../../state/stores";
 import {
 	subagentFileOf,
 	subagentFiles,
@@ -592,22 +597,26 @@ const GET_SUBAGENTS = { type: "get_subagents" } as const;
 
 /**
  * 子 agent 派发树：实时帧、`get_subagents` 快照与已入库存档合并（`state/subagent-tree.ts`），信息面板与对话框共用，
- * 两处得到同一棵树。快照只在 agent 可查询时拉取。
+ * 两处得到同一棵树。快照只在 agent 可查询时拉取，每逢 `activityRev` 递增（live.reset、thread.snapshot、agent 就绪、
+ * orb 恢复）重取；agent 进程确定不在、或快照取自已结束的进程时作废。
  */
 export function useSubagentTree(threadId: string) {
 	const subs = useThread(threadId, (s) => s.subagents);
 	const ready = useThread(threadId, agentQueryable);
-	const orbResumeRev = useThread(threadId, (s) => s.orbResumeRev);
+	const gone = useThread(threadId, agentGone);
+	const procEndedAt = useThread(threadId, (s) => s.procEndedAt);
+	const activityRev = useThread(threadId, (s) => s.activityRev);
 	const entries = useThread(threadId, (s) => s.entries);
 	const q = useRpc(threadId, GET_SUBAGENTS, ready, 30_000);
 	const { refetch } = q;
-	const seenRev = useRef(orbResumeRev);
+	const seenRev = useRef(activityRev);
 	useEffect(() => {
-		if (seenRev.current === orbResumeRev) return;
-		seenRev.current = orbResumeRev;
+		if (seenRev.current === activityRev) return;
+		seenRev.current = activityRev;
 		if (ready) void refetch({ cancelRefetch: false });
-	}, [orbResumeRev, ready, refetch]);
-	const snapshots = q.data?.subagents;
+	}, [activityRev, ready, refetch]);
+	const dead = gone || (procEndedAt > 0 && q.dataUpdatedAt <= procEndedAt);
+	const snapshots = dead ? undefined : q.data?.subagents;
 	const files = useMemo(() => subagentFiles(entries), [entries]);
 	const nodes = useMemo(
 		() =>

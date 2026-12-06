@@ -368,7 +368,7 @@ describe("RealtimeClient", () => {
 	it("live.reset 后主动刷新 state（W3）", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
-		ws.recv({ type: "live.reset", threadId: TID });
+		ws.recv({ type: "live.reset", threadId: TID, processEnded: false });
 		vi.advanceTimersByTime(250);
 		expect(ws.cmds("get_state")).toHaveLength(1);
 	});

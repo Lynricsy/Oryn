@@ -149,7 +149,7 @@ export type ThreadMessage =
 	| { type: "entries.earlier"; page: { entries: Entry[]; hasMore: boolean } }
 	| { type: "frame"; frame: OmpFrame }
 	| { type: "ui.resolved"; requestId: string }
-	| { type: "live.reset" }
+	| { type: "live.reset"; processEnded: boolean }
 	| { type: "transcript.reset"; transcriptRev: number }
 	| { type: "plan.resolved" }
 	| { type: "agent.status"; status: AgentStatus }
@@ -183,7 +183,7 @@ export function reduceThread(
 		case "ui.resolved":
 			return applyUiResolved(s, m.requestId);
 		case "live.reset":
-			return applyLiveReset(s);
+			return applyLiveReset(s, m.processEnded);
 		case "transcript.reset":
 			return applyTranscriptReset(s, m.transcriptRev);
 		case "plan.resolved":
@@ -196,7 +196,12 @@ export function reduceThread(
 				s.orb !== undefined &&
 				s.orb.state !== "ready";
 			return resumed
-				? { ...s, orb: m.orb, orbResumeRev: s.orbResumeRev + 1 }
+				? {
+						...s,
+						orb: m.orb,
+						orbResumeRev: s.orbResumeRev + 1,
+						activityRev: s.activityRev + 1,
+					}
 				: { ...s, orb: m.orb };
 		}
 		case "thread":
@@ -413,6 +418,16 @@ export function agentQueryable(s: ThreadViewState): boolean {
 	return (
 		s.agentStatus === "ready" &&
 		(s.orb === undefined || s.orb.state === "ready")
+	);
+}
+
+/** agent 进程确定不在：已退出，或线程没有 orb，或 orb 已停机 / 失败 / 删除。此时进程内的后台任务与子 agent 不可能还在跑。 */
+export function agentGone(s: ThreadViewState): boolean {
+	if (!s.snapshotReceived) return false;
+	if (s.agentStatus === "exited" || s.orb === undefined) return true;
+	const st = s.orb.state;
+	return (
+		st === "stopped" || st === "failed" || st === "deleting" || st === "deleted"
 	);
 }
 

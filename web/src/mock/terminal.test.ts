@@ -136,6 +136,7 @@ describe("mock 终端", () => {
 		expect(a.msgs).toContainEqual({
 			type: "live.reset",
 			threadId: MAIN_THREAD,
+			processEnded: true,
 		});
 		const list = cmd(a, { type: "terminal_list" })?.data as {
 			terminals: unknown[];

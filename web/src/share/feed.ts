@@ -306,7 +306,8 @@ export class ShareFeed {
 				store.apply([{ type: "frame", frame: msg.frame as OmpFrame }]);
 				return;
 			case "live.reset":
-				store.apply([{ type: "live.reset" }]);
+				// 匿名连接的 live.reset 不带进程是否结束；分享页不取活动快照，按同一进程丢帧处理
+				store.apply([{ type: "live.reset", processEnded: false }]);
 				return;
 			case "transcript.reset":
 				// 服务端重写了转录：清空本地条目、记下新 rev，再从头补发

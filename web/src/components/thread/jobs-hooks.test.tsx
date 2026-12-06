@@ -2,23 +2,30 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
 	renderHook,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import type { Entry } from "../../api/client";
+import { realtime } from "../../realtime/socket";
 import {
 	type JobsSnapshot,
 	mergeJobs,
 	type ThreadJobs,
 } from "../../state/jobs";
-import { getThreadStore, peekThreadStore } from "../../state/stores";
+import {
+	getThreadStore,
+	peekThreadStore,
+	type ThreadMessage,
+} from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import {
 	TranscriptContext,
@@ -283,5 +290,79 @@ describe("合成任务的缓存随线程 store 回收（WH2-05）", () => {
 			{ wrapper },
 		);
 		expect(result.current[0]).toBe(result.current[1]);
+	});
+});
+
+describe("活动快照的失效点：live.reset", () => {
+	let cmd: MockInstance<typeof realtime.cmd>;
+	const calls = () =>
+		cmd.mock.calls.filter(([, f]) => f.type === "get_jobs").length;
+	const running = {
+		jobs: [],
+		tree: [
+			{
+				depth: 0,
+				cancellable: true,
+				job: {
+					id: "bg_9",
+					type: "bash",
+					status: "running",
+					label: "serve",
+					startTime: 9000,
+				},
+			},
+		],
+	} as unknown as JobsSnapshot;
+
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	/** 转录里有一个运行中的后台任务、agent 就绪，挂上 `useThreadJobs` 并等到首份快照。 */
+	async function mountRunning(id: string) {
+		cmd = vi
+			.spyOn(realtime, "cmd")
+			.mockImplementation(async () => running as never);
+		getThreadStore(id)
+			.getState()
+			.patchLocal({
+				agentStatus: "ready",
+				entries: backgroundCall("c9", "bg_9", "serve", 9000),
+			});
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { result } = renderHook(() => useThreadJobs(id), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+			),
+		});
+		await waitFor(() => expect(calls()).toBe(1));
+		const status = () =>
+			result.current.jobs.find((j) => j.id === "bg_9")?.status;
+		await waitFor(() => expect(status()).toBe("running"));
+		const send = (...m: ThreadMessage[]) =>
+			act(() => getThreadStore(id).getState().apply(m));
+		return { status, send };
+	}
+
+	it("processEnded:true：旧进程的快照作废，运行中的任务记为已结束，不再取 get_jobs", async () => {
+		const { status, send } = await mountRunning("T-jobs-proc-ended");
+		// 进程换代：控制面同时报 agent 在启动（新进程还不可查询）
+		await send(
+			{ type: "live.reset", processEnded: true },
+			{ type: "agent.status", status: "starting" },
+		);
+		expect(status()).toBe("ended");
+		await act(async () => {});
+		expect(calls()).toBe(1);
+	});
+
+	it("processEnded:false：agent 就绪时重取一次 get_jobs", async () => {
+		const { status, send } = await mountRunning("T-jobs-frames-lost");
+		await send({ type: "live.reset", processEnded: false });
+		await waitFor(() => expect(calls()).toBe(2));
+		expect(status()).toBe("running");
 	});
 });

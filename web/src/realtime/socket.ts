@@ -1383,7 +1383,10 @@ export class RealtimeClient {
 				});
 				return;
 			case "live.reset":
-				this.enqueue(msg.threadId, { type: "live.reset" });
+				this.enqueue(msg.threadId, {
+					type: "live.reset",
+					processEnded: msg.processEnded,
+				});
 				// 工作标志与待答状态已作废，拉回权威 state
 				this.scheduleEffect(msg.threadId, "refresh_state");
 				this.flush();

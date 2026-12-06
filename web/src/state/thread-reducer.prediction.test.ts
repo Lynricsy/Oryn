@@ -98,6 +98,8 @@ describe("输入框预测：线程状态", () => {
 	});
 
 	it("live.reset 清空预测", () => {
-		expect(applyLiveReset(predicted(["next"])).composerPrediction).toEqual([]);
+		expect(
+			applyLiveReset(predicted(["next"]), false).composerPrediction,
+		).toEqual([]);
 	});
 });

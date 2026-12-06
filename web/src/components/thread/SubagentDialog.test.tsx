@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../../api/client";
 import i18n from "../../i18n";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
+import { makeOrb } from "../../mock/fixtures";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import type { SubagentLive, ThreadViewState } from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
@@ -645,6 +646,8 @@ describe("已结束子 agent 的自动收起", () => {
 							],
 							live: [],
 						},
+						// agent 就绪的线程有 orb；没有 orb 时 agent 进程确定不在，get_subagents 快照作废
+						orb: makeOrb("orb-subagent-dialog", [T], "ready"),
 						lastSeq: 0,
 						transcriptRev: 0,
 						fullReplay: false,

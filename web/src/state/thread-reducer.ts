@@ -300,6 +300,10 @@ export interface ThreadViewState {
 	retry: RetryStatus | null;
 	/** 最近一次 orb 从非 ready 恢复到 ready 的递增代数（供缓存的只读 RPC 在解冻后刷新）。 */
 	orbResumeRev: number;
+	/** 活动快照（get_subagents / get_jobs）该重取的次数：live.reset、每份 thread.snapshot、agent 转为就绪、orb 恢复时递增。 */
+	activityRev: number;
+	/** 最近一次得知 agent 进程结束的本地时刻（毫秒，0 = 没有）：不晚于它取到的活动快照来自已结束的进程，作废。 */
+	procEndedAt: number;
 	commands: RpcAvailableSlashCommand[] | null;
 	btw: Record<string, RpcBtwHistoryRecord>;
 	/** btw topic 的展示顺序：与 Core `get_btw_history` 和 TUI 一致，按 createdAt 新的在前（同时刻按 id 升序）。 */
@@ -362,6 +366,8 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		compaction: null,
 		retry: null,
 		orbResumeRev: 0,
+		activityRev: 0,
+		procEndedAt: 0,
 		commands: null,
 		btw: {},
 		btwOrder: [],
@@ -1261,11 +1267,17 @@ export function applyFrame(
 /**
  * `live.reset`（agent 断档 / 重启）：服务端已清空在途帧、工作标志、待答 UI、计划提案、子 agent 与展示类 UI
  * （setStatus / setWidget），客户端同步作废这些状态（随后由 `refresh_state` 拉回权威 state；断档后同一进程的
- * 展示类 UI 由服务端重放的帧重建）；叠加层抑制到下一个 message_start。
+ * 展示类 UI 由服务端重放的帧重建）；叠加层抑制到下一个 message_start。活动快照（get_subagents / get_jobs）该重取；
+ * `processEnded` 为真时进程已结束，此前取到的活动快照作废。
  */
-export function applyLiveReset(s: ThreadViewState): ThreadViewState {
+export function applyLiveReset(
+	s: ThreadViewState,
+	processEnded: boolean,
+): ThreadViewState {
 	return {
 		...s,
+		activityRev: s.activityRev + 1,
+		procEndedAt: processEnded ? Date.now() : s.procEndedAt,
 		liveMessage: null,
 		landing: [],
 		liveTools: {},
@@ -1293,7 +1305,14 @@ export function applyAgentStatus(
 	status: AgentStatus,
 ): ThreadViewState {
 	if (status !== "exited" && status !== "starting")
-		return { ...s, agentStatus: status };
+		return {
+			...s,
+			agentStatus: status,
+			activityRev:
+				status === "ready" && s.agentStatus !== "ready"
+					? s.activityRev + 1
+					: s.activityRev,
+		};
 	return {
 		...s,
 		agentStatus: status,
@@ -1386,6 +1405,8 @@ export function applySnapshot(
 		entries: keepEntries ? s.entries : [],
 		rowKeys: keepEntries ? s.rowKeys : {},
 		liveSerial: s.liveSerial,
+		activityRev: s.activityRev + 1,
+		procEndedAt: s.procEndedAt,
 		lastSeq: keepEntries ? s.lastSeq : 0,
 		transcriptRev: snap.transcriptRev,
 		// 服务端开窗时（只在从 seq 0 补发时）以它为准；续传沿用本地的窗口

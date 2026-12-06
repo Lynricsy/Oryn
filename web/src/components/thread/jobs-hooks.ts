@@ -17,6 +17,7 @@ import {
 	type ThreadJobs,
 } from "../../state/jobs";
 import {
+	agentGone,
 	agentQueryable,
 	getThreadStore,
 	type ThreadStore,
@@ -27,15 +28,24 @@ import { JOBS_POLL_MS, jobsRunning } from "./reports/JobsReport";
 
 const JOBS_FRAME = { type: "get_jobs" } as const;
 
+/** 进程已结束时的快照：当前且为空，`mergeJobs` 据此把转录里仍记为运行中的任务判为已结束。 */
+const NO_JOBS: JobsSnapshot = { jobs: [] };
+
 /** 每份快照请求发出时转录里的任务指纹：快照取到时转录已经见过的任务，快照没列出才能判为已结束。 */
 const snapshotSigs = new WeakMap<JobsSnapshot, string>();
 
-/** `get_jobs` 快照：agent 可查询时取；有运行中的任务时轮询；转录里的任务集合变化时重取。 */
+/**
+ * `get_jobs` 快照：agent 可查询时取；有运行中的任务时轮询；转录里的任务集合变化或 `activityRev` 递增时重取。
+ * agent 进程确定不在、或快照取自已结束的进程时作废，按「进程没了，任务都结束了」给出空的当前快照。
+ */
 export function useJobsSnapshot(threadId: string): {
 	data: JobsSnapshot | undefined;
 	current: boolean;
 } {
 	const ready = useThread(threadId, agentQueryable);
+	const gone = useThread(threadId, agentGone);
+	const procEndedAt = useThread(threadId, (s) => s.procEndedAt);
+	const rev = useThread(threadId, (s) => s.activityRev);
 	const sig = useThread(threadId, (s) => jobsSignature(s.entries));
 	const q = useQuery({
 		queryKey: ["rpc", threadId, JOBS_FRAME],
@@ -64,6 +74,14 @@ export function useJobsSnapshot(threadId: string): {
 		// 多个订阅者同时看到变化：并入在途请求，不互相取消
 		if (ready) void refetch({ cancelRefetch: false });
 	}, [sig, ready, refetch]);
+	const seenRev = useRef(rev);
+	useEffect(() => {
+		if (seenRev.current === rev) return;
+		seenRev.current = rev;
+		if (ready) void refetch({ cancelRefetch: false });
+	}, [rev, ready, refetch]);
+	if (gone || (procEndedAt > 0 && q.dataUpdatedAt <= procEndedAt))
+		return { data: NO_JOBS, current: true };
 	return {
 		data: q.data,
 		current: q.data !== undefined && snapshotSigs.get(q.data) === sig,

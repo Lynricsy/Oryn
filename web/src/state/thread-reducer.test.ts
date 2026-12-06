@@ -299,7 +299,7 @@ describe("live.reset", () => {
 			upd({ type: "text_delta", contentIndex: 0, delta: "x" }),
 			{ type: "tool_execution_start", toolCallId: "tc1", toolName: "read" },
 		]);
-		s = applyLiveReset(s);
+		s = applyLiveReset(s, false);
 		expect(s.liveMessage).toBeNull();
 		expect(s.liveTools).toEqual({});
 		s = applyFrame(s, upd({ type: "text_delta", contentIndex: 0, delta: "y" }));
@@ -337,7 +337,7 @@ describe("live.reset", () => {
 		]);
 		expect(s.running).toBe(true);
 		expect(s.pendingUi).toHaveLength(1);
-		s = applyLiveReset(s);
+		s = applyLiveReset(s, false);
 		s = reduceThread(s, {
 			type: "thread",
 			thread: { id: TID, state: "idle" } as unknown as Thread,
@@ -347,6 +347,65 @@ describe("live.reset", () => {
 		expect(s.pendingUi).toEqual([]);
 		expect(s.planProposal).toBeNull();
 		expect(s.subagents).toEqual({});
+	});
+});
+
+describe("活动快照的失效点（activityRev / procEndedAt）", () => {
+	it("live.reset{processEnded:true}：activityRev 加一并记下进程结束时刻", () => {
+		const before = Date.now();
+		const s = applyLiveReset(initialThreadState(TID), true);
+		expect(s.activityRev).toBe(1);
+		expect(s.procEndedAt).toBeGreaterThanOrEqual(before);
+		expect(s.procEndedAt).toBeGreaterThan(0);
+	});
+
+	it("live.reset{processEnded:false}：只加 activityRev", () => {
+		const s0 = { ...initialThreadState(TID), procEndedAt: 42 };
+		const s = applyLiveReset(s0, false);
+		expect(s.activityRev).toBe(1);
+		expect(s.procEndedAt).toBe(42);
+	});
+
+	it("thread.snapshot：activityRev 加一，procEndedAt 不变", () => {
+		const s0 = {
+			...initialThreadState(TID),
+			activityRev: 3,
+			procEndedAt: 42,
+		};
+		const s = applySnapshot(s0, {
+			type: "thread.snapshot",
+			threadId: TID,
+			thread: {
+				id: TID,
+				title: "t",
+				titleSource: "auto",
+				state: "idle",
+				stateChangedAt: 0,
+				pinned: false,
+				labels: [],
+				unread: false,
+				createdAt: 0,
+				updatedAt: 0,
+			},
+			agent: { status: "ready", pendingUi: [], subagents: [], live: [] },
+			lastSeq: 0,
+			transcriptRev: 0,
+			fullReplay: false,
+		});
+		expect(s.activityRev).toBe(4);
+		expect(s.procEndedAt).toBe(42);
+	});
+
+	it("agent.status 转为 ready 时加一，ready 到 ready 不加", () => {
+		let s = reduceThread(initialThreadState(TID), {
+			type: "agent.status",
+			status: "starting",
+		});
+		expect(s.activityRev).toBe(0);
+		s = reduceThread(s, { type: "agent.status", status: "ready" });
+		expect(s.activityRev).toBe(1);
+		s = reduceThread(s, { type: "agent.status", status: "ready" });
+		expect(s.activityRev).toBe(1);
 	});
 });
 
@@ -377,7 +436,7 @@ describe("Core 进程退出后的排队项（WS1-06）", () => {
 		let s = busyWithQueue();
 		for (const m of [
 			{ type: "agent.status", status: "exited" },
-			{ type: "live.reset" },
+			{ type: "live.reset", processEnded: true },
 			{ type: "agent.status", status: "starting" },
 			{ type: "agent.status", status: "ready" },
 			{
@@ -395,14 +454,17 @@ describe("Core 进程退出后的排队项（WS1-06）", () => {
 
 	it("未报 exited 就换了新进程（starting）时同样作废旧队列", () => {
 		let s = busyWithQueue();
-		s = reduceThread(s, { type: "live.reset" });
+		s = reduceThread(s, { type: "live.reset", processEnded: true });
 		s = reduceThread(s, { type: "agent.status", status: "starting" });
 		expect(s.queue?.steering ?? []).toEqual([]);
 		expect(s.queueItems?.followUp ?? []).toEqual([]);
 	});
 
 	it("同一进程的断档（只有 live.reset）保留队列", () => {
-		const s = reduceThread(busyWithQueue(), { type: "live.reset" });
+		const s = reduceThread(busyWithQueue(), {
+			type: "live.reset",
+			processEnded: false,
+		});
 		expect(s.queue?.steering).toEqual(["改走 sqlite"]);
 		expect(s.queueItems?.followUp.map((i) => i.id)).toEqual(["f1"]);
 		expect(s.optimisticQueue).toHaveLength(2);
@@ -666,7 +728,7 @@ describe("thread.snapshot", () => {
 		expect(s.statuses).toEqual({ omfg: "drafting" });
 		expect(s.pendingUi).toEqual([]);
 
-		s = applyLiveReset(s);
+		s = applyLiveReset(s, false);
 		expect(s.widgets).toEqual({});
 		expect(s.statuses).toEqual({});
 	});

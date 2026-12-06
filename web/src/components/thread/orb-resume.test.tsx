@@ -3,7 +3,8 @@
  * 「agent 可应答」为条件的 `get_*` 查询必须在 orb 回到 `ready`（WS `orb` 消息）后自行重发一次。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import {
 	afterEach,
 	beforeEach,
@@ -17,6 +18,8 @@ import type { Orb } from "../../api/client";
 import { makeOrb } from "../../mock/fixtures";
 import { realtime } from "../../realtime/socket";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
+import { subagentVisualState } from "../../state/subagent-tree";
+import { useSubagentTree } from "./Dialogs";
 import { InfoPanel } from "./InfoPanel";
 import { ModeStrip } from "./ModeBar";
 
@@ -112,5 +115,44 @@ describe("orb 挂起恢复后重发只读查询", () => {
 		expect(count("get_vibe_mode")).toBe(2);
 		expect(count("get_loop_mode")).toBe(2);
 		expect(count("get_subagents")).toBe(2);
+	});
+
+	it("同一进程丢帧（live.reset processEnded:false）后重取 get_subagents，已结束的子 agent 不再显示运行中", async () => {
+		let status = "running";
+		cmd.mockImplementation(async (_id, frame) =>
+			frame.type === "get_subagents"
+				? ({
+						subagents: [
+							{ id: "sa1", agent: "explore", status, description: "scan" },
+						],
+					} as never)
+				: ({} as never),
+		);
+		getThreadStore(TID)
+			.getState()
+			.patchLocal({ agentStatus: "ready", orb: orb("ready") });
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { result } = renderHook(() => useSubagentTree(TID), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={client}>{children}</QueryClientProvider>
+			),
+		});
+		const state = () => {
+			const row = result.current.nodes.find((n) => n.row.id === "sa1")?.row;
+			return row ? subagentVisualState(row) : undefined;
+		};
+		await waitFor(() => expect(state()).toBe("running"));
+		expect(count("get_subagents")).toBe(1);
+
+		status = "completed";
+		await act(async () =>
+			getThreadStore(TID)
+				.getState()
+				.apply([{ type: "live.reset", processEnded: false }]),
+		);
+		await waitFor(() => expect(count("get_subagents")).toBe(2));
+		await waitFor(() => expect(state()).not.toBe("running"));
 	});
 });
