@@ -217,6 +217,10 @@ func (h *Host) check() (agyapi.Sandbox, error) {
 			return s, agyapi.Errorf(409, "antigravity_unavailable", "%v", err)
 		}
 		s.SwitchUser, s.User = true, a.name
+		if err := parentsReachable(h.Dir(), a.name); err != nil {
+			s.Notes = append(s.Notes, err.Error())
+			return s, agyapi.Errorf(409, "antigravity_unavailable", "%v", err)
+		}
 		return s, nil
 	}
 	s.Notes = append(s.Notes, "orynd 不是 root：agy 与 orynd 同账号运行，文件隔离只靠 Landlock")
@@ -224,4 +228,21 @@ func (h *Host) check() (agyapi.Sandbox, error) {
 		return s, agyapi.Errorf(409, "antigravity_unavailable", "orynd 不是 root（换不了账号），Landlock 又不可用：限不住 agy 的文件访问，拒绝启用。以 root 运行 orynd，或换支持 Landlock 的内核")
 	}
 	return s, nil
+}
+
+// parentsReachable 检查 dir 的每一级父目录对其他用户可进入（other 的 x 位）：dir 本身归专用账号，但 0700 的
+// data_dir 之类的父目录会让它连自己的目录都进不去（同协调宿主 coordinator.dir 的限制）。
+func parentsReachable(dir, who string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	for p := filepath.Dir(abs); ; p = filepath.Dir(p) {
+		if st, err := os.Stat(p); err == nil && st.Mode().Perm()&0o001 == 0 {
+			return fmt.Errorf("专用账号 %s 进不去 %s（%s 的权限是 %v）：把 antigravity.dir 设到私有目录之外", who, abs, p, st.Mode().Perm())
+		}
+		if p == "/" || p == filepath.Dir(p) {
+			return nil
+		}
+	}
 }
