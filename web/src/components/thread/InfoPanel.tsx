@@ -1,6 +1,6 @@
 /**
  * 右侧信息面板，纸面上只有一层底色（版式件见 `info-parts.tsx`）：
- * - 浅色块：orb（徽记、状态、故障提示行、热换进度 / 失败 / 回滚提示行、规格与「更换…」）、CPU / 内存（`GET orbs/{id}/metrics` 的面积曲线）、
+ * - 浅色块：orb（徽记、状态、故障提示行、热换进度 / 失败 / 回滚提示行、规格（类型即「更换 Orb…」入口，末尾是预计释放时刻））、CPU / 内存（`GET orbs/{id}/metrics` 的面积曲线）、
  *   上下文占用（主动请求上下文报告，分段条 + 图例）；
  * - 纸面上的分组：todo（可编辑，`set_todos`）、子 agent 树（含已入库、agent 离线时仍可看的子 agent 会话）；
  * - 入口行：服务（M4）、环境（最近 setup / resume）、浏览器 Profile（M8）、能力（只读）、SSH 主机（M18），
@@ -415,10 +415,27 @@ function EnvFault({ orbId, run }: { orbId: string; run: SetupRun }) {
 	);
 }
 
-/** orb 规格一行：类型、核数、内存、提供方，GitHub 账号靠右；runner 换成 runner 名、主机与工作目录。 */
+/**
+ * orb 规格一行：类型、核数、内存、提供方，GitHub 账号靠右；runner 换成 runner 名、主机与工作目录。
+ * 可热换时类型本身是「更换 Orb…」的入口；符合闲置回收条件时末尾一项是预计释放时刻（悬停看完整说明）。
+ */
 function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 	const { t } = useTranslation();
 	const runnerInfo = useRunnerOfOrb(orb);
+	const reclaim = orb.reclaimAt !== undefined && (
+		<Spec
+			icon="hourglass"
+			testId="orb-reclaim"
+			className="text-faint"
+			title={t("workspace.reclaimAt", {
+				time: formatDateTime(orb.reclaimAt),
+			})}
+		>
+			{t("workspace.reclaimShort", {
+				time: formatShortDateTime(orb.reclaimAt),
+			})}
+		</Spec>
+	);
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
 	const cls =
 		"mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[18px]";
@@ -434,6 +451,7 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 				<Spec icon="box">{orb.type}</Spec>
 				<Spec icon="cpu">{formatOrbCpus(orb.cpus)}</Spec>
 				<Spec icon="memory">{formatOrbMemory(orb.memoryMB)}</Spec>
+				{reclaim}
 			</div>
 		);
 	if (orb.kind === "runner")
@@ -452,12 +470,38 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 						</span>
 					</Spec>
 				)}
+				{reclaim}
 			</div>
 		);
 	const swappable = swapBlock(orb) === null;
+	const swapLabel = t("orbSwap.change", { type: orb.type });
 	return (
 		<div className={cls}>
-			<Spec icon="box">{orb.type}</Spec>
+			{swappable ? (
+				<button
+					type="button"
+					onClick={() => uiStore.getState().open({ kind: "swapOrb" })}
+					title={swapLabel}
+					aria-label={swapLabel}
+					className="-mx-1 -my-0.5 inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1 py-0.5 transition-colors duration-150 hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+				>
+					<Icon
+						name="box"
+						size={14}
+						aria-hidden
+						className="shrink-0 text-faint"
+					/>
+					{orb.type}
+					<Icon
+						name="caretUpDown"
+						size={12}
+						aria-hidden
+						className="-ml-0.5 shrink-0 text-ghost"
+					/>
+				</button>
+			) : (
+				<Spec icon="box">{orb.type}</Spec>
+			)}
 			<Spec icon="cpu">{formatOrbCpus(orb.cpus)}</Spec>
 			<Spec icon="memory">{formatOrbMemory(orb.memoryMB)}</Spec>
 			{orb.providerName && <Spec icon="hardDrives">{orb.providerName}</Spec>}
@@ -467,15 +511,7 @@ function OrbSpecs({ threadId, orb }: { threadId: string; orb: Orb }) {
 					@{orb.githubLogin}
 				</Spec>
 			)}
-			{swappable && (
-				<button
-					type="button"
-					onClick={() => uiStore.getState().open({ kind: "swapOrb" })}
-					className="-my-0.5 ml-auto rounded px-1 py-0.5 font-medium text-accent-ink transition-colors duration-150 hover:bg-accent-soft"
-				>
-					{t("orbSwap.change")}
-				</button>
-			)}
+			{reclaim}
 		</div>
 	);
 }
@@ -802,17 +838,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 					failedRun={failedRun}
 				/>
 				<SwapNotice orb={orb} />
-				{orb.reclaimAt !== undefined && (
-					<div data-testid="orb-reclaim">
-						<FaultLine
-							mark="info"
-							title={formatDateTime(orb.reclaimAt)}
-							message={t("workspace.reclaimAt", {
-								time: formatShortDateTime(orb.reclaimAt),
-							})}
-						/>
-					</div>
-				)}
 				<OrbSpecs threadId={threadId} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && <OrbMetricTiles samples={sampleList} />}

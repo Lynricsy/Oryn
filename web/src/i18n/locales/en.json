@@ -1237,7 +1237,7 @@
 	},
 	"orbSwap": {
 		"menu": "Change orb…",
-		"change": "Change…",
+		"change": "{{type}}: Change orb…",
 		"blocked": {
 			"noOrb": "This thread has no orb",
 			"runner": "Runners can't change size",
@@ -3815,6 +3815,7 @@
 		"followsThread": "Kept as long as the thread",
 		"hint": "Send a message to restore onto a new orb. Files ignored by .gitignore and system packages aren't in the backup.",
 		"reclaimAt": "Saved and released at {{time}} if still idle",
+		"reclaimShort": "Releases {{time}}",
 		"held": "Sends after restore",
 		"failedReason": "Reason: {{reason}}",
 		"restoreFail": {
