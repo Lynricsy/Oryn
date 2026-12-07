@@ -2645,17 +2645,13 @@ async function R25() {
 
 // ---------------------------------------------------------------- 场景：分区
 
-/** 各分区底栏标签的期望文字（助手 = 生效名字）。 */
-async function expectedLabels(): Promise<string[]> {
-	const a = await getIdentity("assistant");
-	const g = await getIdentity("agent");
-	return [
-		zh.tabBar.threads,
-		a.name || g.name || zh.tabBar.assistant,
-		zh.tabBar.projects,
-		zh.tabBar.more,
-	];
-}
+/** 各分区底栏标签的期望文字（助手项固定「Bots」）。 */
+const EXPECTED_LABELS = [
+	zh.tabBar.threads,
+	zh.tabBar.bots,
+	zh.tabBar.projects,
+	zh.tabBar.more,
+];
 
 /** 底栏各项的文字（只取文字 span，不含图标位的字形头像）。 */
 const tabTexts = async (page: Page) =>
@@ -2685,7 +2681,7 @@ async function R2() {
 			`底栏是侧栏的最后一个子元素（${j(inSidebar)}）`,
 		);
 		const texts = await tabTexts(page);
-		const want = await expectedLabels();
+		const want = EXPECTED_LABELS;
 		check(
 			j(texts) === j(want),
 			`四项文字依次 ${want.join(" / ")}（${texts.join(" / ")}）`,
@@ -3547,6 +3543,7 @@ async function noPaneTitles(page: Page) {
 	const names = [
 		zh.tabBar.threads,
 		zh.tabBar.assistant,
+		zh.tabBar.bots,
 		zh.tabBar.projects,
 		zh.tabBar.more,
 		"助手",
