@@ -1983,6 +1983,7 @@
 		"bots": "Bots",
 		"assistant-gate": "守门人",
 		"agent-models": "模型与角色",
+		"antigravity": "Antigravity",
 		"agent-subagents": "子 agent",
 		"agent-instructions": "技能与指令",
 		"agent-extensions": "扩展与工具",
@@ -2016,6 +2017,7 @@
 			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 persona 头像 技能 备忘 主线 bots",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
+			"antigravity": "Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
 			"agent-extensions": "扩展 工具 hook 插件 extension tool 崩溃 自动续跑 恢复 crash resume",
@@ -8981,6 +8983,148 @@
 			"hint": "在授权服务器上同意后，这张卡片会自动收起。",
 			"go": "去授权",
 			"done": "我已完成"
+		}
+	},
+	"antigravity": {
+		"intro": "把你的 Antigravity 订阅当成普通模型供应商：Oryn 在控制面的沙箱里运行 agy，包成 OpenAI 兼容接口注入各 orb 的模型列表。登录凭据只留在控制面，不进任何 orb。",
+		"risk": {
+			"title": "风险说明",
+			"body": "Antigravity 的附加条款第 6 条 (b) 禁止把 Antigravity harness 当作外部 agent loop 的原始模型代理使用，Oryn 的这项功能正是这样做的。Google 员工曾两次答复同类实现不被允许。被认定违规时，你的 Antigravity 访问可能被停用（可申诉一次，不影响 Google 账号的其它服务）。",
+			"quoteTitle": "Antigravity 附加条款第 6 条（原文）",
+			"advice": "请不要用承受不起损失的账号。账号被停用时 Oryn 会立即停止发起任何会话并在这里告诉你。",
+			"ack": "我已阅读上述条款，了解可能导致 Antigravity 访问被停用，仍要启用。",
+			"ackAt": "确认于 {{at}}"
+		},
+		"enable": "启用 Antigravity 模型",
+		"enableHint": "启用并登录后，Antigravity 会作为模型供应商出现在各 orb 的模型列表里（已运行的 agent 需重启）。",
+		"enableNeedsAck": "先勾选上面的风险确认。",
+		"runtime": {
+			"title": "运行环境",
+			"sessions": "会话 {{n}} / {{max}}",
+			"unavailable": "本机暂不能运行 agy",
+			"managed": "由 Oryn 安装",
+			"notInstalled": "未安装（最低 {{min}}）",
+			"verified": "已验证版本",
+			"unverified": "未验证版本",
+			"install": "安装",
+			"update": "更新",
+			"progress": "下载进度",
+			"installed": "已安装 {{version}}（{{at}}）",
+			"failed": "安装失败：{{error}}"
+		},
+		"sandbox": {
+			"title": "沙箱",
+			"user": "以系统账号 {{user}} 运行",
+			"sameUser": "与 orynd 同账号运行",
+			"switchUser": "专用账号",
+			"restrictPaths": "文件访问限制",
+			"restrictConnect": "出站连接限制"
+		},
+		"account": {
+			"title": "账号",
+			"noEmail": "Antigravity 账号",
+			"where": "凭据保存在控制面的 agy 目录里",
+			"signIn": "登录",
+			"signOut": "登出",
+			"signOutConfirm": "登出 Antigravity？",
+			"signOutBody": "会关闭全部会话，删除控制面上的登录凭据、会话记录与对账账本。之后各 orb 的模型列表里不再有 Antigravity。",
+			"state": {
+				"signed_out": "未登录",
+				"ok": "可用",
+				"reauth": "登录已过期",
+				"verification": "需要验证",
+				"suspended": "已被停用"
+			}
+		},
+		"banner": {
+			"reauth": {
+				"title": "Antigravity 登录已过期",
+				"body": "请重新登录；在此之前使用 Antigravity 模型的请求会失败并走回退链。"
+			},
+			"verification": {
+				"title": "Google 要求验证这个账号",
+				"body": "在 Google 的页面上完成验证后再继续使用；之后如仍不可用，请重新登录。",
+				"link": "打开验证页面"
+			},
+			"suspended": {
+				"title": "Antigravity 访问已被停用",
+				"body": "Google 以违反服务条款为由停用了这个账号的 Antigravity 访问。Oryn 已停止发起任何会话，重新登录前不会再试。"
+			}
+		},
+		"login": {
+			"title": "登录 Antigravity",
+			"step1": "点下面的链接，在你自己的浏览器里打开 Google 授权页。",
+			"step2": "用你的 Antigravity 账号授权，页面会显示一段授权码。",
+			"step3": "把授权码粘贴到下面并提交。授权码只交给 agy，不会被保存或显示。",
+			"starting": "正在准备授权地址…",
+			"open": "打开 Google 授权页",
+			"expires": "授权地址 {{at}} 前有效",
+			"code": "授权码",
+			"submit": "完成登录",
+			"restart": "取消上一次登录并重来"
+		},
+		"quota": {
+			"title": "额度",
+			"fetched": "更新于 {{at}}",
+			"refresh": "刷新额度",
+			"empty": "还没有额度数据。",
+			"signedOut": "登录后显示额度。",
+			"resets": "{{at}}重置",
+			"remaining": "{{name}} 剩余额度"
+		},
+		"models": {
+			"title": "模型",
+			"updated": "名单更新于 {{at}}",
+			"empty": "登录后显示 Antigravity 提供给这个账号的模型。",
+			"context": "上下文 {{n}}",
+			"efforts": "思考档位 {{list}}",
+			"hint": "这些模型以 antigravity 供应商出现在模型选择器里，可用于任意角色与回退链；费用记为 0。"
+		},
+		"options": {
+			"title": "选项",
+			"cloak": "改写提示词",
+			"cloakHint": "把系统提示词里已知会被上游拒绝的句子改写后再发出。",
+			"placementLabel": "系统提示词放置",
+			"placementHint": "首条用户消息兼容性更好",
+			"placement": {
+				"user": "首条用户消息（推荐）",
+				"append": "追加到 agy 的系统提示词"
+			}
+		},
+		"rules": {
+			"title": "追加的改写规则",
+			"none": "还没有追加的规则。",
+			"pattern": "匹配（正则）",
+			"replacement": "替换为",
+			"scopeLabel": "作用范围",
+			"scope": {
+				"system": "仅系统块",
+				"all": "全部内容"
+			},
+			"remove": "删除规则",
+			"add": "添加规则",
+			"discard": "放弃修改",
+			"builtin": "内置规则（{{n}} 条，只读）",
+			"deleted": "（删除）",
+			"hint": "匹配忽略大小写，词间空白宽松。规则在内置规则之后应用。"
+		},
+		"diag": {
+			"title": "诊断",
+			"denied": "被拒的出站主机",
+			"deniedNone": "没有。",
+			"deniedCount": "{{n}} 次，最近 {{at}}",
+			"rejected": "最近一次提示词被拒",
+			"rejectedNever": "没有。",
+			"lastError": "最近的错误",
+			"log": "agy 日志尾部"
+		},
+		"errors": {
+			"risk_ack_required": "启用前要先确认风险说明。",
+			"login_busy": "已有一次进行中的登录。",
+			"login_not_found": "这次登录已结束或已过期，请重新开始。",
+			"install_busy": "已有一次进行中的安装。",
+			"antigravity_unavailable": "本机暂不能运行 agy，先看「运行环境」里的原因。",
+			"invalid_rule": "有规则不是合法的正则表达式。"
 		}
 	},
 	"assistantComputer": {
