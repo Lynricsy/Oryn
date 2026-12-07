@@ -5,7 +5,11 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { SECTION_ORDER, type SectionId } from "../../lib/sections";
+import {
+	SECTION_LABEL_KEYS,
+	SECTION_ORDER,
+	type SectionId,
+} from "../../lib/sections";
 import { AssistantPane } from "./AssistantPane";
 import { MorePane } from "./MorePane";
 import { ProjectsPane } from "./ProjectsPane";
@@ -49,7 +53,7 @@ export function SectionPanes(): ReactNode {
 							data-active={on ? "" : undefined}
 							inert={!on}
 							aria-hidden={on ? undefined : true}
-							aria-label={t(`tabBar.${id}`)}
+							aria-label={t(SECTION_LABEL_KEYS[id])}
 							className="section-pane flex min-w-0 flex-col"
 						>
 							<Pane id={id} active={on} />

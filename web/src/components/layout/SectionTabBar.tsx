@@ -37,7 +37,11 @@ import {
 	nativeTabBar,
 	useNativeTabBarShown,
 } from "../../lib/native-tab-bar";
-import { SECTION_ORDER, type SectionId } from "../../lib/sections";
+import {
+	SECTION_LABEL_KEYS,
+	SECTION_ORDER,
+	type SectionId,
+} from "../../lib/sections";
 import { preloadRouteForPath } from "../../routes/preload";
 import { useConnection, useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -89,10 +93,10 @@ export function useSectionTabs() {
 	);
 	const labels = useMemo<Record<SectionId, string>>(
 		() => ({
-			threads: t("tabBar.threads"),
-			assistant: t("tabBar.bots"),
-			projects: t("tabBar.projects"),
-			more: t("tabBar.more"),
+			threads: t(SECTION_LABEL_KEYS.threads),
+			assistant: t(SECTION_LABEL_KEYS.assistant),
+			projects: t(SECTION_LABEL_KEYS.projects),
+			more: t(SECTION_LABEL_KEYS.more),
 		}),
 		[t],
 	);

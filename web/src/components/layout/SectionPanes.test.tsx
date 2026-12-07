@@ -121,6 +121,12 @@ describe("SectionPanes", () => {
 		}
 	});
 
+	it("助手分区的读屏名字与底栏一致是「Bots」，不是主 Bot 的默认名", () => {
+		mount("/assistant");
+		expect(pane("assistant")).toHaveAttribute("aria-label", "Bots");
+		expect(pane("assistant")).not.toHaveAttribute("aria-hidden");
+	});
+
 	it("--section-i 随路由变化", () => {
 		mount("/t/T-1");
 		const index = () => track()?.style.getPropertyValue("--section-i");

@@ -15,6 +15,17 @@ export const SECTION_ORDER: readonly SectionId[] = [
 	"more",
 ];
 
+/**
+ * 各分区名字的 i18n 键（底栏、原生底栏 / 竖栏与侧栏 pane 的 `aria-label` 共用）。助手分区叫「Bots」；
+ * `tabBar.assistant`（「全局助手」）是主 Bot 的默认名，不是分区名。
+ */
+export const SECTION_LABEL_KEYS = {
+	threads: "tabBar.threads",
+	assistant: "tabBar.bots",
+	projects: "tabBar.projects",
+	more: "tabBar.more",
+} as const satisfies Record<SectionId, string>;
+
 /** sessionStorage 键：`Partial<Record<SectionId, string>>` 的 JSON。 */
 export const SECTION_PATHS_KEY = "oryn.sections.paths";
 
