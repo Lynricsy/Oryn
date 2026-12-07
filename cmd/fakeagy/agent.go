@@ -232,7 +232,7 @@ func (a *agent) dispatch(line []byte) {
 		return
 	}
 	if !hasID {
-		if f.Method == "session/cancel" {
+		if f.Method == "session/cancel" && !a.s.IgnoreCancel {
 			var p struct {
 				SessionID string `json:"sessionId"`
 			}
@@ -368,6 +368,10 @@ func (a *agent) resumeSession(id json.RawMessage, method string, params json.Raw
 }
 
 func (a *agent) closeSession(id, params json.RawMessage) {
+	if a.s.CloseError != nil {
+		a.respondErr(id, a.s.CloseError)
+		return
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 	}
@@ -515,6 +519,13 @@ func (a *agent) prompt(id, params json.RawMessage) {
 		t.reqID = id
 		t.steers = append(t.steers, text)
 		a.mu.Unlock()
+		if d := a.s.SteerHoldMs; d > 0 {
+			go func() {
+				time.Sleep(time.Duration(d) * time.Millisecond)
+				a.respond(old, map[string]any{"stopReason": "end_turn"})
+			}()
+			return
+		}
 		a.respond(old, map[string]any{"stopReason": "end_turn"})
 		return
 	}
@@ -819,7 +830,13 @@ func (a *agent) callTool(r *turnRun, ts ToolStep) string {
 	}
 	a.update(r.s.id, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress"})
 	conv := cmpOr(ts.ConversationID, r.s.id)
-	res, rpcErr, err := c.callTool(ctx, ts.Name, args, conv, a.seq.Add(1))
+	callCtx := ctx
+	if ts.TimeoutMs > 0 { // agy 自己的 MCP 调用期限：到期放弃这次调用，回合照常往下走
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(ctx, time.Duration(ts.TimeoutMs)*time.Millisecond)
+		defer cancel()
+	}
+	res, rpcErr, err := c.callTool(callCtx, ts.Name, args, conv, a.seq.Add(1))
 	status := "completed"
 	var line string
 	switch {

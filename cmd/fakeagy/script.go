@@ -23,6 +23,9 @@ type Script struct {
 	ResumeError      *RPCErr         `json:"resumeError"`
 	ContextSize      int64           `json:"contextSize"`
 	DelayMs          int             `json:"delayMs"`
+	CloseError       *RPCErr         `json:"closeError"`
+	IgnoreCancel     bool            `json:"ignoreCancel"`
+	SteerHoldMs      int             `json:"steerHoldMs"`
 	Login            LoginScript     `json:"login"`
 	Usage            json.RawMessage `json:"usage"`
 	UsageUnsupported bool            `json:"usageUnsupported"`
@@ -86,6 +89,7 @@ type ToolStep struct {
 	Server         string          `json:"server"`
 	Permission     bool            `json:"permission"`
 	ConversationID string          `json:"conversationId"`
+	TimeoutMs      int             `json:"timeoutMs"`
 }
 
 // NativeStep 模拟一次原生工具运行。

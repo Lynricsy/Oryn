@@ -34,6 +34,9 @@
 //	  "requireLogin": false,                // 为真时没有凭据文件则 session/new、resume 回 -32000 Authentication required
 //	  "newSessionError": {"code": -32000, "message": "…", "data": …}, // session/new 一律回这个错误
 //	  "resumeError": {…},                   // session/resume 一律回这个错误
+//	  "closeError": {…},                    // session/close 一律回这个错误（会话与回合照旧，模拟关不掉的 worker）
+//	  "ignoreCancel": false,                // 为真时 session/cancel 不起作用（模拟不响应取消的 agy）
+//	  "steerHoldMs": 0,                     // steering 时被顶替的 session/prompt 延迟这么久才返回（模拟迟迟不落定）
 //	  "contextSize": 512000,                // usage_update.size
 //	  "delayMs": 0,                         // 流式块之间的间隔
 //	  "login": {"url": "…", "email": "owner@example.com", "rejectCode": "bad-code"},
@@ -57,14 +60,15 @@
 //	{"text": "…", "chunk": 3}      agent_message_chunk；chunk > 0 时按 chunk 个字符切成多块
 //	{"thought": "…", "chunk": 3}   agent_thought_chunk
 //	{"echo": true}                 回显 "prompt:<本次 prompt 文本>\n"
-//	{"tool": {"name": "read", "arguments": {…}, "server": "oryn", "permission": false, "conversationId": "…"}}
+//	{"tool": {"name": "read", "arguments": {…}, "server": "oryn", "permission": false, "conversationId": "…", "timeoutMs": 0}}
 //	                               经会话的 HTTP MCP 服务器（server 缺省取第一个）真发 tools/call：先发 tool_call（title 与 name
 //	                               都是 mcp_<server>_<name>，status pending）；permission 为真时先发 session/request_permission，
 //	                               选中的不是 allow_* 就回显 "tool:<name>:rejected\n" 并跳过；然后 tool_call_update in_progress →
 //	                               POST（Authorization 等取 mcpServers 的 headers，_meta 带 antigravity.google/conversation_id 与
 //	                               progressToken；conversationId 可覆盖会话 id）→ tool_call_update completed / failed；
 //	                               回显 "tool:<name>:ok:<文本>\n"（isError 时 error，JSON-RPC 错误时 rpcerror:<message>，
-//	                               HTTP 失败时 httperror:<原因>）；文本是 text 内容直接相连，图片写成 [image <mime> <base64 长度>]
+//	                               HTTP 失败时 httperror:<原因>）；文本是 text 内容直接相连，图片写成 [image <mime> <base64 长度>]；
+//	                               timeoutMs > 0 时 MCP 请求到期即放弃（agy 自己的 MCP 期限），记 httperror，回合照常往下走
 //	{"tools": [{…}, {…}]}          并行发多个 tools/call，全部返回后按脚本顺序回显
 //	{"listTools": true}            重新 tools/list，回显 "tools:<名字,逗号分隔>\n"
 //	{"native": {"title": "run_command", "kind": "execute", "permission": true}}
