@@ -201,10 +201,10 @@ fragment G on Mutation { mergePullRequest(input: {pullRequestId: "PR_9"}) { clie
 		{name: "addPullRequestReview 枚举 event",
 			query: `mutation { addPullRequestReview(input: {pullRequestId: "PR_1", event: APPROVE, body: "ok"}) { clientMutationId } }`,
 			want:  []GitHubOp{{Category: CatReview, Op: "addPullRequestReview", Target: "PR_1", Body: "ok", ReviewEvent: "APPROVE"}}},
-		{name: "addPullRequestReviewThreadReply 以审查线程为目标",
+		{name: "addPullRequestReviewThreadReply 只有审查线程 id，没有预登记目标",
 			query: `mutation($t: ID!, $b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $t, body: $b}) { comment { id } } }`,
 			vars:  map[string]any{"t": "PRRT_kw1", "b": "已在 c2b512f3 注明"},
-			want:  []GitHubOp{{Category: CatReviewComment, Op: "addPullRequestReviewThreadReply", Target: "PRRT_kw1", Body: "已在 c2b512f3 注明"}}},
+			want:  []GitHubOp{{Category: CatReviewComment, Op: "addPullRequestReviewThreadReply", Body: "已在 c2b512f3 注明"}}},
 		{name: "addPullRequestReview 待提交",
 			query: `mutation { addPullRequestReview(input: {pullRequestId: "PR_1"}) { clientMutationId } }`,
 			want:  []GitHubOp{{Category: CatReview, Op: "addPullRequestReview", Target: "PR_1"}}},
@@ -381,6 +381,33 @@ func TestRespKeys(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := RespKeys([]byte(c.body)); !slices.Equal(got, c.want) {
 				t.Fatalf("RespKeys = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestGraphQLRespKeys(t *testing.T) {
+	cases := []struct {
+		name, body string
+		ops        []string
+		want       []string
+	}{
+		{"审查线程回复（别名）", `{"data":{"r":{"comment":{"id":"PRRC_1","databaseId":99,"url":"https://github.com/o/r/pull/3#discussion_r99"}}}}`,
+			[]string{"addPullRequestReviewThreadReply"}, []string{"node:PRRC_1", "review_comment:99"}},
+		{"addComment", `{"data":{"addComment":{"commentEdge":{"node":{"id":"IC_5","url":"https://github.com/o/r/pull/3#issuecomment-5"}},"subject":{"id":"PR_1"}}}}`,
+			[]string{"addComment"}, []string{"node:IC_5", "comment:5"}},
+		{"评审连同行内评论", `{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_8","databaseId":8,"comments":{"nodes":[{"id":"PRRC_9"}]}}}}}`,
+			[]string{"addPullRequestReview"}, []string{"node:PRR_8", "review:8", "node:PRRC_9"}},
+		{"payload 里的其它对象不取", `{"data":{"resolveReviewThread":{"thread":{"id":"PRRT_1","comments":{"nodes":[{"id":"PRRC_human"}]}}}}}`,
+			[]string{"resolveReviewThread"}, nil},
+		{"没选出新建对象", `{"data":{"addPullRequestReviewThreadReply":{"clientMutationId":null}}}`,
+			[]string{"addPullRequestReviewThreadReply"}, nil},
+		{"非 JSON", `<html>`, []string{"addComment"}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := GraphQLRespKeys([]byte(c.body), c.ops); !slices.Equal(got, c.want) {
+				t.Fatalf("GraphQLRespKeys = %q, want %q", got, c.want)
 			}
 		})
 	}

@@ -1064,9 +1064,10 @@ func (r *redactReader) Close() error { return r.src.Close() }
 type ghAudit struct {
 	r      Resolver
 	writes []GitHubWrite
-	// readResp 为真时（REST 写操作）从 2xx JSON 响应里取补充键与仓库；GraphQL 的响应不读。
-	readResp bool
-	done     bool
+	// readResp 为真时（REST 写操作）从 2xx JSON 响应里取补充键与仓库；readGQL 为真时（GraphQL 写操作）只取新建对象的补充键
+	// （GraphQLRespKeys）。
+	readResp, readGQL bool
+	done              bool
 }
 
 // end 以 status 结束全部写操作；nil 或已结束时什么都不做。
@@ -1080,21 +1081,29 @@ func (a *ghAudit) end(status int, keys []string) {
 	}
 }
 
-// response 在响应交回 orb 之前结束写操作：REST 的 2xx JSON 响应读入（上限 ghWriteBodyMax）取补充键与仓库，读后复原响应体。
+// response 在响应交回 orb 之前结束写操作：2xx JSON 响应读入（上限 ghWriteBodyMax）取补充键（REST 另取仓库），读后复原响应体。
 func (a *ghAudit) response(resp *http.Response) {
 	if a == nil || a.done {
 		return
 	}
 	var keys []string
-	if a.readResp && resp.StatusCode/100 == 2 && strings.Contains(resp.Header.Get("Content-Type"), "json") {
+	if (a.readResp || a.readGQL) && resp.StatusCode/100 == 2 && strings.Contains(resp.Header.Get("Content-Type"), "json") {
 		buf, err := io.ReadAll(io.LimitReader(resp.Body, ghWriteBodyMax+1))
 		resp.Body = readCloser{io.MultiReader(bytes.NewReader(buf), resp.Body), resp.Body}
 		if err == nil && len(buf) <= ghWriteBodyMax {
-			keys = RespKeys(buf)
-			if repo := respRepo(buf); repo != "" {
-				for i := range a.writes {
-					if a.writes[i].Repo == "" {
-						a.writes[i].Repo = repo
+			if a.readGQL {
+				ops := make([]string, len(a.writes))
+				for i, w := range a.writes {
+					ops[i] = w.Op
+				}
+				keys = GraphQLRespKeys(buf, ops)
+			} else {
+				keys = RespKeys(buf)
+				if repo := respRepo(buf); repo != "" {
+					for i := range a.writes {
+						if a.writes[i].Repo == "" {
+							a.writes[i].Repo = repo
+						}
 					}
 				}
 			}
@@ -1128,7 +1137,7 @@ func (h *Handler) beginGitHubWrites(rw http.ResponseWriter, r *http.Request, t t
 		if len(writes) == 0 {
 			return nil, false
 		}
-		aud = &ghAudit{r: h.R, writes: writes, readResp: rest}
+		aud = &ghAudit{r: h.R, writes: writes, readResp: rest, readGQL: !rest}
 	default:
 		return nil, false
 	}

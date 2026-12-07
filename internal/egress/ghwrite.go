@@ -543,9 +543,8 @@ var gqlCategories = map[string]string{
 	"removeReaction":                  CatReaction,
 }
 
-// gqlTargetKeys 是 GraphQL 预登记目标的取值顺序。pullRequestReviewThreadId（addPullRequestReviewThreadReply）的目标是
-// 审查线程的 node id（PRRT_…）：回流的行内评论载荷里没有线程 id，github 包按正文哈希匹配这类预登记。
-var gqlTargetKeys = []string{"subjectId", "pullRequestId", "pullRequestReviewThreadId", "issueId", "labelableId", "assignableId", "repositoryId", "id"}
+// gqlTargetKeys 是 GraphQL 预登记目标的取值顺序。
+var gqlTargetKeys = []string{"subjectId", "pullRequestId", "issueId", "labelableId", "assignableId", "repositoryId", "id"}
 
 // gqlUnresolved 标记引用了未提供且无默认值的变量的位置。
 type gqlUnresolved struct{}
@@ -969,4 +968,75 @@ func respAnchorKeys(s string, add func(string)) {
 			add(a[1] + rest[:n])
 		}
 	}
+}
+
+// gqlCreated 是 GraphQL 写操作 payload 里「本次新建的对象」的路径与其 databaseId 的补充键前缀（只取这些对象，
+// payload 里顺带选出的 PR、issue、线程里别人的评论等一律不取，免得把别人的对象记成自身写入）。
+var gqlCreated = map[string][]struct {
+	path   []string // payload 内的字段路径；数组按元素展开
+	prefix string   // databaseId 的补充键前缀
+}{
+	"addComment":                      {{[]string{"commentEdge", "node"}, "comment:"}},
+	"addPullRequestReviewThreadReply": {{[]string{"comment"}, "review_comment:"}},
+	"addPullRequestReviewComment":     {{[]string{"comment"}, "review_comment:"}, {[]string{"commentEdge", "node"}, "review_comment:"}},
+	"addPullRequestReviewThread":      {{[]string{"thread", "comments", "nodes"}, "review_comment:"}},
+	"addPullRequestReview":            {{[]string{"pullRequestReview"}, "review:"}, {[]string{"pullRequestReview", "comments", "nodes"}, "review_comment:"}},
+	"submitPullRequestReview":         {{[]string{"pullRequestReview"}, "review:"}, {[]string{"pullRequestReview", "comments", "nodes"}, "review_comment:"}},
+}
+
+// GraphQLRespKeys 从 GraphQL 写操作的 2xx 响应里取新建对象的补充键：对象的 id → "node:<id>"，databaseId → 按对象类型的
+// "<前缀><id>"，url 里的锚点同 RespKeys。ops 是请求里的写操作名（GitHubWrite.Op）；只按这些写操作的新建对象路径取，
+// 别名不影响（按 data 下每个 payload 套用路径）。客户端没有选出新建对象的 id / databaseId / url 时取不到键，事件照常回流。
+func GraphQLRespKeys(body []byte, ops []string) []string {
+	var v struct {
+		Data map[string]any `json:"data"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return nil
+	}
+	var keys []string
+	add := func(k string) {
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	for _, op := range ops {
+		for _, spec := range gqlCreated[op] {
+			for _, k := range slices.Sorted(maps.Keys(v.Data)) {
+				for _, obj := range gqlAt(v.Data[k], spec.path) {
+					if s, ok := obj["id"].(string); ok && s != "" {
+						add("node:" + s)
+					}
+					if n, ok := obj["databaseId"].(json.Number); ok && n.String() != "" {
+						add(spec.prefix + n.String())
+					}
+					if s, ok := obj["url"].(string); ok {
+						respAnchorKeys(s, add)
+					}
+				}
+			}
+		}
+	}
+	return keys
+}
+
+// gqlAt 沿 path 取 v 下的对象，途经的数组按元素展开。
+func gqlAt(v any, path []string) []map[string]any {
+	if arr, ok := v.([]any); ok {
+		var out []map[string]any
+		for _, e := range arr {
+			out = append(out, gqlAt(e, path)...)
+		}
+		return out
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if len(path) == 0 {
+		return []map[string]any{m}
+	}
+	return gqlAt(m[path[0]], path[1:])
 }

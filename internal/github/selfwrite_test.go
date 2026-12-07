@@ -143,31 +143,32 @@ func TestSelfWriteRecheckReviewComment(t *testing.T) {
 	assert.Len(t, *waits, 1)
 }
 
-// GraphQL addPullRequestReviewThreadReply 的预登记只有审查线程 id，回流的回复评论按正文认出：同一槽位、同正文的线程回复是自身写入；
-// 正文不同、不是回复、或另一个槽位写的照常回流。
+// GraphQL addPullRequestReviewThreadReply 的输入只有审查线程 id（没有预登记目标）：只凭 mutation 响应里新建评论的 id 认出自身写入。
+// 同一账号、同一正文但不是这次新建的评论（另一个 comment id）照常回流；响应没选出新建评论的 id 时也照常回流（不按正文猜）。
 func TestSelfWriteGraphQLThreadReply(t *testing.T) {
 	e := newListenEnv(t)
 	orbID := e.orb(e.prj, "user", "").ID
 	body := "已在 c2b512f3 注明：仅可热换时才有这个入口。"
-	w := egress.GitHubWrite{Method: "POST", Category: egress.CatReviewComment, Target: "PRRT_kw1", Op: "addPullRequestReviewThreadReply", BodySHA256: egress.BodyHash(body)}
-	e.s.GitHubWriteBegin(e.ctx, orbID, w)
-	e.s.GitHubWriteEnd(e.ctx, orbID, w, http.StatusOK, nil)
-
-	reply := func(login, text string, inReplyTo int) map[string]any {
-		ev := reviewCommentEvent(12, login, "README.md", 168, text)
-		if inReplyTo != 0 {
-			ev["comment"].(map[string]any)["in_reply_to_id"] = inReplyTo
-		}
+	reply := func(id int, nodeID string) map[string]any {
+		ev := reviewCommentEvent(12, "owner", "README.md", 168, body)
+		c := ev["comment"].(map[string]any)
+		c["id"], c["node_id"], c["in_reply_to_id"] = id, nodeID, 77
 		return ev
 	}
-	g := e.deliver("pull_request_review_comment", reply("owner", body, 77))
-	assert.Equal(t, "ignored:self", e.delivery(g).Outcome, "同一槽位同正文的线程回复")
-	g = e.deliver("pull_request_review_comment", reply("owner", "这处其实还要改", 77))
-	assert.Equal(t, "handled", e.delivery(g).Outcome, "主人手写的另一条回复")
-	g = e.deliver("pull_request_review_comment", reply("owner", body, 0))
-	assert.Equal(t, "handled", e.delivery(g).Outcome, "不是线程回复")
-	g = e.deliver("pull_request_review_comment", reply("alice", body, 77))
-	assert.Equal(t, "handled", e.delivery(g).Outcome, "发送者不是该槽位")
+	w := egress.GitHubWrite{Method: "POST", Category: egress.CatReviewComment, Op: "addPullRequestReviewThreadReply", BodySHA256: egress.BodyHash(body)}
+	e.s.GitHubWriteBegin(e.ctx, orbID, w)
+	e.s.GitHubWriteEnd(e.ctx, orbID, w, http.StatusOK, []string{"node:PRRC_99", "review_comment:99"})
+
+	g := e.deliver("pull_request_review_comment", reply(99, "PRRC_99"))
+	assert.Equal(t, "ignored:self", e.delivery(g).Outcome, "响应里的新建评论")
+	g = e.deliver("pull_request_review_comment", reply(100, "PRRC_100"))
+	assert.Equal(t, "handled", e.delivery(g).Outcome, "同账号同正文、另一个 comment id")
+
+	// 响应没选出新建评论的 id：没有补充键，不按正文猜
+	e.s.GitHubWriteBegin(e.ctx, orbID, w)
+	e.s.GitHubWriteEnd(e.ctx, orbID, w, http.StatusOK, nil)
+	g = e.deliver("pull_request_review_comment", reply(101, "PRRC_101"))
+	assert.Equal(t, "handled", e.delivery(g).Outcome, "没有精确 id 时照常回流")
 }
 
 // M15 2.3：无正文的动作（打标签）在 selfWriteWindow 内匹配预登记，过了时间窗就照常触发。

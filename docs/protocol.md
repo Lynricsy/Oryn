@@ -2600,17 +2600,16 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 agent 的发言**不追加任何标记**，出站代理也不改写请求正文。识别分两步：
 
 - **预登记**（`GitHubWriteBegin`，转发之前）：类别为 `comment.create`、`issue.create`、`issue.update`、`pr.create`、`pr.update`、`pr.merge`、`review.submit`、`review.comment`，且不是 `Unparsed` 的写操作，写一行 `github_self_writes(slot, category, target, body_sha256)`。
-  - `target`：REST 取规范化路径（`owner/repo` 小写）；GraphQL 取 input 里第一个非空的 `subjectId`、`pullRequestId`、`pullRequestReviewThreadId`、`issueId`、`labelableId`、`assignableId`、`repositoryId`、`id`。
+  - `target`：REST 取规范化路径（`owner/repo` 小写）；GraphQL 取 input 里第一个非空的 `subjectId`、`pullRequestId`、`issueId`、`labelableId`、`assignableId`、`repositoryId`、`id`。都没有时（如 `addPullRequestReviewThreadReply` 只有 `pullRequestReviewThreadId`）不预登记，只靠补充键。
   - `body_sha256`：正文统一为 `\n` 换行并去掉首尾空白后的 SHA-256，无正文时为 NULL。
   - 因为登记发生在转发之前，webhook 比上游响应先到时也能认出。
-- **补充键**（`GitHubWriteEnd`，2xx 之后）：从 REST 响应取 `node:<node_id>`（顶层），以及任意以 `url` 结尾的字段里的锚点：`#issuecomment-<id>` → `comment:<id>`、`#pullrequestreview-<id>` → `review:<id>`、`#discussion_r<id>` → `review_comment:<id>`，写进 `github_self_keys`。控制面自己直连 GitHub 的写入（终态回帖、打标签、自动关闭）同样先预登记、再记响应里的补充键；触发回执的回帖只记补充键。
+- **补充键**（`GitHubWriteEnd`，2xx 之后）：从 REST 响应取 `node:<node_id>`（顶层），以及任意以 `url` 结尾的字段里的锚点：`#issuecomment-<id>` → `comment:<id>`、`#pullrequestreview-<id>` → `review:<id>`、`#discussion_r<id>` → `review_comment:<id>`，写进 `github_self_keys`。GraphQL 写操作的响应只取**本次新建对象**（`egress.GraphQLRespKeys`）：`addComment` 的 `commentEdge.node`、`addPullRequestReviewThreadReply` / `addPullRequestReviewComment` 的 `comment`（或 `commentEdge.node`）、`addPullRequestReviewThread` 的 `thread.comments.nodes`、`addPullRequestReview` / `submitPullRequestReview` 的 `pullRequestReview` 及其 `comments.nodes`；取它们的 `id` → `node:<id>`、`databaseId` → 按类型的 `comment:` / `review_comment:` / `review:`、`url` 里的锚点。payload 里顺带选出的其它对象不取；客户端没有选出新建对象的 `id` / `databaseId` / `url` 时没有补充键，事件照常回流（不按正文猜）。控制面自己直连 GitHub 的写入（终态回帖、打标签、自动关闭）同样先预登记、再记响应里的补充键；触发回执的回帖只记补充键。
 
 事件到达时，`isSelfEvent` 满足以下任一即判为自身写入，记 `ignored:self`，不回流、不触发规则：
 
 1. 发送者是 Agent 槽位的登录名（Agent 账号发出的事件一律不回流）；
 2. 命中补充键（评论、评审、行内评论的 id 或 node_id；随评审一次提交的行内评论靠所属评审的 `review:<id>` 认出）；
-3. 发送者是某个槽位的登录名，并且该槽位在事件目标（issue / PR / 仓库的 `node_id`，或对应 REST 写请求的规范化路径）上有同类别的预登记：有正文时正文哈希相等（7 天内），无正文时在 `selfWriteWindow = 120s` 内；
-4. 事件是审查线程里的回复（行内评论带 `in_reply_to_id`），发送者是某个槽位的登录名，并且该槽位 7 天内有目标为审查线程（`PRRT_` 开头，来自 GraphQL `addPullRequestReviewThreadReply`）、类别为 `review.comment`、正文哈希相等的预登记。行内评论载荷里没有审查线程 id，GraphQL 响应也不取补充键，所以这类回复只能按正文认出。
+3. 发送者是某个槽位的登录名，并且该槽位在事件目标（issue / PR / 仓库的 `node_id`，或对应 REST 写请求的规范化路径）上有同类别的预登记：有正文时正文哈希相等（7 天内），无正文时在 `selfWriteWindow = 120s` 内。
 
 发送者是槽位登录名但都没命中、而该槽位还有写操作在途（补充键尚未落库）时，延后 5 秒复查一次。所以我本人手写的、同目标但正文不同的评论照常回流。预登记与补充键保留 7 天，每小时清理。
 
