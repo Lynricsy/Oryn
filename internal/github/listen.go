@@ -432,8 +432,9 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		}
 		return false
 	})
-	// sent 是这次投递结清的原始行；msg 是拼消息用的行（CI 行换成现查结果）
+	// sent 是这次投递结清的原始行；msg 是拼消息用的行（CI 行换成现查结果）；seen 是投递被接受后记入已知集合的检查运行
 	sent, msg := rows, slices.Clone(rows)
+	var seen ciReconciled
 	if len(ci) > 0 {
 		switch v := s.reconcileCI(ctx, k, ci, now); v.verdict {
 		case ciStale:
@@ -443,6 +444,7 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		case ciDeliver:
 			sent = append(sent, ci...)
 			msg = append(msg, v.row)
+			seen = v
 		}
 	}
 	if len(sent) == 0 {
@@ -453,6 +455,7 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		// 在线程锁下回调：只做本服务的落库与集合维护，不回调线程服务
 		if err == nil {
 			s.settleOutbox(context.Background(), k.threadID, sent, true)
+			s.markSeen(context.Background(), k.threadID, k.repoID, k.number, seen.head, seenDelivered, seen.keys)
 			return
 		}
 		old := sent[0].CreatedAt < s.now().Add(-outboxMaxAge).UnixMilli()
@@ -495,13 +498,16 @@ const (
 type ciReconciled struct {
 	verdict ciVerdict
 	row     db.GithubOutbox // ciDeliver：取最新一行，item 换成现查结果
+	head    string          // ciDeliver：PR 当前头提交
+	keys    []string        // ciDeliver：消息里列出的检查运行（投递被接受后记入已知集合）
 }
 
 // reconcileCI 在投递前核对一个键的 CI 回流行。入队时的失败快照可能在排队期间过时：agent 自己在回合里盯着 CI
 // 修好、重跑或合并时，回合结束后再收到这条失败只会误导它。所以：
 //   - 只读库就能判定过时的（PR 不再打开、头提交已变、汇总已是 success、超过保留时间）每一轮都先判，线程在回合里也结清；
 //   - 线程还在回合里时不交给 omp（followUp 会在回合结束后才被处理，期间再变就晚了），留到线程静止后的下一轮；
-//   - 线程静止时现查头提交上的失败检查：没有了就结清，否则按现查结果投递。投递后 agent 立即开始处理，不再排队变旧。
+//   - 线程静止时现查头提交上的失败检查并去掉线程已知的运行（github_seen）：没有剩下的就结清，否则按剩下的投递。
+//     投递后 agent 立即开始处理，不再排队变旧。
 func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOutbox, now time.Time) ciReconciled {
 	hold := ciReconciled{verdict: ciHold}
 	pull, err := s.st.Q.GetGithubPull(ctx, db.GetGithubPullParams{RepoID: k.repoID, Number: k.number})
@@ -536,16 +542,21 @@ func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOu
 		}
 		return hold
 	}
+	if checks, err = s.unseenChecks(ctx, k.threadID, k.repoID, k.number, checks); err != nil {
+		slog.Warn("github: 读取已知集合失败，CI 回流留待下一轮", "thread", k.threadID, "err", err)
+		return hold
+	}
 	if len(checks) == 0 {
 		return ciReconciled{}
 	}
+	checks = capChecks(checks)
 	it.SHA, it.Head, it.Checks = pull.HeadSha[:min(7, len(pull.HeadSha))], pull.HeadSha, checks
 	raw, err := json.Marshal(it)
 	if err != nil {
 		return hold
 	}
 	latest.Item = string(raw)
-	return ciReconciled{verdict: ciDeliver, row: latest}
+	return ciReconciled{verdict: ciDeliver, row: latest, head: pull.HeadSha, keys: checkKeys(checks)}
 }
 
 // ciHeadMatches 报告 CI 回流行是否针对 PR 当前的头提交（旧行只有 7 位短 sha，按前缀比对）。

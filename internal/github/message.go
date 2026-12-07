@@ -25,7 +25,11 @@ type outboxItem struct {
 	Checks []failedCheck `json:"checks,omitempty"`  // ci：入队时的失败检查；投递前现查覆盖
 }
 
-type failedCheck struct{ Name, Conclusion, URL string }
+// failedCheck 是一项失败的检查。ID 是这次运行在已知集合里的键（check_run:<id> / status:<id>）；旧回流行没有。
+type failedCheck struct {
+	ID                    string `json:",omitempty"`
+	Name, Conclusion, URL string
+}
 
 // 结尾句。
 const (

@@ -156,7 +156,7 @@ func (s *Service) rememberSelfKeys(ctx context.Context, keys []string) {
 	}
 }
 
-// cleanupSelfWrites 清理超过保留期的预登记、补充键与审计（每小时，随 cleanup）。
+// cleanupSelfWrites 清理超过保留期的预登记、补充键、审计与已知集合（每小时，随 cleanup）。
 func (s *Service) cleanupSelfWrites(ctx context.Context, now time.Time) {
 	before := now.Add(-selfWriteRetention).UnixMilli()
 	if err := s.st.Q.DeleteGithubSelfWritesBefore(ctx, before); err != nil && ctx.Err() == nil {
@@ -167,6 +167,9 @@ func (s *Service) cleanupSelfWrites(ctx context.Context, now time.Time) {
 	}
 	if err := s.st.Q.DeleteGithubAuditBefore(ctx, now.Add(-auditRetention).UnixMilli()); err != nil && ctx.Err() == nil {
 		slog.Warn("github: 清理审计记录失败", "err", err)
+	}
+	if err := s.st.Q.DeleteGithubSeenBefore(ctx, now.Add(-seenRetention).UnixMilli()); err != nil && ctx.Err() == nil {
+		slog.Warn("github: 清理已知集合失败", "err", err)
 	}
 }
 

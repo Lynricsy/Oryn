@@ -294,7 +294,7 @@ func (s *Server) seed(in SeedState) error {
 	}
 	s.CheckRuns, s.Statuses = map[string][]CheckRun{}, map[string][]CommitStatus{}
 	for sha, c := range in.Checks {
-		s.CheckRuns[sha], s.Statuses[sha] = c.Runs, c.Statuses
+		s.setChecksLocked(sha, c.Runs, c.Statuses)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for i, rp := range in.Repos {
