@@ -36,6 +36,8 @@
  * 调用方退回原文显示；报告的包裹解析失败时 `report` 为空，正文按原文显示，不吞内容。
  */
 import type { TFunction } from "i18next";
+import type { Thread } from "../api/client";
+import { parseTitleCard } from "./title";
 
 export type OrynHeader =
 	| {
@@ -479,6 +481,20 @@ function formatWhen(ms: number, lang: string): string {
 		hour: "2-digit",
 		minute: "2-digit",
 	}).format(ms);
+}
+
+/**
+ * agent 发来的消息里发起方的显示名（按头行的线程 id 取到的索引条目）。每个 Bot 的主线标题都是 "Main"，
+ * 只看标题分不出是哪个 Bot：Bot 的主线显示 Bot 名，Bot 的其它对话显示「Bot 名 · 对话标题」，其余线程显示标题。
+ */
+export function orynSenderName(
+	thread: Pick<Thread, "kind" | "main" | "title">,
+	botName: string,
+): string {
+	const title = parseTitleCard(thread.title).text;
+	if (thread.kind !== "assistant") return title;
+	if (thread.main || !title) return botName;
+	return `${botName} · ${title}`;
 }
 
 /**

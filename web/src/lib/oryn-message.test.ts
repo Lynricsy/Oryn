@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import i18n from "../i18n";
 import {
 	describeOrynHeader,
+	orynSenderName,
 	orynTone,
 	parseOrynHeader,
 	parseOrynMessage,
@@ -198,6 +199,24 @@ describe("describeOrynHeader：本地化", () => {
 		expect(describeOrynHeader(msg(line), t, "zh-CN", () => "早报对话")).toBe(
 			"来自助手「早报对话」· 由 agent 发送",
 		);
+	});
+
+	it("发起方名称：各 Bot 主线标题都是 Main，主线用 Bot 名，其它对话带上 Bot 名", () => {
+		expect(
+			orynSenderName({ kind: "assistant", main: true, title: "Main" }, "运维"),
+		).toBe("运维");
+		expect(
+			orynSenderName({ kind: "assistant", main: true, title: "Main" }, "小狐"),
+		).toBe("小狐");
+		expect(
+			orynSenderName({ kind: "assistant", title: "排查 aTrust" }, "运维"),
+		).toBe("运维 · 排查 aTrust");
+		expect(orynSenderName({ kind: "assistant", title: "" }, "运维")).toBe(
+			"运维",
+		);
+		expect(
+			orynSenderName({ kind: "work", title: "🐛 FIX: 修登录" }, "运维"),
+		).toBe("修登录");
 	});
 
 	it("认不出时原样显示首行", () => {

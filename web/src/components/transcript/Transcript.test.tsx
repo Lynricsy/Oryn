@@ -28,6 +28,7 @@ import {
 } from "../../state/message-builder";
 import { getThreadStore, indexStore } from "../../state/stores";
 import { buildTranscript, type TranscriptItem } from "../../state/transcript";
+import { queryWrapper } from "../../test/query";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { MessageView, summarizeTurn } from "./MessageView";
 import {
@@ -561,6 +562,7 @@ describe("MessageView 回合脚注与消息菜单", () => {
 			<TranscriptContext.Provider value={ctx}>
 				<MessageView message={m} live={false} entryId="U1" turnStart />
 			</TranscriptContext.Provider>,
+			{ wrapper: queryWrapper() },
 		);
 		const card = screen.getByTestId("oryn-message");
 		expect(container.querySelector("img")).toBeNull();

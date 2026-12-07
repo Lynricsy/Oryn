@@ -296,7 +296,7 @@ it("工作区恢复期间暂存的消息在排队条标「恢复后发送」", (
 		undefined,
 		"restore",
 	);
-	render(<QueueBar threadId={T} />);
+	mount(<QueueBar threadId={T} />);
 	const item = screen
 		.getByText("升级完跑一遍测试")
 		.closest("[data-queue-held]") as HTMLElement;
