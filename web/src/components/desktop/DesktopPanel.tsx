@@ -14,8 +14,10 @@
  *
  * 剪贴板（安全审查 F3）：本机 → 桌面只在用户往舞台粘贴（Ctrl/⌘+V 触发的 `paste` 事件）或在弹层里点「发送」时发送；
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
- * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去（每块屏各记一份）：
+ * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去：
  * 不然桌面里复制的内容、弹层刚发过去的文字，一按 Ctrl+V 就被本机剪贴板里的旧内容覆盖；本机剪贴板没有文字时也照常粘贴。
+ * 这份记录跟着每条 VNC 连接（换屏、断线重连都重新记）：Xvnc 在发剪贴板的那条连接断开时就释放 CLIPBOARD，
+ * 重连后桌面剪贴板已经空了，同一段本机文字必须重新发。
  * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 触屏：手势由 noVNC 自带（单指点 = 左键、单指拖 = 左键拖、长按 = 右键、双指拖 = 滚动、捏合 = Ctrl+滚轮即页面缩放）；
@@ -320,7 +322,7 @@ function DesktopView({
 	const attemptRef = useRef(0);
 	const [kbOpen, setKbOpen] = useState(false);
 	const [remoteClip, setRemoteClip] = useState<string | null>(null);
-	// 本机 → 桌面的去重（见文件头「剪贴板」）：seen = 上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过
+	// 本机 → 桌面的去重（见文件头「剪贴板」），每条会话一份：seen = 这条连接上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过
 	const localClip = useRef<{ seen: string | null; hold: boolean }>({
 		seen: null,
 		hold: false,
@@ -358,12 +360,6 @@ function DesktopView({
 		setStatus("closed");
 		setCloseCode(undefined);
 	}, [want]);
-
-	// 换 orb / 换屏：那块桌面的剪贴板没收到过本机的内容，重新记
-	// biome-ignore lint/correctness/useExhaustiveDependencies: orb.id / screen 变化即重置
-	useEffect(() => {
-		localClip.current = { seen: null, hold: false };
-	}, [orb.id, screen]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: nonce 变化（重试 / 重新连接）时重建会话
 	useEffect(() => {
@@ -404,6 +400,8 @@ function DesktopView({
 		s.setViewOnly(!prefs.current.control);
 		s.setScale(prefs.current.scale);
 		s.setFocusOnClick(!prefs.current.kbActive);
+		// 新连接：Xvnc 已在上一条连接断开时释放了它发过去的剪贴板
+		localClip.current = { seen: null, hold: false };
 		sessionRef.current = s;
 		return () => {
 			alive = false;

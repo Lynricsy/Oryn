@@ -1020,6 +1020,26 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(s.paste).toHaveBeenLastCalledWith("本机新内容");
 	});
 
+	it("断线重连后同一段本机文字重新发送：Xvnc 在连接断开时释放了它发过去的剪贴板", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const first = last();
+		fireEvent.keyDown(first.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(first.canvas, "本机 A");
+		act(() => first.h.onStatus("closed", 1006));
+		act(() => vi.advanceTimersByTime(RETRY_MS[0]));
+		act(() => last().h.onStatus("connected"));
+		const second = last();
+		expect(second).not.toBe(first);
+		fireEvent.keyDown(second.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(second.canvas, "本机 A");
+		expect(first.paste.mock.calls).toEqual([["本机 A"]]);
+		expect(second.paste.mock.calls).toEqual([["本机 A"]]);
+		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
+	});
+
 	it("仅观看时不截获 Ctrl+V，也不发送粘贴内容", () => {
 		uiStore.setState({ desktopControl: false });
 		const { threadId } = setup(READY);
