@@ -1427,7 +1427,7 @@ antigravity:
 | orynd 不以 root 运行：agy 与 orynd 同账号，文件隔离只靠 Landlock，所以内核必须有 Landlock（`cat /sys/kernel/security/lsm` 里有 `landlock`） | 不可用，原因「orynd 不是 root（换不了账号），Landlock 又不可用」 |
 | 出站只能连出口代理：Landlock ABI ≥ 4（内核 ≥ 6.7） | 仍可用，设置页「运行环境」注明 agy 只按 `HTTPS_PROXY` 约定走出口代理、不是强制 |
 
-`<dir>` 与其下的 `gemini/`、`work/`、`logs/` 都是 0700，root 部署时归专用账号，agy 读不到 `master.key`、`oryn.db` 与 orynd 的配置。root 部署时专用账号要能进入 `dir` 的每一级父目录：`data_dir` 是 0700 时，把 `antigravity.dir` 移到它外面（例如 `/var/lib/oryn-antigravity`），做法同协调宿主的 `coordinator.dir`。卸载时可以 `userdel oryn-agy-<后缀>`。设置页「运行环境」如实列出本机每一层是否生效。
+`<dir>` 与其下的 `gemini/`、`work/`、`logs/` 都是 0700，root 部署时归专用账号，agy 读不到 `master.key`、`oryn.db` 与 orynd 的配置。root 部署时专用账号要能进入 `dir` 的每一级父目录（other 有 `x` 位），进不去时设置页「运行环境」报不可用，原因写明是哪一级目录。默认的 `<data_dir>/antigravity` 在 0700 的 `data_dir` 下，root 部署要把 `antigravity.dir` 移到它外面（例如 `/var/lib/oryn-antigravity`），做法同协调宿主的 `coordinator.dir`。卸载时可以 `userdel oryn-agy-<后缀>`。设置页「运行环境」如实列出本机每一层是否生效。
 
 ### 数据目录与备份
 
@@ -1444,7 +1444,7 @@ antigravity:
 ### 内存与额度
 
 - 一个常驻的 `agy acp` 父进程，每个活着的会话再有一个 worker 进程，每个约 250–400 MB。缺省 `max_sessions: 6` 时最多约 1.5–2.4 GB，按控制面主机的内存调整。会话空闲 `idle_timeout` 后回收，父进程空闲 30 分钟后回收；标题之类的一次性请求答完即关。
-- 每次会话作废（omp 压缩上下文、用户打断、控制面重启后续接不上）都要在新会话里把历史重读一遍，额度消耗比原生 API 多。额度显示在设置页（5 分钟缓存，可手动刷新），额度用完时请求回 429，模型角色的回退链接手。
+- 会话作废（omp 压缩上下文、用户打断、回合出错，或控制面重启后 `session/resume` 接不上）之后，下一次请求要在新会话里把历史重读一遍，额度消耗比原生 API 多。控制面正常重启时账本与 agy 的会话库都留着，先尝试续接原会话。额度显示在设置页（5 分钟缓存，可手动刷新），额度用完时请求回 429，模型角色的回退链接手。
 
 ### 真机探针
 

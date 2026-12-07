@@ -6003,60 +6003,71 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 
 ### OpenAI 兼容端点
 
-网关看到的路径已去掉 `/llm/antigravity` 前缀：
+网关（`internal/agy/gateway.go`）看到的路径已去掉 `/llm/antigravity` 前缀；ctx 里没有出站代理放的调用方（`LLMCaller.OrbID` 为空）时一律 403 `forbidden`。
 
 |方法与路径|说明|
 |---|---|
 |`POST /v1/chat/completions`|见下|
-|`GET /v1/models`|当前名单|
-|其余 `GET`|404 JSON（omp 补全之前对 `/version`、`/live`、`/.well-known/serviceinfo`、`/v1/cluster/auth`、`/v1/system/info` 的探测）|
+|`GET /v1/models`|`{object: "list", data: [{id, object: "model", owned_by: "antigravity"}]}`；网关没在注入 provider 时 `data` 为空|
+|其余 `GET`|404 `not_found`（omp 补全之前对 `/version`、`/live`、`/.well-known/serviceinfo`、`/v1/cluster/auth`、`/v1/system/info` 的探测）|
+|其余方法|405 `method_not_allowed`|
 
 **请求**：
 
-- 请求体上限 32 MiB。取 `model`、`messages`、`stream`、`reasoning_effort`、`tools`、`tool_choice`；`max_completion_tokens`、采样参数与 `stop` 忽略（ACP 没有对应的开关）。
-- `stream: true`（omp）回 SSE；`stream: false`（记忆中转等非 omp 客户端）缓冲后回一个 `chat.completion`。
-- `reasoning_effort` → `thought_level`：在模型档位里就用它；`minimal` 取最低档，`xhigh` / `max` 取最高档；其余或空取默认档；模型不支持档位时不发。agy 只广播带档位后缀的模型值时用 `<id>-<档位>`。同一会话里换模型发 `session/set_config_option`，不重建会话。
+- 请求体上限 32 MiB（超过 413 `request_too_large`，不是 JSON 400 `invalid_json`，`messages` 为空 400 `invalid_request`）。取 `model`、`messages`、`stream`、`reasoning_effort`、`tools`、`tool_choice`；`max_completion_tokens`、采样参数与 `stop` 忽略（ACP 没有对应的开关）。
+- 进会话之前先过闸门：本机不能运行 agy、没启用或没确认风险、账号不是 `ok`、名单为空时直接回错误映射里账号对应的一行（停用 403 `antigravity_suspended`，要求验证 403 `antigravity_verification_required`，其余 401 `antigravity_login_required`，消息说明原因），不改账号状态。名单非空而 `model` 不在名单里 → 404 `model_not_found`。
+- `stream: true`（omp）回 SSE；`stream: false`（记忆中转等非 omp 客户端）缓冲到回合结束或挂起，回一个 `chat.completion`（`message{role, content, reasoning_content?, tool_calls?}`、`finish_reason`、`usage`；有工具调用而没有正文时 `content` 为 null）。出错时回错误映射的 HTTP 状态与正文。
+- `reasoning_effort` → `thought_level`：在模型档位里就用它；`minimal` 取最低档，`xhigh` / `max` 取最高档；其余或空取默认档；模型不支持档位时不发。agy 只广播带档位后缀的模型值时用 `<id>-<档位>`。模型或档位与会话当前的不同时发 `session/set_config_option`，不重建会话。agy 对参数回 `-32602` 时 400 `invalid_request`。
 - `tool_choice`：`"none"` 时模型若仍调工具，MCP 桥直接回一条错误结果（`Tool calls are not allowed for this request. …`），回合继续；`"required"` 与指定函数只在输入末尾追加一句要求，尽力而为。
 
 **SSE**：
 
-- 响应头延迟到首个事件（文本、思考、工具调用或错误）：在此之前的错误以真正的 HTTP 状态返回（见下文错误映射），omp 的重试与回退链照常工作；开始流式之后的错误用 SSE 的 `{"error": {"message", "type", "code"}}` 块。
-- 思考走 `delta.reasoning_content`，文本走 `delta.content`，工具调用每个一块（`index`、`id` 形如 `call_<ULID>`、`function.name`、完整的 `arguments`）；然后是带 `finish_reason` 的块、只含 `usage` 的块，最后 `[DONE]`。
-- `finish_reason`：发出挂起的工具调用 → `tool_calls`（agy 的回合保持挂起）；`session/prompt` 以 `end_turn` 结束 → `stop`，`max_tokens` → `length`，`refusal` → `content_filter`。
-- `usage` 每步一块：`prompt_tokens` = 未缓存输入 + 缓存读 + 缓存写，另有 `prompt_tokens_details.cached_tokens`、`cache_write_tokens`、`completion_tokens`、`completion_tokens_details.reasoning_tokens`。费用一律 0（目录里 `cost` 全 0）。
-- agy 的通知行不进正文：`⚠ API error (attempt N): …`（agy < 1.5.14 每次重试一行）整行丢弃；行尾可能是通知的部分先扣住；回合只以一行 `⚠ …` 结束（下面可跟 `Submit Appeal:`、`Error ID:` 行）且能归类时，转成错误映射表的一行。
+- 响应头延迟到首个事件（文本、思考、工具调用或错误）：在此之前的错误以真正的 HTTP 状态返回（见下文错误映射），omp 的重试与回退链照常工作；开始流式之后的错误用一个 `data: {"error": {"message", "type", "code"}}` 块结束响应（没有 `[DONE]`）。
+- 首块的 `delta` 带 `role: "assistant"`。思考走 `delta.reasoning_content`，文本走 `delta.content`，工具调用每个一块（`index`、`id` 形如 `call_<ULID>`、`type: "function"`、`function.name`、完整的 `arguments`）；然后是 `delta` 为空、带 `finish_reason` 的块，`choices` 为空、只含 `usage` 的块（不看 `stream_options.include_usage`，总是发），最后 `data: [DONE]`。
+- `finish_reason`：发出挂起的工具调用 → `tool_calls`（agy 的回合保持挂起）；`session/prompt` 以 `end_turn` 结束 → `stop`，`max_tokens` / `max_turn_requests` → `length`，`refusal` → `content_filter`；`cancelled`（不是网关自己取消的）→ 502 `upstream_unavailable`。
+- `usage` 每次响应一块（一个 agy 回合被工具调用切成几次响应，就报几次）：`prompt_tokens` = 未缓存输入 + 缓存读 + 缓存写，`completion_tokens` = 输出 + 思考，`total_tokens`，`prompt_tokens_details{cached_tokens, cache_write_tokens}`，`completion_tokens_details.reasoning_tokens`。来源优先是 agy 会话库的 `gen_metadata`（只读；表或数据有一处不合预期就在本进程内永久不再读）；没有新行时，挂起那次以最近的 `usage_update.used` 作输入，回合结束那次用 `session/prompt` 的 `usage` 补齐（输入减去本回合已报过的）。费用一律 0（目录里 `cost` 全 0）。
+- agy 的通知行不进正文：`⚠ API error (attempt N): …`（agy < 1.5.14 每次重试一行）整行丢弃；行尾可能是通知的部分先扣住，被思考或工具调用打断时放出；回合只以一行 `⚠ …` 结束（下面可跟 `Submit Appeal:`、`Error ID:` 行）且能归类时，转成错误映射表的一行。
 
 ### 会话
 
-**键**：`sha256(orbID ␟ x-oryn-agy-session)`。omp 的侧请求、投机压缩、标题各有自己的会话 id，各成一个会话。没有这个头的请求（非 omp 客户端）按 `sha256(orbID ␟ system ␟ 首条 user)` 取键。同一个键上的请求串行。
+代码：`internal/agy/engine.go`（会话表、名额、清理）、`session.go`（一次请求、续接、重建、作废）、`turn.go`（回合、挂起、绊线、权限）、`pump.go`（向响应输出、用量）。
 
-**状态**：
+**键**：`sha256(orbID ␟ x-oryn-agy-session)`。omp 的侧请求、投机压缩、标题各有自己的会话 id，各成一个会话。没有这个头的请求（非 omp 客户端）按 `sha256(orbID ␟ system ␟ 首条 user)` 取键（system 与 user 取账本摘要）。同一个键上的请求串行。
+
+**状态**（`conv.State`，由内存里的回合、账本与 worker 推出）：
 
 |状态|含义|
 |---|---|
-|`idle`|没有进行中的回合|
-|`running`|正在向某次 HTTP 响应输出|
-|`parked`|有挂起的工具调用，等 omp 带结果来|
-|`detached`|挂起超过 `hold_limit`，本轮已取消，等迟到的结果|
-|`closed`|worker 已回收，账本在盘上|
+|`none`|没有账本（新键，或会话已作废）|
+|`idle`|有账本、worker 活着、没有回合|
+|`running`|回合正在向某次 HTTP 响应输出（同一个键串行，续接规划见不到）|
+|`parked`|发出了工具调用，agy 的回合挂着，等 omp 带结果来|
+|`detached`|没有回合，账本里记着挂起的调用：挂起超过 `hold_limit` 本轮已取消，或 orynd 重启时有挂起的调用|
+|`closed`|有账本、没有 worker（空闲或名额回收、orynd 重启、父进程退出）|
 
-**对账**：账本每条消息一项（`conv.Entry`）。system / developer / user 比归一后内容的 SHA-256（图片比解码后字节的摘要）；网关产出的 assistant 比正文原样与每个工具调用的 `(id, name, 规范化 JSON 参数)`，不比思考；`tool` 只比 `tool_call_id`（omp 会裁剪旧的工具结果，内容变了不算分叉）。工具集不进账本，工具集变化不算分叉。
+**对账**：账本每条消息一项（`conv.Entry`）。system / developer / user 比归一后内容的 SHA-256（图片比解码后字节的摘要）；网关产出的 assistant 比正文原样与每个工具调用的 `(id, name, 规范化 JSON 参数)`，不比思考；`tool` 只比 `tool_call_id`（omp 会裁剪旧的工具结果，内容变了不算分叉）。工具集不进对账，工具集变化不算分叉。
 
-**续接规划**（`conv.PlanTurn`）：账本是请求消息的真前缀才可能续接。
+**续接规划**（`conv.PlanTurn`）：账本是请求消息的真前缀、且前缀之后有新消息才可能续接。
 
 |状态|尾部|做法|
 |---|---|---|
 |`idle`|全是 user 输入|`session/prompt`|
-|`closed`|全是 user 输入|先 `session/resume`（失败不重试，直接重放），再 `session/prompt`|
-|`parked`|以恰好覆盖全部挂起调用的工具结果开头（每个一条、没有多余），其后全是输入|先把图片、大文本、结果之后的用户消息作为 steering 送进本轮，等旧的 prompt 落定（5 s），再逐个放行 MCP 调用；同一个 agy 回合继续向这次响应输出|
-|`detached`|同上|迟到结果文案（照 Core 的 `late-tool-result.md`）+ 结果 + 尾部输入，另起一轮|
-|其余|—|重建：取消并关闭旧会话、删它的会话库，新会话重放。只覆盖了一部分挂起调用也算这一类|
+|`closed`|全是 user 输入|先 `session/resume`，再 `session/prompt`|
+|`parked`|以恰好覆盖全部挂起调用的工具结果开头（每个一条、没有多余），其后全是输入|先把图片、大文本、工具增量通知与结果之后的用户消息作为 steering 送进本轮，等旧的 prompt 落定（最多 5 s），再逐个放行 MCP 调用；同一个 agy 回合继续向这次响应输出|
+|`detached`|同上|worker 不在时先 `session/resume`；然后迟到结果文案（照 Core 的 `late-tool-result.md`）+ 结果 + 尾部输入，另起一轮|
+|`none`、`running`，或以上不满足|—|重建：作废旧会话（见下），新会话重放|
 
-- **挂起**：第一个工具调用到达后再等 250 ms，其间到达的并入同一条响应；之后才到的留给下一次响应。挂起上限 `hold_limit`（缺省 150 s；agy 自己的 MCP 调用上限是 180 s）：超时发 `session/cancel`，会话转 `detached`。
-- **取消即作废**：omp 断开连接时发 `session/cancel`，这个会话直接关掉，下一次请求重放。
-- **一次性请求**：没有工具、消息不超过两条的请求（标题之类）答完立即关会话、删会话库、不留账本。
-- **并发与回收**：活着的会话上限 `max_sessions`（缺省 6）；满了先回收最久没用的空闲会话，全忙就排队 60 s，仍不行回 429 `concurrent_limit`。每台 orb 同时最多 4 个进行中的回合。空闲 `idle_timeout`（缺省 5 分钟）回收 worker，账本留着。
-- **账本落盘**：`<dir>/ledgers/<键>.jsonl`，每条消息追加一行，重建时重写；头一行记 orb id、ACP 会话 id、模型与挂起中的调用。orynd 重启后进行中的回合丢失，会话按 `detached` 或 `closed` 恢复。
+- `session/resume` 失败不重试，直接重建。resume 时只重新公布会话已知的工具与 `call_tool`。
+- **挂起**：第一个工具调用到达后再等 250 ms，其间到达的并入同一条响应；之后才到的留给下一次响应。挂起上限 `hold_limit`（缺省 150 s；agy 自己的 MCP 调用上限是 180 s），从发出 `tool_calls` 响应时开始计，下一次请求到达即停：超时发 `session/cancel`，回合结束后会话转 `detached`（worker 留着）。挂起期间回合若因别的原因结束（出错、绊线、agy 自己结束），会话作废。
+- **作废**（`drop`）：取消回合、`session/close`、删 agy 的会话库、账本与工作目录，下一次请求重放。以下情形都作废：回合出错（含绊线与以通知行结束的错误）、客户端断开（不去猜 omp 把半截回答存成了什么样）、续接出错。例外：续接路径上排队等名额超时（429 `concurrent_limit`）时会话还没动过，留着它。
+- **一次性请求**：没有工具、消息不超过两条的请求（标题之类）用独立的临时会话，答完即作废，不写账本。
+- **名额**：
+  - 活着的会话（有 worker 的）上限 `max_sessions`（缺省 6）。新建或 resume 时满了，先回收最久没用的、没有回合的会话的 worker（账本留着），全忙就排队，60 s 仍没有名额回 429 `concurrent_limit`（`Retry-After: 5`）。
+  - 每台 orb 同时最多 4 个进行中的补全请求，按 HTTP 请求计，挂起等工具结果的回合不占；满了同样排队 60 s，到期 429 `concurrent_limit`。
+  - 清扫（每 `idle_timeout / 4`，至少 1 s、至多 1 分钟）回收空闲超过 `idle_timeout`（缺省 5 分钟）的 worker，账本留着；账本文件超过 `session_ttl` 没改过的会话连同会话库与工作目录删掉。
+- **账本落盘**：`<dir>/ledgers/<键>.jsonl`（0600），每行是 `{"meta": …}` 或 `{"entry": …}`，第一行必须是元数据，读时以最后一行元数据为准，写到一半的末行忽略，读不了的账本删掉。元数据是会话键、orb id、ACP 会话 id、模型、挂起中的调用 id、会话知道的工具集。每次响应结束后记一次：新会话的第一次整体写，之后追加这次请求带来的新消息、网关这次产出的 assistant 一项，再追加一行元数据。
+- **关停与重启**：orynd 关停时取消进行中的请求，但不作废会话：账本与 agy 的会话库都留着。重启后第一次用到某个键时读它的账本（orb id 不符的不用）：有挂起调用的按 `detached`，其余按 `closed`，于是先 `session/resume` 再续接，resume 不成就重放。
+- **全部作废**：登出与账号被 Google 停用（熔断）时作废全部会话；登出另删整个 `gemini/` 与 `ledgers/`。在设置里关掉「启用」不清会话，之后的请求被闸门拒绝（401）。
 
 ### 送进 agy 的内容
 
@@ -6075,26 +6086,26 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 - **MCP 桥**（`internal/agy/mcpbridge`）：Streamable HTTP 的子集。路径 `/mcp/<租户>`，`Authorization: Bearer <secret>`（常量时间比较），Host 必须是回环，请求体上限 16 MiB；`tools/call` 的 `_meta["antigravity.google/conversation_id"]` 必须等于该租户绑定的 ACP 会话 id。方法 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`，其余 `-32601`。`tools/call` 立刻回 SSE 响应头，每 10 s 发一条保活，挂到会话层给出结果或取消。每次 `session/new` / `session/resume` 换一组租户与 secret，会话关闭即作废。
 - **出口代理**（与 MCP 桥同一个 `127.0.0.1:<随机端口>` 监听）：只放行目标端口 443、主机在 `allow_hosts` 里的 `CONNECT`，拨号只连公网地址；被拒的主机名计数（至多 256 个）显示在设置页诊断。origin-form 或指向自身的 `POST /mcp/…` 交给 MCP 桥，其余 404。隧道里是 agy 与 Google 的端到端 TLS，Oryn 只看得到主机名。
 - **沙箱**：`orynd agy-exec --uid <n> --gid <n> --port <n> [--rw P]… [--ro P]… [--exec P]… -- <argv>` 依次降权（orynd 为 root 时换到 `antigravity.user`，缺省 `oryn-agy-<fnv32a(dir 的绝对路径)>`，不存在时 `useradd --system` 创建；uid 不能是 0 或 65534）→ `RLIMIT_FSIZE` 1 GiB → 重设 `PDEATHSIG` → `no_new_privs` → `sandbox.RestrictPaths`（Landlock 文件规则，不装 seccomp：读写 `gemini/`、`work/`、`logs/` 与 `/dev/null`；可执行 agy 所在目录与它的 ELF 解释器；只读 TLS 根证书、名字解析与账号表、时区、共享库、`/proc` 与随机数设备）→ `sandbox.RestrictConnect`（Landlock ABI ≥ 4 时 TCP 只能连出口代理一个端口）→ `execve`。环境从零构造：`PATH=/usr/bin:/bin`、`LANG=C.UTF-8`、`HOME` 与 `TMPDIR` 在 `gemini/` 下、`HTTPS_PROXY` / `HTTP_PROXY`（大小写各一份）指向出口代理、`NO_PROXY=127.0.0.1`、`AGY_CLI_DISABLE_AUTO_UPDATE=1`，以及让凭据落成文件的 `SSH_TTY=oryn`、`AGY_ACP_FORCE_FILE_STORAGE=1`、`DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent`。
-- **可用条件**：Linux；orynd 为 root 时专用账号可解析或能建出；不是 root（换不了账号）时必须有 Landlock 文件规则。不满足时 `available: false`，相关接口回 409 `antigravity_unavailable`。各层实际情况如实放进 `Status.sandbox`（`user`、`switchUser`、`restrictPaths`、`restrictConnect`、`landlockAbi`、`notes`）。
+- **可用条件**：Linux；orynd 为 root 时专用账号可解析或能建出，且能进入 `antigravity.dir` 的每一级父目录（other 有 `x` 位）；不是 root（换不了账号）时必须有 Landlock 文件规则。不满足时 `available: false`、`unavailableReason` 说明原因，相关接口回 409 `antigravity_unavailable`，网关请求回 401 `antigravity_login_required`。各层实际情况如实放进 `Status.sandbox`（`user`、`switchUser`、`restrictPaths`、`restrictConnect`、`landlockAbi`、`notes`）。
 - **登录**：同一沙箱里起 `agy acp --login --gemini-dir …`，30 s 内从输出取到 `https://accounts.google.com/…` 授权地址，之后 10 分钟内等授权码；授权码加换行写进 stdin，等 agy 换到令牌并退出（60 s），再用 `session/new` 探一次确认登录并刷新名单。同一时刻只有一次登录。授权码不进日志、错误文案与任何响应；Oryn 不读、不解析、不刷新 agy 的令牌。
 - **额度**：`agy --gemini_dir <dir>/gemini usage --output-format json`，失败退 `agy --gemini_dir … -p /usage --output-format json`，45 s 超时；成功缓存 5 分钟、失败缓存 1 分钟；遇到额度类错误后异步刷新。解析成 `Quota{groups: [{name, buckets: [{id, name, window, remainingFraction, resetTime, disabled}]}], fetchedAt, error}`。
 - **二进制**：按 Google 的 manifest 下载到 `<dir>/bin/<版本>/agy`，校验 SHA-512，120 s 没有数据视为卡住；下载走 orynd 进程环境里的代理变量。最低版本 1.5.22；验证过的版本区间目前只有 1.5.22，区间外照常可用、`binary.verified` 为假。不自动更新，不跑它的安装脚本；设了 `agy_path` 时不允许安装。
 
 ### 错误映射
 
-agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → Antigravity」并附 agy 原文。
+agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录，`-32602` 是 400 `invalid_request`；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → Antigravity」并附 agy 原文。下表的「账号状态」只在 agy 报出这类错误时改；进会话之前的闸门（见上文「请求」）用同样的码，但不改账号状态。
 
 |情形|判据|HTTP|`type` / `code`|账号状态|
 |---|---|---|---|---|
 |没登录、登录过期|ACP `-32000`；`UNAUTHENTICATED`、`Authentication expired/required`、`not logged in`、`invalid_grant`|401|`authentication_error` / `antigravity_login_required`|`reauth`|
 |要求验证|`VALIDATION_REQUIRED`、`Verification Required`、`verify your account`|403|`permission_error` / `antigravity_verification_required`|`verification`，验证链接存进 `account_detail`|
-|账号被停用|`TOS_VIOLATION`、`disabled in this account for violation of Terms of Service`|403|`permission_error` / `antigravity_suspended`|`suspended`：之后不再起任何会话，直到主人重新登录|
+|账号被停用|`TOS_VIOLATION`、`disabled in this account for violation of Terms of Service`|403|`permission_error` / `antigravity_suspended`|`suspended`：作废全部会话，之后闸门拒绝一切请求，直到主人重新登录|
 |额度用完|`quota reached`、`credits balance is too low`|429，`Retry-After` 取 `Resets in …` 的秒数（有时）|`insufficient_quota` / `insufficient_quota`|—|
 |裸 `RESOURCE_EXHAUSTED`|`RESOURCE_EXHAUSTED`、`code 429`，没有额度细节|429，不带 `Retry-After`|`rate_limit_error` / `rate_limit_exceeded`|—|
 |提示词被拒|同一会话的首次生成连续两次裸 `RESOURCE_EXHAUSTED`，且刚刷新的额度有余量|400|`invalid_request_error` / `antigravity_prompt_rejected`|—；诊断记下时刻|
 |上游忙|`high traffic`|503，`Retry-After: 60`|`server_error` / `overloaded`|—|
-|网络、进程崩溃、ACP 断开|`network issue connecting to the server`、`Agent execution terminated due to error`，及认不出的 ACP 错误|502|`server_error` / `upstream_unavailable`|—|
-|并发满|排队 60 s 超时|429，`Retry-After: 5`|`rate_limit_error` / `concurrent_limit`|—|
+|网络、进程崩溃、ACP 断开|`network issue connecting to the server`、`Agent execution terminated due to error`，认不出的 ACP 错误；agy 自己以 `cancelled` 结束回合；绊线|502|`server_error` / `upstream_unavailable`|—|
+|并发满|活会话名额或本 orb 的请求名额排队 60 s 超时|429，`Retry-After: 5`|`rate_limit_error` / `concurrent_limit`|—|
 |放不下|本次输入超过重放预算；agy 报输入过大、`context length exceeded`|400|`invalid_request_error` / `context_length_exceeded`|—|
 
 omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；`insufficient_quota` 是用量上限，走回退链；裸 `RESOURCE_EXHAUSTED`、`overloaded`、`concurrent_limit` 短等重试；`context_length_exceeded` 压缩后重试；`antigravity_prompt_rejected` 不重试、走回退链。
@@ -6125,8 +6136,12 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 |`install_busy`|409|已有一次进行中的安装|
 |`login_busy`|409|已有一次进行中的登录|
 |`login_not_found`|404|登录不存在或已结束|
-|`antigravity_unavailable`|409|本机不能隔离地运行 agy（非 Linux、专用账号不可用、非 root 又没有 Landlock）|
+|`invalid_placement`|400|`systemPlacement` 不是 `user` 或 `append`|
+|`login_failed`|502|授权码已提交，但随后探测会话失败（账号类错误同时写进账号状态）|
+|`antigravity_unavailable`|409|本机不能隔离地运行 agy（非 Linux、专用账号建不出或进不去 `antigravity.dir`、非 root 又没有 Landlock）|
 |`not_implemented`|501|新用途：网关未装配|
+|`model_not_found`|404|网关：`model` 不在名单里|
+|`forbidden`、`request_too_large`、`invalid_json`、`invalid_request`|403 / 413 / 400 / 400|网关：不是经出站代理来的请求、请求体超过 32 MiB、不是 JSON、`messages` 为空或 agy 拒绝参数（`-32602`）|
 |`antigravity_login_required` 等|见上文错误映射|网关的 OpenAI 形错误，经 `/llm/antigravity/` 返回给 omp|
 
 ## 可续传 agent 流
