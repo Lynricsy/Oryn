@@ -226,10 +226,11 @@ type options struct {
 	scriptPath string
 }
 
-// valueFlags 是带值的开关（真 agy 的与本替身的）。
+// valueFlags 是带值的开关（真 agy 的与本替身的）。真 agy 顶层子命令（usage、-p）的目录开关写作 --gemini_dir。
 var valueFlags = map[string]bool{
-	"--gemini-dir": true, "--log-file": true, "--script": true, "--ide-mcp-port": true, "--add-dir": true,
+	"--gemini-dir": true, "--gemini_dir": true, "--log-file": true, "--script": true, "--ide-mcp-port": true, "--add-dir": true,
 	"--agent": true, "--sandbox": true, "--override_user_agent_name": true, "--output-format": true, "-p": true,
+	"--print-timeout": true,
 }
 
 func parseFlags(args []string) (options, []string) {
@@ -249,7 +250,7 @@ func parseFlags(args []string) (options, []string) {
 		switch name {
 		case "--login":
 			o.login = true
-		case "--gemini-dir":
+		case "--gemini-dir", "--gemini_dir":
 			o.geminiDir = val
 		case "--log-file":
 			o.logFile = val

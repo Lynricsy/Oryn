@@ -169,6 +169,19 @@ func clip(s string, n int) string {
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
+// Run 在与其它 agy 进程相同的沙箱里运行一次当前 agy 的子命令，返回 stdout 与 stderr 合起来的输出（至多 4 MiB，
+// 同额度查询的上限）。供真机探针（internal/agy/live）取原始输出用；网关自己不调它。
+func (h *Host) Run(ctx context.Context, args ...string) ([]byte, error) {
+	b, err := h.Binary()
+	if err != nil {
+		return nil, err
+	}
+	if b.Path == "" {
+		return nil, errors.New("还没有安装 agy")
+	}
+	return h.run(ctx, b.Path, args...)
+}
+
 // run 在沙箱里运行一次 agy 子命令，返回 stdout 与 stderr 合起来的输出（至多 quotaOutputMax）。
 func (h *Host) run(ctx context.Context, bin string, args ...string) ([]byte, error) {
 	cmd, err := h.command(ctx, bin, args...)
