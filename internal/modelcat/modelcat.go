@@ -126,6 +126,16 @@ type Config struct {
 	SchemaRun func(ctx context.Context, home string) (response []byte, err error)
 	// AgentsRun 执行 `omp agents unpack --dir <dir> --json` 把内置子代理写到 dir；nil = 运行 OmpPath（测试可替换）。
 	AgentsRun func(ctx context.Context, dir string) error
+	// Builtins 返回控制面内置的模型 provider（M50），渲染 models.yml 时注入；nil = 没有。
+	Builtins func() []agentcfg.BuiltinProvider
+}
+
+// builtins 返回当前的内置 provider。
+func (c *Catalog) builtins() []agentcfg.BuiltinProvider {
+	if c.cfg.Builtins == nil {
+		return nil
+	}
+	return c.cfg.Builtins()
 }
 
 // AgentDir 返回临时 HOME 下 omp 的配置目录（PI_CODING_AGENT_DIR）。
@@ -301,7 +311,7 @@ func (c *Catalog) loadConfig() (string, map[string][]byte, error) {
 		}
 		files[p] = b
 	}
-	rendered, err := agentcfg.RenderAt(files, c.res, keyEgressAddr)
+	rendered, err := agentcfg.RenderWith(files, c.res, agentcfg.RenderOptions{EgressAddr: keyEgressAddr, Builtins: c.builtins()})
 	if err != nil {
 		return "", nil, err
 	}
@@ -359,7 +369,7 @@ func (c *Catalog) fetch(ctx context.Context, files map[string][]byte) (Result, e
 	if err != nil {
 		return Result{}, fmt.Errorf("监听 egress 代理: %w", err)
 	}
-	rendered, err := agentcfg.RenderAt(files, c.res, ln.Addr().String())
+	rendered, err := agentcfg.RenderWith(files, c.res, agentcfg.RenderOptions{EgressAddr: ln.Addr().String(), Builtins: c.builtins()})
 	if err != nil {
 		_ = ln.Close()
 		return Result{}, err

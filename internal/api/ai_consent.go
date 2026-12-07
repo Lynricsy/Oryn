@@ -29,6 +29,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -63,6 +64,7 @@ var providerLabels = map[string]string{
 	"fireworks":         "Fireworks",
 	"github-copilot":    "GitHub Copilot",
 	"vercel-ai-gateway": "Vercel AI Gateway",
+	"antigravity":       "Antigravity",
 }
 
 // hostLabels 是已知上游主机的显示名（记忆接口等只有地址、没有 provider 键的接收方用）。
@@ -91,6 +93,8 @@ type aiRecipientSources struct {
 	DecideURL, DecideModel string
 	// Web 为真表示全局助手存在且联网开着。
 	Web bool
+	// Antigravity 为真表示 M50 的 Antigravity 网关已启用且账号可用（内置 provider 正被注入 models.yml）。
+	Antigravity bool
 }
 
 // deriveAIRecipients 推导会收到主人个人数据做 AI 处理的第三方，按实际出站上游（provider + 主机）逐条列出：
@@ -130,11 +134,18 @@ func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 		if key == "" {
 			return
 		}
-		prov := yml[key]
+		prov, inYML := yml[key]
 		if withBase {
 			host := aiconsent.URLHost(prov.BaseURL)
 			if host == "" {
 				host = aiconsent.URLHost(agentcfg.BuiltinBaseURLs[key])
+			}
+			if host == "" && !inYML && key == egress.BuiltinAntigravity {
+				if !src.Antigravity {
+					return // 网关没启用：目录缓存里残留的键没有任何上游
+				}
+				// 控制面内置的网关：数据经它发往 Google（egress 按同一个接收方判定）
+				host = egress.AntigravityRecipientHost
 			}
 			addHost(key, host, p)
 		}
@@ -149,6 +160,9 @@ func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 	}
 	for _, key := range src.CatalogProviders {
 		addProvider(key, apigen.AiDataPurposeChat, true)
+	}
+	if src.Antigravity {
+		addProvider(egress.BuiltinAntigravity, apigen.AiDataPurposeChat, true)
 	}
 	for _, key := range src.MemoryProviders {
 		addProvider(key, apigen.AiDataPurposeMemory, true)

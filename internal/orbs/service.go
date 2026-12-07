@@ -220,6 +220,8 @@ type Service struct {
 	hostedGit egress.HostedGitServer
 	// aiConsent 是 AI 数据同意（SetAIConsent 在服务对外可用之前设置；nil = 出站代理一律拒绝第三方 AI 上游）。
 	aiConsent aiconsent.Checker
+	// antigravity 是 M50 内置模型网关（SetAntigravity 在服务对外可用之前设置；nil = 内置路由一律 404）。
+	antigravity Antigravity
 	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
 	mcpTools *MCPToolCache
 	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。
@@ -1676,6 +1678,9 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 		if _, moved, _ := s.transition(ctx, orbID, StateDeleting, StateDeleted, detail); moved {
 			s.Kick(orbID, "orb deleted")
 			s.closeEgress(orbID)
+			if s.antigravity != nil {
+				s.antigravity.ForgetOrb(orbID)
+			}
 			s.dropSetupLogs(orbID)
 			s.dropPortalState(ctx, orbID)
 			if err := s.st.Q.DeleteOrbDesktop(ctx, orbID); err != nil {

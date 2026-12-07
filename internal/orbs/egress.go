@@ -294,6 +294,25 @@ func (r egressResolver) AIConsent(recipient string) error {
 	return aiconsent.Check(context.Background(), r.s.aiConsent, recipient)
 }
 
+// Antigravity 是 M50 内置模型网关（agy.Service 实现）。
+type Antigravity interface {
+	// Handler 是 /llm/antigravity/… 去掉前缀后的处理器。
+	Handler() http.Handler
+	// ForgetOrb 在 orb 删除后清掉它名下的会话、会话库与账本。
+	ForgetOrb(orbID string)
+}
+
+// SetAntigravity 设置内置模型网关（M50）；须在服务对外可用之前调用。
+func (s *Service) SetAntigravity(a Antigravity) { s.antigravity = a }
+
+// Antigravity 实现 egress.AntigravityLookup。
+func (r egressResolver) Antigravity() http.Handler {
+	if r.s.antigravity == nil {
+		return nil
+	}
+	return r.s.antigravity.Handler()
+}
+
 // Memory 实现 egress.MemoryLookup：返回记忆网关；没有设置时为 nil（/memory/ 一律 403）。
 func (r egressResolver) Memory() http.Handler {
 	if r.s.memory == nil {

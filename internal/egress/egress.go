@@ -30,6 +30,7 @@ package egress
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -61,6 +62,39 @@ type Route struct {
 	SecretIDs []string `json:"secretIds"`
 	// HostBoundIDs 是 provider 子树里引用的其它密钥：只有 hosts 非空且与上游主机匹配时才可注入。
 	HostBoundIDs []string `json:"hostBoundIds,omitempty"`
+	// Builtin 非空时是控制面进程内的模型网关（M50，如 BuiltinAntigravity）：没有 Origin，不转发、不注入密钥，
+	// 请求去掉 /llm/<键> 前缀后交给 Resolver 的 AntigravityLookup。
+	Builtin string `json:"builtin,omitempty"`
+}
+
+// BuiltinAntigravity 是 Antigravity 订阅网关（M50）的内置路由名，也是它注入 models.yml 的 provider 键。
+const BuiltinAntigravity = "antigravity"
+
+// AntigravityRecipientHost 是 Antigravity 网关在 AI 数据同意里的接收方主机（aiconsent.ModelRecipient）。
+const AntigravityRecipientHost = "antigravity.google"
+
+// AntigravityLookup 是可选接口：Resolver 实现它时 Builtin 路由交给返回的网关；没实现或返回 nil 时回 404。
+type AntigravityLookup interface {
+	Antigravity() http.Handler
+}
+
+// LLMCaller 是内置模型网关看到的调用方（M50）：由出站代理按这台 orb 填写，网关不信任请求里的任何身份字段。
+type LLMCaller struct {
+	OrbID     string
+	Untrusted bool
+}
+
+type llmCallerKey struct{}
+
+// WithLLMCaller 把调用方放进 ctx。
+func WithLLMCaller(ctx context.Context, c LLMCaller) context.Context {
+	return context.WithValue(ctx, llmCallerKey{}, c)
+}
+
+// LLMCallerFrom 取出出站代理放进 ctx 的调用方；没有时 ok 为假。
+func LLMCallerFrom(ctx context.Context) (LLMCaller, bool) {
+	c, ok := ctx.Value(llmCallerKey{}).(LLMCaller)
+	return c, ok
 }
 
 // Policy 是一台 orb 的出站策略。
@@ -311,6 +345,8 @@ type target struct {
 	// hostedProject 非空时是托管仓库请求（M24 阶段 ③）：不转发，交给 Resolver.HostedGit 在本地服务；hostedEndpoint 是
 	// 相对 <repo>.git/ 的端点。
 	hostedProject, hostedEndpoint string
+	// builtin 非空时是内置模型网关（M50）：不转发，去掉前缀后交给 AntigravityLookup；builtinPath 是 /llm/<键> 之后的路径。
+	builtin, builtinPath string
 	// consent 非空时是被 AI 数据同意拒绝的接收方 id（resolve 回 403）。
 	consent string
 	// model 为真表示模型路由（/llm/）：上游的 3xx 不转给调用方（见 blockRedirect），免得调用方跟着 Location
@@ -368,6 +404,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.hostedProject != "" {
 		h.serveHosted(w, r, t)
+		return
+	}
+	if t.builtin != "" {
+		h.serveBuiltin(w, r, t)
 		return
 	}
 	if t.mcpAllow != nil && mcpResearchFilter(w, r, t.mcpAllow) {
@@ -576,6 +616,25 @@ func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request) {
 	gw.ServeHTTP(w, r2)
 }
 
+// serveBuiltin 把 /llm/<内置键>/… 交给控制面进程内的模型网关（M50）：同意已在 resolve 判定；去掉前缀，删掉客户端的
+// Authorization 与 Cookie，把这台 orb 的身份放进 ctx。没有密钥，所以不做占位符替换与响应脱敏。
+func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target) {
+	var gw http.Handler
+	if l, ok := h.R.(AntigravityLookup); ok && t.builtin == BuiltinAntigravity {
+		gw = l.Antigravity()
+	}
+	if gw == nil {
+		http.Error(w, "oryn egress: 未知或不允许的路由", http.StatusNotFound)
+		return
+	}
+	c := LLMCaller{OrbID: h.OrbID, Untrusted: h.R.Policy().Untrusted}
+	r2 := r.Clone(WithLLMCaller(r.Context(), c))
+	r2.URL.Path, r2.URL.RawPath = t.builtinPath, ""
+	r2.Header.Del("Authorization")
+	r2.Header.Del("Cookie")
+	gw.ServeHTTP(w, r2)
+}
+
 // resolve 把 /llm/<key>/…、/git/<host>/…、/gh/api.github.com/… 或 /mcp/<key>/… 映射为上游；返回 HTTP 状态（200 = 放行）。
 // 代理形式的请求（`GET http://<host>/<owner>/<repo>/… HTTP/1.1`，orb 内 git 经 `http.<url>.proxy` 发来）只走 git 路由，
 // 等同于 /git/<host>/<owner>/<repo>/…：不是 http 绝对地址或路径不规范回 400，不是 git 端点（smart-HTTP、Git LFS）又没有
@@ -602,6 +661,15 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		rt, ok := pol.Routes[parts[1]]
 		if !ok {
 			return target{}, http.StatusNotFound
+		}
+		if rt.Builtin != "" {
+			// 内置网关（M50）：接收方是网关背后的上游，同意同样在一个字节也没发出之前判定
+			if id, third := aiconsent.ModelRecipient(cmp.Or(rt.Provider, parts[1]), AntigravityRecipientHost); third {
+				if err := h.R.AIConsent(id); err != nil {
+					return target{consent: id}, http.StatusForbidden
+				}
+			}
+			return target{builtin: rt.Builtin, builtinPath: rest, model: true}, http.StatusOK
 		}
 		u, err := url.Parse(rt.Origin)
 		if err != nil || u.Host == "" {
