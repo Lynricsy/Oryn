@@ -1064,10 +1064,11 @@ func (r *redactReader) Close() error { return r.src.Close() }
 type ghAudit struct {
 	r      Resolver
 	writes []GitHubWrite
-	// readResp 为真时（REST 写操作）从 2xx JSON 响应里取补充键与仓库；readGQL 为真时（GraphQL 写操作）只取新建对象的补充键
-	// （GraphQLRespKeys）。
-	readResp, readGQL bool
-	done              bool
+	// readResp 为真时（REST 写操作）从 2xx JSON 响应里取补充键与仓库。GraphQL 写操作只按 picks（请求 AST 绑定的新建对象
+	// 位置）取补充键（GraphQLRespKeys）；picks 为空时不读响应。
+	readResp bool
+	picks    []GQLPick
+	done     bool
 }
 
 // end 以 status 结束全部写操作；nil 或已结束时什么都不做。
@@ -1087,16 +1088,12 @@ func (a *ghAudit) response(resp *http.Response) {
 		return
 	}
 	var keys []string
-	if (a.readResp || a.readGQL) && resp.StatusCode/100 == 2 && strings.Contains(resp.Header.Get("Content-Type"), "json") {
+	if (a.readResp || len(a.picks) > 0) && resp.StatusCode/100 == 2 && strings.Contains(resp.Header.Get("Content-Type"), "json") {
 		buf, err := io.ReadAll(io.LimitReader(resp.Body, ghWriteBodyMax+1))
 		resp.Body = readCloser{io.MultiReader(bytes.NewReader(buf), resp.Body), resp.Body}
 		if err == nil && len(buf) <= ghWriteBodyMax {
-			if a.readGQL {
-				ops := make([]string, len(a.writes))
-				for i, w := range a.writes {
-					ops[i] = w.Op
-				}
-				keys = GraphQLRespKeys(buf, ops)
+			if !a.readResp {
+				keys = GraphQLRespKeys(buf, a.picks)
 			} else {
 				keys = RespKeys(buf)
 				if repo := respRepo(buf); repo != "" {
@@ -1132,12 +1129,13 @@ func (h *Handler) beginGitHubWrites(rw http.ResponseWriter, r *http.Request, t t
 		aud = &ghAudit{r: h.R, writes: []GitHubWrite{w}}
 	case t.gh && r.Method != http.MethodGet && r.Method != http.MethodHead:
 		var writes []GitHubWrite
+		var picks []GQLPick
 		var rest bool
-		writes, ops, rest = ghRequestWrites(r, t)
+		writes, ops, picks, rest = ghRequestWrites(r, t)
 		if len(writes) == 0 {
 			return nil, false
 		}
-		aud = &ghAudit{r: h.R, writes: writes, readResp: rest, readGQL: !rest}
+		aud = &ghAudit{r: h.R, writes: writes, readResp: rest, picks: picks}
 	default:
 		return nil, false
 	}
@@ -1264,8 +1262,9 @@ func (h *Handler) pushRefs(r *http.Request, t target, aud *ghAudit) []RefUpdate 
 
 // ghRequestWrites 识别 /gh/ 上的一个非 GET 请求：REST 得到一个写操作，GraphQL mutation 每个根字段一个，GraphQL query 为空。
 // ops 与 writes 一一对应，是门禁用的识别结果（只有路径级信息时取路径解析的结果，路径也解析不了时为零值）。
-// 请求体读入后用 bytes.Reader 复原；上传主机的二进制附件不读，只按路径识别。rest 报告是否为 REST（GraphQL 的响应不读）。
-func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []GitHubOp, rest bool) {
+// 请求体读入后用 bytes.Reader 复原；上传主机的二进制附件不读，只按路径识别。rest 报告是否为 REST；
+// picks 是 GraphQL mutation 响应里新建对象的位置（ParseGitHubRequest 按 AST 绑定）。
+func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []GitHubOp, picks []GQLPick, rest bool) {
 	method := strings.ToUpper(r.Method)
 	p := strings.ToLower(strings.Trim(t.ghPath, "/"))
 	rest = p != "graphql" && p != "graphql.json"
@@ -1292,7 +1291,7 @@ func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []Git
 					Method: method, Category: op.Category, Target: op.Target, Op: op.Op, Repo: op.Repo, BodySHA256: BodyHash(op.Body),
 				})
 			}
-			return writes, req.Ops, rest
+			return writes, req.Ops, req.Picks, rest
 		}
 	}
 	// 只有路径级信息：门禁关闭时只审计，门禁开启时由门禁拒绝（R19「失败即拒绝」）
@@ -1302,7 +1301,7 @@ func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []Git
 		op = req.Ops[0]
 		w.Category, w.Op, w.Repo = op.Category, op.Op, op.Repo
 	}
-	return []GitHubWrite{w}, []GitHubOp{op}, rest
+	return []GitHubWrite{w}, []GitHubOp{op}, nil, rest
 }
 
 // identityEncoding 报告请求体没有压缩编码。
