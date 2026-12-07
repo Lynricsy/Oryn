@@ -425,7 +425,7 @@ it("搬迁期间暂存的消息在排队条标「搬迁完成后发送」", () =
 		undefined,
 		"swap",
 	);
-	render(<QueueBar threadId={T} />);
+	render(<QueueBar threadId={T} />, { wrapper: wrap() });
 	const item = screen
 		.getByText("搬完再看日志")
 		.closest("[data-queue-held]") as HTMLElement;

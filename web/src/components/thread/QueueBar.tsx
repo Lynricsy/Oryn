@@ -17,16 +17,16 @@ import {
 	type OptimisticAttachmentMeta,
 	parseQueueMessage,
 } from "../../lib/queue-message";
-import { parseTitleCard } from "../../lib/title";
 import { userMarkdown } from "../../lib/user-markdown";
 import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import { getThreadStore, useIndex, useThread } from "../../state/stores";
+import { getThreadStore, useThread } from "../../state/stores";
 import type {
 	HeldReason,
 	OptimisticQueuedMessage,
 	QueueLane,
 } from "../../state/thread-reducer";
+import { useOrynSenderName } from "../transcript/oryn-sender";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
@@ -154,15 +154,9 @@ function Item({
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 	const isSteer = lane === "steering";
 	const parsed = parseQueueMessage(item.text);
-	const senderId =
-		parsed.oryn?.header.kind === "message" ? parsed.oryn.header.threadId : "";
-	const senderTitle = useIndex((s) =>
-		senderId ? s.threads[senderId]?.title : undefined,
-	);
+	const sender = useOrynSenderName(parsed.oryn?.header);
 	const orynLabel = parsed.oryn
-		? describeOrynHeader(parsed.oryn, t, i18n.language, () =>
-				senderTitle ? parseTitleCard(senderTitle).text : undefined,
-			)
+		? describeOrynHeader(parsed.oryn, t, i18n.language, () => sender)
 		: null;
 
 	const inlineImages = (item.images ?? [])

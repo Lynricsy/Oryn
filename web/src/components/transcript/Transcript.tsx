@@ -103,6 +103,7 @@ import {
 import { describeModeChange } from "./mode-change";
 import { type KnownModel, modelLabel } from "./model-label";
 import { NoticeLine } from "./NoticeLine";
+import { useOrynSenderName } from "./oryn-sender";
 import {
 	removePendingPrompts,
 	usePendingPrompts,
@@ -369,6 +370,7 @@ function FoldRow({
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useFoldOpen(reveal);
 	const msg = parseOrynMessage(fold.source);
+	const sender = useOrynSenderName(msg?.header);
 	const label =
 		fold.fold === "silent"
 			? fold.reason
@@ -381,7 +383,7 @@ function FoldRow({
 							? ""
 							: msg.header.kind === "research"
 								? t("mainline.sourceResearch")
-								: describeOrynHeader(msg, t, i18n.language),
+								: describeOrynHeader(msg, t, i18n.language, () => sender),
 					});
 	return (
 		<div data-testid="mainline-fold" data-fold={fold.fold}>

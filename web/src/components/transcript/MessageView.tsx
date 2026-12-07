@@ -92,6 +92,7 @@ import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
+import { useOrynSenderName } from "./oryn-sender";
 import { useSmoothText } from "./smooth-text";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
@@ -787,15 +788,10 @@ function UserMessage({
 	const receipt = irc || synthetic ? null : parseViewReceipt(text);
 	const shown = receipt?.display ?? body;
 	const oryn = irc || receipt ? null : parseOrynMessage(body);
-	// agent 发来的消息：发起方的名字取索引里的当前标题（比首行里的快照新）
-	const senderId = oryn?.header.kind === "message" ? oryn.header.threadId : "";
-	const senderTitle = useIndex((s) =>
-		senderId ? s.threads[senderId]?.title : undefined,
-	);
+	// agent 发来的消息：发起方的名字取索引里的当前条目（Bot 的主线显示 Bot 名）
+	const sender = useOrynSenderName(oryn?.header);
 	const label = oryn
-		? describeOrynHeader(oryn, t, i18n.language, () =>
-				senderTitle ? parseTitleCard(senderTitle).text : undefined,
-			)
+		? describeOrynHeader(oryn, t, i18n.language, () => sender)
 		: "";
 	// 用户自己写的消息才能「回到这里编辑」：agent / 定时等发来的消息、IRC 转述、合成消息、视图回执不算
 	const rewindable = !oryn && !irc && !synthetic && !receipt;

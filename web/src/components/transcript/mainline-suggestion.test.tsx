@@ -6,6 +6,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { parseOrynHeader } from "../../lib/oryn-message";
 import type { TranscriptItem } from "../../state/transcript";
+import { queryWrapper } from "../../test/query";
 import { ActivitySummary } from "./ActivityLine";
 import { foldMainline, type MainlineActivity } from "./mainline";
 
@@ -52,7 +53,9 @@ describe("从建议开始", () => {
 		expect(row.events).toEqual([
 			{ kind: "suggestion", title: "oryn-demo/webapp#142 的 CI 没过" },
 		]);
-		const { container } = render(<ActivitySummary row={row} />);
+		const { container } = render(<ActivitySummary row={row} />, {
+			wrapper: queryWrapper(),
+		});
 		expect(container).toHaveTextContent(
 			"你从建议开始了：oryn-demo/webapp#142 的 CI 没过",
 		);
