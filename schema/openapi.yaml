@@ -14082,7 +14082,7 @@ components:
           items: { type: string }
         habits:
           type: array
-          description: 习惯候选（已排序、已淘汰，最多 20 条；学习关着或省略 scope 时为空），供本地前缀补全与补位
+          description: 习惯候选（已排序、已淘汰、出现不到 3 次的不给，最多 20 条；学习关着或省略 scope 时为空），供小条与本地前缀补全
           items: { $ref: '#/components/schemas/ComposerHabit' }
     ComposerShownInput:
       type: object

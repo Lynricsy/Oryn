@@ -5,7 +5,8 @@
  * - 常用语：账号级，≤ 50 条、每条 1–120 字；按归一化键（`composerKey`，同服务端）去重 → 409 `phrase_exists`，已满 → 409 `phrase_limit`。
  * - 习惯分组同服务端：助手对话按 Bot（没有 `botId` 的是主 Bot）、工作线程按项目（没有项目为 `owner`）、Space 为 `owner`，
  *   其它种类不学也不给习惯（不带 `scope`）。主人发消息时经 `learn` 增量学习（同口径的简化过滤）。
- * - 排序只按 `count × (0.35 + 0.5^(Δt / 21 天))` + 接受 × 1.5 − min(忽略, 4) × 0.6，被忽略 ≥ 4 次且从没接受的淘汰。
+ * - 排序只按 `count × (0.35 + 0.5^(Δt / 21 天))` + 接受 × 1.5 − min(忽略, 4) × 0.6，被忽略 ≥ 4 次且从没接受的淘汰；
+ *   出现不到 3 次的（同服务端 `MinHabitCount`）照样计数、不给出。
  * - 常用语、设置变了或习惯被清空时推 `composer.changed`；`shown` / `feedback` 只记账。
  * - 夹具：三条常用语；主 Bot 与主线程项目各有几条习惯（截图用）。
  */
@@ -20,6 +21,7 @@ type Settings = Schemas["ComposerSettings"];
 const MAX_PHRASES = 50;
 const MAX_CHARS = 120;
 const MAX_SUGGESTIONS = 20;
+const MIN_HABIT_COUNT = 3;
 const DAY_MS = 86_400_000;
 
 interface Habit {
@@ -103,7 +105,7 @@ export class MockComposer {
 			["跑一下 bun run check", 5, 0],
 			["提交前再看一遍 diff", 3, 2],
 		]);
-		seed("owner", [["看看日志里有没有报错", 2, 5]]);
+		seed("owner", [["看看日志里有没有报错", 3, 5]]);
 	}
 
 	private now(): number {
@@ -328,6 +330,7 @@ export class MockComposer {
 				.filter(
 					([k, h]) =>
 						!phraseKeys.has(k) &&
+						h.count >= MIN_HABIT_COUNT &&
 						!(h.ignores >= 4 && h.taps === 0) &&
 						now - h.lastSeen < 90 * DAY_MS,
 				)

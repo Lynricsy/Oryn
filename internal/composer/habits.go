@@ -20,8 +20,11 @@ import (
 const (
 	// MaxHabitsPerScope 是每个 scope 保留的习惯条数（按基础分保留最高的）。
 	MaxHabitsPerScope = 200
-	// MaxSuggestions 是一次给 Web 的习惯候选条数（供本地前缀补全与补位）。
+	// MaxSuggestions 是一次给 Web 的习惯候选条数（供小条与本地前缀补全）。
 	MaxSuggestions = 20
+	// MinHabitCount：同一句话（按归一化键）至少出现这么多次才作为习惯给出；只出现过一两次的多是一次性的任务说明，
+	// 照样记录计数，只是不给出。
+	MinHabitCount = 3
 	// MaxShown 是一次登记展示 / 反馈的候选条数上限；单条最长 maxShownBytes 字节。
 	MaxShown      = 24
 	maxShownBytes = 2000
@@ -243,7 +246,8 @@ type Suggestions struct {
 }
 
 // Suggestions 返回 threadID（空 = 首页新建输入框，只给常用语）的候选。习惯候选：学习开着、线程有 scope 时，
-// 去掉已淘汰的与跟常用语同键的，按 rankScore 排序取前 MaxSuggestions 条。线程不存在 → ErrThreadNotFound。
+// 去掉出现不到 MinHabitCount 次的、已淘汰的与跟常用语同键的，按 rankScore 排序取前 MaxSuggestions 条。
+// 线程不存在 → ErrThreadNotFound。
 func (s *Service) Suggestions(ctx context.Context, threadID string) (Suggestions, error) {
 	var out Suggestions
 	set, err := s.Settings(ctx)
@@ -280,7 +284,9 @@ func (s *Service) Suggestions(ctx context.Context, threadID string) (Suggestions
 		return out, err
 	}
 	now := s.now()
-	all = slices.DeleteFunc(all, func(h db.ComposerHabit) bool { return retired(h) || phraseKeys[h.Key] })
+	all = slices.DeleteFunc(all, func(h db.ComposerHabit) bool {
+		return h.Count < MinHabitCount || retired(h) || phraseKeys[h.Key]
+	})
 	sortHabits(all, func(h db.ComposerHabit) float64 { return rankScore(h, now) })
 	for _, h := range all[:min(len(all), MaxSuggestions)] {
 		out.Habits = append(out.Habits, Habit{Text: h.Text, Score: math.Round(rankScore(h, now)*1000) / 1000})

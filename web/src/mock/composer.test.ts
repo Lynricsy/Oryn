@@ -111,8 +111,8 @@ describe("MockComposer", () => {
 		expect(home.body.scope).toBeUndefined();
 		expect(home.body.phrases.length).toBeGreaterThan(0);
 		expect(home.body.habits).toEqual([]);
-		mc.learn(WORK, "跑一下 lint");
-		mc.learn(WORK, "跑一下 lint");
+		for (let i = 0; i < 3; i++) mc.learn(WORK, "跑一下 lint");
+		mc.learn(WORK, "只说过一次");
 		mc.learn(WORK, "要不要我再跑一遍？");
 		mc.learn(WORK, "[Oryn schedule] 早报");
 		const work = await call<Sugg>(
@@ -142,8 +142,10 @@ describe("MockComposer", () => {
 	});
 
 	it("反馈：被忽略 4 次且从没接受的习惯淘汰；清空学习记录后没有习惯", async () => {
-		mc.learn(WORK, "看日志");
-		mc.learn(WORK, "跑测试");
+		for (let i = 0; i < 3; i++) {
+			mc.learn(WORK, "看日志");
+			mc.learn(WORK, "跑测试");
+		}
 		for (let i = 0; i < 4; i++)
 			expect(
 				(
