@@ -1371,6 +1371,8 @@ type CIStatusDetails = {
 	checks: CICheck[];
 	counts: { total: number; queued: number; inProgress: number; success: number; failure: number; skipped: number; neutral: number };
 	failures?: CIFailure[];
+	// GitHub 报告的检查比列出的多：不能判定 CI 已结束，继续等
+	incomplete?: boolean;
 };
 type CIWaitPhase = "waiting" | "done" | "timeout" | "aborted" | "closed";
 type CIWaitDetails = CIStatusDetails & { phase: CIWaitPhase; startedAt: number; elapsedMs: number; headChanged?: boolean };
@@ -1472,7 +1474,7 @@ async function waitForCI(
 		for (;;) {
 			const left = deadline - Date.now();
 			if (last && left <= 0) {
-				const f = last.counts.failure > 0 ? await status({ final: true }) : undefined;
+				const f = last.counts.failure > 0 ? await status({ final: true, head: firstHead }) : undefined;
 				const d = f?.d ?? last;
 				return finish(
 					d,
@@ -1494,14 +1496,15 @@ async function waitForCI(
 				return stop;
 			}
 			const noChecks = r.d.counts.total === 0;
-			if (r.d.counts.queued + r.d.counts.inProgress === 0 && (!noChecks || Date.now() - startedAt >= CI_NO_CHECKS_MS)) {
-				const f = await status({ final: true });
+			if (r.d.counts.queued + r.d.counts.inProgress === 0 && !r.d.incomplete && (!noChecks || Date.now() - startedAt >= CI_NO_CHECKS_MS)) {
+				// final 带上钉住的头提交：控制面只在头提交仍是它时把失败记为线程已看到
+				const f = await status({ final: true, head: firstHead });
 				last = f.d;
 				const stopped = closed(f.d);
 				if (stopped) {
 					return stopped;
 				}
-				if (f.d.counts.queued + f.d.counts.inProgress > 0) {
+				if (f.d.counts.queued + f.d.counts.inProgress > 0 || f.d.incomplete) {
 					onUpdate?.({ content: [{ type: "text", text: ciProgress(f.d, Date.now() - startedAt) }], details: details(f.d, "waiting") });
 					continue; // 期间有检查重跑
 				}
@@ -1510,13 +1513,17 @@ async function waitForCI(
 			onUpdate?.({ content: [{ type: "text", text: ciProgress(r.d, Date.now() - startedAt) }], details: details(r.d, "waiting") });
 		}
 	} catch (err) {
-		if (signal?.aborted && last) {
-			return finish(last, "aborted", `Stopped waiting for the CI of ${last.repo}#${last.number} (cancelled).`);
+		if (signal?.aborted) {
+			if (last) {
+				return finish(last, "aborted", `Stopped waiting for the CI of ${last.repo}#${last.number} (cancelled).`);
+			}
+			// 第一次现查还没回来就被中止：没有 CI 现状可附，只报中止
+			return { content: [{ type: "text", text: "Stopped waiting for CI (cancelled before the first status arrived)." }] };
 		}
 		if (err instanceof CIToolError) {
 			return sockError("github_ci_wait", err.code, err.message);
 		}
-		return sockError("github_ci_wait", signal?.aborted ? "aborted" : "unavailable", err instanceof Error ? err.message : String(err));
+		return sockError("github_ci_wait", "unavailable", err instanceof Error ? err.message : String(err));
 	}
 }
 

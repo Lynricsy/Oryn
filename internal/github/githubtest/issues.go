@@ -83,7 +83,7 @@ type CheckRun struct {
 	Conclusion string
 	URL        string
 	App        string
-	// StartedAt / CompletedAt 为零时不出现。
+	// StartedAt / CompletedAt 为零时以 null 输出。
 	StartedAt, CompletedAt time.Time
 }
 
@@ -174,16 +174,31 @@ func (s *Server) setChecksLocked(sha string, runs []CheckRun, statuses []CommitS
 		s.Statuses = map[string][]CommitStatus{}
 	}
 	runs, statuses = slices.Clone(runs), slices.Clone(statuses)
+	// 自动分配的 id 跳过本次显式给出的 id（检查运行与提交状态各自一套）
+	next := func(used map[int64]bool) int64 {
+		for {
+			s.seq++
+			if id := 5000 + s.seq; !used[id] {
+				used[id] = true
+				return id
+			}
+		}
+	}
+	usedRuns, usedStatuses := map[int64]bool{}, map[int64]bool{}
+	for _, r := range runs {
+		usedRuns[r.ID] = true
+	}
+	for _, c := range statuses {
+		usedStatuses[c.ID] = true
+	}
 	for i := range runs {
 		if runs[i].ID == 0 {
-			s.seq++
-			runs[i].ID = 5000 + s.seq
+			runs[i].ID = next(usedRuns)
 		}
 	}
 	for i := range statuses {
 		if statuses[i].ID == 0 {
-			s.seq++
-			statuses[i].ID = 5000 + s.seq
+			statuses[i].ID = next(usedStatuses)
 		}
 	}
 	s.CheckRuns[sha] = runs
@@ -530,7 +545,20 @@ func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		runs = append(runs, run)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": runs})
+	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": pageOf(runs, r)})
+}
+
+// pageOf 按 page / per_page（缺省 30，至多 100）取 list 的一页，与 GitHub 的分页一致。
+func pageOf[T any](list []T, r *http.Request) []T {
+	per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	if per <= 0 {
+		per = 30
+	}
+	per = min(per, 100)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	page = max(page, 1)
+	lo := min((page-1)*per, len(list))
+	return list[lo:min(lo+per, len(list))]
 }
 
 func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
@@ -556,7 +584,7 @@ func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
 	if len(statuses) == 0 {
 		combined = "pending"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"state": combined, "sha": r.PathValue("sha"), "total_count": len(statuses), "statuses": statuses})
+	writeJSON(w, http.StatusOK, map[string]any{"state": combined, "sha": r.PathValue("sha"), "total_count": len(statuses), "statuses": pageOf(statuses, r)})
 }
 
 // searchIssues 支持 `<词…> repo:<owner/repo>`：标题或正文含全部词（忽略大小写）。

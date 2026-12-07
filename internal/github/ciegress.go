@@ -100,9 +100,11 @@ func (s *Service) ciReadPull(ctx context.Context, threadID string, r egress.CIRe
 		match := false
 		switch {
 		case r.Kind == egress.CIReadPullChecks && r.PullNodeID != "":
+			// 查不到节点 id 的关联跳过：节点 id 唯一，它不会与别的 PR 混淆；若它正是响应对应的 PR，只是这次不记
 			id, err := s.pullNodeID(ctx, threadID, l.RepoID, l.Number, l.RepoFullName)
 			if err != nil {
-				return db.GithubPull{}, false, err
+				slog.Info("github: 取 PR 节点 id 失败，跳过该关联", "thread", threadID, "number", l.Number, "err", err)
+				continue
 			}
 			match = id == r.PullNodeID
 		case r.Kind == egress.CIReadPullChecks:

@@ -23,6 +23,7 @@ type outboxItem struct {
 	SHA    string        `json:"sha,omitempty"`     // ci：短 sha（7 位）
 	Head   string        `json:"headSha,omitempty"` // ci：完整头提交 sha（投递前与 PR 当前头提交比对；旧行没有，按 SHA 前缀比对）
 	Checks []failedCheck `json:"checks,omitempty"`  // ci：入队时的失败检查；投递前现查覆盖
+	More   int           `json:"more,omitempty"`    // ci：超出 maxFailedChecks 没列出的失败数
 }
 
 // failedCheck 是一项失败的检查。ID 是这次运行在已知集合里的键（check_run:<id> / status:<id>）；旧回流行没有。
@@ -100,6 +101,9 @@ func composeSection(kind string, it outboxItem) string {
 		lines := []string{fmt.Sprintf("CI failed on %s:", it.SHA)}
 		for _, c := range it.Checks {
 			lines = append(lines, fmt.Sprintf("- %s (%s) %s", c.Name, c.Conclusion, c.URL))
+		}
+		if it.More > 0 {
+			lines = append(lines, fmt.Sprintf("- and %d more failing check(s) not listed here (gh pr checks shows all)", it.More))
 		}
 		return strings.Join(lines, "\n")
 	default:

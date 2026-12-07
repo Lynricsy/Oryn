@@ -410,6 +410,50 @@ func TestCIHeldDuringTurnDeliveredFresh(t *testing.T) {
 	assert.Zero(t, e.pendingOutbox())
 }
 
+// statusesOf 造 n 个成功的提交状态。
+func statusesOf(n int) []githubtest.CommitStatus {
+	out := make([]githubtest.CommitStatus, n)
+	for i := range out {
+		out[i] = githubtest.CommitStatus{Context: fmt.Sprintf("ctx%03d", i), State: "success"}
+	}
+	return out
+}
+
+// 回合结束时现查到的列表被截断（提交状态超过翻页上限）且列出的都没失败：不能判定失败已消失，留待下一轮；
+// 列表完整后确实没有失败才结清。
+func TestCIHeldWhenCheckListIncomplete(t *testing.T) {
+	e, th := failingCIWhileWorking(t)
+	e.setThreadState(th, threads.StateIdle)
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
+	e.s.flush(e.ctx)
+	assert.Empty(t, e.delivered())
+	assert.Equal(t, 1, e.pendingOutbox(), "列表不完整时留待下一轮")
+
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100))
+	e.s.flush(e.ctx)
+	assert.Empty(t, e.delivered())
+	assert.Zero(t, e.pendingOutbox(), "列表完整且没有失败时结清")
+}
+
+// 失败比一条消息列出的上限多：消息报出没列出的个数，只把列出的记入已知集合。
+func TestCIMoreFailuresThanListed(t *testing.T) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	runs := make([]githubtest.CheckRun, maxFailedChecks+2)
+	for i := range runs {
+		runs[i] = githubtest.CheckRun{Name: fmt.Sprintf("job%02d", i), Conclusion: "failure"}
+	}
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, runs, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "- and 2 more failing check(s) not listed here")
+	assert.Len(t, e.seenKeys(th), maxFailedChecks)
+}
+
 // seenKeys 返回线程在 PR #12 上已知的检查运行键与来源（"键 来源"）。
 func (e *testEnv) seenKeys(threadID string) []string {
 	e.t.Helper()

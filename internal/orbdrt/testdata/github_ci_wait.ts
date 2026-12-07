@@ -17,6 +17,8 @@ type Params = Record<string, unknown>;
 type Reply = { result?: { text: string; details: Record<string, unknown> }; error?: { code: string; message: string }; hold?: boolean };
 
 const dir = mkdtempSync(join(tmpdir(), "oryn-ci-wait-"));
+// fail() 直接 process.exit：在 exit 时清理，失败的运行也不留临时目录
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 const sock = join(dir, "orbd.sock");
 let script: (p: Params, n: number) => Reply = () => fail("没有脚本");
 let calls: { tool: string; params: Params }[] = [];
@@ -83,7 +85,7 @@ const wait = tools.get("github_ci_wait")!;
 const SHA_A = "a1".repeat(20);
 const SHA_B = "b2".repeat(20);
 // status 拼一份 CIStatusDetails：running / queued 个运行中 / 排队，failed 个失败，其余成功，共 total 个。
-function status(o: { version: string; head?: string; prState?: string; running?: number; queued?: number; failed?: number; total?: number; final?: boolean }) {
+function status(o: { version: string; head?: string; prState?: string; running?: number; queued?: number; failed?: number; total?: number; final?: boolean; incomplete?: boolean }) {
 	const running = o.running ?? 0;
 	const queued = o.queued ?? 0;
 	const failed = o.failed ?? 0;
@@ -95,11 +97,14 @@ function status(o: { version: string; head?: string; prState?: string; running?:
 		url: "https://github.com/Acme/Widgets/pull/12",
 		headSha: o.head ?? SHA_A,
 		prState: o.prState ?? "open",
-		state: failed > 0 ? "failure" : running + queued > 0 ? "pending" : total === 0 ? "none" : "success",
+		state: failed > 0 ? "failure" : running + queued > 0 || o.incomplete ? "pending" : total === 0 ? "none" : "success",
 		version: o.version,
 		checks: [],
 		counts: { total, queued, inProgress: running, success: total - running - queued - failed, failure: failed, skipped: 0, neutral: 0 },
 	};
+	if (o.incomplete) {
+		details.incomplete = true;
+	}
 	if (o.final && failed > 0) {
 		details.failures = [{ id: "check_run:7", name: "build", conclusion: "failure", url: "https://ci.test/7", logTail: "boom" }];
 	}
@@ -127,7 +132,7 @@ script = (p, n) => {
 	if (second.since !== "v1" || second.waitSeconds !== 45 || second.number !== 12 || second.repo !== "Acme/Widgets") {
 		fail(`第二次应带上次的 version、长轮询并钉住 PR：${JSON.stringify(second)}`);
 	}
-	if (calls[3].params.final !== true) fail("最后一次应为 final");
+	if (calls[3].params.final !== true || calls[3].params.head !== SHA_A) fail(`最后一次应为 final 并带钉住的头提交：${JSON.stringify(calls[3].params)}`);
 	if (updates.length !== 2) fail(`应推 2 条进度：${updates.length}`);
 	if (updates[0].details?.phase !== "waiting" || updates[0].details?.version !== "v1") fail(`进度 details 不对：${JSON.stringify(updates[0].details)}`);
 	if (!updates[0].content[0].text.includes("0/3 checks done · 0 failed · 2 running · 1 queued")) fail(`进度行不对：${updates[0].content[0].text}`);
@@ -155,6 +160,18 @@ script = (p, n) => {
 	if (updates.length !== 1) fail(`重跑时应推一条进度：${updates.length}`);
 	if (calls[2].params.since !== "v2") fail(`重跑后以 final 的 version 继续：${JSON.stringify(calls[2].params)}`);
 	if (!res.content[0].text.startsWith("CI passed on a1a1a1a")) fail(`成功文本不对：${res.content[0].text}`);
+}
+
+// ---- 列表不完整（GitHub 报告的检查比列出的多）：不 final，继续等到列表完整 ----
+script = (p, n) => {
+	if (p.final) return status({ version: "v3", final: true });
+	return n === 1 ? status({ version: "v1", incomplete: true }) : status({ version: "v2" });
+};
+{
+	const { res, updates } = await run({});
+	if (res.details?.phase !== "done") fail(`列表完整后应 done：${JSON.stringify(res.details)}`);
+	if (calls[1].params.final || calls[1].params.since !== "v1") fail(`列表不完整时应继续长轮询：${JSON.stringify(calls[1].params)}`);
+	if (updates.length !== 1) fail(`列表不完整时应推一条进度：${updates.length}`);
 }
 
 // ---- 头提交变化：closed + headChanged，不 final ----
@@ -204,6 +221,17 @@ script = () => status({ version: "v1", running: 1 });
 	if (res.details?.phase !== "aborted" || res.details?.version !== "v1") fail(`应为 aborted：${JSON.stringify(res.details)}`);
 }
 
+// ---- 中止：第一次现查还没回来就取消，仍以中止结束而不是工具错误 ----
+{
+	const ac = new AbortController();
+	script = () => {
+		setTimeout(() => ac.abort(), 10);
+		return { hold: true };
+	};
+	const { res } = await run({}, ac.signal);
+	if (res.isError || !res.content[0].text.includes("cancelled before the first status")) fail(`首个请求中止应正常结束：${JSON.stringify(res)}`);
+}
+
 // ---- 控制面错误：isError，code: message ----
 script = () => ({ error: { code: "no_pr", message: "no open pull request is linked to this thread" } });
 {
@@ -221,6 +249,5 @@ script = () => ({ result: { text: "acknowledged", details: { recorded: ["check_r
 }
 
 server.close();
-rmSync(dir, { recursive: true, force: true });
 console.log("OK");
 process.exit(0);

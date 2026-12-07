@@ -38,8 +38,10 @@ const (
 	ciMaxWait = 50
 	// ciPollInterval 是长轮询期间没有 CI 事件时现查的间隔（每次 3 个请求：PR、检查运行、提交状态）。
 	ciPollInterval = 20 * time.Second
-	// ciRunPages 是检查运行至多翻页数（每页 100）；更多时截断并在文本里说明。
-	ciRunPages = 5
+	// ciRunPages / ciStatusPages 是检查运行、提交状态至多翻页数（每页 100）。更多时列表不完整（Incomplete）：
+	// 不判「全部通过」、等待不结束、回流不据此判定失败已消失。
+	ciRunPages    = 10
+	ciStatusPages = 3
 	// ciLogJobs / ciLogLines / ciLogBytes：final 时至多给这么多个 Actions 失败项附日志尾，每项末尾这么多行、这么多字节。
 	ciLogJobs  = 3
 	ciLogLines = 80
@@ -61,6 +63,8 @@ type ciStatusDetails struct {
 	Checks   []ciCheck   `json:"checks"`
 	Counts   ciCounts    `json:"counts"`
 	Failures []ciFailure `json:"failures,omitempty"`
+	// Incomplete 表示 GitHub 报告的检查比列出的多（超过翻页上限）：没有失败时 State 留在 pending，等待不结束。
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // ciCheck 是一项检查运行（check run 或提交状态）。job 是 Actions job id（即检查运行 id；不是 Actions 时为 0）。
@@ -113,9 +117,9 @@ type ciSnapshot struct {
 	notes []string
 }
 
-// running 报告是否还有排队或运行中的检查，或者还没有任何检查（CI 可能尚未开始）。
+// running 报告是否还有排队或运行中的检查、还没有任何检查（CI 可能尚未开始），或列表不完整（不能判定已结束）。
 func (s ciSnapshot) running() bool {
-	return s.d.Counts.Total == 0 || s.d.Counts.Queued+s.d.Counts.InProgress > 0
+	return s.d.Counts.Total == 0 || s.d.Counts.Queued+s.d.Counts.InProgress > 0 || s.d.Incomplete
 }
 
 // ciWaiter 是一次长轮询的唤醒登记；sha 为空表示还不知道头提交，该仓库的任何 CI 事件都唤醒它。受 Service.mu 保护。
@@ -172,6 +176,9 @@ func (s *Service) toolCIStatus(ctx context.Context, threadID string, params map[
 		WaitSeconds int    `json:"waitSeconds"`
 		Since       string `json:"since"`
 		Final       bool   `json:"final"`
+		// Head 是等待方钉住的头提交：final 只在现查到的头提交等于它、PR 仍打开时把失败记入已知集合。
+		// 等待期间有新 push 时，新提交的失败不能在等待方没看到的情况下被记成已看过。
+		Head string `json:"head"`
 	}
 	if err := decodeParams(params, &p); err != nil {
 		return apigen.LinkCtlGithubCallResult{}, err
@@ -189,11 +196,13 @@ func (s *Service) toolCIStatus(ctx context.Context, threadID string, params map[
 	}
 	if p.Final {
 		s.ciFailures(ctx, tgt, &snap)
-		var keys []string
-		for _, f := range snap.d.Failures {
-			keys = append(keys, f.ID)
+		if p.Head != "" && strings.EqualFold(p.Head, snap.d.HeadSHA) && snap.d.PRState == "open" {
+			var keys []string
+			for _, f := range snap.d.Failures {
+				keys = append(keys, f.ID)
+			}
+			s.markSeen(ctx, threadID, tgt.repoID, tgt.number, snap.d.HeadSHA, seenWait, keys)
 		}
-		s.markSeen(ctx, threadID, tgt.repoID, tgt.number, snap.d.HeadSHA, seenWait, keys)
 	}
 	details, err := toDetails(snap.d)
 	if err != nil {
@@ -315,9 +324,26 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 	if pr.Merged {
 		snap.d.PRState = "merged"
 	}
-	base := fmt.Sprintf("/repos/%s/commits/%s", tgt.full, snap.d.HeadSHA)
-	total := 0
-	for page := 1; ; page++ {
+	checks, complete, err := s.commitChecks(ctx, tgt.slot, tgt.full, snap.d.HeadSHA)
+	if err != nil {
+		return snap, err
+	}
+	snap.d.Checks = append(snap.d.Checks, checks...)
+	if !complete {
+		snap.d.Incomplete = true
+		snap.notes = append(snap.notes, fmt.Sprintf("GitHub reports more checks than the %d listed; the overall state stays pending until the list is complete (gh pr checks %d shows all).", len(checks), tgt.number))
+	}
+	summarizeChecks(&snap.d)
+	return snap, nil
+}
+
+// commitChecks 以槽位 slot 的令牌列出提交 sha 上的检查运行（每项检查最近一次运行）与提交状态，按 API 顺序。
+// 翻页至多 ciRunPages / ciStatusPages 页；complete 为假表示 GitHub 报告的总数比取到的多，调用方不能据此判定
+// 「全部通过」或「失败已消失」。
+func (s *Service) commitChecks(ctx context.Context, slot, repo, sha string) (checks []ciCheck, complete bool, err error) {
+	base := fmt.Sprintf("/repos/%s/commits/%s", repo, sha)
+	runsDone := false
+	for page := 1; page <= ciRunPages && !runsDone; page++ {
 		var runs struct {
 			TotalCount int `json:"total_count"`
 			CheckRuns  []struct {
@@ -334,10 +360,9 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 				} `json:"app"`
 			} `json:"check_runs"`
 		}
-		if err := s.callAs(ctx, tgt.slot, http.MethodGet, fmt.Sprintf("%s/check-runs?filter=latest&per_page=100&page=%d", base, page), nil, &runs); err != nil {
-			return snap, err
+		if err := s.callAs(ctx, slot, http.MethodGet, fmt.Sprintf("%s/check-runs?filter=latest&per_page=100&page=%d", base, page), nil, &runs); err != nil {
+			return nil, false, err
 		}
-		total = runs.TotalCount
 		for _, r := range runs.CheckRuns {
 			c := ciCheck{
 				ID: checkRunKey(r.ID), Name: r.Name, Status: r.Status, Conclusion: deref(r.Conclusion),
@@ -349,44 +374,46 @@ func (s *Service) ciSnapshot(ctx context.Context, tgt ciTarget) (ciSnapshot, err
 			if r.App != nil && r.App.Slug == "github-actions" {
 				c.job = r.ID // Actions 的检查运行 id 就是 job id
 			}
-			snap.d.Checks = append(snap.d.Checks, c)
+			checks = append(checks, c)
 		}
-		if len(runs.CheckRuns) < 100 || len(snap.d.Checks) >= total {
+		// 取到的达到 total_count 才算完整；空页而数目不足时停止，列表不完整
+		runsDone = len(checks) >= runs.TotalCount
+		if len(runs.CheckRuns) == 0 {
 			break
 		}
-		if page == ciRunPages {
-			snap.notes = append(snap.notes, fmt.Sprintf("Only the first %d of %d check runs are listed (gh pr checks %d shows all).", len(snap.d.Checks), total, tgt.number))
+	}
+	nRuns := len(checks)
+	statusesDone := false
+	for page := 1; page <= ciStatusPages && !statusesDone; page++ {
+		var st struct {
+			TotalCount int `json:"total_count"`
+			Statuses   []struct {
+				ID        int64   `json:"id"`
+				Context   string  `json:"context"`
+				State     string  `json:"state"`
+				TargetURL *string `json:"target_url"`
+				CreatedAt *string `json:"created_at"`
+				UpdatedAt *string `json:"updated_at"`
+			} `json:"statuses"`
+		}
+		if err := s.callAs(ctx, slot, http.MethodGet, fmt.Sprintf("%s/status?per_page=100&page=%d", base, page), nil, &st); err != nil {
+			return nil, false, err
+		}
+		for _, x := range st.Statuses {
+			c := ciCheck{ID: statusKey(x.ID), Name: x.Context, URL: deref(x.TargetURL), StartedAt: parseMs(x.CreatedAt)}
+			if x.State == "pending" {
+				c.Status = "in_progress"
+			} else {
+				c.Status, c.Conclusion, c.CompletedAt = "completed", x.State, parseMs(x.UpdatedAt)
+			}
+			checks = append(checks, c)
+		}
+		statusesDone = len(checks)-nRuns >= st.TotalCount
+		if len(st.Statuses) == 0 {
 			break
 		}
 	}
-	var st struct {
-		TotalCount int `json:"total_count"`
-		Statuses   []struct {
-			ID        int64   `json:"id"`
-			Context   string  `json:"context"`
-			State     string  `json:"state"`
-			TargetURL *string `json:"target_url"`
-			CreatedAt *string `json:"created_at"`
-			UpdatedAt *string `json:"updated_at"`
-		} `json:"statuses"`
-	}
-	if err := s.callAs(ctx, tgt.slot, http.MethodGet, base+"/status?per_page=100", nil, &st); err != nil {
-		return snap, err
-	}
-	if st.TotalCount > len(st.Statuses) {
-		snap.notes = append(snap.notes, fmt.Sprintf("Only the first %d of %d commit statuses are listed.", len(st.Statuses), st.TotalCount))
-	}
-	for _, x := range st.Statuses {
-		c := ciCheck{ID: statusKey(x.ID), Name: x.Context, URL: deref(x.TargetURL), StartedAt: parseMs(x.CreatedAt)}
-		if x.State == "pending" {
-			c.Status = "in_progress"
-		} else {
-			c.Status, c.Conclusion, c.CompletedAt = "completed", x.State, parseMs(x.UpdatedAt)
-		}
-		snap.d.Checks = append(snap.d.Checks, c)
-	}
-	summarizeChecks(&snap.d)
-	return snap, nil
+	return checks, runsDone && statusesDone, nil
 }
 
 // summarizeChecks 排序检查（失败 → 运行中 → 排队 → 其余，同组按名称），算出计数、总体状态与 version。
@@ -407,7 +434,7 @@ func summarizeChecks(d *ciStatusDetails) {
 	})
 	d.Counts = ciCounts{Total: len(d.Checks)}
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00", d.HeadSHA, d.PRState)
+	fmt.Fprintf(h, "%s\x00%s\x00%t\x00", d.HeadSHA, d.PRState, d.Incomplete)
 	for _, c := range d.Checks {
 		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", c.ID, c.Status, c.Conclusion)
 		switch {
@@ -427,12 +454,13 @@ func summarizeChecks(d *ciStatusDetails) {
 	}
 	d.Version = hex.EncodeToString(h.Sum(nil))[:16]
 	switch {
-	case d.Counts.Total == 0:
-		d.State = "none"
 	case d.Counts.Failure > 0:
 		d.State = "failure"
-	case d.Counts.Queued+d.Counts.InProgress > 0:
+	case d.Counts.Queued+d.Counts.InProgress > 0 || d.Incomplete:
+		// 列表不完整时没列出的检查可能还在跑或失败，不判 none / success
 		d.State = "pending"
+	case d.Counts.Total == 0:
+		d.State = "none"
 	default:
 		d.State = "success"
 	}
@@ -470,10 +498,14 @@ func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int
 		return "", false, err
 	}
 	defer resp.Body.Close()
-	// 多取一行：取满说明前面还有
-	text, err := tailLines(io.LimitReader(resp.Body, releaseLogMax), ciLogLines+1)
+	// 多取一行：取满说明前面还有。日志超过 releaseLogMax 时读到的只是开头，没有末尾可给
+	body := &countingReader{r: io.LimitReader(resp.Body, releaseLogMax+1)}
+	text, err := tailLines(body, ciLogLines+1)
 	if err != nil {
 		return "", false, err
+	}
+	if body.n > releaseLogMax {
+		return "", false, fmt.Errorf("job log is larger than %d MiB; open the job URL for its end", releaseLogMax>>20)
 	}
 	lines := strings.Split(text, "\n")
 	if len(lines) > ciLogLines {
@@ -622,6 +654,18 @@ func toDetails(v any) (map[string]any, error) {
 	}
 	var m map[string]any
 	return m, json.Unmarshal(b, &m)
+}
+
+// countingReader 记下读过的字节数。
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n += int64(k)
+	return k, err
 }
 
 // parseMs 把 GitHub 的 RFC 3339 时间转成毫秒；空或无法解析时为 0。

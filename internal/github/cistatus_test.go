@@ -134,6 +134,16 @@ func TestCIStatusLongPollWakesOnEvent(t *testing.T) {
 	default:
 	}
 
+	// 别的提交的 CI 事件不唤醒：不会多出一次现查
+	e.deliver("check_suite", checkSuiteEvent(shaB))
+	time.Sleep(50 * time.Millisecond)
+	assert.Len(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/commits/"+shaA+"/check-runs"), calls+1, "别的提交的事件不应触发现查")
+	select {
+	case o := <-done:
+		t.Fatalf("别的提交的事件不应让长轮询返回：%+v", o)
+	default:
+	}
+
 	// CI 事件到达：立即重查并返回新的现状（不等计时器）
 	e.fake.SetChecks(shaA, []githubtest.CheckRun{{ID: 1, Name: "build", Conclusion: "failure"}}, nil)
 	e.deliver("check_suite", checkSuiteEvent(shaA))
@@ -149,7 +159,7 @@ func TestCIStatusLongPollWakesOnEvent(t *testing.T) {
 	assert.Empty(t, e.s.ciWaiters, "返回后注销")
 	e.s.mu.Unlock()
 
-	// 别的提交的事件不唤醒；version 已不同时不等待
+	// version 已不同时不等待
 	res := e.ciStatus(th, map[string]any{"waitSeconds": 50, "since": v})
 	assert.NotEqual(t, v, res.Details["version"])
 
@@ -173,7 +183,13 @@ func TestCIStatusFinalMarksSeen(t *testing.T) {
 		{ID: 34, Name: "e2e", Status: "in_progress"},
 	}, nil)
 
-	res := e.ciStatus(th, map[string]any{"final": true})
+	// 等待方钉住的头提交与现查到的不符（期间有新 push）或没带 head：照常返回失败，但不记为线程已看到
+	stale := e.ciStatus(th, map[string]any{"final": true, "head": shaB})
+	require.Len(t, stale.Details["failures"].([]any), 2)
+	e.ciStatus(th, map[string]any{"final": true})
+	assert.Empty(t, e.seenKeys(th), "头提交不符或没带 head 时不记入已知集合")
+
+	res := e.ciStatus(th, map[string]any{"final": true, "head": shaA})
 	fs := res.Details["failures"].([]any)
 	require.Len(t, fs, 2)
 	build := fs[0].(map[string]any)
@@ -249,4 +265,19 @@ func TestCIStatusTargetPR(t *testing.T) {
 
 	e.deliver("pull_request", prEvent("closed", 13, shaB, 0, func(pr map[string]any) { pr["state"] = "closed" }))
 	assert.EqualValues(t, 12, e.ciStatus(th, map[string]any{}).Details["number"])
+}
+
+// 提交状态超过翻页上限：列表不完整，列出的都成功时总体状态仍为 pending（不判「全部通过」），文本说明原因。
+func TestCIStatusIncompleteStaysPending(t *testing.T) {
+	e, _, th := ciEnv(t)
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
+	res := e.ciStatus(th, map[string]any{})
+	assert.Equal(t, "pending", res.Details["state"])
+	assert.Equal(t, true, res.Details["incomplete"])
+	assert.Contains(t, res.Text, "GitHub reports more checks than the 301 listed")
+
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100))
+	res = e.ciStatus(th, map[string]any{})
+	assert.Equal(t, "success", res.Details["state"])
+	assert.Nil(t, res.Details["incomplete"])
 }

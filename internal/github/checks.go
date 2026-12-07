@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
@@ -302,7 +301,7 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	if err != nil {
 		return nil, err
 	}
-	checks, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
+	checks, _, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +320,8 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 		rounds.CiRounds = maxCIRounds + 1
 		return func(q *db.Queries) error { return q.SetThreadPullCIRounds(ctx, rounds) }, nil
 	}
-	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Head: pull.HeadSha, Checks: capChecks(checks)})
+	listed, more := capChecks(checks)
+	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Head: pull.HeadSha, Checks: listed, More: more})
 	if err != nil {
 		return nil, err
 	}
@@ -338,47 +338,24 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	}, nil
 }
 
-// capChecks 截到一条消息里列出的上限 maxFailedChecks。
-func capChecks(checks []failedCheck) []failedCheck {
-	return checks[:min(len(checks), maxFailedChecks)]
+// capChecks 截到一条消息里列出的上限 maxFailedChecks；more 是没列出的个数（消息里报出，它们不记入已知集合）。
+func capChecks(checks []failedCheck) (listed []failedCheck, more int) {
+	n := min(len(checks), maxFailedChecks)
+	return checks[:n], len(checks) - n
 }
 
 // failedChecks 以槽位 slot 的令牌取提交 sha 上失败的 check run（每项检查最近一次运行）与提交状态，全部返回；
-// ID 是检查运行的标识（check_run:<id> / status:<id>），重跑是新的一次运行、换 ID。
-func (s *Service) failedChecks(ctx context.Context, slot, repo, sha string) ([]failedCheck, error) {
-	var runs struct {
-		CheckRuns []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			Conclusion string `json:"conclusion"`
-			HTMLURL    string `json:"html_url"`
-		} `json:"check_runs"`
+// ID 是检查运行的标识（check_run:<id> / status:<id>），重跑是新的一次运行、换 ID。complete 为假表示列表被截断
+// （见 commitChecks）：没列出的检查里可能还有失败。
+func (s *Service) failedChecks(ctx context.Context, slot, repo, sha string) (out []failedCheck, complete bool, err error) {
+	checks, complete, err := s.commitChecks(ctx, slot, repo, sha)
+	if err != nil {
+		return nil, false, err
 	}
-	base := fmt.Sprintf("/repos/%s/commits/%s", repo, sha)
-	if err := s.callAs(ctx, slot, http.MethodGet, base+"/check-runs?filter=latest&per_page=100", nil, &runs); err != nil {
-		return nil, err
-	}
-	var statuses struct {
-		Statuses []struct {
-			ID        int64  `json:"id"`
-			Context   string `json:"context"`
-			State     string `json:"state"`
-			TargetURL string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	if err := s.callAs(ctx, slot, http.MethodGet, base+"/status", nil, &statuses); err != nil {
-		return nil, err
-	}
-	var out []failedCheck
-	for _, r := range runs.CheckRuns {
-		if failedConclusions[r.Conclusion] {
-			out = append(out, failedCheck{ID: checkRunKey(r.ID), Name: r.Name, Conclusion: r.Conclusion, URL: r.HTMLURL})
+	for _, c := range checks {
+		if c.failed() {
+			out = append(out, failedCheck{ID: c.ID, Name: c.Name, Conclusion: c.Conclusion, URL: c.URL})
 		}
 	}
-	for _, st := range statuses.Statuses {
-		if st.State == "failure" || st.State == "error" {
-			out = append(out, failedCheck{ID: statusKey(st.ID), Name: st.Context, Conclusion: st.State, URL: st.TargetURL})
-		}
-	}
-	return out, nil
+	return out, complete, nil
 }

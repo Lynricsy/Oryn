@@ -527,6 +527,10 @@ func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOu
 		return ciReconciled{}
 	}
 	th, err := s.st.Q.GetThread(ctx, k.threadID)
+	if err != nil && !isNoRows(err) {
+		slog.Warn("github: 读取线程失败，CI 回流留待下一轮", "thread", k.threadID, "err", err)
+		return hold
+	}
 	if err == nil && th.State == threads.StateWorking {
 		return hold
 	}
@@ -535,7 +539,7 @@ func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOu
 		slog.Info("github: 取仓库槽位失败，CI 回流留待下一轮", "thread", k.threadID, "err", err)
 		return hold
 	}
-	checks, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
+	checks, complete, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Info("github: 现查失败检查出错，CI 回流留待下一轮", "thread", k.threadID, "number", k.number, "err", err)
@@ -547,10 +551,14 @@ func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOu
 		return hold
 	}
 	if len(checks) == 0 {
+		if !complete {
+			// 列表被截断：没列出的检查里可能还有失败，不能判定失败已消失
+			return hold
+		}
 		return ciReconciled{}
 	}
-	checks = capChecks(checks)
-	it.SHA, it.Head, it.Checks = pull.HeadSha[:min(7, len(pull.HeadSha))], pull.HeadSha, checks
+	checks, more := capChecks(checks)
+	it.SHA, it.Head, it.Checks, it.More = pull.HeadSha[:min(7, len(pull.HeadSha))], pull.HeadSha, checks, more
 	raw, err := json.Marshal(it)
 	if err != nil {
 		return hold
