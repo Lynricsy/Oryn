@@ -4385,7 +4385,6 @@
 			"openOnGithub": "Open on GitHub",
 			"ci": {
 				"currentPr": "current PR",
-				"head": "head commit {{sha}}",
 				"outcome": {
 					"waiting": "waiting",
 					"success": "all passed",

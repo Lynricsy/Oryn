@@ -5088,6 +5088,12 @@ button.tv-term-row:hover {
 	overflow-wrap: anywhere;
 }
 
+/* 确认卡的 id 行也带 .tv-gh-job-name（不换行、省略号）：这里允许长 id 换行 */
+.tv-gh-job-name.tv-ci-ids {
+	white-space: normal;
+	text-overflow: clip;
+}
+
 .tv-ci-ack {
 	display: flex;
 	flex-direction: column;

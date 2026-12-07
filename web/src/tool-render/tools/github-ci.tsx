@@ -87,7 +87,7 @@ interface WaitView {
 	headSha: string | null;
 	prState: string | null;
 	state: string | null;
-	phase: Phase | null;
+	phase: Phase;
 	headChanged: boolean;
 	startedAt: number | null;
 	elapsedMs: number | null;
@@ -245,6 +245,8 @@ function waitViewOf(result: ToolResultLike | undefined): WaitView | null {
 			if (failure) failures.push(failure);
 		}
 	const phase = str(d.phase);
+	// 没有合法 phase 的不是 github_ci_wait 的结果形状（残缺或旧格式）：不当作「已结束」渲染，退回文本
+	if (!phase || !(PHASES as readonly string[]).includes(phase)) return null;
 	return {
 		repo,
 		number,
@@ -253,10 +255,7 @@ function waitViewOf(result: ToolResultLike | undefined): WaitView | null {
 		headSha: str(d.headSha),
 		prState: str(d.prState),
 		state: str(d.state),
-		phase:
-			phase && (PHASES as readonly string[]).includes(phase)
-				? (phase as Phase)
-				: null,
+		phase: phase as Phase,
 		headChanged: d.headChanged === true,
 		startedAt: num(d.startedAt),
 		elapsedMs: num(d.elapsedMs),
@@ -279,8 +278,8 @@ type Outcome =
 	| "closed"
 	| "headChanged";
 
-function outcomeOf(view: WaitView, running: boolean): Outcome {
-	const phase = view.phase ?? (running ? "waiting" : "done");
+function outcomeOf(view: WaitView): Outcome {
+	const phase = view.phase;
 	if (phase === "closed") {
 		if (view.headChanged) return "headChanged";
 		return view.prState === "merged" ? "merged" : "closed";
@@ -373,11 +372,11 @@ function WaitSummary({ args, result, partial }: ToolRenderProps): ReactNode {
 	);
 }
 
-function WaitMeta({ result, partial, running }: ToolRenderProps): ReactNode {
+function WaitMeta({ result, partial }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const view = waitViewOf(result ?? partial);
 	if (!view) return null;
-	const outcome = outcomeOf(view, running === true && !result);
+	const outcome = outcomeOf(view);
 	const { counts } = view;
 	const done = counts.total - counts.queued - counts.inProgress;
 	const tones = view.checks.map((c) => KIND_CELL[kindOf(c)]);
@@ -469,13 +468,7 @@ function WaitHead({
 				{view.title && <span className="tv-gh-title">{view.title}</span>}
 			</ExtLink>
 			{view.headSha && (
-				<span
-					className="tv-gh-branch"
-					title={view.headSha}
-					aria-label={t("toolRender.github.ci.head", {
-						sha: shortSha(view.headSha),
-					})}
-				>
+				<span className="tv-gh-branch" title={view.headSha}>
 					<Icon name="commit" size={11} />
 					{shortSha(view.headSha)}
 				</span>
@@ -738,7 +731,7 @@ const OUTCOME_NOTE: Record<NoteOutcome, "warn" | undefined> = {
 	headChanged: "warn",
 };
 
-function WaitResult({ result, partial, running }: ToolRenderProps): ReactNode {
+function WaitResult({ result, partial }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const label = useCheckLabel();
 	const current = result ?? partial;
@@ -755,7 +748,7 @@ function WaitResult({ result, partial, running }: ToolRenderProps): ReactNode {
 			<div className="tv-gh-wait">{text}</div>
 		);
 	}
-	const outcome = outcomeOf(view, running === true && !result);
+	const outcome = outcomeOf(view);
 	const snapshotAt =
 		view.startedAt !== null && view.elapsedMs !== null
 			? view.startedAt + view.elapsedMs

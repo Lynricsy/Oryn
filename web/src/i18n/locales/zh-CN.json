@@ -4385,7 +4385,6 @@
 			"openOnGithub": "在 GitHub 上打开",
 			"ci": {
 				"currentPr": "当前 PR",
-				"head": "头提交 {{sha}}",
 				"outcome": {
 					"waiting": "等待中",
 					"success": "全部通过",
