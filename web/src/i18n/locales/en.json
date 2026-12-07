@@ -7733,7 +7733,7 @@
 		"optional": "Optional",
 		"personaPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
 		"listTitle": "Bots",
-		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar rail on the left of the Bots sidebar.",
+		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar strip at the top of the Bots sidebar.",
 		"archivedTitle": "Archived ({{n}})",
 		"showArchived": "Show",
 		"hideArchived": "Hide",

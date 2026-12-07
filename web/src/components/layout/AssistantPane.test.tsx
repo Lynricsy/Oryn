@@ -455,7 +455,7 @@ describe("AssistantPane：多 Bot（M44）", () => {
 						bots: [
 							bot("bot_primary", "管家", true),
 							bot("bot_r", "研究员", false, binding),
-							// 两个专职 Bot 都没设头像：竖轨上靠名字首字区分
+							// 两个专职 Bot 都没设头像：头像条上靠名字首字区分
 							bot("bot_w", "写手"),
 						],
 					});
@@ -472,19 +472,19 @@ describe("AssistantPane：多 Bot（M44）", () => {
 			},
 		);
 	};
-	const rail = () => screen.queryByTestId("bot-rail");
-	const railBots = () =>
+	const strip = () => screen.queryByTestId("bot-strip");
+	const stripBots = () =>
 		Array.from(
-			(rail() as HTMLElement).querySelectorAll<HTMLElement>("a[data-bot]"),
+			(strip() as HTMLElement).querySelectorAll<HTMLElement>("a[data-bot]"),
 		);
 
-	it("只有主 Bot 时不显示竖轨", async () => {
+	it("只有主 Bot 时不显示头像条", async () => {
 		mount();
 		await waitFor(() => expect(newButton()).toBeEnabled());
-		expect(rail()).toBeNull();
+		expect(strip()).toBeNull();
 	});
 
-	it("竖轨主 Bot 在前、当前 Bot 选中、末尾是管理入口；主线有未读的 Bot 带未读点；切换后列表与主线换成该 Bot 的", async () => {
+	it("头像条主 Bot 在前、当前 Bot 选中、末尾是管理入口；主线有未读的 Bot 带未读点；切换后列表与主线换成该 Bot 的", async () => {
 		stubBots();
 		indexStore.getState().upsertThread(
 			th("R-chat", {
@@ -494,12 +494,12 @@ describe("AssistantPane：多 Bot（M44）", () => {
 			}),
 		);
 		mount("/assistant/A-old");
-		await waitFor(() => expect(rail()).not.toBeNull());
-		const chips = railBots();
-		// 竖轨只画头像：名字在读屏名字（sr-only）与悬停提示里
+		await waitFor(() => expect(strip()).not.toBeNull());
+		const chips = stripBots();
+		// 头像条只画头像：名字在读屏名字（sr-only）与悬停提示里
 		expect(chips.map((a) => a.title)).toEqual(["全局助手", "研究员", "写手"]);
 		expect(
-			within(rail() as HTMLElement)
+			within(strip() as HTMLElement)
 				.getByRole("link", { name: "研究员" })
 				.getAttribute("data-bot"),
 		).toBe("bot_r");
@@ -510,7 +510,7 @@ describe("AssistantPane：多 Bot（M44）", () => {
 		expect(avatarText).toEqual(["", "研", "写"]);
 		expect(chips[0]?.querySelector("[data-avatar=default] svg")).not.toBeNull();
 		expect(chips[0]).toHaveAttribute("aria-current", "true");
-		expect(screen.getByTestId("bot-rail-manage")).toHaveAttribute(
+		expect(screen.getByTestId("bot-strip-manage")).toHaveAttribute(
 			"href",
 			"/settings/bots",
 		);
@@ -528,8 +528,8 @@ describe("AssistantPane：多 Bot（M44）", () => {
 				.map((a) => a.getAttribute("href"))
 				.filter((h) => !h?.startsWith("/assistant/b/")),
 		).toEqual(["/assistant/R-chat"]);
-		// 研究员的主线有未读：竖轨上它带未读点，且已是当前项
-		const r = railBots()[1];
+		// 研究员的主线有未读：头像条上它带未读点，且已是当前项
+		const r = stripBots()[1];
 		expect(r).toHaveAttribute("aria-current", "true");
 		expect(
 			within(r as HTMLElement).getByRole("img", { name: "未读" }),
@@ -548,7 +548,7 @@ describe("AssistantPane：多 Bot（M44）", () => {
 			expect(mainRow()).toHaveAttribute("href", "/assistant/b/bot_r"),
 		);
 		// 列表（含绑定）已到
-		await waitFor(() => expect(rail()).not.toBeNull());
+		await waitFor(() => expect(strip()).not.toBeNull());
 		expect(screen.queryByTestId("assistant-computer-row")).toBeNull();
 	});
 

@@ -1,8 +1,8 @@
 /**
  * 「助手」分区侧栏：全局助手的会话列表。不设分区标题行（底栏选中态已表明分区）。
- * 多 Bot（M44）：左边一列 Bot 竖轨（`BotRail`，同 Discord 的服务器栏：只放头像，名字在悬停提示与读屏文字里；当前 Bot 的头像
- * 变成圆角方块、左缘一根强调色竖条，悬停的露出短竖条；主线有未读时头像角上带未读点；主 Bot 在前，末尾「管理 Bots」→ 设置；
- * 竖轨自己滚动；只有主 Bot 时不显示，右边列表占满整宽），
+ * 多 Bot（M44）：最上面（滚动区之外）是一行 Bot 头像条（`BotStrip`：只放 28px 头像，名字在悬停提示与读屏文字里，下面主线行
+ * 也写着当前 Bot 的名字；当前 Bot 的头像是圆角方块、底下一道强调色短线，悬停的露出更短的线；主线有未读时头像角上带未读点；
+ * 主 Bot 在前，末尾「管理 Bots」→ 设置；Bot 多了横向滑动，切换后当前项滚进可视区；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
  * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面直接挂「它派出的」（M48）：
@@ -120,11 +120,11 @@ function useRowMenu(thread: Thread, archive: Archive) {
 }
 
 /**
- * Bot 竖轨里的一项：只有头像（名字在悬停提示与读屏文字里）；当前 Bot 的头像是圆角方块、左缘一根强调色竖条（`aria-current`），
- * 其余是圆形，悬停时露出短竖条；主线有未读时头像右上角带未读点。
+ * Bot 头像条里的一项：只有头像（名字在悬停提示与读屏文字里）；当前 Bot 的头像是圆角方块、底下一道强调色短线（`aria-current`），
+ * 其余是圆形，悬停时露出更短的线；主线有未读时头像右上角带未读点。
  * 头像可选：专职 Bot 没设头像时画名字首字（不是人人一样的 sparkle，触屏上没有悬停提示也认得出）；主 Bot 仍是 sparkle 标记。
  */
-const BotRailItem = memo(function BotRailItem({
+const BotStripItem = memo(function BotStripItem({
 	bot,
 	current,
 	unread,
@@ -143,25 +143,21 @@ const BotRailItem = memo(function BotRailItem({
 			aria-current={current ? "true" : undefined}
 			title={name}
 			data-bot={bot.id}
-			className="group/bot relative grid h-10 w-10 shrink-0 place-items-center rounded-xl"
+			className="group/bot relative grid h-10 w-9 shrink-0 place-items-center rounded-lg"
 		>
-			<span
-				aria-hidden
-				className={`absolute top-1/2 -left-1 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-accent transition-transform duration-150 ${current ? "scale-y-100" : "scale-y-0 group-hover/bot:scale-y-50"}`}
-			/>
 			<span className="relative inline-flex">
 				<AvatarTile
 					of="assistant"
 					identity={avatar}
-					size={32}
+					size={28}
 					tone="accent"
 					shape={current ? "tile" : "circle"}
 					fallback={
 						bot.id === PRIMARY_BOT_ID ? (
-							<Icon name="sparkle" size={20} aria-hidden />
+							<Icon name="sparkle" size={18} aria-hidden />
 						) : (
-							// 首字比字形头像小一号（约头像的 0.44），中文在圆里不显得挤
-							<span className="font-medium text-[14px]">
+							// 首字比字形头像小一号（约头像的 0.43），中文在圆里不显得挤
+							<span className="font-medium text-[12px]">
 								{firstGrapheme(name)}
 							</span>
 						)
@@ -171,20 +167,24 @@ const BotRailItem = memo(function BotRailItem({
 					<span
 						role="img"
 						aria-label={t("sidebar.unread")}
-						className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-[var(--panel)]"
+						className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-[var(--panel)]"
 					/>
 				)}
 			</span>
+			<span
+				aria-hidden
+				className={`absolute bottom-0.5 left-1/2 h-[3px] w-4 -translate-x-1/2 rounded-full bg-accent transition-transform duration-150 ${current ? "scale-x-100" : "scale-x-0 group-hover/bot:scale-x-50"}`}
+			/>
 			<span className="sr-only">{name}</span>
 		</Link>
 	);
 });
 
 /**
- * Bot 竖轨：未归档的 Bot，主 Bot 在前（服务端顺序），末尾「管理 Bots」；自己滚动，底部同列表给底栏留白。
- * 只有主 Bot（或列表还没到）时不显示。
+ * Bot 头像条：未归档的 Bot，主 Bot 在前（服务端顺序），末尾「管理 Bots」；Bot 多了横向滑动，当前项不在可视区时滚过去
+ * （只滚这一行，不用 scrollIntoView，免得带动侧栏轨道）。只有主 Bot（或列表还没到）时不显示。
  */
-function BotRail({
+function BotStrip({
 	current,
 	active,
 	enabled,
@@ -196,6 +196,7 @@ function BotRail({
 	const { t } = useTranslation();
 	const bots = useBots(false, enabled).data?.bots;
 	const threads = useActiveThreads(active);
+	const ref = useRef<HTMLElement>(null);
 	// 各 Bot 的主线是否有未读
 	const unread = useMemo(() => {
 		const out = new Set<string>();
@@ -203,15 +204,25 @@ function BotRail({
 			if (th.main && th.unread) out.add(threadBotId(th));
 		return out;
 	}, [threads]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 当前 Bot 或列表变了才把当前项滚进可视区；位置从 DOM 读
+	useLayoutEffect(() => {
+		const nav = ref.current;
+		const el = nav?.querySelector<HTMLElement>("[aria-current]");
+		if (!nav || !el) return;
+		if (el.offsetLeft < nav.scrollLeft) nav.scrollLeft = el.offsetLeft;
+		else if (el.offsetLeft + el.offsetWidth > nav.scrollLeft + nav.clientWidth)
+			nav.scrollLeft = el.offsetLeft + el.offsetWidth - nav.clientWidth;
+	}, [current, bots]);
 	if (!bots || bots.length <= 1) return null;
 	return (
 		<nav
+			ref={ref}
 			aria-label={t("bots.switcher")}
-			data-testid="bot-rail"
-			className="flex w-14 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-border border-r pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+			data-testid="bot-strip"
+			className="relative mx-2 mb-1 flex shrink-0 items-center gap-0.5 overflow-x-auto border-border border-b [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 		>
 			{bots.map((b) => (
-				<BotRailItem
+				<BotStripItem
 					key={b.id}
 					bot={b}
 					current={b.id === current}
@@ -223,11 +234,11 @@ function BotRail({
 				onClick={closeOnCompact}
 				title={t("bots.manage")}
 				aria-label={t("bots.manage")}
-				data-testid="bot-rail-manage"
-				className="grid h-10 w-10 shrink-0 place-items-center"
+				data-testid="bot-strip-manage"
+				className="grid h-10 w-9 shrink-0 place-items-center"
 			>
-				<span className="grid h-8 w-8 place-items-center rounded-full border border-border border-dashed text-muted transition-colors duration-150 hover:border-fg/40 hover:text-fg">
-					<Icon name="settings" size={15} aria-hidden />
+				<span className="grid h-7 w-7 place-items-center rounded-full border border-border border-dashed text-muted transition-colors duration-150 hover:border-fg/40 hover:text-fg">
+					<Icon name="settings" size={14} aria-hidden />
 				</span>
 			</Link>
 		</nav>
@@ -706,89 +717,85 @@ export const AssistantPane = memo(function AssistantPane({
 	return (
 		<>
 			<AttentionEntry />
-			<div className="flex min-h-0 flex-1">
-				<BotRail current={botId} active={active} enabled={visited} />
-				<div
-					ref={scroller}
-					data-testid="sidebar-assistant"
-					className={`${PANE_SCROLL} min-w-0`}
-				>
-					{main && (
-						<MainRow botId={botId} thread={main} now={now} archive={archive} />
-					)}
-					<BotWorkers
-						key={botId}
-						botId={botId}
-						now={now}
-						attached={Boolean(main)}
-						revealable={inAssistant}
-						scroller={scroller}
-					/>
-					{hasComputer && (
-						<NavLink
-							to={botComputerPath(botId)}
-							onPointerEnter={() => preloadRouteForPath(botComputerPath(botId))}
-							onFocus={() => preloadRouteForPath(botComputerPath(botId))}
-							onClick={closeOnCompact}
-							data-testid="assistant-computer-row"
-							className={NAV_ROW}
-						>
-							<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
-								<Icon
-									name="laptop"
-									size={16}
-									aria-hidden
-									className="text-muted"
-								/>
-							</span>
-							<span className="min-w-0 flex-1 truncate">
-								{t("assistantPane.computer")}
-							</span>
-						</NavLink>
-					)}
-					<button
-						type="button"
-						className={`${LIST_ROW} disabled:opacity-50 disabled:hover:bg-transparent`}
-						disabled={unavailable || creating}
-						onClick={create}
+			<BotStrip current={botId} active={active} enabled={visited} />
+			<div
+				ref={scroller}
+				data-testid="sidebar-assistant"
+				className={PANE_SCROLL}
+			>
+				{main && (
+					<MainRow botId={botId} thread={main} now={now} archive={archive} />
+				)}
+				<BotWorkers
+					key={botId}
+					botId={botId}
+					now={now}
+					attached={Boolean(main)}
+					revealable={inAssistant}
+					scroller={scroller}
+				/>
+				{hasComputer && (
+					<NavLink
+						to={botComputerPath(botId)}
+						onPointerEnter={() => preloadRouteForPath(botComputerPath(botId))}
+						onFocus={() => preloadRouteForPath(botComputerPath(botId))}
+						onClick={closeOnCompact}
+						data-testid="assistant-computer-row"
+						className={NAV_ROW}
 					>
 						<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
-							<Icon name="plus" size={16} aria-hidden className="text-muted" />
+							<Icon
+								name="laptop"
+								size={16}
+								aria-hidden
+								className="text-muted"
+							/>
 						</span>
 						<span className="min-w-0 flex-1 truncate">
-							{t("assistant.new")}
+							{t("assistantPane.computer")}
 						</span>
-					</button>
-					{error !== null && (
-						<p role="alert" className="px-2.5 pb-1 text-err text-xs">
-							{t("assistant.createFailed")} · {describeError(error, t)}
+					</NavLink>
+				)}
+				<button
+					type="button"
+					className={`${LIST_ROW} disabled:opacity-50 disabled:hover:bg-transparent`}
+					disabled={unavailable || creating}
+					onClick={create}
+				>
+					<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
+						<Icon name="plus" size={16} aria-hidden className="text-muted" />
+					</span>
+					<span className="min-w-0 flex-1 truncate">{t("assistant.new")}</span>
+				</button>
+				{error !== null && (
+					<p role="alert" className="px-2.5 pb-1 text-err text-xs">
+						{t("assistant.createFailed")} · {describeError(error, t)}
+					</p>
+				)}
+				{unavailable && (
+					<div className="px-1 pt-1 pb-2">
+						<Callout tone="warn" title={t("coordinator.unavailableTitle")}>
+							{status.data?.reason}
+						</Callout>
+					</div>
+				)}
+				<div className="mt-1 mb-2 flex flex-col">
+					{conversations.map((th) => (
+						<ConversationRow
+							key={th.id}
+							thread={th}
+							now={now}
+							archive={archive}
+						/>
+					))}
+					{conversations.length === 0 && (
+						<p className="px-3 py-2 text-faint text-sm">
+							{t("assistantPane.empty")}
 						</p>
 					)}
-					{unavailable && (
-						<div className="px-1 pt-1 pb-2">
-							<Callout tone="warn" title={t("coordinator.unavailableTitle")}>
-								{status.data?.reason}
-							</Callout>
-						</div>
-					)}
-					<div className="mt-1 mb-2 flex flex-col">
-						{conversations.map((th) => (
-							<ConversationRow
-								key={th.id}
-								thread={th}
-								now={now}
-								archive={archive}
-							/>
-						))}
-						{conversations.length === 0 && (
-							<p className="px-3 py-2 text-faint text-sm">
-								{t("assistantPane.empty")}
-							</p>
-						)}
-					</div>
-					<ArchivedConversations botId={botId} now={now} archive={archive} />
-					<RoomsGroup now={now} enabled={visited} />
 				</div>
+				<ArchivedConversations botId={botId} now={now} archive={archive} />
+				<RoomsGroup now={now} enabled={visited} />
 			</div>
 		</>
 	);
