@@ -7243,6 +7243,7 @@
 		"label": "Main navigation",
 		"threads": "Threads",
 		"assistant": "Assistant",
+		"bots": "Bots",
 		"projects": "Projects",
 		"more": "More"
 	},
@@ -7776,6 +7777,7 @@
 	"bots": {
 		"unnamed": "Unnamed bot",
 		"switcher": "Switch bot",
+		"manage": "Manage bots",
 		"mainFailed": "Couldn't open this bot's main conversation",
 		"identityTitle": "Identity",
 		"identityHint": "Shown on this bot's main conversation, on its turns and in the bot switcher in the sidebar. Use the persona to describe its job and style.",
@@ -7797,7 +7799,7 @@
 		"optional": "Optional",
 		"personaPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
 		"listTitle": "Bots",
-		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them at the top of the Assistant section.",
+		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar strip at the top of the Bots sidebar.",
 		"archivedTitle": "Archived ({{n}})",
 		"showArchived": "Show",
 		"hideArchived": "Hide",

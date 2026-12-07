@@ -36,7 +36,7 @@ export interface TabBarSpecInput {
 	frame: NativeTabBarSpec["frame"];
 	dark: boolean;
 	accent: string | null;
-	/** 助手头像：栅格化好的 PNG base64 优先，其次单个字形，都没有用 sparkles。 */
+	/** 助手项的图标：协议允许 PNG base64 或单个字形，都没有用 sparkles（Bots 分区的底栏与竖栏现在都不传，固定 sparkles）。 */
 	assistant: { image: string | null; glyph: string | null; unread: boolean };
 	/** 「更多」上的连接状态点；连接正常为 null。 */
 	conn: "warn" | "err" | null;

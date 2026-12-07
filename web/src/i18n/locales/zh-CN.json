@@ -7243,6 +7243,7 @@
 		"label": "主导航",
 		"threads": "线程",
 		"assistant": "全局助手",
+		"bots": "Bots",
 		"projects": "项目",
 		"more": "更多"
 	},
@@ -7776,9 +7777,10 @@
 	"bots": {
 		"unnamed": "未命名 Bot",
 		"switcher": "切换 Bot",
+		"manage": "管理 Bots",
 		"mainFailed": "打不开这个 Bot 的主线",
 		"identityTitle": "身份",
-		"identityHint": "显示在这个 Bot 的主线、对话回合头和侧栏的 Bot 选择条上。persona 写明它的职责与风格。",
+		"identityHint": "显示在这个 Bot 的主线、对话回合头和侧栏顶部的 Bot 头像条上。persona 写明它的职责与风格。",
 		"namePlaceholder": "例如：研究员",
 		"primary": "主",
 		"archivedAt": "{{when}}归档",
@@ -7797,7 +7799,7 @@
 		"optional": "可选",
 		"personaPlaceholder": "它负责什么、怎么做事，例如：每天整理 GitHub 通知并标出要我处理的。",
 		"listTitle": "Bot",
-		"hint": "主 Bot 就是全局助手，不能归档。专职 Bot 各有一条主线，在助手分区顶部的选择条里切换。",
+		"hint": "主 Bot 就是全局助手，不能归档。专职 Bot 各有一条主线，在 Bots 分区侧栏顶部的头像条里切换。",
 		"archivedTitle": "已归档（{{n}}）",
 		"showArchived": "展开",
 		"hideArchived": "收起",

@@ -1,6 +1,8 @@
 /**
  * 「助手」分区侧栏：全局助手的会话列表。不设分区标题行（底栏选中态已表明分区）。
- * 多 Bot（M44）：最上面是 Bot 选择条（头像 + 名字 + 主线有未读时的未读点，主 Bot 在前；只有主 Bot 时不显示），
+ * 多 Bot（M44）：最上面（滚动区之外）是一行 Bot 头像条（`BotStrip`：只放 28px 头像，名字在悬停提示与读屏文字里，下面主线行
+ * 也写着当前 Bot 的名字；当前 Bot 的头像是圆角方块、底下一道强调色短线，悬停的露出更短的线；主线有未读时头像角上带未读点；
+ * 主 Bot 在前，末尾「管理 Bots」→ 设置；Bot 多了换到下一行（不横滚：每一项和齿轮都始终看得见、点得到）；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
  * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面直接挂「它派出的」（M48）：
@@ -13,7 +15,7 @@
  * 再下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
  * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
- * 主人与几个 Bot 的群聊房间（M46）在 Bot 选择条之下自成一组「房间」（不跟随当前 Bot）：行 = 成员头像叠（aria-hidden）+ 房间名
+ * 主人与几个 Bot 的群聊房间（M46）跨 Bot，不跟随当前 Bot，放在列表末尾自成一组「房间」：行 = 成员头像叠（aria-hidden）+ 房间名
  * + 有成员在想时的中性忙碌标记 + 未读点或相对时间；标题行带「新建房间」（对话框：选 2–6 个 Bot）；末尾折叠组「已归档的房间」展开才拉取。
  * 至少有 2 个未归档的 Bot、或已经有房间时才出现。
  * 主线行与各对话行（含已归档）都有右键菜单（`assistantRowGroups`）；归档一律走侧栏宿主的 `archive`，行归档后即卸载，不能用行自己的。
@@ -40,6 +42,7 @@ import { useAttention } from "../../api/attention-queries";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import { api, type Thread, unwrap } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
+import { useBotIdentity } from "../../api/identity-queries";
 import { type Room, useRooms } from "../../api/room-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
@@ -80,8 +83,8 @@ const LazyCreateRoomDialog = lazy(() =>
 	})),
 );
 
-import { Callout } from "../ui/data";
-import { AssistantAvatar } from "../ui/IdentityAvatar";
+import { AvatarTile } from "../ui/AvatarTile";
+import { Callout, firstGrapheme } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
 import {
@@ -116,8 +119,12 @@ function useRowMenu(thread: Thread, archive: Archive) {
 	});
 }
 
-/** Bot 选择条里的一项：头像 + 名字 + 主线有未读时的未读点；当前 Bot 是选中态（`aria-current`）。 */
-const BotChip = memo(function BotChip({
+/**
+ * Bot 头像条里的一项：只有头像（名字在悬停提示与读屏文字里）；当前 Bot 的头像是圆角方块、底下一道强调色短线（`aria-current`），
+ * 其余是圆形，悬停时露出更短的线；主线有未读时头像右上角带未读点。
+ * 头像可选：专职 Bot 没设头像时画名字首字（不是人人一样的 sparkle，触屏上没有悬停提示也认得出）；主 Bot 仍是 sparkle 标记。
+ */
+const BotStripItem = memo(function BotStripItem({
 	bot,
 	current,
 	unread,
@@ -127,22 +134,56 @@ const BotChip = memo(function BotChip({
 	unread: boolean;
 }): ReactNode {
 	const name = useBotName(bot.id);
+	const { avatar } = useBotIdentity(bot.id);
+	const { t } = useTranslation();
 	return (
 		<Link
 			to={botPath(bot.id)}
 			onClick={closeOnCompact}
 			aria-current={current ? "true" : undefined}
+			title={name}
 			data-bot={bot.id}
-			className={`flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full pr-2.5 pl-1 text-sm transition-colors duration-150 ${current ? "bg-[var(--sb-sel)] font-medium text-fg" : "text-muted hover:bg-[var(--sb-hover)] hover:text-fg"}`}
+			className="group/bot relative grid h-10 w-9 shrink-0 place-items-center rounded-lg"
 		>
-			<AssistantAvatar botId={bot.id} size={22} shape="circle" />
-			<span className="min-w-0 max-w-28 truncate">{name}</span>
-			{unread && <UnreadDot />}
+			<span className="relative inline-flex">
+				<AvatarTile
+					of="assistant"
+					identity={avatar}
+					size={28}
+					tone="accent"
+					shape={current ? "tile" : "circle"}
+					fallback={
+						bot.id === PRIMARY_BOT_ID ? (
+							<Icon name="sparkle" size={18} aria-hidden />
+						) : (
+							// 首字比字形头像小一号（约头像的 0.43），中文在圆里不显得挤
+							<span className="font-medium text-[12px]">
+								{firstGrapheme(name)}
+							</span>
+						)
+					}
+				/>
+				{unread && (
+					<span
+						role="img"
+						aria-label={t("sidebar.unread")}
+						className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-[var(--panel)]"
+					/>
+				)}
+			</span>
+			<span
+				aria-hidden
+				className={`absolute bottom-0.5 left-1/2 h-[3px] w-4 -translate-x-1/2 rounded-full bg-accent transition-transform duration-150 ${current ? "scale-x-100" : "scale-x-0 group-hover/bot:scale-x-50"}`}
+			/>
+			<span className="sr-only">{name}</span>
 		</Link>
 	);
 });
 
-/** Bot 选择条：未归档的 Bot，主 Bot 在前（服务端顺序）；只有主 Bot（或列表还没到）时不显示。 */
+/**
+ * Bot 头像条：未归档的 Bot，主 Bot 在前（服务端顺序），末尾「管理 Bots」。Bot 多了换行而不是横向滚动：
+ * 侧栏只有约 288px，横滚会把末尾的 Bot 与齿轮藏到视口外，而纵向滚轮推不动它。只有主 Bot（或列表还没到）时不显示。
+ */
 function BotStrip({
 	current,
 	active,
@@ -167,16 +208,28 @@ function BotStrip({
 		<nav
 			aria-label={t("bots.switcher")}
 			data-testid="bot-strip"
-			className="mb-1.5 flex flex-wrap gap-1 border-border border-b pb-2"
+			className="mx-2 mb-1 flex shrink-0 flex-wrap items-center gap-0.5 border-border border-b"
 		>
 			{bots.map((b) => (
-				<BotChip
+				<BotStripItem
 					key={b.id}
 					bot={b}
 					current={b.id === current}
 					unread={unread.has(b.id)}
 				/>
 			))}
+			<Link
+				to="/settings/bots"
+				onClick={closeOnCompact}
+				title={t("bots.manage")}
+				aria-label={t("bots.manage")}
+				data-testid="bot-strip-manage"
+				className="grid h-10 w-9 shrink-0 place-items-center"
+			>
+				<span className="grid h-7 w-7 place-items-center rounded-full border border-border border-dashed text-muted transition-colors duration-150 hover:border-fg/40 hover:text-fg">
+					<Icon name="settings" size={14} aria-hidden />
+				</span>
+			</Link>
 		</nav>
 	);
 }
@@ -653,13 +706,12 @@ export const AssistantPane = memo(function AssistantPane({
 	return (
 		<>
 			<AttentionEntry />
+			<BotStrip current={botId} active={active} enabled={visited} />
 			<div
 				ref={scroller}
 				data-testid="sidebar-assistant"
 				className={PANE_SCROLL}
 			>
-				<BotStrip current={botId} active={active} enabled={visited} />
-				<RoomsGroup now={now} enabled={visited} />
 				{main && (
 					<MainRow botId={botId} thread={main} now={now} archive={archive} />
 				)}
@@ -732,6 +784,7 @@ export const AssistantPane = memo(function AssistantPane({
 					)}
 				</div>
 				<ArchivedConversations botId={botId} now={now} archive={archive} />
+				<RoomsGroup now={now} enabled={visited} />
 			</div>
 		</>
 	);

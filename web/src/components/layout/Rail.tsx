@@ -36,12 +36,7 @@ import { SECTION_ORDER } from "../../lib/sections";
 import { uiStore, useSidebarShown } from "../../state/ui";
 import { Icon } from "../ui/icons";
 import { Menu, type MenuItem } from "../ui/primitives";
-import {
-	SectionTabBar,
-	useAvatarPng,
-	useSectionTabs,
-	useSectionTap,
-} from "./SectionTabBar";
+import { SectionTabBar, useSectionTabs, useSectionTap } from "./SectionTabBar";
 
 export function Rail(): ReactNode {
 	const { t } = useTranslation();
@@ -55,7 +50,6 @@ export function Rail(): ReactNode {
 	const probeRef = useRef<HTMLSpanElement>(null);
 	const slotRef = useRef<HTMLDivElement>(null);
 	const theme = useHeaderTheme(probeRef);
-	const avatarPng = useAvatarPng(available ? tabs.avatarImage : undefined);
 	const covered = useRailCover(slotRef, engaged);
 	const keyRef = useRef(pathname);
 	keyRef.current = pathname;
@@ -76,8 +70,8 @@ export function Rail(): ReactNode {
 					items: buildTabItems({
 						labels: tabs.labels,
 						assistant: {
-							image: avatarPng,
-							glyph: tabs.avatarIcon || null,
+							image: null,
+							glyph: null,
 							unread: tabs.assistantUnread,
 						},
 						conn: tabs.conn === "open" ? null : tabs.connTone,
