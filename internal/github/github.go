@@ -165,6 +165,8 @@ type Service struct {
 	// PR 跟踪（步骤 5.1 / 5.2，受 mu 保护，惰性初始化）：线程 → 上次按 HEAD 反查过 PR 的 sha；排队中的 CI 汇总。
 	sampledHeads map[string]string
 	rollups      map[pullKey]*pendingRollup
+	// ciWaiters 是 github_ci_status 正在长轮询的登记（受 mu 保护，惰性初始化），CI 事件到达时唤醒，见 cistatus.go。
+	ciWaiters map[*ciWaiter]struct{}
 	// freezeAfterTurn（M15 4.3，受 mu 保护，惰性初始化）：线程 → 登记时刻。线程自己的工具（github_abort_task）让任务进入
 	// 终态时，冻结推迟到线程离开 working（agent 已收到工具结果、回合结束）再做；超过 freezeAfterTurnGrace 仍未离开时由
 	// scan 中止回合并冻结（任务已是 abandoned，任务时限扫描不再管它）。只在内存里：orynd 在此之间重启时这次冻结丢失，

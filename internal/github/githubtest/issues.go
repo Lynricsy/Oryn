@@ -74,13 +74,17 @@ func CommentNodeID(id int64) string           { return fmt.Sprintf("IC_%d", id) 
 func ReviewCommentNodeID(id int64) string     { return fmt.Sprintf("PRRC_%d", id) }
 func ReviewNodeID(id int64) string            { return fmt.Sprintf("PRR_%d", id) }
 
-// CheckRun 是某个提交上的一个检查。ID 为 0 时 SetChecks 自动分配（重跑 = 新的一次运行，换 ID 模拟）。
+// CheckRun 是某个提交上的一个检查。ID 为 0 时 SetChecks 自动分配（重跑 = 新的一次运行，换 ID 模拟）。App 是创建它的
+// GitHub App 的 slug（Actions 为 github-actions，此时 ID 也是 job id，日志用 AddJob 登记同 ID 的 job）；空 = 不出现 app。
 type CheckRun struct {
 	ID         int64
 	Name       string
 	Status     string // 缺省 completed
 	Conclusion string
 	URL        string
+	App        string
+	// StartedAt / CompletedAt 为零时不出现。
+	StartedAt, CompletedAt time.Time
 }
 
 // CommitStatus 是某个提交上的一个（旧式）提交状态。ID 为 0 时 SetChecks 自动分配。
@@ -519,7 +523,12 @@ func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 		if status == "" {
 			status = "completed"
 		}
-		runs = append(runs, map[string]any{"id": c.ID, "name": c.Name, "status": status, "conclusion": nullable(c.Conclusion), "html_url": c.URL})
+		run := map[string]any{"id": c.ID, "name": c.Name, "status": status, "conclusion": nullable(c.Conclusion), "html_url": c.URL,
+			"started_at": ts(c.StartedAt), "completed_at": ts(c.CompletedAt)}
+		if c.App != "" {
+			run["app"] = map[string]any{"slug": c.App}
+		}
+		runs = append(runs, run)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": runs})
 }

@@ -90,6 +90,7 @@ func (s *Service) onStatus(ctx context.Context, _ string, body []byte) (string, 
 }
 
 func (s *Service) rollupHead(ctx context.Context, repoID int64, sha string) (string, error) {
+	s.wakeCIWaiters(repoID, sha)
 	pulls, err := s.st.Q.ListOpenGithubPullsByHead(ctx, db.ListOpenGithubPullsByHeadParams{RepoID: repoID, HeadSha: sha})
 	if err != nil {
 		return "", err

@@ -33,6 +33,8 @@ var callTools = []string{
 	"github_autoclose",
 	"github_release_status",
 	"github_abort_task",
+	"github_ci_status",
+	"github_ci_ack",
 }
 
 // CtlError 让 orbs 把领域错误按原错误码回给 orbd（实现 orbs.CtlCoded）。
@@ -55,6 +57,10 @@ func (s *Service) Call(ctx context.Context, orbID, threadID string, p apigen.Lin
 		return s.toolAutoclose(ctx, threadID, p.Params)
 	case "github_release_status":
 		return s.toolReleaseStatus(ctx, threadID, p.Params)
+	case "github_ci_status":
+		return s.toolCIStatus(ctx, threadID, p.Params)
+	case "github_ci_ack":
+		return s.toolCIAck(ctx, threadID, p.Params)
 	case toolGatesName:
 		return s.toolGates(ctx, orbID, p.Params)
 	case "github_abort_task":

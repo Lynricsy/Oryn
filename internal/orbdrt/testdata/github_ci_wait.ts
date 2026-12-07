@@ -1,0 +1,226 @@
+// github_ci_wait / github_ci_ack 的真跑检查：用 bun 直接加载 oryn-orb.ts，给它一个假的 pi 和一个说 orbd.sock 协议的假服务端
+//（github.call 按用例脚本回 github_ci_status 的结果）。断言：两个工具开局激活（不在按需加载的组里）；循环以上次的 version
+// 长轮询、钉住第一次解析出的 PR，每轮用 onUpdate 推进度；没有排队或运行中的检查时以 final 再查一次后结束（done）；
+// 头提交变化、PR 合并时以 closed 结束且不再 final；超时（timeout）、中止（aborted）与控制面错误（isError）各自结束。
+// 用法：bun testdata/github_ci_wait.ts <oryn-orb.ts 的路径>（由 githubciwait_test.go 调用）。成功打印 OK，失败非零退出。
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+function fail(msg: string): never {
+	console.error(`FAIL: ${msg}`);
+	process.exit(1);
+}
+
+type Params = Record<string, unknown>;
+type Reply = { result?: { text: string; details: Record<string, unknown> }; error?: { code: string; message: string }; hold?: boolean };
+
+const dir = mkdtempSync(join(tmpdir(), "oryn-ci-wait-"));
+const sock = join(dir, "orbd.sock");
+let script: (p: Params, n: number) => Reply = () => fail("没有脚本");
+let calls: { tool: string; params: Params }[] = [];
+
+const server = createServer((conn: Socket) => {
+	let buf = "";
+	conn.setEncoding("utf8");
+	conn.on("error", () => {});
+	conn.on("data", (chunk: string) => {
+		buf += chunk;
+		const i = buf.indexOf("\n");
+		if (i < 0) return;
+		const req = JSON.parse(buf.slice(0, i));
+		if (req.method !== "github.call") {
+			conn.end(`${JSON.stringify({ type: "result", result: {} })}\n`);
+			return;
+		}
+		calls.push({ tool: req.params.tool, params: req.params.params });
+		const r = script(req.params.params, calls.length);
+		if (r.hold) return; // 不回：等调用方中止
+		conn.end(`${JSON.stringify(r.error ? { type: "error", ...r.error } : { type: "result", result: r.result })}\n`);
+	});
+});
+const listening = Promise.withResolvers<void>();
+server.listen(sock, listening.resolve);
+await listening.promise;
+
+process.env.ORYN_ARTIFACT_SOCK = sock;
+process.env.ORYN_THREAD_ID = "T-ci";
+process.env.HOME = dir;
+delete process.env.ORYN_RUNNER;
+
+const zod: unknown = new Proxy(() => {}, { get: () => zod, apply: () => zod });
+type Result = { content: { text: string }[]; isError?: boolean; details?: Record<string, unknown> };
+type Tool = {
+	name: string;
+	loadMode?: string;
+	approval?: string;
+	defaultInactive?: boolean;
+	execute: (id: string, params: unknown, signal: AbortSignal | undefined, onUpdate?: (u: Result) => void) => Promise<Result>;
+};
+const tools = new Map<string, Tool>();
+const pi = {
+	zod,
+	on() {},
+	registerTool(t: Tool) {
+		tools.set(t.name, t);
+	},
+	getAllTools: () => [],
+	getActiveTools: () => [],
+	setActiveTools: async () => {},
+};
+// 扩展路径由命令行给出，只能动态加载；先设好上面的环境变量再加载。
+const mod = (await import(resolve(process.argv[2] ?? fail("缺少扩展路径参数")))) as { default: (pi: unknown) => void };
+mod.default(pi);
+
+for (const name of ["github_ci_wait", "github_ci_ack"]) {
+	const t = tools.get(name) ?? fail(`没有注册 ${name}`);
+	if (t.loadMode !== "essential" || t.approval !== "read") fail(`${name} 的 loadMode / approval 不对：${t.loadMode} / ${t.approval}`);
+	if (t.defaultInactive) fail(`${name} 应开局激活`);
+}
+const wait = tools.get("github_ci_wait")!;
+
+const SHA_A = "a1".repeat(20);
+const SHA_B = "b2".repeat(20);
+// status 拼一份 CIStatusDetails：running / queued 个运行中 / 排队，failed 个失败，其余成功，共 total 个。
+function status(o: { version: string; head?: string; prState?: string; running?: number; queued?: number; failed?: number; total?: number; final?: boolean }) {
+	const running = o.running ?? 0;
+	const queued = o.queued ?? 0;
+	const failed = o.failed ?? 0;
+	const total = o.total ?? 3;
+	const details: Record<string, unknown> = {
+		repo: "Acme/Widgets",
+		number: 12,
+		title: "Fix login",
+		url: "https://github.com/Acme/Widgets/pull/12",
+		headSha: o.head ?? SHA_A,
+		prState: o.prState ?? "open",
+		state: failed > 0 ? "failure" : running + queued > 0 ? "pending" : total === 0 ? "none" : "success",
+		version: o.version,
+		checks: [],
+		counts: { total, queued, inProgress: running, success: total - running - queued - failed, failure: failed, skipped: 0, neutral: 0 },
+	};
+	if (o.final && failed > 0) {
+		details.failures = [{ id: "check_run:7", name: "build", conclusion: "failure", url: "https://ci.test/7", logTail: "boom" }];
+	}
+	return { result: { text: `summary ${o.version}${o.final ? " final" : ""}`, details } };
+}
+
+async function run(params: Params, signal?: AbortSignal) {
+	calls = [];
+	const updates: Result[] = [];
+	const res = await wait.execute("tc", params, signal, (u) => updates.push(u));
+	return { res, updates };
+}
+
+// ---- done：两轮进度后 CI 结束，以 final 再查一次 ----
+script = (p, n) => {
+	if (p.final) return status({ version: "v3", failed: 1, final: true });
+	return [status({ version: "v1", running: 2, queued: 1 }), status({ version: "v2", running: 1 }), status({ version: "v3", failed: 1 })][n - 1];
+};
+{
+	const { res, updates } = await run({});
+	if (calls.length !== 4) fail(`done 用例应调 4 次：${JSON.stringify(calls)}`);
+	if (calls.some((c) => c.tool !== "github_ci_status")) fail("应调 github_ci_status");
+	if (JSON.stringify(calls[0].params) !== "{}") fail(`第一次不带 since：${JSON.stringify(calls[0].params)}`);
+	const second = calls[1].params;
+	if (second.since !== "v1" || second.waitSeconds !== 45 || second.number !== 12 || second.repo !== "Acme/Widgets") {
+		fail(`第二次应带上次的 version、长轮询并钉住 PR：${JSON.stringify(second)}`);
+	}
+	if (calls[3].params.final !== true) fail("最后一次应为 final");
+	if (updates.length !== 2) fail(`应推 2 条进度：${updates.length}`);
+	if (updates[0].details?.phase !== "waiting" || updates[0].details?.version !== "v1") fail(`进度 details 不对：${JSON.stringify(updates[0].details)}`);
+	if (!updates[0].content[0].text.includes("0/3 checks done · 0 failed · 2 running · 1 queued")) fail(`进度行不对：${updates[0].content[0].text}`);
+	const d = res.details ?? fail("没有 details");
+	if (d.phase !== "done" || d.version !== "v3" || !Array.isArray(d.failures) || typeof d.startedAt !== "number" || typeof d.elapsedMs !== "number") {
+		fail(`done 的 details 不对：${JSON.stringify(d)}`);
+	}
+	if (res.isError) fail("CI 失败不是工具错误");
+	const text = res.content[0].text;
+	for (const s of ["CI finished on a1a1a1a with 1 failed check(s)", "summary v3 final", "will not be delivered to you again"]) {
+		if (!text.includes(s)) fail(`done 文本缺少 ${s}：${text}`);
+	}
+}
+
+// ---- 期间有检查重跑：final 看到又在运行时继续等 ----
+script = (p, n) => {
+	if (n === 1) return status({ version: "v1", failed: 1 });
+	if (n === 2) return status({ version: "v2", running: 1, final: true });
+	if (p.final) return status({ version: "v3", final: true });
+	return status({ version: "v3" });
+};
+{
+	const { res, updates } = await run({ number: 12 });
+	if (res.details?.phase !== "done" || res.details?.state !== "success") fail(`重跑后应以 done/success 结束：${JSON.stringify(res.details)}`);
+	if (updates.length !== 1) fail(`重跑时应推一条进度：${updates.length}`);
+	if (calls[2].params.since !== "v2") fail(`重跑后以 final 的 version 继续：${JSON.stringify(calls[2].params)}`);
+	if (!res.content[0].text.startsWith("CI passed on a1a1a1a")) fail(`成功文本不对：${res.content[0].text}`);
+}
+
+// ---- 头提交变化：closed + headChanged，不 final ----
+script = (_p, n) => (n === 1 ? status({ version: "v1", running: 1 }) : status({ version: "v2", head: SHA_B, running: 1 }));
+{
+	const { res } = await run({});
+	if (res.details?.phase !== "closed" || res.details?.headChanged !== true) fail(`头提交变化应为 closed：${JSON.stringify(res.details)}`);
+	if (calls.some((c) => c.params.final)) fail("头提交变化时不应 final");
+	if (!res.content[0].text.includes("changed from a1a1a1a to b2b2b2b")) fail(`文本不对：${res.content[0].text}`);
+}
+
+// ---- PR 合并：closed，没有 headChanged ----
+script = (_p, n) => (n === 1 ? status({ version: "v1", running: 1 }) : status({ version: "v2", prState: "merged" }));
+{
+	const { res } = await run({});
+	if (res.details?.phase !== "closed" || "headChanged" in (res.details ?? {})) fail(`合并应为 closed：${JSON.stringify(res.details)}`);
+	if (calls.some((c) => c.params.final)) fail("合并时不应 final");
+}
+
+// ---- 超时：到点后不再长轮询；没有失败时不 final ----
+script = () => status({ version: "v1", running: 1 });
+{
+	const realNow = Date.now;
+	const t0 = realNow();
+	let first = true;
+	Date.now = () => (first ? t0 : t0 + 31 * 60_000);
+	script = () => {
+		first = false;
+		return status({ version: "v1", running: 1 });
+	};
+	const { res } = await run({ timeout_minutes: 30 });
+	Date.now = realNow;
+	if (res.details?.phase !== "timeout") fail(`应超时：${JSON.stringify(res.details)}`);
+	if (calls.length !== 1) fail(`超时后不应再调：${JSON.stringify(calls)}`);
+	if (!res.content[0].text.includes("Call github_ci_wait again")) fail(`超时文本不对：${res.content[0].text}`);
+}
+
+// ---- 中止：长轮询中途取消 ----
+{
+	const ac = new AbortController();
+	script = (_p, n) => {
+		if (n === 1) return status({ version: "v1", running: 1 });
+		setTimeout(() => ac.abort(), 10);
+		return { hold: true };
+	};
+	const { res } = await run({}, ac.signal);
+	if (res.details?.phase !== "aborted" || res.details?.version !== "v1") fail(`应为 aborted：${JSON.stringify(res.details)}`);
+}
+
+// ---- 控制面错误：isError，code: message ----
+script = () => ({ error: { code: "no_pr", message: "no open pull request is linked to this thread" } });
+{
+	const { res } = await run({});
+	if (res.isError !== true || res.content[0].text !== "no_pr: no open pull request is linked to this thread") fail(`错误结果不对：${JSON.stringify(res)}`);
+}
+
+// ---- github_ci_ack 原样转发 ----
+script = () => ({ result: { text: "acknowledged", details: { recorded: ["check_run:7"], ignored: [] } } });
+{
+	calls = [];
+	const res = await tools.get("github_ci_ack")!.execute("tc", { ids: ["check_run:7"], number: 12 }, undefined);
+	if (calls[0]?.tool !== "github_ci_ack" || JSON.stringify(calls[0].params) !== '{"ids":["check_run:7"],"number":12}') fail(`ack 请求不对：${JSON.stringify(calls)}`);
+	if (JSON.stringify(res.details) !== '{"recorded":["check_run:7"],"ignored":[]}') fail(`ack 结果不对：${JSON.stringify(res)}`);
+}
+
+server.close();
+rmSync(dir, { recursive: true, force: true });
+console.log("OK");
+process.exit(0);
