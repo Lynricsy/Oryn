@@ -2,9 +2,10 @@
 //
 //   - Xvnc：解析 -rfbunixpath，在该 unix socket 上做字节回显；收到 SIGTERM 退出。
 //   - openbox：挂起直到被杀（SIGTERM 正常退出）。
-//   - chromium：解析 --user-data-dir；在 --remote-debugging-port 指定的端口（0 或缺省为临时端口）上应答 `/json/version`，
-//     其它路径回显方法、路径与请求体；和真 Chromium 一样只在端口为 0 时写 `DevToolsActivePort`（先写临时文件再 rename）；
-//     在 profile 里建 `Default/Cookies`；
+//   - chromium：解析 --user-data-dir；和真 Chromium 一样，在 --remote-debugging-port 指定的端口（0 或缺省为临时端口）上
+//     监听，127.0.0.1 上被占时退到 [::1] 的同一端口，再不行就不开 DevTools；监听成功时往 stderr 打
+//     `DevTools listening on ws://<地址>/devtools/browser/fake`。应答 `/json/version`，其它路径回显方法、路径与请求体；
+//     只在端口为 0 时写 `DevToolsActivePort`（先写临时文件再 rename）；在 profile 里建 `Default/Cookies`；
 //     每收到一次 SIGCONT 往 `Default/sigcont` 追加一个字节。
 //     `/devtools/browser/…` 是浏览器级 CDP（WebSocket）：Storage.getCookies / setCookies / clearCookies 操作内存里的
 //     Cookie 表，Browser.close 把它写进 `Default/fake-cookies.json`、写 `Default/exit-clean` 后退出。
@@ -208,40 +209,46 @@ func runChromium(args []string) error {
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGCONT)
 
+	// 和真 Chromium 一样：127.0.0.1 上的端口被占时退到 [::1] 的同一端口；都不行就不开 DevTools，浏览器照常运行。
 	ln, err := net.Listen("tcp", listen)
-	if err != nil {
-		return err
+	if err != nil && listen != "127.0.0.1:0" {
+		ln, err = net.Listen("tcp", "[::1]:"+strings.TrimPrefix(listen, "127.0.0.1:"))
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	mux := http.NewServeMux()
-	mux.HandleFunc("/json/version", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"Browser":              "FakeChromium/1.0",
-			"webSocketDebuggerUrl": "ws://" + r.Host + "/devtools/browser/fake",
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Cannot start http server for devtools.")
+	} else {
+		port := ln.Addr().(*net.TCPAddr).Port
+		mux := http.NewServeMux()
+		mux.HandleFunc("/json/version", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"Browser":              "FakeChromium/1.0",
+				"webSocketDebuggerUrl": "ws://" + r.Host + "/devtools/browser/fake",
+			})
 		})
-	})
-	mux.HandleFunc("/devtools/browser/", func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer c.CloseNow()
-		jar.serve(r.Context(), c, def)
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		fmt.Fprintf(w, "echo %s %s %s", r.Method, r.URL.Path, body)
-	})
-	go func() { _ = http.Serve(ln, mux) }()
+		mux.HandleFunc("/devtools/browser/", func(w http.ResponseWriter, r *http.Request) {
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			jar.serve(r.Context(), c, def)
+		})
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			fmt.Fprintf(w, "echo %s %s %s", r.Method, r.URL.Path, body)
+		})
+		go func() { _ = http.Serve(ln, mux) }()
+		fmt.Fprintf(os.Stderr, "\nDevTools listening on ws://%s/devtools/browser/fake\n", ln.Addr())
 
-	if listen == "127.0.0.1:0" {
-		tmp := filepath.Join(dir, ".DevToolsActivePort.tmp")
-		if err := os.WriteFile(tmp, fmt.Appendf(nil, "%d\n/devtools/browser/fake\n", port), 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, filepath.Join(dir, "DevToolsActivePort")); err != nil {
-			return err
+		if listen == "127.0.0.1:0" {
+			tmp := filepath.Join(dir, ".DevToolsActivePort.tmp")
+			if err := os.WriteFile(tmp, fmt.Appendf(nil, "%d\n/devtools/browser/fake\n", port), 0o600); err != nil {
+				return err
+			}
+			if err := os.Rename(tmp, filepath.Join(dir, "DevToolsActivePort")); err != nil {
+				return err
+			}
 		}
 	}
 	for s := range sig {

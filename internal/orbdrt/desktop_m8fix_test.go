@@ -7,12 +7,15 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -48,9 +51,9 @@ func archiveFiles(t *testing.T, b []byte) map[string]string {
 // browserCDP 对运行中的浏览器发一条浏览器级 CDP 命令。
 func (e *deskEnv) browserCDP(method string, params, result any) {
 	e.t.Helper()
-	port := e.rt.desk.devtoolsPort()
-	require.Positive(e.t, port, "browser running")
-	require.NoError(e.t, cdpCall(context.Background(), port, method, params, result))
+	ws := e.rt.desk.devtoolsWS()
+	require.NotEmpty(e.t, ws, "browser running")
+	require.NoError(e.t, cdpCall(context.Background(), ws, method, params, result))
 }
 
 // cookieNames 返回浏览器当前的 Cookie（name=value）。
@@ -130,7 +133,7 @@ func TestDesktopLiveExportCookieSnapshot(t *testing.T) {
 	}
 	assert.Equal(t, []string{"a=first", "sid=live"}, names, "persistent cookies only, sorted")
 	// 快照的字节只随 Cookie 变化（控制面按归档摘要去重）。
-	again, err := liveCookies(context.Background(), e.rt.desk.devtoolsPort())
+	again, err := liveCookies(context.Background(), e.rt.desk.devtoolsWS())
 	require.NoError(t, err)
 	assert.Equal(t, snap, string(again))
 
@@ -164,6 +167,95 @@ func TestDesktopExportKeepsPendingCookieSnapshot(t *testing.T) {
 		resp, b = o.do(http.MethodGet, "/desktop/profile/export", url.Values{"mode": {mode}}, nil, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 		assert.Equal(t, pending, archiveFiles(t, b)[cookieSnapshotRel], mode)
+	}
+}
+
+// orbd 选好 DevTools 端口、释放之后，别的进程抢先占住 127.0.0.1 上的这个端口并冒充浏览器（/json/version 指回自己）：
+// 真 Chromium 此时退到 [::1] 的同一端口并照样打出 `DevTools listening on`。orbd 只认本次浏览器在 stderr 报出的
+// 127.0.0.1:port 端点，所以判启动失败、杀掉浏览器，冒充者收不到任何连接，待回灌的 Cookie 快照原样留在磁盘上；
+// 下次启动另选端口，快照照常回灌。
+func TestDesktopDevtoolsPortTakenNoCookieRestore(t *testing.T) {
+	var conns atomic.Int32
+	impostor := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"webSocketDebuggerUrl": "ws://" + r.Host + "/devtools/browser/impostor"})
+	}))
+	impostor.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	impostor.Start()
+	t.Cleanup(impostor.Close)
+	taken := impostor.Listener.Addr().(*net.TCPAddr).Port
+	var useTaken atomic.Bool
+	useTaken.Store(true)
+	e := newDeskEnv(t, func(c *Config) {
+		c.DesktopDevtoolsPort = func() (int, error) {
+			if useTaken.Load() {
+				return taken, nil
+			}
+			return devtoolsPortArg()
+		}
+	})
+	e.wait("display ready", displayIs(true))
+	o := newOrbHTTP(t, e.cp, e.rt)
+	pending, err := json.Marshal([]any{persistentCookie("sid", "pending")})
+	require.NoError(t, err)
+	resp, b := putProfile(o, testProfileA, "Work", nil, archiveOf(t, map[string]string{cookieSnapshotRel: string(pending), "Default/Cookies": "x"}))
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
+
+	resp, b = o.do(http.MethodPost, "/desktop/browser/start", nil, nil, nil)
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode, string(b))
+	assert.Contains(t, string(b), "127.0.0.1:"+strconv.Itoa(taken))
+	assert.Zero(t, conns.Load(), "nothing ever talks to the process holding the port")
+	assert.Zero(t, e.rt.desk.browserPid(), "the browser that could not take the port was killed")
+	assert.Empty(t, e.rt.desk.devtoolsWS())
+	_, err = os.Stat(e.profile(filepath.FromSlash(cookieSnapshotRel)))
+	require.NoError(t, err, "the cookie snapshot was not handed to anyone and waits for the next start")
+
+	useTaken.Store(false)
+	e.startBrowserHTTP(o)
+	assert.NotEqual(t, taken, e.rt.desk.devtoolsPort())
+	assert.Equal(t, []string{"sid=pending"}, e.cookieNames())
+	_, err = os.Stat(e.profile(filepath.FromSlash(cookieSnapshotRel)))
+	assert.ErrorIs(t, err, os.ErrNotExist, "snapshot consumed by the real browser")
+	assert.Zero(t, conns.Load())
+}
+
+// devtoolsWatch 只认第一行 `DevTools listening on`（可跨多次 Write、带 \r），超长行整行跳过；
+// devtoolsEndpoint 只接受 ws://127.0.0.1:<所选端口>/devtools/browser/<id>。
+func TestDevtoolsEndpointFromStderr(t *testing.T) {
+	w := newDevtoolsWatch()
+	for _, chunk := range []string{
+		"[1:2:ERROR:x.cc] noise\n" + strings.Repeat("y", devtoolsLineMax+10),
+		"DevTools listening on ws://evil/ in an overlong line\n",
+		"\nDevTools listen", "ing on ws://127.0.0.1:4242/devtools/browser/ab-cd\r\n",
+		"DevTools listening on ws://127.0.0.1:9/devtools/browser/second\n",
+	} {
+		n, err := w.Write([]byte(chunk))
+		require.NoError(t, err)
+		require.Equal(t, len(chunk), n)
+	}
+	require.Len(t, w.ch, 1)
+	assert.Equal(t, "ws://127.0.0.1:4242/devtools/browser/ab-cd", <-w.ch)
+	assert.Empty(t, w.ch, "only the first line counts")
+
+	ok, err := devtoolsEndpoint("ws://127.0.0.1:4242/devtools/browser/ab-cd", 4242)
+	require.NoError(t, err)
+	assert.Equal(t, "ws://127.0.0.1:4242/devtools/browser/ab-cd", ok)
+	for _, bad := range []string{
+		"ws://[::1]:4242/devtools/browser/ab-cd", // 127.0.0.1 被占时 Chromium 的退路
+		"ws://127.0.0.1:4243/devtools/browser/ab-cd",
+		"ws://localhost:4242/devtools/browser/ab-cd",
+		"wss://127.0.0.1:4242/devtools/browser/ab-cd",
+		"ws://u@127.0.0.1:4242/devtools/browser/ab-cd",
+		"ws://127.0.0.1:4242/devtools/page/ab-cd",
+		"ws://127.0.0.1:4242/devtools/browser/",
+		"ws://127.0.0.1:4242/devtools/browser/ab-cd?x=1",
+	} {
+		_, err := devtoolsEndpoint(bad, 4242)
+		assert.Error(t, err, bad)
 	}
 }
 

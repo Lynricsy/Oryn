@@ -842,7 +842,7 @@ orbd 是控制状态的唯一权威（`internal/orbdrt/deskcontrol.go`），随 
 |项|值|
 |---|---|
 |显示|`:1`，初始 1280x800，24 位色（M45 起共享电脑上其余屏从 `:2` 起分配）|
-|CDP 前门|`127.0.0.1:7822`（Chromium 自己的 DevTools 端口每次启动由 orbd 选一个空闲端口，以端口号传给 `--remote-debugging-port`，不传 `0`；M45 起这是 `main` 的，其余屏各自监听 `127.0.0.1:0`）|
+|CDP 前门|`127.0.0.1:7822`（Chromium 自己的 DevTools 端口每次启动由 orbd 选一个空闲端口，以端口号传给 `--remote-debugging-port`，不传 `0`。就绪以本次浏览器 stderr 的 `DevTools listening on ws://127.0.0.1:<该端口>/devtools/browser/<id>` 为准：地址不是 `127.0.0.1:<该端口>`（端口被别的进程抢先占住时 Chromium 会退到 `[::1]`）即判启动失败并杀掉浏览器；orbd 自己的 CDP 调用只拨这个端点，不读 `/json/version`。M45 起这是 `main` 的，其余屏各自监听 `127.0.0.1:0`）|
 |桌面 Chromium 出口转发器（M36）|`127.0.0.1:7824`（`ORYN_BROWSER_PROXY_ADDR` 可改），见「M36」|
 |浏览器启动等待|显示就绪 + Profile 已定 + DevTools 就绪，合计 30s|
 |浏览器停止|CDP `Browser.close`，10s 后进程组 SIGKILL|
