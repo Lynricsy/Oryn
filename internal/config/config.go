@@ -384,6 +384,77 @@ func (s Sandbox) validate() []error {
 	return errs
 }
 
+// Antigravity 是 M50 Antigravity 订阅模型供应商（控制面里的 agy 网关）的配置；不进 opsconf，改动要重启。
+type Antigravity struct {
+	// Dir 存 agy 的凭据、会话库、网关账本与托管的二进制；空 = <data_dir>/antigravity（见 Orynd.AntigravityDir）。
+	Dir string `yaml:"dir"`
+	// AgyPath 指向自备的 agy；空 = 用设置页安装到 <dir>/bin 下的版本。
+	AgyPath string `yaml:"agy_path"`
+	// User 是 orynd 以 root 运行时 agy 降权到的账号；空 = 本实例的专用账号 oryn-agy-<后缀>（不存在时自动创建）。
+	User string `yaml:"user"`
+	// MaxSessions 是同时活着的 agy 会话（worker）上限。
+	MaxSessions int `yaml:"max_sessions"`
+	// IdleTimeout 是会话空闲多久后回收 worker（账本留在盘上）。
+	IdleTimeout Duration `yaml:"idle_timeout"`
+	// HoldLimit 是挂起的工具调用最多等多久；超时取消本轮（agy 的 MCP 调用上限是 180 s）。
+	HoldLimit Duration `yaml:"hold_limit"`
+	// SessionTTL 是会话库与账本空闲多久后清掉。
+	SessionTTL Duration `yaml:"session_ttl"`
+	// AllowHosts 是 agy 出口代理放行的主机：精确主机名，或 `*.<域名>`（只匹配子域名）。
+	AllowHosts []string `yaml:"allow_hosts"`
+}
+
+// validate 按 docs/plan-m50.md 第 1 节校验；错误前缀均为 antigravity.。
+func (a Antigravity) validate() []error {
+	var errs []error
+	if a.AgyPath != "" && !filepath.IsAbs(a.AgyPath) {
+		errs = append(errs, fmt.Errorf("antigravity.agy_path %q 必须是绝对路径", a.AgyPath))
+	}
+	if a.User == "root" {
+		errs = append(errs, errors.New("antigravity.user 不能是 root"))
+	}
+	if n := a.MaxSessions; n < 1 || n > 64 {
+		errs = append(errs, fmt.Errorf("antigravity.max_sessions %d 必须在 1–64 之间", n))
+	}
+	if d := a.IdleTimeout.D(); d < time.Minute || d > 24*time.Hour {
+		errs = append(errs, fmt.Errorf("antigravity.idle_timeout %s 必须在 1m–24h 之间", d))
+	}
+	if d := a.HoldLimit.D(); d < 30*time.Second || d > 170*time.Second {
+		errs = append(errs, fmt.Errorf("antigravity.hold_limit %s 必须在 30s–170s 之间（agy 的工具调用上限是 180s）", d))
+	}
+	if d := a.SessionTTL.D(); d < time.Hour || d > 8760*time.Hour {
+		errs = append(errs, fmt.Errorf("antigravity.session_ttl %s 必须在 1h–8760h 之间", d))
+	}
+	if len(a.AllowHosts) == 0 {
+		errs = append(errs, errors.New("antigravity.allow_hosts 不能为空：agy 要连 Google 的服务"))
+	}
+	for _, h := range a.AllowHosts {
+		if !validHostPattern(h) {
+			errs = append(errs, fmt.Errorf("antigravity.allow_hosts %q 无效：只接受小写主机名或 *.<域名>，不带端口", h))
+		}
+	}
+	return errs
+}
+
+// validHostPattern 报告 p 是小写的主机名（至少两段），或 `*.` 加这样的主机名；不接受 IP 字面量与端口。
+func validHostPattern(p string) bool {
+	host := strings.TrimPrefix(p, "*.")
+	if host == "" || strings.Contains(host, "*") || net.ParseIP(host) != nil || !strings.Contains(host, ".") || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // BrowserProxy 是 orb 桌面浏览器出口代理的控制面配置（M36）。
 type BrowserProxy struct {
 	// IPEchoURL 是测试连通时经代理访问的回显地址：必须是 https；正文取 ip= 行，否则整段当 IP。
@@ -539,6 +610,7 @@ type Orynd struct {
 	Artifacts    Artifacts    `yaml:"artifacts"`
 	Repos        Repos        `yaml:"repos"`
 	Sandbox      Sandbox      `yaml:"sandbox"`
+	Antigravity  Antigravity  `yaml:"antigravity"`
 	BrowserProxy BrowserProxy `yaml:"browser_proxy"`
 	Swap         Swap         `yaml:"swap"`
 	AccessTokens AccessTokens `yaml:"access_tokens"`
@@ -566,6 +638,14 @@ func (c Orynd) ArtifactRenderDir() string {
 
 // ReposDir 返回项目仓库裸仓库的目录（<data_dir>/repos）。
 func (c Orynd) ReposDir() string { return filepath.Join(c.DataDir, "repos") }
+
+// AntigravityDir 返回 agy 网关的目录（未配置时为 <data_dir>/antigravity）。
+func (c Orynd) AntigravityDir() string {
+	if c.Antigravity.Dir != "" {
+		return c.Antigravity.Dir
+	}
+	return filepath.Join(c.DataDir, "antigravity")
+}
 
 // DefaultOrynd 返回带默认值的配置。
 func DefaultOrynd() Orynd {
@@ -612,6 +692,13 @@ func DefaultOrynd() Orynd {
 			Idle:           Duration(30 * time.Minute),
 			MaxLifetime:    Duration(12 * time.Hour),
 			DefaultBackend: "kvm",
+		},
+		Antigravity: Antigravity{
+			MaxSessions: 6,
+			IdleTimeout: Duration(5 * time.Minute),
+			HoldLimit:   Duration(150 * time.Second),
+			SessionTTL:  Duration(336 * time.Hour),
+			AllowHosts:  []string{"*.googleapis.com", "*.google.com", "antigravity.google", "*.antigravity.google"},
 		},
 		BrowserProxy: BrowserProxy{
 			IPEchoURL:        "https://www.cloudflare.com/cdn-cgi/trace",
@@ -666,6 +753,11 @@ func LoadOrynd(path string) (Orynd, error) {
 	}
 	if c.Artifacts.Render.Dir != "" {
 		if c.Artifacts.Render.Dir, err = filepath.Abs(c.Artifacts.Render.Dir); err != nil {
+			return c, err
+		}
+	}
+	if c.Antigravity.Dir != "" {
+		if c.Antigravity.Dir, err = filepath.Abs(c.Antigravity.Dir); err != nil {
 			return c, err
 		}
 	}
@@ -756,6 +848,7 @@ func (c Orynd) Validate() error {
 	errs = append(errs, c.Artifacts.Office.validate()...)
 	errs = append(errs, c.Swap.validate()...)
 	errs = append(errs, c.Sandbox.validate()...)
+	errs = append(errs, c.Antigravity.validate()...)
 	errs = append(errs, c.BrowserProxy.validate()...)
 	errs = append(errs, c.AccessTokens.validate()...)
 	return errors.Join(errs...)

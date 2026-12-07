@@ -44,6 +44,11 @@ func ExecPaths(bin string) ([]string, error) { return nil, ErrUnsupported }
 // RestrictConnect 在非 Linux 平台上不可用；见 Linux 实现。
 func RestrictConnect(port uint16) (applied bool, err error) { return false, ErrUnsupported }
 
+// RestrictPaths 在非 Linux 平台上不可用；见 Linux 实现。
+func RestrictPaths(readWrite, readOnly, exec []string) (applied bool, err error) {
+	return false, ErrUnsupported
+}
+
 // Check 是自检的一项结果；见 Linux 实现。
 type Check struct {
 	Name   string `json:"check"`

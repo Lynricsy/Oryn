@@ -261,6 +261,63 @@ func RestrictConnect(port uint16) (applied bool, err error) {
 	return true, nil
 }
 
+// RestrictPaths 用 Landlock 把当前进程（全部线程，及之后 exec 的程序与其子进程）的文件访问限制到给定路径（M50 agy）：
+// readWrite 读写（目录：其下读写、创建、删除、改名；文件：读写与截断），readOnly 只读，exec 可执行且可读。
+// 目录与文件按 stat 到的实际类型给权限（Landlock 不接受给文件目录权限），不存在的路径跳过。只处理文件系统权限：
+// 不动网络（另用 RestrictConnect），不装 seccomp（Apply 的黑名单禁了 AF_UNIX 与 UDP，Node 系的 agy 起不来）。
+// 内核不支持 Landlock 时什么也不做并返回 applied = false；施加后自查一次根目录确实读不到。会顺带设置 no_new_privs。不可逆。
+func RestrictPaths(readWrite, readOnly, exec []string) (applied bool, err error) {
+	abi, err := Probe()
+	if err != nil || abi < 1 {
+		return false, nil
+	}
+	handled := landlockPreset(abi).HandledAccessFS
+	cfg, err := landlock.NewConfig(handled)
+	if err != nil {
+		return false, fmt.Errorf("landlock: %w", err)
+	}
+	const (
+		readFile = landlock.AccessFSSet(ll.AccessFSReadFile)
+		readDir  = readFile | landlock.AccessFSSet(ll.AccessFSReadDir)
+		execFile = readFile | landlock.AccessFSSet(ll.AccessFSExecute)
+		rwFile   = readFile | landlock.AccessFSSet(ll.AccessFSWriteFile|ll.AccessFSTruncate)
+	)
+	var rules []landlock.Rule
+	root := false
+	add := func(paths []string, dirRights, fileRights landlock.AccessFSSet) error {
+		for _, p := range paths {
+			st, err := os.Stat(p)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("sandbox: %w", err)
+			}
+			rights := fileRights
+			if st.IsDir() {
+				rights = dirRights
+				root = root || filepath.Clean(p) == "/"
+			}
+			rules = append(rules, landlock.PathAccess(rights&handled, p))
+		}
+		return nil
+	}
+	if err := errors.Join(
+		add(readWrite, readWriteRights, rwFile),
+		add(readOnly, readDir, readFile),
+		add(exec, readDir|execFile, execFile),
+	); err != nil {
+		return false, err
+	}
+	if err := cfg.BestEffort().RestrictPaths(rules...); err != nil {
+		return false, fmt.Errorf("landlock: %w", err)
+	}
+	if _, err := os.ReadDir("/"); err == nil && !root {
+		return false, errors.New("landlock not enforced")
+	}
+	return true, nil
+}
+
 // landlockPreset 返回不高于 abi 的 go-landlock 预设（BestEffort 再按内核实际能力降级）。
 func landlockPreset(abi int) landlock.Config {
 	presets := []landlock.Config{landlock.V1, landlock.V1, landlock.V2, landlock.V3, landlock.V4, landlock.V5,
