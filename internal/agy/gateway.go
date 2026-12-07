@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -54,20 +55,16 @@ func (g *gateway) models(w http.ResponseWriter) {
 
 func (g *gateway) chat(w http.ResponseWriter, r *http.Request, caller egress.LLMCaller) {
 	var req conv.ChatRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "请求体超过 32 MiB", 0)
-			return
-		}
-		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "请求体不是合法的 JSON："+err.Error(), 0)
+	if status, code, msg := decodeBody(w, r, &req); status != 0 {
+		writeError(w, status, "invalid_request_error", code, msg, 0)
 		return
 	}
 	if len(req.Messages) == 0 {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid_request", "messages 不能为空", 0)
 		return
 	}
-	if c := g.svc.gate(); c != nil {
+	gen, c := g.svc.gate()
+	if c != nil {
 		writeClassified(w, *c)
 		return
 	}
@@ -82,7 +79,26 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request, caller egress.LLM
 	} else {
 		out = &jsonWriter{w: w, chunkBase: base}
 	}
-	g.svc.eng.serve(r.Context(), caller.OrbID, r.Header.Get(sessionHeader), &req, out)
+	g.svc.eng.serve(r.Context(), gen, caller.OrbID, r.Header.Get(sessionHeader), &req, out)
+}
+
+// decodeBody 读完整个请求体（上限 32 MiB）：恰好一个 JSON 对象，后面只许有空白。超限回 413，不合法或有多余内容回 400；
+// 都在开始上游请求之前判定。
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) (status int, code, msg string) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	err := dec.Decode(v)
+	if err == nil {
+		if _, err = dec.Token(); err == io.EOF {
+			return 0, "", ""
+		} else if err == nil {
+			return http.StatusBadRequest, "invalid_json", "请求体在 JSON 对象之后还有多余的内容"
+		}
+	}
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return http.StatusRequestEntityTooLarge, "request_too_large", "请求体超过 32 MiB"
+	}
+	return http.StatusBadRequest, "invalid_json", "请求体不是合法的 JSON：" + err.Error()
 }
 
 // responder 是一次响应的输出：流式（SSE）或缓冲成一个 chat.completion。响应头延迟到首个事件（计划默认 21），

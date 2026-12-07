@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -52,8 +51,12 @@ type Service struct {
 
 	unavailable string // host 建不起来的原因
 
+	// acctOp 串行化改凭据的操作（完成登录、登出）：一个的清理不会与另一个的提交交错。
+	acctOp sync.Mutex
+
 	mu        sync.Mutex
 	st        settingsState
+	gen       uint64 // 账号代次：登出、熔断、开始提交一次登录时加一；请求、回合与登录都只在自己那一代里生效
 	avail     string // 空 = 本机可用；否则是不可用的原因
 	cloaker   *conv.Cloaker
 	login     *host.Login
@@ -61,6 +64,8 @@ type Service struct {
 	rejectAt  int64
 	lastError string
 	fp        string // 上一次注入内容的指纹
+	// afterProbe 是测试钩子：完成登录时探测之后、提交之前调用。
+	afterProbe func()
 
 	builtins atomic.Pointer[[]agentcfg.BuiltinProvider]
 
@@ -295,10 +300,29 @@ func (s *Service) Close() {
 	})
 }
 
-// gate 在网关不能接请求时返回错误（不写账号状态：这些错误不是 agy 报的）。
-func (s *Service) gate() *conv.Classified {
+// gate 是 HTTP 入口的准入：网关不能接请求时返回错误（不写账号状态：这些错误不是 agy 报的），否则返回当前的账号代次。
+func (s *Service) gate() (uint64, *conv.Classified) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.gen, s.gateLocked()
+}
+
+// admit 是排队出列、建 worker 之前的复核：除了 gate 的条件，账号代次还得是请求进来时那一代（期间没有登出、熔断或
+// 重新登录），旧请求不会在新状态下起会话。
+func (s *Service) admit(gen uint64) *conv.Classified {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.gateLocked(); c != nil {
+		return c
+	}
+	if gen != s.gen {
+		c := conv.NewError(conv.KindUpstream, "Antigravity 账号状态在排队期间变了，请重试")
+		return &c
+	}
+	return nil
+}
+
+func (s *Service) gateLocked() *conv.Classified {
 	var c conv.Classified
 	switch {
 	case s.eng == nil || s.avail != "":
@@ -357,8 +381,10 @@ func (s *Service) noteError(c conv.Classified) {
 	s.mu.Unlock()
 }
 
-// accountError 按 agy 报的账号类错误改账号状态；停用时熔断：关掉全部会话。
-func (s *Service) accountError(c conv.Classified) {
+// accountError 按 agy 报的账号类错误改账号状态（调用方已确认来源可信、停用已独立确认）。gen 是开回合时的账号代次：
+// 那之后登出、熔断或重新登录过的，迟到的错误不再算数；已停用时只有新一代的成功登录能解除，别的错误改不动它。
+// 停用先在内存里关上准入（代次加一、状态置停用），再落库、关掉全部会话；落库失败也保持熔断，只上报。
+func (s *Service) accountError(c conv.Classified, gen uint64) {
 	if c.Account == "" {
 		return
 	}
@@ -368,30 +394,48 @@ func (s *Service) accountError(c conv.Classified) {
 	}
 	s.mu.Lock()
 	acct := agyapi.Account{State: c.Account, Email: s.st.account.Email, Detail: detail}
-	if s.st.account == acct {
+	if gen != s.gen || s.st.account.State == agyapi.AccountSuspended || s.st.account == acct {
 		s.mu.Unlock()
 		return
 	}
-	err := s.writeAccountLocked(acct)
+	suspended := c.Kind == conv.KindSuspended
+	if suspended {
+		s.gen++
+	}
+	err := s.closeAccountLocked(acct)
+	if err != nil {
+		s.lastError = "写账号状态失败：" + err.Error()
+	}
 	changed := s.refreshLocked()
 	s.mu.Unlock()
 	if err != nil {
-		s.log.Warn("antigravity: 写账号状态失败", "err", err)
+		s.log.Warn("antigravity: 写账号状态失败（内存里已生效）", "err", err)
 	}
 	s.apply(changed)
-	if c.Kind == conv.KindSuspended && s.eng != nil {
+	if suspended && s.eng != nil {
 		go s.eng.closeAll()
 	}
 }
 
+// closeAccountLocked 把账号置成不可用的状态（登出、熔断、要求重新登录或验证）：先改内存（准入立即关上），再落库。
+func (s *Service) closeAccountLocked(a agyapi.Account) error {
+	s.st.account = a
+	return s.storeAccountLocked(a)
+}
+
+// writeAccountLocked 把账号置成可用：先落库，成功了才改内存（落库失败时不放开准入）。
 func (s *Service) writeAccountLocked(a agyapi.Account) error {
-	err := s.cfg.Store.Q.SetAntigravityAccount(context.Background(), db.SetAntigravityAccountParams{
-		AccountState: string(a.State), AccountEmail: nilIfEmpty(a.Email), AccountDetail: nilIfEmpty(a.Detail), UpdatedAt: s.nowMs(),
-	})
+	err := s.storeAccountLocked(a)
 	if err == nil {
 		s.st.account = a
 	}
 	return err
+}
+
+func (s *Service) storeAccountLocked(a agyapi.Account) error {
+	return s.cfg.Store.Q.SetAntigravityAccount(context.Background(), db.SetAntigravityAccountParams{
+		AccountState: string(a.State), AccountEmail: nilIfEmpty(a.Email), AccountDetail: nilIfEmpty(a.Detail), UpdatedAt: s.nowMs(),
+	})
 }
 
 func (s *Service) writeRosterLocked(r []agyapi.Model) error {
@@ -656,8 +700,11 @@ func (s *Service) takeLogin(id string) (*host.Login, error) {
 	return l, nil
 }
 
-// FinishLogin 提交授权码，成功后重启 agy、探一次会话取模型名单。
+// FinishLogin 提交授权码，成功后重启 agy、探一次会话取模型名单。提交从开新的一代起算：之前准入的请求、开的回合
+// 都不再能改账号状态；探测期间要是熔断过（代次又变了），这次登录不提交。与登出串行。
 func (s *Service) FinishLogin(ctx context.Context, loginID, code string) (agyapi.Status, error) {
+	s.acctOp.Lock()
+	defer s.acctOp.Unlock()
 	l, err := s.takeLogin(loginID)
 	if err != nil {
 		return agyapi.Status{}, err
@@ -669,24 +716,36 @@ func (s *Service) FinishLogin(ctx context.Context, loginID, code string) (agyapi
 	if s.login == l {
 		s.login = nil
 	}
+	s.gen++
+	gen := s.gen
 	s.mu.Unlock()
 	// 新凭据只对新进程生效
 	s.eng.restart()
 	roster, perr := s.eng.probe(ctx)
+	if s.afterProbe != nil {
+		s.afterProbe()
+	}
 	s.mu.Lock()
-	var werr error
+	if s.gen != gen {
+		s.mu.Unlock()
+		return agyapi.Status{}, agyapi.Errorf(http.StatusConflict, "login_superseded", "登录期间账号状态变了（登出或停用），这次登录没有生效，请重新登录")
+	}
 	if perr != nil {
 		c := classify(perr)
 		s.lastError = c.Message
+		var werr error
 		if c.Account != "" {
-			werr = s.writeAccountLocked(agyapi.Account{State: c.Account, Email: l.Email()})
+			werr = s.closeAccountLocked(agyapi.Account{State: c.Account, Email: l.Email()})
 		}
 		changed := s.refreshLocked()
 		s.mu.Unlock()
+		if werr != nil {
+			s.log.Warn("antigravity: 写账号状态失败（内存里已生效）", "err", werr)
+		}
 		s.apply(changed)
 		return agyapi.Status{}, agyapi.Errorf(http.StatusBadGateway, "login_failed", "登录成功，但探测会话失败：%s", c.Message)
 	}
-	werr = errors.Join(s.writeAccountLocked(agyapi.Account{State: agyapi.AccountOK, Email: l.Email()}), s.writeRosterLocked(roster))
+	werr := errors.Join(s.writeAccountLocked(agyapi.Account{State: agyapi.AccountOK, Email: l.Email()}), s.writeRosterLocked(roster))
 	changed := s.refreshLocked()
 	s.mu.Unlock()
 	if werr != nil {
@@ -711,17 +770,26 @@ func (s *Service) CancelLogin(ctx context.Context, loginID string) error {
 	return nil
 }
 
-// SignOut 关全部会话，删凭据、会话库与账本。
+// SignOut 关全部会话，删凭据、会话库与账本。先在内存里关上准入（代次加一、状态置登出），再清理：已排队的请求出列时
+// 过不了准入，旧回合迟到的错误也改不动状态。与完成登录串行。
 func (s *Service) SignOut(ctx context.Context) (agyapi.Status, error) {
 	if s.host == nil {
 		return agyapi.Status{}, agyapi.ErrUnavailable
 	}
+	s.acctOp.Lock()
+	defer s.acctOp.Unlock()
+	s.mu.Lock()
+	s.gen++
+	err := s.closeAccountLocked(agyapi.Account{State: agyapi.AccountSignedOut})
+	changed := s.refreshLocked()
+	s.mu.Unlock()
+	s.apply(changed)
 	s.eng.closeAll()
 	s.eng.restart()
-	err := errors.Join(s.host.SignOut(), os.RemoveAll(s.eng.ledgerDir))
+	err = errors.Join(err, s.host.SignOut(), s.eng.clearLedgers())
 	s.mu.Lock()
-	err = errors.Join(err, s.writeAccountLocked(agyapi.Account{State: agyapi.AccountSignedOut}), s.writeRosterLocked(nil))
-	changed := s.refreshLocked()
+	err = errors.Join(err, s.writeRosterLocked(nil))
+	changed = s.refreshLocked()
 	s.mu.Unlock()
 	s.apply(changed)
 	if err != nil {

@@ -643,7 +643,12 @@ func TestErrorMapping(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEnv(t, `{"turns":[{"match":"BOOM","steps":`+tc.steps+`}]}`)
+			extra := ""
+			if tc.account == agyapi.AccountSuspended {
+				// 停用要独立确认：额度查询同样报停用
+				extra = `"usage":{"status":"FAILED","error":"403 PERMISSION_DENIED, reason: TOS_VIOLATION"},`
+			}
+			e := newEnv(t, `{`+extra+`"turns":[{"match":"BOOM","steps":`+tc.steps+`}]}`)
 			r := e.chat(chatReq(sysMsg(), userMsg("BOOM")))
 			require.Equal(t, tc.status, r.status, "首个事件之前的错误用真实状态码")
 			require.NotNil(t, r.errBody)

@@ -43,6 +43,7 @@ func (s *session) pump(ctx context.Context, t *turn, out responder) outcome {
 		}
 		out.text(str)
 		text.WriteString(str)
+		t.stepOut = true
 		s.produced()
 	}
 	flush := false
@@ -58,12 +59,15 @@ func (s *session) pump(ctx context.Context, t *turn, out responder) outcome {
 			case evThought:
 				emit(t.filter.Flush())
 				out.thought(ev.text)
+				t.stepOut = true
 				s.produced()
 			case evUsage:
 				t.used = ev.used
 			case evCall:
 				emit(t.filter.Flush())
 				calls = append(calls, ev.call)
+				t.stepOut = true
+				s.produced()
 				if mergeC == nil {
 					merge = time.NewTimer(s.e.mergeWindow)
 					mergeC = merge.C
@@ -95,13 +99,13 @@ func (s *session) pump(ctx context.Context, t *turn, out responder) outcome {
 	}
 }
 
-// produced 记下当前会话产出过内容（持有 serial 的处理请求的 goroutine 调用）。
+// produced 记下当前会话产出过内容（持有 serial 的处理请求的 goroutine 调用），结束「首次生成连续裸限流」的计数。
 func (s *session) produced() {
 	s.everProduced = true
 	s.firstGenFails = 0
 }
 
-// park 发出归并好的工具调用并把回合挂起。
+// park 发出归并好的工具调用并把回合挂起：回合的 orb 名额与保活引用都留着，之后的输出算新的一步。
 func (s *session) park(t *turn, out responder, text string, calls []*pendingCall) outcome {
 	if rest := t.filter.Flush(); rest != "" {
 		out.text(rest)
@@ -109,7 +113,8 @@ func (s *session) park(t *turn, out responder, text string, calls []*pendingCall
 	}
 	tok := s.stepUsage(t, nil, false)
 	out.toolCalls(calls)
-	out.finish("tool_calls", tok.Usage())
+	out.finish(conv.FinishToolCalls, tok.Usage())
+	t.stepOut = false
 	s.mu.Lock()
 	t.parked = true
 	if !t.ended {
@@ -119,57 +124,29 @@ func (s *session) park(t *turn, out responder, text string, calls []*pendingCall
 	return outcome{kind: outParked, text: text, calls: calls}
 }
 
-// endTurn 收尾结束了的回合：认出以通知行结尾的错误，映射 stopReason，报用量。
+// endTurn 收尾结束了的回合（有读者的那条路径）：与无人看管的收尾共用 verdict 与 fail，另外写响应、报用量。
 func (s *session) endTurn(ctx context.Context, t *turn, out responder, ev event, emit func(string), text *strings.Builder) outcome {
-	s.mu.Lock()
-	if s.turn == t {
-		s.turn = nil
+	if ev.err != nil && errors.Is(ev.err, context.Canceled) && ctx.Err() != nil {
+		return outcome{kind: outGone}
 	}
-	s.mu.Unlock()
-	t.stop()
-	var failure *conv.Classified
-	reason := "stop"
-	if ev.err != nil {
-		if errors.Is(ev.err, context.Canceled) && ctx.Err() != nil {
-			return outcome{kind: outGone}
-		}
-		c := classify(ev.err)
-		failure = &c
-	} else {
-		rest, nerr := t.filter.End()
-		if nerr != nil {
-			failure = nerr
-		} else {
-			emit(rest)
-		}
-		switch ev.stop {
-		case acp.StopMaxTokens, acp.StopMaxTurnRequests:
-			reason = "length"
-		case acp.StopRefusal:
-			reason = "content_filter"
-		case acp.StopCancelled:
-			if failure == nil {
-				c := conv.NewError(conv.KindUpstream, "agy 取消了本轮")
-				failure = &c
-			}
-		}
-	}
+	failure, trusted, reason, rest := s.verdict(t, ev)
+	s.finalize(t)
 	if failure != nil {
-		s.fail(ctx, *failure, out)
+		s.fail(ctx, *failure, out, trusted, t.gen)
 		return outcome{kind: outFailed}
 	}
+	emit(rest)
 	tok := s.stepUsage(t, ev.usage, true)
 	out.finish(reason, tok.Usage())
+	s.firstGenFails = 0
 	return outcome{kind: outDone, text: text.String()}
 }
 
-// stepUsage 是这次响应的用量（计划默认 18）：优先读 agy 会话库的 gen_metadata；没有新行时退到 usage_update.used 作输入，
-// 回合末用 session/prompt 的 usage 补齐（减去本回合已报过的输入）。费用一律 0。
+// stepUsage 是这次响应的用量（计划默认 18）：优先读 agy 会话库的 gen_metadata（游标在回合开始前定好）；没有新行时
+// 退到 usage_update.used 作输入，回合末用 session/prompt 的 usage 补齐，逐字段减去本回合已报过的（含经会话库报过的）。
+// 费用一律 0。
 func (s *session) stepUsage(t *turn, final *acp.Usage, end bool) conv.Tokens {
 	if !s.e.genOff.Load() && t.acpID != "" {
-		if s.genCursor == -2 {
-			s.genCursor = s.e.genMax(t.acpID)
-		}
 		tok, rows, last, err := s.e.readGen(t.acpID, s.genCursor)
 		switch {
 		case err != nil:
@@ -178,19 +155,31 @@ func (s *session) stepUsage(t *turn, final *acp.Usage, end bool) conv.Tokens {
 			}
 		case rows > 0:
 			s.genCursor = last
-			t.reported += tok.Input
+			t.reported = addTokens(t.reported, tok)
 			return tok
 		}
 	}
 	var tok conv.Tokens
 	if end && final != nil {
+		r := t.reported
 		tok = conv.Tokens{
-			Input: max(0, int(final.InputTokens)-t.reported), CacheRead: int(final.CachedReadTokens), CacheWrite: int(final.CachedWriteTokens),
-			Output: int(final.OutputTokens), Reasoning: int(final.ThoughtTokens),
+			Input: unreported(final.InputTokens, r.Input), CacheRead: unreported(final.CachedReadTokens, r.CacheRead),
+			CacheWrite: unreported(final.CachedWriteTokens, r.CacheWrite), Output: unreported(final.OutputTokens, r.Output),
+			Reasoning: unreported(final.ThoughtTokens, r.Reasoning),
 		}
 	} else {
 		tok.Input = int(t.used)
 	}
-	t.reported += tok.Input
+	t.reported = addTokens(t.reported, tok)
 	return tok
+}
+
+// unreported 是回合累计 total 里还没报过的部分。
+func unreported(total int64, reported int) int { return max(0, int(total)-reported) }
+
+func addTokens(a, b conv.Tokens) conv.Tokens {
+	return conv.Tokens{
+		Input: a.Input + b.Input, CacheRead: a.CacheRead + b.CacheRead, CacheWrite: a.CacheWrite + b.CacheWrite,
+		Output: a.Output + b.Output, Reasoning: a.Reasoning + b.Reasoning,
+	}
 }

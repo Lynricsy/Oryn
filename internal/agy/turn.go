@@ -15,31 +15,39 @@ import (
 )
 
 // turn 是 agy 里进行中的一个回合。它的事件先进缓冲，由处理请求的 goroutine 取走；挂起期间到达的事件留到下一次请求。
+//
+// 回合持有三样本地资源：这台 orb 的回合名额、父进程的保活引用、挂起中的 MCP 调用。它们只在 finalize 里释放，
+// finalize 只由持有会话 serial 的一方调用（处理请求的 goroutine、无人看管时的收尾、挂起超时、作废），所以有且只有一条收尾路径。
 type turn struct {
 	s       *session
 	conn    *acp.Conn
 	acpID   string
+	gen     uint64 // 开这个回合的请求被准入时的账号代次：账号副作用只认这一代
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wake    chan struct{}
-	endCh   chan struct{}
+	endCh   chan struct{} // agy 那边结束（代表回合的 prompt 返回或绊线）时关闭
+	done    chan struct{} // 本地收尾（finalize）完成时关闭：挂起的 MCP 调用随之放弃
 	settled chan struct{} // 当前这条 session/prompt 落定时关闭
+	// releaseOrb 归还这台 orb 的回合名额（回合挂起期间一直占着，续接复用）。
+	releaseOrb func()
 
 	// 以下由 s.mu 保护。
 	events    []event
-	gen       int // 当前代表回合的 session/prompt 的代号；steer 之后旧的那条返回时不算回合结束
+	prompt    int // 当前代表回合的 session/prompt 的代号；steer 之后旧的那条返回时不算回合结束
 	ended     bool
+	final     bool // 已经 finalize
 	parked    bool
-	detaching bool // 挂起超时，已发 session/cancel
-	holdOff   bool
+	detaching bool // 挂起超时，已在 serial 下发 session/cancel
 	hold      *time.Timer
-	calls     map[string]*pendingCall // 已挂起、等结果的 MCP 调用（按网关的 call id）
-	toolIDs   map[string]bool         // agy 的 tool_call id → 是不是 oryn 的工具
+	holdSeq   int // 每次布置或撤掉挂起计时加一：过期的计时回调认得出自己已作废
+	calls     map[string]*pendingCall
 
-	// 以下只由处理请求的 goroutine 读写。
+	// 以下只由持有 serial 的一方读写。
 	filter   conv.NoticeFilter
-	used     int64 // 最近一次 usage_update.used
-	reported int   // 本回合已经报过的输入
+	stepOut  bool        // 本步（回合开始或上次挂起之后）产出过文本、思考或工具调用
+	used     int64       // 最近一次 usage_update.used
+	reported conv.Tokens // 本回合已经报过的用量（逐字段）
 }
 
 type eventKind int
@@ -80,7 +88,7 @@ func (t *turn) pushLocked(ev event) {
 	}
 }
 
-// endLocked 把回合标成结束（持有 s.mu）。
+// endLocked 把回合标成在 agy 那边结束（持有 s.mu）。
 func (t *turn) endLocked() {
 	if !t.ended {
 		t.ended = true
@@ -105,21 +113,13 @@ func (t *turn) waitEnd(d time.Duration) bool {
 	}
 }
 
-// stopHold 停掉挂起计时（持有 s.mu）。
-func (t *turn) stopHold() {
+// stopHoldLocked 撤掉挂起计时（持有 s.mu）。
+func (t *turn) stopHoldLocked() {
+	t.holdSeq++
 	if t.hold != nil {
 		t.hold.Stop()
 		t.hold = nil
 	}
-}
-
-// stop 结束回合在网关这边的一切：标成结束、停计时、取消进行中的 prompt 调用。
-func (t *turn) stop() {
-	t.s.mu.Lock()
-	t.endLocked()
-	t.stopHold()
-	t.s.mu.Unlock()
-	t.cancel()
 }
 
 // takeCall 取出一个挂起中的调用。
@@ -131,60 +131,171 @@ func (t *turn) takeCall(id string) *pendingCall {
 	return pc
 }
 
-// runPrompt 发一条 session/prompt 并等它返回；它若仍代表回合，返回即回合结束。
-func (t *turn) runPrompt(gen int, blocks []acp.ContentBlock, settled chan struct{}) {
+// finalize 是回合唯一的本地收尾（持有 serial）：标成结束、撤计时、放弃挂起的 MCP 调用、取消进行中的 prompt 调用，
+// 归还 orb 名额与父进程保活引用。可重复调用。
+func (s *session) finalize(t *turn) {
+	s.mu.Lock()
+	if t.final {
+		s.mu.Unlock()
+		return
+	}
+	t.final = true
+	t.endLocked()
+	t.stopHoldLocked()
+	t.calls = nil
+	if s.turn == t {
+		s.turn = nil
+	}
+	s.active.Store(s.serving || s.turn != nil)
+	s.mu.Unlock()
+	close(t.done)
+	t.cancel()
+	if t.releaseOrb != nil {
+		t.releaseOrb()
+	}
+	s.e.unretain()
+}
+
+// runPrompt 发一条 session/prompt 并等它返回；它若仍代表回合，返回即回合结束：结果进缓冲，并安排无人看管时的收尾
+// （有读者时读者先收尾，收尾 goroutine 拿到 serial 后看到已收尾就什么也不做）。
+func (t *turn) runPrompt(seq int, blocks []acp.ContentBlock, settled chan struct{}) {
 	resp, err := t.conn.Prompt(t.ctx, acp.PromptRequest{SessionID: t.acpID, Prompt: blocks})
 	close(settled)
 	s := t.s
 	s.mu.Lock()
-	if gen != t.gen || t.ended {
+	if seq != t.prompt || t.ended {
 		s.mu.Unlock()
 		return
 	}
 	t.endLocked()
-	t.stopHold()
+	t.stopHoldLocked()
 	t.pushLocked(event{kind: evDone, stop: resp.StopReason, usage: resp.Usage, err: err})
-	unattended := !s.serving && s.turn == t
 	s.mu.Unlock()
-	if unattended {
-		go s.unattendedEnd(t)
-	}
+	go s.unattended(t)
 }
 
-// trip 是绊线：原生工具进入运行，取消本轮、本次请求报错（持有 s.mu）。
+// tripLocked 是绊线：原生工具进入运行，取消本轮、本次请求报错（持有 s.mu）。回合随后由读者或无人看管的收尾作废，
+// 这个 ACP 会话不再复用，所以异步发出的 session/cancel 碰不到别的回合。
 func (t *turn) tripLocked(name string) {
 	if t.ended {
 		return
 	}
-	t.gen++ // 之后 prompt 的返回不再算数
+	t.prompt++ // 之后 prompt 的返回不再算数
 	t.endLocked()
-	t.stopHold()
+	t.stopHoldLocked()
 	t.pushLocked(event{kind: evDone, err: conv.NewError(conv.KindUpstream, fmt.Sprintf("agy 试图运行原生工具 %q，已中止本轮并关闭会话", name))})
 	conn, id := t.conn, t.acpID
 	go func() { _ = conn.Cancel(id) }()
-	if !t.s.serving {
-		go t.s.unattendedEnd(t)
-	}
+	go t.s.unattended(t)
 }
 
-// armHold 在回合挂起时开始计时（持有 s.mu）：hold_limit 内没有请求来放行就取消本轮，转为脱钩（计划默认 7）。
+// armHoldLocked 在回合挂起时开始计时（持有 s.mu）：hold_limit 内没有请求来放行就取消本轮，转为脱钩（计划默认 7）。
 func (t *turn) armHoldLocked(d time.Duration) {
-	t.stopHold()
-	t.holdOff = false
-	t.hold = time.AfterFunc(d, func() { t.s.holdExpired(t) })
+	t.stopHoldLocked()
+	seq := t.holdSeq
+	t.hold = time.AfterFunc(d, func() { t.s.expire(t, seq) })
 }
 
-func (s *session) holdExpired(t *turn) {
+// expire 处理挂起超时。全程持有 serial：取消发出、等 agy 确认（旧的 prompt 落定）都在同一把锁里完成，下一次请求
+// 不可能在这期间在同一个 ACP 会话上开新回合，取消也就落不到新回合上。确认期限（settleWait）内没落定就关掉 worker，下次重放。
+func (s *session) expire(t *turn, seq int) {
+	_ = s.lock(context.Background())
+	defer s.e.kick()
+	defer s.unlock()
 	s.mu.Lock()
-	if s.turn != t || t.ended || t.holdOff || !t.parked || t.detaching {
+	if s.turn != t || t.ended || !t.parked || t.holdSeq != seq {
 		s.mu.Unlock()
 		return
 	}
+	t.hold = nil
 	t.detaching = true
 	conn, id := t.conn, t.acpID
 	s.mu.Unlock()
 	s.e.log.Info("antigravity: 挂起超时，取消本轮", "key", s.key)
+	if h := s.e.beforeHoldCancel; h != nil {
+		h(s.key)
+	}
 	_ = conn.Cancel(id)
+	if t.waitEnd(s.e.settleWait) {
+		s.conclude(t)
+		return
+	}
+	s.e.log.Warn("antigravity: 取消后 agy 没有确认，关闭 worker", "key", s.key)
+	s.drop()
+}
+
+// unattended 在回合于两次请求之间结束时收拾它（拿到 serial 后回合仍未收尾才动手）。
+func (s *session) unattended(t *turn) {
+	_ = s.lock(context.Background())
+	s.mu.Lock()
+	pending := s.turn == t && !t.final
+	s.mu.Unlock()
+	if pending {
+		s.conclude(t)
+	}
+	s.unlock()
+	s.e.kick()
+}
+
+// conclude 收拾一个已在 agy 那边结束、没有读者的回合（持有 serial）：缓冲里的事件照样过通知过滤器，错误照样分类并
+// 产生账号副作用（与有读者时同一套判据，见 verdict 与 fail），只是不写响应。挂起超时取消后正常落定的转为脱钩
+// （worker 与账本留着，等迟到的结果）；其余作废，下次重放。
+func (s *session) conclude(t *turn) {
+	s.mu.Lock()
+	evs := t.events
+	t.events = nil
+	s.mu.Unlock()
+	var done *event
+	for i := range evs {
+		ev := evs[i]
+		switch ev.kind {
+		case evText:
+			if t.filter.Push(ev.text) != "" {
+				t.stepOut = true
+			}
+		case evThought, evCall:
+			t.filter.Flush()
+			t.stepOut = true
+		case evDone:
+			done = &ev
+		}
+	}
+	s.finalize(t)
+	if done == nil {
+		s.drop()
+		return
+	}
+	if t.detaching && done.err == nil {
+		return
+	}
+	if failure, trusted, _, _ := s.verdict(t, *done); failure != nil {
+		s.fail(context.Background(), *failure, nil, trusted, t.gen)
+	}
+	s.drop()
+}
+
+// verdict 判定结束了的回合（持有 serial）：结构化的 ACP 错误可信；正文结尾的 `⚠ …` 通知只在本步除它之外什么也没产出时
+// 可信（模型正文里引用的通知不能改全局账号状态）。返回失败（nil = 正常结束）、是否可信、finish_reason 与剩下的正文。
+func (s *session) verdict(t *turn, ev event) (failure *conv.Classified, trusted bool, reason, rest string) {
+	reason = conv.FinishStop
+	if ev.err != nil {
+		c := classify(ev.err)
+		return &c, true, reason, ""
+	}
+	rest, nerr := t.filter.End()
+	if nerr != nil {
+		return nerr, rest == "" && !t.stepOut, reason, ""
+	}
+	switch ev.stop {
+	case acp.StopMaxTokens, acp.StopMaxTurnRequests:
+		reason = conv.FinishLength
+	case acp.StopRefusal:
+		reason = conv.FinishContentFilter
+	case acp.StopCancelled:
+		c := conv.NewError(conv.KindUpstream, "agy 取消了本轮")
+		return &c, false, reason, rest
+	}
+	return nil, false, reason, rest
 }
 
 // ---- agy → 网关 ----
@@ -194,12 +305,10 @@ func (s *session) onUpdate(u acp.SessionUpdate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.turn
-	if t == nil || t.ended {
-		return
-	}
+	live := t != nil && !t.ended
 	switch u.Kind {
 	case acp.UpdateAgentMessageChunk, acp.UpdateAgentThoughtChunk:
-		if u.Content == nil || u.Content.Type != "text" || u.Content.Text == "" {
+		if !live || u.Content == nil || u.Content.Type != "text" || u.Content.Text == "" {
 			return
 		}
 		kind := evText
@@ -208,26 +317,48 @@ func (s *session) onUpdate(u acp.SessionUpdate) {
 		}
 		t.pushLocked(event{kind: kind, text: u.Content.Text})
 	case acp.UpdateUsage:
-		t.pushLocked(event{kind: evUsage, used: u.Used})
+		if live {
+			t.pushLocked(event{kind: evUsage, used: u.Used})
+		}
 	case acp.UpdateToolCall, acp.UpdateToolCallUpdate:
-		name := u.Name
-		if name == "" {
-			name = u.Title
-		}
-		ours, known := t.toolIDs[u.ToolCallID]
-		if name != "" && (u.Kind == acp.UpdateToolCall || !known) {
-			// 认作 oryn 的工具：带 mcp_oryn_ 前缀、_meta 标了 oryn 服务器，或是本会话已知的工具名（agy 的标题写法未经真机确认）
-			srv, _ := u.Meta["mcpServerName"].(string)
-			ts := s.ledger.Meta.Tools
-			ours = strings.HasPrefix(name, conv.ToolPrefix) || srv == conv.MCPServerName || name == conv.CallToolName || (ts != nil && ts.Allows(name))
-			known = true
-			t.toolIDs[u.ToolCallID] = ours
-		}
-		if known && !ours && (u.Status == "in_progress" || u.Status == "completed") {
-			s.e.log.Warn("antigravity: 原生工具进入运行，触发绊线", "key", s.key, "tool", name)
-			t.tripLocked(name)
-		}
+		s.watchToolLocked(u, t, live)
 	}
+}
+
+// watchToolLocked 是绊线（持有 s.mu）：只有带可验证 MCP 来源的工具（agy 起的名字带 mcp_oryn_ 前缀，或 _meta 标了 oryn
+// 服务器）算 oryn 的；裸名字不算，哪怕与调用方声明的工具同名。其余工具（包括没带身份、之前没见过的）一进入运行，
+// 进行中的回合立即中止；重放分块期间（没有回合）记下来，由 seed 报错。
+func (s *session) watchToolLocked(u acp.SessionUpdate, t *turn, live bool) {
+	name := u.Name
+	if name == "" {
+		name = u.Title
+	}
+	srv, _ := u.Meta["mcpServerName"].(string)
+	ours, known := s.toolIDs[u.ToolCallID]
+	if (name != "" || srv != "") && (u.Kind == acp.UpdateToolCall || !known) {
+		ours = strings.HasPrefix(name, conv.ToolPrefix) || srv == conv.MCPServerName
+		known = true
+		s.toolIDs[u.ToolCallID] = ours
+	}
+	if (known && ours) || (u.Status != "in_progress" && u.Status != "completed") {
+		return
+	}
+	s.e.log.Warn("antigravity: 原生工具进入运行，触发绊线", "key", s.key, "tool", name)
+	switch {
+	case live:
+		t.tripLocked(name)
+	case s.seeding && s.seedTrip == "":
+		s.seedTrip = cmpOrUnknown(name)
+		conn, id := s.conn, s.acpID
+		go func() { _ = conn.Cancel(id) }()
+	}
+}
+
+func cmpOrUnknown(name string) string {
+	if name == "" {
+		return "(未具名)"
+	}
+	return name
 }
 
 // permission 只放行本会话、本轮、工具名在已公布集合里的 MCP 调用，其余 reject_once（计划默认 4）。
@@ -260,15 +391,18 @@ type tenantHandler struct {
 
 func (h *tenantHandler) Tools() []mcpbridge.Tool { return h.tools }
 
-// Call 把 agy 的工具调用挂起，翻译成给 omp 的工具调用，等下一次请求带结果来放行。
+const outsideTurn = "This tool call arrived outside an active turn and was not executed."
+
+// Call 把 agy 的工具调用挂起，翻译成给 omp 的工具调用，等下一次请求带结果来放行；回合收尾时放弃。
 func (h *tenantHandler) Call(ctx context.Context, c mcpbridge.Call) (mcpbridge.Result, error) {
 	s := h.s
 	s.mu.Lock()
 	t, tools, noTools := s.turn, s.ledger.Meta.Tools, s.noTools
+	live := t != nil && !t.ended
 	s.mu.Unlock()
 	switch {
-	case t == nil || t.isEnded():
-		return errorResult("This tool call arrived outside an active turn and was not executed."), nil
+	case !live:
+		return errorResult(outsideTurn), nil
 	case noTools:
 		return errorResult(conv.NoToolsResult), nil
 	}
@@ -281,7 +415,7 @@ func (h *tenantHandler) Call(ctx context.Context, c mcpbridge.Call) (mcpbridge.R
 	s.mu.Lock()
 	if s.turn != t || t.ended {
 		s.mu.Unlock()
-		return errorResult("This tool call arrived outside an active turn and was not executed."), nil
+		return errorResult(outsideTurn), nil
 	}
 	t.calls[pc.id] = pc
 	t.pushLocked(event{kind: evCall, call: pc})
@@ -289,6 +423,8 @@ func (h *tenantHandler) Call(ctx context.Context, c mcpbridge.Call) (mcpbridge.R
 	select {
 	case r := <-pc.result:
 		return r, nil
+	case <-t.done:
+		return errorResult("The turn ended before this tool call was answered; it was not executed."), nil
 	case <-ctx.Done():
 		t.takeCall(pc.id)
 		return mcpbridge.Result{}, ctx.Err()
