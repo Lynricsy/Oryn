@@ -1,6 +1,6 @@
 # M50：Antigravity 订阅模型供应商（实施计划）
 
-> 状态：实施中（2026-12-07 定稿、主人批准）。调研见 [`research/research-AntigravityAcp.md`](research/research-AntigravityAcp.md)。主人 2026-12-07 拍板：网关放控制面；上游拒绝提示词用改写应对；单账号；「要能像原生 API provider 一样的全功能实现」。**本计划里凡是关于 `agy` 行为的前提，都只有别人的源码与 issue 作证，没有在真机上跑过**；S0 逐条验证，每条都写了验不过时的退路。
+> 状态：已落地（2026-12-07）。协议见 [`protocol.md`](protocol.md#m50antigravity-订阅模型供应商)「M50：Antigravity 订阅模型供应商」，部署见 [`deploy.md`](deploy.md#16-antigravity-订阅模型供应商m50)「16. Antigravity 订阅模型供应商（M50）」。调研见 [`research/research-AntigravityAcp.md`](research/research-AntigravityAcp.md)。主人 2026-12-07 拍板：网关放控制面；上游拒绝提示词用改写应对；单账号；「要能像原生 API provider 一样的全功能实现」。**本计划里凡是关于 `agy` 行为的前提，都只有别人的源码与 issue 作证，没有在真机上跑过**；S0 逐条验证，每条都写了验不过时的退路。
 
 ## Context
 

@@ -278,6 +278,7 @@ Web、Windows / macOS / Linux、Android、iOS、CLI 与 Chrome 扩展，服务�
 - **设置页**：约 20 个分区按「个人 / 助手与 Agent / 工作区」分组导航，可搜索；「账户」里管理 Passkey（新增、改名、删除）与密码 + 验证器登录（设置、重设、关闭）并重新生成恢复码，「外观」里切换界面语言（同时传给 agent），「控制面」里覆盖运维参数。
 - **图形化 Agent 配置**：技能、子 Agent、模型角色、规则、扩展与 MCP 做成表单，保存后数秒内下发到所有运行中的环境。模型角色可以单独设「失败时回退到」的备用模型链。技能目录、扩展与工具子目录可以管理附属文件，也能把文件夹或 zip 整个导入。
 - **项目级配置**：每个项目另有一层规则与技能，镜像进环境但不写进仓库，`git status` 保持干净；还可以有自己的环境变量与 Git 令牌，只注入本项目的环境，同名时覆盖全局密钥。
+- **Antigravity 订阅模型**：有 Antigravity 订阅时，在「设置 → Antigravity」确认条款风险（Google 的条款不允许这种用法，账号可能被停用）、安装并登录 `agy`，订阅里的模型就像普通 provider 一样出现在模型目录里：任意角色可选、可调思考档位、带工具跑、进统计与回退链；登录凭据只在控制面。账号被 Google 停用时立即熔断，重新登录前不再发任何请求。见 [features.md](docs/features.md#antigravity-订阅模型)。
 - **Hindsight 记忆**：同一项目的线程共享记忆，不同项目互不可见；跨项目的经验要你批准才生效。
 - **GitHub**：环境里 `git` 与 `gh` 免登录；PR 状态与 CI 结果显示在线程页头，评审与 CI 失败回流进线程，在转录里显示为独立的系统卡片，需要留意的事件标色、长正文自动折叠、评论里的图片不自动加载；分诊、PR 评审、发布哨兵三个自动化预设。
 - **SSH 主机**：登记一次，Agent 就能用主机名读写远端文件、并发执行命令；私钥留在控制面，每条命令记审计。
@@ -507,7 +508,7 @@ oryn sandbox ls && oryn sandbox rm $id                       # 列出本机的�
 |---|---|
 | [`docs/features.md`](docs/features.md) | 每项能力的完整行为、边界与约束 |
 | [`docs/deploy-agent.md`](docs/deploy-agent.md) | 给 AI agent 的代部署手册：只问用户必要的信息，其余自行探测、逐步验证，最后交付给用户 |
-| [`docs/deploy.md`](docs/deploy.md) | 生产部署：反代、Portal 证书、网络隔离、协调沙箱、快照与预热池、Sysbox、Runner、Firecracker、Hindsight、SSH 网关；[第 16 节](docs/deploy.md#16-developserverus-本机生产实例)是本机生产实例的入口与维护方式 |
+| [`docs/deploy.md`](docs/deploy.md) | 生产部署：反代、Portal 证书、网络隔离、协调沙箱、快照与预热池、Sysbox、Runner、Firecracker、Hindsight、SSH 网关、[Antigravity 网关](docs/deploy.md#16-antigravity-订阅模型供应商m50)；[第 17 节](docs/deploy.md#17-developserverus-本机生产实例)是本机生产实例的入口与维护方式 |
 | [`docs/desktop.md`](docs/desktop.md) | 桌面客户端：安装、配对、窗口与标题栏、托盘、快捷键、自动更新、App 图标；服务端、桌面与移动 App 的统一发版（`v*`） |
 | [`docs/mobile.md`](docs/mobile.md) | 移动客户端：Android 双包、扫码配对、推送与省电、发版；[附录 A](docs/mobile.md#附录-aios) 是 iOS |
 | [`docs/app-store.md`](docs/app-store.md) | App Store 提交：审核备注模板与演示服务器、「App 隐私」问卷答案、出口合规、隐私政策与支持地址、提交前检查 |
