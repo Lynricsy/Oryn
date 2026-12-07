@@ -6993,6 +6993,8 @@
 			"api_call": "API operation",
 			"follow_topic": "Added a follow-up topic",
 			"add_todo": "Added a project todo",
+			"edit_todo": "Corrected a project todo it added",
+			"remove_todo": "Withdrew a project todo it added",
 			"add_item": "Created an item",
 			"update_item": "Updated an item",
 			"update_profile": "Changed its own identity",

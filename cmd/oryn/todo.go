@@ -12,8 +12,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
 
-// `oryn todo ls|add`：orb 内的 agent 看与加所在项目的待办，经 orbd 本地控制口转成 ctl todo.list / todo.add。
-// 勾选与删除由主人决定，这里不提供。
+// `oryn todo ls|add|edit|rm`：orb 内的 agent 看与加所在项目的待办，并能更正或撤回本线程自己登记、未完成、还没派给线程的那几条；
+// 经 orbd 本地控制口转成 ctl todo.list / todo.add / todo.edit / todo.remove。勾选、删除与改别人登记的待办由主人决定，这里不提供。
 
 var todoCmd = &cobra.Command{
 	Use:   "todo",
@@ -87,6 +87,50 @@ var todoAddCmd = &cobra.Command{
 	},
 }
 
+var todoEditCmd = &cobra.Command{
+	Use:   "edit <id> <text>",
+	Short: "更正本线程登记的一条待办（只限未完成、还没派给线程的）",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		asJSON, _ := cmd.Flags().GetBool("json")
+		caller, err := todoCaller("edit")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(args[1]) == "" {
+			return usageErr("待办内容不能为空")
+		}
+		var res apigen.LinkCtlTodoEditResult
+		p := apigen.LinkCtlTodoEditParams{ThreadID: caller, TodoID: args[0], Text: args[1]}
+		if err := sockCall(cmd.Context(), orbsock.MethodTodoEdit, p, &res, nil); err != nil {
+			return sockErr(err)
+		}
+		if asJSON {
+			return printJSONTo(cmd.OutOrStdout(), res)
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), res.Todo.ID)
+		return nil
+	},
+}
+
+var todoRmCmd = &cobra.Command{
+	Use:   "rm <id>",
+	Short: "撤回本线程登记的一条待办（只限未完成、还没派给线程的）",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		caller, err := todoCaller("rm")
+		if err != nil {
+			return err
+		}
+		var res apigen.LinkCtlOkResult
+		if err := sockCall(cmd.Context(), orbsock.MethodTodoRemove, apigen.LinkCtlTodoRemoveParams{ThreadID: caller, TodoID: args[0]}, &res, nil); err != nil {
+			return sockErr(err)
+		}
+		fmt.Fprintln(cmd.ErrOrStderr(), "已撤回待办", args[0])
+		return nil
+	},
+}
+
 // todoCaller 返回调用方线程；不在 orb 内时是调用错误。
 func todoCaller(sub string) (string, error) {
 	if !inOrb() {
@@ -115,6 +159,7 @@ func init() {
 	todoLsCmd.Flags().Bool("all", false, "包括已完成的")
 	todoLsCmd.Flags().Bool("json", false, "以 JSON 输出结果")
 	todoAddCmd.Flags().Bool("json", false, "以 JSON 输出结果")
-	todoCmd.AddCommand(todoLsCmd, todoAddCmd)
+	todoEditCmd.Flags().Bool("json", false, "以 JSON 输出结果")
+	todoCmd.AddCommand(todoLsCmd, todoAddCmd, todoEditCmd, todoRmCmd)
 	root.AddCommand(todoCmd)
 }

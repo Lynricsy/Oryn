@@ -11,12 +11,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/todos"
 )
 
-// fakeTodos 记录 Add 的输入，按 addErr 返回错误。
+// fakeTodos 记录 Add / EditOwn / RemoveOwn 的输入，按 addErr / fixErr 返回错误。
 type fakeTodos struct {
 	list   []apigen.ProjectTodo
 	adds   []todos.AddInput
+	fixes  []string // "<edit|remove> <项目> <线程> <待办>[ <文本>]"
 	projs  []string
 	addErr error
+	fixErr error
 }
 
 func (f *fakeTodos) List(_ context.Context, projectID string) ([]apigen.ProjectTodo, error) {
@@ -31,6 +33,22 @@ func (f *fakeTodos) Add(_ context.Context, projectID string, in todos.AddInput) 
 	f.projs = append(f.projs, projectID)
 	f.adds = append(f.adds, in)
 	return apigen.ProjectTodo{ID: "ptd_new", Text: in.Text, Origin: in.Origin}, nil
+}
+
+func (f *fakeTodos) EditOwn(_ context.Context, projectID, threadID, id, text string) (apigen.ProjectTodo, error) {
+	if f.fixErr != nil {
+		return apigen.ProjectTodo{}, f.fixErr
+	}
+	f.fixes = append(f.fixes, "edit "+projectID+" "+threadID+" "+id+" "+text)
+	return apigen.ProjectTodo{ID: id, Text: text, Origin: apigen.ProjectTodoOriginAgent}, nil
+}
+
+func (f *fakeTodos) RemoveOwn(_ context.Context, projectID, threadID, id string) error {
+	if f.fixErr != nil {
+		return f.fixErr
+	}
+	f.fixes = append(f.fixes, "remove "+projectID+" "+threadID+" "+id)
+	return nil
 }
 
 // setAutomation 把 orb 标为全自动入口建立的。
@@ -119,5 +137,72 @@ func TestOnTodoList(t *testing.T) {
 
 	e.setAutomation(x)
 	_, err = list(x, th.ID)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+}
+
+func TestOnTodoEditAndRemove(t *testing.T) {
+	e := newEnv(t, true)
+	ft := &fakeTodos{}
+	e.c.SetTodos(ft)
+	x, y := e.newOrb(), e.newOrb()
+	prj := e.project("p")
+	th := e.threadOn(x, "", prj, "")
+	edit := func(orb, thread string) (any, error) {
+		return e.c.onTodoEdit(e.ctx, orb, raw(apigen.LinkCtlTodoEditParams{ThreadID: thread, TodoID: "ptd_x", Text: "改对了"}))
+	}
+	remove := func(orb, thread string) (any, error) {
+		return e.c.onTodoRemove(e.ctx, orb, raw(apigen.LinkCtlTodoRemoveParams{ThreadID: thread, TodoID: "ptd_x"}))
+	}
+
+	res, err := edit(x, th.ID)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.LinkCtlTodoEditResult{Todo: apigen.ProjectTodo{ID: "ptd_x", Text: "改对了", Origin: apigen.ProjectTodoOriginAgent}}, res)
+	res, err = remove(x, th.ID)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.LinkCtlOkResult{Ok: true}, res)
+	assert.Equal(t, []string{"edit " + prj + " " + th.ID + " ptd_x 改对了", "remove " + prj + " " + th.ID + " ptd_x"}, ft.fixes,
+		"归属检查交给服务：项目与线程都取调用方的")
+	acts := e.actions()
+	require.Len(t, acts, 2)
+	var names []string
+	for _, a := range acts {
+		names = append(names, a.Action)
+		assert.Equal(t, string(apigen.ActorKindAgent), a.ActorKind)
+		assert.Equal(t, th.ID, deref(a.ActorThreadID))
+		assert.True(t, a.Ok)
+	}
+	assert.ElementsMatch(t, []string{string(apigen.ActionEditTodo), string(apigen.ActionRemoveTodo)}, names)
+
+	// 别的 orb：forbidden，不记审计
+	_, err = edit(y, th.ID)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	_, err = remove(y, th.ID)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	assert.Len(t, e.actions(), 2)
+
+	// 不是自己登记的：服务的 forbidden 原样透传，并记失败的审计
+	ft.fixErr = &todos.Error{Code: todos.CodeForbidden, Message: "only todos added by this thread can be edited or removed here"}
+	_, err = edit(x, th.ID)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	_, err = remove(x, th.ID)
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	assert.Len(t, e.actions(), 4)
+	ft.fixErr = nil
+
+	// edit 与 remove 合计每线程 10 次 / 10 分钟（上面已用掉 4 次），与 todo.add 的额度分开
+	for i := range 6 {
+		_, err := remove(x, th.ID)
+		require.NoError(t, err, i)
+	}
+	_, err = edit(x, th.ID)
+	assert.Equal(t, CodeRateLimited, ctlCode(t, err))
+	_, err = e.c.onTodoAdd(e.ctx, x, raw(apigen.LinkCtlTodoAddParams{ThreadID: th.ID, Text: "还能加"}))
+	require.NoError(t, err)
+
+	// 全自动 orb：forbidden
+	z := e.newOrb()
+	auto := e.threadOn(z, "", prj, "")
+	e.setAutomation(z)
+	_, err = edit(z, auto.ID)
 	assert.Equal(t, CodeForbidden, ctlCode(t, err))
 }

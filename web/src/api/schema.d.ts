@@ -15650,7 +15650,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -17943,8 +17943,9 @@ export interface components {
          *     `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
          *     `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
          *     控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-         *     `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-         *     `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+         *     `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+         *     `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+         *     `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
          *     `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
          *     `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
          *     `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -17958,7 +17959,7 @@ export interface components {
          *     runner 回 `not_supported`，协调宿主与沙箱回 `unknown_method`）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -18264,6 +18265,25 @@ export interface components {
         };
         LinkCtlTodoAddResult: {
             todo: components["schemas"]["ProjectTodo"];
+        };
+        /**
+         * @description orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
+         *     其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
+         *     控制面只校验它属于发起 link 的 orb：防误改，同一 orb 的线程之间不是安全边界。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
+         *     40 次 / 24 小时，超出 → `rate_limited`。
+         */
+        LinkCtlTodoEditParams: {
+            threadId: components["schemas"]["ThreadId"];
+            todoId: components["schemas"]["ProjectTodoId"];
+            text: string;
+        };
+        LinkCtlTodoEditResult: {
+            todo: components["schemas"]["ProjectTodo"];
+        };
+        /** @description orbd→orynd：撤回调用方线程自己登记的一条待办（限制与限速同 `todo.edit`），结果 `LinkCtlOkResult`。 */
+        LinkCtlTodoRemoveParams: {
+            threadId: components["schemas"]["ThreadId"];
+            todoId: components["schemas"]["ProjectTodoId"];
         };
         /**
          * @description orbd→orynd（M36）：列出 orb 内 agent 可以选用的浏览器 Profile。调用方线程须属于本 orb、`kind = work`、未归档，否则 `forbidden`。

@@ -14,6 +14,8 @@ import (
 type Todos interface {
 	List(ctx context.Context, projectID string) ([]apigen.ProjectTodo, error)
 	Add(ctx context.Context, projectID string, in todos.AddInput) (apigen.ProjectTodo, error)
+	EditOwn(ctx context.Context, projectID, threadID, id, text string) (apigen.ProjectTodo, error)
+	RemoveOwn(ctx context.Context, projectID, threadID, id string) error
 }
 
 // SetTodos 设置项目待办服务；须在服务对外可用之前调用。未设置时 orb 内 todo.* 回 coordinator_unavailable。
@@ -89,4 +91,49 @@ func (s *Service) onTodoAdd(ctx context.Context, orbID string, params json.RawMe
 		return nil, todoCtlErr(aerr)
 	}
 	return apigen.LinkCtlTodoAddResult{Todo: todo}, nil
+}
+
+// onTodoEdit 改调用方线程自己登记的一条待办（能改哪些由待办服务把关），与 todo.remove 合计限速并记审计。
+func (s *Service) onTodoEdit(ctx context.Context, orbID string, params json.RawMessage) (_ any, err error) {
+	var p apigen.LinkCtlTodoEditParams
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	c, err := s.todoCaller(ctx, orbID, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionEditTodo), c.ID, "", p.TodoID+" "+p.Text, err)
+	}()
+	if !s.lim.allow(c.ID+"|todo_fix", s.cfg.Now(), todoFixRules) {
+		return nil, ctlErr(CodeRateLimited, "editing or removing project todos is limited to 10 per 10 minutes and 40 per 24 hours per thread")
+	}
+	todo, eerr := s.todos.EditOwn(ctx, *c.ProjectID, c.ID, p.TodoID, p.Text)
+	if eerr != nil {
+		return nil, todoCtlErr(eerr)
+	}
+	return apigen.LinkCtlTodoEditResult{Todo: todo}, nil
+}
+
+// onTodoRemove 撤回调用方线程自己登记的一条待办（能撤哪些由待办服务把关），与 todo.edit 合计限速并记审计。
+func (s *Service) onTodoRemove(ctx context.Context, orbID string, params json.RawMessage) (_ any, err error) {
+	var p apigen.LinkCtlTodoRemoveParams
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	c, err := s.todoCaller(ctx, orbID, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionRemoveTodo), c.ID, "", p.TodoID, err)
+	}()
+	if !s.lim.allow(c.ID+"|todo_fix", s.cfg.Now(), todoFixRules) {
+		return nil, ctlErr(CodeRateLimited, "editing or removing project todos is limited to 10 per 10 minutes and 40 per 24 hours per thread")
+	}
+	if rerr := s.todos.RemoveOwn(ctx, *c.ProjectID, c.ID, p.TodoID); rerr != nil {
+		return nil, todoCtlErr(rerr)
+	}
+	return apigen.LinkCtlOkResult{Ok: true}, nil
 }
