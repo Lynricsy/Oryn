@@ -12,10 +12,10 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Entry } from "../api/client";
+import type { Entry, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { PublicShare } from "../share/feed";
-import { resetThreadStores } from "../state/stores";
+import { indexStore, resetThreadStores } from "../state/stores";
 import { ATTACHMENT_POLL_MS, SharePage, usedAgentNames } from "./SharePage";
 
 const SLUG = "fedcba9876543210fedcba9876543210";
@@ -155,6 +155,53 @@ describe("SharePage", () => {
 		for (const u of urls) expect(u.startsWith("/api/v1/public/")).toBe(true);
 		expect(urls).not.toContain("/api/v1/me");
 		expect(urls).not.toContain("/api/v1/ws-ticket");
+	});
+
+	it("agent 消息的来源：SPA 残留索引里有发起方 Bot 线程也不读，不请求私有的 Bot 接口", async () => {
+		const SENDER = "T-01a24f8e-0000-7000-8000-000000000001";
+		indexStore.getState().upsertThread({
+			id: SENDER,
+			title: "Main",
+			titleSource: "user",
+			state: "idle",
+			stateChangedAt: 0,
+			pinned: false,
+			labels: [],
+			unread: false,
+			createdAt: 0,
+			updatedAt: 0,
+			kind: "assistant",
+			main: true,
+			botId: "bot_ops",
+		} as unknown as Thread);
+		stubFetch((path) => {
+			if (path === `/api/v1/public/shares/${SLUG}`) return Response.json(SHARE);
+			if (path === `/api/v1/public/shares/${SLUG}/entries`)
+				return Response.json({
+					entries: [
+						entry(
+							1,
+							"user",
+							`[Oryn message from assistant "" (${SENDER}) — sent by an agent, not typed by the owner]\n查一下代理`,
+						),
+						entry(2, "assistant", "好"),
+					],
+					hasMore: false,
+					lastSeq: 2,
+					leafEntryId: "e2",
+				});
+			return Response.json({ code: "unauthorized" }, { status: 401 });
+		});
+		try {
+			renderAt(SLUG);
+			expect(await screen.findByText("查一下代理")).toBeInTheDocument();
+			expect(
+				screen.getByText("来自全局助手 · 由 agent 发送"),
+			).toBeInTheDocument();
+			for (const u of urls) expect(u.startsWith("/api/v1/public/")).toBe(true);
+		} finally {
+			indexStore.getState().removeThread(SENDER);
+		}
 	});
 
 	it("写作块与改稿芯片：改稿块不显示原始标签；写作块只读、不请求改稿接口", async () => {
