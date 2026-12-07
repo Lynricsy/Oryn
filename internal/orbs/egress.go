@@ -313,6 +313,13 @@ type Antigravity interface {
 // SetAntigravity 设置内置模型网关（M50）；须在服务对外可用之前调用。
 func (s *Service) SetAntigravity(a Antigravity) { s.antigravity = a }
 
+// forgetAntigravity 在 orb（含 Runner 的 orb）删除后通知网关清掉它名下的会话；没有网关时不做事。
+func (s *Service) forgetAntigravity(orbID string) {
+	if s.antigravity != nil {
+		s.antigravity.ForgetOrb(orbID)
+	}
+}
+
 // Antigravity 实现 egress.AntigravityLookup。
 func (r egressResolver) Antigravity() http.Handler {
 	if r.s.antigravity == nil {

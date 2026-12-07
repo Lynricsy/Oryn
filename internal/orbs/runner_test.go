@@ -148,6 +148,8 @@ func nextTimer(t *testing.T, ch <-chan func()) func() {
 
 func TestRunnerLifecycle(t *testing.T) {
 	h := newHarnessRun(t, newFakeDriver(), fakeSetup{}, nil, false)
+	agy := &forgetRecorder{}
+	h.svc.SetAntigravity(agy)
 	timers := captureTimers(h.svc)
 	ctx := context.Background()
 
@@ -261,6 +263,7 @@ func TestRunnerLifecycle(t *testing.T) {
 	require.NoError(t, h.svc.DeleteRunner(ctx, r.ID))
 	h.waitState(r.OrbID, StateDeleted, time.Second)
 	require.Eventually(t, func() bool { return !h.svc.Connected(r.OrbID) }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{r.OrbID}, agy.forgotten(), "Runner 删除后网关清掉它名下的会话（M50）")
 	code, _ = whoami(t, h.svc, tok)
 	assert.Equal(t, http.StatusUnauthorized, code)
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)

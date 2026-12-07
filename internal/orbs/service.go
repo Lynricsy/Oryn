@@ -1678,9 +1678,7 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 		if _, moved, _ := s.transition(ctx, orbID, StateDeleting, StateDeleted, detail); moved {
 			s.Kick(orbID, "orb deleted")
 			s.closeEgress(orbID)
-			if s.antigravity != nil {
-				s.antigravity.ForgetOrb(orbID)
-			}
+			s.forgetAntigravity(orbID)
 			s.dropSetupLogs(orbID)
 			s.dropPortalState(ctx, orbID)
 			if err := s.st.Q.DeleteOrbDesktop(ctx, orbID); err != nil {

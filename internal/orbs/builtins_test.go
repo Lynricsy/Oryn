@@ -3,6 +3,9 @@ package orbs
 import (
 	"context"
 	"encoding/base64"
+	"net/http"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +16,26 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
+
+// forgetRecorder 是记下 ForgetOrb 调用的 Antigravity 网关替身。
+type forgetRecorder struct {
+	mu   sync.Mutex
+	orbs []string
+}
+
+func (*forgetRecorder) Handler() http.Handler { return http.NotFoundHandler() }
+
+func (f *forgetRecorder) ForgetOrb(orbID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.orbs = append(f.orbs, orbID)
+}
+
+func (f *forgetRecorder) forgotten() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.orbs)
+}
 
 // M50：内置 provider 在工作 orb、不可信 orb 与协调宿主的 setup 里都注入 models.yml（地址各按自己的代理端口），
 // 出站策略里是 Builtin 路由；Builtins 返回空时什么都不加。
