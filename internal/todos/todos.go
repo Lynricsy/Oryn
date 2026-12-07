@@ -320,7 +320,8 @@ func (s *Service) RemoveOwn(ctx context.Context, projectID, threadID, id string)
 
 // ownOpen 读一条 orb 内 agent 可以自行更正的待办：该线程登记的（origin = agent、sourceThreadId = threadID）、未完成、
 // 还没有线程承接。别人登记的、已完成的、已派给线程的 → forbidden（勾选、删除与改别人的待办由主人决定）；不存在 → not_found。
-// 在写入的同一事务里检查，并发的勾选或派发不会被越过。
+// 在写入的同一事务里检查，并发的勾选或派发不会被越过。threadID 是调用方声明的线程（orb 内可改的 ORYN_THREAD_ID，
+// 控制面只校验它属于本 orb）：这里防的是误改，同一 orb 的线程之间不是安全边界；隔离靠 orb 与 origin。
 func ownOpen(ctx context.Context, q *db.Queries, projectID, threadID, id string) (db.ProjectTodo, error) {
 	cur, err := q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
 	if errors.Is(err, sql.ErrNoRows) {

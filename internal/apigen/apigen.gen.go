@@ -13157,7 +13157,8 @@ type LinkCtlTodoAddResult struct {
 }
 
 // LinkCtlTodoEditParams orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
-// 其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
+// 其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
+// 控制面只校验它属于发起 link 的 orb：防误改，同一 orb 的线程之间不是安全边界。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
 // 40 次 / 24 小时，超出 → `rate_limited`。
 type LinkCtlTodoEditParams struct {
 	Text string `json:"text"`
