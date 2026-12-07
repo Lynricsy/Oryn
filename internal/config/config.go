@@ -395,6 +395,9 @@ type BrowserProxy struct {
 	MaxTunnels       int `yaml:"max_tunnels"`
 	// TunnelIdle 是隧道两个方向都没有数据多久后回收。
 	TunnelIdle Duration `yaml:"tunnel_idle"`
+	// GeoIPDB 是 MaxMind DB 格式城市库（要带 location.time_zone，如 GeoLite2 City）的绝对路径：桌面 Chromium
+	// 按出口 IP 查到的时区在下次启动时生效（desktop.proxy 的 timezone）。空 = 不查，浏览器沿用镜像的 UTC。
+	GeoIPDB string `yaml:"geoip_db"`
 }
 
 // browserPolicyConns 是镜像策略 images/orb/chromium-policy.json 的 MaxConnectionsPerProxy：
@@ -419,6 +422,9 @@ func (b BrowserProxy) validate() []error {
 	}
 	if d := b.TunnelIdle.D(); d < time.Minute {
 		errs = append(errs, fmt.Errorf("browser_proxy.tunnel_idle %s 至少为 1m", d))
+	}
+	if b.GeoIPDB != "" && !filepath.IsAbs(b.GeoIPDB) {
+		errs = append(errs, fmt.Errorf("browser_proxy.geoip_db %q 必须是绝对路径", b.GeoIPDB))
 	}
 	return errs
 }

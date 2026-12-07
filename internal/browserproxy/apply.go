@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -16,21 +17,68 @@ import (
 // wakeWait 是 setOrbDesktopProxy 唤醒 orb 后等它可用的上限（同桌面接口）。
 const wakeWait = 25 * time.Second
 
-// Effective 计算 orb 桌面 Chromium 的有效出口：临时覆盖 > Profile 绑定 > 直连（orbs.ResolveDesktopProxy）。
-// 返回 desktop.proxy 的参数与所选代理的行；直连，或所选代理已不存在时行为 nil（后者参数仍是 mode=proxy、没有名字，
-// orynd 拒绝隧道 proxy_missing，失败关闭）。
+// Effective 计算 orb 桌面 Chromium 的有效出口：临时覆盖 > Profile 绑定 > 直连（orbs.ResolveDesktopProxy），并带上出口
+// 所在地的时区（exitTimezone）。返回 desktop.proxy 的参数与所选代理的行；直连，或所选代理已不存在时行为 nil（后者参数仍是
+// mode=proxy、没有名字，orynd 拒绝隧道 proxy_missing，失败关闭）。
 func (s *Service) Effective(ctx context.Context, orbID string) (apigen.LinkCtlDesktopProxyParams, *db.BrowserProxy, error) {
 	r, err := orbs.ResolveDesktopProxy(ctx, s.st.Q, orbID)
 	if err != nil {
 		return apigen.LinkCtlDesktopProxyParams{}, nil, err
 	}
+	r.Params.Timezone = s.exitTimezone(orbID, r.Params.Mode, r.Proxy)
 	return r.Params, r.Proxy, nil
 }
 
-// Resolver 是给 orbs.SetDesktopProxyResolver 的有效出口计算（hello 时同步下发）。
+// Resolver 是给 orbs.SetDesktopProxyResolver 的有效出口计算（hello 时同步下发）。助手的电脑与 box 不能选出口：
+// 固定直连，只带上按 link 来源 IP 查到的时区。
 func (s *Service) Resolver(ctx context.Context, orbID string) (apigen.LinkCtlDesktopProxyParams, error) {
+	orb, err := s.orbs.Get(ctx, orbID)
+	if err != nil {
+		return apigen.LinkCtlDesktopProxyParams{}, err
+	}
+	if !orbs.DesktopProxyKind(orb) {
+		p := apigen.LinkCtlDesktopProxyParams{Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault}
+		p.Timezone = s.exitTimezone(orbID, p.Mode, nil)
+		return p, nil
+	}
 	p, _, err := s.Effective(ctx, orbID)
 	return p, err
+}
+
+// exitTimezone 查有效出口所在地的时区（desktop.proxy 的 timezone）：代理模式取所选代理最近一次测试得到的出口 IP，
+// 直连取 orb 连控制面的来源 IP（orb 出网 IP 的近似）。只查公网单播地址；没配城市库、没有 IP 或查不到时为 nil。
+func (s *Service) exitTimezone(orbID string, mode apigen.LinkCtlDesktopProxyMode, proxy *db.BrowserProxy) *string {
+	if s.cfg.Timezone == nil {
+		return nil
+	}
+	var ip netip.Addr
+	switch {
+	case mode == apigen.LinkCtlDesktopProxyModeProxy:
+		if proxy == nil || proxy.LastTestIp == nil {
+			return nil
+		}
+		a, err := netip.ParseAddr(*proxy.LastTestIp)
+		if err != nil {
+			return nil
+		}
+		ip = a
+	case s.orbs != nil:
+		a, ok := s.orbs.LinkRemoteIP(orbID)
+		if !ok {
+			return nil
+		}
+		ip = a
+	default:
+		return nil
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return nil
+	}
+	if tz := s.cfg.Timezone(ip); tz != "" {
+		return &tz
+	}
+	return nil
 }
 
 // push 按当前有效出口重新下发：先关掉控制面这边该 orb 的全部隧道（之后的隧道按新配置拨），再发 desktop.proxy
@@ -92,6 +140,39 @@ func (s *Service) applyProxyUsers(ctx context.Context, proxyID string) {
 	}
 	for _, id := range ids {
 		_ = s.Apply(ctx, id)
+	}
+}
+
+// resendProxyUsers 在代理测出的出口 IP 变了之后，给有效出口用到它的普通 orb 重新下发 desktop.proxy，只为更新时区：
+// (mode, proxyName) 没变，orbd 不断开连接，这里也不关隧道。orb 不在线或 orbd 不支持时跳过，下次 hello 按当时的 IP 下发。
+func (s *Service) resendProxyUsers(ctx context.Context, proxyID string) {
+	if s.orbs == nil || s.cfg.Timezone == nil {
+		return
+	}
+	ids, err := s.st.Q.ListOrbDesktopsUsingProxy(ctx, proxyID)
+	if err != nil {
+		slog.Warn("列出使用代理的 orb 失败", "proxy", proxyID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		orb, err := s.orbs.Get(ctx, id)
+		if err != nil {
+			slog.Warn("读取 orb 失败", "orb", id, "err", err)
+			continue
+		}
+		if !orbs.DesktopProxyKind(orb) {
+			continue
+		}
+		p, _, err := s.Effective(ctx, id)
+		if err != nil {
+			slog.Warn("计算桌面浏览器出口失败", "orb", id, "err", err)
+			continue
+		}
+		switch err := s.orbs.SendDesktopProxy(ctx, id, p); {
+		case err == nil, errors.Is(err, orbs.ErrOrbNotReady), errors.Is(err, orbs.ErrOrbdOutdated):
+		default:
+			slog.Warn("下发桌面浏览器出口时区失败", "orb", id, "err", err)
+		}
 	}
 }
 

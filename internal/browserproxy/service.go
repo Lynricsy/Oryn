@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -43,6 +44,8 @@ type Config struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// RootCAs 校验 https 代理与 ip_echo_url 的证书；nil 用系统根证书。测试钩子。
 	RootCAs *x509.CertPool
+	// Timezone 按公网 IP 查所在地的 IANA 时区（geoip.DB.Timezone），查不到为空串；nil = 不查（desktop.proxy 不带 timezone）。
+	Timezone func(netip.Addr) string
 }
 
 // Orbs 是本包用到的 orb 服务（*orbs.Service；测试替身）。
@@ -52,6 +55,8 @@ type Orbs interface {
 	LiveFeatures(orbID string) (features []string, ok bool)
 	EnsureUsable(ctx context.Context, orbID, feature string, wake bool, wait time.Duration) error
 	SendDesktopProxy(ctx context.Context, orbID string, p apigen.LinkCtlDesktopProxyParams) error
+	// LinkRemoteIP 返回 orb 当前 link 的来源 IP；没有 link 或不是 IP 时 ok 为假。
+	LinkRemoteIP(orbID string) (netip.Addr, bool)
 	RefreshDesktop(ctx context.Context, orbID string)
 }
 

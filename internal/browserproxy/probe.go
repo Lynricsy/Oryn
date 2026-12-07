@@ -27,7 +27,8 @@ const maxEchoBody = 64 << 10
 // CodeEchoFailed 是隧道已建好、但回显请求失败或正文里没有 IP。
 const CodeEchoFailed = "ip_echo_failed"
 
-// Test 经代理访问 browser_proxy.ip_echo_url（TLS 加 GET）得到出口 IP，结果写进 last_test_*。
+// Test 经代理访问 browser_proxy.ip_echo_url（TLS 加 GET）得到出口 IP，结果写进 last_test_*。出口 IP 变了（含测试失败
+// 清掉）时给用到这个代理的 orb 重新下发出口时区（resendProxyUsers）。
 // 连不通不是错误：结果在 ok / error 里；只有代理不存在或读写库失败才返回 error。
 func (s *Service) Test(ctx context.Context, id string) (apigen.BrowserProxyTestResult, error) {
 	p, err := get(ctx, s.st.Q, id)
@@ -55,6 +56,9 @@ func (s *Service) Test(ctx context.Context, id string) (apigen.BrowserProxyTestR
 	}
 	if _, err := s.st.Q.SetBrowserProxyTest(ctx, arg); err != nil {
 		return apigen.BrowserProxyTestResult{}, err
+	}
+	if derefStr(arg.Ip) != derefStr(p.LastTestIp) {
+		s.resendProxyUsers(ctx, id)
 	}
 	if res.Ok {
 		slog.Info("浏览器出口代理测试通过", "proxy", id, "name", p.Name, "exitIp", ip, "latencyMs", res.LatencyMs)

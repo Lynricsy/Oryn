@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +37,8 @@ type fakeOrbs struct {
 	sendErr   error
 	ensureErr error
 	refreshed []string
+	// remote 是各 orb 的 link 来源 IP（LinkRemoteIP）。
+	remote map[string]netip.Addr
 }
 
 func (f *fakeOrbs) Get(ctx context.Context, orbID string) (db.Orb, error) {
@@ -81,6 +84,13 @@ func (f *fakeOrbs) RefreshDesktop(_ context.Context, orbID string) {
 	f.mu.Unlock()
 }
 
+func (f *fakeOrbs) LinkRemoteIP(orbID string) (netip.Addr, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ip, ok := f.remote[orbID]
+	return ip, ok
+}
+
 func (f *fakeOrbs) sentTo(orbID string) []apigen.LinkCtlDesktopProxyParams {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -106,7 +116,7 @@ type streamEnv struct {
 func newStreamEnv(t *testing.T, mod func(*Config)) *streamEnv {
 	e := newEnv(t, mod)
 	require.NoError(t, e.st.Q.CreateProvider(e.ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
-	fo := &fakeOrbs{st: e.st, features: map[string][]string{}, sent: map[string][]apigen.LinkCtlDesktopProxyParams{}}
+	fo := &fakeOrbs{st: e.st, features: map[string][]string{}, sent: map[string][]apigen.LinkCtlDesktopProxyParams{}, remote: map[string]netip.Addr{}}
 	e.svc.orbs = fo
 	return &streamEnv{env: e, orbs: fo, backend: tcpEcho(t)}
 }
@@ -274,6 +284,58 @@ func TestEffective(t *testing.T) {
 	gone := ids.BrowserProxy()
 	e.override(orb, &gone)
 	check(apigen.LinkCtlDesktopProxyModeProxy, "", apigen.OrbDesktopProxySourceOverride, "")
+}
+
+// 出口时区：代理模式按所选代理最近一次测试的出口 IP，直连按 orb 的 link 来源 IP；只查公网地址；没配城市库时不带。
+// 助手的电脑与 box 不能选出口：Resolver 固定直连（不看覆盖），带 link 来源 IP 的时区。
+func TestEffectiveTimezone(t *testing.T) {
+	zones := map[string]string{"203.0.113.7": "America/Los_Angeles", "198.51.100.9": "Europe/Berlin", "10.0.0.5": "Asia/Tokyo"}
+	e := newStreamEnv(t, func(c *Config) { c.Timezone = func(ip netip.Addr) string { return zones[ip.String()] } })
+	home, _ := e.httpProxy("家里", "", "")
+	orb := e.liveOrb()
+	tz := func(id string) *string {
+		t.Helper()
+		p, err := e.svc.Resolver(e.ctx, id)
+		require.NoError(t, err)
+		return p.Timezone
+	}
+	setRemote := func(id, ip string) { e.orbs.with(func(f *fakeOrbs) { f.remote[id] = netip.MustParseAddr(ip) }) }
+
+	assert.Nil(t, tz(orb), "直连且没有 link 来源 IP")
+	setRemote(orb, "198.51.100.9")
+	assert.Equal(t, new("Europe/Berlin"), tz(orb))
+	setRemote(orb, "::ffff:198.51.100.9")
+	assert.Equal(t, new("Europe/Berlin"), tz(orb), "IPv4 映射地址按 IPv4 查")
+	setRemote(orb, "10.0.0.5")
+	assert.Nil(t, tz(orb), "私有地址不查")
+
+	setRemote(orb, "198.51.100.9")
+	e.override(orb, &home)
+	assert.Nil(t, tz(orb), "代理还没测出出口 IP：不退回 link 来源")
+	_, err := e.st.DB.ExecContext(e.ctx, "UPDATE browser_proxies SET last_test_ip = ? WHERE id = ?", "203.0.113.7", home)
+	require.NoError(t, err)
+	assert.Equal(t, new("America/Los_Angeles"), tz(orb), "代理模式按代理的出口 IP")
+	p, _, err := e.svc.Effective(e.ctx, orb)
+	require.NoError(t, err)
+	assert.Equal(t, new("America/Los_Angeles"), p.Timezone, "Effective 与 Resolver 一致")
+
+	box := e.orb("ready", "")
+	_, err = e.st.DB.ExecContext(e.ctx, "UPDATE orbs SET box = 1 WHERE id = ?", box)
+	require.NoError(t, err)
+	e.override(box, &home)
+	setRemote(box, "198.51.100.9")
+	p, err = e.svc.Resolver(e.ctx, box)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.LinkCtlDesktopProxyParams{
+		Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault, Timezone: new("Europe/Berlin"),
+	}, p, "box 固定直连，不看覆盖")
+
+	plain := newStreamEnv(t, nil)
+	other := plain.liveOrb()
+	plain.orbs.with(func(f *fakeOrbs) { f.remote[other] = netip.MustParseAddr("198.51.100.9") })
+	p, err = plain.svc.Resolver(plain.ctx, other)
+	require.NoError(t, err)
+	assert.Nil(t, p.Timezone, "没配城市库时不带时区")
 }
 
 // browser_proxy 流：只接受带 browser-proxy 的普通 orb；直连时 proxy_off；代理已删除 proxy_missing；D4 目标拒绝；

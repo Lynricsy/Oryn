@@ -854,6 +854,12 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	}
 	env := d.env()
 	env["DISPLAY"] = d.disp()
+	// 出口时区（desktop.proxy 的 timezone）只在这里生效：出口热切换不重启浏览器，新时区等下次启动。没有时沿用镜像的 TZ。
+	if bp := d.r.browserProxy; bp != nil {
+		if tz := bp.timezone(); tz != "" {
+			env["TZ"] = tz
+		}
+	}
 	// 先把 dirty 落进标记再起浏览器：之后浏览器写进 Profile 的改动，orbd 重启后仍算未保存
 	d.persistDirty(true)
 	devPort, err := devtoolsPortArg()
