@@ -809,12 +809,14 @@ const (
 	ActionDeleteSpace         AutomationActionAction = "delete_space"
 	ActionDeleteThread        AutomationActionAction = "delete_thread"
 	ActionDeleteTrigger       AutomationActionAction = "delete_trigger"
+	ActionEditTodo            AutomationActionAction = "edit_todo"
 	ActionFollowTopic         AutomationActionAction = "follow_topic"
 	ActionForkThread          AutomationActionAction = "fork_thread"
 	ActionGateReview          AutomationActionAction = "gate_review"
 	ActionPauseOrb            AutomationActionAction = "pause_orb"
 	ActionPublishArtifact     AutomationActionAction = "publish_artifact"
 	ActionPutThreadFile       AutomationActionAction = "put_thread_file"
+	ActionRemoveTodo          AutomationActionAction = "remove_todo"
 	ActionRevokeShare         AutomationActionAction = "revoke_share"
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
@@ -882,6 +884,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionDeleteTrigger:
 		return true
+	case ActionEditTodo:
+		return true
 	case ActionFollowTopic:
 		return true
 	case ActionForkThread:
@@ -893,6 +897,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionPublishArtifact:
 		return true
 	case ActionPutThreadFile:
+		return true
+	case ActionRemoveTodo:
 		return true
 	case ActionRevokeShare:
 		return true
@@ -2602,7 +2608,9 @@ const (
 	MethodThreadPull          LinkCtlMethod = "thread.pull"
 	MethodThreadSend          LinkCtlMethod = "thread.send"
 	MethodTodoAdd             LinkCtlMethod = "todo.add"
+	MethodTodoEdit            LinkCtlMethod = "todo.edit"
 	MethodTodoList            LinkCtlMethod = "todo.list"
+	MethodTodoRemove          LinkCtlMethod = "todo.remove"
 	MethodWorktreeAdd         LinkCtlMethod = "worktree.add"
 	MethodWorktreeRemove      LinkCtlMethod = "worktree.remove"
 )
@@ -2718,7 +2726,11 @@ func (e LinkCtlMethod) Valid() bool {
 		return true
 	case MethodTodoAdd:
 		return true
+	case MethodTodoEdit:
+		return true
 	case MethodTodoList:
+		return true
+	case MethodTodoRemove:
 		return true
 	case MethodWorktreeAdd:
 		return true
@@ -12385,8 +12397,9 @@ type LinkCtlLibrarySyncResult struct {
 // `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 // `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 // 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 // `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12431,8 +12444,9 @@ type LinkCtlNotification struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-	// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-	// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12647,8 +12661,9 @@ type LinkCtlRequest struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-	// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-	// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -13141,6 +13156,27 @@ type LinkCtlTodoAddResult struct {
 	Todo ProjectTodo `json:"todo"`
 }
 
+// LinkCtlTodoEditParams orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
+// 其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
+// 40 次 / 24 小时，超出 → `rate_limited`。
+type LinkCtlTodoEditParams struct {
+	Text string `json:"text"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// TodoID `ptd_<ulid>`
+	TodoID ProjectTodoID `json:"todoId"`
+}
+
+// LinkCtlTodoEditResult defines model for LinkCtlTodoEditResult.
+type LinkCtlTodoEditResult struct {
+	// Todo 一条项目待办（属于项目，不属于任何线程）
+	Todo ProjectTodo `json:"todo"`
+}
+
 // LinkCtlTodoListParams orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。
 type LinkCtlTodoListParams struct {
 	// ThreadID `T-<uuidv7>`
@@ -13152,6 +13188,17 @@ type LinkCtlTodoListParams struct {
 // LinkCtlTodoListResult defines model for LinkCtlTodoListResult.
 type LinkCtlTodoListResult struct {
 	Todos []ProjectTodo `json:"todos"`
+}
+
+// LinkCtlTodoRemoveParams orbd→orynd：撤回调用方线程自己登记的一条待办（限制与限速同 `todo.edit`），结果 `LinkCtlOkResult`。
+type LinkCtlTodoRemoveParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// TodoID `ptd_<ulid>`
+	TodoID ProjectTodoID `json:"todoId"`
 }
 
 // LinkCtlWorktreeAddParams `worktree.add`（orynd→orbd 请求，M11b，只有 runner 形态接受）：在 `repo` 旁新建 worktree 与同名分支；结果 `LinkCtlWorktreeAddResult`。

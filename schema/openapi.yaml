@@ -20261,7 +20261,7 @@ components:
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
-            create_bot, archive_bot, add_item, update_item]
+            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -20270,7 +20270,7 @@ components:
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
-            ActionAddItem, ActionUpdateItem]
+            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -23194,8 +23194,9 @@ components:
         `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
         `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
         控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-        `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-        `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+        `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+        `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+        `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
         `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
         `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
         `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -23261,6 +23262,8 @@ components:
         - follow.add
         - todo.list
         - todo.add
+        - todo.edit
+        - todo.remove
         - desktop.proxy
         - desktop.profile.list
         - desktop.profile.use
@@ -23319,6 +23322,8 @@ components:
         - MethodFollowAdd
         - MethodTodoList
         - MethodTodoAdd
+        - MethodTodoEdit
+        - MethodTodoRemove
         - MethodDesktopProxy
         - MethodDesktopProfileList
         - MethodDesktopProfileUse
@@ -23742,6 +23747,29 @@ components:
       required: [todo]
       properties:
         todo: { $ref: '#/components/schemas/ProjectTodo' }
+    LinkCtlTodoEditParams:
+      type: object
+      description: |
+        orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
+        其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
+        40 次 / 24 小时，超出 → `rate_limited`。
+      required: [threadId, todoId, text]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        todoId: { $ref: '#/components/schemas/ProjectTodoId' }
+        text: { type: string }
+    LinkCtlTodoEditResult:
+      type: object
+      required: [todo]
+      properties:
+        todo: { $ref: '#/components/schemas/ProjectTodo' }
+    LinkCtlTodoRemoveParams:
+      type: object
+      description: orbd→orynd：撤回调用方线程自己登记的一条待办（限制与限速同 `todo.edit`），结果 `LinkCtlOkResult`。
+      required: [threadId, todoId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        todoId: { $ref: '#/components/schemas/ProjectTodoId' }
     LinkCtlProfileListParams:
       type: object
       description: |

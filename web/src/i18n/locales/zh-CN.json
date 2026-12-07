@@ -6993,6 +6993,8 @@
 			"api_call": "接口操作",
 			"follow_topic": "登记跟进话题",
 			"add_todo": "添加项目待办",
+			"edit_todo": "更正自己登记的项目待办",
+			"remove_todo": "撤回自己登记的项目待办",
 			"add_item": "建事项",
 			"update_item": "改事项",
 			"update_profile": "修改自己的身份",

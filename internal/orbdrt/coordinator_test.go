@@ -525,6 +525,8 @@ func TestSockThreadMethodsForward(t *testing.T) {
 		{orbsock.MethodFollowAdd, "follow.add"},
 		{orbsock.MethodTodoList, "todo.list"},
 		{orbsock.MethodTodoAdd, "todo.add"},
+		{orbsock.MethodTodoEdit, "todo.edit"},
+		{orbsock.MethodTodoRemove, "todo.remove"},
 	} {
 		raw, err := orbsock.Call(ctx, sock, tc.sock, map[string]any{"threadId": "T-a", "target": "T-b", "prompt": "p", "message": "m"}, nil)
 		require.NoError(t, err, tc.sock)

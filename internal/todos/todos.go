@@ -29,6 +29,7 @@ const (
 	CodeInvalid         = "invalid_request"
 	CodeProjectArchived = "project_archived"
 	CodeLimit           = "todo_limit"
+	CodeForbidden       = "forbidden"
 )
 
 // Error 是项目待办的业务错误。
@@ -266,6 +267,77 @@ func (s *Service) Delete(ctx context.Context, projectID, id string) error {
 	}
 	s.Notify(projectID)
 	return nil
+}
+
+// EditOwn 改调用方线程自己登记的一条待办的文本（orb 内 `oryn todo edit`），能改哪些见 ownOpen。
+func (s *Service) EditOwn(ctx context.Context, projectID, threadID, id, text string) (apigen.ProjectTodo, error) {
+	text, err := cleanText(text)
+	if err != nil {
+		return apigen.ProjectTodo{}, err
+	}
+	now := s.now()
+	var row db.ProjectTodo
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		cur, err := ownOpen(ctx, q, projectID, threadID, id)
+		if err != nil {
+			return err
+		}
+		if _, err := q.UpdateProjectTodo(ctx, db.UpdateProjectTodoParams{Text: text, Position: cur.Position, DoneAt: cur.DoneAt,
+			ThreadID: cur.ThreadID, UpdatedAt: now, ID: id, ProjectID: projectID}); err != nil {
+			return err
+		}
+		row, err = q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+		return err
+	})
+	if err != nil {
+		return apigen.ProjectTodo{}, err
+	}
+	s.Notify(projectID)
+	return toAPI(row), nil
+}
+
+// RemoveOwn 撤回调用方线程自己登记的一条待办（orb 内 `oryn todo rm`），能撤哪些见 ownOpen。
+func (s *Service) RemoveOwn(ctx context.Context, projectID, threadID, id string) error {
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := project(ctx, q, projectID, true); err != nil {
+			return err
+		}
+		if _, err := ownOpen(ctx, q, projectID, threadID, id); err != nil {
+			return err
+		}
+		_, err := q.DeleteProjectTodo(ctx, db.DeleteProjectTodoParams{ID: id, ProjectID: projectID})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.Notify(projectID)
+	return nil
+}
+
+// ownOpen 读一条 orb 内 agent 可以自行更正的待办：该线程登记的（origin = agent、sourceThreadId = threadID）、未完成、
+// 还没有线程承接。别人登记的、已完成的、已派给线程的 → forbidden（勾选、删除与改别人的待办由主人决定）；不存在 → not_found。
+// 在写入的同一事务里检查，并发的勾选或派发不会被越过。
+func ownOpen(ctx context.Context, q *db.Queries, projectID, threadID, id string) (db.ProjectTodo, error) {
+	cur, err := q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: projectID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.ProjectTodo{}, errf(CodeNotFound, "todo not found")
+	}
+	if err != nil {
+		return db.ProjectTodo{}, err
+	}
+	switch {
+	case cur.Origin != string(apigen.ProjectTodoOriginAgent) || cur.SourceThreadID == nil || *cur.SourceThreadID != threadID:
+		return db.ProjectTodo{}, errf(CodeForbidden, "only todos added by this thread can be edited or removed here")
+	case cur.DoneAt != nil:
+		return db.ProjectTodo{}, errf(CodeForbidden, "todo is already done")
+	case cur.ThreadID != nil:
+		return db.ProjectTodo{}, errf(CodeForbidden, "todo is already taken by a thread")
+	}
+	return cur, nil
 }
 
 // ClearDone 删除项目全部已完成的待办，返回剩下的。

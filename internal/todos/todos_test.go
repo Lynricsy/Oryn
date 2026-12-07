@@ -202,3 +202,61 @@ func TestChangedFiresOncePerWrite(t *testing.T) {
 	assert.Equal(t, CodeNotFound, code(e.s.Delete(ctx, "prj_a", td.ID)))
 	assert.Empty(t, e.changed, "失败不通知")
 }
+
+// orb 内 agent 只能更正、撤回本线程登记、未完成、未派出的待办；其余由主人决定。
+func TestEditOwnAndRemoveOwnOnlyTouchOwnOpenTodos(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.thread(t, "T-work", "prj_a", "work")
+	byAgent := func(thread, text string) apigen.ProjectTodo {
+		t.Helper()
+		td, err := e.s.Add(ctx, "prj_a", AddInput{Text: text, Origin: apigen.ProjectTodoOriginAgent, SourceThreadID: thread})
+		require.NoError(t, err)
+		return td
+	}
+	mine := byAgent("T-me", "写错了")
+	other := byAgent("T-other", "别的线程的")
+	owner := e.add(t, "prj_a", "主人的")
+	done := byAgent("T-me", "已完成的")
+	yes := true
+	_, err := e.s.Patch(ctx, "prj_a", done.ID, apigen.ProjectTodoPatch{Done: &yes})
+	require.NoError(t, err)
+	taken := byAgent("T-me", "已派出的")
+	work := "T-work"
+	_, err = e.s.Patch(ctx, "prj_a", taken.ID, apigen.ProjectTodoPatch{ThreadID: &work})
+	require.NoError(t, err)
+	e.changed = nil
+
+	for _, id := range []string{other.ID, owner.ID, done.ID, taken.ID} {
+		_, err := e.s.EditOwn(ctx, "prj_a", "T-me", id, "x")
+		assert.Equal(t, CodeForbidden, code(err), id)
+		assert.Equal(t, CodeForbidden, code(e.s.RemoveOwn(ctx, "prj_a", "T-me", id)), id)
+	}
+	_, err = e.s.EditOwn(ctx, "prj_b", "T-me", mine.ID, "x")
+	assert.Equal(t, CodeNotFound, code(err), "别的项目里看不到")
+	_, err = e.s.EditOwn(ctx, "prj_a", "T-me", mine.ID, "  ")
+	assert.Equal(t, CodeInvalid, code(err))
+	assert.Empty(t, e.changed, "被拒绝的不通知")
+	assert.ElementsMatch(t, []string{"写错了", "别的线程的", "主人的", "已完成的", "已派出的"}, e.texts(t, "prj_a"), "被拒绝的一条都没动")
+
+	before := positionOf(t, e, mine.ID)
+	got, err := e.s.EditOwn(ctx, "prj_a", "T-me", mine.ID, " 改对了 ")
+	require.NoError(t, err)
+	assert.Equal(t, "改对了", got.Text)
+	assert.Equal(t, apigen.ProjectTodoOriginAgent, got.Origin)
+	require.NotNil(t, got.SourceThreadID)
+	assert.Equal(t, "T-me", *got.SourceThreadID)
+	assert.Equal(t, before, positionOf(t, e, mine.ID), "位置不变")
+
+	require.NoError(t, e.s.RemoveOwn(ctx, "prj_a", "T-me", mine.ID))
+	assert.Equal(t, CodeNotFound, code(e.s.RemoveOwn(ctx, "prj_a", "T-me", mine.ID)))
+	assert.NotContains(t, e.texts(t, "prj_a"), "改对了")
+	assert.Equal(t, []string{"prj_a", "prj_a"}, e.changed)
+}
+
+func positionOf(t *testing.T, e *env, id string) int64 {
+	t.Helper()
+	row, err := e.st.Q.GetProjectTodo(context.Background(), db.GetProjectTodoParams{ID: id, ProjectID: "prj_a"})
+	require.NoError(t, err)
+	return row.Position
+}
