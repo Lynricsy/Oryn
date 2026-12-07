@@ -3931,16 +3931,19 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 `project_todos.changed{projectId}`：某项目的待办变了（增删改、排序、派发关联、交付自动完成），发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次。
 
-### ctl `todo.list` / `todo.add`
+### ctl `todo.list` / `todo.add` / `todo.edit` / `todo.remove`
 
 |方法|方向|参数 → 结果|语义|
 |---|---|---|---|
 |`todo.list`|orbd→orynd 请求|`LinkCtlTodoListParams{threadId}` → `LinkCtlTodoListResult{todos}`|调用方线程所属项目的全部待办（含已完成）；只读，不限速、不审计|
 |`todo.add`|orbd→orynd 请求|`LinkCtlTodoAddParams{threadId, text}` → `LinkCtlTodoAddResult{todo}`|新增一条 `origin = agent`、`sourceThreadId` = 调用方线程的待办|
+|`todo.edit`|orbd→orynd 请求|`LinkCtlTodoEditParams{threadId, todoId, text}` → `LinkCtlTodoEditResult{todo}`|改调用方线程自己登记的一条待办的文本，位置、来源不变|
+|`todo.remove`|orbd→orynd 请求|`LinkCtlTodoRemoveParams{threadId, todoId}` → `LinkCtlOkResult`|撤回（删除）调用方线程自己登记的一条待办|
 
-- 由 orb 内 `oryn todo ls|add` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
+- 由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
 - 校验顺序：调用方线程是本 orb 的未归档工作线程（否则 `forbidden`）；orb 不是全自动入口建立的（否则 `forbidden`）；线程属于某个项目（否则 `invalid_request`）；待办服务可用（否则 `coordinator_unavailable`）。`todo.add` 另按线程限速 10 次 / 10 分钟、40 次 / 24 小时（`rate_limited`），并记操作记录 `add_todo`（`AutomationAction.action` 追加）；服务的错误码原样透传。
-- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id），只在 orb 内可用（否则用法错误，退出码 2）。
+- `todo.edit` / `todo.remove` 只作用于 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且没有承接线程（`threadId` 为空）的待办，否则 `forbidden`（勾选、删除与改别人登记的待办由主人决定）；待办不在调用方项目里 → `not_found`。检查与写入在同一事务里，并发的勾选或派发不会被越过。两者合计按线程限速 10 次 / 10 分钟、40 次 / 24 小时（与 `todo.add` 分开计数），分别记 `edit_todo`（摘要为 `<待办 id> <新文本>`）与 `remove_todo`（摘要为待办 id）。
+- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id）、`oryn todo edit <id> <text> [--json]`（成功时打印待办 id）、`oryn todo rm <id>`（确认写到 stderr），只在 orb 内可用（否则用法错误，退出码 2）。
 
 ## M38：访问令牌与对外线程 API
 
