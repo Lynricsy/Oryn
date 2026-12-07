@@ -5109,7 +5109,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 **候选**（`Suggestions(threadID)`）：
 
 - 常用语：「显示常用语」开着时按位置给原文，关着时为空。
-- 习惯：只在学习开着、线程有 scope 时给。去掉已淘汰的，以及与常用语同键的（只在常用语开着时去），按排序分从高到低（同分最近出现的在前，再按键），取前 20 条。
+- 习惯：只在学习开着、线程有 scope 时给。去掉出现不到 3 次的（`MinHabitCount`；照样计数，只是不给出）、已淘汰的，以及与常用语同键的（只在常用语开着时去），按排序分从高到低（同分最近出现的在前，再按键），取前 20 条。
 - 不给线程（首页新建输入框）时只有常用语，没有 `scope`。
 
 **展示与反馈**：
@@ -5153,12 +5153,13 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 **Web**（`web/src/lib/composer-suggestions.ts`、`components/composer/SuggestionStrip.tsx`、`Composer.tsx`、`api/composer-queries.ts`）：灰字仍以 Core 的 `oryn_composer_prediction` 为准（`predictionView` 的规则不变），常用语与习惯只在 Web 合并。点击或接受候选只填进输入框，从不发送。
 
-- **候选查询**：线程输入框 `GET suggestions?threadId=`，查询键 `["composer", "suggestions", <threadId>]`，60 秒内不重取，输入框禁用时不查；首页新建输入框不带 `threadId`，只有常用语。「显示常用语」「学习」关着时服务端给空列表，Web 不再判断。
+- **候选查询**：线程输入框 `GET suggestions?threadId=`，查询键 `["composer", "suggestions", <threadId>]`，60 秒内不重取，输入框禁用时不查；首页新建输入框不带 `threadId`，只有常用语。「显示常用语」「学习」关着时服务端给空列表，Web 不再判断；习惯只含出现 ≥3 次的（门槛在服务端）。
 - **去重与口吻**：按与 `composer.Key` 相同的归一化键去重。Core 候选里助手口吻的（与 `IsAssistantOffer` 同一张前缀表，`let me know` 例外）不显示。
 - **灰字**（单行、光标在末尾、没有命令或 `#` 菜单、不在输入法组字或发送途中；刚插入的候选未再改动时不延伸）依次取：
   1. Core 候选（`predictionView`），要求 agent 空闲。
-  2. 空草稿、agent 空闲、Core 没有可显示的候选：排在最前（分数最高）的习惯补位。
-  3. 本地前缀补全：草稿去首尾空白后至少 2 个字符（`LOCAL_MIN_CHARS`），从「常用语 + 习惯」（常用语在前，按键去重）里取第一条比草稿长、以草稿开头的（不分大小写；大小写变换改变长度时只认原样前缀）。不要求 agent 空闲，回合进行中也能补全引导消息。
+  2. 本地前缀补全：草稿去首尾空白后至少 2 个字符（`LOCAL_MIN_CHARS`），从「常用语 + 习惯」（常用语在前，按键去重）里取第一条比草稿长、以草稿开头的（不分大小写；大小写变换改变长度时只认原样前缀）。不要求 agent 空闲，回合进行中也能补全引导消息。
+
+  空草稿只给 Core 候选，不用习惯补位：习惯按 scope 跨线程汇总，空草稿时补出的整句与当前线程无关。习惯只出现在小条与本地前缀补全里。
 - **小条**：只在草稿为空、输入框可用、不在发送途中时显示，至多 4 条（`STRIP_MAX`），其中习惯至多 2 条（`STRIP_HABITS`）。常用语在前，习惯占几个位子常用语就少几个；跟 Core 候选与当前灰字按键去重，常用语与习惯之间也去重（常用语优先）。单行，放不下时横滑；键盘是一个 Tab 位，←/→、Home/End 移动，Enter / 空格填入，Esc 回输入框。点选把草稿换成这一条、光标放到末尾，不进 Core 的轮换。首页托盘只有常用语小条（同样至多 4 条），不登记展示、不反馈。
 - **`shown`**：一次展示是灰字加小条（按键去重）。只在展示里有习惯、候选带 `scope`（线程有分组）且学习开着时登记；同一组（按键排序后的签名）稳定显示 800 ms（`SHOWN_DELAY_MS`）才登记，同一组不重复登记。
 - **`feedback`**：Tab / → 接受灰字、点灰字、点小条时，带当时的展示上报（条件是有 `scope` 且学习开着）；随后清掉已登记的签名，之后再展示同一组照常登记。`shown` 与 `feedback` 都是尽力上报，失败不提示。
