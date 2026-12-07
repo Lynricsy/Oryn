@@ -430,7 +430,7 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
 
     let nav = SharedNav::default();
     let shell = TauriShell::new(handle.clone(), launcher_url, remote);
-    let core = Core::new(
+    let mut core = Core::new(
         Arc::new(HttpApi),
         shell,
         eventlog::handle(),
@@ -442,6 +442,16 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
         api::platform(),
         false,
     );
+    // 已配对时把凭据读取与 app_session 网络往返和 WebView 初始化并行（T1/T2），WebView 就绪瞬间即可直接 navigate。
+    // 状态切到 Connecting 必须在 Desktop 交给 Tauri（manage）之前同步完成：连接页的 launcher_state 只能在那之后拿到锁，
+    // 首个快照必是启动画面，不会读到初始的 Connect 而闪出连接表单。网络请求留到下面的任务里发。
+    let skip_prefetch = cfg!(all(debug_assertions, target_os = "ios"))
+        && std::env::var_os("ORYN_E2E_URL").is_some();
+    let begun = if skip_prefetch {
+        None
+    } else {
+        core.begin_prefetch()
+    };
     let d = Arc::new(Desktop::new(core, nav, false, version));
     app.manage(d.clone());
 
@@ -480,25 +490,13 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     #[cfg(all(debug_assertions, target_os = "ios"))]
     let demo = handle.clone();
     tauri::async_runtime::spawn(async move {
-        // 已配对时把凭据读取与 app_session 网络往返和 WebView 初始化并行（T1/T2），
-        // WebView 就绪瞬间即可直接 navigate，省掉整段串行 RTT。
-        let skip_prefetch = cfg!(all(debug_assertions, target_os = "ios"))
-            && std::env::var_os("ORYN_E2E_URL").is_some();
-        let prefetched = if skip_prefetch {
-            start.webview_up.wait().await;
-            None
-        } else {
-            // 锁内先置 Connecting：连接页首次 launcher_state 就举着启动画面，不闪出连接表单
-            let begun = start.core.lock().await.begin_prefetch();
-            let prefetch_fut = async move {
-                let (req, api) = begun?;
-                use crate::api::Api;
-                let res = api.app_session(&req.server, &req.token).await;
-                Some((req.gen, req.server, res))
-            };
-            let (_, res) = tokio::join!(start.webview_up.wait(), prefetch_fut);
-            res
+        let prefetch_fut = async move {
+            let (req, api) = begun?;
+            use crate::api::Api;
+            let res = api.app_session(&req.server, &req.token).await;
+            Some((req.gen, req.server, res))
         };
+        let (_, prefetched) = tokio::join!(start.webview_up.wait(), prefetch_fut);
         // CI 的端到端检查（仅 debug 构建；没设 ORYN_E2E_URL 时立即返回）：mock Web UI 当作已配对的服务器直接打开
         #[cfg(all(debug_assertions, target_os = "ios"))]
         if mobile::e2e_open(&start).await {
