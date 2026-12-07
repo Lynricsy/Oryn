@@ -43,6 +43,13 @@ func TestHelloDesktopProxy(t *testing.T) {
 	assert.Equal(t, want, p)
 	assert.ErrorIs(t, h.svc.SendDesktopProxy(ctx, "orb-missing", want), ErrOrbNotReady)
 
+	// link 的来源 IP（直连出口时区的依据）：测试里 orbd 经本机连入。
+	ip, ok := h.svc.LinkRemoteIP(orb.ID)
+	require.True(t, ok)
+	assert.True(t, ip.IsLoopback(), "remote %v", ip)
+	_, ok = h.svc.LinkRemoteIP("orb-missing")
+	assert.False(t, ok)
+
 	// resolver 的结果原样下发；重连后再发一次。
 	var resolved atomic.Int32
 	h.svc.SetDesktopProxyResolver(func(_ context.Context, orbID string) (apigen.LinkCtlDesktopProxyParams, error) {
@@ -66,11 +73,12 @@ func TestHelloDesktopProxy(t *testing.T) {
 	failOrb, _ := h.readyOrb(drv, "")
 	assert.Empty(t, drv.orbd(failOrb.ID).callsOf("desktop.proxy"))
 
-	// box 的 orb（以及助手的电脑）也跑转发器：固定下发直连，不问 resolver（否则桌面 Chromium 一直 unconfigured）。
+	// box 的 orb（以及助手的电脑）也跑转发器：同样问 resolver（由它固定为直连并带上时区），结果原样下发。
 	resolved.Store(0)
+	boxParams := apigen.LinkCtlDesktopProxyParams{Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault, Timezone: new("Asia/Tokyo")}
 	h.svc.SetDesktopProxyResolver(func(context.Context, string) (apigen.LinkCtlDesktopProxyParams, error) {
 		resolved.Add(1)
-		return apigen.LinkCtlDesktopProxyParams{Mode: apigen.LinkCtlDesktopProxyModeProxy, Source: apigen.OrbDesktopProxySourceOverride}, nil
+		return boxParams, nil
 	})
 	box, err := h.svc.Create(ctx, CreateParams{Box: true})
 	require.NoError(t, err)
@@ -79,8 +87,8 @@ func TestHelloDesktopProxy(t *testing.T) {
 	require.Len(t, boxCalls, 1, "box 下发一次")
 	p = apigen.LinkCtlDesktopProxyParams{}
 	require.NoError(t, json.Unmarshal(boxCalls[0], &p))
-	assert.Equal(t, apigen.LinkCtlDesktopProxyParams{Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault}, p)
-	assert.Zero(t, resolved.Load(), "box 不问 resolver")
+	assert.Equal(t, boxParams, p)
+	assert.EqualValues(t, 1, resolved.Load(), "box 也问 resolver")
 	h.svc.SetDesktopProxyResolver(nil)
 
 	// 旧 orbd：hello 不含 browser-proxy，不下发，SendDesktopProxy 回 ErrOrbdOutdated。

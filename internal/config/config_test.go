@@ -601,6 +601,7 @@ func TestBrowserProxyConfig(t *testing.T) {
 		{"browser_proxy.max_tunnels", func(b *BrowserProxy) { b.MaxTunnels = 127 }},
 		{"browser_proxy.max_tunnels", func(b *BrowserProxy) { b.MaxTunnels = 8193 }},
 		{"browser_proxy.tunnel_idle", func(b *BrowserProxy) { b.TunnelIdle = Duration(59 * time.Second) }},
+		{"browser_proxy.geoip_db", func(b *BrowserProxy) { b.GeoIPDB = "GeoLite2-City.mmdb" }},
 	} {
 		cfg := base
 		c.mod(&cfg.BrowserProxy)
@@ -611,6 +612,7 @@ func TestBrowserProxyConfig(t *testing.T) {
 		MaxTunnelsPerOrb: 99, MaxTunnels: 99, TunnelIdle: Duration(time.Minute)}
 	assert.NoError(t, c.Validate(), "下边界合法（每台 orb 不少于策略的 99 条）")
 	c.BrowserProxy.DialTimeout, c.BrowserProxy.MaxTunnelsPerOrb, c.BrowserProxy.MaxTunnels = Duration(time.Minute), 512, 8192
+	c.BrowserProxy.GeoIPDB = "/var/lib/oryn/GeoLite2-City.mmdb"
 	assert.NoError(t, c.Validate(), "上边界合法")
 
 	dir := t.TempDir()

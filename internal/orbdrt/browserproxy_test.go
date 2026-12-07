@@ -183,8 +183,20 @@ func TestBrowserProxySwitchClosesConns(t *testing.T) {
 	_, err = io.ReadFull(streamResp.Body, head)
 	require.NoError(t, err)
 
-	// 只换来源：不断开。
-	require.NoError(t, setDesktopProxy(t, cp, apigen.LinkCtlDesktopProxyModeDirect, apigen.OrbDesktopProxySourceOverride))
+	// 只换来源与时区：不断开（时区等桌面浏览器下次启动才用）；时区随状态上报，不认识的名字忽略、不影响出口。
+	var okRes apigen.LinkCtlOkResult
+	require.NoError(t, cp.call(t, string(apigen.MethodDesktopProxy), apigen.LinkCtlDesktopProxyParams{
+		Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceOverride, Timezone: new("America/Argentina/Buenos_Aires"),
+	}, &okRes))
+	require.NotNil(t, rt.browserProxy.state().Timezone)
+	assert.Equal(t, "America/Argentina/Buenos_Aires", *rt.browserProxy.state().Timezone)
+	for _, bad := range []string{"UTC", "../../etc/passwd", "America/New York", "America//X", "a/" + strings.Repeat("b", 64)} {
+		require.NoError(t, cp.call(t, string(apigen.MethodDesktopProxy), apigen.LinkCtlDesktopProxyParams{
+			Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceOverride, Timezone: new(bad),
+		}, &okRes), bad)
+		assert.Nil(t, rt.browserProxy.state().Timezone, "%q 不是 Area/Location 形式的 IANA 名，忽略", bad)
+		assert.Equal(t, apigen.OrbDesktopProxyModeDirect, rt.browserProxy.state().Mode, bad)
+	}
 	_, err = io.WriteString(tun, "ping")
 	require.NoError(t, err)
 	pong := make([]byte, 4)
@@ -328,7 +340,7 @@ func TestBrowserProxyLastErr(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 	n := 0
 	p := newBrowserProxy(ln, t.TempDir(), func() ([]int, bool) { return nil, false }, slog.Default(), func() { n++ })
-	p.apply(apigen.OrbDesktopProxyModeDirect, "", apigen.OrbDesktopProxySourceDefault)
+	p.apply(apigen.OrbDesktopProxyModeDirect, "", apigen.OrbDesktopProxySourceDefault, "")
 	require.Equal(t, 1, n)
 	gen := p.gen
 	unreachable := &proxyError{status: http.StatusBadGateway, code: "proxy_unreachable", msg: "a", report: true}
@@ -350,7 +362,7 @@ func TestBrowserProxyLastErr(t *testing.T) {
 	assert.Equal(t, 4, n, "成功清除")
 	assert.Nil(t, p.state().Error)
 	p.noteResult(gen, unreachable)
-	p.apply(apigen.OrbDesktopProxyModeUnconfigured, "", "")
+	p.apply(apigen.OrbDesktopProxyModeUnconfigured, "", "", "")
 	assert.Nil(t, p.state().Error, "切换清除错误")
 }
 

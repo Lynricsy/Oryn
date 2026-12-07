@@ -11722,7 +11722,7 @@ type LinkCtlDesktopProxyMode string
 // LinkCtlDesktopProxyParams orynd→orbd 请求（M36；仅对 `features` 含 `browser-proxy` 的普通 orb；结果 `LinkCtlOkResult`，10s）。下发桌面 Chromium 的有效出口：
 // hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，有效配置变化时再下发。orbd 收到之前转发器处于 `unconfigured`，
 // 桌面 Chromium 的连接一律回 503（失败关闭）。`(mode, proxyName)` 变化时 orbd 关闭按旧配置建立的全部连接（隧道与 http 上游连接），
-// 浏览器不重启；只有 `source` 变化时不断开。桌面未启用时同样接受。
+// 浏览器不重启；只有 `source` 或 `timezone` 变化时不断开。桌面未启用时同样接受。
 // orbd 不认识的 `mode`、`source` → `invalid_params`。`mode=proxy` 时 orbd 经 link 的 `browser_proxy` 流把每条连接交给 orynd；
 // S3 版 orbd（尚不支持代理模式）收到 `mode=proxy` 时转为 `unconfigured`（失败关闭）并回 `invalid_params`。
 type LinkCtlDesktopProxyParams struct {
@@ -11734,6 +11734,12 @@ type LinkCtlDesktopProxyParams struct {
 
 	// Source 有效出口的来源：`override` 线程桌面菜单的临时覆盖；`profile` 所绑 Profile 的代理；`default` 两者都没有时的直连
 	Source OrbDesktopProxySource `json:"source"`
+
+	// Timezone 有效出口所在地的 IANA 时区（如 `America/New_York`）：控制面按出口 IP 查 `browser_proxy.geoip_db` 城市库得出。
+	// 代理模式取所选代理最近一次「测试」得到的出口 IP，直连取 orb 连控制面时的来源 IP；只查公网地址。
+	// orbd 不因它重启浏览器，只在桌面 Chromium 下次启动时以环境变量 `TZ` 生效；省略时浏览器用镜像的 `TZ`（UTC）。
+	// orbd 不认识的名字（不是 `Area/Location` 形式的 IANA 名）忽略，不影响出口本身。
+	Timezone *string `json:"timezone,omitempty"`
 }
 
 // LinkCtlDesktopStateParams orbd→orynd 通知（M8）：桌面全量状态。发送时机：`displayReady`、`browser`、标记里的 `profileId` / `profileMode`、`dirty`、`control`、
@@ -14417,6 +14423,9 @@ type OrbDesktopProxyState struct {
 
 	// Source 最近一次 `desktop.proxy` 的来源；`unconfigured` 时省略
 	Source *OrbDesktopProxySource `json:"source,omitempty"`
+
+	// Timezone 最近一次 `desktop.proxy` 带来的时区；桌面 Chromium 下次启动时生效（正在运行的浏览器不变）。没有时省略
+	Timezone *string `json:"timezone,omitempty"`
 
 	// UnknownConns 本次 orbd 运行以来来源判不出的连接数（查不到持有 socket 的进程、/proc 读取失败、桌面浏览器启动或刚退出的窗口内）；
 	// 这些连接按桌面处理、跟随当前出口。长期增长说明来源归属失效。为 0 时省略；只随其它变化一起上报，本身不触发 `desktop.state`

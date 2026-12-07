@@ -36,6 +36,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/coordhost"
 	"github.com/Lynricsy/Oryn/internal/desktop"
 	"github.com/Lynricsy/Oryn/internal/gate"
+	"github.com/Lynricsy/Oryn/internal/geoip"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/jobs"
@@ -428,8 +429,17 @@ func (s *Server) init(ctx context.Context) error {
 	s.LibrarySync = library.NewSyncer(s.Library, s.Orbs)
 	s.Threads.SetLibrary(library.ThreadFiles{S: s.Library, Sync: s.LibrarySync})
 	// M36：浏览器出口代理（凭据用主密钥加密，只在控制面）。在 orb 服务接受 link 之前注册 browser_proxy 流与 hello 时
-	// 下发用的有效出口计算；Profile 绑定或 Profile 的代理变了时经 desktop 的回调重新下发
-	if s.BrowserProxies, err = browserproxy.New(browserproxy.Config{Box: box, Settings: cfg.BrowserProxy}, s.Store, s.Orbs); err != nil {
+	// 下发用的有效出口计算；Profile 绑定或 Profile 的代理变了时经 desktop 的回调重新下发。配了城市库时出口带上时区。
+	bpCfg := browserproxy.Config{Box: box, Settings: cfg.BrowserProxy}
+	if cfg.BrowserProxy.GeoIPDB != "" {
+		geo, err := geoip.Open(cfg.BrowserProxy.GeoIPDB)
+		if err != nil {
+			return fmt.Errorf("browser_proxy.geoip_db: %w", err)
+		}
+		s.closers = append(s.closers, func() { _ = geo.Close() })
+		bpCfg.Timezone = geo.Timezone
+	}
+	if s.BrowserProxies, err = browserproxy.New(bpCfg, s.Store, s.Orbs); err != nil {
 		return err
 	}
 	s.Orbs.HandleStream(link.StreamBrowserProxy, s.BrowserProxies.ServeStream)

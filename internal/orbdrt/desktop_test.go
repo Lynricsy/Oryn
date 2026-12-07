@@ -384,6 +384,38 @@ func TestDesktopBrowserLifecycle(t *testing.T) {
 	assert.Zero(t, e.rt.desk.browserPid())
 }
 
+// 出口时区（desktop.proxy 的 timezone）只在桌面 Chromium 启动时以 TZ 生效：运行中改时区不重启浏览器、进程环境不变，
+// 下次启动才用新值（出口热切换不重启浏览器的承诺，docs/features.md「浏览器出口代理」）。
+func TestDesktopBrowserTimezone(t *testing.T) {
+	e := newDeskEnv(t, nil)
+	e.wait("display ready", displayIs(true))
+	require.NotNil(t, e.rt.browserProxy)
+	o := newOrbHTTP(t, e.cp, e.rt)
+	setTZ := func(tz string) {
+		t.Helper()
+		var res apigen.LinkCtlOkResult
+		require.NoError(t, e.cp.call(t, string(apigen.MethodDesktopProxy), apigen.LinkCtlDesktopProxyParams{
+			Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault, Timezone: &tz,
+		}, &res))
+	}
+	setTZ("America/New_York")
+	resp, b := o.do(http.MethodDelete, "/desktop/profile", nil, nil, nil)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
+	e.startBrowserHTTP(o)
+	pid := e.rt.desk.browserPid()
+	assert.Contains(t, procEnv(t, pid), "TZ=America/New_York")
+
+	setTZ("Asia/Tokyo")
+	assert.Equal(t, pid, e.rt.desk.browserPid(), "改时区不重启浏览器")
+	assert.Contains(t, procEnv(t, pid), "TZ=America/New_York", "运行中的浏览器沿用启动时的时区")
+
+	var snap apigen.LinkCtlDesktopStateParams
+	o.json(http.MethodPost, "/desktop/browser/stop", nil, nil, http.StatusOK, &snap)
+	e.startBrowserHTTP(o)
+	require.NotEqual(t, pid, e.rt.desk.browserPid())
+	assert.Contains(t, procEnv(t, e.rt.desk.browserPid()), "TZ=Asia/Tokyo", "下次启动用新时区")
+}
+
 // ---- desk 流 ----
 
 func TestDeskStream(t *testing.T) {

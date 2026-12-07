@@ -179,6 +179,7 @@ orb 桌面浏览器的出口代理（「设置 → 浏览器 Profile」页的「
 | `browser_proxy.max_tunnels_per_orb` | 整数 | `128` | 每台 orb 同时经代理的隧道上限。 约束：`99`–`512`（不小于浏览器策略的 `MaxConnectionsPerProxy` 99）。 |
 | `browser_proxy.max_tunnels` | 整数 | `1024` | 全部 orb 合计同时经代理的隧道上限。 约束：不小于 `max_tunnels_per_orb`，不超过 `8192`。 |
 | `browser_proxy.tunnel_idle` | 时长 | `10m` | 隧道两个方向都没有数据多久后回收；还在传数据的长连接不受影响。 约束：至少 `1m`。 |
+| `browser_proxy.geoip_db` | 字符串 | 空 | MaxMind DB 格式 GeoIP 城市库（须带 `location.time_zone`，如 GeoLite2 City）的路径。配了以后桌面浏览器的时区按出口 IP 所在地设置，浏览器下次启动时生效；空表示不查，沿用 UTC。 约束：空或绝对路径；文件打不开时 `orynd` 拒绝启动。 |
 
 ## swap
 

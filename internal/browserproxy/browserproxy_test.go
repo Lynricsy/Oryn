@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -510,6 +511,42 @@ func TestTestResults(t *testing.T) {
 
 	_, err = u.svc.Test(u.ctx, ids.BrowserProxy())
 	assert.Equal(t, "proxy_not_found", codeOf(err))
+}
+
+// 测出的出口 IP 变了：给用到这个代理的普通 orb 重新下发出口（带新时区，mode / proxyName 不变，所以 orbd 不断开）；
+// IP 没变不重发。
+func TestTestResendsTimezone(t *testing.T) {
+	u := newUpstreamEnv(t)
+	u.svc.cfg.Timezone = func(ip netip.Addr) string {
+		return map[string]string{"203.0.113.7": "America/Los_Angeles", "198.51.100.9": "Europe/Berlin"}[ip.String()]
+	}
+	require.NoError(t, u.st.Q.CreateProvider(u.ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
+	fo := &fakeOrbs{st: u.st, features: map[string][]string{}, sent: map[string][]apigen.LinkCtlDesktopProxyParams{}, remote: map[string]netip.Addr{}}
+	u.svc.orbs = fo
+	id := u.proxyFor("home", "http", newHTTPUpstream(t, u.echo, nil, "", ""), "", "")
+	orb := u.orb("ready", "")
+	fo.with(func(f *fakeOrbs) { f.features[orb] = []string{"desktop", "browser-proxy"} })
+	u.override(orb, &id)
+
+	test := func() {
+		t.Helper()
+		res, err := u.svc.Test(u.ctx, id)
+		require.NoError(t, err)
+		require.True(t, res.Ok, "%+v", res.Error)
+	}
+	test()
+	sent := fo.sentTo(orb)
+	require.Len(t, sent, 1, "出口 IP 从无到有：重发")
+	assert.Equal(t, apigen.LinkCtlDesktopProxyParams{
+		Mode: apigen.LinkCtlDesktopProxyModeProxy, ProxyName: new("home"), Source: apigen.OrbDesktopProxySourceOverride, Timezone: new("America/Los_Angeles"),
+	}, sent[0])
+	test()
+	assert.Len(t, fo.sentTo(orb), 1, "IP 没变不重发")
+	u.echoBody = "ip=198.51.100.9\n"
+	test()
+	sent = fo.sentTo(orb)
+	require.Len(t, sent, 2)
+	assert.Equal(t, new("Europe/Berlin"), sent[1].Timezone)
 }
 
 func TestParseEchoIP(t *testing.T) {

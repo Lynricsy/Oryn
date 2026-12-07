@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,6 +45,8 @@ type orbLink struct {
 	// tokenGen 是建立这条 link 时令牌所属的代数（鉴权时 orb 行的 token_gen）：快照后轮换令牌时，代数更旧的 link
 	// 一律关闭（见 rotateToken），不论它是在轮换之前还是轮换事务进行中建立的。
 	tokenGen int64
+	// remoteIP 是 link 的来源 IP（经本机反代时是 clientip 采信的客户端地址）；协调 orb 的 socketpair 等不是 IP 的为零值。
+	remoteIP netip.Addr
 }
 
 func (l *orbLink) helloSeen() bool {
@@ -269,6 +272,9 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	// hello 等回调也不会在发布与复核之前运行。
 	published := make(chan struct{})
 	l := &orbLink{orbID: orb.ID, sess: sess, helloCh: make(chan struct{}), prepared: make(chan struct{}), runner: IsRunner(orb), sandbox: IsSandbox(orb), tokenGen: orb.TokenGen}
+	if ap, err := netip.ParseAddrPort(remote); err == nil {
+		l.remoteIP = ap.Addr().Unmap()
+	}
 	l.ctl = link.NewCtl(first, link.CtlHandlers{
 		OnRequest: func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 			<-published
@@ -480,7 +486,7 @@ func (s *Service) onHello(l *orbLink) {
 		s.portalConfigure(ctx, l)
 	}
 	if err == nil && orbLinkAcceptable(orb) && desktopProxyEligible(orb, l) {
-		s.desktopProxyOnHello(ctx, orb, l)
+		s.desktopProxyOnHello(ctx, l)
 	}
 	close(l.prepared)
 	if err != nil {

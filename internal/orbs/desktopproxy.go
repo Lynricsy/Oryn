@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -26,7 +27,8 @@ const (
 	desktopProxyTimeout = 10 * time.Second
 )
 
-// DesktopProxyResolver 计算 orb 桌面 Chromium 的有效出口（desktop.proxy 的参数）。
+// DesktopProxyResolver 计算 orb 桌面 Chromium 的有效出口（desktop.proxy 的参数）。hello 时对所有下发出口的 orb 调用
+// （desktopProxyEligible），不能选出口的（助手的电脑、box：DesktopProxyKind 为假）须返回直连。
 type DesktopProxyResolver func(ctx context.Context, orbID string) (apigen.LinkCtlDesktopProxyParams, error)
 
 // SetDesktopProxyResolver 设置有效出口的计算；须在 orb link 接入之前调用。不设置时 hello 下发直连。
@@ -73,6 +75,16 @@ func desktopProxyEligible(orb db.Orb, l *orbLink) bool {
 func (s *Service) linkHasFeature(orbID, f string) bool {
 	l := s.currentLink(orbID)
 	return l != nil && l.helloSeen() && slices.Contains(l.hello.Features, f)
+}
+
+// LinkRemoteIP 返回 orb 当前 link 的来源 IP（orb 出网 IP 的近似：经 NAT、网关或私有网络连控制面时不同）；
+// 没有 link 或来源不是 IP 时 ok 为假。
+func (s *Service) LinkRemoteIP(orbID string) (netip.Addr, bool) {
+	l := s.currentLink(orbID)
+	if l == nil || !l.remoteIP.IsValid() {
+		return netip.Addr{}, false
+	}
+	return l.remoteIP, true
 }
 
 // DesktopProxyResolved 是按「临时覆盖 > Profile 绑定 > 直连」算出的桌面 Chromium 有效出口。
@@ -179,17 +191,17 @@ func desktopProxyView(ctx context.Context, q *db.Queries, d db.OrbDesktop) (*api
 	return v, nil
 }
 
-// desktopProxyOnHello 在 hello 之后、prepared 关闭之前同步下发一次有效出口：resolver 为 nil、或 orb 不能选出口
-// （助手的电脑、box：DesktopProxyKind 为假）时下发直连；resolver 出错时不下发（转发器保持 unconfigured，失败关闭），
-// 只记警告。下发失败同样只记警告。
-func (s *Service) desktopProxyOnHello(ctx context.Context, orb db.Orb, l *orbLink) {
+// desktopProxyOnHello 在 hello 之后、prepared 关闭之前同步下发一次有效出口：resolver 为 nil 时下发直连；不能选出口的
+// orb（助手的电脑、box）同样问 resolver，由它固定为直连（只为带上出口时区）。resolver 出错时不下发（转发器保持
+// unconfigured，失败关闭），只记警告。下发失败同样只记警告。
+func (s *Service) desktopProxyOnHello(ctx context.Context, l *orbLink) {
 	s.hmu.RLock()
 	resolve := s.deskProxyResolver
 	s.hmu.RUnlock()
 	cctx, cancel := context.WithTimeout(ctx, desktopProxyTimeout)
 	defer cancel()
 	p := apigen.LinkCtlDesktopProxyParams{Mode: apigen.LinkCtlDesktopProxyModeDirect, Source: apigen.OrbDesktopProxySourceDefault}
-	if resolve != nil && DesktopProxyKind(orb) {
+	if resolve != nil {
 		var err error
 		if p, err = resolve(cctx, l.orbID); err != nil {
 			slog.Warn("计算桌面浏览器出口失败；转发器保持未配置", "orb", l.orbID, "err", err)

@@ -991,7 +991,8 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
   - 其余（读 `/proc` 失败、inode 或持有者没找到、桌面浏览器正在启动或退出后 5s 内）→ `unknown`，按桌面处理：选了代理就走代理，绝不漏到直连。次数计入 `desktop.state.proxy.unknownConns`。
 
   归属只决定由谁出口，不是隔离边界：orb 里有 root 的进程能伪装来源。
-- **切换**：`desktop.proxy` 的 `(mode, proxyName)` 变化时代数加一、清掉 `error`，关闭按旧配置建立的、跟随出口的全部连接（隧道与 http 上游连接）；只换 `source` 时只上报、不断开。拨号期间换了出口的连接作废，回 502 `proxy_switched`。浏览器不重启：空闲的 keep-alive 与 HTTP/2 会话下次请求时经新出口重建，进行中的请求失败，WebSocket 断开由页面重连，下载中断（服务端支持 Range 时可续传）。
+- **切换**：`desktop.proxy` 的 `(mode, proxyName)` 变化时代数加一、清掉 `error`，关闭按旧配置建立的、跟随出口的全部连接（隧道与 http 上游连接）；只换 `source` 或 `timezone` 时只上报、不断开。拨号期间换了出口的连接作废，回 502 `proxy_switched`。浏览器不重启：空闲的 keep-alive 与 HTTP/2 会话下次请求时经新出口重建，进行中的请求失败，WebSocket 断开由页面重连，下载中断（服务端支持 Range 时可续传）。
+- **出口时区**：`desktop.proxy` 的 `timezone` 由 orbd 记下，只在桌面 Chromium（每块屏）下次启动时以环境变量 `TZ` 生效，从不为它重启浏览器；没有 `timezone` 时沿用镜像的 `TZ`（`Etc/UTC`）。不是 `Area/Location` 形式 IANA 名（段由字母、数字与 `_+-` 组成，≤64 字节）的值忽略并记警告，出口照常生效。
 - **错误上报**：代理模式下拨号失败时记 `error{code, message, at}`，下一条跟随出口的连接成功、或出口配置变化时清除。`target_denied`、`invalid_target`、`proxy_off` 不记（只是单个目标被拒或配置过时，不是出口故障）。只在错误出现、消失或换码时触发一次 `desktop.state`。
 
 ### link
@@ -999,8 +1000,8 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
 |项|规格位置|语义|
 |---|---|---|
 |hello `browser-proxy`|`LinkCtlHelloParams.features`|转发器在监听、认识 `desktop.proxy`，且策略文件满足：`ProxyMode = fixed_servers`、`ProxyServer` 的端口等于实际监听端口、`QuicAllowed = false`、`WebRtcIPHandling = disable_non_proxied_udp`。普通 orb、助手的电脑与 box 的 orbd 上报，不论是否启用桌面。旧镜像与 process provider 宿主机上的 orbd 不上报：桌面 Chromium 实际直连，`OrbDesktop.proxy.supported = false`|
-|`desktop.proxy`|`LinkCtlDesktopProxyParams{mode: direct\|proxy, proxyName?, source: override\|profile\|default}` → `LinkCtlOkResult`|orynd→orbd 请求（10s），只发给 hello 含 `browser-proxy` 的 orb（runner、沙箱、协调宿主除外；否则 `ErrOrbdOutdated`）。hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，所以 setup 脚本运行之前出口已经定好：普通 orb 按有效出口，算不出来时不下发，转发器停在 `unconfigured` 并记警告；助手的电脑与 box 不能选出口，固定下发直连（`source = default`）。之后有效配置变化时再下发。`proxyName` 只用于展示与判断是否切换，地址与凭据永不进 orb；代理已不存在时省略。不认识的 `mode` / `source` → `invalid_params`；runner `not_supported`，协调宿主与沙箱 `unknown_method`。S3 阶段的 orbd（只实现了直连）收到 `mode=proxy` 时转为 `unconfigured` 并回 `invalid_params`|
-|`desktop.state.proxy`|`OrbDesktopProxyState{mode, proxyName?, source?, error?: OrbDesktopProxyError{code, message, at}, unknownConns?}`|随 `desktop.state` 上报（`mode`、`proxyName`、`source` 或错误码变化时立即发送；`unknownConns` 只随其它变化一起带出），也随 orb 内 `desktop.status` 带出。转发器没在运行时省略。控制面只在当前 link 的 hello 含 `browser-proxy` 时把它写进 `orb_desktops.proxy_state`（JSON），否则写 NULL；这一列非 NULL 即 `OrbDesktop.proxy.supported`（冻结后保留最后一次）。只由 `desktop.state` 通知写入，HTTP 回包不覆盖|
+|`desktop.proxy`|`LinkCtlDesktopProxyParams{mode: direct\|proxy, proxyName?, source: override\|profile\|default, timezone?}` → `LinkCtlOkResult`|orynd→orbd 请求（10s），只发给 hello 含 `browser-proxy` 的 orb（runner、沙箱、协调宿主除外；否则 `ErrOrbdOutdated`）。hello 之后、`prepared` 放行 setup / resume 之前同步下发一次，所以 setup 脚本运行之前出口已经定好：普通 orb 按有效出口，算不出来时不下发，转发器停在 `unconfigured` 并记警告；助手的电脑与 box 不能选出口，固定下发直连（`source = default`）。之后有效配置变化时再下发。`proxyName` 只用于展示与判断是否切换，地址与凭据永不进 orb；代理已不存在时省略。`timezone` 见下文「出口时区」。不认识的 `mode` / `source` → `invalid_params`；runner `not_supported`，协调宿主与沙箱 `unknown_method`。S3 阶段的 orbd（只实现了直连）收到 `mode=proxy` 时转为 `unconfigured` 并回 `invalid_params`|
+|`desktop.state.proxy`|`OrbDesktopProxyState{mode, proxyName?, source?, timezone?, error?: OrbDesktopProxyError{code, message, at}, unknownConns?}`|随 `desktop.state` 上报（`mode`、`proxyName`、`source`、`timezone` 或错误码变化时立即发送；`unknownConns` 只随其它变化一起带出），也随 orb 内 `desktop.status` 带出（`oryn orb desktop status` 的 `proxy` 行追加 ` timezone <名字>`）。`timezone` 是最近一次下发的出口时区，桌面 Chromium 下次启动时生效。转发器没在运行时省略。控制面只在当前 link 的 hello 含 `browser-proxy` 时把它写进 `orb_desktops.proxy_state`（JSON），否则写 NULL；这一列非 NULL 即 `OrbDesktop.proxy.supported`（冻结后保留最后一次）。只由 `desktop.state` 通知写入，HTTP 回包不覆盖|
 |`browser_proxy` 流|`LinkStreamBrowserProxy{t: "browser_proxy", target}`|**由 orbd 打开**，代理模式下每条隧道或 http 上游连接一条；`target` 为 `host:port`（≤300 字节，IPv6 带方括号），主机名原样交给上游代理解析。orynd 回一行 `LinkBrowserProxyReply`：`{"ok":true}` 或 `{"ok":false,"code":…,"message":…}` + `\n`，`ok=true` 之后是与目标之间的原始字节，空闲 `browser_proxy.tunnel_idle` 后回收。拒绝码见下文「流的校验」|
 |`desktop.profile.list`|`LinkCtlProfileListParams{threadId}` → `LinkCtlProfileListResult{profiles: [{name, current, mode?, inUse, siteCount?, proxyName?}]}`|orbd→orynd 请求，由 `oryn profile ls` 经 `orbd.sock` 方法 `profile.list` 转来。只列开了 `agentSelectable` 的 Profile，加上本 orb 当前绑定的那个（即使没开）；`inUse` = 被另一台 orb 独占；`proxyName` = 该 Profile 绑定的代理名（不绑定时省略）；不带任何持有方信息。按名字排序|
 |`desktop.profile.use`|`LinkCtlProfileUseParams{threadId, name, readonly?}` → `LinkCtlProfileUseResult{profile?: {name, mode}, browser, proxy?}`|orbd→orynd 请求，由 `oryn profile use <名称> [--readonly]` / `oryn profile none`（`name` 为空串）经 `orbd.sock` 方法 `profile.use` 转来，orbd 的转发上限 4 分钟。规则见下文「orb 内换用 Profile」。`proxy` 取 orbd 浏览器启动回包里转发器的实际状态（换绑定时出口已重新下发并等到确认），格式由 `orbsock.ProxyLine` 统一，即 `oryn orb desktop status` 的 `proxy` 行去掉开头的 `proxy `；orbd 没有转发器时为 `unsupported`|
@@ -1025,6 +1026,8 @@ Linux 上的受管策略按系统目录读取、不分实例：设计预览的 h
 - `updateBrowserProxy`：对用到该代理的每台 orb（临时覆盖指向它，或没有覆盖而所绑 Profile 指向它）。
 
 **切换窗口**：从写库到 orbd 确认之间，新连接仍按旧出口。从代理切到直连时 orynd 立即对新流回 `proxy_off`（失败关闭）；从直连切到代理时，orbd 确认之前仍会直连，这是唯一会失败开放的窗口，所以 `setOrbDesktopProxy` 等 orbd 确认后才返回，界面在 `applied = false` 时显示「生效中」。
+
+**出口时区**：配置了 `browser_proxy.geoip_db`（MaxMind DB 格式、带 `location.time_zone` 的城市库）时，orynd 给 `desktop.proxy` 带上 `timezone`，按有效出口的 IP 查：代理模式取所选代理最近一次「测试」记下的出口 IP（`last_test_ip`，测试失败时清空，于是不带），直连、助手的电脑与 box 取这条 link 的来源 IP（经本机反代时是 `X-Real-IP` / `X-Forwarded-For` 采信的地址；orb 经 NAT、网关或私有网络连控制面时与它真实的出网 IP 不同）。只查公网单播地址，私有、回环等地址不查；查不到时省略。「测试」得到的出口 IP 与上次不同（含失败清空）时，orynd 给有效出口用到该代理的普通 orb 重发 `desktop.proxy`：`(mode, proxyName)` 不变，不关隧道、orbd 也不断开连接，只更新时区。
 
 ### 流的校验
 

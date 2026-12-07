@@ -86,10 +86,11 @@ func TestDesktopStatusProxy(t *testing.T) {
 		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeDirect, Source: src(apigen.OrbDesktopProxySourceDefault)}, "proxy direct"},
 		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeDirect, Source: src(apigen.OrbDesktopProxySourceOverride)}, "proxy direct"},
 		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeProxy, ProxyName: new("家里"), Source: src(apigen.OrbDesktopProxySourceProfile)}, "proxy 家里 (via profile)"},
+		{&apigen.OrbDesktopProxyState{Mode: apigen.OrbDesktopProxyModeDirect, Source: src(apigen.OrbDesktopProxySourceDefault), Timezone: new("America/New_York")}, "proxy direct timezone America/New_York"},
 		{&apigen.OrbDesktopProxyState{
-			Mode: apigen.OrbDesktopProxyModeProxy, ProxyName: new("office"), Source: src(apigen.OrbDesktopProxySourceOverride),
+			Mode: apigen.OrbDesktopProxyModeProxy, ProxyName: new("office"), Source: src(apigen.OrbDesktopProxySourceOverride), Timezone: new("Asia/Tokyo"),
 			Error: &apigen.OrbDesktopProxyError{Code: "proxy_auth_failed", Message: `upstream proxy "office" rejected the credentials`, At: at},
-		}, `proxy office (via override) error proxy_auth_failed: upstream proxy "office" rejected the credentials (2026-12-04T08:30:00Z)`},
+		}, `proxy office (via override) timezone Asia/Tokyo error proxy_auth_failed: upstream proxy "office" rejected the credentials (2026-12-04T08:30:00Z)`},
 	} {
 		r := deskResult(apigen.OrbBrowserStatusRunning, true, "")
 		r.State.Proxy = c.st

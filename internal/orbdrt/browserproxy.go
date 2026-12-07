@@ -261,6 +261,8 @@ type browserProxy struct {
 	mode   apigen.OrbDesktopProxyMode
 	name   string
 	source apigen.OrbDesktopProxySource // 空 = 还没收到 desktop.proxy
+	// tz 是最近一次 desktop.proxy 带来的出口时区（ianaZone 校验过，空 = 没有）；桌面 Chromium 启动时以 TZ 生效。
+	tz string
 	// gen 在 (mode, name) 每次变化时加 1；跟随出口的连接按建立时的 gen 登记，旧 gen 的一律关闭。
 	gen     uint64
 	lastErr *apigen.OrbDesktopProxyError
@@ -348,6 +350,9 @@ func (p *browserProxy) state() apigen.OrbDesktopProxyState {
 	if p.source != "" {
 		st.Source = new(p.source)
 	}
+	if p.tz != "" {
+		st.Timezone = new(p.tz)
+	}
 	if p.lastErr != nil {
 		st.Error = new(*p.lastErr)
 	}
@@ -364,34 +369,72 @@ func (p *browserProxy) changed() {
 }
 
 // configure 处理 ctl desktop.proxy：direct 由转发器直连；proxy 经 link 交 orynd 拨所选代理（proxyName 只用于展示与判断是否
-// 切换，代理已不存在时省略）。
+// 切换，代理已不存在时省略）。timezone 不认识时忽略（记一行日志），不影响出口本身。
 func (p *browserProxy) configure(params apigen.LinkCtlDesktopProxyParams) (any, error) {
 	if !params.Source.Valid() {
 		return nil, ctlErr(link.CodeInvalidParams, "unknown source %q", params.Source)
 	}
+	tz := ""
+	if params.Timezone != nil {
+		if ianaZone(*params.Timezone) {
+			tz = *params.Timezone
+		} else {
+			p.log.Warn("ignoring unrecognized egress timezone", "timezone", *params.Timezone)
+		}
+	}
 	switch params.Mode {
 	case apigen.LinkCtlDesktopProxyModeDirect:
-		p.apply(apigen.OrbDesktopProxyModeDirect, "", params.Source)
+		p.apply(apigen.OrbDesktopProxyModeDirect, "", params.Source, tz)
 		return apigen.LinkCtlOkResult{Ok: true}, nil
 	case apigen.LinkCtlDesktopProxyModeProxy:
 		name := ""
 		if params.ProxyName != nil {
 			name = *params.ProxyName
 		}
-		p.apply(apigen.OrbDesktopProxyModeProxy, name, params.Source)
+		p.apply(apigen.OrbDesktopProxyModeProxy, name, params.Source, tz)
 		return apigen.LinkCtlOkResult{Ok: true}, nil
 	}
 	return nil, ctlErr(link.CodeInvalidParams, "unknown mode %q", params.Mode)
 }
 
+// ianaZone 报告 s 是否是 `Area/Location` 形式的 IANA 时区名（如 America/New_York、America/Argentina/Buenos_Aires）：
+// 段由字母、数字与 `_+-` 组成，至少两段，不超过 64 字节。它进桌面 Chromium 的环境变量 TZ，不接受别的写法。
+func ianaZone(s string) bool {
+	if len(s) > 64 {
+		return false
+	}
+	parts := strings.Split(s, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, c := range part {
+			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '+' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// timezone 返回最近一次 desktop.proxy 带来的出口时区；没有时为空串。
+func (p *browserProxy) timezone() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tz
+}
+
 // apply 换上新的出口。(mode, name) 变化时 gen 加 1、清掉 lastErr，并关闭按旧出口建立的全部连接：对 Chromium 来说
 // 空闲的 keep-alive 下次请求时按新出口重建，进行中的请求、WebSocket 与下载中断，浏览器本身不受影响。
-// 别的进程的连接一律直连，与出口无关，不关。只有 source 变化时只上报、不断开。
-func (p *browserProxy) apply(mode apigen.OrbDesktopProxyMode, name string, source apigen.OrbDesktopProxySource) {
+// 别的进程的连接一律直连，与出口无关，不关。只有 source 或 tz 变化时只上报、不断开（tz 等浏览器下次启动才用）。
+func (p *browserProxy) apply(mode apigen.OrbDesktopProxyMode, name string, source apigen.OrbDesktopProxySource, tz string) {
 	p.mu.Lock()
 	switched := mode != p.mode || name != p.name
-	changed := switched || source != p.source
-	p.mode, p.name, p.source = mode, name, source
+	changed := switched || source != p.source || tz != p.tz
+	p.mode, p.name, p.source, p.tz = mode, name, source, tz
 	var stale []net.Conn
 	if switched {
 		p.gen++

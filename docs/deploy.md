@@ -340,7 +340,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 - **配置**：`orynd.yaml` 的 `browser_proxy:` 段，改动后重启 orynd：
 
   ```yaml
-  browser_proxy: { ip_echo_url: "https://www.cloudflare.com/cdn-cgi/trace", dial_timeout: "15s", max_tunnels_per_orb: 128, max_tunnels: 1024, tunnel_idle: "10m" }   # 以上为默认值
+  browser_proxy: { ip_echo_url: "https://www.cloudflare.com/cdn-cgi/trace", dial_timeout: "15s", max_tunnels_per_orb: 128, max_tunnels: 1024, tunnel_idle: "10m", geoip_db: "" }   # 以上为默认值
   ```
 
   | 键 | 类型 | 默认 | 校验 | 含义 |
@@ -350,8 +350,10 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
   | `max_tunnels_per_orb` | int | `128` | 99–512 | 每台 orb 同时经代理的隧道上限；不能小于浏览器策略的 `MaxConnectionsPerProxy`（99） |
   | `max_tunnels` | int | `1024` | ≥ `max_tunnels_per_orb`，≤ 8192 | 全部 orb 合计的隧道上限 |
   | `tunnel_idle` | 时长 | `10m` | ≥ 1m | 两个方向都没有数据多久后回收隧道 |
+  | `geoip_db` | string | 空 | 空，或绝对路径 | MaxMind DB 格式的 GeoIP 城市库，须带 `location.time_zone`（如 MaxMind GeoLite2 City；DB-IP 免费的 City Lite 不带时区，用了查不到）。配了以后桌面 Chromium 的时区按出口 IP 所在地设置，浏览器下次启动时生效；空 = 不查，沿用 UTC。文件打不开时 orynd 拒绝启动 |
 
   校验失败时 orynd 拒绝启动，错误以 `browser_proxy.` 开头。
+- **出口时区的城市库**：GeoLite2 City 需要免费注册 MaxMind 账号、接受其 EULA，用官方的 `geoipupdate` 定期下载（如每周一次）到 `geoip_db` 指向的路径。orynd 启动时以内存映射打开它：更新时写新文件再改名替换，然后重启 orynd 才生效，不要原地改写正在用的文件。直连时按 orb 连控制面的来源 IP 查，所以反代必须传 `X-Real-IP`（见上文反代配置），否则所有 orb 都按反代的回环地址算，查不到时区。
 - **残余风险**：
   - 经代理时 orynd 拒绝非公网 IP、`localhost`、单标签主机名、`.local` / `.internal` / `.lan` / `.home.arpa` 主机，以及最后一段全是数字或以 `0x` 开头的主机名，但目标域名由上游代理解析，公网域名解析到代理所在内网的 IP 时挡不住。
   - 转发器端口不是隔离边界：orb 里任何进程都能连 `127.0.0.1:7824`，按来源分流挡不住有 root 的 agent 伪装成桌面浏览器用上代理。只把你愿意让该 orb 上的 agent 使用的代理绑给它的 Profile 或临时覆盖。
