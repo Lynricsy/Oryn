@@ -470,15 +470,19 @@ describe("AssistantPane：多 Bot（M44）", () => {
 			},
 		);
 	};
-	const strip = () => screen.queryByTestId("bot-strip");
+	const rail = () => screen.queryByTestId("bot-rail");
+	const railBots = () =>
+		Array.from(
+			(rail() as HTMLElement).querySelectorAll<HTMLElement>("a[data-bot]"),
+		);
 
-	it("只有主 Bot 时不显示选择条", async () => {
+	it("只有主 Bot 时不显示竖轨", async () => {
 		mount();
 		await waitFor(() => expect(newButton()).toBeEnabled());
-		expect(strip()).toBeNull();
+		expect(rail()).toBeNull();
 	});
 
-	it("选择条主 Bot 在前、当前 Bot 选中；主线有未读的 Bot 带未读点；切换后列表与主线换成该 Bot 的", async () => {
+	it("竖轨主 Bot 在前、当前 Bot 选中、末尾是管理入口；主线有未读的 Bot 带未读点；切换后列表与主线换成该 Bot 的", async () => {
 		stubBots();
 		indexStore.getState().upsertThread(
 			th("R-chat", {
@@ -488,10 +492,16 @@ describe("AssistantPane：多 Bot（M44）", () => {
 			}),
 		);
 		mount("/assistant/A-old");
-		await waitFor(() => expect(strip()).not.toBeNull());
-		const chips = within(strip() as HTMLElement).getAllByRole("link");
+		await waitFor(() => expect(rail()).not.toBeNull());
+		const chips = railBots();
+		// 竖轨只画头像：名字在读屏文字（sr-only）与悬停提示里
 		expect(chips.map((a) => a.textContent)).toEqual(["全局助手", "研究员"]);
+		expect(chips.map((a) => a.title)).toEqual(["全局助手", "研究员"]);
 		expect(chips[0]).toHaveAttribute("aria-current", "true");
+		expect(screen.getByTestId("bot-rail-manage")).toHaveAttribute(
+			"href",
+			"/settings/bots",
+		);
 		expect(convLinks().map((a) => a.getAttribute("href"))).not.toContain(
 			"/assistant/R-chat",
 		);
@@ -506,8 +516,9 @@ describe("AssistantPane：多 Bot（M44）", () => {
 				.map((a) => a.getAttribute("href"))
 				.filter((h) => !h?.startsWith("/assistant/b/")),
 		).toEqual(["/assistant/R-chat"]);
-		// 研究员的主线有未读：选择条上它带未读点
-		const r = within(strip() as HTMLElement).getAllByRole("link")[1];
+		// 研究员的主线有未读：竖轨上它带未读点，且已是当前项
+		const r = railBots()[1];
+		expect(r).toHaveAttribute("aria-current", "true");
 		expect(
 			within(r as HTMLElement).getByRole("img", { name: "未读" }),
 		).toBeTruthy();
@@ -525,7 +536,7 @@ describe("AssistantPane：多 Bot（M44）", () => {
 			expect(mainRow()).toHaveAttribute("href", "/assistant/b/bot_r"),
 		);
 		// 列表（含绑定）已到
-		await waitFor(() => expect(strip()).not.toBeNull());
+		await waitFor(() => expect(rail()).not.toBeNull());
 		expect(screen.queryByTestId("assistant-computer-row")).toBeNull();
 	});
 
