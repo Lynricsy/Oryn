@@ -321,6 +321,7 @@ func (s *Server) aiRecipientSources(ctx context.Context) (aiRecipientSources, er
 			src.Web = row.WebAccess != 0
 		}
 	}
+	src.Antigravity = s.Antigravity != nil && s.Antigravity.Active != nil && s.Antigravity.Active()
 	return src, nil
 }
 
