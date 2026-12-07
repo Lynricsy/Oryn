@@ -5080,6 +5080,133 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/McpOAuthServer' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity:
+    get:
+      tags: [settings]
+      operationId: getAntigravity
+      summary: Antigravity 订阅模型供应商的状态（M50）
+      description: |
+        本机能否运行 `agy` 及原因、二进制、账号状态、模型名单、额度（内存缓存，5 分钟）、选项、活着的会话数、沙箱报告与诊断。
+        任何字段都不含令牌或授权码。没有配置网关 → 501。
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/settings:
+    put:
+      tags: [settings]
+      operationId: putAntigravitySettings
+      summary: 改 Antigravity 的启用、风险确认与提示词选项（只接受主人的网页会话或设备）
+      description: |
+        省略的字段不改。`acknowledgeRisk: true` 记录确认时刻，`false` 清除确认并同时停用；没确认风险时启用 → 409 `risk_ack_required`；
+        改写规则不合法 → 400 `invalid_rule`。启用、停用会重新下发各 orb 的 `models.yml`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AntigravitySettingsPatch' }
+      responses:
+        '200':
+          description: 更新后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/binary:
+    post:
+      tags: [settings]
+      operationId: installAntigravityBinary
+      summary: 安装或更新 `agy`（后台作业，进度见状态里的 `binary.install`）
+      description: |
+        按 Google 的 manifest 下载到 `<dir>/bin/<版本>/agy` 并校验 SHA-512。已有进行中的安装 → 409 `install_busy`。
+      responses:
+        '202':
+          description: 已开始；返回当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/login:
+    post:
+      tags: [settings]
+      operationId: beginAntigravityLogin
+      summary: 开始登录 Antigravity：返回 Google 授权地址（只接受主人的网页会话或设备）
+      description: |
+        控制面在沙箱里起 `agy acp --login`，取出授权地址。主人在自己的浏览器里授权，把授权码经 `finishAntigravityLogin` 贴回。
+        已有进行中的登录 → 409 `login_busy`；本机不能运行 `agy` → 409 `antigravity_unavailable`。
+      responses:
+        '200':
+          description: 授权地址
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityLoginStart' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/login/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    delete:
+      tags: [settings]
+      operationId: cancelAntigravityLogin
+      summary: 取消进行中的登录
+      description: 登录不存在或已结束 → 404 `login_not_found`。
+      responses:
+        '204': { description: 已取消 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/login/{id}/code:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 128 }
+    post:
+      tags: [settings]
+      operationId: finishAntigravityLogin
+      summary: 提交授权码，完成登录（只接受主人的网页会话或设备）
+      description: |
+        授权码只写进 `agy` 的标准输入，不进日志与任何响应。等登录完成后探一次会话、刷新模型名单。
+        登录不存在或已结束 → 404 `login_not_found`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AntigravityLoginCodeInput' }
+      responses:
+        '200':
+          description: 登录后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/account:
+    delete:
+      tags: [settings]
+      operationId: signOutAntigravity
+      summary: 登出 Antigravity：关全部会话，删凭据、会话库与账本
+      responses:
+        '200':
+          description: 登出后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityStatus' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/antigravity/quota/refresh:
+    post:
+      tags: [settings]
+      operationId: refreshAntigravityQuota
+      summary: 立即查一次 Antigravity 额度
+      responses:
+        '200':
+          description: 带最新额度的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AntigravityStatus' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/mcp/servers/{name}:
     parameters:
       - name: name
@@ -15878,6 +16005,205 @@ components:
         days:
           type: array
           items: { $ref: '#/components/schemas/AssistantGateStatDay' }
+    AntigravityAccountState:
+      type: string
+      description: |
+        Antigravity 账号状态（M50）：`signed_out` 没登录或已登出；`ok` 可用；`reauth` 登录过期；`verification` Google 要求验证
+        （`detail` 是验证链接）；`suspended` 被停用，重新登录前不再起任何会话
+      enum: [signed_out, ok, reauth, verification, suspended]
+      x-enum-varnames: [AntigravitySignedOut, AntigravityOk, AntigravityReauth, AntigravityVerification, AntigravitySuspended]
+    AntigravityCloakRule:
+      type: object
+      description: 一条句子级改写规则（`pattern` 是 Go 正则，匹配时忽略大小写、词间空白宽松）
+      required: [id, pattern, replacement, scope]
+      properties:
+        id: { type: string, maxLength: 64 }
+        pattern: { type: string, maxLength: 2048 }
+        replacement: { type: string, maxLength: 2048 }
+        scope:
+          type: string
+          description: '`system` 只改系统块；`all` 系统块、用户轮次与历史都改'
+          enum: [system, all]
+          x-enum-varnames: [AntigravityScopeSystem, AntigravityScopeAll]
+    AntigravityPlacement:
+      type: string
+      description: 系统提示词的放置方式：`user` 首条用户消息里的 `<external_system_instructions>`；`append` 追加到 agy 的系统提示词
+      enum: [user, append]
+      x-enum-varnames: [AntigravityPlacementUser, AntigravityPlacementAppend]
+    AntigravitySettings:
+      type: object
+      required: [cloak, systemPlacement, cloakRules, builtinRules]
+      properties:
+        cloak: { type: boolean, description: 改写表开关 }
+        systemPlacement: { $ref: '#/components/schemas/AntigravityPlacement' }
+        cloakRules:
+          type: array
+          description: 主人追加的规则
+          items: { $ref: '#/components/schemas/AntigravityCloakRule' }
+        builtinRules:
+          type: array
+          description: 内置规则（只读）
+          items: { $ref: '#/components/schemas/AntigravityCloakRule' }
+    AntigravitySettingsPatch:
+      type: object
+      description: 省略的字段不改
+      properties:
+        enabled: { type: boolean }
+        acknowledgeRisk:
+          type: boolean
+          description: '`true` 记录风险确认时刻；`false` 清除确认并同时停用'
+        cloak: { type: boolean }
+        systemPlacement: { $ref: '#/components/schemas/AntigravityPlacement' }
+        cloakRules:
+          type: array
+          maxItems: 200
+          description: 整体替换主人追加的规则
+          items: { $ref: '#/components/schemas/AntigravityCloakRule' }
+    AntigravityInstallJob:
+      type: object
+      description: 一次 `agy` 安装或更新
+      required: [state, downloaded, total, startedAt]
+      properties:
+        state:
+          type: string
+          enum: [running, done, failed]
+          x-enum-varnames: [AntigravityInstallRunning, AntigravityInstallDone, AntigravityInstallFailed]
+        version: { type: string }
+        downloaded: { type: integer, format: int64, description: 已下载字节数 }
+        total: { type: integer, format: int64, description: 总字节数；0 = 未知 }
+        error: { type: string }
+        startedAt: { $ref: '#/components/schemas/TimestampMs' }
+        finishedAt: { $ref: '#/components/schemas/TimestampMs' }
+    AntigravityBinary:
+      type: object
+      description: '`agy` 二进制'
+      required: [verified, managed, minVersion]
+      properties:
+        path: { type: string, description: 空 = 没装 }
+        version: { type: string }
+        verified: { type: boolean, description: 在验证过的版本区间内 }
+        managed: { type: boolean, description: '由 Oryn 安装在 `<dir>/bin` 下；为假时来自 `antigravity.agy_path`' }
+        minVersion: { type: string, description: 最低支持版本 }
+        install: { $ref: '#/components/schemas/AntigravityInstallJob' }
+    AntigravityAccount:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: '#/components/schemas/AntigravityAccountState' }
+        email: { type: string }
+        detail: { type: string, description: '`verification` 时是验证链接，`suspended` 时是停用原文' }
+    AntigravityModel:
+      type: object
+      description: 名单里的一个模型
+      required: [id, name, contextWindow, maxTokens, input]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        efforts:
+          type: array
+          description: 思考档位；省略 = 不支持
+          items: { type: string }
+        defaultEffort: { type: string }
+        contextWindow: { type: integer }
+        maxTokens: { type: integer }
+        input:
+          type: array
+          items:
+            type: string
+            enum: [text, image]
+            x-enum-varnames: [AntigravityInputText, AntigravityInputImage]
+    AntigravityQuotaBucket:
+      type: object
+      required: [id, name, remainingFraction, disabled]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        window: { type: string }
+        remainingFraction: { type: number, format: double, minimum: 0, maximum: 1 }
+        resetTime: { $ref: '#/components/schemas/TimestampMs' }
+        disabled: { type: boolean }
+    AntigravityQuotaGroup:
+      type: object
+      required: [name, buckets]
+      properties:
+        name: { type: string }
+        buckets:
+          type: array
+          items: { $ref: '#/components/schemas/AntigravityQuotaBucket' }
+    AntigravityQuota:
+      type: object
+      required: [groups, fetchedAt]
+      properties:
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/AntigravityQuotaGroup' }
+        fetchedAt: { $ref: '#/components/schemas/TimestampMs' }
+        error: { type: string, description: 最近一次查询失败的原因 }
+    AntigravitySandbox:
+      type: object
+      description: 本机对 `agy` 的隔离能力报告
+      required: [switchUser, restrictPaths, restrictConnect, landlockAbi]
+      properties:
+        user: { type: string, description: '`agy` 运行的系统账号；省略 = 与 orynd 同账号' }
+        switchUser: { type: boolean }
+        restrictPaths: { type: boolean, description: Landlock 文件访问限制生效 }
+        restrictConnect: { type: boolean, description: Landlock 出站连接限制生效 }
+        landlockAbi: { type: integer }
+        notes:
+          type: array
+          items: { type: string }
+    AntigravityDeniedHost:
+      type: object
+      required: [host, count, lastAt]
+      properties:
+        host: { type: string }
+        count: { type: integer }
+        lastAt: { $ref: '#/components/schemas/TimestampMs' }
+    AntigravityDiagnostics:
+      type: object
+      required: [deniedHosts]
+      properties:
+        deniedHosts:
+          type: array
+          description: '`agy` 出口代理拒绝过的主机'
+          items: { $ref: '#/components/schemas/AntigravityDeniedHost' }
+        lastPromptRejectedAt: { $ref: '#/components/schemas/TimestampMs' }
+        lastError: { type: string }
+        logTail: { type: string, description: '`agy` 的 stderr 与 acp.log 尾部' }
+    AntigravityStatus:
+      type: object
+      description: Antigravity 订阅模型供应商的状态（M50）
+      required: [available, enabled, binary, account, models, settings, activeSessions, maxSessions, sandbox, diagnostics]
+      properties:
+        available: { type: boolean, description: 本机能否运行 `agy` }
+        unavailableReason: { type: string }
+        enabled: { type: boolean }
+        riskAckAt: { $ref: '#/components/schemas/TimestampMs' }
+        binary: { $ref: '#/components/schemas/AntigravityBinary' }
+        account: { $ref: '#/components/schemas/AntigravityAccount' }
+        models:
+          type: array
+          items: { $ref: '#/components/schemas/AntigravityModel' }
+        rosterAt: { $ref: '#/components/schemas/TimestampMs' }
+        quota: { $ref: '#/components/schemas/AntigravityQuota' }
+        settings: { $ref: '#/components/schemas/AntigravitySettings' }
+        activeSessions: { type: integer }
+        maxSessions: { type: integer }
+        sandbox: { $ref: '#/components/schemas/AntigravitySandbox' }
+        diagnostics: { $ref: '#/components/schemas/AntigravityDiagnostics' }
+        loginId: { type: string, description: 非空时有一次进行中的登录 }
+    AntigravityLoginStart:
+      type: object
+      required: [loginId, url, expiresAt]
+      properties:
+        loginId: { type: string }
+        url: { type: string, description: Google 授权地址（在主人自己的浏览器里打开） }
+        expiresAt: { $ref: '#/components/schemas/TimestampMs' }
+    AntigravityLoginCodeInput:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, minLength: 1, maxLength: 4096, description: Google 授权页给出的授权码 }
     McpOAuthStatus:
       type: string
       description: 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权

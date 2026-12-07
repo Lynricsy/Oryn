@@ -70,6 +70,8 @@ type area struct {
 	Composer *ComposerDeps
 	// Patrol 是 M49 的巡视与建议（patrol.go）；nil 时回 501。
 	Patrol *PatrolDeps
+	// Antigravity 是 M50 的 Antigravity 订阅模型供应商（antigravity.go）；nil 时回 501。
+	Antigravity *AntigravityDeps
 }
 
 // PortalDeps 是 portal 限时公开接口（portals.go）的依赖。

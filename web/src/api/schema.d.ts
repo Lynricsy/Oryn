@@ -4263,6 +4263,168 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/antigravity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Antigravity 订阅模型供应商的状态（M50）
+         * @description 本机能否运行 `agy` 及原因、二进制、账号状态、模型名单、额度（内存缓存，5 分钟）、选项、活着的会话数、沙箱报告与诊断。
+         *     任何字段都不含令牌或授权码。没有配置网关 → 501。
+         */
+        get: operations["getAntigravity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 改 Antigravity 的启用、风险确认与提示词选项（只接受主人的网页会话或设备）
+         * @description 省略的字段不改。`acknowledgeRisk: true` 记录确认时刻，`false` 清除确认并同时停用；没确认风险时启用 → 409 `risk_ack_required`；
+         *     改写规则不合法 → 400 `invalid_rule`。启用、停用会重新下发各 orb 的 `models.yml`。
+         */
+        put: operations["putAntigravitySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/binary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 安装或更新 `agy`（后台作业，进度见状态里的 `binary.install`）
+         * @description 按 Google 的 manifest 下载到 `<dir>/bin/<版本>/agy` 并校验 SHA-512。已有进行中的安装 → 409 `install_busy`。
+         */
+        post: operations["installAntigravityBinary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开始登录 Antigravity：返回 Google 授权地址（只接受主人的网页会话或设备）
+         * @description 控制面在沙箱里起 `agy acp --login`，取出授权地址。主人在自己的浏览器里授权，把授权码经 `finishAntigravityLogin` 贴回。
+         *     已有进行中的登录 → 409 `login_busy`；本机不能运行 `agy` → 409 `antigravity_unavailable`。
+         */
+        post: operations["beginAntigravityLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/login/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 取消进行中的登录
+         * @description 登录不存在或已结束 → 404 `login_not_found`。
+         */
+        delete: operations["cancelAntigravityLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/login/{id}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交授权码，完成登录（只接受主人的网页会话或设备）
+         * @description 授权码只写进 `agy` 的标准输入，不进日志与任何响应。等登录完成后探一次会话、刷新模型名单。
+         *     登录不存在或已结束 → 404 `login_not_found`。
+         */
+        post: operations["finishAntigravityLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 登出 Antigravity：关全部会话，删凭据、会话库与账本 */
+        delete: operations["signOutAntigravity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/antigravity/quota/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即查一次 Antigravity 额度 */
+        post: operations["refreshAntigravityQuota"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp/servers/{name}": {
         parameters: {
             query?: never;
@@ -12390,6 +12552,170 @@ export interface components {
             since: components["schemas"]["TimestampMs"];
             totals: components["schemas"]["AssistantGateStatCounts"];
             days: components["schemas"]["AssistantGateStatDay"][];
+        };
+        /**
+         * @description Antigravity 账号状态（M50）：`signed_out` 没登录或已登出；`ok` 可用；`reauth` 登录过期；`verification` Google 要求验证
+         *     （`detail` 是验证链接）；`suspended` 被停用，重新登录前不再起任何会话
+         * @enum {string}
+         */
+        AntigravityAccountState: "signed_out" | "ok" | "reauth" | "verification" | "suspended";
+        /** @description 一条句子级改写规则（`pattern` 是 Go 正则，匹配时忽略大小写、词间空白宽松） */
+        AntigravityCloakRule: {
+            id: string;
+            pattern: string;
+            replacement: string;
+            /**
+             * @description `system` 只改系统块；`all` 系统块、用户轮次与历史都改
+             * @enum {string}
+             */
+            scope: "system" | "all";
+        };
+        /**
+         * @description 系统提示词的放置方式：`user` 首条用户消息里的 `<external_system_instructions>`；`append` 追加到 agy 的系统提示词
+         * @enum {string}
+         */
+        AntigravityPlacement: "user" | "append";
+        AntigravitySettings: {
+            /** @description 改写表开关 */
+            cloak: boolean;
+            systemPlacement: components["schemas"]["AntigravityPlacement"];
+            /** @description 主人追加的规则 */
+            cloakRules: components["schemas"]["AntigravityCloakRule"][];
+            /** @description 内置规则（只读） */
+            builtinRules: components["schemas"]["AntigravityCloakRule"][];
+        };
+        /** @description 省略的字段不改 */
+        AntigravitySettingsPatch: {
+            enabled?: boolean;
+            /** @description `true` 记录风险确认时刻；`false` 清除确认并同时停用 */
+            acknowledgeRisk?: boolean;
+            cloak?: boolean;
+            systemPlacement?: components["schemas"]["AntigravityPlacement"];
+            /** @description 整体替换主人追加的规则 */
+            cloakRules?: components["schemas"]["AntigravityCloakRule"][];
+        };
+        /** @description 一次 `agy` 安装或更新 */
+        AntigravityInstallJob: {
+            /** @enum {string} */
+            state: "running" | "done" | "failed";
+            version?: string;
+            /**
+             * Format: int64
+             * @description 已下载字节数
+             */
+            downloaded: number;
+            /**
+             * Format: int64
+             * @description 总字节数；0 = 未知
+             */
+            total: number;
+            error?: string;
+            startedAt: components["schemas"]["TimestampMs"];
+            finishedAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description `agy` 二进制 */
+        AntigravityBinary: {
+            /** @description 空 = 没装 */
+            path?: string;
+            version?: string;
+            /** @description 在验证过的版本区间内 */
+            verified: boolean;
+            /** @description 由 Oryn 安装在 `<dir>/bin` 下；为假时来自 `antigravity.agy_path` */
+            managed: boolean;
+            /** @description 最低支持版本 */
+            minVersion: string;
+            install?: components["schemas"]["AntigravityInstallJob"];
+        };
+        AntigravityAccount: {
+            state: components["schemas"]["AntigravityAccountState"];
+            email?: string;
+            /** @description `verification` 时是验证链接，`suspended` 时是停用原文 */
+            detail?: string;
+        };
+        /** @description 名单里的一个模型 */
+        AntigravityModel: {
+            id: string;
+            name: string;
+            /** @description 思考档位；省略 = 不支持 */
+            efforts?: string[];
+            defaultEffort?: string;
+            contextWindow: number;
+            maxTokens: number;
+            input: ("text" | "image")[];
+        };
+        AntigravityQuotaBucket: {
+            id: string;
+            name: string;
+            window?: string;
+            /** Format: double */
+            remainingFraction: number;
+            resetTime?: components["schemas"]["TimestampMs"];
+            disabled: boolean;
+        };
+        AntigravityQuotaGroup: {
+            name: string;
+            buckets: components["schemas"]["AntigravityQuotaBucket"][];
+        };
+        AntigravityQuota: {
+            groups: components["schemas"]["AntigravityQuotaGroup"][];
+            fetchedAt: components["schemas"]["TimestampMs"];
+            /** @description 最近一次查询失败的原因 */
+            error?: string;
+        };
+        /** @description 本机对 `agy` 的隔离能力报告 */
+        AntigravitySandbox: {
+            /** @description `agy` 运行的系统账号；省略 = 与 orynd 同账号 */
+            user?: string;
+            switchUser: boolean;
+            /** @description Landlock 文件访问限制生效 */
+            restrictPaths: boolean;
+            /** @description Landlock 出站连接限制生效 */
+            restrictConnect: boolean;
+            landlockAbi: number;
+            notes?: string[];
+        };
+        AntigravityDeniedHost: {
+            host: string;
+            count: number;
+            lastAt: components["schemas"]["TimestampMs"];
+        };
+        AntigravityDiagnostics: {
+            /** @description `agy` 出口代理拒绝过的主机 */
+            deniedHosts: components["schemas"]["AntigravityDeniedHost"][];
+            lastPromptRejectedAt?: components["schemas"]["TimestampMs"];
+            lastError?: string;
+            /** @description `agy` 的 stderr 与 acp.log 尾部 */
+            logTail?: string;
+        };
+        /** @description Antigravity 订阅模型供应商的状态（M50） */
+        AntigravityStatus: {
+            /** @description 本机能否运行 `agy` */
+            available: boolean;
+            unavailableReason?: string;
+            enabled: boolean;
+            riskAckAt?: components["schemas"]["TimestampMs"];
+            binary: components["schemas"]["AntigravityBinary"];
+            account: components["schemas"]["AntigravityAccount"];
+            models: components["schemas"]["AntigravityModel"][];
+            rosterAt?: components["schemas"]["TimestampMs"];
+            quota?: components["schemas"]["AntigravityQuota"];
+            settings: components["schemas"]["AntigravitySettings"];
+            activeSessions: number;
+            maxSessions: number;
+            sandbox: components["schemas"]["AntigravitySandbox"];
+            diagnostics: components["schemas"]["AntigravityDiagnostics"];
+            /** @description 非空时有一次进行中的登录 */
+            loginId?: string;
+        };
+        AntigravityLoginStart: {
+            loginId: string;
+            /** @description Google 授权地址（在主人自己的浏览器里打开） */
+            url: string;
+            expiresAt: components["schemas"]["TimestampMs"];
+        };
+        AntigravityLoginCodeInput: {
+            /** @description Google 授权页给出的授权码 */
+            code: string;
         };
         /**
          * @description 控制面里的 OAuth 凭据状态（M43）：`unauthorized` 未授权；`ok` 已授权；`reauth` 刷新令牌失效，需要重新授权
@@ -25285,6 +25611,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAntigravity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putAntigravitySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AntigravitySettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 更新后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    installAntigravityBinary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已开始；返回当前状态 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    beginAntigravityLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 授权地址 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityLoginStart"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelAntigravityLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishAntigravityLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AntigravityLoginCodeInput"];
+            };
+        };
+        responses: {
+            /** @description 登录后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    signOutAntigravity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 登出后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshAntigravityQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 带最新额度的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntigravityStatus"];
                 };
             };
             default: components["responses"]["Error"];
