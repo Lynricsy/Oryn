@@ -301,12 +301,18 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	if err != nil {
 		return nil, err
 	}
-	checks, _, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
+	checks, complete, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
 	if err != nil {
 		return nil, err
 	}
-	if checks, err = s.unseenChecks(ctx, tgt.ThreadID, pull.RepoID, pull.Number, checks); err != nil || len(checks) == 0 {
+	visible := len(checks)
+	if checks, err = s.unseenChecks(ctx, tgt.ThreadID, pull.RepoID, pull.Number, checks); err != nil {
 		return nil, err
+	}
+	// 列出的检查里没有失败、列表又被截断：失败在没列出的部分。只在转为失败时入队一条（不列检查），一直失败期间不重复
+	truncated := len(checks) == 0 && !complete && visible == 0 && changed
+	if len(checks) == 0 && !truncated {
+		return nil, nil
 	}
 	rounds := db.SetThreadPullCIRoundsParams{ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number}
 	if tgt.CiRounds == maxCIRounds {
@@ -321,7 +327,7 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 		return func(q *db.Queries) error { return q.SetThreadPullCIRounds(ctx, rounds) }, nil
 	}
 	listed, more := capChecks(checks)
-	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Head: pull.HeadSha, Checks: listed, More: more})
+	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Head: pull.HeadSha, Checks: listed, More: more, Truncated: truncated})
 	if err != nil {
 		return nil, err
 	}

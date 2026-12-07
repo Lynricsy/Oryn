@@ -546,19 +546,23 @@ func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOu
 		}
 		return hold
 	}
+	visible := len(checks)
 	if checks, err = s.unseenChecks(ctx, k.threadID, k.repoID, k.number, checks); err != nil {
 		slog.Warn("github: 读取已知集合失败，CI 回流留待下一轮", "thread", k.threadID, "err", err)
 		return hold
 	}
+	truncated := false
 	if len(checks) == 0 {
-		if !complete {
-			// 列表被截断：没列出的检查里可能还有失败，不能判定失败已消失
-			return hold
+		// 列表完整、或列出的失败线程都已知、或汇总已不是失败：结清。
+		// 列表被截断、列出的检查里没有失败而汇总仍是失败时，失败在没列出的部分：照实投递一条（不列检查、不记入已知集合），
+		// 不反复留待现查
+		if complete || visible > 0 || deref(pull.Checks) != "failure" {
+			return ciReconciled{}
 		}
-		return ciReconciled{}
+		truncated = true
 	}
 	checks, more := capChecks(checks)
-	it.SHA, it.Head, it.Checks, it.More = pull.HeadSha[:min(7, len(pull.HeadSha))], pull.HeadSha, checks, more
+	it.SHA, it.Head, it.Checks, it.More, it.Truncated = pull.HeadSha[:min(7, len(pull.HeadSha))], pull.HeadSha, checks, more, truncated
 	raw, err := json.Marshal(it)
 	if err != nil {
 		return hold

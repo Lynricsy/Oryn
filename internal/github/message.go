@@ -24,6 +24,8 @@ type outboxItem struct {
 	Head   string        `json:"headSha,omitempty"` // ci：完整头提交 sha（投递前与 PR 当前头提交比对；旧行没有，按 SHA 前缀比对）
 	Checks []failedCheck `json:"checks,omitempty"`  // ci：入队时的失败检查；投递前现查覆盖
 	More   int           `json:"more,omitempty"`    // ci：超出 maxFailedChecks 没列出的失败数
+	// ci：GitHub 报告的检查比取到的多，而取到的检查里没有失败（失败在没列出的部分）
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // failedCheck 是一项失败的检查。ID 是这次运行在已知集合里的键（check_run:<id> / status:<id>）；旧回流行没有。
@@ -104,6 +106,9 @@ func composeSection(kind string, it outboxItem) string {
 		}
 		if it.More > 0 {
 			lines = append(lines, fmt.Sprintf("- and %d more failing check(s) not listed here (gh pr checks shows all)", it.More))
+		}
+		if it.Truncated {
+			lines = append(lines, "- the failing checks are beyond the checks Oryn could list (this commit has too many checks); gh pr checks shows all")
 		}
 		return strings.Join(lines, "\n")
 	default:

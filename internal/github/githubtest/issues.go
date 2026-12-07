@@ -545,20 +545,8 @@ func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		runs = append(runs, run)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": pageOf(runs, r)})
-}
-
-// pageOf 按 page / per_page（缺省 30，至多 100）取 list 的一页，与 GitHub 的分页一致。
-func pageOf[T any](list []T, r *http.Request) []T {
-	per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
-	if per <= 0 {
-		per = 30
-	}
-	per = min(per, 100)
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	page = max(page, 1)
-	lo := min((page-1)*per, len(list))
-	return list[lo:min(lo+per, len(list))]
+	lo, hi := s.paginate(w, r, len(runs))
+	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": runs[lo:hi]})
 }
 
 func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
@@ -584,7 +572,8 @@ func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
 	if len(statuses) == 0 {
 		combined = "pending"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"state": combined, "sha": r.PathValue("sha"), "total_count": len(statuses), "statuses": pageOf(statuses, r)})
+	lo, hi := s.paginate(w, r, len(statuses))
+	writeJSON(w, http.StatusOK, map[string]any{"state": combined, "sha": r.PathValue("sha"), "total_count": len(statuses), "statuses": statuses[lo:hi]})
 }
 
 // searchIssues 支持 `<词…> repo:<owner/repo>`：标题或正文含全部词（忽略大小写）。

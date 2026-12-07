@@ -419,20 +419,40 @@ func statusesOf(n int) []githubtest.CommitStatus {
 	return out
 }
 
-// 回合结束时现查到的列表被截断（提交状态超过翻页上限）且列出的都没失败：不能判定失败已消失，留待下一轮；
-// 列表完整后确实没有失败才结清。
-func TestCIHeldWhenCheckListIncomplete(t *testing.T) {
-	e, th := failingCIWhileWorking(t)
-	e.setThreadState(th, threads.StateIdle)
-	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
-	e.s.flush(e.ctx)
-	assert.Empty(t, e.delivered())
-	assert.Equal(t, 1, e.pendingOutbox(), "列表不完整时留待下一轮")
-
-	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100))
-	e.s.flush(e.ctx)
-	assert.Empty(t, e.delivered())
-	assert.Zero(t, e.pendingOutbox(), "列表完整且没有失败时结清")
+// 列表被截断（提交状态超过翻页上限）且列出的检查都没失败、汇总仍是失败：失败在没列出的部分。
+// 投递前对账时不反复留待，照实投递一条不列检查的消息；列表完整且没有失败时照常结清。
+func TestCIFailureBeyondListedChecks(t *testing.T) {
+	t.Run("回合结束时对账", func(t *testing.T) {
+		e, th := failingCIWhileWorking(t)
+		e.setThreadState(th, threads.StateIdle)
+		e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
+		e.s.flush(e.ctx)
+		got := e.delivered()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "CI failed on a1a1a1a:\n- the failing checks are beyond the checks Oryn could list")
+		assert.Zero(t, e.pendingOutbox())
+		assert.Empty(t, e.seenKeys(th), "没有列出的运行，不记入已知集合")
+	})
+	t.Run("列表完整且没有失败时结清", func(t *testing.T) {
+		e, th := failingCIWhileWorking(t)
+		e.setThreadState(th, threads.StateIdle)
+		e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100))
+		e.s.flush(e.ctx)
+		assert.Empty(t, e.delivered())
+		assert.Zero(t, e.pendingOutbox())
+	})
+	t.Run("转为失败时入队", func(t *testing.T) {
+		e, _, _ := rollupEnv(t)
+		e.fake.SetRollup(shaA, "PENDING")
+		e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+		e.fake.SetRollup(shaA, "FAILURE")
+		e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
+		e.s.rollup(e.ctx, 42, 12, false)
+		e.s.flush(e.ctx)
+		got := e.delivered()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "- the failing checks are beyond the checks Oryn could list")
+	})
 }
 
 // 失败比一条消息列出的上限多：消息报出没列出的个数，只把列出的记入已知集合。
