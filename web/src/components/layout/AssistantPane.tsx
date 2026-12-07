@@ -2,7 +2,7 @@
  * 「助手」分区侧栏：全局助手的会话列表。不设分区标题行（底栏选中态已表明分区）。
  * 多 Bot（M44）：最上面（滚动区之外）是一行 Bot 头像条（`BotStrip`：只放 28px 头像，名字在悬停提示与读屏文字里，下面主线行
  * 也写着当前 Bot 的名字；当前 Bot 的头像是圆角方块、底下一道强调色短线，悬停的露出更短的线；主线有未读时头像角上带未读点；
- * 主 Bot 在前，末尾「管理 Bots」→ 设置；Bot 多了横向滑动，切换后当前项滚进可视区；只有主 Bot 时不显示），
+ * 主 Bot 在前，末尾「管理 Bots」→ 设置；Bot 多了换到下一行（不横滚：每一项和齿轮都始终看得见、点得到）；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
  * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面直接挂「它派出的」（M48）：
@@ -181,8 +181,8 @@ const BotStripItem = memo(function BotStripItem({
 });
 
 /**
- * Bot 头像条：未归档的 Bot，主 Bot 在前（服务端顺序），末尾「管理 Bots」；Bot 多了横向滑动，当前项不在可视区时滚过去
- * （只滚这一行，不用 scrollIntoView，免得带动侧栏轨道）。只有主 Bot（或列表还没到）时不显示。
+ * Bot 头像条：未归档的 Bot，主 Bot 在前（服务端顺序），末尾「管理 Bots」。Bot 多了换行而不是横向滚动：
+ * 侧栏只有约 288px，横滚会把末尾的 Bot 与齿轮藏到视口外，而纵向滚轮推不动它。只有主 Bot（或列表还没到）时不显示。
  */
 function BotStrip({
 	current,
@@ -196,7 +196,6 @@ function BotStrip({
 	const { t } = useTranslation();
 	const bots = useBots(false, enabled).data?.bots;
 	const threads = useActiveThreads(active);
-	const ref = useRef<HTMLElement>(null);
 	// 各 Bot 的主线是否有未读
 	const unread = useMemo(() => {
 		const out = new Set<string>();
@@ -204,22 +203,12 @@ function BotStrip({
 			if (th.main && th.unread) out.add(threadBotId(th));
 		return out;
 	}, [threads]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 当前 Bot 或列表变了才把当前项滚进可视区；位置从 DOM 读
-	useLayoutEffect(() => {
-		const nav = ref.current;
-		const el = nav?.querySelector<HTMLElement>("[aria-current]");
-		if (!nav || !el) return;
-		if (el.offsetLeft < nav.scrollLeft) nav.scrollLeft = el.offsetLeft;
-		else if (el.offsetLeft + el.offsetWidth > nav.scrollLeft + nav.clientWidth)
-			nav.scrollLeft = el.offsetLeft + el.offsetWidth - nav.clientWidth;
-	}, [current, bots]);
 	if (!bots || bots.length <= 1) return null;
 	return (
 		<nav
-			ref={ref}
 			aria-label={t("bots.switcher")}
 			data-testid="bot-strip"
-			className="relative mx-2 mb-1 flex shrink-0 items-center gap-0.5 overflow-x-auto border-border border-b [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+			className="mx-2 mb-1 flex shrink-0 flex-wrap items-center gap-0.5 border-border border-b"
 		>
 			{bots.map((b) => (
 				<BotStripItem
