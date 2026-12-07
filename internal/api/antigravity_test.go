@@ -48,7 +48,9 @@ func (f *fakeAgy) UpdateSettings(_ context.Context, p agyapi.SettingsPatch) (agy
 	f.mu.Unlock()
 	return f.note("UpdateSettings")
 }
-func (f *fakeAgy) InstallBinary(context.Context) (agyapi.Status, error) { return f.note("InstallBinary") }
+func (f *fakeAgy) InstallBinary(context.Context) (agyapi.Status, error) {
+	return f.note("InstallBinary")
+}
 func (f *fakeAgy) BeginLogin(context.Context) (agyapi.LoginStart, error) {
 	_, err := f.note("BeginLogin")
 	if err != nil {
@@ -108,8 +110,8 @@ func TestAntigravityAPIStatusArrays(t *testing.T) {
 	require.Equal(t, 200, r.status, string(r.body))
 	assert.NotContains(t, string(r.body), "null")
 	var got struct {
-		Models []struct{ Input []string }
-		Quota  struct{ Groups []struct{ Buckets []any } }
+		Models   []struct{ Input []string }
+		Quota    struct{ Groups []struct{ Buckets []any } }
 		Settings struct {
 			CloakRules, BuiltinRules []any
 		}

@@ -125,12 +125,12 @@ type Quota struct {
 
 // Sandbox 是本机对 agy 的隔离能力报告（任何一层不满足都如实显示）。
 type Sandbox struct {
-	User              string   `json:"user,omitempty"` // agy 运行的系统账号；空 = 与 orynd 同账号
-	SwitchUser        bool     `json:"switchUser"`     // 能换到专用账号（orynd 是 root）
-	RestrictPaths     bool     `json:"restrictPaths"`  // Landlock 文件访问限制生效
-	RestrictConnect   bool     `json:"restrictConnect"`
-	LandlockABI       int      `json:"landlockAbi"`
-	Notes             []string `json:"notes,omitempty"`
+	User            string   `json:"user,omitempty"` // agy 运行的系统账号；空 = 与 orynd 同账号
+	SwitchUser      bool     `json:"switchUser"`     // 能换到专用账号（orynd 是 root）
+	RestrictPaths   bool     `json:"restrictPaths"`  // Landlock 文件访问限制生效
+	RestrictConnect bool     `json:"restrictConnect"`
+	LandlockABI     int      `json:"landlockAbi"`
+	Notes           []string `json:"notes,omitempty"`
 }
 
 // DeniedHost 是 agy 出口代理拒绝过的主机。

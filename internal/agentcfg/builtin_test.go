@@ -11,8 +11,8 @@ import (
 )
 
 var agyBuiltin = BuiltinProvider{Key: "antigravity", Node: map[string]any{
-	"api":  "openai-completions",
-	"auth": "none",
+	"api":    "openai-completions",
+	"auth":   "none",
 	"models": []map[string]any{{"id": "gemini-4-carbon", "contextWindow": 440000}},
 }}
 
@@ -31,8 +31,8 @@ func renderedProviders(t *testing.T, b []byte) map[string]map[string]any {
 func TestRenderBuiltins(t *testing.T) {
 	opts := RenderOptions{EgressAddr: "127.0.0.1:9", Builtins: []BuiltinProvider{agyBuiltin}}
 	for name, files := range map[string]map[string][]byte{
-		"无文件":      {"settings.json": []byte("{}")},
-		"空文件":      {ModelsFile: []byte("")},
+		"无文件":        {"settings.json": []byte("{}")},
+		"空文件":        {ModelsFile: []byte("")},
 		"空providers": {ModelsFile: []byte("providers:\n")},
 		"已有provider": {ModelsFile: []byte("providers:\n  local:\n    baseUrl: http://127.0.0.1:1234/v1\n")},
 	} {
