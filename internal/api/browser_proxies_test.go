@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -138,6 +139,7 @@ func (f *fakeProxyOrbs) SendDesktopProxy(context.Context, string, apigen.LinkCtl
 	return f.sendErr
 }
 func (f *fakeProxyOrbs) RefreshDesktop(context.Context, string) {}
+func (f *fakeProxyOrbs) LinkRemoteIP(string) (netip.Addr, bool) { return netip.Addr{}, false }
 
 // M36 S5：PUT /orbs/{id}/desktop/proxy 的错误映射——代理不存在 404、orbd 不支持 409 orbd_outdated（不改库）、
 // 下发失败 502 orbd_unreachable（新值保留）、orb 不存在 404。
