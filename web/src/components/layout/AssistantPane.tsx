@@ -83,8 +83,8 @@ const LazyCreateRoomDialog = lazy(() =>
 	})),
 );
 
+import { AvatarTile } from "../ui/AvatarTile";
 import { Callout, firstGrapheme } from "../ui/data";
-import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
 import {
@@ -150,12 +150,22 @@ const BotRailItem = memo(function BotRailItem({
 				className={`absolute top-1/2 -left-1 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-accent transition-transform duration-150 ${current ? "scale-y-100" : "scale-y-0 group-hover/bot:scale-y-50"}`}
 			/>
 			<span className="relative inline-flex">
-				<IdentityAvatar
-					identity={avatar}
+				<AvatarTile
 					of="assistant"
+					identity={avatar}
 					size={32}
+					tone="accent"
 					shape={current ? "tile" : "circle"}
-					glyph={bot.id === PRIMARY_BOT_ID ? undefined : firstGrapheme(name)}
+					fallback={
+						bot.id === PRIMARY_BOT_ID ? (
+							<Icon name="sparkle" size={20} aria-hidden />
+						) : (
+							// 首字比字形头像小一号（约头像的 0.44），中文在圆里不显得挤
+							<span className="font-medium text-[14px]">
+								{firstGrapheme(name)}
+							</span>
+						)
+					}
 				/>
 				{unread && (
 					<span
