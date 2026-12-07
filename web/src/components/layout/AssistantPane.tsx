@@ -1,6 +1,7 @@
 /**
  * 「助手」分区侧栏：全局助手的会话列表。不设分区标题行（底栏选中态已表明分区）。
- * 多 Bot（M44）：最上面是 Bot 选择条（头像 + 名字 + 主线有未读时的未读点，主 Bot 在前；只有主 Bot 时不显示），
+ * 多 Bot（M44）：最上面是 Bot 选择条（等宽格子：头像在上、名字在下，主线有未读时头像角上带未读点，当前 Bot 垫选中底板，
+ * 主 Bot 在前；只有主 Bot 时不显示），
  * 下面的一切都属于当前 Bot（`useCurrentBotId`：`/assistant/b/<id>` 或所看对话的 `botId`，缺省主 Bot）。
  * 先是它的主线（M19）置顶行：头像与名字（主 Bot 没设名字用「全局助手」）+ 未读点或相对时间，链到 `/assistant/b/<id>`；
  * 索引加载完、协调宿主可用而索引里还没有该 Bot 的主线时，确保一次（`ensureBotMain`）。主线行下面直接挂「它派出的」（M48）：
@@ -116,7 +117,7 @@ function useRowMenu(thread: Thread, archive: Archive) {
 	});
 }
 
-/** Bot 选择条里的一项：头像 + 名字 + 主线有未读时的未读点；当前 Bot 是选中态（`aria-current`）。 */
+/** Bot 选择条里的一项：头像在上、名字在下（同底栏的图标 + 标签）；主线有未读时头像右上角带未读点；当前 Bot 垫选中底板（`aria-current`）。 */
 const BotChip = memo(function BotChip({
 	bot,
 	current,
@@ -127,22 +128,35 @@ const BotChip = memo(function BotChip({
 	unread: boolean;
 }): ReactNode {
 	const name = useBotName(bot.id);
+	const { t } = useTranslation();
 	return (
 		<Link
 			to={botPath(bot.id)}
 			onClick={closeOnCompact}
 			aria-current={current ? "true" : undefined}
+			title={name}
 			data-bot={bot.id}
-			className={`flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full pr-2.5 pl-1 text-sm transition-colors duration-150 ${current ? "bg-[var(--sb-sel)] font-medium text-fg" : "text-muted hover:bg-[var(--sb-hover)] hover:text-fg"}`}
+			className={`flex min-w-0 flex-col items-center gap-1 rounded-xl px-1 pt-1.5 pb-1 text-2xs leading-none transition-colors duration-150 ${current ? "bg-[var(--sb-sel)] font-semibold text-accent-ink" : "font-medium text-muted hover:bg-[var(--sb-hover)] hover:text-fg"}`}
 		>
-			<AssistantAvatar botId={bot.id} size={22} shape="circle" />
-			<span className="min-w-0 max-w-28 truncate">{name}</span>
-			{unread && <UnreadDot />}
+			<span className="relative inline-flex">
+				<AssistantAvatar botId={bot.id} size={28} shape="circle" />
+				{unread && (
+					<span
+						role="img"
+						aria-label={t("sidebar.unread")}
+						className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent ring-2 ring-[var(--panel)]"
+					/>
+				)}
+			</span>
+			<span className="max-w-full truncate px-0.5">{name}</span>
 		</Link>
 	);
 });
 
-/** Bot 选择条：未归档的 Bot，主 Bot 在前（服务端顺序）；只有主 Bot（或列表还没到）时不显示。 */
+/**
+ * Bot 选择条：未归档的 Bot，主 Bot 在前（服务端顺序）；等宽格子自动换行，Bot 多了也对得齐；
+ * 只有主 Bot（或列表还没到）时不显示。
+ */
 function BotStrip({
 	current,
 	active,
@@ -167,7 +181,7 @@ function BotStrip({
 		<nav
 			aria-label={t("bots.switcher")}
 			data-testid="bot-strip"
-			className="mb-1.5 flex flex-wrap gap-1 border-border border-b pb-2"
+			className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(3.75rem,1fr))] gap-0.5"
 		>
 			{bots.map((b) => (
 				<BotChip
