@@ -1237,7 +1237,7 @@
 	},
 	"orbSwap": {
 		"menu": "更换 Orb…",
-		"change": "更换…",
+		"change": "{{type}}：更换 Orb…",
 		"blocked": {
 			"noOrb": "这个线程没有 orb",
 			"runner": "runner 不能更换规格",
@@ -3815,6 +3815,7 @@
 		"followsThread": "跟随线程保留",
 		"hint": "发消息即恢复到一台新 orb；被 .gitignore 忽略的文件与系统软件包不在备份里。",
 		"reclaimAt": "无活动到 {{time}} 将保存并释放",
+		"reclaimShort": "{{time}} 释放",
 		"held": "恢复后发送",
 		"failedReason": "原因：{{reason}}",
 		"restoreFail": {

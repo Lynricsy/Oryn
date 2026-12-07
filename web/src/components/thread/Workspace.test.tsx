@@ -218,7 +218,9 @@ describe("信息面板：工作区备份", () => {
 	it("有 orb 且带 reclaimAt：orb 块显示预计释放时刻", () => {
 		seed(thread({ orbId: ORB }), orb({ reclaimAt: Date.now() + 3 * DAY }));
 		mount(<InfoPanel threadId={T} />);
-		expect(screen.getByTestId("orb-reclaim")).toHaveTextContent("将保存并释放");
+		const reclaim = screen.getByTestId("orb-reclaim");
+		expect(reclaim).toHaveTextContent("释放");
+		expect(reclaim.title).toContain("将保存并释放");
 	});
 });
 

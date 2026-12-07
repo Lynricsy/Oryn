@@ -303,18 +303,24 @@ export function InfoLink({
 	);
 }
 
-/** 规格的一项：图标 + 值，不加底。 */
+/** 规格的一项：图标 + 值，不加底；`title` 是悬停说明。 */
 export function Spec({
 	icon,
 	className = "",
+	title,
+	testId,
 	children,
 }: {
 	icon: IconName;
 	className?: string;
+	title?: string;
+	testId?: string;
 	children: ReactNode;
 }): ReactNode {
 	return (
 		<span
+			data-testid={testId}
+			title={title}
 			className={`inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap ${className}`}
 		>
 			<Icon name={icon} size={14} aria-hidden className="shrink-0 text-faint" />
