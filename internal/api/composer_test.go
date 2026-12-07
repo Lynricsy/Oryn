@@ -148,9 +148,11 @@ func TestComposerSuggestionsAPI(t *testing.T) {
 	th := ids.Thread()
 	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: th, ProjectID: &prj, Title: "t", TitleSource: "user",
 		State: "idle", SessionDir: "/s", CreatedAt: 1, UpdatedAt: 1}))
-	// 习惯由学习钩子写入；这里直接放两条，接口只负责按 scope 读取、结算
+	// 习惯由学习钩子写入；这里直接放两条、各出现到给出门槛的次数，接口只负责按 scope 读取、结算
 	for _, k := range []string{"跑一下测试", "部署到预发"} {
-		require.NoError(t, e.st.Q.UpsertComposerHabit(ctx, db.UpsertComposerHabitParams{Scope: "project:prj_a", Key: k, Text: k, SeenAt: 1}))
+		for range composer.MinHabitCount {
+			require.NoError(t, e.st.Q.UpsertComposerHabit(ctx, db.UpsertComposerHabitParams{Scope: "project:prj_a", Key: k, Text: k, SeenAt: 1}))
+		}
 	}
 	code, body := e.do("POST", "/api/v1/composer/phrases", map[string]any{"text": "Ship it"})
 	require.Equal(t, 201, code, string(body))

@@ -11055,7 +11055,7 @@ export interface components {
             scope?: string;
             /** @description 常用语原文（按排序；「显示常用语」关着时为空） */
             phrases: string[];
-            /** @description 习惯候选（已排序、已淘汰，最多 20 条；学习关着或省略 scope 时为空），供本地前缀补全与补位 */
+            /** @description 习惯候选（已排序、已淘汰、出现不到 3 次的不给，最多 20 条；学习关着或省略 scope 时为空），供小条与本地前缀补全 */
             habits: components["schemas"]["ComposerHabit"][];
         };
         ComposerShownInput: {

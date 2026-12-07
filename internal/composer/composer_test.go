@@ -331,43 +331,53 @@ func TestScoreRankAndRetire(t *testing.T) {
 	th := e.thread("work", "", "", false)
 	day := 24 * time.Hour
 
-	// 「旧但多」：60 天前发过 4 次；「新但少」：刚发过 1 次
+	// 「旧但多」：60 天前发过 10 次；「新但够」：刚发过 3 次（刚到门槛）；「只两次」：刚发过 2 次，不到门槛不给出
 	e.now = e.now.Add(-60 * day)
-	e.send(th, "旧但多", "旧但多", "旧但多", "旧但多")
+	for range 10 {
+		e.send(th, "旧但多")
+	}
 	e.now = e.now.Add(60 * day)
-	e.send(th, "新但少")
+	e.send(th, "新但够", "新但够", "新但够", "只两次", "只两次")
 	h := e.habits(ScopeOwner)
 	now := e.now.UnixMilli()
-	assert.InDelta(t, 4*(0.35+math.Pow(0.5, 60.0/21)), baseScore(h["旧但多"], now), 1e-9)
-	assert.InDelta(t, 1.35, baseScore(h["新但少"], now), 1e-9)
+	assert.InDelta(t, 10*(0.35+math.Pow(0.5, 60.0/21)), baseScore(h["旧但多"], now), 1e-9)
+	assert.InDelta(t, 3*1.35, baseScore(h["新但够"], now), 1e-9)
+	assert.Equal(t, int64(2), h["只两次"].Count, "不到门槛的照样记录计数")
 
 	sg, err := e.s.Suggestions(e.ctx, th)
 	require.NoError(t, err)
 	assert.Equal(t, ScopeOwner, sg.Scope)
-	require.Len(t, sg.Habits, 2)
-	assert.Equal(t, "旧但多", sg.Habits[0].Text, "4 × (0.35 + 0.138) > 1.35")
+	require.Len(t, sg.Habits, 2, "出现不到 MinHabitCount 次的不给出：%v", sg.Habits)
+	assert.Equal(t, "旧但多", sg.Habits[0].Text, "10 × (0.35 + 0.138) > 3 × 1.35")
 
+	// 第三次出现：到门槛，给出
+	e.send(th, "只两次")
+	sg, err = e.s.Suggestions(e.ctx, th)
+	require.NoError(t, err)
+	require.Len(t, sg.Habits, 3)
+	_, err = e.st.DB.ExecContext(e.ctx, `DELETE FROM composer_habits WHERE key = '只两次'`)
+	require.NoError(t, err)
 	// 忽略 4 次、从没接受 → 淘汰；接受过一次的仍保留并加分
 	_, err = e.st.Q.AddComposerHabitStats(e.ctx, db.AddComposerHabitStatsParams{Ignores: 4, Scope: ScopeOwner, Keys: []string{"旧但多"}})
 	require.NoError(t, err)
 	sg, err = e.s.Suggestions(e.ctx, th)
 	require.NoError(t, err)
 	require.Len(t, sg.Habits, 1)
-	assert.Equal(t, "新但少", sg.Habits[0].Text)
+	assert.Equal(t, "新但够", sg.Habits[0].Text)
 	_, err = e.st.Q.AddComposerHabitStats(e.ctx, db.AddComposerHabitStatsParams{Taps: 1, Scope: ScopeOwner, Keys: []string{"旧但多"}})
 	require.NoError(t, err)
 	sg, err = e.s.Suggestions(e.ctx, th)
 	require.NoError(t, err)
 	require.Len(t, sg.Habits, 2)
-	want := 4*(0.35+math.Pow(0.5, 60.0/21)) + 1.5 - 4*0.6
+	want := 10*(0.35+math.Pow(0.5, 60.0/21)) + 1.5 - 4*0.6
 	assert.InDelta(t, want, sg.Habits[1].Score, 1e-3)
 
 	// 与常用语同键的习惯不重复给出；常用语开关关掉时常用语为空、习惯照给
-	_, err = e.s.CreatePhrase(e.ctx, "新但少！")
+	_, err = e.s.CreatePhrase(e.ctx, "新但够！")
 	require.NoError(t, err)
 	sg, err = e.s.Suggestions(e.ctx, th)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"新但少！"}, sg.Phrases)
+	assert.Equal(t, []string{"新但够！"}, sg.Phrases)
 	require.Len(t, sg.Habits, 1)
 	assert.Equal(t, "旧但多", sg.Habits[0].Text)
 	require.NoError(t, e.s.PutSettings(e.ctx, Settings{Learning: true, Phrases: false}))
@@ -381,7 +391,7 @@ func TestScoreRankAndRetire(t *testing.T) {
 	sg, err = e.s.Suggestions(e.ctx, "")
 	require.NoError(t, err)
 	assert.Empty(t, sg.Scope)
-	assert.Equal(t, []string{"新但少！"}, sg.Phrases)
+	assert.Equal(t, []string{"新但够！"}, sg.Phrases)
 	assert.Empty(t, sg.Habits)
 }
 
@@ -392,7 +402,9 @@ func TestSuggestionsLimit(t *testing.T) {
 	for i := range MaxSuggestions + 5 {
 		texts = append(texts, fmt.Sprintf("习惯 %02d", i))
 	}
-	e.send(th, texts...)
+	for range MinHabitCount {
+		e.send(th, texts...)
+	}
 	sg, err := e.s.Suggestions(e.ctx, th)
 	require.NoError(t, err)
 	assert.Len(t, sg.Habits, MaxSuggestions)

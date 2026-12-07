@@ -103,19 +103,20 @@ func (e *m47Env) setup(t *testing.T, coordDir string) {
 
 // ---------------------------------------------------------------- 步骤
 
-// 1. 习惯学习：主人在主 Bot 主线里亲手发的短句按次数学成习惯（分组 bot:bot_primary，次数多的排前）；定时投递的
-// `[Oryn scheduled run …]`（控制面代发）与超过 120 字的消息不学；学习关掉后发的不学、也不给习惯候选，重新打开后旧习惯还在。
+// 1. 习惯学习：主人在主 Bot 主线里亲手发的短句按次数学成习惯（分组 bot:bot_primary，次数多的排前；出现不到
+// composer.MinHabitCount 次的照样计数、不给出）；定时投递的 `[Oryn scheduled run …]`（控制面代发）与超过 120 字的消息不学；
+// 学习关掉后发的不学、也不给习惯候选，重新打开后旧习惯还在。
 func (e *m47Env) stepLearn(t *testing.T) {
 	var set apigen.ComposerSettings
 	e.rest("GET", "/api/v1/composer/settings", nil, &set, 200)
 	assert.Equal(t, apigen.ComposerSettings{Learning: true, Phrases: true}, set, "缺省学习与常用语都开")
 
-	for _, text := range []string{m47X, m47Y, m47X, m47Z, m47X, m47Y} {
+	for _, text := range []string{m47X, m47Y, m47Z, m47X, m47Y, m47Z, m47X, m47Y, m47Z, m47X, m47Y, m47X} {
 		e.prompt(e.mainA, text)
 	}
-	e.waitHabit(t, m47X, func(h db.ComposerHabit) bool { return h.Count == 3 })
-	e.waitHabit(t, m47Y, func(h db.ComposerHabit) bool { return h.Count == 2 })
-	e.waitHabit(t, m47Z, func(h db.ComposerHabit) bool { return h.Count == 1 })
+	e.waitHabit(t, m47X, func(h db.ComposerHabit) bool { return h.Count == 5 })
+	e.waitHabit(t, m47Y, func(h db.ComposerHabit) bool { return h.Count == 4 })
+	e.waitHabit(t, m47Z, func(h db.ComposerHabit) bool { return h.Count == 3 })
 
 	sg := e.suggestions(e.mainA)
 	require.NotNil(t, sg.Scope)
@@ -150,6 +151,7 @@ func (e *m47Env) stepLearn(t *testing.T) {
 	// 学习队列按入队顺序处理：哨兵学到了，前面的消息就都处理过了
 	e.prompt(e.mainA, "收到")
 	e.waitHabit(t, "收到", func(h db.ComposerHabit) bool { return h.Count == 1 })
+	assert.NotContains(t, habitTexts(e.suggestions(e.mainA)), "收到", "只出现 1 次：记下计数，不给出")
 	for _, h := range e.habits(t) {
 		assert.NotContains(t, h.Text, "Oryn", "控制面代发的不学：%q", h.Text)
 		assert.NotContains(t, h.Text, "看看收件")
@@ -174,7 +176,7 @@ func (e *m47Env) stepLearn(t *testing.T) {
 }
 
 // 2. 反馈：登记展示 [X, Z] 后主人直接打别的话 → X、Z 各忽略一次（没展示的 Y 不动）；展示 [Y] 后打出几乎相同的话 → Y 接受一次；
-// Web 回报接受 Z → Z taps + 1、排到同次数的习惯前面，X 再忽略一次；X 忽略到 4 次（从没被接受）淘汰。清空学习记录后为空。
+// Web 回报接受 Z → Z taps + 1，两次后排到次数更多但常被忽略的 X 前面；X 忽略到 4 次（从没被接受）淘汰。清空学习记录后为空。
 func (e *m47Env) stepFeedback(t *testing.T) {
 	const other, near, topic = "今天先到这里", "先跑一下测试吧", "换个话题聊聊"
 	require.GreaterOrEqual(t, composer.Similarity(near, m47Y), 0.85)
@@ -201,26 +203,21 @@ func (e *m47Env) stepFeedback(t *testing.T) {
 	e.prompt(e.mainA, near)
 	y := e.waitHabit(t, m47Y, func(h db.ComposerHabit) bool { return h.Taps == 1 })
 	assert.EqualValues(t, 0, y.Ignores)
-	assert.EqualValues(t, 2, y.Count, "接受不改次数（发出的是另一个键）")
+	assert.EqualValues(t, 4, y.Count, "接受不改次数（发出的是另一个键）")
 
-	// Web 回报接受 Z：Z 原本排在同次数、没被忽略的 other 之后，接受后排到前面
-	before := e.suggestions(e.mainA)
-	zBefore, oBefore := habitScore(t, before, m47Z), habitScore(t, before, other)
-	require.Less(t, zBefore, oBefore)
+	// Web 回报接受 Z：Z 加 1.5 分，X 再忽略一次
+	zBefore := habitScore(t, e.suggestions(e.mainA), m47Z)
 	e.feedback(t, m47Z, m47X, m47Z)
 	hs = e.habits(t)
 	assert.EqualValues(t, 1, hs[composer.Key(m47Z)].Taps)
 	assert.EqualValues(t, 2, hs[composer.Key(m47X)].Ignores)
-	after := e.suggestions(e.mainA)
-	assert.InDelta(t, zBefore+1.5, habitScore(t, after, m47Z), 0.05, "taps + 1 加 1.5 分")
-	texts := habitTexts(after)
-	assert.Less(t, slices.Index(texts, m47Z), slices.Index(texts, other), "接受过的排前：%v", texts)
+	assert.InDelta(t, zBefore+1.5, habitScore(t, e.suggestions(e.mainA), m47Z), 0.05, "taps + 1 加 1.5 分")
 
 	e.feedback(t, m47Z, m47X, m47Z)
 	hs = e.habits(t)
 	assert.EqualValues(t, 2, hs[composer.Key(m47Z)].Taps)
 	assert.EqualValues(t, 3, hs[composer.Key(m47X)].Ignores)
-	texts = habitTexts(e.suggestions(e.mainA))
+	texts := habitTexts(e.suggestions(e.mainA))
 	require.Contains(t, texts, m47X, "忽略 3 次还在")
 	assert.Less(t, slices.Index(texts, m47Z), slices.Index(texts, m47X), "接受 2 次的 Z 超过次数更多但常被忽略的 X：%v", texts)
 
@@ -281,9 +278,14 @@ func (e *m47Env) stepPhrases(t *testing.T) {
 	assert.Equal(t, want, e.suggestions(e.mainA).Phrases)
 	assert.Equal(t, want, e.suggestions("").Phrases, "首页新建输入框也给常用语")
 
-	// 主人发了一句与常用语同键的话：学成习惯，但不作为习惯重复给出
-	e.prompt(e.mainA, "明天再说。")
-	e.waitHabit(t, "明天再说", func(h db.ComposerHabit) bool { return h.Count == 1 })
+	// 主人发了与常用语同键的话（到给出门槛）：学成习惯，但不作为习惯重复给出。
+	// 措辞只差首尾标点（同键）：prompt 靠回显不同判断回合结束，连发同一句会等不到
+	same := []string{"明天再说！", "明天再说", "明天再说。"}
+	require.Len(t, same, composer.MinHabitCount)
+	for _, text := range same {
+		e.prompt(e.mainA, text)
+	}
+	e.waitHabit(t, "明天再说", func(h db.ComposerHabit) bool { return h.Count == composer.MinHabitCount })
 	assert.NotContains(t, habitTexts(e.suggestions(e.mainA)), "明天再说。")
 
 	e.rest("PUT", "/api/v1/composer/settings", map[string]any{"learning": true, "phrases": false}, nil, 200)
