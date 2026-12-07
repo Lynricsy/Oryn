@@ -1,6 +1,6 @@
 /**
  * 输入框候选合并层（M47）：归一化键与助手口吻判定与控制面同口径（用例取自 `internal/composer` 的表驱动测试）；
- * 灰字按「Core 优先 → 空草稿习惯补位 → 本地前缀补全」；小条常用语置顶、最多 2 个习惯、总数 ≤ 4、跟 Core 与灰字去重。
+ * 灰字按「Core 优先 → 本地前缀补全」，空草稿不用习惯补位；小条常用语置顶、最多 2 个习惯、总数 ≤ 4、跟 Core 与灰字去重。
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -80,15 +80,15 @@ describe("composerGhost", () => {
 		expect(v.ghost).toEqual({ choice: "Run the tests", suffix: " the tests" });
 	});
 
-	it("助手口吻的 Core 候选不显示；空草稿没有 Core 候选时用最高分习惯补位", () => {
+	it("助手口吻的 Core 候选不显示；空草稿没有 Core 候选时也不用习惯补位", () => {
 		const v = ghost({ core: ["要不要我继续？"], habits: ["继续", "看日志"] });
-		expect(v.source).toBe("habit");
-		expect(v.ghost?.choice).toBe("继续");
+		expect(v.ghost).toBeNull();
+		expect(v.source).toBeNull();
 	});
 
-	it("有 Core 候选时空草稿不用习惯补位；agent 工作中（coreEnabled 假）两者都不显示", () => {
+	it("空草稿有 Core 候选时给 Core；agent 工作中（coreEnabled 假）Core 不显示", () => {
 		expect(ghost({ core: ["A"], habits: ["B"] }).ghost?.choice).toBe("A");
-		expect(ghost({ habits: ["B"], coreEnabled: false }).ghost).toBeNull();
+		expect(ghost({ core: ["A"], coreEnabled: false }).ghost).toBeNull();
 	});
 
 	it("草稿非空、Core 不匹配时从常用语与习惯里做前缀补全（常用语在前，不区分大小写）", () => {
