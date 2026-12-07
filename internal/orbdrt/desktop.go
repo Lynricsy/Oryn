@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,15 +19,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/childproc"
 )
 
 // 桌面（M8 计划 2.1–2.3、2.8）：常驻的显示栈（Xvnc + openbox）、按需启动且只此一个的 Chromium，
 // 以及 desktop.state 上报。Xvnc 只开 unix socket（$HOME/.oryn/vnc.sock），不监听 TCP；
-// Chromium 用固定的 user-data-dir（$HOME/.oryn/desktop/profile），DevTools 端口是临时端口，
+// Chromium 用固定的 user-data-dir（$HOME/.oryn/desktop/profile），DevTools 端口每次启动由 orbd 选一个空闲端口，
 // 对 agent 只经 CDP 前门（cdpfront.go）暴露。冻结（docker pause）原样保留浏览器；进程退出后不自动重启。
 // M25：显示栈里还有 session dbus（$HOME/.oryn/desktop/run/bus），给 GTK 应用与 agent 提供 AT-SPI 无障碍总线。
 
@@ -807,11 +806,11 @@ func (d *desktop) startBrowser(ctx context.Context) error {
 // errRetryStart：取得 opMu 之后发现条件已不满足（期间显示掉了或 Profile 被清空），回到等待。
 var errRetryStart = errors.New("desktop: retry browser start")
 
-// browserArgs 是 Chromium 的启动参数。没有 --disk-cache-dir：user-data-dir 不在 ~/.config 下时，HTTP 缓存
-// 默认就在 profile/Default/Cache 里——不进归档，清空或替换 Profile 时随目录一起删除。
-func (d *desktop) browserArgs() []string {
+// browserArgs 是 Chromium 的启动参数，devPort 是 DevTools 端口（devtoolsPortArg）。没有 --disk-cache-dir：
+// user-data-dir 不在 ~/.config 下时，HTTP 缓存默认就在 profile/Default/Cache 里——不进归档，清空或替换 Profile 时随目录一起删除。
+func (d *desktop) browserArgs(devPort int) []string {
 	args := []string{
-		"--user-data-dir=" + d.profileDir(), "--remote-debugging-port=0",
+		"--user-data-dir=" + d.profileDir(), "--remote-debugging-port=" + strconv.Itoa(devPort),
 		"--no-first-run", "--no-default-browser-check", "--password-store=basic",
 	}
 	if !d.sandbox {
@@ -844,7 +843,8 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fail(err)
 	}
-	// 单例锁里编码了主机名与 pid（快照分叉、换机器、崩溃后都会残留）；DevToolsActivePort 必须是这一次写的。
+	// 单例锁里编码了主机名与 pid（快照分叉、换机器、崩溃后都会残留）。旧版本以 --remote-debugging-port=0 启动时
+	// 写的 DevToolsActivePort 也删掉：现在指定端口号，Chromium 不再写它，留着的那份指向过时的端口。
 	if des, err := os.ReadDir(dir); err == nil {
 		for _, de := range des {
 			if strings.HasPrefix(de.Name(), "Singleton") || de.Name() == "DevToolsActivePort" {
@@ -852,19 +852,15 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 			}
 		}
 	}
-	w, err := fsnotify.NewWatcher()
-	if err != nil {
-		return fail(err)
-	}
-	defer w.Close()
-	if err := w.Add(dir); err != nil {
-		return fail(err)
-	}
 	env := d.env()
 	env["DISPLAY"] = d.disp()
 	// 先把 dirty 落进标记再起浏览器：之后浏览器写进 Profile 的改动，orbd 重启后仍算未保存
 	d.persistDirty(true)
-	pid, done, err := d.spawn("chromium", "chromium", d.browserArgs(), env)
+	devPort, err := devtoolsPortArg()
+	if err != nil {
+		return fail(err)
+	}
+	pid, done, err := d.spawn("chromium", "chromium", d.browserArgs(devPort), env)
 	if err != nil {
 		return fail(err)
 	}
@@ -881,7 +877,7 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 
 	rctx, cancel := context.WithTimeout(ctx, browserReadyTimeout)
 	defer cancel()
-	port, err := d.waitDevTools(rctx, w, p)
+	err = d.waitDevTools(rctx, p, devPort)
 	if err != nil {
 		d.log.Warn("browser did not become ready; killing", "err", err)
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
@@ -889,77 +885,76 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 		return err
 	}
 	// 活体保存带来的 Cookie 快照：在任何人用上这个浏览器之前回灌。
-	d.restoreCookies(rctx, port)
+	d.restoreCookies(rctx, devPort)
 	d.mu.Lock()
 	if d.proc != p {
 		d.mu.Unlock()
 		return errors.New("desktop: browser exited during start")
 	}
-	d.devPort = port
+	d.devPort = devPort
 	d.browser = apigen.OrbBrowserStatusRunning
 	d.bumpLocked()
 	d.unlockAndEmit()
-	d.log.Info("browser running", "pid", pid, "devtoolsPort", port)
+	d.log.Info("browser running", "pid", pid, "devtoolsPort", devPort)
 	return nil
 }
 
-// waitDevTools 等 `DevToolsActivePort` 出现且第一行是端口（fsnotify 监视目录），再等 `/json/version` 回 200。
-func (d *desktop) waitDevTools(ctx context.Context, w *fsnotify.Watcher, p *browserProc) (int, error) {
-	path := filepath.Join(d.profileDir(), "DevToolsActivePort")
-	port := 0
-	for port == 0 {
-		port = readDevToolsPort(path)
-		if port != 0 {
-			break
-		}
-		select {
-		case <-w.Events:
-		case err := <-w.Errors:
-			return 0, err
-		case <-p.exited:
-			return 0, errors.New("browser exited before DevTools was ready")
-		case <-ctx.Done():
-			return 0, fmt.Errorf("DevToolsActivePort not written: %w", ctx.Err())
-		}
-	}
+// waitDevTools 等 Chromium 在 port 上应答 `/json/version`：200 且带 webSocketDebuggerUrl。指定端口号时 Chromium
+// 不写 DevToolsActivePort（只有 --remote-debugging-port=0 才写），只能探测端口；要求 webSocketDebuggerUrl，
+// 免得把选端口之后抢先占了它的别的进程当成浏览器。
+func (d *desktop) waitDevTools(ctx context.Context, p *browserProc, port int) error {
 	c := &http.Client{Timeout: 2 * time.Second}
 	u := "http://127.0.0.1:" + strconv.Itoa(port) + "/json/version"
 	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if resp, err := c.Do(req); err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return port, nil
-			}
+		if devtoolsAnswers(ctx, c, u) {
+			return nil
 		}
 		t := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-t.C:
 		case <-p.exited:
 			t.Stop()
-			return 0, errors.New("browser exited before DevTools was ready")
+			return errors.New("browser exited before DevTools was ready")
 		case <-ctx.Done():
 			t.Stop()
-			return 0, fmt.Errorf("DevTools /json/version not ready: %w", ctx.Err())
+			return fmt.Errorf("DevTools /json/version not ready: %w", ctx.Err())
 		}
 	}
 }
 
-// readDevToolsPort 读 DevToolsActivePort 的第一行；没有或不完整时返回 0。
-func readDevToolsPort(path string) int {
-	b, err := os.ReadFile(path)
+// devtoolsAnswers 报告 u（`/json/version`）是否回 200 且正文带 webSocketDebuggerUrl。
+func devtoolsAnswers(ctx context.Context, c *http.Client, u string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return 0
+		return false
 	}
-	line, _, ok := strings.Cut(string(b), "\n")
-	if !ok {
-		return 0
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || n <= 0 || n > 65535 {
-		return 0
+	defer resp.Body.Close()
+	var v struct {
+		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
-	return n
+	return resp.StatusCode == http.StatusOK &&
+		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v) == nil && v.WebSocketDebuggerURL != ""
+}
+
+// devtoolsPortArg 选一个本机空闲端口作为 --remote-debugging-port 的值。不能传 0：Chromium 把临时端口当作
+// ChromeDriver 式启动，打开 Blink 的 AutomationControlled（content/child/runtime_features.cc），页面里
+// navigator.webdriver 为 true，站点据此把桌面浏览器判成机器人；指定端口号则不打开。也不能用
+// --disable-blink-features=AutomationControlled：它在 Chromium 的 kBadFlags 里，会弹「不受支持的命令行标志」警告条。
+// 关闭监听到 Chromium 绑定之间端口可能被别的进程占去：那时浏览器的 DevTools 起不来，按未就绪处理（超时后杀掉）。
+func devtoolsPortArg() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("desktop: pick devtools port: %w", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		return 0, fmt.Errorf("desktop: pick devtools port: %w", err)
+	}
+	return port, nil
 }
 
 // onBrowserExit 在主进程被回收后清理进程组残余并置 stopped（不自动重启）。
