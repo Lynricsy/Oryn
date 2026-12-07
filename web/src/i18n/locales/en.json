@@ -4369,7 +4369,9 @@
 				"queued": "queued",
 				"waiting": "waiting",
 				"pending": "pending",
-				"completed": "completed"
+				"completed": "completed",
+				"error": "error",
+				"stale": "stale"
 			},
 			"archived": "archived",
 			"fork": "fork",
@@ -4380,7 +4382,69 @@
 			"logUnavailable": "{{title}}: log unavailable",
 			"reused": "reused",
 			"created": "Created #{{n}}",
-			"openOnGithub": "Open on GitHub"
+			"openOnGithub": "Open on GitHub",
+			"ci": {
+				"currentPr": "current PR",
+				"head": "head commit {{sha}}",
+				"outcome": {
+					"waiting": "waiting",
+					"success": "all passed",
+					"failure": "failed",
+					"none": "no checks",
+					"timeout": "timed out",
+					"aborted": "aborted",
+					"merged": "PR merged",
+					"closed": "PR closed",
+					"headChanged": "head changed"
+				},
+				"note": {
+					"timeout": "Stopped waiting at the time limit; some checks are still running.",
+					"aborted": "Waiting was aborted; checks may still be running.",
+					"merged": "The PR was merged; stopped waiting.",
+					"closed": "The PR was closed; stopped waiting.",
+					"headChanged": "New commits were pushed, so these results are stale; CI for the new head needs a fresh wait."
+				},
+				"waited": "waited {{duration}}",
+				"ranFor": "running {{duration}}",
+				"minutes_one": "{{count}} minute",
+				"minutes_other": "{{count}} minutes",
+				"progress": "{{done}} of {{total}} checks finished",
+				"count": {
+					"success_one": "{{count}} passed",
+					"success_other": "{{count}} passed",
+					"failure_one": "{{count}} failed",
+					"failure_other": "{{count}} failed",
+					"inProgress_one": "{{count}} in progress",
+					"inProgress_other": "{{count}} in progress",
+					"queued_one": "{{count}} queued",
+					"queued_other": "{{count}} queued",
+					"skipped_one": "{{count}} skipped",
+					"skipped_other": "{{count}} skipped",
+					"neutral_one": "{{count}} neutral",
+					"neutral_other": "{{count}} neutral"
+				},
+				"noChecks": "This commit has no checks",
+				"noChecksYet": "Waiting for checks to appear…",
+				"showPassed_one": "Show {{count}} more passed or skipped check",
+				"showPassed_other": "Show {{count}} more passed or skipped checks",
+				"hidePassed": "Hide passed checks",
+				"logs": "Failure logs",
+				"logTruncated": "Log is long; showing the end only",
+				"fullLog": "Full log",
+				"noLog": "No log attached; view it on GitHub",
+				"ack": {
+					"ids_one": "{{count}} check",
+					"ids_other": "{{count}} checks",
+					"recorded": "Recorded",
+					"ignored": "Ignored",
+					"ignoredHint": "not a completed, failed check on the current head",
+					"recordedCount_one": "{{count}} recorded",
+					"recordedCount_other": "{{count}} recorded",
+					"ignoredCount_one": "{{count}} ignored",
+					"ignoredCount_other": "{{count}} ignored",
+					"none": "Nothing to record"
+				}
+			}
 		},
 		"browser": {
 			"action": {

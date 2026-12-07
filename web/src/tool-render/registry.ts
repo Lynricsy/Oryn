@@ -19,6 +19,12 @@ import { evalRenderer } from "./tools/eval";
 import { fetchRenderer } from "./tools/fetch";
 import { generateImageRenderer } from "./tools/generate-image";
 import { githubRenderer } from "./tools/github";
+import {
+	GITHUB_CI_ACK_TOOL,
+	GITHUB_CI_WAIT_TOOL,
+	githubCiAckRenderer,
+	githubCiWaitRenderer,
+} from "./tools/github-ci";
 import { globRenderer } from "./tools/glob";
 import { goalRenderer } from "./tools/goal";
 import { grepRenderer } from "./tools/grep";
@@ -71,6 +77,9 @@ const RENDERERS: Record<string, ToolRenderer> = {
 	find: globRenderer,
 	generate_image: generateImageRenderer,
 	github: githubRenderer,
+	// orb 扩展的 CI 等待 / 确认（控制面 github_ci_status / github_ci_ack）
+	[GITHUB_CI_WAIT_TOOL]: githubCiWaitRenderer,
+	[GITHUB_CI_ACK_TOOL]: githubCiAckRenderer,
 	goal: goalRenderer,
 	ida: idaRenderer,
 	wait: waitRenderer,
