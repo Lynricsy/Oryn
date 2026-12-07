@@ -167,6 +167,9 @@ type Service struct {
 	rollups      map[pullKey]*pendingRollup
 	// ciWaiters 是 github_ci_status 正在长轮询的登记（受 mu 保护，惰性初始化），CI 事件到达时唤醒，见 cistatus.go。
 	ciWaiters map[*ciWaiter]struct{}
+	// pullNodes 是 PR 的 node id 缓存（pullKey → string，node id 不会变）：出站代理截取的 gh pr checks（node(id) 形式）
+	// 按它对上线程关联的 PR，见 ciegress.go。
+	pullNodes sync.Map
 	// freezeAfterTurn（M15 4.3，受 mu 保护，惰性初始化）：线程 → 登记时刻。线程自己的工具（github_abort_task）让任务进入
 	// 终态时，冻结推迟到线程离开 working（agent 已收到工具结果、回合结束）再做；超过 freezeAfterTurnGrace 仍未离开时由
 	// scan 中止回合并冻结（任务已是 abandoned，任务时限扫描不再管它）。只在内存里：orynd 在此之间重启时这次冻结丢失，

@@ -10,7 +10,8 @@
 //     路径含 `.`、`..`、空段或不是规范形式的一律 400；
 //   - GitHub API 路由（/gh/api.github.com/…、/gh/uploads.github.com/…）只在策略开放时可用，注入 OAuth 用户令牌；
 //     GitHub 写操作（REST 非 GET、GraphQL mutation、github.com 的 git-receive-pack）转发前交给 Resolver 预登记（可拒绝），
-//     响应后回报状态码与补充键（M15 防回流与审计）；请求体原样转发，不改写；
+//     响应后回报状态码与补充键（M15 防回流与审计）；请求体原样转发，不改写；几类 CI 读请求（gh pr checks、gh run view 等，
+//     ciread.go）的 200 JSON 响应体读入后交给 Resolver 的 CIReadRecorder，读后复原；
 //   - 响应头与响应体中出现的真实值会被换回占位符，防止上游回显泄露（101 升级后的字节流只脱敏响应头，
 //     改写升级后的协议帧会破坏其分帧）；
 //   - 记忆路由（/memory/t/<threadId>/…，M16）不走占位符替换，线程归属经 Resolver.Caller 校验后交给记忆网关
@@ -398,6 +399,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if responded {
 		return
 	}
+	var ci *CIRead
+	if aud == nil {
+		ci = h.ciReadRequest(r, t)
+	}
 	pushed := h.pushRefs(r, t, aud)
 	secretsUsed := make([][2]string, 0, len(used)+len(t.redact)) // 真实值 → 占位符，用于响应脱敏
 	for id, v := range used {
@@ -470,6 +475,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			aud.response(resp)
+			h.ciReadResponse(resp, ci)
 			if resp.StatusCode == http.StatusUnauthorized && t.ghToken != "" {
 				h.R.GitHubTokenRejected(t.ghToken)
 			}
