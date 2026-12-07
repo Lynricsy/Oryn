@@ -23543,7 +23543,7 @@ components:
         threadId: { $ref: '#/components/schemas/ThreadId' }
         tool:
           type: string
-          description: 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`）
+          description: 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`、`github_ci_status`、`github_ci_ack`）
         params:
           type: object
           additionalProperties: true

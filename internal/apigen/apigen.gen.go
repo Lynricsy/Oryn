@@ -11900,7 +11900,7 @@ type LinkCtlGithubCallParams struct {
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
 	ThreadID ThreadID `json:"threadId"`
 
-	// Tool 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`）
+	// Tool 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`、`github_ci_status`、`github_ci_ack`）
 	Tool string `json:"tool"`
 }
 

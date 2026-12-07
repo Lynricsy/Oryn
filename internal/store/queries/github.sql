@@ -697,6 +697,25 @@ WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND cre
 -- name: DeleteGithubOutboxBefore :exec
 DELETE FROM github_outbox WHERE delivered_at IS NOT NULL AND delivered_at < @before;
 
+-- Pending CI rows of one link (a new failure is not queued twice while one waits for the turn to end).
+-- name: CountPendingGithubCIOutbox :one
+SELECT COUNT(*) FROM github_outbox
+WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND kind = 'ci' AND delivered_at IS NULL;
+
+-- ---------- known objects (CI delivery) ----------
+
+-- name: InsertGithubSeen :exec
+INSERT OR IGNORE INTO github_seen (thread_id, repo_id, number, key, head_sha, source, seen_at)
+VALUES (@thread_id, @repo_id, @number, @key, @head_sha, @source, @seen_at);
+
+-- The subset of keys the thread already knows on this PR.
+-- name: ListGithubSeenKeys :many
+SELECT key FROM github_seen
+WHERE thread_id = @thread_id AND repo_id = @repo_id AND number = @number AND key IN (sqlc.slice('keys'));
+
+-- name: DeleteGithubSeenBefore :exec
+DELETE FROM github_seen WHERE seen_at < @before;
+
 -- ---------- task list (M15 step 7.1) ----------
 
 -- Issue tasks for `GET /api/v1/github/tasks`, newest first. thread_issues has no change time, so updated_at is the later of

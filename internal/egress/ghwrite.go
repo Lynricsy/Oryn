@@ -51,7 +51,7 @@ type GitHubOp struct {
 	RepoID   int64  // REST /repositories/{id} 形态
 	Number   int64  // 路径里的 issue/PR 编号
 	HookID   int64  // CatHookWrite
-	Target   string // 防回流预登记目标：REST = 规范化路径；GraphQL = input 中的 subjectId/pullRequestId/issueId/labelableId/assignableId/repositoryId/id 第一个非空者
+	Target   string // 防回流预登记目标：REST = 规范化路径；GraphQL = input 中按 gqlTargetKeys 顺序第一个非空者
 	Body     string // 正文原文（body 字段），没有则空
 	// 门禁所需
 	HeadRef, BaseRef string // pr.create：REST head/base；GraphQL headRefName/baseRefName
@@ -68,6 +68,7 @@ type GitHubOp struct {
 type GitHubRequest struct {
 	Mutation bool       // false = GET 或 GraphQL query（不审计、不过门禁）
 	Ops      []GitHubOp // GraphQL 一个 mutation 文档可含多个字段
+	Picks    []GQLPick  // GraphQL：响应里本次新建对象的位置（按请求的 AST 绑定到响应键），供 GraphQLRespKeys 取补充键
 }
 
 // ParseGitHubRequest 识别发往 api.github.com 的请求。path 是上游路径（不含 /gh/<host> 前缀），rawPath 为原始转义形式（可空）。
@@ -596,6 +597,10 @@ func parseGraphQL(body []byte) (GitHubRequest, error) {
 		}
 	}
 	req := GitHubRequest{Mutation: true}
+	rootKeys := map[string]int{}
+	for _, f := range fields {
+		rootKeys[f.Alias]++
+	}
 	for _, f := range fields {
 		if f.Name == "__typename" {
 			continue
@@ -605,6 +610,10 @@ func parseGraphQL(body []byte) (GitHubRequest, error) {
 			return GitHubRequest{}, err
 		}
 		req.Ops = append(req.Ops, ops...)
+		// 同一响应键对应多个根字段时归属无法确证，不取
+		if rootKeys[f.Alias] == 1 {
+			req.Picks = append(req.Picks, gqlPicks(doc, f)...)
+		}
 	}
 	return req, nil
 }
@@ -968,4 +977,163 @@ func respAnchorKeys(s string, add func(string)) {
 			add(a[1] + rest[:n])
 		}
 	}
+}
+
+// gqlCreated 是 GraphQL 写操作 payload 里「本次新建的对象」的字段路径（字段名，非别名）与其 databaseId 的补充键前缀。
+// 只取这些对象：payload 里顺带选出的 PR、issue、线程里别人的评论等一律不取，免得把别人的对象记成自身写入。
+var gqlCreated = map[string][]struct {
+	path   []string // payload 内的字段名路径；数组按元素展开
+	prefix string   // databaseId 的补充键前缀
+}{
+	"addComment":                      {{[]string{"commentEdge", "node"}, "comment:"}},
+	"addPullRequestReviewThreadReply": {{[]string{"comment"}, "review_comment:"}},
+	"addPullRequestReviewComment":     {{[]string{"comment"}, "review_comment:"}, {[]string{"commentEdge", "node"}, "review_comment:"}},
+	"addPullRequestReviewThread":      {{[]string{"thread", "comments", "nodes"}, "review_comment:"}},
+	"addPullRequestReview":            {{[]string{"pullRequestReview"}, "review:"}, {[]string{"pullRequestReview", "comments", "nodes"}, "review_comment:"}},
+	"submitPullRequestReview":         {{[]string{"pullRequestReview"}, "review:"}, {[]string{"pullRequestReview", "comments", "nodes"}, "review_comment:"}},
+}
+
+// GQLPick 是 GraphQL 写响应里一处本次新建的对象。Path 是 data 下的响应键路径（请求里的别名；途经的数组按元素展开），
+// ID / DatabaseID / URL 是该对象上 id、databaseId、url 字段的响应键（客户端没选出时为空）。
+type GQLPick struct {
+	Path           []string
+	Prefix         string // databaseId 的补充键前缀
+	ID, DatabaseID []string
+	URL            []string
+}
+
+// gqlPicks 按请求的 AST 把 mutation 根字段 f 的新建对象路径绑定到响应键：路径只沿 f 自己的选择集走，
+// 同一批里别的 mutation 的 payload 不会被套用。选择集里同一响应键对应不同字段、fragment 展开失败时整个字段不取
+// （没有补充键，事件照常回流）。
+func gqlPicks(doc *ast.QueryDocument, f *ast.Field) []GQLPick {
+	var out []GQLPick
+	for _, spec := range gqlCreated[f.Name] {
+		if !gqlBind(doc, f.SelectionSet, spec.path, []string{f.Alias}, spec.prefix, &out) {
+			return nil
+		}
+	}
+	return out
+}
+
+// gqlBind 沿字段名路径 path 在选择集 set 里找出对应的响应键，到达终点后记下 id / databaseId / url 的响应键。
+// at 是到 set 为止的响应键路径。选择集有歧义时返回 false。
+func gqlBind(doc *ast.QueryDocument, set ast.SelectionSet, path, at []string, prefix string, out *[]GQLPick) bool {
+	groups, ok := gqlGroup(doc, set)
+	if !ok {
+		return false
+	}
+	keys := slices.Sorted(maps.Keys(groups))
+	if len(path) == 0 {
+		p := GQLPick{Path: at, Prefix: prefix}
+		for _, k := range keys {
+			switch groups[k].name {
+			case "id":
+				p.ID = append(p.ID, k)
+			case "databaseId":
+				p.DatabaseID = append(p.DatabaseID, k)
+			case "url":
+				p.URL = append(p.URL, k)
+			}
+		}
+		if len(p.ID)+len(p.DatabaseID)+len(p.URL) > 0 {
+			*out = append(*out, p)
+		}
+		return true
+	}
+	for _, k := range keys {
+		g := groups[k]
+		if g.name != path[0] {
+			continue
+		}
+		if !gqlBind(doc, g.set, path[1:], append(slices.Clip(at), k), prefix, out) {
+			return false
+		}
+	}
+	return true
+}
+
+// gqlField 是选择集里一个响应键对应的字段：同一响应键的同名字段由 GraphQL 合并，子选择集拼在一起。
+type gqlField struct {
+	name string
+	set  ast.SelectionSet
+}
+
+// gqlGroup 展开 fragment 后按响应键归并选择集里的字段；同一响应键对应不同字段名时返回 false。
+func gqlGroup(doc *ast.QueryDocument, set ast.SelectionSet) (map[string]gqlField, bool) {
+	var fields []*ast.Field
+	st := gqlFragState{active: map[string]bool{}, done: map[string]bool{}}
+	if gqlCollect(doc, set, &st, &fields) != nil {
+		return nil, false
+	}
+	groups := make(map[string]gqlField, len(fields))
+	for _, f := range fields {
+		g, ok := groups[f.Alias]
+		if ok && g.name != f.Name {
+			return nil, false
+		}
+		groups[f.Alias] = gqlField{name: f.Name, set: append(slices.Clip(g.set), f.SelectionSet...)}
+	}
+	return groups, true
+}
+
+// GraphQLRespKeys 从 GraphQL 写操作的 2xx 响应里取新建对象的补充键：picks 指出的对象上，id → "node:<id>"，
+// databaseId → "<前缀><id>"，url 里的锚点同 RespKeys。picks 来自 ParseGitHubRequest，按请求的别名定位，
+// 不会读到同一批里别的 mutation 的 payload；客户端没有选出新建对象的 id / databaseId / url 时取不到键，事件照常回流。
+func GraphQLRespKeys(body []byte, picks []GQLPick) []string {
+	if len(picks) == 0 {
+		return nil
+	}
+	var v struct {
+		Data map[string]any `json:"data"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return nil
+	}
+	var keys []string
+	add := func(k string) {
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	for _, p := range picks {
+		for _, obj := range gqlAt(v.Data, p.Path) {
+			for _, k := range p.ID {
+				if s, ok := obj[k].(string); ok && s != "" {
+					add("node:" + s)
+				}
+			}
+			for _, k := range p.DatabaseID {
+				if n, ok := obj[k].(json.Number); ok && n.String() != "" {
+					add(p.Prefix + n.String())
+				}
+			}
+			for _, k := range p.URL {
+				if s, ok := obj[k].(string); ok {
+					respAnchorKeys(s, add)
+				}
+			}
+		}
+	}
+	return keys
+}
+
+// gqlAt 沿响应键路径取 v 下的对象，途经的数组按元素展开。
+func gqlAt(v any, path []string) []map[string]any {
+	if arr, ok := v.([]any); ok {
+		var out []map[string]any
+		for _, e := range arr {
+			out = append(out, gqlAt(e, path)...)
+		}
+		return out
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if len(path) == 0 {
+		return []map[string]any{m}
+	}
+	return gqlAt(m[path[0]], path[1:])
 }

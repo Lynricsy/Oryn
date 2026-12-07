@@ -4369,7 +4369,9 @@
 				"queued": "排队中",
 				"waiting": "等待中",
 				"pending": "等待中",
-				"completed": "已完成"
+				"completed": "已完成",
+				"error": "出错",
+				"stale": "已过期"
 			},
 			"archived": "已归档",
 			"fork": "fork",
@@ -4380,7 +4382,68 @@
 			"logUnavailable": "{{title}}：拿不到日志",
 			"reused": "复用",
 			"created": "已创建 #{{n}}",
-			"openOnGithub": "在 GitHub 上打开"
+			"openOnGithub": "在 GitHub 上打开",
+			"ci": {
+				"currentPr": "当前 PR",
+				"outcome": {
+					"waiting": "等待中",
+					"success": "全部通过",
+					"failure": "失败",
+					"none": "没有检查",
+					"timeout": "等待超时",
+					"aborted": "已中止",
+					"merged": "PR 已合并",
+					"closed": "PR 已关闭",
+					"headChanged": "头提交已变"
+				},
+				"note": {
+					"timeout": "等到超时，仍有检查没跑完。",
+					"aborted": "等待被中止，检查可能还在运行。",
+					"merged": "PR 已合并，不再等待。",
+					"closed": "PR 已关闭，不再等待。",
+					"headChanged": "有新提交推上来，这一轮的结果已作废；新提交的 CI 需要重新等。"
+				},
+				"waited": "已等待 {{duration}}",
+				"ranFor": "已运行 {{duration}}",
+				"minutes_one": "{{count}} 分钟",
+				"minutes_other": "{{count}} 分钟",
+				"progress": "{{done}}/{{total}} 项检查已结束",
+				"count": {
+					"success_one": "{{count}} 项通过",
+					"success_other": "{{count}} 项通过",
+					"failure_one": "{{count}} 项失败",
+					"failure_other": "{{count}} 项失败",
+					"inProgress_one": "{{count}} 项进行中",
+					"inProgress_other": "{{count}} 项进行中",
+					"queued_one": "{{count}} 项排队",
+					"queued_other": "{{count}} 项排队",
+					"skipped_one": "{{count}} 项跳过",
+					"skipped_other": "{{count}} 项跳过",
+					"neutral_one": "{{count}} 项中性",
+					"neutral_other": "{{count}} 项中性"
+				},
+				"noChecks": "这个提交没有任何检查",
+				"noChecksYet": "等待检查出现…",
+				"showPassed_one": "显示其余 {{count}} 项通过 / 跳过的检查",
+				"showPassed_other": "显示其余 {{count}} 项通过 / 跳过的检查",
+				"hidePassed": "收起通过的检查",
+				"logs": "失败日志",
+				"logTruncated": "日志较长，只显示末尾",
+				"fullLog": "完整日志",
+				"noLog": "没有附日志，请在 GitHub 上查看",
+				"ack": {
+					"ids_one": "{{count}} 项检查",
+					"ids_other": "{{count}} 项检查",
+					"recorded": "已记录",
+					"ignored": "已忽略",
+					"ignoredHint": "不是当前头提交上已完成的失败检查",
+					"recordedCount_one": "记录 {{count}} 项",
+					"recordedCount_other": "记录 {{count}} 项",
+					"ignoredCount_one": "忽略 {{count}} 项",
+					"ignoredCount_other": "忽略 {{count}} 项",
+					"none": "没有要记录的检查"
+				}
+			}
 		},
 		"browser": {
 			"action": {

@@ -774,6 +774,16 @@ type GithubRepoWatch struct {
 	UpdatedAt    int64   `json:"updatedAt"`
 }
 
+type GithubSeen struct {
+	ThreadID string `json:"threadId"`
+	RepoID   int64  `json:"repoId"`
+	Number   int64  `json:"number"`
+	Key      string `json:"key"`
+	HeadSha  string `json:"headSha"`
+	Source   string `json:"source"`
+	SeenAt   int64  `json:"seenAt"`
+}
+
 type GithubSelfKey struct {
 	Key       string `json:"key"`
 	CreatedAt int64  `json:"createdAt"`
