@@ -194,6 +194,17 @@ func (l *Login) start(ctx context.Context) error {
 // Done 在 agy 登录进程退出后关闭。
 func (l *Login) Done() <-chan struct{} { return l.done }
 
+// signedInAs 匹配 agy 登录成功时打印的「Signed in as <邮箱>」。
+var signedInAs = regexp.MustCompile(`Signed in as (\S+@\S+)`)
+
+// Email 返回 agy 登录成功时报告的账号邮箱；没报告时为空串。
+func (l *Login) Email() string {
+	if m := signedInAs.FindStringSubmatch(l.out.since(0)); m != nil {
+		return strings.TrimRight(m[1], ".,;")
+	}
+	return ""
+}
+
 // Submit 把授权码写给 agy 并等它换到令牌、退出。成功返回 nil；授权码被拒、超时与 agy 的其它失败返回 *agyapi.Error。
 // 登录已结束（取消、到期、已失败）→ agyapi.ErrLoginNotFound。错误文案里不含授权码。
 func (l *Login) Submit(ctx context.Context, code string) error {
