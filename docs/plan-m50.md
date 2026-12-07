@@ -348,4 +348,33 @@ S0 不阻塞 S1 到 S8：它们对替身开发。S0 的结果只改默认值与�
 
 ## 执行记录
 
-（实施时填写。）
+2026-12-07，同日落地（S0 的真机部分与 S10 待主人登录后进行）。
+
+**已做**
+
+| 步 | 结果 |
+|---|---|
+| S0 | 调研与计划入库；真机探针 `internal/agy/live`（`agylive` 标签，P1–P13，报告写到 `<dir>/probe-report.md`），只用 `cmd/fakeagy` 自检跑通过，**没有对真 agy 跑过** |
+| S1 | `internal/agy/host`、`config.Antigravity`、`sandbox.RestrictPaths`、`orynd agy-exec`、`egress.DialPublic` |
+| S2 | `internal/agy/acp`、`internal/agy/mcpbridge`、`cmd/fakeagy` |
+| S3 | `internal/agy/conv` |
+| S4 | `internal/agy`（Service、引擎、会话、OpenAI 端点）；之后按一轮代码审查（20 条，并发、熔断、配额、清理）修订 |
+| S5 | egress 内置路由、agentcfg 注入、六处渲染调用点、同意推导、`server.go` 接线 |
+| S6、S7 | 迁移 `0116`、8 个接口、助手策略、设置 → Antigravity |
+| S8 | `TestE2EM50`：真 orynd + 沙箱里的替身 agy + 一台工作 orb，经 orb 出站代理走完启用、登录、注入、同意、文本与工具往返、登出 |
+| S9 | protocol / deploy / features / README |
+
+**与计划不同的地方**
+
+- `egress.AntigravityLookup` 是可选接口（同 `MCPGate`），没有并进 `Resolver`；调用方身份是 `egress.LLMCaller`（放在 egress，避免 egress → agy → host → egress 成环）。
+- `agentcfg.BuiltinProvider` 只有 `Key` 与 `Node`，路由由渲染生成；记忆中转用 `Router.SetAntigravity`，没有改 `relayroute.New` 的签名。
+- 网关支持 `stream: false`（缓冲成一个 `chat.completion`），供记忆中转等非 omp 客户端；计划原列为非目标。
+- 回合出错、客户端断开、绊线都作废会话（删会话库与账本，下次重放）；排队超时除外。
+- root 部署时额外检查 `antigravity.dir` 的各级父目录对专用账号可进入，不可达时设置页报不可用。
+- 停用（关掉「启用」）只撤掉注入，不删会话与账本；登出与账号被停用才全删。
+- 账号状态只由结构化上游错误或「整步只有一行 ⚠ 通知」改写；停用另需独立确认（额度查询与一次 `session/new` 探测都指向停用），确认不了只让本次请求失败。账号状态带代次，登出或确认停用会作废进行中的登录（409 `login_superseded`）。
+- 每台 orb 4 个的上限按回合计，挂起等工具结果的回合也占名额。
+
+**校验**：`go vet ./...`、`make check-gen`、`go test ./...`（失败的只有 `internal/orbdrt`、`internal/providerrt`、`internal/syncclient` 里与本里程碑无关、在 `350a7ad7` 上同样失败的用例）、`cd web && bun run check && bun run test && bun run build`；设置页在 1280 与 390 宽度下截图检查。
+
+**待办**：主人在控制面安装 agy 并登录后跑 S0 探针，按报告调整默认值（`disabledTools` 形状、MCP 工具调用的命名与绊线判据、截断字节数、`contextWindow`、验证过的版本区间、沙箱只读路径），再做 S10 真机验收。

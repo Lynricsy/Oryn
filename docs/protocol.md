@@ -6063,7 +6063,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 - **一次性请求**：没有工具、消息不超过两条的请求（标题之类）用独立的临时会话，答完即作废，不写账本。
 - **名额**：
   - 活着的会话（有 worker 的）上限 `max_sessions`（缺省 6）。新建或 resume 时满了，先回收最久没用的、没有回合的会话的 worker（账本留着），全忙就排队，60 s 仍没有名额回 429 `concurrent_limit`（`Retry-After: 5`）。
-  - 每台 orb 同时最多 4 个进行中的补全请求，按 HTTP 请求计，挂起等工具结果的回合不占；满了同样排队 60 s，到期 429 `concurrent_limit`。
+  - 每台 orb 同时最多 4 个进行中的回合：回合开始时占一个名额，挂起等工具结果期间仍占着，带工具结果的续接沿用它，回合终止或脱钩时归还；同一会话排队等串行锁的请求不占。满了同样排队 60 s，到期 429 `concurrent_limit`。
   - 清扫（每 `idle_timeout / 4`，至少 1 s、至多 1 分钟）回收空闲超过 `idle_timeout`（缺省 5 分钟）的 worker，账本留着；账本文件超过 `session_ttl` 没改过的会话连同会话库与工作目录删掉。
 - **账本落盘**：`<dir>/ledgers/<键>.jsonl`（0600），每行是 `{"meta": …}` 或 `{"entry": …}`，第一行必须是元数据，读时以最后一行元数据为准，写到一半的末行忽略，读不了的账本删掉。元数据是会话键、orb id、ACP 会话 id、模型、挂起中的调用 id、会话知道的工具集。每次响应结束后记一次：新会话的第一次整体写，之后追加这次请求带来的新消息、网关这次产出的 assistant 一项，再追加一行元数据。
 - **关停与重启**：orynd 关停时取消进行中的请求，但不作废会话：账本与 agy 的会话库都留着。重启后第一次用到某个键时读它的账本（orb id 不符的不用）：有挂起调用的按 `detached`，其余按 `closed`，于是先 `session/resume` 再续接，resume 不成就重放。
@@ -6093,7 +6093,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 
 ### 错误映射
 
-agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录，`-32602` 是 400 `invalid_request`；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → Antigravity」并附 agy 原文。下表的「账号状态」只在 agy 报出这类错误时改；进会话之前的闸门（见上文「请求」）用同样的码，但不改账号状态。
+agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录；`-32602` 报输入过大时是 `context_length_exceeded`，其余是 400 `invalid_request`；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → Antigravity」并附 agy 原文。下表的「账号状态」只由结构化的上游错误（ACP 错误）或「这一步的输出只有那一行 ⚠ 通知」改写，模型正文里引用的通知文字不算；停用还要独立确认（额度查询、再探一次 `session/new` 都指向停用），确认不了时只让本次请求以 403 `antigravity_suspended` 失败，账号状态不变。账号状态有代次：登出、确认停用、登录提交各进一代，旧代次的迟到错误与登录结果一律丢弃，停用只能由新的成功登录解除。进会话之前的闸门（见上文「请求」）用同样的码，但不改账号状态。
 
 |情形|判据|HTTP|`type` / `code`|账号状态|
 |---|---|---|---|---|
@@ -6105,8 +6105,8 @@ agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` �
 |提示词被拒|同一会话的首次生成连续两次裸 `RESOURCE_EXHAUSTED`，且刚刷新的额度有余量|400|`invalid_request_error` / `antigravity_prompt_rejected`|—；诊断记下时刻|
 |上游忙|`high traffic`|503，`Retry-After: 60`|`server_error` / `overloaded`|—|
 |网络、进程崩溃、ACP 断开|`network issue connecting to the server`、`Agent execution terminated due to error`，认不出的 ACP 错误；agy 自己以 `cancelled` 结束回合；绊线|502|`server_error` / `upstream_unavailable`|—|
-|并发满|活会话名额或本 orb 的请求名额排队 60 s 超时|429，`Retry-After: 5`|`rate_limit_error` / `concurrent_limit`|—|
-|放不下|本次输入超过重放预算；agy 报输入过大、`context length exceeded`|400|`invalid_request_error` / `context_length_exceeded`|—|
+|并发满|活会话名额或本 orb 的回合名额排队 60 s 超时|429，`Retry-After: 5`|`rate_limit_error` / `concurrent_limit`|—|
+|放不下|本次输入超过重放预算（续接与重放用同一预算）；agy 报输入过大、`context length exceeded`|400|`invalid_request_error` / `context_length_exceeded`|—|
 
 omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；`insufficient_quota` 是用量上限，走回退链；裸 `RESOURCE_EXHAUSTED`、`overloaded`、`concurrent_limit` 短等重试；`context_length_exceeded` 压缩后重试；`antigravity_prompt_rejected` 不重试、走回退链。
 
@@ -6138,6 +6138,7 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
 |`login_not_found`|404|登录不存在或已结束|
 |`invalid_placement`|400|`systemPlacement` 不是 `user` 或 `append`|
 |`login_failed`|502|授权码已提交，但随后探测会话失败（账号类错误同时写进账号状态）|
+|`login_superseded`|409|登录还没提交，期间主人登出或账号被确认停用，这次登录作废|
 |`antigravity_unavailable`|409|本机不能隔离地运行 agy（非 Linux、专用账号建不出或进不去 `antigravity.dir`、非 root 又没有 Landlock）|
 |`not_implemented`|501|新用途：网关未装配|
 |`model_not_found`|404|网关：`model` 不在名单里|
