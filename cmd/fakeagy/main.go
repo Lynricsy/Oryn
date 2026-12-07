@@ -15,7 +15,8 @@
 //	fakeagy --version
 //	    打印脚本的 version（缺省 1.5.30）。
 //
-// 脚本是一个 JSON 文件，路径取 --script 或环境变量 FAKEAGY_SCRIPT；没有脚本时全部取缺省。
+// 脚本是一个 JSON 文件，路径取 --script、环境变量 FAKEAGY_SCRIPT，或可执行文件旁的 <可执行文件>.json（网关从零构造 agy 的
+// 环境，端到端测试用这一种）；都没有时全部取缺省。
 // 环境变量 FAKEAGY_RECORD 非空时，acp 模式把 stdin 收到的每一帧原样追加到该文件（JSONL），供测试断言请求内容。
 // --gemini-dir 缺省时会话只在内存里；给了时 session/new 建会话库 <gemini-dir>/antigravity-cli/conversations/<id>.db
 // （sqlite，表 gen_metadata(idx INTEGER PRIMARY KEY, data BLOB)），session/resume 认库文件存在的会话（模拟进程重启后续接）。

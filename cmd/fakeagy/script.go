@@ -268,6 +268,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if o.scriptPath == "" {
 		o.scriptPath = getenv("FAKEAGY_SCRIPT")
 	}
+	if o.scriptPath == "" {
+		// 真 agy 的环境是网关从零构造的（带不进 FAKEAGY_SCRIPT）：端到端测试把脚本放在可执行文件旁边
+		if exe, err := os.Executable(); err == nil {
+			if _, err := os.Stat(exe + ".json"); err == nil {
+				o.scriptPath = exe + ".json"
+			}
+		}
+	}
 	for _, a := range args {
 		if a == "--version" || a == "version" {
 			s, err := loadScript(o.scriptPath)

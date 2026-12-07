@@ -37,12 +37,14 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	binDir = dir
-	for _, c := range []string{"orbd", "fakeomp", "fakedesk", "orynd", "fakeapp", "oryn"} {
+	for _, c := range []string{"orbd", "fakeomp", "fakedesk", "orynd", "fakeapp", "oryn", "fakeagy"} {
 		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, c), "../../cmd/"+c).CombinedOutput()
 		if err != nil {
 			panic(fmt.Sprintf("构建 %s 失败: %v\n%s", c, err, out))
 		}
 	}
+	// M50：agy 经 `orynd agy-exec` 降权、施加沙箱后运行（测试二进制不认这个子命令）
+	agyHostOptions.Exe = filepath.Join(dir, "orynd")
 	// M8：fakedesk 以多个名字的符号链接放在 binDir/desk（只有设了 ORYN_DESKTOP=1 的栈把它加到 PATH 前面）；M25 加 dbus-daemon
 	if err := os.Mkdir(filepath.Join(dir, "desk"), 0o755); err != nil {
 		panic(err)
