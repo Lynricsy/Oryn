@@ -388,38 +388,22 @@ impl<A: Api, S: Shell> Core<A, S> {
         Ok(None)
     }
 
-    /// 移动端冷启动预取：在等待 WebView 就绪期间提前读出已配对服务器与令牌，以便并行发起 `app_session`。
+    /// 移动端冷启动预取：已配对时在锁内先置 `Connecting` 并取出令牌，调用方在等待 WebView 就绪期间就并行发起 `app_session`，
+    /// 结果交给 [`Self::finish_enter_app`]（期间被别的操作换代则作废）。
+    /// 状态必须先于连接页的 `launcher_state` 变成 `Connecting`：否则连接页读到初始的 `Connect`，
+    /// 在换取往返期间把预填了服务器地址的连接表单露出来。
+    /// 未配对、读不到令牌（含凭据库出错）或状态已被深链接改变时返回 `None`、不动状态，由调用方回落到正常 `start`。
     #[cfg(any(mobile, test))]
-    pub fn prefetch_target(&self) -> Option<(String, String, Arc<A>)> {
+    pub fn begin_prefetch(&mut self) -> Option<(EnterAppRequest, Arc<A>)> {
         if !matches!(self.state, LauncherState::Connect { error: None, .. }) {
             return None;
         }
         let server = self.config.server_url.clone()?;
-        match self.vault.get(&server) {
-            Ok(Some(token)) => Some((server, token, self.api.clone())),
-            _ => None,
-        }
-    }
-
-    /// 应用冷启动预取到的 `app_session` 结果；若期间状态已被深链接等改变则返回 `None`，由调用方回落到正常 `start`。
-    #[cfg(any(mobile, test))]
-    pub fn apply_prefetched_start(
-        &mut self,
-        server: String,
-        result: Result<String, ApiError>,
-    ) -> Option<Next> {
-        if !matches!(self.state, LauncherState::Connect { error: None, .. })
-            || self.config.server_url.as_deref() != Some(server.as_str())
-        {
+        let Ok(Some(token)) = self.vault.get(&server) else {
             return None;
-        }
-        self.gen += 1;
-        let gen = self.gen;
-        self.last_path = "/".into();
-        self.set_state(LauncherState::Connecting {
-            server_url: server.clone(),
-        });
-        Some(self.finish_enter_app(gen, server, result))
+        };
+        let req = self.begin_enter_app("/", Some(token)).ok()?;
+        Some((req, self.api.clone()))
     }
 
     fn connect_error(
@@ -2471,34 +2455,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prefetched_start_enters_app_and_respects_propose() {
+    async fn prefetched_start_shows_connecting_then_enters_app() {
         let mut r = paired();
-        let (server, token, api) = r.core.prefetch_target().expect("paired target");
-        assert_eq!(server, SERVER);
-        assert_eq!(token, "odt_secret");
+        let (req, api) = r.core.begin_prefetch().expect("paired target");
+        assert_eq!(req.server, SERVER);
+        assert_eq!(req.token, "odt_secret");
+        // 换取往返期间连接页读到的必须是启动画面（Connecting），不是预填地址的连接表单
+        assert!(matches!(r.core.state(), LauncherState::Connecting { .. }));
         api.app_session
             .lock()
             .unwrap()
             .push_back(Ok("oac_prefetched".into()));
-        let res = api.app_session(&server, &token).await;
-        let next = r
-            .core
-            .apply_prefetched_start(server, res)
-            .expect("prefetched applied");
+        let res = api.app_session(&req.server, &req.token).await;
+        let next = r.core.finish_enter_app(req.gen, req.server, res);
         assert!(matches!(next, Next::Watchdog { .. }));
         assert!(r.shell.calls.lock().unwrap().iter().any(|c| matches!(
             c,
             Call::Remote(origin, url) if origin == SERVER && url.contains("oac_prefetched")
         )));
 
-        // 预取期间用户已切到更换服务器确认页：预取结果不得覆盖
-        let mut r2 = paired();
-        let (server2, _, _) = r2.core.prefetch_target().expect("paired target");
-        r2.core.request_change();
-        assert!(r2
-            .core
-            .apply_prefetched_start(server2, Ok("oac_late".into()))
-            .is_none());
+        // 未配对：不预取，状态仍是连接页
+        let mut r2 = fresh();
+        assert!(r2.core.begin_prefetch().is_none());
+        assert!(matches!(
+            r2.core.state(),
+            LauncherState::Connect { error: None, .. }
+        ));
     }
 
     #[tokio::test]

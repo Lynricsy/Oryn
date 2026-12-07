@@ -488,12 +488,13 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
             start.webview_up.wait().await;
             None
         } else {
-            let target = start.core.lock().await.prefetch_target();
+            // 锁内先置 Connecting：连接页首次 launcher_state 就举着启动画面，不闪出连接表单
+            let begun = start.core.lock().await.begin_prefetch();
             let prefetch_fut = async move {
-                let (server, token, api) = target?;
+                let (req, api) = begun?;
                 use crate::api::Api;
-                let res = api.app_session(&server, &token).await;
-                Some((server, res))
+                let res = api.app_session(&req.server, &req.token).await;
+                Some((req.gen, req.server, res))
             };
             let (_, res) = tokio::join!(start.webview_up.wait(), prefetch_fut);
             res
@@ -503,14 +504,13 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
         if mobile::e2e_open(&start).await {
             return;
         }
-        if let Some((server, res)) = prefetched {
-            let applied = start.core.lock().await.apply_prefetched_start(server, res);
-            if let Some(next) = applied {
-                host::schedule(start, next);
-                #[cfg(all(debug_assertions, target_os = "ios"))]
-                mobile::header_demo(&demo).await;
-                return;
-            }
+        if let Some((gen, server, res)) = prefetched {
+            // 预取期间被别的操作换代时 finish_enter_app 作废结果，状态归那次操作
+            let next = start.core.lock().await.finish_enter_app(gen, server, res);
+            host::schedule(start, next);
+            #[cfg(all(debug_assertions, target_os = "ios"))]
+            mobile::header_demo(&demo).await;
+            return;
         }
         host::run_start(start, None).await;
         // CI 的原生页头演示（仅 debug 构建；没设 ORYN_HEADER_DEMO 时立即返回）
