@@ -310,7 +310,8 @@ func TestDesktopBrowserArgsWithoutUserNS(t *testing.T) {
 	pid := e.rt.desk.browserPid()
 	assert.Equal(t, []string{
 		"--user-data-dir=" + e.profile(), "--remote-debugging-port=" + strconv.Itoa(e.rt.desk.devtoolsPort()), "--no-first-run", "--no-default-browser-check",
-		"--password-store=basic", "--no-sandbox", "--hide-crash-restore-bubble", "--start-maximized", "about:blank",
+		"--password-store=basic", "--use-angle=gl", "--ignore-gpu-blocklist", "--disable-gpu-compositing",
+		"--no-sandbox", "--hide-crash-restore-bubble", "--start-maximized", "about:blank",
 	}, procArgs(t, pid)[1:])
 }
 
