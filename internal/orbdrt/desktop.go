@@ -832,10 +832,17 @@ var errRetryStart = errors.New("desktop: retry browser start")
 
 // browserArgs 是 Chromium 的启动参数，devPort 是 DevTools 端口（devtoolsPortArg）。没有 --disk-cache-dir：
 // user-data-dir 不在 ~/.config 下时，HTTP 缓存默认就在 profile/Default/Cache 里——不进归档，清空或替换 Profile 时随目录一起删除。
+//
+// WebGL：orb 没有 GPU，Chromium 默认把 Mesa llvmpipe 列进 GPU 黑名单，又不再自动退回 SwiftShader，网页拿不到 WebGL，
+// 检测站据此把桌面浏览器判成无头 / 机器人。--use-angle=gl + --ignore-gpu-blocklist 让 WebGL / WebGL2 跑在 llvmpipe 上
+// （渲染器报 `ANGLE (Mesa, llvmpipe ...)`，和没有独显的 Linux 机器一样，不是 SwiftShader）；--disable-gpu-compositing
+// 让页面合成仍走软件：否则整页合成也压到 llvmpipe 上，实测同一页动画 CPU 是原来的 5 倍多，加上之后与不开 WebGL 持平。
+// 三个开关都不在 Chromium 的 kBadFlags 里，不出「不受支持的命令行标志」警告条。
 func (d *desktop) browserArgs(devPort int) []string {
 	args := []string{
 		"--user-data-dir=" + d.profileDir(), "--remote-debugging-port=" + strconv.Itoa(devPort),
 		"--no-first-run", "--no-default-browser-check", "--password-store=basic",
+		"--use-angle=gl", "--ignore-gpu-blocklist", "--disable-gpu-compositing",
 	}
 	if !d.sandbox {
 		// 没有可用的命名空间沙箱。不加 --test-type：保留 Chromium 自己「不受支持的命令行标志」警告条。

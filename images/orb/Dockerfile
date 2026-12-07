@@ -66,6 +66,7 @@ RUN case "$TARGETARCH" in amd64) a=x86_64 ;; arm64) a=aarch64 ;; *) exit 1 ;; es
 # 桌面应用（M25）：终端用 xfce4-terminal 而不是 Amp 用的 foot——foot 只支持 Wayland，orb 桌面是 X11（Xvnc）；
 # xfce4-terminal 是 GTK3（VTE），不需要 OpenGL，无障碍树可读。文件管理器 pcmanfm（Arch 的 pcmanfm 就是 GTK3 版）、编辑器 mousepad。
 # dbus、at-spi2-core 本是 chromium 的依赖，显式列出，免得上游依赖变化后被带走：orbd 靠它们起 session dbus 与 AT-SPI。
+# mesa 同理（chromium、tigervnc 的依赖）：桌面 Chromium 的 WebGL 跑在它的 llvmpipe 上（orbd browserArgs 的 --use-angle=gl）。
 # adwaita-icon-theme-legacy 同理（gtk3 的依赖）：pcmanfm 的图标 system-file-manager 只有这个主题里有。
 # Docker（M11a 嵌套 Docker）：docker（含 dockerd、docker-init、docker-proxy，依赖 containerd、runc）与 buildx / compose 插件
 # 随 pacman 取仓库最新版、按包签名校验（镜像每天重建，跟进上游）；两种架构的仓库都有这三个包。
@@ -90,7 +91,7 @@ RUN pacman --disable-sandbox -Syu --noconfirm --needed --overwrite /etc/pacman.d
       python-numpy python-pandas python-scipy python-matplotlib python-pillow python-requests python-beautifulsoup4 \
       python-lxml python-yaml python-openpyxl python-xlsxwriter python-docx python-pypdf python-reportlab python-typing_extensions \
       tigervnc xorg-setxkbmap xkeyboard-config openbox chromium xorg-xsetroot \
-      xfce4-terminal mousepad pcmanfm dbus at-spi2-core adwaita-icon-theme-legacy \
+      xfce4-terminal mousepad pcmanfm dbus at-spi2-core mesa adwaita-icon-theme-legacy \
       ttf-liberation noto-fonts-cjk noto-fonts-emoji xorg-xdpyinfo xorg-xwininfo xorg-xprop xorg-xauth xclip \
  && printf '%s\n' 'en_US.UTF-8 UTF-8' > /etc/locale.gen && locale-gen \
  && php -r 'foreach (["curl", "iconv", "mbstring", "openssl", "pdo_sqlite", "sqlite3", "zip"] as $extension) { if (!extension_loaded($extension)) { echo "extension=$extension\n"; } }' > /etc/php/conf.d/oryn.ini \
