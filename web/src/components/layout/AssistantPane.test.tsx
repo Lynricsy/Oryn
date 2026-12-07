@@ -455,6 +455,8 @@ describe("AssistantPane：多 Bot（M44）", () => {
 						bots: [
 							bot("bot_primary", "管家", true),
 							bot("bot_r", "研究员", false, binding),
+							// 两个专职 Bot 都没设头像：竖轨上靠名字首字区分
+							bot("bot_w", "写手"),
 						],
 					});
 				if (path === "/api/v1/bots/bot_r/main")
@@ -494,9 +496,19 @@ describe("AssistantPane：多 Bot（M44）", () => {
 		mount("/assistant/A-old");
 		await waitFor(() => expect(rail()).not.toBeNull());
 		const chips = railBots();
-		// 竖轨只画头像：名字在读屏文字（sr-only）与悬停提示里
-		expect(chips.map((a) => a.textContent)).toEqual(["全局助手", "研究员"]);
-		expect(chips.map((a) => a.title)).toEqual(["全局助手", "研究员"]);
+		// 竖轨只画头像：名字在读屏名字（sr-only）与悬停提示里
+		expect(chips.map((a) => a.title)).toEqual(["全局助手", "研究员", "写手"]);
+		expect(
+			within(rail() as HTMLElement)
+				.getByRole("link", { name: "研究员" })
+				.getAttribute("data-bot"),
+		).toBe("bot_r");
+		// 没设头像：主 Bot 是 sparkle，专职 Bot 是各自的名字首字
+		const avatarText = chips.map(
+			(a) => a.querySelector("[data-avatar=default]")?.textContent,
+		);
+		expect(avatarText).toEqual(["", "研", "写"]);
+		expect(chips[0]?.querySelector("[data-avatar=default] svg")).not.toBeNull();
 		expect(chips[0]).toHaveAttribute("aria-current", "true");
 		expect(screen.getByTestId("bot-rail-manage")).toHaveAttribute(
 			"href",

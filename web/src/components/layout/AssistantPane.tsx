@@ -42,6 +42,7 @@ import { useAttention } from "../../api/attention-queries";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import { api, type Thread, unwrap } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
+import { useBotIdentity } from "../../api/identity-queries";
 import { type Room, useRooms } from "../../api/room-queries";
 import { createAssistantConversation } from "../../api/space-queries";
 import {
@@ -82,8 +83,8 @@ const LazyCreateRoomDialog = lazy(() =>
 	})),
 );
 
-import { Callout } from "../ui/data";
-import { AssistantAvatar } from "../ui/IdentityAvatar";
+import { Callout, firstGrapheme } from "../ui/data";
+import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
 import {
@@ -121,6 +122,7 @@ function useRowMenu(thread: Thread, archive: Archive) {
 /**
  * Bot 竖轨里的一项：只有头像（名字在悬停提示与读屏文字里）；当前 Bot 的头像是圆角方块、左缘一根强调色竖条（`aria-current`），
  * 其余是圆形，悬停时露出短竖条；主线有未读时头像右上角带未读点。
+ * 头像可选：专职 Bot 没设头像时画名字首字（不是人人一样的 sparkle，触屏上没有悬停提示也认得出）；主 Bot 仍是 sparkle 标记。
  */
 const BotRailItem = memo(function BotRailItem({
 	bot,
@@ -132,6 +134,7 @@ const BotRailItem = memo(function BotRailItem({
 	unread: boolean;
 }): ReactNode {
 	const name = useBotName(bot.id);
+	const { avatar } = useBotIdentity(bot.id);
 	const { t } = useTranslation();
 	return (
 		<Link
@@ -147,10 +150,12 @@ const BotRailItem = memo(function BotRailItem({
 				className={`absolute top-1/2 -left-1 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-accent transition-transform duration-150 ${current ? "scale-y-100" : "scale-y-0 group-hover/bot:scale-y-50"}`}
 			/>
 			<span className="relative inline-flex">
-				<AssistantAvatar
-					botId={bot.id}
+				<IdentityAvatar
+					identity={avatar}
+					of="assistant"
 					size={32}
 					shape={current ? "tile" : "circle"}
+					glyph={bot.id === PRIMARY_BOT_ID ? undefined : firstGrapheme(name)}
 				/>
 				{unread && (
 					<span
