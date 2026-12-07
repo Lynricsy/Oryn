@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cgi"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -293,8 +295,10 @@ func (s *Server) seed(in SeedState) error {
 		s.Rollups[k] = v
 	}
 	s.CheckRuns, s.Statuses = map[string][]CheckRun{}, map[string][]CommitStatus{}
-	for sha, c := range in.Checks {
-		s.CheckRuns[sha], s.Statuses[sha] = c.Runs, c.Statuses
+	// 按 sha 排序：自动分配的 id 不随 map 遍历顺序变化
+	for _, sha := range slices.Sorted(maps.Keys(in.Checks)) {
+		c := in.Checks[sha]
+		s.setChecksLocked(sha, c.Runs, c.Statuses)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for i, rp := range in.Repos {

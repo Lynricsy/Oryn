@@ -663,7 +663,7 @@ func TestGitHubWriteREST(t *testing.T) {
 }
 
 // M15 2.3：GraphQL 按 operationName 选 operation，展开 fragment，别名不影响 mutation 名；每个根字段一个写操作；
-// query 不审计；GraphQL 的响应不读（没有补充键）。
+// query 不审计；GraphQL 写操作的响应只取新建对象的补充键（读后复原，orb 收到原样的响应）。
 func TestGitHubWriteGraphQL(t *testing.T) {
 	var gotBody []byte
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -679,15 +679,16 @@ func TestGitHubWriteGraphQL(t *testing.T) {
 mutation CommentCreate($input: AddCommentInput!) { ...Root }
 fragment Root on Mutation { c: addComment(input: $input) { commentEdge { node { url } } } }`
 	body := gqlBody(t, doc, map[string]any{"input": map[string]any{"subjectId": "I_kwDOA", "body": "LGTM\r\n"}}, "CommentCreate")
-	resp, _ := post(t, url, body, nil)
+	resp, got := post(t, url, body, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, body, gotBody)
+	assert.Contains(t, got, `#issuecomment-9`, "响应读后复原")
 	begins, ends := rec.take()
 	require.Len(t, begins, 1)
 	assert.Equal(t, GitHubWrite{Method: "POST", Category: CatCommentCreate, Target: "I_kwDOA", Op: "addComment", BodySHA256: BodyHash("LGTM")}, begins[0])
 	require.Len(t, ends, 1)
 	assert.Equal(t, http.StatusOK, ends[0].status)
-	assert.Empty(t, ends[0].keys, "GraphQL 的响应不读")
+	assert.Equal(t, []string{"comment:9"}, ends[0].keys, "取新建评论的锚点")
 
 	// 同一文档里的 query 不审计
 	resp, _ = post(t, url, gqlBody(t, doc, nil, "Viewer"), nil)

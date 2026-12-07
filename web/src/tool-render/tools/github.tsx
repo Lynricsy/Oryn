@@ -102,7 +102,7 @@ function formatPr(pr: unknown): string | null {
 	return parts.join(", ");
 }
 
-function shortSha(sha: string): string {
+export function shortSha(sha: string): string {
 	return /^[0-9a-f]{12,}$/i.test(sha) ? sha.slice(0, 7) : sha;
 }
 
@@ -121,7 +121,7 @@ function when(iso: string | undefined): string | null {
 }
 
 /** 外链：新窗口打开，不带来源。分享页同样可点（指向 GitHub，不依赖宿主）。 */
-function ExtLink({
+export function ExtLink({
 	href,
 	className,
 	children,

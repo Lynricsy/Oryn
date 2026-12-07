@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// githubTables 统计 GitHub 相关的表：0028 建 10 张，0033 再建 11 张，0034 删掉 2 张。
+	// githubTables 统计 GitHub 相关的表：0028 建 10 张，0033 再建 11 张，0034 删掉 2 张，0116 再建 1 张（github_seen）。
 	githubTables = `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND (name LIKE 'github_%' OR name IN ('thread_pulls', 'thread_issues'))`
 	// projectGithubCols 统计 projects 上的 github_* 列：0028 加 7 列，0033 再加 2 列，0034 删掉 2 列。
 	projectGithubCols = `SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name LIKE 'github_%'`
@@ -48,7 +48,7 @@ func TestGitHubMigrationDownUp(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t, t.TempDir())
 	p := githubProvider(t, s)
-	assert.Equal(t, 19, queryInt(ctx, t, s, githubTables))
+	assert.Equal(t, 20, queryInt(ctx, t, s, githubTables))
 	assert.Equal(t, 7, queryInt(ctx, t, s, projectGithubCols))
 
 	_, err := p.DownTo(ctx, 27)
@@ -58,7 +58,7 @@ func TestGitHubMigrationDownUp(t *testing.T) {
 
 	_, err = p.Up(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 19, queryInt(ctx, t, s, githubTables))
+	assert.Equal(t, 20, queryInt(ctx, t, s, githubTables))
 	assert.Equal(t, 7, queryInt(ctx, t, s, projectGithubCols))
 	assert.Equal(t, "'user'", columnDefault(ctx, t, s, "orbs", "github_identity"))
 	assert.Equal(t, "'agent'", columnDefault(ctx, t, s, "owner", "github_automation_identity"))
@@ -78,7 +78,7 @@ func TestGitHubOAuthMigrationDownUp(t *testing.T) {
 		return err
 	}
 
-	assert.Equal(t, 19, queryInt(ctx, t, s, githubTables))
+	assert.Equal(t, 20, queryInt(ctx, t, s, githubTables))
 	assert.Equal(t, 7, queryInt(ctx, t, s, projectGithubCols))
 	assert.Equal(t, 12, cols("thread_issues"))
 	assert.Equal(t, 8, cols("thread_pulls"))
@@ -127,7 +127,7 @@ func TestGitHubOAuthMigrationDownUp(t *testing.T) {
 
 	_, err = p.Up(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 19, queryInt(ctx, t, s, githubTables))
+	assert.Equal(t, 20, queryInt(ctx, t, s, githubTables))
 	assert.Equal(t, 25, cols("github_triggers"))
 	assert.Equal(t, 2, queryInt(ctx, t, s, rebuiltIndexes))
 	ident, err = s.Q.GetOwnerGithubAutomation(ctx)
@@ -179,7 +179,7 @@ func TestGitHubDropAppMigration(t *testing.T) {
 
 	_, err = p.Up(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 19, queryInt(ctx, t, s, githubTables))
+	assert.Equal(t, 20, queryInt(ctx, t, s, githubTables))
 	assert.Equal(t, 7, queryInt(ctx, t, s, projectGithubCols))
 	assert.Zero(t, queryInt(ctx, t, s, `SELECT COUNT(*) FROM github_identities`), "两个槽位都要重新连接（R3）")
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM projects WHERE id = 'prj_1' AND github_repo_id = 42`))

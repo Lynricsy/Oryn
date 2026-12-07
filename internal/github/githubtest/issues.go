@@ -74,16 +74,22 @@ func CommentNodeID(id int64) string           { return fmt.Sprintf("IC_%d", id) 
 func ReviewCommentNodeID(id int64) string     { return fmt.Sprintf("PRRC_%d", id) }
 func ReviewNodeID(id int64) string            { return fmt.Sprintf("PRR_%d", id) }
 
-// CheckRun 是某个提交上的一个检查。
+// CheckRun 是某个提交上的一个检查。ID 为 0 时 SetChecks 自动分配（重跑 = 新的一次运行，换 ID 模拟）。App 是创建它的
+// GitHub App 的 slug（Actions 为 github-actions，此时 ID 也是 job id，日志用 AddJob 登记同 ID 的 job）；空 = 不出现 app。
 type CheckRun struct {
+	ID         int64
 	Name       string
 	Status     string // 缺省 completed
 	Conclusion string
 	URL        string
+	App        string
+	// StartedAt / CompletedAt 为零时以 null 输出。
+	StartedAt, CompletedAt time.Time
 }
 
-// CommitStatus 是某个提交上的一个（旧式）提交状态。
+// CommitStatus 是某个提交上的一个（旧式）提交状态。ID 为 0 时 SetChecks 自动分配。
 type CommitStatus struct {
+	ID      int64
 	Context string
 	State   string // pending | success | failure | error
 	URL     string
@@ -153,15 +159,47 @@ func (s *Server) SetCommitAuthors(sha string, authors []CommitAuthor) {
 	s.CommitAuthors[sha] = authors
 }
 
-// SetChecks 设置提交 sha 上的检查与提交状态。
+// SetChecks 设置提交 sha 上的检查与提交状态（ID 为 0 的自动分配）。
 func (s *Server) SetChecks(sha string, runs []CheckRun, statuses []CommitStatus) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.setChecksLocked(sha, runs, statuses)
+}
+
+func (s *Server) setChecksLocked(sha string, runs []CheckRun, statuses []CommitStatus) {
 	if s.CheckRuns == nil {
 		s.CheckRuns = map[string][]CheckRun{}
 	}
 	if s.Statuses == nil {
 		s.Statuses = map[string][]CommitStatus{}
+	}
+	runs, statuses = slices.Clone(runs), slices.Clone(statuses)
+	// 自动分配的 id 跳过本次显式给出的 id（检查运行与提交状态各自一套）
+	next := func(used map[int64]bool) int64 {
+		for {
+			s.seq++
+			if id := 5000 + s.seq; !used[id] {
+				used[id] = true
+				return id
+			}
+		}
+	}
+	usedRuns, usedStatuses := map[int64]bool{}, map[int64]bool{}
+	for _, r := range runs {
+		usedRuns[r.ID] = true
+	}
+	for _, c := range statuses {
+		usedStatuses[c.ID] = true
+	}
+	for i := range runs {
+		if runs[i].ID == 0 {
+			runs[i].ID = next(usedRuns)
+		}
+	}
+	for i := range statuses {
+		if statuses[i].ID == 0 {
+			statuses[i].ID = next(usedStatuses)
+		}
 	}
 	s.CheckRuns[sha] = runs
 	s.Statuses[sha] = statuses
@@ -500,9 +538,15 @@ func (s *Server) checkRuns(w http.ResponseWriter, r *http.Request) {
 		if status == "" {
 			status = "completed"
 		}
-		runs = append(runs, map[string]any{"name": c.Name, "status": status, "conclusion": nullable(c.Conclusion), "html_url": c.URL})
+		run := map[string]any{"id": c.ID, "name": c.Name, "status": status, "conclusion": nullable(c.Conclusion), "html_url": c.URL,
+			"started_at": ts(c.StartedAt), "completed_at": ts(c.CompletedAt)}
+		if c.App != "" {
+			run["app"] = map[string]any{"slug": c.App}
+		}
+		runs = append(runs, run)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": runs})
+	lo, hi := s.paginate(w, r, len(runs))
+	writeJSON(w, http.StatusOK, map[string]any{"total_count": len(runs), "check_runs": runs[lo:hi]})
 }
 
 func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
@@ -515,7 +559,7 @@ func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
 	combined := "success"
 	statuses := []map[string]any{}
 	for _, c := range s.Statuses[r.PathValue("sha")] {
-		statuses = append(statuses, map[string]any{"context": c.Context, "state": c.State, "target_url": nullable(c.URL)})
+		statuses = append(statuses, map[string]any{"id": c.ID, "context": c.Context, "state": c.State, "target_url": nullable(c.URL)})
 		switch c.State {
 		case "failure", "error":
 			combined = "failure"
@@ -528,7 +572,8 @@ func (s *Server) commitStatus(w http.ResponseWriter, r *http.Request) {
 	if len(statuses) == 0 {
 		combined = "pending"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"state": combined, "sha": r.PathValue("sha"), "total_count": len(statuses), "statuses": statuses})
+	lo, hi := s.paginate(w, r, len(statuses))
+	writeJSON(w, http.StatusOK, map[string]any{"state": combined, "sha": r.PathValue("sha"), "total_count": len(statuses), "statuses": statuses[lo:hi]})
 }
 
 // searchIssues 支持 `<词…> repo:<owner/repo>`：标题或正文含全部词（忽略大小写）。

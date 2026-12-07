@@ -18354,7 +18354,7 @@ export interface components {
         /** @description M15（orbd→orynd）：orb 内 agent 的 GitHub 工具调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档。 */
         LinkCtlGithubCallParams: {
             threadId: components["schemas"]["ThreadId"];
-            /** @description 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`） */
+            /** @description 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`、`github_ci_status`、`github_ci_ack`） */
             tool: string;
             params: {
                 [key: string]: unknown;

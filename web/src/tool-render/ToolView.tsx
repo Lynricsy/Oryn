@@ -22,6 +22,7 @@ import {
 	resolveToolRenderer,
 } from "./registry";
 import { ARTIFACT_TOOLS, ARTIFACT_WRITE_TOOLS } from "./tools/artifact";
+import { GITHUB_CI_ACK_TOOL, GITHUB_CI_WAIT_TOOL } from "./tools/github-ci";
 import { SANDBOX_TOOLS } from "./tools/sandbox";
 import {
 	isMcpToolName,
@@ -70,6 +71,8 @@ const TOOL_ICON: Record<string, IconName> = {
 	ask: "message",
 	goal: "target",
 	github: "github",
+	[GITHUB_CI_WAIT_TOOL]: "github",
+	[GITHUB_CI_ACK_TOOL]: "github",
 	lsp: "code",
 	debug: "bug",
 	recall: "brain",
@@ -125,6 +128,8 @@ const TOOL_CAT: Record<string, ToolCat> = {
 	browser: "web",
 	puppeteer: "web",
 	github: "web",
+	[GITHUB_CI_WAIT_TOOL]: "web",
+	[GITHUB_CI_ACK_TOOL]: "web",
 	task: "agent",
 	ask: "agent",
 	goal: "agent",

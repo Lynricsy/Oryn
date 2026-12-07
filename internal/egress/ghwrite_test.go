@@ -201,6 +201,10 @@ fragment G on Mutation { mergePullRequest(input: {pullRequestId: "PR_9"}) { clie
 		{name: "addPullRequestReview 枚举 event",
 			query: `mutation { addPullRequestReview(input: {pullRequestId: "PR_1", event: APPROVE, body: "ok"}) { clientMutationId } }`,
 			want:  []GitHubOp{{Category: CatReview, Op: "addPullRequestReview", Target: "PR_1", Body: "ok", ReviewEvent: "APPROVE"}}},
+		{name: "addPullRequestReviewThreadReply 只有审查线程 id，没有预登记目标",
+			query: `mutation($t: ID!, $b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $t, body: $b}) { comment { id } } }`,
+			vars:  map[string]any{"t": "PRRT_kw1", "b": "已在 c2b512f3 注明"},
+			want:  []GitHubOp{{Category: CatReviewComment, Op: "addPullRequestReviewThreadReply", Body: "已在 c2b512f3 注明"}}},
 		{name: "addPullRequestReview 待提交",
 			query: `mutation { addPullRequestReview(input: {pullRequestId: "PR_1"}) { clientMutationId } }`,
 			want:  []GitHubOp{{Category: CatReview, Op: "addPullRequestReview", Target: "PR_1"}}},
@@ -377,6 +381,69 @@ func TestRespKeys(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := RespKeys([]byte(c.body)); !slices.Equal(got, c.want) {
 				t.Fatalf("RespKeys = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// GraphQLRespKeys 只按请求 AST 绑定的位置取新建对象：别名、fragment 照常认；同一批里别的 mutation 的 payload、
+// 改名成 id 的其它字段、响应键有歧义的选择集一律不取。
+func TestGraphQLRespKeys(t *testing.T) {
+	cases := []struct {
+		name, query, resp string
+		want              []string
+	}{
+		{"审查线程回复（别名）",
+			`mutation { r: addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "b"}) { comment { id databaseId url } } }`,
+			`{"data":{"r":{"comment":{"id":"PRRC_1","databaseId":99,"url":"https://github.com/o/r/pull/3#discussion_r99"}}}}`,
+			[]string{"node:PRRC_1", "review_comment:99"}},
+		{"addComment 子字段别名",
+			`mutation { addComment(input: {subjectId: "PR_1", body: "b"}) { commentEdge { n: node { cid: id u: url } } subject { id } } }`,
+			`{"data":{"addComment":{"commentEdge":{"n":{"cid":"IC_5","u":"https://github.com/o/r/pull/3#issuecomment-5"}},"subject":{"id":"PR_1"}}}}`,
+			[]string{"node:IC_5", "comment:5"}},
+		{"评审连同行内评论（fragment）",
+			`mutation { addPullRequestReview(input: {pullRequestId: "PR_1"}) { pullRequestReview { ...R } } }
+fragment R on PullRequestReview { id databaseId comments(first: 5) { nodes { id } } }`,
+			`{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_8","databaseId":8,"comments":{"nodes":[{"id":"PRRC_9"}]}}}}}`,
+			[]string{"node:PRR_8", "review:8", "node:PRRC_9"}},
+		{"同批 resolveReviewThread 返回的旧评论不取",
+			`mutation {
+  a: addPullRequestReviewThread(input: {pullRequestId: "PR_1", path: "x", line: 1, body: "b"}) { thread { comments(first: 5) { nodes { id databaseId } } } }
+  b: resolveReviewThread(input: {threadId: "PRRT_old"}) { thread { comments(first: 5) { nodes { id databaseId } } } }
+}`,
+			`{"data":{"a":{"thread":{"comments":{"nodes":[{"id":"PRRC_new","databaseId":10}]}}},"b":{"thread":{"comments":{"nodes":[{"id":"PRRC_human","databaseId":3}]}}}}}`,
+			[]string{"node:PRRC_new", "review_comment:10"}},
+		{"同批不带别名的两个 mutation",
+			`mutation {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "b"}) { comment { id } }
+  resolveReviewThread(input: {threadId: "PRRT_1"}) { thread { comments(first: 5) { nodes { id } } } }
+}`,
+			`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"PRRC_mine"}},"resolveReviewThread":{"thread":{"comments":{"nodes":[{"id":"PRRC_human"}]}}}}}`,
+			[]string{"node:PRRC_mine"}},
+		{"改名成 id 的其它字段不取",
+			`mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "b"}) { comment { id: body databaseId } } }`,
+			`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"PRRC_fake","databaseId":7}}}}`,
+			[]string{"review_comment:7"}},
+		{"响应键有歧义时整个字段不取",
+			`mutation { addComment(input: {subjectId: "PR_1", body: "b"}) { commentEdge { node { id } } x: subject { id } x: clientMutationId } }`,
+			`{"data":{"addComment":{"commentEdge":{"node":{"id":"IC_5"}}}}}`,
+			nil},
+		{"没选出新建对象",
+			`mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1", body: "b"}) { clientMutationId } }`,
+			`{"data":{"addPullRequestReviewThreadReply":{"clientMutationId":null}}}`,
+			nil},
+		{"非 JSON",
+			`mutation { addComment(input: {subjectId: "PR_1", body: "b"}) { commentEdge { node { id } } } }`,
+			`<html>`, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			req, err := ParseGitHubRequest("POST", "/graphql", "", gqlBody(t, c.query, nil, ""))
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if got := GraphQLRespKeys([]byte(c.resp), req.Picks); !slices.Equal(got, c.want) {
+				t.Fatalf("GraphQLRespKeys = %q, want %q", got, c.want)
 			}
 		})
 	}

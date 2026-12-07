@@ -360,7 +360,7 @@ S0 不阻塞 S1 到 S8：它们对替身开发。S0 的结果只改默认值与�
 | S3 | `internal/agy/conv` |
 | S4 | `internal/agy`（Service、引擎、会话、OpenAI 端点）；之后按一轮代码审查（20 条，并发、熔断、配额、清理）修订 |
 | S5 | egress 内置路由、agentcfg 注入、六处渲染调用点、同意推导、`server.go` 接线 |
-| S6、S7 | 迁移 `0116`、8 个接口、助手策略、设置 → Antigravity |
+| S6、S7 | 迁移 `0117`（计划写的 0116 已被同期合入的 `0116_github_seen` 占用）、8 个接口、助手策略、设置 → Antigravity |
 | S8 | `TestE2EM50`：真 orynd + 沙箱里的替身 agy + 一台工作 orb，经 orb 出站代理走完启用、登录、注入、同意、文本与工具往返、登出 |
 | S9 | protocol / deploy / features / README |
 

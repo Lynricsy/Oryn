@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // fakeAfter 是假 AfterFunc：只登记，由测试决定何时触发。
@@ -314,4 +315,230 @@ func TestComposeEventMixedCI(t *testing.T) {
 	got := composeEvent("acme/widgets", 12, rows)
 	assert.Contains(t, got, "@alice reviewed (commented):\nhi\n\nCI failed on 1a2b3c4:\n- build (failure) u\n\n")
 	assert.True(t, strings.HasSuffix(got, closingPull), "与评审段混合时用评审的结尾句")
+}
+
+// setThreadState 直接改库里的线程状态（回流对账读的是库里的状态）。
+func (e *testEnv) setThreadState(threadID, state string) {
+	e.t.Helper()
+	require.NoError(e.t, e.st.Q.SetThreadState(e.ctx, db.SetThreadStateParams{State: state, StateChangedAt: 1, ID: threadID}))
+}
+
+// failingCIWhileWorking 让 PR #12 在线程回合进行中转为失败（build、lint 失败）并跑一轮 flush：回流行入队但留着。
+func failingCIWhileWorking(t *testing.T) (*testEnv, string) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.setThreadState(th, threads.StateWorking)
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{
+		{Name: "build", Conclusion: "failure", URL: "https://ci.test/1"},
+		{Name: "lint", Conclusion: "timed_out", URL: "https://ci.test/2"},
+	}, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered(), "回合进行中不交给 agent")
+	require.Equal(t, 1, e.pendingOutbox())
+	return e, th
+}
+
+// pendingOutbox 返回未结清的回流行数。
+func (e *testEnv) pendingOutbox() int {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM github_outbox WHERE delivered_at IS NULL`).Scan(&n))
+	return n
+}
+
+// 回合进行中排队的 CI 失败，在回合结束前就已不成立：直接结清，回合结束后什么也不投。
+func TestCIHeldDuringTurnDroppedWhenStale(t *testing.T) {
+	cases := map[string]func(e *testEnv){
+		"重跑后汇总转为成功": func(e *testEnv) {
+			e.fake.SetRollup(shaA, "SUCCESS")
+			e.s.rollup(e.ctx, 42, 12, false)
+		},
+		"PR 已合并": func(e *testEnv) {
+			e.deliver("pull_request", prEvent("closed", 12, shaA, 0, func(pr map[string]any) {
+				pr["state"], pr["merged"], pr["merged_at"] = "closed", true, "2026-12-07T08:44:10Z"
+			}))
+		},
+		"头提交已变": func(e *testEnv) {
+			e.deliver("pull_request", prEvent("synchronize", 12, shaB, 0, nil))
+		},
+		"失败检查正在重跑": func(e *testEnv) {
+			e.fake.SetChecks(shaA, []githubtest.CheckRun{
+				{Name: "build", Status: "in_progress", URL: "https://ci.test/1"},
+				{Name: "lint", Status: "queued", URL: "https://ci.test/2"},
+			}, nil)
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, th := failingCIWhileWorking(t)
+			change(e)
+			e.s.flush(e.ctx)
+			e.setThreadState(th, threads.StateIdle)
+			e.s.flush(e.ctx)
+			assert.Empty(t, e.delivered())
+			assert.Zero(t, e.pendingOutbox(), "过时的回流结清")
+		})
+	}
+}
+
+// 回合结束时仍在失败：投递当时现查的失败检查，而不是入队时的快照。
+func TestCIHeldDuringTurnDeliveredFresh(t *testing.T) {
+	e, th := failingCIWhileWorking(t)
+	// 回合里 agent 修好了 build，lint 仍失败
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{
+		{Name: "build", Conclusion: "success", URL: "https://ci.test/3"},
+		{Name: "lint", Conclusion: "failure", URL: "https://ci.test/4"},
+	}, nil)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered(), "回合没结束仍不投")
+
+	e.setThreadState(th, threads.StateIdle)
+	e.failCheckRuns(shaA, 502)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered(), "现查出错时留待下一轮")
+	require.Equal(t, 1, e.pendingOutbox())
+
+	e.failCheckRuns(shaA, 0)
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "CI failed on a1a1a1a:\n- lint (failure) https://ci.test/4\n\n")
+	assert.NotContains(t, got[0], "build")
+	assert.Zero(t, e.pendingOutbox())
+}
+
+// statusesOf 造 n 个成功的提交状态。
+func statusesOf(n int) []githubtest.CommitStatus {
+	out := make([]githubtest.CommitStatus, n)
+	for i := range out {
+		out[i] = githubtest.CommitStatus{Context: fmt.Sprintf("ctx%03d", i), State: "success"}
+	}
+	return out
+}
+
+// 列表被截断（提交状态超过翻页上限）且列出的检查都没失败、汇总仍是失败：失败在没列出的部分。
+// 投递前对账时不反复留待，照实投递一条不列检查的消息；列表完整且没有失败时照常结清。
+func TestCIFailureBeyondListedChecks(t *testing.T) {
+	t.Run("回合结束时对账", func(t *testing.T) {
+		e, th := failingCIWhileWorking(t)
+		e.setThreadState(th, threads.StateIdle)
+		e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
+		e.s.flush(e.ctx)
+		got := e.delivered()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "CI failed on a1a1a1a:\n- the failing checks are beyond the checks Oryn could list")
+		assert.Zero(t, e.pendingOutbox())
+		assert.Empty(t, e.seenKeys(th), "没有列出的运行，不记入已知集合")
+	})
+	t.Run("列表完整且没有失败时结清", func(t *testing.T) {
+		e, th := failingCIWhileWorking(t)
+		e.setThreadState(th, threads.StateIdle)
+		e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100))
+		e.s.flush(e.ctx)
+		assert.Empty(t, e.delivered())
+		assert.Zero(t, e.pendingOutbox())
+	})
+	t.Run("转为失败时入队", func(t *testing.T) {
+		e, _, _ := rollupEnv(t)
+		e.fake.SetRollup(shaA, "PENDING")
+		e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+		e.fake.SetRollup(shaA, "FAILURE")
+		e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "success"}}, statusesOf(ciStatusPages*100+1))
+		e.s.rollup(e.ctx, 42, 12, false)
+		e.s.flush(e.ctx)
+		got := e.delivered()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "- the failing checks are beyond the checks Oryn could list")
+	})
+}
+
+// 失败比一条消息列出的上限多：消息报出没列出的个数，只把列出的记入已知集合。
+func TestCIMoreFailuresThanListed(t *testing.T) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	runs := make([]githubtest.CheckRun, maxFailedChecks+2)
+	for i := range runs {
+		runs[i] = githubtest.CheckRun{Name: fmt.Sprintf("job%02d", i), Conclusion: "failure"}
+	}
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, runs, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "- and 2 more failing check(s) not listed here")
+	assert.Len(t, e.seenKeys(th), maxFailedChecks)
+}
+
+// seenKeys 返回线程在 PR #12 上已知的检查运行键与来源（"键 来源"）。
+func (e *testEnv) seenKeys(threadID string) []string {
+	e.t.Helper()
+	rows, err := e.st.DB.QueryContext(e.ctx, `SELECT key, source FROM github_seen WHERE thread_id = ? AND number = 12 ORDER BY key`, threadID)
+	require.NoError(e.t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k, src string
+		require.NoError(e.t, rows.Scan(&k, &src))
+		out = append(out, k+" "+src)
+	}
+	require.NoError(e.t, rows.Err())
+	return out
+}
+
+// 投递被接受后，列出的检查运行记入已知集合；CI 一直失败期间只回流新的失败运行（另一项检查、或重跑后再次失败），
+// 已知的不再重复。
+func TestCIKnownSetOnlyNewFailures(t *testing.T) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{
+		{ID: 1, Name: "build", Conclusion: "failure", URL: "https://ci.test/1"},
+		{ID: 2, Name: "lint", Conclusion: "failure", URL: "https://ci.test/2"},
+	}, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	require.Len(t, e.delivered(), 1)
+	assert.Equal(t, []string{"check_run:1 delivered", "check_run:2 delivered"}, e.seenKeys(th))
+
+	// lint 重跑后再次失败（新的一次运行），build 还是原来那次：只回流 lint
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{
+		{ID: 1, Name: "build", Conclusion: "failure", URL: "https://ci.test/1"},
+		{ID: 3, Name: "lint", Conclusion: "failure", URL: "https://ci.test/3"},
+	}, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 2)
+	assert.Contains(t, got[1], "CI failed on a1a1a1a:\n- lint (failure) https://ci.test/3\n\n")
+	assert.NotContains(t, got[1], "build")
+	assert.EqualValues(t, 2, e.ciRounds(th))
+
+	// 没有新的失败运行：不再排行
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 2)
+	assert.Equal(t, 2, e.outboxCount())
+}
+
+// 转为失败时失败运行已全部已知（例如 agent 经共享等待看过）：不排回流行。
+func TestCIKnownSetSuppressesTransition(t *testing.T) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	require.NoError(t, e.st.Q.InsertGithubSeen(e.ctx, db.InsertGithubSeenParams{
+		ThreadID: th, RepoID: 42, Number: 12, Key: "check_run:7", HeadSha: shaA, Source: "wait", SeenAt: 1,
+	}))
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{ID: 7, Name: "build", Conclusion: "failure", URL: "https://ci.test/7"}}, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	assert.Empty(t, e.delivered())
+	assert.Zero(t, e.outboxCount())
+	assert.Equal(t, shaA, deref(e.pull(12).ChecksSha), "失败转换已处理完")
 }

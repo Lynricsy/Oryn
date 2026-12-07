@@ -283,6 +283,14 @@ func (r egressResolver) GitHubWriteEnd(w egress.GitHubWrite, status int, respKey
 	r.s.github.GitHubWriteEnd(ctx, r.orbID, w, status, respKeys)
 }
 
+// GitHubCIRead 实现 egress.CIReadRecorder：把 agent 经出站代理读到的 CI 交给 GitHub 集成（排队异步处理，不阻塞响应）。
+func (r egressResolver) GitHubCIRead(ci egress.CIRead) {
+	if r.s.github == nil {
+		return
+	}
+	r.s.github.GitHubCIRead(r.orbID, ci)
+}
+
 // SetMemory 设置记忆网关（M16）；须在服务对外可用之前调用。
 func (s *Service) SetMemory(g *memory.Gateway) { s.memory = g }
 

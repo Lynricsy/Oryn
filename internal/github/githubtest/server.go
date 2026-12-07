@@ -366,13 +366,12 @@ func (s *Server) paginate(w http.ResponseWriter, r *http.Request, n int) (lo, hi
 	if per <= 0 || per > 100 {
 		per = 30
 	}
+	pages := max((n+per-1)/per, 1)
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	if page <= 0 {
-		page = 1
-	}
+	// 先把页码限制在 [1, pages+1]：超大的 page 乘 per 会溢出成负数
+	page = min(max(page, 1), pages+1)
 	lo = min((page-1)*per, n)
 	hi = min(lo+per, n)
-	pages := max((n+per-1)/per, 1)
 	link := func(p int, rel string) string {
 		q := r.URL.Query()
 		q.Set("page", strconv.Itoa(p))
