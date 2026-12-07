@@ -370,7 +370,10 @@ function FoldRow({
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useFoldOpen(reveal);
 	const msg = parseOrynMessage(fold.source);
-	const sender = useOrynSenderName(msg?.header);
+	// 只有 auto 折叠行的文案用得到发起方；silent / work 不取，免得发多余的 Bot 查询
+	const sender = useOrynSenderName(
+		fold.fold === "auto" ? msg?.header : undefined,
+	);
 	const label =
 		fold.fold === "silent"
 			? fold.reason
