@@ -14,6 +14,9 @@
  *
  * 剪贴板（安全审查 F3）：本机 → 桌面只在用户往舞台粘贴（Ctrl/⌘+V 触发的 `paste` 事件）或在弹层里点「发送」时发送；
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
+ * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去（每块屏各记一份）：
+ * 不然桌面里复制的内容、弹层刚发过去的文字，一按 Ctrl+V 就被本机剪贴板里的旧内容覆盖；本机剪贴板没有文字时也照常粘贴。
+ * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 触屏：手势由 noVNC 自带（单指点 = 左键、单指拖 = 左键拖、长按 = 右键、双指拖 = 滚动、捏合 = Ctrl+滚轮即页面缩放）；
  * compact 默认「适应」（远端 1280x800 不变、整块桌面等比缩进面板，不需要本地平移）；也可切「跟随面板」让远端分辨率等于面板，
@@ -317,6 +320,11 @@ function DesktopView({
 	const attemptRef = useRef(0);
 	const [kbOpen, setKbOpen] = useState(false);
 	const [remoteClip, setRemoteClip] = useState<string | null>(null);
+	// 本机 → 桌面的去重（见文件头「剪贴板」）：seen = 上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过
+	const localClip = useRef<{ seen: string | null; hold: boolean }>({
+		seen: null,
+		hold: false,
+	});
 	const [stageFocused, setStageFocused] = useState(false);
 	const hintId = useId();
 	const [notice, setNotice] = useState<string | null>(null);
@@ -350,6 +358,12 @@ function DesktopView({
 		setStatus("closed");
 		setCloseCode(undefined);
 	}, [want]);
+
+	// 换 orb / 换屏：那块桌面的剪贴板没收到过本机的内容，重新记
+	// biome-ignore lint/correctness/useExhaustiveDependencies: orb.id / screen 变化即重置
+	useEffect(() => {
+		localClip.current = { seen: null, hold: false };
+	}, [orb.id, screen]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: nonce 变化（重试 / 重新连接）时重建会话
 	useEffect(() => {
@@ -486,8 +500,11 @@ function DesktopView({
 			const text = e.clipboardData?.getData("text/plain") ?? "";
 			e.preventDefault();
 			const s = sessionRef.current;
-			if (!s || !text) return;
-			s.paste(text);
+			if (!s) return;
+			const clip = localClip.current;
+			if (clip.hold) clip.hold = false;
+			else if (text && text !== clip.seen && !s.paste(text)) return;
+			clip.seen = text;
 			// 远端已按着 Ctrl（Ctrl+V 的 Ctrl 交给了 noVNC），补发 V 完成粘贴；
 			// macOS 的 ⌘ 在远端是 Alt：先松开它，再按 Ctrl+V
 			if (pasteMeta) {
@@ -861,7 +878,11 @@ function DesktopView({
 				<ClipboardPopover
 					remoteText={remoteClip}
 					disabled={shownStatus !== "connected" || !control}
-					onSend={(text) => sessionRef.current?.paste(text) ?? false}
+					onSend={(text) => {
+						const sent = sessionRef.current?.paste(text) ?? false;
+						if (sent) localClip.current.hold = true;
+						return sent;
+					}}
 				/>
 				{coarse && (
 					<IconButton

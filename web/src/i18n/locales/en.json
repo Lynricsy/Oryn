@@ -6624,7 +6624,7 @@
 			"pasteHint": "After sending, press Ctrl+V on the desktop.",
 			"sent": "Sent. Press Ctrl+V on the desktop to paste.",
 			"copyLocal": "Copy to this device",
-			"manualNote": "The clipboard never syncs on its own. With the desktop focused, Ctrl/⌘+V pastes your clipboard into it; text copied on the desktop reaches your clipboard only when you click “Copy to this device”."
+			"manualNote": "The clipboard never syncs on its own. With the desktop focused, Ctrl/⌘+V pastes on the desktop, sending your clipboard first only when it holds newly copied text; text copied on the desktop reaches your clipboard only when you click “Copy to this device”."
 		},
 		"menu": {
 			"label": "Browser profile: {{name}}",

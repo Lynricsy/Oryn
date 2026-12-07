@@ -83,7 +83,8 @@ vi.mock("./session", () => ({
 			h,
 			setViewOnly: vi.fn(),
 			setScale: vi.fn(),
-			paste: vi.fn(),
+			// 与真实会话一致：发出返回 true（只看 / 未连上时 false）
+			paste: vi.fn(() => true),
 			sendKey: vi.fn(),
 			focus: vi.fn(() => canvas.focus({ preventScroll: true })),
 			setFocusOnClick: vi.fn((on: boolean) => {
@@ -957,6 +958,66 @@ describe("DesktopPanel 剪贴板", () => {
 			[0x76],
 			[0xffe3, false],
 		]);
+	});
+
+	it("本机剪贴板没变时 Ctrl+V 不再发送、只补发 V：桌面里复制的内容不被本机旧内容覆盖；本机复制了新文字才发送", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		const ctrlV = () => {
+			fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+			paste(s.canvas, local);
+		};
+		let local = "本机 A";
+		ctrlV();
+		// 之后在桌面里复制了别的内容，本机剪贴板仍是 A：只粘贴，不覆盖
+		act(() => s.h.onClipboard("桌面里复制的 C"));
+		ctrlV();
+		local = "本机 B";
+		ctrlV();
+		expect(s.paste.mock.calls).toEqual([["本机 A"], ["本机 B"]]);
+		expect(s.sendKey.mock.calls).toEqual([[0x76], [0x76], [0x76]]);
+	});
+
+	it("本机剪贴板没有文字（如图片）时 Ctrl+V 照常在桌面里粘贴", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		const ev = paste(s.canvas, "");
+		expect(ev.defaultPrevented).toBe(true);
+		expect(s.paste).not.toHaveBeenCalled();
+		expect(s.sendKey.mock.calls).toEqual([[0x76]]);
+	});
+
+	it("弹层「发送到桌面」后按 Ctrl+V 粘贴的是弹层文字，本机剪贴板只记下不发送", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("deskPanel.clip.title") }),
+		);
+		fireEvent.change(
+			screen.getByRole("textbox", { name: i18n.t("deskPanel.clip.toDesktop") }),
+			{ target: { value: "弹层文字" } },
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("deskPanel.clip.send") }),
+		);
+		expect(s.paste.mock.calls).toEqual([["弹层文字"]]);
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机旧内容");
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机旧内容");
+		expect(s.paste.mock.calls).toEqual([["弹层文字"]]);
+		expect(s.sendKey.mock.calls).toEqual([[0x76], [0x76]]);
+		// 本机复制了新文字：照常发送
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机新内容");
+		expect(s.paste).toHaveBeenLastCalledWith("本机新内容");
 	});
 
 	it("仅观看时不截获 Ctrl+V，也不发送粘贴内容", () => {
