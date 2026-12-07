@@ -2,8 +2,8 @@
  * 输入框候选的合并层（M47，`docs/plan-m47.md`「A. 常用语与习惯」）：把 Core 的下一条消息预测、主人的常用语与控制面学到的
  * 习惯合成输入框里的灰字与输入框上方的小条。只在 Web 做，不动 `predictionView` 的 Core 规则。
  *
- * - 灰字：Core 候选优先（原样，去掉助手口吻的）；空草稿且没有 Core 候选时用最高分习惯补位；草稿非空、Core 没有
- *   匹配时从「常用语 + 习惯」里按前缀做本地补全。
+ * - 灰字：Core 候选优先（原样，去掉助手口吻的）；草稿非空、Core 没有匹配时从「常用语 + 习惯」里按前缀做本地补全。
+ *   空草稿不用习惯补位：灰字只给 Core（看得到当前线程）的预测，习惯只出现在小条上。
  * - 小条：常用语（主人置顶）+ 最多 2 个习惯，跟 Core 候选与当前灰字去重，总数不超过 4。
  * - 去重口径与控制面 `composer.Key` 相同：NFKC、小写、空白折叠成一个空格、去掉首尾引号与标点。
  * - 助手口吻前缀与控制面 `composer.IsAssistantOffer` 同一张表（`let me know` 例外）。
@@ -134,11 +134,11 @@ export interface ComposerGhostInput extends Omit<PredictionInput, "choices"> {
 	phrases: readonly string[];
 	/** 习惯候选，已按分数排序 */
 	habits: readonly string[];
-	/** Core 灰字与习惯补位的额外条件（agent 空闲）；本地前缀补全不受它限制（回合进行中也能补全引导消息） */
+	/** Core 灰字的额外条件（agent 空闲）；本地前缀补全不受它限制（回合进行中也能补全引导消息） */
 	coreEnabled: boolean;
 }
 
-export type GhostSource = "core" | "habit" | "local";
+export type GhostSource = "core" | "local";
 
 export interface ComposerGhostView extends PredictionView {
 	/** 灰字的来源；没有灰字时为 null */
@@ -157,8 +157,8 @@ function startsWithLoose(choice: string, draft: string): boolean {
 }
 
 /**
- * 灰字：先按 Core 规则（`predictionView`）；Core 没有灰字也没有轮换时，空草稿用最高分习惯补位，非空草稿从常用语与习惯里
- * 找第一个以草稿开头（不区分大小写）且更长的做本地补全。刚从候选插入、草稿未再改动时不再延伸（同 Core）。
+ * 灰字：先按 Core 规则（`predictionView`）；Core 没有灰字也没有轮换时，非空草稿从常用语与习惯里找第一个以草稿开头
+ * （不区分大小写）且更长的做本地补全。空草稿不补位；刚从候选插入、草稿未再改动时不再延伸（同 Core）。
  */
 export function composerGhost(input: ComposerGhostInput): ComposerGhostView {
 	const { draft, caret, enabled, inserted, coreEnabled } = input;
@@ -173,13 +173,6 @@ export function composerGhost(input: ComposerGhostInput): ComposerGhostView {
 	if (v.ghost || v.cycle) return { ...v, source: "core" };
 	if (!enabled || draft.includes("\n") || caret < draft.length) return NONE;
 	if (inserted !== null && draft === inserted) return NONE;
-	if (draft === "") {
-		if (!coreEnabled || core.length > 0) return NONE;
-		const top = input.habits.find((h) => composerKey(h) !== "");
-		return top === undefined
-			? NONE
-			: { ghost: { choice: top, suffix: top }, cycle: null, source: "habit" };
-	}
 	if ([...draft.trim()].length < LOCAL_MIN_CHARS) return NONE;
 	const pool = dedupe([...input.phrases, ...input.habits], new Set());
 	const choice = pool.find(

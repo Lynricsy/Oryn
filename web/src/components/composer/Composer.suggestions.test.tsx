@@ -1,6 +1,6 @@
 /**
  * 输入框的常用语与习惯（M47）：空输入框上方的小条（常用语置顶 + 习惯，跟灰字去重）、点一下填入不发送、键盘在小条里移动与
- * Esc 回输入框；空草稿用习惯补位、草稿非空时本地前缀补全，Tab 接受；助手口吻的 Core 候选不显示；展示含习惯时登记一次
+ * Esc 回输入框；空草稿不用习惯补灰字、草稿非空时本地前缀补全，Tab 接受；助手口吻的 Core 候选不显示；展示含习惯时登记一次
  * `shown`（同一组不重复），接受时回报 `feedback`；学习关着时都不上报。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -114,10 +114,10 @@ describe("Composer：常用语与习惯", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("空输入框：最高分习惯补位成灰字，小条是常用语 + 其余习惯；点一下填入、不发送，并回报这次展示", async () => {
+	it("空输入框：没有灰字，小条是常用语 + 习惯；点一下填入、不发送，并回报这次展示", async () => {
 		mount();
-		expect(await strip()).toEqual(["继续", "总结一下", "跑测试"]);
-		expect(ghost()).toBe("看日志");
+		expect(await strip()).toEqual(["继续", "总结一下", "看日志", "跑测试"]);
+		expect(ghost()).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: /总结一下/ }));
 		expect(box().value).toBe("总结一下");
 		expect(screen.queryByTestId("composer-suggestions")).toBeNull();
@@ -126,7 +126,7 @@ describe("Composer：常用语与习惯", () => {
 		expect(posted("feedback")[0]?.body).toEqual({
 			threadId: A,
 			accepted: "总结一下",
-			shown: ["看日志", "继续", "总结一下", "跑测试"],
+			shown: ["继续", "总结一下", "看日志", "跑测试"],
 		});
 	});
 
@@ -138,7 +138,7 @@ describe("Composer：常用语与习惯", () => {
 		});
 		expect(posted("shown")[0]?.body).toEqual({
 			threadId: A,
-			shown: ["看日志", "继续", "总结一下", "跑测试"],
+			shown: ["继续", "总结一下", "看日志", "跑测试"],
 		});
 		// 打字再删回空：还是同一组，不再登记
 		fireEvent.change(box(), { target: { value: "x" } });
@@ -163,7 +163,7 @@ describe("Composer：常用语与习惯", () => {
 					},
 				]),
 		);
-		expect(ghost()).toBe("看日志");
+		expect(ghost()).toBeNull();
 		fireEvent.change(box(), { target: { value: "跑测" } });
 		expect(ghost()).toBe("跑测试");
 		fireEvent.keyDown(box(), { key: "Tab" });

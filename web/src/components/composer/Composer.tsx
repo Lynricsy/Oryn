@@ -8,8 +8,8 @@
  * `/` 命令菜单打开时（整段以 `/` 开头）与协调对话里不启用。
  * omp 推来下一条消息预测时（`composerPrediction`，规则见 `lib/composer-prediction.ts`）在草稿后叠一层灰色幽灵字：
  * Tab / → 或点一下插入（从不发送），有多个候选时插入后再按 Tab 轮换。
- * 常用语与习惯（M47，合并规则见 `lib/composer-suggestions.ts`）：Core 没有灰字时，空输入框用最高分习惯补位、草稿非空时
- * 从常用语与习惯里做本地前缀补全；空输入框上方是候选小条（`SuggestionStrip`），点一下填入不发送。展示过的候选（含习惯时）
+ * 常用语与习惯（M47，合并规则见 `lib/composer-suggestions.ts`）：Core 没有灰字时，草稿非空时从常用语与习惯里做本地前缀
+ * 补全（空草稿不用习惯补位）；空输入框上方是候选小条（`SuggestionStrip`），点一下填入不发送。展示过的候选（含习惯时）
  * 登记 `shown`（同一组不重复登记），Tab / → / 点击接受时回报 `feedback`；回合结束时本线程的候选失效（习惯随消息增量学习）。
  * 输入命令参数时（`/btw `），光标后同一层灰字给出参数提示（`inlineArgHint`，同 omp TUI），只是提示，不可插入。
  */
@@ -260,7 +260,7 @@ export const Composer = memo(function Composer({
 		habits,
 		draft: text,
 		caret,
-		// 菜单、输入法组字、发送途中都不显示；Core 灰字与习惯补位另要求 agent 空闲
+		// 菜单、输入法组字、发送途中都不显示；Core 灰字另要求 agent 空闲
 		enabled:
 			!disabled && !inFlight && !ime.composing && !menuOpen && !refMenu.open,
 		coreEnabled: !busy,
