@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -53,28 +51,12 @@ type cdpError struct {
 
 func (e *cdpError) Error() string { return fmt.Sprintf("cdp error %d: %s", e.Code, e.Message) }
 
-// cdpCall 连到 DevTools 端口上的浏览器级目标，发一条命令并等应答；result 非 nil 时解码 result 字段。
-func cdpCall(ctx context.Context, port int, method string, params, result any) error {
+// cdpCall 连到浏览器级 DevTools 端点 ws（desktop.devtoolsWS：本次浏览器自己在 stderr 报出、校验过的那个），
+// 发一条命令并等应答；result 非 nil 时解码 result 字段。不经 /json/version 换地址：那份应答可能来自占了端口的别的进程。
+func cdpCall(ctx context.Context, ws string, method string, params, result any) error {
 	ctx, cancel := context.WithTimeout(ctx, cdpTimeout)
 	defer cancel()
-	base := "http://127.0.0.1:" + strconv.Itoa(port)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/json/version", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("cdp: %w", err)
-	}
-	var ver struct {
-		URL string `json:"webSocketDebuggerUrl"`
-	}
-	err = json.NewDecoder(resp.Body).Decode(&ver)
-	_ = resp.Body.Close()
-	if err != nil || ver.URL == "" {
-		return fmt.Errorf("cdp: no browser websocket in /json/version (status %d): %v", resp.StatusCode, err)
-	}
-	c, _, err := websocket.Dial(ctx, ver.URL, nil)
+	c, _, err := websocket.Dial(ctx, ws, nil)
 	if err != nil {
 		return fmt.Errorf("cdp: dial: %w", err)
 	}
@@ -119,11 +101,11 @@ func cdpCall(ctx context.Context, port int, method string, params, result any) e
 // liveCookies 经 CDP 取浏览器里的全部持久 Cookie，编码成 cookieSnapshotRel 的内容。会话 Cookie
 // （session=true）不收，与关闭式保存一致：浏览器正常关闭时也不会把它们写盘。
 // 结果按 domain / path / name / partitionKey 排序；Cookie 不变时字节也不变，控制面据此去重。
-func liveCookies(ctx context.Context, port int) ([]byte, error) {
+func liveCookies(ctx context.Context, ws string) ([]byte, error) {
 	var res struct {
 		Cookies []json.RawMessage `json:"cookies"`
 	}
-	if err := cdpCall(ctx, port, "Storage.getCookies", nil, &res); err != nil {
+	if err := cdpCall(ctx, ws, "Storage.getCookies", nil, &res); err != nil {
 		return nil, err
 	}
 	type entry struct {
@@ -237,16 +219,16 @@ func (d *desktop) recordCookieSites(cookies []byte) {
 
 // refreshSites 在浏览器运行时经 CDP 取一次 Cookie、重算站点数写进标记（上限 siteRefreshTimeout，失败只记日志）。
 // 停浏览器之前调用：之后的关闭式导出、换 Profile、手动停浏览器都带着最新的计数。调用方持有 opMu。
-func (d *desktop) refreshSites(port int) {
+func (d *desktop) refreshSites(ws string) {
 	d.mu.Lock()
 	m := d.marker
 	d.mu.Unlock()
-	if port == 0 || m == nil || m.ProfileID == "" || m.access() != apigen.BrowserProfileAccessExclusive {
+	if ws == "" || m == nil || m.ProfileID == "" || m.access() != apigen.BrowserProfileAccessExclusive {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), siteRefreshTimeout)
 	defer cancel()
-	c, err := liveCookies(ctx, port)
+	c, err := liveCookies(ctx, ws)
 	if err != nil {
 		d.log.Warn("refresh browser profile site count", "err", err)
 		return
@@ -256,8 +238,8 @@ func (d *desktop) refreshSites(port int) {
 
 // restoreCookies 在浏览器刚启动、DevTools 就绪后执行：profile 里有 cookieSnapshotRel 时，先清空浏览器里的
 // Cookie（启动时从可能过时的 Cookie 库读出的那份），再整体写入快照，然后删除快照文件。无论回灌成败都删除，
-// 免得之后某次重启又拿这份旧快照覆盖掉新的 Cookie；失败只记日志。
-func (d *desktop) restoreCookies(ctx context.Context, port int) {
+// 免得之后某次重启又拿这份旧快照覆盖掉新的 Cookie；失败只记日志。ws 是 waitDevTools 校验过的本次浏览器端点。
+func (d *desktop) restoreCookies(ctx context.Context, ws string) {
 	p := filepath.Join(d.profileDir(), filepath.FromSlash(cookieSnapshotRel))
 	b, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -273,10 +255,10 @@ func (d *desktop) restoreCookies(ctx context.Context, port int) {
 		err = json.Unmarshal(b, &cookies)
 	}
 	if err == nil {
-		err = cdpCall(ctx, port, "Storage.clearCookies", nil, nil)
+		err = cdpCall(ctx, ws, "Storage.clearCookies", nil, nil)
 	}
 	if err == nil {
-		err = cdpCall(ctx, port, "Storage.setCookies", map[string]any{"cookies": cookies}, nil)
+		err = cdpCall(ctx, ws, "Storage.setCookies", map[string]any{"cookies": cookies}, nil)
 	}
 	if err != nil {
 		d.log.Warn("restore cookie snapshot failed", "err", err)

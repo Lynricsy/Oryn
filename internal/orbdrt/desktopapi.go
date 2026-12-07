@@ -302,8 +302,8 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 	if closed {
 		d.stopBrowserLocked(browserStopGrace) // stopped：浏览器已停，空操作
 	} else if pid := d.browserPid(); pid != 0 {
-		if port := d.devtoolsPort(); port != 0 {
-			c, err := liveCookies(req.Context(), port)
+		if ws := d.devtoolsWS(); ws != "" {
+			c, err := liveCookies(req.Context(), ws)
 			if err != nil {
 				// 取不到就只存磁盘上的那份（可能缺最近约 30 秒的 Cookie 变化），不让整次保存失败。
 				d.log.Warn("live cookie snapshot failed; exporting the on-disk cookie store only", "err", err)
