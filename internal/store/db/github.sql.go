@@ -1997,6 +1997,55 @@ func (q *Queries) ListGithubSelfWrites(ctx context.Context, arg ListGithubSelfWr
 	return items, nil
 }
 
+const listGithubSelfWritesByBody = `-- name: ListGithubSelfWritesByBody :many
+SELECT id, slot, category, target, body_sha256, created_at FROM github_self_writes
+WHERE slot = ?1 AND category = ?2 AND body_sha256 = ?3 AND created_at >= ?4
+ORDER BY id
+`
+
+type ListGithubSelfWritesByBodyParams struct {
+	Slot       string  `json:"slot"`
+	Category   string  `json:"category"`
+	BodySha256 *string `json:"bodySha256"`
+	Since      int64   `json:"since"`
+}
+
+// Pre-registrations of one slot and category by normalized body hash (review-thread replies: the webhook names no thread id).
+func (q *Queries) ListGithubSelfWritesByBody(ctx context.Context, arg ListGithubSelfWritesByBodyParams) ([]GithubSelfWrite, error) {
+	rows, err := q.db.QueryContext(ctx, listGithubSelfWritesByBody,
+		arg.Slot,
+		arg.Category,
+		arg.BodySha256,
+		arg.Since,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GithubSelfWrite{}
+	for rows.Next() {
+		var i GithubSelfWrite
+		if err := rows.Scan(
+			&i.ID,
+			&i.Slot,
+			&i.Category,
+			&i.Target,
+			&i.BodySha256,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGithubTriggers = `-- name: ListGithubTriggers :many
 
 SELECT id, project_id, name, event, label, prompt, enabled, announce, run_count, last_run_at, created_at, updated_at, drivers, maintainers, reviewer_bots, models, thinking, impl_auth, comment_only_reviews, autoclose_hours, max_duration_sec, completion_reminders, release_prefix, hand_to_assistant, bot_id FROM github_triggers WHERE project_id = ?1 ORDER BY created_at, id

@@ -287,6 +287,12 @@ SELECT * FROM github_self_writes
 WHERE target = @target AND category = @category AND created_at >= @since
 ORDER BY id;
 
+-- Pre-registrations of one slot and category by normalized body hash (review-thread replies: the webhook names no thread id).
+-- name: ListGithubSelfWritesByBody :many
+SELECT * FROM github_self_writes
+WHERE slot = @slot AND category = @category AND body_sha256 = @body_sha256 AND created_at >= @since
+ORDER BY id;
+
 -- name: DeleteGithubSelfWritesBefore :exec
 DELETE FROM github_self_writes WHERE created_at < @before;
 

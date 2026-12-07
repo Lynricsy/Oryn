@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -178,6 +179,9 @@ type selfProbe struct {
 	targets  []string // 预登记目标的候选：issue / PR / 仓库的 node_id，以及对应 REST 写请求的规范化路径
 	keys     []string // 补充键（egress.RespKeys 的格式）
 	body     string   // 事件正文；空 = 无正文的动作
+	// threadReply 为真时（审查线程里的回复）另按正文匹配以审查线程为目标的预登记（GraphQL addPullRequestReviewThreadReply：
+	// 输入只有线程 node id，载荷里没有它，GraphQL 响应也不取补充键）。
+	threadReply bool
 }
 
 // isSelfEvent 报告事件是不是 agent 自身写入造成的（R7），满足任一即是：
@@ -245,7 +249,22 @@ func (s *Service) selfMatch(ctx context.Context, slot string, ev selfProbe) bool
 			}
 		}
 	}
-	return false
+	return ev.threadReply && hash != "" && s.threadReplyMatch(ctx, slot, ev.category, hash, since)
+}
+
+// reviewThreadPrefix 是审查线程 node id 的前缀（GraphQL 线程回复的预登记目标）。
+const reviewThreadPrefix = "PRRT_"
+
+// threadReplyMatch 查该槽位以审查线程为目标、同类别同正文的预登记。
+func (s *Service) threadReplyMatch(ctx context.Context, slot, category, hash string, since int64) bool {
+	rows, err := s.st.Q.ListGithubSelfWritesByBody(ctx, db.ListGithubSelfWritesByBodyParams{
+		Slot: slot, Category: category, BodySha256: &hash, Since: since,
+	})
+	if err != nil {
+		slog.Warn("github: 查询自身写入记录失败", "err", err)
+		return false
+	}
+	return slices.ContainsFunc(rows, func(r db.GithubSelfWrite) bool { return strings.HasPrefix(r.Target, reviewThreadPrefix) })
 }
 
 // sleep 按服务时钟（cfg.AfterFunc，测试可注入）等待 d；ctx 先结束时返回 false。
@@ -336,7 +355,10 @@ func reviewProbe(ev hookEvent) selfProbe {
 // 靠所属评审的补充键 review:<pull_request_review_id> 认出。
 func reviewCommentProbe(ev hookEvent) selfProbe {
 	c := ev.Comment
-	p := selfProbe{sender: senderOf(ev.Sender), category: egress.CatReviewComment, body: c.Body, keys: objectKeys("review_comment:", c.ID, c.NodeID)}
+	p := selfProbe{
+		sender: senderOf(ev.Sender), category: egress.CatReviewComment, body: c.Body,
+		keys: objectKeys("review_comment:", c.ID, c.NodeID), threadReply: c.InReplyTo != 0,
+	}
 	if c.ReviewID != 0 {
 		p.keys = append(p.keys, "review:"+strconv.FormatInt(c.ReviewID, 10))
 	}

@@ -51,7 +51,7 @@ type GitHubOp struct {
 	RepoID   int64  // REST /repositories/{id} 形态
 	Number   int64  // 路径里的 issue/PR 编号
 	HookID   int64  // CatHookWrite
-	Target   string // 防回流预登记目标：REST = 规范化路径；GraphQL = input 中的 subjectId/pullRequestId/issueId/labelableId/assignableId/repositoryId/id 第一个非空者
+	Target   string // 防回流预登记目标：REST = 规范化路径；GraphQL = input 中按 gqlTargetKeys 顺序第一个非空者
 	Body     string // 正文原文（body 字段），没有则空
 	// 门禁所需
 	HeadRef, BaseRef string // pr.create：REST head/base；GraphQL headRefName/baseRefName
@@ -543,8 +543,9 @@ var gqlCategories = map[string]string{
 	"removeReaction":                  CatReaction,
 }
 
-// gqlTargetKeys 是 GraphQL 预登记目标的取值顺序。
-var gqlTargetKeys = []string{"subjectId", "pullRequestId", "issueId", "labelableId", "assignableId", "repositoryId", "id"}
+// gqlTargetKeys 是 GraphQL 预登记目标的取值顺序。pullRequestReviewThreadId（addPullRequestReviewThreadReply）的目标是
+// 审查线程的 node id（PRRT_…）：回流的行内评论载荷里没有线程 id，github 包按正文哈希匹配这类预登记。
+var gqlTargetKeys = []string{"subjectId", "pullRequestId", "pullRequestReviewThreadId", "issueId", "labelableId", "assignableId", "repositoryId", "id"}
 
 // gqlUnresolved 标记引用了未提供且无默认值的变量的位置。
 type gqlUnresolved struct{}
