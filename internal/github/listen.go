@@ -403,6 +403,7 @@ func (s *Service) flush(ctx context.Context) {
 // flushKey 把一个键的未投递回流（跳过已交出、等应答的行）合成一条自动消息投进线程。agent 接受（ack(nil)）后才标为
 // 已投递：只排在线程服务内存队列里时控制面重启，这些行仍是待投，重启后重投（可能与已被接受却没等到应答的一次重复，
 // 但不丢）。拒收或 agent 退出时留着，下一轮重试；线程没了或超过最长保留时间的丢弃。
+// CI 行先经 reconcileCI 对账：过时的直接结清，线程还在回合里时留待回合结束，其余按投递当时现查的失败检查改写。
 func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	s.outboxMu.Lock()
 	rows, err := s.st.Q.ListPendingGithubOutboxByKey(ctx, db.ListPendingGithubOutboxByKeyParams{
@@ -423,38 +424,144 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		s.outboxSending[r.ID] = true
 	}
 	s.outboxMu.Unlock()
-	repo := repoFromURL(rows[len(rows)-1].Url)
+	var ci []db.GithubOutbox
+	rows = slices.DeleteFunc(rows, func(r db.GithubOutbox) bool {
+		if r.Kind == "ci" {
+			ci = append(ci, r)
+			return true
+		}
+		return false
+	})
+	// sent 是这次投递结清的原始行；msg 是拼消息用的行（CI 行换成现查结果）
+	sent, msg := rows, slices.Clone(rows)
+	if len(ci) > 0 {
+		switch v := s.reconcileCI(ctx, k, ci, now); v.verdict {
+		case ciStale:
+			s.settleOutbox(ctx, k.threadID, ci, true)
+		case ciHold:
+			s.releaseOutbox(ci)
+		case ciDeliver:
+			sent = append(sent, ci...)
+			msg = append(msg, v.row)
+		}
+	}
+	if len(sent) == 0 {
+		return
+	}
+	repo := repoFromURL(msg[len(msg)-1].Url)
 	ack := func(err error) {
 		// 在线程锁下回调：只做本服务的落库与集合维护，不回调线程服务
 		if err == nil {
-			s.settleOutbox(context.Background(), k.threadID, rows, true)
+			s.settleOutbox(context.Background(), k.threadID, sent, true)
 			return
 		}
-		old := rows[0].CreatedAt < s.now().Add(-outboxMaxAge).UnixMilli()
+		old := sent[0].CreatedAt < s.now().Add(-outboxMaxAge).UnixMilli()
 		if old {
 			slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
 		} else {
 			slog.Info("github: 线程未接受回流，下一轮重试", "thread", k.threadID, "err", err)
 		}
-		s.settleOutbox(context.Background(), k.threadID, rows, old)
+		s.settleOutbox(context.Background(), k.threadID, sent, old)
 	}
 	// 带标签：回合正常结束时驱动完成提醒（R25，见 TurnObserver）
-	_, err = s.th.Deliver(ctx, k.threadID, threads.AutoMessage{Text: composeEvent(repo, k.number, rows), Tag: newTurnTag()}, ack)
+	_, err = s.th.Deliver(ctx, k.threadID, threads.AutoMessage{Text: composeEvent(repo, k.number, msg), Tag: newTurnTag()}, ack)
 	var te *threads.Error
 	switch {
 	case err == nil:
 		return
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
 		// 线程没了：丢弃
-		s.settleOutbox(ctx, k.threadID, rows, true)
-	case rows[0].CreatedAt < now.Add(-outboxMaxAge).UnixMilli():
+		s.settleOutbox(ctx, k.threadID, sent, true)
+	case sent[0].CreatedAt < now.Add(-outboxMaxAge).UnixMilli():
 		slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
-		s.settleOutbox(ctx, k.threadID, rows, true)
+		s.settleOutbox(ctx, k.threadID, sent, true)
 	default:
 		if ctx.Err() == nil {
 			slog.Info("github: 回流投递失败，下一轮重试", "thread", k.threadID, "err", err)
 		}
-		s.settleOutbox(ctx, k.threadID, rows, false)
+		s.settleOutbox(ctx, k.threadID, sent, false)
+	}
+}
+
+// ciVerdict 是 CI 回流行在投递前的对账结论。
+type ciVerdict int
+
+const (
+	ciStale   ciVerdict = iota // 已不成立（PR 不再打开、头提交已变、CI 已转好、失败已消失或超过保留时间）：直接结清
+	ciHold                     // 暂不投递，留待下一轮（线程还在回合里，或现查出错）
+	ciDeliver                  // 按现查的失败检查投递
+)
+
+type ciReconciled struct {
+	verdict ciVerdict
+	row     db.GithubOutbox // ciDeliver：取最新一行，item 换成现查结果
+}
+
+// reconcileCI 在投递前核对一个键的 CI 回流行。入队时的失败快照可能在排队期间过时：agent 自己在回合里盯着 CI
+// 修好、重跑或合并时，回合结束后再收到这条失败只会误导它。所以：
+//   - 只读库就能判定过时的（PR 不再打开、头提交已变、汇总已是 success、超过保留时间）每一轮都先判，线程在回合里也结清；
+//   - 线程还在回合里时不交给 omp（followUp 会在回合结束后才被处理，期间再变就晚了），留到线程静止后的下一轮；
+//   - 线程静止时现查头提交上的失败检查：没有了就结清，否则按现查结果投递。投递后 agent 立即开始处理，不再排队变旧。
+func (s *Service) reconcileCI(ctx context.Context, k outboxKey, ci []db.GithubOutbox, now time.Time) ciReconciled {
+	hold := ciReconciled{verdict: ciHold}
+	pull, err := s.st.Q.GetGithubPull(ctx, db.GetGithubPullParams{RepoID: k.repoID, Number: k.number})
+	if isNoRows(err) {
+		return ciReconciled{}
+	}
+	if err != nil {
+		slog.Warn("github: 读取 PR 失败，CI 回流留待下一轮", "thread", k.threadID, "number", k.number, "err", err)
+		return hold
+	}
+	if pull.State != "open" || deref(pull.Checks) == "success" || ci[0].CreatedAt < now.Add(-outboxMaxAge).UnixMilli() {
+		return ciReconciled{}
+	}
+	latest := ci[len(ci)-1]
+	var it outboxItem
+	if err := json.Unmarshal([]byte(latest.Item), &it); err != nil || !ciHeadMatches(it, pull.HeadSha) {
+		return ciReconciled{}
+	}
+	th, err := s.st.Q.GetThread(ctx, k.threadID)
+	if err == nil && th.State == threads.StateWorking {
+		return hold
+	}
+	slot, err := s.repoSlot(ctx, k.repoID, k.threadID)
+	if err != nil {
+		slog.Info("github: 取仓库槽位失败，CI 回流留待下一轮", "thread", k.threadID, "err", err)
+		return hold
+	}
+	checks, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Info("github: 现查失败检查出错，CI 回流留待下一轮", "thread", k.threadID, "number", k.number, "err", err)
+		}
+		return hold
+	}
+	if len(checks) == 0 {
+		return ciReconciled{}
+	}
+	it.SHA, it.Head, it.Checks = pull.HeadSha[:min(7, len(pull.HeadSha))], pull.HeadSha, checks
+	raw, err := json.Marshal(it)
+	if err != nil {
+		return hold
+	}
+	latest.Item = string(raw)
+	return ciReconciled{verdict: ciDeliver, row: latest}
+}
+
+// ciHeadMatches 报告 CI 回流行是否针对 PR 当前的头提交（旧行只有 7 位短 sha，按前缀比对）。
+func ciHeadMatches(it outboxItem, head string) bool {
+	if it.Head != "" {
+		return it.Head == head
+	}
+	return it.SHA != "" && strings.HasPrefix(head, it.SHA)
+}
+
+// releaseOutbox 把留待下一轮的行移出在途集合（库里仍是待投）。
+func (s *Service) releaseOutbox(rows []db.GithubOutbox) {
+	s.outboxMu.Lock()
+	defer s.outboxMu.Unlock()
+	for _, r := range rows {
+		delete(s.outboxSending, r.ID)
 	}
 }
 

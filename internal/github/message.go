@@ -15,13 +15,14 @@ const maxItemBody = 8000
 
 // outboxItem 是 github_outbox.item 的 JSON。
 type outboxItem struct {
-	Actor  string        `json:"actor"`            // 登录名
-	State  string        `json:"state,omitempty"`  // review：approved | changes_requested | commented
-	Path   string        `json:"path,omitempty"`   // review_comment
-	Line   int           `json:"line,omitempty"`   // review_comment
-	Body   string        `json:"body,omitempty"`   // 截到 8000 字符
-	SHA    string        `json:"sha,omitempty"`    // ci：短 sha（7 位）
-	Checks []failedCheck `json:"checks,omitempty"` // ci
+	Actor  string        `json:"actor"`             // 登录名
+	State  string        `json:"state,omitempty"`   // review：approved | changes_requested | commented
+	Path   string        `json:"path,omitempty"`    // review_comment
+	Line   int           `json:"line,omitempty"`    // review_comment
+	Body   string        `json:"body,omitempty"`    // 截到 8000 字符
+	SHA    string        `json:"sha,omitempty"`     // ci：短 sha（7 位）
+	Head   string        `json:"headSha,omitempty"` // ci：完整头提交 sha（投递前与 PR 当前头提交比对；旧行没有，按 SHA 前缀比对）
+	Checks []failedCheck `json:"checks,omitempty"`  // ci：入队时的失败检查；投递前现查覆盖
 }
 
 type failedCheck struct{ Name, Conclusion, URL string }

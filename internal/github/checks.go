@@ -307,7 +307,7 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Checks: checks})
+	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Head: pull.HeadSha, Checks: checks})
 	if err != nil {
 		return nil, err
 	}

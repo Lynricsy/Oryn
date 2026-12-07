@@ -13,6 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // fakeAfter 是假 AfterFunc：只登记，由测试决定何时触发。
@@ -314,4 +315,97 @@ func TestComposeEventMixedCI(t *testing.T) {
 	got := composeEvent("acme/widgets", 12, rows)
 	assert.Contains(t, got, "@alice reviewed (commented):\nhi\n\nCI failed on 1a2b3c4:\n- build (failure) u\n\n")
 	assert.True(t, strings.HasSuffix(got, closingPull), "与评审段混合时用评审的结尾句")
+}
+
+// setThreadState 直接改库里的线程状态（回流对账读的是库里的状态）。
+func (e *testEnv) setThreadState(threadID, state string) {
+	e.t.Helper()
+	require.NoError(e.t, e.st.Q.SetThreadState(e.ctx, db.SetThreadStateParams{State: state, StateChangedAt: 1, ID: threadID}))
+}
+
+// failingCIWhileWorking 让 PR #12 在线程回合进行中转为失败（build、lint 失败）并跑一轮 flush：回流行入队但留着。
+func failingCIWhileWorking(t *testing.T) (*testEnv, string) {
+	e, _, th := rollupEnv(t)
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.setThreadState(th, threads.StateWorking)
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{
+		{Name: "build", Conclusion: "failure", URL: "https://ci.test/1"},
+		{Name: "lint", Conclusion: "timed_out", URL: "https://ci.test/2"},
+	}, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered(), "回合进行中不交给 agent")
+	require.Equal(t, 1, e.pendingOutbox())
+	return e, th
+}
+
+// pendingOutbox 返回未结清的回流行数。
+func (e *testEnv) pendingOutbox() int {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM github_outbox WHERE delivered_at IS NULL`).Scan(&n))
+	return n
+}
+
+// 回合进行中排队的 CI 失败，在回合结束前就已不成立：直接结清，回合结束后什么也不投。
+func TestCIHeldDuringTurnDroppedWhenStale(t *testing.T) {
+	cases := map[string]func(e *testEnv){
+		"重跑后汇总转为成功": func(e *testEnv) {
+			e.fake.SetRollup(shaA, "SUCCESS")
+			e.s.rollup(e.ctx, 42, 12, false)
+		},
+		"PR 已合并": func(e *testEnv) {
+			e.deliver("pull_request", prEvent("closed", 12, shaA, 0, func(pr map[string]any) {
+				pr["state"], pr["merged"], pr["merged_at"] = "closed", true, "2026-12-07T08:44:10Z"
+			}))
+		},
+		"头提交已变": func(e *testEnv) {
+			e.deliver("pull_request", prEvent("synchronize", 12, shaB, 0, nil))
+		},
+		"失败检查正在重跑": func(e *testEnv) {
+			e.fake.SetChecks(shaA, []githubtest.CheckRun{
+				{Name: "build", Status: "in_progress", URL: "https://ci.test/1"},
+				{Name: "lint", Status: "queued", URL: "https://ci.test/2"},
+			}, nil)
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, th := failingCIWhileWorking(t)
+			change(e)
+			e.s.flush(e.ctx)
+			e.setThreadState(th, threads.StateIdle)
+			e.s.flush(e.ctx)
+			assert.Empty(t, e.delivered())
+			assert.Zero(t, e.pendingOutbox(), "过时的回流结清")
+		})
+	}
+}
+
+// 回合结束时仍在失败：投递当时现查的失败检查，而不是入队时的快照。
+func TestCIHeldDuringTurnDeliveredFresh(t *testing.T) {
+	e, th := failingCIWhileWorking(t)
+	// 回合里 agent 修好了 build，lint 仍失败
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{
+		{Name: "build", Conclusion: "success", URL: "https://ci.test/3"},
+		{Name: "lint", Conclusion: "failure", URL: "https://ci.test/4"},
+	}, nil)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered(), "回合没结束仍不投")
+
+	e.setThreadState(th, threads.StateIdle)
+	e.failCheckRuns(shaA, 502)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered(), "现查出错时留待下一轮")
+	require.Equal(t, 1, e.pendingOutbox())
+
+	e.failCheckRuns(shaA, 0)
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "CI failed on a1a1a1a:\n- lint (failure) https://ci.test/4\n\n")
+	assert.NotContains(t, got[0], "build")
+	assert.Zero(t, e.pendingOutbox())
 }
