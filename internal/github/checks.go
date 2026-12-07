@@ -309,7 +309,8 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	if checks, err = s.unseenChecks(ctx, tgt.ThreadID, pull.RepoID, pull.Number, checks); err != nil {
 		return nil, err
 	}
-	// 列出的检查里没有失败、列表又被截断：失败在没列出的部分。只在转为失败时入队一条（不列检查），一直失败期间不重复
+	// 列出的检查里没有失败、列表又被截断：失败在没列出的部分。只在关联刚建立或转为失败时（changed）入队一条（不列检查），
+	// 一直失败期间不重复
 	truncated := len(checks) == 0 && !complete && visible == 0 && changed
 	if len(checks) == 0 && !truncated {
 		return nil, nil
