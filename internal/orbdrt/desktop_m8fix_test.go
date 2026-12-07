@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -214,10 +215,11 @@ func TestDesktopBrowserArgsWithoutUserNS(t *testing.T) {
 	resp, b := o.do(http.MethodDelete, "/desktop/profile", nil, nil, nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
 	e.startBrowserHTTP(o)
+	pid := e.rt.desk.browserPid()
 	assert.Equal(t, []string{
-		"--user-data-dir=" + e.profile(), "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+		"--user-data-dir=" + e.profile(), "--remote-debugging-port=" + strconv.Itoa(e.rt.desk.devtoolsPort()), "--no-first-run", "--no-default-browser-check",
 		"--password-store=basic", "--no-sandbox", "--hide-crash-restore-bubble", "--start-maximized", "about:blank",
-	}, procArgs(t, e.rt.desk.browserPid())[1:])
+	}, procArgs(t, pid)[1:])
 }
 
 // orbd 意外退出（guest-init 重启前 SIGKILL 掉上一代的 Chromium）后，同一 HOME 上的新一代 orbd 仍把「自上次装载 /

@@ -2,8 +2,9 @@
 //
 //   - Xvnc：解析 -rfbunixpath，在该 unix socket 上做字节回显；收到 SIGTERM 退出。
 //   - openbox：挂起直到被杀（SIGTERM 正常退出）。
-//   - chromium：解析 --user-data-dir；在临时端口上应答 `/json/version`，其它路径回显方法、路径与请求体；
-//     写 `DevToolsActivePort`（先写临时文件再 rename）；在 profile 里建 `Default/Cookies`；
+//   - chromium：解析 --user-data-dir；在 --remote-debugging-port 指定的端口（0 或缺省为临时端口）上应答 `/json/version`，
+//     其它路径回显方法、路径与请求体；和真 Chromium 一样只在端口为 0 时写 `DevToolsActivePort`（先写临时文件再 rename）；
+//     在 profile 里建 `Default/Cookies`；
 //     每收到一次 SIGCONT 往 `Default/sigcont` 追加一个字节。
 //     `/devtools/browser/…` 是浏览器级 CDP（WebSocket）：Storage.getCookies / setCookies / clearCookies 操作内存里的
 //     Cookie 表，Browser.close 把它写进 `Default/fake-cookies.json`、写 `Default/exit-clean` 后退出。
@@ -180,10 +181,14 @@ func runFFmpeg(args []string) error {
 }
 
 func runChromium(args []string) error {
-	dir := ""
+	dir, listen := "", "127.0.0.1:0"
 	for _, a := range args {
 		if v, ok := strings.CutPrefix(a, "--user-data-dir="); ok {
 			dir = v
+		}
+		// 和真 Chromium 一样：非 0 的 --remote-debugging-port 监听该端口，0 或缺省用临时端口。
+		if v, ok := strings.CutPrefix(a, "--remote-debugging-port="); ok && v != "0" {
+			listen = "127.0.0.1:" + v
 		}
 	}
 	if dir == "" {
@@ -203,7 +208,7 @@ func runChromium(args []string) error {
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGCONT)
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
@@ -230,12 +235,14 @@ func runChromium(args []string) error {
 	})
 	go func() { _ = http.Serve(ln, mux) }()
 
-	tmp := filepath.Join(dir, ".DevToolsActivePort.tmp")
-	if err := os.WriteFile(tmp, fmt.Appendf(nil, "%d\n/devtools/browser/fake\n", port), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, "DevToolsActivePort")); err != nil {
-		return err
+	if listen == "127.0.0.1:0" {
+		tmp := filepath.Join(dir, ".DevToolsActivePort.tmp")
+		if err := os.WriteFile(tmp, fmt.Appendf(nil, "%d\n/devtools/browser/fake\n", port), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, "DevToolsActivePort")); err != nil {
+			return err
+		}
 	}
 	for s := range sig {
 		switch s {

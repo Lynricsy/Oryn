@@ -347,12 +347,14 @@ func TestDesktopBrowserLifecycle(t *testing.T) {
 	pid := e.rt.desk.browserPid()
 	require.Positive(t, pid)
 	// user namespace 可用：不带 --no-sandbox；从不带 --test-type 与 --disk-cache-dir（缓存留在 Profile 目录里）。
+	// DevTools 端口是 orbd 指定的端口号而不是 0（0 会让 navigator.webdriver 为 true），浏览器确实监听在它上面。
+	dev := e.rt.desk.devtoolsPort()
+	require.Positive(t, dev)
 	assert.Equal(t, []string{
-		"--user-data-dir=" + e.profile(), "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+		"--user-data-dir=" + e.profile(), "--remote-debugging-port=" + strconv.Itoa(dev), "--no-first-run", "--no-default-browser-check",
 		"--password-store=basic", "--hide-crash-restore-bubble", "--start-maximized", "about:blank",
 	}, procArgs(t, pid)[1:])
 	assert.Contains(t, procEnv(t, pid), "DISPLAY=:1")
-	assert.Positive(t, e.rt.desk.devtoolsPort())
 
 	// 幂等：已在运行时直接返回。
 	require.NoError(t, e.rt.desk.startBrowser(context.Background()))
