@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Lynricsy/Oryn/internal/agy/host"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/localgate"
 	"github.com/Lynricsy/Oryn/internal/server"
@@ -24,6 +25,10 @@ func main() {
 	// 渲染子进程（M14）：同样在读配置之前分派，见 render_exec.go
 	if len(os.Args) > 1 && os.Args[1] == "render-exec" {
 		os.Exit(renderExec(os.Args[2:]))
+	}
+	// agy 沙箱子进程（M50）：同样在读配置之前分派，见 agy_exec.go
+	if len(os.Args) > 1 && os.Args[1] == host.ExecCommand {
+		os.Exit(agyExec(os.Args[2:]))
 	}
 	// 定时本机闸门的沙箱子进程：同样在读配置之前分派，见 localgate.RunChild
 	if len(os.Args) > 1 && os.Args[1] == localgate.Command {

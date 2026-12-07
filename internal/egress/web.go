@@ -464,6 +464,13 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+// DialPublic 只连公网地址：域名解析之后、连接建立之前检查实际要连的 IP（DNS 重绑定无效）。
+// M50 的 agy 出口代理用它拨名单内的 Google 主机。
+func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: webDialTimeout, Control: publicOnly}
+	return d.DialContext(ctx, network, addr)
+}
+
 // webAllowed 报告 host（不带端口）或 host:port 在 AllowHosts 里。
 func webAllowed(pol *WebPolicy, host, port string) bool {
 	h := strings.ToLower(host)
