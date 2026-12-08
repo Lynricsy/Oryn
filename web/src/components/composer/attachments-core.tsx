@@ -474,6 +474,11 @@ export function useAttachments({
 	const attachmentIds = sendable.flatMap((i) =>
 		i.attachment ? [i.attachment.id] : [],
 	);
+	/** 随消息发出的线程附件总字节（决定发送命令的应答时限，见 attachmentSendTimeoutMs） */
+	const attachmentBytes = sendable.reduce(
+		(n, i) => n + (i.attachment?.size ?? 0),
+		0,
+	);
 	const fileIds = sendable.flatMap((i) =>
 		i.libraryFile ? [i.libraryFile.id] : [],
 	);
@@ -484,6 +489,7 @@ export function useAttachments({
 		items,
 		contents,
 		attachmentIds,
+		attachmentBytes,
 		fileIds,
 		/** 至少有一个能随消息发出的条目（只有附件、没有文字时也能发送） */
 		hasFiles: sendable.length > 0,

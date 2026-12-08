@@ -36,6 +36,7 @@ import {
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
+import { attachmentSendTimeoutMs } from "../../lib/attachments";
 import { composerKeyAction, parseComposerInput } from "../../lib/composer";
 import {
 	composerGhost,
@@ -196,6 +197,11 @@ export const Composer = memo(function Composer({
 	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
 	const canAttach = !coordinator || assistant;
 	const att = useAttachments({ threadId, library: assistant });
+	/** 发送命令的应答时限：带线程附件时覆盖服务端的就绪等待与投递上限（attachmentSendTimeoutMs），否则用 base。 */
+	const sendTimeout = (base?: number) =>
+		att.attachmentIds.length > 0
+			? Math.max(base ?? 0, attachmentSendTimeoutMs(att.attachmentBytes))
+			: base;
 	const fileDrop = useFileDrop({
 		enabled: canAttach && !disabled && !dropHandledByParent,
 		onFiles: (files) => void att.addFiles(files),
@@ -592,6 +598,7 @@ export const Composer = memo(function Composer({
 						att.attachmentIds,
 						att.fileIds,
 					),
+					sendTimeout(),
 				);
 				return;
 			case "queue":
@@ -606,6 +613,7 @@ export const Composer = memo(function Composer({
 						att.attachmentIds,
 						att.fileIds,
 					),
+					sendTimeout(),
 				);
 				return;
 			case "select_model": {
@@ -719,7 +727,9 @@ export const Composer = memo(function Composer({
 								att.fileIds,
 							)
 						: slashPromptFrame(mode, action.text),
-					LONG_COMMAND_TIMEOUT_MS,
+					action.attach
+						? sendTimeout(LONG_COMMAND_TIMEOUT_MS)
+						: LONG_COMMAND_TIMEOUT_MS,
 				);
 				return;
 		}
@@ -763,6 +773,14 @@ export const Composer = memo(function Composer({
 			frame: OmpCommand,
 			held: HeldReason | undefined,
 		) => {
+			// 在 reset 清空附件之前定下时限
+			const timeout = sendTimeout(
+				held === "restore"
+					? RESTORE_HOLD_TIMEOUT_MS
+					: held
+						? SWAP_HOLD_TIMEOUT_MS
+						: undefined,
+			);
 			const optAttachments = sent.items
 				.filter((i) => i.status === "done" && (i.attachment || i.libraryFile))
 				.map((i) => ({
@@ -783,15 +801,7 @@ export const Composer = memo(function Composer({
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
 			try {
-				await realtime.cmd(
-					threadId,
-					frame,
-					held === "restore"
-						? RESTORE_HOLD_TIMEOUT_MS
-						: held
-							? SWAP_HOLD_TIMEOUT_MS
-							: undefined,
-				);
+				await realtime.cmd(threadId, frame, timeout);
 				settleOptimisticQueue(threadId, optId);
 				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
 				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
@@ -850,7 +860,7 @@ export const Composer = memo(function Composer({
 					);
 					return;
 				}
-				await realtime.cmd(threadId, frame);
+				await realtime.cmd(threadId, frame, sendTimeout());
 				resetIfUnchanged(sent, true);
 				return;
 			}
@@ -960,6 +970,8 @@ export const Composer = memo(function Composer({
 				);
 				return;
 			}
+			// 在 reset 清空附件之前定下时限
+			const timeout = sendTimeout();
 			// agent 未就绪（orb 冻结 / 唤醒中、agent 启动中）时命令在服务端排队，agent 接下才应答：消息先以「发送中」气泡
 			// 进转录、输入区立即清空，对应的 user 条目到达时气泡由转录清除。就绪的 agent 几毫秒内应答，不闪气泡，
 			// 仍是应答后清空。未识别的斜杠命令照原文交给 agent，可能不产生 user 条目，不走气泡
@@ -969,7 +981,7 @@ export const Composer = memo(function Composer({
 					? addPendingPrompt(threadId, body, ts.lastSeq)
 					: undefined;
 			if (bubble === undefined) {
-				await realtime.cmd(threadId, frame);
+				await realtime.cmd(threadId, frame, timeout);
 				resetIfUnchanged(sent, true);
 				return;
 			}
@@ -978,7 +990,7 @@ export const Composer = memo(function Composer({
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
 			try {
-				await realtime.cmd(threadId, frame);
+				await realtime.cmd(threadId, frame, timeout);
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
 				restoreDraft(sent);

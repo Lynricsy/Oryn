@@ -35,6 +35,28 @@ export function loadAttachmentLimits(): void {
 		});
 }
 
+/** 服务端等 agent 就绪的上限（threads `Config.CallTimeout`）。 */
+const SERVER_READY_WAIT_MS = 2 * 60_000;
+/** 服务端附件投递的时限：基数 + 每 MiB 1 秒（与 internal/attachments 的 deliverBase / deliverMinRate 一致）。 */
+const SERVER_DELIVER_BASE_MS = 30 * 60_000;
+const SERVER_DELIVER_MS_PER_MIB = 1000;
+/** 附件入队后 agent 应答的余量（同 realtime 命令的默认时限）。 */
+const REPLY_MARGIN_MS = 120_000;
+
+/**
+ * 带线程附件的消息命令的应答时限（毫秒）。服务端先等 agent 就绪、再把附件投递进 orb，之后命令才入队、agent 才应答，
+ * 大附件在慢链路上远超 realtime 的默认 120 秒。时限覆盖服务端的全部上限：投递真失败时由服务端的失败应答结束，
+ * 客户端不会先于服务端报超时（随后命令却送达）。
+ */
+export function attachmentSendTimeoutMs(totalBytes: number): number {
+	return (
+		SERVER_READY_WAIT_MS +
+		SERVER_DELIVER_BASE_MS +
+		Math.ceil(totalBytes / (1024 * 1024)) * SERVER_DELIVER_MS_PER_MIB +
+		REPLY_MARGIN_MS
+	);
+}
+
 /** 已取到的单个附件上限；null 时客户端不预检，由服务端校验（超限 413 too_large）。 */
 export function attachmentMaxBytes(): number | null {
 	return maxBytes;
