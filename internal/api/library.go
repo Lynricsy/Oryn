@@ -72,7 +72,7 @@ func (s *Server) UploadAssistantFile(w http.ResponseWriter, r *http.Request, par
 	if !ok {
 		return
 	}
-	if r.ContentLength > attachments.MaxBytes {
+	if r.ContentLength > library.MaxBytes {
 		WriteError(w, http.StatusRequestEntityTooLarge, attachments.CodeTooLarge, "file exceeds 100MiB")
 		return
 	}
@@ -93,7 +93,7 @@ func (s *Server) UploadAssistantFile(w http.ResponseWriter, r *http.Request, par
 			return
 		}
 	}
-	f, err := svc.Upload(r.Context(), params.Name, threadID, http.MaxBytesReader(w, r.Body, attachments.MaxBytes))
+	f, err := svc.Upload(r.Context(), params.Name, threadID, http.MaxBytesReader(w, r.Body, library.MaxBytes))
 	if err != nil {
 		writeLibraryErr(w, r, err)
 		return

@@ -8920,6 +8920,12 @@ type Attachment struct {
 // AttachmentID `att_<ulid>`
 type AttachmentID = string
 
+// AttachmentLimits defines model for AttachmentLimits.
+type AttachmentLimits struct {
+	// MaxBytes 单个附件的字节上限（orynd.yaml 的 `attachments.max_mb` × 1 MiB，缺省 1 GiB）
+	MaxBytes int64 `json:"maxBytes"`
+}
+
 // AttachmentList defines model for AttachmentList.
 type AttachmentList struct {
 	Attachments []Attachment `json:"attachments"`
@@ -25783,9 +25789,12 @@ type ServerInterface interface {
 	// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
 	// (GET /api/v1/assistant/skills/{name})
 	GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams)
-	// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
+	// UploadAttachment 上传附件（单文件上限见 `GET attachments/limits`，由 orynd.yaml 的 `attachments.max_mb` 配置；可先于线程创建上传，24h 内未绑定线程即被清理）
 	// (POST /api/v1/attachments)
 	UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams)
+	// GetAttachmentLimits 附件上限（客户端上传前预检；服务端同样校验，超限 413 `too_large`）
+	// (GET /api/v1/attachments/limits)
+	GetAttachmentLimits(w http.ResponseWriter, r *http.Request)
 	// DeleteAttachment 删除附件（控制面的副本；orb 可用时尽力删除 orb 内的投递副本）
 	// (DELETE /api/v1/attachments/{id})
 	DeleteAttachment(w http.ResponseWriter, r *http.Request, id AttachmentIDPath)
@@ -27685,9 +27694,15 @@ func (_ Unimplemented) GetBotSkill(w http.ResponseWriter, r *http.Request, name 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
+// UploadAttachment 上传附件（单文件上限见 `GET attachments/limits`，由 orynd.yaml 的 `attachments.max_mb` 配置；可先于线程创建上传，24h 内未绑定线程即被清理）
 // (POST /api/v1/attachments)
 func (_ Unimplemented) UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAttachmentLimits 附件上限（客户端上传前预检；服务端同样校验，超限 413 `too_large`）
+// (GET /api/v1/attachments/limits)
+func (_ Unimplemented) GetAttachmentLimits(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -33052,6 +33067,20 @@ func (siw *ServerInterfaceWrapper) UploadAttachment(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UploadAttachment(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAttachmentLimits operation middleware
+func (siw *ServerInterfaceWrapper) GetAttachmentLimits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAttachmentLimits(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -46697,6 +46726,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/attachments", wrapper.UploadAttachment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/attachments/limits", wrapper.GetAttachmentLimits)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/attachments/{id}", wrapper.DeleteAttachment)

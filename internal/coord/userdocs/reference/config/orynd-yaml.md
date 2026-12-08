@@ -148,6 +148,12 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 | `artifacts.office.internal_url` | 字符串 | 空 | `internal_url` 是控制面访问引擎的地址（discovery、能力、转换）；空 = 同 `url`。 约束：须是不带路径与查询的 http(s) 绝对地址；需要同时配置 `artifacts.office.url`。 |
 | `artifacts.office.wopi_base` | 字符串 | 空 | `wopi_base` 是引擎回调控制面 WOPI 端点的地址；空 = public_url。 约束：须是不带路径与查询的 http(s) 绝对地址；需要同时配置 `artifacts.office.url`。 |
 
+## attachments
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `attachments.max_mb` | 整数 | `1024` | 单个线程附件的上限（MiB），缺省 1 GiB。上传时控制面校验，超出回 413 `too_large`；Web 上传前按同一上限预检。只管线程附件：全局助手文件库与公开的环境文件仍各为 100 MiB。附件超过 600 MiB 时，反代要给 `/api/v1/attachments` 放开请求体上限，见[反向代理与 HTTPS](skill://oryn-docs/admin/install/reverse-proxy.md)；旧版 orbd 的环境只收 100 MiB 以内的附件，升级后新建的环境不受此限。 约束：1–10240。 |
+
 ## repos
 
 | 键 | 类型 | 默认值 | 说明 |

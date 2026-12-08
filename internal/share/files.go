@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	// MaxOrbFileBytes 是「发布 orb 文件」的单文件上限（= 附件上限）。
-	MaxOrbFileBytes = attachments.MaxBytes
+	// MaxOrbFileBytes 是「发布 orb 文件」的单文件上限（100 MiB；与线程附件的可配置上限无关）。
+	MaxOrbFileBytes = 100 << 20
 	// orbWait 是发布 orb 文件时等待 orb 唤醒的上限。
 	orbWait = 25 * time.Second
 )

@@ -1,7 +1,8 @@
 /**
- * 消息附件（M3 计划 5.4）：上传到控制面（`POST attachments`，原始字节，单文件 ≤100MiB），发消息时以
- * `orynAttachments` 携带 id，控制面投递进 orb 后在消息末尾追加 `<oryn-attachments>` 块。
- * 全局助手对话（M13）没有 orb：文件传进助手文件库（`POST assistant/files`），发消息时以 `orynFiles` 携带库文件 id。
+ * 消息附件（M3 计划 5.4）：上传到控制面（`POST attachments`，原始字节，单文件上限由 orynd.yaml 的
+ * `attachments.max_mb` 配置，经 `GET attachments/limits` 取得），发消息时以 `orynAttachments` 携带 id，
+ * 控制面投递进 orb 后在消息末尾追加 `<oryn-attachments>` 块。
+ * 全局助手对话（M13）没有 orb：文件传进助手文件库（`POST assistant/files`，单文件 ≤100MiB），发消息时以 `orynFiles` 携带库文件 id。
  */
 import { api, rawFetch, type Schemas, unwrap } from "../api/client";
 import { xhrUpload } from "./file-source";
@@ -9,10 +10,35 @@ import { xhrUpload } from "./file-source";
 export type Attachment = Schemas["Attachment"];
 export type AssistantFile = Schemas["AssistantFile"];
 
-/** 单个附件上限（服务端同样校验，超限 413 too_large）。 */
-export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+/** 助手文件库的单文件上限（与服务端 `library.MaxBytes` 一致，超限 413 too_large）。 */
+export const MAX_LIBRARY_FILE_BYTES = 100 * 1024 * 1024;
 /** 每条消息最多可带的附件数。 */
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
+
+/** 已取到的单个附件上限；null = 尚未取到或取失败。 */
+let maxBytes: number | null = null;
+let loading = false;
+
+/** 取单个附件上限（`GET attachments/limits`，取到后不再请求；失败时下次重试）。输入区挂上时预取。 */
+export function loadAttachmentLimits(): void {
+	if (maxBytes !== null || loading) return;
+	loading = true;
+	void unwrap(api.GET("/api/v1/attachments/limits"))
+		.then(
+			(r) => {
+				maxBytes = r.maxBytes;
+			},
+			() => undefined,
+		)
+		.finally(() => {
+			loading = false;
+		});
+}
+
+/** 已取到的单个附件上限；null 时客户端不预检，由服务端校验（超限 413 too_large）。 */
+export function attachmentMaxBytes(): number | null {
+	return maxBytes;
+}
 
 export interface UploadOptions {
 	/** 直接绑定到该线程（线程输入区）；缺省 = 暂不绑定（新建线程框，随 `POST threads` 绑定）。 */

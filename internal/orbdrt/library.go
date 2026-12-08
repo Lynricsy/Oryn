@@ -29,7 +29,7 @@ import (
 // 取回该路径——orbd 只服务正在经 library.put 存入的路径，控制面借不到 orb 内的其它文件。
 
 const (
-	// libraryMaxBytes 同控制面文件库的单文件上限（attachments.MaxBytes）。
+	// libraryMaxBytes 同控制面文件库的单文件上限（library.MaxBytes）。
 	libraryMaxBytes = 100 << 20
 	// libraryPutTimeout 是 library.put 转发的上限：控制面要在这次请求里经 library.fetch 取回全部字节。
 	libraryPutTimeout = 10 * time.Minute

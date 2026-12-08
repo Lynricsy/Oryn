@@ -1,5 +1,5 @@
 /**
- * 消息附件：任意文件都被接受并上传、超过 100MiB 在客户端拒绝、内联预算用完的图片只作为文件（「仅文件」）、
+ * 消息附件：任意文件都被接受并上传、超过服务端附件上限（文件库模式 100MiB）在客户端拒绝、取不到上限时交给服务端、内联预算用完的图片只作为文件（「仅文件」）、
  * 上传未完成时 uploading 为真、移除已上传的附件会删除服务端副本；
  * 分享进来的已上传附件直接成为完成条目（addUploaded）；触屏上附件入口多一个拍照键；
  * 助手文件库模式（M13）：文件传进库、内联图片不上传，换去向时按新去向重传并删掉旧上传。
@@ -20,12 +20,13 @@ import { ImageBudgetError, type PreparedImage } from "../../lib/images";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 
-const { upload, del, uploadLib, delLib, prepare } = vi.hoisted(() => ({
+const { upload, del, uploadLib, delLib, prepare, limit } = vi.hoisted(() => ({
 	upload: vi.fn(),
 	del: vi.fn(),
 	uploadLib: vi.fn(),
 	delLib: vi.fn(),
 	prepare: vi.fn(),
+	limit: vi.fn(),
 }));
 vi.mock("../../lib/attachments", async (orig) => ({
 	...(await orig<typeof AttachmentsLib>()),
@@ -33,6 +34,8 @@ vi.mock("../../lib/attachments", async (orig) => ({
 	deleteAttachment: del,
 	uploadAssistantFile: uploadLib,
 	deleteAssistantFile: delLib,
+	attachmentMaxBytes: limit,
+	loadAttachmentLimits: () => undefined,
 }));
 vi.mock("../../lib/images", async (orig) => ({
 	...(await orig<typeof ImagesLib>()),
@@ -69,11 +72,14 @@ const img: PreparedImage = {
 	name: "a.png",
 };
 
+const GiB = 1024 * 1024 * 1024;
+
 describe("useAttachments", () => {
 	beforeEach(() => {
 		upload.mockReset();
 		del.mockReset().mockResolvedValue(undefined);
 		prepare.mockReset();
+		limit.mockReset().mockReturnValue(GiB);
 	});
 
 	it("接受任意文件：加入即上传，完成前 uploading，完成后带上 id", async () => {
@@ -95,16 +101,44 @@ describe("useAttachments", () => {
 		expect(prepare).not.toHaveBeenCalled();
 	});
 
-	it("超过 100MiB 的文件在客户端被拒，不上传", async () => {
+	it("超过服务端附件上限的文件在客户端被拒，不上传", async () => {
 		const { result } = renderHook(() => useAttachments());
 		const big = new File(["x"], "big.bin");
-		Object.defineProperty(big, "size", { value: 100 * 1024 * 1024 + 1 });
+		Object.defineProperty(big, "size", { value: GiB + 1 });
 		await act(() => result.current.addFiles([big]));
 		expect(upload).not.toHaveBeenCalled();
 		expect(result.current.items).toHaveLength(1);
 		expect(result.current.items[0]?.status).toBe("error");
 		expect(result.current.attachmentIds).toEqual([]);
 		expect(result.current.uploading).toBe(false);
+	});
+
+	it("上限之内的大文件照常上传；取不到上限时不预检", async () => {
+		upload.mockReturnValue(new Promise(() => {}));
+		const { result } = renderHook(() => useAttachments());
+		const atLimit = new File(["x"], "edge.bin");
+		Object.defineProperty(atLimit, "size", { value: GiB });
+		await act(() => result.current.addFiles([atLimit]));
+		expect(upload).toHaveBeenCalledTimes(1);
+		limit.mockReturnValue(null);
+		const huge = new File(["x"], "huge.bin");
+		Object.defineProperty(huge, "size", { value: 4 * GiB });
+		await act(() => result.current.addFiles([huge]));
+		expect(upload).toHaveBeenCalledTimes(2);
+		expect(result.current.items.map((i) => i.status)).toEqual([
+			"uploading",
+			"uploading",
+		]);
+	});
+
+	it("助手文件库模式按文件库的 100MiB 拒绝", async () => {
+		uploadLib.mockReset();
+		const { result } = renderHook(() => useAttachments({ library: true }));
+		const big = new File(["x"], "big.bin");
+		Object.defineProperty(big, "size", { value: 100 * 1024 * 1024 + 1 });
+		await act(() => result.current.addFiles([big]));
+		expect(uploadLib).not.toHaveBeenCalled();
+		expect(result.current.items[0]?.status).toBe("error");
 	});
 
 	it("内联预算用完的图片只作为文件附件并标「仅文件」", async () => {

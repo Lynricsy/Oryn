@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -282,9 +281,9 @@ func (y *Syncer) push(ctx context.Context, orbID string, f File) error {
 	return nil
 }
 
-// Fetch 让 orbID 经 library.fetch 回传 path 的字节，上限是文件库的单文件上限（attachments.MaxBytes），见 FetchLimit。
+// Fetch 让 orbID 经 library.fetch 回传 path 的字节，上限是文件库的单文件上限（MaxBytes），见 FetchLimit。
 func (y *Syncer) Fetch(ctx context.Context, orbID, path string) (io.ReadCloser, int64, error) {
-	return y.FetchLimit(ctx, orbID, path, attachments.MaxBytes)
+	return y.FetchLimit(ctx, orbID, path, MaxBytes)
 }
 
 // FetchLimit 让 orbID 经 library.fetch 回传 path 的字节；大于 max 字节时报 ErrTooLarge。返回的读取器恰好给出 size 字节

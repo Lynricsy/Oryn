@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
 )
 
 const (
@@ -105,6 +106,11 @@ func TestAttachmentsEnsurePutDelete(t *testing.T) {
 	resp, b = o.do(http.MethodDelete, "/attachments", url.Values{"threadId": {".."}}, nil, nil)
 	assert.Equal(t, "invalid_request", o.errCode(resp, b, http.StatusBadRequest))
 	assert.DirExists(t, filepath.Join(rt.home, ".oryn"))
+}
+
+// orbd 的兜底上限必须容得下控制面可配的最大附件（attachments.max_mb 的上限）。
+func TestMaxAttachmentBytesCoversConfig(t *testing.T) {
+	assert.Equal(t, int64(config.MaxAttachmentMB)<<20, int64(MaxAttachmentBytes))
 }
 
 func TestSafeName(t *testing.T) {

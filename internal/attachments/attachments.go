@@ -34,8 +34,6 @@ import (
 )
 
 const (
-	// MaxBytes 是单个附件的上限（orbd 侧再校验一次）。
-	MaxBytes = 100 << 20
 	// MaxPerMessage 是每条消息（含新建线程）可带的附件数上限。
 	MaxPerMessage = 20
 	// maxName 是净化后文件名的字节上限（与 orbd 一致）。
@@ -46,6 +44,10 @@ const (
 	gcInterval = time.Hour
 	// bestEffortTimeout 是删除 orb 内投递副本的超时（不唤醒 orb）。
 	bestEffortTimeout = 10 * time.Second
+	// deliverBase 与 deliverMinRate 决定一次投递的时限：deliverBase + 总字节 / deliverMinRate。按体积伸缩，
+	// 大附件在慢链路上不会被固定时限截断；链路卡死时仍会结束（线程在途投递期间不静止）。
+	deliverBase    = 30 * time.Minute
+	deliverMinRate = 1 << 20 // 字节 / 秒
 )
 
 // OrbHTTP 是附件投递所需的 orb HTTP 通道（由 *orbs.Service 实现）。
@@ -87,20 +89,24 @@ var ErrNotFound = &Error{Code: CodeNotFound, Message: "attachment not found"}
 
 // Service 是附件服务。
 type Service struct {
-	st   *store.Store
-	dir  string
-	orbs OrbHTTP
-	now  func() time.Time
+	st       *store.Store
+	dir      string
+	orbs     OrbHTTP
+	now      func() time.Time
+	maxBytes int64
 }
 
-// New 创建附件服务（确保存储目录存在）。
-func New(st *store.Store, dataDir string, orbHTTP OrbHTTP) (*Service, error) {
+// New 创建附件服务（确保存储目录存在）；maxBytes 是单个附件的上限。
+func New(st *store.Store, dataDir string, orbHTTP OrbHTTP, maxBytes int64) (*Service, error) {
 	dir := filepath.Join(dataDir, "attachments")
 	if err := os.MkdirAll(filepath.Join(dir, ".tmp"), 0o700); err != nil {
 		return nil, err
 	}
-	return &Service{st: st, dir: dir, orbs: orbHTTP, now: time.Now}, nil
+	return &Service{st: st, dir: dir, orbs: orbHTTP, now: time.Now, maxBytes: maxBytes}, nil
 }
+
+// MaxBytes 返回单个附件的上限。
+func (s *Service) MaxBytes() int64 { return s.maxBytes }
 
 func (s *Service) path(id string) string { return filepath.Join(s.dir, id) }
 
@@ -193,7 +199,7 @@ func SniffMime(head []byte, name string) string {
 	return m
 }
 
-// Upload 流式写入附件并插入行；超过 MaxBytes → too_large。threadID 非空时直接绑定（线程须存在）。
+// Upload 流式写入附件并插入行；超过 MaxBytes() → too_large。threadID 非空时直接绑定（线程须存在）。
 func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader) (db.Attachment, error) {
 	if strings.TrimSpace(name) == "" {
 		return db.Attachment{}, errf(CodeInvalid, "name is required")
@@ -222,16 +228,16 @@ func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader
 	}()
 	h := sha256.New()
 	var head headBuf
-	n, err := io.Copy(io.MultiWriter(tmp, h, &head), io.LimitReader(r, MaxBytes+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h, &head), io.LimitReader(r, s.maxBytes+1))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			return db.Attachment{}, errf(CodeTooLarge, "attachment exceeds %d bytes", MaxBytes)
+			return db.Attachment{}, s.tooLarge()
 		}
 		return db.Attachment{}, err
 	}
-	if n > MaxBytes {
-		return db.Attachment{}, errf(CodeTooLarge, "attachment exceeds %d bytes", MaxBytes)
+	if n > s.maxBytes {
+		return db.Attachment{}, s.tooLarge()
 	}
 	if err := tmp.Sync(); err != nil {
 		return db.Attachment{}, err
@@ -252,6 +258,11 @@ func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader
 		return db.Attachment{}, err
 	}
 	return row, nil
+}
+
+// tooLarge 是超过单个附件上限的错误。
+func (s *Service) tooLarge() *Error {
+	return errf(CodeTooLarge, "attachment exceeds %d bytes", s.maxBytes)
 }
 
 // headBuf 保留写入的前 512 字节（MIME 嗅探用）。
@@ -423,11 +434,13 @@ func (s *Service) Check(ctx context.Context, list []string) error {
 
 // Deliver 把附件绑定到线程并确保它们都在 orb 内：逐个 BindAttachment → POST /attachments/ensure →
 // 不在则 PUT /attachments/file（体为本地文件，orbd 校验 sha256）。orb 须已可用（不唤醒）。
+// 整次投递的时限按总字节伸缩（deliverTimeout）。
 func (s *Service) Deliver(ctx context.Context, orbID, threadID string, list []string) ([]threads.DeliveredAttachment, error) {
 	if len(list) > MaxPerMessage {
 		return nil, errf(CodeInvalid, "at most %d attachments per message", MaxPerMessage)
 	}
 	rows := make([]db.Attachment, 0, len(list))
+	var total int64
 	for _, id := range list {
 		if !ValidID(id) {
 			return nil, errf(CodeAttachNotFound, "attachment %s not found", id)
@@ -440,7 +453,10 @@ func (s *Service) Deliver(ctx context.Context, orbID, threadID string, list []st
 			return nil, errf(CodeAttachNotFound, "attachment %s not found", id)
 		}
 		rows = append(rows, a)
+		total += a.Size
 	}
+	ctx, cancel := context.WithTimeout(ctx, deliverTimeout(total))
+	defer cancel()
 	if err := s.orbs.EnsureUsable(ctx, orbID, orbs.FeatureAttachments, false, 0); err != nil {
 		return nil, orbErr(err)
 	}
@@ -453,6 +469,11 @@ func (s *Service) Deliver(ctx context.Context, orbID, threadID string, list []st
 		out = append(out, threads.DeliveredAttachment{ID: a.ID, Name: a.Name, Mime: a.Mime, Size: a.Size, Path: p})
 	}
 	return out, nil
+}
+
+// deliverTimeout 是投递 total 字节附件的时限。
+func deliverTimeout(total int64) time.Duration {
+	return deliverBase + time.Duration(total/deliverMinRate)*time.Second
 }
 
 func orbErr(err error) error {

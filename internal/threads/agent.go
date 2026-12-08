@@ -1870,9 +1870,6 @@ const orynAttachmentsKey = "orynAttachments"
 // maxAttachmentsPerMessage 是每条消息的附件数上限（与 internal/attachments.MaxPerMessage 一致）。
 const maxAttachmentsPerMessage = 20
 
-// deliverTimeout 是一次附件投递（最多 20 × 100MiB 经 link 上传）的上限：超时视为投递失败，避免线程永远不静止。
-const deliverTimeout = 30 * time.Minute
-
 // messageCommands 是消息命令（都有 message 字段）：可以带附件，且按受理顺序下发（见 thread.msgOrder）。
 var messageCommands = map[string]bool{"prompt": true, "steer": true, "follow_up": true, "abort_and_prompt": true}
 
@@ -2165,9 +2162,8 @@ func (s *Service) deliverAttachments(ctx context.Context, t *thread, ids []strin
 	t.mu.Lock()
 	orbID := t.orbID
 	t.mu.Unlock()
-	dctx, cancel := context.WithTimeout(ctx, deliverTimeout)
-	defer cancel()
-	d, err := s.attach.Deliver(dctx, orbID, t.id, ids)
+	// 投递时限由实现按附件总字节决定（见 Attachments.Deliver）
+	d, err := s.attach.Deliver(ctx, orbID, t.id, ids)
 	if err != nil {
 		return "", err
 	}

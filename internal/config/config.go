@@ -159,6 +159,19 @@ func (c Orynd) OfficeWOPIBase() string {
 	return strings.TrimRight(c.PublicURL, "/")
 }
 
+// MaxAttachmentMB 是 attachments.max_mb 可取的最大值（10 GiB）；orbd 接收附件的上限（orbdrt.MaxAttachmentBytes）与它一致。
+const MaxAttachmentMB = 10 << 10
+
+// Attachments 是消息附件（M3）的配置。
+type Attachments struct {
+	// MaxMB 是单个附件的上限（MiB）：上传时控制面校验，Web 上传前经 GET attachments/limits 预检。
+	// 只管线程附件；全局助手文件库与公开的环境文件仍是各自的 100 MiB。
+	MaxMB int `yaml:"max_mb"`
+}
+
+// MaxBytes 返回单个附件上限的字节数。
+func (a Attachments) MaxBytes() int64 { return int64(a.MaxMB) << 20 }
+
 // Repos 是项目仓库的控制面裸仓库（M24 阶段 ②）。
 type Repos struct {
 	// Git 是 git 可执行文件；空 = 在 PATH 里找 git（不带斜杠的名字也按 PATH 查找）。
@@ -608,6 +621,7 @@ type Orynd struct {
 	OrbTLS       OrbTLS       `yaml:"orb_tls"`
 	GitHub       GitHub       `yaml:"github"`
 	Artifacts    Artifacts    `yaml:"artifacts"`
+	Attachments  Attachments  `yaml:"attachments"`
 	Repos        Repos        `yaml:"repos"`
 	Sandbox      Sandbox      `yaml:"sandbox"`
 	Antigravity  Antigravity  `yaml:"antigravity"`
@@ -682,9 +696,10 @@ func DefaultOrynd() Orynd {
 				FailureBackoff: Duration(time.Hour),
 			},
 		},
-		Pool:   Pool{MaxTotal: 2, MaxAge: Duration(12 * time.Hour), ActiveWindow: Duration(72 * time.Hour)},
-		GitHub: GitHub{APIURL: "https://api.github.com", WebURL: "https://github.com"},
-		Push:   Push{Gateway: Gateway{URL: DefaultPushGateway}},
+		Pool:        Pool{MaxTotal: 2, MaxAge: Duration(12 * time.Hour), ActiveWindow: Duration(72 * time.Hour)},
+		GitHub:      GitHub{APIURL: "https://api.github.com", WebURL: "https://github.com"},
+		Attachments: Attachments{MaxMB: 1024},
+		Push:        Push{Gateway: Gateway{URL: DefaultPushGateway}},
 		Sandbox: Sandbox{
 			Enabled:        true,
 			MaxPerOrb:      2,
@@ -846,6 +861,9 @@ func (c Orynd) Validate() error {
 		errs = append(errs, errors.New("artifacts.render.user 不能是 root"))
 	}
 	errs = append(errs, c.Artifacts.Office.validate()...)
+	if n := c.Attachments.MaxMB; n < 1 || n > MaxAttachmentMB {
+		errs = append(errs, fmt.Errorf("attachments.max_mb %d 必须在 1–%d 之间", n, MaxAttachmentMB))
+	}
 	errs = append(errs, c.Swap.validate()...)
 	errs = append(errs, c.Sandbox.validate()...)
 	errs = append(errs, c.Antigravity.validate()...)

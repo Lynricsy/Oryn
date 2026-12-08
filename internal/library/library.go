@@ -47,6 +47,10 @@ const (
 	SourceOrb = "orb"
 )
 
+// MaxBytes 是文件库单个文件的上限（上传、存入、从 orb 取回）。与线程附件的上限（orynd.yaml 的 attachments.max_mb）无关；
+// orbd 侧的文件库同步上限（orbdrt.libraryMaxBytes）与它一致。
+const MaxBytes = 100 << 20
+
 const (
 	// unboundTTL：创建超过该时长仍未随消息发送的文件由 GC 回收。
 	unboundTTL = 24 * time.Hour
@@ -59,8 +63,8 @@ const (
 var (
 	// ErrNotFound 表示文件不存在。
 	ErrNotFound = errors.New("library: file not found")
-	// ErrTooLarge 表示单个文件超过 attachments.MaxBytes。
-	ErrTooLarge = fmt.Errorf("library: file exceeds %d bytes", attachments.MaxBytes)
+	// ErrTooLarge 表示单个文件超过 MaxBytes。
+	ErrTooLarge = fmt.Errorf("library: file exceeds %d bytes", MaxBytes)
 	// ErrForbidden 表示文件属于别的对话且未共享。
 	ErrForbidden = errors.New("library: file belongs to another conversation")
 	// ErrThreadNotFound 表示指定的线程不存在。
@@ -221,7 +225,7 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 	}()
 	h := sha256.New()
 	var head headBuf
-	n, err := io.Copy(io.MultiWriter(tmp, h, &head), io.LimitReader(r, attachments.MaxBytes+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h, &head), io.LimitReader(r, MaxBytes+1))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -229,7 +233,7 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 		}
 		return File{}, err
 	}
-	if n > attachments.MaxBytes {
+	if n > MaxBytes {
 		return File{}, ErrTooLarge
 	}
 	if err := tmp.Sync(); err != nil {

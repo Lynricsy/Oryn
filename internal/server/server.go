@@ -426,7 +426,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.HandleRequest(string(apigen.MethodSSHCall), s.SSH.OnCall)
 	// box.call：orb 内 `oryn boxes …`（M23；runner 的 link 不放行）
 	s.Orbs.HandleRequest(string(apigen.MethodBoxCall), s.Boxes.OnCall)
-	if s.Attachments, err = attachments.New(s.Store, cfg.DataDir, s.Orbs); err != nil {
+	if s.Attachments, err = attachments.New(s.Store, cfg.DataDir, s.Orbs, cfg.Attachments.MaxBytes()); err != nil {
 		return err
 	}
 	s.Threads.SetAttachments(s.Attachments)

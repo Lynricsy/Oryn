@@ -3191,7 +3191,7 @@ paths:
     post:
       tags: [attachments]
       operationId: uploadAttachment
-      summary: 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
+      summary: 上传附件（单文件上限见 `GET attachments/limits`，由 orynd.yaml 的 `attachments.max_mb` 配置；可先于线程创建上传，24h 内未绑定线程即被清理）
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -3217,6 +3217,18 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Attachment' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/attachments/limits:
+    get:
+      tags: [attachments]
+      operationId: getAttachmentLimits
+      summary: 附件上限（客户端上传前预检；服务端同样校验，超限 413 `too_large`）
+      responses:
+        '200':
+          description: 附件上限
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttachmentLimits' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/attachments/{id}:
     parameters:
@@ -21224,6 +21236,14 @@ components:
           minItems: 1
           description: 仓库内相对路径；拒绝空串、NUL、绝对路径与 `..` 段
           items: { type: string }
+    AttachmentLimits:
+      type: object
+      required: [maxBytes]
+      properties:
+        maxBytes:
+          type: integer
+          format: int64
+          description: 单个附件的字节上限（orynd.yaml 的 `attachments.max_mb` × 1 MiB，缺省 1 GiB）
     Attachment:
       type: object
       required: [id, name, mime, size, sha256, createdAt]

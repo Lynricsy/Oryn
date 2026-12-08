@@ -104,7 +104,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |压缩包目录|前 5000 项|
 |目录列表|≤5000 条|
 |diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；commits ≤200|
-|附件|单文件 100MiB；每条消息 ≤20 个；文件名净化后 ≤200 字节|
+|附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
 |hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；只看此前积压、不看新消息本身大小。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|

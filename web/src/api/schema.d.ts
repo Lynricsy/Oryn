@@ -2782,8 +2782,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理） */
+        /** 上传附件（单文件上限见 `GET attachments/limits`，由 orynd.yaml 的 `attachments.max_mb` 配置；可先于线程创建上传，24h 内未绑定线程即被清理） */
         post: operations["uploadAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/attachments/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 附件上限（客户端上传前预检；服务端同样校验，超限 413 `too_large`） */
+        get: operations["getAttachmentLimits"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16391,6 +16408,13 @@ export interface components {
             /** @description 仓库内相对路径；拒绝空串、NUL、绝对路径与 `..` 段 */
             paths: string[];
         };
+        AttachmentLimits: {
+            /**
+             * Format: int64
+             * @description 单个附件的字节上限（orynd.yaml 的 `attachments.max_mb` × 1 MiB，缺省 1 GiB）
+             */
+            maxBytes: number;
+        };
         Attachment: {
             id: components["schemas"]["AttachmentId"];
             /** @description 绑定的线程；尚未绑定时省略 */
@@ -23267,6 +23291,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Attachment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAttachmentLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 附件上限 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentLimits"];
                 };
             };
             default: components["responses"]["Error"];

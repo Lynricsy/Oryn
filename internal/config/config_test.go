@@ -536,6 +536,30 @@ func TestReposConfig(t *testing.T) {
 	assert.ErrorContains(t, err, "repos.max_lfs_cache_gb 不能为负")
 }
 
+// attachments.max_mb：缺省 1 GiB，取值 1–MaxAttachmentMB，YAML 覆盖生效。
+func TestAttachmentsConfig(t *testing.T) {
+	c := DefaultOrynd()
+	c.PublicURL = "https://oryn.example.com"
+	require.NoError(t, c.Validate())
+	assert.Equal(t, int64(1<<30), c.Attachments.MaxBytes())
+	for _, n := range []int{1, MaxAttachmentMB} {
+		ok := c
+		ok.Attachments.MaxMB = n
+		assert.NoError(t, ok.Validate(), "max_mb %d", n)
+	}
+	for _, n := range []int{0, -1, MaxAttachmentMB + 1} {
+		bad := c
+		bad.Attachments.MaxMB = n
+		assert.ErrorContains(t, bad.Validate(), "attachments.max_mb", "max_mb %d", n)
+	}
+
+	path := filepath.Join(t.TempDir(), "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\nattachments:\n  max_mb: 300\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, int64(300<<20), got.Attachments.MaxBytes())
+}
+
 // M30：sandbox 的默认值与每条校验的错误文案。
 func TestSandboxConfig(t *testing.T) {
 	d := DefaultOrynd()

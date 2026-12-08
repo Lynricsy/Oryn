@@ -3589,9 +3589,12 @@ export class MockServer {
 		m: string,
 		url: URL,
 	): Promise<Response | null> {
+		// 同 orynd.yaml 的 attachments.max_mb 缺省值（1 GiB）
+		const maxBytes = 1024 * 1024 * 1024;
+		if (p === "attachments/limits" && m === "GET") return json({ maxBytes });
 		if (p === "attachments" && m === "POST") {
 			const data = await req.blob();
-			if (data.size > 100 * 1024 * 1024)
+			if (data.size > maxBytes)
 				return json({ code: "too_large", message: "attachment" }, 413);
 			const name = (url.searchParams.get("name") ?? "file")
 				.split("/")

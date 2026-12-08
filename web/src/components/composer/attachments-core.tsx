@@ -19,10 +19,12 @@ import {
 	type AssistantFile,
 	type Attachment,
 	attachmentContentUrl,
+	attachmentMaxBytes,
 	deleteAssistantFile,
 	deleteAttachment,
-	MAX_ATTACHMENT_BYTES,
+	loadAttachmentLimits,
 	MAX_ATTACHMENTS_PER_MESSAGE,
+	MAX_LIBRARY_FILE_BYTES,
 	uploadAssistantFile,
 	uploadAttachment,
 } from "../../lib/attachments";
@@ -161,6 +163,11 @@ export function useAttachments({
 	// 当前的上传去向：上传开始时读取；换去向（下面的 effect）后按新去向重传
 	const libraryRef = useRef(library);
 
+	// 预取附件上限：加入文件时同步读取，不让条目等一次请求才显现
+	useEffect(() => {
+		loadAttachmentLimits();
+	}, []);
+
 	/** 按当前去向上传一个条目；助手文件库模式下有内联副本的图片只随 `images` 发送，不上传。 */
 	const upload = useCallback(
 		(key: string, file: File, inline: boolean) => {
@@ -241,6 +248,10 @@ export function useAttachments({
 	const addFiles = useCallback(
 		async (files: Iterable<File>) => {
 			setError(null);
+			// 当前去向的单文件上限；附件上限尚未取到（null）时不预检，交给服务端校验
+			const maxBytes = libraryRef.current
+				? MAX_LIBRARY_FILE_BYTES
+				: attachmentMaxBytes();
 			const queued: Array<{
 				key: string;
 				file: File;
@@ -258,7 +269,7 @@ export function useAttachments({
 					);
 					break;
 				}
-				if (file.size > MAX_ATTACHMENT_BYTES) {
+				if (maxBytes !== null && file.size > maxBytes) {
 					push({
 						key,
 						name: file.name,
@@ -266,7 +277,7 @@ export function useAttachments({
 						status: "error",
 						progress: 0,
 						error: t("attachments.tooLarge", {
-							max: formatBytes(MAX_ATTACHMENT_BYTES),
+							max: formatBytes(maxBytes),
 						}),
 					});
 					continue;
