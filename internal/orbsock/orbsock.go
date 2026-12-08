@@ -321,9 +321,11 @@ func ProxyLine(st *apigen.OrbDesktopProxyState) string {
 }
 
 // DesktopRecordStartResult 是 desktop.record.start（以及本机路由 POST /desktop/record/start）的结果：
-// Path 是录制文件在 orb 内的绝对路径（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`）。
+// Path 是录制文件在 orb 内的绝对路径（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`）；ActiveWindow 是开录时
+// 桌面前台窗口的标题（浏览器是「<前台标签标题> - Chromium」），没有前台窗口时省略：录到的是前台画面，agent 据此核对。
 type DesktopRecordStartResult struct {
-	Path string `json:"path"`
+	Path         string `json:"path"`
+	ActiveWindow string `json:"activeWindow,omitempty"`
 }
 
 // 录制停止的原因（DesktopRecording.StoppedBy）。

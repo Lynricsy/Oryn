@@ -816,6 +816,7 @@ orbd 是控制状态的唯一权威（`internal/orbdrt/deskcontrol.go`），随 
 - **接管 / 交还**：`POST /api/v1/orbs/{id}/desktop/control`（控制面 → orbd 本机 API `/desktop/control/take|release`）。Web 在用户持有控制且有输入时至多每 30s 再发一次 `take` 续期。
 - **自动交还**：最近一次 `take` 之后 10 分钟没有续期（用户离开；登录、二次验证这类人工步骤通常几分钟内完成），或该 orb 的 `desk` 流全部断开满 60s（覆盖页面刷新、网络抖动、移动端短暂切后台；从接管与最后一个观看者断开两者中较晚的时间算起）。
 - **挂起 agent 的浏览器命令**：`userHeld` 期间 CDP 前门对普通 HTTP 请求在对接前等待，对 WebSocket 上客户端发出的每条数据消息（CDP 命令）在转发前等待，至多 45s；交还即放行。超时：WebSocket 回 `{"id", "sessionId"?, "error":{"code":-32000,"message":"Oryn: 用户已接管桌面…"}}`（命令不送达 Chromium），HTTP 回 503；超时回错误后 1s 内到来的后续命令直接回错误（一次突发至多挂起一个 45s）。前门转发升级请求时去掉 `Sec-WebSocket-Extensions`（不协商压缩，帧可读）；无法整条缓存的消息（分片或 >16MiB）只能等，超时断开连接。
+- **agent 的新标签到前台**：前门转发客户端的单帧文本消息（≤4KiB）前检查它是不是 `Target.createTarget`，`params.background` 为 `true` 时去掉该字段、按原掩码键重新编码后再发。omp 的 `browser` 工具借用已有浏览器时以后台方式开标签，在 orb 桌面上 agent 的页面会一直藏在启动时的 `about:blank` 后面：用户看不到，录屏也只录到空白页。
 - **steer**：新接管与交还（含自动交还）时，orbd 向每个工作中线程的 omp 进程写一条 `steer`（id 带 `orbd-` 前缀，应答在 orbd 本地吞掉），文本以 `[Oryn]` 开头说明用户接管 / 交还。`computer` 工具直接作用于 X 显示，无法拦截，steer 与系统提示词里的约定是对它唯一的约束。
 
 **`desktop_ask_user` 工具**（`oryn-orb.ts`，只在启用桌面时注册）：参数 `kind ∈ sign_in | code | check | other`、`reason`（≤300 字，空白折叠为单行）。`execute` 以 `ctx.ui.select(<标题>, ["完成", "跳过"], {signal})` 阻塞，因此它就是一条普通的 select 请求：线程进入 `awaiting_input`，Web、Telegram、推送都能作答。结果：「完成」→ 告诉 agent 先确认结果再继续；「跳过」→ 换不需要用户的做法；取消 / 超时 → 不要假设已完成。标题格式（orbd、Web `web/src/lib/desktop-ask.ts` 与扩展三处一致，改动须同步）：
@@ -945,7 +946,7 @@ M8 的桌面只有一个浏览器；M25 让它成为完整的远程桌面：镜�
 
 |`orbd.sock` 方法|本机路由|结果|
 |---|---|---|
-|`desktop.record.start`|`POST /desktop/record/start`|`DesktopRecordStartResult{path}`（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`，同一秒内再次开始带 `-2`、`-3` 后缀）|
+|`desktop.record.start`|`POST /desktop/record/start`|`DesktopRecordStartResult{path, activeWindow?}`（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`，同一秒内再次开始带 `-2`、`-3` 后缀；`activeWindow` 是开录时前台窗口的标题，浏览器为「<前台标签标题> - Chromium」，没有前台窗口时省略，`desktop_record` 据此提示 agent 核对要演示的页面是否在前台）|
 |`desktop.record.stop`|`POST /desktop/record/stop`|`DesktopRecording{path, bytes, durationMs, width, height, truncated, stoppedBy}`，`stoppedBy ∈ agent \| limit \| error \| control`；当前未在录但上一次因 `limit`、`error` 或 `control` 自动结束的结果尚未被取走时，返回那一次并清空|
 
 - **参数与保留**：每台 orb 同时最多一个录制；ffmpeg `x11grab` 录 `:1`（15 fps，`libx264 -preset veryfast -crf 28 -pix_fmt yuv420p -movflags +faststart`，宽高取开始时的根窗口偶数尺寸，缺省 1280×800），单次上限 10 分钟（`stoppedBy="limit"`），`$HOME/recordings/` 只保留最新 20 个录制文件；停止时往 stdin 写 `q` 等待至多 10s 收尾，超时对进程组 `SIGKILL` 并置 `truncated=true`。显示失效或 ffmpeg 异常退出记 `stoppedBy="error"`。M45 起录制器按屏：每块屏同时最多一个，本机路由带 `?screen=`，非 `main` 屏的文件在 `$HOME/recordings/<屏幕 id>/`，各保留 20 个，见「M45」。
