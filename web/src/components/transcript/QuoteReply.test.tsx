@@ -156,6 +156,7 @@ describe("引用回复", () => {
 				type: "prompt",
 				message: "> beta gamma\n\nwhy?",
 			}),
+			undefined, // 不带附件：用 realtime.cmd 的缺省时限
 		);
 		expect(screen.queryByTestId("composer-quote")).toBeNull();
 		expect(getComposerDraft(T).quote).toBeNull();
