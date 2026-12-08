@@ -408,6 +408,8 @@ EOF
 
 生产部署（反代、通配符 Portal 证书、网络隔离、Sysbox 与 Firecracker）见 **[`docs/deploy.md`](docs/deploy.md)**。
 
+线程附件的单文件上限由 `orynd.yaml` 的 `attachments.max_mb` 配置（缺省 `1024`，即 1 GiB，最大 `10240`），改完要重启 orynd；超过 600 MiB 时，反代要给 `/api/v1/attachments` 放开请求体上限（示例配置已包含）。全局助手文件库仍是 100 MiB。
+
 ## CLI 速查
 
 <details>
