@@ -124,6 +124,7 @@ func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartRe
 	d := rr.d
 	d.mu.Lock()
 	parked, ready, xpid := d.parked, d.displayReady, d.xvncPid
+	activeWin := d.activeTitleLocked()
 	st := d.controlLocked().State
 	userHas := st == apigen.OrbDesktopControlStateUser || st == apigen.OrbDesktopControlStateAsk
 	if !parked && ready && !userHas {
@@ -160,7 +161,7 @@ func (rr *deskRecorder) start(ctx context.Context) (orbsock.DesktopRecordStartRe
 	limit, grace := rr.limit, rr.grace
 	d.log.Info("desktop recording started", "path", path, "size", fmt.Sprintf("%dx%d", w, h), "limit", limit)
 	go rr.watch(rec, xpid, limit, grace)
-	return orbsock.DesktopRecordStartResult{Path: path}, nil
+	return orbsock.DesktopRecordStartResult{Path: path, ActiveWindow: activeWin}, nil
 }
 
 // stop 停止当前的普通录制并返回结果；没在录（或在录的是演示）时取走上一次自动停下的普通录制结果，都没有回 errNotRecording。
