@@ -11,7 +11,7 @@ import { useLayoutEffect } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../../api/client";
-import { identityKeys } from "../../api/identity-queries";
+import { botIdentityKey, identityKeys } from "../../api/identity-queries";
 import { qk } from "../../api/queries";
 import { ROLE_DEFAULT_GLYPHS } from "../../lib/avatar-defaults";
 import {
@@ -1712,10 +1712,11 @@ describe("定位条目", () => {
 });
 
 describe("Oryn 自动化消息（M9）", () => {
-	function renderUser(text: string) {
+	function renderUser(text: string, seed?: (qc: QueryClient) => void) {
 		const qc = new QueryClient({
 			defaultOptions: { queries: { enabled: false } },
 		});
+		seed?.(qc);
 		return render(
 			<QueryClientProvider client={qc}>
 				<MemoryRouter>
@@ -1738,10 +1739,48 @@ describe("Oryn 自动化消息（M9）", () => {
 		const { container } = renderUser(
 			`[Oryn message from Space "发布 M9" (${id}) — sent by an agent, not typed by the owner]\n先做汇总状态`,
 		);
-		expect(screen.getByText("来自空间「发布 M9」· 由 agent 发送")).toBeTruthy();
+		expect(screen.getByText("来自空间「发布 M9」")).toBeTruthy();
 		expect(screen.getByText("先做汇总状态")).toBeTruthy();
+		expect(screen.getByTestId("oryn-source-icon")).toBeTruthy();
 		expect(container.textContent).not.toContain(id);
 		expect(container.textContent).not.toContain("[Oryn");
+	});
+
+	it("Bot 发来的消息：来源卡用 Bot 名与 Bot 的头像，不用机器人图标", () => {
+		const id = "T-0193a1b2-0000-7000-8000-00000000b00a";
+		indexStore.getState().setAll(
+			[
+				{
+					id,
+					title: "Main",
+					titleSource: "user",
+					state: "idle",
+					stateChangedAt: 1,
+					pinned: false,
+					labels: [],
+					unread: false,
+					createdAt: 1,
+					updatedAt: 1,
+					kind: "assistant",
+					main: true,
+					botId: "bot_ops",
+				} as Thread,
+			],
+			1,
+		);
+		renderUser(
+			`[Oryn message from assistant "" (${id}) — sent by an agent, not typed by the owner]\n部署一下`,
+			(qc) =>
+				qc.setQueryData(botIdentityKey("bot_ops"), {
+					name: "服务器运维",
+					avatarIcon: "🛠",
+				}),
+		);
+		const card = screen.getByTestId("oryn-message");
+		expect(screen.getByText("来自助手「服务器运维」")).toBeTruthy();
+		const avatar = card.querySelector('header [data-avatar-of="assistant"]');
+		expect(avatar).toHaveTextContent("🛠");
+		expect(card.querySelector('[data-testid="oryn-source-icon"]')).toBeNull();
 	});
 
 	it("线程报告：线程胶囊（索引里的标题 + 状态，链到线程）+ Markdown 引用块，不显示包裹标签与 id", () => {

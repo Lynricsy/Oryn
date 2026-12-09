@@ -20,7 +20,7 @@ import type {
 	MainlineEvent,
 	ScheduleChange,
 } from "./mainline";
-import { useOrynSenderName } from "./oryn-sender";
+import { useOrynSender } from "./oryn-sender";
 
 /** 一组里最多列出的线程 chip，其余写成「+N」（展开后的原始工具卡里有全部）。 */
 const MAX_CHIPS = 3;
@@ -363,7 +363,7 @@ export function ActivitySummary({ row }: { row: MainlineActivity }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const msg = row.source ? parseOrynMessage(row.source) : null;
 	const kind = msg?.header.kind;
-	const sender = useOrynSenderName(msg?.header);
+	const sender = useOrynSender(msg?.header);
 	const source =
 		!msg ||
 		kind === "report" ||
@@ -373,7 +373,7 @@ export function ActivitySummary({ row }: { row: MainlineActivity }): ReactNode {
 			? ""
 			: kind === "research"
 				? t("mainline.sourceResearch")
-				: describeOrynHeader(msg, t, i18n.language, () => sender);
+				: describeOrynHeader(msg, t, i18n.language, () => sender.name);
 	const parts: { key: string; node: ReactNode }[] = [];
 	if (source)
 		parts.push({

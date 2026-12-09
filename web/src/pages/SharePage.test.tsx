@@ -195,9 +195,7 @@ describe("SharePage", () => {
 		try {
 			renderAt(SLUG);
 			expect(await screen.findByText("查一下代理")).toBeInTheDocument();
-			expect(
-				screen.getByText("来自全局助手 · 由 agent 发送"),
-			).toBeInTheDocument();
+			expect(screen.getByText("来自全局助手")).toBeInTheDocument();
 			for (const u of urls) expect(u.startsWith("/api/v1/public/")).toBe(true);
 		} finally {
 			indexStore.getState().removeThread(SENDER);

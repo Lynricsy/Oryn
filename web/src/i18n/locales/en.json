@@ -7255,11 +7255,11 @@
 		"late_one": "late, {{count}} missed run merged",
 		"late_other": "late, {{count}} missed runs merged",
 		"from": {
-			"space": "From space “{{name}}” · sent by an agent",
-			"assistant": "From assistant “{{name}}” · sent by an agent",
-			"thread": "From thread “{{name}}” · sent by an agent"
+			"space": "From space “{{name}}”",
+			"assistant": "From assistant “{{name}}”",
+			"thread": "From thread “{{name}}”"
 		},
-		"fromAssistantUntitled": "From the assistant · sent by an agent",
+		"fromAssistantUntitled": "From the assistant",
 		"report": "Thread report · automatic",
 		"reportThread": "Open thread “{{name}}” ({{state}})",
 		"github": {
