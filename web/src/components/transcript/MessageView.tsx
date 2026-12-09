@@ -990,6 +990,7 @@ function AutoMessageCard({
 				) : (
 					<span
 						aria-hidden
+						data-testid="oryn-source-icon"
 						className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
 					>
 						<Icon name={icon} size={13} />

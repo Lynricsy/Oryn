@@ -1741,6 +1741,7 @@ describe("Oryn 自动化消息（M9）", () => {
 		);
 		expect(screen.getByText("来自空间「发布 M9」")).toBeTruthy();
 		expect(screen.getByText("先做汇总状态")).toBeTruthy();
+		expect(screen.getByTestId("oryn-source-icon")).toBeTruthy();
 		expect(container.textContent).not.toContain(id);
 		expect(container.textContent).not.toContain("[Oryn");
 	});
@@ -1779,6 +1780,7 @@ describe("Oryn 自动化消息（M9）", () => {
 		expect(screen.getByText("来自助手「服务器运维」")).toBeTruthy();
 		const avatar = card.querySelector('header [data-avatar-of="assistant"]');
 		expect(avatar).toHaveTextContent("🛠");
+		expect(card.querySelector('[data-testid="oryn-source-icon"]')).toBeNull();
 	});
 
 	it("线程报告：线程胶囊（索引里的标题 + 状态，链到线程）+ Markdown 引用块，不显示包裹标签与 id", () => {
