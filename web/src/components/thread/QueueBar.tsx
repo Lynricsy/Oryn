@@ -26,7 +26,7 @@ import type {
 	OptimisticQueuedMessage,
 	QueueLane,
 } from "../../state/thread-reducer";
-import { useOrynSenderName } from "../transcript/oryn-sender";
+import { useOrynSender } from "../transcript/oryn-sender";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
@@ -154,9 +154,9 @@ function Item({
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 	const isSteer = lane === "steering";
 	const parsed = parseQueueMessage(item.text);
-	const sender = useOrynSenderName(parsed.oryn?.header);
+	const sender = useOrynSender(parsed.oryn?.header);
 	const orynLabel = parsed.oryn
-		? describeOrynHeader(parsed.oryn, t, i18n.language, () => sender)
+		? describeOrynHeader(parsed.oryn, t, i18n.language, () => sender.name)
 		: null;
 
 	const inlineImages = (item.images ?? [])

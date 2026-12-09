@@ -7186,11 +7186,11 @@
 		"late_one": "迟到，合并了 {{count}} 次错过的运行",
 		"late_other": "迟到，合并了 {{count}} 次错过的运行",
 		"from": {
-			"space": "来自空间「{{name}}」· 由 agent 发送",
-			"assistant": "来自助手「{{name}}」· 由 agent 发送",
-			"thread": "来自线程「{{name}}」· 由 agent 发送"
+			"space": "来自空间「{{name}}」",
+			"assistant": "来自助手「{{name}}」",
+			"thread": "来自线程「{{name}}」"
 		},
-		"fromAssistantUntitled": "来自全局助手 · 由 agent 发送",
+		"fromAssistantUntitled": "来自全局助手",
 		"report": "线程报告 · 自动",
 		"reportThread": "打开线程「{{name}}」（{{state}}）",
 		"github": {

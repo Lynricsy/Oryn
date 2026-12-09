@@ -79,6 +79,7 @@ import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import { Badge, Callout, Stat } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
+import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
 import { Menu, type MenuItem, ThreadStateIcon } from "../ui/primitives";
@@ -92,7 +93,7 @@ import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
-import { useOrynSenderName } from "./oryn-sender";
+import { useOrynSender } from "./oryn-sender";
 import { useSmoothText } from "./smooth-text";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
@@ -789,9 +790,9 @@ function UserMessage({
 	const shown = receipt?.display ?? body;
 	const oryn = irc || receipt ? null : parseOrynMessage(body);
 	// agent 发来的消息：发起方的名字取索引里的当前条目（Bot 的主线显示 Bot 名）
-	const sender = useOrynSenderName(oryn?.header);
+	const sender = useOrynSender(oryn?.header);
 	const label = oryn
-		? describeOrynHeader(oryn, t, i18n.language, () => sender)
+		? describeOrynHeader(oryn, t, i18n.language, () => sender.name)
 		: "";
 	// 用户自己写的消息才能「回到这里编辑」：agent / 定时等发来的消息、IRC 转述、合成消息、视图回执不算
 	const rewindable = !oryn && !irc && !synthetic && !receipt;
@@ -826,6 +827,7 @@ function UserMessage({
 			>
 				<AutoMessageCard
 					icon={ORYN_ICON[oryn.header.kind]}
+					botId={sender.botId}
 					label={label}
 					tone={orynTone(oryn)}
 					dim={live}
@@ -953,6 +955,7 @@ const AUTO_TONE: Record<
  */
 function AutoMessageCard({
 	icon,
+	botId,
 	label,
 	tone,
 	dim,
@@ -960,6 +963,8 @@ function AutoMessageCard({
 	children,
 }: {
 	icon: IconName;
+	/** 发起方是 Bot 时用它的头像代替来源图标 */
+	botId?: string;
 	label: string;
 	tone: OrynTone;
 	dim: boolean;
@@ -978,12 +983,18 @@ function AutoMessageCard({
 			<header
 				className={`flex h-10 min-w-0 items-center gap-2.5 border-b bg-inset/40 pr-3 pl-2.5 ${style.rule}`}
 			>
-				<span
-					aria-hidden
-					className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
-				>
-					<Icon name={icon} size={13} />
-				</span>
+				{botId ? (
+					<span aria-hidden className="inline-flex shrink-0">
+						<AssistantAvatar botId={botId} size={24} shape="circle" />
+					</span>
+				) : (
+					<span
+						aria-hidden
+						className={`inline-grid size-6 shrink-0 place-items-center rounded-md border ${style.chip}`}
+					>
+						<Icon name={icon} size={13} />
+					</span>
+				)}
 				<span
 					title={label}
 					className="min-w-0 flex-1 truncate font-medium text-[13px] text-fg"

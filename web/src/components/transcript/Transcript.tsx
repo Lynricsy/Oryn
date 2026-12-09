@@ -103,7 +103,7 @@ import {
 import { describeModeChange } from "./mode-change";
 import { type KnownModel, modelLabel } from "./model-label";
 import { NoticeLine } from "./NoticeLine";
-import { useOrynSenderName } from "./oryn-sender";
+import { useOrynSender } from "./oryn-sender";
 import {
 	removePendingPrompts,
 	usePendingPrompts,
@@ -371,9 +371,7 @@ function FoldRow({
 	const [open, setOpen] = useFoldOpen(reveal);
 	const msg = parseOrynMessage(fold.source);
 	// 只有 auto 折叠行的文案用得到发起方；silent / work 不取，免得发多余的 Bot 查询
-	const sender = useOrynSenderName(
-		fold.fold === "auto" ? msg?.header : undefined,
-	);
+	const sender = useOrynSender(fold.fold === "auto" ? msg?.header : undefined);
 	const label =
 		fold.fold === "silent"
 			? fold.reason
@@ -386,7 +384,7 @@ function FoldRow({
 							? ""
 							: msg.header.kind === "research"
 								? t("mainline.sourceResearch")
-								: describeOrynHeader(msg, t, i18n.language, () => sender),
+								: describeOrynHeader(msg, t, i18n.language, () => sender.name),
 					});
 	return (
 		<div data-testid="mainline-fold" data-fold={fold.fold}>

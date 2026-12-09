@@ -187,17 +187,15 @@ describe("describeOrynHeader：本地化", () => {
 			t,
 			"zh-CN",
 		);
-		expect(fromSpace).toBe("来自空间「发布 M9」· 由 agent 发送");
+		expect(fromSpace).toBe("来自空间「发布 M9」");
 		expect(fromSpace).not.toContain(ID);
 	});
 
 	it("发起方名称优先取索引里的当前标题；助手无标题时给通用说法", () => {
 		const line = `[Oryn message from assistant "" (${ID}) — sent by an agent, not typed by the owner]`;
-		expect(describeOrynHeader(msg(line), t, "zh-CN")).toBe(
-			"来自全局助手 · 由 agent 发送",
-		);
+		expect(describeOrynHeader(msg(line), t, "zh-CN")).toBe("来自全局助手");
 		expect(describeOrynHeader(msg(line), t, "zh-CN", () => "早报对话")).toBe(
-			"来自助手「早报对话」· 由 agent 发送",
+			"来自助手「早报对话」",
 		);
 	});
 
@@ -371,11 +369,9 @@ describe("新格式（M9 审查 M1 / M3 / C9）", () => {
 		const m = parseOrynMessage(line);
 		if (!m) throw new Error("不是 Oryn 消息");
 		expect(describeOrynHeader(m, t, "zh-CN", () => "截图矩阵")).toBe(
-			"来自线程「截图矩阵」· 由 agent 发送",
+			"来自线程「截图矩阵」",
 		);
-		expect(describeOrynHeader(m, t, "zh-CN")).toBe(
-			"来自线程「未命名」· 由 agent 发送",
-		);
+		expect(describeOrynHeader(m, t, "zh-CN")).toBe("来自线程「未命名」");
 	});
 });
 
