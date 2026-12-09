@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "../../state/transcript";
-import { activeToolCallIds } from "./active-tools";
+import {
+	activeToolCallIds,
+	NO_ACTIVE_TOOL_CALLS,
+	trackActiveToolCalls,
+} from "./active-tools";
 
 function assistant(key: string, content: unknown[]): TranscriptItem {
 	return {
@@ -84,5 +88,34 @@ describe("activeToolCallIds：当前一批工具调用", () => {
 			];
 			expect([...activeToolCallIds(rows)]).toEqual(["t1"]);
 		}
+	});
+});
+
+describe("trackActiveToolCalls：自动收起过的不再自动展开", () => {
+	it("A 批 → 回合结束收起 → 顾问建议让线程重新 working、倒查又命中 A：A 保持收起", () => {
+		const retired = new Set<string>();
+		const a = new Set(["t1", "t2"]);
+		const open = trackActiveToolCalls(NO_ACTIVE_TOOL_CALLS, a, retired);
+		expect([...open]).toEqual(["t1", "t2"]);
+		const closed = trackActiveToolCalls(open, NO_ACTIVE_TOOL_CALLS, retired);
+		expect(closed.size).toBe(0);
+		expect(trackActiveToolCalls(closed, new Set(a), retired).size).toBe(0);
+		// 之后的新一批照常展开
+		expect([...trackActiveToolCalls(closed, new Set(["t3"]), retired)]).toEqual(
+			["t3"],
+		);
+	});
+
+	it("同一批持续活跃（含在途行并入消息、批内新增调用）时不收起，内容不变返回原引用", () => {
+		const retired = new Set<string>();
+		const first = trackActiveToolCalls(
+			NO_ACTIVE_TOOL_CALLS,
+			new Set(["t1"]),
+			retired,
+		);
+		expect(trackActiveToolCalls(first, new Set(["t1"]), retired)).toBe(first);
+		const grown = trackActiveToolCalls(first, new Set(["t1", "t2"]), retired);
+		expect([...grown]).toEqual(["t1", "t2"]);
+		expect(retired.size).toBe(0);
 	});
 });

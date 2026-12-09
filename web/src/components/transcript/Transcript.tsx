@@ -67,6 +67,7 @@ import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
 	NO_ACTIVE_TOOL_CALLS,
+	trackActiveToolCalls,
 } from "./active-tools";
 import { IrcMessageCard } from "./CustomMessages";
 import {
@@ -233,13 +234,6 @@ const EMPTY_LIVE_TOOLS: Record<
 	string,
 	import("../../state/thread-reducer").LiveTool
 > = {};
-
-function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-	if (a === b) return true;
-	if (a.size !== b.size) return false;
-	for (const id of a) if (!b.has(id)) return false;
-	return true;
-}
 
 function ItemView({
 	item,
@@ -998,15 +992,18 @@ export const Transcript = memo(function Transcript({
 	const ownState = useThread(threadId, (s) => s.thread?.state);
 	const working = (indexState ?? ownState) === "working";
 	const liveStart = working ? turns.openStart : undefined;
-	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起；集合内容不变时复用旧引用，避免穿透所有 ToolCard
+	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起，收起过的不再自动展开（见 active-tools.ts）
 	const prevActiveTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
+	const [retiredTools] = useState(() => new Set<string>());
 	const activeTools = useMemo(() => {
-		const next = working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS;
-		if (setsEqual(prevActiveTools.current, next))
-			return prevActiveTools.current;
+		const next = trackActiveToolCalls(
+			prevActiveTools.current,
+			working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS,
+			retiredTools,
+		);
 		prevActiveTools.current = next;
 		return next;
-	}, [working, rows]);
+	}, [working, rows, retiredTools]);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
