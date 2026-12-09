@@ -38,6 +38,7 @@ import type {
 } from "../omp/types";
 import { activeBranch, isMainFile } from "../state/transcript";
 import { MockAccessTokens } from "./access-tokens";
+import { MockAntigravity } from "./antigravity";
 import { MockArtifacts } from "./artifacts";
 import { MOCK_MCP_SERVERS, MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAttention } from "./attention";
@@ -752,6 +753,8 @@ export class MockServer {
 		desktop: () => this.desktop.computerDesktop(),
 		mcpOAuthStatus: (key) => this.mcpOAuth.status(key),
 	});
+	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
+	readonly antigravity = new MockAntigravity();
 	/** MCP 授权（M43）：OAuth 服务器列表、授权、断开、登记客户端与新增 MCP 条目。 */
 	readonly mcpOAuth = new MockMcpOAuth({
 		projectExists: (id) => this.projects.some((x) => x.id === id),
@@ -1936,6 +1939,8 @@ export class MockServer {
 		if (gateRes) return gateRes;
 		const mcpRes = await this.mcpOAuth.handle(req, p, m);
 		if (mcpRes) return mcpRes;
+		const agyRes = await this.antigravity.handle(req, p, m);
+		if (agyRes) return agyRes;
 		if (p === "me")
 			return json({
 				displayName: "owner",
@@ -3584,9 +3589,12 @@ export class MockServer {
 		m: string,
 		url: URL,
 	): Promise<Response | null> {
+		// 同 orynd.yaml 的 attachments.max_mb 缺省值（1 GiB）
+		const maxBytes = 1024 * 1024 * 1024;
+		if (p === "attachments/limits" && m === "GET") return json({ maxBytes });
 		if (p === "attachments" && m === "POST") {
 			const data = await req.blob();
-			if (data.size > 100 * 1024 * 1024)
+			if (data.size > maxBytes)
 				return json({ code: "too_large", message: "attachment" }, 413);
 			const name = (url.searchParams.get("name") ?? "file")
 				.split("/")

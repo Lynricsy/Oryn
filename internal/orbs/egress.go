@@ -283,6 +283,14 @@ func (r egressResolver) GitHubWriteEnd(w egress.GitHubWrite, status int, respKey
 	r.s.github.GitHubWriteEnd(ctx, r.orbID, w, status, respKeys)
 }
 
+// GitHubCIRead 实现 egress.CIReadRecorder：把 agent 经出站代理读到的 CI 交给 GitHub 集成（排队异步处理，不阻塞响应）。
+func (r egressResolver) GitHubCIRead(ci egress.CIRead) {
+	if r.s.github == nil {
+		return
+	}
+	r.s.github.GitHubCIRead(r.orbID, ci)
+}
+
 // SetMemory 设置记忆网关（M16）；须在服务对外可用之前调用。
 func (s *Service) SetMemory(g *memory.Gateway) { s.memory = g }
 
@@ -292,6 +300,32 @@ func (s *Service) SetAIConsent(c aiconsent.Checker) { s.aiConsent = c }
 // AIConsent 实现 egress.ConsentLookup：模型路由与协调宿主的正向代理发往第三方之前现查主人的同意。
 func (r egressResolver) AIConsent(recipient string) error {
 	return aiconsent.Check(context.Background(), r.s.aiConsent, recipient)
+}
+
+// Antigravity 是 M50 内置模型网关（agy.Service 实现）。
+type Antigravity interface {
+	// Handler 是 /llm/antigravity/… 去掉前缀后的处理器。
+	Handler() http.Handler
+	// ForgetOrb 在 orb 删除后清掉它名下的会话、会话库与账本。
+	ForgetOrb(orbID string)
+}
+
+// SetAntigravity 设置内置模型网关（M50）；须在服务对外可用之前调用。
+func (s *Service) SetAntigravity(a Antigravity) { s.antigravity = a }
+
+// forgetAntigravity 在 orb（含 Runner 的 orb）删除后通知网关清掉它名下的会话；没有网关时不做事。
+func (s *Service) forgetAntigravity(orbID string) {
+	if s.antigravity != nil {
+		s.antigravity.ForgetOrb(orbID)
+	}
+}
+
+// Antigravity 实现 egress.AntigravityLookup。
+func (r egressResolver) Antigravity() http.Handler {
+	if r.s.antigravity == nil {
+		return nil
+	}
+	return r.s.antigravity.Handler()
 }
 
 // Memory 实现 egress.MemoryLookup：返回记忆网关；没有设置时为 nil（/memory/ 一律 403）。

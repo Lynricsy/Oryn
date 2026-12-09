@@ -103,6 +103,7 @@ func (s stubGitHub) PrepareReport(context.Context, string, apigen.LinkCtlGithubP
 }
 func (s stubGitHub) GitHubWriteBegin(context.Context, string, egress.GitHubWrite) string       { return "" }
 func (s stubGitHub) GitHubWriteEnd(context.Context, string, egress.GitHubWrite, int, []string) {}
+func (s stubGitHub) GitHubCIRead(string, egress.CIRead)                                        {}
 func (s stubGitHub) GitHubTokenRejected(context.Context, string, string)                       {}
 func (s stubGitHub) Prepared(context.Context, string, string, string) egress.PrepareState {
 	return egress.PrepareNone

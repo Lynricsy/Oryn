@@ -30,6 +30,7 @@ export interface PickerModel extends ModelRef {
 
 /** 常见厂商的显示名；表外的按 `-`/`_` 分词首字母大写。 */
 const PROVIDER_LABELS: Record<string, string> = {
+	antigravity: "Antigravity",
 	anthropic: "Anthropic",
 	openai: "OpenAI",
 	"openai-codex": "OpenAI Codex",

@@ -24,8 +24,9 @@ import (
 const (
 	// MaxFileBytes 是 PUT /fs/file 的单文件上限（控制面与 orbd 各校验一次）。
 	MaxFileBytes = 512 << 20
-	// MaxAttachmentBytes 是 PUT /attachments/file 的单文件上限。
-	MaxAttachmentBytes = 100 << 20
+	// MaxAttachmentBytes 是 PUT /attachments/file 的单文件上限：取控制面 attachments.max_mb 可配的最大值（config.MaxAttachmentMB，
+	// 10 GiB）。实际上限由控制面按配置在上传时执行，这里只兜底。
+	MaxAttachmentBytes = 10 << 30
 	// localWriteTimeout 是 fs 流写方向的滚动截止时间：控制面停读（但未关流）时，写方向最多挂这么久。控制面关流放弃请求时
 	// 写立即失败（link.NewHTTPServerConn）。
 	localWriteTimeout = 60 * time.Second

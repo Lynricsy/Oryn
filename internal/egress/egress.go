@@ -10,7 +10,8 @@
 //     路径含 `.`、`..`、空段或不是规范形式的一律 400；
 //   - GitHub API 路由（/gh/api.github.com/…、/gh/uploads.github.com/…）只在策略开放时可用，注入 OAuth 用户令牌；
 //     GitHub 写操作（REST 非 GET、GraphQL mutation、github.com 的 git-receive-pack）转发前交给 Resolver 预登记（可拒绝），
-//     响应后回报状态码与补充键（M15 防回流与审计）；请求体原样转发，不改写；
+//     响应后回报状态码与补充键（M15 防回流与审计）；请求体原样转发，不改写；几类 CI 读请求（gh pr checks、gh run view 等，
+//     ciread.go）的 200 JSON 响应体读入后交给 Resolver 的 CIReadRecorder，读后复原；
 //   - 响应头与响应体中出现的真实值会被换回占位符，防止上游回显泄露（101 升级后的字节流只脱敏响应头，
 //     改写升级后的协议帧会破坏其分帧）；
 //   - 记忆路由（/memory/t/<threadId>/…，M16）不走占位符替换，线程归属经 Resolver.Caller 校验后交给记忆网关
@@ -30,6 +31,7 @@ package egress
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -61,6 +63,39 @@ type Route struct {
 	SecretIDs []string `json:"secretIds"`
 	// HostBoundIDs 是 provider 子树里引用的其它密钥：只有 hosts 非空且与上游主机匹配时才可注入。
 	HostBoundIDs []string `json:"hostBoundIds,omitempty"`
+	// Builtin 非空时是控制面进程内的模型网关（M50，如 BuiltinAntigravity）：没有 Origin，不转发、不注入密钥，
+	// 请求去掉 /llm/<键> 前缀后交给 Resolver 的 AntigravityLookup。
+	Builtin string `json:"builtin,omitempty"`
+}
+
+// BuiltinAntigravity 是 Antigravity 订阅网关（M50）的内置路由名，也是它注入 models.yml 的 provider 键。
+const BuiltinAntigravity = "antigravity"
+
+// AntigravityRecipientHost 是 Antigravity 网关在 AI 数据同意里的接收方主机（aiconsent.ModelRecipient）。
+const AntigravityRecipientHost = "antigravity.google"
+
+// AntigravityLookup 是可选接口：Resolver 实现它时 Builtin 路由交给返回的网关；没实现或返回 nil 时回 404。
+type AntigravityLookup interface {
+	Antigravity() http.Handler
+}
+
+// LLMCaller 是内置模型网关看到的调用方（M50）：由出站代理按这台 orb 填写，网关不信任请求里的任何身份字段。
+type LLMCaller struct {
+	OrbID     string
+	Untrusted bool
+}
+
+type llmCallerKey struct{}
+
+// WithLLMCaller 把调用方放进 ctx。
+func WithLLMCaller(ctx context.Context, c LLMCaller) context.Context {
+	return context.WithValue(ctx, llmCallerKey{}, c)
+}
+
+// LLMCallerFrom 取出出站代理放进 ctx 的调用方；没有时 ok 为假。
+func LLMCallerFrom(ctx context.Context) (LLMCaller, bool) {
+	c, ok := ctx.Value(llmCallerKey{}).(LLMCaller)
+	return c, ok
 }
 
 // Policy 是一台 orb 的出站策略。
@@ -311,6 +346,8 @@ type target struct {
 	// hostedProject 非空时是托管仓库请求（M24 阶段 ③）：不转发，交给 Resolver.HostedGit 在本地服务；hostedEndpoint 是
 	// 相对 <repo>.git/ 的端点。
 	hostedProject, hostedEndpoint string
+	// builtin 非空时是内置模型网关（M50）：不转发，去掉前缀后交给 AntigravityLookup；builtinPath 是 /llm/<键> 之后的路径。
+	builtin, builtinPath string
 	// consent 非空时是被 AI 数据同意拒绝的接收方 id（resolve 回 403）。
 	consent string
 	// model 为真表示模型路由（/llm/）：上游的 3xx 不转给调用方（见 blockRedirect），免得调用方跟着 Location
@@ -370,6 +407,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveHosted(w, r, t)
 		return
 	}
+	if t.builtin != "" {
+		h.serveBuiltin(w, r, t)
+		return
+	}
 	if t.mcpAllow != nil && mcpResearchFilter(w, r, t.mcpAllow) {
 		return
 	}
@@ -397,6 +438,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	aud, responded := h.beginGitHubWrites(w, r, t)
 	if responded {
 		return
+	}
+	var ci *CIRead
+	if aud == nil {
+		ci = h.ciReadRequest(r, t)
 	}
 	pushed := h.pushRefs(r, t, aud)
 	secretsUsed := make([][2]string, 0, len(used)+len(t.redact)) // 真实值 → 占位符，用于响应脱敏
@@ -470,6 +515,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			aud.response(resp)
+			h.ciReadResponse(resp, ci)
 			if resp.StatusCode == http.StatusUnauthorized && t.ghToken != "" {
 				h.R.GitHubTokenRejected(t.ghToken)
 			}
@@ -576,6 +622,25 @@ func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request) {
 	gw.ServeHTTP(w, r2)
 }
 
+// serveBuiltin 把 /llm/<内置键>/… 交给控制面进程内的模型网关（M50）：同意已在 resolve 判定；去掉前缀，删掉客户端的
+// Authorization 与 Cookie，把这台 orb 的身份放进 ctx。没有密钥，所以不做占位符替换与响应脱敏。
+func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target) {
+	var gw http.Handler
+	if l, ok := h.R.(AntigravityLookup); ok && t.builtin == BuiltinAntigravity {
+		gw = l.Antigravity()
+	}
+	if gw == nil {
+		http.Error(w, "oryn egress: 未知或不允许的路由", http.StatusNotFound)
+		return
+	}
+	c := LLMCaller{OrbID: h.OrbID, Untrusted: h.R.Policy().Untrusted}
+	r2 := r.Clone(WithLLMCaller(r.Context(), c))
+	r2.URL.Path, r2.URL.RawPath = t.builtinPath, ""
+	r2.Header.Del("Authorization")
+	r2.Header.Del("Cookie")
+	gw.ServeHTTP(w, r2)
+}
+
 // resolve 把 /llm/<key>/…、/git/<host>/…、/gh/api.github.com/… 或 /mcp/<key>/… 映射为上游；返回 HTTP 状态（200 = 放行）。
 // 代理形式的请求（`GET http://<host>/<owner>/<repo>/… HTTP/1.1`，orb 内 git 经 `http.<url>.proxy` 发来）只走 git 路由，
 // 等同于 /git/<host>/<owner>/<repo>/…：不是 http 绝对地址或路径不规范回 400，不是 git 端点（smart-HTTP、Git LFS）又没有
@@ -602,6 +667,15 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		rt, ok := pol.Routes[parts[1]]
 		if !ok {
 			return target{}, http.StatusNotFound
+		}
+		if rt.Builtin != "" {
+			// 内置网关（M50）：接收方是网关背后的上游，同意同样在一个字节也没发出之前判定
+			if id, third := aiconsent.ModelRecipient(cmp.Or(rt.Provider, parts[1]), AntigravityRecipientHost); third {
+				if err := h.R.AIConsent(id); err != nil {
+					return target{consent: id}, http.StatusForbidden
+				}
+			}
+			return target{builtin: rt.Builtin, builtinPath: rest, model: true}, http.StatusOK
 		}
 		u, err := url.Parse(rt.Origin)
 		if err != nil || u.Host == "" {
@@ -1058,8 +1132,10 @@ func (r *redactReader) Close() error { return r.src.Close() }
 type ghAudit struct {
 	r      Resolver
 	writes []GitHubWrite
-	// readResp 为真时（REST 写操作）从 2xx JSON 响应里取补充键与仓库；GraphQL 的响应不读。
+	// readResp 为真时（REST 写操作）从 2xx JSON 响应里取补充键与仓库。GraphQL 写操作只按 picks（请求 AST 绑定的新建对象
+	// 位置）取补充键（GraphQLRespKeys）；picks 为空时不读响应。
 	readResp bool
+	picks    []GQLPick
 	done     bool
 }
 
@@ -1074,21 +1150,25 @@ func (a *ghAudit) end(status int, keys []string) {
 	}
 }
 
-// response 在响应交回 orb 之前结束写操作：REST 的 2xx JSON 响应读入（上限 ghWriteBodyMax）取补充键与仓库，读后复原响应体。
+// response 在响应交回 orb 之前结束写操作：2xx JSON 响应读入（上限 ghWriteBodyMax）取补充键（REST 另取仓库），读后复原响应体。
 func (a *ghAudit) response(resp *http.Response) {
 	if a == nil || a.done {
 		return
 	}
 	var keys []string
-	if a.readResp && resp.StatusCode/100 == 2 && strings.Contains(resp.Header.Get("Content-Type"), "json") {
+	if (a.readResp || len(a.picks) > 0) && resp.StatusCode/100 == 2 && strings.Contains(resp.Header.Get("Content-Type"), "json") {
 		buf, err := io.ReadAll(io.LimitReader(resp.Body, ghWriteBodyMax+1))
 		resp.Body = readCloser{io.MultiReader(bytes.NewReader(buf), resp.Body), resp.Body}
 		if err == nil && len(buf) <= ghWriteBodyMax {
-			keys = RespKeys(buf)
-			if repo := respRepo(buf); repo != "" {
-				for i := range a.writes {
-					if a.writes[i].Repo == "" {
-						a.writes[i].Repo = repo
+			if !a.readResp {
+				keys = GraphQLRespKeys(buf, a.picks)
+			} else {
+				keys = RespKeys(buf)
+				if repo := respRepo(buf); repo != "" {
+					for i := range a.writes {
+						if a.writes[i].Repo == "" {
+							a.writes[i].Repo = repo
+						}
 					}
 				}
 			}
@@ -1117,12 +1197,13 @@ func (h *Handler) beginGitHubWrites(rw http.ResponseWriter, r *http.Request, t t
 		aud = &ghAudit{r: h.R, writes: []GitHubWrite{w}}
 	case t.gh && r.Method != http.MethodGet && r.Method != http.MethodHead:
 		var writes []GitHubWrite
+		var picks []GQLPick
 		var rest bool
-		writes, ops, rest = ghRequestWrites(r, t)
+		writes, ops, picks, rest = ghRequestWrites(r, t)
 		if len(writes) == 0 {
 			return nil, false
 		}
-		aud = &ghAudit{r: h.R, writes: writes, readResp: rest}
+		aud = &ghAudit{r: h.R, writes: writes, readResp: rest, picks: picks}
 	default:
 		return nil, false
 	}
@@ -1249,8 +1330,9 @@ func (h *Handler) pushRefs(r *http.Request, t target, aud *ghAudit) []RefUpdate 
 
 // ghRequestWrites 识别 /gh/ 上的一个非 GET 请求：REST 得到一个写操作，GraphQL mutation 每个根字段一个，GraphQL query 为空。
 // ops 与 writes 一一对应，是门禁用的识别结果（只有路径级信息时取路径解析的结果，路径也解析不了时为零值）。
-// 请求体读入后用 bytes.Reader 复原；上传主机的二进制附件不读，只按路径识别。rest 报告是否为 REST（GraphQL 的响应不读）。
-func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []GitHubOp, rest bool) {
+// 请求体读入后用 bytes.Reader 复原；上传主机的二进制附件不读，只按路径识别。rest 报告是否为 REST；
+// picks 是 GraphQL mutation 响应里新建对象的位置（ParseGitHubRequest 按 AST 绑定）。
+func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []GitHubOp, picks []GQLPick, rest bool) {
 	method := strings.ToUpper(r.Method)
 	p := strings.ToLower(strings.Trim(t.ghPath, "/"))
 	rest = p != "graphql" && p != "graphql.json"
@@ -1277,7 +1359,7 @@ func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []Git
 					Method: method, Category: op.Category, Target: op.Target, Op: op.Op, Repo: op.Repo, BodySHA256: BodyHash(op.Body),
 				})
 			}
-			return writes, req.Ops, rest
+			return writes, req.Ops, req.Picks, rest
 		}
 	}
 	// 只有路径级信息：门禁关闭时只审计，门禁开启时由门禁拒绝（R19「失败即拒绝」）
@@ -1287,7 +1369,7 @@ func ghRequestWrites(r *http.Request, t target) (writes []GitHubWrite, ops []Git
 		op = req.Ops[0]
 		w.Category, w.Op, w.Repo = op.Category, op.Op, op.Repo
 	}
-	return []GitHubWrite{w}, []GitHubOp{op}, rest
+	return []GitHubWrite{w}, []GitHubOp{op}, nil, rest
 }
 
 // identityEncoding 报告请求体没有压缩编码。

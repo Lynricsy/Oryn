@@ -40,13 +40,16 @@ func (f *fakeOrb) EnsureUsable(context.Context, string, string, bool, time.Durat
 	return f.usable
 }
 
+// testMaxBytes 是测试用的单个附件上限（生产上限来自 orynd.yaml 的 attachments.max_mb）。
+const testMaxBytes = 64 << 10
+
 func newSvc(t *testing.T, orb OrbHTTP) (*Service, *store.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
-	s, err := New(st, dir, orb)
+	s, err := New(st, dir, orb, testMaxBytes)
 	require.NoError(t, err)
 	return s, st, dir
 }
@@ -107,15 +110,18 @@ func TestUploadOpenAndMime(t *testing.T) {
 	_, err = s.Upload(ctx, "x", "T-missing", bytes.NewReader(nil))
 	assert.Equal(t, CodeThreadNotFound, err.(*Error).Code)
 
-	// 超过 100MiB：too_large，且不留临时文件与行
-	_, err = s.Upload(ctx, "big.bin", "", io.LimitReader(zeros{}, MaxBytes+1))
+	// 恰好等于上限：接受
+	_, err = s.Upload(ctx, "edge.bin", "", io.LimitReader(zeros{}, testMaxBytes))
+	require.NoError(t, err)
+	// 超过上限：too_large，且不留临时文件与行
+	_, err = s.Upload(ctx, "big.bin", "", io.LimitReader(zeros{}, testMaxBytes+1))
 	var ae *Error
 	require.ErrorAs(t, err, &ae)
 	assert.Equal(t, CodeTooLarge, ae.Code)
 	tmp, _ := os.ReadDir(filepath.Join(dir, "attachments", ".tmp"))
 	assert.Empty(t, tmp)
 	files, _ := os.ReadDir(filepath.Join(dir, "attachments"))
-	assert.Len(t, files, 3, ".tmp + 两个附件")
+	assert.Len(t, files, 4, ".tmp + 三个附件")
 }
 
 type zeros struct{}

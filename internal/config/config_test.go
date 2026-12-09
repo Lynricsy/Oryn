@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -535,6 +536,30 @@ func TestReposConfig(t *testing.T) {
 	assert.ErrorContains(t, err, "repos.max_lfs_cache_gb 不能为负")
 }
 
+// attachments.max_mb：缺省 1 GiB，取值 1–MaxAttachmentMB，YAML 覆盖生效。
+func TestAttachmentsConfig(t *testing.T) {
+	c := DefaultOrynd()
+	c.PublicURL = "https://oryn.example.com"
+	require.NoError(t, c.Validate())
+	assert.Equal(t, int64(1<<30), c.Attachments.MaxBytes())
+	for _, n := range []int{1, MaxAttachmentMB} {
+		ok := c
+		ok.Attachments.MaxMB = n
+		assert.NoError(t, ok.Validate(), "max_mb %d", n)
+	}
+	for _, n := range []int{0, -1, MaxAttachmentMB + 1} {
+		bad := c
+		bad.Attachments.MaxMB = n
+		assert.ErrorContains(t, bad.Validate(), "attachments.max_mb", "max_mb %d", n)
+	}
+
+	path := filepath.Join(t.TempDir(), "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\nattachments:\n  max_mb: 300\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	assert.Equal(t, int64(300<<20), got.Attachments.MaxBytes())
+}
+
 // M30：sandbox 的默认值与每条校验的错误文案。
 func TestSandboxConfig(t *testing.T) {
 	d := DefaultOrynd()
@@ -575,6 +600,61 @@ func TestSandboxConfig(t *testing.T) {
 	assert.Equal(t, 10*time.Minute, got.Sandbox.Idle.D())
 	assert.Equal(t, "docker", got.Sandbox.DefaultBackend)
 	assert.Equal(t, 2, got.Sandbox.MaxPerOrb, "未写的键保持默认")
+}
+
+// M50：antigravity 的默认值、每条校验的错误文案、边界值与目录解析。
+func TestAntigravityConfig(t *testing.T) {
+	d := DefaultOrynd()
+	assert.Equal(t, Antigravity{MaxSessions: 6, IdleTimeout: Duration(5 * time.Minute), HoldLimit: Duration(150 * time.Second),
+		SessionTTL: Duration(336 * time.Hour),
+		AllowHosts: []string{"*.googleapis.com", "*.google.com", "antigravity.google", "*.antigravity.google"}}, d.Antigravity)
+	d.DataDir = "/var/lib/oryn"
+	assert.Equal(t, "/var/lib/oryn/antigravity", d.AntigravityDir())
+
+	base := DefaultOrynd()
+	base.PublicURL = "https://oryn.example.com"
+	require.NoError(t, base.Validate())
+	for want, mod := range map[string]func(*Antigravity){
+		"antigravity.agy_path":         func(a *Antigravity) { a.AgyPath = "bin/agy" },
+		"antigravity.user":             func(a *Antigravity) { a.User = "root" },
+		"antigravity.max_sessions":     func(a *Antigravity) { a.MaxSessions = 0 },
+		"antigravity.idle_timeout":     func(a *Antigravity) { a.IdleTimeout = Duration(30 * time.Second) },
+		"antigravity.hold_limit":       func(a *Antigravity) { a.HoldLimit = Duration(171 * time.Second) },
+		"antigravity.session_ttl":      func(a *Antigravity) { a.SessionTTL = Duration(30 * time.Minute) },
+		"antigravity.allow_hosts 不能为空": func(a *Antigravity) { a.AllowHosts = nil },
+		`"*.google.com:443"`:           func(a *Antigravity) { a.AllowHosts = []string{"*.google.com:443"} },
+		`"Google.com"`:                 func(a *Antigravity) { a.AllowHosts = []string{"Google.com"} },
+		`"*"`:                          func(a *Antigravity) { a.AllowHosts = []string{"*"} },
+		`"8.8.8.8"`:                    func(a *Antigravity) { a.AllowHosts = []string{"8.8.8.8"} },
+		`"a.*.google.com"`:             func(a *Antigravity) { a.AllowHosts = []string{"a.*.google.com"} },
+		`"localhost"`:                  func(a *Antigravity) { a.AllowHosts = []string{"localhost"} },
+	} {
+		c := base
+		c.Antigravity.AllowHosts = slices.Clone(base.Antigravity.AllowHosts)
+		mod(&c.Antigravity)
+		assert.ErrorContains(t, c.Validate(), want)
+	}
+	c := base
+	c.Antigravity.HoldLimit = Duration(29 * time.Second)
+	assert.ErrorContains(t, c.Validate(), "antigravity.hold_limit", "hold_limit 下限 30s")
+	c = base
+	c.Antigravity.HoldLimit, c.Antigravity.MaxSessions, c.Antigravity.SessionTTL = Duration(30*time.Second), 64, Duration(time.Hour)
+	assert.NoError(t, c.Validate(), "边界值合法")
+	c.Antigravity.HoldLimit = Duration(170 * time.Second)
+	assert.NoError(t, c.Validate(), "hold_limit 上限 170s 合法")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "orynd.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("public_url: https://oryn.example.com\ndata_dir: "+dir+
+		"\nantigravity: {dir: agy-data, max_sessions: 2, allow_hosts: [cloudcode-pa.googleapis.com]}\n"), 0o600))
+	got, err := LoadOrynd(path)
+	require.NoError(t, err)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(wd, "agy-data"), got.AntigravityDir(), "相对的 dir 按工作目录转成绝对路径")
+	assert.Equal(t, 2, got.Antigravity.MaxSessions)
+	assert.Equal(t, []string{"cloudcode-pa.googleapis.com"}, got.Antigravity.AllowHosts, "写了 allow_hosts 就整体替换默认名单")
+	assert.Equal(t, 150*time.Second, got.Antigravity.HoldLimit.D(), "未写的键保持默认")
 }
 
 // M36：browser_proxy 的默认值、每条校验的错误文案与边界值。

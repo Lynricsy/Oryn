@@ -40,11 +40,20 @@ type Router struct {
 	home    *agentcfg.Home
 	vault   *secrets.Vault
 	consent aiconsent.Checker
+	// builtins / agy 是 M50 内置模型网关（SetAntigravity）；nil = 没有。
+	builtins func() []agentcfg.BuiltinProvider
+	agy      func() http.Handler
 }
 
 // New 构造路由解析器。consent 是 AI 数据同意（nil = 一律拒绝发往第三方上游）。
 func New(home *agentcfg.Home, vault *secrets.Vault, consent aiconsent.Checker) *Router {
 	return &Router{home: home, vault: vault, consent: consent}
+}
+
+// SetAntigravity 接上内置模型网关（M50）：builtins 在渲染 models.yml 时注入，gw 是 /llm/antigravity/ 的处理器。
+// 须在对外可用之前调用。
+func (r *Router) SetAntigravity(builtins func() []agentcfg.BuiltinProvider, gw func() http.Handler) {
+	r.builtins, r.agy = builtins, gw
 }
 
 // route 是一个模型解析出的上游。
@@ -75,7 +84,7 @@ func (r *Router) Upstream(_ context.Context, providerKey, modelID string) (memor
 	if err != nil {
 		return memory.ModelUpstream{}, err
 	}
-	h := egress.NewHandler(egressID, policy{vault: r.vault, routes: rt.routes, consent: r.consent})
+	h := egress.NewHandler(egressID, policy{vault: r.vault, routes: rt.routes, consent: r.consent, agy: r.agy})
 	return memory.ModelUpstream{Family: rt.family, Forward: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		forward(h, rt, w, req)
 	})}, nil
@@ -168,14 +177,22 @@ func familyOf(api, providerKey string) (apigen.MemoryFamily, error) {
 
 // resolve 渲染 models.yml（与下发到 orb 的规则相同）并找出模型的路由。
 func (r *Router) resolve(providerKey, modelID string) (route, error) {
+	var builtins []agentcfg.BuiltinProvider
+	if r.builtins != nil {
+		builtins = r.builtins()
+	}
+	files := map[string][]byte{}
 	b, _, err := r.home.Get(agentcfg.ModelsFile)
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && len(builtins) == 0:
 		return route{}, fmt.Errorf("控制面没有 %s，找不到 provider %s", agentcfg.ModelsFile, providerKey)
-	}
-	if err != nil {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
 		return route{}, err
+	default:
+		files[agentcfg.ModelsFile] = b
 	}
-	rendered, err := agentcfg.RenderAt(map[string][]byte{agentcfg.ModelsFile: b}, r.vault, renderAddr)
+	rendered, err := agentcfg.RenderWith(files, r.vault, agentcfg.RenderOptions{EgressAddr: renderAddr, Builtins: builtins})
 	if err != nil {
 		return route{}, err
 	}
@@ -232,6 +249,15 @@ type policy struct {
 	vault               *secrets.Vault
 	routes              map[string]egress.Route
 	consent             aiconsent.Checker
+	agy                 func() http.Handler
+}
+
+// Antigravity 实现 egress.AntigravityLookup（M50）。
+func (p policy) Antigravity() http.Handler {
+	if p.agy == nil {
+		return nil
+	}
+	return p.agy()
 }
 
 func (p policy) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }

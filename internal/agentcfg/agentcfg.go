@@ -4,6 +4,7 @@ package agentcfg
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
@@ -316,6 +317,18 @@ type RenderOptions struct {
 	// 出站代理管不到，只能在下发时扣下）；返回假的 provider 按 NoEnvFallback 处理。nil = 不按同意过滤
 	// （渲染结果的 Env 不下发到任何地方的调用方）。
 	EnvConsent func(providerKey string) bool
+	// Builtins 是控制面注入的内置 provider（M50 Antigravity 网关）：追加到 models.yml 的 providers 下，baseUrl 指向
+	// `http://<EgressAddr>/llm/<Key>/v1`，路由是 egress.Route{Builtin: Key}。主人自己写了同名 provider 时以主人的为准，
+	// 内置的不注入并给一条 Warning。files 里没有 models.yml 时按空文档处理。
+	Builtins []BuiltinProvider
+}
+
+// BuiltinProvider 是一个控制面内置的模型 provider。
+type BuiltinProvider struct {
+	// Key 是 provider 键，同时是 egress 的路由键与 Route.Builtin。
+	Key string
+	// Node 是 provider 的 models.yml 内容（不含 baseUrl，渲染时写入）。
+	Node map[string]any
 }
 
 // RenderWith 按 opts 生成 omp-home 文件。
@@ -324,6 +337,13 @@ func RenderWith(files map[string][]byte, r Resolver, opts RenderOptions) (Render
 		opts.EgressAddr = EgressAddr
 	}
 	out := Rendered{Files: map[string][]byte{}, Routes: map[string]egress.Route{}, Env: map[string]string{}}
+	if _, ok := files[ModelsFile]; !ok && len(opts.Builtins) > 0 {
+		files = maps.Clone(files)
+		if files == nil {
+			files = map[string][]byte{}
+		}
+		files[ModelsFile] = nil
+	}
 	for p, content := range files {
 		if p != ModelsFile {
 			out.Files[p] = content
@@ -357,7 +377,13 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 		return nil, err
 	}
 	if providers == nil {
-		return content, nil
+		if len(opts.Builtins) == 0 {
+			return content, nil
+		}
+		if providers = ensureProviders(doc); providers == nil {
+			out.Warnings = append(out.Warnings, "models.yml 顶层不是映射，内置 provider 没有注入")
+			return content, nil
+		}
 	}
 	for _, kv := range mapPairs(providers) {
 		key, prov := kv[0].Value, kv[1]
@@ -475,7 +501,53 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 	if _, err := replaceRefs(doc, r); err != nil {
 		return nil, err
 	}
+	if err := injectBuiltins(providers, opts, out); err != nil {
+		return nil, err
+	}
 	return encode(doc)
+}
+
+// ensureProviders 在没有 providers 映射的文档里建一个并返回它；顶层不是映射（也不是空）时返回 nil。
+func ensureProviders(doc *yaml.Node) *yaml.Node {
+	if len(doc.Content) == 0 {
+		doc.Kind = yaml.DocumentNode
+		doc.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
+	}
+	root := doc.Content[0]
+	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		*root = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	prov := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if p := mapGet(root, "providers"); p != nil {
+		*p = *prov
+		return p
+	}
+	root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "providers"}, prov)
+	return prov
+}
+
+// injectBuiltins 把 opts.Builtins 追加到 providers 下并登记路由（见 RenderOptions.Builtins）。
+func injectBuiltins(providers *yaml.Node, opts RenderOptions, out *Rendered) error {
+	for _, b := range opts.Builtins {
+		if mapGet(providers, b.Key) != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("models.yml 里已有 provider %s，以它为准，控制面内置的同名 provider 没有注入", b.Key))
+			continue
+		}
+		var n yaml.Node
+		if err := n.Encode(b.Node); err != nil {
+			return fmt.Errorf("内置 provider %s: %w", b.Key, err)
+		}
+		if n.Kind != yaml.MappingNode {
+			return fmt.Errorf("内置 provider %s 不是映射", b.Key)
+		}
+		appendPair(&n, "baseUrl", "http://"+opts.EgressAddr+"/llm/"+b.Key+"/v1")
+		providers.Content = append(providers.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: b.Key}, &n)
+		out.Routes[b.Key] = egress.Route{Provider: b.Key, Builtin: b.Key}
+	}
+	return nil
 }
 
 type secretUse struct {

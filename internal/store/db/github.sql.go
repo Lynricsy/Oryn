@@ -207,6 +207,25 @@ func (q *Queries) CountLivePullLinks(ctx context.Context, arg CountLivePullLinks
 	return count, err
 }
 
+const countPendingGithubCIOutbox = `-- name: CountPendingGithubCIOutbox :one
+SELECT COUNT(*) FROM github_outbox
+WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3 AND kind = 'ci' AND delivered_at IS NULL
+`
+
+type CountPendingGithubCIOutboxParams struct {
+	ThreadID string `json:"threadId"`
+	RepoID   int64  `json:"repoId"`
+	Number   int64  `json:"number"`
+}
+
+// Pending CI rows of one link (a new failure is not queued twice while one waits for the turn to end).
+func (q *Queries) CountPendingGithubCIOutbox(ctx context.Context, arg CountPendingGithubCIOutboxParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingGithubCIOutbox, arg.ThreadID, arg.RepoID, arg.Number)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTriggerRunsSince = `-- name: CountTriggerRunsSince :one
 SELECT COUNT(*) FROM thread_issues WHERE trigger_id = ?1 AND created_at >= ?2
 `
@@ -347,6 +366,15 @@ func (q *Queries) DeleteGithubRepoWatch(ctx context.Context, repoID int64) (int6
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteGithubSeenBefore = `-- name: DeleteGithubSeenBefore :exec
+DELETE FROM github_seen WHERE seen_at < ?1
+`
+
+func (q *Queries) DeleteGithubSeenBefore(ctx context.Context, before int64) error {
+	_, err := q.db.ExecContext(ctx, deleteGithubSeenBefore, before)
+	return err
 }
 
 const deleteGithubSelfKeysBefore = `-- name: DeleteGithubSelfKeysBefore :exec
@@ -1149,6 +1177,36 @@ func (q *Queries) InsertGithubOutbox(ctx context.Context, arg InsertGithubOutbox
 	return err
 }
 
+const insertGithubSeen = `-- name: InsertGithubSeen :exec
+
+INSERT OR IGNORE INTO github_seen (thread_id, repo_id, number, key, head_sha, source, seen_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+`
+
+type InsertGithubSeenParams struct {
+	ThreadID string `json:"threadId"`
+	RepoID   int64  `json:"repoId"`
+	Number   int64  `json:"number"`
+	Key      string `json:"key"`
+	HeadSha  string `json:"headSha"`
+	Source   string `json:"source"`
+	SeenAt   int64  `json:"seenAt"`
+}
+
+// ---------- known objects (CI delivery) ----------
+func (q *Queries) InsertGithubSeen(ctx context.Context, arg InsertGithubSeenParams) error {
+	_, err := q.db.ExecContext(ctx, insertGithubSeen,
+		arg.ThreadID,
+		arg.RepoID,
+		arg.Number,
+		arg.Key,
+		arg.HeadSha,
+		arg.Source,
+		arg.SeenAt,
+	)
+	return err
+}
+
 const insertGithubSelfKey = `-- name: InsertGithubSelfKey :exec
 INSERT OR IGNORE INTO github_self_keys (key, created_at) VALUES (?1, ?2)
 `
@@ -1945,6 +2003,55 @@ func (q *Queries) ListGithubRepoWatches(ctx context.Context) ([]GithubRepoWatch,
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGithubSeenKeys = `-- name: ListGithubSeenKeys :many
+SELECT key FROM github_seen
+WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3 AND key IN (/*SLICE:keys*/?)
+`
+
+type ListGithubSeenKeysParams struct {
+	ThreadID string   `json:"threadId"`
+	RepoID   int64    `json:"repoId"`
+	Number   int64    `json:"number"`
+	Keys     []string `json:"keys"`
+}
+
+// The subset of keys the thread already knows on this PR.
+func (q *Queries) ListGithubSeenKeys(ctx context.Context, arg ListGithubSeenKeysParams) ([]string, error) {
+	query := listGithubSeenKeys
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	queryParams = append(queryParams, arg.RepoID)
+	queryParams = append(queryParams, arg.Number)
+	if len(arg.Keys) > 0 {
+		for _, v := range arg.Keys {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:keys*/?", strings.Repeat(",?", len(arg.Keys))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:keys*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

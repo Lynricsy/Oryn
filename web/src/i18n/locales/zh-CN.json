@@ -1237,7 +1237,7 @@
 	},
 	"orbSwap": {
 		"menu": "更换 Orb…",
-		"change": "更换…",
+		"change": "{{type}}：更换 Orb…",
 		"blocked": {
 			"noOrb": "这个线程没有 orb",
 			"runner": "runner 不能更换规格",
@@ -1983,6 +1983,7 @@
 		"bots": "Bots",
 		"assistant-gate": "守门人",
 		"agent-models": "模型与角色",
+		"antigravity": "Antigravity",
 		"agent-subagents": "子 agent",
 		"agent-instructions": "技能与指令",
 		"agent-extensions": "扩展与工具",
@@ -2016,6 +2017,7 @@
 			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 persona 头像 技能 备忘 主线 bots",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking",
+			"antigravity": "Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command",
 			"agent-extensions": "扩展 工具 hook 插件 extension tool 崩溃 自动续跑 恢复 crash resume",
@@ -3815,6 +3817,7 @@
 		"followsThread": "跟随线程保留",
 		"hint": "发消息即恢复到一台新 orb；被 .gitignore 忽略的文件与系统软件包不在备份里。",
 		"reclaimAt": "无活动到 {{time}} 将保存并释放",
+		"reclaimShort": "{{time}} 释放",
 		"held": "恢复后发送",
 		"failedReason": "原因：{{reason}}",
 		"restoreFail": {
@@ -4368,7 +4371,9 @@
 				"queued": "排队中",
 				"waiting": "等待中",
 				"pending": "等待中",
-				"completed": "已完成"
+				"completed": "已完成",
+				"error": "出错",
+				"stale": "已过期"
 			},
 			"archived": "已归档",
 			"fork": "fork",
@@ -4379,7 +4384,68 @@
 			"logUnavailable": "{{title}}：拿不到日志",
 			"reused": "复用",
 			"created": "已创建 #{{n}}",
-			"openOnGithub": "在 GitHub 上打开"
+			"openOnGithub": "在 GitHub 上打开",
+			"ci": {
+				"currentPr": "当前 PR",
+				"outcome": {
+					"waiting": "等待中",
+					"success": "全部通过",
+					"failure": "失败",
+					"none": "没有检查",
+					"timeout": "等待超时",
+					"aborted": "已中止",
+					"merged": "PR 已合并",
+					"closed": "PR 已关闭",
+					"headChanged": "头提交已变"
+				},
+				"note": {
+					"timeout": "等到超时，仍有检查没跑完。",
+					"aborted": "等待被中止，检查可能还在运行。",
+					"merged": "PR 已合并，不再等待。",
+					"closed": "PR 已关闭，不再等待。",
+					"headChanged": "有新提交推上来，这一轮的结果已作废；新提交的 CI 需要重新等。"
+				},
+				"waited": "已等待 {{duration}}",
+				"ranFor": "已运行 {{duration}}",
+				"minutes_one": "{{count}} 分钟",
+				"minutes_other": "{{count}} 分钟",
+				"progress": "{{done}}/{{total}} 项检查已结束",
+				"count": {
+					"success_one": "{{count}} 项通过",
+					"success_other": "{{count}} 项通过",
+					"failure_one": "{{count}} 项失败",
+					"failure_other": "{{count}} 项失败",
+					"inProgress_one": "{{count}} 项进行中",
+					"inProgress_other": "{{count}} 项进行中",
+					"queued_one": "{{count}} 项排队",
+					"queued_other": "{{count}} 项排队",
+					"skipped_one": "{{count}} 项跳过",
+					"skipped_other": "{{count}} 项跳过",
+					"neutral_one": "{{count}} 项中性",
+					"neutral_other": "{{count}} 项中性"
+				},
+				"noChecks": "这个提交没有任何检查",
+				"noChecksYet": "等待检查出现…",
+				"showPassed_one": "显示其余 {{count}} 项通过 / 跳过的检查",
+				"showPassed_other": "显示其余 {{count}} 项通过 / 跳过的检查",
+				"hidePassed": "收起通过的检查",
+				"logs": "失败日志",
+				"logTruncated": "日志较长，只显示末尾",
+				"fullLog": "完整日志",
+				"noLog": "没有附日志，请在 GitHub 上查看",
+				"ack": {
+					"ids_one": "{{count}} 项检查",
+					"ids_other": "{{count}} 项检查",
+					"recorded": "已记录",
+					"ignored": "已忽略",
+					"ignoredHint": "不是当前头提交上已完成的失败检查",
+					"recordedCount_one": "记录 {{count}} 项",
+					"recordedCount_other": "记录 {{count}} 项",
+					"ignoredCount_one": "忽略 {{count}} 项",
+					"ignoredCount_other": "忽略 {{count}} 项",
+					"none": "没有要记录的检查"
+				}
+			}
 		},
 		"browser": {
 			"action": {
@@ -6927,6 +6993,8 @@
 			"api_call": "接口操作",
 			"follow_topic": "登记跟进话题",
 			"add_todo": "添加项目待办",
+			"edit_todo": "更正自己登记的项目待办",
+			"remove_todo": "撤回自己登记的项目待办",
 			"add_item": "建事项",
 			"update_item": "改事项",
 			"update_profile": "修改自己的身份",
@@ -7177,6 +7245,7 @@
 		"label": "主导航",
 		"threads": "线程",
 		"assistant": "全局助手",
+		"bots": "Bots",
 		"projects": "项目",
 		"more": "更多"
 	},
@@ -7710,9 +7779,10 @@
 	"bots": {
 		"unnamed": "未命名 Bot",
 		"switcher": "切换 Bot",
+		"manage": "管理 Bots",
 		"mainFailed": "打不开这个 Bot 的主线",
 		"identityTitle": "身份",
-		"identityHint": "显示在这个 Bot 的主线、对话回合头和侧栏的 Bot 选择条上。persona 写明它的职责与风格。",
+		"identityHint": "显示在这个 Bot 的主线、对话回合头和侧栏顶部的 Bot 头像条上。persona 写明它的职责与风格。",
 		"namePlaceholder": "例如：研究员",
 		"primary": "主",
 		"archivedAt": "{{when}}归档",
@@ -7731,7 +7801,7 @@
 		"optional": "可选",
 		"personaPlaceholder": "它负责什么、怎么做事，例如：每天整理 GitHub 通知并标出要我处理的。",
 		"listTitle": "Bot",
-		"hint": "主 Bot 就是全局助手，不能归档。专职 Bot 各有一条主线，在助手分区顶部的选择条里切换。",
+		"hint": "主 Bot 就是全局助手，不能归档。专职 Bot 各有一条主线，在 Bots 分区侧栏顶部的头像条里切换。",
 		"archivedTitle": "已归档（{{n}}）",
 		"showArchived": "展开",
 		"hideArchived": "收起",
@@ -8980,6 +9050,148 @@
 			"hint": "在授权服务器上同意后，这张卡片会自动收起。",
 			"go": "去授权",
 			"done": "我已完成"
+		}
+	},
+	"antigravity": {
+		"intro": "把你的 Antigravity 订阅当成普通模型供应商：Oryn 在控制面的沙箱里运行 agy，包成 OpenAI 兼容接口注入各 orb 的模型列表。登录凭据只留在控制面，不进任何 orb。",
+		"risk": {
+			"title": "风险说明",
+			"body": "Antigravity 的附加条款第 6 条 (b) 禁止把 Antigravity harness 当作外部 agent loop 的原始模型代理使用，Oryn 的这项功能正是这样做的。Google 员工曾两次答复同类实现不被允许。被认定违规时，你的 Antigravity 访问可能被停用（可申诉一次，不影响 Google 账号的其它服务）。",
+			"quoteTitle": "Antigravity 附加条款第 6 条（原文）",
+			"advice": "请不要用承受不起损失的账号。账号被停用时 Oryn 会立即停止发起任何会话并在这里告诉你。",
+			"ack": "我已阅读上述条款，了解可能导致 Antigravity 访问被停用，仍要启用。",
+			"ackAt": "确认于 {{at}}"
+		},
+		"enable": "启用 Antigravity 模型",
+		"enableHint": "启用并登录后，Antigravity 会作为模型供应商出现在各 orb 的模型列表里（已运行的 agent 需重启）。",
+		"enableNeedsAck": "先勾选上面的风险确认。",
+		"runtime": {
+			"title": "运行环境",
+			"sessions": "会话 {{n}} / {{max}}",
+			"unavailable": "本机暂不能运行 agy",
+			"managed": "由 Oryn 安装",
+			"notInstalled": "未安装（最低 {{min}}）",
+			"verified": "已验证版本",
+			"unverified": "未验证版本",
+			"install": "安装",
+			"update": "更新",
+			"progress": "下载进度",
+			"installed": "已安装 {{version}}（{{at}}）",
+			"failed": "安装失败：{{error}}"
+		},
+		"sandbox": {
+			"title": "沙箱",
+			"user": "以系统账号 {{user}} 运行",
+			"sameUser": "与 orynd 同账号运行",
+			"switchUser": "专用账号",
+			"restrictPaths": "文件访问限制",
+			"restrictConnect": "出站连接限制"
+		},
+		"account": {
+			"title": "账号",
+			"noEmail": "Antigravity 账号",
+			"where": "凭据保存在控制面的 agy 目录里",
+			"signIn": "登录",
+			"signOut": "登出",
+			"signOutConfirm": "登出 Antigravity？",
+			"signOutBody": "会关闭全部会话，删除控制面上的登录凭据、会话记录与对账账本。之后各 orb 的模型列表里不再有 Antigravity。",
+			"state": {
+				"signed_out": "未登录",
+				"ok": "可用",
+				"reauth": "登录已过期",
+				"verification": "需要验证",
+				"suspended": "已被停用"
+			}
+		},
+		"banner": {
+			"reauth": {
+				"title": "Antigravity 登录已过期",
+				"body": "请重新登录；在此之前使用 Antigravity 模型的请求会失败并走回退链。"
+			},
+			"verification": {
+				"title": "Google 要求验证这个账号",
+				"body": "在 Google 的页面上完成验证后再继续使用；之后如仍不可用，请重新登录。",
+				"link": "打开验证页面"
+			},
+			"suspended": {
+				"title": "Antigravity 访问已被停用",
+				"body": "Google 以违反服务条款为由停用了这个账号的 Antigravity 访问。Oryn 已停止发起任何会话，重新登录前不会再试。"
+			}
+		},
+		"login": {
+			"title": "登录 Antigravity",
+			"step1": "点下面的链接，在你自己的浏览器里打开 Google 授权页。",
+			"step2": "用你的 Antigravity 账号授权，页面会显示一段授权码。",
+			"step3": "把授权码粘贴到下面并提交。授权码只交给 agy，不会被保存或显示。",
+			"starting": "正在准备授权地址…",
+			"open": "打开 Google 授权页",
+			"expires": "授权地址 {{at}} 前有效",
+			"code": "授权码",
+			"submit": "完成登录",
+			"restart": "取消上一次登录并重来"
+		},
+		"quota": {
+			"title": "额度",
+			"fetched": "更新于 {{at}}",
+			"refresh": "刷新额度",
+			"empty": "还没有额度数据。",
+			"signedOut": "登录后显示额度。",
+			"resets": "{{at}}重置",
+			"remaining": "{{name}} 剩余额度"
+		},
+		"models": {
+			"title": "模型",
+			"updated": "名单更新于 {{at}}",
+			"empty": "登录后显示 Antigravity 提供给这个账号的模型。",
+			"context": "上下文 {{n}}",
+			"efforts": "思考档位 {{list}}",
+			"hint": "这些模型以 antigravity 供应商出现在模型选择器里，可用于任意角色与回退链；费用记为 0。"
+		},
+		"options": {
+			"title": "选项",
+			"cloak": "改写提示词",
+			"cloakHint": "把系统提示词里已知会被上游拒绝的句子改写后再发出。",
+			"placementLabel": "系统提示词放置",
+			"placementHint": "首条用户消息兼容性更好",
+			"placement": {
+				"user": "首条用户消息（推荐）",
+				"append": "追加到 agy 的系统提示词"
+			}
+		},
+		"rules": {
+			"title": "追加的改写规则",
+			"none": "还没有追加的规则。",
+			"pattern": "匹配（正则）",
+			"replacement": "替换为",
+			"scopeLabel": "作用范围",
+			"scope": {
+				"system": "仅系统块",
+				"all": "全部内容"
+			},
+			"remove": "删除规则",
+			"add": "添加规则",
+			"discard": "放弃修改",
+			"builtin": "内置规则（{{n}} 条，只读）",
+			"deleted": "（删除）",
+			"hint": "匹配忽略大小写，词间空白宽松。规则在内置规则之后应用。"
+		},
+		"diag": {
+			"title": "诊断",
+			"denied": "被拒的出站主机",
+			"deniedNone": "没有。",
+			"deniedCount": "{{n}} 次，最近 {{at}}",
+			"rejected": "最近一次提示词被拒",
+			"rejectedNever": "没有。",
+			"lastError": "最近的错误",
+			"log": "agy 日志尾部"
+		},
+		"errors": {
+			"risk_ack_required": "启用前要先确认风险说明。",
+			"login_busy": "已有一次进行中的登录。",
+			"login_not_found": "这次登录已结束或已过期，请重新开始。",
+			"install_busy": "已有一次进行中的安装。",
+			"antigravity_unavailable": "本机暂不能运行 agy，先看「运行环境」里的原因。",
+			"invalid_rule": "有规则不是合法的正则表达式。"
 		}
 	},
 	"assistantComputer": {

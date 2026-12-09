@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -23,6 +24,11 @@ import (
 // 用户持有桌面控制时（deskcontrol.go），前门挂起 agent 的命令：普通 HTTP 请求在对接前等待，WebSocket 上
 // 客户端发出的每条数据消息（CDP 命令）在转发前等待，至多 CDPHold；超时后不转发，回一条 CDP 错误（HTTP 回 503）。
 // 刚因超时回过错误的连接上紧接着到来的命令直接回错误，不再逐条等待（一次突发至多挂起一个 CDPHold）。
+//
+// 新标签一律到前台：omp 的 browser 工具借用已有浏览器时以 `Target.createTarget {background: true}` 开标签（不抢用户
+// 正在看的标签），在 orb 桌面上这让 agent 的页面一直藏在启动时的 about:blank 后面：用户在 Desktop 面板里看不到，
+// 录屏（deskrecord.go）录到的也全是空白页，而 agent 经 CDP 截图看的是自己的标签，察觉不到。前门转发前去掉
+// 这条命令里的 background（forwardCDPCommands 只看不超过 cdpScanFrame 的单帧文本消息，CDP 命令远小于此）。
 
 // maxCDPConns 是前门的并发连接上限，超出直接关闭。
 const maxCDPConns = 64
@@ -37,6 +43,8 @@ const (
 	cdpFailFastWindow = time.Second
 	// cdpHeldErrorCode 是挂起超时时回给 agent 的 CDP 错误码（JSON-RPC 服务端错误区间）。
 	cdpHeldErrorCode = -32000
+	// cdpScanFrame 是转发前检查是否 Target.createTarget 的单帧上限；更大的消息原样流式转发。
+	cdpScanFrame = 4 << 10
 )
 
 const cdpHeldMessage = "Oryn: 用户已接管桌面，浏览器命令暂停执行。请稍后重试（用户交还后会收到通知），或先做与桌面无关的工作。"
@@ -325,6 +333,7 @@ func copyWSFrames(dst io.Writer, src io.Reader, wmu *sync.Mutex) error {
 // forwardCDPCommands 转发客户端的帧。控制帧与续帧直接转发；数据消息的首帧在用户持有控制时先挂起。
 func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWriter, wmu *sync.Mutex) error {
 	var failFastUntil time.Time
+	var scan []byte // 小文本帧的负载缓冲，逐帧复用
 	for {
 		h, err := readWSHeader(client)
 		if err != nil {
@@ -332,6 +341,16 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 		}
 		gated := (h.op == 1 || h.op == 2) && d.userHeld()
 		if !gated {
+			if h.op == 1 && h.fin && h.n <= cdpScanFrame {
+				scan = slices.Grow(scan[:0], int(h.n))[:h.n]
+				if _, err := io.ReadFull(client, scan); err != nil {
+					return err
+				}
+				if err := writeCommand(up, h, scan); err != nil {
+					return err
+				}
+				continue
+			}
 			if _, err := up.Write(h.raw); err != nil {
 				return err
 			}
@@ -360,7 +379,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 		if time.Now().Before(failFastUntil) || !d.waitUserRelease(ctx, d.ctlT.CDPHold) {
 			if !d.userHeld() {
 				// 恰好在超时的同时交还：照常转发
-				if err := writeFrame(up, h, payload); err != nil {
+				if err := writeCommand(up, h, payload); err != nil {
 					return err
 				}
 				continue
@@ -371,7 +390,7 @@ func (d *desktop) forwardCDPCommands(ctx context.Context, client, up io.ReadWrit
 			failFastUntil = time.Now().Add(cdpFailFastWindow)
 			continue
 		}
-		if err := writeFrame(up, h, payload); err != nil {
+		if err := writeCommand(up, h, payload); err != nil {
 			return err
 		}
 	}
@@ -383,6 +402,83 @@ func writeFrame(w io.Writer, h wsHeader, payload []byte) error {
 	}
 	_, err := w.Write(payload)
 	return err
+}
+
+// writeCommand 转发客户端的一个完整数据帧；是带 background: true 的 Target.createTarget 时改写成前台标签再发。
+func writeCommand(w io.Writer, h wsHeader, payload []byte) error {
+	if h.op == 1 && h.fin {
+		if frame := foregroundCreateTarget(h, payload); frame != nil {
+			_, err := w.Write(frame)
+			return err
+		}
+	}
+	return writeFrame(w, h, payload)
+}
+
+// maskPayload 按 RFC 6455 §5.3 用 mask 异或 b（原地；再做一次即还原）。
+func maskPayload(b []byte, mask [4]byte) {
+	for i := range b {
+		b[i] ^= mask[i%4]
+	}
+}
+
+// foregroundCreateTarget 在 payload（h 的负载，带掩码时是掩码后的字节）是 params.background 为 true 的
+// Target.createTarget 时，返回去掉 background 后重新编码的完整客户端帧（沿用原掩码键）；否则返回 nil。
+// 检查期间原地去掩码，返回前还原，payload 不变。
+func foregroundCreateTarget(h wsHeader, payload []byte) []byte {
+	if h.masked {
+		maskPayload(payload, h.mask)
+		defer maskPayload(payload, h.mask)
+	}
+	if !bytes.Contains(payload, []byte(`"Target.createTarget"`)) {
+		return nil
+	}
+	var cmd map[string]json.RawMessage
+	var params map[string]json.RawMessage
+	var method string
+	var background bool
+	if json.Unmarshal(payload, &cmd) != nil || json.Unmarshal(cmd["method"], &method) != nil || method != "Target.createTarget" ||
+		json.Unmarshal(cmd["params"], &params) != nil || json.Unmarshal(params["background"], &background) != nil || !background {
+		return nil
+	}
+	delete(params, "background")
+	p, err := json.Marshal(params)
+	if err != nil {
+		return nil
+	}
+	cmd["params"] = p
+	out, err := json.Marshal(cmd)
+	if err != nil {
+		return nil
+	}
+	return wsClientFrame(h, out)
+}
+
+// wsClientFrame 按 h 的首字节（FIN、操作码）与掩码键编码一个完整的客户端帧，负载 plain 是未掩码的字节。
+func wsClientFrame(h wsHeader, plain []byte) []byte {
+	out := []byte{h.raw[0]}
+	var mbit byte
+	if h.masked {
+		mbit = 0x80
+	}
+	switch n := len(plain); {
+	case n < 126:
+		out = append(out, mbit|byte(n))
+	case n <= 0xffff:
+		out = append(out, mbit|126, byte(n>>8), byte(n))
+	default:
+		out = append(out, mbit|127)
+		out = binary.BigEndian.AppendUint64(out, uint64(n))
+	}
+	if h.masked {
+		out = append(out, h.mask[:]...)
+	}
+	start := len(out)
+	out = append(out, plain...)
+	if h.masked {
+		maskPayload(out[start:], h.mask)
+	}
+	return out
 }
 
 // replyHeld 对一条被挂起超时的 CDP 命令回错误（同一 id / sessionId）；解析不出 id 时报错断开。

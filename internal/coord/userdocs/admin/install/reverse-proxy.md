@@ -26,8 +26,9 @@
 | WebSocket 升级 | `proxy_http_version 1.1`，透传 `Upgrade` 与 `Connection` 头 | WebSocket 与执行环境（orb）的 link 要用到 |
 | 长超时 | `proxy_read_timeout 3600s` | — |
 | 不缓冲 | `proxy_buffering off` | Portal 里的 WebSocket 与 SSE 需要 `Upgrade` 头与关闭缓冲 |
-| 请求体上限 | `client_max_body_size 600m` | `/git/` 以外的路径都用这个上限 |
+| 请求体上限 | `client_max_body_size 600m` | `/git/` 与附件上传以外的路径都用这个上限 |
 | `/git/` 不限请求体 | `location /git/` 里 `client_max_body_size 0` 与 `proxy_request_buffering off` | 你本机的 `git push` 与 Git LFS 上传经这里到达控制面，托管仓库不设大小上限。缺少这两项时，大推送会被 413 拒绝，或先整个缓冲到反代的磁盘上 |
+| 附件上传不限请求体 | `location = /api/v1/attachments` 里 `client_max_body_size 0` 与 `proxy_request_buffering off` | 单个附件的上限由控制面按 [`attachments.max_mb`](skill://oryn-docs/reference/config/orynd-yaml.md) 执行（缺省 1 GiB）。缺少这条时，超过 600 MiB 的附件会被反代以 413 拒绝 |
 | 公开路径直达 | `/api/v1/public/` 下不加 IP 白名单、Basic Auth 或单点登录 | 这些路径不需要登录，必须能从公网直接到达 |
 | 传来源 IP | `proxy_set_header X-Real-IP $remote_addr` | 控制面按来源 IP 限流公开入口。不传时所有调用方共用反代的回环地址，一起被限流 |
 | 泛域名透传 `Host`、不缓存 | 泛域名站点 `proxy_set_header Host $host`，`proxy_cache off` | 控制面按 `Host` 把请求分流到 Portal；Portal 的响应可能是所有者私有内容，鉴权由控制面逐请求判定 |
@@ -93,6 +94,21 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $oryn_connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
+
+    # 线程附件上传：单文件上限由控制面按 orynd.yaml 的 attachments.max_mb 执行（缺省 1 GiB），反代不限制这一个路径。
+    location = /api/v1/attachments {
+        client_max_body_size 0;
+        proxy_pass http://127.0.0.1:7600;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
@@ -165,7 +181,7 @@ server {
 
 | 项 | 值 |
 |---|---|
-| 主域名与泛域名的请求体上限 | 600m（`/git/` 不限） |
+| 主域名与泛域名的请求体上限 | 600m（`/git/` 与附件上传 `/api/v1/attachments` 不限） |
 | 入站 Webhook 请求体上限 | 64 KiB（由控制面执行） |
 | 读写超时 | 3600 秒 |
 | 停机环境可预览的单个文件 | 不超过 600 MiB |

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -83,21 +84,21 @@ func attachmentAPI(a db.Attachment) apigen.Attachment {
 	return apigen.Attachment{ID: a.ID, ThreadID: a.ThreadID, Name: a.Name, Mime: a.Mime, Size: a.Size, Sha256: a.Sha256, CreatedAt: a.CreatedAt}
 }
 
-// UploadAttachment 对应 `POST attachments?name=&threadId=`：请求体为原始字节（≤100MiB）。
+// UploadAttachment 对应 `POST attachments?name=&threadId=`：请求体为原始字节（上限 attachments.max_mb）。
 func (s *Server) UploadAttachment(w http.ResponseWriter, r *http.Request, params apigen.UploadAttachmentParams) {
 	svc, ok := s.attachmentsSvc(w)
 	if !ok {
 		return
 	}
-	if r.ContentLength > attachments.MaxBytes {
-		WriteError(w, http.StatusRequestEntityTooLarge, attachments.CodeTooLarge, "attachment exceeds 100MiB")
+	if r.ContentLength > svc.MaxBytes() {
+		WriteError(w, http.StatusRequestEntityTooLarge, attachments.CodeTooLarge, fmt.Sprintf("attachment exceeds %d bytes", svc.MaxBytes()))
 		return
 	}
 	var threadID string
 	if params.ThreadID != nil {
 		threadID = *params.ThreadID
 	}
-	a, err := svc.Upload(r.Context(), params.Name, threadID, http.MaxBytesReader(w, r.Body, attachments.MaxBytes))
+	a, err := svc.Upload(r.Context(), params.Name, threadID, http.MaxBytesReader(w, r.Body, svc.MaxBytes()))
 	if err != nil {
 		writeAttachErr(w, err)
 		return
@@ -105,6 +106,15 @@ func (s *Server) UploadAttachment(w http.ResponseWriter, r *http.Request, params
 	out := attachmentAPI(a)
 	s.fillPublicURLs(r.Context(), []*apigen.Attachment{&out})
 	WriteJSON(w, http.StatusCreated, out)
+}
+
+// GetAttachmentLimits 对应 `GET attachments/limits`：客户端上传前预检用的上限。
+func (s *Server) GetAttachmentLimits(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.attachmentsSvc(w)
+	if !ok {
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.AttachmentLimits{MaxBytes: svc.MaxBytes()})
 }
 
 // ListThreadAttachments 对应 `GET threads/{id}/attachments`。

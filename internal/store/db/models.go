@@ -51,6 +51,22 @@ type AgentAvatar struct {
 	UpdatedAt   int64   `json:"updatedAt"`
 }
 
+type AntigravitySetting struct {
+	ID              int64   `json:"id"`
+	Enabled         int64   `json:"enabled"`
+	RiskAckAt       *int64  `json:"riskAckAt"`
+	Cloak           int64   `json:"cloak"`
+	SystemPlacement string  `json:"systemPlacement"`
+	CloakRules      string  `json:"cloakRules"`
+	AccountState    string  `json:"accountState"`
+	AccountEmail    *string `json:"accountEmail"`
+	AccountDetail   *string `json:"accountDetail"`
+	Roster          string  `json:"roster"`
+	RosterAt        *int64  `json:"rosterAt"`
+	AgyVersion      *string `json:"agyVersion"`
+	UpdatedAt       int64   `json:"updatedAt"`
+}
+
 type Artifact struct {
 	ID        string  `json:"id"`
 	ProjectID *string `json:"projectId"`
@@ -772,6 +788,16 @@ type GithubRepoWatch struct {
 	EtagRuns     *string `json:"etagRuns"`
 	SinceAt      *int64  `json:"sinceAt"`
 	UpdatedAt    int64   `json:"updatedAt"`
+}
+
+type GithubSeen struct {
+	ThreadID string `json:"threadId"`
+	RepoID   int64  `json:"repoId"`
+	Number   int64  `json:"number"`
+	Key      string `json:"key"`
+	HeadSha  string `json:"headSha"`
+	Source   string `json:"source"`
+	SeenAt   int64  `json:"seenAt"`
 }
 
 type GithubSelfKey struct {

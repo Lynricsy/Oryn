@@ -60,7 +60,7 @@ func (h *fakeLibHost) Fetch(_ context.Context, orbID, path string) (io.ReadClose
 func (e *env) withLibrary() (*library.Service, *attachments.Service, *fakeLibHost) {
 	e.t.Helper()
 	dir := e.t.TempDir()
-	att, err := attachments.New(e.st, dir, nil)
+	att, err := attachments.New(e.st, dir, nil, 1<<30)
 	require.NoError(e.t, err)
 	e.th.SetAttachments(att)
 	lib, err := library.New(e.st, filepath.Join(dir, "lib"), att)

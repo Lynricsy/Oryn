@@ -1,7 +1,8 @@
 /**
- * 消息附件（M3 计划 5.4）：上传到控制面（`POST attachments`，原始字节，单文件 ≤100MiB），发消息时以
- * `orynAttachments` 携带 id，控制面投递进 orb 后在消息末尾追加 `<oryn-attachments>` 块。
- * 全局助手对话（M13）没有 orb：文件传进助手文件库（`POST assistant/files`），发消息时以 `orynFiles` 携带库文件 id。
+ * 消息附件（M3 计划 5.4）：上传到控制面（`POST attachments`，原始字节，单文件上限由 orynd.yaml 的
+ * `attachments.max_mb` 配置，经 `GET attachments/limits` 取得），发消息时以 `orynAttachments` 携带 id，
+ * 控制面投递进 orb 后在消息末尾追加 `<oryn-attachments>` 块。
+ * 全局助手对话（M13）没有 orb：文件传进助手文件库（`POST assistant/files`，单文件 ≤100MiB），发消息时以 `orynFiles` 携带库文件 id。
  */
 import { api, rawFetch, type Schemas, unwrap } from "../api/client";
 import { xhrUpload } from "./file-source";
@@ -9,10 +10,57 @@ import { xhrUpload } from "./file-source";
 export type Attachment = Schemas["Attachment"];
 export type AssistantFile = Schemas["AssistantFile"];
 
-/** 单个附件上限（服务端同样校验，超限 413 too_large）。 */
-export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+/** 助手文件库的单文件上限（与服务端 `library.MaxBytes` 一致，超限 413 too_large）。 */
+export const MAX_LIBRARY_FILE_BYTES = 100 * 1024 * 1024;
 /** 每条消息最多可带的附件数。 */
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
+
+/** 已取到的单个附件上限；null = 尚未取到或取失败。 */
+let maxBytes: number | null = null;
+let loading = false;
+
+/** 取单个附件上限（`GET attachments/limits`，取到后不再请求；失败时下次重试）。输入区挂上时预取。 */
+export function loadAttachmentLimits(): void {
+	if (maxBytes !== null || loading) return;
+	loading = true;
+	void unwrap(api.GET("/api/v1/attachments/limits"))
+		.then(
+			(r) => {
+				maxBytes = r.maxBytes;
+			},
+			() => undefined,
+		)
+		.finally(() => {
+			loading = false;
+		});
+}
+
+/** 服务端等 agent 就绪的上限（threads `Config.CallTimeout`）。 */
+const SERVER_READY_WAIT_MS = 2 * 60_000;
+/** 服务端附件投递的时限：基数 + 每 MiB 1 秒（与 internal/attachments 的 deliverBase / deliverMinRate 一致）。 */
+const SERVER_DELIVER_BASE_MS = 30 * 60_000;
+const SERVER_DELIVER_MS_PER_MIB = 1000;
+/** 附件入队后 agent 应答的余量（同 realtime 命令的默认时限）。 */
+const REPLY_MARGIN_MS = 120_000;
+
+/**
+ * 带线程附件的消息命令的应答时限（毫秒）。服务端先等 agent 就绪、再把附件投递进 orb，之后命令才入队、agent 才应答，
+ * 大附件在慢链路上远超 realtime 的默认 120 秒。时限覆盖服务端的全部上限：投递真失败时由服务端的失败应答结束，
+ * 客户端不会先于服务端报超时（随后命令却送达）。
+ */
+export function attachmentSendTimeoutMs(totalBytes: number): number {
+	return (
+		SERVER_READY_WAIT_MS +
+		SERVER_DELIVER_BASE_MS +
+		Math.ceil(totalBytes / (1024 * 1024)) * SERVER_DELIVER_MS_PER_MIB +
+		REPLY_MARGIN_MS
+	);
+}
+
+/** 已取到的单个附件上限；null 时客户端不预检，由服务端校验（超限 413 too_large）。 */
+export function attachmentMaxBytes(): number | null {
+	return maxBytes;
+}
 
 export interface UploadOptions {
 	/** 直接绑定到该线程（线程输入区）；缺省 = 暂不绑定（新建线程框，随 `POST threads` 绑定）。 */

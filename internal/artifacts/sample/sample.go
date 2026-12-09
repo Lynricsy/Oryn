@@ -70,6 +70,9 @@ type Config struct {
 	// Run 运行一次 omp RPC：home 是临时 HOME（渲染后的配置在 AgentDir(home) 下），stdin / stdout 是 RPC 的两端。
 	// 必须在 ctx 结束时尽快返回，返回前不再写 stdout。nil = 以从零构造的环境变量运行 OmpPath（测试可替换）。
 	Run func(ctx context.Context, home string, stdin io.Reader, stdout io.Writer) error
+	// Builtins 返回控制面内置的模型 provider（M50），渲染 models.yml 时注入；Antigravity 返回内置网关。nil = 没有。
+	Builtins    func() []agentcfg.BuiltinProvider
+	Antigravity func() http.Handler
 }
 
 // Sampler 执行页面的问题，并发安全。
@@ -166,13 +169,17 @@ func (s *Sampler) serveConfig(home string) (*http.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("监听 egress 代理: %w", err)
 	}
-	rendered, err := agentcfg.RenderAt(files, s.res, ln.Addr().String())
+	var builtins []agentcfg.BuiltinProvider
+	if s.cfg.Builtins != nil {
+		builtins = s.cfg.Builtins()
+	}
+	rendered, err := agentcfg.RenderWith(files, s.res, agentcfg.RenderOptions{EgressAddr: ln.Addr().String(), Builtins: builtins})
 	if err != nil {
 		_ = ln.Close()
 		return nil, err
 	}
 	srv := &http.Server{
-		Handler:           egress.NewHandler(egressID, policyResolver{resolver: s.res, routes: rendered.Routes, consent: s.cfg.Consent}),
+		Handler:           egress.NewHandler(egressID, policyResolver{resolver: s.res, routes: rendered.Routes, consent: s.cfg.Consent, agy: s.cfg.Antigravity}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -215,6 +222,15 @@ type policyResolver struct {
 	egress.NoHostedGit  // 没有托管仓库通道
 	routes              map[string]egress.Route
 	consent             aiconsent.Checker
+	agy                 func() http.Handler
+}
+
+// Antigravity 实现 egress.AntigravityLookup（M50）。
+func (p policyResolver) Antigravity() http.Handler {
+	if p.agy == nil {
+		return nil
+	}
+	return p.agy()
 }
 
 func (p policyResolver) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }

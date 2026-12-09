@@ -1237,7 +1237,7 @@
 	},
 	"orbSwap": {
 		"menu": "Change orb…",
-		"change": "Change…",
+		"change": "{{type}}: Change orb…",
 		"blocked": {
 			"noOrb": "This thread has no orb",
 			"runner": "Runners can't change size",
@@ -1983,6 +1983,7 @@
 		"bots": "Bots",
 		"assistant-gate": "Gate",
 		"agent-models": "Models & roles",
+		"antigravity": "Antigravity",
 		"agent-subagents": "Subagents",
 		"agent-instructions": "Skills & instructions",
 		"agent-extensions": "Extensions & tools",
@@ -2016,6 +2017,7 @@
 			"bots": "bots dedicated primary bot new archive identity title persona avatar skills notes main conversation 专职",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色",
+			"antigravity": "antigravity agy gemini subscription model provider sign in quota rewrite risk google",
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
 			"agent-extensions": "extensions tools hooks plugins crash auto-resume recovery 扩展",
@@ -3815,6 +3817,7 @@
 		"followsThread": "Kept as long as the thread",
 		"hint": "Send a message to restore onto a new orb. Files ignored by .gitignore and system packages aren't in the backup.",
 		"reclaimAt": "Saved and released at {{time}} if still idle",
+		"reclaimShort": "Releases {{time}}",
 		"held": "Sends after restore",
 		"failedReason": "Reason: {{reason}}",
 		"restoreFail": {
@@ -4368,7 +4371,9 @@
 				"queued": "queued",
 				"waiting": "waiting",
 				"pending": "pending",
-				"completed": "completed"
+				"completed": "completed",
+				"error": "error",
+				"stale": "stale"
 			},
 			"archived": "archived",
 			"fork": "fork",
@@ -4379,7 +4384,68 @@
 			"logUnavailable": "{{title}}: log unavailable",
 			"reused": "reused",
 			"created": "Created #{{n}}",
-			"openOnGithub": "Open on GitHub"
+			"openOnGithub": "Open on GitHub",
+			"ci": {
+				"currentPr": "current PR",
+				"outcome": {
+					"waiting": "waiting",
+					"success": "all passed",
+					"failure": "failed",
+					"none": "no checks",
+					"timeout": "timed out",
+					"aborted": "aborted",
+					"merged": "PR merged",
+					"closed": "PR closed",
+					"headChanged": "head changed"
+				},
+				"note": {
+					"timeout": "Stopped waiting at the time limit; some checks are still running.",
+					"aborted": "Waiting was aborted; checks may still be running.",
+					"merged": "The PR was merged; stopped waiting.",
+					"closed": "The PR was closed; stopped waiting.",
+					"headChanged": "New commits were pushed, so these results are stale; CI for the new head needs a fresh wait."
+				},
+				"waited": "waited {{duration}}",
+				"ranFor": "running {{duration}}",
+				"minutes_one": "{{count}} minute",
+				"minutes_other": "{{count}} minutes",
+				"progress": "{{done}} of {{total}} checks finished",
+				"count": {
+					"success_one": "{{count}} passed",
+					"success_other": "{{count}} passed",
+					"failure_one": "{{count}} failed",
+					"failure_other": "{{count}} failed",
+					"inProgress_one": "{{count}} in progress",
+					"inProgress_other": "{{count}} in progress",
+					"queued_one": "{{count}} queued",
+					"queued_other": "{{count}} queued",
+					"skipped_one": "{{count}} skipped",
+					"skipped_other": "{{count}} skipped",
+					"neutral_one": "{{count}} neutral",
+					"neutral_other": "{{count}} neutral"
+				},
+				"noChecks": "This commit has no checks",
+				"noChecksYet": "Waiting for checks to appear…",
+				"showPassed_one": "Show {{count}} more passed or skipped check",
+				"showPassed_other": "Show {{count}} more passed or skipped checks",
+				"hidePassed": "Hide passed checks",
+				"logs": "Failure logs",
+				"logTruncated": "Log is long; showing the end only",
+				"fullLog": "Full log",
+				"noLog": "No log attached; view it on GitHub",
+				"ack": {
+					"ids_one": "{{count}} check",
+					"ids_other": "{{count}} checks",
+					"recorded": "Recorded",
+					"ignored": "Ignored",
+					"ignoredHint": "not a completed, failed check on the current head",
+					"recordedCount_one": "{{count}} recorded",
+					"recordedCount_other": "{{count}} recorded",
+					"ignoredCount_one": "{{count}} ignored",
+					"ignoredCount_other": "{{count}} ignored",
+					"none": "Nothing to record"
+				}
+			}
 		},
 		"browser": {
 			"action": {
@@ -6927,6 +6993,8 @@
 			"api_call": "API operation",
 			"follow_topic": "Added a follow-up topic",
 			"add_todo": "Added a project todo",
+			"edit_todo": "Corrected a project todo it added",
+			"remove_todo": "Withdrew a project todo it added",
 			"add_item": "Created an item",
 			"update_item": "Updated an item",
 			"update_profile": "Changed its own identity",
@@ -7177,6 +7245,7 @@
 		"label": "Main navigation",
 		"threads": "Threads",
 		"assistant": "Assistant",
+		"bots": "Bots",
 		"projects": "Projects",
 		"more": "More"
 	},
@@ -7710,6 +7779,7 @@
 	"bots": {
 		"unnamed": "Unnamed bot",
 		"switcher": "Switch bot",
+		"manage": "Manage bots",
 		"mainFailed": "Couldn't open this bot's main conversation",
 		"identityTitle": "Identity",
 		"identityHint": "Shown on this bot's main conversation, on its turns and in the bot switcher in the sidebar. Use the persona to describe its job and style.",
@@ -7731,7 +7801,7 @@
 		"optional": "Optional",
 		"personaPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
 		"listTitle": "Bots",
-		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them at the top of the Assistant section.",
+		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar strip at the top of the Bots sidebar.",
 		"archivedTitle": "Archived ({{n}})",
 		"showArchived": "Show",
 		"hideArchived": "Hide",
@@ -8980,6 +9050,148 @@
 			"hint": "This card closes on its own once you approve on the authorization server.",
 			"go": "Authorize",
 			"done": "I'm done"
+		}
+	},
+	"antigravity": {
+		"intro": "Use your Antigravity subscription as a regular model provider: Oryn runs agy in a sandbox on the control plane and exposes it to every orb's model list through an OpenAI-compatible endpoint. Sign-in credentials stay on the control plane and never reach an orb.",
+		"risk": {
+			"title": "Risk notice",
+			"body": "Section 6 (b) of the Antigravity additional terms forbids repurposing the Antigravity harness as a raw model proxy for an external agent loop, which is exactly what this feature does. Google staff have twice said similar integrations are not permitted. If it is judged a violation, your Antigravity access may be suspended (with one appeal; the rest of your Google account is unaffected).",
+			"quoteTitle": "Antigravity additional terms, section 6 (original text)",
+			"advice": "Do not use an account you cannot afford to lose. If the account is suspended, Oryn stops starting sessions immediately and tells you here.",
+			"ack": "I have read the terms above and understand this may get my Antigravity access suspended; enable it anyway.",
+			"ackAt": "Acknowledged {{at}}"
+		},
+		"enable": "Enable Antigravity models",
+		"enableHint": "Once enabled and signed in, Antigravity appears as a model provider in every orb's model list (running agents need a restart).",
+		"enableNeedsAck": "Acknowledge the risk notice above first.",
+		"runtime": {
+			"title": "Runtime",
+			"sessions": "Sessions {{n}} / {{max}}",
+			"unavailable": "agy cannot run on this host yet",
+			"managed": "Installed by Oryn",
+			"notInstalled": "Not installed (minimum {{min}})",
+			"verified": "Verified version",
+			"unverified": "Unverified version",
+			"install": "Install",
+			"update": "Update",
+			"progress": "Download progress",
+			"installed": "Installed {{version}} ({{at}})",
+			"failed": "Install failed: {{error}}"
+		},
+		"sandbox": {
+			"title": "Sandbox",
+			"user": "Runs as system user {{user}}",
+			"sameUser": "Runs as the same user as orynd",
+			"switchUser": "Dedicated user",
+			"restrictPaths": "File access limits",
+			"restrictConnect": "Outbound connection limits"
+		},
+		"account": {
+			"title": "Account",
+			"noEmail": "Antigravity account",
+			"where": "Credentials are kept in agy's directory on the control plane",
+			"signIn": "Sign in",
+			"signOut": "Sign out",
+			"signOutConfirm": "Sign out of Antigravity?",
+			"signOutBody": "All sessions are closed and the sign-in credentials, session history and ledgers on the control plane are deleted. Antigravity then disappears from every orb's model list.",
+			"state": {
+				"signed_out": "Signed out",
+				"ok": "Ready",
+				"reauth": "Sign-in expired",
+				"verification": "Verification required",
+				"suspended": "Suspended"
+			}
+		},
+		"banner": {
+			"reauth": {
+				"title": "Antigravity sign-in expired",
+				"body": "Sign in again; until then requests to Antigravity models fail and fall back."
+			},
+			"verification": {
+				"title": "Google requires verifying this account",
+				"body": "Finish verification on Google's page before continuing; sign in again if it still does not work.",
+				"link": "Open verification page"
+			},
+			"suspended": {
+				"title": "Antigravity access suspended",
+				"body": "Google suspended Antigravity access for this account citing its terms of service. Oryn has stopped starting sessions and will not retry until you sign in again."
+			}
+		},
+		"login": {
+			"title": "Sign in to Antigravity",
+			"step1": "Open the link below to show Google's authorization page in your own browser.",
+			"step2": "Authorize with your Antigravity account; the page shows an authorization code.",
+			"step3": "Paste the code below and submit. It is passed only to agy and never stored or shown.",
+			"starting": "Preparing the authorization link…",
+			"open": "Open Google authorization page",
+			"expires": "Link valid until {{at}}",
+			"code": "Authorization code",
+			"submit": "Finish sign-in",
+			"restart": "Cancel the previous sign-in and start over"
+		},
+		"quota": {
+			"title": "Quota",
+			"fetched": "Updated {{at}}",
+			"refresh": "Refresh quota",
+			"empty": "No quota data yet.",
+			"signedOut": "Sign in to see quota.",
+			"resets": "Resets {{at}}",
+			"remaining": "{{name}} remaining"
+		},
+		"models": {
+			"title": "Models",
+			"updated": "List updated {{at}}",
+			"empty": "Sign in to see the models Antigravity offers this account.",
+			"context": "{{n}} context",
+			"efforts": "Thinking {{list}}",
+			"hint": "These models appear under the antigravity provider in the model picker and work in any role and fallback chain; cost is recorded as 0."
+		},
+		"options": {
+			"title": "Options",
+			"cloak": "Rewrite prompts",
+			"cloakHint": "Rewrite sentences in the system prompt that upstream is known to reject before sending.",
+			"placementLabel": "System prompt placement",
+			"placementHint": "First user message is more compatible",
+			"placement": {
+				"user": "First user message (recommended)",
+				"append": "Append to agy's system prompt"
+			}
+		},
+		"rules": {
+			"title": "Additional rewrite rules",
+			"none": "No additional rules.",
+			"pattern": "Match (regex)",
+			"replacement": "Replace with",
+			"scopeLabel": "Scope",
+			"scope": {
+				"system": "System block only",
+				"all": "All content"
+			},
+			"remove": "Remove rule",
+			"add": "Add rule",
+			"discard": "Discard changes",
+			"builtin": "Built-in rules ({{n}}, read-only)",
+			"deleted": "(removed)",
+			"hint": "Matching ignores case and tolerates extra whitespace between words. Rules apply after the built-in ones."
+		},
+		"diag": {
+			"title": "Diagnostics",
+			"denied": "Denied outbound hosts",
+			"deniedNone": "None.",
+			"deniedCount": "{{n}} times, last {{at}}",
+			"rejected": "Last rejected prompt",
+			"rejectedNever": "Never.",
+			"lastError": "Last error",
+			"log": "agy log tail"
+		},
+		"errors": {
+			"risk_ack_required": "Acknowledge the risk notice before enabling.",
+			"login_busy": "A sign-in is already in progress.",
+			"login_not_found": "This sign-in has ended or expired; start again.",
+			"install_busy": "An install is already in progress.",
+			"antigravity_unavailable": "agy cannot run on this host yet; see Runtime for the reason.",
+			"invalid_rule": "A rule is not a valid regular expression."
 		}
 	},
 	"assistantComputer": {

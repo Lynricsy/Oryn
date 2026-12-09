@@ -146,6 +146,108 @@ func (e AiDataPurpose) Valid() bool {
 	}
 }
 
+// Defines values for AntigravityAccountState.
+const (
+	AntigravityOk           AntigravityAccountState = "ok"
+	AntigravityReauth       AntigravityAccountState = "reauth"
+	AntigravitySignedOut    AntigravityAccountState = "signed_out"
+	AntigravitySuspended    AntigravityAccountState = "suspended"
+	AntigravityVerification AntigravityAccountState = "verification"
+)
+
+// Valid indicates whether the value is a known member of the AntigravityAccountState enum.
+func (e AntigravityAccountState) Valid() bool {
+	switch e {
+	case AntigravityOk:
+		return true
+	case AntigravityReauth:
+		return true
+	case AntigravitySignedOut:
+		return true
+	case AntigravitySuspended:
+		return true
+	case AntigravityVerification:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AntigravityCloakRuleScope.
+const (
+	AntigravityScopeAll    AntigravityCloakRuleScope = "all"
+	AntigravityScopeSystem AntigravityCloakRuleScope = "system"
+)
+
+// Valid indicates whether the value is a known member of the AntigravityCloakRuleScope enum.
+func (e AntigravityCloakRuleScope) Valid() bool {
+	switch e {
+	case AntigravityScopeAll:
+		return true
+	case AntigravityScopeSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AntigravityInstallJobState.
+const (
+	AntigravityInstallDone    AntigravityInstallJobState = "done"
+	AntigravityInstallFailed  AntigravityInstallJobState = "failed"
+	AntigravityInstallRunning AntigravityInstallJobState = "running"
+)
+
+// Valid indicates whether the value is a known member of the AntigravityInstallJobState enum.
+func (e AntigravityInstallJobState) Valid() bool {
+	switch e {
+	case AntigravityInstallDone:
+		return true
+	case AntigravityInstallFailed:
+		return true
+	case AntigravityInstallRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AntigravityModelInput.
+const (
+	AntigravityInputImage AntigravityModelInput = "image"
+	AntigravityInputText  AntigravityModelInput = "text"
+)
+
+// Valid indicates whether the value is a known member of the AntigravityModelInput enum.
+func (e AntigravityModelInput) Valid() bool {
+	switch e {
+	case AntigravityInputImage:
+		return true
+	case AntigravityInputText:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AntigravityPlacement.
+const (
+	AntigravityPlacementAppend AntigravityPlacement = "append"
+	AntigravityPlacementUser   AntigravityPlacement = "user"
+)
+
+// Valid indicates whether the value is a known member of the AntigravityPlacement enum.
+func (e AntigravityPlacement) Valid() bool {
+	switch e {
+	case AntigravityPlacementAppend:
+		return true
+	case AntigravityPlacementUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ArtifactAccess.
 const (
 	ArtifactAccessCode    ArtifactAccess = "code"
@@ -707,12 +809,14 @@ const (
 	ActionDeleteSpace         AutomationActionAction = "delete_space"
 	ActionDeleteThread        AutomationActionAction = "delete_thread"
 	ActionDeleteTrigger       AutomationActionAction = "delete_trigger"
+	ActionEditTodo            AutomationActionAction = "edit_todo"
 	ActionFollowTopic         AutomationActionAction = "follow_topic"
 	ActionForkThread          AutomationActionAction = "fork_thread"
 	ActionGateReview          AutomationActionAction = "gate_review"
 	ActionPauseOrb            AutomationActionAction = "pause_orb"
 	ActionPublishArtifact     AutomationActionAction = "publish_artifact"
 	ActionPutThreadFile       AutomationActionAction = "put_thread_file"
+	ActionRemoveTodo          AutomationActionAction = "remove_todo"
 	ActionRevokeShare         AutomationActionAction = "revoke_share"
 	ActionSendMessage         AutomationActionAction = "send_message"
 	ActionSetBoxAppVisibility AutomationActionAction = "set_box_app_visibility"
@@ -780,6 +884,8 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionDeleteTrigger:
 		return true
+	case ActionEditTodo:
+		return true
 	case ActionFollowTopic:
 		return true
 	case ActionForkThread:
@@ -791,6 +897,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionPublishArtifact:
 		return true
 	case ActionPutThreadFile:
+		return true
+	case ActionRemoveTodo:
 		return true
 	case ActionRevokeShare:
 		return true
@@ -2500,7 +2608,9 @@ const (
 	MethodThreadPull          LinkCtlMethod = "thread.pull"
 	MethodThreadSend          LinkCtlMethod = "thread.send"
 	MethodTodoAdd             LinkCtlMethod = "todo.add"
+	MethodTodoEdit            LinkCtlMethod = "todo.edit"
 	MethodTodoList            LinkCtlMethod = "todo.list"
+	MethodTodoRemove          LinkCtlMethod = "todo.remove"
 	MethodWorktreeAdd         LinkCtlMethod = "worktree.add"
 	MethodWorktreeRemove      LinkCtlMethod = "worktree.remove"
 )
@@ -2616,7 +2726,11 @@ func (e LinkCtlMethod) Valid() bool {
 		return true
 	case MethodTodoAdd:
 		return true
+	case MethodTodoEdit:
+		return true
 	case MethodTodoList:
+		return true
+	case MethodTodoRemove:
 		return true
 	case MethodWorktreeAdd:
 		return true
@@ -7460,6 +7574,235 @@ type AiDataRecipient struct {
 	Purposes []AiDataPurpose `json:"purposes"`
 }
 
+// AntigravityAccount defines model for AntigravityAccount.
+type AntigravityAccount struct {
+	// Detail `verification` 时是验证链接，`suspended` 时是停用原文
+	Detail *string `json:"detail,omitempty"`
+	Email  *string `json:"email,omitempty"`
+
+	// State Antigravity 账号状态（M50）：`signed_out` 没登录或已登出；`ok` 可用；`reauth` 登录过期；`verification` Google 要求验证
+	// （`detail` 是验证链接）；`suspended` 被停用，重新登录前不再起任何会话
+	State AntigravityAccountState `json:"state"`
+}
+
+// AntigravityAccountState Antigravity 账号状态（M50）：`signed_out` 没登录或已登出；`ok` 可用；`reauth` 登录过期；`verification` Google 要求验证
+// （`detail` 是验证链接）；`suspended` 被停用，重新登录前不再起任何会话
+type AntigravityAccountState string
+
+// AntigravityBinary `agy` 二进制
+type AntigravityBinary struct {
+	// Install 一次 `agy` 安装或更新
+	Install *AntigravityInstallJob `json:"install,omitempty"`
+
+	// Managed 由 Oryn 安装在 `<dir>/bin` 下；为假时来自 `antigravity.agy_path`
+	Managed bool `json:"managed"`
+
+	// MinVersion 最低支持版本
+	MinVersion string `json:"minVersion"`
+
+	// Path 空 = 没装
+	Path *string `json:"path,omitempty"`
+
+	// Verified 在验证过的版本区间内
+	Verified bool    `json:"verified"`
+	Version  *string `json:"version,omitempty"`
+}
+
+// AntigravityCloakRule 一条句子级改写规则（`pattern` 是 Go 正则，匹配时忽略大小写、词间空白宽松）
+type AntigravityCloakRule struct {
+	ID          string `json:"id"`
+	Pattern     string `json:"pattern"`
+	Replacement string `json:"replacement"`
+
+	// Scope `system` 只改系统块；`all` 系统块、用户轮次与历史都改
+	Scope AntigravityCloakRuleScope `json:"scope"`
+}
+
+// AntigravityCloakRuleScope `system` 只改系统块；`all` 系统块、用户轮次与历史都改
+type AntigravityCloakRuleScope string
+
+// AntigravityDeniedHost defines model for AntigravityDeniedHost.
+type AntigravityDeniedHost struct {
+	Count int    `json:"count"`
+	Host  string `json:"host"`
+
+	// LastAt UTC 毫秒时间戳
+	LastAt TimestampMs `json:"lastAt"`
+}
+
+// AntigravityDiagnostics defines model for AntigravityDiagnostics.
+type AntigravityDiagnostics struct {
+	// DeniedHosts `agy` 出口代理拒绝过的主机
+	DeniedHosts []AntigravityDeniedHost `json:"deniedHosts"`
+	LastError   *string                 `json:"lastError,omitempty"`
+
+	// LastPromptRejectedAt UTC 毫秒时间戳
+	LastPromptRejectedAt *TimestampMs `json:"lastPromptRejectedAt,omitempty"`
+
+	// LogTail `agy` 的 stderr 与 acp.log 尾部
+	LogTail *string `json:"logTail,omitempty"`
+}
+
+// AntigravityInstallJob 一次 `agy` 安装或更新
+type AntigravityInstallJob struct {
+	// Downloaded 已下载字节数
+	Downloaded int64   `json:"downloaded"`
+	Error      *string `json:"error,omitempty"`
+
+	// FinishedAt UTC 毫秒时间戳
+	FinishedAt *TimestampMs `json:"finishedAt,omitempty"`
+
+	// StartedAt UTC 毫秒时间戳
+	StartedAt TimestampMs                `json:"startedAt"`
+	State     AntigravityInstallJobState `json:"state"`
+
+	// Total 总字节数；0 = 未知
+	Total   int64   `json:"total"`
+	Version *string `json:"version,omitempty"`
+}
+
+// AntigravityInstallJobState defines model for AntigravityInstallJob.State.
+type AntigravityInstallJobState string
+
+// AntigravityLoginCodeInput defines model for AntigravityLoginCodeInput.
+type AntigravityLoginCodeInput struct {
+	// Code Google 授权页给出的授权码
+	Code string `json:"code"`
+}
+
+// AntigravityLoginStart defines model for AntigravityLoginStart.
+type AntigravityLoginStart struct {
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt TimestampMs `json:"expiresAt"`
+	LoginID   string      `json:"loginId"`
+
+	// URL Google 授权地址（在主人自己的浏览器里打开）
+	URL string `json:"url"`
+}
+
+// AntigravityModel 名单里的一个模型
+type AntigravityModel struct {
+	ContextWindow int     `json:"contextWindow"`
+	DefaultEffort *string `json:"defaultEffort,omitempty"`
+
+	// Efforts 思考档位；省略 = 不支持
+	Efforts   []string                `json:"efforts,omitempty"`
+	ID        string                  `json:"id"`
+	Input     []AntigravityModelInput `json:"input"`
+	MaxTokens int                     `json:"maxTokens"`
+	Name      string                  `json:"name"`
+}
+
+// AntigravityModelInput defines model for AntigravityModel.Input.
+type AntigravityModelInput string
+
+// AntigravityPlacement 系统提示词的放置方式：`user` 首条用户消息里的 `<external_system_instructions>`；`append` 追加到 agy 的系统提示词
+type AntigravityPlacement string
+
+// AntigravityQuota defines model for AntigravityQuota.
+type AntigravityQuota struct {
+	// Error 最近一次查询失败的原因
+	Error *string `json:"error,omitempty"`
+
+	// FetchedAt UTC 毫秒时间戳
+	FetchedAt TimestampMs             `json:"fetchedAt"`
+	Groups    []AntigravityQuotaGroup `json:"groups"`
+}
+
+// AntigravityQuotaBucket defines model for AntigravityQuotaBucket.
+type AntigravityQuotaBucket struct {
+	Disabled          bool    `json:"disabled"`
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	RemainingFraction float64 `json:"remainingFraction"`
+
+	// ResetTime UTC 毫秒时间戳
+	ResetTime *TimestampMs `json:"resetTime,omitempty"`
+	Window    *string      `json:"window,omitempty"`
+}
+
+// AntigravityQuotaGroup defines model for AntigravityQuotaGroup.
+type AntigravityQuotaGroup struct {
+	Buckets []AntigravityQuotaBucket `json:"buckets"`
+	Name    string                   `json:"name"`
+}
+
+// AntigravitySandbox 本机对 `agy` 的隔离能力报告
+type AntigravitySandbox struct {
+	LandlockAbi int      `json:"landlockAbi"`
+	Notes       []string `json:"notes,omitempty"`
+
+	// RestrictConnect Landlock 出站连接限制生效
+	RestrictConnect bool `json:"restrictConnect"`
+
+	// RestrictPaths Landlock 文件访问限制生效
+	RestrictPaths bool `json:"restrictPaths"`
+	SwitchUser    bool `json:"switchUser"`
+
+	// User `agy` 运行的系统账号；省略 = 与 orynd 同账号
+	User *string `json:"user,omitempty"`
+}
+
+// AntigravitySettings defines model for AntigravitySettings.
+type AntigravitySettings struct {
+	// BuiltinRules 内置规则（只读）
+	BuiltinRules []AntigravityCloakRule `json:"builtinRules"`
+
+	// Cloak 改写表开关
+	Cloak bool `json:"cloak"`
+
+	// CloakRules 主人追加的规则
+	CloakRules []AntigravityCloakRule `json:"cloakRules"`
+
+	// SystemPlacement 系统提示词的放置方式：`user` 首条用户消息里的 `<external_system_instructions>`；`append` 追加到 agy 的系统提示词
+	SystemPlacement AntigravityPlacement `json:"systemPlacement"`
+}
+
+// AntigravitySettingsPatch 省略的字段不改
+type AntigravitySettingsPatch struct {
+	// AcknowledgeRisk `true` 记录风险确认时刻；`false` 清除确认并同时停用
+	AcknowledgeRisk *bool `json:"acknowledgeRisk,omitempty"`
+	Cloak           *bool `json:"cloak,omitempty"`
+
+	// CloakRules 整体替换主人追加的规则
+	CloakRules []AntigravityCloakRule `json:"cloakRules,omitempty"`
+	Enabled    *bool                  `json:"enabled,omitempty"`
+
+	// SystemPlacement 系统提示词的放置方式：`user` 首条用户消息里的 `<external_system_instructions>`；`append` 追加到 agy 的系统提示词
+	SystemPlacement *AntigravityPlacement `json:"systemPlacement,omitempty"`
+}
+
+// AntigravityStatus Antigravity 订阅模型供应商的状态（M50）
+type AntigravityStatus struct {
+	Account        AntigravityAccount `json:"account"`
+	ActiveSessions int                `json:"activeSessions"`
+
+	// Available 本机能否运行 `agy`
+	Available bool `json:"available"`
+
+	// Binary `agy` 二进制
+	Binary      AntigravityBinary      `json:"binary"`
+	Diagnostics AntigravityDiagnostics `json:"diagnostics"`
+	Enabled     bool                   `json:"enabled"`
+
+	// LoginID 非空时有一次进行中的登录
+	LoginID     *string            `json:"loginId,omitempty"`
+	MaxSessions int                `json:"maxSessions"`
+	Models      []AntigravityModel `json:"models"`
+	Quota       *AntigravityQuota  `json:"quota,omitempty"`
+
+	// RiskAckAt UTC 毫秒时间戳
+	RiskAckAt *TimestampMs `json:"riskAckAt,omitempty"`
+
+	// RosterAt UTC 毫秒时间戳
+	RosterAt *TimestampMs `json:"rosterAt,omitempty"`
+
+	// Sandbox 本机对 `agy` 的隔离能力报告
+	Sandbox           AntigravitySandbox  `json:"sandbox"`
+	Settings          AntigravitySettings `json:"settings"`
+	UnavailableReason *string             `json:"unavailableReason,omitempty"`
+}
+
 // AppSessionCode App 会话一次性码（M6）；以 `GET /auth/app?code=…&next=…` 兑换
 type AppSessionCode struct {
 	// Code `oac_…`，只能兑换一次
@@ -8576,6 +8919,12 @@ type Attachment struct {
 
 // AttachmentID `att_<ulid>`
 type AttachmentID = string
+
+// AttachmentLimits defines model for AttachmentLimits.
+type AttachmentLimits struct {
+	// MaxBytes 单个附件的字节上限（orynd.yaml 的 `attachments.max_mb` × 1 MiB，缺省 1 GiB）
+	MaxBytes int64 `json:"maxBytes"`
+}
 
 // AttachmentList defines model for AttachmentList.
 type AttachmentList struct {
@@ -11900,7 +12249,7 @@ type LinkCtlGithubCallParams struct {
 	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
 	ThreadID ThreadID `json:"threadId"`
 
-	// Tool 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`）
+	// Tool 工具名（`github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`、`github_ci_status`、`github_ci_ack`）
 	Tool string `json:"tool"`
 }
 
@@ -12054,8 +12403,9 @@ type LinkCtlLibrarySyncResult struct {
 // `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 // `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 // 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 // `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 // `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 // `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12100,8 +12450,9 @@ type LinkCtlNotification struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-	// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-	// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12316,8 +12667,9 @@ type LinkCtlRequest struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
-	// `todo.list`、`todo.add`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlTodoListParams` /
-	// `LinkCtlTodoAddParams`，结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
+	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock` 转来，参数
+	// `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams`，结果 `LinkCtlTodoListResult` /
+	// `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult`；只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
 	// `LinkCtlComputerStartParams` / `LinkCtlComputerCallParams` / `LinkCtlComputerCancelParams` / 无参数，结果分别为
 	// `LinkCtlComputerStartResult` / `LinkCtlComputerCallResult` / `LinkCtlOkResult` / `LinkCtlOkResult`；只在 hello 含 `computer` 时发送，
@@ -12810,6 +13162,28 @@ type LinkCtlTodoAddResult struct {
 	Todo ProjectTodo `json:"todo"`
 }
 
+// LinkCtlTodoEditParams orbd→orynd：改调用方线程自己登记的一条待办的文本。只限 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且还没有线程承接的待办，
+// 其余 → `forbidden`（勾选、删除与改别人登记的待办由主人决定）；不存在 → `not_found`。来源线程按声明的 `threadId` 匹配，
+// 控制面只校验它属于发起 link 的 orb：防误改，同一 orb 的线程之间不是安全边界。与 `todo.remove` 合计每线程 10 次 / 10 分钟、
+// 40 次 / 24 小时，超出 → `rate_limited`。
+type LinkCtlTodoEditParams struct {
+	Text string `json:"text"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// TodoID `ptd_<ulid>`
+	TodoID ProjectTodoID `json:"todoId"`
+}
+
+// LinkCtlTodoEditResult defines model for LinkCtlTodoEditResult.
+type LinkCtlTodoEditResult struct {
+	// Todo 一条项目待办（属于项目，不属于任何线程）
+	Todo ProjectTodo `json:"todo"`
+}
+
 // LinkCtlTodoListParams orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。
 type LinkCtlTodoListParams struct {
 	// ThreadID `T-<uuidv7>`
@@ -12821,6 +13195,17 @@ type LinkCtlTodoListParams struct {
 // LinkCtlTodoListResult defines model for LinkCtlTodoListResult.
 type LinkCtlTodoListResult struct {
 	Todos []ProjectTodo `json:"todos"`
+}
+
+// LinkCtlTodoRemoveParams orbd→orynd：撤回调用方线程自己登记的一条待办（限制与限速同 `todo.edit`），结果 `LinkCtlOkResult`。
+type LinkCtlTodoRemoveParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// TodoID `ptd_<ulid>`
+	TodoID ProjectTodoID `json:"todoId"`
 }
 
 // LinkCtlWorktreeAddParams `worktree.add`（orynd→orbd 请求，M11b，只有 runner 形态接受）：在 `repo` 旁新建 worktree 与同名分支；结果 `LinkCtlWorktreeAddResult`。
@@ -21580,6 +21965,12 @@ type CreateAccessTokenJSONRequestBody = AccessTokenCreate
 // ApplyAgentConfigBatchJSONRequestBody defines body for ApplyAgentConfigBatch for application/json ContentType.
 type ApplyAgentConfigBatchJSONRequestBody = AgentConfigBatch
 
+// FinishAntigravityLoginJSONRequestBody defines body for FinishAntigravityLogin for application/json ContentType.
+type FinishAntigravityLoginJSONRequestBody = AntigravityLoginCodeInput
+
+// PutAntigravitySettingsJSONRequestBody defines body for PutAntigravitySettings for application/json ContentType.
+type PutAntigravitySettingsJSONRequestBody = AntigravitySettingsPatch
+
 // AnswerArtifactConsentJSONRequestBody defines body for AnswerArtifactConsent for application/json ContentType.
 type AnswerArtifactConsentJSONRequestBody = ArtifactConsentAnswer
 
@@ -25152,6 +25543,30 @@ type ServerInterface interface {
 	// RestartAgentConfigSessions 重启需重启才能让配置生效的会话（M13）
 	// (POST /api/v1/agent-config/restart-sessions)
 	RestartAgentConfigSessions(w http.ResponseWriter, r *http.Request)
+	// GetAntigravity Antigravity 订阅模型供应商的状态（M50）
+	// (GET /api/v1/antigravity)
+	GetAntigravity(w http.ResponseWriter, r *http.Request)
+	// SignOutAntigravity 登出 Antigravity：关全部会话，删凭据、会话库与账本
+	// (DELETE /api/v1/antigravity/account)
+	SignOutAntigravity(w http.ResponseWriter, r *http.Request)
+	// InstallAntigravityBinary 安装或更新 `agy`（后台作业，进度见状态里的 `binary.install`）
+	// (POST /api/v1/antigravity/binary)
+	InstallAntigravityBinary(w http.ResponseWriter, r *http.Request)
+	// BeginAntigravityLogin 开始登录 Antigravity：返回 Google 授权地址（只接受主人的网页会话或设备）
+	// (POST /api/v1/antigravity/login)
+	BeginAntigravityLogin(w http.ResponseWriter, r *http.Request)
+	// CancelAntigravityLogin 取消进行中的登录
+	// (DELETE /api/v1/antigravity/login/{id})
+	CancelAntigravityLogin(w http.ResponseWriter, r *http.Request, id string)
+	// FinishAntigravityLogin 提交授权码，完成登录（只接受主人的网页会话或设备）
+	// (POST /api/v1/antigravity/login/{id}/code)
+	FinishAntigravityLogin(w http.ResponseWriter, r *http.Request, id string)
+	// RefreshAntigravityQuota 立即查一次 Antigravity 额度
+	// (POST /api/v1/antigravity/quota/refresh)
+	RefreshAntigravityQuota(w http.ResponseWriter, r *http.Request)
+	// PutAntigravitySettings 改 Antigravity 的启用、风险确认与提示词选项（只接受主人的网页会话或设备）
+	// (PUT /api/v1/antigravity/settings)
+	PutAntigravitySettings(w http.ResponseWriter, r *http.Request)
 	// ListArtifactConsents 已授权的 artifact 能力（不含回收站里的）
 	// (GET /api/v1/artifact-consents)
 	ListArtifactConsents(w http.ResponseWriter, r *http.Request)
@@ -25374,9 +25789,12 @@ type ServerInterface interface {
 	// GetBotSkill 技能的一版（缺省现行版本）与全部保留版本的列表
 	// (GET /api/v1/assistant/skills/{name})
 	GetBotSkill(w http.ResponseWriter, r *http.Request, name string, params GetBotSkillParams)
-	// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
+	// UploadAttachment 上传附件（单文件上限见 `GET attachments/limits`，由 orynd.yaml 的 `attachments.max_mb` 配置；可先于线程创建上传，24h 内未绑定线程即被清理）
 	// (POST /api/v1/attachments)
 	UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams)
+	// GetAttachmentLimits 附件上限（客户端上传前预检；服务端同样校验，超限 413 `too_large`）
+	// (GET /api/v1/attachments/limits)
+	GetAttachmentLimits(w http.ResponseWriter, r *http.Request)
 	// DeleteAttachment 删除附件（控制面的副本；orb 可用时尽力删除 orb 内的投递副本）
 	// (DELETE /api/v1/attachments/{id})
 	DeleteAttachment(w http.ResponseWriter, r *http.Request, id AttachmentIDPath)
@@ -26784,6 +27202,54 @@ func (_ Unimplemented) RestartAgentConfigSessions(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetAntigravity Antigravity 订阅模型供应商的状态（M50）
+// (GET /api/v1/antigravity)
+func (_ Unimplemented) GetAntigravity(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SignOutAntigravity 登出 Antigravity：关全部会话，删凭据、会话库与账本
+// (DELETE /api/v1/antigravity/account)
+func (_ Unimplemented) SignOutAntigravity(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InstallAntigravityBinary 安装或更新 `agy`（后台作业，进度见状态里的 `binary.install`）
+// (POST /api/v1/antigravity/binary)
+func (_ Unimplemented) InstallAntigravityBinary(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// BeginAntigravityLogin 开始登录 Antigravity：返回 Google 授权地址（只接受主人的网页会话或设备）
+// (POST /api/v1/antigravity/login)
+func (_ Unimplemented) BeginAntigravityLogin(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelAntigravityLogin 取消进行中的登录
+// (DELETE /api/v1/antigravity/login/{id})
+func (_ Unimplemented) CancelAntigravityLogin(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FinishAntigravityLogin 提交授权码，完成登录（只接受主人的网页会话或设备）
+// (POST /api/v1/antigravity/login/{id}/code)
+func (_ Unimplemented) FinishAntigravityLogin(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RefreshAntigravityQuota 立即查一次 Antigravity 额度
+// (POST /api/v1/antigravity/quota/refresh)
+func (_ Unimplemented) RefreshAntigravityQuota(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutAntigravitySettings 改 Antigravity 的启用、风险确认与提示词选项（只接受主人的网页会话或设备）
+// (PUT /api/v1/antigravity/settings)
+func (_ Unimplemented) PutAntigravitySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListArtifactConsents 已授权的 artifact 能力（不含回收站里的）
 // (GET /api/v1/artifact-consents)
 func (_ Unimplemented) ListArtifactConsents(w http.ResponseWriter, r *http.Request) {
@@ -27228,9 +27694,15 @@ func (_ Unimplemented) GetBotSkill(w http.ResponseWriter, r *http.Request, name 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UploadAttachment 上传附件（单文件 ≤100MiB；可先于线程创建上传，24h 内未绑定线程即被清理）
+// UploadAttachment 上传附件（单文件上限见 `GET attachments/limits`，由 orynd.yaml 的 `attachments.max_mb` 配置；可先于线程创建上传，24h 内未绑定线程即被清理）
 // (POST /api/v1/attachments)
 func (_ Unimplemented) UploadAttachment(w http.ResponseWriter, r *http.Request, params UploadAttachmentParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAttachmentLimits 附件上限（客户端上传前预检；服务端同样校验，超限 413 `too_large`）
+// (GET /api/v1/attachments/limits)
+func (_ Unimplemented) GetAttachmentLimits(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -30199,6 +30671,142 @@ func (siw *ServerInterfaceWrapper) RestartAgentConfigSessions(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// GetAntigravity operation middleware
+func (siw *ServerInterfaceWrapper) GetAntigravity(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAntigravity(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignOutAntigravity operation middleware
+func (siw *ServerInterfaceWrapper) SignOutAntigravity(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignOutAntigravity(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InstallAntigravityBinary operation middleware
+func (siw *ServerInterfaceWrapper) InstallAntigravityBinary(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InstallAntigravityBinary(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginAntigravityLogin operation middleware
+func (siw *ServerInterfaceWrapper) BeginAntigravityLogin(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginAntigravityLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelAntigravityLogin operation middleware
+func (siw *ServerInterfaceWrapper) CancelAntigravityLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAntigravityLogin(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishAntigravityLogin operation middleware
+func (siw *ServerInterfaceWrapper) FinishAntigravityLogin(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishAntigravityLogin(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshAntigravityQuota operation middleware
+func (siw *ServerInterfaceWrapper) RefreshAntigravityQuota(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshAntigravityQuota(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAntigravitySettings operation middleware
+func (siw *ServerInterfaceWrapper) PutAntigravitySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAntigravitySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListArtifactConsents operation middleware
 func (siw *ServerInterfaceWrapper) ListArtifactConsents(w http.ResponseWriter, r *http.Request) {
 
@@ -32459,6 +33067,20 @@ func (siw *ServerInterfaceWrapper) UploadAttachment(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UploadAttachment(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAttachmentLimits operation middleware
+func (siw *ServerInterfaceWrapper) GetAttachmentLimits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAttachmentLimits(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -46106,6 +46728,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/attachments", wrapper.UploadAttachment)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/attachments/limits", wrapper.GetAttachmentLimits)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/attachments/{id}", wrapper.DeleteAttachment)
 	})
 	r.Group(func(r chi.Router) {
@@ -46395,6 +47020,30 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/mcp/oauth/{key}/client", wrapper.PutMcpOAuthClient)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/antigravity", wrapper.GetAntigravity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/antigravity/settings", wrapper.PutAntigravitySettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/antigravity/binary", wrapper.InstallAntigravityBinary)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/antigravity/login", wrapper.BeginAntigravityLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/antigravity/login/{id}", wrapper.CancelAntigravityLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/antigravity/login/{id}/code", wrapper.FinishAntigravityLogin)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/antigravity/account", wrapper.SignOutAntigravity)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/antigravity/quota/refresh", wrapper.RefreshAntigravityQuota)
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/mcp/servers/{name}", wrapper.PutMcpServer)

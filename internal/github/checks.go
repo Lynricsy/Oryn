@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
@@ -90,6 +89,7 @@ func (s *Service) onStatus(ctx context.Context, _ string, body []byte) (string, 
 }
 
 func (s *Service) rollupHead(ctx context.Context, repoID int64, sha string) (string, error) {
+	s.wakeCIWaiters(repoID, sha)
 	pulls, err := s.st.Q.ListOpenGithubPullsByHead(ctx, db.ListOpenGithubPullsByHeadParams{RepoID: repoID, HeadSha: sha})
 	if err != nil {
 		return "", err
@@ -248,16 +248,17 @@ var failedConclusions = map[string]bool{
 }
 
 // onRollup 在一次 CI 汇总之后调用：prev / next 是汇总前后的 checks（空串 = 没有），changed 表示库里的值或
-// checks_sha 变了、或关联刚建立。CI 转为成功时清零各关联的回流轮数；本次变为失败时把失败的检查回流到目标线程，
-// 每个关联最多 maxCIRounds 轮，超出时通知一次并停止。只读库与取明细；要落库的改动以 apply 返回，
-// 由 doRollup 在一个事务里执行（nil = 无需写入）。
+// checks_sha 变了、或关联刚建立。CI 转为成功时清零各关联的回流轮数；为失败时把目标线程还不知道的失败检查（不在
+// github_seen 里的检查运行）回流到目标线程：转为失败时查一次；一直失败时只在没有待投 CI 行时查，出现新的失败运行
+// （另一项检查失败、或重跑后再次失败）才再回流。每个关联最多 maxCIRounds 轮，超出时通知一次并停止。只读库与取明细；
+// 要落库的改动以 apply 返回，由 doRollup 在一个事务里执行（nil = 无需写入）。
 func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next string, changed bool) (apply func(q *db.Queries) error, err error) {
 	if next == "success" {
 		return func(q *db.Queries) error {
 			return q.ResetGithubPullCIRounds(ctx, db.ResetGithubPullCIRoundsParams{RepoID: pull.RepoID, Number: pull.Number})
 		}, nil
 	}
-	if next != "failure" || !changed {
+	if next != "failure" {
 		return nil, nil
 	}
 	tgt, err := s.st.Q.PullTargetThread(ctx, db.PullTargetThreadParams{RepoID: pull.RepoID, Number: pull.Number})
@@ -269,6 +270,15 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	}
 	if !tgt.Listening {
 		return nil, nil
+	}
+	if !changed {
+		// 一直失败：已有待投的 CI 行时它会在投递前现查，不再另排一行
+		n, err := s.st.Q.CountPendingGithubCIOutbox(ctx, db.CountPendingGithubCIOutboxParams{
+			ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number,
+		})
+		if err != nil || n > 0 {
+			return nil, err
+		}
 	}
 	t, err := s.st.Q.GetThread(ctx, tgt.ThreadID)
 	if err != nil {
@@ -284,11 +294,29 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 			return nil, nil
 		}
 	}
+	if tgt.CiRounds > maxCIRounds {
+		return nil, nil
+	}
+	slot, err := s.repoSlot(ctx, pull.RepoID, tgt.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	checks, complete, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
+	if err != nil {
+		return nil, err
+	}
+	visible := len(checks)
+	if checks, err = s.unseenChecks(ctx, tgt.ThreadID, pull.RepoID, pull.Number, checks); err != nil {
+		return nil, err
+	}
+	// 列出的检查里没有失败、列表又被截断：失败在没列出的部分。只在关联刚建立或转为失败时（changed）入队一条（不列检查），
+	// 一直失败期间不重复
+	truncated := len(checks) == 0 && !complete && visible == 0 && changed
+	if len(checks) == 0 && !truncated {
+		return nil, nil
+	}
 	rounds := db.SetThreadPullCIRoundsParams{ThreadID: tgt.ThreadID, RepoID: pull.RepoID, Number: pull.Number}
-	if tgt.CiRounds >= maxCIRounds {
-		if tgt.CiRounds > maxCIRounds {
-			return nil, nil
-		}
+	if tgt.CiRounds == maxCIRounds {
 		if s.n != nil {
 			body := fmt.Sprintf("%s#%d is still failing after %d automatic rounds; automatic CI delivery stopped for this pull request.",
 				pull.RepoFullName, pull.Number, maxCIRounds)
@@ -299,15 +327,8 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 		rounds.CiRounds = maxCIRounds + 1
 		return func(q *db.Queries) error { return q.SetThreadPullCIRounds(ctx, rounds) }, nil
 	}
-	slot, err := s.repoSlot(ctx, pull.RepoID, tgt.ThreadID)
-	if err != nil {
-		return nil, err
-	}
-	checks, err := s.failedChecks(ctx, slot, pull.RepoFullName, pull.HeadSha)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Checks: checks})
+	listed, more := capChecks(checks)
+	raw, err := json.Marshal(outboxItem{SHA: pull.HeadSha[:min(7, len(pull.HeadSha))], Head: pull.HeadSha, Checks: listed, More: more, Truncated: truncated})
 	if err != nil {
 		return nil, err
 	}
@@ -324,39 +345,24 @@ func (s *Service) onRollup(ctx context.Context, pull db.GithubPull, _, next stri
 	}, nil
 }
 
-// failedChecks 以槽位 slot 的令牌取提交 sha 上失败的 check run 与提交状态（合计至多 maxFailedChecks 条）。
-func (s *Service) failedChecks(ctx context.Context, slot, repo, sha string) ([]failedCheck, error) {
-	var runs struct {
-		CheckRuns []struct {
-			Name       string `json:"name"`
-			Conclusion string `json:"conclusion"`
-			HTMLURL    string `json:"html_url"`
-		} `json:"check_runs"`
+// capChecks 截到一条消息里列出的上限 maxFailedChecks；more 是没列出的个数（消息里报出，它们不记入已知集合）。
+func capChecks(checks []failedCheck) (listed []failedCheck, more int) {
+	n := min(len(checks), maxFailedChecks)
+	return checks[:n], len(checks) - n
+}
+
+// failedChecks 以槽位 slot 的令牌取提交 sha 上失败的 check run（每项检查最近一次运行）与提交状态，全部返回；
+// ID 是检查运行的标识（check_run:<id> / status:<id>），重跑是新的一次运行、换 ID。complete 为假表示列表被截断
+// （见 commitChecks）：没列出的检查里可能还有失败。
+func (s *Service) failedChecks(ctx context.Context, slot, repo, sha string) (out []failedCheck, complete bool, err error) {
+	checks, complete, err := s.commitChecks(ctx, slot, repo, sha)
+	if err != nil {
+		return nil, false, err
 	}
-	base := fmt.Sprintf("/repos/%s/commits/%s", repo, sha)
-	if err := s.callAs(ctx, slot, http.MethodGet, base+"/check-runs?filter=latest&per_page=100", nil, &runs); err != nil {
-		return nil, err
-	}
-	var statuses struct {
-		Statuses []struct {
-			Context   string `json:"context"`
-			State     string `json:"state"`
-			TargetURL string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	if err := s.callAs(ctx, slot, http.MethodGet, base+"/status", nil, &statuses); err != nil {
-		return nil, err
-	}
-	var out []failedCheck
-	for _, r := range runs.CheckRuns {
-		if failedConclusions[r.Conclusion] && len(out) < maxFailedChecks {
-			out = append(out, failedCheck{Name: r.Name, Conclusion: r.Conclusion, URL: r.HTMLURL})
+	for _, c := range checks {
+		if c.failed() {
+			out = append(out, failedCheck{ID: c.ID, Name: c.Name, Conclusion: c.Conclusion, URL: c.URL})
 		}
 	}
-	for _, st := range statuses.Statuses {
-		if (st.State == "failure" || st.State == "error") && len(out) < maxFailedChecks {
-			out = append(out, failedCheck{Name: st.Context, Conclusion: st.State, URL: st.TargetURL})
-		}
-	}
-	return out, nil
+	return out, complete, nil
 }

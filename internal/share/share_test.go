@@ -150,7 +150,7 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	orbs := &fakeOrbs{files: map[string][]byte{}, dirs: map[string]bool{}, sizes: map[string]int64{}}
-	att, err := attachments.New(st, filepath.Join(dir, "data"), orbs)
+	att, err := attachments.New(st, filepath.Join(dir, "data"), orbs, 1<<30)
 	require.NoError(t, err)
 	e := &env{t: t, ctx: ctx, st: st, th: &fakeThreads{blobs: map[string]string{}}, hub: &fakeHub{}, att: att, orbs: orbs, dir: dir, now: shareTime}
 	secs := fakeSecrets{"db/password": "correct-horse-battery", "short": "abc"}

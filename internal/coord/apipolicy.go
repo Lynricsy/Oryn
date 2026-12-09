@@ -121,7 +121,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listThreadDrafts", "listSlashCommands")
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands")
 	// M39 restoreThreadWorkspace：从闲置回收的备份恢复到新 orb，不丢数据（备份保留到恢复成功），与 wakeThread 同级
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
@@ -442,6 +442,12 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("settings", opConfirm, none, "disconnectMcpOAuthServer", "putMcpServer")
 	set("settings", opDeny, deny("only the owner authorizes MCP servers; use request_mcp_authorization to ask"), "authorizeMcpOAuthServer")
 	set("settings", opDeny, deny(denyCredential), "putMcpOAuthClient")
+	// M50 Antigravity：启用与风险确认要主人本人；登录的授权地址与授权码是凭据；安装与登出经确认卡
+	set("settings", opRead, none, "getAntigravity")
+	set("settings", opWrite, none, "refreshAntigravityQuota")
+	set("settings", opConfirm, none, "installAntigravityBinary", "signOutAntigravity")
+	set("settings", opDeny, deny(denyHuman), "putAntigravitySettings", "cancelAntigravityLogin")
+	set("settings", opDeny, deny(denyCredential), "beginAntigravityLogin", "finishAntigravityLogin")
 	// M47 输入框常用语与习惯：数据是主人亲手发的原话，只在控制面与 Web 之间流动、不进模型
 	set("settings", opDeny, deny("the owner's composer phrases and learned habits stay between Oryn and the owner's client; only the owner manages them in Settings"),
 		"getComposerSettings", "putComposerSettings", "listComposerPhrases", "createComposerPhrase", "updateComposerPhrase",

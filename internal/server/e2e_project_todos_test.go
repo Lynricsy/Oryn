@@ -24,6 +24,7 @@ func TestE2EProjectTodos(t *testing.T) {
 	type todoView struct {
 		ID       string `json:"id"`
 		ThreadID string `json:"threadId"`
+		Text     string `json:"text"`
 		DoneAt   *int64 `json:"doneAt"`
 	}
 	var todo, done todoView
@@ -107,6 +108,27 @@ func TestE2EProjectTodos(t *testing.T) {
 	assert.Contains(t, out, "补一条回归测试")
 	code, _, errOut = orynCLI(t, home, th.ID, "todo", "add", "  ")
 	assert.Equal(t, 2, code, "空文本是调用错误：%s", errOut)
+
+	// 更正与撤回只限本线程登记的：改自己的 → 生效并推送；动主人的 → forbidden（退出码 2），原文不变
+	code, out, errOut = orynCLI(t, home, th.ID, "todo", "edit", agentID, "补一条交付后自动勾选的回归测试")
+	require.Equal(t, 0, code, "stdout=%s stderr=%s", out, errOut)
+	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "project_todos.changed" && m.ProjectID == prj.ID })
+	code, out, errOut = orynCLI(t, home, th.ID, "todo", "ls")
+	require.Equal(t, 0, code, "stdout=%s stderr=%s", out, errOut)
+	assert.Contains(t, out, "补一条交付后自动勾选的回归测试")
+	code, _, errOut = orynCLI(t, home, th.ID, "todo", "edit", todo.ID, "被 agent 改掉")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, errOut, "forbidden")
+	code, _, errOut = orynCLI(t, home, th.ID, "todo", "rm", todo.ID)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, errOut, "forbidden")
+	assert.Equal(t, "补一条回归测试", get().Text, "主人的待办没被改")
+	code, out, errOut = orynCLI(t, home, th.ID, "todo", "rm", agentID)
+	require.Equal(t, 0, code, "stdout=%s stderr=%s", out, errOut)
+	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "project_todos.changed" && m.ProjectID == prj.ID })
+	code, out, _ = orynCLI(t, home, th.ID, "todo", "ls", "--all")
+	require.Equal(t, 0, code)
+	assert.NotContains(t, out, agentID, "撤回后不在清单里")
 
 	s.rest("PATCH", "/api/v1/threads/"+created.Thread.ID, map[string]bool{"shipped": true}, nil, 200)
 	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "project_todos.changed" && m.ProjectID == prj.ID })

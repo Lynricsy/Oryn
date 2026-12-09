@@ -45,6 +45,8 @@ var sockToCtl = map[string]struct {
 	orbsock.MethodFollowAdd:      {apigen.MethodFollowAdd, decodeAs[apigen.LinkCtlFollowAddParams], 0},
 	orbsock.MethodTodoList:       {apigen.MethodTodoList, decodeAs[apigen.LinkCtlTodoListParams], 0},
 	orbsock.MethodTodoAdd:        {apigen.MethodTodoAdd, decodeAs[apigen.LinkCtlTodoAddParams], 0},
+	orbsock.MethodTodoEdit:       {apigen.MethodTodoEdit, decodeAs[apigen.LinkCtlTodoEditParams], 0},
+	orbsock.MethodTodoRemove:     {apigen.MethodTodoRemove, decodeAs[apigen.LinkCtlTodoRemoveParams], 0},
 	orbsock.MethodProfileList:    {apigen.MethodDesktopProfileList, decodeAs[apigen.LinkCtlProfileListParams], 0},
 	orbsock.MethodProfileUse:     {apigen.MethodDesktopProfileUse, decodeAs[apigen.LinkCtlProfileUseParams], profileUseTimeout},
 }
@@ -57,7 +59,7 @@ func decodeAs[T any](raw json.RawMessage) (any, error) {
 	return v, nil
 }
 
-// handleThreadSock 处理线程、定时、跟进登记、项目待办与浏览器 Profile 的十五个方法；ok=false 表示不是这类方法。
+// handleThreadSock 处理线程、定时、跟进登记、项目待办与浏览器 Profile 的十七个方法；ok=false 表示不是这类方法。
 func (r *Runtime) handleThreadSock(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
 	if method == orbsock.MethodThreadWait {
 		var p orbsock.ThreadWaitParams

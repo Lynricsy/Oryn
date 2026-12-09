@@ -99,10 +99,14 @@ const (
 	MethodFollowAdd = "follow.add"
 
 	// 项目待办：todo.list → ctl todo.list（LinkCtlTodoListParams → LinkCtlTodoListResult）、todo.add → ctl todo.add
-	// （LinkCtlTodoAddParams → LinkCtlTodoAddResult），threadId 恒为调用方线程；由 orb 内 `oryn todo ls|add` 发出，
-	// 只作用于调用方线程所属项目。只在 orbd.sock 上，runner.sock 不提供。
-	MethodTodoList = "todo.list"
-	MethodTodoAdd  = "todo.add"
+	// （LinkCtlTodoAddParams → LinkCtlTodoAddResult）、todo.edit → ctl todo.edit（LinkCtlTodoEditParams → LinkCtlTodoEditResult）、
+	// todo.remove → ctl todo.remove（LinkCtlTodoRemoveParams → LinkCtlOkResult），threadId 恒为调用方线程；由 orb 内
+	// `oryn todo ls|add|edit|rm` 发出，只作用于调用方线程所属项目，edit / remove 只限该线程自己登记、未完成且未派出的待办。
+	// 只在 orbd.sock 上，runner.sock 不提供。
+	MethodTodoList   = "todo.list"
+	MethodTodoAdd    = "todo.add"
+	MethodTodoEdit   = "todo.edit"
+	MethodTodoRemove = "todo.remove"
 
 	// 浏览器 Profile（M36）：profile.list → ctl desktop.profile.list（LinkCtlProfileListParams → LinkCtlProfileListResult）、
 	// profile.use → ctl desktop.profile.use（LinkCtlProfileUseParams → LinkCtlProfileUseResult，name 空串 = 不用 Profile），
@@ -317,9 +321,11 @@ func ProxyLine(st *apigen.OrbDesktopProxyState) string {
 }
 
 // DesktopRecordStartResult 是 desktop.record.start（以及本机路由 POST /desktop/record/start）的结果：
-// Path 是录制文件在 orb 内的绝对路径（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`）。
+// Path 是录制文件在 orb 内的绝对路径（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`）；ActiveWindow 是开录时
+// 桌面前台窗口的标题（浏览器是「<前台标签标题> - Chromium」），没有前台窗口时省略：录到的是前台画面，agent 据此核对。
 type DesktopRecordStartResult struct {
-	Path string `json:"path"`
+	Path         string `json:"path"`
+	ActiveWindow string `json:"activeWindow,omitempty"`
 }
 
 // 录制停止的原因（DesktopRecording.StoppedBy）。

@@ -9,7 +9,7 @@ import {
 	getComposerDraft,
 	patchComposerDraft,
 } from "../state/composer-drafts";
-import { MAX_ATTACHMENT_BYTES } from "./attachments";
+import { MAX_LIBRARY_FILE_BYTES } from "./attachments";
 import { formatBytes } from "./format";
 
 /** 系统技能名（与控制面 `coord.DemoSkillName` 一致）。 */
@@ -28,8 +28,8 @@ export const LEARN_DEMO_ACCEPT = [
 	...Object.values(DEMO_VIDEO_TYPES),
 ].join(",");
 
-/** 演示录像的大小上限（同单个附件上限，100 MiB）。时长上限（10 分钟）由技能在抽帧前用 ffprobe 校验。 */
-export const LEARN_DEMO_MAX_BYTES = MAX_ATTACHMENT_BYTES;
+/** 演示录像的大小上限：Bot 对话的附件传进助手文件库，同文件库的单文件上限（100 MiB）。时长上限（10 分钟）由技能在抽帧前用 ffprobe 校验。 */
+export const LEARN_DEMO_MAX_BYTES = MAX_LIBRARY_FILE_BYTES;
 
 /** 发给 Bot 的固定提示（按界面语言；`locale` 缺省取当前语言）。不含 Bot 名与文件名：视频随附件块给出。 */
 export function learnFromDemoMessage(locale?: string): string {

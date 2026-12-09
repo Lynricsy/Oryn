@@ -98,7 +98,8 @@ type Attachments interface {
 	Check(ctx context.Context, ids []string) error
 	// BindTx 在建线程的事务里把附件绑定到新线程。
 	BindTx(ctx context.Context, q *db.Queries, threadID string, ids []string) error
-	// Deliver 绑定附件并确保它们都在 orb 内（orb 须已可用，不唤醒）。
+	// Deliver 绑定附件并确保它们都在 orb 内（orb 须已可用，不唤醒）。实现自行限定时限（随附件总字节伸缩），
+	// 超时视为投递失败，避免线程永远不静止。
 	Deliver(ctx context.Context, orbID, threadID string, ids []string) ([]DeliveredAttachment, error)
 	// DeleteThread 删除线程的全部附件（线程行删除之前调用）。
 	DeleteThread(ctx context.Context, threadID string) error

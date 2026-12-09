@@ -168,7 +168,7 @@ artifacts:
    - 泛域名 `*.orb.example.com` → `http://127.0.0.1:7600`（Portal：必须透传 `Host`，不得缓存）
 2. 证书：主域名普通证书；泛域名在 1Panel「证书」里用 DNS 账号申请 `*.orb.example.com` 通配证书（ACME DNS-01）。
 3. 配置要点（示例文件已包含）：`proxy_http_version 1.1`、`Upgrade`/`Connection` 头（WebSocket 与 orb link）、`proxy_read_timeout 3600s`、`proxy_buffering off`、`client_max_body_size 600m`。
-4. 托管仓库（M24）：主域名另有 `location /git/ { client_max_body_size 0; … }`，其余各行与 `location /` 相同。主人本机的 `git push` 与 Git LFS 上传经这里到达 orynd，托管仓库不设大小上限，所以这条路径不限请求体，其余路径仍是 `600m`。数据盘由 orynd 自己保护（可用空间低于 `repos.min_free_gb` 时拒绝推送与上传）。orb 的推送与上传在 orb link 里传输，不受这条上限影响。自己写反代配置时同样要给 `/git/` 放开请求体上限并关闭请求缓冲（`proxy_request_buffering off`），否则大推送会被 413 拒绝，或先整个缓冲到反代的磁盘上。
+4. 托管仓库（M24）：主域名另有 `location /git/ { client_max_body_size 0; … }`，其余各行与 `location /` 相同。主人本机的 `git push` 与 Git LFS 上传经这里到达 orynd，托管仓库不设大小上限，所以这条路径不限请求体，其余路径仍是 `600m`。数据盘由 orynd 自己保护（可用空间低于 `repos.min_free_gb` 时拒绝推送与上传）。orb 的推送与上传在 orb link 里传输，不受这条上限影响。自己写反代配置时同样要给 `/git/` 放开请求体上限并关闭请求缓冲（`proxy_request_buffering off`），否则大推送会被 413 拒绝，或先整个缓冲到反代的磁盘上。线程附件上传（`location = /api/v1/attachments`）同样不限请求体并关闭请求缓冲：单文件上限由 orynd 按 orynd.yaml 的 `attachments.max_mb` 执行（缺省 1 GiB，最大 10240），改上限时不用再动反代。
 5. 公开入口：`/api/v1/public/` 下的路径不需要登录，必须能从公网直接到达，不要在反代上给它们加 IP 白名单、Basic Auth 或单点登录。其中 `/api/v1/public/github/webhook` 收 GitHub 的仓库 webhook，`/api/v1/public/hooks/` 收定时的入站 Webhook（M31，见 [features.md](features.md#入站-webhook)）。后者的请求体上限（64 KiB）与按来源 IP 的限流由 orynd 执行，不需要单独的 `location`；限流靠反代传来的 `X-Real-IP`（示例文件已设置），不传时所有调用方共用反代的回环地址、一起被限流。
 6. Office 引擎（M32，可选）：引擎单独一个域名，`deploy/openresty/oryn-office.conf` 是对应的虚拟主机（WebSocket 升级、长超时、挡掉公网的 `/cool/convert-to`、不记访问日志与错误日志）。引擎回调 orynd 的 `/wopi/` 在主域名上有单独的 `location /wopi/ { access_log off; error_log /dev/null; … }`：回调的查询串里带着写令牌，走默认 `location /` 会被访问日志的 `$request` 原样记下，上游失败时错误日志也会记下完整请求行。自己写反代配置时同样要给这个前缀关掉访问日志（或只记不带查询串的 `$uri`），并丢弃错误日志。
 
@@ -1374,7 +1374,100 @@ ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_BANK=oryn-ow
 - **审计**：网关上的每次连接与命令、设置页的测试 / 终端 / 文件操作、agent 的 `ssh_exec_many` 都记一行审计（命令原文最多 4096 字节，交互式会话不录内容），保留 30 天，在设置页与 `oryn ssh audit` 查看。
 - **反代**：网页终端走 `wss://<域名>/api/v1/ssh/hosts/<id>/terminal`，第 3 节反代示例里的 `Upgrade` / `Connection` 头已经覆盖，无需另加。
 
-## 16. DevelopServerUS 本机生产实例
+## 16. Antigravity 订阅模型供应商（M50）
+
+有 Antigravity 订阅时，可以让控制面把订阅里的模型当成普通 provider `antigravity` 提供给所有线程与全局助手（行为见 [features.md「Antigravity 订阅模型」](features.md#antigravity-订阅模型)，协议见 [protocol.md「M50」](protocol.md#m50antigravity-订阅模型供应商)）。控制面在本机运行 Google 的 `agy` CLI（`agy acp`），登录凭据、会话与对话内容都在控制面这台机器上，orb 里什么都没有。
+
+**先读风险**：Antigravity 附加条款第 6 条 (b) 禁止把 Antigravity harness 当作外部 agent loop 的 raw model proxy，这正是本功能的用法；Google 员工对同类做法两次答复不允许。后果按条款是停用该账号的 Antigravity 访问（不波及 Google 账号本身）。设置页要主人勾选这段风险说明后才能启用。不要用承受不起损失的账号。
+
+### 配置
+
+`orynd.yaml` 的 `antigravity` 段（全部可省；不进「设置 → 控制面」，改完重启 orynd）：
+
+```yaml
+antigravity:
+  dir: ""               # 缺省 <data_dir>/antigravity
+  agy_path: ""          # 自备的 agy（绝对路径）；空 = 用设置页安装到 <dir>/bin 下的版本
+  user: ""              # orynd 以 root 运行时 agy 降权到的账号；空 = 本实例的专用账号 oryn-agy-<后缀>
+  max_sessions: 6
+  idle_timeout: "5m"
+  hold_limit: "150s"
+  session_ttl: "336h"
+  allow_hosts: ["*.googleapis.com", "*.google.com", "antigravity.google", "*.antigravity.google"]
+```
+
+| 键 | 默认 | 校验 | 含义 |
+|---|---|---|---|
+| `dir` | `<data_dir>/antigravity` | 相对路径按启动目录转成绝对路径 | agy 的凭据、会话库、网关账本与托管的二进制 |
+| `agy_path` | 空 | 绝对路径 | 指向自备的 `agy`；设了之后设置页不能安装或更新 |
+| `user` | 空 | 不能是 `root` | 见下文「沙箱」 |
+| `max_sessions` | `6` | 1–64 | 同时活着的 agy 会话（worker）上限；满了排队 60 秒，仍不行回 429 |
+| `idle_timeout` | `5m` | 1m–24h | 会话空闲多久回收 worker（账本留着，下次续接或重放） |
+| `hold_limit` | `150s` | 30s–170s | 工具调用最多挂起多久；超时取消本轮，结果到了另起一轮（agy 自己的上限是 180 秒） |
+| `session_ttl` | `336h` | 1h–8760h | 会话库与账本空闲多久后删掉 |
+| `allow_hosts` | 见上 | 非空；小写主机名或 `*.<域名>`，不带端口、不能是 IP | agy 出口代理放行的主机；`*.<域名>` 只匹配子域名，不含域名本身 |
+
+校验失败时 orynd 拒绝启动，错误以 `antigravity.` 开头。
+
+### 启用步骤
+
+1. 「设置 → Antigravity」勾选风险说明。
+2. 「运行环境」里点「安装」：orynd 按 Google 的 manifest 下载 `agy` 到 `<dir>/bin/<版本>/agy` 并校验 SHA-512。orynd 要能访问 Google 的 manifest 与下载地址，下载走 orynd 进程环境里的代理变量。最低版本 1.5.22；不在验证过的版本区间里的版本照常可用，设置页标「未验证」。不自动更新，也不跑 agy 的安装脚本；要更新时再点一次。
+3. 「账号」里点「登录」：设置页给出 Google 授权地址，在自己的浏览器里授权后把授权码贴回（10 分钟内）。
+4. 打开「启用」。之后各 orb 收到带 `antigravity` provider 的 `models.yml`，按「需要重启 agent」提示；主人在「设置 → 隐私与数据」同意 `model:antigravity@antigravity.google` 之后请求才会发出。
+
+### 沙箱
+
+`agy` 是带 shell 与文件工具的 agent。网关关掉它的原生工具、拒绝一切非 Oryn 工具的权限请求，另外把它关进沙箱：orynd 经 `orynd agy-exec` 拉起它，依次降权、`RLIMIT_FSIZE` 1 GiB、父进程死亡信号、`no_new_privs`、Landlock 文件白名单、Landlock 出站端口限制，再 `execve`。不装 seccomp、不建命名空间。环境变量从零构造，`HTTPS_PROXY` 指向 orynd 在回环上开的出口代理：它只放行 443 端口、主机在 `allow_hosts` 里的 `CONNECT`，只连公网地址；被拒的主机名显示在设置页「诊断」里，连不上 Google 时先看这里。隧道里是 agy 与 Google 的端到端 TLS，Oryn 只看得到主机名。
+
+| 要求 | 不满足时 |
+|---|---|
+| Linux 控制面 | 不可用（`antigravity_unavailable`） |
+| orynd 以 root 运行：agy 降权到专用账号。`antigravity.user` 为空（或写 `nobody`、`nfsnobody`）时用 `oryn-agy-<8 位十六进制>`，后缀是 `dir` 绝对路径的 fnv32a；不存在时执行一次 `useradd --system --no-create-home --home-dir /nonexistent --shell <nologin> --user-group oryn-agy-<后缀>`。账号的 uid 不能是 0 或 65534 | `useradd` 不存在或失败（例如单元带 `ProtectSystem=strict`）时不可用，原因里有这条命令，手工执行一次即可；也可以在 `user` 指定一个自己建的专用账号 |
+| orynd 不以 root 运行：agy 与 orynd 同账号，文件隔离只靠 Landlock，所以内核必须有 Landlock（`cat /sys/kernel/security/lsm` 里有 `landlock`） | 不可用，原因「orynd 不是 root（换不了账号），Landlock 又不可用」 |
+| 出站只能连出口代理：Landlock ABI ≥ 4（内核 ≥ 6.7） | 仍可用，设置页「运行环境」注明 agy 只按 `HTTPS_PROXY` 约定走出口代理、不是强制 |
+
+`<dir>` 与其下的 `gemini/`、`work/`、`logs/` 都是 0700，root 部署时归专用账号，agy 读不到 `master.key`、`oryn.db` 与 orynd 的配置。root 部署时专用账号要能进入 `dir` 的每一级父目录（other 有 `x` 位），进不去时设置页「运行环境」报不可用，原因写明是哪一级目录。默认的 `<data_dir>/antigravity` 在 0700 的 `data_dir` 下，root 部署要把 `antigravity.dir` 移到它外面（例如 `/var/lib/oryn-antigravity`），做法同协调宿主的 `coordinator.dir`。卸载时可以 `userdel oryn-agy-<后缀>`。设置页「运行环境」如实列出本机每一层是否生效。
+
+### 数据目录与备份
+
+| 路径 | 内容 |
+|---|---|
+| `<dir>/bin/<版本>/agy` | 设置页安装的二进制 |
+| `<dir>/gemini/` | agy 自己的目录：**Google 登录凭据**、`settings.json`、会话库（`antigravity-cli/conversations/<id>.db`，**对话内容**）、agy 的 `HOME` 与 `TMPDIR` |
+| `<dir>/work/<键>/` | 每个会话的工作目录，空目录 |
+| `<dir>/ledgers/<键>.jsonl` | 网关的账本：每条消息的摘要与会话的续接状态 |
+| `<dir>/logs/acp.log` | agy 的日志 |
+
+这些都是**明文**，不受 `master.key` 保护。拿到 `<dir>` 备份的人能以主人的身份使用这个 Antigravity 账号、读到经它处理过的对话。备份 `data_dir` 时要么把 `<dir>` 排除在外（恢复后在设置页重新登录；对话在下一次请求时由网关重放接上），要么按存放凭据的标准保护备份。`<dir>` 不在 `data_dir` 下时，它本来就不在 `data_dir` 的备份里。会话库与账本空闲 `session_ttl` 后自动删除；orb 删除时立即清掉它名下的会话；设置页「登出」删掉凭据、全部会话库、账本与工作目录。登录凭据只由 agy 自己读写，Oryn 不读、不解析、不刷新，也不能迁移到别的控制面：换机器后重新登录。
+
+### 内存与额度
+
+- 一个常驻的 `agy acp` 父进程，每个活着的会话再有一个 worker 进程，每个约 250–400 MB。缺省 `max_sessions: 6` 时最多约 1.5–2.4 GB，按控制面主机的内存调整。会话空闲 `idle_timeout` 后回收，父进程空闲 30 分钟后回收；标题之类的一次性请求答完即关。
+- 会话作废（omp 压缩上下文、用户打断、回合出错，或控制面重启后 `session/resume` 接不上）之后，下一次请求要在新会话里把历史重读一遍，额度消耗比原生 API 多。控制面正常重启时账本与 agy 的会话库都留着，先尝试续接原会话。额度显示在设置页（5 分钟缓存，可手动刷新），额度用完时请求回 429，模型角色的回退链接手。
+
+### 真机探针
+
+网关对 `agy` 行为的假设（凭据落文件、遵守出口代理、关原生工具、MCP 挂起与并行、结果截断字节数、prompt 上限、提示词改写、续接、用量与额度的输出、模型名单、沙箱）以 13 个真机探针（P1–P13）核对。它们用真的 `agy` 与主人的账号、真实调用模型（消耗额度），只在构建标签 `agylive` 下编译，不进 `go test ./...`：
+
+```bash
+ORYN_AGY_LIVE=1 ORYN_AGY_DIR=/var/lib/oryn-antigravity \
+  go test -tags agylive ./internal/agy/live -v -run 'P[0-9]+' -timeout 60m
+```
+
+| 变量 | 含义 |
+|---|---|
+| `ORYN_AGY_LIVE=1` | 必须；没有时全部跳过 |
+| `ORYN_AGY_DIR` | 必须；antigravity 目录（绝对路径，通常就是已登录的 `antigravity.dir`） |
+| `ORYN_AGY_PATH` | 可选；`agy` 可执行文件。不给时用 `<dir>/bin` 下已安装的，没有就按 Google 的 manifest 安装 |
+| `ORYN_AGY_REPORT` | 可选；报告路径，缺省 `<dir>/probe-report.md`（追加写，每次运行一节；不含令牌、授权码与 Cookie） |
+| `ORYN_AGY_CODE_FILE` | P1 重新登录用：测试打印授权地址后每 2 秒读一次这个文件，读到授权码即提交并删掉文件，10 分钟没等到则 P1 失败。不给时 P1 不重新登录，只检查现有凭据的存放形式 |
+| `ORYN_AGY_SYSTEM_PROMPT` | 可选；P7 用的系统提示词文件（例如从 orb 里抓到的 omp 真实系统提示词），缺省用合成样本 |
+| `ORYN_AGY_NOSANDBOX=1` | 可选；P1–P12 不经沙箱直接执行 `agy`（本机沙箱起不来时先跑通其余探针）；P13 仍强制沙箱 |
+
+以运行 orynd 的同一账号执行（root 时探针里的 `agy` 同样降权到专用账号）。探针按编号顺序执行，每个有自己的期限与 `agy` 父进程，失败不影响其它探针。升级 `agy` 之前先跑一遍，报告里与预期不符的条目对应网关的退路，见 `docs/plan-m50.md`「S0 真机探针」。
+
+## 17. DevelopServerUS 本机生产实例
 
 当前版本为 `v0.1.0-rc.9-64-g4adee4f8`（提交 `4adee4f8`，Core `oryn-v19.0.1-12`），控制面、provider、重排适配器与 Orb 镜像 `oryn-orb:prod-4adee4f8` 同版本；镜像以按 ID 钉定的 `oryn-orb:prod-base-6374201aae3e`（`oryn-orb:dev` 在 `7afe3505` 的构建，之后 `images/orb` 没有改动）为底，只覆盖 `omp`、`orbd`、`oryn` 与冒烟脚本。生产产物在 `/root/Oryn/src` 独立克隆构建，未覆盖本仓库的开发二进制、数据、服务或 `oryn-orb:dev` 镜像。升级前已存在的 Orb 仍用各自的旧镜像（包括既有 `oryn-orb:prod-def2968`、`oryn-orb:prod-34e2a32b`、`oryn-orb:prod-f1baa384`、`oryn-orb:prod-7514be32`、`oryn-orb:prod-91068c50`、`oryn-orb:prod-46b533aa` 与 `oryn-orb:prod-af6e7464` 的存量容器，本次升级未触碰它们），删除重建后才换新镜像；在 Core `oryn-v19.0.1-10` 之前建的 Orb 里，新线程选依赖远端发现模型的 role（如 Nahida → `google/gemini-4-neon`）仍可能落回 default。artifact 帧、发布页、Web 界面与客户端 WS 消息（如 `agent.status`）由控制面提供，升级后立即生效，与 Orb 无关。`backups/pre-<版本>/` 保存的是装这个版本之前的状态（本次备份在 `backups/pre-v0.1.0-rc.9-64-g4adee4f8/`，回到 `af6e7464`；`backups/pre-v0.1.0-rc.9-49-gaf6e7464/` 回到 `46b533aa`）。本次升级执行了迁移 0058（推送网关：删除 fcm / apns 订阅，生产升级前没有任何推送订阅），回滚到 `af6e7464` 或更早版本必须连同 `data.tar` 一起还原；`7514be32` 那次执行的 0055 同理，回滚到 `f1baa384` 或更早也要还原 `data.tar`。
 

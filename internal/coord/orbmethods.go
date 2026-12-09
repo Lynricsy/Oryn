@@ -49,6 +49,8 @@ func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestF
 	handle(string(apigen.MethodFollowAdd), s.onFollowAdd)
 	handle(string(apigen.MethodTodoList), s.onTodoList)
 	handle(string(apigen.MethodTodoAdd), s.onTodoAdd)
+	handle(string(apigen.MethodTodoEdit), s.onTodoEdit)
+	handle(string(apigen.MethodTodoRemove), s.onTodoRemove)
 }
 
 func ctlErr(code, msg string) *link.CtlError { return &link.CtlError{Code: code, Message: msg} }

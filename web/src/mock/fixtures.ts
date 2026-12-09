@@ -2255,6 +2255,105 @@ export const ZOO_SANDBOX_IDS = {
 	idle: "sbx_01JD9J0F4H6K8M2N5P7R9T1V3X",
 } as const;
 
+/**
+ * `github_ci_wait` 卡片的 CIWaitDetails：`live` 时是等待中的部分结果（e2e 在跑、build 排队），
+ * 否则是结束后的失败（e2e 失败带日志尾、build (arm64) 超时没附日志，9 项检查里通过的默认收起）。
+ */
+function zooCiWaitDetails(live = false): Record<string, unknown> {
+	const t0 = Date.parse("2026-11-22T16:20:00Z");
+	const job = (
+		id: number,
+		name: string,
+		status: string,
+		conclusion: string | null,
+		startSec: number | null,
+		endSec: number | null,
+	) => ({
+		id: `check_run:${id}`,
+		name,
+		workflow: "CI",
+		status,
+		...(conclusion ? { conclusion } : {}),
+		url: `https://github.com/can1357/oh-my-pi/actions/runs/9182/job/${id}`,
+		...(startSec !== null ? { startedAt: t0 + startSec * 1000 } : {}),
+		...(endSec !== null ? { completedAt: t0 + endSec * 1000 } : {}),
+	});
+	const passed = [
+		job(1, "lint", "completed", "success", 5, 46),
+		job(2, "unit (node 22)", "completed", "success", 5, 133),
+		job(6, "unit (bun)", "completed", "success", 6, 98),
+		job(7, "typecheck", "completed", "success", 6, 71),
+		job(8, "go test", "completed", "success", 7, 204),
+		job(10, "go vet", "completed", "success", 7, 52),
+		job(9, "docs", "completed", "skipped", null, null),
+	];
+	const checks = live
+		? [
+				job(3, "e2e", "in_progress", null, 140, null),
+				job(5, "build (arm64)", "queued", null, null, null),
+				...passed.slice(0, 4),
+			]
+		: [
+				job(3, "e2e", "completed", "failure", 140, 452),
+				job(5, "build (arm64)", "completed", "timed_out", 150, 1950),
+				...passed,
+			];
+	return {
+		repo: "can1357/oh-my-pi",
+		number: 431,
+		title: "rpc: resume subscriptions after reconnect",
+		url: "https://github.com/can1357/oh-my-pi/pull/431",
+		headSha: "8b0d4e7a91c2f00e",
+		prState: "open",
+		state: live ? "pending" : "failure",
+		version: live ? "4:8b0d4e7" : "9:8b0d4e7",
+		checks,
+		counts: live
+			? {
+					total: 6,
+					queued: 1,
+					inProgress: 1,
+					success: 4,
+					failure: 0,
+					skipped: 0,
+					neutral: 0,
+				}
+			: {
+					total: 9,
+					queued: 0,
+					inProgress: 0,
+					success: 6,
+					failure: 2,
+					skipped: 1,
+					neutral: 0,
+				},
+		...(live
+			? {}
+			: {
+					failures: [
+						{
+							id: "check_run:3",
+							name: "e2e",
+							conclusion: "failure",
+							url: "https://github.com/can1357/oh-my-pi/actions/runs/9182/job/3",
+							logTail:
+								'Running 24 tests using 4 workers\n  ✓ reconnect.spec.ts:12 › 断线后自动重连 (1.2s)\n  ✓ reconnect.spec.ts:27 › 重连后补拉缺失条目 (0.9s)\n  ✘ reconnect.spec.ts:41 › 断线期间命令被拒绝 (5.1s)\n\n  1) reconnect.spec.ts:41:3 › 断线期间命令被拒绝\n\n    Error: expect(received).toBe(expected)\n\n    Expected: "rejected"\n    Received: "queued"\n\n      43 |   await page.getByRole("button", { name: "发送" }).click();\n    > 44 |   expect(await lastCommandState(page)).toBe("rejected");\n         |                                        ^\n      45 | });\n\n  1 failed, 23 passed (1.2m)\nError: Process completed with exit code 1.',
+							logTruncated: true,
+						},
+						{
+							id: "check_run:5",
+							name: "build (arm64)",
+							conclusion: "timed_out",
+							url: "https://github.com/can1357/oh-my-pi/actions/runs/9182/job/5",
+						},
+					],
+				}),
+		phase: live ? "waiting" : "done",
+		startedAt: t0 + 60_000,
+		elapsedMs: live ? 190_000 : 1_920_000,
+	};
+}
+
 /** 一组工具调用：一条 assistant 消息（文字 + 多个 toolCall），随后逐个 toolResult。 */
 const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 	{
@@ -4339,6 +4438,18 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 				},
 			},
 			{
+				name: "github_ci_wait",
+				args: { number: 431, i: "等 PR 的 CI 跑完" },
+				text: "CI failed on can1357/oh-my-pi#431 (8b0d4e7): 2 of 9 checks failed.\n\n- e2e (failure): https://github.com/can1357/oh-my-pi/actions/runs/9182/job/3\n- build (arm64) (timed_out): https://github.com/can1357/oh-my-pi/actions/runs/9182/job/5\n\nFix the failures, push, then wait again. If a failure is unrelated to this PR, acknowledge it with github_ci_ack.",
+				details: zooCiWaitDetails(),
+			},
+			{
+				name: "github_ci_ack",
+				args: { number: 431, ids: ["check_run:5", "check_run:1"] },
+				text: "Recorded 1 check (check_run:5); ignored 1 (check_run:1: not a completed failed check on the current head).",
+				details: { recorded: ["check_run:5"], ignored: ["check_run:1"] },
+			},
+			{
 				name: "github",
 				args: {
 					op: "pr_create",
@@ -4909,6 +5020,9 @@ const ZOO_LIVE_ARGS = {
 
 /** 工具样例线程里正在等待的 `wait`：部分结果是 Core 每 0.5 秒推一次的任务快照。 */
 const ZOO_LIVE_WAIT = "toolu_zoo_wait";
+/** 工具样例线程里正在等 CI 的 `github_ci_wait`：部分结果是每次轮询推一次的 CIWaitDetails。 */
+const ZOO_LIVE_CI = "toolu_zoo_ci_wait";
+const ZOO_LIVE_CI_ARGS = { number: 431, i: "等 CI 跑完" };
 const ZOO_WAIT_JOBS = [
 	{
 		id: "bg_9",
@@ -5525,6 +5639,12 @@ export function buildToolZooTranscript(): Entry[] {
 					name: "wait",
 					arguments: {},
 				},
+				{
+					type: "toolCall",
+					id: ZOO_LIVE_CI,
+					name: "github_ci_wait",
+					arguments: ZOO_LIVE_CI_ARGS,
+				},
 			],
 			ts + 4000,
 		),
@@ -5569,6 +5689,27 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 			partialResult: {
 				content: [{ type: "text", text: "" }],
 				details: { op: "wait", jobs: ZOO_WAIT_JOBS },
+			},
+		},
+		{
+			type: "tool_execution_start",
+			toolCallId: ZOO_LIVE_CI,
+			toolName: "github_ci_wait",
+			args: ZOO_LIVE_CI_ARGS,
+			intent: ZOO_LIVE_CI_ARGS.i,
+		},
+		{
+			type: "tool_execution_update",
+			toolCallId: ZOO_LIVE_CI,
+			toolName: "github_ci_wait",
+			partialResult: {
+				content: [
+					{
+						type: "text",
+						text: "can1357/oh-my-pi#431 8b0d4e7: 4/6 done · 1 in progress · 1 queued",
+					},
+				],
+				details: zooCiWaitDetails(true),
 			},
 		},
 	];

@@ -27,7 +27,7 @@ func newSvc(t *testing.T) (*Service, *store.Store, *attachments.Service, string)
 	st, err := store.Open(context.Background(), dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
-	att, err := attachments.New(st, dir, nil) // 只用 Upload / Open，不触达 orb
+	att, err := attachments.New(st, dir, nil, 1<<30) // 只用 Upload / Open，不触达 orb
 	require.NoError(t, err)
 	s, err := New(st, dir, att)
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestUploadListScopeDelete(t *testing.T) {
 func TestUploadTooLarge(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, dir := newSvc(t)
-	_, err := s.Upload(ctx, "big.bin", "", io.LimitReader(zeros{}, attachments.MaxBytes+1))
+	_, err := s.Upload(ctx, "big.bin", "", io.LimitReader(zeros{}, MaxBytes+1))
 	require.ErrorIs(t, err, ErrTooLarge)
 	tmp, err := os.ReadDir(filepath.Join(dir, "assistant-files", ".tmp"))
 	require.NoError(t, err)

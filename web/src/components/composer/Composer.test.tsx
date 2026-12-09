@@ -514,6 +514,56 @@ describe("已随消息发出的附件不因移除草稿条目而删除（WC1-01�
 		await ack();
 		expect(del).not.toHaveBeenCalled();
 	});
+
+	it("1 GiB 附件慢投递、10 分钟后才应答：按投递上限等待，不在 120 秒时报发送失败", async () => {
+		upload.mockResolvedValue({ ...att, size: 1024 ** 3 });
+		// 按 realtime.cmd 的语义模拟：时限（缺省 120 秒）内没有应答即以超时失败；服务端 10 分钟后才投递完并应答
+		let outcome = "pending";
+		cmd.mockImplementation(
+			(_tid: string, _frame: unknown, timeoutMs = 120_000) => {
+				const reply = new Promise((resolve, reject) => {
+					const timer = setTimeout(
+						() => reject(new Error("command timed out")),
+						timeoutMs,
+					);
+					setTimeout(() => {
+						clearTimeout(timer);
+						resolve({});
+					}, 10 * 60_000);
+				});
+				reply.then(
+					() => {
+						outcome = "acked";
+					},
+					() => {
+						outcome = "timed out";
+					},
+				);
+				return reply;
+			},
+		);
+		wrap(<Composer threadId={A} />);
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
+			});
+		});
+		type("看看这个大文件");
+		vi.useFakeTimers();
+		try {
+			act(() => enter());
+			expect(framesOf("prompt")).toMatchObject([
+				{ message: "看看这个大文件", orynAttachments: [att.id] },
+			]);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(10 * 60_000);
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(outcome).toBe("acked");
+		expect(box().value).toBe("");
+	});
 });
 
 describe("全局助手对话的附件（M13 4.2）", () => {

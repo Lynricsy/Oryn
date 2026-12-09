@@ -104,7 +104,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |压缩包目录|前 5000 项|
 |目录列表|≤5000 条|
 |diff patch|单文件 ≤1MiB（按行截断，`truncated`）；status ≤2000 个文件；commits ≤200|
-|附件|单文件 100MiB；每条消息 ≤20 个；文件名净化后 ≤200 字节|
+|附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
 |hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；只看此前积压、不看新消息本身大小。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
@@ -816,6 +816,7 @@ orbd 是控制状态的唯一权威（`internal/orbdrt/deskcontrol.go`），随 
 - **接管 / 交还**：`POST /api/v1/orbs/{id}/desktop/control`（控制面 → orbd 本机 API `/desktop/control/take|release`）。Web 在用户持有控制且有输入时至多每 30s 再发一次 `take` 续期。
 - **自动交还**：最近一次 `take` 之后 10 分钟没有续期（用户离开；登录、二次验证这类人工步骤通常几分钟内完成），或该 orb 的 `desk` 流全部断开满 60s（覆盖页面刷新、网络抖动、移动端短暂切后台；从接管与最后一个观看者断开两者中较晚的时间算起）。
 - **挂起 agent 的浏览器命令**：`userHeld` 期间 CDP 前门对普通 HTTP 请求在对接前等待，对 WebSocket 上客户端发出的每条数据消息（CDP 命令）在转发前等待，至多 45s；交还即放行。超时：WebSocket 回 `{"id", "sessionId"?, "error":{"code":-32000,"message":"Oryn: 用户已接管桌面…"}}`（命令不送达 Chromium），HTTP 回 503；超时回错误后 1s 内到来的后续命令直接回错误（一次突发至多挂起一个 45s）。前门转发升级请求时去掉 `Sec-WebSocket-Extensions`（不协商压缩，帧可读）；无法整条缓存的消息（分片或 >16MiB）只能等，超时断开连接。
+- **agent 的新标签到前台**：前门转发客户端的单帧文本消息（≤4KiB）前检查它是不是 `Target.createTarget`，`params.background` 为 `true` 时去掉该字段、按原掩码键重新编码后再发。omp 的 `browser` 工具借用已有浏览器时以后台方式开标签，在 orb 桌面上 agent 的页面会一直藏在启动时的 `about:blank` 后面：用户看不到，录屏也只录到空白页。
 - **steer**：新接管与交还（含自动交还）时，orbd 向每个工作中线程的 omp 进程写一条 `steer`（id 带 `orbd-` 前缀，应答在 orbd 本地吞掉），文本以 `[Oryn]` 开头说明用户接管 / 交还。`computer` 工具直接作用于 X 显示，无法拦截，steer 与系统提示词里的约定是对它唯一的约束。
 
 **`desktop_ask_user` 工具**（`oryn-orb.ts`，只在启用桌面时注册）：参数 `kind ∈ sign_in | code | check | other`、`reason`（≤300 字，空白折叠为单行）。`execute` 以 `ctx.ui.select(<标题>, ["完成", "跳过"], {signal})` 阻塞，因此它就是一条普通的 select 请求：线程进入 `awaiting_input`，Web、Telegram、推送都能作答。结果：「完成」→ 告诉 agent 先确认结果再继续；「跳过」→ 换不需要用户的做法；取消 / 超时 → 不要假设已完成。标题格式（orbd、Web `web/src/lib/desktop-ask.ts` 与扩展三处一致，改动须同步）：
@@ -945,7 +946,7 @@ M8 的桌面只有一个浏览器；M25 让它成为完整的远程桌面：镜�
 
 |`orbd.sock` 方法|本机路由|结果|
 |---|---|---|
-|`desktop.record.start`|`POST /desktop/record/start`|`DesktopRecordStartResult{path}`（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`，同一秒内再次开始带 `-2`、`-3` 后缀）|
+|`desktop.record.start`|`POST /desktop/record/start`|`DesktopRecordStartResult{path, activeWindow?}`（`$HOME/recordings/<UTC yyyyMMdd-HHmmss>.mp4`，同一秒内再次开始带 `-2`、`-3` 后缀；`activeWindow` 是开录时前台窗口的标题，浏览器为「<前台标签标题> - Chromium」，没有前台窗口时省略，`desktop_record` 据此提示 agent 核对要演示的页面是否在前台）|
 |`desktop.record.stop`|`POST /desktop/record/stop`|`DesktopRecording{path, bytes, durationMs, width, height, truncated, stoppedBy}`，`stoppedBy ∈ agent \| limit \| error \| control`；当前未在录但上一次因 `limit`、`error` 或 `control` 自动结束的结果尚未被取走时，返回那一次并清空|
 
 - **参数与保留**：每台 orb 同时最多一个录制；ffmpeg `x11grab` 录 `:1`（15 fps，`libx264 -preset veryfast -crf 28 -pix_fmt yuv420p -movflags +faststart`，宽高取开始时的根窗口偶数尺寸，缺省 1280×800），单次上限 10 分钟（`stoppedBy="limit"`），`$HOME/recordings/` 只保留最新 20 个录制文件；停止时往 stdin 写 `q` 等待至多 10s 收尾，超时对进程组 `SIGKILL` 并置 `truncated=true`。显示失效或 ffmpeg 异常退出记 `stoppedBy="error"`。M45 起录制器按屏：每块屏同时最多一个，本机路由带 `?screen=`，非 `main` 屏的文件在 `$HOME/recordings/<屏幕 id>/`，各保留 20 个，见「M45」。
@@ -2547,8 +2548,10 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 
 ### orb link 与 orbd 本机接口
 
-- **ctl `github.call`**（orbd→orynd 请求）：参数 `LinkCtlGithubCallParams{threadId, tool, params}`，结果 `LinkCtlGithubCallResult{text, details?}`。`tool` ∈ `github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`，以及 orbd 内部用的 `github_gates`（不注册为 agent 工具，也不列在未知工具的可用列表里），其余回 `invalid_params`。控制面先校验调用方线程存在、`kind = work`、未归档、属于发起 link 的 orb（否则 `forbidden`）；集成未启用回 `github_disabled`。领域错误按原错误码回给 orbd（如 `no_github_task`、`not_release_thread`、`task_finished`、`invalid_params`）。
+- **ctl `github.call`**（orbd→orynd 请求）：参数 `LinkCtlGithubCallParams{threadId, tool, params}`，结果 `LinkCtlGithubCallResult{text, details?}`。`tool` ∈ `github_classify_issue`、`github_task_state`、`github_autoclose`、`github_release_status`、`github_abort_task`、`github_ci_status`、`github_ci_ack`，以及 orbd 内部用的 `github_gates`（不注册为 agent 工具，也不列在未知工具的可用列表里），其余回 `invalid_params`。控制面先校验调用方线程存在、`kind = work`、未归档、属于发起 link 的 orb（否则 `forbidden`）；集成未启用回 `github_disabled`。领域错误按原错误码回给 orbd（如 `no_github_task`、`not_release_thread`、`task_finished`、`invalid_params`、`no_pr`、`ambiguous_pr`）。
   - `github_gates`：不接受参数；`details.gates` 为调用方 orb 所属项目当前的 `GitHubGates`（未配置、没有项目或协调宿主为 `null`），`details.gatesHash` 为它的规范化哈希（`orbs.GitHubGatesHash`：`ParseGitHubGates` 后重新编码的 JSON 的 sha256，64 位小写十六进制）。orb 内进程经 orbd.sock 的 `github.call` 也能调用它，但答复只有自己项目的门禁命令与 PR 标题规则（agent 在 `github_prepare` 的步骤输出里本来就看得到）和这份配置的摘要，不含秘密。
+  - `github_ci_status`（`internal/github/cistatus.go`，只经 omp 工具 `github_ci_wait` 调用）：参数 `{number?, repo?, waitSeconds?（0–50）, since?, final?, head?}`。PR：给了 `number` 时按 `linkedPullRepoID` 取仓库（`repo` 为 `owner/name`）；没给时取调用线程未取消关联里打开的 PR（给了 `repo` 只看该仓库），恰好一个就用它，没有回 `no_pr`，多个回 `ambiguous_pr`。以 `repoSlot` 的令牌现查 `GET /repos/{o}/{r}/pulls/{n}`（状态、头提交）、头提交的 `check-runs?filter=latest`（每页 100，至多 10 页）与 `/status`（每页 100，至多 3 页）；取到的少于 `total_count` 时 `incomplete = true`，文本注明列表不完整。`details` 为 `CIStatusDetails{repo, number, title, url, headSha, prState: open|closed|merged, state: none|pending|success|failure, version, checks[], counts{total, queued, inProgress, success, failure, skipped, neutral}, failures?, incomplete?}`；`checks[]` 为 `CICheck{id: check_run:<id>|status:<id>, name, workflow?, status: queued|in_progress|completed, conclusion?, url, startedAt?, completedAt?}`（毫秒），排序为失败 → `in_progress` → `queued` → 其余，同组按名称。check run 的 `waiting` / `requested` / `pending` 计为 `queued`；提交状态 `pending` 为 `in_progress`，其余为 `completed` 且 `conclusion` 取 `success` / `failure` / `error`。失败 = 已完成且结论为 `failure`、`timed_out`、`cancelled`、`action_required`、`startup_failure`、`error`（与 CI 回流同一判定）。`state`：有失败为 `failure`，否则有排队或运行中、或 `incomplete` 为 `pending`，否则没有检查为 `none`，否则 `success`。`version` 是头提交、PR 状态、`incomplete` 与各检查 (id, status, conclusion) 的哈希（16 位十六进制），任一变化即变。长轮询：`since` 等于当前 `version`、PR 打开且还有排队 / 运行中的检查（或一个检查都没有、或 `incomplete`）时，等到收到该头提交的 `check_suite` / `status` 事件（`rollupHead` 唤醒）、每 20 秒现查一次发现变化、`waitSeconds` 用完或请求取消。`final=true`：`failures[]` 为 `CIFailure{id, name, conclusion, url, logTail?, logTruncated?}`，前 3 个 Actions 失败项（`app.slug = github-actions`，检查运行 id 即 job id）经 `GET /repos/{o}/{r}/actions/jobs/{id}/logs` 附日志末尾至多 80 行、8 KiB（日志超过 64 MiB 时不取，以原因代替）；读不到日志时原因写进文本。`head` 等于现查到的头提交且 PR 仍打开时，返回的全部已完成失败运行记入 `github_seen`（`source = wait`），之后 CI 回流不再列出它们；`github_ci_wait` 的 final 调用带上它钉住的头提交，等待期间有新 push 时新提交的失败不会被记成已看到。
+  - `github_ci_ack`：参数 `{number?, repo?, ids[]（1–100）}`，PR 的定位同上。现查头提交，只把确实存在、已完成且失败的 id 在一个事务里记入 `github_seen`（`source = ack`）；`details{recorded[], ignored[]}`。
 - **ctl `github.prepare.report`**（orbd→orynd 请求）：参数 `LinkCtlGithubPrepareReportParams{threadId, sha, level: push \| pr, skipped, reason?, gatesHash}`，结果 `LinkCtlOkResult`。调用方校验同上；`sha` 必须是完整的 40 或 64 位小写十六进制；`skipped=true` 时必须带 `reason`；`gatesHash` 必须是 64 位小写十六进制（本次 prepare 所用 `github_gates` 答复的哈希，原样带回）。写入 `github_prepare(sha, orb_id, level, gates_hash)`，同键再次上报时覆盖。
 - **runner**：runner 的 link 允许清单里没有这两个方法，请求回 `runner_unsupported`；runner 的 `runner.sock` 也不提供 GitHub 方法。
 - **orbd.sock `github.call`**：校验 `threadId` 形状与 `tool` 非空后，原样转成 ctl `github.call`（上限 2 分钟）。
@@ -2572,6 +2575,8 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |`github_autoclose`|`github.call`|`number?`（缺省 = 线程任务的 issue）、`hours?`（1–720，缺省 = 规则的 `autocloseHours`，再缺省 4）|记下线程身份在该 issue 上的最近一条评论；issue 已关闭回 `issue_closed`，没有评论回 `no_comment`|
 |`github_release_status`|`github.call`|无（`brief` 只给 orbd 内部用）|只用于发布线程，否则回 `not_release_thread`。返回 `state`、`version`、`tag`、`sha`、`tagOid`、`round` / `maxRounds`、`stale`、`defaultBranch`、`defaultBranchAdvanced`、`newerVersion?`、`runs`、`blockingJobs`、`overflow`、`truncated?`、`errors?`；`brief=true` 只读控制面状态，不访问 GitHub|
 |`github_abort_task`|`github.call`|`reason`（1–2000）|issue 任务置为 `abandoned`（回合结束后冻结 orb）；发布线程上则把版本置为 `failed`。都写一行 `method=TASK` 的审计，不在 GitHub 上发言|
+|`github_ci_wait`|`github.call`（`github_ci_status`）|`number?`、`repo?`、`timeout_minutes?`（1–60，缺省 30）|不在按需加载的组里，开局即激活。先不带 `since` 调一次，之后钉住解析出的 PR，以上次的 `version` 长轮询（`waitSeconds` 45，不超过剩余时间），每轮 `onUpdate` 推一行进度，`details` 为 `CIWaitDetails`（`CIStatusDetails` 加 `phase`、`startedAt`、`elapsedMs`、`headChanged?`）。没有排队或运行中的检查、且列表完整（`incomplete` 不为真）时以 `final=true`（带钉住的 `head`）再查一次后结束（`phase=done`；final 时又有检查在运行或列表不完整则继续等）；3 分钟内一个检查都没有时也以 `done` 结束。头提交变化（`headChanged=true`）或 PR 关闭 / 合并时为 `closed`，不调 final；到 `timeout_minutes` 为 `timeout`（有失败时先 final）；signal 中止为 `aborted`（第一次现查返回前就中止时只回一行中止文本，不带 `details`）；控制面回错为 `isError`（`<code>: <message>`）|
+|`github_ci_ack`|`github.call`|`number?`、`repo?`、`ids[]`（1–100）|见上文 `github_ci_ack`；不在按需加载的组里|
 |`github_prepare`|`github.prepare`|`level`（`push` \| `pr`）、`skip_checks?`、`reason?`|见上文 orbd.sock `github.prepare`；结果文本列出每一步，失败时 `isError`|
 
 ### 出站代理：GitHub 路由
@@ -2585,17 +2590,21 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
   - 其余接口：`Prepared(sha, level)`（`pr` 级记录同时满足 `push`；只认 `gates_hash` 等于 orb 项目当前门禁哈希的记录，只有旧哈希的记录时拒绝，原因为「门禁配置已变，请重新运行 github_prepare」）、`ImplAuthorized()`（分类 `bug` / `documentation`，或 `impl_authorized`）、`HeadSHA(repo, ref)`、`DefaultBranch(repo)`（都用该 orb 自己槽位的令牌，默认分支在出站代理缓存 10 分钟）、`IsOrynHook(repo, id)`（只按 hook id 判定，读库失败按「是」处理）、`ReleaseThread()`（线程的发布行状态为 `awaiting_ci` / `fixing`）。
 
   覆盖表与拒绝规则见 deploy.md 第 13 节「门禁」。门禁结论 `pass`、`skipped` 或拒绝原因写进审计的 `gate` 列。一个请求里的任一写操作被拒，整个请求都不转发，也不预登记：推送回 `200 application/x-git-receive-pack-result`，内容为 `unpack ok` 加每个 ref 的 `ng <ref> oryn: <原因>`（协商了 side-band-64k 时放在 band 1）；其余回 403 `oryn: <原因>`。推送门禁、PR 门禁或任一线程限制开启时，`Unparsed` 的写请求，以及受管控 mutation 中无法静态求值的参数，一律拒绝。
-- **Resolver 钩子**：门禁放行后，逐个调用 `GitHubWriteBegin(GitHubWrite)`（预登记）。每个写操作恰好调用一次 `GitHubWriteEnd(w, status, respKeys)`，上游不可达时 `status=502`。出站代理只读取 REST 写操作的 2xx JSON 响应（上限 1 MiB），从中取补充键与仓库名，不读 GraphQL 响应。`GitHubWrite{Method, Category, Target, Op, Repo, BodySHA256, Refs[], Gate, Rejected, Unparsed}`。
+- **Resolver 钩子**：门禁放行后，逐个调用 `GitHubWriteBegin(GitHubWrite)`（预登记）。每个写操作恰好调用一次 `GitHubWriteEnd(w, status, respKeys)`，上游不可达时 `status=502`。出站代理读取 REST 写操作的 2xx JSON 响应（上限 1 MiB），从中取补充键与仓库名；GraphQL 写操作的响应只按请求 AST 绑定的位置取新建对象的补充键（见下文「补充键」），没有新建对象可取时不读（CI 读取见下条）。`GitHubWrite{Method, Category, Target, Op, Repo, BodySHA256, Refs[], Gate, Rejected, Unparsed}`。
+- **CI 读取**（`egress/ciread.go` 识别，`github/ciegress.go` 判定）：agent 用原生 `gh` 读 CI 时，出站代理认出下列读请求（`ParseCIReadREST` / `ParseCIReadGraphQL`），只在上游回 200、`Content-Type` 含 json、没有压缩编码且不超过 1 MiB 时读入响应体（读后复原，放行与脱敏不变），以 `CIRead{Kind, Repo, Number, PullNodeID, Path, Status, Body}` 交给 Resolver 的可选能力 `CIReadRecorder.GitHubCIRead`；GitHub 集成把它排进任务队列（不阻塞响应，队列满时丢弃并记日志）。
+  - 识别的请求：GraphQL query 里恰好一处 `node(id) { … on PullRequest { commits(last: 1) … } }`（`gh pr checks`）或 `repository(owner, name) { pullRequest(number) { commits(last: 1) … } }`（`gh pr view --json statusCheckRollup`），其下 `nodes.commit.statusCheckRollup.contexts` 不带 `after` / `before`（第一页）且选了 `nodes` 与 `pageInfo.hasNextPage`，这条路径与 `contexts` 子树不带别名和指令；REST GET `/repos/{o}/{r}/actions/runs/{id}/jobs`、`…/actions/runs/{id}/attempts/{n}/jobs`、`…/actions/jobs/{id}`（`gh run view` / `gh run watch`）、`…/commits/{ref}/check-runs`、`…/check-suites/{id}/check-runs`、`…/check-runs/{id}`、`…/commits/{ref}/status`。不识别：`…/actions/runs/{id}`（运行级汇总）、`gh pr status` 的计数查询、只取 `statusCheckRollup.state` 的查询、`/repositories/{id}` 形式。
+  - 记入条件（全部满足，否则不记，也不用仓库级时间戳之类的启发式）：`Status = 200` 且响应完整解析（GraphQL 不带 `errors`）；orb 有唯一未归档工作线程，响应对应它未取消关联的一个打开 PR（REST 按路径仓库与响应提交，GraphQL 按 `repository/pullRequest` 参数，或按 `node(id)` 与该 PR 的 `node_id` 比对，`node_id` 以 `repoSlot` 的令牌读 `GET /repos/{o}/{r}/pulls/{n}` 后进程内缓存）；响应对应的提交是 `github_pulls.head_sha`（REST 每项的 `head_sha` / 合并状态的 `sha` 都须等于它；GraphQL 响应不带提交，对还不在已知集合里的项以 `repoSlot` 的令牌翻头提交的 `check-runs?filter=all`（每页 100，至多 5 页）逐项核对，不在其中的不记）；覆盖完整（GraphQL `pageInfo.hasNextPage` 为 false，缺 `pageInfo` 不记；REST 列表条数等于 `total_count`）。
+  - 记入的项：带最终结论的检查运行——check run / job 的 `status = completed` 且有 `conclusion`，键 `check_run:<id>`（job 取 `check_run_url` 末尾的 id，job id 与 check run id 相同）；GraphQL 的 `CheckRun` 为 `COMPLETED` 且有 `conclusion`，id 取 `databaseId`，`gh pr checks` 不选它时取 Actions `detailsUrl`（`https://github.com/<o>/<r>/actions/runs/<run>/job/<job>`）里的 job id，其它应用的检查运行没有 id，不记；合并状态里 `success` / `failure` / `error` 的项，键 `status:<id>`。`StatusContext`（GraphQL）没有可映射的 id，不记。以 `source = egress` 写入 `github_seen`，之后的 CI 回流不再列出这些运行，但照常列出响应里没有的失败。
 
 ### 防回流（自身写入识别）
 
 agent 的发言**不追加任何标记**，出站代理也不改写请求正文。识别分两步：
 
 - **预登记**（`GitHubWriteBegin`，转发之前）：类别为 `comment.create`、`issue.create`、`issue.update`、`pr.create`、`pr.update`、`pr.merge`、`review.submit`、`review.comment`，且不是 `Unparsed` 的写操作，写一行 `github_self_writes(slot, category, target, body_sha256)`。
-  - `target`：REST 取规范化路径（`owner/repo` 小写）；GraphQL 取 input 里第一个非空的 `subjectId`、`pullRequestId`、`issueId`、`labelableId`、`assignableId`、`repositoryId`、`id`。
+  - `target`：REST 取规范化路径（`owner/repo` 小写）；GraphQL 取 input 里第一个非空的 `subjectId`、`pullRequestId`、`issueId`、`labelableId`、`assignableId`、`repositoryId`、`id`。都没有时（如 `addPullRequestReviewThreadReply` 只有 `pullRequestReviewThreadId`）不预登记，只靠补充键。
   - `body_sha256`：正文统一为 `\n` 换行并去掉首尾空白后的 SHA-256，无正文时为 NULL。
   - 因为登记发生在转发之前，webhook 比上游响应先到时也能认出。
-- **补充键**（`GitHubWriteEnd`，2xx 之后）：从 REST 响应取 `node:<node_id>`（顶层），以及任意以 `url` 结尾的字段里的锚点：`#issuecomment-<id>` → `comment:<id>`、`#pullrequestreview-<id>` → `review:<id>`、`#discussion_r<id>` → `review_comment:<id>`，写进 `github_self_keys`。控制面自己直连 GitHub 的写入（终态回帖、打标签、自动关闭）同样先预登记、再记响应里的补充键；触发回执的回帖只记补充键。
+- **补充键**（`GitHubWriteEnd`，2xx 之后）：从 REST 响应取 `node:<node_id>`（顶层），以及任意以 `url` 结尾的字段里的锚点：`#issuecomment-<id>` → `comment:<id>`、`#pullrequestreview-<id>` → `review:<id>`、`#discussion_r<id>` → `review_comment:<id>`，写进 `github_self_keys`。GraphQL 写操作的响应只取**本次新建对象**（`egress.GraphQLRespKeys`）：`addComment` 的 `commentEdge.node`、`addPullRequestReviewThreadReply` / `addPullRequestReviewComment` 的 `comment`（或 `commentEdge.node`）、`addPullRequestReviewThread` 的 `thread.comments.nodes`、`addPullRequestReview` / `submitPullRequestReview` 的 `pullRequestReview` 及其 `comments.nodes`；取它们的 `id` → `node:<id>`、`databaseId` → 按类型的 `comment:` / `review_comment:` / `review:`、`url` 里的锚点。这些路径在解析请求时按 AST 绑定到实际的响应键（根字段与子字段的别名、fragment 都照请求展开），只沿该 mutation 自己的结果走：同一批里别的 mutation（如 `resolveReviewThread`）的 payload、payload 里顺带选出的其它对象都不取；同一响应键对应不同字段等无法确证归属的选择集整个不取；客户端没有选出新建对象的 `id` / `databaseId` / `url` 时没有补充键，事件照常回流（不按正文猜）。控制面自己直连 GitHub 的写入（终态回帖、打标签、自动关闭）同样先预登记、再记响应里的补充键；触发回执的回帖只记补充键。
 
 事件到达时，`isSelfEvent` 满足以下任一即判为自身写入，记 `ignored:self`，不回流、不触发规则：
 
@@ -2629,7 +2638,7 @@ agent 的发言**不追加任何标记**，出站代理也不改写请求正文�
   - hook 每 10 分钟随 `BindProjects` → `ResyncHooks` → `backfillWatches` 全量校正。
 - **准入**：见 deploy.md 第 13 节的驱动者档位；`issues.labeled` 的发送者另行判定；评审机器人列表里的 Bot 视为维护者，其余 Bot 不驱动。规则遇到不可信入口（`anyone` 档、`pull_request_opened`）而 Agent 不可用时记 `ignored:agent_required`，并发一条无线程通知。`anyone` 档按 `(预算键, 发送者)` 记 `github_sender_runs`，预算键为规则 id；`issue_opened` / `issue_reopened` 共用 `issues:<项目 id>`。
 - **PR 关联**：`pull_request` 事件按 `(仓库 id, head sha)` 找最近活跃的、采到该提交的线程（同仓库、打开的 PR），找不到时立即对 24 小时内活跃的候选线程采样提交再关联；采样落库后也会按线程的提交反查 PR。跨仓库的 PR 只有两种情况会关联：出站代理观察到本 orb 成功创建它（`thread_pulls.created_via_egress=1`，随即登记对象级 watch）；或反查到的 PR 作者是已连接身份之一。一个 PR 只关联一个线程。CI 汇总用 GraphQL `statusCheckRollup`（5 秒防抖）。合并 → `shippedAt = merged_at`（不归档），并发一条线程通知（kind `done`，正文 `PR #<n> merged: <PR 标题>`）；关联线程的任务置为 `merged`。
-- **回流**：评审、行内评审评论、会话评论写进 `github_outbox`，同一 `(线程, 仓库, 编号)` 在 15 秒窗口内合成一条自动消息（首行 `[Oryn GitHub event on <owner>/<repo>#<n> — delivered automatically, not typed by the owner]`）。CI 转为失败立即投递，最多 5 轮，第 5 轮后发一条 kind `error` 的通知（正文以 `CI still failing: ` 开头）。回流受项目的三个开关（无项目线程都取开启）与单个关联的 `listening` 控制；单个关联每小时最多 20 条，超限暂停并发 kind `error` 的通知（正文以 `GitHub events paused: ` 开头）。PR 上的会话评论找不到 PR 关联时，再查 `thread_issues`。
+- **回流**：评审、行内评审评论、会话评论写进 `github_outbox`，同一 `(线程, 仓库, 编号)` 在 15 秒窗口内合成一条自动消息（首行 `[Oryn GitHub event on <owner>/<repo>#<n> — delivered automatically, not typed by the owner]`）。CI 回流按**已知集合**（`github_seen(thread_id, repo_id, number, key)`，`key` 为 `check_run:<id>` 或 `status:<id>`，即一次检查运行或一条提交状态；重跑是新的一次运行，换 id；保留 30 天）只列线程还不知道的失败项：CI 转为失败时取头提交上的失败检查（check run 取每项最近一次运行），去掉已知的，剩下的入队（`item.headSha` 记完整头提交，`checks[].ID` 记键）；CI 一直失败、且该关联没有待投 CI 行时，每次汇总同样取一次，出现新的失败运行（另一项检查失败、或重跑后再次失败）才再入队。每个关联最多 5 轮，第 5 轮后再有新失败时发一条 kind `error` 的通知（正文以 `CI still failing: ` 开头）并停止。CI 行投递前对账（`reconcileCI`）：PR 不是 open、头提交已不是 `headSha`（旧行按 7 位 `sha` 前缀比对）、库里汇总为 `success` 或超过 24 小时的行直接结清；目标线程库里状态为 `working` 时留待下一轮（不交给 omp 的 followUp 队列）；否则现查失败检查并去掉已知的，没有剩下的就结清；现查的列表不完整（取到的少于 `total_count`）、列出的检查里一项失败都没有而汇总仍是失败时，失败在没列出的部分，照实投递一条不列检查的消息（`item.truncated`，不记入已知集合；`onRollup` 只在关联刚建立或转为失败时为这种情况入队）。否则按剩下的（至多 10 项，更多时消息注明没列出的个数，`item.more`）改写后投递，agent 接受后把列出的运行记入已知集合（`source = delivered`）；读库、取槽位或现查出错时留待下一轮。回流受项目的三个开关（无项目线程都取开启）与单个关联的 `listening` 控制；单个关联每小时最多 20 条，超限暂停并发 kind `error` 的通知（正文以 `GitHub events paused: ` 开头）。PR 上的会话评论找不到 PR 关联时，再查 `thread_issues`。
 - **触发规则**：候选规则里只取 `created_at` 最早的一条（一个 issue 只对应一个线程），每条规则每小时至多 10 次。新线程首条消息首行是 `[Oryn GitHub trigger "<name>" on <owner>/<repo>#<n> — started automatically, not typed by the owner]`；规则提示词替换 `{{repo}}`、`{{number}}`、`{{kind}}`、`{{url}}`、`{{autoclose_hours}}`；issue 内容只放进 `<untrusted-github-content>` JSON 数据块。`/model <别名>`、`/thinking <级别>` 单独成行时可覆盖模型与思考级别，只认维护者。任务行（`review_only`、`rule_id`、`deadline_at`）经 `threads.CreateParams.InitTx` 与线程行同一事务写入，事务提交后才唤醒线程，所以出站代理的现查必定已看到它。之后以新线程 orb 的身份给 issue / 评论加 👀；`announce` 时回帖线程链接，回帖不带标记。
 - **任务**：`thread_issues.state` ∈ `new`、`reproducing`、`fixing`、`reviewing`、`opened`、`needs_info`、`merged`、`closed`、`abandoned`，后三个是终态。实现授权、时限、完成提醒、自动关闭、终态应答与冻结见 deploy.md 第 13 节「issue 任务」。`scan` 每 60 秒依次处理任务时限、到期的自动关闭（`UPDATE … WHERE state='pending'` 原子认领，关闭请求前再经 `CommitGithubAutoclose` 越过不可取消点）、回合结束后冻结的 5 分钟兜底、进行中的发布。
 - **发布哨兵**：`workflow_run.completed` 交给 `releaseEvent`，按 `<仓库 id>#release` 与 `scanReleases` 串行化。状态机、轮数、超时与翻页规则见 deploy.md 第 13 节「发布哨兵」；常量 `maxReleaseRounds = 5`、`releaseAwaitMax = 24h`（`awaiting_ci` 与 `fixing` 共用）、`releaseRunPages = releaseJobPages = 3`（每页 100）、`releaseRetention = 30d`（只删终态行）。修复线程的发布行在 `InitTx` 里写入；续跑时先写 `fixing` 与新轮数再投递，投递失败则回滚状态、轮数与 `updated_at`。
@@ -3923,16 +3932,19 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 `project_todos.changed{projectId}`：某项目的待办变了（增删改、排序、派发关联、交付自动完成），发给全部私有连接。客户端让该项目的待办查询失效，WS 每次重新 open 后对全部项目失效一次。
 
-### ctl `todo.list` / `todo.add`
+### ctl `todo.list` / `todo.add` / `todo.edit` / `todo.remove`
 
 |方法|方向|参数 → 结果|语义|
 |---|---|---|---|
 |`todo.list`|orbd→orynd 请求|`LinkCtlTodoListParams{threadId}` → `LinkCtlTodoListResult{todos}`|调用方线程所属项目的全部待办（含已完成）；只读，不限速、不审计|
 |`todo.add`|orbd→orynd 请求|`LinkCtlTodoAddParams{threadId, text}` → `LinkCtlTodoAddResult{todo}`|新增一条 `origin = agent`、`sourceThreadId` = 调用方线程的待办|
+|`todo.edit`|orbd→orynd 请求|`LinkCtlTodoEditParams{threadId, todoId, text}` → `LinkCtlTodoEditResult{todo}`|改调用方线程自己登记的一条待办的文本，位置、来源不变|
+|`todo.remove`|orbd→orynd 请求|`LinkCtlTodoRemoveParams{threadId, todoId}` → `LinkCtlOkResult`|撤回（删除）调用方线程自己登记的一条待办|
 
-- 由 orb 内 `oryn todo ls|add` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
+- 由 orb 内 `oryn todo ls|add|edit|rm` 经 `orbd.sock`（方法同名）转来；`runner.sock` 不提供，runner 的 link 拒绝。
 - 校验顺序：调用方线程是本 orb 的未归档工作线程（否则 `forbidden`）；orb 不是全自动入口建立的（否则 `forbidden`）；线程属于某个项目（否则 `invalid_request`）；待办服务可用（否则 `coordinator_unavailable`）。`todo.add` 另按线程限速 10 次 / 10 分钟、40 次 / 24 小时（`rate_limited`），并记操作记录 `add_todo`（`AutomationAction.action` 追加）；服务的错误码原样透传。
-- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id），只在 orb 内可用（否则用法错误，退出码 2）。
+- `todo.edit` / `todo.remove` 只作用于 `origin = agent`、`sourceThreadId` = 调用方线程、未完成且没有承接线程（`threadId` 为空）的待办，否则 `forbidden`（勾选、删除与改别人登记的待办由主人决定）；待办不在调用方项目里 → `not_found`。来源线程按调用方声明的 `threadId` 匹配：它取自 orb 内可改的 `ORYN_THREAD_ID`，控制面只能校验它属于发起 link 的 orb，所以这条规则防的是 agent 误改别人的条目，同一 orb 的多条线程之间不是安全边界（同 [Agent 沙箱](#m30agent-沙箱) 的说明）；真正隔离的是别的 orb 与主人、全局助手登记的条目（`origin` 不是 `agent`）。检查与写入在同一事务里，并发的勾选或派发不会被越过。两者合计按线程限速 10 次 / 10 分钟、40 次 / 24 小时（与 `todo.add` 分开计数），分别记 `edit_todo`（摘要为 `<待办 id> <新文本>`）与 `remove_todo`（摘要为待办 id）。
+- CLI：`oryn todo ls [--all] [--json]`（缺省只列未完成的，表头 `ID STATE THREAD TEXT`）、`oryn todo add <text> [--json]`（成功时打印待办 id）、`oryn todo edit <id> <text> [--json]`（成功时打印待办 id）、`oryn todo rm <id>`（确认写到 stderr），只在 orb 内可用（否则用法错误，退出码 2）。
 
 ## M38：访问令牌与对外线程 API
 
@@ -4501,7 +4513,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 ### Web
 
 - 路由：`/assistant/b/:botId` 是 Bot 的落地页，即它的主线。`/assistant` 落到主 Bot 的主线，取代 M19「打开助手分区落在最近的普通对话」的规则；旧链接 `/assistant/<threadId>` 按线程的 `botId` 归属；`/t/<id>` 指向专职 Bot 的主线时重定向到 `/assistant/b/<botId>`。`/assistant/b/:botId/computer` 是该 Bot 的电脑页，按绑定显示共享电脑、它自己的电脑、「不用电脑」或「绑定的电脑已不在」；`/assistant/computer` 是主 Bot 的。
-- 侧栏顶部有 Bot 选择条，只在有专职 Bot 时显示。新建对话带当前 Bot 的 `botId`；侧栏的电脑入口按当前 Bot 的绑定显示。
+- 侧栏顶部有 Bot 头像条，只在有专职 Bot 时显示。新建对话带当前 Bot 的 `botId`；侧栏的电脑入口按当前 Bot 的绑定显示。
 - 设置 → Bots（「助手与 Agent」组）：列表、新建、归档与取消归档，超过 20 个时提醒；详情页有身份、技能、备忘与电脑卡（共享电脑 / 它自己的电脑 / 不用电脑，选「它自己的电脑」前确认）。「设置 → 全局助手」只留一个入口，指向主 Bot 的详情。
 - 定时与 GitHub 触发规则勾「交给助手」后可选交给哪个 Bot，列表行给非主 Bot 显示标签，`bot_archived` 暂停的定时显示提示。守门人设置加两项总上限，限额卡显示 `total_*` 的理由。正停在专职 Bot 主线的落地页时，它的通知不弹 toast。
 
@@ -5937,6 +5949,213 @@ M49 新端点对助手（Bot）的定级：
 |`rate_limited`|工具错误|新用途：`item_add` / `item_update` 每对话每 10 分钟超过 60 次|
 |`not_found`|404|新用途：事项、建议、整理改动、主题版本、备忘旧版、私有日志不存在或不属于该 Bot|
 |`not_implemented`|501|新用途：巡视服务未装配|
+
+## M50：Antigravity 订阅模型供应商
+
+计划 `docs/plan-m50.md`（调研：`research/research-AntigravityAcp.md`）。主人的 Antigravity 订阅经控制面里的网关成为一个普通的模型 provider `antigravity`：在角色里选、调思考档位、带工具跑、进用量统计与回退链。`agy acp` 不是无状态的模型 API，而是有会话、在回合内自己执行工具的 agent，网关夹在 omp 与它之间做四件事：**挂起**（agy 经 MCP 调 Oryn 的工具时把调用挂住，翻成一条 `tool_calls` 响应还给 omp，下一次请求带来结果时再放行）、**对账**（判断这次请求的全量历史是不是上一次的延续）、**重放**（对不上就在新会话里把历史讲一遍；它是正确性的底座，其余续接方式都只为省额度）、**隔离**（`agy` 与它的凭据只在控制面，沙箱里运行，原生工具关闭）。现行 Antigravity 附加条款第 6 条 (b) 禁止「repurposing the Antigravity harness to act as a raw model proxy for an external agent loop」，本功能正是这样用的：启用前要主人确认风险，账号被停用时立即熔断。
+
+```
+orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
+   ──link──▶ 控制面出站代理（AI 数据同意、调用方身份）
+   ──▶ agy 网关（进程内 http.Handler：对账、挂起、重放、改写）
+   ──ACP / stdio──▶ agy acp（沙箱子进程）──出口代理（CONNECT，主机名单）──▶ Google
+                         │
+                         └─ HTTP MCP tools/call ──▶ 网关的 MCP 桥（挂起，等 omp 的下一次请求）
+```
+
+代码：`internal/agy`（网关与会话状态机）、`internal/agy/conv`（纯逻辑：账本与续接规划、重放、改写、斜杠消解、收敛、错误分类、模型元数据）、`internal/agy/acp`（ACP 客户端）、`internal/agy/mcpbridge`（MCP 桥）、`internal/agy/host`（二进制、沙箱、出口代理、监督、登录、额度）、`internal/agy/agyapi`（与 HTTP API 之间的契约）。配置块 `antigravity` 见 [`deploy.md`「Antigravity 订阅模型供应商（M50）」](deploy.md#16-antigravity-订阅模型供应商m50)。
+
+### 存储
+
+**`0117_antigravity.sql`**：`antigravity_settings` 单行（`id = 1`）：`enabled`、`risk_ack_at`（确认条款风险的时刻，NULL = 没确认）、`cloak`（改写开关，缺省 1）、`system_placement ∈ {user, append}`（缺省 `user`）、`cloak_rules`（主人追加的改写规则，JSON 数组 `{id, pattern, replacement, scope}`）、`account_state ∈ {signed_out, ok, reauth, verification, suspended}`、`account_email`、`account_detail`（验证链接或停用原文）、`roster`（模型名单，JSON）、`roster_at`、`agy_version`、`updated_at`。额度只在内存；凭据、会话库与账本不进库。
+
+**`<dir>`**（`antigravity.dir`，缺省 `<data_dir>/antigravity`，0700；orynd 为 root 时归 agy 的专用账号）：
+
+|路径|内容|agy 的权限|
+|---|---|---|
+|`bin/<版本>/agy`|设置页安装的二进制（设了 `agy_path` 时不用）|只读、可执行|
+|`gemini/`|agy 的 `--gemini-dir`：登录凭据、`settings.json`、会话库 `antigravity-cli/conversations/<id>.db`；`home/`、`tmp/` 是 agy 的 `HOME` 与 `TMPDIR`|读写|
+|`work/<键>/`|每个 ACP 会话的 cwd，空目录（0700）|读写|
+|`logs/acp.log`|agy 的 `--log-file`|读写|
+|`ledgers/<键>.jsonl`|网关的账本|无|
+
+全部明文。会话库与账本空闲 `session_ttl`（缺省 14 天）后清掉；orb 删除时（不是控制面关停或 Runner 断开时）立即清掉该 orb 名下的会话、会话库、账本与工作目录；登出删掉整个 `gemini/`、全部工作目录与账本。
+
+### 注入与出站路由
+
+- **注入**：网关已启用且账号可用时，各处渲染 `models.yml`（工作 orb、协调宿主、模型目录、artifact 的 `sample`、记忆中转）都经 `agentcfg.RenderOptions.Builtins` 带上一个 `BuiltinProvider{Key: "antigravity", Node}`。`renderModels` 处理完主人的 provider 之后把它追加到 `providers` 下，`baseUrl` 写成 `http://<出站地址>/llm/antigravity/v1`，出站路由 `Routes["antigravity"] = Route{Builtin: "antigravity"}`（没有 `Origin`）。主人的 `models.yml` 里已有同名 provider 时以主人的为准，内置的不注入并给一条 Warning；没有 `models.yml` 时按空文档注入。它不写进主人的 `models.yml`。没启用、没确认风险或没登录时不注入，目录里看不到它。
+
+  ```yaml
+  antigravity:
+    baseUrl: http://127.0.0.1:7811/llm/antigravity/v1
+    api: openai-completions
+    auth: none
+    compat:
+      sessionHeader: x-oryn-agy-session
+      thinkingFormat: openai
+      supportsUsageInStreaming: true
+      supportsStore: false
+      supportsDeveloperRole: false
+      supportsToolChoice: true
+    models:            # 名单里的每个模型
+      - id: gemini-4-carbon
+        name: Gemini 4 Carbon
+        reasoning: true
+        thinking: { mode: effort, efforts: [low, medium, high], defaultLevel: medium }
+        input: [text, image]
+        contextWindow: 440000
+        maxTokens: 65536
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  ```
+
+- **名单**：取 `session/new` 返回的 `configOptions` 里 `model` 与 `thought_level` 的可选值。agy 只广播带档位后缀的值（`<id>-<档位>`）时按后缀并成一个模型，档位取各后缀；以 `-disabled` 结尾的值不收。元数据（显示名、档位、默认档、窗口、输出上限）照 Core 的 `antigravity-cli.kdl`；表外的模型窗口 200,000、只收文本、输出上限 32,768。声明的窗口取 min(模型窗口, 440,000)，agy 的 `settings.json` 预置 `contextWindow: "512K"`，让 omp 的压缩先于 agy 自己的压缩触发。名单在登录成功与父进程每次重启后的第一次 `session/new` 时更新。
+- **传播**：启用、停用、登录、登出、名单变化时调 `ScheduleOmpApply("")`（全局层）：新的 `models.yml` 发到就绪的 orb 并刷新出站路由；`models.yml` 变化属于「需要重启 agent」。
+- **出站代理**：`/llm/antigravity/…` 命中 `Route.Builtin`。同意接收方 `model:antigravity@antigravity.google` 在一个字节发出之前判定（没同意 403 `ai_consent_required`）。随后去掉 `/llm/antigravity` 前缀，删掉 `Authorization` 与 `Cookie`，把 `egress.LLMCaller{OrbID, Untrusted}` 放进 ctx，交给 Resolver 的可选接口 `AntigravityLookup.Antigravity()`；Resolver 没实现或返回 nil 时回 404（模型目录的 Resolver 就没实现，`omp models` 的探测 GET 得到 404）。没有密钥，不做占位符替换与响应脱敏。不可信 orb 与其它模型一样可用，同意照判。
+- **同意接收方**：`deriveAIRecipients` 在网关启用且账号可用时列出 `model:antigravity@antigravity.google`（用途 chat）；`providerLabels` 与 Web 的 `PROVIDER_LABELS` 显示为「Antigravity」。没启用时模型目录缓存里残留的 `antigravity` 键不产生接收方。
+
+### OpenAI 兼容端点
+
+网关（`internal/agy/gateway.go`）看到的路径已去掉 `/llm/antigravity` 前缀；ctx 里没有出站代理放的调用方（`LLMCaller.OrbID` 为空）时一律 403 `forbidden`。
+
+|方法与路径|说明|
+|---|---|
+|`POST /v1/chat/completions`|见下|
+|`GET /v1/models`|`{object: "list", data: [{id, object: "model", owned_by: "antigravity"}]}`；网关没在注入 provider 时 `data` 为空|
+|其余 `GET`|404 `not_found`（omp 补全之前对 `/version`、`/live`、`/.well-known/serviceinfo`、`/v1/cluster/auth`、`/v1/system/info` 的探测）|
+|其余方法|405 `method_not_allowed`|
+
+**请求**：
+
+- 请求体上限 32 MiB（超过 413 `request_too_large`，不是 JSON 400 `invalid_json`，`messages` 为空 400 `invalid_request`）。取 `model`、`messages`、`stream`、`reasoning_effort`、`tools`、`tool_choice`；`max_completion_tokens`、采样参数与 `stop` 忽略（ACP 没有对应的开关）。
+- 进会话之前先过闸门：本机不能运行 agy、没启用或没确认风险、账号不是 `ok`、名单为空时直接回错误映射里账号对应的一行（停用 403 `antigravity_suspended`，要求验证 403 `antigravity_verification_required`，其余 401 `antigravity_login_required`，消息说明原因），不改账号状态。名单非空而 `model` 不在名单里 → 404 `model_not_found`。
+- `stream: true`（omp）回 SSE；`stream: false`（记忆中转等非 omp 客户端）缓冲到回合结束或挂起，回一个 `chat.completion`（`message{role, content, reasoning_content?, tool_calls?}`、`finish_reason`、`usage`；有工具调用而没有正文时 `content` 为 null）。出错时回错误映射的 HTTP 状态与正文。
+- `reasoning_effort` → `thought_level`：在模型档位里就用它；`minimal` 取最低档，`xhigh` / `max` 取最高档；其余或空取默认档；模型不支持档位时不发。agy 只广播带档位后缀的模型值时用 `<id>-<档位>`。模型或档位与会话当前的不同时发 `session/set_config_option`，不重建会话。agy 对参数回 `-32602` 时 400 `invalid_request`。
+- `tool_choice`：`"none"` 时模型若仍调工具，MCP 桥直接回一条错误结果（`Tool calls are not allowed for this request. …`），回合继续；`"required"` 与指定函数只在输入末尾追加一句要求，尽力而为。
+
+**SSE**：
+
+- 响应头延迟到首个事件（文本、思考、工具调用或错误）：在此之前的错误以真正的 HTTP 状态返回（见下文错误映射），omp 的重试与回退链照常工作；开始流式之后的错误用一个 `data: {"error": {"message", "type", "code"}}` 块结束响应（没有 `[DONE]`）。
+- 首块的 `delta` 带 `role: "assistant"`。思考走 `delta.reasoning_content`，文本走 `delta.content`，工具调用每个一块（`index`、`id` 形如 `call_<ULID>`、`type: "function"`、`function.name`、完整的 `arguments`）；然后是 `delta` 为空、带 `finish_reason` 的块，`choices` 为空、只含 `usage` 的块（不看 `stream_options.include_usage`，总是发），最后 `data: [DONE]`。
+- `finish_reason`：发出挂起的工具调用 → `tool_calls`（agy 的回合保持挂起）；`session/prompt` 以 `end_turn` 结束 → `stop`，`max_tokens` / `max_turn_requests` → `length`，`refusal` → `content_filter`；`cancelled`（不是网关自己取消的）→ 502 `upstream_unavailable`。
+- `usage` 每次响应一块（一个 agy 回合被工具调用切成几次响应，就报几次）：`prompt_tokens` = 未缓存输入 + 缓存读 + 缓存写，`completion_tokens` = 输出 + 思考，`total_tokens`，`prompt_tokens_details{cached_tokens, cache_write_tokens}`，`completion_tokens_details.reasoning_tokens`。来源优先是 agy 会话库的 `gen_metadata`（只读；表或数据有一处不合预期就在本进程内永久不再读）；没有新行时，挂起那次以最近的 `usage_update.used` 作输入，回合结束那次用 `session/prompt` 的 `usage` 补齐（输入减去本回合已报过的）。费用一律 0（目录里 `cost` 全 0）。
+- agy 的通知行不进正文：`⚠ API error (attempt N): …`（agy < 1.5.14 每次重试一行）整行丢弃；行尾可能是通知的部分先扣住，被思考或工具调用打断时放出；回合只以一行 `⚠ …` 结束（下面可跟 `Submit Appeal:`、`Error ID:` 行）且能归类时，转成错误映射表的一行。
+
+### 会话
+
+代码：`internal/agy/engine.go`（会话表、名额、清理）、`session.go`（一次请求、续接、重建、作废）、`turn.go`（回合、挂起、绊线、权限）、`pump.go`（向响应输出、用量）。
+
+**键**：`sha256(orbID ␟ x-oryn-agy-session)`。omp 的侧请求、投机压缩、标题各有自己的会话 id，各成一个会话。没有这个头的请求（非 omp 客户端）按 `sha256(orbID ␟ system ␟ 首条 user)` 取键（system 与 user 取账本摘要）。同一个键上的请求串行。
+
+**状态**（`conv.State`，由内存里的回合、账本与 worker 推出）：
+
+|状态|含义|
+|---|---|
+|`none`|没有账本（新键，或会话已作废）|
+|`idle`|有账本、worker 活着、没有回合|
+|`running`|回合正在向某次 HTTP 响应输出（同一个键串行，续接规划见不到）|
+|`parked`|发出了工具调用，agy 的回合挂着，等 omp 带结果来|
+|`detached`|没有回合，账本里记着挂起的调用：挂起超过 `hold_limit` 本轮已取消，或 orynd 重启时有挂起的调用|
+|`closed`|有账本、没有 worker（空闲或名额回收、orynd 重启、父进程退出）|
+
+**对账**：账本每条消息一项（`conv.Entry`）。system / developer / user 比归一后内容的 SHA-256（图片比解码后字节的摘要）；网关产出的 assistant 比正文原样与每个工具调用的 `(id, name, 规范化 JSON 参数)`，不比思考；`tool` 只比 `tool_call_id`（omp 会裁剪旧的工具结果，内容变了不算分叉）。工具集不进对账，工具集变化不算分叉。
+
+**续接规划**（`conv.PlanTurn`）：账本是请求消息的真前缀、且前缀之后有新消息才可能续接。
+
+|状态|尾部|做法|
+|---|---|---|
+|`idle`|全是 user 输入|`session/prompt`|
+|`closed`|全是 user 输入|先 `session/resume`，再 `session/prompt`|
+|`parked`|以恰好覆盖全部挂起调用的工具结果开头（每个一条、没有多余），其后全是输入|先把图片、大文本、工具增量通知与结果之后的用户消息作为 steering 送进本轮，等旧的 prompt 落定（最多 5 s），再逐个放行 MCP 调用；同一个 agy 回合继续向这次响应输出|
+|`detached`|同上|worker 不在时先 `session/resume`；然后迟到结果文案（照 Core 的 `late-tool-result.md`）+ 结果 + 尾部输入，另起一轮|
+|`none`、`running`，或以上不满足|—|重建：作废旧会话（见下），新会话重放|
+
+- `session/resume` 失败不重试，直接重建。resume 时只重新公布会话已知的工具与 `call_tool`。
+- **挂起**：第一个工具调用到达后再等 250 ms，其间到达的并入同一条响应；之后才到的留给下一次响应。挂起上限 `hold_limit`（缺省 150 s；agy 自己的 MCP 调用上限是 180 s），从发出 `tool_calls` 响应时开始计，下一次请求到达即停：超时发 `session/cancel`，回合结束后会话转 `detached`（worker 留着）。挂起期间回合若因别的原因结束（出错、绊线、agy 自己结束），会话作废。
+- **作废**（`drop`）：取消回合、`session/close`、删 agy 的会话库、账本与工作目录，下一次请求重放。以下情形都作废：回合出错（含绊线与以通知行结束的错误）、客户端断开（不去猜 omp 把半截回答存成了什么样）、续接出错。例外：续接路径上排队等名额超时（429 `concurrent_limit`）时会话还没动过，留着它。
+- **一次性请求**：没有工具、消息不超过两条的请求（标题之类）用独立的临时会话，答完即作废，不写账本。
+- **名额**：
+  - 活着的会话（有 worker 的）上限 `max_sessions`（缺省 6）。新建或 resume 时满了，先回收最久没用的、没有回合的会话的 worker（账本留着），全忙就排队，60 s 仍没有名额回 429 `concurrent_limit`（`Retry-After: 5`）。
+  - 每台 orb 同时最多 4 个进行中的回合：回合开始时占一个名额，挂起等工具结果期间仍占着，带工具结果的续接沿用它，回合终止或脱钩时归还；同一会话排队等串行锁的请求不占。满了同样排队 60 s，到期 429 `concurrent_limit`。
+  - 清扫（每 `idle_timeout / 4`，至少 1 s、至多 1 分钟）回收空闲超过 `idle_timeout`（缺省 5 分钟）的 worker，账本留着；账本文件超过 `session_ttl` 没改过的会话连同会话库与工作目录删掉。
+- **账本落盘**：`<dir>/ledgers/<键>.jsonl`（0600），每行是 `{"meta": …}` 或 `{"entry": …}`，第一行必须是元数据，读时以最后一行元数据为准，写到一半的末行忽略，读不了的账本删掉。元数据是会话键、orb id、ACP 会话 id、模型、挂起中的调用 id、会话知道的工具集。每次响应结束后记一次：新会话的第一次整体写，之后追加这次请求带来的新消息、网关这次产出的 assistant 一项，再追加一行元数据。
+- **关停与重启**：orynd 关停时取消进行中的请求，但不作废会话：账本与 agy 的会话库都留着。重启后第一次用到某个键时读它的账本（orb id 不符的不用）：有挂起调用的按 `detached`，其余按 `closed`，于是先 `session/resume` 再续接，resume 不成就重放。
+- **全部作废**：登出与账号被 Google 停用（熔断）时作废全部会话；登出另删整个 `gemini/` 与 `ledgers/`。在设置里关掉「启用」不清会话，之后的请求被闸门拒绝（401）。
+
+### 送进 agy 的内容
+
+- **首条 prompt**：`<external_system_instructions>`（桥接前言三句 + 改写后的系统提示词 + `<tool_contracts>`）→ 历史重放（`<conversation-checkpoint>` 里用 `<user>`、`<assistant>`、`<tool_call id name>`、`<tool_result id name error>`，照 Core 的 `transcript.md`，不带思考）→ 本次输入。桥接前言：宿主拥有对话与工具；说明里叫 `X` 的工具就是 `mcp_oryn_X`，不在直接声明里的经 `mcp_oryn_call_tool` 调用；看到历史重放块就从最新输入接着做，不重复已完成的调用。`system_placement: append` 时系统提示词改走 `_meta.antigravity.systemPrompt.append`。
+- **重放预算**：单条 prompt 112 KiB；更长的分块发，除最后一块外每块在 agy 接受后立即取消；总量不超过声明的上下文窗口，放不下的最早历史丢弃并明确告诉模型。本次输入本身放不下 → 400 `context_length_exceeded`。
+- **改写**（`cloak`，缺省开）：句子级规则 `{id, pattern, replacement, scope}`，`pattern` 是 Go 正则，匹配时忽略大小写、词间空白宽松。系统块应用全部规则，用户轮次、历史与工具结果只应用 `scope: all` 的。内置规则只收有出处的句子（出处逐条写在 `internal/agy/conv/cloak.go`），主人可在设置页追加。不做零宽字符混淆。
+- **斜杠命令消解**：提示词里空白分隔的 `/<命令名>`（命令名取 agy 的 `available_commands_update` 加内置表）在 `/` 后插 U+2060；模型写出的工具参数里还原。
+- **工具**：经 HTTP MCP 服务器 `oryn` 公布，模型看到的是 `mcp_oryn_<原名>`，另有分发工具 `mcp_oryn_call_tool {name, arguments}`。每个工具带 `_meta: {"antigravity/alwaysLoad": true}`；单个声明超过 1,350 字节时先裁嵌套说明、再裁工具说明，完整说明放进 `<tool_contracts>`；声明总预算 18,000 token，放不下的只经 `call_tool` 可达。会话中途工具集变化不重建：新增的工具在下一条输入前插一段 `<host_tool_update>`，经 `call_tool` 调用；移除的工具通知后拒绝。
+- **工具结果**：9,600 字节以内直接作为 MCP 结果；到 100 KiB 的先作为 steering 的 `session/prompt` 送进本轮，再用一句引用（照 Core 的 `tool-result-image-reference.md`）放行 MCP 调用；更大的按头 70%、尾 30% 截断并注明省略了多少，不切断 UTF-8 码点。结果里的图片同样走 steering。
+
+### agy 宿主
+
+- **父进程**：一个长驻的 `agy acp --process-per-session --disable-telemetry --gemini-dir <dir>/gemini --log-file <dir>/logs/acp.log`，会话是它的 worker，不为每个对话各起一个。按需启动，`initialize` 握手 60 s 超时；意外退出后按 1 s 到 60 s 指数退避重启；空闲 30 分钟主动回收（长驻进程会握着过期的内存令牌）。`clientInfo` 如实填 `{name: "oryn", title: "Oryn", version}`，不冒充编辑器。
+- **ACP**（`internal/agy/acp`）：换行分隔的 JSON-RPC 2.0，单帧上限 32 MiB。用到 `initialize`、`session/new`、`session/resume`、`session/load`、`session/prompt`、`session/cancel`（通知）、`session/close`、`session/set_config_option`；`session/update` 只认 `agent_message_chunk`、`agent_thought_chunk`、`tool_call`、`tool_call_update`、`usage_update`、`config_option_update`、`available_commands_update`，其它忽略。对端发来的请求只处理 `session/request_permission`，其余回 `-32601`。
+- **原生工具**：`session/new` 用 `_meta.antigravity.disabledTools` 关掉；`settings.json` 预置 `toolPermission: "request-review"`；从不加 `--dangerously-skip-permissions`。权限请求只放行本会话、本轮、工具名在已公布集合里的 MCP 调用，其余 `reject_once`。绊线：任何非 `mcp_oryn_*` 的工具进入运行，立即取消本轮、关会话，本次请求报错。
+- **MCP 桥**（`internal/agy/mcpbridge`）：Streamable HTTP 的子集。路径 `/mcp/<租户>`，`Authorization: Bearer <secret>`（常量时间比较），Host 必须是回环，请求体上限 16 MiB；`tools/call` 的 `_meta["antigravity.google/conversation_id"]` 必须等于该租户绑定的 ACP 会话 id。方法 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`，其余 `-32601`。`tools/call` 立刻回 SSE 响应头，每 10 s 发一条保活，挂到会话层给出结果或取消。每次 `session/new` / `session/resume` 换一组租户与 secret，会话关闭即作废。
+- **出口代理**（与 MCP 桥同一个 `127.0.0.1:<随机端口>` 监听）：只放行目标端口 443、主机在 `allow_hosts` 里的 `CONNECT`，拨号只连公网地址；被拒的主机名计数（至多 256 个）显示在设置页诊断。origin-form 或指向自身的 `POST /mcp/…` 交给 MCP 桥，其余 404。隧道里是 agy 与 Google 的端到端 TLS，Oryn 只看得到主机名。
+- **沙箱**：`orynd agy-exec --uid <n> --gid <n> --port <n> [--rw P]… [--ro P]… [--exec P]… -- <argv>` 依次降权（orynd 为 root 时换到 `antigravity.user`，缺省 `oryn-agy-<fnv32a(dir 的绝对路径)>`，不存在时 `useradd --system` 创建；uid 不能是 0 或 65534）→ `RLIMIT_FSIZE` 1 GiB → 重设 `PDEATHSIG` → `no_new_privs` → `sandbox.RestrictPaths`（Landlock 文件规则，不装 seccomp：读写 `gemini/`、`work/`、`logs/` 与 `/dev/null`；可执行 agy 所在目录与它的 ELF 解释器；只读 TLS 根证书、名字解析与账号表、时区、共享库、`/proc` 与随机数设备）→ `sandbox.RestrictConnect`（Landlock ABI ≥ 4 时 TCP 只能连出口代理一个端口）→ `execve`。环境从零构造：`PATH=/usr/bin:/bin`、`LANG=C.UTF-8`、`HOME` 与 `TMPDIR` 在 `gemini/` 下、`HTTPS_PROXY` / `HTTP_PROXY`（大小写各一份）指向出口代理、`NO_PROXY=127.0.0.1`、`AGY_CLI_DISABLE_AUTO_UPDATE=1`，以及让凭据落成文件的 `SSH_TTY=oryn`、`AGY_ACP_FORCE_FILE_STORAGE=1`、`DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent`。
+- **可用条件**：Linux；orynd 为 root 时专用账号可解析或能建出，且能进入 `antigravity.dir` 的每一级父目录（other 有 `x` 位）；不是 root（换不了账号）时必须有 Landlock 文件规则。不满足时 `available: false`、`unavailableReason` 说明原因，相关接口回 409 `antigravity_unavailable`，网关请求回 401 `antigravity_login_required`。各层实际情况如实放进 `Status.sandbox`（`user`、`switchUser`、`restrictPaths`、`restrictConnect`、`landlockAbi`、`notes`）。
+- **登录**：同一沙箱里起 `agy acp --login --gemini-dir …`，30 s 内从输出取到 `https://accounts.google.com/…` 授权地址，之后 10 分钟内等授权码；授权码加换行写进 stdin，等 agy 换到令牌并退出（60 s），再用 `session/new` 探一次确认登录并刷新名单。同一时刻只有一次登录。授权码不进日志、错误文案与任何响应；Oryn 不读、不解析、不刷新 agy 的令牌。
+- **额度**：`agy --gemini_dir <dir>/gemini usage --output-format json`，失败退 `agy --gemini_dir … -p /usage --output-format json`，45 s 超时；成功缓存 5 分钟、失败缓存 1 分钟；遇到额度类错误后异步刷新。解析成 `Quota{groups: [{name, buckets: [{id, name, window, remainingFraction, resetTime, disabled}]}], fetchedAt, error}`。
+- **二进制**：按 Google 的 manifest 下载到 `<dir>/bin/<版本>/agy`，校验 SHA-512，120 s 没有数据视为卡住；下载走 orynd 进程环境里的代理变量。最低版本 1.5.22；验证过的版本区间目前只有 1.5.22，区间外照常可用、`binary.verified` 为假。不自动更新，不跑它的安装脚本；设了 `agy_path` 时不允许安装。
+
+### 错误映射
+
+agy 的错误文本（通知行、ACP 错误消息）由 `conv.ClassifyError` 归类，判据忽略大小写，顺序：停用 > 验证 > 登录 > 额度 > 上游忙 > 放不下 > 裸 `RESOURCE_EXHAUSTED` > 网络。ACP 错误 `-32000` 一律算登录；`-32602` 报输入过大时是 `context_length_exceeded`，其余是 400 `invalid_request`；其余认不出的 ACP 错误按上游不可用。错误正文都是 `{"error": {"message", "type", "code"}}`，`message` 指向「设置 → Antigravity」并附 agy 原文。下表的「账号状态」只由结构化的上游错误（ACP 错误）或「这一步的输出只有那一行 ⚠ 通知」改写，模型正文里引用的通知文字不算；停用还要独立确认（额度查询、再探一次 `session/new` 都指向停用），确认不了时只让本次请求以 403 `antigravity_suspended` 失败，账号状态不变。账号状态有代次：登出、确认停用、登录提交各进一代，旧代次的迟到错误与登录结果一律丢弃，停用只能由新的成功登录解除。进会话之前的闸门（见上文「请求」）用同样的码，但不改账号状态。
+
+|情形|判据|HTTP|`type` / `code`|账号状态|
+|---|---|---|---|---|
+|没登录、登录过期|ACP `-32000`；`UNAUTHENTICATED`、`Authentication expired/required`、`not logged in`、`invalid_grant`|401|`authentication_error` / `antigravity_login_required`|`reauth`|
+|要求验证|`VALIDATION_REQUIRED`、`Verification Required`、`verify your account`|403|`permission_error` / `antigravity_verification_required`|`verification`，验证链接存进 `account_detail`|
+|账号被停用|`TOS_VIOLATION`、`disabled in this account for violation of Terms of Service`|403|`permission_error` / `antigravity_suspended`|`suspended`：作废全部会话，之后闸门拒绝一切请求，直到主人重新登录|
+|额度用完|`quota reached`、`credits balance is too low`|429，`Retry-After` 取 `Resets in …` 的秒数（有时）|`insufficient_quota` / `insufficient_quota`|—|
+|裸 `RESOURCE_EXHAUSTED`|`RESOURCE_EXHAUSTED`、`code 429`，没有额度细节|429，不带 `Retry-After`|`rate_limit_error` / `rate_limit_exceeded`|—|
+|提示词被拒|同一会话的首次生成连续两次裸 `RESOURCE_EXHAUSTED`，且刚刷新的额度有余量|400|`invalid_request_error` / `antigravity_prompt_rejected`|—；诊断记下时刻|
+|上游忙|`high traffic`|503，`Retry-After: 60`|`server_error` / `overloaded`|—|
+|网络、进程崩溃、ACP 断开|`network issue connecting to the server`、`Agent execution terminated due to error`，认不出的 ACP 错误；agy 自己以 `cancelled` 结束回合；绊线|502|`server_error` / `upstream_unavailable`|—|
+|并发满|活会话名额或本 orb 的回合名额排队 60 s 超时|429，`Retry-After: 5`|`rate_limit_error` / `concurrent_limit`|—|
+|放不下|本次输入超过重放预算（续接与重放用同一预算）；agy 报输入过大、`context length exceeded`|400|`invalid_request_error` / `context_length_exceeded`|—|
+
+omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；`insufficient_quota` 是用量上限，走回退链；裸 `RESOURCE_EXHAUSTED`、`overloaded`、`concurrent_limit` 短等重试；`context_length_exceeded` 压缩后重试；`antigravity_prompt_rejected` 不重试、走回退链。
+
+### REST（tag `settings`）
+
+依赖 `api.AntigravityDeps`，没有装配时一律 501 `not_implemented`。任何响应都不含令牌或授权码。
+
+|路径|operationId|助手策略|说明|
+|---|---|---|---|
+|`GET /api/v1/antigravity`|`getAntigravity`|read|`AntigravityStatus`：`available` 与 `unavailableReason`、`enabled`、`riskAckAt`、`binary{path, version, verified, managed, minVersion, install?}`、`account{state, email?, detail?}`、`models[]`、`rosterAt`、`quota?`、`settings{cloak, systemPlacement, cloakRules, builtinRules}`、`activeSessions`、`maxSessions`、`sandbox`、`diagnostics{deniedHosts[], lastPromptRejectedAt?, lastError?, logTail?}`、进行中登录的 `loginId?`|
+|`PUT /api/v1/antigravity/settings`|`putAntigravitySettings`|deny（要主人本人）|`{enabled?, acknowledgeRisk?, cloak?, systemPlacement?, cloakRules?}`，省略的不改。`acknowledgeRisk: true` 记录确认时刻，`false` 清除确认并同时停用；没确认风险时启用 → 409 `risk_ack_required`；规则不合法 → 400 `invalid_rule`。返回状态|
+|`POST /api/v1/antigravity/binary`|`installAntigravityBinary`|confirm|202，返回状态；进度在 `binary.install{state: running\|done\|failed, version, downloaded, total, error, startedAt, finishedAt}`。已有进行中的 → 409 `install_busy`|
+|`POST /api/v1/antigravity/login`|`beginAntigravityLogin`|deny（凭据）|`{loginId, url, expiresAt}`。已有进行中的 → 409 `login_busy`；本机不能运行 agy → 409 `antigravity_unavailable`|
+|`POST /api/v1/antigravity/login/{id}/code`|`finishAntigravityLogin`|deny（凭据）|`{code}`，成功返回状态；登录不存在或已结束 → 404 `login_not_found`|
+|`DELETE /api/v1/antigravity/login/{id}`|`cancelAntigravityLogin`|deny（要主人本人）|204；不存在 → 404 `login_not_found`|
+|`DELETE /api/v1/antigravity/account`|`signOutAntigravity`|confirm|关全部会话，删凭据、会话库与账本；返回状态|
+|`POST /api/v1/antigravity/quota/refresh`|`refreshAntigravityQuota`|write|立即查一次额度，返回状态|
+
+`apipolicy_test` 的计数随之为 `opRead: 164, opWrite: 94, opConfirm: 75, opDeny: 212`。Web：「设置 → Antigravity」（`agent` 组，「模型」之后），自上而下是风险说明与确认、运行环境、账号、额度、模型名单、选项、诊断；账号状态是 `reauth`、`verification`、`suspended` 时顶部有警示条，`verification` 给出 Google 的验证链接。登录、启用、登出、名单变化后失效模型目录与同意查询。
+
+### 错误码（M50 新增或新用途）
+
+|码|HTTP|含义|
+|---|---|---|
+|`risk_ack_required`|409|没确认条款风险就启用|
+|`invalid_rule`|400|追加的改写规则不合法|
+|`install_busy`|409|已有一次进行中的安装|
+|`login_busy`|409|已有一次进行中的登录|
+|`login_not_found`|404|登录不存在或已结束|
+|`invalid_placement`|400|`systemPlacement` 不是 `user` 或 `append`|
+|`login_failed`|502|授权码已提交，但随后探测会话失败（账号类错误同时写进账号状态）|
+|`login_superseded`|409|登录还没提交，期间主人登出或账号被确认停用，这次登录作废|
+|`antigravity_unavailable`|409|本机不能隔离地运行 agy（非 Linux、专用账号建不出或进不去 `antigravity.dir`、非 root 又没有 Landlock）|
+|`not_implemented`|501|新用途：网关未装配|
+|`model_not_found`|404|网关：`model` 不在名单里|
+|`forbidden`、`request_too_large`、`invalid_json`、`invalid_request`|403 / 413 / 400 / 400|网关：不是经出站代理来的请求、请求体超过 32 MiB、不是 JSON、`messages` 为空或 agy 拒绝参数（`-32602`）|
+|`antigravity_login_required` 等|见上文错误映射|网关的 OpenAI 形错误，经 `/llm/antigravity/` 返回给 omp|
 
 ## 可续传 agent 流
 

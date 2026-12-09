@@ -24,6 +24,7 @@ func runTodo(t *testing.T, args ...string) (string, error) {
 		_ = todoLsCmd.Flags().Set(name, "false")
 	}
 	_ = todoAddCmd.Flags().Set("json", "false")
+	_ = todoEditCmd.Flags().Set("json", "false")
 	err := root.ExecuteContext(context.Background())
 	return out.String(), err
 }
@@ -101,4 +102,51 @@ func TestTodoLs(t *testing.T) {
 	out, err = runTodo(t, "ls")
 	require.NoError(t, err)
 	assert.Equal(t, "本项目没有未完成的待办\n", out)
+}
+
+func TestTodoEditAndRm(t *testing.T) {
+	f := startFakeOrbd(t, func(_ context.Context, method string, params json.RawMessage, _ *orbsock.Responder) (any, error) {
+		var p map[string]any
+		require.NoError(t, json.Unmarshal(params, &p))
+		if p["todoId"] == "ptd_OWNER" {
+			return nil, orbsock.Errorf("forbidden", "only todos added by this thread can be edited or removed here")
+		}
+		switch method {
+		case orbsock.MethodTodoEdit:
+			return map[string]any{"todo": map[string]any{"id": p["todoId"], "text": p["text"], "origin": "agent", "createdAt": 1, "updatedAt": 2}}, nil
+		case orbsock.MethodTodoRemove:
+			return map[string]any{"ok": true}, nil
+		}
+		t.Fatalf("unexpected method %s", method)
+		return nil, nil
+	})
+	t.Setenv("ORYN_THREAD_ID", "T-caller")
+	t.Setenv("ORYN_API_TOKEN", "")
+
+	out, err := runTodo(t, "edit", "ptd_MINE", "改对了")
+	require.NoError(t, err)
+	assert.Equal(t, "ptd_MINE\n", out)
+	assert.Equal(t, orbsock.MethodTodoEdit, f.reqs[0].Method)
+	assert.JSONEq(t, `{"threadId":"T-caller","todoId":"ptd_MINE","text":"改对了"}`, string(f.reqs[0].Params))
+
+	out, err = runTodo(t, "rm", "ptd_MINE")
+	require.NoError(t, err)
+	assert.Empty(t, out, "确认写到 stderr")
+	assert.Equal(t, orbsock.MethodTodoRemove, f.reqs[1].Method)
+	assert.JSONEq(t, `{"threadId":"T-caller","todoId":"ptd_MINE"}`, string(f.reqs[1].Params))
+
+	// 空文本：调用错误，不发请求
+	var ec *exitCodeError
+	_, err = runTodo(t, "edit", "ptd_MINE", " ")
+	require.ErrorAs(t, err, &ec)
+	assert.Equal(t, 2, ec.code)
+	assert.Len(t, f.reqs, 2)
+
+	// 不是自己登记的：控制面拒绝，错误里带错误码
+	for _, args := range [][]string{{"edit", "ptd_OWNER", "x"}, {"rm", "ptd_OWNER"}} {
+		_, err = runTodo(t, args...)
+		require.ErrorAs(t, err, &ec, args)
+		assert.Equal(t, 2, ec.code, args)
+		assert.ErrorContains(t, err, "forbidden", args)
+	}
 }

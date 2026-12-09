@@ -14,6 +14,21 @@ func TestDeriveAIRecipients(t *testing.T) {
 	mem := []apigen.AiDataPurpose{apigen.AiDataPurposeMemory}
 	host := func(h string) *string { return &h }
 
+	t.Run("Antigravity 内置网关", func(t *testing.T) {
+		want := apigen.AiDataRecipient{ID: "model:antigravity@antigravity.google", Name: "Antigravity", Host: host("antigravity.google"), Purposes: chat}
+		// 启用时列出（目录里同样出现这个 provider，不重复）；记忆选了它时追加 memory
+		got := deriveAIRecipients(aiRecipientSources{Antigravity: true, CatalogProviders: []string{"antigravity"}})
+		assert.Equal(t, []apigen.AiDataRecipient{want}, got)
+		got = deriveAIRecipients(aiRecipientSources{Antigravity: true, MemoryProviders: []string{"antigravity"}})
+		want.Purposes = []apigen.AiDataPurpose{apigen.AiDataPurposeChat, apigen.AiDataPurposeMemory}
+		assert.Equal(t, []apigen.AiDataRecipient{want}, got)
+		// 没启用：目录缓存里残留的 provider 键没有上游，不列
+		assert.Empty(t, deriveAIRecipients(aiRecipientSources{CatalogProviders: []string{"antigravity"}}))
+		// 主人自己写了同名 provider：以它的上游为准
+		got = deriveAIRecipients(aiRecipientSources{Antigravity: true, ModelsYML: []byte("providers:\n  antigravity:\n    baseUrl: https://gw.example.com/v1\n")})
+		assert.Equal(t, []apigen.AiDataRecipient{{ID: "model:antigravity@gw.example.com", Name: "Antigravity", Host: host("gw.example.com"), Purposes: chat}}, got)
+	})
+
 	t.Run("空配置没有接收方", func(t *testing.T) {
 		assert.Empty(t, deriveAIRecipients(aiRecipientSources{}))
 		assert.Empty(t, deriveAIRecipients(aiRecipientSources{ModelsYML: []byte("not: [valid")}))

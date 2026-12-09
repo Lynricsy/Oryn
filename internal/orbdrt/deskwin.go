@@ -129,6 +129,16 @@ func (d *desktop) windowsLocked() []apigen.OrbDesktopWindow {
 	return out
 }
 
+// activeTitleLocked 返回前台窗口的标题（截断到 winTitleMax）；没有前台窗口时为空串。调用方持有 d.mu。
+func (d *desktop) activeTitleLocked() string {
+	for _, w := range d.wins {
+		if w.active {
+			return truncRunes(w.title, winTitleMax)
+		}
+	}
+	return ""
+}
+
 // truncRunes 把 s 截到至多 n 个字符。
 func truncRunes(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {

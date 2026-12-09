@@ -108,6 +108,17 @@ type DefaultSetup struct {
 	// AIConsent 是 AI 数据同意：环境变量降级的模型密钥只对主人已同意的 provider 下发到工作 orb（降级的密钥让 omp
 	// 直连上游，出站代理管不到）。nil = 一律不下发降级的密钥。
 	AIConsent aiconsent.Checker
+	// Builtins 返回控制面内置的模型 provider（M50 Antigravity 网关；没启用或没登录时为空），渲染 omp-home 时注入
+	// models.yml。nil = 没有。
+	Builtins func() []agentcfg.BuiltinProvider
+}
+
+// builtins 返回当前的内置 provider。
+func (d *DefaultSetup) builtins() []agentcfg.BuiltinProvider {
+	if d.Builtins == nil {
+		return nil
+	}
+	return d.Builtins()
 }
 
 // SSH 给出一台 orb 的 SSH 配置（M18）；协调 orb 返回 nil（不动 orb 内的 SSH 配置），runner 只有全局主机（M21）。
@@ -165,7 +176,7 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 	if addr == "" {
 		addr = agentcfg.EgressAddr
 	}
-	rendered, err := agentcfg.RenderAt(kept, resolver, addr)
+	rendered, err := agentcfg.RenderWith(kept, resolver, agentcfg.RenderOptions{EgressAddr: addr, Builtins: d.builtins()})
 	if err != nil {
 		return plan, fmt.Errorf("变换 omp-home: %w", err)
 	}
@@ -682,6 +693,7 @@ func (d *DefaultSetup) renderHome(resolver agentcfg.Resolver, opts agentcfg.Rend
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("读取 omp-home 权限: %w", err)
 	}
+	opts.Builtins = d.builtins()
 	rendered, err := agentcfg.RenderWith(files, resolver, opts)
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("变换 omp-home: %w", err)

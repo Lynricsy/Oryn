@@ -1,6 +1,6 @@
 /**
  * 底栏（M9.6）：四项顺序与选中态、点击导航到记住的路径、滑动底板、桌面宽度下点已选中项不动、手机下沉侧栏里
- * 点已选中项收起侧栏而点别的分区不收起；助手项的文字与圆形头像按身份三种情况取值；助手未读点与断线状态点；
+ * 点已选中项收起侧栏而点别的分区不收起；助手项固定「Bots」+ sparkle；助手未读点与断线状态点；
  * iOS 原生底栏（`tone="glass"`）：整份 spec、原生看得见时隐藏网页胶囊（接管但被盖住时胶囊顶上）、原生点击回传、卸载撤栏。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,7 +14,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Schemas, Thread } from "../../api/client";
+import type { Thread } from "../../api/client";
 import { host, type NativeTabBarSpec } from "../../lib/host";
 import type * as NativeTabBarModule from "../../lib/native-tab-bar";
 import { connectionStore, indexStore } from "../../state/stores";
@@ -58,9 +58,6 @@ function Where() {
 	return <span data-testid="where">{loc.pathname + loc.search}</span>;
 }
 
-type Identity = Schemas["AgentIdentity"];
-let identities: { agent: Identity; assistant: Identity };
-
 function mount(path = "/t/T-1", tone: "glass" | "inset" = "inset") {
 	const qc = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -98,24 +95,9 @@ beforeEach(() => {
 	nb.shown = false;
 	for (const f of Object.values(nb.bar)) f.mockClear();
 	window.innerWidth = 1280;
-	identities = { agent: {}, assistant: {} };
 	uiStore.setState({ sidebarOpen: false, sectionPaths: {} });
 	connectionStore.setState({ status: "open" });
 	indexStore.getState().setAll([], 1);
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (input: RequestInfo | URL) => {
-			const url = new URL(
-				input instanceof Request ? input.url : String(input),
-				"http://x",
-			);
-			if (url.pathname === "/api/v1/settings/agent-identity")
-				return Response.json(identities.agent);
-			if (url.pathname === "/api/v1/settings/assistant-identity")
-				return Response.json(identities.assistant);
-			return Response.json({});
-		}),
-	);
 });
 
 afterEach(() => {
@@ -125,14 +107,14 @@ afterEach(() => {
 });
 
 describe("SectionTabBar", () => {
-	it("四项依次是 线程 / 全局助手 / 项目 / 更多，在主导航里；选中项随路由", () => {
+	it("四项依次是 线程 / Bots / 项目 / 更多，在主导航里；选中项随路由", () => {
 		mount("/t/T-1");
 		const nav = screen.getByRole("navigation", { name: "主导航" });
 		expect(
 			within(nav)
 				.getAllByRole("button")
 				.map((b) => b.textContent),
-		).toEqual(["线程", "全局助手", "项目", "更多"]);
+		).toEqual(["线程", "Bots", "项目", "更多"]);
 		expect(current()).toEqual(["threads"]);
 		expect(tab("more").title).toBe("更多（Ctrl+4）");
 	});
@@ -190,39 +172,12 @@ describe("SectionTabBar", () => {
 		expect(uiStore.getState().sidebarOpen).toBe(true);
 	});
 
-	it("助手项：都没设 → 「全局助手」+ sparkle 图标", async () => {
+	it("助手项固定是「Bots」+ sparkle 图标，不放头像", () => {
 		mount();
 		const item = tab("assistant");
-		await waitFor(() => expect(fetch).toHaveBeenCalled());
-		expect(item).toHaveTextContent("全局助手");
+		expect(item).toHaveTextContent("Bots");
 		expect(item.querySelector("[data-avatar-of]")).toBeNull();
 		expect(item.querySelector("svg")).not.toBeNull();
-	});
-
-	it("助手项：只设了 agent → 仍是「全局助手」+ sparkle（不跟随 Agent 身份）", async () => {
-		identities.agent = { name: "Oryn", avatarIcon: "🦊" };
-		mount();
-		const item = tab("assistant");
-		await waitFor(() => expect(fetch).toHaveBeenCalled());
-		expect(item).toHaveTextContent("全局助手");
-		expect(item).not.toHaveTextContent("Oryn");
-		expect(item.querySelector("[data-avatar-of]")).toBeNull();
-		expect(item.querySelector("svg")).not.toBeNull();
-	});
-
-	it("助手项：助手单独设了 → 用助手自己的名字与头像", async () => {
-		identities.agent = { name: "Oryn", avatarIcon: "🦊" };
-		identities.assistant = {
-			name: "小助手",
-			avatarImage: "data:image/png;base64,AAAA",
-		};
-		mount();
-		const item = tab("assistant");
-		await waitFor(() => expect(item).toHaveTextContent("小助手"));
-		expect(item).not.toHaveTextContent("Oryn");
-		const avatar = item.querySelector("img[data-avatar-of]") as HTMLElement;
-		expect(avatar).toHaveAttribute("src", "data:image/png;base64,AAAA");
-		expect(avatar.className).toContain("rounded-full");
 	});
 
 	it("任一未归档助手对话未读时助手项带未读点", () => {
@@ -297,11 +252,12 @@ describe("iOS 原生底栏（tone=glass）", () => {
 		const s = lastSpec();
 		expect(s.items.map((i) => [i.id, i.label])).toEqual([
 			["threads", "线程"],
-			["assistant", "全局助手"],
+			["assistant", "Bots"],
 			["projects", "项目"],
 			["more", "更多"],
 		]);
 		expect(s.items.every((i) => !("badge" in i))).toBe(true);
+		expect(s.items[1]?.icon).toEqual({ symbol: "sparkles" });
 		expect(s.selected).toBe("threads");
 		expect(s.frame).toEqual({ x: 12, y: 758, width: 296, height: 52 });
 		expect(s.dark).toBe(false);
@@ -323,18 +279,6 @@ describe("iOS 原生底栏（tone=glass）", () => {
 		expect(lastSpec().items[3]?.badge).toBe("err");
 		act(() => connectionStore.setState({ status: "open" }));
 		expect(lastSpec().items[3]).not.toHaveProperty("badge");
-	});
-
-	it("助手的名字与字形头像进 spec", async () => {
-		identities.assistant = { name: "小助手", avatarIcon: "🦊" };
-		mount("/t/T-1", "glass");
-		await waitFor(() =>
-			expect(lastSpec().items[1]).toEqual({
-				id: "assistant",
-				label: "小助手",
-				icon: { glyph: "🦊" },
-			}),
-		);
 	});
 
 	it("深浅跟随 <html data-theme>", async () => {

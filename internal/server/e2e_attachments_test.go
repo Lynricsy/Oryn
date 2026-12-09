@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/Lynricsy/Oryn/internal/attachments"
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
@@ -212,12 +212,17 @@ func TestE2EAttachments(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 	s.rest("GET", "/api/v1/threads/"+th.ID+"/attachments", nil, nil, 404)
 
-	// 声明的 Content-Length 超过 100MiB：不读请求体，直接 413 too_large
+	// 上限来自 orynd.yaml 的 attachments.max_mb（缺省 1024 = 1 GiB）
+	var lim apigen.AttachmentLimits
+	s.rest("GET", "/api/v1/attachments/limits", nil, &lim, 200)
+	assert.Equal(t, int64(1<<30), lim.MaxBytes)
+
+	// 声明的 Content-Length 超过上限：不读请求体，直接 413 too_large
 	conn, err := net.Dial("tcp", s.http.Listener.Addr().String())
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = fmt.Fprintf(conn, "POST /api/v1/attachments?name=big.bin HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n\r\n",
-		s.token, attachments.MaxBytes+1)
+		s.token, lim.MaxBytes+1)
 	require.NoError(t, err)
 	big, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	require.NoError(t, err)

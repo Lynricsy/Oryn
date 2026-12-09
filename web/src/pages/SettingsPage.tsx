@@ -21,6 +21,7 @@ import AboutSettings from "./settings/AboutSettings";
 import AccessTokensSettings from "./settings/AccessTokensSettings";
 import AccountSettings from "./settings/AccountSettings";
 import AgentConfigSettings from "./settings/AgentConfigSettings";
+import AntigravitySettings from "./settings/AntigravitySettings";
 import AppearanceSettings from "./settings/AppearanceSettings";
 import AssistantSettings from "./settings/AssistantSettings";
 import AutomationsSettings from "./settings/AutomationsSettings";
@@ -58,6 +59,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
 	bots: () => <BotsSettings />,
 	"assistant-gate": () => <GateSettings />,
 	"agent-models": () => <RolesPage />,
+	antigravity: () => <AntigravitySettings />,
 	"agent-subagents": () => <SubagentsPage />,
 	"agent-instructions": () => <InstructionsPage />,
 	"agent-extensions": () => <ExtensionsPage />,

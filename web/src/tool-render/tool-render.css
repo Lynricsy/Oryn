@@ -4970,6 +4970,147 @@ button.tv-term-row:hover {
 	color: var(--tv-faint);
 }
 
+/* CI 等待（github_ci_wait）：PR 标题行、分项计数、检查列表（失败行淡红底）、失败日志尾 */
+.tv-ci-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 8px;
+	min-width: 0;
+}
+
+.tv-ci-pr {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	flex: 0 1 auto;
+}
+
+.tv-ci-outcome {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+
+.tv-ci-waited {
+	margin-left: auto;
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	color: var(--tv-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.tv-ci-counts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.tv-ci-count {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-family: var(--tv-sans);
+	font-size: 12px;
+	color: var(--tv-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.tv-ci-check.tv-gh-job--err {
+	margin: 0 -6px;
+	padding: 0 6px;
+	border-radius: var(--r-xs, 4px);
+	background: color-mix(in oklab, var(--tv-err) 9%, transparent);
+}
+
+.tv-ci-workflow {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	font-size: 11.5px;
+	color: var(--tv-faint);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tv-ci-conclusion {
+	flex: none;
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	color: color-mix(in oklab, var(--tv-err) 82%, var(--tv-fg));
+}
+
+.tv-ci-logs {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding-top: 8px;
+	border-top: 1px solid var(--tv-border);
+}
+
+.tv-ci-log {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.tv-ci-log-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	font-family: var(--tv-sans);
+	font-size: 12.5px;
+}
+
+.tv-ci-log-icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--tv-err);
+}
+
+.tv-ci-log-name {
+	min-width: 0;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tv-ci-ids {
+	font-family: var(--tv-mono);
+	font-size: 11.5px;
+	overflow-wrap: anywhere;
+}
+
+/* 确认卡的 id 行也带 .tv-gh-job-name（不换行、省略号）：这里允许长 id 换行 */
+.tv-gh-job-name.tv-ci-ids {
+	white-space: normal;
+	text-overflow: clip;
+}
+
+.tv-ci-ack {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.tv-ci-ack + .tv-ci-ack {
+	padding-top: 6px;
+}
+
+.tv-ci-ack-head {
+	font-family: var(--tv-sans);
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--tv-muted);
+}
+
 @keyframes tv-gh-breathe {
 	50% {
 		opacity: 0.4;
