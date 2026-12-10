@@ -745,9 +745,7 @@ describe("首页输入框的占位与密钥", () => {
 			clipboardData: { getData: () => lines(12), files: [] },
 		});
 		expect(notHandled).toBe(false);
-		await waitFor(() =>
-			expect(prompt().value).toBe(`${GLYPH.paste}\u2009#1 · 12 行`),
-		);
+		await waitFor(() => expect(prompt().value).toBe(`${GLYPH.paste}\u2009#1`));
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		await waitFor(() =>
 			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1),
