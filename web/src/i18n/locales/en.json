@@ -607,18 +607,6 @@
 		"chars": "{{n}} chars",
 		"failed": "The paste could not be processed and was not inserted: {{why}}",
 		"insertSecret": "Insert secret…",
-		"menu": {
-			"title": "Pasted {{n}} lines",
-			"fold": "Collapse to a placeholder",
-			"foldHint": "Shown as a chip; sent as the original text",
-			"wrap": "Attach as a wrapped block",
-			"wrapHint": "Sent wrapped in <ATT> tags, collapsed to a chip",
-			"file": "Attach as a file",
-			"fileHint": "Uploaded as {{name}} and sent as an attachment",
-			"editable": "Insert as editable text",
-			"editableHint": "The raw text goes into the input, uncollapsed",
-			"escHint": "Esc collapses to a placeholder"
-		},
 		"secret": {
 			"detectedTitle": "Secret detected",
 			"detected": "{{label}}, {{length}} characters",
@@ -674,7 +662,15 @@
 		},
 		"card": {
 			"secret": "Secret {{name}}",
-			"expand": "Expand"
+			"expand": "Expand",
+			"sendAs": "Send as",
+			"fold": "Collapse",
+			"foldHint": "Shown as a chip; sent as the original text",
+			"wrap": "Wrap",
+			"wrapHint": "Sent wrapped in <ATT> tags",
+			"file": "As file",
+			"fileHint": "Uploaded as {{name}} and sent as an attachment",
+			"expandHint": "Expand into editable text"
 		}
 	},
 	"composer": {

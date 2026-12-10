@@ -1279,6 +1279,9 @@ export const Composer = memo(function Composer({
 						<TokenCards
 							tokens={cards}
 							onExpand={tok.expandPaste}
+							onWrap={tok.setPasteWrapped}
+							onToFile={tok.pasteToFile}
+							canToFile={tok.canPasteToFile}
 							onRemove={tok.removeToken}
 						/>
 					) : undefined

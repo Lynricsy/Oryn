@@ -1,7 +1,8 @@
 /**
  * 输入区的占位、粘贴与密钥处理（线程输入区与首页新建输入框共用）：
  * - 粘贴：先把 `\r\n?` 换成 `\n`；检测到密钥时对每个不同的值询问怎么保护（`SecretPasteDialog`），被保护的值换成密钥占位；
- *   超过 10 行或 1000 字折叠成粘贴占位，≥ 100 行先弹大段粘贴菜单（`PasteMenu`）。Ctrl/Cmd+Shift+V 原样粘贴：
+ *   超过 10 行或 1000 字折叠成粘贴占位（不弹窗）：包成 `<ATT>` 块、存为文件、展开为文本在附件条的粘贴卡片上随时切换
+ *   （`setPasteWrapped` / `pasteToFile` / `expandPaste`）。Ctrl/Cmd+Shift+V 原样粘贴：
  *   keydown 记下标志，下一次 paste 不做任何处理。
  * - 占位：Backspace / Delete（含选区）碰到占位时整块删；附件占位被删时移除附件（`removeAttachments`），反之由调用方
  *   在移除附件时调 `dropAttachmentTokens`。
@@ -20,6 +21,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, api, unwrap } from "../../api/client";
 import {
@@ -34,7 +36,6 @@ import {
 	mentionToken,
 	nextTokenNumber,
 	normalizePaste,
-	PASTE_MENU_LINES,
 	pasteDisplay,
 	replaceValues,
 	secretDisplay,
@@ -52,7 +53,6 @@ import {
 import { showToast } from "../../state/toasts";
 import { describeError } from "../ui/primitives";
 import type { AddedAttachment } from "./attachments-core";
-import { type PasteChoice, PasteMenu } from "./PasteMenu";
 import {
 	type ChatSecret,
 	type SecretChoice,
@@ -94,13 +94,6 @@ type PendingSecret = SecretRequest & {
 	finish: (outcome: SecretOutcome | null) => void;
 };
 
-interface PendingMenu {
-	lines: number;
-	allowFile: boolean;
-	fileName: string;
-	finish: (choice: PasteChoice) => void;
-}
-
 /** 首页没有线程、Space 聊天之类可能没有项目：按调用方给的作用域保存。 */
 async function createChatSecret(body: {
 	value: string;
@@ -140,10 +133,16 @@ export interface ComposerTokens {
 	insertAttachments(added: readonly AddedAttachment[]): void;
 	dropAttachmentTokens(keys: readonly string[]): void;
 	expandPaste(token: ComposerToken): void;
+	/** 折叠的粘贴改为（或取消）包成 `<ATT>` 块发送。 */
+	setPasteWrapped(token: ComposerToken, wrapped: boolean): void;
+	/** 这段折叠的粘贴能否改存为文件：有附件入口、内容里没有密钥占位（文件里只会是占位）。 */
+	canPasteToFile(token: ComposerToken): boolean;
+	/** 折叠的粘贴改存为文件附件（`paste-N.md`），附件占位落在原处。 */
+	pasteToFile(token: ComposerToken): void;
 	removeToken(token: ComposerToken): void;
 	/** 输入框的编辑：写入正文，某附件在草稿里的最后一个占位消失时移除附件。 */
 	onEdit(next: string): void;
-	/** 密钥对话框与大段粘贴菜单（渲染在输入区里）。 */
+	/** 密钥对话框（渲染在输入区里）。 */
 	dialogs: ReactNode;
 }
 
@@ -163,7 +162,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	/** `paste-N.md` 的序号（与粘贴占位共用，避免同一草稿里撞名）。 */
 	const fileSeq = useRef(0);
 	const [secret, setSecret] = useState<PendingSecret | null>(null);
-	const [menu, setMenu] = useState<PendingMenu | null>(null);
 
 	const anchorNow = (): Anchor => {
 		const el = hostRef.current.inputRef.current;
@@ -232,19 +230,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 				finish: (outcome) => {
 					setSecret(null);
 					resolve(outcome);
-				},
-			}),
-		);
-
-	const askMenu = (lines: number, allowFile: boolean, fileName: string) =>
-		new Promise<PasteChoice>((resolve) =>
-			setMenu({
-				lines,
-				allowFile,
-				fileName,
-				finish: (choice) => {
-					setMenu(null);
-					resolve(choice);
 				},
 			}),
 		);
@@ -340,39 +325,13 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		}
 		// 被保护的值在整段粘贴里的每一处都换成占位（不只检测器报出的那几处）
 		const body = replaceValues(text, display);
-		// 2. 长文本：折叠成占位；≥ 100 行先问
+		// 2. 长文本：折叠成占位（发送方式在卡片上改）
 		if (!collapsesPaste(text)) {
 			insertRaw(anchor, body, tokens);
 			return;
 		}
 		const lines = lineCount(text);
 		const n = Math.max(nextTokenNumber(tokens, ["paste"]), fileSeq.current + 1);
-		const fileName = `paste-${n}.md`;
-		const choice =
-			lines >= PASTE_MENU_LINES
-				? await askMenu(
-						lines,
-						display.size === 0 && hostRef.current.addFiles !== undefined,
-						fileName,
-					)
-				: "fold";
-		if (choice === "editable") {
-			insertRaw(anchor, body, tokens);
-			return;
-		}
-		if (choice === "file") {
-			fileSeq.current = n;
-			const el = hostRef.current.inputRef.current;
-			// 附件占位落在粘贴处：先把光标放回粘贴时的位置
-			if (el && hostRef.current.get().text === anchor.snapshot) {
-				el.focus({ preventScroll: true });
-				el.setSelectionRange(anchor.start, anchor.end);
-			}
-			hostRef.current.addFiles?.([
-				new File([text], fileName, { type: "text/markdown" }),
-			]);
-			return;
-		}
 		const size =
 			lines > 1
 				? t("composerPaste.lines", { n: lines })
@@ -382,7 +341,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			display: pasteDisplay(n, size),
 			n,
 			text: body,
-			wrapped: choice === "wrap",
+			wrapped: false,
 		});
 		insertRaw(anchor, added.token.display, added.tokens);
 	};
@@ -549,6 +508,48 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		);
 	};
 
+	const setPasteWrapped = (token: ComposerToken, wrapped: boolean) => {
+		if (token.kind !== "paste" || token.wrapped === wrapped) return;
+		const cur = hostRef.current.get();
+		hostRef.current.set({
+			text: cur.text,
+			tokens: cur.tokens.map((x) => (x === token ? { ...token, wrapped } : x)),
+		});
+	};
+
+	const canPasteToFile = (token: ComposerToken) =>
+		token.kind === "paste" &&
+		hostRef.current.addFiles !== undefined &&
+		!tokensInText(token.text, hostRef.current.get().tokens).some(
+			(x) => x.kind === "secret",
+		);
+
+	const pasteToFile = (token: ComposerToken) => {
+		if (token.kind !== "paste" || !canPasteToFile(token)) return;
+		const h = hostRef.current;
+		const { text, tokens } = h.get();
+		const spans = findTokens(text, tokens).filter((s) => s.token === token);
+		const first = spans[0];
+		if (!first) return;
+		let out = text;
+		for (const s of [...spans].reverse())
+			out = out.slice(0, s.start) + out.slice(s.end);
+		fileSeq.current = Math.max(fileSeq.current, token.n);
+		// 附件占位插在光标处：先同步写出去掉粘贴占位的正文，再把光标放回原处
+		flushSync(() =>
+			h.set({ text: out, tokens: tokens.filter((x) => x !== token) }),
+		);
+		const el = h.inputRef.current;
+		if (el) {
+			el.focus({ preventScroll: true });
+			el.setSelectionRange(first.start, first.start);
+		}
+		h.onCaret?.(first.start);
+		h.addFiles?.([
+			new File([token.text], `paste-${token.n}.md`, { type: "text/markdown" }),
+		]);
+	};
+
 	/** 删掉文本里的某个占位（卡片上的 ×）。 */
 	const removeToken = (token: ComposerToken) => {
 		const { text, tokens } = hostRef.current.get();
@@ -590,14 +591,6 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 					finish={secret.finish}
 				/>
 			)}
-			{menu && (
-				<PasteMenu
-					lines={menu.lines}
-					allowFile={menu.allowFile}
-					fileName={menu.fileName}
-					onChoose={menu.finish}
-				/>
-			)}
 		</>
 	);
 
@@ -610,6 +603,9 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		insertAttachments,
 		dropAttachmentTokens,
 		expandPaste,
+		setPasteWrapped,
+		canPasteToFile,
+		pasteToFile,
 		removeToken,
 		onEdit,
 		dialogs,

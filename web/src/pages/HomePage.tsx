@@ -1106,6 +1106,9 @@ export function HomePage(): ReactNode {
 													<TokenCards
 														tokens={cards}
 														onExpand={tok.expandPaste}
+														onWrap={tok.setPasteWrapped}
+														onToFile={tok.pasteToFile}
+														canToFile={tok.canPasteToFile}
 														onRemove={tok.removeToken}
 													/>
 												) : undefined

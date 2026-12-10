@@ -607,18 +607,6 @@
 		"chars": "{{n}} 字",
 		"failed": "粘贴没能处理，未插入：{{why}}",
 		"insertSecret": "插入密钥…",
-		"menu": {
-			"title": "粘贴了 {{n}} 行",
-			"fold": "折叠为占位",
-			"foldHint": "输入框里显示成一枚占位，发送时展开成原文",
-			"wrap": "包成块",
-			"wrapHint": "发送时包在 <ATT> 标签里，输入框里显示成占位",
-			"file": "存为文件附件",
-			"fileHint": "上传成 {{name}}，作为附件发送",
-			"editable": "原样插入可编辑文本",
-			"editableHint": "不折叠，原文直接放进输入框",
-			"escHint": "Esc 折叠为占位"
-		},
 		"secret": {
 			"detectedTitle": "检测到密钥",
 			"detected": "{{label}}，{{length}} 个字符",
@@ -674,7 +662,15 @@
 		},
 		"card": {
 			"secret": "密钥 {{name}}",
-			"expand": "展开"
+			"expand": "展开",
+			"sendAs": "发送方式",
+			"fold": "折叠",
+			"foldHint": "输入框里显示成一枚占位，发送时展开成原文",
+			"wrap": "包成块",
+			"wrapHint": "发送时包在 <ATT> 标签里",
+			"file": "存为文件",
+			"fileHint": "上传成 {{name}}，作为附件发送",
+			"expandHint": "展开成可编辑文本，不再折叠"
 		}
 	},
 	"composer": {

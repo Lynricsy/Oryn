@@ -381,8 +381,6 @@ export function expandTokens(
 /** 折叠阈值（同 omp）：行数 > 10 或字符数 > 1000。 */
 export const PASTE_MAX_LINES = 10;
 export const PASTE_MAX_CHARS = 1000;
-/** 行数达到这个数时先问怎么处理（大段粘贴菜单）。 */
-export const PASTE_MENU_LINES = 100;
 
 /** 粘贴文本规整：`\r\n` / `\r` → `\n`。 */
 export function normalizePaste(text: string): string {

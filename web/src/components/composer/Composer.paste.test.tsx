@@ -10,6 +10,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -98,6 +99,11 @@ function mount() {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+}
+
+/** 附件条（输入框镜像层与转录气泡里也有附件名，按附件条查）。 */
+function strip() {
+	return within(screen.getByTestId("attachment-strip"));
 }
 
 function box(): HTMLTextAreaElement {
@@ -200,42 +206,38 @@ describe("长文本粘贴", () => {
 		expect(paste(lines(20))).toBe(true);
 	});
 
-	it("≥ 100 行先弹菜单：Esc 折叠", async () => {
+	it("大段粘贴不弹窗，直接折叠；卡片上可切换包成块（发送带 <ATT>）再切回折叠", async () => {
 		mount();
 		paste(lines(120));
-		expect(await screen.findByTestId("paste-menu")).toBeTruthy();
-		fireEvent.keyDown(window, { key: "Escape" });
 		await waitFor(() =>
 			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 120 行`),
 		);
-	});
-
-	it("≥ 100 行菜单：包成块发送时带 <ATT>，原样插入是可编辑文本", async () => {
-		mount();
-		paste(lines(100));
-		fireEvent.click(
-			await screen.findByRole("menuitem", {
-				name: new RegExp(i18n.t("composerPaste.menu.wrap")),
-			}),
-		);
-		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		const wrap = screen.getByRole("button", {
+			name: i18n.t("composerPaste.card.wrap"),
+		});
+		fireEvent.click(wrap);
+		expect(wrap.getAttribute("aria-pressed")).toBe("true");
 		await send();
 		expect(framesOf("prompt")[0]?.message).toBe(
-			`<ATT id="1">\n${lines(100).replace(/\r\n/g, "\n")}\n</ATT>`,
+			`<ATT id="1">\n${lines(120).replace(/\r\n/g, "\n")}\n</ATT>`,
 		);
 
-		paste(lines(100));
+		paste(lines(120));
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
 		fireEvent.click(
-			await screen.findByRole("menuitem", {
-				name: new RegExp(i18n.t("composerPaste.menu.editable")),
-			}),
+			screen.getByRole("button", { name: i18n.t("composerPaste.card.wrap") }),
 		);
-		await waitFor(() =>
-			expect(box().value).toBe(lines(100).replace(/\r\n/g, "\n")),
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("composerPaste.card.fold") }),
+		);
+		await send();
+		expect(framesOf("prompt")[1]?.message).toBe(
+			lines(120).replace(/\r\n/g, "\n"),
 		);
 	});
 
-	it("≥ 100 行菜单：存为文件上传成 paste-N.md，输入框里是文件占位", async () => {
+	it("卡片上「存为文件」上传成 paste-N.md，附件占位落在粘贴原处", async () => {
 		const att: Attachment = {
 			id: "att_paste",
 			name: "paste-1.md",
@@ -246,22 +248,26 @@ describe("长文本粘贴", () => {
 		};
 		upload.mockResolvedValue(att);
 		mount();
+		fireEvent.change(box(), { target: { value: "看 " } });
+		box().setSelectionRange(2, 2);
 		paste(lines(100));
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		fireEvent.change(box(), { target: { value: `${box().value}结尾` } });
 		await act(async () => {
 			fireEvent.click(
-				await screen.findByRole("menuitem", {
-					name: new RegExp(i18n.t("composerPaste.menu.file")),
-				}),
+				screen.getByRole("button", { name: i18n.t("composerPaste.card.file") }),
 			);
 		});
 		const file = upload.mock.calls[0]?.[0] as File;
 		expect(file.name).toBe("paste-1.md");
 		expect(await file.text()).toBe(lines(100).replace(/\r\n/g, "\n"));
-		expect(box().value).toBe(`${GLYPH.file}\u2009#1 paste-1.md `);
+		await waitFor(() =>
+			expect(box().value).toBe(`看 ${GLYPH.file}\u2009#1 paste-1.md 结尾`),
+		);
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
 			{
-				message: "[Attachment #1: paste-1.md]",
+				message: "看 [Attachment #1: paste-1.md] 结尾",
 				orynAttachments: ["att_paste"],
 			},
 		]);
@@ -627,7 +633,7 @@ describe("审阅修复", () => {
 				target: { files: [new File(["x"], "b.txt", { type: "text/plain" })] },
 			});
 		});
-		expect(screen.getByText("b.txt")).toBeTruthy();
+		expect(strip().getByText("b.txt")).toBeTruthy();
 		fireEvent.change(box(), { target: { value: "看" } });
 		expect(screen.queryByText("b.txt")).toBeNull();
 		expect(del).toHaveBeenCalledWith("att_9");
