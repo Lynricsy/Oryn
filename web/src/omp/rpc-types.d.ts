@@ -5030,6 +5030,7 @@ interface FileMentionMessage {
 	timestamp: number;
 }
 type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
+type MentionCategoryId = "files" | "models" | "chat" | "vcs" | "mcp" | "ssh" | "secrets";
 interface SourceMeta {
 	/** Provider ID that loaded this item */
 	provider: string;
@@ -6158,6 +6159,7 @@ type OrynRpcResponse = {
 	success: true;
 	data: OrynMarkSessionStartResult;
 };
+type OrynMentionLock = MentionCategoryId;
 interface RpcPlanExecutionTier {
 	role: string;
 	provider: string;
@@ -6168,6 +6170,26 @@ interface RpcPlanExecutionTier {
 	/** role 显式配置的思考级别。 */
 	thinkingLevel?: ConfiguredThinkingLevel;
 }
+type OrynSecretsRpcCommand = {
+	id?: string;
+	type: "oryn_register_secret";
+	secretId: string;
+	value: string;
+	ephemeral?: boolean;
+};
+interface OrynRegisterSecretResult {
+	/** 即请求里的 secretId。 */
+	id: string;
+	/** ephemeral 密钥在本会话里的编号（界面显示为 `#n`）；命名密钥省略。 */
+	n?: number;
+}
+type OrynSecretsRpcResponse = {
+	id?: string;
+	type: "response";
+	command: "oryn_register_secret";
+	success: true;
+	data: OrynRegisterSecretResult;
+};
 type OrynUiParityRpcCommand = {
 	id?: string;
 	type: "oryn_cancel_job";
@@ -6784,6 +6806,7 @@ export type RpcCommand = {
 	id?: string;
 	type: "get_mention_candidates";
 	token: string;
+	lock?: OrynMentionLock;
 } | {
 	id?: string;
 	type: "get_workspace_presets";
@@ -7308,7 +7331,7 @@ export type RpcCommand = {
 	type: "cancel_scheduled_prompt";
 	promptId?: number;
 	all?: boolean;
-} | OrynRpcCommand | OrynUiParityRpcCommand | OrynToolExecRpcCommand;
+} | OrynRpcCommand | OrynUiParityRpcCommand | OrynToolExecRpcCommand | OrynSecretsRpcCommand;
 export interface RpcSessionState {
 	collab?: RpcCollabState;
 	model?: Model;
@@ -10528,7 +10551,7 @@ export type RpcResponse = {
 	data: {
 		cancelled: number;
 	};
-} | OrynRpcResponse | OrynUiParityRpcResponse | OrynToolExecRpcResponse | {
+} | OrynRpcResponse | OrynUiParityRpcResponse | OrynToolExecRpcResponse | OrynSecretsRpcResponse | {
 	id?: string;
 	type: "response";
 	command: string;
