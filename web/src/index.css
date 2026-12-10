@@ -226,14 +226,25 @@
 	unicode-range: U+E000-F8FF, U+F0000-FFFFD;
 }
 
+/* Lobe Icons Font（https://github.com/hschne/lobe-icons-font，MIT）：AI / LLM 厂商单色 logo，
+ * 码位在补充私有区 U+F4000 起，与 Nerd Font 的 Material 区段（到 U+F1AF0）不重叠；排在 Nerd 之前，
+ * 只覆盖自己的区段，出现时才下载。输入框占位与提及 chip 里的模型 logo 用它画。 */
+@font-face {
+	font-family: "Lobe Icons";
+	src: url("./assets/fonts/LobeIcons-Regular.woff2") format("woff2");
+	font-display: swap;
+	unicode-range: U+F4000-F41FF;
+}
+
 /* 明暗共用的原始变量：非 Tailwind 的 CSS/JS 只引用这些 */
 :root {
 	--sans:
-		"Mona Sans Variable", "Symbols Nerd Font Mono", "Noto Sans SC Variable",
-		ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif,
-		"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+		"Mona Sans Variable", "Lobe Icons", "Symbols Nerd Font Mono",
+		"Noto Sans SC Variable", ui-sans-serif, system-ui, "PingFang SC",
+		"Microsoft YaHei", sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+		"Noto Color Emoji";
 	--mono:
-		"JetBrains Mono Variable", "Symbols Nerd Font Mono",
+		"JetBrains Mono Variable", "Lobe Icons", "Symbols Nerd Font Mono",
 		"Noto Sans SC Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 	/* 字标专用：Fraunces 的 opsz 文件只有 opsz、wght 两轴（SOFT 固定 0；WONK 歪斜字形只在小光学尺寸触发，opsz 72 下不出现），见 .wordmark */
 	--display: "Fraunces Variable", ui-serif, Georgia, serif;
