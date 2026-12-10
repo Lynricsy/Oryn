@@ -37,7 +37,7 @@ import {
 	splitOptionLabel,
 	validateAskForm,
 } from "../../lib/ask-form";
-import { orbFileSource } from "../../lib/file-source";
+import { type FileSource, orbFileSource } from "../../lib/file-source";
 import { rasterMime } from "../../lib/image-src";
 import { keyed } from "../../lib/keys";
 import { SVG_THEME_VARS } from "../../lib/svg-theme";
@@ -51,6 +51,27 @@ import { Icon } from "../ui/icons";
 import { Button, Select, TextArea, TextInput } from "../ui/primitives";
 
 type Answer = (response: ExtensionUiResponse) => void;
+
+/**
+ * 同一 orb / 线程同时在途的 fs/roots 请求合并为一个（一份表单里的多张相对路径图片同时加载）；
+ * 结算后即移除，不跨表单缓存，工作目录变了也不会读到旧值。
+ */
+const inflightWorkdir = new Map<string, Promise<string | undefined>>();
+
+function orbWorkdir(
+	source: FileSource,
+	key: string,
+): Promise<string | undefined> {
+	let pending = inflightWorkdir.get(key);
+	if (!pending) {
+		pending = source
+			.roots()
+			.then(([workspace]) => workspace?.path)
+			.finally(() => inflightWorkdir.delete(key));
+		inflightWorkdir.set(key, pending);
+	}
+	return pending;
+}
 
 function getThreadOrbInfo(
 	threadId: string,
@@ -215,17 +236,20 @@ function AskFormImage({
 			!resolved.path.startsWith("/") && !resolved.path.startsWith("~/");
 		void (
 			relative
-				? source.roots().then(([workspace]) => {
-						const base = workspace
-							? resolveFormImageSource(src, workspace.path)
+				? orbWorkdir(
+						source,
+						`${info.orbId}\n${threadId}\n${info.offline}`,
+					).then((workdir) => {
+						const base = workdir
+							? resolveFormImageSource(src, workdir)
 							: resolved;
 						return base.kind === "orb" ? base.path : resolved.path;
 					})
 				: Promise.resolve(resolved.path)
 		)
-			.then((path) => source.readBlob(path))
+			.then((path) => (alive ? source.readBlob(path) : null))
 			.then(async (blob) => {
-				if (!alive) return;
+				if (!alive || !blob) return;
 				const lowerPath = resolved.path.toLowerCase();
 				if (
 					lowerPath.endsWith(".svg") ||

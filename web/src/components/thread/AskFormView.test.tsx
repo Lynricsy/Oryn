@@ -29,6 +29,15 @@ function mount(html: string) {
 	);
 }
 
+/** 手动控制的应答（tsconfig 的 lib 不含 Promise.withResolvers）。 */
+function deferred<T>() {
+	let resolve!: (v: T) => void;
+	const promise = new Promise<T>((r) => {
+		resolve = r;
+	});
+	return { promise, resolve };
+}
+
 describe("AskFormBody：html 帧中的图片", () => {
 	const roots = vi.fn();
 	const readBlob = vi.fn();
@@ -92,5 +101,31 @@ describe("AskFormBody：html 帧中的图片", () => {
 			expect(readBlob).toHaveBeenCalledWith("/home/user/a.png"),
 		);
 		expect(roots).not.toHaveBeenCalled();
+	});
+
+	it("同一表单多张相对路径图片只发一次 fs/roots", async () => {
+		roots.mockResolvedValue([
+			{ label: "files.roots.workspace", path: "/home/user/workspace/repo" },
+		]);
+		readBlob.mockResolvedValue(new Blob(["x"], { type: "image/png" }));
+		mount(htmlForm('<img src="a.png" alt="a"><img src="b.png" alt="b">'));
+		await waitFor(() => expect(readBlob).toHaveBeenCalledTimes(2));
+		expect(roots).toHaveBeenCalledTimes(1);
+		expect(readBlob).toHaveBeenCalledWith("/home/user/workspace/repo/a.png");
+		expect(readBlob).toHaveBeenCalledWith("/home/user/workspace/repo/b.png");
+	});
+
+	it("fs/roots 未返回时卸载，不再读取图片", async () => {
+		const pending = deferred<{ label: string; path: string }[]>();
+		roots.mockReturnValue(pending.promise);
+		const view = mount(htmlForm('<img src="a.png" alt="a">'));
+		await waitFor(() => expect(roots).toHaveBeenCalledTimes(1));
+		view.unmount();
+		pending.resolve([{ label: "files.roots.workspace", path: "/home/user/r" }]);
+		// 等一个宏任务：roots → workdir → readBlob 的微任务链全部走完
+		const tick = deferred<void>();
+		setTimeout(tick.resolve, 0);
+		await tick.promise;
+		expect(readBlob).not.toHaveBeenCalled();
 	});
 });
