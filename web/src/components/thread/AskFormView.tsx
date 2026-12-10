@@ -206,8 +206,24 @@ function AskFormImage({
 		setLoading(true);
 		setFailed(false);
 		setOrbSvg(null);
-		void orbFileSource(info.orbId, threadId, { offline: info.offline })
-			.readBlob(resolved.path)
+		const source = orbFileSource(info.orbId, threadId, {
+			offline: info.offline,
+		});
+		// 线程没有自己的 cwd 时（普通 orb 线程），omp 的工作目录就是 orb 的缺省工作目录：
+		// 相对路径以 fs/roots 给出的 workdir 为基准，orbd 只接受绝对路径或 `~/…`
+		const relative =
+			!resolved.path.startsWith("/") && !resolved.path.startsWith("~/");
+		void (
+			relative
+				? source.roots().then(([workspace]) => {
+						const base = workspace
+							? resolveFormImageSource(src, workspace.path)
+							: resolved;
+						return base.kind === "orb" ? base.path : resolved.path;
+					})
+				: Promise.resolve(resolved.path)
+		)
+			.then((path) => source.readBlob(path))
 			.then(async (blob) => {
 				if (!alive) return;
 				const lowerPath = resolved.path.toLowerCase();
@@ -242,7 +258,7 @@ function AskFormImage({
 			alive = false;
 			if (createdUrl) URL.revokeObjectURL(createdUrl);
 		};
-	}, [resolved, threadId]);
+	}, [resolved, src, threadId]);
 
 	if (resolved.kind === "svg") {
 		return <AskFormSvg markup={resolved.markup} alt={alt} />;
