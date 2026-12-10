@@ -19,6 +19,7 @@ describe("composer-drafts", () => {
 		expect(getComposerDraft("B").text).toBe("b");
 		expect(getComposerDraft("C")).toEqual({
 			text: "",
+			tokens: [],
 			error: null,
 			selection: null,
 			editorText: null,
