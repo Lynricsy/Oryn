@@ -186,7 +186,10 @@ export function fileGlyph(name: string): string {
 	const base = (name.split(/[\\/]/).at(-1) ?? name).toLowerCase();
 	const dot = base.lastIndexOf(".");
 	const key = dot > 0 ? base.slice(dot + 1) : base;
-	return FILE_GLYPH[key] ?? GLYPH.mentionFile;
+	// 只认表里自己的键：`__proto__`、`constructor` 这类扩展名不能读到原型上的东西
+	return (
+		(Object.hasOwn(FILE_GLYPH, key) && FILE_GLYPH[key]) || GLYPH.mentionFile
+	);
 }
 
 /** 所有占位字形（种类图标、文件类型图标与厂商 logo）：输入框据此认出「字形开头」的占位。 */
