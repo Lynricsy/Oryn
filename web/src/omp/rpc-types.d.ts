@@ -6176,6 +6176,10 @@ type OrynSecretsRpcCommand = {
 	secretId: string;
 	value: string;
 	ephemeral?: boolean;
+} | {
+	id?: string;
+	type: "oryn_unregister_secret";
+	secretId: string;
 };
 interface OrynRegisterSecretResult {
 	/** 即请求里的 secretId。 */
@@ -6189,6 +6193,14 @@ type OrynSecretsRpcResponse = {
 	command: "oryn_register_secret";
 	success: true;
 	data: OrynRegisterSecretResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "oryn_unregister_secret";
+	success: true;
+	data: {
+		removed: boolean;
+	};
 };
 type OrynUiParityRpcCommand = {
 	id?: string;
