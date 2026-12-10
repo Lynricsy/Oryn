@@ -14,7 +14,7 @@
  * 输入命令参数时（`/btw `），光标后同一层灰字给出参数提示（`inlineArgHint`，同 omp TUI），只是提示，不可插入。
  * 占位（折叠的长粘贴、密钥、附件、提及，`useComposerTokens`）：输入框里是字形 + 标签，`TokenHighlight` 画药丸底色，
  * 发送时展开（`lib/composer-tokens.ts`）；粘贴里的密钥先问怎么保护，回形针菜单 / `/secret` / 选中文字后 Ctrl/Cmd+Shift+K
- * 主动插入密钥。占位表随草稿保存，发送失败时一并放回。
+ * 主动插入密钥。占位表随草稿保存，发送失败时一并放回。键入 `@` 弹出提及调色板（`useMentionMenu`），选中即插入提及占位。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -129,6 +129,7 @@ import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
+import { useMentionMenu } from "./MentionMenu";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleShortcut } from "./RoleTrack";
 import { SuggestionStrip } from "./SuggestionStrip";
@@ -273,6 +274,17 @@ export const Composer = memo(function Composer({
 		repo: project?.github?.fullName,
 		insertToken: tok.insertToken,
 	});
+	// `@` 提及调色板：选中候选插入提及占位；「新建密钥…」打开掩码输入对话框（输入 `/` 命令时不启用）
+	const mention = useMentionMenu({
+		threadId,
+		projectId: threadProjectId,
+		text,
+		caret,
+		insertToken: tok.insertToken,
+		replaceRange: tok.replaceRange,
+		onCreateSecret: (name) => tok.openSecretDialog(name ? { name } : undefined),
+		enabled: !disabled && !text.startsWith("/"),
+	});
 	const ime = useImeComposition();
 	/** 最近一次从预测插入的文本（轮换用）；之后的任何其他编辑都清掉它。 */
 	const [inserted, setInserted] = useState<string | null>(null);
@@ -295,7 +307,12 @@ export const Composer = memo(function Composer({
 		caret,
 		// 菜单、输入法组字、发送途中都不显示；Core 灰字另要求 agent 空闲
 		enabled:
-			!disabled && !inFlight && !ime.composing && !menuOpen && !refMenu.open,
+			!disabled &&
+			!inFlight &&
+			!ime.composing &&
+			!menuOpen &&
+			!refMenu.open &&
+			!mention.open,
 		coreEnabled: !busy,
 		inserted,
 	});
@@ -1077,6 +1094,7 @@ export const Composer = memo(function Composer({
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		if (ime.shouldIgnoreKeyDown(e)) return;
+		if (mention.onKeyDown(e)) return;
 		if (tok.onKeyDown(e)) return;
 		if (refMenu.onKeyDown(e)) return;
 		if (menuOpen && entries.length > 0) {
@@ -1229,6 +1247,7 @@ export const Composer = memo(function Composer({
 					onPick={refMenu.pick}
 				/>
 			)}
+			{mention.element}
 			{quote && (
 				<QuoteStrip
 					text={quote.text}

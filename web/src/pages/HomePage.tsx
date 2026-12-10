@@ -65,6 +65,7 @@ import {
 import { morphToThread } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { HomeHeading } from "../components/composer/HomeHeading";
+import { useMentionMenu } from "../components/composer/MentionMenu";
 import { PillButton, type PillText } from "../components/composer/PillButton";
 import {
 	RefHighlight,
@@ -399,6 +400,16 @@ export function HomePage(): ReactNode {
 		repo: projects.data?.projects.find((p) => p.id === projectId)?.github
 			?.fullName,
 		insertToken: tok.insertToken,
+	});
+	// `@` 提及调色板：首页还没有线程，只有 Secrets 作用域（其它作用域提示进入线程后可用）
+	const mention = useMentionMenu({
+		projectId: assistantTarget ? undefined : projectId,
+		text: prompt,
+		caret,
+		insertToken: tok.insertToken,
+		replaceRange: tok.replaceRange,
+		onCreateSecret: (name) => tok.openSecretDialog(name ? { name } : undefined),
+		enabled: !prompt.startsWith("/"),
 	});
 	// `/` 命令菜单：开场模式 + 同项目最近线程上报的命令 + 控制面 omp 配置里的技能与文件命令（全局助手不列）
 	const slashCommands = useSlashCommands(
@@ -1053,6 +1064,7 @@ export function HomePage(): ReactNode {
 									onPick={refMenu.pick}
 								/>
 							)}
+							{mention.element}
 							{menuOpen && (
 								<CommandMenu
 									entries={menuEntries}
@@ -1188,6 +1200,7 @@ export function HomePage(): ReactNode {
 										onBlur={ime.onBlur}
 										onKeyDown={(e) => {
 											if (ime.shouldIgnoreKeyDown(e)) return;
+											if (mention.onKeyDown(e)) return;
 											if (tok.onKeyDown(e)) return;
 											if (refMenu.onKeyDown(e)) return;
 											if (menuOpen && menuEntries.length > 0) {

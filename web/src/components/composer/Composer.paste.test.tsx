@@ -480,3 +480,38 @@ describe("发送失败", () => {
 		]);
 	});
 });
+
+describe("@ 提及", () => {
+	it("选中文件候选插入提及占位，发送时展开成 @路径", async () => {
+		cmd.mockImplementation((_tid: string, f: { type: string }) => {
+			if (f.type === "get_mention_candidates")
+				return Promise.resolve({
+					items: [
+						{ value: "@src/app.ts", label: "src/app.ts", group: "files" },
+					],
+				});
+			if (f.type === "prompt") return Promise.resolve({});
+			return new Promise(() => undefined);
+		});
+		mount();
+		fireEvent.change(box(), { target: { value: "看 @app" } });
+		const option = await screen.findByRole("option", { name: /src\/app\.ts/ });
+		await waitFor(() =>
+			expect(option.getAttribute("aria-disabled")).toBe("false"),
+		);
+		fireEvent.mouseDown(option);
+		await waitFor(() =>
+			expect(box().value).toBe(`看 ${GLYPH.mentionFile}src/app.ts `),
+		);
+		expect(
+			cmd.mock.calls.some(
+				(c) => (c[1] as { type: string }).type === "get_mention_candidates",
+			),
+		).toBe(true);
+		fireEvent.change(box(), { target: { value: `${box().value}改一下` } });
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: "看 @src/app.ts 改一下" },
+		]);
+	});
+});
