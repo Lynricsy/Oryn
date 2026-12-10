@@ -361,14 +361,23 @@ export function secretCandidate<T extends MentionSecret>(
 	};
 }
 
-/** 按输入过滤密钥：id 或种类名包含查询（不区分大小写），id 前缀命中的排前，其余保持原顺序（接口按更新时间降序）。 */
+/**
+ * 可提及的密钥，按输入过滤：id 或种类名包含查询（不区分大小写），id 前缀命中的排前，其余保持原顺序（接口按更新时间降序）。
+ * 与当前项目的项目级密钥同名的全局密钥不列：两者都写成同一个 `@s:<id>`，服务端解析时项目优先，选了「全局」实际用的是项目值。
+ */
 export function filterSecrets<T extends MentionSecret>(
 	secrets: readonly T[],
 	typed: string,
 ): T[] {
+	const project = new Set(
+		secrets.filter((s) => s.scope === "project").map((s) => s.id),
+	);
+	const usable = secrets.filter(
+		(s) => !(s.scope === "global" && project.has(s.id)),
+	);
 	const q = typed.trim().toLowerCase();
-	if (!q) return [...secrets];
-	const hit = secrets.filter(
+	if (!q) return usable;
+	const hit = usable.filter(
 		(s) =>
 			s.id.toLowerCase().includes(q) ||
 			(s.label ?? "").toLowerCase().includes(q),

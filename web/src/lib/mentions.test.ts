@@ -317,4 +317,15 @@ describe("列表组装", () => {
 		expect(filterSecrets(list, "")).toHaveLength(3);
 		expect(filterSecrets(list, "zzz")).toEqual([]);
 	});
+
+	it("与项目密钥同名的全局密钥被遮蔽，不作为候选", () => {
+		const project = { id: "db", scope: "project", updatedAt: 3 };
+		const shadowed = { id: "db", scope: "global", updatedAt: 2 };
+		const npm = { id: "npm", scope: "global", updatedAt: 1 };
+		const list = [project, shadowed, npm];
+		expect(filterSecrets(list, "")).toEqual([project, npm]);
+		expect(filterSecrets(list, "db")).toEqual([project]);
+		// 没有同名项目密钥时全局的照常列出
+		expect(filterSecrets([shadowed], "")).toEqual([shadowed]);
+	});
 });
