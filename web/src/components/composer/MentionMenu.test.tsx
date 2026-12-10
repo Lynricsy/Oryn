@@ -238,6 +238,37 @@ describe("useMentionMenu（线程）", () => {
 		expect(input.value).toBe(`${GLYPH.mentionFile}a.ts `);
 	});
 
+	it("钉在 Files 且有输入时带 scope: files，并只留文件类候选；不限作用域不带", async () => {
+		// 模拟旧版 Core：忽略 scope、照样混排
+		cmd.mockResolvedValue(
+			items(["files", "@ab.ts ", "ab.ts"], ["models", "^x/ab ", "x/ab"]),
+		);
+		const { type, key } = setup({ threadId: T, initial: "" });
+		type("@ab");
+		await waitFor(() => expect(option("models:^x/ab ")).not.toBeNull());
+		expect(cmd).toHaveBeenLastCalledWith(T, {
+			type: "get_mention_candidates",
+			token: "@ab",
+		});
+		type("@");
+		await screen.findByTestId("mention-menu");
+		key("Tab");
+		type("@ab");
+		await waitFor(() =>
+			expect(cmd).toHaveBeenLastCalledWith(T, {
+				type: "get_mention_candidates",
+				token: "@ab",
+				scope: "files",
+			}),
+		);
+		await waitFor(() =>
+			expect(option("files:@ab.ts ")?.getAttribute("aria-disabled")).toBe(
+				"false",
+			),
+		);
+		expect(option("models:^x/ab ")).toBeNull();
+	});
+
 	it("目录候选不插占位，把查询换成目录继续浏览；跳转行切作用域", async () => {
 		cmd.mockImplementation((_t: string, f: { token: string }) =>
 			Promise.resolve(

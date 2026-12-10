@@ -64,9 +64,19 @@ import {
 } from "../../lib/mentions";
 import { type TokenCategory, tokenTone } from "../../lib/token-style";
 import { useDebounced } from "../../lib/use-debounced";
+import type { OmpCommand } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 
 const DEBOUNCE_MS = 120;
+
+/**
+ * `get_mention_candidates` 加上 Core 即将支持的 Files 锁（`scope: "files"`，参数名以 Core 最终为准）。
+ * 本地扩展：`omp/rpc-types.d.ts` 升级后改用生成的类型。旧版 Core 忽略这个字段，所以列表仍按 `group === "files"` 兜底过滤。
+ */
+type MentionCandidatesFrame = Extract<
+	OmpCommand,
+	{ type: "get_mention_candidates" }
+> & { scope?: "files" };
 
 export interface MentionMenuOptions {
 	/** 线程输入框传线程 id；首页新建线程不传（只有 Secrets 作用域可用） */
@@ -116,17 +126,22 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 
 	const token = trig?.raw ?? "";
 	const debounced = useDebounced(token, DEBOUNCE_MS);
+	// 钉在 Files（或路径语法）且有输入时请 Core 只查文件；裸 `@` Core 本来就锁文件，不必带
+	const lockFiles = scope === "files" && typed !== "";
 	const core = useQuery({
-		queryKey: ["rpc", threadId, "mention-candidates", debounced],
+		queryKey: ["rpc", threadId, "mention-candidates", debounced, lockFiles],
 		enabled: open && sources.core && threadId !== null && debounced !== "",
 		retry: false,
 		staleTime: 10_000,
 		placeholderData: keepPreviousData,
-		queryFn: () =>
-			realtime.cmd(threadId ?? "", {
+		queryFn: () => {
+			const frame: MentionCandidatesFrame = {
 				type: "get_mention_candidates",
 				token: debounced,
-			}),
+				...(lockFiles ? { scope: "files" as const } : {}),
+			};
+			return realtime.cmd(threadId ?? "", frame);
+		},
 	});
 	// 防抖期间 debounced 仍是上一次的 token，keepPreviousData 期间 data 是上一个 token 的：都不算当前查询的结果。
 	// 失败（旧版 Core 没有这条命令等）算已结束，列表为空
