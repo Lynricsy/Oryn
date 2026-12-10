@@ -304,14 +304,27 @@ export function collapsesPaste(text: string): boolean {
 	return lineCount(text) > PASTE_MAX_LINES || text.length > PASTE_MAX_CHARS;
 }
 
-/** 折叠粘贴的显示文本：`<粘贴图标>#n · 120 行`（`size` 由调用方按语言给出）。 */
+/** 字形与标签之间的细空格（U+2009）：药丸更透气；它是显示文本的一部分，识别与展开都按整段显示文本。 */
+export const TOKEN_GAP = "\u2009";
+
+/** 显示文本里字形之后的标签（去掉开头的字形与细空格）。 */
+export function tokenLabel(display: string): string {
+	const cp = display.codePointAt(0);
+	const rest =
+		cp === undefined ? display : display.slice(String.fromCodePoint(cp).length);
+	return rest.startsWith(TOKEN_GAP) ? rest.slice(TOKEN_GAP.length) : rest;
+}
+
+/** 折叠粘贴的显示文本：`<粘贴图标> #n · 120 行`（`size` 由调用方按语言给出）。 */
 export function pasteDisplay(n: number, size: string): string {
-	return `${GLYPH.paste}#${n} · ${size}`;
+	return `${GLYPH.paste}${TOKEN_GAP}#${n} · ${size}`;
 }
 
 /** 密钥的显示文本：仅本线程的 `<钥匙>#n`，命名的 `<钥匙>名字`。 */
 export function secretDisplay(id: string, n?: number): string {
-	return n !== undefined ? `${GLYPH.secret}#${n}` : `${GLYPH.secret}${id}`;
+	return n !== undefined
+		? `${GLYPH.secret}${TOKEN_GAP}#${n}`
+		: `${GLYPH.secret}${TOKEN_GAP}${id}`;
 }
 
 /** 文件名在占位里最多显示这么多字（再长截断加省略号）。 */
@@ -323,18 +336,18 @@ export function attachmentDisplay(
 	n: number,
 	name: string,
 ): string {
-	if (kind === "image") return `${GLYPH.image}#${n}`;
+	if (kind === "image") return `${GLYPH.image}${TOKEN_GAP}#${n}`;
 	const clean = name.replace(/\s+/g, " ").trim();
 	const shown =
 		clean.length > NAME_MAX ? `${clean.slice(0, NAME_MAX - 1)}…` : clean;
-	return `${GLYPH.file}#${n} ${shown}`;
+	return `${GLYPH.file}${TOKEN_GAP}#${n} ${shown}`;
 }
 
 /** 提及调色板给出的占位规格 → 表项。 */
 export function mentionToken(spec: MentionTokenSpec): ComposerToken {
 	return {
 		kind: "mention",
-		display: `${spec.glyph}${spec.label.replace(/\s*\n\s*/g, " ")}`,
+		display: `${spec.glyph}${TOKEN_GAP}${spec.label.replace(/\s*\n\s*/g, " ")}`,
 		value: spec.value,
 		category: spec.category,
 	};

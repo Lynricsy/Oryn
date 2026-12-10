@@ -4,7 +4,7 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { ComposerToken } from "../../lib/composer-tokens";
+import { type ComposerToken, tokenLabel } from "../../lib/composer-tokens";
 import { Icon } from "../ui/icons";
 
 type CardToken = Extract<ComposerToken, { kind: "paste" | "secret" }>;
@@ -31,9 +31,7 @@ export function TokenCards({
 }): ReactNode {
 	const { t } = useTranslation();
 	return tokens.map((tok) => {
-		const name = tok.display.slice(
-			String.fromCodePoint(tok.display.codePointAt(0) ?? 0).length,
-		);
+		const name = tokenLabel(tok.display);
 		const paste = tok.kind === "paste";
 		const preview = paste
 			? (tok.text.split("\n").find((l) => l.trim() !== "") ?? "").trim()

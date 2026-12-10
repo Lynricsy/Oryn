@@ -41,7 +41,7 @@ const longer: ComposerToken = {
 };
 const image: ComposerToken = {
 	kind: "image",
-	display: `${GLYPH.image}#1`,
+	display: `${GLYPH.image}\u2009#1`,
 	key: "att-1",
 	n: 1,
 };
@@ -63,7 +63,7 @@ describe("findTokens", () => {
 	});
 
 	it("表里没有的字形文字不算占位", () => {
-		expect(findTokens(`${GLYPH.paste}#9 · 3 行`, [paste])).toEqual([]);
+		expect(findTokens(`${GLYPH.paste}\u2009#9 · 3 行`, [paste])).toEqual([]);
 	});
 
 	it("认得多码元的字形（提及的厂商 logo / 机器人图标）", () => {

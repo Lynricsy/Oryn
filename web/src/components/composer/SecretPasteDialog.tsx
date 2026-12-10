@@ -10,7 +10,11 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { isUnsafeSecretName, normalizeSecretId } from "../../lib/secret-detect";
+import {
+	isUnsafeSecretName,
+	normalizeSecretId,
+	type SecretKind,
+} from "../../lib/secret-detect";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -40,7 +44,8 @@ export type SecretRequest =
 			mode: "paste";
 			/** 这个值本身（只用来检查名字是否把值编了进去，不显示）。 */
 			value: string;
-			/** 检测器给的种类名。 */
+			/** 检测器给的种类与英文名（ENV 赋值是变量名）。 */
+			secretKind: SecretKind;
 			label: string;
 			suggestedName?: string;
 			index: number;
@@ -191,7 +196,10 @@ export function SecretPasteDialog({
 						/>
 						<span>
 							{t("composerPaste.secret.detected", {
-								label: request.label,
+								label:
+									request.secretKind === "env"
+										? request.label
+										: t(`composerPaste.secret.kinds.${request.secretKind}`),
 								length: request.value.length,
 							})}
 							{request.total > 1 && (

@@ -40,6 +40,7 @@ import {
 	spliceTokens,
 	stripTokens,
 	type TokenTable,
+	tokenLabel,
 } from "../../lib/composer-tokens";
 import { confirmAction } from "../../lib/confirm";
 import {
@@ -304,9 +305,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const noteReused = (token: ComposerToken) =>
 		showToast({
 			text: t("composerPaste.secret.reused", {
-				name: token.display.slice(
-					String.fromCodePoint(token.display.codePointAt(0) ?? 0).length,
-				),
+				name: tokenLabel(token.display),
 			}),
 		});
 
@@ -325,6 +324,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			const out = await askSecret({
 				mode: "paste",
 				value,
+				secretKind: span.secretKind,
 				label: span.label,
 				suggestedName: span.suggestedName,
 				index: i + 1,

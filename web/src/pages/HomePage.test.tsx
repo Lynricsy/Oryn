@@ -721,7 +721,7 @@ describe("首页 # 引用", () => {
 		await screen.findByRole("option", { name: /#7/ });
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		// 选中即换成引用占位（同仓库只写 `#7`），发送时展开成 `issue://`
-		expect(prompt().value).toBe(`看下 ${GLYPH.issue}#7 `);
+		expect(prompt().value).toBe(`看下 ${GLYPH.issue}\u2009#7 `);
 		fireEvent.click(screen.getByRole("button", { name: /^widgets/ }));
 		fireEvent.click(await screen.findByRole("button", { name: /^other/ }));
 		fireEvent.keyDown(prompt(), { key: "Enter" });
@@ -746,7 +746,7 @@ describe("首页输入框的占位与密钥", () => {
 		});
 		expect(notHandled).toBe(false);
 		await waitFor(() =>
-			expect(prompt().value).toBe(`${GLYPH.paste}#1 · 12 行`),
+			expect(prompt().value).toBe(`${GLYPH.paste}\u2009#1 · 12 行`),
 		);
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		await waitFor(() =>
@@ -768,7 +768,7 @@ describe("首页输入框的占位与密钥", () => {
 			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
 		});
 		await waitFor(() =>
-			expect(prompt().value).toBe(`部署用 ${GLYPH.secret}#1 `),
+			expect(prompt().value).toBe(`部署用 ${GLYPH.secret}\u2009#1 `),
 		);
 		expect(posts[0]).toEqual({
 			path: "/api/v1/chat-secrets",

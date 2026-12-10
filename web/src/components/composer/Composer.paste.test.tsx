@@ -152,7 +152,9 @@ describe("长文本粘贴", () => {
 		mount();
 		expect(paste(lines(10))).toBe(false);
 		expect(paste(lines(11))).toBe(true);
-		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 11 行`));
+		await waitFor(() =>
+			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 11 行`),
+		);
 		expect(screen.getByTestId("paste-card")).toBeTruthy();
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
@@ -164,7 +166,9 @@ describe("长文本粘贴", () => {
 	it("超过 1000 字的单行也折叠，按字数显示", async () => {
 		mount();
 		expect(paste("x".repeat(1001))).toBe(true);
-		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 1001 字`));
+		await waitFor(() =>
+			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 1001 字`),
+		);
 	});
 
 	it("Ctrl+Shift+V 之后的那次粘贴原样交给浏览器", () => {
@@ -180,7 +184,9 @@ describe("长文本粘贴", () => {
 		paste(lines(120));
 		expect(await screen.findByTestId("paste-menu")).toBeTruthy();
 		fireEvent.keyDown(window, { key: "Escape" });
-		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 120 行`));
+		await waitFor(() =>
+			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 120 行`),
+		);
 	});
 
 	it("≥ 100 行菜单：包成块发送时带 <ATT>，原样插入是可编辑文本", async () => {
@@ -230,7 +236,7 @@ describe("长文本粘贴", () => {
 		const file = upload.mock.calls[0]?.[0] as File;
 		expect(file.name).toBe("paste-1.md");
 		expect(await file.text()).toBe(lines(100).replace(/\r\n/g, "\n"));
-		expect(box().value).toBe(`${GLYPH.file}#1 paste-1.md `);
+		expect(box().value).toBe(`${GLYPH.file}\u2009#1 paste-1.md `);
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
 			{
@@ -281,7 +287,7 @@ describe("附件占位", () => {
 		mount();
 		fireEvent.change(box(), { target: { value: "看看" } });
 		await attach();
-		expect(box().value).toBe(`看看 ${GLYPH.file}#1 a.txt `);
+		expect(box().value).toBe(`看看 ${GLYPH.file}\u2009#1 a.txt `);
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
 			{ message: "看看 [Attachment #1: a.txt]", orynAttachments: ["att_1"] },
@@ -328,11 +334,11 @@ describe("密钥粘贴", () => {
 					value: GH,
 					scope: "thread",
 					threadId: A,
-					label: "Credential",
+					label: "GitHub token",
 				},
 			},
 		]);
-		await waitFor(() => expect(box().value).toBe(`用${GLYPH.secret}#1`));
+		await waitFor(() => expect(box().value).toBe(`用${GLYPH.secret}\u2009#1`));
 		expect(screen.getByTestId("secret-card")).toBeTruthy();
 		fireEvent.change(box(), { target: { value: `${box().value}登录` } });
 		await send();
@@ -373,7 +379,7 @@ describe("密钥粘贴", () => {
 		await waitFor(() => expect(posts).toHaveLength(1));
 		await act(async () => settleConfirm(true));
 		await waitFor(() =>
-			expect(box().value).toBe(`TOKEN ${GLYPH.secret}github-token`),
+			expect(box().value).toBe(`TOKEN ${GLYPH.secret}\u2009github-token`),
 		);
 		expect(posts.map((p) => p.body)).toEqual([
 			expect.objectContaining({ scope: "global", name: "github-token" }),
@@ -406,7 +412,9 @@ describe("密钥粘贴", () => {
 		await act(async () => {
 			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
 		});
-		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 12 行`));
+		await waitFor(() =>
+			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 12 行`),
+		);
 		await send();
 		const msg = framesOf("prompt")[0]?.message as string;
 		expect(msg).toContain("TOKEN= @s:e-abc123");
@@ -432,7 +440,7 @@ describe("主动插入密钥", () => {
 			value: "s3cr3t-value",
 			scope: "thread",
 		});
-		await waitFor(() => expect(box().value).toBe(`${GLYPH.secret}#1 `));
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.secret}\u2009#1 `));
 	});
 
 	it("选中文字后 Ctrl+Shift+K：预填选中的值，确认后选区换成占位", async () => {
@@ -450,7 +458,7 @@ describe("主动插入密钥", () => {
 			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
 		});
 		await waitFor(() =>
-			expect(box().value).toBe(`密码是 ${GLYPH.secret}#1 记住`),
+			expect(box().value).toBe(`密码是 ${GLYPH.secret}\u2009#1 记住`),
 		);
 	});
 });
@@ -472,7 +480,7 @@ describe("发送失败", () => {
 		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
 		await send();
 		await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-		expect(box().value).toBe(`${GLYPH.paste}#1 · 11 行`);
+		expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 11 行`);
 		await send();
 		expect(framesOf("prompt").map((f) => f.message)).toEqual([
 			lines(11).replace(/\r\n/g, "\n"),
@@ -501,7 +509,7 @@ describe("@ 提及", () => {
 		);
 		fireEvent.mouseDown(option);
 		await waitFor(() =>
-			expect(box().value).toBe(`看 ${GLYPH.mentionFile}src/app.ts `),
+			expect(box().value).toBe(`看 ${GLYPH.mentionFile}\u2009src/app.ts `),
 		);
 		expect(
 			cmd.mock.calls.some(

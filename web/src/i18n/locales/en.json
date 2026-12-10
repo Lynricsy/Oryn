@@ -650,7 +650,26 @@
 			"reused": "Reused secret {{name}}",
 			"overwriteTitle": "Secret @s:{{id}} already exists. Replace its stored value?",
 			"overwriteBody": "Messages that use @s:{{id}} will get the new value from now on.",
-			"overwrite": "Replace"
+			"overwrite": "Replace",
+			"kinds": {
+				"github": "GitHub token",
+				"gitlab": "GitLab token",
+				"anthropic": "Anthropic key",
+				"openai": "OpenAI key",
+				"aws": "AWS access key",
+				"google": "Google API key",
+				"slack": "Slack token",
+				"npm": "npm token",
+				"stripe": "Stripe key",
+				"stripeWebhook": "Stripe webhook secret",
+				"huggingface": "Hugging Face token",
+				"sendgrid": "SendGrid key",
+				"jwt": "JWT",
+				"bearer": "Bearer token",
+				"privateKey": "Private key",
+				"urlPassword": "URL password",
+				"highEntropy": "High-entropy string"
+			}
 		},
 		"card": {
 			"secret": "Secret {{name}}",

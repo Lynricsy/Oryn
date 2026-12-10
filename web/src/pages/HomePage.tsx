@@ -85,7 +85,10 @@ import {
 } from "../components/composer/RoleRail";
 import { SuggestionStrip } from "../components/composer/SuggestionStrip";
 import { cardTokens, TokenCards } from "../components/composer/TokenCards";
-import { TokenHighlight } from "../components/composer/TokenHighlight";
+import {
+	MIRRORED_INPUT,
+	TokenHighlight,
+} from "../components/composer/TokenHighlight";
 import { useComposerTokens } from "../components/composer/useComposerTokens";
 import {
 	type ConflictChoice,
@@ -1171,7 +1174,7 @@ export function HomePage(): ReactNode {
 										aria-label={t("newThread.prompt")}
 										placeholder={t("newThread.placeholder")}
 										// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线
-										className="relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+										className={`relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 										onChange={(e) => {
 											const next = e.target.value;
 											setPrompt(next);

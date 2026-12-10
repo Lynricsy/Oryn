@@ -668,7 +668,7 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 		);
 		// 视频作为附件占位落在正文后，固定提示接在下一段
 		expect(box().value).toBe(
-			`先看看 ${GLYPH.file}#1 demo.mp4\n\n${learnFromDemoMessage()}`,
+			`先看看 ${GLYPH.file}\u2009#1 demo.mp4\n\n${learnFromDemoMessage()}`,
 		);
 		expect(framesOf("prompt")).toEqual([]);
 	});
@@ -1187,7 +1187,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 		});
 		expect(framesOf("abort_and_restore_queue")).toHaveLength(1);
 		// 放回的图片在正文后插入图片占位，发送时展开成 `[Image #1]`
-		expect(box().value).toBe(`看这张图 ${GLYPH.image}#1 `);
+		expect(box().value).toBe(`看这张图 ${GLYPH.image}\u2009#1 `);
 		// 撤回后 agent 空闲：直接发送放回的草稿
 		cmd.mockResolvedValue({});
 		await act(async () => {
@@ -1234,7 +1234,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
-		expect(box().value).toBe(`看文档 ${GLYPH.file}#1 spec.pdf `);
+		expect(box().value).toBe(`看文档 ${GLYPH.file}\u2009#1 spec.pdf `);
 		expect(screen.getByText("spec.pdf")).toBeTruthy();
 	});
 });

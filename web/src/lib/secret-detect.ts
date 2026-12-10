@@ -76,12 +76,77 @@ const CREDENTIAL_PATTERNS: readonly {
 	{ name: "PrivateKey", source: PEM_PRIVATE_KEY_SOURCE },
 ];
 
+/** 密钥种类（界面上按 i18n 的 `composerPaste.secret.kinds.<种类>` 显示；`env` 直接显示变量名）。 */
+export type SecretKind =
+	| "github"
+	| "gitlab"
+	| "anthropic"
+	| "openai"
+	| "aws"
+	| "google"
+	| "slack"
+	| "npm"
+	| "stripe"
+	| "stripeWebhook"
+	| "huggingface"
+	| "sendgrid"
+	| "jwt"
+	| "bearer"
+	| "privateKey"
+	| "urlPassword"
+	| "env"
+	| "highEntropy";
+
+/** 种类的英文名：作为保存时的 `label`，也据此生成建议名（`GitHub token` → `github-token`）。 */
+export const SECRET_KIND_LABEL: Record<Exclude<SecretKind, "env">, string> = {
+	github: "GitHub token",
+	gitlab: "GitLab token",
+	anthropic: "Anthropic key",
+	openai: "OpenAI key",
+	aws: "AWS access key",
+	google: "Google API key",
+	slack: "Slack token",
+	npm: "npm token",
+	stripe: "Stripe key",
+	stripeWebhook: "Stripe webhook secret",
+	huggingface: "Hugging Face token",
+	sendgrid: "SendGrid key",
+	jwt: "JWT",
+	bearer: "Bearer token",
+	privateKey: "Private key",
+	urlPassword: "URL password",
+	highEntropy: "High-entropy string",
+};
+
+/** omp 的模式名 → 种类；`Credential` 再按值的前缀细分。 */
+const PATTERN_KIND: Record<string, Exclude<SecretKind, "env">> = {
+	AWSAccessKey: "aws",
+	GoogleAPIKey: "google",
+	SlackToken: "slack",
+	NpmToken: "npm",
+	StripeKey: "stripe",
+	StripeWebhookSecret: "stripeWebhook",
+	HuggingFaceToken: "huggingface",
+	SendGridKey: "sendgrid",
+	JWT: "jwt",
+	BearerToken: "bearer",
+	PrivateKey: "privateKey",
+};
+
+function credentialKind(value: string): Exclude<SecretKind, "env"> {
+	if (/^(?:gh[opusr]_|github_pat_)/i.test(value)) return "github";
+	if (/^glpat-/i.test(value)) return "gitlab";
+	if (/^sk-ant-/i.test(value)) return "anthropic";
+	return "openai";
+}
+
 export interface DetectedSecretSpan {
 	readonly start: number;
 	readonly end: number;
 	readonly value: string;
 	readonly kind: "pattern" | "url-password" | "env-assignment" | "high-entropy";
-	/** 种类名（`GitHub` 一类的厂商名、「URL password」…），保存时作为密钥的 label。 */
+	readonly secretKind: SecretKind;
+	/** 种类的英文名（`GitHub token`…；ENV 赋值是变量名），保存时作为密钥的 label。 */
 	readonly label: string;
 	/** 建议的密钥名（已规范化）。 */
 	readonly suggestedName?: string;
@@ -90,11 +155,6 @@ export interface DetectedSecretSpan {
 const PATTERNS = CREDENTIAL_PATTERNS.map((pattern) => ({
 	name: pattern.name,
 	regex: new RegExp(pattern.source, `${pattern.flags ?? ""}g`),
-	suggestedName: normalizeSecretId(
-		pattern.name
-			.replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-			.replace(/([a-z0-9])([A-Z])/g, "$1-$2"),
-	),
 }));
 const URL_PASSWORD_RE = new RegExp(
 	CONNECTION_URL_PASSWORD_RE.source.slice(1),
@@ -133,16 +193,19 @@ const PRIORITY = {
 /** 找出粘贴文本里的疑似密钥（按位置排序、互不重叠）。 */
 export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 	const spans: DetectedSecretSpan[] = [];
-	for (const { name, regex, suggestedName } of PATTERNS) {
+	for (const { name, regex } of PATTERNS) {
 		for (const match of text.matchAll(regex)) {
 			const value = match[0];
+			const secretKind = PATTERN_KIND[name] ?? credentialKind(value);
+			const label = SECRET_KIND_LABEL[secretKind];
 			spans.push({
 				start: match.index,
 				end: match.index + value.length,
 				value,
 				kind: "pattern",
-				label: name,
-				suggestedName,
+				secretKind,
+				label,
+				suggestedName: normalizeSecretId(label),
 			});
 		}
 	}
@@ -156,7 +219,8 @@ export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 			end: range[1],
 			value,
 			kind: "url-password",
-			label: "URL password",
+			secretKind: "urlPassword",
+			label: SECRET_KIND_LABEL.urlPassword,
 			suggestedName: normalizeSecretId(`${scheme}-password`),
 		});
 	}
@@ -178,7 +242,8 @@ export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 			end: range[1],
 			value,
 			kind: "env-assignment",
-			label: "Environment assignment",
+			secretKind: "env",
+			label: key,
 			suggestedName: normalizeSecretId(key),
 		});
 	}
@@ -234,7 +299,8 @@ function detectHighEntropyToken(text: string): DetectedSecretSpan | undefined {
 		end: start + length,
 		value,
 		kind: "high-entropy",
-		label: "High-entropy token",
+		secretKind: "highEntropy",
+		label: SECRET_KIND_LABEL.highEntropy,
 	};
 }
 

@@ -650,7 +650,26 @@
 			"reused": "已复用密钥 {{name}}",
 			"overwriteTitle": "密钥 @s:{{id}} 已存在，覆盖它的值？",
 			"overwriteBody": "之后用到 @s:{{id}} 的消息会拿到新值。",
-			"overwrite": "覆盖"
+			"overwrite": "覆盖",
+			"kinds": {
+				"github": "GitHub token",
+				"gitlab": "GitLab token",
+				"anthropic": "Anthropic 密钥",
+				"openai": "OpenAI 密钥",
+				"aws": "AWS 访问密钥",
+				"google": "Google API 密钥",
+				"slack": "Slack token",
+				"npm": "npm token",
+				"stripe": "Stripe 密钥",
+				"stripeWebhook": "Stripe webhook 密钥",
+				"huggingface": "Hugging Face token",
+				"sendgrid": "SendGrid 密钥",
+				"jwt": "JWT",
+				"bearer": "Bearer token",
+				"privateKey": "私钥",
+				"urlPassword": "URL 里的密码",
+				"highEntropy": "高熵字符串"
+			}
 		},
 		"card": {
 			"secret": "密钥 {{name}}",

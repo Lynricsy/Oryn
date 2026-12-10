@@ -134,7 +134,7 @@ import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleShortcut } from "./RoleTrack";
 import { SuggestionStrip } from "./SuggestionStrip";
 import { cardTokens, TokenCards } from "./TokenCards";
-import { TokenHighlight } from "./TokenHighlight";
+import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
@@ -1308,7 +1308,7 @@ export const Composer = memo(function Composer({
 								: t("composer.placeholder")
 					}
 					// 与首页托盘同一套内边距：文字离边 20px（32px 大圆角下不贴弧线），工具行图标中心、页脚读数都对齐这条线
-					className="relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none"
+					className={`relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 					onChange={(e) => {
 						setText(e.target.value);
 						setCaret(e.target.selectionStart);

@@ -18,19 +18,23 @@ const jwt = [
 const highEntropy = "aB9$kL2mN8pQ4rT7vW1xZ3";
 
 describe("detectPastedSecrets", () => {
-	it("认出厂商凭据：GitHub、OpenAI、AWS、JWT", () => {
-		for (const [value, label] of [
-			[githubToken, "Credential"],
-			[openaiKey, "Credential"],
-			[awsKey, "AWSAccessKey"],
-			[jwt, "JWT"],
+	it("认出厂商凭据并给出友好种类名与建议名：GitHub、OpenAI、Anthropic、AWS、JWT", () => {
+		const anthropicKey = `sk-ant-${"Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3"}`;
+		for (const [value, secretKind, label, suggestedName] of [
+			[githubToken, "github", "GitHub token", "github-token"],
+			[openaiKey, "openai", "OpenAI key", "openai-key"],
+			[anthropicKey, "anthropic", "Anthropic key", "anthropic-key"],
+			[awsKey, "aws", "AWS access key", "aws-access-key"],
+			[jwt, "jwt", "JWT", "jwt"],
 		] as const) {
 			const text = `token: ${value} 用这个`;
 			expect(detectPastedSecrets(text)).toEqual([
 				expect.objectContaining({
 					value,
 					kind: "pattern",
+					secretKind,
 					label,
+					suggestedName,
 					start: text.indexOf(value),
 				}),
 			]);
@@ -106,7 +110,8 @@ describe("detectPastedSecrets", () => {
 			{
 				value: highEntropy,
 				kind: "high-entropy",
-				label: "High-entropy token",
+				secretKind: "highEntropy",
+				label: "High-entropy string",
 				start: 2,
 				end: 2 + highEntropy.length,
 			},
