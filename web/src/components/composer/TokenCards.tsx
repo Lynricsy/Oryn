@@ -1,15 +1,19 @@
 /**
  * 附件条上的占位卡片（`<li>`，放进 `AttachmentStrip` 的列表里）：折叠粘贴与密钥（只显示打码，可删除）。
- * 删除卡片即删掉输入框里的占位，反之亦然（卡片按输入框里出现的占位生成）。
- * 粘贴卡片带首行预览与发送方式（同 omp 的大段粘贴菜单，但不弹窗、随时可改）：折叠（缺省）/ 包成 `<ATT>` 块 /
- * 存为文件附件（上传成 `paste-N.md`；粘贴里有密钥占位、或没有附件入口时没有这一项）/ 展开为可编辑文本。
+ * 删除卡片即删掉输入框里的占位，反之亦然（卡片按输入框里出现的占位生成）。输入框里的占位只有图标与编号，
+ * 额外信息在卡片上：粘贴的行数（或字数）、首行预览与发送方式（同 omp 的大段粘贴菜单，但不弹窗、随时可改）：
+ * 折叠（缺省）/ 包成 `<ATT>` 块 / 存为文件附件（上传成 `paste-N.md`；粘贴里有密钥占位、或没有附件入口时没有这一项）/
+ * 展开为可编辑文本。卡片的图标与编号用占位同一色调。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type ComposerToken, tokenLabel } from "../../lib/composer-tokens";
-import { tokenTone } from "../../lib/token-style";
+import {
+	type ComposerToken,
+	lineCount,
+	tokenLabel,
+} from "../../lib/composer-tokens";
+import { TOKEN_WEIGHT, tokenTone } from "../../lib/token-style";
 import { Icon } from "../ui/icons";
-import { TokenLabel } from "../ui/TokenPill";
 
 type CardToken = Extract<ComposerToken, { kind: "paste" | "secret" }>;
 type PasteToken = Extract<ComposerToken, { kind: "paste" }>;
@@ -48,13 +52,14 @@ export function TokenCards({
 	onRemove: (token: CardToken) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const glyph = tokenTone("paste").glyph;
 	return tokens.map((tok) => {
+		const tone = tokenTone(tok.kind);
 		const name = tokenLabel(tok.display);
 		const paste = tok.kind === "paste" ? tok : null;
 		const preview = paste
 			? (paste.text.split("\n").find((l) => l.trim() !== "") ?? "").trim()
 			: "";
+		const lines = paste ? lineCount(paste.text) : 0;
 		return (
 			<li
 				key={tok.display}
@@ -62,16 +67,23 @@ export function TokenCards({
 				className={CHIP}
 				title={paste ? paste.text.slice(0, 600) : undefined}
 			>
-				<span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-inset text-faint">
+				<span
+					className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md ${tone.bg} ${tone.glyph}`}
+				>
 					<Icon name={paste ? "clipboard" : "key"} size={20} />
 				</span>
 				<div className="flex min-w-0 flex-col gap-0.5">
-					<span className="block truncate font-medium text-fg">
-						{paste ? (
-							<TokenLabel label={name} glyphClass={glyph} />
-						) : (
-							t("composerPaste.card.secret", { name })
-						)}
+					<span className="flex min-w-0 items-baseline gap-1.5">
+						<span className={`truncate ${TOKEN_WEIGHT} ${tone.ink}`}>
+							{name}
+						</span>
+						<span className="shrink-0 text-2xs text-faint">
+							{paste
+								? lines > 1
+									? t("composerPaste.lines", { n: lines })
+									: t("composerPaste.chars", { n: paste.text.length })
+								: t("composerPaste.card.secret")}
+						</span>
 					</span>
 					{paste ? (
 						<>

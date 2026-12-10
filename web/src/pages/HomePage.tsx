@@ -1080,6 +1080,8 @@ export function HomePage(): ReactNode {
 								/>
 							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
+								{/* 密钥询问停靠在输入框上方（不弹窗） */}
+								{tok.dialogs}
 								{(att.items.length > 0 || cards.length > 0) && (
 									<Suspense
 										fallback={
@@ -1517,7 +1519,6 @@ export function HomePage(): ReactNode {
 					if (!dirBusy) setDirConflict(null);
 				}}
 			/>
-			{tok.dialogs}
 		</Sheet>
 	);
 }

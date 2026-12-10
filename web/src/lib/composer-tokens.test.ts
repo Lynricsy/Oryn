@@ -20,7 +20,7 @@ import {
 
 const paste: ComposerToken = {
 	kind: "paste",
-	display: pasteDisplay(1, "12 行"),
+	display: pasteDisplay(1),
 	n: 1,
 	text: "a\nb",
 	wrapped: false,
@@ -65,7 +65,7 @@ describe("findTokens", () => {
 	});
 
 	it("表里没有的字形文字不算占位", () => {
-		expect(findTokens(`${GLYPH.paste}\u2009#9 · 3 行`, [paste])).toEqual([]);
+		expect(findTokens(`${GLYPH.paste}\u2009#9`, [paste])).toEqual([]);
 	});
 
 	it("认得多码元的字形（提及的厂商 logo / 机器人图标）", () => {
@@ -220,7 +220,7 @@ describe("mergeTokenTables", () => {
 			`${newPaste.display} ${newSecret.display} ${sameNamed.display}`,
 		);
 		const s2 = secretDisplay("e-zzz999", 2);
-		const p2 = pasteDisplay(2, "12 行");
+		const p2 = pasteDisplay(2);
 		expect(r.text).toBe(`${p2} ${s2} ${named.display}`);
 		expect(r.tokens).toHaveLength(5);
 		expect(r.tokens).toContainEqual({ ...newSecret, n: 2, display: s2 });

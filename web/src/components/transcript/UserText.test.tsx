@@ -49,7 +49,7 @@ describe("UserText", () => {
 			{
 				kind: "secret",
 				raw: "@s:github-token",
-				shown: `${GLYPH.secret}github-token`,
+				shown: `${GLYPH.secret}#github-token`,
 			},
 			{ kind: "image", raw: "[Image #1]", shown: `${GLYPH.image}#1` },
 			{ kind: "mention", raw: "pr://12", shown: `${GLYPH.pr}#12` },
@@ -94,7 +94,7 @@ describe("UserText", () => {
 			/>,
 		);
 		const card = screen.getByTestId("att-card");
-		const toggle = within(card).getByRole("button", { name: "#2 · 3 行" });
+		const toggle = within(card).getByRole("button", { name: /#2\s*3 行/ });
 		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		expect(card.querySelector("[data-raw]")?.textContent).toBe(
 			'<ATT id="2">\nline 1\nline 2\nline 3\n</ATT>',

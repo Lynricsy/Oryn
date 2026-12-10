@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GLYPH, modelGlyph } from "./composer-glyphs";
+import { fileGlyph, GLYPH, modelGlyph } from "./composer-glyphs";
 import { DEFAULT_MENTION_LABELS } from "./mentions";
 import { splitAttBlocks, userSource, userTokens } from "./user-tokens";
 
@@ -14,9 +14,9 @@ describe("userTokens", () => {
 			"用 @s:github-token 看 [Image #1] 和 [Attachment #2: report.pdf]，参考 pr://12 与 git://branch/main 与 @src/app.ts 再问 ^anthropic/claude-opus-5:high";
 		const tokens = userTokens(text);
 		expect(tokens.map((t) => [t.kind, t.raw, t.label])).toEqual([
-			["secret", "@s:github-token", "github-token"],
+			["secret", "@s:github-token", "#github-token"],
 			["image", "[Image #1]", "#1"],
-			["attachment", "[Attachment #2: report.pdf]", "#2 report.pdf"],
+			["attachment", "[Attachment #2: report.pdf]", "#2"],
 			["mention", "pr://12", "#12"],
 			["mention", "git://branch/main", "main"],
 			["file", "@src/app.ts", "app.ts"],
@@ -25,6 +25,8 @@ describe("userTokens", () => {
 		]);
 		for (const t of tokens) expect(text.slice(t.from, t.to)).toBe(t.raw);
 		expect(tokens[0]?.glyph).toBe(GLYPH.secret);
+		// 附件按扩展名取类型图标
+		expect(tokens[2]?.glyph).toBe(fileGlyph("report.pdf"));
 		expect(tokens[3]?.glyph).toBe(GLYPH.pr);
 		expect(tokens[6]?.glyph).toBe(modelGlyph("anthropic/claude-opus-5:high"));
 		// 配色：密钥、图片、附件按种类，提及按类别；悬停看完整路径 / 选择器
@@ -129,7 +131,7 @@ describe("userTokens", () => {
 
 	it("本地执行草稿（! / $ 开头）不认提及与模型，密钥照认", () => {
 		expect(kinds("! cat pr://1 ^openai/gpt-6 @s:tok")).toEqual([
-			["secret", "@s:tok", "tok"],
+			["secret", "@s:tok", "#tok"],
 		]);
 	});
 
@@ -260,9 +262,9 @@ describe("userSource", () => {
 		);
 		expect(kinds(text, hints)).toEqual([
 			["secret", "@s:e-abc123", "#1"],
-			["secret", "@s:gh", "gh"],
+			["secret", "@s:gh", "#gh"],
 			["secret", "$$ABCD1234$$", ""],
-			["secret", "@s:gh", "gh"],
+			["secret", "@s:gh", "#gh"],
 			["model", "^anthropic/opus", "Opus"],
 			["mention", "pr://4", "#4 修复"],
 		]);

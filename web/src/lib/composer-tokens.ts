@@ -8,7 +8,7 @@
  * 提及 → 候选的 `value`。密钥与提及展开后紧贴非空白字符时前后补空格（Core 的提及正则要求边界）；
  * 粘贴内容里的密钥占位一并展开。
  */
-import { GLYPH, isTokenGlyph } from "./composer-glyphs";
+import { fileGlyph, GLYPH, isTokenGlyph } from "./composer-glyphs";
 import type { TokenCategory, TokenKind } from "./token-style";
 
 export type ComposerToken =
@@ -407,32 +407,23 @@ export function tokenLabel(display: string): string {
 	return rest.startsWith(TOKEN_GAP) ? rest.slice(TOKEN_GAP.length) : rest;
 }
 
-/** 折叠粘贴的显示文本：`<粘贴图标> #n · 120 行`（`size` 由调用方按语言给出）。 */
-export function pasteDisplay(n: number, size: string): string {
-	return `${GLYPH.paste}${TOKEN_GAP}#${n} · ${size}`;
+/** 折叠粘贴的显示文本：`<粘贴图标> #n`（行数、预览在输入框上方的卡片里）。 */
+export function pasteDisplay(n: number): string {
+	return `${GLYPH.paste}${TOKEN_GAP}#${n}`;
 }
 
-/** 密钥的显示文本：仅本线程的 `<钥匙>#n`，命名的 `<钥匙>名字`。 */
+/** 密钥的显示文本：一次性（仅本线程）的 `<钥匙> #n`，命名的 `<钥匙> #名字`。 */
 export function secretDisplay(id: string, n?: number): string {
-	return n !== undefined
-		? `${GLYPH.secret}${TOKEN_GAP}#${n}`
-		: `${GLYPH.secret}${TOKEN_GAP}${id}`;
+	return `${GLYPH.secret}${TOKEN_GAP}#${n ?? id}`;
 }
 
-/** 文件名在占位里最多显示这么多字（再长截断加省略号）。 */
-const NAME_MAX = 40;
-
-/** 附件的显示文本：图片 `<图片图标>#n`，文件 `<回形针>#n 名字`。 */
+/** 附件的显示文本：`<类型图标> #n`；图片用图片图标，文件按扩展名取图标（名字、大小在附件条上）。 */
 export function attachmentDisplay(
 	kind: "image" | "file",
 	n: number,
 	name: string,
 ): string {
-	if (kind === "image") return `${GLYPH.image}${TOKEN_GAP}#${n}`;
-	const clean = name.replace(/\s+/g, " ").trim();
-	const shown =
-		clean.length > NAME_MAX ? `${clean.slice(0, NAME_MAX - 1)}…` : clean;
-	return `${GLYPH.file}${TOKEN_GAP}#${n} ${shown}`;
+	return `${kind === "image" ? GLYPH.image : fileGlyph(name)}${TOKEN_GAP}#${n}`;
 }
 
 /** 提及调色板给出的占位规格 → 表项。 */

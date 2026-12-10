@@ -103,7 +103,7 @@ function InlineText({
 	return <>{pieces}</>;
 }
 
-/** 包成块的粘贴：卡片头是与输入框占位同款的药丸（粘贴图标 + `#N · 行数`），点开看原文。 */
+/** 包成块的粘贴：卡片头是与输入框占位同款的占位（粘贴图标 + `#N`），行数在旁边淡色显示，点开看原文。 */
 function AttCard({
 	id,
 	body,
@@ -129,11 +129,8 @@ function AttCard({
 				onClick={() => setOpen(!open)}
 				className="flex w-full select-none items-center gap-1.5 whitespace-nowrap px-1.5 py-1 text-left text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
 			>
-				<TokenPill
-					kind="paste"
-					glyph={GLYPH.paste}
-					label={`#${id} · ${t("transcript.chip.lines", { count: lines })}`}
-				/>
+				<TokenPill kind="paste" glyph={GLYPH.paste} label={`#${id}`} />
+				<span>{t("transcript.chip.lines", { count: lines })}</span>
 				<Icon
 					name={open ? "chevronUp" : "chevronDown"}
 					size={12}

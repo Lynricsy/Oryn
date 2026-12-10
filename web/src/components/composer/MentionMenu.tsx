@@ -377,7 +377,7 @@ function MentionMenu({
 									title={off ? `${name} · ${t("mentions.needsThread")}` : name}
 									className={`flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs transition-colors duration-150 ${
 										on
-											? `${tone.bg} ${tone.fg} font-semibold`
+											? `${tone.bg} ${tone.ink} font-semibold`
 											: off
 												? "text-ghost hover:bg-hover"
 												: "text-faint hover:bg-hover hover:text-muted"

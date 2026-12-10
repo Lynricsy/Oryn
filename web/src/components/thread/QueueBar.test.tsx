@@ -468,11 +468,11 @@ describe("QueueBar：引导与排队消息展示", () => {
 		expect(container.querySelector("[data-token=file]")).toHaveTextContent(
 			"app.ts",
 		);
-		// 编号单独成段（等宽、加粗、图标色）
+		// <ATT> 块缩成粘贴占位：占位只有 #N（整体染色加粗），行数淡色跟在后面
 		const num = screen.getByText("#1");
-		expect(num.className).toContain("font-mono");
-		expect(num.parentElement).toHaveTextContent("#1 · 2 行");
-		expect(num.parentElement).toBeVisible();
+		expect(num.parentElement?.className).toContain("font-semibold");
+		expect(num.parentElement?.nextElementSibling).toHaveTextContent("2 行");
+		expect(num).toBeVisible();
 		expect(screen.queryByText(/日志甲/)).toBeNull();
 		expect(screen.getByText(/再说/)).toBeVisible();
 	});

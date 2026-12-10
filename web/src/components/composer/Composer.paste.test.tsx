@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
-import { GLYPH } from "../../lib/composer-glyphs";
+import { fileGlyph, GLYPH } from "../../lib/composer-glyphs";
 import { settleConfirm } from "../../lib/confirm";
 import type * as ImagesLib from "../../lib/images";
 import { resetComposerDrafts } from "../../state/composer-drafts";
@@ -158,9 +158,7 @@ describe("长文本粘贴", () => {
 		mount();
 		expect(paste(lines(10))).toBe(false);
 		expect(paste(lines(11))).toBe(true);
-		await waitFor(() =>
-			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 11 行`),
-		);
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}\u2009#1`));
 		expect(screen.getByTestId("paste-card")).toBeTruthy();
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
@@ -172,9 +170,7 @@ describe("长文本粘贴", () => {
 	it("超过 1000 字的单行也折叠，按字数显示", async () => {
 		mount();
 		expect(paste("x".repeat(1001))).toBe(true);
-		await waitFor(() =>
-			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 1001 字`),
-		);
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}\u2009#1`));
 	});
 
 	it("插入占位后下一帧之前接着输入，光标不被拽回插入点", async () => {
@@ -186,7 +182,7 @@ describe("长文本粘贴", () => {
 		});
 		mount();
 		expect(paste(lines(11))).toBe(true);
-		const shown = `${GLYPH.paste}\u2009#1 · 11 行`;
+		const shown = `${GLYPH.paste}\u2009#1`;
 		await waitFor(() => expect(box().value).toBe(shown));
 		const typed = `${shown} 看看`;
 		fireEvent.change(box(), {
@@ -209,9 +205,7 @@ describe("长文本粘贴", () => {
 	it("大段粘贴不弹窗，直接折叠；卡片上可切换包成块（发送带 <ATT>）再切回折叠", async () => {
 		mount();
 		paste(lines(120));
-		await waitFor(() =>
-			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 120 行`),
-		);
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}\u2009#1`));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		const wrap = screen.getByRole("button", {
 			name: i18n.t("composerPaste.card.wrap"),
@@ -262,7 +256,7 @@ describe("长文本粘贴", () => {
 		expect(file.name).toBe("paste-1.md");
 		expect(await file.text()).toBe(lines(100).replace(/\r\n/g, "\n"));
 		await waitFor(() =>
-			expect(box().value).toBe(`看 ${GLYPH.file}\u2009#1 paste-1.md 结尾`),
+			expect(box().value).toBe(`看 ${fileGlyph("paste-1.md")}\u2009#1 结尾`),
 		);
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
@@ -314,7 +308,7 @@ describe("附件占位", () => {
 		mount();
 		fireEvent.change(box(), { target: { value: "看看" } });
 		await attach();
-		expect(box().value).toBe(`看看 ${GLYPH.file}\u2009#1 a.txt `);
+		expect(box().value).toBe(`看看 ${fileGlyph("a.txt")}\u2009#1 `);
 		await send();
 		expect(framesOf("prompt")).toMatchObject([
 			{ message: "看看 [Attachment #1: a.txt]", orynAttachments: ["att_1"] },
@@ -332,7 +326,7 @@ describe("附件占位", () => {
 		expect(del).toHaveBeenCalledWith("att_1");
 
 		await attach();
-		expect(box().value).toContain(GLYPH.file);
+		expect(box().value).toContain(fileGlyph("a.txt"));
 		fireEvent.click(
 			screen.getByRole("button", {
 				name: i18n.t("attachments.remove", { name: "a.txt" }),
@@ -406,7 +400,7 @@ describe("密钥粘贴", () => {
 		await waitFor(() => expect(posts).toHaveLength(1));
 		await act(async () => settleConfirm(true));
 		await waitFor(() =>
-			expect(box().value).toBe(`TOKEN ${GLYPH.secret}\u2009github-token`),
+			expect(box().value).toBe(`TOKEN ${GLYPH.secret}\u2009#github-token`),
 		);
 		expect(posts.map((p) => p.body)).toEqual([
 			expect.objectContaining({ scope: "global", name: "github-token" }),
@@ -427,7 +421,7 @@ describe("密钥粘贴", () => {
 		});
 		await waitFor(() =>
 			expect(toastsStore.getState().toasts.map((t) => t.text)).toContain(
-				i18n.t("composerPaste.secret.reused", { name: "github-token" }),
+				i18n.t("composerPaste.secret.reused", { name: "#github-token" }),
 			),
 		);
 	});
@@ -439,9 +433,7 @@ describe("密钥粘贴", () => {
 		await act(async () => {
 			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
 		});
-		await waitFor(() =>
-			expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 12 行`),
-		);
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}\u2009#1`));
 		await send();
 		const msg = framesOf("prompt")[0]?.message as string;
 		expect(msg).toContain("TOKEN= @s:e-abc123");
@@ -507,7 +499,7 @@ describe("发送失败", () => {
 		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
 		await send();
 		await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-		expect(box().value).toBe(`${GLYPH.paste}\u2009#1 · 11 行`);
+		expect(box().value).toBe(`${GLYPH.paste}\u2009#1`);
 		await send();
 		expect(framesOf("prompt").map((f) => f.message)).toEqual([
 			lines(11).replace(/\r\n/g, "\n"),
@@ -607,7 +599,7 @@ describe("审阅修复", () => {
 		await pasteAtEnd(lines(12));
 		await act(async () => reject(new Error("发送失败")));
 		expect(box().value).toBe(
-			`${GLYPH.paste}\u2009#1 · 11 行\n\n${GLYPH.paste}\u2009#2 · 12 行`,
+			`${GLYPH.paste}\u2009#1\n\n${GLYPH.paste}\u2009#2`,
 		);
 		cmd.mockImplementation(() => Promise.resolve({}));
 		getThreadStore(A).setState({ agentStatus: "ready" });

@@ -1,10 +1,8 @@
 /**
  * 输入框正文的镜像层：textarea 的文字是透明的（只留光标、选区与 placeholder），正文由这一层画出来——
- * 普通文字用正文色，占位画成 chip：字形与编号（`#N`）按类别上色、标签用正文色、药丸底色 / 描边与形状来自
- * `lib/token-style.ts`（与转录里的 chip 同一份）。层放在文本框之下，排版（字体、字号、行高、内边距、换行、
- * 等宽数字）与它一致，逐像素对齐：药丸的内边距用 padding 配等量负 margin 抵消，描边是不占宽度的内嵌 ring，
- * 编号只用细描边加粗、不换字体字重。滚动位置跟随 `inputRef`，文本框出现滚动条时右边让出同样宽度。
- * 草稿为空时不渲染（placeholder 由文本框自己画）。
+ * 普通文字用正文色，占位（图标 + 文字）整体染成种类的色调并加粗（`lib/token-style.ts`，与转录里的占位同一份）。
+ * 层放在文本框之下，排版（字体、字号、行高、内边距、换行、等宽数字）与它一致，逐像素对齐：加粗用同色细描边，
+ * 不改字宽。滚动位置跟随 `inputRef`，文本框出现滚动条时右边让出同样宽度。草稿为空时不渲染（placeholder 由文本框自己画）。
  */
 import {
 	memo,
@@ -15,13 +13,7 @@ import {
 	useRef,
 } from "react";
 import { findTokens, type TokenTable } from "../../lib/composer-tokens";
-import {
-	splitTokenNumber,
-	TOKEN_NUMBER_MIRROR,
-	TOKEN_PILL_SHAPE,
-	TOKEN_PILL_SURFACE,
-	tokenTone,
-} from "../../lib/token-style";
+import { TOKEN_WEIGHT_MIRROR, tokenTone } from "../../lib/token-style";
 
 export const TokenHighlight = memo(function TokenHighlight({
 	text,
@@ -47,32 +39,14 @@ export const TokenHighlight = memo(function TokenHighlight({
 				tok.kind,
 				tok.kind === "mention" ? tok.category : undefined,
 			);
-			const shown = text.slice(s.start, s.end);
-			const glyph = String.fromCodePoint(shown.codePointAt(0) ?? 0);
-			// 字形之后是细空格（U+2009）再是标签
-			const rest = shown.slice(glyph.length);
-			const gap = rest.startsWith("\u2009") ? "\u2009" : "";
-			const num = splitTokenNumber(rest.slice(gap.length));
 			out.push(
 				text.slice(last, s.start),
 				<span
 					key={s.start}
 					data-token-kind={tok.kind}
-					className={`${TOKEN_PILL_SHAPE} ${TOKEN_PILL_SURFACE} ${tone.ring} -mx-[3px] box-decoration-clone px-[3px] py-px`}
+					className={`${tone.ink} ${TOKEN_WEIGHT_MIRROR}`}
 				>
-					<span className={tone.glyph}>{glyph}</span>
-					{num ? (
-						<>
-							{gap}
-							{num[0]}
-							<span className={`${TOKEN_NUMBER_MIRROR} ${tone.glyph}`}>
-								{num[1]}
-							</span>
-							{num[2]}
-						</>
-					) : (
-						rest
-					)}
+					{text.slice(s.start, s.end)}
 				</span>,
 			);
 			last = s.end;

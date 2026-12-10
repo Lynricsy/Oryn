@@ -1,10 +1,10 @@
 /**
- * 密钥对话框（两种用法共用一个组件）：
- * - `paste`：粘贴里检测到密钥，对每个不同的值依次询问（只显示种类与长度，不显示明文）：仅本线程（缺省，Esc 也是它）/
- *   起名保存到全局或当前项目 / 不保护按原文粘贴。
+ * 密钥询问（两种用法共用一个组件），停靠在输入框上方（`ComposerPrompt`，与 Ask 卡片同一外观），不弹窗：
+ * - `paste`：粘贴里检测到密钥，对每个不同的值依次询问（只显示种类与长度，不显示明文）：仅本线程（缺省，Esc 与
+ *   标题栏按钮也是它）/ 起名保存到全局或当前项目 / 不保护按原文粘贴。焦点落在「保护」上，回车即确认。
  * - `manual`：主动插入密钥（回形针菜单「插入密钥…」、`/secret`、选中文字后 Ctrl/Cmd+Shift+K）：掩码输入框（可切换显示，
  *   不进浏览器 / 密码管理器自动填充）、作用域、可选名字。
- * 保存经调用方的 `save`（`POST /api/v1/chat-secrets`，同名冲突时问是否覆盖）；失败时错误留在对话框里，值不进错误文本。
+ * 保存经调用方的 `save`（`POST /api/v1/chat-secrets`，同名冲突时问是否覆盖）；失败时错误留在面板里，值不进错误文本。
  * 明文只在本组件的局部状态里，关闭即丢。
  */
 import { type FormEvent, type ReactNode, useId, useState } from "react";
@@ -15,15 +15,19 @@ import {
 	normalizeSecretId,
 	type SecretKind,
 } from "../../lib/secret-detect";
-import { Icon } from "../ui/icons";
 import {
 	Button,
-	Dialog,
 	describeError,
 	FIELD,
 	IconButton,
 	Radio,
 } from "../ui/primitives";
+import {
+	ComposerPrompt,
+	PROMPT_OPTION,
+	PROMPT_OPTION_IDLE,
+	PROMPT_OPTION_ON,
+} from "./ComposerPrompt";
 
 export type ChatSecret = Schemas["ChatSecret"];
 export type SecretScope = Schemas["ChatSecretScope"];
@@ -138,11 +142,16 @@ export function SecretPasteDialog({
 		? t("composerPaste.secret.detectedTitle")
 		: t("composerPaste.secret.insertTitle");
 	return (
-		<Dialog
-			open
+		<ComposerPrompt
+			icon="key"
+			warn
 			title={title}
-			// 粘贴时 Esc = 仅本线程（缺省的保护方式）；手动插入时 Esc = 取消
-			onClose={
+			testId="secret-prompt"
+			// 粘贴时标题栏按钮与 Esc = 仅本线程（缺省的保护方式）；手动插入时 = 取消
+			dismissLabel={
+				paste ? t("composerPaste.secret.scopes.thread") : t("common.cancel")
+			}
+			onDismiss={
 				busy
 					? undefined
 					: paste
@@ -151,8 +160,9 @@ export function SecretPasteDialog({
 			}
 			footer={
 				<>
-					{paste ? (
+					{paste && (
 						<Button
+							size="sm"
 							variant="ghost"
 							disabled={busy}
 							data-testid="secret-paste-raw"
@@ -160,19 +170,14 @@ export function SecretPasteDialog({
 						>
 							{t("composerPaste.secret.raw")}
 						</Button>
-					) : (
-						<Button
-							variant="ghost"
-							disabled={busy}
-							onClick={() => finish(null)}
-						>
-							{t("common.cancel")}
-						</Button>
 					)}
 					<Button
+						size="sm"
 						variant="primary"
 						disabled={!canSave}
 						data-testid="secret-dialog-confirm"
+						// 粘贴时焦点落在这里：回车即按所选方式保护（文本框里的回车不会把消息先发出去）
+						autoFocus={paste}
 						onClick={() => submit()}
 					>
 						{paste
@@ -182,35 +187,24 @@ export function SecretPasteDialog({
 				</>
 			}
 		>
-			<form className="flex flex-col gap-4" onSubmit={submit}>
+			<form className="flex flex-col gap-3" onSubmit={submit}>
 				{paste ? (
-					<p
-						className="flex items-start gap-2 text-muted text-sm"
-						data-testid="secret-paste-info"
-					>
-						<Icon
-							name="lock"
-							size={15}
-							aria-hidden
-							className="mt-0.5 shrink-0 text-faint"
-						/>
-						<span>
-							{t("composerPaste.secret.detected", {
-								label:
-									request.secretKind === "env"
-										? request.label
-										: t(`composerPaste.secret.kinds.${request.secretKind}`),
-								length: request.value.length,
-							})}
-							{request.total > 1 && (
-								<span className="ml-1.5 text-faint">
-									{t("composerPaste.secret.progress", {
-										i: request.index,
-										total: request.total,
-									})}
-								</span>
-							)}
-						</span>
+					<p className="text-muted text-sm" data-testid="secret-paste-info">
+						{t("composerPaste.secret.detected", {
+							label:
+								request.secretKind === "env"
+									? request.label
+									: t(`composerPaste.secret.kinds.${request.secretKind}`),
+							length: request.value.length,
+						})}
+						{request.total > 1 && (
+							<span className="ml-1.5 text-faint">
+								{t("composerPaste.secret.progress", {
+									i: request.index,
+									total: request.total,
+								})}
+							</span>
+						)}
 					</p>
 				) : (
 					<label className="flex flex-col gap-[7px]">
@@ -230,6 +224,7 @@ export function SecretPasteDialog({
 								data-bwignore=""
 								data-form-type="other"
 								data-testid="secret-dialog-value"
+								// biome-ignore lint/a11y/noAutofocus: 主动插入密钥时面板就是为输入这个值打开的
 								autoFocus
 								value={value}
 								onChange={(e) => setValue(e.target.value)}
@@ -251,36 +246,39 @@ export function SecretPasteDialog({
 						</span>
 					</label>
 				)}
-				<fieldset className="flex flex-col gap-2">
-					<legend className="mb-1 font-[550] text-[13px] text-fg">
+				<fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
+					<legend className="mb-1.5 font-medium text-[13.5px] text-fg">
 						{t("composerPaste.secret.scope")}
 					</legend>
-					{(["thread", "global", "project"] as const).map((s) => (
-						// biome-ignore lint/a11y/noLabelWithoutControl: 单选框在 Radio 里（span 包着原生 input）
-						<label
-							key={s}
-							className={`flex items-start gap-2.5 text-sm ${s === "project" && !projectAvailable ? "opacity-50" : "cursor-pointer"}`}
-						>
-							<Radio
-								name={groupId}
-								className="mt-0.5"
-								checked={scope === s}
-								disabled={busy || (s === "project" && !projectAvailable)}
-								data-testid={`secret-scope-${s}`}
-								onChange={() => setScope(s)}
-							/>
-							<span className="flex flex-col">
-								<span className="text-fg">
-									{t(`composerPaste.secret.scopes.${s}`)}
+					{(["thread", "global", "project"] as const).map((s) => {
+						const off = s === "project" && !projectAvailable;
+						return (
+							// biome-ignore lint/a11y/noLabelWithoutControl: 单选框在 Radio 里（span 包着原生 input）
+							<label
+								key={s}
+								className={`flex items-start gap-2.5 ${PROMPT_OPTION} ${scope === s ? PROMPT_OPTION_ON : PROMPT_OPTION_IDLE} ${off ? "opacity-50" : "cursor-pointer"}`}
+							>
+								<Radio
+									name={groupId}
+									className="mt-0.5"
+									checked={scope === s}
+									disabled={busy || off}
+									data-testid={`secret-scope-${s}`}
+									onChange={() => setScope(s)}
+								/>
+								<span className="min-w-0 flex-1">
+									<span className="text-[13.5px] text-fg">
+										{t(`composerPaste.secret.scopes.${s}`)}
+									</span>
+									<span className="mt-0.5 block text-muted text-xs leading-relaxed">
+										{off
+											? t("composerPaste.secret.noProject")
+											: t(`composerPaste.secret.scopeHints.${s}`)}
+									</span>
 								</span>
-								<span className="text-faint text-xs">
-									{s === "project" && !projectAvailable
-										? t("composerPaste.secret.noProject")
-										: t(`composerPaste.secret.scopeHints.${s}`)}
-								</span>
-							</span>
-						</label>
-					))}
+							</label>
+						);
+					})}
 				</fieldset>
 				{named && (
 					<label className="flex flex-col gap-[7px]">
@@ -317,6 +315,6 @@ export function SecretPasteDialog({
 				{/* 回车提交 */}
 				<button type="submit" hidden aria-hidden tabIndex={-1} />
 			</form>
-		</Dialog>
+		</ComposerPrompt>
 	);
 }

@@ -16,7 +16,7 @@
  * 线程级（ephemeral）密钥是空串（只在 `richText` 里有 `{type:"secret", id, n, ephemeral:true}`）。
  * 所以有 `richText` 时以它为准还原出原文（`userSource`），并把 Core 给的显示信息（密钥编号、模型名、提及标签）作为提示带上。
  */
-import { GLYPH, modelGlyph } from "./composer-glyphs";
+import { fileGlyph, GLYPH, modelGlyph } from "./composer-glyphs";
 import { diffLabel, type MentionLabels } from "./mentions";
 import { modelBrand, shortModelName } from "./model-brand";
 import type { TokenCategory, TokenKind } from "./token-style";
@@ -277,7 +277,7 @@ export function userTokens(
 					? info?.n
 						? `#${info.n}`
 						: ""
-					: id;
+					: `#${id}`;
 			add(m.index + (m[1] ?? "").length, `@s:${id}`, "secret", {
 				glyph: GLYPH.secret,
 				label,
@@ -365,8 +365,8 @@ export function userTokens(
 	if (text.includes("[Attachment #"))
 		for (const m of text.matchAll(ATTACHMENT_RE))
 			add(m.index, m[0], "attachment", {
-				glyph: GLYPH.file,
-				label: `#${m[1]} ${m[2]}`,
+				glyph: fileGlyph(m[2] ?? ""),
+				label: `#${m[1]}`,
 				tone: "file",
 				title: m[2],
 			});

@@ -99,7 +99,7 @@ function mergeLane(
 
 /**
  * 紧凑单行行内格式：复用 `userPieces` 给行内代码/粗体/斜体/删除线着色、把占位展开出来的原子画成与输入框同款的药丸，
- * 换行折叠为空格；`<ATT>` 块整块缩成一个粘贴药丸（`#N · 行数`）。
+ * 换行折叠为空格；`<ATT>` 块整块缩成一个粘贴占位（`#N`，行数淡色跟在后面）。
  */
 function QueueInlineText({ text }: { text: string }): ReactNode {
 	const { t } = useTranslation();
@@ -114,8 +114,11 @@ function QueueInlineText({ text }: { text: string }): ReactNode {
 					key={key++}
 					kind="paste"
 					glyph={GLYPH.paste}
-					label={`#${b.id} · ${t("transcript.chip.lines", { count: b.body.split("\n").length })}`}
+					label={`#${b.id}`}
 				/>,
+				<span key={key++} className="text-faint">
+					{` ${t("transcript.chip.lines", { count: b.body.split("\n").length })}`}
+				</span>,
 			);
 			continue;
 		}

@@ -15,7 +15,7 @@ import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
-import { GLYPH } from "../../lib/composer-glyphs";
+import { fileGlyph, GLYPH } from "../../lib/composer-glyphs";
 import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
@@ -677,7 +677,7 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 		);
 		// 视频作为附件占位落在正文后，固定提示接在下一段
 		expect(box().value).toBe(
-			`先看看 ${GLYPH.file}\u2009#1 demo.mp4\n\n${learnFromDemoMessage()}`,
+			`先看看 ${fileGlyph("demo.mp4")}\u2009#1\n\n${learnFromDemoMessage()}`,
 		);
 		expect(framesOf("prompt")).toEqual([]);
 	});
@@ -872,7 +872,7 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 		expect(sending()).toHaveLength(1);
 		await act(async () => reject(new Error("agent 启动失败")));
 		expect(sending()).toHaveLength(0);
-		expect(box().value).toBe(`会失败的消息 ${GLYPH.file}\u2009#1 a.txt `);
+		expect(box().value).toBe(`会失败的消息 ${fileGlyph("a.txt")}\u2009#1 `);
 		expect(strip().getByText("a.txt")).toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent("agent 启动失败");
 	});
@@ -986,7 +986,7 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 		]);
 		await act(async () => reject(new Error("orb 唤醒失败")));
 		back();
-		expect(box().value).toBe(`看看这个文件 ${GLYPH.file}\u2009#1 A.pdf `);
+		expect(box().value).toBe(`看看这个文件 ${fileGlyph("A.pdf")}\u2009#1 `);
 		expect(screen.getByRole("alert")).toHaveTextContent("orb 唤醒失败");
 		expect(strip().getByText("A.pdf")).toBeInTheDocument();
 		// 放回的仍是本草稿的附件：移除时照常删除上传
@@ -1010,7 +1010,7 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 		]);
 		await act(async () => reject(new Error("排队被拒")));
 		back();
-		expect(box().value).toBe(`-> 排队看文件 ${GLYPH.file}\u2009#1 A.pdf `);
+		expect(box().value).toBe(`-> 排队看文件 ${fileGlyph("A.pdf")}\u2009#1 `);
 		expect(strip().getByText("A.pdf")).toBeInTheDocument();
 	});
 });
@@ -1252,7 +1252,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
-		expect(box().value).toBe(`看文档 ${GLYPH.file}\u2009#1 spec.pdf `);
+		expect(box().value).toBe(`看文档 ${fileGlyph("spec.pdf")}\u2009#1 `);
 		expect(strip().getByText("spec.pdf")).toBeTruthy();
 	});
 });

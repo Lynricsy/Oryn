@@ -31,7 +31,6 @@ import {
 	collapsesPaste,
 	deleteTokenAt,
 	findTokens,
-	lineCount,
 	type MentionTokenSpec,
 	mentionToken,
 	nextTokenNumber,
@@ -142,7 +141,7 @@ export interface ComposerTokens {
 	removeToken(token: ComposerToken): void;
 	/** 输入框的编辑：写入正文，某附件在草稿里的最后一个占位消失时移除附件。 */
 	onEdit(next: string): void;
-	/** 密钥对话框（渲染在输入区里）。 */
+	/** 密钥询问面板（渲染在输入框上方）。 */
 	dialogs: ReactNode;
 }
 
@@ -330,15 +329,10 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			insertRaw(anchor, body, tokens);
 			return;
 		}
-		const lines = lineCount(text);
 		const n = Math.max(nextTokenNumber(tokens, ["paste"]), fileSeq.current + 1);
-		const size =
-			lines > 1
-				? t("composerPaste.lines", { n: lines })
-				: t("composerPaste.chars", { n: text.length });
 		const added = addToken(tokens, {
 			kind: "paste",
-			display: pasteDisplay(n, size),
+			display: pasteDisplay(n),
 			n,
 			text: body,
 			wrapped: false,
@@ -377,7 +371,11 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			...(opts.value !== undefined ? { prefill: opts.value } : {}),
 			...(opts.name !== undefined ? { name: opts.name } : {}),
 		}).then((out) => {
-			if (out?.kind !== "saved") return;
+			if (out?.kind !== "saved") {
+				// 取消：焦点回到输入框（面板里的控件已随面板卸载）
+				hostRef.current.inputRef.current?.focus({ preventScroll: true });
+				return;
+			}
 			const added = secretToken(hostRef.current.get().tokens, out.secret);
 			if (out.reused) noteReused(added.token);
 			insertTokens(anchor, [added.token], added.tokens);

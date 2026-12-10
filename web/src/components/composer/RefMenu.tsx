@@ -29,11 +29,7 @@ import { useGitHubRefs } from "../../api/github-queries";
 import { GLYPH } from "../../lib/composer-glyphs";
 import type { MentionTokenSpec } from "../../lib/composer-tokens";
 import { isImeKeyEvent } from "../../lib/ime";
-import {
-	TOKEN_PILL_SHAPE,
-	TOKEN_PILL_SURFACE,
-	tokenTone,
-} from "../../lib/token-style";
+import { TOKEN_PILL_SHAPE, tokenTone } from "../../lib/token-style";
 
 type GitHubRef = Schemas["GitHubRef"];
 
@@ -43,7 +39,7 @@ const DEBOUNCE_MS = 200;
 const REF_URL_RE =
 	/(?<![\w/:])(?:issue|pr):\/\/(?:[\w.-]+\/){0,3}[1-9]\d*(?![\w/])/g;
 /** 与占位覆盖层一致的药丸（Git 类提及的色调，见 `lib/token-style.ts`） */
-const PILL = `${TOKEN_PILL_SHAPE} ${TOKEN_PILL_SURFACE} ${tokenTone("mention", "vcs").ring} text-transparent`;
+const PILL = `${TOKEN_PILL_SHAPE} ${tokenTone("mention", "vcs").bg} text-transparent`;
 
 /** 候选网页 URL（`https://host/owner/repo/{issues|pull}/N`）里的主机与 `owner/repo`。 */
 function refRepo(r: GitHubRef): { host: string; owner: string; repo: string } {

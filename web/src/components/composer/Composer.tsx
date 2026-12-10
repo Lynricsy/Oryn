@@ -1253,6 +1253,8 @@ export const Composer = memo(function Composer({
 				/>
 			)}
 			{mention.element}
+			{/* 密钥询问停靠在输入框上方（不弹窗） */}
+			{tok.dialogs}
 			{quote && (
 				<QuoteStrip
 					text={quote.text}
@@ -1445,7 +1447,6 @@ export const Composer = memo(function Composer({
 					<Icon name="send" size={16} weight="bold" />
 				</button>
 			</div>
-			{tok.dialogs}
 			{(error || att.error) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
 					{error ? describeError(error, t) : att.error}
