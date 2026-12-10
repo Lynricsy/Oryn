@@ -9,7 +9,7 @@ import { tokenPillClass } from "../../lib/token-style";
 import { queryWrapper } from "../../test/query";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { MessageView } from "./MessageView";
-import { TokenRepoContext } from "./token-repo";
+import { TokenEnvContext } from "./token-env";
 import { UserText } from "./UserText";
 
 afterEach(() => {
@@ -129,9 +129,9 @@ describe("UserText", () => {
 
 	it("药丸与输入框占位同款配色；PR 按当前仓库写短标签、可点开、悬停看完整地址", () => {
 		const { container } = render(
-			<TokenRepoContext.Provider value="acme/web">
+			<TokenEnvContext.Provider value={{ repo: "acme/web" }}>
 				<UserText text="修 pr://acme/web/24 顺带 issue://other/lib/3 看 @src/lib/app.ts" />
-			</TokenRepoContext.Provider>,
+			</TokenEnvContext.Provider>,
 		);
 		const same = screen.getByRole("link", { name: "#24" });
 		expect(same).toHaveAttribute("href", "https://github.com/acme/web/pull/24");
@@ -146,6 +146,27 @@ describe("UserText", () => {
 		expect(file.className).toContain(tokenPillClass("mention", "files"));
 		expect(file.querySelector("[data-raw]")?.textContent).toBe(
 			"@src/lib/app.ts",
+		);
+	});
+
+	it("模型药丸用目录显示名的短名加级别，悬停是完整 selector，复制仍是原文", () => {
+		const { container } = render(
+			<TokenEnvContext.Provider
+				value={{
+					modelName: (s) =>
+						s.startsWith("anthropic/claude-opus-5-5")
+							? "Claude Opus 5.5"
+							: undefined,
+				}}
+			>
+				<UserText text="让 ^anthropic/claude-opus-5-5:high 复核" />
+			</TokenEnvContext.Provider>,
+		);
+		const pill = container.querySelector("[data-token=model]") as HTMLElement;
+		expect(within(pill).getByText("Opus 5.5 · high")).toBeVisible();
+		expect(pill).toHaveAttribute("title", "anthropic/claude-opus-5-5:high");
+		expect(pill.querySelector("[data-raw]")?.textContent).toBe(
+			"^anthropic/claude-opus-5-5:high",
 		);
 	});
 });

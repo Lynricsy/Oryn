@@ -212,25 +212,53 @@ function mentionView(
 }
 
 /**
- * 模型药丸的标签：显示名（没有时取选择器里的模型 id）去掉品牌系列名（`shortModelName`），
+ * 目录里没有显示名时由模型 id 规整出一个：连字符分词，相邻的纯数字段用 `.` 接成版本号，
+ * 字母开头的词首字母大写（`claude-opus-5-5` → `Claude Opus 5.5`）。
+ */
+function humanizeModelId(id: string): string {
+	const words: string[] = [];
+	let prevNumeric = false;
+	for (const part of id.split(/[-_\s]+/).filter(Boolean)) {
+		const numeric = /^\d+$/.test(part);
+		if (numeric && prevNumeric) words[words.length - 1] += `.${part}`;
+		else
+			words.push(
+				/^[a-z]/.test(part) ? part[0]?.toUpperCase() + part.slice(1) : part,
+			);
+		prevNumeric = numeric;
+	}
+	return words.join(" ") || id;
+}
+
+/**
+ * 模型药丸的标签：显示名（richText 给的 → 模型目录里的 → 由 id 规整的）去掉品牌系列名（`shortModelName`），
  * 再接上选择器末尾的 `:effort` / `:speed`。
  */
 function modelLabel(selector: string, name: string | undefined): string {
 	const tail = selector.slice(selector.lastIndexOf("/") + 1);
 	const [id = tail, ...modifiers] = tail.split(":");
-	const short = shortModelName(name || id, modelBrand(selector));
+	const short = shortModelName(
+		name || humanizeModelId(id),
+		modelBrand(selector),
+	);
 	return [short, ...modifiers].join(" · ");
 }
 
-/**
- * 认出 `text` 里的全部记号，按位置排序、互不重叠（同 Core：先到先得，同起点取长的）。
- * `repo` 是当前项目绑定仓库的 `owner/repo`：同仓库的 PR / issue 标签只写 `#N`。
- */
+/** 渲染环境：认记号时用到的、消息之外的信息。 */
+export interface UserTokenEnv {
+	/** 当前项目绑定仓库的 `owner/repo`：同仓库的 PR / issue 标签只写 `#N` */
+	repo?: string;
+	/** 模型选择器（可带 `:级别` 后缀）→ 目录里的显示名；没有目录或找不到时 undefined */
+	modelName?: (selector: string) => string | undefined;
+}
+
+/** 认出 `text` 里的全部记号，按位置排序、互不重叠（同 Core：先到先得，同起点取长的）。 */
 export function userTokens(
 	text: string,
 	hints: UserTokenHints = {},
-	repo?: string,
+	env: UserTokenEnv = {},
 ): UserToken[] {
+	const { repo } = env;
 	const out: UserToken[] = [];
 	const add = (
 		from: number,
@@ -286,7 +314,10 @@ export function userTokens(
 			if (!selector || !known(selector)) continue;
 			add(m.index + (m[1] ?? "").length, `^${selector}`, "model", {
 				glyph: modelGlyph(selector),
-				label: modelLabel(selector, hints.models?.get(selector)),
+				label: modelLabel(
+					selector,
+					hints.models?.get(selector) ?? env.modelName?.(selector),
+				),
 				tone: "mention",
 				category: "models",
 				title: selector,
@@ -362,9 +393,9 @@ export type UserPiece =
 export function userPieces(
 	text: string,
 	hints?: UserTokenHints,
-	repo?: string,
+	env?: UserTokenEnv,
 ): UserPiece[] {
-	const tokens = userTokens(text, hints, repo);
+	const tokens = userTokens(text, hints, env);
 	const out: UserPiece[] = [];
 	let at = 0;
 	let ti = 0;

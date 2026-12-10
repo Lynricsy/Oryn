@@ -8,7 +8,7 @@
  * （PR / issue 可点开 GitHub，悬停看完整地址 / 路径）、`<ATT id="N">` 块是可折叠卡片。
  * 为了不破坏「选中复制得到原文」，图标与短标签不可选中（`select-none`），原文另放一层透明、可选中的文字叠在上面：
  * 浏览器复制选区时跳过前者、带上后者，拿到的仍是原文。整条正文过长时折叠（同 agent 消息正文的 `Foldable`）。
- * 同仓库的 PR / issue 只写 `#N`：仓库来自 `TokenRepoContext`（转录按线程的项目提供）。
+ * 同仓库的 PR / issue 只写 `#N`：仓库与模型显示名来自 `TokenEnvContext`（转录与排队条按线程提供）；模型药丸写显示名的短名（`Opus 5.5 · high`），悬停看完整 selector。
  */
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +23,7 @@ import {
 import { Icon } from "../ui/icons";
 import { COPY_LAYER, TokenPill } from "../ui/TokenPill";
 import { Foldable } from "./Foldable";
-import { TokenRepoContext } from "./token-repo";
+import { TokenEnvContext } from "./token-env";
 
 /** 用户气泡正文排版：保留原文的空白与换行。 */
 const USER_BUBBLE_TEXT =
@@ -73,10 +73,10 @@ function InlineText({
 	text: string;
 	hints?: UserTokenHints;
 }): ReactNode {
-	const repo = useContext(TokenRepoContext);
+	const env = useContext(TokenEnvContext);
 	const pieces = useMemo(
 		() =>
-			userPieces(text, hints, repo).map((p) => {
+			userPieces(text, hints, env).map((p) => {
 				if ("token" in p)
 					return <UserTokenPill key={`t${p.token.from}`} token={p.token} />;
 				const cls = segmentClass(p.seg.style);
@@ -98,7 +98,7 @@ function InlineText({
 					p.text
 				);
 			}),
-		[text, hints, repo],
+		[text, hints, env],
 	);
 	return <>{pieces}</>;
 }

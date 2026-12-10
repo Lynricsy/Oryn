@@ -28,7 +28,7 @@ import type {
 	QueueLane,
 } from "../../state/thread-reducer";
 import { useOrynSender } from "../transcript/oryn-sender";
-import { TokenRepoContext, useProjectRepo } from "../transcript/token-repo";
+import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
 import { UserTokenPill } from "../transcript/UserText";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
@@ -103,7 +103,7 @@ function mergeLane(
  */
 function QueueInlineText({ text }: { text: string }): ReactNode {
 	const { t } = useTranslation();
-	const repo = useContext(TokenRepoContext);
+	const env = useContext(TokenEnvContext);
 	const nodes: ReactNode[] = [];
 	// 片段由原文按顺序切出，顺序即身份
 	let key = 0;
@@ -120,7 +120,7 @@ function QueueInlineText({ text }: { text: string }): ReactNode {
 			continue;
 		}
 		const singleLine = b.text.replace(/\s*\n+\s*/g, " ");
-		for (const p of userPieces(singleLine, undefined, repo)) {
+		for (const p of userPieces(singleLine, undefined, env)) {
 			if ("token" in p) {
 				nodes.push(<UserTokenPill key={key++} token={p.token} />);
 				continue;
@@ -578,8 +578,11 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 	const queue = useThread(threadId, (s) => s.queue);
 	const items = useThread(threadId, (s) => s.queueItems);
 	const optimistic = useThread(threadId, (s) => s.optimisticQueue);
-	// 消息里 PR / issue 药丸的当前仓库（同仓库只写 #N，同转录）
-	const repo = useProjectRepo(useIndex((s) => s.threads[threadId]?.projectId));
+	// 消息药丸的渲染环境（当前仓库、模型显示名），同转录
+	const tokenEnv = useTokenEnv(
+		useIndex((s) => s.threads[threadId]?.projectId),
+		true,
+	);
 	const [open, setOpen] = useState(true);
 	const steering = mergeLane(
 		"steering",
@@ -603,7 +606,7 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 		{ lane: "followUp", list: followUp },
 	];
 	return (
-		<TokenRepoContext.Provider value={repo}>
+		<TokenEnvContext.Provider value={tokenEnv}>
 			<div data-testid="queue-bar" className="px-3.5 py-2.5">
 				<div className="flex items-center gap-2 text-muted text-xs">
 					<button
@@ -657,6 +660,6 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 					</div>
 				)}
 			</div>
-		</TokenRepoContext.Provider>
+		</TokenEnvContext.Provider>
 	);
 }

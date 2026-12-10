@@ -19,7 +19,8 @@ describe("userTokens", () => {
 			["mention", "pr://12", "#12"],
 			["mention", "git://branch/main", "main"],
 			["file", "@src/app.ts", "app.ts"],
-			["model", "^anthropic/claude-opus-5:high", "opus-5 · high"],
+			// 没有目录：由 id 规整（`claude-opus-5` → `Claude Opus 5`），再去掉品牌系列名
+			["model", "^anthropic/claude-opus-5:high", "Opus 5 · high"],
 		]);
 		for (const t of tokens) expect(text.slice(t.from, t.to)).toBe(t.raw);
 		expect(tokens[0]?.glyph).toBe(GLYPH.secret);
@@ -43,7 +44,7 @@ describe("userTokens", () => {
 		const text =
 			"看 pr://acme/web/24 与 issue://other/lib/7 和 pr://ghe.acme.io/acme/web/3 和 pr://9";
 		const view = (repo?: string) =>
-			userTokens(text, {}, repo).map((t) => [
+			userTokens(text, {}, { repo }).map((t) => [
 				t.glyph,
 				t.label,
 				t.href,
@@ -155,6 +156,38 @@ describe("userTokens", () => {
 			["model", "^opus", "Opus 5.5"],
 			["mention", "session://abc", "修登录"],
 		]);
+	});
+
+	it("模型：richText 的显示名 > 模型目录的显示名 > 由 id 规整；悬停是完整 selector", () => {
+		const catalog: Record<string, string> = {
+			"anthropic/claude-opus-5-5": "Claude Opus 5.5",
+			"openai/gpt-6": "GPT-6",
+		};
+		const env = {
+			// 同 findCatalogModel：按去掉 `:级别` 的 selector 找
+			modelName: (s: string) => catalog[s.replace(/:[^/]*$/, "")],
+		};
+		const view = (text: string, hints = {}) =>
+			userTokens(text, hints, env).map((t) => [t.label, t.title]);
+		expect(view("^anthropic/claude-opus-5-5:high")).toEqual([
+			["Opus 5.5 · high", "anthropic/claude-opus-5-5:high"],
+		]);
+		expect(view("^openai/gpt-6:low:fast")).toEqual([
+			["6 · low · fast", "openai/gpt-6:low:fast"],
+		]);
+		// 目录里没有：id 规整，相邻数字段接成版本号
+		expect(view("^acme/claude-opus-5-5")).toEqual([
+			["Opus 5.5", "acme/claude-opus-5-5"],
+		]);
+		expect(view("^google/gemini-3-pro")).toEqual([
+			["3 Pro", "google/gemini-3-pro"],
+		]);
+		// richText 给的名字优先于目录
+		expect(
+			view("^openai/gpt-6", {
+				models: new Map([["openai/gpt-6", "GPT-6 Turbo"]]),
+			}),
+		).toEqual([["6 Turbo", "openai/gpt-6"]]);
 	});
 });
 

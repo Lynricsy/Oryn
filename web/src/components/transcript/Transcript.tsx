@@ -112,7 +112,7 @@ import {
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
-import { TokenRepoContext, useProjectRepo } from "./token-repo";
+import { TokenEnvContext, useTokenEnv } from "./token-env";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -998,9 +998,10 @@ export const Transcript = memo(function Transcript({
 	const indexState = useIndex((s) => s.threads[threadId]?.state);
 	const ownState = useThread(threadId, (s) => s.thread?.state);
 	const working = (indexState ?? ownState) === "working";
-	// 用户气泡里 PR / issue 药丸的当前仓库（同仓库只写 #N）；分享页不读项目列表
-	const tokenRepo = useProjectRepo(
+	// 用户气泡药丸的渲染环境（当前仓库、模型显示名）；分享页不读项目列表与模型目录
+	const tokenEnv = useTokenEnv(
 		useIndex((s) => (readOnly ? undefined : s.threads[threadId]?.projectId)),
+		!readOnly,
 	);
 	const liveStart = working ? turns.openStart : undefined;
 	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起；集合内容不变时复用旧引用，避免穿透所有 ToolCard
@@ -1788,7 +1789,7 @@ export const Transcript = memo(function Transcript({
 	const trayTop = trayTopOverride ?? Math.max(0, insetBottom - DOCK_GAP);
 
 	return (
-		<TokenRepoContext.Provider value={tokenRepo}>
+		<TokenEnvContext.Provider value={tokenEnv}>
 			<div className="relative min-h-0 flex-1">
 				{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
 			    精确指针（桌面触控板）连纵向回弹也关掉：macOS WebKit 回弹中写 scrollTop 会被丢弃并冻住回弹，贴底跟随会停进空白（见 pullBack）；触屏保留原生回弹 */}
@@ -1871,6 +1872,6 @@ export const Transcript = memo(function Transcript({
 					</button>
 				)}
 			</div>
-		</TokenRepoContext.Provider>
+		</TokenEnvContext.Provider>
 	);
 });
