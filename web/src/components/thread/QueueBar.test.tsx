@@ -434,4 +434,42 @@ describe("QueueBar：引导与排队消息展示", () => {
 		expect(screen.getAllByText("second.pdf")).toHaveLength(1);
 		expect(screen.queryByText("发送中")).toBeNull();
 	});
+
+	it("消息里的占位显示成与输入框同款的药丸，<ATT> 块缩成粘贴药丸，原文留在复制层", () => {
+		getThreadStore(TID)
+			.getState()
+			.apply([
+				{
+					type: "frame",
+					frame: {
+						type: "queue_update",
+						steering: [],
+						followUp: [
+							{
+								id: "f1",
+								text: '修 pr://acme/web/24 用 @s:e-abc123 看 @src/app.ts\n<ATT id="1">\n日志甲\n日志乙\n</ATT>\n再说',
+								editable: true,
+								timestamp: 1000,
+							},
+						],
+					},
+				},
+			]);
+		const { container } = render(<QueueBar threadId={TID} />, {
+			wrapper: queryWrapper(),
+		});
+		const pr = screen.getByRole("link", { name: "web#24" });
+		expect(pr).toHaveAttribute("href", "https://github.com/acme/web/pull/24");
+		const secret = container.querySelector(
+			"[data-token=secret]",
+		) as HTMLElement;
+		expect(secret).toHaveTextContent("密钥");
+		expect(secret.querySelector("[data-raw]")?.textContent).toBe("@s:e-abc123");
+		expect(container.querySelector("[data-token=file]")).toHaveTextContent(
+			"app.ts",
+		);
+		expect(screen.getByText("#1 · 2 行")).toBeVisible();
+		expect(screen.queryByText(/日志甲/)).toBeNull();
+		expect(screen.getByText(/再说/)).toBeVisible();
+	});
 });

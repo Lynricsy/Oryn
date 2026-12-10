@@ -13,12 +13,12 @@
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GLYPH } from "../../lib/composer-glyphs";
-import { type UserMdStyle, userMarkdown } from "../../lib/user-markdown";
+import type { UserMdStyle } from "../../lib/user-markdown";
 import {
 	splitAttBlocks,
 	type UserToken,
 	type UserTokenHints,
-	userTokens,
+	userPieces,
 } from "../../lib/user-tokens";
 import { Icon } from "../ui/icons";
 import { COPY_LAYER, TokenPill } from "../ui/TokenPill";
@@ -47,7 +47,8 @@ function segmentClass(s: UserMdStyle): string {
 	return c.join(" ");
 }
 
-function TokenChip({ token }: { token: UserToken }): ReactNode {
+/** 一个原子的药丸（排队条也用）：密钥没有名字或编号时标「密钥」，悬停只给说明、不给原文。 */
+export function UserTokenPill({ token }: { token: UserToken }): ReactNode {
 	const { t } = useTranslation();
 	const secret = token.kind === "secret";
 	return (
@@ -73,56 +74,32 @@ function InlineText({
 	hints?: UserTokenHints;
 }): ReactNode {
 	const repo = useContext(TokenRepoContext);
-	const pieces = useMemo(() => {
-		const segments = userMarkdown(text);
-		const tokens = userTokens(text, hints, repo);
-		const out: ReactNode[] = [];
-		let at = 0;
-		let ti = 0;
-		for (const seg of segments) {
-			const end = at + seg.text.length;
-			let pos = at;
-			while (pos < end) {
-				const tok = tokens[ti];
-				if (tok && tok.to <= pos) {
-					ti++;
-					continue;
-				}
-				if (tok && tok.from <= pos) {
-					// 原子从这里开始：画 chip；跨片段延续的部分（起点在前面的片段里）只跳过
-					if (tok.from === pos)
-						out.push(<TokenChip key={`t${tok.from}`} token={tok} />);
-					pos = Math.min(end, tok.to);
-					continue;
-				}
-				const stop = tok ? Math.min(end, tok.from) : end;
-				const part = text.slice(pos, stop);
-				const cls = segmentClass(seg.style);
-				out.push(
-					seg.href ? (
-						<a
-							key={`s${pos}`}
-							href={seg.href}
-							target="_blank"
-							rel="noopener noreferrer"
-							className={cls}
-						>
-							{part}
-						</a>
-					) : cls ? (
-						<span key={`s${pos}`} className={cls}>
-							{part}
-						</span>
-					) : (
-						part
-					),
+	const pieces = useMemo(
+		() =>
+			userPieces(text, hints, repo).map((p) => {
+				if ("token" in p)
+					return <UserTokenPill key={`t${p.token.from}`} token={p.token} />;
+				const cls = segmentClass(p.seg.style);
+				return p.seg.href ? (
+					<a
+						key={`s${p.from}`}
+						href={p.seg.href}
+						target="_blank"
+						rel="noopener noreferrer"
+						className={cls}
+					>
+						{p.text}
+					</a>
+				) : cls ? (
+					<span key={`s${p.from}`} className={cls}>
+						{p.text}
+					</span>
+				) : (
+					p.text
 				);
-				pos = stop;
-			}
-			at = end;
-		}
-		return out;
-	}, [text, hints, repo]);
+			}),
+		[text, hints, repo],
+	);
 	return <>{pieces}</>;
 }
 

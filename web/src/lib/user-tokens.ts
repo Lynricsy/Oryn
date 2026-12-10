@@ -19,6 +19,7 @@
 import { GLYPH, modelGlyph } from "./composer-glyphs";
 import { modelBrand, shortModelName } from "./model-brand";
 import type { TokenCategory, TokenKind } from "./token-style";
+import { type UserMdSegment, userMarkdown } from "./user-markdown";
 
 export type UserTokenKind =
 	| "secret"
@@ -346,6 +347,47 @@ export function userTokens(
 		if (!prev || tok.from >= prev.to) out[count++] = tok;
 	}
 	out.length = count;
+	return out;
+}
+
+/** 渲染片段：Markdown 片段（按原子范围切开）或一个原子。 */
+export type UserPiece =
+	| { token: UserToken }
+	| { text: string; from: number; seg: UserMdSegment };
+
+/**
+ * 一段正文的渲染片段：Markdown 片段按原子范围切开，原子范围里的字符换成一个原子（跨片段的原子只在起点出一次）。
+ * 用户气泡与排队条共用。
+ */
+export function userPieces(
+	text: string,
+	hints?: UserTokenHints,
+	repo?: string,
+): UserPiece[] {
+	const tokens = userTokens(text, hints, repo);
+	const out: UserPiece[] = [];
+	let at = 0;
+	let ti = 0;
+	for (const seg of userMarkdown(text)) {
+		const end = at + seg.text.length;
+		let pos = at;
+		while (pos < end) {
+			const tok = tokens[ti];
+			if (tok && tok.to <= pos) {
+				ti++;
+				continue;
+			}
+			if (tok && tok.from <= pos) {
+				if (tok.from === pos) out.push({ token: tok });
+				pos = Math.min(end, tok.to);
+				continue;
+			}
+			const stop = tok ? Math.min(end, tok.from) : end;
+			out.push({ text: text.slice(pos, stop), from: pos, seg });
+			pos = stop;
+		}
+		at = end;
+	}
 	return out;
 }
 
