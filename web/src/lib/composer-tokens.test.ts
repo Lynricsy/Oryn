@@ -8,8 +8,10 @@ import {
 	expandTokens,
 	findTokens,
 	mentionToken,
+	mergeTokenTables,
 	pasteDisplay,
 	pruneTokens,
+	replaceValues,
 	secretDisplay,
 	spliceTokens,
 	stripTokens,
@@ -183,5 +185,53 @@ describe("pruneTokens / collapsesPaste", () => {
 		expect(collapsesPaste(`${"x\n".repeat(10)}x`)).toBe(true);
 		expect(collapsesPaste("x".repeat(1000))).toBe(false);
 		expect(collapsesPaste("x".repeat(1001))).toBe(true);
+	});
+});
+
+describe("replaceValues", () => {
+	it("每一处出现都替换；长值优先，短值不拆开长值", () => {
+		const values = new Map([
+			["Xy9pass", "<S1>"],
+			["Xy9pass-long", "<S2>"],
+		]);
+		expect(replaceValues("A=Xy9pass\nB=Xy9pass-long\nC=Xy9pass", values)).toBe(
+			"A=<S1>\nB=<S2>\nC=<S1>",
+		);
+	});
+});
+
+describe("mergeTokenTables", () => {
+	it("两份草稿各有 #1：不同目标重新编号并改写正文与粘贴原文，同一目标沿用", () => {
+		const oldSecret = { ...secret };
+		const newSecret: ComposerToken = {
+			kind: "secret",
+			display: secretDisplay("e-zzz999", 1),
+			id: "e-zzz999",
+			n: 1,
+		};
+		const newPaste: ComposerToken = {
+			...paste,
+			text: `key ${newSecret.display}`,
+		};
+		const sameNamed: ComposerToken = { ...named };
+		const r = mergeTokenTables(
+			[oldSecret, paste, named],
+			[newSecret, newPaste, sameNamed],
+			`${newPaste.display} ${newSecret.display} ${sameNamed.display}`,
+		);
+		const s2 = secretDisplay("e-zzz999", 2);
+		const p2 = pasteDisplay(2, "12 行");
+		expect(r.text).toBe(`${p2} ${s2} ${named.display}`);
+		expect(r.tokens).toHaveLength(5);
+		expect(r.tokens).toContainEqual({ ...newSecret, n: 2, display: s2 });
+		expect(r.tokens).toContainEqual({
+			...newPaste,
+			n: 2,
+			display: p2,
+			text: `key ${s2}`,
+		});
+		expect(expandTokens(r.text, r.tokens)).toBe(
+			"key @s:e-zzz999 @s:e-zzz999 @s:gh",
+		);
 	});
 });

@@ -7,7 +7,8 @@
  *   在移除附件时调 `dropAttachmentTokens`。
  * - 主动插入密钥：`openSecretDialog({ value?, name?, range? })`；选中文字后 Ctrl/Cmd+Shift+K 把选区转成密钥。
  * - 提及调色板经 `insertToken(spec, range?)` 插入提及占位。
- * - 发送：`expand(text, items)` 把占位换成发给 agent 的文本（`lib/composer-tokens.ts` 的规则）。
+ * - 编辑：`onEdit(next)` 写入正文，某附件的最后一个占位被编辑掉时移除该附件。
+ * - 发送展开由调用方用发出的那份草稿快照做（`lib/composer-tokens.ts` 的 `expandTokens` + `attachmentRefs`）。
  * 草稿（文本 + 占位表）由调用方保存：`host.get()` 同步读最新值，`host.set()` 一次写入两者。
  */
 import { useQueryClient } from "@tanstack/react-query";
@@ -27,7 +28,6 @@ import {
 	type ComposerToken,
 	collapsesPaste,
 	deleteTokenAt,
-	expandTokens,
 	findTokens,
 	lineCount,
 	type MentionTokenSpec,
@@ -36,11 +36,13 @@ import {
 	normalizePaste,
 	PASTE_MENU_LINES,
 	pasteDisplay,
+	replaceValues,
 	secretDisplay,
 	spliceTokens,
 	stripTokens,
 	type TokenTable,
 	tokenLabel,
+	tokensInText,
 } from "../../lib/composer-tokens";
 import { confirmAction } from "../../lib/confirm";
 import {
@@ -49,11 +51,7 @@ import {
 } from "../../lib/secret-detect";
 import { showToast } from "../../state/toasts";
 import { describeError } from "../ui/primitives";
-import {
-	type AddedAttachment,
-	type AttachmentItem,
-	attachmentRefs,
-} from "./attachments-core";
+import type { AddedAttachment } from "./attachments-core";
 import { type PasteChoice, PasteMenu } from "./PasteMenu";
 import {
 	type ChatSecret,
@@ -143,8 +141,8 @@ export interface ComposerTokens {
 	dropAttachmentTokens(keys: readonly string[]): void;
 	expandPaste(token: ComposerToken): void;
 	removeToken(token: ComposerToken): void;
-	/** 发送展开：占位换成发给 agent 的文本；附件按 `items`（发出的那批）编号。 */
-	expand(text: string, items: readonly AttachmentItem[]): string;
+	/** 输入框的编辑：写入正文，某附件在草稿里的最后一个占位消失时移除附件。 */
+	onEdit(next: string): void;
 	/** 密钥对话框与大段粘贴菜单（渲染在输入区里）。 */
 	dialogs: ReactNode;
 }
@@ -340,12 +338,8 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			display.set(value, added.token.display);
 			if (r.reused) noteReused(added.token);
 		}
-		let body = text;
-		for (const s of [...spans].sort((a, b) => b.start - a.start)) {
-			const d = display.get(s.value);
-			if (d !== undefined)
-				body = body.slice(0, s.start) + d + body.slice(s.end);
-		}
+		// 被保护的值在整段粘贴里的每一处都换成占位（不只检测器报出的那几处）
+		const body = replaceValues(text, display);
 		// 2. 长文本：折叠成占位；≥ 100 行先问
 		if (!collapsesPaste(text)) {
 			insertRaw(anchor, body, tokens);
@@ -566,9 +560,25 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			hostRef.current.removeAttachments?.([token.key]);
 	};
 
-	/** 发送展开：占位换成发给 agent 的文本；附件按 `items`（发出的那批）编号。 */
-	const expand = (text: string, items: readonly AttachmentItem[]) =>
-		expandTokens(text, hostRef.current.get().tokens, attachmentRefs(items));
+	/**
+	 * 输入框的编辑（打字、剪切、粘贴替换选区、整段替换、输入法）：写入正文；某附件在草稿里的最后一个占位
+	 * 因此消失时，从表里去掉它并移除附件。程序放回正文（回退、恢复）不走这里，不会误删附件。
+	 */
+	const onEdit = (next: string) => {
+		const { text, tokens } = hostRef.current.get();
+		const isAtt = (x: ComposerToken) => x.kind === "image" || x.kind === "file";
+		const before = tokensInText(text, tokens).filter(isAtt);
+		const after =
+			before.length > 0 ? new Set(tokensInText(next, tokens)) : undefined;
+		const gone = after ? before.filter((x) => !after.has(x)) : [];
+		hostRef.current.set({
+			text: next,
+			tokens:
+				gone.length > 0 ? tokens.filter((x) => !gone.includes(x)) : tokens,
+		});
+		const keys = gone.flatMap((x) => (isAtt(x) && "key" in x ? [x.key] : []));
+		if (keys.length > 0) hostRef.current.removeAttachments?.(keys);
+	};
 
 	const dialogs: ReactNode = (
 		<>
@@ -601,7 +611,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		dropAttachmentTokens,
 		expandPaste,
 		removeToken,
-		expand,
+		onEdit,
 		dialogs,
 	};
 }

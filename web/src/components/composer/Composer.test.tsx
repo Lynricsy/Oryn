@@ -476,15 +476,16 @@ describe("已随消息发出的附件不因移除草稿条目而删除（WC1-01�
 		const { promise, resolve } = deferred<unknown>();
 		cmd.mockImplementation(() => promise);
 		wrap(<Composer threadId={A} />);
+		// 先写正文再加附件：附件占位插在正文后（整段替换掉附件占位会移除附件）
+		type(text);
 		await act(async () => {
 			fireEvent.change(screen.getByTestId("attach-file-input"), {
 				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
 			});
 		});
-		type(text);
 		act(() => enter());
 		expect(framesOf("prompt")).toMatchObject([
-			{ message: text, orynAttachments: [att.id] },
+			{ message: `${text} [Attachment #1: a.txt]`, orynAttachments: [att.id] },
 		]);
 		return async () => {
 			await act(async () => {
@@ -544,17 +545,20 @@ describe("已随消息发出的附件不因移除草稿条目而删除（WC1-01�
 			},
 		);
 		wrap(<Composer threadId={A} />);
+		type("看看这个大文件");
 		await act(async () => {
 			fireEvent.change(screen.getByTestId("attach-file-input"), {
 				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
 			});
 		});
-		type("看看这个大文件");
 		vi.useFakeTimers();
 		try {
 			act(() => enter());
 			expect(framesOf("prompt")).toMatchObject([
-				{ message: "看看这个大文件", orynAttachments: [att.id] },
+				{
+					message: "看看这个大文件 [Attachment #1: a.txt]",
+					orynAttachments: [att.id],
+				},
 			]);
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(10 * 60_000);
@@ -608,6 +612,7 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 		});
 		wrap(<Composer threadId={K} coordinator />);
 		const file = new File(["x"], "notes.txt", { type: "text/plain" });
+		type("看看这个");
 		await act(async () => {
 			fireEvent.change(screen.getByTestId("attach-file-input"), {
 				target: { files: [file] },
@@ -618,13 +623,12 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 			expect.objectContaining({ threadId: K }),
 		);
 		expect(upload).not.toHaveBeenCalled();
-		type("看看这个");
 		await act(async () => {
 			enter();
 		});
 		const [frame] = framesOf("prompt");
 		expect(frame).toMatchObject({
-			message: "看看这个",
+			message: "看看这个 [Attachment #1: notes.txt]",
 			orynFiles: ["afl_1"],
 		});
 		expect(frame).not.toHaveProperty("orynAttachments");
@@ -845,22 +849,25 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 				}),
 		);
 		mount();
+		type("会失败的消息");
 		await act(async () => {
 			fireEvent.change(screen.getByTestId("attach-file-input"), {
 				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
 			});
 		});
-		type("会失败的消息");
 		act(() => enter());
 		expect(framesOf("prompt")).toMatchObject([
-			{ message: "会失败的消息", orynAttachments: ["att_1"] },
+			{
+				message: "会失败的消息 [Attachment #1: a.txt]",
+				orynAttachments: ["att_1"],
+			},
 		]);
 		expect(box().value).toBe("");
 		expect(screen.queryByText("a.txt")).toBeNull();
 		expect(sending()).toHaveLength(1);
 		await act(async () => reject(new Error("agent 启动失败")));
 		expect(sending()).toHaveLength(0);
-		expect(box().value).toBe("会失败的消息");
+		expect(box().value).toBe(`会失败的消息 ${GLYPH.file}\u2009#1 a.txt `);
 		expect(screen.getByText("a.txt")).toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent("agent 启动失败");
 	});
@@ -949,6 +956,7 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 			</QueryClientProvider>
 		);
 		const r = render(tree(A));
+		type(message);
 		await act(async () => {
 			fireEvent.change(screen.getByTestId("attach-file-input"), {
 				target: {
@@ -956,7 +964,6 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 				},
 			});
 		});
-		type(message);
 		act(() => enter());
 		expect(box().value).toBe("");
 		r.rerender(tree(B));
@@ -967,11 +974,14 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 		getThreadStore(A).setState({ agentStatus: "starting", lastSeq: 2 });
 		const back = await sendThenLeave("看看这个文件");
 		expect(framesOf("prompt")).toMatchObject([
-			{ message: "看看这个文件", orynAttachments: ["att_1"] },
+			{
+				message: "看看这个文件 [Attachment #1: A.pdf]",
+				orynAttachments: ["att_1"],
+			},
 		]);
 		await act(async () => reject(new Error("orb 唤醒失败")));
 		back();
-		expect(box().value).toBe("看看这个文件");
+		expect(box().value).toBe(`看看这个文件 ${GLYPH.file}\u2009#1 A.pdf `);
 		expect(screen.getByRole("alert")).toHaveTextContent("orb 唤醒失败");
 		expect(screen.getByText("A.pdf")).toBeInTheDocument();
 		// 放回的仍是本草稿的附件：移除时照常删除上传
@@ -988,11 +998,14 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 		getThreadStore(A).setState({ agentStatus: "ready" });
 		const back = await sendThenLeave("-> 排队看文件");
 		expect(framesOf("follow_up")).toMatchObject([
-			{ message: "排队看文件", orynAttachments: ["att_1"] },
+			{
+				message: "排队看文件 [Attachment #1: A.pdf]",
+				orynAttachments: ["att_1"],
+			},
 		]);
 		await act(async () => reject(new Error("排队被拒")));
 		back();
-		expect(box().value).toBe("-> 排队看文件");
+		expect(box().value).toBe(`-> 排队看文件 ${GLYPH.file}\u2009#1 A.pdf `);
 		expect(screen.getByText("A.pdf")).toBeInTheDocument();
 	});
 });

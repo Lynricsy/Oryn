@@ -62,7 +62,11 @@ function box(): HTMLTextAreaElement {
 }
 
 async function send(text: string) {
-	fireEvent.change(box(), { target: { value: text } });
+	// 已有附件占位时把命令写在它前面（整段替换掉附件占位会移除附件）
+	const kept = box().value;
+	fireEvent.change(box(), {
+		target: { value: kept ? `${text} ${kept}` : text },
+	});
 	// 菜单打开时 Enter 先补全高亮项：先 Esc 收起，再发送
 	fireEvent.keyDown(box(), { key: "Escape" });
 	await act(async () => {
@@ -238,7 +242,7 @@ describe("Composer 斜杠命令", () => {
 		expect(framesOf("prompt")).toEqual([
 			{
 				type: "prompt",
-				message: "重构登录",
+				message: "重构登录 [Attachment #1: spec.txt]",
 				streamingBehavior: "steer",
 				orynAttachments: ["att_1"],
 			},
@@ -252,7 +256,11 @@ describe("Composer 斜杠命令", () => {
 		await attachFile();
 		await send("/queue 之后看看");
 		expect(framesOf("follow_up")).toEqual([
-			{ type: "follow_up", message: "之后看看", orynAttachments: ["att_1"] },
+			{
+				type: "follow_up",
+				message: "之后看看 [Attachment #1: spec.txt]",
+				orynAttachments: ["att_1"],
+			},
 		]);
 	});
 

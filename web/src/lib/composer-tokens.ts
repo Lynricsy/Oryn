@@ -230,11 +230,105 @@ export function pruneTokens(text: string, tokens: TokenTable): TokenTable {
 	return tokens.filter((t) => used.has(t));
 }
 
-/** 合并两张表（后者的表项若与前者显示文本相同则视为同一项）。 */
-export function mergeTokens(a: TokenTable, b: TokenTable): TokenTable {
-	if (b.length === 0) return a;
-	if (a.length === 0) return b;
-	return [...a, ...b.filter((t) => !a.some((x) => x.display === t.display))];
+/** 各类占位的编号共用哪一组（同 `nextTokenNumber` 的 `kinds`）。 */
+const NUMBER_GROUP: Record<TokenKind, readonly TokenKind[]> = {
+	paste: ["paste"],
+	secret: ["secret"],
+	image: ["image", "file"],
+	file: ["image", "file"],
+	mention: ["mention"],
+};
+
+/** 把文本里的占位按 `rename` 换成新的显示文本（没在 `rename` 里的不动）。 */
+function renameTokens(
+	text: string,
+	table: TokenTable,
+	rename: ReadonlyMap<ComposerToken, ComposerToken>,
+): string {
+	let out = "";
+	let last = 0;
+	for (const s of findTokens(text, table)) {
+		out +=
+			text.slice(last, s.start) +
+			(rename.get(s.token)?.display ?? text.slice(s.start, s.end));
+		last = s.end;
+	}
+	return out + text.slice(last);
+}
+
+/**
+ * 把另一份草稿（`extra` 表与它的正文）并进 `base` 表：同一目标（同一密钥、同一附件、同一提及值）用 `base` 里那一项；
+ * 不同目标但显示文本撞了的（两份草稿各有一个 `#1`）重新编号，正文与粘贴原文里的占位跟着改写。
+ * 返回合并后的表与改写后的 `extraText`。
+ */
+export function mergeTokenTables(
+	base: TokenTable,
+	extra: TokenTable,
+	extraText: string,
+): { tokens: TokenTable; text: string } {
+	if (extra.length === 0) return { tokens: base, text: extraText };
+	let merged = base;
+	const rename = new Map<ComposerToken, ComposerToken>();
+	// 粘贴放最后：它原文里的密钥占位先定下新的显示文本
+	const order = [
+		...extra.filter((t) => t.kind !== "paste"),
+		...extra.filter((t) => t.kind === "paste"),
+	];
+	for (const t of order) {
+		let next: ComposerToken =
+			t.kind === "paste"
+				? { ...t, text: renameTokens(t.text, extra, rename) }
+				: t;
+		const same = merged.find((x) => sameTarget(x, next));
+		if (same) {
+			rename.set(t, same);
+			continue;
+		}
+		const num = "n" in next ? next.n : undefined;
+		const group = NUMBER_GROUP[next.kind];
+		if (
+			num !== undefined &&
+			merged.some((x) => group.includes(x.kind) && "n" in x && x.n === num)
+		) {
+			const n = nextTokenNumber(merged, group);
+			const head = String.fromCodePoint(next.display.codePointAt(0) ?? 0);
+			const old = `${head}${TOKEN_GAP}#${num}`;
+			next = {
+				...next,
+				n,
+				display: next.display.startsWith(old)
+					? `${head}${TOKEN_GAP}#${n}${next.display.slice(old.length)}`
+					: next.display,
+			} as ComposerToken;
+		}
+		const r = addToken(merged, next);
+		merged = r.tokens;
+		rename.set(t, r.token);
+	}
+	return { tokens: merged, text: renameTokens(extraText, extra, rename) };
+}
+
+/**
+ * 把文本里 `values` 的每一处出现都换成对应的显示文本：长的值先占位置，与已占区间重叠的出现跳过（短值是长值的一部分时不拆开长值）。
+ */
+export function replaceValues(
+	text: string,
+	values: ReadonlyMap<string, string>,
+): string {
+	const taken: [number, number, string][] = [];
+	for (const value of [...values.keys()].sort((a, b) => b.length - a.length)) {
+		if (value === "") continue;
+		const display = values.get(value) as string;
+		for (let i = text.indexOf(value); i >= 0; i = text.indexOf(value, i + 1)) {
+			const end = i + value.length;
+			if (taken.some(([s, e]) => i < e && end > s)) continue;
+			taken.push([i, end, display]);
+		}
+	}
+	let out = text;
+	for (const [s, e, d] of taken.sort((a, b) => b[0] - a[0]))
+		out = out.slice(0, s) + d + out.slice(e);
+	return out;
 }
 
 /**

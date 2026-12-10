@@ -523,3 +523,92 @@ describe("@ 提及", () => {
 		]);
 	});
 });
+
+describe("审阅修复", () => {
+	const flat = (n: number) => lines(n).replace(/\r\n/g, "\n");
+
+	async function pasteAtEnd(text: string) {
+		const end = box().value.length;
+		box().setSelectionRange(end, end);
+		paste(text);
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+	}
+
+	it("bash ! 与 eval $ 里的折叠粘贴按发出的快照展开（清草稿之前）", async () => {
+		mount();
+		fireEvent.change(box(), { target: { value: "!cat <<EOF\n" } });
+		await pasteAtEnd(lines(11));
+		await send();
+		expect(framesOf("bash")[0]?.command).toBe(`cat <<EOF\n${flat(11)}`);
+		expect(box().value).toBe("");
+
+		fireEvent.change(box(), { target: { value: "$ s = '''" } });
+		await pasteAtEnd(lines(12));
+		await send();
+		expect(framesOf("eval")[0]?.code).toBe(`s = '''${flat(12)}`);
+	});
+
+	it("同一次粘贴里重复出现的已保护值每一处都换成占位", async () => {
+		const pw = "Qw3rty-Zx8vbn-Lp0";
+		mount();
+		paste(`SERVICE_PASSWORD=${pw}\n# 备用：${pw}`);
+		await screen.findByTestId("secret-paste-info");
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		const d = `${GLYPH.secret}\u2009#1`;
+		await waitFor(() =>
+			expect(box().value).toBe(`SERVICE_PASSWORD=${d}\n# 备用：${d}`),
+		);
+		expect(box().value).not.toContain(pw);
+	});
+
+	it("发送失败放回时，新旧草稿都有 #1 的粘贴：新的重新编号，两段都能展开", async () => {
+		let reject: (e: unknown) => void = () => undefined;
+		cmd.mockImplementation((_tid: string, f: { type: string }) =>
+			f.type === "prompt"
+				? new Promise((_, r) => {
+						reject = r;
+					})
+				: new Promise(() => undefined),
+		);
+		getThreadStore(A).setState({ agentStatus: "starting", lastSeq: 1 });
+		mount();
+		await pasteAtEnd(lines(11));
+		await send();
+		expect(box().value).toBe("");
+		await pasteAtEnd(lines(12));
+		await act(async () => reject(new Error("发送失败")));
+		expect(box().value).toBe(
+			`${GLYPH.paste}\u2009#1 · 11 行\n\n${GLYPH.paste}\u2009#2 · 12 行`,
+		);
+		cmd.mockImplementation(() => Promise.resolve({}));
+		getThreadStore(A).setState({ agentStatus: "ready" });
+		await send();
+		expect(framesOf("prompt").at(-1)?.message).toBe(
+			`${flat(11)}\n\n${flat(12)}`,
+		);
+	});
+
+	it("剪切 / 整段替换掉附件的最后一个占位时移除附件", async () => {
+		upload.mockResolvedValue({
+			id: "att_9",
+			name: "b.txt",
+			mime: "text/plain",
+			size: 1,
+			sha256: "0".repeat(64),
+			createdAt: 1,
+		} satisfies Attachment);
+		mount();
+		fireEvent.change(box(), { target: { value: "看" } });
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [new File(["x"], "b.txt", { type: "text/plain" })] },
+			});
+		});
+		expect(screen.getByText("b.txt")).toBeTruthy();
+		fireEvent.change(box(), { target: { value: "看" } });
+		expect(screen.queryByText("b.txt")).toBeNull();
+		expect(del).toHaveBeenCalledWith("att_9");
+	});
+});

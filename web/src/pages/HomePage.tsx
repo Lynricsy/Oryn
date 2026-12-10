@@ -47,6 +47,7 @@ import { BoxOptions } from "../components/boxes/BoxOptions";
 import { type BoxPick, boxLabel } from "../components/boxes/box-model";
 import {
 	AttachButton,
+	attachmentRefs,
 	useAttachments,
 } from "../components/composer/attachments-core";
 
@@ -132,6 +133,7 @@ import { releaseSplash } from "../lib/boot-splash";
 import { stripItems } from "../lib/composer-suggestions";
 import {
 	EMPTY_TOKENS,
+	expandTokens,
 	type TokenTable,
 	tokensInText,
 } from "../lib/composer-tokens";
@@ -708,9 +710,10 @@ export function HomePage(): ReactNode {
 	const submit = () =>
 		exclusive(async () => {
 			// 占位展开成发给 agent 的文本（附件按这一批编号）
-			const text = tok.expand(
+			const text = expandTokens(
 				started ? started.prompt : prompt.trim(),
-				att.items,
+				tokens,
+				attachmentRefs(att.items),
 			);
 			if (!text && !att.hasFiles) return false;
 			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
@@ -1177,7 +1180,8 @@ export function HomePage(): ReactNode {
 										className={`relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 										onChange={(e) => {
 											const next = e.target.value;
-											setPrompt(next);
+											// 编辑让某附件的最后一个占位消失时一并移除附件
+											tok.onEdit(next);
 											// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待
 											if (next.length > 0) {
 												if (assistantTarget) preloadRouteForPath("/assistant");

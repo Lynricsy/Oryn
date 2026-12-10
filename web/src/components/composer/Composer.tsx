@@ -52,7 +52,8 @@ import {
 } from "../../lib/composer-suggestions";
 import {
 	EMPTY_TOKENS,
-	mergeTokens,
+	expandTokens,
+	mergeTokenTables,
 	tokensInText,
 } from "../../lib/composer-tokens";
 import { useImeComposition } from "../../lib/ime";
@@ -126,6 +127,7 @@ import {
 import { Icon } from "../ui/icons";
 import { describeError, IconButton, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip, useAttachments } from "./attachments";
+import { attachmentRefs } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
 import { ContextReadout, ModelChip, SessionReadout } from "./ComposerMeta";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
@@ -602,9 +604,11 @@ export const Composer = memo(function Composer({
 	 */
 	const restoreDraft = (sent: typeof draftRef.current) => {
 		const now = getComposerDraft(threadId);
+		// 新草稿里与旧草稿撞号的占位（都是 #1…）重新编号，正文跟着改写
+		const merged = mergeTokenTables(sent.tokens, now.tokens, now.text);
 		patchComposerDraft(threadId, {
-			text: now.text.trim() ? `${sent.text}\n\n${now.text}` : sent.text,
-			tokens: mergeTokens(sent.tokens, now.tokens),
+			text: merged.text.trim() ? `${sent.text}\n\n${merged.text}` : sent.text,
+			tokens: merged.tokens,
 			quote: now.quote ?? sent.quote,
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,
 		});
@@ -821,8 +825,11 @@ export const Composer = memo(function Composer({
 		if (isInFlightDraft(getComposerDraft(threadId).inFlight, markerText, keys))
 			return;
 		const parsed = parseComposerInput(sent.text);
-		// 占位按发出的那份草稿展开（附件按发出的那批编号）；识别命令前缀仍看原文，占位不会被当成命令
-		const expand = (s: string) => tok.expand(s, sent.items);
+		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
+		const refs = attachmentRefs(sent.items);
+		const expand = (s: string) => expandTokens(s, sent.tokens, refs);
+		// 不带走附件的命令（bash、eval、btw、多数斜杠命令）：附件占位展开为空，不指向没发出去的附件
+		const expandBare = (s: string) => expandTokens(s, sent.tokens);
 		// 协调对话没有工作区/Python 内核，且不开放 /btw：这些前缀按原文发送
 		const asText =
 			coordinator &&
@@ -950,18 +957,15 @@ export const Composer = memo(function Composer({
 				return;
 			}
 			if (asText.kind === "bash") {
+				const command = expandBare(asText.command);
 				reset();
 				setBashRunning(true);
 				try {
 					await realtime.cmd(
 						threadId,
 						asText.excludeFromContext
-							? {
-									type: "bash",
-									command: expand(asText.command),
-									excludeFromContext: true,
-								}
-							: { type: "bash", command: expand(asText.command) },
+							? { type: "bash", command, excludeFromContext: true }
+							: { type: "bash", command },
 						3_600_000,
 					);
 				} finally {
@@ -970,6 +974,7 @@ export const Composer = memo(function Composer({
 				return;
 			}
 			if (asText.kind === "eval") {
+				const code = expandBare(asText.code);
 				reset();
 				setBashRunning(true);
 				try {
@@ -979,14 +984,10 @@ export const Composer = memo(function Composer({
 							? {
 									type: "eval",
 									language: "python",
-									code: expand(asText.code),
+									code,
 									excludeFromContext: true,
 								}
-							: {
-									type: "eval",
-									language: "python",
-									code: expand(asText.code),
-								},
+							: { type: "eval", language: "python", code },
 						3_600_000,
 					);
 				} finally {
@@ -996,7 +997,7 @@ export const Composer = memo(function Composer({
 			}
 			if (asText.kind === "btw") {
 				const action: SlashAction = asText.question
-					? { kind: "ask_btw", question: expand(asText.question) }
+					? { kind: "ask_btw", question: expandBare(asText.question) }
 					: { kind: "open_btw" };
 				await runSlash(action, mode, "/btw");
 				if (sent.items.length > 0) {
@@ -1006,7 +1007,11 @@ export const Composer = memo(function Composer({
 				return;
 			}
 			if (asText.kind === "slash") {
-				const action = resolveSlashText(threadId, expand(asText.text));
+				const full = resolveSlashText(threadId, expand(asText.text));
+				const action =
+					full && !carriesAttachments(full)
+						? resolveSlashText(threadId, expandBare(asText.text))
+						: full;
 				if (action) {
 					const name = asText.text.trim().split(/\s/)[0] ?? asText.text;
 					await runSlash(action, mode, name);
@@ -1311,7 +1316,8 @@ export const Composer = memo(function Composer({
 					// 与首页托盘同一套内边距：文字离边 20px（32px 大圆角下不贴弧线），工具行图标中心、页脚读数都对齐这条线
 					className={`relative block max-h-[40vh] min-h-[52px] w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 					onChange={(e) => {
-						setText(e.target.value);
+						// 编辑让某附件的最后一个占位消失时一并移除附件
+						tok.onEdit(e.target.value);
 						setCaret(e.target.selectionStart);
 						setMenuDismissed(false);
 						setInserted(null);
