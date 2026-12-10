@@ -1,0 +1,482 @@
+/**
+ * 输入区占位（paste-design 第 0–2 节）：长粘贴折叠成占位、≥ 100 行的大段菜单（四个选项，Esc = 折叠）、
+ * Ctrl/Cmd+Shift+V 原样粘贴、占位整块删除、粘贴里的密钥先问怎么保护（REST 保存、复用提示、同名覆盖）、
+ * 主动插入密钥（/secret、选中文字 Ctrl+Shift+K）、附件占位与附件条双向同步、发送时展开、失败恢复时占位表一并放回。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "../../i18n";
+import type * as AttachmentsLib from "../../lib/attachments";
+import type { Attachment } from "../../lib/attachments";
+import { GLYPH } from "../../lib/composer-glyphs";
+import { settleConfirm } from "../../lib/confirm";
+import type * as ImagesLib from "../../lib/images";
+import { resetComposerDrafts } from "../../state/composer-drafts";
+import { getThreadStore, resetThreadStores } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
+import { Composer } from "./Composer";
+
+const { cmd, upload, del } = vi.hoisted(() => ({
+	cmd: vi.fn(),
+	upload: vi.fn(),
+	del: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("../../realtime/socket", () => ({
+	realtime: {
+		cmd: (...args: unknown[]) => cmd(...args),
+		uiResponse: () => true,
+		subscribe: () => () => undefined,
+		focus: () => undefined,
+	},
+	OmpCommandError: class extends Error {},
+}));
+vi.mock("../../lib/attachments", async (orig) => ({
+	...(await orig<typeof AttachmentsLib>()),
+	uploadAttachment: upload,
+	deleteAttachment: del,
+}));
+vi.mock("../../lib/images", async (orig) => ({
+	...(await orig<typeof ImagesLib>()),
+	prepareImage: () => Promise.reject(new Error("no decode")),
+}));
+
+const A = "T-0193a1b2-0000-7000-8000-0000000000f7";
+// 拼接出来，免得测试文件自己被密钥扫描当成泄漏
+const GH = `ghp_${"aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4"}`;
+
+type Post = { path: string; body: Record<string, unknown> };
+let posts: Post[] = [];
+/** 下一次 `POST /api/v1/chat-secrets` 的应答（按顺序取，用完后按线程级新建）。 */
+let secretReplies: Array<(body: Record<string, unknown>) => Response> = [];
+
+const fetchMock = vi.fn(
+	async (input: RequestInfo | URL, init?: RequestInit) => {
+		const req =
+			input instanceof Request ? input : new Request(String(input), init);
+		const url = new URL(req.url, "http://x");
+		if (req.method === "POST") {
+			const text = await req.text();
+			const body = text ? JSON.parse(text) : {};
+			posts.push({ path: url.pathname, body });
+			if (url.pathname === "/api/v1/chat-secrets") {
+				const next = secretReplies.shift();
+				if (next) return next(body);
+				return Response.json(
+					{
+						secret: secretOf("e-abc123", body.scope as string),
+						reused: false,
+					},
+					{ status: 201 },
+				);
+			}
+			return new Response(null, { status: 204 });
+		}
+		return Response.json({ code: "not_found", message: "" }, { status: 404 });
+	},
+);
+
+function secretOf(id: string, scope = "thread") {
+	return { id, scope, length: GH.length, createdAt: 1, updatedAt: 1 };
+}
+
+function mount() {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter>
+				<Composer threadId={A} />
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+}
+
+function box(): HTMLTextAreaElement {
+	return screen.getByRole("textbox", {
+		name: i18n.t("composer.label"),
+	}) as HTMLTextAreaElement;
+}
+
+/** 在光标处粘贴一段文字；返回浏览器默认粘贴是否被拦下。 */
+function paste(text: string): boolean {
+	return !fireEvent.paste(box(), {
+		clipboardData: { getData: () => text, files: [] },
+	});
+}
+
+function framesOf(t: string): Record<string, unknown>[] {
+	return cmd.mock.calls
+		.map((c) => c[1] as Record<string, unknown>)
+		.filter((f) => f.type === t);
+}
+
+async function send() {
+	await act(async () => {
+		fireEvent.keyDown(box(), { key: "Enter" });
+	});
+}
+
+const lines = (n: number) =>
+	Array.from({ length: n }, (_, i) => `第 ${i + 1} 行`).join("\r\n");
+
+beforeEach(() => {
+	cmd.mockReset();
+	cmd.mockImplementation((_tid: string, f: { type: string }) =>
+		f.type === "prompt" ? Promise.resolve({}) : new Promise(() => undefined),
+	);
+	upload.mockReset();
+	del.mockClear();
+	resetThreadStores();
+	resetComposerDrafts();
+	getThreadStore(A).setState({ agentStatus: "ready" });
+	posts = [];
+	secretReplies = [];
+	toastsStore.setState({ toasts: [] });
+	vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe("长文本粘贴", () => {
+	it("10 行以内照常粘贴；超过 10 行折叠成占位，发送时展开成原文（换行已规整）", async () => {
+		mount();
+		expect(paste(lines(10))).toBe(false);
+		expect(paste(lines(11))).toBe(true);
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 11 行`));
+		expect(screen.getByTestId("paste-card")).toBeTruthy();
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: lines(11).replace(/\r\n/g, "\n") },
+		]);
+		expect(box().value).toBe("");
+	});
+
+	it("超过 1000 字的单行也折叠，按字数显示", async () => {
+		mount();
+		expect(paste("x".repeat(1001))).toBe(true);
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 1001 字`));
+	});
+
+	it("Ctrl+Shift+V 之后的那次粘贴原样交给浏览器", () => {
+		mount();
+		fireEvent.keyDown(box(), { key: "V", ctrlKey: true, shiftKey: true });
+		expect(paste(lines(20))).toBe(false);
+		// 标志只管下一次
+		expect(paste(lines(20))).toBe(true);
+	});
+
+	it("≥ 100 行先弹菜单：Esc 折叠", async () => {
+		mount();
+		paste(lines(120));
+		expect(await screen.findByTestId("paste-menu")).toBeTruthy();
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 120 行`));
+	});
+
+	it("≥ 100 行菜单：包成块发送时带 <ATT>，原样插入是可编辑文本", async () => {
+		mount();
+		paste(lines(100));
+		fireEvent.click(
+			await screen.findByRole("menuitem", {
+				name: new RegExp(i18n.t("composerPaste.menu.wrap")),
+			}),
+		);
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		await send();
+		expect(framesOf("prompt")[0]?.message).toBe(
+			`<ATT id="1">\n${lines(100).replace(/\r\n/g, "\n")}\n</ATT>`,
+		);
+
+		paste(lines(100));
+		fireEvent.click(
+			await screen.findByRole("menuitem", {
+				name: new RegExp(i18n.t("composerPaste.menu.editable")),
+			}),
+		);
+		await waitFor(() =>
+			expect(box().value).toBe(lines(100).replace(/\r\n/g, "\n")),
+		);
+	});
+
+	it("≥ 100 行菜单：存为文件上传成 paste-N.md，输入框里是文件占位", async () => {
+		const att: Attachment = {
+			id: "att_paste",
+			name: "paste-1.md",
+			mime: "text/markdown",
+			size: 10,
+			sha256: "0".repeat(64),
+			createdAt: 1,
+		};
+		upload.mockResolvedValue(att);
+		mount();
+		paste(lines(100));
+		await act(async () => {
+			fireEvent.click(
+				await screen.findByRole("menuitem", {
+					name: new RegExp(i18n.t("composerPaste.menu.file")),
+				}),
+			);
+		});
+		const file = upload.mock.calls[0]?.[0] as File;
+		expect(file.name).toBe("paste-1.md");
+		expect(await file.text()).toBe(lines(100).replace(/\r\n/g, "\n"));
+		expect(box().value).toBe(`${GLYPH.file}#1 paste-1.md `);
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{
+				message: "[Attachment #1: paste-1.md]",
+				orynAttachments: ["att_paste"],
+			},
+		]);
+	});
+
+	it("Backspace 碰到占位整块删；卡片上「展开」变回可编辑文本", async () => {
+		mount();
+		paste(lines(11));
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		const end = box().value.length;
+		box().setSelectionRange(end, end);
+		fireEvent.keyDown(box(), { key: "Backspace" });
+		expect(box().value).toBe("");
+
+		paste(lines(11));
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("composerPaste.card.expand") }),
+		);
+		expect(box().value).toBe(lines(11).replace(/\r\n/g, "\n"));
+	});
+});
+
+describe("附件占位", () => {
+	const att: Attachment = {
+		id: "att_1",
+		name: "a.txt",
+		mime: "text/plain",
+		size: 1,
+		sha256: "0".repeat(64),
+		createdAt: 1,
+	};
+
+	async function attach() {
+		upload.mockResolvedValue(att);
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
+			});
+		});
+	}
+
+	it("加入附件插入占位，发送展开成 [Attachment #1: 名字]", async () => {
+		mount();
+		fireEvent.change(box(), { target: { value: "看看" } });
+		await attach();
+		expect(box().value).toBe(`看看 ${GLYPH.file}#1 a.txt `);
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: "看看 [Attachment #1: a.txt]", orynAttachments: ["att_1"] },
+		]);
+	});
+
+	it("删掉占位即移除附件；附件条上 × 移除附件也去掉占位", async () => {
+		mount();
+		await attach();
+		const end = box().value.length;
+		box().setSelectionRange(end - 1, end - 1);
+		fireEvent.keyDown(box(), { key: "Backspace" });
+		expect(box().value).toBe(" ");
+		expect(screen.queryByText("a.txt")).toBeNull();
+		expect(del).toHaveBeenCalledWith("att_1");
+
+		await attach();
+		expect(box().value).toContain(GLYPH.file);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("attachments.remove", { name: "a.txt" }),
+			}),
+		);
+		expect(box().value).not.toContain(GLYPH.file);
+	});
+});
+
+describe("密钥粘贴", () => {
+	it("对检测到的值询问（不显示明文）；缺省仅本线程，发送展开成 @s:<id>", async () => {
+		mount();
+		fireEvent.change(box(), { target: { value: "用" } });
+		box().setSelectionRange(1, 1);
+		expect(paste(GH)).toBe(true);
+		const info = await screen.findByTestId("secret-paste-info");
+		expect(info.textContent).toContain(String(GH.length));
+		expect(document.body.textContent).not.toContain(GH);
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		expect(posts).toEqual([
+			{
+				path: "/api/v1/chat-secrets",
+				body: {
+					value: GH,
+					scope: "thread",
+					threadId: A,
+					label: "Credential",
+				},
+			},
+		]);
+		await waitFor(() => expect(box().value).toBe(`用${GLYPH.secret}#1`));
+		expect(screen.getByTestId("secret-card")).toBeTruthy();
+		fireEvent.change(box(), { target: { value: `${box().value}登录` } });
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: "用 @s:e-abc123 登录" },
+		]);
+	});
+
+	it("「不保护」按原文粘贴，不调接口", async () => {
+		mount();
+		paste(GH);
+		fireEvent.click(await screen.findByTestId("secret-paste-raw"));
+		await waitFor(() => expect(box().value).toBe(GH));
+		expect(posts).toEqual([]);
+	});
+
+	it("起名保存到全局：同名冲突问是否覆盖，同意后带 overwrite 重发；复用时提示", async () => {
+		secretReplies = [
+			() =>
+				Response.json(
+					{ code: "chat_secret_exists", message: "exists" },
+					{ status: 409 },
+				),
+			(body) =>
+				Response.json(
+					{ secret: secretOf("github-token", "global"), reused: false },
+					{ status: body.overwrite ? 201 : 409 },
+				),
+		];
+		mount();
+		paste(`TOKEN ${GH}`);
+		await screen.findByTestId("secret-paste-info");
+		fireEvent.click(screen.getByTestId("secret-scope-global"));
+		fireEvent.change(screen.getByTestId("secret-dialog-name"), {
+			target: { value: "GitHub Token" },
+		});
+		fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		await waitFor(() => expect(posts).toHaveLength(1));
+		await act(async () => settleConfirm(true));
+		await waitFor(() =>
+			expect(box().value).toBe(`TOKEN ${GLYPH.secret}github-token`),
+		);
+		expect(posts.map((p) => p.body)).toEqual([
+			expect.objectContaining({ scope: "global", name: "github-token" }),
+			expect.objectContaining({ overwrite: true }),
+		]);
+
+		secretReplies = [
+			() =>
+				Response.json(
+					{ secret: secretOf("github-token", "global"), reused: true },
+					{ status: 201 },
+				),
+		];
+		paste(GH);
+		await screen.findByTestId("secret-paste-info");
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.map((t) => t.text)).toContain(
+				i18n.t("composerPaste.secret.reused", { name: "github-token" }),
+			),
+		);
+	});
+
+	it("长粘贴里的密钥先保护再折叠，发送时嵌套展开", async () => {
+		mount();
+		paste(`${lines(11)}\nTOKEN=${GH}`);
+		await screen.findByTestId("secret-paste-info");
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}#1 · 12 行`));
+		await send();
+		const msg = framesOf("prompt")[0]?.message as string;
+		expect(msg).toContain("TOKEN= @s:e-abc123");
+		expect(msg).not.toContain(GH);
+	});
+});
+
+describe("主动插入密钥", () => {
+	it("/secret 打开掩码输入对话框，确认后在输入框插入密钥占位", async () => {
+		mount();
+		fireEvent.change(box(), { target: { value: "/secret" } });
+		await send();
+		const input = (await screen.findByTestId(
+			"secret-dialog-value",
+		)) as HTMLInputElement;
+		expect(input.type).toBe("password");
+		expect(input.autocomplete).toBe("off");
+		fireEvent.change(input, { target: { value: "s3cr3t-value" } });
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		expect(posts[0]?.body).toMatchObject({
+			value: "s3cr3t-value",
+			scope: "thread",
+		});
+		await waitFor(() => expect(box().value).toBe(`${GLYPH.secret}#1 `));
+	});
+
+	it("选中文字后 Ctrl+Shift+K：预填选中的值，确认后选区换成占位", async () => {
+		mount();
+		fireEvent.change(box(), {
+			target: { value: "密码是 hunter2hunter2 记住" },
+		});
+		box().setSelectionRange(4, 18);
+		fireEvent.keyDown(box(), { key: "K", ctrlKey: true, shiftKey: true });
+		const input = (await screen.findByTestId(
+			"secret-dialog-value",
+		)) as HTMLInputElement;
+		expect(input.value).toBe("hunter2hunter2");
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() =>
+			expect(box().value).toBe(`密码是 ${GLYPH.secret}#1 记住`),
+		);
+	});
+});
+
+describe("发送失败", () => {
+	it("草稿连同占位表放回，再发一次仍展开成原文", async () => {
+		let fail = true;
+		cmd.mockImplementation((_tid: string, f: { type: string }) => {
+			if (f.type !== "prompt") return new Promise(() => undefined);
+			if (fail) {
+				fail = false;
+				return Promise.reject(new Error("发送失败"));
+			}
+			return Promise.resolve({});
+		});
+		getThreadStore(A).setState({ agentStatus: "starting", lastSeq: 1 });
+		mount();
+		paste(lines(11));
+		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
+		await send();
+		await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+		expect(box().value).toBe(`${GLYPH.paste}#1 · 11 行`);
+		await send();
+		expect(framesOf("prompt").map((f) => f.message)).toEqual([
+			lines(11).replace(/\r\n/g, "\n"),
+			lines(11).replace(/\r\n/g, "\n"),
+		]);
+	});
+});

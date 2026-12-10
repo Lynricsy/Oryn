@@ -102,6 +102,20 @@ const fetchMock = vi.fn(
 					{ thread: { ...THREAD, kind: "work" } },
 					{ status: 201 },
 				);
+			if (url.pathname === "/api/v1/chat-secrets")
+				return Response.json(
+					{
+						secret: {
+							id: "e-home01",
+							scope: "thread",
+							length: 14,
+							createdAt: 1,
+							updatedAt: 1,
+						},
+						reused: false,
+					},
+					{ status: 201 },
+				);
 		}
 		if (url.pathname === "/api/v1/providers")
 			return Response.json(providerList);
@@ -718,5 +732,59 @@ describe("首页 # 引用", () => {
 			projectId: "prj_b",
 			prompt: expect.stringContaining("issue://acme/widgets/7"),
 		});
+	});
+});
+
+describe("首页输入框的占位与密钥", () => {
+	const lines = (n: number) =>
+		Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+
+	it("长粘贴折叠成占位，新建线程的提示词是展开后的原文", async () => {
+		renderHome();
+		const notHandled = fireEvent.paste(prompt(), {
+			clipboardData: { getData: () => lines(12), files: [] },
+		});
+		expect(notHandled).toBe(false);
+		await waitFor(() =>
+			expect(prompt().value).toBe(`${GLYPH.paste}#1 · 12 行`),
+		);
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1),
+		);
+		expect(posts[0]?.body).toMatchObject({ prompt: lines(12) });
+	});
+
+	it("选中文字 Ctrl+Shift+K 转成密钥（还没有线程：不带 threadId），提示词里是 @s:<id>", async () => {
+		renderHome();
+		fireEvent.change(prompt(), { target: { value: "部署用 hunter2hunter2" } });
+		prompt().setSelectionRange(4, 18);
+		fireEvent.keyDown(prompt(), { key: "k", ctrlKey: true, shiftKey: true });
+		const input = (await screen.findByTestId(
+			"secret-dialog-value",
+		)) as HTMLInputElement;
+		expect(input.value).toBe("hunter2hunter2");
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() =>
+			expect(prompt().value).toBe(`部署用 ${GLYPH.secret}#1 `),
+		);
+		expect(posts[0]).toEqual({
+			path: "/api/v1/chat-secrets",
+			body: { value: "hunter2hunter2", scope: "thread" },
+		});
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() =>
+			expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(1),
+		);
+		expect(posts[1]?.body).toMatchObject({ prompt: "部署用 @s:e-home01" });
+	});
+
+	it("回形针菜单里有「插入密钥…」", async () => {
+		renderHome();
+		fireEvent.click(screen.getByTestId("attach-menu"));
+		fireEvent.click(screen.getByTestId("attach-insert-secret"));
+		expect(await screen.findByTestId("secret-dialog-value")).toBeTruthy();
 	});
 });

@@ -180,7 +180,8 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		const text = hostRef.current.get().text;
 		if (a && text === a.snapshot) return [a.start, a.end];
 		const el = hostRef.current.inputRef.current;
-		if (el && document.activeElement === el)
+		// 输入框的值还没跟上草稿（同一轮里刚换过正文）时它的选区不可信，插在末尾
+		if (el && document.activeElement === el && el.value === text)
 			return [el.selectionStart, el.selectionEnd];
 		return [text.length, text.length];
 	};

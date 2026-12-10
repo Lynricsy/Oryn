@@ -231,13 +231,6 @@ export const Composer = memo(function Composer({
 		const files = takeComposerFiles(threadId);
 		if (canAttach) void addFiles(files);
 	}, [pendingFiles, threadId, canAttach, addFiles]);
-	// 回退（rewind）带回 / 撤销时去掉的附件
-	const pendingRestores = useComposerPendingRestores(threadId);
-	const applyRestore = att.applyRestore;
-	useEffect(() => {
-		if (pendingRestores.length === 0) return;
-		for (const op of takeComposerRestores(threadId)) applyRestore(op);
-	}, [pendingRestores, threadId, applyRestore]);
 	const menu = useCommandMenu(
 		threadId,
 		text,
@@ -405,6 +398,14 @@ export const Composer = memo(function Composer({
 		});
 		ref.current?.focus();
 	}, [editorText]);
+	// 回退（rewind）带回 / 撤销时去掉的附件。排在 editorText 之后：回退同时换正文与放回附件，
+	// 附件占位要插进换过的正文里
+	const pendingRestores = useComposerPendingRestores(threadId);
+	const applyRestore = att.applyRestore;
+	useEffect(() => {
+		if (pendingRestores.length === 0) return;
+		for (const op of takeComposerRestores(threadId)) applyRestore(op);
+	}, [pendingRestores, threadId, applyRestore]);
 
 	// 新的引用回复：光标放到回复处（正文末尾）。重新挂载时 store 里仍是同一份引用，不重复抢焦点
 	const quoteSeen = useRef(quote);
