@@ -328,7 +328,9 @@ func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame 
 		frames = []apigen.OmpFrame{
 			open,
 			{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
-			{"type": "set_ask_dialog", "enabled": true, "form": true},
+			// 不开 form：Core 发原始 html 帧（图片、内联 SVG 原样保留）。form:true 的 sections 帧把图片换成 alt 文字，
+			// 前端只能从运行中的 ask 工具参数里找回 HTML，经 eval 等间接调用的 ask 就丢图。
+			{"type": "set_ask_dialog", "enabled": true},
 			{"type": "set_subagent_subscription", "level": "progress"},
 		}
 		if terminal {
