@@ -41,7 +41,10 @@ export function AttachmentStrip({
 	}
 	return (
 		<>
-			<ul className="flex flex-wrap gap-2 px-3 pt-3">
+			<ul
+				data-testid="attachment-strip"
+				className="flex flex-wrap gap-2 px-3 pt-3"
+			>
 				{items.map((it) => {
 					const percent = Math.round(it.progress * 100);
 					const busy = it.status === "preparing" || it.status === "uploading";

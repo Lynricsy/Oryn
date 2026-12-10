@@ -3,7 +3,7 @@
  * 附件随命令发出或留在输入区（M6）、/model 选择器、/plan-review 与入口类命令、不可用说明。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import i18n from "../../i18n";
@@ -53,6 +53,11 @@ function mount({ coordinator = false }: { coordinator?: boolean } = {}) {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+}
+
+/** 附件条（输入框镜像层与转录气泡里也有附件名，按附件条查）。 */
+function strip() {
+	return within(screen.getByTestId("attachment-strip"));
 }
 
 function box(): HTMLTextAreaElement {
@@ -106,7 +111,7 @@ async function attachFile() {
 		});
 	});
 	await vi.waitFor(() =>
-		expect(screen.getByText("spec.txt")).toBeInTheDocument(),
+		expect(strip().getByText("spec.txt")).toBeInTheDocument(),
 	);
 }
 
@@ -224,7 +229,7 @@ describe("Composer 斜杠命令", () => {
 		await send("/tan 顺便修 lint");
 		expect(framesOf("tan")).toEqual([{ type: "tan", work: "顺便修 lint" }]);
 		expect(box().value).toBe("");
-		expect(screen.getByText("spec.txt")).toBeInTheDocument();
+		expect(strip().getByText("spec.txt")).toBeInTheDocument();
 		expect(screen.getByRole("status")).toHaveTextContent(
 			i18n.t("slash.attachmentsKept", { name: "/tan" }),
 		);

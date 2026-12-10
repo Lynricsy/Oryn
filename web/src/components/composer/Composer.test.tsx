@@ -5,7 +5,7 @@
  * agent 未就绪时发出的消息立即以「发送中」气泡进转录、输入区清空，失败时草稿放回。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -94,6 +94,11 @@ function wrap(children: ReactNode, path = "/") {
 			<MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
 		</QueryClientProvider>,
 	);
+}
+
+/** 附件条（输入框镜像层与转录气泡里也有附件名，按附件条查）。 */
+function strip() {
+	return within(screen.getByTestId("attachment-strip"));
 }
 
 function box(): HTMLTextAreaElement {
@@ -863,12 +868,12 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 			},
 		]);
 		expect(box().value).toBe("");
-		expect(screen.queryByText("a.txt")).toBeNull();
+		expect(screen.queryByTestId("attachment-strip")).toBeNull();
 		expect(sending()).toHaveLength(1);
 		await act(async () => reject(new Error("agent 启动失败")));
 		expect(sending()).toHaveLength(0);
 		expect(box().value).toBe(`会失败的消息 ${GLYPH.file}\u2009#1 a.txt `);
-		expect(screen.getByText("a.txt")).toBeInTheDocument();
+		expect(strip().getByText("a.txt")).toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent("agent 启动失败");
 	});
 
@@ -983,7 +988,7 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 		back();
 		expect(box().value).toBe(`看看这个文件 ${GLYPH.file}\u2009#1 A.pdf `);
 		expect(screen.getByRole("alert")).toHaveTextContent("orb 唤醒失败");
-		expect(screen.getByText("A.pdf")).toBeInTheDocument();
+		expect(strip().getByText("A.pdf")).toBeInTheDocument();
 		// 放回的仍是本草稿的附件：移除时照常删除上传
 		del.mockClear();
 		fireEvent.click(
@@ -1006,7 +1011,7 @@ describe("发送失败回执在切走之后到达：切回时附件随草稿放�
 		await act(async () => reject(new Error("排队被拒")));
 		back();
 		expect(box().value).toBe(`-> 排队看文件 ${GLYPH.file}\u2009#1 A.pdf `);
-		expect(screen.getByText("A.pdf")).toBeInTheDocument();
+		expect(strip().getByText("A.pdf")).toBeInTheDocument();
 	});
 });
 
@@ -1248,7 +1253,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
 		expect(box().value).toBe(`看文档 ${GLYPH.file}\u2009#1 spec.pdf `);
-		expect(screen.getByText("spec.pdf")).toBeTruthy();
+		expect(strip().getByText("spec.pdf")).toBeTruthy();
 	});
 });
 
