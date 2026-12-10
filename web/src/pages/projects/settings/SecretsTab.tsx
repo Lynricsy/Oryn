@@ -2,6 +2,7 @@
  * 项目设置「密钥与环境变量」（M24 阶段 ④）：本项目的环境变量（可勾「保密」）与 Git 令牌 `git/<主机>/token`（总是保密）。
  * 自上而下：说明、添加表单、条目列表（编辑 / 删除）；列表卡右上角「批量添加」打开粘贴 `.env` 的对话框。
  * 保密条目保存后读不回值：编辑时值留空、必须重新输入；不保密的条目值可见可改。
+ * 最下面是本项目作用域的对话密钥（`@s:`，见 `ChatSecretsCard`）。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,6 +40,7 @@ import {
 import { confirmAction } from "../../../lib/confirm";
 import { ENV_NAME_RE, parseDotenv } from "../../../lib/dotenv";
 import { formatRelative } from "../../../lib/format";
+import { ChatSecretsCard } from "../../settings/ChatSecretsGroup";
 
 type Kind = "env" | "git";
 
@@ -575,6 +577,7 @@ export function SecretsTab({ project }: { project: Project }): ReactNode {
 					onClose={() => setEditing(null)}
 				/>
 			)}
+			<ChatSecretsCard projectId={project.id} />
 			{bulk && (
 				<BulkDialog
 					projectId={project.id}

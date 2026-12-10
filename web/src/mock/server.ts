@@ -47,6 +47,7 @@ import { MockBotImport } from "./bot-import";
 import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
+import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockDesktop } from "./desktop";
 import {
@@ -732,6 +733,14 @@ export class MockServer {
 	/** 访问令牌管理与审计（M38）。 */
 	readonly accessTokens = new MockAccessTokens({
 		projects: () => this.projects,
+	});
+	/** 对话密钥（`@s:`）。 */
+	readonly chatSecrets = new MockChatSecrets({
+		projects: () => this.projects,
+		threadProject: (id) => {
+			const t = this.threads.get(id);
+			return t ? (t.projectId ?? null) : undefined;
+		},
 	});
 	/** 浏览器 Profile 与 orb 桌面（M8）。 */
 	readonly desktop = new MockDesktop({
@@ -1907,6 +1916,8 @@ export class MockServer {
 		if (passkeyRes) return passkeyRes;
 		const tokenRes = await this.accessTokens.handle(req, p, m, url);
 		if (tokenRes) return tokenRes;
+		const chatSecretRes = await this.chatSecrets.handle(req, p, m, url);
+		if (chatSecretRes) return chatSecretRes;
 		const statsRes = await handleStatsFetch(req, p, m, url, {
 			threads: () => [...this.threads.values()],
 			projects: () => this.projects,

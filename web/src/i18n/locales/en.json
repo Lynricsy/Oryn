@@ -820,7 +820,13 @@
 		"synthetic": "injected",
 		"thinking": "Thinking",
 		"thinkingLive": "Thinking…",
-		"you": "You"
+		"you": "You",
+		"chip": {
+			"secret": "secret",
+			"secretTitle": "Secret: the agent sees only a placeholder; the value is never shown here",
+			"lines_one": "{{count}} line",
+			"lines_other": "{{count}} lines"
+		}
 	},
 	"notice": {
 		"notify": "Notice",
@@ -2487,6 +2493,17 @@
 		"more": "More actions for {{name}}",
 		"update": "Update value",
 		"updateTitle": "Update secret {{name}}"
+	},
+	"chatSecrets": {
+		"title": "Chat secrets (@s:)",
+		"intro": "When you paste a secret into the composer you can name and save it, then reference it from the Secrets tab of the @ menu. The agent only ever sees a placeholder; the value stays out of messages and transcripts.",
+		"introProject": "Chat secrets saved for this project only. When you paste a secret into the composer you can name and save it here, then reference it from the Secrets tab of the @ menu.",
+		"empty": "No saved chat secrets yet.",
+		"length_one": "{{count}} character",
+		"length_other": "{{count}} characters",
+		"deleteLabel": "Delete {{id}}",
+		"deleteConfirm": "Delete chat secret {{id}}?",
+		"deleteBody": "Sessions that already used it keep it until their agent restarts; new references to @s:{{id}} will no longer resolve."
 	},
 	"gitIdentity": {
 		"title": "Committer",
