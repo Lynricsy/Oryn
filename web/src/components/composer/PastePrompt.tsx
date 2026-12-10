@@ -20,8 +20,31 @@ type PasteToken = Extract<ComposerToken, { kind: "paste" }>;
 
 export type PasteChoice = "fold" | "wrap" | "file" | "expand";
 
-/** 预览最多这么多行。 */
+/** 面板预览最多这么多行。 */
 const PREVIEW_LINES = 6;
+/** 预览只看原文开头这么多字：几 MB 的单行也不整段进排版（原文照旧用于发送）。 */
+const PREVIEW_CHARS = 2000;
+/** 卡片上的首行预览最多这么多字（再长由 `truncate` 省略）。 */
+const FIRST_LINE_CHARS = 200;
+
+/** 原文开头的有界片段：先截字数再按行切，长度不随原文增长。 */
+function head(text: string): string {
+	return text.length > PREVIEW_CHARS ? text.slice(0, PREVIEW_CHARS) : text;
+}
+
+/** 面板里的预览：前 `PREVIEW_LINES` 行，总长不超过 `PREVIEW_CHARS`。 */
+export function pastePreview(text: string): string {
+	return head(text).split("\n", PREVIEW_LINES).join("\n");
+}
+
+/** 卡片上的首行预览：开头片段里第一个非空行，最多 `FIRST_LINE_CHARS` 字。 */
+export function pasteFirstLine(text: string): string {
+	const line =
+		head(text)
+			.split("\n")
+			.find((l) => l.trim() !== "") ?? "";
+	return line.trim().slice(0, FIRST_LINE_CHARS);
+}
 
 /** 粘贴的大小：多行按行数，单行按字数。 */
 export function pasteSize(text: string, t: TFunction): string {
@@ -48,7 +71,7 @@ export function PastePrompt({
 	const choices: PasteChoice[] = canToFile
 		? ["fold", "wrap", "file", "expand"]
 		: ["fold", "wrap", "expand"];
-	const preview = token.text.split("\n").slice(0, PREVIEW_LINES).join("\n");
+	const preview = pastePreview(token.text);
 	const tone = tokenTone("paste");
 	return (
 		<ComposerPrompt

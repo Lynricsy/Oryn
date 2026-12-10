@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { type ComposerToken, tokenLabel } from "../../lib/composer-tokens";
 import { TOKEN_WEIGHT, tokenTone } from "../../lib/token-style";
 import { Icon } from "../ui/icons";
-import { pasteSize } from "./PastePrompt";
+import { pasteFirstLine, pasteSize } from "./PastePrompt";
 
 type CardToken = Extract<ComposerToken, { kind: "paste" | "secret" }>;
 
@@ -61,9 +61,7 @@ export function TokenCards({
 					</span>
 					{paste ? (
 						<span className="block truncate text-2xs text-faint">
-							{(
-								paste.text.split("\n").find((l) => l.trim() !== "") ?? ""
-							).trim()}
+							{pasteFirstLine(paste.text)}
 						</span>
 					) : (
 						<span

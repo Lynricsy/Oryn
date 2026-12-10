@@ -239,6 +239,19 @@ describe("长文本粘贴", () => {
 		);
 	});
 
+	it("几 MB 的单行：面板与卡片的预览只取开头有界的一段，发送仍是完整原文", async () => {
+		const big = "x".repeat(3_000_000);
+		mount();
+		paste(big);
+		const preview = await screen.findByTestId("paste-prompt-preview");
+		expect(preview.textContent?.length).toBeLessThanOrEqual(2000);
+		expect(
+			screen.getByTestId("paste-card").textContent?.length,
+		).toBeLessThanOrEqual(300);
+		await send();
+		expect(framesOf("prompt")[0]?.message).toBe(big);
+	});
+
 	it("发送方式面板不挡输入与发送：开着时照常打字、回车发出（折叠展开成原文），发出后面板随占位消失", async () => {
 		mount();
 		paste(lines(12));
