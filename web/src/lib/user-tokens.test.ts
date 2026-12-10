@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fileGlyph, GLYPH, modelGlyph } from "./composer-glyphs";
 import { DEFAULT_MENTION_LABELS } from "./mentions";
+import { rememberSentTokens } from "./sent-token-labels";
 import { splitAttBlocks, userSource, userTokens } from "./user-tokens";
 
 /** 记号的 [种类, 原文, 标签]，便于整体比较。 */
@@ -127,6 +128,34 @@ describe("userTokens", () => {
 			"价格 $$ABCD$$ 不是已知的占位",
 		])
 			expect(kinds(text), text).toEqual([]);
+	});
+
+	it("Core 没给显示信息时，用发送时记下的提及标签与一次性密钥编号；Core 给的优先", () => {
+		rememberSentTokens([
+			{
+				kind: "mention",
+				display: `${GLYPH.mentionFile}\u2009修复登录重定向循环`,
+				value: "session://01a25df4-0000-7000-8000-000000000001",
+				category: "chat",
+			},
+			{
+				kind: "secret",
+				display: `${GLYPH.secret}\u2009#3`,
+				id: "e-sent01",
+				n: 3,
+			},
+		]);
+		const text =
+			"参考 session://01a25df4-0000-7000-8000-000000000001 用 @s:e-sent01";
+		expect(kinds(text).map((k) => k[2])).toEqual(["修复登录重定向循环", "#3"]);
+		expect(
+			kinds(text, {
+				mentions: new Map([
+					["session://01a25df4-0000-7000-8000-000000000001", "Core 的标题"],
+				]),
+				secrets: new Map([["e-sent01", { n: 1, ephemeral: true }]]),
+			}).map((k) => k[2]),
+		).toEqual(["Core 的标题", "#1"]);
 	});
 
 	it("本地执行草稿（! / $ 开头）不认提及与模型，密钥照认", () => {

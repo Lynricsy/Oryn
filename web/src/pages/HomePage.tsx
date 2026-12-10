@@ -721,6 +721,8 @@ export function HomePage(): ReactNode {
 				attachmentRefs(att.items),
 			);
 			if (!text && !att.hasFiles) return false;
+			// 转录里认回占位时用输入框里的标签与编号（Core 的 richText 没带时）
+			rememberSentTokens(tokens);
 			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
 			if (
 				started &&

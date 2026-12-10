@@ -19,6 +19,7 @@
 import { fileGlyph, GLYPH, modelGlyph } from "./composer-glyphs";
 import { diffLabel, type MentionLabels } from "./mentions";
 import { modelBrand, shortModelName } from "./model-brand";
+import { sentMentionLabel, sentSecretNumber } from "./sent-token-labels";
 import type { TokenCategory, TokenKind } from "./token-style";
 import { type UserMdSegment, userMarkdown } from "./user-markdown";
 
@@ -272,10 +273,12 @@ export function userTokens(
 		for (const m of text.matchAll(SECRET_RE)) {
 			const id = m[2] ?? "";
 			const info = hints.secrets?.get(id);
+			// 编号：Core 的 richText 给的，没有时用发送时记下的
+			const n = info?.n ?? sentSecretNumber(id);
 			const label =
 				info?.ephemeral || EPHEMERAL_ID_RE.test(id)
-					? info?.n
-						? `#${info.n}`
+					? n
+						? `#${n}`
 						: ""
 					: `#${id}`;
 			add(m.index + (m[1] ?? "").length, `@s:${id}`, "secret", {
@@ -299,7 +302,7 @@ export function userTokens(
 			if (!view) continue;
 			add(m.index + (m[1] ?? "").length, url, "mention", {
 				...view,
-				label: hints.mentions?.get(url) || view.label,
+				label: hints.mentions?.get(url) || sentMentionLabel(url) || view.label,
 				tone: "mention",
 				title: url,
 			});

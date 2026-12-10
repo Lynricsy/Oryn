@@ -65,6 +65,7 @@ import {
 	threadOrbNow,
 } from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
+import { rememberSentTokens } from "../../lib/sent-token-labels";
 import {
 	carriesAttachments,
 	coordinatorAllows,
@@ -833,6 +834,8 @@ export const Composer = memo(function Composer({
 		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
 		const refs = attachmentRefs(sent.items);
 		const expand = (s: string) => expandTokens(s, sent.tokens, refs);
+		// 转录里认回占位时用输入框里的标签与编号（Core 的 richText 没带时）
+		rememberSentTokens(sent.tokens);
 		// 不带走附件的命令（bash、eval、btw、多数斜杠命令）：附件占位展开为空，不指向没发出去的附件
 		const expandBare = (s: string) => expandTokens(s, sent.tokens);
 		// 协调对话没有工作区/Python 内核，且不开放 /btw：这些前缀按原文发送
