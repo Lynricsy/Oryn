@@ -55,6 +55,7 @@ import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { parseTitleCard } from "../../lib/title";
 import { useExpand } from "../../lib/use-expand";
+import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import { patchComposerDraft } from "../../state/composer-drafts";
@@ -775,10 +776,12 @@ function UserMessage({
 }) {
 	const { t, i18n } = useTranslation();
 	const ctx = useTranscriptContext();
-	// 控制面追加的附件块不按原文显示，渲染成附件芯片
-	const { text: withDrafts, attachments } = parseAttachmentBlock(
-		textOfContent(message.content),
+	// Core 的 richText 为准还原原文（线程级密钥在 content 里是空串）；控制面追加的附件块不按原文显示，渲染成附件芯片
+	const source = useMemo(
+		() => userSource(message.richText, textOfContent(message.content)),
+		[message.richText, message.content],
 	);
+	const { text: withDrafts, attachments } = parseAttachmentBlock(source.text);
 	// orynd 追加的改稿块（用户改过的写作块全文，给 agent 读）不按原文显示，渲染成芯片
 	const { text, drafts: draftEdits } = parseDraftEditsBlock(withDrafts);
 	const irc = isRecord(message.parentIrc) ? message.parentIrc : null;
@@ -901,10 +904,12 @@ function UserMessage({
 						>
 							{quoted.quote}
 						</blockquote>
-						{quoted.rest && <UserText text={quoted.rest} />}
+						{quoted.rest && (
+							<UserText text={quoted.rest} hints={source.hints} />
+						)}
 					</>
 				) : (
-					shown && <UserText text={shown} />
+					shown && <UserText text={shown} hints={source.hints} />
 				)}
 				<Images content={message.content} />
 				<DraftEditChips drafts={draftEdits} />
