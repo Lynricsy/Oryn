@@ -569,6 +569,38 @@
 		"notes_other": "{{count}} notices",
 		"draft": "Draft"
 	},
+	"mentions": {
+		"label": "Mention candidates",
+		"scopes": "Mention categories",
+		"hint": "Tab switch category · ↑↓ select · Enter insert · Esc close",
+		"hintTyped": "↑↓ select · Enter / Tab insert · Esc close",
+		"scope": {
+			"files": "Files",
+			"models": "Models",
+			"chat": "Chat",
+			"git": "Git",
+			"mcp": "MCP",
+			"ssh": "SSH",
+			"secrets": "Secrets"
+		},
+		"loading": "Searching…",
+		"empty": "No matches",
+		"noSecrets": "No saved secrets yet",
+		"needsThread": "Available once you are in a thread",
+		"homeHint": "Files, models and more are available in a thread; press Tab for Secrets",
+		"createSecret": "New secret…",
+		"createSecretNamed": "New secret named “{{name}}”…",
+		"secretScope": {
+			"global": "Global",
+			"project": "This project",
+			"thread": "This thread"
+		},
+		"diff": {
+			"uncommitted": "Uncommitted",
+			"staged": "Staged",
+			"vs": "vs {{base}}"
+		}
+	},
 	"composer": {
 		"abort": "Interrupt",
 		"abortBash": "Abort bash",

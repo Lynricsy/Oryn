@@ -1,0 +1,447 @@
+/**
+ * `@` 提及调色板的纯逻辑（无 I/O）：触发词解析、作用域（scope）、Core 候选 → 列表行 / 输入框占位描述的映射、
+ * 各作用域下的列表组装。界面与数据获取在 `components/composer/MentionMenu.tsx`。
+ *
+ * 对照 omp `autocomplete/mentions/{parse,scopes,style}.ts`：
+ * - 作用域栏 Files / Models / Chat / Git / MCP / SSH / Secrets，顺序即 Tab 轮换顺序；
+ * - Files 是裸 `@查询`（没有命名空间，靠调色板「钉住」），其它作用域是 `@m:` / `@chat:` / `@git:` / `@mcp:` / `@ssh:` / `@s:`；
+ * - 语法本身也能落进某个作用域：`@"…`、`@./`、`@../`、`@~/`、`@/`、`@C:\` 是 Files，`@#12` 是 Git。
+ *
+ * 触发边界（同 `RefMenu` 的 `#` 规则）：`@` 须在行首、空白、`"` `'` `` ` `` `(` `<` `=` 之后，或紧跟非 ASCII 字符
+ * （中文里不用先敲空格）；`a@b.com`、`foo/@bar`、`user@host` 不算。`@` 之后到光标不能有空白、`@` 与引号
+ * （`@"带空格的路径` 例外：未闭合的双引号里可以有空格）。只看光标所在行。
+ */
+import { GLYPH, modelGlyph } from "./composer-glyphs";
+import type { MentionTokenSpec } from "./composer-tokens";
+import { modelBrand, shortModelName } from "./model-brand";
+import type { TokenCategory } from "./token-style";
+
+/** Core `get_mention_candidates` 的一条候选（`group` 即 omp 的提及类别）。 */
+export interface MentionCandidate {
+	value: string;
+	label: string;
+	description?: string;
+	group: string;
+}
+
+/** 作用域栏上的一个作用域。 */
+export type MentionScopeId =
+	| "files"
+	| "models"
+	| "chat"
+	| "git"
+	| "mcp"
+	| "ssh"
+	| "secrets";
+
+export interface MentionScopeDef {
+	id: MentionScopeId;
+	/** 草稿里的 `@<namespace>:`；Files 没有 */
+	namespace?: string;
+	category: TokenCategory;
+	glyph: string;
+}
+
+/** 全部作用域，顺序即 Tab 轮换顺序（同 omp `MENTION_SCOPES`）。 */
+export const MENTION_SCOPES: readonly MentionScopeDef[] = [
+	{ id: "files", category: "files", glyph: GLYPH.mentionFile },
+	{ id: "models", namespace: "m", category: "models", glyph: GLYPH.model },
+	{ id: "chat", namespace: "chat", category: "chat", glyph: GLYPH.session },
+	{ id: "git", namespace: "git", category: "vcs", glyph: GLYPH.branch },
+	{ id: "mcp", namespace: "mcp", category: "mcp", glyph: GLYPH.mcp },
+	{ id: "ssh", namespace: "ssh", category: "ssh", glyph: GLYPH.ssh },
+	{ id: "secrets", namespace: "s", category: "secrets", glyph: GLYPH.secret },
+];
+
+const SCOPE_BY_ID = new Map(MENTION_SCOPES.map((s) => [s.id, s]));
+const SCOPE_BY_NAMESPACE = new Map(
+	MENTION_SCOPES.filter((s) => s.namespace).map((s) => [s.namespace, s]),
+);
+const SCOPE_BY_CATEGORY = new Map(MENTION_SCOPES.map((s) => [s.category, s]));
+
+export function mentionScope(id: MentionScopeId): MentionScopeDef {
+	return SCOPE_BY_ID.get(id) as MentionScopeDef;
+}
+
+/** 认得的类别；Core 将来新增的类别按文件处理（只影响图标与颜色）。 */
+export function mentionCategory(group: string): TokenCategory {
+	return SCOPE_BY_CATEGORY.has(group as TokenCategory)
+		? (group as TokenCategory)
+		: "files";
+}
+
+/** 光标前正在输入的 `@` 提及。 */
+export interface MentionTrigger {
+	/** `@` 的位置 */
+	start: number;
+	/** 光标位置（替换范围是 `[start, end)`） */
+	end: number;
+	/** `@` 到光标的原文，即发给 Core 的 token */
+	raw: string;
+	/** `@<namespace>:` 的 namespace（小写） */
+	namespace?: string;
+	/** 命名空间之后输入的部分（`@m:opus` → `opus`，`@src` → `src`） */
+	typed: string;
+	/** 语法本身指明的作用域（命名空间、路径语法、`@#`）；裸 `@查询` 没有 */
+	scope?: MentionScopeId;
+}
+
+const UNQUOTED_RE = /(?:^|[^\x21-\x7e]|["'`(<=])@([^\s@"'`]{0,200})$/;
+const QUOTED_RE = /(?:^|[^\x21-\x7e]|['`(<=])@("[^"\n]{0,200})$/;
+const EXPLICIT_PATH_RE = /^(?:\.{0,2}\/|~\/|[A-Za-z]:[\\/])/;
+
+/** 光标前的 `@` 提及（规则见文件头）；没有时返回 null。 */
+export function mentionTrigger(
+	text: string,
+	caret: number,
+): MentionTrigger | null {
+	const before = text.slice(0, caret);
+	const m = UNQUOTED_RE.exec(before) ?? QUOTED_RE.exec(before);
+	if (!m) return null;
+	const body = m[1] ?? "";
+	const start = caret - body.length - 1;
+	const out: MentionTrigger = {
+		start,
+		end: caret,
+		raw: `@${body}`,
+		typed: body,
+	};
+	const colon = body.indexOf(":");
+	const ns = colon > 0 ? body.slice(0, colon).toLowerCase() : "";
+	const def = SCOPE_BY_NAMESPACE.get(ns);
+	if (def) {
+		out.namespace = ns;
+		out.typed = body.slice(colon + 1);
+		out.scope = def.id;
+	} else if (body.startsWith('"') || EXPLICIT_PATH_RE.test(body)) {
+		out.scope = "files";
+	} else if (body.startsWith("#")) {
+		out.scope = "git";
+	}
+	return out;
+}
+
+/** 作用域 `scope`（undefined：不限）下输入了 `typed` 的提及在草稿里的写法。 */
+export function mentionScopeToken(
+	scope: MentionScopeId | undefined,
+	typed: string,
+): string {
+	const ns = scope && SCOPE_BY_ID.get(scope)?.namespace;
+	return ns ? `@${ns}:${typed}` : `@${typed}`;
+}
+
+/** Tab（`step` 1）/ Shift+Tab（-1）的下一个作用域：不限时 Tab 进第一个、Shift+Tab 进最后一个，两端回绕。 */
+export function nextMentionScope(
+	scope: MentionScopeId | undefined,
+	step: 1 | -1,
+): MentionScopeId {
+	const n = MENTION_SCOPES.length;
+	const at = MENTION_SCOPES.findIndex((s) => s.id === scope);
+	const next = at === -1 ? (step === 1 ? 0 : n - 1) : (at + step + n) % n;
+	return (MENTION_SCOPES[next] as MentionScopeDef).id;
+}
+
+/** 占位标签里需要翻译的几个短语（缺省英文；调用方传 i18n 文案）。 */
+export interface MentionLabels {
+	uncommitted: string;
+	staged: string;
+	diffVs: (base: string) => string;
+}
+
+const DEFAULT_LABELS: MentionLabels = {
+	uncommitted: "uncommitted",
+	staged: "staged",
+	diffVs: (base) => `vs ${base}`,
+};
+
+const LABEL_MAX = 28;
+const PATH_MAX = 40;
+
+function clip(s: string, max = LABEL_MAX): string {
+	const one = s.replace(/\s+/g, " ").trim();
+	return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+/** 候选 value 去掉 Core 补的尾随空格。 */
+export function candidateValue(c: MentionCandidate): string {
+	return c.value.replace(/\s+$/, "");
+}
+
+/** 目录候选：选中后不插占位，而是把查询换成它继续浏览。 */
+export function isDirectoryCandidate(c: MentionCandidate): boolean {
+	return c.group === "files" && candidateValue(c).endsWith("/");
+}
+
+/** `@m:` 这类跳转行（Core 在不限作用域的混排里给出）：选中即切到该作用域。 */
+export function shortcutScope(c: MentionCandidate): MentionScopeId | null {
+	const m = /^@([a-z]+):$/.exec(candidateValue(c));
+	return (m && SCOPE_BY_NAMESPACE.get(m[1] ?? "")?.id) || null;
+}
+
+/** 文件候选的相对路径（去掉 `@` 与引号；保留 `:行号`）。 */
+function filePath(value: string): string {
+	return value.replace(/^@/, "").replace(/^"|"$/g, "");
+}
+
+/** 模型候选：选择器、厂商、显示名与修饰（思考级别、速度）。 */
+function modelParts(c: MentionCandidate): {
+	selector: string;
+	provider: string;
+	name: string;
+	mods: string[];
+} {
+	const selector = candidateValue(c).replace(/^\^/, "");
+	const slash = selector.indexOf("/");
+	const provider = slash > 0 ? selector.slice(0, slash) : "";
+	const rest = slash > 0 ? selector.slice(slash + 1) : selector;
+	// Core 的 description 是 `显示名 · high · fast`（modelMentionName）
+	const desc = c.description?.split(" · ").map((s) => s.trim()) ?? [];
+	if (desc[0])
+		return { selector, provider, name: desc[0], mods: desc.slice(1) };
+	const [id = rest, ...mods] = rest.split(":");
+	return { selector, provider, name: id, mods };
+}
+
+function vcsSpec(
+	value: string,
+	c: MentionCandidate,
+	labels: MentionLabels,
+): { glyph: string; label: string } {
+	const git = /^git:\/\/(branch|commit|tag|diff)(?:\/(.+))?$/.exec(value);
+	if (git) {
+		const [, kind, arg = ""] = git;
+		if (kind === "branch") return { glyph: GLYPH.branch, label: clip(arg) };
+		if (kind === "commit")
+			return { glyph: GLYPH.commit, label: arg.slice(0, 12) };
+		if (kind === "tag") return { glyph: GLYPH.tag, label: clip(arg) };
+		if (arg === "") return { glyph: GLYPH.diff, label: labels.uncommitted };
+		if (arg === "staged") return { glyph: GLYPH.diff, label: labels.staged };
+		return { glyph: GLYPH.diff, label: clip(labels.diffVs(arg)) };
+	}
+	const gh = /^(pr|issue):\/\/(?:.*\/)?(\d+)$/.exec(value);
+	if (gh)
+		return {
+			glyph: gh[1] === "pr" ? GLYPH.pr : GLYPH.issue,
+			label: `#${gh[2]}`,
+		};
+	return { glyph: GLYPH.branch, label: clip(c.label) };
+}
+
+/** 候选 → 输入框占位描述（每个类别的字形与短标签规则见各分支）。 */
+export function mentionTokenSpec(
+	c: MentionCandidate,
+	labels: MentionLabels = DEFAULT_LABELS,
+): MentionTokenSpec {
+	const value = candidateValue(c);
+	const category = mentionCategory(c.group);
+	const spec = (glyph: string, label: string): MentionTokenSpec => ({
+		kind: "mention",
+		glyph,
+		label,
+		value,
+		category,
+	});
+	switch (category) {
+		case "files": {
+			// 相对路径够短就写全，太长只留文件名（行号后缀随文件名保留）
+			const path = filePath(value);
+			const dir = path.endsWith("/");
+			const trimmed = path.replace(/\/$/, "");
+			const label =
+				path.length <= PATH_MAX
+					? path
+					: `${trimmed.slice(trimmed.lastIndexOf("/") + 1)}${dir ? "/" : ""}`;
+			return spec(dir ? GLYPH.folder : GLYPH.mentionFile, label);
+		}
+		case "models": {
+			const { selector, provider, name, mods } = modelParts(c);
+			const brand = modelBrand(selector, provider);
+			const short = shortModelName(name, brand);
+			return spec(
+				modelGlyph(selector, provider),
+				[clip(short, 24), ...mods].join(" · "),
+			);
+		}
+		case "chat":
+			return spec(
+				value.startsWith("agent://") ? GLYPH.agent : GLYPH.session,
+				clip(c.label),
+			);
+		case "vcs": {
+			const v = vcsSpec(value, c, labels);
+			return spec(v.glyph, v.label);
+		}
+		case "mcp":
+			return spec(GLYPH.mcp, clip(c.label));
+		case "ssh": {
+			const host = /^ssh:\/\/([^/]+)/.exec(value)?.[1];
+			let name = c.label;
+			if (host) {
+				try {
+					name = decodeURIComponent(host);
+				} catch {
+					name = host;
+				}
+			}
+			return spec(GLYPH.ssh, clip(name));
+		}
+		case "secrets":
+			return spec(GLYPH.secret, value.replace(/^@s:/, ""));
+	}
+}
+
+/** 菜单里一行候选的展示：字形、主标题、灰色补充说明、是否等宽。 */
+export interface MentionRowView {
+	glyph: string;
+	title: string;
+	detail?: string;
+	mono: boolean;
+	category: TokenCategory;
+}
+
+export function mentionRowView(c: MentionCandidate): MentionRowView {
+	const token = mentionTokenSpec(c);
+	const category = token.category;
+	if (category === "files") {
+		const path = filePath(token.value).replace(/\/$/, "");
+		const slash = path.lastIndexOf("/");
+		return {
+			glyph: token.glyph,
+			title: c.label,
+			detail: slash > 0 ? path.slice(0, slash) : undefined,
+			mono: true,
+			category,
+		};
+	}
+	if (category === "models") {
+		const { selector, name, mods } = modelParts(c);
+		return {
+			glyph: token.glyph,
+			title: [name, ...mods].join(" · "),
+			detail: selector,
+			mono: false,
+			category,
+		};
+	}
+	return {
+		glyph: token.glyph,
+		title: c.label,
+		detail: c.description || undefined,
+		mono: category !== "chat" && category !== "mcp",
+		category,
+	};
+}
+
+/** Oryn 的对话密钥（`GET /api/v1/chat-secrets`，不含值）中调色板用到的字段。 */
+export interface MentionSecret {
+	id: string;
+	scope: string;
+	label?: string;
+	updatedAt: number;
+}
+
+/** 密钥 → 候选（value `@s:<id>`）；`describe` 给出灰色说明（种类、作用域）。 */
+export function secretCandidate<T extends MentionSecret>(
+	s: T,
+	describe: (s: T) => string | undefined,
+): MentionCandidate {
+	return {
+		value: `@s:${s.id}`,
+		label: s.id,
+		description: describe(s),
+		group: "secrets",
+	};
+}
+
+/** 按输入过滤密钥：id 或种类名包含查询（不区分大小写），id 前缀命中的排前，其余保持原顺序（接口按更新时间降序）。 */
+export function filterSecrets<T extends MentionSecret>(
+	secrets: readonly T[],
+	typed: string,
+): T[] {
+	const q = typed.trim().toLowerCase();
+	if (!q) return [...secrets];
+	const hit = secrets.filter(
+		(s) =>
+			s.id.toLowerCase().includes(q) ||
+			(s.label ?? "").toLowerCase().includes(q),
+	);
+	return [
+		...hit.filter((s) => s.id.toLowerCase().startsWith(q)),
+		...hit.filter((s) => !s.id.toLowerCase().startsWith(q)),
+	];
+}
+
+/** 列表的一项：候选，或 Secrets 作用域顶部固定的「新建密钥…」。 */
+export type MentionEntry =
+	| { kind: "candidate"; key: string; candidate: MentionCandidate }
+	| { kind: "create"; key: string; nameHint?: string };
+
+/** 不限作用域、线程里混排时最多附几条密钥（Core 不知道 Oryn 的密钥）。 */
+export const MIXED_SECRET_CAP = 3;
+
+/** 当前作用域需要哪些数据源。 */
+export function mentionSources(o: {
+	inThread: boolean;
+	scope: MentionScopeId | undefined;
+	typed: string;
+}): { core: boolean; secrets: boolean } {
+	if (o.scope === "secrets") return { core: false, secrets: true };
+	if (!o.inThread) return { core: false, secrets: o.scope === undefined };
+	return {
+		core: true,
+		secrets: o.scope === undefined && o.typed.trim() !== "",
+	};
+}
+
+/**
+ * 组装列表：
+ * - Secrets 作用域：顶部固定「新建密钥…」（`canCreate` 时），其下是匹配的密钥；
+ * - 线程里其它作用域：Core 候选（Files 作用域只留文件类，Core 对非空的裸 `@查询` 会混排）；
+ *   不限作用域且有输入时再附最多 {@link MIXED_SECRET_CAP} 条匹配的密钥；
+ * - 首页（不在线程里）：不限作用域列匹配的密钥，其它作用域为空（界面提示「进入线程后可用」）。
+ */
+export function buildMentionEntries(o: {
+	inThread: boolean;
+	scope: MentionScopeId | undefined;
+	typed: string;
+	core: readonly MentionCandidate[] | undefined;
+	secrets: readonly MentionCandidate[] | undefined;
+	canCreate: boolean;
+}): MentionEntry[] {
+	const out: MentionEntry[] = [];
+	const cand = (c: MentionCandidate): MentionEntry => ({
+		kind: "candidate",
+		key: `${c.group}:${c.value}`,
+		candidate: c,
+	});
+	if (o.scope === "secrets") {
+		if (o.canCreate) {
+			const hint = o.typed.trim();
+			out.push({
+				kind: "create",
+				key: "create-secret",
+				...(hint ? { nameHint: hint } : {}),
+			});
+		}
+		for (const s of o.secrets ?? []) out.push(cand(s));
+		return out;
+	}
+	if (!o.inThread) {
+		if (o.scope === undefined)
+			for (const s of o.secrets ?? []) out.push(cand(s));
+		return out;
+	}
+	const want = o.scope && mentionScope(o.scope).category;
+	const seen = new Set<string>();
+	for (const c of o.core ?? []) {
+		if (want && mentionCategory(c.group) !== want) continue;
+		const e = cand(c);
+		if (seen.has(e.key)) continue;
+		seen.add(e.key);
+		out.push(e);
+	}
+	if (o.scope === undefined && o.typed.trim() !== "")
+		for (const s of (o.secrets ?? []).slice(0, MIXED_SECRET_CAP))
+			out.push(cand(s));
+	return out;
+}

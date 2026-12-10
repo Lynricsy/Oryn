@@ -1,0 +1,336 @@
+/**
+ * `@` 提及调色板的交互：线程里向 Core 要候选并插入占位；过期（防抖 / 在途）查询的结果不可选；
+ * 空查询时 Tab 轮换作用域、Backspace 退回不限；目录选中后继续浏览；首页只有 Secrets（含「新建密钥…」）；Esc 只关菜单。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "../../i18n";
+import { GLYPH } from "../../lib/composer-glyphs";
+import type { MentionTokenSpec } from "../../lib/composer-tokens";
+import { useMentionMenu } from "./MentionMenu";
+
+const { cmd, getSecrets } = vi.hoisted(() => ({
+	cmd: vi.fn(),
+	getSecrets: vi.fn(),
+}));
+vi.mock("../../realtime/socket", () => ({
+	realtime: { cmd: (...args: unknown[]) => cmd(...args) },
+}));
+vi.mock("../../api/client", () => ({
+	api: { GET: (...args: unknown[]) => getSecrets(...args) },
+	unwrap: async (p: Promise<{ data: unknown }>) => (await p).data,
+}));
+
+const T = "T-0193a1b2-0000-7000-8000-00000000me01";
+
+type Inserted = {
+	token: MentionTokenSpec;
+	range: { start: number; end: number };
+};
+
+function Harness({
+	threadId,
+	initial,
+	onInsert,
+	onCreateSecret,
+}: {
+	threadId?: string;
+	initial: string;
+	onInsert: (i: Inserted) => void;
+	onCreateSecret?: (hint?: string) => void;
+}) {
+	const [state, setState] = useState({ text: initial, caret: initial.length });
+	const replace = (start: number, end: number, s: string) =>
+		setState(({ text }) => ({
+			text: text.slice(0, start) + s + text.slice(end),
+			caret: start + s.length,
+		}));
+	const mention = useMentionMenu({
+		threadId,
+		projectId: "prj_1",
+		text: state.text,
+		caret: state.caret,
+		insertToken: (token, range) => {
+			onInsert({ token, range });
+			replace(range.start, range.end, `${token.glyph}${token.label} `);
+		},
+		replaceRange: replace,
+		onCreateSecret,
+	});
+	return (
+		<div className="relative">
+			<textarea
+				aria-label="input"
+				value={state.text}
+				onChange={(e) =>
+					setState({
+						text: e.target.value,
+						caret: e.target.selectionStart ?? e.target.value.length,
+					})
+				}
+				onKeyDown={(e) => {
+					mention.onKeyDown(e);
+				}}
+			/>
+			{mention.element}
+		</div>
+	);
+}
+
+function setup(props: Omit<Parameters<typeof Harness>[0], "onInsert">) {
+	const onInsert = vi.fn<(i: Inserted) => void>();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	render(
+		<QueryClientProvider client={client}>
+			<Harness {...props} onInsert={onInsert} />
+		</QueryClientProvider>,
+	);
+	const input = screen.getByLabelText("input") as HTMLTextAreaElement;
+	const type = (text: string) =>
+		fireEvent.change(input, {
+			target: { value: text, selectionStart: text.length },
+		});
+	const key = (k: string, init: Partial<KeyboardEventInit> = {}) =>
+		fireEvent.keyDown(input, { key: k, ...init });
+	return { input, onInsert, type, key };
+}
+
+const items = (...values: [string, string, string?][]) => ({
+	items: values.map(([group, value, label]) => ({
+		group,
+		value,
+		label: label ?? value,
+	})),
+});
+
+beforeEach(async () => {
+	await i18n.changeLanguage("zh-CN");
+	cmd.mockReset();
+	getSecrets.mockReset();
+	getSecrets.mockResolvedValue({
+		data: {
+			secrets: [
+				{
+					id: "github-token",
+					scope: "global",
+					label: "GitHub token",
+					length: 40,
+					createdAt: 1,
+					updatedAt: 2,
+				},
+			],
+		},
+	});
+});
+afterEach(() => vi.useRealTimers());
+
+const option = (key: string) =>
+	document.querySelector<HTMLElement>(`[data-mention="${key}"]`);
+
+describe("useMentionMenu（线程）", () => {
+	it("向 Core 要当前 token 的候选，Enter 把 @查询 换成文件占位", async () => {
+		cmd.mockResolvedValue(items(["files", "@src/app.ts ", "app.ts"]));
+		const { onInsert, type, key, input } = setup({ threadId: T, initial: "" });
+		type("看 @app");
+		await waitFor(() =>
+			expect(option("files:@src/app.ts ")?.getAttribute("aria-selected")).toBe(
+				"true",
+			),
+		);
+		expect(cmd).toHaveBeenCalledWith(T, {
+			type: "get_mention_candidates",
+			token: "@app",
+		});
+		key("Enter");
+		expect(onInsert).toHaveBeenCalledWith({
+			token: {
+				kind: "mention",
+				glyph: GLYPH.mentionFile,
+				label: "src/app.ts",
+				value: "@src/app.ts",
+				category: "files",
+			},
+			range: { start: 2, end: 6 },
+		});
+		expect(input.value).toBe(`看 ${GLYPH.mentionFile}src/app.ts `);
+		expect(screen.queryByTestId("mention-menu")).toBeNull();
+	});
+
+	it("上一次查询的结果在新查询返回前不可选", async () => {
+		// tsconfig 的 lib 没有 Promise.withResolvers，只能用构造器拿到 resolve
+		let release: (v: unknown) => void = () => undefined;
+		const pendingApp = new Promise((r) => {
+			release = r;
+		});
+		cmd.mockImplementation((_t: string, f: { token: string }) =>
+			f.token === "@ap"
+				? Promise.resolve(items(["files", "@ap.ts ", "ap.ts"]))
+				: pendingApp,
+		);
+		const { onInsert, type, key } = setup({ threadId: T, initial: "" });
+		type("@ap");
+		await waitFor(() => expect(option("files:@ap.ts ")).not.toBeNull());
+		type("@app");
+		// 防抖中与请求在途时：旧结果变淡、不可选，Enter 被吞掉
+		key("Enter");
+		expect(option("files:@ap.ts ")?.getAttribute("aria-disabled")).toBe("true");
+		await waitFor(() =>
+			expect(cmd).toHaveBeenCalledWith(T, {
+				type: "get_mention_candidates",
+				token: "@app",
+			}),
+		);
+		key("Enter");
+		key("Tab");
+		expect(onInsert).not.toHaveBeenCalled();
+		await act(async () => release(items(["files", "@app.ts ", "app.ts"])));
+		await waitFor(() =>
+			expect(option("files:@app.ts ")?.getAttribute("aria-disabled")).toBe(
+				"false",
+			),
+		);
+		key("Enter");
+		expect(onInsert.mock.calls[0]?.[0].token.value).toBe("@app.ts");
+	});
+
+	it("空查询时 Tab 轮换作用域并改写记号，Backspace 退回不限", async () => {
+		cmd.mockResolvedValue(items(["files", "@a.ts ", "a.ts"]));
+		const { input, type, key } = setup({ threadId: T, initial: "" });
+		type("@");
+		await screen.findByTestId("mention-menu");
+		const selected = () =>
+			document
+				.querySelector('[role=tab][aria-selected="true"]')
+				?.getAttribute("data-scope");
+		expect(selected()).toBeUndefined();
+		key("Tab");
+		expect(input.value).toBe("@");
+		expect(selected()).toBe("files");
+		key("Tab");
+		expect(input.value).toBe("@m:");
+		expect(selected()).toBe("models");
+		key("Tab", { shiftKey: true });
+		expect(input.value).toBe("@");
+		expect(selected()).toBe("files");
+		key("Tab", { shiftKey: true });
+		expect(input.value).toBe("@s:");
+		key("Backspace");
+		expect(input.value).toBe("@");
+		expect(selected()).toBeUndefined();
+		// 有输入后 Tab 不再切作用域
+		type("@a");
+		await waitFor(() =>
+			expect(option("files:@a.ts ")?.getAttribute("aria-disabled")).toBe(
+				"false",
+			),
+		);
+		key("Tab");
+		expect(input.value).toBe(`${GLYPH.mentionFile}a.ts `);
+	});
+
+	it("目录候选不插占位，把查询换成目录继续浏览；跳转行切作用域", async () => {
+		cmd.mockImplementation((_t: string, f: { token: string }) =>
+			Promise.resolve(
+				f.token === "@sr"
+					? items(["files", "@src/", "src/"], ["models", "@m:", "Models"])
+					: items(),
+			),
+		);
+		const { input, onInsert, type, key } = setup({ threadId: T, initial: "" });
+		type("@sr");
+		await waitFor(() =>
+			expect(option("files:@src/")?.getAttribute("aria-disabled")).toBe(
+				"false",
+			),
+		);
+		key("Enter");
+		expect(input.value).toBe("@src/");
+		expect(onInsert).not.toHaveBeenCalled();
+		await waitFor(() =>
+			expect(cmd).toHaveBeenCalledWith(T, {
+				type: "get_mention_candidates",
+				token: "@src/",
+			}),
+		);
+		type("@sr");
+		await waitFor(() =>
+			expect(option("models:@m:")?.getAttribute("aria-disabled")).toBe("false"),
+		);
+		key("ArrowDown");
+		key("Enter");
+		expect(input.value).toBe("@m:");
+	});
+
+	it("Esc 只关菜单，文本再变化后重新打开", async () => {
+		cmd.mockResolvedValue(items());
+		const { input, type, key } = setup({ threadId: T, initial: "" });
+		type("@x");
+		await screen.findByTestId("mention-menu");
+		key("Escape");
+		expect(screen.queryByTestId("mention-menu")).toBeNull();
+		expect(input.value).toBe("@x");
+		type("@xy");
+		expect(screen.getByTestId("mention-menu")).toBeTruthy();
+	});
+});
+
+describe("useMentionMenu（首页）", () => {
+	it("只有 Secrets 可用：其它作用域提示进入线程后可用，不调 Core", async () => {
+		const { type, key } = setup({ initial: "" });
+		type("@");
+		await screen.findByTestId("mention-menu");
+		key("Tab");
+		expect(screen.getByText("进入线程后可用")).toBeTruthy();
+		expect(cmd).not.toHaveBeenCalled();
+	});
+
+	it("Secrets：顶部「新建密钥…」删掉 @s:查询 并回调名字提示；选中密钥插入 @s:<id> 占位", async () => {
+		const onCreateSecret = vi.fn();
+		const { input, onInsert, type, key } = setup({
+			initial: "",
+			onCreateSecret,
+		});
+		type("token @s:git");
+		await waitFor(() =>
+			expect(
+				option("secrets:@s:github-token")?.getAttribute("aria-disabled"),
+			).toBe("false"),
+		);
+		expect(getSecrets).toHaveBeenCalledWith("/api/v1/chat-secrets", {
+			params: { query: { projectId: "prj_1" } },
+		});
+		expect(screen.getByText("将“git”作为名字新建密钥…")).toBeTruthy();
+		key("ArrowDown");
+		key("Enter");
+		expect(onInsert).toHaveBeenCalledWith({
+			token: {
+				kind: "mention",
+				glyph: GLYPH.secret,
+				label: "github-token",
+				value: "@s:github-token",
+				category: "secrets",
+			},
+			range: { start: 6, end: 12 },
+		});
+		type("again @s:");
+		await waitFor(() =>
+			expect(option("create-secret")?.getAttribute("aria-selected")).toBe(
+				"true",
+			),
+		);
+		key("Enter");
+		expect(onCreateSecret).toHaveBeenCalledWith(undefined);
+		expect(input.value).toBe("again ");
+		expect(cmd).not.toHaveBeenCalled();
+	});
+});
