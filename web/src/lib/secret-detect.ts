@@ -28,9 +28,12 @@ export function normalizeSecretId(raw: string): string | undefined {
 const SECRET_ENV_PATTERNS =
 	/(?:KEY|SECRET|TOKEN|PASSWORD|PASS|AUTH|CREDENTIAL|PRIVATE|OAUTH)(?:_|$)/i;
 
-/** 连接串里的密码：`scheme://user:密码@`。 */
+/**
+ * 连接串里的密码：`scheme://user:密码@`。各段有长度上限、scheme 有左边界：在几 MB 的单行里也只是线性扫描
+ * （否则每个位置都把后面整段吞下再回退，粘贴大段日志会卡死页面）。
+ */
 const CONNECTION_URL_PASSWORD_RE =
-	/^[a-z][a-z0-9+.-]*:\/\/[^/:@?#\s]*:([^/?#\s]+)@/i;
+	/^(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^/:@?#\s]{0,256}:([^/?#\s]{1,256})@/i;
 
 /** 常见服务商 token（同 pi-ai 的 `SENSITIVE_TOKEN_RE`）。 */
 const SENSITIVE_TOKEN_SOURCE =
@@ -39,9 +42,9 @@ const SENSITIVE_TOKEN_SOURCE =
 const B = "(?<![A-Za-z0-9_-])"; // 左边界
 const E = "(?![A-Za-z0-9_-])"; // 右边界
 
-/** PEM 私钥块：BEGIN 行、正文、配对的 END 行整块。 */
+/** PEM 私钥块：BEGIN 行、正文、配对的 END 行整块。正文不跨下一个 BEGIN：重复的 BEGIN 行不会让每一个都扫到文末。 */
 const PEM_PRIVATE_KEY_SOURCE =
-	"-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----";
+	"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:(?!-----BEGIN )[\\s\\S])*?-----END [A-Z ]{0,40}PRIVATE KEY-----";
 
 /** 厂商前缀锚定的凭据形状；没有泛化的关键字 / 熵规则（`token_expiry_seconds` 这类标识符不能误报）。 */
 const CREDENTIAL_PATTERNS: readonly {

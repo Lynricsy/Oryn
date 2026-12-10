@@ -105,6 +105,23 @@ describe("detectPastedSecrets", () => {
 		]);
 	});
 
+	it("没配对 END 的 BEGIN 行不吞掉后面的完整私钥块；长串之后的连接串密码照认", () => {
+		const begin = ["-----BEGIN ", "PRIVATE KEY", "-----"].join("");
+		const pem = [
+			begin,
+			"synthetic-pem-body",
+			["-----END ", "PRIVATE KEY", "-----"].join(""),
+		].join("\n");
+		// 前面一堆残缺的 BEGIN 行：只认最后那个配对完整的块
+		const text = `${`${begin}\n`.repeat(3)}${pem}`;
+		expect(detectPastedSecrets(text).map((s) => s.value)).toEqual([pem]);
+		// 长长一串 scheme 字符之后的正常连接串：密码区间不变
+		const url = `${"a".repeat(5000)} postgres://u:hunter2hunter2@db`;
+		expect(detectPastedSecrets(url).map((s) => [s.start, s.value])).toEqual([
+			[url.indexOf("hunter2"), "hunter2hunter2"],
+		]);
+	});
+
 	it("高熵只认整段单个 token，并保留去空白后的偏移", () => {
 		expect(detectPastedSecrets(`  ${highEntropy}\r\n`)).toEqual([
 			{
