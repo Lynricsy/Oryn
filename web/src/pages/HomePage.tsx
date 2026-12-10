@@ -148,6 +148,7 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
+import { rememberSentTokens } from "../lib/sent-token-labels";
 import {
 	loopHasCondition,
 	parseSlash,
