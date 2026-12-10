@@ -49,10 +49,10 @@ import {
 	MENTION_SCOPES,
 	type MentionCandidate,
 	type MentionEntry,
-	type MentionLabels,
 	type MentionRowView,
 	type MentionScopeId,
 	mentionCategory,
+	mentionLabels,
 	mentionRowView,
 	mentionScope,
 	mentionScopeToken,
@@ -184,11 +184,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 	const active = same && cursor.index < entries.length ? cursor.index : 0;
 	const chosen = same && cursor.chosen;
 
-	const labels: MentionLabels = {
-		uncommitted: t("mentions.diff.uncommitted"),
-		staged: t("mentions.diff.staged"),
-		diffVs: (base) => t("mentions.diff.vs", { base }),
-	};
+	const labels = mentionLabels(t);
 
 	const setScope = (next: MentionScopeId | undefined) => {
 		if (!trig) return;

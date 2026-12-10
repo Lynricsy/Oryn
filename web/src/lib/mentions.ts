@@ -11,6 +11,7 @@
  * （中文里不用先敲空格）；`a@b.com`、`foo/@bar`、`user@host` 不算。`@` 之后到光标不能有空白、`@` 与引号
  * （`@"带空格的路径` 例外：未闭合的双引号里可以有空格）。只看光标所在行。
  */
+import type { TFunction } from "i18next";
 import { GLYPH, modelGlyph } from "./composer-glyphs";
 import type { MentionTokenSpec } from "./composer-tokens";
 import { modelBrand, shortModelName } from "./model-brand";
@@ -153,14 +154,37 @@ export function nextMentionScope(
 export interface MentionLabels {
 	uncommitted: string;
 	staged: string;
+	unstaged: string;
 	diffVs: (base: string) => string;
 }
 
-const DEFAULT_LABELS: MentionLabels = {
+export const DEFAULT_MENTION_LABELS: MentionLabels = {
 	uncommitted: "uncommitted",
 	staged: "staged",
+	unstaged: "unstaged",
 	diffVs: (base) => `vs ${base}`,
 };
+
+/** 按 i18n 取标签；调色板与转录药丸共用同一组文案。 */
+export function mentionLabels(t: TFunction): MentionLabels {
+	return {
+		uncommitted: t("mentions.diff.uncommitted"),
+		staged: t("mentions.diff.staged"),
+		unstaged: t("mentions.diff.unstaged"),
+		diffVs: (base) => t("mentions.diff.vs", { base }),
+	};
+}
+
+/** `git://diff[/参数]` 的短标签（输入框占位与转录药丸共用）：无参数 = 未提交改动，`staged` / `unstaged`，其余按对比基准。 */
+export function diffLabel(
+	arg: string,
+	labels: MentionLabels = DEFAULT_MENTION_LABELS,
+): string {
+	if (arg === "") return labels.uncommitted;
+	if (arg === "staged") return labels.staged;
+	if (arg === "unstaged") return labels.unstaged;
+	return clip(labels.diffVs(arg));
+}
 
 const LABEL_MAX = 28;
 const PATH_MAX = 40;
@@ -220,11 +244,9 @@ function vcsSpec(
 		const [, kind, arg = ""] = git;
 		if (kind === "branch") return { glyph: GLYPH.branch, label: clip(arg) };
 		if (kind === "commit")
-			return { glyph: GLYPH.commit, label: arg.slice(0, 12) };
+			return { glyph: GLYPH.commit, label: arg.slice(0, 7) };
 		if (kind === "tag") return { glyph: GLYPH.tag, label: clip(arg) };
-		if (arg === "") return { glyph: GLYPH.diff, label: labels.uncommitted };
-		if (arg === "staged") return { glyph: GLYPH.diff, label: labels.staged };
-		return { glyph: GLYPH.diff, label: clip(labels.diffVs(arg)) };
+		return { glyph: GLYPH.diff, label: diffLabel(arg, labels) };
 	}
 	const gh = /^(pr|issue):\/\/(?:.*\/)?(\d+)$/.exec(value);
 	if (gh)
@@ -238,7 +260,7 @@ function vcsSpec(
 /** 候选 → 输入框占位描述（每个类别的字形与短标签规则见各分支）。 */
 export function mentionTokenSpec(
 	c: MentionCandidate,
-	labels: MentionLabels = DEFAULT_LABELS,
+	labels: MentionLabels = DEFAULT_MENTION_LABELS,
 ): MentionTokenSpec {
 	const value = candidateValue(c);
 	const category = mentionCategory(c.group);

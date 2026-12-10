@@ -598,6 +598,7 @@
 		"diff": {
 			"uncommitted": "Uncommitted",
 			"staged": "Staged",
+			"unstaged": "Unstaged",
 			"vs": "vs {{base}}"
 		}
 	},

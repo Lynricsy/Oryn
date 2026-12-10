@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GLYPH, modelGlyph } from "./composer-glyphs";
+import { DEFAULT_MENTION_LABELS } from "./mentions";
 import { splitAttBlocks, userSource, userTokens } from "./user-tokens";
 
 /** 记号的 [种类, 原文, 标签]，便于整体比较。 */
@@ -85,13 +86,16 @@ describe("userTokens", () => {
 	it("各类提及的图标与标签同 Core", () => {
 		expect(
 			userTokens(
-				"agent://reviewer session://0123456789ab git://commit/abcdef1234 git://diff/staged issue://7 mcp://srv/res/ ssh://prod/var/log ssh://h%20x",
+				"agent://reviewer session://0123456789ab git://commit/abcdef1234 git://diff/staged git://diff issue://7 mcp://srv/res/ ssh://prod/var/log ssh://h%20x",
+				{},
+				{ labels: { ...DEFAULT_MENTION_LABELS, uncommitted: "未提交改动" } },
 			).map((t) => [t.glyph, t.label]),
 		).toEqual([
 			[GLYPH.agent, "reviewer"],
 			[GLYPH.session, "01234567"],
 			[GLYPH.commit, "abcdef1"],
 			[GLYPH.diff, "staged"],
+			[GLYPH.diff, "未提交改动"],
 			[GLYPH.issue, "#7"],
 			[GLYPH.mcp, "res"],
 			[GLYPH.ssh, "prod:var/log"],

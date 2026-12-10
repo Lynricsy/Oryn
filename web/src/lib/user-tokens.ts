@@ -17,6 +17,7 @@
  * 所以有 `richText` 时以它为准还原出原文（`userSource`），并把 Core 给的显示信息（密钥编号、模型名、提及标签）作为提示带上。
  */
 import { GLYPH, modelGlyph } from "./composer-glyphs";
+import { diffLabel, type MentionLabels } from "./mentions";
 import { modelBrand, shortModelName } from "./model-brand";
 import type { TokenCategory, TokenKind } from "./token-style";
 import { type UserMdSegment, userMarkdown } from "./user-markdown";
@@ -130,6 +131,7 @@ function refView(
 function mentionView(
 	url: string,
 	repo: string | undefined,
+	labels: MentionLabels | undefined,
 ): MentionView | null {
 	const sep = url.indexOf("://");
 	const scheme = url.slice(0, sep);
@@ -163,11 +165,7 @@ function mentionView(
 			if (kind === "diff")
 				return {
 					glyph: GLYPH.diff,
-					label: !ref
-						? "uncommitted"
-						: ref === "staged" || ref === "unstaged"
-							? ref
-							: `vs ${ref}`,
+					label: diffLabel(ref, labels),
 					category: "vcs",
 				};
 			if (!ref) return null;
@@ -250,6 +248,8 @@ export interface UserTokenEnv {
 	repo?: string;
 	/** 模型选择器（可带 `:级别` 后缀）→ 目录里的显示名；没有目录或找不到时 undefined */
 	modelName?: (selector: string) => string | undefined;
+	/** Git 改动提及的短标签文案（同输入框占位）；缺省英文 */
+	labels?: MentionLabels;
 }
 
 /** 认出 `text` 里的全部记号，按位置排序、互不重叠（同 Core：先到先得，同起点取长的）。 */
@@ -258,7 +258,7 @@ export function userTokens(
 	hints: UserTokenHints = {},
 	env: UserTokenEnv = {},
 ): UserToken[] {
-	const { repo } = env;
+	const { repo, labels } = env;
 	const out: UserToken[] = [];
 	const add = (
 		from: number,
@@ -295,7 +295,7 @@ export function userTokens(
 	if (!local && text.includes("://"))
 		for (const m of text.matchAll(MENTION_URL_RE)) {
 			const url = (m[2] ?? "").replace(/[.,;:!?]+$/, "");
-			const view = mentionView(url, repo);
+			const view = mentionView(url, repo, labels);
 			if (!view) continue;
 			add(m.index + (m[1] ?? "").length, url, "mention", {
 				...view,

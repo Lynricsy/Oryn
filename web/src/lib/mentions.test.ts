@@ -180,6 +180,7 @@ describe("候选 → 占位描述", () => {
 			mentionTokenSpec(cand("vcs", `${value} `, label), {
 				uncommitted: "未提交",
 				staged: "已暂存",
+				unstaged: "未暂存",
 				diffVs: (b) => `对比 ${b}`,
 			});
 		expect(spec("git://branch/feat/x")).toMatchObject({
@@ -200,6 +201,7 @@ describe("候选 → 占位描述", () => {
 			label: "未提交",
 		});
 		expect(spec("git://diff/staged").label).toBe("已暂存");
+		expect(spec("git://diff/unstaged").label).toBe("未暂存");
 		expect(spec("git://diff/main").label).toBe("对比 main");
 		expect(spec("pr://acme/widgets/12")).toMatchObject({
 			glyph: GLYPH.pr,

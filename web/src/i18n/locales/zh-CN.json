@@ -598,6 +598,7 @@
 		"diff": {
 			"uncommitted": "未提交改动",
 			"staged": "已暂存改动",
+			"unstaged": "未暂存改动",
 			"vs": "对比 {{base}}"
 		}
 	},
