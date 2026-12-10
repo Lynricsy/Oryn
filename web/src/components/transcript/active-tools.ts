@@ -57,12 +57,27 @@ function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 	return true;
 }
 
+/** `candidate` 去掉已自动收起过的调用；没有收起过的时返回原引用。 */
+function withoutRetired(
+	candidate: ReadonlySet<string>,
+	retired: ReadonlySet<string>,
+): ReadonlySet<string> {
+	for (const id of candidate) {
+		if (!retired.has(id)) continue;
+		const kept = new Set<string>();
+		for (const c of candidate) if (!retired.has(c)) kept.add(c);
+		return kept.size > 0 ? kept : NO_ACTIVE_TOOL_CALLS;
+	}
+	return candidate;
+}
+
 /**
  * 由上一次的当前一批 `prev` 与这次倒查出的 `candidate` 得出真正展开的一批。
  * 上一批里不在这次的调用视为已自动收起，记入 `retired`，之后不再自动展开：
  * 顾问建议、后台任务通知等不经用户消息让线程重新 working 时，倒查会再次命中上一批，
  * 已收起的卡片若跟着重新展开，页面会跳动。手动开合由卡片自己的状态管，不受影响。
  * 集合内容不变时返回 `prev` 原引用，避免穿透所有工具卡。
+ * `candidate` 必须来自真实的转录；预览行（Rewind 搜索过滤、分支预览）用 `peekActiveToolCalls`。
  */
 export function trackActiveToolCalls(
 	prev: ReadonlySet<string>,
@@ -70,15 +85,22 @@ export function trackActiveToolCalls(
 	retired: Set<string>,
 ): ReadonlySet<string> {
 	for (const id of prev) if (!candidate.has(id)) retired.add(id);
-	let next = candidate;
-	for (const id of candidate) {
-		if (!retired.has(id)) continue;
-		const kept = new Set<string>();
-		for (const c of candidate) if (!retired.has(c)) kept.add(c);
-		next = kept.size > 0 ? kept : NO_ACTIVE_TOOL_CALLS;
-		break;
-	}
+	const next = withoutRetired(candidate, retired);
 	return setsEqual(prev, next) ? prev : next;
+}
+
+/**
+ * 只读版 `trackActiveToolCalls`：不把消失的调用记为已收起。用于预览行（Rewind 搜索过滤掉当前一批、
+ * 预览兄弟分支）：倒查结果不代表真实的当前一批，据此记账会把仍在运行的调用永久收起。
+ * 集合内容与 `shown` 相同时返回 `shown` 原引用。
+ */
+export function peekActiveToolCalls(
+	shown: ReadonlySet<string>,
+	candidate: ReadonlySet<string>,
+	retired: ReadonlySet<string>,
+): ReadonlySet<string> {
+	const next = withoutRetired(candidate, retired);
+	return setsEqual(shown, next) ? shown : next;
 }
 
 export const ActiveToolCallsContext =

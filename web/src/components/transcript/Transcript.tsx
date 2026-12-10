@@ -67,6 +67,7 @@ import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
 	NO_ACTIVE_TOOL_CALLS,
+	peekActiveToolCalls,
 	trackActiveToolCalls,
 } from "./active-tools";
 import { IrcMessageCard } from "./CustomMessages";
@@ -992,18 +993,31 @@ export const Transcript = memo(function Transcript({
 	const ownState = useThread(threadId, (s) => s.thread?.state);
 	const working = (indexState ?? ownState) === "working";
 	const liveStart = working ? turns.openStart : undefined;
-	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起，收起过的不再自动展开（见 active-tools.ts）
-	const prevActiveTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
+	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起，收起过的不再自动展开（见 active-tools.ts）。
+	// Rewind 模式下的行是预览（搜索过滤、不折叠主线、兄弟分支），只读不记账；线程不再 working 与预览无关，照常全部收起
+	const trackedTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
+	const shownTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
 	const [retiredTools] = useState(() => new Set<string>());
+	const rewinding = rewind !== undefined;
 	const activeTools = useMemo(() => {
+		const candidate = working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS;
+		if (rewinding && working) {
+			shownTools.current = peekActiveToolCalls(
+				shownTools.current,
+				candidate,
+				retiredTools,
+			);
+			return shownTools.current;
+		}
 		const next = trackActiveToolCalls(
-			prevActiveTools.current,
-			working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS,
+			trackedTools.current,
+			candidate,
 			retiredTools,
 		);
-		prevActiveTools.current = next;
+		trackedTools.current = next;
+		shownTools.current = next;
 		return next;
-	}, [working, rows, retiredTools]);
+	}, [working, rows, rewinding, retiredTools]);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，

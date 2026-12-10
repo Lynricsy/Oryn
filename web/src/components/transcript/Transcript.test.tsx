@@ -29,6 +29,7 @@ import {
 import { getThreadStore, indexStore } from "../../state/stores";
 import { buildTranscript, type TranscriptItem } from "../../state/transcript";
 import { queryWrapper } from "../../test/query";
+import type { RewindTranscriptState } from "../thread/RewindMode";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { MessageView, summarizeTurn } from "./MessageView";
 import {
@@ -723,17 +724,18 @@ describe("助手头像闪烁", () => {
 		client.setQueryData(qk.agentIdentity, {});
 		client.setQueryData(qk.userIdentity, {});
 		client.setQueryData(qk.gitIdentity, {});
-		const tree = (r: TranscriptItem[]) => (
+		const tree = (r: TranscriptItem[], rewind?: RewindTranscriptState) => (
 			<QueryClientProvider client={client}>
 				<TranscriptContext.Provider value={ctx}>
-					<Transcript items={r} />
+					<Transcript items={r} rewind={rewind} />
 				</TranscriptContext.Provider>
 			</QueryClientProvider>
 		);
 		const view = render(tree(rows));
 		return {
 			...view,
-			rerenderRows: (r: TranscriptItem[]) => view.rerender(tree(r)),
+			rerenderRows: (r: TranscriptItem[], rewind?: RewindTranscriptState) =>
+				view.rerender(tree(r, rewind)),
 		};
 	}
 
@@ -837,6 +839,32 @@ describe("助手头像闪烁", () => {
 		rerenderRows([user(1), call, advisor]);
 		expect(screen.getByTestId("advisor-card")).not.toBeNull();
 		expect(head()).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("工作中进入 Rewind 搜索、过滤掉当前一批后按 Esc 退出：仍在运行的工具卡照常展开", () => {
+		const call = msg(2, {
+			role: "assistant",
+			content: [
+				{ type: "toolCall", id: "call_rw", name: "bash", arguments: {} },
+			],
+		});
+		const rewind: RewindTranscriptState = {
+			selectedKey: null,
+			selectableKeys: new Set(),
+			droppedKeys: new Set(),
+			badge: "",
+			onPick: () => {},
+		};
+		const { container, rerenderRows } = renderTranscript("working", [
+			user(1),
+			call,
+		]);
+		const head = () => container.querySelector(".tv-head");
+		expect(head()).toHaveAttribute("aria-expanded", "true");
+		rerenderRows([user(1)], rewind);
+		expect(head()).toBeNull();
+		rerenderRows([user(1), call]);
+		expect(head()).toHaveAttribute("aria-expanded", "true");
 	});
 
 	describe("等待首个可见输出", () => {
