@@ -7,7 +7,13 @@
  * 保存经调用方的 `save`（`POST /api/v1/chat-secrets`，同名冲突时问是否覆盖）；失败时错误留在面板里，值不进错误文本。
  * 明文只在本组件的局部状态里，关闭即丢。
  */
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	type Ref,
+	useId,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
@@ -80,11 +86,14 @@ function nameProblem(
 }
 
 export function SecretPasteDialog({
+	rootRef,
 	request,
 	projectAvailable,
 	save,
 	finish,
 }: {
+	/** 面板根元素（把焦点交回面板时用） */
+	rootRef?: Ref<HTMLElement>;
 	request: SecretRequest;
 	/** 有当前项目（可存到项目作用域）。 */
 	projectAvailable: boolean;
@@ -147,6 +156,7 @@ export function SecretPasteDialog({
 			warn
 			title={title}
 			testId="secret-prompt"
+			rootRef={rootRef}
 			// 粘贴时标题栏按钮与 Esc = 仅本线程（缺省的保护方式）；手动插入时 = 取消
 			dismissLabel={
 				paste ? t("composerPaste.secret.scopes.thread") : t("common.cancel")

@@ -707,8 +707,13 @@ export function HomePage(): ReactNode {
 	};
 
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
-	const submit = () =>
-		exclusive(async () => {
+	const submit = () => {
+		// 密钥还在等回答（粘贴的内容还没落进草稿）：不发送，焦点交给询问面板
+		if (tok.pending) {
+			tok.focusPrompt();
+			return Promise.resolve(false);
+		}
+		return exclusive(async () => {
 			// 占位展开成发给 agent 的文本（附件按这一批编号）
 			const text = expandTokens(
 				started ? started.prompt : prompt.trim(),
@@ -809,6 +814,7 @@ export function HomePage(): ReactNode {
 				text,
 			);
 		});
+	};
 
 	/** 全局助手：新建助手对话，首条消息、库文件、图片、所选模型与思考档位都带上，然后跳过去。 */
 	const sendAssistant = async (
@@ -1336,6 +1342,7 @@ export function HomePage(): ReactNode {
 										disabled={
 											busy ||
 											att.uploading ||
+											tok.pending ||
 											(!(started ? started.prompt : prompt.trim()) &&
 												!att.hasFiles)
 										}

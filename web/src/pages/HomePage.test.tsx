@@ -753,6 +753,25 @@ describe("首页输入框的占位与密钥", () => {
 		expect(posts[0]?.body).toMatchObject({ prompt: lines(12) });
 	});
 
+	it("密钥询问待决时按 Enter 不建线程，焦点交回面板", async () => {
+		renderHome();
+		fireEvent.change(prompt(), { target: { value: "部署用 hunter2hunter2" } });
+		prompt().setSelectionRange(4, 18);
+		fireEvent.keyDown(prompt(), { key: "k", ctrlKey: true, shiftKey: true });
+		const input = await screen.findByTestId("secret-dialog-value");
+		// 面板不是模态的：用户点回输入框按回车
+		prompt().focus();
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		expect(document.activeElement).toBe(input);
+		// 再按一次 Ctrl+Shift+K 也不叠第二个面板
+		fireEvent.keyDown(prompt(), { key: "k", ctrlKey: true, shiftKey: true });
+		expect(screen.getAllByTestId("secret-prompt")).toHaveLength(1);
+		await act(async () => {
+			await Promise.resolve();
+		});
+		expect(posts.filter((p) => p.path === "/api/v1/threads")).toHaveLength(0);
+	});
+
 	it("选中文字 Ctrl+Shift+K 转成密钥（还没有线程：不带 threadId），提示词里是 @s:<id>", async () => {
 		renderHome();
 		fireEvent.change(prompt(), { target: { value: "部署用 hunter2hunter2" } });

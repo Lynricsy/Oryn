@@ -2,7 +2,7 @@
  * 停靠在输入框上方的询问面板（与输入坞里的 Ask 卡片同一外观：标题栏 + 正文 + 底部按钮），不遮挡页面、不抢键盘：
  * 粘贴的密钥怎么保护、大段粘贴怎么发送都在这里问。面板内按 Esc 等于标题栏右侧的按钮（`onDismiss`）。
  */
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 
@@ -21,6 +21,7 @@ export function ComposerPrompt({
 	footer,
 	children,
 	testId,
+	rootRef,
 }: {
 	icon: IconName;
 	/** 警示色徽标（密钥） */
@@ -32,9 +33,12 @@ export function ComposerPrompt({
 	footer?: ReactNode;
 	children?: ReactNode;
 	testId?: string;
+	/** 面板根元素（调用方把焦点交回面板时用） */
+	rootRef?: Ref<HTMLElement>;
 }): ReactNode {
 	return (
 		<section
+			ref={rootRef}
 			aria-label={typeof title === "string" ? title : undefined}
 			data-testid={testId}
 			className="flex max-h-[58dvh] flex-col overflow-hidden border-[var(--glass-line)] border-b"

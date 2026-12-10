@@ -426,6 +426,77 @@ describe("密钥粘贴", () => {
 		);
 	});
 
+	it("询问待决时点回输入框按 Enter 不发送，焦点交回面板；回答后再发", async () => {
+		mount();
+		fireEvent.change(box(), { target: { value: "用" } });
+		box().setSelectionRange(1, 1);
+		paste(GH);
+		await screen.findByTestId("secret-paste-info");
+		expect(
+			screen.getByRole("button", { name: i18n.t("composer.send") }),
+		).toBeDisabled();
+		// 面板不是模态的：用户点回输入框按回车
+		box().focus();
+		await send();
+		expect(framesOf("prompt")).toEqual([]);
+		expect(document.activeElement).toBe(
+			screen.getByTestId("secret-dialog-confirm"),
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() => expect(box().value).toBe(`用${GLYPH.secret}\u2009#1`));
+		await send();
+		expect(framesOf("prompt")).toMatchObject([{ message: "用 @s:e-abc123" }]);
+	});
+
+	it("询问待决时再次粘贴：排队依次询问，不覆盖前一个，两段都落进草稿", async () => {
+		const OPENAI = `sk-proj-${"Ab3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5z"}`;
+		secretReplies = [
+			() =>
+				Response.json(
+					{ secret: secretOf("e-aaa111"), reused: false },
+					{ status: 201 },
+				),
+			() =>
+				Response.json(
+					{ secret: secretOf("e-bbb222"), reused: false },
+					{ status: 201 },
+				),
+		];
+		mount();
+		paste(GH);
+		await screen.findByTestId("secret-paste-info");
+		// 第一段还没回答，再粘贴一段
+		paste(` ${OPENAI}`);
+		expect(screen.getAllByTestId("secret-prompt")).toHaveLength(1);
+		// 第一个面板里改的作用域不带到第二个询问
+		fireEvent.click(screen.getByTestId("secret-scope-global"));
+		fireEvent.click(screen.getByTestId("secret-scope-thread"));
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() => expect(posts.map((p) => p.body.value)).toEqual([GH]));
+		// 第二个询问接着出现（新实例，作用域回到缺省），回答后两段都在
+		await waitFor(() =>
+			expect(screen.getByTestId("secret-scope-thread")).toBeChecked(),
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("secret-dialog-confirm"));
+		});
+		await waitFor(() =>
+			expect(box().value).toBe(
+				`${GLYPH.secret}\u2009#1 ${GLYPH.secret}\u2009#2`,
+			),
+		);
+		expect(posts.map((p) => p.body.value)).toEqual([GH, OPENAI]);
+		expect(screen.queryByTestId("secret-prompt")).toBeNull();
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: "@s:e-aaa111 @s:e-bbb222" },
+		]);
+	});
+
 	it("长粘贴里的密钥先保护再折叠，发送时嵌套展开", async () => {
 		mount();
 		paste(`${lines(11)}\nTOKEN=${GH}`);

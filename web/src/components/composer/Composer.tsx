@@ -812,6 +812,11 @@ export const Composer = memo(function Composer({
 	};
 
 	const submit = async (mode: SendMode) => {
+		// 密钥还在等回答（粘贴的内容还没落进草稿）：不发送，焦点交给询问面板
+		if (tok.pending) {
+			tok.focusPrompt();
+			return;
+		}
 		const sent = draftRef.current;
 		// 同一份草稿已在发送中（含重新挂载前由旧输入区发出、尚未应答的）：忽略重复提交
 		const keys = sent.items.map((i) => i.key);
@@ -1223,9 +1228,12 @@ export const Composer = memo(function Composer({
 		}
 	};
 
-	// 上传未完成时不能发送（否则附件会被悄悄漏掉）；出错的文件不随消息发送
+	// 上传未完成、密钥还在等回答时不能发送（否则附件 / 粘贴会被悄悄漏掉）；出错的文件不随消息发送
 	const canSend =
-		!disabled && !att.uploading && (text.trim() !== "" || att.hasFiles);
+		!disabled &&
+		!att.uploading &&
+		!tok.pending &&
+		(text.trim() !== "" || att.hasFiles);
 	return (
 		<div
 			ref={rootRef}

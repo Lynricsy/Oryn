@@ -1,12 +1,14 @@
 /**
  * 输入区的占位、粘贴与密钥处理（线程输入区与首页新建输入框共用）：
- * - 粘贴：先把 `\r\n?` 换成 `\n`；检测到密钥时对每个不同的值询问怎么保护（`SecretPasteDialog`），被保护的值换成密钥占位；
+ * - 粘贴：先把 `\r\n?` 换成 `\n`；检测到密钥时对每个不同的值询问怎么保护（`SecretPasteDialog`，停靠在输入框上方），被保护的值换成密钥占位；
  *   超过 10 行或 1000 字折叠成粘贴占位（不弹窗）：包成 `<ATT>` 块、存为文件、展开为文本在附件条的粘贴卡片上随时切换
  *   （`setPasteWrapped` / `pasteToFile` / `expandPaste`）。Ctrl/Cmd+Shift+V 原样粘贴：
  *   keydown 记下标志，下一次 paste 不做任何处理。
  * - 占位：Backspace / Delete（含选区）碰到占位时整块删；附件占位被删时移除附件（`removeAttachments`），反之由调用方
  *   在移除附件时调 `dropAttachmentTokens`。
  * - 主动插入密钥：`openSecretDialog({ value?, name?, range? })`；选中文字后 Ctrl/Cmd+Shift+K 把选区转成密钥。
+ * - 密钥询问排队：面板不是模态的，询问期间还能再粘贴（排在后面依次问，不覆盖前一个）；有询问待决时（`pending`）
+ *   调用方不发送，改为 `focusPrompt()` 把焦点交给面板；再次主动插入也只聚焦已有的面板。
  * - 提及调色板经 `insertToken(spec, range?)` 插入提及占位。
  * - 编辑：`onEdit(next)` 写入正文，某附件的最后一个占位被编辑掉时移除该附件。
  * - 发送展开由调用方用发出的那份草稿快照做（`lib/composer-tokens.ts` 的 `expandTokens` + `attachmentRefs`）。
@@ -90,6 +92,8 @@ interface Anchor {
 }
 
 type PendingSecret = SecretRequest & {
+	/** 队列里的序号（面板按它换新实例，名字、作用域不串到下一个询问）。 */
+	id: number;
 	finish: (outcome: SecretOutcome | null) => void;
 };
 
@@ -143,6 +147,10 @@ export interface ComposerTokens {
 	onEdit(next: string): void;
 	/** 密钥询问面板（渲染在输入框上方）。 */
 	dialogs: ReactNode;
+	/** 有密钥询问待决：调用方不发送（发送前先 `focusPrompt()`）。 */
+	pending: boolean;
+	/** 把焦点交给待决的密钥询问面板（没有时什么也不做）。 */
+	focusPrompt(): void;
 }
 
 export interface TextRange {
@@ -160,7 +168,20 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const rawTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	/** `paste-N.md` 的序号（与粘贴占位共用，避免同一草稿里撞名）。 */
 	const fileSeq = useRef(0);
-	const [secret, setSecret] = useState<PendingSecret | null>(null);
+	/** 待决的密钥询问（先来先问；面板只显示第一个）。 */
+	const [secrets, setSecrets] = useState<readonly PendingSecret[]>([]);
+	/** 同步可读的待决数（状态要到下一次渲染才更新）。 */
+	const pendingCount = useRef(0);
+	const secretSeq = useRef(0);
+	const promptRef = useRef<HTMLElement>(null);
+
+	/** 焦点交给询问面板：手动插入时是值输入框，粘贴询问时是「保护」。 */
+	const focusPrompt = () =>
+		promptRef.current
+			?.querySelector<HTMLElement>(
+				'[data-testid="secret-dialog-value"], [data-testid="secret-dialog-confirm"]',
+			)
+			?.focus({ preventScroll: true });
 
 	const anchorNow = (): Anchor => {
 		const el = hostRef.current.inputRef.current;
@@ -190,6 +211,11 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		requestAnimationFrame(() => {
 			const el = h.inputRef.current;
 			if (!el || el.value !== next.text) return;
+			// 还有密钥在等回答（同一次粘贴里的下一个值、排队的粘贴）：焦点留给面板
+			if (pendingCount.current > 0) {
+				focusPrompt();
+				return;
+			}
 			el.focus({ preventScroll: true });
 			el.setSelectionRange(caret, caret);
 		});
@@ -222,16 +248,22 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		commit({ text: r.text, tokens }, r.caret);
 	};
 
+	/** 排进询问队列；回答后出队并交回结果（两次粘贴各问各的，不互相覆盖）。 */
 	const askSecret = (req: SecretRequest) =>
-		new Promise<SecretOutcome | null>((resolve) =>
-			setSecret({
+		new Promise<SecretOutcome | null>((resolve) => {
+			const id = ++secretSeq.current;
+			pendingCount.current++;
+			const item: PendingSecret = {
 				...req,
+				id,
 				finish: (outcome) => {
-					setSecret(null);
+					pendingCount.current--;
+					setSecrets((q) => q.filter((x) => x.id !== id));
 					resolve(outcome);
 				},
-			}),
-		);
+			};
+			setSecrets((q) => [...q, item]);
+		});
 
 	/** 保存一个密钥：同名不同值（409）时问是否覆盖；没同意就撤回（对话框保持打开）。 */
 	const saveSecret = async (
@@ -364,6 +396,11 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	};
 
 	const openSecretDialog = (opts: SecretDialogOptions = {}) => {
+		// 已有询问在等：不再叠一个，焦点交给它
+		if (pendingCount.current > 0) {
+			focusPrompt();
+			return;
+		}
 		const a = anchorNow();
 		const anchor = opts.range ? { ...a, ...opts.range } : a;
 		void askSecret({
@@ -579,10 +616,13 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		if (keys.length > 0) hostRef.current.removeAttachments?.(keys);
 	};
 
+	const secret = secrets[0];
 	const dialogs: ReactNode = (
 		<>
 			{secret && (
 				<SecretPasteDialog
+					key={secret.id}
+					rootRef={promptRef}
 					request={secret}
 					projectAvailable={host.projectId !== undefined}
 					save={saveSecret}
@@ -607,5 +647,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		removeToken,
 		onEdit,
 		dialogs,
+		pending: secrets.length > 0,
+		focusPrompt,
 	};
 }
