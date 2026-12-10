@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +30,7 @@ func writeAskFile(t *testing.T, path, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
-var askImgRewritten = regexp.MustCompile(`src="~/\.oryn/threads/T1/ask-img/([0-9a-f]{64}\.(?:png|svg))"`)
+var askImgRewritten = regexp.MustCompile(`src="~/\.oryn/threads/T1/ask-img/([0-9a-f]{64}\.[a-z]+)"`)
 
 func TestRewriteAskImages(t *testing.T) {
 	r, session, outside := askImgEnv(t)
@@ -91,6 +93,80 @@ func TestRewriteAskImagesNoLocalImages(t *testing.T) {
 	assert.Equal(t, doc, out)
 	_, err := os.Stat(filepath.Join(session, askImgDir))
 	assert.True(t, os.IsNotExist(err), "没有要复制的图片时不建目录")
+}
+
+// 属性值、注释、textarea 里出现的 src= / <img 不改写；file://localhost 是本机，其它主机不是；只换 src 的值，其余原文逐字节不变。
+func TestRewriteAskImagesOnlyRealSrc(t *testing.T) {
+	r, session, outside := askImgEnv(t)
+	shot := filepath.Join(outside, "shot.png")
+	writeAskFile(t, shot, "PNGDATA")
+	doc := `<form>` +
+		`<img alt="see src=` + shot + ` > here" title='src="` + shot + `"' src="` + shot + `">` +
+		`<!-- <img src="` + shot + `"> -->` +
+		`<textarea name="t"><img src="` + shot + `"></textarea>` +
+		`<IMG SRC=file://localhost` + shot + ` ALT=up>` +
+		`<img src="file://elsewhere` + shot + `" alt="remote">` +
+		`<img alt=x src = '` + shot + `' />` +
+		`</form>`
+
+	out, changed := r.rewriteAskImages(doc, "", session)
+	require.True(t, changed)
+	val := regexp.MustCompile(`"~/\.oryn/threads/T1/ask-img/[0-9a-f]{64}\.png"`)
+	got := val.FindAllString(out, -1)
+	require.Len(t, got, 3, out)
+	newVal := got[0]
+	want := `<form>` +
+		`<img alt="see src=` + shot + ` > here" title='src="` + shot + `"' src=` + newVal + `>` +
+		`<!-- <img src="` + shot + `"> -->` +
+		`<textarea name="t"><img src="` + shot + `"></textarea>` +
+		`<IMG SRC=` + newVal + ` ALT=up>` +
+		`<img src="file://elsewhere` + shot + `" alt="remote">` +
+		`<img alt=x src = ` + newVal + ` />` +
+		`</form>`
+	assert.Equal(t, want, out)
+}
+
+// 每种白名单扩展名都会复制；恰好等于上限的复制，超过上限的保持原样。
+func TestRewriteAskImagesFormatsAndLimit(t *testing.T) {
+	r, session, outside := askImgEnv(t)
+	for ext := range askImgExts {
+		p := filepath.Join(outside, "img"+ext)
+		writeAskFile(t, p, "DATA"+ext)
+		out, changed := r.rewriteAskImages(`<img src="`+p+`">`, "", session)
+		assert.True(t, changed, ext)
+		assert.Regexp(t, `ask-img/[0-9a-f]{64}\`+ext+`"`, out, ext)
+	}
+	for _, tc := range []struct {
+		size int64
+		copy bool
+	}{{1 << 10, true}, {askImgMaxBytes, true}, {askImgMaxBytes + 1, false}} {
+		p := filepath.Join(outside, "big.png")
+		f, err := os.Create(p)
+		require.NoError(t, err)
+		require.NoError(t, f.Truncate(tc.size))
+		require.NoError(t, f.Close())
+		_, changed := r.rewriteAskImages(`<img src="`+p+`">`, "", session)
+		assert.Equal(t, tc.copy, changed, "size %d", tc.size)
+	}
+}
+
+// FIFO（以 .png 结尾）不能让 omp 输出的读取循环阻塞：直接跳过。
+func TestRewriteAskImagesSkipsFIFO(t *testing.T) {
+	r, session, outside := askImgEnv(t)
+	p := filepath.Join(outside, "pipe.png")
+	require.NoError(t, syscall.Mkfifo(p, 0o644))
+	doc := `<img src="` + p + `">`
+	done := make(chan bool, 1)
+	go func() {
+		_, changed := r.rewriteAskImages(doc, "", session)
+		done <- changed
+	}()
+	select {
+	case changed := <-done:
+		assert.False(t, changed)
+	case <-time.After(5 * time.Second):
+		t.Fatal("FIFO 阻塞了改写")
+	}
 }
 
 func TestLocalizeAskImagesFrame(t *testing.T) {

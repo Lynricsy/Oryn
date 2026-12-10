@@ -17,6 +17,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
+
+	xhtml "golang.org/x/net/html"
 )
 
 const (
@@ -32,10 +35,8 @@ var askImgExts = map[string]bool{
 }
 
 var (
-	askImgTagRe = regexp.MustCompile(`(?is)<img\b[^>]*>`)
-	// src 属性前必须是空白（不匹配 data-src 等）；值可带双引号、单引号或不带引号。
-	askImgSrcRe    = regexp.MustCompile(`(?is)\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
 	askURLSchemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+	askImgTagRe    = regexp.MustCompile(`(?i)<img`)
 )
 
 // localizeAskImages 改写 extension_ui_request 的 form html 帧；其它帧、无需改写或解析失败时原样返回。
@@ -82,7 +83,7 @@ func marshalNoEscape(v any) ([]byte, error) {
 // rewriteAskImages 把 doc 中落在 $HOME 之外的本机图片复制进 sessionDir/ask-img 并改写 src；
 // cwd 是 agent 的工作目录（相对路径的基准，空串时不处理相对路径）。
 func (r *Runtime) rewriteAskImages(doc, cwd, sessionDir string) (string, bool) {
-	if !strings.Contains(strings.ToLower(doc), "<img") {
+	if !askImgTagRe.MatchString(doc) {
 		return doc, false
 	}
 	homeReal, err := filepath.EvalSymlinks(r.home)
@@ -100,34 +101,94 @@ func (r *Runtime) rewriteAskImages(doc, cwd, sessionDir string) (string, bool) {
 	} else if _, ok := relTo(homeReal, real); !ok {
 		return doc, false
 	}
+	// 用 HTML 分词器切出真正的 <img> 标签（注释、textarea 内的文字、属性值里的 `>` 都不会误判），
+	// 逐个 token 的原始字节拼回原文，只替换 src 的值
+	z := xhtml.NewTokenizer(strings.NewReader(doc))
+	var b strings.Builder
+	b.Grow(len(doc))
 	changed := false
-	out := askImgTagRe.ReplaceAllStringFunc(doc, func(tag string) string {
-		loc := askImgSrcRe.FindStringSubmatchIndex(tag)
-		if loc == nil {
-			return tag
+	for {
+		tt := z.Next()
+		raw := string(z.Raw())
+		if tt == xhtml.ErrorToken {
+			if z.Err() != io.EOF {
+				return doc, false
+			}
+			b.WriteString(raw)
+			break
 		}
-		// 第 1..3 组是三种引号形式的值，恰有一组命中
-		var vs, ve int
-		for g := 1; g <= 3; g++ {
-			if loc[2*g] >= 0 {
-				vs, ve = loc[2*g], loc[2*g+1]
-				break
+		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
+			if name, _ := z.TagName(); string(name) == "img" {
+				if s, ok := imgSrcSpan(raw); ok {
+					if file, ok := r.copyAskImage(html.UnescapeString(raw[s.vs:s.ve]), cwd, homeReal, dest); ok {
+						val := `"~/` + html.EscapeString(filepath.ToSlash(filepath.Join(destRel, file))) + `"`
+						raw = raw[:s.qs] + val + raw[s.qe:]
+						changed = true
+					}
+				}
 			}
 		}
-		name, ok := r.copyAskImage(html.UnescapeString(tag[vs:ve]), cwd, homeReal, dest)
-		if !ok {
-			return tag
+		b.WriteString(raw)
+	}
+	if !changed {
+		return doc, false
+	}
+	return b.String(), true
+}
+
+// srcSpan 是 src 属性值在原始标签里的位置：[vs, ve) 是值本身，[qs, qe) 连同引号（无引号时与值相同）。
+type srcSpan struct{ vs, ve, qs, qe int }
+
+// imgSrcSpan 按属性逐个扫描原始 `<img …>` 标签，返回第一个 src 属性（同名属性以第一个为准，同 HTML 规范）的位置。
+// 引号内的内容整体跳过，alt="… src=… " 这样的文字不会被当成属性。
+func imgSrcSpan(tag string) (srcSpan, bool) {
+	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+	i := len("<img")
+	for i < len(tag) {
+		for i < len(tag) && (isSpace(tag[i]) || tag[i] == '/') {
+			i++
 		}
-		changed = true
-		val := `"~/` + html.EscapeString(filepath.ToSlash(filepath.Join(destRel, name))) + `"`
-		// 用带引号的新值替换整个原值（含原有引号）
-		qs, qe := vs, ve
-		if loc[2] >= 0 || loc[4] >= 0 {
-			qs, qe = vs-1, ve+1
+		if i >= len(tag) || tag[i] == '>' {
+			break
 		}
-		return tag[:qs] + val + tag[qe:]
-	})
-	return out, changed
+		ns := i
+		for i < len(tag) && !isSpace(tag[i]) && tag[i] != '=' && tag[i] != '>' && tag[i] != '/' {
+			i++
+		}
+		name := strings.ToLower(tag[ns:i])
+		j := i
+		for j < len(tag) && isSpace(tag[j]) {
+			j++
+		}
+		if j >= len(tag) || tag[j] != '=' {
+			// 无值属性
+			i = j
+			continue
+		}
+		j++
+		for j < len(tag) && isSpace(tag[j]) {
+			j++
+		}
+		var s srcSpan
+		if j < len(tag) && (tag[j] == '"' || tag[j] == '\'') {
+			k := strings.IndexByte(tag[j+1:], tag[j])
+			if k < 0 {
+				break
+			}
+			s = srcSpan{vs: j + 1, ve: j + 1 + k, qs: j, qe: j + 2 + k}
+		} else {
+			e := j
+			for e < len(tag) && !isSpace(tag[e]) && tag[e] != '>' {
+				e++
+			}
+			s = srcSpan{vs: j, ve: e, qs: j, qe: e}
+		}
+		if name == "src" {
+			return s, true
+		}
+		i = s.qe
+	}
+	return srcSpan{}, false
 }
 
 // copyAskImage 解析 src 为本机路径；是 $HOME 之外、白名单扩展名、不超过上限的普通文件时，按内容哈希复制到 dest，
@@ -135,12 +196,13 @@ func (r *Runtime) rewriteAskImages(doc, cwd, sessionDir string) (string, bool) {
 func (r *Runtime) copyAskImage(src, cwd, homeReal, dest string) (string, bool) {
 	p := strings.TrimSpace(src)
 	switch {
-	case strings.HasPrefix(strings.ToLower(p), "file://"):
-		u, err := url.PathUnescape(p[len("file://"):])
-		if err != nil {
+	case strings.HasPrefix(strings.ToLower(p), "file:"):
+		// file:///tmp/a.png 与 file://localhost/tmp/a.png；其它主机名不是本机文件
+		u, err := url.Parse(p)
+		if err != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || !strings.HasPrefix(u.Path, "/") {
 			return "", false
 		}
-		p = u
+		p = u.Path
 	case askURLSchemeRe.MatchString(p):
 		return "", false
 	}
@@ -166,13 +228,17 @@ func (r *Runtime) copyAskImage(src, cwd, homeReal, dest string) (string, bool) {
 	if _, inHome := relTo(homeReal, real); inHome {
 		return "", false
 	}
-	f, err := os.Open(real)
+	// 先按路径检查类型与大小：FIFO、设备文件在打开时就可能阻塞，而这里在 omp 输出的读取循环上。
+	// 非阻塞打开再复查一次，覆盖检查与打开之间被换成 FIFO 的情况（对普通文件无影响）。
+	if st, err := os.Stat(real); err != nil || !st.Mode().IsRegular() || st.Size() > askImgMaxBytes {
+		return "", false
+	}
+	f, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", false
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() > askImgMaxBytes {
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
 		return "", false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, askImgMaxBytes+1))
