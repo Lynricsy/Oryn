@@ -1291,6 +1291,7 @@ export const Composer = memo(function Composer({
 					text={text}
 					tokens={tokens}
 					inputRef={ref}
+					disabled={disabled}
 					className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
 				/>
 				<textarea

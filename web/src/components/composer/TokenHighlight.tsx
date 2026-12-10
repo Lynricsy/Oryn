@@ -21,11 +21,14 @@ export const TokenHighlight = memo(function TokenHighlight({
 	tokens,
 	className,
 	inputRef,
+	disabled = false,
 }: {
 	text: string;
 	tokens: TokenTable;
 	className: string;
 	inputRef: RefObject<HTMLTextAreaElement | null>;
+	/** 文本框禁用时正文变淡（原先由文本框自己的禁用文字色体现，现在文字由本层绘制）。 */
+	disabled?: boolean;
 }): ReactNode {
 	const layerRef = useRef<HTMLDivElement>(null);
 	const parts = useMemo(() => {
@@ -81,7 +84,7 @@ export const TokenHighlight = memo(function TokenHighlight({
 			ref={layerRef}
 			aria-hidden
 			data-testid="composer-mirror"
-			className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-fg ${className}`}
+			className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-fg ${disabled ? "opacity-50" : ""} ${className}`}
 		>
 			{parts}
 		</div>
