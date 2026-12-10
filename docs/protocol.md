@@ -2835,6 +2835,45 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 - 计划推迟冻结时，每份计划记一条 `threads: 空闲压缩计划推迟冻结` 日志，带 orb 最近 10 分钟的平均 CPU（`orb_samples`），用来判断以后是否值得改成「先冻结、到点唤醒」。
 - 代价：打开空闲压缩、上下文超过阈值的线程，用户离开后 orb 最多多醒约 40 分钟（冻结不释放内存，只多占后台进程的 CPU）。
 
+## 对话密钥（Core `oryn-v19.4.3-9`）
+
+主人在输入框里粘贴的凭据（检测到后选择保护）：明文只经 REST 进控制面、加密保存；消息里写作 `@s:<id>`，控制面在把消息写给 agent 之前用 Core 命令 `oryn_register_secret` 注册真值，Core 把 `@s:<id>` 解析成密钥原子（会话里存占位，模型看到 `$$SEC<n>$$`，工具执行时还原）。与 `/secrets`（环境变量 / 出站注入）是两套：对话密钥不进 orb 的环境。迁移 `0118_chat_secrets.sql`。
+
+### 存储
+
+- `chat_secrets(id, scope ∈ {thread, global, project}, project_id? → projects ON DELETE CASCADE, thread_id? → threads ON DELETE CASCADE, label?, value_enc, length, created_at, updated_at)`。唯一键 `(scope, COALESCE(project_id, ''), id)`：同一 id 可以同时有全局与各项目的条目；`project_id` 只在 `project` 作用域非空，`thread_id` 只在 `thread` 作用域可能非空。`length` 是值的 Unicode 码点数（展示用，也先筛复用的候选）。
+- `thread_chat_secret_refs(thread_id → threads ON DELETE CASCADE, secret_id, created_at)`，主键 `(thread_id, secret_id)`：线程的消息解析到过的 id。只存 id，每次注册时重新按优先级解析，所以覆盖值、删掉项目密钥后回落到同 id 的全局密钥都即时生效。
+- 值以 `secrets.Box.Seal` 加密，AAD `chat-secret/<scope>/<projectId 或空>/<id>`。
+- id：`thread` 为 `e-` + 6 位 base36 随机（同 omp `generateEphemeralSecretId`），全局唯一；命名的为规范化后的名字（同 omp `normalizeSecretId`：小写，`[^a-z0-9._-]+` → `-`，合并连续 `-`，去首尾 `-._`，超过 64 截断后再去尾部 `-._`，须匹配 `^[a-z0-9][a-z0-9._-]{0,63}$`），不得形如 `^e-[0-9a-z]{6}$`。
+- 线程级密钥创建时可以不绑定线程（首页新建线程时还没有线程），首次被某线程的消息引用时绑定到它；创建 24 小时后仍未绑定的由附件清理（`attachments.GC`，每小时一轮，同未绑定附件的时限）回收。线程删除时它的线程级密钥与引用一并删除。
+
+### REST（tag `secrets`）
+
+|方法与路径|operationId|请求|响应|
+|---|---|---|---|
+|`POST /api/v1/chat-secrets`|`createChatSecret`|`ChatSecretCreate{value(1..65536), scope?(缺省 thread), name?, projectId?, threadId?, label?(≤64), overwrite?}`|201 `ChatSecretCreated{secret: ChatSecret, reused}`|
+|`GET /api/v1/chat-secrets?projectId=`|`listChatSecrets`|—|`ChatSecretList{secrets}`：命名密钥（全局，加上该项目的），按 `updatedAt` 降序|
+|`DELETE /api/v1/chat-secrets/{id}?scope=&projectId=`|`deleteChatSecret`|`scope` 缺省 `global`；`project` 须带 `projectId`|204|
+
+- `ChatSecret{id, scope, projectId?, threadId?, label?, length, createdAt, updatedAt}`，从不含值。
+- 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。
+- 同名（同作用域、同项目）不同值且没给 `overwrite` → 409 `chat_secret_exists`；`overwrite` 覆盖值与 `label`，保留 id 与 `createdAt`。名字非法 / 保留、缺必填字段、值为空或超长、`label` 超长 → 400 `invalid_request`；`projectId` / `threadId` 指向不存在的项目 / 线程 → 404 `not_found`；删除不存在的 → 404 `not_found`。`scope = thread` 时 `name` 被忽略。
+- 全局助手：`listChatSecrets` 可读，`deleteChatSecret` 经确认卡，`createChatSecret` 拒绝（明文不能经过模型）。
+
+### 注册到 Core
+
+- Core 命令：`{ type: "oryn_register_secret", secretId, value, ephemeral? }` → `{ id, n? }`（见 Core `docs/rpc.md`「Oryn: secret registration」），串行命令；Core 端幂等。客户端发来 → `managed_by_oryn`。
+- 唯一写 agent 流的地方是 `threads.dispatchLocked`。消息命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`，含持久化的首条提示词、暂持帧与排队命令，它们最终都经它下发）写出之前：帧里含 `@s:` 时取出 `message` 里的 id（与 Core `SECRET_MENTION_RE` 相同：`(^|[\s"'\`(<=])@s:([a-z0-9][a-z0-9._-]{0,63})(?![a-z0-9._-])`，`\s` 按 JS 含 Unicode 空白），按「本线程的线程级（未绑定的绑定到本线程；属于别的线程的忽略）→ 本线程项目的 `project` → `global`」解析，解析到的记入 `thread_chat_secret_refs`，再对本线程的全部引用（新的与以前的）逐个写 `oryn_register_secret{secretId, value, ephemeral: 线程级}`，最后写消息。Core 的串行队列保证注册先完成。提到的都已引用过时只读库不写库；读库限时 2 秒（持有线程锁），失败或超时只记不含值的告警、不注册，消息照发（Core 把未注册的 `@s:<id>` 当普通文本）。
+- agent 每次就绪（`onReadyLocked`，Core 可能刚重启、内存里的注册已丢）先对本线程的全部引用补注册一次，再下发其它命令。
+- 注册帧不带 `id`、不登记未决命令：应答到达时找不到未决项，直接丢弃（不报错、不记日志）。它们只在内存里经 agent 流发送：不排队、不进 `startup_frames`、不广播给客户端、不写日志；流断开时没写出的不放回（`requeueUnwrittenLocked` 只放回有未决项的命令），下一次就绪与下一条消息会重新注册。
+- 协调线程（全局助手、Space 协调者）同样适用：它们的消息同样经 `dispatchLocked`。
+
+### 安全性
+
+- 明文只出现在 `POST /api/v1/chat-secrets` 的请求体、`chat_secrets.value_enc`（加密）与 agent 流上的 `oryn_register_secret` 帧里；接口与列表从不返回值，消息帧、转录、`startup_frames`、实时广播与日志里只有 `@s:<id>`。
+- 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析。
+- 删除一个对话密钥不会撤回已注册进某个 agent 会话的值；该会话的 Core 重启后不再注册。
+
 ## M19：全局助手三层执行与主线对话
 
 计划 `docs/plan-m19.md`。全局助手分三层执行：第一层是自己的工具（omp 内置的联网与生图、MCP、artifact），第二层是遥控自己的电脑，第三层是派出与管理 agent。主线是一条永久的助手对话。新增权限只给全局助手：Space 协调者的工具表、系统提示词与 omp 启动参数和 M19 之前相同，orb 内 agent 仍只能联系父子线程。迁移 `0041_assistant_m19.sql`。
