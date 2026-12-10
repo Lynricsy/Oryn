@@ -70,13 +70,13 @@ import { realtime } from "../../realtime/socket";
 const DEBOUNCE_MS = 120;
 
 /**
- * `get_mention_candidates` 加上 Core 即将支持的 Files 锁（`scope: "files"`，参数名以 Core 最终为准）。
- * 本地扩展：`omp/rpc-types.d.ts` 升级后改用生成的类型。旧版 Core 忽略这个字段，所以列表仍按 `group === "files"` 兜底过滤。
+ * `get_mention_candidates` 加上 Core 新增的 `lock`（把候选锁定到一个类别，取值同 `TokenCategory`，Git 作用域是 `vcs`）。
+ * 本地扩展：`omp/rpc-types.d.ts` 升级后改用生成的类型。旧版 Core 忽略这个字段，所以列表仍按 `group` 兜底过滤。
  */
 type MentionCandidatesFrame = Extract<
 	OmpCommand,
 	{ type: "get_mention_candidates" }
-> & { scope?: "files" };
+> & { lock?: TokenCategory };
 
 export interface MentionMenuOptions {
 	/** 线程输入框传线程 id；首页新建线程不传（只有 Secrets 作用域可用） */
@@ -126,10 +126,13 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 
 	const token = trig?.raw ?? "";
 	const debounced = useDebounced(token, DEBOUNCE_MS);
-	// 钉在 Files（或路径语法）且有输入时请 Core 只查文件；裸 `@` Core 本来就锁文件，不必带
-	const lockFiles = scope === "files" && typed !== "";
+	// 处在某个作用域时请 Core 锁定到它的类别（Secrets 不走 Core）；Files 只在有输入时带，裸 `@` Core 本来就锁文件
+	const lock =
+		scope && !(scope === "files" && typed === "")
+			? mentionScope(scope).category
+			: undefined;
 	const core = useQuery({
-		queryKey: ["rpc", threadId, "mention-candidates", debounced, lockFiles],
+		queryKey: ["rpc", threadId, "mention-candidates", debounced, lock],
 		enabled: open && sources.core && threadId !== null && debounced !== "",
 		retry: false,
 		staleTime: 10_000,
@@ -138,7 +141,7 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			const frame: MentionCandidatesFrame = {
 				type: "get_mention_candidates",
 				token: debounced,
-				...(lockFiles ? { scope: "files" as const } : {}),
+				...(lock ? { lock } : {}),
 			};
 			return realtime.cmd(threadId ?? "", frame);
 		},

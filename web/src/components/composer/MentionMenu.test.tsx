@@ -238,27 +238,35 @@ describe("useMentionMenu（线程）", () => {
 		expect(input.value).toBe(`${GLYPH.mentionFile}a.ts `);
 	});
 
-	it("钉在 Files 且有输入时带 scope: files，并只留文件类候选；不限作用域不带", async () => {
-		// 模拟旧版 Core：忽略 scope、照样混排
+	it("锁定的作用域带 lock（Files 有输入时、Git 是 vcs），并按 group 兜底过滤；不限作用域不带", async () => {
+		// 模拟旧版 Core：忽略 lock、照样混排
 		cmd.mockResolvedValue(
 			items(["files", "@ab.ts ", "ab.ts"], ["models", "^x/ab ", "x/ab"]),
 		);
 		const { type, key } = setup({ threadId: T, initial: "" });
+		const lastFrame = () => cmd.mock.lastCall?.[1];
 		type("@ab");
 		await waitFor(() => expect(option("models:^x/ab ")).not.toBeNull());
-		expect(cmd).toHaveBeenLastCalledWith(T, {
+		expect(lastFrame()).toEqual({
 			type: "get_mention_candidates",
 			token: "@ab",
 		});
 		type("@");
 		await screen.findByTestId("mention-menu");
+		// 钉在 Files 但还没输入：裸 `@` 不带
 		key("Tab");
+		await waitFor(() =>
+			expect(lastFrame()).toEqual({
+				type: "get_mention_candidates",
+				token: "@",
+			}),
+		);
 		type("@ab");
 		await waitFor(() =>
-			expect(cmd).toHaveBeenLastCalledWith(T, {
+			expect(lastFrame()).toEqual({
 				type: "get_mention_candidates",
 				token: "@ab",
-				scope: "files",
+				lock: "files",
 			}),
 		);
 		await waitFor(() =>
@@ -267,6 +275,30 @@ describe("useMentionMenu（线程）", () => {
 			),
 		);
 		expect(option("models:^x/ab ")).toBeNull();
+		// 其它作用域空查询也带
+		type("@m:");
+		await waitFor(() =>
+			expect(lastFrame()).toEqual({
+				type: "get_mention_candidates",
+				token: "@m:",
+				lock: "models",
+			}),
+		);
+		type("@git:ma");
+		await waitFor(() =>
+			expect(lastFrame()).toEqual({
+				type: "get_mention_candidates",
+				token: "@git:ma",
+				lock: "vcs",
+			}),
+		);
+		// Secrets 不走 Core
+		const calls = cmd.mock.calls.length;
+		type("@s:");
+		await waitFor(() =>
+			expect(option("secrets:@s:github-token")).not.toBeNull(),
+		);
+		expect(cmd.mock.calls.length).toBe(calls);
 	});
 
 	it("目录候选不插占位，把查询换成目录继续浏览；跳转行切作用域", async () => {
