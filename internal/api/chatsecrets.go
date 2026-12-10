@@ -83,7 +83,7 @@ func (s *Server) CreateChatSecret(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, apigen.ChatSecretCreated{Secret: chatSecretJSON(m), Reused: reused})
 }
 
-// DeleteChatSecret 删除一个对话密钥（scope 缺省 global；project 须带 projectId）。
+// DeleteChatSecret 删除一个对话密钥（scope 缺省 global；project 须带 projectId），并让引用过它、agent 在线的线程注销它。
 func (s *Server) DeleteChatSecret(w http.ResponseWriter, r *http.Request, id apigen.ChatSecretID, params apigen.DeleteChatSecretParams) {
 	scope := apigen.ChatSecretScopeGlobal
 	if params.Scope != nil {
@@ -98,7 +98,7 @@ func (s *Server) DeleteChatSecret(w http.ResponseWriter, r *http.Request, id api
 		WriteError(w, http.StatusBadRequest, "invalid_request", "project 作用域必须给 projectId")
 		return
 	}
-	ok, err := s.Auth.ChatSecrets.Delete(r.Context(), string(scope), projectID, id)
+	ok, revoked, err := s.Auth.ChatSecrets.Delete(r.Context(), string(scope), projectID, id)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -106,6 +106,9 @@ func (s *Server) DeleteChatSecret(w http.ResponseWriter, r *http.Request, id api
 	if !ok {
 		WriteError(w, http.StatusNotFound, "not_found", "对话密钥不存在")
 		return
+	}
+	if len(revoked) > 0 && s.Threads != nil && s.Threads.Service != nil {
+		s.Threads.Service.RevokeChatSecret(id, revoked)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

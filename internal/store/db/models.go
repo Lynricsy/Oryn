@@ -512,6 +512,7 @@ type ChatSecret struct {
 	ProjectID *string `json:"projectId"`
 	ThreadID  *string `json:"threadId"`
 	Label     *string `json:"label"`
+	Pasted    bool    `json:"pasted"`
 	ValueEnc  []byte  `json:"valueEnc"`
 	Length    int64   `json:"length"`
 	CreatedAt int64   `json:"createdAt"`

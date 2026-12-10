@@ -2841,9 +2841,9 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 
 ### 存储
 
-- `chat_secrets(id, scope ∈ {thread, global, project}, project_id? → projects ON DELETE CASCADE, thread_id? → threads ON DELETE CASCADE, label?, value_enc, length, created_at, updated_at)`。唯一键 `(scope, COALESCE(project_id, ''), id)`：同一 id 可以同时有全局与各项目的条目；`project_id` 只在 `project` 作用域非空，`thread_id` 只在 `thread` 作用域可能非空。`length` 是值的 Unicode 码点数（展示用，也先筛复用的候选）。
-- `thread_chat_secret_refs(thread_id → threads ON DELETE CASCADE, secret_id, created_at)`，主键 `(thread_id, secret_id)`：线程的消息解析到过的 id。只存 id，每次注册时重新按优先级解析，所以覆盖值、删掉项目密钥后回落到同 id 的全局密钥都即时生效。
-- 值以 `secrets.Box.Seal` 加密，AAD `chat-secret/<scope>/<projectId 或空>/<id>`。
+- `chat_secrets(id, scope ∈ {thread, global, project}, project_id? → projects ON DELETE CASCADE, thread_id? → threads ON DELETE CASCADE, label?, pasted, value_enc, length, created_at, updated_at)`。`pasted` = 创建时就带了 `threadId`（主人在该线程的输入框里亲手粘贴），只在线程级、已绑定时为真。唯一键 `(scope, COALESCE(project_id, ''), id)`：同一 id 可以同时有全局与各项目的条目；`project_id` 只在 `project` 作用域非空，`thread_id` 只在 `thread` 作用域可能非空。`length` 是值的 Unicode 码点数（展示用，也先筛复用的候选）。
+- `thread_chat_secret_refs(thread_id → threads ON DELETE CASCADE, secret_id, created_at)`，主键 `(thread_id, secret_id)`，另有 `secret_id` 索引（删除时找引用的线程）：线程的消息解析到过的 id。只存 id，每次注册时重新按优先级解析，所以覆盖值、删掉项目密钥后回落到同 id 的全局密钥都即时生效。
+- 值以 `secrets.Box.Seal` 加密，AAD `chat-secret/<scope>/<行的 project_id 或空>/<id>`：一律按落库的行构造（`thread` / `global` 行的 `project_id` 为空，请求里的 `projectId` 对它们只用于复用查找）。
 - id：`thread` 为 `e-` + 6 位 base36 随机（同 omp `generateEphemeralSecretId`），全局唯一；命名的为规范化后的名字（同 omp `normalizeSecretId`：小写，`[^a-z0-9._-]+` → `-`，合并连续 `-`，去首尾 `-._`，超过 64 截断后再去尾部 `-._`，须匹配 `^[a-z0-9][a-z0-9._-]{0,63}$`），不得形如 `^e-[0-9a-z]{6}$`。
 - 线程级密钥创建时可以不绑定线程（首页新建线程时还没有线程），首次被某线程的消息引用时绑定到它；创建 24 小时后仍未绑定的由附件清理（`attachments.GC`，每小时一轮，同未绑定附件的时限）回收。线程删除时它的线程级密钥与引用一并删除。
 
@@ -2856,23 +2856,37 @@ omp 的空闲压缩（`compaction.idleEnabled`，缺省关；上下文达到 `co
 |`DELETE /api/v1/chat-secrets/{id}?scope=&projectId=`|`deleteChatSecret`|`scope` 缺省 `global`；`project` 须带 `projectId`|204|
 
 - `ChatSecret{id, scope, projectId?, threadId?, label?, length, createdAt, updatedAt}`，从不含值。
-- 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。
+- 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。`threadId` 指向不可信线程时只复用在该线程里粘贴的线程级密钥（不可信线程解析不到别的）。
 - 同名（同作用域、同项目）不同值且没给 `overwrite` → 409 `chat_secret_exists`；`overwrite` 覆盖值与 `label`，保留 id 与 `createdAt`。名字非法 / 保留、缺必填字段、值为空或超长、`label` 超长 → 400 `invalid_request`；`projectId` / `threadId` 指向不存在的项目 / 线程 → 404 `not_found`；删除不存在的 → 404 `not_found`。`scope = thread` 时 `name` 被忽略。
+- 删除后让引用过它的线程注销（见下「删除与注销」）。
 - 全局助手：`listChatSecrets` 可读，`deleteChatSecret` 经确认卡，`createChatSecret` 拒绝（明文不能经过模型）。
 
 ### 注册到 Core
 
 - Core 命令：`{ type: "oryn_register_secret", secretId, value, ephemeral? }` → `{ id, n? }`（见 Core `docs/rpc.md`「Oryn: secret registration」），串行命令；Core 端幂等。客户端发来 → `managed_by_oryn`。
-- 唯一写 agent 流的地方是 `threads.dispatchLocked`。消息命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`，含持久化的首条提示词、暂持帧与排队命令，它们最终都经它下发）写出之前：帧里含 `@s:` 时取出 `message` 里的 id（与 Core `SECRET_MENTION_RE` 相同：`(^|[\s"'\`(<=])@s:([a-z0-9][a-z0-9._-]{0,63})(?![a-z0-9._-])`，`\s` 按 JS 含 Unicode 空白），按「本线程的线程级（未绑定的绑定到本线程；属于别的线程的忽略）→ 本线程项目的 `project` → `global`」解析，解析到的记入 `thread_chat_secret_refs`，再对本线程的全部引用（新的与以前的）逐个写 `oryn_register_secret{secretId, value, ephemeral: 线程级}`，最后写消息。Core 的串行队列保证注册先完成。提到的都已引用过时只读库不写库；读库限时 2 秒（持有线程锁），失败或超时只记不含值的告警、不注册，消息照发（Core 把未注册的 `@s:<id>` 当普通文本）。
+- 唯一写 agent 流的地方是 `threads.dispatchLocked`。把用户正文交给 Core 作为输入的命令写出之前（消息命令 `prompt`、`steer`、`follow_up`、`abort_and_prompt` 的 `message`，`/goal` 开场 `set_goal` 的 `objective`，`/loop` 开场 `set_loop_mode` 的 `args`；含持久化的首条提示词、暂持帧与排队命令，它们最终都经它下发）：帧里含 `@s:` 时取出该字段里的 id（与 Core `SECRET_MENTION_RE` 相同：`(^|[\s"'\`(<=])@s:([a-z0-9][a-z0-9._-]{0,63})(?![a-z0-9._-])`，`\s` 按 JS 含 Unicode 空白），按「本线程的线程级（未绑定的绑定到本线程；属于别的线程的忽略）→ 本线程项目的 `project` → `global`」解析（不可信线程见下），解析到的记入 `thread_chat_secret_refs`，再对本线程的全部引用（新的与以前的）逐个写 `oryn_register_secret{secretId, value, ephemeral: 线程级}`，最后写命令。Core 的串行队列保证注册先完成。提到的都已引用过时只读库不写库；读库限时 2 秒（持有线程锁）。
+- 注册没完成就不写出依赖它的命令：读库失败 / 超时（错误文本 `chat secret registration failed`，告警日志不含值）或任何一个注册帧没写进流（`agent stream busy`）时，命令不写出，按「agent stream busy」同一路径给发起方合成失败应答（客户端把草稿放回），已写出的注册帧无害（Core 幂等）。
 - agent 每次就绪（`onReadyLocked`，Core 可能刚重启、内存里的注册已丢）先对本线程的全部引用补注册一次，再下发其它命令。
 - 注册帧不带 `id`、不登记未决命令：应答到达时找不到未决项，直接丢弃（不报错、不记日志）。它们只在内存里经 agent 流发送：不排队、不进 `startup_frames`、不广播给客户端、不写日志；流断开时没写出的不放回（`requeueUnwrittenLocked` 只放回有未决项的命令），下一次就绪与下一条消息会重新注册。
 - 协调线程（全局助手、Space 协调者）同样适用：它们的消息同样经 `dispatchLocked`。
 
+### 不可信线程
+
+- 线程不可信 = `threads.untrusted`，或线程所在 orb 的 `orbs.untrusted`（访问令牌 / webhook 建的线程及其子线程，M38）。这样的 orb 里跑的是不受主人控制的输入，不能经 `@s:<id>` 取用主人的凭据。
+- 解析、绑定与补注册之前统一检查（`ListChatSecretCandidates` / `ListThreadChatSecrets` 的 SQL 条件，每次按线程与 orb 的当前值判断）：不可信线程只解析 `pasted` 且绑定本线程的线程级密钥（主人在该线程输入框里亲手粘贴的）；全局 / 项目命名密钥、未绑定的线程级密钥一律不解析、不绑定、不记引用、不注册；可信时记下的命名引用也不再注册。
+
+### 删除与注销
+
+- Core 命令：`{ type: "oryn_unregister_secret", secretId }` → `{ removed }`，同样不带 `id`、不登记未决、应答丢弃（旧 Core 的 `Unknown command` 同样丢弃）；客户端发来 → `managed_by_oryn`。
+- `DELETE /api/v1/chat-secrets/{id}` 在一个事务里找出引用曾解析到被删行的线程（同 id 被更高优先级的行遮蔽的线程不算），删除该行；删除后同 id 在该线程解析不到别的行的，删掉引用，解析得到的（如删了项目密钥、还有同 id 的全局密钥）保留引用。
+- 随后对这些线程中已加载的（`threads.Service.RevokeChatSecret`）：有 agent 流的立即写 `oryn_unregister_secret`，回落到别的行的再补注册本线程引用（Core 拿到新值）；流暂时不在的记在内存里，下次就绪先注销、再补注册。没加载的线程没有 agent；引用已更新，下次就绪不会再注册它。
+
+
 ### 安全性
 
 - 明文只出现在 `POST /api/v1/chat-secrets` 的请求体、`chat_secrets.value_enc`（加密）与 agent 流上的 `oryn_register_secret` 帧里；接口与列表从不返回值，消息帧、转录、`startup_frames`、实时广播与日志里只有 `@s:<id>`。
-- 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析。
-- 删除一个对话密钥不会撤回已注册进某个 agent 会话的值；该会话的 Core 重启后不再注册。
+- 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析。不可信线程只解析在它里面粘贴的线程级密钥。
+- 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启。
 
 ## M19：全局助手三层执行与主线对话
 

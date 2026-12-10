@@ -1347,6 +1347,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 
 // ---- 命令下发 ----
 
+// agentStreamBusy 是命令没能写进 agent 流时合成失败应答的错误文本。
+const agentStreamBusy = "agent stream busy"
+
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	var h struct {
@@ -1361,16 +1364,17 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
 		p.beforeSend(t, frame)
 	}
-	if messageCommands[h.Type] {
-		// 消息里的 @s:<id> 要求 Core 先有真值：注册帧排在消息之前（Core 串行处理命令）
-		s.registerMentionedSecretsLocked(t, frame)
+	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
+	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
+	if fail == "" && !t.agent.send(frame) {
+		fail = agentStreamBusy
 	}
-	if !t.agent.send(frame) {
+	if fail != "" {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
-			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": "agent stream busy"})
+			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			s.deliver(p, resp)
-			s.failTagged(t.id, p, "agent stream busy")
+			s.failTagged(t.id, p, fail)
 		}
 		return
 	}

@@ -47,6 +47,20 @@ func (q *Queries) DeleteChatSecret(ctx context.Context, arg DeleteChatSecretPara
 	return result.RowsAffected()
 }
 
+const deleteThreadChatSecretRef = `-- name: DeleteThreadChatSecretRef :exec
+DELETE FROM thread_chat_secret_refs WHERE thread_id = ?1 AND secret_id = ?2
+`
+
+type DeleteThreadChatSecretRefParams struct {
+	ThreadID string `json:"threadId"`
+	SecretID string `json:"secretId"`
+}
+
+func (q *Queries) DeleteThreadChatSecretRef(ctx context.Context, arg DeleteThreadChatSecretRefParams) error {
+	_, err := q.db.ExecContext(ctx, deleteThreadChatSecretRef, arg.ThreadID, arg.SecretID)
+	return err
+}
+
 const deleteUnboundChatSecretsBefore = `-- name: DeleteUnboundChatSecretsBefore :execrows
 DELETE FROM chat_secrets WHERE scope = 'thread' AND thread_id IS NULL AND created_at < ?1
 `
@@ -61,7 +75,7 @@ func (q *Queries) DeleteUnboundChatSecretsBefore(ctx context.Context, before int
 }
 
 const getChatSecret = `-- name: GetChatSecret :one
-SELECT id, scope, project_id, thread_id, label, value_enc, length, created_at, updated_at FROM chat_secrets WHERE scope = ?1 AND project_id IS ?2 AND id = ?3
+SELECT id, scope, project_id, thread_id, label, pasted, value_enc, length, created_at, updated_at FROM chat_secrets WHERE scope = ?1 AND project_id IS ?2 AND id = ?3
 `
 
 type GetChatSecretParams struct {
@@ -80,6 +94,7 @@ func (q *Queries) GetChatSecret(ctx context.Context, arg GetChatSecretParams) (C
 		&i.ProjectID,
 		&i.ThreadID,
 		&i.Label,
+		&i.Pasted,
 		&i.ValueEnc,
 		&i.Length,
 		&i.CreatedAt,
@@ -88,22 +103,28 @@ func (q *Queries) GetChatSecret(ctx context.Context, arg GetChatSecretParams) (C
 	return i, err
 }
 
-const getThreadProjectForChatSecret = `-- name: GetThreadProjectForChatSecret :one
-SELECT project_id FROM threads WHERE id = ?1
+const getThreadForChatSecret = `-- name: GetThreadForChatSecret :one
+SELECT t.project_id, CAST(t.untrusted OR COALESCE(o.untrusted, 0) AS BOOLEAN) AS untrusted
+FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id WHERE t.id = ?1
 `
 
-// Light existence / project lookup for a thread (chat secret creation).
-func (q *Queries) GetThreadProjectForChatSecret(ctx context.Context, id string) (*string, error) {
-	row := q.db.QueryRowContext(ctx, getThreadProjectForChatSecret, id)
-	var project_id *string
-	err := row.Scan(&project_id)
-	return project_id, err
+type GetThreadForChatSecretRow struct {
+	ProjectID *string `json:"projectId"`
+	Untrusted bool    `json:"untrusted"`
+}
+
+// A thread's project and trust (chat secret creation).
+func (q *Queries) GetThreadForChatSecret(ctx context.Context, id string) (GetThreadForChatSecretRow, error) {
+	row := q.db.QueryRowContext(ctx, getThreadForChatSecret, id)
+	var i GetThreadForChatSecretRow
+	err := row.Scan(&i.ProjectID, &i.Untrusted)
+	return i, err
 }
 
 const insertChatSecret = `-- name: InsertChatSecret :exec
 
-INSERT INTO chat_secrets (id, scope, project_id, thread_id, label, value_enc, length, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO chat_secrets (id, scope, project_id, thread_id, label, pasted, value_enc, length, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 `
 
 type InsertChatSecretParams struct {
@@ -112,6 +133,7 @@ type InsertChatSecretParams struct {
 	ProjectID *string `json:"projectId"`
 	ThreadID  *string `json:"threadId"`
 	Label     *string `json:"label"`
+	Pasted    bool    `json:"pasted"`
 	ValueEnc  []byte  `json:"valueEnc"`
 	Length    int64   `json:"length"`
 	CreatedAt int64   `json:"createdAt"`
@@ -119,6 +141,8 @@ type InsertChatSecretParams struct {
 }
 
 // Chat secrets (pasted credentials referenced as @s:<id>; see migration 0118). Listing never returns ciphertext.
+// A thread is untrusted when threads.untrusted or its orb's orbs.untrusted is set; untrusted threads only resolve
+// thread-scoped secrets pasted in that very thread (pasted = 1 and bound to it).
 func (q *Queries) InsertChatSecret(ctx context.Context, arg InsertChatSecretParams) error {
 	_, err := q.db.ExecContext(ctx, insertChatSecret,
 		arg.ID,
@@ -126,6 +150,7 @@ func (q *Queries) InsertChatSecret(ctx context.Context, arg InsertChatSecretPara
 		arg.ProjectID,
 		arg.ThreadID,
 		arg.Label,
+		arg.Pasted,
 		arg.ValueEnc,
 		arg.Length,
 		arg.CreatedAt,
@@ -151,23 +176,28 @@ func (q *Queries) InsertThreadChatSecretRef(ctx context.Context, arg InsertThrea
 }
 
 const listChatSecretCandidates = `-- name: ListChatSecretCandidates :many
-SELECT c.id, c.scope, c.project_id, c.thread_id, c.label, c.value_enc, c.length, c.created_at, c.updated_at FROM chat_secrets c
-WHERE c.id IN (/*SLICE:ids*/?)
-  AND ((c.scope = 'thread' AND (c.thread_id IS NULL OR c.thread_id = ?2))
-    OR (c.scope = 'project' AND c.project_id = (SELECT t.project_id FROM threads t WHERE t.id = ?2))
+SELECT c.id, c.scope, c.project_id, c.thread_id, c.label, c.pasted, c.value_enc, c.length, c.created_at, c.updated_at FROM chat_secrets c
+WHERE ((c.scope = 'thread' AND (c.thread_id IS NULL OR c.thread_id = ?1))
+    OR (c.scope = 'project' AND c.project_id = (SELECT t.project_id FROM threads t WHERE t.id = ?1))
     OR c.scope = 'global')
+  AND ((c.scope = 'thread' AND c.thread_id = ?1 AND c.pasted)
+    OR NOT (SELECT t.untrusted OR COALESCE(o.untrusted, 0) FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id WHERE t.id = ?1))
+  AND c.id IN (/*SLICE:ids*/?)
 `
 
 type ListChatSecretCandidatesParams struct {
-	Ids      []string `json:"ids"`
 	ThreadID *string  `json:"threadId"`
+	Ids      []string `json:"ids"`
 }
 
 // What @s:<id> mentions in a thread's message can resolve to: the thread's own or unbound thread-scoped secrets,
-// the thread's project's, and global ones (the caller picks thread > project > global per id).
+// the thread's project's, and global ones (the caller picks thread > project > global per id). An untrusted thread
+// gets only the thread-scoped secrets pasted in it.
+// The slice comes last: SQLite numbers the expanded plain `?` after the highest earlier index, so @thread_id stays ?1.
 func (q *Queries) ListChatSecretCandidates(ctx context.Context, arg ListChatSecretCandidatesParams) ([]ChatSecret, error) {
 	query := listChatSecretCandidates
 	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
 	if len(arg.Ids) > 0 {
 		for _, v := range arg.Ids {
 			queryParams = append(queryParams, v)
@@ -176,7 +206,6 @@ func (q *Queries) ListChatSecretCandidates(ctx context.Context, arg ListChatSecr
 	} else {
 		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
 	}
-	queryParams = append(queryParams, arg.ThreadID)
 	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
@@ -191,6 +220,7 @@ func (q *Queries) ListChatSecretCandidates(ctx context.Context, arg ListChatSecr
 			&i.ProjectID,
 			&i.ThreadID,
 			&i.Label,
+			&i.Pasted,
 			&i.ValueEnc,
 			&i.Length,
 			&i.CreatedAt,
@@ -209,8 +239,85 @@ func (q *Queries) ListChatSecretCandidates(ctx context.Context, arg ListChatSecr
 	return items, nil
 }
 
+const listChatSecretRefThreads = `-- name: ListChatSecretRefThreads :many
+SELECT r.thread_id, t.project_id, CAST(t.untrusted OR COALESCE(o.untrusted, 0) AS BOOLEAN) AS untrusted
+FROM thread_chat_secret_refs r JOIN threads t ON t.id = r.thread_id LEFT JOIN orbs o ON o.id = t.orb_id
+WHERE r.secret_id = ?1
+ORDER BY r.thread_id
+`
+
+type ListChatSecretRefThreadsRow struct {
+	ThreadID  string  `json:"threadId"`
+	ProjectID *string `json:"projectId"`
+	Untrusted bool    `json:"untrusted"`
+}
+
+// Threads that reference an id, with their project and trust.
+func (q *Queries) ListChatSecretRefThreads(ctx context.Context, secretID string) ([]ListChatSecretRefThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatSecretRefThreads, secretID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatSecretRefThreadsRow{}
+	for rows.Next() {
+		var i ListChatSecretRefThreadsRow
+		if err := rows.Scan(&i.ThreadID, &i.ProjectID, &i.Untrusted); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatSecretsByID = `-- name: ListChatSecretsByID :many
+SELECT scope, project_id, thread_id, pasted FROM chat_secrets WHERE id = ?1
+`
+
+type ListChatSecretsByIDRow struct {
+	Scope     string  `json:"scope"`
+	ProjectID *string `json:"projectId"`
+	ThreadID  *string `json:"threadId"`
+	Pasted    bool    `json:"pasted"`
+}
+
+// Every row with one id (all scopes / projects): working out which threads a deletion affects.
+func (q *Queries) ListChatSecretsByID(ctx context.Context, id string) ([]ListChatSecretsByIDRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatSecretsByID, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatSecretsByIDRow{}
+	for rows.Next() {
+		var i ListChatSecretsByIDRow
+		if err := rows.Scan(
+			&i.Scope,
+			&i.ProjectID,
+			&i.ThreadID,
+			&i.Pasted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatSecretsOfLength = `-- name: ListChatSecretsOfLength :many
-SELECT id, scope, project_id, thread_id, label, value_enc, length, created_at, updated_at FROM chat_secrets
+SELECT id, scope, project_id, thread_id, label, pasted, value_enc, length, created_at, updated_at FROM chat_secrets
 WHERE length = ?1
   AND (scope = 'global'
     OR (scope = 'project' AND project_id = ?2)
@@ -239,6 +346,7 @@ func (q *Queries) ListChatSecretsOfLength(ctx context.Context, arg ListChatSecre
 			&i.ProjectID,
 			&i.ThreadID,
 			&i.Label,
+			&i.Pasted,
 			&i.ValueEnc,
 			&i.Length,
 			&i.CreatedAt,
@@ -314,6 +422,8 @@ WHERE r.thread_id = ?1
   AND ((c.scope = 'thread' AND c.thread_id = ?1)
     OR (c.scope = 'project' AND c.project_id = (SELECT t.project_id FROM threads t WHERE t.id = ?1))
     OR c.scope = 'global')
+  AND ((c.scope = 'thread' AND c.pasted)
+    OR NOT (SELECT t.untrusted OR COALESCE(o.untrusted, 0) FROM threads t LEFT JOIN orbs o ON o.id = t.orb_id WHERE t.id = ?1))
 ORDER BY r.created_at, r.secret_id
 `
 
@@ -325,7 +435,7 @@ type ListThreadChatSecretsRow struct {
 }
 
 // Every secret a thread's references resolve to (all candidates; the caller picks thread > project > global per id),
-// in reference order.
+// in reference order. An untrusted thread gets only the thread-scoped secrets pasted in it.
 func (q *Queries) ListThreadChatSecrets(ctx context.Context, threadID string) ([]ListThreadChatSecretsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listThreadChatSecrets, threadID)
 	if err != nil {

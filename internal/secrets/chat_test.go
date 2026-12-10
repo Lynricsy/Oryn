@@ -164,13 +164,13 @@ func TestChatSecretsCreate(t *testing.T) {
 	for i := 1; i < len(list); i++ {
 		assert.GreaterOrEqual(t, list[i-1].UpdatedAt, list[i].UpdatedAt)
 	}
-	ok, err := c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "shared-key")
+	ok, _, err := c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "shared-key")
 	require.NoError(t, err)
 	assert.True(t, ok)
-	ok, err = c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "shared-key")
+	ok, _, err = c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "shared-key")
 	require.NoError(t, err)
 	assert.False(t, ok)
-	ok, err = c.Delete(ctx, secrets.ChatScopeGlobal, "", "shared-key")
+	ok, _, err = c.Delete(ctx, secrets.ChatScopeGlobal, "", "shared-key")
 	require.NoError(t, err)
 	assert.True(t, ok)
 }
@@ -228,7 +228,7 @@ func TestChatSecretsThreadSecrets(t *testing.T) {
 	assert.Contains(t, vals, secrets.ChatValue{ID: "g", Value: "global-g2"})
 
 	// 项目密钥删掉后同 id 回落到全局
-	_, err = c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "k")
+	_, _, err = c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "k")
 	require.NoError(t, err)
 	vals, err = c.ThreadSecrets(ctx, "T-1", nil)
 	require.NoError(t, err)
@@ -270,4 +270,128 @@ func TestChatSecretsUnboundCleanup(t *testing.T) {
 	assert.Zero(t, cnt)
 	require.NoError(t, st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM thread_chat_secret_refs`).Scan(&cnt))
 	assert.Zero(t, cnt)
+}
+
+// 回归：项目里的线程创建 thread / global 作用域密钥（请求带 projectId）、覆盖全局密钥（请求带 projectId）后都能解析出真值。
+// 附加数据按落库的行构造（这两种行的 project_id 为空），请求里的 projectId 只用于复用查找。
+// 同时覆盖一次解析多个 id（含只在项目里有的）：sqlc.slice 展开的占位符不能顶掉线程 id 参数。
+func TestChatSecretsAADUsesStoredRow(t *testing.T) {
+	ctx := context.Background()
+	c, st := newChatSecrets(t)
+	createProject(t, st, "prj_a", "a")
+	pa := "prj_a"
+	createThread(t, st, "T-1", &pa)
+
+	th, _, err := c.Create(ctx, secrets.ChatCreate{Value: "thread-v", ProjectID: "prj_a", ThreadID: "T-1"})
+	require.NoError(t, err)
+	assert.Empty(t, th.ProjectID)
+	g, _, err := c.Create(ctx, secrets.ChatCreate{Value: "global-v", Scope: secrets.ChatScopeGlobal, Name: "g", ProjectID: "prj_a"})
+	require.NoError(t, err)
+	assert.Empty(t, g.ProjectID)
+	_, _, err = c.Create(ctx, secrets.ChatCreate{Value: "project-only", Scope: secrets.ChatScopeProject, Name: "p", ProjectID: "prj_a"})
+	require.NoError(t, err)
+
+	vals, err := c.ThreadSecrets(ctx, "T-1", []string{th.ID, "g", "p"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []secrets.ChatValue{
+		{ID: th.ID, Value: "thread-v", Ephemeral: true}, {ID: "g", Value: "global-v"}, {ID: "p", Value: "project-only"},
+	}, vals)
+
+	_, _, err = c.Create(ctx, secrets.ChatCreate{Value: "global-v2", Scope: secrets.ChatScopeGlobal, Name: "g", ProjectID: "prj_a", Overwrite: true})
+	require.NoError(t, err)
+	vals, err = c.ThreadSecrets(ctx, "T-1", nil)
+	require.NoError(t, err)
+	assert.Contains(t, vals, secrets.ChatValue{ID: "g", Value: "global-v2"})
+	// 覆盖后同值复用也能解开新密文
+	got, reused, err := c.Create(ctx, secrets.ChatCreate{Value: "global-v2", ThreadID: "T-1"})
+	require.NoError(t, err)
+	assert.True(t, reused)
+	assert.Equal(t, "g", got.ID)
+}
+
+// 不可信线程（threads.untrusted）只解析在本线程里粘贴（创建时带了本线程 threadId）的线程级密钥：
+// 命名密钥、未绑定的线程级密钥不解析、不绑定、不记引用；以前（可信时）记下的命名引用也不再返回。复用同理。
+func TestChatSecretsUntrustedThread(t *testing.T) {
+	ctx := context.Background()
+	c, st := newChatSecrets(t)
+	createThread(t, st, "T-u", nil)
+
+	pasted, _, err := c.Create(ctx, secrets.ChatCreate{Value: "pasted-here", ThreadID: "T-u"})
+	require.NoError(t, err)
+	unbound, _, err := c.Create(ctx, secrets.ChatCreate{Value: "unbound"})
+	require.NoError(t, err)
+	_, _, err = c.Create(ctx, secrets.ChatCreate{Value: "global-v", Scope: secrets.ChatScopeGlobal, Name: "g"})
+	require.NoError(t, err)
+	// 可信时引用过全局 g
+	_, err = c.ThreadSecrets(ctx, "T-u", []string{"g"})
+	require.NoError(t, err)
+
+	_, err = st.DB.ExecContext(ctx, `UPDATE threads SET untrusted = 1 WHERE id = 'T-u'`)
+	require.NoError(t, err)
+	vals, err := c.ThreadSecrets(ctx, "T-u", []string{pasted.ID, unbound.ID, "g"})
+	require.NoError(t, err)
+	assert.Equal(t, []secrets.ChatValue{{ID: pasted.ID, Value: "pasted-here", Ephemeral: true}}, vals)
+	var n int
+	require.NoError(t, st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_secrets WHERE id = ? AND thread_id IS NULL`, unbound.ID).Scan(&n))
+	assert.Equal(t, 1, n, "未绑定的不绑定到不可信线程")
+	require.NoError(t, st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM thread_chat_secret_refs WHERE secret_id = ?`, unbound.ID).Scan(&n))
+	assert.Zero(t, n)
+
+	// 不可信线程里粘贴同值：不复用全局的，新建本线程的
+	got, reused, err := c.Create(ctx, secrets.ChatCreate{Value: "global-v", ThreadID: "T-u"})
+	require.NoError(t, err)
+	assert.False(t, reused)
+	assert.Equal(t, secrets.ChatScopeThread, got.Scope)
+	got2, reused, err := c.Create(ctx, secrets.ChatCreate{Value: "pasted-here", ThreadID: "T-u"})
+	require.NoError(t, err)
+	assert.True(t, reused)
+	assert.Equal(t, pasted.ID, got2.ID)
+}
+
+// 删除：返回引用曾解析到被删行的线程；同 id 没有别的行可回落时删掉引用（Fallback=false），有时保留（Fallback=true）。
+// 被同 id 更高优先级的行遮蔽的线程（项目密钥遮住全局）不受删除全局密钥影响。
+func TestChatSecretsDeleteRevokes(t *testing.T) {
+	ctx := context.Background()
+	c, st := newChatSecrets(t)
+	createProject(t, st, "prj_a", "a")
+	pa := "prj_a"
+	createThread(t, st, "T-p", &pa)
+	createThread(t, st, "T-g", nil)
+
+	_, _, err := c.Create(ctx, secrets.ChatCreate{Value: "global-k", Scope: secrets.ChatScopeGlobal, Name: "k"})
+	require.NoError(t, err)
+	_, _, err = c.Create(ctx, secrets.ChatCreate{Value: "project-k", Scope: secrets.ChatScopeProject, Name: "k", ProjectID: "prj_a"})
+	require.NoError(t, err)
+	eph, _, err := c.Create(ctx, secrets.ChatCreate{Value: "eph", ThreadID: "T-g"})
+	require.NoError(t, err)
+	for _, th := range []string{"T-p", "T-g"} {
+		_, err = c.ThreadSecrets(ctx, th, []string{"k", eph.ID})
+		require.NoError(t, err)
+	}
+
+	// 删项目 k：T-p 回落到全局 k，引用保留；T-g 不受影响
+	ok, revoked, err := c.Delete(ctx, secrets.ChatScopeProject, "prj_a", "k")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, []secrets.ChatRevoked{{ThreadID: "T-p", Fallback: true}}, revoked)
+	vals, err := c.ThreadSecrets(ctx, "T-p", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []secrets.ChatValue{{ID: "k", Value: "global-k"}}, vals)
+
+	// 删全局 k：两个线程都没有回落，引用删除
+	_, revoked, err = c.Delete(ctx, secrets.ChatScopeGlobal, "", "k")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []secrets.ChatRevoked{{ThreadID: "T-p"}, {ThreadID: "T-g"}}, revoked)
+	var n int
+	require.NoError(t, st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM thread_chat_secret_refs WHERE secret_id = 'k'`).Scan(&n))
+	assert.Zero(t, n)
+
+	// 删线程级：只影响绑定它的线程
+	_, revoked, err = c.Delete(ctx, secrets.ChatScopeThread, "", eph.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []secrets.ChatRevoked{{ThreadID: "T-g"}}, revoked)
+	ok, revoked, err = c.Delete(ctx, secrets.ChatScopeThread, "", eph.ID)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Empty(t, revoked)
 }

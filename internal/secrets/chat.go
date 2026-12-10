@@ -201,7 +201,9 @@ func invalid(msg string) error { return fmt.Errorf("%w: %s", ErrChatInvalid, msg
 
 // Create 保存一个对话密钥，或返回同值的已有密钥（reused = true）。
 // 复用：同值的命名密钥（项目的先于全局；项目取 ProjectID，没给时取线程的项目）；作用域是 thread 时还有同线程、同值的线程级密钥。
+// 给出的线程不可信时只复用在该线程里粘贴的线程级密钥（不可信线程解析不到别的，见 ThreadSecrets）。
 // 命名密钥同名不同值：Overwrite 时覆盖值（保留 id），否则 ErrChatExists。
+// 密文的附加数据一律按落库的行（作用域、行的 project_id、id）构造：请求里的 ProjectID 对 thread / global 作用域只用于复用查找。
 func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, bool, error) {
 	scope := req.Scope
 	if scope == "" {
@@ -250,19 +252,20 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 				return err
 			}
 		}
-		reuseProject := req.ProjectID
+		reuseProject, untrusted := req.ProjectID, false
 		if req.ThreadID != "" {
-			p, err := q.GetThreadProjectForChatSecret(ctx, req.ThreadID)
+			th, err := q.GetThreadForChatSecret(ctx, req.ThreadID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNoThread
 			} else if err != nil {
 				return err
 			}
 			if reuseProject == "" {
-				reuseProject = strOf(p)
+				reuseProject = strOf(th.ProjectID)
 			}
+			untrusted = th.Untrusted
 		}
-		found, ok, err := c.findSame(ctx, q, req.Value, int64(length), reuseProject, req.ThreadID, scope == ChatScopeThread)
+		found, ok, err := c.findSame(ctx, q, req.Value, int64(length), reuseProject, req.ThreadID, scope == ChatScopeThread, untrusted)
 		if err != nil {
 			return err
 		}
@@ -281,7 +284,7 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 				if !req.Overwrite {
 					return ErrChatExists
 				}
-				sealed, err := c.box.Seal(chatAAD(scope, req.ProjectID, id), []byte(req.Value))
+				sealed, err := c.box.Seal(chatAAD(old.Scope, strOf(old.ProjectID), old.ID), []byte(req.Value))
 				if err != nil {
 					return err
 				}
@@ -302,7 +305,7 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 				return err
 			}
 		}
-		sealed, err := c.box.Seal(chatAAD(scope, req.ProjectID, id), []byte(req.Value))
+		sealed, err := c.box.Seal(chatAAD(scope, strOf(projectID), id), []byte(req.Value))
 		if err != nil {
 			return err
 		}
@@ -312,13 +315,13 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 		}
 		row := db.InsertChatSecretParams{
 			ID: id, Scope: scope, ProjectID: projectID, ThreadID: threadID, Label: ptrOf(label),
-			ValueEnc: sealed, Length: int64(length), CreatedAt: now, UpdatedAt: now,
+			Pasted: threadID != nil, ValueEnc: sealed, Length: int64(length), CreatedAt: now, UpdatedAt: now,
 		}
 		if err := q.InsertChatSecret(ctx, row); err != nil {
 			return err
 		}
 		out = db.ChatSecret{
-			ID: id, Scope: scope, ProjectID: projectID, ThreadID: threadID, Label: row.Label,
+			ID: id, Scope: scope, ProjectID: projectID, ThreadID: threadID, Label: row.Label, Pasted: row.Pasted,
 			Length: row.Length, CreatedAt: now, UpdatedAt: now,
 		}
 		return nil
@@ -330,7 +333,8 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 }
 
 // findSame 找同值的已有密钥：项目的命名密钥 → 全局 → （allowThread 时）同线程的线程级密钥。先按长度筛候选再逐个解密比较。
-func (c *ChatSecrets) findSame(ctx context.Context, q *db.Queries, value string, length int64, projectID, threadID string, allowThread bool) (db.ChatSecret, bool, error) {
+// untrusted（线程不可信）时只看在该线程里粘贴的线程级密钥。
+func (c *ChatSecrets) findSame(ctx context.Context, q *db.Queries, value string, length int64, projectID, threadID string, allowThread, untrusted bool) (db.ChatSecret, bool, error) {
 	var tid *string
 	if allowThread {
 		tid = ptrOf(threadID)
@@ -341,6 +345,9 @@ func (c *ChatSecrets) findSame(ctx context.Context, q *db.Queries, value string,
 	}
 	best, bestRank := db.ChatSecret{}, -1
 	for _, r := range rows {
+		if untrusted && (r.Scope != ChatScopeThread || !r.Pasted) {
+			continue
+		}
 		rank := chatRankCreate(r.Scope)
 		if bestRank >= 0 && rank >= bestRank {
 			continue
@@ -418,18 +425,98 @@ func (c *ChatSecrets) ListNamed(ctx context.Context, projectID string) ([]ChatMe
 	return out, nil
 }
 
-// Delete 删除一个对话密钥；不存在时返回 false。scope 为 project 时 projectID 必填（调用方校验）。
-func (c *ChatSecrets) Delete(ctx context.Context, scope, projectID, id string) (bool, error) {
-	var pid *string
-	if scope == ChatScopeProject {
-		pid = &projectID
+// ChatRevoked 是删除一个对话密钥后受影响的线程：它对该 id 的引用原先解析到被删的那一行。
+type ChatRevoked struct {
+	ThreadID string
+	// Fallback 为真：同 id 在该线程仍能解析到别的行（如删了项目密钥、还有同 id 的全局密钥），引用保留，应注册新值；
+	// 为假：引用已删除，之后不再注册。
+	Fallback bool
+}
+
+// chatRefThread 是引用某个 id 的线程。
+type chatRefThread struct {
+	threadID, projectID string
+	untrusted           bool
+}
+
+// resolveRow 按解析规则（线程级 → 项目 → 全局）在 rows 里给线程选一行，返回下标；没有时 -1。
+// checkTrust 为真时不可信线程只认在该线程里粘贴的线程级密钥（同 ListThreadChatSecrets）。
+func resolveRow(rows []db.ListChatSecretsByIDRow, th chatRefThread, checkTrust bool) int {
+	best := -1
+	for i, r := range rows {
+		ok := false
+		switch r.Scope {
+		case ChatScopeThread:
+			ok = strOf(r.ThreadID) == th.threadID && (!checkTrust || !th.untrusted || r.Pasted)
+		case ChatScopeProject:
+			ok = th.projectID != "" && strOf(r.ProjectID) == th.projectID && (!checkTrust || !th.untrusted)
+		case ChatScopeGlobal:
+			ok = !checkTrust || !th.untrusted
+		}
+		if ok && (best < 0 || chatRankResolve(r.Scope) < chatRankResolve(rows[best].Scope)) {
+			best = i
+		}
 	}
-	n, err := c.st.Q.DeleteChatSecret(ctx, db.DeleteChatSecretParams{Scope: scope, ProjectID: pid, ID: id})
-	return n > 0, err
+	return best
+}
+
+// Delete 删除一个对话密钥；不存在时 ok = false。scope 为 project 时 projectID 必填（调用方校验）。
+// 同一事务里找出引用曾解析到这一行的线程（不论信任，可能注册过的都算）：删除后同 id 解析不到别的行的，删掉引用。
+// 返回这些线程，调用方据此让在线的 agent 注销（threads.Service.RevokeChatSecret）。
+func (c *ChatSecrets) Delete(ctx context.Context, scope, projectID, id string) (bool, []ChatRevoked, error) {
+	if scope != ChatScopeProject {
+		projectID = ""
+	}
+	var (
+		found   bool
+		revoked []ChatRevoked
+	)
+	err := c.st.Tx(ctx, func(q *db.Queries) error {
+		rows, err := q.ListChatSecretsByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		target := -1
+		for i, r := range rows {
+			if r.Scope == scope && strOf(r.ProjectID) == projectID {
+				target = i
+			}
+		}
+		if target < 0 {
+			return nil
+		}
+		found = true
+		refs, err := q.ListChatSecretRefThreads(ctx, id)
+		if err != nil {
+			return err
+		}
+		rest := append(append([]db.ListChatSecretsByIDRow(nil), rows[:target]...), rows[target+1:]...)
+		for _, ref := range refs {
+			th := chatRefThread{threadID: ref.ThreadID, projectID: strOf(ref.ProjectID), untrusted: ref.Untrusted}
+			if resolveRow(rows, th, false) != target {
+				continue
+			}
+			fallback := resolveRow(rest, th, true) >= 0
+			if !fallback {
+				if err := q.DeleteThreadChatSecretRef(ctx, db.DeleteThreadChatSecretRefParams{ThreadID: ref.ThreadID, SecretID: id}); err != nil {
+					return err
+				}
+			}
+			revoked = append(revoked, ChatRevoked{ThreadID: ref.ThreadID, Fallback: fallback})
+		}
+		_, err = q.DeleteChatSecret(ctx, db.DeleteChatSecretParams{Scope: scope, ProjectID: ptrOf(projectID), ID: id})
+		return err
+	})
+	if err != nil {
+		return false, nil, err
+	}
+	return found, revoked, nil
 }
 
 // ThreadSecrets 先把 mentions（消息里的 @s:<id>）里能解析的记入线程的引用，再返回线程全部引用的明文（按引用时间，同一时刻按 id）。
 // 解析顺序：本线程的线程级密钥（未绑定的绑定到本线程；属于别的线程的忽略）→ 线程项目的项目密钥 → 全局密钥。
+// 信任检查在 SQL 里（ListChatSecretCandidates / ListThreadChatSecrets）：线程不可信（threads.untrusted 或所在 orb 的
+// orbs.untrusted）时只解析创建时就绑定本线程的线程级密钥（pasted），命名密钥与未绑定的不解析、不绑定、不返回。
 // 稳态（提到的都已引用过）只读不写；解密失败的跳过并记日志（日志里没有值）。
 func (c *ChatSecrets) ThreadSecrets(ctx context.Context, threadID string, mentions []string) ([]ChatValue, error) {
 	rows, err := c.st.Reader().ListThreadChatSecrets(ctx, threadID)

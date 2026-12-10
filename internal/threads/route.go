@@ -29,7 +29,8 @@ const (
 
 // managedCommands 是线程↔会话绑定、凭据、宿主浏览器等由 Oryn 管理、不允许客户端直接下发的命令。
 // oryn_mark_session_start 只由控制面在 agent 就绪时发（markSessionStartLocked）：客户端发它能把手动选的模型冒充成启动来源。
-// oryn_register_secret 只由控制面在写消息之前发（registerChatSecretsLocked）：明文只经 /chat-secrets 进控制面，不走消息帧。
+// oryn_register_secret / oryn_unregister_secret 只由控制面发（registerChatSecretsLocked / RevokeChatSecret）：明文只经
+// /chat-secrets 进控制面，不走消息帧；注销跟随删除。
 // set_model 不拦：旧标签页 / 旧 App 仍要能切模型，结果是「未记录来源的切换」→ 回合头回落，方向安全。
 var managedCommands = map[string]bool{
 	"new_session": true, "drop_session": true, "switch_session": true, "open_session": true, "move_session": true,
@@ -38,7 +39,7 @@ var managedCommands = map[string]bool{
 	"browser_host_start": true, "browser_host_stop": true,
 	"worktree_create": true, "worktree_remove": true,
 	"get_omp_update": true, "login": true, "logout": true, "set_api_key": true,
-	"oryn_mark_session_start": true, "oryn_register_secret": true,
+	"oryn_mark_session_start": true, "oryn_register_secret": true, "oryn_unregister_secret": true,
 }
 
 // forkCommands 是把历史复制进新会话文件的命令，客户端改走 Oryn 的 fork。

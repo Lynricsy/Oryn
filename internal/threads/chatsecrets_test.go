@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -21,13 +22,14 @@ type fakeChatSecrets struct {
 	mu    sync.Mutex
 	calls [][]string
 	vals  []secrets.ChatValue
+	err   error
 }
 
 func (f *fakeChatSecrets) ThreadSecrets(_ context.Context, _ string, mentions []string) ([]secrets.ChatValue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, mentions)
-	return f.vals, nil
+	return f.vals, f.err
 }
 
 type registerFrame struct {
@@ -184,4 +186,179 @@ func TestChatSecretsDispatchWithStore(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{unbound.ID, "k"}, regs)
+}
+
+// /goal、/loop 开场的正文（set_goal.objective、set_loop_mode.args）同样先注册其中的 @s:<id>。
+func TestChatSecretsRegisteredBeforeGoalAndLoop(t *testing.T) {
+	f := newFixture(t, Config{})
+	fake := &fakeChatSecrets{vals: []secrets.ChatValue{{ID: "k", Value: "v"}}}
+	f.s.SetChatSecrets(fake)
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+	for typ, frame := range map[string]string{
+		"set_goal":      `{"type":"set_goal","objective":"deploy with @s:k"}`,
+		"set_loop_mode": `{"type":"set_loop_mode","enabled":true,"args":"5m use @s:k"}`,
+	} {
+		fake.calls = nil
+		th.mu.Lock()
+		f.s.dispatchLocked(th, []byte(frame))
+		th.mu.Unlock()
+		frames := sent(a)
+		require.Len(t, frames, 2, typ)
+		assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: "k", Value: "v"}, decodeRegister(t, frames[0]), typ)
+		got, _, _ := frameHeader(json.RawMessage(frames[1]))
+		assert.Equal(t, typ, got)
+		assert.Equal(t, [][]string{{"k"}}, fake.calls, typ)
+	}
+	// 其它字段里的 @s: 不算（set_goal 的 action 等不交给 Core 当输入）
+	fake.calls = nil
+	th.mu.Lock()
+	f.s.dispatchLocked(th, []byte(`{"type":"set_goal","action":"pause","note":"@s:k"}`))
+	th.mu.Unlock()
+	assert.Len(t, sent(a), 1)
+	assert.Empty(t, fake.calls)
+}
+
+// 注册帧没写全（流满）或解析失败时，依赖它的消息不写出，客户端收到失败应答（按 agent stream busy 路径，草稿放回）。
+func TestChatSecretsRegistrationFailureFailsMessage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cap  int
+		err  error
+		want string
+	}{
+		"流满":   {cap: 1, want: agentStreamBusy},
+		"解析失败": {cap: 16, err: errors.New("db down"), want: "chat secret registration failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			f.s.SetChatSecrets(&fakeChatSecrets{err: tc.err, vals: []secrets.ChatValue{{ID: "a", Value: "1"}, {ID: "b", Value: "2"}}})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := fakeAgent(tc.cap)
+			attach(th, a, apigen.AgentStatusReady)
+			var replies []string
+			reply := func(r json.RawMessage) { replies = append(replies, string(r)) }
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"@s:a @s:b"}`), reply))
+			for _, fr := range sent(a) {
+				assert.NotContains(t, fr, `"prompt"`, "消息不写出")
+			}
+			require.Len(t, replies, 1)
+			var r struct {
+				Success bool
+				Error   string
+			}
+			require.NoError(t, json.Unmarshal([]byte(replies[0]), &r))
+			assert.False(t, r.Success)
+			assert.Equal(t, tc.want, r.Error)
+			th.mu.Lock()
+			assert.False(t, th.live.working, "没写出的消息不开回合")
+			th.mu.Unlock()
+		})
+	}
+}
+
+// 不可信 orb 上的线程（orbs.untrusted）：只注册在本线程粘贴的线程级密钥；命名的、未绑定的不解析也不绑定。
+func TestChatSecretsUntrustedOrb(t *testing.T) {
+	f := newFixture(t, Config{})
+	box, err := secrets.New(make([]byte, 32))
+	require.NoError(t, err)
+	cs := secrets.NewChatSecrets(f.st, box)
+	f.s.SetChatSecrets(cs)
+	orb := f.orb("ready")
+	_, err = f.st.DB.ExecContext(f.ctx, `UPDATE orbs SET untrusted = 1 WHERE id = ?`, orb)
+	require.NoError(t, err)
+	th := f.thread(orb, StateIdle)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+
+	pasted, _, err := cs.Create(f.ctx, secrets.ChatCreate{Value: "pasted", ThreadID: th.id})
+	require.NoError(t, err)
+	unbound, _, err := cs.Create(f.ctx, secrets.ChatCreate{Value: "unbound"})
+	require.NoError(t, err)
+	_, _, err = cs.Create(f.ctx, secrets.ChatCreate{Value: "owner-global", Scope: secrets.ChatScopeGlobal, Name: "g"})
+	require.NoError(t, err)
+
+	msg := `{"type":"prompt","message":"@s:` + pasted.ID + ` @s:` + unbound.ID + ` @s:g"}`
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(msg), noReply))
+	frames := sent(a)
+	require.Len(t, frames, 2)
+	assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: pasted.ID, Value: "pasted", Ephemeral: true}, decodeRegister(t, frames[0]))
+	assert.Contains(t, frames[1], `"prompt"`)
+	var n int
+	require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM chat_secrets WHERE id = ? AND thread_id IS NULL`, unbound.ID).Scan(&n))
+	assert.Equal(t, 1, n, "未绑定的不绑定到不可信线程")
+}
+
+// 删除对话密钥：agent 在线的线程立即收到 oryn_unregister_secret（回落到别的行的随后注册新值）；流不在的记下，
+// 下次就绪时先注销再补注册；没加载的线程跳过。
+func TestRevokeChatSecret(t *testing.T) {
+	f := newFixture(t, Config{})
+	box, err := secrets.New(make([]byte, 32))
+	require.NoError(t, err)
+	cs := secrets.NewChatSecrets(f.st, box)
+	f.s.SetChatSecrets(cs)
+	require.NoError(t, f.st.Q.CreateProject(f.ctx, db.CreateProjectParams{ID: "prj_a", Name: "a", CreatedAt: 1, UpdatedAt: 1}))
+	_, _, err = cs.Create(f.ctx, secrets.ChatCreate{Value: "global-k", Scope: secrets.ChatScopeGlobal, Name: "k"})
+	require.NoError(t, err)
+	_, _, err = cs.Create(f.ctx, secrets.ChatCreate{Value: "project-k", Scope: secrets.ChatScopeProject, Name: "k", ProjectID: "prj_a"})
+	require.NoError(t, err)
+
+	online := f.threadIn(f.orbIn("prj_a"), "prj_a")
+	a1 := fakeAgent(16)
+	attach(online, a1, apigen.AgentStatusReady)
+	offline := f.threadIn(f.orbIn("prj_a"), "prj_a")
+	a2 := fakeAgent(16)
+	attach(offline, a2, apigen.AgentStatusReady)
+	for _, th := range []*thread{online, offline} {
+		require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"@s:k"}`), noReply))
+	}
+	_, _ = sent(a1), sent(a2)
+	offline.mu.Lock()
+	offline.agent = nil // 流暂时断开
+	offline.mu.Unlock()
+
+	// 删项目 k：两个线程都回落到全局 k
+	ok, revoked, err := cs.Delete(f.ctx, secrets.ChatScopeProject, "prj_a", "k")
+	require.NoError(t, err)
+	require.True(t, ok)
+	f.s.RevokeChatSecret("k", revoked)
+	frames := sent(a1)
+	require.Len(t, frames, 2)
+	assert.JSONEq(t, `{"type":"oryn_unregister_secret","secretId":"k"}`, frames[0])
+	assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: "k", Value: "global-k"}, decodeRegister(t, frames[1]))
+
+	// 断开的线程：就绪时先注销、再补注册
+	a3 := fakeAgent(16)
+	attach(offline, a3, apigen.AgentStatusReady)
+	offline.mu.Lock()
+	f.s.onReadyLocked(f.ctx, offline)
+	assert.Empty(t, offline.chatUnregister)
+	offline.mu.Unlock()
+	frames = sent(a3)
+	require.GreaterOrEqual(t, len(frames), 2)
+	assert.JSONEq(t, `{"type":"oryn_unregister_secret","secretId":"k"}`, frames[0])
+	assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: "k", Value: "global-k"}, decodeRegister(t, frames[1]))
+
+	// 删全局 k：没有回落，只注销；之后的就绪不再注册它
+	_, revoked, err = cs.Delete(f.ctx, secrets.ChatScopeGlobal, "", "k")
+	require.NoError(t, err)
+	f.s.RevokeChatSecret("k", revoked)
+	frames = sent(a1)
+	require.Len(t, frames, 1)
+	assert.JSONEq(t, `{"type":"oryn_unregister_secret","secretId":"k"}`, frames[0])
+	online.mu.Lock()
+	f.s.onReadyLocked(f.ctx, online)
+	online.mu.Unlock()
+	for _, fr := range sent(a1) {
+		assert.NotContains(t, fr, "oryn_register_secret")
+	}
+
+	// 没加载的线程跳过
+	f.s.RevokeChatSecret("k", []secrets.ChatRevoked{{ThreadID: "T-not-loaded"}})
+}
+
+// 客户端不能直接下发 oryn_unregister_secret。
+func TestUnregisterSecretManaged(t *testing.T) {
+	route, _ := RouteCommand(json.RawMessage(`{"type":"oryn_unregister_secret","secretId":"x"}`))
+	assert.Equal(t, RouteManaged, route)
 }
