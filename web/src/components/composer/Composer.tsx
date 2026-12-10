@@ -12,6 +12,9 @@
  * 补全（空草稿不用习惯补位）；空输入框上方是候选小条（`SuggestionStrip`），点一下填入不发送。展示过的候选（含习惯时）
  * 登记 `shown`（同一组不重复登记），Tab / → / 点击接受时回报 `feedback`；回合结束时本线程的候选失效（习惯随消息增量学习）。
  * 输入命令参数时（`/btw `），光标后同一层灰字给出参数提示（`inlineArgHint`，同 omp TUI），只是提示，不可插入。
+ * 占位（折叠的长粘贴、密钥、附件、提及，`useComposerTokens`）：输入框里是字形 + 标签，`TokenHighlight` 画药丸底色，
+ * 发送时展开（`lib/composer-tokens.ts`）；粘贴里的密钥先问怎么保护，回形针菜单 / `/secret` / 选中文字后 Ctrl/Cmd+Shift+K
+ * 主动插入密钥。占位表随草稿保存，发送失败时一并放回。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -47,6 +50,11 @@ import {
 	shownSignature,
 	stripItems,
 } from "../../lib/composer-suggestions";
+import {
+	EMPTY_TOKENS,
+	mergeTokens,
+	tokensInText,
+} from "../../lib/composer-tokens";
 import { useImeComposition } from "../../lib/ime";
 import { queueLearnFromDemo } from "../../lib/learn-from-demo";
 import { selectModel } from "../../lib/model-select";
@@ -124,6 +132,9 @@ import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleShortcut } from "./RoleTrack";
 import { SuggestionStrip } from "./SuggestionStrip";
+import { cardTokens, TokenCards } from "./TokenCards";
+import { TokenHighlight } from "./TokenHighlight";
+import { useComposerTokens } from "./useComposerTokens";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
 const SHOWN_DELAY_MS = 800;
@@ -170,6 +181,7 @@ export const Composer = memo(function Composer({
 	const prediction = useThread(threadId, (s) => s.composerPrediction);
 	// 草稿与错误行存在组件外（按线程）：跨 compact 断点、切线程重新挂载时不丢
 	const text = useComposerDraft(threadId, (d) => d.text);
+	const tokens = useComposerDraft(threadId, (d) => d.tokens);
 	const error = useComposerDraft(threadId, (d) => d.error);
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	const insert = useComposerDraft(threadId, (d) => d.insert);
@@ -196,7 +208,12 @@ export const Composer = memo(function Composer({
 	useRoleShortcut(threadId);
 	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
 	const canAttach = !coordinator || assistant;
-	const att = useAttachments({ threadId, library: assistant });
+	const att = useAttachments({
+		threadId,
+		library: assistant,
+		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
+		onAdd: (added) => tok.insertAttachments(added),
+	});
 	/** 发送命令的应答时限：带线程附件时覆盖服务端的就绪等待与投递上限（attachmentSendTimeoutMs），否则用 base。 */
 	const sendTimeout = (base?: number) =>
 		att.attachmentIds.length > 0
@@ -229,10 +246,30 @@ export const Composer = memo(function Composer({
 	);
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];
-	const project = useThreadProject(
-		useIndex((s) => s.threads[threadId]?.projectId),
-	);
+	const threadProjectId = useIndex((s) => s.threads[threadId]?.projectId);
+	const project = useThreadProject(threadProjectId);
 	const [caret, setCaret] = useState(0);
+	const tok = useComposerTokens({
+		get: () => {
+			const d = getComposerDraft(threadId);
+			return { text: d.text, tokens: d.tokens };
+		},
+		set: (next) =>
+			patchComposerDraft(threadId, { text: next.text, tokens: next.tokens }),
+		inputRef: ref,
+		onCaret: setCaret,
+		threadId,
+		projectId: threadProjectId,
+		addFiles: canAttach ? (files) => void att.addFiles(files) : undefined,
+		removeAttachments: (keys) => {
+			for (const k of keys) discardAttachment(k);
+		},
+	});
+	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
+	const cards = useMemo(
+		() => cardTokens(tokensInText(text, tokens)),
+		[text, tokens],
+	);
 	const refMenu = useRefMenu({
 		projectId:
 			!coordinator && project?.github?.bound && !text.startsWith("/")
@@ -240,11 +277,8 @@ export const Composer = memo(function Composer({
 				: undefined,
 		text,
 		caret,
-		setText: (next, c) => {
-			setText(next);
-			setCaret(c);
-			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
-		},
+		repo: project?.github?.fullName,
+		insertToken: tok.insertToken,
 	});
 	const ime = useImeComposition();
 	/** 最近一次从预测插入的文本（轮换用）；之后的任何其他编辑都清掉它。 */
@@ -462,11 +496,18 @@ export const Composer = memo(function Composer({
 	// 文字以草稿 store 为准：应答可能在输入区重新挂载之后才到
 	const draftRef = useRef({
 		text,
+		tokens,
 		items: att.items,
 		quote,
 		artifactSelection,
 	});
-	draftRef.current = { text, items: att.items, quote, artifactSelection };
+	draftRef.current = {
+		text,
+		tokens,
+		items: att.items,
+		quote,
+		artifactSelection,
+	};
 	// 异步命令应答落地时用户可能已切到别的线程（切线程会卸载本输入区）：对话框是全局单值、由当前页面消费，
 	// 旧线程的应答不得在新线程打开 / 覆盖对话框。按线程登记而非按实例：跨断点重新挂载仍算留在本线程
 	useEffect(() => claimComposer(threadId), [threadId]);
@@ -490,7 +531,7 @@ export const Composer = memo(function Composer({
 	 * 或另选了元素的，新的留着。不给时两者都留着（bash、斜杠命令不带走它们）。
 	 */
 	const reset = (sent?: typeof draftRef.current) => {
-		setText("");
+		patchComposerDraft(threadId, { text: "", tokens: EMPTY_TOKENS });
 		att.clear();
 		setMenuDismissed(false);
 		if (!sent) return;
@@ -515,17 +556,26 @@ export const Composer = memo(function Composer({
 		const now = getComposerDraft(threadId);
 		if (now.text === sent.text && draftRef.current.items === sent.items)
 			reset(withRefs ? sent : undefined);
-		else
-			att.detach(
-				sent.items.filter((i) => i.status === "done").map((i) => i.key),
-			);
+		else {
+			const keys = sent.items
+				.filter((i) => i.status === "done")
+				.map((i) => i.key);
+			att.detach(keys);
+			tok.dropAttachmentTokens(keys);
+		}
 	};
 
 	/** 在途命令带着的附件可能已交付：移除只摘出草稿、不删除上传。 */
-	const removeAttachment = (key: string) => {
+	const discardAttachment = (key: string) => {
 		if (getComposerDraft(threadId).inFlight?.keys.includes(key))
 			att.detach([key]);
 		else att.remove(key);
+	};
+
+	/** 附件条上的 ×：移除附件，连同输入框里它的占位。 */
+	const removeAttachment = (key: string) => {
+		discardAttachment(key);
+		tok.dropAttachmentTokens([key]);
 	};
 
 	/**
@@ -536,6 +586,7 @@ export const Composer = memo(function Composer({
 		const now = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
 			text: now.text.trim() ? `${sent.text}\n\n${now.text}` : sent.text,
+			tokens: mergeTokens(sent.tokens, now.tokens),
 			quote: now.quote ?? sent.quote,
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,
 		});
@@ -657,6 +708,9 @@ export const Composer = memo(function Composer({
 			case "open_btw":
 				ui.open({ kind: "btw" });
 				return;
+			case "open_secret":
+				tok.openSecretDialog();
+				return;
 			case "ask_btw":
 				// Core 先写入运行中的记录再应答；成功后打开对话框看流式回答（已有运行中的会被拒，错误留在输入区）
 				await realtime.cmd(threadId, {
@@ -749,6 +803,8 @@ export const Composer = memo(function Composer({
 		if (isInFlightDraft(getComposerDraft(threadId).inFlight, markerText, keys))
 			return;
 		const parsed = parseComposerInput(sent.text);
+		// 占位按发出的那份草稿展开（附件按发出的那批编号）；识别命令前缀仍看原文，占位不会被当成命令
+		const expand = (s: string) => tok.expand(s, sent.items);
 		// 协调对话没有工作区/Python 内核，且不开放 /btw：这些前缀按原文发送
 		const asText =
 			coordinator &&
@@ -884,10 +940,10 @@ export const Composer = memo(function Composer({
 						asText.excludeFromContext
 							? {
 									type: "bash",
-									command: asText.command,
+									command: expand(asText.command),
 									excludeFromContext: true,
 								}
-							: { type: "bash", command: asText.command },
+							: { type: "bash", command: expand(asText.command) },
 						3_600_000,
 					);
 				} finally {
@@ -905,10 +961,14 @@ export const Composer = memo(function Composer({
 							? {
 									type: "eval",
 									language: "python",
-									code: asText.code,
+									code: expand(asText.code),
 									excludeFromContext: true,
 								}
-							: { type: "eval", language: "python", code: asText.code },
+							: {
+									type: "eval",
+									language: "python",
+									code: expand(asText.code),
+								},
 						3_600_000,
 					);
 				} finally {
@@ -918,7 +978,7 @@ export const Composer = memo(function Composer({
 			}
 			if (asText.kind === "btw") {
 				const action: SlashAction = asText.question
-					? { kind: "ask_btw", question: asText.question }
+					? { kind: "ask_btw", question: expand(asText.question) }
 					: { kind: "open_btw" };
 				await runSlash(action, mode, "/btw");
 				if (sent.items.length > 0) {
@@ -928,7 +988,7 @@ export const Composer = memo(function Composer({
 				return;
 			}
 			if (asText.kind === "slash") {
-				const action = resolveSlashText(threadId, asText.text);
+				const action = resolveSlashText(threadId, expand(asText.text));
 				if (action) {
 					const name = asText.text.trim().split(/\s/)[0] ?? asText.text;
 					await runSlash(action, mode, name);
@@ -944,10 +1004,11 @@ export const Composer = memo(function Composer({
 			if (hasUnsavedDrafts(threadId)) await flushDraftSaves(threadId);
 			const effectiveMode: SendMode =
 				asText.kind === "queue" ? "follow_up" : sendMode;
-			const body =
+			const body = expand(
 				asText.kind === "text" || asText.kind === "queue"
 					? asText.text
-					: sent.text.trim();
+					: sent.text.trim(),
+			);
 			const outText = outgoing(body, sent);
 			const frame = promptFrame(
 				effectiveMode,
@@ -1015,6 +1076,7 @@ export const Composer = memo(function Composer({
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		if (ime.shouldIgnoreKeyDown(e)) return;
+		if (tok.onKeyDown(e)) return;
 		if (refMenu.onKeyDown(e)) return;
 		if (menuOpen && entries.length > 0) {
 			if (e.key === "ArrowDown") {
@@ -1184,14 +1246,30 @@ export const Composer = memo(function Composer({
 					}}
 				/>
 			)}
-			{canAttach && (
-				<AttachmentStrip items={att.items} onRemove={removeAttachment} />
-			)}
+			<AttachmentStrip
+				items={att.items}
+				onRemove={removeAttachment}
+				extra={
+					cards.length > 0 ? (
+						<TokenCards
+							tokens={cards}
+							onExpand={tok.expandPaste}
+							onRemove={tok.removeToken}
+						/>
+					) : undefined
+				}
+			/>
 			<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
 			{/* 幽灵字叠在输入框上方，排版与输入框一致；只有灰色部分接收点击（触屏没有 Tab，点一下插入） */}
 			<div className="relative">
 				<RefHighlight
 					text={text}
+					inputRef={ref}
+					className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
+				/>
+				<TokenHighlight
+					text={text}
+					tokens={tokens}
 					inputRef={ref}
 					className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
 				/>
@@ -1232,7 +1310,9 @@ export const Composer = memo(function Composer({
 						if (files.length > 0) {
 							e.preventDefault();
 							void att.addFiles(files);
+							return;
 						}
+						tok.onPaste(e);
 					}}
 				/>
 				{(ghost || argHint) && (
@@ -1277,6 +1357,7 @@ export const Composer = memo(function Composer({
 					<div className="flex h-8 shrink-0 items-center">
 						<AttachButton
 							onFiles={(files) => void att.addFiles(files)}
+							onInsertSecret={() => tok.openSecretDialog()}
 							onLearnDemo={
 								assistant
 									? (file) => queueLearnFromDemo(threadId, file)
@@ -1334,6 +1415,7 @@ export const Composer = memo(function Composer({
 					<Icon name="send" size={16} weight="bold" />
 				</button>
 			</div>
+			{tok.dialogs}
 			{(error || att.error) && (
 				<p role="alert" className="px-5 pb-2 text-err text-xs">
 					{error ? describeError(error, t) : att.error}

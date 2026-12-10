@@ -68,6 +68,8 @@ export type SlashAction =
 	| { kind: "thread_search" }
 	| { kind: "open_goal" }
 	| { kind: "open_btw" }
+	/** `/secret`：打开「插入密钥」对话框（值只经 REST 进加密存储，输入框里是密钥占位）。 */
+	| { kind: "open_secret" }
 	/** `/btw <问题>`：发起旁路提问并打开 btw 对话框看回答。 */
 	| { kind: "ask_btw"; question: string }
 	| { kind: "open_model" }
@@ -403,6 +405,8 @@ export function resolveSlash(
 			return args ? { kind: "queue", message: args } : needs();
 		case "btw":
 			return args ? { kind: "ask_btw", question: args } : { kind: "open_btw" };
+		case "secret":
+			return { kind: "open_secret" };
 		case "tan":
 			return args
 				? { kind: "rpc", frame: { type: "tan", work: args } }
@@ -592,6 +596,7 @@ export const CLIENT_COMMANDS = [
 	"session",
 	"agents",
 	"git",
+	"secret",
 ] as const;
 
 export type ClientCommand = (typeof CLIENT_COMMANDS)[number];
@@ -692,4 +697,5 @@ export const COORDINATOR_CLIENT_COMMANDS: Partial<Record<ClientCommand, true>> =
 		jobs: true,
 		tools: true,
 		session: true,
+		secret: true,
 	};

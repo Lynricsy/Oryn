@@ -41,6 +41,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
 	session: "info",
 	agents: "robot",
 	git: "branch",
+	secret: "key",
 	// omp 公布的 builtin
 	advisor: "lightbulb",
 	trace: "chart",

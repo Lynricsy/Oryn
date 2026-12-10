@@ -72,7 +72,7 @@ describe("findTokens", () => {
 			glyph: GLYPH.agent,
 			label: "reviewer",
 			value: "agent://reviewer",
-			category: "agent",
+			category: "chat",
 		});
 		const text = `问问${m.display}看`;
 		expect(findTokens(text, [m])).toEqual([
@@ -153,7 +153,7 @@ describe("expandTokens", () => {
 			glyph: GLYPH.mentionFile,
 			label: "src/app.ts",
 			value: "@src/app.ts",
-			category: "file",
+			category: "files",
 		});
 		expect(expandTokens(`用${secret.display}登录`, [secret])).toBe(
 			"用 @s:e-abc123 登录",

@@ -601,6 +601,62 @@
 			"vs": "对比 {{base}}"
 		}
 	},
+	"composerPaste": {
+		"lines": "{{n}} 行",
+		"chars": "{{n}} 字",
+		"failed": "粘贴没能处理，未插入：{{why}}",
+		"insertSecret": "插入密钥…",
+		"menu": {
+			"title": "粘贴了 {{n}} 行",
+			"fold": "折叠为占位",
+			"foldHint": "输入框里显示成一枚占位，发送时展开成原文",
+			"wrap": "包成块",
+			"wrapHint": "发送时包在 <ATT> 标签里，输入框里显示成占位",
+			"file": "存为文件附件",
+			"fileHint": "上传成 {{name}}，作为附件发送",
+			"editable": "原样插入可编辑文本",
+			"editableHint": "不折叠，原文直接放进输入框",
+			"escHint": "Esc 折叠为占位"
+		},
+		"secret": {
+			"detectedTitle": "检测到密钥",
+			"detected": "{{label}}，{{length}} 个字符",
+			"progress": "第 {{i}} / {{total}} 个",
+			"insertTitle": "插入密钥",
+			"value": "密钥值",
+			"show": "显示值",
+			"hide": "隐藏值",
+			"scope": "保护方式",
+			"scopes": {
+				"thread": "仅本线程",
+				"global": "保存为全局密钥",
+				"project": "保存到当前项目"
+			},
+			"scopeHints": {
+				"thread": "只在这个对话里可用，不出现在任何列表里",
+				"global": "所有线程都能用 @s:名字 引用",
+				"project": "这个项目的线程都能用 @s:名字 引用"
+			},
+			"noProject": "没有选择项目",
+			"name": "名字",
+			"namePlaceholder": "例如 github-token",
+			"nameHint": "写作 @s:{{id}}",
+			"nameInvalid": "只能用小写字母、数字与 . _ -，以字母或数字开头",
+			"nameReserved": "e-xxxxxx 形状的名字留给仅本线程的密钥",
+			"nameUnsafe": "名字不能像密钥，也不能包含密钥本身",
+			"raw": "不保护，按原文粘贴",
+			"protect": "保护",
+			"insert": "插入",
+			"reused": "已复用密钥 {{name}}",
+			"overwriteTitle": "密钥 @s:{{id}} 已存在，覆盖它的值？",
+			"overwriteBody": "之后用到 @s:{{id}} 的消息会拿到新值。",
+			"overwrite": "覆盖"
+		},
+		"card": {
+			"secret": "密钥 {{name}}",
+			"expand": "展开"
+		}
+	},
 	"composer": {
 		"abort": "中断",
 		"abortBash": "中止 bash",
@@ -665,7 +721,8 @@
 			"tools": "当前对 agent 可见的工具",
 			"session": "会话统计",
 			"agents": "在右栏查看子 agent",
-			"git": "在右栏查看改动"
+			"git": "在右栏查看改动",
+			"secret": "插入密钥：值只进加密存储，消息里是占位"
 		},
 		"needsArgs": "/{{name}} 需要参数。用法：{{usage}}",
 		"badArgs": "/{{name}} 不认识「{{arg}}」。用法：{{usage}}",

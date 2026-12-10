@@ -9,8 +9,7 @@
  * 粘贴内容里的密钥占位一并展开。
  */
 import { GLYPH, isTokenGlyph } from "./composer-glyphs";
-
-export type TokenKind = "paste" | "secret" | "image" | "file" | "mention";
+import type { TokenCategory, TokenKind } from "./token-style";
 
 export type ComposerToken =
 	| {
@@ -43,7 +42,7 @@ export type ComposerToken =
 			display: string;
 			/** 发送时展开成的文本（Core 候选的 `value`，如 `@src/app.ts`、`^provider/model`）。 */
 			value: string;
-			category: string;
+			category: TokenCategory;
 	  };
 
 /** 占位表：随草稿保存（线程草稿在 `state/composer-drafts.ts`，首页草稿在首页组件里）。 */
@@ -57,7 +56,7 @@ export interface MentionTokenSpec {
 	glyph: string;
 	label: string;
 	value: string;
-	category: string;
+	category: TokenCategory;
 }
 
 /** 输入框里认出的一个占位。 */

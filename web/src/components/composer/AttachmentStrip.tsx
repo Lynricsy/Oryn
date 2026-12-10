@@ -2,7 +2,7 @@
  * 消息附件条：图片附件渲染缩略图并支持点击放大（ImageViewer），其余文件渲染文件类型图标（FileTypeIcon）。
  * 独立拆出以让首页（HomePage）在尚无附件时不把 ~396KB 的文件图标表与灯箱拉进冷启动主包。
  */
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatBytes } from "../../lib/format";
 import { Badge, Meter } from "../ui/data";
@@ -15,13 +15,16 @@ import { type AttachmentItem, attachmentThumbSrc } from "./attachments-core";
 export function AttachmentStrip({
 	items,
 	onRemove,
+	extra,
 }: {
 	items: AttachmentItem[];
 	onRemove: (key: string) => void;
+	/** 排在附件后面的卡片（`<li>`，如输入框里折叠的粘贴与密钥，见 `TokenCards`） */
+	extra?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-	if (items.length === 0) return null;
+	if (items.length === 0 && !extra) return null;
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByKey = new Map<string, number>();
 	for (const it of items) {
@@ -183,6 +186,7 @@ export function AttachmentStrip({
 						</li>
 					);
 				})}
+				{extra}
 			</ul>
 			{previewIndex !== null && gallery.length > 0 && (
 				<ImageViewer

@@ -111,13 +111,46 @@ function discard(item: AttachmentItem) {
 		void deleteAssistantFile(item.libraryFile.id).catch(() => undefined);
 }
 
+/** 新加入的条目（输入区据此插入附件占位）。 */
+export interface AddedAttachment {
+	key: string;
+	name: string;
+	image: boolean;
+}
+
+/**
+ * 附件占位的发送展开（`lib/composer-tokens.ts` 的 `expandTokens` 用）：按发出的那批条目编号——有内联副本的图片是
+ * `[Image #n]`（n = 在 `images` 里的序号），其余是 `[Attachment #n: 名字]`（n = 在 `orynAttachments` / `orynFiles`
+ * 里的序号，与控制面附件块的列表顺序一致）。条目不在或不随消息发送时展开成空串。
+ */
+export function attachmentRefs(
+	items: readonly AttachmentItem[],
+): (token: { key: string }) => string {
+	const sendable = items.filter((i) => i.status === "done");
+	const images = sendable.filter((i) => i.image);
+	const files = sendable.filter((i) => i.attachment || i.libraryFile);
+	return ({ key }) => {
+		const it = sendable.find((i) => i.key === key);
+		if (!it) return "";
+		if (it.image) return `[Image #${images.indexOf(it) + 1}]`;
+		const n = files.indexOf(it);
+		return n < 0 ? "" : `[Attachment #${n + 1}: ${it.name}]`;
+	};
+}
+
 export function useAttachments({
 	threadId,
 	library = false,
+	onAdd,
 }: {
 	threadId?: string;
 	/** 传进全局助手文件库（`orynFiles`）而不是线程附件（`orynAttachments`） */
 	library?: boolean;
+	/**
+	 * 新加入了条目（选文件、粘贴、拖放、回退带回；不含系统分享、发送失败放回的那批与超限的错误条目）：
+	 * 输入区据此在光标处插入附件占位。
+	 */
+	onAdd?: (added: AddedAttachment[]) => void;
 } = {}) {
 	const { t } = useTranslation();
 	const [items, setItems] = useState<AttachmentItem[]>([]);
@@ -126,6 +159,9 @@ export function useAttachments({
 	const itemsRef = useRef<AttachmentItem[]>([]);
 	const aborts = useRef(new Map<string, AbortController>());
 	const disposed = useRef(false);
+	// 最新的回调（不进各个 useCallback 的依赖）
+	const onAddRef = useRef(onAdd);
+	onAddRef.current = onAdd;
 
 	useEffect(() => {
 		disposed.current = false;
@@ -298,6 +334,13 @@ export function useAttachments({
 				});
 				queued.push({ key, file, isImage, ctl });
 			}
+			onAddRef.current?.(
+				queued.map((q) => ({
+					key: q.key,
+					name: q.file.name,
+					image: q.isImage,
+				})),
+			);
 			for (const { key, file, isImage, ctl } of queued) {
 				if (disposed.current) return;
 				if (ctl.signal.aborted) {
@@ -340,7 +383,8 @@ export function useAttachments({
 
 	/**
 	 * 已在别处上传好的附件（系统分享）：直接作为完成条目加入；图片不做内联副本，只作为文件附件。
-	 * 它们是线程附件，助手文件库模式下不能发送（标为错误，切回普通去向时恢复）。
+	 * 它们是线程附件，助手文件库模式下不能发送（标为错误，切回普通去向时恢复）。分享进来的不插附件占位
+	 * （分享的文字原样进输入框，附件只在附件条上）。
 	 */
 	const addUploaded = useCallback(
 		(list: Attachment[]) => {
@@ -389,17 +433,27 @@ export function useAttachments({
 				return;
 			}
 			setError(null);
+			const added: AddedAttachment[] = [];
 			for (const r of op.items) {
 				const live = itemsRef.current.filter((i) => i.status !== "error");
 				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
 					setError(
 						t("attachments.tooMany", { max: MAX_ATTACHMENTS_PER_MESSAGE }),
 					);
-					return;
+					break;
 				}
 				const blocked = libraryRef.current && r.attachment !== undefined;
+				const key = `att-${++seq}`;
+				if (!blocked)
+					added.push({
+						key,
+						name: r.name,
+						image:
+							r.image !== undefined ||
+							r.attachment?.mime.startsWith("image/") === true,
+					});
 				push({
-					key: `att-${++seq}`,
+					key,
 					name: r.name,
 					size: r.size,
 					status: blocked ? "error" : "done",
@@ -425,6 +479,7 @@ export function useAttachments({
 					...(blocked ? { error: t("attachments.notForAssistant") } : {}),
 				});
 			}
+			onAddRef.current?.(added);
 		},
 		[commit, push, t],
 	);
@@ -509,14 +564,17 @@ const ATTACH_BTN =
 
 /**
  * 输入区工具行的附件入口：回形针选任意文件；触屏上再给一个相机键直接拍照（M7 计划 4.5）。
- * 给了 `onLearnDemo`（Bot 对话，M47）时回形针改成附件菜单：「添加附件」与「当作演示学成技能」（只选一段 mp4 / webm / mov）。
+ * 给了 `onLearnDemo`（Bot 对话，M47）或 `onInsertSecret`（主动插入密钥）时回形针改成附件菜单：「添加附件」、
+ * 「插入密钥…」与「当作演示学成技能」（只选一段 mp4 / webm / mov）。
  */
 export function AttachButton({
 	onFiles,
 	onLearnDemo,
+	onInsertSecret,
 }: {
 	onFiles(files: File[]): void;
 	onLearnDemo?: (file: File) => void;
+	onInsertSecret?: () => void;
 }) {
 	const { t } = useTranslation();
 	const coarse = useCoarsePointer();
@@ -543,7 +601,7 @@ export function AttachButton({
 	} as const;
 	return (
 		<>
-			{onLearnDemo ? (
+			{onLearnDemo || onInsertSecret ? (
 				<>
 					<Menu
 						side="top"
@@ -567,25 +625,42 @@ export function AttachButton({
 								icon: "attach",
 								onSelect: () => fileInput.current?.click(),
 							},
-							{
-								key: "learnDemo",
-								label: t("attachments.learnDemo.item"),
-								icon: "videoCamera",
-								title: t("attachments.learnDemo.hint"),
-								attrs: { "data-testid": "attach-learn-demo" },
-								onSelect: () => demoInput.current?.click(),
-							},
+							...(onInsertSecret
+								? [
+										{
+											key: "insertSecret",
+											label: t("composerPaste.insertSecret"),
+											icon: "key" as const,
+											attrs: { "data-testid": "attach-insert-secret" } as const,
+											onSelect: onInsertSecret,
+										},
+									]
+								: []),
+							...(onLearnDemo
+								? [
+										{
+											key: "learnDemo",
+											label: t("attachments.learnDemo.item"),
+											icon: "videoCamera" as const,
+											title: t("attachments.learnDemo.hint"),
+											attrs: { "data-testid": "attach-learn-demo" } as const,
+											onSelect: () => demoInput.current?.click(),
+										},
+									]
+								: []),
 						]}
 					/>
 					<input {...filesInputProps} />
-					<input
-						ref={demoInput}
-						type="file"
-						accept={LEARN_DEMO_ACCEPT}
-						data-testid="learn-demo-input"
-						className="hidden"
-						onChange={pickDemo}
-					/>
+					{onLearnDemo && (
+						<input
+							ref={demoInput}
+							type="file"
+							accept={LEARN_DEMO_ACCEPT}
+							data-testid="learn-demo-input"
+							className="hidden"
+							onChange={pickDemo}
+						/>
+					)}
 				</>
 			) : (
 				<label className={ATTACH_BTN}>

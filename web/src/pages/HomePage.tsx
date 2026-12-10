@@ -83,6 +83,9 @@ import {
 	RoleRail,
 } from "../components/composer/RoleRail";
 import { SuggestionStrip } from "../components/composer/SuggestionStrip";
+import { cardTokens, TokenCards } from "../components/composer/TokenCards";
+import { TokenHighlight } from "../components/composer/TokenHighlight";
+import { useComposerTokens } from "../components/composer/useComposerTokens";
 import {
 	type ConflictChoice,
 	ProfileConflictDialog,
@@ -123,6 +126,11 @@ import {
 } from "../components/ui/primitives";
 import { releaseSplash } from "../lib/boot-splash";
 import { stripItems } from "../lib/composer-suggestions";
+import {
+	EMPTY_TOKENS,
+	type TokenTable,
+	tokensInText,
+} from "../lib/composer-tokens";
 import { formatOrbCpus, formatOrbMemory } from "../lib/format";
 import { useImeComposition } from "../lib/ime";
 import { modelSelector } from "../lib/model-picker";
@@ -276,6 +284,11 @@ export function HomePage(): ReactNode {
 	const projects = useProjects();
 	const profiles = useBrowserProfiles();
 	const [prompt, setPrompt] = useState("");
+	// 输入框里占位（折叠的粘贴、密钥、附件）的表：首页草稿只在这个组件里（`lib/composer-tokens.ts`）
+	const [tokens, setTokens] = useState<TokenTable>(EMPTY_TOKENS);
+	// 同步可读的最新草稿（粘贴、密钥对话框等异步流程结束时据此插入）
+	const draft = useRef({ text: prompt, tokens });
+	draft.current = { text: prompt, tokens };
 	const [pill, setPill] = useState<Pill | null>(null);
 	const [executor, setExecutor] = useState<Executor>({ kind: "new_orb" });
 	// 选了 runner 的目录（M11b）时优先于 `executor`；选回新 orb / 已有 orb 时清空
@@ -313,7 +326,11 @@ export function HomePage(): ReactNode {
 		if ((next.kind === "assistant") !== assistantTarget) setPillsMotion(true);
 		setPicked(next);
 	};
-	const att = useAttachments({ library: assistantTarget });
+	const att = useAttachments({
+		library: assistantTarget,
+		// 新加入的附件在光标处插入附件占位（`tok` 在下面创建，回调只在事件里调用）
+		onAdd: (added) => tok.insertAttachments(added),
+	});
 	const fileDrop = useFileDrop({
 		enabled: true,
 		onFiles: (files) => void att.addFiles(files),
@@ -335,6 +352,26 @@ export function HomePage(): ReactNode {
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const trayRef = useRef<HTMLDivElement>(null);
 	const [caret, setCaret] = useState(0);
+	const tok = useComposerTokens({
+		get: () => draft.current,
+		set: (next) => {
+			draft.current = next;
+			setPrompt(next.text);
+			setTokens(next.tokens);
+		},
+		inputRef: ref,
+		onCaret: setCaret,
+		projectId: assistantTarget ? undefined : projectId,
+		addFiles: (files) => void att.addFiles(files),
+		removeAttachments: (keys) => {
+			for (const k of keys) att.remove(k);
+		},
+	});
+	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
+	const cards = useMemo(
+		() => cardTokens(tokensInText(prompt, tokens)),
+		[prompt, tokens],
+	);
 	// 常用语（M47）：首页新建输入框没有线程，只给常用语；空输入框时显示在托盘顶部，点一下填入不发送
 	const homePhrases = useComposerSuggestions().data?.phrases;
 	const phraseStrip =
@@ -359,11 +396,9 @@ export function HomePage(): ReactNode {
 				: undefined,
 		text: prompt,
 		caret,
-		setText: (next, c) => {
-			setPrompt(next);
-			setCaret(c);
-			requestAnimationFrame(() => ref.current?.setSelectionRange(c, c));
-		},
+		repo: projects.data?.projects.find((p) => p.id === projectId)?.github
+			?.fullName,
+		insertToken: tok.insertToken,
 	});
 	// `/` 命令菜单：开场模式 + 同项目最近线程上报的命令 + 控制面 omp 配置里的技能与文件命令（全局助手不列）
 	const slashCommands = useSlashCommands(
@@ -658,7 +693,11 @@ export function HomePage(): ReactNode {
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
 	const submit = () =>
 		exclusive(async () => {
-			const text = started ? started.prompt : prompt.trim();
+			// 占位展开成发给 agent 的文本（附件按这一批编号）
+			const text = tok.expand(
+				started ? started.prompt : prompt.trim(),
+				att.items,
+			);
 			if (!text && !att.hasFiles) return false;
 			// goal / loop 开场把任务交给 Core（set_goal / set_loop_mode）：只是文字，带不走附件
 			if (
@@ -775,6 +814,7 @@ export function HomePage(): ReactNode {
 			addPendingPrompt(thread.id, text);
 			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
 			setPrompt("");
+			setTokens(EMPTY_TOKENS);
 			att.clear();
 			navigate(`/assistant/${thread.id}`);
 		} catch (e) {
@@ -859,6 +899,7 @@ export function HomePage(): ReactNode {
 			morphToThread(trayRef.current, () => {
 				setSeedTodo(null);
 				setPrompt("");
+				setTokens(EMPTY_TOKENS);
 				att.clear();
 				navigate(`/t/${thread.id}`);
 				sending.current = false;
@@ -1021,7 +1062,7 @@ export function HomePage(): ReactNode {
 								/>
 							)}
 							<div ref={trayRef} className="glass glass-dock rounded-2xl">
-								{att.items.length > 0 && (
+								{(att.items.length > 0 || cards.length > 0) && (
 									<Suspense
 										fallback={
 											<ul className="flex flex-wrap gap-2 px-3 pt-3">
@@ -1038,7 +1079,19 @@ export function HomePage(): ReactNode {
 									>
 										<LazyAttachmentStrip
 											items={att.items}
-											onRemove={att.remove}
+											onRemove={(key) => {
+												att.remove(key);
+												tok.dropAttachmentTokens([key]);
+											}}
+											extra={
+												cards.length > 0 ? (
+													<TokenCards
+														tokens={cards}
+														onExpand={tok.expandPaste}
+														onRemove={tok.removeToken}
+													/>
+												) : undefined
+											}
 										/>
 									</Suspense>
 								)}
@@ -1093,6 +1146,12 @@ export function HomePage(): ReactNode {
 										inputRef={ref}
 										className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
 									/>
+									<TokenHighlight
+										text={prompt}
+										tokens={tokens}
+										inputRef={ref}
+										className="px-5 pt-4 pb-1.5 text-[14px] leading-5"
+									/>
 									<textarea
 										ref={ref}
 										rows={4}
@@ -1120,13 +1179,16 @@ export function HomePage(): ReactNode {
 											if (files.length > 0) {
 												e.preventDefault();
 												void att.addFiles(files);
+												return;
 											}
+											tok.onPaste(e);
 										}}
 										onCompositionStart={ime.onCompositionStart}
 										onCompositionEnd={ime.onCompositionEnd}
 										onBlur={ime.onBlur}
 										onKeyDown={(e) => {
 											if (ime.shouldIgnoreKeyDown(e)) return;
+											if (tok.onKeyDown(e)) return;
 											if (refMenu.onKeyDown(e)) return;
 											if (menuOpen && menuEntries.length > 0) {
 												const entry = menuEntries[menuActive];
@@ -1175,6 +1237,7 @@ export function HomePage(): ReactNode {
 									<div className="flex h-8 shrink-0 items-center">
 										<AttachButton
 											onFiles={(files) => void att.addFiles(files)}
+											onInsertSecret={() => tok.openSecretDialog()}
 										/>
 										{!compact && (
 											<span
@@ -1431,6 +1494,7 @@ export function HomePage(): ReactNode {
 					if (!dirBusy) setDirConflict(null);
 				}}
 			/>
+			{tok.dialogs}
 		</Sheet>
 	);
 }

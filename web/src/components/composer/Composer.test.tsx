@@ -15,6 +15,7 @@ import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
+import { GLYPH } from "../../lib/composer-glyphs";
 import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
@@ -665,7 +666,10 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 			video,
 			expect.objectContaining({ threadId: K }),
 		);
-		expect(box().value).toBe(`先看看\n\n${learnFromDemoMessage()}`);
+		// 视频作为附件占位落在正文后，固定提示接在下一段
+		expect(box().value).toBe(
+			`先看看 ${GLYPH.file}#1 demo.mp4\n\n${learnFromDemoMessage()}`,
+		);
 		expect(framesOf("prompt")).toEqual([]);
 	});
 
@@ -686,10 +690,15 @@ describe("全局助手对话的附件（M13 4.2）", () => {
 		).toBeTruthy();
 	});
 
-	it("普通线程只有回形针，没有附件菜单", () => {
+	it("普通线程的回形针菜单：添加附件、插入密钥，没有学成技能", () => {
 		wrap(<Composer threadId={A} />);
 		expect(screen.getByTestId("attach-file-input")).toBeTruthy();
-		expect(screen.queryByTestId("attach-menu")).toBeNull();
+		fireEvent.click(screen.getByTestId("attach-menu"));
+		expect(
+			screen.getByRole("menuitem", { name: i18n.t("attachments.attach") }),
+		).toBeTruthy();
+		expect(screen.getByTestId("attach-insert-secret")).toBeTruthy();
+		expect(screen.queryByTestId("attach-learn-demo")).toBeNull();
 		expect(screen.queryByTestId("learn-demo-input")).toBeNull();
 	});
 });
@@ -1177,7 +1186,8 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
 		expect(framesOf("abort_and_restore_queue")).toHaveLength(1);
-		expect(box().value).toBe("看这张图");
+		// 放回的图片在正文后插入图片占位，发送时展开成 `[Image #1]`
+		expect(box().value).toBe(`看这张图 ${GLYPH.image}#1 `);
 		// 撤回后 agent 空闲：直接发送放回的草稿
 		cmd.mockResolvedValue({});
 		await act(async () => {
@@ -1191,11 +1201,11 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 		});
 		const sent = framesOf("prompt");
 		expect(sent).toHaveLength(1);
-		expect(sent[0]?.message).toBe("看这张图");
+		expect(sent[0]?.message).toBe("看这张图 [Image #1]");
 		expect(sent[0]?.images).toEqual([img]);
 	});
 
-	it("撤回的文本带附件块时，输入区只放回正文，附件按 id 复用线程附件", async () => {
+	it("撤回的文本带附件块时，输入区放回正文与附件占位（去掉附件块），附件按 id 复用线程附件", async () => {
 		const id = "att_01HZZZZZZZZZZZZZZZZZZZZZZ1";
 		listAtt.mockResolvedValue([
 			{
@@ -1224,7 +1234,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
-		expect(box().value).toBe("看文档");
+		expect(box().value).toBe(`看文档 ${GLYPH.file}#1 spec.pdf `);
 		expect(screen.getByText("spec.pdf")).toBeTruthy();
 	});
 });
