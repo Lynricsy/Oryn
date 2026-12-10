@@ -2,6 +2,7 @@
  * 设置 → 密钥：全局密钥的名称列表（值只写不读）。
  * 分组右上「写入」打开对话框：名称、注入方式（proxy 经控制面代理注入，不进 orb / env 作为环境变量注入 agent）、值、
  * proxy 模式下允许注入的主机。行 = 名称与方式 · 允许的主机、更新时间 · ⋯（更新值 = 同名重写；删除，先确认）。
+ * 其后是对话密钥（`@s:`，见 `ChatSecretsGroup`）：与这里的环境 / 出站密钥是两套。
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
@@ -27,6 +28,7 @@ import {
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
+import { ChatSecretsGroup } from "./ChatSecretsGroup";
 
 type Secret = Schemas["SecretMeta"];
 type Mode = "proxy" | "env";
@@ -259,32 +261,39 @@ export default function SecretsSettings(): ReactNode {
 	const [editing, setEditing] = useState<Secret | "new" | null>(null);
 	const list = secrets.data?.secrets ?? [];
 	return (
-		<Group
-			title={t("secrets.title")}
-			action={
-				<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
-					{t("secrets.add")}
-				</Button>
-			}
-		>
-			{secrets.isPending && <Spinner />}
-			<ErrorText error={secrets.error} />
-			{secrets.isSuccess && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("secrets.empty")}</p>
-			)}
-			{list.length > 0 && (
-				<GroupList>
-					{list.map((s) => (
-						<SecretRow key={s.name} secret={s} onUpdate={() => setEditing(s)} />
-					))}
-				</GroupList>
-			)}
-			{editing && (
-				<SecretDialog
-					initial={editing === "new" ? undefined : editing}
-					onClose={() => setEditing(null)}
-				/>
-			)}
-		</Group>
+		<>
+			<Group
+				title={t("secrets.title")}
+				action={
+					<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
+						{t("secrets.add")}
+					</Button>
+				}
+			>
+				{secrets.isPending && <Spinner />}
+				<ErrorText error={secrets.error} />
+				{secrets.isSuccess && list.length === 0 && (
+					<p className="px-1.5 text-faint text-sm">{t("secrets.empty")}</p>
+				)}
+				{list.length > 0 && (
+					<GroupList>
+						{list.map((s) => (
+							<SecretRow
+								key={s.name}
+								secret={s}
+								onUpdate={() => setEditing(s)}
+							/>
+						))}
+					</GroupList>
+				)}
+				{editing && (
+					<SecretDialog
+						initial={editing === "new" ? undefined : editing}
+						onClose={() => setEditing(null)}
+					/>
+				)}
+			</Group>
+			<ChatSecretsGroup />
+		</>
 	);
 }

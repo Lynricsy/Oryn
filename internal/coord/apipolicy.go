@@ -431,6 +431,10 @@ func buildAPIPolicy() map[string]opPolicy {
 		"listPasskeys", "addPasskeyBegin", "addPasskeyFinish", "renamePasskey", "deletePasskey", "reauthBegin", "reauthFinish",
 		"getRecoveryCodeStatus", "regenerateRecoveryCodes", "authPasswordSetupBegin", "authPasswordSetupFinish", "authPasswordLogin",
 		"passwordReauth", "setPasswordBegin", "setPasswordFinish", "deletePassword")
+	// 对话密钥：助手只能看元数据；明文只由主人在输入框里粘贴（经模型传明文正是它要避免的），删除经确认卡
+	set("settings", opRead, none, "listChatSecrets")
+	set("settings", opDeny, deny("chat secret values are pasted by the owner in the composer and must not pass through a model"), "createChatSecret")
+	set("settings", opConfirm, none, "deleteChatSecret")
 	// AI 数据共享同意（App Store 5.1.2(i)）只能由主人本人在界面上给出或撤回，助手只读
 	set("settings", opDeny, deny(denyHuman), "putAiDataConsent", "deleteAiDataConsent")
 	// M38 访问令牌：明文是凭据，只能由主人在设置页创建；助手可列出、看审计，吊销经确认卡（只会收紧权限，D4）

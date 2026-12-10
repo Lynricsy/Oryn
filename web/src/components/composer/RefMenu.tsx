@@ -1,14 +1,17 @@
 /**
  * 输入框里的 `#` 引用（M14）：已绑定 GitHub 的项目里，光标前是 `#查询` 时弹出该仓库的 issue / PR 候选；
- * 选中后把 `#查询` 换成 omp 的完整内部地址 `issue://owner/repo/N` / `pr://owner/repo/N`（GitHub Enterprise 再带主机名），
- * agent 用 `read` 经 `gh` 读取。仓库取自候选自带的 URL：草稿换了项目、或 agent 的工作目录不是这个仓库时，引用仍指向原仓库。
- * 文本留在输入框里，由 `RefHighlight` 画出底色。
+ * 选中后 `#查询` 换成与 `@` 提及同一套「精致占位」：`insertToken` 收到 `{kind:"mention", glyph: GLYPH.pr | GLYPH.issue,
+ * label, value, category:"vcs"}` 与要删掉的 `#查询` 范围，由输入区的占位表插入。`value` 是 omp 的完整内部地址
+ * `pr://owner/repo/N` / `issue://owner/repo/N`（GitHub Enterprise 再带主机名），发送时展开成它，agent 用 `read` 经 `gh` 读取；
+ * 仓库取自候选自带的 URL：草稿换了项目、或 agent 的工作目录不是这个仓库时，引用仍指向原仓库。
+ * 标签短而可辨：与项目绑定的仓库（`repo`）相同时 `#24`，不同（或主机不同）时 `仓库名#24`；标题只在菜单里显示。
  * `#` 须在行首、空白、开括号 / 引号 / `<` / `=` 之后，或紧跟非 ASCII 字符（中文里不用先敲空格）；
  * `foo#1`、`C#`、`owner/repo#1`、URL 片段不算。
  * 键盘：↑ / ↓ 循环移动，Enter（无 Shift）或 Tab 选中，Esc 只关菜单（文本再变化后重新允许打开）。
  * 候选只有属于当前查询时才可选：防抖或请求在途时按 Enter / Tab 不选也不发送，
  * 不会插入上一次查询的另一个编号，也不会把半截 `#查询` 当消息发出去。
- * 面板与列表项的样式与 `/` 命令菜单一致。
+ * 面板与列表项的样式与 `@` 提及调色板一致（字形 + 编号 + 标题 + 状态）。
+ * 手打的 `pr://` / `issue://` 地址（以及接入占位之前存下的草稿）不在占位表里，由 `RefHighlight` 画出与占位相同的药丸底色。
  */
 import {
 	memo,
@@ -23,8 +26,10 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import { useGitHubRefs } from "../../api/github-queries";
+import { GLYPH } from "../../lib/composer-glyphs";
+import type { MentionTokenSpec } from "../../lib/composer-tokens";
 import { isImeKeyEvent } from "../../lib/ime";
-import { Icon } from "../ui/icons";
+import { TOKEN_PILL_SHAPE, tokenTone } from "../../lib/token-style";
 
 type GitHubRef = Schemas["GitHubRef"];
 
@@ -33,13 +38,34 @@ const DEBOUNCE_MS = 200;
 /** 输入框里要画底色的引用：整词的 `issue://[host/][owner/repo/]N` / `pr://…` */
 const REF_URL_RE =
 	/(?<![\w/:])(?:issue|pr):\/\/(?:[\w.-]+\/){0,3}[1-9]\d*(?![\w/])/g;
+/** 与占位覆盖层一致的药丸（Git 类提及的色调，见 `lib/token-style.ts`） */
+const PILL = `${TOKEN_PILL_SHAPE} ${tokenTone("mention", "vcs").bg} text-transparent`;
 
-/** 候选的 omp 内部地址：仓库段取自它的网页 URL（`https://host/owner/repo/{issues|pull}/N`），github.com 不写主机。 */
-function refUrl(r: GitHubRef): string {
+/** 候选网页 URL（`https://host/owner/repo/{issues|pull}/N`）里的主机与 `owner/repo`。 */
+function refRepo(r: GitHubRef): { host: string; owner: string; repo: string } {
 	const u = new URL(r.url);
-	const [owner, repo] = u.pathname.split("/").filter(Boolean);
-	const host = u.hostname === "github.com" ? "" : `${u.hostname}/`;
-	return `${r.kind === "pull" ? "pr" : "issue"}://${host}${owner}/${repo}/${r.number}`;
+	const [owner = "", repo = ""] = u.pathname.split("/").filter(Boolean);
+	return { host: u.hostname, owner, repo };
+}
+
+/**
+ * 候选 → 占位描述。`value` 是 omp 内部地址（github.com 不写主机）；`repo` 是项目绑定仓库的 `owner/repo`，
+ * 候选属于它时标签只写 `#N`，否则写 `仓库名#N`。
+ */
+export function refTokenSpec(r: GitHubRef, repo?: string): MentionTokenSpec {
+	const at = refRepo(r);
+	const github = at.host === "github.com";
+	const host = github ? "" : `${at.host}/`;
+	const pull = r.kind === "pull";
+	const same =
+		github && repo?.toLowerCase() === `${at.owner}/${at.repo}`.toLowerCase();
+	return {
+		kind: "mention",
+		glyph: pull ? GLYPH.pr : GLYPH.issue,
+		label: `${same ? "" : at.repo}#${r.number}`,
+		value: `${pull ? "pr" : "issue"}://${host}${at.owner}/${at.repo}/${r.number}`,
+		category: "vcs",
+	};
 }
 
 /** 光标前的 `#查询` 片段（边界规则见文件头）；没有则返回 null。 */
@@ -67,9 +93,15 @@ export interface RefMenuModel {
 export function useRefMenu(o: {
 	/** 未绑定项目传 undefined（不启用） */
 	projectId: string | undefined;
+	/** 项目绑定仓库的 `owner/repo`（`project.github.fullName`）：同仓库的引用标签只写 `#N` */
+	repo?: string;
 	text: string;
 	caret: number;
-	setText: (next: string, caret: number) => void;
+	/** 把 `[range.start, range.end)`（即 `#查询`）换成引用占位；与 `@` 提及调色板用同一个回调 */
+	insertToken: (
+		token: MentionTokenSpec,
+		range: { start: number; end: number },
+	) => void;
 }): RefMenuModel {
 	const token = o.projectId ? refToken(o.text, o.caret) : null;
 	// Esc 关掉时记下当时的文本；文本一离开这个值就清掉记录（渲染期派生），
@@ -95,12 +127,10 @@ export function useRefMenu(o: {
 
 	const pick = (r: GitHubRef) => {
 		if (!token) return;
-		const after = o.text.slice(o.caret);
-		const ref = `${refUrl(r)}${/^\s/.test(after) ? "" : " "}`;
-		o.setText(
-			o.text.slice(0, token.start) + ref + after,
-			token.start + ref.length,
-		);
+		o.insertToken(refTokenSpec(r, o.repo), {
+			start: token.start,
+			end: o.caret,
+		});
 	};
 	const dismiss = () => setDismissedAt(o.text);
 
@@ -149,7 +179,7 @@ export function useRefMenu(o: {
 }
 
 /**
- * 输入框里 `issue://N` / `pr://N` 的底色：放在文本框之下、排版与它一致的镜像层，字透明，只画引用的底色
+ * 输入框里手打的 `issue://N` / `pr://N` 的底色：放在文本框之下、排版与它一致的镜像层，字透明，只画与占位相同的药丸底色
  * （字仍由文本框绘制，文本框须是定位元素且排在本层之后）。`className` 传文本框的内边距与字号；
  * 滚动位置跟随 `inputRef`。没有引用时不渲染。
  */
@@ -170,11 +200,7 @@ export const RefHighlight = memo(function RefHighlight({
 		for (const m of text.matchAll(REF_URL_RE)) {
 			out.push(
 				text.slice(last, m.index),
-				<mark
-					key={m.index}
-					data-ref-url={m[0]}
-					className="rounded-sm bg-[color-mix(in_oklab,var(--brand)_22%,transparent)] text-transparent shadow-[0_0_0_2px_color-mix(in_oklab,var(--brand)_22%,transparent)]"
-				>
+				<mark key={m.index} data-ref-url={m[0]} className={PILL}>
 					{m[0]}
 				</mark>,
 			);
@@ -263,12 +289,12 @@ export function RefMenu({
 								onPick(r);
 							}}
 						>
-							<Icon
-								name={r.kind === "pull" ? "pullRequest" : "circle"}
-								size={13}
+							<span
 								aria-hidden
-								className={`shrink-0 ${r.state === "open" ? "text-ok" : "text-faint"}`}
-							/>
+								className={`w-4 shrink-0 text-center text-sm leading-none ${tokenTone("mention", "vcs").glyph}`}
+							>
+								{r.kind === "pull" ? GLYPH.pr : GLYPH.issue}
+							</span>
 							<span className="shrink-0 font-medium font-mono text-fg tabular-nums">
 								{`#${r.number}`}
 							</span>

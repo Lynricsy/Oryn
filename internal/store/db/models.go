@@ -506,6 +506,19 @@ type BudgetAlert struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type ChatSecret struct {
+	ID        string  `json:"id"`
+	Scope     string  `json:"scope"`
+	ProjectID *string `json:"projectId"`
+	ThreadID  *string `json:"threadId"`
+	Label     *string `json:"label"`
+	Pasted    bool    `json:"pasted"`
+	ValueEnc  []byte  `json:"valueEnc"`
+	Length    int64   `json:"length"`
+	CreatedAt int64   `json:"createdAt"`
+	UpdatedAt int64   `json:"updatedAt"`
+}
+
 type ComposerHabit struct {
 	Scope      string `json:"scope"`
 	Key        string `json:"key"`
@@ -1930,6 +1943,12 @@ type ThreadBrowserRelayBinding struct {
 	DeviceID  string `json:"deviceId"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
+}
+
+type ThreadChatSecretRef struct {
+	ThreadID  string `json:"threadId"`
+	SecretID  string `json:"secretId"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 type ThreadCommit struct {

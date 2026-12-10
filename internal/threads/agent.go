@@ -837,6 +837,8 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	// 状态与流都到位才算就绪（二者经不同的 yamux 流到达，先后不定）
 	t.live.AgentReady()
 	s.notifyReadyWaiters(t, apigen.AgentStatusReady)
+	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
+	s.registerChatSecretsLocked(t, nil)
 	if t.forkEntry != "" {
 		entry := t.forkEntry
 		t.forkEntry = ""
@@ -1123,12 +1125,23 @@ read:
 
 // requeueUnwrittenLocked 放回流结束时确定没写出的帧：命令改回未下发，可用的流已就绪（重连先于旧流收尾）时立即下发，
 // 否则按原顺序排在队首，等就绪由 onReadyLocked 下发。已结束的命令（未决表里已没有它，如放弃等待的内部调用、
-// 进程退出时已按失败结束的命令）不再重发；侧通道应答本无未决项，照样放回。返回是否放回了帧。调用方持有 t.mu。
+// 进程退出时已按失败结束的命令）不再重发；侧通道应答本无未决项，照样放回。
+// 没写出的 oryn_unregister_secret 记回 t.chatUnregister（排在原有待发项之前）：它不带 id、也不在客户端可发的侧通道里，
+// 丢掉的话存活的 Core 重连后仍持有已删除的值；就绪时（或此刻已就绪则立即）先注销、再补注册线程引用。
+// 没写出的 oryn_register_secret 照常丢弃：补注册会按线程引用重新写出。返回是否放回了帧。调用方持有 t.mu。
 func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 	kept := frames[:0]
+	var unregister []string
 	for _, f := range frames {
 		typ, id, ok := frameHeader(f)
 		if !ok {
+			continue
+		}
+		if typ == "oryn_unregister_secret" {
+			var u unregisterSecretFrame
+			if json.Unmarshal(f, &u) == nil && u.SecretID != "" && !slices.Contains(unregister, u.SecretID) {
+				unregister = append(unregister, u.SecretID)
+			}
 			continue
 		}
 		if p := t.pending[id]; id != "" && p != nil {
@@ -1138,10 +1151,23 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 		}
 		kept = append(kept, f)
 	}
-	if len(kept) == 0 {
-		return false
+	ready := !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID))
+	if len(unregister) > 0 {
+		for _, id := range t.chatUnregister {
+			if !slices.Contains(unregister, id) {
+				unregister = append(unregister, id)
+			}
+		}
+		t.chatUnregister = unregister
+		if ready {
+			// 新流的就绪补注册可能已先于这里写出：先注销，再把仍有效的引用（含回落值）重新注册
+			_ = s.registerChatSecretsLocked(t, nil)
+		}
 	}
-	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) {
+	if len(kept) == 0 {
+		return len(unregister) > 0
+	}
+	if ready {
 		for _, f := range kept {
 			s.dispatchLocked(t, f)
 		}
@@ -1347,6 +1373,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 
 // ---- 命令下发 ----
 
+// agentStreamBusy 是命令没能写进 agent 流时合成失败应答的错误文本。
+const agentStreamBusy = "agent stream busy"
+
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	var h struct {
@@ -1361,12 +1390,17 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
 		p.beforeSend(t, frame)
 	}
-	if !t.agent.send(frame) {
+	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
+	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
+	if fail == "" && !t.agent.send(frame) {
+		fail = agentStreamBusy
+	}
+	if fail != "" {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
-			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": "agent stream busy"})
+			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			s.deliver(p, resp)
-			s.failTagged(t.id, p, "agent stream busy")
+			s.failTagged(t.id, p, fail)
 		}
 		return
 	}

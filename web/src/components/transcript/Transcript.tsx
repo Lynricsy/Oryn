@@ -114,6 +114,7 @@ import {
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
+import { TokenEnvContext, useTokenEnv } from "./token-env";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -992,6 +993,11 @@ export const Transcript = memo(function Transcript({
 	const indexState = useIndex((s) => s.threads[threadId]?.state);
 	const ownState = useThread(threadId, (s) => s.thread?.state);
 	const working = (indexState ?? ownState) === "working";
+	// 用户气泡药丸的渲染环境（当前仓库、模型显示名）；分享页不读项目列表与模型目录
+	const tokenEnv = useTokenEnv(
+		useIndex((s) => (readOnly ? undefined : s.threads[threadId]?.projectId)),
+		!readOnly,
+	);
 	const liveStart = working ? turns.openStart : undefined;
 	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起，收起过的不再自动展开（见 active-tools.ts）。
 	// Rewind 模式下的行是预览（搜索过滤、不折叠主线、兄弟分支），只读不记账；线程不再 working 与预览无关，照常全部收起
@@ -1794,87 +1800,89 @@ export const Transcript = memo(function Transcript({
 	const trayTop = trayTopOverride ?? Math.max(0, insetBottom - DOCK_GAP);
 
 	return (
-		<div className="relative min-h-0 flex-1">
-			{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
+		<TokenEnvContext.Provider value={tokenEnv}>
+			<div className="relative min-h-0 flex-1">
+				{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
 			    精确指针（桌面触控板）连纵向回弹也关掉：macOS WebKit 回弹中写 scrollTop 会被丢弃并冻住回弹，贴底跟随会停进空白（见 pullBack）；触屏保留原生回弹 */}
-			<div
-				ref={setScrollEl}
-				onScroll={onScroll}
-				className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"}`}
-				style={{
-					scrollPaddingTop: insetTop,
-					scrollPaddingBottom: insetBottom,
-				}}
-				data-testid="transcript"
-			>
-				{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
+				<div
+					ref={setScrollEl}
+					onScroll={onScroll}
+					className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"}`}
+					style={{
+						scrollPaddingTop: insetTop,
+						scrollPaddingBottom: insetBottom,
+					}}
+					data-testid="transcript"
+				>
+					{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
 				    整张往下平移，平移出的部分会撑高 scrollHeight；贴底跟随追着它滚进最新内容下方的空白（长卡收起时整屏变空）。
 				    可见部分始终在原排版范围内，裁剪不吃掉内容；横向保持 visible */}
-				<div ref={setContentEl} className="relative w-full overflow-y-clip">
-					{hasEarlier && (
-						<div
-							className="absolute left-0 flex w-full items-center justify-center"
-							style={{ top: insetTop, height: EARLIER_H }}
-						>
-							<button
-								type="button"
-								disabled={loadingEarlier}
-								onClick={loadEarlier}
-								className="glass rounded-full px-3 py-1 text-muted text-sm hover:text-fg disabled:opacity-60"
+					<div ref={setContentEl} className="relative w-full overflow-y-clip">
+						{hasEarlier && (
+							<div
+								className="absolute left-0 flex w-full items-center justify-center"
+								style={{ top: insetTop, height: EARLIER_H }}
 							>
-								{t("transcript.loadEarlier")}
-							</button>
-						</div>
-					)}
-					<ActiveToolCallsContext.Provider value={activeTools}>
-						<EnterArmedContext.Provider value={armed}>
-							{rendered}
-						</EnterArmedContext.Provider>
-					</ActiveToolCallsContext.Provider>
-					{rewind?.emptyFilterText && rows.length === 0 && (
-						<div
-							data-testid="rewind-empty-filter"
-							className="flex items-center justify-center px-4 text-center text-muted text-sm"
-							style={{ paddingTop: insetTop + 48 }}
-						>
-							{rewind.emptyFilterText}
-						</div>
-					)}
-					{selection.quote && !quoteBar && (
-						<QuoteChip
-							quote={selection.quote}
-							onTake={selection.take}
-							onExplain={selection.explain}
-						/>
-					)}
+								<button
+									type="button"
+									disabled={loadingEarlier}
+									onClick={loadEarlier}
+									className="glass rounded-full px-3 py-1 text-muted text-sm hover:text-fg disabled:opacity-60"
+								>
+									{t("transcript.loadEarlier")}
+								</button>
+							</div>
+						)}
+						<ActiveToolCallsContext.Provider value={activeTools}>
+							<EnterArmedContext.Provider value={armed}>
+								{rendered}
+							</EnterArmedContext.Provider>
+						</ActiveToolCallsContext.Provider>
+						{rewind?.emptyFilterText && rows.length === 0 && (
+							<div
+								data-testid="rewind-empty-filter"
+								className="flex items-center justify-center px-4 text-center text-muted text-sm"
+								style={{ paddingTop: insetTop + 48 }}
+							>
+								{rewind.emptyFilterText}
+							</div>
+						)}
+						{selection.quote && !quoteBar && (
+							<QuoteChip
+								quote={selection.quote}
+								onTake={selection.take}
+								onExplain={selection.explain}
+							/>
+						)}
+					</div>
 				</div>
+				{quoteBar && selection.quote && (
+					<QuoteBar
+						quote={selection.quote}
+						bottom={trayTop + 8}
+						onTake={selection.take}
+						onExplain={selection.explain}
+						onDismiss={selection.dismiss}
+					/>
+				)}
+				{!atBottom && !quoteBar && !rewind && (
+					<button
+						type="button"
+						aria-label={t("transcript.jumpToEnd")}
+						title={t("transcript.jumpToEnd")}
+						className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
+						style={{ bottom: trayTop + 8 }}
+						onClick={() => {
+							stick.current = true;
+							intentUntil.current = 0;
+							setAtBottom(true);
+							scrollToEnd("jump");
+						}}
+					>
+						<Icon name="arrowDown" size={14} />
+					</button>
+				)}
 			</div>
-			{quoteBar && selection.quote && (
-				<QuoteBar
-					quote={selection.quote}
-					bottom={trayTop + 8}
-					onTake={selection.take}
-					onExplain={selection.explain}
-					onDismiss={selection.dismiss}
-				/>
-			)}
-			{!atBottom && !quoteBar && !rewind && (
-				<button
-					type="button"
-					aria-label={t("transcript.jumpToEnd")}
-					title={t("transcript.jumpToEnd")}
-					className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
-					style={{ bottom: trayTop + 8 }}
-					onClick={() => {
-						stick.current = true;
-						intentUntil.current = 0;
-						setAtBottom(true);
-						scrollToEnd("jump");
-					}}
-				>
-					<Icon name="arrowDown" size={14} />
-				</button>
-			)}
-		</div>
+		</TokenEnvContext.Provider>
 	);
 });

@@ -133,9 +133,11 @@ var (
 
 // Server 持有控制面全部组件。
 type Server struct {
-	Config      config.Orynd
-	Store       *store.Store
-	Vault       *secrets.Vault
+	Config config.Orynd
+	Store  *store.Store
+	Vault  *secrets.Vault
+	// ChatSecrets 是对话密钥库（/chat-secrets；线程服务写消息前向 Core 注册其中的值）。
+	ChatSecrets *secrets.ChatSecrets
 	Home        *agentcfg.Home
 	Auth        *auth.Service
 	Tickets     *auth.Tickets
@@ -247,6 +249,7 @@ func (s *Server) init(ctx context.Context) error {
 		return err
 	}
 	s.Vault = secrets.NewVault(s.Store, box)
+	s.ChatSecrets = secrets.NewChatSecrets(s.Store, box)
 	if s.Home, err = agentcfg.NewHome(cfg.DataDir); err != nil {
 		return err
 	}
@@ -430,6 +433,7 @@ func (s *Server) init(ctx context.Context) error {
 		return err
 	}
 	s.Threads.SetAttachments(s.Attachments)
+	s.Threads.SetChatSecrets(s.ChatSecrets)
 	// M12.2：/omfg 保存的规则由控制面读回并写入中央（全局 omp-home 或项目层）；M13：写入后同样立即下发
 	s.Threads.SetConfigSync(&cfgsync.Saver{
 		Store: s.Store, Orbs: s.Orbs, Global: s.Home, Projects: s.ProjectHomes, Vault: s.Vault,
@@ -865,7 +869,7 @@ func (s *Server) init(ctx context.Context) error {
 	mounts[api.AppSessionPath] = s.API.AppSessionHandler()
 	// 托管仓库的主人入口（M24 阶段 ③）：先于鉴权组注册，自己按设备令牌鉴权；不进 serverPrefixes（否则与这里冲突）
 	mounts["/git/*"] = s.API.GitHandler()
-	s.API.Auth = &api.AuthDeps{Service: s.Auth, Tickets: s.Tickets, Vault: s.Vault, Home: s.Home, ProjectHomes: s.ProjectHomes}
+	s.API.Auth = &api.AuthDeps{Service: s.Auth, Tickets: s.Tickets, Vault: s.Vault, ChatSecrets: s.ChatSecrets, Home: s.Home, ProjectHomes: s.ProjectHomes}
 	// M13：中央模型目录（控制面用协调宿主的 omp 跑 `omp models`）；未配置 omp 时不建，接口回 503
 	if cfg.Coordinator.OmpPath != "" {
 		s.API.Auth.ModelCatalog = modelcat.New(modelcat.Config{OmpPath: cfg.Coordinator.OmpPath, CacheDir: cfg.ModelCatalogDir(), Builtins: s.agyBuiltins}, s.Home, s.Vault)

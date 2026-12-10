@@ -5,10 +5,11 @@
  *   编辑时只修改纯正文，保存时无损拼回附件块与引用前缀。
  * - 支持编辑、删除、拖动排序（跨队列）、提前发送、清空。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import { type AssetUrls, useAssetUrls } from "../../lib/asset-urls";
+import { GLYPH } from "../../lib/composer-glyphs";
 import { formatBytes } from "../../lib/format";
 import { imageSrc, rasterMime } from "../../lib/image-src";
 import { describeOrynHeader } from "../../lib/oryn-message";
@@ -17,21 +18,24 @@ import {
 	type OptimisticAttachmentMeta,
 	parseQueueMessage,
 } from "../../lib/queue-message";
-import { userMarkdown } from "../../lib/user-markdown";
+import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
 import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import { getThreadStore, useThread } from "../../state/stores";
+import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import type {
 	HeldReason,
 	OptimisticQueuedMessage,
 	QueueLane,
 } from "../../state/thread-reducer";
 import { useOrynSender } from "../transcript/oryn-sender";
+import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
+import { UserTokenPill } from "../transcript/UserText";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
 import { Button, IconButton, TextArea } from "../ui/primitives";
+import { TokenPill } from "../ui/TokenPill";
 
 type DisplayItem = RpcQueuedMessage & {
 	pending?: boolean;
@@ -93,48 +97,65 @@ function mergeLane(
 	return [...base, ...extra];
 }
 
-/** 紧凑单行行内格式：复用 `userMarkdown` 给行内代码/粗体/斜体/删除线着色，换行折叠为空格。 */
+/**
+ * 紧凑单行行内格式：复用 `userPieces` 给行内代码/粗体/斜体/删除线着色、把占位展开出来的原子画成与输入框同款的药丸，
+ * 换行折叠为空格；`<ATT>` 块整块缩成一个粘贴占位（`#N`，行数淡色跟在后面）。
+ */
 function QueueInlineText({ text }: { text: string }): ReactNode {
-	const singleLine = text.replace(/\s*\n+\s*/g, " ").trim();
-	const segments = userMarkdown(singleLine);
-	return (
-		<>
-			{segments.map((seg, i) => {
-				const key = `${i}-${seg.text.slice(0, 6)}`;
-				const s = seg.style;
-				if (s.marker)
-					return (
-						<span key={key} className="text-faint">
-							{seg.text}
-						</span>
-					);
-				if (s.code)
-					return (
-						<code
-							key={key}
-							className="rounded bg-inset/90 px-1 py-0.5 font-mono text-[11px] text-fg"
-						>
-							{seg.text}
-						</code>
-					);
-				const cls = [
-					s.strong ? "font-semibold" : "",
-					s.em ? "italic" : "",
-					s.del ? "line-through text-muted" : "",
-					s.link ? "text-accent-ink underline decoration-accent/40" : "",
-				]
-					.filter(Boolean)
-					.join(" ");
-				return cls ? (
-					<span key={key} className={cls}>
-						{seg.text}
-					</span>
+	const { t } = useTranslation();
+	const env = useContext(TokenEnvContext);
+	const nodes: ReactNode[] = [];
+	// 片段由原文按顺序切出，顺序即身份
+	let key = 0;
+	for (const b of splitAttBlocks(text.trim())) {
+		if (b.kind === "att") {
+			nodes.push(
+				<TokenPill
+					key={key++}
+					kind="paste"
+					glyph={GLYPH.paste}
+					label={`#${b.id}`}
+				/>,
+				<span key={key++} className="text-faint">
+					{` ${t("transcript.chip.lines", { count: b.body.split("\n").length })}`}
+				</span>,
+			);
+			continue;
+		}
+		const singleLine = b.text.replace(/\s*\n+\s*/g, " ");
+		for (const p of userPieces(singleLine, undefined, env)) {
+			if ("token" in p) {
+				nodes.push(<UserTokenPill key={key++} token={p.token} />);
+				continue;
+			}
+			const s = p.seg.style;
+			const cls = s.marker
+				? "text-faint"
+				: [
+						s.strong ? "font-semibold" : "",
+						s.em ? "italic" : "",
+						s.del ? "line-through text-muted" : "",
+						s.link ? "text-accent-ink underline decoration-accent/40" : "",
+					]
+						.filter(Boolean)
+						.join(" ");
+			nodes.push(
+				s.code && !s.marker ? (
+					<code
+						key={key++}
+						className="rounded bg-inset/90 px-1 py-0.5 font-mono text-[11px] text-fg"
+					>
+						{p.text}
+					</code>
 				) : (
-					<span key={key}>{seg.text}</span>
-				);
-			})}
-		</>
-	);
+					<span key={key++} className={cls || undefined}>
+						{p.text}
+					</span>
+				),
+			);
+		}
+	}
+	return <>{nodes}</>;
 }
 
 function Item({
@@ -560,6 +581,11 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 	const queue = useThread(threadId, (s) => s.queue);
 	const items = useThread(threadId, (s) => s.queueItems);
 	const optimistic = useThread(threadId, (s) => s.optimisticQueue);
+	// 消息药丸的渲染环境（当前仓库、模型显示名），同转录
+	const tokenEnv = useTokenEnv(
+		useIndex((s) => s.threads[threadId]?.projectId),
+		true,
+	);
 	const [open, setOpen] = useState(true);
 	const steering = mergeLane(
 		"steering",
@@ -583,56 +609,60 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 		{ lane: "followUp", list: followUp },
 	];
 	return (
-		<div data-testid="queue-bar" className="px-3.5 py-2.5">
-			<div className="flex items-center gap-2 text-muted text-xs">
-				<button
-					type="button"
-					className="-ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 font-medium transition-colors duration-150 hover:bg-hover hover:text-fg"
-					onClick={() => setOpen((v) => !v)}
-					aria-expanded={open}
-				>
-					<Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-					{t("queue.heading")}
-					<Badge tone={steering.length > 0 ? "accent" : "neutral"}>
-						{total}
-					</Badge>
-				</button>
-				<div className="flex-1" />
-				{hasAuthoritative && (
-					<Button
-						size="sm"
-						variant="ghost"
-						onClick={() => void run(threadId, { type: "queue_clear" })}
+		<TokenEnvContext.Provider value={tokenEnv}>
+			<div data-testid="queue-bar" className="px-3.5 py-2.5">
+				<div className="flex items-center gap-2 text-muted text-xs">
+					<button
+						type="button"
+						className="-ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 font-medium transition-colors duration-150 hover:bg-hover hover:text-fg"
+						onClick={() => setOpen((v) => !v)}
+						aria-expanded={open}
 					>
-						{t("queue.clear")}
-					</Button>
-				)}
-			</div>
-			{open && (
-				<div className="mt-2 flex flex-col gap-2">
-					{lanes.map(({ lane, list }) =>
-						list.length === 0 ? null : (
-							<div key={lane}>
-								<div className="mb-1 flex items-center gap-1.5 font-medium text-2xs text-faint">
-									<span>{t(`queue.${lane}`)}</span>
-									<span className="tabular-nums opacity-75">{list.length}</span>
-								</div>
-								<ul className="flex flex-col gap-1">
-									{list.map((item, i) => (
-										<Item
-											key={item.id}
-											threadId={threadId}
-											item={item}
-											lane={lane}
-											index={i}
-										/>
-									))}
-								</ul>
-							</div>
-						),
+						<Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+						{t("queue.heading")}
+						<Badge tone={steering.length > 0 ? "accent" : "neutral"}>
+							{total}
+						</Badge>
+					</button>
+					<div className="flex-1" />
+					{hasAuthoritative && (
+						<Button
+							size="sm"
+							variant="ghost"
+							onClick={() => void run(threadId, { type: "queue_clear" })}
+						>
+							{t("queue.clear")}
+						</Button>
 					)}
 				</div>
-			)}
-		</div>
+				{open && (
+					<div className="mt-2 flex flex-col gap-2">
+						{lanes.map(({ lane, list }) =>
+							list.length === 0 ? null : (
+								<div key={lane}>
+									<div className="mb-1 flex items-center gap-1.5 font-medium text-2xs text-faint">
+										<span>{t(`queue.${lane}`)}</span>
+										<span className="tabular-nums opacity-75">
+											{list.length}
+										</span>
+									</div>
+									<ul className="flex flex-col gap-1">
+										{list.map((item, i) => (
+											<Item
+												key={item.id}
+												threadId={threadId}
+												item={item}
+												lane={lane}
+												index={i}
+											/>
+										))}
+									</ul>
+								</div>
+							),
+						)}
+					</div>
+				)}
+			</div>
+		</TokenEnvContext.Provider>
 	);
 }

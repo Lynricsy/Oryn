@@ -3378,6 +3378,82 @@ paths:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/chat-secrets:
+    get:
+      tags: [secrets]
+      operationId: listChatSecrets
+      summary: 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
+      description: |
+        对话密钥是主人在输入框里粘贴、经 `@s:<id>` 交给 agent 的凭据（与 `/secrets` 的环境 / 出站密钥是两套）。
+        只列命名密钥（`global`，给了 `projectId` 时加上该项目的 `project`），按 `updatedAt` 降序；线程级密钥不列。
+        `projectId` 指向不存在的项目时只返回全局密钥。
+      parameters:
+        - name: projectId
+          in: query
+          schema: { $ref: '#/components/schemas/ProjectId' }
+      responses:
+        '200':
+          description: 对话密钥元数据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatSecretList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [secrets]
+      operationId: createChatSecret
+      summary: 保存一个对话密钥（同值复用已有的）
+      description: |
+        值只经这个接口进控制面并加密保存，从不返回；消息里用 `@s:<id>` 引用，控制面在把消息写给 agent 之前向 Core 注册真值。
+        `scope` 缺省 `thread`：生成 `e-` + 6 位 base36 的 id；可以不给 `threadId`（首页新建线程时），首次被某线程的消息引用时
+        绑定到该线程，24 小时内没被绑定的回收。`global` / `project` 必须给 `name`，id 是规范化后的名字（小写，`[^a-z0-9._-]+` → `-`，
+        合并连续 `-`，去首尾 `-._`，截到 64 个字符），不得形如 `e-xxxxxx`；`project` 还必须给 `projectId`。
+        复用：同值的命名密钥（`projectId` 给出或可由 `threadId` 推出时先查该项目，再查全局）或同线程、同值的线程级密钥已存在时，
+        直接返回它（`reused: true`，不新建）。同名不同值且没给 `overwrite` → 409 `chat_secret_exists`；`overwrite` 覆盖值并保留 id。
+        名字非法、缺字段、值为空或超长 → 400 `invalid_request`；项目或线程不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatSecretCreate' }
+      responses:
+        '201':
+          description: 新建或复用的密钥（不含值）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatSecretCreated' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/chat-secrets/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/ChatSecretId' }
+    delete:
+      tags: [secrets]
+      operationId: deleteChatSecret
+      summary: 删除对话密钥
+      description: |
+        `scope` 缺省 `global`；`project` 必须给 `projectId`。不存在 → 404 `not_found`。
+        已经注册进 agent 会话的值在该会话里仍然有效（Core 重启后不再注册）。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      parameters:
+        - name: scope
+          in: query
+          schema: { $ref: '#/components/schemas/ChatSecretScope' }
+        - name: projectId
+          in: query
+          schema: { $ref: '#/components/schemas/ProjectId' }
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+
   # ---------------------------------------------------------------- settings
   /api/v1/settings/git-identity:
     get:
@@ -11497,6 +11573,7 @@ components:
             `rate_limited`（429）与 `github_agent_required`（409）同上。
             M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
             不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
+            对话密钥（`/chat-secrets`）：`chat_secret_exists`（409，同名的命名密钥已存在且值不同，未给 `overwrite`）。
         message:
           type: string
     HealthResponse:
@@ -20348,6 +20425,67 @@ components:
         secrets:
           type: array
           items: { $ref: '#/components/schemas/ProjectSecret' }
+    ChatSecretId:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+      description: 对话密钥 id（消息里写作 `@s:<id>`）：线程级为 `e-` + 6 位 base36，命名的为规范化后的名字
+    ChatSecretScope:
+      type: string
+      description: '`thread` 只在一个线程里有效（Core 里按 ephemeral 注册）；`global` 全部线程；`project` 该项目的线程'
+      enum: [thread, global, project]
+      x-enum-varnames: [ChatSecretScopeThread, ChatSecretScopeGlobal, ChatSecretScopeProject]
+    ChatSecret:
+      type: object
+      description: 对话密钥元数据（从不含值）
+      required: [id, scope, length, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/ChatSecretId' }
+        scope: { $ref: '#/components/schemas/ChatSecretScope' }
+        projectId:
+          allOf:
+            - $ref: '#/components/schemas/ProjectId'
+          description: '`scope = project` 时所属项目'
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: '`scope = thread` 时绑定的线程；尚未绑定时省略'
+        label: { type: string, maxLength: 64, description: 检测到的凭据种类（如 `GitHub token`）；没有时省略 }
+        length: { type: integer, description: 值的字符数（Unicode 码点） }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    ChatSecretCreate:
+      type: object
+      required: [value]
+      properties:
+        value: { type: string, minLength: 1, maxLength: 65536, description: 明文；只经这个接口进控制面 }
+        scope:
+          allOf:
+            - $ref: '#/components/schemas/ChatSecretScope'
+          description: 缺省 `thread`
+        name: { type: string, maxLength: 256, description: '`global` / `project` 必填，规范化后作为 id；`thread` 时忽略' }
+        projectId:
+          allOf:
+            - $ref: '#/components/schemas/ProjectId'
+          description: '`project` 必填；其它作用域下用于查找可复用的项目密钥'
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: '`thread` 时直接绑定到该线程（省略 = 首次被引用时绑定）；也用于查找可复用的线程级密钥'
+        label: { type: string, maxLength: 64, description: 检测器给的凭据种类名 }
+        overwrite: { type: boolean, description: 同名不同值时覆盖（保留 id）；缺省 false → 409 `chat_secret_exists` }
+    ChatSecretCreated:
+      type: object
+      required: [secret, reused]
+      properties:
+        secret: { $ref: '#/components/schemas/ChatSecret' }
+        reused: { type: boolean, description: true = 同值的密钥已存在，直接返回它，没有新建 }
+    ChatSecretList:
+      type: object
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          items: { $ref: '#/components/schemas/ChatSecret' }
     ProjectTodoOrigin:
       type: string
       description: 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）

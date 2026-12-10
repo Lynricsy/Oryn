@@ -9,11 +9,14 @@ import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
 import type { ArtifactSelectionRef } from "../lib/artifacts/prompt";
 import type { Attachment } from "../lib/attachments";
+import { EMPTY_TOKENS, type TokenTable } from "../lib/composer-tokens";
 import type { ImageContent } from "../omp/types";
 import { uiStore } from "./ui";
 
 export interface ComposerDraft {
 	text: string;
+	/** 输入框里占位（折叠的粘贴、密钥、附件、提及）的表：显示文本 → 发送时展开成什么（`lib/composer-tokens.ts`） */
+	tokens: TokenTable;
 	/** 上一次提交失败的错误（输入区的错误行）；下一次提交时清掉 */
 	error: unknown;
 	/** 输入区卸载时的选区与焦点，重新挂载后尽力恢复 */
@@ -71,6 +74,7 @@ export function isInFlightDraft(
 
 const EMPTY: ComposerDraft = {
 	text: "",
+	tokens: EMPTY_TOKENS,
 	error: null,
 	selection: null,
 	editorText: null,
@@ -92,6 +96,7 @@ export function getComposerDraft(threadId: string): ComposerDraft {
 function isEmptyDraft(d: ComposerDraft): boolean {
 	return (
 		d.text === "" &&
+		d.tokens.length === 0 &&
 		d.error === null &&
 		d.selection === null &&
 		d.editorText === null &&

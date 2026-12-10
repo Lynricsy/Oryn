@@ -2963,6 +2963,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
+         * @description 对话密钥是主人在输入框里粘贴、经 `@s:<id>` 交给 agent 的凭据（与 `/secrets` 的环境 / 出站密钥是两套）。
+         *     只列命名密钥（`global`，给了 `projectId` 时加上该项目的 `project`），按 `updatedAt` 降序；线程级密钥不列。
+         *     `projectId` 指向不存在的项目时只返回全局密钥。
+         */
+        get: operations["listChatSecrets"];
+        put?: never;
+        /**
+         * 保存一个对话密钥（同值复用已有的）
+         * @description 值只经这个接口进控制面并加密保存，从不返回；消息里用 `@s:<id>` 引用，控制面在把消息写给 agent 之前向 Core 注册真值。
+         *     `scope` 缺省 `thread`：生成 `e-` + 6 位 base36 的 id；可以不给 `threadId`（首页新建线程时），首次被某线程的消息引用时
+         *     绑定到该线程，24 小时内没被绑定的回收。`global` / `project` 必须给 `name`，id 是规范化后的名字（小写，`[^a-z0-9._-]+` → `-`，
+         *     合并连续 `-`，去首尾 `-._`，截到 64 个字符），不得形如 `e-xxxxxx`；`project` 还必须给 `projectId`。
+         *     复用：同值的命名密钥（`projectId` 给出或可由 `threadId` 推出时先查该项目，再查全局）或同线程、同值的线程级密钥已存在时，
+         *     直接返回它（`reused: true`，不新建）。同名不同值且没给 `overwrite` → 409 `chat_secret_exists`；`overwrite` 覆盖值并保留 id。
+         *     名字非法、缺字段、值为空或超长 → 400 `invalid_request`；项目或线程不存在 → 404 `not_found`。
+         */
+        post: operations["createChatSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-secrets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["ChatSecretId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除对话密钥
+         * @description `scope` 缺省 `global`；`project` 必须给 `projectId`。不存在 → 404 `not_found`。
+         *     已经注册进 agent 会话的值在该会话里仍然有效（Core 重启后不再注册）。
+         */
+        delete: operations["deleteChatSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/git-identity": {
         parameters: {
             query?: never;
@@ -9307,6 +9362,7 @@ export interface components {
              *     `rate_limited`（429）与 `github_agent_required`（409）同上。
              *     M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
              *     不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
+             *     对话密钥（`/chat-secrets`）：`chat_secret_exists`（409，同名的命名密钥已存在且值不同，未给 `overwrite`）。
              */
             code: string;
             message: string;
@@ -15708,6 +15764,52 @@ export interface components {
         };
         ProjectSecretList: {
             secrets: components["schemas"]["ProjectSecret"][];
+        };
+        /** @description 对话密钥 id（消息里写作 `@s:<id>`）：线程级为 `e-` + 6 位 base36，命名的为规范化后的名字 */
+        ChatSecretId: string;
+        /**
+         * @description `thread` 只在一个线程里有效（Core 里按 ephemeral 注册）；`global` 全部线程；`project` 该项目的线程
+         * @enum {string}
+         */
+        ChatSecretScope: "thread" | "global" | "project";
+        /** @description 对话密钥元数据（从不含值） */
+        ChatSecret: {
+            id: components["schemas"]["ChatSecretId"];
+            scope: components["schemas"]["ChatSecretScope"];
+            /** @description `scope = project` 时所属项目 */
+            projectId?: components["schemas"]["ProjectId"];
+            /** @description `scope = thread` 时绑定的线程；尚未绑定时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            /** @description 检测到的凭据种类（如 `GitHub token`）；没有时省略 */
+            label?: string;
+            /** @description 值的字符数（Unicode 码点） */
+            length: number;
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        ChatSecretCreate: {
+            /** @description 明文；只经这个接口进控制面 */
+            value: string;
+            /** @description 缺省 `thread` */
+            scope?: components["schemas"]["ChatSecretScope"];
+            /** @description `global` / `project` 必填，规范化后作为 id；`thread` 时忽略 */
+            name?: string;
+            /** @description `project` 必填；其它作用域下用于查找可复用的项目密钥 */
+            projectId?: components["schemas"]["ProjectId"];
+            /** @description `thread` 时直接绑定到该线程（省略 = 首次被引用时绑定）；也用于查找可复用的线程级密钥 */
+            threadId?: components["schemas"]["ThreadId"];
+            /** @description 检测器给的凭据种类名 */
+            label?: string;
+            /** @description 同名不同值时覆盖（保留 id）；缺省 false → 409 `chat_secret_exists` */
+            overwrite?: boolean;
+        };
+        ChatSecretCreated: {
+            secret: components["schemas"]["ChatSecret"];
+            /** @description true = 同值的密钥已存在，直接返回它，没有新建 */
+            reused: boolean;
+        };
+        ChatSecretList: {
+            secrets: components["schemas"]["ChatSecret"][];
         };
         /**
          * @description 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
@@ -23514,6 +23616,78 @@ export interface operations {
             path: {
                 /** @description 密钥名（如 `omp/models/anthropic/apiKey`、`git/github.com/token`、`GITHUB_TOKEN`），`/` 编码为 `%2F` */
                 name: components["parameters"]["SecretNamePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listChatSecrets: {
+        parameters: {
+            query?: {
+                projectId?: components["schemas"]["ProjectId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 对话密钥元数据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSecretList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createChatSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSecretCreate"];
+            };
+        };
+        responses: {
+            /** @description 新建或复用的密钥（不含值） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSecretCreated"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteChatSecret: {
+        parameters: {
+            query?: {
+                scope?: components["schemas"]["ChatSecretScope"];
+                projectId?: components["schemas"]["ProjectId"];
+            };
+            header?: never;
+            path: {
+                id: components["schemas"]["ChatSecretId"];
             };
             cookie?: never;
         };

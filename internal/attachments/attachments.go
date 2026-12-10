@@ -538,7 +538,7 @@ func (s *Service) orbJSON(ctx context.Context, orbID string, req *http.Request, 
 	return json.Unmarshal(b, out)
 }
 
-// Run 每小时清理一次（直到 ctx 结束）：创建超过 24h 仍未绑定的附件、没有对应行的文件。
+// Run 每小时清理一次（直到 ctx 结束）：创建超过 24h 仍未绑定的附件与线程级对话密钥、没有对应行的文件。
 func (s *Service) Run(ctx context.Context) {
 	s.GC(ctx)
 	tick := time.NewTicker(gcInterval)
@@ -553,8 +553,11 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// GC 执行一轮清理。
+// GC 执行一轮清理。创建超过 24h 仍未被任何线程引用的线程级对话密钥（chat_secrets）也在这里回收：与未绑定附件同一节拍、同一时限。
 func (s *Service) GC(ctx context.Context) {
+	if _, err := s.st.Q.DeleteUnboundChatSecretsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli()); err != nil {
+		slog.Warn("attachments: 回收未绑定的对话密钥失败", "err", err)
+	}
 	stale, err := s.st.Q.ListUnboundAttachmentsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli())
 	if err != nil {
 		slog.Warn("attachments: 列出未绑定附件失败", "err", err)

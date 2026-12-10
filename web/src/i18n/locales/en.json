@@ -569,6 +569,114 @@
 		"notes_other": "{{count}} notices",
 		"draft": "Draft"
 	},
+	"mentions": {
+		"label": "Mention candidates",
+		"scopes": "Mention categories",
+		"hint": "Tab switch category · ↑↓ select · Enter insert · Esc close",
+		"hintTyped": "↑↓ select · Enter / Tab insert · Esc close",
+		"scope": {
+			"files": "Files",
+			"models": "Models",
+			"chat": "Chat",
+			"git": "Git",
+			"mcp": "MCP",
+			"ssh": "SSH",
+			"secrets": "Secrets"
+		},
+		"loading": "Searching…",
+		"empty": "No matches",
+		"noSecrets": "No saved secrets yet",
+		"needsThread": "Available once you are in a thread",
+		"homeHint": "Files, models and more are available in a thread; press Tab for Secrets",
+		"createSecret": "New secret…",
+		"createSecretNamed": "New secret named “{{name}}”…",
+		"secretScope": {
+			"global": "Global",
+			"project": "This project",
+			"thread": "This thread"
+		},
+		"diff": {
+			"uncommitted": "Uncommitted",
+			"staged": "Staged",
+			"unstaged": "Unstaged",
+			"vs": "vs {{base}}"
+		}
+	},
+	"composerPaste": {
+		"lines": "{{n}} lines",
+		"chars": "{{n}} chars",
+		"failed": "The paste could not be processed and was not inserted: {{why}}",
+		"insertSecret": "Insert secret…",
+		"secret": {
+			"detectedTitle": "Secret detected",
+			"detected": "{{label}}, {{length}} characters",
+			"progress": "{{i}} of {{total}}",
+			"insertTitle": "Insert secret",
+			"value": "Secret value",
+			"show": "Show value",
+			"hide": "Hide value",
+			"scope": "Protection",
+			"scopes": {
+				"thread": "This thread only",
+				"global": "Save as a global secret",
+				"project": "Save to this project"
+			},
+			"scopeHints": {
+				"thread": "Usable in this conversation; not listed anywhere",
+				"global": "Reusable in every thread as @s:name",
+				"project": "Reusable in this project's threads as @s:name"
+			},
+			"noProject": "No project selected",
+			"name": "Name",
+			"namePlaceholder": "e.g. github-token",
+			"nameHint": "Written as @s:{{id}}",
+			"nameInvalid": "Use lowercase letters, digits, . _ -; start with a letter or digit",
+			"nameReserved": "Names shaped like e-xxxxxx are reserved for thread-only secrets",
+			"nameUnsafe": "The name must not look like a secret or contain the value",
+			"raw": "Don't protect, paste as is",
+			"protect": "Protect",
+			"insert": "Insert",
+			"reused": "Reused secret {{name}}",
+			"overwriteTitle": "Secret @s:{{id}} already exists. Replace its stored value?",
+			"overwriteBody": "Messages that use @s:{{id}} will get the new value from now on.",
+			"overwrite": "Replace",
+			"kinds": {
+				"github": "GitHub token",
+				"gitlab": "GitLab token",
+				"anthropic": "Anthropic key",
+				"openai": "OpenAI key",
+				"aws": "AWS access key",
+				"google": "Google API key",
+				"slack": "Slack token",
+				"npm": "npm token",
+				"stripe": "Stripe key",
+				"stripeWebhook": "Stripe webhook secret",
+				"huggingface": "Hugging Face token",
+				"sendgrid": "SendGrid key",
+				"jwt": "JWT",
+				"bearer": "Bearer token",
+				"privateKey": "Private key",
+				"urlPassword": "URL password",
+				"highEntropy": "High-entropy string"
+			}
+		},
+		"card": {
+			"secret": "Secret",
+			"expand": "Expand",
+			"sendAs": "Send as",
+			"fold": "Collapse",
+			"foldHint": "Shown as a chip; sent as the original text",
+			"wrap": "Wrap",
+			"wrapHint": "Sent wrapped in <ATT> tags",
+			"file": "As file",
+			"fileHint": "Uploaded as {{name}} and sent as an attachment",
+			"expandHint": "Expand into editable text",
+			"change": "Change how it is sent"
+		},
+		"prompt": {
+			"title": "Pasted {{size}}"
+		}
+	},
 	"composer": {
 		"abort": "Interrupt",
 		"abortBash": "Abort bash",
@@ -633,7 +741,8 @@
 			"tools": "Tools the agent can see",
 			"session": "Session stats",
 			"agents": "Show subagents in the side panel",
-			"git": "Show changes in the side panel"
+			"git": "Show changes in the side panel",
+			"secret": "Insert a secret: the value goes to encrypted storage, the message carries a placeholder"
 		},
 		"needsArgs": "/{{name}} needs an argument. Usage: {{usage}}",
 		"badArgs": "/{{name}} doesn't understand “{{arg}}”. Usage: {{usage}}",
@@ -820,7 +929,13 @@
 		"synthetic": "injected",
 		"thinking": "Thinking",
 		"thinkingLive": "Thinking…",
-		"you": "You"
+		"you": "You",
+		"chip": {
+			"secret": "secret",
+			"secretTitle": "Secret: the agent sees only a placeholder; the value is never shown here",
+			"lines_one": "{{count}} line",
+			"lines_other": "{{count}} lines"
+		}
 	},
 	"notice": {
 		"notify": "Notice",
@@ -2487,6 +2602,17 @@
 		"more": "More actions for {{name}}",
 		"update": "Update value",
 		"updateTitle": "Update secret {{name}}"
+	},
+	"chatSecrets": {
+		"title": "Chat secrets (@s:)",
+		"intro": "When you paste a secret into the composer you can name and save it, then reference it from the Secrets tab of the @ menu. The agent only ever sees a placeholder; the value stays out of messages and transcripts.",
+		"introProject": "Chat secrets saved for this project only. When you paste a secret into the composer you can name and save it here, then reference it from the Secrets tab of the @ menu.",
+		"empty": "No saved chat secrets yet.",
+		"length_one": "{{count}} character",
+		"length_other": "{{count}} characters",
+		"deleteLabel": "Delete {{id}}",
+		"deleteConfirm": "Delete chat secret {{id}}?",
+		"deleteBody": "Sessions that already used it keep it until their agent restarts; new references to @s:{{id}} will no longer resolve."
 	},
 	"gitIdentity": {
 		"title": "Committer",

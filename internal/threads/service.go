@@ -138,6 +138,8 @@ type Service struct {
 	cfgSchema ConfigSchema
 	// gh 解析自动化线程的 GitHub 身份（M14，SetGitHub 在服务对外可用之前设置；nil = 一律 user）。
 	gh GitHub
+	// chatSecrets 解析消息里的 @s:<id> 并给出要向 Core 注册的对话密钥（SetChatSecrets 在服务对外可用之前设置；nil = 不注册）。
+	chatSecrets ChatSecrets
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -357,6 +359,8 @@ type thread struct {
 	kind string
 	// main 为真表示全局助手的主线对话（threads.main，M19；创建后不变）。
 	main bool
+	// chatUnregister 是待写给 agent 的 oryn_unregister_secret（对话密钥已删除、当时 agent 流不在；内存里，按 t.mu）。
+	chatUnregister []string
 	// research 是研究员对话的角色（threads.research，M26："web" / "private"，其余为空；创建后不变）。
 	research string
 	// cwd 是 runner 线程的工作目录（threads.cwd，创建后不变；空 = orb 线程，由 orbd 决定）。

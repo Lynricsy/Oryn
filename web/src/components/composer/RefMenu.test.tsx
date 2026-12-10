@@ -1,7 +1,8 @@
 /**
- * 输入框 `#` 引用（M14）：`refToken` 的边界（中文后紧跟 `#` 也触发）；已绑定项目的线程输入框里键入 `#lo` 弹出候选，
- * Enter 选中后 `#lo` 换成 `pr://acme/widgets/12` 留在输入框里并画出底色、不发 prompt、不生成附件；未绑定项目不弹；
- * Esc 只关菜单不清空输入；防抖期间回车不会插入上一次查询的候选。
+ * 输入框 `#` 引用（M14）：`refToken` 的边界（中文后紧跟 `#` 也触发）；已绑定项目里键入 `#lo` 弹出候选，
+ * Enter 选中后把 `#lo` 交给 `insertToken` 换成与 `@` 提及同一套的占位（`#12`，value 是 `pr://acme/widgets/12`）；
+ * 跨仓库 / GitHub Enterprise 的标签与地址；未绑定项目不弹；Esc 只关菜单；防抖期间回车不会插入上一次查询的候选；
+ * 手打的 `pr://` 地址画药丸底色。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -11,70 +12,21 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Schemas, Thread } from "../../api/client";
-import { qk } from "../../api/queries";
+import type { Schemas } from "../../api/client";
 import i18n from "../../i18n";
-import { resetComposerDrafts } from "../../state/composer-drafts";
-import { indexStore, resetThreadStores } from "../../state/stores";
-import { Composer } from "./Composer";
-import { refToken } from "./RefMenu";
-
-const { cmd } = vi.hoisted(() => ({ cmd: vi.fn() }));
-vi.mock("../../realtime/socket", () => ({
-	realtime: {
-		cmd: (...args: unknown[]) => cmd(...args),
-		uiResponse: () => true,
-		subscribe: () => () => undefined,
-		focus: () => undefined,
-	},
-	OmpCommandError: class extends Error {},
-}));
+import { GLYPH } from "../../lib/composer-glyphs";
+import type { MentionTokenSpec } from "../../lib/composer-tokens";
+import {
+	RefHighlight,
+	RefMenu,
+	refToken,
+	refTokenSpec,
+	useRefMenu,
+} from "./RefMenu";
 
 const BOUND = "prj_01JCZ8M3W4X5Y6Z7A8B9C0REF1";
-const UNBOUND = "prj_01JCZ8M3W4X5Y6Z7A8B9C0REF2";
-const T_BOUND = "T-0193a1b2-0000-7000-8000-0000000000r1";
-const T_UNBOUND = "T-0193a1b2-0000-7000-8000-0000000000r2";
-
-function project(id: string, bound: boolean): Schemas["Project"] {
-	return {
-		id,
-		name: id,
-		repoUrl: "https://github.com/acme/widgets",
-		shallowClone: false,
-		createdAt: 1,
-		updatedAt: 1,
-		snapshots: false,
-		warmOrbs: 0,
-		...(bound
-			? {
-					github: {
-						repoId: 42,
-						fullName: "acme/widgets",
-						bound: true,
-						listen: { reviews: true, comments: true, ci: true },
-					},
-				}
-			: {}),
-	} as Schemas["Project"];
-}
-
-function thread(id: string, projectId: string): Thread {
-	return {
-		id,
-		title: "t",
-		titleSource: "auto",
-		state: "idle",
-		stateChangedAt: 1,
-		pinned: false,
-		labels: [],
-		unread: false,
-		createdAt: 1,
-		updatedAt: 1,
-		projectId,
-	} as Thread;
-}
 
 const REF: Schemas["GitHubRef"] = {
 	number: 12,
@@ -94,41 +46,83 @@ const RECENT: Schemas["GitHubRef"] = {
 	url: "https://github.com/acme/widgets/issues/128",
 };
 
+type Inserted = {
+	token: MentionTokenSpec;
+	range: { start: number; end: number };
+};
+
 let requests: { method: string; path: string; query: string }[];
 
-function mount(threadId: string) {
-	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	qc.setQueryData(qk.projects, {
-		projects: [project(BOUND, true), project(UNBOUND, false)],
+function Harness({
+	projectId,
+	onInsert,
+}: {
+	projectId: string | undefined;
+	onInsert: (i: Inserted) => void;
+}) {
+	const [state, setState] = useState({ text: "", caret: 0 });
+	const inputRef = useRef<HTMLTextAreaElement>(null);
+	const refMenu = useRefMenu({
+		projectId,
+		repo: "acme/widgets",
+		text: state.text,
+		caret: state.caret,
+		insertToken: (token, range) => {
+			onInsert({ token, range });
+			const shown = `${token.glyph}${token.label} `;
+			setState(({ text }) => ({
+				text: text.slice(0, range.start) + shown + text.slice(range.end),
+				caret: range.start + shown.length,
+			}));
+		},
 	});
-	return render(
-		<QueryClientProvider client={qc}>
-			<MemoryRouter>
-				<Composer threadId={threadId} />
-			</MemoryRouter>
-		</QueryClientProvider>,
+	return (
+		<div className="relative">
+			{refMenu.open && (
+				<RefMenu
+					entries={refMenu.entries}
+					active={refMenu.active}
+					pending={refMenu.pending}
+					onPick={refMenu.pick}
+				/>
+			)}
+			<RefHighlight text={state.text} inputRef={inputRef} className="" />
+			<textarea
+				ref={inputRef}
+				aria-label="input"
+				value={state.text}
+				onChange={(e) =>
+					setState({
+						text: e.target.value,
+						caret: e.target.selectionStart ?? e.target.value.length,
+					})
+				}
+				onKeyDown={(e) => {
+					refMenu.onKeyDown(e);
+				}}
+			/>
+		</div>
 	);
 }
 
-function box(): HTMLTextAreaElement {
-	return screen.getByRole("textbox", {
-		name: i18n.t("composer.label"),
-	}) as HTMLTextAreaElement;
-}
-
-function prompts(): Record<string, unknown>[] {
-	return cmd.mock.calls
-		.map((c): Record<string, unknown> => c[1])
-		.filter((f) => f.type === "prompt");
+function mount(projectId: string | undefined) {
+	const onInsert = vi.fn<(i: Inserted) => void>();
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(
+		<QueryClientProvider client={qc}>
+			<Harness projectId={projectId} onInsert={onInsert} />
+		</QueryClientProvider>,
+	);
+	const box = screen.getByLabelText("input") as HTMLTextAreaElement;
+	const type = (value: string) =>
+		fireEvent.change(box, {
+			target: { value, selectionStart: value.length },
+		});
+	return { box, type, onInsert };
 }
 
 beforeEach(() => {
 	i18n.changeLanguage("zh-CN");
-	cmd.mockReset();
-	resetThreadStores();
-	resetComposerDrafts();
-	indexStore.getState().upsertThread(thread(T_BOUND, BOUND));
-	indexStore.getState().upsertThread(thread(T_UNBOUND, UNBOUND));
 	requests = [];
 	vi.stubGlobal(
 		"fetch",
@@ -173,10 +167,42 @@ describe("refToken", () => {
 	});
 });
 
-describe("Composer 的 # 菜单", () => {
-	it("已绑定项目：#lo 选中后换成 pr://acme/widgets/12 留在输入框并画底色，不发 prompt、不生成附件", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "看看 #lo" } });
+describe("refTokenSpec", () => {
+	it("同仓库只写 #N；跨仓库写 仓库名#N；GitHub Enterprise 的地址带主机名", () => {
+		expect(refTokenSpec(REF, "Acme/Widgets")).toEqual({
+			kind: "mention",
+			glyph: GLYPH.pr,
+			label: "#12",
+			value: "pr://acme/widgets/12",
+			category: "vcs",
+		});
+		expect(refTokenSpec(RECENT, "acme/other")).toMatchObject({
+			glyph: GLYPH.issue,
+			label: "widgets#128",
+			value: "issue://acme/widgets/128",
+		});
+		expect(
+			refTokenSpec(
+				{
+					...RECENT,
+					number: 5,
+					url: "https://ghe.example.com/acme/widgets/issues/5",
+				},
+				"acme/widgets",
+			),
+		).toMatchObject({
+			label: "widgets#5",
+			value: "issue://ghe.example.com/acme/widgets/5",
+		});
+		// 不知道绑定仓库时也写仓库名
+		expect(refTokenSpec(REF).label).toBe("widgets#12");
+	});
+});
+
+describe("useRefMenu", () => {
+	it("已绑定项目：#lo 选中后交给 insertToken 换成 PR 占位，菜单关闭", async () => {
+		const { box, type, onInsert } = mount(BOUND);
+		type("看看 #lo");
 		const option = await screen.findByRole("option", { name: /#12/ });
 		expect(option).toHaveTextContent("Fix login redirect loop");
 		expect(
@@ -187,84 +213,101 @@ describe("Composer 的 # 菜单", () => {
 			),
 		).toBe(true);
 		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
+			fireEvent.keyDown(box, { key: "Enter" });
 		});
-		expect(box().value).toBe("看看 pr://acme/widgets/12 ");
+		expect(onInsert).toHaveBeenCalledWith({
+			token: {
+				kind: "mention",
+				glyph: GLYPH.pr,
+				label: "#12",
+				value: "pr://acme/widgets/12",
+				category: "vcs",
+			},
+			range: { start: 3, end: 6 },
+		});
+		expect(box.value).toBe(`看看 ${GLYPH.pr}#12 `);
 		expect(screen.queryByTestId("ref-menu")).toBeNull();
-		expect(
-			screen
-				.getByTestId("ref-highlight")
-				.querySelector("mark")
-				?.getAttribute("data-ref-url"),
-		).toBe("pr://acme/widgets/12");
-		expect(prompts()).toHaveLength(0);
-		expect(requests.some((r) => r.method === "POST")).toBe(false);
-		// 再回车把引用作为正文发出去
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		await waitFor(() => expect(prompts()).toHaveLength(1));
-		expect(JSON.stringify(prompts()[0])).toContain("pr://acme/widgets/12");
+		// 占位不是 URL 文本：没有手打地址的底色
+		expect(screen.queryByTestId("ref-highlight")).toBeNull();
 	});
 
-	it("issue 候选插入 issue://owner/repo/N；紧跟中文的 # 也弹出菜单", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "修复#" } });
+	it("issue 候选插入 issue 占位；紧跟中文的 # 也弹出菜单", async () => {
+		const { box, type, onInsert } = mount(BOUND);
+		type("修复#");
 		await screen.findByRole("option", { name: /#128/ });
 		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
+			fireEvent.keyDown(box, { key: "Enter" });
 		});
-		expect(box().value).toBe("修复issue://acme/widgets/128 ");
+		expect(onInsert.mock.calls[0]?.[0]).toEqual({
+			token: expect.objectContaining({
+				glyph: GLYPH.issue,
+				label: "#128",
+				value: "issue://acme/widgets/128",
+			}),
+			range: { start: 2, end: 3 },
+		});
 	});
 
-	it("防抖期间 #12 立即回车：不插入空查询候选里的 #128、也不发送；候选到齐后回车才插入", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "看 #" } });
+	it("防抖期间 #12 立即回车：不插入空查询候选里的 #128；候选到齐后回车才插入", async () => {
+		const { box, type, onInsert } = mount(BOUND);
+		type("看 #");
 		await screen.findByRole("option", { name: /#128/ });
-		fireEvent.change(box(), { target: { value: "看 #12" } });
+		type("看 #12");
 		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
+			fireEvent.keyDown(box, { key: "Enter" });
 		});
-		expect(box().value).toBe("看 #12");
-		expect(prompts()).toHaveLength(0);
+		expect(onInsert).not.toHaveBeenCalled();
+		expect(box.value).toBe("看 #12");
 		await screen.findByRole("option", { name: /#12/ });
 		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
+			fireEvent.keyDown(box, { key: "Enter" });
 		});
-		expect(box().value).toBe("看 pr://acme/widgets/12 ");
+		expect(onInsert.mock.calls[0]?.[0].token.value).toBe(
+			"pr://acme/widgets/12",
+		);
 	});
 
 	it("未绑定项目：键入 # 不出现菜单", async () => {
-		mount(T_UNBOUND);
-		fireEvent.change(box(), { target: { value: "#" } });
+		const { type } = mount(undefined);
+		type("#");
 		await act(() => new Promise((r) => setTimeout(r, 300)));
 		expect(screen.queryByTestId("ref-menu")).toBeNull();
 		expect(requests.some((r) => r.path.includes("/github/refs"))).toBe(false);
 	});
 
 	it("菜单打开时 Esc 只关菜单不清空输入；再输入又会打开", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "#lo" } });
+		const { box, type } = mount(BOUND);
+		type("#lo");
 		await screen.findByRole("option", { name: /#12/ });
-		fireEvent.keyDown(box(), { key: "Escape" });
+		fireEvent.keyDown(box, { key: "Escape" });
 		expect(screen.queryByTestId("ref-menu")).toBeNull();
-		expect(box().value).toBe("#lo");
-		fireEvent.change(box(), { target: { value: "#log" } });
+		expect(box.value).toBe("#lo");
+		type("#log");
 		await waitFor(() =>
 			expect(screen.getByTestId("ref-menu")).toBeInTheDocument(),
 		);
 	});
 
 	it("Esc 收起后删掉再敲回同样的文本，菜单重新弹出", async () => {
-		mount(T_BOUND);
-		fireEvent.change(box(), { target: { value: "#log" } });
+		const { box, type } = mount(BOUND);
+		type("#log");
 		await screen.findByTestId("ref-menu");
-		fireEvent.keyDown(box(), { key: "Escape" });
+		fireEvent.keyDown(box, { key: "Escape" });
 		expect(screen.queryByTestId("ref-menu")).toBeNull();
-		fireEvent.change(box(), { target: { value: "#lo" } });
-		fireEvent.change(box(), { target: { value: "#log" } });
+		type("#lo");
+		type("#log");
 		await waitFor(() =>
 			expect(screen.getByTestId("ref-menu")).toBeInTheDocument(),
 		);
+	});
+
+	it("手打的 pr:// 地址画药丸底色", () => {
+		const { type } = mount(undefined);
+		type("见 pr://acme/widgets/12 和 issue://7");
+		const marks = screen.getByTestId("ref-highlight").querySelectorAll("mark");
+		expect([...marks].map((m) => m.getAttribute("data-ref-url"))).toEqual([
+			"pr://acme/widgets/12",
+			"issue://7",
+		]);
 	});
 });

@@ -1736,6 +1736,27 @@ func (e BudgetLevel) Valid() bool {
 	}
 }
 
+// Defines values for ChatSecretScope.
+const (
+	ChatSecretScopeGlobal  ChatSecretScope = "global"
+	ChatSecretScopeProject ChatSecretScope = "project"
+	ChatSecretScopeThread  ChatSecretScope = "thread"
+)
+
+// Valid indicates whether the value is a known member of the ChatSecretScope enum.
+func (e ChatSecretScope) Valid() bool {
+	switch e {
+	case ChatSecretScopeGlobal:
+		return true
+	case ChatSecretScopeProject:
+		return true
+	case ChatSecretScopeThread:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComposerPrefsDefaultTarget.
 const (
 	ComposerPrefsDefaultTargetAssistant ComposerPrefsDefaultTarget = "assistant"
@@ -10531,6 +10552,77 @@ type CatalogModel struct {
 	ThinkingDefault *string `json:"thinkingDefault,omitempty"`
 }
 
+// ChatSecret 对话密钥元数据（从不含值）
+type ChatSecret struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ID 对话密钥 id（消息里写作 `@s:<id>`）：线程级为 `e-` + 6 位 base36，命名的为规范化后的名字
+	ID ChatSecretID `json:"id"`
+
+	// Label 检测到的凭据种类（如 `GitHub token`）；没有时省略
+	Label *string `json:"label,omitempty"`
+
+	// Length 值的字符数（Unicode 码点）
+	Length int `json:"length"`
+
+	// ProjectID `scope = project` 时所属项目
+	ProjectID *ProjectID `json:"projectId,omitempty"`
+
+	// Scope `thread` 只在一个线程里有效（Core 里按 ephemeral 注册）；`global` 全部线程；`project` 该项目的线程
+	Scope ChatSecretScope `json:"scope"`
+
+	// ThreadID `scope = thread` 时绑定的线程；尚未绑定时省略
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+}
+
+// ChatSecretCreate defines model for ChatSecretCreate.
+type ChatSecretCreate struct {
+	// Label 检测器给的凭据种类名
+	Label *string `json:"label,omitempty"`
+
+	// Name `global` / `project` 必填，规范化后作为 id；`thread` 时忽略
+	Name *string `json:"name,omitempty"`
+
+	// Overwrite 同名不同值时覆盖（保留 id）；缺省 false → 409 `chat_secret_exists`
+	Overwrite *bool `json:"overwrite,omitempty"`
+
+	// ProjectID `project` 必填；其它作用域下用于查找可复用的项目密钥
+	ProjectID *ProjectID `json:"projectId,omitempty"`
+
+	// Scope 缺省 `thread`
+	Scope *ChatSecretScope `json:"scope,omitempty"`
+
+	// ThreadID `thread` 时直接绑定到该线程（省略 = 首次被引用时绑定）；也用于查找可复用的线程级密钥
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// Value 明文；只经这个接口进控制面
+	Value string `json:"value"`
+}
+
+// ChatSecretCreated defines model for ChatSecretCreated.
+type ChatSecretCreated struct {
+	// Reused true = 同值的密钥已存在，直接返回它，没有新建
+	Reused bool `json:"reused"`
+
+	// Secret 对话密钥元数据（从不含值）
+	Secret ChatSecret `json:"secret"`
+}
+
+// ChatSecretID 对话密钥 id（消息里写作 `@s:<id>`）：线程级为 `e-` + 6 位 base36，命名的为规范化后的名字
+type ChatSecretID = string
+
+// ChatSecretList defines model for ChatSecretList.
+type ChatSecretList struct {
+	Secrets []ChatSecret `json:"secrets"`
+}
+
+// ChatSecretScope `thread` 只在一个线程里有效（Core 里按 ephemeral 注册）；`global` 全部线程；`project` 该项目的线程
+type ChatSecretScope string
+
 // ComposerFeedbackInput defines model for ComposerFeedbackInput.
 type ComposerFeedbackInput struct {
 	// Accepted 主人接受（Tab / 点击）的候选原文
@@ -10924,6 +11016,7 @@ type Error struct {
 	// `rate_limited`（429）与 `github_agent_required`（409）同上。
 	// M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
 	// 不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
+	// 对话密钥（`/chat-secrets`）：`chat_secret_exists`（409，同名的命名密钥已存在且值不同，未给 `overwrite`）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
@@ -21080,6 +21173,17 @@ type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
 }
 
+// ListChatSecretsParams defines parameters for ListChatSecrets.
+type ListChatSecretsParams struct {
+	ProjectID *ProjectID `form:"projectId,omitempty" json:"projectId,omitempty"`
+}
+
+// DeleteChatSecretParams defines parameters for DeleteChatSecret.
+type DeleteChatSecretParams struct {
+	Scope     *ChatSecretScope `form:"scope,omitempty" json:"scope,omitempty"`
+	ProjectID *ProjectID       `form:"projectId,omitempty" json:"projectId,omitempty"`
+}
+
 // GetComposerSuggestionsParams defines parameters for GetComposerSuggestions.
 type GetComposerSuggestionsParams struct {
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
@@ -22138,6 +22242,9 @@ type CreateBrowserProxyJSONRequestBody = BrowserProxyCreate
 
 // UpdateBrowserProxyJSONRequestBody defines body for UpdateBrowserProxy for application/json ContentType.
 type UpdateBrowserProxyJSONRequestBody = BrowserProxyPatch
+
+// CreateChatSecretJSONRequestBody defines body for CreateChatSecret for application/json ContentType.
+type CreateChatSecretJSONRequestBody = ChatSecretCreate
 
 // PostComposerFeedbackJSONRequestBody defines body for PostComposerFeedback for application/json ContentType.
 type PostComposerFeedbackJSONRequestBody = ComposerFeedbackInput
@@ -26077,6 +26184,15 @@ type ServerInterface interface {
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
+	// ListChatSecrets 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
+	// (GET /api/v1/chat-secrets)
+	ListChatSecrets(w http.ResponseWriter, r *http.Request, params ListChatSecretsParams)
+	// CreateChatSecret 保存一个对话密钥（同值复用已有的）
+	// (POST /api/v1/chat-secrets)
+	CreateChatSecret(w http.ResponseWriter, r *http.Request)
+	// DeleteChatSecret 删除对话密钥
+	// (DELETE /api/v1/chat-secrets/{id})
+	DeleteChatSecret(w http.ResponseWriter, r *http.Request, id ChatSecretID, params DeleteChatSecretParams)
 	// PostComposerFeedback 主人接受了一个候选
 	// (POST /api/v1/composer/feedback)
 	PostComposerFeedback(w http.ResponseWriter, r *http.Request)
@@ -28267,6 +28383,24 @@ func (_ Unimplemented) TestBrowserProxy(w http.ResponseWriter, r *http.Request, 
 // ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 // (GET /api/v1/browser-relay/clients)
 func (_ Unimplemented) ListBrowserRelayClients(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListChatSecrets 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
+// (GET /api/v1/chat-secrets)
+func (_ Unimplemented) ListChatSecrets(w http.ResponseWriter, r *http.Request, params ListChatSecretsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateChatSecret 保存一个对话密钥（同值复用已有的）
+// (POST /api/v1/chat-secrets)
+func (_ Unimplemented) CreateChatSecret(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteChatSecret 删除对话密钥
+// (DELETE /api/v1/chat-secrets/{id})
+func (_ Unimplemented) DeleteChatSecret(w http.ResponseWriter, r *http.Request, id ChatSecretID, params DeleteChatSecretParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -35435,6 +35569,108 @@ func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListBrowserRelayClients(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListChatSecrets operation middleware
+func (siw *ServerInterfaceWrapper) ListChatSecrets(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListChatSecretsParams
+
+	// ------------- Optional query parameter "projectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectId", r.URL.Query(), &params.ProjectID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListChatSecrets(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateChatSecret operation middleware
+func (siw *ServerInterfaceWrapper) CreateChatSecret(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateChatSecret(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteChatSecret operation middleware
+func (siw *ServerInterfaceWrapper) DeleteChatSecret(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ChatSecretID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteChatSecretParams
+
+	// ------------- Optional query parameter "scope" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "scope", r.URL.Query(), &params.Scope, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scope"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "projectId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectId", r.URL.Query(), &params.ProjectID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteChatSecret(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -46756,6 +46992,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/secrets/{name}", wrapper.PutSecret)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/chat-secrets", wrapper.ListChatSecrets)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/chat-secrets", wrapper.CreateChatSecret)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/chat-secrets/{id}", wrapper.DeleteChatSecret)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/settings/git-identity", wrapper.DeleteGitIdentity)

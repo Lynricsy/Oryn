@@ -1,0 +1,386 @@
+/**
+ * 粘贴文本里的疑似密钥：移植自 omp `secrets/detect.ts`、`patterns.ts`、`id.ts`（行为保持一致，便于对照）。
+ * 只看文本本身，不读环境、不改任何存储。识别四类：厂商凭据形状（GitHub / OpenAI / AWS / JWT / PEM 私钥…）、
+ * 连接串里的密码（`scheme://user:密码@host`）、`ENV=值` 赋值里名字像密钥的值、整段只有一个高熵 token。
+ * UUID、路径、URL、邮箱、十六进制摘要、可读的标识符 / 文件名不算。
+ */
+
+/** 密钥 id 的合法形状（与 Core 的 `SECRET_ID_RE` 一致）。 */
+export const SECRET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/** 把用户给的名字规范化成密钥 id：小写、非法字符换成 `-`、合并连续 `-`、去首尾 `-._`、截到 64；不合法返回 undefined。 */
+export function normalizeSecretId(raw: string): string | undefined {
+	const normalized = raw
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/g, "-")
+		.replace(/-{2,}/g, "-")
+		.replace(/^[-._]+|[-._]+$/g, "");
+	// 截断可能在右端露出标点：去掉它，保证规范化幂等
+	const id =
+		normalized.length <= 64
+			? normalized
+			: normalized.slice(0, 64).replace(/[-._]+$/, "");
+	return SECRET_ID_RE.test(id) ? id : undefined;
+}
+
+/** 名字像密钥的环境变量（`*_KEY`、`*_TOKEN`、`*_PASSWORD`…）。 */
+const SECRET_ENV_PATTERNS =
+	/(?:KEY|SECRET|TOKEN|PASSWORD|PASS|AUTH|CREDENTIAL|PRIVATE|OAUTH)(?:_|$)/i;
+
+/**
+ * 连接串里的密码：`scheme://user:密码@`。各段有长度上限、scheme 有左边界：在几 MB 的单行里也只是线性扫描
+ * （否则每个位置都把后面整段吞下再回退，粘贴大段日志会卡死页面）。
+ */
+const CONNECTION_URL_PASSWORD_RE =
+	/^(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^/:@?#\s]{0,256}:([^/?#\s]{1,256})@/i;
+
+/** 常见服务商 token（同 pi-ai 的 `SENSITIVE_TOKEN_RE`）。 */
+const SENSITIVE_TOKEN_SOURCE =
+	"(?<![a-zA-Z0-9_*-])(gh[opusr]_[a-zA-Z0-9_*]{36,}|github_pat_[a-zA-Z0-9_*]{36,}|glpat-[a-zA-Z0-9_*-]{20,}|sk-proj-[a-zA-Z0-9_*-]{36,}|sk-ant-[a-zA-Z0-9_*-]{36,}|sk-[a-zA-Z0-9_*-]{48,})(?![a-zA-Z0-9_*-])";
+
+const B = "(?<![A-Za-z0-9_-])"; // 左边界
+const E = "(?![A-Za-z0-9_-])"; // 右边界
+
+/** PEM 私钥块：BEGIN 行、正文、配对的 END 行整块。正文不跨下一个 BEGIN：重复的 BEGIN 行不会让每一个都扫到文末。 */
+const PEM_PRIVATE_KEY_SOURCE =
+	"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:(?!-----BEGIN )[\\s\\S])*?-----END [A-Z ]{0,40}PRIVATE KEY-----";
+
+/** 厂商前缀锚定的凭据形状；没有泛化的关键字 / 熵规则（`token_expiry_seconds` 这类标识符不能误报）。 */
+const CREDENTIAL_PATTERNS: readonly {
+	name: string;
+	source: string;
+	flags?: string;
+}[] = [
+	{ name: "Credential", source: SENSITIVE_TOKEN_SOURCE, flags: "i" },
+	{ name: "AWSAccessKey", source: `${B}(?:AKIA|ASIA)[A-Z0-9]{16}${E}` },
+	{ name: "GoogleAPIKey", source: `${B}AIza[A-Za-z0-9_-]{30,}${E}` },
+	{ name: "SlackToken", source: `${B}xox[abprs]-[A-Za-z0-9-]{10,}${E}` },
+	{ name: "NpmToken", source: `${B}npm_[A-Za-z0-9]{30,}${E}` },
+	{
+		name: "StripeKey",
+		source: `${B}(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}${E}`,
+	},
+	{ name: "StripeWebhookSecret", source: `${B}whsec_[A-Za-z0-9]{20,}${E}` },
+	{ name: "HuggingFaceToken", source: `${B}hf_[A-Za-z0-9]{30,}${E}` },
+	{
+		name: "SendGridKey",
+		source: `${B}SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}${E}`,
+	},
+	{
+		name: "JWT",
+		source: `${B}eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}${E}`,
+	},
+	{
+		name: "BearerToken",
+		source: `(?<=\\bBearer )[A-Za-z0-9._~+/=-]{20,}${E}`,
+		flags: "i",
+	},
+	{ name: "PrivateKey", source: PEM_PRIVATE_KEY_SOURCE },
+];
+
+/** 密钥种类（界面上按 i18n 的 `composerPaste.secret.kinds.<种类>` 显示；`env` 直接显示变量名）。 */
+export type SecretKind =
+	| "github"
+	| "gitlab"
+	| "anthropic"
+	| "openai"
+	| "aws"
+	| "google"
+	| "slack"
+	| "npm"
+	| "stripe"
+	| "stripeWebhook"
+	| "huggingface"
+	| "sendgrid"
+	| "jwt"
+	| "bearer"
+	| "privateKey"
+	| "urlPassword"
+	| "env"
+	| "highEntropy";
+
+/** 种类的英文名：作为保存时的 `label`，也据此生成建议名（`GitHub token` → `github-token`）。 */
+export const SECRET_KIND_LABEL: Record<Exclude<SecretKind, "env">, string> = {
+	github: "GitHub token",
+	gitlab: "GitLab token",
+	anthropic: "Anthropic key",
+	openai: "OpenAI key",
+	aws: "AWS access key",
+	google: "Google API key",
+	slack: "Slack token",
+	npm: "npm token",
+	stripe: "Stripe key",
+	stripeWebhook: "Stripe webhook secret",
+	huggingface: "Hugging Face token",
+	sendgrid: "SendGrid key",
+	jwt: "JWT",
+	bearer: "Bearer token",
+	privateKey: "Private key",
+	urlPassword: "URL password",
+	highEntropy: "High-entropy string",
+};
+
+/** omp 的模式名 → 种类；`Credential` 再按值的前缀细分。 */
+const PATTERN_KIND: Record<string, Exclude<SecretKind, "env">> = {
+	AWSAccessKey: "aws",
+	GoogleAPIKey: "google",
+	SlackToken: "slack",
+	NpmToken: "npm",
+	StripeKey: "stripe",
+	StripeWebhookSecret: "stripeWebhook",
+	HuggingFaceToken: "huggingface",
+	SendGridKey: "sendgrid",
+	JWT: "jwt",
+	BearerToken: "bearer",
+	PrivateKey: "privateKey",
+};
+
+function credentialKind(value: string): Exclude<SecretKind, "env"> {
+	if (/^(?:gh[opusr]_|github_pat_)/i.test(value)) return "github";
+	if (/^glpat-/i.test(value)) return "gitlab";
+	if (/^sk-ant-/i.test(value)) return "anthropic";
+	return "openai";
+}
+
+export interface DetectedSecretSpan {
+	readonly start: number;
+	readonly end: number;
+	readonly value: string;
+	readonly kind: "pattern" | "url-password" | "env-assignment" | "high-entropy";
+	readonly secretKind: SecretKind;
+	/** 种类的英文名（`GitHub token`…；ENV 赋值是变量名），保存时作为密钥的 label。 */
+	readonly label: string;
+	/** 建议的密钥名（已规范化）。 */
+	readonly suggestedName?: string;
+}
+
+const PATTERNS = CREDENTIAL_PATTERNS.map((pattern) => ({
+	name: pattern.name,
+	regex: new RegExp(pattern.source, `${pattern.flags ?? ""}g`),
+}));
+const URL_PASSWORD_RE = new RegExp(
+	CONNECTION_URL_PASSWORD_RE.source.slice(1),
+	"dgi",
+);
+const ENV_ASSIGNMENT_RE =
+	/(?:^|[\s;,])(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"\n]{8,})"|'([^'\n]{8,})'|([^\s"'`;#]{8,}))/dg;
+const PLACEHOLDER_RE = /^\$\$[\s\S]*\$\$$/;
+const ENV_REFERENCE_RE = /^\$(?:[a-z_]\w*|\{[a-z_]\w*\})$/i;
+const DUMMY_VALUE_RE =
+	/^(?:change[-_ ]?me|your[-_ ](?:api[-_ ]?key|token|password)|replace[-_ ]?me|<[^>]*>|(.)\1*)$/iu;
+const UUID_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NON_SECRET_TOKEN_RE =
+	/^(?:@s:|[a-z][a-z0-9+.-]*:\/\/|\.{1,2}\/|~\/|[a-z]:[\\/]|[a-z_]\w*=(?=[^=]))/i;
+const EMAIL_RE = /^[^@]+@[^@]+\.[^@]+$/;
+const PATH_SEGMENTS_RE = /[^/]+\/[^/]+/;
+/**
+ * 标识符 / slug / 文件名里以 `-` `_` `.` 分开的一段：全小写或全大写的词、4 个字母以上的大小写混合词、数字、短标签（`v2`、`1080p`）。
+ * 短的大小写混合或字母数字混合段（`Xk3`、`mRt`）仍可疑：分组的恢复码与生成的 key 正是这种形状。
+ */
+const NAME_SEGMENT_RE =
+	/^(?:[a-z]+|[A-Z]+|[a-zA-Z]{4,}|\d+|[a-zA-Z]\d{1,4}|\d{3,4}[a-zA-Z])$/;
+// 可读的名字至少有一段含小写词
+const NAME_WORD_RE = /[a-z]{3}/;
+const NAME_SEPARATOR_RE = /[-_.]+/;
+// 扩展名只能佐证文件名，不能让不可读的主干变得可读
+const FILE_EXTENSION_RE = /\.(?:[a-z][a-z0-9]{0,4}|[A-Z][A-Z0-9]{0,4})$/;
+const PRIORITY = {
+	pattern: 0,
+	"url-password": 1,
+	"env-assignment": 2,
+	"high-entropy": 3,
+} as const;
+
+/** 找出粘贴文本里的疑似密钥（按位置排序、互不重叠）。 */
+export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
+	const spans: DetectedSecretSpan[] = [];
+	for (const { name, regex } of PATTERNS) {
+		for (const match of text.matchAll(regex)) {
+			const value = match[0];
+			const secretKind = PATTERN_KIND[name] ?? credentialKind(value);
+			const label = SECRET_KIND_LABEL[secretKind];
+			spans.push({
+				start: match.index,
+				end: match.index + value.length,
+				value,
+				kind: "pattern",
+				secretKind,
+				label,
+				suggestedName: normalizeSecretId(label),
+			});
+		}
+	}
+	for (const match of text.matchAll(URL_PASSWORD_RE)) {
+		const value = match[1];
+		const range = match.indices?.[1];
+		if (value === undefined || !range || value.length < 8) continue;
+		const scheme = match[0].slice(0, match[0].indexOf(":"));
+		spans.push({
+			start: range[0],
+			end: range[1],
+			value,
+			kind: "url-password",
+			secretKind: "urlPassword",
+			label: SECRET_KIND_LABEL.urlPassword,
+			suggestedName: normalizeSecretId(`${scheme}-password`),
+		});
+	}
+	for (const match of text.matchAll(ENV_ASSIGNMENT_RE)) {
+		const key = match[1];
+		if (key === undefined || !SECRET_ENV_PATTERNS.test(key)) continue;
+		const group = match[2] !== undefined ? 2 : match[3] !== undefined ? 3 : 4;
+		const value = match[group];
+		const range = match.indices?.[group];
+		if (value === undefined || !range) continue;
+		if (
+			PLACEHOLDER_RE.test(value) ||
+			ENV_REFERENCE_RE.test(value) ||
+			DUMMY_VALUE_RE.test(value)
+		)
+			continue;
+		spans.push({
+			start: range[0],
+			end: range[1],
+			value,
+			kind: "env-assignment",
+			secretKind: "env",
+			label: key,
+			suggestedName: normalizeSecretId(key),
+		});
+	}
+	if (spans.length > 1) return deduplicateSpans(spans);
+	if (spans.length === 0) {
+		const token = detectHighEntropyToken(text);
+		if (token) spans.push(token);
+	}
+	return spans;
+}
+
+/** 整段（去掉首尾空白）只有一个 token、且足够随机时才认作密钥。 */
+function detectHighEntropyToken(text: string): DetectedSecretSpan | undefined {
+	const value = text.trim();
+	const length = value.length;
+	if (length < 20 || length > 512 || /\s/.test(value)) return;
+	if (
+		PLACEHOLDER_RE.test(value) ||
+		NON_SECRET_TOKEN_RE.test(value) ||
+		EMAIL_RE.test(value) ||
+		PATH_SEGMENTS_RE.test(value) ||
+		UUID_RE.test(value) ||
+		isHexDigest(value) ||
+		isReadableName(value)
+	)
+		return;
+
+	const lower = /[a-z]/.test(value);
+	const upper = /[A-Z]/.test(value);
+	const digit = /[0-9]/.test(value);
+	const symbol = /[^a-zA-Z0-9]/.test(value);
+	if (
+		Number(lower) + Number(upper) + Number(digit) + Number(symbol) < 3 &&
+		!(length >= 32 && digit && (lower || upper))
+	)
+		return;
+
+	const counts = new Map<string, number>();
+	let size = 0;
+	for (const char of value) {
+		counts.set(char, (counts.get(char) ?? 0) + 1);
+		size++;
+	}
+	let entropy = 0;
+	for (const count of counts.values()) {
+		const p = count / size;
+		entropy -= p * Math.log2(p);
+	}
+	if (entropy < 3.6) return;
+	const start = text.length - text.trimStart().length;
+	return {
+		start,
+		end: start + length,
+		value,
+		kind: "high-entropy",
+		secretKind: "highEntropy",
+		label: SECRET_KIND_LABEL.highEntropy,
+	};
+}
+
+function isHexDigest(value: string): boolean {
+	const length = value.length;
+	return (
+		(length === 32 || length === 40 || length === 64) &&
+		/^[a-f0-9]+$/i.test(value)
+	);
+}
+
+/**
+ * 标识符、slug 或文件名（`PrayStation_POEM_6_DOME_v2.mp4`、带扩展名的摘要）：主干每段都是词、数字或标签，
+ * 且至少一段含小写词；全大写加数字的码（`ABCD-1234-EFGH`）仍可疑。
+ */
+function isReadableName(value: string): boolean {
+	const extension = FILE_EXTENSION_RE.exec(value);
+	const stem = extension ? value.slice(0, extension.index) : value;
+	if (extension && isHexDigest(stem)) return true;
+	let worded = false;
+	for (const segment of stem.split(NAME_SEPARATOR_RE)) {
+		if (segment === "") continue;
+		if (!NAME_SEGMENT_RE.test(segment)) return false;
+		worded ||= NAME_WORD_RE.test(segment);
+	}
+	return worded;
+}
+
+/** 重叠的命中只留一个：凭据形状优先于 URL 密码、赋值，同级取更长的。 */
+function deduplicateSpans(spans: DetectedSecretSpan[]): DetectedSecretSpan[] {
+	spans.sort((a, b) => a.start - b.start);
+	const result: DetectedSecretSpan[] = [];
+	for (let i = 0; i < spans.length; ) {
+		const first = spans[i] as DetectedSecretSpan;
+		let end = first.end;
+		let next = i + 1;
+		while (
+			next < spans.length &&
+			(spans[next] as DetectedSecretSpan).start < end
+		) {
+			end = Math.max(end, (spans[next++] as DetectedSecretSpan).end);
+		}
+		if (next === i + 1) {
+			result.push(first);
+		} else {
+			const group = spans
+				.slice(i, next)
+				.sort(
+					(a, b) =>
+						PRIORITY[a.kind] - PRIORITY[b.kind] ||
+						b.end - b.start - (a.end - a.start),
+				);
+			const accepted: DetectedSecretSpan[] = [];
+			for (const span of group) {
+				if (
+					!accepted.some(
+						(other) => span.start < other.end && span.end > other.start,
+					)
+				)
+					accepted.push(span);
+			}
+			for (const span of accepted.sort((a, b) => a.start - b.start))
+				result.push(span);
+		}
+		i = next;
+	}
+	return result;
+}
+
+/** 拒绝像凭据、或把值本身编进去的名字（同 omp）。 */
+export function isUnsafeSecretName(
+	rawName: string,
+	secretValue: string,
+): boolean {
+	if (detectPastedSecrets(rawName).length > 0) return true;
+	const name = rawName.toLowerCase().replace(/[^a-z0-9]/g, "");
+	if (name.length < 8) return false;
+	const value = secretValue.toLowerCase().replace(/[^a-z0-9]/g, "");
+	return value.length > 0 && (value.includes(name) || name.includes(value));
+}
