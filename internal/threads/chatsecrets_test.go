@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -355,6 +356,50 @@ func TestRevokeChatSecret(t *testing.T) {
 
 	// 没加载的线程跳过
 	f.s.RevokeChatSecret("k", []secrets.ChatRevoked{{ThreadID: "T-not-loaded"}})
+}
+
+// 注销帧已排进旧流、但流结束时确定没写出：记回待发注销，不当成过期命令丢掉。新流就绪时先注销再补注册；
+// 新流已先就绪（重连先于旧流收尾）时立即注销，并重新注册回落值，覆盖就绪补注册可能已写出的旧值之后的状态。
+func TestRevokeChatSecretUnwrittenRequeued(t *testing.T) {
+	f := newFixture(t, Config{})
+	fake := &fakeChatSecrets{vals: []secrets.ChatValue{{ID: "k", Value: "global-k"}}}
+	f.s.SetChatSecrets(fake)
+	th := f.thread(f.orb("ready"), StateIdle)
+	unwritten := [][]byte{
+		[]byte(`{"type":"oryn_unregister_secret","secretId":"k"}`),
+		[]byte(`{"type":"oryn_register_secret","secretId":"k","value":"global-k"}`),
+	}
+
+	// 流不在：记下，等就绪
+	th.mu.Lock()
+	th.agent = nil
+	th.chatUnregister = []string{"other"}
+	f.s.requeueUnwrittenLocked(th, slices.Clone(unwritten))
+	assert.Equal(t, []string{"k", "other"}, th.chatUnregister)
+	assert.Empty(t, th.queue, "注册 / 注销帧不进命令队列")
+	th.mu.Unlock()
+
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+	th.mu.Lock()
+	f.s.onReadyLocked(f.ctx, th)
+	assert.Empty(t, th.chatUnregister)
+	th.mu.Unlock()
+	frames := sent(a)
+	require.GreaterOrEqual(t, len(frames), 3)
+	assert.JSONEq(t, `{"type":"oryn_unregister_secret","secretId":"k"}`, frames[0])
+	assert.JSONEq(t, `{"type":"oryn_unregister_secret","secretId":"other"}`, frames[1])
+	assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: "k", Value: "global-k"}, decodeRegister(t, frames[2]))
+
+	// 新流已就绪：立即注销，随后重新注册
+	th.mu.Lock()
+	f.s.requeueUnwrittenLocked(th, slices.Clone(unwritten))
+	assert.Empty(t, th.chatUnregister)
+	th.mu.Unlock()
+	frames = sent(a)
+	require.Len(t, frames, 2)
+	assert.JSONEq(t, `{"type":"oryn_unregister_secret","secretId":"k"}`, frames[0])
+	assert.Equal(t, registerFrame{Type: "oryn_register_secret", SecretID: "k", Value: "global-k"}, decodeRegister(t, frames[1]))
 }
 
 // 客户端不能直接下发 oryn_unregister_secret。
