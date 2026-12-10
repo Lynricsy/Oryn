@@ -112,6 +112,13 @@ function box(): HTMLTextAreaElement {
 	}) as HTMLTextAreaElement;
 }
 
+/** 输入框上方粘贴发送方式面板里的一个选项。 */
+function choice(c: "fold" | "wrap" | "file" | "expand"): HTMLElement {
+	return within(screen.getByTestId("paste-prompt")).getByRole("button", {
+		name: new RegExp(`^${i18n.t(`composerPaste.card.${c}`)}`),
+	});
+}
+
 /** 在光标处粘贴一段文字；返回浏览器默认粘贴是否被拦下。 */
 function paste(text: string): boolean {
 	return !fireEvent.paste(box(), {
@@ -202,16 +209,18 @@ describe("长文本粘贴", () => {
 		expect(paste(lines(20))).toBe(true);
 	});
 
-	it("大段粘贴不弹窗，直接折叠；卡片上可切换包成块（发送带 <ATT>）再切回折叠", async () => {
+	it("大段粘贴不弹窗，直接折叠并在输入框上方给出发送方式：改包成块（卡片标记、发送带 <ATT>），卡片可再打开改回折叠", async () => {
 		mount();
 		paste(lines(120));
 		await waitFor(() => expect(box().value).toBe(`${GLYPH.paste}\u2009#1`));
 		expect(screen.queryByRole("dialog")).toBeNull();
-		const wrap = screen.getByRole("button", {
-			name: i18n.t("composerPaste.card.wrap"),
-		});
-		fireEvent.click(wrap);
-		expect(wrap.getAttribute("aria-pressed")).toBe("true");
+		// 面板停在输入框上方，缺省「折叠」已生效
+		expect(choice("fold").getAttribute("aria-pressed")).toBe("true");
+		fireEvent.click(choice("wrap"));
+		expect(screen.queryByTestId("paste-prompt")).toBeNull();
+		expect(screen.getByTestId("paste-card").textContent).toContain(
+			i18n.t("composerPaste.card.wrap"),
+		);
 		await send();
 		expect(framesOf("prompt")[0]?.message).toBe(
 			`<ATT id="1">\n${lines(120).replace(/\r\n/g, "\n")}\n</ATT>`,
@@ -219,19 +228,32 @@ describe("长文本粘贴", () => {
 
 		paste(lines(120));
 		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("composerPaste.card.wrap") }),
-		);
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("composerPaste.card.fold") }),
-		);
+		fireEvent.click(choice("wrap"));
+		// 点卡片再打开，改回折叠
+		fireEvent.click(screen.getByTitle(i18n.t("composerPaste.card.change")));
+		expect(choice("wrap").getAttribute("aria-pressed")).toBe("true");
+		fireEvent.click(choice("fold"));
 		await send();
 		expect(framesOf("prompt")[1]?.message).toBe(
 			lines(120).replace(/\r\n/g, "\n"),
 		);
 	});
 
-	it("卡片上「存为文件」上传成 paste-N.md，附件占位落在粘贴原处", async () => {
+	it("发送方式面板不挡输入与发送：开着时照常打字、回车发出（折叠展开成原文），发出后面板随占位消失", async () => {
+		mount();
+		paste(lines(12));
+		await screen.findByTestId("paste-prompt");
+		fireEvent.change(box(), { target: { value: `${box().value} 看看` } });
+		await send();
+		expect(framesOf("prompt")).toMatchObject([
+			{ message: `${lines(12).replace(/\r\n/g, "\n")} 看看` },
+		]);
+		await waitFor(() =>
+			expect(screen.queryByTestId("paste-prompt")).toBeNull(),
+		);
+	});
+
+	it("发送方式面板里「存为文件」上传成 paste-N.md，附件占位落在粘贴原处", async () => {
 		const att: Attachment = {
 			id: "att_paste",
 			name: "paste-1.md",
@@ -247,10 +269,10 @@ describe("长文本粘贴", () => {
 		paste(lines(100));
 		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
 		fireEvent.change(box(), { target: { value: `${box().value}结尾` } });
+		// 点卡片打开发送方式面板（粘贴后它已开着；这里验证卡片入口）
+		fireEvent.click(screen.getByTitle(i18n.t("composerPaste.card.change")));
 		await act(async () => {
-			fireEvent.click(
-				screen.getByRole("button", { name: i18n.t("composerPaste.card.file") }),
-			);
+			fireEvent.click(choice("file"));
 		});
 		const file = upload.mock.calls[0]?.[0] as File;
 		expect(file.name).toBe("paste-1.md");
@@ -267,7 +289,7 @@ describe("长文本粘贴", () => {
 		]);
 	});
 
-	it("Backspace 碰到占位整块删；卡片上「展开」变回可编辑文本", async () => {
+	it("Backspace 碰到占位整块删；发送方式面板里「展开」变回可编辑文本", async () => {
 		mount();
 		paste(lines(11));
 		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
@@ -278,9 +300,7 @@ describe("长文本粘贴", () => {
 
 		paste(lines(11));
 		await waitFor(() => expect(box().value).toContain(GLYPH.paste));
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("composerPaste.card.expand") }),
-		);
+		fireEvent.click(choice("expand"));
 		expect(box().value).toBe(lines(11).replace(/\r\n/g, "\n"));
 	});
 });

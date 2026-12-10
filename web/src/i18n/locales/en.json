@@ -670,7 +670,11 @@
 			"wrapHint": "Sent wrapped in <ATT> tags",
 			"file": "As file",
 			"fileHint": "Uploaded as {{name}} and sent as an attachment",
-			"expandHint": "Expand into editable text"
+			"expandHint": "Expand into editable text",
+			"change": "Change how it is sent"
+		},
+		"prompt": {
+			"title": "Pasted {{size}}"
 		}
 	},
 	"composer": {

@@ -670,7 +670,11 @@
 			"wrapHint": "发送时包在 <ATT> 标签里",
 			"file": "存为文件",
 			"fileHint": "上传成 {{name}}，作为附件发送",
-			"expandHint": "展开成可编辑文本，不再折叠"
+			"expandHint": "展开成可编辑文本，不再折叠",
+			"change": "更改发送方式"
+		},
+		"prompt": {
+			"title": "粘贴了 {{size}}"
 		}
 	},
 	"composer": {

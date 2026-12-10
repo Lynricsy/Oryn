@@ -1,8 +1,8 @@
 /**
  * 输入区的占位、粘贴与密钥处理（线程输入区与首页新建输入框共用）：
  * - 粘贴：先把 `\r\n?` 换成 `\n`；检测到密钥时对每个不同的值询问怎么保护（`SecretPasteDialog`，停靠在输入框上方），被保护的值换成密钥占位；
- *   超过 10 行或 1000 字折叠成粘贴占位（不弹窗）：包成 `<ATT>` 块、存为文件、展开为文本在附件条的粘贴卡片上随时切换
- *   （`setPasteWrapped` / `pasteToFile` / `expandPaste`）。Ctrl/Cmd+Shift+V 原样粘贴：
+ *   超过 10 行或 1000 字折叠成粘贴占位（不弹窗）：输入框上方停靠发送方式面板（`PastePrompt`，不挡输入与发送），
+ *   可改为包成 `<ATT>` 块、存为文件、展开为文本；附件条上的粘贴卡片点一下（`openPaste`）随时再打开。Ctrl/Cmd+Shift+V 原样粘贴：
  *   keydown 记下标志，下一次 paste 不做任何处理。
  * - 占位：Backspace / Delete（含选区）碰到占位时整块删；附件占位被删时移除附件（`removeAttachments`），反之由调用方
  *   在移除附件时调 `dropAttachmentTokens`。
@@ -54,6 +54,7 @@ import {
 import { showToast } from "../../state/toasts";
 import { describeError } from "../ui/primitives";
 import type { AddedAttachment } from "./attachments-core";
+import { type PasteChoice, PastePrompt } from "./PastePrompt";
 import {
 	type ChatSecret,
 	type SecretChoice,
@@ -135,13 +136,8 @@ export interface ComposerTokens {
 	insertToken(spec: MentionTokenSpec, range?: TextRange): void;
 	insertAttachments(added: readonly AddedAttachment[]): void;
 	dropAttachmentTokens(keys: readonly string[]): void;
-	expandPaste(token: ComposerToken): void;
-	/** 折叠的粘贴改为（或取消）包成 `<ATT>` 块发送。 */
-	setPasteWrapped(token: ComposerToken, wrapped: boolean): void;
-	/** 这段折叠的粘贴能否改存为文件：有附件入口、内容里没有密钥占位（文件里只会是占位）。 */
-	canPasteToFile(token: ComposerToken): boolean;
-	/** 折叠的粘贴改存为文件附件（`paste-N.md`），附件占位落在原处。 */
-	pasteToFile(token: ComposerToken): void;
+	/** 打开某段折叠粘贴的发送方式面板（附件条上的粘贴卡片）。 */
+	openPaste(token: ComposerToken): void;
 	removeToken(token: ComposerToken): void;
 	/** 输入框的编辑：写入正文，某附件在草稿里的最后一个占位消失时移除附件。 */
 	onEdit(next: string): void;
@@ -174,6 +170,8 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 	const pendingCount = useRef(0);
 	const secretSeq = useRef(0);
 	const promptRef = useRef<HTMLElement>(null);
+	/** 发送方式面板开着的那段粘贴（草稿里的编号）；占位不在输入框里了面板就不显示。 */
+	const [pasteOpen, setPasteOpen] = useState<number | null>(null);
 
 	/** 焦点交给询问面板：手动插入时是值输入框，粘贴询问时是「保护」。 */
 	const focusPrompt = () =>
@@ -370,6 +368,8 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 			wrapped: false,
 		});
 		insertRaw(anchor, added.token.display, added.tokens);
+		// 发送方式在输入框上方的面板里问（缺省折叠，已经生效；不挡输入也不挡发送）
+		setPasteOpen(n);
 	};
 
 	const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -616,21 +616,49 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		if (keys.length > 0) hostRef.current.removeAttachments?.(keys);
 	};
 
+	const openPaste = (token: ComposerToken) => {
+		if (token.kind === "paste") setPasteOpen(token.n);
+	};
+
+	const choosePaste = (token: ComposerToken, choice: PasteChoice) => {
+		setPasteOpen(null);
+		if (choice === "fold" || choice === "wrap") {
+			setPasteWrapped(token, choice === "wrap");
+			hostRef.current.inputRef.current?.focus({ preventScroll: true });
+		} else if (choice === "file") pasteToFile(token);
+		else expandPaste(token);
+	};
+
 	const secret = secrets[0];
-	const dialogs: ReactNode = (
-		<>
-			{secret && (
-				<SecretPasteDialog
-					key={secret.id}
-					rootRef={promptRef}
-					request={secret}
-					projectAvailable={host.projectId !== undefined}
-					save={saveSecret}
-					finish={secret.finish}
-				/>
-			)}
-		</>
-	);
+	// 粘贴面板：密钥询问优先（同一时间只停一个面板）；对应的占位还在输入框里才显示
+	const draft = host.get();
+	const paste =
+		!secret && pasteOpen !== null
+			? tokensInText(draft.text, draft.tokens).find(
+					(x) => x.kind === "paste" && x.n === pasteOpen,
+				)
+			: undefined;
+	const dialogs: ReactNode = secret ? (
+		<SecretPasteDialog
+			key={secret.id}
+			rootRef={promptRef}
+			request={secret}
+			projectAvailable={host.projectId !== undefined}
+			save={saveSecret}
+			finish={secret.finish}
+		/>
+	) : paste?.kind === "paste" ? (
+		<PastePrompt
+			key={paste.n}
+			token={paste}
+			canToFile={canPasteToFile(paste)}
+			onChoose={(c) => choosePaste(paste, c)}
+			onClose={() => {
+				setPasteOpen(null);
+				hostRef.current.inputRef.current?.focus({ preventScroll: true });
+			}}
+		/>
+	) : null;
 
 	return {
 		onPaste,
@@ -640,10 +668,7 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		insertToken,
 		insertAttachments,
 		dropAttachmentTokens,
-		expandPaste,
-		setPasteWrapped,
-		canPasteToFile,
-		pasteToFile,
+		openPaste,
 		removeToken,
 		onEdit,
 		dialogs,
