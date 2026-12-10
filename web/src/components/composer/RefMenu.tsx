@@ -41,13 +41,6 @@ const REF_URL_RE =
 /** 与占位覆盖层一致的药丸（Git 类提及的色调，见 `lib/token-style.ts`） */
 const PILL = `${TOKEN_PILL_SHAPE} ${tokenTone("mention", "vcs").bg} text-transparent`;
 
-/** 各状态的字形颜色：打开的用 Git 类提及色（同 `@` 调色板），合并的紫色，关闭的淡灰。 */
-const STATE_COLOR: Record<GitHubRef["state"], string> = {
-	open: tokenTone("mention", "vcs").glyph,
-	merged: "text-cat-web",
-	closed: "text-faint",
-};
-
 /** 候选网页 URL（`https://host/owner/repo/{issues|pull}/N`）里的主机与 `owner/repo`。 */
 function refRepo(r: GitHubRef): { host: string; owner: string; repo: string } {
 	const u = new URL(r.url);
@@ -298,7 +291,7 @@ export function RefMenu({
 						>
 							<span
 								aria-hidden
-								className={`w-4 shrink-0 text-center text-sm leading-none ${STATE_COLOR[r.state]}`}
+								className={`w-4 shrink-0 text-center text-sm leading-none ${tokenTone("mention", "vcs").glyph}`}
 							>
 								{r.kind === "pull" ? GLYPH.pr : GLYPH.issue}
 							</span>

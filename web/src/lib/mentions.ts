@@ -130,14 +130,22 @@ export function mentionScopeToken(
 	return ns ? `@${ns}:${typed}` : `@${typed}`;
 }
 
-/** Tab（`step` 1）/ Shift+Tab（-1）的下一个作用域：不限时 Tab 进第一个、Shift+Tab 进最后一个，两端回绕。 */
+/**
+ * Tab（`step` 1）/ Shift+Tab（-1）的下一个作用域：不限时 Tab 进第一个、Shift+Tab 进最后一个，两端回绕。
+ * `available` 给出时跳过不可用的作用域（首页只有 Secrets）；全不可用时原样按顺序走。
+ */
 export function nextMentionScope(
 	scope: MentionScopeId | undefined,
 	step: 1 | -1,
+	available?: (id: MentionScopeId) => boolean,
 ): MentionScopeId {
 	const n = MENTION_SCOPES.length;
 	const at = MENTION_SCOPES.findIndex((s) => s.id === scope);
-	const next = at === -1 ? (step === 1 ? 0 : n - 1) : (at + step + n) % n;
+	let next = at === -1 ? (step === 1 ? 0 : n - 1) : (at + step + n) % n;
+	for (let i = 0; available && i < n; i++) {
+		if (available((MENTION_SCOPES[next] as MentionScopeDef).id)) break;
+		next = (next + step + n) % n;
+	}
 	return (MENTION_SCOPES[next] as MentionScopeDef).id;
 }
 

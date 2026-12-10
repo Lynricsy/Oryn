@@ -90,6 +90,10 @@ describe("作用域", () => {
 		expect(nextMentionScope("secrets", 1)).toBe("files");
 		expect(nextMentionScope(undefined, -1)).toBe("secrets");
 		expect(nextMentionScope("files", -1)).toBe("secrets");
+		// 首页只有 Secrets 可用：两个方向都直接到 Secrets
+		const home = (s: string) => s === "secrets";
+		expect(nextMentionScope(undefined, 1, home)).toBe("secrets");
+		expect(nextMentionScope("models", -1, home)).toBe("secrets");
 	});
 });
 

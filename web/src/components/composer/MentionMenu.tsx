@@ -11,7 +11,8 @@
  *
  * 键盘（菜单打开时，IME 组字中的按键一律不处理）：
  * - Tab / Shift+Tab：`@` 或作用域记号之后什么都没输入、且没用方向键挑过行时，切到下一个 / 上一个作用域
- *   （不限 → Files → Models → … → Secrets → Files，两端回绕；Shift+Tab 从不限进 Secrets）；否则 Tab 同 Enter。
+ *   （不限 → Files → Models → … → Secrets → Files，两端回绕；Shift+Tab 从不限进 Secrets；首页跳过要线程的作用域，
+ *   Tab 直接进 Secrets）；否则 Tab 同 Enter。
  * - ↑ / ↓：循环移动高亮；Enter（无 Shift）或 Tab：选中高亮项。
  * - Backspace：处在某个作用域且什么都没输入时，退回不限作用域（`@m:` → `@`、取消 Files 钉住），不删字。
  * - Esc：只关菜单，文本再变化后重新允许打开。
@@ -64,19 +65,9 @@ import {
 } from "../../lib/mentions";
 import { type TokenCategory, tokenTone } from "../../lib/token-style";
 import { useDebounced } from "../../lib/use-debounced";
-import type { OmpCommand } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 
 const DEBOUNCE_MS = 120;
-
-/**
- * `get_mention_candidates` 加上 Core 新增的 `lock`（把候选锁定到一个类别，取值同 `TokenCategory`，Git 作用域是 `vcs`）。
- * 本地扩展：`omp/rpc-types.d.ts` 升级后改用生成的类型。旧版 Core 忽略这个字段，所以列表仍按 `group` 兜底过滤。
- */
-type MentionCandidatesFrame = Extract<
-	OmpCommand,
-	{ type: "get_mention_candidates" }
-> & { lock?: TokenCategory };
 
 export interface MentionMenuOptions {
 	/** 线程输入框传线程 id；首页新建线程不传（只有 Secrets 作用域可用） */
@@ -137,14 +128,13 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 		retry: false,
 		staleTime: 10_000,
 		placeholderData: keepPreviousData,
-		queryFn: () => {
-			const frame: MentionCandidatesFrame = {
+		// 旧版 Core 忽略 `lock`，所以列表仍按 `group` 兜底过滤（见 `buildMentionEntries`）
+		queryFn: () =>
+			realtime.cmd(threadId ?? "", {
 				type: "get_mention_candidates",
 				token: debounced,
 				...(lock ? { lock } : {}),
-			};
-			return realtime.cmd(threadId ?? "", frame);
-		},
+			}),
 	});
 	// 防抖期间 debounced 仍是上一次的 token，keepPreviousData 期间 data 是上一个 token 的：都不算当前查询的结果。
 	// 失败（旧版 Core 没有这条命令等）算已结束，列表为空
@@ -243,7 +233,14 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			return handled();
 		}
 		if (e.key === "Tab" && trig.typed === "" && (e.shiftKey || !chosen)) {
-			setScope(nextMentionScope(scope, e.shiftKey ? -1 : 1));
+			// 首页跳过要线程的作用域，Tab 直接到 Secrets
+			setScope(
+				nextMentionScope(
+					scope,
+					e.shiftKey ? -1 : 1,
+					threadId === null ? (s) => s === "secrets" : undefined,
+				),
+			);
 			return handled();
 		}
 		const el = e.currentTarget;
@@ -360,46 +357,55 @@ function MentionMenu({
 			data-testid="mention-menu"
 			className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl"
 		>
-			<div
-				role="tablist"
-				aria-label={t("mentions.scopes")}
-				className="flex items-center gap-0.5 overflow-x-auto border-[var(--glass-line)] border-b px-1.5 py-1"
-			>
-				{MENTION_SCOPES.map((s) => {
-					const on = s.id === scope;
-					const off = unavailable(s.id);
-					return (
-						<button
-							key={s.id}
-							type="button"
-							role="tab"
-							aria-selected={on}
-							data-scope={s.id}
-							title={off ? t("mentions.needsThread") : undefined}
-							className={`flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-2xs transition-colors duration-150 ${
-								on
-									? `bg-hover font-medium ${tokenTone("mention", s.category).glyph}`
-									: off
-										? "text-ghost hover:bg-hover"
-										: "text-faint hover:bg-hover hover:text-muted"
-							}`}
-							onMouseDown={(ev) => {
-								ev.preventDefault();
-								onScope(s.id);
-							}}
-						>
-							<span aria-hidden className="text-xs leading-none">
-								{s.glyph}
-							</span>
-							<span className="max-sm:hidden">
-								{t(`mentions.scope.${s.id}`)}
-							</span>
-						</button>
-					);
-				})}
-				<span className="ml-auto shrink-0 truncate pl-2 text-2xs text-faint max-md:hidden">
-					{typed === "" ? t("mentions.hint") : t("mentions.hintTyped")}
-				</span>
+			{/* 作用域栏按自身宽度（容器查询）收放：窄时只留字形（选中的仍带名字），再宽才显示快捷键提示；从不出现滚动条 */}
+			<div className="@container border-[var(--glass-line)] border-b">
+				<div className="flex items-center gap-0.5 overflow-hidden px-1.5 py-1">
+					<div
+						role="tablist"
+						aria-label={t("mentions.scopes")}
+						className="flex min-w-0 items-center gap-0.5"
+					>
+						{MENTION_SCOPES.map((s) => {
+							const on = s.id === scope;
+							const off = unavailable(s.id);
+							const tone = tokenTone("mention", s.category);
+							const name = t(`mentions.scope.${s.id}`);
+							return (
+								<button
+									key={s.id}
+									type="button"
+									role="tab"
+									aria-selected={on}
+									aria-label={name}
+									data-scope={s.id}
+									title={off ? `${name} · ${t("mentions.needsThread")}` : name}
+									className={`flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs transition-colors duration-150 ${
+										on
+											? `${tone.bg} ${tone.fg} font-semibold`
+											: off
+												? "text-ghost hover:bg-hover"
+												: "text-faint hover:bg-hover hover:text-muted"
+									}`}
+									onMouseDown={(ev) => {
+										ev.preventDefault();
+										onScope(s.id);
+									}}
+								>
+									<span
+										aria-hidden
+										className={`text-xs leading-none ${on ? tone.glyph : ""}`}
+									>
+										{s.glyph}
+									</span>
+									<span className={on ? "" : "hidden @md:inline"}>{name}</span>
+								</button>
+							);
+						})}
+					</div>
+					<span className="ml-auto hidden min-w-0 truncate pl-2 text-2xs text-faint @3xl:block">
+						{typed === "" ? t("mentions.hint") : t("mentions.hintTyped")}
+					</span>
+				</div>
 			</div>
 			<div
 				ref={listRef}
@@ -457,7 +463,7 @@ function MentionMenu({
 									{view.glyph}
 								</span>
 								<span
-									className={`max-w-[60%] shrink-0 truncate font-medium text-fg ${view.mono ? "font-mono" : ""} ${e.kind === "create" ? "text-muted" : ""}`}
+									className={`max-w-[60%] shrink-0 truncate font-medium ${view.mono ? "font-mono" : ""} ${e.kind === "create" ? "text-muted" : "text-fg"}`}
 								>
 									{view.title}
 								</span>

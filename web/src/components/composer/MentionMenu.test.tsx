@@ -348,11 +348,16 @@ describe("useMentionMenu（线程）", () => {
 });
 
 describe("useMentionMenu（首页）", () => {
-	it("只有 Secrets 可用：其它作用域提示进入线程后可用，不调 Core", async () => {
-		const { type, key } = setup({ initial: "" });
+	it("只有 Secrets 可用：Tab 直接进 Secrets，点其它作用域提示进入线程后可用，不调 Core", async () => {
+		const { input, type, key } = setup({ initial: "" });
 		type("@");
 		await screen.findByTestId("mention-menu");
 		key("Tab");
+		expect(input.value).toBe("@s:");
+		fireEvent.mouseDown(
+			document.querySelector('[role=tab][data-scope="models"]') as Element,
+		);
+		expect(input.value).toBe("@m:");
 		expect(screen.getByText("进入线程后可用")).toBeTruthy();
 		expect(cmd).not.toHaveBeenCalled();
 	});

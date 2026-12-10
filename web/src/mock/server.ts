@@ -97,6 +97,7 @@ import { MockGitHub } from "./github";
 import { MockLibrary } from "./library";
 import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
+import { mockMentionCandidates } from "./mentions";
 import { handleNotifyFetch, openInputNote } from "./notify";
 import { handleOrbFetch } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
@@ -4991,6 +4992,13 @@ export class MockServer {
 					items: ["HEAD~1", "main", "origin/main"]
 						.filter((v) => v.startsWith(String(frame.prefix ?? "")))
 						.map((value) => ({ value, description: "git ref" })),
+				});
+			case "get_mention_candidates":
+				return this.respond(socket, threadId, id, type, {
+					items: mockMentionCandidates(
+						String(frame.token ?? ""),
+						typeof frame.lock === "string" ? frame.lock : undefined,
+					),
 				});
 			case "get_queue": {
 				const q = this.queues.get(threadId) ?? { steering: [], followUp: [] };
