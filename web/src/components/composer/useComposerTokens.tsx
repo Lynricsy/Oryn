@@ -185,14 +185,14 @@ export function useComposerTokens(host: TokenHost): ComposerTokens {
 		return [text.length, text.length];
 	};
 
-	/** 写入草稿并把光标放到 `caret`。 */
+	/** 写入草稿并把光标放到 `caret`。下一帧之前用户已接着输入（正文变了）时不再挪光标，免得把它拽回插入点。 */
 	const commit = (next: TokenDraft, caret: number) => {
 		const h = hostRef.current;
 		h.set(next);
 		h.onCaret?.(caret);
 		requestAnimationFrame(() => {
 			const el = h.inputRef.current;
-			if (!el) return;
+			if (!el || el.value !== next.text) return;
 			el.focus({ preventScroll: true });
 			el.setSelectionRange(caret, caret);
 		});

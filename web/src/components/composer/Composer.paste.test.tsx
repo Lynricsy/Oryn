@@ -171,6 +171,27 @@ describe("长文本粘贴", () => {
 		);
 	});
 
+	it("插入占位后下一帧之前接着输入，光标不被拽回插入点", async () => {
+		// 先截下插入那一帧的回调，模拟用户在它执行之前已经继续打字（后台页面里帧会被推迟）
+		const frames: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		mount();
+		expect(paste(lines(11))).toBe(true);
+		const shown = `${GLYPH.paste}\u2009#1 · 11 行`;
+		await waitFor(() => expect(box().value).toBe(shown));
+		const typed = `${shown} 看看`;
+		fireEvent.change(box(), {
+			target: { value: typed, selectionStart: typed.length },
+		});
+		box().setSelectionRange(typed.length, typed.length);
+		for (const cb of frames.splice(0)) cb(0);
+		expect(box().value).toBe(typed);
+		expect(box().selectionStart).toBe(typed.length);
+	});
+
 	it("Ctrl+Shift+V 之后的那次粘贴原样交给浏览器", () => {
 		mount();
 		fireEvent.keyDown(box(), { key: "V", ctrlKey: true, shiftKey: true });
