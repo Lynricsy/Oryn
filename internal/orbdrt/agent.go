@@ -1520,6 +1520,10 @@ func (p *proc) readStdout(t *thread, r io.Reader) {
 			}
 			continue
 		}
+		if env.Type == "extension_ui_request" {
+			// 先改写再登记待答：新 agent 流重放的也是改写后的帧
+			frame = t.localizeAskImages(frame)
+		}
 		p.ui.observeOut(frame)
 		p.observeTurn(env.Type, frame)
 		if d := t.r.desk; d != nil {
