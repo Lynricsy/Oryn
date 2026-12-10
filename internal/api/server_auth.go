@@ -24,7 +24,9 @@ type AuthDeps struct {
 	// Tickets 与 /api/v1/ws 处理器共享同一实例。
 	Tickets *auth.Tickets
 	Vault   *secrets.Vault
-	Home    *agentcfg.Home
+	// ChatSecrets 是对话密钥库（/chat-secrets）。
+	ChatSecrets *secrets.ChatSecrets
+	Home        *agentcfg.Home
 	// ProjectHomes 是项目级 omp 配置（M12.2）；项目删除时一并删除其目录。
 	ProjectHomes *agentcfg.ProjectHomes
 	// ModelCatalog 是中央模型目录（M13）；nil（未配置协调宿主的 omp）时 getModelCatalog 回 503 catalog_unavailable。

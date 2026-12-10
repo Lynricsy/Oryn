@@ -138,6 +138,8 @@ type Service struct {
 	cfgSchema ConfigSchema
 	// gh 解析自动化线程的 GitHub 身份（M14，SetGitHub 在服务对外可用之前设置；nil = 一律 user）。
 	gh GitHub
+	// chatSecrets 解析消息里的 @s:<id> 并给出要向 Core 注册的对话密钥（SetChatSecrets 在服务对外可用之前设置；nil = 不注册）。
+	chatSecrets ChatSecrets
 
 	ctx    context.Context
 	cancel context.CancelFunc

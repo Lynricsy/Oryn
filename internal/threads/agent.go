@@ -835,6 +835,8 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	// 状态与流都到位才算就绪（二者经不同的 yamux 流到达，先后不定）
 	t.live.AgentReady()
 	s.notifyReadyWaiters(t, apigen.AgentStatusReady)
+	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
+	s.registerChatSecretsLocked(t, nil)
 	if t.forkEntry != "" {
 		entry := t.forkEntry
 		t.forkEntry = ""
@@ -1358,6 +1360,10 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
 		p.beforeSend(t, frame)
+	}
+	if messageCommands[h.Type] {
+		// 消息里的 @s:<id> 要求 Core 先有真值：注册帧排在消息之前（Core 串行处理命令）
+		s.registerMentionedSecretsLocked(t, frame)
 	}
 	if !t.agent.send(frame) {
 		if p := t.pending[h.ID]; p != nil {

@@ -77,7 +77,7 @@ func newH2EnvWith(t *testing.T, mod func(*api.Server)) *h2Env {
 	cfg.PublicURL, cfg.DataDir = h2PublicURL, dir
 	s := &api.Server{Deps: api.Deps{Config: cfg, Store: st, AuthMiddleware: auth.Middleware(st)}}
 	e := &h2Env{t: t, st: st, dataDir: dir, vault: secrets.NewVault(st, box), tickets: auth.NewTickets(), svc: svc}
-	s.Auth = &api.AuthDeps{Service: svc, Tickets: e.tickets, Vault: e.vault, Home: home, ProjectHomes: projectHomes}
+	s.Auth = &api.AuthDeps{Service: svc, Tickets: e.tickets, Vault: e.vault, ChatSecrets: secrets.NewChatSecrets(st, box), Home: home, ProjectHomes: projectHomes}
 	s.Bots = &api.BotsDeps{Service: bots.New(bots.Config{}, st)}
 	s.Rooms = &api.RoomsDeps{Service: rooms.New(rooms.Config{Store: st})}
 	s.Mounts = map[string]http.Handler{api.AppSessionPath: s.AppSessionHandler()}
