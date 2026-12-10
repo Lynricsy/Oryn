@@ -1,6 +1,7 @@
 /**
  * 当前这一批工具调用：线程工作中时，最后一条带工具调用的助手消息里的全部调用（并行调用同属一批）。
  * 这一批的工具卡默认展开；模型开始下一批调用，或回合结束（线程不再 working、等待用户输入）时自动收起。
+ * 自动收起过的卡片不再自动展开（见 `trackActiveToolCalls`）。
  */
 import { createContext, useContext } from "react";
 import { isRecord } from "../../tool-render/util";
@@ -47,6 +48,37 @@ export function activeToolCallIds(
 		if (ids.size > 0) return ids;
 	}
 	return NO_ACTIVE_TOOL_CALLS;
+}
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+	if (a === b) return true;
+	if (a.size !== b.size) return false;
+	for (const id of a) if (!b.has(id)) return false;
+	return true;
+}
+
+/**
+ * 由上一次的当前一批 `prev` 与这次倒查出的 `candidate` 得出真正展开的一批。
+ * 上一批里不在这次的调用视为已自动收起，记入 `retired`，之后不再自动展开：
+ * 顾问建议、后台任务通知等不经用户消息让线程重新 working 时，倒查会再次命中上一批，
+ * 已收起的卡片若跟着重新展开，页面会跳动。手动开合由卡片自己的状态管，不受影响。
+ * 集合内容不变时返回 `prev` 原引用，避免穿透所有工具卡。
+ */
+export function trackActiveToolCalls(
+	prev: ReadonlySet<string>,
+	candidate: ReadonlySet<string>,
+	retired: Set<string>,
+): ReadonlySet<string> {
+	for (const id of prev) if (!candidate.has(id)) retired.add(id);
+	let next = candidate;
+	for (const id of candidate) {
+		if (!retired.has(id)) continue;
+		const kept = new Set<string>();
+		for (const c of candidate) if (!retired.has(c)) kept.add(c);
+		next = kept.size > 0 ? kept : NO_ACTIVE_TOOL_CALLS;
+		break;
+	}
+	return setsEqual(prev, next) ? prev : next;
 }
 
 export const ActiveToolCallsContext =

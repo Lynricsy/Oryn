@@ -804,6 +804,41 @@ describe("助手头像闪烁", () => {
 		expect(layoutTurns([...items, user(6)]).openStart).toBeUndefined();
 	});
 
+	it("工具卡回合结束自动收起后，顾问建议让线程重新 working 时不再自动展开", () => {
+		const call = msg(2, {
+			role: "assistant",
+			content: [
+				{ type: "toolCall", id: "call_adv", name: "bash", arguments: {} },
+			],
+		});
+		const advisor: TranscriptItem = {
+			kind: "custom_message",
+			key: "e3",
+			seq: 3,
+			entryId: "E3",
+			entry: {
+				customType: "advisor",
+				content: '<advisory severity="concern">\n漏了错误检查\n</advisory>',
+				display: true,
+			},
+		};
+		const { container, rerenderRows } = renderTranscript("working", [
+			user(1),
+			call,
+		]);
+		const head = () => container.querySelector(".tv-head");
+		expect(head()).toHaveAttribute("aria-expanded", "true");
+		const thread = (state: Thread["state"]) => ({
+			threads: { [ctx.threadId]: { id: ctx.threadId, state } as Thread },
+		});
+		act(() => indexStore.setState(thread("idle")));
+		expect(head()).toHaveAttribute("aria-expanded", "false");
+		act(() => indexStore.setState(thread("working")));
+		rerenderRows([user(1), call, advisor]);
+		expect(screen.getByTestId("advisor-card")).not.toBeNull();
+		expect(head()).toHaveAttribute("aria-expanded", "false");
+	});
+
 	describe("等待首个可见输出", () => {
 		// 前两个已结束的回合；不带 items 末尾那条空的流式消息（它本身也会画三点）
 		const done = items.slice(0, 4);
