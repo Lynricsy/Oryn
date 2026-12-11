@@ -1,5 +1,6 @@
 /**
- * 房间页的页头（M46）：房间名（与话题）、成员条、设置菜单。
+ * 房间页的页头（M46）：房间名（与话题）、白板入口、成员条、设置菜单。
+ * - 白板入口：写过白板时带 `v{n}` 小标记，点开白板对话框（查看 / 编辑 / 历史，见 `RoomBoard`）。
  * - 成员条：圆形小头像，在忙的成员带中性的「思考中」点，停用（移出 / Bot 已归档）的灰显；点它打开「成员与设置」。
  * - 设置菜单：改名与话题、调整成员（归档的房间不能改成员）、归档 / 取消归档（确认走 `confirmAction`）。
  * - 手机（compact）：成员条与菜单收进一枚按钮，点开是「成员与设置」底部抽屉（`Dialog` 在窄屏即底部抽屉）。
@@ -25,9 +26,10 @@ import {
 	type MenuItem,
 } from "../ui/primitives";
 import { MemberAvatar, MemberStack } from "./members";
+import { RoomBoardButton, RoomBoardDialog } from "./RoomBoard";
 import { RoomMembersDialog, RoomRenameDialog } from "./RoomDialogs";
 
-type Open = "rename" | "members" | "sheet" | null;
+type Open = "rename" | "members" | "sheet" | "board" | null;
 
 /** 成员状态的一句话：思考中 / 已移出 / Bot 已归档；空闲的活跃成员没有。 */
 function memberStatus(m: RoomMember, t: TFunction): string | undefined {
@@ -116,22 +118,33 @@ export function RoomHeader({
 			)}
 		</div>
 	);
+	const board = (
+		<RoomBoardButton
+			room={room}
+			compact={compact}
+			onOpen={() => setOpen("board")}
+		/>
+	);
 	const actions = compact ? (
-		<button
-			type="button"
-			data-testid="room-members-button"
-			aria-label={t("rooms.membersAndSettings")}
-			title={memberLabel}
-			className="glass inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-muted text-xs"
-			onClick={() => setOpen("sheet")}
-		>
-			<MemberStack members={room.members} size={22} />
-			<span className="tabular-nums">
-				{room.members.filter((m) => m.active).length}
-			</span>
-		</button>
+		<div className="flex shrink-0 items-center gap-2">
+			{board}
+			<button
+				type="button"
+				data-testid="room-members-button"
+				aria-label={t("rooms.membersAndSettings")}
+				title={memberLabel}
+				className="glass inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-muted text-xs"
+				onClick={() => setOpen("sheet")}
+			>
+				<MemberStack members={room.members} size={22} />
+				<span className="tabular-nums">
+					{room.members.filter((m) => m.active).length}
+				</span>
+			</button>
+		</div>
 	) : (
 		<div className="flex shrink-0 items-center gap-1">
+			{board}
 			<button
 				type="button"
 				data-testid="room-member-strip"
@@ -226,6 +239,12 @@ export function RoomHeader({
 				room={room}
 				open={open === "members"}
 				onClose={() => setOpen(null)}
+			/>
+			<RoomBoardDialog
+				room={room}
+				open={open === "board"}
+				onClose={() => setOpen(null)}
+				nameOf={nameOf}
 			/>
 		</>
 	);

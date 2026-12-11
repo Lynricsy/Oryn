@@ -6862,6 +6862,86 @@ paths:
       responses:
         '204': { description: 已记录 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/board:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    get:
+      tags: [rooms]
+      operationId: getRoomBoard
+      summary: 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+      description: 已归档的房间也能读。不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 当前白板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoard' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [rooms]
+      operationId: putRoomBoard
+      summary: 主人整体改写白板
+      description: |
+        正文去首尾空白后 0–4000 个字符（空即清空）；`baseVersion` 是改之前看到的版本。正文与当前相同时原样返回，
+        不产生新版本。白板已被改过（当前版本不是 `baseVersion`）→ 409 `board_conflict`；已归档 → 409 `room_archived`；
+        超长 → 400 `invalid_request`；不存在 → 404 `not_found`。成功后写一条系统行，广播 `rooms.changed` 与 `room.message`。
+        改白板不唤醒任何成员。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomBoardInput' }
+      responses:
+        '200':
+          description: 改后的白板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoard' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/board/versions:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    get:
+      tags: [rooms]
+      operationId: listRoomBoardVersions
+      summary: 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+      description: 不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 版本列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoardVersionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/board/restore:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    post:
+      tags: [rooms]
+      operationId: restoreRoomBoard
+      summary: 把白板恢复为某个旧版本的正文（作为新的一版）
+      description: |
+        `version` 须是仍保留的版本（否则 404 `not_found`）；与当前正文相同时原样返回。冲突、归档与通知同 `putRoomBoard`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomBoardRestore' }
+      responses:
+        '200':
+          description: 恢复后的白板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomBoard' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/computer:
     get:
       tags: [spaces]
@@ -17102,7 +17182,7 @@ components:
     Room:
       type: object
       description: M46：一个房间。主人隐式在场，不占成员名额。
-      required: [id, shortId, name, createdBy, members, unread, seq, ownerReadSeq, createdAt, updatedAt]
+      required: [id, shortId, name, createdBy, members, unread, seq, ownerReadSeq, boardVersion, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/RoomId' }
         shortId:
@@ -17133,6 +17213,10 @@ components:
           type: integer
           format: int64
           description: 主人读到的行号
+        boardVersion:
+          type: integer
+          format: int64
+          description: 白板的当前版本；0 = 从没写过
         archivedAt:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -17269,6 +17353,67 @@ components:
         audience: { $ref: '#/components/schemas/RoomAudience' }
         card: { $ref: '#/components/schemas/RoomCard' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
+    RoomBoard:
+      type: object
+      description: 房间白板的一个版本：主人与成员 Bot 共同维护的 Markdown（结论、分工、待办）
+      required: [version, text]
+      properties:
+        version:
+          type: integer
+          format: int64
+          description: 版本号，房间内从 1 递增；0 = 从没写过（其余字段省略、正文为空）
+        text:
+          type: string
+          description: 正文（Markdown，至多 4000 个字符；空 = 清空了）
+        authorKind:
+          type: string
+          enum: [owner, bot]
+          x-enum-varnames: [RoomBoardAuthorOwner, RoomBoardAuthorBot]
+          description: 写这一版的是主人还是成员 Bot
+        botId:
+          allOf:
+            - $ref: '#/components/schemas/BotId'
+          description: 写这一版的 Bot；主人写的省略
+        restoredFrom:
+          type: integer
+          format: int64
+          description: 这一版是主人从哪一版恢复的；不是恢复的省略
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    RoomBoardInput:
+      type: object
+      required: [text, baseVersion]
+      properties:
+        text:
+          type: string
+          maxLength: 16000
+          description: 新的正文（去首尾空白后 0–4000 个字符，空即清空）
+        baseVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 改之前看到的版本；与当前版本不一致 → 409 `board_conflict`
+    RoomBoardRestore:
+      type: object
+      required: [version, baseVersion]
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 要恢复的旧版本
+        baseVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 恢复之前看到的当前版本
+    RoomBoardVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: 从新到旧，至多 20 版（含当前版本）
+          items: { $ref: '#/components/schemas/RoomBoard' }
     RoomAudience:
       type: object
       description: 一行的受众（审计用）；判官跑完后补写

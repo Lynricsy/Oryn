@@ -86,8 +86,9 @@ func Aliases(members []Member) map[string]string {
 // 规则：`@所有人` / `@everyone` / `@all` → 全体；`@别名`（`@` 前不能是字母、数字或路径 / 邮箱字符，
 // 别名不区分大小写、取最长匹配，英文别名后须是词边界，中文别名后可以紧跟文字）与回复某成员 → 点名；
 // Bot 的行另认裸全名（至少 2 个字、不在 URL / 邮箱 / 路径里，英文须在词边界上）；主人的行只认 `@` 与回复。
-// 作者从点名里去掉；什么都没点到时为 open。
+// 作者从点名里去掉；什么都没点到时为 open。Markdown 代码（围栏代码块、行内代码，见 maskCode）里的内容不算点名。
 func Parse(text, authorBotID string, ownerLine bool, replyToBotID string, members []Member) Audience {
+	text = maskCode(text)
 	aliases := Aliases(members)
 	named := map[string]bool{}
 	everyone := false

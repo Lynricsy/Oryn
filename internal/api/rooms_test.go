@@ -232,3 +232,80 @@ func TestRoomsAPI(t *testing.T) {
 	assert.Equal(t, 404, e.do("POST", "/api/v1/rooms/room_nope/archive", c, nil).status)
 	assert.True(t, strings.HasPrefix(room.ID, "room_"))
 }
+
+type roomBoardJSON struct {
+	Version      int64   `json:"version"`
+	Text         string  `json:"text"`
+	AuthorKind   *string `json:"authorKind"`
+	BotID        *string `json:"botId"`
+	RestoredFrom *int64  `json:"restoredFrom"`
+	UpdatedAt    *int64  `json:"updatedAt"`
+}
+
+// 房间白板 REST：读、改（乐观并发 409 board_conflict、超长 400）、版本列表、恢复（不保留的版本 404）、归档后只读。
+func TestRoomBoardAPI(t *testing.T) {
+	e := newH2Env(t)
+	c := h2DeviceToken(t, e)
+	ada, bob := createBotID(t, e, c, "Ada"), createBotID(t, e, c, "Bob")
+	r := e.do("POST", "/api/v1/rooms", c, map[string]any{"name": "评审", "botIds": []string{ada, bob}})
+	require.Equal(t, 201, r.status, string(r.body))
+	var room struct {
+		ID           string `json:"id"`
+		BoardVersion int64  `json:"boardVersion"`
+	}
+	r.json(t, &room)
+	assert.Zero(t, room.BoardVersion)
+	board := func(r h2Resp) roomBoardJSON {
+		t.Helper()
+		require.Equal(t, 200, r.status, string(r.body))
+		var b roomBoardJSON
+		r.json(t, &b)
+		return b
+	}
+	base := "/api/v1/rooms/" + room.ID + "/board"
+
+	b := board(e.do("GET", base, c, nil))
+	assert.Equal(t, roomBoardJSON{}, b, "从没写过：version 0，其余省略")
+
+	b = board(e.do("PUT", base, c, map[string]any{"text": "## 结论\n- 周五发版", "baseVersion": 0}))
+	assert.EqualValues(t, 1, b.Version)
+	assert.Equal(t, "owner", *b.AuthorKind)
+	assert.Nil(t, b.BotID)
+	assert.NotNil(t, b.UpdatedAt)
+	assert.Equal(t, 403, e.do("PUT", base, h2Cred{cookie: e.webSession()}, map[string]any{"text": "x", "baseVersion": 1}).status, "写操作要 CSRF")
+
+	r = e.do("PUT", base, c, map[string]any{"text": "别的", "baseVersion": 0})
+	assert.Equal(t, 409, r.status, string(r.body))
+	assert.Equal(t, "board_conflict", r.code(t))
+	r = e.do("PUT", base, c, map[string]any{"text": strings.Repeat("字", 4001), "baseVersion": 1})
+	assert.Equal(t, 400, r.status, string(r.body))
+	assert.Equal(t, "invalid_request", r.code(t))
+
+	board(e.do("PUT", base, c, map[string]any{"text": "第二版", "baseVersion": 1}))
+	r = e.do("GET", base+"/versions", c, nil)
+	require.Equal(t, 200, r.status, string(r.body))
+	var list struct {
+		Items []roomBoardJSON `json:"items"`
+	}
+	r.json(t, &list)
+	require.Len(t, list.Items, 2)
+	assert.EqualValues(t, 2, list.Items[0].Version, "从新到旧")
+
+	b = board(e.do("POST", base+"/restore", c, map[string]any{"version": 1, "baseVersion": 2}))
+	assert.EqualValues(t, 3, b.Version)
+	assert.Equal(t, "## 结论\n- 周五发版", b.Text)
+	assert.EqualValues(t, 1, *b.RestoredFrom)
+	r = e.do("POST", base+"/restore", c, map[string]any{"version": 9, "baseVersion": 3})
+	assert.Equal(t, 404, r.status, string(r.body))
+
+	r = e.do("GET", "/api/v1/rooms/"+room.ID, c, nil)
+	r.json(t, &room)
+	assert.EqualValues(t, 3, room.BoardVersion)
+
+	require.Equal(t, 200, e.do("POST", "/api/v1/rooms/"+room.ID+"/archive", c, nil).status)
+	r = e.do("PUT", base, c, map[string]any{"text": "x", "baseVersion": 3})
+	assert.Equal(t, 409, r.status, string(r.body))
+	assert.Equal(t, "room_archived", r.code(t))
+	assert.EqualValues(t, 3, board(e.do("GET", base, c, nil)).Version, "归档后仍能读")
+	assert.Equal(t, 404, e.do("GET", "/api/v1/rooms/room_nope/board", c, nil).status)
+}

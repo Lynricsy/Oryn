@@ -236,11 +236,12 @@ func TestAssistantToolDefs(t *testing.T) {
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord,
 		ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot,
-		ToolSayInRoom, ToolReadRoom, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate)
+		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate)
 	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(asst)))
 	assert.Equal(t, "essential", asst[ToolOryn]["loadMode"])
 	assert.Equal(t, "essential", asst[ToolSayInRoom]["loadMode"])
 	assert.Equal(t, "essential", asst[ToolReadRoom]["loadMode"])
+	assert.Equal(t, "essential", asst[ToolUpdateRoomBoard]["loadMode"])
 	views := names(ToolDefs(ToolSet{Views: true}))
 	assert.ElementsMatch(t, append(slices.Clone(want), ToolRenderUI, ToolRenderHTML), slices.Collect(maps.Keys(views)))
 	for _, n := range []string{ToolRenderUI, ToolRenderHTML} {

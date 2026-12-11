@@ -49,9 +49,10 @@ var intentFreeTools = map[string]string{
 	ToolRequestMCPAuthorization: "confirmation card, at most once via assistant_confirmations CAS",
 	ToolRenderUI:                "recorded in toolView only while awaiting an answer", ToolRenderHTML: "recorded in toolView only while awaiting an answer",
 	ToolSayInRoom: "idempotent per tool call (room_messages.tool_call_id)", ToolReadRoom: "read",
-	ToolCreateRoom:     "confirmation card, at most once via assistant_confirmations CAS",
-	ToolSetRoomMembers: "confirmation card, at most once via assistant_confirmations CAS",
-	ToolItemList:       "read",
+	ToolUpdateRoomBoard: "same text is a no-op and every write checks the board version (room_board_versions)",
+	ToolCreateRoom:      "confirmation card, at most once via assistant_confirmations CAS",
+	ToolSetRoomMembers:  "confirmation card, at most once via assistant_confirmations CAS",
+	ToolItemList:        "read",
 }
 
 func TestIntentClassCoversEveryAssistantTool(t *testing.T) {

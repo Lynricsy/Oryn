@@ -4913,6 +4913,24 @@ func (e RoomAudienceKind) Valid() bool {
 	}
 }
 
+// Defines values for RoomBoardAuthorKind.
+const (
+	RoomBoardAuthorBot   RoomBoardAuthorKind = "bot"
+	RoomBoardAuthorOwner RoomBoardAuthorKind = "owner"
+)
+
+// Valid indicates whether the value is a known member of the RoomBoardAuthorKind enum.
+func (e RoomBoardAuthorKind) Valid() bool {
+	switch e {
+	case RoomBoardAuthorBot:
+		return true
+	case RoomBoardAuthorOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoomMemberInactiveReason.
 const (
 	RoomMemberInactiveBotArchived RoomMemberInactiveReason = "bot_archived"
@@ -17592,6 +17610,9 @@ type Room struct {
 	// ArchivedAt 归档时刻；省略 = 未归档
 	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
 
+	// BoardVersion 白板的当前版本；0 = 从没写过
+	BoardVersion int64 `json:"boardVersion"`
+
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
 
@@ -17650,6 +17671,54 @@ type RoomAudienceFallback string
 
 // RoomAudienceKind `@所有人`、点名（`@名字` / 回复 / Bot 行里的裸全名）或没点名（由判官挑应答者）
 type RoomAudienceKind string
+
+// RoomBoard 房间白板的一个版本：主人与成员 Bot 共同维护的 Markdown（结论、分工、待办）
+type RoomBoard struct {
+	// AuthorKind 写这一版的是主人还是成员 Bot
+	AuthorKind *RoomBoardAuthorKind `json:"authorKind,omitempty"`
+
+	// BotID 写这一版的 Bot；主人写的省略
+	BotID *BotID `json:"botId,omitempty"`
+
+	// RestoredFrom 这一版是主人从哪一版恢复的；不是恢复的省略
+	RestoredFrom *int64 `json:"restoredFrom,omitempty"`
+
+	// Text 正文（Markdown，至多 4000 个字符；空 = 清空了）
+	Text string `json:"text"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt *TimestampMs `json:"updatedAt,omitempty"`
+
+	// Version 版本号，房间内从 1 递增；0 = 从没写过（其余字段省略、正文为空）
+	Version int64 `json:"version"`
+}
+
+// RoomBoardAuthorKind 写这一版的是主人还是成员 Bot
+type RoomBoardAuthorKind string
+
+// RoomBoardInput defines model for RoomBoardInput.
+type RoomBoardInput struct {
+	// BaseVersion 改之前看到的版本；与当前版本不一致 → 409 `board_conflict`
+	BaseVersion int64 `json:"baseVersion"`
+
+	// Text 新的正文（去首尾空白后 0–4000 个字符，空即清空）
+	Text string `json:"text"`
+}
+
+// RoomBoardRestore defines model for RoomBoardRestore.
+type RoomBoardRestore struct {
+	// BaseVersion 恢复之前看到的当前版本
+	BaseVersion int64 `json:"baseVersion"`
+
+	// Version 要恢复的旧版本
+	Version int64 `json:"version"`
+}
+
+// RoomBoardVersionList defines model for RoomBoardVersionList.
+type RoomBoardVersionList struct {
+	// Items 从新到旧，至多 20 版（含当前版本）
+	Items []RoomBoard `json:"items"`
+}
 
 // RoomCard 确认卡的只读摘要（不含参数原文）
 type RoomCard struct {
@@ -22569,6 +22638,12 @@ type CreateRoomJSONRequestBody = RoomCreate
 // UpdateRoomJSONRequestBody defines body for UpdateRoom for application/json ContentType.
 type UpdateRoomJSONRequestBody = RoomUpdate
 
+// PutRoomBoardJSONRequestBody defines body for PutRoomBoard for application/json ContentType.
+type PutRoomBoardJSONRequestBody = RoomBoardInput
+
+// RestoreRoomBoardJSONRequestBody defines body for RestoreRoomBoard for application/json ContentType.
+type RestoreRoomBoardJSONRequestBody = RoomBoardRestore
+
 // PutRoomMembersJSONRequestBody defines body for PutRoomMembers for application/json ContentType.
 type PutRoomMembersJSONRequestBody = RoomMembersInput
 
@@ -26963,6 +27038,18 @@ type ServerInterface interface {
 	// ArchiveRoom 归档房间（取消进行中的触发，不影响成员 Bot；已归档时原样返回）
 	// (POST /api/v1/rooms/{id}/archive)
 	ArchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// GetRoomBoard 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+	// (GET /api/v1/rooms/{id}/board)
+	GetRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// PutRoomBoard 主人整体改写白板
+	// (PUT /api/v1/rooms/{id}/board)
+	PutRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// RestoreRoomBoard 把白板恢复为某个旧版本的正文（作为新的一版）
+	// (POST /api/v1/rooms/{id}/board/restore)
+	RestoreRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// ListRoomBoardVersions 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+	// (GET /api/v1/rooms/{id}/board/versions)
+	ListRoomBoardVersions(w http.ResponseWriter, r *http.Request, id RoomIDPath)
 	// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 	// (PUT /api/v1/rooms/{id}/members)
 	PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath)
@@ -29813,6 +29900,30 @@ func (_ Unimplemented) UpdateRoom(w http.ResponseWriter, r *http.Request, id Roo
 // ArchiveRoom 归档房间（取消进行中的触发，不影响成员 Bot；已归档时原样返回）
 // (POST /api/v1/rooms/{id}/archive)
 func (_ Unimplemented) ArchiveRoom(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRoomBoard 房间的白板（当前版本；从没写过时 `version` 为 0、正文为空）
+// (GET /api/v1/rooms/{id}/board)
+func (_ Unimplemented) GetRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutRoomBoard 主人整体改写白板
+// (PUT /api/v1/rooms/{id}/board)
+func (_ Unimplemented) PutRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreRoomBoard 把白板恢复为某个旧版本的正文（作为新的一版）
+// (POST /api/v1/rooms/{id}/board/restore)
+func (_ Unimplemented) RestoreRoomBoard(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListRoomBoardVersions 白板保留的版本（最近 20 版，含当前版本，从新到旧）
+// (GET /api/v1/rooms/{id}/board/versions)
+func (_ Unimplemented) ListRoomBoardVersions(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42427,6 +42538,110 @@ func (siw *ServerInterfaceWrapper) ArchiveRoom(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetRoomBoard operation middleware
+func (siw *ServerInterfaceWrapper) GetRoomBoard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRoomBoard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRoomBoard operation middleware
+func (siw *ServerInterfaceWrapper) PutRoomBoard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRoomBoard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreRoomBoard operation middleware
+func (siw *ServerInterfaceWrapper) RestoreRoomBoard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreRoomBoard(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRoomBoardVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListRoomBoardVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRoomBoardVersions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutRoomMembers operation middleware
 func (siw *ServerInterfaceWrapper) PutRoomMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -47737,6 +47952,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/rooms/{id}/read", wrapper.MarkRoomRead)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms/{id}/board", wrapper.GetRoomBoard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/rooms/{id}/board", wrapper.PutRoomBoard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/rooms/{id}/board/versions", wrapper.ListRoomBoardVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/rooms/{id}/board/restore", wrapper.RestoreRoomBoard)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/computer", wrapper.GetAssistantComputer)

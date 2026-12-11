@@ -4,8 +4,8 @@ import "testing"
 
 func TestAPISpec(t *testing.T) {
 	routes := apiRoutes()
-	if len(routes) != 551 || len(apiOps()) != 551 {
-		t.Fatalf("routes = %d, ops = %d, want 551", len(routes), len(apiOps()))
+	if len(routes) != 555 || len(apiOps()) != 555 {
+		t.Fatalf("routes = %d, ops = %d, want 555", len(routes), len(apiOps()))
 	}
 	up := routes["updateProject"]
 	if up.Method != "PATCH" || up.Path != "/api/v1/projects/{id}" {

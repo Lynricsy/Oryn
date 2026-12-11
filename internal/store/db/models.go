@@ -1625,6 +1625,18 @@ type Room struct {
 	TriggerID         *string `json:"triggerId"`
 	TriggerPosts      int64   `json:"triggerPosts"`
 	TriggerDispatches int64   `json:"triggerDispatches"`
+	BoardVersion      int64   `json:"boardVersion"`
+}
+
+type RoomBoardVersion struct {
+	RoomID       string  `json:"roomId"`
+	Version      int64   `json:"version"`
+	Text         string  `json:"text"`
+	AuthorKind   string  `json:"authorKind"`
+	BotID        *string `json:"botId"`
+	TurnKey      *string `json:"turnKey"`
+	RestoredFrom *int64  `json:"restoredFrom"`
+	CreatedAt    int64   `json:"createdAt"`
 }
 
 type RoomMember struct {
@@ -1641,6 +1653,7 @@ type RoomMember struct {
 	RunningTag        *string `json:"runningTag"`
 	RunningSince      *int64  `json:"runningSince"`
 	SeenThrough       int64   `json:"seenThrough"`
+	BoardShown        int64   `json:"boardShown"`
 }
 
 type RoomMessage struct {

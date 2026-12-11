@@ -120,12 +120,13 @@ UPDATE room_members SET
     woken_through = MAX(woken_through, CAST(@seq AS INTEGER))
 WHERE room_id = @room_id AND bot_id = @bot_id AND inactive_reason IS NULL;
 
--- Starts a room turn for a member that is not running one: dispatched and shown up to @through. 0 rows = inactive,
--- or already running a room turn.
+-- Starts a room turn for a member that is not running one: dispatched and shown up to @through, board shown up to
+-- @board_shown. 0 rows = inactive, or already running a room turn.
 -- name: ClaimRoomMemberTurn :execrows
 UPDATE room_members SET
     dispatched_through = CAST(@through AS INTEGER), shown_through = MAX(shown_through, CAST(@through AS INTEGER)),
-    seen_through = MAX(seen_through, CAST(@through AS INTEGER)), running_tag = CAST(@running_tag AS TEXT), running_since = CAST(@now AS INTEGER)
+    seen_through = MAX(seen_through, CAST(@through AS INTEGER)), running_tag = CAST(@running_tag AS TEXT), running_since = CAST(@now AS INTEGER),
+    board_shown = MAX(board_shown, CAST(@board_shown AS INTEGER))
 WHERE room_id = @room_id AND bot_id = @bot_id AND inactive_reason IS NULL AND running_tag IS NULL;
 
 -- Writes every cursor of a member as a whole; read the row in the same transaction first (turn-end settlement,
@@ -134,7 +135,8 @@ WHERE room_id = @room_id AND bot_id = @bot_id AND inactive_reason IS NULL AND ru
 UPDATE room_members SET
     woken_through = @woken_through, woke_depth = @woke_depth, dispatched_through = @dispatched_through,
     shown_through = @shown_through, owed = @owed, failed_in_a_row = @failed_in_a_row,
-    running_tag = sqlc.narg(running_tag), running_since = sqlc.narg(running_since), seen_through = @seen_through
+    running_tag = sqlc.narg(running_tag), running_since = sqlc.narg(running_since), seen_through = @seen_through,
+    board_shown = @board_shown
 WHERE room_id = @room_id AND bot_id = @bot_id;
 
 -- The member saw the room up to @seq (its own post, read_room); only moves forward.
@@ -212,3 +214,38 @@ SELECT * FROM room_messages WHERE confirmation_id = CAST(@confirmation_id AS TEX
 UPDATE room_messages SET card = json_set(card, '$.state', CAST(@state AS TEXT))
 WHERE confirmation_id = CAST(@confirmation_id AS TEXT)
 RETURNING room_id, seq;
+
+-- ---------- board ----------
+
+-- name: GetRoomBoardVersion :one
+SELECT * FROM room_board_versions WHERE room_id = @room_id AND version = @version;
+
+-- The versions kept for a room, newest first.
+-- name: ListRoomBoardVersions :many
+SELECT * FROM room_board_versions WHERE room_id = @room_id ORDER BY version DESC LIMIT @limit;
+
+-- name: InsertRoomBoardVersion :exec
+INSERT INTO room_board_versions (room_id, version, text, author_kind, bot_id, turn_key, restored_from, created_at)
+VALUES (@room_id, @version, @text, @author_kind, sqlc.narg(bot_id), sqlc.narg(turn_key), sqlc.narg(restored_from), @created_at);
+
+-- Moves the room to a new board version only if it is still at @base (optimistic concurrency). 0 rows = changed meanwhile.
+-- name: SetRoomBoardVersion :execrows
+UPDATE rooms SET board_version = CAST(@version AS INTEGER) WHERE id = @id AND board_version = CAST(@base AS INTEGER);
+
+-- Drops the versions at or below @through (older than the kept window).
+-- name: PruneRoomBoardVersions :exec
+DELETE FROM room_board_versions WHERE room_id = @room_id AND version <= CAST(@through AS INTEGER);
+
+-- Board rewrites a bot made in a room during one turn (the per-turn cap).
+-- name: CountRoomBoardUpdatesInTurn :one
+SELECT COUNT(*) FROM room_board_versions
+WHERE room_id = @room_id AND bot_id = CAST(@bot_id AS TEXT) AND turn_key = CAST(@turn_key AS TEXT);
+
+-- The member saw the board up to @version (it wrote that version itself); only moves forward.
+-- name: AdvanceRoomMemberBoardShown :execrows
+UPDATE room_members SET board_shown = CAST(@version AS INTEGER)
+WHERE room_id = @room_id AND bot_id = @bot_id AND board_shown < CAST(@version AS INTEGER);
+
+-- The bot's main conversation starts a new episode with an empty context: every board it saw is shown again.
+-- name: ResetBotRoomBoardShown :exec
+UPDATE room_members SET board_shown = 0 WHERE bot_id = @bot_id AND board_shown <> 0;
