@@ -35,6 +35,7 @@
  * 场景之间的依赖：D3 / D6–D10 / D12 需要已配对的主 App（`--only` 单跑时自动先配对，不做 D2 的断言）；D6 / D8 / D12 共用线程 $T；
  * D11 会先退出主 App（同一总线上单实例），D12 再把它启动起来；D12 吊销设备后，再跑需要主 App 的场景会重新配对。
  * D16 先退出主 App，用一个未配对的 App（目录 chrome，停在连接页）测按钮 / 拖动 / 边缘拉伸 / 关闭，再回到主 App 测远程页面。
+ * D17（M52）不等 orb 就绪，在 Oryn orb 里也能跑（嵌套的 orbd 出站端口与宿主冲突，依赖 orb 的场景跑不了）；跑之前 unset 宿主注入的 ORYN_*。
  */
 import {
 	appendFileSync,
@@ -1824,6 +1825,58 @@ async function D16() {
 	);
 }
 
+/**
+ * D17 分享出去（M52 S1）：Linux 没有系统分享面板，`host_share_sheet` 回 `unsupported`，页面退到自绘菜单。
+ * 主 App 打开线程页，点页头「更多操作」→「分享链接…」：事件日志出现 `share_sheet.result{result: "unsupported"}`，
+ * 截图里是自绘菜单（复制链接、用邮件发送、显示二维码）。坐标按 1100×720 的宽屏三栏布局算。
+ */
+async function D17() {
+	// 隔离环境没有所有者，AI 数据同意存不下：关掉全局助手联网，接收方为空就不弹同意框（挡住页头）
+	const cur = (await api("GET", "/api/v1/settings/assistant")).json as Record<
+		string,
+		unknown
+	>;
+	const put = await api("PUT", "/api/v1/settings/assistant", {
+		...cur,
+		webAccess: false,
+	});
+	check(put.status === 200, `关闭助手联网 ${put.status}`);
+	await ensureMain();
+	await ensureVisible();
+	// 只要线程页本身：不等 orb 就绪（嵌套在 orb 里跑时 orbd 的出站端口与宿主冲突，起不来也不影响页头菜单）
+	const tid =
+		T ||
+		(await createThread({
+			prompt: "回复 ok",
+			executor: { kind: "new_orb", provider: "local" },
+		}));
+	note(`线程 ${tid}`);
+	const m = windowId();
+	sh(`xdotool windowsize --sync ${m} 1100 720`);
+	let a = mark();
+	await once("app", [`oryn://thread/${tid}`]);
+	await ev("open", { after: a, where: (e) => e.path === `/t/${tid}` });
+	await sleep(3000);
+	const g = geometry(m);
+	screenshot("D17-thread");
+	clickAt(m, g.w - D17_MORE_RIGHT, D17_MORE_Y);
+	await sleep(800);
+	screenshot("D17-menu");
+	a = mark();
+	clickAt(m, g.w - D17_MORE_RIGHT - D17_ITEM_DX, D17_ITEM_Y);
+	const r = await ev("share_sheet.result", { after: a, timeoutMs: 10_000 });
+	check(r.result === "unsupported", `share_sheet.result = ${String(r.result)}`);
+	await sleep(800);
+	screenshot("D17-fallback");
+	note("自绘菜单见截图 D17-fallback");
+}
+
+/** D17 的点击位置（窗口坐标，1100×720 宽屏三栏）：页头「更多操作」离窗口右缘与顶边的距离，菜单里「分享链接…」相对它的位置。 */
+const D17_MORE_RIGHT = 466;
+const D17_MORE_Y = 32;
+const D17_ITEM_DX = 80;
+const D17_ITEM_Y = 360;
+
 const TESTS: [string, () => Promise<void>][] = [
 	["D1", D1],
 	["D2", D2],
@@ -1841,6 +1894,7 @@ const TESTS: [string, () => Promise<void>][] = [
 	["D14", D14],
 	["D15", D15],
 	["D16", D16],
+	["D17", D17],
 ];
 
 // ---------------------------------------------------------------- 主流程
@@ -1854,7 +1908,7 @@ try {
 		if (ONLY && !ONLY.has(id)) continue;
 		if (
 			id !== "D1" &&
-			(Number(id.slice(1)) <= 12 || id === "D16") &&
+			(Number(id.slice(1)) <= 12 || id === "D16" || id === "D17") &&
 			!existsSync(APP) &&
 			id !== "D5"
 		) {
