@@ -22034,6 +22034,12 @@ type ListMainMessagesParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListMentionableThreadsParams defines parameters for ListMentionableThreads.
+type ListMentionableThreadsParams struct {
+	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
 // ListWorkItemsParams defines parameters for ListWorkItems.
 type ListWorkItemsParams struct {
 	// BotID 只看这个 Bot 的（主 Bot 传 `bot_primary`）
@@ -27173,7 +27179,7 @@ type ServerInterface interface {
 	ListMainMessages(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainMessagesParams)
 	// ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
 	// (GET /api/v1/threads/{id}/mentionable-threads)
-	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams)
 	// DeleteThreadSchedule 删除线程内定时（没有 → 404 `schedule_not_found`）
 	// (DELETE /api/v1/threads/{id}/schedule)
 	DeleteThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -30359,7 +30365,7 @@ func (_ Unimplemented) ListMainMessages(w http.ResponseWriter, r *http.Request, 
 
 // ListMentionableThreads 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
 // (GET /api/v1/threads/{id}/mentionable-threads)
-func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+func (_ Unimplemented) ListMentionableThreads(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMentionableThreadsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45776,8 +45782,24 @@ func (siw *ServerInterfaceWrapper) ListMentionableThreads(w http.ResponseWriter,
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMentionableThreadsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListMentionableThreads(w, r, id)
+		siw.Handler.ListMentionableThreads(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

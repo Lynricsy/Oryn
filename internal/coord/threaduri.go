@@ -1,10 +1,12 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,13 +127,14 @@ type uriThread struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// mentionableThreads 是调用方能提及、也就读得到的线程（新的在前，至多 maxThreadList 条），与 uriTarget 的读取范围一致：
-// 工作线程同 thread.list（pullCandidates）；Space 协调者列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
-// 其它 Bot 列它派出的。都不含已归档的线程与协调对话。
-func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread) ([]uriThread, error) {
+// mentionableThreads 是调用方能提及、也就读得到的线程，与 uriTarget 的读取范围一致：工作线程同 thread.list
+// （pullCandidates）；Space 协调者列本 Space 的非 runner 工作线程；全局助手列全部工作线程，其它 Bot 列它派出的。
+// 都不含已归档的线程与协调对话。先按 q 过滤标题（不区分大小写，空 = 不过滤）、按最近活动排序（不看置顶），再取前
+// maxThreadList 条，所以再旧的线程也能按标题搜到。
+func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread, q string) ([]uriThread, error) {
 	items := []uriThread{}
 	if caller.Kind == threads.KindWork {
-		list, err := s.pullCandidates(ctx, caller)
+		list, err := s.pullCandidates(ctx, caller, q)
 		if err != nil {
 			return nil, err
 		}
@@ -157,8 +160,8 @@ func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread) ([]u
 		return nil, err
 	}
 	for _, t := range list {
-		if len(items) >= maxThreadList {
-			break
+		if !titleMatches(t.Title, q) {
+			continue
 		}
 		if space {
 			// Space 协调者读不了 runner 线程（resolveTarget）
@@ -176,17 +179,29 @@ func (s *Service) mentionableThreads(ctx context.Context, caller db.Thread) ([]u
 		}
 		items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: string(t.State), UpdatedAt: at})
 	}
-	return items, nil
+	// threads.List 置顶在前；这里只按最近活动（同 pullCandidates 的 SQL 排序）
+	slices.SortStableFunc(items, func(a, b uriThread) int {
+		if c := cmp.Compare(b.UpdatedAt, a.UpdatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.URL, b.URL)
+	})
+	return items[:min(len(items), maxThreadList)], nil
+}
+
+// titleMatches：标题包含 q（不区分大小写）；q 为空时总是真。
+func titleMatches(title, q string) bool {
+	return q == "" || strings.Contains(strings.ToLower(title), strings.ToLower(q))
 }
 
 // MentionableThreads 对应 `GET threads/{id}/mentionable-threads`：输入框 `@` 线程作用域的候选（只给 id，网页从线程索引取标题），
 // 范围同 mentionableThreads，选中后一定读得到。线程不存在 → not_found。
-func (s *Service) MentionableThreads(ctx context.Context, threadID string) ([]string, error) {
+func (s *Service) MentionableThreads(ctx context.Context, threadID, q string) ([]string, error) {
 	caller, err := s.getTarget(ctx, threadID)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.mentionableThreads(ctx, caller)
+	items, err := s.mentionableThreads(ctx, caller, strings.TrimSpace(q))
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +214,7 @@ func (s *Service) MentionableThreads(ctx context.Context, threadID string) ([]st
 
 // listThreadURI 列出调用方可读的线程（mentionableThreads 的前 maxURIList 条）。
 func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, error) {
-	items, err := s.mentionableThreads(ctx, caller)
+	items, err := s.mentionableThreads(ctx, caller, "")
 	if err != nil {
 		return "", err
 	}
@@ -207,20 +222,31 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
 }
 
-// pullCandidates 是调用方可以 thread.pull（也是可以读）的线程：SQL 在 LIMIT 之前就按 pull 规则排除 runner 与全自动 orb 上的
-// 平级线程（否则较新的禁入线程会把可取的挤出前 100 条），再逐个按 pullRelation 复核。
-func (s *Service) pullCandidates(ctx context.Context, c db.Thread) ([]apigen.LinkCtlThreadListItem, error) {
+// pullCandidates 是调用方可以 thread.pull（也是可以读）的线程，新的在前，至多 maxThreadList 条：SQL 在 LIMIT 之前就按 pull
+// 规则排除 runner 与全自动 orb 上的平级线程（否则较新的禁入线程会把可取的挤出前 100 条），再逐个按 pullRelation 复核。
+// q 非空时只留标题包含它的（不区分大小写）；为了在上限之前过滤，这时 SQL 不设上限，由这里数够为止。
+func (s *Service) pullCandidates(ctx context.Context, c db.Thread, q string) ([]apigen.LinkCtlThreadListItem, error) {
 	auto, err := s.automationThread(ctx, c)
 	if err != nil {
 		return nil, err
 	}
+	lim := int64(maxThreadList)
+	if q != "" {
+		lim = -1 // SQLite：LIMIT -1 = 不设上限
+	}
 	rows, err := s.st.Q.ListThreadPullCandidates(ctx, db.ListThreadPullCandidatesParams{ID: c.ID, ParentID: derefStr(c.ParentThreadID),
-		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), Lim: maxThreadList})
+		Siblings: !auto, ProjectID: derefStr(c.ProjectID), SpaceID: derefStr(c.SpaceID), Lim: lim})
 	if err != nil {
 		return nil, err
 	}
 	out := []apigen.LinkCtlThreadListItem{}
 	for _, t := range rows {
+		if len(out) >= maxThreadList {
+			break
+		}
+		if !titleMatches(t.Title, q) {
+			continue
+		}
 		rel, err := s.pullRelation(ctx, c, t)
 		var ce *link.CtlError
 		if errors.As(err, &ce) {

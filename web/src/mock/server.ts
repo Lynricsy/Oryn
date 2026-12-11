@@ -2400,12 +2400,15 @@ export class MockServer {
 				);
 			};
 			const at = (t: Thread) => t.lastMessageAt ?? t.updatedAt;
+			// 同 orynd：先按标题过滤、按最近活动排序（不看置顶），再取前 100 条
+			const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
 			const threadIds = [...this.threads.values()]
 				.filter(
 					(t) =>
 						t.id !== self.id &&
 						(t.kind ?? "work") === "work" &&
 						!t.archivedAt &&
+						(!q || t.title.toLowerCase().includes(q)) &&
 						allowed(t),
 				)
 				.sort((a, b) => at(b) - at(a))

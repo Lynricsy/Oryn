@@ -166,19 +166,29 @@ export function useMentionMenu(o: MentionMenuOptions): MentionMenuModel {
 			),
 	});
 	const secretsSettled = secretsQuery.isSuccess || secretsQuery.isError;
-	// Chat 作用域：控制面按读取 / 联系范围算好的候选（选中后一定读得到），标题与状态取侧栏同一份线程索引
+	// Chat 作用域：控制面按读取 / 联系范围算好的候选（选中后一定读得到），标题过滤在服务端的条数上限之前做（`q`），
+	// 所以再旧的线程也搜得到；标题与状态取侧栏同一份线程索引。防抖期间沿用上一次的结果，本地再按标题筛一遍
+	const threadQ = typed.trim();
+	const debouncedThreadQ = useDebounced(threadQ, DEBOUNCE_MS);
 	const threadsQuery = useQuery({
-		queryKey: ["mentionable-threads", threadId],
+		queryKey: ["mentionable-threads", threadId, debouncedThreadQ],
 		enabled: open && sources.threads && threadId !== null,
 		staleTime: 30_000,
+		placeholderData: keepPreviousData,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/threads/{id}/mentionable-threads", {
-					params: { path: { id: threadId ?? "" } },
+					params: {
+						path: { id: threadId ?? "" },
+						query: debouncedThreadQ ? { q: debouncedThreadQ } : {},
+					},
 				}),
 			),
 	});
-	const threadsSettled = threadsQuery.isSuccess || threadsQuery.isError;
+	const threadsSettled =
+		debouncedThreadQ === threadQ &&
+		!threadsQuery.isPlaceholderData &&
+		(threadsQuery.isSuccess || threadsQuery.isError);
 	const pending =
 		open &&
 		((sources.core && !coreSettled) ||

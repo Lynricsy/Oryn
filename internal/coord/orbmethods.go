@@ -170,7 +170,7 @@ func (s *Service) onThreadList(ctx context.Context, orbID string, params json.Ra
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.pullCandidates(ctx, c)
+	list, err := s.pullCandidates(ctx, c, "")
 	if err != nil {
 		return nil, err
 	}

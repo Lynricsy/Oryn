@@ -395,9 +395,10 @@ describe("useMentionMenu（线程）", () => {
 		expect(option("chat:thread://T-other")).toBeNull();
 		expect(option("chat:thread://T-old")).toBeNull();
 		expect(cmd).not.toHaveBeenCalled();
+		// 标题过滤交给服务端（在条数上限之前），所以带上查询
 		expect(getMentionable).toHaveBeenCalledWith(
 			"/api/v1/threads/{id}/mentionable-threads",
-			{ params: { path: { id: T } } },
+			{ params: { path: { id: T }, query: { q: "修复" } } },
 		);
 		key("Enter");
 		expect(onInsert).toHaveBeenCalledWith({

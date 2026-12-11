@@ -159,7 +159,7 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 	archived := e.threadOn(e.newOrb(), "", alpha, "")
 	require.NoError(t, e.th.Archive(e.ctx, archived.ID))
 
-	ids, err := e.c.MentionableThreads(e.ctx, caller.ID)
+	ids, err := e.c.MentionableThreads(e.ctx, caller.ID, "")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{sibling.ID, inSpace.ID}, ids)
 	for _, id := range []string{other.ID, autoSibling.ID, runner.ID, archived.ID, caller.ID} {
@@ -175,7 +175,7 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 
 	// Space 协调对话：本 Space 的非 runner 线程（含调用方所在线程），都读得到
 	chat := e.row(sp.ThreadID)
-	ids, err = e.c.MentionableThreads(e.ctx, chat.ID)
+	ids, err = e.c.MentionableThreads(e.ctx, chat.ID, "")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{caller.ID, inSpace.ID}, ids)
 	for _, id := range ids {
@@ -184,10 +184,53 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 	}
 
 	// 全局助手：全部未归档的工作线程
-	ids, err = e.c.MentionableThreads(e.ctx, e.assistant().ID)
+	ids, err = e.c.MentionableThreads(e.ctx, e.assistant().ID, "")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{caller.ID, sibling.ID, inSpace.ID, other.ID, autoSibling.ID, runner.ID}, ids)
 
-	_, err = e.c.MentionableThreads(e.ctx, "T-00000000-0000-7000-8000-000000000000")
+	_, err = e.c.MentionableThreads(e.ctx, "T-00000000-0000-7000-8000-000000000000", "")
 	assert.Equal(t, CodeNotFound, errCode(err))
+}
+
+// 候选先按标题过滤、按最近活动排序，再取前 maxThreadList 条：比前 100 条都旧的线程也能按标题搜到（回归：服务端先截
+// 100 条、网页再搜标题时找不到）；协调对话的候选不按置顶排（threads.List 置顶在前）。
+func TestMentionableThreadsFilterBeforeCap(t *testing.T) {
+	e := newEnv(t, true)
+	alpha := e.project("alpha")
+	sp := e.space("S", "")
+	x := e.newOrb()
+	caller := e.threadOn(x, "", alpha, sp.ID)
+	set := func(id, title string, at int64, pinned bool) {
+		t.Helper()
+		_, err := e.st.DB.ExecContext(e.ctx, "UPDATE threads SET title = ?, updated_at = ?, pinned = ? WHERE id = ?", title, at, pinned, id)
+		require.NoError(t, err)
+	}
+	old := e.threadOn(x, "", alpha, sp.ID)
+	set(old.ID, "Ancient Login Bug", 1, false)
+	for i := range maxThreadList + 5 {
+		set(e.threadOn(x, "", alpha, sp.ID).ID, "newer", int64(100+i), false)
+	}
+
+	ids, err := e.c.MentionableThreads(e.ctx, caller.ID, "")
+	require.NoError(t, err)
+	assert.Len(t, ids, maxThreadList)
+	assert.NotContains(t, ids, old.ID, "不过滤时最旧的被上限截掉")
+	ids, err = e.c.MentionableThreads(e.ctx, caller.ID, " login ")
+	require.NoError(t, err)
+	assert.Equal(t, []string{old.ID}, ids, "工作线程：按标题（不区分大小写）在上限之前过滤")
+
+	chat := e.row(sp.ThreadID)
+	ids, err = e.c.MentionableThreads(e.ctx, chat.ID, "LOGIN")
+	require.NoError(t, err)
+	assert.Equal(t, []string{old.ID}, ids, "Space 对话：同样在上限之前过滤")
+
+	// 置顶的旧线程不排到前面
+	set(old.ID, "Ancient Login Bug", 1, true)
+	ids, err = e.c.MentionableThreads(e.ctx, chat.ID, "")
+	require.NoError(t, err)
+	require.Len(t, ids, maxThreadList)
+	assert.NotContains(t, ids, old.ID, "置顶不影响排序与截断")
+	ids, err = e.c.MentionableThreads(e.ctx, e.assistant().ID, "")
+	require.NoError(t, err)
+	assert.NotEqual(t, old.ID, ids[0], "全局助手：最新的在前，不看置顶")
 }
