@@ -354,7 +354,13 @@ func (s *Service) endMainEpisode(threadID, reason string) {
 }
 
 // mainProfile 给主线的系统提示词追加固定说明、首轮规则（M49，只在 Bot 首轮时有）与近况（失败只记日志：这次没有近况也能启动）。
+// 主线每次启动 agent 都从空上下文开始新的一段：它在各房间看过的白板版本随之作废，下一次房间投递重新带上白板全文。
 func (s *Service) mainProfile(ctx context.Context, threadID string, prompt string) string {
+	if s.room.svc != nil {
+		if err := s.st.Q.ResetBotRoomBoardShown(ctx, s.threadBotID(ctx, threadID)); err != nil {
+			slog.Warn("coord: 重置 Bot 看过的白板版本失败", "thread", threadID, "err", err)
+		}
+	}
 	prompt = s.withFirstRun(ctx, threadID, prompt+"\n\n"+mainGuide)
 	brief, err := s.mainBrief(ctx, threadID)
 	if err != nil {

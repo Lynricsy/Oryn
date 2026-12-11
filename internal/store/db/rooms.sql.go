@@ -9,6 +9,26 @@ import (
 	"context"
 )
 
+const advanceRoomMemberBoardShown = `-- name: AdvanceRoomMemberBoardShown :execrows
+UPDATE room_members SET board_shown = CAST(?1 AS INTEGER)
+WHERE room_id = ?2 AND bot_id = ?3 AND board_shown < CAST(?1 AS INTEGER)
+`
+
+type AdvanceRoomMemberBoardShownParams struct {
+	Version int64  `json:"version"`
+	RoomID  string `json:"roomId"`
+	BotID   string `json:"botId"`
+}
+
+// The member saw the board up to @version (it wrote that version itself); only moves forward.
+func (q *Queries) AdvanceRoomMemberBoardShown(ctx context.Context, arg AdvanceRoomMemberBoardShownParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceRoomMemberBoardShown, arg.Version, arg.RoomID, arg.BotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const advanceRoomMemberSeen = `-- name: AdvanceRoomMemberSeen :execrows
 UPDATE room_members SET seen_through = CAST(?1 AS INTEGER)
 WHERE room_id = ?2 AND bot_id = ?3 AND seen_through < CAST(?1 AS INTEGER)
@@ -89,25 +109,28 @@ func (q *Queries) ArchiveRoom(ctx context.Context, arg ArchiveRoomParams) (int64
 const claimRoomMemberTurn = `-- name: ClaimRoomMemberTurn :execrows
 UPDATE room_members SET
     dispatched_through = CAST(?1 AS INTEGER), shown_through = MAX(shown_through, CAST(?1 AS INTEGER)),
-    seen_through = MAX(seen_through, CAST(?1 AS INTEGER)), running_tag = CAST(?2 AS TEXT), running_since = CAST(?3 AS INTEGER)
-WHERE room_id = ?4 AND bot_id = ?5 AND inactive_reason IS NULL AND running_tag IS NULL
+    seen_through = MAX(seen_through, CAST(?1 AS INTEGER)), running_tag = CAST(?2 AS TEXT), running_since = CAST(?3 AS INTEGER),
+    board_shown = MAX(board_shown, CAST(?4 AS INTEGER))
+WHERE room_id = ?5 AND bot_id = ?6 AND inactive_reason IS NULL AND running_tag IS NULL
 `
 
 type ClaimRoomMemberTurnParams struct {
 	Through    int64  `json:"through"`
 	RunningTag string `json:"runningTag"`
 	Now        int64  `json:"now"`
+	BoardShown int64  `json:"boardShown"`
 	RoomID     string `json:"roomId"`
 	BotID      string `json:"botId"`
 }
 
-// Starts a room turn for a member that is not running one: dispatched and shown up to @through. 0 rows = inactive,
-// or already running a room turn.
+// Starts a room turn for a member that is not running one: dispatched and shown up to @through, board shown up to
+// @board_shown. 0 rows = inactive, or already running a room turn.
 func (q *Queries) ClaimRoomMemberTurn(ctx context.Context, arg ClaimRoomMemberTurnParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, claimRoomMemberTurn,
 		arg.Through,
 		arg.RunningTag,
 		arg.Now,
+		arg.BoardShown,
 		arg.RoomID,
 		arg.BotID,
 	)
@@ -127,6 +150,25 @@ func (q *Queries) ClearRoomTrigger(ctx context.Context, id string) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const countRoomBoardUpdatesInTurn = `-- name: CountRoomBoardUpdatesInTurn :one
+SELECT COUNT(*) FROM room_board_versions
+WHERE room_id = ?1 AND bot_id = CAST(?2 AS TEXT) AND turn_key = CAST(?3 AS TEXT)
+`
+
+type CountRoomBoardUpdatesInTurnParams struct {
+	RoomID  string `json:"roomId"`
+	BotID   string `json:"botId"`
+	TurnKey string `json:"turnKey"`
+}
+
+// Board rewrites a bot made in a room during one turn (the per-turn cap).
+func (q *Queries) CountRoomBoardUpdatesInTurn(ctx context.Context, arg CountRoomBoardUpdatesInTurnParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRoomBoardUpdatesInTurn, arg.RoomID, arg.BotID, arg.TurnKey)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countRoomPostsInTurn = `-- name: CountRoomPostsInTurn :one
@@ -163,7 +205,7 @@ func (q *Queries) CountRoomUnread(ctx context.Context, roomID string) (int64, er
 }
 
 const getRoom = `-- name: GetRoom :one
-SELECT id, short_id, name, topic, created_by, created_at, updated_at, archived_at, seq, owner_read_seq, trigger_id, trigger_posts, trigger_dispatches FROM rooms WHERE id = ?1
+SELECT id, short_id, name, topic, created_by, created_at, updated_at, archived_at, seq, owner_read_seq, trigger_id, trigger_posts, trigger_dispatches, board_version FROM rooms WHERE id = ?1
 `
 
 func (q *Queries) GetRoom(ctx context.Context, id string) (Room, error) {
@@ -183,12 +225,40 @@ func (q *Queries) GetRoom(ctx context.Context, id string) (Room, error) {
 		&i.TriggerID,
 		&i.TriggerPosts,
 		&i.TriggerDispatches,
+		&i.BoardVersion,
+	)
+	return i, err
+}
+
+const getRoomBoardVersion = `-- name: GetRoomBoardVersion :one
+
+SELECT room_id, version, text, author_kind, bot_id, turn_key, restored_from, created_at FROM room_board_versions WHERE room_id = ?1 AND version = ?2
+`
+
+type GetRoomBoardVersionParams struct {
+	RoomID  string `json:"roomId"`
+	Version int64  `json:"version"`
+}
+
+// ---------- board ----------
+func (q *Queries) GetRoomBoardVersion(ctx context.Context, arg GetRoomBoardVersionParams) (RoomBoardVersion, error) {
+	row := q.db.QueryRowContext(ctx, getRoomBoardVersion, arg.RoomID, arg.Version)
+	var i RoomBoardVersion
+	err := row.Scan(
+		&i.RoomID,
+		&i.Version,
+		&i.Text,
+		&i.AuthorKind,
+		&i.BotID,
+		&i.TurnKey,
+		&i.RestoredFrom,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getRoomByShortID = `-- name: GetRoomByShortID :one
-SELECT id, short_id, name, topic, created_by, created_at, updated_at, archived_at, seq, owner_read_seq, trigger_id, trigger_posts, trigger_dispatches FROM rooms WHERE short_id = ?1
+SELECT id, short_id, name, topic, created_by, created_at, updated_at, archived_at, seq, owner_read_seq, trigger_id, trigger_posts, trigger_dispatches, board_version FROM rooms WHERE short_id = ?1
 `
 
 func (q *Queries) GetRoomByShortID(ctx context.Context, shortID string) (Room, error) {
@@ -208,6 +278,7 @@ func (q *Queries) GetRoomByShortID(ctx context.Context, shortID string) (Room, e
 		&i.TriggerID,
 		&i.TriggerPosts,
 		&i.TriggerDispatches,
+		&i.BoardVersion,
 	)
 	return i, err
 }
@@ -241,7 +312,7 @@ func (q *Queries) GetRoomCardByConfirmation(ctx context.Context, confirmationID 
 }
 
 const getRoomMember = `-- name: GetRoomMember :one
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through FROM room_members WHERE room_id = ?1 AND bot_id = ?2
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE room_id = ?1 AND bot_id = ?2
 `
 
 type GetRoomMemberParams struct {
@@ -266,12 +337,13 @@ func (q *Queries) GetRoomMember(ctx context.Context, arg GetRoomMemberParams) (R
 		&i.RunningTag,
 		&i.RunningSince,
 		&i.SeenThrough,
+		&i.BoardShown,
 	)
 	return i, err
 }
 
 const getRoomMemberByRunningTag = `-- name: GetRoomMemberByRunningTag :one
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through FROM room_members WHERE running_tag = CAST(?1 AS TEXT)
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE running_tag = CAST(?1 AS TEXT)
 `
 
 // The member whose room turn carries this delivery tag (turn-end settlement).
@@ -292,6 +364,7 @@ func (q *Queries) GetRoomMemberByRunningTag(ctx context.Context, runningTag stri
 		&i.RunningTag,
 		&i.RunningSince,
 		&i.SeenThrough,
+		&i.BoardShown,
 	)
 	return i, err
 }
@@ -396,6 +469,36 @@ func (q *Queries) InsertRoom(ctx context.Context, arg InsertRoomParams) error {
 	return err
 }
 
+const insertRoomBoardVersion = `-- name: InsertRoomBoardVersion :exec
+INSERT INTO room_board_versions (room_id, version, text, author_kind, bot_id, turn_key, restored_from, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+`
+
+type InsertRoomBoardVersionParams struct {
+	RoomID       string  `json:"roomId"`
+	Version      int64   `json:"version"`
+	Text         string  `json:"text"`
+	AuthorKind   string  `json:"authorKind"`
+	BotID        *string `json:"botId"`
+	TurnKey      *string `json:"turnKey"`
+	RestoredFrom *int64  `json:"restoredFrom"`
+	CreatedAt    int64   `json:"createdAt"`
+}
+
+func (q *Queries) InsertRoomBoardVersion(ctx context.Context, arg InsertRoomBoardVersionParams) error {
+	_, err := q.db.ExecContext(ctx, insertRoomBoardVersion,
+		arg.RoomID,
+		arg.Version,
+		arg.Text,
+		arg.AuthorKind,
+		arg.BotID,
+		arg.TurnKey,
+		arg.RestoredFrom,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertRoomMessage = `-- name: InsertRoomMessage :exec
 INSERT INTO room_messages (id, room_id, seq, author_kind, bot_id, kind, text, reply_to_seq, depth, trigger_id, audience,
                            card, confirmation_id, tool_call_id, turn_key, created_at)
@@ -466,7 +569,7 @@ func (q *Queries) JoinRoomMember(ctx context.Context, arg JoinRoomMemberParams) 
 }
 
 const listActiveRoomsForBot = `-- name: ListActiveRoomsForBot :many
-SELECT r.id, r.short_id, r.name, r.topic, r.created_by, r.created_at, r.updated_at, r.archived_at, r.seq, r.owner_read_seq, r.trigger_id, r.trigger_posts, r.trigger_dispatches FROM rooms r JOIN room_members m ON m.room_id = r.id
+SELECT r.id, r.short_id, r.name, r.topic, r.created_by, r.created_at, r.updated_at, r.archived_at, r.seq, r.owner_read_seq, r.trigger_id, r.trigger_posts, r.trigger_dispatches, r.board_version FROM rooms r JOIN room_members m ON m.room_id = r.id
 WHERE m.bot_id = ?1 AND m.inactive_reason IS NULL AND r.archived_at IS NULL
 ORDER BY r.updated_at DESC, r.id DESC
 `
@@ -495,6 +598,7 @@ func (q *Queries) ListActiveRoomsForBot(ctx context.Context, botID string) ([]Ro
 			&i.TriggerID,
 			&i.TriggerPosts,
 			&i.TriggerDispatches,
+			&i.BoardVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -510,7 +614,7 @@ func (q *Queries) ListActiveRoomsForBot(ctx context.Context, botID string) ([]Ro
 }
 
 const listDueRoomMembers = `-- name: ListDueRoomMembers :many
-SELECT m.room_id, m.bot_id, m.joined_at, m.inactive_reason, m.woken_through, m.woke_depth, m.dispatched_through, m.shown_through, m.owed, m.failed_in_a_row, m.running_tag, m.running_since, m.seen_through FROM room_members m JOIN rooms r ON r.id = m.room_id
+SELECT m.room_id, m.bot_id, m.joined_at, m.inactive_reason, m.woken_through, m.woke_depth, m.dispatched_through, m.shown_through, m.owed, m.failed_in_a_row, m.running_tag, m.running_since, m.seen_through, m.board_shown FROM room_members m JOIN rooms r ON r.id = m.room_id
 WHERE (CAST(?1 AS TEXT) IS NULL OR m.room_id = CAST(?1 AS TEXT))
   AND r.archived_at IS NULL AND m.inactive_reason IS NULL AND m.running_tag IS NULL
   AND m.woken_through > m.dispatched_through
@@ -542,6 +646,49 @@ func (q *Queries) ListDueRoomMembers(ctx context.Context, roomID *string) ([]Roo
 			&i.RunningTag,
 			&i.RunningSince,
 			&i.SeenThrough,
+			&i.BoardShown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoomBoardVersions = `-- name: ListRoomBoardVersions :many
+SELECT room_id, version, text, author_kind, bot_id, turn_key, restored_from, created_at FROM room_board_versions WHERE room_id = ?1 ORDER BY version DESC LIMIT ?2
+`
+
+type ListRoomBoardVersionsParams struct {
+	RoomID string `json:"roomId"`
+	Limit  int64  `json:"limit"`
+}
+
+// The versions kept for a room, newest first.
+func (q *Queries) ListRoomBoardVersions(ctx context.Context, arg ListRoomBoardVersionsParams) ([]RoomBoardVersion, error) {
+	rows, err := q.db.QueryContext(ctx, listRoomBoardVersions, arg.RoomID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoomBoardVersion{}
+	for rows.Next() {
+		var i RoomBoardVersion
+		if err := rows.Scan(
+			&i.RoomID,
+			&i.Version,
+			&i.Text,
+			&i.AuthorKind,
+			&i.BotID,
+			&i.TurnKey,
+			&i.RestoredFrom,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -558,7 +705,7 @@ func (q *Queries) ListDueRoomMembers(ctx context.Context, roomID *string) ([]Roo
 
 const listRoomMembers = `-- name: ListRoomMembers :many
 
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through FROM room_members WHERE room_id = ?1 ORDER BY joined_at, bot_id
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE room_id = ?1 ORDER BY joined_at, bot_id
 `
 
 // ---------- members ----------
@@ -585,6 +732,7 @@ func (q *Queries) ListRoomMembers(ctx context.Context, roomID string) ([]RoomMem
 			&i.RunningTag,
 			&i.RunningSince,
 			&i.SeenThrough,
+			&i.BoardShown,
 		); err != nil {
 			return nil, err
 		}
@@ -759,7 +907,7 @@ func (q *Queries) ListRoomPostsByBot(ctx context.Context, arg ListRoomPostsByBot
 }
 
 const listRooms = `-- name: ListRooms :many
-SELECT id, short_id, name, topic, created_by, created_at, updated_at, archived_at, seq, owner_read_seq, trigger_id, trigger_posts, trigger_dispatches FROM rooms
+SELECT id, short_id, name, topic, created_by, created_at, updated_at, archived_at, seq, owner_read_seq, trigger_id, trigger_posts, trigger_dispatches, board_version FROM rooms
 WHERE (archived_at IS NOT NULL) = CAST(?1 AS BOOLEAN)
 ORDER BY updated_at DESC, id DESC
 `
@@ -788,6 +936,7 @@ func (q *Queries) ListRooms(ctx context.Context, archived bool) ([]Room, error) 
 			&i.TriggerID,
 			&i.TriggerPosts,
 			&i.TriggerDispatches,
+			&i.BoardVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -803,7 +952,7 @@ func (q *Queries) ListRooms(ctx context.Context, archived bool) ([]Room, error) 
 }
 
 const listStaleRoomMembers = `-- name: ListStaleRoomMembers :many
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through FROM room_members WHERE running_since IS NOT NULL AND running_since < CAST(?1 AS INTEGER) ORDER BY running_since
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE running_since IS NOT NULL AND running_since < CAST(?1 AS INTEGER) ORDER BY running_since
 `
 
 // Room turns running since before @before (the turn timeout).
@@ -830,6 +979,7 @@ func (q *Queries) ListStaleRoomMembers(ctx context.Context, before int64) ([]Roo
 			&i.RunningTag,
 			&i.RunningSince,
 			&i.SeenThrough,
+			&i.BoardShown,
 		); err != nil {
 			return nil, err
 		}
@@ -874,6 +1024,21 @@ func (q *Queries) MarkBotRoomMembersArchived(ctx context.Context, botID string) 
 	return items, nil
 }
 
+const pruneRoomBoardVersions = `-- name: PruneRoomBoardVersions :exec
+DELETE FROM room_board_versions WHERE room_id = ?1 AND version <= CAST(?2 AS INTEGER)
+`
+
+type PruneRoomBoardVersionsParams struct {
+	RoomID  string `json:"roomId"`
+	Through int64  `json:"through"`
+}
+
+// Drops the versions at or below @through (older than the kept window).
+func (q *Queries) PruneRoomBoardVersions(ctx context.Context, arg PruneRoomBoardVersionsParams) error {
+	_, err := q.db.ExecContext(ctx, pruneRoomBoardVersions, arg.RoomID, arg.Through)
+	return err
+}
+
 const removeRoomMember = `-- name: RemoveRoomMember :execrows
 UPDATE room_members SET inactive_reason = 'removed'
 WHERE room_id = ?1 AND bot_id = ?2 AND inactive_reason IS NOT 'removed'
@@ -891,6 +1056,16 @@ func (q *Queries) RemoveRoomMember(ctx context.Context, arg RemoveRoomMemberPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const resetBotRoomBoardShown = `-- name: ResetBotRoomBoardShown :exec
+UPDATE room_members SET board_shown = 0 WHERE bot_id = ?1 AND board_shown <> 0
+`
+
+// The bot's main conversation starts a new episode with an empty context: every board it saw is shown again.
+func (q *Queries) ResetBotRoomBoardShown(ctx context.Context, botID string) error {
+	_, err := q.db.ExecContext(ctx, resetBotRoomBoardShown, botID)
+	return err
 }
 
 const resetRoomMembersForTrigger = `-- name: ResetRoomMembersForTrigger :exec
@@ -933,6 +1108,25 @@ func (q *Queries) RestoreBotRoomMembers(ctx context.Context, botID string) ([]st
 		return nil, err
 	}
 	return items, nil
+}
+
+const setRoomBoardVersion = `-- name: SetRoomBoardVersion :execrows
+UPDATE rooms SET board_version = CAST(?1 AS INTEGER) WHERE id = ?2 AND board_version = CAST(?3 AS INTEGER)
+`
+
+type SetRoomBoardVersionParams struct {
+	Version int64  `json:"version"`
+	ID      string `json:"id"`
+	Base    int64  `json:"base"`
+}
+
+// Moves the room to a new board version only if it is still at @base (optimistic concurrency). 0 rows = changed meanwhile.
+func (q *Queries) SetRoomBoardVersion(ctx context.Context, arg SetRoomBoardVersionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setRoomBoardVersion, arg.Version, arg.ID, arg.Base)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setRoomCardState = `-- name: SetRoomCardState :one
@@ -1092,8 +1286,9 @@ const updateRoomMemberCursors = `-- name: UpdateRoomMemberCursors :execrows
 UPDATE room_members SET
     woken_through = ?1, woke_depth = ?2, dispatched_through = ?3,
     shown_through = ?4, owed = ?5, failed_in_a_row = ?6,
-    running_tag = ?7, running_since = ?8, seen_through = ?9
-WHERE room_id = ?10 AND bot_id = ?11
+    running_tag = ?7, running_since = ?8, seen_through = ?9,
+    board_shown = ?10
+WHERE room_id = ?11 AND bot_id = ?12
 `
 
 type UpdateRoomMemberCursorsParams struct {
@@ -1106,6 +1301,7 @@ type UpdateRoomMemberCursorsParams struct {
 	RunningTag        *string `json:"runningTag"`
 	RunningSince      *int64  `json:"runningSince"`
 	SeenThrough       int64   `json:"seenThrough"`
+	BoardShown        int64   `json:"boardShown"`
 	RoomID            string  `json:"roomId"`
 	BotID             string  `json:"botId"`
 }
@@ -1123,6 +1319,7 @@ func (q *Queries) UpdateRoomMemberCursors(ctx context.Context, arg UpdateRoomMem
 		arg.RunningTag,
 		arg.RunningSince,
 		arg.SeenThrough,
+		arg.BoardShown,
 		arg.RoomID,
 		arg.BotID,
 	)
