@@ -93,9 +93,10 @@ MIUI / HyperOS、ColorOS、OriginOS、EMUI / HarmonyOS 等会在后台杀掉分�
 - **深链接**：`oryn://thread/<线程 id>` 打开该线程，`oryn://open` 打开首页，`oryn://pair?server=…` 预填服务器地址并等你确认（见「首次运行与配对」）。
 - **主框架导航**：App 主窗口只会停在连接页、所连服务器的页面或 `about:blank`。`blob:` 只认服务器自己 origin 下的，`data:` 一律拦截；其它 http(s) 链接交给系统浏览器。portal 页面因此不能用 `window.open(blob:…)` 把整个 App 换成无地址栏的伪造界面。
 - **系统分享**：在任意 App 里「分享 → Oryn」，文本进入新建线程框，图片与文件（单个 ≤100MiB，最多 20 个）先上传为附件再预填。
+- **分享出去**：线程链接、图片、文件等的「分享…」调起系统分享面板（Android 是系统选择器，iOS 是 `UIActivityViewController`，iPad 上锚在点的按钮上），选择器里不会出现 Oryn 自己。Android 不回报选择器里的取消，弹出即算分享过。要分享的文件先暂存在应用缓存目录的 `share-out/` 下（一次至多 10 个、合计 64 MiB），下一次分享开始和 App 启动时清空。iOS 尚未真机验收。
 - **附件**：输入区的回形针选文件，相机图标直接拍照（拉起系统相机）。
 - **下载**：附件与文件面板的下载交给系统下载管理器，保存到「下载」目录。同名文件已存在时另存为「名字 (1).扩展名」，从不覆盖或删除已有文件。
-- **分享接收的边界**：只收其它应用 provider 给的 `content://`，按 provider 的归属 uid 判断（`content://0@<本包>…` 这类带用户前缀的地址也认得出是本应用自己的）；本应用的 FileProvider 只开放拍照目录 `Android/data/<包>/files/Pictures/`。
+- **分享接收的边界**：只收其它应用 provider 给的 `content://`，按 provider 的归属 uid 判断（`content://0@<本包>…` 这类带用户前缀的地址也认得出是本应用自己的）；本应用的 FileProvider 只开放拍照目录 `Android/data/<包>/files/Pictures/` 与分享出去的暂存目录 `cache/share-out/`（只读授给选择器选中的应用）。
 - **配置变更**：旋转、改窗口大小、折叠、深色模式、显示大小都在 `configChanges` 里，不重建页面。改字体大小等其它变更会让系统重建 Activity：插件改绑到新的 WebView（下载、inset、系统栏照常），连接页发现会话还在就重新换取并回到原来的页面。
 - **Activity 被销毁、进程保留**（开发者选项「不保留活动」，或系统为省内存只回收 Activity）：Tauri 会删掉唯一的窗口并请求退出，壳把这次退出拦下（`ExitRequested{code: None}` → `prevent_exit`），进程留在后台、会话状态不丢。若放行，tao 走 `std::process::exit`，在部分设备 / 模拟器上会死在 EGL 的静态析构里（`FORTIFY: pthread_mutex_lock called on a destroyed mutex`）。切回来时 Android 在同一进程里新建 Activity，插件报 `activity` 事件，壳为它重建主窗口，之后与改字体大小一样：插件改绑、连接页按设备令牌换取会话并回到销毁前的页面，不重新配对。没有 Activity 的这段时间里壳不调用原生插件（推送令牌变化改由后台任务登记）。
 - **退出**：返回键在根页面结束 Activity，进程同样留在后台（同上一条：没有窗口、不发请求），下次打开在同一进程里重建并回到原来的页面；从「最近任务」划掉或系统回收进程时整个进程被杀，下次打开是冷启动，按已存的令牌直接进入应用。
