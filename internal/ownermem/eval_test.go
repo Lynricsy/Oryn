@@ -2,14 +2,17 @@
 
 package ownermem
 
-// eval_test.go：M17 R23 真实数据回归。对真实 Hindsight 与判断模型运行 testdata/eval/cases.json 的用例，
-// 输出每题的排名、分数与通过与否。默认测试不运行（需要构建标签 ownermem_eval 与下面的环境变量）：
+// eval_test.go：M17 R23 回归。默认测试不运行（需要构建标签 ownermem_eval 与下面的环境变量）：
+//   - TestEvalRecall / TestEvalTopics：对真实 Hindsight 与判断模型运行 testdata/eval/cases.json 的用例，输出每题的排名、
+//     分数与通过与否；
+//   - TestEvalPools：不连 Hindsight，只用判断模型给 testdata/eval/pools.json 的离线候选池重排（换判断模型、改提示词时
+//     先在这里对照）。
 //
-//	ORYN_OWNERMEM_EVAL_URL          Hindsight 根地址（必需）
-//	ORYN_OWNERMEM_EVAL_KEY          Hindsight API key（必需）
+//	ORYN_OWNERMEM_EVAL_URL          Hindsight 根地址（TestEvalRecall / TestEvalTopics 必需）
+//	ORYN_OWNERMEM_EVAL_KEY          Hindsight API key（同上）
 //	ORYN_OWNERMEM_EVAL_BANK         默认 bank（缺省 omem-real）
-//	ORYN_OWNERMEM_EVAL_DECIDE_KEY   Decisions API key（必需）
-//	ORYN_OWNERMEM_EVAL_DECIDE_URL   缺省 https://generativelanguage.googleapis.com
+//	ORYN_OWNERMEM_EVAL_DECIDE_KEY   判断模型 API key（必需）
+//	ORYN_OWNERMEM_EVAL_DECIDE_URL   缺省按模型名取官方地址（gemini-decision-* 为 Google，jev-* 为 TypeSafe）
 //	ORYN_OWNERMEM_EVAL_DECIDE_MODEL 缺省 gemini-decision-1
 //
 //	go test -tags ownermem_eval ./internal/ownermem/ -run Eval -v
@@ -31,6 +34,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/decision"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 )
@@ -108,15 +112,26 @@ func (e *evalEnv) call(ctx context.Context, method, path string, in, out any) er
 
 func newEvalEnv(t *testing.T) *evalEnv {
 	t.Helper()
-	base, key, dkey := os.Getenv("ORYN_OWNERMEM_EVAL_URL"), os.Getenv("ORYN_OWNERMEM_EVAL_KEY"), os.Getenv("ORYN_OWNERMEM_EVAL_DECIDE_KEY")
-	if base == "" || key == "" || dkey == "" {
-		t.Skip("需要 ORYN_OWNERMEM_EVAL_URL、ORYN_OWNERMEM_EVAL_KEY、ORYN_OWNERMEM_EVAL_DECIDE_KEY")
+	base, key := os.Getenv("ORYN_OWNERMEM_EVAL_URL"), os.Getenv("ORYN_OWNERMEM_EVAL_KEY")
+	if base == "" || key == "" {
+		t.Skip("需要 ORYN_OWNERMEM_EVAL_URL、ORYN_OWNERMEM_EVAL_KEY")
 	}
-	env := func(k, def string) string {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-		return def
+	return &evalEnv{base: base, key: key, bank: evalEnvOr("ORYN_OWNERMEM_EVAL_BANK", "omem-real"), svc: newDecideService(t, time.Now), http: &http.Client{Timeout: 5 * time.Minute}}
+}
+
+func evalEnvOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// newDecideService 构造只配了判断模型接口的服务。
+func newDecideService(t *testing.T, now func() time.Time) *Service {
+	t.Helper()
+	dkey := os.Getenv("ORYN_OWNERMEM_EVAL_DECIDE_KEY")
+	if dkey == "" {
+		t.Skip("需要 ORYN_OWNERMEM_EVAL_DECIDE_KEY")
 	}
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir())
@@ -124,8 +139,12 @@ func newEvalEnv(t *testing.T) *evalEnv {
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
-	decideURL := env("ORYN_OWNERMEM_EVAL_DECIDE_URL", DefaultDecideBaseURL)
-	decideModel := env("ORYN_OWNERMEM_EVAL_DECIDE_MODEL", DefaultDecideModel)
+	decideModel := evalEnvOr("ORYN_OWNERMEM_EVAL_DECIDE_MODEL", DefaultDecideModel)
+	decideURL := DefaultDecideBaseURL
+	if p := decision.Of(decideModel); p != nil {
+		decideURL = p.BaseURL()
+	}
+	decideURL = evalEnvOr("ORYN_OWNERMEM_EVAL_DECIDE_URL", decideURL)
 	// 运行评测并给出判断模型 key，就是授权把评测数据发给这一个接收方；只放行它，其余接收方照常拒绝
 	allowed, _ := aiconsent.EndpointRecipient(aiconsent.PrefixMemoryDecide, decideURL, decideModel)
 	consent := aiconsent.CheckerFunc(func(_ context.Context, recipient string) error {
@@ -134,10 +153,119 @@ func newEvalEnv(t *testing.T) *evalEnv {
 		}
 		return nil
 	})
-	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}, AIConsent: consent})
+	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}, AIConsent: consent, Now: now})
 	_, err = svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: decideURL, Model: decideModel, APIKey: &dkey})
 	require.NoError(t, err)
-	return &evalEnv{base: base, key: key, bank: env("ORYN_OWNERMEM_EVAL_BANK", "omem-real"), svc: svc, http: &http.Client{Timeout: 5 * time.Minute}}
+	return svc
+}
+
+type poolFact struct {
+	Text  string `json:"text"`
+	When  string `json:"when"`
+	Grade int    `json:"grade"`
+}
+
+type evalPools struct {
+	Today   string     `json:"today"`
+	Fillers []poolFact `json:"fillers"`
+	Pools   []struct {
+		Name       string     `json:"name"`
+		Query      string     `json:"query"`
+		Candidates []poolFact `json:"candidates"`
+	} `json:"pools"`
+}
+
+// poolCandidates 给出一题的候选（模拟召回顺序）：本题候选倒序（相关的排在后面）与无关事实交错；无关事实与本题候选重复的跳过。
+func poolCandidates(fillers, cands []poolFact) []poolFact {
+	seen := map[string]bool{}
+	for _, c := range cands {
+		seen[c.Text] = true
+	}
+	var fill []poolFact
+	for _, f := range fillers {
+		if !seen[f.Text] {
+			fill = append(fill, f)
+		}
+	}
+	var out []poolFact
+	for i := range max(len(cands), len(fill)) {
+		if i < len(fill) {
+			out = append(out, fill[i])
+		}
+		if i < len(cands) {
+			out = append(out, cands[len(cands)-1-i])
+		}
+	}
+	return out
+}
+
+// judgePool 按候选的 grade 判定一题：有 3 档时，第一条必须是 3 档且直接给出；最高 2 档时，不能有直接给出的条目且至少给出
+// 一条 2 档（标注部分相关）；最高 1 档以下时，不能有直接给出的条目。任何时候 0–1 档的候选都不能直接给出。
+func judgePool(cands []poolFact, r rerankResult) (bool, string) {
+	if !r.Reranked {
+		return false, "判断模型不可用：" + fmt.Sprint(r.Err)
+	}
+	grade := map[string]int{}
+	top := 0
+	for _, c := range cands {
+		grade[c.Text] = c.Grade
+		top = max(top, c.Grade)
+	}
+	var direct, partial, wrong []string
+	kept2 := false
+	for _, it := range r.Items {
+		g := grade[it.Fact.Text]
+		label := fmt.Sprintf("%s(g%d %.2f)", truncate(it.Fact.Text, 24), g, it.Score)
+		if it.Partial {
+			partial = append(partial, label)
+			kept2 = kept2 || g == 2
+			continue
+		}
+		direct = append(direct, label)
+		if g <= 1 {
+			wrong = append(wrong, label)
+		}
+	}
+	detail := fmt.Sprintf("直接 %v；部分 %v", direct, partial)
+	switch {
+	case len(wrong) > 0:
+		return false, detail + "；误入直接档 " + fmt.Sprint(wrong)
+	case top == 3:
+		return len(r.Items) > 0 && !r.Items[0].Partial && grade[r.Items[0].Fact.Text] == 3, detail
+	case top == 2:
+		return r.NoDirect && kept2, detail
+	}
+	return r.NoDirect, detail
+}
+
+// TestEvalPools 用判断模型给离线候选池重排并按 grade 判定（见 judgePool）。
+func TestEvalPools(t *testing.T) {
+	raw, err := os.ReadFile("testdata/eval/pools.json")
+	require.NoError(t, err)
+	var f evalPools
+	require.NoError(t, json.Unmarshal(raw, &f))
+	today, err := time.Parse(time.DateOnly, f.Today)
+	require.NoError(t, err)
+	svc := newDecideService(t, func() time.Time { return today })
+	ctx := context.Background()
+	failed := 0
+	for _, p := range f.Pools {
+		cands := poolCandidates(f.Fillers, p.Candidates)
+		facts := make([]hsFact, len(cands))
+		for i, c := range cands {
+			when := c.When + "T00:00:00Z"
+			facts[i] = hsFact{ID: fmt.Sprintf("p%d", i), Text: c.Text, MentionedAt: &when}
+		}
+		ok, detail := judgePool(cands, svc.rerank(ctx, p.Query, facts))
+		mark := "通过"
+		if !ok {
+			mark, failed = "不通过", failed+1
+		}
+		t.Logf("[%s] %s｜%s｜%s", mark, p.Name, p.Query, detail)
+	}
+	if failed > 0 {
+		t.Errorf("%d / %d 题不通过", failed, len(f.Pools))
+	}
 }
 
 func loadCases(t *testing.T) (cases []evalCase, topics []evalTopic) {
