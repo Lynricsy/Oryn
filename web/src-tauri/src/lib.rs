@@ -63,7 +63,7 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// argv 里只要出现 `oryn:` 链接，就只当作「打开这个链接」处理，其它参数一律忽略：Windows 上协议注册为
 /// `"exe" "%1"`，转发了原始引号的调用方能借链接往 argv 里塞 `--server=…`、`--quit` 之类的标志。
-/// 不以 `-` 开头的参数是要分享进来的文件（Linux 的「打开方式」`%F`、Windows 的「发送到」、拖到图标）；
+/// 不以 `-` 开头的参数是要分享进来的文件（Linux 的「打开方式」`%U`、Windows 的「发送到」、拖到图标）；
 /// 认不出的 `-` 参数（如 macOS 的 `-psn_…`）忽略。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Args {
@@ -88,6 +88,20 @@ fn is_deep_link(arg: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case("oryn:"))
 }
 
+/// 一个参数是不是要分享进来的文件：`-` 开头的是标志；`file:` URI（Linux 的 `%U`）转成路径；其它 URL 不收。
+fn file_arg(arg: &str) -> Option<PathBuf> {
+    if arg.is_empty() || arg.starts_with('-') {
+        return None;
+    }
+    if arg
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+    {
+        return url::Url::parse(arg).ok()?.to_file_path().ok();
+    }
+    (!arg.contains("://")).then(|| PathBuf::from(arg))
+}
+
 impl Args {
     /// 解析 argv（不含程序路径）。
     pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Self {
@@ -109,8 +123,8 @@ impl Args {
                 other => {
                     if let Some(v) = other.strip_prefix("--server=") {
                         out.server = Some(v.to_string());
-                    } else if !other.starts_with('-') && !other.is_empty() {
-                        out.files.push(PathBuf::from(other));
+                    } else if let Some(f) = file_arg(other) {
+                        out.files.push(f);
                     }
                 }
             }
@@ -695,7 +709,8 @@ mod tests {
         assert!(!parse(&["oryn://x", "--autostart"]).autostart);
     }
 
-    /// 不以 `-` 开头的参数是文件；`--server` 的值不算；认不出的 `-` 参数忽略；相对路径按启动目录解析。
+    /// 不以 `-` 开头的参数是文件（`file:` URI 转成路径，其它 URL 不收）；`--server` 的值不算；认不出的 `-` 参数忽略；
+    /// 相对路径按启动目录解析。
     #[test]
     fn file_args() {
         let a = parse(&[
@@ -706,17 +721,25 @@ mod tests {
             "notes/b.md",
             "--unknown",
             "",
+            "file:///home/u/%E5%9B%BE%20c.txt",
+            "https://evil.example/x",
+            "file://remote-host/x",
         ]);
         assert_eq!(a.server.as_deref(), Some("https://a.example"));
         assert_eq!(
             a.files,
-            [PathBuf::from("/home/u/a.png"), PathBuf::from("notes/b.md")]
+            [
+                PathBuf::from("/home/u/a.png"),
+                PathBuf::from("notes/b.md"),
+                PathBuf::from("/home/u/图 c.txt")
+            ]
         );
         assert_eq!(
             a.files_in(Path::new("/work")),
             [
                 PathBuf::from("/home/u/a.png"),
-                PathBuf::from("/work/notes/b.md")
+                PathBuf::from("/work/notes/b.md"),
+                PathBuf::from("/home/u/图 c.txt")
             ]
         );
         assert!(parse(&["--autostart"]).files.is_empty());
