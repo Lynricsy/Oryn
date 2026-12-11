@@ -104,18 +104,21 @@ fn retry_push(app: &AppHandle) {
     });
 }
 
-/// 已进入应用时上传并下发待处理的分享。
+/// 已进入应用时下发待处理的分享（新形状只发元数据、不需要连接；旧形状要先上传，没有连接时留着）。
 async fn deliver_share(app: &AppHandle, d: &Desktop, m: &MobileRt) {
     if !m.core.has_incoming_share() {
         return;
     }
-    let Some(conn) = connection(d).await else {
-        return;
-    };
-    deliver_share_with_conn(app, d, m, &conn).await;
+    let conn = connection(d).await;
+    deliver_share_with_conn(app, d, m, conn.as_ref()).await;
 }
 
-async fn deliver_share_with_conn(app: &AppHandle, d: &Desktop, m: &MobileRt, conn: &Connection) {
+async fn deliver_share_with_conn(
+    app: &AppHandle,
+    d: &Desktop,
+    m: &MobileRt,
+    conn: Option<&Connection>,
+) {
     if !m.core.has_incoming_share() {
         return;
     }
@@ -150,11 +153,7 @@ pub fn host_ready(app: &AppHandle, d: Arc<Desktop>, bridge: u32) {
             }
             retry_push(&app);
         };
-        let share_fut = async {
-            if let Some(conn) = conn.as_ref() {
-                deliver_share_with_conn(&app, &d, &m, conn).await;
-            }
-        };
+        let share_fut = deliver_share_with_conn(&app, &d, &m, conn.as_ref());
         tokio::join!(push_fut, share_fut);
     });
 }

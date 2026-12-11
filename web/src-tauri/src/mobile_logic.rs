@@ -1963,15 +1963,22 @@ impl<N: Native, A: Api> MobileCore<N, A> {
     }
 
     /// 已进入应用、页面就绪时下发待处理的分享；返回要发给页面的 `share` 事件（没有待处理、页面未就绪或已作废时 `None`）。
-    /// 页面 bridge ≥ 15 只发元数据，等页面选落点后 [`Self::share_import`]；更旧的页面照旧先上传到附件池再发旧形状。
-    pub async fn process_share(&self, conn: &Connection, lang: Lang) -> Option<Value> {
-        let (intake, generation, bridge) = {
+    /// 页面 bridge ≥ 15 只发元数据，等页面选落点后 [`Self::share_import`]，不需要连接（调试构建的端到端打开没有配对）；
+    /// 更旧的页面照旧先上传到附件池再发旧形状，没有连接时留在待下发里。
+    pub async fn process_share(&self, conn: Option<&Connection>, lang: Lang) -> Option<Value> {
+        let (intake, generation, legacy_conn) = {
             let mut inner = self.inner();
             let bridge = inner.page_bridge?;
+            // 旧形状要先上传：在取出之前确认有连接
+            let legacy_conn = if bridge >= META_SHARE_BRIDGE {
+                None
+            } else {
+                Some(conn?)
+            };
             let (intake, generation) = inner.shares.take_incoming()?;
-            (intake, generation, bridge)
+            (intake, generation, legacy_conn)
         };
-        if bridge >= META_SHARE_BRIDGE {
+        let Some(conn) = legacy_conn else {
             let id = intake.id.clone();
             let event = meta_event(&intake);
             // 中间没有 await，代次不会变
@@ -1986,7 +1993,7 @@ impl<N: Native, A: Api> MobileCore<N, A> {
                     None
                 }
             };
-        }
+        };
         if !intake.files.is_empty() {
             self.native.toast(i18n::share_importing(lang));
         }
@@ -4471,13 +4478,13 @@ mod tests {
             .share_received(intake(dir.path(), S1, &["m7.png", "bad.png"]));
         assert!(r.core.has_incoming_share());
         // 页面还没就绪：不知道该发哪种形状，留在待下发里
-        assert_eq!(r.core.process_share(&conn(), Lang::En).await, None);
+        assert_eq!(r.core.process_share(Some(&conn()), Lang::En).await, None);
         assert!(r.core.has_incoming_share());
         assert_eq!(r.core.page_ready(14), None);
         assert!(r.api.uploads.lock().unwrap().is_empty());
 
         // 页面就绪后上传并下发
-        let event = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        let event = r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         assert_eq!(
             event,
             json!({"type": "share", "share": {
@@ -4503,7 +4510,7 @@ mod tests {
         // 页面确认前，每次 host_ready 重发同一事件（旧页面也认得旧形状，不再放回待下发）
         assert_eq!(r.core.page_ready(14), Some(event.clone()));
         assert_eq!(r.core.page_ready(15), Some(event));
-        assert_eq!(r.core.process_share(&conn(), Lang::En).await, None);
+        assert_eq!(r.core.process_share(Some(&conn()), Lang::En).await, None);
         // 旧形状不能再按池导入
         assert_eq!(
             r.core.share_import(&conn(), S1, Pool::Library).await,
@@ -4552,7 +4559,7 @@ mod tests {
         });
         s.files[1].mime = String::new();
         r.core.share_received(s);
-        let event = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        let event = r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         assert_eq!(
             event,
             json!({"type": "share", "share": {
@@ -4639,7 +4646,7 @@ mod tests {
         let r = rig(FakeApi::default());
         r.core.page_ready(15);
         r.core.share_received(intake(dir.path(), S1, &["m7.png"]));
-        r.core.process_share(&conn(), Lang::En).await.unwrap();
+        r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         r.core.share_ack(S1);
         assert_eq!(acked(&r), [S1]);
         assert!(r.api.uploads.lock().unwrap().is_empty());
@@ -4657,7 +4664,7 @@ mod tests {
             r.core.share_import(&conn(), S1, Pool::Attachments).await,
             Err("unknown_share".into())
         );
-        r.core.process_share(&conn(), Lang::En).await.unwrap();
+        r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         for id in ["../../shared_prefs", S2, ""] {
             assert_eq!(
                 r.core.share_import(&conn(), id, Pool::Attachments).await,
@@ -4676,7 +4683,7 @@ mod tests {
         });
         r.core.share_received(s);
         assert_eq!(acked(&r), [S1]);
-        let ev = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        let ev = r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         assert_eq!(ev["share"]["id"], S2);
         assert!(ev["share"].get("target").is_none());
     }
@@ -4688,13 +4695,32 @@ mod tests {
         let r = rig(FakeApi::default());
         r.core.page_ready(15);
         r.core.share_received(intake(dir.path(), S1, &["m7.png"]));
-        let meta = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        let meta = r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         assert!(meta["share"].get("attachments").is_none());
         assert_eq!(r.core.page_ready(14), None);
         assert!(r.core.has_incoming_share());
-        let legacy = r.core.process_share(&conn(), Lang::En).await.unwrap();
+        let legacy = r.core.process_share(Some(&conn()), Lang::En).await.unwrap();
         assert_eq!(legacy["share"]["attachments"][0]["id"], "att_0");
         assert!(acked(&r).is_empty());
+    }
+
+    /// 没有连接（调试构建的端到端打开没有配对）：新形状照样下发元数据；旧形状要上传，留在待下发里不丢。
+    #[tokio::test]
+    async fn share_without_connection_delivers_meta_and_keeps_legacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig(FakeApi::default());
+        r.core.page_ready(14);
+        r.core.share_received(intake(dir.path(), S1, &["m7.png"]));
+        assert_eq!(r.core.process_share(None, Lang::En).await, None);
+        assert!(r.core.has_incoming_share());
+        assert!(r.api.uploads.lock().unwrap().is_empty());
+
+        r.core.page_ready(15);
+        let meta = r.core.process_share(None, Lang::En).await.unwrap();
+        assert_eq!(meta["share"]["id"], S1);
+        assert!(meta["share"].get("attachments").is_none());
+        assert!(!r.core.has_incoming_share());
+        assert!(r.api.uploads.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -4705,7 +4731,11 @@ mod tests {
         r.core.share_received(intake(dir.path(), S1, &[]));
         r.core.share_received(intake(dir.path(), S2, &[]));
         assert_eq!(acked(&r), [S1]);
-        let ev = r.core.process_share(&conn(), Lang::ZhCn).await.unwrap();
+        let ev = r
+            .core
+            .process_share(Some(&conn()), Lang::ZhCn)
+            .await
+            .unwrap();
         assert_eq!(ev["share"]["id"], S2);
         // 只有文字：不弹「正在导入」
         assert!(r.native.toasts.lock().unwrap().is_empty());
@@ -4715,7 +4745,10 @@ mod tests {
         assert_eq!(r.core.page_ready(14), None);
         // 新形状待确认（可能正在导入）时来新的：同样作废，旧 id 不能再导入
         r.core.page_ready(15);
-        r.core.process_share(&conn(), Lang::ZhCn).await.unwrap();
+        r.core
+            .process_share(Some(&conn()), Lang::ZhCn)
+            .await
+            .unwrap();
         r.core.share_received(intake(dir.path(), S1, &[]));
         assert_eq!(acked(&r), [S1, S2, S3]);
         assert_eq!(
