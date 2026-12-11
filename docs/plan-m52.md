@@ -625,3 +625,8 @@ responses:
   - 线程对话框的「给别人看」在协调对话里隐藏：服务端本来就拒绝协调对话的公开分享（`internal/api/shares.go`）。
   - Android 的 `host_share_stage` 收到的是 JSON 数字数组（Tauri 在 Android 上只有 postMessage），壳两种形态都接。
   - Android 与 Windows 不回报取消：调起即算 `shared`。
+- 验收：
+  - Linux 桌面壳（`bun run accept:m6 -- --only D17`）：线程页「更多操作」→「分享链接…」，`share_sheet.result = unsupported`，退到自绘菜单（复制链接、用邮件发送、显示二维码）。D17 不等 orb 就绪，先关全局助手联网，免得 AI 数据同意框挡住页头；在 Oryn orb 里跑时要先 unset 宿主注入的 `ORYN_*`（嵌套的 orbd 出站端口 7811 与宿主冲突）。
+  - 浏览器（mock）：线程页头、行菜单、artifact「分享副本…」三种格式、表格「分享为图片」、写作块「分享文字」、图片右键、文件树「分享…」都走到自绘菜单；保存得到对应文件，邮件链接带标题与正文。
+  - Android：`android-smoke` 调起系统选择器（`host_share_sheet`），PR #34 的 CI 移动端全部通过。
+  - CI 里遇到的与本里程碑无关的失败：`go` 的 `internal/browserproxy` `TestServeStream`（连开三条隧道时前面的关闭异步释放，CI 上第三条撞上每 orb 2 条的额度，偶发）；`android (foss)` 安装 NDK 时压缩包损坏；`ios-sim (push)` 新模拟器上没弹系统授权框。后两项重跑通过。
